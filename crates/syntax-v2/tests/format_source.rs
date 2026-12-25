@@ -492,6 +492,15 @@ fn sum() → ℕ {
     assert_eq!(all(right), right);
 }
 
+/// `..t` is the last thing in a list, so no comma comes after it.
+#[test]
+fn the_next_layout_of_what_is_left() {
+    let source = "fn a(high: Bool, t: List<ℕ>) → List<ℕ> {\n    [\n        match high {\n            true => 1,\n            false => 2,\n        }, 3, ..t]\n}\n";
+    let once = format_by(source, &Rules::ALL).unwrap();
+    assert!(once.contains("..t\n") || once.contains("..t]"), "{once}");
+    assert_eq!(once, format_by(&once, &Rules::ALL).unwrap());
+}
+
 /// All rules together change no program of the library, and a second pass changes nothing.
 #[test]
 fn the_next_layout_of_the_library() {

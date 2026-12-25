@@ -36,7 +36,7 @@ mod primitive;
 mod ask;
 mod calls;
 mod brackets;
-pub use brackets::{Called, LENIENT, RECEIVERS, Warning, Wrong, strict};
+pub use brackets::{Called, RECEIVERS, Warning, Wrong};
 mod bars;
 mod cast;
 mod conversion;

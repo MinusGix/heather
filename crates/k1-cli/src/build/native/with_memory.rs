@@ -37,6 +37,7 @@ struct Steps {
 pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function: &mut Compiled<'_>, shape: &Shape, code: &mut Code) -> io::Result<Option<Program>> {
     let refuse = |why: &str| refusal(main, why);
     let Some(steps) = steps(questions, client, main, function, code)? else { return Ok(None) };
+    questions.has_memory.set(true);
     if shape.lent.contains(&Lent::Memory) { return Err(refuse("it has a vector, which gets its memory from Linux by itself, and it takes `memory: &mut Growing` too. A program has one of these")) }
     let mut start = 9000;
     while code.called.iter().any(|c| c.number == Some(start)) { start += 1 }

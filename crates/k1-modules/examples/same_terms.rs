@@ -141,7 +141,6 @@ fn run() -> std::result::Result<(), Error> {
 }
 
 fn main() -> ExitCode {
-    heather_elab_v2_arena::LENIENT.store(true, std::sync::atomic::Ordering::Relaxed);
     match heather_k1::nesting::deep(run_shown) { true => ExitCode::SUCCESS, false => ExitCode::from(2) }
 }
 

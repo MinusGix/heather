@@ -1,6 +1,6 @@
 //! A function that is called has its `()`, also with nothing in it, and a proof
 //! or a field has none: `xs.len()`, but `h.symm` and `p.fst`. Both are read
-//! either way, and what is written differently is an error that says how to write it.
+//! either way, and what is written differently gets a [Warning].
 use super::*;
 
 /// How a function is called, as its declaration says.
@@ -27,12 +27,6 @@ pub enum Wrong {
     /// `T::f(x, y)` can be `x.f(y)`, or `(x).f(y)`, or it can't. Only looked for while [RECEIVERS] is set.
     Receiver, ReceiverInBrackets, NoReceiver,
 }
-
-/// For `scripts/respell`: check a file as it is, and only collect each [Warning]. It is deleted with the pass.
-pub static LENIENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Whether a [Warning] is an error.
-pub fn strict() -> bool { !LENIENT.load(std::sync::atomic::Ordering::Relaxed) }
 
 /// For `scripts/respell`: look for calls that can have their first argument before a dot. It is deleted with the pass.
 pub static RECEIVERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
