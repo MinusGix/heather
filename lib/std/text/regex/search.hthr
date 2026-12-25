@@ -1,6 +1,7 @@
 // The next line of a text that a pattern is in, found with a table of bytes.
 import self::bytes;
 import self::utf8;
+import std::text::lines;
 import std::world::text;
 import std::data::list::loop;
 import std::data::list::window;
@@ -525,86 +526,7 @@ from.toNat() <= stop ∧ Next(d, window(xs, from.toNat(), n.toNat()), stop - fro
     answer_right(right, fits, walked, ends)
 }
 
-// # Where the line starts
-// `stop` is where a line ends that starts at `from` or after a newline.
-fn line_start(xs: List<u8>, from, stop: u64, fits: stop.toNat() <= len(xs)) → u64 {
-    let mut i = stop - 1;
-    while from < i && i <= stop && xs[i - 1] != 10 {
-        i := i - 1;
-    }
-    i
-}
-
-theorem line_start_is(before, line: Text, xs: Text, from, stop: u64, fits: stop.toNat() <= len(xs), some: 0 < len(line), place: stop.toNat() = from.toNat() + len(before) + len(line), same: ∀ k: ℕ, k < len(before) + len(line) → nth(xs, from.toNat() + k) = nth(before ++ line, k), one: ∀ j: ℕ, j + 1 < len(line) → ¬(nth(line, j) = Some(10)), fresh: before = [] ∨ ∃ b: Text, before = b ++ [10]):
-    (line_start(xs, from, stop, fits)).toNat() = from.toNat() + len(before)
-{
-    rw(line_start);
-    apply Loop::repeat_rule(line_start::loop(xs, from, stop, fits), Refl(), λ(i: u64) => from.toNat() + len(before) <= i.toNat() ∧ i.toNat() < stop.toNat(), λ(i: u64) => i.toNat() = from.toNat() + len(before));
-    ?start := ⟨by omega, by omega⟩;
-    ?keeps := λ i more so_far => {
-        have ⟨after, _⟩ := Bool::and_true_iff(_, _).mp(Condition::also_left(_, _, more));
-        have after := le_of_leb(_, _, after);
-        have less: (i - 1).toNat() = i.toNat() - 1 := by omega;
-        have other := BitVec::ne_of_eq_bit(_, _, _, data_flip_yes(_, Condition::also_right(_, _, more)));
-        if on: from.toNat() + len(before) < i.toNat() {
-            rw(less);
-            ⟨by omega, by omega⟩
-        } else {
-            match fresh {
-                Inl(none) => {
-                    rw(none) in on;
-                    false_elim(on(by omega))
-                },
-                Inr(⟨b, ends⟩) => {
-                    have longer: len(before) = len(b) + 1 := cong_fn(λ x => len(x), ends).trans(len_append(b, [10]));
-                    have at_: (i - 1).toNat() = from.toNat() + len(b) := by omega;
-                    have there := same(len(b), by omega);
-                    rw(at_.symm, nth_append_lt(before, line, len(b), by omega), ends, list_nth_snoc_here(b, 10), at_nth(xs, (i - 1).toNat(), by omega)) in there;
-                    false_elim(other(Option::some_inj(_, _, there)))
-                },
-            }
-        }
-    };
-    ?done := λ i stops so_far => {
-        if on: from.toNat() + len(before) < i.toNat() {
-            let j := i.toNat() - 1 - from.toNat() - len(before);
-            have at_: (i - 1).toNat() = from.toNat() + (len(before) + j) := by omega;
-            have there := same(len(before) + j, by omega);
-            rw(at_.symm, nth_append_r(before, line, j), at_nth(xs, (i - 1).toNat(), by omega)) in there;
-            have ⟨_, ten⟩ := Condition::also_fails(_, _, stops, (Bool::and_true_iff(_, _)).mpr(⟨leb_true(_, _, by omega), leb_true(_, _, by omega)⟩));
-            have ten := BitVec::eq_of_eq_bit(_, _, _, data_flip_no(_, ten));
-            false_elim(one(j, by omega, there.symm.trans(cong_fn(λ c => Some(c), ten))))
-        } else { by omega }
-    };
-}
-
 // # One line after the other
-theorem window_middle<A>(before, line, rest: List<A>): window(before ++ (line ++ rest), len(before), len(before) + len(line)) = line {
-    rw(window, window_drop_prefix(before, line ++ rest), window_width(len(before), len(line)));
-    take_append_len(line, rest)
-}
-
-// Three parts of a window are windows too.
-theorem parts_there<A>(xs: List<A>, from, n: ℕ, before, line, rest: List<A>, whole: window(xs, from, n) = before ++ (line ++ rest), all: from + len(before) + len(line) + len(rest) = n):
-    window(xs, from + len(before), from + len(before) + len(line)) = line ∧ window(xs, from + len(before) + len(line), n) = rest
-{
-    have found: window(xs, from + len(before), from + (len(before) + len(line))) = line := (window_window(xs, from, n, len(before), len(before) + len(line), by omega)).symm.trans(cong_fn(λ text => window(text, len(before), len(before) + len(line)), whole).trans(window_middle(before, line, rest)));
-    have joined: before ++ (line ++ rest) = (before ++ line) ++ (rest ++ []) := {
-        rw(append_nil(rest));
-        (append_assoc(before, line, rest)).symm
-    };
-    have after: window(xs, from + (len(before) + len(line)), from + (len(before) + len(line) + len(rest))) = rest := {
-        have middle := window_middle(before ++ line, rest, []);
-        rw(joined.symm, len_append(before, line), whole.symm) in middle;
-        (window_window(xs, from, n, len(before) + len(line), len(before) + len(line) + len(rest), by omega)).symm.trans(middle)
-    };
-    have stop: from + (len(before) + len(line)) = from + len(before) + len(line) := by omega;
-    have end: from + (len(before) + len(line) + len(rest)) = n := by omega;
-    rw(stop) in found;
-    rw(end, stop) in after;
-    ⟨found, after⟩
-}
-
 theorem found_there<S>({ d: Dfa<S> }, xs: Text, n, from, stop: u64, fits: n.toNat() <= len(xs), inside: from.toNat() <= n.toNat(), found: Found(d, window(xs, from.toNat(), n.toNat()), stop.toNat() - from.toNat()), there: stop.toNat() <= len(xs)):
     d.wanted(window(xs, from.toNat(), n.toNat())) = [window(xs, (line_start(xs, from, stop, there)).toNat(), stop.toNat()), ..d.wanted(window(xs, stop.toNat(), n.toNat()))]
 {
