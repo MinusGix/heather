@@ -3,8 +3,8 @@
 import std::word;
 
 fn parse_decimal(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → Option<u64> {
-    let mut i = 0;
-    let mut total: u64 = 0;
+    let mut i := 0;
+    let mut total: u64 := 0;
     while i < n && xs[i] - 48 < 10 && (total < 1844674407370955161 || total == 1844674407370955161 && xs[i] - 48 < 6) {
         total := total * 10 + (xs[i] - 48).resize(64);
         i := i + 1;

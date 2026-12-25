@@ -22,7 +22,7 @@ theorem bo: {
 } { Refl() }
 
 // # At any terminal
-fn reply(got: Result<Option<Nat>, Error>) → List<Said> {
+fn reply(got: Result<Option<ℕ>, Error>) → List<Said> {
     match got {
         Ok(got) => match got {
             None => [],
@@ -35,17 +35,17 @@ fn reply(got: Result<Option<Nat>, Error>) → List<Said> {
 // Every question is shown before its answer is typed. The one that counts is the first that is
 // a number, and the reply comes after it.
 theorem next_year_says<T: Talks>(terminal: T): {
-    let was := terminal.said;
+    let was := terminal.said();
     let _ := next_year(&mut terminal);
-    ∃ got: Result<Option<Nat>, Error>, ∃ happened: List<Said>,
+    ∃ got: Result<Option<ℕ>, Error>, ∃ happened: List<Said>,
         Said::Until(question, number, again, got, happened)
-        ∧ terminal.said = was ++ happened ++ reply(got)
+        ∧ terminal.said() = was ++ happened ++ reply(got)
 } {
     let ⟨happened, then, asked⟩ := ask_until_says(terminal, question, number, again);
     ⟨(ask_until(terminal, question, number, again)).fst, happened, asked, {
         rw(next_year);
         have nothing: T.said(terminal) ++ happened = T.said(terminal) ++ happened ++ [] := by rw(append_nil(happened));
-        match ask_until(terminal, question, number, again) generalizing (then) {
+        match ask_until(terminal, question, number, again) {
             (Err(_), _) => chain(then, nothing),
             (Ok(got), after) => match got {
                 None => chain(then, nothing),

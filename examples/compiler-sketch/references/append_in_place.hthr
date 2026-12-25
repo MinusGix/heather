@@ -19,244 +19,244 @@ import native::owning::examples::programs;
 
 namespace Places {
     namespace Short {
-        fn IsList(t: Tree(), xs: List<Nat>) → Path() → Sort {
+        fn IsList(t: Tree, xs: List<ℕ>) → Path → Sort {
             match xs {
-                Nil => |p| t(p) == Cell::num(0),
-                Cons(x, _) with (rest) => |p| Pair<t(p) == Cell::node(1), Pair<t(Cons(0, p)) == Cell::num(x), rest(Cons(1, p))>>
+                [] => λ p => t(p) == Cell::num(0),
+                [x, .._] with (rest) => λ p => (t(p) = Cell::node(1)) × (t([0, ..p]) = Cell::num(x)) × rest([1, ..p])
             }
         }
 
         // The same in memory, with addresses.
-        fn Chain(m: Memory, xs: List<Nat>) → Adr → Sort {
+        fn Chain(m: Memory, xs: List<ℕ>) → Adr → Sort {
             match xs {
-                Nil => |a| m.at(a) == Word::num(0),
-                Cons(x, _) with (rest) => |a| Exists<Nat>(|b| Pair<m.at(a) == Word::adr(Adr::mk(b, 0)), Pair<m.at(Adr::mk(b, 0)) == Word::num(x), rest(Adr::mk(b, 1))>>)
+                [] => λ a => m.at(a) == Word::num(0),
+                [x, .._] with (rest) => λ a => ∃ b: ℕ, (m.at(a) = Word::adr(Adr::mk(b, 0))) × (m.at(Adr::mk(b, 0)) = Word::num(x)) × rest(Adr::mk(b, 1))
             }
         }
 
-        theorem list_lies({ k: Nat }, { fixed: Nat → Bool }, { t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(k, fixed, t, at_, m), xs: List<Nat>): (p: Path()) → IsList(t, xs)(p) → Chain(m, xs)(at_(p)) {
+        theorem list_lies({ k: ℕ }, { fixed: ℕ → Bool }, { t: Tree }, { at_: Path → Adr }, { m: Memory }, l: Lies(k, fixed, t, at_, m), xs: List<ℕ>): (p: Path) → IsList(t, xs)(p) → Chain(m, xs)(at_(p)) {
             match xs {
-                Nil => |p, h| l.number(p, 0, h),
-                Cons(x, xs) with (ih) => |p, h| {
-                    let ⟨node, first, rest⟩ = h;
-                    let row = l.row(p, 1, node);
-                    ⟨(at_(Cons(0, p))).block, (chain(l.points(p, 1, node), mapped(|a: Adr| Word::adr(a), row(0))), (along(|a: Adr| m.at(a) == Word::num(x), row(0), l.number(_, x, first)), along(Chain(m, xs), row(1), ih(_, rest))))⟩
+                [] => λ p h => l.number(p, 0, h),
+                [x, ..xs] with (ih) => λ p h => {
+                    let ⟨node, first, rest⟩ := h;
+                    let row := l.row(p, 1, node);
+                    ⟨(at_([0, ..p])).block, (chain(l.points(p, 1, node), mapped(λ(a: Adr) => Word::adr(a), row(0))), (along(λ(a: Adr) => m.at(a) = Word::num(x), row(0), l.number(_, x, first)), along(Chain(m, xs), row(1), ih(_, rest))))⟩
                 }
             }
         }
 
-        fn end_of(xs: List<Nat>) → Path() → Path() {
+        fn end_of(xs: List<ℕ>) → Path → Path {
             match xs {
-                Nil => |p| p,
-                Cons(_, _) with (ih) => |p| ih(Cons(1, p))
+                [] => λ p => p,
+                [_, .._] with (ih) => λ p => ih([1, ..p])
             }
         }
 
-        theorem end_under(xs: List<Nat>): (p: Path()) → Under(end_of(xs)(p), p) {
+        theorem end_under(xs: List<ℕ>): (p: Path) → Under(end_of(xs)(p), p) {
             match xs {
-                Nil => |p| under_self(p),
-                Cons(_, xs) with (ih) => |p| under_trans(_, Cons(1, p), p, ih(Cons(1, p)), under_child(p, p, 1, under_self(p)))
+                [] => λ p => under_self(p),
+                [_, ..xs] with (ih) => λ p => under_trans(_, [1, ..p], p, ih([1, ..p]), under_child(p, p, 1, under_self(p)))
             }
         }
 
-        theorem too_deep(a, b: Nat, h: a + Succ(b) == b): Empty { by omega }
+        theorem too_deep(a, b: ℕ, h: a + Succ(b) = b): Empty { by omega }
 
-        theorem not_under_child(p: Path(), h: Under(p, Cons(1, p))): Empty { too_deep(h.witness.len(), p.len(), chain(flip(len_append(h.witness, Cons(1, p))), mapped(|p: Path()| p.len(), h.proof))) }
+        theorem not_under_child(p: Path, h: Under(p, [1, ..p])): Empty { too_deep(h.witness.len(), p.len(), chain(flip(len_append(h.witness, [1, ..p])), mapped(λ(p: Path) => p.len(), h.proof))) }
 
         // What the insertion does to a tree: a new node at `q`, and the rest as it was.
-        struct Grew(t, u: Tree(), q: Path(), x: Nat) {
-            node: u(q) == Cell::node(1),
-            first: u(Cons(0, q)) == Cell::num(x),
-            rest: u(Cons(1, q)) == Cell::num(0),
-            others: (c: Path()) → (Under(c, q) → Empty) → u(c) == t(c)
+        struct Grew(t, u: Tree, q: Path, x: ℕ) {
+            node: u(q) = Cell::node(1),
+            first: u([0, ..q]) = Cell::num(x),
+            rest: u([1, ..q]) = Cell::num(0),
+            others: (c: Path) → (Under(c, q) → Empty) → u(c) = t(c)
         }
 
-        theorem list_grew(t, u: Tree(), x: Nat, xs: List<Nat>): (p: Path()) → IsList(t, xs)(p) → Grew(t, u, end_of(xs)(p), x) → IsList(u, xs ++ [x])(p) {
+        theorem list_grew(t, u: Tree, x: ℕ, xs: List<ℕ>): (p: Path) → IsList(t, xs)(p) → Grew(t, u, end_of(xs)(p), x) → IsList(u, xs ++ [x])(p) {
             match xs {
-                Nil => |p, _, g| (g.node, (g.first, g.rest)),
-                Cons(y, xs) with (ih) => |p, h, g| {
-                    let ⟨node, first, rest⟩ = h;
-                    let up: (c: Path()) → Under(c, end_of(xs)(Cons(1, p))) → Under(c, Cons(1, p)) = |c, h| under_trans(c, _, _, h, end_under(xs, Cons(1, p)));
-                    (chain(g.others(p, |h| not_under_child(p, up(p, h))), node), (chain(g.others(Cons(0, p), |h| match under_cases(0, p, Cons(1, p), up(_, h)) {
+                [] => λ p _ g => (g.node, (g.first, g.rest)),
+                [y, ..xs] with (ih) => λ p h g => {
+                    let ⟨node, first, rest⟩ := h;
+                    let up: (c: Path) → Under(c, end_of(xs)([1, ..p])) → Under(c, [1, ..p]) := λ c h => under_trans(c, _, _, h, end_under(xs, [1, ..p]));
+                    (chain(g.others(p, λ h => not_under_child(p, up(p, h))), node), (chain(g.others([0, ..p], λ h => match under_cases(0, p, [1, ..p], up(_, h)) {
                         Inl(e) => absurd_roots(same_head(e)),
                         Inr(u) => not_under_child(p, u)
-                    }), first), ih(Cons(1, p), rest, g)))
+                    }), first), ih([1, ..p], rest, g)))
                 }
             }
         }
 
-        fn G() → Nat → Routine { routines(table_of(library())) }
+        fn G() → ℕ → Routine { routines(table_of(library())) }
 
         // The walk ends at the last cell.
-        struct Walked(s: State, x: Nat, q: Path()) {
+        struct Walked(s: State, x: ℕ, q: Path) {
             end: State,
             run: Runs(Meaning(G(), 1), to_end())(s)(None)(end),
-            at_: end.regs(1) == Cell::ref(q),
-            x_: end.regs(0) == Cell::num(x),
-            tree: end.tree == s.tree
+            at_: end.regs(1) = Cell::ref(q),
+            x_: end.regs(0) = Cell::num(x),
+            tree: end.tree = s.tree
         }
 
         fn walk_body() → Code { one_after([full(2, 1), Code::branch(2, one_after([let_(3, 1), step(1, 1, 3)]), Code::leave(0))]) }
 
-        fn after_full(s: State, b: Nat) → State { State::mk(set(s.regs, 2, Cell::num(b)), s.tree) }
+        fn after_full(s: State, b: ℕ) → State { State::mk(set(s.regs, 2, Cell::num(b)), s.tree) }
 
-        fn after_step(s: State, p: Path()) → State { State::mk(set(set((after_full(s, 1)).regs, 3, Cell::num(1)), 1, Cell::ref(Cons(1, p))), s.tree) }
+        fn after_step(s: State, p: Path) → State { State::mk(set(set((after_full(s, 1)).regs, 3, Cell::num(1)), 1, Cell::ref([1, ..p])), s.tree) }
 
-        theorem walk_stops(s: State, p: Path(), at_: s.regs(1) == Cell::ref(p), empty: s.tree(p) == Cell::num(0)): Runs(Meaning(G(), 1), walk_body())(s)(Some(0))(after_full(s, 0)) { Inl(⟨after_full(s, 0), ((Refl(), Does::full(2, 1, 0, p, s, at_, along(|c: Cell| Fullness(c)(0), flip(empty), (Refl(), Refl())))), Inr(⟨0, (Refl(), ⟨0, (Refl(), (|h| impossible_tf(h), |_| (Refl(), Refl())))⟩)⟩))⟩) }
+        theorem walk_stops(s: State, p: Path, at_: s.regs(1) = Cell::ref(p), empty: s.tree(p) = Cell::num(0)): Runs(Meaning(G(), 1), walk_body())(s)(Some(0))(after_full(s, 0)) { Inl(⟨after_full(s, 0), ((Refl(), Does::full(2, 1, 0, p, s, at_, along(λ(c: Cell) => Fullness(c)(0), flip(empty), (Refl(), Refl())))), Inr(⟨0, (Refl(), ⟨0, (Refl(), (λ h => impossible_tf(h), λ _ => (Refl(), Refl())))⟩)⟩))⟩) }
 
-        theorem walk_steps(s: State, p: Path(), at_: s.regs(1) == Cell::ref(p), node: s.tree(p) == Cell::node(1)): Runs(Meaning(G(), 1), walk_body())(s)(None)(after_step(s, p)) {
-            let one = after_full(s, 1);
-            let two = State::mk(set(one.regs, 3, Cell::num(1)), s.tree);
-            let row: Places::Row(two.tree, false, two.regs(1), p, 0, 2) = along(|v: Cell| Places::Row(two.tree, false, v, p, 0, 2), flip(at_), Places::Row::node(p, 1, node));
-            let step_ = Does::step(1, 1, 3, 1, 0, 2, 1, one_cell(), p, two, row, Refl(), Refl(), le_self(2), Nil, |_, _| ());
-            Inl(⟨one, ((Refl(), Does::full(2, 1, 1, p, s, at_, along(|c: Cell| Fullness(c)(1), flip(node), Refl()))), Inl(⟨after_step(s, p), (⟨1, (Refl(), (|_| Inl(⟨two, ((Refl(), Does::word(3, |_| 1, Nil, Nil, one, Refl())), Inl(⟨after_step(s, p), ((Refl(), step_), (Refl(), Refl()))⟩))⟩), |h| impossible_ft(h)))⟩, (Refl(), Refl()))⟩))⟩)
+        theorem walk_steps(s: State, p: Path, at_: s.regs(1) = Cell::ref(p), node: s.tree(p) = Cell::node(1)): Runs(Meaning(G(), 1), walk_body())(s)(None)(after_step(s, p)) {
+            let one := after_full(s, 1);
+            let two := State::mk(set(one.regs, 3, Cell::num(1)), s.tree);
+            let row: Places::Row(two.tree, false, two.regs(1), p, 0, 2) := along(λ(v: Cell) => Places::Row(two.tree, false, v, p, 0, 2), flip(at_), Places::Row::node(p, 1, node));
+            let step_ := Does::step(1, 1, 3, 1, 0, 2, 1, one_cell(), p, two, row, Refl(), Refl(), le_self(2), [], λ _ _ => ());
+            Inl(⟨one, ((Refl(), Does::full(2, 1, 1, p, s, at_, along(λ(c: Cell) => Fullness(c)(1), flip(node), Refl()))), Inl(⟨after_step(s, p), (⟨1, (Refl(), (λ _ => Inl(⟨two, ((Refl(), Does::word(3, λ _ => 1, [], [], one, Refl())), Inl(⟨after_step(s, p), ((Refl(), step_), (Refl(), Refl()))⟩))⟩), λ h => impossible_ft(h)))⟩, (Refl(), Refl()))⟩))⟩)
         }
 
-        struct Turned(s: State, x: Nat, q: Path()) {
+        struct Turned(s: State, x: ℕ, q: Path) {
             end: State,
             run: Turns::<State>(Runs(Meaning(G(), 1), walk_body()), s, Some(0), end),
-            at_: end.regs(1) == Cell::ref(q),
-            x_: end.regs(0) == Cell::num(x),
-            tree: end.tree == s.tree
+            at_: end.regs(1) = Cell::ref(q),
+            x_: end.regs(0) = Cell::num(x),
+            tree: end.tree = s.tree
         }
 
-        theorem turns(x: Nat, xs: List<Nat>): (s: State) → (p: Path()) → s.regs(1) == Cell::ref(p) → s.regs(0) == Cell::num(x) → IsList(s.tree, xs)(p) → Turned(s, x, end_of(xs)(p)) {
+        theorem turns(x: ℕ, xs: List<ℕ>): (s: State) → (p: Path) → s.regs(1) = Cell::ref(p) → s.regs(0) = Cell::num(x) → IsList(s.tree, xs)(p) → Turned(s, x, end_of(xs)(p)) {
             match xs {
-                Nil => |s, p, at_, x_, h| Turned::mk(after_full(s, 0), Turns::out(s, after_full(s, 0), 0, walk_stops(s, p, at_, h)), at_, x_, Refl()),
-                Cons(y, xs) with (ih) => |s, p, at_, x_, h| {
-                    let next_ = ih(after_step(s, p), Cons(1, p), Refl(), x_, h.snd.snd);
+                [] => λ s p at_ x_ h => Turned::mk(after_full(s, 0), Turns::out(s, after_full(s, 0), 0, walk_stops(s, p, at_, h)), at_, x_, Refl()),
+                [y, ..xs] with (ih) => λ s p at_ x_ h => {
+                    let next_ := ih(after_step(s, p), [1, ..p], Refl(), x_, h.snd.snd);
                     Turned::mk(next_.end, Turns::again(s, after_step(s, p), next_.end, Some(0), walk_steps(s, p, at_, h.fst), next_.run), next_.at_, next_.x_, next_.tree)
                 }
             }
         }
 
-        theorem walks(x: Nat, xs: List<Nat>, s: State, p: Path(), at_: s.regs(1) == Cell::ref(p), x_: s.regs(0) == Cell::num(x), h: IsList(s.tree, xs)(p)): Walked(s, x, end_of(xs)(p)) {
-            let t = turns(x, xs, s, p, at_, x_, h);
+        theorem walks(x: ℕ, xs: List<ℕ>, s: State, p: Path, at_: s.regs(1) = Cell::ref(p), x_: s.regs(0) = Cell::num(x), h: IsList(s.tree, xs)(p)): Walked(s, x, end_of(xs)(p)) {
+            let t := turns(x, xs, s, p, at_, x_, h);
             Walked::mk(t.end, Inl((Refl(), Inr(t.run))), t.at_, t.x_, t.tree)
         }
 
-        fn grow_() → Call { Call::mk(0, [1], Nil, Nil, Nil) }
+        fn grow_() → Call { Call::mk(0, [1], [], [], []) }
 
         fn grown(w: State) → State { Places::leave(grow_(), w, State::mk((Places::enter(grow_(), w)).regs, built(1))) }
 
-        theorem bare_covered(n: Nat, ps: Nat → Cell, v: Cell): Bare(v) → Covered(n, ps, v) {
+        theorem bare_covered(n: ℕ, ps: ℕ → Cell, v: Cell): Bare(v) → Covered(n, ps, v) {
             match v {
-                ref(_) => |no| false_elim(no),
-                part(_, _, _) => |no| false_elim(no),
-                _ => |_| ()
+                ref(_) => λ no => false_elim(no),
+                part(_, _, _) => λ no => false_elim(no),
+                _ => λ _ => ()
             }
         }
 
         // Only one place is lent, a whole one.
-        theorem one_ours(ps: Nat → Cell, one: is_ref(ps(0)) == true, c: Path()): In(1, c) → Ours(1, ps, c) {
+        theorem one_ours(ps: ℕ → Cell, one: is_ref(ps(0)), c: Path): In(1, c) → Ours(1, ps, c) {
             match c {
-                Nil => |h| false_elim(in_some(h, Refl())),
-                Cons(i, c) with (ih) => match c generalizing (ih) {
-                    Nil => |h| Ours::mk(h.j, h.rest, h.low, h.is_, along(|i: Nat| is_ref(ps(i)) == true, flip(only_zero(i, in_single(i, h))), one)),
-                    Cons(j, c) => |h| ours_child(_, i, ih(in_tail(i, j, c, h)))
+                [] => λ h => false_elim(in_some(h, Refl())),
+                [i, ..c] with (ih) => match c {
+                    [] => λ h => Ours::mk(h.j, h.rest, h.low, h.is_, along(λ(i: ℕ) => is_ref(ps(i)), flip(only_zero(i, in_single(i, h))), one)),
+                    [j, ..c] => λ h => ours_child(_, i, ih(in_tail(i, j, c, h)))
                 }
             }
         }
 
-        theorem lent_one(w: State, q: Path(), at_: w.regs(1) == Cell::ref(q), empty: w.tree(q) == Cell::num(0)): Lent(1, |_| false, spots(w, grow_()), w.tree) {
-            let ps = spots(w, grow_());
-            Lent::mk(|i, c, edge| match c generalizing (edge) {
-                Nil => along(|i: Nat| There(w.tree, place_of(ps(i))), flip(only_zero(i, in_single(i, ours_in(edge.in_)))), along(There(w.tree), flip(mapped(place_of, at_)), there_(w.tree, q, _, empty, ()))),
-                Cons(j, c) => false_elim(edge.alone(one_ours(ps, mapped(is_ref, at_), Cons(j, c), in_tail(i, j, c, ours_in(edge.in_)))))
-            }, |i, j, a, b, no| false_elim(no(chain(only_zero(i, a), flip(only_zero(j, b))))))
+        theorem lent_one(w: State, q: Path, at_: w.regs(1) = Cell::ref(q), empty: w.tree(q) = Cell::num(0)): Lent(1, λ _ => false, spots(w, grow_()), w.tree) {
+            let ps := spots(w, grow_());
+            Lent::mk(λ i c edge => match c {
+                [] => along(λ(i: ℕ) => There(w.tree, place_of(ps(i))), flip(only_zero(i, in_single(i, ours_in(edge.in_)))), along(There(w.tree), flip(mapped(place_of, at_)), there_(w.tree, q, _, empty, ()))),
+                [j, ..c] => false_elim(edge.alone(one_ours(ps, mapped(is_ref, at_), [j, ..c], in_tail(i, j, c, ours_in(edge.in_)))))
+            }, λ i j a b no => false_elim(no(chain(only_zero(i, a), flip(only_zero(j, b))))))
         }
 
-        theorem grows(w: State, q: Path(), at_: w.regs(1) == Cell::ref(q), empty: w.tree(q) == Cell::num(0), bare: (c: Path()) → Bare(w.tree(c))): Runs(Meaning(G(), 1), Code::call(grow_()))(w)(None)(grown(w)) {
-            let ps = spots(w, grow_());
-            let fit: Fit(grow_(), w) = Fit::mk(|j, a| match j {
-                Zero => |h| along(|a: Nat| Lent_as(grow_(), 0, w.regs(a)), Option::some_inj(_, _, h), along(Lent_as(grow_(), 0), flip(at_), ⟨q, Refl()⟩)),
-                Succ(_) => |h| Option::none_ne_some(a, h, _)
-            }, |_, a, h| Option::none_ne_some(a, h, _), |c, _| bare_covered(1, ps, _, bare(outer(ps)(c))));
-            let plain: Plain((Places::enter(grow_(), w)).tree([0])) = along(Plain, flip(chain(side_true(_, _, _, mapped(is_ref, at_)), mapped(into(1, ps), chain(mapped(|v: Cell| w.tree(place_of(v)), at_), empty)))), ());
+        theorem grows(w: State, q: Path, at_: w.regs(1) = Cell::ref(q), empty: w.tree(q) = Cell::num(0), bare: (c: Path) → Bare(w.tree(c))): Runs(Meaning(G(), 1), Code::call(grow_()))(w)(None)(grown(w)) {
+            let ps := spots(w, grow_());
+            let fit: Fit(grow_(), w) := Fit::mk(λ j a => match j {
+                0 => λ h => along(λ(a: ℕ) => Lent_as(grow_(), 0, w.regs(a)), Option::some_inj(_, _, h), along(Lent_as(grow_(), 0), flip(at_), ⟨q, Refl()⟩)),
+                _ + 1 => λ h => Option::none_ne_some(a, h, _)
+            }, λ _ a h => Option::none_ne_some(a, h, _), λ c _ => bare_covered(1, ps, _, bare(outer(ps)(c))));
+            let plain: Plain((Places::enter(grow_(), w)).tree([0])) := along(Plain, flip(chain(side_true(_, _, _, mapped(is_ref, at_)), mapped(into(1, ps), chain(mapped(λ(v: Cell) => w.tree(place_of(v)), at_), empty)))), ());
             (Refl(), (fit, ⟨State::mk((Places::enter(grow_(), w)).regs, built(1)), ((plain, Refl()), Refl())⟩))
         }
 
-        theorem graft_in({ n: Nat }, { ps: Nat → Cell }, { t: Tree() }, l: Lent(n, |_| false, ps, t), u: Tree(), c: Path(), h: Ours(n, ps, c)): grafted(n, ps, t, u)(outer(ps)(c)) == outward(ps, u(c)) {
-            match Places::view(n, ps, t, u, |_| Adr::mk(0, 0), |_| Adr::mk(0, 0), outer(ps)(c)) {
-                mine(d, in_, is_, tree, _) => chain(tree, mapped(|c: Path()| outward(ps, u(c)), outer_loose(l, d, c, in_, h, Refl(), is_))),
+        theorem graft_in({ n: ℕ }, { ps: ℕ → Cell }, { t: Tree }, l: Lent(n, λ _ => false, ps, t), u: Tree, c: Path, h: Ours(n, ps, c)): grafted(n, ps, t, u)(outer(ps)(c)) = outward(ps, u(c)) {
+            match Places::view(n, ps, t, u, λ _ => Adr::mk(0, 0), λ _ => Adr::mk(0, 0), outer(ps)(c)) {
+                mine(d, in_, is_, tree, _) => chain(tree, mapped(λ(c: Path) => outward(ps, u(c)), outer_loose(l, d, c, in_, h, Refl(), is_))),
                 theirs(no, _, _) => false_elim(no(c, h, Refl()))
             }
         }
 
-        theorem grown_tree(w: State, q: Path(), at_: w.regs(1) == Cell::ref(q), empty: w.tree(q) == Cell::num(0)): Grew(w.tree, (grown(w)).tree, q, 0) {
-            let ps = spots(w, grow_());
-            let a = lent_one(w, q, at_, empty);
-            let is_q = mapped(place_of, at_);
-            let in_ = one_ours(ps, mapped(is_ref, at_), [0], in_one(1, 0, first_low(0)));
-            let at_child: (i: Nat) → built(1)([i, 0]) == Cell::num(0) → (grown(w)).tree(Cons(i, q)) == Cell::num(0) = |i, h| chain(mapped(|q: Path()| (grown(w)).tree(Cons(i, q)), flip(is_q)), chain(graft_in(a, built(1), [i, 0], ours_child([0], i, in_)), mapped(outward(ps), h)));
-            Grew::mk(chain(mapped((grown(w)).tree, flip(is_q)), graft_in(a, built(1), [0], in_)), at_child(0, Refl()), at_child(1, Refl()), |c, no| match Places::view(1, ps, w.tree, built(1), |_| Adr::mk(0, 0), |_| Adr::mk(0, 0), c) {
+        theorem grown_tree(w: State, q: Path, at_: w.regs(1) = Cell::ref(q), empty: w.tree(q) = Cell::num(0)): Grew(w.tree, (grown(w)).tree, q, 0) {
+            let ps := spots(w, grow_());
+            let a := lent_one(w, q, at_, empty);
+            let is_q := mapped(place_of, at_);
+            let in_ := one_ours(ps, mapped(is_ref, at_), [0], in_one(1, 0, first_low(0)));
+            let at_child: (i: ℕ) → built(1)([i, 0]) = Cell::num(0) → (grown(w)).tree([i, ..q]) = Cell::num(0) := λ i h => chain(mapped(λ(q: Path) => (grown(w)).tree([i, ..q]), flip(is_q)), chain(graft_in(a, built(1), [i, 0], ours_child([0], i, in_)), mapped(outward(ps), h)));
+            Grew::mk(chain(mapped((grown(w)).tree, flip(is_q)), graft_in(a, built(1), [0], in_)), at_child(0, Refl()), at_child(1, Refl()), λ c no => match Places::view(1, ps, w.tree, built(1), λ _ => Adr::mk(0, 0), λ _ => Adr::mk(0, 0), c) {
                 mine(z, i, is_, _, _) => {
-                    let ⟨p, holds, under⟩ = point_of(z, i, i.j, under_ours(i));
-                    let is_p: q == p = along(|v: Cell| Points(v, p), chain(mapped(ps, only_zero(i.j, i.low)), at_), holds);
-                    false_elim(no(along(|c: Path()| Under(c, q), is_, along(Under(outer(ps)(z)), flip(is_p), under))))
+                    let ⟨p, holds, under⟩ := point_of(z, i, i.j, under_ours(i));
+                    let is_p: q = p := along(λ(v: Cell) => Points(v, p), chain(mapped(ps, only_zero(i.j, i.low)), at_), holds);
+                    false_elim(no(along(λ(c: Path) => Under(c, q), is_, along(Under(outer(ps)(z)), flip(is_p), under))))
                 },
                 theirs(_, tree, _) => tree
             })
         }
 
-        theorem put_here(t: Tree(), p: Path(), v: Cell): put(t, p, v)(p) == v { side_true(_, v, t(p), eq_path_self(p)) }
+        theorem put_here(t: Tree, p: Path, v: Cell): put(t, p, v)(p) = v { side_true(_, v, t(p), eq_path_self(p)) }
 
-        theorem put_else(t: Tree(), p: Path(), v: Cell, c: Path(), no: c == p → Empty): put(t, p, v)(c) == t(c) { side_false(_, v, t(c), not_true(_, |h| no(eq_path_sound(c, p, h)))) }
+        theorem put_else(t: Tree, p: Path, v: Cell, c: Path, no: c = p → Empty): put(t, p, v)(c) = t(c) { side_false(_, v, t(c), not_true(_, λ h => no(eq_path_sound(c, p, h)))) }
 
-        theorem filled({ t, u: Tree() }, { q: Path() }, x: Nat, g: Grew(t, u, q, 0)): Grew(t, put(u, Cons(0, q), Cell::num(x)), q, x) { Grew::mk(chain(put_else(u, _, _, q, |e| longer(0, Nil, q, flip(e))), g.node), put_here(u, _, _), chain(put_else(u, _, _, Cons(1, q), |e| absurd_roots(flip(same_head(e)))), g.rest), |c, no| chain(put_else(u, _, _, c, |e| no(along(|c: Path()| Under(c, q), flip(e), under_child(q, q, 0, under_self(q))))), g.others(c, no))) }
+        theorem filled({ t, u: Tree }, { q: Path }, x: ℕ, g: Grew(t, u, q, 0)): Grew(t, put(u, [0, ..q], Cell::num(x)), q, x) { Grew::mk(chain(put_else(u, _, _, q, λ e => longer(0, [], q, flip(e))), g.node), put_here(u, _, _), chain(put_else(u, _, _, [1, ..q], λ e => absurd_roots(flip(same_head(e)))), g.rest), λ c no => chain(put_else(u, _, _, c, λ e => no(along(λ(c: Path) => Under(c, q), flip(e), under_child(q, q, 0, under_self(q))))), g.others(c, no))) }
 
-        struct Appended(s: State, x: Nat, xs: List<Nat>) {
+        struct Appended(s: State, x: ℕ, xs: List<ℕ>) {
             end: State,
             run: Runs(Meaning(G(), 1), append_code())(s)(None)(end),
             list: IsList(end.tree, xs ++ [x])([0])
         }
 
-        theorem end_empty(t: Tree(), xs: List<Nat>): (p: Path()) → IsList(t, xs)(p) → t(end_of(xs)(p)) == Cell::num(0) {
+        theorem end_empty(t: Tree, xs: List<ℕ>): (p: Path) → IsList(t, xs)(p) → t(end_of(xs)(p)) = Cell::num(0) {
             match xs {
-                Nil => |_, h| h,
-                Cons(_, _) with (ih) => |p, h| ih(Cons(1, p), h.snd.snd)
+                [] => λ _ h => h,
+                [_, .._] with (ih) => λ p h => ih([1, ..p], h.snd.snd)
             }
         }
 
-        theorem list_there(t: Tree(), xs: List<Nat>, p: Path()): IsList(t, xs)(p) → There(t, p) {
+        theorem list_there(t: Tree, xs: List<ℕ>, p: Path): IsList(t, xs)(p) → There(t, p) {
             match xs {
-                Nil => |h| there_(t, p, _, h, ()),
-                Cons(_, _) => |h| there_(t, p, _, h.fst, ())
+                [] => λ h => there_(t, p, _, h, ()),
+                [_, .._] => λ h => there_(t, p, _, h.fst, ())
             }
         }
 
-        theorem at_least_one(n: Nat): 0 + 1 <= Succ(n) { by omega }
+        theorem at_least_one(n: ℕ): 0 + 1 <= Succ(n) { by omega }
 
         // What `append` means.
-        theorem appends(s: State, x: Nat, xs: List<Nat>, x_: s.regs(0) == Cell::num(x), h: IsList(s.tree, xs)([0]), bare: (c: Path()) → Bare(s.tree(c))): Appended(s, x, xs) {
-            let q = end_of(xs)([0]);
-            let one = State::mk(set(s.regs, 1, Cell::ref([0])), s.tree);
-            let ⟨w, run, at_, x_, tree⟩ = walks(x, xs, one, [0], Refl(), x_, h);
-            let empty = chain(mapped(|t: Tree()| t(q), tree), end_empty(s.tree, xs, [0], h));
-            let v = grown(w);
-            let g = grown_tree(w, q, at_, empty);
-            let two = State::mk(set(v.regs, 4, Cell::num(0)), v.tree);
-            let first_cell: Places::Row(two.tree, false, two.regs(1), q, 0, 2) = along(|v: Cell| Places::Row(two.tree, false, v, q, 0, 2), flip(at_), Places::Row::node(q, 1, g.node));
-            let three = State::mk(set(two.regs, 5, Cell::ref(Cons(0, q))), v.tree);
-            let last = State::mk(three.regs, put(v.tree, Cons(0, q), Cell::num(x)));
-            let D = Meaning(G(), 1);
-            Appended::mk(last, Inl(⟨one, ((Refl(), Does::lend(1, 0, Way::write, s, list_there(s.tree, xs, [0], h))), Inl(⟨w, (run, Inl(⟨v, (grows(w, q, at_, empty, |c| along(|t: Tree()| Bare(t(c)), flip(tree), bare(c))), Inl(⟨two, ((Refl(), Does::word(4, |_| 0, Nil, Nil, v, Refl())), Inl(⟨three, ((Refl(), Does::step(5, 1, 4, 0, 0, 2, 1, one_cell(), q, two, first_cell, Refl(), Refl(), at_least_one(1), Nil, |_, _| ())), Inl(⟨last, ((Refl(), Does::store_word(5, 0, x, Cons(0, q), three, Refl(), x_, along(Plain, flip(g.first), ()))), (Refl(), Refl()))⟩))⟩))⟩))⟩))⟩))⟩), list_grew(s.tree, last.tree, x, xs, [0], h, along(|t: Tree()| Grew(t, last.tree, q, x), tree, filled(x, g))))
+        theorem appends(s: State, x: ℕ, xs: List<ℕ>, x_: s.regs(0) = Cell::num(x), h: IsList(s.tree, xs)([0]), bare: (c: Path) → Bare(s.tree(c))): Appended(s, x, xs) {
+            let q := end_of(xs)([0]);
+            let one := State::mk(set(s.regs, 1, Cell::ref([0])), s.tree);
+            let ⟨w, run, at_, x_, tree⟩ := walks(x, xs, one, [0], Refl(), x_, h);
+            let empty := chain(mapped(λ(t: Tree) => t(q), tree), end_empty(s.tree, xs, [0], h));
+            let v := grown(w);
+            let g := grown_tree(w, q, at_, empty);
+            let two := State::mk(set(v.regs, 4, Cell::num(0)), v.tree);
+            let first_cell: Places::Row(two.tree, false, two.regs(1), q, 0, 2) := along(λ(v: Cell) => Places::Row(two.tree, false, v, q, 0, 2), flip(at_), Places::Row::node(q, 1, g.node));
+            let three := State::mk(set(two.regs, 5, Cell::ref([0, ..q])), v.tree);
+            let last := State::mk(three.regs, put(v.tree, [0, ..q], Cell::num(x)));
+            let D := Meaning(G(), 1);
+            Appended::mk(last, Inl(⟨one, ((Refl(), Does::lend(1, 0, Way::write, s, list_there(s.tree, xs, [0], h))), Inl(⟨w, (run, Inl(⟨v, (grows(w, q, at_, empty, λ c => along(λ(t: Tree) => Bare(t(c)), flip(tree), bare(c))), Inl(⟨two, ((Refl(), Does::word(4, λ _ => 0, [], [], v, Refl())), Inl(⟨three, ((Refl(), Does::step(5, 1, 4, 0, 0, 2, 1, one_cell(), q, two, first_cell, Refl(), Refl(), at_least_one(1), [], λ _ _ => ())), Inl(⟨last, ((Refl(), Does::store_word(5, 0, x, [0, ..q], three, Refl(), x_, along(Plain, flip(g.first), ()))), (Refl(), Refl()))⟩))⟩))⟩))⟩))⟩))⟩), list_grew(s.tree, last.tree, x, xs, [0], h, along(λ(t: Tree) => Grew(t, last.tree, q, x), tree, filled(x, g))))
         }
 
         // `append` on the machine: it runs to its end, memory then holds the longer list, and what
         // isn't this list's memory is as it was. Nothing here is copied.
-        struct Machine_appends(s: State, m: Machine, at_: Path() → Adr, x: Nat, xs: List<Nat>) {
+        struct Machine_appends(s: State, m: Machine, at_: Path → Adr, x: ℕ, xs: List<ℕ>) {
             end: Machine,
             run: Routine_acts(Machinery(G(), 1), G()(2))(m)(end),
             list: Chain(end.mem, xs ++ [x])(m.roots(0)),
-            others: (a: Adr) → m.mem.used(a.block) == true → Foreign(|_| false, s.tree, at_, a) → end.mem.at(a) == m.mem.at(a)
+            others: (a: Adr) → m.mem.used(a.block) → Foreign(λ _ => false, s.tree, at_, a) → end.mem.at(a) = m.mem.at(a)
         }
 
         // The same list, if the two agree on the trees of the first owner.
-        theorem list_same(t, u: Tree(), agree: (c: Path()) → In(1, c) → There(t, c) → u(c) == t(c), xs: List<Nat>): (p: Path()) → In(1, p) → IsList(t, xs)(p) → IsList(u, xs)(p) {
+        theorem list_same(t, u: Tree, agree: (c: Path) → In(1, c) → There(t, c) → u(c) = t(c), xs: List<ℕ>): (p: Path) → In(1, p) → IsList(t, xs)(p) → IsList(u, xs)(p) {
             match xs {
-                Nil => |p, i, h| chain(agree(p, i, there_(t, p, _, h, ())), h),
-                Cons(_, _) with (ih) => |p, i, h| (chain(agree(p, i, there_(t, p, _, h.fst, ())), h.fst), (chain(agree(_, in_child(p, 0, i), there_(t, _, _, h.snd.fst, ())), h.snd.fst), ih(_, in_child(p, 1, i), h.snd.snd)))
+                [] => λ p i h => chain(agree(p, i, there_(t, p, _, h, ())), h),
+                [_, .._] with (ih) => λ p i h => (chain(agree(p, i, there_(t, p, _, h.fst, ())), h.fst), (chain(agree(_, in_child(p, 0, i), there_(t, _, _, h.snd.fst, ())), h.snd.fst), ih(_, in_child(p, 1, i), h.snd.snd)))
             }
         }
 
@@ -267,16 +267,16 @@ namespace Places {
             }
         }
 
-        theorem at_first(): In(1, [0]) { In::mk(0, Nil, first_low(0), Refl()) }
+        theorem at_first(): In(1, [0]) { In::mk(0, [], first_low(0), Refl()) }
 
-        theorem append_in_place(s: State, m: Machine, at_: Path() → Adr, w: World(1, Start::mk(s, |_| false), what(1, plain(1, 1)), s, m, at_), x: Nat, xs: List<Nat>, x_: s.regs(0) == Cell::num(x), h: IsList(s.tree, xs)([0]), bare: (c: Path()) → Bare(s.tree(c)), owned: Owned(1, s)): Machine_appends(s, m, at_, x, xs) {
+        theorem append_in_place(s: State, m: Machine, at_: Path → Adr, w: World(1, Start::mk(s, λ _ => false), what(1, plain(1, 1)), s, m, at_), x: ℕ, xs: List<ℕ>, x_: s.regs(0) = Cell::num(x), h: IsList(s.tree, xs)([0]), bare: (c: Path) → Bare(s.tree(c)), owned: Owned(1, s)): Machine_appends(s, m, at_, x, xs) {
             // `append` has no variables of its own that need memory. So it starts with the trees as they are.
-            let l = w.lies;
-            let first = with_own(1, 0, s);
-            let a = appends(first, x, xs, x_, list_same(s.tree, first.tree, |c, _, there| (was(0, 0, l, c, there)).holds, xs, [0], at_first(), h), |c| bare_own(is_own_cell(1, 0, c), _, bare(c)));
-            let r = references_right(table_of(library()), library_passes, 1, 2)(s, m, at_, w, owned, _, ⟨a.end, (a.run, Refl())⟩);
-            let there = list_there(s.tree, xs, [0], h);
-            Machine_appends::mk(r.machine, r.acts, along(|a: Adr| Chain(r.machine.mem, xs ++ [x])(a), chain((r.kept.cells(0, Nil, there, w.lies.top)).same_, flip(w.roots(0, there))), list_lies(r.world.lies, xs ++ [x], [0], list_same(a.end.tree, _, |c, in_, _| (caller_in(a.end.tree, c, in_)).holds, _, [0], at_first(), a.list))), |a, was, foreign| (r.kept.others(a, was, foreign)).fst.snd)
+            let l := w.lies;
+            let first := with_own(1, 0, s);
+            let a := appends(first, x, xs, x_, list_same(s.tree, first.tree, λ c _ there => (was(0, 0, l, c, there)).holds, xs, [0], at_first, h), λ c => bare_own(is_own_cell(1, 0, c), _, bare(c)));
+            let r := references_right(table_of(library()), library_passes, 1, 2)(s, m, at_, w, owned, _, ⟨a.end, (a.run, Refl())⟩);
+            let there := list_there(s.tree, xs, [0], h);
+            Machine_appends::mk(r.machine, r.acts, along(λ(a: Adr) => Chain(r.machine.mem, xs ++ [x])(a), chain((r.kept.cells(0, [], there, w.lies.top)).same_, flip(w.roots(0, there))), list_lies(r.world.lies, xs ++ [x], [0], list_same(a.end.tree, _, λ c in_ _ => (caller_in(a.end.tree, c, in_)).holds, _, [0], at_first, a.list))), λ a was foreign => (r.kept.others(a, was, foreign)).fst.snd)
         }
     }
 }

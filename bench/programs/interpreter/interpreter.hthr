@@ -4,16 +4,16 @@ import std::word;
 import std::data::list::buffer;
 
 fn interpreter(code: List<u32>, registers: List<u64>, n, steps: u64, fits: n.toNat() <= code.len(), all: 256 <= registers.len()) → List<u64> {
-    let mut r = Buffer::mk(registers, all);
-    let mut at: u64 = 0;
-    let mut left = steps;
+    let mut r := Buffer::mk(registers, all);
+    let mut at: u64 := 0;
+    let mut left := steps;
     // workaround: [[loop-with-two-tests-and-many-arms]]. Without the `decreases`, Heather looks for it too long.
     while at < n && 0 < left decreases left.toNat() {
-        let i = code[at];
-        let what: u8 = i.resize(8);
-        let a: u8 = (i >> 8).resize(8);
-        let b: u8 = (i >> 16).resize(8);
-        let c: u8 = (i >> 24).resize(8);
+        let i := code[at];
+        let what: u8 := i.resize(8);
+        let a: u8 := (i >> 8).resize(8);
+        let b: u8 := (i >> 16).resize(8);
+        let c: u8 := (i >> 24).resize(8);
         at := at + 1;
         left := left - 1;
         if what == 0 {

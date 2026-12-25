@@ -129,8 +129,9 @@ fn run() -> std::result::Result<(), Error> {
     let [flag, cache, old_root, old, new_root, new] = &args[..] else { return Err("expected --cache DIR OLD_ROOT OLD_FILE NEW_ROOT NEW_FILE".into()) };
     if flag != "--cache" { return Err("expected --cache".into()) }
     let read = |root: &str, file: &str| -> std::result::Result<_, Error> {
-        let (root, file) = (Path::new(root).canonicalize()?, Path::new(file).canonicalize()?);
-        let sources = files::discover_all(&[&file], &*root)?;
+        let file = Path::new(file).canonicalize()?;
+        // A folder outside of `lib` imports from it.
+        let sources = files::discover_all(&[&file], files::Roots::new(Path::new(root), &Ok("lib".into()))?)?;
         let name = sources.iter().find(|s| s.path == file).ok_or("no source")?.name.clone();
         Ok((build_files(Path::new(cache), &sources)?, name))
     };

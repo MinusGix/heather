@@ -2,7 +2,7 @@
 import std::word;
 
 fn dot(xs, ys: List<u32>, n: u64, p: n.toNat() <= xs.len(), q: n.toNat() <= ys.len()) → u64 {
-    let mut total = 0;
+    let mut total := 0;
     for i in n {
         total := total + xs[i].resize(64) * ys[i].resize(64);
     }

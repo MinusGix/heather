@@ -141,7 +141,7 @@ fn base → Mod(P) × Mod(P) { (550662630222773436695787188951685343262506034537
 theorem base_on_curve: OnCurve(base.fst, base.snd) { Refl() }
 
 // The line that touches the curve at a point meets it once more, and the mirror image of that is twice the point.
-fn slope({ p: ℕ }, x, y: Mod(p)) → Mod(p) { 3 * x ^ 2 * (2 * y).inverse }
+fn slope({ p: ℕ }, x, y: Mod(p)) → Mod(p) { 3 * x ^ 2 * (2 * y).inverse() }
 
 fn twice({ p: ℕ }, x, y: Mod(p)) → Mod(p) × Mod(p) {
     let s := slope(x, y);
@@ -161,7 +161,7 @@ theorem twice_on_curve({ p: ℕ }, prime: Prime(p), odd: 2 < p, x, y: Mod(p), he
         Inl(none) => two(none),
         Inr(none) => some(none),
     };
-    have divided: 2 * y * (2 * y).inverse = 1 := Mod::mul_inverse(prime.pos, prime.invertible(below));
+    have divided: 2 * y * (2 * y).inverse() = 1 := Mod::mul_inverse(prime.pos, prime.invertible(below));
     let s := slope(x, y);
     have tangent: 2 * y * s = 3 * x ^ 2 := {
         rw(slope);
