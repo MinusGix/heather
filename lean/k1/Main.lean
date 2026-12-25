@@ -15,7 +15,7 @@ def say (s : String) : IO Unit := do
 def main (args : List String) : IO UInt32 := do
   let path :: rest := args | throw <| .userError "usage: check FILE [STEPS [PART PARTS]]"
   let number (i default : Nat) := (rest[i]?.bind String.toNat?).getD default
-  let budget : Budget := ⟨number 0 1000000⟩
+  let budget : Budget := { steps := number 0 100000 }
   let (part, parts) := (number 1 0, number 2 1)
   let data ← IO.FS.readBinFile path
   let ds ← IO.ofExcept (Read.file data)

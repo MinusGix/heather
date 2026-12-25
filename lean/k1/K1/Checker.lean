@@ -62,6 +62,7 @@ structure Memo (D : Signature) where
   full : HashMap Nat (Machine.Full D) := {}
   /-- The values of closed terms. A table is computed once, and each of its entries too. -/
   closedDone : HashMap Expr (Machine.Done D) := {}
+  /-- Without the machine. -/
   plain : Bool := false
   plainTypes : DHashMap (Ctx × Expr × Level) fun k => { B // Conv D k.1 (.Sort k.2.2) k.2.1 B } := {}
   /-- Places that were made without variables. What is computed for them holds under all variables. -/
@@ -110,6 +111,9 @@ def plainly {α : Type} (x : M D α) : M D (Option α) := do
 
 /-- Try `x` for a while, then `y`, and then `x` to the end. -/
 def guess {α : Type} (x y : M D α) : M D α := do
+  if (← get).plain then
+    if let some r ← attempt x then return r
+    return ← y
   if let some r ← limited 3000 x then return r
   if let some r ← attempt y then return r
   x
@@ -1526,7 +1530,7 @@ partial def whnf (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Conv 
       let ⟨_, p⟩ ← whnf t.ctx _ _ h
       pure ⟨_, t.becomes c p⟩
     else do
-      let ⟨t, p⟩ ← match ← (if (← get).plain then return none else attempt (machined G T e h)) with
+      let ⟨t, p⟩ ← match ← (if !(← get).plain && ((head T).isSome || T matches .Nat) then attempt (machined G T e h) else return none) with
         | some (some r) => pure r
         | _ => force G T e h
       if let some r ← opened G t then

@@ -101,7 +101,10 @@ def fieldSorts (base : Nat) (us : List Level) (p : Nat) (G : Ctx) (n : Nat) : Li
 
 /-- How many steps one check may take. -/
 structure Budget where
+  /-- For the checker without the machine, which is quicker for most. -/
   steps : Nat
+  /-- For another try with the machine. Its steps are short. -/
+  machine : Nat := 20 * steps
 
 /-- Whether all globals so far are closed. Without the proof, the checker works too, but slower. -/
 abbrev Tidy (D : Signature) := Option (PLift D.Closed)
@@ -116,7 +119,7 @@ def Tidy.families {D : Signature} (c : Tidy D) (n : Nat) (b : IndBlock) (k : Nat
   else none
 
 def run {α : Type} (budget : Budget) {D : Signature} (c : Tidy D) (x : M D α) : Except Stop α :=
-  (x.run.run { steps := budget.steps, closed := c }).1
+  (x.run.run { steps := budget.steps, closed := c, plain := true }).1
 
 def fillInd (budget : Budget) {D : Signature} (c : Tidy D) (n k : Nat) (b : IndBlock) : Except Stop IndBlock := do
   let params ← run budget c (sorts [] b.tele)
@@ -295,7 +298,9 @@ def accept (budget : Budget) (d : Dev) (c : Tidy d.signature) (older : ∀ k, Ol
       let ⟨u, c⟩ ← formation [] t
       let ⟨h⟩ ← verify [] e t
       return ⟨a, b, ⟨u, c⟩, h⟩
-    let (p, memo) := work.run.run { steps := budget.steps, closed := c.params k, older := older k }
+    let (p, memo) := match work.run.run { steps := budget.steps, closed := c.params k, plain := true } with
+      | (.error .late, m) => work.run.run { steps := budget.machine, closed := c.params k, older := older k, types := m.types, quick := m.quick, words := m.words, ops := m.ops }
+      | r => r
     (p.map fun ⟨p⟩ => ⟨fun h => let ⟨a, b, ⟨_, c⟩, e⟩ := p; Dev.good_push (.defn r h a b c e)⟩, some ⟨k, memo⟩)
   | x => (block budget d c x, none)
 where block (budget : Budget) (d : Dev) (c : Tidy d.signature) : (x : Decl) → Except Stop (PLift (d.Good → (d.add x).Good))
@@ -413,7 +418,7 @@ def Run.next {ds : Array Decl} (r : Run ds) (h : r.n < ds.size) : Run ds :=
 private def says (ds : List Decl) : Bool := go #[] (some ⟨closed_empty⟩) ds where
   go (d : Dev) (c : Tidy d.signature) : List Decl → Bool
     | [] => c.isSome
-    | x :: xs => match (do let x ← x.fill ⟨10000⟩ d c; let _ ← (accept ⟨10000⟩ d c (x := x)).1; return x : Except Stop Decl) with
+    | x :: xs => match (do let x ← x.fill { steps := 10000 } d c; let _ ← (accept { steps := 10000 } d c (x := x)).1; return x : Except Stop Decl) with
       | .ok x => go (d.add x) (c.add x) xs
       | .error _ => false
 
