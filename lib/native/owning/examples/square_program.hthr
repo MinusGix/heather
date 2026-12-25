@@ -23,7 +23,7 @@ namespace Native {
             fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
 
             // Four pages.
-            fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 4) }
+            fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 4, InHeap::Uses::mk(false, false, false)) }
 
             theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl(), InHeap::plans_small(olds, Refl())) }
 
@@ -37,7 +37,7 @@ namespace Native {
             // **The program that Linux starts does this, or it says `out of memory`.** `code` is what the compiler makes of its routines.
             theorem program_does(code: Compiled): (InHeap::program_with(there, plans, olds, 2047, code)).Does(InHeap::new_main(code, old_main, Refl())) { InHeap::does_in_memory(code, old_main, Refl()) }
 
-            theorem program_ends(code: Compiled, args: List<Text>, o: World): AllOrOutOfMemory((0, (Output::mk(o.thing(About::output)), Errors::mk(o.thing(About::errors)))), InHeap::told(InHeap::new_main(code, old_main, Refl())(args, o)), InHeap::Room_short(there, olds, lent_from(o, [Lent::output, Lent::errors]))) { InHeap::all_or_out_of_memory(140, 141, false, 4, _, _, _, InHeap::new_main_ends(code, old_main, Refl(), args, o)) }
+            theorem program_ends(code: Compiled, args: List<Text>, o: World): AllOrOutOfMemory((0, (Output::mk(o.thing(About::output)), Errors::mk(o.thing(About::errors)))), InHeap::told(InHeap::new_main(code, old_main, Refl())(args, o)), InHeap::Room_short(there, olds, lent_from(o, [Lent::output, Lent::errors]))) { InHeap::all_or_out_of_memory(140, 141, false, 4, InHeap::Uses::mk(false, false, false), _, _, _, InHeap::new_main_ends(code, old_main, Refl(), args, o)) }
 
             // # The same with `args`
             fn main_args → Native::Routine { InHeap::main_is(140, true, [Lent::output, Lent::errors]) }
@@ -46,7 +46,7 @@ namespace Native {
 
             theorem last_words_args: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds_args)) { link(Errors::out_of_memory::native, program_of(olds_args), Refl(), (link(Errors::write::native, program_of(olds_args), Refl(), (link(write_errors::native, program_of(olds_args), Refl(), Refl()), ())), ())) }
 
-            fn there_args → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, true, 4) }
+            fn there_args → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, true, 4, InHeap::Uses::mk(false, false, false)) }
 
             fn plans_args → InHeap::Plans() { InHeap::plans_of(olds_args) }
 

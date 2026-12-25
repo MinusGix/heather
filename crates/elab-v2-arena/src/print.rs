@@ -212,6 +212,7 @@ impl Elab<'_, '_> {
                     let free = |x: &&str| !ctx.iter().any(|c| c.0.is_some_and(|n| *self.ast[n] == **x));
                     ["x", "y", "z", "u", "v", "w"].into_iter().filter(free).nth(at).map_or_else(|| format!("@{}", depth - 1 - i), str::to_owned)
                 }
+                None if self.results.contains(&i) => kept::RESULT.into(),
                 None => format!("@{}", depth - 1 - i),
             },
             Some((_, "_")) => "_".into(),
@@ -368,6 +369,7 @@ impl<'a> Printer<'a> {
     // The text and its binding power.
     fn node(&mut self, t: E, known: bool) -> (u8, String) {
         let in_full = std::mem::take(&mut self.in_full);
+        let t = if self.full { t } else { self.a.state_shown(self.m, t, self.message) };
         if !in_full && !self.full && let Some(x) = self.test(t) { return self.node(x, false) }
         let node = self.a.get(t);
         let text = match node {
@@ -983,6 +985,10 @@ impl<'a> Printer<'a> {
         {
             return format!("({}, {})", self.value(args[x], 0, first), self.value(args[y], 0, second))
         }
+        // The state of a loop is its variables, and Heather finds the proof of what it keeps.
+        if let [_, _, now, _] = args[..] && self.m.built_by(id).is_some_and(|of| Some(of) == self.m.library("std::core::loop", "Loop::KeptState")) {
+            return self.value(now, ATOM, true)
+        }
         let levels = self.at_levels(id, ls, args.len(), known);
         if let Shown::Some(parts) = &shown && levels.is_empty() && let Some(text) = self.by_dot(id, args, parts) { return text }
         let name = self.global(id) + &levels;
@@ -1450,7 +1456,7 @@ impl<'a> Printer<'a> {
             let i = (0..names.len()).find(|&i| named::steps(i, names.len()).eq(path.iter().copied()))?;
             if names[i] == "_" { return None }
             let x = self.term(x, ATOM, false);
-            return Some(format!("{x}.{}", names[i]))
+            return Some(if x == kept::RESULT { names[i].clone() } else { format!("{x}.{}", names[i]) })
         }
         None
     }

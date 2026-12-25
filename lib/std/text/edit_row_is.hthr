@@ -240,11 +240,12 @@ namespace EditRow {
         let s := Loop::run(distance::loop(row, xs, ys, room, small), (Buffer::mk(row, room), 0));
         let ⟨filled, end⟩ := ready;
         have in_row: s.k.toNat() < Succ(len(ys)) := by omega;
-        have first: IsRow(Nil, ys, put_last(s.r, s.k)) := first_row(ys, short_y, s.r, _, s.k, end, filled, put_last_is(s.r, s.k, in_row));
-        let rows := outer(row, xs, ys, room, small, short, short_y, put_last(s.r, s.k), first);
-        let r := (Loop::run(distance::loop2(row, xs, ys, room, small), (xs, (put_last(s.r, s.k), 0)))).fst;
-        have answer: (last(r, s.k)).toNat() = xs.distance(ys) := {
-            rw(last_is(r, s.k, in_row), end, rows(len(ys), by omega), take_len(ys));
+        let t := Buffer::set(_, s.r, s.k.toNat(), s.k.resize(32), in_row);
+        have first: IsRow(Nil, ys, t) := first_row(ys, short_y, s.r, _, s.k, end, filled, put_set());
+        let rows := outer(row, xs, ys, room, small, short, short_y, t, first);
+        let r := (Loop::run(distance::loop2(row, xs, ys, room, small), (xs, (t, 0)))).fst;
+        have answer: (Buffer::get(_, r, s.k.toNat(), in_row)).toNat() = xs.distance(ys) := {
+            rw(word_at(r, s.k, in_row), rows(s.k.toNat(), by omega), end, take_len(ys));
             Refl()
         };
         answer

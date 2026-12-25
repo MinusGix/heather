@@ -24,9 +24,7 @@ namespace EditRow {
             r[k] := k.resize(32);
             k := k + 1;
         }
-        if k.toNat() < Succ(len(ys)) {
-            r[k] := k.resize(32);
-        }
+        r[k] := k.resize(32);
         let mut i: u32 = 0;
         for x in xs {
             let mut corner = i;
@@ -42,7 +40,7 @@ namespace EditRow {
                 j := j + 1;
             }
         }
-        if k.toNat() < Succ(len(ys)) { r[k] } else { 0 }
+        r[k]
     }
 
     // # One row
@@ -76,18 +74,5 @@ namespace EditRow {
 
     theorem put_set({ n: ℕ }, { r: Buffer(u32, n) }, { p: ℕ }, { v: u32 }, { h: p < n }): Put(r, Buffer::set(n, r, p, v, h), p, v) { ⟨entry_here(), λ k other => entry_other(k, other)⟩ }
 
-    // What the program does with the last place, before and after the rounds.
-    fn put_last({ n: ℕ }, r: Buffer(u32, n), k: u64) → Buffer(u32, n) { if h: k.toNat() < n { Buffer::set(n, r, k.toNat(), k.resize(32), h) } else { r } }
-
-    theorem put_last_is({ n: ℕ }, r: Buffer(u32, n), k: u64, h: k.toNat() < n): Put(r, put_last(r, k), k.toNat(), k.resize(32)) {
-        Condition::if_rule(yes := λ h => Buffer::set(n, r, k.toNat(), k.resize(32), h), no := r, λ t => Put(r, t, k.toNat(), k.resize(32)), λ h => put_set(), λ no => false_elim(no(h)))
-    }
-
-    fn last({ n: ℕ }, r: Buffer(u32, n), k: u64) → u32 { if h: k.toNat() < n { r[k] } else { 0 } }
-
     theorem word_at({ n: ℕ }, r: Buffer(u32, n), k: u64, h: k.toNat() < n): (r[k]).toNat() = entry(r, k.toNat()) { entry_get() }
-
-    theorem last_is({ n: ℕ }, r: Buffer(u32, n), k: u64, h: k.toNat() < n): (last(r, k)).toNat() = entry(r, k.toNat()) {
-        Condition::if_rule(yes := λ h => r[k], no := (0: u32), λ v => v.toNat() = entry(r, k.toNat()), λ h => word_at(r, k, h), λ no => false_elim(no(h)))
-    }
 }

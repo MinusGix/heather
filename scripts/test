@@ -55,6 +55,9 @@ report_checkout() {
 }
 output= library= library_log= lint_log= lints=0 step=
 trap report_checkout EXIT
+# Without this, a run that somebody stops says that it exited 0.
+trap 'exit 143' TERM
+trap 'exit 130' INT
 
 older() { [[ $1 != "$2" && $(printf '%s\n' "$1" "$2" | sort -V | head -1) == "$1" ]]; }
 
