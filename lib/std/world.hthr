@@ -10,6 +10,7 @@ export import self::world::copy;
 export import self::world::lines;
 export import self::world::blocks;
 export import self::world::copy_lines;
+export import self::world::each_file;
 export import self::world::noted;
 export import self::world::number;
 export import self::world::terminal;

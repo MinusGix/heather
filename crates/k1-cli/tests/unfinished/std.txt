@@ -969,6 +969,7 @@ std::world::console::Screen::write_true
 std::world::console::cut_parts
 std::world::copy::copy_next
 std::world::copy_lines::Finds::print_next
+std::world::copy_lines::copy_lines::drains
 std::world::copy_lines::copy_lines::loop_is
 std::world::copy_lines::copy_lines::tells
 std::world::disk::LinuxDisk::read
@@ -978,6 +979,8 @@ std::world::disk::OpenedFile::less
 std::world::disk::StandardDisk::less
 std::world::disk::StandardDisk::opened
 std::world::disk::Thing::asked_less
+std::world::each_file::EachFile::gives_from
+std::world::each_file::EachFile::round
 std::world::error::Error::known
 std::world::error::says_another
 std::world::error::says_missing
