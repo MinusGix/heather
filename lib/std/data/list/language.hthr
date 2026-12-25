@@ -52,7 +52,7 @@ namespace Language {
     theorem or_congr<A>({ P, R, Q, S: Language(A) }, f: P ≈ R, g: Q ≈ S): P.or(Q) ≈ R.or(S) { λ w => iff_or_congr(f(w), g(w)) }
 
     theorem then_congr<A>({ P, R, Q, S: Language(A) }, f: P ≈ R, g: Q ≈ S): P.then(Q) ≈ R.then(S) {
-        λ _ => ⟨λ ⟨u, v, joined, p, q⟩ => ⟨u, v, joined, f(u).mp(p), g(v).mp(q)⟩, λ ⟨u, v, joined, p, q⟩ => ⟨u, v, joined, f(u).mpr(p), g(v).mpr(q)⟩⟩
+        λ _ => by ground(f, g)
     }
 
     theorem many_congr<A>({ P, R: Language(A) }, f: P ≈ R): P.many() ≈ R.many() {
@@ -62,7 +62,7 @@ namespace Language {
     theorem when_congr<A>({ P, R: Language(A) }, { C: Sort }, f: P ≈ R): P.when(C) ≈ R.when(C) { λ w => iff_and_congr(Iff::refl, f(w)) }
 
     theorem image_congr<A, B>({ P, R: Language(A) }, { f: List<A> → List<B> }, h: P ≈ R): P.image(f) ≈ R.image(f) {
-        λ _ => ⟨λ ⟨v, is, p⟩ => ⟨v, is, h(v).mp(p)⟩, λ ⟨v, is, p⟩ => ⟨v, is, h(v).mpr(p)⟩⟩
+        λ _ => by ground(h)
     }
 }
 
@@ -102,7 +102,7 @@ namespace Language {
     theorem many_has_nil<A>({ P: Language(A) }): P.many([]) { ⟨[], Refl(), List::each_nil⟩ }
 
     theorem when_then<A>({ P, Q: Language(A) }, { C: Sort }): P.when(C).then(Q) ≈ P.then(Q).when(C) {
-        λ _ => ⟨λ ⟨u, v, joined, ⟨c, p⟩, q⟩ => ⟨c, u, v, joined, p, q⟩, λ ⟨c, u, v, joined, p, q⟩ => ⟨u, v, joined, ⟨c, p⟩, q⟩⟩
+        λ _ => by ground
     }
 }
 

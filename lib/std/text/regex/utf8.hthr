@@ -41,7 +41,7 @@ namespace Regex {
     // The characters that `P` holds for, as bytes.
     fn Spelled(P: Char → Sort) → Language(ℕ) { λ w => ∃ c: Char, w = spelled([c]) ∧ P(c) }
 
-    theorem spelled_same({ P, Q: Char → Sort }, h: ∀ c: Char, P(c) ↔ Q(c)): Spelled(P) ≈ Spelled(Q) { λ _ => ⟨λ ⟨c, is, p⟩ => ⟨c, is, h(c).mp(p)⟩, λ ⟨c, is, q⟩ => ⟨c, is, h(c).mpr(q)⟩⟩ }
+    theorem spelled_same({ P, Q: Char → Sort }, h: ∀ c: Char, P(c) ↔ Q(c)): Spelled(P) ≈ Spelled(Q) { λ _ => by ground(h) }
 
     theorem spelling_same(n: ℕ): spelling(n).Denotes() ≈ Spelled(λ c => c.code = n) {
         rw(spelling);
