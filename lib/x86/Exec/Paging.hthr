@@ -30,21 +30,21 @@ import x86::Std::Nat;
 import x86::Std::Option;
 
 inductive FillOracle {
-    extend(table: Nat, la: Bits(64)),
-    setAccessed(table: Nat, la: Bits(64))
+    extend(table: ℕ, la: Bits(64)),
+    setAccessed(table: ℕ, la: Bits(64))
 }
 
 inductive TranslateOracle {
     noWalk,
-    cached(walk: Nat),
-    setDirty(table: Nat),
-    fault(table: Nat),
-    outsideRam(table: Nat, other: Bits(64)),
+    cached(walk: ℕ),
+    setDirty(table: ℕ),
+    fault(table: ℕ),
+    outsideRam(table: ℕ, other: Bits(64)),
     // In a guest: a page fault and where its read lands, or an answer of the second table.
-    placed(first: TranslateOracle, place: Nat),
-    nested(need: Nat, second: TranslateOracle),
-    markRefused(table, through: Nat),
-    logFull(walk: Nat),
+    placed(first: TranslateOracle, place: ℕ),
+    nested(need: ℕ, second: TranslateOracle),
+    markRefused(table, through: ℕ),
+    logFull(walk: ℕ),
     largeApic,
     wideTable
 }
@@ -70,55 +70,55 @@ namespace WalkResult {
 }
 
 namespace Tlb {
-    fn fill(p: Profile, cpu: CpuModel, r: Paging, t: Tlb, e: PageEntry, w: FillOracle) → Option<Pair<MemEvent, Tlb>> {
+    fn fill(p: Profile, cpu: CpuModel, r: Paging, t: Tlb, e: PageEntry, w: FillOracle) → Option<MemEvent × Tlb> {
         match w {
             extend(k, la) => {
-                let w <- List::get_opt(Tlb::lookup(t, r, la), k);
-                let table <- WalkResult::table_opt(w.result);
-                Paging::guardThen((! Walk::failed(Walk::next(w, cpu, r, la, e))) || (Profile::allows(p, Choice::earlyWalkFault) || beq(w.level, PageLevel::paePdpt)), (Tlb::read(false, Walk::entry(w, table, la), e), Cons(Walk::next(w, cpu, r, la, e), t)))
+                let w <- t.lookup(r, la).get_opt(k);
+                let table <- w.result.table_opt();
+                Paging::guardThen((! w.next(cpu, r, la, e).failed()) || (p.allows(Choice::earlyWalkFault) || beq(w.level, PageLevel::paePdpt)), (Tlb::read(false, w.entry(table, la), e), [w.next(cpu, r, la, e), ..t]))
             },
             setAccessed(k, la) => {
-                let w <- List::get_opt(Tlb::lookup(t, r, la), k);
-                let table <- WalkResult::table_opt(w.result);
-                Paging::guardThen((! Walk::failed(Walk::next(w, cpu, r, la, e))) && w.permissions.accessed && (! Walk::next(w, cpu, r, la, e).permissions.accessed), (Tlb::markEvent(Walk::entry(w, table, la), e, PageEntry::setAccessed), Cons(Walk::next(w, cpu, r, la, PageEntry::setAccessed(e)), t)))
+                let w <- t.lookup(r, la).get_opt(k);
+                let table <- w.result.table_opt();
+                Paging::guardThen((! w.next(cpu, r, la, e).failed()) && w.permissions.accessed && (! w.next(cpu, r, la, e).permissions.accessed), (Tlb::markEvent(w.entry(table, la), e, PageEntry::setAccessed), [w.next(cpu, r, la, e.setAccessed()), ..t]))
             }
         }
     }
 
-    fn consult(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, la: Bits(64), acc: Access, t: Tlb, w: Walk) → Option<Pair<Translation, Tlb>> {
-        match Walk::faultCause(w, r, acc) {
-            Some(cause) => Paging::guardThen(if Walk::failed(w) { Access::isFetch(acc) || Walk::pinned(w, r) } else { Profile::allows(p, Choice::spuriousPageFault) && Walk::keeps(w, Walk::part(r, la, acc)) }, (Translation::pageFault(cause), Tlb::noteFault(t, r, la, acc))),
+    fn consult(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, la: Bits(64), acc: Access, t: Tlb, w: Walk) → Option<Translation × Tlb> {
+        match w.faultCause(r, acc) {
+            Some(cause) => Paging::guardThen(if w.failed() { acc.isFetch() || w.pinned(r) } else { p.allows(Choice::spuriousPageFault) && w.keeps(Walk::part(r, la, acc)) }, (Translation::pageFault(cause), t.noteFault(r, la, acc))),
             None => match w.result {
-                page(page) => Paging::guardThen(Walk::keeps(w, Walk::part(r, la, acc)) && Walk::permits(w, r, acc) && (page.dirty || (! Access::needsDirty(acc)) || Tlb::staysClean(cpu, page)), (Walk::address(w, page, isRam, la), t)),
+                page(page) => Paging::guardThen(w.keeps(Walk::part(r, la, acc)) && w.permits(r, acc) && (page.dirty || (! acc.needsDirty()) || Tlb::staysClean(cpu, page)), (w.address(page, isRam, la), t)),
                 table(table) => Paging::guardThen(! (table.writeBack && isRam(table.base)), (Translation::unmodelled, t)),
                 failed(_) => None
             }
         }
     }
 
-    fn translate(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, la: Bits(64), acc: Access, t: Tlb, e: PageEntry, x: TranslateOracle) → Option<Pair<Option<MemEvent>, Pair<Translation, Tlb>>> {
+    fn translate(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, la: Bits(64), acc: Access, t: Tlb, e: PageEntry, x: TranslateOracle) → Option<Option<MemEvent> × Translation × Tlb> {
         match x {
             noWalk => Paging::guardThen(! r.cr0.pg, (None, (Tlb::unpagedAddress(isRam, r, la), t))),
             cached(k) => {
-                let w <- List::get_opt(Tlb::lookup(t, r, la), k);
+                let w <- t.lookup(r, la).get_opt(k);
                 let y <- consult(p, cpu, isRam, r, la, acc, t, w);
                 Option::pure((None, (y.fst, y.snd)))
             },
             setDirty(k) => {
-                let w <- List::get_opt(Tlb::lookup(t, r, la), k);
-                let table <- WalkResult::table_opt(w.result);
-                let page <- WalkResult::page_opt(Walk::next(w, cpu, r, la, PageEntry::setDirty(e)).result);
-                Paging::guardThen(Access::needsDirty(acc) && (! PageEntry::dirty(e)) && Walk::permits(Walk::next(w, cpu, r, la, PageEntry::setDirty(e)), r, acc), (Some(Tlb::markEvent(Walk::entry(w, table, la), e, PageEntry::setDirty)), (Walk::address(Walk::next(w, cpu, r, la, PageEntry::setDirty(e)), page, isRam, la), Cons(Walk::next(w, cpu, r, la, PageEntry::setDirty(e)), t))))
+                let w <- t.lookup(r, la).get_opt(k);
+                let table <- w.result.table_opt();
+                let page <- w.next(cpu, r, la, e.setDirty()).result.page_opt();
+                Paging::guardThen(acc.needsDirty() && (! e.dirty()) && w.next(cpu, r, la, e.setDirty()).permits(r, acc), (Some(Tlb::markEvent(w.entry(table, la), e, PageEntry::setDirty)), (w.next(cpu, r, la, e.setDirty()).address(page, isRam, la), [w.next(cpu, r, la, e.setDirty()), ..t])))
             },
             fault(k) => {
-                let w <- List::get_opt(Tlb::lookup(t, r, la), k);
-                let table <- WalkResult::table_opt(w.result);
-                let cause <- Walk::faultCause(Walk::next(w, cpu, r, la, e), r, acc);
-                Option::pure((Some(Tlb::read(! Access::isFetch(acc), Walk::entry(w, table, la), e)), (Translation::pageFault(cause), Tlb::noteFault(t, r, la, acc))))
+                let w <- t.lookup(r, la).get_opt(k);
+                let table <- w.result.table_opt();
+                let cause <- w.next(cpu, r, la, e).faultCause(r, acc);
+                Option::pure((Some(Tlb::read(! acc.isFetch(), w.entry(table, la), e)), (Translation::pageFault(cause), t.noteFault(r, la, acc))))
             },
             outsideRam(k, other) => {
-                let w <- List::get_opt(Tlb::lookup(t, r, other), k);
-                let table <- WalkResult::table_opt(w.result);
+                let w <- t.lookup(r, other).get_opt(k);
+                let table <- w.result.table_opt();
                 Paging::guardThen(! (table.writeBack && isRam(table.base)), (None, (Translation::unmodelled, t)))
             },
             placed(_, _) => None,
@@ -130,13 +130,13 @@ namespace Tlb {
         }
     }
 
-    fn setDirty(p: Profile, cpu: CpuModel, r: Paging, la: Bits(64), acc: Access, t: Tlb, e: PageEntry, j, k: Nat) → Option<Pair<MemEvent, Tlb>> {
-        let old <- List::get_opt(Tlb::lookup(t, r, la), j);
-        let page <- WalkResult::page_opt(old.result);
-        let w <- List::get_opt(Tlb::lookup(t, r, la), k);
-        let table <- WalkResult::table_opt(w.result);
-        let now <- WalkResult::page_opt(Walk::next(w, cpu, r, la, e).result);
-        Paging::guardThen(Profile::allows(p, Tlb::marking(Walk::next(w, cpu, r, la, PageEntry::setDirty(e)), r, acc)) && Access::needsDirty(acc) && Option::isNone(Walk::faultCause(old, r, acc)) && Walk::keeps(old, Walk::part(r, la, acc)) && (! (page.dirty && old.permissions.accessed)) && w.permissions.accessed && Tlb::markable(cpu, r, acc, e), (Tlb::markEvent(Walk::entry(w, table, la), e, PageEntry::setDirty), Tlb::afterSetDirty(t, old, page, w.level, now)))
+    fn setDirty(p: Profile, cpu: CpuModel, r: Paging, la: Bits(64), acc: Access, t: Tlb, e: PageEntry, j, k: ℕ) → Option<MemEvent × Tlb> {
+        let old <- t.lookup(r, la).get_opt(j);
+        let page <- old.result.page_opt();
+        let w <- t.lookup(r, la).get_opt(k);
+        let table <- w.result.table_opt();
+        let now <- w.next(cpu, r, la, e).result.page_opt();
+        Paging::guardThen(p.allows(Tlb::marking(w.next(cpu, r, la, e.setDirty()), r, acc)) && acc.needsDirty() && old.faultCause(r, acc).isNone() && old.keeps(Walk::part(r, la, acc)) && (! (page.dirty && old.permissions.accessed)) && w.permissions.accessed && Tlb::markable(cpu, r, acc, e), (Tlb::markEvent(w.entry(table, la), e, PageEntry::setDirty), t.afterSetDirty(old, page, w.level, now)))
     }
 }
 
@@ -153,7 +153,7 @@ inductive AcceptOracle {
 }
 
 namespace Paging {
-    fn accept(p: Profile, r: Regs, a: Apic, x: AcceptOracle) → Option<Pair<Accepted, Apic>> {
+    fn accept(p: Profile, r: Regs, a: Apic, x: AcceptOracle) → Option<Accepted × Apic> {
         match x {
             init => guardThen(Regs::takes(r, a, Arrival::init) && a.initPending, (Accepted::init, Apic::afterInit(a))),
             ignoredInit => guardThen(Regs::takes(r, a, Arrival::init) && Virt::isBare(r.virt) && r.nmiBlocked && a.initPending, (Accepted::ignoredInit, a with { initPending = false })),

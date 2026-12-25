@@ -35,11 +35,11 @@ inductive FloatRead {
 }
 
 namespace FloatRead {
-    fn bits(r: FloatRead) → Nat {
+    fn bits(r: FloatRead) → ℕ {
         match r {
             nowhere => 0,
-            source(_, w, _) => Span::bits(w),
-            scalar(s, _) => Size::bits(s.lane)
+            source(_, w, _) => w.bits(),
+            scalar(s, _) => s.lane.bits()
         }
     }
 
@@ -56,43 +56,43 @@ namespace FloatRead {
 record FloatAsk {
     from: FloatRead,
     rounding: Rounding,
-    lanes: List<Nat>,
-    widths: List<Nat>,
-    n: Nat,
-    w: Nat,
+    lanes: List<ℕ>,
+    widths: List<ℕ>,
+    n: ℕ,
+    w: ℕ,
     rest: Words(widths) → Bits(n),
-    each: Words(widths) → Bits(FloatRead::bits(from)) → Mxcsr → Nat → FloatResult(w),
+    each: Words(widths) → Bits(from.bits()) → Mxcsr → ℕ → FloatResult(w),
     // Half precision may raise more than its results say.
-    wide: beq(w, 16) == false,
+    wide: beq(w, 16) = false,
     // The exceptions that were raised before make no difference.
-    steady: (t: Words(widths), y: Bits(FloatRead::bits(from)), c: Mxcsr, i: Nat) → each(t, y, Mxcsr::settings(c), i) == each(t, y, c, i)
+    steady: (t: Words(widths), y: Bits(from.bits()), c: Mxcsr, i: ℕ) → each(t, y, c.settings(), i) = each(t, y, c, i)
 }
 
 namespace Mxcsr {
     // No exception of a vector instruction faults. The ABI starts a program this way.
-    fn masksAll(c: Mxcsr) → Bool { List::all(FloatException::all, Table::get(c.masked)) }
+    fn masksAll(c: Mxcsr) → Bool { FloatException::all.all(c.masked.get()) }
 }
 
 namespace FloatLanes {
     // The result, where `c` is MXCSR: `each` in some lanes, and `rest` in the others.
-    fn result({ widths: List<Nat> }, { n, w, k: Nat }, lanes: List<Nat>, rest: Words(widths) → Bits(n), each: Words(widths) → Bits(k) → Mxcsr → Nat → FloatResult(w), c: Mxcsr) → Words(Cons(k, widths)) → Bits(n) { |t| Lanes::setLanes(rest(t.snd), List::zip(lanes, List::map(|i| (each(t.snd, t.fst, c, i)).value, lanes))) }
+    fn result({ widths: List<ℕ> }, { n, w, k: ℕ }, lanes: List<ℕ>, rest: Words(widths) → Bits(n), each: Words(widths) → Bits(k) → Mxcsr → ℕ → FloatResult(w), c: Mxcsr) → Words([k, ..widths]) → Bits(n) { λ t => Lanes::setLanes(rest(t.snd), lanes.zip(List::map(λ i => (each(t.snd, t.fst, c, i)).value, lanes))) }
 }
 
 namespace FloatAsk {
-    fn value(a: FloatAsk, c: Mxcsr, y: Bits(FloatRead::bits(a.from)), t: Words(a.widths)) → Bits(a.n) { Made::by (widths := Cons(FloatRead::bits(a.from), a.widths), FloatLanes::result(a.lanes, a.rest, a.each, Rounding::apply(c, a.rounding)), (y, t)) }
+    fn value(a: FloatAsk, c: Mxcsr, y: Bits(a.from.bits()), t: Words(a.widths)) → Bits(a.n) { Made::by (widths := [a.from.bits(), ..a.widths], FloatLanes::result(a.lanes, a.rest, a.each, Rounding::apply(c, a.rounding)), (y, t)) }
 }
 
 // How two numbers compare.
 namespace FloatOrder {
-    fn compared(p: SsePrecision, c: Mxcsr, x, y: Bits(Size::bits(Precision::lane(SsePrecision::precision(p))))) → FloatOrder {
-        let t = Precision::format(SsePrecision::precision(p));
-        Ieee::compare(Ieee::unpack(t, c, Bits::zext(FloatFormat::width(t), x)), Ieee::unpack(t, c, Bits::zext(FloatFormat::width(t), y)))
+    fn compared(p: SsePrecision, c: Mxcsr, x, y: Bits(p.precision().lane().bits())) → FloatOrder {
+        let t := p.precision().format();
+        Ieee::compare(Ieee::unpack(t, c, Bits::zext(t.width(), x)), Ieee::unpack(t, c, Bits::zext(t.width(), y)))
     }
 
-    theorem same_as(p: SsePrecision, c: Mxcsr): Sigma(|g: (x, y: Bits(Size::bits(Precision::lane(SsePrecision::precision(p))))) → FloatOrder| (x, y: Bits(Size::bits(Precision::lane(SsePrecision::precision(p))))) → g(x, y) == compared(p, c, x, y)) { (compared(p, c), |_, _| Refl()) }
+    theorem same_as(p: SsePrecision, c: Mxcsr): Sigma(λ(g: (x, y: Bits(p.precision().lane().bits())) → FloatOrder) => (x, y: Bits(p.precision().lane().bits())) → g(x, y) = compared(p, c, x, y)) { (compared(p, c), λ _ _ => Refl()) }
 
     // The same, folded as in `Made`.
-    fn seen(p: SsePrecision, c: Mxcsr, x, y: Bits(Size::bits(Precision::lane(SsePrecision::precision(p))))) → FloatOrder { (same_as(p, c)).fst(x, y) }
+    fn seen(p: SsePrecision, c: Mxcsr, x, y: Bits(p.precision().lane().bits())) → FloatOrder { (same_as(p, c)).fst(x, y) }
 
-    theorem seen_is(p: SsePrecision, c: Mxcsr, x, y: Bits(Size::bits(Precision::lane(SsePrecision::precision(p))))): seen(p, c, x, y) == compared(p, c, x, y) { (same_as(p, c)).snd(x, y) }
+    theorem seen_is(p: SsePrecision, c: Mxcsr, x, y: Bits(p.precision().lane().bits())): seen(p, c, x, y) = compared(p, c, x, y) { (same_as(p, c)).snd(x, y) }
 }

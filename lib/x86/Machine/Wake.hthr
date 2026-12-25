@@ -32,7 +32,7 @@ namespace Apic {
 
 namespace Processor {
     // An interrupt is requested that setting IF would let in.
-    fn maskedPending(c: Processor) → Bool { Option::isSome(c.apic.extIntPending) || Option::any(|v| (! Regs::masks(c.regs, v)) && Apic::promises(c.apic, v), Apic::deliverable(c.apic)) }
+    fn maskedPending(c: Processor) → Bool { c.apic.extIntPending.isSome() || Option::any(λ v => (! Regs::masks(c.regs, v)) && c.apic.promises(v), c.apic.deliverable()) }
 
     // The processor still waits, though the interrupt it asked to be woken by is there.
     fn wakeDue(c: Processor) → Bool {
@@ -53,24 +53,24 @@ namespace Status {
 }
 
 namespace Memory {
-    fn nonTemporalCount({ n: Nat }, m: Memory<Fin(n)>, a: Agent<Fin(n)>) → Nat { List::length(List::filter(BufferEntry::isWrite(StoreKind::nonTemporal), Table::get(m.buffer, a))) }
+    fn nonTemporalCount({ n: ℕ }, m: Memory<Fin(n)>, a: Agent<Fin(n)>) → ℕ { List::filter(BufferEntry::isWrite(StoreKind::nonTemporal), m.buffer.get(a)).length() }
 }
 
 namespace Label {
     // Processor `i` loads from `line`, and not from its buffer.
-    fn loads({ n: Nat }, m: Memory<Fin(n)>, i: Fin(n), line: Loc, u: Label(n)) → Bool {
+    fn loads({ n: ℕ }, m: Memory<Fin(n)>, i: Fin(n), line: Loc, u: Label(n)) → Bool {
         match u {
-            processor(j, memory(load(bytes))) => beq(j, i) && Address::overlap(Bytes::loc(bytes), line) && Memory::avoids(m, Agent::processor(i), Bytes::loc(bytes)),
-            processor(j, speculative(load(bytes))) => beq(j, i) && Address::overlap(Bytes::loc(bytes), line) && Memory::avoids(m, Agent::processor(i), Bytes::loc(bytes)),
+            processor(j, memory(load(bytes))) => beq(j, i) && Address::overlap(bytes.loc(), line) && m.avoids(Agent::processor(i), bytes.loc()),
+            processor(j, speculative(load(bytes))) => beq(j, i) && Address::overlap(bytes.loc(), line) && m.avoids(Agent::processor(i), bytes.loc()),
             _ => false
         }
     }
 
     // A locked update or a buffered store, not a non-temporal one, of a processor other than `i`
     // reaches memory.
-    fn remoteWrite({ n: Nat }, before, after: Memory<Fin(n)>, i: Fin(n), u: Label(n)) → Bool {
+    fn remoteWrite({ n: ℕ }, before, after: Memory<Fin(n)>, i: Fin(n), u: Label(n)) → Bool {
         match u {
-            memory(processor(j)) => bne(j, i) && beq(Memory::nonTemporalCount(after, Agent::processor(j)), Memory::nonTemporalCount(before, Agent::processor(j))),
+            memory(processor(j)) => bne(j, i) && beq(after.nonTemporalCount(Agent::processor(j)), before.nonTemporalCount(Agent::processor(j))),
             processor(j, memory(rmw(lock, _))) => bne(j, i),
             _ => false
         }
@@ -79,4 +79,4 @@ namespace Label {
 
 // Since its last MONITOR before `now`, processor `i` loaded from the line, and then another
 // processor changed it. Other writes may be missed, against SDM 3A 11.10.4 and APM 3 MWAIT.
-fn MonitorTriggered({ n: Nat }, state: Nat → X86Machine(n), label: Nat → Label(n), i: Fin(n), now: Nat) → Sort { Sigma(|line: Loc| Sigma(|t: Nat| Sigma(|u: Nat| Sigma(|a: PAddr| Pair<(v: Nat) → Le(t, v) → Le(v, now) → Table::get(state(v).processors, i).regs.monitored == line, Pair<Label::loads(state(t).mem, i, line, label(t)) == true, Pair<Le(t, u), Pair<Lt(u, now), Pair<Label::remoteWrite(state(u).mem, state(u + 1).mem, i, label(u)) == true, Pair<Member<_>(a, line), ¬(Table::get(state(u + 1).mem.contents, a) == Table::get(state(u).mem.contents, a))>>>>>>)))) }
+fn MonitorTriggered({ n: ℕ }, state: ℕ → X86Machine(n), label: ℕ → Label(n), i: Fin(n), now: ℕ) → Sort { Sigma(λ(line: Loc) => Sigma(λ(t: ℕ) => Sigma(λ(u: ℕ) => Sigma(λ(a: PAddr) => ((v: ℕ) → Le(t, v) → Le(v, now) → state(v).processors.get(i).regs.monitored = line) × Label::loads(state(t).mem, i, line, label(t)) × Le(t, u) × Lt(u, now) × Label::remoteWrite(state(u).mem, state(u + 1).mem, i, label(u)) × Member<_>(a, line) × ¬(state(u + 1).mem.contents.get(a) = state(u).mem.contents.get(a)))))) }

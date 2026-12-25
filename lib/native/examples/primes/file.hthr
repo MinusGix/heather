@@ -39,7 +39,7 @@ namespace Native {
 
     fn primes_program → Standalone { Standalone::in_one(Target::usual, usual_rules, primes_parts, main_on::native.routine.name, heap_words, [Lent::output, Lent::errors], true) }
 
-    fn program → Program() { program_of(primes_program.parts) }
+    fn program → Program { program_of(primes_program.parts) }
 
     theorem has_write: LinkedCode(_, _, write::native, program) { link(write::native, program, Refl(), Refl()) }
 
@@ -82,7 +82,7 @@ namespace Native {
     theorem has_main_on: LinkedCode(_, _, main_on::native, program) { link(main_on::native, program, Refl(), (has_new_room, (has_print_in_room, (has_write_errors, ())))) }
 
     // How the routine returns for the function's result `r`.
-    fn Comes(xs: List<u64>, o: World, r: Pair<u8, Pair<Output, Errors>>) → Sort { Returns(program)(primes_program.routine, (xs, (o.thing(About::output), (o.thing(About::errors), ()))), Inl((r.fst, (r.snd.fst.thing, (r.snd.snd.thing, ()))))) }
+    fn Comes(xs: List<u64>, o: World, r: u8 × Output × Errors) → Sort { Returns(program)(primes_program.routine(), (xs, (o.thing(About::output), (o.thing(About::errors), ()))), Inl((r.fst, (r.snd.fst.thing, (r.snd.snd.thing, ()))))) }
 
     theorem main_on_comes(xs: List<u64>, long: xs.len() = 8192, o: World): Comes(xs, o, main_on(xs, long, Output::mk(o.thing(About::output)), Errors::mk(o.thing(About::errors)))) {
         have small: xs.len() < pow(2, 64) := {
@@ -99,10 +99,10 @@ namespace Native {
 
     // What `main` in `primes.hthr` says: the status is 0, the output is as it leaves it, and
     // nothing is written to the errors.
-    fn primes_main → primes_program.Main { λ _ => ending(main) }
+    fn primes_main → primes_program.Main() { λ _ => ending(main) }
 
     // The compiled `main_on` gives what `main` says, whatever is in the memory.
     theorem primes_does: primes_program.Does(primes_main) { does_what(main, main_on_right) }
 
-    fn outcome → Nat { primes_program.outcome }
+    fn outcome → ℕ { primes_program.outcome() }
 }

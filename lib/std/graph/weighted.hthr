@@ -12,8 +12,8 @@ struct Weighted<V: Compare> {
 // The weights along the path from `a` through `via`, added up.
 fn Weighted::cost<V: Compare>(g: Weighted<V>, a: V, via: List<V>) → ℕ {
     match via generalizing (a) {
-        Nil => 0,
-        Cons(x, _) with (rest) => g.weight(a, x) + rest(x)
+        [] => 0,
+        [x, .._] with (rest) => g.weight(a, x) + rest(x)
     }
 }
 
@@ -25,13 +25,13 @@ fn Distance<V: Compare>(g: Weighted<V>, a, b: V, d: ℕ) → Sort { Costs(g, a, 
 
 theorem Weighted::cost_append<V: Compare>(g: Weighted<V>, a, b: V, xs, ys: List<V>): Path(g.graph, a, xs, b) → g.cost(a, xs ++ ys) = g.cost(a, xs) + g.cost(b, ys) {
     match xs generalizing (a) {
-        Nil => λ p => by ground(Weighted::cost, List::append, p),
-        Cons(x, _) with (ih) => λ p => by ground(Weighted::cost, List::append, ih(x, p.right))
+        [] => λ p => by ground(Weighted::cost, List::append, p),
+        [x, .._] with (ih) => λ p => by ground(Weighted::cost, List::append, ih(x, p.right))
     }
 }
 
 namespace Costs<V: Compare> {
-    theorem refl(g: Weighted<V>, a: V): Costs(g, a, a, 0) { ⟨Nil, Refl(), Refl()⟩ }
+    theorem refl(g: Weighted<V>, a: V): Costs(g, a, a, 0) { ⟨[], Refl(), Refl()⟩ }
 
     theorem edge(g: Weighted<V>, { a, b: V }, h: g.graph.edge(a, b)): Costs(g, a, b, g.weight(a, b)) { ⟨[b], ⟨h, Refl()⟩, by omega⟩ }
 

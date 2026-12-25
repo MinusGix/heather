@@ -20,7 +20,7 @@ fn DecEq::cases<A>(inst d: DecEq<A>, a, b: A, R: Bool → Sort, yes: a = b → R
 /// The instance for a type that has a test, if one can go on after it in this way.
 fn DecEq::of<A>(test: A → A → Bool, cases: (a, b: A) → (R: Bool → Sort) → (a = b → R(true)) → (¬(a = b) → R(false)) → R(test(a, b))) → DecEq<A> {
     DecEq::mk(
-        λ a b => cases(a, b, λ _ => Or<a = b, ¬(a = b)>, λ p => Inl(p), λ n => Inr(n)),
+        λ a b => cases(a, b, λ _ => a = b ∨ ¬(a = b), λ p => Inl(p), λ n => Inr(n)),
         test,
         λ a b => cases(a, b, λ bit => Reflects((a = b), bit), λ p => ⟨λ _ => p, λ no => impossible_tf(no)⟩, λ n => ⟨λ yes => impossible_ft(yes), λ _ => n⟩)
     )
@@ -28,7 +28,7 @@ fn DecEq::of<A>(test: A → A → Bool, cases: (a, b: A) → (R: Bool → Sort) 
 
 /// Two values are equal if this function gives equal answers for them.
 fn DecEq::along<A, B: DecEq>(f: A → B, inj: (x, y: A) → f(x) = f(y) → x = y) → DecEq<A> {
-    DecEq::of(λ x y => B.eq_bit(f(x), f(y)), λ x y R yes no => DecEq::cases(f(x), f(y), R, λ e => yes(inj(x, y, e)), λ n => no(λ e => n(J(|z: A, q: x = z| f(x) = f(z), Refl(), e)))))
+    DecEq::of(λ x y => B.eq_bit(f(x), f(y)), λ x y R yes no => DecEq::cases(f(x), f(y), R, λ e => yes(inj(x, y, e)), λ n => no(λ e => n(J(λ(z: A, q: x = z) => f(x) = f(z), Refl(), e)))))
 }
 
 /// `if a = b` for the values of any type that has `DecEq`.

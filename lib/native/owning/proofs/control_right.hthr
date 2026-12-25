@@ -30,39 +30,39 @@ import self::control_says;
 namespace Native {
     namespace Owning {
         namespace InHeap {
-            theorem types_listed(us: List<Ty>): (v: Vals(us)) → types(listed(us)(v)) == us {
+            theorem types_listed(us: List<Ty>): (v: Vals(us)) → types(listed(us)(v)) = us {
                 match us {
-                    Nil => |_| Refl(),
-                    Cons(u, us) with (ih) => |v| mapped(|us: List<Ty>| Cons(u, us), ih(v.snd))
+                    [] => λ _ => Refl(),
+                    [u, ..us] with (ih) => λ v => mapped(λ(us: List<Ty>) => [u, ..us], ih(v.snd))
                 }
             }
 
             // # A label of ours
-            theorem own_heap(b: Bool, now: Now, h: List<Nat>): heap_for(b, now) == Some(h) → h == now.heap {
+            theorem own_heap(b: Bool, now: Now, h: List<ℕ>): heap_for(b, now) = Some(h) → h = now.heap {
                 match b {
-                    true => |no| Option::none_ne_some(h, no, _),
-                    false => |is| (Option::some_inj(_, _, is)).symm
+                    true => λ no => Option::none_ne_some(h, no, _),
+                    false => λ is => (Option::some_inj(_, _, is)).symm
                 }
             }
 
-            theorem more_labels(l: Label, ls: List<Label>, vals, t: Table<Value>, one: Label_fits(l, vals, t), fits: Labels_fit(ls, vals, t)): Labels_fit(Cons(l, ls), vals, t) {
-                |n| match n {
-                    Zero => one,
-                    Succ(n) => fits(n)
+            theorem more_labels(l: Label, ls: List<Label>, vals, t: Table<Value>, one: Label_fits(l, vals, t), fits: Labels_fit(ls, vals, t)): Labels_fit([l, ..ls], vals, t) {
+                λ n => match n {
+                    0 => one,
+                    n + 1 => fits(n)
                 }
             }
 
-            theorem labels_later({ ls: List<Label> }, { vals, vals2, t, u: Table<Value> }, fits: Labels_fit(ls, vals, t), more: vals.size <= vals2.size, g: Grows(t, u)): Labels_fit(ls, vals2, u) { |n| label_later(fits(n), more, g) }
+            theorem labels_later({ ls: List<Label> }, { vals, vals2, t, u: Table<Value> }, fits: Labels_fit(ls, vals, t), more: vals.size <= vals2.size, g: Grows(t, u)): Labels_fit(ls, vals2, u) { λ n => label_later(fits(n), more, g) }
 
-            theorem spends_free(now: Now, vs: List<Nat>, by: Nat, v: Nat): is_spent(spends(now, vs, by), v) == false → is_spent(now, v) == false {
+            theorem spends_free(now: Now, vs: List<ℕ>, by: ℕ, v: ℕ): is_spent(spends(now, vs, by), v) = false → is_spent(now, v) = false {
                 match vs {
-                    Nil => |is| is,
-                    Cons(x, vs) with (ih) => |is| ih((not_in_cons(x, _, v, is)).snd)
+                    [] => λ is => is,
+                    [x, ..vs] with (ih) => λ is => ih((not_in_cons(x, _, v, is)).snd)
                 }
             }
 
             // # What is due after a step is due before it
-            theorem good_back<X>({ C: Heap_code }, { D: Does() }, { A: Around::<X>(C, D) }, { now, next: Now }, { vals, t, u: Table<Value> }, { who, names: Names() }, { bs, after: Contents() }, { ls: List<Label> }, { outs: Ways() }, { goes: Left(outs) → Sort }, { asks: Wanted → Outside() → Sort }, g: Grows(t, u), fits: Labels_fit(ls, vals, t), s: Stayed(now, next, who, names, bs, after, vals.size), k: Nat, ys: List<Value>, h: Good_end(A, next, u, names, after, ls, outs, goes, asks)(k, ys)): Good_end(A, now, t, who, bs, ls, outs, goes, asks)(k, ys) {
+            theorem good_back<X>({ C: Heap_code }, { D: Does }, { A: Around::<X>(C, D) }, { now, next: Now }, { vals, t, u: Table<Value> }, { who, names: Names }, { bs, after: Contents }, { ls: List<Label> }, { outs: Ways }, { goes: Left(outs) → Sort }, { asks: Wanted → Outside → Sort }, g: Grows(t, u), fits: Labels_fit(ls, vals, t), s: Stayed(now, next, who, names, bs, after, vals.size), k: ℕ, ys: List<Value>, h: Good_end(A, next, u, names, after, ls, outs, goes, asks)(k, ys)): Good_end(A, now, t, who, bs, ls, outs, goes, asks)(k, ys) {
                 match h {
                     Inl(left) => Inl(⟨left.witness, (left.proof.fst, ⟨left.proof.snd.witness, (left.proof.snd.proof.fst, handed_back(g, fits(k), s, left.proof.snd.proof.snd))⟩)⟩),
                     Inr(out) => Inr(out)
@@ -70,74 +70,74 @@ namespace Native {
             }
 
             // Behind the label, for the values `v` of the types `us`.
-            theorem arrive_typed<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents(), given: List<Nat>, now: Now, { ts: Scope() }, e: Env(ts), t: Table<Value>, m: X, s: In_step(C, H, was, given, now, e.vals, t, m), keeps: List<Nat>, heap: Option<List<Nat>>, own: (h: List<Nat>) → heap == Some(h) → h == now.heap, now2: Now, size: now2.size == now.size, same_heap: now2.heap == now.heap, places: now2.places == now.places, lent: now2.lent == now.lent, things: now2.things == now.things, spent: (v: Nat) → is_spent(now2, v) == false → is_spent(now, v) == false, us: List<Ty>, v: Vals(us), ys: List<Value>, h: Handed(C, H, was, given, now, t, s.who, s.bs, Label::mk(keeps, heap), listed(us)(v), ys)): Arrived(C, H, was, given, now, behind(C, Label::mk(keeps, heap), us, ts.size, now2), e.vals, t, (push_vals(us)(ts, e, v)).vals, Table::push_all(ys)(t), h.m, s.who, s.bs) {
-                let l = Label::mk(keeps, heap);
-                let a = arrive(C, H, was, given, now, e.vals, t, m, s, keeps, heap, own, now2, size, same_heap, places, lent, things, spent, listed(us)(v), ys, h);
-                let u = Table::push_all(ys)(t);
-                let a1 = carry(|w: List<Ty>| Arrived(C, H, was, given, now, behind(C, l, w, e.vals.size, now2), e.vals, t, Table::push_all(listed(us)(v))(e.vals), u, h.m, s.who, s.bs), _, _, types_listed(us)(v), a);
-                let a2 = carry(|n: Nat| Arrived(C, H, was, given, now, behind(C, l, us, n, now2), e.vals, t, Table::push_all(listed(us)(v))(e.vals), u, h.m, s.who, s.bs), _, _, env_size(e), a1);
-                carry(|w: Table<Value>| Arrived(C, H, was, given, now, behind(C, l, us, ts.size, now2), e.vals, t, w, u, h.m, s.who, s.bs), _, _, (pushed_vals(us)(ts, e, v)).symm, a2)
+            theorem arrive_typed<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents, given: List<ℕ>, now: Now, { ts: Scope }, e: Env(ts), t: Table<Value>, m: X, s: In_step(C, H, was, given, now, e.vals, t, m), keeps: List<ℕ>, heap: Option<List<ℕ>>, own: (h: List<ℕ>) → heap = Some(h) → h = now.heap, now2: Now, size: now2.size = now.size, same_heap: now2.heap = now.heap, places: now2.places = now.places, lent: now2.lent = now.lent, things: now2.things = now.things, spent: (v: ℕ) → is_spent(now2, v) = false → is_spent(now, v) = false, us: List<Ty>, v: Vals(us), ys: List<Value>, h: Handed(C, H, was, given, now, t, s.who, s.bs, Label::mk(keeps, heap), listed(us)(v), ys)): Arrived(C, H, was, given, now, behind(C, Label::mk(keeps, heap), us, ts.size, now2), e.vals, t, (push_vals(us)(ts, e, v)).vals, Table::push_all(ys)(t), h.m, s.who, s.bs) {
+                let l := Label::mk(keeps, heap);
+                let a := arrive(C, H, was, given, now, e.vals, t, m, s, keeps, heap, own, now2, size, same_heap, places, lent, things, spent, listed(us)(v), ys, h);
+                let u := Table::push_all(ys)(t);
+                let a1 := carry(λ(w: List<Ty>) => Arrived(C, H, was, given, now, behind(C, l, w, e.vals.size, now2), e.vals, t, Table::push_all(listed(us)(v))(e.vals), u, h.m, s.who, s.bs), _, _, types_listed(us)(v), a);
+                let a2 := carry(λ(n: ℕ) => Arrived(C, H, was, given, now, behind(C, l, us, n, now2), e.vals, t, Table::push_all(listed(us)(v))(e.vals), u, h.m, s.who, s.bs), _, _, env_size(e), a1);
+                carry(λ(w: Table<Value>) => Arrived(C, H, was, given, now, behind(C, l, us, ts.size, now2), e.vals, t, w, u, h.m, s.who, s.bs), _, _, (pushed_vals(us)(ts, e, v)).symm, a2)
             }
 
             // # One after another
-            theorem block_at<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), us: List<Ty>, first: Code(Cons(us, outs), ts), then: Code(outs, Table::push_all(us)(ts)), a: Right_for(A, Cons(us, outs), ts, first), b: Right_for(A, outs, Table::push_all(us)(ts), then)): Right_at(A, outs, ts, Code::block(outs, ts, us, first, then), block_here(C, ts.size, us, older_than(ts.size, way_used(used_on_ways(A.plans, Cons(us, outs), ts, first), 0)), changes(A.plans, Cons(us, outs), ts, first), |v| mentions(v, outs, Table::push_all(us)(ts), then), place(C, A.plans, A.mine, Cons(us, outs), ts, first), place(C, A.plans, A.mine, outs, Table::push_all(us)(ts), then))) {
-                |ls, long, now, d, is, e, t, m, s, fits, gets| {
-                    let used = older_than(ts.size, way_used(used_on_ways(A.plans, Cons(us, outs), ts, first), 0));
-                    let over_ = done(ls, |v| mentions(v, outs, Table::push_all(us)(ts), then), now, now.ours);
-                    let keeps = without(without(now.ours, used), over_);
-                    let heap = heap_for(Bool::or(changes(A.plans, Cons(us, outs), ts, first), is_some_(over_)), now);
-                    let l = Label::mk(keeps, heap);
-                    let two = both_went(_, _, _, d, is);
-                    let q = Code::block(outs, ts, us, first, then);
-                    let goes1 = Native::Goes(A.does_, Cons(us, outs), ts, first)(e);
-                    let asks1 = Asks(A.does_, A.asks, Cons(us, outs), ts, first)(e);
-                    let goes2 = |v: Vals(us)| Native::Goes(A.does_, outs, Table::push_all(us)(ts), then)(push_vals(us)(ts, e, v));
-                    let asks2 = |v: Vals(us)| Asks(A.does_, A.asks, outs, Table::push_all(us)(ts), then)(push_vals(us)(ts, e, v));
-                    let goes = Native::Goes(A.does_, outs, ts, q)(e);
-                    let asks = Asks(A.does_, A.asks, outs, ts, q)(e);
-                    let Q = Good_end(A, now, t, s.who, s.bs, ls, outs, goes, asks);
-                    let size = env_size(e);
-                    have fits1: Labels_fit(Cons(l, ls), e.vals, t) = more_labels(l, ls, e.vals, t, Label_fits::mk(|v, in_| s.ours_old(v, (without_in(now.ours, used, v, (without_in(without(now.ours, used), over_, v, in_)).fst)).fst), |h, is| ⟨_, (mapped(vals_at(t), own_heap(_, now, h, is))).trans(s.heap)⟩), fits);
-                    have gets1: Gets_there(Cons(us, outs), goes1, asks1) = match gets {
+            theorem block_at<X>({ C: Heap_code }, { D: Does }, A: Around::<X>(C, D), outs: Ways, ts: Scope, us: List<Ty>, first: Code([us, ..outs], ts), then: Code(outs, Table::push_all(us)(ts)), a: Right_for(A, [us, ..outs], ts, first), b: Right_for(A, outs, Table::push_all(us)(ts), then)): Right_at(A, outs, ts, Code::block(outs, ts, us, first, then), block_here(C, ts.size, us, older_than(ts.size, way_used(used_on_ways(A.plans, [us, ..outs], ts, first), 0)), changes(A.plans, [us, ..outs], ts, first), λ v => mentions(v, outs, Table::push_all(us)(ts), then), place(C, A.plans, A.mine, [us, ..outs], ts, first), place(C, A.plans, A.mine, outs, Table::push_all(us)(ts), then))) {
+                λ ls long now d is e t m s fits gets => {
+                    let used := older_than(ts.size, way_used(used_on_ways(A.plans, [us, ..outs], ts, first), 0));
+                    let over_ := done(ls, λ v => mentions(v, outs, Table::push_all(us)(ts), then), now, now.ours);
+                    let keeps := without(without(now.ours, used), over_);
+                    let heap := heap_for(changes(A.plans, [us, ..outs], ts, first) || is_some_(over_), now);
+                    let l := Label::mk(keeps, heap);
+                    let two := both_went(_, _, _, d, is);
+                    let q := Code::block(outs, ts, us, first, then);
+                    let goes1 := Native::Goes(A.does_, [us, ..outs], ts, first)(e);
+                    let asks1 := Asks(A.does_, A.asks, [us, ..outs], ts, first)(e);
+                    let goes2 := λ(v: Vals(us)) => Native::Goes(A.does_, outs, Table::push_all(us)(ts), then)(push_vals(us)(ts, e, v));
+                    let asks2 := λ(v: Vals(us)) => Asks(A.does_, A.asks, outs, Table::push_all(us)(ts), then)(push_vals(us)(ts, e, v));
+                    let goes := Native::Goes(A.does_, outs, ts, q)(e);
+                    let asks := Asks(A.does_, A.asks, outs, ts, q)(e);
+                    let Q := Good_end(A, now, t, s.who, s.bs, ls, outs, goes, asks);
+                    let size := env_size(e);
+                    have fits1: Labels_fit([l, ..ls], e.vals, t) := more_labels(l, ls, e.vals, t, Label_fits::mk(λ v in_ => s.ours_old(v, (without_in(now.ours, used, v, (without_in(without(now.ours, used), over_, v, in_)).fst)).fst), λ h is => ⟨_, (mapped(vals_at(t), own_heap(_, now, h, is))).trans(s.heap)⟩), fits);
+                    have gets1: Gets_there([us, ..outs], goes1, asks1) := match gets {
                         Inl(left) => Inl(⟨left.proof.witness, left.proof.proof.fst⟩),
                         Inr(out) => match out.proof.proof.snd {
                             Inl(in_) => Inr(⟨out.witness, ⟨out.proof.witness, (out.proof.proof.fst, in_)⟩⟩),
                             Inr(later) => Inl(⟨Inl(later.witness), later.proof.fst⟩)
                         }
                     };
-                    let one = one_way(A.does_, A.one, Cons(us, outs), ts, first)(e);
+                    let one := one_way(A.does_, A.one, [us, ..outs], ts, first)(e);
                     // If the first part goes on with `v`, the second one gets on from there.
-                    have gets2: (v: Vals(us)) → goes1(Inl(v)) → Gets_there(outs, goes2(v), asks2(v)) = |v, went| match gets {
-                        Inl(left) => Inl(⟨left.witness, carry(|x: Or::<Vals(us), Left(outs)>| After(x, |v| goes2(v)(left.witness), left.witness), _, _, one(_, Inl(v), left.proof.proof.fst, went), left.proof.proof.snd)⟩),
+                    have gets2: (v: Vals(us)) → goes1(Inl(v)) → Gets_there(outs, goes2(v), asks2(v)) := λ v went => match gets {
+                        Inl(left) => Inl(⟨left.witness, carry(λ(x: Vals(us) ∨ Left(outs)) => After(x, λ v => goes2(v)(left.witness), left.witness), _, _, one(_, Inl(v), left.proof.proof.fst, went), left.proof.proof.snd)⟩),
                         Inr(out) => match out.proof.proof.snd {
-                            Inl(in_) => false_elim(not_both(_, code_few(A.does_, A.asks, A.one, A.few, Cons(us, outs), ts, first)(e, _, _, _, went, in_), out.proof.proof.fst)),
-                            Inr(later) => Inr(⟨out.witness, ⟨out.proof.witness, (out.proof.proof.fst, carry(|v: Vals(us)| asks2(v)(out.witness, out.proof.witness), _, _, Or::inl_inj<Vals(us), Left(outs)>(_, v, one(_, Inl(v), later.proof.fst, went)), later.proof.snd))⟩⟩)
+                            Inl(in_) => false_elim(not_both(_, code_few(A.does_, A.asks, A.one, A.few, [us, ..outs], ts, first)(e, _, _, _, went, in_), out.proof.proof.fst)),
+                            Inr(later) => Inr(⟨out.witness, ⟨out.proof.witness, (out.proof.proof.fst, carry(λ(v: Vals(us)) => asks2(v)(out.witness, out.proof.witness), _, _, Or::inl_inj<Vals(us), Left(outs)>(_, v, one(_, Inl(v), later.proof.fst, went)), later.proof.snd))⟩⟩)
                         }
                     };
-                    let run1 = a(Cons(l, ls), mapped(|n: Nat| Succ(n), long), now, two.first, two.one, e, t, m, s, fits1, gets1);
+                    let run1 := a([l, ..ls], mapped(λ(n: ℕ) => Succ(n), long), now, two.first, two.one, e, t, m, s, fits1, gets1);
                     // It went on behind the label.
-                    have on: (x: Left(Cons(us, outs))) → goes1(x) → (zs, ys: List<Value>) → returned(Cons(us, outs))(x) == (0, zs) → Handed(C, A.K.is_, A.was, A.given, now, t, s.who, s.bs, l, zs, ys) → Ends(D, two.second, Table::push_all(ys)(t), Q) = |x, went, zs, ys, ret, handed| {
-                        let v = way_first(x, zs, ret);
-                        let went2 = carry(goes1, _, _, v.proof.fst, went);
-                        let h = carry(|zs: List<Value>| Handed(C, A.K.is_, A.was, A.given, now, t, s.who, s.bs, l, zs, ys), _, _, v.proof.snd.symm, handed);
-                        let r = arrive_typed(C, A.K.is_, A.was, A.given, now, e, t, m, s, keeps, heap, |x, is| own_heap(_, now, x, is), spends(now, used, ts.size), Refl(), Refl(), Refl(), Refl(), Refl(), |x, free| spends_free(now, used, ts.size, x, free), us, v.witness, ys, h);
-                        let run2 = b(ls, long, behind(C, l, us, ts.size, spends(now, used, ts.size)), two.second, two.two, push_vals(us)(ts, e, v.witness), Table::push_all(ys)(t), h.m, r.s, labels_later(fits, r.more, r.grows), gets2(v.witness, went2));
-                        ends_as(run2, |k, ys, good| good_back(r.grows, fits, r.stayed, k, ys, good_as(|r, h| ⟨Inl(v.witness), (went2, h)⟩, |n, w, h| Inr(⟨v.witness, (went2, h)⟩), k, ys, good)))
+                    have on: (x: Left([us, ..outs])) → goes1(x) → (zs, ys: List<Value>) → returned([us, ..outs])(x) = (0, zs) → Handed(C, A.K.is_, A.was, A.given, now, t, s.who, s.bs, l, zs, ys) → Ends(D, two.second, Table::push_all(ys)(t), Q) := λ x went zs ys ret handed => {
+                        let v := way_first(x, zs, ret);
+                        let went2 := carry(goes1, _, _, v.proof.fst, went);
+                        let h := carry(λ(zs: List<Value>) => Handed(C, A.K.is_, A.was, A.given, now, t, s.who, s.bs, l, zs, ys), _, _, v.proof.snd.symm, handed);
+                        let r := arrive_typed(C, A.K.is_, A.was, A.given, now, e, t, m, s, keeps, heap, λ x is => own_heap(_, now, x, is), spends(now, used, ts.size), Refl(), Refl(), Refl(), Refl(), Refl(), λ x free => spends_free(now, used, ts.size, x, free), us, v.witness, ys, h);
+                        let run2 := b(ls, long, behind(C, l, us, ts.size, spends(now, used, ts.size)), two.second, two.two, push_vals(us)(ts, e, v.witness), Table::push_all(ys)(t), h.m, r.s, labels_later(fits, r.more, r.grows), gets2(v.witness, went2));
+                        ends_as(run2, λ k ys good => good_back(r.grows, fits, r.stayed, k, ys, good_as(λ r h => ⟨Inl(v.witness), (went2, h)⟩, λ n w h => Inr(⟨v.witness, (went2, h)⟩), k, ys, good)))
                     };
-                    have ends: (k: Nat) → (ys: List<Value>) → Good_end(A, now, t, s.who, s.bs, Cons(l, ls), Cons(us, outs), goes1, asks1)(k, ys) → Behind(D, two.second, t, Q)(k, ys) = |k, ys| match k {
-                        Zero => |h| match h {
+                    have ends: (k: ℕ) → (ys: List<Value>) → Good_end(A, now, t, s.who, s.bs, [l, ..ls], [us, ..outs], goes1, asks1)(k, ys) → Behind(D, two.second, t, Q)(k, ys) := λ k ys => match k {
+                        0 => λ h => match h {
                             Inl(left) => on(left.witness, left.proof.fst, left.proof.snd.witness, ys, left.proof.snd.proof.fst, left.proof.snd.proof.snd),
                             Inr(out) => false_elim(zero_ne_succ(_, out.fst))
                         },
-                        Succ(j) => |h| match h {
+                        j + 1 => λ h => match h {
                             Inl(left) => {
-                                let y = way_later(left.witness, j, left.proof.snd.witness, left.proof.snd.proof.fst);
+                                let y := way_later(left.witness, j, left.proof.snd.witness, left.proof.snd.proof.fst);
                                 Inl(⟨y.witness, (⟨Inr(y.witness), (carry(goes1, _, _, y.proof.fst, left.proof.fst), Refl())⟩, ⟨left.proof.snd.witness, (y.proof.snd, left.proof.snd.proof.snd)⟩)⟩)
                             },
                             Inr(out) => Inr((succ_inj(_, _, out.fst), ⟨out.snd.witness, ⟨out.snd.proof.witness, (Inl(out.snd.proof.proof.fst), out.snd.proof.proof.snd)⟩⟩))
                         }
                     };
-                    carry(|d: Raw| Ends(D, d, t, Q), _, _, two.is_, ends_block(D, _, ends_as(run1, ends)))
+                    carry(λ(d: Raw) => Ends(D, d, t, Q), _, _, two.is_, ends_block(D, _, ends_as(run1, ends)))
                 }
             }
         }

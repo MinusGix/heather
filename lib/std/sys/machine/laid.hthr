@@ -43,7 +43,7 @@ inst fn laid_u64() → LaidCodec<BitVec(64)> {
     })
 }
 
-inst fn laid_array<A>({ n: Nat }, inst item: LaidCodec<A>) → LaidCodec<[A; n]> { LaidCodec::mk(λ e => Stored::array(item.codec(e), n)) }
+inst fn laid_array<A>({ n: ℕ }, inst item: LaidCodec<A>) → LaidCodec<[A; n]> { LaidCodec::mk(λ e => item.codec(e).array(n)) }
 
 fn laid_derive<A>(endian: Endian, inst c: LaidCodec<A>) → Stored<A> { c.codec(endian) }
 
@@ -60,7 +60,7 @@ struct LaidFields<A, I> {
     part: (i: I) → Part<A, ty(i)>(codec),
 }
 
-fn laid_first<A>(s: Stored<A>) → LaidFields<A, Unit> { LaidFields::mk(s, |i: Unit| A, λ i => Part::all(s)) }
+fn laid_first<A>(s: Stored<A>) → LaidFields<A, Unit> { LaidFields::mk(s, λ(i: Unit) => A, λ i => Part::all(s)) }
 
 fn laid_type<A, B, I>(fs: LaidFields<A, I>, t: Stored<B>, i: LaidIndex<I>) → Sort {
     match i {
@@ -69,21 +69,21 @@ fn laid_type<A, B, I>(fs: LaidFields<A, I>, t: Stored<B>, i: LaidIndex<I>) → S
     }
 }
 
-fn laid_path<A, B, I>(fs: LaidFields<A, I>, t: Stored<B>, i: LaidIndex<I>) → Part<Pair<A, B>, laid_type(fs, t, i)>(Stored::then(fs.codec, t)) {
+fn laid_path<A, B, I>(fs: LaidFields<A, I>, t: Stored<B>, i: LaidIndex<I>) → Part<A × B, laid_type(fs, t, i)>(fs.codec.then(t)) {
     match i {
-        Earlier(j) => Part::then(Part::fst(fs.codec, t), fs.part(j)),
+        Earlier(j) => Part::fst(fs.codec, t).then(fs.part(j)),
         Latest => Part::snd(fs.codec, t),
     }
 }
 
-fn laid_extend<A, B, I>(fs: LaidFields<A, I>, t: Stored<B>) → LaidFields<Pair<A, B>, LaidIndex<I>> { LaidFields::mk(Stored::then(fs.codec, t), laid_type(fs, t), laid_path(fs, t)) }
+fn laid_extend<A, B, I>(fs: LaidFields<A, I>, t: Stored<B>) → LaidFields<A × B, LaidIndex<I>> { LaidFields::mk(fs.codec.then(t), laid_type(fs, t), laid_path(fs, t)) }
 
 // The two inverse laws connect a constructor and projections to the
 // left-associated pairs of fields. Padding is applied once at the end.
-fn laid_out<F, R, I>(fs: LaidFields<F, I>, to: F → R, from: R → F, back: (r: R) → to(from(r)) == r, forth: (f: F) → from(to(f)) == f) → LaidFields<R, I> { LaidFields::mk(Stored::record(fs.codec, to, from, back), fs.ty, λ i => Part::field(fs.part(i), to, from, back, forth)) }
+fn laid_out<F, R, I>(fs: LaidFields<F, I>, to: F → R, from: R → F, back: (r: R) → to(from(r)) = r, forth: (f: F) → from(to(f)) = f) → LaidFields<R, I> { LaidFields::mk(fs.codec.record(to, from, back), fs.ty, λ i => fs.part(i).field(to, from, back, forth)) }
 
 // AnyOrder currently chooses declaration order, as in the archived layout.
-fn laid<F, R, I>(order: FieldOrder, fs: LaidFields<F, I>, to: F → R, from: R → F, back: (r: R) → to(from(r)) == r, forth: (f: F) → from(to(f)) == f) → LaidFields<R, I> {
+fn laid<F, R, I>(order: FieldOrder, fs: LaidFields<F, I>, to: F → R, from: R → F, back: (r: R) → to(from(r)) = r, forth: (f: F) → from(to(f)) = f) → LaidFields<R, I> {
     match order {
         AnyOrder => laid_out(fs, to, from, back, forth),
         AsWritten => laid_out(fs, to, from, back, forth),

@@ -39,21 +39,21 @@ namespace TwoWords {
 
     theorem next(a, la: Linear): a - (la + bv(8, 64)) = (a - la) - bv(8, 64) { by bv_decide }
 
-    theorem near(d: Bits(64), h: blt(Bits::toNat(d), 8) = true): blt(Bits::toNat(d - bv(8, 64)), 8) = false { by bv_decide }
+    theorem near(d: Bits(64), h: blt(Bits::toNat(d), 8)): blt(Bits::toNat(d - bv(8, 64)), 8) = false { by bv_decide }
 
     theorem if_yes<A>({ b: Bool }, { x, y: A }, h: b = true): (if b { x } else { y }) = x { cong_fn(λ b => if b { x } else { y }, h) }
 
     theorem if_no<A>({ b: Bool }, { x, y: A }, h: b = false): (if b { x } else { y }) = y { cong_fn(λ b => if b { x } else { y }, h) }
 
-    theorem succ_le({ m, n: Nat }, h: m <= n): m < Succ(n) { by omega }
+    theorem succ_le({ m, n: ℕ }, h: m <= n): m < Succ(n) { by omega }
 
-    theorem far(D: Nat, low: 8 <= D, high: D < 16): sub(D, 8) < 8 { by omega }
+    theorem far(D: ℕ, low: 8 <= D, high: D < 16): sub(D, 8) < 8 { by omega }
 
-    theorem past(D: Nat, out: 16 <= D): 8 < Succ(sub(D, 8)) { by omega }
+    theorem past(D: ℕ, out: 16 <= D): 8 < Succ(sub(D, 8)) { by omega }
 
-    theorem in_first(D: Nat): mul(8, 0) + D = D { by omega }
+    theorem in_first(D: ℕ): mul(8, 0) + D = D { by omega }
 
-    theorem in_second(D: Nat, from: 8 <= D): mul(8, 1) + sub(D, 8) = D { by omega }
+    theorem in_second(D: ℕ, from: 8 <= D): mul(8, 1) + sub(D, 8) = D { by omega }
 
     // And written at once.
     theorem write(m: Bytewise, la: Linear, x: Bits(128), a: Linear): Bytewise::write(m, 16, la, x)(a) = Bytewise::write(Bytewise::write(m, 8, la, lower(x)), 8, la + bv(8, 64), upper(x))(a) {
@@ -65,8 +65,8 @@ namespace TwoWords {
         have to: last(a - (la + bv(8, 64))) = last(d - bv(8, 64)) := cong_fn(last, next(a, la));
         match lt_or_ge(D, 8) {
             Inl(early) => {
-                have first: blt(D, 8) = true := leb_true(_, _, early);
-                have inside: blt(D, 16) = true := leb_true(_, _, lt_of_lt_of_le(_, _, _, early, le_of_leb(8, 16, Refl())));
+                have first: blt(D, 8) := leb_true(_, _, early);
+                have inside: blt(D, 16) := leb_true(_, _, lt_of_lt_of_le(_, _, _, early, le_of_leb(8, 16, Refl())));
                 have value: Bits::lane(lower(x), 8, D) = Bits::lane(x, 8, D) := Bits::lane_lane(x, 64, 8, 0, D, Refl(), early).trans(cong_fn(Bits::lane(x, 8), in_first(D)));
                 Eq::trans(if_yes(inside), to.trans(if_no(near(d, first)).trans(if_yes(first).trans(value))))
             },
@@ -75,8 +75,8 @@ namespace TwoWords {
                 have not_first: blt(D, 8) = false := leb_false(_, _, succ_le(from));
                 match lt_or_ge(D, 16) {
                     Inl(late) => {
-                        have inside: blt(D, 16) = true := leb_true(_, _, late);
-                        have second: blt(Bits::toNat(d - bv(8, 64)), 8) = true := cong_fn(λ n => blt(n, 8), back).trans(leb_true(_, _, far(D, from, late)));
+                        have inside: blt(D, 16) := leb_true(_, _, late);
+                        have second: blt(Bits::toNat(d - bv(8, 64)), 8) := cong_fn(λ n => blt(n, 8), back).trans(leb_true(_, _, far(D, from, late)));
                         have value: Bits::lane(upper(x), 8, Bits::toNat(d - bv(8, 64))) = Bits::lane(x, 8, D) := cong_fn(Bits::lane(upper(x), 8), back).trans(Bits::lane_lane(x, 64, 8, 1, sub(D, 8), Refl(), far(D, from, late)).trans(cong_fn(Bits::lane(x, 8), in_second(D, from))));
                         Eq::trans(if_yes(inside), to.trans(if_yes(second).trans(value)))
                     },

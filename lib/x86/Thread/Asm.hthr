@@ -16,23 +16,23 @@ import x86::Thread::Vecs::{ Xmm };
 import x86::Init::Basic::{ List::map };
 
 // A line of a program: its bytes, and what they mean.
-fn asm(bytes: List<Nat>, i: Instr) → AsmLine { AsmLine(bytes = List::map(|x| bv(x, 8), bytes), instr = i) }
+fn asm(bytes: List<ℕ>, i: Instr) → AsmLine { AsmLine(bytes = List::map(λ x => bv(x, 8), bytes), instr = i) }
 
 namespace Asm {
     // A signed distance, backwards.
-    fn back(n: Nat) → Bits(64) { BitVec::neg(bv(n, 64)) }
+    fn back(n: ℕ) → Bits(64) { bv(n, 64).neg() }
 
     // Memory at a register, or at one register plus a scaled other.
     fn at(base: Gpr) → Address { Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(base), None), disp = bv(0, 64), addressSize = Size16Up::b64) }
 
     // Memory `d` bytes after a register.
-    fn after(base: Gpr, d: Nat) → Address { Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(base), None), disp = bv(d, 64), addressSize = Size16Up::b64) }
+    fn after(base: Gpr, d: ℕ) → Address { Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(base), None), disp = bv(d, 64), addressSize = Size16Up::b64) }
 
     fn index(base, index: Gpr, scale: Scale) → Address { Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(base), Some(Index(reg = index, scale = scale))), disp = bv(0, 64), addressSize = Size16Up::b64) }
 
     fn mov(sz: Size, dst, src: Gpr) → Instr { Instr::move(Move::mov(sz, TwoOperands::reg(Reg::low(sz, dst), RegMemImm::reg(Reg::low(sz, src))))) }
 
-    fn movImm(sz: Size, dst: Gpr, x: Nat) → Instr { Instr::move(Move::mov(sz, TwoOperands::reg(Reg::low(sz, dst), RegMemImm::imm(bv(x, Size::bits(sz)))))) }
+    fn movImm(sz: Size, dst: Gpr, x: ℕ) → Instr { Instr::move(Move::mov(sz, TwoOperands::reg(Reg::low(sz, dst), RegMemImm::imm(bv(x, sz.bits()))))) }
 
     fn load(sz: Size, dst: Gpr, src: Address) → Instr { Instr::move(Move::mov(sz, TwoOperands::reg(Reg::low(sz, dst), RegMemImm::mem(src)))) }
 
@@ -44,7 +44,7 @@ namespace Asm {
 
     fn inc(sz: Size, dst: Gpr) → Instr { Instr::arithmetic(Arithmetic::unary(UnaryOp::inc, sz, Ndd::inPlace(RmwDest::reg(Reg::low(sz, dst))), FlagEffect::set)) }
 
-    fn blsr(size: Size32Up, dst, src: Gpr) → Instr { Instr::bitOps(BitOps::bls(BlsOp::blsr, size, dst, RegMem::reg(Reg::low(Size32Up::size(size), src)), FlagEffect::set)) }
+    fn blsr(size: Size32Up, dst, src: Gpr) → Instr { Instr::bitOps(BitOps::bls(BlsOp::blsr, size, dst, RegMem::reg(Reg::low(size.size(), src)), FlagEffect::set)) }
 
     // The carry chains of ADCX and ADOX, and the multiplication that keeps the flags.
     fn adx(op: AdxOp, dst, src: Gpr) → Instr { Instr::arithmetic(Arithmetic::adx(op, Size32Up::b64, Ndd::inPlace(dst), RegMem::reg(Reg::low(Size::b64, src)))) }
@@ -69,61 +69,61 @@ namespace Asm {
 
     fn ret → Instr { Instr::branch(Branch::ret(Size16Up::b64, bv(0, 16))) }
 
-    fn aluImm(op: AluOp, sz: Size, dst: Gpr, x: Nat) → Instr { Instr::arithmetic(Arithmetic::alu(op, sz, Ndd::inPlace(RmwOperands::reg(Reg::low(sz, dst), RegMemImm::imm(bv(x, Size::bits(sz))))), FlagEffect::set)) }
+    fn aluImm(op: AluOp, sz: Size, dst: Gpr, x: ℕ) → Instr { Instr::arithmetic(Arithmetic::alu(op, sz, Ndd::inPlace(RmwOperands::reg(Reg::low(sz, dst), RegMemImm::imm(bv(x, sz.bits())))), FlagEffect::set)) }
 
-    fn cmpImm(sz: Size, a: Gpr, x: Nat) → Instr { Instr::arithmetic(Arithmetic::cmp(sz, TwoOperands::reg(Reg::low(sz, a), RegMemImm::imm(bv(x, Size::bits(sz)))))) }
+    fn cmpImm(sz: Size, a: Gpr, x: ℕ) → Instr { Instr::arithmetic(Arithmetic::cmp(sz, TwoOperands::reg(Reg::low(sz, a), RegMemImm::imm(bv(x, sz.bits()))))) }
 
     fn test(sz: Size, a, b: Gpr) → Instr { Instr::arithmetic(Arithmetic::test(sz, RegMem::reg(Reg::low(sz, a)), RegImm::reg(Reg::low(sz, b)))) }
 
-    fn tzcnt(size: Size16Up, dst, src: Gpr) → Instr { Instr::bitOps(BitOps::countZeros(Half::low, size, dst, RegMem::reg(Reg::low(Size16Up::size(size), src)), FlagEffect::set)) }
+    fn tzcnt(size: Size16Up, dst, src: Gpr) → Instr { Instr::bitOps(BitOps::countZeros(Half::low, size, dst, RegMem::reg(Reg::low(size.size(), src)), FlagEffect::set)) }
 
     // ## SSE
-    fn movdqu(dst: Xmm, a: Address) → Instr { Instr::simdMove(SimdMove::mov(Alignment::unaligned, Lane::b64, VecForm::legacy, Xmm::reg(dst), VecMem::mem(a))) }
+    fn movdqu(dst: Xmm, a: Address) → Instr { Instr::simdMove(SimdMove::mov(Alignment::unaligned, Lane::b64, VecForm::legacy, dst.reg(), VecMem::mem(a))) }
 
-    fn movdquStore(a: Address, src: Xmm) → Instr { Instr::simdMove(SimdMove::movStore(Alignment::unaligned, Lane::b64, VecForm::legacy, a, Xmm::reg(src))) }
+    fn movdquStore(a: Address, src: Xmm) → Instr { Instr::simdMove(SimdMove::movStore(Alignment::unaligned, Lane::b64, VecForm::legacy, a, src.reg())) }
 
-    fn movdqa(dst, src: Xmm) → Instr { Instr::simdMove(SimdMove::mov(Alignment::aligned, Lane::b64, VecForm::legacy, Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))) }
+    fn movdqa(dst, src: Xmm) → Instr { Instr::simdMove(SimdMove::mov(Alignment::aligned, Lane::b64, VecForm::legacy, dst.reg(), VecMem::reg(src.reg()))) }
 
     // PADDB to PADDQ, PXOR and the like.
-    fn simd(op: PackedOp, lane: Size, dst, src: Xmm) → Instr { Instr::simdInt(SimdInt::binary(op, lane, OrMmx::vec(Packed::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))))) }
+    fn simd(op: PackedOp, lane: Size, dst, src: Xmm) → Instr { Instr::simdInt(SimdInt::binary(op, lane, OrMmx::vec(Packed::legacy(dst.reg(), VecMem::reg(src.reg()))))) }
 
     // PUNPCKLBW to PUNPCKHQDQ.
-    fn punpck(half: Half, lane: Lane, dst, src: Xmm) → Instr { Instr::simdShuffle(SimdShuffle::unpck(half, lane, OrMmx::vec(Packed::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))))) }
+    fn punpck(half: Half, lane: Lane, dst, src: Xmm) → Instr { Instr::simdShuffle(SimdShuffle::unpck(half, lane, OrMmx::vec(Packed::legacy(dst.reg(), VecMem::reg(src.reg()))))) }
 
-    fn pcmpeq(lane: Size, dst, src: Xmm) → Instr { Instr::simdCompare(SimdCompare::pcmpeq(lane, OrMmx::vec(Packed::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))))) }
+    fn pcmpeq(lane: Size, dst, src: Xmm) → Instr { Instr::simdCompare(SimdCompare::pcmpeq(lane, OrMmx::vec(Packed::legacy(dst.reg(), VecMem::reg(src.reg()))))) }
 
-    fn pcmpgt(lane: Size, dst, src: Xmm) → Instr { Instr::simdCompare(SimdCompare::pcmpgt(lane, OrMmx::vec(Packed::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))))) }
+    fn pcmpgt(lane: Size, dst, src: Xmm) → Instr { Instr::simdCompare(SimdCompare::pcmpgt(lane, OrMmx::vec(Packed::legacy(dst.reg(), VecMem::reg(src.reg()))))) }
 
     // PACKSSWB, PACKSSDW, PACKUSWB and PACKUSDW.
-    fn pack(sign: Sign, size: PackSize, dst, src: Xmm) → Instr { Instr::simdShuffle(SimdShuffle::pack(sign, size, OrMmx::vec(Packed::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))))) }
+    fn pack(sign: Sign, size: PackSize, dst, src: Xmm) → Instr { Instr::simdShuffle(SimdShuffle::pack(sign, size, OrMmx::vec(Packed::legacy(dst.reg(), VecMem::reg(src.reg()))))) }
 
-    fn psadbw(dst, src: Xmm) → Instr { Instr::simdInt(SimdInt::psadbw(OrMmx::vec(Unmasked::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))))) }
+    fn psadbw(dst, src: Xmm) → Instr { Instr::simdInt(SimdInt::psadbw(OrMmx::vec(Unmasked::legacy(dst.reg(), VecMem::reg(src.reg()))))) }
 
     // PSLLW to PSRLQ, and PSRAW and PSRAD, by a constant.
-    fn pshift(op: ShiftOp, lane: Size16Up, dst: Xmm, count: Bits(8)) → Instr { Instr::simdInt(SimdInt::shiftImm(op, lane, Shifted::legacy(Xmm::reg(dst)), count)) }
+    fn pshift(op: ShiftOp, lane: Size16Up, dst: Xmm, count: Bits(8)) → Instr { Instr::simdInt(SimdInt::shiftImm(op, lane, Shifted::legacy(dst.reg()), count)) }
 
-    fn pshufd(dst, src: Xmm, control: Nat) → Instr { Instr::simdShuffle(SimdShuffle::shuffle(ShuffleOp::pshufd, OrMmx::vec(Unary::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))), bv(control, 8))) }
+    fn pshufd(dst, src: Xmm, control: ℕ) → Instr { Instr::simdShuffle(SimdShuffle::shuffle(ShuffleOp::pshufd, OrMmx::vec(Unary::legacy(dst.reg(), VecMem::reg(src.reg()))), bv(control, 8))) }
 
-    fn pshufb(dst, indices: Xmm) → Instr { Instr::simdShuffle(SimdShuffle::pshufb(OrMmx::vec(Packed::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(indices)))))) }
+    fn pshufb(dst, indices: Xmm) → Instr { Instr::simdShuffle(SimdShuffle::pshufb(OrMmx::vec(Packed::legacy(dst.reg(), VecMem::reg(indices.reg()))))) }
 
-    fn sha(op: ShaOp, dst, src: Xmm) → Instr { Instr::crypto(Crypto::sha(op, Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))) }
+    fn sha(op: ShaOp, dst, src: Xmm) → Instr { Instr::crypto(Crypto::sha(op, dst.reg(), VecMem::reg(src.reg()))) }
 
     // AESENC, AESENCLAST, AESDEC and AESDECLAST.
-    fn aes(round: AesRound, dst, key: Xmm) → Instr { Instr::crypto(Crypto::aes(round, Unmasked::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(key))))) }
+    fn aes(round: AesRound, dst, key: Xmm) → Instr { Instr::crypto(Crypto::aes(round, Unmasked::legacy(dst.reg(), VecMem::reg(key.reg())))) }
 
     // The product of the halves that `left` and `right` name, without carries.
-    fn pclmulqdq(dst, src: Xmm, left, right: Half) → Instr { Instr::crypto(Crypto::pclmulqdq(Unmasked::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src))), left, right)) }
+    fn pclmulqdq(dst, src: Xmm, left, right: Half) → Instr { Instr::crypto(Crypto::pclmulqdq(Unmasked::legacy(dst.reg(), VecMem::reg(src.reg())), left, right)) }
 
     // ## AVX
     // VMOVD and VMOVQ from a general register.
-    fn vmov(size: Size16Up, dst: Xmm, src: Gpr) → Instr { Instr::simdMove(SimdMove::movFromInt(Encoding::vex, size, Xmm::reg(dst), GprMem::reg(src))) }
+    fn vmov(size: Size16Up, dst: Xmm, src: Gpr) → Instr { Instr::simdMove(SimdMove::movFromInt(Encoding::vex, size, dst.reg(), GprMem::reg(src))) }
 
     // VPBROADCASTB and the like, from the lowest lane of a register.
-    fn vpbroadcast(l: VexLength, lane: Lane, dst, src: Xmm) → Instr { Instr::simdShuffle(SimdShuffle::vbroadcast(lane, Unary::vex(l, Xmm::reg(dst), VecMem::reg(Xmm::reg(src))))) }
+    fn vpbroadcast(l: VexLength, lane: Lane, dst, src: Xmm) → Instr { Instr::simdShuffle(SimdShuffle::vbroadcast(lane, Unary::vex(l, dst.reg(), VecMem::reg(src.reg())))) }
 
-    fn vpcmpeq(l: VexLength, lane: Size, dst, left: Xmm, right: VecMem) → Instr { Instr::simdCompare(SimdCompare::pcmpeq(lane, OrMmx::vec(Packed::vex(l, Xmm::reg(dst), Xmm::reg(left), right)))) }
+    fn vpcmpeq(l: VexLength, lane: Size, dst, left: Xmm, right: VecMem) → Instr { Instr::simdCompare(SimdCompare::pcmpeq(lane, OrMmx::vec(Packed::vex(l, dst.reg(), left.reg(), right)))) }
 
-    fn vpmovmskb(l: VexLength, dst: Gpr, src: Xmm) → Instr { Instr::simdMove(SimdMove::pmovmskb(VecForm::vex(l), dst, Xmm::reg(src))) }
+    fn vpmovmskb(l: VexLength, dst: Gpr, src: Xmm) → Instr { Instr::simdMove(SimdMove::pmovmskb(VecForm::vex(l), dst, src.reg())) }
 
     fn vzeroupper → Instr { Instr::state(StateInstr::vzeroupper) }
 }

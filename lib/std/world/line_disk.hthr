@@ -66,10 +66,10 @@ namespace Filling {
         } else { Answer::failed(Error::long_line) }
     }
 
-    fn left(file: Filling) → Nat { file.raw.thing.left }
+    fn left(file: Filling) → ℕ { file.raw.thing.left() }
 
     // Nothing came, or there is one answer less.
-    fn Once(before, after: Nat, answer: Answer<u64>) → Sort {
+    fn Once(before, after: ℕ, answer: Answer<u64>) → Sort {
         match answer {
             Answer::did(n) => n = 0 ∨ after < before,
             Answer::interrupted => after < before,
@@ -77,7 +77,7 @@ namespace Filling {
         }
     }
 
-    theorem asks_once(thing: Thing, r: Linux::Request): Once(thing.left, (Thing::ask(thing, r)).snd.left, Answer::of((Thing::ask(thing, r)).fst.word)) {
+    theorem asks_once(thing: Thing, r: Linux::Request): Once(thing.left(), (Thing::ask(thing, r)).snd.left(), Answer::of((Thing::ask(thing, r)).fst.word)) {
         match thing {
             Thing::mk(answers, asked) => match answers {
                 [] => Inl(Refl()),
@@ -94,8 +94,8 @@ namespace Filling {
         }
     }
 
-    theorem came_less(before, after: Filling, most: u64, answer: Answer<u64>, once: Once(left(before), left(after), answer)): Received::Less(left, before, came(after, most, answer)) {
-        match answer generalizing (once) {
+    theorem came_less(before, after: Filling, most: u64, answer: Answer<u64>, once: Once(before.left(), after.left(), answer)): Received::Less(left, before, came(after, most, answer)) {
+        match answer {
             Answer::did(n) => {
                 rw(came);
                 if zero: n = 0 { () } else {
@@ -261,7 +261,7 @@ fn Filling::text(self: Filling) → Text { self.page.take(self.used.toNat()) }
 
 namespace Filling {
     // A beginning of it is a beginning of the page.
-    theorem begins(file: Filling, { t: Text }, { n: Nat }, is: t = file.text(), inside: n <= t.len()): t.take(n) = file.page.take(n) {
+    theorem begins(file: Filling, { t: Text }, { n: ℕ }, is: t = file.text(), inside: n <= t.len()): t.take(n) = file.page.take(n) {
         have short: n <= file.used.toNat() := {
             rw(is, text) in inside;
             by omega
@@ -270,7 +270,7 @@ namespace Filling {
         take_take(file.page, file.used.toNat(), n, short)
     }
 
-    fn Shows(_: Filling, got: Pair<Result<Text, Error>, Filling>) → Sort {
+    fn Shows(_: Filling, got: Result<Text, Error> × Filling) → Sort {
         match got {
             (Ok(t), after) => t = [] ∨ t = after.text(),
             (Err(_), _) => Unit,
@@ -309,8 +309,8 @@ theorem next_shows(file: Input<File<Filling>>): match Input::next(file) {
     rw(Input::next);
     if stopped: file.stopped { stopped } else {
         rw(fetched);
-        match insist(Filling::left, Filling::receive, signals, file.inner.raw) generalizing (shows) {
-            (Ok(t), _) => match t generalizing (shows) {
+        match insist(Filling::left, Filling::receive, signals, file.inner.raw) {
+            (Ok(t), _) => match t {
                 [] => Refl(),
                 [_, .._] => match shows {
                     Inl(no) => by ground(no),
@@ -323,15 +323,15 @@ theorem next_shows(file: Input<File<Filling>>): match Input::next(file) {
 }
 
 // What `next_end` answers: a place where whole lines end, or that this was all.
-fn FoundEnd(before: Nat, got: Pair<Result<u64, Error>, Input<File<Filling>>>) → Sort {
+fn FoundEnd(before: ℕ, got: Result<u64, Error> × Input<File<Filling>>) → Sort {
     match got {
-        (Ok(end), after) => (end = 0 → after.stopped = true) ∧ (end != 0 → Text::Full(after.inner.raw.page.take(end.toNat())) ∧ Input::left(after) < before),
-        (Err(_), after) => Input::left(after) < before,
+        (Ok(end), after) => (end = 0 → after.stopped) ∧ (end != 0 → Text::Full(after.inner.raw.page.take(end.toNat())) ∧ after.left() < before),
+        (Err(_), after) => after.left() < before,
     }
 }
 
-theorem FoundEnd::earlier({ before, more: Nat }, { got: Pair<Result<u64, Error>, Input<File<Filling>>> }, found: FoundEnd(before, got), less: before < more): FoundEnd(more, got) {
-    match got generalizing (found) {
+theorem FoundEnd::earlier({ before, more: ℕ }, { got: Result<u64, Error> × Input<File<Filling>> }, found: FoundEnd(before, got), less: before < more): FoundEnd(more, got) {
+    match got {
         (Ok(_), _) => ⟨found.left, λ some => {
             let ⟨full, fewer⟩ := found.right(some);
             ⟨full, lt_trans(_, _, _, fewer, less)⟩
@@ -356,14 +356,14 @@ theorem lines_end_inside(t: Text): (lines_end(t)).toNat() <= t.len() {
     ?done := λ i _ so_far => by omega;
 }
 
-theorem next_end_finds(file: Input<File<Filling>>): FoundEnd(Input::left(file), next_end(file)) {
-    Read::induct(λ(file: Input<File<Filling>>) => FoundEnd(Input::left(file), next_end(file)), λ file later => {
+theorem next_end_finds(file: Input<File<Filling>>): FoundEnd(file.left(), next_end(file)) {
+    Read::induct(λ(file: Input<File<Filling>>) => FoundEnd(file.left(), next_end(file)), λ file later => {
         have shows := next_shows(file);
         have less := Input::less(file);
         rw(next_end_next(file));
-        match Input::next(file) generalizing (later, shows, less) {
+        match Input::next(file) {
             (None, _) => ⟨λ _ => shows, λ no => false_elim(no(Refl()))⟩,
-            (Some(text), after) => match text generalizing (shows) {
+            (Some(text), after) => match text {
                 Err(_) => less,
                 Ok(text) => if some: lines_end(text) != 0 {
                     have inside := lines_end_inside(text);
@@ -377,30 +377,30 @@ theorem next_end_finds(file: Input<File<Filling>>): FoundEnd(Input::left(file), 
 }
 
 namespace LineFile {
-    fn left(self: LineFile) → Nat { Input::left(self.file) }
+    fn left(self: LineFile) → ℕ { self.file.left() }
 
-    theorem keeps_left(file: LineFile): left(keep_rest(file)) = left(file) { by ground(left, keep_rest, Input::left) }
+    theorem keeps_left(file: LineFile): keep_rest(file).left() = file.left() { by ground(left, keep_rest, Input::left) }
 
     // Nothing comes from a file that has stopped.
-    theorem nothing(file: LineFile, stopped: file.file.stopped = true): (LineFile::next(file)).fst = None {
+    theorem nothing(file: LineFile, stopped: file.file.stopped): (LineFile::next(file)).fst = None {
         rw(LineFile::next);
         if on: file.file.stopped { Refl() } else { by ground(stopped, on) }
     }
 
     // A piece ends where a line does, or it is the last one. And something is used up.
-    fn Fine(before: Nat, got: Pair<Option<Result<Text, Error>>, LineFile>) → Sort {
-        Text::EndsWell(got, λ(after: LineFile) => after.file.stopped = true) ∧ match got {
+    fn Fine(before: ℕ, got: Option<Result<Text, Error>> × LineFile) → Sort {
+        Text::EndsWell(got, λ(after: LineFile) => after.file.stopped) ∧ match got {
             (None, _) => Unit,
-            (Some(_), after) => left(after) < before,
+            (Some(_), after) => after.left() < before,
         }
     }
 
-    theorem piece_fine(file: LineFile, end: u64, before: Nat, found: FoundEnd(before, (Ok(end), file.file)), some: 0 < before): Fine(before, piece(file, end)) {
+    theorem piece_fine(file: LineFile, end: u64, before: ℕ, found: FoundEnd(before, (Ok(end), file.file)), some: 0 < before): Fine(before, piece(file, end)) {
         rw(piece);
         if last: end = 0 {
             have stopped := found.left(last);
-            have none: left(file) = 0 := by ground(left, Input::left, stopped);
-            have less: left(file) < before := {
+            have none: file.left() = 0 := by ground(left, Input::left, stopped);
+            have less: file.left() < before := {
                 rw(none);
                 some
             };
@@ -411,14 +411,14 @@ namespace LineFile {
         }
     }
 
-    theorem next_fine(file: LineFile): Fine(left(file), LineFile::next(file)) {
+    theorem next_fine(file: LineFile): Fine(file.left(), LineFile::next(file)) {
         rw(LineFile::next);
         if on: file.file.stopped { ⟨(), ()⟩ } else {
-            have some: 0 < left(file) := by ground(left, Input::left, on);
-            have finds: FoundEnd(left(keep_rest(file)), next_end((keep_rest(file)).file)) := next_end_finds((keep_rest(file)).file);
+            have some: 0 < file.left() := by ground(left, Input::left, on);
+            have finds: FoundEnd(keep_rest(file).left(), next_end((keep_rest(file)).file)) := next_end_finds((keep_rest(file)).file);
             rw(keeps_left(file)) in finds;
-            match next_end((keep_rest(file)).file) generalizing (finds) {
-                (Ok(end), after) => piece_fine((keep_rest(file)) with { file = after }, end, left(file), finds, some),
+            match next_end((keep_rest(file)).file) {
+                (Ok(end), after) => piece_fine((keep_rest(file)) with { file = after }, end, file.left(), finds, some),
                 (Err(_), _) => ⟨(), finds⟩,
             }
         }
@@ -426,7 +426,7 @@ namespace LineFile {
 
     theorem less(file: LineFile): Source::Less(left, file, LineFile::next(file)) {
         have fine := next_fine(file);
-        match LineFile::next(file) generalizing (fine) {
+        match LineFile::next(file) {
             (None, _) => (),
             (Some(_), _) => fine.right,
         }
@@ -434,9 +434,9 @@ namespace LineFile {
 
     theorem ends(file: LineFile): Text::EndsWell(LineFile::next(file), λ after => (LineFile::next(after)).fst = None) {
         have fine := next_fine(file);
-        match LineFile::next(file) generalizing (fine) {
+        match LineFile::next(file) {
             (None, _) => (),
-            (Some(piece), after) => match piece generalizing (fine) {
+            (Some(piece), after) => match piece {
                 Ok(_) => match fine.left {
                     Inl(full) => Inl(full),
                     Inr(stopped) => Inr(nothing(after, stopped)),
@@ -500,7 +500,7 @@ namespace InSmallPages {
         }
     }
 
-    fn read(room: Nat, texts: List<Text>) → Reading {
+    fn read(room: ℕ, texts: List<Text>) → Reading {
         let raw := LinuxDisk { thing: Thing { answers: gave(texts), asked: [] } };
         (Read::all(LineFile { file: Input::new(File { raw: Filling { raw: raw, number: 3, page: List::replicate(room, 0), used: 0 } }), given: 0 })).fst
     }

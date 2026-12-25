@@ -32,76 +32,76 @@ import self::asks_right;
 namespace Native {
     namespace Owning {
         namespace InHeap {
-            fn framed(was: Contents(), came: List<Nat>, after: Contents()) → Contents() { |c| on_side(Places::has(came, c), after(c), was(c)) }
+            fn framed(was: Contents, came: List<ℕ>, after: Contents) → Contents { λ c => on_side(Places::has(came, c), after(c), was(c)) }
 
-            theorem framed_in(was: Contents(), came: List<Nat>, after: Contents(), c: Nat, in_: Places::has(came, c) == true): framed(was, came, after)(c) == after(c) { mapped(|b: Bool| on_side(b, after(c), was(c)), in_) }
+            theorem framed_in(was: Contents, came: List<ℕ>, after: Contents, c: ℕ, in_: Places::has(came, c)): framed(was, came, after)(c) = after(c) { mapped(λ(b: Bool) => on_side(b, after(c), was(c)), in_) }
 
-            theorem framed_out(was: Contents(), came: List<Nat>, after: Contents(), c: Nat, no: Places::has(came, c) == false): framed(was, came, after)(c) == was(c) { mapped(|b: Bool| on_side(b, after(c), was(c)), no) }
+            theorem framed_out(was: Contents, came: List<ℕ>, after: Contents, c: ℕ, no: Places::has(came, c) = false): framed(was, came, after)(c) = was(c) { mapped(λ(b: Bool) => on_side(b, after(c), was(c)), no) }
 
             // `vs` went to the routine for good, and their blocks lay at `sent`. In `after` some came back, at `came`.
-            struct Went<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents(), given: List<Nat>, now, h: Now, vals, t: Table<Value>, m: X, s: In_step(C, H, was, given, now, vals, t, m), vs, sent, came: List<Nat>, after: Contents()) {
+            struct Went<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents, given: List<ℕ>, now, h: Now, vals, t: Table<Value>, m: X, s: In_step(C, H, was, given, now, vals, t, m), vs, sent, came: List<ℕ>, after: Contents) {
                 on: Handed_on(now, h, vs),
-                named: (c: Nat) → Places::has(sent, c) == true → Exists<Nat>(|v| Pair<Places::has(vs, v) == true, s.who(c) == Some(v)>),
-                all_: (c, v: Nat) → Places::has(vs, v) == true → s.who(c) == Some(v) → Places::has(sent, c) == true,
+                named: (c: ℕ) → Places::has(sent, c) → ∃ v: ℕ, Places::has(vs, v) × (s.who(c) = Some(v)),
+                all_: (c, v: ℕ) → Places::has(vs, v) → s.who(c) = Some(v) → Places::has(sent, c),
                 rest: Rest_stays(s.bs, after, sent, came),
-                there: (c: Nat) → Places::has(came, c) == true → There(after(c))
+                there: (c: ℕ) → Places::has(came, c) → There(after(c))
             }
 
             // A block that isn't sent stays, and it is none of those that came back.
-            theorem not_sent<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now, h: Now }, { vals, t: Table<Value> }, { m: X }, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent, came: List<Nat> }, { after: Contents() }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after), c: Nat, others: (v: Nat) → s.who(c) == Some(v) → Places::has(vs, v) == false, there: There(s.bs(c))): Pair<Places::has(came, c) == false, after(c) == s.bs(c)> {
-                w.rest.stays(c, not_so(_, |in_| {
-                    let v = w.named(c, in_);
+            theorem not_sent<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h: Now }, { vals, t: Table<Value> }, { m: X }, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent, came: List<ℕ> }, { after: Contents }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after), c: ℕ, others: (v: ℕ) → s.who(c) = Some(v) → Places::has(vs, v) = false, there: There(s.bs(c))): (Places::has(came, c) = false) × (after(c) = s.bs(c)) {
+                w.rest.stays(c, not_so(_, λ in_ => {
+                    let v := w.named(c, in_);
                     impossible_tf(v.proof.fst.symm.trans(others(v.witness, v.proof.snd)))
                 }), there)
             }
 
             // One that is still ours wasn't sent.
-            theorem ours_not_sent({ now, h: Now }, { vs: List<Nat> }, on: Handed_on(now, h, vs), v: Nat, mine: Places::has(h.ours, v) == true): Places::has(vs, v) == false { not_so(_, |in_| impossible_tf(mine.symm.trans((on.gone(v, in_)).fst))) }
+            theorem ours_not_sent({ now, h: Now }, { vs: List<ℕ> }, on: Handed_on(now, h, vs), v: ℕ, mine: Places::has(h.ours, v)): Places::has(vs, v) = false { not_so(_, λ in_ => impossible_tf(mine.symm.trans((on.gone(v, in_)).fst))) }
 
-            theorem mine_stays<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now, h: Now }, { vals, t: Table<Value> }, { m: X }, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent, came: List<Nat> }, { after: Contents() }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after), c, v: Nat, mine: Places::has(h.ours, v) == true, has_: s.who(c) == Some(v)): Pair<Places::has(came, c) == false, after(c) == s.bs(c)> { not_sent(w, c, |u, is| (mapped(Places::has(vs), Option::some_inj(_, _, is.symm.trans(has_)))).trans(ours_not_sent(w.on, v, mine)), s.tidy.ours(c, some_there(has_))) }
+            theorem mine_stays<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h: Now }, { vals, t: Table<Value> }, { m: X }, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent, came: List<ℕ> }, { after: Contents }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after), c, v: ℕ, mine: Places::has(h.ours, v), has_: s.who(c) = Some(v)): (Places::has(came, c) = false) × (after(c) = s.bs(c)) { not_sent(w, c, λ u is => (mapped(Places::has(vs), Option::some_inj(_, _, is.symm.trans(has_)))).trans(ours_not_sent(w.on, v, mine)), s.tidy.ours(c, some_there(has_))) }
 
             // One that isn't ours at all stays too.
-            theorem theirs_stays<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now, h: Now }, { vals, t: Table<Value> }, { m: X }, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent, came: List<Nat> }, { after: Contents() }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after), c: Nat, no: Places::has(given, c) == false, there: There(was(c))): Pair<Places::has(came, c) == false, after(c) == was(c)> {
-                let x = s.tidy.theirs(c, no, there);
-                let y = not_sent(w, c, |v, is| Option::none_ne_some(v, x.fst.symm.trans(is), _), carry(There::<Items>, _, _, x.snd.symm, there));
+            theorem theirs_stays<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h: Now }, { vals, t: Table<Value> }, { m: X }, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent, came: List<ℕ> }, { after: Contents }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after), c: ℕ, no: Places::has(given, c) = false, there: There(was(c))): (Places::has(came, c) = false) × (after(c) = was(c)) {
+                let x := s.tidy.theirs(c, no, there);
+                let y := not_sent(w, c, λ v is => Option::none_ne_some(v, x.fst.symm.trans(is), _), carry(There::<Items>, _, _, x.snd.symm, there));
                 (y.fst, y.snd.trans(x.snd))
             }
 
-            theorem still_not_given(given, came: List<Nat>, c: Nat, no: Places::has(given, c) == false): Places::has(without(given, came), c) == false { not_so(_, |in_| impossible_tf((without_in(given, came, c, in_)).fst.symm.trans(no))) }
+            theorem still_not_given(given, came: List<ℕ>, c: ℕ, no: Places::has(given, c) = false): Places::has(without(given, came), c) = false { not_so(_, λ in_ => impossible_tf((without_in(given, came, c, in_)).fst.symm.trans(no))) }
 
-            theorem call_tidy<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now, h: Now }, { vals, t: Table<Value> }, { m: X }, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent, came: List<Nat> }, { after: Contents() }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after)): Tidy(framed(was, came, after), without(given, came), kept_names(h.ours, s.who), after) {
-                Tidy::mk(|c, no, there| match e: Places::has(came, c) {
+            theorem call_tidy<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h: Now }, { vals, t: Table<Value> }, { m: X }, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent, came: List<ℕ> }, { after: Contents }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after)): Tidy(framed(was, came, after), without(given, came), kept_names(h.ours, s.who), after) {
+                Tidy::mk(λ c no there => match e: Places::has(came, c) {
                     true => {
-                        have none: kept_names(h.ours, s.who)(c) == None = match n: kept_names(h.ours, s.who)(c) {
+                        have none: kept_names(h.ours, s.who)(c) = None := match n: kept_names(h.ours, s.who)(c) {
                             None => Refl(),
                             Some(v) => {
-                                let k = of_kept(h.ours, s.who, c, v, n);
+                                let k := of_kept(h.ours, s.who, c, v, n);
                                 impossible_tf(e.symm.trans((mine_stays(w, c, v, k.fst, k.snd)).fst))
                             }
                         };
                         (none, (framed_in(was, came, after, c, e)).symm)
                     },
                     false => {
-                        have was_there: There(was(c)) = carry(There::<Items>, _, _, framed_out(was, came, after, c, e), there);
-                        have not_given: Places::has(given, c) == false = not_so(_, |in_| impossible_tf((in_without(given, came, c, in_, e)).symm.trans(no)));
-                        let x = theirs_stays(w, c, not_given, was_there);
+                        have was_there: There(was(c)) := carry(There::<Items>, _, _, framed_out(was, came, after, c, e), there);
+                        have not_given: Places::has(given, c) = false := not_so(_, λ in_ => impossible_tf((in_without(given, came, c, in_, e)).symm.trans(no)));
+                        let x := theirs_stays(w, c, not_given, was_there);
                         (no_name(h.ours, s.who, c, (s.tidy.theirs(c, not_given, was_there)).fst), x.snd.trans((framed_out(was, came, after, c, e)).symm))
                     }
-                }, |c, mine| match n: kept_names(h.ours, s.who)(c) {
+                }, λ c mine => match n: kept_names(h.ours, s.who)(c) {
                     None => false_elim(mine(n)),
                     Some(v) => {
-                        let k = of_kept(h.ours, s.who, c, v, n);
+                        let k := of_kept(h.ours, s.who, c, v, n);
                         carry(There::<Items>, _, _, (mine_stays(w, c, v, k.fst, k.snd)).snd.symm, s.tidy.ours(c, some_there(k.snd)))
                     }
-                }, |c, there| match e: Places::has(came, c) {
-                    true => Inr((not_so(_, |in_| impossible_tf(e.symm.trans((without_in(given, came, c, in_)).snd))), carry(There::<Items>, _, _, (framed_in(was, came, after, c, e)).symm, there))),
+                }, λ c there => match e: Places::has(came, c) {
+                    true => Inr((not_so(_, λ in_ => impossible_tf(e.symm.trans((without_in(given, came, c, in_)).snd))), carry(There::<Items>, _, _, (framed_in(was, came, after, c, e)).symm, there))),
                     false => match w.rest.no_more(c, there) {
                         Inl(in_) => impossible_tf(in_.symm.trans(e)),
                         Inr(old) => match s.tidy.no_more(c, old.snd) {
                             Inl(named) => match n: s.who(c) {
                                 None => false_elim(named(n)),
                                 Some(v) => {
-                                    have not_in: Places::has(vs, v) == false = not_so(_, |in_| impossible_tf((w.all_(c, v, in_, n)).symm.trans(old.fst)));
+                                    have not_in: Places::has(vs, v) = false := not_so(_, λ in_ => impossible_tf((w.all_(c, v, in_, n)).symm.trans(old.fst)));
                                     Inl(some_there(kept_name(h.ours, s.who, c, v, n, (w.on.others(v, not_in)).trans((s.owned(c, v, n)).ours))))
                                 }
                             },
@@ -113,47 +113,47 @@ namespace Native {
 
             // What the step knows behind the call, and what the new code has there. `u` has the heap `m2`.
             struct Behind_call<X>(C: Heap_code, H: Heap_is::<X>(C), now, h, next: Now, t, u: Table<Value>, m2: X) {
-                size: u.size == next.size,
-                heap: vals_at(u, next.heap) == Some(H.moving(m2)),
-                heap_long: next.heap.len() == C.moving.len(),
-                places: next.places == now.places,
-                lent: next.lent == now.lent,
-                things: next.things == now.things,
-                ours: next.ours == h.ours,
-                spent: (v: Nat) → is_spent(next, v) == false → is_spent(now, v) == false,
+                size: u.size = next.size,
+                heap: vals_at(u, next.heap) = Some(H.moving(m2)),
+                heap_long: next.heap.len() = C.moving.len(),
+                places: next.places = now.places,
+                lent: next.lent = now.lent,
+                things: next.things = now.things,
+                ours: next.ours = h.ours,
+                spent: (v: ℕ) → is_spent(next, v) = false → is_spent(now, v) = false,
                 grows: Grows(t, u)
             }
 
-            theorem call_stands<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now, h, next: Now }, { vals, t, u: Table<Value> }, { m, m2: X }, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent, came: List<Nat> }, { after: Contents() }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after), b: Behind_call(C, H, now, h, next, t, u, m2), v: Nat, x: Value, p: Where): Stands_at(now, t, was, given, s.who, s.bs, v, x, p) → Stands_at(next, u, framed(was, came, after), without(given, came), kept_names(h.ours, s.who), after, v, x, p) {
-                let g = b.grows;
-                have ours: Places::has(next.ours, v) == Places::has(h.ours, v) = mapped(|xs: List<Nat>| Places::has(xs, v), b.ours);
-                have lent: Places::has(next.lent, v) == Places::has(now.lent, v) = mapped(|xs: List<Nat>| Places::has(xs, v), b.lent);
+            theorem call_stands<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h, next: Now }, { vals, t, u: Table<Value> }, { m, m2: X }, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent, came: List<ℕ> }, { after: Contents }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after), b: Behind_call(C, H, now, h, next, t, u, m2), v: ℕ, x: Value, p: Where): Stands_at(now, t, was, given, s.who, s.bs, v, x, p) → Stands_at(next, u, framed(was, came, after), without(given, came), kept_names(h.ours, s.who), after, v, x, p) {
+                let g := b.grows;
+                have ours: Places::has(next.ours, v) = Places::has(h.ours, v) := mapped(λ(xs: List<ℕ>) => Places::has(xs, v), b.ours);
+                have lent: Places::has(next.lent, v) = Places::has(now.lent, v) := mapped(λ(xs: List<ℕ>) => Places::has(xs, v), b.lent);
                 match p {
-                    here(n) => |st| (st.fst, |free| g(_, _, st.snd(b.spent(v, free)))),
-                    block(start, size, wide) => |st| ⟨st.witness, (st.proof.fst, |can| match e: Places::has(h.ours, v) {
+                    here(n) => λ st => (st.fst, λ free => g(_, _, st.snd(b.spent(v, free)))),
+                    block(start, size, wide) => λ st => ⟨st.witness, (st.proof.fst, λ can => match e: Places::has(h.ours, v) {
                         true => {
-                            have mine: Places::has(now.ours, v) == true = ours_before(w.on, v, e);
-                            let k = st.proof.snd(mapped(|b: Bool| Bool::or(b, Places::has(now.lent, v)), mine));
-                            have name: Has_name(wide, s.who, v, k.at_, st.witness) = match k.whose {
+                            have mine: Places::has(now.ours, v) := ours_before(w.on, v, e);
+                            let k := st.proof.snd(mapped(λ(b: Bool) => b || Places::has(now.lent, v), mine));
+                            have name: Has_name(wide, s.who, v, k.at_, st.witness) := match k.whose {
                                 Inl(x) => x.snd,
                                 Inr(no) => impossible_tf(mine.symm.trans(no.fst))
                             };
-                            Block_here::mk(k.at_, k.n, g(_, _, k.begins), g(_, _, k.places), Lies::mk(k.lies.size, |some| lies_too(k.lies.there(some), (mine_stays(w, _, v, e, name(some))).snd)), Inl((ours.trans(e), |some| kept_name(h.ours, s.who, _, v, name(some), e))))
+                            Block_here::mk(k.at_, k.n, g(_, _, k.begins), g(_, _, k.places), Lies::mk(k.lies.size, λ some => lies_too(k.lies.there(some), (mine_stays(w, _, v, e, name(some))).snd)), Inl((ours.trans(e), λ some => kept_name(h.ours, s.who, _, v, name(some), e))))
                         },
                         false => {
-                            have is_lent: Places::has(now.lent, v) == true = lent.symm.trans((mapped(|b: Bool| Bool::or(b, Places::has(next.lent, v)), ours.trans(e))).symm.trans(can));
-                            let not_ours = (s.lent(v, is_lent)).fst;
-                            let k = st.proof.snd((mapped(|b: Bool| Bool::or(b, Places::has(now.lent, v)), not_ours)).trans(is_lent));
-                            have theirs: Lent_block(wide, was, given, k.at_, st.witness) = match k.whose {
+                            have is_lent: Places::has(now.lent, v) := lent.symm.trans((mapped(λ(b: Bool) => b || Places::has(next.lent, v), ours.trans(e))).symm.trans(can));
+                            let not_ours := (s.lent(v, is_lent)).fst;
+                            let k := st.proof.snd((mapped(λ(b: Bool) => b || Places::has(now.lent, v), not_ours)).trans(is_lent));
+                            have theirs: Lent_block(wide, was, given, k.at_, st.witness) := match k.whose {
                                 Inl(no) => impossible_tf(no.fst.symm.trans(not_ours)),
                                 Inr(x) => x.snd
                             };
-                            have stays: (some: 0 < st.witness.len()) → Pair<Places::has(came, BitVec::toNat(k.at_)) == false, after(BitVec::toNat(k.at_)) == was(BitVec::toNat(k.at_))> = |some| {
-                                let l = theirs.stays(some);
+                            have stays: (some: 0 < st.witness.len()) → (Places::has(came, k.at_.toNat()) = false) × (after(k.at_.toNat()) = was(k.at_.toNat())) := λ some => {
+                                let l := theirs.stays(some);
                                 theirs_stays(w, _, l.fst, some_there(l.snd.here))
                             };
-                            Block_here::mk(k.at_, k.n, g(_, _, k.begins), g(_, _, k.places), Lies::mk(k.lies.size, |some| lies_too((theirs.stays(some)).snd, (stays(some)).snd)), Inr((ours.trans(e), Lent_block::mk(|some| {
-                                let l = theirs.stays(some);
+                            Block_here::mk(k.at_, k.n, g(_, _, k.begins), g(_, _, k.places), Lies::mk(k.lies.size, λ some => lies_too((theirs.stays(some)).snd, (stays(some)).snd)), Inr((ours.trans(e), Lent_block::mk(λ some => {
+                                let l := theirs.stays(some);
                                 (still_not_given(given, came, _, l.fst), lies_too(l.snd, framed_out(was, came, after, _, (stays(some)).fst)))
                             }))))
                         }
@@ -162,68 +162,68 @@ namespace Native {
             }
 
             // **After the call the new code is in step again,** and the blocks that came back are somebody else's for now.
-            fn call_step<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now, h: Now }, next: Now, { vals, t: Table<Value> }, u: Table<Value>, { m: X }, m2: X, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent, came: List<Nat> }, { after: Contents() }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after), b: Behind_call(C, H, now, h, next, t, u, m2), holds: H.Holds(m2, after)) → In_step(C, H, framed(was, came, after), without(given, came), next, vals, u, m2) {
+            fn call_step<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h: Now }, next: Now, { vals, t: Table<Value> }, u: Table<Value>, { m: X }, m2: X, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent, came: List<ℕ> }, { after: Contents }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after), b: Behind_call(C, H, now, h, next, t, u, m2), holds: H.Holds(m2, after)) → In_step(C, H, framed(was, came, after), without(given, came), next, vals, u, m2) {
                 In_step::mk(kept_names(h.ours, s.who), after, holds, call_tidy(w), b.size, vals_grow(b.grows, _)(_, s.steady), b.heap, b.heap_long,
-                    |v, x, is| carry(|p: Where| Stands_at(next, u, framed(was, came, after), without(given, came), kept_names(h.ours, s.who), after, v, x, p), _, _, (mapped(|f: Nat → Where| f(v), b.places)).symm, call_stands(w, b, v, x, now.places(v))(s.values(v, x, is))),
-                    |c, v, has_| {
-                        let k = of_kept(h.ours, s.who, c, v, has_);
-                        let o = s.owned(c, v, k.snd);
-                        Owned::mk(o.start, o.size, o.wide, o.slots, o.at_, (mapped(|f: Nat → Where| f(v), b.places)).trans(o.placed), (mapped(|xs: List<Nat>| Places::has(xs, v), b.ours)).trans(k.fst), o.value, o.some, b.grows(_, _, o.begins), o.is_)
+                    λ v x is => carry(λ(p: Where) => Stands_at(next, u, framed(was, came, after), without(given, came), kept_names(h.ours, s.who), after, v, x, p), _, _, (mapped(λ(f: ℕ → Where) => f(v), b.places)).symm, call_stands(w, b, v, x, now.places(v))(s.values(v, x, is))),
+                    λ c v has_ => {
+                        let k := of_kept(h.ours, s.who, c, v, has_);
+                        let o := s.owned(c, v, k.snd);
+                        Owned::mk(o.start, o.size, o.wide, o.slots, o.at_, (mapped(λ(f: ℕ → Where) => f(v), b.places)).trans(o.placed), (mapped(λ(xs: List<ℕ>) => Places::has(xs, v), b.ours)).trans(k.fst), o.value, o.some, b.grows(_, _, o.begins), o.is_)
                     },
-                    |k, n, is| s.things(k, n, (mapped(|ts: List<Pair<Lent, Nat>>| newest(ts, k), b.things)).symm.trans(is)),
-                    |v, in_| {
-                        let l = s.lent(v, (mapped(|xs: List<Nat>| Places::has(xs, v), b.lent)).symm.trans(in_));
-                        (not_so(_, |mine| impossible_tf((ours_before(w.on, v, (mapped(|xs: List<Nat>| Places::has(xs, v), b.ours)).symm.trans(mine))).symm.trans(l.fst))), l.snd)
+                    λ k n is => s.things(k, n, (mapped(λ(ts: List<Lent × ℕ>) => newest(ts, k), b.things)).symm.trans(is)),
+                    λ v in_ => {
+                        let l := s.lent(v, (mapped(λ(xs: List<ℕ>) => Places::has(xs, v), b.lent)).symm.trans(in_));
+                        (not_so(_, λ mine => impossible_tf((ours_before(w.on, v, (mapped(λ(xs: List<ℕ>) => Places::has(xs, v), b.ours)).symm.trans(mine))).symm.trans(l.fst))), l.snd)
                     },
-                    |v, mine| s.ours_old(v, ours_before(w.on, v, (mapped(|xs: List<Nat>| Places::has(xs, v), b.ours)).symm.trans(mine))))
+                    λ v mine => s.ours_old(v, ours_before(w.on, v, (mapped(λ(xs: List<ℕ>) => Places::has(xs, v), b.ours)).symm.trans(mine))))
             }
 
             // # On to the label
             // **What the label gets,** seen from before the call. In `all` everything that nobody needs has gone back.
-            theorem handed_after<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now, h, next: Now }, { vals, t, u: Table<Value> }, { m, m2: X }, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent: List<Nat> }, { after: Contents() }, { blocks: List<Option<Nat>> }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, there_are(blocks), after), b: Behind_call(C, H, now, h, next, t, u, m2), holds: H.Holds(m2, after), to: Label, { all: Now }, { u2: Table<Value> }, { m3: X }, s4: In_step(C, H, framed(was, there_are(blocks), after), without(given, there_are(blocks)), all, vals, u2, m3), kept: (v: Nat) → Places::has(to.keeps, v) == true → Places::has(next.ours, v) == true, gave: Gave(next, all, without(next.ours, to.keeps)), stayed: Stayed(next, all, kept_names(h.ours, s.who), s4.who, after, s4.bs, vals.size), zs, values: List<Value>, values_: Kept(after, zs, values, blocks), apart: NoDup(there_are(blocks)), ys: List<Value>, heap: Heap_comes(C, H, t, to.heap, m3, values, ys)): Handed(C, H, was, given, now, t, s.who, s.bs, to, zs, ys) {
-                let came = there_are(blocks);
-                let keeps = to.keeps;
-                have ours: (v: Nat) → Places::has(next.ours, v) == Places::has(h.ours, v) = |v| mapped(|xs: List<Nat>| Places::has(xs, v), b.ours);
-                have h_ours: (v: Nat) → Places::has(keeps, v) == true → Places::has(h.ours, v) == true = |v, in_| (ours(v)).symm.trans(kept(v, in_));
-                have mine: (v: Nat) → Places::has(keeps, v) == true → Places::has(now.ours, v) == true = |v, in_| ours_before(w.on, v, h_ours(v, in_));
+            theorem handed_after<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h, next: Now }, { vals, t, u: Table<Value> }, { m, m2: X }, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent: List<ℕ> }, { after: Contents }, { blocks: List<Option<ℕ>> }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, there_are(blocks), after), b: Behind_call(C, H, now, h, next, t, u, m2), holds: H.Holds(m2, after), to: Label, { all: Now }, { u2: Table<Value> }, { m3: X }, s4: In_step(C, H, framed(was, there_are(blocks), after), without(given, there_are(blocks)), all, vals, u2, m3), kept: (v: ℕ) → Places::has(to.keeps, v) → Places::has(next.ours, v), gave: Gave(next, all, without(next.ours, to.keeps)), stayed: Stayed(next, all, kept_names(h.ours, s.who), s4.who, after, s4.bs, vals.size), zs, values: List<Value>, values_: Kept(after, zs, values, blocks), apart: NoDup(there_are(blocks)), ys: List<Value>, heap: Heap_comes(C, H, t, to.heap, m3, values, ys)): Handed(C, H, was, given, now, t, s.who, s.bs, to, zs, ys) {
+                let came := there_are(blocks);
+                let keeps := to.keeps;
+                have ours: (v: ℕ) → Places::has(next.ours, v) = Places::has(h.ours, v) := λ v => mapped(λ(xs: List<ℕ>) => Places::has(xs, v), b.ours);
+                have h_ours: (v: ℕ) → Places::has(keeps, v) → Places::has(h.ours, v) := λ v in_ => (ours(v)).symm.trans(kept(v, in_));
+                have mine: (v: ℕ) → Places::has(keeps, v) → Places::has(now.ours, v) := λ v in_ => ours_before(w.on, v, h_ours(v, in_));
                 // All that is ours now is what the label keeps.
-                have all_kept_: (c, v: Nat) → s4.who(c) == Some(v) → Places::has(keeps, v) == true = |c, v, has_| match k: Places::has(keeps, v) {
+                have all_kept_: (c, v: ℕ) → s4.who(c) = Some(v) → Places::has(keeps, v) := λ c v has_ => match k: Places::has(keeps, v) {
                     true => Refl(),
                     false => {
-                        let o = s4.owned(c, v, has_);
-                        impossible_tf(o.ours.symm.trans(gave.gone(v, in_without(next.ours, keeps, v, gave.fewer(v, o.ours), k), o.start, o.size, o.wide, (mapped(|f: Nat → Where| f(v), gave.places)).symm.trans(o.placed))))
+                        let o := s4.owned(c, v, has_);
+                        impossible_tf(o.ours.symm.trans(gave.gone(v, in_without(next.ours, keeps, v, gave.fewer(v, o.ours), k), o.start, o.size, o.wide, (mapped(λ(f: ℕ → Where) => f(v), gave.places)).symm.trans(o.placed))))
                     }
                 };
                 // A block that came back is still as it was then.
-                have came_: (c: Nat) → Places::has(came, c) == true → Pair<s4.who(c) == None, s4.bs(c) == after(c)> = |c, in_| {
-                    let t = s4.tidy.theirs(c, not_so(_, |x| impossible_tf(in_.symm.trans((without_in(given, came, c, x)).snd))), carry(There::<Items>, _, _, (framed_in(was, came, after, c, in_)).symm, w.there(c, in_)));
+                have came_: (c: ℕ) → Places::has(came, c) → (s4.who(c) = None) × (s4.bs(c) = after(c)) := λ c in_ => {
+                    let t := s4.tidy.theirs(c, not_so(_, λ x => impossible_tf(in_.symm.trans((without_in(given, came, c, x)).snd))), carry(There::<Items>, _, _, (framed_in(was, came, after, c, in_)).symm, w.there(c, in_)));
                     (t.fst, t.snd.trans(framed_in(was, came, after, c, in_)))
                 };
-                Handed::mk(m3, s4.bs, kept_names(keeps, s4.who), values, blocks, s4.holds, heap, (vals_long(all.heap)(_, s4.heap)).symm.trans(s4.heap_long), kept_too(s4.bs, values_)(|c, in_| (came_(c, in_)).snd), apart, mine,
-                    |c, v, in_, has_| {
-                        have not_back: Places::has(without(next.ours, keeps), v) == false = not_so(_, |yes| impossible_tf(in_.symm.trans((without_in(next.ours, keeps, v, yes)).snd)));
-                        let on = stayed.on(c, v, s.ours_old(v, mine(v, in_)), (gave.others(v, not_back)).trans(kept(v, in_)), kept_name(h.ours, s.who, c, v, has_, h_ours(v, in_)));
+                Handed::mk(m3, s4.bs, kept_names(keeps, s4.who), values, blocks, s4.holds, heap, (vals_long(all.heap)(_, s4.heap)).symm.trans(s4.heap_long), kept_too(s4.bs, values_)(λ c in_ => (came_(c, in_)).snd), apart, mine,
+                    λ c v in_ has_ => {
+                        have not_back: Places::has(without(next.ours, keeps), v) = false := not_so(_, λ yes => impossible_tf(in_.symm.trans((without_in(next.ours, keeps, v, yes)).snd)));
+                        let on := stayed.on(c, v, s.ours_old(v, mine(v, in_)), (gave.others(v, not_back)).trans(kept(v, in_)), kept_name(h.ours, s.who, c, v, has_, h_ours(v, in_)));
                         (kept_name(keeps, s4.who, c, v, on.fst, in_), on.snd.trans((mine_stays(w, c, v, h_ours(v, in_), has_)).snd))
                     },
-                    |c, v, has_| {
-                        let k = of_kept(keeps, s4.who, c, v, has_);
+                    λ c v has_ => {
+                        let k := of_kept(keeps, s4.who, c, v, has_);
                         (k.fst, (of_kept(h.ours, s.who, c, v, stayed.back(c, v, s.ours_old(v, mine(v, k.fst)), (s4.owned(c, v, k.snd)).ours, k.snd))).snd)
                     },
-                    |c, no, there| {
-                        let x = theirs_stays(w, c, no, there);
-                        have f: framed(was, came, after)(c) == was(c) = framed_out(was, came, after, c, x.fst);
-                        let y = s4.tidy.theirs(c, still_not_given(given, came, c, no), carry(There::<Items>, _, _, f.symm, there));
+                    λ c no there => {
+                        let x := theirs_stays(w, c, no, there);
+                        have f: framed(was, came, after)(c) = was(c) := framed_out(was, came, after, c, x.fst);
+                        let y := s4.tidy.theirs(c, still_not_given(given, came, c, no), carry(There::<Items>, _, _, f.symm, there));
                         ((no_name(keeps, s4.who, c, y.fst), x.fst), y.snd.trans(f))
                     },
-                    |c, in_| no_name(keeps, s4.who, c, (came_(c, in_)).fst),
-                    |c, there| match s4.tidy.no_more(c, there) {
+                    λ c in_ => no_name(keeps, s4.who, c, (came_(c, in_)).fst),
+                    λ c there => match s4.tidy.no_more(c, there) {
                         Inl(named) => match e: s4.who(c) {
                             None => false_elim(named(e)),
                             Some(v) => Inl(some_there(kept_name(keeps, s4.who, c, v, e, all_kept_(c, v, e))))
                         },
                         Inr(theirs) => match e: Places::has(came, c) {
                             true => Inr(Inl(Refl())),
-                            false => Inr(Inr((not_so(_, |in_| impossible_tf((in_without(given, came, c, in_, e)).symm.trans(theirs.fst))), carry(There::<Items>, _, _, framed_out(was, came, after, c, e), theirs.snd))))
+                            false => Inr(Inr((not_so(_, λ in_ => impossible_tf((in_without(given, came, c, in_, e)).symm.trans(theirs.fst))), carry(There::<Items>, _, _, framed_out(was, came, after, c, e), theirs.snd))))
                         }
                     })
             }

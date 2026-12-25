@@ -3,66 +3,66 @@ import self::list_path;
 
 // The path through a byte vector always reads a value. Only exact codecs
 // preserve every byte on write-back, since padding may be canonicalized.
-fn Stored::codec_path<A>(s: Stored<A>) → Path<[BitVec(8); s.layout.size], A> { Path::mk(λ v => Some(s.read(v.value)), λ v a => Array::padded(s.write(a), s.layout.size, BitVec::zero())) }
+fn Stored::codec_path<A>(s: Stored<A>) → Path<[BitVec(8); s.layout.size], A> { Path::mk(λ v => Some(s.read(v.value)), λ v a => Array::padded(s.write(a), s.layout.size, BitVec::zero)) }
 
-theorem Stored::codec_entries<A>(s: Stored<A>, a: A): Array::padded(s.write(a), s.layout.size, BitVec::zero()).value == s.write(a) { Array::value_padded(s.layout.size, BitVec::zero(), s.write(a), s.sized(a)) }
+theorem Stored::codec_entries<A>(s: Stored<A>, a: A): Array::padded(s.write(a), s.layout.size, BitVec::zero).value = s.write(a) { Array::value_padded(s.layout.size, BitVec::zero, s.write(a), s.sized(a)) }
 
-theorem Stored::codec_laws<A>(s: Stored<A>, exact: Stored::Exact(s)): PathLaws<[BitVec(8); s.layout.size], A>(Stored::codec_path(s)) {
-    PathLaws::mk(λ v c a h => cong_fn(|x: A| Some(x), cong_fn(s.read, Stored::codec_entries(s, a)).trans(s.round(a))), λ v c h => {
+theorem Stored::codec_laws<A>(s: Stored<A>, exact: s.Exact()): PathLaws<[BitVec(8); s.layout.size], A>(s.codec_path()) {
+    PathLaws::mk(λ v c a h => cong_fn(λ(x: A) => Some(x), cong_fn(s.read, Stored::codec_entries(s, a)).trans(s.round(a))), λ v c h => {
         let read := Option::some_inj(s.read(v.value), c, h);
-        Eq::trans(cong_fn(|x: A| Array::padded(s.write(x), s.layout.size, BitVec::zero()), read), cong_fn(|bs: List<BitVec(8)>| Array::padded(bs, s.layout.size, BitVec::zero()), exact(v.value, v.len_value)).trans(v.padded_value(BitVec::zero())))
-    }, λ v a b => Refl(), λ v a h => Option::none_ne_some(s.read(v.value), h, Stored::codec_path(s).set(v, a) == v),)
+        Eq::trans(cong_fn(λ(x: A) => Array::padded(s.write(x), s.layout.size, BitVec::zero), read), cong_fn(λ(bs: List<BitVec(8)>) => Array::padded(bs, s.layout.size, BitVec::zero), exact(v.value, v.len_value)).trans(v.padded_value(BitVec::zero)))
+    }, λ v a b => Refl(), λ v a h => Option::none_ne_some(s.read(v.value), h, s.codec_path().set(v, a) = v),)
 }
 
 // A stored value at a byte address is the window followed by its codec.
-fn Stored::path<A>(s: Stored<A>, at: Nat) → Path<List<BitVec(8)>, A> { Path::then(Path::window<BitVec(8)>(at, s.layout.size), Stored::codec_path(s)) }
+fn Stored::path<A>(s: Stored<A>, at: ℕ) → Path<List<BitVec(8)>, A> { Path::window<BitVec(8)>(at, s.layout.size).then(s.codec_path()) }
 
-theorem Stored::path_laws<A>(s: Stored<A>, at: Nat, exact: Stored::Exact(s)): PathLaws<List<BitVec(8)>, A>(Stored::path(s, at)) { Path::then_laws(Path::window<BitVec(8)>(at, s.layout.size), Stored::codec_path(s), Path::window_laws<BitVec(8)>(at, s.layout.size), Stored::codec_laws(s, exact)) }
+theorem Stored::path_laws<A>(s: Stored<A>, at: ℕ, exact: s.Exact()): PathLaws<List<BitVec(8)>, A>(s.path(at)) { Path::then_laws(Path::window<BitVec(8)>(at, s.layout.size), s.codec_path(), Path::window_laws<BitVec(8)>(at, s.layout.size), Stored::codec_laws(s, exact)) }
 
-theorem Stored::path_in<A>(s: Stored<A>, at: Nat): PathIn<BitVec(8), A>(Stored::path(s, at), Span::mk(at, s.layout.size)) { PathIn::then(Path::window_in<BitVec(8)>(at, s.layout.size), Stored::codec_path(s)) }
+theorem Stored::path_in<A>(s: Stored<A>, at: ℕ): PathIn<BitVec(8), A>(s.path(at), Span::mk(at, s.layout.size)) { PathIn::then(Path::window_in<BitVec(8)>(at, s.layout.size), s.codec_path()) }
 
-theorem Stored::path_get<A>(s: Stored<A>, at: Nat, bytes: List<BitVec(8)>, fits: at + s.layout.size <= bytes.len()): Stored::path(s, at).get(bytes) == Some(Stored::get(s, bytes, at)) {
+theorem Stored::path_get<A>(s: Stored<A>, at: ℕ, bytes: List<BitVec(8)>, fits: at + s.layout.size <= bytes.len()): s.path(at).get(bytes) = Some(s.get(bytes, at)) {
     let n := s.layout.size;
     let w := Path::window_valid(at, n, bytes, fits);
     let e := Path::window_entries(at, n, bytes, w.witness, w.proof);
-    Path::then_get_at(Path::window<BitVec(8)>(at, n), Stored::codec_path(s), bytes, w.witness, w.proof).trans(cong_fn(|bs: List<BitVec(8)>| Some(s.read(bs)), e.trans(cong_fn(List::take(bytes.drop(at)), window_width(at, n)))))
+    Path::then_get_at(Path::window<BitVec(8)>(at, n), s.codec_path(), bytes, w.witness, w.proof).trans(cong_fn(λ(bs: List<BitVec(8)>) => Some(s.read(bs)), e.trans(cong_fn(bytes.drop(at).take(), window_width(at, n)))))
 }
 
-theorem Stored::path_set<A>(s: Stored<A>, at: Nat, bytes: List<BitVec(8)>, fits: at + s.layout.size <= bytes.len(), a: A): Stored::path(s, at).set(bytes, a) == Stored::put(s, bytes, at, a) {
+theorem Stored::path_set<A>(s: Stored<A>, at: ℕ, bytes: List<BitVec(8)>, fits: at + s.layout.size <= bytes.len(), a: A): s.path(at).set(bytes, a) = s.put(bytes, at, a) {
     let n := s.layout.size;
     let w := Path::window_valid(at, n, bytes, fits);
-    Path::then_set_at(Path::window<BitVec(8)>(at, n), Stored::codec_path(s), bytes, w.witness, w.proof, a).trans(List::put_run_fits(bytes, at, n, Array::padded(s.write(a), n, BitVec::zero()), fits).trans(cong_fn(bytes.put_window(at), Stored::codec_entries(s, a))))
+    Path::then_set_at(Path::window<BitVec(8)>(at, n), s.codec_path(), bytes, w.witness, w.proof, a).trans(List::put_run_fits(bytes, at, n, Array::padded(s.write(a), n, BitVec::zero), fits).trans(cong_fn(bytes.put_window(at), Stored::codec_entries(s, a))))
 }
 
-theorem Stored::path_valid<A>(s: Stored<A>, at: Nat, bytes: List<BitVec(8)>, fits: at + s.layout.size <= bytes.len()): Path::Valid(Stored::path(s, at), bytes) { ⟨Stored::get(s, bytes, at), Stored::path_get(s, at, bytes, fits)⟩ }
+theorem Stored::path_valid<A>(s: Stored<A>, at: ℕ, bytes: List<BitVec(8)>, fits: at + s.layout.size <= bytes.len()): s.path(at).Valid(bytes) { ⟨s.get(bytes, at), Stored::path_get(s, at, bytes, fits)⟩ }
 
-theorem Stored::path_fits<A>(s: Stored<A>, at: Nat, bytes: List<BitVec(8)>, valid: Path::Valid(Stored::path(s, at), bytes)): at + s.layout.size <= bytes.len() {
+theorem Stored::path_fits<A>(s: Stored<A>, at: ℕ, bytes: List<BitVec(8)>, valid: s.path(at).Valid(bytes)): at + s.layout.size <= bytes.len() {
     let outer := Path::window<BitVec(8)>(at, s.layout.size);
-    Path::window_valid_fits(at, s.layout.size, bytes, Path::then_valid_outer(outer, Stored::codec_path(s), bytes, outer.get(bytes), Refl(), valid))
+    Path::window_valid_fits(at, s.layout.size, bytes, Path::then_valid_outer(outer, s.codec_path(), bytes, outer.get(bytes), Refl(), valid))
 }
 
 // A field lies at the base plus its offset. Its byte footprint is
 // independent of exactness, which is only needed for the lens laws.
-fn Part::path<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), at: Nat) → Path<List<BitVec(8)>, B> { Stored::path(p.codec, at + p.offset) }
+fn Part::path<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), at: ℕ) → Path<List<BitVec(8)>, B> { p.codec.path(at + p.offset) }
 
-theorem Part::path_laws<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), at: Nat, exact: Stored::Exact(p.codec)): PathLaws<List<BitVec(8)>, B>(Part::path(p, at)) { Stored::path_laws(p.codec, at + p.offset, exact) }
+theorem Part::path_laws<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), at: ℕ, exact: p.codec.Exact()): PathLaws<List<BitVec(8)>, B>(p.path(at)) { Stored::path_laws(p.codec, at + p.offset, exact) }
 
-theorem Part::path_in<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), at: Nat): PathIn<BitVec(8), B>(Part::path(p, at), Span::mk(at + p.offset, p.codec.layout.size)) { Stored::path_in(p.codec, at + p.offset) }
+theorem Part::path_in<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), at: ℕ): PathIn<BitVec(8), B>(p.path(at), Span::mk(at + p.offset, p.codec.layout.size)) { Stored::path_in(p.codec, at + p.offset) }
 
-theorem Part::path_reads<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), at: Nat, bytes: List<BitVec(8)>, fits: at + whole.layout.size <= bytes.len()): Part::path(p, at).get(bytes) == Some(p.of(Stored::get(whole, bytes, at))) {
+theorem Part::path_reads<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), at: ℕ, bytes: List<BitVec(8)>, fits: at + whole.layout.size <= bytes.len()): p.path(at).get(bytes) = Some(p.of(whole.get(bytes, at))) {
     let room := part_fits(at, p.offset, p.codec.layout.size, whole.layout.size, bytes.len(), p.within, fits);
-    Stored::path_get(p.codec, at + p.offset, bytes, room).trans(cong_fn(|b: B| Some(b), p.reads(bytes, at)))
+    Stored::path_get(p.codec, at + p.offset, bytes, room).trans(cong_fn(λ(b: B) => Some(b), p.reads(bytes, at)))
 }
 
-theorem Part::path_writes<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), at: Nat, bytes: List<BitVec(8)>, fits: at + whole.layout.size <= bytes.len(), b: B): Stored::get(whole, Part::path(p, at).set(bytes, b), at) == p.with (Stored::get(whole, bytes, at), b) {
+theorem Part::path_writes<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), at: ℕ, bytes: List<BitVec(8)>, fits: at + whole.layout.size <= bytes.len(), b: B): whole.get(p.path(at).set(bytes, b), at) = p.with (whole.get(bytes, at), b) {
     let room := part_fits(at, p.offset, p.codec.layout.size, whole.layout.size, bytes.len(), p.within, fits);
-    cong_fn(|bs: List<BitVec(8)>| Stored::get(whole, bs, at), Stored::path_set(p.codec, at + p.offset, bytes, room, b)).trans(Part::get_put(p, bytes, at, b, fits))
+    cong_fn(λ(bs: List<BitVec(8)>) => whole.get(bs, at), Stored::path_set(p.codec, at + p.offset, bytes, room, b)).trans(Part::get_put(p, bytes, at, b, fits))
 }
 
-theorem Part::paths_apart<A, B, C>({ whole: Stored<A> }, p: Part<A, B>(whole), q: Part<A, C>(whole), at: Nat, verdict: span_apart(Span::mk(at + p.offset, p.codec.layout.size), Span::mk(at + q.offset, q.codec.layout.size)) == true): PathApart<List<BitVec(8)>, B, C>(Part::path(p, at), Part::path(q, at)) { PathIn::apart_sound(Part::path_in(p, at), Part::path_in(q, at), verdict) }
+theorem Part::paths_apart<A, B, C>({ whole: Stored<A> }, p: Part<A, B>(whole), q: Part<A, C>(whole), at: ℕ, verdict: span_apart(Span::mk(at + p.offset, p.codec.layout.size), Span::mk(at + q.offset, q.codec.layout.size))): PathApart<List<BitVec(8)>, B, C>(p.path(at), q.path(at)) { PathIn::apart_sound(Part::path_in(p, at), Part::path_in(q, at), verdict) }
 
 // Empty fields stay empty, and translation preserves both possible orders.
-theorem Span::apart_shift(a, n, b, m, at: Nat, verdict: span_apart(Span::mk(a, n), Span::mk(b, m)) == true): span_apart(Span::mk(at + a, n), Span::mk(at + b, m)) == true {
+theorem Span::apart_shift(a, n, b, m, at: ℕ, verdict: span_apart(Span::mk(a, n), Span::mk(b, m))): span_apart(Span::mk(at + a, n), Span::mk(at + b, m)) {
     let empty := either(leb(n, 0), leb(m, 0));
     let left := leb(at + a + n, at + b);
     let right := leb(at + b + m, at + a);
@@ -75,10 +75,10 @@ theorem Span::apart_shift(a, n, b, m, at: Nat, verdict: span_apart(Span::mk(a, n
     })
 }
 
-theorem Part::paths_apart_at<A, B, C>({ whole: Stored<A> }, p: Part<A, B>(whole), q: Part<A, C>(whole), verdict: span_apart(Span::mk(p.offset, p.codec.layout.size), Span::mk(q.offset, q.codec.layout.size)) == true, at: Nat): PathApart<List<BitVec(8)>, B, C>(Part::path(p, at), Part::path(q, at)) { Part::paths_apart(p, q, at, Span::apart_shift(p.offset, p.codec.layout.size, q.offset, q.codec.layout.size, at, verdict)) }
+theorem Part::paths_apart_at<A, B, C>({ whole: Stored<A> }, p: Part<A, B>(whole), q: Part<A, C>(whole), verdict: span_apart(Span::mk(p.offset, p.codec.layout.size), Span::mk(q.offset, q.codec.layout.size)), at: ℕ): PathApart<List<BitVec(8)>, B, C>(p.path(at), q.path(at)) { Part::paths_apart(p, q, at, Span::apart_shift(p.offset, p.codec.layout.size, q.offset, q.codec.layout.size, at, verdict)) }
 
-theorem Part::pair_apart<A, B>(s: Stored<A>, t: Stored<B>, at: Nat): PathApart<List<BitVec(8)>, A, B>(Part::path(Part::fst(s, t), at), Part::path(Part::snd(s, t), at)) {
-    let off := Layout::offset_of(s.layout, t.layout);
+theorem Part::pair_apart<A, B>(s: Stored<A>, t: Stored<B>, at: ℕ): PathApart<List<BitVec(8)>, A, B>(Part::fst(s, t).path(at), Part::snd(s, t).path(at)) {
+    let off := s.layout.offset_of(t.layout);
     let empty := either(leb(s.layout.size, 0), leb(t.layout.size, 0));
     let left := leb(s.layout.size, off);
     let right := leb(off + t.layout.size, 0);

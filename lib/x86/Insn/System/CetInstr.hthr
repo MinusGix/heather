@@ -55,37 +55,37 @@ namespace CetInstr {
     // bit (1) only for system and unusable segments.
     fn checkOperandSegment(seg: Seg) → Sem(Unit) {
         let r <- Sem::regs;
-        let s = Regs::segment(r, seg);
+        let s := Regs::segment(r, seg);
         Sem::when((! Regs::in64BitMode(r)) && (<- Sem::quirk(Quirk::narrowCetDiffers)), {
-            let system = Bits::bit(s.spareBits, 7);
-            let absentWritable = (! Segment::readable(s)) && Bits::bit(s.spareBits, 1);
-            <- Fault::mayGpIf((! Segment::writable(s)) || system);
-            Sem::when(absentWritable, Sem::maybe(Sem::stuck(Unmodelled::system)))
+            let system := s.spareBits.bit(7);
+            let absentWritable := (! s.readable()) && s.spareBits.bit(1);
+            <- Fault::mayGpIf((! s.writable()) || system);
+            Sem::when(absentWritable, Sem::stuck(Unmodelled::system).maybe())
         })
     }
 
     // Alignment is checked first under `first`, else after the first byte or the whole operand. A tag
     // may be dropped, kept or refused.
-    fn alignedAddress(first: Choice, a: Address, bytes: Nat) → Sem(Bits(64)) {
+    fn alignedAddress(first: Choice, a: Address, bytes: ℕ) → Sem(Bits(64)) {
         <- checkOperandSegment(a.seg);
         let whole <- ReadWrite::linearStart(a);
-        <- Sem::when(bne(Bits::toNat(whole) % bytes, 0), {
+        <- Sem::when(bne(whole.toNat() % bytes, 0), {
             <- Sem::whenShown(first, Fault::gp);
-            <- Sem::void(Access::linearAddress(a.seg, (<- ReadWrite::effectiveAddress(a)), 1, AccessKind::shadowWrite));
-            Sem::maybe(Fault::gp)
+            <- Access::linearAddress(a.seg, (<- ReadWrite::effectiveAddress(a)), 1, AccessKind::shadowWrite).void();
+            Fault::gp.maybe()
         });
         let la <- Access::linearAddress(a.seg, (<- ReadWrite::effectiveAddress(a)), bytes, AccessKind::shadowWrite);
-        <- Sem::when(bne(whole, la), Sem::maybe(Sem::raise(Segmentation::fault(a.seg))));
-        <- Fault::gpIf(bne(Bits::toNat(la) % bytes, 0));
+        <- Sem::when(bne(whole, la), Sem::raise(Segmentation::fault(a.seg)).maybe());
+        <- Fault::gpIf(bne(la.toNat() % bytes, 0));
         if beq(whole, la) { Sem::pure(la) } else { Sem::anyOf(la, [whole]) }
     }
 
     // Where the token that restores `ssp` is kept.
-    fn tokenSlot(ssp: Bits(64)) → Bits(64) { (ssp & (BitVec::complement(bv(7, 64)))) - bv(8, 64) }
+    fn tokenSlot(ssp: Bits(64)) → Bits(64) { (ssp & (bv(7, 64).complement())) - bv(8, 64) }
 
-    fn restoreToken(r: Regs, ssp: Bits(64)) → Bits(64) { Bits::splice(ssp, 0, Bits::ofBool(2, Regs::in64BitMode(r))) }
+    fn restoreToken(r: Regs, ssp: Bits(64)) → Bits(64) { ssp.splice(0, Bits::ofBool(2, Regs::in64BitMode(r))) }
 
-    fn previousToken(r: Regs) → Bits(64) { Bits::setBit(restoreToken(r, r.ssp), 1, true) }
+    fn previousToken(r: Regs) → Bits(64) { restoreToken(r, r.ssp).setBit(1, true) }
 
     // CF reports four bytes of padding, which 64-bit code never has.
     fn popPadding → Sem(Unit) {
@@ -100,8 +100,8 @@ namespace CetInstr {
     // Only APM 3 SAVEPREVSSP checks the mode bit.
     fn checkPrevious(token: Bits(64)) → Sem(Unit) {
         let r <- Sem::regs;
-        <- Fault::gpIf((! Bits::bit(token, 1)) || bne(Size32Up::wrap(Regs::addressWidth(r), token), token));
-        Fault::gpIf((<- Sem::showsIf(Choice::saveprevsspChecksMode, bne(Bits::bit(token, 0), Regs::in64BitMode(r)))))
+        <- Fault::gpIf((! token.bit(1)) || bne(Regs::addressWidth(r).wrap(token), token));
+        Fault::gpIf((<- Sem::showsIf(Choice::saveprevsspChecksMode, bne(token.bit(0), Regs::in64BitMode(r)))))
     }
 
     fn execClrssbsy(token: Address) → Sem(Unit) {
@@ -114,57 +114,57 @@ namespace CetInstr {
         match x {
             endbr32 => { Sem::when(! Regs::in64BitMode((<- Sem::regs)), ControlFlow::setTracker(Tracker::idle)) },
             endbr64 => { Sem::when(Regs::in64BitMode((<- Sem::regs)), ControlFlow::setTracker(Tracker::idle)) },
-            rdssp(size, dst) => { Sem::when((<- readsShadow), ReadWrite::writeGpr(Size32Up::size(size), dst, Bits::zext(Size32Up::bits(size), (<- Sem::regs).ssp))) },
+            rdssp(size, dst) => { Sem::when((<- readsShadow), ReadWrite::writeGpr(size.size(), dst, Bits::zext(size.bits(), (<- Sem::regs).ssp))) },
             incssp(size, count) => {
                 <- requireShadowStack;
-                let ssp = (<- Sem::regs).ssp;
-                let distance = Bits::toNat((<- ReadWrite::readGpr(Size::b8, count))) * Size32Up::bytes(size);
-                let last = ssp + Bits::ofNat(64, distance - Size32Up::bytes(size));
-                <- Sem::void(Order::inTurn(Choice::shadowOrderFree, ControlFlow::loadShadow(Size32Up::bits(size), ssp), ControlFlow::loadShadow(Size32Up::bits(size), last)));
+                let ssp := (<- Sem::regs).ssp;
+                let distance := (<- ReadWrite::readGpr(Size::b8, count)).toNat() * size.bytes();
+                let last := ssp + Bits::ofNat(64, distance - size.bytes());
+                <- Order::inTurn(Choice::shadowOrderFree, ControlFlow::loadShadow(size.bits(), ssp), ControlFlow::loadShadow(size.bits(), last)).void();
                 ControlFlow::addSsp(Bits::ofNat(64, distance))
             },
             rstorssp(token) => {
                 <- requireShadowStack;
                 let la <- alignedAddress(Choice::rstorsspAlignedFirst, token, 8);
                 let r <- Sem::regs;
-                let previous = previousToken(r);
-                let valid: Bits(64) → Bool = |t| beq(Size32Up::wrap(Regs::addressWidth(r), t), restoreToken(r, t)) && beq(tokenSlot(t), la);
-                let old <- Access::lockedRmw((<- ControlFlow::locateShadow(la, 8, AccessKind::shadowWrite)), |t| if valid(t) { previous } else { t });
+                let previous := previousToken(r);
+                let valid: Bits(64) → Bool := λ t => beq(Regs::addressWidth(r).wrap(t), restoreToken(r, t)) && beq(tokenSlot(t), la);
+                let old <- Access::lockedRmw((<- ControlFlow::locateShadow(la, 8, AccessKind::shadowWrite)), λ t => if valid(t) { previous } else { t });
                 <- Sem::raiseIf(! valid(old), Exception::controlProtection(ControlFault::rstorssp));
                 <- ControlFlow::setSsp(la);
-                Registers::setOnlyFlag(Flag::cf, Bits::bit(old, 2))
+                Registers::setOnlyFlag(Flag::cf, old.bit(2))
             },
             saveprevssp => {
                 <- requireShadowStack;
                 let r <- Sem::regs;
-                <- Fault::gpIf(bne(Bits::toNat(r.ssp) % 8, 0));
+                <- Fault::gpIf(bne(r.ssp.toNat() % 8, 0));
                 <- ControlFlow::addSsp(bv(8, 64));
-                Order::readingAhead([Sem::scratch(popPadding)], {
+                Order::readingAhead([popPadding.scratch()], {
                     let token <- ControlFlow::loadShadow(64, r.ssp);
                     <- popPadding;
                     <- checkPrevious(token);
-                    <- ControlFlow::storeShadow(Bits::splice(token, 0, bv(0, 2)) - bv(4, 64), bv(0, 32));
+                    <- ControlFlow::storeShadow(token.splice(0, bv(0, 2)) - bv(4, 64), bv(0, 32));
                     ControlFlow::storeShadow(tokenSlot(token), restoreToken(r, token))
                 })
             },
             wrss(size, dst, src) => {
                 <- requireShadowStack;
                 <- Fault::udIf(! Regs::cetControl((<- Sem::regs)).wrShStkEn);
-                ControlFlow::storeShadow((<- alignedAddress(Choice::wrssAlignedFirst, dst, Size32Up::bytes(size))), (<- ReadWrite::readGpr(Size32Up::size(size), src)))
+                ControlFlow::storeShadow((<- alignedAddress(Choice::wrssAlignedFirst, dst, size.bytes())), (<- ReadWrite::readGpr(size.size(), src)))
             },
             wruss(size, dst, src) => {
                 <- Fault::udIn8086Mode;
                 <- Fault::udIf(! (<- Sem::regs).cr4.cet);
                 <- Fault::requireCpl0;
                 Sem::withRegs((<- Sem::regs) with { cpl = Segment::ring3 }, {
-                    let la <- alignedAddress(Choice::wrussAlignedFirst, dst, Size32Up::bytes(size));
-                    ControlFlow::storeShadow(la, (<- ReadWrite::readGpr(Size32Up::size(size), src)))
+                    let la <- alignedAddress(Choice::wrussAlignedFirst, dst, size.bytes());
+                    ControlFlow::storeShadow(la, (<- ReadWrite::readGpr(size.size(), src)))
                 })
             },
             setssbsy => {
                 <- requireSupervisorShadowStack;
-                let ssp <- ControlFlow::mayNarrow(Table::get((<- Sem::regs).cet.plSsp, Segment::ring0));
-                <- Fault::gpIf(bne(Bits::toNat(ssp) % 8, 0));
+                let ssp <- ControlFlow::mayNarrow((<- Sem::regs).cet.plSsp.get(Segment::ring0));
+                <- Fault::gpIf(bne(ssp.toNat() % 8, 0));
                 ShadowFrame::takeToken(ssp, false, Exception::controlProtection(ControlFault::setssbsy))
             },
             clrssbsy(token) => {

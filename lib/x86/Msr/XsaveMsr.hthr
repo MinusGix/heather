@@ -30,9 +30,9 @@ namespace XsaveMsr {
 
     fn implemented(c: CpuModel, y: XsaveMsr) → Bool {
         match y {
-            xss => CpuModel::has(c, Feature::xsaves),
-            xfd => CpuModel::has(c, Feature::xfd),
-            xfdErr => CpuModel::has(c, Feature::xfd)
+            xss => c.has(Feature::xsaves),
+            xfd => c.has(Feature::xfd),
+            xfdErr => c.has(Feature::xfd)
         }
     }
 
@@ -47,37 +47,37 @@ namespace XsaveMsr {
     // The manuals describe disabling for tile data only.
     fn admit(c: CpuModel, v: Bits(64), z: XsaveMsr) → Sem(Unit) {
         match z {
-            xss => Fault::gpIf(! Bits::subsetOf(v, CpuModel::supervisorComponents(c))),
+            xss => Fault::gpIf(! v.subsetOf(c.supervisorComponents())),
             xfd => {
-                <- Fault::gpIf(! Bits::subsetOf(v, CpuModel::disableable(c)));
-                Fault::stuckUnless(Bits::subsetOf(v, XsaveOffsets::tileDataOnly))
+                <- Fault::gpIf(! v.subsetOf(c.disableable()));
+                Fault::stuckUnless(v.subsetOf(XsaveOffsets::tileDataOnly))
             },
-            xfdErr => Fault::gpIf(! Bits::subsetOf(v, CpuModel::disableable(c)))
+            xfdErr => Fault::gpIf(! v.subsetOf(c.disableable()))
         }
     }
 
     fn forgetTile(t: TReg) → Sem(Unit) {
-        let old = Table::get((<- Sem::regs).tiles.tile, t).row;
-        Sem::when(List::any(List::range(16), |i| bne(Table::get(old, Bits::ofNat(4, i)), bv(0, 512))), {
-            let rows <- Sem::mapM(|_| Sem::anyBits(512), List::range(16));
-            Sem::modifyRegs(|r| r with { tiles = Tiles::withRows(r.tiles, t, Table::ofFn(|i| List::getD(rows, Bits::toNat(i), bv(0, 512)))) })
+        let old := (<- Sem::regs).tiles.tile.get(t).row;
+        Sem::when(List::range(16).any(λ i => bne(old.get(Bits::ofNat(4, i)), bv(0, 512))), {
+            let rows <- Sem::mapM(λ _ => Sem::anyBits(512), List::range(16));
+            Sem::modifyRegs(λ r => r with { tiles = r.tiles.withRows(t, Table::ofFn(λ i => rows.getD(i.toNat(), bv(0, 512)))) })
         })
     }
 
     // A tile that holds data while disabled is undefined once enabled again. SDM 1 19.2.
     fn setDisabled(v: Bits(64)) → Sem(Unit) {
-        <- Sem::when(! Bits::subsetOf((<- Sem::regs).xfd, v), Sem::forM(forgetTile, List::map(|i| TReg(number = Bits::ofNat(3, i)), List::range(8))));
-        Sem::modifyRegs(|r| r with { xfd = v })
+        <- Sem::when(! (<- Sem::regs).xfd.subsetOf(v), Sem::forM(forgetTile, List::map(λ i => TReg(number = Bits::ofNat(3, i)), List::range(8))));
+        Sem::modifyRegs(λ r => r with { xfd = v })
     }
 
     fn write(reg: XsaveMsr, v: Bits(64)) → Sem(Unit) {
         <- admit((<- Sem::cpu), v, reg);
         match reg {
-            xss => Sem::modifyRegs(|r| r with { xss = v }),
+            xss => Sem::modifyRegs(λ r => r with { xss = v }),
             xfd => setDisabled(v),
-            xfdErr => Sem::modifyRegs(|r| r with { xfdErr = v })
+            xfdErr => Sem::modifyRegs(λ r => r with { xfdErr = v })
         }
     }
 
-    fn spec(reg: XsaveMsr) → MsrSpec { MsrSpec::serializing(|x| implemented(x, reg), |r| Sem::pure(read(r, reg)), write(reg)) }
+    fn spec(reg: XsaveMsr) → MsrSpec { MsrSpec::serializing(λ x => implemented(x, reg), λ r => Sem::pure(read(r, reg)), reg.write()) }
 }

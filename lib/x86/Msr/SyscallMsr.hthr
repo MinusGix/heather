@@ -41,18 +41,18 @@ namespace SyscallMsr {
 
     fn implemented(c: CpuModel, y: SyscallMsr) → Bool {
         match y {
-            tscAux => CpuModel::has(c, Feature::rdtscp) || CpuModel::has(c, Feature::rdpid),
+            tscAux => c.has(Feature::rdtscp) || c.has(Feature::rdpid),
             _ => true
         }
     }
 
     fn read(r: Regs, y: SyscallMsr) → Bits(64) {
         match y {
-            star => Star::toBits(r.star),
+            star => r.star.toBits(),
             lstar => r.lstar,
             cstar => r.cstar,
             fmask => r.fmask,
-            sysenterCs => Bits::zext(64, BitVec::append(r.sysenter.spare, Selector::toBits(r.sysenter.cs))),
+            sysenterCs => Bits::zext(64, r.sysenter.spare.append(r.sysenter.cs.toBits())),
             sysenterEsp => r.sysenter.rsp,
             sysenterEip => r.sysenter.rip,
             fsBase => r.fs.base,
@@ -71,17 +71,17 @@ namespace SyscallMsr {
             gsBase => Fault::requireCanonical(v),
             kernelGsBase => Fault::requireCanonical(v),
             cstar => {
-                <- Fault::mayGpIf(! CpuModel::canonical((<- Sem::cpu), v));
+                <- Fault::mayGpIf(! (<- Sem::cpu).canonical(v));
                 if (<- Sem::quirk(Quirk::msrBitsReserved)) { Sem::pure(v) } else { Fault::requireCanonical(v) }
             },
             star => {
-                <- Fault::gpIf((<- Sem::showsIf(Choice::syscallMsrHalfCounts, bne(Bits::slice(v, 0, 32), bv(0, 32)))));
+                <- Fault::gpIf((<- Sem::showsIf(Choice::syscallMsrHalfCounts, bne(v.slice(0, 32), bv(0, 32)))));
                 Sem::pure(v)
             },
             fmask => {
                 let unusual <- Sem::showsIf(Choice::syscallMsrHalfCounts, bne(v & Masks::high32, bv(0, 64)));
                 <- Fault::mayGpIf(unusual);
-                Sem::pure(if unusual { v } else { v & (BitVec::complement(Masks::high32)) })
+                Sem::pure(if unusual { v } else { v & (Masks::high32.complement()) })
             },
             tscAux => {
                 <- Fault::mayGpIf(bne(v & Masks::high32, bv(0, 64)));
@@ -99,7 +99,7 @@ namespace SyscallMsr {
             lstar => r with { lstar = v },
             cstar => r with { cstar = v },
             fmask => r with { fmask = v },
-            sysenterCs => r with { sysenter = r.sysenter with { cs = Selector::ofBits(Bits::slice(v, 0, 16)), spare = Bits::slice(v, 16, 16) } },
+            sysenterCs => r with { sysenter = r.sysenter with { cs = Selector::ofBits(v.slice(0, 16)), spare = v.slice(16, 16) } },
             sysenterEsp => r with { sysenter = r.sysenter with { rsp = v } },
             sysenterEip => r with { sysenter = r.sysenter with { rip = v } },
             fsBase => r with { fs = r.fs with { base = v } },
@@ -111,7 +111,7 @@ namespace SyscallMsr {
 
     fn write(reg: SyscallMsr, v: Bits(64)) → Sem(Unit) {
         let kept <- accept(v, reg);
-        Sem::modifyRegs(|r| assign(kept, r, reg))
+        Sem::modifyRegs(λ r => assign(kept, r, reg))
     }
 
     fn afterWrite(x: SyscallMsr) → Sem(Unit) {
@@ -123,5 +123,5 @@ namespace SyscallMsr {
         }
     }
 
-    fn spec(reg: SyscallMsr) → MsrSpec { MsrSpec(implemented = |x| implemented(x, reg), read = |r| Sem::pure(read(r, reg)), write = write(reg), needsX2Mode = false, afterWrite = afterWrite(reg)) }
+    fn spec(reg: SyscallMsr) → MsrSpec { MsrSpec(implemented = λ x => implemented(x, reg), read = λ r => Sem::pure(read(r, reg)), write = reg.write(), needsX2Mode = false, afterWrite = reg.afterWrite()) }
 }

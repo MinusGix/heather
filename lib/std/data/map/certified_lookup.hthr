@@ -6,9 +6,9 @@ struct CertifiedEntry<K, V>(Valid: K → V → Sort) {
     valid: Valid(key, value),
 }
 
-fn Decision<K>(x, y: K) → Sort { Or<x == y, (x == y) → Empty> }
+fn Decision<K>(x, y: K) → Sort { x = y ∨ ((x = y) → Empty) }
 
-fn select_row<K, V>(Valid: K → V → Sort, q: K, e: CertifiedEntry<K, V>(Valid), d: Or<q == e.key, (q == e.key) → Empty>, rest: Option<V>) → Option<V> {
+fn select_row<K, V>(Valid: K → V → Sort, q: K, e: CertifiedEntry<K, V>(Valid), d: q = e.key ∨ ((q = e.key) → Empty), rest: Option<V>) → Option<V> {
     match d {
         Inl(h) => Some(e.value),
         Inr(n) => rest
@@ -17,8 +17,8 @@ fn select_row<K, V>(Valid: K → V → Sort, q: K, e: CertifiedEntry<K, V>(Valid
 
 fn lookup<K, V>(Valid: K → V → Sort, equal: (x: K) → (y: K) → Decision(x, y), q: K, entries: List<CertifiedEntry<K, V>(Valid)>) → Option<V> {
     match entries {
-        Nil => None,
-        Cons(e, t) with (ih) => select_row(Valid, q, e, equal(q, e.key), ih),
+        [] => None,
+        [e, ..t] with (ih) => select_row(Valid, q, e, equal(q, e.key), ih),
     }
 }
 
@@ -29,7 +29,7 @@ fn lookup_option_payload<A>(fallback: A, value: Option<A>) → A {
     }
 }
 
-theorem lookup_some_injective<A>(x, y: A, h: Some(x) == Some(y)): x == y { cong(lookup_option_payload(x), Some(x), Some(y), h) }
+theorem lookup_some_injective<A>(x, y: A, h: Some(x) = Some(y)): x = y { cong(lookup_option_payload(x), Some(x), Some(y), h) }
 
 fn LookupOptionNonempty<A>(value: Option<A>) → Sort {
     match value {
@@ -38,18 +38,18 @@ fn LookupOptionNonempty<A>(value: Option<A>) → Sort {
     }
 }
 
-theorem lookup_none_ne_some<A>(x: A, h: None<A> == Some(x)): Empty { J(|o: Option<A>, p: Some(x) == o| LookupOptionNonempty(o), Triv, h.symm) }
+theorem lookup_none_ne_some<A>(x: A, h: None<A> = Some(x)): Empty { J(λ(o: Option<A>, p: Some(x) = o) => LookupOptionNonempty(o), Triv, h.symm) }
 
-theorem select_sound<K, V>(Valid: K → V → Sort, q: K, e: CertifiedEntry<K, V>(Valid), d: Or<q == e.key, (q == e.key) → Empty>, rest: Option<V>, v: V, ih: (rest == Some(v)) → Valid(q, v)): (select_row(Valid, q, e, d, rest) == Some(v)) → Valid(q, v) {
+theorem select_sound<K, V>(Valid: K → V → Sort, q: K, e: CertifiedEntry<K, V>(Valid), d: q = e.key ∨ ((q = e.key) → Empty), rest: Option<V>, v: V, ih: (rest = Some(v)) → Valid(q, v)): (select_row(Valid, q, e, d, rest) = Some(v)) → Valid(q, v) {
     match d {
-        Inl(h) => |ok: Some(e.value) == Some(v)| J(|u: V, p: e.value == u| Valid(q, u), J(|k: K, p: e.key == k| Valid(k, e.value), e.valid, h.symm), lookup_some_injective(e.value, v, ok)),
+        Inl(h) => λ(ok: Some(e.value) = Some(v)) => J(λ(u: V, p: e.value = u) => Valid(q, u), J(λ(k: K, p: e.key = k) => Valid(k, e.value), e.valid, h.symm), lookup_some_injective(e.value, v, ok)),
         Inr(n) => ih,
     }
 }
 
-theorem lookup_sound<K, V>(Valid: K → V → Sort, equal: (x: K) → (y: K) → Decision(x, y), q: K, entries: List<CertifiedEntry<K, V>(Valid)>, v: V): (lookup(Valid, equal, q, entries) == Some(v)) → Valid(q, v) {
+theorem lookup_sound<K, V>(Valid: K → V → Sort, equal: (x: K) → (y: K) → Decision(x, y), q: K, entries: List<CertifiedEntry<K, V>(Valid)>, v: V): (lookup(Valid, equal, q, entries) = Some(v)) → Valid(q, v) {
     match entries {
-        Nil => |ok: None<V> == Some(v)| false_elim(lookup_none_ne_some(v, ok)),
-        Cons(e, t) with (ih) => select_sound(Valid, q, e, equal(q, e.key), lookup(Valid, equal, q, t), v, ih),
+        [] => λ(ok: None<V> = Some(v)) => false_elim(lookup_none_ne_some(v, ok)),
+        [e, ..t] with (ih) => select_sound(Valid, q, e, equal(q, e.key), lookup(Valid, equal, q, t), v, ih),
     }
 }

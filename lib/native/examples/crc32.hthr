@@ -6,8 +6,8 @@ import native::forms;
 // One step of the polynomial. An entry of the table takes eight.
 fn crc_step(c: u32) → u32 { if c & 1 == 0 { c >> 1 } else { (c >> 1) ⊕ 3988292384 } }
 
-fn crc_entry(k: Nat) → u32 {
-    let mut c = BitVec::ofNat(k);
+fn crc_entry(k: ℕ) → u32 {
+    let mut c := BitVec::ofNat(k);
     for _ in 8 {
         c := crc_step(c);
     }
@@ -17,9 +17,9 @@ fn crc_entry(k: Nat) → u32 {
 fn crc_table → List<u32> { (256.range()).map(crc_entry) }
 
 fn crc32(xs: List<u8>) → u32 {
-    let mut crc: u32 = BitVec::all_ones();
+    let mut crc: u32 := BitVec::all_ones;
     for x in xs {
-        crc := (crc >> 8) ⊕ crc_table()[crc.resize(8) ⊕ x];
+        crc := (crc >> 8) ⊕ crc_table[crc.resize(8) ⊕ x];
     }
     crc.complement()
 }
@@ -27,6 +27,6 @@ fn crc32(xs: List<u8>) → u32 {
 fn crc32::native → Native(crc32) { by read }
 
 // How long the table is, is known, so this is a test against a number.
-fn crc_entry_or_zero(k: u64) → u32 { if k.toNat() < crc_table().len() { crc_table()[k] } else { 0 } }
+fn crc_entry_or_zero(k: u64) → u32 { if k.toNat() < crc_table.len() { crc_table[k] } else { 0 } }
 
 fn crc_entry_or_zero::native → Native(crc_entry_or_zero) { by read }

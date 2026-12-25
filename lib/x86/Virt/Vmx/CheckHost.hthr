@@ -29,31 +29,31 @@ import x86::Init::Basic::{ List::map };
 
 namespace Vmcs {
     // Canonical in the paging mode that an exit enters. SDM 3A 4.5.2.
-    fn hostRipFits(v: Vmcs, r: Regs) → Bool { Segmentation::canonical(r with { cr4 = Cr4::ofBits(Vmcs::get(v, Vmcs::hostCr4)) }, Vmcs::get(v, Vmcs::hostRip)) }
+    fn hostRipFits(v: Vmcs, r: Regs) → Bool { Segmentation::canonical(r with { cr4 = Cr4::ofBits(v.get(Vmcs::hostCr4)) }, v.get(Vmcs::hostRip)) }
 
     fn hostRules(v: Vmcs, c: CpuModel, r: Regs) → EntryRules {
-        let long = Vmcs::has(v, VmxControl::host64);
+        let long := v.has(VmxControl::host64);
         {
-            let cr4 = Cr4::ofBits(Vmcs::get(v, Vmcs::hostCr4));
+            let cr4 := Cr4::ofBits(v.get(Vmcs::hostCr4));
             {
-                let efer = Efer::known(Vmcs::get(v, Vmcs::hostEfer));
-                [(true, [Vmcs::controlRegsValid(v, c, Masks::everyBit, Vmcs::hostCr0, Vmcs::hostCr3, Vmcs::hostCr4), List::all([Vmcs::hostSysenterEsp, Vmcs::hostSysenterEip, Vmcs::hostFsBase, Vmcs::hostGsBase, Vmcs::hostTrBase, Vmcs::hostGdtrBase, Vmcs::hostIdtrBase], Vmcs::canonical(v, c)), List::all(Cons(Vmcs::hostTrSelector, List::map(Vmcs::hostSelector, Seg::all)), |f| beq(Bits::field(Vmcs::get(v, f), 0, 3), 0)), bne(Vmcs::get(v, Vmcs::hostSelector(Seg::cs)), bv(0, 64)), bne(Vmcs::get(v, Vmcs::hostTrSelector), bv(0, 64))]), (Vmcs::has(v, VmxControl::loadHostEfer), [beq(efer.lma, long), beq(efer.lme, long)]), (long, [cr4.pae, hostRipFits(v, r)]), (! long, [bne(Vmcs::get(v, Vmcs::hostSelector(Seg::ss)), bv(0, 64)), ! cr4.pcide, ! cr4.fred, Vmcs::fits(v, 32, Vmcs::hostRip)]), (Vmcs::has(v, VmxControl::loadHostCet) && long, [Vmcs::canonical(v, c, Vmcs::hostSsp)]), (Vmcs::has(v, VmxControl::loadHostCet) && (! long), [Vmcs::fits(v, 32, Vmcs::hostCet), Vmcs::fits(v, 32, Vmcs::hostSsp)])]
+                let efer := Efer::known(v.get(Vmcs::hostEfer));
+                [(true, [v.controlRegsValid(c, Masks::everyBit, Vmcs::hostCr0, Vmcs::hostCr3, Vmcs::hostCr4), [Vmcs::hostSysenterEsp, Vmcs::hostSysenterEip, Vmcs::hostFsBase, Vmcs::hostGsBase, Vmcs::hostTrBase, Vmcs::hostGdtrBase, Vmcs::hostIdtrBase].all(v.canonical(c)), [Vmcs::hostTrSelector, ..List::map(Vmcs::hostSelector, Seg::all)].all(λ f => beq(v.get(f).field(0, 3), 0)), bne(v.get(Vmcs::hostSelector(Seg::cs)), bv(0, 64)), bne(v.get(Vmcs::hostTrSelector), bv(0, 64))]), (v.has(VmxControl::loadHostEfer), [beq(efer.lma, long), beq(efer.lme, long)]), (long, [cr4.pae, v.hostRipFits(r)]), (! long, [bne(v.get(Vmcs::hostSelector(Seg::ss)), bv(0, 64)), ! cr4.pcide, ! cr4.fred, v.fits(32, Vmcs::hostRip)]), (v.has(VmxControl::loadHostCet) && long, [v.canonical(c, Vmcs::hostSsp)]), (v.has(VmxControl::loadHostCet) && (! long), [v.fits(32, Vmcs::hostCet), v.fits(32, Vmcs::hostSsp)])]
             }
         }
     }
 
-    fn sizesAgree(v: Vmcs, r: Regs) → Bool { beq(Vmcs::has(v, VmxControl::host64), r.efer.lma) && (r.efer.lma || (! Vmcs::has(v, VmxControl::guest64))) }
+    fn sizesAgree(v: Vmcs, r: Regs) → Bool { beq(v.has(VmxControl::host64), r.efer.lma) && (r.efer.lma || (! v.has(VmxControl::guest64))) }
 
     // The error number of a check that fails.
-    fn entryError(v: Vmcs, left: Option<Vmcs>) → Sem(Option<Nat>) {
+    fn entryError(v: Vmcs, left: Option<Vmcs>) → Sem(Option<ℕ>) {
         let c <- Sem::cpu;
         let r <- Sem::regs;
-        <- Fault::stuckUnless(Vmcs::usesOnly(v, c, VmxControl::modelled ++ VmxControl::checkedOnly));
-        <- Sem::whenShownIf(Choice::entryTrimsTpr, Vmcs::hasVirtualTpr(v, c), Virt::storePhysical(Vmcs::virtualTpr(v) + 1, bv(0, 24)));
-        let sizesAreHost <- Sem::showsIf(Choice::sizesAreHostState, ! sizesAgree(v, r));
-        let low = Vmcs::set(v, Vmcs::secondaryExitControls, Vmcs::get(v, Vmcs::secondaryExitControls) & (BitVec::complement(Masks::high32)));
-        let narrow <- Sem::showsIf(Choice::exitControlsNarrow, ! Vmcs::fits(v, 32, Vmcs::secondaryExitControls));
-        let checked = if narrow { low } else { v };
-        EntryCheck::anyFailure([EntryCheck(number = VmxError::invalidControls, passes = Sem::pure(EntryRules::hold((Vmcs::controlRules(checked, c) ++ Vmcs::msrListRules(v, c)) ++ Vmcs::injectionRules(v, c)))), EntryCheck(number = VmxError::invalidControls, passes = Vmcs::thresholdReached(v, c, left)), EntryCheck(number = if sizesAreHost { VmxError::invalidHost } else { VmxError::invalidControls }, passes = Sem::pure(sizesAgree(v, r))), EntryCheck(number = VmxError::invalidHost, passes = Sem::pure(EntryRules::hold(hostRules(v, c, r)))), EntryCheck(number = VmxError::invalidHost, passes = Vmcs::loadable(v, c, left, VmcsRegister::loadedAtExit))])
+        <- Fault::stuckUnless(v.usesOnly(c, VmxControl::modelled ++ VmxControl::checkedOnly));
+        <- Sem::whenShownIf(Choice::entryTrimsTpr, v.hasVirtualTpr(c), Virt::storePhysical(v.virtualTpr() + 1, bv(0, 24)));
+        let sizesAreHost <- Sem::showsIf(Choice::sizesAreHostState, ! v.sizesAgree(r));
+        let low := v.set(Vmcs::secondaryExitControls, v.get(Vmcs::secondaryExitControls) & (Masks::high32.complement()));
+        let narrow <- Sem::showsIf(Choice::exitControlsNarrow, ! v.fits(32, Vmcs::secondaryExitControls));
+        let checked := if narrow { low } else { v };
+        EntryCheck::anyFailure([EntryCheck(number = VmxError::invalidControls, passes = Sem::pure(EntryRules::hold((checked.controlRules(c) ++ v.msrListRules(c)) ++ v.injectionRules(c)))), EntryCheck(number = VmxError::invalidControls, passes = v.thresholdReached(c, left)), EntryCheck(number = if sizesAreHost { VmxError::invalidHost } else { VmxError::invalidControls }, passes = Sem::pure(v.sizesAgree(r))), EntryCheck(number = VmxError::invalidHost, passes = Sem::pure(v.hostRules(c, r).hold())), EntryCheck(number = VmxError::invalidHost, passes = v.loadable(c, left, VmcsRegister::loadedAtExit))])
     }
 }

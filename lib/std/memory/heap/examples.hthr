@@ -8,7 +8,7 @@ import std::memory::heap::pretend;
 fn region3 → Region(3) { Region::mk(by omega, by omega) }
 
 // A new heap. What the memory holds before doesn't matter.
-fn three(old: u64) → Room<Alone(3), 3> { Room::mk(Pages::new(List::replicate(1536, old), by omega, region3()), Alone::mk()) }
+fn three(old: u64) → Room<Alone(3), 3> { Room::mk(Pages::new(List::replicate(1536, old), by omega, region3), Alone::mk()) }
 
 // Blocks begin at the first word that is free in their class, and a page belongs to the class
 // that took its first block.
@@ -101,18 +101,18 @@ fn asked_unused → List<Ask> { [Ask::took(512), Ask::gave(256), Ask::gave(256),
 
 fn asked_without → List<Ask> { [Ask::took(512), Ask::gave(256), Ask::took(256), Ask::took(256), Ask::took(256)] }
 
-theorem both_need_three: [new_pages(λ _ => 0, asked_unused()), new_pages(λ _ => 0, asked_without())] = [3, 3] { Refl() }
+theorem both_need_three: [new_pages(λ _ => 0, asked_unused), new_pages(λ _ => 0, asked_without)] = [3, 3] { Refl() }
 
-theorem took_x(i: Nat): 0 + 0 <= (0 + i) + 0 { by omega }
+theorem took_x(i: ℕ): 0 + 0 <= (0 + i) + 0 { by omega }
 
-theorem gave_x(i: Nat): (((0 + i) + i) + i) + (0 + i) <= ((((0 + i) + i) + i) + i) + 0 { by omega }
+theorem gave_x(i: ℕ): (((0 + i) + i) + i) + (0 + i) <= ((((0 + i) + i) + i) + i) + 0 { by omega }
 
 // `pages_less` says that the second number is never the larger one.
-theorem holds_no_more: Fewer(asked_unused(), asked_without()) {
+theorem holds_no_more: Fewer(asked_unused, asked_without) {
     have x: Fewer([Ask::took(256)], []) := Fewer::first(_, _, _, Fewer::begins, λ c => took_x(_));
     have abc: Fewer([Ask::took(256), Ask::took(256), Ask::took(256), Ask::took(256)], [Ask::took(256), Ask::took(256), Ask::took(256)]) := Fewer::both(_, _, _, Fewer::both(_, _, _, Fewer::both(_, _, _, x)));
     have back: Fewer([Ask::gave(256), Ask::took(256), Ask::took(256), Ask::took(256), Ask::took(256)], [Ask::took(256), Ask::took(256), Ask::took(256)]) := Fewer::first(_, _, _, abc, λ c => gave_x(_));
     Fewer::both(_, _, _, Fewer::both(_, _, _, back))
 }
 
-theorem never_more: new_pages(λ _ => 0, asked_without()) <= new_pages(λ _ => 0, asked_unused()) { pages_less(λ _ => 0, holds_no_more) }
+theorem never_more: new_pages(λ _ => 0, asked_without) <= new_pages(λ _ => 0, asked_unused) { pages_less(λ _ => 0, holds_no_more) }

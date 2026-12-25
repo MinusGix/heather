@@ -25,7 +25,7 @@ namespace Native {
     }
 
     namespace Lent {
-        fn number(k: Lent) → Nat {
+        fn number(k: Lent) → ℕ {
             match k {
                 output => 0,
                 input => 1,
@@ -66,7 +66,7 @@ namespace Native {
             }
         }
 
-        theorem same_self(a: Lent): same_(a, a) = Some(Refl()) {
+        theorem same_self(a: Lent): a.same_(a) = Some(Refl()) {
             match a {
                 output => Refl(),
                 input => Refl(),
@@ -87,18 +87,18 @@ namespace Native {
     }
 
     // The thing itself: what Linux will still answer, and what it was asked.
-    fn Lent::thing(k: Lent) → Lent::Val(k) → Thing {
+    fn Lent::thing(k: Lent) → k.Val() → Thing {
         match k {
-            memory => |v| v.linux,
-            _ => |v| v
+            memory => λ v => v.linux,
+            _ => λ v => v
         }
     }
 
     // What a program has of it when it starts. It has no memory from Linux yet.
-    fn Lent::at_first(k: Lent) → Thing → Lent::Val(k) {
+    fn Lent::at_first(k: Lent) → Thing → k.Val() {
         match k {
-            memory => |t| Space::mk(Nil, t),
-            _ => |t| t
+            memory => λ t => Space::mk([], t),
+            _ => λ t => t
         }
     }
 
@@ -106,11 +106,11 @@ namespace Native {
     // The compiler gives everything that can change a number, so that it can tell an old value
     // from the last one. 0 is for the constants of the program, and then come the things. They
     // are the same ones for all routines. Each routine numbers its buffers after them.
-    fn Lent::area(k: Lent) → Nat { Succ(Lent::number(k)) }
+    fn Lent::area(k: Lent) → ℕ { Succ(k.number()) }
 
-    fn first_own → Nat { 7 }
+    fn first_own → ℕ { 7 }
 
-    theorem lent_area(k: Lent): Lent::area(k) < first_own {
+    theorem lent_area(k: Lent): k.area() < first_own {
         match k {
             output => by omega,
             input => by omega,

@@ -11,7 +11,7 @@ import x86::Std::Nat;
 
 // What an exit reports. `none` is a value the manual leaves open, or no next instruction.
 record SvmExit {
-    code: Nat,
+    code: ℕ,
     info1: Option<Bits(64)>,
     info2: Option<Bits(64)>,
     nextRip: Option<Bits(64)>,
@@ -20,131 +20,131 @@ record SvmExit {
 }
 
 namespace SvmExit {
-    fn plain(code: Nat) → SvmExit { SvmExit(code = code, info1 = None, info2 = None, nextRip = None, bytes = Nil) }
+    fn plain(code: ℕ) → SvmExit { SvmExit(code = code, info1 = None, info2 = None, nextRip = None, bytes = []) }
 
-    fn crRead(cr: Nat) → Nat { cr }
+    fn crRead(cr: ℕ) → ℕ { cr }
 
-    fn crWrite(cr: Nat) → Nat { 0x10 + cr }
+    fn crWrite(cr: ℕ) → ℕ { 0x10 + cr }
 
-    fn drRead(dr: Nat) → Nat { 0x20 + dr }
+    fn drRead(dr: ℕ) → ℕ { 0x20 + dr }
 
-    fn drWrite(dr: Nat) → Nat { 0x30 + dr }
+    fn drWrite(dr: ℕ) → ℕ { 0x30 + dr }
 
-    fn exception(vector: Bits(8)) → Nat { 0x40 + Bits::toNat(vector) }
+    fn exception(vector: Bits(8)) → ℕ { 0x40 + vector.toNat() }
 
-    fn intr → Nat { 0x60 }
+    fn intr → ℕ { 0x60 }
 
-    fn nmi → Nat { 0x61 }
+    fn nmi → ℕ { 0x61 }
 
-    fn smi → Nat { 0x62 }
+    fn smi → ℕ { 0x62 }
 
-    fn init → Nat { 0x63 }
+    fn init → ℕ { 0x63 }
 
-    fn vintr → Nat { 0x64 }
+    fn vintr → ℕ { 0x64 }
 
-    fn cr0Selective → Nat { 0x65 }
+    fn cr0Selective → ℕ { 0x65 }
 
-    fn idtrRead → Nat { 0x66 }
+    fn idtrRead → ℕ { 0x66 }
 
-    fn gdtrRead → Nat { 0x67 }
+    fn gdtrRead → ℕ { 0x67 }
 
-    fn ldtrRead → Nat { 0x68 }
+    fn ldtrRead → ℕ { 0x68 }
 
-    fn trRead → Nat { 0x69 }
+    fn trRead → ℕ { 0x69 }
 
-    fn idtrWrite → Nat { 0x6A }
+    fn idtrWrite → ℕ { 0x6A }
 
-    fn gdtrWrite → Nat { 0x6B }
+    fn gdtrWrite → ℕ { 0x6B }
 
-    fn ldtrWrite → Nat { 0x6C }
+    fn ldtrWrite → ℕ { 0x6C }
 
-    fn trWrite → Nat { 0x6D }
+    fn trWrite → ℕ { 0x6D }
 
-    fn rdtsc → Nat { 0x6E }
+    fn rdtsc → ℕ { 0x6E }
 
-    fn rdpmc → Nat { 0x6F }
+    fn rdpmc → ℕ { 0x6F }
 
-    fn pushf → Nat { 0x70 }
+    fn pushf → ℕ { 0x70 }
 
-    fn popf → Nat { 0x71 }
+    fn popf → ℕ { 0x71 }
 
-    fn cpuid → Nat { 0x72 }
+    fn cpuid → ℕ { 0x72 }
 
-    fn rsm → Nat { 0x73 }
+    fn rsm → ℕ { 0x73 }
 
-    fn iret → Nat { 0x74 }
+    fn iret → ℕ { 0x74 }
 
-    fn swint → Nat { 0x75 }
+    fn swint → ℕ { 0x75 }
 
-    fn invd → Nat { 0x76 }
+    fn invd → ℕ { 0x76 }
 
-    fn pause → Nat { 0x77 }
+    fn pause → ℕ { 0x77 }
 
-    fn hlt → Nat { 0x78 }
+    fn hlt → ℕ { 0x78 }
 
-    fn invlpg → Nat { 0x79 }
+    fn invlpg → ℕ { 0x79 }
 
-    fn invlpga → Nat { 0x7A }
+    fn invlpga → ℕ { 0x7A }
 
-    fn ioio → Nat { 0x7B }
+    fn ioio → ℕ { 0x7B }
 
-    fn msr → Nat { 0x7C }
+    fn msr → ℕ { 0x7C }
 
-    fn taskSwitch → Nat { 0x7D }
+    fn taskSwitch → ℕ { 0x7D }
 
-    fn ferrFreeze → Nat { 0x7E }
+    fn ferrFreeze → ℕ { 0x7E }
 
-    fn shutdown → Nat { 0x7F }
+    fn shutdown → ℕ { 0x7F }
 
-    fn vmrun → Nat { 0x80 }
+    fn vmrun → ℕ { 0x80 }
 
-    fn vmmcall → Nat { 0x81 }
+    fn vmmcall → ℕ { 0x81 }
 
-    fn vmload → Nat { 0x82 }
+    fn vmload → ℕ { 0x82 }
 
-    fn vmsave → Nat { 0x83 }
+    fn vmsave → ℕ { 0x83 }
 
-    fn stgi → Nat { 0x84 }
+    fn stgi → ℕ { 0x84 }
 
-    fn clgi → Nat { 0x85 }
+    fn clgi → ℕ { 0x85 }
 
-    fn skinit → Nat { 0x86 }
+    fn skinit → ℕ { 0x86 }
 
-    fn rdtscp → Nat { 0x87 }
+    fn rdtscp → ℕ { 0x87 }
 
-    fn icebp → Nat { 0x88 }
+    fn icebp → ℕ { 0x88 }
 
-    fn wbinvd → Nat { 0x89 }
+    fn wbinvd → ℕ { 0x89 }
 
-    fn monitor → Nat { 0x8A }
+    fn monitor → ℕ { 0x8A }
 
-    fn mwait → Nat { 0x8B }
+    fn mwait → ℕ { 0x8B }
 
-    fn mwaitArmed → Nat { 0x8C }
+    fn mwaitArmed → ℕ { 0x8C }
 
-    fn xsetbv → Nat { 0x8D }
+    fn xsetbv → ℕ { 0x8D }
 
-    fn rdpru → Nat { 0x8E }
+    fn rdpru → ℕ { 0x8E }
 
-    fn invlpgb → Nat { 0xA0 }
+    fn invlpgb → ℕ { 0xA0 }
 
-    fn invlpgbIllegal → Nat { 0xA1 }
+    fn invlpgbIllegal → ℕ { 0xA1 }
 
-    fn invpcid → Nat { 0xA2 }
+    fn invpcid → ℕ { 0xA2 }
 
-    fn tlbsync → Nat { 0xA4 }
+    fn tlbsync → ℕ { 0xA4 }
 
-    fn busLock → Nat { 0xA5 }
+    fn busLock → ℕ { 0xA5 }
 
-    fn idleHlt → Nat { 0xA6 }
+    fn idleHlt → ℕ { 0xA6 }
 
-    fn nestedFault → Nat { 0x400 }
+    fn nestedFault → ℕ { 0x400 }
 
-    fn incompleteIpi → Nat { 0x401 }
+    fn incompleteIpi → ℕ { 0x401 }
 
-    fn noAcceleration → Nat { 0x402 }
+    fn noAcceleration → ℕ { 0x402 }
 
-    fn pmlFull → Nat { 0x407 }
+    fn pmlFull → ℕ { 0x407 }
 
-    fn invalid → Nat { pow(2, 64) - 1 }
+    fn invalid → ℕ { pow(2, 64) - 1 }
 }

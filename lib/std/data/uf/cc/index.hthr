@@ -1,20 +1,20 @@
 import self::sound;
 
-theorem cc_register_app(t: CCTables, id: Nat, app: CCApp, l, r: Nat): nat_map_get(cc_register(t, id, app, l, r).apps, id) == Some(app) { nat_map_get_set_same(t.apps, id, app) }
+theorem cc_register_app(t: CCTables, id: ℕ, app: CCApp, l, r: ℕ): nat_map_get(cc_register(t, id, app, l, r).apps, id) = Some(app) { nat_map_get_set_same(t.apps, id, app) }
 
-theorem cc_index_hit(t: CCTables, l, r, id: Nat): nat_map_get(cc_sig_row(cc_index(t, l, r, id), l), r) == Some(id) {
+theorem cc_index_hit(t: CCTables, l, r, id: ℕ): nat_map_get(cc_sig_row(cc_index(t, l, r, id), l), r) = Some(id) {
     let row := nat_map_set(cc_sig_row(t, l), r, id);
     let sigs := nat_map_set(t.signatures, l, row);
-    cong(|o: Option<DataNatMap<Nat>>| nat_map_get(Option::unwrap_or(o, MEmpty), r), nat_map_get(sigs, l), Some(row), nat_map_get_set_same(t.signatures, l, row)).trans(nat_map_get_set_same(cc_sig_row(t, l), r, id))
+    cong(λ(o: Option<DataNatMap<ℕ>>) => nat_map_get(o.unwrap_or(MEmpty), r), nat_map_get(sigs, l), Some(row), nat_map_get_set_same(t.signatures, l, row)).trans(nat_map_get_set_same(cc_sig_row(t, l), r, id))
 }
 
-theorem cc_moved_winner(m: DataNatMap<List<Nat>>, loser, winner: Nat): cc_row(cc_move_rows(m, loser, winner), winner) == cc_row(m, loser) ++ cc_row(m, winner) {
+theorem cc_moved_winner(m: DataNatMap<List<ℕ>>, loser, winner: ℕ): cc_row(cc_move_rows(m, loser, winner), winner) = cc_row(m, loser) ++ cc_row(m, winner) {
     let xs := cc_row(m, loser) ++ cc_row(m, winner);
-    cong(|o: Option<List<Nat>>| Option::unwrap_or(o, Nil), nat_map_get(cc_move_rows(m, loser, winner), winner), Some(xs), nat_map_get_set_same(nat_map_set(m, loser, Nil), winner, xs))
+    cong(λ(o: Option<List<ℕ>>) => o.unwrap_or([]), nat_map_get(cc_move_rows(m, loser, winner), winner), Some(xs), nat_map_get_set_same(nat_map_set(m, loser, []), winner, xs))
 }
 
-theorem cc_moved_loser(m: DataNatMap<List<Nat>>, loser, winner: Nat, ne: winner == loser → Empty): cc_row(cc_move_rows(m, loser, winner), loser) == Nil<Nat> {
+theorem cc_moved_loser(m: DataNatMap<List<ℕ>>, loser, winner: ℕ, ne: winner = loser → Empty): cc_row(cc_move_rows(m, loser, winner), loser) = Nil<ℕ> {
     let xs := cc_row(m, loser) ++ cc_row(m, winner);
-    let h := nat_map_get_set_other(nat_map_set(m, loser, Nil), winner, xs, loser, ne);
-    cong(|o: Option<List<Nat>>| Option::unwrap_or(o, Nil), nat_map_get(cc_move_rows(m, loser, winner), loser), Some(Nil<Nat>), h.trans(nat_map_get_set_same(m, loser, Nil)))
+    let h := nat_map_get_set_other(nat_map_set(m, loser, []), winner, xs, loser, ne);
+    cong(λ(o: Option<List<ℕ>>) => o.unwrap_or([]), nat_map_get(cc_move_rows(m, loser, winner), loser), Some(Nil<ℕ>), h.trans(nat_map_get_set_same(m, loser, [])))
 }

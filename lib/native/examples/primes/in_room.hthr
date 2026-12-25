@@ -62,15 +62,15 @@ fn main_on(mem: List<u64>, long: mem.len() = 8192, out: &mut Output, errors: &mu
 fn main_on::native → Native(main_on) { by read }
 
 // What the last step makes of the answer.
-fn ended(r: Pair<Bool, Pair<Fixed(16), Output>>, errors: Errors) → Pair<u8, Pair<Output, Errors>> {
+fn ended(r: Bool × Fixed(16) × Output, errors: Errors) → u8 × Output × Errors {
     if r.fst { (0, (r.snd.snd, errors)) } else { (71, (r.snd.snd, (Errors::call(errors, b"out of memory\n")).snd)) }
 }
 
 theorem main_until_is(mem: List<u64>, long: mem.len() = 8192, out: Output, errors: Errors, limit: u64): main_until(mem, long, out, errors, limit) = ended(print_primes_on(room(mem, long), out, limit), errors) { Refl() }
 
-theorem ended_right(r: Pair<Bool, Pair<Fixed(16), Output>>, errors: Errors, all: Output, fine: r.fst = true, is: r.snd.snd = all): ended(r, errors) = (0, (all, errors)) {
-    match r generalizing (fine, is) {
-        (b, (h, out)) => match b generalizing (fine) {
+theorem ended_right(r: Bool × Fixed(16) × Output, errors: Errors, all: Output, fine: r.fst, is: r.snd.snd = all): ended(r, errors) = (0, (all, errors)) {
+    match r {
+        (b, (h, out)) => match b {
             true => cong(λ(o: Output) => (0, (o, errors)), _, _, is),
             false => impossible_ft(fine)
         }

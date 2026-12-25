@@ -23,7 +23,7 @@ import x86::Syntax::X87Instr;
 namespace SystemField {
     fn stackPos → DecodeM(StackPos) { DecodeM::pure(StackPos(depth = (<- Field::threeBits(0)))) }
 
-    fn x87Opcode → DecodeM(Bits(11)) { DecodeM::pure(BitVec::append(Bits::zext(3, (<- DecodeM::head).opcode), (<- DecodeM::modrm))) }
+    fn x87Opcode → DecodeM(Bits(11)) { DecodeM::pure(Bits::zext(3, (<- DecodeM::head).opcode).append((<- DecodeM::modrm))) }
 
     fn x87Layout → DecodeM(X87Layout) { DecodeM::pure(if beq((<- DecodeM::opSize), Size16Up::b16) { X87Layout::b16 } else { X87Layout::b32 }) }
 
@@ -34,7 +34,7 @@ namespace SystemField {
     }
 
     // LOCK can stand in for REX.R. APM 3 MOV CRn.
-    fn controlNumber → DecodeM(Nat) {
+    fn controlNumber → DecodeM(ℕ) {
         if (<- DecodeM::head).lock && (<- DecodeM::has(Feature::altMovCr8)) {
             <- DecodeM::consume(PrefixField::lock);
             <- DecodeM::mayRejectUnless(Choice::lockedCr8WithRex, beq((<- DecodeM::head).r, 0));

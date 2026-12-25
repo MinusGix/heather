@@ -25,41 +25,41 @@ fn u64::mix(x: u64) → u64 {
 }
 
 // The hash of two things from theirs. The order counts.
-fn u64::join(first, second: u64) → u64 { u64::mix(first * 3 + second) }
+fn u64::join(first, second: u64) → u64 { (first * 3 + second).mix() }
 
 instance Hash<u64> { hash := u64::mix }
 
 theorem mix_zero: u64::mix(0) = 0xe220a8397b1dcdaf { Refl() }
 
 namespace Nat {
-    theorem quotient_less({ n, d: Nat }, h: 0 < n, large: 2 <= d): n / d < n {
+    theorem quotient_less({ n, d: ℕ }, h: 0 < n, large: 2 <= d): n / d < n {
         have twice: mul(2, n) <= mul(d, n) := mul_le_mono_r(n, 2, d, large);
         div_lt_of_lt_mul(n, d, n, by omega)
     }
 
     // A number of more than 64 bits is hashed in parts.
-    fn hash(n: Nat) → u64 decreases n {
+    fn hash(n: ℕ) → u64 decreases n {
         if n < 0x10000000000000000 { u64::mix(BitVec::ofNat(n)) } else {
             have less: n / 0x10000000000000000 < n := quotient_less(by omega, by omega);
-            u64::join(hash(n / 0x10000000000000000), BitVec::ofNat(n))
+            hash(n / 0x10000000000000000).join(BitVec::ofNat(n))
         }
     }
 }
 
-instance Hash<Nat> { hash := Nat::hash }
+instance Hash<ℕ> { hash := Nat::hash }
 
 namespace List<A: Hash> {
     fn hash(xs: List<A>) → u64 {
         match xs {
-            Nil => 0,
-            Cons(x, t) => u64::join(A.hash(x), hash(t))
+            [] => 0,
+            [x, ..t] => A.hash(x).join(hash(t))
         }
     }
 }
 
 instance<A: Hash> Hash<List<A>> { hash := List::hash }
 
-instance<A: Hash, B: Hash> Hash<Pair<A, B>> { hash := λ p => u64::join(A.hash(p.fst), B.hash(p.snd)) }
+instance<A: Hash, B: Hash> Hash<A × B> { hash := λ p => A.hash(p.fst).join(B.hash(p.snd)) }
 
 // The words of other sizes have the hash of the same number as a `u64`.
 instance Hash<u8> { hash := λ x => u64::mix(x.as_u64()) }

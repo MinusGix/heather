@@ -40,80 +40,80 @@ namespace Sum {
         ]
     }
 
-    theorem right: Code::AllRight(code) { Code::decoded(code, Refl(), |_, _| Refl(), |_, _| Refl()) }
+    theorem right: Code::AllRight(code) { Code::decoded(code, Refl(), λ _ _ => Refl(), λ _ _ => Refl()) }
 
     // The first `n` numbers of the array at `p`, added up.
-    fn total(m: Bytewise, p: Linear, n: Nat) → Bits(64) {
+    fn total(m: Bytewise, p: Linear, n: ℕ) → Bits(64) {
         match n {
-            Zero => bv(0, 64),
-            Succ(i) => total(m, p, i) + Bytewise::word(m, 64, 8, p + bv(8 * i, 64))
+            0 => bv(0, 64),
+            i + 1 => total(m, p, i) + m.word(64, 8, p + bv(8 * i, 64))
         }
     }
 
-    fn count(v: View) → Nat { Bits::toNat(v.gpr.rsi) }
+    fn count(v: View) → ℕ { v.gpr.rsi.toNat() }
 
     // What `sum` may assume.
     record Given(own: Rights, v: View) {
         call: Called(own, v),
-        reads: Rights::Reads(own, Range::mk(v.gpr.rdi, 8 * count(v)))
+        reads: own.Reads(Range::mk(v.gpr.rdi, 8 * count(v)))
     }
 
     // What it owes.
     record Done(v, w: View) {
         returned: HasReturned(v, w),
-        result: w.gpr.rax == total(v.mem, v.gpr.rdi, count(v)),
-        memory: w.mem == v.mem
+        result: w.gpr.rax = total(v.mem, v.gpr.rdi, count(v)),
+        memory: w.mem = v.mem
     }
 
     // At the head of the loop, with `x` counted and `s` added up.
     fn head(v: View, base: Linear, x, s: Bits(64), f: Flags) → View { v with { gpr = v.gpr with { rax = s, rcx = x }, flags = f, rip = base + bv(4, 64) } }
 
-    theorem head_at(v: View, base: Linear, { x, y, s, t: Bits(64) }, { f: Flags }, e: x == y, h: s == t): head(v, base, x, s, f) == head(v, base, y, t, f) { map_eq(|x: Bits(64)| head(v, base, x, s, f), _, _, e).trans(map_eq(|s: Bits(64)| head(v, base, y, s, f), _, _, h)) }
+    theorem head_at(v: View, base: Linear, { x, y, s, t: Bits(64) }, { f: Flags }, e: x = y, h: s = t): head(v, base, x, s, f) = head(v, base, y, t, f) { map_eq(λ(x: Bits(64)) => head(v, base, x, s, f), _, _, e).trans(map_eq(λ(s: Bits(64)) => head(v, base, y, s, f), _, _, h)) }
 
     // `k` numbers are left, and the ones before are added up.
-    record Added(v: View, base: Linear, k: Nat, w: View) {
-        i: Nat,
+    record Added(v: View, base: Linear, k: ℕ, w: View) {
+        i: ℕ,
         flags: Flags,
-        left: i + k == count(v),
-        at: w == head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), flags),
-        up: flags.df == false
+        left: i + k = count(v),
+        at: w = head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), flags),
+        up: flags.df = false
     }
 
     // The address of number `i`, as the instruction computes it.
-    theorem place(p: Linear, i: Nat): p + Act::scaled(bv(i, 64), Scale::x8) == p + bv(8 * i, 64) { map_eq(|x: Bits(64)| p + x, _, _, Bits::times8(bv(i, 64)).trans(BitVec::ofNat_mul(64, 8, i).symm)) }
+    theorem place(p: Linear, i: ℕ): p + Act::scaled(bv(i, 64), Scale::x8) = p + bv(8 * i, 64) { map_eq(λ(x: Bits(64)) => p + x, _, _, Bits::times8(bv(i, 64)).trans(BitVec::ofNat_mul(64, 8, i).symm)) }
 
-    theorem turn({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), k, i: Nat, f: Flags, up: f.df == false, left: i + k == count(v)): Eventually(own, Eventually::Around(Added(v, base), Done(v), k), head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), f)) {
-        let n = count(v);
-        let here = v.gpr.rdi + Act::scaled(bv(i, 64), Scale::x8);
-        have within: Le(i, n) = turns_done(i, k, n, left);
-        Program::run(own := own, base := base, lines := code, p, [4], Eventually::Around(Added(v, base), Done(v), k), 4, head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), f), Refl(), |us| (|end| {
-            have all: i == n = Bits::counted(i, v.gpr.rsi, within, Compare::equal(bv(i, 64), v.gpr.rsi, end));
-            (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = up), result = map_eq(|i: Nat| total(v.mem, v.gpr.rdi, i), _, _, all), memory = Refl()))))
-        }, |more| {
-            have inside: Lt(i, n) = turns_left(i, k, n, left, |e| Compare::unequal(bv(i, 64), v.gpr.rsi, more, map_eq(|j: Nat| bv(j, 64), _, _, e).trans(BitVec::ofNat_toNat(v.gpr.rsi))));
-            have reads: Rights::Reads(own, Range::mk(here, 8)) = eq_subst_r(|a: Linear| Rights::Reads(own, Range::mk(a, 8)), place(v.gpr.rdi, i), |a, at| g.reads(a, Range::part(v.gpr.rdi, 8 * n, 8 * i, 8, eight_parts(i, n, inside), a, at)));
-            (Rights::reading(here, 8, reads), Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Added(i = Succ(i), flags = _, left = turn_kept(i, k, n, left, inside), at = head_at(v, base, Bits::count_up(i), map_eq(|a: Linear| total(v.mem, v.gpr.rdi, i) + Bytewise::word(v.mem, 64, 8, a), _, _, place(v.gpr.rdi, i))), up = up)))
+    theorem turn({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), k, i: ℕ, f: Flags, up: f.df = false, left: i + k = count(v)): Eventually(own, Eventually::Around(Added(v, base), Done(v), k), head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), f)) {
+        let n := count(v);
+        let here := v.gpr.rdi + Act::scaled(bv(i, 64), Scale::x8);
+        have within: Le(i, n) := turns_done(i, k, n, left);
+        Program::run(own := own, base := base, lines := code, p, [4], Eventually::Around(Added(v, base), Done(v), k), 4, head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), f), Refl(), λ us => (λ end => {
+            have all: i = n := Bits::counted(i, v.gpr.rsi, within, Compare::equal(bv(i, 64), v.gpr.rsi, end));
+            (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = up), result = map_eq(λ(i: ℕ) => total(v.mem, v.gpr.rdi, i), _, _, all), memory = Refl()))))
+        }, λ more => {
+            have inside: Lt(i, n) := turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rsi, more, map_eq(λ(j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::ofNat_toNat(v.gpr.rsi))));
+            have reads: own.Reads(Range::mk(here, 8)) := eq_subst_r(λ(a: Linear) => own.Reads(Range::mk(a, 8)), place(v.gpr.rdi, i), λ a at => g.reads(a, Range::part(v.gpr.rdi, 8 * n, 8 * i, 8, eight_parts(i, n, inside), a, at)));
+            (Rights::reading(here, 8, reads), Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Added(i = Succ(i), flags = _, left = turn_kept(i, k, n, left, inside), at = head_at(v, base, Bits::count_up(i), map_eq(λ(a: Linear) => total(v.mem, v.gpr.rdi, i) + v.mem.word(64, 8, a), _, _, place(v.gpr.rdi, i))), up = up)))
         }))
     }
 
     // From its first byte, `sum` returns, and with what it owes.
-    theorem works({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), start: v.rip == base): Eventually(own, Done(v), v) {
-        let Inv = Added(v, base);
-        let first = Program::run(own := own, base := base, lines := code, p, [4], Inv(count(v)), 0, v, start.trans(Linear::plus_zero(base).symm), |us| Added(i = 0, flags = _, left = Refl(), at = head_at(v, base, Bits::cleared(v.gpr.rcx), Bits::cleared(v.gpr.rax)), up = g.call.up));
-        Eventually::then(own := own, P := Inv(count(v)), Q := Done(v), v := v, first, |w, h| Eventually::loop(own := own, Inv, Q := Done(v), |k, w, h| Eventually::along(own := own, Q := Eventually::Around(Inv, Done(v), k), h.at, turn(own := own, base := base, p, v, g, k, h.i, h.flags, h.up, h.left)), count(v), w, h))
+    theorem works({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), start: v.rip = base): Eventually(own, Done(v), v) {
+        let Inv := Added(v, base);
+        let first := Program::run(own := own, base := base, lines := code, p, [4], Inv(count(v)), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Added(i = 0, flags = _, left = Refl(), at = head_at(v, base, Bits::cleared(v.gpr.rcx), Bits::cleared(v.gpr.rax)), up = g.call.up));
+        Eventually::then(own := own, P := Inv(count(v)), Q := Done(v), v := v, first, λ w h => Eventually::loop(own := own, Inv, Q := Done(v), λ k w h => Eventually::along(own := own, Q := Eventually::Around(Inv, Done(v), k), h.at, turn(own := own, base := base, p, v, g, k, h.i, h.flags, h.up, h.left)), count(v), w, h))
     }
 }
 
 namespace Sum {
     // The total depends only on the bytes of the array.
-    theorem total_same(m, m': Bytewise, p: Linear, n: Nat, h: Bytewise::Agree(m, m', Range::mk(p, 8 * n))): total(m, p, n) == total(m', p, n) {
-        match n generalizing (h) {
-            Zero => Refl(),
-            Succ(i) => {
-                let here = p + bv(8 * i, 64);
-                have word: Bytewise::word(m, 64, 8, here) == Bytewise::word(m', 64, 8, here) = Bytewise::same_word(m, m', 64, 8, here, |a, at| h(a, Range::part(p, 8 * Succ(i), 8 * i, 8, eight_parts(i, Succ(i), next_above(i)), a, at)));
-                have before: Bytewise::Agree(m, m', Range::mk(p, 8 * i)) = |a, at| h(a, le_trans(Succ(Bits::toNat(a - p)), 8 * i, 8 * Succ(i), at, eight_more(i)));
-                map_eq(|t: Bits(64)| t + Bytewise::word(m, 64, 8, here), _, _, total_same(m, m', p, i, before)).trans(map_eq(|x: Bits(64)| total(m', p, i) + x, _, _, word))
+    theorem total_same(m, m': Bytewise, p: Linear, n: ℕ, h: Bytewise::Agree(m, m', Range::mk(p, 8 * n))): total(m, p, n) = total(m', p, n) {
+        match n {
+            0 => Refl(),
+            i + 1 => {
+                let here := p + bv(8 * i, 64);
+                have word: Bytewise::word(m, 64, 8, here) = Bytewise::word(m', 64, 8, here) := Bytewise::same_word(m, m', 64, 8, here, λ a at => h(a, Range::part(p, 8 * Succ(i), 8 * i, 8, eight_parts(i, Succ(i), next_above(i)), a, at)));
+                have before: Bytewise::Agree(m, m', Range::mk(p, 8 * i)) := λ a at => h(a, le_trans(Succ(Bits::toNat(a - p)), 8 * i, 8 * Succ(i), at, eight_more(i)));
+                map_eq(λ(t: Bits(64)) => t + Bytewise::word(m, 64, 8, here), _, _, total_same(m, m', p, i, before)).trans(map_eq(λ(x: Bits(64)) => total(m', p, i) + x, _, _, word))
             }
         }
     }

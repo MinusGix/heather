@@ -18,10 +18,10 @@ inductive Span {
 }
 
 namespace Span {
-    fn bits(w: Span) → Nat {
+    fn bits(w: Span) → ℕ {
         match w {
-            vec(l) => Length::bits(l),
-            low(sz) => Size::bits(sz)
+            vec(l) => l.bits(),
+            low(sz) => sz.bits()
         }
     }
 }
@@ -39,7 +39,7 @@ namespace Length {
 namespace Span {
     fn known(w: Span) → Bool {
         match w {
-            vec(l) => Length::known(l),
+            vec(l) => l.known(),
             low(_) => true
         }
     }
@@ -58,27 +58,27 @@ namespace Span {
 
 namespace Ymm {
     // What an instruction reads. The bits from 256 on are not known, and stand here as zeros.
-    fn part(w: Span, y: Ymm) → Bits(Span::bits(w)) {
+    fn part(w: Span, y: Ymm) → Bits(w.bits()) {
         match w {
             vec(l) => match l {
-                v128 => low(y),
-                v256 => bits(y),
-                v512 => Bits::zext(512, bits(y))
+                v128 => y.low(),
+                v256 => y.bits(),
+                v512 => Bits::zext(512, y.bits())
             },
-            low(sz) => Bits::zext(Size::bits(sz), low(y))
+            low(sz) => Bits::zext(sz.bits(), y.low())
         }
     }
 
     // What a write leaves above its 128 bits: SSE keeps it, and AVX clears it.
     fn rest(e: Encoding, y: Ymm) → Bits(128) {
         match e {
-            legacy => high(y),
+            legacy => y.high(),
             _ => bv(0, 128)
         }
     }
 
     // The register after a write of a vector.
-    fn written(e: Encoding, l: Length, y: Ymm, x: Bits(Length::bits(l))) → Ymm {
+    fn written(e: Encoding, l: Length, y: Ymm, x: Bits(l.bits())) → Ymm {
         match l generalizing (x) {
             v128 => halves(x, rest(e, y)),
             v256 => whole(x),

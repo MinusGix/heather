@@ -30,7 +30,7 @@ namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
         three_quarters(h, near)
     }
 
-    theorem depth_bound(t: Tree<K, V, M>): Balanced(t) → 4 ^ t.depth() <= 3 ^ t.depth() * t.weight() {
+    theorem depth_bound(t: Tree<K, V, M>): t.Balanced() → 4 ^ t.depth() <= 3 ^ t.depth() * t.weight() {
         match t {
             leaf => λ _ => by ground(pow, weight, size),
             node(n, s, l, k, v, r) with (left, right) => λ h => {

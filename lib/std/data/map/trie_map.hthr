@@ -31,9 +31,9 @@ fn Option::merge_with<V>(o, other: Option<V>, f: V → V → V) → Option<V> {
 theorem Option::merge_with_none<V>(f: V → V → V, o: Option<V>): o.merge_with(None, f) = o { by ground(Option::merge_with) }
 
 struct TrieMap<K: Route, V> {
-    trie: Trie<Pair<K, V>>,
-    pruned: ∥Trie::Pruned(trie)∥,
-    in_place: ∥Trie::InPlace(trie)∥,
+    trie: Trie<K × V>,
+    pruned: ∥trie.Pruned()∥,
+    in_place: ∥trie.InPlace()∥,
 }
 
 namespace TrieMap<K: Route, V: Type> {
@@ -44,27 +44,27 @@ namespace TrieMap<K: Route, V: Type> {
     // `Some(v)` stores `v` for `k`, and `None` removes `k`.
     fn put(m: TrieMap<K, V>, k: K, o: Option<V>) → TrieMap<K, V> {
         TrieMap {
-            trie: Trie::put(m.trie, k, o),
+            trie: m.trie.put(k, o),
             pruned: squash_map(m.pruned, λ h => Trie::pruned_set(K.path(k), o.map(λ v => (k, v)), h)),
             in_place: squash_map(m.in_place, λ h => Trie::in_place_put(k, o, h)),
         }
     }
 
-    fn insert(m: TrieMap<K, V>, k: K, v: V) → TrieMap<K, V> { put(m, k, Some(v)) }
+    fn insert(m: TrieMap<K, V>, k: K, v: V) → TrieMap<K, V> { m.put(k, Some(v)) }
 
-    fn remove(m: TrieMap<K, V>, k: K) → TrieMap<K, V> { put(m, k, None) }
+    fn remove(m: TrieMap<K, V>, k: K) → TrieMap<K, V> { m.put(k, None) }
 
     fn size(m: TrieMap<K, V>) → ℕ { m.trie.size() }
 
     // The entries, in the order of their paths.
-    fn entries(m: TrieMap<K, V>) → List<Pair<K, V>> { m.trie.onto(Nil) }
+    fn entries(m: TrieMap<K, V>) → List<K × V> { m.trie.onto([]) }
 
     fn to_map(m: TrieMap<K, V>) → FinMap<K, V> { FinMap::of(m.entries()) }
 
     // Change each value, or drop it. `f` may look at the key.
     fn change<W>(m: TrieMap<K, V>, f: K → V → Option<W>) → TrieMap<K, W> {
         TrieMap {
-            trie: Trie::change(m.trie, f),
+            trie: m.trie.change(f),
             pruned: squash_map(m.pruned, λ h => Trie::pruned_filter_map(λ e => f(e.fst, e.snd).map(λ w => (e.fst, w)), h)),
             in_place: squash_map(m.in_place, λ h => Trie::in_place_change(f, h)),
         }
@@ -73,56 +73,56 @@ namespace TrieMap<K: Route, V: Type> {
     // Two maps side by side. `f` says what becomes of the values of one key.
     fn join<W, X>(m: TrieMap<K, V>, n: TrieMap<K, W>, f: Option<V> → Option<W> → Option<X>, left: Alone<K, V, X>(λ v => f(v, None)), right: Alone<K, W, X>(f(None))) → TrieMap<K, X> {
         TrieMap {
-            trie: Trie::join(m.trie, n.trie, f, left, right),
+            trie: m.trie.join(n.trie, f, left, right),
             pruned: squash_bind(m.pruned, λ h => squash_map(n.pruned, λ g => Trie::pruned_join(f, left, right, h, g))),
             in_place: squash_bind(m.in_place, λ h => squash_map(n.in_place, λ g => Trie::in_place_join(f, left, right, h, g))),
         }
     }
 
     // Both maps, and the value of `m` where both have one.
-    fn merge(m, n: TrieMap<K, V>) → TrieMap<K, V> { join(m, n, λ v w => v.or(w), Alone::stays(_, Option::or_none), Alone::stays(_, λ _ => Refl())) }
+    fn merge(m, n: TrieMap<K, V>) → TrieMap<K, V> { m.join(n, λ v w => v.or(w), Alone::stays(_, Option::or_none), Alone::stays(_, λ _ => Refl())) }
 
     // Both maps, and `f` of the two values where both have one.
-    fn merge_with(m, n: TrieMap<K, V>, f: V → V → V) → TrieMap<K, V> { join(m, n, λ v w => v.merge_with(w, f), Alone::stays(_, Option::merge_with_none(f)), Alone::stays(_, λ _ => Refl())) }
+    fn merge_with(m, n: TrieMap<K, V>, f: V → V → V) → TrieMap<K, V> { m.join(n, λ v w => v.merge_with(w, f), Alone::stays(_, Option::merge_with_none(f)), Alone::stays(_, λ _ => Refl())) }
 
     // The keys that both have, with `f` of the two values.
     fn intersect_with<W, X>(m: TrieMap<K, V>, n: TrieMap<K, W>, f: V → W → X) → TrieMap<K, X> {
-        join(m, n, λ v w => v.bind(λ x => w.map(f(x))), Alone::goes(_, λ v => by ground()), Alone::goes(_, λ _ => Refl()))
+        m.join(n, λ v w => v.bind(λ x => w.map(f(x))), Alone::goes(_, λ v => by ground()), Alone::goes(_, λ _ => Refl()))
     }
 
     // The entries of `m` whose keys `n` has too.
-    fn intersect<W>(m: TrieMap<K, V>, n: TrieMap<K, W>) → TrieMap<K, V> { intersect_with(m, n, λ v _ => v) }
+    fn intersect<W>(m: TrieMap<K, V>, n: TrieMap<K, W>) → TrieMap<K, V> { m.intersect_with(n, λ v _ => v) }
 
     // The entries of `m` whose keys `n` doesn't have.
     fn difference<W>(m: TrieMap<K, V>, n: TrieMap<K, W>) → TrieMap<K, V> {
-        join(m, n, λ v w => if w.is_some() { None } else { v }, Alone::stays(_, λ _ => Refl()), Alone::goes(_, λ w => by ground()))
+        m.join(n, λ v w => if w.is_some() { None } else { v }, Alone::stays(_, λ _ => Refl()), Alone::goes(_, λ w => by ground()))
     }
 
     // The entries whose key passes the test.
-    fn keep(m: TrieMap<K, V>, p: K → Bool) → TrieMap<K, V> { change(m, λ k v => if p(k) { Some(v) } else { None }) }
+    fn keep(m: TrieMap<K, V>, p: K → Bool) → TrieMap<K, V> { m.change(λ k v => if p(k) { Some(v) } else { None }) }
 
-    fn map_values<W>(m: TrieMap<K, V>, f: K → V → W) → TrieMap<K, W> { change(m, λ k v => Some(f(k, v))) }
+    fn map_values<W>(m: TrieMap<K, V>, f: K → V → W) → TrieMap<K, W> { m.change(λ k v => Some(f(k, v))) }
 }
 
 // The first entry for a key counts.
-fn TrieMap::of<K: Route, V>(xs: List<Pair<K, V>>) → TrieMap<K, V> {
+fn TrieMap::of<K: Route, V>(xs: List<K × V>) → TrieMap<K, V> {
     match xs {
-        Nil => TrieMap::empty,
-        Cons(e, _) with (rest) => rest.insert(e.fst, e.snd)
+        [] => TrieMap::empty,
+        [e, .._] with (rest) => rest.insert(e.fst, e.snd)
     }
 }
 
 // What a lookup finds.
 namespace TrieMap<K: Route, V: Type> {
-    theorem get_empty(k: K): empty.get(k) = None<V> { by ground(Trie::get_leaf<Pair<K, V>>(K.path(k))) }
+    theorem get_empty(k: K): empty.get(k) = None<V> { by ground(Trie::get_leaf<K × V>(K.path(k))) }
 
-    theorem get_put(m: TrieMap<K, V>, k: K, o: Option<V>, a: K): put(m, k, o).get(a) = (if a = k { o } else { m.get(a) }) { Trie::value_at_put(m.trie, k, o, a) }
+    theorem get_put(m: TrieMap<K, V>, k: K, o: Option<V>, a: K): m.put(k, o).get(a) = (if a = k { o } else { m.get(a) }) { Trie::value_at_put(m.trie, k, o, a) }
 
     theorem get_insert(m: TrieMap<K, V>, k: K, v: V, a: K): m.insert(k, v).get(a) = (if a = k { Some(v) } else { m.get(a) }) { get_put(m, k, Some(v), a) }
 
     theorem get_remove(m: TrieMap<K, V>, k, a: K): m.remove(k).get(a) = (if a = k { None } else { m.get(a) }) { get_put(m, k, None, a) }
 
-    theorem get_change<W>(m: TrieMap<K, V>, f: K → V → Option<W>, a: K): change(m, f).get(a) = m.get(a).bind(f(a)) {
+    theorem get_change<W>(m: TrieMap<K, V>, f: K → V → Option<W>, a: K): m.change(f).get(a) = m.get(a).bind(f(a)) {
         Trie::value_at_change(f, Trie::in_place_recover(m.in_place), a)
     }
 
@@ -159,7 +159,7 @@ namespace TrieMap<K: Route, V: Type> {
 // Two maps with the same values are equal.
 namespace TrieMap<K: Route, V: Type> {
     theorem eq_of_trie({ m, n: TrieMap<K, V> }, h: m.trie = n.trie): m = n {
-        eq_subst_r(λ t => ∀ p: ∥Trie::Pruned(t)∥, ∀ i: ∥Trie::InPlace(t)∥, m = TrieMap::mk(t, p, i), h, λ _ _ => Refl())(n.pruned, n.in_place)
+        eq_subst_r(λ t => ∀ p: ∥t.Pruned()∥, ∀ i: ∥t.InPlace()∥, m = TrieMap::mk(t, p, i), h, λ _ _ => Refl())(n.pruned, n.in_place)
     }
 
     theorem ext({ m, n: TrieMap<K, V> }, same: ∀ a: K, m.get(a) = n.get(a)): m = n {
@@ -177,9 +177,9 @@ namespace TrieMap<K: Route, V: Type> {
         }
     }
 
-    theorem lookup_entries(m: TrieMap<K, V>, a: K): m.entries().lookup(a) = m.get(a) { Trie::lookup_onto(m.trie, Nil, λ k => Some(K.path(k)), leads(m), a).trans(Option::or_none(m.get(a))) }
+    theorem lookup_entries(m: TrieMap<K, V>, a: K): m.entries().lookup(a) = m.get(a) { Trie::lookup_onto(m.trie, [], λ k => Some(K.path(k)), leads(m), a).trans(Option::or_none(m.get(a))) }
 
-    theorem size_to_map(m: TrieMap<K, V>): m.to_map().size() = m.size() { Trie::len_onto(m.trie, Nil, λ k => Some(K.path(k)), leads(m), λ _ _ _ => Refl()).trans(plus_zero_right(m.size())) }
+    theorem size_to_map(m: TrieMap<K, V>): m.to_map().size() = m.size() { Trie::len_onto(m.trie, [], λ k => Some(K.path(k)), leads(m), λ _ _ _ => Refl()).trans(plus_zero_right(m.size())) }
 
     theorem get_to_map(m: TrieMap<K, V>, a: K): m.to_map().get(a) = m.get(a) { FinMap::get_of(m.entries(), a).trans(lookup_entries(m, a)) }
 
@@ -193,12 +193,12 @@ namespace TrieMap<K: Route, V: Type> {
         FinMap::ext(λ a => by ground(get_to_map(m.remove(k), a), get_remove(m, k, a), FinMap::get_remove(m.to_map(), k, a), get_to_map(m, a)))
     }
 
-    theorem to_map_of(xs: List<Pair<K, V>>): (of(xs)).to_map() = FinMap::of(xs) {
+    theorem to_map_of(xs: List<K × V>): (of(xs)).to_map() = FinMap::of(xs) {
         match xs {
-            Nil => Refl(),
-            Cons(e, t) with (ih) => {
+            [] => Refl(),
+            [e, ..t] with (ih) => {
                 rw(to_map_insert(of(t), e.fst, e.snd), ih);
-                FinMap::ext(λ a => by ground(FinMap::get_insert(FinMap::of(t), e.fst, e.snd, a), FinMap::get_of(t, a), FinMap::get_of(Cons(e, t), a)))
+                FinMap::ext(λ a => by ground(FinMap::get_insert(FinMap::of(t), e.fst, e.snd, a), FinMap::get_of(t, a), FinMap::get_of([e, ..t], a)))
             },
         }
     }
@@ -219,8 +219,8 @@ namespace TrieMap<K: Route, V: Type> {
         FinMap::ext(λ a => by ground(get_to_map(m.intersect(n), a), get_intersect(m, n, a), FinMap::get_restrict(m.to_map(), n.to_map().keys(), a), FinMap::has_keys(n.to_map(), a), get_to_map(m, a), TrieMap::get_to_map(n, a)))
     }
 
-    theorem to_map_difference<W>(m: TrieMap<K, V>, n: TrieMap<K, W>): m.difference(n).to_map() = m.to_map().keep(λ a => Bool::not(n.to_map().keys().has(a))) {
-        FinMap::ext(λ a => by ground(get_to_map(m.difference(n), a), get_difference(m, n, a), FinMap::get_keep(m.to_map(), λ a => Bool::not(n.to_map().keys().has(a)), a), FinMap::has_keys(n.to_map(), a), get_to_map(m, a), TrieMap::get_to_map(n, a)))
+    theorem to_map_difference<W>(m: TrieMap<K, V>, n: TrieMap<K, W>): m.difference(n).to_map() = m.to_map().keep(λ a => ! n.to_map().keys().has(a)) {
+        FinMap::ext(λ a => by ground(get_to_map(m.difference(n), a), get_difference(m, n, a), FinMap::get_keep(m.to_map(), λ a => ! n.to_map().keys().has(a), a), FinMap::has_keys(n.to_map(), a), get_to_map(m, a), TrieMap::get_to_map(n, a)))
     }
 
     // A map in a trie is known by the finite map that it is.

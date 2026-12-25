@@ -36,40 +36,40 @@ import x86::Std::Option;
 namespace ShadowFrame {
     // Set or clear the busy bit of a valid token; returns whether it was valid.
     fn markToken(ssp: Bits(64), busy: Bool) → Sem(Bool) {
-        let expected = Bits::setBit(ssp, 0, ! busy);
+        let expected := ssp.setBit(0, ! busy);
         let loc <- ControlFlow::locateShadow(ssp, 8, AccessKind::shadowWrite);
-        Sem::pure(beq((<- Access::lockedRmw(loc, |t| if beq(t, expected) { Bits::setBit(ssp, 0, busy) } else { t })), expected))
+        Sem::pure(beq((<- Access::lockedRmw(loc, λ t => if beq(t, expected) { ssp.setBit(0, busy) } else { t })), expected))
     }
 
     // A fault on the token's address may come first.
     fn refuseToken(ssp: Bits(64), refused: Exception) → Sem(Unit) {
-        <- Sem::maybe(Sem::void(ControlFlow::locateShadow(ssp, 8, AccessKind::shadowWrite)));
+        <- ControlFlow::locateShadow(ssp, 8, AccessKind::shadowWrite).void().maybe();
         Sem::raise(refused)
     }
 
     // Switch to the stack that starts at a free token.
     fn takeToken(ssp: Bits(64), throughGate: Bool, refused: Exception) → Sem(Unit) {
         <- ControlFlow::setSsp(ssp);
-        let high = Regs::sspTooHigh((<- Sem::regs));
+        let high := Regs::sspTooHigh((<- Sem::regs));
         <- Sem::when(high && (! (<- Sem::showsIf(Choice::farShadowWhole, high && throughGate))), refuseToken(ssp, refused));
         Sem::raiseIf(! (<- markToken(ssp, true)), refused)
     }
 
     // Clear the busy bit of a valid token at `ssp`.
-    fn freeToken(old: Regs, ssp: Bits(64)) → Sem(Unit) { Sem::void(Sem::withRegs(old, markToken(ssp, false))) }
+    fn freeToken(old: Regs, ssp: Bits(64)) → Sem(Unit) { Sem::withRegs(old, markToken(ssp, false)).void() }
 
     // In long mode the address is made canonical. SDM 2A INT n.
     fn saveUserSsp(old: Regs) → Sem(Unit) {
-        let adjusted = CpuModel::signExtend((<- Sem::cpu), old.ssp);
-        let loose = bne(adjusted, old.ssp) && (! old.efer.lma);
+        let adjusted := (<- Sem::cpu).signExtend(old.ssp);
+        let loose := bne(adjusted, old.ssp) && (! old.efer.lma);
         let ssp <- if loose { Sem::anyOf(adjusted, [old.ssp]) } else { Sem::pure(adjusted) };
-        Sem::modifyRegs(|r| r with { cet = Cet::save(r.cet, Segment::ring3, ssp) })
+        Sem::modifyRegs(λ r => r with { cet = r.cet.save(Segment::ring3, ssp) })
     }
 
     // Outside long mode SDM 4 Table 2-2 drops the upper half; SDM 2A CALL checks it.
     fn savedSsp(level: Bits(2)) → Sem(Bits(64)) {
         let r <- Sem::regs;
-        let ssp = Table::get(r.cet.plSsp, level);
+        let ssp := r.cet.plSsp.get(level);
         if r.efer.lma || (<- Sem::showsIf(Choice::farShadowWhole, ! r.efer.lma)) { Sem::pure(ssp) } else { ControlFlow::mayNarrow(ssp) }
     }
 
@@ -79,42 +79,42 @@ namespace ShadowFrame {
     // The token and a frame should fit in one aligned block of 32 bytes, which not every processor
     // checks.
     fn claimShadow(ssp: Bits(64), framed: Bool, blockChecked: Choice, refused: Exception) → Sem(Unit) {
-        <- Sem::when(bne(Bits::toNat(ssp) % 8, 0), refuseToken(ssp, refused));
-        <- Sem::raiseIf((<- Sem::showsIf(blockChecked, bne(Bits::toNat(ssp) % 32, 24))), refused);
-        <- Sem::when(framed, { Sem::when((<- showsOutsideTask(Choice::shadowSlotCheckedFirst)), Sem::void(ControlFlow::locateShadow(ssp - bv(24, 64), 8, AccessKind::shadowWrite))) });
+        <- Sem::when(bne(ssp.toNat() % 8, 0), refuseToken(ssp, refused));
+        <- Sem::raiseIf((<- Sem::showsIf(blockChecked, bne(ssp.toNat() % 32, 24))), refused);
+        <- Sem::when(framed, { Sem::when((<- showsOutsideTask(Choice::shadowSlotCheckedFirst)), ControlFlow::locateShadow(ssp - bv(24, 64), 8, AccessKind::shadowWrite).void()) });
         takeToken(ssp, true, refused)
     }
 
     // FRED saves `info` above the selector. Four zero bytes pad a misaligned stack, and may be
     // written first on an aligned one. One that was just `claimed` need not be padded.
     fn pushShadowFrame(old: Regs, info: Bits(48), claimed: Bool) → Sem(Unit) {
-        let ssp = (<- Sem::regs).ssp;
-        let top = (ssp & (BitVec::complement(bv(7, 64)))) - bv(24, 64);
-        let caller = Segmentation::instructionStart(old);
-        let pad = ControlFlow::storeShadow(ssp - bv(4, 64), bv(0, 32));
-        <- if Bits::bit(ssp, 2) { pad } else if claimed { Sem::maybe(pad) } else { Sem::whenShown(Choice::shadowPaddedAlways, pad) };
-        let slot: Bits(64) → Bits(64) → Sem(DataMove(64)) = |offset, v| { Sem::pure(DataMove(src = MoveSource::value(v), dst = (<- ControlFlow::locateShadow(top + offset, 8, AccessKind::shadowWrite)))) };
-        <- Access::storeFrame((<- showsOutsideTask(Choice::shadowFramePushedInOrder)), [slot(bv(16, 64), BitVec::append(info, Selector::toBits(old.cs.selector))), slot(bv(8, 64), caller), slot(bv(0, 64), old.ssp)], Sem::pure(()));
+        let ssp := (<- Sem::regs).ssp;
+        let top := (ssp & (bv(7, 64).complement())) - bv(24, 64);
+        let caller := Segmentation::instructionStart(old);
+        let pad := ControlFlow::storeShadow(ssp - bv(4, 64), bv(0, 32));
+        <- if ssp.bit(2) { pad } else if claimed { pad.maybe() } else { Sem::whenShown(Choice::shadowPaddedAlways, pad) };
+        let slot: Bits(64) → Bits(64) → Sem(DataMove(64)) := λ offset v => { Sem::pure(DataMove(src = MoveSource::value(v), dst = (<- ControlFlow::locateShadow(top + offset, 8, AccessKind::shadowWrite)))) };
+        <- Access::storeFrame((<- showsOutsideTask(Choice::shadowFramePushedInOrder)), [slot(bv(16, 64), info.append(old.cs.selector.toBits())), slot(bv(8, 64), caller), slot(bv(0, 64), old.ssp)], Sem::pure(()));
         ControlFlow::addSsp(top - ssp)
     }
 
     // The return address is saved whole or cut to the `size` of the pushes.
     fn mayCutReturn(old: Regs, size: Size) → Sem(Regs) {
-        let cut = Bits::zext(64, Bits::zext(Size::bits(size), old.rip));
+        let cut := Bits::zext(64, Bits::zext(size.bits(), old.rip));
         Sem::pure(if (<- Sem::showsIf(Choice::shadowReturnCut, bne(cut, old.rip))) { old with { rip = cut } } else { old })
     }
 
     // The saved pointer may outlast a fault. SDM 2A INT.
     fn mayKeepUserSsp → Sem(Unit) {
-        let ssp = Table::get((<- Sem::regs).cet.plSsp, Segment::ring3);
-        Sem::maybe(Sem::persist(|r| r with { cet = Cet::save(r.cet, Segment::ring3, ssp) }))
+        let ssp := (<- Sem::regs).cet.plSsp.get(Segment::ring3);
+        Sem::persist(λ r => r with { cet = r.cet.save(Segment::ring3, ssp) }).maybe()
     }
 
     // Each step may go by the level of the old stack segment instead (SDM 2A INT n), except where
     // SYSRET leaves the kernel's segment in place.
     fn leavesUser(old: Regs) → Sem(Bool) {
-        let leaves = Regs::inUserMode(old) && (! Regs::inUserMode((<- Sem::regs)));
-        let odd = (! old.efer.lma) && bne(old.ss.dpl, Segment::ring3) && (! (<- Sem::quirk(Quirk::sysretKeepsStackSegment)));
+        let leaves := Regs::inUserMode(old) && (! Regs::inUserMode((<- Sem::regs)));
+        let odd := (! old.efer.lma) && bne(old.ss.dpl, Segment::ring3) && (! (<- Sem::quirk(Quirk::sysretKeepsStackSegment)));
         if leaves && odd { Sem::anyBool } else { Sem::pure(leaves) }
     }
 
@@ -129,18 +129,18 @@ namespace ShadowFrame {
         <- Sem::when((<- hadShadow(old)) && saves, saveUserSsp(old));
         Sem::when(Regs::shadowActive(r), {
             <- Sem::when(saves, mayKeepUserSsp);
-            let framed = ! (<- leavesUser(old));
+            let framed := ! (<- leavesUser(old));
             let usual <- if beq(r.cpl, old.cpl) { Sem::pure(None) } else { Sem::pure(Some((<- savedSsp(r.cpl)))) };
-            let checked = if (<- leavesUser(old)) { Choice::bareTokenBlockChecked } else { Choice::tokenBlockChecked };
-            <- Sem::forM(|ssp| claimShadow(ssp, framed, checked, Exception::generalProtection(ErrorCode::zero)), List::ofOption(Option::or(dedicated, usual)));
-            Sem::when(framed, { pushShadowFrame((<- mayCutReturn(old, size)), bv(0, 48), Option::isSome(Option::or(dedicated, usual))) })
+            let checked := if (<- leavesUser(old)) { Choice::bareTokenBlockChecked } else { Choice::tokenBlockChecked };
+            <- Sem::forM(λ ssp => claimShadow(ssp, framed, checked, Exception::generalProtection(ErrorCode::zero)), List::ofOption(dedicated.or(usual)));
+            Sem::when(framed, { pushShadowFrame((<- mayCutReturn(old, size)), bv(0, 48), dedicated.or(usual).isSome()) })
         })
     }
 
     // After SYSCALL or SYSENTER, which may leave virtual-8086 mode before saving.
     fn enterShadowFast(old: Regs) → Sem(Unit) {
         <- Sem::when(Regs::shadowActive(old), saveUserSsp(old));
-        <- Sem::when(Regs::shadowEnabled(old) && Regs::inV86Mode(old), Sem::maybe(saveUserSsp(old)));
+        <- Sem::when(Regs::shadowEnabled(old) && Regs::inV86Mode(old), saveUserSsp(old).maybe());
         Sem::when(Regs::shadowActive((<- Sem::regs)), ControlFlow::setSsp(bv(0, 64)))
     }
 }
@@ -153,18 +153,18 @@ record ShadowFrame {
 
 namespace ShadowFrame {
     fn read → Sem(ShadowFrame) {
-        let ssp = (<- Sem::regs).ssp;
-        let word: Bits(64) → Sem(Bits(64)) = |offset| ControlFlow::loadShadow(64, ssp + offset);
-        let pair <- Sem::par(word(bv(16, 64)), Sem::par(word(bv(8, 64)), word(bv(0, 64))));
+        let ssp := (<- Sem::regs).ssp;
+        let word: Bits(64) → Sem(Bits(64)) := λ offset => ControlFlow::loadShadow(64, ssp + offset);
+        let pair <- word(bv(16, 64)).par(word(bv(8, 64)).par(word(bv(0, 64))));
         Sem::pure(ShadowFrame(cs = pair.fst, caller = pair.snd.fst, ssp = pair.snd.snd))
     }
 
-    fn returnsTo(f: ShadowFrame, new: Regs, info: Bits(48)) → Bool { beq(f.cs, BitVec::append(info, Selector::toBits(new.cs.selector))) && beq(f.caller, Segmentation::instructionStart(new)) }
+    fn returnsTo(f: ShadowFrame, new: Regs, info: Bits(48)) → Bool { beq(f.cs, info.append(new.cs.selector.toBits())) && beq(f.caller, Segmentation::instructionStart(new)) }
 
     // The stack top saved in a frame that must match the return address in `new`.
     fn popShadowFrame(new: Regs, info: Bits(48)) → Sem(Bits(64)) {
         let f <- read;
-        <- Sem::raiseIf((! returnsTo(f, new, info)) || bne(Bits::toNat(f.ssp) % 4, 0), Exception::controlProtection(ControlFault::farReturn));
+        <- Sem::raiseIf((! f.returnsTo(new, info)) || bne(f.ssp.toNat() % 4, 0), Exception::controlProtection(ControlFault::farReturn));
         Sem::pure(f.ssp)
     }
 
@@ -175,14 +175,14 @@ namespace ShadowFrame {
     }
 
     fn pastFrame(old: Regs) → Sem(Bits(64)) {
-        let whole = old.ssp + bv(24, 64);
-        Sem::pure(if (<- Sem::showsIf(Choice::farShadowWhole, ! Regs::in64BitMode(old))) { whole } else { Size32Up::wrap(Regs::addressWidth(old), whole) })
+        let whole := old.ssp + bv(24, 64);
+        Sem::pure(if (<- Sem::showsIf(Choice::farShadowWhole, ! Regs::in64BitMode(old))) { whole } else { Regs::addressWidth(old).wrap(whole) })
     }
 
     // The stack top to return to, and the one left behind.
-    fn shadowToResume(old: Regs) → Sem(Pair<Bits(64), Bits(64)>) {
+    fn shadowToResume(old: Regs) → Sem(Bits(64) × Bits(64)) {
         let r <- Sem::regs;
-        <- Sem::raiseIf(Regs::shadowActive(old) && bne(Bits::toNat(old.ssp) % 8, 0), Exception::controlProtection(ControlFault::farReturn));
+        <- Sem::raiseIf(Regs::shadowActive(old) && bne(old.ssp.toNat() % 8, 0), Exception::controlProtection(ControlFault::farReturn));
         if Regs::inUserMode(r) && (! Regs::inUserMode(old)) { Sem::pure(((<- savedSsp(Segment::ring3)), old.ssp)) } else { Sem::pure(((<- Sem::withRegs((<- leavingState(old)), popShadowFrame(r, bv(0, 48)))), (<- pastFrame(old)))) }
     }
 }
@@ -193,7 +193,7 @@ inductive FarReturn {
 }
 
 namespace FarReturn {
-    fn position(x: FarReturn) → Nat {
+    fn position(x: FarReturn) → ℕ {
         match x {
             ret => 0,
             iret => 1
@@ -202,36 +202,36 @@ namespace FarReturn {
 }
 
 instance DecidableEq<FarReturn> {
-    beq := |a, b| beq(FarReturn::position(a), FarReturn::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace ShadowFrame {
     // Free the stack left behind; within a level only IRET in long mode does. APM 3 IRET also
     // touches the token slot of a stack it stays on. With FRED it may ignore tokens (SDM 3A 8.5.1).
     fn releaseShadow(old: Regs, kind: FarReturn, next, left: Bits(64)) → Sem(Unit) {
-        let free = freeToken(old, left);
-        let touch = Sem::void(Sem::withRegs(old, ControlFlow::locateShadow(left, 8, AccessKind::shadowWrite)));
-        if bne((<- Sem::regs).cpl, old.cpl) { free } else { Sem::when(beq(kind, FarReturn::iret) && old.efer.lma, if beq(next, left) { Sem::maybe(touch) } else if old.cr4.fred { Sem::maybe(free) } else { free }) }
+        let free := freeToken(old, left);
+        let touch := Sem::withRegs(old, ControlFlow::locateShadow(left, 8, AccessKind::shadowWrite)).void();
+        if bne((<- Sem::regs).cpl, old.cpl) { free } else { Sem::when(beq(kind, FarReturn::iret) && old.efer.lma, if beq(next, left) { touch.maybe() } else if old.cr4.fred { free.maybe() } else { free }) }
     }
 
     // For a stack that is too high, both manuals give IRET #GP in one place and #CP in another.
     fn resumeShadowAt(kind: FarReturn, ssp: Bits(64)) → Sem(Unit) {
         <- ControlFlow::setSsp(ssp);
         let r <- Sem::regs;
-        let high = Regs::sspTooHigh(r);
-        <- Sem::when(high && beq(kind, FarReturn::iret), Sem::maybe(Sem::raise(Exception::controlProtection(ControlFault::farReturn))));
+        let high := Regs::sspTooHigh(r);
+        <- Sem::when(high && beq(kind, FarReturn::iret), Sem::raise(Exception::controlProtection(ControlFault::farReturn)).maybe());
         <- Fault::gpIf(high && (! (<- Sem::showsIf(Choice::highShadowOnReturn, high && (! r.efer.lma)))));
         Fault::gpIf(Regs::in64BitMode(r) && (! Segmentation::canonical(r, ssp)))
     }
 
     // After a far return, which may have found the stacks `early`. A pointer above 4 GB may fault even
     // if only user code has a shadow stack (AMD erratum 1373).
-    fn returnShadow(old: Regs, kind: FarReturn, early: Option<Pair<Bits(64), Bits(64)>>) → Sem(Unit) {
+    fn returnShadow(old: Regs, kind: FarReturn, early: Option<Bits(64) × Bits(64)>) → Sem(Unit) {
         let r <- Sem::regs;
-        let active = Regs::shadowActive(r);
+        let active := Regs::shadowActive(r);
         <- Fault::mayGpIf((! active) && Regs::sspTooHigh(r with { cpl = Segment::ring3 }) && (<- Sem::quirk(Quirk::narrowCetDiffers)));
         Sem::when(Regs::shadowActive(old) || active, {
-            let x <- Order::orLoad(|_| shadowToResume(old), (0, early));
+            let x <- Order::orLoad(λ _ => shadowToResume(old), (0, early));
             <- Sem::when(active, resumeShadowAt(kind, x.fst));
             Sem::when(Regs::shadowActive(old), { releaseShadow((<- leavingState(old)), kind, x.fst, x.snd) })
         })

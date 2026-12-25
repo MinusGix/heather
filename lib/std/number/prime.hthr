@@ -56,7 +56,7 @@ theorem least_factor_self({ n, b: ℕ }, large: 2 <= n, short: n < b * b, tried:
 }
 
 theorem factor_from_least(gap, n, b: ℕ, room: n < b + gap, large: 2 <= n, start: 2 <= b, tried: ∀ d: ℕ, 2 <= d → d ∣ n → b <= d): LeastFactor(factor_from(n, b), n) {
-    match gap generalizing (room) {
+    match gap {
         0 => {
             have square: b <= b * b := Nat::le_square(b);
             rw(factor_from_stop(n, b, by omega));
@@ -126,7 +126,7 @@ theorem LeastFactor::square({ p, n: ℕ }, h: LeastFactor(p, n), pos: 0 < n, oth
 
 fn is_prime(n: ℕ) → Bool { 2 <= n && least_factor(n) = n }
 
-theorem Prime::test(n: ℕ): is_prime(n) = true ↔ Prime(n) {
+theorem Prime::test(n: ℕ): is_prime(n) ↔ Prime(n) {
     ⟨λ h => {
         have parts: 2 <= n ∧ least_factor(n) = n := Condition::yes(Condition::and(Nat::le_decide, Nat::eq_decide), h);
         let ⟨large, own⟩ := parts;
@@ -146,7 +146,7 @@ theorem Prime::test(n: ℕ): is_prime(n) = true ↔ Prime(n) {
     }⟩
 }
 
-theorem Prime::by_test({ p: ℕ }, h: is_prime(p) = true): Prime(p) { (Prime::test(p)).mp(h) }
+theorem Prime::by_test({ p: ℕ }, h: is_prime(p)): Prime(p) { (Prime::test(p)).mp(h) }
 
 theorem Prime::not_by_test({ n: ℕ }, h: is_prime(n) = false): ¬Prime(n) {
     λ prime => impossible_tf(Eq::trans((Prime::test(n)).mpr(prime), h))
@@ -157,7 +157,7 @@ theorem ninety_seven: Prime(97) { Prime::by_test(Refl()) }
 theorem ninety_one: ¬Prime(91) { Prime::not_by_test(Refl()) }
 
 theorem divides_fact(n: ℕ, { d: ℕ }, pos: 0 < d, h: d <= n): d ∣ fact(n) {
-    match n generalizing (h) {
+    match n {
         0 => false_elim(by omega),
         k + 1 => {
             have parts: fact(Succ(k)) = Succ(k) * fact(k) := Refl();

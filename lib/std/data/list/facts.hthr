@@ -5,15 +5,15 @@ import std::num::nat;
 import std::num::facts;
 
 namespace List {
-    theorem replaced_known<A>(xs: List<A>, i: Nat, v: A, h: ∥i < xs.len()∥): put_at(xs, i, v, h).len() == xs.len() { len_put_at(xs, i, v, h) }
+    theorem replaced_known<A>(xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥): put_at(xs, i, v, h).len() = xs.len() { len_put_at(xs, i, v, h) }
 
-    theorem take_known<A>(xs: List<A>, n: Nat): xs.take(n).len() == min(n, xs.len()) {
+    theorem take_known<A>(xs: List<A>, n: ℕ): xs.take(n).len() = min(n, xs.len()) {
         match xs generalizing (n) {
-            Nil => match n {
+            [] => match n {
                 0 => Refl(),
                 _ + 1 => Refl(),
             },
-            Cons(x, rest) with (ih) => match n {
+            [x, ..rest] with (ih) => match n {
                 0 => Refl(),
                 i + 1 => calc {
                     Succ(rest.take(i).len()) == Succ(min(i, rest.len())) := by rw(ih(i)),
@@ -23,10 +23,10 @@ namespace List {
         }
     }
 
-    theorem drop_known<A>(xs: List<A>, n: Nat): xs.drop(n).len() == xs.len() - n {
+    theorem drop_known<A>(xs: List<A>, n: ℕ): xs.drop(n).len() = xs.len() - n {
         match xs generalizing (n) {
-            Nil => by omega,
-            Cons(x, rest) with (ih) => match n {
+            [] => by omega,
+            [x, ..rest] with (ih) => match n {
                 0 => Refl(),
                 i + 1 => calc {
                     rest.drop(i).len() == rest.len() - i := ih(i),

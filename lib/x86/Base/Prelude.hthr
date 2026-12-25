@@ -10,7 +10,7 @@ fn blt<A>(inst c: Compare<A>, a, b: A) → Bool { c.lt(a, b) }
 
 fn ble<A>(inst c: Compare<A>, a, b: A) → Bool { c.le(a, b) }
 
-instance Compare<Nat> {
+instance Compare<ℕ> {
     lt := Nat::blt,
     le := Nat::ble
 }

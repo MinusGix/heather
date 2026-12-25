@@ -3,63 +3,63 @@ import std::data::list::list;
 class DecSet<S, A> {
     has: S → A → Bool,
     empty: S,
-    has_empty: Pi(|x: A| has(empty, x) == false),
+    has_empty: ∀ x: A, has(empty, x) = false,
 }
 
 class SetUnion<S, A>(has: S → A → Bool, op: S → S → S) {
-    has_union: Pi(|a: S| Pi(|b: S| Pi(|x: A| has(op(a, b), x) == either(has(a, x), has(b, x))))),
+    has_union: ∀ a: S, ∀ b: S, ∀ x: A, has(op(a, b), x) = either(has(a, x), has(b, x)),
 }
 
 class SetInter<S, A>(has: S → A → Bool, op: S → S → S) {
-    has_inter: Pi(|a: S| Pi(|b: S| Pi(|x: A| has(op(a, b), x) == both(has(a, x), has(b, x))))),
+    has_inter: ∀ a: S, ∀ b: S, ∀ x: A, has(op(a, b), x) = both(has(a, x), has(b, x)),
 }
 
 class SetMinus<S, A>(has: S → A → Bool, op: S → S → S) {
-    has_minus: Pi(|a: S| Pi(|b: S| Pi(|x: A| has(op(a, b), x) == both(has(a, x), neg(has(b, x)))))),
+    has_minus: ∀ a: S, ∀ b: S, ∀ x: A, has(op(a, b), x) = both(has(a, x), neg(has(b, x))),
 }
 
 class SetInsert<S, A>(has: S → A → Bool, op: A → S → S) {
-    has_here: Pi(|e: A| Pi(|s: S| has(op(e, s), e) == true)),
-    has_other: Pi(|x: A| Pi(|e: A| Pi(|s: S| ¬(x == e) → has(op(e, s), x) == has(s, x)))),
+    has_here: ∀ e: A, ∀ s: S, has(op(e, s), e),
+    has_other: ∀ x: A, ∀ e: A, ∀ s: S, ¬(x = e) → has(op(e, s), x) = has(s, x),
 }
 
 class SetFilter<S, A>(has: S → A → Bool, op: S → (A → Bool) → S) {
-    has_filter: Pi(|s: S| Pi(|p: A → Bool| Pi(|x: A| has(op(s, p), x) == both(has(s, x), p(x))))),
+    has_filter: ∀ s: S, ∀ p: A → Bool, ∀ x: A, has(op(s, p), x) = both(has(s, x), p(x)),
 }
 
 class SetReflects<S, A>(has: S → A → Bool, P: A → S → Sort) {
-    reflects: Pi(|s: S| Pi(|x: A| DataReflects<P(x, s)>(has(s, x)))),
+    reflects: (s: S) → (x: A) → DataReflects<P(x, s)>(has(s, x)),
 }
 
-theorem set_true_of<P>(b: Bool, r: DataReflects<P>(b), p: P): b == true { data_reflected_true(b, r).mpr(p) }
+theorem set_true_of<P>(b: Bool, r: DataReflects<P>(b), p: P): b = true { data_reflected_true(b, r).mpr(p) }
 
-theorem set_false_of<P>(b: Bool, r: DataReflects<P>(b), np: ¬P): b == false { data_reflected_false(b, r).mpr(np) }
+theorem set_false_of<P>(b: Bool, r: DataReflects<P>(b), np: ¬P): b = false { data_reflected_false(b, r).mpr(np) }
 
-theorem set_reflects_same<P>(a, b: Bool, rb: DataReflects<P>(b)): DataReflects<P>(a) → a == b {
+theorem set_reflects_same<P>(a, b: Bool, rb: DataReflects<P>(b)): DataReflects<P>(a) → a = b {
     match a {
-        true => |r: DataReflects<P>(true)| set_true_of(b, rb, r.yes(Refl())),
-        false => |r: DataReflects<P>(false)| set_false_of(b, rb, r.no(Refl())),
+        true => λ(r: DataReflects<P>(true)) => set_true_of(b, rb, r.yes(Refl())),
+        false => λ(r: DataReflects<P>(false)) => set_false_of(b, rb, r.no(Refl())),
     }
 }
 
 fn list_has<A>(d: DataDecEq<A>, s: List<A>, x: A) → Bool { list_member(s, x, d) }
 
-fn list_dec_set<A>(d: DataDecEq<A>) → DecSet<List<A>, A> { DecSet::mk(list_has(d), Nil, |x: A| Refl()) }
+fn list_dec_set<A>(d: DataDecEq<A>) → DecSet<List<A>, A> { DecSet::mk(list_has(d), [], λ(x: A) => Refl()) }
 
-fn list_set_reflects<A>(d: DataDecEq<A>) → SetReflects<List<A>, A>(list_has(d), Mem<A>) { SetReflects::mk(|s: List<A>, x: A| member_reflects(s, x, d)) }
+fn list_set_reflects<A>(d: DataDecEq<A>) → SetReflects<List<A>, A>(list_has(d), Mem<A>) { SetReflects::mk(λ(s: List<A>, x: A) => member_reflects(s, x, d)) }
 
-theorem set_any_step<A>(x: A, b: Bool, u, v: Option<A>, z: Bool, h: present(u) == either(present(v), z)): present(choose(b, Some(x), u)) == either(present(choose(b, Some(x), v)), z) {
+theorem set_any_step<A>(x: A, b: Bool, u, v: Option<A>, z: Bool, h: present(u) = either(present(v), z)): present(choose(b, Some(x), u)) = either(present(choose(b, Some(x), v)), z) {
     match b {
         true => Refl(),
         false => h,
     }
 }
 
-theorem set_any_append<A>(xs, ys: List<A>, p: A → Bool): list_any_bit(xs ++ ys, p) == either(list_any_bit(xs, p), list_any_bit(ys, p)) {
+theorem set_any_append<A>(xs, ys: List<A>, p: A → Bool): list_any_bit(xs ++ ys, p) = either(list_any_bit(xs, p), list_any_bit(ys, p)) {
     match xs {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => set_any_step(x, p(x), (t ++ ys).find(p), t.find(p), list_any_bit(ys, p), ih),
+        [] => Refl(),
+        [x, ..t] with (ih) => set_any_step(x, p(x), (t ++ ys).find(p), t.find(p), list_any_bit(ys, p), ih),
     }
 }
 
-fn list_set_union<A>(d: DataDecEq<A>) → SetUnion<List<A>, A>(list_has(d), List::append<A>) { SetUnion::mk(|xs: List<A>, ys: List<A>, x: A| set_any_append(xs, ys, d.eq_bit(x))) }
+fn list_set_union<A>(d: DataDecEq<A>) → SetUnion<List<A>, A>(list_has(d), List::append<A>) { SetUnion::mk(λ(xs: List<A>, ys: List<A>, x: A) => set_any_append(xs, ys, d.eq_bit(x))) }

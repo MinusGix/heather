@@ -46,8 +46,8 @@ namespace Native {
 
     fn scale_among(k: Bits(64), ss: List<Scale>) → Option<Scale> {
         match ss {
-            Nil => None,
-            Cons(s, _) with (rest) => way(BitVec::eq_bit(multiple(s), k), Some(s), rest)
+            [] => None,
+            [s, .._] with (rest) => way(multiple(s).eq_bit(k), Some(s), rest)
         }
     }
 
@@ -60,9 +60,9 @@ namespace Native {
     }
 
     theorem among_right(k: Bits(64), s: Scale, ss: List<Scale>, is_: scale_among(k, ss) = Some(s)): multiple(s) = k {
-        match ss generalizing (is_) {
-            Nil => false_elim(none_is_some(s, is_)),
-            Cons(t, ss) with (ih) => match bool_dec(BitVec::eq_bit(multiple(t), k)) {
+        match ss {
+            [] => false_elim(none_is_some(s, is_)),
+            [t, ..ss] with (ih) => match bool_dec(multiple(t).eq_bit(k)) {
                 Inl(yes) => Eq::trans(map_eq(multiple, _, _, Option::some_inj(_, _, way_true(_, _, _, yes).symm.trans(is_))), BitVec::eq_of_eq_bit(64, _, _, yes)),
                 Inr(no) => ih(way_false(_, _, _, no).symm.trans(is_))
             }
@@ -70,7 +70,7 @@ namespace Native {
     }
 
     theorem scale_right(y: Arg, st: Mach, s: Scale, is_: multiple_of(y) = Some(s)): multiple(s) = arg_value(st, y) {
-        match y generalizing (is_) {
+        match y {
             at_(_) => false_elim(none_is_some(s, is_)),
             imm(k) => among_right(k, s, _, is_)
         }
@@ -80,7 +80,7 @@ namespace Native {
 
     theorem ten_is_a_product: multiple_of(Arg::imm(BitVec::ofNat(10))) = None { Refl() }
 
-    theorem multiple_right(x: BitVec(64), s: Scale): BitVec::add(BitVec::add(x, Act::scaled(x, s)), signed_far(BitVec::ofNat(0))) = BitVec::mul(x, multiple(s)) {
+    theorem multiple_right(x: BitVec(64), s: Scale): x.add(Act::scaled(x, s)).add(signed_far(BitVec::ofNat(0))) = x.mul(multiple(s)) {
         match s {
             x1 => by bv_decide,
             x2 => by bv_decide,
@@ -89,7 +89,7 @@ namespace Native {
         }
     }
 
-    theorem product_part(w: Width, a, b: Bits(64)): low_part(w, BitVec::mul(a, b)) = BitVec::mul(low_part(w, a), low_part(w, b)) {
+    theorem product_part(w: Width, a, b: Bits(64)): low_part(w, a.mul(b)) = low_part(w, a).mul(low_part(w, b)) {
         match w {
             w8 => mul_low(8, 64, le_of_leb(8, 64, Refl()), a, b),
             w16 => mul_low(16, 64, le_of_leb(16, 64, Refl()), a, b),

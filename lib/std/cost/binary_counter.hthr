@@ -19,8 +19,8 @@ import std::num::facts;
 
 fn increment(bits: List<Bool>) → List<Bool> {
     match bits {
-        Nil => [true],
-        Cons(bit, more) with (carried) => if bit { [false, ..carried] } else { [true, ..more] },
+        [] => [true],
+        [bit, ..more] with (carried) => if bit { [false, ..carried] } else { [true, ..more] },
     }
 }
 
@@ -34,29 +34,29 @@ fn count_to(n: ℕ) → List<Bool> {
 // How many bits `increment` flips: the same function, with this number in place of the result.
 fn increment::flips(bits: List<Bool>) → ℕ {
     match bits {
-        Nil => 1,
-        Cons(bit, _) with (carried) => if bit { 1 + carried } else { 1 },
+        [] => 1,
+        [bit, .._] with (carried) => if bit { 1 + carried } else { 1 },
     }
 }
 
 fn ones(bits: List<Bool>) → ℕ {
     match bits {
-        Nil => 0,
-        Cons(bit, _) with (rest) => if bit { 1 + rest } else { rest },
+        [] => 0,
+        [bit, .._] with (rest) => if bit { 1 + rest } else { rest },
     }
 }
 
 fn number(bits: List<Bool>) → ℕ {
     match bits {
-        Nil => 0,
-        Cons(bit, _) with (rest) => if bit { 1 + 2 * rest } else { 2 * rest },
+        [] => 0,
+        [bit, .._] with (rest) => if bit { 1 + 2 * rest } else { 2 * rest },
     }
 }
 
 theorem number_increment(bits: List<Bool>): number(increment(bits)) = number(bits) + 1 {
     match bits {
-        Nil => Refl(),
-        Cons(bit, more) with (ih) => match bit {
+        [] => Refl(),
+        [bit, ..more] with (ih) => match bit {
             true => (by omega: 2 * number(increment(more)) = 1 + 2 * number(more) + 1),
             false => (by omega: 1 + 2 * number(more) = 2 * number(more) + 1),
         },
@@ -73,8 +73,8 @@ theorem number_count_to(n: ℕ): number(count_to(n)) = n {
 // A step pays 2: for the one that it writes, and for clearing it later.
 theorem increment_pays(bits: List<Bool>): increment::flips(bits) + ones(increment(bits)) = ones(bits) + 2 {
     match bits {
-        Nil => Refl(),
-        Cons(bit, more) with (ih) => match bit {
+        [] => Refl(),
+        [bit, ..more] with (ih) => match bit {
             true => (by omega: 1 + increment::flips(more) + ones(increment(more)) = 1 + ones(more) + 2),
             false => (by omega: 1 + (1 + ones(more)) = ones(more) + 2),
         },
@@ -95,8 +95,8 @@ theorem count_to_flips(n: ℕ): (∑ i < n, increment::flips(count_to(i))) + one
 
 theorem ones_increment(bits: List<Bool>): 0 < ones(increment(bits)) {
     match bits {
-        Nil => by omega,
-        Cons(bit, more) with (ih) => match bit {
+        [] => by omega,
+        [bit, ..more] with (ih) => match bit {
             true => ih,
             false => (by omega: 0 < 1 + ones(more)),
         },

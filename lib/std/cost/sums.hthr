@@ -50,7 +50,7 @@ namespace Ring<K: CommRing> {
 }
 
 namespace OrderedRing<K: OrderedRing> {
-    theorem sum_le_const(n: ℕ, { f: ℕ → K }, { c: K }, h: ∀ i: ℕ, i < n → f(i) <= c): ∑ i < n, f(i) <= K.of_nat(n) * c {
+    theorem sum_le_const(n: ℕ, { f: ℕ → K }, { c: K }, h: ∀ i < n, f(i) <= c): ∑ i < n, f(i) <= K.of_nat(n) * c {
         by linarith(K.sum_le(n, h), K.sum_const(n, c))
     }
 
@@ -60,26 +60,26 @@ namespace OrderedRing<K: OrderedRing> {
     // Nothing has to be known about the terms but how each compares with the next.
     // So these also hold for a vector whose buffers aren't exact powers of 2.
 
-    theorem sum_growing(n: ℕ, { f: ℕ → K }, q: K, start: 0 <= f(0), grows: ∀ i: ℕ, i < n → q * f(i) <= f(Succ(i))): (q - 1) * ∑ i < n, f(i) <= f(n) {
-        match n generalizing (grows) {
+    theorem sum_growing(n: ℕ, { f: ℕ → K }, q: K, start: 0 <= f(0), grows: ∀ i < n, q * f(i) <= f(Succ(i))): (q - 1) * ∑ i < n, f(i) <= f(n) {
+        match n {
             0 => by linarith,
             m + 1 with (ih) => by linarith(ih(λ i h => grows(i, by omega)), grows(m, by omega)),
         }
     }
 
-    theorem sum_doubling(n: ℕ, { f: ℕ → K }, start: 0 <= f(0), doubles: ∀ i: ℕ, i < n → 2 * f(i) <= f(Succ(i))): ∑ i < n, f(i) <= f(n) {
+    theorem sum_doubling(n: ℕ, { f: ℕ → K }, start: 0 <= f(0), doubles: ∀ i < n, 2 * f(i) <= f(Succ(i))): ∑ i < n, f(i) <= f(n) {
         by linarith(sum_growing(n, (2: K), start, doubles))
     }
 
-    theorem sum_shrinking(n: ℕ, { f: ℕ → K }, q: K, shrinks: ∀ i: ℕ, i < n → f(Succ(i)) <= q * f(i)): (1 - q) * ∑ i < n, f(i) <= f(0) - f(n) {
-        match n generalizing (shrinks) {
+    theorem sum_shrinking(n: ℕ, { f: ℕ → K }, q: K, shrinks: ∀ i < n, f(Succ(i)) <= q * f(i)): (1 - q) * ∑ i < n, f(i) <= f(0) - f(n) {
+        match n {
             0 => by linarith,
             m + 1 with (ih) => by linarith(ih(λ i h => shrinks(i, by omega)), shrinks(m, by omega)),
         }
     }
 
-    theorem sum_halving(n: ℕ, { f: ℕ → K }, halves: ∀ i: ℕ, i < n → 2 * f(Succ(i)) <= f(i)): ∑ i < n, f(i) <= 2 * (f(0) - f(n)) {
-        match n generalizing (halves) {
+    theorem sum_halving(n: ℕ, { f: ℕ → K }, halves: ∀ i < n, 2 * f(Succ(i)) <= f(i)): ∑ i < n, f(i) <= 2 * (f(0) - f(n)) {
+        match n {
             0 => by linarith,
             m + 1 with (ih) => by linarith(ih(λ i h => halves(i, by omega)), halves(m, by omega)),
         }
@@ -184,7 +184,7 @@ namespace OrderedField<K: OrderedField> {
 
     // and at least `1 / d` each if `m + n <= d`.
     theorem le_harmonic_add(m, n, d: ℕ, h: m + n <= d): K.of_nat(m) <= K.of_nat(d) * (K.harmonic(m + n) - K.harmonic(n)) {
-        match m generalizing (h) {
+        match m {
             0 => by linarith,
             k + 1 with (ih) => {
                 have room: 0 <= K.of_nat(d) - K.of_nat(Succ(k + n)) := K.sub_nonneg(K.of_nat_le(h));
