@@ -66,11 +66,16 @@ fn character(chars: &mut std::str::Chars<'_>) -> bool {
     true
 }
 
+/// The next character of a text. It has to end on the line that it begins on.
+fn on_line(chars: &mut std::str::Chars<'_>) -> Option<char> {
+    if chars.as_str().starts_with(['\n', '\r']) { None } else { chars.next() }
+}
+
 fn string(chars: &mut std::str::Chars<'_>) -> Kind {
     let mut escaped = false;
     loop {
-        match chars.next() {
-            None | Some('\n' | '\r') => break Invalid,
+        match on_line(chars) {
+            None => break Invalid,
             Some('"') if !escaped => break Str,
             Some(c) => escaped = !escaped && c == '\\',
         }
@@ -82,13 +87,62 @@ fn string(chars: &mut std::str::Chars<'_>) -> Kind {
 fn piece(chars: &mut std::str::Chars<'_>, value: Kind, end: Kind) -> Kind {
     let mut escaped = false;
     loop {
-        match chars.next() {
-            None | Some('\n' | '\r') => break Invalid,
+        match on_line(chars) {
+            None => break Invalid,
             Some('"') if !escaped => break end,
             Some('{') if !take(chars, '{') => break value,
             Some(c) => escaped = !escaped && c == '\\',
         }
     }
+}
+
+/// How far a name goes on.
+fn name(rest: &str) -> usize {
+    let mut i = 0;
+    while let Some(&byte) = rest.as_bytes().get(i) {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'\'') {
+            i += 1;
+        } else if byte.is_ascii() {
+            break;
+        } else {
+            let ch = rest[i..].chars().next().unwrap();
+            if ch == 'ᵀ' || !ch.is_alphanumeric() { break; }
+            i += ch.len_utf8();
+        }
+    }
+    i
+}
+
+/// The longest number at the start of this. Digits, letters and `_` that go on further than any
+/// number, such as `1__2` or `0x1g`, stay together as something that isn't one.
+fn number(text: &[u8]) -> (Kind, usize) {
+    let is = |i: usize, set: &[u8]| text.get(i).is_some_and(|b| set.contains(b));
+    let digit = |i: usize, radix| text.get(i).is_some_and(|&b| (b as char).is_digit(radix));
+    // Where digits with single `_` between them end.
+    let digits = |mut i: usize, radix| {
+        while digit(i, radix) { i += 1 + usize::from(is(i + 1, b"_") && digit(i + 2, radix)); }
+        i
+    };
+    let plain = |mut i: usize| { while digit(i, 10) { i += 1; } i };
+    let (radix, start) = match text {
+        [b'0', b'x' | b'X', ..] => (16, 2),
+        [b'0', b'o' | b'O', ..] => (8, 2),
+        [b'0', b'b' | b'B', ..] => (2, 2),
+        _ => (10, 0),
+    };
+    let mut end = digits(start, radix);
+    if end > start {
+        if is(end, b"ui") && digit(end + 1, 10) {
+            end = plain(end + 1);
+        } else if matches!(radix, 10 | 16) {
+            if is(end, b".") && digit(end + 1, 10) { end = digits(end + 1, radix); }
+            let power = end + 1 + usize::from(is(end + 1, b"+-"));
+            if is(end, if radix == 10 { b"eE" } else { b"pP" }) && digit(power, 10) { end = plain(power); }
+        }
+    }
+    let mut run = start;
+    while text.get(run).is_some_and(|b| b.is_ascii_digit() || *b == b'_' || radix != 10 && b.is_ascii_alphabetic()) { run += 1; }
+    if end > start && end >= run { (Nat, end) } else { (Invalid, run) }
 }
 
 /// Skips whitespace and line comments. Invalid input stays in the token
@@ -126,16 +180,14 @@ pub fn lex(source: &str) -> Vec<Token> {
             '[' => LBracket, ']' => RBracket, '.' => Dot, ',' => Comma,
             c if c.is_whitespace() => continue,
             '/' if chars.as_str().starts_with('/') => {
-                for ch in chars.by_ref() {
-                    if matches!(ch, '\n' | '\r') { break; }
-                }
+                while on_line(&mut chars).is_some() {}
                 continue;
             }
-            // A trailing apostrophe is also legal in an identifier (b').
+            // `b'` is a name too, and `b'a'c` is one that is longer than `b'a'`.
             'b' if chars.as_str().starts_with('\'') && {
                 let mut literal = chars.clone();
                 literal.next();
-                let valid = character(&mut literal);
+                let valid = character(&mut literal) && name(chars.as_str()) <= chars.as_str().len() - literal.as_str().len();
                 if valid { chars = literal; }
                 valid
             } => Str,
@@ -147,64 +199,13 @@ pub fn lex(source: &str) -> Vec<Token> {
             }
             // `Aᵀ` is the transpose of `A`, and not a name.
             c if c != 'ᵀ' && c.is_alphabetic() || c == '_' => {
-                let rest = chars.as_str();
-                let mut i = 0;
-                while let Some(&byte) = rest.as_bytes().get(i) {
-                    if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'\'') {
-                        i += 1;
-                    } else if byte.is_ascii() {
-                        break;
-                    } else {
-                        let ch = rest[i..].chars().next().unwrap();
-                        if ch == 'ᵀ' || !ch.is_alphanumeric() { break; }
-                        i += ch.len_utf8();
-                    }
-                }
-                chars = rest[i..].chars();
+                chars = chars.as_str()[name(chars.as_str())..].chars();
                 word(&source[start as usize..offset(chars.as_str()) as usize])
             }
             '0'..='9' => {
-                let radix = match (c, chars.as_str().as_bytes().first()) {
-                    ('0', Some(b'x' | b'X')) => 16,
-                    ('0', Some(b'b' | b'B')) => 2,
-                    ('0', Some(b'o' | b'O')) => 8,
-                    _ => 10,
-                };
-                if radix != 10 { chars.next(); }
-                // A separator needs a digit on both sides. Keep malformed
-                // prefixed literals together for declaration recovery.
-                let mut digit = radix == 10;
-                let mut valid = true;
-                let mut fraction = false;
-                while let Some(&b) = chars.as_str().as_bytes().first() {
-                    if b == b'.' && digit && !fraction && matches!(radix, 10 | 16)
-                        && chars.as_str().as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
-                        chars.next();
-                        fraction = true;
-                        digit = false;
-                        continue;
-                    }
-                    let exponent = matches!((radix, b), (10, b'e' | b'E') | (16, b'p' | b'P'));
-                    let width = !fraction && matches!(b, b'u' | b'i');
-                    if digit && (exponent || width) {
-                        let tail = &chars.as_str()[1..];
-                        let digits = if exponent { tail.strip_prefix(['+', '-']).unwrap_or(tail) } else { tail };
-                        let rest = digits.trim_start_matches(|c: char| c.is_ascii_digit());
-                        if rest.len() < digits.len() && !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
-                            chars = rest.chars();
-                            break;
-                        }
-                    }
-                    if b == b'_' {
-                        valid &= digit;
-                        digit = false;
-                    } else if b.is_ascii_digit() || (radix != 10 && b.is_ascii_alphabetic()) {
-                        valid &= (b as char).is_digit(radix);
-                        digit = true;
-                    } else { break; }
-                    chars.next();
-                }
-                if valid && digit { Nat } else { Invalid }
+                let (kind, end) = number(&source.as_bytes()[start as usize..]);
+                chars = source[start as usize + end..].chars();
+                kind
             }
             '\'' if character(&mut chars) => Str,
             '"' => string(&mut chars),

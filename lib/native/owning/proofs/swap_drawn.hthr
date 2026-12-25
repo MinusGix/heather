@@ -155,8 +155,8 @@ namespace Native {
                         part_of_block(_) => Empty,
                         _ => Unit
                     },
-                    peek => Empty,
-                    poke => Empty,
+                    peek(_) => Empty,
+                    poke(_) => Empty,
                     _ => Unit
                 }
             }
@@ -181,8 +181,8 @@ namespace Native {
                         part_of_block(_) => false_elim(covers),
                         _ => step_right(Z.speaks, sh, _, far, (), ns, vs, args, fine, x, far_, step, e)
                     },
-                    peek => false_elim(covers),
-                    poke => false_elim(covers),
+                    peek(_) => false_elim(covers),
+                    poke(_) => false_elim(covers),
                     _ => step_right(Z.speaks, sh, _, far, (), ns, vs, args, fine, x, far_, step, e)
                 }
             }

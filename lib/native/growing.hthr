@@ -24,6 +24,7 @@ import std::world::thing;
 import self::native::{ Native };
 import self::native;
 import self::forms;
+import self::item_forms;
 import self::heap;
 import self::table;
 import self::value;
@@ -56,14 +57,17 @@ theorem in_part({ s: Space }, { start, n: u64 }, there: Space::Has(s, start, n))
 fn whole_part({ ws: List<u64> }, { n, count: u64 }, long: len(ws) = n.toNat(), is: n = 512 * count) → len(ws) = (512 * count).toNat() { J(λ(m: u64) _ => len(ws) = m.toNat(), long, is) }
 
 // # One word
-// These two are one instruction each.
+// These two are one instruction each. A word is an item of the width `w64`: the only one in it.
 fn space_peek(s: Space, i: u64, there: i.toNat() < len(s.words)) → u64 { at(s.words, i.toNat(), there) }
 
 fn space_poke(s: Space, i, x: u64, there: i.toNat() < len(s.words)) → Space { Space { words: put_at(s.words, i.toNat(), x, there), linux: s.linux } }
 
-theorem space_peek_is(s: Space, i: u64, there: i.toNat() < len(s.words)): Native::Computes(Native::Op::peek, (s, (i, ())), space_peek(s, i, there)) { (there, Native::word_at_right(s.words, i.toNat(), there)) }
+theorem space_peek_is(s: Space, i: u64, there: i.toNat() < len(s.words)): Native::Computes(Native::Op::peek(Native::w64), (s, (i, ())), space_peek(s, i, there)) {
+    let ⟨is_, value⟩ := Native::whole_word_at(s.words, i);
+    (eq_subst_r(λ(n: Nat) => n < len(s.words), is_, there), value.trans(Native::word_at_right(s.words, i.toNat(), there)))
+}
 
-theorem space_poke_is(s: Space, i, x: u64, there: i.toNat() < len(s.words)): Native::Computes(Native::Op::poke, (s, (i, (x, ()))), space_poke(s, i, x, there)) { (there, Refl()) }
+theorem space_poke_is(s: Space, i, x: u64, there: i.toNat() < len(s.words)): Native::Computes(Native::Op::poke(Native::w64), (s, (i, (x, ()))), space_poke(s, i, x, there)) { (eq_subst_r(λ(n: Nat) => n < len(s.words), (Native::whole_word_at(s.words, i)).left, there), cong(λ(ws: List<u64>) => Space { words: ws, linux: s.linux }, _, _, Native::whole_put(s.words, i, x))) }
 
 register native space_peek_is;
 

@@ -488,12 +488,14 @@ impl Questions {
         let first = trial.len() - routines.len();
         for (i, mut routine) in routines.into_iter().enumerate() {
             let refuse = |why: &str| refusal(&exports[routine.of], &format!("{}{why}", routine.trouble));
-            let (answer, steps) = text_within(&mut trial, first + i, STEPS).map_err(|e| {
-                if e == too_long(THIS) { self.too_large(code, &routine) }
+            let path = self.whose(code, &routine);
+            let most = if routine.guard { STEPS } else { self.most(&path) };
+            let (answer, steps) = text_within(&mut trial, first + i, most).map_err(|e| {
+                if e == too_long(THIS) { *self.stuck.borrow_mut() = Some(if most < STEPS { Stuck::NoHelp } else { Stuck::TooLarge(path.clone()) }) }
                 refuse(&e)
             })?;
             routine.steps = steps;
-            if !routine.guard && let Some(stuck) = self.better(&self.whose(code, &routine), steps) {
+            if !routine.guard && let Some(stuck) = self.better(&path, steps) {
                 *self.stuck.borrow_mut() = Some(stuck);
                 return Err(refuse("another choice of its routines could be better"))
             }

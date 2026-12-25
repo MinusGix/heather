@@ -22,6 +22,7 @@ import x86::Thread::Shows;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Thread::View::{ View };
 import native::value;
 import native::scope;
 import native::op;

@@ -88,6 +88,7 @@ namespace Native {
         match o {
             data(w, xs) => λ _ => m.constant(data(w, xs)),
             store(_) => λ _ => from(0),
+            store_item(_) => λ _ => from(0),
             lanes(_, p) => match p {
                 store_lanes(_) => λ _ => from(0),
                 _ => λ _ => 0,

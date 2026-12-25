@@ -24,7 +24,7 @@ namespace Native {
             // The step takes no code that writes to the memory from Linux itself.
             theorem not_poke(C: Heap_code, o: Native::Op, n: Nat, ns: List<Nat>, ls: List<Label>, mine: List<Lent>, now: Now, more: Now → Out, d: Raw): set_out(C, o, n, ns, ls, mine, now, more) == Out::ok(d) → is_poke(o) == false {
                 match o {
-                    poke => |no| out_no(no, _),
+                    poke(_) => |no| out_no(no, _),
                     _ => |_| Refl()
                 }
             }
@@ -54,8 +54,8 @@ namespace Native {
                             part_of_block(_) => |no| out_no(no, _),
                             _ => impossible_tf(b.symm)
                         },
-                        peek => |no| out_no(no, _),
-                        poke => |no| out_no(no, _),
+                        peek(_) => |no| out_no(no, _),
+                        poke(_) => |no| out_no(no, _),
                         _ => impossible_tf(b.symm)
                     }
                 }
