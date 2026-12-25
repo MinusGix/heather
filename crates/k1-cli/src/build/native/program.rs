@@ -2,18 +2,12 @@
 //! about the whole program (`Standalone` in lib/native/whole.hthr).
 use super::*;
 
-const PROGRAM: [&[&str]; 15] = [&["native", "arguments"], &["std", "world", "read"], &["std", "world", "input"], &["std", "world", "disk"], &["std", "world", "tell"], &["std", "world", "paged"], &["native", "lent"], &["native", "paged"], &["native", "files"], &["native", "sending"], &["native", "routines"], &["native", "whole"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "program"]];
+const PROGRAM: [&[&str]; 16] = [&["native", "arguments"], &["std", "world", "read"], &["std", "world", "input"], &["std", "world", "disk"], &["std", "world", "tell"], &["std", "world", "paged"], &["native", "lent"], &["native", "paged"], &["native", "in_bytes"], &["native", "files"], &["native", "sending"], &["native", "routines"], &["native", "whole"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "program"]];
 
 /// What it needs too, if it is lent the memory that asks Linux.
 const MEMORY: &[&str] = &["native", "growing"];
 /// What it needs too, if its files come in whole lines: the disk, and how a search goes through a text.
 const LINES: [&[&str]; 2] = [&["std", "world", "line_disk"], &["native", "lines"]];
-/// What it needs too, if it can write texts with values in them.
-const IN_BYTES: &[&str] = &["native", "in_bytes"];
-
-/// Whether a file has a text with values in it, such as `f"cat: {name}"`.
-fn has_values_in_text(source: &str) -> bool { source.contains("f\"") }
-
 /// The bytes that an input or a file can hold at a time (`zero_input` in lib/native/lent.hthr).
 const PAGE: usize = 1 << 16;
 /// If they come in whole lines, a line has to fit (`zero_lines`).
@@ -71,7 +65,7 @@ fn is_arguments(param: &str) -> bool { param.split_once(": ").is_some_and(|(_, t
 /// If it `fails`, it returns a `Result`. This is what `errors` makes a status of it with, and `errors` and the name
 /// of the program are there for that. So more can be lent than the first `own` things, which `main` takes itself.
 /// The status for an `Err` is 1, or what `main::failed()` says, if there is one.
-/// With `in_bytes`, a text goes to the errors byte by byte, so that `f"cat: {name}"` needs no place.
+/// With `in_bytes`, the errors are any `E: Write`, and a text goes there byte by byte, so that `f"cat: {name}"` needs no place.
 /// If it is `quiet`, it says no status, and a program that needs one says 0.
 /// With `paged`, its output is any `W: Write` and has a page in front, which is sent at the end. That can fail, so such a
 /// program has a status and can tell an error, whatever `main` returns. `gives` says that this is a `u8`.
@@ -205,7 +199,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
     // A `main` that isn't lent the memory doesn't wait for the proofs about it.
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
     let blocks = with_memory::has_blocks(roots, main);
-    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(has_values_in_text(&source).then_some(IN_BYTES)).chain(with_memory::MEMORY.into_iter().chain(vectors::MORE).filter(|_| blocks)).collect();
+    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(with_memory::MEMORY.into_iter().chain(vectors::MORE).filter(|_| blocks)).collect();
     let [file, proof] = once(workspace, exports, &format!("program {keep_proof}"), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice),
         |questions| anew(workspace, main, questions, blocks).map(|made| [made.file, made.proof.into()]))?;
     Ok(Program { file, proof: String::from_utf8(proof).map_err(|_| "what the cache has of this program isn't text")? })
@@ -293,7 +287,7 @@ impl Questions {
         let failed = self.settings(export, module, fails.is_some() || paged)?;
         // An output for errors of any kind.
         let any = params.iter().any(|p| p.0 == "errors" && !p.1.ends_with("&mut Errors") && Lent::of(&p.1, &params) == Some(Lent::Errors));
-        let in_bytes = any && self.files.iter().any(|f| f.name == *module && has_values_in_text(&f.text));
+        let in_bytes = any;
         let shape = Shape { args, lent, own, status: status || blocks || paged, quiet: blocks && !status && !paged, fails, failed, in_bytes, paged, gives: result == Some("u8") };
         self.main_fits.set(shape.is_wrapped() && shape.args.is_none());
         let (before, path) = shape.starts(&path, &signature);
