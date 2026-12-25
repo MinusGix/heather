@@ -53,38 +53,6 @@ fn comments<'a>(s: &'a str, tokens: &[Token]) -> Vec<&'a str> {
 }
 
 #[test]
-fn library_round_trip() {
-    let files = library();
-    let mut count = 0;
-    for (path, source) in &files {
-        let a = parse_file(source);
-        let formatted = format_source(source).unwrap_or_else(|e| panic!("{path:?}: {e:?}"));
-        let b = parse_file(&formatted);
-        assert!(b.errors.is_empty(), "{path:?}: {:?}", b.errors.first());
-        // Check the concrete stream as well as the span-independent AST
-        // rendering. The latter distinguishes e.g. comparisons from generics.
-        let sugar = |ast: &Ast<'_>| ast.tokens.iter().filter(|t| matches!(t.kind, Kind::Not | Kind::Exists)).count();
-        if sugar(&a) == sugar(&b) {
-            assert_eq!(a.tokens.len(), b.tokens.len(), "{path:?}");
-            for (left, right) in a.tokens.iter().zip(&b.tokens) {
-                assert_eq!(left.kind, right.kind, "{path:?}");
-                let spelling = if left.kind == Kind::Arrow { "→" } else { &source.as_str()[left.span] };
-                assert_eq!(spelling, &formatted.as_str()[right.span], "{path:?}");
-            }
-            assert_eq!(a.symbols, b.symbols, "{path:?}");
-            assert_eq!(format_ast(&a), format_ast(&b), "{path:?}");
-        }
-        assert_eq!(a.roots, b.roots, "{path:?}");
-        assert_eq!(normalized(&a), normalized(&b), "{path:?}");
-        let original = comments(source, &a.tokens);
-        count += original.len();
-        assert_eq!(original, comments(&formatted, &b.tokens), "{path:?}");
-        assert_eq!(formatted, format_source(&formatted).unwrap(), "{path:?}");
-    }
-    eprintln!("{} files, {count} comments", files.len());
-}
-
-#[test]
 fn bottom_and_arrows() {
     let src = "fn f() -> ⊥ { f() } theorem t(h: ⊥): Nat { impossible(h) }";
     assert_eq!(lex("⊥")[0].kind, Kind::Ident);
@@ -126,20 +94,20 @@ namespace N { // scope
     struct Pair {
         x: Nat, // first
         // second
-        y: Nat
+        y: Nat,
     }
 
     inductive Choice {
         A,
-        B
+        B,
     }
 
     codata Stream {
-        Cons(Nat)
+        Cons(Nat),
     }
 
     class Op {
-        fn run(x: Nat) → Nat
+        fn run(x: Nat) → Nat,
     }
 
     struct Unit {}
@@ -158,12 +126,8 @@ namespace N { // scope
 
 #[test]
 fn the_authors_breaks_stay() {
-    // A header on several lines has its brace on a line of its own.
-    let kept = "theorem long(
-    x, y: Nat,
-    h: x == y,
-): y == x
-{
+    // But not in a head. That is one line if it fits.
+    let kept = "theorem long(x, y: Nat, h: x == y): y == x {
     let a := x;
 
     // why
@@ -175,18 +139,12 @@ fn the_authors_breaks_stay() {
         })
 }
 
-theorem claim(x: Nat):
-    x == x
-{
-    Refl()
-}
-
 fn short(x: Nat) → Nat {
     match x {
         Zero => 0,
 
         Succ(n) =>
-            n
+            n,
     }
 }
 
@@ -198,7 +156,7 @@ theorem block: {
     assert_eq!(format_source(kept).unwrap(), kept);
     for (src, expected) in [
         // Indentation and the place of the brace are up to the formatter.
-        ("fn f(\n x: Nat,\n      y: Nat) → Nat {\n\n\nx\n\n}", "fn f(\n    x: Nat,\n    y: Nat\n) → Nat\n{\n    x\n}\n"),
+        ("fn f(\n x: Nat,\n      y: Nat) → Nat {\n\n\nx\n\n}", "fn f(x: Nat, y: Nat) → Nat {\n    x\n}\n"),
         ("fn f(x: Nat) → Nat\n{ x }", "fn f(x: Nat) → Nat { x }\n"),
         ("fn f(x: Nat) → Nat { let a := x;\n\n\n\na }", "fn f(x: Nat) → Nat {\n    let a := x;\n\n    a\n}\n"),
         ("// about\n\n\nimport a;\nimport b;", "// about\n\nimport a;\nimport b;\n"),
@@ -230,7 +188,7 @@ fn gaps_and_literals() {
         ("class C<A> { p: (0: A) < 1, q: ∀ x: A, (x: A) = x, }", "class C<A> {\n    p: (0: A) < 1,\n    q: ∀ x: A, (x: A) = x,\n}\n"),
         (" // only  \r\n// last", "// only\n// last\n"),
         ("def s=\"// ->\";// ->", "def s = \"// ->\"; // ->\n"),
-        ("fn f( // arg\nx:T)->T{x}", "fn f( // arg\n    x: T\n) → T { x }\n"),
+        ("fn f( // arg\nx:T)->T{x}", "fn f( // arg\n    x: T,\n) → T {\n    x\n}\n"),
     ] {
         assert_eq!(format_source(src).unwrap(), expected);
         assert_eq!(format_source(expected).unwrap(), expected);
@@ -277,7 +235,7 @@ fn logical_calls() {
 
 #[test]
 fn one_field_can_stay_on_the_line_of_its_instance() {
-    for text in ["instance<K: C> D<K> { law := K.law }\n", "instance D<Nat> {\n    law := 1\n}\n"] {
+    for text in ["instance<K: C> D<K> { law := K.law }\n", "instance D<Nat> {\n    law := 1,\n}\n"] {
         assert_eq!(format_source(text).unwrap(), text);
     }
 }
@@ -314,7 +272,7 @@ fn every_calculation_step_has_a_line() {
     let expected = "theorem t(h: a <= b): a < c {
     calc {
         a <= b := h,
-        < c := by omega,
+        _ < c := by omega,
     }
 }
 ";
@@ -508,17 +466,29 @@ fn the_next_layout_of_what_is_left() {
     assert_eq!(once, format_by(&once, &Rules::ALL).unwrap());
 }
 
-/// All rules together change no program of the library, and a second pass changes nothing.
+/// The layout changes no program of the library, and a second pass changes nothing.
 #[test]
-fn the_next_layout_of_the_library() {
+fn library_round_trip() {
     // `_ = b` in a `calc` is another tree than `= b`, though the same proof.
     let rules = Rules { steps: false, ..Rules::ALL };
     for (path, source) in &library() {
         let once = format_by(source, &rules).unwrap_or_else(|e| panic!("{path:?}: {e:?}"));
-        assert_eq!(once, format_by(&once, &rules).unwrap_or_else(|e| panic!("{path:?}: {e:?}")), "{path:?}");
         let (a, b) = (parse_file(source), parse_file(&once));
+        assert!(b.errors.is_empty(), "{path:?}: {:?}", b.errors.first());
+        // The tokens too, but for commas and brackets around a call. The tree tells a comparison
+        // from the types of a call.
+        let words = |source: &str, ast: &Ast<'_>| -> Vec<String> {
+            ast.tokens.iter().filter(|t| !matches!(t.kind, Kind::Comma | Kind::LParen | Kind::RParen))
+                .map(|t| if t.kind == Kind::Arrow { "→".into() } else { source[t.span].to_owned() }).collect()
+        };
+        let sugar = |ast: &Ast<'_>| ast.tokens.iter().filter(|t| matches!(t.kind, Kind::Not | Kind::Exists)).count();
+        if sugar(&a) == sugar(&b) { assert_eq!(words(source, &a), words(&once, &b), "{path:?}"); }
+        assert_eq!(a.roots, b.roots, "{path:?}");
         assert_eq!(normalized(&a), normalized(&b), "{path:?}");
         assert_eq!(comments(source, &a.tokens), comments(&once, &b.tokens), "{path:?}");
+        assert_eq!(once, format_by(&once, &rules).unwrap_or_else(|e| panic!("{path:?}: {e:?}")), "{path:?}");
+        let written = format_source(source).unwrap_or_else(|e| panic!("{path:?}: {e:?}"));
+        assert_eq!(written, format_source(&written).unwrap(), "{path:?}");
     }
 }
 

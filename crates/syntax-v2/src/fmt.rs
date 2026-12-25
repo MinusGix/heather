@@ -992,9 +992,9 @@ fn logical_sugar(source: &str, ast: &Ast<'_>) -> Option<String> {
 }
 
 /// Format a complete file, retaining comments and optional delimiters.
-pub fn format_source(source: &str) -> Result<String, Error> { format(source, &Rules::NOW, None) }
+pub fn format_source(source: &str) -> Result<String, Error> { format(source, &Rules::ALL, None) }
 
-/// The same by some of the rules that `heather fmt` doesn't follow yet.
+/// The same by some of the rules.
 pub fn format_by(source: &str, rules: &Rules) -> Result<String, Error> { format(source, rules, None) }
 
 /// An experiment: also break lines that are wider than `width`.
@@ -1064,7 +1064,6 @@ fn format(source: &str, rules: &Rules, width: Option<(usize, bool)>) -> Result<S
         }
         at = indentation(tokens, &layout, rules);
     }
-    let (missing, extra) = if rules.commas { next::commas(&ast, &layout) } else { Default::default() };
     if let Some((width, pack)) = width {
         for (i, style) in layout.iter_mut().enumerate() {
             if !gap(i).trim().is_empty() { style.lines = style.lines.max(1); }
@@ -1078,6 +1077,7 @@ fn format(source: &str, rules: &Rules, width: Option<(usize, bool)>) -> Result<S
         if values > 0 { style.lines = 0; }
         match token.kind { Kind::FormatStart => values += 1, Kind::FormatEnd => values -= 1, _ => {} }
     }
+    let (missing, extra) = if rules.commas { next::commas(&ast, &layout) } else { Default::default() };
     let mut out = String::with_capacity(source.len());
     for (i, (&token, style)) in tokens.iter().zip(layout).enumerate() {
         // A closing bracket's comments stand inside it.
