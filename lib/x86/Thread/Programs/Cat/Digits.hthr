@@ -279,53 +279,44 @@ namespace Cat {
 
     theorem not_both(n: Nat, big: 10 <= n, small: n < 10): Empty { by omega }
 
-    theorem less_than_ten(n: Nat, some: 0 < n): n < n + (n + (n + (n + (n + (n + (n + (n + (n + (n + 0))))))))) { by omega }
-
     // A tenth of a number from ten on.
-    theorem tenth_down(n, fuel: Nat, big: 10 <= n, enough: n <= Succ(fuel)): 0 < std::num::nat::div(n, 10) ∧ std::num::nat::div(n, 10) <= fuel {
-        have less: std::num::nat::div(n, 10) < n := std::num::nat::div_lt_of_lt_mul(n, 10, n, less_than_ten(n, by omega));
-        ⟨std::num::nat::le_div_of_mul_le(n, 10, 1, le_of_leb(1, 10, Refl()), big), by omega⟩
-    }
+    theorem tenth_down(n: Nat, big: 10 <= n): 0 < std::num::nat::div(n, 10) { std::num::nat::le_div_of_mul_le(n, 10, 1, le_of_leb(1, 10, Refl()), big) }
 
     // The theorem on the loop, for `room` bytes and one more.
-    fn Works(own: Rights, base: Linear, room: Nat) → Sort(1) { (small: Succ(room) < pow(2, 64)) → (fuel: Nat) → (v: View) → (at: v.rip = base + bv(407, 64)) → (ten: v.gpr.rcx = bv(10, 64)) → (may: Rights::Writes(own, before(v.gpr.rsi, Succ(room)))) → (low: Bits::toNat(v.gpr.rax) < std::num::nat::pow(10, Succ(room))) → (enough: Bits::toNat(v.gpr.rax) <= fuel) → Eventually(mine(own), Digits(own, base, Succ(room), std::text::decimal::decimal_digits(fuel, Bits::toNat(v.gpr.rax)), v), v) }
+    fn Works(own: Rights, base: Linear, room: Nat) → Sort(1) { (small: Succ(room) < pow(2, 64)) → (v: View) → (at: v.rip = base + bv(407, 64)) → (ten: v.gpr.rcx = bv(10, 64)) → (may: Rights::Writes(own, before(v.gpr.rsi, Succ(room)))) → (low: Bits::toNat(v.gpr.rax) < std::num::nat::pow(10, Succ(room))) → Eventually(mine(own), Digits(own, base, Succ(room), std::text::decimal::decimal(Bits::toNat(v.gpr.rax)), v), v) }
 
     theorem first_turn({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), room: Nat, v: View, at: v.rip = base + bv(407, 64), ten: v.gpr.rcx = bv(10, 64), may: Rights::Writes(own, before(v.gpr.rsi, Succ(room)))): Eventually(mine(own), Turn(base, v), v) { turn(p, v, at, ten, λ a at => may(a, last_inside(v.gpr.rsi, room, a, at))) }
 
     // A number of one digit.
-    theorem one_digit({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), room, fuel: Nat, v: View, at: v.rip = base + bv(407, 64), ten: v.gpr.rcx = bv(10, 64), may: Rights::Writes(own, before(v.gpr.rsi, Succ(room))), low: Bits::toNat(v.gpr.rax) < 10): Eventually(mine(own), Digits(own, base, Succ(room), std::text::decimal::decimal_digits(fuel, Bits::toNat(v.gpr.rax)), v), v) {
+    theorem one_digit({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), room: Nat, v: View, at: v.rip = base + bv(407, 64), ten: v.gpr.rcx = bv(10, 64), may: Rights::Writes(own, before(v.gpr.rsi, Succ(room))), low: Bits::toNat(v.gpr.rax) < 10): Eventually(mine(own), Digits(own, base, Succ(room), std::text::decimal::decimal(Bits::toNat(v.gpr.rax)), v), v) {
         Eventually::weaken(first_turn(p, room, v, at, ten, may), λ w h => {
-            rw(std::text::decimal::decimal_one(fuel, Bits::toNat(v.gpr.rax), by omega));
+            rw(std::text::decimal::decimal_one(low));
             last_digit(room, may, low, h)
         })
     }
 
     theorem digits({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), room: Nat): Works(own, base, room) {
         match room {
-            Zero => λ small fuel v at ten may low enough => one_digit(p, 0, fuel, v, at, ten, may, low),
-            Succ(room) with (ih) => λ small fuel v at ten may low enough => match lt_or_ge(Bits::toNat(v.gpr.rax), 10) {
-                Inl(under) => one_digit(p, Succ(room), fuel, v, at, ten, may, under),
-                Inr(big) => match fuel generalizing (enough) {
-                    Zero => false_elim(by omega),
-                    Succ(fuel) => {
-                        let n := Bits::toNat(v.gpr.rax);
-                        let ⟨remains, enough⟩ := tenth_down(n, fuel, big, enough);
-                        have less: std::num::nat::div(n, 10) < std::num::nat::pow(10, Succ(room)) := std::num::nat::div_lt_of_lt_mul(n, 10, std::num::nat::pow(10, Succ(room)), eq_subst_r(λ(k: Nat) => n < k, mul_comm(std::num::nat::pow(10, Succ(room)), 10), low));
-                        have small: Succ(room) < pow(2, 64) := lt_of_lt_of_le(_, _, _, le_refl(Succ(Succ(room))), le_of_lt(_, _, small));
-                        Eventually::then(first_turn(p, Succ(room), v, at, ten, may), λ w h => {
-                            have next: w.rip = base + bv(407, 64) := Eq::trans(h.rip, map_eq(λ(n: Nat) => base + bv(n, 64), _, _, some_more(_, remains)));
-                            have rest: Rights::Writes(own, before(w.gpr.rsi, Succ(room))) := {
-                                rw(h.rsi);
-                                λ a at => may(a, rest_inside(v.gpr.rsi, Succ(room), a, at))
-                            };
-                            have low: Bits::toNat(w.gpr.rax) < std::num::nat::pow(10, Succ(room)) := eq_subst_l(λ(k: Nat) => k < std::num::nat::pow(10, Succ(room)), h.rax, less);
-                            have enough: Bits::toNat(w.gpr.rax) <= fuel := eq_subst_l(λ(k: Nat) => k <= fuel, h.rax, enough);
-                            Eventually::weaken(ih(small, fuel, w, next, h.turns.rcx.trans(ten), rest, low, enough), λ w' g => {
-                                rw(std::text::decimal::decimal_more(fuel, n, big));
-                                more_digits(Succ(room), small, may, h, eq_subst_r(λ(n: Nat) => Digits(own, base, Succ(room), std::text::decimal::decimal_digits(fuel, n), w, w'), h.rax, g))
-                            })
+            Zero => λ small v at ten may low => one_digit(p, 0, v, at, ten, may, low),
+            Succ(room) with (ih) => λ small v at ten may low => match lt_or_ge(Bits::toNat(v.gpr.rax), 10) {
+                Inl(under) => one_digit(p, Succ(room), v, at, ten, may, under),
+                Inr(big) => {
+                    let n := Bits::toNat(v.gpr.rax);
+                    let remains := tenth_down(n, big);
+                    have less: std::num::nat::div(n, 10) < std::num::nat::pow(10, Succ(room)) := std::num::nat::div_lt_of_lt_mul(n, 10, std::num::nat::pow(10, Succ(room)), eq_subst_r(λ(k: Nat) => n < k, mul_comm(std::num::nat::pow(10, Succ(room)), 10), low));
+                    have small: Succ(room) < pow(2, 64) := lt_of_lt_of_le(_, _, _, le_refl(Succ(Succ(room))), le_of_lt(_, _, small));
+                    Eventually::then(first_turn(p, Succ(room), v, at, ten, may), λ w h => {
+                        have next: w.rip = base + bv(407, 64) := Eq::trans(h.rip, map_eq(λ(n: Nat) => base + bv(n, 64), _, _, some_more(_, remains)));
+                        have rest: Rights::Writes(own, before(w.gpr.rsi, Succ(room))) := {
+                            rw(h.rsi);
+                            λ a at => may(a, rest_inside(v.gpr.rsi, Succ(room), a, at))
+                        };
+                        have low: Bits::toNat(w.gpr.rax) < std::num::nat::pow(10, Succ(room)) := eq_subst_l(λ(k: Nat) => k < std::num::nat::pow(10, Succ(room)), h.rax, less);
+                        Eventually::weaken(ih(small, w, next, h.turns.rcx.trans(ten), rest, low), λ w' g => {
+                            rw(std::text::decimal::decimal_more(n := n, big));
+                            more_digits(Succ(room), small, may, h, eq_subst_r(λ(n: Nat) => Digits(own, base, Succ(room), std::text::decimal::decimal(n), w, w'), h.rax, g))
                         })
-                    }
+                    })
                 }
             }
         }

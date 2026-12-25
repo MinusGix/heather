@@ -186,7 +186,7 @@ namespace Cat {
             λ a here => may(a, digits_inside(top, a, here))
         };
         have low: n < std::num::nat::pow(10, 20) := lt_of_lt_of_le(_, _, _, BitVec::toNat_lt_pow(v.gpr.rax), le_of_leb(pow(2, 64), std::num::nat::pow(10, 20), Refl()));
-        Eventually::then(digits(p, 19, le_of_leb(21, pow(2, 64), Refl()), n, v, at, ten, room, low, le_refl(n)), λ u h => {
+        Eventually::then(digits(p, 19, le_of_leb(21, pow(2, 64), Refl()), v, at, ten, room, low), λ u h => {
             have rsp: u.gpr.rsp = v.gpr.rsp := map_eq(λ(k: Telling) => k.rsp, _, _, h.turns.same);
             have end: u.gpr.rsi + bv(len(t), 64) = top := h.end.trans(rsi);
             have inside: Range::Inside(Range(start = u.gpr.rsi + Asm::back(8), size = 8), before(top, 28)) := label_inside(u.gpr.rsi, top, len(t), h.few, end);
