@@ -23,7 +23,7 @@ impl Helpers {
     /// As many as are free, up to `wanted`.
     fn take(wanted: usize) -> Self {
         let free = |used: usize| width().saturating_sub(used).min(wanted);
-        let used = HELPERS.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| Some(used + free(used)));
+        let used = HELPERS.try_update(Ordering::Relaxed, Ordering::Relaxed, |used| Some(used + free(used)));
         Self(used.map_or(0, free))
     }
 }

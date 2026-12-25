@@ -107,6 +107,13 @@ namespace List {
         }
     }
 
+    theorem starts_append<A>({ xs, ys: List<A> }, { p: A → Bool }): (xs ++ ys).starts(p) ↔ xs.starts(p) ∨ (xs = [] ∧ ys.starts(p)) {
+        match xs {
+            [] => by ground(starts, append),
+            [_, .._] => by ground(starts, append),
+        }
+    }
+
     theorem all_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).all(p) = (xs.all(p) && ys.all(p)) {
         match xs {
             [] => Refl(),

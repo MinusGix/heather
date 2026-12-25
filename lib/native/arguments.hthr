@@ -165,13 +165,19 @@ namespace Arguments {
         by omega
     }
 
-    // Number `i` of them. `from` is the address of the buffer.
-    fn text(from: u64, stack: Text, i: u64) → Text { marked(drop(stack, (word(stack, 8 * i + 16) - from).toNat())) }
+    // The text whose address is at `place`. `from` is the address of the buffer.
+    fn text_at(from: u64, stack: Text, place: u64) → Text { marked(drop(stack, (word(stack, place) - from).toNat())) }
+
+    // Number `i` of them.
+    fn text(from: u64, stack: Text, i: u64) → Text { text_at(from, stack, 8 * i + 16) }
+
+    // The name that the program was called by.
+    fn name(from: u64, stack: Text) → Text { text_at(from, stack, 8) }
 
     theorem taken_off(from, off: u64): (from + off) - from = off { by bv_decide }
 
-    theorem text_is(from: u64, stack: Text, i: u64, off: ℕ, small: off < 2 ^ 64, address: word(stack, 8 * i + 16) = BitVec::add(from, BitVec::ofNat(off))): text(from, stack, i) = marked(drop(stack, off)) {
-        rw(text, address, taken_off(from, BitVec::ofNat(off)), BitVec::toNat_ofNat(64, off, small));
+    theorem text_is(from: u64, stack: Text, place: u64, off: ℕ, small: off < 2 ^ 64, address: word(stack, place) = BitVec::add(from, BitVec::ofNat(off))): text_at(from, stack, place) = marked(drop(stack, off)) {
+        rw(text_at, address, taken_off(from, BitVec::ofNat(off)), BitVec::toNat_ofNat(64, off, small));
         Refl()
     }
 }
@@ -179,6 +185,24 @@ namespace Arguments {
 fn arguments(from: u64, stack: Text) → List<Text> { List::tabulate((Arguments::count(stack)).toNat(), λ i => Arguments::text(from, stack, BitVec::ofNat(i))) }
 
 namespace Arguments {
+    // All that the program was started with, its name first.
+    fn words(from: u64, stack: Text) → List<Text> { Cons(name(from, stack), arguments(from, stack)) }
+
+    // The two parts of such a list. Linux always gives a name.
+    fn first(words: List<Text>) → Text {
+        match words {
+            Nil => b"",
+            Cons(name, _) => name,
+        }
+    }
+
+    fn rest(words: List<Text>) → List<Text> {
+        match words {
+            Nil => Nil,
+            Cons(_, args) => args,
+        }
+    }
+
     theorem counted(from: u64, stack: Text): (count(stack)).toNat() == len(arguments(from, stack)) { List::len_tabulate((count(stack)).toNat(), λ i => text(from, stack, BitVec::ofNat(i))).symm }
 
     // The same as a word of any size.
@@ -201,6 +225,6 @@ register native Arguments::counted_word;
 register native Arguments::each;
 
 // One routine finds a text, wherever a program asks for one.
-fn Arguments::text::native → Native(Arguments::text) { by read }
+fn Arguments::text_at::native → Native(Arguments::text_at) { by read }
 
-register native Arguments::text::native;
+register native Arguments::text_at::native;
