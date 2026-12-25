@@ -224,3 +224,16 @@ fn Row::known(n: ℕ, size: n = 2) → Row<ℕ, n> { [1, 2] }
 fn Row::width<A>({ n: ℕ }, r: Row<A, n>) → ℕ { n }
 
 theorem Row::width_is: Row::width<ℕ>([4, 5, 6]) = 3 { Refl() }
+
+// `++` is for the type of what it joins, where several types have it.
+struct Log {
+    lines: List<ℕ>
+}
+
+fn Log::append as ++ (a, b: Log) → Log { Log { lines: a.lines ++ b.lines } }
+
+theorem log_lines(a, b: Log, xs: List<ℕ>): (a ++ b).lines ++ xs = a.lines ++ (b.lines ++ xs) { append_assoc(a.lines, b.lines, xs) }
+
+fn listed_after(xs: List<ℕ>) → List<ℕ> { [1, 2] ++ xs ++ [] }
+
+theorem listed_first(xs: List<ℕ>): [] ++ xs = xs ∧ [1] ++ [2] = [1, 2] ∧ (listed_after([3])).sum(λ x => x) = 6 { by ground(listed_after) }

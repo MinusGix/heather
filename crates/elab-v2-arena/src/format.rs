@@ -16,7 +16,7 @@ impl Module {
     pub fn format_names() -> impl Iterator<Item = &'static str> { ["Show", "Text", "append", "List::append"].into_iter() }
 
     /// `List::append`, which was `append`.
-    fn joins_lists(&self) -> Option<u32> { self.library(LIST, "List::append").or_else(|| self.library(LIST, "append")) }
+    pub(super) fn joins_lists(&self) -> Option<u32> { self.library(LIST, "List::append").or_else(|| self.library(LIST, "append")) }
 
     pub(super) fn show_class(&self) -> Option<u32> { self.library(HOME, "Show") }
 
