@@ -14,12 +14,17 @@ fn K0PrimitiveBound(e: K0Expr) → Sort {
 // A conversion changes the result type but cannot conceal an out-of-range
 // primitive. Follow just that premise through the derivation.
 struct BoundProof(e: K0Expr) {
-    get: K0PrimitiveBound(e)
+    get: K0PrimitiveBound(e),
 }
 
-theorem primitiveAt(e, x: K0Expr, p: e = x, h: K0PrimitiveBound(x)): BoundProof(e) { BoundProof::mk(J(λ(a: K0Expr, q: x = a) => K0PrimitiveBound(a), h, flip(p))) }
+theorem primitiveAt(e, x: K0Expr, p: e = x, h: K0PrimitiveBound(x)): BoundProof(e) {
+    BoundProof::mk(J(λ(a: K0Expr, q: x = a) => K0PrimitiveBound(a), h, flip(p)))
+}
 
-theorem boundHTBase(env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t: K0Expr, step1: HasTypeBaseStep(env, R, ctx, e, t)): BoundProof(e) {
+theorem boundHTBase(
+    env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t: K0Expr,
+    step1: HasTypeBaseStep(env, R, ctx, e, t),
+): BoundProof(e) {
     match step1 {
         HTVar(i, eq_e, _, _) => primitiveAt(e, K0Var(i), eq_e, Triv),
         HTConst(id, d, eq_e, _, _, _) => primitiveAt(e, K0Const(id), eq_e, Triv),
@@ -30,7 +35,10 @@ theorem boundHTBase(env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t:
     }
 }
 
-theorem boundHTPairUnit(env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t: K0Expr, step1: HasTypePairUnitStep(env, R, ctx, e, t)): BoundProof(e) {
+theorem boundHTPairUnit(
+    env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t: K0Expr,
+    step1: HasTypePairUnitStep(env, R, ctx, e, t),
+): BoundProof(e) {
     match step1 {
         HTSigma(a, b, l1, l2, eq_e, _, _, _) => primitiveAt(e, K0Sigma(a, b), eq_e, Triv),
         HTPair(d, eq_e, _, _, _, _, _) => primitiveAt(e, K0Pair(d.aT, d.bT, d.x, d.y), eq_e, Triv),
@@ -43,7 +51,10 @@ theorem boundHTPairUnit(env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e
     }
 }
 
-theorem boundHTSumGroup(env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t: K0Expr, step1: HasTypeSumStep(env, R, ctx, e, t)): BoundProof(e) {
+theorem boundHTSumGroup(
+    env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t: K0Expr,
+    step1: HasTypeSumStep(env, R, ctx, e, t),
+): BoundProof(e) {
     match step1 {
         HTSum(a, b, l1, l2, eq_e, _, _, _) => primitiveAt(e, K0Sum(a, b), eq_e, Triv),
         HTInl(a, b, x, l1, l2, eq_e, _, _, _, _) => primitiveAt(e, K0Inl(a, b, x), eq_e, Triv),
@@ -52,7 +63,10 @@ theorem boundHTSumGroup(env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e
     }
 }
 
-theorem boundHTNatId(env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t: K0Expr, step1: HasTypeNatIdStep(env, R, ctx, e, t)): BoundProof(e) {
+theorem boundHTNatId(
+    env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t: K0Expr,
+    step1: HasTypeNatIdStep(env, R, ctx, e, t),
+): BoundProof(e) {
     match step1 {
         HTNat(eq_e, _, _) => primitiveAt(e, K0Nat, eq_e, Triv),
         HTZero(eq_e, _, _) => primitiveAt(e, K0Zero, eq_e, Triv),
@@ -65,7 +79,10 @@ theorem boundHTNatId(env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t
     }
 }
 
-theorem boundHTIrr(env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t: K0Expr, step1: HasTypeIrrStep(env, R, ctx, e, t)): BoundProof(e) {
+theorem boundHTIrr(
+    env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t: K0Expr,
+    step1: HasTypeIrrStep(env, R, ctx, e, t),
+): BoundProof(e) {
     match step1 {
         HTSEq(aTy, lhs, rhs, l, eq_e, _, _, _, _) => primitiveAt(e, K0SEq(aTy, lhs, rhs), eq_e, Triv),
         HTSRefl(aTy, a, l, eq_e, _, _, _) => primitiveAt(e, K0SRefl(aTy, a), eq_e, Triv),
@@ -78,7 +95,10 @@ theorem boundHTIrr(env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t: 
     }
 }
 
-theorem boundHTTree(env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t: K0Expr, step1: HasTypeTreeStep(env, R, ctx, e, t)): BoundProof(e) {
+theorem boundHTTree(
+    env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t: K0Expr,
+    step1: HasTypeTreeStep(env, R, ctx, e, t),
+): BoundProof(e) {
     match step1 {
         HTW(shape, pos, l1, l2, eq_e, _, _, _) => primitiveAt(e, K0W(shape, pos), eq_e, Triv),
         HTSup(d, eq_e, _, _, _, _, _) => primitiveAt(e, K0Sup(d.shape, d.pos, d.x, d.f), eq_e, Triv),
@@ -89,7 +109,9 @@ theorem boundHTTree(env: K0Env, R: K0Ctx → K0Judge → Sort, ctx: K0Ctx, e, t:
     }
 }
 
-theorem primAt(env: K0Env, ctx: K0Ctx, e: K0Expr, n: ℕ, t: K0Expr): K0Valid(n, env, ctx, JHasType(e, t)) → BoundProof(e) {
+theorem primAt(env: K0Env, ctx: K0Ctx, e: K0Expr, n: ℕ, t: K0Expr):
+    K0Valid(n, env, ctx, JHasType(e, t)) → BoundProof(e)
+{
     match n generalizing (t) {
         0 => λ(h: Empty) => ElimEmpty(λ(z: Empty) => BoundProof(e), h),
         k + 1 with (ih) => λ(h: HasTypeStep(env, K0Valid(k, env), ctx, e, t)) => match h {
@@ -104,19 +126,59 @@ theorem primAt(env: K0Env, ctx: K0Ctx, e: K0Expr, n: ℕ, t: K0Expr): K0Valid(n,
     }
 }
 
-theorem k0_primitive_bound_at(env: K0Env, ctx: K0Ctx, e: K0Expr, n: ℕ, t: K0Expr, h: K0Valid(n, env, ctx, JHasType(e, t))): K0PrimitiveBound(e) { primAt(env, ctx, e, n, t, h).get }
+theorem k0_primitive_bound_at(
+    env: K0Env, ctx: K0Ctx, e: K0Expr, n: ℕ, t: K0Expr,
+    h: K0Valid(n, env, ctx, JHasType(e, t)),
+): K0PrimitiveBound(e) {
+    primAt(env, ctx, e, n, t, h).get
+}
 
-theorem k0_primitive_bound(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, t: K0Expr, h: K0HasType(env, ctx, e, t)): K0PrimitiveBound(e) { k0_primitive_bound_at(env, ctx, e, h.witness, t, h.proof) }
+theorem k0_primitive_bound(
+    env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, t: K0Expr,
+    h: K0HasType(env, ctx, e, t),
+): K0PrimitiveBound(e) {
+    k0_primitive_bound_at(env, ctx, e, h.witness, t, h.proof)
+}
 
-theorem k0_level_unit(env: List<Option<K0Decl>>, ctx: List<K0Expr>, wf: K0CtxWF(env, ctx), l: ℕ, bound: l <= k0_max_level): Derivation(env, ctx, JHasType(K0Unit(l), K0Sort(l))) { Derivation::mk(Succ(wf.witness), HTPairUnit(HTUnit(l, bound, Refl(), Refl(), wf.proof))) }
+theorem k0_level_unit(
+    env: List<Option<K0Decl>>, ctx: List<K0Expr>,
+    wf: K0CtxWF(env, ctx),
+    l: ℕ,
+    bound: l <= k0_max_level,
+): Derivation(env, ctx, JHasType(K0Unit(l), K0Sort(l))) {
+    Derivation::mk(Succ(wf.witness), HTPairUnit(HTUnit(l, bound, Refl(), Refl(), wf.proof)))
+}
 
-theorem k0_level_triv(env: List<Option<K0Decl>>, ctx: List<K0Expr>, wf: K0CtxWF(env, ctx), l: ℕ, bound: l <= k0_max_level): Derivation(env, ctx, JHasType(K0Triv(l), K0Unit(l))) { Derivation::mk(Succ(wf.witness), HTPairUnit(HTTriv(l, bound, Refl(), Refl(), wf.proof))) }
+theorem k0_level_triv(
+    env: List<Option<K0Decl>>, ctx: List<K0Expr>,
+    wf: K0CtxWF(env, ctx),
+    l: ℕ,
+    bound: l <= k0_max_level,
+): Derivation(env, ctx, JHasType(K0Triv(l), K0Unit(l))) {
+    Derivation::mk(Succ(wf.witness), HTPairUnit(HTTriv(l, bound, Refl(), Refl(), wf.proof)))
+}
 
-theorem k0_level_empty(env: List<Option<K0Decl>>, ctx: List<K0Expr>, wf: K0CtxWF(env, ctx), l: ℕ, bound: l <= k0_max_level): Derivation(env, ctx, JHasType(K0Empty(l), K0Sort(l))) { Derivation::mk(Succ(wf.witness), HTPairUnit(HTEmpty(l, bound, Refl(), Refl(), wf.proof))) }
+theorem k0_level_empty(
+    env: List<Option<K0Decl>>, ctx: List<K0Expr>,
+    wf: K0CtxWF(env, ctx),
+    l: ℕ,
+    bound: l <= k0_max_level,
+): Derivation(env, ctx, JHasType(K0Empty(l), K0Sort(l))) {
+    Derivation::mk(Succ(wf.witness), HTPairUnit(HTEmpty(l, bound, Refl(), Refl(), wf.proof)))
+}
 
-theorem k0_level_sempty(env: List<Option<K0Decl>>, ctx: List<K0Expr>, wf: K0CtxWF(env, ctx), l: ℕ, bound: l <= k0_max_level): Derivation(env, ctx, JHasType(K0SEmpty(l), K0Sort(l))) { Derivation::mk(Succ(wf.witness), HTIrr(HTSEmpty(l, bound, Refl(), Refl(), wf.proof))) }
+theorem k0_level_sempty(
+    env: List<Option<K0Decl>>, ctx: List<K0Expr>,
+    wf: K0CtxWF(env, ctx),
+    l: ℕ,
+    bound: l <= k0_max_level,
+): Derivation(env, ctx, JHasType(K0SEmpty(l), K0Sort(l))) {
+    Derivation::mk(Succ(wf.witness), HTIrr(HTSEmpty(l, bound, Refl(), Refl(), wf.proof)))
+}
 
-theorem k0_top_primitives(env: K0Env, ctx: K0Ctx, wf: K0CtxWF(env, ctx)): And::<K0IsType(env, ctx, K0Sort(k0_max_level)), And::<K0HasType(env, ctx, K0Unit(k0_max_level), K0Sort(k0_max_level)), And::<K0HasType(env, ctx, K0Triv(k0_max_level), K0Unit(k0_max_level)), And::<K0HasType(env, ctx, K0Empty(k0_max_level), K0Sort(k0_max_level)), K0HasType(env, ctx, K0SEmpty(k0_max_level), K0Sort(k0_max_level))>>>> {
+theorem k0_top_primitives(env: K0Env, ctx: K0Ctx, wf: K0CtxWF(env, ctx)):
+    And::<K0IsType(env, ctx, K0Sort(k0_max_level)), And::<K0HasType(env, ctx, K0Unit(k0_max_level), K0Sort(k0_max_level)), And::<K0HasType(env, ctx, K0Triv(k0_max_level), K0Unit(k0_max_level)), And::<K0HasType(env, ctx, K0Empty(k0_max_level), K0Sort(k0_max_level)), K0HasType(env, ctx, K0SEmpty(k0_max_level), K0Sort(k0_max_level))>>>>
+{
     let l := k0_max_level;
     let bound := sameLe(l);
     ⟨k0_def_eq_ty_top_sort(env, ctx, wf), k0_level_unit(env, ctx, wf, l, bound), k0_level_triv(env, ctx, wf, l, bound), k0_level_empty(env, ctx, wf, l, bound), k0_level_sempty(env, ctx, wf, l, bound)⟩
@@ -124,7 +186,14 @@ theorem k0_top_primitives(env: K0Env, ctx: K0Ctx, wf: K0CtxWF(env, ctx)): And::<
 
 theorem noHigher(l: ℕ, h: l < l): Empty { omega() }
 
-theorem k0_primitive_overflow(env: K0Env, ctx: K0Ctx, t: K0Expr): And::<K0HasType(env, ctx, K0Sort(k0_max_level), t) → Empty, And::<K0HasType(env, ctx, K0Unit(Succ(k0_max_level)), t) → Empty, And::<K0HasType(env, ctx, K0Triv(Succ(k0_max_level)), t) → Empty, And::<K0HasType(env, ctx, K0Empty(Succ(k0_max_level)), t) → Empty, K0HasType(env, ctx, K0SEmpty(Succ(k0_max_level)), t) → Empty>>>> {
+theorem k0_primitive_overflow(env: K0Env, ctx: K0Ctx, t: K0Expr):
+    And::<K0HasType(env, ctx, K0Sort(k0_max_level), t)
+        → Empty, And::<K0HasType(env, ctx, K0Unit(Succ(k0_max_level)), t)
+        → Empty, And::<K0HasType(env, ctx, K0Triv(Succ(k0_max_level)), t)
+        → Empty, And::<K0HasType(env, ctx, K0Empty(Succ(k0_max_level)), t)
+        → Empty, K0HasType(env, ctx, K0SEmpty(Succ(k0_max_level)), t)
+        → Empty>>>>
+{
     let l := k0_max_level;
     let no := noHigher(l);
     ⟨λ(h: K0HasType(env, ctx, K0Sort(l), t)) => no(k0_primitive_bound(env, ctx, K0Sort(l), t, h)), λ(h: K0HasType(env, ctx, K0Unit(Succ(l)), t)) => no(k0_primitive_bound(env, ctx, K0Unit(Succ(l)), t, h)), λ(h: K0HasType(env, ctx, K0Triv(Succ(l)), t)) => no(k0_primitive_bound(env, ctx, K0Triv(Succ(l)), t, h)), λ(h: K0HasType(env, ctx, K0Empty(Succ(l)), t)) => no(k0_primitive_bound(env, ctx, K0Empty(Succ(l)), t, h)), λ(h: K0HasType(env, ctx, K0SEmpty(Succ(l)), t)) => no(k0_primitive_bound(env, ctx, K0SEmpty(Succ(l)), t, h))⟩

@@ -71,51 +71,107 @@ import x86::Machine::Fair;
 record Untroubled(n: ℕ, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, f: Frames, t: Tables, j: Fin(n), c: Processor, mem: Bytewise, c': Processor, m': Memory<Fin(n)>) {
     backed: Backed(_, cpu, isRam, own, f, t, j, c', m', mem),
     regs: c'.regs = c.regs,
-    status: c'.status = c.status
+    status: c'.status = c.status,
 }
 
 // A step with label `l` from `s` to `s'`, seen from processor `j`.
 inductive Around(n: ℕ, cfg: Config(n), isa: Isa, own: Rights, f: Frames, t: Tables, j: Fin(n), mem: Bytewise, s: X86Machine(n), l: Label(n), s': X86Machine(n)) {
     mine(e: ProcessorEvent, c': Processor, is: l = Label::processor(j, e), step: Processor::Step(isa, cfg.profile, cfg.cpu(j), cfg.isRam(), s.processors.get(j), e, c'), now: s'.processors.get(j) = c', served: Served(_, own, f, t, j, s.mem, mem, e, s'.mem)),
-    outside(same: Untroubled(_, cfg.cpu(j), cfg.isRam(), own, f, t, j, s.processors.get(j), mem, s'.processors.get(j), s'.mem), not: (e: ProcessorEvent) → l = Label::processor(j, e) → Empty)
+    outside(same: Untroubled(_, cfg.cpu(j), cfg.isRam(), own, f, t, j, s.processors.get(j), mem, s'.processors.get(j), s'.mem), not: (e: ProcessorEvent) → l = Label::processor(j, e) → Empty),
 }
 
-theorem mine_key<A>({ n: ℕ }, t: Table<Fin(n), A>, j: Fin(n), a: A): t.set(j, a).get(j) = a { eq_subst_l(λ(b: Bool) => (if b { a } else { t.get(j) }) = a, self_fin(j), Refl()) }
+theorem mine_key<A>({ n: ℕ }, t: Table<Fin(n), A>, j: Fin(n), a: A): t.set(j, a).get(j) = a {
+    eq_subst_l(λ(b: Bool) => (if b { a } else { t.get(j) }) = a, self_fin(j), Refl())
+}
 
-theorem others_key<A>({ n: ℕ }, t: Table<Fin(n), A>, i: Fin(n), a: A, j: Fin(n), h: beq(j, i) = false): t.set(i, a).get(j) = t.get(j) { eq_subst_l(λ(b: Bool) => (if b { a } else { t.get(j) }) = t.get(j), h, Refl()) }
+theorem others_key<A>(
+    { n: ℕ }, t: Table<Fin(n), A>, i: Fin(n), a: A, j: Fin(n),
+    h: beq(j, i) = false,
+): t.set(i, a).get(j) = t.get(j) {
+    eq_subst_l(λ(b: Bool) => (if b { a } else { t.get(j) }) = t.get(j), h, Refl())
+}
 
 theorem turned_fin({ n: ℕ }, i, j: Fin(n), h: beq(j, i) = false): beq(i, j) = false {
     match beq(i, j).decide() {
         Inr(e) => e,
-        Inl(e) => impossible_tf(Eq::trans(self_fin(j), eq_subst_r(λ(i: Fin(n)) => beq(j, i) = false, same_fin(e), h)))
+        Inl(e) => impossible_tf(Eq::trans(self_fin(j), eq_subst_r(λ(i: Fin(n)) => beq(j, i) = false, same_fin(e), h))),
     }
 }
 
 namespace Untroubled {
-    theorem of({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, c: Processor, { mem: Bytewise }, c', c'': Processor, m': Memory<Fin(n)>, now: c'' = c', backed: Backed(_, cpu, isRam, own, f, t, j, c', m', mem), regs: c'.regs = c.regs, status: c'.status = c.status): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c'', m') { eq_subst_l(λ(x: Processor) => Untroubled(_, cpu, isRam, own, f, t, j, c, mem, x, m'), now, Untroubled(backed = backed, regs = regs, status = status)) }
+    theorem of(
+        { n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables },
+        { j: Fin(n) }, c: Processor, { mem: Bytewise }, c', c'': Processor, m': Memory<Fin(n)>,
+        now: c'' = c',
+        backed: Backed(_, cpu, isRam, own, f, t, j, c', m', mem),
+        regs: c'.regs = c.regs,
+        status: c'.status = c.status,
+    ): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c'', m') {
+        eq_subst_l(λ(x: Processor) => Untroubled(_, cpu, isRam, own, f, t, j, c, mem, x, m'), now, Untroubled(backed = backed, regs = regs, status = status))
+    }
 
     // Only memory changed.
-    theorem moved({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), c': Processor, m': Memory<Fin(n)>, now: c' = c, holding: Holding(_, own, f, t, j, m', mem)): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c', m') { of(c, c, c', m', now, Backed::make(c, m', b.placed, b.offers, b.mapped, holding, b.cached, b.early), Refl(), Refl()) }
+    theorem moved(
+        { n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables },
+        { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise },
+        b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem),
+        c': Processor, m': Memory<Fin(n)>,
+        now: c' = c,
+        holding: Holding(_, own, f, t, j, m', mem),
+    ): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c', m') {
+        of(c, c, c', m', now, Backed::make(c, m', b.placed, b.offers, b.mapped, holding, b.cached, b.early), Refl(), Refl())
+    }
 
     // Its interrupt controller changed.
-    theorem heard({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), apic: Apic, c': Processor, now: c' = c with { apic = apic }): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c', m) { of(c, c with { apic = apic }, c', m, now, Backed::make(c with { apic = apic }, m, b.placed, b.offers, b.mapped, b.holding, b.cached, b.early), Refl(), Refl()) }
+    theorem heard(
+        { n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables },
+        { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise },
+        b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem),
+        apic: Apic, c': Processor,
+        now: c' = c with { apic = apic },
+    ): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c', m) {
+        of(c, c with { apic = apic }, c', m, now, Backed::make(c with { apic = apic }, m, b.placed, b.offers, b.mapped, b.holding, b.cached, b.early), Refl(), Refl())
+    }
 
     // Its cached lookups changed.
-    theorem looked({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), mmu: Mmu, o: Option<ReadAhead>, c': Processor, m': Memory<Fin(n)>, now: c' = c with { mmu = mmu, readAhead = o }, holding: Holding(_, own, f, t, j, m', mem), cached: Cached(cpu, Regs::paging(c.regs), t, mmu.tlb), early: EarlyRight::All(own, f, mem, o)): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c', m') { of(c, c with { mmu = mmu, readAhead = o }, c', m', now, Idle::looked_up(m', b, mmu, o, holding, cached, early), Refl(), Refl()) }
+    theorem looked(
+        { n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables },
+        { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise },
+        b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem),
+        mmu: Mmu, o: Option<ReadAhead>, c': Processor, m': Memory<Fin(n)>,
+        now: c' = c with { mmu = mmu, readAhead = o },
+        holding: Holding(_, own, f, t, j, m', mem),
+        cached: Cached(cpu, Regs::paging(c.regs), t, mmu.tlb),
+        early: EarlyRight::All(own, f, mem, o),
+    ): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c', m') {
+        of(c, c with { mmu = mmu, readAhead = o }, c', m', now, Idle::looked_up(m', b, mmu, o, holding, cached, early), Refl(), Refl())
+    }
 }
 
 namespace Holding {
     // Any processor drops its copies of code.
-    theorem any_discarded({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, p: Profile, placed: Placed(own, f, t), h: Holding(_, own, f, t, j, m, mem), i: Fin(n), s: Memory::Serve<_>(p, m, Agent::processor(i), MemEvent::fence(Fence::discardPrefetch), m')): Holding(_, own, f, t, j, m', mem) {
+    theorem any_discarded(
+        { n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> },
+        { mem: Bytewise }, p: Profile,
+        placed: Placed(own, f, t),
+        h: Holding(_, own, f, t, j, m, mem),
+        i: Fin(n),
+        s: Memory::Serve<_>(p, m, Agent::processor(i), MemEvent::fence(Fence::discardPrefetch), m'),
+    ): Holding(_, own, f, t, j, m', mem) {
         match beq(i, j).decide() {
-            Inl(same) => learned(p, placed, h, MemEvent::fence(Fence::discardPrefetch), eq_subst_r(λ(i: Fin(n)) => Memory::Serve<_>(p, m, Agent::processor(i), MemEvent::fence(Fence::discardPrefetch), m'), same_fin(same), s)),
-            Inr(other) => served(p, placed, h, Agent::processor(i), other, MemEvent::fence(Fence::discardPrefetch), Harmless::elsewhere(avoid_nothing(own, f, t)), s)
+            Inl(same) =>
+                learned(p, placed, h, MemEvent::fence(Fence::discardPrefetch), eq_subst_r(λ(i: Fin(n)) => Memory::Serve<_>(p, m, Agent::processor(i), MemEvent::fence(Fence::discardPrefetch), m'), same_fin(same), s)),
+            Inr(other) =>
+                served(p, placed, h, Agent::processor(i), other, MemEvent::fence(Fence::discardPrefetch), Harmless::elsewhere(avoid_nothing(own, f, t)), s),
         }
     }
 }
 
 namespace Around {
-    theorem alone_served({ n: ℕ }, own: Rights, f: Frames, t: Tables, j: Fin(n), m: Memory<Fin(n)>, mem: Bytewise, e: ProcessorEvent, isLocal: e.isLocal()): Served(_, own, f, t, j, m, mem, e, m) {
+    theorem alone_served(
+        { n: ℕ }, own: Rights, f: Frames, t: Tables, j: Fin(n), m: Memory<Fin(n)>, mem: Bytewise, e: ProcessorEvent,
+        isLocal: e.isLocal(),
+    ): Served(_, own, f, t, j, m, mem, e, m) {
         match e {
             tau => Refl(),
             commit(_, _) => Refl(),
@@ -126,23 +182,34 @@ namespace Around {
             platform(_, _) => Refl(),
             receive(_) => Refl(),
             memory(_) => impossible_ft(isLocal),
-            speculative(_) => impossible_ft(isLocal)
+            speculative(_) => impossible_ft(isLocal),
         }
     }
 
     // What memory or the platform tells the thread's processor.
-    theorem tells({ n: ℕ }, { cfg: Config(n) }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { s, s': X86Machine(n) }, { mem: Bytewise }, { e: ProcessorEvent }, placed: Placed(own, f, t), h: Holding(_, own, f, t, j, s.mem, mem), k: Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, j, e, s')): Served(_, own, f, t, j, s.mem, mem, e, s'.mem) {
+    theorem tells(
+        { n: ℕ }, { cfg: Config(n) }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) },
+        { s, s': X86Machine(n) }, { mem: Bytewise }, { e: ProcessorEvent },
+        placed: Placed(own, f, t),
+        h: Holding(_, own, f, t, j, s.mem, mem),
+        k: Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, j, e, s'),
+    ): Served(_, own, f, t, j, s.mem, mem, e, s'.mem) {
         match k {
             alone(e, isLocal) => alone_served(own, f, t, j, s.mem, mem, e, isLocal),
             memory(e, x, m, access, served) => {
-                have learned: Learned(_, own, f, t, j, s.mem, mem, x, m) := Holding::learned(cfg.profile, placed, h, x, served);
-                eq_subst_l(λ(o: Option<MemEvent>) => match o {
-                    Some(x) => Learned(_, own, f, t, j, s.mem, mem, x, m),
-                    None => m = s.mem
-                }, access, learned)
+                have learned: Learned(_, own, f, t, j, s.mem, mem, x, m) :=
+                    Holding::learned(cfg.profile, placed, h, x, served);
+                eq_subst_l(
+                    λ(o: Option<MemEvent>) => match o {
+                        Some(x) => Learned(_, own, f, t, j, s.mem, mem, x, m),
+                        None => m = s.mem,
+                    },
+                    access,
+                    learned,
+                )
             },
             platform(_, _, _, _) => Refl(),
-            receive(_, _, _, _, _) => Refl()
+            receive(_, _, _, _, _) => Refl(),
         }
     }
 }

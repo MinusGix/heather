@@ -41,10 +41,13 @@ fn lexEnd(state: LexState) → List<Token> {
 
 fn lexPunct(c: ℕ) → Token {
     match leb(c, 46) {
-        true => select(same(c, 40), LParen, select(same(c, 41), RParen, select(same(c, 42), StarToken, select(same(c, 43), PlusToken, select(same(c, 44), Comma, select(same(c, 46), Dot, InvalidToken)))))),
+        true =>
+            select(same(c, 40), LParen, select(same(c, 41), RParen, select(same(c, 42), StarToken, select(same(c, 43), PlusToken, select(same(c, 44), Comma, select(same(c, 46), Dot, InvalidToken)))))),
         false => match leb(c, 64) {
-            true => select(same(c, 59), Semi, select(same(c, 60), LtToken, select(same(c, 62), GtToken, select(same(c, 63), Question, select(same(c, 64), At, InvalidToken))))),
-            false => select(same(c, 123), LBrace, select(same(c, 125), RBrace, select(same(c, 124), Pipe, select(same(c, 91), LBracket, select(same(c, 93), RBracket, select(same(c, 8594), Arrow, select(same(c, 955), KLambda, select(same(c, 172), KNot, InvalidToken)))))))),
+            true =>
+                select(same(c, 59), Semi, select(same(c, 60), LtToken, select(same(c, 62), GtToken, select(same(c, 63), Question, select(same(c, 64), At, InvalidToken))))),
+            false =>
+                select(same(c, 123), LBrace, select(same(c, 125), RBrace, select(same(c, 124), Pipe, select(same(c, 91), LBracket, select(same(c, 93), RBracket, select(same(c, 8594), Arrow, select(same(c, 955), KLambda, select(same(c, 172), KNot, InvalidToken)))))))),
         },
     }
 }
@@ -128,13 +131,23 @@ fn lexFrom(source: List<ℕ>, state: LexState) → List<Token> {
 
 fn lex(source: List<ℕ>) → List<Token> { lexFrom(source, LexStart) }
 
-theorem lex_deterministic(s: List<ℕ>, a, b: List<Token>, p: lex(s) = a, q: lex(s) = b): a = b { J(λ(v: List<Token>, e: lex(s) = v) => v = b, q, p) }
+theorem lex_deterministic(s: List<ℕ>, a, b: List<Token>, p: lex(s) = a, q: lex(s) = b): a = b {
+    J(λ(v: List<Token>, e: lex(s) = v) => v = b, q, p)
+}
 
 // "fn x// y\n->1_2"
-theorem lex_example(): lex([102, 110, 32, 120, 47, 47, 32, 121, 10, 45, 62, 49, 95, 50]) = [KFn, Word([120]), Arrow, NumberToken(12)] { Refl() }
+theorem lex_example():
+    lex([102, 110, 32, 120, 47, 47, 32, 121, 10, 45, 62, 49, 95, 50]) = [KFn, Word([120]), Arrow, NumberToken(12)]
+{
+    Refl()
+}
 
 // "fn2'::x:=1_" is neither a keyword nor a well-formed numeral.
-theorem lex_boundaries(): lex([102, 110, 50, 39, 58, 58, 120, 58, 61, 49, 95]) = [Word([102, 110, 50, 39]), ScopeToken, Word([120]), Define, InvalidToken] { Refl() }
+theorem lex_boundaries():
+    lex([102, 110, 50, 39, 58, 58, 120, 58, 61, 49, 95]) = [Word([102, 110, 50, 39]), ScopeToken, Word([120]), Define, InvalidToken]
+{
+    Refl()
+}
 
 // Leading trivia does not change any following token, including errors.
 theorem lex_space_prefix(xs: List<ℕ>): lex([32, ..xs]) = lex(xs) { Refl() }

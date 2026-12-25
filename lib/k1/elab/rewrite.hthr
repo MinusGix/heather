@@ -9,7 +9,8 @@ fn rewrite_family(env: ElabEnv, target, x: Expr) → Expr {
     match x {
         Var(i) => abstract_local(target, Var(i)),
         _ => match whnf(env.globals, 12, target) {
-            EId(a, l, r) => EId(shift(a, 1, 0), choose(expr_eq(x, l), Var(0), shift(l, 1, 0)), choose(expr_eq(x, r), Var(0), shift(r, 1, 0))),
+            EId(a, l, r) =>
+                EId(shift(a, 1, 0), choose(expr_eq(x, l), Var(0), shift(l, 1, 0)), choose(expr_eq(x, r), Var(0), shift(r, 1, 0))),
             _ => shift(target, 1, 0),
         },
     }

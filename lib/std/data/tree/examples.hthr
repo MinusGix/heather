@@ -13,7 +13,9 @@ theorem not_deep: ages.tree.depth() = 3 { Refl() }
 theorem removed: ages.remove(3).entries() = [(1, 25), (2, 31), (4, 62), (5, 8)] { Refl() }
 
 // The laws are enough to reason about a program that uses maps, whatever is in them.
-theorem swap<K: Compare, V: Type>(m: TreeMap<K, V>, { j, k: K }, h: ¬(j = k), v, w: V): m.insert(j, v).insert(k, w).to_map() = m.insert(k, w).insert(j, v).to_map() {
+theorem swap<K: Compare, V: Type>(m: TreeMap<K, V>, { j, k: K }, h: ¬(j = k), v, w: V):
+    m.insert(j, v).insert(k, w).to_map() = m.insert(k, w).insert(j, v).to_map()
+{
     rw(SummaryMap::to_map_insert, SummaryMap::to_map_insert, SummaryMap::to_map_insert, SummaryMap::to_map_insert);
     FinMap::insert_comm(m.to_map(), h, v, w)
 }

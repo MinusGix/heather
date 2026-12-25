@@ -1,6 +1,17 @@
 import self::contract;
 
-theorem Stack::site_returns_frame<M>({ fetch: X86FetchAccess<M> }, { model: ByteReadAccess<M> }, s: Stack<M>(fetch, model), i: ℕ, spans: Spans, post: MachineState<M> → MachineState<M> → Sort, wrote: ∀ a, b: MachineState<M>, post(a, b) → s.WroteIn(i, spans, a.memory, b.memory), frame: M → Sort, stable: TransitionInvariant<M>(Stack::Stores<M>(s, i, spans), frame), before, after: MachineState<M>, held: frame(before.memory), done: post(before, after)): post(before, after) ∧ frame(after.memory) { ⟨done, Stack::wrote_in_frame(s, i, spans, frame, stable, before.memory, after.memory, held, wrote(before, after, done))⟩ }
+theorem Stack::site_returns_frame<M>(
+    { fetch: X86FetchAccess<M> }, { model: ByteReadAccess<M> }, s: Stack<M>(fetch, model), i: ℕ, spans: Spans,
+    post: MachineState<M> → MachineState<M> → Sort,
+    wrote: ∀ a, b: MachineState<M>, post(a, b) → s.WroteIn(i, spans, a.memory, b.memory),
+    frame: M → Sort,
+    stable: TransitionInvariant<M>(Stack::Stores<M>(s, i, spans), frame),
+    before, after: MachineState<M>,
+    held: frame(before.memory),
+    done: post(before, after),
+): post(before, after) ∧ frame(after.memory) {
+    ⟨done, Stack::wrote_in_frame(s, i, spans, frame, stable, before.memory, after.memory, held, wrote(before, after, done))⟩
+}
 
 fn SavedWords<M>(data: ByteReadAccess<M>, m: M, base: BitVec(64), g: Gprs, rs: List<Gpr>) → Sort {
     match rs generalizing (base) {
@@ -9,7 +20,13 @@ fn SavedWords<M>(data: ByteReadAccess<M>, m: M, base: BitVec(64), g: Gprs, rs: L
     }
 }
 
-theorem Loan::stable_saved<M>({ fetch: X86FetchAccess<M> }, { model: ByteReadAccess<M> }, s: Stack<M>(fetch, model), i: ℕ, spans: Spans, data: ByteReadAccess<M>, g: Gprs, stable: (addr: BitVec(64)) → (r: Gpr) → TransitionInvariant<M>(Stack::Stores<M>(s, i, spans), λ(m: M) => read_word(data, m, addr) = Some(read_gpr(r, g))), rs: List<Gpr>, base: BitVec(64), a, b: M, step: s.Stores(i, spans, a, b)): SavedWords(data, a, base, g, rs) → SavedWords(data, b, base, g, rs) {
+theorem Loan::stable_saved<M>(
+    { fetch: X86FetchAccess<M> }, { model: ByteReadAccess<M> }, s: Stack<M>(fetch, model), i: ℕ, spans: Spans,
+    data: ByteReadAccess<M>, g: Gprs,
+    stable: (addr: BitVec(64)) → (r: Gpr) → TransitionInvariant<M>(Stack::Stores<M>(s, i, spans), λ(m: M) => read_word(data, m, addr) = Some(read_gpr(r, g))),
+    rs: List<Gpr>, base: BitVec(64), a, b: M,
+    step: s.Stores(i, spans, a, b),
+): SavedWords(data, a, base, g, rs) → SavedWords(data, b, base, g, rs) {
     match rs generalizing (base) {
         [] => λ held => Triv,
         [r, ..t] with (ih) => λ held => ⟨stable(base, r, a, b, held.left, step), ih(advance_rip(base, 8), held.right)⟩,

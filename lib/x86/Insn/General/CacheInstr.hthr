@@ -34,7 +34,8 @@ namespace CacheInstr {
     fn checkLine(a: Address) → Sem(Unit) {
         let r <- Sem::regs;
         let s := Regs::segment(r, a.seg);
-        let code := beq(a.seg, Seg::cs) || (<- Sem::anyBoolIf((! Regs::in64BitMode(r)) && s.isCode() && (! s.readable())));
+        let code :=
+            beq(a.seg, Seg::cs) || (<- Sem::anyBoolIf((! Regs::in64BitMode(r)) && s.isCode() && (! s.readable())));
         let la <- Access::linearAddress(a.seg, (<- ReadWrite::effectiveAddress(a)), 1, if code { AccessKind::execute } else { AccessKind::read });
         <- Access::checkLass(a.seg, la, 1, AccessKind::read);
         <- Access::translateLinear(la, AccessKind::read).void();
@@ -46,7 +47,8 @@ namespace CacheInstr {
         let la <- Access::linearAddress(seg, offset, 1, AccessKind::write);
         let inLine := la & bv(63, 64);
         <- Sem::whenShownIf(Choice::clzeroFaultsInLine, bne(inLine, bv(0, 64)), Access::locate(seg, offset, 1, AccessKind::write).void());
-        let whole := Access::linearAddress(seg, Regs::addressWidth((<- Sem::regs)).wrap(offset - inLine), 64, AccessKind::write).void();
+        let whole :=
+            Access::linearAddress(seg, Regs::addressWidth((<- Sem::regs)).wrap(offset - inLine), 64, AccessKind::write).void();
         <- if Regs::in64BitMode((<- Sem::regs)) { whole.maybe() } else { whole };
         Access::storeAs(Atomicity::nonTemporal, StoreKind::nonTemporal, (<- Access::locatePages(la - inLine, 64, AccessKind::write)), bv(0, 512))
     }
@@ -57,7 +59,9 @@ namespace CacheInstr {
             sfence => Access::fence(Fence::buffered(BufferedFence::sfence)),
             lfence => Access::fence(Fence::lfence),
             mfence => {
-                if (<- Sem::shows(Choice::mfenceOrdersDataOnly)) { Access::fence(Fence::buffered(BufferedFence::mfence)) } else {
+                if (<- Sem::shows(Choice::mfenceOrdersDataOnly)) {
+                    Access::fence(Fence::buffered(BufferedFence::mfence))
+                } else {
                     <- Access::fence(Fence::drain);
                     Access::discardPrefetch
                 }
@@ -65,7 +69,8 @@ namespace CacheInstr {
             serialize => Access::serialize,
             mcommit => Fault::ud,
             pause => Sem::pure(()),
-            prefetch(w, a) => { Sem::whenShownIf(Choice::prefetchwMarks, (<- Sem::quirk(Quirk::prefetchSetsDirty)), touchForWrite(a)) },
+            prefetch(w, a) =>
+                { Sem::whenShownIf(Choice::prefetchwMarks, (<- Sem::quirk(Quirk::prefetchSetsDirty)), touchForWrite(a)) },
             prefetch(_, _) => Sem::pure(()),
             cldemote(_) => Sem::pure(()),
             clflush(a) => {
@@ -74,7 +79,8 @@ namespace CacheInstr {
             },
             clflushopt(a) => checkLine(a),
             clwb(a) => checkLine(a),
-            clzero(seg, addressSize) => { execClzero(seg, Bits::zext(64, (<- ReadWrite::readGpr(addressSize.size(), Gpr::rax)))) }
+            clzero(seg, addressSize) =>
+                { execClzero(seg, Bits::zext(64, (<- ReadWrite::readGpr(addressSize.size(), Gpr::rax)))) },
         }
     }
 }

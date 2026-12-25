@@ -6,11 +6,24 @@ import std::num::nat;
 
 fn RelativeRange(end, to, half: ℕ) → Sort { to < end + half ∧ end <= to + half }
 
-theorem forward_range(end, to, d, half: ℕ, gap: end + d = to, small: d < half): RelativeRange(end, to, half) { And::mk::<to < end + half, end <= to + half>(by omega, by omega) }
+theorem forward_range(end, to, d, half: ℕ, gap: end + d = to, small: d < half): RelativeRange(end, to, half) {
+    And::mk::<to < end + half, end <= to + half>(by omega, by omega)
+}
 
-theorem backward_range(end, to, d, c, half, total: ℕ, gap: end = to + c + 1, large: half <= d, sum: c + (d + 1) = total, twice: total = half + half): RelativeRange(end, to, half) { And::mk::<to < end + half, end <= to + half>(by omega, by omega) }
+theorem backward_range(
+    end, to, d, c, half, total: ℕ,
+    gap: end = to + c + 1,
+    large: half <= d,
+    sum: c + (d + 1) = total,
+    twice: total = half + half,
+): RelativeRange(end, to, half) {
+    And::mk::<to < end + half, end <= to + half>(by omega, by omega)
+}
 
-theorem relative_check_bounds(k, end, to: ℕ, d: BitVec(Succ(k)), ok: (relative_forward(end, d, to) || relative_back(end, d, to)) = true): RelativeRange(end, to, bv_limit(k)) {
+theorem relative_check_bounds(
+    k, end, to: ℕ, d: BitVec(Succ(k)),
+    ok: (relative_forward(end, d, to) || relative_back(end, d, to)) = true,
+): RelativeRange(end, to, bv_limit(k)) {
     match Bool::or_true_split(relative_forward(end, d, to), relative_back(end, d, to), ok) {
         Inl(ahead) => {
             let both := Bool::and_true_split(! d.sign_bit(), asm_same(end + d.toNat(), to), ahead);

@@ -39,15 +39,15 @@ theorem Needing::split(own: Rights, ns: List<Need>, { P: Sort }, h: Needing(own,
                         let r := split(own, rest, P := P, h);
                         ((e, r.fst), r.snd)
                     },
-                    false => λ _ h => false_elim(h)
+                    false => λ _ h => false_elim(h),
                 };
                 either(own.features.contains(f), Refl(), h)
             },
             _ => {
                 let r := split(own, rest, P := P, h.snd);
                 ((h.fst, r.fst), r.snd)
-            }
-        }
+            },
+        },
     }
 }
 
@@ -57,59 +57,101 @@ fn Undefined::zeros → Undefined { Undefined(flags = Flags::ofBits(bv(0, 64)), 
 // Code in its place in the program.
 record Code::Set(own: Rights, base: Linear, at: ℕ, code: Code) {
     right: Code::RightWith(own.features, code),
-    placed: Code::Placed(own, base + bv(at, 64), code)
+    placed: Code::Placed(own, base + bv(at, 64), code),
 }
 
 // What the rest of the way gives, whatever is left undefined there.
-fn Path::Rest(own: Rights, base: Linear, Q: Views, More: (ℕ → Undefined) → ℕ → Code → View → Sort) → Sort(1) { (to: ℕ, rest: Code, w: View) → w.rip = base + bv(to, 64) → Code::Set(own, base, to, rest) → ((us: ℕ → Undefined) → More(us, to, rest, w)) → Eventually(own, Q, w) }
+fn Path::Rest(own: Rights, base: Linear, Q: Views, More: (ℕ → Undefined) → ℕ → Code → View → Sort) → Sort(1) {
+    (to: ℕ, rest: Code, w: View) → w.rip = base + bv(to, 64) → Code::Set(own, base, to, rest) → ((us: ℕ → Undefined) → More(us, to, rest, w)) → Eventually(own, Q, w)
+}
 
 namespace Path {
-    theorem onward(own: Rights, stops: List<ℕ>, base: Linear, Q: Views, More: (ℕ → Undefined) → ℕ → Code → View → Sort, more: Rest(own, base, Q, More), to: ℕ, rest: Code, set: Code::Set(own, base, to, rest), w: View, h: (us: ℕ → Undefined) → Onward(stops, base, Q, More(us), to, rest, w)): Eventually(own, Q, w.at(base + bv(to, 64))) {
+    theorem onward(
+        own: Rights, stops: List<ℕ>, base: Linear, Q: Views, More: (ℕ → Undefined) → ℕ → Code → View → Sort,
+        more: Rest(own, base, Q, More),
+        to: ℕ, rest: Code,
+        set: Code::Set(own, base, to, rest),
+        w: View,
+        h: (us: ℕ → Undefined) → Onward(stops, base, Q, More(us), to, rest, w),
+    ): Eventually(own, Q, w.at(base + bv(to, 64))) {
         let w' := w.at(base + bv(to, 64));
         have either: (c: Bool) → ((us: ℕ → Undefined) → if c { Q(w') } else { More(us, to, rest, w') }) → Eventually(own, Q, w') := λ c => match c {
             true => λ h => Eventually::now(w', h(λ _ => Undefined::zeros)),
-            false => λ h => more(to, rest, w', Refl(), set, h)
+            false => λ h => more(to, rest, w', Refl(), set, h),
         };
         either(stops.contains(to), h)
     }
 
-    theorem jump(own: Rights, sound: Rights::Sound(own), base: Linear, code: Code, whole: Code::Set(own, base, 0, code), stops: List<ℕ>, Q: Views, More: (ℕ → Undefined) → ℕ → Code → View → Sort, more: Rest(own, base, Q, More), to: ℕ, w: View, h: (us: ℕ → Undefined) → Jump(own, code, stops, base, Q, More(us), to, w)): Lt(Bits::toNat(base + bv(to, 64)), pow(2, 47)) × Eventually(own, Q, w.at(base + bv(to, 64))) {
+    theorem jump(
+        own: Rights,
+        sound: Rights::Sound(own),
+        base: Linear, code: Code,
+        whole: Code::Set(own, base, 0, code),
+        stops: List<ℕ>, Q: Views, More: (ℕ → Undefined) → ℕ → Code → View → Sort,
+        more: Rest(own, base, Q, More),
+        to: ℕ, w: View,
+        h: (us: ℕ → Undefined) → Jump(own, code, stops, base, Q, More(us), to, w),
+    ): Lt(Bits::toNat(base + bv(to, 64)), pow(2, 47)) × Eventually(own, Q, w.at(base + bv(to, 64))) {
         let rest := code.from(to);
         let la := base + bv(to, 64);
         have right: Code::RightWith(own.features, rest) := Code::right_from(own.features, code, to, whole.right);
-        have placed: Code::Placed(own, la, rest) := Code::placed_from(own, base, code, to, eq_subst_r(λ(a: Linear) => Code::Placed(own, a, code), Linear::plus_zero(base), whole.placed));
-        let parts := λ(us: ℕ → Undefined) => Needing::split(own, landing(la, rest), P := Onward(stops, base, Q, More(us), to, rest, w), h(us));
-        (Code::lands(own, sound, la, rest, placed, right, (parts(λ _ => Undefined::zeros)).fst), onward(own, stops, base, Q, More, more, to, rest, Code::Set::mk(right, placed), w, λ us => (parts(us)).snd))
+        have placed: Code::Placed(own, la, rest) :=
+            Code::placed_from(own, base, code, to, eq_subst_r(λ(a: Linear) => Code::Placed(own, a, code), Linear::plus_zero(base), whole.placed));
+        let parts :=
+            λ(us: ℕ → Undefined) => Needing::split(own, landing(la, rest), P := Onward(stops, base, Q, More(us), to, rest, w), h(us));
+        (Code::lands(own, sound, la, rest, placed, right, parts(λ _ => Undefined::zeros).fst), onward(own, stops, base, Q, More, more, to, rest, Code::Set::mk(right, placed), w, λ us => parts(us).snd))
     }
 
     // Where a jump by `by'` goes, seen from the end of its instruction.
-    theorem target_at(base: Linear, end: ℕ, pc: Linear, by': Bits(64), here: pc = base + bv(end, 64)): pc + by' = base + bv(target(end, by'), 64) { Eq::trans(map_eq(λ(a: Linear) => a + by', _, _, here), Eq::trans(BitVec::add_assoc(base, bv(end, 64), by'), map_eq(λ(x: Bits(64)) => base + x, _, _, BitVec::ofNat_toNat(bv(end, 64) + by')))) }
+    theorem target_at(
+        base: Linear, end: ℕ, pc: Linear, by': Bits(64),
+        here: pc = base + bv(end, 64),
+    ): pc + by' = base + bv(target(end, by'), 64) {
+        Eq::trans(map_eq(λ(a: Linear) => a + by', _, _, here), Eq::trans(BitVec::add_assoc(base, bv(end, 64), by'), map_eq(λ(x: Bits(64)) => base + x, _, _, BitVec::ofNat_toNat(bv(end, 64) + by'))))
+    }
 }
 
 // One line of the program, at view `v`.
 record AsmLine::Here(own: Rights, v: View, l: AsmLine) {
     right: AsmLine::Right(l),
-    held: own.Holds(v.rip, l.bytes)
+    held: own.Holds(v.rip, l.bytes),
 }
 
 // The same with the features of the processor that the thread may use.
 record AsmLine::HereWith(own: Rights, v: View, l: AsmLine) {
     right: AsmLine::RightWith(own.features, l),
-    held: own.Holds(v.rip, l.bytes)
+    held: own.Holds(v.rip, l.bytes),
 }
 
 namespace AsmLine {
     fn after(l: AsmLine, v: View, u: Undefined) → Outcome<Unit> { Act::next(u, l.instr, l.size())(v) }
 
     // To step over one line: what it needs, and where it goes.
-    theorem step_with({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, l: AsmLine, here: HereWith(own, v, l), all: (u: Undefined) → Meets(own, (l.after(v, u)).needs) × Eventually(own, Q, (l.after(v, u)).view)): Eventually(own, Q, v) { Eventually::instr_with(own := own, sound, Q := Q, v, l.bytes, l.instr, here.right.decodes, here.held, λ u => (all(u)).fst, λ u => (all(u)).snd) }
+    theorem step_with(
+        { own: Rights },
+        sound: Rights::Sound(own),
+        { Q: Views }, v: View, l: AsmLine,
+        here: HereWith(own, v, l),
+        all: (u: Undefined) → Meets(own, l.after(v, u).needs) × Eventually(own, Q, l.after(v, u).view),
+    ): Eventually(own, Q, v) {
+        Eventually::instr_with(own := own, sound, Q := Q, v, l.bytes, l.instr, here.right.decodes, here.held, λ u => all(u).fst, λ u => all(u).snd)
+    }
 
-    theorem step({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, l: AsmLine, here: Here(own, v, l), all: (u: Undefined) → Meets(own, (l.after(v, u)).needs) × Eventually(own, Q, (l.after(v, u)).view)): Eventually(own, Q, v) { step_with(own := own, sound, Q := Q, v, l, HereWith(right = RightWith::of(own.features, l, here.right), held = here.held), all) }
+    theorem step(
+        { own: Rights },
+        sound: Rights::Sound(own),
+        { Q: Views }, v: View, l: AsmLine,
+        here: Here(own, v, l),
+        all: (u: Undefined) → Meets(own, l.after(v, u).needs) × Eventually(own, Q, l.after(v, u).view),
+    ): Eventually(own, Q, v) {
+        step_with(own := own, sound, Q := Q, v, l, HereWith(right = RightWith::of(own.features, l, here.right), held = here.held), all)
+    }
 }
 
 theorem View::at_rip(w: View, la: Linear, h: w.rip = la): w.at(la) = w {
     match w {
-        View::mk(gpr, flags, rip, mem, vec, kept) => map_eq(λ(a: Linear) => View::mk(gpr, flags, a, mem, vec, kept), _, _, h)
+        View::mk(gpr, flags, rip, mem, vec, kept) =>
+            map_eq(λ(a: Linear) => View::mk(gpr, flags, a, mem, vec, kept), _, _, h),
     }
 }
 
@@ -118,17 +160,28 @@ record Path::Around(own: Rights, base: Linear, lines: Code, end: ℕ, rest: Code
     whole: Code::Set(own, base, 0, lines),
     rest: Code::Set(own, base, end, rest),
     here: AsmLine::HereWith(own, v, l),
-    ends: v.rip + bv(l.size(), 64) = base + bv(end, 64)
+    ends: v.rip + bv(l.size(), 64) = base + bv(end, 64),
 }
 
 namespace Path {
     // An instruction that goes on to the next.
-    theorem on(own: Rights, sound: Rights::Sound(own), base: Linear, lines: Code, stops: List<ℕ>, Q: Views, More: (ℕ → Undefined) → ℕ → Code → View → Sort, more: Rest(own, base, Q, More), end: ℕ, rest: Code, v: View, l: AsmLine, a: Around(own, base, lines, end, rest, v, l), plain: l.instr.branches() = false, h: (u: Undefined, us: ℕ → Undefined) → Needing(own, (l.after(v, u)).needs, Onward(stops, base, Q, More(us), end, rest, (l.after(v, u)).view))): Eventually(own, Q, v) {
+    theorem on(
+        own: Rights,
+        sound: Rights::Sound(own),
+        base: Linear, lines: Code, stops: List<ℕ>, Q: Views, More: (ℕ → Undefined) → ℕ → Code → View → Sort,
+        more: Rest(own, base, Q, More),
+        end: ℕ, rest: Code, v: View, l: AsmLine,
+        a: Around(own, base, lines, end, rest, v, l),
+        plain: l.instr.branches() = false,
+        h: (u: Undefined, us: ℕ → Undefined) → Needing(own, l.after(v, u).needs, Onward(stops, base, Q, More(us), end, rest, l.after(v, u).view)),
+    ): Eventually(own, Q, v) {
         AsmLine::step_with(own := own, sound, Q := Q, v, l, a.here, λ u => {
             let o := l.after(v, u);
-            let parts := λ(us: ℕ → Undefined) => Needing::split(own, o.needs, P := Onward(stops, base, Q, More(us), end, rest, o.view), h(u, us));
-            have there: o.view.rip = base + bv(end, 64) := Steady::instr(u, l.instr, plain)(v with { rip = v.rip + bv(l.size(), 64) }).trans(a.ends);
-            ((parts(λ _ => Undefined::zeros)).fst, Eventually::along(own := own, Q := Q, View::at_rip(o.view, _, there), onward(own, stops, base, Q, More, more, end, rest, a.rest, o.view, λ us => (parts(us)).snd)))
+            let parts :=
+                λ(us: ℕ → Undefined) => Needing::split(own, o.needs, P := Onward(stops, base, Q, More(us), end, rest, o.view), h(u, us));
+            have there: o.view.rip = base + bv(end, 64) :=
+                Steady::instr(u, l.instr, plain)(v with { rip = v.rip + bv(l.size(), 64) }).trans(a.ends);
+            (parts(λ _ => Undefined::zeros).fst, Eventually::along(own := own, Q := Q, View::at_rip(o.view, _, there), onward(own, stops, base, Q, More, more, end, rest, a.rest, o.view, λ us => parts(us).snd)))
         })
     }
 }

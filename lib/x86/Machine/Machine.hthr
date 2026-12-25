@@ -15,7 +15,7 @@ import x86::Std::Nat;
 record Machine<Mem>(n: ℕ) {
     processors: Table<Fin(n), Processor>,
     mem: Mem,
-    platform: Platform(n)
+    platform: Platform(n),
 }
 
 // The machine over x86 memory.

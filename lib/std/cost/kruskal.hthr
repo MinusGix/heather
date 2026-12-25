@@ -39,7 +39,9 @@ fn List::take_joining(es: List<Link<ℕ>>, s: UnionFind, f: List<Link<ℕ>>) →
 
 namespace UnionFind {
     // Two numbers have one root exactly if they have one label.
-    fn Follows(n: ℕ, s: UnionFind, f: List<Link<ℕ>>) → Sort { ∀ x, y: ℕ, x < n → y < n → (uf_find(s, x) = uf_find(s, y) ↔ f.label(x) = f.label(y)) }
+    fn Follows(n: ℕ, s: UnionFind, f: List<Link<ℕ>>) → Sort {
+        ∀ x, y: ℕ, x < n → y < n → (uf_find(s, x) = uf_find(s, y) ↔ f.label(x) = f.label(y))
+    }
 
     theorem follows_new(n: ℕ): Follows(n, uf_new(n), []) {
         λ x y in_x in_y => {
@@ -48,13 +50,22 @@ namespace UnionFind {
         }
     }
 
-    theorem follows_union({ n: ℕ }, { s: UnionFind }, { f: List<Link<ℕ>> }, made: Made(n, s), same: Follows(n, s, f), e: Link<ℕ>, in_a: e.a < n, in_b: e.b < n): Follows(n, uf_union(s, e.a, e.b), [e, ..f]) {
+    theorem follows_union(
+        { n: ℕ }, { s: UnionFind }, { f: List<Link<ℕ>> },
+        made: Made(n, s),
+        same: Follows(n, s, f),
+        e: Link<ℕ>,
+        in_a: e.a < n,
+        in_b: e.b < n,
+    ): Follows(n, uf_union(s, e.a, e.b), [e, ..f]) {
         λ x y in_x in_y => by ground(Together, union_joins(made, in_a, in_b, in_x, in_y), Link::label_cons(e, f, x, y), same(x, y), same(x, e.a), same(y, e.b), same(x, e.b), same(y, e.a))
     }
 }
 
 namespace Link {
-    theorem take_joining_is({ n: ℕ }, es: List<Link<ℕ>>): (∀ e ∈ es, e.a < n ∧ e.b < n) → ∀ s: UnionFind, ∀ f: List<Link<ℕ>>,
+    theorem take_joining_is(
+        { n: ℕ }, es: List<Link<ℕ>>,
+    ): (∀ e ∈ es, e.a < n ∧ e.b < n) → ∀ s: UnionFind, ∀ f: List<Link<ℕ>>,
         UnionFind::Made(n, s) → UnionFind::Follows(n, s, f) → es.take_joining(s, f).kept = es.take_new(f) ∧ es.take_joining(s, f).steps <= es.len() * (4 * n.log2())
     {
         match es {
@@ -79,7 +90,8 @@ namespace Link {
                     }⟩
                 } else {
                     let ⟨kept, few⟩ := rest(_, _, UnionFind::Made::Union(n, s, made, e.a, e.b), UnionFind::follows_union(made, same, e, in_a, in_b));
-                    have new: ¬(f.label(e.a) = f.label(e.b)) := λ h => old(known.mpr(same(e.a, e.b, in_a, in_b).mpr(h)));
+                    have new: ¬(f.label(e.a) = f.label(e.b)) :=
+                        λ h => old(known.mpr(same(e.a, e.b, in_a, in_b).mpr(h)));
                     ⟨Eq::trans(kept, Condition::skipped(new)), {
                         rw(one_more);
                         by omega
@@ -103,7 +115,7 @@ theorem Weighted::choose_cost({ n: ℕ }, g: Weighted<ℕ>, nodes: g.graph.nodes
 } {
     let edges := g.graph.edges.elems.map(g.link);
     have within: ∀ e ∈ g.links(), e.a < n ∧ e.b < n := λ e m => {
-        have ends := g.graph.ends((g.mem_links(e).mp(m)).left);
+        have ends := g.graph.ends(g.mem_links(e).mp(m).left);
         rw(nodes) in ends;
         by ground(FinSet::has_below(n, e.a), FinSet::has_below(n, e.b), ends)
     };

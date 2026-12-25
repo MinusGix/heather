@@ -22,7 +22,7 @@ namespace Native {
             fn vals_at(t: Table<Value>, xs: List<ℕ>) → Option<List<Value>> {
                 match xs {
                     [] => Some([]),
-                    [x, .._] with (ih) => t.get(x).bind(λ v => ih.map(λ vs => [v, ..vs]))
+                    [x, .._] with (ih) => t.get(x).bind(λ v => ih.map(λ vs => [v, ..vs])),
                 }
             }
 
@@ -30,14 +30,19 @@ namespace Native {
             fn Then(j: ℕ, on: Sort, k: ℕ, ys, zs: List<Value>) → Sort {
                 match j {
                     0 => on,
-                    j + 1 => (k = j) × (ys = zs)
+                    j + 1 => (k = j) × (ys = zs),
                 }
             }
 
-            fn One_round(body: Table<Value> → ℕ → List<Value> → Sort, t: Table<Value>, s: List<Value>, x: List<Value> ∨ ℕ × List<Value>) → Sort {
+            fn One_round(
+                body: Table<Value> → ℕ → List<Value> → Sort,
+                t: Table<Value>,
+                s: List<Value>,
+                x: List<Value> ∨ ℕ × List<Value>,
+            ) → Sort {
                 match x {
                     Inl(next) => body(Table::push_all(s)(t), 0, next),
-                    Inr(r) => body(Table::push_all(s)(t), Succ(r.fst), r.snd)
+                    Inr(r) => body(Table::push_all(s)(t), Succ(r.fst), r.snd),
                 }
             }
 
@@ -45,22 +50,28 @@ namespace Native {
             fn Raw_goes(D: Does, c: Raw) → Table<Value> → ℕ → List<Value> → Sort {
                 match c {
                     jump(l, xs) => λ t k ys => (k = l) × (vals_at(t, xs) = Some(ys)),
-                    set(o, xs, _) with (rest) => λ t k ys => ∃ v: Vals(native::op::Native::takes(o)), ((vals_at(t, xs) = Some(listed(native::op::Native::takes(o))(v))) × native::op::Native::Fine(o)(v)) × rest(t.push(Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(v))), k, ys),
-                    branch(c, _, _) with (yes, no) => λ t k ys => ∃ b: Bool, (t.get(c) = Some(Value::mk(Ty::bit, b))) × Taken(b, yes(t, k, ys), no(t, k, ys)),
-                    block(_, _, _) with (first, then) => λ t k ys => ∃ j: ℕ, ∃ zs: List<Value>, first(t, j, zs) × Then(j, then(Table::push_all(zs)(t), k, ys), k, ys, zs),
-                    repeat(_, start_, _) with (body) => λ t k ys => ∃ s: List<Value>, (vals_at(t, start_) = Some(s)) × Rounds::<List<Value>, ℕ × List<Value>>(One_round(body, t), s, (k, ys)),
-                    call(f, xs, to) => λ t k ys => ∃ j: ℕ, ∃ vs: List<Value>, ((vals_at(t, xs) = Some(vs)) × (to.get(j) = Some(k))) × Does_so(D, f, vs, j, ys)
+                    set(o, xs, _) with (rest) =>
+                        λ t k ys => ∃ v: Vals(native::op::Native::takes(o)), ((vals_at(t, xs) = Some(listed(native::op::Native::takes(o))(v))) × native::op::Native::Fine(o)(v)) × rest(t.push(Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(v))), k, ys),
+                    branch(c, _, _) with (yes, no) =>
+                        λ t k ys => ∃ b: Bool, (t.get(c) = Some(Value::mk(Ty::bit, b))) × Taken(b, yes(t, k, ys), no(t, k, ys)),
+                    block(_, _, _) with (first, then) =>
+                        λ t k ys => ∃ j: ℕ, ∃ zs: List<Value>, first(t, j, zs) × Then(j, then(Table::push_all(zs)(t), k, ys), k, ys, zs),
+                    repeat(_, start_, _) with (body) =>
+                        λ t k ys => ∃ s: List<Value>, (vals_at(t, start_) = Some(s)) × Rounds::<List<Value>, ℕ × List<Value>>(One_round(body, t), s, (k, ys)),
+                    call(f, xs, to) =>
+                        λ t k ys => ∃ j: ℕ, ∃ vs: List<Value>, ((vals_at(t, xs) = Some(vs)) × (to.get(j) = Some(k))) × Does_so(D, f, vs, j, ys),
                 }
             }
 
             // # With types
+
             theorem listed_inj(us: List<Ty>): (v, w: Vals(us)) → listed(us)(v) = listed(us)(w) → v = w {
                 match us {
                     [] => λ v w _ => Refl(),
                     [u, ..us] with (ih) => λ v w is => {
                         let both := cons_inj(_, _, _, _, is);
                         both_same(Value::inj(u, v.fst, w.fst, both.fst), ih(v.snd, w.snd, both.snd))
-                    }
+                    },
                 }
             }
 
@@ -69,30 +80,48 @@ namespace Native {
                     None => λ _ => None,
                     Some(u) => λ e => match same_ty(u, t) {
                         None => None,
-                        Some(p) => Some(place_is(ts, t, u, n, e, p))
-                    }
+                        Some(p) => Some(place_is(ts, t, u, n, e, p)),
+                    },
                 }
             }
 
-            theorem number_if(ts: Scope, t: Ty, n: ℕ, p: Native::Place(ts, t), o: Option<Ty>): (e: ts.get(n) = o) → typed_if(ts, t, n, o)(e) = Some(p) → p.n = n {
+            theorem number_if(ts: Scope, t: Ty, n: ℕ, p: Native::Place(ts, t), o: Option<Ty>):
+                (e: ts.get(n) = o) → typed_if(ts, t, n, o)(e) = Some(p) → p.n = n
+            {
                 match o {
                     None => λ _ is => Option::none_ne_some(p, is, _),
                     Some(u) => λ e => match same_ty(u, t) {
                         None => λ is => Option::none_ne_some(p, is, _),
-                        Some(q) => λ is => mapped(λ(p: Native::Place(ts, t)) => p.n, Option::some_inj(place_is(ts, t, u, n, e, q), p, is))
-                    }
+                        Some(q) =>
+                            λ is => mapped(λ(p: Native::Place(ts, t)) => p.n, Option::some_inj(place_is(ts, t, u, n, e, q), p, is)),
+                    },
                 }
             }
 
-            theorem place_number(ts: Scope, t: Ty, n: ℕ, p: Native::Place(ts, t), is: typed_place(ts, t, n) = Some(p)): p.n = n { number_if(ts, t, n, p, ts.get(n))(Refl(), is) }
+            theorem place_number(
+                ts: Scope, t: Ty, n: ℕ, p: Native::Place(ts, t),
+                is: typed_place(ts, t, n) = Some(p),
+            ): p.n = n {
+                number_if(ts, t, n, p, ts.get(n))(Refl(), is)
+            }
 
-            theorem place_there({ ts: Scope }, { t: Ty }, e: Env(ts), n: ℕ, p: Native::Place(ts, t), is: typed_place(ts, t, n) = Some(p)): e.vals.get(n) = Some(Value::mk(t, Native::look(e, p))) { Eq::trans(mapped(e.vals.get(), place_number(ts, t, n, p, is)), look_held(e, p)) }
+            theorem place_there(
+                { ts: Scope }, { t: Ty }, e: Env(ts), n: ℕ, p: Native::Place(ts, t),
+                is: typed_place(ts, t, n) = Some(p),
+            ): e.vals.get(n) = Some(Value::mk(t, Native::look(e, p))) {
+                Eq::trans(mapped(e.vals.get(), place_number(ts, t, n, p, is)), look_held(e, p))
+            }
 
-            theorem places_there({ ts: Scope }, e: Env(ts), us: List<Ty>): (xs: List<ℕ>) → (ps: Native::Places(ts, us)) → typed_places(ts, us)(xs) = Some(ps) → vals_at(e.vals, xs) = Some(listed(us)(Native::read(us, e)(ps))) {
+            theorem places_there({ ts: Scope }, e: Env(ts), us: List<Ty>):
+                (xs: List<ℕ>)
+                    → (ps: Native::Places(ts, us))
+                    → typed_places(ts, us)(xs) = Some(ps)
+                    → vals_at(e.vals, xs) = Some(listed(us)(Native::read(us, e)(ps)))
+            {
                 match us {
                     [] => λ xs => match xs {
                         [] => λ ps _ => Refl(),
-                        [_, .._] => λ ps is => Option::none_ne_some(ps, is, _)
+                        [_, .._] => λ ps is => Option::none_ne_some(ps, is, _),
                     },
                     [u, ..us] with (ih) => λ xs => match xs {
                         [] => λ ps is => Option::none_ne_some(ps, is, _),
@@ -101,45 +130,79 @@ namespace Native {
                             let q := Option::map_split(_, _, _, p.proof.right);
                             let one := place_there(e, x, p.witness, p.proof.left);
                             let more := ih(xs, q.witness, q.proof.left);
-                            let here: vals_at(e.vals, [x, ..xs]) = Some(listed([u, ..us])(Native::read([u, ..us], e)((p.witness, q.witness)))) := mapped(λ(o: Option<Value>) => o.bind(λ v => vals_at(e.vals, xs).map(λ vs => [v, ..vs])), one).trans(mapped(λ(o: Option<List<Value>>) => o.map(λ vs => [Value::mk(u, Native::look(e, p.witness)), ..vs]), more));
+                            let here: vals_at(e.vals, [x, ..xs]) = Some(listed([u, ..us])(Native::read([u, ..us], e)((p.witness, q.witness)))) :=
+                                mapped(λ(o: Option<Value>) => o.bind(λ v => vals_at(e.vals, xs).map(λ vs => [v, ..vs])), one).trans(mapped(λ(o: Option<List<Value>>) => o.map(λ vs => [Value::mk(u, Native::look(e, p.witness)), ..vs]), more));
                             here.trans(mapped(λ(ps: Native::Places(ts, [u, ..us])) => Some(listed([u, ..us])(Native::read([u, ..us], e)(ps))), q.proof.right))
-                        }
-                    }
+                        },
+                    },
                 }
             }
 
             // # Labels
-            theorem label_there(outs: Ways): (l: ℕ) → (f: Found_label(outs)) → label_of(outs)(l) = Some(f) → (v: Vals(f.us)) → returned(outs)(leave(outs, f.us, f.at)(v)) = (l, listed(f.us)(v)) {
+
+            theorem label_there(outs: Ways):
+                (l: ℕ)
+                    → (f: Found_label(outs))
+                    → label_of(outs)(l) = Some(f)
+                    → (v: Vals(f.us))
+                    → returned(outs)(leave(outs, f.us, f.at)(v)) = (l, listed(f.us)(v))
+            {
                 match outs {
                     [] => λ l f is v => Option::none_ne_some(f, is, _),
                     [us, ..outs] with (ih) => λ l => match l {
-                        0 => λ f is => carry(λ(f: Found_label([us, ..outs])) => (v: Vals(f.us)) → returned([us, ..outs])(leave([us, ..outs], f.us, f.at)(v)) = (0, listed(f.us)(v)), _, _, Option::some_inj(_, _, is), λ v => Refl()),
+                        0 =>
+                            λ f is => carry(λ(f: Found_label([us, ..outs])) => (v: Vals(f.us)) → returned([us, ..outs])(leave([us, ..outs], f.us, f.at)(v)) = (0, listed(f.us)(v)), _, _, Option::some_inj(_, _, is), λ v => Refl()),
                         l + 1 => λ f is => {
                             let g := Option::map_split(_, _, _, is);
                             carry(λ(f: Found_label([us, ..outs])) => (v: Vals(f.us)) → returned([us, ..outs])(leave([us, ..outs], f.us, f.at)(v)) = (Succ(l), listed(f.us)(v)), _, _, g.proof.right, λ v => mapped(λ(r: ℕ × List<Value>) => (Succ(r.fst), r.snd), ih(l, g.witness, g.proof.left, v)))
-                        }
-                    }
+                        },
+                    },
                 }
             }
 
-            theorem label_carried(outs: Ways, us, o: List<Ty>, p: us = o, at_: In<List<Ty>>(outs, us), l: ℕ, is: (v: Vals(us)) → returned(outs)(leave(outs, us, at_)(v)) = (l, listed(us)(v))): (v: Vals(o)) → returned(outs)(leave(outs, o, carry(λ(us: List<Ty>) => In<List<Ty>>(outs, us), us, o, p, at_))(v)) = (l, listed(o)(v)) { J(λ(o: List<Ty>, p: us = o) => (v: Vals(o)) → returned(outs)(leave(outs, o, carry(λ(us: List<Ty>) => In<List<Ty>>(outs, us), us, o, p, at_))(v)) = (l, listed(o)(v)), is, p) }
+            theorem label_carried(
+                outs: Ways, us, o: List<Ty>, p: us = o, at_: In<List<Ty>>(outs, us), l: ℕ,
+                is: (v: Vals(us)) → returned(outs)(leave(outs, us, at_)(v)) = (l, listed(us)(v)),
+            ):
+                (v: Vals(o))
+                    → returned(outs)(leave(outs, o, carry(λ(us: List<Ty>) => In<List<Ty>>(outs, us), us, o, p, at_))(v)) = (l, listed(o)(v))
+            {
+                J(λ(o: List<Ty>, p: us = o) => (v: Vals(o)) → returned(outs)(leave(outs, o, carry(λ(us: List<Ty>) => In<List<Ty>>(outs, us), us, o, p, at_))(v)) = (l, listed(o)(v)), is, p)
+            }
 
             // Which way it was, and with what.
-            theorem way_first({ us: List<Ty> }, { outs: Ways }, x: Left([us, ..outs]), zs: List<Value>, is: returned([us, ..outs])(x) = (0, zs)): ∃ v: Vals(us), (x = Inl(v)) × (listed(us)(v) = zs) {
+            theorem way_first(
+                { us: List<Ty> }, { outs: Ways }, x: Left([us, ..outs]), zs: List<Value>,
+                is: returned([us, ..outs])(x) = (0, zs),
+            ): ∃ v: Vals(us), (x = Inl(v)) × (listed(us)(v) = zs) {
                 match x {
                     Inl(v) => ⟨v, (Refl(), mapped(λ(r: ℕ × List<Value>) => r.snd, is))⟩,
-                    Inr(_) => false_elim(succ_ne_zero(_, mapped(λ(r: ℕ × List<Value>) => r.fst, is)))
+                    Inr(_) => false_elim(succ_ne_zero(_, mapped(λ(r: ℕ × List<Value>) => r.fst, is))),
                 }
             }
 
-            theorem way_later({ us: List<Ty> }, { outs: Ways }, x: Left([us, ..outs]), j: ℕ, zs: List<Value>, is: returned([us, ..outs])(x) = (Succ(j), zs)): ∃ y: Left(outs), (x = Inr(y)) × (returned(outs)(y) = (j, zs)) {
+            theorem way_later(
+                { us: List<Ty> }, { outs: Ways }, x: Left([us, ..outs]), j: ℕ, zs: List<Value>,
+                is: returned([us, ..outs])(x) = (Succ(j), zs),
+            ): ∃ y: Left(outs), (x = Inr(y)) × (returned(outs)(y) = (j, zs)) {
                 match x {
                     Inl(v) => false_elim(succ_ne_zero(_, mapped(λ(r: ℕ × List<Value>) => r.fst, is).symm)),
-                    Inr(y) => ⟨y, (Refl(), Pair::ext(_, _, succ_inj(_, _, mapped(λ(r: ℕ × List<Value>) => r.fst, is)), mapped(λ(r: ℕ × List<Value>) => r.snd, is)))⟩
+                    Inr(y) =>
+                        ⟨y, (Refl(), Pair::ext(_, _, succ_inj(_, _, mapped(λ(r: ℕ × List<Value>) => r.fst, is)), mapped(λ(r: ℕ × List<Value>) => r.snd, is)))⟩,
                 }
             }
 
-            theorem routes_there(outs, os: Ways): (to: List<ℕ>) → (ls: Routes(outs, os)) → typed_routes(outs, os)(to) = Some(ls) → (x: Left(os)) → (j, k: ℕ) → (ys: List<Value>) → returned(os)(x) = (j, ys) → to.get(j) = Some(k) → returned(outs)(route(outs, os)(ls, x)) = (k, ys) {
+            theorem routes_there(outs, os: Ways):
+                (to: List<ℕ>)
+                    → (ls: Routes(outs, os))
+                    → typed_routes(outs, os)(to) = Some(ls)
+                    → (x: Left(os))
+                    → (j, k: ℕ)
+                    → (ys: List<Value>)
+                    → returned(os)(x) = (j, ys)
+                    → to.get(j) = Some(k)
+                    → returned(outs)(route(outs, os)(ls, x)) = (k, ys)
+            {
                 match os {
                     [] => λ to ls _ x j k ys _ _ => false_elim(x),
                     [o, ..os] with (ih) => λ to => match to {
@@ -148,8 +211,10 @@ namespace Native {
                             let f := Option::bind_split(_, _, _, is);
                             let p := Option::bind_split(_, _, _, f.proof.right);
                             let more := Option::map_split(_, _, _, p.proof.right);
-                            let first := label_carried(outs, f.witness.us, o, p.witness, f.witness.at, l, label_there(outs)(l, f.witness, f.proof.left));
-                            let ls2: Routes(outs, [o, ..os]) := (carry(λ(us: List<Ty>) => In<List<Ty>>(outs, us), f.witness.us, o, p.witness, f.witness.at), more.witness);
+                            let first :=
+                                label_carried(outs, f.witness.us, o, p.witness, f.witness.at, l, label_there(outs)(l, f.witness, f.proof.left));
+                            let ls2: Routes(outs, [o, ..os]) :=
+                                (carry(λ(us: List<Ty>) => In<List<Ty>>(outs, us), f.witness.us, o, p.witness, f.witness.at), more.witness);
                             carry(λ(ls: Routes(outs, [o, ..os])) => returned([o, ..os])(x) = (j, ys) → Cons(l, to).get(j) = Some(k) → returned(outs)(route(outs, [o, ..os])(ls, x)) = (k, ys), _, _, more.proof.right, match j {
                                 0 => λ way at_ => {
                                     let v := way_first(x, ys, way);
@@ -159,20 +224,29 @@ namespace Native {
                                 j + 1 => λ way at_ => {
                                     let y := way_later(x, j, ys, way);
                                     mapped(λ(x: Left([o, ..os])) => returned(outs)(route(outs, [o, ..os])(ls2, x)), y.proof.fst).trans(ih(to, more.witness, more.proof.left, y.witness, j, k, ys, y.proof.snd, at_))
-                                }
+                                },
                             })
-                        }
-                    }
+                        },
+                    },
                 }
             }
 
             // # The same with types
+
             // What a loop does with lists of values it does with typed ones.
-            theorem rounds_typed(us: List<Ty>, outs: Ways, a: List<Value> → List<Value> ∨ ℕ × List<Value> → Sort, b: Vals(us) → Vals(us) ∨ Left(outs) → Sort,
+            theorem rounds_typed(
+                us: List<Ty>, outs: Ways, a: List<Value> → List<Value> ∨ ℕ × List<Value> → Sort,
+                b: Vals(us) → Vals(us) ∨ Left(outs) → Sort,
                 one: (s: Vals(us)) → (j: ℕ) → (zs: List<Value>) → a(listed(us)(s), match j {
                     0 => Inl(zs),
-                    j + 1 => Inr((j, zs))
-                }) → ∃ x: Left([us, ..outs]), (returned([us, ..outs])(x) = (j, zs)) × b(s, x), s: List<Value>, r: ℕ × List<Value>, go: Rounds::<List<Value>, ℕ × List<Value>>(a, s, r)): (v: Vals(us)) → listed(us)(v) = s → ∃ y: Left(outs), (returned(outs)(y) = r) × Rounds::<Vals(us), Left(outs)>(b, v, y)
+                    j + 1 => Inr((j, zs)),
+                }) → ∃ x: Left([us, ..outs]), (returned([us, ..outs])(x) = (j, zs)) × b(s, x),
+                s: List<Value>, r: ℕ × List<Value>,
+                go: Rounds::<List<Value>, ℕ × List<Value>>(a, s, r),
+            ):
+                (v: Vals(us))
+                    → listed(us)(v) = s
+                    → ∃ y: Left(outs), (returned(outs)(y) = r) × Rounds::<Vals(us), Left(outs)>(b, v, y)
             {
                 match go {
                     last(s, r, h) => λ v is => {
@@ -185,23 +259,41 @@ namespace Native {
                         let w := way_first(x.witness, t, x.proof.fst);
                         let more := ih(w.witness, w.proof.snd);
                         ⟨more.witness, (more.proof.fst, Rounds::next(v, w.witness, more.witness, carry(λ(x: Left([us, ..outs])) => b(v, x), _, _, w.proof.fst, x.proof.snd), more.proof.snd))⟩
-                    }
+                    },
                 }
             }
 
-            fn Typed_goes(D: Does, c: Raw) → Sort { (outs: Ways) → (ts: Scope) → (d: Code(outs, ts)) → typed(c)(outs, ts) = Some(d) → (e: Env(ts)) → (k: ℕ) → (ys: List<Value>) → Raw_goes(D, c)(e.vals, k, ys) → ∃ r: Left(outs), (returned(outs)(r) = (k, ys)) × Native::Goes(D, outs, ts, d)(e, r) }
+            fn Typed_goes(D: Does, c: Raw) → Sort {
+                (outs: Ways) → (ts: Scope) → (d: Code(outs, ts)) → typed(c)(outs, ts) = Some(d) → (e: Env(ts)) → (k: ℕ) → (ys: List<Value>) → Raw_goes(D, c)(e.vals, k, ys) → ∃ r: Left(outs), (returned(outs)(r) = (k, ys)) × Native::Goes(D, outs, ts, d)(e, r)
+            }
 
-            theorem pushed_vals(us: List<Ty>): (ts: Scope) → (e: Env(ts)) → (v: Vals(us)) → (push_vals(us)(ts, e, v)).vals = Table::push_all(listed(us)(v))(e.vals) {
+            theorem pushed_vals(us: List<Ty>):
+                (ts: Scope)
+                    → (e: Env(ts))
+                    → (v: Vals(us))
+                    → push_vals(us)(ts, e, v).vals = Table::push_all(listed(us)(v))(e.vals)
+            {
                 match us {
                     [] => λ ts e v => Refl(),
-                    [u, ..us] with (ih) => λ ts e v => ih(ts.push(u), Native::push(e, v.fst), v.snd)
+                    [u, ..us] with (ih) => λ ts e v => ih(ts.push(u), Native::push(e, v.fst), v.snd),
                 }
             }
 
             // Somewhere it leaves to the label `k` with `ys`.
-            fn Leaves_so(outs: Ways, k: ℕ, ys: List<Value>, P: Left(outs) → Sort) → Sort { ∃ r: Left(outs), (returned(outs)(r) = (k, ys)) × P(r) }
+            fn Leaves_so(outs: Ways, k: ℕ, ys: List<Value>, P: Left(outs) → Sort) → Sort {
+                ∃ r: Left(outs), (returned(outs)(r) = (k, ys)) × P(r)
+            }
 
-            theorem branch_typed(D: Does, outs: Ways, ts: Scope, e: Env(ts), k: ℕ, ys: List<Value>, c: Native::Place(ts, Ty::bit), a, b: Code(outs, ts), A, B: Sort, ya: A → Leaves_so(outs, k, ys, Native::Goes(D, outs, ts, a)(e)), yb: B → Leaves_so(outs, k, ys, Native::Goes(D, outs, ts, b)(e)), way: Bool, sees: Native::look(e, c) = way): Taken(way, A, B) → Leaves_so(outs, k, ys, Native::Goes(D, outs, ts, Code::branch(outs, ts, c, a, b))(e)) {
+            theorem branch_typed(
+                D: Does, outs: Ways, ts: Scope, e: Env(ts), k: ℕ, ys: List<Value>, c: Native::Place(ts, Ty::bit),
+                a, b: Code(outs, ts), A, B: Sort,
+                ya: A → Leaves_so(outs, k, ys, Native::Goes(D, outs, ts, a)(e)),
+                yb: B → Leaves_so(outs, k, ys, Native::Goes(D, outs, ts, b)(e)),
+                way: Bool,
+                sees: Native::look(e, c) = way,
+            ):
+                Taken(way, A, B) → Leaves_so(outs, k, ys, Native::Goes(D, outs, ts, Code::branch(outs, ts, c, a, b))(e))
+            {
                 match way {
                     true => λ h => {
                         let x := ya(h);
@@ -210,21 +302,31 @@ namespace Native {
                     false => λ h => {
                         let x := yb(h);
                         ⟨x.witness, (x.proof.fst, carry(λ(t: Bool) => Taken(t, Native::Goes(D, outs, ts, a)(e, x.witness), Native::Goes(D, outs, ts, b)(e, x.witness)), _, _, sees.symm, x.proof.snd))⟩
-                    }
+                    },
                 }
             }
 
-            theorem block_typed(D: Does, outs: Ways, ts: Scope, us: List<Ty>, e: Env(ts), a: Code([us, ..outs], ts), b: Code(outs, Table::push_all(us)(ts)), k: ℕ, ys, zs: List<Value>, On: Table<Value> → Sort, then: (v: Vals(us)) → On((push_vals(us)(ts, e, v)).vals) → Leaves_so(outs, k, ys, Native::Goes(D, outs, Table::push_all(us)(ts), b)(push_vals(us)(ts, e, v))), j: ℕ): Leaves_so([us, ..outs], j, zs, Native::Goes(D, [us, ..outs], ts, a)(e)) → Then(j, On(Table::push_all(zs)(e.vals)), k, ys, zs) → Leaves_so(outs, k, ys, Native::Goes(D, outs, ts, Code::block(outs, ts, us, a, b))(e)) {
+            theorem block_typed(
+                D: Does, outs: Ways, ts: Scope, us: List<Ty>, e: Env(ts), a: Code([us, ..outs], ts),
+                b: Code(outs, Table::push_all(us)(ts)), k: ℕ, ys, zs: List<Value>, On: Table<Value> → Sort,
+                then: (v: Vals(us)) → On(push_vals(us)(ts, e, v).vals) → Leaves_so(outs, k, ys, Native::Goes(D, outs, Table::push_all(us)(ts), b)(push_vals(us)(ts, e, v))),
+                j: ℕ,
+            ):
+                Leaves_so([us, ..outs], j, zs, Native::Goes(D, [us, ..outs], ts, a)(e))
+                    → Then(j, On(Table::push_all(zs)(e.vals)), k, ys, zs)
+                    → Leaves_so(outs, k, ys, Native::Goes(D, outs, ts, Code::block(outs, ts, us, a, b))(e))
+            {
                 match j {
                     0 => λ x on => {
                         let v := way_first(x.witness, zs, x.proof.fst);
-                        let more := then(v.witness, carry(On, _, _, pushed_vals(us)(ts, e, v.witness).trans(mapped(λ(zs: List<Value>) => Table::push_all(zs)(e.vals), v.proof.snd)), on));
+                        let more :=
+                            then(v.witness, carry(On, _, _, pushed_vals(us)(ts, e, v.witness).trans(mapped(λ(zs: List<Value>) => Table::push_all(zs)(e.vals), v.proof.snd)), on));
                         ⟨more.witness, (more.proof.fst, ⟨Inl(v.witness), (carry(Native::Goes(D, [us, ..outs], ts, a)(e), _, _, v.proof.fst, x.proof.snd), more.proof.snd)⟩)⟩
                     },
                     j + 1 => λ x on => {
                         let y := way_later(x.witness, j, zs, x.proof.fst);
                         ⟨y.witness, (y.proof.snd.trans(both_same(on.fst.symm, on.snd.symm)), ⟨Inr(y.witness), (carry(Native::Goes(D, [us, ..outs], ts, a)(e), _, _, y.proof.fst, x.proof.snd), Refl())⟩)⟩
-                    }
+                    },
                 }
             }
 
@@ -235,7 +337,8 @@ namespace Native {
                         let f := Option::bind_split(_, _, _, is);
                         let p := Option::map_split(_, _, _, f.proof.right);
                         let v := Native::read(f.witness.us, e)(p.witness);
-                        let same_ := Option::some_inj(_, _, places_there(e, f.witness.us)(xs, p.witness, p.proof.left).symm.trans(h.snd));
+                        let same_ :=
+                            Option::some_inj(_, _, places_there(e, f.witness.us)(xs, p.witness, p.proof.left).symm.trans(h.snd));
                         carry(λ(d: Code(outs, ts)) => ∃ r: Left(outs), (returned(outs)(r) = (k, ys)) × Native::Goes(D, outs, ts, d)(e, r), _, _, p.proof.right, ⟨leave(outs, f.witness.us, f.witness.at)(v), (Eq::trans(label_there(outs)(l, f.witness, f.proof.left, v), both_same(h.fst, same_)), Refl())⟩)
                     },
                     set(o, xs, rest_) with (rest) => λ outs ts d is e k ys h => {
@@ -243,37 +346,46 @@ namespace Native {
                         let q := Option::map_split(_, _, _, p.proof.right);
                         let us := native::op::Native::takes(o);
                         let v := Native::read(us, e)(p.witness);
-                        let same_: v = h.witness := listed_inj(us)(_, _, Option::some_inj(_, _, Eq::trans(places_there(e, us)(xs, p.witness, p.proof.left), h.proof.fst.fst)));
-                        let on := carry(λ(v: Vals(us)) => native::op::Native::Fine(o)(v) × Raw_goes(D, rest_)(e.vals.push(Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(v))), k, ys), _, _, same_.symm, (h.proof.fst.snd, h.proof.snd));
-                        let more := rest(outs, ts.push(native::op::Native::gives(o)), q.witness, q.proof.left, Native::push(e, native::op::Native::compute(o)(v)), k, ys, on.snd);
+                        let same_: v = h.witness :=
+                            listed_inj(us)(_, _, Option::some_inj(_, _, Eq::trans(places_there(e, us)(xs, p.witness, p.proof.left), h.proof.fst.fst)));
+                        let on :=
+                            carry(λ(v: Vals(us)) => native::op::Native::Fine(o)(v) × Raw_goes(D, rest_)(e.vals.push(Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(v))), k, ys), _, _, same_.symm, (h.proof.fst.snd, h.proof.snd));
+                        let more :=
+                            rest(outs, ts.push(native::op::Native::gives(o)), q.witness, q.proof.left, Native::push(e, native::op::Native::compute(o)(v)), k, ys, on.snd);
                         carry(λ(d: Code(outs, ts)) => Exists<Left(outs)>(λ r => (returned(outs)(r) = (k, ys)) × Native::Goes(D, outs, ts, d)(e, r)), _, _, q.proof.right, ⟨more.witness, (more.proof.fst, (on.fst, more.proof.snd))⟩)
                     },
                     branch(c, _, _) with (yes, no) => λ outs ts d is e k ys h => {
                         let p := Option::bind_split(_, _, _, is);
                         let a := Option::bind_split(_, _, _, p.proof.right);
                         let b := Option::map_split(_, _, _, a.proof.right);
-                        let sees := Value::inj(Ty::bit, _, _, Option::some_inj(_, _, place_there(e, c, p.witness, p.proof.left).symm.trans(h.proof.fst)));
+                        let sees :=
+                            Value::inj(Ty::bit, _, _, Option::some_inj(_, _, place_there(e, c, p.witness, p.proof.left).symm.trans(h.proof.fst)));
                         carry(λ(d: Code(outs, ts)) => ∃ r: Left(outs), (returned(outs)(r) = (k, ys)) × Native::Goes(D, outs, ts, d)(e, r), _, _, b.proof.right, branch_typed(D, outs, ts, e, k, ys, p.witness, a.witness, b.witness, _, _, yes(outs, ts, a.witness, a.proof.left, e, k, ys), no(outs, ts, b.witness, b.proof.left, e, k, ys), h.witness, sees)(h.proof.snd))
                     },
                     block(us, _, then_) with (first, then) => λ outs ts d is e k ys h => {
                         let a := Option::bind_split(_, _, _, is);
                         let b := Option::map_split(_, _, _, a.proof.right);
-                        let x := first([us, ..outs], ts, a.witness, a.proof.left, e, h.witness, h.proof.witness, h.proof.proof.fst);
+                        let x :=
+                            first([us, ..outs], ts, a.witness, a.proof.left, e, h.witness, h.proof.witness, h.proof.proof.fst);
                         carry(λ(d: Code(outs, ts)) => ∃ r: Left(outs), (returned(outs)(r) = (k, ys)) × Native::Goes(D, outs, ts, d)(e, r), _, _, b.proof.right, block_typed(D, outs, ts, us, e, a.witness, b.witness, k, ys, h.proof.witness, λ t => Raw_goes(D, then_)(t, k, ys), λ v => then(outs, Table::push_all(us)(ts), b.witness, b.proof.left, push_vals(us)(ts, e, v), k, ys), h.witness)(x, h.proof.proof.snd))
                     },
                     repeat(us, start_, body_) with (body) => λ outs ts d is e k ys h => {
                         let p := Option::bind_split(_, _, _, is);
                         let b := Option::map_split(_, _, _, p.proof.right);
                         let v := Native::read(us, e)(p.witness);
-                        let same_ := Option::some_inj(_, _, places_there(e, us)(start_, p.witness, p.proof.left).symm.trans(h.proof.fst));
+                        let same_ :=
+                            Option::some_inj(_, _, places_there(e, us)(start_, p.witness, p.proof.left).symm.trans(h.proof.fst));
                         let one: (s: Vals(us)) → (j: ℕ) → (zs: List<Value>) → One_round(Raw_goes(D, body_), e.vals, listed(us)(s), match j {
                             0 => Inl(zs),
-                            j + 1 => Inr((j, zs))
+                            j + 1 => Inr((j, zs)),
                         }) → Leaves_so([us, ..outs], j, zs, Native::Goes(D, [us, ..outs], Table::push_all(us)(ts), b.witness)(push_vals(us)(ts, e, s))) := λ s j zs => match j {
-                            0 => λ h => body([us, ..outs], Table::push_all(us)(ts), b.witness, b.proof.left, push_vals(us)(ts, e, s), 0, zs, carry(λ(t: Table<Value>) => Raw_goes(D, body_)(t, 0, zs), _, _, pushed_vals(us)(ts, e, s), h)),
-                            j + 1 => λ h => body([us, ..outs], Table::push_all(us)(ts), b.witness, b.proof.left, push_vals(us)(ts, e, s), Succ(j), zs, carry(λ(t: Table<Value>) => Raw_goes(D, body_)(t, Succ(j), zs), _, _, pushed_vals(us)(ts, e, s), h))
+                            0 =>
+                                λ h => body([us, ..outs], Table::push_all(us)(ts), b.witness, b.proof.left, push_vals(us)(ts, e, s), 0, zs, carry(λ(t: Table<Value>) => Raw_goes(D, body_)(t, 0, zs), _, _, pushed_vals(us)(ts, e, s), h)),
+                            j + 1 =>
+                                λ h => body([us, ..outs], Table::push_all(us)(ts), b.witness, b.proof.left, push_vals(us)(ts, e, s), Succ(j), zs, carry(λ(t: Table<Value>) => Raw_goes(D, body_)(t, Succ(j), zs), _, _, pushed_vals(us)(ts, e, s), h)),
                         };
-                        let go := rounds_typed(us, outs, One_round(Raw_goes(D, body_), e.vals), λ s x => Native::Goes(D, [us, ..outs], Table::push_all(us)(ts), b.witness)(push_vals(us)(ts, e, s), x), one, h.witness, (k, ys), h.proof.snd, v, same_);
+                        let go :=
+                            rounds_typed(us, outs, One_round(Raw_goes(D, body_), e.vals), λ s x => Native::Goes(D, [us, ..outs], Table::push_all(us)(ts), b.witness)(push_vals(us)(ts, e, s), x), one, h.witness, (k, ys), h.proof.snd, v, same_);
                         carry(λ(d: Code(outs, ts)) => ∃ r: Left(outs), (returned(outs)(r) = (k, ys)) × Native::Goes(D, outs, ts, d)(e, r), _, _, b.proof.right, go)
                     },
                     call(f, xs, to) => λ outs ts d is e k ys h => {
@@ -282,10 +394,11 @@ namespace Native {
                         let v := Native::read(f.params, e)(p.witness);
                         let does_ := h.proof.proof.snd;
                         let x := does_.proof.witness;
-                        let same_: does_.witness = v := listed_inj(f.params)(_, _, does_.proof.proof.fst.fst.trans(Option::some_inj(_, _, Eq::trans(h.proof.proof.fst.fst, places_there(e, f.params)(xs, p.witness, p.proof.left)))));
+                        let same_: does_.witness = v :=
+                            listed_inj(f.params)(_, _, does_.proof.proof.fst.fst.trans(Option::some_inj(_, _, Eq::trans(h.proof.proof.fst.fst, places_there(e, f.params)(xs, p.witness, p.proof.left)))));
                         let did := carry(λ(v: Vals(f.params)) => D(f, v, x), _, _, same_, does_.proof.proof.snd);
                         carry(λ(d: Code(outs, ts)) => ∃ r: Left(outs), (returned(outs)(r) = (k, ys)) × Native::Goes(D, outs, ts, d)(e, r), _, _, ls.proof.right, ⟨route(outs, f.ways)(ls.witness, x), (routes_there(outs, f.ways)(to, ls.witness, ls.proof.left, x, h.witness, k, ys, does_.proof.proof.fst.snd, h.proof.proof.fst.snd), ⟨x, (did, Refl())⟩)⟩)
-                    }
+                    },
                 }
             }
         }

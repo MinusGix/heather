@@ -13,7 +13,7 @@ fn crc_entry(k: ℕ) → u32 {
     c
 }
 
-fn crc_table → List<u32> { (256.range()).map(crc_entry) }
+fn crc_table → List<u32> { 256.range().map(crc_entry) }
 
 fn crc32(xs: List<u8>) → u32 {
     let mut crc: u32 := BitVec::all_ones;
@@ -33,4 +33,6 @@ fn crc32_lent(table: List<u32>, xs: List<u8>, full: 256 <= table.len()) → u32 
 }
 
 // With the table that `crc_table` computes, the two are the same function.
-theorem crc32_lent_same(xs: List<u8>, full: 256 <= crc_table.len()): crc32_lent(crc_table, xs, full) = crc32(xs) { Refl() }
+theorem crc32_lent_same(xs: List<u8>, full: 256 <= crc_table.len()): crc32_lent(crc_table, xs, full) = crc32(xs) {
+    Refl()
+}

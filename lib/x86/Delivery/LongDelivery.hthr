@@ -33,7 +33,9 @@ namespace Delivery {
     }
 
     // The first half may be checked before the second is read.
-    fn readGate(e: Interrupt) → Sem(Descriptor × Descriptor) { Order::inTurn(Choice::systemChecksReorder, { Delivery::admitGate(e, e.faultCode(ErrorIndex::gate(e.vector())), (<- gateHalf(e, 0))) }, gateHalf(e, 1)) }
+    fn readGate(e: Interrupt) → Sem(Descriptor × Descriptor) {
+        Order::inTurn(Choice::systemChecksReorder, { Delivery::admitGate(e, e.faultCode(ErrorIndex::gate(e.vector())), (<- gateHalf(e, 0))) }, gateHalf(e, 1))
+    }
 
     fn handlerStack(e: Interrupt, gate: Gate, cpl: Bits(2)) → Sem(Bits(64)) {
         let r <- Sem::regs;
@@ -43,14 +45,16 @@ namespace Delivery {
     // The table has eight 8-byte entries, indexed by the number of the dedicated stack.
     fn handlerShadow(gate: Gate) → Sem(Option<Bits(64)>) {
         let r <- Sem::regs;
-        let entry: SystemTable := SystemTable(base = r.cet.isstAddr + Bits::zext(64, gate.stack.append(bv(0, 3))), limit = bv(7, 32));
+        let entry: SystemTable :=
+            SystemTable(base = r.cet.isstAddr + Bits::zext(64, gate.stack.append(bv(0, 3))), limit = bv(7, 32));
         if bne(gate.stack, bv(0, 3)) { Sem::pure(Some((<- entry.read(64, 0, Exception::generalProtection(ErrorCode::zero))))) } else { Sem::pure(None) }
     }
 
     // The manuals give different error codes. SDM 2A INT n, APM 3 INT.
     fn badStack(namesStack: Bool, e: Interrupt) → Sem(Unit) {
         let ss := (<- Sem::regs).ss.selector;
-        let named := if (<- Sem::usually(Choice::errorCodeFree, namesStack)) { ErrorIndex::segment(ss) } else { ErrorIndex::none };
+        let named :=
+            if (<- Sem::usually(Choice::errorCodeFree, namesStack)) { ErrorIndex::segment(ss) } else { ErrorIndex::none };
         Sem::raise(Exception::stackFault(ErrorCode(index = named, external = e.setsExt() && (! (<- Sem::shows(Choice::badStackInternal))))))
     }
 
@@ -70,7 +74,8 @@ namespace Delivery {
         let badTarget := ! Segmentation::canonical(r, gate.target);
         // The handler's stack is aligned down to 16 bytes.
         let top := (sp & (bv(15, 64).complement())) - Bits::ofNat(64, 8 * words.length());
-        let refused := badStack(bne(gate.stack, bv(0, 3)) && beq(cpl, r.cpl) && (<- Sem::quirk(Quirk::istFaultNamesSs)), e);
+        let refused :=
+            badStack(bne(gate.stack, bv(0, 3)) && beq(cpl, r.cpl) && (<- Sem::quirk(Quirk::istFaultNamesSs)), e);
         <- Sem::whenShownIf(Choice::stackTopChecked, ! Segmentation::canonical(r, sp), refused);
         <- SegmentLoad::setCode(cs, cpl);
         <- Delivery::saveFrames(e, frame.interrupted(r), Size::b64, handlerShadow(gate), Delivery::writeWords(Gate::framePrivilege(false, cpl), refused, top, words, Sem::raiseIf(badTarget, targetFault)));

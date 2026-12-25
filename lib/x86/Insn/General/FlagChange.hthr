@@ -17,7 +17,7 @@ import x86::Syntax::General;
 inductive FlagChange {
     exact(set: Flags → Flags),
     // Some flags are undefined; `u` is the processor's function from the operands to them.
-    leaving(set: Flags → Flags, undefined: List<Flag>, u: ChipResult, n: ℕ, operands: List<Bits(n)>)
+    leaving(set: Flags → Flags, undefined: List<Flag>, u: ChipResult, n: ℕ, operands: List<Bits(n)>),
 }
 
 namespace FlagChange {
@@ -27,7 +27,7 @@ namespace FlagChange {
             leaving(set, undefined, u, _, operands) => {
                 <- Registers::setFlags(set);
                 Registers::undefine(u, operands, undefined)
-            }
+            },
         }
     }
 }
@@ -36,11 +36,13 @@ namespace FlagEffect {
     fn write(change: FlagChange, y: FlagEffect) → Sem(Unit) {
         match y {
             set => change.write(),
-            keep => Sem::pure(())
+            keep => Sem::pure(()),
         }
     }
 }
 
 namespace FlagChange {
-    fn undefinedFlags({ n: ℕ }, u: ChipResult, operands: List<Bits(n)>) → FlagChange { FlagChange::leaving(λ x => x, [Flag::cf, Flag::pf, Flag::af, Flag::zf, Flag::sf, Flag::of], u, _, operands) }
+    fn undefinedFlags({ n: ℕ }, u: ChipResult, operands: List<Bits(n)>) → FlagChange {
+        FlagChange::leaving(λ x => x, [Flag::cf, Flag::pf, Flag::af, Flag::zf, Flag::sf, Flag::of], u, _, operands)
+    }
 }

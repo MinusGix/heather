@@ -3,7 +3,7 @@ import rules;
 fn both(a, b: Bool) → Bool {
     match a {
         False => False,
-        True => b
+        True => b,
     }
 }
 
@@ -15,7 +15,8 @@ fn k0_expr_levels_within(max_lvl: ℕ, e: K0Expr) → Bool {
         K0Empty(l) => leb(l, max_lvl),
         K0SEmpty(l) => leb(l, max_lvl),
         K0Wf(l, a, b) with (iha, ihb) => both(both(k0_nat_ltb(l, max_lvl), iha), ihb),
-        K0Supf(l, a, b, c, d) with (iha, ihb, ihc, ihd) => both(both(both(both(k0_nat_ltb(l, max_lvl), iha), ihb), ihc), ihd),
+        K0Supf(l, a, b, c, d) with (iha, ihb, ihc, ihd) =>
+            both(both(both(both(k0_nat_ltb(l, max_lvl), iha), ihb), ihc), ihd),
         K0Var(_) => True,
         K0Const(_) => True,
         K0Nat => True,
@@ -55,27 +56,34 @@ fn k0_expr_levels_within(max_lvl: ℕ, e: K0Expr) → Bool {
 fn k0_decl_levels_within(m: ℕ, d: K0Decl) → Bool {
     both(k0_expr_levels_within(m, d.ty), match d.body {
         None => True,
-        Some(b) => k0_expr_levels_within(m, b)
+        Some(b) => k0_expr_levels_within(m, b),
     })
 }
 
 theorem raiseZero(d, i: ℕ, p: Or::<i < d, d <= i>): chooseLt(i, d, K0Var(i), K0Var(i), p) = K0Var(i) {
     match p {
         Inl(_) => Refl(),
-        Inr(_) => Refl()
+        Inr(_) => Refl(),
     }
 }
 
-theorem k0_lift_zero(e: K0Expr, c: ℕ): k0_lift(e, 0, c) = e { k0_traverse_id(raise(0), λ(d, i: ℕ) => raiseZero(d, i, lt_or_ge(i, d)), e, c) }
+theorem k0_lift_zero(e: K0Expr, c: ℕ): k0_lift(e, 0, c) = e {
+    k0_traverse_id(raise(0), λ(d, i: ℕ) => raiseZero(d, i, lt_or_ge(i, d)), e, c)
+}
 
-theorem k0_env_get_push_eq(env: List<Option<K0Decl>>, slot: Option<K0Decl>): k0_env_get(k0_env_push(env, slot), len(env)) = slot {
+theorem k0_env_get_push_eq(env: List<Option<K0Decl>>, slot: Option<K0Decl>):
+    k0_env_get(k0_env_push(env, slot), len(env)) = slot
+{
     match env {
         [] => Refl(),
-        [x, ..xs] with (ih) => ih
+        [x, ..xs] with (ih) => ih,
     }
 }
 
-theorem k0_env_get_push_lt(env: List<Option<K0Decl>>, slot: Option<K0Decl>, i: ℕ, h: i < len(env)): k0_env_get(k0_env_push(env, slot), i) = k0_env_get(env, i) {
+theorem k0_env_get_push_lt(
+    env: List<Option<K0Decl>>, slot: Option<K0Decl>, i: ℕ,
+    h: i < len(env),
+): k0_env_get(k0_env_push(env, slot), i) = k0_env_get(env, i) {
     match env generalizing (i, h) {
         [] => impossible(i, 0, h, nn(i)),
         [x, ..xs] with (ih) => match i {
@@ -85,7 +93,10 @@ theorem k0_env_get_push_lt(env: List<Option<K0Decl>>, slot: Option<K0Decl>, i: �
     }
 }
 
-theorem k0_env_get_push_gt(env: List<Option<K0Decl>>, slot: Option<K0Decl>, i: ℕ, h: len(env) < i): k0_env_get(k0_env_push(env, slot), i) = None {
+theorem k0_env_get_push_gt(
+    env: List<Option<K0Decl>>, slot: Option<K0Decl>, i: ℕ,
+    h: len(env) < i,
+): k0_env_get(k0_env_push(env, slot), i) = None {
     match env generalizing (i, h) {
         [] => match i {
             0 => impossible(0, 0, h, sameLe(0)),
@@ -101,7 +112,7 @@ theorem k0_env_get_push_gt(env: List<Option<K0Decl>>, slot: Option<K0Decl>, i: �
 fn append<A>(xs, ys: List<A>) → List<A> {
     match xs {
         [] => ys,
-        [x, ..rest] with (ih) => [x, ..ih]
+        [x, ..rest] with (ih) => [x, ..ih],
     }
 }
 
@@ -110,7 +121,7 @@ fn prefix<A>(xs: List<A>, n: ℕ) → List<A> {
         [] => [],
         [x, ..rest] with (ih) => match n {
             0 => [],
-            i + 1 => [x, ..ih(i)]
+            i + 1 => [x, ..ih(i)],
         },
     }
 }
@@ -120,7 +131,7 @@ theorem k0_list_take_append_le<A>(xs, ys: List<A>, i: ℕ, h: i <= len(xs)): pre
         [] => match i {
             0 => match ys {
                 [] => Refl(),
-                [z, ..zs] => Refl()
+                [z, ..zs] => Refl(),
             },
             j + 1 => impossible(0, Succ(j), up(0, j, nn(j)), h),
         },
@@ -142,34 +153,60 @@ theorem k0_nat_lt_dec(a, b: ℕ): Or::<a < b, b <= a> { lt_or_ge(a, b) }
 
 theorem toNext(i: ℕ): i <= Succ(i) { omega() }
 
-theorem k0_env_take_push_lt(env: K0Env, slot: Option<K0Decl>, i: ℕ, h: i < len(env)): take(k0_env_push(env, slot), i) = take(env, i) { k0_list_take_append_le(env, [slot], i, below(i, Succ(i), len(env), toNext(i), h)) }
+theorem k0_env_take_push_lt(
+    env: K0Env, slot: Option<K0Decl>, i: ℕ,
+    h: i < len(env),
+): take(k0_env_push(env, slot), i) = take(env, i) {
+    k0_list_take_append_le(env, [slot], i, below(i, Succ(i), len(env), toNext(i), h))
+}
 
-theorem k0_env_take_push_eq(env: K0Env, slot: Option<K0Decl>): take(k0_env_push(env, slot), len(env)) = env { trans<K0Env>(k0_list_take_append_le(env, [slot], len(env), sameLe(len(env))), k0_list_take_all(env)) }
+theorem k0_env_take_push_eq(env: K0Env, slot: Option<K0Decl>): take(k0_env_push(env, slot), len(env)) = env {
+    trans<K0Env>(k0_list_take_append_le(env, [slot], len(env), sameLe(len(env))), k0_list_take_all(env))
+}
 
 theorem k0_option_some_inj<A>(a, b: A, h: Some(a) = Some(b)): a = b {
-    cong_fn<Option<A>, A>(λ(o: Option<A>) => match o {
-        None => a,
-        Some(x) => x
-    }, h)
+    cong_fn<Option<A>, A>(
+        λ(o: Option<A>) => match o {
+            None => a,
+            Some(x) => x,
+        },
+        h,
+    )
 }
 
 // A slot property sees exactly the prefix preceding that slot.
-fn Slots(P: K0Env → K0Decl → Sort, env: K0Env) → Sort { (i: ℕ, d: K0Decl) → k0_env_get(env, i) = Some(d) → P(take(env, i), d) }
+fn Slots(P: K0Env → K0Decl → Sort, env: K0Env) → Sort {
+    (i: ℕ, d: K0Decl) → k0_env_get(env, i) = Some(d) → P(take(env, i), d)
+}
 
-theorem oldSlot(P: K0Env → K0Decl → Sort, env: K0Env, slot: Option<K0Decl>, wf: Slots(P, env), i: ℕ, d: K0Decl, get: k0_env_get(k0_env_push(env, slot), i) = Some(d), lt: i < len(env)): P(take(k0_env_push(env, slot), i), d) {
+theorem oldSlot(
+    P: K0Env → K0Decl → Sort, env: K0Env, slot: Option<K0Decl>,
+    wf: Slots(P, env),
+    i: ℕ, d: K0Decl,
+    get: k0_env_get(k0_env_push(env, slot), i) = Some(d),
+    lt: i < len(env),
+): P(take(k0_env_push(env, slot), i), d) {
     let eq := k0_env_take_push_lt(env, slot, i, lt);
     let ok := trans<Option<K0Decl>>(sym<Option<K0Decl>>(k0_env_get_push_lt(env, slot, i, lt)), get);
     J(λ(xs: K0Env, p: take(env, i) = xs) => P(xs, d), wf(i, d, ok), sym<K0Env>(eq))
 }
 
-theorem newSlot(P: K0Env → K0Decl → Sort, env: K0Env, slot: Option<K0Decl>, d: K0Decl, fresh: (x: K0Decl) → slot = Some(x) → P(env, x), get: k0_env_get(k0_env_push(env, slot), len(env)) = Some(d)): P(take(k0_env_push(env, slot), len(env)), d) {
+theorem newSlot(
+    P: K0Env → K0Decl → Sort, env: K0Env, slot: Option<K0Decl>, d: K0Decl,
+    fresh: (x: K0Decl) → slot = Some(x) → P(env, x),
+    get: k0_env_get(k0_env_push(env, slot), len(env)) = Some(d),
+): P(take(k0_env_push(env, slot), len(env)), d) {
     let ok := trans<Option<K0Decl>>(sym<Option<K0Decl>>(k0_env_get_push_eq(env, slot)), get);
     J(λ(xs: K0Env, p: env = xs) => P(xs, d), fresh(d, ok), sym<K0Env>(k0_env_take_push_eq(env, slot)))
 }
 
 theorem antisym(a, b: ℕ, h: a <= b, q: b <= a): a = b { omega() }
 
-theorem pushSlots(P: K0Env → K0Decl → Sort, env: K0Env, slot: Option<K0Decl>, wf: Slots(P, env), fresh: (x: K0Decl) → slot = Some(x) → P(env, x)): Slots(P, k0_env_push(env, slot)) {
+theorem pushSlots(
+    P: K0Env → K0Decl → Sort, env: K0Env, slot: Option<K0Decl>,
+    wf: Slots(P, env),
+    fresh: (x: K0Decl) → slot = Some(x) → P(env, x),
+): Slots(P, k0_env_push(env, slot)) {
     λ(i: ℕ, d: K0Decl, get: k0_env_get(k0_env_push(env, slot), i) = Some(d)) => match lt_or_ge(i, len(env)) {
         Inl(h) => oldSlot(P, env, slot, wf, i, d, get, h),
         Inr(h) => match lt_or_ge(len(env), i) {
@@ -179,20 +216,29 @@ theorem pushSlots(P: K0Env → K0Decl → Sort, env: K0Env, slot: Option<K0Decl>
             },
             Inr(q) => {
                 let eq := antisym(len(env), i, h, q);
-                let step := J(λ(j: ℕ, p: len(env) = j) => k0_env_get(k0_env_push(env, slot), j) = Some(d) → P(take(k0_env_push(env, slot), j), d), newSlot(P, env, slot, d, fresh), eq);
+                let step :=
+                    J(λ(j: ℕ, p: len(env) = j) => k0_env_get(k0_env_push(env, slot), j) = Some(d) → P(take(k0_env_push(env, slot), j), d), newSlot(P, env, slot, d, fresh), eq);
                 step(get)
             },
         },
     }
 }
 
-theorem emptySlots(P: K0Env → K0Decl → Sort): Slots(P, []) { λ(i: ℕ, d: K0Decl, get: k0_env_get([], i) = Some(d)) => ElimEmpty(λ(z: Empty) => P(take([], i), d), clash(d, get)) }
+theorem emptySlots(P: K0Env → K0Decl → Sort): Slots(P, []) {
+    λ(i: ℕ, d: K0Decl, get: k0_env_get([], i) = Some(d)) => ElimEmpty(λ(z: Empty) => P(take([], i), d), clash(d, get))
+}
 
-theorem pushOne(P: K0Env → K0Decl → Sort, env: K0Env, d: K0Decl, wf: Slots(P, env), ok: P(env, d)): Slots(P, k0_env_push(env, Some(d))) { pushSlots(P, env, Some(d), wf, λ(x: K0Decl, h: Some(d) = Some(x)) => J(λ(a: K0Decl, p: d = a) => P(env, a), ok, k0_option_some_inj(d, x, h))) }
+theorem pushOne(
+    P: K0Env → K0Decl → Sort, env: K0Env, d: K0Decl,
+    wf: Slots(P, env),
+    ok: P(env, d),
+): Slots(P, k0_env_push(env, Some(d))) {
+    pushSlots(P, env, Some(d), wf, λ(x: K0Decl, h: Some(d) = Some(x)) => J(λ(a: K0Decl, p: d = a) => P(env, a), ok, k0_option_some_inj(d, x, h)))
+}
 
 struct Defined(d: K0Decl) {
     body: K0Expr,
-    eq: d.body = Some(body)
+    eq: d.body = Some(body),
 }
 
 fn hasBody(env: K0Env, d: K0Decl) → Sort { Defined(d) }
@@ -209,11 +255,26 @@ theorem k0_strict_env_wf_nil: K0StrictEnvWF([]) { ⟨k0_env_wf_nil, emptySlots(h
 
 theorem k0_strict_env_wf_le3_nil: K0StrictEnvWFLe3([]) { ⟨k0_strict_env_wf_nil, emptySlots(level3)⟩ }
 
-theorem k0_env_wf_push_none(env: K0Env, wf: K0EnvWF(env)): K0EnvWF(k0_env_push(env, None)) { pushSlots(TypedDecl, env, None, wf, λ(x: K0Decl, h: None<K0Decl> = Some(x)) => ElimEmpty(λ(z: Empty) => TypedDecl(env, x), clash(x, h))) }
+theorem k0_env_wf_push_none(env: K0Env, wf: K0EnvWF(env)): K0EnvWF(k0_env_push(env, None)) {
+    pushSlots(TypedDecl, env, None, wf, λ(x: K0Decl, h: None<K0Decl> = Some(x)) => ElimEmpty(λ(z: Empty) => TypedDecl(env, x), clash(x, h)))
+}
 
-theorem k0_env_wf_push_decl(env: K0Env, d: K0Decl, l: ℕ, wf: K0EnvWF(env), ty: K0HasType(env, [], d.ty, K0Sort(l)), body: (b: K0Expr) → d.body = Some(b) → K0HasType(env, [], b, d.ty)): K0EnvWF(k0_env_push(env, Some(d))) { pushOne(TypedDecl, env, d, wf, TypedDecl::mk(l, ty, body)) }
+theorem k0_env_wf_push_decl(
+    env: K0Env, d: K0Decl, l: ℕ,
+    wf: K0EnvWF(env),
+    ty: K0HasType(env, [], d.ty, K0Sort(l)),
+    body: (b: K0Expr) → d.body = Some(b) → K0HasType(env, [], b, d.ty),
+): K0EnvWF(k0_env_push(env, Some(d))) {
+    pushOne(TypedDecl, env, d, wf, TypedDecl::mk(l, ty, body))
+}
 
-theorem k0_strict_env_wf_push_def(env: K0Env, d: K0Decl, l: ℕ, b: K0Expr, wf: K0StrictEnvWF(env), ty: K0HasType(env, [], d.ty, K0Sort(l)), eq: d.body = Some(b), body: K0HasType(env, [], b, d.ty)): K0StrictEnvWF(k0_env_push(env, Some(d))) {
+theorem k0_strict_env_wf_push_def(
+    env: K0Env, d: K0Decl, l: ℕ, b: K0Expr,
+    wf: K0StrictEnvWF(env),
+    ty: K0HasType(env, [], d.ty, K0Sort(l)),
+    eq: d.body = Some(b),
+    body: K0HasType(env, [], b, d.ty),
+): K0StrictEnvWF(k0_env_push(env, Some(d))) {
     let valid := λ(x: K0Expr, p: d.body = Some(x)) => {
         let same := k0_option_some_inj(b, x, trans<Option<K0Expr>>(sym<Option<K0Expr>>(eq), p));
         J(λ(a: K0Expr, q: b = a) => K0HasType(env, [], a, d.ty), body, same)
@@ -221,4 +282,13 @@ theorem k0_strict_env_wf_push_def(env: K0Env, d: K0Decl, l: ℕ, b: K0Expr, wf: 
     ⟨k0_env_wf_push_decl(env, d, l, wf.left, ty, valid), pushOne(hasBody, env, d, wf.right, Defined::mk(b, eq))⟩
 }
 
-theorem k0_strict_env_wf_le3_push_def(env: K0Env, d: K0Decl, l: ℕ, b: K0Expr, wf: K0StrictEnvWFLe3(env), ty: K0HasType(env, [], d.ty, K0Sort(l)), eq: d.body = Some(b), body: K0HasType(env, [], b, d.ty), levels: k0_decl_levels_within(3, d) = True): K0StrictEnvWFLe3(k0_env_push(env, Some(d))) { ⟨k0_strict_env_wf_push_def(env, d, l, b, wf.left, ty, eq, body), pushOne(level3, env, d, wf.right, levels)⟩ }
+theorem k0_strict_env_wf_le3_push_def(
+    env: K0Env, d: K0Decl, l: ℕ, b: K0Expr,
+    wf: K0StrictEnvWFLe3(env),
+    ty: K0HasType(env, [], d.ty, K0Sort(l)),
+    eq: d.body = Some(b),
+    body: K0HasType(env, [], b, d.ty),
+    levels: k0_decl_levels_within(3, d) = True,
+): K0StrictEnvWFLe3(k0_env_push(env, Some(d))) {
+    ⟨k0_strict_env_wf_push_def(env, d, l, b, wf.left, ty, eq, body), pushOne(level3, env, d, wf.right, levels)⟩
+}

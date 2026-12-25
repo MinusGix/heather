@@ -15,7 +15,7 @@ import std::number::division;
 export import std::tactic::ground;
 
 struct Matrix<K, m: ℕ, n: ℕ> {
-    items: [K; m * n]
+    items: [K; m * n],
 }
 
 // Row `i` starts at `i * n`.
@@ -34,10 +34,11 @@ fn Matrix::entry<K>({ m, n: ℕ }, A: Matrix<K, m, n>, i, j: ℕ, row: ∥i < m�
 // `A[i, j]`
 instance<K, m: ℕ, n: ℕ> Operator::Index<Matrix<K, m, n>, ℕ × ℕ, K> {
     within := λ A at => at.fst < m ∧ at.snd < n,
-    get := λ A at inside => A.entry(at.fst, at.snd, inside.left, inside.right)
+    get := λ A at inside => A.entry(at.fst, at.snd, inside.left, inside.right),
 }
 
 // # A matrix from its entries
+
 //
 // Everything below this part rests on `build`, `build_at` and `ext`, and not on how the numbers lie in memory.
 
@@ -53,21 +54,27 @@ theorem Matrix::column_of({ m, n, p: ℕ }, inside: p < m * n): p % n < n {
         have nothing: m * 0 = 0 := by ring;
         rw(none, nothing) in inside;
         false_elim(by omega)
-    } else { mod_lt(p, n, by omega) }
+    } else {
+        mod_lt(p, n, by omega)
+    }
 }
 
 namespace Matrix<K>({ m, n: ℕ }) {
     // Each entry is computed once.
-    fn build(f: (i, j: ℕ) → i < m → j < n → K) → Matrix<K, m, n> { Matrix { items: Array::build(λ p inside => f(p / n, p % n, row_of(inside), column_of(inside))) } }
+    fn build(f: (i, j: ℕ) → i < m → j < n → K) → Matrix<K, m, n> {
+        Matrix { items: Array::build(λ p inside => f(p / n, p % n, row_of(inside), column_of(inside))) }
+    }
 
-    theorem build_at({ f: (i, j: ℕ) → i < m → j < n → K }, { i, j: ℕ }, { row: i < m }, { column: j < n }): (Matrix::build(f))[i, j] = f(i, j, row, column) {
+    theorem build_at(
+        { f: (i, j: ℕ) → i < m → j < n → K }, { i, j: ℕ }, { row: i < m }, { column: j < n },
+    ): (Matrix::build(f))[i, j] = f(i, j, row, column) {
         have parts := div_mod_unique(i * n + j, n, i, j, Refl(), column);
         have inside: i * n + j < m * n := place(row, column);
         rw(Matrix::entry);
         calc {
-            (Matrix::build(f)).items[i * n + j] = f((i * n + j) / n, (i * n + j) % n, row_of(inside), column_of(inside)) := Array::build_at,
-            = f(i, (i * n + j) % n, row, column_of(inside)) := same_term(λ k low => f(k, (i * n + j) % n, low, column_of(inside)), parts.left),
-            = f(i, j, row, column) := same_term(λ k low => f(i, k, row, low), parts.right),
+            Matrix::build(f).items[i * n + j] = f((i * n + j) / n, (i * n + j) % n, row_of(inside), column_of(inside)) := Array::build_at,
+            _ = f(i, (i * n + j) % n, row, column_of(inside)) := same_term(λ k low => f(k, (i * n + j) % n, low, column_of(inside)), parts.left),
+            _ = f(i, j, row, column) := same_term(λ k low => f(i, k, row, low), parts.right),
         }
     }
 
@@ -86,28 +93,39 @@ namespace Matrix<K>({ m, n: ℕ }) {
 // # Writing down a matrix
 
 // `[[1, 2, 3], [4, 5, 6]]` where a `Matrix<K, 2, 3>` is expected. Each row is an array of its own, and a row that is too short is an error there.
-fn Matrix::of<K>({ m, n: ℕ }, rows: List<[K; n]>, size: rows.len() = m) → Matrix<K, m, n> { Matrix::build(λ i j row column => rows[i][j]) }
+fn Matrix::of<K>({ m, n: ℕ }, rows: List<[K; n]>, size: rows.len() = m) → Matrix<K, m, n> {
+    Matrix::build(λ i j row column => rows[i][j])
+}
 
 instance<K, m: ℕ, n: ℕ> Operator::FromList<Matrix<K, m, n>, [K; n]> {
     fits := λ rows => rows.len() = m,
-    from_list := λ rows size => Matrix::of(rows, size)
+    from_list := λ rows size => Matrix::of(rows, size),
 }
 
 // The other way: the entries as lists, to look at a result.
-fn Matrix::rows<K>({ m, n: ℕ }, A: Matrix<K, m, n>) → List<List<K>> { List::build(m, λ i row => List::build(n, λ j column => A[i, j])) }
+fn Matrix::rows<K>({ m, n: ℕ }, A: Matrix<K, m, n>) → List<List<K>> {
+    List::build(m, λ i row => List::build(n, λ j column => A[i, j]))
+}
 
 // # The same matrix
 
-fn Matrix::Same<K>({ m, n: ℕ }, same: K → K → Sort, A, B: Matrix<K, m, n>) → Sort { ∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, same(A[i, j], B[i, j]) }
+fn Matrix::Same<K>({ m, n: ℕ }, same: K → K → Sort, A, B: Matrix<K, m, n>) → Sort {
+    ∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, same(A[i, j], B[i, j])
+}
 
 instance<K: Setoid, m: ℕ, n: ℕ> Setoid<Matrix<K, m, n>> {
     same := λ A B => Matrix::Same(K.same, A, B),
     refl := λ A i j _ _ => K.refl,
     symm := λ A B h i j row column => K.symm(h(i, j, row, column)),
-    trans := λ A B C h g i j row column => K.trans(h(i, j, row, column), g(i, j, row, column))
+    trans := λ A B C h g i j row column => K.trans(h(i, j, row, column), g(i, j, row, column)),
 }
 
-fn Matrix::same_or_not<K>({ m, n: ℕ }, { same: K → K → Sort }, test: Decidable<K>(same), A, B: Matrix<K, m, n>) → Matrix::Same(same, A, B) ∨ ¬Matrix::Same(same, A, B) {
+fn Matrix::same_or_not<K>(
+    { m, n: ℕ },
+    { same: K → K → Sort },
+    test: Decidable<K>(same),
+    A, B: Matrix<K, m, n>,
+) → Matrix::Same(same, A, B) ∨ ¬Matrix::Same(same, A, B) {
     match all_below_or_not(n := m, λ i row => all_below_or_not(n := n, λ j column => test(A[i, j], B[i, j]).dec)) {
         Inl(yes) => Inl(λ i j row column => yes(i, row, j, column)),
         Inr(no) => Inr(λ all => no(λ i row j column => all(i, j, row, column))),
@@ -115,32 +133,59 @@ fn Matrix::same_or_not<K>({ m, n: ℕ }, { same: K → K → Sort }, test: Decid
 }
 
 // So `if A ≈ B { … }` compares all entries, and `by decide` proves `A ≈ B` where all are written down.
-inst fn Matrix::test<K>({ m, n: ℕ }, { same: K → K → Sort }, inst test: Decidable<K>(same), { A, B: Matrix<K, m, n> }) → Decide<Matrix::Same(same, A, B)> {
+inst fn Matrix::test<K>(
+    { m, n: ℕ },
+    { same: K → K → Sort },
+    inst test: Decidable<K>(same),
+    { A, B: Matrix<K, m, n> },
+) → Decide<Matrix::Same(same, A, B)> {
     Decide::of(Matrix::same_or_not(test, A, B))
 }
 
-theorem Matrix::entry_congr<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, h: A ≈ B, { i, j: ℕ }, { row: ∥i < m∥ }, { column: ∥j < n∥ }): A.entry(i, j, row, column) ≈ B.entry(i, j, row, column) { h(i, j, row, column) }
+theorem Matrix::entry_congr<K: Setoid>(
+    { m, n: ℕ }, { A, B: Matrix<K, m, n> },
+    h: A ≈ B,
+    { i, j: ℕ }, { row: ∥i < m∥ }, { column: ∥j < n∥ },
+): A.entry(i, j, row, column) ≈ B.entry(i, j, row, column) {
+    h(i, j, row, column)
+}
 
 // So `rw(h)` with `h: A ≈ B` changes `A[i, j]`.
 register rw Matrix::entry_congr;
 
-theorem Matrix::eq_of_same<K: Setoid + Discrete>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, h: A ≈ B): A = B { Matrix::ext(λ i j row column => K.eq_of_same(h(i, j, row, column))) }
+theorem Matrix::eq_of_same<K: Setoid + Discrete>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, h: A ≈ B): A = B {
+    Matrix::ext(λ i j row column => K.eq_of_same(h(i, j, row, column)))
+}
 
 // # Rows, columns and the transpose
 
 namespace Matrix<K>({ m, n: ℕ }) {
     // Rows and columns are both vectors: `A.row(i)[j]` is `A[i, j]`.
-    fn row(A: Matrix<K, m, n>, i: ℕ, inside: ∥i < m∥ := by omega) → Vector<K, n> { Vector::build(λ j column => A[i, j]) }
+    fn row(A: Matrix<K, m, n>, i: ℕ, inside: ∥i < m∥ := by omega) → Vector<K, n> {
+        Vector::build(λ j column => A[i, j])
+    }
 
-    fn column(A: Matrix<K, m, n>, j: ℕ, inside: ∥j < n∥ := by omega) → Vector<K, m> { Vector::build(λ i row => A[i, j]) }
+    fn column(A: Matrix<K, m, n>, j: ℕ, inside: ∥j < n∥ := by omega) → Vector<K, m> {
+        Vector::build(λ i row => A[i, j])
+    }
 
     fn transpose as ᵀ(A: Matrix<K, m, n>) → Matrix<K, n, m> { Matrix::build(λ i j row column => A[j, i]) }
 
-    theorem row_at({ A: Matrix<K, m, n> }, { i, j: ℕ }, { inside: i < m }, { column: j < n }): (A.row(i, inside))[j] = A[i, j] { Vector::build_at }
+    theorem row_at(
+        { A: Matrix<K, m, n> }, { i, j: ℕ }, { inside: i < m }, { column: j < n },
+    ): (A.row(i, inside))[j] = A[i, j] {
+        Vector::build_at
+    }
 
-    theorem column_at({ A: Matrix<K, m, n> }, { i, j: ℕ }, { inside: j < n }, { row: i < m }): (A.column(j, inside))[i] = A[i, j] { Vector::build_at }
+    theorem column_at(
+        { A: Matrix<K, m, n> }, { i, j: ℕ }, { inside: j < n }, { row: i < m },
+    ): (A.column(j, inside))[i] = A[i, j] {
+        Vector::build_at
+    }
 
-    theorem transpose_at({ A: Matrix<K, m, n> }, { i, j: ℕ }, { row: i < n }, { column: j < m }): Aᵀ[i, j] = A[j, i] { Matrix::build_at }
+    theorem transpose_at({ A: Matrix<K, m, n> }, { i, j: ℕ }, { row: i < n }, { column: j < m }): Aᵀ[i, j] = A[j, i] {
+        Matrix::build_at
+    }
 }
 
 theorem Matrix::transpose_congr<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, h: A ≈ B): Aᵀ ≈ Bᵀ {
@@ -152,7 +197,11 @@ theorem Matrix::transpose_congr<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<K, m, n
 
 register rw Matrix::transpose_congr;
 
-theorem Matrix::column_congr<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, h: A ≈ B, { j: ℕ }, { inside: j < n }): A.column(j) ≈ B.column(j) {
+theorem Matrix::column_congr<K: Setoid>(
+    { m, n: ℕ }, { A, B: Matrix<K, m, n> },
+    h: A ≈ B,
+    { j: ℕ }, { inside: j < n },
+): A.column(j) ≈ B.column(j) {
     λ i row => {
         rw(Matrix::column_at, Matrix::column_at);
         h(i, j, row, inside)
@@ -188,11 +237,15 @@ instance<K: AddCommMonoid, m: ℕ, n: ℕ> AddCommMonoid<Matrix<K, m, n>> {
     zero_add := λ A i j row column => {
         rw(Matrix::add, Matrix::zero, Matrix::build_at, Matrix::build_at);
         K.zero_add
-    }
+    },
 }
 
 namespace Matrix<K: AddCommMonoid>({ m, n: ℕ }) {
-    theorem add_at({ A, B: Matrix<K, m, n> }, { i, j: ℕ }, { row: i < m }, { column: j < n }): (A + B)[i, j] = A[i, j] + B[i, j] { Matrix::build_at }
+    theorem add_at(
+        { A, B: Matrix<K, m, n> }, { i, j: ℕ }, { row: i < m }, { column: j < n },
+    ): (A + B)[i, j] = A[i, j] + B[i, j] {
+        Matrix::build_at
+    }
 
     theorem zero_at({ i, j: ℕ }, { row: i < m }, { column: j < n }): (0: Matrix<K, m, n>)[i, j] = 0 { Matrix::build_at }
 }
@@ -204,7 +257,11 @@ fn Matrix::mul as *<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix
 
 // Each proof looks at one entry, `λ i j row column =>`, and there it is a theorem about sums.
 namespace Matrix<K: Semiring>({ m, n, p: ℕ }) {
-    theorem mul_at({ A: Matrix<K, m, n> }, { B: Matrix<K, n, p> }, { i, j: ℕ }, { row: i < m }, { column: j < p }): (A * B)[i, j] = ∑ k < n, A[i, k] * B[k, j] { Matrix::build_at.trans(Refl()) }
+    theorem mul_at(
+        { A: Matrix<K, m, n> }, { B: Matrix<K, n, p> }, { i, j: ℕ }, { row: i < m }, { column: j < p },
+    ): (A * B)[i, j] = ∑ k < n, A[i, k] * B[k, j] {
+        Matrix::build_at.trans(Refl())
+    }
 
     theorem mul_congr({ A, A': Matrix<K, m, n> }, { B, B': Matrix<K, n, p> }, h: A ≈ A', g: B ≈ B'): A * B ≈ A' * B' {
         λ i j row column => {
@@ -246,11 +303,11 @@ namespace Matrix<K: Semiring>({ m, n, p: ℕ }) {
         λ i j row column => calc {
             (A * B * C)[i, j]
                 ≈ ∑ l < p, (A * B)[i, l] * C[l, j] := K.same_of_eq(Matrix::mul_at),
-            ≈ ∑ l < p, ∑ k < n, A[i, k] * B[k, l] * C[l, j] := K.sum_congr(p, λ l y => by rw(Matrix::mul_at, K.sum_mul)),
-            ≈ ∑ k < n, ∑ l < p, A[i, k] * B[k, l] * C[l, j] := K.sum_swap,
-            ≈ ∑ k < n, ∑ l < p, A[i, k] * (B[k, l] * C[l, j]) := K.sum_congr(n, λ k x => K.sum_congr(p, λ l y => K.mul_assoc)),
-            ≈ ∑ k < n, A[i, k] * (B * C)[k, j] := K.sum_congr(n, λ k x => by rw(Matrix::mul_at, K.mul_sum)),
-            ≈ (A * (B * C))[i, j] := K.same_of_eq(Matrix::mul_at.symm),
+            _ ≈ ∑ l < p, ∑ k < n, A[i, k] * B[k, l] * C[l, j] := K.sum_congr(p, λ l y => by rw(Matrix::mul_at, K.sum_mul)),
+            _ ≈ ∑ k < n, ∑ l < p, A[i, k] * B[k, l] * C[l, j] := K.sum_swap,
+            _ ≈ ∑ k < n, ∑ l < p, A[i, k] * (B[k, l] * C[l, j]) := K.sum_congr(n, λ k x => K.sum_congr(p, λ l y => K.mul_assoc)),
+            _ ≈ ∑ k < n, A[i, k] * (B * C)[k, j] := K.sum_congr(n, λ k x => by rw(Matrix::mul_at, K.mul_sum)),
+            _ ≈ (A * (B * C))[i, j] := K.same_of_eq(Matrix::mul_at.symm),
         }
     }
 }
@@ -259,7 +316,9 @@ namespace Matrix<K: Semiring>({ m, n, p: ℕ }) {
 register rw Matrix::mul_congr;
 
 // Transposing turns a product around, if the order of two numbers doesn't matter.
-theorem Matrix::transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>): (A * B)ᵀ ≈ Bᵀ * Aᵀ {
+theorem Matrix::transpose_mul<K: CommSemiring>(
+    { m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>,
+): (A * B)ᵀ ≈ Bᵀ * Aᵀ {
     λ i j row column => {
         rw(Matrix::transpose_at, Matrix::mul_at, Matrix::mul_at);
         K.sum_congr(n, λ k low => by rw(Matrix::transpose_at, Matrix::transpose_at, K.mul_comm))
@@ -267,23 +326,33 @@ theorem Matrix::transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<K, m,
 }
 
 // # Square matrices
+
 //
 // Those of one size `n × n` are numbers of their own: they have `1`, `2` and `A ^ k`.
 
 // `c` on the diagonal, and 0 elsewhere.
-fn Matrix::scalar<K: Semiring>({ n: ℕ }, c: K) → Matrix<K, n, n> { Matrix::build(λ i j _ _ => if i = j { c } else { 0 }) }
+fn Matrix::scalar<K: Semiring>({ n: ℕ }, c: K) → Matrix<K, n, n> {
+    Matrix::build(λ i j _ _ => if i = j { c } else { 0 })
+}
 
 fn Matrix::identity<K: Semiring, n: ℕ> → Matrix<K, n, n> { Matrix::scalar(1) }
 
 namespace Matrix<K: Semiring>({ n: ℕ }, { c: K }) {
-    theorem scalar_at({ i, j: ℕ }, { row: i < n }, { column: j < n }): (Matrix::scalar(c): Matrix<K, n, n>)[i, j] = if i = j { c } else { 0 } { Matrix::build_at }
+    theorem scalar_at({ i, j: ℕ }, { row: i < n }, { column: j < n }):
+        (Matrix::scalar(c): Matrix<K, n, n>)[i, j] = if i = j { c } else { 0 }
+    {
+        Matrix::build_at
+    }
 
     theorem scalar_same({ i: ℕ }, { inside: i < n }): (Matrix::scalar(c): Matrix<K, n, n>)[i, i] = c {
         rw(Matrix::scalar_at, Condition::taken(Refl(i)));
         Refl()
     }
 
-    theorem scalar_other({ i, j: ℕ }, { row: i < n }, { column: j < n }, other: ¬(i = j)): (Matrix::scalar(c): Matrix<K, n, n>)[i, j] = 0 {
+    theorem scalar_other(
+        { i, j: ℕ }, { row: i < n }, { column: j < n },
+        other: ¬(i = j),
+    ): (Matrix::scalar(c): Matrix<K, n, n>)[i, j] = 0 {
         rw(Matrix::scalar_at, Condition::skipped(other));
         Refl()
     }
@@ -298,27 +367,37 @@ theorem Matrix::transpose_identity<K: Semiring, n: ℕ>: (Matrix::identity<K, n>
 
 // Of the sum for an entry of `1 * A`, only the term with `k = i` isn't 0, and that one is `1 * A[i, j]`.
 namespace Matrix<K: Semiring>({ m, n: ℕ }) {
-    theorem scalar_mul(c: K, A: Matrix<K, m, n>, i, j: ℕ, row: i < m, column: j < n): (Matrix::scalar(c) * A)[i, j] ≈ c * A[i, j] {
+    theorem scalar_mul(
+        c: K, A: Matrix<K, m, n>, i, j: ℕ,
+        row: i < m, column: j < n,
+    ): (Matrix::scalar(c) * A)[i, j] ≈ c * A[i, j] {
         let C: Matrix<K, m, m> := Matrix::scalar(c);
         calc {
             (C * A)[i, j] ≈ ∑ k < m, C[i, k] * A[k, j] := K.same_of_eq(Matrix::mul_at),
-            ≈ C[i, i] * A[i, j] := K.sum_single(i, row, λ k low other => by rw(Matrix::scalar_other(λ same => other(same.symm)), K.zero_mul)),
-            ≈ c * A[i, j] := by rw(Matrix::scalar_same),
+            _ ≈ C[i, i] * A[i, j] := K.sum_single(i, row, λ k low other => by rw(Matrix::scalar_other(λ same => other(same.symm)), K.zero_mul)),
+            _ ≈ c * A[i, j] := by rw(Matrix::scalar_same),
         }
     }
 
-    theorem mul_scalar(c: K, A: Matrix<K, m, n>, i, j: ℕ, row: i < m, column: j < n): (A * Matrix::scalar(c))[i, j] ≈ A[i, j] * c {
+    theorem mul_scalar(
+        c: K, A: Matrix<K, m, n>, i, j: ℕ,
+        row: i < m, column: j < n,
+    ): (A * Matrix::scalar(c))[i, j] ≈ A[i, j] * c {
         let C: Matrix<K, n, n> := Matrix::scalar(c);
         calc {
             (A * C)[i, j] ≈ ∑ k < n, A[i, k] * C[k, j] := K.same_of_eq(Matrix::mul_at),
-            ≈ A[i, j] * C[j, j] := K.sum_single(j, column, λ k low other => by rw(Matrix::scalar_other(other), K.mul_zero)),
-            ≈ A[i, j] * c := by rw(Matrix::scalar_same),
+            _ ≈ A[i, j] * C[j, j] := K.sum_single(j, column, λ k low other => by rw(Matrix::scalar_other(other), K.mul_zero)),
+            _ ≈ A[i, j] * c := by rw(Matrix::scalar_same),
         }
     }
 
-    theorem identity_mul(A: Matrix<K, m, n>): Matrix::identity<K, m> * A ≈ A { λ i j row column => K.trans(Matrix::scalar_mul(1, A, i, j, row, column), K.one_mul) }
+    theorem identity_mul(A: Matrix<K, m, n>): Matrix::identity<K, m> * A ≈ A {
+        λ i j row column => K.trans(Matrix::scalar_mul(1, A, i, j, row, column), K.one_mul)
+    }
 
-    theorem mul_identity(A: Matrix<K, m, n>): A * Matrix::identity<K, n> ≈ A { λ i j row column => K.trans(Matrix::mul_scalar(1, A, i, j, row, column), K.mul_one) }
+    theorem mul_identity(A: Matrix<K, m, n>): A * Matrix::identity<K, n> ≈ A {
+        λ i j row column => K.trans(Matrix::mul_scalar(1, A, i, j, row, column), K.mul_one)
+    }
 }
 
 // `2` is the matrix with 2 on the diagonal. What `Semiring` needs of `+` and `≈` is found above.
@@ -341,7 +420,7 @@ instance<K: Semiring, n: ℕ> Semiring<Matrix<K, n, n>> {
     of_nat_succ := λ c i j row column => {
         rw(Matrix::add_at, Matrix::identity, Matrix::scalar_at, Matrix::scalar_at, Matrix::scalar_at);
         if same: i = j { K.of_nat_succ(c) } else { K.symm(K.zero_add(0)) }
-    }
+    },
 }
 
 // # Examples
@@ -351,11 +430,15 @@ fn Matrix::example_left → Matrix<ℕ, 2, 3> { [[1, 2, 3], [4, 5, 6]] }
 fn Matrix::example_right → Matrix<ℕ, 3, 2> { [[1, 2], [3, 4], [5, 6]] }
 
 // It should be `Refl()`. workaround: [[refl-before-a-default-proof-is-found]].
-theorem Matrix::example_product: Matrix::example_left * Matrix::example_right = [[22, 28], [49, 64]] { Refl(Matrix::example_left * Matrix::example_right) }
+theorem Matrix::example_product: Matrix::example_left * Matrix::example_right = [[22, 28], [49, 64]] {
+    Refl(Matrix::example_left * Matrix::example_right)
+}
 
 // Roads between three towns: both ways between 0 and 1 and between 0 and 2, and one way from 1 to 2.
 fn Matrix::example_roads → Matrix<ℕ, 3, 3> { [[0, 1, 1], [1, 0, 1], [1, 0, 0]] }
 
 // `roads ^ k` counts the ways of `k` steps. So there are two of three steps from 0 to 1, and none from 2 to 1.
 // `len_ways` in paths.hthr proves it for every graph.
-theorem Matrix::example_three_steps: Matrix::example_roads ^ 3 = [[1, 2, 2], [2, 1, 2], [2, 0, 1]] { Refl(Matrix::example_roads ^ 3) }
+theorem Matrix::example_three_steps: Matrix::example_roads ^ 3 = [[1, 2, 2], [2, 1, 2], [2, 0, 1]] {
+    Refl(Matrix::example_roads ^ 3)
+}

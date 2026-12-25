@@ -14,18 +14,26 @@ import x86::Std::Nat;
 import x86::Std::List::{ List::foldl };
 
 namespace Lanes {
-    fn setLanes({ n, w: ℕ }, x: Bits(n), lanes: List<ℕ × Bits(w)>) → Bits(n) { List::foldl(λ y l => y.splice(w * l.fst, l.snd), x, lanes) }
+    fn setLanes({ n, w: ℕ }, x: Bits(n), lanes: List<ℕ × Bits(w)>) → Bits(n) {
+        List::foldl(λ y l => y.splice(w * l.fst, l.snd), x, lanes)
+    }
 
     // An index counts lanes modulo their number.
     fn laneAt({ n: ℕ }, w, i: ℕ, x: Bits(n)) → Bits(w) { x.slice((w * i) % n, w) }
 
     fn setLaneAt({ n, w: ℕ }, i: ℕ, x: Bits(n), y: Bits(w)) → Bits(n) { x.splice((w * i) % n, y) }
 
-    fn mapLanes({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w), x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => f(x.lane(w, i))) }
+    fn mapLanes({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w), x: Bits(n)) → Bits(n) {
+        Bits::ofLanes(n, w, λ i => f(x.lane(w, i)))
+    }
 
-    fn zipLanes({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Bits(w), x, y: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => f(x.lane(w, i), y.lane(w, i))) }
+    fn zipLanes({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Bits(w), x, y: Bits(n)) → Bits(n) {
+        Bits::ofLanes(n, w, λ i => f(x.lane(w, i), y.lane(w, i)))
+    }
 
-    fn zipLanes3({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Bits(w) → Bits(w), x, y, z: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => f(x.lane(w, i), y.lane(w, i), z.lane(w, i))) }
+    fn zipLanes3({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Bits(w) → Bits(w), x, y, z: Bits(n)) → Bits(n) {
+        Bits::ofLanes(n, w, λ i => f(x.lane(w, i), y.lane(w, i), z.lane(w, i)))
+    }
 
     fn reverseLanes({ n: ℕ }, w: ℕ, x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => x.lane(w, (n / w) - 1 - i)) }
 
@@ -34,7 +42,9 @@ namespace Lanes {
 
     fn clamp(low, high, v: Int) → Int { if blt(v, low) { low } else if blt(high, v) { high } else { v } }
 
-    fn saturateSigned(w: ℕ, v: Int) → Bits(w) { Bits::ofInt(w, clamp(int_neg(OfNat(pow(2, w - 1))), OfNat(pow(2, w - 1) - 1), v)) }
+    fn saturateSigned(w: ℕ, v: Int) → Bits(w) {
+        Bits::ofInt(w, clamp(int_neg(OfNat(pow(2, w - 1))), OfNat(pow(2, w - 1) - 1), v))
+    }
 
     fn saturateUnsigned(w: ℕ, v: Int) → Bits(w) { Bits::ofInt(w, clamp(OfNat(0), OfNat(pow(2, w) - 1), v)) }
 

@@ -27,6 +27,7 @@ import self::check_right;
 namespace Places {
     namespace Short {
         // # Where a place may come from
+
         // No row ever names a source that wasn't there at the start, but for the owners. So there are
         // only so many. `P` says which ones are meant.
         fn From_all(P: Source → Sort, xs: List<Source>) → Sort { (z: Source) → missing(xs, z) = false → P(z) }
@@ -35,31 +36,48 @@ namespace Places {
 
         theorem from_none(P: Source → Sort): From_all(P, []) { λ _ h => impossible_tf(h) }
 
-        theorem from_also({ P: Source → Sort }, { xs, ys: List<Source> }, a: From_all(P, xs), b: From_all(P, ys)): From_all(P, also_from(xs, ys)) {
+        theorem from_also(
+            { P: Source → Sort }, { xs, ys: List<Source> },
+            a: From_all(P, xs),
+            b: From_all(P, ys),
+        ): From_all(P, also_from(xs, ys)) {
             match xs {
                 [] => b,
                 [x, ..xs] with (ih) => {
                     let rest := ih(λ z h => a(z, and_no(_, _, h)));
-                    side_when(missing(also_from(xs, ys), x), From_all(P), λ _ => λ z h => match told_bool(same_source(z, x)) {
-                        Inl(yes) => a(z, mapped(λ(b: Bool) => ! b && missing(xs, z), yes)),
-                        Inr(no) => rest(z, mapped(λ(b: Bool) => ! b && missing(also_from(xs, ys), z), no).symm.trans(h))
-                    }, λ _ => rest)
-                }
+                    side_when(
+                        missing(also_from(xs, ys), x),
+                        From_all(P),
+                        λ _ => λ z h => match told_bool(same_source(z, x)) {
+                            Inl(yes) => a(z, mapped(λ(b: Bool) => ! b && missing(xs, z), yes)),
+                            Inr(no) =>
+                                rest(z, mapped(λ(b: Bool) => ! b && missing(also_from(xs, ys), z), no).symm.trans(h)),
+                        },
+                        λ _ => rest,
+                    )
+                },
             }
         }
 
-        theorem from_joined_all<A>({ P: Source → Sort }, f: A → List<Source>, h: (x: A) → From_all(P, f(x)), xs: List<A>): From_all(P, joined(f, xs)) {
+        theorem from_joined_all<A>(
+            { P: Source → Sort }, f: A → List<Source>,
+            h: (x: A) → From_all(P, f(x)),
+            xs: List<A>,
+        ): From_all(P, joined(f, xs)) {
             match xs {
                 [] => from_none(P),
-                [x, .._] with (ih) => from_also(h(x), ih)
+                [x, .._] with (ih) => from_also(h(x), ih),
             }
         }
 
-        theorem within_here({ P: Source → Sort }, { t: Rows }, h: (i: ℕ) → Here(row_at(t, i)) → From_all(P, from_of(row_at(t, i)))): Within(P, t) {
+        theorem within_here(
+            { P: Source → Sort }, { t: Rows },
+            h: (i: ℕ) → Here(row_at(t, i)) → From_all(P, from_of(row_at(t, i))),
+        ): Within(P, t) {
             λ i => {
                 let go: (r: Row) → (Here(r) → From_all(P, from_of(r))) → From_all(P, from_of(r)) := λ r => match r {
                     gone(_) => λ _ => from_none(P),
-                    here(_, _, _, _, _) => λ g => g(())
+                    here(_, _, _, _, _) => λ g => g(()),
                 };
                 go(row_at(t, i))(h(i))
             }
@@ -70,110 +88,196 @@ namespace Places {
         theorem last_sub(s, n, i: ℕ, h: i < s, g: s <= n): sub(s, Succ(s - 1)) = sub(s, Succ(n)) { by omega }
 
         // Whatever `n` is, each row is the new one or as it was.
-        theorem put_any(t: Rows, n: ℕ, r: Row, i: ℕ): row_at(t.put(n, r), i) = r ∨ row_at(t.put(n, r), i) = row_at(t, i) {
+        theorem put_any(t: Rows, n: ℕ, r: Row, i: ℕ):
+            row_at(t.put(n, r), i) = r ∨ row_at(t.put(n, r), i) = row_at(t, i)
+        {
             let low_: ∀ n < t.size, row_at(t.put(n, r), i) = r ∨ row_at(t.put(n, r), i) = row_at(t, i) := λ n low => match eq_dec(n, i) {
                 Inl(p) => Inl(along(λ(i: ℕ) => row_at(t.put(n, r), i) = r, p, put_same(t, n, r, low))),
-                Inr(no) => Inr(put_other(t, n, r, i, low, no))
+                Inr(no) => Inr(put_other(t, n, r, i, low, no)),
             };
             match below_or_ge(n, t.size) {
                 Inl(low) => low_(n, low),
                 Inr(over) => match below_or_ge(i, t.size) {
-                    Inr(past) => Inr(mapped(λ(o: Option<Row>) => row_of(o, i), Native::Table::get_above(t.put(n, r), i, past).trans(Native::Table::get_above(t, i, past).symm))),
+                    Inr(past) =>
+                        Inr(mapped(λ(o: Option<Row>) => row_of(o, i), Native::Table::get_above(t.put(n, r), i, past).trans(Native::Table::get_above(t, i, past).symm))),
                     // Then the newest is replaced.
-                    Inl(there_) => along(λ(q: Row) => q = r ∨ q = row_at(t, i), mapped(λ(j: ℕ) => row_of(Native::by_distance(sub(t.size, i), None, t.items.put(r)(j).find()), i), last_sub(t.size, n, i, there_, over)), low_(t.size - 1, last_less(t.size, i, there_)))
-                }
+                    Inl(there_) =>
+                        along(λ(q: Row) => q = r ∨ q = row_at(t, i), mapped(λ(j: ℕ) => row_of(Native::by_distance(sub(t.size, i), None, t.items.put(r)(j).find()), i), last_sub(t.size, n, i, there_, over)), low_(t.size - 1, last_less(t.size, i, there_))),
+                },
             }
         }
 
-        theorem within_put({ P: Source → Sort }, { t: Rows }, W: Within(P, t), n: ℕ, r: Row, h: From_all(P, from_of(r))): Within(P, t.put(n, r)) {
+        theorem within_put(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            n: ℕ, r: Row,
+            h: From_all(P, from_of(r)),
+        ): Within(P, t.put(n, r)) {
             λ i => match put_any(t, n, r, i) {
                 Inl(p) => along(λ(r: Row) => From_all(P, from_of(r)), p, h),
-                Inr(p) => along(λ(r: Row) => From_all(P, from_of(r)), p, W(i))
+                Inr(p) => along(λ(r: Row) => From_all(P, from_of(r)), p, W(i)),
             }
         }
 
-        theorem within_push({ P: Source → Sort }, { t: Rows }, W: Within(P, t), r: Row, h: From_all(P, from_of(r))): Within(P, t.push(r)) {
+        theorem within_push(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            r: Row,
+            h: From_all(P, from_of(r)),
+        ): Within(P, t.push(r)) {
             within_here(λ i g => match new_or_old(i, t.size, here_below(_, i, g)) {
-                Inl(p) => along(λ(i: ℕ) => From_all(P, from_of(row_at(t.push(r), i))), p, along(λ(r: Row) => From_all(P, from_of(r)), push_new(t, r).symm, h)),
-                Inr(low) => along(λ(r: Row) => From_all(P, from_of(r)), push_old(t, r, i, low), W(i))
+                Inl(p) =>
+                    along(λ(i: ℕ) => From_all(P, from_of(row_at(t.push(r), i))), p, along(λ(r: Row) => From_all(P, from_of(r)), push_new(t, r).symm, h)),
+                Inr(low) => along(λ(r: Row) => From_all(P, from_of(r)), push_old(t, r, i, low), W(i)),
             })
         }
 
         // A row that changes, but not in this.
-        theorem within_same({ P: Source → Sort }, { t: Rows }, W: Within(P, t), n: ℕ, f: Row → Rows, h: (u, m: Bool) → (a: Kind) → (near: List<Near>) → (from: List<Source>) → From_all(P, from) → Within(P, f(Row::here(u, m, a, near, from))), g: (b: ℕ) → Within(P, f(Row::gone(b)))): Within(P, f(row_at(t, n))) {
+        theorem within_same(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            n: ℕ, f: Row → Rows,
+            h: (u, m: Bool) → (a: Kind) → (near: List<Near>) → (from: List<Source>) → From_all(P, from) → Within(P, f(Row::here(u, m, a, near, from))),
+            g: (b: ℕ) → Within(P, f(Row::gone(b))),
+        ): Within(P, f(row_at(t, n))) {
             let go: (r: Row) → From_all(P, from_of(r)) → Within(P, f(r)) := λ r => match r {
                 gone(b) => λ _ => g(b),
-                here(u, m, a, near, from) => λ g => h(u, m, a, near, from, g)
+                here(u, m, a, near, from) => λ g => h(u, m, a, near, from, g),
             };
             go(row_at(t, n))(W(n))
         }
 
-        theorem within_meet({ P: Source → Sort }, { t: Rows }, W: Within(P, t), k, y: ℕ, uses: Use, new: Bool, xs: List<Near>): Within(P, (meet_each(k, t, y, uses, new, xs)).rows) {
+        theorem within_meet(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            k, y: ℕ, uses: Use, new: Bool, xs: List<Near>,
+        ): Within(P, meet_each(k, t, y, uses, new, xs).rows) {
             match xs {
                 [] => W,
                 [e, ..xs] with (ih) => {
                     let u := meet_each(k, t, y, uses, new, xs);
-                    within_same(ih, e.who, λ(r: Row) => (meet_one(k, y, uses, new, u, e, r)).rows, λ v m q near from a => {
-                        let ends := hits(uses, q) && ! remains(k, y, e.who, q, e.says);
-                        on_either(ends && (leb(k, e.who) && m), λ(s: Seen) => Within(P, s.rows), within_put(ih, _, _, from_none(P)), on_either(ends || new, Within(P), within_put(ih, _, _, a), ih))
-                    }, λ _ => ih)
-                }
+                    within_same(
+                        ih,
+                        e.who,
+                        λ(r: Row) => meet_one(k, y, uses, new, u, e, r).rows,
+                        λ v m q near from a => {
+                            let ends := hits(uses, q) && ! remains(k, y, e.who, q, e.says);
+                            on_either(ends && (leb(k, e.who) && m), λ(s: Seen) => Within(P, s.rows), within_put(ih, _, _, from_none(P)), on_either(ends || new, Within(P), within_put(ih, _, _, a), ih))
+                        },
+                        λ _ => ih,
+                    )
+                },
             }
         }
 
-        theorem within_enter({ P: Source → Sort }, { t: Rows }, W: Within(P, t), k: ℕ, uses: Use, use_, mine: Bool, a: Kind, xs: List<Near>, from: List<Source>, h: From_all(P, from)): Within(P, enter(k, t, uses, use_, mine, a, xs, from)) { within_push(within_meet(W, k, t.size, uses, true, tidy(xs)), _, h) }
-
-        theorem within_use({ P: Source → Sort }, { t: Rows }, W: Within(P, t), k, y: ℕ, uses: Use): Within(P, use_one(k, t, y, uses)) {
-            within_same(W, y, λ(r: Row) => match r {
-                gone(_) => t,
-                here(u, m, a, near, from) => (meet_each(k, t, y, uses, false, tidy(near))).rows.put(y, Row::here(u, m, a, (meet_each(k, t, y, uses, false, tidy(near))).near, from))
-            }, λ _ _ _ near _ a => within_put(within_meet(W, k, y, uses, false, tidy(near)), _, _, a), λ _ => W)
+        theorem within_enter(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            k: ℕ, uses: Use, use_, mine: Bool, a: Kind, xs: List<Near>, from: List<Source>,
+            h: From_all(P, from),
+        ): Within(P, enter(k, t, uses, use_, mine, a, xs, from)) {
+            within_push(within_meet(W, k, t.size, uses, true, tidy(xs)), _, h)
         }
 
-        theorem within_tell({ P: Source → Sort }, { t: Rows }, W: Within(P, t), j: ℕ, xs: List<Near>): Within(P, tell_each(j, t, xs)) {
+        theorem within_use(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            k, y: ℕ, uses: Use,
+        ): Within(P, use_one(k, t, y, uses)) {
+            within_same(
+                W,
+                y,
+                λ(r: Row) => match r {
+                    gone(_) => t,
+                    here(u, m, a, near, from) =>
+                        meet_each(k, t, y, uses, false, tidy(near)).rows.put(y, Row::here(u, m, a, meet_each(k, t, y, uses, false, tidy(near)).near, from)),
+                },
+                λ _ _ _ near _ a => within_put(within_meet(W, k, y, uses, false, tidy(near)), _, _, a),
+                λ _ => W,
+            )
+        }
+
+        theorem within_tell(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            j: ℕ, xs: List<Near>,
+        ): Within(P, tell_each(j, t, xs)) {
             match xs {
                 [] => W,
                 [e, ..xs] with (ih) => on_either(same(j, e.who), Within(P), ih, {
                     let u := tell_each(j, t, xs);
-                    within_same(ih, e.who, λ(r: Row) => match r {
-                        gone(_) => u,
-                        here(v, m, a, near, from) => u.put(e.who, Row::here(v, m, a, renew(j, flipped(e.says), near), from))
-                    }, λ _ _ _ _ _ a => within_put(ih, _, _, a), λ _ => ih)
-                })
+                    within_same(
+                        ih,
+                        e.who,
+                        λ(r: Row) => match r {
+                            gone(_) => u,
+                            here(v, m, a, near, from) =>
+                                u.put(e.who, Row::here(v, m, a, renew(j, flipped(e.says), near), from)),
+                        },
+                        λ _ _ _ _ _ a => within_put(ih, _, _, a),
+                        λ _ => ih,
+                    )
+                }),
             }
         }
 
-        theorem within_row({ P: Source → Sort }, { t: Rows }, W: Within(P, t), j: ℕ, use_, mine: Bool, a: Kind, xs: List<Near>, from: List<Source>, h: From_all(P, from)): Within(P, set_row(t, j, use_, mine, a, xs, from)) { within_put(within_tell(W, j, _), _, _, h) }
+        theorem within_row(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            j: ℕ, use_, mine: Bool, a: Kind, xs: List<Near>, from: List<Source>,
+            h: From_all(P, from),
+        ): Within(P, set_row(t, j, use_, mine, a, xs, from)) {
+            within_put(within_tell(W, j, _), _, _, h)
+        }
 
-        theorem within_fill({ P: Source → Sort }, { t: Rows }, W: Within(P, t), k: ℕ, whole: Bool, x: Row, h: From_all(P, from_of(x)), js: List<ℕ>): Within(P, fill_each(k, whole, x, t, js)) {
+        theorem within_fill(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            k: ℕ, whole: Bool, x: Row,
+            h: From_all(P, from_of(x)),
+            js: List<ℕ>,
+        ): Within(P, fill_each(k, whole, x, t, js)) {
             match js {
                 [] => W,
                 [j, ..js] with (ih) => {
                     let v := fill_each(k, whole, x, t, js);
-                    within_same(ih, j, λ(r: Row) => match r {
-                        gone(_) => v,
-                        here(u, m, a, near, from) => set_row(v, j, on_side(whole, usable(x), u && usable(x)), is_mine(x) && on_side(whole, true, m), on_side(whole, kind_in(x), kind_or(a, kind_in(x))), filled(k, j, whole, near, near_of(x)), on_side(whole, from_of(x), also_from(from_of(x), from)))
-                    }, λ _ _ _ _ _ a => within_row(ih, _, _, _, _, _, _, on_either(whole, From_all(P), h, from_also(h, a))), λ _ => ih)
-                }
+                    within_same(
+                        ih,
+                        j,
+                        λ(r: Row) => match r {
+                            gone(_) => v,
+                            here(u, m, a, near, from) =>
+                                set_row(v, j, on_side(whole, usable(x), u && usable(x)), is_mine(x) && on_side(whole, true, m), on_side(whole, kind_in(x), kind_or(a, kind_in(x))), filled(k, j, whole, near, near_of(x)), on_side(whole, from_of(x), also_from(from_of(x), from))),
+                        },
+                        λ _ _ _ _ _ a => within_row(ih, _, _, _, _, _, _, on_either(whole, From_all(P), h, from_also(h, a))),
+                        λ _ => ih,
+                    )
+                },
             }
         }
 
         // ## An operation
+
         // It may bring in an owner.
         fn Owner_in(P: Source → Sort, o: Op) → Sort {
             match o {
                 lend(_, j, _) => P(Source::own(j)),
-                _ => Unit
+                _ => Unit,
             }
         }
 
-        theorem within_op({ P: Source → Sort }, { t: Rows }, W: Within(P, t), k: ℕ, o: Op, own: Owner_in(P, o)): Within(P, after_op(k, t, o)) {
+        theorem within_op(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            k: ℕ, o: Op,
+            own: Owner_in(P, o),
+        ): Within(P, after_op(k, t, o)) {
             match o {
                 word(_, _, _) => within_enter(W, k, _, _, _, _, _, _, from_none(P)),
                 filled(_, _) => within_enter(W, k, _, _, _, _, _, _, from_none(P)),
                 lend(_, j, _) => within_enter(W, k, _, _, _, _, _, _, λ z h => match told_bool(same_source(z, Source::own(j))) {
                     Inl(yes) => along(P, same_source_is(z, Source::own(j))(yes), own),
-                    Inr(no) => impossible_tf(mapped(λ(b: Bool) => ! b && true, no).symm.trans(h))
+                    Inr(no) => impossible_tf(mapped(λ(b: Bool) => ! b && true, no).symm.trans(h)),
                 }),
                 same(_, r, _) => within_enter(W, k, _, _, _, _, _, _, W(up(k, r))),
                 step(_, r, _, _, _) => within_enter(W, k, _, _, _, _, _, _, W(up(k, r))),
@@ -184,161 +288,242 @@ namespace Places {
                     within_enter(V, k, _, _, _, _, _, _, from_joined_all(λ(j: ℕ) => from_of(row_at(use_one(k, t, up(k, r), Use::read), j)), V, _))
                 },
                 store_word(r, _) => within_use(W, k, up(k, r), _),
-                store_ref(r, x) => within_fill(within_use(within_use(W, k, up(k, r), _), k, up(k, x), _), k, _, _, W(up(k, x)), _)
+                store_ref(r, x) =>
+                    within_fill(within_use(within_use(W, k, up(k, r), _), k, up(k, x), _), k, _, _, W(up(k, x)), _),
             }
         }
 
         // ## A call
-        theorem within_sent({ P: Source → Sort }, { t: Rows }, W: Within(P, t), k: ℕ, c: Call, z: Source): From_all(P, sent_from(k, t, c, z)) {
+
+        theorem within_sent(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            k: ℕ, c: Call, z: Source,
+        ): From_all(P, sent_from(k, t, c, z)) {
             let one: (o: Option<ℕ>) → From_all(P, from_arg(o, [], λ a => from_of(row_at(t, up(k, a))))) := λ o => match o {
                 None => from_none(P),
-                Some(a) => W(up(k, a))
+                Some(a) => W(up(k, a)),
             };
             match z {
                 own(j) => one(arg(c.lent, j)),
                 name(x) => match x {
                     reg(r) => one(arg(c.passed, r)),
-                    root(j) => from_joined_all(λ(i: ℕ) => from_of(row_at(t, i)), W, homes_of(k, t, c, j))
-                }
+                    root(j) => from_joined_all(λ(i: ℕ) => from_of(row_at(t, i)), W, homes_of(k, t, c, j)),
+                },
             }
         }
 
-        theorem within_came({ P: Source → Sort }, { t: Rows }, W: Within(P, t), k: ℕ, c: Call, r: Row): From_all(P, joined(sent_from(k, t, c), from_of(r))) { from_joined_all(sent_from(k, t, c), within_sent(W, k, c), from_of(r)) }
+        theorem within_came(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            k: ℕ, c: Call, r: Row,
+        ): From_all(P, joined(sent_from(k, t, c), from_of(r))) {
+            from_joined_all(sent_from(k, t, c), within_sent(W, k, c), from_of(r))
+        }
 
-        theorem within_uses({ P: Source → Sort }, { t: Rows }, W: Within(P, t), k: ℕ, u: Kind → Use, ys: List<ℕ>): Within(P, use_all(k, u, t, ys)) {
+        theorem within_uses(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            k: ℕ, u: Kind → Use, ys: List<ℕ>,
+        ): Within(P, use_all(k, u, t, ys)) {
             match ys {
                 [] => W,
-                [y, .._] with (ih) => within_use(ih, k, y, _)
+                [y, .._] with (ih) => within_use(ih, k, y, _),
             }
         }
 
         theorem within_dim({ P: Source → Sort }, { t: Rows }, W: Within(P, t), xs: List<Near>): Within(P, dim(t, xs)) {
             match xs {
                 [] => W,
-                [e, ..xs] with (ih) => on_either(is_nothing(e.says.back), Within(P), within_same(ih, e.who, dim_row(dim(t, xs), e.who), λ _ _ _ _ _ a => within_put(ih, _, _, a), λ _ => ih), ih)
+                [e, ..xs] with (ih) =>
+                    on_either(is_nothing(e.says.back), Within(P), within_same(ih, e.who, dim_row(dim(t, xs), e.who), λ _ _ _ _ _ a => within_put(ih, _, _, a), λ _ => ih), ih),
             }
         }
 
-        theorem within_blinds({ P: Source → Sort }, { t: Rows }, W: Within(P, t), xs: List<Near>): Within(P, blind_each(t, xs)) {
+        theorem within_blinds(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            xs: List<Near>,
+        ): Within(P, blind_each(t, xs)) {
             match xs {
                 [] => W,
-                [e, ..xs] with (ih) => on_either(is_apart(e.says.back), Within(P), ih, within_same(ih, e.who, blind(blind_each(t, xs), e.who), λ _ _ _ _ _ a => on_either(_, Within(P), within_put(ih, _, _, a), ih), λ _ => ih))
+                [e, ..xs] with (ih) =>
+                    on_either(is_apart(e.says.back), Within(P), ih, within_same(ih, e.who, blind(blind_each(t, xs), e.who), λ _ _ _ _ _ a => on_either(_, Within(P), within_put(ih, _, _, a), ih), λ _ => ih)),
             }
         }
 
-        theorem within_ahead({ P: Source → Sort }, { t: Known }, W: Within(P, t.rows), k: ℕ, rs: List<ℕ>): Within(P, (ahead(k, t, rs)).rows) {
+        theorem within_ahead(
+            { P: Source → Sort }, { t: Known },
+            W: Within(P, t.rows),
+            k: ℕ, rs: List<ℕ>,
+        ): Within(P, ahead(k, t, rs).rows) {
             let go: (js: List<ℕ>) → Within(P, blind_all(t.rows, js)) := λ js => match js {
                 [] => W,
-                [_, .._] with (ih) => within_blinds(ih, _)
+                [_, .._] with (ih) => within_blinds(ih, _),
             };
             let all: (js: List<ℕ>) → Within(P, match js {
                 [] => t.rows,
-                [j, ..js] => blind_all(t.rows, reaching(k, t.rows, Succ(k))([j, ..js]))
+                [j, ..js] => blind_all(t.rows, reaching(k, t.rows, Succ(k))([j, ..js])),
             }) := λ js => match js {
                 [] => W,
-                [_, .._] => go(_)
+                [_, .._] => go(_),
             };
             all(_)
         }
 
-        theorem within_dims({ P: Source → Sort }, { v: Rows }, W: Within(P, v), k: ℕ, t: Rows, c: Call, steady: ℕ → Bool, m: ℕ): Within(P, dim_all(k, t, c, steady, v)(m)) {
+        theorem within_dims(
+            { P: Source → Sort }, { v: Rows },
+            W: Within(P, v),
+            k: ℕ, t: Rows, c: Call, steady: ℕ → Bool, m: ℕ,
+        ): Within(P, dim_all(k, t, c, steady, v)(m)) {
             match m {
                 0 => W,
-                j + 1 with (ih) => on_either(steady(j), Within(P), ih, by_arg(arg(c.lent, j), Within(P), _, λ a => dim(dim_all(k, t, c, steady, v)(j), near_of(row_at(t, up(k, a)))), λ _ => ih, λ _ _ => within_dim(ih, _)))
+                j + 1 with (ih) =>
+                    on_either(steady(j), Within(P), ih, by_arg(arg(c.lent, j), Within(P), _, λ a => dim(dim_all(k, t, c, steady, v)(j), near_of(row_at(t, up(k, a)))), λ _ => ih, λ _ _ => within_dim(ih, _))),
             }
         }
 
-        theorem within_puts({ P: Source → Sort }, { v: Rows }, W: Within(P, v), k: ℕ, js: ℕ → List<ℕ>, x: ℕ → Row, h: (j: ℕ) → From_all(P, from_of(x(j))), m: ℕ): Within(P, put_each(k, js, x, v)(m)) {
+        theorem within_puts(
+            { P: Source → Sort }, { v: Rows },
+            W: Within(P, v),
+            k: ℕ, js: ℕ → List<ℕ>, x: ℕ → Row,
+            h: (j: ℕ) → From_all(P, from_of(x(j))),
+            m: ℕ,
+        ): Within(P, put_each(k, js, x, v)(m)) {
             match m {
                 0 => W,
-                j + 1 with (ih) => within_fill(ih, k, false, x(j), h(j), js(j))
+                j + 1 with (ih) => within_fill(ih, k, false, x(j), h(j), js(j)),
             }
         }
 
-        theorem within_back({ P: Source → Sort }, { t: Rows }, W: Within(P, t), k: ℕ, c: Call, end: Rows, back: List<ℕ × ℕ>): (v: Rows) → (gave: List<ℕ × ℕ>) → Within(P, v) → Within(P, give_back(k, t, c, end, back)(v, gave)) {
+        theorem within_back(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            k: ℕ, c: Call, end: Rows, back: List<ℕ × ℕ>,
+        ): (v: Rows) → (gave: List<ℕ × ℕ>) → Within(P, v) → Within(P, give_back(k, t, c, end, back)(v, gave)) {
             match back {
                 [] => λ _ _ V => V,
-                [b, .._] with (ih) => λ _ _ V => ih(_, _, within_enter(V, k, _, _, _, _, _, _, within_came(W, k, c, row_at(end, up(count(c), b.snd)))))
+                [b, .._] with (ih) =>
+                    λ _ _ V => ih(_, _, within_enter(V, k, _, _, _, _, _, _, within_came(W, k, c, row_at(end, up(count(c), b.snd))))),
             }
         }
 
-        theorem within_call({ P: Source → Sort }, { t: Rows }, W: Within(P, t), k: ℕ, c: Call, how: ℕ → Way, steady: ℕ → Bool, end: Rows): Within(P, after_call(k, t, c, how, steady, end)) { within_back(W, k, c, _, c.back)(_, _, within_puts(within_dims(within_uses(within_uses(W, k, along_of, _), k, use_of, _), k, t, c, steady, _), k, _, _, λ j => within_came(W, k, c, row_at(believed(k, t, c, end), j)), _)) }
+        theorem within_call(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            k: ℕ, c: Call, how: ℕ → Way, steady: ℕ → Bool, end: Rows,
+        ): Within(P, after_call(k, t, c, how, steady, end)) {
+            within_back(W, k, c, _, c.back)(_, _, within_puts(within_dims(within_uses(within_uses(W, k, along_of, _), k, use_of, _), k, t, c, steady, _), k, _, _, λ j => within_came(W, k, c, row_at(believed(k, t, c, end), j)), _))
+        }
 
         // ## Two ways that meet
-        theorem within_lessen({ P: Source → Sort }, r, q: Row, h: From_all(P, from_of(r))): From_all(P, from_of(lessen(r, q))) {
+
+        theorem within_lessen(
+            { P: Source → Sort }, r, q: Row,
+            h: From_all(P, from_of(r)),
+        ): From_all(P, from_of(lessen(r, q))) {
             match r {
                 gone(_) => h,
                 here(_, _, _, _, _) => match q {
                     gone(_) => from_none(P),
-                    here(_, _, _, _, _) => h
-                }
+                    here(_, _, _, _, _) => h,
+                },
             }
         }
 
-        theorem within_thin({ P: Source → Sort }, { t: Rows }, W: Within(P, t), a, b: Rows, xs: List<ℕ>): Within(P, thin(t, a, b, xs)) {
+        theorem within_thin(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            a, b: Rows, xs: List<ℕ>,
+        ): Within(P, thin(t, a, b, xs)) {
             match xs {
                 [] => within_here(λ i h => false_elim(all_gone(t, Row::gone(0), i, λ h => h)(h))),
-                [i, .._] with (ih) => within_put(ih, i, _, within_lessen(_, _, within_lessen(_, _, W(i))))
+                [i, .._] with (ih) => within_put(ih, i, _, within_lessen(_, _, within_lessen(_, _, W(i)))),
             }
         }
 
-        theorem within_owners({ P: Source → Sort }, { t: Rows }, W: Within(P, t), n: ℕ, { a, b: Rows }, A: Within(P, a), B: Within(P, b), m: ℕ): Within(P, meet_owners(n, a, b, t)(m)) {
+        theorem within_owners(
+            { P: Source → Sort }, { t: Rows },
+            W: Within(P, t),
+            n: ℕ, { a, b: Rows },
+            A: Within(P, a),
+            B: Within(P, b),
+            m: ℕ,
+        ): Within(P, meet_owners(n, a, b, t)(m)) {
             match m {
                 0 => W,
                 j + 1 with (ih) => {
                     let v := meet_owners(n, a, b, t)(j);
                     on_either(row_still(n, true, row_at(v, j), row_at(a, j)) && row_still(n, true, row_at(v, j), row_at(b, j)), Within(P), ih, within_row(ih, j, _, _, _, _, _, from_also(A(j), B(j))))
-                }
+                },
             }
         }
 
-        theorem within_give({ P: Source → Sort }, k, n: ℕ, { a, b: Rows }, A: Within(P, a), B: Within(P, b), rs: List<ℕ × ℕ>): (v: Rows) → (g, h: List<ℕ × ℕ>) → Within(P, v) → Within(P, (give_each(k, n, a, b, rs)(v, g, h)).rows) {
+        theorem within_give(
+            { P: Source → Sort }, k, n: ℕ, { a, b: Rows },
+            A: Within(P, a),
+            B: Within(P, b),
+            rs: List<ℕ × ℕ>,
+        ): (v: Rows) → (g, h: List<ℕ × ℕ>) → Within(P, v) → Within(P, give_each(k, n, a, b, rs)(v, g, h).rows) {
             match rs {
                 [] => λ _ _ _ V => V,
-                [r, .._] with (ih) => λ _ _ _ V => ih(_, _, _, within_enter(V, k, _, _, _, _, _, _, from_also(A(r.fst), B(r.snd))))
+                [r, .._] with (ih) =>
+                    λ _ _ _ V => ih(_, _, _, within_enter(V, k, _, _, _, _, _, _, from_also(A(r.fst), B(r.snd)))),
             }
         }
 
-        theorem within_join({ P: Source → Sort }, k: ℕ, wants: ℕ → Bool, { t, a, b: Known }, W: Within(P, t.rows), A: Within(P, a.rows), B: Within(P, b.rows)): Within(P, (join(k, wants, t, a, b)).rows) { within_give(k, t.rows.size, A, B, _)(_, _, _, within_owners(within_thin(W, a.rows, b.rows, _), _, A, B, k)) }
+        theorem within_join(
+            { P: Source → Sort }, k: ℕ, wants: ℕ → Bool, { t, a, b: Known },
+            W: Within(P, t.rows),
+            A: Within(P, a.rows),
+            B: Within(P, b.rows),
+        ): Within(P, join(k, wants, t, a, b).rows) {
+            within_give(k, t.rows.size, A, B, _)(_, _, _, within_owners(within_thin(W, a.rows, b.rows, _), _, A, B, k))
+        }
 
         // # What falls
+
         // A number that can only fall. If it doesn't, `P` holds.
         inductive Level(a, b: ℕ, P: Sort) {
             falls(by_: a < b),
-            stays(is_: a = b, so: P)
+            stays(is_: a = b, so: P),
         }
 
         theorem level_so({ a, b: ℕ }, { P, Q: Sort }, f: P → Q, L: Level(a, b, P)): Level(a, b, Q) {
             match L {
                 falls(h) => Level::falls(h),
-                stays(e, p) => Level::stays(e, f(p))
+                stays(e, p) => Level::stays(e, f(p)),
             }
         }
 
-        theorem level_both({ a, b, c, d: ℕ }, { P, Q: Sort }, L: Level(a, b, P), M: Level(c, d, Q)): Level(a + c, b + d, P × Q) {
+        theorem level_both(
+            { a, b, c, d: ℕ }, { P, Q: Sort },
+            L: Level(a, b, P),
+            M: Level(c, d, Q),
+        ): Level(a + c, b + d, P × Q) {
             match L {
                 falls(h) => Level::falls(match M {
                     falls(g) => by omega,
-                    stays(e, _) => by omega
+                    stays(e, _) => by omega,
                 }),
                 stays(e, p) => match M {
                     falls(g) => Level::falls(by omega),
-                    stays(g, q) => Level::stays(by omega, (p, q))
-                }
+                    stays(g, q) => Level::stays(by omega, (p, q)),
+                },
             }
         }
 
         theorem level_next({ a, b: ℕ }, { P: Sort }, L: Level(a, b, P)): Level(Succ(a), Succ(b), P) {
             match L {
                 falls(h) => Level::falls(by omega),
-                stays(e, p) => Level::stays(mapped(λ(n: ℕ) => Succ(n), e), p)
+                stays(e, p) => Level::stays(mapped(λ(n: ℕ) => Succ(n), e), p),
             }
         }
 
         theorem level_zero({ P: Sort }, b: ℕ, p: P): Level(0, b, P) {
             match b {
                 0 => Level::stays(Refl(), p),
-                b + 1 => Level::falls(by omega)
+                b + 1 => Level::falls(by omega),
             }
         }
 
@@ -349,8 +534,8 @@ namespace Places {
                 true => Level::stays(mapped(bit, h(Refl())), λ _ => Refl()),
                 false => match b {
                     true => Level::falls(by omega),
-                    false => Level::stays(Refl(), λ g => g)
-                }
+                    false => Level::stays(Refl(), λ g => g),
+                },
             }
         }
 
@@ -359,7 +544,7 @@ namespace Places {
             match a {
                 none => 2,
                 writes => 1,
-                reads => 0
+                reads => 0,
             }
         }
 
@@ -368,18 +553,18 @@ namespace Places {
                 none => match b {
                     none => λ h => Level::stays(Refl(), h),
                     writes => λ h => impossible_ft(h),
-                    reads => λ h => impossible_ft(h)
+                    reads => λ h => impossible_ft(h),
                 },
                 writes => match b {
                     none => λ _ => Level::falls(by omega),
                     writes => λ h => Level::stays(Refl(), h),
-                    reads => λ h => impossible_ft(h)
+                    reads => λ h => impossible_ft(h),
                 },
                 reads => match b {
                     none => λ _ => Level::falls(by omega),
                     writes => λ _ => Level::falls(by omega),
-                    reads => λ h => Level::stays(Refl(), h)
-                }
+                    reads => λ h => Level::stays(Refl(), h),
+                },
             }
         }
 
@@ -387,11 +572,12 @@ namespace Places {
             match a {
                 none => by omega,
                 reads => by omega,
-                writes => by omega
+                writes => by omega,
             }
         }
 
         // ## Sums
+
         theorem some_less(n: ℕ): 0 < Succ(n) { by omega }
 
         theorem zero_le(n: ℕ): 0 <= n { by omega }
@@ -406,43 +592,58 @@ namespace Places {
         fn sum_to(n: ℕ, f: ℕ → ℕ) → ℕ {
             match n {
                 0 => 0,
-                m + 1 with (ih) => f(m) + ih
+                m + 1 with (ih) => f(m) + ih,
             }
         }
 
         fn sum_of(xs: List<Source>, f: Source → ℕ) → ℕ {
             match xs {
                 [] => 0,
-                [x, .._] with (ih) => f(x) + ih
+                [x, .._] with (ih) => f(x) + ih,
             }
         }
 
-        theorem level_to({ f, g: ℕ → ℕ }, { P: ℕ → Sort }, one: (j: ℕ) → Level(f(j), g(j), P(j)), n: ℕ): Level(sum_to(n, f), sum_to(n, g), (j: ℕ) → j < n → P(j)) {
+        theorem level_to(
+            { f, g: ℕ → ℕ }, { P: ℕ → Sort },
+            one: (j: ℕ) → Level(f(j), g(j), P(j)),
+            n: ℕ,
+        ): Level(sum_to(n, f), sum_to(n, g), (j: ℕ) → j < n → P(j)) {
             match n {
                 0 => Level::stays(Refl(), λ j h => false_elim(below_zero(j, h))),
-                m + 1 with (ih) => level_so(λ(two: P(m) × (j: ℕ) → j < m → P(j)) => λ j h => match same_or_less(j, m, h) {
-                    Inl(less) => two.snd(j, less),
-                    Inr(e) => along(P, e, two.fst)
-                }, level_both(one(m), ih))
+                m + 1 with (ih) => level_so(
+                    λ(two: P(m) × (j: ℕ) → j < m → P(j)) => λ j h => match same_or_less(j, m, h) {
+                        Inl(less) => two.snd(j, less),
+                        Inr(e) => along(P, e, two.fst),
+                    },
+                    level_both(one(m), ih),
+                ),
             }
         }
 
-        theorem level_of({ f, g: Source → ℕ }, { P: Source → Sort }, one: (z: Source) → Level(f(z), g(z), P(z)), xs: List<Source>): Level(sum_of(xs, f), sum_of(xs, g), From_all(P, xs)) {
+        theorem level_of(
+            { f, g: Source → ℕ }, { P: Source → Sort },
+            one: (z: Source) → Level(f(z), g(z), P(z)),
+            xs: List<Source>,
+        ): Level(sum_of(xs, f), sum_of(xs, g), From_all(P, xs)) {
             match xs {
                 [] => Level::stays(Refl(), from_none(P)),
-                [x, ..xs] with (ih) => level_so(λ(two: P(x) × From_all(P, xs)) => λ z h => match told_bool(same_source(z, x)) {
-                    Inl(yes) => along(P, same_source_is(z, x)(yes), two.fst),
-                    Inr(no) => two.snd(z, mapped(λ(b: Bool) => ! b && missing(xs, z), no).symm.trans(h))
-                }, level_both(one(x), ih))
+                [x, ..xs] with (ih) => level_so(
+                    λ(two: P(x) × From_all(P, xs)) => λ z h => match told_bool(same_source(z, x)) {
+                        Inl(yes) => along(P, same_source_is(z, x)(yes), two.fst),
+                        Inr(no) => two.snd(z, mapped(λ(b: Bool) => ! b && missing(xs, z), no).symm.trans(h)),
+                    },
+                    level_both(one(x), ih),
+                ),
             }
         }
 
         // ## What two names have to do with each other
+
         fn weight(a: Know) → ℕ {
             match a {
                 nothing => 0,
                 beside => 1,
-                apart => 2
+                apart => 2,
             }
         }
 
@@ -451,18 +652,18 @@ namespace Places {
                 nothing => match b {
                     nothing => λ h => Level::stays(Refl(), h),
                     beside => λ _ => Level::falls(by omega),
-                    apart => λ _ => Level::falls(by omega)
+                    apart => λ _ => Level::falls(by omega),
                 },
                 beside => match b {
                     nothing => λ h => impossible_ft(h),
                     beside => λ h => Level::stays(Refl(), h),
-                    apart => λ _ => Level::falls(by omega)
+                    apart => λ _ => Level::falls(by omega),
                 },
                 apart => match b {
                     nothing => λ h => impossible_ft(h),
                     beside => λ h => impossible_ft(h),
-                    apart => λ h => Level::stays(Refl(), h)
-                }
+                    apart => λ h => Level::stays(Refl(), h),
+                },
             }
         }
 
@@ -470,29 +671,39 @@ namespace Places {
 
         theorem level_not(a, b: Bool, h: b = true → a = true): Level(bit(! a), bit(! b), (a = true → b = true)) {
             match b {
-                true => along(λ(a: Bool) => Level(bit(! a), 0, (a = true → true = true)), h(Refl()).symm, Level::stays(Refl(), λ _ => Refl())),
+                true =>
+                    along(λ(a: Bool) => Level(bit(! a), 0, (a = true → true = true)), h(Refl()).symm, Level::stays(Refl(), λ _ => Refl())),
                 false => match a {
                     true => Level::falls(by omega),
-                    false => Level::stays(Refl(), λ g => g)
-                }
+                    false => Level::stays(Refl(), λ g => g),
+                },
             }
         }
 
-        theorem level_says(a, b: Says, A: Allowed(a, b)): Level(weigh(a), weigh(b), Allowed(b, a)) { level_so(λ p => Allowed::mk(p.fst, p.snd.fst, p.snd.snd.fst, p.snd.snd.snd.fst, p.snd.snd.snd.snd), level_both(level_know(_, _)(A.to), level_both(level_know(_, _)(A.back), level_both(level_not(a.up, b.up, A.up), level_both(level_not(a.down, b.down, A.down), level_not(a.both, b.both, A.both)))))) }
+        theorem level_says(a, b: Says, A: Allowed(a, b)): Level(weigh(a), weigh(b), Allowed(b, a)) {
+            level_so(λ p => Allowed::mk(p.fst, p.snd.fst, p.snd.snd.fst, p.snd.snd.snd.fst, p.snd.snd.snd.snd), level_both(level_know(_, _)(A.to), level_both(level_know(_, _)(A.back), level_both(level_not(a.up, b.up, A.up), level_both(level_not(a.down, b.down, A.down), level_not(a.both, b.both, A.both))))))
+        }
 
         // # The loop's test says yes if it can
+
         theorem bit_yes(a, b: Bool): (a = true → b = true) → le_bit(a, b) {
             match a {
                 true => λ h => h(Refl()),
-                false => λ _ => Refl()
+                false => λ _ => Refl(),
             }
         }
 
-        theorem allows_yes(e, g: Near, h: Allowed(e.says, g.says)): allows(e, g) { and_true(_, _, h.to, and_true(_, _, h.back, and_true(_, _, bit_yes(_, _)(h.up), and_true(_, _, bit_yes(_, _)(h.down), bit_yes(_, _)(h.both))))) }
+        theorem allows_yes(e, g: Near, h: Allowed(e.says, g.says)): allows(e, g) {
+            and_true(_, _, h.to, and_true(_, _, h.back, and_true(_, _, bit_yes(_, _)(h.up), and_true(_, _, bit_yes(_, _)(h.down), bit_yes(_, _)(h.both)))))
+        }
 
-        theorem says_nothing(g: Near, h: Allowed(quiet(), g.says)): nothing_in(g) { and_true(_, _, apart_le(_, _, h.to, Refl()), and_true(_, _, apart_le(_, _, h.back, Refl()), mapped(Bool::not, or_false(_, _, not_true(_, λ q => impossible_ft(h.up(q))), or_false(_, _, not_true(_, λ q => impossible_ft(h.down(q))), not_true(_, λ q => impossible_ft(h.both(q)))))))) }
+        theorem says_nothing(g: Near, h: Allowed(quiet(), g.says)): nothing_in(g) {
+            and_true(_, _, apart_le(_, _, h.to, Refl()), and_true(_, _, apart_le(_, _, h.back, Refl()), mapped(Bool::not, or_false(_, _, not_true(_, λ q => impossible_ft(h.up(q))), or_false(_, _, not_true(_, λ q => impossible_ft(h.down(q))), not_true(_, λ q => impossible_ft(h.both(q))))))))
+        }
 
-        theorem about_first(g: Near, ys: List<Near>, old: Older(g.who, ys)): about([g, ..ys], g.who) = g.says { mapped(λ(s: Says) => either(of_name(g, g.who), s), older_quiet(g.who, ys)(old)).trans(quiet_last(_).trans(of_same(g, g.who, Refl()))) }
+        theorem about_first(g: Near, ys: List<Near>, old: Older(g.who, ys)): about([g, ..ys], g.who) = g.says {
+            mapped(λ(s: Says) => either(of_name(g, g.who), s), older_quiet(g.who, ys)(old)).trans(quiet_last(_).trans(of_same(g, g.who, Refl())))
+        }
 
         theorem last_or_less(a, b: ℕ, h: a < Succ(b), no: a = b → Empty): a < b { by omega }
 
@@ -503,67 +714,114 @@ namespace Places {
         // What is said of the names below `n`.
         fn Tells(n: ℕ, xs, ys: List<Near>) → Sort { ∀ m < n, Allowed(about(xs, m), about(ys, m)) }
 
-        theorem first_yes(n: ℕ, g: Near, ys: List<Near>, low: g.who < n, old: Older(g.who, ys), rest: (xs: List<Near>) → Once(xs) → Tells(n, xs, ys) → allows_all(n, ys)(xs) = true, xs: List<Near>): Once(xs) → Tells(n, xs, [g, ..ys]) → allows_first(g, allows_all(n, ys), xs) {
+        theorem first_yes(
+            n: ℕ, g: Near, ys: List<Near>,
+            low: g.who < n,
+            old: Older(g.who, ys),
+            rest: (xs: List<Near>) → Once(xs) → Tells(n, xs, ys) → allows_all(n, ys)(xs) = true,
+            xs: List<Near>,
+        ): Once(xs) → Tells(n, xs, [g, ..ys]) → allows_first(g, allows_all(n, ys), xs) {
             // Nothing in the row speaks of this name.
             let silent: (xs: List<Near>) → Once(xs) → about(xs, g.who) = quiet() → Tells(n, xs, [g, ..ys]) → on_side(nothing_in(g), allows_all(n, ys)(xs), false) := λ xs O q T => {
-                let none := says_nothing(g, along(λ(s: Says) => Allowed(s, g.says), q, along(Allowed(about(xs, g.who)), about_first(g, ys, old), T(g.who, low))));
+                let none :=
+                    says_nothing(g, along(λ(s: Says) => Allowed(s, g.says), q, along(Allowed(about(xs, g.who)), about_first(g, ys, old), T(g.who, low))));
                 side_true(_, _, _, none).trans(rest(xs, O, λ m h => along(Allowed(about(xs, m)), about_silent(g, ys, m, none), T(m, h))))
             };
             match xs {
                 [] => λ O T => silent([], O, Refl(), T),
-                [e, ..xs] with (ih) => λ O T => side_when(leb(Succ(g.who), e.who), λ(b: Bool) => b = true, λ more => ih(O.snd, λ m h => match eq_dec(e.who, m) {
-                    Inl(p) => along(Allowed(about(xs, m)), older_quiet(m, [g, ..ys])((along(λ(m: ℕ) => g.who < m, p, le_of_leb(_, _, more)), older_still(g.who, m, along(λ(m: ℕ) => g.who < m, p, le_of_leb(_, _, more)), ys)(old))), allowed_quiet(_)),
-                    Inr(no) => along(λ(s: Says) => Allowed(s, about([g, ..ys], m)), about_other(e, xs, m, no), T(m, h))
-                }), λ less => side_when(same(e.who, g.who), λ(b: Bool) => b = true, λ is_ => {
-                    let e_ := same_sound(_, _, is_);
-                    let one: Allowed(e.says, g.says) := along(λ(s: Says) => Allowed(s, g.says), about_first(e, xs, O.fst), along(Allowed(about([e, ..xs], e.who)), about_first(g, ys, old), along(λ(m: ℕ) => Allowed(about([e, ..xs], m), about([g, ..ys], g.who)), e_, T(g.who, low))));
-                    side_true(_, _, _, allows_yes(e, g, one)).trans(rest(xs, O.snd, λ m h => match eq_dec(g.who, m) {
-                        Inl(p) => along(Allowed(about(xs, m)), older_quiet(m, ys)(along(λ(m: ℕ) => Older(m, ys), p, old)), allowed_quiet(_)),
-                        Inr(no) => along(λ(s: Says) => Allowed(s, about(ys, m)), about_other(e, xs, m, λ p => no(Eq::trans(e_, p))), along(Allowed(about([e, ..xs], m)), about_other(g, ys, m, no), T(m, h)))
-                    }))
-                }, λ no => {
-                    let below_ := last_or_less(e.who, g.who, not_over_less(_, _, less), λ p => ne_of_same(_, _, no)(p));
-                    silent([e, ..xs], O, older_quiet(g.who, [e, ..xs])((below_, older_still(e.who, g.who, below_, xs)(O.fst))), T)
-                }))
+                [e, ..xs] with (ih) => λ O T => side_when(
+                    leb(Succ(g.who), e.who),
+                    λ(b: Bool) => b = true,
+                    λ more => ih(O.snd, λ m h => match eq_dec(e.who, m) {
+                        Inl(p) =>
+                            along(Allowed(about(xs, m)), older_quiet(m, [g, ..ys])((along(λ(m: ℕ) => g.who < m, p, le_of_leb(_, _, more)), older_still(g.who, m, along(λ(m: ℕ) => g.who < m, p, le_of_leb(_, _, more)), ys)(old))), allowed_quiet(_)),
+                        Inr(no) =>
+                            along(λ(s: Says) => Allowed(s, about([g, ..ys], m)), about_other(e, xs, m, no), T(m, h)),
+                    }),
+                    λ less => side_when(
+                        same(e.who, g.who),
+                        λ(b: Bool) => b = true,
+                        λ is_ => {
+                            let e_ := same_sound(_, _, is_);
+                            let one: Allowed(e.says, g.says) :=
+                                along(λ(s: Says) => Allowed(s, g.says), about_first(e, xs, O.fst), along(Allowed(about([e, ..xs], e.who)), about_first(g, ys, old), along(λ(m: ℕ) => Allowed(about([e, ..xs], m), about([g, ..ys], g.who)), e_, T(g.who, low))));
+                            side_true(_, _, _, allows_yes(e, g, one)).trans(rest(xs, O.snd, λ m h => match eq_dec(g.who, m) {
+                                Inl(p) =>
+                                    along(Allowed(about(xs, m)), older_quiet(m, ys)(along(λ(m: ℕ) => Older(m, ys), p, old)), allowed_quiet(_)),
+                                Inr(no) =>
+                                    along(λ(s: Says) => Allowed(s, about(ys, m)), about_other(e, xs, m, λ p => no(Eq::trans(e_, p))), along(Allowed(about([e, ..xs], m)), about_other(g, ys, m, no), T(m, h))),
+                            }))
+                        },
+                        λ no => {
+                            let below_ :=
+                                last_or_less(e.who, g.who, not_over_less(_, _, less), λ p => ne_of_same(_, _, no)(p));
+                            silent([e, ..xs], O, older_quiet(g.who, [e, ..xs])((below_, older_still(e.who, g.who, below_, xs)(O.fst))), T)
+                        },
+                    ),
+                ),
             }
         }
 
-        theorem all_yes(n: ℕ, ys: List<Near>): Once(ys) → (xs: List<Near>) → Once(xs) → Tells(n, xs, ys) → allows_all(n, ys)(xs) = true {
+        theorem all_yes(n: ℕ, ys: List<Near>):
+            Once(ys) → (xs: List<Near>) → Once(xs) → Tells(n, xs, ys) → allows_all(n, ys)(xs) = true
+        {
             match ys {
                 [] => λ _ _ _ _ => Refl(),
-                [g, ..ys] with (ih) => λ Q xs O T => side_when(leb(n, g.who), λ(b: List<Near> → Bool) => b(xs), λ over => ih(Q.snd, xs, O, λ m h => along(Allowed(about(xs, m)), about_other(g, ys, m, λ p => not_over(_, _, h, along(λ(m: ℕ) => n <= m, p, le_of_leb(_, _, over)))), T(m, h))), λ low => first_yes(n, g, ys, not_over_less(_, _, low), Q.fst, ih(Q.snd), xs)(O, T))
+                [g, ..ys] with (ih) =>
+                    λ Q xs O T => side_when(leb(n, g.who), λ(b: List<Near> → Bool) => b(xs), λ over => ih(Q.snd, xs, O, λ m h => along(Allowed(about(xs, m)), about_other(g, ys, m, λ p => not_over(_, _, h, along(λ(m: ℕ) => n <= m, p, le_of_leb(_, _, over)))), T(m, h))), λ low => first_yes(n, g, ys, not_over_less(_, _, low), Q.fst, ih(Q.snd), xs)(O, T)),
             }
         }
 
-        theorem all_from_yes(from, more: List<Source>): ((z: Source) → missing(more, z) = false → missing(from, z) = false) → all_from(from, more) {
+        theorem all_from_yes(from, more: List<Source>):
+            ((z: Source) → missing(more, z) = false → missing(from, z) = false) → all_from(from, more)
+        {
             match more {
                 [] => λ _ => Refl(),
-                [x, ..more] with (ih) => λ h => side_false(_, _, _, h(x, mapped(λ(b: Bool) => ! b && missing(more, x), same_source_self(x)))).trans(ih(λ z g => h(z, and_no(_, _, g))))
+                [x, ..more] with (ih) =>
+                    λ h => side_false(_, _, _, h(x, mapped(λ(b: Bool) => ! b && missing(more, x), same_source_self(x)))).trans(ih(λ z g => h(z, and_no(_, _, g)))),
             }
         }
 
-        theorem row_yes(n: ℕ, near: Bool, a, b: Row, here_: Here(a) → Here(b), use_: usable(a) → usable(b), mine: is_mine(a) → is_mine(b), kind: Here(a) → le_kind(kind_in(b), kind_in(a)), from: near = true → Here(a) → (z: Source) → missing(from_of(b), z) = false → missing(from_of(a), z) = false, says: near = true → Here(a) → Tells(n, near_of(a), near_of(b))): row_still(n, near, a, b) {
+        theorem row_yes(
+            n: ℕ, near: Bool, a, b: Row,
+            here_: Here(a) → Here(b),
+            use_: usable(a) → usable(b),
+            mine: is_mine(a) → is_mine(b),
+            kind: Here(a) → le_kind(kind_in(b), kind_in(a)),
+            from: near = true → Here(a) → (z: Source) → missing(from_of(b), z) = false → missing(from_of(a), z) = false,
+            says: near = true → Here(a) → Tells(n, near_of(a), near_of(b)),
+        ): row_still(n, near, a, b) {
             match a {
                 gone(_) => Refl(),
                 here(u, m, _, xs, more) => match b {
                     gone(_) => false_elim(here_(())),
-                    here(v, w, _, ys, rest) => side_true(_, _, _, bit_yes(u, v)(use_)).trans(side_true(_, _, _, and_true(_, _, bit_yes(m, w)(mine), kind(()))).trans(side_when(near, λ(b: Bool) => b = true, λ yes => side_true(_, _, _, all_from_yes(more, rest)(from(yes, ()))).trans(all_yes(n, tidy(ys))(once_tidy(ys), tidy(xs), once_tidy(xs), λ m h => along(λ(s: Says) => Allowed(s, about(tidy(ys), m)), about_tidy(xs, m), along(Allowed(about(xs, m)), about_tidy(ys, m), says(yes, (), m, h))))), λ _ => Refl())))
-                }
+                    here(v, w, _, ys, rest) =>
+                        side_true(_, _, _, bit_yes(u, v)(use_)).trans(side_true(_, _, _, and_true(_, _, bit_yes(m, w)(mine), kind(()))).trans(side_when(near, λ(b: Bool) => b = true, λ yes => side_true(_, _, _, all_from_yes(more, rest)(from(yes, ()))).trans(all_yes(n, tidy(ys))(once_tidy(ys), tidy(xs), once_tidy(xs), λ m h => along(λ(s: Says) => Allowed(s, about(tidy(ys), m)), about_tidy(xs, m), along(Allowed(about(xs, m)), about_tidy(ys, m), says(yes, (), m, h))))), λ _ => Refl()))),
+                },
             }
         }
 
-        theorem still_yes(k, old, n: ℕ, t, u: Rows, xs: List<ℕ>, h: ∀ i < t.size, row_still(n, compares(k, old, i), row_at(t, i), row_at(u, i)), low: All_below(xs, t.size)): still(k, old, n, t, u, xs) {
+        theorem still_yes(
+            k, old, n: ℕ, t, u: Rows, xs: List<ℕ>,
+            h: ∀ i < t.size, row_still(n, compares(k, old, i), row_at(t, i), row_at(u, i)),
+            low: All_below(xs, t.size),
+        ): still(k, old, n, t, u, xs) {
             match xs {
                 [] => Refl(),
-                [x, .._] with (ih) => side_true(_, _, _, h(x, low(x, Inl(Refl())))).trans(ih(λ i l => low(i, Inr(l))))
+                [x, .._] with (ih) => side_true(_, _, _, h(x, low(x, Inl(Refl())))).trans(ih(λ i l => low(i, Inr(l)))),
             }
         }
 
         // # The rows
-        // What is known in a table, as a number. `n` is above all names, and `known` are the sources.
-        fn near_weight(k: ℕ, t: Rows, i, j: ℕ) → ℕ { on_side(leb(Succ(i), k) || there(row_at(t, j)), weigh(pair_of(t, i, j)), 0) }
 
-        fn row_weight(k, old, n: ℕ, known: List<Source>, t: Rows, i: ℕ) → ℕ { on_side(there(row_at(t, i)), Succ(bit(usable(row_at(t, i))) + (bit(is_mine(row_at(t, i))) + (kind_left(kind_in(row_at(t, i))) + on_side(compares(k, old, i), sum_of(known, λ z => bit(missing(from_of(row_at(t, i)), z))) + sum_to(n, near_weight(k, t, i)), 0)))), 0) }
+        // What is known in a table, as a number. `n` is above all names, and `known` are the sources.
+        fn near_weight(k: ℕ, t: Rows, i, j: ℕ) → ℕ {
+            on_side(leb(Succ(i), k) || there(row_at(t, j)), weigh(pair_of(t, i, j)), 0)
+        }
+
+        fn row_weight(k, old, n: ℕ, known: List<Source>, t: Rows, i: ℕ) → ℕ {
+            on_side(there(row_at(t, i)), Succ(bit(usable(row_at(t, i))) + (bit(is_mine(row_at(t, i))) + (kind_left(kind_in(row_at(t, i))) + on_side(compares(k, old, i), sum_of(known, λ z => bit(missing(from_of(row_at(t, i)), z))) + sum_to(n, near_weight(k, t, i)), 0)))), 0)
+        }
 
         fn rows_weight(k, old, n: ℕ, known: List<Source>, t: Rows) → ℕ { sum_to(n, row_weight(k, old, n, known, t)) }
 
@@ -577,76 +835,111 @@ namespace Places {
             new: (i, j: ℕ) → Here(row_at(v, i)) → Here(row_at(v, j)) → Allowed(pair_of(v, i, j), pair_of(h, i, j)),
             gone_: (i, j: ℕ) → old <= i → Here(row_at(v, i)) → (Here(row_at(v, j)) → Empty) → pair_of(v, i, j) = quiet(),
             from: (i: ℕ) → Here(row_at(v, i)) → (z: Source) → missing(from_of(row_at(v, i)), z) → missing(from_of(row_at(h, i)), z),
-            within: Within(λ z => missing(known, z) = false, v)
+            within: Within(λ z => missing(known, z) = false, v),
         }
 
-        theorem level_near({ k, old: ℕ }, { known: List<Source> }, { v, h: Rows }, F: Fades(k, old, known, v, h), i: ℕ, here_: Here(row_at(v, i)), yes: compares(k, old, i), j: ℕ): Level(near_weight(k, v, i, j), near_weight(k, h, i, j), Allowed(pair_of(h, i, j), pair_of(v, i, j))) {
+        theorem level_near(
+            { k, old: ℕ }, { known: List<Source> }, { v, h: Rows },
+            F: Fades(k, old, known, v, h),
+            i: ℕ,
+            here_: Here(row_at(v, i)),
+            yes: compares(k, old, i),
+            j: ℕ,
+        ): Level(near_weight(k, v, i, j), near_weight(k, h, i, j), Allowed(pair_of(h, i, j), pair_of(v, i, j))) {
             let P := Allowed(pair_of(h, i, j), pair_of(v, i, j));
-            let both_: (a, b: Bool) → a = true → b = true → Allowed(pair_of(v, i, j), pair_of(h, i, j)) → Level(on_side(a, weigh(pair_of(v, i, j)), 0), on_side(b, weigh(pair_of(h, i, j)), 0), P) := λ a b p q A => along(λ(a: Bool) => Level(on_side(a, weigh(pair_of(v, i, j)), 0), on_side(b, weigh(pair_of(h, i, j)), 0), P), p.symm, along(λ(b: Bool) => Level(weigh(pair_of(v, i, j)), on_side(b, weigh(pair_of(h, i, j)), 0), P), q.symm, level_says(_, _, A)));
+            let both_: (a, b: Bool) → a = true → b = true → Allowed(pair_of(v, i, j), pair_of(h, i, j)) → Level(on_side(a, weigh(pair_of(v, i, j)), 0), on_side(b, weigh(pair_of(h, i, j)), 0), P) :=
+                λ a b p q A => along(λ(a: Bool) => Level(on_side(a, weigh(pair_of(v, i, j)), 0), on_side(b, weigh(pair_of(h, i, j)), 0), P), p.symm, along(λ(b: Bool) => Level(weigh(pair_of(v, i, j)), on_side(b, weigh(pair_of(h, i, j)), 0), P), q.symm, level_says(_, _, A)));
             match below_or_ge(i, k) {
-                Inl(low) => both_(_, _, or_left_(_, _, leb_true(_, _, low)), or_left_(_, _, leb_true(_, _, low)), F.owner(i, j, low)),
+                Inl(low) =>
+                    both_(_, _, or_left_(_, _, leb_true(_, _, low)), or_left_(_, _, leb_true(_, _, low)), F.owner(i, j, low)),
                 Inr(over) => match told_bool(there(row_at(v, j))) {
                     Inl(is_) => {
                         let g := there_here(_)(is_);
                         both_(_, _, or_right_(_, _, is_), or_right_(_, _, here_there(_)(F.here_(j, g))), F.new(i, j, here_, g))
                     },
                     Inr(no) => {
-                        let late: old <= i := le_of_leb(_, _, mapped(λ(b: Bool) => b || leb(old, i), leb_false(Succ(i), k, below_next(k, i, over))).symm.trans(yes));
+                        let late: old <= i :=
+                            le_of_leb(_, _, mapped(λ(b: Bool) => b || leb(old, i), leb_false(Succ(i), k, below_next(k, i, over))).symm.trans(yes));
                         let none := F.gone_(i, j, late, here_, λ g => impossible_tf(Eq::trans(here_there(_)(g), no)));
                         along(λ(a: ℕ) => Level(a, near_weight(k, h, i, j), P), side_false(_, _, _, or_false(_, _, leb_false(Succ(i), k, below_next(k, i, over)), no)).symm, level_zero(_, along(Allowed(pair_of(h, i, j)), none, allowed_quiet(_))))
-                    }
-                }
+                    },
+                },
             }
         }
 
-        theorem level_if({ a, b: ℕ }, { P: Sort }, c: Bool, L: c = true → Level(a, b, P)): Level(on_side(c, a, 0), on_side(c, b, 0), (c = true → P)) {
+        theorem level_if(
+            { a, b: ℕ }, { P: Sort }, c: Bool,
+            L: c = true → Level(a, b, P),
+        ): Level(on_side(c, a, 0), on_side(c, b, 0), (c = true → P)) {
             match c {
                 true => level_so(λ p _ => p, L(Refl())),
-                false => Level::stays(Refl(), λ h => impossible_ft(h))
+                false => Level::stays(Refl(), λ h => impossible_ft(h)),
             }
         }
 
-        theorem level_row({ k, old: ℕ }, { known: List<Source> }, { v, h: Rows }, F: Fades(k, old, known, v, h), n, m: ℕ, less: m <= n, i: ℕ): Level(row_weight(k, old, n, known, v, i), row_weight(k, old, n, known, h, i), row_still(m, compares(k, old, i), row_at(h, i), row_at(v, i))) {
+        theorem level_row(
+            { k, old: ℕ }, { known: List<Source> }, { v, h: Rows },
+            F: Fades(k, old, known, v, h),
+            n, m: ℕ,
+            less: m <= n,
+            i: ℕ,
+        ):
+            Level(row_weight(k, old, n, known, v, i), row_weight(k, old, n, known, h, i), row_still(m, compares(k, old, i), row_at(h, i), row_at(v, i)))
+        {
             let S := row_still(m, compares(k, old, i), row_at(h, i), row_at(v, i));
-            let W := λ(t: Rows) => Succ(bit(usable(row_at(t, i))) + (bit(is_mine(row_at(t, i))) + (kind_left(kind_in(row_at(t, i))) + on_side(compares(k, old, i), sum_of(known, λ z => bit(missing(from_of(row_at(t, i)), z))) + sum_to(n, near_weight(k, t, i)), 0))));
+            let W :=
+                λ(t: Rows) => Succ(bit(usable(row_at(t, i))) + (bit(is_mine(row_at(t, i))) + (kind_left(kind_in(row_at(t, i))) + on_side(compares(k, old, i), sum_of(known, λ z => bit(missing(from_of(row_at(t, i)), z))) + sum_to(n, near_weight(k, t, i)), 0))));
             match told_bool(there(row_at(v, i))) {
                 Inr(no) => along(λ(a: ℕ) => Level(a, row_weight(k, old, n, known, h, i), S), side_false(_, _, _, no).symm, match told_bool(there(row_at(h, i))) {
                     Inl(yes) => Level::falls(along(λ(a: ℕ) => 0 < a, side_true(_, _, 0, yes).symm, some_less(_))),
                     Inr(none) => {
-                        let gone_: Here(row_at(h, i)) → Empty := λ g => impossible_tf(here_there(_)(g).symm.trans(none));
+                        let gone_: Here(row_at(h, i)) → Empty :=
+                            λ g => impossible_tf(here_there(_)(g).symm.trans(none));
                         level_zero(_, row_yes(m, _, _, _, λ g => false_elim(gone_(g)), λ g => false_elim(gone_(used_here(_)(g))), λ g => false_elim(gone_(mine_here(_)(g))), λ g => false_elim(gone_(g)), λ _ g => false_elim(gone_(g)), λ _ g => false_elim(gone_(g))))
-                    }
+                    },
                 }),
                 Inl(yes) => {
                     let g := there_here(_)(yes);
-                    let two := level_next(level_both(level_bit(_, _, F.use_(i)), level_both(level_bit(_, _, F.mine(i)), level_both(level_kind(_, _)(F.kind(i, g)), level_if(compares(k, old, i), λ c => level_both(level_of(λ z => level_bit(_, _, F.from(i, g, z)), known), level_to(level_near(F, i, g, c), n)))))));
-                    let both_: Level(W(v), W(h), S) := level_so(λ p => row_yes(m, _, _, _, λ _ => g, p.fst, p.snd.fst, λ _ => p.snd.snd.fst, λ c _ z q => not_true(_, λ b => impossible_tf((p.snd.snd.snd(c)).fst(z, F.within(i, z, q), b).symm.trans(q))), λ c _ j low => (p.snd.snd.snd(c)).snd(j, lt_le(j, m, n, low, less))), two);
+                    let two :=
+                        level_next(level_both(level_bit(_, _, F.use_(i)), level_both(level_bit(_, _, F.mine(i)), level_both(level_kind(_, _)(F.kind(i, g)), level_if(compares(k, old, i), λ c => level_both(level_of(λ z => level_bit(_, _, F.from(i, g, z)), known), level_to(level_near(F, i, g, c), n)))))));
+                    let both_: Level(W(v), W(h), S) :=
+                        level_so(λ p => row_yes(m, _, _, _, λ _ => g, p.fst, p.snd.fst, λ _ => p.snd.snd.fst, λ c _ z q => not_true(_, λ b => impossible_tf(p.snd.snd.snd(c).fst(z, F.within(i, z, q), b).symm.trans(q))), λ c _ j low => p.snd.snd.snd(c).snd(j, lt_le(j, m, n, low, less))), two);
                     along(λ(a: ℕ) => Level(a, row_weight(k, old, n, known, h, i), S), side_true(_, _, _, yes).symm, along(λ(a: ℕ) => Level(W(v), a, S), side_true(_, _, _, here_there(_)(F.here_(i, g))).symm, both_))
-                }
+                },
             }
         }
 
-        theorem level_rows({ k, old: ℕ }, { known: List<Source> }, { v, h: Rows }, F: Fades(k, old, known, v, h), n: ℕ, less: h.size <= n, xs: List<ℕ>, below: All_below(xs, h.size)): Level(rows_weight(k, old, n, known, v), rows_weight(k, old, n, known, h), still(k, old, h.size, h, v, xs)) { level_so(λ p => still_yes(k, old, h.size, h, v, xs, λ i low => p(i, lt_le(i, _, n, low, less)), below), level_to(level_row(F, n, h.size, less), n)) }
+        theorem level_rows(
+            { k, old: ℕ }, { known: List<Source> }, { v, h: Rows },
+            F: Fades(k, old, known, v, h),
+            n: ℕ,
+            less: h.size <= n,
+            xs: List<ℕ>,
+            below: All_below(xs, h.size),
+        ): Level(rows_weight(k, old, n, known, v), rows_weight(k, old, n, known, h), still(k, old, h.size, h, v, xs)) {
+            level_so(λ p => still_yes(k, old, h.size, h, v, xs, λ i low => p(i, lt_le(i, _, n, low, less)), below), level_to(level_row(F, n, h.size, less), n))
+        }
 
         // ## There is only so much to lose
+
         theorem sum_most(f: ℕ → ℕ, c: ℕ, h: (j: ℕ) → f(j) <= c, n: ℕ): sum_to(n, f) <= std::num::nat::mul(n, c) {
             match n {
                 0 => by omega,
-                m + 1 with (ih) => plus_le(_, _, _, _, h(m), ih)
+                m + 1 with (ih) => plus_le(_, _, _, _, h(m), ih),
             }
         }
 
         theorem bit_most(b: Bool): bit(b) <= 1 {
             match b {
                 true => by omega,
-                false => by omega
+                false => by omega,
             }
         }
 
         theorem sources_most(f: Source → Bool, xs: List<Source>): sum_of(xs, λ z => bit(f(z))) <= xs.len() {
             match xs {
                 [] => by omega,
-                [x, .._] with (ih) => plus_le(_, _, 1, _, bit_most(f(x)), ih)
+                [x, .._] with (ih) => plus_le(_, _, 1, _, bit_most(f(x)), ih),
             }
         }
 
@@ -654,31 +947,41 @@ namespace Places {
             match a {
                 nothing => by omega,
                 beside => by omega,
-                apart => by omega
+                apart => by omega,
             }
         }
 
-        theorem weigh_most(s: Says): weigh(s) <= 7 { plus_le(_, _, 2, 5, weight_most(_), plus_le(_, _, 2, 3, weight_most(_), plus_le(_, _, 1, 2, bit_most(_), plus_le(_, _, 1, 1, bit_most(_), bit_most(_))))) }
+        theorem weigh_most(s: Says): weigh(s) <= 7 {
+            plus_le(_, _, 2, 5, weight_most(_), plus_le(_, _, 2, 3, weight_most(_), plus_le(_, _, 1, 2, bit_most(_), plus_le(_, _, 1, 1, bit_most(_), bit_most(_)))))
+        }
 
-        theorem side_most(b: Bool, a, c: ℕ, h: a <= c): on_side(b, a, 0) <= c { on_either(b, λ(a: ℕ) => a <= c, h, zero_le(c)) }
+        theorem side_most(b: Bool, a, c: ℕ, h: a <= c): on_side(b, a, 0) <= c {
+            on_either(b, λ(a: ℕ) => a <= c, h, zero_le(c))
+        }
 
-        theorem rows_weight_most(k, old, n: ℕ, known: List<Source>, t: Rows): rows_weight(k, old, n, known, t) <= rows_most(n, known.len()) { sum_most(_, _, λ i => side_most(_, _, _, succ_most(_, _, plus_le(_, _, 1, _, bit_most(_), plus_le(_, _, 1, _, bit_most(_), plus_le(_, _, 2, _, kind_left_most(_), side_most(_, _, _, plus_le(_, _, _, _, sources_most(λ z => missing(from_of(row_at(t, i)), z), known), sum_most(_, 7, λ j => side_most(_, _, _, weigh_most(_)), n)))))))), n) }
+        theorem rows_weight_most(k, old, n: ℕ, known: List<Source>, t: Rows):
+            rows_weight(k, old, n, known, t) <= rows_most(n, known.len())
+        {
+            sum_most(_, _, λ i => side_most(_, _, _, succ_most(_, _, plus_le(_, _, 1, _, bit_most(_), plus_le(_, _, 1, _, bit_most(_), plus_le(_, _, 2, _, kind_left_most(_), side_most(_, _, _, plus_le(_, _, _, _, sources_most(λ z => missing(from_of(row_at(t, i)), z), known), sum_most(_, 7, λ j => side_most(_, _, _, weigh_most(_)), n)))))))), n)
+        }
 
         // # The names of the registers
+
         // A name from before the loop counts twice, and a new one once.
         fn name_weight(k, old, x: ℕ) → ℕ { on_side(same(x, 0), 0, on_side(leb(old, up(k, x)), 1, 2)) }
 
         fn names_weight(k, old: ℕ, xs: List<ℕ>) → ℕ {
             match xs {
                 [] => 0,
-                [x, .._] with (ih) => name_weight(k, old, x) + ih
+                [x, .._] with (ih) => name_weight(k, old, x) + ih,
             }
         }
 
         theorem names_most(k, old: ℕ, xs: List<ℕ>): names_weight(k, old, xs) <= std::num::nat::mul(xs.len(), 2) {
             match xs {
                 [] => by omega,
-                [x, .._] with (ih) => plus_le(_, _, 2, _, on_either(same(x, 0), λ(a: ℕ) => a <= 2, by omega, on_either(leb(old, up(k, x)), λ(a: ℕ) => a <= 2, by omega, by omega)), ih)
+                [x, .._] with (ih) =>
+                    plus_le(_, _, 2, _, on_either(same(x, 0), λ(a: ℕ) => a <= 2, by omega, on_either(leb(old, up(k, x)), λ(a: ℕ) => a <= 2, by omega, by omega)), ih),
             }
         }
 
@@ -687,7 +990,7 @@ namespace Places {
         fn Numbered(k, old, size: ℕ, xs: List<ℕ>) → ℕ → Sort {
             match xs {
                 [] => λ next => up(k, next) == size,
-                [x, .._] with (ih) => λ next => (x = next) × ih(Succ(next)) ∨ (up(k, x) < old) × ih(next)
+                [x, .._] with (ih) => λ next => (x = next) × ih(Succ(next)) ∨ (up(k, x) < old) × ih(next),
             }
         }
 
@@ -695,7 +998,7 @@ namespace Places {
         inductive Name_fades(k, old, x, z: ℕ) {
             lost(is_: z = 0),
             renamed(late: old <= up(k, z), was: x = 0 → Empty),
-            kept(is_: z = x)
+            kept(is_: z = x),
         }
 
         fn Names_fade(k, old: ℕ, xs: List<ℕ>) → List<ℕ> → Sort {
@@ -703,26 +1006,34 @@ namespace Places {
                 [] => λ zs => zs == [],
                 [x, .._] with (ih) => λ zs => match zs {
                     [] => Unit,
-                    [z, ..zs] => Name_fades(k, old, x, z) × ih(zs)
-                }
+                    [z, ..zs] => Name_fades(k, old, x, z) × ih(zs),
+                },
             }
         }
 
         inductive Name_level(k, old, x, z: ℕ) {
             weaker(by_: name_weight(k, old, z) < name_weight(k, old, x)),
             both_new(was: old <= up(k, x), late: old <= up(k, z)),
-            both_old(is_: z = x, low: up(k, x) < old)
+            both_old(is_: z = x, low: up(k, x) < old),
         }
 
-        theorem new_weight(k, old, x: ℕ, some: x = 0 → Empty, late: old <= up(k, x)): name_weight(k, old, x) = 1 { side_false(_, _, _, not_same(_, _, some)).trans(side_true(_, _, _, leb_true(_, _, late))) }
+        theorem new_weight(k, old, x: ℕ, some: x = 0 → Empty, late: old <= up(k, x)): name_weight(k, old, x) = 1 {
+            side_false(_, _, _, not_same(_, _, some)).trans(side_true(_, _, _, leb_true(_, _, late)))
+        }
 
-        theorem old_weight(k, old, x: ℕ, some: x = 0 → Empty, low: up(k, x) < old): name_weight(k, old, x) = 2 { side_false(_, _, _, not_same(_, _, some)).trans(side_false(_, _, _, leb_false(_, _, low))) }
+        theorem old_weight(k, old, x: ℕ, some: x = 0 → Empty, low: up(k, x) < old): name_weight(k, old, x) = 2 {
+            side_false(_, _, _, not_same(_, _, some)).trans(side_false(_, _, _, leb_false(_, _, low)))
+        }
 
-        theorem name_level({ k, old, x, z: ℕ }, zero: up(k, 0) < old, F: Name_fades(k, old, x, z)): Name_level(k, old, x, z) {
+        theorem name_level(
+            { k, old, x, z: ℕ },
+            zero: up(k, 0) < old,
+            F: Name_fades(k, old, x, z),
+        ): Name_level(k, old, x, z) {
             let low_zero: (n: ℕ) → n = 0 → up(k, n) < old := λ n e => along(λ(n: ℕ) => up(k, n) < old, e, zero);
             let to_kept: z = x → Name_level(k, old, x, z) := λ e => match below_or_ge(up(k, x), old) {
                 Inl(low) => Name_level::both_old(e, low),
-                Inr(late) => Name_level::both_new(late, along(λ(n: ℕ) => old <= up(k, n), e, late))
+                Inr(late) => Name_level::both_new(late, along(λ(n: ℕ) => old <= up(k, n), e, late)),
             };
             match F {
                 kept(e) => to_kept(e),
@@ -730,32 +1041,41 @@ namespace Places {
                     Inl(p) => to_kept(Eq::trans(e, p)),
                     Inr(some_) => Name_level::weaker(along(λ(n: ℕ) => name_weight(k, old, n) < name_weight(k, old, x), e.symm, match below_or_ge(up(k, x), old) {
                         Inl(low) => along(λ(n: ℕ) => 0 < n, old_weight(k, old, x, some_, low).symm, by omega),
-                        Inr(late) => along(λ(n: ℕ) => 0 < n, new_weight(k, old, x, some_, late).symm, by omega)
-                    }))
+                        Inr(late) => along(λ(n: ℕ) => 0 < n, new_weight(k, old, x, some_, late).symm, by omega),
+                    })),
                 },
                 renamed(late, some_) => match below_or_ge(up(k, x), old) {
                     Inr(was) => Name_level::both_new(was, late),
-                    Inl(low) => Name_level::weaker(along(λ(n: ℕ) => n < name_weight(k, old, x), new_weight(k, old, z, λ e => not_over(_, _, low_zero(z, e), late), late), along(λ(n: ℕ) => 1 < n, old_weight(k, old, x, some_, low).symm, by omega)))
-                }
+                    Inl(low) =>
+                        Name_level::weaker(along(λ(n: ℕ) => n < name_weight(k, old, x), new_weight(k, old, z, λ e => not_over(_, _, low_zero(z, e), late), late), along(λ(n: ℕ) => 1 < n, old_weight(k, old, x, some_, low).symm, by omega))),
+                },
             }
         }
 
-        theorem name_less({ k, old, x, z: ℕ }, zero: up(k, 0) < old, L: Name_level(k, old, x, z)): name_weight(k, old, z) <= name_weight(k, old, x) {
-            let some_: (n: ℕ) → old <= up(k, n) → n = 0 → Empty := λ n late e => not_over(_, _, along(λ(n: ℕ) => up(k, n) < old, e, zero), late);
+        theorem name_less(
+            { k, old, x, z: ℕ },
+            zero: up(k, 0) < old,
+            L: Name_level(k, old, x, z),
+        ): name_weight(k, old, z) <= name_weight(k, old, x) {
+            let some_: (n: ℕ) → old <= up(k, n) → n = 0 → Empty :=
+                λ n late e => not_over(_, _, along(λ(n: ℕ) => up(k, n) < old, e, zero), late);
             match L {
                 weaker(h) => lt_weak(_, _, h),
-                both_new(was, late) => le_of_eq_(_, _, Eq::trans(new_weight(k, old, x, some_(x, was), was), new_weight(k, old, z, some_(z, late), late))),
-                both_old(e, _) => le_of_eq_(_, _, mapped(name_weight(k, old), e.symm))
+                both_new(was, late) =>
+                    le_of_eq_(_, _, Eq::trans(new_weight(k, old, x, some_(x, was), was), new_weight(k, old, z, some_(z, late), late))),
+                both_old(e, _) => le_of_eq_(_, _, mapped(name_weight(k, old), e.symm)),
             }
         }
 
-        theorem names_less({ k, old: ℕ }, zero: up(k, 0) < old, xs: List<ℕ>): (zs: List<ℕ>) → Names_fade(k, old, xs)(zs) → names_weight(k, old, zs) <= names_weight(k, old, xs) {
+        theorem names_less({ k, old: ℕ }, zero: up(k, 0) < old, xs: List<ℕ>):
+            (zs: List<ℕ>) → Names_fade(k, old, xs)(zs) → names_weight(k, old, zs) <= names_weight(k, old, xs)
+        {
             match xs {
                 [] => λ zs e => along(λ(zs: List<ℕ>) => names_weight(k, old, zs) <= 0, Eq::symm(e), zero_le(0)),
                 [x, ..xs] with (ih) => λ zs => match zs {
                     [] => λ _ => zero_le(_),
-                    [_, ..zs] => λ F => plus_le(_, _, _, _, name_less(zero, name_level(zero, F.fst)), ih(zs, F.snd))
-                }
+                    [_, ..zs] => λ F => plus_le(_, _, _, _, name_less(zero, name_level(zero, F.fst)), ih(zs, F.snd)),
+                },
             }
         }
 
@@ -764,33 +1084,55 @@ namespace Places {
         theorem all_lost(k, old: ℕ, xs: List<ℕ>): Names_fade(k, old, xs)([]) {
             match xs {
                 [] => Refl(),
-                [_, .._] => ()
+                [_, .._] => (),
             }
         }
 
-        theorem rest_level({ a, b: ℕ }, { P: Sort }, L: Level(a, b, P)): Level(a, 0 + b, P) { along(λ(n: ℕ) => Level(a, n, P), zero_first(b), L) }
+        theorem rest_level({ a, b: ℕ }, { P: Sort }, L: Level(a, b, P)): Level(a, 0 + b, P) {
+            along(λ(n: ℕ) => Level(a, n, P), zero_first(b), L)
+        }
 
-        theorem up_grows(k, old, d: ℕ, h: old <= up(k, d)): old <= up(k, Succ(d)) { along(λ(n: ℕ) => old <= n, up_next(k, d, _, Refl()).symm, le_more(_, _, h)) }
+        theorem up_grows(k, old, d: ℕ, h: old <= up(k, d)): old <= up(k, Succ(d)) {
+            along(λ(n: ℕ) => old <= n, up_next(k, d, _, Refl()).symm, le_more(_, _, h))
+        }
 
         // Either a name got lost, or all of them are as they were.
-        theorem level_names({ k, old: ℕ }, zero: up(k, 0) < old, m, n: ℕ, xs: List<ℕ>): (zs: List<ℕ>) → (next: ℕ) → old <= up(k, next) → Numbered(k, old, m, xs)(next) → Numbered(k, old, n, zs)(next) → Names_fade(k, old, xs)(zs) → Level(names_weight(k, old, zs), names_weight(k, old, xs), (same_names(xs)(zs) = true) × (n = m)) {
-            let not_new: (x, next: ℕ) → old <= up(k, next) → up(k, x) < old → x = next → Empty := λ x next late low e => not_over(_, _, low, along(λ(n: ℕ) => old <= up(k, n), e, late));
+        theorem level_names({ k, old: ℕ }, zero: up(k, 0) < old, m, n: ℕ, xs: List<ℕ>):
+            (zs: List<ℕ>)
+                → (next: ℕ)
+                → old <= up(k, next)
+                → Numbered(k, old, m, xs)(next)
+                → Numbered(k, old, n, zs)(next)
+                → Names_fade(k, old, xs)(zs)
+                → Level(names_weight(k, old, zs), names_weight(k, old, xs), (same_names(xs)(zs) = true) × (n = m))
+        {
+            let not_new: (x, next: ℕ) → old <= up(k, next) → up(k, x) < old → x = next → Empty :=
+                λ x next late low e => not_over(_, _, low, along(λ(n: ℕ) => old <= up(k, n), e, late));
             match xs {
-                [] => λ zs next _ X Z F => along(λ(zs: List<ℕ>) => Numbered(k, old, n, zs)(next) → Level(names_weight(k, old, zs), 0, (true = true) × (n = m)), Eq::symm(F), λ Z => Level::stays(Refl(), (Refl(), Eq::trans(Z, X))))(Z),
+                [] =>
+                    λ zs next _ X Z F => along(λ(zs: List<ℕ>) => Numbered(k, old, n, zs)(next) → Level(names_weight(k, old, zs), 0, (true = true) × (n = m)), Eq::symm(F), λ Z => Level::stays(Refl(), (Refl(), Eq::trans(Z, X))))(Z),
                 [x, ..xs] with (ih) => λ zs => match zs {
                     // The rest is lost.
                     [] => λ next late X Z _ => match eq_dec(x, 0) {
                         Inl(e) => {
                             let rest := match X {
-                                Inl(p) => false_elim(not_new(x, next, late, along(λ(x: ℕ) => up(k, x) < old, e, zero), p.fst)),
-                                Inr(p) => ih([], next, late, p.snd, Z, all_lost(k, old, xs))
+                                Inl(p) =>
+                                    false_elim(not_new(x, next, late, along(λ(x: ℕ) => up(k, x) < old, e, zero), p.fst)),
+                                Inr(p) => ih([], next, late, p.snd, Z, all_lost(k, old, xs)),
                             };
                             along(λ(a: ℕ) => Level(0, a + names_weight(k, old, xs), (((same(x, 0) || same(0, x)) && same_names(xs)([])) = true) × (n = m)), mapped(name_weight(k, old), e).symm, level_so(λ p => (and_true(_, _, or_left_(_, _, same_yes(_, _, e)), p.fst), p.snd), rest_level(rest)))
                         },
-                        Inr(some_) => Level::falls(more_less(_, _, 0, _, match below_or_ge(up(k, x), old) {
-                            Inl(low) => along(λ(n: ℕ) => 0 < n, old_weight(k, old, x, some_, low).symm, by omega),
-                            Inr(was) => along(λ(n: ℕ) => 0 < n, new_weight(k, old, x, some_, was).symm, by omega)
-                        }, zero_le(_)))
+                        Inr(some_) => Level::falls(more_less(
+                            _,
+                            _,
+                            0,
+                            _,
+                            match below_or_ge(up(k, x), old) {
+                                Inl(low) => along(λ(n: ℕ) => 0 < n, old_weight(k, old, x, some_, low).symm, by omega),
+                                Inr(was) => along(λ(n: ℕ) => 0 < n, new_weight(k, old, x, some_, was).symm, by omega),
+                            },
+                            zero_le(_),
+                        )),
                     },
                     [z, ..zs] => λ next late X Z F => match name_level(zero, F.fst) {
                         weaker(h) => Level::falls(more_less(_, _, _, _, h, names_less(zero, xs)(zs, F.snd))),
@@ -801,38 +1143,44 @@ namespace Places {
                                 Inl(q) => {
                                     let e: z = x := Eq::trans(q.fst, p.fst);
                                     level_so(λ r => (and_true(_, _, or_right_(_, _, same_yes(_, _, e)), r.snd.fst), r.snd.snd), level_both(Level::stays(mapped(name_weight(k, old), e), ()), ih(zs, Succ(next), up_grows(k, old, next, late), p.snd, q.snd, F.snd)))
-                                }
-                            }
+                                },
+                            },
                         },
                         both_old(e, low) => match X {
                             Inl(p) => false_elim(not_new(x, next, late, low, p.fst)),
                             Inr(p) => match Z {
                                 Inl(q) => false_elim(not_new(x, next, late, low, Eq::trans(e, q.fst))),
-                                Inr(q) => level_so(λ r => (and_true(_, _, or_right_(_, _, same_yes(_, _, e)), r.snd.fst), r.snd.snd), level_both(Level::stays(mapped(name_weight(k, old), e), ()), ih(zs, next, late, p.snd, q.snd, F.snd)))
-                            }
-                        }
-                    }
-                }
+                                Inr(q) =>
+                                    level_so(λ r => (and_true(_, _, or_right_(_, _, same_yes(_, _, e)), r.snd.fst), r.snd.snd), level_both(Level::stays(mapped(name_weight(k, old), e), ()), ih(zs, next, late, p.snd, q.snd, F.snd))),
+                            },
+                        },
+                    },
+                },
             }
         }
 
         // # What two ways have in common
+
         // A new row that isn't used: more than `Entered` says, for names that are gone.
         struct Entered_too(t: Rows, v: Rows) {
             stays: (i: ℕ) → Here(row_at(t, i)) → Here(row_at(v, i)),
             newest: Here(row_at(v, t.size)),
             old: (i, j: ℕ) → i < t.size → j < t.size → Here(row_at(v, i)) → pair_of(v, i, j) = pair_of(t, i, j),
-            gone_: (j: ℕ) → (Here(row_at(v, j)) → Empty) → pair_of(v, t.size, j) = quiet()
+            gone_: (j: ℕ) → (Here(row_at(v, j)) → Empty) → pair_of(v, t.size, j) = quiet(),
         }
 
-        theorem entered_too(k: ℕ, t: Rows, use_, mine: Bool, of_: Kind, xs: List<Near>, from: List<Source>): Entered_too(t, enter(k, t, Use::none, use_, mine, of_, xs, from)) {
+        theorem entered_too(
+            k: ℕ, t: Rows, use_, mine: Bool, of_: Kind, xs: List<Near>, from: List<Source>,
+        ): Entered_too(t, enter(k, t, Use::none, use_, mine, of_, xs, from)) {
             let u := meet_each(k, t, t.size, Use::none, true, tidy(xs));
             let M: Met(k, t, t.size, Use::none, true, tidy(xs), u) := met_each(tidy(xs))(once_tidy(xs));
             let R := Row::here(use_, mine, of_, [Near::mk(t.size, itself()), ..u.near], from);
             let v := u.rows.push(R);
             let new_: row_at(v, t.size) = R := along(λ(n: ℕ) => row_at(v, n) = R, M.size, push_new(u.rows, R));
-            let old_: ∀ i < t.size, row_at(v, i) = row_at(u.rows, i) := λ i h => push_old(u.rows, R, i, along(λ(n: ℕ) => i < n, M.size, h));
-            let stays: (i: ℕ) → Here(row_at(t, i)) → Here(row_at(v, i)) := λ i h => along(Here, old_(i, here_below(t, i, h)), (M.rows(i)).stays(λ e => impossible_ft(e), h));
+            let old_: ∀ i < t.size, row_at(v, i) = row_at(u.rows, i) :=
+                λ i h => push_old(u.rows, R, i, along(λ(n: ℕ) => i < n, M.size, h));
+            let stays: (i: ℕ) → Here(row_at(t, i)) → Here(row_at(v, i)) :=
+                λ i h => along(Here, old_(i, here_below(t, i, h)), M.rows(i).stays(λ e => impossible_ft(e), h));
             let newest: Here(row_at(v, t.size)) := along(Here, new_.symm, ());
             Entered_too::mk(stays, newest, λ i j a b h => mapped(λ(r: Row) => about(near_of(r), j), old_(i, a)).trans(after_old(M, i, j, along(Here, old_(i, a), h), λ p => less_ne(j, t.size, b, p))), λ j no => mapped(λ(r: Row) => about(near_of(r), j), new_).trans(mapped(λ(s: Says) => either(s, about(u.near, j)), of_other(Near::mk(t.size, itself()), j, not_same(_, _, λ p => no(along(λ(j: ℕ) => Here(row_at(v, j)), p, newest))))).trans(M.gone(j, λ h => no(stays(j, h))))))
         }
@@ -843,27 +1191,39 @@ namespace Places {
             size: old <= v.size,
             owner: (i, j: ℕ) → i < k → j < old → Allowed(pair_of(v, i, j), pair_of(a, i, j)),
             late: (i: ℕ) → old <= i → i < v.size → Here(row_at(v, i)),
-            gone_: (i, j: ℕ) → old <= i → Here(row_at(v, i)) → (Here(row_at(v, j)) → Empty) → pair_of(v, i, j) = quiet()
+            gone_: (i, j: ℕ) → old <= i → Here(row_at(v, i)) → (Here(row_at(v, j)) → Empty) → pair_of(v, i, j) = quiet(),
         }
 
-        theorem giving_next({ k, old: ℕ }, { a, v: Rows }, G: Giving(k, old, a, v), big: k <= old, use_, mine: Bool, of_: Kind, xs: List<Near>, from: List<Source>): Giving(k, old, a, enter(k, v, Use::none, use_, mine, of_, xs, from)) {
+        theorem giving_next(
+            { k, old: ℕ }, { a, v: Rows },
+            G: Giving(k, old, a, v),
+            big: k <= old,
+            use_, mine: Bool, of_: Kind, xs: List<Near>, from: List<Source>,
+        ): Giving(k, old, a, enter(k, v, Use::none, use_, mine, of_, xs, from)) {
             let w := enter(k, v, Use::none, use_, mine, of_, xs, from);
             let E := entered_right(k, v, Use::none, use_, mine, of_, xs, from, G.good);
             let T := entered_too(k, v, use_, mine, of_, xs, from);
             let low: ∀ i < old, i < v.size := λ i h => lt_le(i, _, _, h, G.size);
-            Giving::mk(E.good, along(λ(n: ℕ) => old <= n, E.size, le_more(_, _, G.size)), λ i j a_ b => along(λ(s: Says) => Allowed(s, pair_of(a, i, j)), T.old(i, j, low(i, lt_le(i, k, _, a_, big)), low(j, b), E.good.owners(i, a_)), G.owner(i, j, a_, b)), λ i over h => match new_or_old(i, v.size, along(λ(n: ℕ) => i < n, E.size, h)) {
-                Inl(p) => along(λ(i: ℕ) => Here(row_at(w, i)), p, T.newest),
-                Inr(less) => T.stays(i, G.late(i, over, less))
-            }, λ i j over h no => match below_or_ge(j, w.size) {
-                Inr(past) => E.good.fresh(i, j, past),
-                Inl(j_low) => match new_or_old(j, v.size, along(λ(n: ℕ) => j < n, E.size, j_low)) {
-                    Inl(p) => false_elim(no(along(λ(j: ℕ) => Here(row_at(w, j)), p, T.newest))),
-                    Inr(j_less) => match E.which(i, h) {
-                        Inl(p) => along(λ(i: ℕ) => pair_of(w, i, j) = quiet(), p, T.gone_(j, no)),
-                        Inr(p) => T.old(i, j, p.fst, j_less, h).trans(G.gone_(i, j, over, p.snd, λ g => no(T.stays(j, g))))
-                    }
-                }
-            })
+            Giving::mk(
+                E.good,
+                along(λ(n: ℕ) => old <= n, E.size, le_more(_, _, G.size)),
+                λ i j a_ b => along(λ(s: Says) => Allowed(s, pair_of(a, i, j)), T.old(i, j, low(i, lt_le(i, k, _, a_, big)), low(j, b), E.good.owners(i, a_)), G.owner(i, j, a_, b)),
+                λ i over h => match new_or_old(i, v.size, along(λ(n: ℕ) => i < n, E.size, h)) {
+                    Inl(p) => along(λ(i: ℕ) => Here(row_at(w, i)), p, T.newest),
+                    Inr(less) => T.stays(i, G.late(i, over, less)),
+                },
+                λ i j over h no => match below_or_ge(j, w.size) {
+                    Inr(past) => E.good.fresh(i, j, past),
+                    Inl(j_low) => match new_or_old(j, v.size, along(λ(n: ℕ) => j < n, E.size, j_low)) {
+                        Inl(p) => false_elim(no(along(λ(j: ℕ) => Here(row_at(w, j)), p, T.newest))),
+                        Inr(j_less) => match E.which(i, h) {
+                            Inl(p) => along(λ(i: ℕ) => pair_of(w, i, j) = quiet(), p, T.gone_(j, no)),
+                            Inr(p) =>
+                                T.old(i, j, p.fst, j_less, h).trans(G.gone_(i, j, over, p.snd, λ g => no(T.stays(j, g)))),
+                        },
+                    },
+                },
+            )
         }
 
         // What `J` keeps of the table `v` and the names `g` so far.
@@ -872,12 +1232,19 @@ namespace Places {
             size: v.size <= J.rows.size,
             stays: (i: ℕ) → Here(row_at(v, i)) → Here(row_at(J.rows, i)),
             left: ∀ i < v.size, called(J.left, i) = called(g, i),
-            right: ∀ i < v.size, called(J.right, i) = called(h, i)
+            right: ∀ i < v.size, called(J.right, i) = called(h, i),
         }
 
-        theorem called_else(m, x, i: ℕ, g: List<ℕ × ℕ>, h: i < m): called([(m, x), ..g], i) = called(g, i) { side_false(_, _, _, not_same(_, _, λ p => less_ne(i, m, h, p.symm))) }
+        theorem called_else(m, x, i: ℕ, g: List<ℕ × ℕ>, h: i < m): called([(m, x), ..g], i) = called(g, i) {
+            side_false(_, _, _, not_same(_, _, λ p => less_ne(i, m, h, p.symm)))
+        }
 
-        theorem given_past(k, old: ℕ, a, b: Rows, big: k <= old, rs: List<ℕ × ℕ>): (v: Rows) → (g, h: List<ℕ × ℕ>) → Giving(k, old, a, v) → Given_past(k, old, a, v, g, h, give_each(k, old, a, b, rs)(v, g, h)) {
+        theorem given_past(k, old: ℕ, a, b: Rows, big: k <= old, rs: List<ℕ × ℕ>):
+            (v: Rows)
+                → (g, h: List<ℕ × ℕ>)
+                → Giving(k, old, a, v)
+                → Given_past(k, old, a, v, g, h, give_each(k, old, a, b, rs)(v, g, h))
+        {
             match rs {
                 [] => λ _ _ _ G => Given_past::mk(G, le_same_(_), λ _ h => h, λ _ _ => Refl(), λ _ _ => Refl()),
                 [r, .._] with (ih) => λ v g h G => {
@@ -890,30 +1257,56 @@ namespace Places {
                     let of_ := kind_or(kind_in(p), kind_in(q));
                     let E := entered_right(k, v, Use::none, u, m, of_, xs, from, G.good);
                     let T := entered_too(k, v, u, m, of_, xs, from);
-                    let P := ih(_, [(v.size, r.fst), ..g], [(v.size, r.snd), ..h], giving_next(G, big, u, m, of_, xs, from));
-                    let more: ∀ i < v.size, i < (enter(k, v, Use::none, u, m, of_, xs, from)).size := λ i less => along(λ(n: ℕ) => i < n, E.size, less_more(i, _, less));
+                    let P :=
+                        ih(_, [(v.size, r.fst), ..g], [(v.size, r.snd), ..h], giving_next(G, big, u, m, of_, xs, from));
+                    let more: ∀ i < v.size, i < enter(k, v, Use::none, u, m, of_, xs, from).size :=
+                        λ i less => along(λ(n: ℕ) => i < n, E.size, less_more(i, _, less));
                     Given_past::mk(P.giving, le_le(_, _, _, along(λ(n: ℕ) => v.size <= n, E.size, le_more(_, _, le_same_(_))), P.size), λ i h => P.stays(i, T.stays(i, h)), λ i less => P.left(i, more(i, less)).trans(called_else(_, _, i, g, less)), λ i less => P.right(i, more(i, less)).trans(called_else(_, _, i, h, less)))
-                }
+                },
             }
         }
 
-        theorem both_there(wants: Bool, k, old: ℕ, a, b: Rows, x, y: ℕ, no: differs(k, old, a, b, wants, x, y) = false, here_a: Here(row_at(a, up(k, x))), here_b: Here(row_at(b, up(k, y)))): up(k, x) < old {
+        theorem both_there(
+            wants: Bool, k, old: ℕ, a, b: Rows, x, y: ℕ,
+            no: differs(k, old, a, b, wants, x, y) = false,
+            here_a: Here(row_at(a, up(k, x))),
+            here_b: Here(row_at(b, up(k, y))),
+        ): up(k, x) < old {
             let two := and_true(_, _, here_there(_)(here_a), here_there(_)(here_b));
             match told_bool(leb(old, up(k, x))) {
                 Inr(low) => not_over_less(_, _, low),
-                Inl(late) => impossible_tf(Eq::trans(and_true(_, _, or_right_(wants, _, or_right_(! same(x, y), _, late)), two), no))
+                Inl(late) =>
+                    impossible_tf(Eq::trans(and_true(_, _, or_right_(wants, _, or_right_(! same(x, y), _, late)), two), no)),
             }
         }
 
         // The new names are numbered in order.
-        theorem numbered_names({ k, old: ℕ }, { a, b: Rows }, wants: ℕ → Bool, big: k <= old, zero: up(k, 0) < old, J: Joined, in_a: (i: ℕ) → Here(row_at(J.rows, i)) → Here(row_at(a, called(J.left, i))), in_b: (i: ℕ) → Here(row_at(J.rows, i)) → Here(row_at(b, called(J.right, i))), xs: List<ℕ>): (ys: List<ℕ>) → (r, next: ℕ) → (v: Rows) → (g, h: List<ℕ × ℕ>) → Giving(k, old, a, v) → up(k, next) = v.size → J = give_each(k, old, a, b, differ(k, old, a, b, wants, xs)(ys, r))(v, g, h) → Numbered(k, old, J.rows.size, meet_names(k, old, a, b, wants, J, xs)(ys, r, next))(next) {
+        theorem numbered_names(
+            { k, old: ℕ }, { a, b: Rows }, wants: ℕ → Bool,
+            big: k <= old,
+            zero: up(k, 0) < old,
+            J: Joined,
+            in_a: (i: ℕ) → Here(row_at(J.rows, i)) → Here(row_at(a, called(J.left, i))),
+            in_b: (i: ℕ) → Here(row_at(J.rows, i)) → Here(row_at(b, called(J.right, i))),
+            xs: List<ℕ>,
+        ):
+            (ys: List<ℕ>)
+                → (r, next: ℕ)
+                → (v: Rows)
+                → (g, h: List<ℕ × ℕ>)
+                → Giving(k, old, a, v)
+                → up(k, next) = v.size
+                → J = give_each(k, old, a, b, differ(k, old, a, b, wants, xs)(ys, r))(v, g, h)
+                → Numbered(k, old, J.rows.size, meet_names(k, old, a, b, wants, J, xs)(ys, r, next))(next)
+        {
             match xs {
                 [] => λ _ _ _ v g h _ e is_ => Eq::trans(e, mapped(λ(J: Joined) => J.rows.size, is_)),
                 [x, ..xs] with (ih) => λ ys r next v g h G e is_ => match ys {
                     [] => Eq::trans(e, mapped(λ(J: Joined) => J.rows.size, is_)),
                     [y, ..ys] => {
                         let rest := differ(k, old, a, b, wants, xs)(ys, Succ(r));
-                        let P := λ(new: Bool) => J = give_each(k, old, a, b, on_side(new, [(up(k, x), up(k, y)), ..rest], rest))(v, g, h) → Numbered(k, old, J.rows.size, [on_side(stands_for(k, J, x, y, on_side(new, next, x)), on_side(new, next, x), 0), ..meet_names(k, old, a, b, wants, J, xs)(ys, Succ(r), on_side(new, Succ(next), next))])(next);
+                        let P :=
+                            λ(new: Bool) => J = give_each(k, old, a, b, on_side(new, [(up(k, x), up(k, y)), ..rest], rest))(v, g, h) → Numbered(k, old, J.rows.size, [on_side(stands_for(k, J, x, y, on_side(new, next, x)), on_side(new, next, x), 0), ..meet_names(k, old, a, b, wants, J, xs)(ys, Succ(r), on_side(new, Succ(next), next))])(next);
                         match told_bool(differs(k, old, a, b, wants(r), x, y)) {
                             Inl(yes) => along(P, yes.symm, λ is_ => {
                                 let p := row_at(a, up(k, x));
@@ -929,47 +1322,79 @@ namespace Places {
                                 let G2 := giving_next(G, big, use_, mine, of_, near, from);
                                 let g2 := [(v.size, up(k, x)), ..g];
                                 let h2 := [(v.size, up(k, y)), ..h];
-                                let K := along(λ(J: Joined) => Given_past(k, old, a, w, g2, h2, J), is_.symm, given_past(k, old, a, b, big, rest)(w, g2, h2, G2));
-                                let less: v.size < w.size := along(λ(n: ℕ) => v.size < n, E.size.symm, self_more(v.size));
-                                let there_: there(row_at(J.rows, up(k, next))) := along(λ(n: ℕ) => there(row_at(J.rows, n)), e.symm, here_there(_)(K.stays(_, T.newest)));
-                                let left_: called(J.left, up(k, next)) = up(k, x) := along(λ(n: ℕ) => called(J.left, n) = up(k, x), e.symm, K.left(_, less).trans(side_true(_, _, _, same_self(v.size))));
-                                let right_: called(J.right, up(k, next)) = up(k, y) := along(λ(n: ℕ) => called(J.right, n) = up(k, y), e.symm, K.right(_, less).trans(side_true(_, _, _, same_self(v.size))));
-                                let stands: stands_for(k, J, x, y, next) := and_true(_, _, there_, and_true(_, _, same_yes(_, _, left_), same_yes(_, _, right_)));
+                                let K :=
+                                    along(λ(J: Joined) => Given_past(k, old, a, w, g2, h2, J), is_.symm, given_past(k, old, a, b, big, rest)(w, g2, h2, G2));
+                                let less: v.size < w.size :=
+                                    along(λ(n: ℕ) => v.size < n, E.size.symm, self_more(v.size));
+                                let there_: there(row_at(J.rows, up(k, next))) :=
+                                    along(λ(n: ℕ) => there(row_at(J.rows, n)), e.symm, here_there(_)(K.stays(_, T.newest)));
+                                let left_: called(J.left, up(k, next)) = up(k, x) :=
+                                    along(λ(n: ℕ) => called(J.left, n) = up(k, x), e.symm, K.left(_, less).trans(side_true(_, _, _, same_self(v.size))));
+                                let right_: called(J.right, up(k, next)) = up(k, y) :=
+                                    along(λ(n: ℕ) => called(J.right, n) = up(k, y), e.symm, K.right(_, less).trans(side_true(_, _, _, same_self(v.size))));
+                                let stands: stands_for(k, J, x, y, next) :=
+                                    and_true(_, _, there_, and_true(_, _, same_yes(_, _, left_), same_yes(_, _, right_)));
                                 Inl((side_true(_, _, _, stands), ih(ys, Succ(r), Succ(next), w, g2, h2, G2, Eq::trans(up_next(k, next, _, e), E.size), is_)))
                             })(is_),
-                            Inr(no) => along(P, no.symm, λ is_ => Inr((side_when(stands_for(k, J, x, y, x), λ(z: ℕ) => up(k, z) < old, λ yes => {
-                                let one := and_parts_(_, _, yes);
-                                let two := and_parts_(_, _, one.snd);
-                                let here_ := there_here(_)(one.fst);
-                                both_there(wants(r), k, old, a, b, x, y, no, along(λ(n: ℕ) => Here(row_at(a, n)), same_eq(_, _, two.fst), in_a(_, here_)), along(λ(n: ℕ) => Here(row_at(b, n)), same_eq(_, _, two.snd), in_b(_, here_)))
-                            }, λ _ => zero), ih(ys, Succ(r), next, v, g, h, G, e, is_))))(is_)
+                            Inr(no) => along(P, no.symm, λ is_ => Inr((
+                                side_when(
+                                    stands_for(k, J, x, y, x),
+                                    λ(z: ℕ) => up(k, z) < old,
+                                    λ yes => {
+                                        let one := and_parts_(_, _, yes);
+                                        let two := and_parts_(_, _, one.snd);
+                                        let here_ := there_here(_)(one.fst);
+                                        both_there(wants(r), k, old, a, b, x, y, no, along(λ(n: ℕ) => Here(row_at(a, n)), same_eq(_, _, two.fst), in_a(_, here_)), along(λ(n: ℕ) => Here(row_at(b, n)), same_eq(_, _, two.snd), in_b(_, here_)))
+                                    },
+                                    λ _ => zero,
+                                ),
+                                ih(ys, Succ(r), next, v, g, h, G, e, is_),
+                            )))(is_),
                         }
-                    }
-                }
+                    },
+                },
             }
         }
 
         // No register gets back what it lost.
-        theorem names_fade({ k, old: ℕ }, { a, b: Rows }, wants: ℕ → Bool, nameless: Nameless(k, a), J: Joined, xs: List<ℕ>): (ys: List<ℕ>) → (r, next: ℕ) → old <= up(k, next) → Names_fade(k, old, xs)(meet_names(k, old, a, b, wants, J, xs)(ys, r, next)) {
+        theorem names_fade(
+            { k, old: ℕ }, { a, b: Rows }, wants: ℕ → Bool,
+            nameless: Nameless(k, a),
+            J: Joined, xs: List<ℕ>,
+        ):
+            (ys: List<ℕ>)
+                → (r, next: ℕ)
+                → old <= up(k, next)
+                → Names_fade(k, old, xs)(meet_names(k, old, a, b, wants, J, xs)(ys, r, next))
+        {
             match xs {
                 [] => λ _ _ _ _ => Refl(),
                 [x, ..xs] with (ih) => λ ys r next late => match ys {
                     [] => (),
                     [y, ..ys] => {
-                        let P := λ(new: Bool) => Name_fades(k, old, x, on_side(stands_for(k, J, x, y, on_side(new, next, x)), on_side(new, next, x), 0)) × Names_fade(k, old, xs)(meet_names(k, old, a, b, wants, J, xs)(ys, Succ(r), on_side(new, Succ(next), next)));
+                        let P :=
+                            λ(new: Bool) => Name_fades(k, old, x, on_side(stands_for(k, J, x, y, on_side(new, next, x)), on_side(new, next, x), 0)) × Names_fade(k, old, xs)(meet_names(k, old, a, b, wants, J, xs)(ys, Succ(r), on_side(new, Succ(next), next)));
                         match told_bool(differs(k, old, a, b, wants(r), x, y)) {
-                            Inl(yes) => along(P, yes.symm, (on_either(stands_for(k, J, x, y, next), Name_fades(k, old, x), Name_fades::renamed(late, λ e => nameless_row(k, a, nameless)(along(λ(n: ℕ) => Here(row_at(a, up(k, n))), e, there_here(_)((and_parts_(_, _, (and_parts_(_, _, yes)).snd)).fst)))), Name_fades::lost(Refl())), ih(ys, Succ(r), Succ(next), up_grows(k, old, next, late)))),
-                            Inr(no) => along(P, no.symm, (on_either(stands_for(k, J, x, y, x), Name_fades(k, old, x), Name_fades::kept(Refl()), Name_fades::lost(Refl())), ih(ys, Succ(r), next, late)))
+                            Inl(yes) =>
+                                along(P, yes.symm, (on_either(stands_for(k, J, x, y, next), Name_fades(k, old, x), Name_fades::renamed(late, λ e => nameless_row(k, a, nameless)(along(λ(n: ℕ) => Here(row_at(a, up(k, n))), e, there_here(_)(and_parts_(_, _, and_parts_(_, _, yes).snd).fst)))), Name_fades::lost(Refl())), ih(ys, Succ(r), Succ(next), up_grows(k, old, next, late)))),
+                            Inr(no) =>
+                                along(P, no.symm, (on_either(stands_for(k, J, x, y, x), Name_fades(k, old, x), Name_fades::kept(Refl()), Name_fades::lost(Refl())), ih(ys, Succ(r), next, late))),
                         }
-                    }
-                }
+                    },
+                },
             }
         }
 
         theorem one_more(a, i: ℕ, h: a <= i, no: a = i → Empty): a + 1 <= i { by omega }
 
         // Each new number is some register's name.
-        theorem named_late({ k, old, size: ℕ }, i: ℕ, over: old <= i, xs: List<ℕ>): (next: ℕ) → Numbered(k, old, size, xs)(next) → up(k, next) <= i → i < size → ∃ r: ℕ, up(k, at_or(xs, 0)(r)) = i {
+        theorem named_late({ k, old, size: ℕ }, i: ℕ, over: old <= i, xs: List<ℕ>):
+            (next: ℕ)
+                → Numbered(k, old, size, xs)(next)
+                → up(k, next) <= i
+                → i < size
+                → ∃ r: ℕ, up(k, at_or(xs, 0)(r)) = i
+        {
             match xs {
                 [] => λ next N h low => false_elim(not_over(_, _, low, along(λ(n: ℕ) => n <= i, N, h))),
                 [x, .._] with (ih) => λ next N h low => match N {
@@ -980,21 +1405,29 @@ namespace Places {
                     Inl(p) => match eq_dec(up(k, next), i) {
                         Inl(e) => ⟨0, mapped(up(k), p.fst).trans(e)⟩,
                         Inr(no) => {
-                            let e := ih(Succ(next), p.snd, along(λ(n: ℕ) => n <= i, up_next(k, next, _, Refl()).symm, one_more(_, _, h, no)), low);
+                            let e :=
+                                ih(Succ(next), p.snd, along(λ(n: ℕ) => n <= i, up_next(k, next, _, Refl()).symm, one_more(_, _, h, no)), low);
                             ⟨Succ(e.witness), e.proof⟩
-                        }
-                    }
-                }
+                        },
+                    },
+                },
             }
         }
 
         // # One round
-        theorem zero_low({ k: ℕ }, { t: Known }, F: Fine(k, t)): up(k, 0) < t.rows.size { along(λ(n: ℕ) => n < t.rows.size, up_is(k, 0).trans(zero_plus(k)), big_(F)) }
 
-        theorem start_giving({ k: ℕ }, { t, a, b: Known }, F: Fine(k, t), A: Goes(k, t, a), B: Goes(k, t, b)): Giving(k, t.rows.size, a.rows, old_names(k, t.rows, a.rows, b.rows, live_names(k, t.rows.size, a.now))) × ((old_names(k, t.rows, a.rows, b.rows, live_names(k, t.rows.size, a.now))).size = t.rows.size) {
+        theorem zero_low({ k: ℕ }, { t: Known }, F: Fine(k, t)): up(k, 0) < t.rows.size {
+            along(λ(n: ℕ) => n < t.rows.size, up_is(k, 0).trans(zero_plus(k)), big_(F))
+        }
+
+        theorem start_giving({ k: ℕ }, { t, a, b: Known }, F: Fine(k, t), A: Goes(k, t, a), B: Goes(k, t, b)):
+            Giving(k, t.rows.size, a.rows, old_names(k, t.rows, a.rows, b.rows, live_names(k, t.rows.size, a.now))) × (old_names(k, t.rows, a.rows, b.rows, live_names(k, t.rows.size, a.now)).size = t.rows.size)
+        {
             let v := old_names(k, t.rows, a.rows, b.rows, live_names(k, t.rows.size, a.now));
-            let O := old_right(k, t.rows, a.rows, b.rows, _, F.good, A.fine.good, B.fine.good, A.past, B.past, lt_weak(_, _, big_(F)), live_below(k, t.rows.size, a.now));
-            let none: (i: ℕ) → t.rows.size <= i → i < v.size → Empty := λ i over low => not_over(_, _, along(λ(n: ℕ) => i < n, O.size, low), over);
+            let O :=
+                old_right(k, t.rows, a.rows, b.rows, _, F.good, A.fine.good, B.fine.good, A.past, B.past, lt_weak(_, _, big_(F)), live_below(k, t.rows.size, a.now));
+            let none: (i: ℕ) → t.rows.size <= i → i < v.size → Empty :=
+                λ i over low => not_over(_, _, along(λ(n: ℕ) => i < n, O.size, low), over);
             (Giving::mk(O.good, le_eq_(_, _, O.size.symm), λ i j low less => O.over.says(i, j, low, O.good.owners(i, low), along(λ(n: ℕ) => j < n, O.size, less)), λ i over low => false_elim(none(i, over, low)), λ i _ over h _ => false_elim(none(i, over, here_below(v, i, h)))), O.size)
         }
 
@@ -1006,70 +1439,109 @@ namespace Places {
             goes: Goes(k, t, h),
             numbered: Numbered(k, t.rows.size, h.rows.size, h.now)(down(k)(t.rows.size)),
             short: h.now.len() <= t.now.len(),
-            within: Within(Starts_with(k, t), h.rows)
+            within: Within(Starts_with(k, t), h.rows),
         }
 
-        theorem names_short(k, old: ℕ, a, b: Rows, wants: ℕ → Bool, J: Joined, xs: List<ℕ>): (ys: List<ℕ>) → (r, next: ℕ) → meet_names(k, old, a, b, wants, J, xs)(ys, r, next).len() <= xs.len() {
+        theorem names_short(k, old: ℕ, a, b: Rows, wants: ℕ → Bool, J: Joined, xs: List<ℕ>):
+            (ys: List<ℕ>) → (r, next: ℕ) → meet_names(k, old, a, b, wants, J, xs)(ys, r, next).len() <= xs.len()
+        {
             match xs {
                 [] => λ _ _ _ => zero_le(_),
                 [_, .._] with (ih) => λ ys r _ => match ys {
                     [] => zero_le(_),
-                    [_, ..ys] => plus_le(_, _, _, _, le_same_(1), ih(ys, Succ(r), _))
-                }
+                    [_, ..ys] => plus_le(_, _, _, _, le_same_(1), ih(ys, Succ(r), _)),
+                },
             }
         }
 
         // What a round leaves is a start for the next one.
-        theorem join_head({ k: ℕ }, { t, a, b: Known }, wants: ℕ → Bool, F: Fine(k, t), A: Goes(k, t, a), B: Goes(k, t, b), short: a.now.len() <= t.now.len(), T: Within(Starts_with(k, t), t.rows), in_a: Within(Starts_with(k, t), a.rows), in_b: Within(Starts_with(k, t), b.rows)): Head(k, t, join(k, wants, t, a, b)) {
+        theorem join_head(
+            { k: ℕ }, { t, a, b: Known }, wants: ℕ → Bool,
+            F: Fine(k, t),
+            A: Goes(k, t, a),
+            B: Goes(k, t, b),
+            short: a.now.len() <= t.now.len(),
+            T: Within(Starts_with(k, t), t.rows),
+            in_a: Within(Starts_with(k, t), a.rows),
+            in_b: Within(Starts_with(k, t), b.rows),
+        ): Head(k, t, join(k, wants, t, a, b)) {
             let old := t.rows.size;
             let rs := differ(k, old, a.rows, b.rows, wants, a.now)(b.now, 0);
             let J := ways_meet(k, t.rows, a.rows, b.rows, live_names(k, old, a.now), rs);
-            let M: Met_ways(k, t.rows, a.rows, b.rows, J) := ways_right(k, t.rows, a.rows, b.rows, _, _, F.good, A.fine.good, B.fine.good, A.past, B.past, F.alone, lt_weak(_, _, big_(F)), live_below(k, old, a.now), gives_differ(k, old, a.rows, b.rows, wants, a.now)(b.now, 0));
+            let M: Met_ways(k, t.rows, a.rows, b.rows, J) :=
+                ways_right(k, t.rows, a.rows, b.rows, _, _, F.good, A.fine.good, B.fine.good, A.past, B.past, F.alone, lt_weak(_, _, big_(F)), live_below(k, old, a.now), gives_differ(k, old, a.rows, b.rows, wants, a.now)(b.now, 0));
             let S := start_giving(F, A, B);
-            Head::mk((join_right(wants, F, A, B)).goes, numbered_names(wants, lt_weak(_, _, big_(F)), zero_low(F), J, M.left.here_, M.right.here_, a.now)(b.now, 0, down(k)(old), old_names(k, t.rows, a.rows, b.rows, live_names(k, t.rows.size, a.now)), [], [], S.fst, up_down(k)(_, lt_weak(_, _, big_(F))).trans(S.snd.symm), Refl()), le_le(_, _, _, names_short(k, old, a.rows, b.rows, wants, J, a.now)(b.now, 0, _), short), within_join(k, wants, T, in_a, in_b))
+            Head::mk(join_right(wants, F, A, B).goes, numbered_names(wants, lt_weak(_, _, big_(F)), zero_low(F), J, M.left.here_, M.right.here_, a.now)(b.now, 0, down(k)(old), old_names(k, t.rows, a.rows, b.rows, live_names(k, t.rows.size, a.now)), [], [], S.fst, up_down(k)(_, lt_weak(_, _, big_(F))).trans(S.snd.symm), Refl()), le_le(_, _, _, names_short(k, old, a.rows, b.rows, wants, J, a.now)(b.now, 0, _), short), within_join(k, wants, T, in_a, in_b))
         }
 
         // If the registers keep their names, all rows are called what they were.
-        theorem round_fades({ k: ℕ }, { t, h, u: Known }, wants: ℕ → Bool, F: Fine(k, t), H: Head(k, t, h), U: Goes(k, t, u), V: Head(k, t, join(k, wants, t, h, u)), names: same_names(h.now)((join(k, wants, t, h, u)).now) = true, size: (join(k, wants, t, h, u)).rows.size = h.rows.size): Fades(k, t.rows.size, all_sources(k, t.rows), (join(k, wants, t, h, u)).rows, h.rows) {
+        theorem round_fades(
+            { k: ℕ }, { t, h, u: Known }, wants: ℕ → Bool,
+            F: Fine(k, t),
+            H: Head(k, t, h),
+            U: Goes(k, t, u),
+            V: Head(k, t, join(k, wants, t, h, u)),
+            names: same_names(h.now)(join(k, wants, t, h, u).now) = true,
+            size: join(k, wants, t, h, u).rows.size = h.rows.size,
+        ): Fades(k, t.rows.size, all_sources(k, t.rows), join(k, wants, t, h, u).rows, h.rows) {
             let old := t.rows.size;
             let rs := differ(k, old, h.rows, u.rows, wants, h.now)(u.now, 0);
             let J := ways_meet(k, t.rows, h.rows, u.rows, live_names(k, old, h.now), rs);
-            let M: Met_ways(k, t.rows, h.rows, u.rows, J) := ways_right(k, t.rows, h.rows, u.rows, _, _, F.good, H.goes.fine.good, U.fine.good, H.goes.past, U.past, F.alone, lt_weak(_, _, big_(F)), live_below(k, old, h.now), gives_differ(k, old, h.rows, u.rows, wants, h.now)(u.now, 0));
+            let M: Met_ways(k, t.rows, h.rows, u.rows, J) :=
+                ways_right(k, t.rows, h.rows, u.rows, _, _, F.good, H.goes.fine.good, U.fine.good, H.goes.past, U.past, F.alone, lt_weak(_, _, big_(F)), live_below(k, old, h.now), gives_differ(k, old, h.rows, u.rows, wants, h.now)(u.now, 0));
             let v := join(k, wants, t, h, u);
             let S := start_giving(F, H.goes, U);
             let P := given_past(k, old, h.rows, u.rows, lt_weak(_, _, big_(F)), rs)(_, [], [], S.fst);
             let itself_: ∀ i < v.rows.size, called(J.left, i) = i := λ i low => match below_or_ge(i, old) {
                 Inl(less) => P.left(i, along(λ(n: ℕ) => i < n, S.snd, less)),
                 Inr(over) => {
-                    let e := named_late(i, over, h.now)(_, H.numbered, along(λ(n: ℕ) => n <= i, up_down(k)(_, lt_weak(_, _, big_(F))), over), along(λ(n: ℕ) => i < n, size, low));
+                    let e :=
+                        named_late(i, over, h.now)(_, H.numbered, along(λ(n: ℕ) => n <= i, up_down(k)(_, lt_weak(_, _, big_(F))), over), along(λ(n: ℕ) => i < n, size, low));
                     let r := e.witness;
-                    let some_: now(h)(r) = 0 → Empty := λ z => not_over(_, _, zero_low(F), along(λ(n: ℕ) => old <= n, Eq::trans(e.proof, mapped(up(k), z)), over));
+                    let some_: now(h)(r) = 0 → Empty :=
+                        λ z => not_over(_, _, zero_low(F), along(λ(n: ℕ) => old <= n, Eq::trans(e.proof, mapped(up(k), z)), over));
                     let is_: now(v)(r) = now(h)(r) := same_at(h.now)(v.now, names, r, some_);
                     let back: called(J.left, up(k, now(v)(r))) = up(k, now(h)(r)) := match met_names(k, old, h.rows, u.rows, wants, J, h.now)(u.now, 0, down(k)(old), r) {
                         lost(z) => false_elim(some_(Eq::trans(is_, z))),
-                        both(b) => same_eq(_, _, (and_parts_(_, _, (and_parts_(_, _, b)).snd)).fst)
+                        both(b) => same_eq(_, _, and_parts_(_, _, and_parts_(_, _, b).snd).fst),
                     };
                     Eq::trans(mapped(called(J.left), Eq::trans(e.proof, mapped(up(k), is_.symm))), back.trans(e.proof))
-                }
+                },
             };
-            let id: (i: ℕ) → Here(row_at(v.rows, i)) → called(J.left, i) = i := λ i a => itself_(i, here_below(_, i, a));
-            let all: (i, j: ℕ) → Here(row_at(v.rows, i)) → Here(row_at(v.rows, j)) → Allowed(pair_of(v.rows, i, j), pair_of(h.rows, i, j)) := λ i j a b => along(λ(n: ℕ) => Allowed(pair_of(v.rows, i, j), pair_of(h.rows, i, n)), id(j, b), along(λ(n: ℕ) => Allowed(pair_of(v.rows, i, j), pair_of(h.rows, n, called(J.left, j))), id(i, a), M.left.all(i, j, a, b, λ e => id(i, a).symm.trans(e.trans(id(j, b))))));
-            Fades::mk(λ i a => along(λ(n: ℕ) => Here(row_at(h.rows, n)), id(i, a), M.left.here_(i, a)), λ i a => along(λ(n: ℕ) => usable(row_at(h.rows, n)), id(i, used_here(_)(a)), M.left.use_(i, a)), λ i a => along(λ(n: ℕ) => is_mine(row_at(h.rows, n)), id(i, mine_here(_)(a)), M.left.mine(i, a)), λ i a => along(λ(n: ℕ) => le_kind(kind_in(row_at(h.rows, n)), kind_in(row_at(v.rows, i))), id(i, a), M.left.kind(i, a)), λ i j low => match below_or_ge(j, old) {
-                Inl(less) => P.giving.owner(i, j, low, less),
-                Inr(over) => match below_or_ge(j, v.rows.size) {
-                    Inl(less) => all(i, j, M.good.owners(i, low), P.giving.late(j, over, less)),
-                    Inr(past) => along(λ(s: Says) => Allowed(s, pair_of(h.rows, i, j)), M.good.fresh(i, j, past), along(Allowed(quiet()), H.goes.fine.good.fresh(i, j, along(λ(n: ℕ) => n <= j, size, past)), allowed_self(_)))
-                }
-            }, all, P.giving.gone_, λ i a z b => along(λ(n: ℕ) => missing(from_of(row_at(h.rows, n)), z), id(i, a), M.left.from(i, a, z, b)), V.within)
+            let id: (i: ℕ) → Here(row_at(v.rows, i)) → called(J.left, i) = i :=
+                λ i a => itself_(i, here_below(_, i, a));
+            let all: (i, j: ℕ) → Here(row_at(v.rows, i)) → Here(row_at(v.rows, j)) → Allowed(pair_of(v.rows, i, j), pair_of(h.rows, i, j)) :=
+                λ i j a b => along(λ(n: ℕ) => Allowed(pair_of(v.rows, i, j), pair_of(h.rows, i, n)), id(j, b), along(λ(n: ℕ) => Allowed(pair_of(v.rows, i, j), pair_of(h.rows, n, called(J.left, j))), id(i, a), M.left.all(i, j, a, b, λ e => id(i, a).symm.trans(e.trans(id(j, b))))));
+            Fades::mk(
+                λ i a => along(λ(n: ℕ) => Here(row_at(h.rows, n)), id(i, a), M.left.here_(i, a)),
+                λ i a => along(λ(n: ℕ) => usable(row_at(h.rows, n)), id(i, used_here(_)(a)), M.left.use_(i, a)),
+                λ i a => along(λ(n: ℕ) => is_mine(row_at(h.rows, n)), id(i, mine_here(_)(a)), M.left.mine(i, a)),
+                λ i a => along(λ(n: ℕ) => le_kind(kind_in(row_at(h.rows, n)), kind_in(row_at(v.rows, i))), id(i, a), M.left.kind(i, a)),
+                λ i j low => match below_or_ge(j, old) {
+                    Inl(less) => P.giving.owner(i, j, low, less),
+                    Inr(over) => match below_or_ge(j, v.rows.size) {
+                        Inl(less) => all(i, j, M.good.owners(i, low), P.giving.late(j, over, less)),
+                        Inr(past) =>
+                            along(λ(s: Says) => Allowed(s, pair_of(h.rows, i, j)), M.good.fresh(i, j, past), along(Allowed(quiet()), H.goes.fine.good.fresh(i, j, along(λ(n: ℕ) => n <= j, size, past)), allowed_self(_))),
+                    },
+                },
+                all,
+                P.giving.gone_,
+                λ i a z b => along(λ(n: ℕ) => missing(from_of(row_at(h.rows, n)), z), id(i, a), M.left.from(i, a, z, b)),
+                V.within,
+            )
         }
 
         // ## The number that falls
+
         fn all_names(t: Known) → ℕ { t.rows.size + t.now.len() }
 
         fn sources_of(k: ℕ, t: Known) → List<Source> { all_sources(k, t.rows) }
 
         // The names count for more than all that rows can say.
-        fn left_to_lose(k: ℕ, t, h: Known) → ℕ { std::num::nat::mul(names_weight(k, t.rows.size, h.now), Succ(rows_most(all_names(t), sources_of(k, t).len()))) + rows_weight(k, t.rows.size, all_names(t), sources_of(k, t), h.rows) }
+        fn left_to_lose(k: ℕ, t, h: Known) → ℕ {
+            std::num::nat::mul(names_weight(k, t.rows.size, h.now), Succ(rows_most(all_names(t), sources_of(k, t).len()))) + rows_weight(k, t.rows.size, all_names(t), sources_of(k, t), h.rows)
+        }
 
         theorem plus_none(n: ℕ): n <= n + 0 { by omega }
 
@@ -1081,54 +1553,73 @@ namespace Places {
 
         theorem plus_zero_(n: ℕ): n + 0 = n { by omega }
 
-        theorem numbered_size(k, old, size: ℕ, xs: List<ℕ>): (next: ℕ) → Numbered(k, old, size, xs)(next) → size <= up(k, next) + xs.len() {
+        theorem numbered_size(k, old, size: ℕ, xs: List<ℕ>):
+            (next: ℕ) → Numbered(k, old, size, xs)(next) → size <= up(k, next) + xs.len()
+        {
             match xs {
                 [] => λ next e => along(λ(n: ℕ) => n <= up(k, next) + 0, e, plus_none(_)),
                 [x, ..xs] with (ih) => λ next N => match N {
                     Inl(p) => one_step(_, _, _, _, up_next(k, next, _, Refl()), ih(Succ(next), p.snd)),
-                    Inr(p) => one_over(_, _, _, ih(next, p.snd))
-                }
+                    Inr(p) => one_over(_, _, _, ih(next, p.snd)),
+                },
             }
         }
 
-        theorem head_size({ k: ℕ }, { t, h: Known }, F: Fine(k, t), H: Head(k, t, h)): h.rows.size <= all_names(t) { plus_past(_, _, _, _, along(λ(n: ℕ) => h.rows.size <= n + h.now.len(), up_down(k)(_, lt_weak(_, _, big_(F))), numbered_size(k, _, _, h.now)(_, H.numbered)), H.short) }
+        theorem head_size({ k: ℕ }, { t, h: Known }, F: Fine(k, t), H: Head(k, t, h)): h.rows.size <= all_names(t) {
+            plus_past(_, _, _, _, along(λ(n: ℕ) => h.rows.size <= n + h.now.len(), up_down(k)(_, lt_weak(_, _, big_(F))), numbered_size(k, _, _, h.now)(_, H.numbered)), H.short)
+        }
 
         // Either the loop's start holds again, or there is less to lose.
-        theorem round({ k: ℕ }, { t, h, u: Known }, wants: ℕ → Bool, F: Fine(k, t), H: Head(k, t, h), U: Goes(k, t, u), V: Head(k, t, join(k, wants, t, h, u))): holds_again(k, t, h, join(k, wants, t, h, u)) ∨ left_to_lose(k, t, join(k, wants, t, h, u)) < left_to_lose(k, t, h) {
+        theorem round(
+            { k: ℕ }, { t, h, u: Known }, wants: ℕ → Bool,
+            F: Fine(k, t),
+            H: Head(k, t, h),
+            U: Goes(k, t, u),
+            V: Head(k, t, join(k, wants, t, h, u)),
+        ):
+            holds_again(k, t, h, join(k, wants, t, h, u))
+                ∨ left_to_lose(k, t, join(k, wants, t, h, u)) < left_to_lose(k, t, h)
+        {
             let old := t.rows.size;
             let v := join(k, wants, t, h, u);
             let start: old <= up(k, down(k)(old)) := le_eq_(_, _, up_down(k)(_, lt_weak(_, _, big_(F))).symm);
-            let J := ways_meet(k, t.rows, h.rows, u.rows, live_names(k, old, h.now), differ(k, old, h.rows, u.rows, wants, h.now)(u.now, 0));
-            let fade: Names_fade(k, old, h.now)(v.now) := names_fade(wants, H.goes.fine.nameless, J, h.now)(u.now, 0, down(k)(old), start);
-            let most: rows_weight(k, old, all_names(t), sources_of(k, t), v.rows) < Succ(rows_most(all_names(t), sources_of(k, t).len())) := succ_most(_, _, rows_weight_most(k, old, all_names(t), sources_of(k, t), v.rows));
+            let J :=
+                ways_meet(k, t.rows, h.rows, u.rows, live_names(k, old, h.now), differ(k, old, h.rows, u.rows, wants, h.now)(u.now, 0));
+            let fade: Names_fade(k, old, h.now)(v.now) :=
+                names_fade(wants, H.goes.fine.nameless, J, h.now)(u.now, 0, down(k)(old), start);
+            let most: rows_weight(k, old, all_names(t), sources_of(k, t), v.rows) < Succ(rows_most(all_names(t), sources_of(k, t).len())) :=
+                succ_most(_, _, rows_weight_most(k, old, all_names(t), sources_of(k, t), v.rows));
             match level_names(zero_low(F), h.rows.size, v.rows.size, h.now)(v.now, down(k)(old), start, H.numbered, V.numbered, fade) {
                 falls(less) => Inr(std::num::nat::scaled_lt(_, _, _, _, _, less, most)),
                 stays(e, two) => match level_rows(round_fades(wants, F, H, U, V, two.fst, two.snd), all_names(t), head_size(F, H), and_owners(k, live_names(k, h.rows.size, h.now)), owners_below(k, h.rows.size, _, lt_weak(_, _, big_(H.goes.fine)), live_below(k, h.rows.size, h.now))) {
                     stays(_, yes) => Inl(and_true(_, _, two.fst, yes)),
-                    falls(less) => Inr(std::num::nat::scaled_le(_, _, _, _, _, le_eq_(_, _, e), less))
-                }
+                    falls(less) => Inr(std::num::nat::scaled_le(_, _, _, _, _, le_eq_(_, _, e), less)),
+                },
             }
         }
 
         theorem enough({ k: ℕ }, { t, h: Known }, H: Head(k, t, h)): left_to_lose(k, t, h) < tries(k, t) {
             let all := Succ(rows_most(all_names(t), sources_of(k, t).len()));
-            let names: names_weight(k, t.rows.size, h.now) < Succ(std::num::nat::mul(t.now.len(), 2)) := succ_most(_, _, le_le(_, _, _, names_most(k, t.rows.size, h.now), std::num::nat::mul_le_mono_r(2, _, _, H.short)));
+            let names: names_weight(k, t.rows.size, h.now) < Succ(std::num::nat::mul(t.now.len(), 2)) :=
+                succ_most(_, _, le_le(_, _, _, names_most(k, t.rows.size, h.now), std::num::nat::mul_le_mono_r(2, _, _, H.short)));
             along(λ(n: ℕ) => left_to_lose(k, t, h) < n, plus_zero_(_), std::num::nat::scaled_lt(_, _, _, 0, all, names, succ_most(_, _, rows_weight_most(k, t.rows.size, all_names(t), sources_of(k, t), h.rows))))
         }
 
-        theorem missing_append(xs, ys: List<Source>, z: Source): missing(xs, z) = false ∨ missing(ys, z) = false → missing(xs ++ ys, z) = false {
+        theorem missing_append(xs, ys: List<Source>, z: Source):
+            missing(xs, z) = false ∨ missing(ys, z) = false → missing(xs ++ ys, z) = false
+        {
             match xs {
                 [] => λ h => match h {
                     Inl(no) => impossible_tf(no),
-                    Inr(h) => h
+                    Inr(h) => h,
                 },
                 [x, ..xs] with (ih) => λ h => match told_bool(same_source(z, x)) {
                     Inl(yes) => mapped(λ(b: Bool) => ! b && missing(xs ++ ys, z), yes),
                     Inr(no) => and_no(_, _, ih(match h {
                         Inr(h) => Inr(h),
-                        Inl(h) => Inl(mapped(λ(b: Bool) => ! b && missing(xs, z), no).symm.trans(h))
-                    }))
-                }
+                        Inl(h) => Inl(mapped(λ(b: Bool) => ! b && missing(xs, z), no).symm.trans(h)),
+                    })),
+                },
             }
         }
 
@@ -1137,8 +1628,9 @@ namespace Places {
                 0 => false_elim(below_zero(j, low)),
                 i + 1 with (ih) => match same_or_less(j, i, low) {
                     Inl(less) => and_no(_, _, ih(less)),
-                    Inr(e) => mapped(λ(b: Bool) => ! b && missing(all_owners(i), Source::own(j)), same_yes(_, _, e.symm))
-                }
+                    Inr(e) =>
+                        mapped(λ(b: Bool) => ! b && missing(all_owners(i), Source::own(j)), same_yes(_, _, e.symm)),
+                },
             }
         }
 
@@ -1147,10 +1639,14 @@ namespace Places {
         }
 
         // The sources of a table are among those that it names.
-        theorem sources_there(k: ℕ, t: Rows, i: ℕ, z: Source, h: missing(from_of(row_at(t, i)), z) = false): missing(all_sources(k, t), z) = false {
+        theorem sources_there(
+            k: ℕ, t: Rows, i: ℕ, z: Source,
+            h: missing(from_of(row_at(t, i)), z) = false,
+        ): missing(all_sources(k, t), z) = false {
             let one: (o: Option<Row>) → t.get(i) = o → missing(from_of(row_of(o, i)), z) = false → missing(all_sources(k, t), z) = false := λ o => match o {
                 None => λ _ h => impossible_tf(h),
-                Some(r) => λ e h => Every::met(λ(zs: List<Source>) => missing(zs, z) = false, λ r => from_of(r).append(), λ r zs h => missing_append(from_of(r), zs, _, Inr(h)), r, λ zs => missing_append(from_of(r), zs, _, Inl(h)), t, i, e, _)
+                Some(r) =>
+                    λ e h => Every::met(λ(zs: List<Source>) => missing(zs, z) = false, λ r => from_of(r).append(), λ r zs h => missing_append(from_of(r), zs, _, Inr(h)), r, λ zs => missing_append(from_of(r), zs, _, Inl(h)), t, i, e, _),
             };
             one(_)(Refl())(h)
         }
@@ -1160,54 +1656,62 @@ namespace Places {
         }
 
         // # Any code
+
         // ## No other reason is this one
+
         fn Fair(w: Why) → Sort {
             match w {
                 restless => Empty,
-                _ => Unit
+                _ => Unit,
             }
         }
 
         fn All_fair(o: Option<Why>) → Sort {
             match o {
                 None => Unit,
-                Some(w) => Fair(w)
+                Some(w) => Fair(w),
             }
         }
 
         theorem fair_first(a, b: Option<Why>, h: All_fair(a), g: All_fair(b)): All_fair(first_of(a, b)) {
             match a {
                 None => g,
-                Some(_) => h
+                Some(_) => h,
             }
         }
 
         theorem fair_or(ok: Bool, w: Why, h: Fair(w)): All_fair(or_why(ok, w)) {
             match ok {
                 true => (),
-                false => h
+                false => h,
             }
         }
 
-        theorem fair_each(why: ℕ → Option<Why>, h: (r: ℕ) → All_fair(why(r)), rs: List<ℕ>): All_fair(first_why(why, rs)) {
+        theorem fair_each(
+            why: ℕ → Option<Why>,
+            h: (r: ℕ) → All_fair(why(r)),
+            rs: List<ℕ>,
+        ): All_fair(first_why(why, rs)) {
             match rs {
                 [] => (),
-                [r, .._] with (ih) => fair_first(_, _, h(r), ih)
+                [r, .._] with (ih) => fair_first(_, _, h(r), ih),
             }
         }
 
         theorem fair_stale(k: ℕ, p: Known, r: ℕ): All_fair(is_stale(k, p, r)) {
             let go: (q: Row) → All_fair(match q {
                 gone(_) => Some(on_side(same(now(p)(r), 0), Why::stale(r), Why::ended(r))),
-                here(use_, _, _, _, _) => or_why(use_, Why::stale(r))
+                here(use_, _, _, _, _) => or_why(use_, Why::stale(r)),
             }) := λ q => match q {
                 gone(_) => on_either(same(now(p)(r), 0), Fair, (), ()),
-                here(use_, _, _, _, _) => fair_or(use_, Why::stale(r), ())
+                here(use_, _, _, _, _) => fair_or(use_, Why::stale(r), ()),
             };
             go(reg_row(k, p, r))
         }
 
-        theorem fair_ended(k: ℕ, p: Known, r: ℕ): All_fair(is_ended(k, p, r)) { fair_first(_, _, fair_stale(k, p, r), fair_or(_, Why::ended(r), ())) }
+        theorem fair_ended(k: ℕ, p: Known, r: ℕ): All_fair(is_ended(k, p, r)) {
+            fair_first(_, _, fair_stale(k, p, r), fair_or(_, Why::ended(r), ()))
+        }
 
         theorem fair_lend(j: ℕ, way, w: Way): All_fair(no_lend(j, way, w)) {
             match way {
@@ -1215,13 +1719,13 @@ namespace Places {
                     along => (),
                     behind => (),
                     unwritten => (),
-                    _ => ()
+                    _ => (),
                 },
                 write => match w {
                     write => (),
-                    _ => ()
+                    _ => (),
                 },
-                _ => ()
+                _ => (),
             }
         }
 
@@ -1230,29 +1734,32 @@ namespace Places {
                 lend(_, j, way) => fair_first(_, _, fair_or(_, Why::closed(j), ()), fair_lend(j, way, ways(j))),
                 same(_, r, _) => fair_or(_, Why::constant(Name::reg(r)), ()),
                 store_word(r, _) => fair_or(_, Why::constant(Name::reg(r)), ()),
-                store_ref(r, x) => fair_first(_, _, fair_or(_, Why::constant(Name::reg(r)), ()), fair_first(_, _, fair_or(_, Why::ended(x), ()), fair_or(_, Why::stale(r), ()))),
-                _ => ()
+                store_ref(r, x) =>
+                    fair_first(_, _, fair_or(_, Why::constant(Name::reg(r)), ()), fair_first(_, _, fair_or(_, Why::ended(x), ()), fair_or(_, Why::stale(r), ()))),
+                _ => (),
             })
         }
 
         theorem fair_next(f: Facts, x: ℕ, xs: List<ℕ>): (both: ℕ → Bool) → All_fair(next_overlap(f, x, xs)(both)) {
             match xs {
                 [] => λ _ => (),
-                [y, .._] with (ih) => λ _ => fair_first(_, _, fair_or(_, Why::overlap(x, y), ()), ih(_))
+                [y, .._] with (ih) => λ _ => fair_first(_, _, fair_or(_, Why::overlap(x, y), ()), ih(_)),
             }
         }
 
         theorem fair_overlap(f: Facts, xs: List<ℕ>): (fixed: ℕ → Bool) → All_fair(first_overlap(f, xs)(fixed)) {
             match xs {
                 [] => λ _ => (),
-                [x, ..xs] with (ih) => λ _ => fair_first(_, _, fair_next(f, x, xs)(_), ih(_))
+                [x, ..xs] with (ih) => λ _ => fair_first(_, _, fair_next(f, x, xs)(_), ih(_)),
             }
         }
 
-        theorem fair_constant(k: ℕ, p: Known, xs: List<ℕ>): (fixed: ℕ → Bool) → All_fair(first_constant(k, p, xs)(fixed)) {
+        theorem fair_constant(k: ℕ, p: Known, xs: List<ℕ>):
+            (fixed: ℕ → Bool) → All_fair(first_constant(k, p, xs)(fixed))
+        {
             match xs {
                 [] => λ _ => (),
-                [x, .._] with (ih) => λ _ => fair_first(_, _, fair_or(_, Why::constant(Name::reg(x)), ()), ih(_))
+                [x, .._] with (ih) => λ _ => fair_first(_, _, fair_or(_, Why::constant(Name::reg(x)), ()), ih(_)),
             }
         }
 
@@ -1262,20 +1769,25 @@ namespace Places {
                 [b, ..back] with (ih) => {
                     let one: (back: List<ℕ × ℕ>) → All_fair(next_twice(b, back)) := λ back => match back {
                         [] => (),
-                        [a, .._] with (ih) => fair_first(_, _, fair_or(_, Why::overlap(b.fst, a.fst), ()), ih)
+                        [a, .._] with (ih) => fair_first(_, _, fair_or(_, Why::overlap(b.fst, a.fst), ()), ih),
                     };
                     fair_first(_, _, one(back), ih)
-                }
+                },
             }
         }
 
-        theorem fair_call(k: ℕ, firm: ℕ → Bool, ways: ℕ → Way, p: Known, g: Signature, c: Call): All_fair(no_call(k, firm, ways, p, g, c)) { fair_first(_, _, fair_each(is_stale(k, p), fair_stale(k, p), _), fair_first(_, _, fair_overlap(_, c.lent)(_), fair_first(_, _, fair_constant(k, p, c.lent)(_), fair_first(_, _, fair_or(_, Why::asks(c), ()), fair_first(_, _, fair_each(is_ended(k, p), fair_ended(k, p), _), fair_first(_, _, fair_each(_, λ r => fair_or(_, Why::ended(r), ()), _), fair_first(_, _, fair_or(_, Why::asks(c), ()), fair_first(_, _, fair_or(_, Why::unsteady(c), ()), fair_first(_, _, fair_or(_, Why::escapes(c), ()), fair_first(_, _, fair_twice(c.back), fair_constant(k, p, c.passed)(_))))))))))) }
+        theorem fair_call(
+            k: ℕ, firm: ℕ → Bool, ways: ℕ → Way, p: Known, g: Signature, c: Call,
+        ): All_fair(no_call(k, firm, ways, p, g, c)) {
+            fair_first(_, _, fair_each(is_stale(k, p), fair_stale(k, p), _), fair_first(_, _, fair_overlap(_, c.lent)(_), fair_first(_, _, fair_constant(k, p, c.lent)(_), fair_first(_, _, fair_or(_, Why::asks(c), ()), fair_first(_, _, fair_each(is_ended(k, p), fair_ended(k, p), _), fair_first(_, _, fair_each(_, λ r => fair_or(_, Why::ended(r), ()), _), fair_first(_, _, fair_or(_, Why::asks(c), ()), fair_first(_, _, fair_or(_, Why::unsteady(c), ()), fair_first(_, _, fair_or(_, Why::escapes(c), ()), fair_first(_, _, fair_twice(c.back), fair_constant(k, p, c.passed)(_)))))))))))
+        }
 
         // ## What the check finds
+
         fn Exit_within(P: Source → Sort, o: Option<Known>) → Sort {
             match o {
                 None => Unit,
-                Some(u) => Within(P, u.rows)
+                Some(u) => Within(P, u.rows),
             }
         }
 
@@ -1283,36 +1795,58 @@ namespace Places {
         fn Calm(P: Source → Sort, r: Found) → Sort {
             match r {
                 refused(w) => Fair(w),
-                ok(n, xs) => Exit_within(P, n) × (l: ℕ) → Exit_within(P, at_or(xs, None)(l))
+                ok(n, xs) => Exit_within(P, n) × (l: ℕ) → Exit_within(P, at_or(xs, None)(l)),
             }
         }
 
-        theorem join_within({ P: Source → Sort }, { k: ℕ }, { t: Known }, W: Within(P, t.rows), a, b: Option<Known>): Exit_within(P, a) → Exit_within(P, b) → Exit_within(P, join_exit(k, t, a, b)) {
+        theorem join_within(
+            { P: Source → Sort }, { k: ℕ }, { t: Known },
+            W: Within(P, t.rows),
+            a, b: Option<Known>,
+        ): Exit_within(P, a) → Exit_within(P, b) → Exit_within(P, join_exit(k, t, a, b)) {
             match a {
                 None => λ _ h => h,
                 Some(_) => match b {
                     None => λ h _ => h,
-                    Some(_) => λ h g => within_join(k, neither(), W, h, g)
-                }
+                    Some(_) => λ h g => within_join(k, neither(), W, h, g),
+                },
             }
         }
 
-        theorem joins_within({ P: Source → Sort }, { k: ℕ }, { t: Known }, W: Within(P, t.rows), xs, ys: List<Option<Known>>, a: (l: ℕ) → Exit_within(P, at_or(xs, None)(l)), b: (l: ℕ) → Exit_within(P, at_or(ys, None)(l))): (l: ℕ) → Exit_within(P, at_or(join_exits(k, t, xs, ys), None)(l)) { λ l => along(Exit_within(P), exits_at(k, t, xs, ys, l).symm, join_within(W, _, _, a(l), b(l))) }
+        theorem joins_within(
+            { P: Source → Sort }, { k: ℕ }, { t: Known },
+            W: Within(P, t.rows),
+            xs, ys: List<Option<Known>>,
+            a: (l: ℕ) → Exit_within(P, at_or(xs, None)(l)),
+            b: (l: ℕ) → Exit_within(P, at_or(ys, None)(l)),
+        ): (l: ℕ) → Exit_within(P, at_or(join_exits(k, t, xs, ys), None)(l)) {
+            λ l => along(Exit_within(P), exits_at(k, t, xs, ys, l).symm, join_within(W, _, _, a(l), b(l)))
+        }
 
-        theorem only_within({ P: Source → Sort }, { t: Known }, W: Within(P, t.rows), l: ℕ): (i: ℕ) → Exit_within(P, at_or(only_there(l, t), None)(i)) {
+        theorem only_within(
+            { P: Source → Sort }, { t: Known },
+            W: Within(P, t.rows),
+            l: ℕ,
+        ): (i: ℕ) → Exit_within(P, at_or(only_there(l, t), None)(i)) {
             match l {
                 0 => λ i => match i {
                     0 => W,
-                    _ + 1 => ()
+                    _ + 1 => (),
                 },
                 _ + 1 with (ih) => λ i => match i {
                     0 => (),
-                    i + 1 => ih(i)
-                }
+                    i + 1 => ih(i),
+                },
             }
         }
 
-        theorem then_calm({ P: Source → Sort }, { k: ℕ }, { t: Known }, W: Within(P, t.rows), r: Found, then: Known → Found, E: Exits(k, t, r), more: (u: Known) → Fine(k, u) → Within(P, u.rows) → Calm(P, then(u))): Calm(P, r) → Calm(P, and_then(k, t, r, then)) {
+        theorem then_calm(
+            { P: Source → Sort }, { k: ℕ }, { t: Known },
+            W: Within(P, t.rows),
+            r: Found, then: Known → Found,
+            E: Exits(k, t, r),
+            more: (u: Known) → Fine(k, u) → Within(P, u.rows) → Calm(P, then(u)),
+        ): Calm(P, r) → Calm(P, and_then(k, t, r, then)) {
             match r {
                 refused(_) => λ h => h,
                 ok(n, xs) => match n {
@@ -1320,35 +1854,59 @@ namespace Places {
                     Some(u) => λ h => {
                         let go: (q: Found) → Calm(P, q) → Calm(P, and_if(q, λ o ys => Found::ok(o, join_exits(k, t, xs, ys)))) := λ q => match q {
                             refused(_) => λ g => g,
-                            ok(_, ys) => λ g => (g.fst, joins_within(W, xs, ys, h.snd, g.snd))
+                            ok(_, ys) => λ g => (g.fst, joins_within(W, xs, ys, h.snd, g.snd)),
                         };
                         go(then(u), more(u, E.fst.fine, h.fst))
-                    }
-                }
+                    },
+                },
             }
         }
 
-        theorem ways_calm({ P: Source → Sort }, { k: ℕ }, { t: Known }, W: Within(P, t.rows), a, b: Found): Calm(P, a) → Calm(P, b) → Calm(P, either_way(k, t, a, b)) {
+        theorem ways_calm(
+            { P: Source → Sort }, { k: ℕ }, { t: Known },
+            W: Within(P, t.rows),
+            a, b: Found,
+        ): Calm(P, a) → Calm(P, b) → Calm(P, either_way(k, t, a, b)) {
             match a {
                 refused(_) => λ h _ => h,
                 ok(n, xs) => match b {
                     refused(_) => λ _ g => g,
-                    ok(o, ys) => λ h g => (join_within(W, n, o, h.fst, g.fst), joins_within(W, xs, ys, h.snd, g.snd))
-                }
+                    ok(o, ys) => λ h g => (join_within(W, n, o, h.fst, g.fst), joins_within(W, xs, ys, h.snd, g.snd)),
+                },
             }
         }
 
-        theorem closed_calm({ P: Source → Sort }, { k: ℕ }, { t: Known }, W: Within(P, t.rows), a: Found): Calm(P, a) → Calm(P, closed(k, t, a)) {
+        theorem closed_calm(
+            { P: Source → Sort }, { k: ℕ }, { t: Known },
+            W: Within(P, t.rows),
+            a: Found,
+        ): Calm(P, a) → Calm(P, closed(k, t, a)) {
             match a {
                 refused(_) => λ h => h,
-                ok(n, xs) => λ h => (join_within(W, n, _, h.fst, h.snd(0)), λ l => along(Exit_within(P), at_tail_(xs, l), h.snd(Succ(l))))
+                ok(n, xs) =>
+                    λ h => (join_within(W, n, _, h.fst, h.snd(0)), λ l => along(Exit_within(P), at_tail_(xs, l), h.snd(Succ(l)))),
             }
         }
 
         theorem less_before(a, b, n: ℕ, h: a < b, g: b < Succ(n)): a < n { by omega }
 
         // The rounds end before `tries` does.
-        theorem settle_calm({ P: Source → Sort }, { k: ℕ }, { t: Known }, F: Fine(k, t), W: Within(P, t.rows), wants: ℕ → Bool, body: Known → Found, fine: (u: Known) → Fine(k, u) → Exits(k, u, body(u)), one: (u: Known) → Fine(k, u) → Within(P, u.rows) → Calm(P, body(u)), start: (u: Known) → Fine(k, u) → Within(Starts_with(k, t), u.rows) → Calm(Starts_with(k, t), body(u)), tries: ℕ): (h: Known) → Head(k, t, h) → Within(P, h.rows) → left_to_lose(k, t, h) < tries → Calm(P, settle(k, wants, t, body, tries)(h)) {
+        theorem settle_calm(
+            { P: Source → Sort }, { k: ℕ }, { t: Known },
+            F: Fine(k, t),
+            W: Within(P, t.rows),
+            wants: ℕ → Bool, body: Known → Found,
+            fine: (u: Known) → Fine(k, u) → Exits(k, u, body(u)),
+            one: (u: Known) → Fine(k, u) → Within(P, u.rows) → Calm(P, body(u)),
+            start: (u: Known) → Fine(k, u) → Within(Starts_with(k, t), u.rows) → Calm(Starts_with(k, t), body(u)),
+            tries: ℕ,
+        ):
+            (h: Known)
+                → Head(k, t, h)
+                → Within(P, h.rows)
+                → left_to_lose(k, t, h) < tries
+                → Calm(P, settle(k, wants, t, body, tries)(h))
+        {
             match tries {
                 0 => λ h _ _ less => false_elim(below_zero(left_to_lose(k, t, h), less)),
                 tries + 1 with (ih) => λ h H V less => {
@@ -1357,7 +1915,7 @@ namespace Places {
                         Some(u) => {
                             let v := join(k, wants, t, h, u);
                             on_side(holds_again(k, t, h, v), Found::ok(None, xs), settle(k, wants, t, body, tries)(v))
-                        }
+                        },
                     });
                     let go: (r: Found) → Exits(k, h, r) → Calm(Starts_with(k, t), r) → Calm(P, r) → Calm(P, again(r)) := λ r => match r {
                         refused(_) => λ _ _ c => c,
@@ -1368,26 +1926,36 @@ namespace Places {
                                 let N := join_head(wants, F, H.goes, U, H.short, within_itself(k, t), H.within, s.fst);
                                 match round(wants, F, H, U, N) {
                                     Inl(yes) => along(Calm(P), side_true(_, _, _, yes).symm, ((), c.snd)),
-                                    Inr(fell) => on_either(holds_again(k, t, h, join(k, wants, t, h, u)), Calm(P), ((), c.snd), ih(_, N, within_join(k, wants, W, V, c.fst), less_before(_, _, _, fell, less)))
+                                    Inr(fell) =>
+                                        on_either(holds_again(k, t, h, join(k, wants, t, h, u)), Calm(P), ((), c.snd), ih(_, N, within_join(k, wants, W, V, c.fst), less_before(_, _, _, fell, less))),
                                 }
-                            }
-                        }
+                            },
+                        },
                     };
                     go(body(h), fine(h, H.goes.fine), start(h, H.goes.fine, H.within), one(h, H.goes.fine, V))
-                }
+                },
             }
         }
 
-        theorem unless_calm(P: Source → Sort, w: Option<Why>, u: Known, fair: All_fair(w), h: w = None → Within(P, u.rows)): Calm(P, unless(w, Found::ok(Some(u), []))) {
+        theorem unless_calm(
+            P: Source → Sort, w: Option<Why>, u: Known,
+            fair: All_fair(w),
+            h: w = None → Within(P, u.rows),
+        ): Calm(P, unless(w, Found::ok(Some(u), []))) {
             match w {
                 None => (h(Refl()), λ _ => ()),
-                Some(_) => fair
+                Some(_) => fair,
             }
         }
 
-        theorem lends_owner(P: Source → Sort, k: ℕ, own: (j: ℕ) → j < k → P(Source::own(j)), ways: ℕ → Way, t: Known, o: Op, n: ℕ → ℕ, new: ℕ, h: no_op(k, ways, t, o) = None): Owner_in(P, as_names(n, new, o)) {
+        theorem lends_owner(
+            P: Source → Sort, k: ℕ,
+            own: (j: ℕ) → j < k → P(Source::own(j)),
+            ways: ℕ → Way, t: Known, o: Op, n: ℕ → ℕ, new: ℕ,
+            h: no_op(k, ways, t, o) = None,
+        ): Owner_in(P, as_names(n, new, o)) {
             match o {
-                lend(_, j, _) => own(j, le_of_leb(_, _, none_or(_, _, (none_first(_, _, (none_first(_, _, h)).snd)).fst))),
+                lend(_, j, _) => own(j, le_of_leb(_, _, none_or(_, _, none_first(_, _, none_first(_, _, h).snd).fst))),
                 word(_, _, _) => (),
                 same(_, _, _) => (),
                 step(_, _, _, _, _) => (),
@@ -1396,11 +1964,22 @@ namespace Places {
                 load_word(_, _) => (),
                 load_ref(_, _, _) => (),
                 store_word(_, _) => (),
-                store_ref(_, _) => ()
+                store_ref(_, _) => (),
             }
         }
 
-        theorem flow_calm(G: ℕ → Signature, ends: (i: ℕ) → Fine((G(i)).count, (G(i)).finish), k: ℕ, firm: ℕ → Bool, ways: ℕ → Way, c: Code): (P: Source → Sort) → (∀ j < k, P(Source::own(j))) → (t: Known) → Fine(k, t) → Within(P, t.rows) → Calm(P, flow(G, k, firm, ways, c)(t)) {
+        theorem flow_calm(
+            G: ℕ → Signature,
+            ends: (i: ℕ) → Fine(G(i).count, G(i).finish),
+            k: ℕ, firm: ℕ → Bool, ways: ℕ → Way, c: Code,
+        ):
+            (P: Source → Sort)
+                → (∀ j < k, P(Source::own(j)))
+                → (t: Known)
+                → Fine(k, t)
+                → Within(P, t.rows)
+                → Calm(P, flow(G, k, firm, ways, c)(t))
+        {
             match c {
                 skip => λ _ _ _ _ W => (W, λ _ => ()),
                 only(_) => λ _ _ _ _ W => (W, λ _ => ()),
@@ -1412,54 +1991,63 @@ namespace Places {
                     let rs := loose_lent(G(c.routine), c);
                     unless_calm(P, _, _, fair_call(k, firm, ways, ahead(k, t, rs), G(c.routine), c), λ _ => within_call(within_ahead(W, k, rs), k, _, _, _, _))
                 },
-                seq(a, _) with (first, then) => λ P own t F W => then_calm(W, _, _, flow_fine(G, ends, k, firm, ways, a)(t, F), then(P, own), first(P, own, t, F, W)),
-                branch(_, _, _) with (yes, no) => λ P own t F W => ways_calm(W, _, _, yes(P, own, t, F, W), no(P, own, t, F, W)),
+                seq(a, _) with (first, then) =>
+                    λ P own t F W => then_calm(W, _, _, flow_fine(G, ends, k, firm, ways, a)(t, F), then(P, own), first(P, own, t, F, W)),
+                branch(_, _, _) with (yes, no) =>
+                    λ P own t F W => ways_calm(W, _, _, yes(P, own, t, F, W), no(P, own, t, F, W)),
                 block(_) with (body) => λ P own t F W => closed_calm(W, _, body(P, own, t, F, W)),
                 leave(l) => λ _ _ _ _ W => ((), only_within(W, l)),
                 repeat(a) with (body) => λ P own t F W => {
                     let I := within_itself(k, t);
                     let H := join_head(writes(a), F, goes_self(F), goes_self(F), le_same_(_), I, I, I);
                     settle_calm(F, W, writes(a), flow(G, k, firm, ways, a), flow_fine(G, ends, k, firm, ways, a), body(P, own), body(Starts_with(k, t), λ j low => owners_there(k, j, t.rows, low)), tries(k, t))(_, H, within_join(k, writes(a), W, W, W), enough(H))
-                }
+                },
             }
         }
 
         fn Is_ok(r: Found) → Sort {
             match r {
                 refused(_) => Empty,
-                ok(_, _) => Unit
+                ok(_, _) => Unit,
             }
         }
 
         theorem fair_below(n: ℕ, why: ℕ → Option<Why>, h: (i: ℕ) → All_fair(why(i))): All_fair(first_below(n, why)) {
             match n {
                 0 => (),
-                i + 1 with (ih) => fair_first(_, _, ih, h(i))
+                i + 1 with (ih) => fair_first(_, _, ih, h(i)),
             }
         }
 
         // # The theorem
+
         // The check never gives up on a loop. It asks for signatures that are in order, as `passes_check`
         // does too.
-        theorem never_restless(G: ℕ → Signature, ends: (i: ℕ) → in_order((G(i)).count, (G(i)).finish), g: Signature, own: ℕ, c: Code, start: in_order(g.count, g.start)): check_code(G, g, own, c) = Found::refused(Why::restless) → Empty {
+        theorem never_restless(
+            G: ℕ → Signature,
+            ends: (i: ℕ) → in_order(G(i).count, G(i).finish),
+            g: Signature, own: ℕ, c: Code,
+            start: in_order(g.count, g.start),
+        ): check_code(G, g, own, c) = Found::refused(Why::restless) → Empty {
             let k := g.count + own;
             let t := opened(g.count, own, g.start);
             let F := opened_fine(g.count, own, g.start, in_order_right(_, _, start));
             let P := Starts_with(k, t);
-            let left: (t: Known) → All_fair(left_behind(g, own, t)) := λ t => fair_below(own, _, λ j => fair_first(_, _, fair_below(_, _, λ r => fair_or(_, Why::outlives(Name::reg(r), g.count + j), ())), fair_below(_, _, λ i => fair_or(_, Why::outlives(Name::root(i), g.count + j), ()))));
+            let left: (t: Known) → All_fair(left_behind(g, own, t)) :=
+                λ t => fair_below(own, _, λ j => fair_first(_, _, fair_below(_, _, λ r => fair_or(_, Why::outlives(Name::reg(r), g.count + j), ())), fair_below(_, _, λ i => fair_or(_, Why::outlives(Name::root(i), g.count + j), ()))));
             let promise: (w: Option<Why>) → All_fair(w) → (b: Bool) → (t: Known) → (xs: List<Option<Known>>) → unless(w, on_side(b, Found::ok(Some(t), xs), Found::refused(Why::promise))) = Found::refused(Why::restless) → Empty := λ w => match w {
                 Some(_) => λ fair _ _ _ e => along(Calm(P), e, fair),
                 None => λ _ b _ _ => match b {
                     true => λ e => along(Is_ok, e, ()),
-                    false => λ e => along(Calm(P), e, ())
-                }
+                    false => λ e => along(Calm(P), e, ()),
+                },
             };
             let go: (r: Found) → Calm(P, r) → keeps_promise(g, own, r) = Found::refused(Why::restless) → Empty := λ r => match r {
                 refused(_) => λ fair e => along(Calm(P), e, fair),
                 ok(n, xs) => λ _ => match n {
                     None => λ e => along(Is_ok, e, ()),
-                    Some(t) => promise(_, left(t), _, t, xs)
-                }
+                    Some(t) => promise(_, left(t), _, t, xs),
+                },
             };
             go(_, flow_calm(G, λ i => in_order_right(_, _, ends(i)), k, firm_of(g), way_in(g), c)(P, λ j low => owners_there(k, j, t.rows, low), t, F, within_itself(k, t)))
         }

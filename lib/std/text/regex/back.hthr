@@ -8,7 +8,8 @@ import std::data::list::mem;
 theorem List::rev_flatten<A>(xss: List<List<A>>): xss.flatten().rev() = xss.map(List::rev).rev().flatten() {
     match xss {
         [] => Refl(),
-        [xs, ..rest] with (ih) => (rev_append(xs, rest.flatten())).trans((cong_fn(λ t => t ++ xs.rev(), ih)).trans((List::flatten_snoc(rest.map(List::rev).rev(), xs.rev())).symm)),
+        [xs, ..rest] with (ih) =>
+            rev_append(xs, rest.flatten()).trans(cong_fn(λ t => t ++ xs.rev(), ih).trans(List::flatten_snoc(rest.map(List::rev).rev(), xs.rev()).symm)),
     }
 }
 
@@ -36,7 +37,8 @@ namespace Regex {
             NoMatch => λ _ none => match none {},
             Eps => λ w none => by ground(none, List::rev, Denotes),
             Range(lo, hi) => λ w ⟨c, one, there⟩ => ⟨c, by rw(one), there⟩,
-            Seq(a, b) with (f, g) => λ w ⟨u, v, whole, second, first⟩ => ⟨v.rev(), u.rev(), by rw(whole, rev_append(u, v)), f(v, first), g(u, second)⟩,
+            Seq(a, b) with (f, g) =>
+                λ w ⟨u, v, whole, second, first⟩ => ⟨v.rev(), u.rev(), by rw(whole, rev_append(u, v)), f(v, first), g(u, second)⟩,
             Alt(a, b) with (f, g) => λ w h => match h {
                 Inl(h) => Inl(f(w, h)),
                 Inr(h) => Inr(g(w, h)),
@@ -104,16 +106,21 @@ namespace Pattern {
     {
         match n {
             0 => λ a b same => cong_fn(Place::turned, same.symm),
-            n + 1 with (ih) => λ a b ⟨m, step, run⟩ => std::core::relation::transition::StarN::snoc(p.Goes(), n, b.turned(), m.turned(), a.turned(), ih(m, b, run), f(a, m, step)),
+            n + 1 with (ih) =>
+                λ a b ⟨m, step, run⟩ => std::core::relation::transition::StarN::snoc(p.Goes(), n, b.turned(), m.turned(), a.turned(), ih(m, b, run), f(a, m, step)),
         }
     }
 
     theorem back_goes(p: Pattern): ∀ a, b: Place, p.back().Goes(a, b) → p.Goes(b.turned(), a.turned()) {
         match p {
-            Plain(r) => λ a b ⟨w, over, is⟩ => ⟨w.rev(), ⟨over.right, {
-                rw(rev_involutive(w));
-                over.left
-            }⟩, r.back_denotes(w, is)⟩,
+            Plain(r) => λ a b ⟨w, over, is⟩ => ⟨
+                w.rev(),
+                ⟨over.right, {
+                    rw(rev_involutive(w));
+                    over.left
+                }⟩,
+                r.back_denotes(w, is),
+            ⟩,
             At(anchor) => λ a b ⟨same, there⟩ => {
                 rw(-same);
                 rw(anchor.back_holds) in there;

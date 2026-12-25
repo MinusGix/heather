@@ -39,62 +39,105 @@ namespace Native {
     namespace Owning {
         namespace Blocks {
             // # The heap
+
             // Four pages, and one of them has the heap's own table.
             fn heap_ → Fixed(4) { fixed_of(4, by omega, by omega) }
 
             fn no_blocks → InHeap::Contents { λ _ => None }
 
             // It is new, and there is no block in it.
-            theorem fixed_long({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count), small: count.toNat() <= pow(2, 52)): (Fixed::new(words, room, region, small)).room.pages.words.len() = words.len() { Pages::new_long(words, room, region) }
+            theorem fixed_long(
+                { count: u64 }, words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count),
+                small: count.toNat() <= pow(2, 52),
+            ): Fixed::new(words, room, region, small).room.pages.words.len() = words.len() {
+                Pages::new_long(words, room, region)
+            }
 
-            theorem fixed_fits(count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000): FixedFits(fixed_of(count, low, high)) {
-                have long := fixed_long(List::replicate(512 * count.toNat(), (5: u64)), by ground(len_replicate), some_pages(count, low, high), by omega).trans(len_replicate(_, _));
+            theorem fixed_fits(
+                count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000,
+            ): FixedFits(fixed_of(count, low, high)) {
+                have long :=
+                    fixed_long(List::replicate(512 * count.toNat(), (5: u64)), by ground(len_replicate), some_pages(count, low, high), by omega).trans(len_replicate(_, _));
                 eq_subst_r(λ(n: ℕ) => n < pow(2, 64), long.symm, by omega)
             }
 
             theorem heap_fits: FixedFits(heap_) { fixed_fits(4, by omega, by omega) }
 
-            theorem new_heap_: FixedFits(heap_) ∧ HasBlocks(heap_, heap_, no_blocks) { ⟨heap_fits, HasBlocks::mk([], _, Fixed::begins(_, _, _, _), λ _ => Refl())⟩ }
+            theorem new_heap_: FixedFits(heap_) ∧ HasBlocks(heap_, heap_, no_blocks) {
+                ⟨heap_fits, HasBlocks::mk([], _, Fixed::begins(_, _, _, _), λ _ => Refl())⟩
+            }
 
-            fn heap_in(q: Program, h: InHeap::Has_heap(q)) → InHeap::In_code::<Fixed(4)>(H_, Returns(q)) { fixed_in_code(4, heap_, q, InHeap::has_fixed_block_take(q, h), InHeap::has_fixed_block_give(q, h), InHeap::has_fixed_word(q, h), InHeap::has_fixed_set_word(q, h)) }
+            fn heap_in(q: Program, h: InHeap::Has_heap(q)) → InHeap::In_code::<Fixed(4)>(H_, Returns(q)) {
+                fixed_in_code(4, heap_, q, InHeap::has_fixed_block_take(q, h), InHeap::has_fixed_block_give(q, h), InHeap::has_fixed_word(q, h), InHeap::has_fixed_set_word(q, h))
+            }
 
-            fn in_parts → InHeap::In_code::<Fixed(4)>(H_, Returns(after(parts))) { heap_in(_, InHeap::Has_heap::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl())) }
+            fn in_parts → InHeap::In_code::<Fixed(4)>(H_, Returns(after(parts))) {
+                heap_in(_, InHeap::Has_heap::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))
+            }
 
-            fn in_printing → InHeap::In_code::<Fixed(4)>(H_, Returns(after2)) { heap_in(_, InHeap::Has_heap::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl())) }
+            fn in_printing → InHeap::In_code::<Fixed(4)>(H_, Returns(after2)) {
+                heap_in(_, InHeap::Has_heap::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))
+            }
 
             // # A block of more than a page
+
             // 600 words in one piece, from the four pages: the pages 1 and 2. So what the statement says of a large block is said of one
             // that is there, and "there weren't so many" isn't true for each of them.
-            theorem gives_600: (block_take(heap_, 600, 0)).fst = Some(512) { Refl() }
+            theorem gives_600: block_take(heap_, 600, 0).fst = Some(512) { Refl() }
 
-            theorem gives_no_1600: (block_take(heap_, 1600, 0)).fst = None { Refl() }
+            theorem gives_no_1600: block_take(heap_, 1600, 0).fst = None { Refl() }
 
             // The code gives the same block, and then the heap has it.
-            theorem code_gives_600(q: Program, h: InHeap::Has_heap(q)): InHeap::Heap_does(Returns(q), fixed_steady(4), fixed_moving(count = 4), InHeap::take_routine(H_, Width::w64), heap_, [InHeap::word_value(600), InHeap::word_value(0)], [InHeap::bit_value(true), InHeap::word_value(512)], (block_take(heap_, 600, 0)).snd) ∧ ∃ ws: List<u64>, ws.len() = InHeap::both_(600, 0) ∧ HasBlocks(heap_, (block_take(heap_, 600, 0)).snd, InHeap::with_block(no_blocks, (512: u64).toNat(), Some(InHeap::Items::mk(Width::w64, ws)))) { code_takes_words(heap_, H_, Returns(q), fixed_steady(4), fixed_moving(count = 4), Refl(), λ _ => Refl(), λ(m: Fixed(4)) => FixedFits(m), fixed_do(false, false, false, 4, q, InHeap::has_fixed_block_take(q, h), InHeap::has_fixed_block_give(q, h), InHeap::has_fixed_word(q, h), InHeap::has_fixed_set_word(q, h)), heap_, no_blocks, new_heap_, 600, 0, by omega, 512, gives_600) }
+            theorem code_gives_600(q: Program, h: InHeap::Has_heap(q)):
+                InHeap::Heap_does(Returns(q), fixed_steady(4), fixed_moving(count = 4), InHeap::take_routine(H_, Width::w64), heap_, [InHeap::word_value(600), InHeap::word_value(0)], [InHeap::bit_value(true), InHeap::word_value(512)], block_take(heap_, 600, 0).snd)
+                    ∧ ∃ ws: List<u64>, ws.len() = InHeap::both_(600, 0) ∧ HasBlocks(heap_, block_take(heap_, 600, 0).snd, InHeap::with_block(no_blocks, (512: u64).toNat(), Some(InHeap::Items::mk(Width::w64, ws))))
+            {
+                code_takes_words(heap_, H_, Returns(q), fixed_steady(4), fixed_moving(count = 4), Refl(), λ _ => Refl(), λ(m: Fixed(4)) => FixedFits(m), fixed_do(false, false, false, 4, q, InHeap::has_fixed_block_take(q, h), InHeap::has_fixed_block_give(q, h), InHeap::has_fixed_word(q, h), InHeap::has_fixed_set_word(q, h)), heap_, no_blocks, new_heap_, 600, 0, by omega, 512, gives_600)
+            }
 
             // # The step was made
+
             // A number that asks the world outside is one of eight, and no routine here has one of these.
-            theorem outside_of(plans: InHeap::Plans, q: Program, one: plans(1) = None ∧ plans(2) = None ∧ plans(3) = None ∧ plans(4) = None ∧ plans(5) = None ∧ plans(6) = None ∧ plans(7) = None ∧ plans(8) = None, none: ∀ us: List<Ty>, ∀ ws: Ways, q(Native::Routine::mk(1, us, ws)) = None ∧ q(Native::Routine::mk(2, us, ws)) = None ∧ q(Native::Routine::mk(3, us, ws)) = None ∧ q(Native::Routine::mk(4, us, ws)) = None ∧ q(Native::Routine::mk(5, us, ws)) = None ∧ q(Native::Routine::mk(6, us, ws)) = None ∧ q(Native::Routine::mk(7, us, ws)) = None ∧ q(Native::Routine::mk(8, us, ws)) = None): (f: Native::Routine) → given(f).IsSome() → (plans(f.name) = None) × (q(f) = None) {
+            theorem outside_of(
+                plans: InHeap::Plans, q: Program,
+                one: plans(1) = None ∧ plans(2) = None ∧ plans(3) = None ∧ plans(4) = None ∧ plans(5) = None ∧ plans(6) = None ∧ plans(7) = None ∧ plans(8) = None,
+                none: ∀ us: List<Ty>, ∀ ws: Ways, q(Native::Routine::mk(1, us, ws)) = None ∧ q(Native::Routine::mk(2, us, ws)) = None ∧ q(Native::Routine::mk(3, us, ws)) = None ∧ q(Native::Routine::mk(4, us, ws)) = None ∧ q(Native::Routine::mk(5, us, ws)) = None ∧ q(Native::Routine::mk(6, us, ws)) = None ∧ q(Native::Routine::mk(7, us, ws)) = None ∧ q(Native::Routine::mk(8, us, ws)) = None,
+            ): (f: Native::Routine) → given(f).IsSome() → (plans(f.name) = None) × (q(f) = None) {
                 λ f => match f {
                     mk(n, us, ws) => match n {
                         0 => λ no => false_elim(no),
-                        1 => λ _ => (one.left, (none(us, ws)).left),
-                        2 => λ _ => (one.right.left, (none(us, ws)).right.left),
-                        3 => λ _ => (one.right.right.left, (none(us, ws)).right.right.left),
-                        4 => λ _ => (one.right.right.right.left, (none(us, ws)).right.right.right.left),
-                        5 => λ _ => (one.right.right.right.right.left, (none(us, ws)).right.right.right.right.left),
-                        6 => λ _ => (one.right.right.right.right.right.left, (none(us, ws)).right.right.right.right.right.left),
-                        7 => λ _ => (one.right.right.right.right.right.right.left, (none(us, ws)).right.right.right.right.right.right.left),
-                        8 => λ _ => (one.right.right.right.right.right.right.right, (none(us, ws)).right.right.right.right.right.right.right),
-                        _ + 9 => λ no => false_elim(no)
-                    }
+                        1 => λ _ => (one.left, none(us, ws).left),
+                        2 => λ _ => (one.right.left, none(us, ws).right.left),
+                        3 => λ _ => (one.right.right.left, none(us, ws).right.right.left),
+                        4 => λ _ => (one.right.right.right.left, none(us, ws).right.right.right.left),
+                        5 => λ _ => (one.right.right.right.right.left, none(us, ws).right.right.right.right.left),
+                        6 =>
+                            λ _ => (one.right.right.right.right.right.left, none(us, ws).right.right.right.right.right.left),
+                        7 =>
+                            λ _ => (one.right.right.right.right.right.right.left, none(us, ws).right.right.right.right.right.right.left),
+                        8 =>
+                            λ _ => (one.right.right.right.right.right.right.right, none(us, ws).right.right.right.right.right.right.right),
+                        _ + 9 => λ no => false_elim(no),
+                    },
                 }
             }
 
-            fn New(p, q: Program, plans: InHeap::Plans, f: Native::Routine, c: Code(f.ways, Table::of_list(f.params))) → Sort { InHeap::New_code(H_, q, plans, f, c, plans(f.name)) }
+            fn New(
+                p, q: Program,
+                plans: InHeap::Plans,
+                f: Native::Routine,
+                c: Code(f.ways, Table::of_list(f.params)),
+            ) → Sort {
+                InHeap::New_code(H_, q, plans, f, c, plans(f.name))
+            }
 
             // The code of a part, before.
-            fn first_code(r: Part, some: typed(r.code)(r.self_.ways, Table::of_list(r.self_.params)).IsSome()) → Code(r.self_.ways, Table::of_list(r.self_.params)) { Whole::code_in(typed(r.code)(_, _), some) }
+            fn first_code(
+                r: Part,
+                some: typed(r.code)(r.self_.ways, Table::of_list(r.self_.params)).IsSome(),
+            ) → Code(r.self_.ways, Table::of_list(r.self_.params)) {
+                Whole::code_in(typed(r.code)(_, _), some)
+            }
 
             fn push_part → Part { Part::mk(push_is, [true], push_()) }
 
@@ -106,7 +149,9 @@ namespace Native {
 
             fn waits_part → Part { Part::mk(waits_is, [], waits()) }
 
-            fn in_step → (f: Native::Routine) → Code(f.ways, Table::of_list(f.params)) → Sort { New(before(parts), after(parts), plans) }
+            fn in_step → (f: Native::Routine) → Code(f.ways, Table::of_list(f.params)) → Sort {
+                New(before(parts), after(parts), plans)
+            }
 
             theorem push_in: in_step(push_is, first_code(push_part, ())) { ⟨_, (Refl(), Refl())⟩ }
 
@@ -118,7 +163,12 @@ namespace Native {
 
             theorem waits_in: in_step(waits_is, first_code(waits_part, ())) { ⟨_, (Refl(), Refl())⟩ }
 
-            theorem each_part: (f: Native::Routine) → (c: Code(f.ways, Table::of_list(f.params))) → before(parts)(f) = Some(c) → in_step(f, c) {
+            theorem each_part:
+                (f: Native::Routine)
+                    → (c: Code(f.ways, Table::of_list(f.params)))
+                    → before(parts)(f) = Some(c)
+                    → in_step(f, c)
+            {
                 Whole::with_each(in_step, before([remember_part, turns_part, peek_part, waits_part]), push_is, first_code(push_part, ()), push_in,
                     Whole::with_each(in_step, before([turns_part, peek_part, waits_part]), remember_is, first_code(remember_part, ()), remember_in,
                         Whole::with_each(in_step, before([peek_part, waits_part]), turns_is, first_code(turns_part, ()), turns_in,
@@ -126,28 +176,42 @@ namespace Native {
                                 Whole::with_each(in_step, Program::empty, waits_is, first_code(waits_part, ()), waits_in, λ _ d no => Option::none_ne_some(d, no, _))))))
             }
 
-            fn step_parts → InHeap::Step_of(H_, before(parts), after(parts), plans) { InHeap::Step_of::mk(each_part, λ f _ some => outside_of(plans, after(parts), ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans(parts, Refl())) }
+            fn step_parts → InHeap::Step_of(H_, before(parts), after(parts), plans) {
+                InHeap::Step_of::mk(each_part, λ f _ some => outside_of(plans, after(parts), ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans(parts, Refl()))
+            }
 
             // # What the statement says of them
+
             fn w_(x: u64) → Value { InHeap::word_value(x) }
 
             // Two words are the same before and after.
-            theorem words_kept(a, b: u64): InHeap::Kept(no_blocks, [w_(a), w_(b)], [w_(a), w_(b)], []) { InHeap::Kept::same_value(_, _, _, _, Refl(), InHeap::Kept::same_value(_, _, _, _, Refl(), InHeap::Kept::none)) }
+            theorem words_kept(a, b: u64): InHeap::Kept(no_blocks, [w_(a), w_(b)], [w_(a), w_(b)], []) {
+                InHeap::Kept::same_value(_, _, _, _, Refl(), InHeap::Kept::same_value(_, _, _, _, Refl(), InHeap::Kept::none))
+            }
 
             theorem nothing_sent: InHeap::Sent_apart([], []) { ((), λ _ _ => Refl()) }
 
             // `remember(9, 7)` is 49. The block grows twice on the way.
-            theorem remember_meets(right: InHeap::Step_right(H_, before(parts), after(parts), plans, in_parts, step_parts)): InHeap::Outcome(H_, before(parts), after(parts), in_parts, 5, remember_is, [], (9, (7, ())), heap_, no_blocks, [w_(9), w_(7)], []) {
+            theorem remember_meets(
+                right: InHeap::Step_right(H_, before(parts), after(parts), plans, in_parts, step_parts),
+            ):
+                InHeap::Outcome(H_, before(parts), after(parts), in_parts, 5, remember_is, [], (9, (7, ())), heap_, no_blocks, [w_(9), w_(7)], [])
+            {
                 right(5, remember_is, [], Refl(), (9, (7, ())), Inl(⟨Inl((49, ())), runs_right(before(parts), 100, 5)(remember_is, (9, (7, ())), Inl((49, ())), Refl())⟩), heap_, no_blocks, new_heap_, [w_(9), w_(7)], [], words_kept(9, 7), nothing_sent)
             }
 
             // `turns(4, 3)` is (3, 9): two that grow in turn.
-            theorem turns_meet(right: InHeap::Step_right(H_, before(parts), after(parts), plans, in_parts, step_parts)): InHeap::Outcome(H_, before(parts), after(parts), in_parts, 5, turns_is, [], (4, (3, ())), heap_, no_blocks, [w_(4), w_(3)], []) {
+            theorem turns_meet(right: InHeap::Step_right(H_, before(parts), after(parts), plans, in_parts, step_parts)):
+                InHeap::Outcome(H_, before(parts), after(parts), in_parts, 5, turns_is, [], (4, (3, ())), heap_, no_blocks, [w_(4), w_(3)], [])
+            {
                 right(5, turns_is, [], Refl(), (4, (3, ())), Inl(⟨Inl((3, (9, ()))), runs_right(before(parts), 100, 5)(turns_is, (4, (3, ())), Inl((3, (9, ()))), Refl())⟩), heap_, no_blocks, new_heap_, [w_(4), w_(3)], [], words_kept(4, 3), nothing_sent)
             }
 
             // # The primes
-            fn in_step2 → (f: Native::Routine) → Code(f.ways, Table::of_list(f.params)) → Sort { New(before2, after2, plans2) }
+
+            fn in_step2 → (f: Native::Routine) → Code(f.ways, Table::of_list(f.params)) → Sort {
+                New(before2, after2, plans2)
+            }
 
             fn printing_part → Part { Part::mk(primes_is, [], print_primes()) }
 
@@ -171,7 +235,12 @@ namespace Native {
 
             fn with_primes → Program { with_code(before(parts), primes_is, code2) }
 
-            theorem each_part2: (f: Native::Routine) → (c: Code(f.ways, Table::of_list(f.params))) → before2(f) = Some(c) → in_step2(f, c) {
+            theorem each_part2:
+                (f: Native::Routine)
+                    → (c: Code(f.ways, Table::of_list(f.params)))
+                    → before2(f) = Some(c)
+                    → in_step2(f, c)
+            {
                 Whole::with_each(in_step2, with_primes.with_native(number::native).with_native(digit::native), write::native.routine, write::native.code, write_in2,
                     Whole::with_each(in_step2, with_primes.with_native(number::native), digit::native.routine, digit::native.code, digit_in2,
                         Whole::with_each(in_step2, with_primes, number::native.routine, number::native.code, number_in2,
@@ -186,23 +255,30 @@ namespace Native {
             theorem small_plans2: (n: ℕ) → (takes: List<Bool>) → plans2(n) = Some(takes) → leb(pow(2, 64), n) = false {
                 λ n takes => {
                     have by_side: (b: Bool) → same(n, 107) = b → on_side(b, Some([]), plans(n)) = Some(takes) → leb(pow(2, 64), n) = false := λ b => match b {
-                        true => λ is _ => carry(λ(n: ℕ) => leb(pow(2, 64), n) = false, _, _, (same_sound(_, _, is)).symm, Refl()),
-                        false => λ _ => small_plans(parts, Refl())(n, takes)
+                        true =>
+                            λ is _ => carry(λ(n: ℕ) => leb(pow(2, 64), n) = false, _, _, same_sound(_, _, is).symm, Refl()),
+                        false => λ _ => small_plans(parts, Refl())(n, takes),
                     };
                     by_side(_, Refl())
                 }
             }
 
-            fn step_printing → InHeap::Step_of(H_, before2, after2, plans2) { InHeap::Step_of::mk(each_part2, λ f _ some => outside_of(plans2, after2, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans2) }
+            fn step_printing → InHeap::Step_of(H_, before2, after2, plans2) {
+                InHeap::Step_of::mk(each_part2, λ f _ some => outside_of(plans2, after2, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans2)
+            }
 
             // The primes below 12. What the program returns is its output, with what it has printed.
             fn primes_args → Vals(primes_is.params) { (output_, (12, ())) }
 
-            fn primes_end → Left(primes_is.ways) { Whole::code_in(runs(true, before2, 100, 8)(primes_is, primes_args), ()) }
+            fn primes_end → Left(primes_is.ways) {
+                Whole::code_in(runs(true, before2, 100, 8)(primes_is, primes_args), ())
+            }
 
             fn t_ → Value { Value::mk(T, output_) }
 
-            theorem primes_meet(right: InHeap::Step_right(H_, before2, after2, plans2, in_printing, step_printing)): InHeap::Outcome(H_, before2, after2, in_printing, 8, primes_is, [], primes_args, heap_, no_blocks, [t_, w_(12)], []) {
+            theorem primes_meet(right: InHeap::Step_right(H_, before2, after2, plans2, in_printing, step_printing)):
+                InHeap::Outcome(H_, before2, after2, in_printing, 8, primes_is, [], primes_args, heap_, no_blocks, [t_, w_(12)], [])
+            {
                 right(8, primes_is, [], Refl(), primes_args, Inl(⟨primes_end, runs_right(before2, 100, 8)(primes_is, primes_args, primes_end, Refl())⟩), heap_, no_blocks, new_heap_, [t_, w_(12)], [], InHeap::Kept::same_value(_, _, _, _, Refl(), InHeap::Kept::same_value(_, _, _, _, Refl(), InHeap::Kept::none)), nothing_sent)
             }
 
@@ -210,25 +286,29 @@ namespace Native {
             fn at_first → InHeap::Outside {
                 λ k => match k {
                     output => Some(t_),
-                    _ => None
+                    _ => None,
                 }
             }
 
-            theorem asks_first: InHeap::Asks_to(before2, 8)(primes_is, primes_args, InHeap::Wanted::mk(Width::w64, 0), at_first) {
+            theorem asks_first:
+                InHeap::Asks_to(before2, 8)(primes_is, primes_args, InHeap::Wanted::mk(Width::w64, 0), at_first)
+            {
                 Inr(((), Inl((Refl(), λ k => match k {
                     output => Refl(),
-                    _ => Refl()
+                    _ => Refl(),
                 }))))
             }
 
             fn printed_thing → Value {
                 match primes_end {
                     Inl(v) => Value::mk(T, v.fst),
-                    Inr(no) => false_elim(no)
+                    Inr(no) => false_elim(no),
                 }
             }
 
-            theorem primes_begin(right: InHeap::Prints_a_beginning(H_, before2, after2, plans2, step_printing)): InHeap::Earlier(t_, printed_thing) {
+            theorem primes_begin(
+                right: InHeap::Prints_a_beginning(H_, before2, after2, plans2, step_printing),
+            ): InHeap::Earlier(t_, printed_thing) {
                 right(8, primes_is, [], Refl(), primes_args, InHeap::Wanted::mk(Width::w64, 0), at_first, asks_first, primes_end, runs_right(before2, 100, 8)(primes_is, primes_args, primes_end, Refl()), Lent::output, t_, printed_thing, Refl(), 0, Refl(), Refl())
             }
         }

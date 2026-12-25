@@ -68,7 +68,9 @@ namespace Vmcb {
     }
 
     // The parts of a page, as offset and size, that VMRUN may use: all but the fields of VMSAVE.
-    fn vmrunParts → List<ℕ × ℕ> { [(0, Save::fs), (Save::gdtr, 16), (Save::idtr, 16), (Save::tr + 16, Save::star - (Save::tr + 16)), (Save::cr2, Address::pageBytes - Save::cr2)] }
+    fn vmrunParts → List<ℕ × ℕ> {
+        [(0, Save::fs), (Save::gdtr, 16), (Save::idtr, 16), (Save::tr + 16, Save::star - (Save::tr + 16)), (Save::cr2, Address::pageBytes - Save::cr2)]
+    }
 
     // One part is leased. Some run picks the part that software goes on to change.
     fn leaseBlock(a: PAddr) → Sem(Unit) {
@@ -84,15 +86,20 @@ namespace Vmcb {
     }
 
     // An exit writes these even if the guest has not changed them.
-    fn alwaysWritten → List<ℕ> { [Vmcb::attrib(Save::cs), Save::cpl, Save::rflags, Save::rip, Save::rsp, Save::ssp, Save::isstAddr, Save::debugCtl, Save::specCtrl] ++ Vmcb::branchFields }
+    fn alwaysWritten → List<ℕ> {
+        [Vmcb::attrib(Save::cs), Save::cpl, Save::rflags, Save::rip, Save::rsp, Save::ssp, Save::isstAddr, Save::debugCtl, Save::specCtrl] ++ Vmcb::branchFields
+    }
 
-    fn adjustments(raw: Vmcb, loaded: List<Vmcb::Slot>) → List<ℕ × Bits(64)> { List::map(λ x => (x.offset, x.value), List::filter(λ x => bne(raw.fill([x]), raw) && (! alwaysWritten.contains(x.offset)), loaded)) }
+    fn adjustments(raw: Vmcb, loaded: List<Vmcb::Slot>) → List<ℕ × Bits(64)> {
+        List::map(λ x => (x.offset, x.value), List::filter(λ x => bne(raw.fill([x]), raw) && (! alwaysWritten.contains(x.offset)), loaded))
+    }
 
     // Compares with the last exit of a guest with this ASID, if it ran.
     fn checkFlushed(v: Vmcb, cached: List<PAddr × Vmcb>) → Sem(Unit) {
         let last := List::find_opt(λ x => beq(x.snd.guestAsid(), v.guestAsid()), cached);
         let ran := Option::filter(λ x => bne(x.snd.word(Vmcb::exitCode).toNat(), SvmExit::invalid), last);
-        let needs: Choice → Sem(Unit) := λ d => { Virt::misusedIf((<- Sem::showsIf(d, (<- Sem::ask(Req::virt(VirtReq::caches(v.guestAsid()))))))) };
+        let needs: Choice → Sem(Unit) :=
+            λ d => { Virt::misusedIf((<- Sem::showsIf(d, (<- Sem::ask(Req::virt(VirtReq::caches(v.guestAsid()))))))) };
         let wp: Vmcb → Bool := λ x => Cr0::ofBits(x.word(Save::cr0)).wp;
         <- Sem::when(! Option::any(λ x => v.samePaging(x.snd), ran), needs(Choice::controlsNeedFlush));
         Sem::when(Option::any(λ x => bne(wp(v), wp(x.snd)), ran), needs(Choice::writeProtectNeedsFlush))
@@ -101,8 +108,10 @@ namespace Vmcb {
     // With xAVIC, the page of any sibling that ran here since a flush may still be reached.
     // APM 2 15.29.4.3 names only the last one.
     fn checkSiblings(v: Vmcb) → Sem(Unit) {
-        let own: AvicPages := AvicPages(table = v.frame(Vmcb::physicalTable), root = v.frame(Vmcb::nestedCr3), backing = v.word(Vmcb::backingPage).toNat());
-        let others := List::filter(λ x => bne(x, own) && bne(v.tlbCommand(), 1) && (bne(v.tlbCommand(), 3) || (! x.sameGuest(own))), (<- Sem::regs).virt.entered);
+        let own: AvicPages :=
+            AvicPages(table = v.frame(Vmcb::physicalTable), root = v.frame(Vmcb::nestedCr3), backing = v.word(Vmcb::backingPage).toNat());
+        let others :=
+            List::filter(λ x => bne(x, own) && bne(v.tlbCommand(), 1) && (bne(v.tlbCommand(), 3) || (! x.sameGuest(own))), (<- Sem::regs).virt.entered);
         let stale := others.any(λ x => x.sameGuest(own) && bne(x.backing, own.backing));
         <- Virt::misusedIf((<- Sem::showsIf(Choice::apicPageIgnoresAsid, v.xAvic() && stale)));
         Virt::setVirt(λ s => s with { entered = [own, ..others] })
@@ -110,7 +119,8 @@ namespace Vmcb {
 
     // What VMRUN delivers itself runs in the host's interrupt shadow, the guest's or none.
     fn leakInterruptShadow → Sem(Unit) {
-        let host := if beq((<- Sem::startRegs).interruptShadow, InterruptShadow::none) { InterruptShadow::none } else { InterruptShadow::sti };
+        let host :=
+            if beq((<- Sem::startRegs).interruptShadow, InterruptShadow::none) { InterruptShadow::none } else { InterruptShadow::sti };
         let shadow <- if (<- Sem::shows(Choice::hostShadowEnds)) { Sem::anyOf(InterruptShadow::none, [(<- Sem::regs).interruptShadow]) } else { Sem::pure(host) };
         Sem::modifyRegs(λ r => r with { interruptShadow = shadow })
     }
@@ -163,7 +173,8 @@ namespace Vmcb {
         let spare <- Sem::showsIf(Choice::spareCleanBitsCount, v.spareClean());
         <- Virt::misusedIf(c.has(Feature::vmcbClean) && (! v.matchesCache(spare, List::lookup(a, host.virt.vmcbCache))));
         let early <- Sem::anyBoolIf(c.has(Feature::hypervisor) && [SvmExit::intr, SvmExit::nmi].any(v.intercepts()));
-        let g: SvmGuest := SvmGuest(address = a, saveArea = saveArea.toNat(), vmcb = v, host = Vmcb::fill(bv(0, 16384), (<- v.exchanged())), owesEvent = v.injected().valid(), exitsEarly = early, pauses = v.pauseCount(), adjusted = [], seen = None, offered = None, level = bv(0, 8), busy = bv(0, 4));
+        let g: SvmGuest :=
+            SvmGuest(address = a, saveArea = saveArea.toNat(), vmcb = v, host = Vmcb::fill(bv(0, 16384), (<- v.exchanged())), owesEvent = v.injected().valid(), exitsEarly = early, pauses = v.pauseCount(), adjusted = [], seen = None, offered = None, level = bv(0, 8), busy = bv(0, 4));
         <- Insn::setGif;
         <- g.setGuest();
         let guest <- Vmcb::trimDr6(v.guestRegs(c, (<- Sem::regs)));
@@ -207,7 +218,7 @@ namespace SvmOp {
             stgi => Insn::setGif,
             clgi => Virt::setVirt(λ v => v with { gif = false }),
             vmmcall => Sem::stuck(Unmodelled::system),
-            skinit => Sem::stuck(Unmodelled::system)
+            skinit => Sem::stuck(Unmodelled::system),
         }
     }
 

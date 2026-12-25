@@ -7,49 +7,90 @@ struct Functor.[u, v](C: Category.[u], D: Category.[v]): Sort(max(u, v)) {
     fmap: (x, y: C.obj) → C.hom(x, y) → D.hom(fobj(x), fobj(y)),
     fresp: (x, y: C.obj) → (f, g: C.hom(x, y)) → C.eqv(x, y, f, g) → D.eqv(fobj(x), fobj(y), fmap(x, y, f), fmap(x, y, g)),
     fid: (x: C.obj) → D.eqv(fobj(x), fobj(x), fmap(x, x, C.ident(x)), D.ident(fobj(x))),
-    fcomp: (x, y, z: C.obj) → (f: C.hom(x, y)) → (g: C.hom(y, z)) → D.eqv(fobj(x), fobj(z), fmap(x, z, C.comp(x, y, z, f, g)), D.comp(fobj(x), fobj(y), fobj(z), fmap(x, y, f), fmap(y, z, g)))
+    fcomp: (x, y, z: C.obj) → (f: C.hom(x, y)) → (g: C.hom(y, z)) → D.eqv(fobj(x), fobj(z), fmap(x, z, C.comp(x, y, z, f, g)), D.comp(fobj(x), fobj(y), fobj(z), fmap(x, y, f), fmap(y, z, g))),
 }
 
-fn id_functor.[u](C: Category.[u]) → Functor(C, C) { Functor::mk(λ x => x, λ x y f => f, λ x y f g p => p, λ x => C.hrefl(x, x, C.ident(x)), λ x y z f g => C.hrefl(x, z, C.comp(x, y, z, f, g))) }
+fn id_functor.[u](C: Category.[u]) → Functor(C, C) {
+    Functor::mk(λ x => x, λ x y f => f, λ x y f g p => p, λ x => C.hrefl(x, x, C.ident(x)), λ x y z f g => C.hrefl(x, z, C.comp(x, y, z, f, g)))
+}
 
-fn comp_functor.[u, v, w](C: Category.[u], D: Category.[v], E: Category.[w], F: Functor(C, D), G: Functor(D, E)) → Functor(C, E) {
-    Functor::mk(λ x => G.fobj(F.fobj(x)), λ x y f => G.fmap(F.fobj(x), F.fobj(y), F.fmap(x, y, f)), λ x y f g p => G.fresp(F.fobj(x), F.fobj(y), F.fmap(x, y, f), F.fmap(x, y, g), F.fresp(x, y, f, g, p)), λ x => {
-        let a := F.fobj(x);
-        let i := F.fmap(x, x, C.ident(x));
-        E.htrans(G.fobj(a), G.fobj(a), G.fmap(a, a, i), G.fmap(a, a, D.ident(a)), E.ident(G.fobj(a)), G.fresp(a, a, i, D.ident(a), F.fid(x)), G.fid(a))
-    }, λ x y z f g => {
-        let a := F.fobj(x);
-        let b := F.fobj(y);
-        let c := F.fobj(z);
-        let i := F.fmap(x, y, f);
-        let j := F.fmap(y, z, g);
-        let k := F.fmap(x, z, C.comp(x, y, z, f, g));
-        E.htrans(G.fobj(a), G.fobj(c), G.fmap(a, c, k), G.fmap(a, c, D.comp(a, b, c, i, j)), E.comp(G.fobj(a), G.fobj(b), G.fobj(c), G.fmap(a, b, i), G.fmap(b, c, j)), G.fresp(a, c, k, D.comp(a, b, c, i, j), F.fcomp(x, y, z, f, g)), G.fcomp(a, b, c, i, j))
-    })
+fn comp_functor.[u, v, w](
+    C: Category.[u],
+    D: Category.[v],
+    E: Category.[w],
+    F: Functor(C, D),
+    G: Functor(D, E),
+) → Functor(C, E) {
+    Functor::mk(
+        λ x => G.fobj(F.fobj(x)),
+        λ x y f => G.fmap(F.fobj(x), F.fobj(y), F.fmap(x, y, f)),
+        λ x y f g p => G.fresp(F.fobj(x), F.fobj(y), F.fmap(x, y, f), F.fmap(x, y, g), F.fresp(x, y, f, g, p)),
+        λ x => {
+            let a := F.fobj(x);
+            let i := F.fmap(x, x, C.ident(x));
+            E.htrans(G.fobj(a), G.fobj(a), G.fmap(a, a, i), G.fmap(a, a, D.ident(a)), E.ident(G.fobj(a)), G.fresp(a, a, i, D.ident(a), F.fid(x)), G.fid(a))
+        },
+        λ x y z f g => {
+            let a := F.fobj(x);
+            let b := F.fobj(y);
+            let c := F.fobj(z);
+            let i := F.fmap(x, y, f);
+            let j := F.fmap(y, z, g);
+            let k := F.fmap(x, z, C.comp(x, y, z, f, g));
+            E.htrans(G.fobj(a), G.fobj(c), G.fmap(a, c, k), G.fmap(a, c, D.comp(a, b, c, i, j)), E.comp(G.fobj(a), G.fobj(b), G.fobj(c), G.fmap(a, b, i), G.fmap(b, c, j)), G.fresp(a, c, k, D.comp(a, b, c, i, j), F.fcomp(x, y, z, f, g)), G.fcomp(a, b, c, i, j))
+        },
+    )
 }
 
 // Fullness supplies a chosen preimage, with its comparison proof.
-fn full.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)) → Sort(u) { (x, y: C.obj) → (f: D.hom(F.fobj(x), F.fobj(y))) → ∃ g: C.hom(x, y), D.eqv(F.fobj(x), F.fobj(y), F.fmap(x, y, g), f) }
+fn full.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)) → Sort(u) {
+    (x, y: C.obj) → (f: D.hom(F.fobj(x), F.fobj(y))) → ∃ g: C.hom(x, y), D.eqv(F.fobj(x), F.fobj(y), F.fmap(x, y, g), f)
+}
 
-fn faithful.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)) → Sort(u) { (x, y: C.obj) → (f, g: C.hom(x, y)) → D.eqv(F.fobj(x), F.fobj(y), F.fmap(x, y, f), F.fmap(x, y, g)) → C.eqv(x, y, f, g) }
+fn faithful.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)) → Sort(u) {
+    (x, y: C.obj) → (f, g: C.hom(x, y)) → D.eqv(F.fobj(x), F.fobj(y), F.fmap(x, y, f), F.fmap(x, y, g)) → C.eqv(x, y, f, g)
+}
 
 fn fully_faithful.[v](C: Category.[0], D: Category.[v], F: Functor(C, D)) → Sort { full(C, D, F) ∧ faithful(C, D, F) }
 
 // The two sides compute to the same object map. We compare their actions
 // pointwise, so no equality between functions or proof fields is needed.
-theorem id_comp_functor.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D), x, y: C.obj, f: C.hom(x, y)): D.eqv(F.fobj(x), F.fobj(y), comp_functor(C, C, D, id_functor(C), F).fmap(x, y, f), F.fmap(x, y, f)) { D.hrefl(F.fobj(x), F.fobj(y), F.fmap(x, y, f)) }
+theorem id_comp_functor.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D), x, y: C.obj, f: C.hom(x, y)):
+    D.eqv(F.fobj(x), F.fobj(y), comp_functor(C, C, D, id_functor(C), F).fmap(x, y, f), F.fmap(x, y, f))
+{
+    D.hrefl(F.fobj(x), F.fobj(y), F.fmap(x, y, f))
+}
 
-theorem comp_id_functor.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D), x, y: C.obj, f: C.hom(x, y)): D.eqv(F.fobj(x), F.fobj(y), comp_functor(C, D, D, F, id_functor(D)).fmap(x, y, f), F.fmap(x, y, f)) { D.hrefl(F.fobj(x), F.fobj(y), F.fmap(x, y, f)) }
+theorem comp_id_functor.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D), x, y: C.obj, f: C.hom(x, y)):
+    D.eqv(F.fobj(x), F.fobj(y), comp_functor(C, D, D, F, id_functor(D)).fmap(x, y, f), F.fmap(x, y, f))
+{
+    D.hrefl(F.fobj(x), F.fobj(y), F.fmap(x, y, f))
+}
 
-theorem comp_functor_assoc.[u, v, w, t](C: Category.[u], D: Category.[v], E: Category.[w], L: Category.[t], F: Functor(C, D), G: Functor(D, E), H: Functor(E, L), x, y: C.obj, f: C.hom(x, y)): L.eqv(H.fobj(G.fobj(F.fobj(x))), H.fobj(G.fobj(F.fobj(y))), comp_functor(C, E, L, comp_functor(C, D, E, F, G), H).fmap(x, y, f), comp_functor(C, D, L, F, comp_functor(D, E, L, G, H)).fmap(x, y, f)) { L.hrefl(H.fobj(G.fobj(F.fobj(x))), H.fobj(G.fobj(F.fobj(y))), comp_functor(C, E, L, comp_functor(C, D, E, F, G), H).fmap(x, y, f)) }
+theorem comp_functor_assoc.[u, v, w, t](
+    C: Category.[u], D: Category.[v], E: Category.[w], L: Category.[t], F: Functor(C, D), G: Functor(D, E),
+    H: Functor(E, L), x, y: C.obj, f: C.hom(x, y),
+):
+    L.eqv(H.fobj(G.fobj(F.fobj(x))), H.fobj(G.fobj(F.fobj(y))), comp_functor(C, E, L, comp_functor(C, D, E, F, G), H).fmap(x, y, f), comp_functor(C, D, L, F, comp_functor(D, E, L, G, H)).fmap(x, y, f))
+{
+    L.hrefl(H.fobj(G.fobj(F.fobj(x))), H.fobj(G.fobj(F.fobj(y))), comp_functor(C, E, L, comp_functor(C, D, E, F, G), H).fmap(x, y, f))
+}
 
-fn op_functor.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)) → Functor(op(C), op(D)) { Functor::mk(F.fobj, λ x y => F.fmap(y, x), λ x y => F.fresp(y, x), F.fid, λ x y z f g => F.fcomp(z, y, x, g, f)) }
+fn op_functor.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)) → Functor(op(C), op(D)) {
+    Functor::mk(F.fobj, λ x y => F.fmap(y, x), λ x y => F.fresp(y, x), F.fid, λ x y z f g => F.fcomp(z, y, x, g, f))
+}
 
-fn post_map.[u](C: Category.[u], a, x, y: C.obj, f: C.hom(x, y)) → SMap(hom_setoid(C, a, x), hom_setoid(C, a, y)) { SMap::mk(λ h => C.comp(a, x, y, h, f), λ h k p => C.resp(a, x, y, h, k, f, f, p, C.hrefl(x, y, f))) }
+fn post_map.[u](C: Category.[u], a, x, y: C.obj, f: C.hom(x, y)) → SMap(hom_setoid(C, a, x), hom_setoid(C, a, y)) {
+    SMap::mk(λ h => C.comp(a, x, y, h, f), λ h k p => C.resp(a, x, y, h, k, f, f, p, C.hrefl(x, y, f)))
+}
 
-fn hom_from.[u](C: Category.[u], a: C.obj) → Functor(C, SetoidCat()) { Functor::mk(hom_setoid(C, a), post_map(C, a), λ x y f g p h => C.resp(a, x, y, h, h, f, g, C.hrefl(a, x, h), p), λ x h => C.rid(a, x, h), λ x y z f g h => C.hsym(a, z, C.comp(a, y, z, C.comp(a, x, y, h, f), g), C.comp(a, x, z, h, C.comp(x, y, z, f, g)), C.assoc(a, x, y, z, h, f, g))) }
+fn hom_from.[u](C: Category.[u], a: C.obj) → Functor(C, SetoidCat()) {
+    Functor::mk(hom_setoid(C, a), post_map(C, a), λ x y f g p h => C.resp(a, x, y, h, h, f, g, C.hrefl(a, x, h), p), λ x h => C.rid(a, x, h), λ x y z f g h => C.hsym(a, z, C.comp(a, y, z, C.comp(a, x, y, h, f), g), C.comp(a, x, z, h, C.comp(x, y, z, f, g)), C.assoc(a, x, y, z, h, f, g)))
+}
 
 // Reversing the arrows turns postcomposition into precomposition.
 fn hom_to.[u](C: Category.[u], a: C.obj) → Functor(op(C), SetoidCat()) { hom_from(op(C), a) }
 
-fn prod_functor(C, D, E, L: Category.[0], F: Functor(C, D), G: Functor(E, L)) → Functor(ProdCat(C, E), ProdCat(D, L)) { Functor::mk(λ x => (F.fobj(x.fst), G.fobj(x.snd)), λ x y f => (F.fmap(x.fst, y.fst, f.fst), G.fmap(x.snd, y.snd, f.snd)), λ x y f g p => ⟨F.fresp(x.fst, y.fst, f.fst, g.fst, p.left), G.fresp(x.snd, y.snd, f.snd, g.snd, p.right)⟩, λ x => ⟨F.fid(x.fst), G.fid(x.snd)⟩, λ x y z f g => ⟨F.fcomp(x.fst, y.fst, z.fst, f.fst, g.fst), G.fcomp(x.snd, y.snd, z.snd, f.snd, g.snd)⟩) }
+fn prod_functor(C, D, E, L: Category.[0], F: Functor(C, D), G: Functor(E, L)) → Functor(ProdCat(C, E), ProdCat(D, L)) {
+    Functor::mk(λ x => (F.fobj(x.fst), G.fobj(x.snd)), λ x y f => (F.fmap(x.fst, y.fst, f.fst), G.fmap(x.snd, y.snd, f.snd)), λ x y f g p => ⟨F.fresp(x.fst, y.fst, f.fst, g.fst, p.left), G.fresp(x.snd, y.snd, f.snd, g.snd, p.right)⟩, λ x => ⟨F.fid(x.fst), G.fid(x.snd)⟩, λ x y z f g => ⟨F.fcomp(x.fst, y.fst, z.fst, f.fst, g.fst), G.fcomp(x.snd, y.snd, z.snd, f.snd, g.snd)⟩)
+}

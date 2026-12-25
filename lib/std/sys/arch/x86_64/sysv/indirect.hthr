@@ -10,10 +10,12 @@ import std::data::list::list;
 // itself may contain a result, so the extended adapter saves RBX.
 inductive Scatter {
     Compact(four: Bool),
-    Extended(tail: ℕ)
+    Extended(tail: ℕ),
 }
 
-fn scatter_plan(outputs: ℕ) → Scatter { (same(outputs, 3) || same(outputs, 4)).select(Compact(same(outputs, 4)), Extended(sub(outputs, 1))) }
+fn scatter_plan(outputs: ℕ) → Scatter {
+    (same(outputs, 3) || same(outputs, 4)).select(Compact(same(outputs, 4)), Extended(sub(outputs, 1)))
+}
 
 fn Scatter::registers(plan: Scatter) → List<Gpr> {
     match plan {
@@ -35,7 +37,9 @@ fn Scatter::bytes(plan: Scatter) → List<BitVec(8)> {
     }
 }
 
-theorem Scatter::words_len(plan: Scatter, g: Gprs): plan.words(g).len() = plan.count() { next_eq(scalar_len(plan.registers(), g)) }
+theorem Scatter::words_len(plan: Scatter, g: Gprs): plan.words(g).len() = plan.count() {
+    next_eq(scalar_len(plan.registers(), g))
+}
 
 theorem scatter_taken(rs: List<Gpr>): (n: ℕ) → rs.take(n).len() <= rs.len() {
     match rs {
@@ -51,7 +55,7 @@ theorem Scatter::max(plan: Scatter): plan.count() <= 9 {
     match plan {
         Compact(four) => match four {
             false => nat_lift_le(2, 8, nat_lift_le(1, 7, nat_lift_le(0, 6, nonneg(6)))),
-            true => nat_lift_le(3, 8, nat_lift_le(2, 7, nat_lift_le(1, 6, nat_lift_le(0, 5, nonneg(5)))))
+            true => nat_lift_le(3, 8, nat_lift_le(2, 7, nat_lift_le(1, 6, nat_lift_le(0, 5, nonneg(5))))),
         },
         Extended(n) => nat_lift_le(answer_registers().take(n).len(), 8, scatter_taken(answer_registers(), n)),
     }

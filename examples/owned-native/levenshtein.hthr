@@ -56,5 +56,7 @@ owned fn distance(pattern, text: List<u8>, fits: pattern.len() <= 64) → u64 {
 }
 
 generate prove_spec_total("distance", distance::program);
+
 generate prove_spec_total("masks", masks::program);
+
 generate prove_spec_total("scan", scan::program);

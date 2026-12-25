@@ -17,15 +17,21 @@ import x86::Std::Nat;
 
 namespace XsaveComponent {
     // The reported size holds every field. Components 0 and 1 have no reported size.
-    fn fits(c: CpuModel, k: XsaveComponent) → Bool { blt(k.number(), 2) || XsaveComponent::contents(XsaveView(cpu = c, mode = Mode::long64, pointers = Size32Up::b64, format = XsaveFormat::standard), k).all(λ x => ble(x.offset + x.bytes, c.componentSize(k.number()))) }
+    fn fits(c: CpuModel, k: XsaveComponent) → Bool {
+        blt(k.number(), 2) || XsaveComponent::contents(XsaveView(cpu = c, mode = Mode::long64, pointers = Size32Up::b64, format = XsaveFormat::standard), k).all(λ x => ble(x.offset + x.bytes, c.componentSize(k.number())))
+    }
 }
 
 namespace CpuModel {
     // In the standard layout, component `i` ends before `j` starts.
-    fn savedBefore(c: CpuModel, i, j: ℕ) → Bool { ble(XsaveFormat::standard.offset(c, i) + c.componentSize(i), XsaveFormat::standard.offset(c, j)) }
+    fn savedBefore(c: CpuModel, i, j: ℕ) → Bool {
+        ble(XsaveFormat::standard.offset(c, i) + c.componentSize(i), XsaveFormat::standard.offset(c, j))
+    }
 
     // The standard places follow the header and do not overlap.
-    fn savedApart(c: CpuModel, numbers: List<ℕ>) → Bool { numbers.all(λ i => ble(XsaveOffsets::headerEnd, XsaveFormat::standard.offset(c, i)) && numbers.all(λ j => beq(i, j) || c.savedBefore(i, j) || c.savedBefore(j, i))) }
+    fn savedApart(c: CpuModel, numbers: List<ℕ>) → Bool {
+        numbers.all(λ i => ble(XsaveOffsets::headerEnd, XsaveFormat::standard.offset(c, i)) && numbers.all(λ j => beq(i, j) || c.savedBefore(i, j) || c.savedBefore(j, i)))
+    }
 
     // Every component fits, the user components lie apart (the others have no standard place), and
     // no component or layout reaches 64 KiB.

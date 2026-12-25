@@ -65,8 +65,11 @@ namespace SvmGuest {
     fn translateCode(strict: Bool, offset: Bits(64)) → Sem(Translation) {
         let la <- Access::linearAddress(Seg::cs, offset, 1, AccessKind::execute);
         let fetch <- Access::programAccess(AccessKind::execute);
-        let look: (acc: Access) → Sem(Req::translate(fetch.width.wrap(la), acc).Ans()) := λ acc => Sem::ask(Req::translate(fetch.width.wrap(la), acc));
-        if strict { look(fetch) } else {
+        let look: (acc: Access) → Sem(Req::translate(fetch.width.wrap(la), acc).Ans()) :=
+            λ acc => Sem::ask(Req::translate(fetch.width.wrap(la), acc));
+        if strict {
+            look(fetch)
+        } else {
             let a <- look(Access(kind = AccessKind::read, privilege = Privilege::supervisor(! (<- Sem::anyBool)), width = fetch.width));
             if a.isPageFault() { look(Access(kind = AccessKind::read, privilege = Privilege::user, width = fetch.width)) } else { Sem::pure(a) }
         }
@@ -88,23 +91,28 @@ namespace SvmGuest {
                         let noise <- Sem::anyBits(120);
                         Sem::pure(List::take((<- Sem::anyUpTo(left + 1)), noise.toBytes()))
                     },
-                    inr(ok(a)) => { Sem::pure([(<- Access::load(8, [a])), ..(<- codeBytes(strict, offset + bv(1, 64), left))]) }
+                    inr(ok(a)) =>
+                        { Sem::pure([(<- Access::load(8, [a])), ..(<- codeBytes(strict, offset + bv(1, 64), left))]) },
                 }
-            }
+            },
         }
     }
 
     // Usually none for a fault during a delivery. Older parts may stop early (AMD erratum
     // 1096).
     fn faultingCode(during: Virt::ExitContext, acc: Access) → Sem(List<Byte>) {
-        if acc.isFetch() || (! (<- Sem::cpu).has(Feature::decodeAssists)) { Sem::pure([]) } else {
+        if acc.isFetch() || (! (<- Sem::cpu).has(Feature::decodeAssists)) {
+            Sem::pure([])
+        } else {
             let strict <- Sem::shows(Choice::exitFetchesCode);
             let count <- Vmcb::usual(if during.event.isSome() && (! strict) { bv(0, 64) } else { bv(15, 64) }, bv(15, 64));
             codeBytes(strict, (<- Sem::regs).rip, count.toNat())
         }
     }
 
-    fn pagingExit(g: SvmGuest, during: Virt::ExitContext, acc: Access, code: ℕ, error, address: Bits(64)) → Sem(Unit) { g.exit(SvmExit(code = code, info1 = Some(error), info2 = Some(address), nextRip = None, bytes = (<- faultingCode(during, acc))), during) }
+    fn pagingExit(g: SvmGuest, during: Virt::ExitContext, acc: Access, code: ℕ, error, address: Bits(64)) → Sem(Unit) {
+        g.exit(SvmExit(code = code, info1 = Some(error), info2 = Some(address), nextRip = None, bytes = (<- faultingCode(during, acc))), during)
+    }
 
     // A fault that would have escalated is usually not marked as external, unless an earlier event
     // led to it. #TS and real mode usually report a code too.
@@ -114,12 +122,14 @@ namespace SvmGuest {
             _ => {
                 let odd <- Sem::shows(Choice::svmReportsFree);
                 let inherited <- Sem::anyBoolIf((<- Sem::startRegs).delivering.isSome());
-                let marked := odd || inherited || Option::all(λ x => beq(x, ExceptionClass::benign), (<- Sem::regs).delivering);
+                let marked :=
+                    odd || inherited || Option::all(λ x => beq(x, ExceptionClass::benign), (<- Sem::regs).delivering);
                 let real := Regs::inRealMode((<- Sem::regs));
-                let full := if real { Exception::withExternal(Option::any(λ x => x.fst.setsExt(), during.event), e) } else { e };
+                let full :=
+                    if real { Exception::withExternal(Option::any(λ x => x.fst.setsExt(), during.event), e) } else { e };
                 let code <- Delivery::errorCode(Interrupt::exception(if marked { full } else { Exception::withExternal(false, e) }));
                 Sem::pure(Option::filter(λ _ => (! odd) || ((! real) && bne(e.vector(), VectorOf::invalidTss)), code))
-            }
+            },
         }
     }
 
@@ -133,7 +143,9 @@ namespace SvmGuest {
     // An instruction that faults after it has saved its progress may still be in the shadow.
     fn mayRegainShadow → Sem(Unit) { Sem::when((<- SvmGuest::leftShadow), SvmGuest::regainShadow.maybe()) }
 
-    fn withoutTag(address: Bits(64)) → Sem(Bits(64)) { if (<- Delivery::losesTag(address)) { Sem::pure(address.splice(57, (<- Sem::anyBits(7)))) } else { Sem::pure(address) } }
+    fn withoutTag(address: Bits(64)) → Sem(Bits(64)) {
+        if (<- Delivery::losesTag(address)) { Sem::pure(address.splice(57, (<- Sem::anyBits(7)))) } else { Sem::pure(address) }
+    }
 
     fn reportInterceptedDebug(e: Exception) → Sem(Unit) {
         let old := (<- Sem::regs).debug.debugCtl;
@@ -158,7 +170,7 @@ namespace SvmGuest {
                 let a <- Sem::ask(Req::readApic);
                 Sem::when(Regs::diverts((<- Sem::regs), a, Arrival::init), g.abandon().maybe())
             }),
-            _ => Sem::pure(())
+            _ => Sem::pure(()),
         }
     }
 
@@ -183,14 +195,15 @@ namespace SvmGuest {
                 <- reportInterceptedDebug(e);
                 <- asDelivered(e);
                 g.exit(SvmExit::plain(code) with { info1 = (<- reportedError(during, e)) }, during)
-            })
+            }),
         }
     }
 
     // APM 2 15.14.1; the flags are bits 36, 38, 44 and 48 of EXITINFO2.
     fn onTaskSwitch(g: SvmGuest, during: Virt::ExitContext, x: TaskRequest) → Sem(Unit) {
         let rf := x.leaving.systemFlags.rf;
-        let how := Bits::ofFlags(32, [(4, beq(x.source, TaskSource::iret)), (6, beq(x.source, TaskSource::jump)), (12, x.errorCode.isSome()), (16, rf)]);
+        let how :=
+            Bits::ofFlags(32, [(4, beq(x.source, TaskSource::iret)), (6, beq(x.source, TaskSource::jump)), (12, x.errorCode.isSome()), (16, rf)]);
         <- Sem::whenShownIf(Choice::taskExitSetsRf, rf, Progress::setResumeFlag);
         g.exit(SvmExit(code = SvmExit::taskSwitch, info1 = Some(Bits::zext(64, x.target.toBits())), info2 = Some(how.append(Bits::zext(32, (<- SvmGuest::orZero(x.errorCode, bv(0, 64)))))), nextRip = None, bytes = []), during)
     }
@@ -201,16 +214,18 @@ namespace SvmGuest {
         match z {
             virt(notify(exit(svm(x)))) => g.exit(x, during),
             virt(notify(taskSwitch(x))) => Sem::when(g.vmcb.intercepts(SvmExit::taskSwitch), g.onTaskSwitch(during, x)),
-            rmw(lock, loc, _) => Fault::stuckUnless((! g.vmcb.intercepts(SvmExit::busLock)) || during.event.isNone() || Physical::aligned(loc.headD(0), loc.length())),
-            _ => Sem::pure(())
+            rmw(lock, loc, _) =>
+                Fault::stuckUnless((! g.vmcb.intercepts(SvmExit::busLock)) || during.event.isNone() || Physical::aligned(loc.headD(0), loc.length())),
+            _ => Sem::pure(()),
         }
     }
 
     // A wait before the instruction pointer has moved is for an x87 error.
     fn onStop(g: SvmGuest, during: Virt::ExitContext, z: Stop) → Sem(Unit) {
         match z {
-            waiting(_) => { Sem::when(g.vmcb.intercepts(SvmExit::ferrFreeze) && beq((<- Sem::regs).rip, (<- Sem::startRegs).rip), g.exit(SvmExit::plain(SvmExit::ferrFreeze), during)) },
-            _ => Sem::pure(())
+            waiting(_) =>
+                { Sem::when(g.vmcb.intercepts(SvmExit::ferrFreeze) && beq((<- Sem::regs).rip, (<- Sem::startRegs).rip), g.exit(SvmExit::plain(SvmExit::ferrFreeze), during)) },
+            _ => Sem::pure(()),
         }
     }
 
@@ -223,7 +238,9 @@ namespace SvmGuest {
     }
 
     // It does not block physical NMIs.
-    fn virtualNmi(code: Option<Bits(32)>) → Sem(Unit) { Delivery::run(Interrupt::injected(Injected(kind = InjectedKind::nmi, vector = VectorOf::nmi, errorCode = code, exceptionClass = ExceptionClass::benign))) }
+    fn virtualNmi(code: Option<Bits(32)>) → Sem(Unit) {
+        Delivery::run(Interrupt::injected(Injected(kind = InjectedKind::nmi, vector = VectorOf::nmi, errorCode = code, exceptionClass = ExceptionClass::benign)))
+    }
 
     // The delivery begins with the instruction. APM 2 15.7.3 names no exception.
     fn guestInt(e: Interrupt) → Sem(Unit) {
@@ -259,8 +276,10 @@ namespace SvmGuest {
     // code if asked.
     fn inject(g: SvmGuest) → Sem(Unit) {
         let event := g.vmcb.injected();
-        let coded: InjectedKind → Interrupt → Interrupt := λ kind plain => if event.hasErrorCode() { Interrupt::injected(Injected(kind = kind, vector = event.vector(), errorCode = event.errorCode(), exceptionClass = ExceptionClass::benign)) } else { plain };
-        let software: SoftwareKind → Interrupt := λ kind => coded(InjectedKind::software, Interrupt::software(kind, event.vector()));
+        let coded: InjectedKind → Interrupt → Interrupt :=
+            λ kind plain => if event.hasErrorCode() { Interrupt::injected(Injected(kind = kind, vector = event.vector(), errorCode = event.errorCode(), exceptionClass = ExceptionClass::benign)) } else { plain };
+        let software: SoftwareKind → Interrupt :=
+            λ kind => coded(InjectedKind::software, Interrupt::software(kind, event.vector()));
         let masks := event.isOneOf([EventKind::nmi]) && g.vmcb.flag(Vmcb::vNmiEnable);
         <- (g with { owesEvent = false, vmcb = g.vmcb.setFlag(Vmcb::vNmiMask, masks || g.vmcb.flag(Vmcb::vNmiMask)) }).startEvent();
         <- Fault::gpIf(! event.valid());
@@ -271,11 +290,12 @@ namespace SvmGuest {
                 <- Fault::stuckUnless((<- Sem::cpu).has(Feature::nrips));
                 g.asInstruction(guestInt(software(SoftwareKind::interrupt)))
             },
-            hardwareException => if event.namesTrap() { g.asInstruction(KernelEntry::softwareInterrupt(software(SoftwareKind::trap))) } else { injectException(event) },
+            hardwareException =>
+                if event.namesTrap() { g.asInstruction(KernelEntry::softwareInterrupt(software(SoftwareKind::trap))) } else { injectException(event) },
             reserved => Sem::stuck(Unmodelled::system),
             privilegedException => Sem::stuck(Unmodelled::system),
             softwareException => Sem::stuck(Unmodelled::system),
-            other => Sem::stuck(Unmodelled::system)
+            other => Sem::stuck(Unmodelled::system),
         }
     }
 
@@ -296,7 +316,9 @@ namespace SvmGuest {
 
     fn boundary(g: SvmGuest, stopped: Option<Stop>, otherwise: Sem(Unit)) → Sem(Unit) {
         let r <- Sem::regs;
-        if g.owesEvent { g.inject() } else if g.nmiDue(r) {
+        if g.owesEvent {
+            g.inject()
+        } else if g.nmiDue(r) {
             <- Delivery::afterHiddenExit;
             <- (g with { vmcb = g.vmcb.setFlag(Vmcb::vNmi, false).setFlag(Vmcb::vNmiMask, true) }).startEvent();
             virtualNmi(None)
@@ -304,7 +326,7 @@ namespace SvmGuest {
             <- Delivery::afterHiddenExit;
             match (<- g.takeInterrupt()) {
                 Some(vector) => Delivery::run(Interrupt::external(vector)),
-                None => Virt::resume(ActivityState::ofStop(stopped))
+                None => Virt::resume(ActivityState::ofStop(stopped)),
             }
         } else {
             <- Sem::whenShownIf(Choice::wideV86Code, beq(Regs::mode(r), Mode::wideV86), Sem::stuck(Unmodelled::system));
@@ -324,7 +346,7 @@ namespace SvmGuest {
                 Virt::resume(ActivityState::ofStop(stopped))
             },
             nmi => exitFor(SvmExit::nmi),
-            _ => exitFor(SvmExit::intr)
+            _ => exitFor(SvmExit::intr),
         }
     }
 }

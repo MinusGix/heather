@@ -42,9 +42,13 @@ import x86::Init::Basic::{ List::map };
 
 namespace SegmentFields {
     // Present, with no reserved bit and a limit that fits the granularity.
-    fn wellFormed(s: SegmentFields) → Bool { s.present() && s.rights.subsetOf(Vmcs::definedRights) && (if s.granular() { beq(s.limit.field(0, 12), 0xFFF) } else { beq(s.limit.field(20, 12), 0) }) }
+    fn wellFormed(s: SegmentFields) → Bool {
+        s.present() && s.rights.subsetOf(Vmcs::definedRights) && (if s.granular() { beq(s.limit.field(0, 12), 0xFFF) } else { beq(s.limit.field(20, 12), 0) })
+    }
 
-    fn like8086(s: SegmentFields) → Bool { beq(s.base, s.selector << 4) && beq(s.limit, bv(0xFFFF, 64)) && beq(s.rights, bv(0xF3, 64)) }
+    fn like8086(s: SegmentFields) → Bool {
+        beq(s.base, s.selector << 4) && beq(s.limit, bv(0xFFFF, 64)) && beq(s.rights, bv(0xF3, 64))
+    }
 }
 
 namespace Vmcs {
@@ -69,9 +73,13 @@ namespace Vmcs {
         }
     }
 
-    fn baseRules(v: Vmcs, c: CpuModel) → EntryRules { [(true, [v.fits(32, Vmcs::guestBase(Slot::cs)), ..List::map(v.canonical(c), [Vmcs::guestBase(Slot::fs), Vmcs::guestBase(Slot::gs)])]), ..List::map(λ k => (v.segmentFields(k).usable(), [v.fits(32, Vmcs::guestBase(k))]), [Slot::es, Slot::ss, Slot::ds])] }
+    fn baseRules(v: Vmcs, c: CpuModel) → EntryRules {
+        [(true, [v.fits(32, Vmcs::guestBase(Slot::cs)), ..List::map(v.canonical(c), [Vmcs::guestBase(Slot::fs), Vmcs::guestBase(Slot::gs)])]), ..List::map(λ k => (v.segmentFields(k).usable(), [v.fits(32, Vmcs::guestBase(k))]), [Slot::es, Slot::ss, Slot::ds])]
+    }
 
-    fn dataRules(v: Vmcs, s: SegmentFields) → EntryRules { [(s.usable(), [s.accessed(), s.readable(), ! s.isSystem(), s.wellFormed()]), (s.usable() && (! v.has(VmxControl::unrestricted)) && ble(s.type(), 11), [ble(s.rpl(), s.dpl())])] }
+    fn dataRules(v: Vmcs, s: SegmentFields) → EntryRules {
+        [(s.usable(), [s.accessed(), s.readable(), ! s.isSystem(), s.wellFormed()]), (s.usable() && (! v.has(VmxControl::unrestricted)) && ble(s.type(), 11), [ble(s.rpl(), s.dpl())])]
+    }
 
     fn protectedRules(v: Vmcs) → EntryRules {
         let cs := v.cs();
@@ -81,7 +89,9 @@ namespace Vmcs {
         }
     }
 
-    fn segmentRules(v: Vmcs, c: CpuModel) → EntryRules { (v.systemSegmentRules(c) ++ v.baseRules(c)) ++ (if v.flags().vm { [(true, List::map(λ s => v.segmentFields(Vmcs::Slot_ofSeg(s)).like8086(), Seg::all))] } else { v.protectedRules() }) }
+    fn segmentRules(v: Vmcs, c: CpuModel) → EntryRules {
+        (v.systemSegmentRules(c) ++ v.baseRules(c)) ++ (if v.flags().vm { [(true, List::map(λ s => v.segmentFields(Vmcs::Slot_ofSeg(s)).like8086(), Seg::all))] } else { v.protectedRules() })
+    }
 
     fn activityRules(v: Vmcs, c: CpuModel) → EntryRules {
         let injecting := v.injected().valid();
@@ -91,15 +101,19 @@ namespace Vmcs {
         }
     }
 
-    fn blockingRules(v: Vmcs, c: CpuModel, hidden: Bool) → EntryRules { [(true, [v.fits(5, Vmcs::interruptibility), ! v.blockedBySmi()]), (v.blockedBySti(), [! v.blockedByMovSs(), v.flags().ie, ! v.injects([EventKind::external])]), (v.blockedByMovSs(), [! v.injects([EventKind::external, EventKind::nmi]), ! v.leftEnclave()]), (v.blockedByNmi(), [! (v.has(VmxControl::virtualNmis) && v.injects([EventKind::nmi]))]), (v.leftEnclave(), [c.reports(Feature::sgxPresent) || hidden])] }
+    fn blockingRules(v: Vmcs, c: CpuModel, hidden: Bool) → EntryRules {
+        [(true, [v.fits(5, Vmcs::interruptibility), ! v.blockedBySmi()]), (v.blockedBySti(), [! v.blockedByMovSs(), v.flags().ie, ! v.injects([EventKind::external])]), (v.blockedByMovSs(), [! v.injects([EventKind::external, EventKind::nmi]), ! v.leftEnclave()]), (v.blockedByNmi(), [! (v.has(VmxControl::virtualNmis) && v.injects([EventKind::nmi]))]), (v.leftEnclave(), [c.reports(Feature::sgxPresent) || hidden])]
+    }
 
     // The DEBUGCTL that counts is the `host`'s, unless the entry loads the field.
     fn pendingDebugRules(v: Vmcs, c: CpuModel, host: DebugCtl, hidden: Bool) → EntryRules {
         let x := v.get(Vmcs::pendingDebug);
         {
-            let always := PendingDebug::hits | Masks::bitsAt([PendingDebug::enabled, PendingDebug::singleStep, PendingDebug::transaction]);
+            let always :=
+                PendingDebug::hits | Masks::bitsAt([PendingDebug::enabled, PendingDebug::singleStep, PendingDebug::transaction]);
             {
-                let control := if v.has(VmxControl::loadDebug) { DebugCtl::ofBits(v.get(Vmcs::guestDebugCtl)) } else { host };
+                let control :=
+                    if v.has(VmxControl::loadDebug) { DebugCtl::ofBits(v.get(Vmcs::guestDebugCtl)) } else { host };
                 {
                     let steps := v.flags().tf && (! control.btf);
                     [(true, [x.subsetOf(always | c.bitsFor([(PendingDebug::busLock, Feature::busLockDetect)]))]), (v.blockedBySti() || v.blockedByMovSs() || v.inState(ActivityState::halted), [beq(v.pends(PendingDebug::singleStep), steps)]), (v.pends(PendingDebug::transaction), [beq(x, Masks::bitsAt([PendingDebug::enabled, PendingDebug::transaction])), c.reports(Feature::rtm) || hidden, ! v.blockedByMovSs()])]
@@ -108,14 +122,22 @@ namespace Vmcs {
         }
     }
 
-    fn eventRules(v: Vmcs, c: CpuModel, host: DebugCtl, hidden: Bool) → EntryRules { (v.activityRules(c) ++ v.blockingRules(c, hidden)) ++ v.pendingDebugRules(c, host, hidden) }
+    fn eventRules(v: Vmcs, c: CpuModel, host: DebugCtl, hidden: Bool) → EntryRules {
+        (v.activityRules(c) ++ v.blockingRules(c, hidden)) ++ v.pendingDebugRules(c, host, hidden)
+    }
 
-    fn segmentNumbers → List<ℕ> { List::flatMap(λ k => [Vmcs::guestSelector(k), Vmcs::guestBase(k), Vmcs::guestLimit(k), Vmcs::guestRights(k)], Slot::all) }
+    fn segmentNumbers → List<ℕ> {
+        List::flatMap(λ k => [Vmcs::guestSelector(k), Vmcs::guestBase(k), Vmcs::guestLimit(k), Vmcs::guestRights(k)], Slot::all)
+    }
 
     // Rules that already failed at the exit may be skipped while their `fields` are unchanged.
-    fn accepts(v: Vmcs, left: Option<Vmcs>, fields: List<ℕ>, rules: Vmcs → EntryRules) → Sem(Bool) { if rules(v).hold() { Sem::pure(true) } else { Sem::anyBoolIf(Option::any(λ w => v.agrees(fields, w) && rules(v).noWorseThan(rules(w)), left)) } }
+    fn accepts(v: Vmcs, left: Option<Vmcs>, fields: List<ℕ>, rules: Vmcs → EntryRules) → Sem(Bool) {
+        if rules(v).hold() { Sem::pure(true) } else { Sem::anyBoolIf(Option::any(λ w => v.agrees(fields, w) && rules(v).noWorseThan(rules(w)), left)) }
+    }
 
-    fn segmentsAccepted(v: Vmcs, c: CpuModel, left: Option<Vmcs>) → Sem(Bool) { v.accepts(left, segmentNumbers, λ x => x.segmentRules(c)) }
+    fn segmentsAccepted(v: Vmcs, c: CpuModel, left: Option<Vmcs>) → Sem(Bool) {
+        v.accepts(left, segmentNumbers, λ x => x.segmentRules(c))
+    }
 
     // A hypervisor may hide enclaves and transactions.
     fn eventsAccepted(v: Vmcs, c: CpuModel, left: Option<Vmcs>) → Sem(Bool) {
@@ -124,7 +146,9 @@ namespace Vmcs {
         v.accepts(left, [Vmcs::activityState, Vmcs::interruptibility, Vmcs::pendingDebug], λ x => x.eventRules(c, host, hidden))
     }
 
-    fn eferAccepted(v: Vmcs, left: Option<Vmcs>) → Sem(Bool) { v.accepts(left, [Vmcs::entryControls, Vmcs::guestEfer, Vmcs::guestCr0, Vmcs::guestCr3], eferRules) }
+    fn eferAccepted(v: Vmcs, left: Option<Vmcs>) → Sem(Bool) {
+        v.accepts(left, [Vmcs::entryControls, Vmcs::guestEfer, Vmcs::guestCr0, Vmcs::guestCr3], eferRules)
+    }
 
     fn ripFitsPaging(v: Vmcs) → Sem(Bool) {
         let guest := (<- Sem::regs) with { cr4 = v.cr4() };
@@ -140,7 +164,8 @@ namespace Vmcs {
     // Entries that the host already uses need not be checked.
     fn pdptesValid(v: Vmcs) → Sem(Bool) {
         let r := Regs::paging((<- Sem::regs));
-        let guest := r with { cr0 = v.cr0(), cr3 = Cr3::ofBits(v.get(Vmcs::guestCr3)), cr4 = v.cr4(), efer = r.efer with { lma = v.has(VmxControl::guest64) } };
+        let guest :=
+            r with { cr0 = v.cr0(), cr3 = Cr3::ofBits(v.get(Vmcs::guestCr3)), cr4 = v.cr4(), efer = r.efer with { lma = v.has(VmxControl::guest64) } };
         let skipped <- Sem::anyBoolIf(r.usesPae() && beq(r.cr3.toBits(), v.get(Vmcs::guestCr3)));
         let top <- if ! guest.usesPae() { Sem::pure([]) } else if v.has(VmxControl::ept) { Sem::pure(List::map(v.get(), Vmcs::guestPdptes)) } else if skipped { Sem::pure([]) } else { Sem::parAll(List::map(λ k => Virt::loadPhysical(64, Walk::topTable(guest) + (8 * k)), List::range(4))) };
         let c <- Sem::cpu;

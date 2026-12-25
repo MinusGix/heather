@@ -1,10 +1,10 @@
 import runtime;
 
-runtime fn leaf(left: BitVec(64), right: BitVec(64)) -> BitVec(64) {
+runtime fn leaf(left: BitVec(64), right: BitVec(64)) → BitVec(64) {
     left.add(right).bxor(left.sub(right))
 }
 
-runtime fn caller(left: BitVec(64), right: BitVec(64)) -> BitVec(64) {
+runtime fn caller(left: BitVec(64), right: BitVec(64)) → BitVec(64) {
     let saved = left.bor(right);
     let other = left.band(right);
     let third = left.sub(right);
@@ -12,5 +12,6 @@ runtime fn caller(left: BitVec(64), right: BitVec(64)) -> BitVec(64) {
     let first = leaf(argument, left);
     let updated = saved.bxor(first);
     updated.sub(other.add(
-        third.bxor(leaf(first, right))))
+        third.bxor(leaf(first, right))
+    ))
 }

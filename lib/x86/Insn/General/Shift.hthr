@@ -23,9 +23,13 @@ import x86::Syntax::Operand;
 
 namespace Shift {
     // CF and OF after a shift or rotate of `a` to `x` by a count other than zero.
-    fn movedFlags({ n: ℕ }, a, x: Bits(n), carry: Bool, f: Flags) → Flags { f with { cf = carry, of = bne(a.msb(), x.msb()) } }
+    fn movedFlags({ n: ℕ }, a, x: Bits(n), carry: Bool, f: Flags) → Flags {
+        f with { cf = carry, of = bne(a.msb(), x.msb()) }
+    }
 
-    fn rotateFlags({ n: ℕ }, u: ChipResult, a, x: Bits(n), k: ℕ, carry: Bool) → FlagChange { if beq(k, 1) { FlagChange::exact(movedFlags(a, x, carry)) } else { FlagChange::leaving(movedFlags(a, x, carry), [Flag::of], u, _, [a, x, Bits::ofNat(n, k)]) } }
+    fn rotateFlags({ n: ℕ }, u: ChipResult, a, x: Bits(n), k: ℕ, carry: Bool) → FlagChange {
+        if beq(k, 1) { FlagChange::exact(movedFlags(a, x, carry)) } else { FlagChange::leaving(movedFlags(a, x, carry), [Flag::of], u, _, [a, x, Bits::ofNat(n, k)]) }
+    }
 
     // AF is undefined, and so are CF and OF if said so. OF is defined for a count of one.
     fn shiftFlags({ n: ℕ }, u: ChipResult, a, x: Bits(n), k: ℕ, carry, freeCarry, freeOverflow: Bool) → FlagChange {
@@ -45,7 +49,7 @@ namespace ShiftOp {
             ror => Sem::pure(false),
             shl => { Sem::pure(ble(n, k) && (<- Sem::quirk(Quirk::longShiftFreesCarry))) },
             shr => { Sem::pure(ble(n, k) && (<- Sem::quirk(Quirk::longShiftFreesCarry))) },
-            sar => Sem::shows(Choice::sarFreesOverflow)
+            sar => Sem::shows(Choice::sarFreesOverflow),
         }
     }
 
@@ -55,7 +59,7 @@ namespace ShiftOp {
             ror => Shift::rotateFlags(if direct { ChipResult::rorImm } else { ChipResult::ror }, a, x, k, carry),
             shl => Shift::shiftFlags(ChipResult::shl, a, x, k, carry, loose, true),
             shr => Shift::shiftFlags(ChipResult::shr, a, x, k, carry, loose, true),
-            sar => Shift::shiftFlags(ChipResult::sar, a, x, k, carry, false, loose)
+            sar => Shift::shiftFlags(ChipResult::sar, a, x, k, carry, false, loose),
         }
     }
 }
@@ -67,39 +71,59 @@ namespace ShiftCount {
         match (x, y) {
             (imm(_), inPlace(reg(_))) => true,
             (imm(_), into(_, reg(_))) => true,
-            (_, _) => false
+            (_, _) => false,
         }
     }
 
     fn isConstant(x: ShiftCount) → Bool {
         match x {
             imm(_) => true,
-            cl => false
+            cl => false,
         }
     }
 }
 
 namespace Shift {
     // Apply `f`, a shift by `k`, and return the old value.
-    fn shiftBy({ size: Size }, k: ℕ, f: Bits(size.bits()) → Bits(size.bits()), dst: Ndd<RegMem(size), RegMem(size)>) → Sem(Bits(size.bits())) {
+    fn shiftBy(
+        { size: Size },
+        k: ℕ,
+        f: Bits(size.bits()) → Bits(size.bits()),
+        dst: Ndd<RegMem(size), RegMem(size)>,
+    ) → Sem(Bits(size.bits())) {
         match dst {
             inPlace(mem(a)) => {
                 let skips <- Sem::showsIf(Choice::shiftByZeroSkipsStore, beq(k, 0));
                 if skips { ReadWrite::readMem(size, a) } else { ReadWrite::modifyMem(Lock::unlocked, a, f) }
             },
-            _ => dst.unlocked().modify(f)
+            _ => dst.unlocked().modify(f),
         }
     }
 
     // Apply `f`, a shift by `k`, and set the flags from the old and new values.
-    fn shiftWithFlags({ size: Size }, count: ShiftCount, k: ℕ, f: Bits(size.bits()) → Bits(size.bits()), dst: Ndd<RegMem(size), RegMem(size)>, flags: (old, new: Bits(size.bits())) → Sem(Unit)) → Sem(Unit) {
+    fn shiftWithFlags(
+        { size: Size },
+        count: ShiftCount,
+        k: ℕ,
+        f: Bits(size.bits()) → Bits(size.bits()),
+        dst: Ndd<RegMem(size), RegMem(size)>,
+        flags: (old, new: Bits(size.bits())) → Sem(Unit),
+    ) → Sem(Unit) {
         <- Sem::when(bne(k, 0) && count.isConstant(), Ndd::flagsFirst(λ a => flags(a, f(a)), dst.unlocked()));
         let a <- shiftBy(k, f, dst);
         Sem::when(bne(k, 0), flags(a, f(a)))
     }
 
     // Leave the result and the flags undefined.
-    fn shiftTooFar({ size: Size }, effect: FlagEffect, direction: Direction, fill: Bits(size.bits()), count: ShiftCount, k: ℕ, dst: Ndd<RegMem(size), RegMem(size)>) → Sem(Unit) {
+    fn shiftTooFar(
+        { size: Size },
+        effect: FlagEffect,
+        direction: Direction,
+        fill: Bits(size.bits()),
+        count: ShiftCount,
+        k: ℕ,
+        dst: Ndd<RegMem(size), RegMem(size)>,
+    ) → Sem(Unit) {
         let f <- Sem::undefinedResult(Direction::pick(ChipResult::longShld, ChipResult::longShrd, direction), size.bits());
         shiftWithFlags(count, k, λ a => f([a.toNat(), fill.toNat(), k]), dst, λ a _ => FlagEffect::write(FlagChange::undefinedFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), [a, fill, Bits::ofNat(size.bits(), k)]), effect))
     }
@@ -126,7 +150,8 @@ namespace Shift {
                 let k := (<- Registers::gpr(count)).field(0, Scalar::countBits(size.size()));
                 ReadWrite::writeGpr(size.size(), dst, ShiftOp::apply((<- src.read()), k, plain.op()))
             },
-            rorx(size, dst, src, count) => { ReadWrite::writeGpr(size.size(), dst, ShiftOp::apply((<- src.read()), count.toNat(), ShiftOp::ror)) }
+            rorx(size, dst, src, count) =>
+                { ReadWrite::writeGpr(size.size(), dst, ShiftOp::apply((<- src.read()), count.toNat(), ShiftOp::ror)) },
         }
     }
 }

@@ -11,6 +11,7 @@ import std::text::letter_test;
 import std::tactic::ground;
 
 // # The two letters
+
 namespace LetterTest {
     // How often a letter stands among ten thousand, in texts and in programs. All others stand there once.
     fn often → List<ℕ> {
@@ -18,24 +19,33 @@ namespace LetterTest {
     }
 
     // How many letters of ten thousand it holds for.
-    fn rate(t: LetterTest) → ℕ { (often.foldl(λ (b, sum) n => (b + 1, if t.holds(BitVec::ofNat(b)) { sum + n } else { sum }), (0, 0))).snd }
+    fn rate(t: LetterTest) → ℕ {
+        often.foldl(λ (b, sum) n => (b + 1, if t.holds(BitVec::ofNat(b)) { sum + n } else { sum }), (0, 0)).snd
+    }
 
     // The letters of `s` after `mask`, and what is between them.
-    fn masked(mask: u8, s: List<u8>) → LetterTest { between(mask.toNat(), s.foldl(λ least b => min(least, (b & mask).toNat()), 255), s.foldl(λ most b => max(most, (b & mask).toNat()), 0)) }
+    fn masked(mask: u8, s: List<u8>) → LetterTest {
+        between(mask.toNat(), s.foldl(λ least b => min(least, (b & mask).toNat()), 255), s.foldl(λ most b => max(most, (b & mask).toNat()), 0))
+    }
 
     // The test for one range of letters. How often they stand is a sum over a part of the list.
-    fn range(lo, hi: ℕ) → (test: LetterTest, rate: ℕ) { (test: between(0xff, lo, min(hi, 255)), rate: often.drop(lo).take(hi + 1 - lo).foldl(λ sum n => sum + n, 0)) }
+    fn range(lo, hi: ℕ) → (test: LetterTest, rate: ℕ) {
+        (test: between(0xff, lo, min(hi, 255)), rate: often.drop(lo).take(hi + 1 - lo).foldl(λ sum n => sum + n, 0))
+    }
 
     // For several ranges, one test of three: all between the least and the greatest one, the same without the bit for small
     // letters, or those that are like them but for the bits in which they differ. The one that holds for the fewest letters.
     fn ranges(s: LetterSet) → (test: LetterTest, rate: ℕ) {
-        let letters: List<u8> := ((256).range().filter(λ b => s.has(b))).map(λ b => BitVec::ofNat(b));
+        let letters: List<u8> := (256).range().filter(λ b => s.has(b)).map(λ b => BitVec::ofNat(b));
         let shared: u8 := 0xff ⊕ letters.foldl(λ x b => x | b, (0: u8)) ⊕ letters.foldl(λ x b => x & b, (0xff: u8));
-        ([0xdf, shared]).foldl(λ found mask => {
-            let test := masked(mask, letters);
-            let rate := test.rate();
-            if rate < found.rate { (test: test, rate: rate) } else { found }
-        }, (test: masked(0xff, letters), rate: (masked(0xff, letters)).rate()))
+        ([0xdf, shared]).foldl(
+            λ found mask => {
+                let test := masked(mask, letters);
+                let rate := test.rate();
+                if rate < found.rate { (test: test, rate: rate) } else { found }
+            },
+            (test: masked(0xff, letters), rate: masked(0xff, letters).rate()),
+        )
     }
 
     fn best(s: LetterSet) → (test: LetterTest, rate: ℕ) {
@@ -47,12 +57,13 @@ namespace LetterTest {
 }
 
 // # The cut
+
 struct Plan {
     // How often a search will stop at a place, among a hundred million.
     rate: ℕ,
     // How many pieces are before the cut.
     cut: ℕ,
-    marks: Marks
+    marks: Marks,
 }
 
 namespace Plan {
@@ -62,11 +73,15 @@ namespace Plan {
             [] => [],
             [s, ..more] => {
                 let one := LetterTest::best(s);
-                let alone := Plan { rate: one.rate * 10000, cut: cut, marks: Marks { one: one.test, two: one.test, gap: 0 } };
-                [alone, ..more.take(7).foldl(λ (gap, plans) s => {
-                    let two := LetterTest::best(s);
-                    (gap + 1, [Plan { rate: one.rate * two.rate, cut: cut, marks: Marks { one: one.test, two: two.test, gap: BitVec::ofNat(gap) } }, ..plans])
-                }, (1, [])).snd]
+                let alone :=
+                    Plan { rate: one.rate * 10000, cut: cut, marks: Marks { one: one.test, two: one.test, gap: 0 } };
+                [alone, ..more.take(7).foldl(
+                    λ (gap, plans) s => {
+                        let two := LetterTest::best(s);
+                        (gap + 1, [Plan { rate: one.rate * two.rate, cut: cut, marks: Marks { one: one.test, two: two.test, gap: BitVec::ofNat(gap) } }, ..plans])
+                    },
+                    (1, []),
+                ).snd]
             },
         }
     }
@@ -74,16 +89,20 @@ namespace Plan {
     fn all(cut: ℕ, ps: List<Pattern>) → List<Plan> {
         match ps {
             [] => [],
-            [p, ..rest] with (_) => at(cut, (Pattern::row([p, ..rest])).begins().sets) ++ all(cut + 1, rest),
+            [p, ..rest] with (_) => at(cut, Pattern::row([p, ..rest]).begins().sets) ++ all(cut + 1, rest),
         }
     }
 
     // With no plan the search stops everywhere.
-    fn none → Plan { Plan { rate: 100000000, cut: 0, marks: Marks { one: LetterTest::between(0xff, 0, 255), two: LetterTest::between(0xff, 0, 255), gap: 0 } } }
+    fn none → Plan {
+        Plan { rate: 100000000, cut: 0, marks: Marks { one: LetterTest::between(0xff, 0, 255), two: LetterTest::between(0xff, 0, 255), gap: 0 } }
+    }
 }
 
 namespace Pattern {
-    fn plan(p: Pattern) → Plan { (Plan::all(0, p.pieces())).foldl(λ best plan => if plan.rate < best.rate { plan } else { best }, Plan::none) }
+    fn plan(p: Pattern) → Plan {
+        Plan::all(0, p.pieces()).foldl(λ best plan => if plan.rate < best.rate { plan } else { best }, Plan::none)
+    }
 
     fn cut(p: Pattern) → Cut { p.cut_at(p.plan().cut) }
 
@@ -91,6 +110,7 @@ namespace Pattern {
 }
 
 // # What has to hold
+
 namespace Marks {
     // Each letter that can stand at place `k` passes.
     fn takes(t: LetterTest, sets: List<LetterSet>, k: ℕ) → Bool {
@@ -102,7 +122,9 @@ namespace Marks {
 
     fn fits(m: Marks, sets: List<LetterSet>) → Bool { takes(m.one, sets, 0) && takes(m.two, sets, m.gap.toNat()) }
 
-    theorem starts_at(sets: List<LetterSet>): ∀ w: List<ℕ>, ∀ k: ℕ, ∀ s: LetterSet, Beginning::Starts(sets)(w) → sets.get(k) = Some(s) → ∃ c: ℕ, w.get(k) = Some(c) ∧ s.has(c) {
+    theorem starts_at(sets: List<LetterSet>):
+        ∀ w: List<ℕ>, ∀ k: ℕ, ∀ s: LetterSet, Beginning::Starts(sets)(w) → sets.get(k) = Some(s) → ∃ c: ℕ, w.get(k) = Some(c) ∧ s.has(c)
+    {
         match sets {
             [] => λ _ _ _ _ none => by ground(none),
             [_, ..sets] with (ih) => λ w k s starts there => match w {
@@ -119,7 +141,11 @@ namespace Marks {
         }
     }
 
-    theorem takes_letter({ t: LetterTest }, { sets: List<LetterSet> }, { k: ℕ }, { w: List<ℕ> }, all: takes(t, sets, k), starts: Beginning::Starts(sets)(w)): ∃ c: ℕ, w.get(k) = Some(c) ∧ ∀ x: u8, x.toNat() = c → t.holds(x) {
+    theorem takes_letter(
+        { t: LetterTest }, { sets: List<LetterSet> }, { k: ℕ }, { w: List<ℕ> },
+        all: takes(t, sets, k),
+        starts: Beginning::Starts(sets)(w),
+    ): ∃ c: ℕ, w.get(k) = Some(c) ∧ ∀ x: u8, x.toNat() = c → t.holds(x) {
         rw(takes) in all;
         match there: sets.get(k) {
             None => by ground(all),
@@ -134,10 +160,15 @@ namespace Marks {
     }
 
     // **So each match has the two letters.**
-    theorem seen(p: Pattern, { m: Marks }, all: m.fits(p.begins().sets), a: Place, begins: p.Begins(a)): m.Seen(a.ahead) {
+    theorem seen(
+        p: Pattern, { m: Marks },
+        all: m.fits(p.begins().sets),
+        a: Place,
+        begins: p.Begins(a),
+    ): m.Seen(a.ahead) {
         have ⟨one, two⟩ := Bool::and_true_iff(_, _).mp(all);
         let ⟨b, goes⟩ := begins;
-        have starts := (p.begins_right(a, b, goes)).left;
+        have starts := p.begins_right(a, b, goes).left;
         let ⟨c, first, one⟩ := takes_letter(one, starts);
         let ⟨d, second, two⟩ := takes_letter(two, starts);
         ⟨c, d, ⟨first, one⟩, second, two⟩

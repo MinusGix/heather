@@ -8,6 +8,7 @@ import std::data::list::equal;
 import std::tactic::ground;
 
 // # What it means
+
 namespace Pattern {
     // A match starts at the place `a`.
     fn Begins(p: Pattern, a: Place) → Type { ∃ b: Place, p.Goes(a, b) }
@@ -21,12 +22,14 @@ namespace Pattern {
     fn Later(ps: List<Pattern>, ahead: List<ℕ>) → List<ℕ> → Type {
         match ahead {
             [] => λ _ => Empty,
-            [c, ..rest] with (later) => λ behind => one_begins(ps, Place { behind: [c, ..behind], ahead: rest }) ∨ later([c, ..behind]),
+            [c, ..rest] with (later) =>
+                λ behind => one_begins(ps, Place { behind: [c, ..behind], ahead: rest }) ∨ later([c, ..behind]),
         }
     }
 }
 
 // # What stands behind
+
 // It matters only to a pattern that can begin with an anchor.
 namespace Pattern {
     fn can_stay(p: Pattern) → Bool {
@@ -59,7 +62,9 @@ namespace Pattern {
         }
     }
 
-    theorem same_behind(p: Pattern, { a, b: Side }, { ahead: Option<ℕ> }): (p.looks() → a = b) → p.stays(a, ahead) = p.stays(b, ahead) ∧ p.next(a, ahead) = p.next(b, ahead) {
+    theorem same_behind(p: Pattern, { a, b: Side }, { ahead: Option<ℕ> }):
+        (p.looks() → a = b) → p.stays(a, ahead) = p.stays(b, ahead) ∧ p.next(a, ahead) = p.next(b, ahead)
+    {
         match p {
             Plain(_) => λ _ => ⟨Refl(), Refl()⟩,
             At(_) => λ h => {
@@ -74,7 +79,9 @@ namespace Pattern {
                     have ⟨same, moved⟩ := g(λ looks => h(by ground(looks, can, Pattern::looks)));
                     rw(same, moved);
                     ⟨Refl(), Refl()⟩
-                } else { ⟨Refl(), Refl()⟩ }
+                } else {
+                    ⟨Refl(), Refl()⟩
+                }
             },
             Alt(p, q) with (f, g) => λ h => {
                 have ⟨same, moved⟩ := f(λ looks => h(by ground(looks, Pattern::looks)));
@@ -103,6 +110,7 @@ namespace Pattern {
 }
 
 // # The automaton
+
 // Each item once: the last of those that are equal.
 fn once<A: DecEq>(xs: List<A>) → List<A> {
     match xs {
@@ -121,7 +129,9 @@ theorem once_iff<A: DecEq>({ xs: List<A> }, { x: A }): x ∈ once(xs) ↔ x ∈ 
                     Inl(same) => ih.mpr(by ground(same, there)),
                     Inr(m) => ih.mpr(m),
                 }⟩
-            } else { iff_or_congr(Iff::refl, ih) }
+            } else {
+                iff_or_congr(Iff::refl, ih)
+            }
         },
     }
 }
@@ -131,24 +141,28 @@ generate decidable_eq(Pattern);
 // What is under way, and what stands behind the place if one of them looks there.
 struct Open {
     behind: Side,
-    paths: List<Pattern>
+    paths: List<Pattern>,
 }
 
 generate decidable_eq(Open);
 
 namespace Open {
-    fn at(behind: Side, paths: List<Pattern>) → Open { Open { behind: if paths.any(Pattern::looks) { behind } else { Nothing }, paths: paths } }
+    fn at(behind: Side, paths: List<Pattern>) → Open {
+        Open { behind: if paths.any(Pattern::looks) { behind } else { Nothing }, paths: paths }
+    }
 
     // One of them is at its end.
     fn done(o: Open, ahead: Option<ℕ>) → Bool { o.paths.any(λ q => q.stays(o.behind, ahead)) }
 
     // What is under way after the letter `c`, with those that begin there.
-    fn read(o: Open, again: List<Pattern>, c: ℕ) → Open { at(Side::of(c), once(again ++ o.paths.flat_map(λ q => q.next(o.behind, Some(c))))) }
+    fn read(o: Open, again: List<Pattern>, c: ℕ) → Open {
+        at(Side::of(c), once(again ++ o.paths.flat_map(λ q => q.next(o.behind, Some(c)))))
+    }
 
     // It is right about what stands behind `a`.
     fn Knows(o: Open, a: Place) → Type { ∀ q ∈ o.paths, q.looks() → o.behind = a.side() }
 
-    theorem at_knows(paths: List<Pattern>, a: Place): (at(a.side(), paths)).Knows(a) {
+    theorem at_knows(paths: List<Pattern>, a: Place): at(a.side(), paths).Knows(a) {
         λ q m looks => {
             have some: paths.any(Pattern::looks) := List::any_iff.mpr(⟨q, m, looks⟩);
             rw(at, some);
@@ -179,7 +193,7 @@ namespace Pattern {
     // Does it begin here, where `behind` stands before the place?
     fn from_here(p: Pattern, behind: Side) → Dfa<Option<Open>> { follow([], Open::at(behind, [p])) }
 
-    theorem follow_none(again: List<Pattern>, start: Open, w: List<ℕ>): (follow(again, start)).run_from(None, w) {
+    theorem follow_none(again: List<Pattern>, start: Open, w: List<ℕ>): follow(again, start).run_from(None, w) {
         match w {
             [] => Refl(),
             [_, .._] with (ih) => ih,
@@ -191,52 +205,64 @@ namespace Pattern {
             let ⟨q, m, stays⟩ := List::any_iff.mp(done);
             have ⟨same, _⟩ := q.same_behind(knows(q, m));
             rw(same) in stays;
-            ⟨q, m, a, (q.goes_iff(a, a)).mpr(Inl(⟨Refl(), stays⟩))⟩
+            ⟨q, m, a, q.goes_iff(a, a).mpr(Inl(⟨Refl(), stays⟩))⟩
         }
     }
 
     // One that isn't at its end takes the next letter.
-    theorem begins_iff({ o: Open }, { a: Place }, knows: o.Knows(a), open: o.done(a.letter()) = false): one_begins(o.paths, a) ↔ one_begins(o.paths.flat_map(λ q => q.next(o.behind, a.letter())), a.after()) {
-        ⟨λ ⟨q, m, b, goes⟩ => {
-            have ⟨same, moved⟩ := q.same_behind(knows(q, m));
-            match (q.goes_iff(a, b)).mp(goes) {
-                Inl(⟨_, stays⟩) => {
-                    rw(-same) in stays;
-                    have done: o.done(a.letter()) := List::any_iff.mpr(⟨q, m, stays⟩);
-                    by ground(done, open)
-                },
-                Inr(⟨x, there, goes⟩) => {
-                    rw(-moved) in there;
-                    ⟨x, List::mem_flat_map.mpr(⟨q, m, there⟩), b, goes⟩
-                },
-            }
-        }, λ ⟨x, m, b, goes⟩ => {
-            let ⟨q, m, there⟩ := List::mem_flat_map.mp(m);
-            have ⟨_, moved⟩ := q.same_behind(knows(q, m));
-            rw(moved) in there;
-            ⟨q, m, b, (q.goes_iff(a, b)).mpr(Inr(⟨x, there, goes⟩))⟩
-        }⟩
+    theorem begins_iff({ o: Open }, { a: Place }, knows: o.Knows(a), open: o.done(a.letter()) = false):
+        one_begins(o.paths, a) ↔ one_begins(o.paths.flat_map(λ q => q.next(o.behind, a.letter())), a.after())
+    {
+        ⟨
+            λ ⟨q, m, b, goes⟩ => {
+                have ⟨same, moved⟩ := q.same_behind(knows(q, m));
+                match q.goes_iff(a, b).mp(goes) {
+                    Inl(⟨_, stays⟩) => {
+                        rw(-same) in stays;
+                        have done: o.done(a.letter()) := List::any_iff.mpr(⟨q, m, stays⟩);
+                        by ground(done, open)
+                    },
+                    Inr(⟨x, there, goes⟩) => {
+                        rw(-moved) in there;
+                        ⟨x, List::mem_flat_map.mpr(⟨q, m, there⟩), b, goes⟩
+                    },
+                }
+            },
+            λ ⟨x, m, b, goes⟩ => {
+                let ⟨q, m, there⟩ := List::mem_flat_map.mp(m);
+                have ⟨_, moved⟩ := q.same_behind(knows(q, m));
+                rw(moved) in there;
+                ⟨q, m, b, q.goes_iff(a, b).mpr(Inr(⟨x, there, goes⟩))⟩
+            },
+        ⟩
     }
 
-    theorem once_begins({ again, more: List<Pattern> }, { a: Place }): one_begins(once(again ++ more), a) ↔ one_begins(again, a) ∨ one_begins(more, a) {
-        ⟨λ ⟨q, m, begins⟩ => match Mem::append.mp(once_iff.mp(m)) {
-            Inl(m) => Inl(⟨q, m, begins⟩),
-            Inr(m) => Inr(⟨q, m, begins⟩),
-        }, λ h => match h {
-            Inl(⟨q, m, begins⟩) => ⟨q, once_iff.mpr(Mem::append.mpr(Inl(m))), begins⟩,
-            Inr(⟨q, m, begins⟩) => ⟨q, once_iff.mpr(Mem::append.mpr(Inr(m))), begins⟩,
-        }⟩
+    theorem once_begins({ again, more: List<Pattern> }, { a: Place }):
+        one_begins(once(again ++ more), a) ↔ one_begins(again, a) ∨ one_begins(more, a)
+    {
+        ⟨
+            λ ⟨q, m, begins⟩ => match Mem::append.mp(once_iff.mp(m)) {
+                Inl(m) => Inl(⟨q, m, begins⟩),
+                Inr(m) => Inr(⟨q, m, begins⟩),
+            },
+            λ h => match h {
+                Inl(⟨q, m, begins⟩) => ⟨q, once_iff.mpr(Mem::append.mpr(Inl(m))), begins⟩,
+                Inr(⟨q, m, begins⟩) => ⟨q, once_iff.mpr(Mem::append.mpr(Inr(m))), begins⟩,
+            },
+        ⟩
     }
 
     // **It accepts the rest of the line if one of its paths goes on there, or one of `again` begins later.**
     theorem follow_iff(again: List<Pattern>, start: Open, ahead: List<ℕ>):
-        ∀ behind: List<ℕ>, ∀ o: Open, o.Knows(Place { behind: behind, ahead: ahead }) → ((follow(again, start)).run_from(Some(o), ahead) ↔ one_begins(o.paths, Place { behind: behind, ahead: ahead }) ∨ Later(again, ahead)(behind))
+        ∀ behind: List<ℕ>, ∀ o: Open, o.Knows(Place { behind: behind, ahead: ahead }) → (follow(again, start).run_from(Some(o), ahead) ↔ one_begins(o.paths, Place { behind: behind, ahead: ahead }) ∨ Later(again, ahead)(behind))
     {
         match ahead {
             [] => λ behind o knows => ⟨λ done => Inl(begins_if_done(knows, done)), λ h => match h {
                 Inl(begins) => {
-                    if done: o.done(None) { done } else {
-                        let ⟨_, m, _⟩ := (begins_iff(knows, done)).mp(begins);
+                    if done: o.done(None) {
+                        done
+                    } else {
+                        let ⟨_, m, _⟩ := begins_iff(knows, done).mp(begins);
                         let ⟨q, _, m⟩ := List::mem_flat_map.mp(m);
                         rw(q.next_none) in m;
                         match m {}
@@ -247,7 +273,8 @@ namespace Pattern {
             [c, ..rest] with (ih) => λ behind o knows => {
                 let a := Place { behind: behind, ahead: [c, ..rest] };
                 let b := Place { behind: [c, ..behind], ahead: rest };
-                have on: (follow(again, start)).run_from(Some(o), [c, ..rest]) = (follow(again, start)).run_from(if o.done(Some(c)) { None } else { Some(o.read(again, c)) }, rest) := Refl();
+                have on: follow(again, start).run_from(Some(o), [c, ..rest]) = follow(again, start).run_from(if o.done(Some(c)) { None } else { Some(o.read(again, c)) }, rest) :=
+                    Refl();
                 rw(on);
                 if done: o.done(Some(c)) {
                     rw(follow_none(again, start, rest));
@@ -255,87 +282,110 @@ namespace Pattern {
                 } else {
                     have now := begins_iff(knows, done);
                     have later := ih([c, ..behind], o.read(again, c), Open::at_knows(_, b));
-                    have all: one_begins((o.read(again, c)).paths, b) ↔ one_begins(again, b) ∨ one_begins(o.paths, a) := once_begins.trans(iff_or_congr(Iff::refl, now.symm));
-                    later.trans(⟨λ h => match h {
-                        Inl(begins) => match all.mp(begins) {
-                            Inl(new) => Inr(Inl(new)),
-                            Inr(old) => Inl(old),
+                    have all: one_begins(o.read(again, c).paths, b) ↔ one_begins(again, b) ∨ one_begins(o.paths, a) :=
+                        once_begins.trans(iff_or_congr(Iff::refl, now.symm));
+                    later.trans(⟨
+                        λ h => match h {
+                            Inl(begins) => match all.mp(begins) {
+                                Inl(new) => Inr(Inl(new)),
+                                Inr(old) => Inl(old),
+                            },
+                            Inr(later) => Inr(Inr(later)),
                         },
-                        Inr(later) => Inr(Inr(later)),
-                    }, λ h => match h {
-                        Inl(old) => Inl(all.mpr(Inr(old))),
-                        Inr(Inl(new)) => Inl(all.mpr(Inl(new))),
-                        Inr(Inr(later)) => Inr(later),
-                    }⟩)
+                        λ h => match h {
+                            Inl(old) => Inl(all.mpr(Inr(old))),
+                            Inr(Inl(new)) => Inl(all.mpr(Inl(new))),
+                            Inr(Inr(later)) => Inr(later),
+                        },
+                    ⟩)
                 }
             },
         }
     }
 
     theorem one_begins_iff({ p: Pattern }, { a: Place }): one_begins([p], a) ↔ p.Begins(a) {
-        ⟨λ ⟨q, m, begins⟩ => match m {
-            Inl(same) => {
-                rw(same) in begins;
-                begins
+        ⟨
+            λ ⟨q, m, begins⟩ => match m {
+                Inl(same) => {
+                    rw(same) in begins;
+                    begins
+                },
+                Inr(none) => match none {},
             },
-            Inr(none) => match none {},
-        }, λ begins => ⟨p, Inl(Refl()), begins⟩⟩
+            λ begins => ⟨p, Inl(Refl()), begins⟩,
+        ⟩
     }
 
     // A place in the line is the one where it starts, or one after a letter.
-    theorem later_iff({ p: Pattern }, ahead: List<ℕ>): ∀ behind: List<ℕ>, p.Begins(Place { behind: behind, ahead: ahead }) ∨ Later([p], ahead)(behind) ↔ ∃ u, v: List<ℕ>, ahead = u ++ v ∧ p.Begins(Place { behind: u.rev() ++ behind, ahead: v }) {
+    theorem later_iff({ p: Pattern }, ahead: List<ℕ>):
+        ∀ behind: List<ℕ>, p.Begins(Place { behind: behind, ahead: ahead }) ∨ Later([p], ahead)(behind) ↔ ∃ u, v: List<ℕ>, ahead = u ++ v ∧ p.Begins(Place { behind: u.rev() ++ behind, ahead: v })
+    {
         match ahead {
-            [] => λ behind => ⟨λ h => match h {
-                Inl(begins) => ⟨[], [], Refl(), begins⟩,
-                Inr(none) => match none {},
-            }, λ ⟨u, v, whole, begins⟩ => {
-                have ⟨none, end⟩ := List::append_is_empty.mp(whole);
-                rw(none, end) in begins;
-                Inl(begins)
-            }⟩,
-            [c, ..rest] with (ih) => λ behind => ⟨λ h => match h {
-                Inl(begins) => ⟨[], [c, ..rest], Refl(), begins⟩,
-                Inr(later) => {
-                    have there: p.Begins(Place { behind: [c, ..behind], ahead: rest }) ∨ Later([p], rest)([c, ..behind]) := match later {
-                        Inl(begins) => Inl(one_begins_iff.mp(begins)),
-                        Inr(later) => Inr(later),
-                    };
-                    let ⟨u, v, whole, begins⟩ := ih([c, ..behind]).mp(there);
-                    ⟨[c, ..u], v, by rw(whole), {
-                        rw(List::rev, append_assoc(u.rev(), [c], behind));
-                        begins
-                    }⟩
+            [] => λ behind => ⟨
+                λ h => match h {
+                    Inl(begins) => ⟨[], [], Refl(), begins⟩,
+                    Inr(none) => match none {},
                 },
-            }, λ ⟨u, v, whole, begins⟩ => match u {
-                [] => {
-                    have whole: [c, ..rest] = v := whole;
-                    rw(-whole) in begins;
+                λ ⟨u, v, whole, begins⟩ => {
+                    have ⟨none, end⟩ := List::append_is_empty.mp(whole);
+                    rw(none, end) in begins;
                     Inl(begins)
                 },
-                [d, ..u] => {
-                    have first: c = d := by ground(whole);
-                    have rest_is: rest = u ++ v := by ground(whole);
-                    rw(List::rev, append_assoc(u.rev(), [d], behind), -first) in begins;
-                    match ih([c, ..behind]).mpr(⟨u, v, rest_is, begins⟩) {
-                        Inl(begins) => Inr(Inl(one_begins_iff.mpr(begins))),
-                        Inr(later) => Inr(Inr(later)),
-                    }
+            ⟩,
+            [c, ..rest] with (ih) => λ behind => ⟨
+                λ h => match h {
+                    Inl(begins) => ⟨[], [c, ..rest], Refl(), begins⟩,
+                    Inr(later) => {
+                        have there: p.Begins(Place { behind: [c, ..behind], ahead: rest }) ∨ Later([p], rest)([c, ..behind]) := match later {
+                            Inl(begins) => Inl(one_begins_iff.mp(begins)),
+                            Inr(later) => Inr(later),
+                        };
+                        let ⟨u, v, whole, begins⟩ := ih([c, ..behind]).mp(there);
+                        ⟨[c, ..u], v, by rw(whole), {
+                            rw(List::rev, append_assoc(u.rev(), [c], behind));
+                            begins
+                        }⟩
+                    },
                 },
-            }⟩,
+                λ ⟨u, v, whole, begins⟩ => match u {
+                    [] => {
+                        have whole: [c, ..rest] = v := whole;
+                        rw(-whole) in begins;
+                        Inl(begins)
+                    },
+                    [d, ..u] => {
+                        have first: c = d := by ground(whole);
+                        have rest_is: rest = u ++ v := by ground(whole);
+                        rw(List::rev, append_assoc(u.rev(), [d], behind), -first) in begins;
+                        match ih([c, ..behind]).mpr(⟨u, v, rest_is, begins⟩) {
+                            Inl(begins) => Inr(Inl(one_begins_iff.mpr(begins))),
+                            Inr(later) => Inr(Inr(later)),
+                        }
+                    },
+                },
+            ⟩,
         }
     }
 
     // **Whether it is somewhere in the line.**
     theorem in_line_iff(p: Pattern, line: List<ℕ>): p.in_line().run(line) ↔ p.Within(line) {
-        have run := follow_iff([p], Open::at(Nothing, [p]), line)([], Open::at(Nothing, [p]), Open::at_knows([p], Place { behind: [], ahead: line }));
+        have run :=
+            follow_iff([p], Open::at(Nothing, [p]), line)([], Open::at(Nothing, [p]), Open::at_knows([p], Place { behind: [], ahead: line }));
         have places := later_iff(line)([]);
-        run.trans((iff_or_congr(one_begins_iff, Iff::refl)).trans(places)).trans(⟨λ ⟨u, v, whole, begins⟩ => ⟨Place { behind: u.rev() ++ [], ahead: v }, {
-            rw(Place::line, append_nil(u.rev()), rev_involutive(u));
-            whole.symm
-        }, begins⟩, λ ⟨a, whole, begins⟩ => ⟨a.behind.rev(), a.ahead, whole.symm, {
-            rw(rev_involutive(a.behind), append_nil(a.behind));
-            begins
-        }⟩⟩)
+        run.trans(iff_or_congr(one_begins_iff, Iff::refl).trans(places)).trans(⟨
+            λ ⟨u, v, whole, begins⟩ => ⟨
+                Place { behind: u.rev() ++ [], ahead: v },
+                {
+                    rw(Place::line, append_nil(u.rev()), rev_involutive(u));
+                    whole.symm
+                },
+                begins,
+            ⟩,
+            λ ⟨a, whole, begins⟩ => ⟨a.behind.rev(), a.ahead, whole.symm, {
+                rw(rev_involutive(a.behind), append_nil(a.behind));
+                begins
+            }⟩,
+        ⟩)
     }
 
     theorem never_later(ahead: List<ℕ>): ∀ behind: List<ℕ>, ¬(Later([], ahead)(behind)) {
@@ -349,30 +399,38 @@ namespace Pattern {
     }
 
     // **Whether it begins at the place `a`.**
-    theorem from_here_iff(p: Pattern, a: Place): (p.from_here(a.side())).run(a.ahead) ↔ p.Begins(a) {
+    theorem from_here_iff(p: Pattern, a: Place): p.from_here(a.side()).run(a.ahead) ↔ p.Begins(a) {
         match a {
             Place { behind, ahead } => {
                 let start := Open::at((Place { behind: behind, ahead: ahead }).side(), [p]);
-                have run := follow_iff([], start, ahead)(behind, start, Open::at_knows([p], Place { behind: behind, ahead: ahead }));
-                run.trans(⟨λ h => match h {
-                    Inl(begins) => one_begins_iff.mp(begins),
-                    Inr(later) => false_elim(never_later(ahead)(behind, later)),
-                }, λ begins => Inl(one_begins_iff.mpr(begins))⟩)
+                have run :=
+                    follow_iff([], start, ahead)(behind, start, Open::at_knows([p], Place { behind: behind, ahead: ahead }));
+                run.trans(⟨
+                    λ h => match h {
+                        Inl(begins) => one_begins_iff.mp(begins),
+                        Inr(later) => false_elim(never_later(ahead)(behind, later)),
+                    },
+                    λ begins => Inl(one_begins_iff.mpr(begins)),
+                ⟩)
             },
         }
     }
 
     // Without an anchor, it only matters which letters are found.
-    theorem plain_within(r: Regex, line: List<ℕ>): Plain(r).Within(line) ↔ ∃ before, found, after: List<ℕ>, line = before ++ found ++ after ∧ r.Denotes(found) {
-        ⟨λ ⟨a, whole, b, found, over, is⟩ => ⟨a.behind.rev(), found, b.ahead, whole.symm.trans(cong_fn(λ t => a.behind.rev() ++ t, over.left)), is⟩, λ ⟨before, found, after, whole, is⟩ => ⟨Place { behind: before.rev(), ahead: found ++ after }, (cong_fn(λ t => t ++ found ++ after, rev_involutive(before))).trans(whole.symm), Place { behind: found.rev() ++ before.rev(), ahead: after }, found, ⟨Refl(), Refl()⟩, is⟩⟩
+    theorem plain_within(r: Regex, line: List<ℕ>):
+        Plain(r).Within(line) ↔ ∃ before, found, after: List<ℕ>, line = before ++ found ++ after ∧ r.Denotes(found)
+    {
+        ⟨λ ⟨a, whole, b, found, over, is⟩ => ⟨a.behind.rev(), found, b.ahead, whole.symm.trans(cong_fn(λ t => a.behind.rev() ++ t, over.left)), is⟩, λ ⟨before, found, after, whole, is⟩ => ⟨Place { behind: before.rev(), ahead: found ++ after }, cong_fn(λ t => t ++ found ++ after, rev_involutive(before)).trans(whole.symm), Place { behind: found.rev() ++ before.rev(), ahead: after }, found, ⟨Refl(), Refl()⟩, is⟩⟩
     }
 }
 
 // # Letters that a pattern doesn't tell apart
+
 theorem map_cong_mem<A, B>(xs: List<A>, f, g: A → B, same: ∀ x ∈ xs, f(x) = g(x)): xs.map(f) = xs.map(g) {
     match xs {
         [] => Refl(),
-        [x, .._] with (ih) => cong_args(λ(y: B, ys: List<B>) => [y, ..ys], same(x, Inl(Refl())), ih(λ y m => same(y, Inr(m)))),
+        [x, .._] with (ih) =>
+            cong_args(λ(y: B, ys: List<B>) => [y, ..ys], same(x, Inl(Refl())), ih(λ y m => same(y, Inr(m)))),
     }
 }
 
@@ -407,7 +465,7 @@ namespace Regex {
 
     theorem alike_refl(r: Regex, c: ℕ): r.alike(c, c) {
         match r {
-            Range(_, _) => (same_bit_iff(_, _)).mpr(Refl()),
+            Range(_, _) => same_bit_iff(_, _).mpr(Refl()),
             Seq(_, _) with (f, g) => by ground(f, g, alike),
             Alt(_, _) with (f, g) => by ground(f, g, alike),
             Star(_) with (f) => f,
@@ -417,7 +475,7 @@ namespace Regex {
 
     theorem alike_trans(r: Regex, { c, d, e: ℕ }): r.alike(c, d) → r.alike(d, e) → r.alike(c, e) {
         match r {
-            Range(_, _) => λ h g => (same_bit_iff(_, _)).mpr(((same_bit_iff(_, _)).mp(h)).trans((same_bit_iff(_, _)).mp(g))),
+            Range(_, _) => λ h g => same_bit_iff(_, _).mpr(same_bit_iff(_, _).mp(h).trans(same_bit_iff(_, _).mp(g))),
             Seq(_, _) with (f, g) => λ h k => by ground(f, g, h, k, alike),
             Alt(_, _) with (f, g) => λ h k => by ground(f, g, h, k, alike),
             Star(_) with (f) => f,
@@ -429,7 +487,7 @@ namespace Regex {
     theorem deriv_alike(r: Regex, { c, e: ℕ }): r.alike(c, e) → r.deriv_simp(c) = r.deriv_simp(e) {
         match r {
             Range(lo, hi) => λ h => {
-                have same: in_range(lo, hi, c) = in_range(lo, hi, e) := (same_bit_iff(_, _)).mp(h);
+                have same: in_range(lo, hi, c) = in_range(lo, hi, e) := same_bit_iff(_, _).mp(h);
                 by ground(same, in_range, deriv_simp)
             },
             Seq(_, _) with (f, g) => λ h => by ground(h, f, g, alike, deriv_simp),
@@ -439,18 +497,18 @@ namespace Regex {
         }
     }
 
-    theorem seq_alike({ a, b: Regex }, { c, e: ℕ }, f: a.alike(c, e), g: b.alike(c, e)): (a.seq(b)).alike(c, e) {
+    theorem seq_alike({ a, b: Regex }, { c, e: ℕ }, f: a.alike(c, e), g: b.alike(c, e)): a.seq(b).alike(c, e) {
         rw(seq);
         if _ { Refl() } else if _ { Refl() } else if _ { g } else if _ { f } else { by ground(f, g, alike) }
     }
 
-    theorem alt_alike({ a, b: Regex }, { c, e: ℕ }, f: a.alike(c, e), g: b.alike(c, e)): (a.alt(b)).alike(c, e) {
+    theorem alt_alike({ a, b: Regex }, { c, e: ℕ }, f: a.alike(c, e), g: b.alike(c, e)): a.alt(b).alike(c, e) {
         rw(alt);
         if _ { g } else if _ { f } else if _ { f } else { by ground(f, g, alike) }
     }
 
     // What is left of `r` tells no more letters apart.
-    theorem left_alike(r: Regex, d: ℕ, { c, e: ℕ }): r.alike(c, e) → (r.deriv_simp(d)).alike(c, e) {
+    theorem left_alike(r: Regex, d: ℕ, { c, e: ℕ }): r.alike(c, e) → r.deriv_simp(d).alike(c, e) {
         match r {
             Range(lo, hi) => λ _ => {
                 rw(deriv_simp);
@@ -487,10 +545,12 @@ namespace Regex {
                 have low := same(lo, Inl(Refl()));
                 have high := same(hi + 1, Inr(Inl(Refl())));
                 have same: in_range(lo, hi, c) = in_range(lo, hi, e) := by ground(low, high, in_range);
-                (same_bit_iff(_, _)).mpr(same)
+                same_bit_iff(_, _).mpr(same)
             },
-            Seq(_, _) with (f, g) => λ same => (Bool::and_true_iff(_, _)).mpr(⟨f(λ cut m => same(cut, Mem::append.mpr(Inl(m)))), g(λ cut m => same(cut, Mem::append.mpr(Inr(m))))⟩),
-            Alt(_, _) with (f, g) => λ same => (Bool::and_true_iff(_, _)).mpr(⟨f(λ cut m => same(cut, Mem::append.mpr(Inl(m)))), g(λ cut m => same(cut, Mem::append.mpr(Inr(m))))⟩),
+            Seq(_, _) with (f, g) =>
+                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ cut m => same(cut, Mem::append.mpr(Inl(m)))), g(λ cut m => same(cut, Mem::append.mpr(Inr(m))))⟩),
+            Alt(_, _) with (f, g) =>
+                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ cut m => same(cut, Mem::append.mpr(Inl(m)))), g(λ cut m => same(cut, Mem::append.mpr(Inr(m))))⟩),
             Star(_) with (f) => f,
             _ => λ _ => Refl(),
         }
@@ -500,7 +560,9 @@ namespace Regex {
 namespace Pattern {
     fn same_side(c, e: ℕ) → Bool { Side::of(c) == Side::of(e) }
 
-    theorem same_side_iff({ c, e: ℕ }): same_side(c, e) ↔ Side::of(c) = Side::of(e) { ⟨λ h => by ground(h, same_side), λ h => by ground(h, same_side)⟩ }
+    theorem same_side_iff({ c, e: ℕ }): same_side(c, e) ↔ Side::of(c) = Side::of(e) {
+        ⟨λ h => by ground(h, same_side), λ h => by ground(h, same_side)⟩
+    }
 
     // Nothing in `p` tells `c` from `e`.
     fn alike(p: Pattern, c, e: ℕ) → Bool {
@@ -526,7 +588,7 @@ namespace Pattern {
     theorem alike_trans(p: Pattern, { c, d, e: ℕ }): p.alike(c, d) → p.alike(d, e) → p.alike(c, e) {
         match p {
             Plain(r) => r.alike_trans,
-            At(_) => λ h g => same_side_iff.mpr((same_side_iff.mp(h)).trans(same_side_iff.mp(g))),
+            At(_) => λ h g => same_side_iff.mpr(same_side_iff.mp(h).trans(same_side_iff.mp(g))),
             Seq(_, _) with (f, g) => λ h k => by ground(f, g, h, k, alike),
             Alt(_, _) with (f, g) => λ h k => by ground(f, g, h, k, alike),
             Star(_) with (f) => f,
@@ -543,7 +605,9 @@ namespace Pattern {
         }
     }
 
-    theorem stays_alike(p: Pattern, { behind: Side }, { c, e: ℕ }): p.alike(c, e) → p.stays(behind, Some(c)) = p.stays(behind, Some(e)) {
+    theorem stays_alike(p: Pattern, { behind: Side }, { c, e: ℕ }):
+        p.alike(c, e) → p.stays(behind, Some(c)) = p.stays(behind, Some(e))
+    {
         match p {
             Plain(_) => λ _ => Refl(),
             At(anchor) => λ h => cong_fn(λ s => anchor.holds(behind, s), same_side_iff.mp(h)),
@@ -553,7 +617,9 @@ namespace Pattern {
         }
     }
 
-    theorem next_alike(p: Pattern, { behind: Side }, { c, e: ℕ }): p.alike(c, e) → p.next(behind, Some(c)) = p.next(behind, Some(e)) {
+    theorem next_alike(p: Pattern, { behind: Side }, { c, e: ℕ }):
+        p.alike(c, e) → p.next(behind, Some(c)) = p.next(behind, Some(e))
+    {
         match p {
             Plain(r) => λ h => {
                 have same := r.deriv_alike(h);
@@ -578,12 +644,14 @@ namespace Pattern {
         }
     }
 
-    theorem seq_alike({ p, q: Pattern }, { c, e: ℕ }, f: p.alike(c, e), g: q.alike(c, e)): (p.seq(q)).alike(c, e) {
-        have both: Pattern::Seq(p, q).alike(c, e) := (Bool::and_true_iff(_, _)).mpr(⟨f, g⟩);
+    theorem seq_alike({ p, q: Pattern }, { c, e: ℕ }, f: p.alike(c, e), g: q.alike(c, e)): p.seq(q).alike(c, e) {
+        have both: Pattern::Seq(p, q).alike(c, e) := Bool::and_true_iff(_, _).mpr(⟨f, g⟩);
         match p {
             Plain(r) => {
                 rw(seq);
-                if _ { g } else {
+                if _ {
+                    g
+                } else {
                     match q {
                         Plain(_) => Regex::seq_alike(f, g),
                         _ => both,
@@ -595,7 +663,9 @@ namespace Pattern {
     }
 
     // What is left of `p` tells no more letters apart.
-    theorem left_alike(p: Pattern, { behind: Side }, { d, c, e: ℕ }): ∀ q ∈ p.next(behind, Some(d)), p.alike(c, e) → q.alike(c, e) {
+    theorem left_alike(p: Pattern, { behind: Side }, { d, c, e: ℕ }):
+        ∀ q ∈ p.next(behind, Some(d)), p.alike(c, e) → q.alike(c, e)
+    {
         match p {
             Plain(r) => λ q m h => {
                 have ⟨is, _⟩ := plain_next.mp(m);
@@ -631,7 +701,8 @@ namespace Pattern {
     theorem any_same<A>(xs: List<A>, { p, q: A → Bool }, each: ∀ x ∈ xs, p(x) = q(x)): xs.any(p) = xs.any(q) {
         match xs {
             [] => Refl(),
-            [x, .._] with (ih) => cong_args(λ(a, b: Bool) => a || b, each(x, Inl(Refl())), ih(λ y m => each(y, Inr(m)))),
+            [x, .._] with (ih) =>
+                cong_args(λ(a, b: Bool) => a || b, each(x, Inl(Refl())), ih(λ y m => each(y, Inr(m)))),
         }
     }
 
@@ -664,25 +735,41 @@ namespace Pattern {
         match p {
             Plain(r) => r.cuts_alike,
             At(_) => side_cuts_alike,
-            Seq(_, _) with (f, g) => λ same => (Bool::and_true_iff(_, _)).mpr(⟨f(λ cut m => same(cut, Mem::append.mpr(Inl(m)))), g(λ cut m => same(cut, Mem::append.mpr(Inr(m))))⟩),
-            Alt(_, _) with (f, g) => λ same => (Bool::and_true_iff(_, _)).mpr(⟨f(λ cut m => same(cut, Mem::append.mpr(Inl(m)))), g(λ cut m => same(cut, Mem::append.mpr(Inr(m))))⟩),
+            Seq(_, _) with (f, g) =>
+                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ cut m => same(cut, Mem::append.mpr(Inl(m)))), g(λ cut m => same(cut, Mem::append.mpr(Inr(m))))⟩),
+            Alt(_, _) with (f, g) =>
+                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ cut m => same(cut, Mem::append.mpr(Inl(m)))), g(λ cut m => same(cut, Mem::append.mpr(Inr(m))))⟩),
             Star(_) with (f) => f,
         }
     }
 }
 
 // # Examples
+
 namespace Pattern {
     fn word_cat → Pattern { Plain(Regex::Seq(Regex::one(99), Regex::Seq(Regex::one(97), Regex::one(116)))) }
 
     fn finds(p: Pattern, line: String) → Bool { p.in_line().run(Regex::codes(line)) }
 
-    theorem at_the_start: finds(Seq(At(Start), word_cat), "cat, dog") ∧ finds(Seq(At(Start), word_cat), "a cat") = false { ⟨Refl(), Refl()⟩ }
+    theorem at_the_start:
+        finds(Seq(At(Start), word_cat), "cat, dog") ∧ finds(Seq(At(Start), word_cat), "a cat") = false
+    {
+        ⟨Refl(), Refl()⟩
+    }
 
-    theorem at_the_end: finds(Seq(word_cat, At(End)), "a cat") ∧ finds(Seq(word_cat, At(End)), "cats") = false { ⟨Refl(), Refl()⟩ }
+    theorem at_the_end: finds(Seq(word_cat, At(End)), "a cat") ∧ finds(Seq(word_cat, At(End)), "cats") = false {
+        ⟨Refl(), Refl()⟩
+    }
 
-    theorem alone: finds(Seq(At(WordEdge), Seq(word_cat, At(WordEdge))), "a cat.") ∧ finds(Seq(At(WordEdge), Seq(word_cat, At(WordEdge))), "bobcat, cats") = false { ⟨Refl(), Refl()⟩ }
+    theorem alone:
+        finds(Seq(At(WordEdge), Seq(word_cat, At(WordEdge))), "a cat.")
+            ∧ finds(Seq(At(WordEdge), Seq(word_cat, At(WordEdge))), "bobcat, cats") = false
+    {
+        ⟨Refl(), Refl()⟩
+    }
 
     // Only the empty line has its start where its end is.
-    theorem empty_line: finds(Seq(At(Start), At(End)), "") ∧ finds(Seq(At(Start), At(End)), " ") = false { ⟨Refl(), Refl()⟩ }
+    theorem empty_line: finds(Seq(At(Start), At(End)), "") ∧ finds(Seq(At(Start), At(End)), " ") = false {
+        ⟨Refl(), Refl()⟩
+    }
 }

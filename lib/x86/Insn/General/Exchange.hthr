@@ -33,7 +33,7 @@ namespace Exchange {
                 let old <- ReadWrite::readReg(r);
                 <- if beq(old, expected) { ReadWrite::writeReg(r, new) } else { Sem::whenShownIf(Choice::failedCmpxchgWrites, beq(size, Size::b32), ReadWrite::writeReg(r, old)) };
                 Sem::pure(old)
-            }
+            },
         }
     }
 
@@ -97,7 +97,7 @@ namespace Exchange {
                 <- ReadWrite::requireAligned(dst, size.bytes());
                 <- ReadWrite::locateMem(dst, size.bytes(), AccessKind::write).void();
                 Sem::stuck(Unmodelled::instruction)
-            }
+            },
         }
     }
 }

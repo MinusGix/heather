@@ -32,7 +32,10 @@ runtime fn wide_span(span: List<BitVec(8)>, length, a, b, c, d, e, f, index: Bit
     span.byte_within(length, index).zero_extend(56).add(a).sub(b).add(c).sub(d).add(e).sub(f)
 }
 
-runtime fn wide_store(span: List<BitVec(8)>, length, a, b, c, d, index, answer, value: BitVec(64)) → Mutated<List<BitVec(8)>, BitVec(64)> {
+runtime fn wide_store(
+    span: List<BitVec(8)>,
+    length, a, b, c, d, index, answer, value: BitVec(64),
+) → Mutated<List<BitVec(8)>, BitVec(64)> {
     Mutated(span.with_byte_within(length, index, value.truncate(8, 56)), answer.add(a).sub(b).add(c).sub(d))
 }
 

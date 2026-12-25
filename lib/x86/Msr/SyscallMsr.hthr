@@ -33,16 +33,18 @@ inductive SyscallMsr {
     fsBase,
     gsBase,
     kernelGsBase,
-    tscAux
+    tscAux,
 }
 
 namespace SyscallMsr {
-    fn ofIndex(index: Bits(32)) → Option<SyscallMsr> { List::lookup(index, [(bv(0x174, 32), SyscallMsr::sysenterCs), (bv(0x175, 32), SyscallMsr::sysenterEsp), (bv(0x176, 32), SyscallMsr::sysenterEip), (bv(0xC0000081, 32), SyscallMsr::star), (bv(0xC0000082, 32), SyscallMsr::lstar), (bv(0xC0000083, 32), SyscallMsr::cstar), (bv(0xC0000084, 32), SyscallMsr::fmask), (bv(0xC0000100, 32), SyscallMsr::fsBase), (bv(0xC0000101, 32), SyscallMsr::gsBase), (bv(0xC0000102, 32), SyscallMsr::kernelGsBase), (bv(0xC0000103, 32), SyscallMsr::tscAux)]) }
+    fn ofIndex(index: Bits(32)) → Option<SyscallMsr> {
+        List::lookup(index, [(bv(0x174, 32), SyscallMsr::sysenterCs), (bv(0x175, 32), SyscallMsr::sysenterEsp), (bv(0x176, 32), SyscallMsr::sysenterEip), (bv(0xC0000081, 32), SyscallMsr::star), (bv(0xC0000082, 32), SyscallMsr::lstar), (bv(0xC0000083, 32), SyscallMsr::cstar), (bv(0xC0000084, 32), SyscallMsr::fmask), (bv(0xC0000100, 32), SyscallMsr::fsBase), (bv(0xC0000101, 32), SyscallMsr::gsBase), (bv(0xC0000102, 32), SyscallMsr::kernelGsBase), (bv(0xC0000103, 32), SyscallMsr::tscAux)])
+    }
 
     fn implemented(c: CpuModel, y: SyscallMsr) → Bool {
         match y {
             tscAux => c.has(Feature::rdtscp) || c.has(Feature::rdpid),
-            _ => true
+            _ => true,
         }
     }
 
@@ -58,7 +60,7 @@ namespace SyscallMsr {
             fsBase => r.fs.base,
             gsBase => r.gs.base,
             kernelGsBase => r.kernelGsBase,
-            tscAux => Bits::zext(64, r.tscAux)
+            tscAux => Bits::zext(64, r.tscAux),
         }
     }
 
@@ -87,9 +89,12 @@ namespace SyscallMsr {
                 <- Fault::mayGpIf(bne(v & Masks::high32, bv(0, 64)));
                 Masks::dropUnused(v, Masks::high32)
             },
-            sysenterCs => { Sem::pure(if (<- Sem::showsIf(Choice::sysenterCsNarrow, bne(v >> 16, bv(0, 64)))) { v & Masks::bitsBelow(16) } else { v }) },
-            sysenterEsp => { if (<- Sem::quirk(Quirk::sysenterLegacyOnly)) { Masks::dropUnused(v, Masks::high32) } else { Fault::requireCanonical(v) } },
-            sysenterEip => { if (<- Sem::quirk(Quirk::sysenterLegacyOnly)) { Masks::dropUnused(v, Masks::high32) } else { Fault::requireCanonical(v) } }
+            sysenterCs =>
+                { Sem::pure(if (<- Sem::showsIf(Choice::sysenterCsNarrow, bne(v >> 16, bv(0, 64)))) { v & Masks::bitsBelow(16) } else { v }) },
+            sysenterEsp =>
+                { if (<- Sem::quirk(Quirk::sysenterLegacyOnly)) { Masks::dropUnused(v, Masks::high32) } else { Fault::requireCanonical(v) } },
+            sysenterEip =>
+                { if (<- Sem::quirk(Quirk::sysenterLegacyOnly)) { Masks::dropUnused(v, Masks::high32) } else { Fault::requireCanonical(v) } },
         }
     }
 
@@ -99,13 +104,14 @@ namespace SyscallMsr {
             lstar => r with { lstar = v },
             cstar => r with { cstar = v },
             fmask => r with { fmask = v },
-            sysenterCs => r with { sysenter = r.sysenter with { cs = Selector::ofBits(v.slice(0, 16)), spare = v.slice(16, 16) } },
+            sysenterCs =>
+                r with { sysenter = r.sysenter with { cs = Selector::ofBits(v.slice(0, 16)), spare = v.slice(16, 16) } },
             sysenterEsp => r with { sysenter = r.sysenter with { rsp = v } },
             sysenterEip => r with { sysenter = r.sysenter with { rip = v } },
             fsBase => r with { fs = r.fs with { base = v } },
             gsBase => r with { gs = r.gs with { base = v } },
             kernelGsBase => r with { kernelGsBase = v },
-            tscAux => r with { tscAux = Bits::zext(32, v) }
+            tscAux => r with { tscAux = Bits::zext(32, v) },
         }
     }
 
@@ -119,9 +125,11 @@ namespace SyscallMsr {
             fsBase => Sem::unlessShown(Choice::segmentBaseWriteKeepsBuffer, Access::serialize),
             gsBase => Sem::unlessShown(Choice::segmentBaseWriteKeepsBuffer, Access::serialize),
             kernelGsBase => Sem::unlessShown(Choice::segmentBaseWriteKeepsBuffer, Access::serialize),
-            _ => Access::serialize
+            _ => Access::serialize,
         }
     }
 
-    fn spec(reg: SyscallMsr) → MsrSpec { MsrSpec(implemented = λ x => implemented(x, reg), read = λ r => Sem::pure(read(r, reg)), write = reg.write(), needsX2Mode = false, afterWrite = reg.afterWrite()) }
+    fn spec(reg: SyscallMsr) → MsrSpec {
+        MsrSpec(implemented = λ x => implemented(x, reg), read = λ r => Sem::pure(read(r, reg)), write = reg.write(), needsX2Mode = false, afterWrite = reg.afterWrite())
+    }
 }

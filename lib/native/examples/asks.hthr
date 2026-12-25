@@ -29,7 +29,9 @@ import native::machine::compiled;
 import native::compile;
 
 namespace Native {
-    fn send_text(out: Thing, text: List<BitVec(8)>) → Linux::Reply × Thing { Thing::ask(out, Linux::Request::write(1, text)) }
+    fn send_text(out: Thing, text: List<BitVec(8)>) → Linux::Reply × Thing {
+        Thing::ask(out, Linux::Request::write(1, text))
+    }
 
     // `out.send(text)` twice. It gives back both answers together.
     fn two_sends → Part {
@@ -45,7 +47,7 @@ namespace Native {
                 Optimize::set_at([W], again, Op::arith(Arith::plus, Width::w64), [2, 4], Optimize::jump_at([W], _, W, out, [6, 5])))))
     }
 
-    theorem sends_compile: (compile_native(Target::usual, usual_rules, [two_sends])).ok { Refl() }
+    theorem sends_compile: compile_native(Target::usual, usual_rules, [two_sends]).ok { Refl() }
 
     // What it returns: both counts together, and the output after both.
     fn both_sent(out: Thing, text: List<BitVec(8)>) → Left([[Ty::word(Width::w64), Ty::thing(Lent::output)]]) {
@@ -54,7 +56,9 @@ namespace Native {
         Inl((first.fst.word.add(second.fst.word), (second.snd, ())))
     }
 
-    theorem sends_run(out: Thing, text: List<BitVec(8)>): RunsTo(program_of([two_sends]), 2)(two_sends.f, (out, (text, ())), both_sent(out, text)) {
+    theorem sends_run(out: Thing, text: List<BitVec(8)>):
+        RunsTo(program_of([two_sends]), 2)(two_sends.f, (out, (text, ())), both_sent(out, text))
+    {
         let first := send_text(out, text);
         let second := send_text(first.snd, text);
         ⟨Inl((first.fst.word, (first.snd, ()))), (⟨_, (Inl(Refl()), Refl())⟩, ⟨Inl((second.fst.word, (second.snd, ()))), (⟨_, (Inl(Refl()), Refl())⟩, (Triv, Refl()))⟩)⟩
@@ -62,7 +66,11 @@ namespace Native {
 
     // **From `Thing::ask` to the bytes.** Wherever the program is in memory, a call of its bytes
     // makes the two system calls and comes back with what the two answers say.
-    theorem sends_right(out: Thing, text: List<BitVec(8)>): Answers(compile_native(Target::usual, usual_rules, [two_sends]), room(compile_native(Target::usual, usual_rules, [two_sends]), 1)(two_sends.f), two_sends.f, (out, (text, ())), both_sent(out, text)) { native_runs(Target::usual, usual_rules, [two_sends], sends_compile, 1, two_sends.f, ⟨_, Refl()⟩, (out, (text, ())), both_sent(out, text), sends_run(out, text)) }
+    theorem sends_right(out: Thing, text: List<BitVec(8)>):
+        Answers(compile_native(Target::usual, usual_rules, [two_sends]), room(compile_native(Target::usual, usual_rules, [two_sends]), 1)(two_sends.f), two_sends.f, (out, (text, ())), both_sent(out, text))
+    {
+        native_runs(Target::usual, usual_rules, [two_sends], sends_compile, 1, two_sends.f, ⟨_, Refl()⟩, (out, (text, ())), both_sent(out, text), sends_run(out, text))
+    }
 
     // One word of stack for the calls, the address to return to.
     theorem sends_room: room(compile_native(Target::usual, usual_rules, [two_sends]), 1)(two_sends.f) = 1 { Refl() }

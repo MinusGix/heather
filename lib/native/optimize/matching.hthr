@@ -23,54 +23,61 @@ import self::join;
 namespace Native {
     namespace Optimize {
         // ## Operations whose arguments may change places
+
         fn commutes(o: Op) → Bool {
             match o {
                 arith(k, _) => match k {
                     minus => false,
-                    _ => true
+                    _ => true,
                 },
                 compare(k, _) => match k {
                     equal => true,
-                    _ => false
+                    _ => false,
                 },
                 logic(_) => true,
-                _ => false
+                _ => false,
             }
         }
 
         fn turned(ns: List<ℕ>) → List<ℕ> {
             match ns {
                 [a, b] => [b, a],
-                _ => ns
+                _ => ns,
             }
         }
 
         theorem equal_turned({ n: ℕ }, x, y: BitVec(n)): x.eq_bit(y) = y.eq_bit(x) {
             let one: (a, b: BitVec(n)) → (c: Bool) → a.eq_bit(b) = c → (d: Bool) → b.eq_bit(a) = d → c = d := λ a b c => match c {
-                true => λ p d q => Eq::trans(cong_args(BitVec::eq_bit::<n>, BitVec::eq_of_eq_bit(n, a, b, p).symm, BitVec::eq_of_eq_bit(n, a, b, p)).trans(p), q),
+                true =>
+                    λ p d q => Eq::trans(cong_args(BitVec::eq_bit::<n>, BitVec::eq_of_eq_bit(n, a, b, p).symm, BitVec::eq_of_eq_bit(n, a, b, p)).trans(p), q),
                 false => λ p d => match d {
-                    true => λ q => Eq::trans(p, cong_args(BitVec::eq_bit::<n>, BitVec::eq_of_eq_bit(n, b, a, q).symm, BitVec::eq_of_eq_bit(n, b, a, q)).trans(q)),
-                    false => λ _ => Refl()
-                }
+                    true =>
+                        λ q => Eq::trans(p, cong_args(BitVec::eq_bit::<n>, BitVec::eq_of_eq_bit(n, b, a, q).symm, BitVec::eq_of_eq_bit(n, b, a, q)).trans(q)),
+                    false => λ _ => Refl(),
+                },
             };
             one(x, y, _)(Refl(), _, Refl())
         }
 
-        theorem arith_turned({ n: ℕ }, k: Arith, x, y: BitVec(n)): commutes(Op::arith(k, Width::w8)) → arith_of(k, x, y) = arith_of(k, y, x) {
+        theorem arith_turned({ n: ℕ }, k: Arith, x, y: BitVec(n)):
+            commutes(Op::arith(k, Width::w8)) → arith_of(k, x, y) = arith_of(k, y, x)
+        {
             match k {
                 plus => λ _ => BitVec::add_comm(x, y),
                 minus => λ q => impossible_ft(q),
                 times => λ _ => BitVec::mul_comm(x, y),
                 both => λ _ => BitVec::band_comm(n, x, y),
                 either => λ _ => BitVec::bor_comm(x, y),
-                differ => λ _ => BitVec::bxor_comm(n, x, y)
+                differ => λ _ => BitVec::bxor_comm(n, x, y),
             }
         }
 
-        theorem compare_turned({ n: ℕ }, k: Compare, x, y: BitVec(n)): commutes(Op::compare(k, Width::w8)) → compare_of(k, x, y) = compare_of(k, y, x) {
+        theorem compare_turned({ n: ℕ }, k: Compare, x, y: BitVec(n)):
+            commutes(Op::compare(k, Width::w8)) → compare_of(k, x, y) = compare_of(k, y, x)
+        {
             match k {
                 equal => λ _ => equal_turned(x, y),
-                _ => λ q => impossible_ft(q)
+                _ => λ q => impossible_ft(q),
             }
         }
 
@@ -78,56 +85,64 @@ namespace Native {
             match k {
                 _ => match x {
                     _ => match y {
-                        _ => Refl()
-                    }
-                }
+                        _ => Refl(),
+                    },
+                },
             }
         }
 
-        theorem held_turned(g: Table<Value>, t: Ty, ns: List<ℕ>, v: Vals([t, t])): HeldAll(g, [t, t])(ns, v) → HeldAll(g, [t, t])(turned(ns), (v.snd.fst, (v.fst, ()))) {
+        theorem held_turned(g: Table<Value>, t: Ty, ns: List<ℕ>, v: Vals([t, t])):
+            HeldAll(g, [t, t])(ns, v) → HeldAll(g, [t, t])(turned(ns), (v.snd.fst, (v.fst, ())))
+        {
             match ns {
                 [] => λ h => false_elim(h),
                 [a, ..ns] => match ns {
                     [] => λ h => false_elim(h.snd),
                     [b, ..ns] => match ns {
                         [] => λ h => (h.snd.fst, (h.fst, ())),
-                        [_, .._] => λ h => false_elim(h.snd.snd)
-                    }
-                }
+                        [_, .._] => λ h => false_elim(h.snd.snd),
+                    },
+                },
             }
         }
 
-        theorem node_turned(g: Table<Value>, o: Op, ns: List<ℕ>, w: Value): commutes(o) → NodeIs(g, Node::mk(o, ns), w) → NodeIs(g, Node::mk(o, turned(ns)), w) {
+        theorem node_turned(g: Table<Value>, o: Op, ns: List<ℕ>, w: Value):
+            commutes(o) → NodeIs(g, Node::mk(o, ns), w) → NodeIs(g, Node::mk(o, turned(ns)), w)
+        {
             match o {
-                arith(k, u) => λ q i => NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::word(u), ns, i.vs, i.args), (), i.is.trans(mapped(λ(x: BitVec(bits(u))) => Value::mk(Ty::word(u), x), arith_turned(k, i.vs.fst, i.vs.snd.fst)(q)))),
-                compare(k, u) => λ q i => NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::word(u), ns, i.vs, i.args), (), i.is.trans(mapped(λ(x: Bool) => Value::mk(Ty::bit, x), compare_turned(k, i.vs.fst, i.vs.snd.fst)(q)))),
-                logic(k) => λ q i => NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::bit, ns, i.vs, i.args), (), i.is.trans(mapped(λ(x: Bool) => Value::mk(Ty::bit, x), logic_turned(k, i.vs.fst, i.vs.snd.fst)))),
-                _ => λ q => impossible_ft(q)
+                arith(k, u) =>
+                    λ q i => NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::word(u), ns, i.vs, i.args), (), i.is.trans(mapped(λ(x: BitVec(bits(u))) => Value::mk(Ty::word(u), x), arith_turned(k, i.vs.fst, i.vs.snd.fst)(q)))),
+                compare(k, u) =>
+                    λ q i => NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::word(u), ns, i.vs, i.args), (), i.is.trans(mapped(λ(x: Bool) => Value::mk(Ty::bit, x), compare_turned(k, i.vs.fst, i.vs.snd.fst)(q)))),
+                logic(k) =>
+                    λ q i => NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::bit, ns, i.vs, i.args), (), i.is.trans(mapped(λ(x: Bool) => Value::mk(Ty::bit, x), logic_turned(k, i.vs.fst, i.vs.snd.fst)))),
+                _ => λ q => impossible_ft(q),
             }
         }
 
         // ## What the variables stand for
+
         // A class for each variable that has been met.
         fn Found → Sort { List<Option<ℕ>> }
 
         fn nothing_found(vars: List<Ty>) → Found {
             match vars {
                 [] => [],
-                [_, .._] with (ih) => [None, ..ih]
+                [_, .._] with (ih) => [None, ..ih],
             }
         }
 
         fn once_more(m, n: ℕ, q: m = n ∨ (m = n → Empty), s: Found) → Option<Found> {
             match q {
                 Inl(_) => Some([Some(m), ..s]),
-                Inr(_) => None
+                Inr(_) => None,
             }
         }
 
         fn meets(o: Option<ℕ>, n: ℕ, s: Found) → Option<Found> {
             match o {
                 None => Some([Some(n), ..s]),
-                Some(m) => once_more(m, n, eq_dec(m, n), s)
+                Some(m) => once_more(m, n, eq_dec(m, n), s),
             }
         }
 
@@ -136,12 +151,12 @@ namespace Native {
             match x {
                 here(_, _) => λ s n => match s {
                     [] => None,
-                    [o, ..s] => meets(o, n, s)
+                    [o, ..s] => meets(o, n, s),
                 },
                 there(_, _, _, _) with (ih) => λ s n => match s {
                     [] => None,
-                    [o, ..s] => ih(s, n).map(λ s => [o, ..s])
-                }
+                    [o, ..s] => ih(s, n).map(λ s => [o, ..s]),
+                },
             }
         }
 
@@ -151,12 +166,16 @@ namespace Native {
                 [] => λ _ _ => Unit,
                 [t, .._] with (ih) => λ s v => match s {
                     [] => Empty,
-                    [o, ..s] => At(g, o, Value::mk(t, v.fst)) × ih(s, v.snd)
-                }
+                    [o, ..s] => At(g, o, Value::mk(t, v.fst)) × ih(s, v.snd),
+                },
             }
         }
 
-        theorem meets_is(g: Table<Value>, t: Ty, vars: List<Ty>, o: Option<ℕ>, n: ℕ, s, r: Found, v: Vals([t, ..vars])): meets(o, n, s) = Some(r) → Suits(g, [t, ..vars])(r, v) → Suits(g, [t, ..vars])([o, ..s], v) × (g.get(n) = Some(Value::mk(t, v.fst))) {
+        theorem meets_is(g: Table<Value>, t: Ty, vars: List<Ty>, o: Option<ℕ>, n: ℕ, s, r: Found, v: Vals([t, ..vars])):
+            meets(o, n, s) = Some(r)
+                → Suits(g, [t, ..vars])(r, v)
+                → Suits(g, [t, ..vars])([o, ..s], v) × (g.get(n) = Some(Value::mk(t, v.fst)))
+        {
             match o {
                 None => λ q i => {
                     let i := carry(λ(r: Found) => Suits(g, [t, ..vars])(r, v), r, _, Option::some_inj(_, _, q).symm, i);
@@ -165,21 +184,30 @@ namespace Native {
                 Some(m) => {
                     let go: (d: m = n ∨ (m = n → Empty)) → once_more(m, n, d, s) = Some(r) → Suits(g, [t, ..vars])(r, v) → Suits(g, [t, ..vars])([Some(m), ..s], v) × (g.get(n) = Some(Value::mk(t, v.fst))) := λ d => match d {
                         Inl(e) => λ q i => {
-                            let i := carry(λ(r: Found) => Suits(g, [t, ..vars])(r, v), r, [Some(m), ..s], Option::some_inj(_, _, q), i);
+                            let i :=
+                                carry(λ(r: Found) => Suits(g, [t, ..vars])(r, v), r, [Some(m), ..s], Option::some_inj(_, _, q), i);
                             (i, carry(λ(n: ℕ) => g.get(n) = Some(Value::mk(t, v.fst)), m, n, e, i.fst))
                         },
-                        Inr(_) => λ q _ => Option::none_ne_some(r, q)(_)
+                        Inr(_) => λ q _ => Option::none_ne_some(r, q)(_),
                     };
                     go(eq_dec(m, n))
-                }
+                },
             }
         }
 
-        theorem bind_is(g: Table<Value>, vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)): (s: Found) → (n: ℕ) → (r: Found) → (v: Vals(vars)) → bind(vars, t, x)(s, n) = Some(r) → Suits(g, vars)(r, v) → Suits(g, vars)(s, v) × (g.get(n) = Some(Value::mk(t, var_in(vars, t, x)(v)))) {
+        theorem bind_is(g: Table<Value>, vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)):
+            (s: Found)
+                → (n: ℕ)
+                → (r: Found)
+                → (v: Vals(vars))
+                → bind(vars, t, x)(s, n) = Some(r)
+                → Suits(g, vars)(r, v)
+                → Suits(g, vars)(s, v) × (g.get(n) = Some(Value::mk(t, var_in(vars, t, x)(v))))
+        {
             match x {
                 here(vars, t) => λ s n r v => match s {
                     [] => λ q _ => Option::none_ne_some(r, q)(_),
-                    [o, ..s] => meets_is(g, t, vars, o, n, s, r, v)
+                    [o, ..s] => meets_is(g, t, vars, o, n, s, r, v),
                 },
                 there(vars, t, u, x) with (ih) => λ s n r v => match s {
                     [] => λ q _ => Option::none_ne_some(r, q)(_),
@@ -188,34 +216,37 @@ namespace Native {
                             let i := carry(λ(r: Found) => Suits(g, [u, ..vars])(r, v), r, _, a.right.symm, i);
                             let b := ih(s, n, e, v.snd, a.left, i.snd);
                             ((i.fst, b.fst), b.snd)
-                        }
-                    }
-                }
+                        },
+                    },
+                },
             }
         }
 
         // ## Matching
+
         fn AllOf<A>(P: A → Sort, xs: List<A>) → Sort {
             match xs {
                 [] => Unit,
-                [x, .._] with (ih) => P(x) × ih
+                [x, .._] with (ih) => P(x) × ih,
             }
         }
 
         theorem all_append<A>(P: A → Sort, xs, ys: List<A>): AllOf(P, xs) → AllOf(P, ys) → AllOf(P, xs ++ ys) {
             match xs {
                 [] => λ _ b => b,
-                [_, .._] with (ih) => λ a b => (a.fst, ih(a.snd, b))
+                [_, .._] with (ih) => λ a b => (a.fst, ih(a.snd, b)),
             }
         }
 
         // The arguments in this order, and in the other if that is the same.
-        fn both_orders<R>(o: Op, ns: List<ℕ>, then: List<ℕ> → List<R>) → List<R> { one_of(commutes(o), then(ns) ++ then(turned(ns)), then(ns)) }
+        fn both_orders<R>(o: Op, ns: List<ℕ>, then: List<ℕ> → List<R>) → List<R> {
+            one_of(commutes(o), then(ns) ++ then(turned(ns)), then(ns))
+        }
 
         fn as_op<R>(o: Op, f: Node, q: Option<(o = f.op)>, then: List<ℕ> → List<R>) → List<R> {
             match q {
                 None => [],
-                Some(_) => both_orders(o, f.args, then)
+                Some(_) => both_orders(o, f.args, then),
             }
         }
 
@@ -223,14 +254,14 @@ namespace Native {
         fn ways<R>(o: Op, then: List<ℕ> → List<R>, fs: List<Node>) → List<R> {
             match fs {
                 [] => [],
-                [f, .._] with (ih) => as_op(o, f, same_op(o, f.op), then) ++ ih
+                [f, .._] with (ih) => as_op(o, f, same_op(o, f.op), then) ++ ih,
             }
         }
 
         fn if_bound<R>(s: Option<Found>, then: Found → List<R>) → List<R> {
             match s {
                 None => [],
-                Some(s) => then(s)
+                Some(s) => then(s),
             }
         }
 
@@ -238,7 +269,7 @@ namespace Native {
             fn or_only(f: Option<Node>, fs: List<Node>) → List<Node> {
                 match f {
                     None => fs,
-                    Some(f) => [f]
+                    Some(f) => [f],
                 }
             }
 
@@ -248,74 +279,120 @@ namespace Native {
             fn forms(p: Property, c: Option<Class(p)>) → List<Node> {
                 match c {
                     None => [],
-                    Some(c) => or_only(worked_out(p, Some(c)), c.forms)
+                    Some(c) => or_only(worked_out(p, Some(c)), c.forms),
                 }
             }
 
             // All ways in which the expressions `c` are the classes `ns`. `then` goes on with what
             // the variables stand for.
-            fn matches<R>(p: Property, G: Graph(p), vars, ts: List<Ty>, c: Terms(vars, ts)) → List<ℕ> → Found → (Found → List<R>) → List<R> {
+            fn matches<R>(
+                p: Property,
+                G: Graph(p),
+                vars, ts: List<Ty>,
+                c: Terms(vars, ts),
+            ) → List<ℕ> → Found → (Found → List<R>) → List<R> {
                 match c {
                     none => λ _ s then => then(s),
                     var (t, _, x, _) with (rest) => λ ns s then => match ns {
                         [] => [],
-                        [n, ..ns] => if_bound(bind(vars, t, x)(s, root(p, G, n)), λ s => rest(ns, s, then))
+                        [n, ..ns] => if_bound(bind(vars, t, x)(s, root(p, G, n)), λ s => rest(ns, s, then)),
                     },
                     op(o, _, _, _) with (inside, rest) => λ ns s then => match ns {
                         [] => [],
-                        [n, ..ns] => ways(o, λ args => inside(args, s, λ s => rest(ns, s, then)), forms(p, G.classes.get(root(p, G, n))))
-                    }
+                        [n, ..ns] =>
+                            ways(o, λ args => inside(args, s, λ s => rest(ns, s, then)), forms(p, G.classes.get(root(p, G, n)))),
+                    },
                 }
             }
         }
 
         // `then` is right for the arguments of every operation `o` that gives `w`.
-        fn RightFor<R>(g: Table<Value>, P: R → Sort, o: Op, w: Value, then: List<ℕ> → List<R>) → Sort { (ns: List<ℕ>) → NodeIs(g, Node::mk(o, ns), w) → AllOf(P, then(ns)) }
+        fn RightFor<R>(g: Table<Value>, P: R → Sort, o: Op, w: Value, then: List<ℕ> → List<R>) → Sort {
+            (ns: List<ℕ>) → NodeIs(g, Node::mk(o, ns), w) → AllOf(P, then(ns))
+        }
 
-        theorem both_orders_are<R>(g: Table<Value>, P: R → Sort, o: Op, w: Value, then: List<ℕ> → List<R>, k: RightFor(g, P, o, w, then), ns: List<ℕ>, i: NodeIs(g, Node::mk(o, ns), w)): AllOf(P, both_orders(o, ns, then)) {
+        theorem both_orders_are<R>(
+            g: Table<Value>, P: R → Sort, o: Op, w: Value, then: List<ℕ> → List<R>,
+            k: RightFor(g, P, o, w, then),
+            ns: List<ℕ>,
+            i: NodeIs(g, Node::mk(o, ns), w),
+        ): AllOf(P, both_orders(o, ns, then)) {
             let go: (b: Bool) → commutes(o) = b → AllOf(P, one_of(b, then(ns) ++ then(turned(ns)), then(ns))) := λ b => match b {
-                true => λ q => all_append(P, then(ns), then(turned(ns)))(k(ns, i), k(turned(ns), node_turned(g, o, ns, w)(q, i))),
-                false => λ _ => k(ns, i)
+                true =>
+                    λ q => all_append(P, then(ns), then(turned(ns)))(k(ns, i), k(turned(ns), node_turned(g, o, ns, w)(q, i))),
+                false => λ _ => k(ns, i),
             };
             go(commutes(o), Refl())
         }
 
-        theorem ways_are<R>(g: Table<Value>, P: R → Sort, o: Op, w: Value, then: List<ℕ> → List<R>, k: RightFor(g, P, o, w, then), fs: List<Node>): NodesAre(g, fs, w) → AllOf(P, ways(o, then, fs)) {
+        theorem ways_are<R>(
+            g: Table<Value>, P: R → Sort, o: Op, w: Value, then: List<ℕ> → List<R>,
+            k: RightFor(g, P, o, w, then),
+            fs: List<Node>,
+        ): NodesAre(g, fs, w) → AllOf(P, ways(o, then, fs)) {
             match fs {
                 [] => λ _ => (),
                 [f, .._] with (ih) => λ i => {
                     let one: (q: Option<(o = f.op)>) → AllOf(P, as_op(o, f, q, then)) := λ q => match q {
                         None => (),
-                        Some(e) => both_orders_are(g, P, o, w, then, k, f.args, carry(λ(o: Op) => NodeIs(g, Node::mk(o, f.args), w), f.op, o, e, i.fst))
+                        Some(e) =>
+                            both_orders_are(g, P, o, w, then, k, f.args, carry(λ(o: Op) => NodeIs(g, Node::mk(o, f.args), w), f.op, o, e, i.fst)),
                     };
                     all_append(P, _, _)(one(same_op(o, f.op)), ih(i.snd))
-                }
+                },
             }
         }
 
-        theorem or_only_are(g: Table<Value>, w: Value, fs: List<Node>, f: Option<Node>): MaybeIs(g, f, w) → NodesAre(g, fs, w) → NodesAre(g, Graph::or_only(f, fs), w) {
+        theorem or_only_are(g: Table<Value>, w: Value, fs: List<Node>, f: Option<Node>):
+            MaybeIs(g, f, w) → NodesAre(g, fs, w) → NodesAre(g, Graph::or_only(f, fs), w)
+        {
             match f {
                 None => λ _ a => a,
-                Some(_) => λ i _ => (i, ())
+                Some(_) => λ i _ => (i, ()),
             }
         }
 
-        theorem forms_are(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: ℕ, w: Value, x: g.get(n) = Some(w), o: Option<Class(p)>): G.classes.get(n) = o → NodesAre(g, Graph::forms(p, o), w) {
+        theorem forms_are(
+            p: Property, g, vals: Table<Value>, G: Graph(p),
+            h: Holds(p, g, vals, G),
+            n: ℕ, w: Value,
+            x: g.get(n) = Some(w),
+            o: Option<Class(p)>,
+        ): G.classes.get(n) = o → NodesAre(g, Graph::forms(p, o), w) {
             match o {
                 None => λ _ => (),
                 Some(c) => λ q => {
                     let i := h.each(n, c, q);
                     or_only_are(g, w, c.forms, _)(worked_out_is(p, g, vals, G, h, n, w, x, Some(c))(q), carry(NodesAre(g, c.forms), _, w, Option::some_inj(_, _, Eq::trans(i.here, x)), i.forms))
-                }
+                },
             }
         }
 
         // Whatever suits `r` also suits `s`, and makes the expressions the values `w`.
-        fn Matched(g: Table<Value>, vars, ts: List<Ty>, c: Terms(vars, ts), w: Vals(ts), s, r: Found) → Sort { (v: Vals(vars)) → Suits(g, vars)(r, v) → Suits(g, vars)(s, v) × (worth(c, v) = w) × Allowed(c, v) }
+        fn Matched(g: Table<Value>, vars, ts: List<Ty>, c: Terms(vars, ts), w: Vals(ts), s, r: Found) → Sort {
+            (v: Vals(vars)) → Suits(g, vars)(r, v) → Suits(g, vars)(s, v) × (worth(c, v) = w) × Allowed(c, v)
+        }
 
-        theorem value_same(o: Op, x: Val(gives(o)), y: Val(gives(o)), p: Value::mk(gives(o), x) = Value::mk(gives(o), y)): x = y { Value::inj(gives(o), x, y, p) }
+        theorem value_same(
+            o: Op, x: Val(gives(o)), y: Val(gives(o)),
+            p: Value::mk(gives(o), x) = Value::mk(gives(o), y),
+        ): x = y {
+            Value::inj(gives(o), x, y, p)
+        }
 
-        theorem matches_are<R>(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), P: R → Sort, vars, ts: List<Ty>, c: Terms(vars, ts)): (ns: List<ℕ>) → (w: Vals(ts)) → HeldAll(g, ts)(ns, w) → (s: Found) → (then: Found → List<R>) → ((r: Found) → Matched(g, vars, ts, c, w, s, r) → AllOf(P, then(r))) → AllOf(P, Graph::matches(p, G, vars, ts, c)(ns, s, then)) {
+        theorem matches_are<R>(
+            p: Property, g, vals: Table<Value>, G: Graph(p),
+            h: Holds(p, g, vals, G),
+            P: R → Sort, vars, ts: List<Ty>, c: Terms(vars, ts),
+        ):
+            (ns: List<ℕ>)
+                → (w: Vals(ts))
+                → HeldAll(g, ts)(ns, w)
+                → (s: Found)
+                → (then: Found → List<R>)
+                → ((r: Found) → Matched(g, vars, ts, c, w, s, r) → AllOf(P, then(r)))
+                → AllOf(P, Graph::matches(p, G, vars, ts, c)(ns, s, then))
+        {
             match c {
                 none => λ ns w _ s then k => k(s, λ v i => (i, (Refl(), ()))),
                 var (t, ts, x, c) with (rest) => λ ns w a s then k => match ns {
@@ -328,19 +405,27 @@ namespace Native {
                                 let j := f(v, i);
                                 let b := bind_is(g, vars, t, x)(s, m, r, v, q, j.fst);
                                 (b.fst, (both_same(Value::inj(t, _, _, Option::some_inj(_, _, Eq::trans(b.snd, root_is(p, g, vals, G, h, n, _, a.fst)))), j.snd.fst), j.snd.snd))
-                            }))
+                            })),
                         };
                         go(_, Refl())
-                    }
+                    },
                 },
                 op(o, ts, xs, c) with (inside, rest) => λ ns w a s then k => match ns {
                     [] => (),
-                    [n, ..ns] => ways_are(g, P, o, Value::mk(gives(o), w.fst), _, λ args i => inside(args, i.vs, i.args, s, _, λ r f => rest(ns, w.snd, a.snd, r, then, λ e d => k(e, λ v j => {
-                        let y := d(v, j);
-                        let z := f(v, y.fst);
-                        (z.fst, (both_same(mapped(compute(o), z.snd.fst).trans(value_same(o, _, _, i.is).symm), y.snd.fst), ((z.snd.snd, carry(Fine(o), _, _, z.snd.fst, i.fine)), y.snd.snd)))
-                    }))), _)(forms_are(p, g, vals, G, h, Graph::root(p, G, n), _, root_is(p, g, vals, G, h, n, _, a.fst), _)(Refl()))
-                }
+                    [n, ..ns] => ways_are(
+                        g,
+                        P,
+                        o,
+                        Value::mk(gives(o), w.fst),
+                        _,
+                        λ args i => inside(args, i.vs, i.args, s, _, λ r f => rest(ns, w.snd, a.snd, r, then, λ e d => k(e, λ v j => {
+                            let y := d(v, j);
+                            let z := f(v, y.fst);
+                            (z.fst, (both_same(mapped(compute(o), z.snd.fst).trans(value_same(o, _, _, i.is).symm), y.snd.fst), ((z.snd.snd, carry(Fine(o), _, _, z.snd.fst, i.fine)), y.snd.snd)))
+                        }))),
+                        _,
+                    )(forms_are(p, g, vals, G, h, Graph::root(p, G, n), _, root_is(p, g, vals, G, h, n, _, a.fst), _)(Refl())),
+                },
             }
         }
     }

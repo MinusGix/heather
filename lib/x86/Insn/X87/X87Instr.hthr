@@ -46,7 +46,9 @@ namespace X87Instr {
 
     // A denormal is pushed even if its exception is unmasked, except under `denormalLoadStops`. SDM
     // 2 FLD.
-    fn pushLoaded(x: Bits(80)) → Sem(Unit) { Sem::unlessShownIf(Choice::denormalLoadStops, (<- Stack::x87).stopped([FloatException::denormal]), Stack::pushSt(x)) }
+    fn pushLoaded(x: Bits(80)) → Sem(Unit) {
+        Sem::unlessShownIf(Choice::denormalLoadStops, (<- Stack::x87).stopped([FloatException::denormal]), Stack::pushSt(x))
+    }
 
     fn popTwice → Sem(Unit) {
         <- Stack::popSt;
@@ -64,7 +66,7 @@ namespace X87Cond {
             notBelow => Cond::aboveOrEqual,
             notEqual => Cond::notEqual,
             notBelowOrEqual => Cond::above,
-            notUnordered => Cond::parityOdd
+            notUnordered => Cond::parityOdd,
         }
     }
 }
@@ -75,8 +77,9 @@ namespace X87Numeric {
     // FCOMPP FUCOMPP
     fn exec_match(cond: X87Cond, x, y: Option<Bits(80)>) → Sem(Unit) {
         match (x, y) {
-            (Some(x), Some(y)) => { Stack::writeSt(X87::st0, if Cond::holds((<- Sem::regs).flags, cond.toCond()) { y } else { x }) },
-            (_, _) => Stack::writeSt(X87::st0, Extended::indefinite)
+            (Some(x), Some(y)) =>
+                { Stack::writeSt(X87::st0, if Cond::holds((<- Sem::regs).flags, cond.toCond()) { y } else { x }) },
+            (_, _) => Stack::writeSt(X87::st0, Extended::indefinite),
         }
     }
 
@@ -114,24 +117,30 @@ namespace X87Numeric {
                 <- op.run(dst, (<- Stack::valueSt(X87::st0)));
                 after.run()
             },
-            fcom(src, after) => Arithmetic::compareTop(CompareKind::signaling, src.value(), after.run(), Arithmetic::setCodes),
-            fucom(src, after) => Arithmetic::compareTop(CompareKind::quiet, Stack::valueSt(src), after.run(), Arithmetic::setCodes),
-            fcompp(kind) => Arithmetic::compareTop(kind, Stack::valueSt(X87::st1), X87Instr::popTwice, Arithmetic::setCodes),
+            fcom(src, after) =>
+                Arithmetic::compareTop(CompareKind::signaling, src.value(), after.run(), Arithmetic::setCodes),
+            fucom(src, after) =>
+                Arithmetic::compareTop(CompareKind::quiet, Stack::valueSt(src), after.run(), Arithmetic::setCodes),
+            fcompp(kind) =>
+                Arithmetic::compareTop(kind, Stack::valueSt(X87::st1), X87Instr::popTwice, Arithmetic::setCodes),
             fcomi(kind, src, after) => { // FCOMI FUCOMI
                 <- X87Instr::clearOtherFlags;
                 Arithmetic::compareTop(kind, Stack::valueSt(src), after.run(), λ zf pf cf => Registers::setFlags(λ f => f with { zf = zf, pf = pf, cf = cf }))
             },
-            ftst => Arithmetic::compareTop(CompareKind::signaling, Sem::pure(X87Value::number(FloatValue::finite(false, 0), false)), Sem::pure(()), Arithmetic::setCodes),
+            ftst =>
+                Arithmetic::compareTop(CompareKind::signaling, Sem::pure(X87Value::number(FloatValue::finite(false, 0), false)), Sem::pure(()), Arithmetic::setCodes),
             fxam => Arithmetic::execFxam,
             fprem(op) => Arithmetic::adjustTop(X87Value::isInfinite, op.remainder()),
             fscale => Arithmetic::adjustTop(X87Value::isZero, λ x y => Sem::pure(Extended::scale(x, y))),
             fabs => Arithmetic::changeSign(λ _ => false),
             fchs => Arithmetic::changeSign(λ s => ! s),
             fsqrt => {
-                let root: FloatValue → FloatValue → Sem(ExactResult) := λ x _ => Sem::pure(Ieee::sqrt(Extended::format, x));
+                let root: FloatValue → FloatValue → Sem(ExactResult) :=
+                    λ x _ => Sem::pure(Ieee::sqrt(Extended::format, x));
                 Arithmetic::computeInto(X87::st0, (<- Stack::chosenPrecision), root, (<- Stack::valueSt(X87::st0)))
             },
-            frndint => { Arithmetic::computeInto(X87::st0, (<- Stack::fullPrecision), λ x _ => Arithmetic::roundToWhole(x), (<- Stack::valueSt(X87::st0))) },
+            frndint =>
+                { Arithmetic::computeInto(X87::st0, (<- Stack::fullPrecision), λ x _ => Arithmetic::roundToWhole(x), (<- Stack::valueSt(X87::st0))) },
             fxtract => {
                 let x <- Stack::beforePush(X87Value::unsupported, Stack::valueSt(X87::st0));
                 <- Stack::writeSt(X87::st0, (<- Stack::computeOne(Extended::exponent, x)));
@@ -148,7 +157,7 @@ namespace X87Numeric {
             },
             fincstp => Stack::moveTop(bv(1, 3)),
             fdecstp => Stack::moveTop(bv(1, 3).neg()),
-            fnop => Sem::pure(())
+            fnop => Sem::pure(()),
         }
     }
 
@@ -157,10 +166,11 @@ namespace X87Numeric {
         match x {
             fcmov(_, _) => Sem::pure(()),
             fnop => Sem::pure(()),
-            fcomi(_, _, _) => { Sem::whenShownIf(Choice::fcomiClearsC1, (<- Stack::x87).status.c1, Stack::setC1(false)) },
+            fcomi(_, _, _) =>
+                { Sem::whenShownIf(Choice::fcomiClearsC1, (<- Stack::x87).status.c1, Stack::setC1(false)) },
             fprem(_) => Stack::setX87Status(λ s => s with { c1 = false, c2 = false }),
             trigonometric(_) => Stack::setX87Status(λ s => s with { c1 = false, c2 = false }),
-            _ => Stack::setC1(false)
+            _ => Stack::setC1(false),
         }
     }
 }
@@ -183,7 +193,7 @@ namespace X87Numeric {
             trigonometric(_) => X87Instr::mayUndefine(Stack::undefineC3C0),
             ffree(_, _) => X87Instr::mayUndefine(Stack::undefineAllCodes),
             fnop => X87Instr::mayUndefine(Stack::undefineAllCodes),
-            _ => X87Instr::mayUndefine(Stack::undefineC3C2C0)
+            _ => X87Instr::mayUndefine(Stack::undefineC3C2C0),
         }
     }
 
@@ -199,7 +209,7 @@ namespace X87Numeric {
             fst(_) => Stack::storeStops,
             fstp(_) => Stack::storeStops,
             fisttp(_, _) => Stack::storeStops,
-            _ => Stack::operandStops
+            _ => Stack::operandStops,
         }
     }
 
@@ -241,7 +251,7 @@ namespace X87Numeric {
             fpatan => None,
             fincstp => None,
             fdecstp => None,
-            fnop => None
+            fnop => None,
         }
     }
 }
@@ -260,7 +270,7 @@ namespace X87Instr {
             None => Sem::whenShown(Choice::dataPointerLost, {
                 let x <- Sem::anyBits(80);
                 Stack::setX87(λ f => f with { lastData = Bits::zext(64, x), lastDs = x.slice(64, 16) })
-            })
+            }),
         }
     }
 
@@ -288,7 +298,7 @@ namespace X87Instr {
             fnclex => false,
             feni => false,
             fdisi => false,
-            fsetpm => false
+            fsetpm => false,
         }
     }
 
@@ -338,7 +348,7 @@ namespace X87Instr {
             fwait => Sem::pure(()),
             feni => Sem::pure(()),
             fdisi => Sem::pure(()),
-            fsetpm => Sem::pure(())
+            fsetpm => Sem::pure(()),
         }
     }
 

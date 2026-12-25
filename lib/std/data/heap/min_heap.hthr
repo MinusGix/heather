@@ -41,7 +41,7 @@ namespace MinHeap<A: Compare> {
         }
     }
 
-    fn insert(h: MinHeap<A>, x: A) → MinHeap<A> { (single(x)).merge(h) }
+    fn insert(h: MinHeap<A>, x: A) → MinHeap<A> { single(x).merge(h) }
 
     fn first(h: MinHeap<A>) → Option<A> { h.tree.top() }
 
@@ -62,7 +62,7 @@ namespace MinHeap<A: Compare> {
 fn MinHeap::of<A: Compare>(xs: List<A>) → MinHeap<A> {
     match xs {
         [] => MinHeap::empty,
-        [x, .._] with (rest) => rest.insert(x)
+        [x, .._] with (rest) => rest.insert(x),
     }
 }
 
@@ -87,15 +87,19 @@ fn MinHeap::in_order<A: Compare>(h: MinHeap<A>) → List<A> { MinHeap::take(h.si
 namespace MinHeap<A: Compare> {
     theorem items_empty: (empty<A>).items() = Multiset::empty { Refl() }
 
-    theorem items_single(x: A): (single(x)).items() = Multiset::single(x) { Multiset::ext(λ a => Eq::trans(HeapTree::count_node(1, x, HeapTree::leaf, HeapTree::leaf, a), by ground(Multiset::count_single(x, a)))) }
+    theorem items_single(x: A): single(x).items() = Multiset::single(x) {
+        Multiset::ext(λ a => Eq::trans(HeapTree::count_node(1, x, HeapTree::leaf, HeapTree::leaf, a), by ground(Multiset::count_single(x, a))))
+    }
 
     theorem items_merge(h, k: MinHeap<A>): h.merge(k).items() = h.items() + k.items() {
         Multiset::ext(λ a => HeapTree::count_merge(h.tree, k.tree, a).trans(Multiset::count_add(h.items(), k.items(), a).symm))
     }
 
-    theorem items_insert(h: MinHeap<A>, x: A): h.insert(x).items() = Multiset::single(x) + h.items() { Eq::trans(items_merge(single(x), h), by rw(items_single(x))) }
+    theorem items_insert(h: MinHeap<A>, x: A): h.insert(x).items() = Multiset::single(x) + h.items() {
+        Eq::trans(items_merge(single(x), h), by rw(items_single(x)))
+    }
 
-    theorem items_of(xs: List<A>): (of(xs)).items() = Multiset::of(xs) {
+    theorem items_of(xs: List<A>): of(xs).items() = Multiset::of(xs) {
         match xs {
             [] => Refl(),
             [x, ..t] with (ih) => Eq::trans(items_insert(of(t), x), by rw(ih, Multiset::of_cons(x, t))),
@@ -107,20 +111,33 @@ namespace MinHeap<A: Compare> {
 
 // The first item is the smallest, and the rest is the rest.
 namespace MinHeap<A: Compare> {
-    theorem first_none({ h: MinHeap<A> }, none: h.first() = None): h.items() = Multiset::empty { HeapTree::items_of_none(none) }
+    theorem first_none({ h: MinHeap<A> }, none: h.first() = None): h.items() = Multiset::empty {
+        HeapTree::items_of_none(none)
+    }
 
-    theorem items_rest({ h: MinHeap<A> }, { x: A }, first: h.first() = Some(x)): h.items() = Multiset::single(x) + h.rest().items() {
-        have parts: (∀ a: A, h.items().count(a) = (if a = x { 1 } else { 0 }) + h.rest().items().count(a)) := λ a => HeapTree::count_rest(first, a);
+    theorem items_rest(
+        { h: MinHeap<A> }, { x: A },
+        first: h.first() = Some(x),
+    ): h.items() = Multiset::single(x) + h.rest().items() {
+        have parts: (∀ a: A, h.items().count(a) = (if a = x { 1 } else { 0 }) + h.rest().items().count(a)) :=
+            λ a => HeapTree::count_rest(first, a);
         Multiset::ext(λ a => {
             rw(Multiset::count_add(Multiset::single(x), h.rest().items(), a), Multiset::count_single(x, a));
             parts(a)
         })
     }
 
-    theorem size_rest({ h: MinHeap<A> }, { x: A }, first: h.first() = Some(x)): h.size() = h.rest().size() + 1 { HeapTree::size_rest(t := h.tree, first) }
+    theorem size_rest({ h: MinHeap<A> }, { x: A }, first: h.first() = Some(x)): h.size() = h.rest().size() + 1 {
+        HeapTree::size_rest(t := h.tree, first)
+    }
 
-    theorem first_least({ h: MinHeap<A> }, { x: A }, first: h.first() = Some(x), a: A, there: 0 < h.items().count(a)): x <= a {
-        Squash::recover_with(squash_map(h.ordered, λ o => HeapTree::top_least(t := h.tree, o, first, a, there)), (A.le_decide(x, a)).dec)
+    theorem first_least(
+        { h: MinHeap<A> }, { x: A },
+        first: h.first() = Some(x),
+        a: A,
+        there: 0 < h.items().count(a),
+    ): x <= a {
+        Squash::recover_with(squash_map(h.ordered, λ o => HeapTree::top_least(t := h.tree, o, first, a, there)), A.le_decide(x, a).dec)
     }
 
     theorem has_first({ h: MinHeap<A> }, { x: A }, first: h.first() = Some(x)): 0 < h.items().count(x) {
@@ -133,7 +150,9 @@ namespace MinHeap<A: Compare> {
 namespace MinHeap<A: Compare> {
     theorem take_succ(n: ℕ, h: MinHeap<A>): take(Succ(n), h) = h.first().before(take(n, h.rest())) { Refl() }
 
-    theorem take_sorts(n: ℕ, h: MinHeap<A>, enough: h.size() <= n): Sorted(take(n, h)) ∧ (∀ a: A, (take(n, h)).count(a) = h.items().count(a)) {
+    theorem take_sorts(n: ℕ, h: MinHeap<A>, enough: h.size() <= n):
+        Sorted(take(n, h)) ∧ (∀ a: A, take(n, h).count(a) = h.items().count(a))
+    {
         match n generalizing (h, enough) {
             0 => match Option::cases(h.first()) {
                 Inl(none) => ⟨Triv, λ a => by rw(first_none(none))⟩,
@@ -152,14 +171,21 @@ namespace MinHeap<A: Compare> {
                     rw(size_rest(first)) in enough;
                     let ⟨sorted, same⟩ := ih(h.rest(), by omega);
                     rw(take_succ(m, h), first);
-                    ⟨⟨λ y there => first_least(first, y, {
-                        have more: 0 < h.rest().items().count(y) := by ground(same(y), (List::mem_iff_count(take(m, h.rest()), y)).mp(there));
-                        rw(items_rest(first), Multiset::count_add(Multiset::single(x), h.rest().items(), y));
-                        by omega
-                    }), sorted⟩, λ a => {
-                        rw(items_rest(first), Multiset::count_add(Multiset::single(x), h.rest().items(), a), Multiset::count_single(x, a), -same(a));
-                        Refl()
-                    }⟩
+                    ⟨
+                        ⟨
+                            λ y there => first_least(first, y, {
+                                have more: 0 < h.rest().items().count(y) :=
+                                    by ground(same(y), List::mem_iff_count(take(m, h.rest()), y).mp(there));
+                                rw(items_rest(first), Multiset::count_add(Multiset::single(x), h.rest().items(), y));
+                                by omega
+                            }),
+                            sorted,
+                        ⟩,
+                        λ a => {
+                            rw(items_rest(first), Multiset::count_add(Multiset::single(x), h.rest().items(), a), Multiset::count_single(x, a), -same(a));
+                            Refl()
+                        },
+                    ⟩
                 },
             },
         }
@@ -172,6 +198,6 @@ namespace MinHeap<A: Compare> {
 }
 
 // So a heap sorts a list.
-theorem MinHeap::in_order_of<A: Compare>(xs: List<A>): (MinHeap::of(xs)).in_order() = xs.sort() {
+theorem MinHeap::in_order_of<A: Compare>(xs: List<A>): MinHeap::of(xs).in_order() = xs.sort() {
     Eq::trans(MinHeap::in_order_sorts(MinHeap::of(xs)), by rw(MinHeap::items_of(xs)))
 }

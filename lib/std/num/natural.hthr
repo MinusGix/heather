@@ -48,12 +48,13 @@ namespace Natural<N: Natural> {
     // Numbers are compared as numbers in ℕ, and `xs[i]` is the element at that place.
     instance Operator::Order<N> {
         lt := λ x y => x.toNat() < y.toNat(),
-        le := λ x y => x.toNat() <= y.toNat()
+        le := λ x y => x.toNat() <= y.toNat(),
     }
 
     instance Operator::Position<N> { position := λ x => x.toNat() }
 
     // ## What `omega` knows
+
     theorem small_known: N.limit = 0 ∨ 256 <= N.limit { N.small }
 
     // What a remainder by the limit is.
@@ -71,7 +72,7 @@ namespace Natural<N: Natural> {
         }
     }
 
-    theorem of_known(n: ℕ): (N.of(n)).toNat() = n ∨ (0 < N.limit ∧ N.limit <= n) {
+    theorem of_known(n: ℕ): N.of(n).toNat() = n ∨ (0 < N.limit ∧ N.limit <= n) {
         rw(N.toNat_of(n));
         N.unwrapped(n)
     }
@@ -80,7 +81,7 @@ namespace Natural<N: Natural> {
         match lt_or_ge(0, N.limit) {
             Inr(none) => Inl(by omega),
             Inl(pos) => {
-                have low: (N.of(x.toNat())).toNat() < N.limit := {
+                have low: N.of(x.toNat()).toNat() < N.limit := {
                     rw(N.toNat_of(x.toNat()));
                     mod_lt(_, _, pos)
                 };
@@ -90,7 +91,9 @@ namespace Natural<N: Natural> {
         }
     }
 
-    theorem add_known(x, y: N): (x + y).toNat() = x.toNat() + y.toNat() ∨ (0 < N.limit ∧ N.limit <= x.toNat() + y.toNat()) {
+    theorem add_known(x, y: N):
+        (x + y).toNat() = x.toNat() + y.toNat() ∨ (0 < N.limit ∧ N.limit <= x.toNat() + y.toNat())
+    {
         rw(N.toNat_add(x, y));
         N.unwrapped(_)
     }
@@ -105,10 +108,14 @@ namespace Natural<N: Natural> {
         }
     }
 
-    theorem same({ x, y: N }, h: x.toNat() = y.toNat()): x = y { N.of_toNat(x).symm.trans(cong_fn(N.of, h).trans(N.of_toNat(y))) }
+    theorem same({ x, y: N }, h: x.toNat() = y.toNat()): x = y {
+        N.of_toNat(x).symm.trans(cong_fn(N.of, h).trans(N.of_toNat(y)))
+    }
 
     // A product and a quotient with a number that is written in the program, such as `x / 2`.
-    theorem scaled_known(x: N, k: ℕ): (N.of(k) * x).toNat() = k * x.toNat() ∨ (0 < N.limit ∧ (N.limit <= k ∨ N.limit <= k * x.toNat())) {
+    theorem scaled_known(x: N, k: ℕ):
+        (N.of(k) * x).toNat() = k * x.toNat() ∨ (0 < N.limit ∧ (N.limit <= k ∨ N.limit <= k * x.toNat()))
+    {
         match N.of_known(k) {
             Inr(high) => Inr(⟨high.left, Inl(high.right)⟩),
             Inl(is) => {
@@ -121,7 +128,11 @@ namespace Natural<N: Natural> {
         }
     }
 
-    theorem quotient_known(x: N, k: ℕ): k = 0 ∨ (0 < N.limit ∧ N.limit <= k) ∨ ((x / N.of(k)).toNat() * k <= x.toNat() ∧ x.toNat() < (x / N.of(k)).toNat() * k + k) {
+    theorem quotient_known(x: N, k: ℕ):
+        k = 0
+            ∨ (0 < N.limit ∧ N.limit <= k)
+            ∨ ((x / N.of(k)).toNat() * k <= x.toNat() ∧ x.toNat() < (x / N.of(k)).toNat() * k + k)
+    {
         match lt_or_ge(0, k) {
             Inr(none) => Inl(by omega),
             Inl(pos) => match N.of_known(k) {
@@ -136,7 +147,9 @@ namespace Natural<N: Natural> {
         }
     }
 
-    theorem remainder_known(x: N, k: ℕ): k = 0 ∨ (0 < N.limit ∧ N.limit <= k) ∨ ((x % N.of(k)).toNat() < k ∧ (x % N.of(k)).toNat() <= x.toNat()) {
+    theorem remainder_known(x: N, k: ℕ):
+        k = 0 ∨ (0 < N.limit ∧ N.limit <= k) ∨ ((x % N.of(k)).toNat() < k ∧ (x % N.of(k)).toNat() <= x.toNat())
+    {
         match lt_or_ge(0, k) {
             Inr(none) => Inl(by omega),
             Inl(pos) => match N.of_known(k) {
@@ -150,19 +163,20 @@ namespace Natural<N: Natural> {
     }
 
     // ## What fits
+
     // On words `omega` knows this by itself, and on ℕ the proof of `Fits<ℕ>(n)` is `()`.
-    theorem whole({ n: ℕ }, h: Fits<N>(n)): (N.of(n)).toNat() = n {
-        match (N.of_known(n), (N.fits_is(n)).mp(h)) {
+    theorem whole({ n: ℕ }, h: Fits<N>(n)): N.of(n).toNat() = n {
+        match (N.of_known(n), N.fits_is(n).mp(h)) {
             (Inl(same), _) => same,
             (Inr(high), Inl(none)) => by omega,
             (Inr(high), Inr(low)) => by omega,
         }
     }
 
-    theorem fits_itself(x: N): Fits<N>(x.toNat()) { (N.fits_is(_)).mpr(N.limit_known(x)) }
+    theorem fits_itself(x: N): Fits<N>(x.toNat()) { N.fits_is(_).mpr(N.limit_known(x)) }
 
     theorem fits_less({ m, n: ℕ }, h: Fits<N>(n), le: m <= n): Fits<N>(m) {
-        (N.fits_is(m)).mpr(match (N.fits_is(n)).mp(h) {
+        N.fits_is(m).mpr(match N.fits_is(n).mp(h) {
             Inl(none) => Inl(none),
             Inr(low) => Inr(by omega),
         })

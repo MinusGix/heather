@@ -18,7 +18,17 @@ fn apply_projections(n, first: ℕ, params: Ctx, major, branch: Expr) → Expr {
     }
 }
 
-fn struct_cases(env: ElabEnv, s: LocalScope, major, motive: Expr, arms: STerm, gens: List<List<ℕ>>, go: TermStep, base: ℕ, params: Ctx, count: ℕ) → Option<Expr> {
+fn struct_cases(
+    env: ElabEnv,
+    s: LocalScope,
+    major, motive: Expr,
+    arms: STerm,
+    gens: List<List<ℕ>>,
+    go: TermStep,
+    base: ℕ,
+    params: Ctx,
+    count: ℕ,
+) → Option<Expr> {
     let builder := Succ(base);
     match take_case(arms, constructor_name(env, builder), count, count, false) {
         None => None,

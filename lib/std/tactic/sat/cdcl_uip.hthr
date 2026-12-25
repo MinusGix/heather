@@ -2,12 +2,12 @@ import self::cdcl_watch;
 
 struct CDPoint {
     lit: ℕ,
-    reason: ℕ
+    reason: ℕ,
 }
 
 struct CDCut {
     lits: List<ℕ>,
-    hints: List<ℕ>
+    hints: List<ℕ>,
 }
 
 fn cd_level(levels: NatMap<ℕ>, l: ℕ) → ℕ { unwrap(levels(lit_var(l)), 0) }
@@ -76,7 +76,7 @@ struct CDUip {
     lit: ℕ,
     others: List<ℕ>,
     level: ℕ,
-    hints: List<ℕ>
+    hints: List<ℕ>,
 }
 
 fn uip_clause(u: CDUip) → List<ℕ> { [u.lit, ..u.others] }
@@ -90,7 +90,7 @@ inductive CDAnalysis {
 fn cd_target(rest: List<ℕ>, levels: NatMap<ℕ>) → ℕ {
     match rest {
         [] => 0,
-        [k, .._] => cd_level(levels, k)
+        [k, .._] => cd_level(levels, k),
     }
 }
 
@@ -123,4 +123,8 @@ fn cd_first_uip(w: CDWatch, levels: NatMap<ℕ>, depth: ℕ, trail, root: List<C
 
 theorem cut_empty(w: CDWatch, levels: NatMap<ℕ>, d: ℕ, q: CDCut): cd_cut([], w, levels, d, q) = Some(q) { Refl() }
 
-theorem missing_reason(levels: NatMap<ℕ>, d, id: ℕ, trail, root: List<CDPoint>): cd_first_uip(empty_watch(), levels, d, trail, root, id) = CDBadCut { Refl() }
+theorem missing_reason(levels: NatMap<ℕ>, d, id: ℕ, trail, root: List<CDPoint>):
+    cd_first_uip(empty_watch(), levels, d, trail, root, id) = CDBadCut
+{
+    Refl()
+}

@@ -10,7 +10,7 @@ inductive Regex {
     Range(lo, hi: ℕ),
     Seq(a, b: Regex),
     Alt(a, b: Regex),
-    Star(r: Regex)
+    Star(r: Regex),
 }
 
 namespace Regex {
@@ -39,7 +39,7 @@ namespace Regex {
     fn matches(r: Regex, w: List<ℕ>) → Bool decreases w.len() {
         match w {
             [] => r.nullable(),
-            [c, ..rest] => (r.deriv(c)).matches(rest),
+            [c, ..rest] => r.deriv(c).matches(rest),
         }
     }
 
@@ -55,4 +55,4 @@ namespace Regex {
     }
 }
 
-theorem try_it: (Regex::Seq(Regex::Range(97, 122), Regex::Star(Regex::Range(48, 57)))).matches([120, 49, 50]) { Refl() }
+theorem try_it: Regex::Seq(Regex::Range(97, 122), Regex::Star(Regex::Range(48, 57))).matches([120, 49, 50]) { Refl() }

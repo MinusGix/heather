@@ -18,5 +18,7 @@ namespace Encodable {
 namespace Instr {
     // Some bytes encode `i` on every processor with this dialect. A processor may also run instructions
     // whose only encodings depend on a choice.
-    fn Encodable(d: Dialect, i: Instr) → Sort { Sigma(λ(bytes: List<Byte>) => Encodable::decodeBytes(d, bytes) = Some(i)) }
+    fn Encodable(d: Dialect, i: Instr) → Sort {
+        Sigma(λ(bytes: List<Byte>) => Encodable::decodeBytes(d, bytes) = Some(i))
+    }
 }

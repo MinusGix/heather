@@ -11,10 +11,14 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 
 namespace TlbFlush {
-    fn whole(asids: Asids, globals: Bool, nested: NestedReach) → TlbFlush { TlbFlush(pages = None, tables = None, pcid = None, globals = globals, widePages = true, asids = asids, nested = nested) }
+    fn whole(asids: Asids, globals: Bool, nested: NestedReach) → TlbFlush {
+        TlbFlush(pages = None, tables = None, pcid = None, globals = globals, widePages = true, asids = asids, nested = nested)
+    }
 
     // Chips may keep a 4 MiB page, against the manual.
-    fn invvpidAddress(vpid: Bits(32), la: Bits(64)) → TlbFlush { TlbFlush(pages = Some([la]), tables = Some([la]), pcid = None, globals = true, widePages = false, asids = Asids::only(vpid), nested = NestedReach::guestTables) }
+    fn invvpidAddress(vpid: Bits(32), la: Bits(64)) → TlbFlush {
+        TlbFlush(pages = Some([la]), tables = Some([la]), pcid = None, globals = true, widePages = false, asids = Asids::only(vpid), nested = NestedReach::guestTables)
+    }
 
     fn invvpidContext(vpid: Bits(32)) → TlbFlush { whole(Asids::only(vpid), true, NestedReach::guestTables) }
 
@@ -31,5 +35,7 @@ namespace TlbFlush {
 
     fn asidKeepGlobals(asid: Bits(32)) → TlbFlush { whole(Asids::only(asid), false, NestedReach::guestTables) }
 
-    fn invlpga(asid: Bits(32), la: Bits(64), nested: NestedReach) → TlbFlush { TlbFlush(pages = Some([la]), tables = Some([la]), pcid = None, globals = true, widePages = true, asids = Asids::only(asid), nested = nested) }
+    fn invlpga(asid: Bits(32), la: Bits(64), nested: NestedReach) → TlbFlush {
+        TlbFlush(pages = Some([la]), tables = Some([la]), pcid = None, globals = true, widePages = true, asids = Asids::only(asid), nested = nested)
+    }
 }

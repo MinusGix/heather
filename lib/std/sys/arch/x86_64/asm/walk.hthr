@@ -28,10 +28,17 @@ fn walk_item_reduced(item: Asm, p: Prog) → WalkItem {
     }
 }
 
-fn walk_item(p: Prog, offset: ℕ) → Option<WalkItem> { walk_find(p, offset).map(λ(item: Asm) => walk_item_reduced(item, p)) }
+fn walk_item(p: Prog, offset: ℕ) → Option<WalkItem> {
+    walk_find(p, offset).map(λ(item: Asm) => walk_item_reduced(item, p))
+}
 
 theorem walk_at_start(name: ℕ, item: Asm): walk_find(At(Start, name, item), 0) = Some(item) { Refl() }
 
 theorem walk_ret: walk_item(Start.then(AsmRet), 0) = Some(WRet) { Refl() }
 
-theorem walk_skip_other(p: Prog, name: ℕ, item: Asm, offset: ℕ, h: same(prog_len(p), offset) = false): walk_find(At(p, name, item), offset) = walk_find(p, offset) { cong_fn(λ(b: Bool) => b.select(Some(item), walk_find(p, offset)), h) }
+theorem walk_skip_other(
+    p: Prog, name: ℕ, item: Asm, offset: ℕ,
+    h: same(prog_len(p), offset) = false,
+): walk_find(At(p, name, item), offset) = walk_find(p, offset) {
+    cong_fn(λ(b: Bool) => b.select(Some(item), walk_find(p, offset)), h)
+}

@@ -47,7 +47,7 @@ namespace Virt {
         match i {
             vmx(op) => op.exec(),
             svm(op) => op.exec(),
-            _ => { if (<- Sem::regs).virt.isBare() { Virt::onSvmHost(i) } else { VmxRoot::dispatch(i) } }
+            _ => { if (<- Sem::regs).virt.isBare() { Virt::onSvmHost(i) } else { VmxRoot::dispatch(i) } },
         }
     }
 
@@ -64,7 +64,7 @@ namespace Virt {
     fn runFetched(start: Regs, y: Option<Instr>) → Sem(Unit) {
         match y {
             None => Sem::lift(Prog::exit(Exit::resume)),
-            Some(i) => Instr::runWithTrapsAs(start, i, run(i))
+            Some(i) => Instr::runWithTrapsAs(start, i, run(i)),
         }
     }
 
@@ -88,7 +88,7 @@ namespace Virt {
                 <- Delivery::afterHiddenExit;
                 Virt::arrive(stopped, x)
             }),
-            accepted(e, stopped) => Virt::started(stopped, Virt::delivering(run(EntryPoint::accepted(e, stopped))))
+            accepted(e, stopped) => Virt::started(stopped, Virt::delivering(run(EntryPoint::accepted(e, stopped)))),
         }
     }
 }

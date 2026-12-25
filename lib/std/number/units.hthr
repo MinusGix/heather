@@ -28,7 +28,9 @@ namespace Invertible {
 
     theorem inverse({ n: ℕ }, { x: Mod(n) }, h: Invertible(x)): Invertible(h.witness) { ⟨x, by ring(h.proof)⟩ }
 
-    theorem cancel({ n: ℕ }, { x, y, z: Mod(n) }, h: Invertible(x), same: x * y = x * z): y = z { by ring(h.proof, same) }
+    theorem cancel({ n: ℕ }, { x, y, z: Mod(n) }, h: Invertible(x), same: x * y = x * z): y = z {
+        by ring(h.proof, same)
+    }
 
     // A common divisor of `a` and `n` divides `a * b - n * k = 1`.
     theorem coprime({ a, n: ℕ }, h: Invertible((↑a: Mod(n)))): Coprime(a, n) {

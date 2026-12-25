@@ -46,68 +46,109 @@ import self::sequence;
 namespace Native {
     // After word `k` of a sequence, which is the word before `m` in the routine, the words have
     // the values `xs`, whatever happens to the words from `m` on.
-    fn SoFar(x: Arg, n, k, m: ℕ, xs: ℕ → Bits(64), s: Mach) → Sort { (at': ℕ → Bits(64)) → Below(m, s.at, at') → ∀ i <= k, arg_value(Mach::mk(at', s.mem), placed_arg(x, n, Arg::at_(i))) = xs(i) }
+    fn SoFar(x: Arg, n, k, m: ℕ, xs: ℕ → Bits(64), s: Mach) → Sort {
+        (at': ℕ → Bits(64)) → Below(m, s.at, at') → ∀ i <= k, arg_value(Mach::mk(at', s.mem), placed_arg(x, n, Arg::at_(i))) = xs(i)
+    }
 
     theorem le_of_succ(i, k: ℕ, h: Succ(i) <= Succ(k)): i <= k { by omega }
 
-    theorem arg_agrees(x: Arg, n, k: ℕ, xs: ℕ → Bits(64), s: Mach, h: ∀ i <= k, arg_value(s, placed_arg(x, n, Arg::at_(i))) = xs(i), a: Arg, g: arg_below(a, Succ(k))): arg_value(s, placed_arg(x, n, a)) = arg_value(Mach::mk(xs, s.mem), a) {
+    theorem arg_agrees(
+        x: Arg, n, k: ℕ, xs: ℕ → Bits(64), s: Mach,
+        h: ∀ i <= k, arg_value(s, placed_arg(x, n, Arg::at_(i))) = xs(i),
+        a: Arg,
+        g: arg_below(a, Succ(k)),
+    ): arg_value(s, placed_arg(x, n, a)) = arg_value(Mach::mk(xs, s.mem), a) {
         match a {
             at_(i) => h(i, le_of_succ(i, k, le_of_leb(_, _, g))),
-            imm(c) => Refl()
+            imm(c) => Refl(),
         }
     }
 
-    theorem args_agree(x: Arg, n, k: ℕ, xs: ℕ → Bits(64), s: Mach, h: ∀ i <= k, arg_value(s, placed_arg(x, n, Arg::at_(i))) = xs(i), args: List<Arg>, g: all_below(args, Succ(k))): Agree(args, λ j => placed_arg(x, n, nth_arg(args)(j)), Mach::mk(xs, s.mem), s) {
+    theorem args_agree(
+        x: Arg, n, k: ℕ, xs: ℕ → Bits(64), s: Mach,
+        h: ∀ i <= k, arg_value(s, placed_arg(x, n, Arg::at_(i))) = xs(i),
+        args: List<Arg>,
+        g: all_below(args, Succ(k)),
+    ): Agree(args, λ j => placed_arg(x, n, nth_arg(args)(j)), Mach::mk(xs, s.mem), s) {
         match args {
             [] => (),
             [a, ..args] with (ih) => {
                 let b := both_true(_, _, g);
                 (arg_agrees(x, n, k, xs, s, h, a, b.fst), ih(b.snd))
-            }
+            },
         }
     }
 
     theorem up_to_next(i, k: ℕ, h: i <= Succ(k)): i <= k ∨ i = Succ(k) {
         match below_or_ge(k, i) {
             Inl(is_past) => Inr(by omega),
-            Inr(is_low) => Inl(is_low)
+            Inr(is_low) => Inl(is_low),
         }
     }
 
     theorem next_place(n, k, m: ℕ, h: m = n + k): Succ(m) = n + Succ(k) { by omega }
 
-    theorem memory_unused({ own: Rights }, f: Frame(own), o: WordOp, at_: ℕ → Arg, s: Mach, h: no_memory(o)): OpMem(f, op_with(o, at_), s) {
+    theorem memory_unused(
+        { own: Rights }, f: Frame(own), o: WordOp, at_: ℕ → Arg, s: Mach,
+        h: no_memory(o),
+    ): OpMem(f, op_with(o, at_), s) {
         match o {
             load(_, _) => impossible_ft(h),
-            _ => ()
+            _ => (),
         }
     }
 
-    theorem one_further(x: Arg, n, k, m: ℕ, xs: ℕ → Bits(64), s: Mach, place: m = n + k, h: SoFar(x, n, k, m, xs, s), v: Bits(64)): SoFar(x, n, Succ(k), Succ(m), put(xs, Succ(k), v), s.set(m, v)) {
+    theorem one_further(
+        x: Arg, n, k, m: ℕ, xs: ℕ → Bits(64), s: Mach,
+        place: m = n + k,
+        h: SoFar(x, n, k, m, xs, s),
+        v: Bits(64),
+    ): SoFar(x, n, Succ(k), Succ(m), put(xs, Succ(k), v), s.set(m, v)) {
         λ at' below i le => match up_to_next(i, k, le) {
-            Inl(is_low) => Eq::trans(h(at', λ j small => below(j, by omega).trans(put_other(s.at, m, j, v, above(j, m, small))), i, is_low), put_other(xs, Succ(k), i, v, λ e => by omega)),
-            Inr(e) => eq_subst_l(λ(i: ℕ) => arg_value(Mach::mk(at', s.mem), placed_arg(x, n, Arg::at_(i))) = put(xs, Succ(k), v)(i), e, Eq::trans(map_eq(at', _, _, place), Eq::trans(below(m, by omega), Eq::trans(put_same(s.at, m, v), put_same(xs, Succ(k), v)))))
+            Inl(is_low) =>
+                Eq::trans(h(at', λ j small => below(j, by omega).trans(put_other(s.at, m, j, v, above(j, m, small))), i, is_low), put_other(xs, Succ(k), i, v, λ e => by omega)),
+            Inr(e) =>
+                eq_subst_l(λ(i: ℕ) => arg_value(Mach::mk(at', s.mem), placed_arg(x, n, Arg::at_(i))) = put(xs, Succ(k), v)(i), e, Eq::trans(map_eq(at', _, _, place), Eq::trans(below(m, by omega), Eq::trans(put_same(s.at, m, v), put_same(xs, Succ(k), v))))),
         }
     }
 
-    theorem one_ran({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, o: WordOp, s: Mach, mem: OpMem(f, o, s)): Ran(own, f, may, A, who, next, n, [WordIns::def(n, o)], Succ(n), [], s) { Ran::mk((mem, ()), by omega, λ k low => put_other(s.at, n, k, op_value(o, s), above(k, n, low)), wrote_none(A, who, next, [], s.mem)) }
+    theorem one_ran(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        o: WordOp, s: Mach,
+        mem: OpMem(f, o, s),
+    ): Ran(own, f, may, A, who, next, n, [WordIns::def(n, o)], Succ(n), [], s) {
+        Ran::mk((mem, ()), by omega, λ k low => put_other(s.at, n, k, op_value(o, s), above(k, n, low)), wrote_none(A, who, next, [], s.mem))
+    }
 
     struct SequenceRight(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, x: Arg, n: ℕ, os: List<WordOp>, k, m: ℕ, xs: ℕ → Bits(64), s: Mach) {
         ran: Ran(own, f, may, A, who, next, m, sequence(x, n, os)(m), past(os)(m), [], s),
-        has: SoFar(x, n, past(os)(k), past(os)(m), outcomes(s.mem, os)(k)(xs), run_all(sequence(x, n, os)(m))(s))
+        has: SoFar(x, n, past(os)(k), past(os)(m), outcomes(s.mem, os)(k)(xs), run_all(sequence(x, n, os)(m))(s)),
     }
 
-    theorem sequence_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, x: Arg, n: ℕ, os: List<WordOp>): (k, m: ℕ) → (xs: ℕ → Bits(64)) → (s: Mach) → m = n + k → in_order(os)(k) = true → SoFar(x, n, k, m, xs, s) → SequenceRight(own, f, may, A, who, next, x, n, os, k, m, xs, s) {
+    theorem sequence_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, x: Arg, n: ℕ,
+        os: List<WordOp>,
+    ):
+        (k, m: ℕ)
+            → (xs: ℕ → Bits(64))
+            → (s: Mach)
+            → m = n + k
+            → in_order(os)(k) = true
+            → SoFar(x, n, k, m, xs, s)
+            → SequenceRight(own, f, may, A, who, next, x, n, os, k, m, xs, s)
+    {
         match os {
             [] => λ k m xs s place ok h => SequenceRight::mk(ran_nothing(A, who, next, m, s), h),
             [o, ..os] with (ih) => λ k m xs s place ok h => {
                 let b := both_true(_, _, ok);
                 let c := both_true(_, _, b.fst);
-                have value: op_value(placed_op(x, n, o), s) = op_value(o, Mach::mk(xs, s.mem)) := op_same(o, _, Mach::mk(xs, s.mem), s, Refl(), args_agree(x, n, k, xs, s, h(s.at, λ _ _ => Refl()), op_args(o), c.snd));
-                have now: SoFar(x, n, Succ(k), Succ(m), put(xs, Succ(k), op_value(o, Mach::mk(xs, s.mem))), s.set(m, op_value(placed_op(x, n, o), s))) := eq_subst_l(λ(v: Bits(64)) => SoFar(x, n, Succ(k), Succ(m), put(xs, Succ(k), op_value(o, Mach::mk(xs, s.mem))), s.set(m, v)), value, one_further(x, n, k, m, xs, s, place, h, _));
+                have value: op_value(placed_op(x, n, o), s) = op_value(o, Mach::mk(xs, s.mem)) :=
+                    op_same(o, _, Mach::mk(xs, s.mem), s, Refl(), args_agree(x, n, k, xs, s, h(s.at, λ _ _ => Refl()), op_args(o), c.snd));
+                have now: SoFar(x, n, Succ(k), Succ(m), put(xs, Succ(k), op_value(o, Mach::mk(xs, s.mem))), s.set(m, op_value(placed_op(x, n, o), s))) :=
+                    eq_subst_l(λ(v: Bits(64)) => SoFar(x, n, Succ(k), Succ(m), put(xs, Succ(k), op_value(o, Mach::mk(xs, s.mem))), s.set(m, v)), value, one_further(x, n, k, m, xs, s, place, h, _));
                 let rest := ih(Succ(k), Succ(m), _, _, next_place(n, k, m, place), b.snd, now);
                 SequenceRight::mk(ran_then(one_ran(A, who, next, m, placed_op(x, n, o), s, memory_unused(f, o, _, s, c.fst)), rest.ran), rest.has)
-            }
+            },
         }
     }
 }

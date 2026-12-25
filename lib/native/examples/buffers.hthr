@@ -46,7 +46,7 @@ fn lower_bound::native → Native(lower_bound) { by read }
 inductive Order {
     less,
     same,
-    more
+    more,
 }
 
 fn compare(a, b: u8) → Order { if a < b { Order::less } else { if b < a { Order::more } else { Order::same } } }

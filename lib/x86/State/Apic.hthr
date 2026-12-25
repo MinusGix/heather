@@ -17,20 +17,20 @@ import x86::Std::Nat;
 // The sender of a `level` interrupt is told when software ends it.
 inductive Trigger {
     edge,
-    level
+    level,
 }
 
 namespace Trigger {
     fn position(x: Trigger) → ℕ {
         match x {
             edge => 0,
-            level => 1
+            level => 1,
         }
     }
 }
 
 instance DecidableEq<Trigger> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 inductive ApicSignal {
@@ -45,7 +45,7 @@ inductive ApicSignal {
     // The timer's pending interrupt, if any, is requested.
     timer,
     // Asks an AMD guest to look at its virtual controller. APM 2 15.29.8.2.
-    doorbell
+    doorbell,
 }
 
 namespace ApicSignal {
@@ -58,13 +58,13 @@ namespace ApicSignal {
             (sipi(x0), sipi(y0)) => beq(x0, y0),
             (timer, timer) => true,
             (doorbell, doorbell) => true,
-            (_, _) => false
+            (_, _) => false,
         }
     }
 }
 
 instance DecidableEq<ApicSignal> {
-    beq := ApicSignal::same
+    beq := ApicSignal::same,
 }
 
 namespace ApicSignal {
@@ -77,7 +77,7 @@ namespace ApicSignal {
             extInt(_) => false,
             nmi(_) => false,
             timer => false,
-            doorbell => false
+            doorbell => false,
         }
     }
 }
@@ -87,7 +87,7 @@ inductive Destination {
     // A group of 16 processors, and a set of its members.
     cluster(logical: Bits(32)),
     all,
-    allBut(apicId: Bits(32))
+    allBut(apicId: Bits(32)),
 }
 
 namespace Apic {
@@ -101,32 +101,32 @@ namespace Destination {
             one(i) => beq(i, apicId),
             cluster(d) => beq(d.slice(16, 16), apicId.slice(4, 16)) && d.bit(apicId.field(0, 4)),
             all => true,
-            allBut(i) => bne(i, apicId)
+            allBut(i) => bne(i, apicId),
         }
     }
 }
 
 record ApicMessage {
     signal: ApicSignal,
-    dest: Destination
+    dest: Destination,
 }
 
 inductive Countdown {
     counting(periodic: Bool, initial, current: Bits(32)),
-    deadline(time: Bits(64))
+    deadline(time: Bits(64)),
 }
 
 record Timer {
     countdown: Countdown,
     vector: Bits(8),
-    masked: Bool
+    masked: Bool,
 }
 
 // Intel's timer that makes a guest exit, set by the processor's clock. SDM 3C 28.5.1.
 inductive PreemptionTimer {
     stopped,
     expired,
-    due(time: ℕ)
+    due(time: ℕ),
 }
 
 namespace PreemptionTimer {
@@ -135,19 +135,19 @@ namespace PreemptionTimer {
             (stopped, stopped) => true,
             (expired, expired) => true,
             (due(x0), due(y0)) => beq(x0, y0),
-            (_, _) => false
+            (_, _) => false,
         }
     }
 }
 
 instance DecidableEq<PreemptionTimer> {
-    beq := PreemptionTimer::same
+    beq := PreemptionTimer::same,
 }
 
 // The timers of a processor. Each takes its own steps.
 inductive TimerKind {
     apic,
-    preemption
+    preemption,
 }
 
 // Sources of interrupts next to the processor. They act as devices.
@@ -160,7 +160,7 @@ inductive LvtSource {
     // Intel: hardware errors that were corrected.
     cmci,
     // AMD: further sources.
-    extended(n: Bits(3))
+    extended(n: Bits(3)),
 }
 
 namespace LvtSource {
@@ -173,13 +173,13 @@ namespace LvtSource {
             (error, error) => true,
             (cmci, cmci) => true,
             (extended(x0), extended(y0)) => beq(x0, y0),
-            (_, _) => false
+            (_, _) => false,
         }
     }
 }
 
 instance DecidableEq<LvtSource> {
-    beq := LvtSource::same
+    beq := LvtSource::same,
 }
 
 inductive DeliveryMode {
@@ -190,7 +190,7 @@ inductive DeliveryMode {
     nmi,
     init,
     sipi,
-    extInt
+    extInt,
 }
 
 namespace DeliveryMode {
@@ -203,18 +203,20 @@ namespace DeliveryMode {
             nmi => 4,
             init => 5,
             sipi => 6,
-            extInt => 7
+            extInt => 7,
         }
     }
 }
 
 instance DecidableEq<DeliveryMode> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace DeliveryMode {
     // Bits 8 to 10 of a command or of the entry for a source.
-    fn of({ n: ℕ }, x: Bits(n)) → DeliveryMode { [DeliveryMode::fixed, DeliveryMode::lowest, DeliveryMode::smi, DeliveryMode::reserved, DeliveryMode::nmi, DeliveryMode::init, DeliveryMode::sipi, DeliveryMode::extInt].getD(x.field(8, 3), DeliveryMode::reserved) }
+    fn of({ n: ℕ }, x: Bits(n)) → DeliveryMode {
+        [DeliveryMode::fixed, DeliveryMode::lowest, DeliveryMode::smi, DeliveryMode::reserved, DeliveryMode::nmi, DeliveryMode::init, DeliveryMode::sipi, DeliveryMode::extInt].getD(x.field(8, 3), DeliveryMode::reserved)
+    }
 
     fn toBits(x: DeliveryMode) → Bits(3) {
         match x {
@@ -225,7 +227,7 @@ namespace DeliveryMode {
             nmi => bv(4, 3),
             init => bv(5, 3),
             sipi => bv(6, 3),
-            extInt => bv(7, 3)
+            extInt => bv(7, 3),
         }
     }
 }
@@ -237,7 +239,7 @@ record LvtEntry {
     masked: Bool,
     // How a pin is sensed; stored only.
     activeLow: Bool,
-    levelSensed: Bool
+    levelSensed: Bool,
 }
 
 namespace LvtEntry {
@@ -246,16 +248,20 @@ namespace LvtEntry {
         switches.splice(0, e.vector).splice(8, e.mode.toBits())
     }
 
-    fn ofBits(x: Bits(64)) → LvtEntry { LvtEntry(vector = x.slice(0, 8), mode = DeliveryMode::of(x), masked = x.bit(16), activeLow = x.bit(13), levelSensed = x.bit(15)) }
+    fn ofBits(x: Bits(64)) → LvtEntry {
+        LvtEntry(vector = x.slice(0, 8), mode = DeliveryMode::of(x), masked = x.bit(16), activeLow = x.bit(13), levelSensed = x.bit(15))
+    }
 
-    fn initial → LvtEntry { LvtEntry(vector = bv(0, 8), mode = DeliveryMode::fixed, masked = true, activeLow = false, levelSensed = false) }
+    fn initial → LvtEntry {
+        LvtEntry(vector = bv(0, 8), mode = DeliveryMode::fixed, masked = true, activeLow = false, levelSensed = false)
+    }
 }
 
 inductive ApicError {
     notAccepted,
     lowestRefused,
     sentIllegal,
-    receivedIllegal
+    receivedIllegal,
 }
 
 namespace ApicError {
@@ -265,7 +271,7 @@ namespace ApicError {
             notAccepted => 2,
             lowestRefused => 4,
             sentIllegal => 5,
-            receivedIllegal => 6
+            receivedIllegal => 6,
         }
     }
 }
@@ -273,7 +279,9 @@ namespace ApicError {
 fn VectorSet → Sort { Bits(256) }
 
 namespace VectorSet {
-    fn highest(x: VectorSet) → Option<Bits(8)> { if beq(x, bv(0, 256)) { None } else { Some(Bits::ofNat(8, x.toNat().log2())) } }
+    fn highest(x: VectorSet) → Option<Bits(8)> {
+        if beq(x, bv(0, 256)) { None } else { Some(Bits::ofNat(8, x.toNat().log2())) }
+    }
 }
 
 namespace Apic {
@@ -333,10 +341,12 @@ record Apic {
     // The timer's rate; stored only.
     divider: Bits(4),
     // A hint for lowest-priority delivery; stored only.
-    focusOff: Bool
+    focusOff: Bool,
 }
 
 namespace Apic {
     // Enabled and in x2APIC mode, with nothing pending and the timer stopped.
-    fn idle → Apic { Apic(irr = bv(0, 256), isr = bv(0, 256), tmr = bv(0, 256), offered = bv(0, 256), nmiPending = false, extIntPending = None, initPending = false, sipiVector = None, bsp = false, x2Mode = true, enabled = true, spuriousVector = bv(0xFF, 8), subPriority = bv(0, 4), priorityRaced = false, priorityReset = false, priorityMoved = false, nmiSources = bv(0, 16), timer = Timer(countdown = Countdown::counting(false, bv(0, 32), bv(0, 32)), vector = bv(0, 8), masked = true), timerEarly = bv(0, 64), timerPending = None, preemptionTimer = PreemptionTimer::stopped, doorbell = false, lvt = Table::const_(LvtEntry::initial), newErrors = bv(0, 8), esr = bv(0, 8), suppressEoiBroadcast = false, divider = bv(0, 4), focusOff = false) }
+    fn idle → Apic {
+        Apic(irr = bv(0, 256), isr = bv(0, 256), tmr = bv(0, 256), offered = bv(0, 256), nmiPending = false, extIntPending = None, initPending = false, sipiVector = None, bsp = false, x2Mode = true, enabled = true, spuriousVector = bv(0xFF, 8), subPriority = bv(0, 4), priorityRaced = false, priorityReset = false, priorityMoved = false, nmiSources = bv(0, 16), timer = Timer(countdown = Countdown::counting(false, bv(0, 32), bv(0, 32)), vector = bv(0, 8), masked = true), timerEarly = bv(0, 64), timerPending = None, preemptionTimer = PreemptionTimer::stopped, doorbell = false, lvt = Table::const_(LvtEntry::initial), newErrors = bv(0, 8), esr = bv(0, 8), suppressEoiBroadcast = false, divider = bv(0, 4), focusOff = false)
+    }
 }

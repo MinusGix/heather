@@ -18,7 +18,7 @@ inductive SaveOp {
     xsave,
     xsaveopt,
     xsavec,
-    xsaves
+    xsaves,
 }
 
 namespace SaveOp {
@@ -27,31 +27,31 @@ namespace SaveOp {
             xsave => 0,
             xsaveopt => 1,
             xsavec => 2,
-            xsaves => 3
+            xsaves => 3,
         }
     }
 }
 
 instance DecidableEq<SaveOp> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 inductive RestoreOp {
     xrstor,
-    xrstors
+    xrstors,
 }
 
 namespace RestoreOp {
     fn position(x: RestoreOp) → ℕ {
         match x {
             xrstor => 0,
-            xrstors => 1
+            xrstors => 1,
         }
     }
 }
 
 instance DecidableEq<RestoreOp> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 // `pointers` is the width of the two x87 pointers in memory. EDX:EAX selects the groups of
@@ -69,12 +69,12 @@ inductive StateInstr {
     xsave(op: SaveOp, pointers: Size32Up, dst: Address),
     xrstor(op: RestoreOp, pointers: Size32Up, src: Address),
     xgetbv,
-    xsetbv
+    xsetbv,
 }
 
 inductive RandomOp {
     rdrand,
-    rdseed
+    rdseed,
 }
 
 inductive SystemInstr {
@@ -95,7 +95,7 @@ inductive SystemInstr {
     urdmsr(dst: Gpr, index: RegImm(Size::b64)),
     uwrmsr(index: RegImm(Size::b64), src: Gpr),
     ptwrite(size: Size32Up, src: RegMem(size.size())),
-    rsm
+    rsm,
 }
 
 inductive Privileged {
@@ -134,7 +134,7 @@ inductive Privileged {
     wbinvd,
     wbnoinvd,
     repneWbinvd,
-    hreset
+    hreset,
 }
 
 inductive WaitInstr {
@@ -144,7 +144,7 @@ inductive WaitInstr {
     mwait,
     mwaitx,
     tpause(control: Gpr),
-    umwait(control: Gpr)
+    umwait(control: Gpr),
 }
 
 inductive TsxInstr {
@@ -153,7 +153,7 @@ inductive TsxInstr {
     xend,
     xtest,
     xsusldtrk,
-    xresldtrk
+    xresldtrk,
 }
 
 inductive CetInstr {
@@ -166,7 +166,7 @@ inductive CetInstr {
     wrss(size: Size32Up, dst: Address, src: Gpr),
     wruss(size: Size32Up, dst: Address, src: Gpr),
     setssbsy,
-    clrssbsy(token: Address)
+    clrssbsy(token: Address),
 }
 
 inductive UintrInstr {
@@ -174,7 +174,7 @@ inductive UintrInstr {
     stui,
     testui,
     uiret,
-    senduipi(index: Gpr)
+    senduipi(index: Gpr),
 }
 
 // A `pointer` holds the physical address of a page.
@@ -195,7 +195,7 @@ inductive VmxOp {
     enclv,
     seamcall,
     seamops,
-    seamret
+    seamret,
 }
 
 // VMRUN, VMLOAD and VMSAVE find the VMCB's physical address in RAX.
@@ -206,7 +206,7 @@ inductive SvmOp {
     vmmcall,
     stgi,
     clgi,
-    skinit
+    skinit,
 }
 
 // Instructions on the table of page owners.
@@ -215,7 +215,7 @@ inductive SnpOp {
     rmpquery,
     rmpread,
     rmpupdate,
-    psmash
+    psmash,
 }
 
 inductive KeyLockerOp {
@@ -229,7 +229,7 @@ inductive KeyLockerOp {
     aesencwide128kl,
     aesdecwide128kl,
     aesencwide256kl,
-    aesdecwide256kl
+    aesdecwide256kl,
 }
 
 // `snp` and `keyLocker` omit the operands that are never used.
@@ -242,5 +242,5 @@ inductive Confidential {
     tdcall,
     snp(op: SnpOp),
     pvalidate(seg: Seg, addressSize: Size16Up),
-    keyLocker(op: KeyLockerOp)
+    keyLocker(op: KeyLockerOp),
 }

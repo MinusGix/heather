@@ -33,7 +33,12 @@ import self::mover;
 // How many pages `n` words need. `n` isn't 0.
 fn whole_pages(n: u64) → u64 { ((n - 1) >> 9) + 1 }
 
-theorem goes_up(p, more, count: u64, fits: (512 * count).toNat() = 512 * count.toNat(), low: p < count, small: more.toNat() <= 65): (p + more).toNat() = p.toNat() + more.toNat() {
+theorem goes_up(
+    p, more, count: u64,
+    fits: (512 * count).toNat() = 512 * count.toNat(),
+    low: p < count,
+    small: more.toNat() <= 65,
+): (p + more).toNat() = p.toNat() + more.toNat() {
     have small: p.toNat() + more.toNat() <= (512 * count).toNat() := {
         rw(fits);
         by omega
@@ -43,27 +48,36 @@ theorem goes_up(p, more, count: u64, fits: (512 * count).toNat() = 512 * count.t
 
 theorem word_low_six(p: u64): (p & 63).toNat() < 64 {
     rw(low_six(p));
-    (split_64(p.toNat())).right
+    split_64(p.toNat()).right
 }
 
 theorem rest_and(x: u64, low: x.toNat() < 64): 1 <= (64 - x).toNat() ∧ (64 - x).toNat() <= 65 { ⟨by omega, by omega⟩ }
 
 theorem one_and(x: u64, small: x.toNat() <= 64): 1 <= (1 + x).toNat() ∧ (1 + x).toNat() <= 65 { ⟨by omega, by omega⟩ }
 
-theorem few_zeros(x: u64): (x.ctz()).toNat() <= 64 {
+theorem few_zeros(x: u64): x.ctz().toNat() <= 64 {
     rw(BitVec::ctz_toNat(x));
     BitVec::trailing_zeros_le(64, x)
 }
 
-theorem in_page_start(p, count: u64, fits: (512 * count).toNat() = 512 * count.toNat(), low: p < count): (512 * p).toNat() < 512 * count.toNat() { by omega }
+theorem in_page_start(
+    p, count: u64,
+    fits: (512 * count).toNat() = 512 * count.toNat(),
+    low: p < count,
+): (512 * p).toNat() < 512 * count.toNat() {
+    by omega
+}
 
 namespace Pages({ count: u64 }) {
     // # Pages side by side
+
     // Which pages are free, from `p` to the end of its word in the table.
-    fn free_word(s: Pages(count), p: u64, k: p < count) → u64 { s.row(0, p >> 6, by omega, s.region.row_of(p, k)) >>(p & 63) }
+    fn free_word(s: Pages(count), p: u64, k: p < count) → u64 {
+        s.row(0, p >> 6, by omega, s.region.row_of(p, k)) >>(p & 63)
+    }
 
     // How many of them are free, one after the other.
-    fn free_from(s: Pages(count), p: u64, k: p < count) → u64 { (s.free_word(p, k)).complement().ctz() }
+    fn free_from(s: Pages(count), p: u64, k: p < count) → u64 { s.free_word(p, k).complement().ctz() }
 
     // How far it is to the next one that may be free, if `p` isn't.
     fn step_from(s: Pages(count), p: u64, k: p < count) → u64 {
@@ -71,16 +85,20 @@ namespace Pages({ count: u64 }) {
         if rest == 0 { 64 - (p & 63) } else { 1 + rest.ctz() }
     }
 
-    theorem step_some(s: Pages(count), p: u64, k: p < count): 1 <= (s.step_from(p, k)).toNat() ∧ (s.step_from(p, k)).toNat() <= 65 {
+    theorem step_some(s: Pages(count), p: u64, k: p < count):
+        1 <= s.step_from(p, k).toNat() ∧ s.step_from(p, k).toNat() <= 65
+    {
         have few := few_zeros(s.free_word(p, k) >> 1);
         have low: (p & 63).toNat() < 64 := word_low_six(p);
-        have both := Condition::either(λ(n: u64) => 1 <= n.toNat() ∧ n.toNat() <= 65, λ(_: s.free_word(p, k) >> 1 = 0) => rest_and(p & 63, low), λ(_: ¬(s.free_word(p, k) >> 1 = 0)) => one_and((s.free_word(p, k) >> 1).ctz(), few));
+        have both :=
+            Condition::either(λ(n: u64) => 1 <= n.toNat() ∧ n.toNat() <= 65, λ(_: s.free_word(p, k) >> 1 = 0) => rest_and(p & 63, low), λ(_: ¬(s.free_word(p, k) >> 1 = 0)) => one_and((s.free_word(p, k) >> 1).ctz(), few));
         both
     }
 
     theorem steps_on(s: Pages(count), p: u64, k: p < count): p.toNat() < (p + s.step_from(p, k)).toNat() {
         have ⟨some, small⟩ := s.step_some(p, k);
-        have up: (p + s.step_from(p, k)).toNat() = p.toNat() + (s.step_from(p, k)).toNat() := goes_up(p, s.step_from(p, k), count, s.region.fits, k, small);
+        have up: (p + s.step_from(p, k)).toNat() = p.toNat() + s.step_from(p, k).toNat() :=
+            goes_up(p, s.step_from(p, k), count, s.region.fits, k, small);
         by omega
     }
 
@@ -93,7 +111,8 @@ namespace Pages({ count: u64 }) {
             have low: p < count := by omega;
             let more := s.free_from(p, low);
             have few: more.toNat() <= 64 := few_zeros(_);
-            have up: (p + more).toNat() = p.toNat() + more.toNat() := goes_up(p, more, count, s.region.fits, low, by omega);
+            have up: (p + more).toNat() = p.toNat() + more.toNat() :=
+                goes_up(p, more, count, s.region.fits, low, by omega);
             have on: p.toNat() < (p + s.step_from(p, low)).toNat() := s.steps_on(p, low);
             if more == 0 {
                 long := 0;
@@ -127,6 +146,7 @@ namespace Pages({ count: u64 }) {
     }
 
     // # Pages that are elsewhere
+
     // These are the words now. There are as many as before.
     fn become(self: &mut Pages(count), words: List<u64>, long: words.len() = self.words.len()) {
         self := Pages::mk(words, eq_subst_l(λ(n: ℕ) => 512 * count.toNat() <= n, long, self.room), self.region);
@@ -150,7 +170,7 @@ namespace Pages({ count: u64 }) {
 // The pages, and somebody who can move them.
 struct Room<M, count: u64> {
     pages: Pages(count),
-    mover: M
+    mover: M,
 }
 
 namespace Room<M: Mover, count: u64> {
@@ -163,7 +183,7 @@ namespace Room<M: Mover, count: u64> {
                 let moved := M.out(self.mover, self.pages.words, at >> 9, b, i);
                 self.mover := moved.fst;
                 self.pages.become(moved.snd, M.long_out(_, _, _, _, _));
-            }
+            },
         }
     }
 
@@ -185,7 +205,7 @@ namespace Room<M: Mover, count: u64> {
                 self.pages.become(moved.snd, M.long_back(_, _, _, _, _));
                 self.pages.put_away(p, false);
                 self.pages.give(512 * p, 512);
-            }
+            },
         }
     }
 
@@ -203,7 +223,9 @@ namespace Room<M: Mover, count: u64> {
             let b := self.mover.place(k);
             self.send_out(b, k);
             Some(b)
-        } else { None }
+        } else {
+            None
+        }
     }
 
     // A block of `k` pages: those from `p` on, if they are free.
@@ -213,13 +235,15 @@ namespace Room<M: Mover, count: u64> {
                 self.pages.take_run(p, k);
                 Some(512 * p)
             },
-            None => self.gather(k)
+            None => self.gather(k),
         }
     }
 
     // `n` words that nobody has, or `None`.
     fn take(self: &mut Room<M, count>, n: u64) → Option<u64> {
-        if n <= 512 { self.pages.take(n) } else {
+        if n <= 512 {
+            self.pages.take(n)
+        } else {
             if n <= 512 * count { self.take_pages(self.pages.run(whole_pages(n)), whole_pages(n)) } else { None }
         }
     }

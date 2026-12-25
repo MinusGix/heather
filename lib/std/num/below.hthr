@@ -18,7 +18,11 @@ theorem behind({ i, n: ℕ }, m: ℕ, low: i < n): m + i < m + n { by omega }
 theorem earlier({ k, n: ℕ }, low: Succ(k) < n): k < n { by omega }
 
 // `f(i)` and `f(j)` for the same number, written in two ways. `rw(same)` can't do it, since the proof has to change too.
-theorem same_term<A>({ n: ℕ }, f: (k: ℕ) → k < n → A, { i, j: ℕ }, same: i = j, { low: i < n }, { low': j < n }): f(i, low) = f(j, low') {
+theorem same_term<A>(
+    { n: ℕ }, f: (k: ℕ) → k < n → A, { i, j: ℕ },
+    same: i = j,
+    { low: i < n }, { low': j < n },
+): f(i, low) = f(j, low') {
     have any: ∀ low: i < n, f(i, low) = f(j, low') := {
         rw(same);
         λ low => by rw(le_unique(_, _, low, low'))

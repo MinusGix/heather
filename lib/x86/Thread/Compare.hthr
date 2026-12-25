@@ -15,10 +15,13 @@ namespace Compare {
     theorem same_zero(n: ℕ): beq(bv(0, n), bv(0, n)) { self_nat(Bits::toNat(bv(0, n))) }
 
     // JE and JNE, in the words that a path through a program asks with.
-    theorem equal({ n: ℕ }, a, b: Bits(n), h: beq(a - b, bv(0, n))): a = b { BitVec::sub_add_cancel(a, b).symm.trans(map_eq(λ(x: Bits(n)) => x + b, _, _, BitVec::toNat_inj(a - b, bv(0, n), same_sound(_, _, h))).trans(BitVec::zero_add(b))) }
+    theorem equal({ n: ℕ }, a, b: Bits(n), h: beq(a - b, bv(0, n))): a = b {
+        BitVec::sub_add_cancel(a, b).symm.trans(map_eq(λ(x: Bits(n)) => x + b, _, _, BitVec::toNat_inj(a - b, bv(0, n), same_sound(_, _, h))).trans(BitVec::zero_add(b)))
+    }
 
     theorem unequal({ n: ℕ }, a, b: Bits(n), h: beq(a - b, bv(0, n)) = false, e: a = b): Empty {
-        have none: a - b = bv(0, n) := Eq::trans(map_eq(λ(x: Bits(n)) => a - x, _, _, e), BitVec::sub_eq_add_neg(a, a).trans(BitVec::add_neg(a)));
+        have none: a - b = bv(0, n) :=
+            Eq::trans(map_eq(λ(x: Bits(n)) => a - x, _, _, e), BitVec::sub_eq_add_neg(a, a).trans(BitVec::add_neg(a)));
         impossible_ft(Eq::trans(h, eq_subst_r(λ(x: Bits(n)) => beq(x, bv(0, n)), none.symm, same_zero(n))))
     }
 
@@ -26,19 +29,35 @@ namespace Compare {
     theorem negated(b, c: Bool, e: b.not() = c): b = c.not() {
         match b {
             true => cong_fn(Bool::not, e),
-            false => cong_fn(Bool::not, e)
+            false => cong_fn(Bool::not, e),
         }
     }
 
     // JB and JAE: the carry says which is smaller, without signs.
-    theorem below64(a, b: Bits(64)): Bits::msb(((a.complement()) & b) | (((a.complement()) | b) & (a - b))) = blt(a.toNat(), b.toNat()) { by bv_decide }
+    theorem below64(a, b: Bits(64)):
+        Bits::msb(((a.complement()) & b) | (((a.complement()) | b) & (a - b))) = blt(a.toNat(), b.toNat())
+    {
+        by bv_decide
+    }
 
     // The flags of a comparison say `below` or `equal`.
-    theorem up_to64(a, b: Bits(64)): (Bits::msb(((a.complement()) & b) | (((a.complement()) | b) & (a - b))) || beq(a - b, bv(0, 64))) = ble(a.toNat(), b.toNat()) { by bv_decide }
+    theorem up_to64(a, b: Bits(64)):
+        (Bits::msb(((a.complement()) & b) | (((a.complement()) | b) & (a - b))) || beq(a - b, bv(0, 64))) = ble(a.toNat(), b.toNat())
+    {
+        by bv_decide
+    }
 
-    theorem below32(a, b: Bits(32)): Bits::msb(((a.complement()) & b) | (((a.complement()) | b) & (a - b))) = blt(a.toNat(), b.toNat()) { by bv_decide }
+    theorem below32(a, b: Bits(32)):
+        Bits::msb(((a.complement()) & b) | (((a.complement()) | b) & (a - b))) = blt(a.toNat(), b.toNat())
+    {
+        by bv_decide
+    }
 
-    theorem below8(a, b: Bits(8)): Bits::msb(((a.complement()) & b) | (((a.complement()) | b) & (a - b))) = blt(a.toNat(), b.toNat()) { by bv_decide }
+    theorem below8(a, b: Bits(8)):
+        Bits::msb(((a.complement()) & b) | (((a.complement()) | b) & (a - b))) = blt(a.toNat(), b.toNat())
+    {
+        by bv_decide
+    }
 }
 
 namespace Bits {

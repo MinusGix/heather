@@ -11,6 +11,10 @@ fn one_by_one(xs: List<u32>) → u64 {
     total
 }
 
-fn sum_in_lanes(xs: List<u32>, fits: xs.len() < 2 ^ 64) → u64 { Lanes::each_by(8, by omega, λ a b => a + b, 0, λ x => x.resize(64), xs, 0, fits) }
+fn sum_in_lanes(xs: List<u32>, fits: xs.len() < 2 ^ 64) → u64 {
+    Lanes::each_by(8, by omega, λ a b => a + b, 0, λ x => x.resize(64), xs, 0, fits)
+}
 
-theorem sum_is_the_loop(xs: List<u32>, fits: xs.len() < 2 ^ 64): sum_in_lanes(xs, fits) = one_by_one(xs) { flip(Loop::each_in_lanes(8, by omega, xs, 0, fits)) }
+theorem sum_is_the_loop(xs: List<u32>, fits: xs.len() < 2 ^ 64): sum_in_lanes(xs, fits) = one_by_one(xs) {
+    flip(Loop::each_in_lanes(8, by omega, xs, 0, fits))
+}

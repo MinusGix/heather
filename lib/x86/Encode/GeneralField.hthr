@@ -24,13 +24,15 @@ namespace GeneralField {
             b8 => [],
             b16 => forms(Size16Up::b16),
             b32 => forms(Size16Up::b32),
-            b64 => forms(Size16Up::b64)
+            b64 => forms(Size16Up::b64),
         }
     }
 
     fn exchanged({ sz: Size }) → RegMem(sz) → Operands { Field::rm }
 
-    fn registerPair(first, second: Gpr) → Operands { Operands::join([Field::vvvvGpr(first), Field::rmGpr(second), Field::require(bne(first, Gpr::rsp) && bne(second, Gpr::rsp))]) with { nd = true } }
+    fn registerPair(first, second: Gpr) → Operands {
+        Operands::join([Field::vvvvGpr(first), Field::rmGpr(second), Field::require(bne(first, Gpr::rsp) && bne(second, Gpr::rsp))]) with { nd = true }
+    }
 
     // The codes of the two parity conditions stand for always and never.
     fn sourceCode(x: SourceCond) → Option<ℕ> {
@@ -39,17 +41,18 @@ namespace GeneralField {
             never => Some(11),
             cond(parityEven) => None,
             cond(parityOdd) => None,
-            cond(c) => Some(Field::condCode(c))
+            cond(c) => Some(Field::condCode(c)),
         }
     }
 
     fn dfv(g: Guard) → Operands {
         match sourceCode(g.cond) {
             Some(code) => {
-                let flags := (8 * Prefixes::flag(g.of)) + (4 * Prefixes::flag(g.sf)) + (2 * Prefixes::flag(g.zf)) + Prefixes::flag(g.cf);
+                let flags :=
+                    (8 * Prefixes::flag(g.of)) + (4 * Prefixes::flag(g.sf)) + (2 * Prefixes::flag(g.zf)) + Prefixes::flag(g.cf);
                 Field::inVvvv(RegField::plain(31 - ((16 * (code / 8)) + flags))) with { mask = Some(Bits::ofNat(3, code)) }
             },
-            None => Field::impossible
+            None => Field::impossible,
         }
     }
 
@@ -58,14 +61,14 @@ namespace GeneralField {
     fn tracking(x: Tracking) → Operands {
         match x {
             tracked => Field::needing(Need::tracked),
-            noTrack => Operands::blank with { noTrack = true }
+            noTrack => Operands::blank with { noTrack = true },
         }
     }
 
     fn farConstant({ sz: Size }, x: FarPointer(sz)) → Operands {
         match x {
             imm(selector, offset) => Operands::join([Field::unsigned(offset), Field::unsigned(selector)]),
-            mem(_) => Field::impossible
+            mem(_) => Field::impossible,
         }
     }
 
@@ -74,7 +77,7 @@ namespace GeneralField {
     fn times(x: Times) → Operands {
         match x {
             once => rep(Rep::none),
-            counted => rep(Rep::rep)
+            counted => rep(Rep::rep),
         }
     }
 
@@ -87,7 +90,7 @@ namespace GeneralField {
             ss => Field::inReg(RegField::plain(2)),
             ds => Field::inReg(RegField::plain(3)),
             fs => Field::inReg(RegField::plain(4)),
-            gs => Field::inReg(RegField::plain(5))
+            gs => Field::inReg(RegField::plain(5)),
         }
     }
 
@@ -97,7 +100,7 @@ namespace GeneralField {
             ss => segReg(Seg::ss),
             ds => segReg(Seg::ds),
             fs => segReg(Seg::fs),
-            gs => segReg(Seg::gs)
+            gs => segReg(Seg::gs),
         }
     }
 }

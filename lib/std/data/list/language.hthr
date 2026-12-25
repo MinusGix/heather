@@ -48,8 +48,11 @@ namespace Language {
 }
 
 // # The same words in the parts
+
 namespace Language {
-    theorem or_congr<A>({ P, R, Q, S: Language(A) }, f: P ≈ R, g: Q ≈ S): P.or(Q) ≈ R.or(S) { λ w => iff_or_congr(f(w), g(w)) }
+    theorem or_congr<A>({ P, R, Q, S: Language(A) }, f: P ≈ R, g: Q ≈ S): P.or(Q) ≈ R.or(S) {
+        λ w => iff_or_congr(f(w), g(w))
+    }
 
     theorem then_congr<A>({ P, R, Q, S: Language(A) }, f: P ≈ R, g: Q ≈ S): P.then(Q) ≈ R.then(S) {
         λ _ => by ground(f, g)
@@ -59,7 +62,9 @@ namespace Language {
         λ _ => ⟨λ ⟨parts, whole, each⟩ => ⟨parts, whole, λ p m => f(p).mp(each(p, m))⟩, λ ⟨parts, whole, each⟩ => ⟨parts, whole, λ p m => f(p).mpr(each(p, m))⟩⟩
     }
 
-    theorem when_congr<A>({ P, R: Language(A) }, { C: Sort }, f: P ≈ R): P.when(C) ≈ R.when(C) { λ w => iff_and_congr(Iff::refl, f(w)) }
+    theorem when_congr<A>({ P, R: Language(A) }, { C: Sort }, f: P ≈ R): P.when(C) ≈ R.when(C) {
+        λ w => iff_and_congr(Iff::refl, f(w))
+    }
 
     theorem image_congr<A, B>({ P, R: Language(A) }, { f: List<A> → List<B> }, h: P ≈ R): P.image(f) ≈ R.image(f) {
         λ _ => by ground(h)
@@ -77,22 +82,32 @@ register rw Language::when_congr;
 register rw Language::image_congr;
 
 // # Nothing, and the empty word
+
 namespace Language {
     theorem none_or<A>({ P: Language(A) }): none().or(P) ≈ P { λ _ => by ground }
 
     theorem or_none<A>({ P: Language(A) }): P.or(none()) ≈ P { λ _ => by ground }
 
-    theorem none_then<A>({ P: Language(A) }): none().then(P) ≈ none() { λ _ => ⟨λ ⟨_, _, _, h, _⟩ => h, λ h => match h {}⟩ }
+    theorem none_then<A>({ P: Language(A) }): none().then(P) ≈ none() {
+        λ _ => ⟨λ ⟨_, _, _, h, _⟩ => h, λ h => match h {}⟩
+    }
 
-    theorem then_none<A>({ P: Language(A) }): P.then(none()) ≈ none() { λ _ => ⟨λ ⟨_, _, _, _, h⟩ => h, λ h => match h {}⟩ }
+    theorem then_none<A>({ P: Language(A) }): P.then(none()) ≈ none() {
+        λ _ => ⟨λ ⟨_, _, _, _, h⟩ => h, λ h => match h {}⟩
+    }
 
-    theorem nil_then<A>({ P: Language(A) }): nil().then(P) ≈ P { λ w => ⟨λ ⟨_, _, joined, none, p⟩ => by ground(joined, none, p), λ p => ⟨[], w, Refl(), Refl(), p⟩⟩ }
+    theorem nil_then<A>({ P: Language(A) }): nil().then(P) ≈ P {
+        λ w => ⟨λ ⟨_, _, joined, none, p⟩ => by ground(joined, none, p), λ p => ⟨[], w, Refl(), Refl(), p⟩⟩
+    }
 
     theorem then_nil<A>({ P: Language(A) }): P.then(nil()) ≈ P {
-        λ w => ⟨λ ⟨u, _, joined, p, none⟩ => {
-            rw(joined, none, append_nil(u));
-            p
-        }, λ p => ⟨w, [], append_nil(w).symm, p, Refl()⟩⟩
+        λ w => ⟨
+            λ ⟨u, _, joined, p, none⟩ => {
+                rw(joined, none, append_nil(u));
+                p
+            },
+            λ p => ⟨w, [], append_nil(w).symm, p, Refl()⟩,
+        ⟩
     }
 
     theorem then_has_nil<A>({ P, Q: Language(A) }): P.then(Q)([]) ↔ P([]) ∧ Q([]) {
@@ -107,35 +122,45 @@ namespace Language {
 }
 
 // # What follows after a letter
+
 namespace Language {
-    theorem after_letter<A>({ p: A → Sort }, { c: A }): (letter(p)).after(c) ≈ nil().when(p(c)) {
+    theorem after_letter<A>({ p: A → Sort }, { c: A }): letter(p).after(c) ≈ nil().when(p(c)) {
         λ _ => ⟨λ ⟨_, one, h⟩ => by ground(one, h), λ ⟨h, none⟩ => ⟨c, by rw(none), h⟩⟩
     }
 
     // The letter is the first one of `P`. Or `P` has the empty word, and it is that of `Q`.
-    theorem after_then<A>({ P, Q: Language(A) }, { c: A }): P.then(Q).after(c) ≈ P.after(c).then(Q).or(Q.after(c).when(P([]))) {
-        λ w => ⟨λ ⟨_, v, joined, p, q⟩ => match List::append_starts.mp(joined) {
-            Inl(⟨none, rest⟩) => Inr(⟨by ground(p, none), by ground(q, rest)⟩),
-            Inr(⟨u, front, rest⟩) => Inl(⟨u, v, rest, by ground(p, front), q⟩),
-        }, λ h => match h {
-            Inl(⟨u, v, joined, p, q⟩) => ⟨[c, ..u], v, by rw(joined), p, q⟩,
-            Inr(⟨p, q⟩) => ⟨[], [c, ..w], Refl(), p, q⟩,
-        }⟩
+    theorem after_then<A>({ P, Q: Language(A) }, { c: A }):
+        P.then(Q).after(c) ≈ P.after(c).then(Q).or(Q.after(c).when(P([])))
+    {
+        λ w => ⟨
+            λ ⟨_, v, joined, p, q⟩ => match List::append_starts.mp(joined) {
+                Inl(⟨none, rest⟩) => Inr(⟨by ground(p, none), by ground(q, rest)⟩),
+                Inr(⟨u, front, rest⟩) => Inl(⟨u, v, rest, by ground(p, front), q⟩),
+            },
+            λ h => match h {
+                Inl(⟨u, v, joined, p, q⟩) => ⟨[c, ..u], v, by rw(joined), p, q⟩,
+                Inr(⟨p, q⟩) => ⟨[], [c, ..w], Refl(), p, q⟩,
+            },
+        ⟩
     }
 
     // It is in the first word that isn't empty.
     theorem after_many<A>({ P: Language(A) }, { c: A }): P.many().after(c) ≈ P.after(c).then(P.many()) {
-        λ _ => ⟨λ ⟨_, whole, each⟩ => {
-            let ⟨first, rest, there, joined, others⟩ := List::flatten_starts(whole);
-            ⟨first, rest.flatten(), joined, each(_, there), rest, Refl(), λ p m => each(p, others(p, m))⟩
-        }, λ ⟨u, _, joined, p, parts, whole, each⟩ => ⟨[[c, ..u], ..parts], by rw(joined, whole), List::each_cons.mpr(⟨p, each⟩)⟩⟩
+        λ _ => ⟨
+            λ ⟨_, whole, each⟩ => {
+                let ⟨first, rest, there, joined, others⟩ := List::flatten_starts(whole);
+                ⟨first, rest.flatten(), joined, each(_, there), rest, Refl(), λ p m => each(p, others(p, m))⟩
+            },
+            λ ⟨u, _, joined, p, parts, whole, each⟩ => ⟨[[c, ..u], ..parts], by rw(joined, whole), List::each_cons.mpr(⟨p, each⟩)⟩,
+        ⟩
     }
 
-    theorem many_letters<A>({ p: A → Sort }, w: List<A>): (letter(p)).many(w) ↔ ∀ c ∈ w, p(c) {
+    theorem many_letters<A>({ p: A → Sort }, w: List<A>): letter(p).many(w) ↔ ∀ c ∈ w, p(c) {
         match w {
             [] => ⟨λ _ => List::each_nil, λ _ => many_has_nil⟩,
             [c, ..rest] with (ih) => {
-                have first: (letter(p)).many().after(c) ≈ (letter(p)).many().when(p(c)) := by rw(after_many, after_letter, when_then, nil_then);
+                have first: letter(p).many().after(c) ≈ letter(p).many().when(p(c)) :=
+                    by rw(after_many, after_letter, when_then, nil_then);
                 first(rest).trans(iff_and_congr(Iff::refl, ih)).trans(List::each_cons.symm)
             },
         }
@@ -143,44 +168,64 @@ namespace Language {
 }
 
 // # Images
+
 //
 // `f` is a translation, letter by letter, so it goes through `++`.
 fn Joins<A, B>(f: List<A> → List<B>) → Sort { f([]) = [] ∧ ∀ xs, ys: List<A>, f(xs ++ ys) = f(xs) ++ f(ys) }
 
 namespace Language {
-    theorem image_or<A, B>({ P, Q: Language(A) }, { f: List<A> → List<B> }): P.or(Q).image(f) ≈ P.image(f).or(Q.image(f)) {
-        λ _ => ⟨λ h => match h {
-            ⟨v, is, Inl(p)⟩ => Inl(⟨v, is, p⟩),
-            ⟨v, is, Inr(q)⟩ => Inr(⟨v, is, q⟩),
-        }, λ h => match h {
-            Inl(⟨v, is, p⟩) => ⟨v, is, Inl(p)⟩,
-            Inr(⟨v, is, q⟩) => ⟨v, is, Inr(q)⟩,
-        }⟩
+    theorem image_or<A, B>(
+        { P, Q: Language(A) }, { f: List<A> → List<B> },
+    ): P.or(Q).image(f) ≈ P.image(f).or(Q.image(f)) {
+        λ _ => ⟨
+            λ h => match h {
+                ⟨v, is, Inl(p)⟩ => Inl(⟨v, is, p⟩),
+                ⟨v, is, Inr(q)⟩ => Inr(⟨v, is, q⟩),
+            },
+            λ h => match h {
+                Inl(⟨v, is, p⟩) => ⟨v, is, Inl(p)⟩,
+                Inr(⟨v, is, q⟩) => ⟨v, is, Inr(q)⟩,
+            },
+        ⟩
     }
 
-    theorem image_then<A, B>({ P, Q: Language(A) }, { f: List<A> → List<B> }, joins: Joins(f)): P.then(Q).image(f) ≈ P.image(f).then(Q.image(f)) {
+    theorem image_then<A, B>(
+        { P, Q: Language(A) }, { f: List<A> → List<B> },
+        joins: Joins(f),
+    ): P.then(Q).image(f) ≈ P.image(f).then(Q.image(f)) {
         λ _ => ⟨λ ⟨_, is, u, v, joined, p, q⟩ => ⟨f(u), f(v), by rw(is, joined, joins.right(u, v)), ⟨u, Refl(), p⟩, v, Refl(), q⟩, λ ⟨_, _, joined, ⟨u, left, p⟩, ⟨v, right, q⟩⟩ => ⟨u ++ v, by rw(joined, left, right, joins.right(u, v)), u, v, Refl(), p, q⟩⟩
     }
 
-    theorem image_many<A, B>({ P: Language(A) }, { f: List<A> → List<B> }, joins: Joins(f)): P.many().image(f) ≈ P.image(f).many() {
+    theorem image_many<A, B>(
+        { P: Language(A) }, { f: List<A> → List<B> },
+        joins: Joins(f),
+    ): P.many().image(f) ≈ P.image(f).many() {
         λ _ => ⟨λ ⟨_, is, parts, whole, each⟩ => ⟨parts.map(f), by rw(is, whole, List::through_flatten(joins.left, joins.right, parts)), List::each_map.mpr(λ v m => ⟨v, Refl(), each(v, m)⟩)⟩, λ ⟨parts, whole, each⟩ => {
             let ⟨vs, all, are⟩ := List::all_come_from(parts, each);
             ⟨vs.flatten(), by rw(whole, all, List::through_flatten(joins.left, joins.right, vs)), vs, Refl(), are⟩
         }⟩
     }
 
-    theorem through_then<A, B>({ P, Q: Language(B) }, { g: A → B }): P.then(Q).through(g) ≈ P.through(g).then(Q.through(g)) {
-        λ w => ⟨λ ⟨u, _, joined, p, q⟩ => {
-            let ⟨xs, ys, cut, left, right⟩ := List::map_is_append(u, w, joined);
-            ⟨xs, ys, cut, by ground(left, p), by ground(right, q)⟩
-        }, λ ⟨xs, ys, joined, p, q⟩ => ⟨xs.map(g), ys.map(g), by rw(joined, map_append(xs, ys, g)), p, q⟩⟩
+    theorem through_then<A, B>({ P, Q: Language(B) }, { g: A → B }):
+        P.then(Q).through(g) ≈ P.through(g).then(Q.through(g))
+    {
+        λ w => ⟨
+            λ ⟨u, _, joined, p, q⟩ => {
+                let ⟨xs, ys, cut, left, right⟩ := List::map_is_append(u, w, joined);
+                ⟨xs, ys, cut, by ground(left, p), by ground(right, q)⟩
+            },
+            λ ⟨xs, ys, joined, p, q⟩ => ⟨xs.map(g), ys.map(g), by rw(joined, map_append(xs, ys, g)), p, q⟩,
+        ⟩
     }
 
     theorem through_many<A, B>({ P: Language(B) }, { g: A → B }): P.many().through(g) ≈ P.through(g).many() {
-        λ w => ⟨λ ⟨parts, whole, each⟩ => {
-            let ⟨pieces, cut, same⟩ := List::map_is_flatten(parts, w, whole);
-            rw(-same) in each;
-            ⟨pieces, cut, List::each_map.mp(each)⟩
-        }, λ ⟨pieces, cut, each⟩ => ⟨pieces.map(λ p => p.map(g)), by rw(cut, List::map_flatten(g, pieces)), List::each_map.mpr(each)⟩⟩
+        λ w => ⟨
+            λ ⟨parts, whole, each⟩ => {
+                let ⟨pieces, cut, same⟩ := List::map_is_flatten(parts, w, whole);
+                rw(-same) in each;
+                ⟨pieces, cut, List::each_map.mp(each)⟩
+            },
+            λ ⟨pieces, cut, each⟩ => ⟨pieces.map(λ p => p.map(g)), by rw(cut, List::map_flatten(g, pieces)), List::each_map.mpr(each)⟩,
+        ⟩
     }
 }

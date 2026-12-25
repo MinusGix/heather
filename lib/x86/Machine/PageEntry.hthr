@@ -19,7 +19,7 @@ inductive PageLevel {
     paePdpt,
     // Tables of 4-byte entries.
     pt32,
-    pd32
+    pd32,
 }
 
 namespace PageLevel {
@@ -32,13 +32,13 @@ namespace PageLevel {
             pml5 => 4,
             paePdpt => 5,
             pt32 => 6,
-            pd32 => 7
+            pd32 => 7,
         }
     }
 }
 
 instance DecidableEq<PageLevel> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace PageLevel {
@@ -52,7 +52,7 @@ namespace PageLevel {
             pdpt => 30,
             paePdpt => 30,
             pml4 => 39,
-            pml5 => 48
+            pml5 => 48,
         }
     }
 
@@ -65,7 +65,7 @@ namespace PageLevel {
             paePdpt => Some(PageLevel::pd),
             pml4 => Some(PageLevel::pdpt),
             pml5 => Some(PageLevel::pml4),
-            pd32 => Some(PageLevel::pt32)
+            pd32 => Some(PageLevel::pt32),
         }
     }
 
@@ -75,7 +75,7 @@ namespace PageLevel {
             paePdpt => 2,
             pt32 => 10,
             pd32 => 10,
-            _ => 9
+            _ => 9,
         }
     }
 
@@ -89,7 +89,9 @@ fn PageEntry → Sort { Bits(64) }
 
 namespace PageEntry {
     // The bytes that an entry at `level` has, with zeros above.
-    fn trim(e: PageEntry, level: PageLevel) → PageEntry { if level.is32() { Bits::zext(64, Bits::zext(32, e)) } else { e } }
+    fn trim(e: PageEntry, level: PageLevel) → PageEntry {
+        if level.is32() { Bits::zext(64, Bits::zext(32, e)) } else { e }
+    }
 
     fn present(e: PageEntry) → Bool { e.bit(0) }
 
@@ -117,7 +119,7 @@ namespace PageEntry {
     fn pageBase(e: PageEntry, level: PageLevel) → ℕ {
         match level {
             pd32 => (e.field(13, 8) * pow(2, 32)) + (e.field(22, 10) * pow(2, 22)),
-            _ => e.frame(level.shift())
+            _ => e.frame(level.shift()),
         }
     }
 
@@ -126,7 +128,9 @@ namespace PageEntry {
 
     // The index of the page's memory type. Its top bit, PAT, is bit 7 of the entry for a 4 KiB page and
     // bit 12 for a larger one. SDM 3A 5.9.2.
-    fn pageType(e: PageEntry, level: PageLevel) → ℕ { e.tableType() + (4 * e.field(if beq(level.shift(), 12) { 7 } else { 12 }, 1)) }
+    fn pageType(e: PageEntry, level: PageLevel) → ℕ {
+        e.tableType() + (4 * e.field(if beq(level.shift(), 12) { 7 } else { 12 }, 1))
+    }
 
     fn setAccessed(e: PageEntry) → PageEntry { e | bv(0x20, 64) }
 

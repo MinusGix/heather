@@ -17,4 +17,6 @@ fn merge_twice<A, K: Compare>(key: A → K, xs, ys: List<A>) → List<A> decreas
 }
 
 // For every `Compare` the two are the same function, so whatever `count` does with it, it says the same of both.
-theorem no_count<A, K: Compare>(count: ((A → K) → List<A> → List<A> → List<A>) → ℕ): count(merge) = count(merge_twice) { Refl() }
+theorem no_count<A, K: Compare>(count: ((A → K) → List<A> → List<A> → List<A>) → ℕ): count(merge) = count(merge_twice) {
+    Refl()
+}

@@ -84,14 +84,12 @@ namespace Nat {
 
     // Induction over the levels
     theorem by_levels(
-        { P: ℕ → ℕ → Sort },
-        b: ℕ,
+        { P: ℕ → ℕ → Sort }, b: ℕ,
         none: ∀ k: ℕ, P(k, 0),
         next: ∀ k, n: ℕ, 0 < n → P(k, n / b) → P(Succ(k), n),
         { k, n: ℕ },
-        levels: n < b ^ k
-    ): P(k, n)
-    {
+        levels: n < b ^ k,
+    ): P(k, n) {
         match k generalizing (n, levels) {
             0 => {
                 have zero: n = 0 := by omega;
@@ -105,13 +103,25 @@ namespace Nat {
         }
     }
 
-    theorem by_division({ P: ℕ → Sort }, { b: ℕ }, hb: 2 <= b, zero: P(0), step: ∀ n: ℕ, 0 < n → P(n / b) → P(n), n: ℕ): P(n) {
+    theorem by_division(
+        { P: ℕ → Sort }, { b: ℕ },
+        hb: 2 <= b, zero: P(0),
+        step: ∀ n: ℕ, 0 < n → P(n / b) → P(n),
+        n: ℕ,
+    ): P(n) {
         by_levels(P := λ _ => P, b, λ _ => zero, λ _ => step, lt_pow(hb, n))
     }
 
-    theorem by_halves({ P: ℕ → Sort }, zero: P(0), step: ∀ n: ℕ, 0 < n → P(n / 2) → P(n), n: ℕ): P(n) { by_division((by omega: 2 <= 2), zero, step, n) }
+    theorem by_halves({ P: ℕ → Sort }, zero: P(0), step: ∀ n: ℕ, 0 < n → P(n / 2) → P(n), n: ℕ): P(n) {
+        by_division((by omega: 2 <= 2), zero, step, n)
+    }
 
-    theorem by_both_halves({ P: ℕ → Sort }, zero: P(0), one: P(1), step: ∀ n: ℕ, 2 <= n → P(n / 2) → P(n - n / 2) → P(n), n: ℕ): P(n) {
+    theorem by_both_halves(
+        { P: ℕ → Sort },
+        zero: P(0), one: P(1),
+        step: ∀ n: ℕ, 2 <= n → P(n / 2) → P(n - n / 2) → P(n),
+        n: ℕ,
+    ): P(n) {
         have all: ∀ m: ℕ, ∀ n < m, P(n) := λ m => match m {
             0 => λ n h => match (by omega: Empty) {},
             k + 1 with (ih) => λ n h => match n {
@@ -181,7 +191,9 @@ namespace Ring<K: CommRing> {
     }
 
     // The levels for `n` are the top one and those for each of the parts.
-    theorem levels_first(k, n: ℕ, { b: ℕ }, hb: 0 < b, a: K, f: ℕ → K): ∑ i < Succ(k), a ^ i * f(n / b ^ i) ≈ f(n) + a * ∑ i < k, a ^ i * f(n / b / b ^ i) {
+    theorem levels_first(k, n: ℕ, { b: ℕ }, hb: 0 < b, a: K, f: ℕ → K):
+        ∑ i < Succ(k), a ^ i * f(n / b ^ i) ≈ f(n) + a * ∑ i < k, a ^ i * f(n / b / b ^ i)
+    {
         match k {
             0 => {
                 have all: n / b ^ 0 = n := div_one(n);
@@ -210,7 +222,9 @@ namespace OrderedRing<K: OrderedRing> {
         }
     }
 
-    theorem sum_pow_nonneg(k: ℕ, { r: K }, hr: 0 <= r): 0 <= ∑ i < k, r ^ i { K.sum_nonneg(k, λ i _ => K.pow_nonneg(hr, i)) }
+    theorem sum_pow_nonneg(k: ℕ, { r: K }, hr: 0 <= r): 0 <= ∑ i < k, r ^ i {
+        K.sum_nonneg(k, λ i _ => K.pow_nonneg(hr, i))
+    }
 
     // The number `s` with `1 + r * s = s` is `1 / (1 - r)`. For `r = 1/2` it is 2.
     theorem sum_pow_le(k: ℕ, { r, s: K }, hr: 0 <= r, hs: 0 <= s, h: 1 + r * s <= s): ∑ i < k, r ^ i <= s {
@@ -230,7 +244,8 @@ namespace OrderedRing<K: OrderedRing> {
 
     // `(n / b) ^ d` is at most `n ^ d / b ^ d`.
     theorem part_pow_le(n, b, d: ℕ): K.of_nat(b) ^ d * K.of_nat(n / b) ^ d <= K.of_nat(n) ^ d {
-        have whole: K.of_nat(b) * K.of_nat(n / b) <= K.of_nat(n) := by linarith(K.of_nat_le(Nat::mul_div_le(n, b)), K.of_nat_mul(b, n / b));
+        have whole: K.of_nat(b) * K.of_nat(n / b) <= K.of_nat(n) :=
+            by linarith(K.of_nat_le(Nat::mul_div_le(n, b)), K.of_nat_mul(b, n / b));
         let parts := K.mul_nonneg(K.of_nat_nonneg(b), K.of_nat_nonneg(n / b));
         by linarith(K.pow_le(parts, whole, d), K.mul_pow(K.of_nat(b), K.of_nat(n / b), d))
     }
@@ -250,7 +265,11 @@ struct Recurrence<K: OrderedRing>(T: ℕ → K, a: K, b: ℕ, f: ℕ → K) {
 
 namespace Recurrence<K: OrderedRing>({ T: ℕ → K }, { a: K }, { b: ℕ }, { f: ℕ → K }) {
     // Level `i` has `a ^ i` parts of size `n / b ^ i`.
-    theorem unroll(self: Recurrence(T, a, b, f), { k, n: ℕ }, levels: n < b ^ k): T(n) <= a ^ k * T(0) + ∑ i < k, a ^ i * f(n / b ^ i) {
+    theorem unroll(
+        self: Recurrence(T, a, b, f),
+        { k, n: ℕ },
+        levels: n < b ^ k,
+    ): T(n) <= a ^ k * T(0) + ∑ i < k, a ^ i * f(n / b ^ i) {
         have some: 0 <= a := by linarith(self.parts);
         let smaller := self.smaller;
         Nat::by_levels(
@@ -264,7 +283,7 @@ namespace Recurrence<K: OrderedRing>({ T: ℕ → K }, { a: K }, { b: ℕ }, { f
                 rw(K.levels_first(k, n, (by omega: 0 < b), a, f));
                 by linarith(self.step(n, pos), K.mul_le(ih, some))
             },
-            levels
+            levels,
         )
     }
 }
@@ -277,15 +296,23 @@ namespace Recurrence<K: OrderedRing>({ T: ℕ → K }, { a: K }, { b: ℕ }, { c
         by linarith(self.own(1), K.mul_congr(K.refl(c), one))
     }
 
-    theorem ratio_nonneg(self: Recurrence(T, a, b, λ n => c * K.of_nat(n) ^ d), { r: K }, ratio: a <= r * K.of_nat(b) ^ d): 0 <= r {
+    theorem ratio_nonneg(
+        self: Recurrence(T, a, b, λ n => c * K.of_nat(n) ^ d),
+        { r: K },
+        ratio: a <= r * K.of_nat(b) ^ d,
+    ): 0 <= r {
         apply K.le_of_not_lt;
         λ neg => by linarith(self.parts, ratio, K.mul_nonneg((by linarith: 0 <= -r), K.pow_nonneg(K.of_nat_nonneg(b), d)))
     }
 
     // Every level costs at most `r` times what the one above it costs.
-    theorem level_sum(self: Recurrence(T, a, b, λ n => c * K.of_nat(n) ^ d), { r: K }, ratio: a <= r * K.of_nat(b) ^ d, { k, n: ℕ }, levels: n < b ^ k):
-        T(n) <= a ^ k * T(0) + c * K.of_nat(n) ^ d * ∑ i < k, r ^ i
-    {
+    theorem level_sum(
+        self: Recurrence(T, a, b, λ n => c * K.of_nat(n) ^ d),
+        { r: K },
+        ratio: a <= r * K.of_nat(b) ^ d,
+        { k, n: ℕ },
+        levels: n < b ^ k,
+    ): T(n) <= a ^ k * T(0) + c * K.of_nat(n) ^ d * ∑ i < k, r ^ i {
         let hc := self.factor_nonneg;
         let hr := self.ratio_nonneg(ratio);
         Nat::by_levels(
@@ -294,58 +321,63 @@ namespace Recurrence<K: OrderedRing>({ T: ℕ → K }, { a: K }, { b: ℕ }, { c
             λ k => by linarith(K.mul_le(K.one_le_pow(self.parts, k), self.start), K.mul_nonneg(self.own(0), K.sum_pow_nonneg(k, hr))),
             λ k n pos ih => {
                 let part := K.pow_nonneg(K.of_nat_nonneg(n / b), d);
-                have cheaper: a * K.of_nat(n / b) ^ d <= r * K.of_nat(n) ^ d := by linarith(K.mul_le(ratio, part), K.mul_le(K.part_pow_le(n, b, d), hr));
+                have cheaper: a * K.of_nat(n / b) ^ d <= r * K.of_nat(n) ^ d :=
+                    by linarith(K.mul_le(ratio, part), K.mul_le(K.part_pow_le(n, b, d), hr));
                 let parts := K.mul_le(ih, (by linarith(self.parts): 0 <= a));
                 let below := K.mul_le(cheaper, K.mul_nonneg(hc, K.sum_pow_nonneg(k, hr)));
                 rw(K.sum_pow_first(k, r));
                 by linarith(self.step(n, pos), parts, below)
             },
-            levels
+            levels,
         )
     }
 
     theorem top_heavy(
         self: Recurrence(T, a, b, λ n => c * K.of_nat(n) ^ d),
         { r, s: K },
-        ratio: a <= r * K.of_nat(b) ^ d,
-        hs: 0 <= s,
+        ratio: a <= r * K.of_nat(b) ^ d, hs: 0 <= s,
         less: 1 + r * s <= s,
         { k, n: ℕ },
-        levels: n < b ^ k
-    ): T(n) <= a ^ k * T(0) + s * (c * K.of_nat(n) ^ d)
-    {
+        levels: n < b ^ k,
+    ): T(n) <= a ^ k * T(0) + s * (c * K.of_nat(n) ^ d) {
         by linarith(self.level_sum(ratio, levels), K.mul_le(K.sum_pow_le(k, self.ratio_nonneg(ratio), hs, less), self.own(n)))
     }
 
-    theorem balanced(self: Recurrence(T, a, b, λ n => c * K.of_nat(n) ^ d), ratio: a <= K.of_nat(b) ^ d, { k, n: ℕ }, levels: n < b ^ k):
-        T(n) <= a ^ k * T(0) + K.of_nat(k) * (c * K.of_nat(n) ^ d)
-    {
+    theorem balanced(
+        self: Recurrence(T, a, b, λ n => c * K.of_nat(n) ^ d), ratio: a <= K.of_nat(b) ^ d,
+        { k, n: ℕ },
+        levels: n < b ^ k,
+    ): T(n) <= a ^ k * T(0) + K.of_nat(k) * (c * K.of_nat(n) ^ d) {
         by linarith(self.level_sum(r := 1, by linarith(ratio), levels), K.mul_congr(K.sum_one_pow(k), K.refl(c * K.of_nat(n) ^ d)))
     }
 
     theorem bottom_heavy(
         self: Recurrence(T, a, b, λ n => c * K.of_nat(n) ^ d),
         { r, s: K },
-        ratio: a ≈ r * K.of_nat(b) ^ d,
-        hs: 0 <= s,
+        ratio: a ≈ r * K.of_nat(b) ^ d, hs: 0 <= s,
         more: 1 + s <= r * s,
         { k, n: ℕ },
-        levels: n < b ^ k
-    ): T(n) <= a ^ k * (T(0) + s * c)
-    {
+        levels: n < b ^ k,
+    ): T(n) <= a ^ k * (T(0) + s * c) {
         let hr := self.ratio_nonneg(K.le_of_same(ratio));
         let sum := self.level_sum(K.le_of_same(ratio), levels);
         have few: ∑ i < k, r ^ i <= s * r ^ k := by linarith(K.sum_pow_le_last(k, hr, more));
         have size: K.of_nat(n) <= K.of_nat(b) ^ k := by linarith(K.of_nat_lt(levels), K.of_nat_pow(b, k));
-        have steps: K.of_nat(n) ^ d <= (K.of_nat(b) ^ d) ^ k := by linarith(K.pow_le(K.of_nat_nonneg(n), size, d), K.pow_swap(K.of_nat(b), d, k));
-        have calls: a ^ k ≈ r ^ k * (K.of_nat(b) ^ d) ^ k := by ring(K.pow_congr(ratio, k), K.mul_pow(r, K.of_nat(b) ^ d, k));
+        have steps: K.of_nat(n) ^ d <= (K.of_nat(b) ^ d) ^ k :=
+            by linarith(K.pow_le(K.of_nat_nonneg(n), size, d), K.pow_swap(K.of_nat(b), d, k));
+        have calls: a ^ k ≈ r ^ k * (K.of_nat(b) ^ d) ^ k :=
+            by ring(K.pow_congr(ratio, k), K.mul_pow(r, K.of_nat(b) ^ d, k));
         have last: r ^ k * K.of_nat(n) ^ d <= a ^ k := by linarith(K.mul_le(steps, K.pow_nonneg(hr, k)), calls);
         by linarith(sum, K.mul_le(few, self.own(n)), K.mul_le(last, K.mul_nonneg(self.factor_nonneg, hs)))
     }
 
     // If the top is the largest part or all levels cost the same, then there are no
     // more calls than `n ^ d` at the end, up to the factor `a`.
-    theorem calls_le(self: Recurrence(T, a, b, λ n => c * K.of_nat(n) ^ d), ratio: a <= K.of_nat(b) ^ d, { j, n: ℕ }, low: b ^ j <= n): a ^ Succ(j) <= a * K.of_nat(n) ^ d {
+    theorem calls_le(
+        self: Recurrence(T, a, b, λ n => c * K.of_nat(n) ^ d), ratio: a <= K.of_nat(b) ^ d,
+        { j, n: ℕ },
+        low: b ^ j <= n,
+    ): a ^ Succ(j) <= a * K.of_nat(n) ^ d {
         have some: 0 <= a := by linarith(self.parts);
         have size: K.of_nat(b) ^ j <= K.of_nat(n) := by linarith(K.of_nat_le(low), K.of_nat_pow(b, j));
         let steps := K.pow_le(K.pow_nonneg(K.of_nat_nonneg(b), j), size, d);
@@ -357,24 +389,47 @@ namespace Recurrence<K: OrderedRing>({ T: ℕ → K }, { a: K }, { b: ℕ }, { c
 // ---------------
 
 namespace OrderedRing<K: OrderedRing> {
-    theorem one_half_const({ T: ℕ → K }, { c: K }, hc: 0 <= c, step: ∀ n: ℕ, 0 < n → T(n) <= T(n / 2) + c, n: ℕ): T(n) <= T(0) + (K.of_nat(n.log2()) + 1) * c {
-        have exact: T(n) <= T(0) + K.of_nat(n.width()) * c := Nat::by_halves(P := λ n => T(n) <= T(0) + K.of_nat(n.width()) * c, by linarith, λ n pos ih => {
-            rw(Nat::width_half(pos));
-            by linarith(ih, step(n, pos))
-        }, n);
+    theorem one_half_const(
+        { T: ℕ → K }, { c: K },
+        hc: 0 <= c,
+        step: ∀ n: ℕ, 0 < n → T(n) <= T(n / 2) + c,
+        n: ℕ,
+    ): T(n) <= T(0) + (K.of_nat(n.log2()) + 1) * c {
+        have exact: T(n) <= T(0) + K.of_nat(n.width()) * c := Nat::by_halves(
+            P := λ n => T(n) <= T(0) + K.of_nat(n.width()) * c,
+            by linarith,
+            λ n pos ih => {
+                rw(Nat::width_half(pos));
+                by linarith(ih, step(n, pos))
+            },
+            n,
+        );
         by linarith(exact, K.mul_le(K.of_nat_le((by omega: n.width() <= Succ(n.log2()))), hc))
     }
 
-    theorem one_half_linear({ T: ℕ → K }, { c: K }, hc: 0 <= c, step: ∀ n: ℕ, 0 < n → T(n) <= T(n / 2) + c * K.of_nat(n), n: ℕ): T(n) <= T(0) + 2 * (c * K.of_nat(n)) {
-        Nat::by_halves(P := λ n => T(n) <= T(0) + 2 * (c * K.of_nat(n)), by linarith, λ n pos ih => {
-            let twice := K.of_nat_le((by omega: n / 2 + n / 2 <= n));
-            by linarith(ih, step(n, pos), K.mul_le(twice, hc), K.of_nat_add(n / 2, n / 2))
-        }, n)
+    theorem one_half_linear(
+        { T: ℕ → K }, { c: K },
+        hc: 0 <= c,
+        step: ∀ n: ℕ, 0 < n → T(n) <= T(n / 2) + c * K.of_nat(n),
+        n: ℕ,
+    ): T(n) <= T(0) + 2 * (c * K.of_nat(n)) {
+        Nat::by_halves(
+            P := λ n => T(n) <= T(0) + 2 * (c * K.of_nat(n)),
+            by linarith,
+            λ n pos ih => {
+                let twice := K.of_nat_le((by omega: n / 2 + n / 2 <= n));
+                by linarith(ih, step(n, pos), K.mul_le(twice, hc), K.of_nat_add(n / 2, n / 2))
+            },
+            n,
+        )
     }
 
-    theorem both_halves_const({ T: ℕ → K }, { c: K }, step: ∀ n: ℕ, 2 <= n → T(n) <= T(n / 2) + T(n - n / 2) + c, { n: ℕ }, pos: 0 < n):
-        T(n) <= K.of_nat(n) * T(1) + (K.of_nat(n) - 1) * c
-    {
+    theorem both_halves_const(
+        { T: ℕ → K }, { c: K },
+        step: ∀ n: ℕ, 2 <= n → T(n) <= T(n / 2) + T(n - n / 2) + c,
+        { n: ℕ },
+        pos: 0 < n,
+    ): T(n) <= K.of_nat(n) * T(1) + (K.of_nat(n) - 1) * c {
         Nat::by_both_halves(
             P := λ n => 0 < n → T(n) <= K.of_nat(n) * T(1) + (K.of_nat(n) - 1) * c,
             λ none => match (by omega: Empty) {},
@@ -384,7 +439,7 @@ namespace OrderedRing<K: OrderedRing> {
                 by linarith(step(n, some), left(by omega), right(by omega))
             },
             n,
-            pos
+            pos,
         )
     }
 
@@ -402,9 +457,13 @@ namespace OrderedRing<K: OrderedRing> {
         by linarith(K.mul_le(left, K.of_nat_nonneg(a)), K.mul_le(right, K.of_nat_nonneg(b)))
     }
 
-    theorem both_halves_linear({ T: ℕ → K }, { c: K }, hc: 0 <= c, step: ∀ n: ℕ, 2 <= n → T(n) <= T(n / 2) + T(n - n / 2) + c * K.of_nat(n), { n: ℕ }, pos: 0 < n):
-        T(n) <= K.of_nat(n) * T(1) + c * (K.of_nat(n) * K.of_nat(n.log2_up()))
-    {
+    theorem both_halves_linear(
+        { T: ℕ → K }, { c: K },
+        hc: 0 <= c,
+        step: ∀ n: ℕ, 2 <= n → T(n) <= T(n / 2) + T(n - n / 2) + c * K.of_nat(n),
+        { n: ℕ },
+        pos: 0 < n,
+    ): T(n) <= K.of_nat(n) * T(1) + c * (K.of_nat(n) * K.of_nat(n.log2_up())) {
         Nat::by_both_halves(
             P := λ n => 0 < n → T(n) <= K.of_nat(n) * T(1) + c * (K.of_nat(n) * K.of_nat(n.log2_up())),
             λ none => match (by omega: Empty) {},
@@ -416,18 +475,26 @@ namespace OrderedRing<K: OrderedRing> {
                 by linarith(step(n, some), left(by omega), right(by omega), paid, K.mul_congr(split, K.refl(T(1))), K.mul_congr(split, K.refl(c)))
             },
             n,
-            pos
+            pos,
         )
     }
 
-    theorem one_less_linear({ T: ℕ → K }, { c: K }, step: ∀ n: ℕ, T(Succ(n)) <= T(n) + c * K.of_nat(n), n: ℕ): 2 * T(n) <= 2 * T(0) + c * (K.of_nat(n) * (K.of_nat(n) - 1)) {
+    theorem one_less_linear(
+        { T: ℕ → K }, { c: K },
+        step: ∀ n: ℕ, T(Succ(n)) <= T(n) + c * K.of_nat(n),
+        n: ℕ,
+    ): 2 * T(n) <= 2 * T(0) + c * (K.of_nat(n) * (K.of_nat(n) - 1)) {
         match n {
             0 => by linarith,
             m + 1 with (ih) => by linarith(ih, step(m)),
         }
     }
 
-    theorem one_less_twice({ T: ℕ → K }, { c: K }, step: ∀ n: ℕ, T(Succ(n)) <= 2 * T(n) + c, n: ℕ): T(n) + c <= 2 ^ n * (T(0) + c) {
+    theorem one_less_twice(
+        { T: ℕ → K }, { c: K },
+        step: ∀ n: ℕ, T(Succ(n)) <= 2 * T(n) + c,
+        n: ℕ,
+    ): T(n) + c <= 2 ^ n * (T(0) + c) {
         match n {
             0 => by linarith,
             m + 1 with (ih) => by linarith(ih, step(m)),
@@ -437,9 +504,12 @@ namespace OrderedRing<K: OrderedRing> {
 
 namespace OrderedField<K: OrderedField> {
     // Three parts of half the size: `r = 3/2`, so `s = 2`.
-    theorem three_halves_linear({ T: ℕ → K }, { c: K }, hc: 0 <= c, start: 0 <= T(0), step: ∀ n: ℕ, 0 < n → T(n) <= 3 * T(n / 2) + c * K.of_nat(n), n: ℕ):
-        T(n) <= 3 ^ Succ(n.log2()) * (T(0) + 2 * c)
-    {
+    theorem three_halves_linear(
+        { T: ℕ → K }, { c: K },
+        hc: 0 <= c, start: 0 <= T(0),
+        step: ∀ n: ℕ, 0 < n → T(n) <= 3 * T(n / 2) + c * K.of_nat(n),
+        n: ℕ,
+    ): T(n) <= 3 ^ Succ(n.log2()) * (T(0) + 2 * c) {
         have cut: Recurrence(T, 3, 2, λ n => c * K.of_nat(n) ^ 1) := Recurrence {
             start: start,
             parts: by linarith,
@@ -454,4 +524,6 @@ namespace OrderedField<K: OrderedField> {
 // These compute: the rows of the table at the top.
 fn work_for_1000(parts: Int) → Int { ∑ i < 10, parts ^ i * OfNat(1000 / 2 ^ i) }
 
-theorem the_table: work_for_1000(1) = 1994 ∧ work_for_1000(2) = 9120 ∧ work_for_1000(3) = 86290 { ⟨Refl(), Refl(), Refl()⟩ }
+theorem the_table: work_for_1000(1) = 1994 ∧ work_for_1000(2) = 9120 ∧ work_for_1000(3) = 86290 {
+    ⟨Refl(), Refl(), Refl()⟩
+}

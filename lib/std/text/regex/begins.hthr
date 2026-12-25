@@ -24,11 +24,13 @@ namespace LetterSet {
 // `whole` says that a match has no more letters than these.
 struct Beginning {
     sets: List<LetterSet>,
-    whole: Bool
+    whole: Bool,
 }
 
 namespace Beginning {
-    fn then(a, b: Beginning) → Beginning { if a.whole { Beginning { sets: a.sets ++ b.sets, whole: b.whole } } else { a } }
+    fn then(a, b: Beginning) → Beginning {
+        if a.whole { Beginning { sets: a.sets ++ b.sets, whole: b.whole } } else { a }
+    }
 
     fn both_sets(xs, ys: List<LetterSet>) → List<LetterSet> {
         match xs {
@@ -40,7 +42,9 @@ namespace Beginning {
         }
     }
 
-    fn or(a, b: Beginning) → Beginning { Beginning { sets: both_sets(a.sets, b.sets), whole: a.whole && b.whole && a.sets.len() == b.sets.len() } }
+    fn or(a, b: Beginning) → Beginning {
+        Beginning { sets: both_sets(a.sets, b.sets), whole: a.whole && b.whole && a.sets.len() == b.sets.len() }
+    }
 
     // Nothing is known.
     fn unknown → Beginning { Beginning { sets: [], whole: false } }
@@ -68,6 +72,7 @@ fn Pattern::begins(p: Pattern) → Beginning {
 }
 
 // # They are the right ones
+
 namespace Beginning {
     // `w` begins with a letter of each set.
     fn Starts(sets: List<LetterSet>) → List<ℕ> → Type {
@@ -83,11 +88,15 @@ namespace Beginning {
     // Something went from `w` ahead to `rest` ahead, and that is how it begins.
     fn Fits(b: Beginning, w, rest: List<ℕ>) → Type { Starts(b.sets)(w) ∧ (b.whole → rest = w.drop(b.sets.len())) }
 
-    theorem fits_none({ w: List<ℕ> }): Fits(Beginning { sets: [], whole: true }, w, w) { ⟨(), λ _ => (drop_zero(w)).symm⟩ }
+    theorem fits_none({ w: List<ℕ> }): Fits(Beginning { sets: [], whole: true }, w, w) {
+        ⟨(), λ _ => drop_zero(w).symm⟩
+    }
 
     theorem fits_unknown({ w, rest: List<ℕ> }): Fits(unknown, w, rest) { ⟨(), λ no => by ground(no)⟩ }
 
-    theorem starts_append(xs, ys: List<LetterSet>): ∀ w: List<ℕ>, Starts(xs)(w) → Starts(ys)(w.drop(xs.len())) → Starts(xs ++ ys)(w) {
+    theorem starts_append(xs, ys: List<LetterSet>):
+        ∀ w: List<ℕ>, Starts(xs)(w) → Starts(ys)(w.drop(xs.len())) → Starts(xs ++ ys)(w)
+    {
         match xs {
             [] => λ w _ h => {
                 rw(drop_zero(w)) in h;
@@ -100,7 +109,11 @@ namespace Beginning {
         }
     }
 
-    theorem fits_then({ a, b: Beginning }, { w, m, rest: List<ℕ> }, f: Fits(a, w, m), g: Fits(b, m, rest)): Fits(a.then(b), w, rest) {
+    theorem fits_then(
+        { a, b: Beginning }, { w, m, rest: List<ℕ> },
+        f: Fits(a, w, m),
+        g: Fits(b, m, rest),
+    ): Fits(a.then(b), w, rest) {
         rw(Beginning::then);
         if whole: a.whole {
             have here: m = w.drop(a.sets.len()) := f.right(whole);
@@ -109,10 +122,14 @@ namespace Beginning {
                 rw(len_append(a.sets, b.sets), g.right(whole));
                 drop_drop(w, a.sets.len(), b.sets.len())
             }⟩
-        } else { ⟨f.left, λ yes => by ground(yes, whole)⟩ }
+        } else {
+            ⟨f.left, λ yes => by ground(yes, whole)⟩
+        }
     }
 
-    theorem starts_left(xs: List<LetterSet>): ∀ ys: List<LetterSet>, ∀ w: List<ℕ>, Starts(xs)(w) → Starts(both_sets(xs, ys))(w) {
+    theorem starts_left(xs: List<LetterSet>):
+        ∀ ys: List<LetterSet>, ∀ w: List<ℕ>, Starts(xs)(w) → Starts(both_sets(xs, ys))(w)
+    {
         match xs {
             [] => λ _ _ h => h,
             [x, ..xs] with (ih) => λ ys w h => match ys {
@@ -125,7 +142,9 @@ namespace Beginning {
         }
     }
 
-    theorem starts_right(xs: List<LetterSet>): ∀ ys: List<LetterSet>, ∀ w: List<ℕ>, Starts(ys)(w) → Starts(both_sets(xs, ys))(w) {
+    theorem starts_right(xs: List<LetterSet>):
+        ∀ ys: List<LetterSet>, ∀ w: List<ℕ>, Starts(ys)(w) → Starts(both_sets(xs, ys))(w)
+    {
         match xs {
             [] => λ _ _ _ => (),
             [x, ..xs] with (ih) => λ ys w h => match ys {
@@ -138,7 +157,9 @@ namespace Beginning {
         }
     }
 
-    theorem both_sets_len(xs: List<LetterSet>): ∀ ys: List<LetterSet>, xs.len() = ys.len() → both_sets(xs, ys).len() = xs.len() {
+    theorem both_sets_len(xs: List<LetterSet>):
+        ∀ ys: List<LetterSet>, xs.len() = ys.len() → both_sets(xs, ys).len() = xs.len()
+    {
         match xs {
             [] => λ _ _ => Refl(),
             [_, ..xs] with (ih) => λ ys same => match ys {
@@ -178,7 +199,7 @@ theorem Regex::begins_right(r: Regex): ∀ w, rest: List<ℕ>, r.Denotes(w) → 
         },
         Range(lo, hi) => λ w rest ⟨c, one, low, high⟩ => {
             rw(one);
-            ⟨⟨by ground(low, high, LetterSet::has), ()⟩, λ _ => (drop_zero(rest)).symm⟩
+            ⟨⟨by ground(low, high, LetterSet::has), ()⟩, λ _ => drop_zero(rest).symm⟩
         },
         Seq(a, b) with (f, g) => λ w rest ⟨u, v, whole, x, y⟩ => {
             rw(whole, append_assoc(u, v, rest));

@@ -7,25 +7,44 @@ import self::registers;
 namespace Native {
     namespace Spread {
         // The instruction does `f` on each lane of `w` bits.
-        fn Lanewise(o: VecTwo, w: ℕ, f: Bits(w) → Bits(w) → Bits(w)) → Sort { ∀ x, y: Bits(128), ∀ j < 128 / w, two_value(o, x, y).lane(w, j) = f(x.lane(w, j), y.lane(w, j)) }
+        fn Lanewise(o: VecTwo, w: ℕ, f: Bits(w) → Bits(w) → Bits(w)) → Sort {
+            ∀ x, y: Bits(128), ∀ j < 128 / w, two_value(o, x, y).lane(w, j) = f(x.lane(w, j), y.lane(w, j))
+        }
 
-        theorem lanewise(op: PackedOp, lane: Size): Lanewise(VecTwo::two_lanes(op, lane), lane.bits(), λ a b => PackedOp::apply(a, b, op)) { λ x y j less => Lanes::zip(lane.bits(), λ a b => PackedOp::apply(a, b, op), x, y, j, less) }
+        theorem lanewise(op: PackedOp, lane: Size):
+            Lanewise(VecTwo::two_lanes(op, lane), lane.bits(), λ a b => PackedOp::apply(a, b, op))
+        {
+            λ x y j less => Lanes::zip(lane.bits(), λ a b => PackedOp::apply(a, b, op), x, y, j, less)
+        }
 
         // PAND, POR and PXOR go by lanes of 64 bits, and do the same to those of any other width.
-        fn Bitwise(f: (n: ℕ) → Bits(n) → Bits(n) → Bits(n), g: Bool → Bool → Bool) → Sort { ∀ n: ℕ, ∀ x, y: Bits(n), ∀ i: ℕ, f(n, x, y).bit(i) = g(x.bit(i), y.bit(i)) }
+        fn Bitwise(f: (n: ℕ) → Bits(n) → Bits(n) → Bits(n), g: Bool → Bool → Bool) → Sort {
+            ∀ n: ℕ, ∀ x, y: Bits(n), ∀ i: ℕ, f(n, x, y).bit(i) = g(x.bit(i), y.bit(i))
+        }
 
-        theorem bitwise_bit({ f: (n: ℕ) → Bits(n) → Bits(n) → Bits(n) }, { g: Bool → Bool → Bool }, h: Bitwise(f, g), x, y: Bits(128), i: ℕ, less: i < 128): Lanes::zipLanes(64, f(64), x, y).bit(i) = g(x.bit(i), y.bit(i)) {
+        theorem bitwise_bit(
+            { f: (n: ℕ) → Bits(n) → Bits(n) → Bits(n) }, { g: Bool → Bool → Bool },
+            h: Bitwise(f, g),
+            x, y: Bits(128), i: ℕ,
+            less: i < 128,
+        ): Lanes::zipLanes(64, f(64), x, y).bit(i) = g(x.bit(i), y.bit(i)) {
             let j := std::num::nat::div(i, 64);
             let b := std::num::nat::mod(i, 64);
             have parts: mul(j, 64) + b = i := std::num::nat::div_mul_add_mod(i, 64);
             have there: j < 128 / 64 := by omega;
             have inside: b < 64 := by omega;
             have place: i = mul(64, j) + b := by omega;
-            have lane: ∀ z: Bits(128), z.lane(64, j).bit(b) = z.bit(i) := λ z => Eq::trans(Lanes::lane_bit(z, 64, j, b, inside), cong_fn(z.bit(), place));
+            have lane: ∀ z: Bits(128), z.lane(64, j).bit(b) = z.bit(i) :=
+                λ z => Eq::trans(Lanes::lane_bit(z, 64, j, b, inside), cong_fn(z.bit(), place));
             cong_fn(Lanes::zipLanes(64, f(64), x, y).bit(), place).trans(Lanes::bit_of(128, 64, λ i => f(64, x.lane(64, i), y.lane(64, i)), j, b, there, inside).trans(h(64, _, _, b).trans(cong_args(g, lane(x), lane(y)))))
         }
 
-        theorem bitwise_lanes({ f: (n: ℕ) → Bits(n) → Bits(n) → Bits(n) }, { g: Bool → Bool → Bool }, h: Bitwise(f, g), x, y: Bits(128), w, j: ℕ, inside: w * j + w <= 128): Lanes::zipLanes(64, f(64), x, y).lane(w, j) = f(w, x.lane(w, j), y.lane(w, j)) {
+        theorem bitwise_lanes(
+            { f: (n: ℕ) → Bits(n) → Bits(n) → Bits(n) }, { g: Bool → Bool → Bool },
+            h: Bitwise(f, g),
+            x, y: Bits(128), w, j: ℕ,
+            inside: w * j + w <= 128,
+        ): Lanes::zipLanes(64, f(64), x, y).lane(w, j) = f(w, x.lane(w, j), y.lane(w, j)) {
             BitVec::ext_bit_at(w, _, _, λ b less => Lanes::lane_bit(_, w, j, b, less).trans(bitwise_bit(h, x, y, w * j + b, by omega).trans(h(w, _, _, b).trans(cong_args(g, Lanes::lane_bit(x, w, j, b, less), Lanes::lane_bit(y, w, j, b, less))).symm)))
         }
 
@@ -34,23 +53,34 @@ namespace Native {
                 w8 => { by omega },
                 w16 => { by omega },
                 w32 => { by omega },
-                w64 => { by omega }
+                w64 => { by omega },
             }
         }
 
-        theorem it_is({ o, o': VecTwo }, { w: ℕ }, { f: Bits(w) → Bits(w) → Bits(w) }, e: Some(o) = Some(o'), h: Lanewise(o, w, f)): Lanewise(o', w, f) { eq_subst_r(λ(o: VecTwo) => Lanewise(o, w, f), Option::some_inj(_, _, e), h) }
+        theorem it_is(
+            { o, o': VecTwo }, { w: ℕ }, { f: Bits(w) → Bits(w) → Bits(w) },
+            e: Some(o) = Some(o'),
+            h: Lanewise(o, w, f),
+        ): Lanewise(o', w, f) {
+            eq_subst_r(λ(o: VecTwo) => Lanewise(o, w, f), Option::some_inj(_, _, e), h)
+        }
 
-        theorem by_width(op: PackedOp, w: Width, f: (n: ℕ) → Bits(n) → Bits(n) → Bits(n), same_: ∀ n: ℕ, ∀ x, y: Bits(n), PackedOp::apply(x, y, op) = f(n, x, y)): Lanewise(VecTwo::two_lanes(op, size_of(w)), bits(w), f(bits(w))) {
+        theorem by_width(
+            op: PackedOp, w: Width, f: (n: ℕ) → Bits(n) → Bits(n) → Bits(n),
+            same_: ∀ n: ℕ, ∀ x, y: Bits(n), PackedOp::apply(x, y, op) = f(n, x, y),
+        ): Lanewise(VecTwo::two_lanes(op, size_of(w)), bits(w), f(bits(w))) {
             match w {
                 w8 => λ x y j less => lanewise(op, Size::b8)(x, y, j, less).trans(same_(_, _, _)),
                 w16 => λ x y j less => lanewise(op, Size::b16)(x, y, j, less).trans(same_(_, _, _)),
                 w32 => λ x y j less => lanewise(op, Size::b32)(x, y, j, less).trans(same_(_, _, _)),
-                w64 => λ x y j less => lanewise(op, Size::b64)(x, y, j, less).trans(same_(_, _, _))
+                w64 => λ x y j less => lanewise(op, Size::b64)(x, y, j, less).trans(same_(_, _, _)),
             }
         }
 
         // **It does what the source says,** on each lane.
-        theorem lane_op_right(k: Arith, w: Width): ∀ o: VecTwo, lane_op(k, w) = Some(o) → Lanewise(o, bits(w), λ a b => arith_of(k, a, b)) {
+        theorem lane_op_right(k: Arith, w: Width):
+            ∀ o: VecTwo, lane_op(k, w) = Some(o) → Lanewise(o, bits(w), λ a b => arith_of(k, a, b))
+        {
             match k {
                 plus => λ _ e => it_is(e, by_width(PackedOp::padd, w, λ n => BitVec::add, λ _ _ _ => Refl())),
                 minus => λ _ e => it_is(e, by_width(PackedOp::psub, w, λ n => BitVec::sub, λ _ _ _ => Refl())),
@@ -58,16 +88,21 @@ namespace Native {
                     w16 => λ _ e => it_is(e, lanewise(PackedOp::pmull, Size::b16)),
                     w8 => λ _ e => Option::none_ne_some(_, e, _),
                     w32 => λ _ e => Option::none_ne_some(_, e, _),
-                    w64 => λ _ e => Option::none_ne_some(_, e, _)
+                    w64 => λ _ e => Option::none_ne_some(_, e, _),
                 },
-                both => λ _ e => it_is(e, λ x y j less => bitwise_lanes(f := λ n => BitVec::band, g := Bool::and, λ n x y i => BitVec::bit_at_band(n, x, y, i), x, y, bits(w), j, lane_end(w, j, less))),
-                either => λ _ e => it_is(e, λ x y j less => bitwise_lanes(f := λ n => BitVec::bor, g := Bool::or, λ n x y i => BitVec::bit_at_bor(n, x, y, i), x, y, bits(w), j, lane_end(w, j, less))),
-                differ => λ _ e => it_is(e, λ x y j less => bitwise_lanes(f := λ n => BitVec::bxor, g := Bool::xor, λ n x y i => BitVec::bit_at_bxor(n, x, y, i), x, y, bits(w), j, lane_end(w, j, less)))
+                both =>
+                    λ _ e => it_is(e, λ x y j less => bitwise_lanes(f := λ n => BitVec::band, g := Bool::and, λ n x y i => BitVec::bit_at_band(n, x, y, i), x, y, bits(w), j, lane_end(w, j, less))),
+                either =>
+                    λ _ e => it_is(e, λ x y j less => bitwise_lanes(f := λ n => BitVec::bor, g := Bool::or, λ n x y i => BitVec::bit_at_bor(n, x, y, i), x, y, bits(w), j, lane_end(w, j, less))),
+                differ =>
+                    λ _ e => it_is(e, λ x y j less => bitwise_lanes(f := λ n => BitVec::bxor, g := Bool::xor, λ n x y i => BitVec::bit_at_bxor(n, x, y, i), x, y, bits(w), j, lane_end(w, j, less))),
             }
         }
 
         // SSE2 has each of these instructions.
-        theorem is_real({ o, o': VecTwo }, e: Some(o) = Some(o'), h: two_real(o)): two_real(o') { eq_subst_r(λ(o: VecTwo) => two_real(o), Option::some_inj(_, _, e), h) }
+        theorem is_real({ o, o': VecTwo }, e: Some(o) = Some(o'), h: two_real(o)): two_real(o') {
+            eq_subst_r(λ(o: VecTwo) => two_real(o), Option::some_inj(_, _, e), h)
+        }
 
         theorem lane_op_real(k: Arith, w: Width): ∀ o: VecTwo, lane_op(k, w) = Some(o) → two_real(o) {
             match k {
@@ -75,42 +110,74 @@ namespace Native {
                     w8 => λ _ e => is_real(e, Refl()),
                     w16 => λ _ e => is_real(e, Refl()),
                     w32 => λ _ e => is_real(e, Refl()),
-                    w64 => λ _ e => is_real(e, Refl())
+                    w64 => λ _ e => is_real(e, Refl()),
                 },
                 minus => match w {
                     w8 => λ _ e => is_real(e, Refl()),
                     w16 => λ _ e => is_real(e, Refl()),
                     w32 => λ _ e => is_real(e, Refl()),
-                    w64 => λ _ e => is_real(e, Refl())
+                    w64 => λ _ e => is_real(e, Refl()),
                 },
                 times => match w {
                     w16 => λ _ e => is_real(e, Refl()),
                     w8 => λ _ e => Option::none_ne_some(_, e, _),
                     w32 => λ _ e => Option::none_ne_some(_, e, _),
-                    w64 => λ _ e => Option::none_ne_some(_, e, _)
+                    w64 => λ _ e => Option::none_ne_some(_, e, _),
                 },
                 both => λ _ e => is_real(e, Refl()),
                 either => λ _ e => is_real(e, Refl()),
-                differ => λ _ e => is_real(e, Refl())
+                differ => λ _ e => is_real(e, Refl()),
             }
         }
 
-        theorem by_instruction({ o: VecTwo }, { w: ℕ }, { f: Bits(w) → Bits(w) → Bits(w) }, does_: Lanewise(o, w, f), { n, from, p: ℕ }, { x: Lanes<Bits(w), n> }, { a, b: Bits(128) }, h: InLanes(x, from, p, Lanes::zipLanes(w, f, a, b)), room: p <= 128 / w): InLanes(x, from, p, two_value(o, a, b)) {
+        theorem by_instruction(
+            { o: VecTwo }, { w: ℕ }, { f: Bits(w) → Bits(w) → Bits(w) },
+            does_: Lanewise(o, w, f),
+            { n, from, p: ℕ }, { x: Lanes<Bits(w), n> }, { a, b: Bits(128) },
+            h: InLanes(x, from, p, Lanes::zipLanes(w, f, a, b)),
+            room: p <= 128 / w,
+        ): InLanes(x, from, p, two_value(o, a, b)) {
             λ j less => h(j, less).trans(cong_fn(λ v => Some(v), Lanes::zip(w, f, a, b, j, by omega).trans(does_(a, b, j, by omega).symm)))
         }
 
         // **An operation on each lane,** with as many instructions as the value has registers.
-        theorem both_code_shows({ o: VecTwo }, { w: ℕ }, { f: Bits(w) → Bits(w) → Bits(w) }, does_: Lanewise(o, w, f), { n, p: ℕ }, a, b: Registers, d, count: ℕ, { x, y: Lanes<Bits(w), n> }, { s: Mach }, h: Shows(n, w, p, count, x, a, s), g: Shows(n, w, p, count, y, b, s), first: Low(a, count, d), second: Low(b, count, d), room: p <= 128 / w): Shows(n, w, p, count, Lanes::both(f, x, y), from_(d), run_all(both_code(o, a, b, d, count))(s)) {
+        theorem both_code_shows(
+            { o: VecTwo }, { w: ℕ }, { f: Bits(w) → Bits(w) → Bits(w) },
+            does_: Lanewise(o, w, f),
+            { n, p: ℕ }, a, b: Registers, d, count: ℕ, { x, y: Lanes<Bits(w), n> }, { s: Mach },
+            h: Shows(n, w, p, count, x, a, s),
+            g: Shows(n, w, p, count, y, b, s),
+            first: Low(a, count, d),
+            second: Low(b, count, d),
+            room: p <= 128 / w,
+        ): Shows(n, w, p, count, Lanes::both(f, x, y), from_(d), run_all(both_code(o, a, b, d, count))(s)) {
             λ q less => InLanes::same(both_code_makes(o, a, b, d, count, s, first, second, q, less), by_instruction(does_, InLanes::both(f, h(q, less), g(q, less), room), room))
         }
 
         // ## Shifts by a constant
-        theorem shifts_lane(k: Shift, l: Size16Up, by_: ℕ, small: by_ < l.bits(), fits: by_ < 256, x, y: Bits(128), j: ℕ, less: j < 128 / l.bits()): two_value(shifts(k, l, by_), x, y).lane(l.bits(), j) = shifted(k, x.lane(l.bits(), j), by_) {
+
+        theorem shifts_lane(
+            k: Shift, l: Size16Up, by_: ℕ,
+            small: by_ < l.bits(),
+            fits: by_ < 256,
+            x, y: Bits(128), j: ℕ,
+            less: j < 128 / l.bits(),
+        ): two_value(shifts(k, l, by_), x, y).lane(l.bits(), j) = shifted(k, x.lane(l.bits(), j), by_) {
             have count: BitVec::ofNat(by_, n := 8).toNat() = by_ := BitVec::toNat_ofNat(8, by_, fits);
             Lanes::map(l.bits(), λ a => ShiftOp::apply(a, Bits::toNat(BitVec::ofNat(by_, n := 8)), shift_op(k)), x, j, less).trans(cong_fn(λ(c: ℕ) => ShiftOp::apply(x.lane(l.bits(), j), c, shift_op(k)), count).trans(shift_same(k, _, by_, small)))
         }
 
-        theorem shift_code_shows(k: Shift, l: Size16Up, by_: ℕ, small: by_ < l.bits(), fits: by_ < 256, { n, p: ℕ }, a: Registers, d, count: ℕ, { x: Lanes<Bits(l.bits()), n> }, { s: Mach }, h: Shows(n, l.bits(), p, count, x, a, s), free: Low(a, count, d), room: p <= 128 / l.bits()): Shows(n, l.bits(), p, count, Lanes::each(λ v => shifted(k, v, by_), x), from_(d), run_all(both_code(shifts(k, l, by_), a, a, d, count))(s)) {
+        theorem shift_code_shows(
+            k: Shift, l: Size16Up, by_: ℕ,
+            small: by_ < l.bits(),
+            fits: by_ < 256,
+            { n, p: ℕ }, a: Registers, d, count: ℕ, { x: Lanes<Bits(l.bits()), n> }, { s: Mach },
+            h: Shows(n, l.bits(), p, count, x, a, s),
+            free: Low(a, count, d),
+            room: p <= 128 / l.bits(),
+        ):
+            Shows(n, l.bits(), p, count, Lanes::each(λ v => shifted(k, v, by_), x), from_(d), run_all(both_code(shifts(k, l, by_), a, a, d, count))(s))
+        {
             λ q less => InLanes::same(both_code_makes(shifts(k, l, by_), a, a, d, count, s, free, free, q, less), λ j there => {
                 nth_map_some(x.items, λ v => shifted(k, v, by_), mul(q, p) + j, _, h(q, less)(j, there)).trans(cong_fn(λ v => Some(v), shifts_lane(k, l, by_, small, fits, _, _, j, by omega).symm))
             })

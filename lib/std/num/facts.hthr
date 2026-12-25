@@ -9,7 +9,7 @@ namespace Nat {
     theorem div_known(n, d: ℕ): d <= 0 ∨ div(n, d) * d <= n ∧ n < div(n, d) * d + d {
         match divmod_spec(n, d).right {
             Inl(h) => Inl(h),
-            Inr(h) => Inr(div_between(div(n, d) * d, mod(n, d), n, d, div_mul_add_mod(n, d), h))
+            Inr(h) => Inr(div_between(div(n, d) * d, mod(n, d), n, d, div_mul_add_mod(n, d), h)),
         }
     }
 
@@ -30,22 +30,26 @@ namespace Nat {
     theorem min_known(a, b: ℕ): a <= b ∧ min(a, b) = a ∨ b < a ∧ min(a, b) = b {
         match nat_le_dec(a, b) {
             Inl(h) => Inl(⟨h, min_eq_l(a, b, h)⟩),
-            Inr(h) => Inr(⟨lt_of_not_le(b, a, h), min_eq_r(a, b, by omega)⟩)
+            Inr(h) => Inr(⟨lt_of_not_le(b, a, h), min_eq_r(a, b, by omega)⟩),
         }
     }
 
     theorem max_known(a, b: ℕ): a <= b ∧ max(a, b) = b ∨ b < a ∧ max(a, b) = a {
         match nat_le_dec(a, b) {
             Inl(h) => Inl(⟨h, max_eq_r(a, b, h)⟩),
-            Inr(h) => Inr(⟨lt_of_not_le(b, a, h), max_eq_l(a, b, by omega)⟩)
+            Inr(h) => Inr(⟨lt_of_not_le(b, a, h), max_eq_l(a, b, by omega)⟩),
         }
     }
 
     // How large powers compare, without counting that far. `pow(2, j)` is a
     // small number, more than what is added to them.
-    theorem large_power(j, n: ℕ, h: leb(j, n)): pow(2, j) <= pow(2, n) { pow_le_pow_r(2, j, n, by omega, le_of_leb(j, n, h)) }
+    theorem large_power(j, n: ℕ, h: leb(j, n)): pow(2, j) <= pow(2, n) {
+        pow_le_pow_r(2, j, n, by omega, le_of_leb(j, n, h))
+    }
 
-    theorem power_gap(j, m, n: ℕ, h: leb(j, m), more: leb(Succ(m), n)): pow(2, j) + pow(2, m) <= pow(2, n) { le_trans(pow(2, j) + pow(2, m), pow(2, m) + pow(2, m), pow(2, n), le_add_right_same(pow(2, j), pow(2, m), large_power(j, m, h)), le_cast(pow(2, Succ(m)), pow(2, m) + pow(2, m), pow(2, n), pow(2, n), pow_two_succ_add(m), Refl(), large_power(Succ(m), n, more))) }
+    theorem power_gap(j, m, n: ℕ, h: leb(j, m), more: leb(Succ(m), n)): pow(2, j) + pow(2, m) <= pow(2, n) {
+        le_trans(pow(2, j) + pow(2, m), pow(2, m) + pow(2, m), pow(2, n), le_add_right_same(pow(2, j), pow(2, m), large_power(j, m, h)), le_cast(pow(2, Succ(m)), pow(2, m) + pow(2, m), pow(2, n), pow(2, n), pow_two_succ_add(m), Refl(), large_power(Succ(m), n, more)))
+    }
 
     // `omega` uses this for a small power of two, so that the value is computed here and
     // nowhere else.

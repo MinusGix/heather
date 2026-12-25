@@ -19,12 +19,16 @@ theorem copy_bytes_copies(to, from: List<u8>, n: u64, room: n.toNat() <= to.len(
     ?keeps := λ s more before => {
         have less: s.fst < n := more;
         have next: (s.fst + 1).toNat() = s.fst.toNat() + 1 := by omega;
-        ⟨by omega,
+        ⟨
+            by omega,
             λ h => if here: k == s.fst.toNat() {
                 rw(here);
                 chain(nth_put_at_same(_, _, _, _), flip(at_nth(from, _, _)))
-            } else { chain(nth_put_at_other(_, _, _, _, k, here), before.right.left(by omega)) },
-            λ h => chain(nth_put_at_other(_, _, _, _, k, λ e => by omega), before.right.right(by omega))⟩
+            } else {
+                chain(nth_put_at_other(_, _, _, _, k, here), before.right.left(by omega))
+            },
+            λ h => chain(nth_put_at_other(_, _, _, _, k, λ e => by omega), before.right.right(by omega)),
+        ⟩
     };
     ?done := λ s stop before => {
         have past: ¬(s.fst < n) := stop;

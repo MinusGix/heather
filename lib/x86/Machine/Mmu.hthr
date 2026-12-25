@@ -37,7 +37,7 @@ namespace Tlb {
             (flush(f), Some(s)) => if Asids::has(bv(0, 32), f.asids) { t.change(s.host.view(r), v) } else { t },
             (flush(f), None) => if Asids::has(bv(0, 32), f.asids) { t.change(r, v) } else { t },
             (_, Some(_)) => t,
-            (_, None) => t.change(r, v)
+            (_, None) => t.change(r, v),
         }
     }
 
@@ -50,16 +50,20 @@ namespace TlbFlush {
 
 record Mmu {
     tlb: Tlb,
-    guestTlb: GuestTlb
+    guestTlb: GuestTlb,
 }
 
 namespace Mmu {
     fn empty → Mmu { Mmu(tlb = [], guestTlb = GuestTlb::empty) }
 
-    fn change(r: Paging, m: Mmu, v: TlbOp) → Mmu { Mmu(tlb = m.tlb.changeHost(r, v), guestTlb = m.guestTlb.change(r, v)) }
+    fn change(r: Paging, m: Mmu, v: TlbOp) → Mmu {
+        Mmu(tlb = m.tlb.changeHost(r, v), guestTlb = m.guestTlb.change(r, v))
+    }
 
     // Nothing that `f` names is held.
-    fn spared(r: Paging, m: Mmu, f: TlbFlush) → Bool { (! m.tlb.any(f.dropsHost(r))) && m.guestTlb.linear.all(λ x => ! x.fst.drops(x.snd, r, TlbOp::flush(f))) && m.guestTlb.nested.all(λ w => ! w.droppedBy(TlbOp::flush(f))) }
+    fn spared(r: Paging, m: Mmu, f: TlbFlush) → Bool {
+        (! m.tlb.any(f.dropsHost(r))) && m.guestTlb.linear.all(λ x => ! x.fst.drops(x.snd, r, TlbOp::flush(f))) && m.guestTlb.nested.all(λ w => ! w.droppedBy(TlbOp::flush(f)))
+    }
 
     // Carry out `f`, but keep the pages of linear addresses, marked stale.
     fn expire(r: Paging, m: Mmu, f: TlbFlush) → Mmu {
@@ -74,39 +78,49 @@ namespace Mmu {
     }
 
     // Drop the stale pages that `f` names.
-    fn sweep(r: Paging, m: Mmu, f: TlbFlush) → Mmu { m with { tlb = List::filter(λ w => ! (w.stale && f.dropsHost(r, w)), m.tlb), guestTlb = m.guestTlb with { linear = List::filter(λ x => ! (x.snd.stale && x.fst.drops(x.snd, r, TlbOp::flush(f))), m.guestTlb.linear) } } }
+    fn sweep(r: Paging, m: Mmu, f: TlbFlush) → Mmu {
+        m with { tlb = List::filter(λ w => ! (w.stale && f.dropsHost(r, w)), m.tlb), guestTlb = m.guestTlb with { linear = List::filter(λ x => ! (x.snd.stale && x.fst.drops(x.snd, r, TlbOp::flush(f))), m.guestTlb.linear) } }
+    }
 
-    fn stale(m: Mmu) → Mmu { Mmu(tlb = List::filter(λ x => x.stale, m.tlb), guestTlb = GuestTlb::empty with { linear = List::filter(λ x => x.snd.stale, m.guestTlb.linear) }) }
+    fn stale(m: Mmu) → Mmu {
+        Mmu(tlb = List::filter(λ x => x.stale, m.tlb), guestTlb = GuestTlb::empty with { linear = List::filter(λ x => x.snd.stale, m.guestTlb.linear) })
+    }
 
     inductive Translate(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, m: Mmu): Lookup → Option<MemEvent> → Translation → Mmu → Sort {
         host(la: Bits(64), acc: Access, e: Option<MemEvent>, a: Translation, t: Tlb, answer: Tlb::Translate(p, cpu, isRam, r, la, acc, m.tlb, e, a, t), outside: r.inGuest = false): Translate(p, cpu, isRam, r, m, Lookup::linear(la, acc), e, a, m with { tlb = t }),
-        guest(q: Lookup, e: Option<MemEvent>, a: Translation, g: GuestTlb, answer: GuestTlb::Translate(p, cpu, isRam, r, m.guestTlb, q, e, a, g), inside: (r.inGuest || q.linear_opt().isNone()) = true): Translate(p, cpu, isRam, r, m, q, e, a, m with { guestTlb = g })
+        guest(q: Lookup, e: Option<MemEvent>, a: Translation, g: GuestTlb, answer: GuestTlb::Translate(p, cpu, isRam, r, m.guestTlb, q, e, a, g), inside: (r.inGuest || q.linear_opt().isNone()) = true): Translate(p, cpu, isRam, r, m, q, e, a, m with { guestTlb = g }),
     }
 
     inductive Fill(p: Profile, cpu: CpuModel, r: Paging, m: Mmu, e: MemEvent): Mmu → Sort {
         host(t: Tlb, fill: Tlb::Fill(p, cpu, r, m.tlb, e, t), outside: r.inGuest = false): Fill(p, cpu, r, m, e, m with { tlb = t }),
-        guest(g: GuestTlb, fill: GuestTlb::Fill(p, cpu, r, m.guestTlb, e, g), inside: r.inGuest): Fill(p, cpu, r, m, e, m with { guestTlb = g })
+        guest(g: GuestTlb, fill: GuestTlb::Fill(p, cpu, r, m.guestTlb, e, g), inside: r.inGuest): Fill(p, cpu, r, m, e, m with { guestTlb = g }),
     }
 
     inductive SetDirty(p: Profile, cpu: CpuModel, r: Paging, m: Mmu): Lookup → (nested: Bool) → MemEvent → Mmu → Sort {
         host(la: Bits(64), acc: Access, e: MemEvent, t: Tlb, marked: Tlb::SetDirty(p, cpu, r, la, acc, m.tlb, e, t), outside: r.inGuest = false): SetDirty(p, cpu, r, m, Lookup::linear(la, acc), false, e, m with { tlb = t }),
-        guest(q: Lookup, nested: Bool, e: MemEvent, g: GuestTlb, marked: GuestTlb::SetDirty(p, cpu, r, m.guestTlb, q, nested, e, g), inside: r.inGuest): SetDirty(p, cpu, r, m, q, nested, e, m with { guestTlb = g })
+        guest(q: Lookup, nested: Bool, e: MemEvent, g: GuestTlb, marked: GuestTlb::SetDirty(p, cpu, r, m.guestTlb, q, nested, e, g), inside: r.inGuest): SetDirty(p, cpu, r, m, q, nested, e, m with { guestTlb = g }),
     }
 }
 
 inductive Evict(m: Mmu): Mmu → Sort {
     host(before, after: Tlb, w: Walk, held: m.tlb = before ++ [w, ..after]): Evict(m, m with { tlb = before ++ after }),
     linear(k: ℕ, held: Lt(k, m.guestTlb.linear.length())): Evict(m, m with { guestTlb = m.guestTlb with { linear = m.guestTlb.linear.eraseIdx(k) } }),
-    nested(k: ℕ, held: Lt(k, m.guestTlb.nested.length())): Evict(m, m with { guestTlb = m.guestTlb with { nested = m.guestTlb.nested.eraseIdx(k) } })
+    nested(k: ℕ, held: Lt(k, m.guestTlb.nested.length())): Evict(m, m with { guestTlb = m.guestTlb with { nested = m.guestTlb.nested.eraseIdx(k) } }),
 }
 
 namespace Mmu {
-    fn executable(isRam: PAddr → Bool, r: Paging, m: Mmu, a: PAddr) → Bool { if r.inGuest { m.guestTlb.executable(isRam, r, a) } else { m.tlb.executable(isRam, r, a) } }
+    fn executable(isRam: PAddr → Bool, r: Paging, m: Mmu, a: PAddr) → Bool {
+        if r.inGuest { m.guestTlb.executable(isRam, r, a) } else { m.tlb.executable(isRam, r, a) }
+    }
 
     // Under `patchUndefined` only serializing makes another's code safe to run. SDM 3A 11.1.3.
-    fn mayHoldCode(p: Profile, isRam: PAddr → Bool, r: Paging, m: Mmu, a: PAddr) → Bool { (p.allows(Choice::patchUndefined) && isRam(a)) || executable(isRam, r, m, a) }
+    fn mayHoldCode(p: Profile, isRam: PAddr → Bool, r: Paging, m: Mmu, a: PAddr) → Bool {
+        (p.allows(Choice::patchUndefined) && isRam(a)) || executable(isRam, r, m, a)
+    }
 
-    fn entries(cpu: CpuModel, r: Paging, m: Mmu, la: Bits(64), acc: Access) → List<PAddr × PageLevel> { if r.inGuest { m.guestTlb.entries(cpu, r, la, acc) } else { m.tlb.entries(r, la) } }
+    fn entries(cpu: CpuModel, r: Paging, m: Mmu, la: Bits(64), acc: Access) → List<PAddr × PageLevel> {
+        if r.inGuest { m.guestTlb.entries(cpu, r, la, acc) } else { m.tlb.entries(r, la) }
+    }
 
     fn targets(isRam: PAddr → Bool, r: Paging, m: Mmu, la: Bits(64)) → List<WalkPair × PAddr> {
         let plain := List::map(λ x => (WalkPair(first = Some(x.fst), second = None), x.snd), m.tlb.targets(r, la));

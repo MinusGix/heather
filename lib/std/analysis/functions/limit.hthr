@@ -8,14 +8,11 @@ fn UnifConverges<K: OrderedField>(d: K → Sort, fs: ℕ → K → K, f: K → K
 }
 
 theorem UnifConverges::at<K: OrderedField>(
-    { d: K → Sort },
-    { fs: ℕ → K → K },
-    { f: K → K },
+    { d: K → Sort }, { fs: ℕ → K → K }, { f: K → K },
     h: UnifConverges(d, fs, f),
     { x: K },
     dx: d(x),
-): SeqConverges(λ n => fs(n, x), f(x))
-{
+): SeqConverges(λ n => fs(n, x), f(x)) {
     λ e he => h(e, he).map(λ n near => near(x, dx))
 }
 
@@ -24,15 +21,12 @@ theorem UnifConverges::at<K: OrderedField>(
 // The part of `f` that `fs(n)` misses hardly changes: this holds for `fs(m) - fs(n)`,
 // whose derivative is small, and `m` can be as large as we like.
 theorem Deriv::of_limit<K: OrderedField + Archimedean>(
-    { d: K → Sort },
-    { fs, ps: ℕ → K → K },
-    { f, p: K → K },
+    { d: K → Sort }, { fs, ps: ℕ → K → K }, { f, p: K → K },
     cv: Convex(d),
     h: ∀ n: ℕ, Deriv(d, fs(n), ps(n)),
     hf: UnifConverges(d, fs, f),
     hp: UnifConverges(d, ps, p),
-): Deriv(d, f, p)
-{
+): Deriv(d, f, p) {
     λ e he => {
         let ⟨q, hq, total⟩ := K.quarter(he);
         let ⟨n, near⟩ := hp(q, hq);
@@ -40,8 +34,10 @@ theorem Deriv::of_limit<K: OrderedField + Archimedean>(
             have missed: |(f(y) - fs(n, y)) - (f(x) - fs(n, x))| <= (q + q) * r := Bound::of_close(λ u hu => {
                 let ⟨j, close⟩ := hf(u / 2, by positivity);
                 let m := n + j;
-                have small: Bounded(d, ps(m) - ps(n), q + q) := ⟨by linarith, λ z dz => by linarith(near(m, by omega, z, dz), near(n, by omega, z, dz))⟩;
-                have steps: |(fs(m, y) - fs(n, y)) - (fs(m, x) - fs(n, x))| <= (q + q) * r := h(m).sub(h(n)).lipschitz(cv, small).right(x, y, r, s);
+                have small: Bounded(d, ps(m) - ps(n), q + q) :=
+                    ⟨by linarith, λ z dz => by linarith(near(m, by omega, z, dz), near(n, by omega, z, dz))⟩;
+                have steps: |(fs(m, y) - fs(n, y)) - (fs(m, x) - fs(n, x))| <= (q + q) * r :=
+                    h(m).sub(h(n)).lipschitz(cv, small).right(x, y, r, s);
                 by linarith(steps, close(m, by omega, x, s.dx), close(m, by omega, y, s.dy))
             });
             have slope: |(ps(n, x) - p(x)) * (y - x)| <= q * r := near(n, by omega, x, s.dx).mul(s.near);

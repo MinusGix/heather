@@ -27,18 +27,23 @@ import x86::Std::List::{ List::filter };
 namespace Apic {
     // Fairness may demand the vector. The spurious vector, and what a disabled controller holds, may
     // never come, but for an ExtINT.
-    fn promises(a: Apic, vector: Bits(8)) → Bool { (a.enabled && bne(vector, a.spuriousVector)) || beq(a.extIntPending, Some(vector)) }
+    fn promises(a: Apic, vector: Bits(8)) → Bool {
+        (a.enabled && bne(vector, a.spuriousVector)) || beq(a.extIntPending, Some(vector))
+    }
 }
 
 namespace Processor {
     // An interrupt is requested that setting IF would let in.
-    fn maskedPending(c: Processor) → Bool { c.apic.extIntPending.isSome() || Option::any(λ v => (! Regs::masks(c.regs, v)) && c.apic.promises(v), c.apic.deliverable()) }
+    fn maskedPending(c: Processor) → Bool {
+        c.apic.extIntPending.isSome() || Option::any(λ v => (! Regs::masks(c.regs, v)) && c.apic.promises(v), c.apic.deliverable())
+    }
 
     // The processor still waits, though the interrupt it asked to be woken by is there.
     fn wakeDue(c: Processor) → Bool {
         match c.status {
-            stopped(waiting(masked)) => masked && c.regs.virt.gif && Regs::interruptFlag(c.regs with { systemFlags = c.regs.systemFlags with { ie = true } }) && maskedPending(c),
-            _ => false
+            stopped(waiting(masked)) =>
+                masked && c.regs.virt.gif && Regs::interruptFlag(c.regs with { systemFlags = c.regs.systemFlags with { ie = true } }) && maskedPending(c),
+            _ => false,
         }
     }
 }
@@ -47,22 +52,26 @@ namespace Status {
     fn isWaiting(x: Status) → Bool {
         match x {
             stopped(waiting(_)) => true,
-            _ => false
+            _ => false,
         }
     }
 }
 
 namespace Memory {
-    fn nonTemporalCount({ n: ℕ }, m: Memory<Fin(n)>, a: Agent<Fin(n)>) → ℕ { List::filter(BufferEntry::isWrite(StoreKind::nonTemporal), m.buffer.get(a)).length() }
+    fn nonTemporalCount({ n: ℕ }, m: Memory<Fin(n)>, a: Agent<Fin(n)>) → ℕ {
+        List::filter(BufferEntry::isWrite(StoreKind::nonTemporal), m.buffer.get(a)).length()
+    }
 }
 
 namespace Label {
     // Processor `i` loads from `line`, and not from its buffer.
     fn loads({ n: ℕ }, m: Memory<Fin(n)>, i: Fin(n), line: Loc, u: Label(n)) → Bool {
         match u {
-            processor(j, memory(load(bytes))) => beq(j, i) && Address::overlap(bytes.loc(), line) && m.avoids(Agent::processor(i), bytes.loc()),
-            processor(j, speculative(load(bytes))) => beq(j, i) && Address::overlap(bytes.loc(), line) && m.avoids(Agent::processor(i), bytes.loc()),
-            _ => false
+            processor(j, memory(load(bytes))) =>
+                beq(j, i) && Address::overlap(bytes.loc(), line) && m.avoids(Agent::processor(i), bytes.loc()),
+            processor(j, speculative(load(bytes))) =>
+                beq(j, i) && Address::overlap(bytes.loc(), line) && m.avoids(Agent::processor(i), bytes.loc()),
+            _ => false,
         }
     }
 
@@ -70,13 +79,16 @@ namespace Label {
     // reaches memory.
     fn remoteWrite({ n: ℕ }, before, after: Memory<Fin(n)>, i: Fin(n), u: Label(n)) → Bool {
         match u {
-            memory(processor(j)) => bne(j, i) && beq(after.nonTemporalCount(Agent::processor(j)), before.nonTemporalCount(Agent::processor(j))),
+            memory(processor(j)) =>
+                bne(j, i) && beq(after.nonTemporalCount(Agent::processor(j)), before.nonTemporalCount(Agent::processor(j))),
             processor(j, memory(rmw(lock, _))) => bne(j, i),
-            _ => false
+            _ => false,
         }
     }
 }
 
 // Since its last MONITOR before `now`, processor `i` loaded from the line, and then another
 // processor changed it. Other writes may be missed, against SDM 3A 11.10.4 and APM 3 MWAIT.
-fn MonitorTriggered({ n: ℕ }, state: ℕ → X86Machine(n), label: ℕ → Label(n), i: Fin(n), now: ℕ) → Sort { Sigma(λ(line: Loc) => Sigma(λ(t: ℕ) => Sigma(λ(u: ℕ) => Sigma(λ(a: PAddr) => ((v: ℕ) → Le(t, v) → Le(v, now) → state(v).processors.get(i).regs.monitored = line) × Label::loads(state(t).mem, i, line, label(t)) × Le(t, u) × Lt(u, now) × Label::remoteWrite(state(u).mem, state(u + 1).mem, i, label(u)) × Member<_>(a, line) × ¬(state(u + 1).mem.contents.get(a) = state(u).mem.contents.get(a)))))) }
+fn MonitorTriggered({ n: ℕ }, state: ℕ → X86Machine(n), label: ℕ → Label(n), i: Fin(n), now: ℕ) → Sort {
+    Sigma(λ(line: Loc) => Sigma(λ(t: ℕ) => Sigma(λ(u: ℕ) => Sigma(λ(a: PAddr) => ((v: ℕ) → Le(t, v) → Le(v, now) → state(v).processors.get(i).regs.monitored = line) × Label::loads(state(t).mem, i, line, label(t)) × Le(t, u) × Lt(u, now) × Label::remoteWrite(state(u).mem, state(u + 1).mem, i, label(u)) × Member<_>(a, line) × ¬(state(u + 1).mem.contents.get(a) = state(u).mem.contents.get(a))))))
+}

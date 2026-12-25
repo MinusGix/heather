@@ -13,18 +13,18 @@ import x86::Syntax::Operand;
 
 inductive Direction {
     left,
-    right
+    right,
 }
 
 inductive Sign {
     unsigned,
-    signed
+    signed,
 }
 
 // APX can tell some instructions to leave the flags alone (NF).
 inductive FlagEffect {
     set,
-    keep
+    keep,
 }
 
 // If the condition fails, memory is not accessed. A register destination is written in full.
@@ -33,12 +33,12 @@ inductive CfcmovOperands(sz: Size) {
     toReg(dst: Gpr, src: RegMem(sz)),
     toMem(dst: Address, src: Gpr),
     // `other` on failure.
-    select(dst, other: Gpr, src: RegMem(sz))
+    select(dst, other: Gpr, src: RegMem(sz)),
 }
 
 inductive EnqcmdOp {
     enqcmd,
-    enqcmds
+    enqcmds,
 }
 
 inductive Move {
@@ -69,14 +69,14 @@ inductive Move {
     enqcmd(op: EnqcmdOp, dst: Gpr, src: Address),
     nop,
     // UD2 and other opcodes that are read in full and then invalid.
-    ud2
+    ud2,
 }
 
 inductive RaoOp {
     aadd,
     aand,
     aor,
-    axor
+    axor,
 }
 
 inductive Exchange {
@@ -88,7 +88,7 @@ inductive Exchange {
     // Add to memory if it compares as `cond` says; always locked.
     cmpccxadd(cond: Cond, size: Size32Up, dst: Address, compared, addend: Gpr),
     // An atomic update ordered like a non-temporal store. Only its faults are modelled.
-    rao(op: RaoOp, size: Size32Up, dst: Address, src: Gpr)
+    rao(op: RaoOp, size: Size32Up, dst: Address, src: Gpr),
 }
 
 // `size` is the width of a slot.
@@ -101,7 +101,7 @@ inductive StackInstr {
     popa(size: Size16To32),
     // Make a stack frame, copying `level - 1` outer frame pointers.
     enter(size: Size16Up, frameSize: Bits(16), level: Bits(8)),
-    leave(size: Size16Up)
+    leave(size: Size16Up),
 }
 
 inductive AluOp {
@@ -109,29 +109,29 @@ inductive AluOp {
     sub,
     and,
     or,
-    xor
+    xor,
 }
 
 inductive CarryOp {
     adc,
-    sbb
+    sbb,
 }
 
 inductive AdxOp {
     adcx,
-    adox
+    adox,
 }
 
 inductive UnaryOp {
     inc,
     dec,
-    neg
+    neg,
 }
 
 inductive SourceCond {
     always,
     never,
-    cond(c: Cond)
+    cond(c: Cond),
 }
 
 // If the condition fails, a comparison sets these flags instead, with PF as CF and AF clear.
@@ -140,13 +140,13 @@ record Guard {
     of: Bool,
     sf: Bool,
     zf: Bool,
-    cf: Bool
+    cf: Bool,
 }
 
 // The binary result that is corrected to decimal.
 inductive Adjusted {
     sum,
-    difference
+    difference,
 }
 
 inductive Arithmetic {
@@ -173,7 +173,7 @@ inductive Arithmetic {
     // DAA and DAS correct two decimal digits in AL.
     decimalAdjust(result: Adjusted),
     aam(base: Bits(8)),
-    aad(base: Bits(8))
+    aad(base: Bits(8)),
 }
 
 inductive ShiftOp {
@@ -181,13 +181,13 @@ inductive ShiftOp {
     shr,
     sar,
     rol,
-    ror
+    ror,
 }
 
 inductive PlainShift {
     shl,
     shr,
-    sar
+    sar,
 }
 
 inductive Shift {
@@ -198,19 +198,19 @@ inductive Shift {
     carryRotate(direction: Direction, size: Size, dst: Ndd<RegMem(size), RegMem(size)>, count: ShiftCount),
     // SHLX, SHRX and SARX, which like RORX keep the flags.
     shiftx(op: PlainShift, size: Size32Up, dst: Gpr, src: RegMem(size.size()), count: Gpr),
-    rorx(size: Size32Up, dst: Gpr, src: RegMem(size.size()), count: Bits(8))
+    rorx(size: Size32Up, dst: Gpr, src: RegMem(size.size()), count: Bits(8)),
 }
 
 inductive BtOp {
     bts,
     btr,
-    btc
+    btc,
 }
 
 inductive BlsOp {
     blsi,
     blsmsk,
-    blsr
+    blsr,
 }
 
 inductive BitOps {
@@ -230,32 +230,32 @@ inductive BitOps {
     setcc(cond: Cond, dst: RegMem(Size::b8)),
     // SETcc on the whole register.
     setzucc(cond: Cond, dst: Gpr),
-    crc32(size: Size, dst: Gpr, src: RegMem(size))
+    crc32(size: Size, dst: Gpr, src: RegMem(size)),
 }
 
 inductive LoopOp {
     loop,
     loope,
-    loopne
+    loopne,
 }
 
 // The NOTRACK prefix lets an indirect branch land on something other than ENDBR.
 inductive Tracking {
     tracked,
-    noTrack
+    noTrack,
 }
 
 namespace Tracking {
     fn position(x: Tracking) → ℕ {
         match x {
             tracked => 0,
-            noTrack => 1
+            noTrack => 1,
         }
     }
 }
 
 instance DecidableEq<Tracking> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 // `size` is the width of the target and of the return address.
@@ -270,13 +270,13 @@ inductive Branch {
     jmpIndirect(tracking: Tracking, size: Size16Up, target: RegMem(size.size())),
     call(size: Size16Up, offset: Bits(64)),
     callIndirect(tracking: Tracking, size: Size16Up, target: RegMem(size.size())),
-    ret(size: Size16Up, popBytes: Bits(16))
+    ret(size: Size16Up, popBytes: Bits(16)),
 }
 
 // A segment selector with an offset. In memory the offset comes first.
 inductive FarPointer(sz: Size) {
     imm(selector: Bits(16), offset: Bits(sz.bits())),
-    mem(a: Address)
+    mem(a: Address),
 }
 
 inductive FarInstr {
@@ -290,12 +290,12 @@ inductive FarInstr {
     bound(size: Size16To32, index: Gpr, bounds: Address),
     iret(size: Size16Up),
     syscall,
-    sysenter
+    sysenter,
 }
 
 inductive Times {
     once,
-    counted
+    counted,
 }
 
 // `seg` is the segment of the operand at RSI.
@@ -304,14 +304,14 @@ inductive StringOp {
     stos(times: Times),
     lods(seg: Seg, times: Times),
     cmps(seg: Seg, loop: Rep),
-    scas(loop: Rep)
+    scas(loop: Rep),
 }
 
 record StringInstr {
     op: StringOp,
     size: Size,
     // The width of RSI, RDI and RCX.
-    addressSize: Size16Up
+    addressSize: Size16Up,
 }
 
 inductive PortInstr {
@@ -320,7 +320,7 @@ inductive PortInstr {
     outPort(size: Size32Down, port: Option<Bits(8)>),
     // Strings from and to the port in DX.
     ins(size: Size32Down, addressSize: Size16Up, times: Times),
-    outs(size: Size32Down, seg: Seg, addressSize: Size16Up, times: Times)
+    outs(size: Size32Down, seg: Seg, addressSize: Size16Up, times: Times),
 }
 
 inductive FlagInstr {
@@ -336,19 +336,19 @@ inductive FlagInstr {
     // Fill AL with CF. SDM 3B 25.15.
     salc,
     pushf(size: Size16Up),
-    popf(size: Size16Up)
+    popf(size: Size16Up),
 }
 
 // The segment registers whose base is read and written directly.
 inductive BaseSeg {
     fs,
-    gs
+    gs,
 }
 
 // A register, or 16 bits of memory.
 inductive RegMem16 {
     reg(size: Size16Up, r: Gpr),
-    mem(a: Address)
+    mem(a: Address),
 }
 
 inductive SegmentInstr {
@@ -365,7 +365,7 @@ inductive SegmentInstr {
     lsl(size: Size16Up, dst: Gpr, selector: RegMem(Size::b16)),
     verr(selector: RegMem(Size::b16)),
     verw(selector: RegMem(Size::b16)),
-    arpl(dst: RegMem(Size::b16), src: Gpr)
+    arpl(dst: RegMem(Size::b16), src: Gpr),
 }
 
 // The suffix of the PREFETCH mnemonic.
@@ -378,7 +378,7 @@ inductive PrefetchHint {
     w,
     it0,
     it1,
-    rst2
+    rst2,
 }
 
 inductive CacheInstr {
@@ -393,5 +393,5 @@ inductive CacheInstr {
     clwb(target: Address),
     clflush(target: Address),
     clflushopt(target: Address),
-    clzero(seg: Seg, addressSize: Size16Up)
+    clzero(seg: Seg, addressSize: Size16Up),
 }

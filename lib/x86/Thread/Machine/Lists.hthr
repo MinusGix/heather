@@ -14,7 +14,7 @@ import x86::Std::List::{ List::drop, List::filter, List::foldl };
 fn Bool::decide(b: Bool) → b = true ∨ b = false {
     match b {
         true => Inl(Refl()),
-        false => Inr(Refl())
+        false => Inr(Refl()),
     }
 }
 
@@ -22,12 +22,12 @@ theorem same_truth(a, b: Bool, h: beq(a, b)): a = b {
     match a {
         true => match b {
             true => Refl(),
-            false => impossible_ft(h)
+            false => impossible_ft(h),
         },
         false => match b {
             true => impossible_ft(h),
-            false => Refl()
-        }
+            false => Refl(),
+        },
     }
 }
 
@@ -36,21 +36,21 @@ theorem true_not_false({ b: Bool }, h: b = true, g: b = false): Empty { impossib
 theorem and_left({ a, b: Bool }, h: (a && b) = true): a = true {
     match a {
         true => Refl(),
-        false => impossible_ft(h)
+        false => impossible_ft(h),
     }
 }
 
 theorem and_right({ a, b: Bool }, h: (a && b) = true): b = true {
     match a {
         true => h,
-        false => impossible_ft(h)
+        false => impossible_ft(h),
     }
 }
 
 theorem not_true({ b: Bool }, h: (! b) = true): b = false {
     match b {
         true => impossible_ft(h),
-        false => Refl()
+        false => Refl(),
     }
 }
 
@@ -61,12 +61,15 @@ theorem other_nat({ a, b: ℕ }, h: beq(a, b) = false): a = b → Empty { ne_of_
 theorem self_nat(a: ℕ): beq(a, a) {
     match a {
         0 => Refl(),
-        a + 1 => self_nat(a)
+        a + 1 => self_nat(a),
     }
 }
 
-theorem fin_parts({ n: ℕ }, { a, b: ℕ }, p: Lt(a, n), q: Lt(b, n), h: a = b): Fin(n = n, val = a, isLt = p) = Fin(n = n, val = b, isLt = q) {
-    have by_bound: (q: Lt(b, n)) → Fin(n = n, val = a, isLt = p) = Fin(n = n, val = b, isLt = q) := eq_subst_r(λ b => (q: Lt(b, n)) → Fin(n = n, val = a, isLt = p) = Fin(n = n, val = b, isLt = q), h, λ q => by rw(le_unique(Succ(a), n, p, q)));
+theorem fin_parts({ n: ℕ }, { a, b: ℕ }, p: Lt(a, n), q: Lt(b, n), h: a = b):
+    Fin(n = n, val = a, isLt = p) = Fin(n = n, val = b, isLt = q)
+{
+    have by_bound: (q: Lt(b, n)) → Fin(n = n, val = a, isLt = p) = Fin(n = n, val = b, isLt = q) :=
+        eq_subst_r(λ b => (q: Lt(b, n)) → Fin(n = n, val = a, isLt = p) = Fin(n = n, val = b, isLt = q), h, λ q => by rw(le_unique(Succ(a), n, p, q)));
     by_bound(q)
 }
 
@@ -80,25 +83,31 @@ theorem same_image<A, B>(f: A → B, { x, y: A }, h: x = y): f(x) = f(y) { eq_su
 
 theorem same_cons<A>({ x, y: A }, { xs, ys: List<A> }, h: x = y, k: xs = ys): [x, ..xs] = [y, ..ys] { by rw(h, k) }
 
-theorem cons_head<A>({ x, y: A }, { xs, ys: List<A> }, h: [x, ..xs] = [y, ..ys]): x = y { eq_subst_r(λ(l: List<A>) => x = l.headD(x), h, Refl()) }
+theorem cons_head<A>({ x, y: A }, { xs, ys: List<A> }, h: [x, ..xs] = [y, ..ys]): x = y {
+    eq_subst_r(λ(l: List<A>) => x = l.headD(x), h, Refl())
+}
 
-theorem cons_tail<A>({ x, y: A }, { xs, ys: List<A> }, h: [x, ..xs] = [y, ..ys]): xs = ys { eq_subst_r(λ(l: List<A>) => xs = List::drop(1, l), h, Refl()) }
+theorem cons_tail<A>({ x, y: A }, { xs, ys: List<A> }, h: [x, ..xs] = [y, ..ys]): xs = ys {
+    eq_subst_r(λ(l: List<A>) => xs = List::drop(1, l), h, Refl())
+}
 
-theorem nil_cons<A>({ y: A }, { ys: List<A> }, h: [] = [y, ..ys]): Empty { impossible_tf(eq_subst_r(λ(l: List<A>) => true = l.isEmpty(), h, Refl())) }
+theorem nil_cons<A>({ y: A }, { ys: List<A> }, h: [] = [y, ..ys]): Empty {
+    impossible_tf(eq_subst_r(λ(l: List<A>) => true = l.isEmpty(), h, Refl()))
+}
 
 theorem same_parts<A, B>({ a, c: A }, { b, d: B }, h: a = c, k: b = d): (a, b) = (c, d) { by rw(h, k) }
 
 theorem pair_parts<A, B>(x: A × B): (x.fst, x.snd) = x {
     match x {
-        (a, b) => Refl()
+        (a, b) => Refl(),
     }
 }
 
 theorem same_pair<A, B>(x, y: A × B, h: x.fst = y.fst, k: x.snd = y.snd): x = y {
     match x {
         (a, b) => match y {
-            (c, d) => same_parts(h, k)
-        }
+            (c, d) => same_parts(h, k),
+        },
     }
 }
 
@@ -111,7 +120,7 @@ theorem and_first({ a, b: Bool }, h: a = false): (a && b) = false { by rw(h) }
 theorem and_second(a: Bool, { b: Bool }, h: b = false): (a && b) = false {
     match a {
         true => h,
-        false => Refl()
+        false => Refl(),
     }
 }
 
@@ -120,7 +129,7 @@ theorem or_first({ a: Bool }, b: Bool, h: a = true): (a || b) = true { by rw(h) 
 theorem or_second(a: Bool, { b: Bool }, h: b = true): (a || b) = true {
     match a {
         true => Refl(),
-        false => h
+        false => h,
     }
 }
 
@@ -129,21 +138,21 @@ theorem or_neither({ a, b: Bool }, h: a = false, k: b = false): (a || b) = false
 theorem neither_first({ a, b: Bool }, h: (a || b) = false): a = false {
     match a {
         true => impossible_tf(h),
-        false => Refl()
+        false => Refl(),
     }
 }
 
 theorem neither_second({ a, b: Bool }, h: (a || b) = false): b = false {
     match a {
         true => impossible_tf(h),
-        false => h
+        false => h,
     }
 }
 
 theorem or_cases({ a, b: Bool }, h: (a || b) = true): a = true ∨ b = true {
     match a {
         true => Inl(Refl()),
-        false => Inr(h)
+        false => Inr(h),
     }
 }
 
@@ -152,35 +161,37 @@ namespace Member {
     fn Cases<A>(x: A, xs: List<A>) → Sort {
         match xs {
             [] => Empty,
-            [y, ..rest] => x = y ∨ Member<_>(x, rest)
+            [y, ..rest] => x = y ∨ Member<_>(x, rest),
         }
     }
 
     theorem cases<A>({ x: A }, { xs: List<A> }, h: Member<_>(x, xs)): Cases(x, xs) {
         match h {
             head(_) => Inl(Refl()),
-            tail(_, _, h) => Inr(h)
+            tail(_, _, h) => Inr(h),
         }
     }
 
     theorem none<A, B>({ x: A }, h: Member<_>(x, [])): B { false_elim(cases(h)) }
 
-    theorem here<A>({ x, y: A }, rest: List<A>, h: x = y): Member<_>(x, [y, ..rest]) { eq_subst_r(λ y => Member<_>(x, [y, ..rest]), h, Member::head(rest)) }
+    theorem here<A>({ x, y: A }, rest: List<A>, h: x = y): Member<_>(x, [y, ..rest]) {
+        eq_subst_r(λ y => Member<_>(x, [y, ..rest]), h, Member::head(rest))
+    }
 
     theorem left<A>({ x: A }, xs, ys: List<A>, h: Member<_>(x, xs)): Member<_>(x, xs ++ ys) {
         match xs {
             [] => none(h),
             [y, ..rest] => match cases(h) {
                 Inl(h) => here(rest ++ ys, h),
-                Inr(h) => Member::tail(y, rest ++ ys, left(rest, ys, h))
-            }
+                Inr(h) => Member::tail(y, rest ++ ys, left(rest, ys, h)),
+            },
         }
     }
 
     theorem right<A>({ x: A }, xs, ys: List<A>, h: Member<_>(x, ys)): Member<_>(x, xs ++ ys) {
         match xs {
             [] => h,
-            [y, ..rest] => Member::tail(y, rest ++ ys, right(rest, ys, h))
+            [y, ..rest] => Member::tail(y, rest ++ ys, right(rest, ys, h)),
         }
     }
 
@@ -191,27 +202,32 @@ namespace Member {
                 Inl(h) => Inl(here(rest, h)),
                 Inr(h) => match split(rest, ys, h) {
                     Inl(h) => Inl(Member::tail(y, rest, h)),
-                    Inr(h) => Inr(h)
-                }
-            }
+                    Inr(h) => Inr(h),
+                },
+            },
         }
     }
 
     // A list with one element less.
-    theorem insert<A>({ x: A }, xs: List<A>, y: A, ys: List<A>, h: Member<_>(x, xs ++ ys)): Member<_>(x, xs ++ [y, ..ys]) {
+    theorem insert<A>(
+        { x: A }, xs: List<A>, y: A, ys: List<A>,
+        h: Member<_>(x, xs ++ ys),
+    ): Member<_>(x, xs ++ [y, ..ys]) {
         match split(xs, ys, h) {
             Inl(h) => left(xs, [y, ..ys], h),
-            Inr(h) => right(xs, [y, ..ys], Member::tail(y, ys, h))
+            Inr(h) => right(xs, [y, ..ys], Member::tail(y, ys, h)),
         }
     }
 
-    theorem middle<A>(xs: List<A>, y: A, ys: List<A>): Member<_>(y, xs ++ [y, ..ys]) { right(xs, [y, ..ys], Member::head(ys)) }
+    theorem middle<A>(xs: List<A>, y: A, ys: List<A>): Member<_>(y, xs ++ [y, ..ys]) {
+        right(xs, [y, ..ys], Member::head(ys))
+    }
 
     // Where an element of `map(f, xs)` comes from.
     record Mapped<A, B>(f: A → B, xs: List<A>, y: B) {
         from: A,
         held: Member<_>(from, xs),
-        is: y = f(from)
+        is: y = f(from),
     }
 
     theorem of_map<A, B>(f: A → B, { y: B }, xs: List<A>, h: Member<_>(y, List::map(f, xs))): Mapped<_, _>(f, xs, y) {
@@ -222,8 +238,8 @@ namespace Member {
                 Inr(h) => {
                     let w := of_map(f, rest, h);
                     Mapped(from = w.from, held = Member::tail(x, rest, w.held), is = w.is)
-                }
-            }
+                },
+            },
         }
     }
 
@@ -232,27 +248,30 @@ namespace Member {
             [] => none(h),
             [y, ..rest] => match cases(h) {
                 Inl(h) => here(List::map(f, rest), eq_subst_r(λ(z: A) => f(x) = f(z), h, Refl())),
-                Inr(h) => Member::tail(f(y), List::map(f, rest), map(f, rest, h))
-            }
+                Inr(h) => Member::tail(f(y), List::map(f, rest), map(f, rest, h)),
+            },
         }
     }
 
-    theorem of_filter<A>(p: A → Bool, { y: A }, xs: List<A>, h: Member<_>(y, List::filter(p, xs))): Member<_>(y, xs) × p(y) {
+    theorem of_filter<A>(
+        p: A → Bool, { y: A }, xs: List<A>,
+        h: Member<_>(y, List::filter(p, xs)),
+    ): Member<_>(y, xs) × p(y) {
         match xs {
             [] => none(h),
             [x, ..rest] => {
                 have by_test: (b: Bool) → p(x) = b → Member<_>(y, match b {
                     true => [x, ..List::filter(p, rest)],
-                    false => List::filter(p, rest)
+                    false => List::filter(p, rest),
                 }) → Member<_>(y, [x, ..rest]) × p(y) := λ b e h => match b {
                     true => match cases(h) {
                         Inl(h) => (here(rest, h), by rw(h, e)),
-                        Inr(h) => (Member::tail(x, rest, of_filter(p, rest, h).fst), of_filter(p, rest, h).snd)
+                        Inr(h) => (Member::tail(x, rest, of_filter(p, rest, h).fst), of_filter(p, rest, h).snd),
                     },
-                    false => (Member::tail(x, rest, of_filter(p, rest, h).fst), of_filter(p, rest, h).snd)
+                    false => (Member::tail(x, rest, of_filter(p, rest, h).fst), of_filter(p, rest, h).snd),
                 };
                 by_test(p(x), Refl(), h)
-            }
+            },
         }
     }
 
@@ -260,27 +279,36 @@ namespace Member {
     record Kept<A, B>(f: A → Option<B>, xs: List<A>, y: B) {
         from: A,
         held: Member<_>(from, xs),
-        is: f(from) = Some(y)
+        is: f(from) = Some(y),
     }
 
-    theorem Kept::later<A, B>({ f: A → Option<B> }, { xs: List<A> }, { y: B }, x: A, w: Kept<_, _>(f, xs, y)): Kept<_, _>(f, [x, ..xs], y) { Kept(from = w.from, held = Member::tail(x, xs, w.held), is = w.is) }
+    theorem Kept::later<A, B>(
+        { f: A → Option<B> }, { xs: List<A> }, { y: B }, x: A,
+        w: Kept<_, _>(f, xs, y),
+    ): Kept<_, _>(f, [x, ..xs], y) {
+        Kept(from = w.from, held = Member::tail(x, xs, w.held), is = w.is)
+    }
 
-    theorem of_filterMap<A, B>(f: A → Option<B>, { y: B }, xs: List<A>, h: Member<_>(y, List::filterMap(f, xs))): Kept<_, _>(f, xs, y) {
+    theorem of_filterMap<A, B>(
+        f: A → Option<B>, { y: B }, xs: List<A>,
+        h: Member<_>(y, List::filterMap(f, xs)),
+    ): Kept<_, _>(f, xs, y) {
         match xs {
             [] => none(h),
             [x, ..rest] => {
                 have by_image: (o: Option<B>) → f(x) = o → Member<_>(y, match o {
                     None => List::filterMap(f, rest),
-                    Some(z) => [z, ..List::filterMap(f, rest)]
+                    Some(z) => [z, ..List::filterMap(f, rest)],
                 }) → Kept<_, _>(f, [x, ..rest], y) := λ o e h => match o {
                     None => Kept::later(x, of_filterMap(f, rest, h)),
                     Some(z) => match cases(h) {
-                        Inl(h) => Kept(from = x, held = Member::head(rest), is = eq_subst_l(λ(v: B) => f(x) = Some(v), h, e)),
-                        Inr(h) => Kept::later(x, of_filterMap(f, rest, h))
-                    }
+                        Inl(h) =>
+                            Kept(from = x, held = Member::head(rest), is = eq_subst_l(λ(v: B) => f(x) = Some(v), h, e)),
+                        Inr(h) => Kept::later(x, of_filterMap(f, rest, h)),
+                    },
                 };
                 by_image(f(x), Refl(), h)
-            }
+            },
         }
     }
 
@@ -290,8 +318,8 @@ namespace Member {
             [] => none(h),
             [y, ..rest] => match cases(h) {
                 Inl(h) => same_image(p, h).trans(and_left(all)),
-                Inr(h) => of_all(p, rest, and_right(all), h)
-            }
+                Inr(h) => of_all(p, rest, and_right(all), h),
+            },
         }
     }
 
@@ -302,7 +330,7 @@ namespace Member {
                 have first: p(y) = false := no(y, Member::head(rest));
                 have others: rest.any(p) = false := none_any(p, rest, λ x h => no(x, Member::tail(y, rest, h)));
                 or_neither(first, others)
-            }
+            },
         }
     }
 
@@ -317,121 +345,151 @@ namespace Member {
                 Inr(h) => {
                     have later: rest.any(p) := any_of(p, rest, h, yes);
                     or_second(p(y), later)
-                }
-            }
+                },
+            },
         }
     }
 
-    theorem of_none_any<A>(p: A → Bool, { x: A }, xs: List<A>, no: xs.any(p) = false, h: Member<_>(x, xs)): p(x) = false {
+    theorem of_none_any<A>(
+        p: A → Bool, { x: A }, xs: List<A>,
+        no: xs.any(p) = false,
+        h: Member<_>(x, xs),
+    ): p(x) = false {
         match p(x).decide() {
             Inr(e) => e,
-            Inl(e) => impossible_tf(Eq::trans(any_of(p, xs, h, e), no))
+            Inl(e) => impossible_tf(Eq::trans(any_of(p, xs, h, e), no)),
         }
     }
 }
 
 namespace List {
-    theorem filter_none<A>(p: A → Bool, xs: List<A>, no: (x: A) → Member<_>(x, xs) → p(x) = false): List::filter(p, xs) = [] {
+    theorem filter_none<A>(
+        p: A → Bool, xs: List<A>,
+        no: (x: A) → Member<_>(x, xs) → p(x) = false,
+    ): List::filter(p, xs) = [] {
         match xs {
             [] => Refl(),
             [x, ..rest] => {
-                have skip: List::filter(p, [x, ..rest]) = List::filter(p, rest) := eq_subst_l(λ(b: Bool) => match b {
-                    true => [x, ..List::filter(p, rest)],
-                    false => List::filter(p, rest)
-                } = List::filter(p, rest), no(x, Member::head(rest)), Refl());
+                have skip: List::filter(p, [x, ..rest]) = List::filter(p, rest) := eq_subst_l(
+                    λ(b: Bool) => match b {
+                        true => [x, ..List::filter(p, rest)],
+                        false => List::filter(p, rest),
+                    } = List::filter(p, rest),
+                    no(x, Member::head(rest)),
+                    Refl(),
+                );
                 skip.trans(filter_none(p, rest, λ y h => no(y, Member::tail(x, rest, h))))
-            }
+            },
         }
     }
 
     // `foldl` over a list in two parts.
-    theorem foldl_append<A, B>(f: B → A → B, b: B, xs, ys: List<A>): List::foldl(f, b, xs ++ ys) = List::foldl(f, List::foldl(f, b, xs), ys) {
+    theorem foldl_append<A, B>(f: B → A → B, b: B, xs, ys: List<A>):
+        List::foldl(f, b, xs ++ ys) = List::foldl(f, List::foldl(f, b, xs), ys)
+    {
         match xs {
             [] => Refl(),
-            [x, ..rest] => foldl_append(f, f(b, x), rest, ys)
+            [x, ..rest] => foldl_append(f, f(b, x), rest, ys),
         }
     }
 
     theorem map_append<A, B>(f: A → B, xs, ys: List<A>): List::map(f, xs ++ ys) = List::map(f, xs) ++ List::map(f, ys) {
         match xs {
             [] => Refl(),
-            [x, ..rest] => eq_subst_l(λ(r: List<B>) => [f(x), ..r] = [f(x), ..List::map(f, rest) ++ List::map(f, ys)], map_append(f, rest, ys), Refl())
+            [x, ..rest] =>
+                eq_subst_l(λ(r: List<B>) => [f(x), ..r] = [f(x), ..List::map(f, rest) ++ List::map(f, ys)], map_append(f, rest, ys), Refl()),
         }
     }
 
-    theorem member_onto<A>({ x: A }, xs, done: List<A>, h: Member<_>(x, xs.reverse_onto(done))): Member<_>(x, xs) ∨ Member<_>(x, done) {
+    theorem member_onto<A>(
+        { x: A }, xs, done: List<A>,
+        h: Member<_>(x, xs.reverse_onto(done)),
+    ): Member<_>(x, xs) ∨ Member<_>(x, done) {
         match xs {
             [] => Inr(h),
             [y, ..rest] => match member_onto(rest, [y, ..done], h) {
                 Inl(h) => Inl(Member::tail(y, rest, h)),
                 Inr(h) => match Member::cases(h) {
                     Inl(here) => Inl(Member::here(rest, here)),
-                    Inr(h) => Inr(h)
-                }
-            }
+                    Inr(h) => Inr(h),
+                },
+            },
         }
     }
 
     theorem member_reverse<A>({ x: A }, xs: List<A>, h: Member<_>(x, xs.reverse())): Member<_>(x, xs) {
         match member_onto(xs, [], h) {
             Inl(h) => h,
-            Inr(h) => Member::none(h)
+            Inr(h) => Member::none(h),
         }
     }
 
-    theorem onto_member<A>({ x: A }, xs, done: List<A>, h: Member<_>(x, xs) ∨ Member<_>(x, done)): Member<_>(x, xs.reverse_onto(done)) {
+    theorem onto_member<A>(
+        { x: A }, xs, done: List<A>,
+        h: Member<_>(x, xs) ∨ Member<_>(x, done),
+    ): Member<_>(x, xs.reverse_onto(done)) {
         match xs {
             [] => match h {
                 Inl(h) => Member::none(h),
-                Inr(h) => h
+                Inr(h) => h,
             },
             [y, ..rest] => onto_member(rest, [y, ..done], match h {
                 Inl(h) => match Member::cases(h) {
                     Inl(here) => Inr(Member::here(done, here)),
-                    Inr(h) => Inl(h)
+                    Inr(h) => Inl(h),
                 },
-                Inr(h) => Inr(Member::tail(y, done, h))
-            })
+                Inr(h) => Inr(Member::tail(y, done, h)),
+            }),
         }
     }
 
-    theorem reverse_member<A>({ x: A }, xs: List<A>, h: Member<_>(x, xs)): Member<_>(x, xs.reverse()) { onto_member(xs, [], Inl(h)) }
+    theorem reverse_member<A>({ x: A }, xs: List<A>, h: Member<_>(x, xs)): Member<_>(x, xs.reverse()) {
+        onto_member(xs, [], Inl(h))
+    }
 
-    theorem map_onto<A, B>(f: A → B, xs, done: List<A>): map(f, xs.reverse_onto(done)) = map(f, xs).reverse_onto(map(f, done)) {
+    theorem map_onto<A, B>(f: A → B, xs, done: List<A>):
+        map(f, xs.reverse_onto(done)) = map(f, xs).reverse_onto(map(f, done))
+    {
         match xs {
             [] => Refl(),
-            [x, ..rest] => map_onto(f, rest, [x, ..done])
+            [x, ..rest] => map_onto(f, rest, [x, ..done]),
         }
     }
 
-    theorem map_reverse<A, B>(f: A → B, xs: List<A>): map(f, xs.reverse()) = map(f, xs).reverse() { map_onto(f, xs, []) }
+    theorem map_reverse<A, B>(f: A → B, xs: List<A>): map(f, xs.reverse()) = map(f, xs).reverse() {
+        map_onto(f, xs, [])
+    }
 
-    theorem onto_twice<A>(xs, done, last: List<A>): xs.reverse_onto(done).reverse_onto(last) = done.reverse_onto(xs ++ last) {
+    theorem onto_twice<A>(xs, done, last: List<A>):
+        xs.reverse_onto(done).reverse_onto(last) = done.reverse_onto(xs ++ last)
+    {
         match xs {
             [] => Refl(),
-            [x, ..rest] => onto_twice(rest, [x, ..done], last)
+            [x, ..rest] => onto_twice(rest, [x, ..done], last),
         }
     }
 
     theorem append_nothing<A>(xs: List<A>): xs ++ [] = xs {
         match xs {
             [] => Refl(),
-            [x, ..rest] => same_cons(Refl(), append_nothing(rest))
+            [x, ..rest] => same_cons(Refl(), append_nothing(rest)),
         }
     }
 
-    theorem reverse_twice<A>(xs: List<A>): xs.reverse().reverse() = xs { onto_twice(xs, [], []).trans(append_nothing(xs)) }
+    theorem reverse_twice<A>(xs: List<A>): xs.reverse().reverse() = xs {
+        onto_twice(xs, [], []).trans(append_nothing(xs))
+    }
 }
 
 theorem same_nats(xs, ys: List<ℕ>, h: beq(xs, ys)): xs = ys {
     match xs {
         [] => match ys {
             [] => Refl(),
-            [_, .._] => impossible_ft(h)
+            [_, .._] => impossible_ft(h),
         },
         [x, ..xs] => match ys {
             [] => impossible_ft(h),
-            [y, ..ys] => same_cons(same_nat(x, y, and_left(h)), same_nats(xs, ys, and_right(h)))
-        }
+            [y, ..ys] => same_cons(same_nat(x, y, and_left(h)), same_nats(xs, ys, and_right(h))),
+        },
     }
 }

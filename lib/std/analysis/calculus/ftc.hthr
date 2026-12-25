@@ -7,26 +7,33 @@ export import std::num::rat::field;
 // The integral of a derivative is what the function gains. That the derivative
 // is continuous need not be said, since here a derivative always is.
 theorem integral_derivative<K: OrderedField + Archimedean>(
-    { d: K → Sort },
-    { f, p: K → K },
+    { d: K → Sort }, { f, p: K → K },
     cv: Convex(d),
     hf: Deriv(d, f, p),
     { x, y: K },
     dx: d(x),
     dy: d(y),
     xy: x <= y,
-): HasIntegral(p, x, y, f(y) - f(x))
-{
+): HasIntegral(p, x, y, f(y) - f(x)) {
     HasIntegral::of_near(xy, λ e he => {
         let ⟨t, ht, error⟩ := hf(e, he);
-        by_halves(λ x y => SumNear(p, e, x, y, f(y) - f(x)), ht, cv, λ x y dx dy xy short => {
-            have rect: ∀ u, v: K, x <= u → u <= v → v <= y → |p(u) * (v - u) - (f(v) - f(u))| <= e * (v - u) := λ u v xu uv vy => {
-                have du: d(u) := cv(x, y, u, dx, dy, xu, K.le_trans(uv, vy));
-                have dv: d(v) := cv(x, y, v, dx, dy, K.le_trans(xu, uv), vy);
-                by linarith(error(u, v, v - u, ⟨du, dv, by linarith⟩, by linarith))
-            };
-            ⟨0, λ n _ => riemann_sum_near(f, xy, rect, n)⟩
-        }, λ x y _ _ _ left right => left.join(right, by ring), dx, dy, xy)
+        by_halves(
+            λ x y => SumNear(p, e, x, y, f(y) - f(x)),
+            ht,
+            cv,
+            λ x y dx dy xy short => {
+                have rect: ∀ u, v: K, x <= u → u <= v → v <= y → |p(u) * (v - u) - (f(v) - f(u))| <= e * (v - u) := λ u v xu uv vy => {
+                    have du: d(u) := cv(x, y, u, dx, dy, xu, K.le_trans(uv, vy));
+                    have dv: d(v) := cv(x, y, v, dx, dy, K.le_trans(xu, uv), vy);
+                    by linarith(error(u, v, v - u, ⟨du, dv, by linarith⟩, by linarith))
+                };
+                ⟨0, λ n _ => riemann_sum_near(f, xy, rect, n)⟩
+            },
+            λ x y _ _ _ left right => left.join(right, by ring),
+            dx,
+            dy,
+            xy,
+        )
     })
 }
 
@@ -36,26 +43,36 @@ fn IndefiniteIntegral<K: OrderedField>(d: K → Sort, f, p: K → K) → Sort {
 }
 
 // The integral over a short interval is about the width times any value there.
-theorem HasIntegral::near_value<K: OrderedField>({ p: K → K }, { x, y, c, e, v: K }, xy: x <= y, hv: HasIntegral(p, x, y, v), near: ∀ u: K, Interval(x, y, u) → |p(u) - c| <= e):
-    |v - c * (y - x)| <= e * (y - x)
-{
+theorem HasIntegral::near_value<K: OrderedField>(
+    { p: K → K }, { x, y, c, e, v: K },
+    xy: x <= y,
+    hv: HasIntegral(p, x, y, v),
+    near: ∀ u: K, Interval(x, y, u) → |p(u) - c| <= e,
+): |v - c * (y - x)| <= e * (y - x) {
     let low := HasIntegral::constant(c - e).mono(xy, hv, λ u du => by linarith(near(u, du)));
     let high := hv.mono(xy, HasIntegral::constant(c + e), λ u du => by linarith(near(u, du)));
     by linarith(low, high)
 }
 
-theorem derivative_integral<K: OrderedField>({ d: K → Sort }, { f, p: K → K }, cv: Convex(d), hp: UnifCont(d, p), hf: IndefiniteIntegral(d, f, p)): Deriv(d, f, p) {
+theorem derivative_integral<K: OrderedField>(
+    { d: K → Sort }, { f, p: K → K },
+    cv: Convex(d),
+    hp: UnifCont(d, p),
+    hf: IndefiniteIntegral(d, f, p),
+): Deriv(d, f, p) {
     λ e he => {
         let ⟨t, ht, near⟩ := hp(e, he);
         ⟨t, ht, λ x y h s small => Bound::of_either(
             x,
             y,
             λ xy => {
-                have close: ∀ u: K, Interval(x, y, u) → |p(u) - p(x)| <= e := λ u du => near(x, u, h, ⟨s.dx, cv(x, y, u, s.dx, s.dy, du.left, du.right), by linarith(s.near)⟩, small);
+                have close: ∀ u: K, Interval(x, y, u) → |p(u) - p(x)| <= e :=
+                    λ u du => near(x, u, h, ⟨s.dx, cv(x, y, u, s.dx, s.dy, du.left, du.right), by linarith(s.near)⟩, small);
                 by linarith(HasIntegral::near_value(xy, hf(x, y, s.dx, s.dy, xy), close), K.mul_nonneg(K.le_of_lt(he), K.sub_nonneg(s.near.right)))
             },
             λ yx => {
-                have close: ∀ u: K, Interval(y, x, u) → |p(u) - p(x)| <= e := λ u du => near(x, u, h, ⟨s.dx, cv(y, x, u, s.dy, s.dx, du.left, du.right), by linarith(s.near)⟩, small);
+                have close: ∀ u: K, Interval(y, x, u) → |p(u) - p(x)| <= e :=
+                    λ u du => near(x, u, h, ⟨s.dx, cv(y, x, u, s.dy, s.dx, du.left, du.right), by linarith(s.near)⟩, small);
                 have room: 0 <= h - (x - y) := by linarith(s.near);
                 by linarith(HasIntegral::near_value(yx, hf(y, x, s.dy, s.dx, yx), close), K.mul_nonneg(K.le_of_lt(he), room))
             },
@@ -65,17 +82,15 @@ theorem derivative_integral<K: OrderedField>({ d: K → Sort }, { f, p: K → K 
 
 // The integral from `a` to `x` has the derivative `p(x)`.
 theorem derivative_of_integral<K: OrderedField + Archimedean + CauchyComplete + Max>(
-    { a, b: K },
-    { f, p: K → K },
+    { a, b: K }, { f, p: K → K },
     hp: UnifCont(Interval(a, b), p),
     hf: ∀ x: K, Interval(a, b, x) → HasIntegral(p, a, x, f(x)),
-): Deriv(Interval(a, b), f, p)
-{
+): Deriv(Interval(a, b), f, p) {
     derivative_integral(Interval::convex(a, b), hp, λ x y dx dy xy => {
         have da: Interval(a, b, a) := by linarith;
         let ⟨v, hv⟩ := uniform_integral(Interval::convex(a, b), hp, dx, dy, xy);
         have part: UnifCont(Interval(a, y), p) := hp.on_part(λ u du => by linarith);
-        have total: f(x) + v ≈ f(y) := (HasIntegral::adjacent(part, dx.left, xy, hf(x, dx), hv)).unique(hf(y, dy));
+        have total: f(x) + v ≈ f(y) := HasIntegral::adjacent(part, dx.left, xy, hf(x, dx), hv).unique(hf(y, dy));
         hv.congr(by linarith)
     })
 }
@@ -90,16 +105,14 @@ fn EmbedsClose<K: OrderedField>(embed: K → CReal) → Sort {
 theorem integral_in_creal<K: OrderedField + Archimedean>(
     { embed: K → CReal },
     close: EmbedsClose(embed),
-    { d: K → Sort },
-    { f: K → K },
+    { d: K → Sort }, { f: K → K },
     cv: Convex(d),
     hf: UnifCont(d, f),
     { x, y: K },
     dx: d(x),
     dy: d(y),
     xy: x <= y,
-): ∃ v: CReal, CReal::Converges(λ n => embed(riemann_sum(f, n, x, y)), v)
-{
+): ∃ v: CReal, CReal::Converges(λ n => embed(riemann_sum(f, n, x, y)), v) {
     CReal::cauchy_complete(λ n => embed(riemann_sum(f, n, x, y)), λ i => {
         let ⟨e, he, near⟩ := close(i);
         let ⟨j, sums⟩ := SumNear::cauchy(cv, hf, dx, dy, xy, e, he);
@@ -112,8 +125,14 @@ theorem Rat::embeds_close: EmbedsClose(ofRat) {
         rle_trans(rsub(x, y).abs(), inv_pow2(i), _, abs_le(rsub(x, y), inv_pow2(i), h.left, h.right), OrderedRing::le_add(inv_pow2(i), err_nonneg(m, n)))⟩
 }
 
-theorem Rat::integral({ d: Rat → Sort }, { f: Rat → Rat }, cv: Convex(d), hf: UnifCont(d, f), { x, y: Rat }, dx: d(x), dy: d(y), xy: x <= y):
-    ∃ v: CReal, CReal::Converges(λ n => ofRat(riemann_sum(f, n, x, y)), v)
-{
+theorem Rat::integral(
+    { d: Rat → Sort }, { f: Rat → Rat },
+    cv: Convex(d),
+    hf: UnifCont(d, f),
+    { x, y: Rat },
+    dx: d(x),
+    dy: d(y),
+    xy: x <= y,
+): ∃ v: CReal, CReal::Converges(λ n => ofRat(riemann_sum(f, n, x, y)), v) {
     integral_in_creal(Rat::embeds_close, cv, hf, dx, dy, xy)
 }

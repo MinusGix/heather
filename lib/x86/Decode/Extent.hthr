@@ -33,11 +33,24 @@ namespace Extent {
         let tests <- if among(c, [(0xF6, 0xF7)]) { DecodeM::pure(beq((<- DecodeM::modrm).field(4, 2), 0)) } else { DecodeM::pure(false) };
         let accumulator := blt(c, 0x40) && among(c % 8, [(4, 5)]);
         let sized := tests || accumulator || among(c, [(0x80, 0x81), (0xA8, 0xA9), (0xC6, 0xC7)]);
-        let oneMore := among(c, [(0x6A, 0x6B), (0x70, 0x7F), (0x82, 0x83), (0xB0, 0xB7), (0xC0, 0xC1), (0xCD, 0xCD), (0xD4, 0xD5), (0xE0, 0xE7), (0xEB, 0xEB)]);
-        if oneMore || (sized && beq(c % 2, 0)) { skip(1) } else if sized || among(c, [(0x68, 0x69)]) { skipConstant((<- DecodeM::opSize)) } else if among(c, [(0xB8, 0xBF)]) { skip((<- DecodeM::opSize).size().bits() / 8) } else if among(c, [(0xA0, 0xA3)]) { skip((<- DecodeM::addressSize).size().bits() / 8) } else if among(c, [(0xE8, 0xE9)]) { skipConstant((<- DecodeM::branchOpSize)) } else if beq(c, 0x9A) || beq(c, 0xEA) {
+        let oneMore :=
+            among(c, [(0x6A, 0x6B), (0x70, 0x7F), (0x82, 0x83), (0xB0, 0xB7), (0xC0, 0xC1), (0xCD, 0xCD), (0xD4, 0xD5), (0xE0, 0xE7), (0xEB, 0xEB)]);
+        if oneMore || (sized && beq(c % 2, 0)) {
+            skip(1)
+        } else if sized || among(c, [(0x68, 0x69)]) {
+            skipConstant((<- DecodeM::opSize))
+        } else if among(c, [(0xB8, 0xBF)]) {
+            skip((<- DecodeM::opSize).size().bits() / 8)
+        } else if among(c, [(0xA0, 0xA3)]) {
+            skip((<- DecodeM::addressSize).size().bits() / 8)
+        } else if among(c, [(0xE8, 0xE9)]) {
+            skipConstant((<- DecodeM::branchOpSize))
+        } else if beq(c, 0x9A) || beq(c, 0xEA) {
             <- skipConstant((<- DecodeM::opSize));
             skip(2)
-        } else { skip(List::lookup(c, [(0xC2, 2), (0xC8, 3), (0xCA, 2)]).getD(0)) }
+        } else {
+            skip(List::lookup(c, [(0xC2, 2), (0xC8, 3), (0xCA, 2)]).getD(0))
+        }
     }
 
     // What follows 8F and the byte that names the map. Zen counts a constant only in map 10.
@@ -50,21 +63,31 @@ namespace Extent {
     }
 
     fn oneByte(c: ℕ) → DecodeM(Unit) {
-        let operand := (blt(c, 0x40) && blt(c % 8, 4)) || among(c, [(0x62, 0x63), (0x69, 0x69), (0x6B, 0x6B), (0x80, 0x8F), (0xC0, 0xC1), (0xC4, 0xC7), (0xD0, 0xD3), (0xD8, 0xDF), (0xF6, 0xF7), (0xFE, 0xFF)]);
+        let operand :=
+            (blt(c, 0x40) && blt(c % 8, 4)) || among(c, [(0x62, 0x63), (0x69, 0x69), (0x6B, 0x6B), (0x80, 0x8F), (0xC0, 0xC1), (0xC4, 0xC7), (0xD0, 0xD3), (0xD8, 0xDF), (0xF6, 0xF7), (0xFE, 0xFF)]);
         let isXop <- if beq(c, 0x8F) { DecodeM::pure(bne(Head::regOf((<- DecodeM::modrm)), 0)) } else { DecodeM::pure(false) };
         <- if isXop && (<- DecodeM::amd) && (! (<- DecodeM::head).rex) { xop } else if operand { DecodeM::skipOperand } else { DecodeM::pure(()) };
         oneByteConstant(c)
     }
 
-    fn branchOffset → DecodeM(Unit) { if beq((<- DecodeM::head).encoding, Encoding::legacy) { skipConstant((<- DecodeM::branchOpSize)) } else { skip(if beq((<- DecodeM::dialect).mode.codeSize(), Size16Up::b16) && (! (<- DecodeM::amd)) { 2 } else { 4 }) } }
+    fn branchOffset → DecodeM(Unit) {
+        if beq((<- DecodeM::head).encoding, Encoding::legacy) { skipConstant((<- DecodeM::branchOpSize)) } else { skip(if beq((<- DecodeM::dialect).mode.codeSize(), Size16Up::b16) && (! (<- DecodeM::amd)) { 2 } else { 4 }) }
+    }
 
     // 20 to 23 move control and debug registers, 70 to 73 shuffle and shift, and 80 to 8F branch.
     fn twoByte(c: ℕ) → DecodeM(Unit) {
         let sse4a := (<- DecodeM::amd) && bne((<- DecodeM::head).encoding, Encoding::evex);
         let unused := if (<- DecodeM::amd) { [0xA6, 0xA7, 0xB9, 0xFF].contains(c) } else { beq(c, 0x0F) };
-        let bare := among(c, [(0x04, 0x0C), (0x0E, 0x0E), (0x24, 0x27), (0x30, 0x3F), (0x77, 0x77), (0xA0, 0xA2), (0xA8, 0xAA), (0xC8, 0xCF)]);
+        let bare :=
+            among(c, [(0x04, 0x0C), (0x0E, 0x0E), (0x24, 0x27), (0x30, 0x3F), (0x77, 0x77), (0xA0, 0xA2), (0xA8, 0xAA), (0xC8, 0xCF)]);
         let oneMore := among(c, [(0x70, 0x73), (0xC4, 0xC6)]) || [0x0F, 0xA4, 0xAC, 0xBA, 0xC2].contains(c);
-        if bare || unused || (sse4a && among(c, [(0x7A, 0x7B)])) { DecodeM::pure(()) } else if among(c, [(0x20, 0x23)]) { skip(1) } else if among(c, [(0x80, 0x8F)]) { branchOffset } else {
+        if bare || unused || (sse4a && among(c, [(0x7A, 0x7B)])) {
+            DecodeM::pure(())
+        } else if among(c, [(0x20, 0x23)]) {
+            skip(1)
+        } else if among(c, [(0x80, 0x8F)]) {
+            branchOffset
+        } else {
             <- DecodeM::skipOperand;
             skip(if sse4a && beq(c, 0x78) { 2 } else if oneMore { 1 } else { 0 })
         }
@@ -73,7 +96,9 @@ namespace Extent {
     // The opcode of map 1, 2 or 3 and what follows it.
     fn inMap(map: ℕ) → DecodeM(Unit) {
         let c <- DecodeM::parse(Parser::byte);
-        if beq(map, 1) { twoByte(c.toNat()) } else {
+        if beq(map, 1) {
+            twoByte(c.toNat())
+        } else {
             <- DecodeM::skipOperand;
             skip(map - 2)
         }
@@ -90,7 +115,8 @@ namespace Extent {
     // where `Head.vector` rejects them.
     fn vectorMap(c: ℕ, p: Byte) → DecodeM(ℕ) {
         let named := if beq(c, 0xC5) { 1 } else { p.field(0, 2) };
-        let legacy := ((! (<- DecodeM::in64BitMode)) && bne(Head::modOf(p), 3)) || ((<- DecodeM::amd) && (<- DecodeM::head).rex);
+        let legacy :=
+            ((! (<- DecodeM::in64BitMode)) && bne(Head::modOf(p), 3)) || ((<- DecodeM::amd) && (<- DecodeM::head).rex);
         let unknown := (<- DecodeM::amd) && (beq(named, 0) || (beq(c, 0xC4) && bne(p.field(2, 3), 0)));
         DecodeM::pure(if legacy { 0 } else if unknown { 2 } else { named })
     }
@@ -98,8 +124,12 @@ namespace Extent {
     // EVEX without AVX-512 is covered only with `asBound`, which reads 62 as BOUND.
     fn escapedVector(asBound: Bool, c: ℕ) → DecodeM(Unit) {
         let map <- vectorMap(c, (<- DecodeM::modrm));
-        if beq(map, 0) || (beq(c, 0x62) && asBound) { oneByte(c) } else {
-            if beq(c, 0x62) && (! (<- DecodeM::has(Feature::avx512f))) { DecodeM::unmodelled } else {
+        if beq(map, 0) || (beq(c, 0x62) && asBound) {
+            oneByte(c)
+        } else {
+            if beq(c, 0x62) && (! (<- DecodeM::has(Feature::avx512f))) {
+                DecodeM::unmodelled
+            } else {
                 <- DecodeM::changeHead(λ h => h with { encoding = if beq(c, 0x62) { Encoding::evex } else { Encoding::vex }, modrm = None });
                 <- skip(List::lookup(c, [(0xC4, 1), (0x62, 2)]).getD(0));
                 inMap(map)
@@ -117,15 +147,18 @@ namespace Extent {
                         <- DecodeM::changeHead(λ _ => h);
                         prefixed(asBound, left)
                     },
-                    None => if [0x62, 0xC4, 0xC5].contains(c.toNat()) { escapedVector(asBound, c.toNat()) } else if beq(c, bv(0x0F, 8)) { escaped } else { oneByte(c.toNat()) }
+                    None =>
+                        if [0x62, 0xC4, 0xC5].contains(c.toNat()) { escapedVector(asBound, c.toNat()) } else if beq(c, bv(0x0F, 8)) { escaped } else { oneByte(c.toNat()) },
                 }
-            }
+            },
         }
     }
 
     // Reads exactly the bytes of one instruction, valid or not. It gives `unmodelled` for EVEX without
     // AVX-512 unless `asBound`.
-    fn invalidLength(d: Dialect, asBound: Bool) → Parser<Unit> { prefixed(asBound, Head::maxLength, DecodeState(dialect = d, head = Head::empty, tuple = TupleType::unscaled, address = None, unused = [])).bind(λ _ => Parser::ret(())).upTo(Head::maxLength) }
+    fn invalidLength(d: Dialect, asBound: Bool) → Parser<Unit> {
+        prefixed(asBound, Head::maxLength, DecodeState(dialect = d, head = Head::empty, tuple = TupleType::unscaled, address = None, unused = [])).bind(λ _ => Parser::ret(())).upTo(Head::maxLength)
+    }
 }
 
 namespace Parser {
@@ -133,7 +166,7 @@ namespace Parser {
     fn step(p: Parser<Unit>, b: Byte) → Parser<Unit> {
         match p {
             next(k) => k(b),
-            _ => p
+            _ => p,
         }
     }
 }

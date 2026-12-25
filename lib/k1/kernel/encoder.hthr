@@ -4,7 +4,7 @@ export import self::decoder;
 // projections and other generated entries are reconstructed on replay.
 struct WireDecl {
     universes: ℕ,
-    decl: Decl
+    decl: Decl,
 }
 
 // Difference lists let the writer concatenate fragments in source order.
@@ -15,7 +15,7 @@ fn put_word(width: ℕ, w: Digits, xs: List<ℕ>) → List<ℕ> {
         // Never silently truncate an out-of-range word to a valid one.
         0 => match w {
             Done => xs,
-            Digit(_, _) => [256, ..xs]
+            Digit(_, _) => [256, ..xs],
         },
         _ + 1 with (go) => match w {
             Done => [0, ..go(Done)],
@@ -30,13 +30,13 @@ fn put_count(n: ℕ) → WireBytes { put_word(4, digits(n)) }
 // index and merge repeated occurrences with max, retaining even zeroes.
 inductive Sparse {
     NoOffset,
-    OffsetAt(p: ℕ, k: Digits, tail: Sparse)
+    OffsetAt(p: ℕ, k: Digits, tail: Sparse),
 }
 
 fn larger_word(a, b: Digits) → Digits {
     match compare_digits(a, b, true) {
         true => b,
-        false => a
+        false => a,
     }
 }
 
@@ -74,7 +74,7 @@ fn sparse_level(l: LevelExpr, ps: Sparse) → Sparse {
 fn offset_count(ps: Sparse) → ℕ {
     match ps {
         NoOffset => 0,
-        OffsetAt(_, _, _) with (n) => Succ(n)
+        OffsetAt(_, _, _) with (n) => Succ(n),
     }
 }
 
@@ -93,7 +93,7 @@ fn put_level(l: LevelExpr, xs: List<ℕ>) → List<ℕ> {
 fn put_levels(ls: Levels, xs: List<ℕ>) → List<ℕ> {
     match ls {
         NoneL => xs,
-        MoreL(l, _) with (rest) => put_level(l, rest)
+        MoreL(l, _) with (rest) => put_level(l, rest),
     }
 }
 
@@ -109,13 +109,13 @@ fn equal_record(xs, ys: List<ℕ>) → Bool {
     match xs generalizing (ys) {
         [] => match ys {
             [] => true,
-            _ => false
+            _ => false,
         },
         [x, .._] with (go) => match ys {
             [] => false,
             [y, ..tail] => match byte_eq(x, y) {
                 false => false,
-                true => go(tail)
+                true => go(tail),
             },
         },
     }
@@ -134,7 +134,7 @@ fn find_record(tab: WirePacked, record: List<ℕ>) → Option<Digits> {
 fn put_record(bs, xs: List<ℕ>) → List<ℕ> {
     match bs {
         [] => xs,
-        [b, .._] with (tail) => [b, ..tail]
+        [b, .._] with (tail) => [b, ..tail],
     }
 }
 
@@ -146,7 +146,7 @@ fn put_nodes(tab: WirePacked, xs: List<ℕ>) → List<ℕ> {
 }
 
 inductive WireState {
-    Writing(next: Digits, nodes: WirePacked, data: WireBytes)
+    Writing(next: Digits, nodes: WirePacked, data: WireBytes),
 }
 
 fn Writer → Sort { WireState → WireState }
@@ -157,7 +157,7 @@ fn write_both(f, g: Writer, s: WireState) → WireState { g(f(s)) }
 
 fn wire_emit(bs: WireBytes, s: WireState) → WireState {
     match s {
-        Writing(i, tab, data) => Writing(i, tab, λ(xs: List<ℕ>) => data(bs(xs)))
+        Writing(i, tab, data) => Writing(i, tab, λ(xs: List<ℕ>) => data(bs(xs))),
     }
 }
 
@@ -167,7 +167,8 @@ fn intern_node(s: WireState, outer: WireBytes) → WireState {
     match s {
         Writing(i, tab, data) => match find_record(tab, data([])) {
             Some(j) => Writing(i, tab, λ(xs: List<ℕ>) => outer(put_word(4, j, xs))),
-            None => Writing(increment_digits(i), WirePackedNode(i, data([]), tab), λ(xs: List<ℕ>) => outer(put_word(4, i, xs))),
+            None =>
+                Writing(increment_digits(i), WirePackedNode(i, data([]), tab), λ(xs: List<ℕ>) => outer(put_word(4, i, xs))),
         },
     }
 }
@@ -181,7 +182,8 @@ fn write_node(tag: ℕ, fields: Writer, s: WireState) → WireState {
 fn write_expr(e: Expr) → Writer {
     match e {
         Var(i) => write_node(0, wire_emit(put_count(i))),
-        Const(i, ls) => write_node(1, wire_emit(λ(xs: List<ℕ>) => put_count(i, put_count(arity(ls), put_levels(ls, xs))))),
+        Const(i, ls) =>
+            write_node(1, wire_emit(λ(xs: List<ℕ>) => put_count(i, put_count(arity(ls), put_levels(ls, xs))))),
         // Unresolved is a decoder sentinel, never a checked expression.
         Unresolved(_, _) => write_node(255, write_nothing),
         ESort(l) => write_node(2, wire_emit(put_level(l))),
@@ -226,7 +228,8 @@ fn write_fields(fs: Fields) → Writer {
     match fs {
         NoFields => write_nothing,
         Plain(t, _) with (prev) => write_both(prev, write_both(emit_byte(0), write_expr(t))),
-        Recursive(i, tele, ix, _) with (prev) => write_both(prev, write_both(wire_emit(λ(xs: List<ℕ>) => [1, ..put_word(2, digits(i), xs)]), write_both(write_ctx(tele), write_ctx(ix)))),
+        Recursive(i, tele, ix, _) with (prev) =>
+            write_both(prev, write_both(wire_emit(λ(xs: List<ℕ>) => [1, ..put_word(2, digits(i), xs)]), write_both(write_ctx(tele), write_ctx(ix)))),
     }
 }
 
@@ -242,7 +245,8 @@ fn write_ctors(cs: Ctors) → Writer {
 fn write_members(ms: Members) → Writer {
     match ms {
         NoMembers => write_nothing,
-        Member(ix, l, cs, _) with (rest) => write_both(write_ctx(ix), write_both(wire_emit(λ(xs: List<ℕ>) => put_level(l, put_count(ctor_count(cs), xs))), write_both(write_ctors(cs), rest))),
+        Member(ix, l, cs, _) with (rest) =>
+            write_both(write_ctx(ix), write_both(wire_emit(λ(xs: List<ℕ>) => put_level(l, put_count(ctor_count(cs), xs))), write_both(write_ctors(cs), rest))),
     }
 }
 
@@ -250,9 +254,12 @@ fn write_header(tag, u: ℕ) → Writer { wire_emit(λ(xs: List<ℕ>) => [tag, .
 
 fn write_decl(u: ℕ, d: Decl) → Writer {
     match d {
-        DefDecl(t, b, flag) => write_both(write_header(1, u), write_both(write_expr(t), write_both(write_expr(b), emit_byte(flag)))),
-        BlockDecl(params, ms, eta) => write_both(write_header(2, u), write_both(write_both(emit_byte(eta), write_ctx(params)), write_both(wire_emit(put_count(member_count(ms))), write_members(ms)))),
-        CoDecl(params, ix, fs, l) => write_both(write_header(3, u), write_both(write_both(write_ctx(params), write_ctx(ix)), write_both(wire_emit(put_level(l)), write_field_vec(fs)))),
+        DefDecl(t, b, flag) =>
+            write_both(write_header(1, u), write_both(write_expr(t), write_both(write_expr(b), emit_byte(flag)))),
+        BlockDecl(params, ms, eta) =>
+            write_both(write_header(2, u), write_both(write_both(emit_byte(eta), write_ctx(params)), write_both(wire_emit(put_count(member_count(ms))), write_members(ms)))),
+        CoDecl(params, ix, fs, l) =>
+            write_both(write_header(3, u), write_both(write_both(write_ctx(params), write_ctx(ix)), write_both(wire_emit(put_level(l)), write_field_vec(fs)))),
     }
 }
 
@@ -269,7 +276,9 @@ fn finish_wire(s: WireState) → List<ℕ> {
     }
 }
 
-fn encode_wire(ds: List<WireDecl>) → List<ℕ> { finish_wire(write_decls(ds, Writing(Done, EmptyWirePack, put_count(ds.len())))) }
+fn encode_wire(ds: List<WireDecl>) → List<ℕ> {
+    finish_wire(write_decls(ds, Writing(Done, EmptyWirePack, put_count(ds.len()))))
+}
 
 fn encode(ds: List<Decl>) → List<ℕ> { encode_wire(ds.map(λ(d: Decl) => WireDecl::mk(0, d))) }
 
@@ -279,27 +288,55 @@ theorem wire_encode_zero(): decode_and_check(encode([DefDecl(ENat, EZero, 1)])) 
 
 // Repeated subterms must refer back to the same node, including across
 // declarations. The second declaration uses the first definition.
-theorem wire_encode_linked(): decode_and_check(encode([DefDecl(ENat, EZero, 1), DefDecl(ENat, Const(0, NoneL), 0),])) = 1 { Refl() }
+theorem wire_encode_linked():
+    decode_and_check(encode([DefDecl(ENat, EZero, 1), DefDecl(ENat, Const(0, NoneL), 0)])) = 1
+{
+    Refl()
+}
 
 theorem wire_encode_identity(): decode_and_check(encode([DefDecl(Pi(ENat, ENat), Lam(ENat, Var(0)), 1)])) = 1 { Refl() }
 
-theorem wire_encode_recursive(): decode_and_check(encode([BlockDecl(Closed, Member(Closed, Lit(0), Ctor(NoFields, Closed, Ctor(Recursive(0, Closed, Closed, NoFields), Closed, NoCtors)), NoMembers), 0),])) = 1 { Refl() }
+theorem wire_encode_recursive():
+    decode_and_check(encode([BlockDecl(Closed, Member(Closed, Lit(0), Ctor(NoFields, Closed, Ctor(Recursive(0, Closed, Closed, NoFields), Closed, NoCtors)), NoMembers), 0),])) = 1
+{
+    Refl()
+}
 
 // Max trees serialize to the sorted sparse normal form used by Rust.
 // This input has an out-of-order key and a repeated parameter.
-theorem wire_sparse_level(): read_level(Input(put_level(Max(Atom(1, Done), Max(Atom(0, digits(2)), Atom(1, digits(1)))), []), 2, 2)) = WireRead(Max(Max(Lit(2), Atom(0, digits(2))), Atom(1, digits(1))), Input([], 0, 0)) { Refl() }
+theorem wire_sparse_level():
+    read_level(Input(put_level(Max(Atom(1, Done), Max(Atom(0, digits(2)), Atom(1, digits(1)))), []), 2, 2)) = WireRead(Max(Max(Lit(2), Atom(0, digits(2))), Atom(1, digits(1))), Input([], 0, 0))
+{
+    Refl()
+}
 
 // After interning two distinct roots, the same pair of references
 // recovers *any* type and body. Budgets and trailing bytes are untouched.
-theorem wire_def_roots(t, body: Expr, tail: List<ℕ>, elements, left: ℕ): read_def(Single(1, body, 1, Single(0, t, 1, NoNodes)), Input(put_count(0, put_count(1, [1, ..tail])), elements, left)) = WireRead(DefDecl(t, body, 1), Input(tail, elements, left)) { Refl() }
+theorem wire_def_roots(t, body: Expr, tail: List<ℕ>, elements, left: ℕ):
+    read_def(Single(1, body, 1, Single(0, t, 1, NoNodes)), Input(put_count(0, put_count(1, [1, ..tail])), elements, left)) = WireRead(DefDecl(t, body, 1), Input(tail, elements, left))
+{
+    Refl()
+}
 
 // The same root may serve as both fields. Decoding preserves that
 // structure even if subsequent kernel checking rejects the definition.
-theorem wire_shared_roots(t: Expr, tail: List<ℕ>, elements, left: ℕ): read_def(Single(0, t, 1, NoNodes), Input(put_count(0, put_count(0, [0, ..tail])), elements, left)) = WireRead(DefDecl(t, t, 0), Input(tail, elements, left)) { Refl() }
+theorem wire_shared_roots(t: Expr, tail: List<ℕ>, elements, left: ℕ):
+    read_def(Single(0, t, 1, NoNodes), Input(put_count(0, put_count(0, [0, ..tail])), elements, left)) = WireRead(DefDecl(t, t, 0), Input(tail, elements, left))
+{
+    Refl()
+}
 
 // For arbitrary roots and an arbitrary initial signature, replay
 // agrees with direct checking, including rejection.
-theorem wire_checked_roots(t, body: Expr, i, u: ℕ, g: Table, rest: List<ℕ>, elements, left: ℕ): definition(Single(1, body, 1, Single(0, t, 1, NoNodes)), g, i, u, Input(put_count(0, put_count(1, [1, ..rest])), elements, left)) = extend_wire(check_decl(g, i, u, DefDecl(t, body, 1)), Input(rest, elements, left)) { Refl() }
+theorem wire_checked_roots(t, body: Expr, i, u: ℕ, g: Table, rest: List<ℕ>, elements, left: ℕ):
+    definition(Single(1, body, 1, Single(0, t, 1, NoNodes)), g, i, u, Input(put_count(0, put_count(1, [1, ..rest])), elements, left)) = extend_wire(check_decl(g, i, u, DefDecl(t, body, 1)), Input(rest, elements, left))
+{
+    Refl()
+}
 
 // A parameter, a plain field referring to it, and a recursive field.
-theorem wire_encode_list(): decode_and_check(encode([BlockDecl(CBind(ESort(Lit(0)), Closed), Member(Closed, Lit(0), Ctor(NoFields, Closed, Ctor(Recursive(0, Closed, Closed, Plain(Var(0), NoFields)), Closed, NoCtors)), NoMembers), 0),])) = 1 { Refl() }
+theorem wire_encode_list():
+    decode_and_check(encode([BlockDecl(CBind(ESort(Lit(0)), Closed), Member(Closed, Lit(0), Ctor(NoFields, Closed, Ctor(Recursive(0, Closed, Closed, Plain(Var(0), NoFields)), Closed, NoCtors)), NoMembers), 0),])) = 1
+{
+    Refl()
+}

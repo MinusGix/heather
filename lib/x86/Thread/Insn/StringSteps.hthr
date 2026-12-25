@@ -110,10 +110,11 @@ theorem some_power: Le(1, pow(2, 47)) { le_of_leb(_, _, Refl()) }
 
 namespace Strings {
     // ## What `Act::string` says
+
     theorem span_is(sz: Size, c: ℕ): Act::span(sz, c) = c * sz.bytes() {
         match sz {
             b8 => times_one(c),
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
@@ -121,39 +122,70 @@ namespace Strings {
     fn finish(op: StringOp, sz: Size, v: View) → View { partway(op, sz, v, total(op, v), want(op, sz, v)) }
 
     // The same view, where the size of the operands and what is left in RCX are said in another way.
-    fn finish_at(op: StringOp, sz: Size, v: View, n: ℕ, x: Bits(64)) → View { v with { gpr = v.gpr with { rcx = x, rsi = if loads(op) { v.gpr.rsi + bv(n, 64) } else { v.gpr.rsi }, rdi = v.gpr.rdi + bv(n, 64) }, mem = v.mem.spread(v.gpr.rdi, n, content(op, sz, v)) } }
+    fn finish_at(op: StringOp, sz: Size, v: View, n: ℕ, x: Bits(64)) → View {
+        v with { gpr = v.gpr with { rcx = x, rsi = if loads(op) { v.gpr.rsi + bv(n, 64) } else { v.gpr.rsi }, rdi = v.gpr.rdi + bv(n, 64) }, mem = v.mem.spread(v.gpr.rdi, n, content(op, sz, v)) }
+    }
 
-    theorem none_left(x: Bits(64)): bv(0, 64) = bv(x.toNat() - x.toNat(), 64) { map_eq(λ(n: ℕ) => bv(n, 64), _, _, sub_self(x.toNat())) }
+    theorem none_left(x: Bits(64)): bv(0, 64) = bv(x.toNat() - x.toNat(), 64) {
+        map_eq(λ(n: ℕ) => bv(n, 64), _, _, sub_self(x.toNat()))
+    }
 
     theorem left_is(t: Times, x: Bits(64)): Act::timesLeft(t, x) = left(t, x, Act::times(t, x)) {
         match t {
             once => Refl(),
-            counted => none_left(x)
+            counted => none_left(x),
         }
     }
 
-    theorem finish_is(op: StringOp, sz: Size, v: View): finish_at(op, sz, v, Act::span(sz, total(op, v)), Act::timesLeft(times(op), v.gpr.rcx)) = finish(op, sz, v) { map_eq(λ(n: ℕ) => finish_at(op, sz, v, n, Act::timesLeft(times(op), v.gpr.rcx)), _, _, span_is(sz, total(op, v))).trans(map_eq(λ(x: Bits(64)) => finish_at(op, sz, v, total(op, v) * sz.bytes(), x), _, _, left_is(times(op), v.gpr.rcx))) }
+    theorem finish_is(op: StringOp, sz: Size, v: View):
+        finish_at(op, sz, v, Act::span(sz, total(op, v)), Act::timesLeft(times(op), v.gpr.rcx)) = finish(op, sz, v)
+    {
+        map_eq(λ(n: ℕ) => finish_at(op, sz, v, n, Act::timesLeft(times(op), v.gpr.rcx)), _, _, span_is(sz, total(op, v))).trans(map_eq(λ(x: Bits(64)) => finish_at(op, sz, v, total(op, v) * sz.bytes(), x), _, _, left_is(times(op), v.gpr.rcx)))
+    }
 
     // An operand that the thread may write is in the lower half.
-    theorem small_operand(own: Rights, sound: Rights::Sound(own), la: Linear, n: ℕ, h: (j: ℕ) → Lt(j, n) → own.writes(la + bv(j, 64))): Le(n, pow(2, 64)) {
-        at_most'(n, pow(2, 47), pow(2, 64), λ long => {
-            have start: Lt(la.toNat(), pow(2, 47)) := eq_subst_r(λ(a: Linear) => Lt(a.toNat(), pow(2, 47)), Linear::plus_zero(la), sound.low(la + bv(0, 64), Inl(Inr(h(0, le_trans(1, _, n, some_power, le_of_lt(_, n, long)))))));
-            have past: Lt(Bits::toNat(la + bv(pow(2, 47), 64)), pow(2, 47)) := sound.low(la + bv(pow(2, 47), 64), Inl(Inr(h(pow(2, 47), long))));
-            past_half(la.toNat(), pow(2, 47), eq_subst_r(λ(x: ℕ) => Lt(x, pow(2, 47)), Linear::toNat_plus(la, pow(2, 47), half'(_, _, _, start, two_halves)), past))
-        }, two_halves)
+    theorem small_operand(
+        own: Rights,
+        sound: Rights::Sound(own),
+        la: Linear, n: ℕ,
+        h: (j: ℕ) → Lt(j, n) → own.writes(la + bv(j, 64)),
+    ): Le(n, pow(2, 64)) {
+        at_most'(
+            n,
+            pow(2, 47),
+            pow(2, 64),
+            λ long => {
+                have start: Lt(la.toNat(), pow(2, 47)) :=
+                    eq_subst_r(λ(a: Linear) => Lt(a.toNat(), pow(2, 47)), Linear::plus_zero(la), sound.low(la + bv(0, 64), Inl(Inr(h(0, le_trans(1, _, n, some_power, le_of_lt(_, n, long)))))));
+                have past: Lt(Bits::toNat(la + bv(pow(2, 47), 64)), pow(2, 47)) :=
+                    sound.low(la + bv(pow(2, 47), 64), Inl(Inr(h(pow(2, 47), long))));
+                past_half(la.toNat(), pow(2, 47), eq_subst_r(λ(x: ℕ) => Lt(x, pow(2, 47)), Linear::toNat_plus(la, pow(2, 47), half'(_, _, _, start, two_halves)), past))
+            },
+            two_halves,
+        )
     }
 
     // Operands that are far enough from each other have no byte in common.
-    theorem no_common(src, dst: Linear, n: ℕ, small: Le(n, pow(2, 64)), far: (ble(n, Bits::toNat(dst - src)) && ble(n, Bits::toNat(src - dst))) = true, i, j: ℕ, hi: Lt(i, n), hj: Lt(j, n), same: src + bv(i, 64) = dst + bv(j, 64)): Empty {
-        have at_src: Range::mk(src, n).Has(src + bv(i, 64)) := eq_subst_r(λ(k: ℕ) => Lt(k, n), Linear::between(src, i, lt_of_lt_of_le(i, n, _, hi, small)), hi);
-        have at_dst: Range::mk(dst, n).Has(src + bv(i, 64)) := eq_subst_r(λ(a: Linear) => Range::mk(dst, n).Has(a), same.symm, eq_subst_r(λ(k: ℕ) => Lt(k, n), Linear::between(dst, j, lt_of_lt_of_le(j, n, _, hj, small)), hj));
+    theorem no_common(
+        src, dst: Linear, n: ℕ,
+        small: Le(n, pow(2, 64)),
+        far: (ble(n, Bits::toNat(dst - src)) && ble(n, Bits::toNat(src - dst))) = true,
+        i, j: ℕ,
+        hi: Lt(i, n),
+        hj: Lt(j, n),
+        same: src + bv(i, 64) = dst + bv(j, 64),
+    ): Empty {
+        have at_src: Range::mk(src, n).Has(src + bv(i, 64)) :=
+            eq_subst_r(λ(k: ℕ) => Lt(k, n), Linear::between(src, i, lt_of_lt_of_le(i, n, _, hi, small)), hi);
+        have at_dst: Range::mk(dst, n).Has(src + bv(i, 64)) :=
+            eq_subst_r(λ(a: Linear) => Range::mk(dst, n).Has(a), same.symm, eq_subst_r(λ(k: ℕ) => Lt(k, n), Linear::between(dst, j, lt_of_lt_of_le(j, n, _, hj, small)), hj));
         Range::apart(Range::mk(src, n), Range::mk(dst, n), le_of_leb(_, _, and_left(far)), le_of_leb(_, _, and_right(far)), src + bv(i, 64), at_src, at_dst)
     }
 
     theorem down(b: Bool, h: (! b) = true): b = false {
         match b {
             true => impossible_ft(h),
-            false => Refl()
+            false => Refl(),
         }
     }
 }
@@ -165,49 +197,75 @@ namespace Strings {
     // the end.
     record Shown(own: Rights, op: StringOp, sz: Size, v: View) {
         ready: Ready(own, op, sz, v),
-        view: (acts(op, sz, v)).view = finish(op, sz, v)
+        view: acts(op, sz, v).view = finish(op, sz, v),
     }
 
-    theorem copies(own: Rights, sound: Rights::Sound(own), seg: Seg, t: Times, sz: Size, v: View, met: Meets(own, (acts(StringOp::movs(seg, t), sz, v)).needs)): Shown(own, StringOp::movs(seg, t), sz, v) {
+    theorem copies(
+        own: Rights,
+        sound: Rights::Sound(own),
+        seg: Seg, t: Times, sz: Size, v: View,
+        met: Meets(own, acts(StringOp::movs(seg, t), sz, v).needs),
+    ): Shown(own, StringOp::movs(seg, t), sz, v) {
         let op := StringOp::movs(seg, t);
         let c := total(op, v);
         let n := c * sz.bytes();
         let outcome := λ(b: Bool) => (if b { Act::copyString(sz, t) } else { Act::never(()) })(v);
         match Act::flat(seg).decide() {
             Inl(flat) => {
-                have met: Meets(own, (outcome(true)).needs) := eq_subst_r(λ(b: Bool) => Meets(own, (outcome(b)).needs), flat, met);
-                have to: (i: ℕ) → Lt(i, n) → own.writes(v.gpr.rdi + bv(i, 64)) := eq_subst_r(λ(n: ℕ) => (i: ℕ) → Lt(i, n) → own.writes(v.gpr.rdi + bv(i, 64)), span_is(sz, c), met.snd.fst);
-                have from: (i: ℕ) → Lt(i, n) → own.Readable(v.gpr.rsi + bv(i, 64)) := eq_subst_r(λ(n: ℕ) => (i: ℕ) → Lt(i, n) → own.Readable(v.gpr.rsi + bv(i, 64)), span_is(sz, c), met.snd.snd.fst);
-                have far: (ble(n, (v.gpr.rdi - v.gpr.rsi).toNat()) && ble(n, (v.gpr.rsi - v.gpr.rdi).toNat())) = true := eq_subst_r(λ(n: ℕ) => (ble(n, (v.gpr.rdi - v.gpr.rsi).toNat()) && ble(n, (v.gpr.rsi - v.gpr.rdi).toNat())) = true, span_is(sz, c), met.snd.snd.snd.fst);
+                have met: Meets(own, outcome(true).needs) :=
+                    eq_subst_r(λ(b: Bool) => Meets(own, outcome(b).needs), flat, met);
+                have to: (i: ℕ) → Lt(i, n) → own.writes(v.gpr.rdi + bv(i, 64)) :=
+                    eq_subst_r(λ(n: ℕ) => (i: ℕ) → Lt(i, n) → own.writes(v.gpr.rdi + bv(i, 64)), span_is(sz, c), met.snd.fst);
+                have from: (i: ℕ) → Lt(i, n) → own.Readable(v.gpr.rsi + bv(i, 64)) :=
+                    eq_subst_r(λ(n: ℕ) => (i: ℕ) → Lt(i, n) → own.Readable(v.gpr.rsi + bv(i, 64)), span_is(sz, c), met.snd.snd.fst);
+                have far: (ble(n, (v.gpr.rdi - v.gpr.rsi).toNat()) && ble(n, (v.gpr.rsi - v.gpr.rdi).toNat())) = true :=
+                    eq_subst_r(λ(n: ℕ) => (ble(n, (v.gpr.rdi - v.gpr.rsi).toNat()) && ble(n, (v.gpr.rsi - v.gpr.rdi).toNat())) = true, span_is(sz, c), met.snd.snd.snd.fst);
                 have small: Le(n, pow(2, 64)) := small_operand(own, sound, v.gpr.rdi, n, to);
-                Shown(ready = Ready(up = down(v.flags.df, met.fst), small = small, to = to, from = (flat, (from, no_common(v.gpr.rsi, v.gpr.rdi, n, small, far)))), view = map_eq(λ(b: Bool) => (outcome(b)).view, _, _, flat).trans(finish_is(op, sz, v)))
+                Shown(ready = Ready(up = down(v.flags.df, met.fst), small = small, to = to, from = (flat, (from, no_common(v.gpr.rsi, v.gpr.rdi, n, small, far)))), view = map_eq(λ(b: Bool) => outcome(b).view, _, _, flat).trans(finish_is(op, sz, v)))
             },
             Inr(other) => {
-                have met: Meets(own, (outcome(false)).needs) := eq_subst_r(λ(b: Bool) => Meets(own, (outcome(b)).needs), other, met);
+                have met: Meets(own, outcome(false).needs) :=
+                    eq_subst_r(λ(b: Bool) => Meets(own, outcome(b).needs), other, met);
                 false_elim(met.fst)
-            }
+            },
         }
     }
 
-    theorem fills(own: Rights, sound: Rights::Sound(own), t: Times, sz: Size, v: View, met: Meets(own, (acts(StringOp::stos(t), sz, v)).needs)): Shown(own, StringOp::stos(t), sz, v) {
+    theorem fills(
+        own: Rights,
+        sound: Rights::Sound(own),
+        t: Times, sz: Size, v: View,
+        met: Meets(own, acts(StringOp::stos(t), sz, v).needs),
+    ): Shown(own, StringOp::stos(t), sz, v) {
         let op := StringOp::stos(t);
         let c := total(op, v);
-        have to: (i: ℕ) → Lt(i, c * sz.bytes()) → own.writes(v.gpr.rdi + bv(i, 64)) := eq_subst_r(λ(n: ℕ) => (i: ℕ) → Lt(i, n) → own.writes(v.gpr.rdi + bv(i, 64)), span_is(sz, c), met.snd.fst);
+        have to: (i: ℕ) → Lt(i, c * sz.bytes()) → own.writes(v.gpr.rdi + bv(i, 64)) :=
+            eq_subst_r(λ(n: ℕ) => (i: ℕ) → Lt(i, n) → own.writes(v.gpr.rdi + bv(i, 64)), span_is(sz, c), met.snd.fst);
         Shown(ready = Ready(up = down(v.flags.df, met.fst), small = small_operand(own, sound, v.gpr.rdi, c * sz.bytes(), to), to = to, from = ()), view = finish_is(op, sz, v))
     }
 
-    theorem shown(own: Rights, sound: Rights::Sound(own), op: StringOp, sz: Size, v: View, met: Meets(own, (acts(op, sz, v)).needs)): Shown(own, op, sz, v) {
+    theorem shown(
+        own: Rights,
+        sound: Rights::Sound(own),
+        op: StringOp, sz: Size, v: View,
+        met: Meets(own, acts(op, sz, v).needs),
+    ): Shown(own, op, sz, v) {
         match op {
             movs(seg, t) => copies(own, sound, seg, t, sz, v, met),
             stos(t) => fills(own, sound, t, sz, v, met),
             lods(_, _) => false_elim(met.fst),
             cmps(_, _) => false_elim(met.fst),
-            scas(_) => false_elim(met.fst)
+            scas(_) => false_elim(met.fst),
         }
     }
 
     // Where the instruction pointer is doesn't matter for it.
-    theorem ready_at({ own: Rights }, { op: StringOp }, { sz: Size }, { v: View }, end: Linear, h: Ready(own, op, sz, v with { rip = end })): Ready(own, op, sz, v) { Ready(up = h.up, small = h.small, to = h.to, from = h.from) }
+    theorem ready_at(
+        { own: Rights }, { op: StringOp }, { sz: Size }, { v: View }, end: Linear,
+        h: Ready(own, op, sz, v with { rip = end }),
+    ): Ready(own, op, sz, v) {
+        Ready(up = h.up, small = h.small, to = h.to, from = h.from)
+    }
 }
 
 theorem not_past(c, d, n: ℕ, low: Succ(c) <= d, high: d <= n, all: n <= c + 0): Empty { by omega }
@@ -216,41 +274,59 @@ theorem one_fewer(n, c, k: ℕ, h: n <= c + Succ(k)): n <= Succ(c) + k { by omeg
 
 namespace Strings {
     // ## Steps
+
     // After a cycle that starts in stage `first`: the end, or a later stage.
-    fn Later(op: StringOp, sz: Size, v: View, end: Linear, first: ℕ) → Views { λ w => w = finish(op, sz, v with { rip = end }) ∨ (times(op) = Times::counted) × Stage(op, sz, v, Succ(first), w) }
+    fn Later(op: StringOp, sz: Size, v: View, end: Linear, first: ℕ) → Views {
+        λ w => w = finish(op, sz, v with { rip = end }) ∨ (times(op) = Times::counted) × Stage(op, sz, v, Succ(first), w)
+    }
 
     theorem may_stop_on(op: StringOp, d, d': ℕ, h: MayStop(op, 0, d), g: MayStop(op, d, d')): MayStop(op, 0, d') {
         match g {
             Inl(counts) => Inl(counts),
             Inr(same) => match h {
                 Inl(counts) => Inl(counts),
-                Inr(begin) => Inr(same.trans(begin))
-            }
+                Inr(begin) => Inr(same.trans(begin)),
+            },
         }
     }
 
     // Where the instruction halts is where a cycle may stop.
-    theorem stops({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { end: Linear }, { d: ℕ }, { r: Regs }, { m: Bytewise }, first: ℕ, low: Le(first, d), h: Halts(cx, op, sz, v, end, d, r, m)): Stops(Stage(op, sz, v, first), Later(op, sz, v, end, first), cx.env.start, r, m) {
+    theorem stops(
+        { cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { end: Linear }, { d: ℕ }, { r: Regs },
+        { m: Bytewise }, first: ℕ,
+        low: Le(first, d),
+        h: Halts(cx, op, sz, v, end, d, r, m),
+    ): Stops(Stage(op, sz, v, first), Later(op, sz, v, end, first), cx.env.start, r, m) {
         match h {
             finished(regs, all) => {
                 let w := finish(op, sz, v with { rip = end });
-                Stops::ends(Follows::ends_at(Later(op, sz, v, end, first), cx.env.start, r, m, w, regs.switches, (Follows::working_mem(cx, partway(op, sz, v with { rip = end }, total(op, v), v.mem), r, regs, want(op, sz, v))).regs, halfway_end(all), Inl(Refl())))
+                Stops::ends(Follows::ends_at(Later(op, sz, v, end, first), cx.env.start, r, m, w, regs.switches, Follows::working_mem(cx, partway(op, sz, v with { rip = end }, total(op, v), v.mem), r, regs, want(op, sz, v)).regs, halfway_end(all), Inl(Refl())))
             },
             paused(d', low', most, regs, half, counts, new) => {
                 let w := partway(op, sz, v, d', m);
                 match lt_or_ge(first, d') {
-                    Inl(more) => Stops::ends(Follows::ends_at(Later(op, sz, v, end, first), cx.env.start, r, m, w, regs.switches, regs.regs, λ _ => Refl(), Inr((counts, Stage(d = d', m = m, low = more, high = most, stops = Inl(counts), half = half, is = Refl()))))),
+                    Inl(more) =>
+                        Stops::ends(Follows::ends_at(Later(op, sz, v, end, first), cx.env.start, r, m, w, regs.switches, regs.regs, λ _ => Refl(), Inr((counts, Stage(d = d', m = m, low = more, high = most, stops = Inl(counts), half = half, is = Refl()))))),
                     Inr(still) => {
                         let flags := new(le_antisym(d', d, le_trans(d', first, d, still, low), low'));
                         Stops::stalls(flags.fst, flags.snd, Follows::ends_at(Stage(op, sz, v, first), cx.env.start, r, m, w, regs.switches, regs.regs, λ _ => Refl(), Stage(d = d', m = m, low = le_trans(first, d, d', low, low'), high = most, stops = Inl(counts), half = half, is = Refl())))
-                    }
+                    },
                 }
-            }
+            },
         }
     }
 
     // One cycle, from any stage.
-    theorem steps(own: Rights, sound: Rights::Sound(own), op: StringOp, sz: Size, v: View, bytes: List<Byte>, decodes: DecodesWith(own.features, bytes, Instr::string(wide(op, sz))), here: own.Holds(v.rip, bytes), ready: Ready(own, op, sz, v), first: ℕ, w: View, stage: Stage(op, sz, v, first, w)): Steps(own, w, Stage(op, sz, v, first), Later(op, sz, v, v.rip + bv(bytes.length(), 64), first)) {
+    theorem steps(
+        own: Rights,
+        sound: Rights::Sound(own),
+        op: StringOp, sz: Size, v: View, bytes: List<Byte>,
+        decodes: DecodesWith(own.features, bytes, Instr::string(wide(op, sz))),
+        here: own.Holds(v.rip, bytes),
+        ready: Ready(own, op, sz, v),
+        first: ℕ, w: View,
+        stage: Stage(op, sz, v, first, w),
+    ): Steps(own, w, Stage(op, sz, v, first), Later(op, sz, v, v.rip + bv(bytes.length(), 64), first)) {
         eq_subst_r(λ(w: View) => Steps(own, w, Stage(op, sz, v, first), Later(op, sz, v, v.rip + bv(bytes.length(), 64), first)), stage.is, λ cpu f r regs offers apart => {
             let I := Stage(op, sz, v, first);
             let end := v.rip + bv(bytes.length(), 64);
@@ -259,23 +335,39 @@ namespace Strings {
             let cx := View::running(own, sound, cpu, r, f, I, offers);
             let code := Cycle::cycleWithin(Follows::every);
             let bad := λ(e: Exception, r': Regs, m: Bytewise) => Refused(own, I, r, e, r', m);
-            have run: Runs(cx, op, sz, v, d) := Runs(apart = apart, ready = ready, resumes = λ d' m' low high stops half => Stage(d = d', m = m', low = le_trans(first, d, d', stage.low, low), high = high, stops = may_stop_on(op, d, d', stage.stops, stops), half = half, is = Refl()), began = (Follows::working_mem(cx, partway(op, sz, v, d, stage.m), r, Follows::working_at(cx := cx, partway(op, sz, v, d, stage.m), r, Refl(), regs), v.mem)).regs, fits = stage.high);
-            have halts: Reaches(cx, End(cx, op, sz, v, end, d), code, r, r, stage.m) := cycle_halts(cx := cx, op, sz, v, d, stage.m, bytes, run, stage.stops, stage.half, decodes, here);
+            have run: Runs(cx, op, sz, v, d) :=
+                Runs(apart = apart, ready = ready, resumes = λ d' m' low high stops half => Stage(d = d', m = m', low = le_trans(first, d, d', stage.low, low), high = high, stops = may_stop_on(op, d, d', stage.stops, stops), half = half, is = Refl()), began = Follows::working_mem(cx, partway(op, sz, v, d, stage.m), r, Follows::working_at(cx := cx, partway(op, sz, v, d, stage.m), r, Refl(), regs), v.mem).regs, fits = stage.high);
+            have halts: Reaches(cx, End(cx, op, sz, v, end, d), code, r, r, stage.m) :=
+                cycle_halts(cx := cx, op, sz, v, d, stage.m, bytes, run, stage.stops, stage.half, decodes, here);
             eq_subst_r(λ(t: Prog<Regs>) => Prog::Runs(own, f.place(), λ r' _ m => Stops(I, K, r, r', m), bad, t, r, stage.m), InstrAt::plain_isa(cpu, r, regs.user), Prog::runs_bind(own := own, λ(x: Unit × Regs) => Prog::ret(x.snd), code(cx.env, r), r, stage.m, Prog::runs_mono(own := own, λ x _ m h => stops(cx := cx, first, stage.low, h), λ _ _ _ h => h, code(cx.env, r), r, stage.m, halts)))
         })
     }
 
     // Every run of the instruction, however often it stops on the way, gets to the end.
-    theorem gets_there({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, op: StringOp, sz: Size, v: View, bytes: List<Byte>, decodes: DecodesWith(own.features, bytes, Instr::string(wide(op, sz))), here: own.Holds(v.rip, bytes), ready: Ready(own, op, sz, v), then: Eventually(own, Q, finish(op, sz, v with { rip = v.rip + bv(bytes.length(), 64) })), k, first: ℕ, enough: Le(total(op, v), first + k), w: View, stage: Stage(op, sz, v, first, w)): Eventually(own, Q, w) {
+    theorem gets_there(
+        { own: Rights },
+        sound: Rights::Sound(own),
+        { Q: Views }, op: StringOp, sz: Size, v: View, bytes: List<Byte>,
+        decodes: DecodesWith(own.features, bytes, Instr::string(wide(op, sz))),
+        here: own.Holds(v.rip, bytes),
+        ready: Ready(own, op, sz, v),
+        then: Eventually(own, Q, finish(op, sz, v with { rip = v.rip + bv(bytes.length(), 64) })),
+        k, first: ℕ,
+        enough: Le(total(op, v), first + k),
+        w: View,
+        stage: Stage(op, sz, v, first, w),
+    ): Eventually(own, Q, w) {
         match k {
             0 => Eventually::step(w, Stage(op, sz, v, first), Later(op, sz, v, v.rip + bv(bytes.length(), 64), first), stage, steps(own, sound, op, sz, v, bytes, decodes, here, ready, first), λ w' later => match later {
                 Inl(e) => Eventually::along(own := own, Q := Q, e, then),
-                Inr(more) => false_elim(not_past(first, more.snd.d, total(op, v), more.snd.low, more.snd.high, enough))
+                Inr(more) =>
+                    false_elim(not_past(first, more.snd.d, total(op, v), more.snd.low, more.snd.high, enough)),
             }),
             k + 1 => Eventually::step(w, Stage(op, sz, v, first), Later(op, sz, v, v.rip + bv(bytes.length(), 64), first), stage, steps(own, sound, op, sz, v, bytes, decodes, here, ready, first), λ w' later => match later {
                 Inl(e) => Eventually::along(own := own, Q := Q, e, then),
-                Inr(more) => gets_there(sound, op, sz, v, bytes, decodes, here, ready, then, k, Succ(first), one_fewer(total(op, v), first, k, enough), w', more.snd)
-            })
+                Inr(more) =>
+                    gets_there(sound, op, sz, v, bytes, decodes, here, ready, then, k, Succ(first), one_fewer(total(op, v), first, k, enough), w', more.snd),
+            }),
         }
     }
 }
@@ -284,7 +376,7 @@ namespace Strings {
     theorem none_done(t: Times, x: Bits(64)): x = left(t, x, 0) {
         match t {
             once => Refl(),
-            counted => BitVec::ofNat_toNat(x)
+            counted => BitVec::ofNat_toNat(x),
         }
     }
 
@@ -292,14 +384,23 @@ namespace Strings {
     theorem starts(op: StringOp, sz: Size, v: View): Stage(op, sz, v, 0, v) {
         have pointer: (b: Bool, la: Linear) → la = (if b { la + bv(0 * sz.bytes(), 64) } else { la }) := λ b la => match b {
             true => Linear::plus_zero(la),
-            false => Refl()
+            false => Refl(),
         };
         let at := λ(c, si, di: Bits(64)) => v with { gpr = v.gpr with { rcx = c, rsi = si, rdi = di } };
-        have is: v = partway(op, sz, v, 0, v.mem) := map_eq(λ(x: Bits(64)) => at(x, v.gpr.rsi, v.gpr.rdi), _, _, none_done(times(op), v.gpr.rcx)).trans(map_eq(λ(x: Bits(64)) => at(left(times(op), v.gpr.rcx, 0), x, v.gpr.rdi), _, _, pointer(loads(op), v.gpr.rsi)).trans(map_eq(λ(x: Bits(64)) => at(left(times(op), v.gpr.rcx, 0), if loads(op) { v.gpr.rsi + bv(0 * sz.bytes(), 64) } else { v.gpr.rsi }, x), _, _, pointer(true, v.gpr.rdi))));
+        have is: v = partway(op, sz, v, 0, v.mem) :=
+            map_eq(λ(x: Bits(64)) => at(x, v.gpr.rsi, v.gpr.rdi), _, _, none_done(times(op), v.gpr.rcx)).trans(map_eq(λ(x: Bits(64)) => at(left(times(op), v.gpr.rcx, 0), x, v.gpr.rdi), _, _, pointer(loads(op), v.gpr.rsi)).trans(map_eq(λ(x: Bits(64)) => at(left(times(op), v.gpr.rcx, 0), if loads(op) { v.gpr.rsi + bv(0 * sz.bytes(), 64) } else { v.gpr.rsi }, x), _, _, pointer(true, v.gpr.rdi))));
         Stage(d = 0, m = v.mem, low = le_refl(0), high = zero_at_most(total(op, v)), stops = Inr(Refl()), half = halfway_start(op, sz, v), is = is)
     }
 
-    theorem instr({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, s: StringInstr, decodes: DecodesWith(own.features, bytes, Instr::string(s)), here: own.Holds(v.rip, bytes), met: Meets(own, (Act::string(s)(v with { rip = v.rip + bv(bytes.length(), 64) })).needs), then: Eventually(own, Q, (Act::string(s)(v with { rip = v.rip + bv(bytes.length(), 64) })).view)): Eventually(own, Q, v) {
+    theorem instr(
+        { own: Rights },
+        sound: Rights::Sound(own),
+        { Q: Views }, v: View, bytes: List<Byte>, s: StringInstr,
+        decodes: DecodesWith(own.features, bytes, Instr::string(s)),
+        here: own.Holds(v.rip, bytes),
+        met: Meets(own, Act::string(s)(v with { rip = v.rip + bv(bytes.length(), 64) }).needs),
+        then: Eventually(own, Q, Act::string(s)(v with { rip = v.rip + bv(bytes.length(), 64) }).view),
+    ): Eventually(own, Q, v) {
         match s {
             StringInstr::mk(op, sz, width) => match width {
                 b64 => {
@@ -307,8 +408,8 @@ namespace Strings {
                     let h := shown(own, sound, op, sz, v with { rip = end }, met);
                     gets_there(sound, op, sz, v, bytes, decodes, here, ready_at(end, h.ready), Eventually::along(own := own, Q := Q, h.view, then), total(op, v), 0, le_refl(total(op, v)), v, starts(op, sz, v))
                 },
-                _ => false_elim(met.fst)
-            }
+                _ => false_elim(met.fst),
+            },
         }
     }
 }

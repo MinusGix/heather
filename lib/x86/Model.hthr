@@ -20,5 +20,7 @@ namespace Model {
     fn x86({ n: ℕ }, cfg: Config(n)) → Lts(Label(n), X86Machine(n)) { Step::machine(Isa::x86Isa, cfg) }
 
     // The machine that is stuck on encodings outside `subset`.
-    fn x86Within({ n: ℕ }, subset: InstrSet, cfg: Config(n)) → Lts(Label(n), X86Machine(n)) { Step::machine(Isa::isaWithin(subset), cfg) }
+    fn x86Within({ n: ℕ }, subset: InstrSet, cfg: Config(n)) → Lts(Label(n), X86Machine(n)) {
+        Step::machine(Isa::isaWithin(subset), cfg)
+    }
 }

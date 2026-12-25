@@ -15,16 +15,23 @@ theorem all_bit_append<A>(xs, ys: List<A>, f: A → Bool): all_bit(xs ++ ys, f) 
 }
 
 // # What a loop keeps, as a value
+
 // What a loop keeps, as a value: what is true after `read` was read, and why it stays true.
 struct Kept<A, B, D, S>(body: A → S → S, world: S → D, step: D → A → B × D, s: S) {
     says: List<B> → S → Sort,
     start: says([], s),
-    round: ∀ read: List<B>, ∀ x: A, ∀ now: S, says(read, now) → says(read ++ [(step(world(now), x)).fst], body(x, now)),
+    round: ∀ read: List<B>, ∀ x: A, ∀ now: S, says(read, now) → says(read ++ [step(world(now), x).fst], body(x, now)),
 }
 
 namespace Kept {
     // Both.
-    fn and<A, B, D, S>({ body: A → S → S }, { world: S → D }, { step: D → A → B × D }, { s: S }, one, other: Kept(body, world, step, s)) → Kept(body, world, step, s) {
+    fn and<A, B, D, S>(
+        { body: A → S → S },
+        { world: S → D },
+        { step: D → A → B × D },
+        { s: S },
+        one, other: Kept(body, world, step, s),
+    ) → Kept(body, world, step, s) {
         Kept {
             says: λ read now => one.says(read, now) ∧ other.says(read, now),
             start: ⟨one.start, other.start⟩,
@@ -33,9 +40,17 @@ namespace Kept {
     }
 
     // What is seen at `seen` grows by `adds` of what each round reads.
-    fn adds<A, B, D, S>({ body: A → S → S }, { world: S → D }, { step: D → A → B × D }, { s: S }, seen: S → Text, adds: B → Text, each: ∀ x: A, ∀ now: S, seen(body(x, now)) = seen(now) ++ adds((step(world(now), x)).fst)) → Kept(body, world, step, s) {
+    fn adds<A, B, D, S>(
+        { body: A → S → S },
+        { world: S → D },
+        { step: D → A → B × D },
+        { s: S },
+        seen: S → Text,
+        adds: B → Text,
+        each: ∀ x: A, ∀ now: S, seen(body(x, now)) = seen(now) ++ adds(step(world(now), x).fst),
+    ) → Kept(body, world, step, s) {
         Kept {
-            says: λ read now => seen(now) = seen(s) ++ (read.map(adds)).flatten(),
+            says: λ read now => seen(now) = seen(s) ++ read.map(adds).flatten(),
             start: flip(append_nil(seen(s))),
             round: λ read x now so_far => {
                 rw(map_append, List::flatten_append, -append_assoc(seen(s), _, _), -so_far);
@@ -45,7 +60,16 @@ namespace Kept {
     }
 
     // Whether `test` was true each time.
-    fn all<A, B, D, S>({ body: A → S → S }, { world: S → D }, { step: D → A → B × D }, { s: S }, fine: S → Bool, test: B → Bool, yet: fine(s), each: ∀ x: A, ∀ now: S, fine(body(x, now)) = (fine(now) && test((step(world(now), x)).fst))) → Kept(body, world, step, s) {
+    fn all<A, B, D, S>(
+        { body: A → S → S },
+        { world: S → D },
+        { step: D → A → B × D },
+        { s: S },
+        fine: S → Bool,
+        test: B → Bool,
+        yet: fine(s),
+        each: ∀ x: A, ∀ now: S, fine(body(x, now)) = (fine(now) && test(step(world(now), x).fst)),
+    ) → Kept(body, world, step, s) {
         Kept {
             says: λ read now => fine(now) = all_bit(read, test),
             start: yet,
@@ -57,7 +81,13 @@ namespace Kept {
     }
 }
 
-theorem Loop::each_keeping<A, B, D, S>(l: Loop<List<A> × S, S>, { body: A → S → S }, inst each: Loop::Each(l, body), world: S → D, step: D → A → B × D, xs: List<A>, s: S, moves: ∀ x: A, ∀ now: S, world(body(x, now)) = (step(world(now), x)).snd, kept: Kept(body, world, step, s)): {
+theorem Loop::each_keeping<A, B, D, S>(
+    l: Loop<List<A> × S, S>, { body: A → S → S },
+    inst each: Loop::Each(l, body),
+    world: S → D, step: D → A → B × D, xs: List<A>, s: S,
+    moves: ∀ x: A, ∀ now: S, world(body(x, now)) = step(world(now), x).snd,
+    kept: Kept(body, world, step, s),
+): {
     let (read, after) := xs.through(world(s), step);
     let end := l.run((xs, s));
     world(end) = after ∧ kept.says(read, end)

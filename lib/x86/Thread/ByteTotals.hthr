@@ -28,27 +28,39 @@ namespace ByteTotals {
     theorem rest_of_nat(s, m: ℕ, some: 0 < m): OfNat(s) % OfNat(m) = OfNat(s % m) {
         match m {
             0 => false_elim(by omega),
-            p + 1 => Refl()
+            p + 1 => Refl(),
         }
     }
 
     theorem of_int_of_nat(n, s: ℕ): BitVec::of_int(n, OfNat(s)) = bv(s, n) {
-        have small: BitVec::of_int(n, OfNat(s)) = bv(s % pow(2, n), n) := cong_fn(λ r => bv(r.natAbs(), n), rest_of_nat(s, _, pow_two_pos(n)));
+        have small: BitVec::of_int(n, OfNat(s)) = bv(s % pow(2, n), n) :=
+            cong_fn(λ r => bv(r.natAbs(), n), rest_of_nat(s, _, pow_two_pos(n)));
         small.trans(BitVec::ofNat_mod(n, s))
     }
 
     // workaround: [[k1-projection-against-a-slice]]. With real bytes in the place of `g` the kernel
     // would compute them.
-    theorem eight(g: ℕ → Int): List::foldl(λ(total: Int, i: ℕ) => total + g(i), OfNat(0), List::range(64 / 8)) = OfNat(0) + g(0) + g(1) + g(2) + g(3) + g(4) + g(5) + g(6) + g(7) { Refl() }
+    theorem eight(g: ℕ → Int):
+        List::foldl(λ(total: Int, i: ℕ) => total + g(i), OfNat(0), List::range(64 / 8)) = OfNat(0) + g(0) + g(1) + g(2) + g(3) + g(4) + g(5) + g(6) + g(7)
+    {
+        Refl()
+    }
 
-    fn first_eight(f: ℕ → ℕ) → Int { List::foldl(λ(total: Int, i: ℕ) => total + OfNat(f(i)), OfNat(0), List::range(64 / 8)) }
+    fn first_eight(f: ℕ → ℕ) → Int {
+        List::foldl(λ(total: Int, i: ℕ) => total + OfNat(f(i)), OfNat(0), List::range(64 / 8))
+    }
 
     fn apart(x, y: Bits(64), i: ℕ) → ℕ { max(part(x, i), part(y, i)) - min(part(x, i), part(y, i)) }
 
-    theorem distance_steps(x, y: Bits(64)): Packed::byteDistance(64, x, y) = BitVec::of_int(64, first_eight(apart(x, y))) { Refl() }
+    theorem distance_steps(x, y: Bits(64)):
+        Packed::byteDistance(64, x, y) = BitVec::of_int(64, first_eight(apart(x, y)))
+    {
+        Refl()
+    }
 
     theorem none(i: ℕ): part(bv(0, 64), i) = 0 {
-        have lane: Bits::lane(bv(0, 64), 8, i) = bv(0, 8) := BitVec::ext_bit_at(8, _, bv(0, 8), λ b h => Eq::trans(Lanes::lane_bit(bv(0, 64), 8, i, b, h), Eq::trans(BitVec::bit_at_ofNat_zero(64, _), BitVec::bit_at_ofNat_zero(8, b))));
+        have lane: Bits::lane(bv(0, 64), 8, i) = bv(0, 8) :=
+            BitVec::ext_bit_at(8, _, bv(0, 8), λ b h => Eq::trans(Lanes::lane_bit(bv(0, 64), 8, i, b, h), Eq::trans(BitVec::bit_at_ofNat_zero(64, _), BitVec::bit_at_ofNat_zero(8, b))));
         Eq::trans(cong_fn(λ v => v.toNat(), lane), by omega)
     }
 
@@ -56,18 +68,24 @@ namespace ByteTotals {
         rw(e);
         match a {
             0 => Refl(),
-            _ + 1 => Refl()
+            _ + 1 => Refl(),
         }
     }
 
-    theorem sums(a, b, c, d, e, f, g, h: ℕ): BitVec::of_int(64, OfNat(0) + OfNat(a) + OfNat(b) + OfNat(c) + OfNat(d) + OfNat(e) + OfNat(f) + OfNat(g) + OfNat(h)) = bv(a, 64) + (bv(b, 64) + (bv(c, 64) + (bv(d, 64) + (bv(e, 64) + (bv(f, 64) + (bv(g, 64) + (bv(h, 64) + 0))))))) {
-        have all: BitVec::of_int(64, OfNat(0) + OfNat(a) + OfNat(b) + OfNat(c) + OfNat(d) + OfNat(e) + OfNat(f) + OfNat(g) + OfNat(h)) = bv(0 + a + b + c + d + e + f + g + h, 64) := of_int_of_nat(64, 0 + a + b + c + d + e + f + g + h);
+    theorem sums(a, b, c, d, e, f, g, h: ℕ):
+        BitVec::of_int(64, OfNat(0) + OfNat(a) + OfNat(b) + OfNat(c) + OfNat(d) + OfNat(e) + OfNat(f) + OfNat(g) + OfNat(h)) = bv(a, 64) + (bv(b, 64) + (bv(c, 64) + (bv(d, 64) + (bv(e, 64) + (bv(f, 64) + (bv(g, 64) + (bv(h, 64) + 0)))))))
+    {
+        have all: BitVec::of_int(64, OfNat(0) + OfNat(a) + OfNat(b) + OfNat(c) + OfNat(d) + OfNat(e) + OfNat(f) + OfNat(g) + OfNat(h)) = bv(0 + a + b + c + d + e + f + g + h, 64) :=
+            of_int_of_nat(64, 0 + a + b + c + d + e + f + g + h);
         rw(all, BitVec::ofNat_add(64, 0 + a + b + c + d + e + f + g, h), BitVec::ofNat_add(64, 0 + a + b + c + d + e + f, g), BitVec::ofNat_add(64, 0 + a + b + c + d + e, f), BitVec::ofNat_add(64, 0 + a + b + c + d, e), BitVec::ofNat_add(64, 0 + a + b + c, d), BitVec::ofNat_add(64, 0 + a + b, c), BitVec::ofNat_add(64, 0 + a, b), BitVec::ofNat_add(64, 0, a));
         by ring
     }
 
     // # Eight in words of 64 bits
-    fn from_eight(g: ℕ → ℕ) → List<u64> { [bv(g(0), 64), bv(g(1), 64), bv(g(2), 64), bv(g(3), 64), bv(g(4), 64), bv(g(5), 64), bv(g(6), 64), bv(g(7), 64)] }
+
+    fn from_eight(g: ℕ → ℕ) → List<u64> {
+        [bv(g(0), 64), bv(g(1), 64), bv(g(2), 64), bv(g(3), 64), bv(g(4), 64), bv(g(5), 64), bv(g(6), 64), bv(g(7), 64)]
+    }
 
     fn total_eight(g: ℕ → ℕ) → u64 { from_eight(g).foldr(BitVec::word_add(64), 0) }
 
@@ -79,10 +97,13 @@ namespace ByteTotals {
     }
 
     // One lane.
-    theorem total_of_eight(x, y: Bits(64), zero: ∀ i: ℕ, part(y, i) = 0): Packed::byteDistance(64, x, y) = total_eight(part(x)) {
+    theorem total_of_eight(x, y: Bits(64), zero: ∀ i: ℕ, part(y, i) = 0):
+        Packed::byteDistance(64, x, y) = total_eight(part(x))
+    {
         have same: ∀ i: ℕ, apart(x, y, i) = part(x, i) := λ i => away(part(x, i), part(y, i), zero(i));
         have a: Packed::byteDistance(64, x, y) = BitVec::of_int(64, first_eight(apart(x, y))) := distance_steps(x, y);
-        have b: BitVec::of_int(64, first_eight(apart(x, y))) = total_eight(part(x)) := any_eight(apart(x, y), part(x), same);
+        have b: BitVec::of_int(64, first_eight(apart(x, y))) = total_eight(part(x)) :=
+            any_eight(apart(x, y), part(x), same);
         a.trans(b)
     }
 
@@ -96,12 +117,17 @@ namespace ByteTotals {
             5 => Refl(),
             6 => Refl(),
             7 => Refl(),
-            k + 8 => false_elim(by omega)
+            k + 8 => false_elim(by omega),
         }
     }
 
     // The eight items from place `i` on, if one knows each.
-    theorem eight_items(ys: List<u64>, i: ℕ, there: i + 8 <= ys.len(), g: ℕ → ℕ, same: ∀ k < 8, ys.get(i + k) = Some(bv(g(k), 64))): ys.drop(i).take(8) = from_eight(g) {
+    theorem eight_items(
+        ys: List<u64>, i: ℕ,
+        there: i + 8 <= ys.len(),
+        g: ℕ → ℕ,
+        same: ∀ k < 8, ys.get(i + k) = Some(bv(g(k), 64)),
+    ): ys.drop(i).take(8) = from_eight(g) {
         have many: ys.drop(i).take(8).len() = 8 := len_take(ys.drop(i), 8, by omega);
         ext_nth(_, _, many, λ k h => {
             have less: k < 8 := by omega;
@@ -110,14 +136,23 @@ namespace ByteTotals {
     }
 
     // # A whole register
+
     theorem no_bytes(m, j, i: ℕ): part(Bits::lane(bv(0, m), 64, j), i) = 0 {
-        have lane: Bits::lane(bv(0, m), 64, j) = bv(0, 64) := BitVec::ext_bit_at(64, _, bv(0, 64), λ b h => Lanes::lane_bit(bv(0, m), 64, j, b, h).trans(BitVec::bit_at_ofNat_zero(m, _).trans(BitVec::bit_at_ofNat_zero(64, b).symm)));
+        have lane: Bits::lane(bv(0, m), 64, j) = bv(0, 64) :=
+            BitVec::ext_bit_at(64, _, bv(0, 64), λ b h => Lanes::lane_bit(bv(0, m), 64, j, b, h).trans(BitVec::bit_at_ofNat_zero(m, _).trans(BitVec::bit_at_ofNat_zero(64, b).symm)));
         cong_fn(λ x => part(x, i), lane).trans(none(i))
     }
 
     // PSADBW with zero, on a register of any size. If the register holds these bytes, the result holds
     // the totals of eight neighbours, as `std::data::lanes::core::Lanes::neighbours` has them.
-    theorem totals({ m: ℕ }, x: Bits(m), bytes: List<u8>, holds: ∀ i < bytes.len(), x.lane(8, i) = at(bytes, i, _), n, j: ℕ, h: j < n, all: (8 * j) + 8 <= bytes.len(), there: Lt(j, m / 64)):
+    theorem totals(
+        { m: ℕ }, x: Bits(m), bytes: List<u8>,
+        holds: ∀ i < bytes.len(), x.lane(8, i) = at(bytes, i, _),
+        n, j: ℕ,
+        h: j < n,
+        all: (8 * j) + 8 <= bytes.len(),
+        there: Lt(j, m / 64),
+    ):
         group_totals(BitVec::word_add(64), 0, 8, n, bytes.map(λ v => v.resize(64))).get(j) = Some(Lanes::zipLanes(64, Packed::byteDistance(64), x, bv(0, m)).lane(64, j))
     {
         let wide := bytes.map(λ v => v.resize(64));
@@ -125,11 +160,13 @@ namespace ByteTotals {
         have full: wide.len() = bytes.len() := len_map(bytes, _);
         have item: ∀ k < 8, wide.get((8 * j) + k) = Some(bv(here(k), 64)) := λ k less => {
             have inside: (8 * j) + k < bytes.len() := by omega;
-            have byte: at(bytes, (8 * j) + k, inside) = x.lane(64, j).lane(8, k) := Eq::trans(holds(_, inside), Lanes::inner(x, 64, 8, 8, j, k, Refl(), less).symm);
+            have byte: at(bytes, (8 * j) + k, inside) = x.lane(64, j).lane(8, k) :=
+                Eq::trans(holds(_, inside), Lanes::inner(x, 64, 8, 8, j, k, Refl(), less).symm);
             nth_map_some(bytes, _, _, _, at_nth(bytes, _, inside)).trans(cong_fn(λ v => Some(v.resize(64)), byte))
         };
         have eight: wide.drop(8 * j).take(8) = from_eight(here) := eight_items(wide, 8 * j, by omega, here, item);
-        have total: Lanes::zipLanes(64, Packed::byteDistance(64), x, bv(0, m)).lane(64, j) = total_eight(here) := Lanes::zip(64, Packed::byteDistance(64), x, bv(0, m), j, there).trans(total_of_eight(x.lane(64, j), Bits::lane(bv(0, m), 64, j), no_bytes(m, j)));
+        have total: Lanes::zipLanes(64, Packed::byteDistance(64), x, bv(0, m)).lane(64, j) = total_eight(here) :=
+            Lanes::zip(64, Packed::byteDistance(64), x, bv(0, m), j, there).trans(total_of_eight(x.lane(64, j), Bits::lane(bv(0, m), 64, j), no_bytes(m, j)));
         Eq::trans(nth_group_totals(BitVec::word_add(64), 0, 8, n, wide, j, h), Eq::trans(cong_fn(λ ys => Some(ys.foldr(BitVec::word_add(64), 0)), eight), cong_fn(λ v => Some(v), total.symm)))
     }
 }

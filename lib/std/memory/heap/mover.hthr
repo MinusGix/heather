@@ -25,14 +25,14 @@ class Mover<M> {
     back: &mut M → &mut List<u64> → u64 → u64 → u64 → Unit,
     done: &mut M → u64 → u64 → Unit,
     // The heap has as many words as before.
-    long_out: ∀ m: M, ∀ words: List<u64>, ∀ p, b, i: u64, (out(m, words, p, b, i)).snd.len() = words.len(),
-    long_back: ∀ m: M, ∀ words: List<u64>, ∀ b, i, p: u64, (back(m, words, b, i, p)).snd.len() = words.len(),
+    long_out: ∀ m: M, ∀ words: List<u64>, ∀ p, b, i: u64, out(m, words, p, b, i).snd.len() = words.len(),
+    long_back: ∀ m: M, ∀ words: List<u64>, ∀ b, i, p: u64, back(m, words, b, i, p).snd.len() = words.len(),
 }
 
 // Nothing is different but the words of the `k` pages from page `p` on.
 struct OnlyPages(xs, after: List<u64>, p, k: ℕ) {
     long: after.len() = xs.len(),
-    others: ∀ i: ℕ, i < 512 * p ∨ 512 * (p + k) <= i → after.get(i) = xs.get(i)
+    others: ∀ i: ℕ, i < 512 * p ∨ 512 * (p + k) <= i → after.get(i) = xs.get(i),
 }
 
 theorem OnlyPages::none(xs: List<u64>, p, k: ℕ): OnlyPages(xs, xs, p, k) { OnlyPages::mk(Refl(), λ _ _ => Refl()) }
@@ -46,20 +46,20 @@ struct Places {
     // What is there.
     words: ℕ → List<u64>,
     // How many pages all of them have.
-    all: ℕ
+    all: ℕ,
 }
 
 // Nothing but the place `b` is different.
 struct Besides(s, after: Places, b: ℕ) {
     begin: after.begin = s.begin,
     held: ∀ x: ℕ, ¬(x = b) → after.held(x) = s.held(x),
-    words: ∀ x: ℕ, ¬(x = b) → after.words(x) = s.words(x)
+    words: ∀ x: ℕ, ¬(x = b) → after.words(x) = s.words(x),
 }
 
 // Not even its size. What it holds may be different.
 struct SameSize(s, after: Places, b: ℕ) {
     besides: Besides(s, after, b),
-    here: after.held(b) = s.held(b)
+    here: after.held(b) = s.held(b),
 }
 
 struct NewPlace(s, after: Places, b, k: ℕ) {
@@ -67,18 +67,18 @@ struct NewPlace(s, after: Places, b, k: ℕ) {
     behind: s.begin <= b,
     was: s.held(b) = 0,
     now: after.held(b) = k,
-    all: after.all = s.all + k
+    all: after.all = s.all + k,
 }
 
 struct NoPlace(s, after: Places, b, k: ℕ) {
     besides: Besides(s, after, b),
     now: after.held(b) = 0,
-    all: after.all + k = s.all
+    all: after.all + k = s.all,
 }
 
 struct Wrote(s, after: Places, b: ℕ, xs: List<u64>) {
     size: SameSize(s, after, b),
-    now: after.words(b).take(xs.len()) = xs
+    now: after.words(b).take(xs.len()) = xs,
 }
 
 // What the heap needs to know of a mover. As long as at most `most` pages have a place, there
@@ -86,14 +86,14 @@ struct Wrote(s, after: Places, b: ℕ, xs: List<u64>) {
 // holds after it moved, no law says.
 class Moves<M: Mover> {
     seen: M → Places,
-    long: ∀ m: M, ∀ x: ℕ, (seen(m)).words(x).len() = 512 * (seen(m)).held(x),
-    part: ∀ m: M, ∀ x: ℕ, (seen(m)).held(x) <= (seen(m)).all,
-    same: ∀ m, after: M, (∀ x: ℕ, (seen(after)).held(x) = (seen(m)).held(x)) → (seen(after)).all = (seen(m)).all,
-    placed: ∀ m: M, ∀ k: u64, 1 <= k.toNat() → (seen(m)).all + k.toNat() <= (M.most).toNat() → NewPlace(seen(m), seen((M.place(m, k)).snd), ((M.place(m, k)).fst).toNat(), k.toNat()),
-    went: ∀ m: M, ∀ words: List<u64>, ∀ p, b, i: u64, 512 * p.toNat() < (seen(m)).begin → i.toNat() < (seen(m)).held(b.toNat()) → SameSize(seen(m), seen((M.out(m, words, p, b, i)).fst), b.toNat()) ∧ OnlyPages(words, (M.out(m, words, p, b, i)).snd, p.toNat(), 1),
-    came: ∀ m: M, ∀ words: List<u64>, ∀ b, i, p: u64, 512 * p.toNat() < (seen(m)).begin → i.toNat() < (seen(m)).held(b.toNat()) → SameSize(seen(m), seen((M.back(m, words, b, i, p)).fst), b.toNat()) ∧ OnlyPages(words, (M.back(m, words, b, i, p)).snd, p.toNat(), 1),
-    left: ∀ m: M, ∀ b, k: u64, 1 <= k.toNat() → (seen(m)).held(b.toNat()) = k.toNat() → NoPlace(seen(m), seen(M.done(m, b, k)), b.toNat(), k.toNat()),
+    long: ∀ m: M, ∀ x: ℕ, seen(m).words(x).len() = 512 * seen(m).held(x),
+    part: ∀ m: M, ∀ x: ℕ, seen(m).held(x) <= seen(m).all,
+    same: ∀ m, after: M, (∀ x: ℕ, seen(after).held(x) = seen(m).held(x)) → seen(after).all = seen(m).all,
+    placed: ∀ m: M, ∀ k: u64, 1 <= k.toNat() → seen(m).all + k.toNat() <= M.most.toNat() → NewPlace(seen(m), seen(M.place(m, k).snd), M.place(m, k).fst.toNat(), k.toNat()),
+    went: ∀ m: M, ∀ words: List<u64>, ∀ p, b, i: u64, 512 * p.toNat() < seen(m).begin → i.toNat() < seen(m).held(b.toNat()) → SameSize(seen(m), seen(M.out(m, words, p, b, i).fst), b.toNat()) ∧ OnlyPages(words, M.out(m, words, p, b, i).snd, p.toNat(), 1),
+    came: ∀ m: M, ∀ words: List<u64>, ∀ b, i, p: u64, 512 * p.toNat() < seen(m).begin → i.toNat() < seen(m).held(b.toNat()) → SameSize(seen(m), seen(M.back(m, words, b, i, p).fst), b.toNat()) ∧ OnlyPages(words, M.back(m, words, b, i, p).snd, p.toNat(), 1),
+    left: ∀ m: M, ∀ b, k: u64, 1 <= k.toNat() → seen(m).held(b.toNat()) = k.toNat() → NoPlace(seen(m), seen(M.done(m, b, k)), b.toNat(), k.toNat()),
     // The program writes to a place.
     write: M → ℕ → List<u64> → M,
-    wrote: ∀ m: M, ∀ b: ℕ, ∀ xs: List<u64>, xs.len() <= 512 * (seen(m)).held(b) → Wrote(seen(m), seen(write(m, b, xs)), b, xs),
+    wrote: ∀ m: M, ∀ b: ℕ, ∀ xs: List<u64>, xs.len() <= 512 * seen(m).held(b) → Wrote(seen(m), seen(write(m, b, xs)), b, xs),
 }

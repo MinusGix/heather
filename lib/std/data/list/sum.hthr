@@ -10,7 +10,7 @@ export import std::algebra::ring::naturals;
 fn List::sum<A, B: AddCommMonoid>(xs: List<A>, f: A → B) → B {
     match xs {
         [] => 0,
-        [x, ..t] with (ih) => f(x) + ih
+        [x, ..t] with (ih) => f(x) + ih,
     }
 }
 
@@ -20,50 +20,57 @@ namespace List<A, B: AddCommMonoid> {
             [] => B.symm(B.zero_add(_)),
             [x, ..t] with (ih) => calc {
                 f(x) + (t ++ ys).sum(f) ≈ f(x) + (t.sum(f) + ys.sum(f)) := B.add_congr(B.refl(_), ih),
-                ≈ (f(x) + t.sum(f)) + ys.sum(f) := B.symm(B.add_assoc(_, _, _)),
-            }
+                _ ≈ (f(x) + t.sum(f)) + ys.sum(f) := B.symm(B.add_assoc(_, _, _)),
+            },
         }
     }
 
     theorem sum_map<C>(xs: List<C>, g: C → A, f: A → B): xs.map(g).sum(f) ≈ ∑ x ∈ xs, f(g(x)) {
         match xs {
             [] => B.refl(0),
-            [x, .._] with (ih) => B.add_congr(B.refl(f(g(x))), ih)
+            [x, .._] with (ih) => B.add_congr(B.refl(f(g(x))), ih),
         }
     }
 
     theorem sum_congr(xs: List<A>, { f, g: A → B }): (∀ x ∈ xs, f(x) ≈ g(x)) → xs.sum(f) ≈ xs.sum(g) {
         match xs {
             [] => λ h => B.refl(0),
-            [x, ..t] with (ih) => λ h => B.add_congr(h(x, Inl(Refl())), ih(λ y m => h(y, Inr(m))))
+            [x, ..t] with (ih) => λ h => B.add_congr(h(x, Inl(Refl())), ih(λ y m => h(y, Inr(m)))),
         }
     }
 
     theorem sum_add(xs: List<A>, f, g: A → B): ∑ x ∈ xs, f(x) + g(x) ≈ xs.sum(f) + xs.sum(g) {
         match xs {
             [] => B.symm(B.zero_add(0)),
-            [x, ..t] with (ih) => B.trans(B.add_congr(B.refl(_), ih), B.add_add_comm(f(x), g(x), t.sum(f), t.sum(g)))
+            [x, ..t] with (ih) => B.trans(B.add_congr(B.refl(_), ih), B.add_add_comm(f(x), g(x), t.sum(f), t.sum(g))),
         }
     }
 
     theorem sum_zero(xs: List<A>, { f: A → B }): (∀ x ∈ xs, f(x) ≈ 0) → xs.sum(f) ≈ 0 {
         match xs {
             [] => λ h => B.refl(0),
-            [x, ..t] with (ih) => λ h => B.trans(B.add_congr(h(x, Inl(Refl())), ih(λ y m => h(y, Inr(m)))), B.zero_add(0))
+            [x, ..t] with (ih) =>
+                λ h => B.trans(B.add_congr(h(x, Inl(Refl())), ih(λ y m => h(y, Inr(m)))), B.zero_add(0)),
         }
     }
 }
 
 // A sum of sums, in the other order.
-theorem List::sum_swap<A, C, B: AddCommMonoid>(xs: List<A>, ys: List<C>, f: A → C → B): ∑ x ∈ xs, ∑ y ∈ ys, f(x, y) ≈ ∑ y ∈ ys, ∑ x ∈ xs, f(x, y) {
+theorem List::sum_swap<A, C, B: AddCommMonoid>(xs: List<A>, ys: List<C>, f: A → C → B):
+    ∑ x ∈ xs, ∑ y ∈ ys, f(x, y) ≈ ∑ y ∈ ys, ∑ x ∈ xs, f(x, y)
+{
     match xs {
         [] => B.symm(List::sum_zero(ys, λ y _ => B.refl(0))),
-        [x, ..t] with (ih) => B.trans(B.add_congr(B.refl(ys.sum(f(x))), ih), B.symm(List::sum_add(ys, f(x), λ y => ∑ x ∈ t, f(x, y))))
+        [x, ..t] with (ih) =>
+            B.trans(B.add_congr(B.refl(ys.sum(f(x))), ih), B.symm(List::sum_add(ys, f(x), λ y => ∑ x ∈ t, f(x, y)))),
     }
 }
 
 // Changing one item takes its part out of the sum and puts the new one in.
-theorem List::sum_update<A, B: AddCommMonoid>(xs: List<A>, f: A → B, i: ℕ, g: A → A, { x: A }, h: xs.get(i) = Some(x)): xs.update(i, g).sum(f) + f(x) ≈ xs.sum(f) + f(g(x)) {
+theorem List::sum_update<A, B: AddCommMonoid>(
+    xs: List<A>, f: A → B, i: ℕ, g: A → A, { x: A },
+    h: xs.get(i) = Some(x),
+): xs.update(i, g).sum(f) + f(x) ≈ xs.sum(f) + f(g(x)) {
     match xs generalizing (i, h) {
         [] => Option::none_ne_some(_, h, _),
         [a, ..t] with (ih) => match i {
@@ -92,11 +99,13 @@ namespace List<A> {
                 have rest: t.sum(f) <= t.sum(g) := ih(λ a m => h(a, Inr(m)));
                 have both: f(x) + t.sum(f) <= g(x) + t.sum(g) := by omega;
                 both
-            }
+            },
         }
     }
 
-    theorem sum_lt(xs: List<A>, f, g: A → ℕ, a: A, less: f(a) < g(a)): (∀ a ∈ xs, f(a) <= g(a)) → a ∈ xs → xs.sum(f) < xs.sum(g) {
+    theorem sum_lt(xs: List<A>, f, g: A → ℕ, a: A, less: f(a) < g(a)):
+        (∀ a ∈ xs, f(a) <= g(a)) → a ∈ xs → xs.sum(f) < xs.sum(g)
+    {
         match xs {
             [] => λ _ none => match none {},
             [x, ..t] with (ih) => λ h m => {
@@ -111,7 +120,7 @@ namespace List<A> {
                 };
                 have both: f(x) + t.sum(f) < g(x) + t.sum(g) := by omega;
                 both
-            }
+            },
         }
     }
 
@@ -128,12 +137,14 @@ namespace List<A> {
                     step(t.len())
                 };
                 both
-            }
+            },
         }
     }
 }
 
 namespace List<A: AddCommMonoid> {
     // For a loop over the items: `x` comes after those that are done.
-    theorem sum_last(xs: List<A>, x: A): (∑ y ∈ xs ++ [x], y) ≈ (∑ y ∈ xs, y) + x { A.trans(List::sum_append(xs, [x], λ y => y), A.add_congr(A.refl(_), AddCommMonoid::add_zero(x))) }
+    theorem sum_last(xs: List<A>, x: A): (∑ y ∈ xs ++ [x], y) ≈ (∑ y ∈ xs, y) + x {
+        A.trans(List::sum_append(xs, [x], λ y => y), A.add_congr(A.refl(_), AddCommMonoid::add_zero(x)))
+    }
 }

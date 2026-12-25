@@ -1,6 +1,6 @@
 inductive List<A> {
     Nil,
-    Cons(head: A, tail: List<A>)
+    Cons(head: A, tail: List<A>),
 }
 
 // `[a, b, c]` is a list. Where a `C` is expected, an instance of this says how
@@ -8,5 +8,5 @@ inductive List<A> {
 // in the source does.
 class Operator::FromList.[u]<C: Sort(u), A: Sort>: Sort(max(1, u)) {
     fits: List<A> → Sort := λ _ => Unit,
-    from_list: (xs: List<A>) → fits(xs) → C
+    from_list: (xs: List<A>) → fits(xs) → C,
 }

@@ -7,11 +7,17 @@ import std::data::bitvec::shift_nat;
 import std::memory::lists;
 
 // What holds on both sides of an `if` holds for it.
-theorem Condition::either<P, A>(inst d: Decide<P>, { x, y: A }, Q: A → Sort, yes: P → Q(x), no: ¬P → Q(y)): Q(if P { x } else { y }) {
+theorem Condition::either<P, A>(
+    inst d: Decide<P>,
+    { x, y: A }, Q: A → Sort,
+    yes: P → Q(x),
+    no: ¬P → Q(y),
+): Q(if P { x } else { y }) {
     if h: P { yes(h) } else { no(h) }
 }
 
 // # Finding one
+
 fn words_left(count, i: u64) → ℕ { count.toNat() - i.toNat() }
 
 // Look from word `i` on: go over it if it is 0.
@@ -19,13 +25,19 @@ fn find_from(count: u64, word: (i: u64) → i < count → u64, i: u64) → Pass<
     if h: i < count {
         let here := word(i, h);
         if here == 0 { Again(Lower::mk(i + 1, Squash::mk(by omega))) } else { Done(Some(64 * i + here.ctz())) }
-    } else { Done(None) }
+    } else {
+        Done(None)
+    }
 }
 
 // The first bit that is set in `count` words, counted from bit 0 of the first word.
-fn first_set(count: u64, word: (i: u64) → i < count → u64) → Option<u64> { Loop::mk(words_left(count), λ i => find_from(count, word, i)).run(0) }
+fn first_set(count: u64, word: (i: u64) → i < count → u64) → Option<u64> {
+    Loop::mk(words_left(count), λ i => find_from(count, word, i)).run(0)
+}
 
-fn count_word(count: u64, word: (i: u64) → i < count → u64, i, n: u64) → u64 { if low: i < count { n + word(i, low).popcount() } else { n } }
+fn count_word(count: u64, word: (i: u64) → i < count → u64, i, n: u64) → u64 {
+    if low: i < count { n + word(i, low).popcount() } else { n }
+}
 
 // How many bits are set in `count` words.
 fn count_set(count: u64, word: (i: u64) → i < count → u64) → u64 {
@@ -37,12 +49,14 @@ fn count_set(count: u64, word: (i: u64) → i < count → u64) → u64 {
 }
 
 // Bit `k` of these words.
-fn bit_in(count: u64, word: (i: u64) → i < count → u64, k: ℕ) → Type { ∃ i: u64, ∃ low: i < count, k / 64 = i.toNat() ∧ word(i, low).bit_at(k % 64) }
+fn bit_in(count: u64, word: (i: u64) → i < count → u64, k: ℕ) → Type {
+    ∃ i: u64, ∃ low: i < count, k / 64 = i.toNat() ∧ word(i, low).bit_at(k % 64)
+}
 
 fn Finds(count: u64, word: (i: u64) → i < count → u64, found: Option<u64>) → Type {
     match found {
         None => ∀ k: ℕ, ¬bit_in(count, word, k),
-        Some(k) => bit_in(count, word, k.toNat())
+        Some(k) => bit_in(count, word, k.toNat()),
     }
 }
 
@@ -72,70 +86,143 @@ theorem parts_of(n, i, b: ℕ, is: n = 64 * i + b, h: b < 64): n / 64 = i ∧ n 
 }
 
 // Where bit `t` of word `i` is, if the number of all bits fits a word.
-theorem place_of_bit(count, i, t: u64, b: ℕ, fits: (64 * count).toNat() = 64 * count.toNat(), low: i < count, is: t.toNat() = b, h: b < 64): (64 * i + t).toNat() / 64 = i.toNat() ∧ (64 * i + t).toNat() % 64 = b {
+theorem place_of_bit(
+    count, i, t: u64, b: ℕ,
+    fits: (64 * count).toNat() = 64 * count.toNat(),
+    low: i < count,
+    is: t.toNat() = b,
+    h: b < 64,
+): (64 * i + t).toNat() / 64 = i.toNat() ∧ (64 * i + t).toNat() % 64 = b {
     have at: (64 * i + t).toNat() = 64 * i.toNat() + b := by omega;
     parts_of(_, i.toNat(), b, at, h)
 }
 
-theorem found_one(count: u64, fits: (64 * count).toNat() = 64 * count.toNat(), word: (i: u64) → i < count → u64, i: u64, low: i < count, some: ¬(word(i, low) = 0)): bit_in(count, word, (64 * i + (word(i, low)).ctz()).toNat()) {
+theorem found_one(
+    count: u64,
+    fits: (64 * count).toNat() = 64 * count.toNat(),
+    word: (i: u64) → i < count → u64, i: u64, low: i < count,
+    some: ¬(word(i, low) = 0),
+): bit_in(count, word, (64 * i + word(i, low).ctz()).toNat()) {
     have ⟨under, on⟩ := first_bit(word(i, low), some);
-    have ⟨which, bit⟩ := place_of_bit(count, i, (word(i, low)).ctz(), (word(i, low)).trailing_zeros(), fits, low, BitVec::ctz_toNat(word(i, low)), under);
+    have ⟨which, bit⟩ :=
+        place_of_bit(count, i, word(i, low).ctz(), word(i, low).trailing_zeros(), fits, low, BitVec::ctz_toNat(word(i, low)), under);
     ⟨i, low, which, by rw(bit, on)⟩
 }
 
-theorem same_word({ count: u64 }, word: (i: u64) → i < count → u64, { i, j: u64 }, is: i = j, p: i < count, q: j < count): word(i, p) = word(j, q) {
+theorem same_word(
+    { count: u64 }, word: (i: u64) → i < count → u64, { i, j: u64 },
+    is: i = j,
+    p: i < count, q: j < count,
+): word(i, p) = word(j, q) {
     eq_subst_r(λ j => ∀ q: j < count, word(i, p) = word(j, q), is, λ q => cong(word(i), _, _, le_unique(_, _, p, q)))(q)
 }
 
-theorem only_next(i, j, count: u64, low: i < count, before: j < i + 1, late: i.toNat() <= j.toNat()): i = j { BitVec::toNat_inj(i, j, by omega) }
+theorem only_next(i, j, count: u64, low: i < count, before: j < i + 1, late: i.toNat() <= j.toNat()): i = j {
+    BitVec::toNat_inj(i, j, by omega)
+}
 
 // What the loop knows before it looks at word `i`.
-fn NoneBefore({ count: u64 }, word: (i: u64) → i < count → u64, i: u64) → Type { ∀ j: u64, ∀ low: j < count, j < i → word(j, low) = 0 }
+fn NoneBefore({ count: u64 }, word: (i: u64) → i < count → u64, i: u64) → Type {
+    ∀ j: u64, ∀ low: j < count, j < i → word(j, low) = 0
+}
 
-theorem none_before_next({ count: u64 }, word: (i: u64) → i < count → u64, i: u64, here: i < count, none: NoneBefore(word, i), zero: word(i, here) = 0): NoneBefore(word, i + 1) {
+theorem none_before_next(
+    { count: u64 }, word: (i: u64) → i < count → u64, i: u64, here: i < count,
+    none: NoneBefore(word, i),
+    zero: word(i, here) = 0,
+): NoneBefore(word, i + 1) {
     λ j low before => match lt_or_ge(j.toNat(), i.toNat()) {
         Inl(earlier) => none(j, low, earlier),
-        Inr(late) => same_word(word, only_next(i, j, count, here, before, late), here, low).symm.trans(zero)
+        Inr(late) => same_word(word, only_next(i, j, count, here, before, late), here, low).symm.trans(zero),
     }
 }
 
-theorem none_at_all({ count: u64 }, word: (i: u64) → i < count → u64, i: u64, past: ¬(i < count), none: NoneBefore(word, i)): Finds(count, word, None) {
+theorem none_at_all(
+    { count: u64 }, word: (i: u64) → i < count → u64, i: u64,
+    past: ¬(i < count),
+    none: NoneBefore(word, i),
+): Finds(count, word, None) {
     λ k found => {
         have ⟨j, low, _, on⟩ := found;
         no_bit(word(j, low), none(j, low, by omega), k % 64, on)
     }
 }
 
-fn Keeps({ count: u64 }, word: (i: u64) → i < count → u64, i: u64, p: Pass<u64, Option<u64>>(words_left(count), i)) → Type { Pass::Keeps(words_left(count), i, p, NoneBefore(word), Finds(count, word)) }
-
-theorem goes_on({ count: u64 }, word: (i: u64) → i < count → u64, i: u64, here: i < count, none: NoneBefore(word, i), zero: word(i, here) = 0, { less: Squash(words_left(count, i + 1) < words_left(count, i)) }): Keeps(word, i, Again(Lower::mk(i + 1, less))) { none_before_next(word, i, here, none, zero) }
-
-theorem ends({ count: u64 }, fits: (64 * count).toNat() = 64 * count.toNat(), word: (i: u64) → i < count → u64, i: u64, here: i < count, some: ¬(word(i, here) = 0)): Keeps(word, i, Done(Some(64 * i + (word(i, here)).ctz()))) { found_one(count, fits, word, i, here, some) }
-
-theorem ends_past({ count: u64 }, word: (i: u64) → i < count → u64, i: u64, past: ¬(i < count), none: NoneBefore(word, i)): Keeps(word, i, Done(None)) { none_at_all(word, i, past, none) }
-
-theorem one_round(count: u64, fits: (64 * count).toNat() = 64 * count.toNat(), word: (i: u64) → i < count → u64, i: u64, none: NoneBefore(word, i)): Keeps(word, i, find_from(count, word, i)) {
-    Bool::if_rule(_, _, _, Keeps(word, i), λ h => {
-        let low := Condition::yes(Nat::le_decide, h);
-        Condition::either(Keeps(word, i), λ zero => goes_on(word, i, low, none, zero), λ some => ends(fits, word, i, low, some))
-    }, λ h => ends_past(word, i, Condition::no(Nat::le_decide, h), none))
+fn Keeps(
+    { count: u64 },
+    word: (i: u64) → i < count → u64,
+    i: u64,
+    p: Pass<u64, Option<u64>>(words_left(count), i),
+) → Type {
+    Pass::Keeps(words_left(count), i, p, NoneBefore(word), Finds(count, word))
 }
 
-theorem first_set_right(count: u64, fits: (64 * count).toNat() = 64 * count.toNat(), word: (i: u64) → i < count → u64): Finds(count, word, first_set(count, word)) { Loop::rule(Loop::mk(words_left(count), λ i => find_from(count, word, i)), NoneBefore(word), Finds(count, word), one_round(count, fits, word), 0, λ j low no => false_elim(below_zero(_, no))) }
+theorem goes_on(
+    { count: u64 }, word: (i: u64) → i < count → u64, i: u64, here: i < count,
+    none: NoneBefore(word, i),
+    zero: word(i, here) = 0,
+    { less: Squash(words_left(count, i + 1) < words_left(count, i)) },
+): Keeps(word, i, Again(Lower::mk(i + 1, less))) {
+    none_before_next(word, i, here, none, zero)
+}
+
+theorem ends(
+    { count: u64 },
+    fits: (64 * count).toNat() = 64 * count.toNat(),
+    word: (i: u64) → i < count → u64, i: u64, here: i < count,
+    some: ¬(word(i, here) = 0),
+): Keeps(word, i, Done(Some(64 * i + word(i, here).ctz()))) {
+    found_one(count, fits, word, i, here, some)
+}
+
+theorem ends_past(
+    { count: u64 }, word: (i: u64) → i < count → u64, i: u64,
+    past: ¬(i < count),
+    none: NoneBefore(word, i),
+): Keeps(word, i, Done(None)) {
+    none_at_all(word, i, past, none)
+}
+
+theorem one_round(
+    count: u64,
+    fits: (64 * count).toNat() = 64 * count.toNat(),
+    word: (i: u64) → i < count → u64, i: u64,
+    none: NoneBefore(word, i),
+): Keeps(word, i, find_from(count, word, i)) {
+    Bool::if_rule(
+        _,
+        _,
+        _,
+        Keeps(word, i),
+        λ h => {
+            let low := Condition::yes(Nat::le_decide, h);
+            Condition::either(Keeps(word, i), λ zero => goes_on(word, i, low, none, zero), λ some => ends(fits, word, i, low, some))
+        },
+        λ h => ends_past(word, i, Condition::no(Nat::le_decide, h), none),
+    )
+}
+
+theorem first_set_right(
+    count: u64,
+    fits: (64 * count).toNat() = 64 * count.toNat(),
+    word: (i: u64) → i < count → u64,
+): Finds(count, word, first_set(count, word)) {
+    Loop::rule(Loop::mk(words_left(count), λ i => find_from(count, word, i)), NoneBefore(word), Finds(count, word), one_round(count, fits, word), 0, λ j low no => false_elim(below_zero(_, no)))
+}
 
 // The same for a question about numbers, when word `i` has the answers for `64 * i` to
 // `64 * i + 63`.
 fn OneYes(n: ℕ, ask: ℕ → Bool, found: Option<u64>) → Type {
     match found {
         None => ∀ j < n, ask(j) = false,
-        Some(k) => k.toNat() < n ∧ ask(k.toNat())
+        Some(k) => k.toNat() < n ∧ ask(k.toNat()),
     }
 }
 
 theorem not_true(b: Bool): ¬(b = true) → b = false {
     match b {
         true => λ no => false_elim(no(Refl())),
-        false => λ _ => Refl()
+        false => λ _ => Refl(),
     }
 }
 
@@ -145,11 +232,18 @@ theorem less_as_words(i, count: u64, k: ℕ, is: i.toNat() = k, low: k < count.t
 
 theorem word_of(j: ℕ, count: u64, low: j < 64 * count.toNat()): ∃ i: u64, i < count ∧ j / 64 = i.toNat() {
     have small: j / 64 < count.toNat() := by omega;
-    have is: (BitVec::ofNat<64>(j / 64)).toNat() = j / 64 := BitVec::toNat_ofNat(64, j / 64, lt_trans(_, _, _, small, BitVec::toNat_lt_pow(count)));
+    have is: BitVec::ofNat<64>(j / 64).toNat() = j / 64 :=
+        BitVec::toNat_ofNat(64, j / 64, lt_trans(_, _, _, small, BitVec::toNat_lt_pow(count)));
     ⟨BitVec::ofNat(j / 64), less_as_words(_, count, _, is, small), is⟩
 }
 
-theorem first_set_is(count: u64, n: ℕ, fits: (64 * count).toNat() = 64 * count.toNat(), size: 64 * count.toNat() = n, word: (i: u64) → i < count → u64, ask: ℕ → Bool, same: ∀ i: u64, ∀ low: i < count, ∀ j: ℕ, j / 64 = i.toNat() → word(i, low).bit_at(j % 64) = ask(j)): OneYes(n, ask, first_set(count, word)) {
+theorem first_set_is(
+    count: u64, n: ℕ,
+    fits: (64 * count).toNat() = 64 * count.toNat(),
+    size: 64 * count.toNat() = n,
+    word: (i: u64) → i < count → u64, ask: ℕ → Bool,
+    same: ∀ i: u64, ∀ low: i < count, ∀ j: ℕ, j / 64 = i.toNat() → word(i, low).bit_at(j % 64) = ask(j),
+): OneYes(n, ask, first_set(count, word)) {
     have at: (∀ r: Option<u64>, Finds(count, word, r) → OneYes(n, ask, r)) := λ r => match r {
         None => λ none j small => not_true(ask(j), λ yes => {
             have ⟨i, low, at⟩ := word_of(j, count, by omega);
@@ -159,12 +253,13 @@ theorem first_set_is(count: u64, n: ℕ, fits: (64 * count).toNat() = 64 * count
             have ⟨i, low, at, on⟩ := found;
             have below: k.toNat() < 64 * count.toNat() := word_below(k.toNat(), i.toNat(), count.toNat(), at, low);
             ⟨by omega, Eq::trans(same(i, low, k.toNat(), at), on)⟩
-        }
+        },
     };
     at(_, first_set_right(count, fits, word))
 }
 
 // # Changing one
+
 // Word `w` with bit `b % 64` as told.
 fn with_bit(w, b: u64, on: Bool) → u64 {
     let bit: u64 := 1 << (b & 63);
@@ -176,7 +271,8 @@ theorem low_six(b: u64): (b & 63).toNat() = b.toNat() % 64 { BitVec::toNat_band_
 theorem one_has(j: ℕ): BitVec::bit_at((1: u64), Succ(j)) = false { BitVec::bit_at_ofNat_zero(63, j) }
 
 theorem shifted_here(s: ℕ, fits: s < 64): ((1: u64) << s).bit_at(s) {
-    have at: (∀ k: ℕ, k = s + 0 → ((1: u64) << s).bit_at(k)) := λ k is => Eq::trans(by rw(is), BitVec::bit_at_shift_left_add(64, 1, s, 0, by omega));
+    have at: (∀ k: ℕ, k = s + 0 → ((1: u64) << s).bit_at(k)) :=
+        λ k is => Eq::trans(by rw(is), BitVec::bit_at_shift_left_add(64, 1, s, 0, by omega));
     at(s, by omega)
 }
 
@@ -184,35 +280,54 @@ theorem shifted_other(s, k: ℕ, low: k < 64, other: ¬(k = s)): ((1: u64) << s)
     match lt_or_ge(k, s) {
         Inl(under) => BitVec::bit_at_shift_left_lt(64, 1, s, k, low, under),
         Inr(over) => {
-            have at: (∀ j: ℕ, k = s + Succ(j) → ((1: u64) << s).bit_at(k) = false) := λ j is => Eq::trans(by rw(is), BitVec::bit_at_shift_left_add(64, 1, s, Succ(j), by omega).trans(one_has(j)));
+            have at: (∀ j: ℕ, k = s + Succ(j) → ((1: u64) << s).bit_at(k) = false) :=
+                λ j is => Eq::trans(by rw(is), BitVec::bit_at_shift_left_add(64, 1, s, Succ(j), by omega).trans(one_has(j)));
             at(k - s - 1, by omega)
-        }
+        },
     }
 }
 
 // Bit `k` of `w | x` and of `w & x.complement()`, when bit `k` of `x` is known.
-theorem set_where(w, x: u64, k: ℕ, one: x.bit_at(k)): (w | x).bit_at(k) { BitVec::bit_at_bor(64, w, x, k).trans(cong(w.bit_at(k).or(), _, _, one).trans(Bool::or_comm(w.bit_at(k), true))) }
+theorem set_where(w, x: u64, k: ℕ, one: x.bit_at(k)): (w | x).bit_at(k) {
+    BitVec::bit_at_bor(64, w, x, k).trans(cong(w.bit_at(k).or(), _, _, one).trans(Bool::or_comm(w.bit_at(k), true)))
+}
 
-theorem set_elsewhere(w, x: u64, k: ℕ, zero: x.bit_at(k) = false): (w | x).bit_at(k) = w.bit_at(k) { BitVec::bit_at_bor(64, w, x, k).trans(cong(w.bit_at(k).or(), _, _, zero).trans(Bool::or_false_r(w.bit_at(k)))) }
+theorem set_elsewhere(w, x: u64, k: ℕ, zero: x.bit_at(k) = false): (w | x).bit_at(k) = w.bit_at(k) {
+    BitVec::bit_at_bor(64, w, x, k).trans(cong(w.bit_at(k).or(), _, _, zero).trans(Bool::or_false_r(w.bit_at(k))))
+}
 
-theorem cleared_where(w, x: u64, k: ℕ, low: k < 64, one: x.bit_at(k)): (w & x.complement()).bit_at(k) = false { BitVec::bit_at_band(64, w, x.complement(), k).trans(cong(w.bit_at(k).and(), _, _, BitVec::bit_at_complement(64, x, k, low).trans(cong(Bool::not, _, _, one))).trans(Bool::and_false_r(w.bit_at(k)))) }
+theorem cleared_where(w, x: u64, k: ℕ, low: k < 64, one: x.bit_at(k)): (w & x.complement()).bit_at(k) = false {
+    BitVec::bit_at_band(64, w, x.complement(), k).trans(cong(w.bit_at(k).and(), _, _, BitVec::bit_at_complement(64, x, k, low).trans(cong(Bool::not, _, _, one))).trans(Bool::and_false_r(w.bit_at(k))))
+}
 
-theorem cleared_elsewhere(w, x: u64, k: ℕ, low: k < 64, zero: x.bit_at(k) = false): (w & x.complement()).bit_at(k) = w.bit_at(k) { BitVec::bit_at_band(64, w, x.complement(), k).trans(cong(w.bit_at(k).and(), _, _, BitVec::bit_at_complement(64, x, k, low).trans(cong(Bool::not, _, _, zero))).trans(Bool::and_true_r(w.bit_at(k)))) }
+theorem cleared_elsewhere(
+    w, x: u64, k: ℕ,
+    low: k < 64,
+    zero: x.bit_at(k) = false,
+): (w & x.complement()).bit_at(k) = w.bit_at(k) {
+    BitVec::bit_at_band(64, w, x.complement(), k).trans(cong(w.bit_at(k).and(), _, _, BitVec::bit_at_complement(64, x, k, low).trans(cong(Bool::not, _, _, zero))).trans(Bool::and_true_r(w.bit_at(k))))
+}
 
 theorem bit_same(w, b: u64, on: Bool): with_bit(w, b, on).bit_at(b.toNat() % 64) = on {
     have ⟨_, low⟩ := split_64(b.toNat());
-    have one: ((1: u64) << (b & 63)).bit_at(b.toNat() % 64) := Eq::trans(by rw(low_six(b)), shifted_here(b.toNat() % 64, low));
+    have one: ((1: u64) << (b & 63)).bit_at(b.toNat() % 64) :=
+        Eq::trans(by rw(low_six(b)), shifted_here(b.toNat() % 64, low));
     match on {
         true => set_where(w, _, _, one),
-        false => cleared_where(w, _, _, low, one)
+        false => cleared_where(w, _, _, low, one),
     }
 }
 
-theorem bit_other(w, b: u64, on: Bool, k: ℕ, low: k < 64, other: ¬(k = b.toNat() % 64)): with_bit(w, b, on).bit_at(k) = w.bit_at(k) {
+theorem bit_other(
+    w, b: u64, on: Bool, k: ℕ,
+    low: k < 64,
+    other: ¬(k = b.toNat() % 64),
+): with_bit(w, b, on).bit_at(k) = w.bit_at(k) {
     have ⟨_, fits⟩ := split_64(b.toNat());
-    have zero: ((1: u64) << (b & 63)).bit_at(k) = false := Eq::trans(by rw(low_six(b)), shifted_other(b.toNat() % 64, k, low, other));
+    have zero: ((1: u64) << (b & 63)).bit_at(k) = false :=
+        Eq::trans(by rw(low_six(b)), shifted_other(b.toNat() % 64, k, low, other));
     match on {
         true => set_elsewhere(w, _, _, zero),
-        false => cleared_elsewhere(w, _, _, low, zero)
+        false => cleared_elsewhere(w, _, _, low, zero),
     }
 }

@@ -27,25 +27,33 @@ fn root(k: ℕ, parents: &mut Buffer(u32, k), n, x: u64, fits: n.toNat() <= k) �
     at
 }
 
-fn up({ k: ℕ }, parents: Buffer(u32, k), i: ℕ) → ℕ { (parents.items.get(i)).unwrap_or(0).toNat() }
+fn up({ k: ℕ }, parents: Buffer(u32, k), i: ℕ) → ℕ { parents.items.get(i).unwrap_or(0).toNat() }
 
-theorem up_get({ k: ℕ }, { parents: Buffer(u32, k) }, { i: ℕ }, { h: i < k }): Buffer::get(k, parents, i, h).toNat() = up(parents, i) {
-    flip(cong(λ o => (o.unwrap_or(0)).toNat(), _, _, (read_index(parents.items, i, _)).found))
+theorem up_get(
+    { k: ℕ }, { parents: Buffer(u32, k) }, { i: ℕ }, { h: i < k },
+): Buffer::get(k, parents, i, h).toNat() = up(parents, i) {
+    flip(cong(λ o => o.unwrap_or(0).toNat(), _, _, read_index(parents.items, i, _).found))
 }
 
 // The same as a word of 64 bits.
-theorem next_is({ k: ℕ }, { parents: Buffer(u32, k) }, { i: ℕ }, { h: i < k }): ((Buffer::get(k, parents, i, h)).resize(64)).toNat() = up(parents, i) {
-    have here: (Buffer::get(k, parents, i, h)).toNat() = up(parents, i) := up_get;
+theorem next_is({ k: ℕ }, { parents: Buffer(u32, k) }, { i: ℕ }, { h: i < k }):
+    Buffer::get(k, parents, i, h).resize(64).toNat() = up(parents, i)
+{
+    have here: Buffer::get(k, parents, i, h).toNat() = up(parents, i) := up_get;
     by omega
 }
 
-theorem up_set({ k: ℕ }, { parents: Buffer(u32, k) }, { p: ℕ }, { v: u32 }, { h: p < k }): Put(up(parents), up(Buffer::set(k, parents, p, v, h)), p, v.toNat()) {
-    ⟨cong(λ o => (o.unwrap_or(0)).toNat(), _, _, nth_put_at_same(parents.items, p, v, _)), λ i other => cong(λ o => (o.unwrap_or(0)).toNat(), _, _, nth_put_at_other(parents.items, p, v, _, i, other))⟩
+theorem up_set(
+    { k: ℕ }, { parents: Buffer(u32, k) }, { p: ℕ }, { v: u32 }, { h: p < k },
+): Put(up(parents), up(Buffer::set(k, parents, p, v, h)), p, v.toNat()) {
+    ⟨cong(λ o => o.unwrap_or(0).toNat(), _, _, nth_put_at_same(parents.items, p, v, _)), λ i other => cong(λ o => o.unwrap_or(0).toNat(), _, _, nth_put_at_other(parents.items, p, v, _, i, other))⟩
 }
 
 // The parent of `j` is stored at `i`.
-theorem put_next({ k: ℕ }, { parents: Buffer(u32, k) }, { i, j, p: ℕ }, { in_i: i < k }, { in_j: j < k }, is: j = p): Put(up(parents), up(Buffer::set(k, parents, i, Buffer::get(k, parents, j, in_j), in_i)), i, up(parents, p)) {
-    have found: (Buffer::get(k, parents, j, in_j)).toNat() = up(parents, j) := up_get;
+theorem put_next({ k: ℕ }, { parents: Buffer(u32, k) }, { i, j, p: ℕ }, { in_i: i < k }, { in_j: j < k }, is: j = p):
+    Put(up(parents), up(Buffer::set(k, parents, i, Buffer::get(k, parents, j, in_j), in_i)), i, up(parents, p))
+{
+    have found: Buffer::get(k, parents, j, in_j).toNat() = up(parents, j) := up_get;
     rw(-is, -found);
     up_set
 }
@@ -77,7 +85,11 @@ struct Walk(k, n: ℕ, top, depth: ℕ → ℕ, x: ℕ, now: Buffer(u32, k), at,
 theorem one_less({ w: u64 }, more: 0 < w): (w - 1).toNat() + 1 = w.toNat() { by omega }
 
 namespace Walk {
-    theorem climbs({ k, n: ℕ }, { top, depth: ℕ → ℕ }, { x: ℕ }, { now, then: Buffer(u32, k) }, { at, left, next, rest: u64 }, walk: Walk(k, n, top, depth, x, now, at, left), round: Climbs(k, n, now, at, left, then, next, rest)): Walk(k, n, top, depth, x, then, next, rest) {
+    theorem climbs(
+        { k, n: ℕ }, { top, depth: ℕ → ℕ }, { x: ℕ }, { now, then: Buffer(u32, k) }, { at, left, next, rest: u64 },
+        walk: Walk(k, n, top, depth, x, now, at, left),
+        round: Climbs(k, n, now, at, left, then, next, rest),
+    ): Walk(k, n, top, depth, x, then, next, rest) {
         let ⟨leads, inside, same, enough⟩ := walk;
         let ⟨low, higher, is, one, put⟩ := round;
         have shorter := Roots::steps_lt(depth, low, leads.down(at.toNat(), inside, higher));
@@ -95,14 +107,22 @@ namespace Walk {
         }
     }
 
-    theorem stays({ k, n: ℕ }, { top, depth: ℕ → ℕ }, { x: ℕ }, { now, then: Buffer(u32, k) }, { at, left, next, rest: u64 }, walk: Walk(k, n, top, depth, x, now, at, left), round: Stays(k, n, now, at, then, next)): Walk(k, n, top, depth, x, then, next, rest) {
+    theorem stays(
+        { k, n: ℕ }, { top, depth: ℕ → ℕ }, { x: ℕ }, { now, then: Buffer(u32, k) }, { at, left, next, rest: u64 },
+        walk: Walk(k, n, top, depth, x, now, at, left),
+        round: Stays(k, n, now, at, then, next),
+    ): Walk(k, n, top, depth, x, then, next, rest) {
         let ⟨leads, inside, same, enough⟩ := walk;
         let ⟨own, parents, place⟩ := round;
         rw(parents, place);
         Walk { leads: leads, inside: inside, same: same, enough: Inr(own(leads.inside(at.toNat(), inside))) }
     }
 
-    theorem ends({ k, n: ℕ }, { top, depth: ℕ → ℕ }, { x: ℕ }, { now: Buffer(u32, k) }, { at, left: u64 }, walk: Walk(k, n, top, depth, x, now, at, left), stop: left.toNat() = 0): at.toNat() = top(x) ∧ Roots(n, up(now), top, depth) {
+    theorem ends(
+        { k, n: ℕ }, { top, depth: ℕ → ℕ }, { x: ℕ }, { now: Buffer(u32, k) }, { at, left: u64 },
+        walk: Walk(k, n, top, depth, x, now, at, left),
+        stop: left.toNat() = 0,
+    ): at.toNat() = top(x) ∧ Roots(n, up(now), top, depth) {
         let ⟨leads, inside, same, enough⟩ := walk;
         have own: up(now, at.toNat()) = at.toNat() := match enough {
             Inl(more) => false_elim(by omega),
@@ -112,23 +132,35 @@ namespace Walk {
     }
 }
 
-theorem climbs({ k: ℕ }, { n: u64 }, { now: Buffer(u32, k) }, { at, left: u64 }, { in_i, again: at.toNat() < k }, { in_j: ((Buffer::get(k, now, at.toNat(), in_i)).resize(64)).toNat() < k }, more: 0 < left, on: (Buffer::get(k, now, at.toNat(), in_i)).resize(64) < n ∧ (Buffer::get(k, now, at.toNat(), in_i)).resize(64) != at): {
-    let next := (Buffer::get(k, now, at.toNat(), in_i)).resize(64);
+theorem climbs(
+    { k: ℕ }, { n: u64 }, { now: Buffer(u32, k) }, { at, left: u64 }, { in_i, again: at.toNat() < k },
+    { in_j: Buffer::get(k, now, at.toNat(), in_i).resize(64).toNat() < k },
+    more: 0 < left,
+    on: Buffer::get(k, now, at.toNat(), in_i).resize(64) < n ∧ Buffer::get(k, now, at.toNat(), in_i).resize(64) != at,
+): {
+    let next := Buffer::get(k, now, at.toNat(), in_i).resize(64);
     Climbs(k, n.toNat(), now, at, left, Buffer::set(k, now, at.toNat(), Buffer::get(k, now, next.toNat(), in_j), again), next, left - 1)
 } {
-    let next := (Buffer::get(k, now, at.toNat(), in_i)).resize(64);
+    let next := Buffer::get(k, now, at.toNat(), in_i).resize(64);
     have is: next.toNat() = up(now, at.toNat()) := next_is;
     have low: next < n := on.left;
     Climbs { low: by omega, higher: λ own => on.right(BitVec::toNat_inj(next, at, chain(is, own))), is: is, one: one_less(more), put: put_next(is) }
 }
 
-theorem stays({ k: ℕ }, { n: u64 }, { now: Buffer(u32, k) }, { at: u64 }, { in_i: at.toNat() < k }, off: ¬((Buffer::get(k, now, at.toNat(), in_i)).resize(64) < n ∧ (Buffer::get(k, now, at.toNat(), in_i)).resize(64) != at)): Stays(k, n.toNat(), now, at, now, at) {
-    let next := (Buffer::get(k, now, at.toNat(), in_i)).resize(64);
+theorem stays(
+    { k: ℕ }, { n: u64 }, { now: Buffer(u32, k) }, { at: u64 }, { in_i: at.toNat() < k },
+    off: ¬(Buffer::get(k, now, at.toNat(), in_i).resize(64) < n ∧ Buffer::get(k, now, at.toNat(), in_i).resize(64) != at),
+): Stays(k, n.toNat(), now, at, now, at) {
+    let next := Buffer::get(k, now, at.toNat(), in_i).resize(64);
     have is: next.toNat() = up(now, at.toNat()) := next_is;
     Stays { own: λ low => if at_top: next = at { by omega } else { match off(⟨by omega, at_top⟩) {} }, parents: Refl(), place: Refl() }
 }
 
-theorem root_is({ k: ℕ }, parents: Buffer(u32, k), n, x: u64, fits: n.toNat() <= k, { top, depth: ℕ → ℕ }, leads: Roots(n.toNat(), up(parents), top, depth), inside: x < n): {
+theorem root_is(
+    { k: ℕ }, parents: Buffer(u32, k), n, x: u64, fits: n.toNat() <= k, { top, depth: ℕ → ℕ },
+    leads: Roots(n.toNat(), up(parents), top, depth),
+    inside: x < n,
+): {
     let found := root(k, parents, n, x, fits);
     found.fst.toNat() = top(x.toNat()) ∧ Roots(n.toNat(), up(found.snd), top, depth)
 } {
