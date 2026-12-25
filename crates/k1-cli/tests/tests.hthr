@@ -7,7 +7,7 @@ test gcd(1071, 462) = 21;
 
 struct Point {
     x: ℕ,
-    names: List<ℕ>
+    names: List<ℕ>,
 }
 
 fn even(n: ℕ) → Bool { n % 2 = 0 }

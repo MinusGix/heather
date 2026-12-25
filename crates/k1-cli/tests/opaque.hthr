@@ -28,14 +28,20 @@ fn how_many(xs: List<impl Order>) → ℕ { xs.len() }
 
 fn can_open(disk: &mut impl Files<impl Read>, name: Text) → Bool {
     match disk.open(name) {
-        Ok(file) => { disk.close(file); true },
+        Ok(file) => {
+            disk.close(file);
+            true
+        },
         Err(_) => false,
     }
 }
 
 fn can_open_named<R: Read, D: Files<R>>(disk: &mut D, name: Text) → Bool {
     match disk.open(name) {
-        Ok(file) => { disk.close(file); true },
+        Ok(file) => {
+            disk.close(file);
+            true
+        },
         Err(_) => false,
     }
 }
@@ -46,12 +52,15 @@ fn given<A>(x: A, f: A → impl Type) → A { x }
 
 // `impl Order` ends before the arrow.
 fn counted(n: ℕ, f: impl Order → ℕ) → ℕ { n }
-theorem counts: counted(2, λ (x: ℕ) => x) = 2 { Refl() }
+
+theorem counts: counted(2, λ(x: ℕ) => x) = 2 { Refl() }
 
 // `x` and `y` are of one type, and more than one thing is known of it.
 fn alike(x, y: impl Order + Decidable(=)) → ℕ { if x = y { 1 } else { 0 } }
+
 theorem two_alike: alike(3, 3) = 1 { Refl() }
 
 // A theorem has them too, and others use it.
 theorem le_self(x: impl Order): x <= x { by linarith }
+
 theorem uses_it(n: ℕ): n <= n { le_self(n) }
