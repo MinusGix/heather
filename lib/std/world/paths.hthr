@@ -1,0 +1,256 @@
+// The files in a folder, and in the folders in it.
+//
+//   let mut paths := Paths::new();
+//   paths.add(b"lib");
+//   each_path(b"cat", copy_file, &mut disk, &mut paths, &mut out, &mut errors)
+//
+// The paths wait in one vector of bytes, each with a zero behind it, and they are taken from the front. A `/` at the end says that
+// it is the path of a folder. When its turn comes, the paths of what is in it are added at the end:
+//
+//   lib/·
+//   lib/·lib/a.hthr·lib/std/·lib/c.hthr·
+//        ↑
+//
+// A path without a `/` is taken for a file. If reading it says that it is a folder, it is added once more, as one.
+//
+// So nothing calls itself, and no folder is open while another one is. The files come breadth first: those in a folder before those in
+// the folders in it. Names that begin with a dot are left out, and so is what is neither a file nor a folder, such as a link.
+import self::copy;
+import self::disk;
+import self::each_file;
+import self::error;
+import self::folder;
+import self::input;
+import self::line_disk;
+import self::linux;
+import self::read;
+import self::text;
+import self::write;
+import std::core::result;
+import std::core::source;
+import std::data::list::list;
+import std::memory::vec::room;
+import std::memory::vec::text;
+import std::num;
+import std::word;
+
+// # A disk with folders
+
+// `F` is an opened folder: what comes out of it is a row of entries.
+class Folders<D: Type, F: Type> {
+    open_folder: &mut D → Text → Result<F, Error>,
+    close_folder: &mut D → F → Unit,
+}
+
+// What Linux says to a program that reads a folder as a file.
+fn Error::is_folder → Error { Error { number: 21 } }
+
+// # Paths in a row
+
+struct Paths {
+    bytes: RoomVec<u8>,
+}
+
+namespace Paths {
+    fn new() → Paths { Paths { bytes: RoomVec::new() } }
+
+    // The path from place `at` on that has `size` bytes.
+    fn path(self: Paths, at, size: u64) → Text { self.bytes.text(at, size) }
+
+    // How long the one from place `at` on is.
+    fn size_at(self: Paths, at: u64) → u64 {
+        let mut i := at;
+        while i < self.bytes.len {
+            if self.bytes[i] = 0 {
+                return i - at;
+            }
+            i := i + 1;
+        }
+        self.bytes.len - at
+    }
+
+    // Where the next one begins.
+    fn behind(self: Paths, at, size: u64) → u64 {
+        if size < self.bytes.len - at { at + size + 1 } else { self.bytes.len }
+    }
+
+    theorem behind_later(paths: Paths, at, size: u64, low: at < paths.bytes.len): at < paths.behind(at, size) {
+        rw(behind);
+        if size < paths.bytes.len - at { by omega } else { by omega }
+    }
+
+    fn is_folder(self: Paths, at, size: u64) → Bool { 0 < size && self.bytes.byte(at + size - 1) = b'/' }
+
+    fn add_text(self: &mut Paths, t: Text) {
+        for c in t {
+            self.bytes.push(c);
+        }
+    }
+
+    // A folder by its name, with or without a `/` at the end.
+    fn add_folder(self: &mut Paths, name: Text) {
+        self.add_text(name);
+        if some: 0 < name.len() {
+            if name[name.len() - 1] != b'/' {
+                self.bytes.push(b'/');
+            }
+        }
+        self.bytes.push(0);
+    }
+
+    // A path that is a file's, or that nobody has looked at yet.
+    fn add(self: &mut Paths, name: Text) {
+        self.add_text(name);
+        self.bytes.push(0);
+    }
+
+    // The path at `at` once more, now as the one of a folder.
+    fn add_again(self: &mut Paths, at, size: u64) {
+        for i in size {
+            self.bytes.push(self.bytes.byte(at + i));
+        }
+        self.bytes.push(b'/');
+        self.bytes.push(0);
+    }
+
+    // What is in the folder whose path stands at `at`.
+    fn add_entry(self: &mut Paths, at, size: u64, entry: Entry) {
+        for i in size {
+            self.bytes.push(self.bytes.byte(at + i));
+        }
+        self.add_text(entry.name);
+        if entry.is_folder() {
+            self.bytes.push(b'/');
+        }
+        self.bytes.push(0);
+    }
+
+    fn add_row(self: &mut Paths, at, size: u64, row: &mut Entries) → Result<Unit, Error> {
+        for entry in &mut row {
+            let entry := entry?;
+            // The kind is 0 if the disk doesn't say it. Then it is taken for a file, and opening it tells.
+            if ! entry.is_hidden() && (entry.is_folder() || entry.is_file() || entry.kind = 0) {
+                self.add_entry(at, size, entry);
+            }
+        }
+        Ok(())
+    }
+
+    fn add_rows<F: Read>(self: &mut Paths, at, size: u64, folder: &mut F) → Result<Unit, Error> {
+        for piece in &mut folder {
+            let mut row := entries(piece?);
+            self.add_row(at, size, &mut row)?;
+        }
+        Ok(())
+    }
+
+    fn open<F: Read, D: Folders<F>>(self: &mut Paths, disk: &mut D, at, size: u64) → Result<Unit, Error> {
+        let mut folder := disk.open_folder(self.path(at, size))?;
+        let added := self.add_rows(at, size, &mut folder);
+        disk.close_folder(folder);
+        added
+    }
+}
+
+// # Going through them
+
+namespace Paths {
+    // A folder: what is in it has its turn later. The answer says whether it could be read. If not, a person is told.
+    fn open_or_tell<F: Read, D: Folders<F>, E: Write>(
+        self: &mut Paths,
+        program: Text,
+        disk: &mut D,
+        at, size: u64,
+        errors: &mut E,
+    ) → Result<Bool, Error> {
+        if let Err(why) := self.open(&mut disk, at, size) {
+            complain(&mut errors, program, self.path(at, size), why)?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    // The same for a file that a program is done with. If it was a folder, that has its turn later. `Err` is trouble with an output.
+    fn done<E: Write>(
+        self: &mut Paths,
+        program: Text,
+        at, size: u64,
+        answer: Result<Unit, CopyError>,
+        errors: &mut E,
+    ) → Result<Bool, Error> {
+        match answer {
+            Ok(_) => Ok(true),
+            Err(CopyError::reading(why)) => {
+                if why.number = Error::is_folder.number {
+                    self.add_again(at, size);
+                    return Ok(true);
+                }
+                complain(&mut errors, program, self.path(at, size), why)?;
+                Ok(false)
+            },
+            Err(CopyError::writing(why)) => Err(why),
+        }
+    }
+
+    // One path. `one` is what the program does with a file.
+    fn visit<F: Read, D: Folders<F>, W: Type, E: Write>(
+        self: &mut Paths,
+        program: Text,
+        one: D → Text → W → Result<Unit, CopyError> × D × W,
+        disk: &mut D,
+        at, size: u64,
+        out: &mut W,
+        errors: &mut E,
+    ) → Result<Bool, Error> {
+        if self.is_folder(at, size) {
+            return self.open_or_tell(program, &mut disk, at, size, &mut errors);
+        }
+        let (answer, (disk', out')) := one(disk, self.path(at, size), out);
+        disk := disk';
+        out := out';
+        self.done(program, at, size, answer, &mut errors)
+    }
+}
+
+// As `each_file`, for paths that become more on the way.
+fn each_path<F: Read, D: Folders<F>, W: Type, E: Write>(
+    program: Text,
+    one: D → Text → W → Result<Unit, CopyError> × D × W,
+    disk: &mut D,
+    paths: &mut Paths,
+    out: &mut W,
+    errors: &mut E,
+) → Result<Bool, Error> {
+    let mut fine := true;
+    let mut at: u64 := 0;
+    // It gets nearer to the largest place that a vector can have.
+    while at < paths.bytes.len decreasing 18446744073709551616 - at.toNat() {
+        let size := paths.size_at(at);
+        let next := paths.behind(at, size);
+        have later := Paths::behind_later(paths, at, size, by omega);
+        let whole := paths.visit(program, one, &mut disk, at, size, &mut out, &mut errors)?;
+        fine := fine && whole;
+        at := next;
+    }
+    Ok(fine)
+}
+
+instance Folders<StandardDisk, Input<File<OpenedFolder>>> {
+    open_folder := StandardDisk::open_folder,
+    close_folder := StandardDisk::close_folder,
+}
+
+namespace LineDisk {
+    fn open_folder(self: &mut LineDisk, name: Text) → Result<Input<File<OpenedFolder>>, Error> {
+        self.inner.open_folder(name)
+    }
+
+    fn close_folder(self: &mut LineDisk, folder: Input<File<OpenedFolder>>) {
+        self.inner.close_folder(folder);
+    }
+}
+
+instance Folders<LineDisk, Input<File<OpenedFolder>>> {
+    open_folder := LineDisk::open_folder,
+    close_folder := LineDisk::close_folder,
+}

@@ -8,6 +8,8 @@ const PROGRAM: [&[&str]; 16] = [&["native", "arguments"], &["std", "world", "rea
 const MEMORY: &[&str] = &["native", "growing"];
 /// What it needs too, if its files come in whole lines: the disk, and how a search goes through a text.
 const LINES: [&[&str]; 2] = [&["std", "world", "line_disk"], &["native", "lines"]];
+/// The ones for a program that goes through folders.
+const PATHS: [&[&str]; 2] = [&["std", "world", "paths"], &["native", "paths"]];
 /// The bytes that an input or a file can hold at a time (`zero_input` in lib/native/lent.hthr).
 const PAGE: usize = 1 << 16;
 /// If they come in whole lines, a line has to fit (`zero_lines`).
@@ -20,7 +22,7 @@ const OUT_ROOM: usize = 4096 + 16;
 pub(super) enum Lent { Input, Output, Errors, Disk, Lines, Memory }
 
 impl Lent {
-    /// What a parameter is lent, as in `out: &mut Output`. An input can also be any `R: Read`, a disk any `D: Files<R>`,
+    /// What a parameter is lent, as in `out: &mut Output`. An input can also be any `R: Read`, a disk any `D: Files<R>` or `D: Folders<F>`,
     /// and an output any `W: Write`. If that parameter is called `errors`, it is for those. With `R: WholeLines` the
     /// files come in whole lines.
     fn of(param: &str, params: &[(String, String)]) -> Option<Self> {
@@ -28,8 +30,8 @@ impl Lent {
         let ty = ty.strip_prefix("&mut ")?;
         let class = |ty: &str| params.iter().find(|p| p.0 == ty).and_then(|p| Some((class_of(&p.1)?, p.1.as_str())));
         if let Some((name_of_class, text)) = class(ty) {
-            let lines = || text.split_once('<').and_then(|(_, file)| class(file.trim_end_matches('>'))).is_some_and(|c| c.0 == "WholeLines");
-            return match name_of_class { "Read" => Some(Self::Input), "Files" => Some(if lines() { Self::Lines } else { Self::Disk }), "Write" if name == "errors" => Some(Self::Errors), "Write" => Some(Self::Output), _ => None }
+            let lines = || text.split_once("Files<").and_then(|(_, file)| class(file.split('>').next()?)).is_some_and(|c| c.0 == "WholeLines");
+            return match name_of_class { "Read" => Some(Self::Input), "Files" | "Folders" => Some(if lines() { Self::Lines } else { Self::Disk }), "Write" if name == "errors" => Some(Self::Errors), "Write" => Some(Self::Output), _ => None }
         }
         [Self::Input, Self::Output, Self::Errors, Self::Disk, Self::Lines, Self::Memory].into_iter().find(|k| short(ty) == k.names().0)
     }
@@ -52,10 +54,11 @@ impl Lent {
     fn passed(self, small: &str) -> String { format!("{}{small}{}", self.given(), if self == Self::Memory { ", Refl()" } else { "" }) }
 }
 
-/// The class of a parameter that is a type, as in `R: Read`, `W: Write`, `D: Files<R>` or `R: WholeLines`.
+/// The class of a parameter that is a type, as in `R: Read`, `W: Write`, `D: Files<R>`, `D: Files<R> + Folders<F>` or
+/// `R: WholeLines`.
 fn class_of(param: &str) -> Option<&str> {
     let class = short(param.split_once(": ")?.1);
-    ["Read", "Files", "Write", "WholeLines"].into_iter().find(|name| class.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('<')))
+    ["Read", "Files", "Folders", "Write", "WholeLines"].into_iter().find(|name| class.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('<')))
 }
 
 /// Whether a parameter is for the arguments of the program.
@@ -199,7 +202,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
     // A `main` that isn't lent the memory doesn't wait for the proofs about it.
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
     let blocks = with_memory::has_blocks(roots, main);
-    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(with_memory::MEMORY.into_iter().chain(vectors::MORE).filter(|_| blocks)).collect();
+    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(source.contains("Paths").then_some(PATHS).into_iter().flatten()).chain(with_memory::MEMORY.into_iter().chain(vectors::MORE).filter(|_| blocks)).collect();
     let refused = Rc::default();
     let make = || once(workspace, exports, &format!("program {keep_proof}"), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice, &refused),
         |questions| anew(workspace, main, questions, blocks).map(|made| [made.file, made.proof.into()]));

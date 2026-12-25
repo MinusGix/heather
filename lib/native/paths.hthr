@@ -1,0 +1,165 @@
+// The routines of a program that goes through folders: the paths that wait, and a path that is opened, printed or complained about.
+import std::core::result;
+import std::memory::vec::room;
+import std::memory::vec::text;
+import std::text::search;
+import std::text::word_lines;
+import std::word;
+import std::world::disk;
+import std::world::each_file;
+import std::world::error;
+import std::world::folder;
+import std::world::in_bytes;
+import std::world::input;
+import std::world::line_disk;
+import std::world::linux;
+import std::world::noted;
+import std::world::copy;
+import std::world::copy_lines;
+import std::world::output;
+import std::world::paged;
+import std::world::paths;
+import std::world::write;
+import self::files;
+import self::forms;
+import self::growing;
+import self::heap;
+import self::in_bytes;
+import self::lines;
+import self::native;
+import self::native::{ Native };
+import self::paged;
+import self::room_vec;
+import self::routines;
+import self::slots;
+import self::vec_text;
+
+fn Paths::size_at::native → Native(Paths::size_at) { by read }
+
+register native Paths::size_at::native;
+
+fn Paths::add_text::native → Native(Paths::add_text) { by read }
+
+register native Paths::add_text::native;
+
+fn Paths::add_folder::native → Native(Paths::add_folder) { by read }
+
+register native Paths::add_folder::native;
+
+fn Paths::add::native → Native(Paths::add) { by read }
+
+register native Paths::add::native;
+
+fn Paths::add_entry::native → Native(Paths::add_entry) { by read }
+
+register native Paths::add_entry::native;
+
+fn Paths::add_row::native → Native(Paths::add_row) { by read }
+
+register native Paths::add_row::native;
+
+fn Paths::add_rows::native → Native(Paths::add_rows<Input<File<OpenedFolder>>>) { by read }
+
+register native Paths::add_rows::native;
+
+fn Paths::open::native → Native(Paths::open<Input<File<OpenedFolder>>, StandardDisk>) { by read }
+
+register native Paths::open::native;
+
+fn Paths::open_or_tell::native → Native(Paths::open_or_tell<Input<File<OpenedFolder>>, StandardDisk, InBytes<Errors>>) {
+    by read
+}
+
+register native Paths::open_or_tell::native;
+
+fn Paths::done::native → Native(Paths::done<InBytes<Errors>>) { by read }
+
+register native Paths::done::native;
+
+// # With a disk whose files come in whole lines
+
+fn Paths::open_by_lines::native → Native(Paths::open<Input<File<OpenedFolder>>, LineDisk>) { by read }
+
+register native Paths::open_by_lines::native;
+
+fn Paths::open_or_tell_by_lines::native → Native(Paths::open_or_tell<Input<File<OpenedFolder>>, LineDisk, InBytes<Errors>>) {
+    by read
+}
+
+register native Paths::open_or_tell_by_lines::native;
+
+// One line, with a name in front that is in a vector.
+fn Output::prints_of_part(
+    all: RoomVec<u8>,
+    from, size: u64,
+    shown: Bool,
+    line: Text,
+    out: &mut Noted<Paged<Output>>,
+) → Result<Unit, Error> {
+    (Label { name: all.text(from, size), shown: shown }).print(line, &mut out)
+}
+
+theorem Output::prints_of_part_is(
+    all: RoomVec<u8>, from, size: u64, shown: Bool, line: Text, out: Noted<Paged<Output>>,
+):
+    Label::print(Label { name: RoomVec::text(all, from, size), shown: shown }, line, out) = Output::prints_of_part(all, from, size, shown, line, out)
+{
+    Refl()
+}
+
+fn Output::prints_of_part::native → Native(Output::prints_of_part) { by read }
+
+register native Output::prints_of_part::native;
+
+register native Output::prints_of_part_is;
+
+fn LineFile::copy_of_part(
+    word: Text,
+    all: RoomVec<u8>,
+    at, size: u64,
+    shown: Bool,
+    from: &mut LineFile,
+    to: &mut Noted<Paged<Output>>,
+) → Result<Unit, CopyError> {
+    copy_lines(LineSearch::word(word), Label { name: all.text(at, size), shown: shown }, &mut from, &mut to)
+}
+
+theorem LineFile::copies_of_part(
+    word: Text, all: RoomVec<u8>, at, size: u64, shown: Bool, from: LineFile, to: Noted<Paged<Output>>,
+):
+    copy_lines(LineSearch::word(word), Label { name: RoomVec::text(all, at, size), shown: shown }, from, to) = LineFile::copy_of_part(word, all, at, size, shown, from, to)
+{
+    Refl()
+}
+
+fn LineFile::copy_of_part::native → Native(LineFile::copy_of_part) { by read }
+
+register native LineFile::copy_of_part::native;
+
+register native LineFile::copies_of_part;
+
+fn LineDisk::copy_of_part(
+    word: Text,
+    all: RoomVec<u8>,
+    at, size: u64,
+    shown: Bool,
+    disk: &mut LineDisk,
+    to: &mut Noted<Paged<Output>>,
+) → Result<Unit, CopyError> {
+    let name := all.text(at, size);
+    copy_lines_of(LineSearch::word(word), Label { name: name, shown: shown }, &mut disk, name, &mut to)
+}
+
+theorem LineDisk::copies_of_part(
+    word: Text, all: RoomVec<u8>, at, size: u64, shown: Bool, disk: LineDisk, to: Noted<Paged<Output>>,
+):
+    copy_lines_of(LineSearch::word(word), Label { name: RoomVec::text(all, at, size), shown: shown }, disk, RoomVec::text(all, at, size), to) = LineDisk::copy_of_part(word, all, at, size, shown, disk, to)
+{
+    Refl()
+}
+
+fn LineDisk::copy_of_part::native → Native(LineDisk::copy_of_part) { by read }
+
+register native LineDisk::copy_of_part::native;
+
+register native LineDisk::copies_of_part;

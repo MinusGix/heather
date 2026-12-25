@@ -84,17 +84,25 @@ namespace Native {
 
     // The page goes in, and comes back with what is in it then. That the bytes have room in it is known
     // to the proofs, and nothing is passed for it.
-    fn reads → Routine { asking(21, LinuxCall::fetch) }
+    fn reads(what: Linux::Contents) → Routine {
+        asking(
+            match what {
+                Linux::Contents::data => 21,
+                Linux::Contents::names => 24,
+            },
+            LinuxCall::fetch(what),
+        )
+    }
 
-    fn reads_code → Code(reads.ways, Table::of_list(reads.params)) {
-        Code::call(_, _, Given::asks(LinuxCall::fetch).routine(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), (Place::mk(4, Squash::mk(Refl())), ()))))), (In::here([], _), ()))
+    fn reads_code(what: Linux::Contents) → Code(reads(what).ways, Table::of_list(reads(what).params)) {
+        Code::call(_, _, Given::asks(LinuxCall::fetch(what)).routine(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), (Place::mk(4, Squash::mk(Refl())), ()))))), (In::here([], _), ()))
     }
 
     fn ReadsInto → Sort {
         (disk: LinuxDisk) → (number, at, most: u64) → (page: List<BitVec(8)>) → at.toNat() + most.toNat() <= page.len() → u64 × LinuxDisk × List<BitVec(8)>
     }
 
-    fn passes_page → Passing(ReadsInto, reads.params, reads.ways) {
+    fn passes_page(what: Linux::Contents) → Passing(ReadsInto, reads(what).params, reads(what).ways) {
         let word := [Ty::word(Width::w64)];
         let After := u64 × LinuxDisk × List<BitVec(8)>;
         // Behind the disk and the three words.
@@ -104,26 +112,52 @@ namespace Native {
     }
 
     theorem read_is(disk: LinuxDisk, number, at, most: u64, page: Text, fits: at.toNat() + most.toNat() <= page.len()):
-        LinuxCall::fetch.done()((disk.thing, (number, (at, (most, (page, ())))))) = Inl((LinuxDisk::read_into(disk, number, at, most, page, fits).fst, (LinuxDisk::read_into(disk, number, at, most, page, fits).snd.fst.thing, (LinuxDisk::read_into(disk, number, at, most, page, fits).snd.snd, ()))))
+        LinuxCall::fetch(Linux::Contents::data).done()((disk.thing, (number, (at, (most, (page, ())))))) = Inl((LinuxDisk::read_into(disk, number, at, most, page, fits).fst, (LinuxDisk::read_into(disk, number, at, most, page, fits).snd.fst.thing, (LinuxDisk::read_into(disk, number, at, most, page, fits).snd.snd, ()))))
     {
-        either(LinuxCall::fetch, _, λ yes => by ground(LinuxDisk::read_into, yes), λ no => by ground(LinuxDisk::read_into, no))
+        either(LinuxCall::fetch(Linux::Contents::data), _, λ yes => by ground(LinuxDisk::read_into, yes), λ no => by ground(LinuxDisk::read_into, no))
     }
 
     fn read_into::native → Native(LinuxDisk::read_into) {
-        let k := Given::asks(LinuxCall::fetch);
-        NativeCode::mk(reads, passes_page, reads_code, λ p => Leaves(p, k), λ p found left disk _ number _ at _ most _ page _ fits => {
+        let k := Given::asks(LinuxCall::fetch(Linux::Contents::data));
+        NativeCode::mk(reads(Linux::Contents::data), passes_page(Linux::Contents::data), reads_code(Linux::Contents::data), λ p => Leaves(p, k), λ p found left disk _ number _ at _ most _ page _ fits => {
             let v := (disk.thing, (number, (at, (most, (page, ())))));
             // It has room, so it may ask.
-            have asked: LinuxCall::fetch.does()(v) = Some(LinuxCall::fetch.done()(v)) := map_eq(
+            have asked: LinuxCall::fetch(Linux::Contents::data).does()(v) = Some(LinuxCall::fetch(Linux::Contents::data).done()(v)) := map_eq(
                 λ b => match b {
-                    true => Some(LinuxCall::fetch.done()(v)),
+                    true => Some(LinuxCall::fetch(Linux::Contents::data).done()(v)),
                     false => None,
                 },
                 _,
                 _,
                 leb_true(at.toNat() + most.toNat(), page.len(), fits),
             );
-            returns_right(p, reads, reads_code, found, v, _, ⟨LinuxCall::fetch.done()(v), (given_returns(k, p, left, v, _, asked), routed(_, read_is(disk, number, at, most, page, fits)))⟩)
+            returns_right(p, reads(Linux::Contents::data), reads_code(Linux::Contents::data), found, v, _, ⟨LinuxCall::fetch(Linux::Contents::data).done()(v), (given_returns(k, p, left, v, _, asked), routed(_, read_is(disk, number, at, most, page, fits)))⟩)
+        })
+    }
+
+    theorem names_are(
+        disk: LinuxDisk, number, at, most: u64, page: Text, fits: at.toNat() + most.toNat() <= page.len(),
+    ):
+        LinuxCall::fetch(Linux::Contents::names).done()((disk.thing, (number, (at, (most, (page, ())))))) = Inl((LinuxDisk::names_into(disk, number, at, most, page, fits).fst, (LinuxDisk::names_into(disk, number, at, most, page, fits).snd.fst.thing, (LinuxDisk::names_into(disk, number, at, most, page, fits).snd.snd, ()))))
+    {
+        either(LinuxCall::fetch(Linux::Contents::names), _, λ yes => by ground(LinuxDisk::names_into, yes), λ no => by ground(LinuxDisk::names_into, no))
+    }
+
+    fn names_into::native → Native(LinuxDisk::names_into) {
+        let k := Given::asks(LinuxCall::fetch(Linux::Contents::names));
+        NativeCode::mk(reads(Linux::Contents::names), passes_page(Linux::Contents::names), reads_code(Linux::Contents::names), λ p => Leaves(p, k), λ p found left disk _ number _ at _ most _ page _ fits => {
+            let v := (disk.thing, (number, (at, (most, (page, ())))));
+            // It has room, so it may ask.
+            have asked: LinuxCall::fetch(Linux::Contents::names).does()(v) = Some(LinuxCall::fetch(Linux::Contents::names).done()(v)) := map_eq(
+                λ b => match b {
+                    true => Some(LinuxCall::fetch(Linux::Contents::names).done()(v)),
+                    false => None,
+                },
+                _,
+                _,
+                leb_true(at.toNat() + most.toNat(), page.len(), fits),
+            );
+            returns_right(p, reads(Linux::Contents::names), reads_code(Linux::Contents::names), found, v, _, ⟨LinuxCall::fetch(Linux::Contents::names).done()(v), (given_returns(k, p, left, v, _, asked), routed(_, names_are(disk, number, at, most, page, fits)))⟩)
         })
     }
 
@@ -156,6 +190,8 @@ namespace Native {
     register native open::native;
 
     register native read_into::native;
+
+    register native names_into::native;
 
     register native close::native;
 }

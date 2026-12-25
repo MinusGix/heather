@@ -1,0 +1,392 @@
+// What `each_path` does with the files in a folder, and in the folders in it.
+//
+// `Paths::found` says what a program finds on its way: which files there are, and what is in them. It asks the disk, and there are no
+// outputs in it. `each_path::gives` says that the outputs get what belongs to these files, in this order, and nothing else.
+import self::blocks;
+import self::copy;
+import self::copy_lines;
+import self::each_file;
+import self::error;
+import self::files;
+import self::folder;
+import self::paths;
+import self::read;
+import self::text;
+import self::write;
+import std::core::bool;
+import std::core::option_result;
+import std::core::result;
+import std::data::list::flatten;
+import std::memory::vec::room;
+import std::num;
+import std::tactic::ground;
+import std::text::search;
+import std::word;
+
+// What a program finds at one path.
+struct Seen {
+    file: Found,
+    // It is the path of a folder, and has its turn once more as that. So nothing went wrong.
+    again: Bool,
+}
+
+// What a person is told about.
+fn Seen::told(self: Seen) → Found { if self.again { self.file with { trouble = None } } else { self.file } }
+
+fn Seen::is_whole(self: Seen) → Bool { self.told().is_whole() }
+
+fn files_of(seen: List<Seen>) → List<Found> { seen.map(λ s => s.file) }
+
+// Every file was read to its end, and every folder could be opened.
+fn all_read(seen: List<Seen>) → Bool { seen.map(Seen::told).all(λ file => file.is_whole()) }
+
+namespace Paths {
+    // What is at one path. A folder is a file without a text, and what is in it is added to the paths. So is a path that turns out
+    // to be the one of a folder.
+    fn look<R: Read, F: Read, D: Files<R> + Folders<F>>(self: &mut Paths, disk: &mut D, at, size: u64) → Seen {
+        if self.is_folder(at, size) {
+            let read := self.open(&mut disk, at, size);
+            return Seen { file: Found { name: self.path(at, size), text: b"", trouble: read.err() }, again: false };
+        }
+        let file := Files::find(&mut disk, self.path(at, size));
+        if let Some(why) := file.trouble {
+            if why.number = Error::is_folder.number {
+                self.add_again(at, size);
+                return Seen { file: file, again: true };
+            }
+        }
+        Seen { file: file, again: false }
+    }
+
+    // And at all of them, from place `at` on.
+    fn found<R: Read, F: Read, D: Files<R> + Folders<F>>(disk: D, paths: Paths, at: u64) → List<Seen>
+        decreases 18446744073709551616 - at.toNat()
+    {
+        if low: at < paths.bytes.len {
+            let size := paths.size_at(at);
+            have later := behind_later(paths, at, size, low);
+            let next := paths.behind(at, size);
+            let (file, (paths, disk)) := look(paths, disk, at, size);
+            [file, ..found(disk, paths, next)]
+        } else {
+            []
+        }
+    }
+}
+
+// A program that shows nothing of a file without a text.
+fn ShowsText(shown: Found → Text) → Sort {
+    ∀ name: Text, ∀ trouble: Option<Error>, shown(Found { name: name, text: b"", trouble: trouble }) = b""
+}
+
+namespace EachPath {
+    // What both outputs were given, as `EachFile::Gives` says it for files alone.
+    fn Gives<W: Write, E: Write>(
+        program: Text,
+        shown: Found → Text,
+        fine: Bool,
+        seen: List<Seen>,
+        was, now: (out: W, errors: E),
+        answer: Result<Bool, Error>,
+    ) → Sort {
+        let all := files_of(seen).flat_map(shown);
+        let said := seen.map(Seen::told).flat_map(λ file => file.complaint(program));
+        match answer {
+            Ok(whole) =>
+                Given(was.out, all, now.out, Ok(())) ∧ Given(was.errors, said, now.errors, Ok(())) ∧ whole = (fine && all_read(seen)),
+            Err(why) =>
+                Given(was.out, all, now.out, Err(why)) ∧ Began(was.errors, said, now.errors) ∨ Began(was.out, all, now.out) ∧ Given(was.errors, said, now.errors, Err(why)),
+        }
+    }
+
+    // One file, and then the others.
+    theorem next<W: Write, E: Write>(
+        { program: Text }, { shown: Found → Text }, { was, mid, now: (out: W, errors: E) }, { fine: Bool }, seen: Seen,
+        { rest: List<Seen> }, { answer: Result<Bool, Error> },
+        first: Given(was.out, shown(seen.file), mid.out, Ok(())),
+        said: Given(was.errors, seen.told().complaint(program), mid.errors, Ok(())),
+        later: Gives(program, shown, fine && seen.is_whole(), rest, mid, now, answer),
+    ): Gives(program, shown, fine, [seen, ..rest], was, now, answer) {
+        match answer {
+            Ok(_) => {
+                let ⟨a, b, c⟩ := later;
+                ⟨Given::then(first, a), Given::then(said, b), by rw(c, Bool::and_assoc)⟩
+            },
+            Err(_) => match later {
+                Inl(both) => Inl(⟨Given::then(first, both.left), Began::then(said, both.right)⟩),
+                Inr(both) => Inr(⟨Began::then(first, both.left), Given::then(said, both.right)⟩),
+            },
+        }
+    }
+
+    // What the outputs get for one path. An `Err` comes from one of them.
+    fn Tells<W: Write, E: Write>(
+        program: Text,
+        shown: Found → Text,
+        seen: Seen,
+        was, now: (out: W, errors: E),
+        answer: Result<Bool, Error>,
+    ) → Sort {
+        let said := seen.told().complaint(program);
+        match answer {
+            Ok(whole) =>
+                Given(was.out, shown(seen.file), now.out, Ok(())) ∧ Given(was.errors, said, now.errors, Ok(())) ∧ whole = seen.is_whole(),
+            Err(why) =>
+                Given(was.out, shown(seen.file), now.out, Err(why)) ∧ now.errors = was.errors ∨ Given(was.out, shown(seen.file), now.out, Ok(())) ∧ Given(was.errors, said, now.errors, Err(why)),
+        }
+    }
+
+    theorem complained<E: Write>(errors: E, program, name: Text, why: Error): {
+        let (answer, now) := complain(errors, program, name, why);
+        Given(errors, f"{program}: {name}: {why}\n", now, answer)
+    } {
+        Given::one(errors, f"{program}: {name}: {why}\n")
+    }
+
+    theorem visits_folder<R: Read, F: Read, D: Files<R> + Folders<F>, W: Write, E: Write>(
+        program: Text, shown: Found → Text,
+        shows: ShowsText(shown),
+        disk: D, paths: Paths, at, size: u64, out: W, errors: E,
+        folder: paths.is_folder(at, size),
+    ): {
+        let (seen, (paths', disk')) := Paths::look(paths, disk, at, size);
+        let (answer, (after, (disk, errors'))) := Paths::open_or_tell(paths, program, disk, at, size, errors);
+        Tells(program, shown, seen, (out: out, errors: errors), (out: out, errors: errors'), answer) ∧ match answer {
+            Ok(_) => after = paths' ∧ disk = disk',
+            Err(_) => Unit,
+        }
+    } {
+        rw(Paths::look, folder, Paths::open_or_tell);
+        match Paths::open(paths, disk, at, size) {
+            (Ok(_), (after, _)) => {
+                have quiet: Given(out, shown(Found { name: after.path(at, size), text: b"", trouble: None }), out, Ok(())) := {
+                    rw(shows(_, _));
+                    Given::nothing(out)
+                };
+                ⟨⟨quiet, Given::nothing(errors), Refl()⟩, ⟨Refl(), Refl()⟩⟩
+            },
+            (Err(why), (after, _)) => {
+                have quiet: Given(out, shown(Found { name: after.path(at, size), text: b"", trouble: Some(why) }), out, Ok(())) := {
+                    rw(shows(_, _));
+                    Given::nothing(out)
+                };
+                let name := after.path(at, size);
+                have said := complained(errors, program, name, why);
+                match complain(errors, program, name, why) {
+                    (Ok(_), _) => ⟨⟨quiet, said, Refl()⟩, ⟨Refl(), Refl()⟩⟩,
+                    (Err(_), _) => ⟨Inr(⟨quiet, said⟩), ()⟩,
+                }
+            },
+        }
+    }
+
+    // A file. `look` tells what is in it, and `each` what the program shows of that.
+    theorem visits_file<R: Read, F: Read, D: Files<R> + Folders<F>, W: Write, E: Write>(
+        program: Text, each: EachFile<R, D, W>,
+        shows: ShowsText(each.shown),
+        disk: D, paths: Paths, at, size: u64, out: W, errors: E,
+        no_folder: paths.is_folder(at, size) = false,
+    ): {
+        let (seen, (paths', disk')) := Paths::look(paths, disk, at, size);
+        let (said, (disk, out')) := each.run(disk, paths.path(at, size), out);
+        let (answer, (after, errors')) := Paths::done(paths, program, at, size, said, errors);
+        Tells(program, each.shown, seen, (out: out, errors: errors), (out: out', errors: errors'), answer) ∧ match answer {
+            Ok(_) => after = paths' ∧ disk = disk',
+            Err(_) => Unit,
+        }
+    } {
+        have tells := each.tells(disk, paths.path(at, size), out);
+        have named := Files::find_name(disk, paths.path(at, size));
+        let file := Files::find(disk, paths.path(at, size)).fst;
+        rw(Paths::look, no_folder, Paths::done);
+        match each.run(disk, paths.path(at, size), out) {
+            (Ok(_), (_, now)) => {
+                let ⟨⟨whole, printed⟩, same⟩ := tells;
+                have quiet: file.complaint(program) = b"" := by rw(Found::complaint, whole);
+                have is: file.is_whole() = true := by rw(Found::is_whole, whole);
+                have said: Given(errors, file.complaint(program), errors, Ok(())) := {
+                    rw(quiet);
+                    Given::nothing(errors)
+                };
+                rw(whole);
+                ⟨⟨printed, said, is.symm⟩, ⟨Refl(), same⟩⟩
+            },
+            (Err(CopyError::reading(why)), (_, now)) => {
+                let ⟨⟨broken, printed⟩, same⟩ := tells;
+                rw(broken);
+                if again: why.number = Error::is_folder.number {
+                    ⟨⟨printed, Given::nothing(errors), Refl()⟩, ⟨Refl(), same⟩⟩
+                } else {
+                    let name := paths.path(at, size);
+                    have said := complained(errors, program, name, why);
+                    have line: file.complaint(program) = f"{program}: {name}: {why}\n" :=
+                        by rw(Found::complaint, broken, named);
+                    have not_whole: file.is_whole() = false := by rw(Found::is_whole, broken);
+                    rw(-line) in said;
+                    match complain(errors, program, name, why) {
+                        (Ok(_), _) => ⟨⟨printed, said, not_whole.symm⟩, ⟨Refl(), same⟩⟩,
+                        (Err(_), _) => ⟨Inr(⟨printed, said⟩), ()⟩,
+                    }
+                }
+            },
+            (Err(CopyError::writing(why)), (_, now)) => {
+                match trouble: file.trouble {
+                    None => ⟨Inl(⟨tells.left, Refl()⟩), ()⟩,
+                    Some(number) => if number.number = Error::is_folder.number {
+                        ⟨Inl(⟨tells.left, Refl()⟩), ()⟩
+                    } else {
+                        ⟨Inl(⟨tells.left, Refl()⟩), ()⟩
+                    },
+                }
+            },
+        }
+    }
+
+    // Any path.
+    theorem visits<R: Read, F: Read, D: Files<R> + Folders<F>, W: Write, E: Write>(
+        program: Text, each: EachFile<R, D, W>,
+        shows: ShowsText(each.shown),
+        disk: D, paths: Paths, at, size: u64, out: W, errors: E,
+    ): {
+        let (seen, (paths', disk')) := Paths::look(paths, disk, at, size);
+        let (answer, (after, (disk, (out', errors')))) := Paths::visit(paths, program, each.run, disk, at, size, out, errors);
+        Tells(program, each.shown, seen, (out: out, errors: errors), (out: out', errors: errors'), answer) ∧ match answer {
+            Ok(_) => after = paths' ∧ disk = disk',
+            Err(_) => Unit,
+        }
+    } {
+        rw(Paths::visit);
+        if folder: paths.is_folder(at, size) {
+            visits_folder(program, each.shown, shows, disk, paths, at, size, out, errors, folder)
+        } else {
+            visits_file(program, each, shows, disk, paths, at, size, out, errors, folder)
+        }
+    }
+
+    // The loop when it is halfway. `fine` says whether all could be read until then.
+    fn from<R: Read, F: Read, D: Files<R> + Folders<F>, W: Write, E: Write>(
+        program: Text,
+        each: EachFile<R, D, W>,
+        fine: Bool,
+        disk: D,
+        paths: Paths,
+        at: u64,
+        out: W,
+        errors: E,
+    ) → Result<Bool, Error> × D × Paths × W × E {
+        match Loop::run(each_path::loop(program, each.run), (disk, (paths, (out, (errors, (fine, at)))))) {
+            Stay((disk, (paths, (out, (errors, (fine, _)))))) => (Ok(fine), (disk, (paths, (out, errors)))),
+            Leave(result) => result,
+        }
+    }
+
+    theorem done<R: Read, F: Read, D: Files<R> + Folders<F>, W: Write, E: Write>(
+        program: Text, each: EachFile<R, D, W>, fine: Bool, disk: D, paths: Paths, at: u64, out: W, errors: E,
+        end: ¬(at < paths.bytes.len),
+    ): from(program, each, fine, disk, paths, at, out, errors) = (Ok(fine), (disk, (paths, (out, errors)))) {
+        rw(from, each_path::loop_eq);
+        if low: at < paths.bytes.len { false_elim(end(low)) } else { Refl() }
+    }
+
+    theorem round<R: Read, F: Read, D: Files<R> + Folders<F>, W: Write, E: Write>(
+        program: Text, each: EachFile<R, D, W>, fine: Bool, disk: D, paths: Paths, at: u64, out: W, errors: E,
+        low: at < paths.bytes.len,
+    ): {
+        let size := paths.size_at(at);
+        let next := paths.behind(at, size);
+        from(program, each, fine, disk, paths, at, out, errors) = match Paths::visit(paths, program, each.run, disk, at, size, out, errors) {
+            (Ok(whole), (paths, (disk, (out, errors)))) =>
+                from(program, each, fine && whole, disk, paths, next, out, errors),
+            (Err(why), (paths, (disk, (out, errors)))) => (Err(why), (disk, (paths, (out, errors)))),
+        }
+    } {
+        rw(from, each_path::loop_eq);
+        if yes: at < paths.bytes.len {
+            match Paths::visit(paths, program, each.run, disk, at, paths.size_at(at), out, errors).fst {
+                Ok(_) => Refl(),
+                Err(_) => Refl(),
+            }
+        } else {
+            false_elim(yes(low))
+        }
+    }
+
+    // What the outputs get from place `at` on.
+    theorem gives_from<R: Read, F: Read, D: Files<R> + Folders<F>, W: Write, E: Write>(
+        program: Text, each: EachFile<R, D, W>,
+        shows: ShowsText(each.shown),
+        fine: Bool, disk: D, paths: Paths, at: u64, out: W, errors: E,
+    ): {
+        let files := Paths::found(disk, paths, at);
+        let (answer, (_, (_, (out', errors')))) := from(program, each, fine, disk, paths, at, out, errors);
+        Gives(program, each.shown, fine, files, (out: out, errors: errors), (out: out', errors: errors'), answer)
+    } decreases 18446744073709551616 - at.toNat() {
+        if low: at < paths.bytes.len {
+            let size := paths.size_at(at);
+            let next := paths.behind(at, size);
+            have later := Paths::behind_later(paths, at, size, low);
+            have visit := visits(program, each, shows, disk, paths, at, size, out, errors);
+            rw(round(program, each, fine, disk, paths, at, out, errors, low));
+            have files: Paths::found(disk, paths, at) = match Paths::look(paths, disk, at, size) {
+                (file, (paths, disk)) => [file, ..Paths::found(disk, paths, next)],
+            } := {
+                rw(Paths::found);
+                if yes: at < paths.bytes.len { Refl() } else { false_elim(yes(low)) }
+            };
+            rw(files);
+            let seen := Paths::look(paths, disk, at, size).fst;
+            match Paths::visit(paths, program, each.run, disk, at, size, out, errors) {
+                (Ok(whole), (after, (disk', (out', errors')))) => {
+                    let ⟨⟨shown, said, is⟩, ⟨same_paths, same_disk⟩⟩ := visit;
+                    EachPath::next(was = (out, errors), seen, shown, said, {
+                        rw(-is, -same_paths, -same_disk);
+                        gives_from(program, each, shows, fine && whole, disk', after, next, out', errors')
+                    })
+                },
+                (Err(why), (_, (_, (out', errors')))) => match visit.left {
+                    Inl(both) => {
+                        rw(both.right);
+                        Inl(⟨Given::stop(both.left, _), Began::all(Given::nothing(errors), _)⟩)
+                    },
+                    Inr(both) => Inr(⟨Began::all(both.left, _), Given::stop(both.right, _)⟩),
+                },
+            }
+        } else {
+            rw(done(program, each, fine, disk, paths, at, out, errors, low));
+            have none: Paths::found(disk, paths, at) = [] := {
+                rw(Paths::found);
+                if yes: at < paths.bytes.len { false_elim(low(yes)) } else { Refl() }
+            };
+            rw(none);
+            ⟨Given::nothing(out), Given::nothing(errors), by ground⟩
+        }
+    }
+}
+
+// **What the outputs were given:** what the program shows of each file, in the order in which it finds them, and a line for each that
+// broke off, and for each folder that can't be read.
+theorem each_path::gives<R: Read, F: Read, D: Files<R> + Folders<F>, W: Write, E: Write>(
+    program: Text, each: EachFile<R, D, W>,
+    shows: ShowsText(each.shown),
+    disk: D, paths: Paths, out: W, errors: E,
+): {
+    let was := (out, errors);
+    let files := Paths::found(disk, paths, 0);
+    let answer := each_path(program, each.run, &mut disk, &mut paths, &mut out, &mut errors);
+    EachPath::Gives(program, each.shown, true, files, was, (out, errors), answer)
+} {
+    EachPath::gives_from(program, each, shows, true, disk, paths, 0, out, errors)
+}
+
+theorem copying_files::shows<R: Read, D: Files<R>, W: Write>: ShowsText((copying_files<R, D, W>).shown) {
+    λ _ _ => Refl()
+}
+
+theorem copying_lines::shows<R: WholeLines, D: Files<R>, W: Write>(search: LineSearch, say: Text → Label):
+    ShowsText(copying_lines<R, D, W>(search, say).shown)
+{
+    λ _ trouble => match trouble {
+        None => Refl(),
+        Some(_) => Refl(),
+    }
+}

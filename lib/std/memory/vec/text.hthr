@@ -1,0 +1,148 @@
+// A part of a vector of bytes as a text.
+//
+// `all.text(from, size)` is a list like any other to a program and to its proofs. In a compiled program nobody makes that list: it
+// is asked for its length and for its bytes, and these are in the vector (lib/native/vec_text.hthr).
+import std::data::list::copied;
+import std::data::list::list;
+import std::data::list::window;
+import std::memory::rounds;
+import std::memory::vec::room;
+import std::num;
+import std::word;
+
+fn RoomVec::text(all: RoomVec<u8>, from, size: u64) → List<u8> { all.items().drop(from.toNat()).take(size.toNat()) }
+
+// How long it is, if the vector ends before that.
+fn RoomVec::text_size(all: RoomVec<u8>, from, size: u64) → u64 {
+    if from <= all.len { if size <= all.len - from { size } else { all.len - from } } else { 0 }
+}
+
+// The byte at `i`, and 0 behind the end.
+fn RoomVec::byte(all: RoomVec<u8>, i: u64) → u8 { if low: i < all.len { all[i] } else { 0 } }
+
+theorem take_past_end<A>(xs: List<A>, n: ℕ, enough: xs.len() <= n): xs.take(n) = xs {
+    match xs generalizing (n, enough) {
+        [] => by ground(List::take),
+        [x, ..xs] with (later) => match n {
+            0 => false_elim(by omega),
+            n + 1 => map_eq(λ rest => [x, ..rest], _, _, later(n, by omega)),
+        },
+    }
+}
+
+theorem text_len(all: RoomVec<u8>, from, size: u64):
+    RoomVec::text_size(all, from, size).toNat() = RoomVec::text(all, from, size).len()
+{
+    let rest := all.items().drop(from.toNat());
+    have rest_len: rest.len() = all.len.toNat() - from.toNat() := {
+        have long := len_is(all);
+        rw(len_drop(all.items(), from.toNat()), index_sub_is, -long);
+        Refl()
+    };
+    rw(RoomVec::text, RoomVec::text_size);
+    if inside: from <= all.len {
+        if all_there: size <= all.len - from {
+            len_take(rest, size.toNat(), by omega).symm
+        } else {
+            rw(take_past_end(rest, size.toNat(), by omega), rest_len);
+            by omega
+        }
+    } else {
+        rw(take_past_end(rest, size.toNat(), by omega), rest_len);
+        by omega
+    }
+}
+
+theorem text_get(
+    all: RoomVec<u8>, from, size, i: u64,
+    inside: i.toNat() < RoomVec::text(all, from, size).len(),
+): RoomVec::text(all, from, size).get(i.toNat()) = Some(RoomVec::byte(all, from + i)) {
+    have few := text_len(all, from, size);
+    have long := len_is(all);
+    let n := i.toNat();
+    have both: n < size.toNat() ∧ from.toNat() + n < all.len.toNat() := {
+        rw(RoomVec::text_size) in few;
+        if inside: from <= all.len {
+            if all_there: size <= all.len - from { ⟨by omega, by omega⟩ } else { ⟨by omega, by omega⟩ }
+        } else {
+            false_elim(by omega)
+        }
+    };
+    have place: (from + i).toNat() = from.toNat() + n := by omega;
+    have low: from + i < all.len := by omega;
+    rw(RoomVec::text, nth_of_take(all.items().drop(from.toNat()), size.toNat(), n, both.left), nth_from(all.items(), from.toNat(), n), -place, RoomVec::byte);
+    if yes: from + i < all.len { at_is(all, from + i, low) } else { false_elim(yes(low)) }
+}
+
+theorem text_at(
+    all: RoomVec<u8>, from, size, i: u64, n: ℕ, h: ∥n < RoomVec::text(all, from, size).len()∥,
+    p: i.toNat() = n,
+): at(RoomVec::text(all, from, size), n, h) = RoomVec::byte(all, from + i) {
+    have there := text_get(all, from, size, i, by omega);
+    rw(p) in there;
+    at_of_nth(_, n, h, _, there)
+}
+
+// # Copying it into a buffer
+
+fn RoomVec::copy_to(all: RoomVec<u8>, from, size: u64, page: &mut List<u8>) {
+    for i in all.text_size(from, size) {
+        if there: i.toNat() < page.len() {
+            page[i] := all.byte(from + i);
+        }
+    }
+}
+
+theorem copies_to(page: List<u8>, all: RoomVec<u8>, from, size: u64):
+    copy_over(page, all.text(from, size)) = all.copy_to(from, size, page)
+{
+    let t := all.text(from, size);
+    let n := all.text_size(from, size);
+    have long: n.toNat() = t.len() := text_len(all, from, size);
+    // After `i` bytes.
+    let So_far :=
+        λ(i: ℕ) (now: List<u8>) => now.len() = page.len() ∧ ∀ j: ℕ, j < page.len() → now.get(j) = if j < i { t.get(j) } else { page.get(j) };
+    have all_: So_far(n.toNat(), all.copy_to(from, size, page)) := Loop::words_rule(
+        RoomVec::copy_to::loop(all, from, size),
+        Refl(),
+        So_far,
+        λ i now low so_far => {
+            let ⟨same, each⟩ := so_far;
+            have here := text_get(all, from, size, i, by omega);
+            ⟨if there: i.toNat() < now.len() { len_put_at(now, i.toNat(), _, there).trans(same) } else { same }, λ j inside => if there: i.toNat() < now.len() {
+                if last: j = i.toNat() {
+                    rw(last, nth_put_at_same(now, i.toNat(), _, there), here);
+                    if yes: i.toNat() < Succ(i.toNat()) { Refl() } else { false_elim(by omega) }
+                } else {
+                    rw(nth_put_at_other(now, i.toNat(), _, there, j, last), each(j, inside));
+                    if before: j < i.toNat() {
+                        if yes: j < Succ(i.toNat()) { Refl() } else { false_elim(by omega) }
+                    } else {
+                        if yes: j < Succ(i.toNat()) { false_elim(by omega) } else { Refl() }
+                    }
+                }
+            } else {
+                rw(each(j, inside));
+                if before: j < i.toNat() {
+                    if yes: j < Succ(i.toNat()) { Refl() } else { false_elim(by omega) }
+                } else {
+                    false_elim(by omega)
+                }
+            }⟩
+        },
+        page,
+        ⟨Refl(), λ j _ => Refl()⟩,
+    );
+    ext_nth(copied(page, t), all.copy_to(from, size, page), (copied_length(page, t).trans(all_.left.symm)), λ j low => {
+        have inside: j < page.len() := {
+            have long := copied_length(page, t);
+            by omega
+        };
+        rw(all_.right(j, inside));
+        if some: j < n.toNat() {
+            copied_at(page, t, j, inside, by omega)
+        } else {
+            copied_past(page, t, j, by omega)
+        }
+    })
+}

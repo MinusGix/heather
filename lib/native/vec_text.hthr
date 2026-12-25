@@ -1,0 +1,123 @@
+// A part of a vector of bytes as a text, `all.text(from, size)`, in a program. No register holds such a text. A program can ask
+// how long it is and what stands at a place, so it can go through it with `for`, and it can copy it. That is enough to
+// open a file by a name that is in a vector, and to print it.
+import std::data::list::equal;
+import std::data::list::same_bytes;
+import std::memory::vec::room;
+import std::memory::vec::text;
+import std::world::disk;
+import std::world::each_file;
+import std::world::each_byte;
+import std::world::error;
+import std::world::in_bytes;
+import std::world::output;
+import std::world::paged;
+import std::world::write;
+import std::core::result;
+import std::word;
+import self::forms;
+import self::growing;
+import self::heap;
+import self::in_bytes;
+import self::native;
+import self::native::{ Native };
+import self::paged;
+import self::routines;
+import self::slots;
+
+register native text_len;
+
+// The same as a word of any size.
+theorem text_len_word(w: Native::Width, all: RoomVec<u8>, from, size: u64):
+    BitVec::ofNat(RoomVec::text(all, from, size).len(), n := Native::bits(w)) = RoomVec::text_size(all, from, size).resize(Native::bits(w))
+{
+    map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := Native::bits(w)), _, _, text_len(all, from, size).symm)
+}
+
+register native text_len_word;
+
+register native text_at;
+
+register native copies_to;
+
+// Byte by byte, each from a table that has all of them.
+theorem InBytes::writes_text<W: Write>(out: InBytes<W>, all: RoomVec<u8>, from, size: u64):
+    InBytes::write(out, RoomVec::text(all, from, size)) = InBytes::each(out, RoomVec::text(all, from, size))
+{
+    InBytes::each_is(out, RoomVec::text(all, from, size))
+}
+
+register native InBytes::writes_text;
+
+// # The routines
+
+// A routine takes a text by its place, so there is one more for each of these.
+fn StandardDisk::number_of_part(disk: &mut StandardDisk, all: RoomVec<u8>, from, size: u64) → Result<u64, Error> {
+    disk.number_of(all.text(from, size))
+}
+
+theorem StandardDisk::number_of_part_is(disk: StandardDisk, all: RoomVec<u8>, from, size: u64):
+    StandardDisk::number_of(disk, RoomVec::text(all, from, size)) = StandardDisk::number_of_part(disk, all, from, size)
+{
+    Refl()
+}
+
+fn StandardDisk::number_of_part::native → Native(StandardDisk::number_of_part) { by read }
+
+register native StandardDisk::number_of_part::native;
+
+register native StandardDisk::number_of_part_is;
+
+fn Output::fill_part(out: &mut Paged<Output>, all: RoomVec<u8>, from, size: u64) → Result<Unit, Error> {
+    out.write(all.text(from, size))
+}
+
+theorem Output::fill_part_is(out: Paged<Output>, all: RoomVec<u8>, from, size: u64):
+    Paged::write(out, RoomVec::text(all, from, size)) = Output::fill_part(out, all, from, size)
+{
+    Refl()
+}
+
+fn Output::fill_part::native → Native(Output::fill_part) { by read }
+
+register native Output::fill_part::native;
+
+register native Output::fill_part_is;
+
+fn Errors::complains_of_part(
+    errors: &mut InBytes<Errors>,
+    program: Text,
+    all: RoomVec<u8>,
+    from, size: u64,
+    why: Error,
+) → Result<Unit, Error> {
+    complain(&mut errors, program, all.text(from, size), why)
+}
+
+theorem Errors::complains_of_part_is(
+    errors: InBytes<Errors>, program: Text, all: RoomVec<u8>, from, size: u64, why: Error,
+):
+    complain(errors, program, RoomVec::text(all, from, size), why) = Errors::complains_of_part(errors, program, all, from, size, why)
+{
+    Refl()
+}
+
+fn Errors::complains_of_part::native → Native(Errors::complains_of_part) { by read }
+
+register native Errors::complains_of_part::native;
+
+register native Errors::complains_of_part_is;
+
+fn RoomVec::is_text(all: RoomVec<u8>, from, size: u64, t: List<u8>) → Bool { same_bytes(all.text(from, size), t) }
+
+theorem RoomVec::is_text_is(all: RoomVec<u8>, from, size: u64, t: List<u8>):
+    list_eq_bit(compares<u8>, RoomVec::text(all, from, size), t) = RoomVec::is_text(all, from, size, t)
+{
+    same_bytes_is(RoomVec::text(all, from, size), t)
+}
+
+fn RoomVec::is_text::native → Native(RoomVec::is_text) { by read }
+
+register native RoomVec::is_text::native;
+
+register native RoomVec::is_text_is;

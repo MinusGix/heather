@@ -270,8 +270,8 @@ namespace Native {
                         λ v h => (No(_, Refl()), (asked_more(k, a, Lent::input, v.fst, _, ask_more(v.fst, _), h.fst), (No(_, Refl()), ()))),
                     open =>
                         λ v h => either_since(k, a, LinuxCall::open.ways(), leb(4096, v.snd.fst.len()), LinuxCall::open.answered()(v), LinuxCall::open.refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
-                    fetch =>
-                        λ v h => either_since(k, a, LinuxCall::fetch.ways(), leb(3, v.snd.fst.toNat()), LinuxCall::fetch.answered()(v), LinuxCall::fetch.refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), (No(_, Refl()), ()))), (No(_, Refl()), (h.fst, (No(_, Refl()), ())))),
+                    fetch(what) =>
+                        λ v h => either_since(k, a, LinuxCall::fetch(what).ways(), leb(3, v.snd.fst.toNat()), LinuxCall::fetch(what).answered()(v), LinuxCall::fetch(what).refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), (No(_, Refl()), ()))), (No(_, Refl()), (h.fst, (No(_, Refl()), ())))),
                     close =>
                         λ v h => either_since(k, a, LinuxCall::close.ways(), leb(3, v.snd.fst.toNat()), LinuxCall::close.answered()(v), LinuxCall::close.refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
                     more =>

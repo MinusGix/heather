@@ -72,8 +72,8 @@ namespace Native {
         // The file whose name is in this page, to read it
         open,
         // Some bytes of a file that was opened, into a part of a buffer. First the number of the file, then where
-        // in the buffer they go and how many may come
-        fetch,
+        // in the buffer they go and how many may come. The same for the names in a folder.
+        fetch(what: Linux::Contents),
         close,
         // More memory, behind what the program has
         more,
@@ -104,7 +104,10 @@ namespace Native {
                 write(to) => to.file(),
                 receive => 3,
                 open => 5,
-                fetch => 6,
+                fetch(what) => match what {
+                    Linux::Contents::data => 6,
+                    Linux::Contents::names => 9,
+                },
                 close => 7,
                 more => 8,
             }
@@ -115,7 +118,7 @@ namespace Native {
                 write(to) => [Ty::thing(to.lent()), Ty::buffer(Width::w8)],
                 receive => [Ty::thing(Lent::input), Ty::buffer(Width::w8)],
                 open => [Ty::thing(Lent::disk), Ty::buffer(Width::w8)],
-                fetch =>
+                fetch(_) =>
                     [Ty::thing(Lent::disk), Ty::word(Width::w64), Ty::word(Width::w64), Ty::word(Width::w64), Ty::buffer(Width::w8)],
                 close => [Ty::thing(Lent::disk), Ty::word(Width::w64)],
                 more => [Ty::thing(Lent::memory), Ty::word(Width::w64), Ty::word(Width::w64)],
@@ -128,7 +131,7 @@ namespace Native {
                 write(to) => [[Ty::word(Width::w64), Ty::thing(to.lent())]],
                 receive => [[Ty::word(Width::w64), Ty::thing(Lent::input), Ty::buffer(Width::w8)]],
                 open => [[Ty::word(Width::w64), Ty::thing(Lent::disk)]],
-                fetch => [[Ty::word(Width::w64), Ty::thing(Lent::disk), Ty::buffer(Width::w8)]],
+                fetch(_) => [[Ty::word(Width::w64), Ty::thing(Lent::disk), Ty::buffer(Width::w8)]],
                 close => [[Ty::word(Width::w64), Ty::thing(Lent::disk)]],
                 more => [[Ty::word(Width::w64), Ty::thing(Lent::memory)]],
             }
@@ -140,7 +143,7 @@ namespace Native {
                 write(to) => λ v => Linux::Request::write(BitVec::ofNat(to.file()), v.snd.fst),
                 receive => λ v => Linux::Request::read(BitVec::ofNat(0), v.snd.fst.len()),
                 open => λ v => Linux::Request::open(Linux::name_in(v.snd.fst)),
-                fetch => λ v => Linux::Request::read(v.snd.fst, v.snd.snd.snd.fst.toNat()),
+                fetch(what) => λ v => what.request(v.snd.fst, v.snd.snd.snd.fst.toNat()),
                 close => λ v => Linux::Request::close(v.snd.fst),
                 more => λ v => Linux::Request::memory(v.snd.fst, v.snd.snd.fst.toNat()),
             }
@@ -156,7 +159,7 @@ namespace Native {
                 write(_) => λ _ => true,
                 receive => λ _ => true,
                 open => λ v => leb(4096, v.snd.fst.len()),
-                fetch => λ v => leb(3, v.snd.fst.toNat()),
+                fetch(_) => λ v => leb(3, v.snd.fst.toNat()),
                 close => λ v => leb(3, v.snd.fst.toNat()),
                 more => λ _ => true,
             }
@@ -171,7 +174,7 @@ namespace Native {
                 write(_) => λ v => Inl((wrong, (v.fst, ()))),
                 receive => λ v => Inl((wrong, (v.fst, (v.snd.fst, ())))),
                 open => λ v => Inl((wrong, (v.fst, ()))),
-                fetch => λ v => Inl((wrong, (v.fst, (v.snd.snd.snd.snd.fst, ())))),
+                fetch(_) => λ v => Inl((wrong, (v.fst, (v.snd.snd.snd.snd.fst, ())))),
                 close => λ v => Inl((wrong, (v.fst, ()))),
                 more => λ v => Inl((wrong, (v.fst, ()))),
             }
@@ -191,8 +194,8 @@ namespace Native {
                     let got := Thing::ask(v.fst, LinuxCall::open.request()(v));
                     Inl((got.fst.word, (got.snd, ())))
                 },
-                fetch => λ v => {
-                    let got := Thing::ask(v.fst, LinuxCall::fetch.request()(v));
+                fetch(what) => λ v => {
+                    let got := Thing::ask(v.fst, LinuxCall::fetch(what).request()(v));
                     Inl((got.fst.word, (got.snd, (Linux::in_part(v.snd.snd.snd.snd.fst, v.snd.snd.fst.toNat(), v.snd.snd.snd.fst.toNat(), got.fst.bytes), ()))))
                 },
                 close => λ v => {
@@ -219,7 +222,7 @@ namespace Native {
                 write(_) => λ _ => true,
                 receive => λ _ => true,
                 open => λ _ => true,
-                fetch => λ v => leb(v.snd.snd.fst.toNat() + v.snd.snd.snd.fst.toNat(), v.snd.snd.snd.snd.fst.len()),
+                fetch(_) => λ v => leb(v.snd.snd.fst.toNat() + v.snd.snd.snd.fst.toNat(), v.snd.snd.snd.snd.fst.len()),
                 close => λ _ => true,
                 more => λ v => comes_next(v.fst, v.snd.fst, v.snd.snd.fst),
             }
@@ -256,9 +259,10 @@ namespace Native {
                 3 => Some(Given::asks(LinuxCall::receive)),
                 4 => Some(Given::copy),
                 5 => Some(Given::asks(LinuxCall::open)),
-                6 => Some(Given::asks(LinuxCall::fetch)),
+                6 => Some(Given::asks(LinuxCall::fetch(Linux::Contents::data))),
                 7 => Some(Given::asks(LinuxCall::close)),
                 8 => Some(Given::asks(LinuxCall::more)),
+                9 => Some(Given::asks(LinuxCall::fetch(Linux::Contents::names))),
                 _ => None,
             }
         }
@@ -270,7 +274,10 @@ namespace Native {
                     LinuxCall::write(_) => b"Native::Given::write",
                     LinuxCall::receive => b"Native::Given::read",
                     LinuxCall::open => b"Native::Given::open",
-                    LinuxCall::fetch => b"Native::Given::read_file",
+                    LinuxCall::fetch(what) => match what {
+                        Linux::Contents::data => b"Native::Given::read_file",
+                        Linux::Contents::names => b"Native::Given::read_folder",
+                    },
                     LinuxCall::close => b"Native::Given::close",
                     LinuxCall::more => b"Native::Given::memory",
                 },
@@ -295,7 +302,7 @@ namespace Native {
 
         // All of them.
         fn all → List<Given> {
-            [Given::asks(LinuxCall::write(Sink::output)), Given::asks(LinuxCall::write(Sink::errors)), Given::asks(LinuxCall::receive), Given::copy, Given::asks(LinuxCall::open), Given::asks(LinuxCall::fetch), Given::asks(LinuxCall::close), Given::asks(LinuxCall::more)]
+            [Given::asks(LinuxCall::write(Sink::output)), Given::asks(LinuxCall::write(Sink::errors)), Given::asks(LinuxCall::receive), Given::copy, Given::asks(LinuxCall::open), Given::asks(LinuxCall::fetch(Linux::Contents::data)), Given::asks(LinuxCall::close), Given::asks(LinuxCall::more), Given::asks(LinuxCall::fetch(Linux::Contents::names))]
         }
 
         fn params(c: Given) → List<Ty> {
@@ -334,8 +341,9 @@ namespace Native {
             P: Given → Sort(u),
             output: P(Given::asks(LinuxCall::write(Sink::output))),
             errors: P(Given::asks(LinuxCall::write(Sink::errors))), receive_: P(Given::asks(LinuxCall::receive)),
-            copy_: P(Given::copy), open_: P(Given::asks(LinuxCall::open)), fetch_: P(Given::asks(LinuxCall::fetch)),
-            close_: P(Given::asks(LinuxCall::close)), more_: P(Given::asks(LinuxCall::more)),
+            copy_: P(Given::copy), open_: P(Given::asks(LinuxCall::open)),
+            fetch_: P(Given::asks(LinuxCall::fetch(Linux::Contents::data))), close_: P(Given::asks(LinuxCall::close)),
+            more_: P(Given::asks(LinuxCall::more)), names_: P(Given::asks(LinuxCall::fetch(Linux::Contents::names))),
             c: Given,
         ): P(c) {
             match c {
@@ -346,7 +354,10 @@ namespace Native {
                     },
                     LinuxCall::receive => receive_,
                     LinuxCall::open => open_,
-                    LinuxCall::fetch => fetch_,
+                    LinuxCall::fetch(what) => match what {
+                        Linux::Contents::data => fetch_,
+                        Linux::Contents::names => names_,
+                    },
                     LinuxCall::close => close_,
                     LinuxCall::more => more_,
                 },
@@ -402,7 +413,7 @@ namespace Native {
 
     // Each of them is what its own routine does.
     theorem given_self(c: Given): given(c.routine()) = Some(c.does()) {
-        Given::each(λ c => given(c.routine()) = Some(c.does()), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
+        Given::each(λ c => given(c.routine()) = Some(c.does()), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
     }
 
     // ## Which one it is
@@ -444,6 +455,7 @@ namespace Native {
             6 => mapped(λ(o: Option<Given>) => if_meant(o, c).name(), h),
             7 => mapped(λ(o: Option<Given>) => if_meant(o, c).name(), h),
             8 => mapped(λ(o: Option<Given>) => if_meant(o, c).name(), h),
+            9 => mapped(λ(o: Option<Given>) => if_meant(o, c).name(), h),
             _ => Option::none_ne_some(c, h)(_),
         }
     }

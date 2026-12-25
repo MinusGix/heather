@@ -97,11 +97,11 @@ namespace Native {
 
             // # The step was made
 
-            // A number that asks the world outside is one of eight, and no routine here has one of these.
+            // A number that asks the world outside is one of nine, and no routine here has one of these.
             theorem outside_of(
                 plans: InHeap::Plans, q: Program,
-                one: plans(1) = None ∧ plans(2) = None ∧ plans(3) = None ∧ plans(4) = None ∧ plans(5) = None ∧ plans(6) = None ∧ plans(7) = None ∧ plans(8) = None,
-                none: ∀ us: List<Ty>, ∀ ws: Ways, q(Native::Routine::mk(1, us, ws)) = None ∧ q(Native::Routine::mk(2, us, ws)) = None ∧ q(Native::Routine::mk(3, us, ws)) = None ∧ q(Native::Routine::mk(4, us, ws)) = None ∧ q(Native::Routine::mk(5, us, ws)) = None ∧ q(Native::Routine::mk(6, us, ws)) = None ∧ q(Native::Routine::mk(7, us, ws)) = None ∧ q(Native::Routine::mk(8, us, ws)) = None,
+                one: plans(1) = None ∧ plans(2) = None ∧ plans(3) = None ∧ plans(4) = None ∧ plans(5) = None ∧ plans(6) = None ∧ plans(7) = None ∧ plans(8) = None ∧ plans(9) = None,
+                none: ∀ us: List<Ty>, ∀ ws: Ways, q(Native::Routine::mk(1, us, ws)) = None ∧ q(Native::Routine::mk(2, us, ws)) = None ∧ q(Native::Routine::mk(3, us, ws)) = None ∧ q(Native::Routine::mk(4, us, ws)) = None ∧ q(Native::Routine::mk(5, us, ws)) = None ∧ q(Native::Routine::mk(6, us, ws)) = None ∧ q(Native::Routine::mk(7, us, ws)) = None ∧ q(Native::Routine::mk(8, us, ws)) = None ∧ q(Native::Routine::mk(9, us, ws)) = None,
             ): (f: Native::Routine) → given(f).IsSome() → (plans(f.name) = None) × (q(f) = None) {
                 λ f => match f {
                     mk(n, us, ws) => match n {
@@ -116,8 +116,10 @@ namespace Native {
                         7 =>
                             λ _ => (one.right.right.right.right.right.right.left, none(us, ws).right.right.right.right.right.right.left),
                         8 =>
-                            λ _ => (one.right.right.right.right.right.right.right, none(us, ws).right.right.right.right.right.right.right),
-                        _ + 9 => λ no => false_elim(no),
+                            λ _ => (one.right.right.right.right.right.right.right.left, none(us, ws).right.right.right.right.right.right.right.left),
+                        9 =>
+                            λ _ => (one.right.right.right.right.right.right.right.right, none(us, ws).right.right.right.right.right.right.right.right),
+                        _ + 10 => λ no => false_elim(no),
                     },
                 }
             }
@@ -177,7 +179,7 @@ namespace Native {
             }
 
             fn step_parts → InHeap::Step_of(H_, before(parts), after(parts), plans) {
-                InHeap::Step_of::mk(each_part, λ f _ some => outside_of(plans, after(parts), ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans(parts, Refl()))
+                InHeap::Step_of::mk(each_part, λ f _ some => outside_of(plans, after(parts), ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans(parts, Refl()))
             }
 
             // # What the statement says of them
@@ -264,7 +266,7 @@ namespace Native {
             }
 
             fn step_printing → InHeap::Step_of(H_, before2, after2, plans2) {
-                InHeap::Step_of::mk(each_part2, λ f _ some => outside_of(plans2, after2, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans2)
+                InHeap::Step_of::mk(each_part2, λ f _ some => outside_of(plans2, after2, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans2)
             }
 
             // The primes below 12. What the program returns is its output, with what it has printed.

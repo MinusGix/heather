@@ -1080,6 +1080,15 @@ It is a name like any other, and in the proofs it is the field `failed` of `Prog
 - **A line about a file that can't be read, `hgrep: missing: no such file`, needs no place for the text.** `heather build` lends such a `main` an output for errors that gets a text byte by byte, [`InBytes`](../../lib/std/world/in_bytes.hthr). There, to write two joined texts is to write one and then the other, call for call. It's slow, and for a line about an error that's fine.
 - **What it prints waits in a page:** 127 calls of Linux for 3 MB, and 6,396 without.
 
+### What is in a folder
+
+`disk.open_folder(name)` gives an input, as `disk.open(name)` does, and it is closed the same way. What comes out of it is a text, too: a row of entries, as Linux writes them. `entries(piece)` goes through that ([folder.hthr](../../lib/std/world/folder.hthr)), and [`ls`](../../examples/world/ls.hthr) prints the names.
+
+- **For a program the call is `read` with another number** (`getdents64`, 217 in place of 0): Linux puts what it has into a buffer and says how many bytes that are. So the compiler's `LinuxCall::fetch` says *what* it fetches, `Contents::data` or `Contents::names`, and one proof covers both, from the registers to the bytes in memory.
+- **Signals, errors and the end are those of any input.** `Receive<OpenedFolder>` is all that a folder says about itself.
+- **`.` and `..` are among the names.** A program that leaves out hidden names leaves them out, too: `entry.is_hidden()`.
+- **Folders in folders** need a place for the paths that still wait. That is a vector of texts, and a compiled program can only have vectors of `u64` so far.
+
 ### The page in front of the output
 
 `fn main(out: &mut impl Write)` gets one, and nothing in the program says so. `heather build` empties it at the end.

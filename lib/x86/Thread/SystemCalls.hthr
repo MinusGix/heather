@@ -110,6 +110,54 @@ namespace Linux {
         map_eq(λ(x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, r.number).trans(map_eq(λ(x: Bits(64)) => Request::read(x, v.gpr.rdx.toNat()), _, _, r.file).trans(map_eq(Request::read(file), _, _, r.size)))
     }
 
+    // # What comes out of a file or a folder
+
+    fn Service::fetches(what: Contents) → Service {
+        Service(number = what.number(), looks = [], fills = Fills::counted(Gpr::rsi, Gpr::rdx), returns = true)
+    }
+
+    // A thread that asks for it. For the bytes of a file that is `Reading`.
+    record Fetching(what: Contents, own: Rights, v: View, file: Bits(64), room: ℕ) {
+        here: SysCall::Here(own, v),
+        number: v.gpr.rax = bv(what.number(), 64),
+        file: v.gpr.rdi = file,
+        size: v.gpr.rdx.toNat() = room,
+        mine: own.Writes(Range(start = v.gpr.rsi, size = room)),
+    }
+
+    theorem Contents::listed(what: Contents): service(bv(what.number(), 64)) = Some(Service::fetches(what)) {
+        match what {
+            data => Refl(),
+            names => Refl(),
+        }
+    }
+
+    fn Fetching::asks(
+        { what: Contents },
+        { own: Rights },
+        { v: View },
+        { file: Bits(64) },
+        { room: ℕ },
+        r: Fetching(what, own, v, file, room),
+    ) → Asks(own, v) {
+        have listed: service(v.gpr.rax) = Some(Service::fetches(what)) :=
+            eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::fetches(what)), r.number, what.listed);
+        have mine: own.Writes(Range(start = v.gpr.rsi, size = v.gpr.rdx.toNat())) :=
+            eq_subst_l(λ(size: ℕ) => own.Writes(Range(start = v.gpr.rsi, size = size)), r.size, r.mine);
+        Asks(here = r.here, known = Known(call = Service::fetches(what), listed = listed, room = λ la covers => mine(la, le_of_leb(_, _, covers)), meant = ()), texts = ())
+    }
+
+    theorem Fetching::is(
+        { what: Contents }, { own: Rights }, { v: View }, { file: Bits(64) }, { room: ℕ },
+        r: Fetching(what, own, v, file, room),
+    ): request(v) = what.request(file, room) {
+        have so: asked(bv(what.number(), 64), Fills::word(v.gpr), v.mem) = what.request(v.gpr.rdi, v.gpr.rdx.toNat()) := match what {
+            data => Refl(),
+            names => Refl(),
+        };
+        map_eq(λ(x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, r.number).trans(so).trans(map_eq(λ(x: Bits(64)) => what.request(x, v.gpr.rdx.toNat()), _, _, r.file).trans(map_eq(λ(n: ℕ) => what.request(file, n), _, _, r.size)))
+    }
+
     fn firsts(bytes: List<Byte>, n: ℕ) → List<Byte> {
         match n generalizing (bytes) {
             0 => [],
@@ -536,6 +584,18 @@ namespace Proceeds {
         next: (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::Request::read(file, room)), Linux::behind(v, Linux::Service::read, a, u)),
     ): Proceeds(own, Q, Stopped, o, v) {
         call(r.asks(), Linux::Request::read(file, room), Linux::Reading::is(r), about, waits, λ _ a rest is _ => next(a, rest, is))
+    }
+
+    theorem fetches(
+        { what: Linux::Contents }, { own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World },
+        { v: View }, { file: Bits(64) }, { room: ℕ },
+        r: Linux::Fetching(what, own, v, file, room),
+        { i: About },
+        about: o.numbers.about(what.request(file, room)) = i,
+        waits: o.thing(i).answers = [] → Stopped(o.ask(i, what.request(file, room))),
+        next: (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, what.request(file, room)), Linux::behind(v, Linux::Service::fetches(what), a, u)),
+    ): Proceeds(own, Q, Stopped, o, v) {
+        call(r.asks(), what.request(file, room), Linux::Fetching::is(r), about, waits, λ _ a rest is _ => next(a, rest, is))
     }
 
     // The last call. Nothing comes after it.

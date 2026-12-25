@@ -136,6 +136,7 @@ namespace Numbers {
         match r {
             write(x, _) => of(x),
             read(x, _) => of(x),
+            names(x, _) => of(x),
             close(x) => of(x),
             open(_) => About::disk,
             time(_) => About::clock,

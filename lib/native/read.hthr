@@ -318,22 +318,22 @@ namespace Native {
     }
 
     // Asked or not, the buffer is as long as before. The bytes go into a part that it has.
-    theorem small_fetched(v: Vals(LinuxCall::fetch.params())):
-        small_all(LinuxCall::fetch.params())(v)
-            → if_answered(small_left(LinuxCall::fetch.ways()), LinuxCall::fetch.does()(v))
+    theorem small_fetched(what: Linux::Contents, v: Vals(LinuxCall::fetch(what).params())):
+        small_all(LinuxCall::fetch(what).params())(v)
+            → if_answered(small_left(LinuxCall::fetch(what).ways()), LinuxCall::fetch(what).does()(v))
     {
         λ h => {
             let page := v.snd.snd.snd.snd.fst;
-            let ways := LinuxCall::fetch.ways();
+            let ways := LinuxCall::fetch(what).ways();
             have long := h.snd.snd.snd.snd.fst;
-            have asked: LinuxCall::fetch.duty()(v) = true → small_left(ways)(LinuxCall::fetch.answered()(v)) :=
+            have asked: LinuxCall::fetch(what).duty()(v) = true → small_left(ways)(LinuxCall::fetch(what).answered()(v)) :=
                 λ fits => ((), ((), (along(λ(n: ℕ) => n < pow(2, 64), Linux::in_part_length(page, _, _, _, le_of_leb(_, _, fits)).symm, long), ())));
-            have done: LinuxCall::fetch.duty()(v) = true → small_left(ways)(LinuxCall::fetch.done()(v)) := λ fits => match LinuxCall::fetch.allowed()(v) {
+            have done: LinuxCall::fetch(what).duty()(v) = true → small_left(ways)(LinuxCall::fetch(what).done()(v)) := λ fits => match LinuxCall::fetch(what).allowed()(v) {
                 true => asked(fits),
                 false => ((), ((), (long, ()))),
             };
-            have both: (b: Bool) → LinuxCall::fetch.duty()(v) = b → if_answered(small_left(ways), match b {
-                true => Some(LinuxCall::fetch.done()(v)),
+            have both: (b: Bool) → LinuxCall::fetch(what).duty()(v) = b → if_answered(small_left(ways), match b {
+                true => Some(LinuxCall::fetch(what).done()(v)),
                 false => None,
             }) := λ b => match b {
                 true => done,
@@ -373,7 +373,7 @@ namespace Native {
                         LinuxCall::receive => λ v => small_received(v),
                         LinuxCall::open =>
                             λ v _ => small_word(LinuxCall::open, LinuxCall::open.allowed()(v), _, _, ((), ((), ())), ((), ((), ()))),
-                        LinuxCall::fetch => λ v => small_fetched(v),
+                        LinuxCall::fetch(what) => λ v => small_fetched(what, v),
                         LinuxCall::close =>
                             λ v _ => small_word(LinuxCall::close, LinuxCall::close.allowed()(v), _, _, ((), ((), ())), ((), ((), ()))),
                         LinuxCall::more => λ v _ => small_grown(v.fst, v.snd.fst, v.snd.snd.fst, _, _),

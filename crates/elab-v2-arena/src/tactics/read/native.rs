@@ -60,6 +60,44 @@ impl Reader<'_, '_, '_> {
         self.t.copy(ty)
     }
 
+    /// Whether `x` is a text that has a length and bytes, but no place in the memory, or a struct with such a field.
+    pub(super) fn placeless(&mut self, x: Local, ty: Local, line: &mut Line) -> Result<bool> {
+        let x = self.t.without_name(x)?;
+        if let Some(kind) = self.machine(ty)? {
+            if !matches!(kind, Ty::Buffer(_)) { return Ok(false) }
+            let list = self.t.whnf(ty)?;
+            let item = self.t.el.a.head_args(list).1[0];
+            if !self.has_length(item, x)? { return Ok(false) }
+            let before = self.before(line);
+            return match self.value(&self.t.exp(x), ty, line) {
+                Ok(_) => Ok(false),
+                Err(e) if !e.resource => { self.take_back(before, line); Ok(true) }
+                Err(e) => Err(e),
+            }
+        }
+        // The fields are only looked at if they are written there.
+        let N::Global(c, _) = self.t.el.a.head_args(x).0 else { return Ok(false) };
+        let Some(family) = self.t.el.module.built_by(c) else { return Ok(false) };
+        let args = self.t.el.a.head_args(x).1;
+        let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+        for (i, (_, ty)) in self.fields(ty, x)?.unwrap_or_default().into_iter().enumerate() {
+            if let Some(&y) = args.get(params + i) && self.placeless(y, ty, line)? { return Ok(true) }
+        }
+        Ok(false)
+    }
+
+    /// Whether this is so of an argument of a call.
+    pub(super) fn lacks_place(&mut self, id: u32, e: &Exp, line: &mut Line) -> Result<bool> {
+        let mut ty = self.type_of(id)?;
+        for x in e.args.iter().rev() {
+            let N::Pi(a, b) = self.t.whnf(ty).map(|ty| self.t.el.a.get(ty))? else { break };
+            let y = self.t.term(x)?;
+            if self.placeless(y, a, line)? { return Ok(true) }
+            ty = self.t.sub(b, y)?;
+        }
+        Ok(false)
+    }
+
     /// Refuse a function that is only for proofs.
     pub(super) fn not_spec(&mut self, id: u32) -> Result<()> {
         if !self.t.el.module.registrations.spec.contains(&id) { return Ok(()) }
