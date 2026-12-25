@@ -1,0 +1,366 @@
+// A pattern as a grep knows it: a `Regex`, and `^`, `$` and `\b`, which look at both sides of a place.
+import self::table;
+import std::core::relation::transition;
+import std::data::list::mem;
+import std::tactic::ground;
+
+// # What it means
+// What stands beside a place in a line.
+inductive Side {
+    Nothing,
+    Word,
+    Other
+}
+
+// `^`, `$`, `\b` and `\B`.
+inductive Anchor {
+    Start,
+    End,
+    WordEdge,
+    NoWordEdge
+}
+
+inductive Pattern {
+    Plain(r: Regex),
+    At(a: Anchor),
+    Seq(p, q: Pattern),
+    Alt(p, q: Pattern),
+    Star(p: Pattern)
+}
+
+// A place in a line. What is behind it is read backwards, so the nearest letter comes first on both sides.
+struct Place {
+    behind: List<ℕ>,
+    ahead: List<ℕ>
+}
+
+fn first(w: List<ℕ>) → Option<ℕ> {
+    match w {
+        [] => None,
+        [c, .._] => Some(c),
+    }
+}
+
+namespace Place {
+    // The place after the next letter.
+    fn after(a: Place) → Place {
+        match a.ahead {
+            [] => a,
+            [c, ..rest] => Place { behind: [c, ..a.behind], ahead: rest },
+        }
+    }
+
+    // From `a` over the letters of `w` to `b`.
+    fn Over(a: Place, w: List<ℕ>, b: Place) → Type { a.ahead = w ++ b.ahead ∧ b.behind = rev(w) ++ a.behind }
+
+    // The line that the place is in.
+    fn line(a: Place) → List<ℕ> { rev(a.behind) ++ a.ahead }
+
+    // The same place of the line that is read backwards.
+    fn turned(a: Place) → Place { Place { behind: a.ahead, ahead: a.behind } }
+}
+
+// The letters of a word: `0-9`, `A-Z`, `_` and `a-z`, for those who read ASCII. `\b` and `\w` ask here.
+fn word_letters → List<(lo: ℕ, hi: ℕ)> { [(48, 57), (65, 90), (95, 95), (97, 122)] }
+
+namespace Side {
+    fn of(c: ℕ) → Side { if word_letters().any(λ r => r.lo <= c && c <= r.hi) { Word } else { Other } }
+
+    fn is_word(s: Side) → Bool {
+        match s {
+            Word => true,
+            _ => false,
+        }
+    }
+
+    // The side that `c` is on, if there is a letter.
+    fn seen(c: Option<ℕ>) → Side {
+        match c {
+            None => Nothing,
+            Some(c) => of(c),
+        }
+    }
+}
+
+generate decidable_eq(Side);
+
+generate decidable_eq(Anchor);
+
+namespace Place {
+    // The nearest letter on each side.
+    fn side(a: Place) → Side { Side::seen(first(a.behind)) }
+
+    fn letter(a: Place) → Option<ℕ> { first(a.ahead) }
+}
+
+fn Anchor::holds(a: Anchor, behind, ahead: Side) → Bool {
+    match a {
+        Start => behind == Side::Nothing,
+        End => ahead == Side::Nothing,
+        WordEdge => behind.is_word() != ahead.is_word(),
+        NoWordEdge => behind.is_word() == ahead.is_word(),
+    }
+}
+
+namespace Pattern {
+    // `p` goes from one place to another. An anchor doesn't move.
+    fn Goes(p: Pattern) → Place → Place → Type {
+        match p {
+            Plain(r) => λ a b => ∃ w: List<ℕ>, a.Over(w, b) ∧ r.Denotes(w),
+            At(anchor) => λ a b => a = b ∧ anchor.holds(a.side(), Side::seen(a.letter())),
+            Seq(p, q) => λ a b => ∃ m: Place, p.Goes(a, m) ∧ q.Goes(m, b),
+            Alt(p, q) => λ a b => p.Goes(a, b) ∨ q.Goes(a, b),
+            Star(p) => λ a b => std::core::relation::transition::Star(p.Goes, a, b),
+        }
+    }
+
+    // Whether there is a way that stays, with `ahead` as the next letter.
+    fn stays(p: Pattern, behind: Side, ahead: Option<ℕ>) → Bool {
+        match p {
+            Plain(r) => r.nullable(),
+            At(anchor) => anchor.holds(behind, Side::seen(ahead)),
+            Seq(p, q) => p.stays(behind, ahead) && q.stays(behind, ahead),
+            Alt(p, q) => p.stays(behind, ahead) || q.stays(behind, ahead),
+            Star(_) => true,
+        }
+    }
+
+    // One after the other. Two plain ones are one, so a pattern without anchors stays plain.
+    fn seq(p, q: Pattern) → Pattern {
+        match p {
+            Plain(r) => if r = Regex::Eps { q } else {
+                match q {
+                    Plain(s) => Plain(r.seq(s)),
+                    _ => Seq(p, q),
+                }
+            },
+            _ => Seq(p, q),
+        }
+    }
+
+    // What can be left of `p` once it has read the next letter.
+    fn next(p: Pattern, behind: Side, ahead: Option<ℕ>) → List<Pattern> {
+        match p {
+            Plain(r) => match ahead {
+                None => [],
+                Some(c) => if r.deriv_simp(c) = Regex::NoMatch { [] } else { [Plain(r.deriv_simp(c))] },
+            },
+            At(_) => [],
+            Seq(p, q) => map(p.next(behind, ahead), λ x => x.seq(q)) ++ (if p.stays(behind, ahead) { q.next(behind, ahead) } else { [] }),
+            Alt(p, q) => p.next(behind, ahead) ++ q.next(behind, ahead),
+            Star(p) => map(p.next(behind, ahead), λ x => x.seq(Star(p))),
+        }
+    }
+
+    theorem over_none({ a, b: Place }, h: a.Over([], b)): b = a {
+        match a generalizing (h) {
+            Place { behind, ahead } => match b generalizing (h) {
+                Place { behind, ahead } => by ground(h, Place::Over, rev),
+            },
+        }
+    }
+
+    theorem over_both({ a, m, b: Place }, { u, v: List<ℕ> }, f: a.Over(u, m), g: m.Over(v, b)): a.Over(u ++ v, b) {
+        have ⟨there, moved⟩ := f;
+        have ⟨there2, moved2⟩ := g;
+        ⟨by rw(there, there2, append_assoc(u, v, b.ahead)), by rw(moved2, moved, rev_append(u, v), append_assoc(rev(v), rev(u), a.behind))⟩
+    }
+
+    theorem over_parts({ a, b: Place }, u, v: List<ℕ>, h: a.Over(u ++ v, b)): ∃ m: Place, a.Over(u, m) ∧ m.Over(v, b) {
+        have ⟨there, moved⟩ := h;
+        ⟨Place { behind: rev(u) ++ a.behind, ahead: v ++ b.ahead }, ⟨by rw(there, append_assoc(u, v, b.ahead)), Refl()⟩, ⟨Refl(), by rw(moved, rev_append(u, v), append_assoc(rev(v), rev(u), a.behind))⟩⟩
+    }
+
+    theorem seq_goes(p, q: Pattern, a, b: Place): (p.seq(q)).Goes(a, b) ↔ Seq(p, q).Goes(a, b) {
+        match p {
+            Plain(r) => {
+                rw(seq);
+                if empty: r = Regex::Eps {
+                    rw(empty);
+                    ⟨λ h => ⟨a, ⟨[], ⟨Refl(), Refl()⟩, Refl()⟩, h⟩, λ ⟨m, ⟨w, over, none⟩, h⟩ => {
+                        have none: w = [] := none;
+                        rw(none) in over;
+                        have same: m = a := over_none(over);
+                        rw(-same);
+                        h
+                    }⟩
+                } else {
+                    match q {
+                        Plain(s) => ⟨λ ⟨w, over, is⟩ => {
+                            let ⟨u, v, whole, first, second⟩ := (r.seq_same(s, w)).mp(is);
+                            rw(whole) in over;
+                            let ⟨m, x, y⟩ := over_parts(u, v, over);
+                            ⟨m, ⟨u, x, first⟩, v, y, second⟩
+                        }, λ ⟨m, ⟨u, x, is⟩, v, y, is2⟩ => ⟨u ++ v, over_both(x, y), (r.seq_same(s, _)).mpr(⟨u, v, Refl(), is, is2⟩)⟩⟩,
+                        _ => Iff::refl,
+                    }
+                }
+            },
+            _ => Iff::refl,
+        }
+    }
+
+    // The letter that is read first.
+    theorem over_letter({ behind, rest, w: List<ℕ> }, { c, d: ℕ }, { b: Place }): Place { behind: behind, ahead: [c, ..rest] }.Over([d, ..w], b) ↔ d = c ∧ Place { behind: [c, ..behind], ahead: rest }.Over(w, b) {
+        rw(Place::Over);
+        rw(rev, append_assoc(rev(w), [d], behind));
+        ⟨λ ⟨there, moved⟩ => {
+            have same: d = c := by ground(there);
+            rw(same) in there;
+            rw(same) in moved;
+            ⟨same, by ground(there), moved⟩
+        }, λ ⟨same, there, moved⟩ => ⟨by rw(same, there), by rw(same, moved)⟩⟩
+    }
+
+    theorem plain_next({ r: Regex }, { behind: Side }, { c: ℕ }, { q: Pattern }): q ∈ Plain(r).next(behind, Some(c)) ↔ q = Plain(r.deriv_simp(c)) ∧ ¬(r.deriv_simp(c) = Regex::NoMatch) {
+        rw(next);
+        if none: r.deriv_simp(c) = Regex::NoMatch { ⟨λ m => match m {}, λ h => false_elim(h.right(none))⟩ } else {
+            ⟨λ m => match m {
+                Inl(is) => ⟨is.symm, none⟩,
+                Inr(m) => match m {},
+            }, λ h => Inl(h.left.symm)⟩
+        }
+    }
+
+    theorem plain_goes(r: Regex, a: Place):
+        ∀ b: Place, Plain(r).Goes(a, b) ↔ (b = a ∧ r.nullable()) ∨ ∃ q ∈ Plain(r).next(a.side(), a.letter()), q.Goes(a.after(), b)
+    {
+        λ b => {
+            have empty := r.nullable_iff;
+            match a {
+                Place { behind, ahead } => match ahead {
+                    [] => ⟨λ ⟨w, over, is⟩ => {
+                        have there: [] = w ++ b.ahead := over.left;
+                        have ⟨none, _⟩ := List::append_is_empty.mp(there);
+                        rw(none) in is;
+                        rw(none) in over;
+                        Inl(⟨over_none(over), empty.mpr(is)⟩)
+                    }, λ h => match h {
+                        Inl(⟨same, stays⟩) => {
+                            rw(same);
+                            ⟨[], ⟨Refl(), Refl()⟩, empty.mp(stays)⟩
+                        },
+                        Inr(⟨_, none, _⟩) => match none {},
+                    }⟩,
+                    [c, ..rest] => {
+                        have same: ∀ w: List<ℕ>, r.deriv_simp(c).Denotes(w) ↔ r.Denotes([c, ..w]) := λ w => (r.deriv_simp_same(c, w)).trans(r.deriv_same(c, w));
+                        ⟨λ ⟨w, over, is⟩ => match w {
+                            [] => Inl(⟨over_none(over), empty.mpr(is)⟩),
+                            [d, ..w] => {
+                                have ⟨first, on⟩ := over_letter.mp(over);
+                                rw(first) in is;
+                                have left := (same(w)).mpr(is);
+                                have some: ¬(r.deriv_simp(c) = Regex::NoMatch) := λ none => {
+                                    rw(none) in left;
+                                    match left {}
+                                };
+                                Inr(⟨Plain(r.deriv_simp(c)), plain_next.mpr(⟨Refl(), some⟩), w, on, left⟩)
+                            },
+                        }, λ h => match h {
+                            Inl(⟨same, stays⟩) => {
+                                rw(same);
+                                ⟨[], ⟨Refl(), Refl()⟩, empty.mp(stays)⟩
+                            },
+                            Inr(⟨q, m, goes⟩) => {
+                                have ⟨is, _⟩ := plain_next.mp(m);
+                                rw(is) in goes;
+                                let ⟨w, on, left⟩ := goes;
+                                ⟨[c, ..w], over_letter.mpr(⟨Refl(), on⟩), (same(w)).mp(left)⟩
+                            },
+                        }⟩
+                    },
+                },
+            }
+        }
+    }
+
+    theorem seq_next({ p, q: Pattern }, { behind: Side }, { ahead: Option<ℕ> }, { x: Pattern }):
+        x ∈ Seq(p, q).next(behind, ahead) ↔ (∃ w ∈ p.next(behind, ahead), w.seq(q) = x) ∨ (p.stays(behind, ahead) ∧ x ∈ q.next(behind, ahead))
+    {
+        rw(next);
+        have second: x ∈ (if p.stays(behind, ahead) { q.next(behind, ahead) } else { [] }) ↔ p.stays(behind, ahead) ∧ x ∈ q.next(behind, ahead) := {
+            if _ { ⟨λ m => ⟨Refl(), m⟩, λ h => h.right⟩ } else { ⟨λ m => match m {}, λ h => by ground(h)⟩ }
+        };
+        Mem::append.trans(iff_or_congr(Mem::map, second))
+    }
+
+    // The first turn that moves is the one that reads the letter.
+    theorem star_goes({ p: Pattern }, { a, b: Place }, f: ∀ b: Place, p.Goes(a, b) ↔ (b = a ∧ p.stays(a.side(), a.letter())) ∨ ∃ q ∈ p.next(a.side(), a.letter()), q.Goes(a.after(), b), n: ℕ):
+        std::core::relation::transition::StarN(p.Goes, n, a, b) → (b = a ∧ Star(p).stays(a.side(), a.letter())) ∨ ∃ q ∈ Star(p).next(a.side(), a.letter()), q.Goes(a.after(), b)
+    {
+        match n {
+            0 => λ same => Inl(⟨same.symm, Refl()⟩),
+            Succ(n) with (ih) => λ ⟨m, turn, run⟩ => match f(m).mp(turn) {
+                Inl(⟨same, _⟩) => {
+                    rw(same) in run;
+                    ih(run)
+                },
+                Inr(⟨w, there, x⟩) => Inr(⟨w.seq(Star(p)), Mem::map.mpr(⟨w, there, Refl()⟩), (w.seq_goes(Star(p), _, b)).mpr(⟨m, x, n, run⟩)⟩),
+            },
+        }
+    }
+
+    // A way from `a` stays there, or reads the next letter.
+    theorem goes_iff(p: Pattern, a: Place):
+        ∀ b: Place, p.Goes(a, b) ↔ (b = a ∧ p.stays(a.side(), a.letter())) ∨ ∃ q ∈ p.next(a.side(), a.letter()), q.Goes(a.after(), b)
+    {
+        match p {
+            Plain(r) => plain_goes(r, a),
+            At(anchor) => λ b => ⟨λ ⟨same, holds⟩ => Inl(⟨same.symm, holds⟩), λ h => match h {
+                Inl(⟨same, holds⟩) => ⟨same.symm, holds⟩,
+                Inr(⟨_, none, _⟩) => match none {},
+            }⟩,
+            Seq(p, q) with (f, g) => λ b => ⟨λ ⟨m, x, y⟩ => match f(m).mp(x) {
+                Inl(⟨same, stays⟩) => {
+                    rw(same) in y;
+                    match g(b).mp(y) {
+                        Inl(⟨same, too⟩) => Inl(⟨same, by ground(stays, too, Pattern::stays)⟩),
+                        Inr(⟨w, m, goes⟩) => Inr(⟨w, seq_next.mpr(Inr(⟨stays, m⟩)), goes⟩),
+                    }
+                },
+                Inr(⟨w, there, goes⟩) => Inr(⟨w.seq(q), seq_next.mpr(Inl(⟨w, there, Refl()⟩)), (w.seq_goes(q, _, b)).mpr(⟨m, goes, y⟩)⟩),
+            }, λ h => match h {
+                Inl(⟨same, both⟩) => {
+                    have ⟨stays, too⟩ := Bool::and_true_iff(_, _).mp(both);
+                    ⟨a, f(a).mpr(Inl(⟨Refl(), stays⟩)), g(b).mpr(Inl(⟨same, too⟩))⟩
+                },
+                Inr(⟨x, m, goes⟩) => match seq_next.mp(m) {
+                    Inl(⟨w, there, is⟩) => {
+                        rw(-is) in goes;
+                        let ⟨m, x, y⟩ := (w.seq_goes(q, _, b)).mp(goes);
+                        ⟨m, f(m).mpr(Inr(⟨w, there, x⟩)), y⟩
+                    },
+                    Inr(⟨stays, m⟩) => ⟨a, f(a).mpr(Inl(⟨Refl(), stays⟩)), g(b).mpr(Inr(⟨x, m, goes⟩))⟩,
+                },
+            }⟩,
+            Alt(p, q) with (f, g) => λ b => ⟨λ h => match h {
+                Inl(x) => match f(b).mp(x) {
+                    Inl(⟨same, stays⟩) => Inl(⟨same, by ground(stays, Pattern::stays)⟩),
+                    Inr(⟨w, m, goes⟩) => Inr(⟨w, Mem::append.mpr(Inl(m)), goes⟩),
+                },
+                Inr(y) => match g(b).mp(y) {
+                    Inl(⟨same, stays⟩) => Inl(⟨same, by ground(stays, Pattern::stays)⟩),
+                    Inr(⟨w, m, goes⟩) => Inr(⟨w, Mem::append.mpr(Inr(m)), goes⟩),
+                },
+            }, λ h => match h {
+                Inl(⟨same, either⟩) => match (Bool::or_true_iff(_, _)).mp(either) {
+                    Inl(stays) => Inl(f(b).mpr(Inl(⟨same, stays⟩))),
+                    Inr(stays) => Inr(g(b).mpr(Inl(⟨same, stays⟩))),
+                },
+                Inr(⟨w, m, goes⟩) => match Mem::append.mp(m) {
+                    Inl(m) => Inl(f(b).mpr(Inr(⟨w, m, goes⟩))),
+                    Inr(m) => Inr(g(b).mpr(Inr(⟨w, m, goes⟩))),
+                },
+            }⟩,
+            Star(p) with (f) => λ b => ⟨λ ⟨n, run⟩ => star_goes(f, n, run), λ h => match h {
+                Inl(⟨same, _⟩) => ⟨0, same.symm⟩,
+                Inr(⟨x, m, goes⟩) => {
+                    let ⟨w, there, is⟩ := Mem::map.mp(m);
+                    rw(-is) in goes;
+                    let ⟨m, x, n, run⟩ := (w.seq_goes(Star(p), _, b)).mp(goes);
+                    ⟨Succ(n), m, f(m).mpr(Inr(⟨w, there, x⟩)), run⟩
+                },
+            }⟩,
+        }
+    }
+}

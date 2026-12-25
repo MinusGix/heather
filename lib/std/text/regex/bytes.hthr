@@ -151,6 +151,11 @@ struct Dfa::Tells<S>(d: Dfa<S>, alike: ℕ → ℕ → Bool, good: S → Sort) {
     same: ∀ s: S, ∀ c, e: ℕ, good(s) → alike(c, e) → d.step(s, c) = d.step(s, e)
 }
 
+// A test that says "alike" less often is as good.
+theorem Dfa::Tells::finer<S>({ d: Dfa<S> }, { good: S → Sort }, { alike, more: ℕ → ℕ → Bool }, tells: Dfa::Tells(d, alike, good), finer: ∀ c, e: ℕ, more(c, e) → alike(c, e)): Dfa::Tells(d, more, good) {
+    Dfa::Tells { next: tells.next, same: λ s c e fine like => tells.same(s, c, e, fine, finer(c, e, like)) }
+}
+
 // # All states
 namespace Dfa {
     // `known`, and where the letters lead from `s`.
