@@ -6,6 +6,7 @@
 //
 // `known_of` says it for each operation, and `known_of_right` that it is so in every run. What
 // it doesn't understand it calls `nothing`, and that is always right.
+import self::solver;
 import self::sums;
 import std::core;
 import std::core::loop;
@@ -148,7 +149,7 @@ namespace Native {
     }
 
     // `x + y`, if it follows that it fits.
-    fn known_sum(facts: List<Balance>, n: ℕ, p, q: Balance) → Known {
+    fn known_sum(facts: Book, n: ℕ, p, q: Balance) → Known {
         match missing(n, q) {
             None => if_so(follows(facts, plus_sum(plus_sum(p, q), just(1)), just(2 ^ n)), sum(plus_sum(p, q))),
             Some(d) => if_so(follows(facts, just(d), p), sum(minus_sum(p, just(d)))),
@@ -156,8 +157,8 @@ namespace Native {
     }
 
     theorem known_sum_right(
-        { env: Open }, facts: List<Balance>,
-        all: All_hold(env, facts),
+        { env: Open }, facts: Book,
+        all: All_true(env, facts),
         { n: ℕ }, x, y: BitVec(n), p, q: Balance,
         h: Worth(env, p, x.toNat()),
         g: Worth(env, q, y.toNat()),
@@ -181,13 +182,13 @@ namespace Native {
         }
     }
 
-    fn known_difference(facts: List<Balance>, p, q: Balance) → Known {
+    fn known_difference(facts: Book, p, q: Balance) → Known {
         if_so(follows(facts, q, p), sum(minus_sum(p, q)))
     }
 
     theorem known_difference_right(
-        { env: Open }, facts: List<Balance>,
-        all: All_hold(env, facts),
+        { env: Open }, facts: Book,
+        all: All_true(env, facts),
         { n: ℕ }, x, y: BitVec(n), p, q: Balance,
         h: Worth(env, p, x.toNat()),
         g: Worth(env, q, y.toNat()),
@@ -201,13 +202,13 @@ namespace Native {
     }
 
     // The same number in another type.
-    fn known_resized(facts: List<Balance>, w: ℕ, p: Balance) → Known {
+    fn known_resized(facts: Book, w: ℕ, p: Balance) → Known {
         if_so(follows(facts, plus_sum(p, just(1)), just(2 ^ w)), sum(p))
     }
 
     theorem known_resized_right(
-        { env: Open }, facts: List<Balance>,
-        all: All_hold(env, facts),
+        { env: Open }, facts: Book,
+        all: All_true(env, facts),
         { v: ℕ }, w: ℕ, x: BitVec(v), p: Balance,
         h: Worth(env, p, x.toNat()),
     ): known_resized(facts, w, p).means(env, x.resize(w).toNat()) {
@@ -297,17 +298,6 @@ namespace Native {
             sum(_) => (),
             test(_, _) => h.right(none),
             nothing => (),
-        }
-    }
-
-    theorem together_hold(
-        env: Open, xs, ys: List<Balance>,
-        h: All_hold(env, xs),
-        g: All_hold(env, ys),
-    ): All_hold(env, xs ++ ys) {
-        match xs {
-            [] => g,
-            [_, .._] with (ih) => ⟨h.left, ih(h.right)⟩,
         }
     }
 
@@ -425,7 +415,7 @@ namespace Native {
 
     // ## Every operation
 
-    fn known_arith(facts: List<Balance>, n: ℕ, k: Arith, a, b: Known) → Known {
+    fn known_arith(facts: Book, n: ℕ, k: Arith, a, b: Known) → Known {
         match k {
             plus => with_sum(a, λ p => with_sum(b, λ q => known_sum(facts, n, p, q))),
             minus => with_sum(a, λ p => with_sum(b, λ q => known_difference(facts, p, q))),
@@ -434,8 +424,8 @@ namespace Native {
     }
 
     theorem known_arith_right(
-        { env: Open }, facts: List<Balance>,
-        all: All_hold(env, facts),
+        { env: Open }, facts: Book,
+        all: All_true(env, facts),
         { n: ℕ }, k: Arith, a, b: Known, x, y: BitVec(n),
         h: a.means(env, x.toNat()),
         g: b.means(env, y.toNat()),
@@ -452,7 +442,7 @@ namespace Native {
         }
     }
 
-    fn known_of(known: Table<Known>, facts: List<Balance>, o: Op, { ts: Scope }) → Places(ts, takes(o)) → Known {
+    fn known_of(known: Table<Known>, facts: Book, o: Op, { ts: Scope }) → Places(ts, takes(o)) → Known {
         match o {
             word(_, v) => λ _ => sum(just(v.toNat())),
             flag(b) => λ _ => match b {
@@ -491,8 +481,8 @@ namespace Native {
     }
 
     theorem known_of_right(
-        { env: Open }, { known: Table<Known> }, { facts: List<Balance> },
-        all: All_hold(env, facts),
+        { env: Open }, { known: Table<Known> }, { facts: Book },
+        all: All_true(env, facts),
         { ts: Scope }, { e: Env(ts) },
         h: Knows(ts, env, known, e),
         o: Op,
@@ -528,6 +518,7 @@ namespace Native {
             bit_of_word(_) => λ _ _ => (),
             load(_) => λ _ _ => (),
             prefix(_) => λ _ _ => (),
+            run_of(_) => λ _ _ => (),
             suffix(_) => λ _ _ => (),
             known => λ _ _ => (),
             lanes(_, _) => λ _ _ => (),

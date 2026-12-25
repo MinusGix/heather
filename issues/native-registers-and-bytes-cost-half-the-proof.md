@@ -54,3 +54,11 @@ It is known who asks, and `json_scan` takes less than 25 million steps after the
   - The last test is gone: 6.3 million steps when the code is made, and as many in the proof. `build_good` had proved it for all lines that the compiler writes, and `made` only compares the bytes now. A file tests once that nothing in it is further away than 2 GiB (`file_near`).
   - **The bytes are the next thing, with 18 million.** The encoder makes the bytes of every form that an instruction has, keeps those that all processors read alike, and takes the shortest. The compiler needs about 40 kinds of instructions. For each it could write the bytes itself, as it does for jumps (`hand_lines`), with a theorem that the encoder gives them too.
   - For a build this is less than it seems: `json_scan` takes 7.9 s, of which the kernel computes for 3.3. Loading and parsing the library is the rest.
+- 2026-12-25: **The encoder asks each form once.** `Portable::portableBytes` tests every form on the base, and again for each vendor and each treatment of segments. `Encode/Quick` does it once if the form asks for neither, which a glance tells (`calm`). `encodes_the_same` proves that the bytes are always those of `encodePortably`, and `Above::valid` of the round-trip proofs was the main step. `json_scan` takes 54.3 million steps to its bytes, where it was 58.7, and 65.0 before the last test went. The bytes are the same.
+
+  What an instruction still costs: `ret` 23,000 steps, `mov rax, rbx` 43,000, `cmp rcx, 100` 104,000.
+
+  - **A number in an instruction is a third of that.** `BitVec::sresize` goes bit by bit, 64 rounds with a comparison each, and the encoder extends each number to see whether a byte is enough. The kernel has a quick way for `resize`, and none for this.
+  - `Form::reg`, `rm`, `vvvv` and `length` are worked out again at each use, with an `Option::or` for each.
+
+  For a build this is 0.1 s of 6. The kernel computes for 2.8 s of it. So I'd look at the optimizer's half next, or at what is loaded.

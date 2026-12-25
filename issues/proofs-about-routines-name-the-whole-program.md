@@ -15,7 +15,7 @@ theorem made_3: Native::made(Native::Optimize::in_program(rules, Native::routine
 ```
 
 `all` has the code and the place of every routine. So after any change each of these says something new, and the kernel runs the compiler for all 15 routines of the
-`cat` in `crates/k1-cli/tests/objects.rs`: 8 CPU seconds, about 3 s on four cores. Since 2026-12-25 the *answers* don't have this problem, because
+`cat` in `crates/k1-cli/tests/executables_with_files.rs`: 8 CPU seconds, about 3 s on four cores. Since 2026-12-25 the *answers* don't have this problem, because
 `Native::outcome` compiles a routine by itself and the build links them ([compiler-design.md](../docs/native/compiler-design.md)).
 
 ## Wanted

@@ -26,6 +26,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - A loop of up to 64 bytes lies in one line of the processor if that can be had. `matmul` takes 1.3 cycles for a product there, and 2.2 elsewhere. The gap in front of a routine is a part of the proof about the file.
 - An item of a packed block is read or written with one `mov` of its width (`load_item`, `store_item`, `peek`, `poke`; `machine/item_bytes`, `item_access`, `later_word`). Filling a block of bytes takes half the time.
 - A routine for a list of bytes works on a packed block, with vector registers (`Entrance.item`, `machine/item_runs`). `a_routine_for_bytes_works_on_packed_memory` runs one that reads and one that writes for 70 lengths.
+- In a room of fixed size a run of items is a part of the buffer, for reading (`run_of`, `machine/run_of_buffer`).
 - `peek` and `poke` do that in the memory that Linux gave while the program ran, also for whole words. A sum over a list there takes a quarter of the time or less.
 - A call of a tiny routine becomes its code (`placed_runs`).
 - A number that is too large for an instruction has a register of its own, and is loaded once before a loop (`constant_word`, `is_written_again`). `fnv1a` takes 6 instructions for a byte, as with gcc.
@@ -33,7 +34,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - A call of a routine by itself at its end is the next round of a loop, also if something is added to what it returns (`looped_runs`, `summed_runs`). `queens` went from 12.8 cycles to 9.0, and `fibonacci` takes half the time.
 - If the direction flag was clear at the call, it's clear at the return, and nothing is assumed about the caller (`Still_up` in `frame`).
 - Values of 128 bits go to the vector registers (from the x86 session).
-- The last full `scripts/test` was on a9057292b: 1378 passed, 1 failed, 12 ignored. The failure was `examples/world/hgrep.hthr`, which failed without this branch too and passes since.
+- The last full `scripts/test` was on 8b9df137e: 1413 passed, 5 failed, 12 ignored. None of the five is about this area, and two of them pass since 4ad3dceb7.
 - A loop that pushes to a list on the heap, with the test and the store in place, takes 14 instructions for a round. Its 500 squares were right when C called it.
 - The proof about a whole program is put together from one for each routine (`pieces_compile`), so only a single routine can be too long. The program with a growing list, 13 routines, was built that way in a trial.
 - `program_good`: every line of a program below 2 GiB has bytes. `compile` tests only the length.
@@ -51,7 +52,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-In this order: a run of items [in a room of fixed size](../docs/native/compiler-design.md#items-of-1-2-and-4-bytes-in-words), as an operation; [the time of a proof](../issues/native-registers-and-bytes-cost-half-the-proof.md), of which registers and bytes are half; the heap at a [known place](../issues/native-heap-at-a-known-place.md), once the step from blocks to a heap exists; last calls of other routines as jumps; the moves around a call. [Short jumps](../issues/native-short-jumps.md) make the code 12% smaller and no faster, so they can wait. Before you believe a time of `scripts/race`, look at the number of instructions, and at [where the code is](../issues/native-loop-placement.md).
+In this order: [the time of a proof](../issues/native-registers-and-bytes-cost-half-the-proof.md), of which registers and bytes are half; the heap at a [known place](../issues/native-heap-at-a-known-place.md), once the step from blocks to a heap exists; last calls of other routines as jumps; the moves around a call. [Short jumps](../issues/native-short-jumps.md) make the code 12% smaller and no faster, so they can wait. Before you believe a time of `scripts/race`, look at the number of instructions, and at [where the code is](../issues/native-loop-placement.md).
 
 The other threads are in [parallel work](../docs/infrastructure/parallel-work.md).
 

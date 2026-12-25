@@ -40,7 +40,7 @@ export import self::paying::answer;
 namespace Native {
     // ## Counting
 
-    // Nothing has to be said about them. `counted_bound` is the bound if all loops in `c` count up.
+    // Nothing has to be said about them. `formula_for` is the bound if all loops in `c` count up or down.
     // At the start it is known of each argument that it is at most itself.
     fn arguments(us: List<Ty>) → ℕ → Notes(us) {
         match us {
@@ -51,13 +51,6 @@ namespace Native {
 
     fn formula_for(p: Prices, f: Routine, c: Body(f)) → Option<List<Term>> {
         formula(p, f.ways, Table::of_list(f.params), c, push_notes(f.params)(Table::empty, arguments(f.params)(0)))
-    }
-
-    fn counted_bound(p: Prices, f: Routine, c: Body(f), v: Vals(f.params)) → Option<ℕ> {
-        match formula_for(p, f, c) {
-            None => None,
-            Some(ts) => Some(sum_worth(numbers(f.params)(v), ts)),
-        }
     }
 
     theorem at_most_itself({ m, n: ℕ }, h: n = m): m <= n { by omega }
@@ -83,45 +76,65 @@ namespace Native {
     }
 
     theorem counted_account(
-        p: Prices, f: Routine, c: Body(f), v: Vals(f.params), most: ℕ,
-        is: counted_bound(p, f, c, v) = Some(most),
-    ): Account(p, f, c, v, most) {
-        rw(counted_bound) in is;
-        match found: formula_for(p, f, c) {
-            None => match Option::none_ne_some(most, is, Empty) {},
-            Some(ts) => {
-                let ⟨ok, same⟩ := formula_is(numbers(f.params)(v), p, f.ways, _, c, _, ts, found);
-                Account {
-                    says: says(numbers(f.params)(v), f.ways, _, c)(End, done, _, no_facts), holds: λ D clock => counted(_, D, clock, f.ways, _, c)(End, done, _, _, _, _, noted_start(f.params, v), ok, λ _ _ => ()),
-                    bound: {
-                        rw(same, Option::some_inj(_, _, is));
-                        le_refl(_)
-                    }
-                }
-            },
+        p: Prices, f: Routine, c: Body(f), v: Vals(f.params), ts: List<Term>,
+        found: formula_for(p, f, c) = Some(ts),
+    ): Account(p, f, c, v, sum_worth(numbers(f.params)(v), ts)) {
+        let ⟨ok, same⟩ := formula_is(numbers(f.params)(v), p, f.ways, _, c, _, ts, found);
+        Account {
+            says: says(numbers(f.params)(v), f.ways, _, c)(End, done, _, no_facts), holds: λ D clock => counted(_, D, clock, f.ways, _, c)(End, done, _, _, _, _, noted_start(f.params, v), ok, λ _ _ => ()),
+            bound: {
+                rw(same);
+                le_refl(_)
+            }
         }
     }
 
     // ## One of the two
 
-    fn inferred(p: Prices, f: Routine, c: Body(f), v: Vals(f.params)) → Option<ℕ> {
-        match counted_bound(p, f, c, v) {
-            Some(n) => Some(n),
-            None => paid_by(p, f, c, plan_for(p, f, c, false), v),
+    fn bound_for(p: Prices, f: Routine, c: Body(f)) → Option<List<Term>> {
+        match formula_for(p, f, c) {
+            Some(ts) => Some(ts),
+            None => paid_bound(p, f, c, false),
         }
     }
 
-    theorem inferred_right(
+    fn worth_of(bound: Option<List<Term>>, params: List<Ty>, v: Vals(params)) → Option<ℕ> {
+        match bound {
+            None => None,
+            Some(ts) => Some(sum_worth(numbers(params)(v), ts)),
+        }
+    }
+
+    theorem bound_for_right(
+        p: Prices, f: Routine, c: Body(f), v: Vals(f.params), ts: List<Term>,
+        is: bound_for(p, f, c) = Some(ts),
+    ): Takes(p, f, c, v, sum_worth(numbers(f.params)(v), ts)) {
+        λ D clock r h => {
+            rw(bound_for) in is;
+            match found: formula_for(p, f, c) {
+                None => {
+                    let ⟨rules, fits⟩ := paid_bound_is(p, f, c, false, ts, is);
+                    keeps_to_takes(p, f, c, rules, ts, v, fits)(D, clock, r, h)
+                },
+                Some(xs) => {
+                    rw(Option::some_inj(_, _, is)) in found;
+                    account_right(counted_account(p, f, c, v, ts, found))(D, clock, r, h)
+                },
+            }
+        }
+    }
+
+    theorem worth_of_right(
         p: Prices, f: Routine, c: Body(f), v: Vals(f.params), most: ℕ,
-        is: inferred(p, f, c, v) = Some(most),
+        is: worth_of(bound_for(p, f, c), f.params, v) = Some(most),
     ): Takes(p, f, c, v, most) {
         λ D clock r h => {
-            rw(inferred) in is;
-            match found: counted_bound(p, f, c, v) {
-                None => paid_right(p, f, c, _, v, most, is)(D, clock, r, h),
-                Some(n) => {
-                    rw(Option::some_inj(_, _, is)) in found;
-                    account_right(counted_account(p, f, c, v, most, found))(D, clock, r, h)
+            rw(worth_of) in is;
+            match found: bound_for(p, f, c) {
+                None => Option::none_ne_some(most, is, _),
+                Some(ts) => {
+                    rw(-(Option::some_inj(_, _, is)));
+                    bound_for_right(p, f, c, v, ts, found)(D, clock, r, h)
                 },
             }
         }
@@ -135,7 +148,7 @@ namespace Native {
         p: Prices,
         c: Body(n.routine),
     ) → For(n.how, Option<ℕ>) {
-        for_all(n.how)(inferred(p, n.routine, c))
+        for_all(n.how)(worth_of(bound_for(p, n.routine, c), n.routine.params))
     }
 
     fn the_bound_is(ts: List<Term>) → List<Part<ℕ>> {
@@ -144,13 +157,10 @@ namespace Native {
 
     // What a wrong bound is told. `#5` is the argument in place 5.
     fn NativeCode::found({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, c: Body(n.routine)) → List<Part<ℕ>> {
-        match formula_for(p, n.routine, c) {
+        match bound_for(p, n.routine, c) {
             Some(ts) => the_bound_is(ts),
-            None => match plan_for(p, n.routine, c, false) {
-                Some(plan) => the_bound_is(plan.bound),
-                None =>
-                    [Part::text("a loop in this function doesn't count up or down in steps that the code shows, and no variable pays for all of its rounds. Say how many are left of each loop, with time_by")],
-            },
+            None =>
+                [Part::text("a loop in this function doesn't count up or down in steps that the code shows, and no variable pays for all of its rounds. Say how many are left of each loop, with time_by")],
         }
     }
 
@@ -158,7 +168,7 @@ namespace Native {
         { A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { c: Body(n.routine) }, { most: Bound(n.how) },
         is: OrSay(n.counted(p, c) = some_for(n.how)(most), n.found(p, c)),
     ): n.code_time_le(p, c, most) {
-        each_from(n.how)(most, _, _, λ v b is => inferred_right(p, n.routine, c, v, b, is), each_is(n.how)(_, most, is))
+        each_from(n.how)(most, _, _, λ v b is => worth_of_right(p, n.routine, c, v, b, is), each_is(n.how)(_, most, is))
     }
 
     theorem NativeCode::time_counted(

@@ -1,0 +1,294 @@
+// A value that isn't known, and what is known of it all the same.
+//
+//     17 := the byte in 16, as a word of 64 bits       an open number `v` with `0 <= v`
+//     21 := 3 - 19                                     an open number `d` with `n <= d + j`, if 3 holds `n` and 19 holds `j`
+//     20 := 19 <= 3                                    and only behind this test is it `n - j`
+//
+// The compiled code computes `n - j` first and tests `j <= n` afterwards. If `j` is larger, `d` is some large number. So
+// `d + j <= n` is kept for later (`Later`), until `j <= n` is known. Without that, the time of code that tests lengths
+// before it copies wouldn't be found, since the length of the copy is at most `d`.
+import self::solver;
+import self::sums;
+import self::values;
+import std::core;
+import std::core::loop;
+import std::cost::native::notes;
+import std::cost::native::steps;
+import std::num;
+import std::num::facts;
+import std::word;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+
+namespace Native {
+    fn opened_one(t: Ty, n: ℕ) → Known {
+        match t {
+            word(_) => sum(open_number(n)),
+            buffer(_) => sum(open_number(n)),
+            _ => nothing,
+        }
+    }
+
+    // What its type says.
+    fn bounds_one(t: Ty, n: ℕ) → List<Balance> {
+        match t {
+            word(w) =>
+                [at_most_sum(just(0), open_number(n)), at_most_sum(plus_sum(open_number(n), just(1)), just(2 ^ bits(w)))],
+            buffer(_) => [at_most_sum(just(0), open_number(n))],
+            _ => [],
+        }
+    }
+
+    // ## For later
+
+    // Once the first isn't above 0, the second isn't either.
+    struct Later {
+        once: Balance,
+        then: Balance,
+    }
+
+    fn All_later(env: Open, xs: List<Later>) → Sort {
+        match xs {
+            [] => Unit,
+            [x, .._] with (rest) => (Low(env, x.once) → Low(env, x.then)) ∧ rest,
+        }
+    }
+
+    fn speaks_of(n: ℕ, xs: List<Share>) → Bool {
+        match xs {
+            [] => false,
+            [x, .._] with (rest) => same(n, x.number) || rest,
+        }
+    }
+
+    fn share_a_number(xs, ys: List<Share>) → Bool {
+        match xs {
+            [] => false,
+            [x, .._] with (rest) => speaks_of(x.number, ys) || rest,
+        }
+    }
+
+    // Do the new facts speak of a number in `p`? If not, `p` doesn't follow now if it didn't before.
+    fn touched(p: Balance, new: List<Balance>) → Bool {
+        match new {
+            [] => false,
+            [f, .._] with (rest) => share_a_number(p.parts, f.parts) || rest,
+        }
+    }
+
+    // With what has come true, and what is still kept.
+    fn come_true(new: List<Balance>, facts: Book, xs: List<Later>) → Book × List<Later> {
+        match xs {
+            [] => (facts, []),
+            [x, .._] with (rest) =>
+                if touched(x.once, new) && facts.knows(x.once) { (told_the_book([x.then], rest.fst), rest.snd) } else { (rest.fst, [x, ..rest.snd]) },
+        }
+    }
+
+    theorem come_true_holds(
+        env: Open, new: List<Balance>, facts: Book,
+        all: All_true(env, facts),
+        xs: List<Later>,
+        h: All_later(env, xs),
+    ): All_true(env, come_true(new, facts, xs).fst) ∧ All_later(env, come_true(new, facts, xs).snd) {
+        match xs {
+            [] => ⟨all, ()⟩,
+            [x, .._] with (ih) => {
+                let ⟨rest_facts, rest_later⟩ := ih(h.right);
+                match now: touched(x.once, new) && facts.knows(x.once) {
+                    true =>
+                        ⟨told_the_book_true(env, [x.then], _, ⟨h.left(knows_right(env, facts, x.once, all, Bool::and_true_split(_, _, now).right)), ()⟩, rest_facts), rest_later⟩,
+                    false => ⟨rest_facts, ⟨h.left, rest_later⟩⟩,
+                }
+            },
+        }
+    }
+
+    // ## Sums and differences
+
+    // `n` is the open number for the result. A sum is never more than what it is made of, and a difference is never less.
+    // If the sum fits, or if so much can be taken away, it is what it should be.
+    fn told_of_sums(k: Arith, bits: ℕ, p, q: Balance, n: ℕ) → Option<List<Balance> × List<Later>> {
+        match k {
+            plus =>
+                Some(([at_most_sum(open_number(n), plus_sum(p, q))], [Later { once: at_most_sum(plus_sum(plus_sum(p, q), just(1)), just(2 ^ bits)), then: at_most_sum(plus_sum(p, q), open_number(n)) }])),
+            minus =>
+                Some(([at_most_sum(p, plus_sum(open_number(n), q))], [Later { once: at_most_sum(q, p), then: at_most_sum(plus_sum(open_number(n), q), p) }])),
+            _ => None,
+        }
+    }
+
+    fn told(k: Arith, bits: ℕ, a, b: Known, n: ℕ) → Option<List<Balance> × List<Later>> {
+        match a {
+            sum(p) => match b {
+                sum(q) => told_of_sums(k, bits, p, q, n),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    theorem no_less_left({ n: ℕ }, x, y: BitVec(n)): x.toNat() <= (x - y).toNat() + y.toNat() { by omega }
+
+    theorem no_more_left(
+        { n: ℕ }, x, y: BitVec(n),
+        le: y.toNat() <= x.toNat(),
+    ): (x - y).toNat() + y.toNat() <= x.toNat() {
+        by omega
+    }
+
+    theorem no_less_together(
+        { n: ℕ }, x, y: BitVec(n),
+        fits: x.toNat() + y.toNat() + 1 <= 2 ^ n,
+    ): x.toNat() + y.toNat() <= (x + y).toNat() {
+        have same := further(x, y, by omega);
+        by omega
+    }
+
+    fn Tells(env: Open, told: Option<List<Balance> × List<Later>>) → Sort {
+        match told {
+            None => Unit,
+            Some(x) => All_hold(env, x.fst) ∧ All_later(env, x.snd),
+        }
+    }
+
+    theorem arith_told(
+        { env: Open }, { bits: ℕ }, k: Arith, a, b: Known, x, y: BitVec(bits), n: ℕ,
+        h: a.means(env, x.toNat()),
+        g: b.means(env, y.toNat()),
+        is: Worth(env, open_number(n), arith_of(k, x, y).toNat()),
+    ): Tells(env, told(k, bits, a, b, n)) {
+        match a {
+            sum(p) => match b {
+                sum(q) => match k {
+                    plus =>
+                        ⟨⟨at_most_holds(is, worth_plus(h, g), sum_at_most(x, y)), ()⟩, ⟨λ once => at_most_holds(worth_plus(h, g), is, no_less_together(x, y, at_most_says(worth_plus(worth_plus(h, g), worth_just(env, 1)), worth_just(env, 2 ^ bits), once))), ()⟩⟩,
+                    minus =>
+                        ⟨⟨at_most_holds(h, worth_plus(is, g), no_less_left(x, y)), ()⟩, ⟨λ once => at_most_holds(worth_plus(is, g), h, no_more_left(x, y, at_most_says(g, h, once))), ()⟩⟩,
+                    times => (),
+                    both => (),
+                    either => (),
+                    differ => (),
+                },
+                test(_, _) => (),
+                nothing => (),
+            },
+            test(_, _) => (),
+            nothing => (),
+        }
+    }
+
+    // ## After an operation
+
+    struct Outcome {
+        known: Known,
+        facts: List<Balance>,
+        later: List<Later>,
+    }
+
+    // `None` if nobody needs a number for the result. That is so for most: a byte is compared with others, and that is all.
+    fn told_of(
+        known: Table<Known>,
+        o: Op,
+        n: ℕ,
+        { ts: Scope },
+    ) → Places(ts, takes(o)) → Option<List<Balance> × List<Later>> {
+        match o {
+            arith(k, w) => λ xs => told(k, bits(w), known_at(known, xs.fst.n), known_at(known, xs.snd.fst.n), n),
+            resize(_, _) => λ _ => Some(([], [])),
+            _ => λ _ => None,
+        }
+    }
+
+    // `n` is the next open number. It is there for each operation, and used if nothing else is known.
+    fn step_with(k: Known, t: Ty, n: ℕ, told: Option<List<Balance> × List<Later>>) → Outcome {
+        match k {
+            nothing => match told {
+                None => Outcome { known: nothing, facts: [], later: [] },
+                Some(x) => Outcome { known: opened_one(t, n), facts: bounds_one(t, n) ++ x.fst, later: x.snd },
+            },
+            _ => Outcome { known: k, facts: [], later: [] },
+        }
+    }
+
+    fn step_of(known: Table<Known>, facts: Book, o: Op, n: ℕ, { ts: Scope }) → Places(ts, takes(o)) → Outcome {
+        λ xs => step_with(known_of(known, facts, o)(xs), gives(o), n, told_of(known, o, n)(xs))
+    }
+
+    struct Outcome_right(env: Open, s: Outcome, a: ℕ) {
+        known: s.known.means(env, a),
+        facts: All_hold(env, s.facts),
+        later: All_later(env, s.later),
+    }
+
+    theorem from_zero(a: ℕ): 0 <= a { by omega }
+
+    theorem below_limit(a, b: ℕ, h: a < b): a + 1 <= b { by omega }
+
+    theorem opened_one_means(
+        t: Ty, x: Val(t), b: Open, n: ℕ,
+        is: Worth(b, open_number(n), as_number(t)(x)),
+    ): opened_one(t, n).means(b, as_number(t)(x)) ∧ All_hold(b, bounds_one(t, n)) {
+        match t {
+            word(w) =>
+                ⟨is, ⟨at_most_holds(worth_just(b, 0), is, from_zero(_)), ⟨at_most_holds(worth_plus(is, worth_just(b, 1)), worth_just(b, 2 ^ bits(w)), below_limit(_, _, BitVec::toNat_lt_pow(x))), ()⟩⟩⟩,
+            buffer(_) => ⟨is, ⟨at_most_holds(worth_just(b, 0), is, from_zero(_)), ()⟩⟩,
+            bit => ⟨(), ()⟩,
+            thing(_) => ⟨(), ()⟩,
+            owning(_) => ⟨(), ()⟩,
+            lanes(_, _) => ⟨(), ()⟩,
+        }
+    }
+
+    theorem told_of_right(
+        { env: Open }, { known: Table<Known> }, { ts: Scope }, { e: Env(ts) },
+        h: Knows(ts, env, known, e),
+        o: Op, n: ℕ,
+    ):
+        ∀ xs: Places(ts, takes(o)), Worth(env, open_number(n), as_number(gives(o))(compute(o)(read(takes(o), e)(xs)))) → Tells(env, told_of(known, o, n)(xs))
+    {
+        match o {
+            arith(k, w) =>
+                λ xs is => arith_told(k, _, _, _, _, n, knows_look(h, xs.fst), knows_look(h, xs.snd.fst), is),
+            resize(_, _) => λ _ _ => ⟨(), ()⟩,
+            _ => λ _ _ => (),
+        }
+    }
+
+    theorem step_with_right(
+        { env: Open }, k: Known, t: Ty, x: Val(t), n: ℕ, told: Option<List<Balance> × List<Later>>,
+        h: k.means(env, as_number(t)(x)),
+        is: Worth(env, open_number(n), as_number(t)(x)),
+        tells: Tells(env, told),
+    ): Outcome_right(env, step_with(k, t, n, told), as_number(t)(x)) {
+        match k {
+            nothing => match told {
+                None => Outcome_right { known: (), facts: (), later: () },
+                Some(_) => {
+                    let ⟨means, types⟩ := opened_one_means(t, x, env, n, is);
+                    Outcome_right { known: means, facts: together_hold(env, _, _, types, tells.left), later: tells.right }
+                },
+            },
+            sum(_) => Outcome_right { known: h, facts: (), later: () },
+            test(_, _) => Outcome_right { known: h, facts: (), later: () },
+        }
+    }
+
+    theorem step_right(
+        { env: Open }, { known: Table<Known> }, { facts: Book },
+        all: All_true(env, facts),
+        { ts: Scope }, { e: Env(ts) },
+        h: Knows(ts, env, known, e),
+        o: Op, n: ℕ, xs: Places(ts, takes(o)),
+        fine: Fine(o)(read(takes(o), e)(xs)),
+        is: env(n) = as_number(gives(o))(compute(o)(read(takes(o), e)(xs))),
+    ): Outcome_right(env, step_of(known, facts, o, n)(xs), as_number(gives(o))(compute(o)(read(takes(o), e)(xs)))) {
+        have open: Worth(env, open_number(n), as_number(gives(o))(compute(o)(read(takes(o), e)(xs)))) := {
+            rw(-is);
+            worth_open(env, n)
+        };
+        step_with_right(_, gives(o), _, n, _, known_of_right(all, h, o, xs, fine), open, told_of_right(h, o, n, xs, open))
+    }
+}

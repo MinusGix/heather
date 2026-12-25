@@ -1,5 +1,7 @@
 // Positions in a list as values. Checked by `positions_belong_to_one_list`.
 import std::data::list::index;
+import std::data::vec::sorted_vec;
+import std::num::bisect;
 import std::num::natural;
 import std::tactic::ground;
 import std::word;
@@ -55,4 +57,12 @@ theorem small_nat(x: Small<ℕ>): x.at < 5 {
 theorem small_word(x: Small<u64>): x.at.toNat() < 5 {
     have low := x.low;
     by omega
+}
+
+theorem first_square: bisect(100, λ i => i * i < 50) = 8 { Refl() }
+
+theorem in_order_once:
+    SortedVec::of([5, 2, 9, 2]).items = [2, 5, 9] ∧ SortedVec::of([5, 2, 9, 2]).remove(5).items = [2, 9]
+{
+    ⟨Refl(), Refl()⟩
 }

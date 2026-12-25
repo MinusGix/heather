@@ -28,6 +28,16 @@ namespace Native {
                 }
             }
 
+            // How many items lie in a word.
+            fn per(w: Width) → ℕ {
+                match w {
+                    w8 => 8,
+                    w16 => 4,
+                    w32 => 2,
+                    w64 => 1,
+                }
+            }
+
             // How many bits lie below item `k` of a word.
             fn below(w: Width, k: u64) → u64 {
                 match w {

@@ -85,7 +85,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// After a match on `on`, each arm only adds. `x` is what the whole gives, for any `e` with `on == e`.
-    pub(super) fn adds_after(&mut self, to: &Dest, dest: &Dest, on: Local, on_ty: Local, ty: Local, x: Fun, same: Local) -> Result<Local> {
+    pub(super) fn adds_after(&mut self, to: &Dest, dest: &Dest, [on, on_ty, ty, same]: [Local; 4], x: Fun) -> Result<Local> {
         let whole = self.t.at(x)?;
         let whole = self.t.apply(whole, &[on, same])?;
         let (first, last) = (self.last(to, on)?, self.last(dest, whole)?);

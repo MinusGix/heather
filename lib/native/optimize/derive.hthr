@@ -237,6 +237,17 @@ namespace Native {
             carry(λ(k: ℕ) => (i.lo <= k) × (k <= i.hi), _, _, len_take(xs, n, fits), h)
         }
 
+        theorem run_fits(
+            per, start, n, a, b, least, len: ℕ,
+            h: start <= a,
+            g: n <= b,
+            fits: a + b <= per * least,
+            long: least <= len,
+        ): start + n <= per * len {
+            have more: per * least <= per * len := mul_le_mono_l(per, least, len, long);
+            by omega
+        }
+
         theorem rest_least(n, least, k, hi: ℕ, h: least <= n, g: k <= hi): sub(least, hi) <= sub(n, k) { by omega }
 
         theorem rest_most(n, m, k, lo: ℕ, h: n <= m, g: lo <= k): sub(n, k) <= sub(m, lo) { by omega }
@@ -290,6 +301,7 @@ namespace Native {
                 size(_) => λ a => sized(a.fst),
                 owning(o) => λ _ => no_fact(Owning::gives(o)),
                 prefix(_) => λ a => first_length(a.snd.fst),
+                run_of(_) => λ a => first_length(a.snd.snd.fst),
                 suffix(_) => λ a => rest_length(a.fst, a.snd.fst),
                 known => λ _ => Some(true),
                 load_item(w) => λ _ => Range::all(bits(w)),
@@ -350,6 +362,8 @@ namespace Native {
                 size(_) => λ a v i f => sized_right(a.fst, _, i.fst.fst, i.fst.snd, f),
                 owning(o) => λ _ _ _ _ => no_fact_right(Owning::gives(o))(_),
                 prefix(_) => λ a v i f => first_length_right(v.fst, a.snd.fst, _, i.snd.fst, f),
+                run_of(_) =>
+                    λ a v i _ => carry(λ(k: ℕ) => (a.snd.snd.fst.lo <= k) × (k <= a.snd.snd.fst.hi), _, _, items_long(_, _, _, _).symm, i.snd.snd.fst),
                 suffix(_) =>
                     λ a v i _ => rest_length_right(v.fst, a.fst, a.snd.fst, _, i.fst.fst, i.fst.snd, i.snd.fst),
                 load_item(w) => λ _ _ _ _ => all_right(bits(w), _),
@@ -661,6 +675,7 @@ namespace Native {
                 store(_) => λ a => leb(Succ(a.snd.fst.hi), a.fst.least),
                 size(_) => λ a => fits_word(a.fst.most),
                 prefix(_) => λ a => leb(a.snd.fst.hi, a.fst.least),
+                run_of(w) => λ a => leb(a.snd.fst.hi + a.snd.snd.fst.hi, items_in(w, a.fst.least)),
                 suffix(_) => λ a => leb(a.snd.fst.hi, a.fst.least),
                 data(_, xs) => λ _ => leb(Succ(xs.len()), pow(2, 64)),
                 known => λ a => is_true(a.fst),
@@ -785,6 +800,8 @@ namespace Native {
                 size(_) => λ a v i t => fits_word_right(v.fst.len(), a.fst.most, i.fst.snd)(t),
                 prefix(_) =>
                     λ a _ i t => le_trans(_, _, _, i.snd.fst.snd, le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
+                run_of(w) =>
+                    λ a _ i t => run_fits(Owning::InHeap::per(w), _, _, _, _, _, _, i.snd.fst.snd, i.snd.snd.fst.snd, yes_le(_, _, t), i.fst.fst),
                 suffix(_) =>
                     λ a _ i t => le_trans(_, _, _, i.snd.fst.snd, le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
                 data(_, _) => λ _ _ _ t => yes_le(_, _, t),

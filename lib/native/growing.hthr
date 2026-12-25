@@ -27,7 +27,6 @@ import self::native;
 import self::forms;
 import self::item_forms;
 import self::owning::item_in_word;
-import self::item_parts::{ Native::items_long };
 import self::heap;
 import self::table;
 import self::value;

@@ -1,0 +1,28 @@
+// How long does it take to unpack? A byte of the input costs at most 29 operations, and a byte of the output at most 8.
+//
+// The output can be 255 times as long as the input. So a bound with `n` alone would be far too high, and one with `m` alone
+// is wrong, since the input can be longer than what comes out. The code has five loops, and none of them has a round for each
+// byte of anything:
+//
+//     while i < n                             over the parts of the input
+//         while … xs[i] = 255                 over the bytes of a length
+//         for k in count { out[o + k] := … }  as many rounds as the length says
+//         while … xs[i] = 255                 over those of the second length
+//         for k in count { out[o + k] := … }
+//
+// But `i` and `o` never go back, and each round of each loop moves one of them on. A place in the output that is filled pays
+// 8, and a place in the input that is gone past pays 29, for whatever loop that was. Heather finds this out, and that it is
+// enough (std::cost::native::paying::find).
+import self::lz4;
+import native::forms;
+import native::native;
+import std::cost::native::function;
+import std::cost::native::time;
+import std::num;
+import std::word;
+
+fn lz4::native → native::native::Native(lz4) { by read }
+
+theorem lz4_time: lz4::native.time_le(Native::operations, λ m out xs n _ => 8 * m.toNat() + 29 * n.toNat() + 1) {
+    lz4::native.time_counted(Refl())
+}

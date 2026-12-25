@@ -61,7 +61,7 @@ fn remove(s: SortedVec<A>, x: A) → SortedVec<A> {
 
 ### What it saves
 
-I wrote `SortedVec` twice, once with places and once with numbers and their proofs, and otherwise the same:
+I wrote the first version of `SortedVec` twice, once with places and once with numbers and their proofs, and otherwise the same:
 
 | | With places | With numbers |
 | --- | --- | --- |
@@ -72,7 +72,7 @@ I wrote `SortedVec` twice, once with places and once with numbers and their proo
 
 So the statements get shorter, and **the functions don't**. The file that both replace had 706 lines, but that comes from today's language and not from places.
 
-**In a loop, numbers are simpler.** My first sketch had `lo` and `hi` as gaps, because a loop couldn't say that they stay inside. Now [Heather finds that by itself](../../issues/what-a-loop-keeps-is-found.md). So the search counts with numbers, and its last line is `Gap { at: lo, inside: by omega }`.
+**In a loop, numbers are simpler.** My first sketch had `lo` and `hi` as gaps, because a loop couldn't say that they stay inside. Now [Heather finds that by itself](../../issues/what-a-loop-keeps-is-found.md). So the search counts with numbers. In `SortedVec` it is a function of its own, `bisect(n, p)`, and the answer becomes a `Gap` once it is there: `Gap::of(s.items, bisect(…))`. The [small kernel](../../issues/small-kernel-repeats-shared-terms.md) checks that much faster, too.
 
 **Where it doesn't fit:** [lib/native/text.hthr](../../lib/native/text.hthr) goes through a text by what is left of it, and the heap is a tree. Neither has a position in it. Compiled code has many, and most are the variables of loops.
 

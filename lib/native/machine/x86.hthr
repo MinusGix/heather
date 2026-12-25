@@ -29,6 +29,7 @@ import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Config::Feature;
+import x86::Encode::Quick;
 import native::table;
 import self::flow;
 import self::laid;
@@ -48,7 +49,12 @@ namespace Native {
     // ## Bytes
 
     // The bytes are the same on every processor of the usual target.
-    fn encoded(i: Instr) → Option<List<Byte>> { Portable::encodePortably(Target::usual.least(), i) }
+    fn encoded(i: Instr) → Option<List<Byte>> { Quick::encodeQuickly(Target::usual.least(), i) }
+
+    // They are those of the encoder. It takes longer to say so.
+    theorem encoded_is(i: Instr): encoded(i) = Portable::encodePortably(Target::usual.least(), i) {
+        Quick::encodes_the_same(Target::usual.least(), i, Refl(), Refl())
+    }
 
     fn or_none(o: Option<List<Byte>>) → List<Byte> {
         match o {

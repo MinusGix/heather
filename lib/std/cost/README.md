@@ -74,7 +74,7 @@ It finds loops that go up to anything known at the start, such as `n`, `len(xs)`
 error: the bound that the code gives is 17 * #1 * #1 + 10 * #1 + 1, where #0 is the first argument
 ```
 
-It has this form: products first, with the most factors in front, and the number last. For a large function there may be no message, only that the bound is refused ([an issue](../../../issues/compute-a-goal-on-request.md)).
+It has this form: products first, with the most factors in front, then the arguments in their order, and the number last. `29 * n + 8 * m` is refused if `m` is the first argument, since the two sums are compared as they stand. For a large function there may be no message, only that the bound is refused ([an issue](../../../issues/compute-a-goal-on-request.md)).
 
 **Loops that share a way** are found too. In `json_scan`, the loop over the text goes on where a loop inside of it stopped. So nobody can say how many rounds each has, but together they go past each byte once:
 
@@ -82,7 +82,7 @@ It has this form: products first, with the most factors in front, and the number
 theorem json_scan_time: json_scan::native.time_le(operations, λ xs n _ => 68 * n.toNat() + 3) { json_scan::native.time_counted(Refl()) }
 ```
 
-So are two counters of which one moves, as in a merge, and steps of a length that only the run knows. Such a bound is a sum, without products. [How it works](../../../docs/library/cost-design.md#loops-that-share-a-way).
+So are two counters of which one moves, as in a merge, and steps of a length that only the run knows. In `lz4`, both the input and the output pay: `8 * m.toNat() + 29 * n.toNat() + 1` for `m` bytes of room and `n` bytes to read. Such a bound is a sum, without products. [How it works](../../../docs/library/cost-design.md#loops-that-share-a-way).
 
 **The answer in the bound:** a search stops where it finds something, and `time_by_answer` can say so:
 
@@ -112,7 +112,7 @@ theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ =>
 | [native/adding_up](native/adding_up.hthr) | a machine with a cache: a bound that is inferred, and a better one by hand |
 | [native/visits](native/visits.hthr) | how often a program looks at one place of a list. [`find_byte`](../../../bench/programs/find_byte/time.hthr) looks at each byte at most once |
 
-Programs of the [race](../../../bench/README.md) have their time beside them, in `time.hthr`: [a regular expression](../../../bench/programs/automaton/time.hthr), [a hash table](../../../bench/programs/count_words/time.hthr), [a radix sort](../../../bench/programs/radix_sort/time.hthr), [an interpreter](../../../bench/programs/interpreter/time.hthr), [insertion sort](../../../bench/programs/insertion_sort/time.hthr), [a sum in vector registers](../../../bench/programs/sum_in_lanes/time.hthr), [JSON](../../../bench/programs/json_scan/time.hthr), [a merge](../../../bench/programs/merge/time.hthr), [UTF-8](../../../bench/programs/utf8_valid/time.hthr), [a bubble pass](../../../bench/programs/bubble_pass/time.hthr) and [a search for a byte](../../../bench/programs/find_byte/time.hthr).
+Programs of the [race](../../../bench/README.md) have their time beside them, in `time.hthr`: [a regular expression](../../../bench/programs/automaton/time.hthr), [a hash table](../../../bench/programs/count_words/time.hthr), [a radix sort](../../../bench/programs/radix_sort/time.hthr), [an interpreter](../../../bench/programs/interpreter/time.hthr), [insertion sort](../../../bench/programs/insertion_sort/time.hthr), [a sum in vector registers](../../../bench/programs/sum_in_lanes/time.hthr), [JSON](../../../bench/programs/json_scan/time.hthr), [a merge](../../../bench/programs/merge/time.hthr), [UTF-8](../../../bench/programs/utf8_valid/time.hthr), [unpacking LZ4](../../../bench/programs/lz4/time.hthr), [a bubble pass](../../../bench/programs/bubble_pass/time.hthr) and [a search for a byte](../../../bench/programs/find_byte/time.hthr).
 
 And what it is made of:
 
@@ -127,11 +127,13 @@ And what it is made of:
 | [native/function](native/function.hthr) | `time_counted`, which tries counting and then paying. Import this one |
 | [native/counting](native/counting.hthr) | finds the loops that count, with [facts](native/facts.hthr), [notes](native/notes.hthr), [steps](native/steps.hthr) and [labels](native/labels.hthr) |
 | [native/priced](native/priced.hthr) | writes their bill as a [formula](native/formula.hthr) in the arguments, such as `6 * n + 38 * (n / 8) + 24` |
-| [native/paying/plan](native/paying/plan.hthr) and [answer](native/paying/answer.hthr) | from a plan of who pays to the time of a function, and to one with its answer in it |
-| [native/paying/sums](native/paying/sums.hthr) | sums of numbers that stay open, and what follows from inequalities between them |
+| [native/paying/plan](native/paying/plan.hthr) and [answer](native/paying/answer.hthr) | from rules that say who pays to the time of a function, and to one with its answer in it |
+| [native/paying/sums](native/paying/sums.hthr) | sums of numbers that stay open |
+| [native/paying/solver](native/paying/solver.hthr) | what follows from inequalities between such sums |
 | [native/paying/walk](native/paying/walk.hthr) | goes through the code with the [value](native/paying/values.hthr) of each place as such a sum, and checks the [rules](native/paying/rules.hthr) of each loop |
+| [native/paying/unknown](native/paying/unknown.hthr) | what is known of a value that the code reads, or computes before it tests it |
 | [native/paying/right](native/paying/right.hthr) | if nothing is wrong, each run is as the rules say |
-| [native/paying/find](native/paying/find.hthr) | finds the rules, and with them a plan |
+| [native/paying/find](native/paying/find.hthr) | finds the rules, and with them the bound |
 | [native/calls](native/calls.hthr) | the time of a call |
 | [native/model](native/model.hthr) | models with a state |
 | [processor](processor.hthr) | about how many cycles a loop takes on a processor that does several instructions at once. [Choices](processor/choices.hthr) uses it: is a jump faster here, or a choice without one? |

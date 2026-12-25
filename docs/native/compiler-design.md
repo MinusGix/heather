@@ -2651,7 +2651,12 @@ checked, second entrance:      rdi has the number of the first byte, rsi how man
 | **What it leaves** | `put_items(w, words, start, xs)`: one item written after another. So every law about one store holds for all of it |
 | **On the machine** | [`item_runs`](../../lib/native/machine/item_runs.hthr): the bytes of the run are a buffer with these items, and what is left there makes these words. A word of 64 bits is an item too, so there is one proof for all widths |
 
-*What is still missing:* the call is written by hand, ten lines each ([the reader could write it](../../issues/reader-calls-a-part-of-the-memory.md)), and the step from blocks to a heap doesn't make one yet (`part_of_block`). In a room of fixed size, which is a buffer of words itself, a run needs an operation of its own.
+*What is still missing:* the call is written by hand, ten lines each ([the reader could write it](../../issues/reader-calls-a-part-of-the-memory.md)), and the step from blocks to a heap doesn't make one yet (`part_of_block`).
+
+**In a room of fixed size** the memory is a buffer of words itself, so nothing is called. A run of its items is an operation, `run_of(w)`: the words, from which item on, and how many. For the machine that is one `lea`, and the run is as old as the words are ([`run_of_buffer`](../../lib/native/machine/run_of_buffer.hthr)). The reader finds it as `word_items_from` ([`item_forms`](../../lib/native/item_forms.hthr)).
+[`check_bytes`](../../lib/native/examples/packed_room.hthr) uses it with the same `checked`, for C, and takes 0.013 ns a byte.
+
+It is for reading. A store through the run would leave a list of items, and nobody gets the words back from that. In the memory from Linux there is a way back, since there the routine works on the memory itself.
 
 ### One word of the memory from Linux
 

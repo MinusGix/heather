@@ -54,6 +54,26 @@ register native word_item_is;
 
 register native word_put_item_is;
 
+// # Some of them, as a list
+
+// `n` items from number `start` on. For the code that is a buffer of its own, in the same place.
+fn word_items_from(
+    w: Native::Width,
+    ws: List<u64>,
+    start, n: u64,
+    there: start.toNat() + n.toNat() <= Native::items_in(w, ws.len()),
+) → List<BitVec(Native::bits(w))> {
+    Native::items_of(w, ws, start.toNat(), n.toNat())
+}
+
+theorem word_items_from_is(
+    w: Native::Width, ws: List<u64>, start, n: u64, there: start.toNat() + n.toNat() <= Native::items_in(w, ws.len()),
+): Native::Computes(Native::Op::run_of(w), (ws, (start, (n, ()))), word_items_from(w, ws, start, n, there)) {
+    (there, Refl())
+}
+
+register native word_items_from_is;
+
 // # In the memory from Linux
 
 // `start` is the address where this memory begins. It is the same in every program, and too large for an instruction. As a number of
