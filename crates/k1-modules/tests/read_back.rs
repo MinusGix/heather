@@ -51,14 +51,12 @@ fn statements(files: &[files::Source], dir: &str) -> Found {
 /// Statements whose text says something else, or nothing. The kernel decides
 /// that, so another spelling of the same statement is not here. Shorten this
 /// list, never extend it: a new entry means that errors now show a wrong term.
-const EXCEPTIONS: [(&str, &str); 3] = [
+const EXCEPTIONS: [(&str, &str); 2] = [
     // The type of a finished call no longer has holes, so a later argument
     // can't give it a plainer name (issues/type-names-in-finished-calls.md).
     ("x86::Thread::Machine::Words::some_bytes", "`Byte` instead of `Bits(8)`"),
     // No arm of the `match` gives both parameters of its type.
     ("k1::kernel::laws::Kernel::expect_bit", "blocked conversion"),
-    // Both names mean `BitVec(…)`, and the text has neither. It goes when `Slots` and `Block` are one
-    // type (issues/native-reads-the-library-vector.md).
 ];
 
 fn check(area: &str, root: &str, dir: &str) {
