@@ -1,6 +1,12 @@
-// The two routines of a program that goes through the lines of a file: the next piece, and the next line with a word.
+// The routines of a program that goes through the lines of a file: the next piece, the next line with a word, and the loop
+// that copies these lines.
+import std::text::search;
 import std::text::word_lines;
 import std::word;
+import std::world::copy_lines;
+import std::world::noted;
+import std::world::output;
+import std::world::copy;
 import std::world::line_disk;
 import std::world::text;
 import self::files;
@@ -16,11 +22,20 @@ fn LineFile::next::native → Native(LineFile::next) { by read }
 
 register native LineFile::next::native;
 
-// `next_with` calls this and `find_word`, which are routines, too. So the kernel never has to go through all of it for one proof.
-fn next_plain::native → Native(next_plain) { by read }
+fn WordLines::plain::native → Native(WordLines::plain) { by read }
 
-register native next_plain::native;
+register native WordLines::plain::native;
 
-fn next_with::native → Native(next_with) { by read }
+fn WordLines::next::native → Native(WordLines::next) { by read }
 
-register native next_with::native;
+register native WordLines::next::native;
+
+fn LineFile::copy_with(word: Text, from: &mut LineFile, to: &mut Noted<Output>) → Result<Unit, CopyError> { copy_lines(LineSearch::word(word), &mut from, &mut to) }
+
+theorem LineFile::copies_with(word: Text, from: LineFile, to: Noted<Output>): copy_lines(LineSearch::word(word), from, to) = LineFile::copy_with(word, from, to) { Refl() }
+
+fn LineFile::copy_with::native → Native(LineFile::copy_with) { by read }
+
+register native LineFile::copy_with::native;
+
+register native LineFile::copies_with;

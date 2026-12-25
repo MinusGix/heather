@@ -47,7 +47,7 @@ namespace Around {
     fn on_table(p: Around) → SideTable { p.after.side_table(p.to_word()) }
 
     // The word has a letter and no newline, and both tables fit into numbers of 16 bits.
-    fn has_tables(p: Around) → Bool { 0 < len(p.word) && len(p.word) < 18446744073709551616 && ! p.word.contains(b"\n") && p.before.back().has_walk(p.from_word()) && p.after.has_walk(p.to_word()) }
+    fn has_tables(p: Around) → Bool { 0 < len(p.word) && len(p.word) < 18446744073709551616 && ! has_newline(p.word) && p.before.back().has_walk(p.from_word()) && p.after.has_walk(p.to_word()) }
 
     theorem tables(p: Around, has: p.has_tables()): p.Tables(p.back_table(), p.on_table()) {
         rw(has_tables) in has;
@@ -56,7 +56,7 @@ namespace Around {
         have ⟨has, plain⟩ := Bool::and_true_iff(_, _).mp(has);
         have some := le_of_leb(_, _, (Bool::and_true_iff(_, _).mp(has)).left);
         have plain := data_flip_yes(_, plain);
-        Around::Tables { goes_back: p.before.back().side_table_is(p.from_word(), back), goes_on: p.after.side_table_is(p.to_word(), on), some: some, plain: λ there => impossible_tf((Text::contains_iff.mpr(has_letter(p.word, there))).symm.trans(plain)) }
+        Around::Tables { goes_back: p.before.back().side_table_is(p.from_word(), back), goes_on: p.after.side_table_is(p.to_word(), on), some: some, plain: no_newline((has_newline_is(p.word)).symm.trans(plain)) }
     }
 }
 

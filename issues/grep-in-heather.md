@@ -31,8 +31,6 @@ A word first and then the table takes 1.5 times for `\btheorem\b`. [What would h
 
 **Missing in patterns:** `.`, `^`, `$`, `\d`, `\w`, `\b`, `[^a]`, `{2,5}`, and `-i`. A `.` stands for itself today.
 
-**The program itself,** since `next_with` is the search with vector registers: for a word on a few lines of 54 MB of Heather's files, `hgrep` takes 1.3 to 1.5 times as long as `rg -j1`, and half as long as GNU `grep -F`. For `theorem`, which is on 77,000 lines, it takes twice as long as `rg`, since each line that fits is a call of Linux.
-
 The design for patterns, steps 2 and 3, is [text-search-design.md](../docs/library/text-search-design.md), with the functions in [search.hthr](../examples/compiler-sketch/search.hthr).
 
 ## Steps
@@ -49,22 +47,22 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 
 *From "files, terminal and clock", 2026-12-25.* **The source is there, with its theorem:** [examples/world/hgrep.hthr](../examples/world/hgrep.hthr), `hgrep WORD FILE`. `hgrep_promises` says what the statuses 0, 1 and 2 mean, for a run on Linux.
 
-- **The search is a value,** [`LineSearch`](../lib/std/text/search.hthr), with the equation of [text-search-design.md](../docs/library/text-search-design.md): the lines of a text that fit are the next one that it finds, and those of the rest. It gets many lines at a time, so a fast one can jump. [`LineSearch::word(word)`](../lib/std/text/word_lines.hthr) looks at 64 places in a round.
-- **The search with a table fits,** without a change to the program or its promise: [`SearchTable::search`](../lib/std/text/regex/line_search.hthr) makes a `LineSearch` of `find_line`, by `next_line`. For a compiled program its `next` has to be a routine, as `next_with` is in [native/lines.hthr](../lib/native/lines.hthr).
+- **The search is a value,** [`LineSearch`](../lib/std/text/search.hthr), with the equation of [text-search-design.md](../docs/library/text-search-design.md): the lines of a text that fit are the next one that it finds, and those of the rest. It gets many lines at a time, so a fast one can jump. `LineSearch::word(word)` is the plain one, which tries every place.
+- **The search with a table fits,** without a change to the program or its promise: [`SearchTable::search`](../lib/std/text/regex/line_search.hthr) makes a `LineSearch` of `find_line`, by `next_line`. `find_word` can come the same way, once it says where the line of the word begins and ends. For a compiled program it is one more equation in [native/text.hthr](../lib/native/text.hthr), for `next_with(word, text)`.
 - **0, 1 or 2:** `main` says which, and a program says which status an error has (`failed` in `Program`).
 
-**It is a program,** 9,307 bytes, and `heather build` proves it (`a_program_finds_the_lines_with_a_word` in `crates/k1-cli/tests/objects.rs`). It prints what `grep` prints for 3 MB of random lines. [How](../docs/language/outside-world-design.md#hgrep-as-a-program). Next:
+**It is a program,** 10,558 bytes. `heather build examples/world/hgrep.hthr` makes and proves it from the source as it stands (`a_program_finds_the_lines_with_a_word` in `crates/k1-cli/tests/objects.rs`). It prints what `grep` prints for 3 MB of random lines. [How](../docs/language/outside-world-design.md#hgrep-as-a-program). Next:
 
-- **The source as it stands** can't be built yet: [[hgrep-as-it-is-written]].
 - **An output with a page.** Each line that fits is a call of Linux, 6,400 for those 3 MB, and they take most of the time. `Paged` is there with its proof (`Paged::same`), but a program has one page today (`Native::Room`), and the lines are in it.
+- **The fast search is in it:** `find_word`, with vector registers. Each routine of [native/lines.hthr](../lib/native/lines.hthr) is one proof: `find_word`, the line around a word, the plain search for a word that is empty or has a newline in it, the next piece of a file, and the loop.
 
 `hgrep_promises` speaks of the text that the disk gives, and [`LineDisk::reads`](../lib/std/world/line_disk_right.hthr) says that this is what Linux sent, all of it and in order, or a beginning of it with a trouble.
 
 **What's next, in this order** (2026-12-25, from "files, terminal and clock"):
 
-1. The source as it stands: [[hgrep-as-it-is-written]] says how far that is.
-2. An output with a page: the second page of a program, or blocks from Linux.
-3. A line longer than the page. In Heather's own repository there are 86. The memory from Linux is there for it.
+1. An output with a page, also for the errors, which go out byte by byte now: the second page of a program, or blocks from Linux.
+2. [A line longer than the page](a-line-that-is-longer-than-the-page.md). It is an error now, `line too long` with status 2. In Heather's own repository there are 86. The memory from Linux is there for it.
+3. More words at once, and a pattern from the command line.
 
 ## Done when
 

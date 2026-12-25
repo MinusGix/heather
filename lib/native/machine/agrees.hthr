@@ -842,8 +842,13 @@ namespace Native {
                 }
             },
             size(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
-            peek => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
-            poke => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            load_item(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            store_item(_) => {
+                let e := still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, (both_true(_, _, ok)).fst)).fst);
+                OpAgrees::mk(map_eq(touch, _, _, e), λ _ => e)
+            },
+            peek(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            poke(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             owning(_) => impossible_ft(ok),
             prefix(_) => OpAgrees::mk(Refl(), λ _ => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, ok)).fst)),
             suffix(_) => OpAgrees::mk(Refl(), λ _ => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, ok)).fst)),
@@ -1197,7 +1202,8 @@ namespace Native {
     // The buffer of a store is the one that `see` has.
     theorem store_place(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, { ts: Scope() }, ds: Table<Desc>, now: Versions(), n: Nat, o: Op, xs: Places(ts, takes(o)), ok: (choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n)).ok = true, yes: is_store(o) = true): store_area(o, place_descs(takes(o), ds, now)(xs)(0)) = op_area(o, first_area(areas_of(takes(o), ds)(xs))) {
         match o generalizing (xs, ok, yes) {
-            poke => Refl(),
+            store_item(_) => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, (both_true(_, _, ok)).fst)).fst),
+            poke(_) => Refl(),
             store(w) => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (store_parts(ahead, can, touch, w, place_descs(takes(Op::store(w)), ds, now)(xs), now, n, ok)).fst),
             lanes(m, o) => match o generalizing (xs, ok, yes) {
                 store_lanes(w) => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (lanes_parts(can, touch, m, w, place_descs(takes(Op::lanes(m, LaneOp::store_lanes(w))), ds, now)(xs), now, n, ok)).fst),

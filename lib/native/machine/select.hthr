@@ -541,8 +541,8 @@ namespace Native {
         }
     }
 
-    // Where the word `i` of the memory from Linux is.
-    fn space_at(i: Arg) → At { place_in(Width::w64, Arg::imm(later_start), i) }
+    // Where item `i` of the memory from Linux is.
+    fn space_at(w: Width, i: Arg) → At { place_in(w, Arg::imm(later_start), i) }
 
     // The number of the memory from Linux, as an area.
     fn six → Nat { Lent::area(Lent::memory) }
@@ -623,8 +623,14 @@ namespace Native {
             },
             size(_) => just(has_size(at_(0)), Desc::word(size_arg(at_(0))), n),
             prefix(_) => just(and_then(is_buffer(at_(0)), is_word(at_(1))), Desc::buffer(first_part(buf_of(at_(0)), y)), n),
-            peek => load_from(and_then(is_thing(at_(0)), is_word(at_(1))), Width::w64, space_at(y), n),
-            poke => store_to(and_then(and_then(is_thing(at_(0)), can(six)), and_then(is_word(at_(1)), is_word(at_(2)))), Width::w64, space_at(y), word_arg(at_(2)), memory_after(now, touch), n, touch(six)),
+            // As if the buffer had items of this width.
+            load_item(w) => load_from(and_then(is_buffer(at_(0)), is_word(at_(1))), w, place_in(w, (buf_of(at_(0))).ptr, y), n),
+            store_item(w) => {
+                let b := buf_of(at_(0));
+                store_to(and_then(and_then(is_buffer(at_(0)), and_then(can(b.area), arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2)))), w, place_in(w, b.ptr, y), word_arg(at_(2)), buffer_after(b, now, touch), n, touch(b.area))
+            },
+            peek(w) => load_from(and_then(is_thing(at_(0)), is_word(at_(1))), w, space_at(w, y), n),
+            poke(w) => store_to(and_then(and_then(is_thing(at_(0)), can(six)), and_then(is_word(at_(1)), is_word(at_(2)))), w, space_at(w, y), word_arg(at_(2)), memory_after(now, touch), n, touch(six)),
             suffix(w) => second_part(and_then(is_buffer(at_(0)), is_word(at_(1))), w, buf_of(at_(0)), y, n),
             lanes(m, o) => choose_lanes(can, touch, m, o, at_, now, n)
         }
@@ -1021,7 +1027,8 @@ namespace Native {
     fn is_store(o: Op) → Bool {
         match o {
             store(_) => true,
-            poke => true,
+            store_item(_) => true,
+            poke(_) => true,
             lanes(_, o) => match o {
                 store_lanes(_) => true,
                 _ => false
@@ -1033,7 +1040,7 @@ namespace Native {
     // Which area a store changes, if the buffer that it gets is `area`.
     fn op_area(o: Op, area: Nat) → Nat {
         match o {
-            poke => six,
+            poke(_) => six,
             _ => area
         }
     }

@@ -613,7 +613,8 @@ namespace Native {
             lanes(_, _) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
             // Places have a check of their own, in `lib/native/owning`.
             owning(_) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
-            poke => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
+            store_item(_) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
+            poke(_) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
             _ => Effect::mk(None, Nil, [Held::other])
         }
     }
@@ -1526,7 +1527,8 @@ namespace Native {
         last(w: Width): Kind(may, h, v, Op::suffix(w)),
         side(n: Nat, o: LaneOp): Kind(may, h, v, Op::lanes(n, o)),
         places(o: Owning::Op): Kind(may, h, v, Op::owning(o)),
-        pokes: Kind(may, h, v, Op::poke)
+        store_items(w: Width): Kind(may, h, v, Op::store_item(w)),
+        pokes(w: Width): Kind(may, h, v, Op::poke(w))
     }
 
     theorem kind_of(may: Nat → Bool, h: Held, v: Nat, o: Op): Kind(may, h, v, o) {
@@ -1537,7 +1539,8 @@ namespace Native {
             suffix(w) => Kind::last(w),
             lanes(n, o) => Kind::side(n, o),
             owning(o) => Kind::places(o),
-            poke => Kind::pokes(),
+            store_item(w) => Kind::store_items(w),
+            poke(w) => Kind::pokes(w),
             _ => Kind::keeps(_, Refl(), Refl(), Refl())
         }
     }
@@ -1590,7 +1593,8 @@ namespace Native {
             last(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
             side(_, _) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
             places(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            pokes => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _))
+            store_items(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
+            pokes(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _))
         }
     }
 
