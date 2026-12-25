@@ -18,7 +18,7 @@
 //! the last one has found out.
 use super::*;
 use heather_syntax_v2::{Expr, Span, Stmt};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::{cmp::Reverse, collections::{BTreeMap, BTreeSet}, hash::{DefaultHasher, Hash, Hasher}};
 
 /// The module with the native code of what was chosen.
 pub(super) const MODULE: &str = "chosen_routines";
@@ -113,15 +113,19 @@ impl Choice {
 }
 
 impl Questions {
+    /// How many steps the kernel may take for this one. A trial that needs more doesn't help.
+    pub fn most(&self, path: &str) -> u64 {
+        match &self.choice.trial {
+            Some((whole, before)) if path == whole || self.choice.newest.as_deref() == Some(path) => before * 2 / 3,
+            _ => STEPS,
+        }
+    }
+
     /// Whether another choice could be better, now that the kernel has compiled this one.
     pub fn better(&self, path: &str, steps: u64) -> Option<Stuck> {
-        let choice = &self.choice;
-        if choice.settled { return None }
-        if let Some((whole, before)) = &choice.trial && (path == whole || choice.newest.as_deref() == Some(path)) && steps * 3 > before * 2 { return Some(Stuck::NoHelp) }
-        // The memory's own routines are the same in every program. Trying to cut `heap_mark` never came to an end.
-        if path.starts_with("native::") { return None }
+        if self.choice.settled || steps <= MUCH { return None }
         let much = Stuck::Much(path.to_owned(), steps);
-        (steps > MUCH && Functions::of(self).next(&much, choice).is_some()).then_some(much)
+        Functions::of(self).next(&much, &self.choice).is_some().then_some(much)
     }
 }
 
@@ -135,7 +139,7 @@ impl Memory {
         let all = Functions::of(q);
         let key = hash(&|h| {
             q.rules.hash(h);
-            for file in all.compiler(q) { file.text.hash(h) }
+            for file in Functions::compiler(q) { file.text.hash(h) }
             for from in q.exports.iter().filter_map(|path| all.at(path)) {
                 for at in std::iter::once(from).chain(all.reached(from, &[]).into_iter().map(|f| f.0)) { (&all.0[at].path, &all.0[at].source).hash(h) }
             }
@@ -159,18 +163,44 @@ impl Memory {
     }
 }
 
-/// A function of the program, with its source but for comments and spaces, the size of that, whether it has a loop, and what it calls.
-struct Function { path: String, file: String, source: String, size: usize, has_loop: bool, calls: Vec<Call> }
+/// A function of the program, with its source but for comments and spaces, the size of that, and whether it has a loop.
+struct Function { path: String, file: String, source: String, size: usize, has_loop: bool, written: Vec<Call>, calls: Vec<(usize, usize)> }
 
 /// A call as it is written, such as `Pages::take`, and in how many loops it is.
 struct Call { name: String, loops: usize }
 
-/// The functions of the program, and the names of those that have native code of their own already.
-pub(super) struct Functions(Vec<Function>, Vec<usize>);
+/// The functions of the program, each with those that it calls and in how many loops, and which ones
+/// have native code of their own already.
+pub(super) struct Functions(Vec<Function>, HashSet<usize>);
+
+/// To find functions by the end of their names. A file only knows those that it imports.
+struct Names<'a> { by_name: BTreeMap<String, Vec<usize>>, imports: BTreeMap<&'a str, &'a [String]>, seen: BTreeMap<String, HashSet<String>> }
+
+impl<'a> Names<'a> {
+    fn of(q: &'a Questions, all: &[Function]) -> Self {
+        let mut by_name: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (i, f) in all.iter().enumerate() { by_name.entry(short(&f.path).to_owned()).or_default().push(i) }
+        Self { by_name, imports: q.files.iter().map(|f| (f.name.as_str(), &f.imports[..])).collect(), seen: BTreeMap::new() }
+    }
+
+    /// The one function that a name can mean in a file. Those of the same file come first.
+    fn find(&mut self, all: &[Function], name: &str, file: &str) -> Option<usize> {
+        let named = self.by_name.get(short(name))?;
+        let seen = self.seen.entry(file.to_owned()).or_insert_with(|| {
+            let (mut seen, mut open) = (HashSet::default(), vec![file]);
+            while let Some(name) = open.pop() { if seen.insert(name.to_owned()) { open.extend(self.imports.get(name).into_iter().flat_map(|i| i.iter().map(String::as_str))) } }
+            seen
+        });
+        let fits = |i: &usize| all[*i].path.strip_suffix(name).is_some_and(|rest| rest.ends_with("::")) && seen.contains(&all[*i].file);
+        let named: Vec<usize> = named.iter().copied().filter(fits).collect();
+        let here: Vec<usize> = named.iter().copied().filter(|&i| all[i].file == file).collect();
+        match (&here[..], &named[..]) { ([one], _) | ([], [one]) => Some(*one), _ => None }
+    }
+}
 
 impl Functions {
     /// The files that the compiler is made of.
-    fn compiler<'a>(&self, q: &'a Questions) -> Vec<&'a files::Source> {
+    fn compiler(q: &Questions) -> Vec<&files::Source> {
         let mut seen: HashSet<&str> = HashSet::default();
         let mut open: Vec<&str> = q.compiler.iter().map(String::as_str).collect();
         while let Some(name) = open.pop() {
@@ -182,7 +212,7 @@ impl Functions {
 
     /// Those of a program: of its files, and of the library's that the compiler isn't made of.
     fn of(q: &Questions) -> Self {
-        let compiler: HashSet<&str> = Self(vec![], vec![]).compiler(q).iter().map(|f| f.name.as_str()).collect();
+        let compiler: HashSet<&str> = Self::compiler(q).iter().map(|f| f.name.as_str()).collect();
         let (mut all, mut registered) = (Vec::new(), Vec::new());
         for file in q.files.iter().filter(|f| !compiler.contains(f.name.as_str()) && f.name != QUESTIONS && f.name != MODULE) {
             let ast = parse_file(&file.text);
@@ -192,16 +222,17 @@ impl Functions {
                 _ => None,
             }));
         }
-        let mut all = Self(all, vec![]);
-        all.1 = registered.iter().filter_map(|(file, name)| all.called(name, file)).collect();
-        all
-    }
-
-    /// The one function that a name can mean in a file. Those of the same file come first.
-    fn called(&self, name: &str, file: &str) -> Option<usize> {
-        let named: Vec<usize> = (0..self.0.len()).filter(|&i| self.0[i].path.strip_suffix(name).is_some_and(|rest| rest.ends_with("::"))).collect();
-        let here: Vec<usize> = named.iter().copied().filter(|&i| self.0[i].file == file).collect();
-        match (&here[..], &named[..]) { ([one], _) | ([], [one]) => Some(*one), _ => None }
+        let mut names = Names::of(q, &all);
+        for i in 0..all.len() {
+            let mut calls: Vec<(usize, usize)> = Vec::new();
+            for call in &all[i].written {
+                let Some(to) = names.find(&all, &call.name, &all[i].file) else { continue };
+                match calls.iter_mut().find(|c| c.0 == to) { Some(c) => c.1 = c.1.max(call.loops), None => calls.push((to, call.loops)) }
+            }
+            all[i].calls = calls;
+        }
+        let registered = registered.iter().filter_map(|(file, name)| names.find(&all, name, file)).collect();
+        Self(all, registered)
     }
 
     fn at(&self, path: &str) -> Option<usize> { self.0.iter().position(|f| f.path == path) }
@@ -212,9 +243,8 @@ impl Functions {
         let mut found: Vec<(usize, usize)> = Vec::new();
         let mut open = vec![(from, 0)];
         while let Some((at, around)) = open.pop() {
-            for call in &self.0[at].calls {
-                let Some(to) = self.called(&call.name, &self.0[at].file) else { continue };
-                let loops = around + call.loops;
+            for &(to, loops) in &self.0[at].calls {
+                let loops = around + loops;
                 if to == from || self.1.contains(&to) || own.contains(&self.0[to].path) { continue }
                 match found.iter_mut().find(|f| f.0 == to) {
                     Some(f) if f.1 >= loops => continue,
@@ -238,7 +268,7 @@ impl Functions {
         let free = |f: &usize| !own.contains(&self.0[*f].path) && !choice.useless.contains(&self.0[*f].path);
         let (found, why, trial) = match stuck {
             Stuck::NoHelp => return None,
-            Stuck::CallsItself(name, file) => (self.called(name, file).filter(|f| !self.1.contains(f) && free(f)), "it calls itself".into(), None),
+            Stuck::CallsItself(name, file) => (self.named(name, file).filter(free), "it calls itself".into(), None),
             Stuck::TooLarge(whole) => (self.parts(whole, &own).into_iter().map(|f| f.0).find(free), format!("`{}` with it would be too much for one proof", short(whole)), None),
             Stuck::Much(whole, steps) => (
                 self.parts(whole, &own).into_iter().filter(|&(at, loops)| loops == 0 || self.loops(at)).map(|f| f.0).take(TRIED).find(free),
@@ -254,6 +284,15 @@ impl Functions {
         Some(next)
     }
 
+    /// The one function of this name that a file has or gets to.
+    fn named(&self, name: &str, file: &str) -> Option<usize> {
+        let here = |i: &usize| self.0[*i].file == file;
+        let all: BTreeSet<usize> = (0..self.0.len()).filter(here).flat_map(|i| self.reached(i, &[]).into_iter().map(|f| f.0).chain([i])).collect();
+        let mut found = all.into_iter().filter(|&i| self.0[i].path.strip_suffix(name).is_some_and(|rest| rest.ends_with("::")));
+        let first = found.next()?;
+        found.next().is_none().then_some(first)
+    }
+
     /// Whether it has a loop, or something that it calls.
     fn loops(&self, at: usize) -> bool { self.0[at].has_loop || self.reached(at, &[]).iter().any(|f| self.0[f.0].has_loop) }
 
@@ -262,7 +301,7 @@ impl Functions {
     fn parts(&self, from: &str, own: &[String]) -> Vec<(usize, usize)> {
         let Some(from) = self.at(from) else { return vec![] };
         let mut all = self.reached(from, own);
-        all.sort_by_key(|&(at, loops)| (loops, std::cmp::Reverse(self.whole_size(at, own))));
+        all.sort_by_cached_key(|&(at, loops)| (loops, Reverse(self.whole_size(at, own))));
         all
     }
 
@@ -286,7 +325,7 @@ impl Function {
         let whole = ast[id].span;
         let inside = |s: Span, of: Span| of.start <= s.start && s.end <= of.end;
         let rounds: Vec<Span> = ast.stmts.iter().filter(|s| inside(s.span, whole)).filter_map(|s| match s.kind { Stmt::While(..) | Stmt::For { .. } => Some(s.span), _ => None }).collect();
-        let mut calls = Vec::new();
+        let mut written = Vec::new();
         let mut size = 0;
         for e in ast.exprs.iter().filter(|e| inside(e.span, whole)) {
             size += 1;
@@ -295,10 +334,10 @@ impl Function {
                 Expr::Project(_, n) => ast[n.kind].to_owned(),
                 _ => continue,
             };
-            calls.push(Call { name, loops: rounds.iter().filter(|r| inside(e.span, **r)).count() });
+            written.push(Call { name, loops: rounds.iter().filter(|r| inside(e.span, **r)).count() });
         }
         let source = file.text[whole.start as usize..whole.end as usize].lines().flat_map(|line| line.split("//").next().unwrap().split_whitespace()).collect::<Vec<_>>().join(" ");
-        Self { path: format!("{}::{name}", file.name), file: file.name.clone(), source, size, has_loop: !rounds.is_empty(), calls }
+        Self { path: format!("{}::{name}", file.name), file: file.name.clone(), source, size, has_loop: !rounds.is_empty(), written, calls: vec![] }
     }
 }
 
