@@ -675,7 +675,7 @@ impl Reader<'_, '_, '_> {
         }
         // Those that it only reads first: another input can be the same block, and that one is changed.
         for good in [false, true] {
-            for j in 0..at.len() { if uses.contains(&j) == good { at[j] = self.block_at(at[j], good, line)?; } }
+            for (j, place) in at.iter_mut().enumerate() { if uses.contains(&j) == good { *place = self.block_at(*place, good, line)?; } }
         }
         let (p, ts, env) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?);
         let routine = match by { Callee::Native(id) => self.part(id, 0)?, Callee::Itself(_) => self.recursion.as_ref().unwrap().routine };

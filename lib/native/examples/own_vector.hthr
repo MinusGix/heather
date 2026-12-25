@@ -56,8 +56,8 @@ fn WordVec::grow(v: WordVec, more: u64, fits: v.len <= more) → WordVec {
     }
 }
 
-theorem put_written(room: u64, s: Slots<u64, room.toNat()>, len, x: u64, free: len < room, filled: ∀ i: Nat, i < len.toNat() → s.Written(i), j: Nat, low: j < (len + 1).toNat()): (Slots::set(s, len.toNat(), x, by omega)).Written(j) {
-    have look := Slots::look_set(s, len.toNat(), x, by omega, j);
+theorem put_written(room: u64, s: Slots<u64, room.toNat()>, len, x: u64, free: len.toNat() < room.toNat(), filled: ∀ i: Nat, i < len.toNat() → s.Written(i), j: Nat, low: j < (len + 1).toNat()): (Slots::set(s, len.toNat(), x, free)).Written(j) {
+    have look := Slots::look_set(s, len.toNat(), x, free, j);
     if last: j = len.toNat() { Slots::written_of(_, j, x, look.trans(Condition::taken(last))) } else {
         have before: j < len.toNat() := by omega;
         Slots::written_of(_, j, s.get(j, filled(j, before)), (look.trans(Condition::skipped(last))).trans(Slots::look_get(s, j, _)))
@@ -66,7 +66,7 @@ theorem put_written(room: u64, s: Slots<u64, room.toNat()>, len, x: u64, free: l
 
 // There is a free place.
 fn WordVec::put(v: WordVec, x: u64, free: v.len < v.room) → WordVec {
-    WordVec { room: v.room, slots: Slots::set(v.slots, v.len.toNat(), x, by omega), len: v.len + 1, fits: by omega, filled: put_written(v.room, v.slots, v.len, x, free, v.filled) }
+    WordVec { room: v.room, slots: Slots::set(v.slots, v.len.toNat(), x, by omega), len: v.len + 1, fits: by omega, filled: put_written(v.room, v.slots, v.len, x, by omega, v.filled) }
 }
 
 fn WordVec::push(v: WordVec, x: u64, small: v.room < 1000000) → WordVec {
