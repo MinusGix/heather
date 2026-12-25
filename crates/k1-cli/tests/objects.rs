@@ -375,10 +375,13 @@ import native::vectors;
 fn total(xs: List<u32>) → u32 { let mut sum = 0; for x in xs { sum := sum + x; } sum }
 fn thirds(xs: List<u32>) → u32 { let mut sum = 0; for x in xs { sum := sum + x / 3; } sum }
 fn hash(xs: List<u32>) → u32 { let mut h = 0; for x in xs { h := (h ⊕ x) * 16777619; } h }
+fn bytes(xs: List<u8>) → u64 { let mut sum: u64 = 0; for x in xs { sum := sum + x.resize(64); } sum }
 ");
-    let build = ["build", "sums.hthr", "--export", "total", "--export", "thirds", "--export", "hash", "--obj", "sums.o"];
+    let build = ["build", "sums.hthr", "--export", "total", "--export", "thirds", "--export", "hash", "--export", "bytes", "--obj", "sums.o"];
     let why = |name: &str| at.answer(&[&build[..], &[&format!("--report={name}")]].concat()).split_once("  stays one by one\n").map(|said| said.1.to_owned());
     assert_eq!(why("total"), None);
+    // Four bytes fill no register, and the next equation takes sixteen. So there is nothing to say.
+    assert_eq!(why("bytes"), None);
     // Lanes that somebody wrote would be divided one by one. That is no gain for a loop that is plain in the source.
     let thirds = why("thirds").unwrap();
     assert!(thirds.starts_with("    `Native::count_in_lanes` could read `Loop::count(") && thirds.contains("`read` can't make code for `BitVec::udiv<32>`: no instruction does this with all lanes at once"), "{thirds}");
@@ -386,7 +389,7 @@ fn hash(xs: List<u32>) → u32 { let mut h = 0; for x in xs { h := (h ⊕ x) * 1
     assert!(hash.contains("but there is no instance of `Lanes::Round<u32>(8, arg1.len(), |n, x, h| (x ⊕ arg1[n]) * 16777619)`"), "{hash}");
     let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
     let counts: Vec<_> = json.as_array().unwrap().iter().map(|f| f["one_by_one"].as_array().unwrap().len()).collect();
-    assert_eq!(counts, [0, 1, 1]);
+    assert_eq!(counts, [0, 1, 1, 0]);
 }
 
 #[test]
