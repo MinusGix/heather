@@ -1100,7 +1100,7 @@ In others they are worth a lot ([gains](../../bench/results/gains.md)).
 - *A table of its own for which class speaks for another* (`Graph::root`). Half of all lookups ask that, and such a table changes seldom, so the kernel could remember the answers. But it is asked about ever different classes. 1% fewer steps, for 120 lines.
 - *Another table.* A lookup in a `Table` of 600 values takes 180 to 1,000 steps, few for what is new, and up to ten subtractions. With blocks of eight in blocks of eight it is two divisions and some steps along a list, but one such step costs 37. That gives 460 to 1,000.
 
-*What is left to look at:* registers and bytes, which are more than half of all steps by now.
+*What is left to look at:* [registers and bytes](../../issues/native-registers-and-bytes-cost-half-the-proof.md), which are more than half of all steps by now.
 
 ### Labels
 
