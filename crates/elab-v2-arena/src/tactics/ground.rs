@@ -951,7 +951,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let (count, used, _) = self.arguments_in_type(id, x)?;
         let mut bits = 0;
         // What is applied to more arguments than its type has says little.
-        for i in 0..args.len().min(count) { if i >= 64 || used >> i & 1 == 1 { bits |= self.open(args[i])?; } }
+        for (i, &arg) in args.iter().enumerate().take(count) { if i >= 64 || used >> i & 1 == 1 { bits |= self.open(arg)?; } }
         Ok(bits)
     }
 
