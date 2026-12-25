@@ -172,10 +172,25 @@ namespace Native {
         g: Reads_or(p, outs, ts, then, e, out(n), P(n)),
         up: (w: Owning::InHeap::Outside) → Q(w) → P(or_shared(x, n))(w),
     ): Reads_or(p, outs, ts, Code::block(outs, ts, [], first, then), e, out(or_shared(x, n)), P(or_shared(x, n))) {
-        or_split(p, outs, ts, [], first, then, e, shared(outs, out, x), out(or_shared(x, n)), Q, P(or_shared(x, n)), h, match x {
-            None => g,
-            Some(_) => Refl(),
-        }, up)
+        or_split(
+            p,
+            outs,
+            ts,
+            [],
+            first,
+            then,
+            e,
+            shared(outs, out, x),
+            out(or_shared(x, n)),
+            Q,
+            P(or_shared(x, n)),
+            h,
+            match x {
+                None => g,
+                Some(_) => Refl(),
+            },
+            up,
+        )
     }
 
     theorem taken_or(
@@ -193,8 +208,7 @@ namespace Native {
     theorem or_if(
         p: Program, outs: Ways, ts: Scope, c: Place(ts, Ty::bit), yes, no: Code(outs, ts), e: Env(ts), b: Bool,
         has: e.vals.get(c.n) = Some(Value::mk(Ty::bit, b)),
-        R: (c: Bool) → b = c → Left(outs),
-        P: (c: Bool) → b = c → Owning::InHeap::Outside → Sort,
+        R: (c: Bool) → b = c → Left(outs), P: (c: Bool) → b = c → Owning::InHeap::Outside → Sort,
         y: (h: b = true) → Reads_or(p, outs, ts, yes, e, R(true, h), P(true, h)),
         n: (h: b = false) → Reads_or(p, outs, ts, no, e, R(false, h), P(false, h)),
     ): Reads_or(p, outs, ts, Code::branch(outs, ts, c, yes, no), e, R(b, Refl()), P(b, Refl())) {
@@ -206,14 +220,16 @@ namespace Native {
                     let taken := λ(yes, no: Sort, x: yes) => along(λ(d: Bool) => Taken(d, yes, no), now.symm, x);
                     match y(h)(s) {
                         Inl(goes) => Inl(taken(_, _, goes)),
-                        Inr(more) => Inr(Too_much::mk(more.n, more.w, more.beyond, taken(_, _, more.asks_), more.holds)),
+                        Inr(more) =>
+                            Inr(Too_much::mk(more.n, more.w, more.beyond, taken(_, _, more.asks_), more.holds)),
                     }
                 },
                 false => λ h now => {
                     let taken := λ(yes, no: Sort, x: no) => along(λ(d: Bool) => Taken(d, yes, no), now.symm, x);
                     match n(h)(s) {
                         Inl(goes) => Inl(taken(_, _, goes)),
-                        Inr(more) => Inr(Too_much::mk(more.n, more.w, more.beyond, taken(_, _, more.asks_), more.holds)),
+                        Inr(more) =>
+                            Inr(Too_much::mk(more.n, more.w, more.beyond, taken(_, _, more.asks_), more.holds)),
                     }
                 },
             };

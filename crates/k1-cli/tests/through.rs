@@ -48,3 +48,45 @@ fn another_program_is_refused_where_it_differs() {
         assert!(!ok && said.contains(why), "{text}\nexpected `{why}` in\n{said}")
     }
 }
+
+/// The programs of `through.hthr` that the compiler can read with a `RawVec` in the place of each `Vec`: the code computes
+/// `main`, or it asks for more memory than there can be. What stands beside the name is what is read instead of `main`, where
+/// that has a number in ℕ on its outside.
+const READ: &[(&str, &str)] = &[
+    ("squares", ""),
+    ("words", "(n: u64) → u64 { BitVec::ofNat(main(n)) }"),
+    ("written", ""),
+    ("last_item", ""),
+    ("cut", "(xs: List<u64>, i: u64) → Option<u64> { main(xs, i.toNat()) }"),
+    ("until_zero", "(xs: List<u64>) → u64 { BitVec::ofNat(main(xs)) }"),
+    ("failing", ""),
+    ("nested", ""),
+    ("last_first", ""),
+];
+
+/// Those that it can't read yet, and why.
+const NOT_READ: &[(&str, &str, &str)] = &[
+    ("two", "(xs: List<u64>) → u64 { let (a, b) := main(xs); BitVec::ofNat(a + b) }", "no word holds this number"),
+    ("counted_down", "(n: u64) → u64 { BitVec::ofNat(main(n.toNat())) }", "says how large this number is"),
+    ("maybe", "(xs: List<u64>) → u64 { BitVec::ofNat(main(xs)) }", "no word holds this number"),
+    ("arguments", "", "values of its type have others of the same type in them"),
+    ("sort", "", "says how large this number is"),
+];
+
+#[test]
+fn a_program_with_room_is_read() {
+    let (imports, programs) = PROGRAMS.split_at(PROGRAMS.find("\n\n").unwrap());
+    let raw = with_room(programs);
+    let natives = ["native::native", "native::asking", "native::forms", "native::slots", "native::lent", "native::sending"].map(|m| format!("import {m};\n")).concat();
+    // Each program alone, so that each says what is wrong with it.
+    let source = |(name, start): (&str, &str)| {
+        let at = raw.find(&format!("namespace {name} {{")).unwrap();
+        let program = &raw[at..at + raw[at..].find("\n}").unwrap()];
+        let (start, f) = if start.is_empty() { (String::new(), "main") } else { (format!("\n    fn start{start}\n"), "start") };
+        format!("{imports}\nimport std::memory::slots;\n{natives}\n{program}\n{start}}}\n\nfn {name}::native → Native::Asking({name}::{f}) {{ by read }}\n")
+    };
+    let sources: Vec<_> = READ.iter().copied().chain(NOT_READ.iter().map(|&(name, start, _)| (name, start))).map(source).collect();
+    let said = check("read", &sources);
+    for ((name, _), (ok, text)) in READ.iter().zip(&said) { assert!(ok, "{name}:\n{text}") }
+    for ((name, _, why), (ok, text)) in NOT_READ.iter().zip(&said[READ.len()..]) { assert!(!ok && text.contains(why), "{name}: expected `{why}` in\n{text}") }
+}

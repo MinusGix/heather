@@ -82,10 +82,10 @@ impl Reader<'_, '_, '_> {
     /// `match (match x { p => a, q => b }) { … }` as `match x { p => match a { … }, q => match b { … } }`. So a choice in a
     /// choice is known where it is made, and nothing has to hold it. A `return` in a loop makes one, if the function
     /// is lent a thing. It is the same for a field of a struct, `(match x { p => a, q => b }).fst`: `disk.open(name)`
-    /// gives a file or an error, and the disk.
+    /// gives a file or an error, and the disk. The inner match can hand a proof to its arms, as `if h: i < n { … }` does.
     pub(super) fn inward(&mut self, cases: &Cases, ty: Local, line: &mut Line, dest: &Dest) -> Result<Option<Read>> {
         let View::Run(_, Run::Cases(on)) = &cases.on else { return Ok(None) };
-        if !cases.extra.is_empty() || !on.extra.is_empty() { return Ok(None) }
+        if !cases.extra.is_empty() { return Ok(None) }
         let motive = self.t.whnf(cases.motive)?;
         let N::Lam(whole, result) = self.t.el.a.get(motive) else { return Ok(None) };
         if self.t.el.a.depends_on(result, 0, 0)? { return Ok(None) }
@@ -98,42 +98,73 @@ impl Reader<'_, '_, '_> {
         } else if let Some(choice) = self.choice(from)? { choice } else { return Ok(None) };
         let outer = cases.arms.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
         let inner = on.arms.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+        let extra = on.extra.iter().map(|x| self.t.term(x)).collect::<Result<Vec<_>>>()?;
         let x = self.view_term(&on.on)?;
         let outer = self.t.apply(cases.head, &outer)?;
         let before = self.t.apply(on.head, &inner)?;
 
+        // Enters what the arm for `y` gets apart from its fields.
+        let given = |me: &mut Self, motive: Local, y: Local| -> Result<Vec<Local>> {
+            let (mut rest, mut domains) = (me.t.apply(motive, &[y])?, vec![]);
+            for _ in &extra {
+                rest = me.t.whnf(rest)?;
+                let N::Pi(a, b) = me.t.el.a.get(rest) else { return Err(err("`read`: a match gives its arms something that isn't in its type")) };
+                me.t.ctx.push(a);
+                domains.push(a);
+                rest = b;
+            }
+            Ok(domains)
+        };
+        let vars = |me: &mut Self, n: usize| (0..n).rev().map(|i| me.t.var(i)).collect::<Result<Vec<_>>>();
+
         // The new arms, and that each is what the two matches gave.
         let (mut arms, mut same) = (vec![], vec![]);
-        for ((_, domains, _), &arm) in ways.iter().zip(&inner) {
-            for &a in domains { self.t.ctx.push(a); }
+        for ((ctor, domains, _), &arm) in ways.iter().zip(&inner) {
+            let made = self.enter_arm(*ctor, domains, x, from)?;
+            let N::Id(_, _, made) = self.t.el.a.get(made) else { unreachable!() };
             let n = domains.len();
-            let fields = (0..n).rev().map(|i| self.t.var(i)).collect::<Result<Vec<_>>>()?;
-            let (outer, arm, ty) = (self.t.shift(outer, n)?, self.t.shift(arm, n)?, self.t.shift(ty, n)?);
-            let arm = self.t.apply(arm, &fields)?;
+            let motive = self.t.shift(on.motive, n)?;
+            let more = given(self, motive, made)?;
+            let k = more.len();
+            let (outer, arm, ty) = (self.t.shift(outer, n + k)?, self.t.shift(arm, n + k)?, self.t.shift(ty, n + k)?);
+            let all = vars(self, n + k)?;
+            let arm = self.t.apply(arm, &all)?;
             let mut arm = self.t.apply(outer, &[arm])?;
             let mut is = self.t.refl(ty, arm)?;
-            for &a in domains.iter().rev() { (arm, is) = (self.t.lam(a, arm)?, self.t.leave(is)?); }
+            for &a in domains.iter().chain(&more).rev() { (arm, is) = (self.t.lam(a, arm)?, self.t.leave(is)?); }
             arms.push(arm);
             same.push(is);
         }
-        let constant = self.t.shift(ty, 1)?;
-        let constant = self.t.lam(from, constant)?;
+        // Its type, for the matched value `y`.
+        self.t.ctx.push(from);
+        let (y, motive) = (self.t.var(0)?, self.t.shift(on.motive, 1)?);
+        let more = given(self, motive, y)?;
+        let k = more.len();
+        let (mut constant, all) = (self.t.shift(ty, 1 + k)?, vars(self, k)?);
+        self.t.ctx.truncate(self.t.level() - k);
+        for &a in more.iter().rev() { constant = self.t.put(N::Pi(a, constant))?; }
+        let constant = self.t.leave(constant)?;
         let after = self.recursor_of(from, constant)?;
         let after = self.t.apply(after, &arms)?;
         self.t.ctx.push(from);
-        let (y, ty1) = (self.t.var(0)?, self.t.shift(ty, 1)?);
-        let (outer1, before1, after1) = (self.t.shift(outer, 1)?, self.t.shift(before, 1)?, self.t.shift(after, 1)?);
-        let left = self.t.apply(before1, &[y])?;
+        let y = self.t.var(0)?;
+        for &a in &more { self.t.ctx.push(a); }
+        let (y, ty1) = (self.t.shift(y, k)?, self.t.shift(ty, 1 + k)?);
+        let (outer1, before1, after1) = (self.t.shift(outer, 1 + k)?, self.t.shift(before, 1 + k)?, self.t.shift(after, 1 + k)?);
+        let left = self.t.apply(before1, &[&[y][..], &all].concat())?;
         let left = self.t.apply(outer1, &[left])?;
-        let right = self.t.apply(after1, &[y])?;
-        let claim = self.t.put(N::Id(ty1, left, right))?;
+        let right = self.t.apply(after1, &[&[y][..], &all].concat())?;
+        let mut claim = self.t.put(N::Id(ty1, left, right))?;
+        self.t.ctx.truncate(self.t.level() - k);
+        for &a in more.iter().rev() { claim = self.t.put(N::Pi(a, claim))?; }
         let claim = self.t.leave(claim)?;
+        let given: Vec<_> = std::iter::once(x).chain(extra.iter().copied()).collect();
         let is = self.recursor_of(from, claim)?;
         let is = self.t.apply(is, &same)?;
-        let is = self.t.apply(is, &[x])?;
-        let left = self.t.apply(before, &[x])?;
+        let is = self.t.apply(is, &given)?;
+        let left = self.t.apply(before, &given)?;
         let left = self.t.apply(outer, &[left])?;
-        let right = self.t.apply(after, &[x])?;
+        let right = self.t.apply(after, &given)?;
 
         let env = self.t.at(line.scope.env)?;
         let small = self.t.call("Small", &[line.scope.ts, env])?;

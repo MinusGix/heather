@@ -186,12 +186,14 @@ const NUMBERS: &[(&str, &str, &str, &str)] = &[
     ("struct Reading { text: List<u8>, at_: Nat, some: 0 < at_ }\n\nfn f(r: Reading) → u64 { BitVec::ofNat(r.at_) }", "Native(f)", "r.at_)", "nothing in `Reading` says how large this number is"),
     ("fn f(v: &mut RawVec<u64>, x: u64) { v.push(x); }", "Native(f)", "v.push(x)", "a word may not be able to count so many places, and then the code can't go on. `Native::Asking(f)` in the place of `Native(f)`"),
     ("fn f(v: RawVec<u64>, n: u64) → RawVec<u64> { RawVec::with_room(v.room * n.toNat()) }", "Native::Asking(f)", "v.room * n", "a product of two numbers that are only known when the program runs"),
-    ("fn f(v: &mut RawVec<u64>, out: &mut Output) { v.push(1); let _ := out.send(b\"x\"); }", "Native::Asking(f)", "f(v", "it is lent something from outside, such as an output, and may ask for more memory than there can be"),
+    // What it had printed when it stops has to be a beginning of what it prints. A loop shows that, and so does what follows a push.
+    ("fn f(n: u64, v: &mut RawVec<u64>, out: &mut Output) → Unit { if some: 0 < n { v.push(n); let _ := out.send(b\".\"); f(n - 1, &mut v, &mut out); } }", "Native::Asking(f)", "Unit", "it calls itself, it is lent something from outside, such as an output, and it may ask for more memory than there can be"),
+    ("fn f(v: &mut RawVec<u64>, a: Output, b: &mut Output) → Output { v.push(1); let x := b; b := a; x }", "Native::Asking(f)", "f(v", "what was printed until then has to be a beginning of what the function prints. So the rest may only add to `b.thing`"),
 ];
 
 #[test]
 fn a_struct_has_to_say_how_large_its_numbers_are() {
-    let sources: Vec<_> = NUMBERS.iter().map(|(f, goal, ..)| format!("import std::memory::vec::raw;\nimport std::world::output;\nimport native::asking;\nimport native::slots;\n\n{f}\n\nfn f::native → {goal} {{ by read }}")).collect();
+    let sources: Vec<_> = NUMBERS.iter().map(|(f, goal, ..)| format!("import std::memory::vec::raw;\nimport std::world::output;\nimport native::asking;\nimport native::lent;\nimport native::sending;\nimport native::slots;\n\n{f}\n\nfn f::native → {goal} {{ by read }}")).collect();
     for ((&(f, _, place, why), source), (ok, text)) in NUMBERS.iter().zip(&sources).zip(check("numbers", &sources)) {
         assert!(!ok && text.contains(why) && points_at(source, &text, place), "{f}\n{text}");
     }

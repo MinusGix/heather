@@ -55,6 +55,9 @@ enum Things { None, Named, Some }
 #[derive(Clone, Copy, PartialEq)]
 enum Seek { No, Outer, Inner }
 
+/// How many steps it may take to find that two loops are the same one.
+const SAME: usize = 1 << 20;
+
 /// How deep a source expression may go. A recursion on data would go on for ever.
 const DEEP: usize = 400;
 
@@ -720,7 +723,10 @@ impl Reader<'_, '_, '_> {
     fn is_equal(&mut self, x: Local, y: Local) -> Result<bool> {
         let (a, b) = (self.made_by(x)?, self.made_by(y)?);
         if a.is_none() || a != b { return Ok(false) }
-        Ok(self.near(x, |me, x| Ok(me.t.el.a.attempt(me.t.el.module, x, y, false).is_ok()))?.unwrap_or(false))
+        let rest = self.t.el.a.allot(SAME);
+        let found = self.t.el.a.attempt(self.t.el.module, x, y, false);
+        self.t.el.a.give_back(rest);
+        match found { Err(e) if e.message == "fuel" && rest == 0 => Err(e), found => Ok(found.is_ok()) }
     }
 
     /// The function that `x` waits for: with how many matches and parts around it.

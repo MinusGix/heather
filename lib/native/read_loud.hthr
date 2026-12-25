@@ -132,7 +132,7 @@ namespace Native {
     theorem grows_self(t: Thing): Grows(t, t) { ⟨[], append_nil(_)⟩ }
 
     theorem grows_trans(t, u, v: Thing, p: Grows(t, u), q: Grows(u, v)): Grows(t, v) {
-        ⟨p.witness ++ q.witness, (append_assoc(_, _, _).symm).trans(mapped(λ xs => xs ++ q.witness, p.proof)).trans(q.proof)⟩
+        ⟨p.witness ++ q.witness, append_assoc(_, _, _).symm.trans(mapped(λ xs => xs ++ q.witness, p.proof)).trans(q.proof)⟩
     }
 
     // What holds of a value holds of whatever is equal to it.
@@ -149,14 +149,21 @@ namespace Native {
     }
 
     // What the things are where the code stops, as the reader names them.
-    theorem within_now(w: Owning::InHeap::Outside, now, last: Lasts, h: Within(now)(w), adds: All_add(now, last)): Within(last)(w) {
+    theorem within_now(
+        w: Owning::InHeap::Outside, now, last: Lasts,
+        h: Within(now)(w),
+        adds: All_add(now, last),
+    ): Within(last)(w) {
         within_later(now, last, adds)(w, h)
     }
 
     theorem up_to_now(v: Value): Up_to(Some(v), Last::is(v)) { earlier_self(v) }
 
     // For one result of a routine.
-    theorem since_last(k: Lent, w: Owning::InHeap::Outside, v: Value, h: Up_to(w(k), Last::is(v))): (a: Value) → w(k) = Some(a) → Owning::InHeap::Earlier(a, v) {
+    theorem since_last(
+        k: Lent, w: Owning::InHeap::Outside, v: Value,
+        h: Up_to(w(k), Last::is(v)),
+    ): (a: Value) → w(k) = Some(a) → Owning::InHeap::Earlier(a, v) {
         λ a is => along(λ o => Up_to(o, Last::is(v)), is, h)
     }
 

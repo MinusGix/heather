@@ -1,0 +1,136 @@
+// **Functions that ask for memory and print.** `by read` gives `Asking(f)`: the code computes `f`, or it stops where `f` asks for
+// more places than a word can count. A program that prints as it goes may have printed something by then. So `Asking(f)` says of
+// that, too: **it is a beginning of what `f` prints**, and what it had read is a beginning of what `f` reads.
+//
+// The reader finds this from the source alone. Nobody can take back what was printed, since all that can be done with an output is
+// to ask it for one thing more (`Thing::ask`). So the rest of a function only adds to it.
+import std::word;
+import std::memory::slots;
+import std::memory::vec::raw;
+import std::world::error;
+import std::world::linux;
+import std::world::output;
+import std::world::tell;
+import native::native;
+import native::native::{ Native };
+import native::outside;
+import native::owning::asks;
+import native::program;
+import native::value;
+import native::asking;
+import native::forms;
+import native::read_or;
+import native::slots;
+import native::lent;
+import native::sending;
+import native::examples::once;
+import native::examples::own_blocks::{ Native::BlockCounts, Native::blocks_in };
+
+// The smallest one: a number is kept in each round, and a dot is printed.
+fn note(n: u64, out: &mut Output) {
+    let mut all := RawVec::new<u64>();
+    for i in n {
+        all.push(i);
+        let _ := out.send(b".");
+    }
+}
+
+fn note::native → Native::Asking(note) { by read }
+
+// The same, and then the last number is given back.
+fn keep_all(n: u64, out: &mut Output) → Option<u64> {
+    let mut all := RawVec::new<u64>();
+    for i in n {
+        all.push(i * i);
+        let _ := out.send(b".");
+    }
+    all.pop()
+}
+
+fn keep_all::native → Native::Asking(keep_all) { by read }
+
+// All are kept first, and then they are printed. Each write can fail.
+fn keep_then_say(n: u64, out: &mut Output) → Result<Unit, Error> {
+    let mut all := RawVec::new<u64>();
+    for i in n {
+        all.push(i * i);
+    }
+    for i in all.len() {
+        write_number(&mut out, all[i])?;
+        out.write(b"\n")?;
+    }
+    Ok(())
+}
+
+fn keep_then_say::native → Native::Asking(keep_then_say) { by read }
+
+// Two outputs, two vectors, and an item that is read back before the next push.
+fn odd_and_even(n: u64, out: &mut Output, errors: &mut Errors) → Result<Unit, Error> {
+    let mut even := RawVec::new<u64>();
+    let mut odd := RawVec::new<u64>();
+    for i in n {
+        if i % 2 = 0 {
+            even.push(i);
+        } else {
+            odd.push(i);
+            let _ := errors.send(b"odd\n");
+        }
+    }
+    for i in even.len() {
+        if there: i < even.used {
+            let x := even[i];
+            even.push(x);
+            write_number(&mut out, x)?;
+        }
+    }
+    Ok(())
+}
+
+fn odd_and_even::native → Native::Asking(odd_and_even) { by read }
+
+// A function gives back a vector or an error. If it is an error, the code has an empty block in the place of the vector.
+fn numbers(n: u64, out: &mut Output) → Result<RawVec<u64>, Error> {
+    let mut all := RawVec::new<u64>();
+    for i in n {
+        if i = 5 {
+            return Ok(all);
+        }
+        write_number(&mut out, i)?;
+        all.push(i);
+    }
+    Ok(all)
+}
+
+fn count_numbers(n: u64, out: &mut Output) → Result<u64, Error> {
+    let mut all := numbers(n, &mut out)?;
+    all.push(1);
+    Ok(BitVec::ofNat(all.len()))
+}
+
+fn count_numbers::native → Native::Asking(count_numbers) { by read }
+
+// This one asks for nothing. The promise is the same, and the code never stops.
+fn dots(n: u64, out: &mut Output) {
+    for _ in n {
+        let _ := out.send(b".");
+    }
+}
+
+fn dots::native → Native::Asking(dots) { by read }
+
+namespace Native {
+    // **What the promise says if the code stops.** `w` has what every thing was asked for by then. Say it had printed 3 dots,
+    // and `note(n, out)` prints `n` of them. Then those 3 and some more are the `n` dots.
+    theorem note_stops_early(
+        p: Program, n: u64, out: Output,
+        stops: Runs_short(p, note::native.routine, (n, (out.thing, ())), Inl((note(n, out).thing, ()))), printed: Value,
+        here: stops.w(Lent::output) = Some(printed),
+    ): ∃ more: List<Linux::Request>, Owning::InHeap::asked_of(printed) ++ more = note(n, out).thing.asked {
+        stops.before.fst(printed, here)
+    }
+
+    // An empty block for the start, and one place in the loop where a larger one is taken.
+    theorem keep_all_has: blocks_in(keep_all::native.code).taken = 2 { Refl() }
+
+    theorem keep_all_loops: counts_in(keep_all::native.code).loops = 2 { Refl() }
+}

@@ -250,7 +250,10 @@ namespace Native {
     }
 
     // And for code that never asks for too much, or has no `take` at all.
-    theorem always_arrives(p: Program, f: Routine, v: Vals(f.params), x: Left(f.ways), h: Returns(p)(f, v, x)): Arrives(p)(f, v, x) {
+    theorem always_arrives(
+        p: Program, f: Routine, v: Vals(f.params), x: Left(f.ways),
+        h: Returns(p)(f, v, x),
+    ): Arrives(p)(f, v, x) {
         Inl(h)
     }
 }
