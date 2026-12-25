@@ -46,7 +46,7 @@ const ASKING: Listed = &[
     ("native::asking", &["AskingCode", "AskingCode::mk", "LinkedAsking", "LinkedAsking::found", "LinkedAsking::needs", "quiet_right", "asking_right", "always_arrives",
         "holds_exactly", "holds_more", "holds_times", "holds_timed", "enough_places", "enough_alone", "more_places", "times_places", "first_places", "second_places", "no_more_places"]),
     ("native::read_or", &["Arrives", "Before", "Reads_or", "anything", "or_never_asks", "or_set", "or_take", "or_split", "or_block", "or_with_shared", "or_if", "or_call", "or_same", "or_with_small", "quiet_loop"]),
-    ("native::read_loud", &["Lasts", "Last::any", "Last::is", "Within", "Up_to", "Adds", "All_add", "within_later", "within_now", "up_to_now", "since_last", "adds_self", "lasts", "each_thing",
+    ("native::read_loud", &["Lasts", "Last", "Last::any", "Last::is", "Within", "Up_to", "Adds", "All_add", "within_later", "within_now", "up_to_now", "since_last", "adds_self", "lasts", "each_thing",
         "Grows", "grows_self", "grows_trans", "grows_asked", "grown_same", "after_pass", "loud_loop"]),
     ("native::outside", &["Lent", "Lent::clock"]),
     ("native::owning::asks", &["Owning::InHeap::Outside", "Owning::InHeap::outside", "Owning::InHeap::over", "Owning::InHeap::things_of"]),

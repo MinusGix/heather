@@ -162,6 +162,8 @@ struct Reader<'e, 'a, 'b> {
     loud: bool,
     /// What is known of the things in a loop, while it is gone through: see [later].
     grown: Vec<later::Grown>,
+    values_known: Vec<later::Value>,
+    values_made: Vec<later::Told>,
     /// Which thing that is about, and what each of them was at first.
     about: Option<usize>,
     base: [Option<Fun>; 6],
@@ -280,7 +282,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             ("std::world::disk", "LinuxDisk", Lent::Disk)]
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let (thing, space) = (t.el.module.library("std::world::thing", "Thing"), t.el.module.library("std::memory::space", "Space"));
-        let mut reader = Self { t, known: HashMap::default(), log: vec![], gone: HashSet::default(), asked: HashMap::default(), apart: HashSet::default(), used: vec![], blocks: false, new_block: None, wanted: None, early: HashMap::default(), too_late: HashSet::default(), again: false, outside: 0, uses: HashMap::default(), own_uses: Rc::default(), placed: vec![], thing_at: vec![], loud: false, grown: vec![], about: None, base: [None; 6], promise: None, rules: HashMap::default(), natives: HashMap::default(), askers: HashSet::default(),
+        let mut reader = Self { t, known: HashMap::default(), log: vec![], gone: HashSet::default(), asked: HashMap::default(), apart: HashSet::default(), used: vec![], blocks: false, new_block: None, wanted: None, early: HashMap::default(), too_late: HashSet::default(), again: false, outside: 0, uses: HashMap::default(), own_uses: Rc::default(), placed: vec![], thing_at: vec![], loud: false, grown: vec![], values_known: vec![], values_made: vec![], about: None, base: [None; 6], promise: None, rules: HashMap::default(), natives: HashMap::default(), askers: HashSet::default(),
             called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), counts_kept: HashMap::default(), counted: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, option, word, lanes, to_nat, lent, space, thing, no_case };
         reader.load()?;
         reader.new_block = reader.t.el.module.known("native::slots::Native::Form::new_block");

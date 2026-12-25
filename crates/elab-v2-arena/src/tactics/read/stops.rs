@@ -42,14 +42,14 @@ impl Reader<'_, '_, '_> {
 
     /// `is(v)` for each thing, and `any` for a kind that there is none of.
     pub(super) fn table(&mut self, things: &Now) -> Result<Local> {
-        let mut out = vec![];
-        for (k, x) in things.iter().enumerate() {
-            out.push(match x {
-                Some(x) => { let v = self.thing_value(k, *x)?; self.t.call("Last::is", &[v])? }
-                None => self.t.global("Last::any")?,
-            });
-        }
+        let out = things.iter().enumerate().map(|(k, &x)| self.known_last(k, x)).collect::<Result<Vec<_>>>()?;
         self.t.call("lasts", &out)
+    }
+
+    fn known_last(&mut self, k: usize, thing: Option<Local>) -> Result<Local> {
+        let Some(x) = thing else { return self.t.global("Last::any") };
+        let v = self.thing_value(k, x)?;
+        self.t.call("Last::is", &[v])
     }
 
     fn thing_value(&mut self, k: usize, x: Local) -> Result<Local> {
@@ -57,11 +57,47 @@ impl Reader<'_, '_, '_> {
         self.t.call("Value::mk", &[ty, x])
     }
 
-    /// The things among these parts of a value, and for the others what they are `now`.
-    fn things_among(&mut self, parts: &[(Local, Ty)], now: &Now, only: [bool; 6]) -> Now {
+    /// The things in `x`, and for the others what they are `now`. If `x` is a choice, that is `match x { … }`, so it has a
+    /// name whichever constructor `x` is. Nothing for a thing that not every constructor has.
+    fn things_of(&mut self, ty: Local, x: Local, now: &Now, only: [bool; 6]) -> Result<Now> {
         let mut out = *now;
-        for &(x, t) in parts { if let Ty::Thing(l) = t && only[kind_of(l)] { out[kind_of(l)] = Some(x); } }
-        out
+        if self.machine(ty)?.is_some() { return Ok(out) }
+        if let Some(Ty::Thing(l)) = self.lent(ty)? {
+            if only[kind_of(l)] { out[kind_of(l)] = Some(self.fields(ty, x)?.unwrap()[0].0); }
+            return Ok(out)
+        }
+        let Some((ty, ctors)) = self.choice(ty)? else {
+            for (x, ty) in self.fields(ty, x)?.unwrap_or_default() { out = self.things_of(ty, x, &out, only)?; }
+            return Ok(out)
+        };
+        // Which ones each constructor has, and whether it is another one than now.
+        let (mut each, mut other) = ([true; 6], [false; 6]);
+        for (_, domains, _) in &ctors {
+            for &a in domains { self.t.ctx.push(a); }
+            let fields = (0..domains.len()).rev().map(|i| self.t.var(i)).collect::<Result<Vec<_>>>()?;
+            let (now, things) = (self.moved(now, domains.len())?, self.things_in_fields(domains, &fields, now, only)?);
+            for k in 0..KINDS.len() { each[k] &= things[k].is_some(); other[k] |= things[k] != now[k]; }
+            for _ in domains { self.t.ctx.pop(); }
+        }
+        for k in 0..KINDS.len() {
+            if !other[k] { continue }
+            out[k] = None;
+            if !each[k] { continue }
+            let result = self.t.val(Ty::Thing(lent_of(k)))?;
+            out[k] = Some(self.by_cases(ty, result, &ctors, x, |me, c, fields| Ok(me.things_in_fields(&ctors[c].1, fields, now, only)?[k].unwrap()))?);
+        }
+        Ok(out)
+    }
+
+    /// The things in the fields of a constructor, which are the last entries. `now` is from before them.
+    fn things_in_fields(&mut self, domains: &[Local], fields: &[Local], now: &Now, only: [bool; 6]) -> Result<Now> {
+        let n = domains.len();
+        let mut out = self.moved(now, n)?;
+        for (i, &a) in domains.iter().enumerate() {
+            let a = self.t.shift(a, n - i)?;
+            out = self.things_of(a, fields[i], &out, only)?;
+        }
+        Ok(out)
     }
 
     /// What the things are at last, as a function of a value of this type. `now` is over the present context.
@@ -70,23 +106,19 @@ impl Reader<'_, '_, '_> {
     /// The same for some kinds of things only. The others can be anything.
     pub(super) fn at_last_only(&mut self, ty: Local, now: &Now, only: [bool; 6]) -> Result<Option<Fun>> {
         if !self.loud { return Ok(None) }
-        let out = if let Some((ty, ctors)) = self.choice(ty)? && ctors.iter().any(|c| c.2.iter().any(|t| matches!(t, Ty::Thing(_)))) {
-            let lasts = self.t.global("Lasts")?;
-            self.by_choice(ty, lasts, &ctors, |me, k, fields| {
-                let (xs, us) = (me.handed(&ctors[k].1, fields, fields.len())?, ctors[k].2.clone());
-                let parts: Vec<_> = xs.into_iter().zip(us).collect();
-                let now = me.moved(now, fields.len())?;
-                let things = me.things_among(&parts, &now, only);
-                me.table(&things)
-            })?
-        } else {
-            self.t.ctx.push(ty);
-            let (ty1, x) = (self.t.shift(ty, 1)?, self.t.var(0)?);
-            let (parts, now) = (self.parts(ty1, x)?, self.moved(now, 1)?);
-            let things = self.things_among(&parts, &now, only);
-            let table = self.table(&things)?;
-            self.t.leave(table)?
-        };
+        self.t.ctx.push(ty);
+        let (ty, x, now) = (self.t.shift(ty, 1)?, self.t.var(0)?, self.moved(now, 1)?);
+        let things = self.things_of(ty, x, &now, only)?;
+        let mut out = vec![];
+        for (k, &thing) in things.iter().enumerate() {
+            // Only some constructors have it: `match x { a => is(…), b => any }`.
+            out.push(if thing.is_none() && only[k] && let Some((ty, ctors)) = self.choice(ty)? && ctors.iter().any(|c| c.2.iter().any(|t| matches!(t, Ty::Thing(l) if kind_of(*l) == k))) {
+                let last = self.t.global("Last")?;
+                self.by_cases(ty, last, &ctors, x, |me, c, fields| { let thing = me.things_in_fields(&ctors[c].1, fields, &now, only)?[k]; me.known_last(k, thing) })?
+            } else { self.known_last(k, thing)? });
+        }
+        let table = self.t.call("lasts", &out)?;
+        let out = self.t.leave(table)?;
         self.t.name(out).map(Some)
     }
 

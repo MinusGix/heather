@@ -68,7 +68,7 @@ impl Reader<'_, '_, '_> {
     pub(super) fn taken_apart(&mut self, family: u32, ls: u32, params: &[Local], field: u32) -> Result<Option<(Local, Local)>> {
         let ty = self.t.put(N::Global(family, ls))?;
         let ty = self.t.apply(ty, params)?;
-        if !self.is_nowhere(ty, true)? { return Ok(None) }
+        if !self.is_nowhere(ty, false)? { return Ok(None) }
         let head = self.t.put(N::Global(field, ls))?;
         let head = self.t.apply(head, params)?;
         self.t.ctx.push(ty);
