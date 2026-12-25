@@ -2,7 +2,7 @@
 title: Five tests fail on the style branch at 4ad3dceb7, and not on master
 status: open
 labels: [regression,library]
-area: library
+area: infrastructure
 milestone: [none]
 created: 2026-12-25
 updated: 2026-12-25
