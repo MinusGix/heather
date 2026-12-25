@@ -1,0 +1,89 @@
+// **What goes through a loop.** Two loops do the same, one on `s` and one on `m(s)`. If each round can swap places with `m`, the
+// whole loop can: `m(run of the first) = run of the second from m(s)`. There is one theorem for each form that a `for` becomes.
+//
+// For a program with a `Vec` that is compiled with a `RawVec`, `m` is `view` (docs/native/push-to-memory.md, "Vec in the source").
+import std::loop;
+import std::core::condition;
+import std::core::source;
+import std::num::nat::{ le_unique };
+
+theorem choose_yes<P, A>(d: Decide<P>, yes: P → A, no: A, h: P, same: ∀ g: P, yes(h) = yes(g)): Condition::choose(d, yes, no) = yes(h) { Condition::choose_is(d, yes, no, yes(h), same, λ not => false_elim(not(h))).symm }
+
+// A way to go on or to stop, with the state seen through `m` and the result through `r`.
+fn Leaving::through<S, T, R, Q>(way: Leaving<S, R>, m: S → T, r: R → Q) → Leaving<T, Q> {
+    match way {
+        Stay(s) => Stay(m(s)),
+        Leave(x) => Leave(r(x)),
+    }
+}
+
+theorem Leaving::keeps_through<S, T, R, Q>(way: Leaving<S, R>, m: S → T, r: R → Q, go: T → Q, goal: Q, both: Leaving::then(Leaving::through(way, m, r), go) = goal): Leaving::Keeps(way, λ s => go(m(s)) = goal, λ x => r(x) = goal) {
+    match way generalizing (both) {
+        Stay(_) => both,
+        Leave(_) => both,
+    }
+}
+
+// `for a in list`.
+theorem Loop::each_through<A, S, T>({ first: A → S → S }, { second: A → T → T }, m: S → T, round: ∀ a: A, ∀ s: S, m(first(a, s)) = second(a, m(s)), list: List<A>, s: S): m(Loop::run(Loop::each(first), (list, s))) = Loop::run(Loop::each(second), (list, m(s))) {
+    let run := λ(rest: List<A>)(t: T) => Loop::run(Loop::each(second), (rest, t));
+    have all: run([], m(Loop::run(Loop::each(first), (list, s)))) = run(list, m(s)) := Loop::each_same(Loop::each(first), Refl(), λ rest s => run(rest, m(s)), λ a rest s => cong(run(rest), _, _, round(a, s)).trans(Loop::each_unfold(second, Loop::each(second), Refl(), a, rest, m(s)).symm), list, s);
+    (Loop::each_done(second, _)).symm.trans(all)
+}
+
+// `for i in n`.
+theorem Loop::count_through<S, T>({ n: ℕ }, { first: (i: ℕ) → S → i < n → S }, { second: (i: ℕ) → T → i < n → T }, m: S → T, round: ∀ i: ℕ, ∀ s: S, ∀ h: i < n, m(first(i, s, h)) = second(i, m(s), h), s: S): m(Loop::run(Loop::count(n, first), (0, s))) = Loop::run(Loop::count(n, second), (0, m(s))) {
+    let run := λ(i: ℕ)(t: T) => Loop::run(Loop::count(n, second), (i, t));
+    have all: run(n, m(Loop::run(Loop::count(n, first), (0, s)))) = run(0, m(s)) := Loop::count_rule(Loop::count(n, first), Refl(), λ i s_ => run(i, m(s_)) = run(0, m(s)), λ i s_ h so_far => {
+        have next: run(i, m(s_)) = run(i + 1, second(i, m(s_), h)) := Loop::count_unfold(n, second, Loop::count(n, second), Refl(), i, m(s_)).trans(choose_yes(Nat::le_decide(m = Succ(i), n = n), λ h => run(i + 1, second(i, m(s_), h)), m(s_), h, λ g => cong(λ h => run(i + 1, second(i, m(s_), h)), _, _, le_unique(_, _, h, g))));
+        have number: Succ(i) = i + 1 := by omega;
+        have same: run(Succ(i), m(first(i, s_, h))) = run(i + 1, second(i, m(s_), h)) := cong(run(Succ(i)), _, _, round(i, s_, h)).trans(cong(λ k => run(k, second(i, m(s_), h)), _, _, number));
+        same.trans(next.symm).trans(so_far)
+    }, s, Refl());
+    (Loop::count_done(n, second, n, _, by omega)).symm.trans(all)
+}
+
+// `for i in n` with a `return`, `break` or `e?` in it.
+theorem Loop::count_until_through<S, T, R, Q>({ n: ℕ }, { first: (i: ℕ) → S → i < n → Leaving<S, R> }, { second: (i: ℕ) → T → i < n → Leaving<T, Q> }, { end_first: S → R }, { end_second: T → Q }, m: S → T, r: R → Q, round: ∀ i: ℕ, ∀ s: S, ∀ h: i < n, Leaving::through(first(i, s, h), m, r) = second(i, m(s), h), done: ∀ s: S, r(end_first(s)) = end_second(m(s)), s: S): r(Loop::run(Loop::count_until(n, first, end_first), (0, s))) = Loop::run(Loop::count_until(n, second, end_second), (0, m(s))) {
+    let l := Loop::count_until(n, second, end_second);
+    let run := λ(i: ℕ)(t: T) => Loop::run(l, (i, t));
+    Loop::count_until_rule(Loop::count_until(n, first, end_first), Refl(), λ i s_ => run(i, m(s_)) = run(0, m(s)), λ x => r(x) = run(0, m(s)), λ i s_ h so_far => {
+        have next: run(i, m(s_)) = Leaving::then(second(i, m(s_), h), λ t => run(i + 1, t)) := Loop::count_until_unfold(n, second, end_second, l, Refl(), i, m(s_)).trans(choose_yes(Nat::le_decide(m = Succ(i), n = n), λ h => Leaving::then(second(i, m(s_), h), λ t => run(i + 1, t)), end_second(m(s_)), h, λ g => cong(λ h => Leaving::then(second(i, m(s_), h), λ t => run(i + 1, t)), _, _, le_unique(_, _, h, g))));
+        have same: Leaving::then(Leaving::through(first(i, s_, h), m, r), λ t => run(i + 1, t)) = run(0, m(s)) := cong(λ way => Leaving::then(way, λ t => run(i + 1, t)), _, _, round(i, s_, h)).trans(next.symm).trans(so_far);
+        have number: Succ(i) = i + 1 := by omega;
+        rw(number);
+        Leaving::keeps_through(first(i, s_, h), m, r, λ t => run(i + 1, t), run(0, m(s)), same)
+    }, λ s_ so_far => {
+        have past: ¬(n < n) := by omega;
+        have over: run(n, m(s_)) = end_second(m(s_)) := Loop::count_until_unfold(n, second, end_second, l, Refl(), n, m(s_)).trans(Condition::choose_no(Nat::le_decide(m = Succ(n), n = n), λ h => Leaving::then(second(n, m(s_), h), λ t => run(n + 1, t)), end_second(m(s_)), past));
+        done(s_).trans(over.symm).trans(so_far)
+    }, s, Refl())
+}
+
+// One round of the next one. `next` is what the round of the other loop comes to.
+theorem Source::turn_keeps<F, A, S, T, R, Q>({ left: F → ℕ }, first: A → F → S → Leaving<S, R>, end_first: F → S → R, second: A → F → T → Leaving<T, Q>, end_second: F → T → Q, m: S → T, r: R → Q, round: ∀ a: A, ∀ from: F, ∀ s: S, Leaving::through(first(a, from, s), m, r) = second(a, from, m(s)), done: ∀ from: F, ∀ s: S, r(end_first(from, s)) = end_second(from, m(s)), p: Pair<F, S>, l: Loop<Pair<F, T>, Q>, goal: Q, { now: Option<A> }, after: F, less: Source::Less(left, p.fst, (now, after)), got: Option<A>, is: now = got, next: (match got {
+    None => end_second(after, m(p.snd)),
+    Some(a) => Leaving::then(second(a, after, m(p.snd)), λ t => Loop::run(l, (after, t))),
+}) = goal): Pass::Keeps(λ p => left(p.fst), p, Source::turn(first, end_first, p, after, less, got, is), λ p => Loop::run(l, (p.fst, m(p.snd))) = goal, λ x => r(x) = goal) {
+    match got generalizing (is, next) {
+        None => done(after, p.snd).trans(next),
+        Some(a) => {
+            have both := cong(λ way => Leaving::then(way, λ t => Loop::run(l, (after, t))), _, _, round(a, after, p.snd)).trans(next);
+            match first(a, after, p.snd) generalizing (both) {
+                Stay(_) => both,
+                Leave(_) => both,
+            }
+        },
+    }
+}
+
+// `for a in &mut from`, which asks for one after the other.
+theorem Source::until_through<F, A, S, T, R, Q>(source: Operator::Source<F, A>, { first: A → F → S → Leaving<S, R> }, { second: A → F → T → Leaving<T, Q> }, { end_first: F → S → R }, { end_second: F → T → Q }, m: S → T, r: R → Q, round: ∀ a: A, ∀ from: F, ∀ s: S, Leaving::through(first(a, from, s), m, r) = second(a, from, m(s)), done: ∀ from: F, ∀ s: S, r(end_first(from, s)) = end_second(from, m(s)), from: F, s: S): r(Loop::run(Source::until(source, first, end_first), (from, s))) = Loop::run(Source::until(source, second, end_second), (from, m(s))) {
+    let l := Source::until(source, second, end_second);
+    let run := λ(from: F)(t: T) => Loop::run(l, (from, t));
+    let goal := run(from, m(s));
+    Loop::rule(Source::until(source, first, end_first), λ p => run(p.fst, m(p.snd)) = goal, λ x => r(x) = goal, λ p so_far => {
+        have next := Source::until_unfold(source, second, end_second, l, Refl(), p.fst, m(p.snd)).symm.trans(so_far);
+        Source::turn_keeps(first, end_first, second, end_second, m, r, round, done, p, l, goal, _, source.less(p.fst), _, Refl(), next)
+    }, (from, s), Refl())
+}
