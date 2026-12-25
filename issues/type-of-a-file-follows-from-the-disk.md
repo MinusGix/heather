@@ -1,8 +1,8 @@
 ---
 title: The type of an open file follows from the disk, so programs don't have to name it
 status: open
-labels: [library,ergonomics]
-area: library
+labels: [syntax]
+area: language
 milestone: [none]
 created: 2026-12-25
 updated: 2026-12-25
