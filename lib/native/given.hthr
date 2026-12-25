@@ -71,7 +71,8 @@ namespace Native {
         receive,
         // The file whose name is in this page, to read it
         open,
-        // The same as `receive` for a file that was opened. Its number comes first
+        // Some bytes of a file that was opened, into a part of a buffer. First the number of the file, then where
+        // in the buffer they go and how many may come
         fetch,
         close,
         // More memory, behind what the program has
@@ -108,7 +109,7 @@ namespace Native {
                 write(to) => [Ty::thing(Sink::lent(to)), Ty::buffer(Width::w8)],
                 receive => [Ty::thing(Lent::input), Ty::buffer(Width::w8)],
                 open => [Ty::thing(Lent::disk), Ty::buffer(Width::w8)],
-                fetch => [Ty::thing(Lent::disk), Ty::word(Width::w64), Ty::buffer(Width::w8)],
+                fetch => [Ty::thing(Lent::disk), Ty::word(Width::w64), Ty::word(Width::w64), Ty::word(Width::w64), Ty::buffer(Width::w8)],
                 close => [Ty::thing(Lent::disk), Ty::word(Width::w64)],
                 more => [Ty::thing(Lent::memory), Ty::word(Width::w64), Ty::word(Width::w64)]
             }
@@ -132,7 +133,7 @@ namespace Native {
                 write(to) => |v| Linux::Request::write(BitVec::ofNat(Sink::file(to)), v.snd.fst),
                 receive => |v| Linux::Request::read(BitVec::ofNat(0), len(v.snd.fst)),
                 open => |v| Linux::Request::open(Linux::name_in(v.snd.fst)),
-                fetch => |v| Linux::Request::read(v.snd.fst, len(v.snd.snd.fst)),
+                fetch => |v| Linux::Request::read(v.snd.fst, v.snd.snd.snd.fst.toNat()),
                 close => |v| Linux::Request::close(v.snd.fst),
                 more => |v| Linux::Request::memory(v.snd.fst, v.snd.snd.fst.toNat())
             }
@@ -163,7 +164,7 @@ namespace Native {
                 write(_) => |v| Inl((wrong, (v.fst, ()))),
                 receive => |v| Inl((wrong, (v.fst, (v.snd.fst, ())))),
                 open => |v| Inl((wrong, (v.fst, ()))),
-                fetch => |v| Inl((wrong, (v.fst, (v.snd.snd.fst, ())))),
+                fetch => |v| Inl((wrong, (v.fst, (v.snd.snd.snd.snd.fst, ())))),
                 close => |v| Inl((wrong, (v.fst, ()))),
                 more => |v| Inl((wrong, (v.fst, ())))
             }
@@ -185,7 +186,7 @@ namespace Native {
                 },
                 fetch => |v| {
                     let got = Thing::ask(v.fst, request(LinuxCall::fetch)(v));
-                    Inl((got.fst.word, (got.snd, (Linux::in_buffer(got.fst.bytes, len(v.snd.snd.fst)), ()))))
+                    Inl((got.fst.word, (got.snd, (Linux::in_part(v.snd.snd.snd.snd.fst, v.snd.snd.fst.toNat(), v.snd.snd.snd.fst.toNat(), got.fst.bytes), ()))))
                 },
                 close => |v| {
                     let got = Thing::ask(v.fst, request(LinuxCall::close)(v));
@@ -211,7 +212,7 @@ namespace Native {
                 write(_) => |_| true,
                 receive => |_| true,
                 open => |_| true,
-                fetch => |_| true,
+                fetch => |v| leb(v.snd.snd.fst.toNat() + v.snd.snd.snd.fst.toNat(), len(v.snd.snd.snd.snd.fst)),
                 close => |_| true,
                 more => |v| comes_next(v.fst, v.snd.fst, v.snd.snd.fst)
             }
