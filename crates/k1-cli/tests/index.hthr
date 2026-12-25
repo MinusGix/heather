@@ -1,0 +1,58 @@
+// Positions in a list as values. Checked by `positions_belong_to_one_list`.
+import std::data::list::index;
+import std::num::natural;
+import std::tactic::ground;
+import std::word;
+
+fn read(xs: List<ℕ>, i: Index(xs)) → ℕ { xs[i] }
+
+// `ys` is `xs`, under another name.
+fn read_renamed(xs: List<ℕ>, i: Index(xs)) → ℕ {
+    let ys := xs;
+    ys[i]
+}
+
+// A hypothesis says that they are the same.
+fn read_equal(xs, ys: List<ℕ>, i: Index(xs), same: ys = xs) → ℕ { ys[i] }
+
+fn write(xs: List<u8>, i: Index(xs, u64)) → List<u8> {
+    let mut ys := xs;
+    ys[i] := 0;
+    ys
+}
+
+fn later(xs: List<ℕ>, i: Index(xs)) → ℕ {
+    let mut now := xs ++ [1];
+    now := now.insert_at(Gap::of(now, 0), 2);
+    let j: Index(now) := i.follow();
+    now[j]
+}
+
+theorem later_same(xs: List<ℕ>, i: Index(xs)): later(xs, i) = xs[i] {
+    i.followed(ys := (xs ++ [1]).insert_at(Gap::of(xs ++ [1], 0), 2))
+}
+
+// What `omega` knows, in each kind of number.
+theorem in_nat(xs: List<ℕ>, i: Index(xs), g: Gap(xs)): i.at < xs.len() ∧ g.at <= xs.len() { by omega }
+
+theorem in_word(xs: List<ℕ>, i: Index(xs, u64), g: Gap(xs, u64)): i.at.toNat() < xs.len() ∧ g.at.toNat() <= xs.len() {
+    by omega
+}
+
+theorem in_any<N: Natural>(xs: List<ℕ>, i: Index(xs, N)): i.at.toNat() < xs.len() { by omega }
+
+// A field of a known instance is read as what it is there.
+struct Small<N: Natural> {
+    at: N,
+    low: at.toNat() < 5,
+}
+
+theorem small_nat(x: Small<ℕ>): x.at < 5 {
+    have low := x.low;
+    by omega
+}
+
+theorem small_word(x: Small<u64>): x.at.toNat() < 5 {
+    have low := x.low;
+    by omega
+}
