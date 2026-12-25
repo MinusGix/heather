@@ -362,6 +362,9 @@ assumptions. They use no axioms. They rest on:
 - **The kernel answers system calls as they are documented** (`Heeds`, with one line for each call in
   `Thread/Linux`), for programs that make some. It changes only what the call says, and may never
   come back.
+- **For programs that ask for memory** (`mmap` with `MAP_FIXED_NOREPLACE`): if Linux answers with the address, then
+  these bytes are there, they can be read and written, and nobody else has them. Nothing is said about what is in
+  them. And the stack is above 2^46 (`Begins`), so memory from 2^36 on, 32 TiB at most, doesn't meet it.
 
 The last three are hypotheses in the theorem, so you can read them there. `Undisturbed` isn't quite true of
 Linux, which may change page tables while a thread runs, and nobody has proved that any
@@ -370,6 +373,8 @@ run meets all of them. [In detail](native/compiler-design.md#11-the-machine-unde
 ## What Heather doesn't promise
 
 - That a program is fast, or finishes within a time or memory limit.
+- That Linux really has the memory that it gave. By default it says yes to nearly everything, and kills a program
+  when there is none left ([Linux](native/memory-design.md#10-linux)). What the program did until then is right.
 - That a program is safe from timing or other side-channel attacks.
 - That a refusal means the claim is false. The proof may just be wrong. If the kernel
   ran out of a limit, the message says so.
