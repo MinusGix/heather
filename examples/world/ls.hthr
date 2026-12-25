@@ -1,0 +1,37 @@
+// `ls poems`: the names in these folders, but for those that begin with a dot. A `/` behind a name says that it is a folder.
+import std::world;
+import std::world::disk;
+import std::world::folder;
+
+fn show<W: Write>(row: &mut Entries, out: &mut W) → Result<Unit, Error> {
+    for entry in &mut row {
+        let entry := entry?;
+        if ! entry.is_hidden() {
+            out.write(entry.name)?;
+            out.write(if entry.is_folder() { b"/\n" } else { b"\n" })?;
+        }
+    }
+    Ok(())
+}
+
+fn show_all<W: Write>(folder: &mut Input<File<OpenedFolder>>, out: &mut W) → Result<Unit, Error> {
+    for piece in &mut folder {
+        let mut row := entries(piece?);
+        show(&mut row, &mut out)?;
+    }
+    Ok(())
+}
+
+fn list<W: Write>(disk: &mut StandardDisk, name: Text, out: &mut W) → Result<Unit, Error> {
+    let mut folder := disk.open_folder(name)?;
+    let shown := show_all(&mut folder, &mut out);
+    disk.close_folder(folder);
+    shown
+}
+
+fn main(args: List<Text>, out: &mut impl Write, disk: &mut StandardDisk) → Result<Unit, Error> {
+    for name in args {
+        list(&mut disk, name, &mut out)?;
+    }
+    Ok(())
+}

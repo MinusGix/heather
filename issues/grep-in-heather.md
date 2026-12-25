@@ -60,7 +60,7 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 
 **What's next, in this order** (2026-12-25, from "files, terminal and clock"):
 
-1. A whole folder, as `rg theorem lib` does it. Many files in one call work already, `git ls-files -z | xargs -0 hgrep theorem`. Linux gives the names in a folder with a call that no Heather program can make yet, `getdents64`. For a program it is like `read`, with another number, so the proofs about `LinuxCall::fetch` can serve for both. The paths that wait need memory: a third room, or the memory from Linux once it has bytes. Then `.gitignore`, and which files aren't text.
+1. A whole folder, as `rg theorem lib` does it. Many files in one call work already, `git ls-files -z | xargs -0 hgrep theorem`, and a program can ask what is in a folder ([folder.hthr](../lib/std/world/folder.hthr), [ls.hthr](../examples/world/ls.hthr)). What is missing is a place for the paths of the folders that still wait: a vector of texts, or of bytes. A compiled program has vectors of `u64` only. Then `.gitignore`, and which files aren't text.
 2. [Programs with constants in their loops](constant-in-main-is-computed-by-the-kernel.md), since `main` of `hgrep` and `cat` is close to what one proof may take, and every option of `hgrep` adds to it.
 3. More words at once, and a pattern from the command line.
 

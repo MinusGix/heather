@@ -1,0 +1,210 @@
+// What is in a folder.
+//
+//   let mut folder := disk.open_folder(b"poems")?;
+//   for piece in &mut folder {
+//       let mut row := entries(piece?);
+//       for entry in &mut row {
+//           let entry := entry?;
+//           …                              // entry.name, entry.is_folder
+//       }
+//   }
+//   disk.close_folder(folder);
+//
+// To a program a folder is an input: Linux fills the page with as many names as fit, and says when there are no more. Only what
+// comes is another kind of text, a row of entries. The names come in no order. The folder itself is among them, as `.`, and the
+// one around it, as `..`: `entry.is_hidden` holds of these two, as of every name that begins with a dot.
+import self::disk;
+import self::error;
+import self::files;
+import self::input;
+import self::linux;
+import self::output;
+import self::read;
+import self::text;
+import self::thing;
+import std::core::loop;
+import std::core::option_result;
+import std::core::result;
+import std::core::source;
+import std::data::list::buffer;
+import std::data::list::list;
+import std::data::list::window;
+import std::num;
+import std::word;
+
+// # A folder as an input
+
+struct OpenedFolder {
+    raw: LinuxDisk,
+    number: u64,
+    page: Text,
+}
+
+namespace OpenedFolder {
+    fn receive(self: &mut OpenedFolder) → Answer<Text> {
+        let word :=
+            self.raw.names_into(self.number, 0, BitVec::ofNat(self.page.len()), &mut self.page, LinuxDisk::whole_page(self.page));
+        StandardInput::given(Answer::of(word), self.page)
+    }
+
+    fn left(folder: OpenedFolder) → ℕ { folder.raw.thing.left() }
+
+    // Nothing came, and that is the end.
+    theorem end(from: OpenedFolder, page: Text, after: OpenedFolder):
+        Received::Less(left, from, (StandardInput::given(Answer::did(0), page), after))
+    {
+        match page {
+            [] => (),
+            [_, .._] => (),
+        }
+    }
+
+    // The answers end, as for a file.
+    theorem less(folder: OpenedFolder): Received::Less(left, folder, receive(folder)) {
+        rw(receive, LinuxDisk::names_into);
+        match leb(3, folder.number.toNat()) {
+            false => (),
+            true => match folder {
+                OpenedFolder::mk(LinuxDisk::mk(Thing::mk(answers, asked)), number, page) => match answers {
+                    [] => end(_, _, _),
+                    [a, ..rest] => {
+                        let from :=
+                            OpenedFolder { raw: LinuxDisk { thing: Thing { answers: [a, ..rest], asked: asked } }, number: number, page: page };
+                        let most: u64 := BitVec::ofNat(page.len());
+                        let after := OpenedFolder {
+                            raw: LinuxDisk { thing: Thing { answers: rest, asked: asked ++ [Linux::Request::names(number, most.toNat())] } },
+                            number: number,
+                            page: Linux::in_part(page, (0: u64).toNat(), most.toNat(), a.bytes),
+                        };
+                        have any: ∀ answer: Answer<Text>, Received::Less(left, from, (answer, after)) := λ answer => match answer {
+                            Answer::did([]) => (),
+                            Answer::did([_, .._]) => le_refl(Succ(rest.len())),
+                            Answer::interrupted => le_refl(Succ(rest.len())),
+                            Answer::failed(_) => (),
+                        };
+                        any(StandardInput::given(Answer::of(a.word), after.page))
+                    },
+                },
+            },
+        }
+    }
+}
+
+instance Receive<OpenedFolder> {
+    receive := OpenedFolder::receive,
+    left := OpenedFolder::left,
+    less := OpenedFolder::less,
+}
+
+namespace StandardDisk {
+    // As for a file, it takes the page and what Linux will answer with it.
+    fn open_folder(self: &mut StandardDisk, name: Text) → Result<Input<File<OpenedFolder>>, Error> {
+        let number := self.number_of(name)?;
+        self.busy := true;
+        Ok(Input::new(File { raw: OpenedFolder { raw: self.raw, number: number, page: self.page } }))
+    }
+
+    fn close_folder(self: &mut StandardDisk, folder: Input<File<OpenedFolder>>) {
+        let opened := folder.inner.raw;
+        self := StandardDisk::new(opened.raw, opened.page);
+        let _ := self.raw.close(opened.number);
+    }
+}
+
+// # The entries in a piece
+
+struct Entry {
+    name: Text,
+    // What Linux says that it is. 0 if the disk doesn't say.
+    kind: u8,
+}
+
+fn Entry::is_folder(self: Entry) → Bool { self.kind = 4 }
+
+fn Entry::is_file(self: Entry) → Bool { self.kind = 8 }
+
+fn Entry::is_hidden(self: Entry) → Bool { if some: 0 < self.name.len() { self.name[0] = b'.' } else { true } }
+
+// How many bytes come before the first zero.
+fn zero_at(t: Text) → u64 {
+    let mut i: u64 := 0;
+    for c in t {
+        if c = 0 {
+            return i;
+        }
+        i := i + 1;
+    }
+    i
+}
+
+struct Entries {
+    rest: Text,
+}
+
+fn entries(piece: Text) → Entries { Entries { rest: piece } }
+
+namespace Entries {
+    // Linux writes an entry as 16 bytes of numbers, how long it is, its kind, and the name with a zero behind it.
+    fn next(self: &mut Entries) → Option<Result<Entry, Error>> {
+        let t := self.rest;
+        if none: t.len() = 0 {
+            return None;
+        }
+        if head: 20 <= t.len() {
+            let size: u64 := t[16].resize(64) + t[17].resize(64) * 256;
+            if 20 <= size && size.toNat() <= t.len() {
+                let named := t.take(size.toNat()).drop(19);
+                self.rest := t.drop(size.toNat());
+                return Some(Ok(Entry { name: named.take(zero_at(named).toNat()), kind: t[18] }));
+            }
+        }
+        self.rest := b"";
+        Some(Err(Error::impossible))
+    }
+
+    fn left(self: Entries) → ℕ { self.rest.len() }
+
+    theorem less(from: Entries): Source::Less(left, from, next(from)) {
+        let t := from.rest;
+        rw(next);
+        if none: t.len() = 0 {
+            ()
+        } else {
+            have some: 0 < t.len() := by omega;
+            if head: 20 <= t.len() {
+                let size: u64 := t[16].resize(64) + t[17].resize(64) * 256;
+                if fits: 20 <= size && size.toNat() <= t.len() {
+                    have shorter: t.drop(size.toNat()).len() < t.len() := {
+                        rw(len_drop(t, size.toNat()), std::data::list::window::index_sub_is(t.len(), size.toNat()));
+                        by omega
+                    };
+                    shorter
+                } else {
+                    some
+                }
+            } else {
+                some
+            }
+        }
+    }
+}
+
+instance Operator::Source<Entries, Result<Entry, Error>> {
+    next := Entries::next,
+    left := Entries::left,
+    less := Entries::less,
+}
+
+fn a_folder(name: Text) → Result<Entry, Error> { Ok(Entry { name: name, kind: 4 }) }
+
+fn a_file(name: Text) → Result<Entry, Error> { Ok(Entry { name: name, kind: 8 }) }
+
+// A folder with a file and another folder in it. Each entry begins with two numbers, which are zeros here.
+theorem rose_and_poems: {
+    let row :=
+        b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x18\x00\x04.\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x18\x00\x08rose\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00 \x00\x04poems\x00\x00\x00\x00\x00\x00\x00\x00";
+    coming(entries(row)) = [a_folder(b"."), a_file(b"rose"), a_folder(b"poems")]
+} { Refl() }
+
+// A row that breaks off is an error, and nothing comes after it.
+theorem half_an_entry: coming(entries(b"rose")) = [Err(Error::impossible)] { Refl() }

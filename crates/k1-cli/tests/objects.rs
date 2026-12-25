@@ -1979,6 +1979,29 @@ fn main(out: &mut impl Write) → Result<Unit, Error> {
     assert_eq!((out.status.code(), &*out.stdout), (Some(0), &b"Hello!\n"[..]));
 }
 
+/// The names come from Linux, as many in one call as fit.
+#[test]
+fn a_program_lists_a_folder() {
+    let at = Place::new("ls");
+    at.write("ls.hthr", &fs::read_to_string(format!("{ROOT}/examples/world/ls.hthr")).unwrap());
+    at.beside(&["build", "ls.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let ls = |name: &str| {
+        let out = Command::new(at.0.join("ls")).arg0("ls").arg(name).current_dir(&at.0).output().unwrap();
+        let mut names: Vec<String> = String::from_utf8(out.stdout).unwrap().lines().map(str::to_owned).collect();
+        names.sort();
+        (out.status.code().unwrap(), names, String::from_utf8(out.stderr).unwrap())
+    };
+    fs::create_dir_all(at.0.join("poems/old")).unwrap();
+    for name in ["rose", "lily", ".hidden"] { at.write(&format!("poems/{name}"), "") }
+    assert_eq!(ls("poems"), (0, vec!["lily".into(), "old/".into(), "rose".into()], String::new()));
+    // These need more than one call: an entry of such a name takes more than 200 bytes.
+    let many: Vec<String> = (1000..2000).map(|i| format!("{i}{}", "x".repeat(200))).collect();
+    for name in &many { at.write(&format!("poems/old/{name}"), "") }
+    assert_eq!(ls("poems/old"), (0, many, String::new()));
+    assert_eq!(ls("lilies"), (1, vec![], "ls: no such file\n".into()));
+}
+
 /// The example as it stands, with its theorems.
 #[test]
 fn a_program_finds_the_lines_with_a_word() {
