@@ -79,7 +79,7 @@ inductive ProcessorEvent {
     tau,
     memory(e: MemEvent),
     // A request to the platform, with its answer.
-    platform(q: PlatformReq, a: PlatformReq::Ans(q)),
+    platform(q: PlatformReq, a: q.Ans()),
     receive(m: ApicSignal),
     // What began at `entry` ends, and `r` is saved. The processor may then stop, as after HLT, a
     // triple fault or INIT. Each round of a repeated instruction and each refetch also commits.
@@ -156,20 +156,20 @@ namespace Stop {
         match x {
             halted => bne(x', Arrival::sipi),
             waiting(_) => bne(x', Arrival::sipi),
-            shutdown => List::contains([init, Arrival::nmi, Arrival::virtualNmi, Arrival::preemption], x'),
+            shutdown => [init, Arrival::nmi, Arrival::virtualNmi, Arrival::preemption].contains(x'),
             waitForSipi => beq(x', Arrival::sipi)
         }
     }
 
     fn accepts(s: Stop, y: Accepted) → Bool {
         match (s, y) {
-            (_, diverted(x)) => endedBy(s, x),
+            (_, diverted(x)) => s.endedBy(x),
             (_, init) => true,
             (halted, deliver(_)) => true,
             (waiting(_), deliver(_)) => true,
             (waitForSipi, sipi(_)) => true,
             (shutdown, ignoredInit) => true,
-            (shutdown, deliver(e)) => Interrupt::isNmi(e),
+            (shutdown, deliver(e)) => e.isNmi(),
             (waitForSipi, deliver(_)) => false,
             (_, user) => false,
             (_, ignoredInit) => false,
@@ -183,14 +183,14 @@ namespace Status {
     // mode, whose virtual events and timer wait for the start of the next instruction.
     fn accepts(x: Status, e: Accepted) → Bool {
         match (x, e) {
-            (ready, diverted(x)) => List::contains([init, Arrival::nmi, Arrival::interrupt, Arrival::doorbell], x),
+            (ready, diverted(x)) => [init, Arrival::nmi, Arrival::interrupt, Arrival::doorbell].contains(x),
             (ready, init) => true,
             (ready, deliver(_)) => true,
             (ready, user) => true,
             (ready, ignoredInit) => false,
             (ready, sipi(_)) => false,
             (running(_, _), _) => false,
-            (stopped(s), _) => Stop::accepts(s, e)
+            (stopped(s), _) => s.accepts(e)
         }
     }
 }
@@ -208,12 +208,12 @@ namespace Req {
 namespace Processor {
     fn changeTlb(c: Processor, v: TlbOp) → Processor { c with { mmu = Mmu::change(Regs::paging(c.regs), c.mmu, v) } }
 
-    fn answerVirt(c: Processor, isRam: PAddr → Bool, q: VirtReq) → VirtReq::Ans(q) {
+    fn answerVirt(c: Processor, isRam: PAddr → Bool, q: VirtReq) → q.Ans() {
         match q {
             notify(_) => (),
             isRam(a) => isRam(a),
-            unflushed => GuestTlb::clashes(c.guestTlb, Regs::paging(c.regs)),
-            caches(asid) => List::any(c.guestTlb.linear, |x| beq(x.fst.asid, asid)),
+            unflushed => c.guestTlb.clashes(Regs::paging(c.regs)),
+            caches(asid) => c.guestTlb.linear.any(λ x => beq(x.fst.asid, asid)),
             logged => c.guestTlb.log
         }
     }
@@ -222,8 +222,8 @@ namespace Processor {
     // in the kernel of an Intel host.
     fn leases(c: Processor) → List<Lease> {
         match c.status {
-            running(_, _) => Nil,
-            _ => if Virt::inGuest(c.regs.virt) || (beq(c.regs.cpl, Segment::ring0) && (! Virt::isBare(c.regs.virt))) { c.regs.virt.leases } else { Nil }
+            running(_, _) => [],
+            _ => if c.regs.virt.inGuest() || (beq(c.regs.cpl, Segment::ring0) && (! c.regs.virt.isBare())) { c.regs.virt.leases } else { [] }
         }
     }
 
@@ -231,11 +231,11 @@ namespace Processor {
     // finds leased bytes changed leaves the processor stuck. SDM 3C 27.11, APM 2 15.5.1.
     fn useLease(c: Processor, y: MemEvent) → Option<Processor> {
         match y {
-            rmw(implicit_, Cons(y, Nil)) => {
-                let virt = c.regs.virt with { leases = List::map(|x| Lease::afterWrite(x, y), leases(c)) };
-                if List::any(leases(c), |x| Lease::admits(x, y.addr)) { Some(c with { regs = c.regs with { virt = virt } }) } else { None }
+            rmw(implicit_, [y]) => {
+                let virt := c.regs.virt with { leases = List::map(λ x => x.afterWrite(y), leases(c)) };
+                if leases(c).any(λ x => x.admits(y.addr)) { Some(c with { regs = c.regs with { virt = virt } }) } else { None }
             },
-            load(bytes) => if List::any(leases(c), |x| Lease::brokenBy(x, bytes)) { Some(c with { status = Status::running(EntryPoint::instruction, Prog::exit(Exit::stuck(Unmodelled::controlBlock))) }) } else { None },
+            load(bytes) => if leases(c).any(λ x => x.brokenBy(bytes)) { Some(c with { status = Status::running(EntryPoint::instruction, Prog::exit(Exit::stuck(Unmodelled::controlBlock))) }) } else { None },
             _ => None
         }
     }

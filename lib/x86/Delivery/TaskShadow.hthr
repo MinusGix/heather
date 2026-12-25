@@ -27,7 +27,7 @@ import x86::Std::Option;
 
 namespace Tss {
     fn resumesInUserMode(t: Tss) → Sem(Bool) {
-        let pair <- Sem::par(Tss::read(t, Tss::slotOf(t, TaskField::flags)), Tss::readSelector(t, Tss::slotOf(t, TaskField::selector(Seg::cs))));
+        let pair <- Tss::read(t, Tss::slotOf(t, TaskField::flags)).par(Tss::readSelector(t, Tss::slotOf(t, TaskField::selector(Seg::cs))));
         Sem::pure(SystemFlags::ofBits(pair.fst).vm || beq(pair.snd.rpl, Segment::ring3))
     }
 
@@ -58,19 +58,19 @@ namespace Tss {
         <- Sem::when(Regs::shadowActive((<- Sem::regs)), {
             let framed <- leavesFrame(caller);
             <- ShadowFrame::claimShadow((<- Tss::read(new, Tss::afterFields(new) + 1)), framed, Choice::taskTokenBlockChecked, Tss::invalidTss(new));
-            <- Sem::maybe(Sem::commit);
-            Sem::when(framed, Sem::forM(|x| ShadowFrame::pushShadowFrame(x, bv(0, 48), true), List::ofOption(caller)))
+            <- Sem::commit.maybe();
+            Sem::when(framed, Sem::forM(λ x => ShadowFrame::pushShadowFrame(x, bv(0, 48), true), List::ofOption(caller)))
         });
         ControlFlow::setTracker(Tracker::waiting)
     }
 
     fn restoreShadow(frame: Option<ShadowFrame>) → Sem(Unit) {
         let r <- Sem::regs;
-        <- Sem::raiseIf(! Option::all(|x| ShadowFrame::returnsTo(x, r, bv(0, 48)), frame), Exception::controlProtection(ControlFault::farReturn));
+        <- Sem::raiseIf(! Option::all(λ x => x.returnsTo(r, bv(0, 48)), frame), Exception::controlProtection(ControlFault::farReturn));
         Sem::when(Regs::shadowActive(r), {
-            let ssp = Option::getD(Option::map(|x| x.ssp, frame), (<- ControlFlow::mayNarrow(Table::get(r.cet.plSsp, Segment::ring3))));
+            let ssp := Option::map(λ x => x.ssp, frame).getD((<- ControlFlow::mayNarrow(r.cet.plSsp.get(Segment::ring3))));
             <- ControlFlow::setSsp(ssp);
-            Sem::raiseIf(bne(Bits::toNat(ssp) % 4, 0) || Regs::sspTooHigh((<- Sem::regs)), Exception::controlProtection(ControlFault::farReturn))
+            Sem::raiseIf(bne(ssp.toNat() % 4, 0) || Regs::sspTooHigh((<- Sem::regs)), Exception::controlProtection(ControlFault::farReturn))
         })
     }
 }

@@ -34,7 +34,7 @@ namespace Conversion {
     }
 
     // The wider of source and result fills the vector length.
-    fn count(k: Conversion, bits: Nat) → Nat { bits / max(Size::bits(Conversion::source(k)), Size::bits(Conversion::target(k))) }
+    fn count(k: Conversion, bits: ℕ) → ℕ { bits / max(k.source().bits(), k.target().bits()) }
 }
 
 namespace Fraction {
@@ -48,19 +48,19 @@ namespace Fraction {
 
 namespace Convert {
     // The source format decides how denormals are read, and the target how they are written.
-    fn convertFloat({ n: Nat }, src, dst: Precision, c: Mxcsr, x: Bits(n)) → FloatResult(FloatFormat::width(Precision::format(dst))) { Ieee::convert(Precision::format(src), Precision::format(dst), Precision::control(c, src) with { flushToZero = Precision::control(c, dst).flushToZero }, Bits::zext(FloatFormat::width(Precision::format(src)), x)) }
+    fn convertFloat({ n: ℕ }, src, dst: Precision, c: Mxcsr, x: Bits(n)) → FloatResult(dst.format().width()) { Ieee::convert(src.format(), dst.format(), Precision::control(c, src) with { flushToZero = Precision::control(c, dst).flushToZero }, Bits::zext(src.format().width(), x)) }
 
-    fn floatToInt({ n: Nat }, t: FloatFormat, c: Mxcsr, m: Nat, x: Bits(n), v: Sign) → FloatResult(m) {
+    fn floatToInt({ n: ℕ }, t: FloatFormat, c: Mxcsr, m: ℕ, x: Bits(n), v: Sign) → FloatResult(m) {
         match v {
-            signed => Ieee::toSigned(t, c, m, Bits::zext(FloatFormat::width(t), x)),
-            unsigned => Ieee::toUnsigned(t, c, m, Bits::zext(FloatFormat::width(t), x))
+            signed => Ieee::toSigned(t, c, m, Bits::zext(t.width(), x)),
+            unsigned => Ieee::toUnsigned(t, c, m, Bits::zext(t.width(), x))
         }
     }
 }
 
 namespace Sign {
     // The result for a number out of range.
-    fn limit(sign: Sign, m: Nat, z: FloatValue) → Bits(m) {
+    fn limit(sign: Sign, m: ℕ, z: FloatValue) → Bits(m) {
         match z {
             finite(false, _) => Sign::saturate(m, OfNat(pow(2, m)), sign),
             infinity(false) => Sign::saturate(m, OfNat(pow(2, m)), sign),
@@ -72,26 +72,26 @@ namespace Sign {
 }
 
 namespace Convert {
-    fn floatToSaturated({ n: Nat }, t: FloatFormat, c: Mxcsr, m: Nat, x: Bits(n), sign: Sign) → FloatResult(m) {
-        let r = floatToInt(t, c, m, x, sign);
+    fn floatToSaturated({ n: ℕ }, t: FloatFormat, c: Mxcsr, m: ℕ, x: Bits(n), sign: Sign) → FloatResult(m) {
+        let r := floatToInt(t, c, m, x, sign);
         {
-            let limit = Sign::limit(sign, m, Ieee::unpack(t, c, Bits::zext(FloatFormat::width(t), x)));
-            FloatResult(value = if List::contains(r.raised, FloatException::invalid) { limit } else { r.value }, raised = r.raised)
+            let limit := sign.limit(m, Ieee::unpack(t, c, Bits::zext(t.width(), x)));
+            FloatResult(value = if r.raised.contains(FloatException::invalid) { limit } else { r.value }, raised = r.raised)
         }
     }
 }
 
 namespace Conversion {
-    fn apply({ n: Nat }, c: Mxcsr, m: Nat, x: Bits(n), x': Conversion) → FloatResult(m) {
+    fn apply({ n: ℕ }, c: Mxcsr, m: ℕ, x: Bits(n), x': Conversion) → FloatResult(m) {
         match x' {
-            float(src, dst) => FloatResult::resize(m, Convert::convertFloat(IeeePrecision::precision(src), IeeePrecision::precision(dst), c, x)),
+            float(src, dst) => FloatResult::resize(m, Convert::convertFloat(src.precision(), dst.precision(), c, x)),
             fromInt(sign, _, dst) => {
-                let r = FloatResult::resize(m, Ieee::ofInt(Precision::format(IeeePrecision::precision(dst)), c, Sign::toInt(x, sign)));
-                if List::contains(r.raised, FloatException::overflow) { r with { raised = Cons(FloatException::inexact, r.raised) } } else { r }
+                let r := FloatResult::resize(m, Ieee::ofInt(dst.precision().format(), c, Sign::toInt(x, sign)));
+                if r.raised.contains(FloatException::overflow) { r with { raised = [FloatException::inexact, ..r.raised] } } else { r }
             },
-            toInt(fraction, src, sign, _) => Convert::floatToInt(Precision::format(IeeePrecision::precision(src)), Fraction::control(Precision::control(c, IeeePrecision::precision(src)), fraction), m, x, sign),
-            toSaturated(src, sign, _) => Convert::floatToSaturated(Precision::format(SsePrecision::precision(src)), Fraction::control(c, Fraction::truncated), m, x, sign),
-            toByte(fraction, src, sign) => FloatResult::resize(m, Convert::floatToSaturated(Precision::format(src), Fraction::control(Precision::control(c, src), fraction), 8, x, sign))
+            toInt(fraction, src, sign, _) => Convert::floatToInt(src.precision().format(), Fraction::control(Precision::control(c, src.precision()), fraction), m, x, sign),
+            toSaturated(src, sign, _) => Convert::floatToSaturated(src.precision().format(), Fraction::control(c, Fraction::truncated), m, x, sign),
+            toByte(fraction, src, sign) => FloatResult::resize(m, Convert::floatToSaturated(src.format(), Fraction::control(Precision::control(c, src), fraction), 8, x, sign))
         }
     }
 }
@@ -99,7 +99,7 @@ namespace Conversion {
 namespace Convert {
     fn toBfloat16(x: Bits(32)) → Bits(16) { Ieee::convert(Ieee::single, Ieee::bfloat16, Mxcsr::flushing, x).value }
 
-    fn toBfloat16Lanes({ n: Nat }, m: Nat, x: Bits(n)) → Bits(m) { Bits::ofLanes(m, 16, |i| toBfloat16(Bits::lane(x, 32, i))) }
+    fn toBfloat16Lanes({ n: ℕ }, m: ℕ, x: Bits(n)) → Bits(m) { Bits::ofLanes(m, 16, λ i => toBfloat16(x.lane(32, i))) }
 }
 
 namespace Format16 {
@@ -107,7 +107,7 @@ namespace Format16 {
     fn toSingle(x: Bits(16), y: Format16) → Bits(32) {
         match y {
             half => Ieee::convert(Ieee::half, Ieee::single, Mxcsr::initial, x).value,
-            bfloat16 => BitVec::append(x, bv(0, 16))
+            bfloat16 => x.append(bv(0, 16))
         }
     }
 

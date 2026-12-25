@@ -26,78 +26,78 @@ struct HomAdj.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Func
 // Transpose by inserting the unit, and untranspose by eliminating
 // the counit. The round trips use naturality followed by one triangle.
 fn adj_to_hom.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Functor(D, C), A: Adjunction(C, D, L, R)) → HomAdj(C, D, L, R) {
-    let l = L.fobj;
-    let r = R.fobj;
-    let lf = L.fmap;
-    let rf = R.fmap;
-    let cc = C.comp;
-    let dd = D.comp;
-    let eta = A.unit.app;
-    let eps = A.counit.app;
+    let l := L.fobj;
+    let r := R.fobj;
+    let lf := L.fmap;
+    let rf := R.fmap;
+    let cc := C.comp;
+    let dd := D.comp;
+    let eta := A.unit.app;
+    let eps := A.counit.app;
     HomAdj::mk(λ x y f => cc(x, r(l(x)), r(y), eta(x), rf(l(x), y, f)), λ x y g => dd(l(x), l(r(y)), y, lf(x, r(y), g), eps(y)), λ x y f g p => C.resp(x, r(l(x)), r(y), eta(x), eta(x), rf(l(x), y, f), rf(l(x), y, g), C.hrefl(x, r(l(x)), eta(x)), R.fresp(l(x), y, f, g, p)), λ x y f g p => D.resp(l(x), l(r(y)), y, lf(x, r(y), f), lf(x, r(y), g), eps(y), eps(y), L.fresp(x, r(y), f, g, p), D.hrefl(l(r(y)), y, eps(y))), λ x y f => {
-        let l_eta = lf(x, r(l(x)), eta(x));
-        let lr_f = lf(r(l(x)), r(y), rf(l(x), y, f));
-        let l_transpose = lf(x, r(y), cc(x, r(l(x)), r(y), eta(x), rf(l(x), y, f)));
-        let l_parts = dd(l(x), l(r(l(x))), l(r(y)), l_eta, lr_f);
-        let triangle = dd(l(x), l(r(l(x))), l(x), l_eta, eps(l(x)));
-        let lr_f_eps = dd(l(r(l(x))), l(r(y)), y, lr_f, eps(y));
-        let eps_f = dd(l(r(l(x))), l(x), y, eps(l(x)), f);
-        let step1 = dd(l(x), l(r(y)), y, l_transpose, eps(y));
-        let step2 = dd(l(x), l(r(y)), y, l_parts, eps(y));
-        let step3 = dd(l(x), l(r(l(x))), y, l_eta, lr_f_eps);
-        let step4 = dd(l(x), l(r(l(x))), y, l_eta, eps_f);
-        let step5 = dd(l(x), l(x), y, triangle, f);
-        let step6 = dd(l(x), l(x), y, D.ident(l(x)), f);
+        let l_eta := lf(x, r(l(x)), eta(x));
+        let lr_f := lf(r(l(x)), r(y), rf(l(x), y, f));
+        let l_transpose := lf(x, r(y), cc(x, r(l(x)), r(y), eta(x), rf(l(x), y, f)));
+        let l_parts := dd(l(x), l(r(l(x))), l(r(y)), l_eta, lr_f);
+        let triangle := dd(l(x), l(r(l(x))), l(x), l_eta, eps(l(x)));
+        let lr_f_eps := dd(l(r(l(x))), l(r(y)), y, lr_f, eps(y));
+        let eps_f := dd(l(r(l(x))), l(x), y, eps(l(x)), f);
+        let step1 := dd(l(x), l(r(y)), y, l_transpose, eps(y));
+        let step2 := dd(l(x), l(r(y)), y, l_parts, eps(y));
+        let step3 := dd(l(x), l(r(l(x))), y, l_eta, lr_f_eps);
+        let step4 := dd(l(x), l(r(l(x))), y, l_eta, eps_f);
+        let step5 := dd(l(x), l(x), y, triangle, f);
+        let step6 := dd(l(x), l(x), y, D.ident(l(x)), f);
         D.htrans(l(x), y, step1, step2, f, D.resp(l(x), l(r(y)), y, l_transpose, l_parts, eps(y), eps(y), L.fcomp(x, r(l(x)), r(y), eta(x), rf(l(x), y, f)), D.hrefl(l(r(y)), y, eps(y))), D.htrans(l(x), y, step2, step3, f, D.assoc(l(x), l(r(l(x))), l(r(y)), y, l_eta, lr_f, eps(y)), D.htrans(l(x), y, step3, step4, f, D.resp(l(x), l(r(l(x))), y, l_eta, l_eta, lr_f_eps, eps_f, D.hrefl(l(x), l(r(l(x))), l_eta), A.counit.natural(l(x), y, f)), D.htrans(l(x), y, step4, step5, f, D.hsym(l(x), y, step5, step4, D.assoc(l(x), l(r(l(x))), l(x), y, l_eta, eps(l(x)), f)), D.htrans(l(x), y, step5, step6, f, D.resp(l(x), l(x), y, triangle, D.ident(l(x)), f, f, A.triangle_l(x), D.hrefl(l(x), y, f)), D.lid(l(x), y, f))))))
     }, λ x y g => {
-        let r_eps = rf(l(r(y)), y, eps(y));
-        let eta_rl_g = cc(x, r(l(x)), r(l(r(y))), eta(x), rf(l(x), l(r(y)), lf(x, r(y), g)));
-        let rl_g_r_eps = cc(r(l(x)), r(l(r(y))), r(y), rf(l(x), l(r(y)), lf(x, r(y), g)), r_eps);
-        let g_eta = cc(x, r(y), r(l(r(y))), g, eta(r(y)));
-        let r_inverse_transpose = rf(l(x), y, dd(l(x), l(r(y)), y, lf(x, r(y), g), eps(y)));
-        let triangle = cc(r(y), r(l(r(y))), r(y), eta(r(y)), r_eps);
-        let step1 = cc(x, r(l(x)), r(y), eta(x), r_inverse_transpose);
-        let step2 = cc(x, r(l(x)), r(y), eta(x), rl_g_r_eps);
-        let step3 = cc(x, r(l(r(y))), r(y), eta_rl_g, r_eps);
-        let step4 = cc(x, r(l(r(y))), r(y), g_eta, r_eps);
-        let step5 = cc(x, r(y), r(y), g, triangle);
-        let step6 = cc(x, r(y), r(y), g, C.ident(r(y)));
+        let r_eps := rf(l(r(y)), y, eps(y));
+        let eta_rl_g := cc(x, r(l(x)), r(l(r(y))), eta(x), rf(l(x), l(r(y)), lf(x, r(y), g)));
+        let rl_g_r_eps := cc(r(l(x)), r(l(r(y))), r(y), rf(l(x), l(r(y)), lf(x, r(y), g)), r_eps);
+        let g_eta := cc(x, r(y), r(l(r(y))), g, eta(r(y)));
+        let r_inverse_transpose := rf(l(x), y, dd(l(x), l(r(y)), y, lf(x, r(y), g), eps(y)));
+        let triangle := cc(r(y), r(l(r(y))), r(y), eta(r(y)), r_eps);
+        let step1 := cc(x, r(l(x)), r(y), eta(x), r_inverse_transpose);
+        let step2 := cc(x, r(l(x)), r(y), eta(x), rl_g_r_eps);
+        let step3 := cc(x, r(l(r(y))), r(y), eta_rl_g, r_eps);
+        let step4 := cc(x, r(l(r(y))), r(y), g_eta, r_eps);
+        let step5 := cc(x, r(y), r(y), g, triangle);
+        let step6 := cc(x, r(y), r(y), g, C.ident(r(y)));
         C.htrans(x, r(y), step1, step2, g, C.resp(x, r(l(x)), r(y), eta(x), eta(x), r_inverse_transpose, rl_g_r_eps, C.hrefl(x, r(l(x)), eta(x)), R.fcomp(l(x), l(r(y)), y, lf(x, r(y), g), eps(y))), C.htrans(x, r(y), step2, step3, g, C.hsym(x, r(y), step3, step2, C.assoc(x, r(l(x)), r(l(r(y))), r(y), eta(x), rf(l(x), l(r(y)), lf(x, r(y), g)), r_eps)), C.htrans(x, r(y), step3, step4, g, C.resp(x, r(l(r(y))), r(y), eta_rl_g, g_eta, r_eps, r_eps, C.hsym(x, r(l(r(y))), g_eta, eta_rl_g, A.unit.natural(x, r(y), g)), C.hrefl(r(l(r(y))), r(y), r_eps)), C.htrans(x, r(y), step4, step5, g, C.assoc(x, r(y), r(l(r(y))), r(y), g, eta(r(y)), r_eps), C.htrans(x, r(y), step5, step6, g, C.resp(x, r(y), r(y), g, g, triangle, C.ident(r(y)), C.hrefl(x, r(y), g), A.triangle_r(y)), C.rid(x, r(y), g))))))
     }, λ x z y a f => {
-        let eta_rl_a = cc(x, r(l(x)), r(l(z)), eta(x), rf(l(x), l(z), lf(x, z, a)));
-        let rl_a_r_f = cc(r(l(x)), r(l(z)), r(y), rf(l(x), l(z), lf(x, z, a)), rf(l(z), y, f));
-        let r_composite = rf(l(x), y, dd(l(x), l(z), y, lf(x, z, a), f));
-        let a_eta = cc(x, z, r(l(z)), a, eta(z));
-        let step1 = cc(x, r(l(x)), r(y), eta(x), r_composite);
-        let step2 = cc(x, r(l(x)), r(y), eta(x), rl_a_r_f);
-        let step3 = cc(x, z, r(y), a, cc(z, r(l(z)), r(y), eta(z), rf(l(z), y, f)));
-        let step4 = cc(x, r(l(z)), r(y), eta_rl_a, rf(l(z), y, f));
-        let step5 = cc(x, r(l(z)), r(y), a_eta, rf(l(z), y, f));
+        let eta_rl_a := cc(x, r(l(x)), r(l(z)), eta(x), rf(l(x), l(z), lf(x, z, a)));
+        let rl_a_r_f := cc(r(l(x)), r(l(z)), r(y), rf(l(x), l(z), lf(x, z, a)), rf(l(z), y, f));
+        let r_composite := rf(l(x), y, dd(l(x), l(z), y, lf(x, z, a), f));
+        let a_eta := cc(x, z, r(l(z)), a, eta(z));
+        let step1 := cc(x, r(l(x)), r(y), eta(x), r_composite);
+        let step2 := cc(x, r(l(x)), r(y), eta(x), rl_a_r_f);
+        let step3 := cc(x, z, r(y), a, cc(z, r(l(z)), r(y), eta(z), rf(l(z), y, f)));
+        let step4 := cc(x, r(l(z)), r(y), eta_rl_a, rf(l(z), y, f));
+        let step5 := cc(x, r(l(z)), r(y), a_eta, rf(l(z), y, f));
         C.htrans(x, r(y), step1, step2, step3, C.resp(x, r(l(x)), r(y), eta(x), eta(x), r_composite, rl_a_r_f, C.hrefl(x, r(l(x)), eta(x)), R.fcomp(l(x), l(z), y, lf(x, z, a), f)), C.htrans(x, r(y), step2, step4, step3, C.hsym(x, r(y), step4, step2, C.assoc(x, r(l(x)), r(l(z)), r(y), eta(x), rf(l(x), l(z), lf(x, z, a)), rf(l(z), y, f))), C.htrans(x, r(y), step4, step5, step3, C.resp(x, r(l(z)), r(y), eta_rl_a, a_eta, rf(l(z), y, f), rf(l(z), y, f), C.hsym(x, r(l(z)), a_eta, eta_rl_a, A.unit.natural(x, z, a)), C.hrefl(r(l(z)), r(y), rf(l(z), y, f))), C.assoc(x, z, r(l(z)), r(y), a, eta(z), rf(l(z), y, f)))))
     }, λ x y z f b => {
-        let r_parts = cc(r(l(x)), r(y), r(z), rf(l(x), y, f), rf(y, z, b));
-        let r_composite = rf(l(x), z, dd(l(x), y, z, f, b));
-        let step1 = cc(x, r(l(x)), r(z), eta(x), r_composite);
-        let step2 = cc(x, r(l(x)), r(z), eta(x), r_parts);
-        let step3 = cc(x, r(y), r(z), cc(x, r(l(x)), r(y), eta(x), rf(l(x), y, f)), rf(y, z, b));
+        let r_parts := cc(r(l(x)), r(y), r(z), rf(l(x), y, f), rf(y, z, b));
+        let r_composite := rf(l(x), z, dd(l(x), y, z, f, b));
+        let step1 := cc(x, r(l(x)), r(z), eta(x), r_composite);
+        let step2 := cc(x, r(l(x)), r(z), eta(x), r_parts);
+        let step3 := cc(x, r(y), r(z), cc(x, r(l(x)), r(y), eta(x), rf(l(x), y, f)), rf(y, z, b));
         C.htrans(x, r(z), step1, step2, step3, C.resp(x, r(l(x)), r(z), eta(x), eta(x), r_composite, r_parts, C.hrefl(x, r(l(x)), eta(x)), R.fcomp(l(x), y, z, f, b)), C.hsym(x, r(z), step3, step2, C.assoc(x, r(l(x)), r(y), r(z), eta(x), rf(l(x), y, f), rf(y, z, b))))
     }, λ x z y a g => {
-        let l_parts = dd(l(x), l(z), l(r(y)), lf(x, z, a), lf(z, r(y), g));
-        let l_composite = lf(x, r(y), cc(x, z, r(y), a, g));
-        let step1 = dd(l(x), l(r(y)), y, l_composite, eps(y));
-        let step2 = dd(l(x), l(r(y)), y, l_parts, eps(y));
-        let step3 = dd(l(x), l(z), y, lf(x, z, a), dd(l(z), l(r(y)), y, lf(z, r(y), g), eps(y)));
+        let l_parts := dd(l(x), l(z), l(r(y)), lf(x, z, a), lf(z, r(y), g));
+        let l_composite := lf(x, r(y), cc(x, z, r(y), a, g));
+        let step1 := dd(l(x), l(r(y)), y, l_composite, eps(y));
+        let step2 := dd(l(x), l(r(y)), y, l_parts, eps(y));
+        let step3 := dd(l(x), l(z), y, lf(x, z, a), dd(l(z), l(r(y)), y, lf(z, r(y), g), eps(y)));
         D.htrans(l(x), y, step1, step2, step3, D.resp(l(x), l(r(y)), y, l_composite, l_parts, eps(y), eps(y), L.fcomp(x, z, r(y), a, g), D.hrefl(l(r(y)), y, eps(y))), D.assoc(l(x), l(z), l(r(y)), y, lf(x, z, a), lf(z, r(y), g), eps(y)))
     }, λ x y z g b => {
-        let l_parts = dd(l(x), l(r(y)), l(r(z)), lf(x, r(y), g), lf(r(y), r(z), rf(y, z, b)));
-        let lr_b_eps = dd(l(r(y)), l(r(z)), z, lf(r(y), r(z), rf(y, z, b)), eps(z));
-        let l_composite = lf(x, r(z), cc(x, r(y), r(z), g, rf(y, z, b)));
-        let eps_b = dd(l(r(y)), y, z, eps(y), b);
-        let step1 = dd(l(x), l(r(z)), z, l_composite, eps(z));
-        let step2 = dd(l(x), l(r(z)), z, l_parts, eps(z));
-        let step3 = dd(l(x), y, z, dd(l(x), l(r(y)), y, lf(x, r(y), g), eps(y)), b);
-        let step4 = dd(l(x), l(r(y)), z, lf(x, r(y), g), lr_b_eps);
-        let step5 = dd(l(x), l(r(y)), z, lf(x, r(y), g), eps_b);
+        let l_parts := dd(l(x), l(r(y)), l(r(z)), lf(x, r(y), g), lf(r(y), r(z), rf(y, z, b)));
+        let lr_b_eps := dd(l(r(y)), l(r(z)), z, lf(r(y), r(z), rf(y, z, b)), eps(z));
+        let l_composite := lf(x, r(z), cc(x, r(y), r(z), g, rf(y, z, b)));
+        let eps_b := dd(l(r(y)), y, z, eps(y), b);
+        let step1 := dd(l(x), l(r(z)), z, l_composite, eps(z));
+        let step2 := dd(l(x), l(r(z)), z, l_parts, eps(z));
+        let step3 := dd(l(x), y, z, dd(l(x), l(r(y)), y, lf(x, r(y), g), eps(y)), b);
+        let step4 := dd(l(x), l(r(y)), z, lf(x, r(y), g), lr_b_eps);
+        let step5 := dd(l(x), l(r(y)), z, lf(x, r(y), g), eps_b);
         D.htrans(l(x), z, step1, step2, step3, D.resp(l(x), l(r(z)), z, l_composite, l_parts, eps(z), eps(z), L.fcomp(x, r(y), r(z), g, rf(y, z, b)), D.hrefl(l(r(z)), z, eps(z))), D.htrans(l(x), z, step2, step4, step3, D.assoc(l(x), l(r(y)), l(r(z)), z, lf(x, r(y), g), lf(r(y), r(z), rf(y, z, b)), eps(z)), D.htrans(l(x), z, step4, step5, step3, D.resp(l(x), l(r(y)), z, lf(x, r(y), g), lf(x, r(y), g), lr_b_eps, eps_b, D.hrefl(l(x), l(r(y)), lf(x, r(y), g)), A.counit.natural(y, z, b)), D.hsym(l(x), z, step3, step5, D.assoc(l(x), l(r(y)), y, z, lf(x, r(y), g), eps(y), b)))))
     })
 }
@@ -105,101 +105,101 @@ fn adj_to_hom.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Func
 // The inverse construction evaluates at identities. Naturality in each
 // variable supplies one half of the naturality square of each component.
 fn hom_to_adj.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Functor(D, C), H: HomAdj(C, D, L, R)) → Adjunction(C, D, L, R) {
-    let l = L.fobj;
-    let r = R.fobj;
-    let lf = L.fmap;
-    let rf = R.fmap;
-    let cc = C.comp;
-    let dd = D.comp;
-    let phi = H.forth;
-    let psi = H.back;
-    let eta = |x: C.obj| phi(x, l(x), D.ident(l(x)));
-    let eps = |y: D.obj| psi(r(y), y, C.ident(r(y)));
+    let l := L.fobj;
+    let r := R.fobj;
+    let lf := L.fmap;
+    let rf := R.fmap;
+    let cc := C.comp;
+    let dd := D.comp;
+    let phi := H.forth;
+    let psi := H.back;
+    let eta := λ(x: C.obj) => phi(x, l(x), D.ident(l(x)));
+    let eps := λ(y: D.obj) => psi(r(y), y, C.ident(r(y)));
     Adjunction::mk(NatTrans::mk(eta, λ x z f => {
-        let id_lf = dd(l(x), l(x), l(z), D.ident(l(x)), lf(x, z, f));
-        let lf_id = dd(l(x), l(z), l(z), lf(x, z, f), D.ident(l(z)));
-        let step1 = cc(x, z, r(l(z)), f, phi(z, l(z), D.ident(l(z))));
-        let step2 = phi(x, l(z), lf_id);
-        let step3 = cc(x, r(l(x)), r(l(z)), phi(x, l(x), D.ident(l(x))), rf(l(x), l(z), lf(x, z, f)));
-        let step4 = phi(x, l(z), lf(x, z, f));
-        let step5 = phi(x, l(z), id_lf);
+        let id_lf := dd(l(x), l(x), l(z), D.ident(l(x)), lf(x, z, f));
+        let lf_id := dd(l(x), l(z), l(z), lf(x, z, f), D.ident(l(z)));
+        let step1 := cc(x, z, r(l(z)), f, phi(z, l(z), D.ident(l(z))));
+        let step2 := phi(x, l(z), lf_id);
+        let step3 := cc(x, r(l(x)), r(l(z)), phi(x, l(x), D.ident(l(x))), rf(l(x), l(z), lf(x, z, f)));
+        let step4 := phi(x, l(z), lf(x, z, f));
+        let step5 := phi(x, l(z), id_lf);
         C.htrans(x, r(l(z)), step1, step2, step3, C.hsym(x, r(l(z)), step2, step1, H.forth_pre(x, z, l(z), f, D.ident(l(z)))), C.htrans(x, r(l(z)), step2, step4, step3, H.forth_resp(x, l(z), lf_id, lf(x, z, f), D.rid(l(x), l(z), lf(x, z, f))), C.htrans(x, r(l(z)), step4, step5, step3, H.forth_resp(x, l(z), lf(x, z, f), id_lf, D.hsym(l(x), l(z), id_lf, lf(x, z, f), D.lid(l(x), l(z), lf(x, z, f)))), H.forth_post(x, l(x), l(z), D.ident(l(x)), lf(x, z, f)))))
     }), NatTrans::mk(eps, λ y z g => {
-        let id_rg = cc(r(y), r(y), r(z), C.ident(r(y)), rf(y, z, g));
-        let rg_id = cc(r(y), r(z), r(z), rf(y, z, g), C.ident(r(z)));
-        let step1 = dd(l(r(y)), l(r(z)), z, lf(r(y), r(z), rf(y, z, g)), psi(r(z), z, C.ident(r(z))));
-        let step2 = psi(r(y), z, rg_id);
-        let step3 = dd(l(r(y)), y, z, psi(r(y), y, C.ident(r(y))), g);
-        let step4 = psi(r(y), z, rf(y, z, g));
-        let step5 = psi(r(y), z, id_rg);
+        let id_rg := cc(r(y), r(y), r(z), C.ident(r(y)), rf(y, z, g));
+        let rg_id := cc(r(y), r(z), r(z), rf(y, z, g), C.ident(r(z)));
+        let step1 := dd(l(r(y)), l(r(z)), z, lf(r(y), r(z), rf(y, z, g)), psi(r(z), z, C.ident(r(z))));
+        let step2 := psi(r(y), z, rg_id);
+        let step3 := dd(l(r(y)), y, z, psi(r(y), y, C.ident(r(y))), g);
+        let step4 := psi(r(y), z, rf(y, z, g));
+        let step5 := psi(r(y), z, id_rg);
         D.htrans(l(r(y)), z, step1, step2, step3, D.hsym(l(r(y)), z, step2, step1, H.back_pre(r(y), r(z), z, rf(y, z, g), C.ident(r(z)))), D.htrans(l(r(y)), z, step2, step4, step3, H.back_resp(r(y), z, rg_id, rf(y, z, g), C.rid(r(y), r(z), rf(y, z, g))), D.htrans(l(r(y)), z, step4, step5, step3, H.back_resp(r(y), z, rf(y, z, g), id_rg, C.hsym(r(y), r(z), id_rg, rf(y, z, g), C.lid(r(y), r(z), rf(y, z, g)))), H.back_post(r(y), y, z, C.ident(r(y)), g))))
     }), λ x => {
-        let eta_x = phi(x, l(x), D.ident(l(x)));
-        let eta_id = cc(x, r(l(x)), r(l(x)), eta_x, C.ident(r(l(x))));
-        let step1 = dd(l(x), l(r(l(x))), l(x), lf(x, r(l(x)), eta_x), psi(r(l(x)), l(x), C.ident(r(l(x)))));
-        let step2 = psi(x, l(x), eta_id);
-        let step3 = psi(x, l(x), eta_x);
+        let eta_x := phi(x, l(x), D.ident(l(x)));
+        let eta_id := cc(x, r(l(x)), r(l(x)), eta_x, C.ident(r(l(x))));
+        let step1 := dd(l(x), l(r(l(x))), l(x), lf(x, r(l(x)), eta_x), psi(r(l(x)), l(x), C.ident(r(l(x)))));
+        let step2 := psi(x, l(x), eta_id);
+        let step3 := psi(x, l(x), eta_x);
         D.htrans(l(x), l(x), step1, step2, D.ident(l(x)), D.hsym(l(x), l(x), step2, step1, H.back_pre(x, r(l(x)), l(x), eta_x, C.ident(r(l(x))))), D.htrans(l(x), l(x), step2, step3, D.ident(l(x)), H.back_resp(x, l(x), eta_id, eta_x, C.rid(x, r(l(x)), eta_x)), H.back_forth(x, l(x), D.ident(l(x)))))
     }, λ y => {
-        let eps_y = psi(r(y), y, C.ident(r(y)));
-        let id_eps = dd(l(r(y)), l(r(y)), y, D.ident(l(r(y))), eps_y);
-        let step1 = cc(r(y), r(l(r(y))), r(y), phi(r(y), l(r(y)), D.ident(l(r(y)))), rf(l(r(y)), y, eps_y));
-        let step2 = phi(r(y), y, id_eps);
-        let step3 = phi(r(y), y, eps_y);
+        let eps_y := psi(r(y), y, C.ident(r(y)));
+        let id_eps := dd(l(r(y)), l(r(y)), y, D.ident(l(r(y))), eps_y);
+        let step1 := cc(r(y), r(l(r(y))), r(y), phi(r(y), l(r(y)), D.ident(l(r(y)))), rf(l(r(y)), y, eps_y));
+        let step2 := phi(r(y), y, id_eps);
+        let step3 := phi(r(y), y, eps_y);
         C.htrans(r(y), r(y), step1, step2, C.ident(r(y)), C.hsym(r(y), r(y), step2, step1, H.forth_post(r(y), l(r(y)), y, D.ident(l(r(y))), eps_y)), C.htrans(r(y), r(y), step2, step3, C.ident(r(y)), H.forth_resp(r(y), y, id_eps, eps_y, D.lid(l(r(y)), y, eps_y)), H.forth_back(r(y), y, C.ident(r(y)))))
     })
 }
 
 // Compose the two natural bijections before recovering the triangles.
 fn compose_hom_adj.[u, v, w](C: Category.[u], D: Category.[v], E: Category.[w], L: Functor(C, D), R: Functor(D, C), M: Functor(D, E), S: Functor(E, D), H: HomAdj(C, D, L, R), K: HomAdj(D, E, M, S)) → HomAdj(C, E, comp_functor(C, D, E, L, M), comp_functor(E, D, C, S, R)) {
-    let l = L.fobj;
-    let r = R.fobj;
-    let lf = L.fmap;
-    let rf = R.fmap;
-    let m = M.fobj;
-    let s = S.fobj;
-    let sf = S.fmap;
-    let phi = H.forth;
-    let psi = H.back;
-    let chi = K.forth;
-    let omega = K.back;
+    let l := L.fobj;
+    let r := R.fobj;
+    let lf := L.fmap;
+    let rf := R.fmap;
+    let m := M.fobj;
+    let s := S.fobj;
+    let sf := S.fmap;
+    let phi := H.forth;
+    let psi := H.back;
+    let chi := K.forth;
+    let omega := K.back;
     HomAdj::mk(λ x y f => phi(x, s(y), chi(l(x), y, f)), λ x y g => omega(l(x), y, psi(x, s(y), g)), λ x y f g q => H.forth_resp(x, s(y), chi(l(x), y, f), chi(l(x), y, g), K.forth_resp(l(x), y, f, g, q)), λ x y f g q => K.back_resp(l(x), y, psi(x, s(y), f), psi(x, s(y), g), H.back_resp(x, s(y), f, g, q)), λ x y f => {
-        let inner_roundtrip = psi(x, s(y), phi(x, s(y), chi(l(x), y, f)));
-        let step1 = omega(l(x), y, inner_roundtrip);
-        let step2 = omega(l(x), y, chi(l(x), y, f));
+        let inner_roundtrip := psi(x, s(y), phi(x, s(y), chi(l(x), y, f)));
+        let step1 := omega(l(x), y, inner_roundtrip);
+        let step2 := omega(l(x), y, chi(l(x), y, f));
         E.htrans(m(l(x)), y, step1, step2, f, K.back_resp(l(x), y, inner_roundtrip, chi(l(x), y, f), H.back_forth(x, s(y), chi(l(x), y, f))), K.back_forth(l(x), y, f))
     }, λ x y g => {
-        let inner_roundtrip = chi(l(x), y, omega(l(x), y, psi(x, s(y), g)));
-        let step1 = phi(x, s(y), inner_roundtrip);
-        let step2 = phi(x, s(y), psi(x, s(y), g));
+        let inner_roundtrip := chi(l(x), y, omega(l(x), y, psi(x, s(y), g)));
+        let step1 := phi(x, s(y), inner_roundtrip);
+        let step2 := phi(x, s(y), psi(x, s(y), g));
         C.htrans(x, r(s(y)), step1, step2, g, H.forth_resp(x, s(y), inner_roundtrip, psi(x, s(y), g), K.forth_back(l(x), y, psi(x, s(y), g))), H.forth_back(x, s(y), g))
     }, λ x z y a f => {
-        let transposed = chi(l(x), y, E.comp(m(l(x)), m(l(z)), y, M.fmap(l(x), l(z), lf(x, z, a)), f));
-        let parts = D.comp(l(x), l(z), s(y), lf(x, z, a), chi(l(z), y, f));
-        let step1 = phi(x, s(y), transposed);
-        let step2 = phi(x, s(y), parts);
-        let step3 = C.comp(x, z, r(s(y)), a, phi(z, s(y), chi(l(z), y, f)));
+        let transposed := chi(l(x), y, E.comp(m(l(x)), m(l(z)), y, M.fmap(l(x), l(z), lf(x, z, a)), f));
+        let parts := D.comp(l(x), l(z), s(y), lf(x, z, a), chi(l(z), y, f));
+        let step1 := phi(x, s(y), transposed);
+        let step2 := phi(x, s(y), parts);
+        let step3 := C.comp(x, z, r(s(y)), a, phi(z, s(y), chi(l(z), y, f)));
         C.htrans(x, r(s(y)), step1, step2, step3, H.forth_resp(x, s(y), transposed, parts, K.forth_pre(l(x), l(z), y, lf(x, z, a), f)), H.forth_pre(x, z, s(y), a, chi(l(z), y, f)))
     }, λ x y t f b => {
-        let parts = D.comp(l(x), s(y), s(t), chi(l(x), y, f), sf(y, t, b));
-        let transposed = chi(l(x), t, E.comp(m(l(x)), y, t, f, b));
-        let step1 = phi(x, s(t), transposed);
-        let step2 = phi(x, s(t), parts);
-        let step3 = C.comp(x, r(s(y)), r(s(t)), phi(x, s(y), chi(l(x), y, f)), rf(s(y), s(t), sf(y, t, b)));
+        let parts := D.comp(l(x), s(y), s(t), chi(l(x), y, f), sf(y, t, b));
+        let transposed := chi(l(x), t, E.comp(m(l(x)), y, t, f, b));
+        let step1 := phi(x, s(t), transposed);
+        let step2 := phi(x, s(t), parts);
+        let step3 := C.comp(x, r(s(y)), r(s(t)), phi(x, s(y), chi(l(x), y, f)), rf(s(y), s(t), sf(y, t, b)));
         C.htrans(x, r(s(t)), step1, step2, step3, H.forth_resp(x, s(t), transposed, parts, K.forth_post(l(x), y, t, f, b)), H.forth_post(x, s(y), s(t), chi(l(x), y, f), sf(y, t, b)))
     }, λ x z y a g => {
-        let parts = D.comp(l(x), l(z), s(y), lf(x, z, a), psi(z, s(y), g));
-        let transposed = psi(x, s(y), C.comp(x, z, r(s(y)), a, g));
-        let step1 = omega(l(x), y, transposed);
-        let step2 = omega(l(x), y, parts);
-        let step3 = E.comp(m(l(x)), m(l(z)), y, M.fmap(l(x), l(z), lf(x, z, a)), omega(l(z), y, psi(z, s(y), g)));
+        let parts := D.comp(l(x), l(z), s(y), lf(x, z, a), psi(z, s(y), g));
+        let transposed := psi(x, s(y), C.comp(x, z, r(s(y)), a, g));
+        let step1 := omega(l(x), y, transposed);
+        let step2 := omega(l(x), y, parts);
+        let step3 := E.comp(m(l(x)), m(l(z)), y, M.fmap(l(x), l(z), lf(x, z, a)), omega(l(z), y, psi(z, s(y), g)));
         E.htrans(m(l(x)), y, step1, step2, step3, K.back_resp(l(x), y, transposed, parts, H.back_pre(x, z, s(y), a, g)), K.back_pre(l(x), l(z), y, lf(x, z, a), psi(z, s(y), g)))
     }, λ x y t g b => {
-        let transposed = psi(x, s(t), C.comp(x, r(s(y)), r(s(t)), g, rf(s(y), s(t), sf(y, t, b))));
-        let parts = D.comp(l(x), s(y), s(t), psi(x, s(y), g), sf(y, t, b));
-        let step1 = omega(l(x), t, transposed);
-        let step2 = omega(l(x), t, parts);
-        let step3 = E.comp(m(l(x)), y, t, omega(l(x), y, psi(x, s(y), g)), b);
+        let transposed := psi(x, s(t), C.comp(x, r(s(y)), r(s(t)), g, rf(s(y), s(t), sf(y, t, b))));
+        let parts := D.comp(l(x), s(y), s(t), psi(x, s(y), g), sf(y, t, b));
+        let step1 := omega(l(x), t, transposed);
+        let step2 := omega(l(x), t, parts);
+        let step3 := E.comp(m(l(x)), y, t, omega(l(x), y, psi(x, s(y), g)), b);
         E.htrans(m(l(x)), t, step1, step2, step3, K.back_resp(l(x), t, transposed, parts, H.back_post(x, s(y), s(t), g, sf(y, t, b))), K.back_post(l(x), y, t, psi(x, s(y), g), b))
     })
 }
@@ -209,51 +209,51 @@ fn compose_adjunction.[u, v, w](C: Category.[u], D: Category.[v], E: Category.[w
 // Compare two right adjoints by transposing the first counit through
 // the second bijection. Its naturality supplies the middle square.
 fn right_comparison.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R, S: Functor(D, C), H: HomAdj(C, D, L, R), K: HomAdj(C, D, L, S)) → NatTrans(D, C, R, S) {
-    let l = L.fobj;
-    let r = R.fobj;
-    let lf = L.fmap;
-    let rf = R.fmap;
-    let cc = C.comp;
-    let dd = D.comp;
-    let s = S.fobj;
-    let sf = S.fmap;
-    let psi = H.back;
-    let chi = K.forth;
+    let l := L.fobj;
+    let r := R.fobj;
+    let lf := L.fmap;
+    let rf := R.fmap;
+    let cc := C.comp;
+    let dd := D.comp;
+    let s := S.fobj;
+    let sf := S.fmap;
+    let psi := H.back;
+    let chi := K.forth;
     NatTrans::mk(λ y => chi(r(y), y, psi(r(y), y, C.ident(r(y)))), λ y z b => {
-        let lr_b_eps = dd(l(r(y)), l(r(z)), z, lf(r(y), r(z), rf(y, z, b)), psi(r(z), z, C.ident(r(z))));
-        let eps_y = psi(r(y), y, C.ident(r(y)));
-        let eps_z = psi(r(z), z, C.ident(r(z)));
-        let eps_b = dd(l(r(y)), y, z, eps_y, b);
-        let step1 = cc(r(y), r(z), s(z), rf(y, z, b), chi(r(z), z, eps_z));
-        let step2 = chi(r(y), z, lr_b_eps);
-        let step3 = cc(r(y), s(y), s(z), chi(r(y), y, eps_y), sf(y, z, b));
-        let step4 = chi(r(y), z, eps_b);
+        let lr_b_eps := dd(l(r(y)), l(r(z)), z, lf(r(y), r(z), rf(y, z, b)), psi(r(z), z, C.ident(r(z))));
+        let eps_y := psi(r(y), y, C.ident(r(y)));
+        let eps_z := psi(r(z), z, C.ident(r(z)));
+        let eps_b := dd(l(r(y)), y, z, eps_y, b);
+        let step1 := cc(r(y), r(z), s(z), rf(y, z, b), chi(r(z), z, eps_z));
+        let step2 := chi(r(y), z, lr_b_eps);
+        let step3 := cc(r(y), s(y), s(z), chi(r(y), y, eps_y), sf(y, z, b));
+        let step4 := chi(r(y), z, eps_b);
         C.htrans(r(y), s(z), step1, step2, step3, C.hsym(r(y), s(z), step2, step1, K.forth_pre(r(y), r(z), z, rf(y, z, b), eps_z)), C.htrans(r(y), s(z), step2, step4, step3, K.forth_resp(r(y), z, lr_b_eps, eps_b, hom_to_adj(C, D, L, R, H).counit.natural(y, z, b)), K.forth_post(r(y), y, z, eps_y, b)))
     })
 }
 
 theorem right_comparison_inverse.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R, S: Functor(D, C), H: HomAdj(C, D, L, R), K: HomAdj(C, D, L, S), y: D.obj): C.eqv(R.fobj(y), R.fobj(y), C.comp(R.fobj(y), S.fobj(y), R.fobj(y), right_comparison(C, D, L, R, S, H, K).app(y), right_comparison(C, D, L, S, R, K, H).app(y)), C.ident(R.fobj(y))) {
-    let l = L.fobj;
-    let r = R.fobj;
-    let lf = L.fmap;
-    let cc = C.comp;
-    let dd = D.comp;
-    let s = S.fobj;
-    let phi = H.forth;
-    let psi = H.back;
-    let chi = K.forth;
-    let omega = K.back;
-    let comparison = chi(r(y), y, psi(r(y), y, C.ident(r(y))));
-    let inverse_with_id = omega(r(y), y, cc(r(y), s(y), s(y), comparison, C.ident(s(y))));
-    let via_counit = dd(l(r(y)), l(s(y)), y, lf(r(y), s(y), comparison), omega(s(y), y, C.ident(s(y))));
-    let counit = psi(r(y), y, C.ident(r(y)));
-    let untransposed = omega(r(y), y, comparison);
-    let other_counit = omega(s(y), y, C.ident(s(y)));
-    let step1 = cc(r(y), s(y), r(y), comparison, phi(s(y), y, other_counit));
-    let step2 = phi(r(y), y, via_counit);
-    let step3 = phi(r(y), y, inverse_with_id);
-    let step4 = phi(r(y), y, untransposed);
-    let step5 = phi(r(y), y, counit);
+    let l := L.fobj;
+    let r := R.fobj;
+    let lf := L.fmap;
+    let cc := C.comp;
+    let dd := D.comp;
+    let s := S.fobj;
+    let phi := H.forth;
+    let psi := H.back;
+    let chi := K.forth;
+    let omega := K.back;
+    let comparison := chi(r(y), y, psi(r(y), y, C.ident(r(y))));
+    let inverse_with_id := omega(r(y), y, cc(r(y), s(y), s(y), comparison, C.ident(s(y))));
+    let via_counit := dd(l(r(y)), l(s(y)), y, lf(r(y), s(y), comparison), omega(s(y), y, C.ident(s(y))));
+    let counit := psi(r(y), y, C.ident(r(y)));
+    let untransposed := omega(r(y), y, comparison);
+    let other_counit := omega(s(y), y, C.ident(s(y)));
+    let step1 := cc(r(y), s(y), r(y), comparison, phi(s(y), y, other_counit));
+    let step2 := phi(r(y), y, via_counit);
+    let step3 := phi(r(y), y, inverse_with_id);
+    let step4 := phi(r(y), y, untransposed);
+    let step5 := phi(r(y), y, counit);
     C.htrans(r(y), r(y), step1, step2, C.ident(r(y)), C.hsym(r(y), r(y), step2, step1, H.forth_pre(r(y), s(y), y, comparison, other_counit)), C.htrans(r(y), r(y), step2, step3, C.ident(r(y)), H.forth_resp(r(y), y, via_counit, inverse_with_id, D.hsym(l(r(y)), y, inverse_with_id, via_counit, K.back_pre(r(y), s(y), y, comparison, C.ident(s(y))))), C.htrans(r(y), r(y), step3, step4, C.ident(r(y)), H.forth_resp(r(y), y, inverse_with_id, untransposed, K.back_resp(r(y), y, cc(r(y), s(y), s(y), comparison, C.ident(s(y))), comparison, C.rid(r(y), s(y), comparison))), C.htrans(r(y), r(y), step4, step5, C.ident(r(y)), H.forth_resp(r(y), y, untransposed, counit, K.back_forth(r(y), y, counit)), H.forth_back(r(y), y, C.ident(r(y)))))))
 }
 
@@ -261,50 +261,50 @@ fn right_adjoint_unique.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D
 
 // Dually, compare left adjoints by untransposing the second unit.
 fn left_comparison.[u, v](C: Category.[u], D: Category.[v], L, M: Functor(C, D), R: Functor(D, C), H: HomAdj(C, D, L, R), K: HomAdj(C, D, M, R)) → NatTrans(C, D, L, M) {
-    let l = L.fobj;
-    let r = R.fobj;
-    let lf = L.fmap;
-    let rf = R.fmap;
-    let cc = C.comp;
-    let dd = D.comp;
-    let m = M.fobj;
-    let mf = M.fmap;
-    let psi = H.back;
-    let chi = K.forth;
+    let l := L.fobj;
+    let r := R.fobj;
+    let lf := L.fmap;
+    let rf := R.fmap;
+    let cc := C.comp;
+    let dd := D.comp;
+    let m := M.fobj;
+    let mf := M.fmap;
+    let psi := H.back;
+    let chi := K.forth;
     NatTrans::mk(λ x => psi(x, m(x), chi(x, m(x), D.ident(m(x)))), λ x z a => {
-        let eta_rm_a = cc(x, r(m(x)), r(m(z)), chi(x, m(x), D.ident(m(x))), rf(m(x), m(z), mf(x, z, a)));
-        let eta_z = chi(z, m(z), D.ident(m(z)));
-        let eta_x = chi(x, m(x), D.ident(m(x)));
-        let a_eta = cc(x, z, r(m(z)), a, eta_z);
-        let step1 = dd(l(x), l(z), m(z), lf(x, z, a), psi(z, m(z), eta_z));
-        let step2 = psi(x, m(z), a_eta);
-        let step3 = dd(l(x), m(x), m(z), psi(x, m(x), eta_x), mf(x, z, a));
-        let step4 = psi(x, m(z), eta_rm_a);
+        let eta_rm_a := cc(x, r(m(x)), r(m(z)), chi(x, m(x), D.ident(m(x))), rf(m(x), m(z), mf(x, z, a)));
+        let eta_z := chi(z, m(z), D.ident(m(z)));
+        let eta_x := chi(x, m(x), D.ident(m(x)));
+        let a_eta := cc(x, z, r(m(z)), a, eta_z);
+        let step1 := dd(l(x), l(z), m(z), lf(x, z, a), psi(z, m(z), eta_z));
+        let step2 := psi(x, m(z), a_eta);
+        let step3 := dd(l(x), m(x), m(z), psi(x, m(x), eta_x), mf(x, z, a));
+        let step4 := psi(x, m(z), eta_rm_a);
         D.htrans(l(x), m(z), step1, step2, step3, D.hsym(l(x), m(z), step2, step1, H.back_pre(x, z, m(z), a, eta_z)), D.htrans(l(x), m(z), step2, step4, step3, H.back_resp(x, m(z), a_eta, eta_rm_a, hom_to_adj(C, D, M, R, K).unit.natural(x, z, a)), H.back_post(x, m(x), m(z), eta_x, mf(x, z, a))))
     })
 }
 
 theorem left_comparison_inverse.[u, v](C: Category.[u], D: Category.[v], L, M: Functor(C, D), R: Functor(D, C), H: HomAdj(C, D, L, R), K: HomAdj(C, D, M, R), x: C.obj): D.eqv(L.fobj(x), L.fobj(x), D.comp(L.fobj(x), M.fobj(x), L.fobj(x), left_comparison(C, D, L, M, R, H, K).app(x), left_comparison(C, D, M, L, R, K, H).app(x)), D.ident(L.fobj(x))) {
-    let l = L.fobj;
-    let r = R.fobj;
-    let rf = R.fmap;
-    let cc = C.comp;
-    let dd = D.comp;
-    let m = M.fobj;
-    let phi = H.forth;
-    let psi = H.back;
-    let chi = K.forth;
-    let omega = K.back;
-    let comparison = omega(x, l(x), phi(x, l(x), D.ident(l(x))));
-    let via_unit = cc(x, r(m(x)), r(l(x)), chi(x, m(x), D.ident(m(x))), rf(m(x), l(x), comparison));
-    let transpose_with_id = chi(x, l(x), dd(m(x), m(x), l(x), D.ident(m(x)), comparison));
-    let unit_x = phi(x, l(x), D.ident(l(x)));
-    let other_unit = chi(x, m(x), D.ident(m(x)));
-    let step1 = dd(l(x), m(x), l(x), psi(x, m(x), other_unit), comparison);
-    let step2 = psi(x, l(x), via_unit);
-    let step3 = psi(x, l(x), transpose_with_id);
-    let step4 = psi(x, l(x), chi(x, l(x), comparison));
-    let step5 = psi(x, l(x), unit_x);
+    let l := L.fobj;
+    let r := R.fobj;
+    let rf := R.fmap;
+    let cc := C.comp;
+    let dd := D.comp;
+    let m := M.fobj;
+    let phi := H.forth;
+    let psi := H.back;
+    let chi := K.forth;
+    let omega := K.back;
+    let comparison := omega(x, l(x), phi(x, l(x), D.ident(l(x))));
+    let via_unit := cc(x, r(m(x)), r(l(x)), chi(x, m(x), D.ident(m(x))), rf(m(x), l(x), comparison));
+    let transpose_with_id := chi(x, l(x), dd(m(x), m(x), l(x), D.ident(m(x)), comparison));
+    let unit_x := phi(x, l(x), D.ident(l(x)));
+    let other_unit := chi(x, m(x), D.ident(m(x)));
+    let step1 := dd(l(x), m(x), l(x), psi(x, m(x), other_unit), comparison);
+    let step2 := psi(x, l(x), via_unit);
+    let step3 := psi(x, l(x), transpose_with_id);
+    let step4 := psi(x, l(x), chi(x, l(x), comparison));
+    let step5 := psi(x, l(x), unit_x);
     D.htrans(l(x), l(x), step1, step2, D.ident(l(x)), D.hsym(l(x), l(x), step2, step1, H.back_post(x, m(x), l(x), other_unit, comparison)), D.htrans(l(x), l(x), step2, step3, D.ident(l(x)), H.back_resp(x, l(x), via_unit, transpose_with_id, C.hsym(x, r(l(x)), transpose_with_id, via_unit, K.forth_post(x, m(x), l(x), D.ident(m(x)), comparison))), D.htrans(l(x), l(x), step3, step4, D.ident(l(x)), H.back_resp(x, l(x), transpose_with_id, chi(x, l(x), comparison), K.forth_resp(x, l(x), dd(m(x), m(x), l(x), D.ident(m(x)), comparison), comparison, D.lid(m(x), l(x), comparison))), D.htrans(l(x), l(x), step4, step5, D.ident(l(x)), H.back_resp(x, l(x), chi(x, l(x), comparison), unit_x, K.forth_back(x, l(x), unit_x)), H.back_forth(x, l(x), D.ident(l(x)))))))
 }
 
@@ -313,29 +313,29 @@ fn left_adjoint_unique.[u, v](C: Category.[u], D: Category.[v], L, M: Functor(C,
 // The presentations recover one another componentwise, without
 // comparing law witnesses or postulating equality of functions.
 theorem recover_unit.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Functor(D, C), A: Adjunction(C, D, L, R), x: C.obj): C.eqv(x, R.fobj(L.fobj(x)), hom_to_adj(C, D, L, R, adj_to_hom(C, D, L, R, A)).unit.app(x), A.unit.app(x)) {
-    let r_id = R.fmap(L.fobj(x), L.fobj(x), D.ident(L.fobj(x)));
-    let step1 = C.comp(x, R.fobj(L.fobj(x)), R.fobj(L.fobj(x)), A.unit.app(x), r_id);
-    let step2 = C.comp(x, R.fobj(L.fobj(x)), R.fobj(L.fobj(x)), A.unit.app(x), C.ident(R.fobj(L.fobj(x))));
+    let r_id := R.fmap(L.fobj(x), L.fobj(x), D.ident(L.fobj(x)));
+    let step1 := C.comp(x, R.fobj(L.fobj(x)), R.fobj(L.fobj(x)), A.unit.app(x), r_id);
+    let step2 := C.comp(x, R.fobj(L.fobj(x)), R.fobj(L.fobj(x)), A.unit.app(x), C.ident(R.fobj(L.fobj(x))));
     C.htrans(x, R.fobj(L.fobj(x)), step1, step2, A.unit.app(x), C.resp(x, R.fobj(L.fobj(x)), R.fobj(L.fobj(x)), A.unit.app(x), A.unit.app(x), r_id, C.ident(R.fobj(L.fobj(x))), C.hrefl(x, R.fobj(L.fobj(x)), A.unit.app(x)), R.fid(L.fobj(x))), C.rid(x, R.fobj(L.fobj(x)), A.unit.app(x)))
 }
 
 theorem recover_counit.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Functor(D, C), A: Adjunction(C, D, L, R), y: D.obj): D.eqv(L.fobj(R.fobj(y)), y, hom_to_adj(C, D, L, R, adj_to_hom(C, D, L, R, A)).counit.app(y), A.counit.app(y)) {
-    let l_id = L.fmap(R.fobj(y), R.fobj(y), C.ident(R.fobj(y)));
-    let step1 = D.comp(L.fobj(R.fobj(y)), L.fobj(R.fobj(y)), y, l_id, A.counit.app(y));
-    let step2 = D.comp(L.fobj(R.fobj(y)), L.fobj(R.fobj(y)), y, D.ident(L.fobj(R.fobj(y))), A.counit.app(y));
+    let l_id := L.fmap(R.fobj(y), R.fobj(y), C.ident(R.fobj(y)));
+    let step1 := D.comp(L.fobj(R.fobj(y)), L.fobj(R.fobj(y)), y, l_id, A.counit.app(y));
+    let step2 := D.comp(L.fobj(R.fobj(y)), L.fobj(R.fobj(y)), y, D.ident(L.fobj(R.fobj(y))), A.counit.app(y));
     D.htrans(L.fobj(R.fobj(y)), y, step1, step2, A.counit.app(y), D.resp(L.fobj(R.fobj(y)), L.fobj(R.fobj(y)), y, l_id, D.ident(L.fobj(R.fobj(y))), A.counit.app(y), A.counit.app(y), L.fid(R.fobj(y)), D.hrefl(L.fobj(R.fobj(y)), y, A.counit.app(y))), D.lid(L.fobj(R.fobj(y)), y, A.counit.app(y)))
 }
 
 theorem recover_forth.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Functor(D, C), H: HomAdj(C, D, L, R), x: C.obj, y: D.obj, f: D.hom(L.fobj(x), y)): C.eqv(x, R.fobj(y), adj_to_hom(C, D, L, R, hom_to_adj(C, D, L, R, H)).forth(x, y, f), H.forth(x, y, f)) {
-    let id_f = D.comp(L.fobj(x), L.fobj(x), y, D.ident(L.fobj(x)), f);
-    let step1 = C.comp(x, R.fobj(L.fobj(x)), R.fobj(y), H.forth(x, L.fobj(x), D.ident(L.fobj(x))), R.fmap(L.fobj(x), y, f));
-    let step2 = H.forth(x, y, id_f);
+    let id_f := D.comp(L.fobj(x), L.fobj(x), y, D.ident(L.fobj(x)), f);
+    let step1 := C.comp(x, R.fobj(L.fobj(x)), R.fobj(y), H.forth(x, L.fobj(x), D.ident(L.fobj(x))), R.fmap(L.fobj(x), y, f));
+    let step2 := H.forth(x, y, id_f);
     C.htrans(x, R.fobj(y), step1, step2, H.forth(x, y, f), C.hsym(x, R.fobj(y), step2, step1, H.forth_post(x, L.fobj(x), y, D.ident(L.fobj(x)), f)), H.forth_resp(x, y, id_f, f, D.lid(L.fobj(x), y, f)))
 }
 
 theorem recover_back.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Functor(D, C), H: HomAdj(C, D, L, R), x: C.obj, y: D.obj, g: C.hom(x, R.fobj(y))): D.eqv(L.fobj(x), y, adj_to_hom(C, D, L, R, hom_to_adj(C, D, L, R, H)).back(x, y, g), H.back(x, y, g)) {
-    let g_id = C.comp(x, R.fobj(y), R.fobj(y), g, C.ident(R.fobj(y)));
-    let step1 = D.comp(L.fobj(x), L.fobj(R.fobj(y)), y, L.fmap(x, R.fobj(y), g), H.back(R.fobj(y), y, C.ident(R.fobj(y))));
-    let step2 = H.back(x, y, g_id);
+    let g_id := C.comp(x, R.fobj(y), R.fobj(y), g, C.ident(R.fobj(y)));
+    let step1 := D.comp(L.fobj(x), L.fobj(R.fobj(y)), y, L.fmap(x, R.fobj(y), g), H.back(R.fobj(y), y, C.ident(R.fobj(y))));
+    let step2 := H.back(x, y, g_id);
     D.htrans(L.fobj(x), y, step1, step2, H.back(x, y, g), D.hsym(L.fobj(x), y, step2, step1, H.back_pre(x, R.fobj(y), y, g, C.ident(R.fobj(y)))), H.back_resp(x, y, g_id, g, C.rid(x, R.fobj(y), g)))
 }

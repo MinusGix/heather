@@ -23,11 +23,11 @@ class Default<A> {
     default: A
 }
 
-inst fn algebra_default_nat() → Default<Nat> { Default::mk(0) }
+inst fn algebra_default_nat() → Default<ℕ> { Default::mk(0) }
 
 inst fn default_bool() → Default<Bool> { Default::mk(false) }
 
-inst fn default_list<A>() → Default<List<A>> { Default::mk(Nil) }
+inst fn default_list<A>() → Default<List<A>> { Default::mk([]) }
 
 inst fn default_option<A>() → Default<Option<A>> { Default::mk(None) }
 
@@ -38,11 +38,11 @@ fn identity_comm_monoid<A>(op as ⋄: A → A → A, e: A, assoc: ∀ x, y, z: A
     CommMonoid::mk(CommMonoidRel::mk(m.laws, comm))
 }
 
-inst fn add_comm_monoid() → CommMonoid<Nat>(add) { identity_comm_monoid(add, 0, add_assoc, add_left_zero, add_comm) }
+inst fn add_comm_monoid() → CommMonoid<ℕ>(add) { identity_comm_monoid(add, 0, add_assoc, add_left_zero, add_comm) }
 
-inst fn mul_comm_monoid() → CommMonoid<Nat>(mul) { identity_comm_monoid(mul, 1, mul_assoc, mul_left_one, mul_comm) }
+inst fn mul_comm_monoid() → CommMonoid<ℕ>(mul) { identity_comm_monoid(mul, 1, mul_assoc, mul_left_one, mul_comm) }
 
-inst fn append_monoid<A>() → Monoid<List<A>>(List::append<A>) { identity_monoid(List::append<A>, Nil, append_assoc<A>, λ x => Refl(), append_nil<A>) }
+inst fn append_monoid<A>() → Monoid<List<A>>(List::append<A>) { identity_monoid(List::append<A>, [], append_assoc<A>, λ x => Refl(), append_nil<A>) }
 
 inst fn bool_and_comm_monoid() → CommMonoid<Bool>(Bool::and) { identity_comm_monoid(Bool::and, true, Bool::and_assoc, Bool::and_true_l, Bool::and_comm) }
 

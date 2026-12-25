@@ -21,7 +21,7 @@ namespace Lane {
         }
     }
 
-    fn bits(lane: Lane) → Nat { Size::bits(size(lane)) }
+    fn bits(lane: Lane) → ℕ { lane.size().bits() }
 }
 
 namespace Lane32Up {
@@ -64,27 +64,27 @@ namespace SsePrecision {
         }
     }
 
-    fn precision(p: SsePrecision) → Precision { IeeePrecision::precision(ieee(p)) }
+    fn precision(p: SsePrecision) → Precision { p.ieee().precision() }
 }
 
 namespace Conversion {
     fn source(x: Conversion) → Size {
         match x {
-            float(src, _) => Precision::lane(IeeePrecision::precision(src)),
-            toInt(_, src, _, _) => Precision::lane(IeeePrecision::precision(src)),
-            toSaturated(src, _, _) => Precision::lane(SsePrecision::precision(src)),
-            toByte(_, src, _) => Precision::lane(src),
-            fromInt(_, src, _) => Size16Up::size(src)
+            float(src, _) => src.precision().lane(),
+            toInt(_, src, _, _) => src.precision().lane(),
+            toSaturated(src, _, _) => src.precision().lane(),
+            toByte(_, src, _) => src.lane(),
+            fromInt(_, src, _) => src.size()
         }
     }
 
     fn target(x: Conversion) → Size {
         match x {
-            float(_, dst) => Precision::lane(IeeePrecision::precision(dst)),
-            fromInt(_, _, dst) => Precision::lane(IeeePrecision::precision(dst)),
-            toInt(_, _, _, dst) => Size16Up::size(dst),
-            toSaturated(_, _, dst) => Size32Up::size(dst),
-            toByte(_, src, _) => Precision::lane(src)
+            float(_, dst) => dst.precision().lane(),
+            fromInt(_, _, dst) => dst.precision().lane(),
+            toInt(_, _, _, dst) => dst.size(),
+            toSaturated(_, _, dst) => dst.size(),
+            toByte(_, src, _) => src.lane()
         }
     }
 }
@@ -113,7 +113,7 @@ namespace Widths {
     }
 
     // The width of the narrow operand when the wide one has `n` bits.
-    fn narrowBits(widths: Widths, n: Nat) → Nat { (n / Size::bits(wide(widths))) * Size::bits(narrow(widths)) }
+    fn narrowBits(widths: Widths, n: ℕ) → ℕ { (n / widths.wide().bits()) * widths.narrow().bits() }
 }
 
 namespace PackSize {

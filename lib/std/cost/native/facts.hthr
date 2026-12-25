@@ -21,32 +21,32 @@ namespace Native {
     // `None` is every fact at once: what cannot be true implies it.
     fn Facts → Sort { Option<List<Apart>> }
 
-    fn no_facts → Facts() { Some([]) }
+    fn no_facts → Facts { Some([]) }
 
     fn same_fact(x, y: Apart) → Bool { same(x.low, y.low) && same(x.high, y.high) && same(x.gap, y.gap) }
 
     fn among(xs: List<Apart>, x: Apart) → Bool {
         match xs {
-            Nil => false,
-            Cons(y, _) with (rest) => same_fact(x, y) || rest,
+            [] => false,
+            [y, .._] with (rest) => same_fact(x, y) || rest,
         }
     }
 
     fn with_if(b: Bool, x: Apart, xs: List<Apart>) → List<Apart> {
         match b {
-            true => Cons(x, xs),
+            true => [x, ..xs],
             false => xs,
         }
     }
 
     fn kept(p: Apart → Bool, xs: List<Apart>) → List<Apart> {
         match xs {
-            Nil => [],
-            Cons(x, _) with (rest) => with_if(p(x), x, rest),
+            [] => [],
+            [x, .._] with (rest) => with_if(p(x), x, rest),
         }
     }
 
-    fn Facts::filter(f: Facts(), p: Apart → Bool) → Facts() {
+    fn Facts::filter(f: Facts, p: Apart → Bool) → Facts {
         match f {
             None => None,
             Some(xs) => Some(kept(p, xs)),
@@ -54,7 +54,7 @@ namespace Native {
     }
 
     // What both say.
-    fn Facts::common(f, g: Facts()) → Facts() {
+    fn Facts::common(f, g: Facts) → Facts {
         match f {
             None => g,
             Some(xs) => match g {
@@ -65,7 +65,7 @@ namespace Native {
     }
 
     // Each fact once, since they are put together at every test.
-    fn Facts::together(f, g: Facts()) → Facts() {
+    fn Facts::together(f, g: Facts) → Facts {
         match f {
             None => None,
             Some(xs) => match g {
@@ -75,14 +75,14 @@ namespace Native {
         }
     }
 
-    fn All(P: Apart → Sort, f: Facts()) → Sort {
+    fn All(P: Apart → Sort, f: Facts) → Sort {
         match f {
             None => Empty,
-            Some(xs) => ∀ x: Apart, among(xs, x) = true → P(x),
+            Some(xs) => ∀ x: Apart, among(xs, x) → P(x),
         }
     }
 
-    theorem same_fact_is({ x, y: Apart }, h: same_fact(x, y) = true): x = y {
+    theorem same_fact_is({ x, y: Apart }, h: same_fact(x, y)): x = y {
         let ⟨both, gap⟩ := Bool::and_true_split(_, _, h);
         let ⟨low, high⟩ := Bool::and_true_split(_, _, both);
         match (x, y) {
@@ -96,7 +96,7 @@ namespace Native {
         }
     }
 
-    theorem among_with_if(b: Bool, y: Apart, xs: List<Apart>, x: Apart): among(with_if(b, y, xs), x) = true → (x = y ∧ b = true) ∨ among(xs, x) = true {
+    theorem among_with_if(b: Bool, y: Apart, xs: List<Apart>, x: Apart): among(with_if(b, y, xs), x) → (x = y ∧ b = true) ∨ among(xs, x) {
         match b {
             true => λ h => match Bool::or_true_split(same_fact(x, y), _, h) {
                 Inl(is) => Inl(⟨same_fact_is(is), Refl()⟩),
@@ -106,12 +106,12 @@ namespace Native {
         }
     }
 
-    theorem same_fact_self(x: Apart): same_fact(x, x) = true { (Bool::and_true_iff(_, _)).mpr(⟨(Bool::and_true_iff(_, _)).mpr(⟨same_self(_), same_self(_)⟩), same_self(_)⟩) }
+    theorem same_fact_self(x: Apart): same_fact(x, x) { (Bool::and_true_iff(_, _)).mpr(⟨(Bool::and_true_iff(_, _)).mpr(⟨same_self(_), same_self(_)⟩), same_self(_)⟩) }
 
-    theorem among_kept(p: Apart → Bool, xs: List<Apart>, x: Apart): among(kept(p, xs), x) = true → among(xs, x) = true ∧ p(x) = true {
+    theorem among_kept(p: Apart → Bool, xs: List<Apart>, x: Apart): among(kept(p, xs), x) → among(xs, x) ∧ p(x) {
         match xs {
-            Nil => λ h => impossible_ft(h),
-            Cons(y, xs) with (ih) => λ h => match among_with_if(p(y), y, kept(p, xs), x, h) {
+            [] => λ h => impossible_ft(h),
+            [y, ..xs] with (ih) => λ h => match among_with_if(p(y), y, kept(p, xs), x, h) {
                 Inl(is) => {
                     rw(is.left);
                     ⟨(Bool::or_true_iff(_, _)).mpr(Inl(same_fact_self(y))), is.right⟩
@@ -124,10 +124,10 @@ namespace Native {
         }
     }
 
-    theorem among_append(xs, ys: List<Apart>, x: Apart): among(xs ++ ys, x) = true → among(xs, x) = true ∨ among(ys, x) = true {
+    theorem among_append(xs, ys: List<Apart>, x: Apart): among(xs ++ ys, x) → among(xs, x) ∨ among(ys, x) {
         match xs {
-            Nil => λ h => Inr(h),
-            Cons(y, xs) with (ih) => λ h => match Bool::or_true_split(same_fact(x, y), _, h) {
+            [] => λ h => Inr(h),
+            [y, ..xs] with (ih) => λ h => match Bool::or_true_split(same_fact(x, y), _, h) {
                 Inl(is) => Inl((Bool::or_true_iff(_, _)).mpr(Inl(is))),
                 Inr(later) => match ih(later) {
                     Inl(is) => Inl((Bool::or_true_iff(_, _)).mpr(Inr(is))),
@@ -137,15 +137,15 @@ namespace Native {
         }
     }
 
-    theorem all_map({ P, Q: Apart → Sort }, f: ∀ x: Apart, P(x) → Q(x), g: Facts(), h: All(P, g)): All(Q, g) {
-        match g generalizing (h) {
+    theorem all_map({ P, Q: Apart → Sort }, f: ∀ x: Apart, P(x) → Q(x), g: Facts, h: All(P, g)): All(Q, g) {
+        match g {
             None => h,
             Some(_) => λ x is => f(x, h(x, is)),
         }
     }
 
-    theorem all_filter({ P, Q: Apart → Sort }, p: Apart → Bool, f: ∀ x: Apart, P(x) → p(x) = true → Q(x), g: Facts(), h: All(P, g)): All(Q, g.filter(p)) {
-        match g generalizing (h) {
+    theorem all_filter({ P, Q: Apart → Sort }, p: Apart → Bool, f: ∀ x: Apart, P(x) → p(x) → Q(x), g: Facts, h: All(P, g)): All(Q, g.filter(p)) {
+        match g {
             None => h,
             Some(xs) => λ x is => {
                 let both := among_kept(p, xs, x, is);
@@ -154,8 +154,8 @@ namespace Native {
         }
     }
 
-    theorem common_left(P: Apart → Sort, f, g: Facts(), h: All(P, f)): All(P, f.common(g)) {
-        match f generalizing (h) {
+    theorem common_left(P: Apart → Sort, f, g: Facts, h: All(P, f)): All(P, f.common(g)) {
+        match f {
             None => match h {},
             Some(xs) => match g {
                 None => h,
@@ -164,20 +164,20 @@ namespace Native {
         }
     }
 
-    theorem common_right(P: Apart → Sort, f, g: Facts(), h: All(P, g)): All(P, f.common(g)) {
+    theorem common_right(P: Apart → Sort, f, g: Facts, h: All(P, g)): All(P, f.common(g)) {
         match f {
             None => h,
-            Some(xs) => match g generalizing (h) {
+            Some(xs) => match g {
                 None => match h {},
                 Some(ys) => λ x is => h(x, (among_kept(among(ys), xs, x, is)).right),
             },
         }
     }
 
-    theorem all_together(P: Apart → Sort, f, g: Facts(), h: All(P, f), k: All(P, g)): All(P, f.together(g)) {
-        match f generalizing (h) {
+    theorem all_together(P: Apart → Sort, f, g: Facts, h: All(P, f), k: All(P, g)): All(P, f.together(g)) {
+        match f {
             None => h,
-            Some(xs) => match g generalizing (k) {
+            Some(xs) => match g {
                 None => k,
                 Some(ys) => λ x is => match among_append(_, xs, x, is) {
                     Inl(is) => k(x, (among_kept(_, ys, x, is)).left),
@@ -197,5 +197,5 @@ namespace Native {
         }
     }
 
-    theorem all_none({ P: Apart → Sort }): All(P, no_facts()) { λ x is => impossible_ft(is) }
+    theorem all_none({ P: Apart → Sort }): All(P, no_facts) { λ x is => impossible_ft(is) }
 }

@@ -14,26 +14,26 @@ fn id_functor.[u](C: Category.[u]) → Functor(C, C) { Functor::mk(λ x => x, λ
 
 fn comp_functor.[u, v, w](C: Category.[u], D: Category.[v], E: Category.[w], F: Functor(C, D), G: Functor(D, E)) → Functor(C, E) {
     Functor::mk(λ x => G.fobj(F.fobj(x)), λ x y f => G.fmap(F.fobj(x), F.fobj(y), F.fmap(x, y, f)), λ x y f g p => G.fresp(F.fobj(x), F.fobj(y), F.fmap(x, y, f), F.fmap(x, y, g), F.fresp(x, y, f, g, p)), λ x => {
-        let a = F.fobj(x);
-        let i = F.fmap(x, x, C.ident(x));
+        let a := F.fobj(x);
+        let i := F.fmap(x, x, C.ident(x));
         E.htrans(G.fobj(a), G.fobj(a), G.fmap(a, a, i), G.fmap(a, a, D.ident(a)), E.ident(G.fobj(a)), G.fresp(a, a, i, D.ident(a), F.fid(x)), G.fid(a))
     }, λ x y z f g => {
-        let a = F.fobj(x);
-        let b = F.fobj(y);
-        let c = F.fobj(z);
-        let i = F.fmap(x, y, f);
-        let j = F.fmap(y, z, g);
-        let k = F.fmap(x, z, C.comp(x, y, z, f, g));
+        let a := F.fobj(x);
+        let b := F.fobj(y);
+        let c := F.fobj(z);
+        let i := F.fmap(x, y, f);
+        let j := F.fmap(y, z, g);
+        let k := F.fmap(x, z, C.comp(x, y, z, f, g));
         E.htrans(G.fobj(a), G.fobj(c), G.fmap(a, c, k), G.fmap(a, c, D.comp(a, b, c, i, j)), E.comp(G.fobj(a), G.fobj(b), G.fobj(c), G.fmap(a, b, i), G.fmap(b, c, j)), G.fresp(a, c, k, D.comp(a, b, c, i, j), F.fcomp(x, y, z, f, g)), G.fcomp(a, b, c, i, j))
     })
 }
 
 // Fullness supplies a chosen preimage, with its comparison proof.
-fn full.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)) → Sort(u) { (x, y: C.obj) → (f: D.hom(F.fobj(x), F.fobj(y))) → Exists<C.hom(x, y)>(λ g => D.eqv(F.fobj(x), F.fobj(y), F.fmap(x, y, g), f)) }
+fn full.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)) → Sort(u) { (x, y: C.obj) → (f: D.hom(F.fobj(x), F.fobj(y))) → ∃ g: C.hom(x, y), D.eqv(F.fobj(x), F.fobj(y), F.fmap(x, y, g), f) }
 
 fn faithful.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)) → Sort(u) { (x, y: C.obj) → (f, g: C.hom(x, y)) → D.eqv(F.fobj(x), F.fobj(y), F.fmap(x, y, f), F.fmap(x, y, g)) → C.eqv(x, y, f, g) }
 
-fn fully_faithful.[v](C: Category.[0], D: Category.[v], F: Functor(C, D)) → Sort { And<full(C, D, F), faithful(C, D, F)> }
+fn fully_faithful.[v](C: Category.[0], D: Category.[v], F: Functor(C, D)) → Sort { full(C, D, F) ∧ faithful(C, D, F) }
 
 // The two sides compute to the same object map. We compare their actions
 // pointwise, so no equality between functions or proof fields is needed.

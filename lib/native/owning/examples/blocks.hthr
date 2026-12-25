@@ -42,121 +42,121 @@ namespace Native {
             // no program here uses.
             fn fine_place(o: Op) → Vals(takes(o)) → Bool {
                 match o {
-                    take_block(_) => |v| leb(Succ(BitVec::toNat(v.fst) + BitVec::toNat(v.snd.fst)), pow(2, 64)),
-                    write_block(_) => |v| leb(Succ(BitVec::toNat(v.snd.fst)), v.fst.len()),
-                    read_block(_) => |v| Option::is_some(place_at(v.fst, BitVec::toNat(v.snd.fst))),
-                    size_of_block(_) => |_| true,
-                    _ => |_| false
+                    take_block(_) => λ v => leb(Succ(v.fst.toNat() + v.snd.fst.toNat()), pow(2, 64)),
+                    write_block(_) => λ v => leb(Succ(v.snd.fst.toNat()), v.fst.len()),
+                    read_block(_) => λ v => place_at(v.fst, v.snd.fst.toNat()).is_some(),
+                    size_of_block(_) => λ _ => true,
+                    _ => λ _ => false
                 }
             }
 
-            fn fine_divide({ n: Nat }, k: Divide, x, y: BitVec(n)) → Bool {
+            fn fine_divide({ n: ℕ }, k: Divide, x, y: BitVec(n)) → Bool {
                 match k {
                     signed_quotient => false,
                     signed_remainder => false,
-                    _ => Bool::not(BitVec::eq_bit(y, BitVec::zero()))
+                    _ => ! y.eq_bit(BitVec::zero)
                 }
             }
 
-            theorem was_false(b: Bool): Bool::not(b) == true → b == false {
+            theorem was_false(b: Bool): ! b = true → b = false {
                 match b {
-                    true => |h| impossible_ft(h),
-                    false => |_| Refl()
+                    true => λ h => impossible_ft(h),
+                    false => λ _ => Refl()
                 }
             }
 
-            theorem there_is<A>(o: Option<A>): Option::is_some(o) == true → Option::IsSome(o) {
+            theorem there_is<A>(o: Option<A>): o.is_some() → o.IsSome() {
                 match o {
-                    None => |h| impossible_ft(h),
-                    Some(_) => |_| ()
+                    None => λ h => impossible_ft(h),
+                    Some(_) => λ _ => ()
                 }
             }
 
-            theorem fine_divide_right({ n: Nat }, k: Divide, x, y: BitVec(n)): fine_divide(k, x, y) == true → divides(k, x, y) {
+            theorem fine_divide_right({ n: ℕ }, k: Divide, x, y: BitVec(n)): fine_divide(k, x, y) → divides(k, x, y) {
                 match k {
-                    signed_quotient => |h| impossible_ft(h),
-                    signed_remainder => |h| impossible_ft(h),
-                    _ => |h| was_false(_, h)
+                    signed_quotient => λ h => impossible_ft(h),
+                    signed_remainder => λ h => impossible_ft(h),
+                    _ => λ h => was_false(_, h)
                 }
             }
 
             fn fine_bit(o: Native::Op) → Vals(native::op::Native::takes(o)) → Bool {
                 match o {
-                    word(_, _) => |_| true,
-                    flag(_) => |_| true,
-                    arith(_, _) => |_| true,
-                    unary(_, _) => |_| true,
-                    compare(_, _) => |_| true,
-                    high_product => |_| true,
-                    logic(_) => |_| true,
-                    invert => |_| true,
-                    select(_) => |_| true,
-                    resize(_, _) => |_| true,
-                    signed_resize(_, _) => |_| true,
-                    word_of_bit(_) => |_| true,
-                    random => |_| true,
-                    shift(_, w) => |v| BitVec::unsigned_lt_bit(v.snd.fst, BitVec::ofNat(bits(w))),
-                    bit_of_word(w) => |v| BitVec::unsigned_lt_bit(v.snd.fst, BitVec::ofNat(bits(w))),
-                    divide(k, _) => |v| fine_divide(k, v.fst, v.snd.fst),
-                    load(_) => |v| leb(Succ(BitVec::toNat(v.snd.fst)), v.fst.len()),
-                    store(_) => |v| leb(Succ(BitVec::toNat(v.snd.fst)), v.fst.len()),
-                    size(_) => |v| leb(Succ(v.fst.len()), pow(2, 64)),
-                    prefix(_) => |v| leb(BitVec::toNat(v.snd.fst), v.fst.len()),
-                    suffix(_) => |v| leb(BitVec::toNat(v.snd.fst), v.fst.len()),
-                    known => |v| v.fst,
-                    data(_, xs) => |_| leb(Succ(xs.len()), pow(2, 64)),
+                    word(_, _) => λ _ => true,
+                    flag(_) => λ _ => true,
+                    arith(_, _) => λ _ => true,
+                    unary(_, _) => λ _ => true,
+                    compare(_, _) => λ _ => true,
+                    high_product => λ _ => true,
+                    logic(_) => λ _ => true,
+                    invert => λ _ => true,
+                    select(_) => λ _ => true,
+                    resize(_, _) => λ _ => true,
+                    signed_resize(_, _) => λ _ => true,
+                    word_of_bit(_) => λ _ => true,
+                    random => λ _ => true,
+                    shift(_, w) => λ v => v.snd.fst.unsigned_lt_bit(BitVec::ofNat(bits(w))),
+                    bit_of_word(w) => λ v => v.snd.fst.unsigned_lt_bit(BitVec::ofNat(bits(w))),
+                    divide(k, _) => λ v => fine_divide(k, v.fst, v.snd.fst),
+                    load(_) => λ v => leb(Succ(v.snd.fst.toNat()), v.fst.len()),
+                    store(_) => λ v => leb(Succ(v.snd.fst.toNat()), v.fst.len()),
+                    size(_) => λ v => leb(Succ(v.fst.len()), pow(2, 64)),
+                    prefix(_) => λ v => leb(v.snd.fst.toNat(), v.fst.len()),
+                    suffix(_) => λ v => leb(v.snd.fst.toNat(), v.fst.len()),
+                    known => λ v => v.fst,
+                    data(_, xs) => λ _ => leb(Succ(xs.len()), pow(2, 64)),
                     owning(o) => fine_place(o),
-                    _ => |_| false
+                    _ => λ _ => false
                 }
             }
 
-            theorem fine_place_right(o: Op): (v: Vals(takes(o))) → fine_place(o)(v) == true → Fine(o)(v) {
+            theorem fine_place_right(o: Op): (v: Vals(takes(o))) → fine_place(o)(v) = true → Fine(o)(v) {
                 match o {
-                    take_block(_) => |v, h| le_of_leb(_, _, h),
-                    write_block(_) => |v, h| le_of_leb(_, _, h),
-                    read_block(_) => |v, h| there_is(_, h),
-                    size_of_block(_) => |_, _| (),
-                    _ => |_, h| impossible_ft(h)
+                    take_block(_) => λ v h => le_of_leb(_, _, h),
+                    write_block(_) => λ v h => le_of_leb(_, _, h),
+                    read_block(_) => λ v h => there_is(_, h),
+                    size_of_block(_) => λ _ _ => (),
+                    _ => λ _ h => impossible_ft(h)
                 }
             }
 
-            theorem fine_right(o: Native::Op): (v: Vals(native::op::Native::takes(o))) → fine_bit(o)(v) == true → native::op::Native::Fine(o)(v) {
+            theorem fine_right(o: Native::Op): (v: Vals(native::op::Native::takes(o))) → fine_bit(o)(v) = true → native::op::Native::Fine(o)(v) {
                 match o {
-                    word(_, _) => |_, _| (),
-                    flag(_) => |_, _| (),
-                    arith(_, _) => |_, _| (),
-                    unary(_, _) => |_, _| (),
-                    compare(_, _) => |_, _| (),
-                    high_product => |_, _| (),
-                    logic(_) => |_, _| (),
-                    invert => |_, _| (),
-                    select(_) => |_, _| (),
-                    resize(_, _) => |_, _| (),
-                    signed_resize(_, _) => |_, _| (),
-                    word_of_bit(_) => |_, _| (),
-                    random => |_, _| (),
-                    shift(_, _) => |_, h| h,
-                    bit_of_word(_) => |_, h| h,
-                    divide(k, _) => |_, h| fine_divide_right(k, _, _, h),
-                    load(_) => |_, h| le_of_leb(_, _, h),
-                    store(_) => |_, h| le_of_leb(_, _, h),
-                    size(_) => |_, h| le_of_leb(_, _, h),
-                    prefix(_) => |_, h| le_of_leb(_, _, h),
-                    suffix(_) => |_, h| le_of_leb(_, _, h),
-                    known => |_, h| h,
-                    data(_, _) => |_, h| le_of_leb(_, _, h),
+                    word(_, _) => λ _ _ => (),
+                    flag(_) => λ _ _ => (),
+                    arith(_, _) => λ _ _ => (),
+                    unary(_, _) => λ _ _ => (),
+                    compare(_, _) => λ _ _ => (),
+                    high_product => λ _ _ => (),
+                    logic(_) => λ _ _ => (),
+                    invert => λ _ _ => (),
+                    select(_) => λ _ _ => (),
+                    resize(_, _) => λ _ _ => (),
+                    signed_resize(_, _) => λ _ _ => (),
+                    word_of_bit(_) => λ _ _ => (),
+                    random => λ _ _ => (),
+                    shift(_, _) => λ _ h => h,
+                    bit_of_word(_) => λ _ h => h,
+                    divide(k, _) => λ _ h => fine_divide_right(k, _, _, h),
+                    load(_) => λ _ h => le_of_leb(_, _, h),
+                    store(_) => λ _ h => le_of_leb(_, _, h),
+                    size(_) => λ _ h => le_of_leb(_, _, h),
+                    prefix(_) => λ _ h => le_of_leb(_, _, h),
+                    suffix(_) => λ _ h => le_of_leb(_, _, h),
+                    known => λ _ h => h,
+                    data(_, _) => λ _ h => le_of_leb(_, _, h),
                     owning(o) => fine_place_right(o),
-                    _ => |_, h| impossible_ft(h)
+                    _ => λ _ h => impossible_ft(h)
                 }
             }
 
             // ## Running
             fn Runs_to → Sort { (f: Native::Routine) → Vals(f.params) → Option<Left(f.ways)> }
 
-            fn rounds<A, B>(fuel: Nat, step: A → Option<Or<A, B>>) → A → Option<B> {
+            fn rounds<A, B>(fuel: ℕ, step: A → Option<A ∨ B>) → A → Option<B> {
                 match fuel {
-                    Zero => |_| None,
-                    Succ(_) with (more) => |a| match step(a) {
+                    0 => λ _ => None,
+                    _ + 1 with (more) => λ a => match step(a) {
                         None => None,
                         Some(x) => match x {
                             Inl(a) => more(a),
@@ -166,23 +166,23 @@ namespace Native {
                 }
             }
 
-            fn run(checks: Bool, D: Runs_to(), fuel: Nat, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Env(ts) → Option<Left(outs)> {
+            fn run(checks: Bool, D: Runs_to, fuel: ℕ, outs: Ways, ts: Scope, c: Code(outs, ts)) → Env(ts) → Option<Left(outs)> {
                 match c {
-                    jump(outs, ts, us, l, xs) => |e| Some(leave(outs, us, l)(Native::read(us, e)(xs))),
-                    set(outs, ts, o, xs, _) with (rest) => |e| {
-                        let v = Native::read(native::op::Native::takes(o), e)(xs);
-                        on_side(Bool::or(Bool::not(checks), fine_bit(o)(v)), rest(push(e, native::op::Native::compute(o)(v))), None)
+                    jump(outs, ts, us, l, xs) => λ e => Some(leave(outs, us, l)(Native::read(us, e)(xs))),
+                    set(outs, ts, o, xs, _) with (rest) => λ e => {
+                        let v := Native::read(native::op::Native::takes(o), e)(xs);
+                        on_side(! checks || fine_bit(o)(v), rest(push(e, native::op::Native::compute(o)(v))), None)
                     },
-                    branch(outs, ts, c, _, _) with (yes, no) => |e| on_side(Native::look(e, c), yes(e), no(e)),
-                    block(outs, ts, us, _, _) with (first, then) => |e| match first(e) {
+                    branch(outs, ts, c, _, _) with (yes, no) => λ e => on_side(Native::look(e, c), yes(e), no(e)),
+                    block(outs, ts, us, _, _) with (first, then) => λ e => match first(e) {
                         None => None,
                         Some(x) => match x {
                             Inl(v) => then(push_vals(us)(ts, e, v)),
                             Inr(r) => Some(r)
                         }
                     },
-                    repeat(outs, ts, us, begin_, _) with (body) => |e| rounds::<Vals(us), Left(outs)>(fuel, |v| body(push_vals(us)(ts, e, v)))(Native::read(us, e)(begin_)),
-                    call(outs, ts, f, xs, ls) => |e| Option::map(D(f, Native::read(f.params, e)(xs)), route(outs, f.ways)(ls))
+                    repeat(outs, ts, us, begin_, _) with (body) => λ e => rounds::<Vals(us), Left(outs)>(fuel, λ v => body(push_vals(us)(ts, e, v)))(Native::read(us, e)(begin_)),
+                    call(outs, ts, f, xs, ls) => λ e => D(f, Native::read(f.params, e)(xs)).map(route(outs, f.ways)(ls))
                 }
             }
 
@@ -194,10 +194,10 @@ namespace Native {
                 }
             }
 
-            fn runs(checks: Bool, p: Program(), fuel, depth: Nat) → Runs_to() {
+            fn runs(checks: Bool, p: Program, fuel, depth: ℕ) → Runs_to {
                 match depth {
-                    Zero => |_, _| None,
-                    Succ(_) with (deeper) => |f, v| match p(f) {
+                    0 => λ _ _ => None,
+                    _ + 1 with (deeper) => λ f v => match p(f) {
                         None => outside(f, given(f), v),
                         Some(c) => run(checks, deeper, fuel, f.ways, Table::of_list(f.params), c)(start(f.params, v))
                     }
@@ -205,87 +205,87 @@ namespace Native {
             }
 
             // ## It is right
-            theorem allowed_so({ A: Sort }, b: Bool, x: Option<A>, r: A): on_side(Bool::or(Bool::not(true), b), x, None) == Some(r) → Pair<b == true, x == Some(r)> {
+            theorem allowed_so({ A: Sort }, b: Bool, x: Option<A>, r: A): on_side(! true || b, x, None) = Some(r) → (b = true) × (x = Some(r)) {
                 match b {
-                    true => |h| (Refl(), h),
-                    false => |h| Option::none_ne_some(r, h, _)
+                    true => λ h => (Refl(), h),
+                    false => λ h => Option::none_ne_some(r, h, _)
                 }
             }
 
-            theorem rounds_right<A, B>(step: A → Option<Or<A, B>>, round: A → Or<A, B> → Sort, one: (a: A) → (x: Or<A, B>) → step(a) == Some(x) → round(a, x), fuel: Nat): (a: A) → (b: B) → rounds(fuel, step)(a) == Some(b) → Rounds<A, B>(round, a, b) {
+            theorem rounds_right<A, B>(step: A → Option<A ∨ B>, round: A → A ∨ B → Sort, one: (a: A) → (x: A ∨ B) → step(a) = Some(x) → round(a, x), fuel: ℕ): (a: A) → (b: B) → rounds(fuel, step)(a) = Some(b) → Rounds<A, B>(round, a, b) {
                 match fuel {
-                    Zero => |a, b, h| Option::none_ne_some(b, h, _),
-                    Succ(_) with (ih) => |a, b, h| match is: step(a) {
+                    0 => λ a b h => Option::none_ne_some(b, h, _),
+                    _ + 1 with (ih) => λ a b h => match is: step(a) {
                         None => Option::none_ne_some(b, h, _),
                         Some(x) => match x generalizing (is, h) {
                             Inl(t) => Rounds::next(a, t, b, one(a, _, is), ih(t, b, h)),
-                            Inr(q) => Rounds::last(a, b, Native::along(|q: B| round(a, Inr(q)), Option::some_inj(_, _, h), one(a, _, is)))
+                            Inr(q) => Rounds::last(a, b, Native::along(λ(q: B) => round(a, Inr(q)), Option::some_inj(_, _, h), one(a, _, is)))
                         }
                     }
                 }
             }
 
-            theorem taken_so<A>(c: Bool, x, y: Option<A>, r: A, P, Q: Sort, one: x == Some(r) → P, two: y == Some(r) → Q): on_side(c, x, y) == Some(r) → Taken(c, P, Q) {
+            theorem taken_so<A>(c: Bool, x, y: Option<A>, r: A, P, Q: Sort, one: x = Some(r) → P, two: y = Some(r) → Q): on_side(c, x, y) = Some(r) → Taken(c, P, Q) {
                 match c {
                     true => one,
                     false => two
                 }
             }
 
-            theorem block_so<V, A>(x: Option<Or<V, A>>, then: V → Option<A>, r: A, { P: V → Sort }, more: (v: V) → then(v) == Some(r) → P(v), { Q: Or<V, A> → Sort }, first: (y: Or<V, A>) → x == Some(y) → Q(y)): (match x {
+            theorem block_so<V, A>(x: Option<V ∨ A>, then: V → Option<A>, r: A, { P: V → Sort }, more: (v: V) → then(v) = Some(r) → P(v), { Q: V ∨ A → Sort }, first: (y: V ∨ A) → x = Some(y) → Q(y)): (match x {
                 None => None,
                 Some(y) => match y {
                     Inl(v) => then(v),
                     Inr(q) => Some(q)
                 }
-            }) == Some(r) → Exists<Or<V, A>>(|y| Pair<Q(y), After(y, P, r)>) {
-                match x generalizing (first) {
-                    None => |h| Option::none_ne_some(r, h, _),
-                    Some(y) => match y generalizing (first) {
-                        Inl(v) => |h| ⟨Inl(v), (first(_, Refl()), more(v, h))⟩,
-                        Inr(q) => |h| ⟨Inr(q), (first(_, Refl()), Option::some_inj(_, _, h))⟩
+            }) = Some(r) → ∃ y: V ∨ A, Q(y) × After(y, P, r) {
+                match x {
+                    None => λ h => Option::none_ne_some(r, h, _),
+                    Some(y) => match y {
+                        Inl(v) => λ h => ⟨Inl(v), (first(_, Refl()), more(v, h))⟩,
+                        Inr(q) => λ h => ⟨Inr(q), (first(_, Refl()), Option::some_inj(_, _, h))⟩
                     }
                 }
             }
 
-            theorem called_so<A, B>(x: Option<A>, to: A → B, r: B, { P: A → Sort }, goes: (y: A) → x == Some(y) → P(y)): Option::map(x, to) == Some(r) → Exists<A>(|y| Pair<P(y), to(y) == r>) {
-                match x generalizing (goes) {
-                    None => |h| Option::none_ne_some(r, h, _),
-                    Some(y) => |h| ⟨y, (goes(y, Refl()), Option::some_inj(_, _, h))⟩
+            theorem called_so<A, B>(x: Option<A>, to: A → B, r: B, { P: A → Sort }, goes: (y: A) → x = Some(y) → P(y)): x.map(to) = Some(r) → ∃ y: A, P(y) × (to(y) = r) {
+                match x {
+                    None => λ h => Option::none_ne_some(r, h, _),
+                    Some(y) => λ h => ⟨y, (goes(y, Refl()), Option::some_inj(_, _, h))⟩
                 }
             }
 
-            theorem run_right(R: Runs_to(), D: Does(), calls: (f: Native::Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → R(f, v) == Some(x) → D(f, v, x), fuel: Nat, outs: Ways(), ts: Scope(), c: Code(outs, ts)): (e: Env(ts)) → (r: Left(outs)) → run(true, R, fuel, outs, ts, c)(e) == Some(r) → Native::Goes(D, outs, ts, c)(e, r) {
+            theorem run_right(R: Runs_to, D: Does, calls: (f: Native::Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → R(f, v) = Some(x) → D(f, v, x), fuel: ℕ, outs: Ways, ts: Scope, c: Code(outs, ts)): (e: Env(ts)) → (r: Left(outs)) → run(true, R, fuel, outs, ts, c)(e) = Some(r) → Native::Goes(D, outs, ts, c)(e, r) {
                 match c {
-                    jump(_, _, _, _, _) => |e, r, h| Option::some_inj(_, _, h),
-                    set(_, _, o, xs, _) with (rest) => |e, r, h| {
-                        let both = allowed_so(_, _, r, h);
+                    jump(_, _, _, _, _) => λ e r h => Option::some_inj(_, _, h),
+                    set(_, _, o, xs, _) with (rest) => λ e r h => {
+                        let both := allowed_so(_, _, r, h);
                         (fine_right(o, _, both.fst), rest(_, r, both.snd))
                     },
-                    branch(_, _, c, _, _) with (yes, no) => |e, r| taken_so(Native::look(e, c), _, _, r, _, _, yes(e, r), no(e, r)),
-                    block(outs, ts, us, _, _) with (first, then) => |e, r, h| block_so(_, _, r, |v| then(push_vals(us)(ts, e, v), r), first(e), h),
-                    repeat(outs, ts, us, begin_, _) with (body) => |e, r, h| rounds_right(_, _, |v, x, is_| body(push_vals(us)(ts, e, v), x, is_), fuel, _, r, h),
-                    call(outs, ts, f, xs, ls) => |e, r, h| called_so(R(f, Native::read(f.params, e)(xs)), route(outs, f.ways)(ls), r, calls(f, _), h)
+                    branch(_, _, c, _, _) with (yes, no) => λ e r => taken_so(Native::look(e, c), _, _, r, _, _, yes(e, r), no(e, r)),
+                    block(outs, ts, us, _, _) with (first, then) => λ e r h => block_so(_, _, r, λ v => then(push_vals(us)(ts, e, v), r), first(e), h),
+                    repeat(outs, ts, us, begin_, _) with (body) => λ e r h => rounds_right(_, _, λ v x is_ => body(push_vals(us)(ts, e, v), x, is_), fuel, _, r, h),
+                    call(outs, ts, f, xs, ls) => λ e r h => called_so(R(f, Native::read(f.params, e)(xs)), route(outs, f.ways)(ls), r, calls(f, _), h)
                 }
             }
 
-            theorem gives_so(f: Native::Routine, d: Option<Vals(f.params) → Option<Left(f.ways)>>, v: Vals(f.params), x: Left(f.ways)): outside(f, d, v) == Some(x) → Gives(f, d, v, x) {
+            theorem gives_so(f: Native::Routine, d: Option<Vals(f.params) → Option<Left(f.ways)>>, v: Vals(f.params), x: Left(f.ways)): outside(f, d, v) = Some(x) → Gives(f, d, v, x) {
                 match d {
-                    None => |h| Option::none_ne_some(x, h, _),
-                    Some(_) => |h| h
+                    None => λ h => Option::none_ne_some(x, h, _),
+                    Some(_) => λ h => h
                 }
             }
 
             // **What `runs` computes, the program does.**
-            theorem runs_right(p: Program(), fuel, depth: Nat): (f: Native::Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → runs(true, p, fuel, depth)(f, v) == Some(x) → RunsTo(p, depth)(f, v, x) {
+            theorem runs_right(p: Program, fuel, depth: ℕ): (f: Native::Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → runs(true, p, fuel, depth)(f, v) = Some(x) → RunsTo(p, depth)(f, v, x) {
                 match depth {
-                    Zero => |f, v, x, h| Option::none_ne_some(x, h, _),
-                    Succ(depth) with (deeper) => |f, v, x| {
+                    0 => λ f v x h => Option::none_ne_some(x, h, _),
+                    depth + 1 with (deeper) => λ f v x => {
                         let on: (b: Option<Code(f.ways, Table::of_list(f.params))>) → (match b {
                             None => outside(f, given(f), v),
                             Some(c) => run(true, runs(true, p, fuel, depth), fuel, f.ways, Table::of_list(f.params), c)(start(f.params, v))
-                        }) == Some(x) → RunsOnce(RunsTo(p, depth), f, b, v, x) = |b| match b {
-                            None => |h| Inl(gives_so(f, given(f), v, x)(h)),
+                        }) = Some(x) → RunsOnce(RunsTo(p, depth), f, b, v, x) := λ b => match b {
+                            None => λ h => Inl(gives_so(f, given(f), v, x)(h)),
                             Some(c) => run_right(runs(true, p, fuel, depth), RunsTo(p, depth), deeper, fuel, f.ways, Table::of_list(f.params), c)(start(f.params, v), x)
                         };
                         on(p(f))
@@ -298,30 +298,30 @@ namespace Native {
 
             fn B → Ty { block_ty(Width::w64) }
 
-            fn does(o: Op, xs: List<Nat>) → Pair<Native::Op, List<Nat>> { (Native::Op::owning(o), xs) }
+            fn does(o: Op, xs: List<ℕ>) → Native::Op × List<ℕ> { (Native::Op::owning(o), xs) }
 
-            fn let_(n: Nat) → Pair<Native::Op, List<Nat>> { (Native::Op::word(Width::w64, BitVec::ofNat(n)), Nil) }
+            fn let_(n: ℕ) → Native::Op × List<ℕ> { (Native::Op::word(Width::w64, BitVec::ofNat(n)), []) }
 
-            fn plus(x, y: Nat) → Pair<Native::Op, List<Nat>> { (Native::Op::arith(Arith::plus, Width::w64), [x, y]) }
+            fn plus(x, y: ℕ) → Native::Op × List<ℕ> { (Native::Op::arith(Arith::plus, Width::w64), [x, y]) }
 
-            fn times(x, y: Nat) → Pair<Native::Op, List<Nat>> { (Native::Op::arith(Arith::times, Width::w64), [x, y]) }
+            fn times(x, y: ℕ) → Native::Op × List<ℕ> { (Native::Op::arith(Arith::times, Width::w64), [x, y]) }
 
-            fn below(x, y: Nat) → Pair<Native::Op, List<Nat>> { (Native::Op::compare(Compare::below, Width::w64), [x, y]) }
+            fn below(x, y: ℕ) → Native::Op × List<ℕ> { (Native::Op::compare(Compare::below, Width::w64), [x, y]) }
 
-            fn new_(a, b: Nat) → Pair<Native::Op, List<Nat>> { does(Op::take_block(Width::w64), [a, b]) }
+            fn new_(a, b: ℕ) → Native::Op × List<ℕ> { does(Op::take_block(Width::w64), [a, b]) }
 
-            fn write(b, i, x: Nat) → Pair<Native::Op, List<Nat>> { does(Op::write_block(Width::w64), [b, i, x]) }
+            fn write(b, i, x: ℕ) → Native::Op × List<ℕ> { does(Op::write_block(Width::w64), [b, i, x]) }
 
-            fn read_(b, i: Nat) → Pair<Native::Op, List<Nat>> { does(Op::read_block(Width::w64), [b, i]) }
+            fn read_(b, i: ℕ) → Native::Op × List<ℕ> { does(Op::read_block(Width::w64), [b, i]) }
 
-            fn size_(b: Nat) → Pair<Native::Op, List<Nat>> { does(Op::size_of_block(Width::w64), [b]) }
+            fn size_(b: ℕ) → Native::Op × List<ℕ> { does(Op::size_of_block(Width::w64), [b]) }
 
             // 0: the block, 1: how many are used, 2: x. Then 3: the room, 4: is there some left?
             fn push_is → Native::Routine { Native::Routine::mk(100, [B, W, W], [[B, W]]) }
 
             fn push_() → Raw {
                 // 5: 4, 6: the room and 4, 7: the new block, 8: 0. In the loop 9: the new block, 10: i, 11: i < used.
-                let grow = steps([let_(4), plus(3, 5), new_(3, 6), let_(0)], Raw::repeat([B, W], [7, 8], steps([below(10, 1)], Raw::branch(11, steps([read_(0, 10), write(9, 10, 12), let_(1), plus(10, 14)], Raw::jump(0, [13, 15])), Raw::jump(1, [9])))));
+                let grow := steps([let_(4), plus(3, 5), new_(3, 6), let_(0)], Raw::repeat([B, W], [7, 8], steps([below(10, 1)], Raw::branch(11, steps([read_(0, 10), write(9, 10, 12), let_(1), plus(10, 14)], Raw::jump(0, [13, 15])), Raw::jump(1, [9])))));
                 steps([size_(0), below(1, 3)], Raw::block([B], Raw::branch(4, Raw::jump(0, [0]), grow), steps([write(5, 1, 2), let_(1), plus(1, 7)], Raw::jump(0, [6, 8]))))
             }
 
@@ -329,8 +329,8 @@ namespace Native {
             fn remember_is → Native::Routine { Native::Routine::mk(101, [W, W], [[W]]) }
 
             fn remember() → Raw {
-                let round = steps([times(6, 6)], Raw::block([B, W], Raw::call(push_is, [4, 5, 8], [0]), steps([let_(1), plus(6, 11)], Raw::jump(0, [9, 10, 12]))));
-                let end = steps([below(1, 5)], Raw::branch(8, steps([read_(4, 1)], Raw::jump(1, [9])), Raw::jump(1, [2])));
+                let round := steps([times(6, 6)], Raw::block([B, W], Raw::call(push_is, [4, 5, 8], [0]), steps([let_(1), plus(6, 11)], Raw::jump(0, [9, 10, 12]))));
+                let end := steps([below(1, 5)], Raw::branch(8, steps([read_(4, 1)], Raw::jump(1, [9])), Raw::jump(1, [2])));
                 steps([let_(0), new_(2, 2)], Raw::repeat([B, W, W], [3, 2, 2], steps([below(6, 0)], Raw::branch(7, round, end))))
             }
 
@@ -338,8 +338,8 @@ namespace Native {
             fn turns_is → Native::Routine { Native::Routine::mk(102, [W, W], [[W, W]]) }
 
             fn turns() → Raw {
-                let round = Raw::block([B, W], Raw::call(push_is, [5, 6, 9], [0]), steps([times(9, 9)], Raw::block([B, W], Raw::call(push_is, [7, 8, 13], [0]), steps([let_(1), plus(9, 16)], Raw::jump(0, [11, 12, 14, 15, 17])))));
-                let end = steps([below(1, 6)], Raw::branch(11, steps([read_(5, 1), read_(7, 1)], Raw::jump(1, [12, 13])), Raw::jump(1, [2, 2])));
+                let round := Raw::block([B, W], Raw::call(push_is, [5, 6, 9], [0]), steps([times(9, 9)], Raw::block([B, W], Raw::call(push_is, [7, 8, 13], [0]), steps([let_(1), plus(9, 16)], Raw::jump(0, [11, 12, 14, 15, 17])))));
+                let end := steps([below(1, 6)], Raw::branch(11, steps([read_(5, 1), read_(7, 1)], Raw::jump(1, [12, 13])), Raw::jump(1, [2, 2])));
                 steps([let_(0), new_(2, 2), new_(2, 2)], Raw::repeat([B, W, B, W, W], [3, 2, 4, 2, 2], steps([below(9, 0)], Raw::branch(10, round, end))))
             }
 
@@ -353,7 +353,7 @@ namespace Native {
             fn waits_is → Native::Routine { Native::Routine::mk(104, [W], [[W]]) }
 
             fn waits() → Raw {
-                let round = Raw::block([B, W], Raw::call(push_is, [7, 8, 9], [0]), steps([let_(1), plus(9, 13)], Raw::jump(0, [11, 12, 14])));
+                let round := Raw::block([B, W], Raw::call(push_is, [7, 8, 9], [0]), steps([let_(1), plus(9, 13)], Raw::jump(0, [11, 12, 14])));
                 steps([let_(0), let_(1), new_(1, 2), let_(77), write(3, 1, 4), new_(1, 1)], Raw::repeat([B, W, W], [6, 1, 1], steps([below(9, 0)], Raw::branch(10, round, Raw::block([W], Raw::call(peek_is, [5, 1], [0]), Raw::jump(1, [11]))))))
             }
 
@@ -368,75 +368,75 @@ namespace Native {
                 code: Raw
             }
 
-            fn parts → List<Part> { [Part::mk(push_is, [true], push_()), Part::mk(remember_is, Nil, remember()), Part::mk(turns_is, Nil, turns()), Part::mk(peek_is, Nil, peek()), Part::mk(waits_is, Nil, waits())] }
+            fn parts → List<Part> { [Part::mk(push_is, [true], push_()), Part::mk(remember_is, [], remember()), Part::mk(turns_is, [], turns()), Part::mk(peek_is, [], peek()), Part::mk(waits_is, [], waits())] }
 
-            fn plan_in(ps: List<Part>, n: Nat) → Option<List<Bool>> {
+            fn plan_in(ps: List<Part>, n: ℕ) → Option<List<Bool>> {
                 match ps {
-                    Nil => None,
-                    Cons(q, _) with (rest) => on_side(same(q.self_.name, n), Some(q.takes), rest)
+                    [] => None,
+                    [q, .._] with (rest) => on_side(same(q.self_.name, n), Some(q.takes), rest)
                 }
             }
 
-            theorem is_false(b: Bool): Bool::not(b) == true → b == false {
+            theorem is_false(b: Bool): ! b = true → b = false {
                 match b {
-                    true => |no| no.symm,
-                    false => |_| Refl()
+                    true => λ no => no.symm,
+                    false => λ _ => Refl()
                 }
             }
 
             fn small_names(ps: List<Part>) → Bool {
                 match ps {
-                    Nil => true,
-                    Cons(q, _) with (rest) => Bool::and(Bool::not(leb(pow(2, 64), q.self_.name)), rest)
+                    [] => true,
+                    [q, .._] with (rest) => ! leb(pow(2, 64), q.self_.name) && rest
                 }
             }
 
             // So none is the name of a second entrance.
-            theorem small_plans(ps: List<Part>, small: small_names(ps) == true): (n: Nat) → (takes: List<Bool>) → plan_in(ps, n) == Some(takes) → leb(pow(2, 64), n) == false {
+            theorem small_plans(ps: List<Part>, small: small_names(ps)): (n: ℕ) → (takes: List<Bool>) → plan_in(ps, n) = Some(takes) → leb(pow(2, 64), n) = false {
                 match ps {
-                    Nil => |_, takes, no| Option::none_ne_some(takes, no, _),
-                    Cons(q, rest) with (ih) => |n, takes| {
-                        let two = Bool::and_true_split(_, _, small);
-                        have by_side: (b: Bool) → same(q.self_.name, n) == b → on_side(b, Some(q.takes), plan_in(rest, n)) == Some(takes) → leb(pow(2, 64), n) == false = |b| match b {
-                            true => |is, _| carry(|n: Nat| leb(pow(2, 64), n) == false, _, _, same_sound(_, _, is), is_false(_)(two.left)),
-                            false => |_| ih(two.right)(n, takes)
+                    [] => λ _ takes no => Option::none_ne_some(takes, no, _),
+                    [q, ..rest] with (ih) => λ n takes => {
+                        let two := Bool::and_true_split(_, _, small);
+                        have by_side: (b: Bool) → same(q.self_.name, n) = b → on_side(b, Some(q.takes), plan_in(rest, n)) = Some(takes) → leb(pow(2, 64), n) = false := λ b => match b {
+                            true => λ is _ => carry(λ(n: ℕ) => leb(pow(2, 64), n) = false, _, _, same_sound(_, _, is), is_false(_)(two.left)),
+                            false => λ _ => ih(two.right)(n, takes)
                         };
                         by_side(_, Refl())
                     }
                 }
             }
 
-            fn plans → InHeap::Plans() { plan_in(parts) }
+            fn plans → InHeap::Plans { plan_in(parts) }
 
             // The part with the new code, if it has types.
-            fn with_code(p: Program(), f: Native::Routine, c: Option<Code(f.ways, Table::of_list(f.params))>) → Program() {
+            fn with_code(p: Program, f: Native::Routine, c: Option<Code(f.ways, Table::of_list(f.params))>) → Program {
                 match c {
                     None => p,
                     Some(c) => Program::with (p, f, c)
                 }
             }
 
-            fn before(ps: List<Part>) → Program() {
+            fn before(ps: List<Part>) → Program {
                 match ps {
-                    Nil => Program::empty,
-                    Cons(q, _) with (rest) => with_code(rest, q.self_, typed(q.code)(q.self_.ways, Table::of_list(q.self_.params)))
+                    [] => Program::empty,
+                    [q, .._] with (rest) => with_code(rest, q.self_, typed(q.code)(q.self_.ways, Table::of_list(q.self_.params)))
                 }
             }
 
-            fn heap_program → Program() { Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::empty, heap_mark::native), heap_take::native), heap_give::native), heap_run::native), heap_take_run::native), heap_give_run::native), room_take::native), room_give::native), fixed_block_take::native), fixed_block_give::native), fixed_word::native), fixed_set_word::native) }
+            fn heap_program → Program { Program::empty.with_native(heap_mark::native).with_native(heap_take::native).with_native(heap_give::native).with_native(heap_run::native).with_native(heap_take_run::native).with_native(heap_give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(fixed_block_take::native).with_native(fixed_block_give::native).with_native(fixed_word::native).with_native(fixed_set_word::native) }
 
-            fn after(ps: List<Part>) → Program() {
+            fn after(ps: List<Part>) → Program {
                 match ps {
-                    Nil => heap_program,
-                    Cons(q, _) with (rest) => with_code(rest, InHeap::routine_with(H_, q.self_), Option::bind(typed(q.code)(q.self_.ways, Table::of_list(q.self_.params)), |c| InHeap::in_memory(H_, plans, q.self_, q.takes, c)))
+                    [] => heap_program,
+                    [q, .._] with (rest) => with_code(rest, InHeap::routine_with(H_, q.self_), typed(q.code)(q.self_.ways, Table::of_list(q.self_.params)).bind(λ c => InHeap::in_memory(H_, plans, q.self_, q.takes, c)))
                 }
             }
 
-            fn has(p: Program(), f: Native::Routine) → Bool { Option::is_some(p(f)) }
+            fn has(p: Program, f: Native::Routine) → Bool { p(f).is_some() }
 
-            theorem have_types: [has(before(parts), push_is), has(before(parts), remember_is), has(before(parts), turns_is), has(before(parts), peek_is), has(before(parts), waits_is)] == [true, true, true, true, true] { Refl() }
+            theorem have_types: [has(before(parts), push_is), has(before(parts), remember_is), has(before(parts), turns_is), has(before(parts), peek_is), has(before(parts), waits_is)] = [true, true, true, true, true] { Refl() }
 
-            theorem have_memory: [has(after(parts), InHeap::routine_with(H_, push_is)), has(after(parts), InHeap::routine_with(H_, remember_is)), has(after(parts), InHeap::routine_with(H_, turns_is)), has(after(parts), InHeap::routine_with(H_, peek_is)), has(after(parts), InHeap::routine_with(H_, waits_is))] == [true, true, true, true, true] { Refl() }
+            theorem have_memory: [has(after(parts), InHeap::routine_with(H_, push_is)), has(after(parts), InHeap::routine_with(H_, remember_is)), has(after(parts), InHeap::routine_with(H_, turns_is)), has(after(parts), InHeap::routine_with(H_, peek_is)), has(after(parts), InHeap::routine_with(H_, waits_is))] = [true, true, true, true, true] { Refl() }
 
             // # What they return
             inductive Answer {
@@ -449,10 +449,10 @@ namespace Native {
 
             fn words_in(us: List<Ty>) → Vals(us) → List<u64> {
                 match us {
-                    Nil => |_| Nil,
-                    Cons(u, _) with (ih) => |v| match u generalizing (v) {
+                    [] => λ _ => [],
+                    [u, .._] with (ih) => λ v => match u generalizing (v) {
                         word(w) => match w generalizing (v) {
-                            w64 => Cons(v.fst, ih(v.snd)),
+                            w64 => [v.fst, ..ih(v.snd)],
                             _ => ih(v.snd)
                         },
                         _ => ih(v.snd)
@@ -460,17 +460,17 @@ namespace Native {
                 }
             }
 
-            fn first_way(outs: Ways()) → Left(outs) → Answer {
+            fn first_way(outs: Ways) → Left(outs) → Answer {
                 match outs {
-                    Nil => |x| false_elim(x),
-                    Cons(us, _) => |x| match x {
+                    [] => λ x => false_elim(x),
+                    [us, .._] => λ x => match x {
                         Inl(v) => Answer::words(words_in(us)(v)),
                         Inr(_) => Answer::ran_out
                     }
                 }
             }
 
-            fn answer(outs: Ways(), x: Option<Left(outs)>) → Answer {
+            fn answer(outs: Ways, x: Option<Left(outs)>) → Answer {
                 match x {
                     None => Answer::nothing,
                     Some(x) => first_way(outs)(x)
@@ -493,18 +493,18 @@ namespace Native {
 
             fn answer2(f: Native::Routine, x: Option<Left((InHeap::routine_with(H_, f)).ways)>) → Answer { answer((InHeap::routine_with(H_, f)).ways, x) }
 
-            fn heap_after(outs: Ways()) → Left(outs) → List<u64> {
+            fn heap_after(outs: Ways) → Left(outs) → List<u64> {
                 match outs {
-                    Nil => |x| false_elim(x),
-                    Cons(us, _) with (ih) => |x| match x {
+                    [] => λ x => false_elim(x),
+                    [us, .._] with (ih) => λ x => match x {
                         Inl(v) => match us generalizing (v) {
-                            Nil => Nil,
-                            Cons(u, _) => match u generalizing (v) {
+                            [] => [],
+                            [u, .._] => match u generalizing (v) {
                                 buffer(w) => match w generalizing (v) {
                                     w64 => v.fst,
-                                    _ => Nil
+                                    _ => []
                                 },
-                                _ => Nil
+                                _ => []
                             }
                         },
                         Inr(y) => ih(y)
@@ -514,20 +514,20 @@ namespace Native {
 
             fn same_words(xs: List<u64>) → List<u64> → Bool {
                 match xs {
-                    Nil => |ys| match ys {
-                        Nil => true,
-                        Cons(_, _) => false
+                    [] => λ ys => match ys {
+                        [] => true,
+                        [_, .._] => false
                     },
-                    Cons(x, _) with (ih) => |ys| match ys {
-                        Nil => false,
-                        Cons(y, ys) => Bool::and(x == y, ih(ys))
+                    [x, .._] with (ih) => λ ys => match ys {
+                        [] => false,
+                        [y, ..ys] => x == y && ih(ys)
                     }
                 }
             }
 
             // Are `n` words of the heap from `i` on as they were? In its first words the heap keeps which blocks of each
             // page are taken, and from 152 on, which pages have room, if there are two. So this says that all was given back.
-            fn as_before(f: Native::Routine, heap: List<u64>, i, n: Nat, x: Option<Left((InHeap::routine_with(H_, f)).ways)>) → Bool {
+            fn as_before(f: Native::Routine, heap: List<u64>, i, n: ℕ, x: Option<Left((InHeap::routine_with(H_, f)).ways)>) → Bool {
                 match x {
                     None => false,
                     Some(x) => same_words(heap.drop(i).take(n))(heap_after((InHeap::routine_with(H_, f)).ways)(x).drop(i).take(n))
@@ -543,29 +543,29 @@ namespace Native {
             fn waited(n: u64) → Option<Left((InHeap::routine_with(H_, waits_is)).ways)> { new(waits_is, (4, (heap4, (n, ())))) }
 
             // From 0 places to 4 and to 12, and then number 7 is read.
-            theorem remembers_nine: (old(remember_is, (9, (7, ()))), answer2(remember_is, remembers(9, 7))) == (Answer::words([49]), Answer::words([49])) { Refl() }
+            theorem remembers_nine: (old(remember_is, (9, (7, ()))), answer2(remember_is, remembers(9, 7))) = (Answer::words([49]), Answer::words([49])) { Refl() }
 
-            theorem not_so_many: (old(remember_is, (3, (7, ()))), answer2(remember_is, remembers(3, 7))) == (Answer::words([0]), Answer::words([0])) { Refl() }
+            theorem not_so_many: (old(remember_is, (3, (7, ()))), answer2(remember_is, remembers(3, 7))) = (Answer::words([0]), Answer::words([0])) { Refl() }
 
-            theorem turns_four: (old(turns_is, (4, (3, ()))), answer2(turns_is, turned(4, 3))) == (Answer::words([3, 9]), Answer::words([3, 9])) { Refl() }
+            theorem turns_four: (old(turns_is, (4, (3, ()))), answer2(turns_is, turned(4, 3))) = (Answer::words([3, 9]), Answer::words([3, 9])) { Refl() }
 
-            theorem waits_four: (old(waits_is, (4, ())), answer2(waits_is, waited(4))) == (Answer::words([77]), Answer::words([77])) { Refl() }
+            theorem waits_four: (old(waits_is, (4, ())), answer2(waits_is, waited(4))) = (Answer::words([77]), Answer::words([77])) { Refl() }
 
             // With two pages there is one for blocks of 4 places, and none for those of 12.
             fn little(n: u64) → Answer { answer2(remember_is, new(remember_is, (2, (heap2, (n, (0, ())))))) }
 
-            theorem enough_for_four: little(4) == Answer::words([0]) { Refl() }
+            theorem enough_for_four: little(4) = Answer::words([0]) { Refl() }
 
-            theorem runs_out: little(5) == Answer::ran_out { Refl() }
+            theorem runs_out: little(5) = Answer::ran_out { Refl() }
 
             fn after_two → Option<Left((InHeap::routine_with(H_, remember_is)).ways)> { new(remember_is, (2, (heap2, (2, (1, ()))))) }
 
-            theorem gives_back: as_before(remember_is, heap2, 0, 16, after_two) == true { Refl() }
+            theorem gives_back: as_before(remember_is, heap2, 0, 16, after_two) { Refl() }
 
-            theorem pages_free_again: as_before(remember_is, heap2, 152, 37, after_two) == true { Refl() }
+            theorem pages_free_again: as_before(remember_is, heap2, 152, 37, after_two) { Refl() }
 
             // `push` alone returns its block, so that one is still taken.
-            theorem still_taken: as_before(push_is, heap2, 0, 16, new(push_is, (2, (heap2, (0, (0, (0, (9, ())))))))) == false { Refl() }
+            theorem still_taken: as_before(push_is, heap2, 0, 16, new(push_is, (2, (heap2, (0, (0, (0, (9, ())))))))) = false { Refl() }
         }
     }
 }

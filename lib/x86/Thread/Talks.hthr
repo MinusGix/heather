@@ -24,8 +24,8 @@ record Sight {
 
 // It is the sight of a thread that shows the view `v`. RCX and R11 say nothing.
 record Sight::Of(own: Rights, v: View, s: Sight) {
-    gpr: (g: Gpr, x: Bits(64)) → SysCall::spoils(g) = false → Gprs::get(v.gpr, g) = Some(x) → Table::get(s.gpr, g) = x,
-    mem: (la: Linear) → Rights::Readable(own, la) → s.mem(la) = v.mem(la),
+    gpr: (g: Gpr, x: Bits(64)) → SysCall::spoils(g) = false → v.gpr.get(g) = Some(x) → s.gpr.get(g) = x,
+    mem: (la: Linear) → own.Readable(la) → s.mem(la) = v.mem(la),
 }
 
 // A system call that was answered.

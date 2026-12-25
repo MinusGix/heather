@@ -24,8 +24,8 @@ namespace SysCall {
     // code.
     record Entered(v: View, r: Regs) {
         ring: beq(r.cpl, Segment::ring3) = false,
-        gpr: (g: Gpr, x: Bits(64)) → spoils(g) = false → Gprs::get(v.gpr, g) = Some(x) → Table::get(r.gpr, g) = x,
-        back: Table::get(r.gpr, Gpr::rcx) = v.rip + bv(2, 64),
+        gpr: (g: Gpr, x: Bits(64)) → spoils(g) = false → v.gpr.get(g) = Some(x) → r.gpr.get(g) = x,
+        back: r.gpr.get(Gpr::rcx) = v.rip + bv(2, 64),
         vec: Vecs::Are(r.vec, v.vec),
         kept: Regs::kept(r) = v.kept
     }

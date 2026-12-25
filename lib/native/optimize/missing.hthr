@@ -43,13 +43,13 @@ namespace Native {
         namespace Report {
             // ## Rules that wait for a condition
             // The conditions that aren't known, or nothing if one is known to be false.
-            fn open_(p: Property, n: Nat) → Answers(p, tests(n)) → List<Text()> → Option<List<Text()>> {
+            fn open_(p: Property, n: ℕ) → Answers(p, tests(n)) → List<Text> → Option<List<Text>> {
                 match n {
-                    Zero => |_, _| Some(Nil),
-                    Succ(_) with (ih) => |a, says| match says {
-                        Nil => None,
-                        Cons(s, says) => match p.only(Ty::bit, a.fst.snd) {
-                            None => Option::map(ih(a.snd, says), |rest| Cons(s, rest)),
+                    0 => λ _ _ => Some([]),
+                    _ + 1 with (ih) => λ a says => match says {
+                        [] => None,
+                        [s, ..says] => match p.only(Ty::bit, a.fst.snd) {
+                            None => ih(a.snd, says).map(λ rest => [s, ..rest]),
                             Some(b) => match b {
                                 true => ih(a.snd, says),
                                 false => None
@@ -59,10 +59,10 @@ namespace Native {
                 }
             }
 
-            fn holds_for_one(ns: List<Nat>, f: Nat → Bool) → Bool {
+            fn holds_for_one(ns: List<ℕ>, f: ℕ → Bool) → Bool {
                 match ns {
-                    Nil => false,
-                    Cons(n, _) with (ih) => Bool::or(f(n), ih)
+                    [] => false,
+                    [n, .._] with (ih) => f(n).or(ih)
                 }
             }
 
@@ -76,10 +76,10 @@ namespace Native {
             // Whether a loaded word is in it, as far as this many operations tell. A word that isn't 64 bits long
             // counts as one too, since places and lengths have 64, and so does a test for one value: places and
             // lengths are mostly compared by their order.
-            fn about_data(G: Graph(facts()), depth: Nat) → Nat → Bool {
+            fn about_data(G: Graph(facts()), depth: ℕ) → ℕ → Bool {
                 match depth {
-                    Zero => |_| false,
-                    Succ(_) with (ih) => |n| match Table::get(G.classes, Graph::root(facts(), G, n)) {
+                    0 => λ _ => false,
+                    _ + 1 with (ih) => λ n => match G.classes.get(Graph::root(facts(), G, n)) {
                         None => false,
                         Some(c) => match c.first {
                             None => false,
@@ -88,7 +88,7 @@ namespace Native {
                                 load_item(_) => true,
                                 peek(_) => true,
                                 lanes(_, _) => true,
-                                compare(k, w) => one_of(Bool::and(is_order(k), same(bits(w), 64)), holds_for_one(f.args, ih), true),
+                                compare(k, w) => one_of(is_order(k).and(same(bits(w), 64)), holds_for_one(f.args, ih), true),
                                 _ => holds_for_one(f.args, ih)
                             }
                         }
@@ -97,7 +97,7 @@ namespace Native {
             }
 
             // What the operations of these expressions cost.
-            fn terms_price(price: Op → Nat, vars, ts: List<Ty>, c: Terms(vars, ts)) → Nat {
+            fn terms_price(price: Op → ℕ, vars, ts: List<Ty>, c: Terms(vars, ts)) → ℕ {
                 match c {
                     none => 0,
                     var (_, _, _, _) with (rest) => rest,
@@ -106,18 +106,18 @@ namespace Native {
             }
 
             // It would save at least the difference: the arguments may go away too.
-            fn waiting(names: List<Text()>, t: Tools(facts()), G: Graph(facts()), name: Text(), r: Rule(facts()), f: Node, b: Option<Bound(facts(), r.vars)>) → List<Hint> {
+            fn waiting(names: List<Text>, t: Tools(facts()), G: Graph(facts()), name: Text, r: Rule(facts()), f: Node, b: Option<Bound(facts(), r.vars)>) → List<Hint> {
                 match b {
-                    None => Nil,
+                    None => [],
                     Some(b) => match r.new(b.known) {
-                        None => Nil,
+                        None => [],
                         Some(i) => match open_(facts(), r.n)(Graph::ask(facts(), t.derive, G, r.vars, tests(r.n), r.when)(b.ns), terms_shown(names, G, r.vars, tests(r.n), r.when)(op_shown, b.ns)) {
-                            None => Nil,
+                            None => [],
                             Some(open_) => match open_ {
-                                Nil => Nil,
-                                Cons(_, _) => {
-                                    let new = nth_text(terms_shown(names, G, r.vars, [gives(r.top)], i.new)(op_shown, b.ns), 0);
-                                    let gain = std::num::nat::sub(t.price(f.op), terms_price(t.price, r.vars, [gives(r.top)], i.new));
+                                [] => [],
+                                [_, .._] => {
+                                    let new := nth_text(terms_shown(names, G, r.vars, [gives(r.top)], i.new)(op_shown, b.ns), 0);
+                                    let gain := std::num::nat::sub(t.price(f.op), terms_price(t.price, r.vars, [gives(r.top)], i.new));
                                     [hint(Kind::fact, worth(gain), node_shown(names, G, f), joined([b" is ", quoted(new)])) with { rule = name, needs = listed(open_.map(quoted)), data = holds_for_one(b.ns, about_data(G, 4)) }]
                                 }
                             }
@@ -126,18 +126,18 @@ namespace Native {
                 }
             }
 
-            fn waiting_for(names: List<Text()>, t: Tools(facts()), G: Graph(facts()), f: Node) → List<Hint> {
-                let seen = sights(facts(), G, f.args);
-                for_all(Shelf::find(t.rules)(op_number(f.op)), |e| match may_fit(commutes(f.op), e.needs, seen) {
-                    false => Nil,
-                    true => as_op(e.rule.top, f, same_op(e.rule.top, f.op), |ns| Graph::matches(facts(), G, e.rule.vars, takes(e.rule.top), e.rule.args)(ns, nothing_found(e.rule.vars), |s| waiting(names, t, G, e.name, e.rule, f, Graph::bound(facts(), G, e.rule.vars)(s))))
+            fn waiting_for(names: List<Text>, t: Tools(facts()), G: Graph(facts()), f: Node) → List<Hint> {
+                let seen := sights(facts(), G, f.args);
+                for_all(t.rules.find()(op_number(f.op)), λ e => match may_fit(commutes(f.op), e.needs, seen) {
+                    false => [],
+                    true => as_op(e.rule.top, f, same_op(e.rule.top, f.op), λ ns => Graph::matches(facts(), G, e.rule.vars, takes(e.rule.top), e.rule.args)(ns, nothing_found(e.rule.vars), λ s => waiting(names, t, G, e.name, e.rule, f, Graph::bound(facts(), G, e.rule.vars)(s))))
                 })
             }
 
             // ## Work that stays in a loop
             // An operation that is the same in every round, but for which it isn't known before the
             // loop that it is allowed.
-            fn condition_shown(o: Op, xs: List<Text()>) → Text() {
+            fn condition_shown(o: Op, xs: List<Text>) → Text {
                 match o {
                     shift(_, w) => joined([nth_text(xs, 1), b" < ", number_shown(bits(w))]),
                     bit_of_word(w) => joined([nth_text(xs, 1), b" < ", number_shown(bits(w))]),
@@ -145,20 +145,20 @@ namespace Native {
                 }
             }
 
-            fn kept(names: List<Text()>, price: Op → Nat, G: Graph(facts()), o: Op, ns: List<Nat>) → Hint() { hint(Kind::fact, worth(price(o)), node_shown(names, G, Node::mk(o, ns)), b" is computed in every round, and could be before the loop") with { needs = quoted(condition_shown(o, ns.map(class_shown(names, G, 4)(part_shown)))) } }
+            fn kept(names: List<Text>, price: Op → ℕ, G: Graph(facts()), o: Op, ns: List<ℕ>) → Hint() { hint(Kind::fact, worth(price(o)), node_shown(names, G, Node::mk(o, ns)), b" is computed in every round, and could be before the loop") with { needs = quoted(condition_shown(o, ns.map(class_shown(names, G, 4)(part_shown)))) } }
 
-            fn stays(names: List<Text()>, t: Tools(facts()), make: Maker(facts()), xs: List<Early>) → (us: Scope()) → Table<Nat> → Graph(facts()) → List<Hint> {
+            fn stays(names: List<Text>, t: Tools(facts()), make: Maker(facts()), xs: List<Early>) → (us: Scope) → Table<ℕ> → Graph(facts()) → List<Hint> {
                 match xs {
-                    Nil => |_, _, _| Nil,
-                    Cons(x, _) with (ih) => |us, to, G| match places_at(us, takes(x.op))(x.args) {
-                        None => Nil,
+                    [] => λ _ _ _ => [],
+                    [x, .._] with (ih) => λ us to G => match places_at(us, takes(x.op))(x.args) {
+                        None => [],
                         Some(ps) => {
-                            let ns = Graph::roots(facts(), G, args(takes(x.op), us, to)(ps));
+                            let ns := Graph::roots(facts(), G, args(takes(x.op), us, to)(ps));
                             match t.derive.allows(x.op, Graph::knows(facts(), G, takes(x.op))(ns)) {
-                                false => one_of(is_length(x.op), Nil, [kept(names, t.price, G, x.op, ns)]),
+                                false => one_of(is_length(x.op), [], [kept(names, t.price, G, x.op, ns)]),
                                 true => {
-                                    let m = make(x.op, ns, G);
-                                    ih(Table::push(us, gives(x.op)), Table::push(to, m.n), m.graph)
+                                    let m := make(x.op, ns, G);
+                                    ih(us.push(gives(x.op)), to.push(m.n), m.graph)
                                 }
                             }
                         }
@@ -169,12 +169,12 @@ namespace Native {
             // ## What is left
             // Every test would go away if its answer were known. Going through the code leaves out those that a
             // proof can't change.
-            fn still_tested(names: List<Text()>, G: Graph(facts()), n: Nat) → List<Hint> {
-                let what = class_shown(names, G, 4)(op_shown, n);
-                one_of(has_answer(G, n), Nil, [hint(Kind::test, 2, what, b" is tested, which isn't needed if its answer is known") with { data = about_data(G, 6)(n) }, hint(Kind::left, 2, what, b" is tested")])
+            fn still_tested(names: List<Text>, G: Graph(facts()), n: ℕ) → List<Hint> {
+                let what := class_shown(names, G, 4)(op_shown, n);
+                one_of(has_answer(G, n), [], [hint(Kind::test, 2, what, b" is tested, which isn't needed if its answer is known") with { data = about_data(G, 6)(n) }, hint(Kind::left, 2, what, b" is tested")])
             }
 
-            fn stays_there(o: Op) → Option<Text()> {
+            fn stays_there(o: Op) → Option<Text> {
                 match o {
                     load(_) => Some(b" is loaded"),
                     store(_) => Some(b" is stored"),
@@ -197,9 +197,9 @@ namespace Native {
                 }
             }
 
-            fn still_there(names: List<Text()>, price: Op → Nat, G: Graph(facts()), d: Did) → List<Hint> {
+            fn still_there(names: List<Text>, price: Op → ℕ, G: Graph(facts()), d: Did) → List<Hint> {
                 match stays_there(d.node.op) {
-                    None => Nil,
+                    None => [],
                     Some(x) => [hint(Kind::left, price(d.node.op), node_shown(names, G, Node::mk(as_place(d.node.op), d.node.args)), x)]
                 }
             }
@@ -213,21 +213,21 @@ namespace Native {
                 }
             }
 
-            fn about(names: List<Text()>, t: Tools(facts()), G: Graph(facts()), s: Stretch) → List<Hint> {
-                for_all(s.did, |d| still_there(names, t.price, G, d) ++ (match Table::get(G.classes, Graph::root(facts(), G, d.n)) {
-                    None => Nil,
+            fn about(names: List<Text>, t: Tools(facts()), G: Graph(facts()), s: Stretch) → List<Hint> {
+                for_all(s.did, λ d => still_there(names, t.price, G, d) ++ (match G.classes.get(Graph::root(facts(), G, d.n)) {
+                    None => [],
                     Some(c) => match one_of(Graph::has_type(facts(), Ty::bit, Some(c)), None, c.first) {
-                        None => Nil,
-                        Some(f) => one_of(is_choice(f), Nil, waiting_for(names, t, G, Node::mk(f.op, Graph::roots(facts(), G, f.args))))
+                        None => [],
+                        Some(f) => one_of(is_choice(f), [], waiting_for(names, t, G, Node::mk(f.op, Graph::roots(facts(), G, f.args))))
                     }
                 }))
             }
 
             // What would have made the code of this routine better, and what is left in it, with the largest gain
             // first. `code` is what the optimizer made.
-            fn help(t: Tools(facts()), names: List<Text()>, f: Routine, code: Code(f.ways, Table::of_list(f.params))) → List<Hint> {
-                let w = worker(facts(), t, steps_deep());
-                let say = Say::mk(|G, s| about(names, t, G, s), |us, _, found, _, to, G, _, inner| Entering::mk(stays(names, t, w.make, found)(us, to, G), Nil, inner.snd), |G, _, _, _, _, _, n, _, _| still_tested(names, G, n), |_, _, _| Nil);
+            fn help(t: Tools(facts()), names: List<Text>, f: Routine, code: Code(f.ways, Table::of_list(f.params))) → List<Hint> {
+                let w := worker(facts(), t, steps_deep);
+                let say := Say::mk(λ G s => about(names, t, G, s), λ us _ found _ to G _ inner => Entering::mk(stays(names, t, w.make, found)(us, to, G), [], inner.snd), λ G _ _ _ _ _ n _ _ => still_tested(names, G, n), λ _ _ _ => []);
                 best_first(worth_a_proof(all_seen(say, t, f, code, planned(f.ways, f.params, code))))
             }
 
@@ -242,9 +242,9 @@ namespace Native {
             }
 
             // The facts that would help, a line for each. `names` are the parameters.
-            fn would_help(rules: Rules(), names: List<Text()>, x: Part) → List<Text()> {
-                let t = usual_tools(rules);
-                those(help(t, names, x.f, last_code(t, x)), |h| Bool::not(is_left(h))).map(with_gain)
+            fn would_help(rules: Rules, names: List<Text>, x: Part) → List<Text> {
+                let t := usual_tools(rules);
+                those(help(t, names, x.f, last_code(t, x)), λ h => is_left(h).not()).map(with_gain)
             }
         }
     }

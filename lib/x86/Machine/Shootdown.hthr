@@ -25,40 +25,40 @@ import x86::Std::Option;
 namespace Machine {
     // The target of `x` drops its early reads and the translations that `x` names, only stale ones if
     // `x` has expired. `rest` is still pending.
-    fn shootdown<Mem>({ n: Nat }, s: Machine<Mem>(n), x: PendingShootdown(n), rest: List<PendingShootdown(n)>) → Machine<Mem>(n) {
-        let c = Table::get(s.processors, x.target);
+    fn shootdown<Mem>({ n: ℕ }, s: Machine<Mem>(n), x: PendingShootdown(n), rest: List<PendingShootdown(n)>) → Machine<Mem>(n) {
+        let c := s.processors.get(x.target);
         {
-            let mmu = if x.expired { Mmu::sweep(Regs::paging(c.regs), c.mmu, x.request) } else { Mmu::change(Regs::paging(c.regs), c.mmu, TlbOp::flush(x.request)) };
-            s with { processors = Table::set(s.processors, x.target, c with { mmu = mmu, readAhead = None }), platform = s.platform with { shootdowns = rest } }
+            let mmu := if x.expired { Mmu::sweep(Regs::paging(c.regs), c.mmu, x.request) } else { Mmu::change(Regs::paging(c.regs), c.mmu, TlbOp::flush(x.request)) };
+            s with { processors = s.processors.set(x.target, c with { mmu = mmu, readAhead = None }), platform = s.platform with { shootdowns = rest } }
         }
     }
 
     // The translations of `x` expire at its target, and the rest of `x` stays pending.
-    fn splitShootdown<Mem>({ n: Nat }, s: Machine<Mem>(n), x: PendingShootdown(n), rest: List<PendingShootdown(n)>) → Machine<Mem>(n) {
-        let c = Table::get(s.processors, x.target);
-        s with { processors = Table::set(s.processors, x.target, c with { mmu = Mmu::expire(Regs::paging(c.regs), c.mmu, x.request) }), platform = s.platform with { shootdowns = Cons(x with { expired = true }, rest) } }
+    fn splitShootdown<Mem>({ n: ℕ }, s: Machine<Mem>(n), x: PendingShootdown(n), rest: List<PendingShootdown(n)>) → Machine<Mem>(n) {
+        let c := s.processors.get(x.target);
+        s with { processors = s.processors.set(x.target, c with { mmu = Mmu::expire(Regs::paging(c.regs), c.mmu, x.request) }), platform = s.platform with { shootdowns = [x with { expired = true }, ..rest] } }
     }
 }
 
 namespace Processor {
     // The processor runs in another context than `x` names, and has nothing left to drop.
-    fn bystander({ n: Nat }, c: Processor, x: PendingShootdown(n)) → Bool { (Option::any(|x'| bne(x', Paging::pcid(Regs::paging(c.regs))), x.request.pcid) || (! Asids::has(Paging::asid(Regs::paging(c.regs)), x.request.asids))) && Mmu::spared(Regs::paging(c.regs), if x.expired { Mmu::stale(c.mmu) } else { c.mmu }, x.request) }
+    fn bystander({ n: ℕ }, c: Processor, x: PendingShootdown(n)) → Bool { (Option::any(λ x' => bne(x', Regs::paging(c.regs).pcid()), x.request.pcid) || (! Asids::has(Regs::paging(c.regs).asid(), x.request.asids))) && Mmu::spared(Regs::paging(c.regs), if x.expired { c.mmu.stale() } else { c.mmu }, x.request) }
 
     // The choice that lets `f` skip a bystander.
-    fn skippedUnder(c: Processor, f: TlbFlush) → Choice { if Asids::has(Paging::asid(Regs::paging(c.regs)), f.asids) && (! Regs::paging(c.regs).inGuest) { Choice::invlpgbSkipsBystander } else { Choice::invlpgbSkipsOtherAsid } }
+    fn skippedUnder(c: Processor, f: TlbFlush) → Choice { if Asids::has(Regs::paging(c.regs).asid(), f.asids) && (! Regs::paging(c.regs).inGuest) { Choice::invlpgbSkipsBystander } else { Choice::invlpgbSkipsOtherAsid } }
 }
 
 namespace Machine {
     // A shootdown has waited long enough for the stores of processor `i`.
-    inductive ShootdownOrdered<Mem>(n: Nat, cfg: Config(n), M: MemorySystem(Fin(n), Mem), s: Machine<Mem>(n), x: PendingShootdown(n), i: Fin(n)) {
+    inductive ShootdownOrdered<Mem>(n: ℕ, cfg: Config(n), M: MemorySystem(Fin(n), Mem), s: Machine<Mem>(n), x: PendingShootdown(n), i: Fin(n)) {
         // Memory could serve a drain. The state after it is not kept.
         drained(m: Mem, served: M(s.mem, (Agent::processor(i), Some(MemEvent::fence(Fence::drain))), m)),
-        skipped(allowed: Profile::allows(cfg.profile, PendingShootdown::passing(x, i)) == true)
+        skipped(allowed: cfg.profile.allows(x.passing(i)))
     }
 
     // What a shootdown does to the code that processor `i` fetched early.
-    inductive ShootdownPrefetch<Mem>(n: Nat, cfg: Config(n), M: MemorySystem(Fin(n), Mem), m: Mem, i: Fin(n)): Mem → Sort {
+    inductive ShootdownPrefetch<Mem>(n: ℕ, cfg: Config(n), M: MemorySystem(Fin(n), Mem), m: Mem, i: Fin(n)): Mem → Sort {
         dropped(t: Mem, served: M(m, (Agent::processor(i), Some(MemEvent::fence(Fence::discardPrefetch))), t)): ShootdownPrefetch(_, cfg, M, m, i, t),
-        kept(allowed: Profile::allows(cfg.profile, Choice::invlpgbKeepsCode) == true): ShootdownPrefetch(_, cfg, M, m, i, m)
+        kept(allowed: cfg.profile.allows(Choice::invlpgbKeepsCode)): ShootdownPrefetch(_, cfg, M, m, i, m)
     }
 }

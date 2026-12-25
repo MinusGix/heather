@@ -39,12 +39,12 @@ namespace PortInstr {
     // OUT
     fn portForms(x: PortInstr) → List<Form> {
         match x {
-            inPort(sz, Some(port)) => Form::op(0xE4, Nil, [GeneralField::portSize(sz), Field::imm8(port)]),
-            inPort(sz, None) => Form::op(0xEC, Nil, [GeneralField::portSize(sz)]),
-            outPort(sz, Some(port)) => Form::op(0xE6, Nil, [GeneralField::portSize(sz), Field::imm8(port)]),
-            outPort(sz, None) => Form::op(0xEE, Nil, [GeneralField::portSize(sz)]),
-            ins(sz, asz, n) => Form::op(0x6C, Nil, [GeneralField::portSize(sz), Field::addressSize(asz), GeneralField::times(n)]),
-            outs(sz, s, asz, n) => Form::op(0x6E, Nil, [GeneralField::portSize(sz), Field::dataSeg(s), Field::addressSize(asz), GeneralField::times(n)])
+            inPort(sz, Some(port)) => Form::op(0xE4, [], [GeneralField::portSize(sz), Field::imm8(port)]),
+            inPort(sz, None) => Form::op(0xEC, [], [GeneralField::portSize(sz)]),
+            outPort(sz, Some(port)) => Form::op(0xE6, [], [GeneralField::portSize(sz), Field::imm8(port)]),
+            outPort(sz, None) => Form::op(0xEE, [], [GeneralField::portSize(sz)]),
+            ins(sz, asz, n) => Form::op(0x6C, [], [GeneralField::portSize(sz), Field::addressSize(asz), GeneralField::times(n)]),
+            outs(sz, s, asz, n) => Form::op(0x6E, [], [GeneralField::portSize(sz), Field::dataSeg(s), Field::addressSize(asz), GeneralField::times(n)])
         }
     }
 }

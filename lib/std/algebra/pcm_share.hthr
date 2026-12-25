@@ -16,7 +16,7 @@ fn Share::Valid(a: Share) → Sort { rLe(a.amount, rone()) }
 
 fn Share::valid(a: Share) → Bool { le_bool(a.amount, rone()) }
 
-theorem Share::valid_sound(a: Share, h: Share::valid(a) = true): Share::Valid(a) { le_of_bool(a.amount, rone(), h) }
+theorem Share::valid_sound(a: Share, h: a.valid()): a.Valid() { le_of_bool(a.amount, rone(), h) }
 
 theorem share_bool_true(b: Bool): (b = false → Empty) → b = true {
     match b {
@@ -25,7 +25,7 @@ theorem share_bool_true(b: Bool): (b = false → Empty) → b = true {
     }
 }
 
-theorem Share::valid_complete(a: Share, h: Share::Valid(a)): Share::valid(a) = true { share_bool_true(Share::valid(a), λ e => not_le_of_bool(a.amount, rone(), e, h)) }
+theorem Share::valid_complete(a: Share, h: a.Valid()): a.valid() { share_bool_true(a.valid(), λ e => not_le_of_bool(a.amount, rone(), e, h)) }
 
 fn Share::none() → Share { Share::mk(rzero(), rle_refl(rzero())) }
 
@@ -33,56 +33,56 @@ fn Share::whole() → Share { Share::mk(rone(), ofNat_nonneg(1)) }
 
 fn Share::half(a: Share) → Share { Share::mk(rmul(a.amount, inv_succ(1)), rmul_nonneg(a.amount, inv_succ(1), a.nonneg, rle_of_lt(rzero(), inv_succ(1), inv_succ_pos(1)))) }
 
-theorem Share::Same::refl(a: Share): Share::Same(a, a) { same_refl(a.amount) }
+theorem Share::Same::refl(a: Share): a.Same(a) { same_refl(a.amount) }
 
-theorem Share::Same::sym(a, b: Share, h: Share::Same(a, b)): Share::Same(b, a) { same_sym(a.amount, b.amount, h) }
+theorem Share::Same::sym(a, b: Share, h: a.Same(b)): b.Same(a) { same_sym(a.amount, b.amount, h) }
 
-theorem Share::Same::trans(a, b, c: Share, h: Share::Same(a, b), k: Share::Same(b, c)): Share::Same(a, c) { same_trans(a.amount, b.amount, c.amount, h, k) }
+theorem Share::Same::trans(a, b, c: Share, h: a.Same(b), k: b.Same(c)): a.Same(c) { same_trans(a.amount, b.amount, c.amount, h, k) }
 
-theorem Share::join_respects(a, x, b, y: Share, h: Share::Same(a, x), k: Share::Same(b, y)): Share::Same(Share::join(a, b), Share::join(x, y)) { radd_respects(a.amount, x.amount, b.amount, y.amount, h, k) }
+theorem Share::join_respects(a, x, b, y: Share, h: a.Same(x), k: b.Same(y)): a.join(b).Same(x.join(y)) { radd_respects(a.amount, x.amount, b.amount, y.amount, h, k) }
 
-theorem Share::join_assoc(a, b, c: Share): Share::Same(Share::join(Share::join(a, b), c), Share::join(a, Share::join(b, c))) { radd_assoc(a.amount, b.amount, c.amount) }
+theorem Share::join_assoc(a, b, c: Share): a.join(b).join(c).Same(a.join(b.join(c))) { radd_assoc(a.amount, b.amount, c.amount) }
 
-theorem Share::join_comm(a, b: Share): Share::Same(Share::join(a, b), Share::join(b, a)) { radd_comm(a.amount, b.amount) }
+theorem Share::join_comm(a, b: Share): a.join(b).Same(b.join(a)) { radd_comm(a.amount, b.amount) }
 
-theorem Share::none_join(a: Share): Share::Same(Share::join(Share::none(), a), a) { rzero_add(a.amount) }
+theorem Share::none_join(a: Share): Share::none().join(a).Same(a) { rzero_add(a.amount) }
 
-theorem Share::join_none(a: Share): Share::Same(Share::join(a, Share::none()), a) { radd_zero(a.amount) }
+theorem Share::join_none(a: Share): a.join(Share::none()).Same(a) { radd_zero(a.amount) }
 
-theorem Share::valid_none(): Share::Valid(Share::none()) { ofNat_nonneg(1) }
+theorem Share::valid_none(): Share::none().Valid() { ofNat_nonneg(1) }
 
-theorem Share::valid_left(a, b: Share, h: Share::Valid(Share::join(a, b))): Share::Valid(a) { rle_trans(a.amount, radd(a.amount, b.amount), rone(), le_add_nonneg(a.amount, b.amount, b.nonneg), h) }
+theorem Share::valid_left(a, b: Share, h: a.join(b).Valid()): a.Valid() { rle_trans(a.amount, radd(a.amount, b.amount), rone(), le_add_nonneg(a.amount, b.amount, b.nonneg), h) }
 
-theorem Share::valid_respects(a, b: Share, e: Share::Same(a, b), h: Share::Valid(a)): Share::Valid(b) { rle_trans(b.amount, a.amount, rone(), le_of_same(b.amount, a.amount, Share::Same::sym(a, b, e)), h) }
+theorem Share::valid_respects(a, b: Share, e: a.Same(b), h: a.Valid()): b.Valid() { rle_trans(b.amount, a.amount, rone(), le_of_same(b.amount, a.amount, Share::Same::sym(a, b, e)), h) }
 
-inst fn Share::pcm() → Pcm<Share>(Share::Same, Share::join, Share::Valid) { Pcm::mk(CommMonoidRel::mk(MonoidRel::mk(Share::Same::refl, Share::Same::sym, Share::Same::trans, Share::join_respects, Share::join_assoc, Share::none(), Share::none_join, Share::join_none), Share::join_comm), Share::valid_none(), Share::valid_left, Share::valid_respects) }
+inst fn Share::pcm() → Pcm<Share>(Share::Same, Share::join, Share::Valid) { Pcm::mk(CommMonoidRel::mk(MonoidRel::mk(Share::Same::refl, Share::Same::sym, Share::Same::trans, Share::join_respects, Share::join_assoc, Share::none(), Share::none_join, Share::join_none), Share::join_comm), Share::valid_none, Share::valid_left, Share::valid_respects) }
 
-theorem Share::halves(a: Share): Share::Same(Share::join(Share::half(a), Share::half(a)), a) {
+theorem Share::halves(a: Share): a.half().join(a.half()).Same(a) {
     let x := a.amount;
     let h := inv_succ(1);
     same_trans(radd(rmul(x, h), rmul(x, h)), rmul(x, radd(h, h)), x, same_sym(rmul(x, radd(h, h)), radd(rmul(x, h), rmul(x, h)), rmul_add_distr(x, h, h)), same_trans(rmul(x, radd(h, h)), rmul(x, rone()), x, rmul_respects(x, x, radd(h, h), rone(), same_refl(x), Refl()), rmul_one(x)))
 }
 
-theorem Share::whole_of_halves(): Share::Same(Share::join(Share::half(Share::whole()), Share::half(Share::whole())), Share::whole()) { Share::halves(Share::whole()) }
+theorem Share::whole_of_halves(): Share::whole().half().join(Share::whole().half()).Same(Share::whole()) { Share::halves(Share::whole()) }
 
 fn Share::take(a: Share, r: Rat, low: NonNeg(r)) → Share { Share::mk(r, low) }
 
 fn Share::rest(a: Share, r: Rat, high: rLe(r, a.amount)) → Share { Share::mk(rsub(a.amount, r), sub_nonneg(a.amount, r, high)) }
 
-theorem Share::take_rest(a: Share, r: Rat, low: NonNeg(r), high: rLe(r, a.amount)): Share::Same(Share::join(Share::take(a, r, low), Share::rest(a, r, high)), a) { add_sub_self(r, a.amount) }
+theorem Share::take_rest(a: Share, r: Rat, low: NonNeg(r), high: rLe(r, a.amount)): a.take(r, low).join(a.rest(r, high)).Same(a) { add_sub_self(r, a.amount) }
 
-theorem Share::half_valid(a: Share, h: Share::Valid(a)): Share::Valid(Share::join(Share::half(a), Share::half(a))) {
-    let b := Share::join(Share::half(a), Share::half(a));
+theorem Share::half_valid(a: Share, h: a.Valid()): a.half().join(a.half()).Valid() {
+    let b := a.half().join(a.half());
     Share::valid_respects(a, b, Share::Same::sym(b, a, Share::halves(a)), h)
 }
 
-theorem Share::whole_exclusive(b: Share, h: Share::Valid(Share::join(Share::whole(), b))): Share::Same(b, Share::none()) {
+theorem Share::whole_exclusive(b: Share, h: Share::whole().join(b).Valid()): b.Same(Share::none()) {
     let x := b.amount;
     let one := rone();
     let z := rzero();
     le_antisymm(x, z, add_le_cancel_r(x, z, one, rle_trans(radd(x, one), radd(one, x), radd(z, one), le_of_same(radd(x, one), radd(one, x), radd_comm(x, one)), rle_trans(radd(one, x), one, radd(z, one), h, le_of_same(one, radd(z, one), same_sym(radd(z, one), one, rzero_add(one)))))), b.nonneg)
 }
 
-theorem Share::whole_meets_share(b: Share, pos: Positive(b.amount)): Share::Valid(Share::join(Share::whole(), b)) → Empty { λ h => not_le_of_lt(rzero(), b.amount, pos, le_of_same(b.amount, rzero(), Share::whole_exclusive(b, h))) }
+theorem Share::whole_meets_share(b: Share, pos: Positive(b.amount)): Share::whole().join(b).Valid() → Empty { λ h => not_le_of_lt(rzero(), b.amount, pos, le_of_same(b.amount, rzero(), Share::whole_exclusive(b, h))) }
 
-theorem Share::shares_compose(a, b: Share, total: rLe(radd(a.amount, b.amount), rone())): Share::Valid(Share::join(a, b)) { total }
+theorem Share::shares_compose(a, b: Share, total: rLe(radd(a.amount, b.amount), rone())): a.join(b).Valid() { total }

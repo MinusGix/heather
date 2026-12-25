@@ -31,7 +31,7 @@ inductive Chip {
 }
 
 namespace Chip {
-    fn position(x: Chip) → Nat {
+    fn position(x: Chip) → ℕ {
         match x {
             skylake => 0,
             cascadeLake => 1,
@@ -49,7 +49,7 @@ namespace Chip {
 }
 
 instance DecidableEq<Chip> {
-    beq := |a, b| beq(Chip::position(a), Chip::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace Vendor {
@@ -62,7 +62,7 @@ namespace Vendor {
 }
 
 namespace Chip {
-    fn isIntel(c: Chip) → Bool { List::contains(Vendor::chips(Vendor::intel), c) }
+    fn isIntel(c: Chip) → Bool { Vendor::intel.chips().contains(c) }
 }
 
 namespace Vendor {
@@ -95,5 +95,5 @@ namespace Chip {
 
     // The signature fits the family, as do those of other products with the same model. Steppings
     // matter only for Skylake (up to 4) and Cascade Lake (5 to 7).
-    fn includes(c: Chip, reported: Bits(32)) → Bool { beq(reported >> 4, signature(c) >> 4) && (bne(c, Chip::skylake) || ble(Bits::field(reported, 0, 4), 4)) && (bne(c, Chip::cascadeLake) || List::contains([5, 6, 7], Bits::field(reported, 0, 4))) }
+    fn includes(c: Chip, reported: Bits(32)) → Bool { beq(reported >> 4, c.signature() >> 4) && (bne(c, Chip::skylake) || ble(reported.field(0, 4), 4)) && (bne(c, Chip::cascadeLake) || [5, 6, 7].contains(reported.field(0, 4))) }
 }

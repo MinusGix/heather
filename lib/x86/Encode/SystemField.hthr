@@ -16,7 +16,7 @@ import x86::Syntax::Operand;
 import x86::Syntax::X87Instr;
 
 namespace SystemField {
-    fn stackPos(i: StackPos) → Operands { Field::inRm(RegField::plain(Bits::toNat(i.depth))) }
+    fn stackPos(i: StackPos) → Operands { Field::inRm(RegField::plain(i.depth.toNat())) }
 
     fn x87Opcode(bits: Bits(11)) → Operands { Operands::blank with { recorded = Some(bits) } }
 
@@ -45,7 +45,7 @@ namespace SystemField {
         }
     }
 
-    fn debugReg(n: Bits(3)) → Operands { Field::inReg(RegField::plain(Bits::toNat(n))) }
+    fn debugReg(n: Bits(3)) → Operands { Field::inReg(RegField::plain(n.toNat())) }
 
     fn modeSize(x: Size32Up) → Operands {
         match x {

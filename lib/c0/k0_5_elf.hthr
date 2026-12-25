@@ -2,96 +2,96 @@ import k0_5_conv_sound;
 
 // Bytes represented by their natural values. The two 24-bit sizes share
 // the same little-endian triple. Inline the fixed ELF64 header slices.
-fn k0_5_bss_phdrPart48 → List<Nat> { [0, 16, 0, 0, 0, 0, 0, 0] }
+fn k0_5_bss_phdrPart48 → List<ℕ> { [0, 16, 0, 0, 0, 0, 0, 0] }
 
-fn k0_5_bss_phdrPart32 → List<Nat> { Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(128, Cons(0, Cons(0, Cons(0, Cons(0, k0_5_bss_phdrPart48)))))))))))))))) }
+fn k0_5_bss_phdrPart32 → List<ℕ> { [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 0, ..k0_5_bss_phdrPart48] }
 
-fn k0_5_bss_phdrPart16 → List<Nat> { Cons(0, Cons(0, Cons(80, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(80, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, k0_5_bss_phdrPart32)))))))))))))))) }
+fn k0_5_bss_phdrPart16 → List<ℕ> { [0, 0, 80, 0, 0, 0, 0, 0, 0, 0, 80, 0, 0, 0, 0, 0, ..k0_5_bss_phdrPart32] }
 
-fn k0_5_bss_phdr → List<Nat> { Cons(1, Cons(0, Cons(0, Cons(0, Cons(6, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, k0_5_bss_phdrPart16)))))))))))))))) }
+fn k0_5_bss_phdr → List<ℕ> { [1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ..k0_5_bss_phdrPart16] }
 
-fn k0_5_elf_headerPart160(b0, b1, b2: Nat) → List<Nat> { Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(16, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, k0_5_bss_phdr)))))))))))))))) }
+fn k0_5_elf_headerPart160(b0, b1, b2: ℕ) → List<ℕ> { [0, 0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, ..k0_5_bss_phdr] }
 
-fn k0_5_elf_headerPart144(b0, b1, b2: Nat) → List<Nat> { Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, k0_5_elf_headerPart160(b0, b1, b2))))))))))))))))) }
+fn k0_5_elf_headerPart144(b0, b1, b2: ℕ) → List<ℕ> { [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ..k0_5_elf_headerPart160(b0, b1, b2)] }
 
-fn k0_5_elf_headerPart128(b0, b1, b2: Nat) → List<Nat> { Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, k0_5_elf_headerPart144(b0, b1, b2))))))))))))))))) }
+fn k0_5_elf_headerPart128(b0, b1, b2: ℕ) → List<ℕ> { [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ..k0_5_elf_headerPart144(b0, b1, b2)] }
 
-fn k0_5_elf_headerPart112(b0, b1, b2: Nat) → List<Nat> { Cons(0, Cons(16, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(81, Cons(229, Cons(116, Cons(100, Cons(6, Cons(0, Cons(0, Cons(0, k0_5_elf_headerPart128(b0, b1, b2))))))))))))))))) }
+fn k0_5_elf_headerPart112(b0, b1, b2: ℕ) → List<ℕ> { [0, 16, 0, 0, 0, 0, 0, 0, 81, 229, 116, 100, 6, 0, 0, 0, ..k0_5_elf_headerPart128(b0, b1, b2)] }
 
-fn k0_5_elf_headerPart96(b0, b1, b2: Nat) → List<Nat> { Cons(b0, Cons(b1, Cons(b2, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(b0, Cons(b1, Cons(b2, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, k0_5_elf_headerPart112(b0, b1, b2))))))))))))))))) }
+fn k0_5_elf_headerPart96(b0, b1, b2: ℕ) → List<ℕ> { [b0, b1, b2, 0, 0, 0, 0, 0, b0, b1, b2, 0, 0, 0, 0, 0, ..k0_5_elf_headerPart112(b0, b1, b2)] }
 
-fn k0_5_elf_headerPart80(b0, b1, b2: Nat) → List<Nat> { Cons(0, Cons(0, Cons(64, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(64, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, k0_5_elf_headerPart96(b0, b1, b2))))))))))))))))) }
+fn k0_5_elf_headerPart80(b0, b1, b2: ℕ) → List<ℕ> { [0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0, 0, 0, ..k0_5_elf_headerPart96(b0, b1, b2)] }
 
-fn k0_5_elf_headerPart64(b0, b1, b2: Nat) → List<Nat> { Cons(1, Cons(0, Cons(0, Cons(0, Cons(5, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, k0_5_elf_headerPart80(b0, b1, b2))))))))))))))))) }
+fn k0_5_elf_headerPart64(b0, b1, b2: ℕ) → List<ℕ> { [1, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ..k0_5_elf_headerPart80(b0, b1, b2)] }
 
-fn k0_5_elf_headerPart48(b0, b1, b2: Nat) → List<Nat> { Cons(0, Cons(0, Cons(0, Cons(0, Cons(64, Cons(0, Cons(56, Cons(0, Cons(3, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, k0_5_elf_headerPart64(b0, b1, b2))))))))))))))))) }
+fn k0_5_elf_headerPart48(b0, b1, b2: ℕ) → List<ℕ> { [0, 0, 0, 0, 64, 0, 56, 0, 3, 0, 0, 0, 0, 0, 0, 0, ..k0_5_elf_headerPart64(b0, b1, b2)] }
 
-fn k0_5_elf_headerPart32(b0, b1, b2: Nat) → List<Nat> { Cons(64, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, k0_5_elf_headerPart48(b0, b1, b2))))))))))))))))) }
+fn k0_5_elf_headerPart32(b0, b1, b2: ℕ) → List<ℕ> { [64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ..k0_5_elf_headerPart48(b0, b1, b2)] }
 
-fn k0_5_elf_headerPart16(b0, b1, b2: Nat) → List<Nat> { Cons(2, Cons(0, Cons(62, Cons(0, Cons(1, Cons(0, Cons(0, Cons(0, Cons(232, Cons(0, Cons(64, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, k0_5_elf_headerPart32(b0, b1, b2))))))))))))))))) }
+fn k0_5_elf_headerPart16(b0, b1, b2: ℕ) → List<ℕ> { [2, 0, 62, 0, 1, 0, 0, 0, 232, 0, 64, 0, 0, 0, 0, 0, ..k0_5_elf_headerPart32(b0, b1, b2)] }
 
-fn k0_5_elf_header(b0, b1, b2: Nat) → List<Nat> { Cons(127, Cons(69, Cons(76, Cons(70, Cons(2, Cons(1, Cons(1, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, k0_5_elf_headerPart16(b0, b1, b2))))))))))))))))) }
+fn k0_5_elf_header(b0, b1, b2: ℕ) → List<ℕ> { [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, ..k0_5_elf_headerPart16(b0, b1, b2)] }
 
-theorem k0_5_elf_header_len(a, b, c: Nat): len(k0_5_elf_header(a, b, c)) == 232 { Refl() }
+theorem k0_5_elf_header_len(a, b, c: ℕ): len(k0_5_elf_header(a, b, c)) = 232 { Refl() }
 
-fn k0_5_elf_bytes(a, b, c: Nat, code: List<Nat>) → List<Nat> { append<Nat>(k0_5_elf_header(a, b, c), code) }
+fn k0_5_elf_bytes(a, b, c: ℕ, code: List<ℕ>) → List<ℕ> { append<ℕ>(k0_5_elf_header(a, b, c), code) }
 
-fn elfDrop(n: Nat, xs: List<Nat>) → List<Nat> {
+fn elfDrop(n: ℕ, xs: List<ℕ>) → List<ℕ> {
     match n generalizing (xs) {
-        Zero => xs,
-        Succ(k) with (ih) => match xs {
-            Nil => Nil,
-            Cons(x, rest) => ih(rest)
+        0 => xs,
+        k + 1 with (ih) => match xs {
+            [] => [],
+            [x, ..rest] => ih(rest)
         },
     }
 }
 
-theorem k0_5_elf_entry_bytes(a, b, c: Nat, code: List<Nat>): elfDrop(232, k0_5_elf_bytes(a, b, c, code)) == code { Refl() }
+theorem k0_5_elf_entry_bytes(a, b, c: ℕ, code: List<ℕ>): elfDrop(232, k0_5_elf_bytes(a, b, c, code)) = code { Refl() }
 
-fn elfPow(n: Nat) → Nat {
+fn elfPow(n: ℕ) → ℕ {
     match n {
-        Zero => 1,
-        Succ(k) with (ih) => ih + ih
+        0 => 1,
+        k + 1 with (ih) => ih + ih
     }
 }
 
-fn elf_p12 → Nat { elfPow(12) }
+fn elf_p12 → ℕ { elfPow(12) }
 
-fn elf_p20 → Nat { elfPow(20) }
+fn elf_p20 → ℕ { elfPow(20) }
 
-fn elf_hdr → Nat { 5 * elf_p20 }
+fn elf_hdr → ℕ { 5 * elf_p20 }
 
-fn elf_arena → Nat { 5 * elf_p20 + 40 }
+fn elf_arena → ℕ { 5 * elf_p20 + 40 }
 
-fn elf_stdin → Nat { 1280 * elf_p20 }
+fn elf_stdin → ℕ { 1280 * elf_p20 }
 
-fn elf_stdin_cap → Nat { 128 * elf_p20 }
+fn elf_stdin_cap → ℕ { 128 * elf_p20 }
 
-fn elf_ctx → Nat { 1408 * elf_p20 }
+fn elf_ctx → ℕ { 1408 * elf_p20 }
 
-fn elf_summary → Nat { 1408 * elf_p20 + 256 }
+fn elf_summary → ℕ { 1408 * elf_p20 + 256 }
 
-fn elf_meta → Nat { 1408 * elf_p20 + 384 }
+fn elf_meta → ℕ { 1408 * elf_p20 + 384 }
 
-fn elf_lctx → Nat { 1408 * elf_p20 + elf_p12 }
+fn elf_lctx → ℕ { 1408 * elf_p20 + elf_p12 }
 
-fn elf_decl_bodies → Nat { 1408 * elf_p20 + 32 * elf_p12 }
+fn elf_decl_bodies → ℕ { 1408 * elf_p20 + 32 * elf_p12 }
 
-fn elf_decl_tys → Nat { 1408 * elf_p20 + 160 * elf_p12 }
+fn elf_decl_tys → ℕ { 1408 * elf_p20 + 160 * elf_p12 }
 
-fn elf_decls_in → Nat { 1408 * elf_p20 + 288 * elf_p12 }
+fn elf_decls_in → ℕ { 1408 * elf_p20 + 288 * elf_p12 }
 
-fn elf_visited → Nat { 1411 * elf_p20 }
+fn elf_visited → ℕ { 1411 * elf_p20 }
 
-fn elf_work → Nat { 1572 * elf_p20 }
+fn elf_work → ℕ { 1572 * elf_p20 }
 
-fn elf_arena_cap → Nat { (200 * 100) * 1000 }
+fn elf_arena_cap → ℕ { (200 * 100) * 1000 }
 
-fn elf_decl_cap → Nat { 16 * elf_p12 }
+fn elf_decl_cap → ℕ { 16 * elf_p12 }
 
-fn elf_work_cap → Nat { 1400 * 1000 }
+fn elf_work_cap → ℕ { 1400 * 1000 }
 
-fn elf_fuel → Nat { (200 * 1000) * 1000 }
+fn elf_fuel → ℕ { (200 * 1000) * 1000 }
 
 // Symbolic instructions retain register and operand order before encoding.
 inductive ElfReg {
@@ -118,16 +118,16 @@ inductive ElfOp {
     MoveReg(dst: ElfReg, src: ElfReg),
     TestReg(a: ElfReg, b: ElfReg),
     RegBin(op: BinOp, dst: ElfReg, src: ElfReg),
-    ShrImm(r: ElfReg, n: Nat),
-    Branch(c: ElfCond, label: Nat),
-    Goto(label: Nat),
-    InvokeFn(label: Nat),
-    ElfLabel(label: Nat),
+    ShrImm(r: ElfReg, n: ℕ),
+    Branch(c: ElfCond, label: ℕ),
+    Goto(label: ℕ),
+    InvokeFn(label: ℕ),
+    ElfLabel(label: ℕ),
     Syscall,
-    MovImm(r: ElfReg, n: Nat),
+    MovImm(r: ElfReg, n: ℕ),
     Read64(dst: ElfReg, base: ElfReg),
     Write64(base: ElfReg, src: ElfReg),
-    ShlImm(r: ElfReg, n: Nat),
+    ShlImm(r: ElfReg, n: ℕ),
 }
 
 inductive ElfProg {
@@ -135,242 +135,242 @@ inductive ElfProg {
     ElfThen(p: ElfProg, i: ElfOp)
 }
 
-fn store_imm64_at(p: ElfProg, addr, val: Nat) → ElfProg { ElfThen(ElfThen(ElfThen(p, MovImm(E8, addr)), MovImm(E9, val)), Write64(E8, E9)) }
+fn store_imm64_at(p: ElfProg, addr, val: ℕ) → ElfProg { ElfThen(ElfThen(ElfThen(p, MovImm(E8, addr)), MovImm(E9, val)), Write64(E8, E9)) }
 
-fn copy_qword_at(p: ElfProg, src, dst: Nat) → ElfProg {
-    let q = ElfThen(ElfThen(p, MovImm(E14, src)), Read64(E9, E14));
+fn copy_qword_at(p: ElfProg, src, dst: ℕ) → ElfProg {
+    let q := ElfThen(ElfThen(p, MovImm(E14, src)), Read64(E9, E14));
     ElfThen(ElfThen(q, MovImm(E8, dst)), Write64(E8, E9))
 }
 
 fn initPrefix(p: ElfProg) → ElfProg {
     // Initializes 20-word `ctx` at elf_ctx from 40-byte header at 0x500000.
-    let c0 = store_imm64_at(p, elf_ctx, elf_arena);
-    let c1 = copy_qword_at(c0, elf_hdr, elf_ctx + 8 * 1);
-    let c2 = store_imm64_at(c1, elf_ctx + 8 * 2, elf_arena_cap);
-    let c3 = store_imm64_at(c2, elf_ctx + 8 * 3, elf_decl_bodies);
-    let c4 = store_imm64_at(c3, elf_ctx + 8 * 4, 0);
-    let c5 = store_imm64_at(c4, elf_ctx + 8 * 5, elf_work);
-    let c6 = store_imm64_at(c5, elf_ctx + 8 * 6, elf_work_cap);
-    let c7 = store_imm64_at(c6, elf_ctx + 8 * 7, 0);
-    let c8 = copy_qword_at(c7, elf_hdr + 8 * 3, elf_ctx + 8 * 8);
+    let c0 := store_imm64_at(p, elf_ctx, elf_arena);
+    let c1 := copy_qword_at(c0, elf_hdr, elf_ctx + 8 * 1);
+    let c2 := store_imm64_at(c1, elf_ctx + 8 * 2, elf_arena_cap);
+    let c3 := store_imm64_at(c2, elf_ctx + 8 * 3, elf_decl_bodies);
+    let c4 := store_imm64_at(c3, elf_ctx + 8 * 4, 0);
+    let c5 := store_imm64_at(c4, elf_ctx + 8 * 5, elf_work);
+    let c6 := store_imm64_at(c5, elf_ctx + 8 * 6, elf_work_cap);
+    let c7 := store_imm64_at(c6, elf_ctx + 8 * 7, 0);
+    let c8 := copy_qword_at(c7, elf_hdr + 8 * 3, elf_ctx + 8 * 8);
     c8
 }
 
 fn initTables(p: ElfProg) → ElfProg {
-    let c8 = initPrefix(p);
-    let c9 = store_imm64_at(c8, elf_ctx + 8 * 9, 0);
-    let c10 = store_imm64_at(c9, elf_ctx + 8 * 10, 1024);
-    let c11 = store_imm64_at(c10, elf_ctx + 8 * 11, elf_decl_tys);
-    let c12 = store_imm64_at(c11, elf_ctx + 8 * 12, elf_lctx);
-    let c13 = store_imm64_at(c12, elf_ctx + 8 * 13, 0);
-    let c14 = store_imm64_at(c13, elf_ctx + 8 * 14, elf_decls_in);
-    let c15 = copy_qword_at(c14, elf_hdr + 8 * 2, elf_ctx + 8 * 15);
-    let c16 = store_imm64_at(c15, elf_ctx + 8 * 16, elf_visited);
-    let c17 = store_imm64_at(c16, elf_ctx + 8 * 17, elf_summary);
+    let c8 := initPrefix(p);
+    let c9 := store_imm64_at(c8, elf_ctx + 8 * 9, 0);
+    let c10 := store_imm64_at(c9, elf_ctx + 8 * 10, 1024);
+    let c11 := store_imm64_at(c10, elf_ctx + 8 * 11, elf_decl_tys);
+    let c12 := store_imm64_at(c11, elf_ctx + 8 * 12, elf_lctx);
+    let c13 := store_imm64_at(c12, elf_ctx + 8 * 13, 0);
+    let c14 := store_imm64_at(c13, elf_ctx + 8 * 14, elf_decls_in);
+    let c15 := copy_qword_at(c14, elf_hdr + 8 * 2, elf_ctx + 8 * 15);
+    let c16 := store_imm64_at(c15, elf_ctx + 8 * 16, elf_visited);
+    let c17 := store_imm64_at(c16, elf_ctx + 8 * 17, elf_summary);
     c17
 }
 
 fn k0_5_init_ctx(p: ElfProg) → ElfProg {
-    let c17 = initTables(p);
-    let a = ElfThen(c17, MovImm(E14, elf_hdr + 8 * 3));
-    let b = ElfThen(a, Read64(E9, E14));
-    let c = ElfThen(ElfThen(b, ShlImm(E9, 6)), MovImm(E8, elf_ctx + 8 * 18));
+    let c17 := initTables(p);
+    let a := ElfThen(c17, MovImm(E14, elf_hdr + 8 * 3));
+    let b := ElfThen(a, Read64(E9, E14));
+    let c := ElfThen(ElfThen(b, ShlImm(E9, 6)), MovImm(E8, elf_ctx + 8 * 18));
     store_imm64_at(ElfThen(c, Write64(E8, E9)), elf_ctx + 8 * 19, 0)
 }
 
-fn k0_5_elf_header_nats(code_len: Nat) → List<Nat> {
-    let a = splitByte(232 + code_len);
-    let b = splitByte(a.high);
-    let c = splitByte(b.high);
+fn k0_5_elf_header_nats(code_len: ℕ) → List<ℕ> {
+    let a := splitByte(232 + code_len);
+    let b := splitByte(a.high);
+    let c := splitByte(b.high);
     k0_5_elf_header(a.low, b.low, c.low)
 }
 
 fn elfRead → ElfProg {
-    let p0 = ElfThen(ElfThen(ElfStart, MovImm(E12, elf_stdin)), MovImm(E13, elf_stdin_cap));
-    let p1 = ElfThen(ElfThen(p0, ElfLabel(1)), TestReg(E13, E13));
-    let p2 = ElfThen(p1, Branch(EqualFlag, 2));
-    let p3 = ElfThen(ElfThen(ElfThen(ElfThen(p2, MovImm(AX, 0)), MovImm(DI, 0)), MoveReg(SI, E12)), MoveReg(DX, E13));
-    let p4 = ElfThen(p3, Syscall);
-    let p5 = ElfThen(p4, TestReg(AX, AX));
-    let p6 = ElfThen(p5, Branch(EqualFlag, 2));
-    let p7 = ElfThen(ElfThen(ElfThen(p6, MoveReg(CX, AX)), ShrImm(CX, 63)), TestReg(CX, CX));
-    let p8 = ElfThen(p7, Branch(NotEqualFlag, 5));
-    let p9 = ElfThen(ElfThen(p8, RegBin(OpAdd, E12, AX)), RegBin(OpSub, E13, AX));
-    let p10 = ElfThen(p9, Goto(1));
+    let p0 := ElfThen(ElfThen(ElfStart, MovImm(E12, elf_stdin)), MovImm(E13, elf_stdin_cap));
+    let p1 := ElfThen(ElfThen(p0, ElfLabel(1)), TestReg(E13, E13));
+    let p2 := ElfThen(p1, Branch(EqualFlag, 2));
+    let p3 := ElfThen(ElfThen(ElfThen(ElfThen(p2, MovImm(AX, 0)), MovImm(DI, 0)), MoveReg(SI, E12)), MoveReg(DX, E13));
+    let p4 := ElfThen(p3, Syscall);
+    let p5 := ElfThen(p4, TestReg(AX, AX));
+    let p6 := ElfThen(p5, Branch(EqualFlag, 2));
+    let p7 := ElfThen(ElfThen(ElfThen(p6, MoveReg(CX, AX)), ShrImm(CX, 63)), TestReg(CX, CX));
+    let p8 := ElfThen(p7, Branch(NotEqualFlag, 5));
+    let p9 := ElfThen(ElfThen(p8, RegBin(OpAdd, E12, AX)), RegBin(OpSub, E13, AX));
+    let p10 := ElfThen(p9, Goto(1));
     p10
 }
 
 fn elfDetect → ElfProg {
-    let p10 = elfRead;
-    let t0 = ElfThen(ElfThen(ElfThen(ElfThen(p10, ElfLabel(2)), MovImm(E12, elf_stdin_cap)), RegBin(OpSub, E12, E13)), MovImm(E14, elf_stdin));
-    let t1 = ElfThen(t0, Read64(AX, E14));
-    let t2 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(t1, MovImm(CX, 4294967295)), RegBin(OpAnd, AX, CX)), MovImm(CX, 824193131)), RegBin(OpSub, AX, CX)), TestReg(AX, AX));
-    let t3 = ElfThen(t2, Branch(EqualFlag, 90));
+    let p10 := elfRead;
+    let t0 := ElfThen(ElfThen(ElfThen(ElfThen(p10, ElfLabel(2)), MovImm(E12, elf_stdin_cap)), RegBin(OpSub, E12, E13)), MovImm(E14, elf_stdin));
+    let t1 := ElfThen(t0, Read64(AX, E14));
+    let t2 := ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(t1, MovImm(CX, 4294967295)), RegBin(OpAnd, AX, CX)), MovImm(CX, 824193131)), RegBin(OpSub, AX, CX)), TestReg(AX, AX));
+    let t3 := ElfThen(t2, Branch(EqualFlag, 90));
     t3
 }
 
 fn elfCopy → ElfProg {
-    let t3 = elfDetect;
-    let b0 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(t3, MoveReg(CX, E12)), MovImm(DX, 7)), RegBin(OpAdd, CX, DX)), ShrImm(CX, 3)), MovImm(SI, elf_stdin)), MovImm(DI, elf_hdr));
-    let b1 = ElfThen(ElfThen(b0, ElfLabel(92)), TestReg(CX, CX));
-    let b2 = ElfThen(b1, Branch(EqualFlag, 91));
-    let b3 = ElfThen(b2, Read64(E9, SI));
-    let b4 = ElfThen(b3, Write64(DI, E9));
-    let b5 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(b4, MovImm(DX, 8)), RegBin(OpAdd, SI, DX)), RegBin(OpAdd, DI, DX)), MovImm(DX, 1)), RegBin(OpSub, CX, DX));
-    let b6 = ElfThen(b5, Goto(92));
+    let t3 := elfDetect;
+    let b0 := ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(t3, MoveReg(CX, E12)), MovImm(DX, 7)), RegBin(OpAdd, CX, DX)), ShrImm(CX, 3)), MovImm(SI, elf_stdin)), MovImm(DI, elf_hdr));
+    let b1 := ElfThen(ElfThen(b0, ElfLabel(92)), TestReg(CX, CX));
+    let b2 := ElfThen(b1, Branch(EqualFlag, 91));
+    let b3 := ElfThen(b2, Read64(E9, SI));
+    let b4 := ElfThen(b3, Write64(DI, E9));
+    let b5 := ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(b4, MovImm(DX, 8)), RegBin(OpAdd, SI, DX)), RegBin(OpAdd, DI, DX)), MovImm(DX, 1)), RegBin(OpSub, CX, DX));
+    let b6 := ElfThen(b5, Goto(92));
     b6
 }
 
 fn elfParse → ElfProg {
-    let b6 = elfCopy;
-    let k0 = ElfThen(b6, ElfLabel(90));
-    let k1 = store_imm64_at(k0, elf_meta, elf_arena_cap);
-    let k2 = store_imm64_at(k1, elf_meta + 8 * 1, elf_decls_in);
-    let k3 = store_imm64_at(k2, elf_meta + 8 * 2, elf_decl_cap);
-    let k4 = store_imm64_at(k3, elf_meta + 8 * 3, 0);
-    let k5 = store_imm64_at(k4, elf_meta + 8 * 4, 0);
-    let k6 = store_imm64_at(k5, elf_meta + 8 * 5, 0);
-    let k7 = ElfThen(ElfThen(ElfThen(ElfThen(k6, MovImm(DI, elf_stdin)), MoveReg(SI, E12)), MovImm(DX, elf_arena)), MovImm(CX, elf_meta));
-    let k8 = ElfThen(k7, InvokeFn(101));
-    let k9 = ElfThen(k8, TestReg(AX, AX));
-    let k10 = ElfThen(k9, Branch(EqualFlag, 93));
-    let k11 = ElfThen(ElfThen(k10, MovImm(CX, 30)), RegBin(OpAdd, AX, CX));
-    let k12 = ElfThen(k11, Goto(3));
+    let b6 := elfCopy;
+    let k0 := ElfThen(b6, ElfLabel(90));
+    let k1 := store_imm64_at(k0, elf_meta, elf_arena_cap);
+    let k2 := store_imm64_at(k1, elf_meta + 8 * 1, elf_decls_in);
+    let k3 := store_imm64_at(k2, elf_meta + 8 * 2, elf_decl_cap);
+    let k4 := store_imm64_at(k3, elf_meta + 8 * 3, 0);
+    let k5 := store_imm64_at(k4, elf_meta + 8 * 4, 0);
+    let k6 := store_imm64_at(k5, elf_meta + 8 * 5, 0);
+    let k7 := ElfThen(ElfThen(ElfThen(ElfThen(k6, MovImm(DI, elf_stdin)), MoveReg(SI, E12)), MovImm(DX, elf_arena)), MovImm(CX, elf_meta));
+    let k8 := ElfThen(k7, InvokeFn(101));
+    let k9 := ElfThen(k8, TestReg(AX, AX));
+    let k10 := ElfThen(k9, Branch(EqualFlag, 93));
+    let k11 := ElfThen(ElfThen(k10, MovImm(CX, 30)), RegBin(OpAdd, AX, CX));
+    let k12 := ElfThen(k11, Goto(3));
     k12
 }
 
 fn elfMetadata → ElfProg {
-    let k12 = elfParse;
-    let k13 = ElfThen(k12, ElfLabel(93));
-    let k14 = copy_qword_at(k13, elf_meta + 8 * 3, elf_hdr);
-    let k15 = store_imm64_at(k14, elf_hdr + 8 * 1, 4096);
-    let k16 = copy_qword_at(k15, elf_meta + 8 * 4, elf_hdr + 8 * 2);
-    let k17 = store_imm64_at(k16, elf_hdr + 8 * 3, elf_fuel);
-    let k18 = store_imm64_at(k17, elf_hdr + 8 * 4, 4);
+    let k12 := elfParse;
+    let k13 := ElfThen(k12, ElfLabel(93));
+    let k14 := copy_qword_at(k13, elf_meta + 8 * 3, elf_hdr);
+    let k15 := store_imm64_at(k14, elf_hdr + 8 * 1, 4096);
+    let k16 := copy_qword_at(k15, elf_meta + 8 * 4, elf_hdr + 8 * 2);
+    let k17 := store_imm64_at(k16, elf_hdr + 8 * 3, elf_fuel);
+    let k18 := store_imm64_at(k17, elf_hdr + 8 * 4, 4);
     k18
 }
 
 fn elfValidate → ElfProg {
-    let k18 = elfMetadata;
-    let p11 = ElfThen(ElfThen(k18, ElfLabel(91)), MovImm(E14, elf_hdr));
-    let p12 = ElfThen(p11, Read64(SI, E14));
-    let p13 = ElfThen(p12, MovImm(E15, elf_hdr + 8 * 1));
-    let p14 = ElfThen(p13, Read64(DX, E15));
-    let p15 = ElfThen(p14, MovImm(DI, elf_arena));
-    let p16 = ElfThen(p15, InvokeFn(100));
-    let p17 = ElfThen(p16, TestReg(AX, AX));
-    let p18 = ElfThen(p17, Branch(NotEqualFlag, 3));
+    let k18 := elfMetadata;
+    let p11 := ElfThen(ElfThen(k18, ElfLabel(91)), MovImm(E14, elf_hdr));
+    let p12 := ElfThen(p11, Read64(SI, E14));
+    let p13 := ElfThen(p12, MovImm(E15, elf_hdr + 8 * 1));
+    let p14 := ElfThen(p13, Read64(DX, E15));
+    let p15 := ElfThen(p14, MovImm(DI, elf_arena));
+    let p16 := ElfThen(p15, InvokeFn(100));
+    let p17 := ElfThen(p16, TestReg(AX, AX));
+    let p18 := ElfThen(p17, Branch(NotEqualFlag, 3));
     p18
 }
 
 fn elfMode → ElfProg {
-    let p18 = elfValidate;
-    let m0 = ElfThen(p18, MovImm(E14, elf_hdr + 8 * 4));
-    let m1 = ElfThen(m0, Read64(AX, E14));
-    let m2 = ElfThen(ElfThen(ElfThen(m1, MovImm(CX, 1)), RegBin(OpSub, CX, AX)), TestReg(CX, CX));
-    let m3 = ElfThen(m2, Branch(EqualFlag, 4));
-    let m4 = ElfThen(ElfThen(ElfThen(m3, MovImm(CX, 2)), RegBin(OpSub, CX, AX)), TestReg(CX, CX));
-    let m5a = ElfThen(m4, Branch(EqualFlag, 6));
-    let m5b = ElfThen(ElfThen(ElfThen(m5a, MovImm(CX, 4)), RegBin(OpSub, CX, AX)), TestReg(CX, CX));
-    let m5 = ElfThen(m5b, Branch(EqualFlag, 9));
+    let p18 := elfValidate;
+    let m0 := ElfThen(p18, MovImm(E14, elf_hdr + 8 * 4));
+    let m1 := ElfThen(m0, Read64(AX, E14));
+    let m2 := ElfThen(ElfThen(ElfThen(m1, MovImm(CX, 1)), RegBin(OpSub, CX, AX)), TestReg(CX, CX));
+    let m3 := ElfThen(m2, Branch(EqualFlag, 4));
+    let m4 := ElfThen(ElfThen(ElfThen(m3, MovImm(CX, 2)), RegBin(OpSub, CX, AX)), TestReg(CX, CX));
+    let m5a := ElfThen(m4, Branch(EqualFlag, 6));
+    let m5b := ElfThen(ElfThen(ElfThen(m5a, MovImm(CX, 4)), RegBin(OpSub, CX, AX)), TestReg(CX, CX));
+    let m5 := ElfThen(m5b, Branch(EqualFlag, 9));
     m5
 }
 
 fn elfDecls → ElfProg {
-    let m5 = elfMode;
-    let d0 = ElfThen(m5, MovImm(E14, elf_hdr));
-    let d1 = ElfThen(d0, Read64(SI, E14));
-    let d2 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(d1, ShlImm(SI, 6)), MovImm(CX, elf_arena)), RegBin(OpAdd, SI, CX)), MovImm(DI, elf_decls_in)), MovImm(E14, elf_hdr + 8 * 2));
-    let d3 = ElfThen(d2, Read64(CX, E14));
-    let d4 = ElfThen(ElfThen(ElfThen(d3, MoveReg(DX, CX)), ShlImm(DX, 1)), RegBin(OpAdd, CX, DX));
-    let d5 = ElfThen(ElfThen(d4, ElfLabel(8)), TestReg(CX, CX));
-    let d6 = ElfThen(d5, Branch(EqualFlag, 9));
-    let d7 = ElfThen(d6, Read64(E9, SI));
-    let d8 = ElfThen(d7, Write64(DI, E9));
-    let d9 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(d8, MovImm(DX, 8)), RegBin(OpAdd, SI, DX)), RegBin(OpAdd, DI, DX)), MovImm(DX, 1)), RegBin(OpSub, CX, DX));
-    let d10 = ElfThen(d9, Goto(8));
+    let m5 := elfMode;
+    let d0 := ElfThen(m5, MovImm(E14, elf_hdr));
+    let d1 := ElfThen(d0, Read64(SI, E14));
+    let d2 := ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(d1, ShlImm(SI, 6)), MovImm(CX, elf_arena)), RegBin(OpAdd, SI, CX)), MovImm(DI, elf_decls_in)), MovImm(E14, elf_hdr + 8 * 2));
+    let d3 := ElfThen(d2, Read64(CX, E14));
+    let d4 := ElfThen(ElfThen(ElfThen(d3, MoveReg(DX, CX)), ShlImm(DX, 1)), RegBin(OpAdd, CX, DX));
+    let d5 := ElfThen(ElfThen(d4, ElfLabel(8)), TestReg(CX, CX));
+    let d6 := ElfThen(d5, Branch(EqualFlag, 9));
+    let d7 := ElfThen(d6, Read64(E9, SI));
+    let d8 := ElfThen(d7, Write64(DI, E9));
+    let d9 := ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(d8, MovImm(DX, 8)), RegBin(OpAdd, SI, DX)), RegBin(OpAdd, DI, DX)), MovImm(DX, 1)), RegBin(OpSub, CX, DX));
+    let d10 := ElfThen(d9, Goto(8));
     d10
 }
 
 fn elfCheck → ElfProg {
-    let d10 = elfDecls;
-    let e0 = k0_5_init_ctx(ElfThen(d10, ElfLabel(9)));
-    let e1 = ElfThen(e0, MovImm(E14, elf_hdr + 8 * 3));
-    let e2 = ElfThen(e1, Read64(E9, E14));
-    let e3 = ElfThen(e2, MovImm(E14, elf_hdr + 8 * 4));
-    let e4 = ElfThen(e3, Read64(E10, E14));
-    let e5 = ElfThen(ElfThen(ElfThen(e4, MovImm(CX, 1)), RegBin(OpAnd, E10, CX)), MovImm(E8, elf_ctx));
-    let e6 = ElfThen(e5, InvokeFn(35));
-    let e7 = ElfThen(ElfThen(ElfThen(ElfThen(e6, MovImm(AX, 1)), MovImm(DI, 1)), MovImm(SI, elf_summary)), MovImm(DX, 40));
-    let e8 = ElfThen(e7, Syscall);
+    let d10 := elfDecls;
+    let e0 := k0_5_init_ctx(ElfThen(d10, ElfLabel(9)));
+    let e1 := ElfThen(e0, MovImm(E14, elf_hdr + 8 * 3));
+    let e2 := ElfThen(e1, Read64(E9, E14));
+    let e3 := ElfThen(e2, MovImm(E14, elf_hdr + 8 * 4));
+    let e4 := ElfThen(e3, Read64(E10, E14));
+    let e5 := ElfThen(ElfThen(ElfThen(e4, MovImm(CX, 1)), RegBin(OpAnd, E10, CX)), MovImm(E8, elf_ctx));
+    let e6 := ElfThen(e5, InvokeFn(35));
+    let e7 := ElfThen(ElfThen(ElfThen(ElfThen(e6, MovImm(AX, 1)), MovImm(DI, 1)), MovImm(SI, elf_summary)), MovImm(DX, 40));
+    let e8 := ElfThen(e7, Syscall);
     e8
 }
 
 fn elfStatus → ElfProg {
-    let e8 = elfCheck;
-    let e9 = ElfThen(e8, MovImm(E14, elf_summary + 8 * 4));
-    let e10 = ElfThen(e9, Read64(CX, E14));
-    let e11 = ElfThen(ElfThen(e10, TestReg(CX, CX)), MovImm(AX, 20));
-    let e12 = ElfThen(e11, Branch(NotEqualFlag, 3));
-    let e13 = ElfThen(e12, MovImm(E14, elf_summary + 8 * 2));
-    let e14 = ElfThen(e13, Read64(CX, E14));
-    let e15 = ElfThen(e14, MovImm(E14, elf_summary + 8 * 3));
-    let e16 = ElfThen(e15, Read64(DX, E14));
-    let e17 = ElfThen(ElfThen(ElfThen(e16, RegBin(BitOr, CX, DX)), TestReg(CX, CX)), MovImm(AX, 21));
-    let e18 = ElfThen(e17, Branch(NotEqualFlag, 3));
-    let e19 = ElfThen(e18, MovImm(AX, 0));
-    let e20 = ElfThen(e19, Goto(3));
+    let e8 := elfCheck;
+    let e9 := ElfThen(e8, MovImm(E14, elf_summary + 8 * 4));
+    let e10 := ElfThen(e9, Read64(CX, E14));
+    let e11 := ElfThen(ElfThen(e10, TestReg(CX, CX)), MovImm(AX, 20));
+    let e12 := ElfThen(e11, Branch(NotEqualFlag, 3));
+    let e13 := ElfThen(e12, MovImm(E14, elf_summary + 8 * 2));
+    let e14 := ElfThen(e13, Read64(CX, E14));
+    let e15 := ElfThen(e14, MovImm(E14, elf_summary + 8 * 3));
+    let e16 := ElfThen(e15, Read64(DX, E14));
+    let e17 := ElfThen(ElfThen(ElfThen(e16, RegBin(BitOr, CX, DX)), TestReg(CX, CX)), MovImm(AX, 21));
+    let e18 := ElfThen(e17, Branch(NotEqualFlag, 3));
+    let e19 := ElfThen(e18, MovImm(AX, 0));
+    let e20 := ElfThen(e19, Goto(3));
     e20
 }
 
 fn elfWhnf → ElfProg {
-    let e20 = elfStatus;
-    let w0 = k0_5_init_ctx(ElfThen(e20, ElfLabel(6)));
-    let w1 = ElfThen(w0, MovImm(E14, elf_hdr + 8 * 2));
-    let w2 = ElfThen(w1, Read64(E9, E14));
-    let w3 = ElfThen(ElfThen(w2, MovImm(E8, elf_ctx)), MovImm(E10, 1));
-    let w4 = ElfThen(w3, InvokeFn(18));
-    let w5 = ElfThen(ElfThen(w4, MoveReg(E12, E8)), MovImm(E14, elf_ctx + 8 * 7));
-    let w6 = ElfThen(w5, Read64(AX, E14));
-    let w7 = ElfThen(w6, TestReg(AX, AX));
-    let w8 = ElfThen(w7, Branch(EqualFlag, 7));
-    let w9 = ElfThen(ElfThen(w8, MovImm(CX, 10)), RegBin(OpAdd, AX, CX));
-    let w10 = ElfThen(w9, Goto(3));
+    let e20 := elfStatus;
+    let w0 := k0_5_init_ctx(ElfThen(e20, ElfLabel(6)));
+    let w1 := ElfThen(w0, MovImm(E14, elf_hdr + 8 * 2));
+    let w2 := ElfThen(w1, Read64(E9, E14));
+    let w3 := ElfThen(ElfThen(w2, MovImm(E8, elf_ctx)), MovImm(E10, 1));
+    let w4 := ElfThen(w3, InvokeFn(18));
+    let w5 := ElfThen(ElfThen(w4, MoveReg(E12, E8)), MovImm(E14, elf_ctx + 8 * 7));
+    let w6 := ElfThen(w5, Read64(AX, E14));
+    let w7 := ElfThen(w6, TestReg(AX, AX));
+    let w8 := ElfThen(w7, Branch(EqualFlag, 7));
+    let w9 := ElfThen(ElfThen(w8, MovImm(CX, 10)), RegBin(OpAdd, AX, CX));
+    let w10 := ElfThen(w9, Goto(3));
     w10
 }
 
 fn elfPrint → ElfProg {
-    let w10 = elfWhnf;
-    let w11 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(w10, ElfLabel(7)), MoveReg(SI, E12)), ShlImm(SI, 6)), MovImm(CX, elf_arena)), RegBin(OpAdd, SI, CX)), MovImm(AX, 1)), MovImm(DI, 1)), MovImm(DX, 64));
-    let w12 = ElfThen(w11, Syscall);
-    let w13 = ElfThen(w12, MovImm(AX, 0));
-    let w14 = ElfThen(w13, Goto(3));
+    let w10 := elfWhnf;
+    let w11 := ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(w10, ElfLabel(7)), MoveReg(SI, E12)), ShlImm(SI, 6)), MovImm(CX, elf_arena)), RegBin(OpAdd, SI, CX)), MovImm(AX, 1)), MovImm(DI, 1)), MovImm(DX, 64));
+    let w12 := ElfThen(w11, Syscall);
+    let w13 := ElfThen(w12, MovImm(AX, 0));
+    let w14 := ElfThen(w13, Goto(3));
     w14
 }
 
 fn elfOutput → ElfProg {
-    let w14 = elfPrint;
-    let v1 = ElfThen(ElfThen(w14, ElfLabel(4)), MovImm(E14, elf_hdr));
-    let v2 = ElfThen(v1, Read64(SI, E14));
-    let v3 = ElfThen(v2, TestReg(SI, SI));
-    let v4 = ElfThen(v3, Branch(EqualFlag, 99));
-    let v5 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(v4, MovImm(CX, 1)), RegBin(OpSub, SI, CX)), ShlImm(SI, 6)), MovImm(CX, elf_arena + 48)), RegBin(OpAdd, SI, CX)), MovImm(AX, 1)), MovImm(DI, 1)), MovImm(DX, 16));
-    let v6 = ElfThen(v5, Syscall);
-    let v7 = ElfThen(ElfThen(v6, ElfLabel(99)), MovImm(AX, 0));
-    let v8 = ElfThen(v7, Goto(3));
+    let w14 := elfPrint;
+    let v1 := ElfThen(ElfThen(w14, ElfLabel(4)), MovImm(E14, elf_hdr));
+    let v2 := ElfThen(v1, Read64(SI, E14));
+    let v3 := ElfThen(v2, TestReg(SI, SI));
+    let v4 := ElfThen(v3, Branch(EqualFlag, 99));
+    let v5 := ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(v4, MovImm(CX, 1)), RegBin(OpSub, SI, CX)), ShlImm(SI, 6)), MovImm(CX, elf_arena + 48)), RegBin(OpAdd, SI, CX)), MovImm(AX, 1)), MovImm(DI, 1)), MovImm(DX, 16));
+    let v6 := ElfThen(v5, Syscall);
+    let v7 := ElfThen(ElfThen(v6, ElfLabel(99)), MovImm(AX, 0));
+    let v8 := ElfThen(v7, Goto(3));
     v8
 }
 
 fn exitBlock(p: ElfProg) → ElfProg { ElfThen(ElfThen(p, MoveReg(DI, AX)), MovImm(AX, 60)) }
 
 fn k0_5_start_prog → ElfProg {
-    let v8 = elfOutput;
-    let er1 = ElfThen(ElfThen(v8, ElfLabel(5)), MovImm(AX, 10));
-    let er2 = exitBlock(ElfThen(er1, ElfLabel(3)));
+    let v8 := elfOutput;
+    let er1 := ElfThen(ElfThen(v8, ElfLabel(5)), MovImm(AX, 10));
+    let er2 := exitBlock(ElfThen(er1, ElfLabel(3)));
     ElfThen(er2, Syscall)
 }
 
-fn elfWidth(op: ElfOp) → Nat {
+fn elfWidth(op: ElfOp) → ℕ {
     match op {
         MovImm(r, n) => 10,
         ShlImm(r, n) => 4,
@@ -389,35 +389,35 @@ fn elfWidth(op: ElfOp) → Nat {
     }
 }
 
-fn elfLength(p: ElfProg) → Nat {
+fn elfLength(p: ElfProg) → ℕ {
     match p {
         ElfStart => 0,
         ElfThen(q, i) with (n) => elfWidth(i) + n
     }
 }
 
-theorem k0_5_start_prog_len_le: elfLength(k0_5_start_prog) + 1873 == 4096 { Refl() }
+theorem k0_5_start_prog_len_le: elfLength(k0_5_start_prog) + 1873 = 4096 { Refl() }
 
-theorem k0_5_pow2_14_eq: elfPow(14) == 16384 { Refl() }
+theorem k0_5_pow2_14_eq: elfPow(14) = 16384 { Refl() }
 
-theorem k0_5_nat_le_pow2_14(n, gap: Nat, h: n + gap == 16384): n + gap == elfPow(14) { trans<Nat>(h, sym<Nat>(k0_5_pow2_14_eq)) }
+theorem k0_5_nat_le_pow2_14(n, gap: ℕ, h: n + gap = 16384): n + gap = elfPow(14) { trans<ℕ>(h, sym<ℕ>(k0_5_pow2_14_eq)) }
 
-theorem k0_5_pow2_add_le(a, b, k: Nat, h: a <= elfPow(k), g: b <= elfPow(k)): a + b <= elfPow(Succ(k)) { elfDouble(a, b, elfPow(k), h, g) }
+theorem k0_5_pow2_add_le(a, b, k: ℕ, h: a <= elfPow(k), g: b <= elfPow(k)): a + b <= elfPow(Succ(k)) { elfDouble(a, b, elfPow(k), h, g) }
 
 // The closed ELF budget limit is 2^17 bytes.
 theorem k0_5_nat_le_pow2_17_81920: 81920 <= 131072 { arenaCoreBudget }
 
-theorem k0_5_arena_len_le: 82 + fcmd_len(k0_5_arena_fcmd) + 2124 == 6144 { Refl() }
+theorem k0_5_arena_len_le: 82 + fcmd_len(k0_5_arena_fcmd) + 2124 = 6144 { Refl() }
 
 // All segment budgets and the 232-byte header are multiples of eight.
 // Compare in eight-byte units to keep unary arithmetic within kernel fuel.
-theorem k0_5_elf_const_fits_19: 29 + (512 + (768 + (10240 + (16384 + (16384 + (512 + (512 + (2048 + 18147)))))))) == 65536 { Refl() }
+theorem k0_5_elf_const_fits_19: 29 + (512 + (768 + (10240 + (16384 + (16384 + (512 + (512 + (2048 + 18147)))))))) = 65536 { Refl() }
 
 // The two instructions just before the exit syscall only change AX and DI.
 // Keep all other registers and the memory frame in the polymorphic payload.
 struct ExitState<A> {
-    ax: Nat,
-    di: Nat,
+    ax: ℕ,
+    di: ℕ,
     frame: A
 }
 
@@ -448,17 +448,17 @@ fn runExit<A>(p: ElfProg, s: ExitState<A>) → Option<ExitState<A>> {
     }
 }
 
-fn linuxExitRequest<A>(t: ExitState<A>, code: Nat) → Sort { And::<t.ax == 60, t.di == code> }
+fn linuxExitRequest<A>(t: ExitState<A>, code: ℕ) → Sort { And::<t.ax = 60, t.di = code> }
 
-theorem exitRegs<A>(s: ExitState<A>): And::<60 == 60, s.ax == s.ax> { ⟨Refl(), Refl()⟩ }
+theorem exitRegs<A>(s: ExitState<A>): And::<60 = 60, s.ax = s.ax> { ⟨Refl(), Refl()⟩ }
 
-theorem k0_5_elf_exit_contract<A>(s: ExitState<A>): And::<runExit(exitBlock(ElfStart), s) == Some(ExitState::mk(60, s.ax, s.frame)), linuxExitRequest(ExitState::mk(60, s.ax, s.frame), s.ax)> { ⟨Refl(), exitRegs(s)⟩ }
+theorem k0_5_elf_exit_contract<A>(s: ExitState<A>): And::<runExit(exitBlock(ElfStart), s) = Some(ExitState::mk(60, s.ax, s.frame)), linuxExitRequest(ExitState::mk(60, s.ax, s.frame), s.ax)> { ⟨Refl(), exitRegs(s)⟩ }
 
 // The ELF bound only needs the text entry body. The two parser helpers
 // are separate calls and contribute their call instructions here.
-fn LBL_PARSE_U64 → Nat { 102 }
+fn LBL_PARSE_U64 → ℕ { 102 }
 
-fn LBL_MATCH_TAG → Nat { 103 }
+fn LBL_MATCH_TAG → ℕ { 103 }
 
 fn h_u64_max → HExpr { HConst(k0_max_level) }
 
@@ -466,17 +466,17 @@ fn h_eq(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(1), h_imm(0)) }
 
 fn h_lt(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(1), h_imm(0)) }
 
-fn h_is_hspace(i: Nat) → HExpr { HBin(BitOr, h_eq(HVar(i), h_imm(32)), h_eq(HVar(i), h_imm(9))) }
+fn h_is_hspace(i: ℕ) → HExpr { HBin(BitOr, h_eq(HVar(i), h_imm(32)), h_eq(HVar(i), h_imm(9))) }
 
-fn h_is_ws(i: Nat) → HExpr { HBin(BitOr, h_is_hspace(i), HBin(BitOr, h_eq(HVar(i), h_imm(10)), h_eq(HVar(i), h_imm(13)))) }
+fn h_is_ws(i: ℕ) → HExpr { HBin(BitOr, h_is_hspace(i), HBin(BitOr, h_eq(HVar(i), h_imm(10)), h_eq(HVar(i), h_imm(13)))) }
 
 fn skip_hspace → HCmd { HSeq(HSet(25, h_imm(1)), HWhileNz(HVar(25), HIfNz(h_lt(HVar(4), HVar(1)), HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))), HIfNz(h_is_hspace(12), HSet(4, HBin(OpAdd, HVar(4), h_imm(1))), HSet(25, h_imm(0)))), HSet(25, h_imm(0))))) }
 
 fn skip_to_eol → HCmd { HSeq(HSet(25, h_imm(1)), HWhileNz(HVar(25), HIfNz(h_lt(HVar(4), HVar(1)), HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))), HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))), HIfNz(h_eq(HVar(12), h_imm(10)), HSet(25, h_imm(0)), HNop))), HSet(25, h_imm(0))))) }
 
-fn finish_line(err_code: Nat) → HCmd { HSeq(skip_hspace, HSeq(HIfNz(h_lt(HVar(4), HVar(1)), HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))), HIfNz(h_eq(HVar(12), h_imm(13)), HSet(4, HBin(OpAdd, HVar(4), h_imm(1))), HNop)), HNop), HIfNz(h_lt(HVar(4), HVar(1)), HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))), HIfNz(h_eq(HVar(12), h_imm(10)), HSet(4, HBin(OpAdd, HVar(4), h_imm(1))), HSet(5, h_imm(err_code)))), HNop))) }
+fn finish_line(err_code: ℕ) → HCmd { HSeq(skip_hspace, HSeq(HIfNz(h_lt(HVar(4), HVar(1)), HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))), HIfNz(h_eq(HVar(12), h_imm(13)), HSet(4, HBin(OpAdd, HVar(4), h_imm(1))), HNop)), HNop), HIfNz(h_lt(HVar(4), HVar(1)), HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))), HIfNz(h_eq(HVar(12), h_imm(10)), HSet(4, HBin(OpAdd, HVar(4), h_imm(1))), HSet(5, h_imm(err_code)))), HNop))) }
 
-fn parse_u64_into(dst_local: Nat) → HCmd { HIfNz(h_eq(HVar(5), h_imm(0)), HSeq(HCall4(25, LBL_PARSE_U64, HVar(0), HVar(1), HVar(4), HVar(11)), HIfNz(h_eq(HVar(25), h_u64_max), HSet(5, h_imm(4)), HSeq(HSet(4, HVar(25)), HSet(dst_local, HLoad(HVar(11)))))), HNop) }
+fn parse_u64_into(dst_local: ℕ) → HCmd { HIfNz(h_eq(HVar(5), h_imm(0)), HSeq(HCall4(25, LBL_PARSE_U64, HVar(0), HVar(1), HVar(4), HVar(11)), HIfNz(h_eq(HVar(25), h_u64_max), HSet(5, h_imm(4)), HSeq(HSet(4, HVar(25)), HSet(dst_local, HLoad(HVar(11)))))), HNop) }
 
 fn scan_token → HCmd { HSeq(skip_hspace, HSeq(HSet(13, HVar(4)), HSeq(HSet(25, h_imm(1)), HSeq(HWhileNz(HVar(25), HIfNz(h_lt(HVar(4), HVar(1)), HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))), HIfNz(h_is_ws(12), HSet(25, h_imm(0)), HSet(4, HBin(OpAdd, HVar(4), h_imm(1))))), HSet(25, h_imm(0)))), HSet(14, HBin(OpSub, HVar(4), HVar(13))))))) }
 
@@ -502,26 +502,26 @@ fn k0_5_parse_body → HCmd { HSeq(parse_init_cmds, HSeq(check_header, HSeq(pars
 
 fn k0_5_parse_fcmd → FCmd { compile_hfn_body(4, k0_5_parse_body, HVar(5)) }
 
-theorem k0_5_parse_text_len_le: asmWidth(SysVEnter(26)) + fcmd_len(k0_5_parse_fcmd) + asmWidth(SysVLeave(26, S0)) + 1 + 4691 == 16384 { Refl() }
+theorem k0_5_parse_text_len_le: asmWidth(SysVEnter(26)) + fcmd_len(k0_5_parse_fcmd) + asmWidth(SysVLeave(26, S0)) + 1 + 4691 = 16384 { Refl() }
 
 // ELF dependencies from the core and parser. Keep the frame bodies local.
-fn LBL_SUBST3 → Nat { 14 }
+fn LBL_SUBST3 → ℕ { 14 }
 
-fn LBL_WHNF_W → Nat { 19 }
+fn LBL_WHNF_W → ℕ { 19 }
 
-fn hc_subst3(dst: Nat, e, v2, v1, v0: HExpr) → HCmd { HSeq(hc_ctx_store(24, v0), HCall4(dst, LBL_SUBST3, HVar(0), e, v2, v1)) }
+fn hc_subst3(dst: ℕ, e, v2, v1, v0: HExpr) → HCmd { HSeq(hc_ctx_store(24, v0), HCall4(dst, LBL_SUBST3, HVar(0), e, v2, v1)) }
 
-fn hc_set_b0(dst_v, tag_v: Nat) → HCmd { HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(25), h_imm(1), h_imm(0))), HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(26), h_imm(1), HVar(dst_v))), HSeq(HSet(dst_v, HSelectLt(h_imm(31), HVar(tag_v), HSelectLt(HVar(tag_v), h_imm(35), h_imm(1), HVar(dst_v)), HVar(dst_v))), HSeq(HSet(dst_v, HSelectLt(h_imm(37), HVar(tag_v), h_imm(1), HVar(dst_v))), HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(31), h_imm(2), HVar(dst_v))))))) }
+fn hc_set_b0(dst_v, tag_v: ℕ) → HCmd { HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(25), h_imm(1), h_imm(0))), HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(26), h_imm(1), HVar(dst_v))), HSeq(HSet(dst_v, HSelectLt(h_imm(31), HVar(tag_v), HSelectLt(HVar(tag_v), h_imm(35), h_imm(1), HVar(dst_v)), HVar(dst_v))), HSeq(HSet(dst_v, HSelectLt(h_imm(37), HVar(tag_v), h_imm(1), HVar(dst_v))), HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(31), h_imm(2), HVar(dst_v))))))) }
 
-fn hc_set_b1(dst_v, tag_v: Nat) → HCmd { HSeq(HSet(dst_v, HSelectLt(h_imm(19), HVar(tag_v), HSelectLt(HVar(tag_v), h_imm(25), h_imm(1), h_imm(0)), h_imm(0))), HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(32), h_imm(1), HVar(dst_v))), HSeq(HSet(dst_v, HSelectLt(h_imm(34), HVar(tag_v), HSelectLt(HVar(tag_v), h_imm(39), h_imm(1), HVar(dst_v)), HVar(dst_v))), HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(33), h_imm(3), HVar(dst_v))), HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(34), h_imm(3), HVar(dst_v))))))) }
+fn hc_set_b1(dst_v, tag_v: ℕ) → HCmd { HSeq(HSet(dst_v, HSelectLt(h_imm(19), HVar(tag_v), HSelectLt(HVar(tag_v), h_imm(25), h_imm(1), h_imm(0)), h_imm(0))), HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(32), h_imm(1), HVar(dst_v))), HSeq(HSet(dst_v, HSelectLt(h_imm(34), HVar(tag_v), HSelectLt(HVar(tag_v), h_imm(39), h_imm(1), HVar(dst_v)), HVar(dst_v))), HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(33), h_imm(3), HVar(dst_v))), HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(34), h_imm(3), HVar(dst_v))))))) }
 
-fn hc_set_b2(dst_v, tag_v: Nat) → HCmd { HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(38), h_imm(1), h_imm(0))), HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(39), h_imm(2), HVar(dst_v)))) }
+fn hc_set_b2(dst_v, tag_v: ℕ) → HCmd { HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(38), h_imm(1), h_imm(0))), HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(39), h_imm(2), HVar(dst_v)))) }
 
 fn load_arena_hbody → HCmd { HSet(3, HIndexLoad(HLoad(HVar(0)), HBin(OpAdd, HShiftImm(OpShl, HVar(1), 3), HVar(2)))) }
 
 fn load_arena_fcmd → FCmd { compile_hfn_body(3, load_arena_hbody, HVar(3)) }
 
-fn alloc_accum_loose_h(child_v: Nat) → HCmd { HSeq(hc_load_arena(11, HVar(child_v), 7), HSeq(HSet(11, HSelectLt(HVar(11), HVar(9), h_imm(0), HBin(OpSub, HVar(11), HVar(9)))), HSet(10, HSelectLt(HVar(10), HVar(11), HVar(11), HVar(10))))) }
+fn alloc_accum_loose_h(child_v: ℕ) → HCmd { HSeq(hc_load_arena(11, HVar(child_v), 7), HSeq(HSet(11, HSelectLt(HVar(11), HVar(9), h_imm(0), HBin(OpSub, HVar(11), HVar(9)))), HSet(10, HSelectLt(HVar(10), HVar(11), HVar(11), HVar(10))))) }
 
 fn alloc_loose_internal_h → HCmd { HSeq(HSet(10, h_imm(0)), HSeq(hc_set_b0(9, 1), HSeq(alloc_accum_loose_h(3), HSeq(HIfNz(hc_lt(h_imm(14), HVar(1)), HSeq(hc_set_b1(9, 1), alloc_accum_loose_h(4)), HNop), HSeq(HIfNz(hc_lt(h_imm(26), HVar(1)), HSeq(hc_set_b2(9, 1), alloc_accum_loose_h(5)), HNop), HIfNz(hc_lt(h_imm(34), HVar(1)), HSeq(HSet(9, h_imm(0)), alloc_accum_loose_h(6)), HNop)))))) }
 
@@ -535,7 +535,7 @@ fn sl_pop_h → HCmd { HSet(6, HBin(OpSub, HVar(6), h_imm(8))) }
 
 fn sl_stage0_var_h → HCmd { HSeq(hc_load_arena(13, HVar(8), 1), HIfNz(hc_lt(HVar(13), HVar(9)), HSeq(HSet(4, HVar(8)), sl_pop_h), HIfNz(hc_eq(HVar(11), h_imm(1)), HIfNz(HVar(10), HSeq(hc_alloc0(4, 0, HBin(OpAdd, HVar(13), HVar(10))), sl_pop_h), HSeq(HSet(4, HVar(8)), sl_pop_h)), HIfNz(hc_eq(HVar(11), h_imm(2)), HIfNz(hc_lt(HBin(OpSub, HVar(13), HVar(9)), HVar(10)), HSeq(HSet(13, HLoad(HBin(OpAdd, hc_ctx_load(5), HShiftImm(OpShl, HBin(OpAdd, HBin(OpSub, HVar(13), HVar(9)), h_imm(65536)), 3)))), HSeq(hc_load_arena(14, HVar(13), 7), HIfNz(hc_and(hc_lt(h_imm(0), HVar(9)), hc_lt(h_imm(0), HVar(14))), HSeq(HStore(HVar(7), HVar(13)), HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(8)), h_imm(0)), HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(16)), HVar(9)), HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(24)), h_imm(1)), HStore(HBin(OpAdd, HVar(7), h_imm(32)), h_imm(0)))))), HSeq(HSet(4, HVar(13)), sl_pop_h)))), HSeq(hc_alloc0(4, 0, HBin(OpSub, HVar(13), HVar(10))), sl_pop_h)), HIfNz(hc_lt(HVar(9), HVar(13)), HSeq(hc_alloc0(4, 0, HBin(OpSub, HVar(13), h_imm(1))), sl_pop_h), HSeq(hc_load_arena(14, HVar(10), 7), HIfNz(hc_and(hc_lt(h_imm(0), HVar(9)), hc_lt(h_imm(0), HVar(14))), HSeq(HStore(HVar(7), HVar(10)), HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(8)), h_imm(0)), HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(16)), HVar(9)), HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(24)), h_imm(1)), HStore(HBin(OpAdd, HVar(7), h_imm(32)), h_imm(0)))))), HSeq(HSet(4, HVar(10)), sl_pop_h)))))))) }
 
-fn sl_memo_slot_h(dst_v, nid_v, depth_v, param_v: Nat) → HCmd { HSeq(HSet(dst_v, HBin(OpXor, HVar(nid_v), HShiftImm(OpShl, HVar(depth_v), 5))), HSeq(HSet(dst_v, HBin(OpAnd, HBin(OpXor, HVar(dst_v), HVar(param_v)), h_imm(16383))), HSet(dst_v, HBin(OpAdd, hc_ctx_load(5), HShiftImm(OpShl, HVar(dst_v), 5))))) }
+fn sl_memo_slot_h(dst_v, nid_v, depth_v, param_v: ℕ) → HCmd { HSeq(HSet(dst_v, HBin(OpXor, HVar(nid_v), HShiftImm(OpShl, HVar(depth_v), 5))), HSeq(HSet(dst_v, HBin(OpAnd, HBin(OpXor, HVar(dst_v), HVar(param_v)), h_imm(16383))), HSet(dst_v, HBin(OpAdd, hc_ctx_load(5), HShiftImm(OpShl, HVar(dst_v), 5))))) }
 
 fn sl_memo_init_h → HCmd { HSeq(HSet(13, h_imm(0)), HWhileNz(hc_lt(HVar(13), h_imm(65536)), HSeq(HStore(HBin(OpAdd, hc_ctx_load(5), HShiftImm(OpShl, HVar(13), 3)), h_imm(0)), HSet(13, HBin(OpAdd, HVar(13), h_imm(4)))))) }
 
@@ -543,7 +543,7 @@ fn sl_stage0_work_h → HCmd { HSeq(HSet(14, hc_ctx_load(18)), HIfNz(HVar(14), H
 
 fn sl_stage0_h → HCmd { HSeq(HSet(8, HLoad(HVar(7))), HSeq(HSet(9, HLoad(HBin(OpAdd, HVar(7), h_imm(8)))), HSeq(HSet(10, HLoad(HBin(OpAdd, HVar(7), h_imm(16)))), HSeq(HSet(11, HLoad(HBin(OpAdd, HVar(7), h_imm(24)))), HSeq(hc_load_arena(13, HVar(8), 7), HIfNz(hc_lt(HVar(9), HVar(13)), HSeq(HSet(15, h_imm(0)), HSeq(HIfNz(hc_ctx_load(29), HSeq(HSet(14, hc_ctx_load(28)), HIfNz(hc_lt(HVar(14), h_imm(32)), HSeq(HSet(14, HBin(OpAdd, HVar(14), h_imm(1))), HSeq(hc_ctx_store(28, HVar(14)), HIfNz(hc_eq(HVar(14), h_imm(32)), sl_memo_init_h, HNop))), HSeq(sl_memo_slot_h(13, 8, 9, 10), HSeq(HSet(14, HLoad(HVar(13))), HIfNz(hc_eq(HVar(14), HBin(OpAdd, HVar(8), h_imm(1))), HSeq(HSet(14, HLoad(HBin(OpAdd, HVar(13), h_imm(8)))), HIfNz(hc_eq(HVar(14), HBin(BitOr, HShiftImm(OpShl, HVar(9), 2), HVar(11))), HSeq(HSet(14, HLoad(HBin(OpAdd, HVar(13), h_imm(16)))), HIfNz(hc_eq(HVar(14), HVar(10)), HSeq(HSet(4, HLoad(HBin(OpAdd, HVar(13), h_imm(24)))), HSeq(HSet(15, h_imm(1)), sl_pop_h)), HNop)), HNop)), HNop))))), HNop), HIfNz(HVar(15), HNop, sl_stage0_work_h))), HSeq(HSet(4, HVar(8)), sl_pop_h))))))) }
 
-fn sl_stage123_h(save_off, arity_lt, next_stage, child_field: Nat, set_b_cmd: HCmd) → HCmd { HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(8 * save_off)), HVar(4)), HSeq(HSet(8, HLoad(HVar(7))), HSeq(hc_load_arena(12, HVar(8), 0), HIfNz(hc_lt(HVar(12), h_imm(arity_lt)), HSeq(HSet(4, h_imm(0)), HStore(HBin(OpAdd, HVar(7), h_imm(32)), h_imm(4))), HSeq(set_b_cmd, HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(32)), h_imm(next_stage)), HSeq(hc_load_arena(14, HVar(8), child_field), HSeq(HSet(9, HBin(OpAdd, HLoad(HBin(OpAdd, HVar(7), h_imm(8))), HVar(13))), HSeq(HSet(10, HLoad(HBin(OpAdd, HVar(7), h_imm(16)))), HSeq(HSet(11, HLoad(HBin(OpAdd, HVar(7), h_imm(24)))), sl_push_h(HVar(14), HVar(9), HVar(10), HVar(11)))))))))))) }
+fn sl_stage123_h(save_off, arity_lt, next_stage, child_field: ℕ, set_b_cmd: HCmd) → HCmd { HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(8 * save_off)), HVar(4)), HSeq(HSet(8, HLoad(HVar(7))), HSeq(hc_load_arena(12, HVar(8), 0), HIfNz(hc_lt(HVar(12), h_imm(arity_lt)), HSeq(HSet(4, h_imm(0)), HStore(HBin(OpAdd, HVar(7), h_imm(32)), h_imm(4))), HSeq(set_b_cmd, HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(32)), h_imm(next_stage)), HSeq(hc_load_arena(14, HVar(8), child_field), HSeq(HSet(9, HBin(OpAdd, HLoad(HBin(OpAdd, HVar(7), h_imm(8))), HVar(13))), HSeq(HSet(10, HLoad(HBin(OpAdd, HVar(7), h_imm(16)))), HSeq(HSet(11, HLoad(HBin(OpAdd, HVar(7), h_imm(24)))), sl_push_h(HVar(14), HVar(9), HVar(10), HVar(11)))))))))))) }
 
 fn sl_stage4_h → HCmd { HSeq(HSet(8, HLoad(HVar(7))), HSeq(HSet(13, HLoad(HBin(OpAdd, HVar(7), h_imm(40)))), HSeq(HSet(14, HLoad(HBin(OpAdd, HVar(7), h_imm(48)))), HSeq(HSet(15, HLoad(HBin(OpAdd, HVar(7), h_imm(56)))), HSeq(hc_load_arena(9, HVar(8), 2), HSeq(hc_load_arena(10, HVar(8), 3), HSeq(hc_load_arena(11, HVar(8), 4), HSeq(hc_load_arena(12, HVar(8), 5), HSeq(HIfNz(HBin(OpAnd, HBin(OpAnd, hc_eq(HVar(9), HVar(13)), hc_eq(HVar(10), HVar(14))), HBin(OpAnd, hc_eq(HVar(11), HVar(15)), hc_eq(HVar(12), HVar(4)))), HSet(4, HVar(8)), HSeq(hc_load_arena(9, HVar(8), 0), HSeq(hc_load_arena(10, HVar(8), 1), hc_alloc_node(4, HVar(9), HVar(10), HVar(13), HVar(14), HVar(15), HVar(4))))), HSeq(HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)), HIfNz(hc_eq(hc_ctx_load(28), h_imm(32)), HSeq(HSet(9, HLoad(HBin(OpAdd, HVar(7), h_imm(8)))), HSeq(HSet(10, HLoad(HBin(OpAdd, HVar(7), h_imm(16)))), HSeq(HSet(11, HLoad(HBin(OpAdd, HVar(7), h_imm(24)))), HSeq(sl_memo_slot_h(13, 8, 9, 10), HSeq(HStore(HVar(13), HBin(OpAdd, HVar(8), h_imm(1))), HSeq(HStore(HBin(OpAdd, HVar(13), h_imm(8)), HBin(BitOr, HShiftImm(OpShl, HVar(9), 2), HVar(11))), HSeq(HStore(HBin(OpAdd, HVar(13), h_imm(16)), HVar(10)), HStore(HBin(OpAdd, HVar(13), h_imm(24)), HVar(4))))))))), HNop), HNop), sl_pop_h)))))))))) }
 
@@ -581,7 +581,7 @@ fn whnf_w_elimw_h → HCmd { HSeq(hc_load_arena(4, HVar(1), 2), HSeq(hc_load_are
 
 fn whnf_w_elimwf_h → HCmd { HSeq(hc_load_arena(4, HVar(1), 2), HSeq(hc_load_arena(5, HVar(1), 3), HSeq(hc_load_arena(6, HVar(2), 1), HSeq(hc_load_arena(7, HVar(2), 2), HSeq(hc_load_arena(8, HVar(2), 3), HSeq(hc_alloc_node(9, h_imm(24), HVar(6), HVar(7), HVar(8), h_imm(0), h_imm(0)), HSeq(hc_load_arena(10, HVar(2), 4), HSeq(hc_load_arena(11, HVar(2), 5), HSeq(hc_subst0(12, HVar(8), HVar(10)), HSeq(HCall2(13, LBL_MK_FIN, HVar(0), HVar(12)), HSeq(hc_lift(7, HVar(9), h_imm(0), h_imm(1)), HSeq(hc_lift(8, HVar(12), h_imm(0), h_imm(1)), HSeq(hc_lift(9, HVar(11), h_imm(0), h_imm(1)), HSeq(hc_alloc0(14, 0, h_imm(0)), HSeq(hc_mk_nth(12, HVar(6), HVar(7), HVar(8), HVar(9), HVar(14)), HSeq(hc_lift(7, HVar(4), h_imm(1), h_imm(1)), HSeq(hc_lift(8, HVar(5), h_imm(3), h_imm(1)), HSeq(hc_alloc3(12, 34, HVar(7), HVar(8), HVar(12)), HSeq(hc_alloc2(12, 21, HVar(13), HVar(12)), HSeq(hc_subst3(15, HVar(5), HVar(10), HVar(11), HVar(12)), hc_ctx_store(26, h_imm(1)))))))))))))))))))))) }
 
-fn whnf_w_stuck_h(tag_imm: Nat) → HCmd { HSeq(hc_load_arena(4, HVar(1), 4), HSeq(HIfNz(hc_eq(HVar(4), HVar(2)), HSet(15, HVar(1)), HSeq(hc_load_arena(5, HVar(1), 2), HSeq(hc_load_arena(6, HVar(1), 3), hc_alloc3(15, tag_imm, HVar(5), HVar(6), HVar(2))))), hc_ctx_store(26, h_imm(0)))) }
+fn whnf_w_stuck_h(tag_imm: ℕ) → HCmd { HSeq(hc_load_arena(4, HVar(1), 4), HSeq(HIfNz(hc_eq(HVar(4), HVar(2)), HSet(15, HVar(1)), HSeq(hc_load_arena(5, HVar(1), 2), HSeq(hc_load_arena(6, HVar(1), 3), hc_alloc3(15, tag_imm, HVar(5), HVar(6), HVar(2))))), hc_ctx_store(26, h_imm(0)))) }
 
 fn whnf_w_step_hbody → HCmd { HSeq(hc_load_arena(14, HVar(2), 0), HIfNz(hc_eq(HVar(3), h_imm(33)), HIfNz(hc_eq(HVar(14), h_imm(36)), whnf_w_elimw_h, whnf_w_stuck_h(33)), HIfNz(hc_eq(HVar(14), h_imm(37)), whnf_w_elimwf_h, whnf_w_stuck_h(34)))) }
 
@@ -613,25 +613,25 @@ fn lctx_lookup_hbody → HCmd { HSeq(HSet(2, hc_ctx_load(13)), HIfNz(hc_lt(HVar(
 
 fn lctx_lookup_fcmd → FCmd { compile_hfn_body(2, lctx_lookup_hbody, HVar(5)) }
 
-fn pack8(b0, b1, b2, b3, b4, b5, b6, b7: Nat) → Nat { b0 + 256 * (b1 + 256 * (b2 + 256 * (b3 + 256 * (b4 + 256 * (b5 + 256 * (b6 + 256 * b7)))))) }
+fn pack8(b0, b1, b2, b3, b4, b5, b6, b7: ℕ) → ℕ { b0 + 256 * (b1 + 256 * (b2 + 256 * (b3 + 256 * (b4 + 256 * (b5 + 256 * (b6 + 256 * b7)))))) }
 
 fn h_u64_div10 → HExpr { HConst(pack8(153, 153, 153, 153, 153, 153, 153, 25)) }
 
-fn h_pack_tag(tid, has_aux, n_ch: Nat) → HExpr { HConst(pack8(tid, has_aux, n_ch, 0, 0, 0, 0, 0)) }
+fn h_pack_tag(tid, has_aux, n_ch: ℕ) → HExpr { HConst(pack8(tid, has_aux, n_ch, 0, 0, 0, 0, 0)) }
 
-fn h_w8(b0, b1, b2, b3, b4, b5, b6, b7: Nat) → HExpr { HConst(pack8(b0, b1, b2, b3, b4, b5, b6, b7)) }
+fn h_w8(b0, b1, b2, b3, b4, b5, b6, b7: ℕ) → HExpr { HConst(pack8(b0, b1, b2, b3, b4, b5, b6, b7)) }
 
 fn h_ne(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(0), h_imm(1)) }
 
 fn h_ge(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(0), h_imm(1)) }
 
-fn h_is_digit(b_var: Nat) → HExpr { HBin(OpAnd, h_ge(HVar(b_var), h_imm(48)), h_lt(HVar(b_var), h_imm(58))) }
+fn h_is_digit(b_var: ℕ) → HExpr { HBin(OpAnd, h_ge(HVar(b_var), h_imm(48)), h_lt(HVar(b_var), h_imm(58))) }
 
 fn parse_u64_body → HCmd { HSeq(HSet(8, h_imm(1)), HSeq(HWhileNz(HVar(8), HIfNz(h_lt(HVar(2), HVar(1)), HSeq(HSet(6, HLoad8(HBin(OpAdd, HVar(0), HVar(2)))), HIfNz(h_is_hspace(6), HSet(2, HBin(OpAdd, HVar(2), h_imm(1))), HSet(8, h_imm(0)))), HSet(8, h_imm(0)))), HSeq(HSet(4, h_u64_max), HIfNz(h_lt(HVar(2), HVar(1)), HSeq(HSet(6, HLoad8(HBin(OpAdd, HVar(0), HVar(2)))), HIfNz(h_is_digit(6), HSeq(HSet(5, h_imm(0)), HSeq(HSet(9, h_imm(0)), HSeq(HSet(8, h_imm(1)), HSeq(HWhileNz(HVar(8), HIfNz(h_lt(HVar(2), HVar(1)), HSeq(HSet(6, HLoad8(HBin(OpAdd, HVar(0), HVar(2)))), HIfNz(h_is_digit(6), HSeq(HSet(7, HBin(OpSub, HVar(6), h_imm(48))), HIfNz(h_lt(h_u64_div10, HVar(5)), HSeq(HSet(9, h_imm(1)), HSet(8, h_imm(0))), HIfNz(HBin(OpAnd, h_eq(HVar(5), h_u64_div10), h_lt(h_imm(5), HVar(7))), HSeq(HSet(9, h_imm(1)), HSet(8, h_imm(0))), HSeq(HSet(5, HBin(OpAdd, HBin(OpAdd, HShiftImm(OpShl, HVar(5), 3), HShiftImm(OpShl, HVar(5), 1)), HVar(7))), HSet(2, HBin(OpAdd, HVar(2), h_imm(1))))))), HSet(8, h_imm(0)))), HSet(8, h_imm(0)))), HIfNz(h_eq(HVar(9), h_imm(0)), HIfNz(h_lt(HVar(2), HVar(1)), HSeq(HSet(6, HLoad8(HBin(OpAdd, HVar(0), HVar(2)))), HIfNz(h_is_ws(6), HSeq(HStore(HVar(3), HVar(5)), HSet(4, HVar(2))), HNop)), HSeq(HStore(HVar(3), HVar(5)), HSet(4, HVar(2)))), HNop))))), HNop)), HNop)))) }
 
-fn match_short_case(w0_const: HExpr, tid, has_aux, n_ch: Nat) → HCmd { HSet(9, HSelectEq(HVar(3), w0_const, h_pack_tag(tid, has_aux, n_ch), HVar(9))) }
+fn match_short_case(w0_const: HExpr, tid, has_aux, n_ch: ℕ) → HCmd { HSet(9, HSelectEq(HVar(3), w0_const, h_pack_tag(tid, has_aux, n_ch), HVar(9))) }
 
-fn match_long_case(w0_const, w1_const: HExpr, tid, has_aux, n_ch: Nat) → HCmd { HIfNz(HBin(OpAnd, h_eq(HVar(3), w0_const), h_eq(HVar(4), w1_const)), HSet(9, h_pack_tag(tid, has_aux, n_ch)), HNop) }
+fn match_long_case(w0_const, w1_const: HExpr, tid, has_aux, n_ch: ℕ) → HCmd { HIfNz(HBin(OpAnd, h_eq(HVar(3), w0_const), h_eq(HVar(4), w1_const)), HSet(9, h_pack_tag(tid, has_aux, n_ch)), HNop) }
 
 fn match_tag_body → HCmd { HSeq(HSet(9, h_u64_max), HIfNz(HBin(OpAnd, h_lt(h_imm(0), HVar(2)), h_lt(HVar(2), h_imm(15))), HSeq(HSet(8, HBin(OpAdd, HVar(0), HVar(1))), HSeq(HSet(3, h_imm(0)), HSeq(HSet(4, h_imm(0)), HSeq(HSet(7, h_imm(0)), HSeq(HSet(5, HSelectLt(HVar(2), h_imm(8), HVar(2), h_imm(8))), HSeq(HWhileNz(HVar(5), HSeq(HSet(5, HBin(OpSub, HVar(5), h_imm(1))), HSeq(HSet(6, HLoad8(HBin(OpAdd, HVar(8), HVar(5)))), HSeq(HSet(7, HBin(BitOr, HVar(7), h_eq(HVar(6), h_imm(0)))), HSet(3, HBin(BitOr, HShiftImm(OpShl, HVar(3), 8), HVar(6))))))), HSeq(HIfNz(h_lt(h_imm(8), HVar(2)), HSeq(HSet(5, HVar(2)), HWhileNz(h_lt(h_imm(8), HVar(5)), HSeq(HSet(5, HBin(OpSub, HVar(5), h_imm(1))), HSeq(HSet(6, HLoad8(HBin(OpAdd, HVar(8), HVar(5)))), HSeq(HSet(7, HBin(BitOr, HVar(7), h_eq(HVar(6), h_imm(0)))), HSet(4, HBin(BitOr, HShiftImm(OpShl, HVar(4), 8), HVar(6)))))))), HNop), HIfNz(h_eq(HVar(7), h_imm(0)), HIfNz(h_eq(HVar(4), h_imm(0)), HSeq(match_short_case(h_w8(118, 97, 114, 0, 0, 0, 0, 0), 0, 1, 0), HSeq(match_short_case(h_w8(99, 111, 110, 115, 116, 0, 0, 0), 1, 1, 0), HSeq(match_short_case(h_w8(115, 111, 114, 116, 0, 0, 0, 0), 2, 1, 0), HSeq(match_short_case(h_w8(117, 110, 105, 116, 0, 0, 0, 0), 3, 1, 0), HSeq(match_short_case(h_w8(116, 114, 105, 118, 0, 0, 0, 0), 4, 1, 0), HSeq(match_short_case(h_w8(101, 109, 112, 116, 121, 0, 0, 0), 5, 1, 0), HSeq(match_short_case(h_w8(110, 97, 116, 0, 0, 0, 0, 0), 6, 0, 0), HSeq(match_short_case(h_w8(122, 101, 114, 111, 0, 0, 0, 0), 7, 0, 0), HSeq(match_short_case(h_w8(110, 97, 116, 95, 108, 105, 116, 0), 8, 1, 0), HSeq(match_short_case(h_w8(115, 101, 109, 112, 116, 121, 0, 0), 9, 1, 0), HSeq(match_short_case(h_w8(102, 115, 116, 0, 0, 0, 0, 0), 10, 0, 1), HSeq(match_short_case(h_w8(115, 110, 100, 0, 0, 0, 0, 0), 11, 0, 1), HSeq(match_short_case(h_w8(115, 117, 99, 99, 0, 0, 0, 0), 12, 0, 1), HSeq(match_short_case(h_w8(115, 113, 117, 97, 115, 104, 0, 0), 13, 0, 1), HSeq(match_short_case(h_w8(97, 112, 112, 0, 0, 0, 0, 0), 15, 0, 2), HSeq(match_short_case(h_w8(115, 117, 109, 0, 0, 0, 0, 0), 16, 0, 2), HSeq(match_short_case(h_w8(114, 101, 102, 108, 0, 0, 0, 0), 17, 0, 2), HSeq(match_short_case(h_w8(115, 114, 101, 102, 108, 0, 0, 0), 18, 0, 2), HSeq(match_short_case(h_w8(112, 105, 0, 0, 0, 0, 0, 0), 20, 0, 2), HSeq(match_short_case(h_w8(108, 97, 109, 0, 0, 0, 0, 0), 21, 0, 2), HSeq(match_short_case(h_w8(115, 105, 103, 109, 97, 0, 0, 0), 22, 0, 2), HSeq(match_short_case(h_w8(119, 0, 0, 0, 0, 0, 0, 0), 23, 0, 2), HSeq(match_short_case(h_w8(119, 102, 0, 0, 0, 0, 0, 0), 24, 1, 2), HSeq(match_short_case(h_w8(105, 110, 108, 0, 0, 0, 0, 0), 27, 0, 3), HSeq(match_short_case(h_w8(105, 110, 114, 0, 0, 0, 0, 0), 28, 0, 3), HSeq(match_short_case(h_w8(105, 100, 0, 0, 0, 0, 0, 0), 29, 0, 3), HSeq(match_short_case(h_w8(115, 101, 113, 0, 0, 0, 0, 0), 30, 0, 3), HSeq(match_short_case(h_w8(106, 0, 0, 0, 0, 0, 0, 0), 31, 0, 3), HSeq(match_short_case(h_w8(101, 108, 105, 109, 95, 119, 0, 0), 33, 0, 3), HSeq(match_short_case(h_w8(101, 108, 105, 109, 95, 119, 102, 0), 34, 0, 3), HSeq(match_short_case(h_w8(112, 97, 105, 114, 0, 0, 0, 0), 35, 0, 4), HSeq(match_short_case(h_w8(115, 117, 112, 0, 0, 0, 0, 0), 36, 0, 4), HSeq(match_short_case(h_w8(115, 117, 112, 102, 0, 0, 0, 0), 37, 1, 4), HSeq(match_short_case(h_w8(99, 97, 115, 101, 0, 0, 0, 0), 38, 0, 4), match_short_case(h_w8(101, 108, 105, 109, 95, 110, 97, 116), 39, 0, 4))))))))))))))))))))))))))))))))))), HSeq(match_long_case(h_w8(117, 110, 115, 113, 117, 97, 115, 104), h_w8(95, 101, 109, 112, 116, 121, 0, 0), 14, 0, 1), HSeq(match_long_case(h_w8(109, 107, 95, 115, 113, 117, 97, 115), h_w8(104, 0, 0, 0, 0, 0, 0, 0), 19, 0, 2), HSeq(match_long_case(h_w8(101, 108, 105, 109, 95, 101, 109, 112), h_w8(116, 121, 0, 0, 0, 0, 0, 0), 25, 0, 2), HSeq(match_long_case(h_w8(101, 108, 105, 109, 95, 115, 101, 109), h_w8(112, 116, 121, 0, 0, 0, 0, 0), 26, 0, 2), match_long_case(h_w8(101, 108, 105, 109, 95, 115, 113, 117), h_w8(97, 115, 104, 0, 0, 0, 0, 0), 32, 0, 3)))))), HNop)))))))), HNop)) }
 
@@ -641,43 +641,43 @@ fn match_tag_fcmd → FCmd { compile_hfn_body(3, match_tag_body, HVar(9)) }
 
 // Startup and the function stream have distinct instruction types. Startup
 // contains no reserve operation. Thread the fresh label through every frame.
-fn fitsSegment(a, n, limit: Nat) → Sort { n + a < limit }
+fn fitsSegment(a, n, limit: ℕ) → Sort { n + a < limit }
 
-struct ElfSlack(a, m, gap, limit: Nat) {
-    eq: m + (a + Succ(gap)) == limit
+struct ElfSlack(a, m, gap, limit: ℕ) {
+    eq: m + (a + Succ(gap)) = limit
 }
 
-theorem elfFileLimit(a, n, m, gap, limit: Nat, h: n == m, g: ElfSlack(a, m, gap, limit)): fitsSegment(a, n, limit) { elfGap(a, n, m, gap, limit, h, g.eq) }
+theorem elfFileLimit(a, n, m, gap, limit: ℕ, h: n = m, g: ElfSlack(a, m, gap, limit)): fitsSegment(a, n, limit) { elfGap(a, n, m, gap, limit, h, g.eq) }
 
-struct ElfFrames(n: Nat) {
+struct ElfFrames(n: ℕ) {
     out: Compiled,
     clean: FitsProgram(out.prog),
-    measured: prog_len(out.prog) == n,
+    measured: prog_len(out.prog) = n,
 }
 
-fn elfArenaFrame(b: FCmd, h: 82 + fcmd_len(b) == 4020) → ElfFrames(4020) {
-    let c = compile_sysv_fn(Start, 100, 200, 12, b, S0);
-    let clean = sysvFits(Start, 100, 200, 12, b, S0, FitsProgram::mk(Refl()));
-    let size = sysvBytes(Start, 100, 200, b, 0, Refl());
+fn elfArenaFrame(b: FCmd, h: 82 + fcmd_len(b) = 4020) → ElfFrames(4020) {
+    let c := compile_sysv_fn(Start, 100, 200, 12, b, S0);
+    let clean := sysvFits(Start, 100, 200, 12, b, S0, FitsProgram::mk(Refl()));
+    let size := sysvBytes(Start, 100, 200, b, 0, Refl());
     ElfFrames::mk(c, FitsProgram::mk(clean.ok), trans(size.size, h))
 }
 
 fn elfArenaFrames → ElfFrames(4020) { elfArenaFrame(k0_5_arena_fcmd, Refl()) }
 
-fn elfAddFrame(n: Nat, prev: ElfFrames(n), label, locals: Nat, c: FCmd, k, z: Nat, h: k == fcmd_len(c), g: (27 + k) + n == z) → ElfFrames(z) {
-    let p = prev.out.prog;
-    let lo = prev.out.next_lbl;
-    let r = compile_c0_fn(p, label, lo, locals, c);
-    let size = c0Bytes(p, label, lo, locals, c, n, 0, checkBase(prog_len(p), n, prev.measured));
+fn elfAddFrame(n: ℕ, prev: ElfFrames(n), label, locals: ℕ, c: FCmd, k, z: ℕ, h: k = fcmd_len(c), g: (27 + k) + n = z) → ElfFrames(z) {
+    let p := prev.out.prog;
+    let lo := prev.out.next_lbl;
+    let r := compile_c0_fn(p, label, lo, locals, c);
+    let size := c0Bytes(p, label, lo, locals, c, n, 0, checkBase(prog_len(p), n, prev.measured));
     ElfFrames::mk(r, compile_c0_fn_fits(p, label, lo, locals, c, prev.clean), trans(elfFrameSum(prog_len(r.prog), n, fcmd_len(c), k, size, sym(h)), g))
 }
 
-fn elfTextFrame(n: Nat, prev: ElfFrames(n), c: FCmd, h: 11587 == fcmd_len(c), z: Nat, g: 11693 + n == z) → ElfFrames(z) {
-    let p = prev.out.prog;
-    let lo = prev.out.next_lbl;
-    let r = compile_sysv_fn(p, 101, lo, 26, c, S0);
-    let clean = sysvFits(p, 101, lo, 26, c, S0, prev.clean);
-    let size = frameBytes(p, 101, lo, SysVEnter(26), SysVLeave(26, S0), c);
+fn elfTextFrame(n: ℕ, prev: ElfFrames(n), c: FCmd, h: 11587 = fcmd_len(c), z: ℕ, g: 11693 + n = z) → ElfFrames(z) {
+    let p := prev.out.prog;
+    let lo := prev.out.next_lbl;
+    let r := compile_sysv_fn(p, 101, lo, 26, c, S0);
+    let clean := sysvFits(p, 101, lo, 26, c, S0, prev.clean);
+    let size := frameBytes(p, 101, lo, SysVEnter(26), SysVLeave(26, S0), c);
     ElfFrames::mk(r, FitsProgram::mk(clean.ok), trans(elfTextSum(prog_len(r.prog), prog_len(p), fcmd_len(c), n, 11587, size, prev.measured, h), g))
 }
 
@@ -721,12 +721,12 @@ fn elfConvFrames → ElfFrames(114256) { elfAddFrame(87777, elfConv6, 29, 16, eq
 
 // Reuse the six-function checker proof instead of normalizing each body
 // again when linking. The existing size certificate includes 66,332 slack.
-fn elfCheckGroup(n: Nat, prev: ElfFrames(n), a, b, c, d, e, f: FCmd, width, gap, limit, z: Nat, h: CheckSizeBound(a, b, c, d, e, f, gap, limit), g: width + gap == limit, sum: width + n == z) → ElfFrames(z) {
-    let p = prev.out.prog;
-    let lo = prev.out.next_lbl;
-    let r = checkGroup(a, b, c, d, e, f, p, lo);
-    let fit = checkGroup_fits(a, b, c, d, e, f, p, lo, prev.clean);
-    let size = checkGroupBytes(a, b, c, d, e, f, p, lo, n, prev.measured);
+fn elfCheckGroup(n: ℕ, prev: ElfFrames(n), a, b, c, d, e, f: FCmd, width, gap, limit, z: ℕ, h: CheckSizeBound(a, b, c, d, e, f, gap, limit), g: width + gap = limit, sum: width + n = z) → ElfFrames(z) {
+    let p := prev.out.prog;
+    let lo := prev.out.next_lbl;
+    let r := checkGroup(a, b, c, d, e, f, p, lo);
+    let fit := checkGroup_fits(a, b, c, d, e, f, p, lo, prev.clean);
+    let size := checkGroupBytes(a, b, c, d, e, f, p, lo, n, prev.measured);
     ElfFrames::mk(r, fit.ok, elfGroupSum(prog_len(r.prog), n, checkSize(a, b, c, d, e, f), width, gap, limit, z, size.size, sym(h.bound), g, sum))
 }
 
@@ -743,7 +743,7 @@ struct ElfImage {
     frames: ElfFrames(196173),
 }
 
-fn elfCodeSize(p: ElfImage) → Nat { elfLength(p.startup) + prog_len(p.frames.out.prog) }
+fn elfCodeSize(p: ElfImage) → ℕ { elfLength(p.startup) + prog_len(p.frames.out.prog) }
 
 fn k0_5_elf_prog → ElfImage { ElfImage::mk(k0_5_start_prog, elfParseFrames) }
 
@@ -755,13 +755,13 @@ theorem elfFitsFrames(p: ElfImage): ElfFits(p) { ElfFits::mk(p.frames.clean) }
 
 theorem k0_5_elf_fits: ElfFits(k0_5_elf_prog) { elfFitsFrames(k0_5_elf_prog) }
 
-theorem elfMeasured(p: ElfImage, h: elfLength(p.startup) + 196173 == 198396): elfCodeSize(p) == 198396 { trans(congBytes(|x: Nat| elfLength(p.startup) + x, p.frames.measured), h) }
+theorem elfMeasured(p: ElfImage, h: elfLength(p.startup) + 196173 = 198396): elfCodeSize(p) = 198396 { trans(congBytes(λ(x: ℕ) => elfLength(p.startup) + x, p.frames.measured), h) }
 
 struct ElfMeasured(p: ElfImage) {
-    size: elfCodeSize(p) == 198396
+    size: elfCodeSize(p) = 198396
 }
 
-theorem elfImageLength(p: ElfImage, h: elfLength(p.startup) + 196173 == 198396): ElfMeasured(p) { ElfMeasured::mk(elfMeasured(p, h)) }
+theorem elfImageLength(p: ElfImage, h: elfLength(p.startup) + 196173 = 198396): ElfMeasured(p) { ElfMeasured::mk(elfMeasured(p, h)) }
 
 theorem k0_5_elf_prog_len_eq: ElfMeasured(k0_5_elf_prog) { elfImageLength(k0_5_elf_prog, Refl()) }
 

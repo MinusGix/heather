@@ -17,20 +17,20 @@ import self::at;
 import self::right::{ doubled };
 import self::right;
 
-fn pages_until(step: Nat) → Nat { new_pages(λ _ => 0, in_pages(next_asked(step))) }
+fn pages_until(step: ℕ) → ℕ { new_pages(λ _ => 0, in_pages(next_asked(step))) }
 
 // Each time it asks for more than all times before.
-theorem next_asked_more(step: Nat): ∃ more: List<Ask>, next_asked(Succ(step)) = more ++ next_asked(step) {
+theorem next_asked_more(step: ℕ): ∃ more: List<Ask>, next_asked(Succ(step)) = more ++ next_asked(step) {
     match step {
-        Zero => ⟨[Ask::took(8)], Refl()⟩,
-        Succ(k) => ⟨[Ask::took(doubled(Succ(Succ(k)))), Ask::gave(doubled(k))], Refl()⟩
+        0 => ⟨[Ask::took(8)], Refl()⟩,
+        k + 1 => ⟨[Ask::took(doubled(Succ(Succ(k)))), Ask::gave(doubled(k))], Refl()⟩
     }
 }
 
-theorem pages_grow(step, more: Nat): pages_until(step) <= pages_until(more + step) {
+theorem pages_grow(step, more: ℕ): pages_until(step) <= pages_until(more + step) {
     match more {
-        Zero => le_refl(_),
-        Succ(more) with (ih) => {
+        0 => le_refl(_),
+        more + 1 with (ih) => {
             have ⟨first, is⟩ := next_asked_more(more + step);
             have next: pages_until(more + step) <= pages_until(Succ(more + step)) := {
                 have longer := new_pages_longer(λ _ => 0, in_pages(next_asked(more + step)), in_pages(first));
@@ -41,69 +41,69 @@ theorem pages_grow(step, more: Nat): pages_until(step) <= pages_until(more + ste
     }
 }
 
-theorem large_stays(step, more: Nat, yes: large(next_asked(step)) = true): large(next_asked(more + step)) = true {
+theorem large_stays(step, more: ℕ, yes: large(next_asked(step))): large(next_asked(more + step)) {
     match more {
-        Zero => yes,
-        Succ(more) with (ih) => {
+        0 => yes,
+        more + 1 with (ih) => {
             have ⟨first, is⟩ := next_asked_more(more + step);
-            eq_subst_l(λ(log: List<Ask>) => large(log) = true, is, large_longer(_, _, ih))
+            eq_subst_l(λ(log: List<Ask>) => large(log), is, large_longer(_, _, ih))
         }
     }
 }
 
-theorem no_more({ count, need: Nat }, over: count < need, enough: need <= count): Empty { by omega }
+theorem no_more({ count, need: ℕ }, over: count < need, enough: need <= count): Empty { by omega }
 
-theorem less_need({ a, b, table, count: Nat }, less: a <= b, all: table + b <= count): table + a <= count { by omega }
+theorem less_need({ a, b, table, count: ℕ }, less: a <= b, all: table + b <= count): table + a <= count { by omega }
 
-theorem up_to({ step, last: Nat }, low: step <= last): (last - step) + step = last { by omega }
+theorem up_to({ step, last: ℕ }, low: step <= last): (last - step) + step = last { by omega }
 
 // `count` pages are enough for a list that grows up to step `last` and once more. One of them
 // or more have the heap's own table.
-struct Enough(count: u64, last: Nat) {
+struct Enough(count: u64, last: ℕ) {
     pages: table_pages(count.toNat()) + pages_until(last) <= count.toNat(),
     near: large(next_asked(last)) = false
 }
 
 // Such a room never says no to the list.
-theorem Enough::never_stuck({ count: u64 }, { last: Nat }, e: Enough(count, last), step: Nat, low: step <= last, no: Fixed::Short(count, next_asked(step))): Empty {
+theorem Enough::never_stuck({ count: u64 }, { last: ℕ }, e: Enough(count, last), step: ℕ, low: step <= last, no: Fixed::Short(count, next_asked(step))): Empty {
     have last_is := up_to(low);
     match no {
-        Inl(short) => no_more(short, less_need(eq_subst_r(λ(l: Nat) => pages_until(step) <= pages_until(l), last_is, pages_grow(step, last - step)), e.pages)),
+        Inl(short) => no_more(short, less_need(eq_subst_r(λ(l: ℕ) => pages_until(step) <= pages_until(l), last_is, pages_grow(step, last - step)), e.pages)),
         Inr(no) => {
-            have yes: large(next_asked(last)) = true := eq_subst_r(λ(l: Nat) => large(next_asked(l)) = true, last_is, large_stays(step, last - step, no));
+            have yes: large(next_asked(last)) := eq_subst_r(λ(l: ℕ) => large(next_asked(l)), last_is, large_stays(step, last - step, no));
             false_elim(by ground(yes, e.near))
         }
     }
 }
 
-theorem below_double({ a, b: Nat }, less: a <= b): a <= b + b { by omega }
+theorem below_double({ a, b: ℕ }, less: a <= b): a <= b + b { by omega }
 
-theorem doubled_from(k, more: Nat): doubled(k) <= doubled(more + k) {
+theorem doubled_from(k, more: ℕ): doubled(k) <= doubled(more + k) {
     match more {
-        Zero => le_refl(_),
-        Succ(_) with (ih) => below_double(ih)
+        0 => le_refl(_),
+        _ + 1 with (ih) => below_double(ih)
     }
 }
 
-theorem steps_left({ k: Nat }, late: 7 <= k): (k - 7) + 7 = k { by omega }
+theorem steps_left({ k: ℕ }, late: 7 <= k): (k - 7) + 7 = k { by omega }
 
-theorem step_early(step: Nat, small: room_at(step) < 512): step <= 7 {
+theorem step_early(step: ℕ, small: room_at(step) < 512): step <= 7 {
     match step {
-        Zero => le_of_leb(0, 7, Refl()),
-        Succ(k) => match lt_or_ge(k, 7) {
+        0 => le_of_leb(0, 7, Refl()),
+        k + 1 => match lt_or_ge(k, 7) {
             Inl(early) => early,
             Inr(late) => {
-                have large: 512 <= doubled(k) := eq_subst_r(λ(k: Nat) => 512 <= doubled(k), steps_left(late), doubled_from(7, k - 7));
+                have large: 512 <= doubled(k) := eq_subst_r(λ(k: ℕ) => 512 <= doubled(k), steps_left(late), doubled_from(7, k - 7));
                 false_elim(no_more(small, large))
             }
         }
     }
 }
 
-theorem next_small(step: Nat, small: room_at(step) < 512, early: step <= 7): room_at(Succ(step)) <= 512 {
+theorem next_small(step: ℕ, small: room_at(step) < 512, early: step <= 7): room_at(Succ(step)) <= 512 {
     have more := doubled_from(step, 7 - step);
     have last: (7 - step) + step = 7 := by omega;
-    eq_subst_r(λ(k: Nat) => doubled(step) <= doubled(k), last, more)
+    eq_subst_r(λ(k: ℕ) => doubled(step) <= doubled(k), last, more)
 }
 
 // 16 pages are enough for 512 items.

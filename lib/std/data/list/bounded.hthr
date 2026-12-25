@@ -2,22 +2,22 @@ import std::data::store::collection_api;
 
 // Construction checks the capacity once. The stack top is at the front.
 struct BoundedList<A> {
-    capacity: Nat,
+    capacity: ℕ,
     contents: List<A>,
     fit: contents.len() <= capacity
 }
 
-theorem bounded_zero(c: Nat): 0 <= c { by omega }
+theorem bounded_zero(c: ℕ): 0 <= c { by omega }
 
-fn bounded_empty<A>(c: Nat) → BoundedList<A> { BoundedList::mk<A>(c, Nil, bounded_zero(c)) }
+fn bounded_empty<A>(c: ℕ) → BoundedList<A> { BoundedList::mk<A>(c, [], bounded_zero(c)) }
 
 fn bounded_clear<A>(s: BoundedList<A>) → BoundedList<A> { bounded_empty(s.capacity) }
 
-fn bounded_len<A>(s: BoundedList<A>) → Nat { s.contents.len() }
+fn bounded_len<A>(s: BoundedList<A>) → ℕ { s.contents.len() }
 
 fn bounded_peek<A>(s: BoundedList<A>) → Option<A> { s.contents.head() }
 
-fn bounded_push<A>(s: BoundedList<A>, x: A, h: bounded_len(s) < s.capacity) → BoundedList<A> { BoundedList::mk(s.capacity, Cons(x, s.contents), h) }
+fn bounded_push<A>(s: BoundedList<A>, x: A, h: bounded_len(s) < s.capacity) → BoundedList<A> { BoundedList::mk(s.capacity, [x, ..s.contents], h) }
 
 fn bounded_try_push<A>(s: BoundedList<A>, x: A) → Option<BoundedList<A>> {
     match le_decb(Succ(bounded_len(s)), s.capacity) {
@@ -26,31 +26,31 @@ fn bounded_try_push<A>(s: BoundedList<A>, x: A) → Option<BoundedList<A>> {
     }
 }
 
-theorem bounded_tail_fit(n, c: Nat, h: Succ(n) <= c): n <= c { by omega }
+theorem bounded_tail_fit(n, c: ℕ, h: Succ(n) <= c): n <= c { by omega }
 
-fn bounded_rest<A>(xs: List<A>, c: Nat) → xs.len() <= c → Option<Pair<A, BoundedList<A>>> {
+fn bounded_rest<A>(xs: List<A>, c: ℕ) → xs.len() <= c → Option<A × BoundedList<A>> {
     match xs {
-        Nil => |h: 0 <= c| None,
-        Cons(x, t) => |h: Succ(t.len()) <= c| Some((x, BoundedList::mk(c, t, bounded_tail_fit(t.len(), c, h)))),
+        [] => λ(h: 0 <= c) => None,
+        [x, ..t] => λ(h: Succ(t.len()) <= c) => Some((x, BoundedList::mk(c, t, bounded_tail_fit(t.len(), c, h)))),
     }
 }
 
-fn bounded_pop<A>(s: BoundedList<A>) → Option<Pair<A, BoundedList<A>>> { bounded_rest(s.contents, s.capacity, s.fit) }
+fn bounded_pop<A>(s: BoundedList<A>) → Option<A × BoundedList<A>> { bounded_rest(s.contents, s.capacity, s.fit) }
 
 theorem bounded_len_le_cap<A>(s: BoundedList<A>): bounded_len(s) <= s.capacity { s.fit }
 
-theorem bounded_peek_push<A>(s: BoundedList<A>, x: A, h: bounded_len(s) < s.capacity): bounded_peek(bounded_push(s, x, h)) == Some(x) { Refl() }
+theorem bounded_peek_push<A>(s: BoundedList<A>, x: A, h: bounded_len(s) < s.capacity): bounded_peek(bounded_push(s, x, h)) = Some(x) { Refl() }
 
-theorem bounded_len_push<A>(s: BoundedList<A>, x: A, h: bounded_len(s) < s.capacity): bounded_len(bounded_push(s, x, h)) == Succ(bounded_len(s)) { Refl() }
+theorem bounded_len_push<A>(s: BoundedList<A>, x: A, h: bounded_len(s) < s.capacity): bounded_len(bounded_push(s, x, h)) = Succ(bounded_len(s)) { Refl() }
 
-theorem bounded_pop_push<A>(s: BoundedList<A>, x: A, h: bounded_len(s) < s.capacity): map_option(|p: Pair<A, BoundedList<A>>| p.snd.contents, bounded_pop(bounded_push(s, x, h))) == Some(s.contents) { Refl() }
+theorem bounded_pop_push<A>(s: BoundedList<A>, x: A, h: bounded_len(s) < s.capacity): map_option(λ(p: A × BoundedList<A>) => p.snd.contents, bounded_pop(bounded_push(s, x, h))) = Some(s.contents) { Refl() }
 
 fn bounded_size_api<A>() → CollectionLen<BoundedList<A>> { CollectionLen::mk(bounded_len<A>) }
 
-fn bounded_cap_api<A>() → CollectionCap<BoundedList<A>>(bounded_size_api<A>()) { CollectionCap::mk(|s: BoundedList<A>| s.capacity, bounded_len_le_cap<A>) }
+fn bounded_cap_api<A>() → CollectionCap<BoundedList<A>>(bounded_size_api<A>()) { CollectionCap::mk(λ(s: BoundedList<A>) => s.capacity, bounded_len_le_cap<A>) }
 
-fn bounded_read_api<A>() → SeqRead<BoundedList<A>, A>(bounded_size_api<A>()) { SeqRead::mk(|s: BoundedList<A>, i: Nat, h: i < bounded_len(s)| at(s.contents, i, h)) }
+fn bounded_read_api<A>() → SeqRead<BoundedList<A>, A>(bounded_size_api<A>()) { SeqRead::mk(λ(s: BoundedList<A>, i: ℕ, h: i < bounded_len(s)) => at(s.contents, i, h)) }
 
-fn bounded_replace<A>(s: BoundedList<A>, i: Nat, x: A) → BoundedList<A> { BoundedList::mk(s.capacity, s.contents.update(i, |a: A| x), J(|n: Nat, e: s.contents.len() == n| n <= s.capacity, s.fit, len_update(s.contents, i, |a: A| x).symm)) }
+fn bounded_replace<A>(s: BoundedList<A>, i: ℕ, x: A) → BoundedList<A> { BoundedList::mk(s.capacity, s.contents.update(i, λ(a: A) => x), J(λ(n: ℕ, e: s.contents.len() = n) => n <= s.capacity, s.fit, len_update(s.contents, i, λ(a: A) => x).symm)) }
 
-fn bounded_put_api<A>() → SeqPut<BoundedList<A>, A>(bounded_size_api<A>(), bounded_read_api<A>()) { SeqPut::mk(|s: BoundedList<A>, i: Nat, v: A, p: i < bounded_len(s)| bounded_replace(s, i, v), |s: BoundedList<A>, i: Nat, v: A, p: i < bounded_len(s)| len_update(s.contents, i, |a: A| v), |s: BoundedList<A>, i: Nat, v: A, p: i < bounded_len(s), q: i < bounded_len(bounded_replace(s, i, v))| at_update_same(s.contents, i, |a: A| v, q, p), |s: BoundedList<A>, i, j: Nat, v: A, p: i < bounded_len(s), q: j < bounded_len(bounded_replace(s, i, v)), r: j < bounded_len(s), ne: (j == i) → Empty| at_update_other(s.contents, i, |a: A| v, j, q, r, ne)) }
+fn bounded_put_api<A>() → SeqPut<BoundedList<A>, A>(bounded_size_api<A>(), bounded_read_api<A>()) { SeqPut::mk(λ(s: BoundedList<A>, i: ℕ, v: A, p: i < bounded_len(s)) => bounded_replace(s, i, v), λ(s: BoundedList<A>, i: ℕ, v: A, p: i < bounded_len(s)) => len_update(s.contents, i, λ(a: A) => v), λ(s: BoundedList<A>, i: ℕ, v: A, p: i < bounded_len(s), q: i < bounded_len(bounded_replace(s, i, v))) => at_update_same(s.contents, i, λ(a: A) => v, q, p), λ(s: BoundedList<A>, i, j: ℕ, v: A, p: i < bounded_len(s), q: j < bounded_len(bounded_replace(s, i, v)), r: j < bounded_len(s), ne: (j = i) → Empty) => at_update_other(s.contents, i, λ(a: A) => v, j, q, r, ne)) }

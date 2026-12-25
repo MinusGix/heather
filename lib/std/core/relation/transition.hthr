@@ -12,75 +12,75 @@ import self::descent;
 // ---------------------------------------------------------------------------
 // Runs
 // Exactly `n` steps.
-fn StarN<A>(R: A → A → Sort, n: Nat) → A → A → Sort {
+fn StarN<A>(R: A → A → Sort, n: ℕ) → A → A → Sort {
     match n {
-        Zero => λ start finish => start = finish,
-        Succ(k) with (ih) => λ start finish => ∃ middle: A, And<R(start, middle), ih(middle, finish)>,
+        0 => λ start finish => start = finish,
+        k + 1 with (ih) => λ start finish => ∃ middle: A, R(start, middle) ∧ ih(middle, finish),
     }
 }
 
 // Some number of steps.
-fn Star<A>(R: A → A → Sort, start, finish: A) → Sort { ∃ n: Nat, StarN<A>(R, n, start, finish) }
+fn Star<A>(R: A → A → Sort, start, finish: A) → Sort { ∃ n: ℕ, StarN<A>(R, n, start, finish) }
 
 // At least one step.
-fn Plus<A>(R: A → A → Sort, start, finish: A) → Sort { ∃ middle: A, And<R(start, middle), Star<A>(R, middle, finish)> }
+fn Plus<A>(R: A → A → Sort, start, finish: A) → Sort { ∃ middle: A, R(start, middle) ∧ Star<A>(R, middle, finish) }
 
 theorem StarN::zero<A>(R: A → A → Sort, a: A): StarN<A>(R, 0, a, a) { Refl() }
 
 theorem StarN::one<A>(R: A → A → Sort, a, b: A, step: R(a, b)): StarN<A>(R, 1, a, b) { ⟨b, step, rel_self(b)⟩ }
 
-theorem StarN::cons<A>(R: A → A → Sort, n: Nat, a, b, c: A, step: R(a, b), rest: StarN<A>(R, n, b, c)): StarN<A>(R, Succ(n), a, c) { ⟨b, step, rest⟩ }
+theorem StarN::cons<A>(R: A → A → Sort, n: ℕ, a, b, c: A, step: R(a, b), rest: StarN<A>(R, n, b, c)): StarN<A>(R, Succ(n), a, c) { ⟨b, step, rest⟩ }
 
 // A run's start and end may be moved along equalities.
-theorem StarN::cast<A>(R: A → A → Sort, n: Nat, a, a2, b, b2: A, same_start: a = a2, same_end: b = b2, run: StarN<A>(R, n, a, b)): StarN<A>(R, n, a2, b2) { j(same_end, λ e _ => StarN<A>(R, n, a2, e), j(same_start, λ s _ => StarN<A>(R, n, s, b), run)) }
+theorem StarN::cast<A>(R: A → A → Sort, n: ℕ, a, a2, b, b2: A, same_start: a = a2, same_end: b = b2, run: StarN<A>(R, n, a, b)): StarN<A>(R, n, a2, b2) { j(same_end, λ e _ => StarN<A>(R, n, a2, e), j(same_start, λ s _ => StarN<A>(R, n, s, b), run)) }
 
-theorem StarN::snoc<A>(R: A → A → Sort, n: Nat): (a, b, c: A) → StarN<A>(R, n, a, b) → R(b, c) → StarN<A>(R, Succ(n), a, c) {
+theorem StarN::snoc<A>(R: A → A → Sort, n: ℕ): (a, b, c: A) → StarN<A>(R, n, a, b) → R(b, c) → StarN<A>(R, Succ(n), a, c) {
     match n {
-        Zero => λ a b c same step => StarN::one<A>(R, a, c, j(same.symm, λ s _ => R(s, c), step)),
-        Succ(k) with (ih) => λ a b c run step => StarN::cons<A>(R, Succ(k), a, run.witness, c, run.proof.left, ih(run.witness, b, c, run.proof.right, step)),
+        0 => λ a b c same step => StarN::one<A>(R, a, c, j(same.symm, λ s _ => R(s, c), step)),
+        k + 1 with (ih) => λ a b c run step => StarN::cons<A>(R, Succ(k), a, run.witness, c, run.proof.left, ih(run.witness, b, c, run.proof.right, step)),
     }
 }
 
 // Concatenate by induction on the length of the first run.
-theorem StarN::append<A>(R: A → A → Sort, m: Nat): (n: Nat) → (a, b, c: A) → StarN<A>(R, m, a, b) → StarN<A>(R, n, b, c) → StarN<A>(R, m + n, a, c) {
+theorem StarN::append<A>(R: A → A → Sort, m: ℕ): (n: ℕ) → (a, b, c: A) → StarN<A>(R, m, a, b) → StarN<A>(R, n, b, c) → StarN<A>(R, m + n, a, c) {
     match m {
-        Zero => λ n a b c same rest => j(same.symm, λ s _ => StarN<A>(R, n, s, c), rest),
-        Succ(_) with (ih) => λ n a b c first rest => ⟨first.witness, first.proof.left, ih(n, first.witness, b, c, first.proof.right, rest)⟩,
+        0 => λ n a b c same rest => j(same.symm, λ s _ => StarN<A>(R, n, s, c), rest),
+        _ + 1 with (ih) => λ n a b c first rest => ⟨first.witness, first.proof.left, ih(n, first.witness, b, c, first.proof.right, rest)⟩,
     }
 }
 
-theorem StarN::append_rev<A>(R: A → A → Sort, m, n: Nat, a, b, c: A, first: StarN<A>(R, m, a, b), second: StarN<A>(R, n, b, c)): StarN<A>(R, n + m, a, c) { j(add_comm(m, n), λ k _ => StarN<A>(R, k, a, c), StarN::append<A>(R, m, n, a, b, c, first, second)) }
+theorem StarN::append_rev<A>(R: A → A → Sort, m, n: ℕ, a, b, c: A, first: StarN<A>(R, m, a, b), second: StarN<A>(R, n, b, c)): StarN<A>(R, n + m, a, c) { j(add_comm(m, n), λ k _ => StarN<A>(R, k, a, c), StarN::append<A>(R, m, n, a, b, c, first, second)) }
 
 // A run of `m + n` steps passes a state after its first `m`.
-theorem StarN::split_forward<A>(R: A → A → Sort, m: Nat): (n: Nat) → (a, c: A) → StarN<A>(R, m + n, a, c) → ∃ b: A, And<StarN<A>(R, m, a, b), StarN<A>(R, n, b, c)> {
+theorem StarN::split_forward<A>(R: A → A → Sort, m: ℕ): (n: ℕ) → (a, c: A) → StarN<A>(R, m + n, a, c) → ∃ b: A, StarN<A>(R, m, a, b) ∧ StarN<A>(R, n, b, c) {
     match m {
-        Zero => λ n a c run => ⟨a, rel_self(a), run⟩,
-        Succ(_) with (ih) => λ n a c run => {
-            let rest = ih(n, run.witness, c, run.proof.right);
+        0 => λ n a c run => ⟨a, rel_self(a), run⟩,
+        _ + 1 with (ih) => λ n a c run => {
+            let rest := ih(n, run.witness, c, run.proof.right);
             ⟨rest.witness, ⟨run.witness, run.proof.left, rest.proof.left⟩, rest.proof.right⟩
         },
     }
 }
 
-theorem StarN::split<A>(R: A → A → Sort, m, n: Nat, a, c: A, run: StarN<A>(R, n + m, a, c)): ∃ b: A, And<StarN<A>(R, m, a, b), StarN<A>(R, n, b, c)> { StarN::split_forward<A>(R, m, n, a, c, j(add_comm(n, m), λ k _ => StarN<A>(R, k, a, c), run)) }
+theorem StarN::split<A>(R: A → A → Sort, m, n: ℕ, a, c: A, run: StarN<A>(R, n + m, a, c)): ∃ b: A, StarN<A>(R, m, a, b) ∧ StarN<A>(R, n, b, c) { StarN::split_forward<A>(R, m, n, a, c, j(add_comm(n, m), λ k _ => StarN<A>(R, k, a, c), run)) }
 
 // Steps carried along a map of states. An inclusion of steps is the map
 // `λ a => a`.
-theorem StarN::map<A, B>(R: A → A → Sort, S: B → B → Sort, f: A → B, steps: (a, b: A) → R(a, b) → S(f(a), f(b)), n: Nat): (a, b: A) → StarN<A>(R, n, a, b) → StarN<B>(S, n, f(a), f(b)) {
+theorem StarN::map<A, B>(R: A → A → Sort, S: B → B → Sort, f: A → B, steps: (a, b: A) → R(a, b) → S(f(a), f(b)), n: ℕ): (a, b: A) → StarN<A>(R, n, a, b) → StarN<B>(S, n, f(a), f(b)) {
     match n {
-        Zero => λ a b same => j(same, λ e _ => f(a) = f(e), Refl()),
-        Succ(_) with (ih) => λ a b run => ⟨f(run.witness), steps(a, run.witness, run.proof.left), ih(run.witness, b, run.proof.right)⟩,
+        0 => λ a b same => j(same, λ e _ => f(a) = f(e), Refl()),
+        _ + 1 with (ih) => λ a b run => ⟨f(run.witness), steps(a, run.witness, run.proof.left), ih(run.witness, b, run.proof.right)⟩,
     }
 }
 
-theorem StarN::monotone<A>(R, S: A → A → Sort, included: RelIncluded<A, A>(R, S), n: Nat): (a, b: A) → StarN<A>(R, n, a, b) → StarN<A>(S, n, a, b) {
+theorem StarN::monotone<A>(R, S: A → A → Sort, included: RelIncluded<A, A>(R, S), n: ℕ): (a, b: A) → StarN<A>(R, n, a, b) → StarN<A>(S, n, a, b) {
     match n {
-        Zero => λ a b same => same,
-        Succ(_) with (ih) => λ a b run => ⟨run.witness, included(a, run.witness, run.proof.left), ih(run.witness, b, run.proof.right)⟩,
+        0 => λ a b same => same,
+        _ + 1 with (ih) => λ a b run => ⟨run.witness, included(a, run.witness, run.proof.left), ih(run.witness, b, run.proof.right)⟩,
     }
 }
 
-theorem Star::of_n<A>(R: A → A → Sort, n: Nat, a, b: A, run: StarN<A>(R, n, a, b)): Star<A>(R, a, b) { ⟨n, run⟩ }
+theorem Star::of_n<A>(R: A → A → Sort, n: ℕ, a, b: A, run: StarN<A>(R, n, a, b)): Star<A>(R, a, b) { ⟨n, run⟩ }
 
 theorem Star::refl<A>(R: A → A → Sort, a: A): Star<A>(R, a, a) { ⟨0, StarN::zero<A>(R, a)⟩ }
 
@@ -91,7 +91,7 @@ theorem Star::cons<A>(R: A → A → Sort, a, b, c: A, step: R(a, b), rest: Star
 theorem Star::snoc<A>(R: A → A → Sort, a, b, c: A, run: Star<A>(R, a, b), step: R(b, c)): Star<A>(R, a, c) { ⟨Succ(run.witness), StarN::snoc<A>(R, run.witness, a, b, c, run.proof, step)⟩ }
 
 // A counted run, then any run.
-theorem StarN::then_star<A>(R: A → A → Sort, n: Nat, a, b, c: A, first: StarN<A>(R, n, a, b), second: Star<A>(R, b, c)): Star<A>(R, a, c) { ⟨second.witness + n, StarN::append_rev<A>(R, n, second.witness, a, b, c, first, second.proof)⟩ }
+theorem StarN::then_star<A>(R: A → A → Sort, n: ℕ, a, b, c: A, first: StarN<A>(R, n, a, b), second: Star<A>(R, b, c)): Star<A>(R, a, c) { ⟨second.witness + n, StarN::append_rev<A>(R, n, second.witness, a, b, c, first, second.proof)⟩ }
 
 theorem Star::trans<A>(R: A → A → Sort, a, b, c: A, first: Star<A>(R, a, b), second: Star<A>(R, b, c)): Star<A>(R, a, c) { StarN::then_star<A>(R, first.witness, a, b, c, first.proof, second) }
 
@@ -104,21 +104,21 @@ theorem Plus::one<A>(R: A → A → Sort, a, b: A, step: R(a, b)): Plus<A>(R, a,
 theorem Plus::star<A>(R: A → A → Sort, a, b: A, run: Plus<A>(R, a, b)): Star<A>(R, a, b) { Star::cons<A>(R, a, run.witness, b, run.proof.left, run.proof.right) }
 
 // A run of `Succ(n)` steps is a plus run.
-theorem Plus::of_n<A>(R: A → A → Sort, n: Nat, a, b: A, run: StarN<A>(R, Succ(n), a, b)): Plus<A>(R, a, b) { ⟨run.witness, run.proof.left, n, run.proof.right⟩ }
+theorem Plus::of_n<A>(R: A → A → Sort, n: ℕ, a, b: A, run: StarN<A>(R, Succ(n), a, b)): Plus<A>(R, a, b) { ⟨run.witness, run.proof.left, n, run.proof.right⟩ }
 
 theorem Plus::cons<A>(R: A → A → Sort, a, b, c: A, step: R(a, b), rest: Star<A>(R, b, c)): Plus<A>(R, a, c) { ⟨b, step, rest⟩ }
 
 theorem Plus::snoc<A>(R: A → A → Sort, a, b, c: A, run: Star<A>(R, a, b), step: R(b, c)): Plus<A>(R, a, c) {
-    let whole = StarN::snoc<A>(R, run.witness, a, b, c, run.proof, step);
+    let whole := StarN::snoc<A>(R, run.witness, a, b, c, run.proof, step);
     Plus::of_n<A>(R, run.witness, a, c, whole)
 }
 
 theorem Plus::trans_star<A>(R: A → A → Sort, a, b, c: A, first: Plus<A>(R, a, b), second: Star<A>(R, b, c)): Plus<A>(R, a, c) { Plus::cons<A>(R, a, first.witness, c, first.proof.left, Star::trans<A>(R, first.witness, b, c, first.proof.right, second)) }
 
-theorem StarN::then_plus<A>(R: A → A → Sort, n: Nat): (a, b, c: A) → StarN<A>(R, n, a, b) → Plus<A>(R, b, c) → Plus<A>(R, a, c) {
+theorem StarN::then_plus<A>(R: A → A → Sort, n: ℕ): (a, b, c: A) → StarN<A>(R, n, a, b) → Plus<A>(R, b, c) → Plus<A>(R, a, c) {
     match n {
-        Zero => λ a b c same plus => j(same.symm, λ s _ => Plus<A>(R, s, c), plus),
-        Succ(k) => λ a b c first plus => Plus::cons<A>(R, a, first.witness, c, first.proof.left, Star::trans<A>(R, first.witness, b, c, ⟨k, first.proof.right⟩, Plus::star<A>(R, b, c, plus))),
+        0 => λ a b c same plus => j(same.symm, λ s _ => Plus<A>(R, s, c), plus),
+        k + 1 => λ a b c first plus => Plus::cons<A>(R, a, first.witness, c, first.proof.left, Star::trans<A>(R, first.witness, b, c, ⟨k, first.proof.right⟩, Plus::star<A>(R, b, c, plus))),
     }
 }
 
@@ -127,10 +127,10 @@ theorem Star::then_plus<A>(R: A → A → Sort, a, b, c: A, first: Star<A>(R, a,
 theorem Plus::trans<A>(R: A → A → Sort, a, b, c: A, first: Plus<A>(R, a, b), second: Plus<A>(R, b, c)): Plus<A>(R, a, c) { Plus::trans_star<A>(R, a, b, c, first, Plus::star<A>(R, b, c, second)) }
 
 // A run is empty or takes a step.
-theorem Star::cases<A>(R: A → A → Sort, a, b: A, run: Star<A>(R, a, b)): Or<(a = b), Plus<A>(R, a, b)> {
-    (match run.witness as λ n => StarN<A>(R, n, a, b) → Or<(a = b), Plus<A>(R, a, b)> {
-        Zero => λ same => Inl(same),
-        Succ(k) => λ steps => Inr(Plus::of_n<A>(R, k, a, b, steps)),
+theorem Star::cases<A>(R: A → A → Sort, a, b: A, run: Star<A>(R, a, b)): (a = b) ∨ Plus<A>(R, a, b) {
+    (match run.witness as λ n => StarN<A>(R, n, a, b) → (a = b) ∨ Plus<A>(R, a, b) {
+        0 => λ same => Inl(same),
+        k + 1 => λ steps => Inr(Plus::of_n<A>(R, k, a, b, steps)),
     })(run.proof)
 }
 
@@ -143,10 +143,10 @@ theorem Plus::monotone<A>(R, S: A → A → Sort, included: RelIncluded<A, A>(R,
 // A predicate every step keeps.
 fn TransitionInvariant<A>(R: A → A → Sort, P: A → Sort) → Sort { (a, b: A) → P(a) → R(a, b) → P(b) }
 
-theorem StarN::invariant<A>(R: A → A → Sort, P: A → Sort, keeps: TransitionInvariant<A>(R, P), n: Nat): (a, b: A) → P(a) → StarN<A>(R, n, a, b) → P(b) {
+theorem StarN::invariant<A>(R: A → A → Sort, P: A → Sort, keeps: TransitionInvariant<A>(R, P), n: ℕ): (a, b: A) → P(a) → StarN<A>(R, n, a, b) → P(b) {
     match n {
-        Zero => λ a b holds same => j(same, λ e _ => P(e), holds),
-        Succ(_) with (ih) => λ a b holds run => ih(run.witness, b, keeps(a, run.witness, holds, run.proof.left), run.proof.right),
+        0 => λ a b holds same => j(same, λ e _ => P(e), holds),
+        _ + 1 with (ih) => λ a b holds run => ih(run.witness, b, keeps(a, run.witness, holds, run.proof.left), run.proof.right),
     }
 }
 
@@ -154,23 +154,23 @@ theorem Star::invariant<A>(R: A → A → Sort, P: A → Sort, keeps: Transition
 
 theorem Plus::invariant<A>(R: A → A → Sort, P: A → Sort, keeps: TransitionInvariant<A>(R, P), a, b: A, holds: P(a), run: Plus<A>(R, a, b)): P(b) { Star::invariant<A>(R, P, keeps, a, b, holds, Plus::star<A>(R, a, b, run)) }
 
-theorem TransitionInvariant::and<A>(R: A → A → Sort, P, Q: A → Sort, first: TransitionInvariant<A>(R, P), second: TransitionInvariant<A>(R, Q)): TransitionInvariant<A>(R, λ a => And<P(a), Q(a)>) { λ a b holds step => ⟨first(a, b, holds.left, step), second(a, b, holds.right, step)⟩ }
+theorem TransitionInvariant::and<A>(R: A → A → Sort, P, Q: A → Sort, first: TransitionInvariant<A>(R, P), second: TransitionInvariant<A>(R, Q)): TransitionInvariant<A>(R, λ a => P(a) ∧ Q(a)) { λ a b holds step => ⟨first(a, b, holds.left, step), second(a, b, holds.right, step)⟩ }
 
 // The steps taken from states where `P` holds.
-fn Restrict<A>(R: A → A → Sort, P: A → Sort, a, b: A) → Sort { And<P(a), R(a, b)> }
+fn Restrict<A>(R: A → A → Sort, P: A → Sort, a, b: A) → Sort { P(a) ∧ R(a, b) }
 
 // A run from where an invariant holds takes only steps from where it holds.
-theorem StarN::restrict<A>(R: A → A → Sort, P: A → Sort, keeps: TransitionInvariant<A>(R, P), n: Nat): (a, b: A) → P(a) → StarN<A>(R, n, a, b) → StarN(λ x y => Restrict<A>(R, P, x, y), n, a, b) {
+theorem StarN::restrict<A>(R: A → A → Sort, P: A → Sort, keeps: TransitionInvariant<A>(R, P), n: ℕ): (a, b: A) → P(a) → StarN<A>(R, n, a, b) → StarN(λ x y => Restrict<A>(R, P, x, y), n, a, b) {
     match n {
-        Zero => λ a b holds same => same,
-        Succ(_) with (ih) => λ a b holds run => ⟨run.witness, ⟨holds, run.proof.left⟩, ih(run.witness, b, keeps(a, run.witness, holds, run.proof.left), run.proof.right)⟩,
+        0 => λ a b holds same => same,
+        _ + 1 with (ih) => λ a b holds run => ⟨run.witness, ⟨holds, run.proof.left⟩, ih(run.witness, b, keeps(a, run.witness, holds, run.proof.left), run.proof.right)⟩,
     }
 }
 
 theorem Star::restrict<A>(R: A → A → Sort, P: A → Sort, keeps: TransitionInvariant<A>(R, P), a, b: A, holds: P(a), run: Star<A>(R, a, b)): Star(λ x y => Restrict<A>(R, P, x, y), a, b) { ⟨run.witness, StarN::restrict<A>(R, P, keeps, run.witness, a, b, holds, run.proof)⟩ }
 
 // The states some run from an initial state reaches.
-fn Reachable<A>(R: A → A → Sort, Init: A → Sort, a: A) → Sort { ∃ start: A, And<Init(start), Star<A>(R, start, a)> }
+fn Reachable<A>(R: A → A → Sort, Init: A → Sort, a: A) → Sort { ∃ start: A, Init(start) ∧ Star<A>(R, start, a) }
 
 theorem Reachable::init<A>(R: A → A → Sort, Init: A → Sort, a: A, holds: Init(a)): Reachable<A>(R, Init, a) { ⟨a, holds, Star::refl<A>(R, a)⟩ }
 
@@ -188,37 +188,37 @@ fn Deterministic<A>(R: A → A → Sort) → Sort { (a, b, c: A) → R(a, b) →
 fn Stuck<A>(R: A → A → Sort, a: A) → Sort { (b: A) → ¬R(a, b) }
 
 // Runs of one length from one state end at one state.
-theorem StarN::determined<A>(R: A → A → Sort, det: Deterministic<A>(R), n: Nat): (a, b, c: A) → StarN<A>(R, n, a, b) → StarN<A>(R, n, a, c) → b = c {
+theorem StarN::determined<A>(R: A → A → Sort, det: Deterministic<A>(R), n: ℕ): (a, b, c: A) → StarN<A>(R, n, a, b) → StarN<A>(R, n, a, c) → b = c {
     match n {
-        Zero => λ a b c left right => Eq::trans(left, right),
-        Succ(k) with (ih) => λ a b c left right => {
-            let met = det(a, left.witness, right.witness, left.proof.left, right.proof.left);
+        0 => λ a b c left right => Eq::trans(left, right),
+        k + 1 with (ih) => λ a b c left right => {
+            let met := det(a, left.witness, right.witness, left.proof.left, right.proof.left);
             ih(left.witness, b, c, left.proof.right, StarN::cast<A>(R, k, right.witness, left.witness, c, c, met, Refl(), right.proof.right))
         },
     }
 }
 
 // Two runs from one state: one is a prefix of the other.
-theorem StarN::determined_prefix<A>(R: A → A → Sort, det: Deterministic<A>(R), m: Nat): (n: Nat) → (a, b, c: A) → StarN<A>(R, m, a, b) → StarN<A>(R, n, a, c) → Or<Star<A>(R, b, c), Star<A>(R, c, b)> {
+theorem StarN::determined_prefix<A>(R: A → A → Sort, det: Deterministic<A>(R), m: ℕ): (n: ℕ) → (a, b, c: A) → StarN<A>(R, m, a, b) → StarN<A>(R, n, a, c) → Star<A>(R, b, c) ∨ Star<A>(R, c, b) {
     match m {
-        Zero => λ n a b c left right => Inl(⟨n, StarN::cast<A>(R, n, a, b, c, c, left, Refl(), right)⟩),
-        Succ(k) with (ih) => λ n a b c left => match n {
-            Zero => λ same => Inr(⟨Succ(k), StarN::cast<A>(R, Succ(k), a, c, b, b, same, Refl(), left)⟩),
-            Succ(l) => λ run => {
-                let met = det(a, left.witness, run.witness, left.proof.left, run.proof.left);
+        0 => λ n a b c left right => Inl(⟨n, StarN::cast<A>(R, n, a, b, c, c, left, Refl(), right)⟩),
+        k + 1 with (ih) => λ n a b c left => match n {
+            0 => λ same => Inr(⟨Succ(k), StarN::cast<A>(R, Succ(k), a, c, b, b, same, Refl(), left)⟩),
+            l + 1 => λ run => {
+                let met := det(a, left.witness, run.witness, left.proof.left, run.proof.left);
                 ih(l, left.witness, b, c, left.proof.right, StarN::cast<A>(R, l, run.witness, left.witness, c, c, met, Refl(), run.proof.right))
             },
         },
     }
 }
 
-theorem Star::determined_prefix<A>(R: A → A → Sort, det: Deterministic<A>(R), a, b, c: A, left: Star<A>(R, a, b), right: Star<A>(R, a, c)): Or<Star<A>(R, b, c), Star<A>(R, c, b)> { StarN::determined_prefix<A>(R, det, left.witness, right.witness, a, b, c, left.proof, right.proof) }
+theorem Star::determined_prefix<A>(R: A → A → Sort, det: Deterministic<A>(R), a, b, c: A, left: Star<A>(R, a, b), right: Star<A>(R, a, c)): Star<A>(R, b, c) ∨ Star<A>(R, c, b) { StarN::determined_prefix<A>(R, det, left.witness, right.witness, a, b, c, left.proof, right.proof) }
 
 // A run from a stuck state is empty.
 theorem Star::from_stuck<A>(R: A → A → Sort, a, b: A, stuck: Stuck<A>(R, a), run: Star<A>(R, a, b)): a = b {
     (match run.witness as λ n => StarN<A>(R, n, a, b) → a = b {
-        Zero => λ same => same,
-        Succ(_) => λ steps => false_elim(stuck(steps.witness, steps.proof.left)),
+        0 => λ same => same,
+        _ + 1 => λ steps => false_elim(stuck(steps.witness, steps.proof.left)),
     })(run.proof)
 }
 
@@ -246,8 +246,8 @@ struct Pending<I, S> {
 
 fn Pending::StepFrom<I, S>(step: I → S → S, code: List<I>, state: S, next: Pending<I, S>) → Sort {
     match code {
-        Nil => Void,
-        Cons(command, rest) => next = Pending::mk(rest, step(command, state))
+        [] => Void,
+        [command, ..rest] => next = Pending::mk(rest, step(command, state))
     }
 }
 
@@ -255,22 +255,22 @@ fn Pending::Step<I, S>(step: I → S → S, a, b: Pending<I, S>) → Sort { Pend
 
 theorem Pending::runs<I, S>(step: I → S → S, code: List<I>): (rest: List<I>) → (state: S) → StarN<Pending<I, S>>(λ a b => Pending::Step<I, S>(step, a, b), code.len(), Pending::mk(code ++ rest, state), Pending::mk(rest, execute_steps(step, code, state))) {
     match code {
-        Nil => λ rest state => StarN::zero<Pending<I, S>>(λ a b => Pending::Step<I, S>(step, a, b), Pending::mk(rest, state)),
-        Cons(command, more) with (ih) => λ rest state => StarN::cons<Pending<I, S>>(λ a b => Pending::Step<I, S>(step, a, b), more.len(), Pending::mk(Cons(command, more) ++ rest, state), Pending::mk(more ++ rest, step(command, state)), Pending::mk(rest, execute_steps(step, more, step(command, state))), Refl(), ih(rest, step(command, state))),
+        [] => λ rest state => StarN::zero<Pending<I, S>>(λ a b => Pending::Step<I, S>(step, a, b), Pending::mk(rest, state)),
+        [command, ..more] with (ih) => λ rest state => StarN::cons<Pending<I, S>>(λ a b => Pending::Step<I, S>(step, a, b), more.len(), Pending::mk([command, ..more] ++ rest, state), Pending::mk(more ++ rest, step(command, state)), Pending::mk(rest, execute_steps(step, more, step(command, state))), Refl(), ih(rest, step(command, state))),
     }
 }
 
 theorem Pending::step_from_det<I, S>(step: I → S → S, code: List<I>, state: S): (b, c: Pending<I, S>) → Pending::StepFrom<I, S>(step, code, state, b) → Pending::StepFrom<I, S>(step, code, state, c) → b = c {
     match code {
-        Nil => λ b c no _ => false_elim(no),
-        Cons(_, _) => λ b c left right => Eq::trans(left, right),
+        [] => λ b c no _ => false_elim(no),
+        [_, .._] => λ b c left right => Eq::trans(left, right),
     }
 }
 
 theorem Pending::step_det<I, S>(step: I → S → S): Deterministic<Pending<I, S>>(λ a b => Pending::Step<I, S>(step, a, b)) { λ a b c => Pending::step_from_det<I, S>(step, a.code, a.state, b, c) }
 
 // Nothing left to run, nothing to step.
-theorem Pending::done_stuck<I, S>(step: I → S → S, state: S): Stuck<Pending<I, S>>(λ a b => Pending::Step<I, S>(step, a, b), Pending::mk(Nil, state)) { λ b no => no }
+theorem Pending::done_stuck<I, S>(step: I → S → S, state: S): Stuck<Pending<I, S>>(λ a b => Pending::Step<I, S>(step, a, b), Pending::mk([], state)) { λ b no => no }
 
 // ---------------------------------------------------------------------------
 // Simulation diagrams
@@ -279,18 +279,18 @@ theorem Pending::done_stuck<I, S>(step: I → S → S, state: S): Stuck<Pending<
 // target. `Match` is the simulation relation; the star diagram indexes it,
 // and a source step the target does not answer (a stutter) must take the
 // index down `lt`.
-fn LockstepDiagram<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort) → Sort { (a, a2: A) → (b: B) → Match(a, b) → S(a, a2) → ∃ b2: B, And<T(b, b2), Match(a2, b2)> }
+fn LockstepDiagram<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort) → Sort { (a, a2: A) → (b: B) → Match(a, b) → S(a, a2) → ∃ b2: B, T(b, b2) ∧ Match(a2, b2) }
 
-fn PlusDiagram<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort) → Sort { (a, a2: A) → (b: B) → Match(a, b) → S(a, a2) → ∃ b2: B, And<Plus<B>(T, b, b2), Match(a2, b2)> }
+fn PlusDiagram<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort) → Sort { (a, a2: A) → (b: B) → Match(a, b) → S(a, a2) → ∃ b2: B, Plus<B>(T, b, b2) ∧ Match(a2, b2) }
 
 // The target took a step, or took none and the index went down.
-fn StarAnswer<B, I>(T: B → B → Sort, lt: I → I → Sort, i, index: I, b, b2: B) → Sort { Or<Plus<B>(T, b, b2), (And<Star<B>(T, b, b2), lt(index, i)>)> }
+fn StarAnswer<B, I>(T: B → B → Sort, lt: I → I → Sort, i, index: I, b, b2: B) → Sort { Plus<B>(T, b, b2) ∨ (Star<B>(T, b, b2) ∧ lt(index, i)) }
 
-fn StarDiagram<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort) → Sort { (i: I) → (a, a2: A) → (b: B) → Match(i, a, b) → S(a, a2) → ∃ index: I, ∃ b2: B, And<StarAnswer<B, I>(T, lt, i, index, b, b2), Match(index, a2, b2)> }
+fn StarDiagram<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort) → Sort { (i: I) → (a, a2: A) → (b: B) → Match(i, a, b) → S(a, a2) → ∃ index: I, ∃ b2: B, StarAnswer<B, I>(T, lt, i, index, b, b2) ∧ Match(index, a2, b2) }
 
 theorem LockstepDiagram::plus<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort, diagram: LockstepDiagram<A, B>(S, T, Match)): PlusDiagram<A, B>(S, T, Match) {
     λ a a2 b matched step => {
-        let answer = diagram(a, a2, b, matched, step);
+        let answer := diagram(a, a2, b, matched, step);
         ⟨answer.witness, Plus::one<B>(T, b, answer.witness, answer.proof.left), answer.proof.right⟩
     }
 }
@@ -298,16 +298,16 @@ theorem LockstepDiagram::plus<A, B>(S: A → A → Sort, T: B → B → Sort, Ma
 // A plus diagram is a star diagram at any index, whose index never moves.
 theorem PlusDiagram::star<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: A → B → Sort, diagram: PlusDiagram<A, B>(S, T, Match)): StarDiagram<A, B, I>(S, T, lt, λ i a b => Match(a, b)) {
     λ i a a2 b matched step => {
-        let answer = diagram(a, a2, b, matched, step);
+        let answer := diagram(a, a2, b, matched, step);
         ⟨i, answer.witness, Inl(answer.proof.left), answer.proof.right⟩
     }
 }
 
 // Runs to runs. The lock-step diagram keeps the count.
-theorem LockstepDiagram::runs<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort, diagram: LockstepDiagram<A, B>(S, T, Match), n: Nat): (a, a2: A) → (b: B) → Match(a, b) → StarN<A>(S, n, a, a2) → ∃ b2: B, And<StarN<B>(T, n, b, b2), Match(a2, b2)> {
+theorem LockstepDiagram::runs<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort, diagram: LockstepDiagram<A, B>(S, T, Match), n: ℕ): (a, a2: A) → (b: B) → Match(a, b) → StarN<A>(S, n, a, a2) → ∃ b2: B, StarN<B>(T, n, b, b2) ∧ Match(a2, b2) {
     match n {
-        Zero => λ a a2 b matched same => ⟨b, rel_self(b), j(same, λ e _ => Match(e, b), matched)⟩,
-        Succ(k) with (ih) => λ a a2 b matched run => match diagram(a, run.witness, b, matched, run.proof.left) {
+        0 => λ a a2 b matched same => ⟨b, rel_self(b), j(same, λ e _ => Match(e, b), matched)⟩,
+        k + 1 with (ih) => λ a a2 b matched run => match diagram(a, run.witness, b, matched, run.proof.left) {
             ⟨b1, first⟩ => match ih(run.witness, a2, b1, first.right, run.proof.right) {
                 ⟨b2, rest⟩ => ⟨b2, StarN::cons<B>(T, k, b, b1, b2, first.left, rest.left), rest.right⟩,
             },
@@ -315,10 +315,10 @@ theorem LockstepDiagram::runs<A, B>(S: A → A → Sort, T: B → B → Sort, Ma
     }
 }
 
-theorem PlusDiagram::runs<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort, diagram: PlusDiagram<A, B>(S, T, Match), n: Nat): (a, a2: A) → (b: B) → Match(a, b) → StarN<A>(S, n, a, a2) → ∃ b2: B, And<Star<B>(T, b, b2), Match(a2, b2)> {
+theorem PlusDiagram::runs<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort, diagram: PlusDiagram<A, B>(S, T, Match), n: ℕ): (a, a2: A) → (b: B) → Match(a, b) → StarN<A>(S, n, a, a2) → ∃ b2: B, Star<B>(T, b, b2) ∧ Match(a2, b2) {
     match n {
-        Zero => λ a a2 b matched same => ⟨b, Star::refl<B>(T, b), j(same, λ e _ => Match(e, b), matched)⟩,
-        Succ(_) with (ih) => λ a a2 b matched run => match diagram(a, run.witness, b, matched, run.proof.left) {
+        0 => λ a a2 b matched same => ⟨b, Star::refl<B>(T, b), j(same, λ e _ => Match(e, b), matched)⟩,
+        _ + 1 with (ih) => λ a a2 b matched run => match diagram(a, run.witness, b, matched, run.proof.left) {
             ⟨b1, first⟩ => match ih(run.witness, a2, b1, first.right, run.proof.right) {
                 ⟨b2, rest⟩ => ⟨b2, Star::trans<B>(T, b, b1, b2, Plus::star<B>(T, b, b1, first.left), rest.left), rest.right⟩,
             },
@@ -327,16 +327,16 @@ theorem PlusDiagram::runs<A, B>(S: A → A → Sort, T: B → B → Sort, Match:
 }
 
 // A plus run of the source is a plus run of the target.
-theorem PlusDiagram::plus_runs<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort, diagram: PlusDiagram<A, B>(S, T, Match), a, a2: A, b: B, matched: Match(a, b), run: Plus<A>(S, a, a2)): ∃ b2: B, And<Plus<B>(T, b, b2), Match(a2, b2)> {
-    let first = diagram(a, run.witness, b, matched, run.proof.left);
-    let rest = PlusDiagram::runs<A, B>(S, T, Match, diagram, run.proof.right.witness, run.witness, a2, first.witness, first.proof.right, run.proof.right.proof);
+theorem PlusDiagram::plus_runs<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort, diagram: PlusDiagram<A, B>(S, T, Match), a, a2: A, b: B, matched: Match(a, b), run: Plus<A>(S, a, a2)): ∃ b2: B, Plus<B>(T, b, b2) ∧ Match(a2, b2) {
+    let first := diagram(a, run.witness, b, matched, run.proof.left);
+    let rest := PlusDiagram::runs<A, B>(S, T, Match, diagram, run.proof.right.witness, run.witness, a2, first.witness, first.proof.right, run.proof.right.proof);
     ⟨rest.witness, Plus::trans_star<B>(T, b, first.witness, rest.witness, first.proof.left, rest.proof.left), rest.proof.right⟩
 }
 
-theorem StarDiagram::runs<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: StarDiagram<A, B, I>(S, T, lt, Match), n: Nat): (i: I) → (a, a2: A) → (b: B) → Match(i, a, b) → StarN<A>(S, n, a, a2) → ∃ index: I, ∃ b2: B, And<Star<B>(T, b, b2), Match(index, a2, b2)> {
+theorem StarDiagram::runs<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: StarDiagram<A, B, I>(S, T, lt, Match), n: ℕ): (i: I) → (a, a2: A) → (b: B) → Match(i, a, b) → StarN<A>(S, n, a, a2) → ∃ index: I, ∃ b2: B, Star<B>(T, b, b2) ∧ Match(index, a2, b2) {
     match n {
-        Zero => λ i a a2 b matched same => ⟨i, b, Star::refl<B>(T, b), j(same, λ e _ => Match(i, e, b), matched)⟩,
-        Succ(_) with (ih) => λ i a a2 b matched run => match diagram(i, a, run.witness, b, matched, run.proof.left) {
+        0 => λ i a a2 b matched same => ⟨i, b, Star::refl<B>(T, b), j(same, λ e _ => Match(i, e, b), matched)⟩,
+        _ + 1 with (ih) => λ i a a2 b matched run => match diagram(i, a, run.witness, b, matched, run.proof.left) {
             ⟨index, answer⟩ => match answer {
                 ⟨b1, first⟩ => match ih(index, run.witness, a2, b1, first.right, run.proof.right) {
                     ⟨k, later⟩ => match later {
@@ -355,25 +355,25 @@ theorem StarDiagram::runs<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt:
 // Vertical composition
 theorem LockstepDiagram::compose<A, B, C>(S: A → A → Sort, T: B → B → Sort, U: C → C → Sort, first_match: A → B → Sort, second_match: B → C → Sort, first: LockstepDiagram<A, B>(S, T, first_match), second: LockstepDiagram<B, C>(T, U, second_match)): LockstepDiagram<A, C>(S, U, Compose<A, B, C>(first_match, second_match)) {
     λ a a2 c matched step => {
-        let b = matched.witness;
-        let one = first(a, a2, b, matched.proof.left, step);
-        let two = second(b, one.witness, c, matched.proof.right, one.proof.left);
+        let b := matched.witness;
+        let one := first(a, a2, b, matched.proof.left, step);
+        let two := second(b, one.witness, c, matched.proof.right, one.proof.left);
         ⟨two.witness, two.proof.left, one.witness, one.proof.right, two.proof.right⟩
     }
 }
 
 theorem PlusDiagram::compose<A, B, C>(S: A → A → Sort, T: B → B → Sort, U: C → C → Sort, first_match: A → B → Sort, second_match: B → C → Sort, first: PlusDiagram<A, B>(S, T, first_match), second: PlusDiagram<B, C>(T, U, second_match)): PlusDiagram<A, C>(S, U, Compose<A, B, C>(first_match, second_match)) {
     λ a a2 c matched step => {
-        let b = matched.witness;
-        let one = first(a, a2, b, matched.proof.left, step);
-        let two = PlusDiagram::plus_runs<B, C>(T, U, second_match, second, b, one.witness, c, matched.proof.right, one.proof.left);
+        let b := matched.witness;
+        let one := first(a, a2, b, matched.proof.left, step);
+        let two := PlusDiagram::plus_runs<B, C>(T, U, second_match, second, b, one.witness, c, matched.proof.right, one.proof.left);
         ⟨two.witness, two.proof.left, one.witness, one.proof.right, two.proof.right⟩
     }
 }
 
 // What a star diagram answers along a plus run of its source: the target
 // took a step, or took none and the index went down `Plus<I>(lt)`.
-fn StarAnswerAlong<B, I>(T: B → B → Sort, lt: I → I → Sort, i, index: I, b, b2: B) → Sort { Or<Plus<B>(T, b, b2), (And<Star<B>(T, b, b2), Plus<I>(lt, index, i)>)> }
+fn StarAnswerAlong<B, I>(T: B → B → Sort, lt: I → I → Sort, i, index: I, b, b2: B) → Sort { Plus<B>(T, b, b2) ∨ (Star<B>(T, b, b2) ∧ Plus<I>(lt, index, i)) }
 
 // One more answer after an accumulated one.
 theorem StarAnswerAlong::then<B, I>(T: B → B → Sort, lt: I → I → Sort, i, index, k: I, b, b1, b2: B, so_far: StarAnswerAlong<B, I>(T, lt, i, index, b, b1), next: StarAnswer<B, I>(T, lt, index, k, b1, b2)): StarAnswerAlong<B, I>(T, lt, i, k, b, b2) {
@@ -389,10 +389,10 @@ theorem StarAnswerAlong::then<B, I>(T: B → B → Sort, lt: I → I → Sort, i
     }
 }
 
-theorem StarDiagram::along<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: StarDiagram<A, B, I>(S, T, lt, Match), n: Nat): (i, index: I) → (a, a2: A) → (b, b1: B) → StarAnswerAlong<B, I>(T, lt, i, index, b, b1) → Match(index, a, b1) → StarN<A>(S, n, a, a2) → ∃ k: I, ∃ b2: B, And<StarAnswerAlong<B, I>(T, lt, i, k, b, b2), Match(k, a2, b2)> {
+theorem StarDiagram::along<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: StarDiagram<A, B, I>(S, T, lt, Match), n: ℕ): (i, index: I) → (a, a2: A) → (b, b1: B) → StarAnswerAlong<B, I>(T, lt, i, index, b, b1) → Match(index, a, b1) → StarN<A>(S, n, a, a2) → ∃ k: I, ∃ b2: B, StarAnswerAlong<B, I>(T, lt, i, k, b, b2) ∧ Match(k, a2, b2) {
     match n {
-        Zero => λ i index a a2 b b1 so_far matched same => ⟨index, b1, so_far, j(same, λ e _ => Match(index, e, b1), matched)⟩,
-        Succ(_) with (ih) => λ i index a a2 b b1 so_far matched run => match diagram(index, a, run.witness, b1, matched, run.proof.left) {
+        0 => λ i index a a2 b b1 so_far matched same => ⟨index, b1, so_far, j(same, λ e _ => Match(index, e, b1), matched)⟩,
+        _ + 1 with (ih) => λ i index a a2 b b1 so_far matched run => match diagram(index, a, run.witness, b1, matched, run.proof.left) {
             ⟨k, answer⟩ => match answer {
                 ⟨b2, next⟩ => ih(i, k, run.witness, a2, b, b2, StarAnswerAlong::then<B, I>(T, lt, i, index, k, b, b1, b2, so_far, next.left), next.right, run.proof.right),
             },
@@ -401,7 +401,7 @@ theorem StarDiagram::along<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt
 }
 
 // Along a plus run of the source.
-theorem StarDiagram::plus_runs<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: StarDiagram<A, B, I>(S, T, lt, Match), i: I, a, a2: A, b: B, matched: Match(i, a, b), run: Plus<A>(S, a, a2)): ∃ k: I, ∃ b2: B, And<StarAnswerAlong<B, I>(T, lt, i, k, b, b2), Match(k, a2, b2)> {
+theorem StarDiagram::plus_runs<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: StarDiagram<A, B, I>(S, T, lt, Match), i: I, a, a2: A, b: B, matched: Match(i, a, b), run: Plus<A>(S, a, a2)): ∃ k: I, ∃ b2: B, StarAnswerAlong<B, I>(T, lt, i, k, b, b2) ∧ Match(k, a2, b2) {
     match diagram(i, a, run.witness, b, matched, run.proof.left) {
         ⟨index, answer⟩ => match answer {
             ⟨b1, first⟩ => StarDiagram::along<A, B, I>(S, T, lt, Match, diagram, run.proof.right.witness, i, index, run.witness, a2, b, b1, match first.left {
@@ -414,15 +414,15 @@ theorem StarDiagram::plus_runs<A, B, I>(S: A → A → Sort, T: B → B → Sort
 
 // The composite of two star diagrams is indexed by the second's index and
 // the first's, ordered by the second's under `Plus` first.
-fn StarCompose<A, B, C, I, J>(first_match: I → A → B → Sort, second_match: J → B → C → Sort, k: Pair<J, I>, a: A, c: C) → Sort { ∃ b: B, And<first_match(k.snd, a, b), second_match(k.fst, b, c)> }
+fn StarCompose<A, B, C, I, J>(first_match: I → A → B → Sort, second_match: J → B → C → Sort, k: J × I, a: A, c: C) → Sort { ∃ b: B, first_match(k.snd, a, b) ∧ second_match(k.fst, b, c) }
 
-fn StarComposeLt<I, J>(first_lt: I → I → Sort, second_lt: J → J → Sort, x, y: Pair<J, I>) → Sort { Lex(λ p q => Plus<J>(second_lt, p, q), first_lt, x, y) }
+fn StarComposeLt<I, J>(first_lt: I → I → Sort, second_lt: J → J → Sort, x, y: J × I) → Sort { Lex(λ p q => Plus<J>(second_lt, p, q), first_lt, x, y) }
 
-theorem StarDiagram::follow<A, B, C, I, J>(T: B → B → Sort, U: C → C → Sort, first_lt: I → I → Sort, second_lt: J → J → Sort, first_match: I → A → B → Sort, second_match: J → B → C → Sort, second: StarDiagram<B, C, J>(T, U, second_lt, second_match), k: Pair<J, I>, a2: A, b, b2: B, c: C, i2: I, left: first_match(i2, a2, b2), right: second_match(k.fst, b, c), moved: Plus<B>(T, b, b2)): ∃ k2: Pair<J, I>, ∃ c2: C, And<StarAnswer<C, Pair<J, I>>(U, λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y), k, k2, c, c2), StarCompose<A, B, C, I, J>(first_match, second_match, k2, a2, c2)> {
+theorem StarDiagram::follow<A, B, C, I, J>(T: B → B → Sort, U: C → C → Sort, first_lt: I → I → Sort, second_lt: J → J → Sort, first_match: I → A → B → Sort, second_match: J → B → C → Sort, second: StarDiagram<B, C, J>(T, U, second_lt, second_match), k: J × I, a2: A, b, b2: B, c: C, i2: I, left: first_match(i2, a2, b2), right: second_match(k.fst, b, c), moved: Plus<B>(T, b, b2)): ∃ k2: J × I, ∃ c2: C, StarAnswer<C, J × I>(U, λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y), k, k2, c, c2) ∧ StarCompose<A, B, C, I, J>(first_match, second_match, k2, a2, c2) {
     match StarDiagram::plus_runs<B, C, J>(T, U, second_lt, second_match, second, k.fst, b, b2, c, right, moved) {
         ⟨index, answer⟩ => match answer {
             ⟨c2, two⟩ => {
-                let composed: StarAnswer<C, Pair<J, I>>(U, λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y), k, (index, i2), c, c2) = match two.left {
+                let composed: StarAnswer<C, J × I>(U, λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y), k, (index, i2), c, c2) := match two.left {
                     Inl(plus) => Inl(plus),
                     Inr(held) => Inr(⟨held.left, Inl(held.right)⟩),
                 };
@@ -432,12 +432,12 @@ theorem StarDiagram::follow<A, B, C, I, J>(T: B → B → Sort, U: C → C → S
     }
 }
 
-theorem StarDiagram::compose<A, B, C, I, J>(S: A → A → Sort, T: B → B → Sort, U: C → C → Sort, first_lt: I → I → Sort, second_lt: J → J → Sort, first_match: I → A → B → Sort, second_match: J → B → C → Sort, first: StarDiagram<A, B, I>(S, T, first_lt, first_match), second: StarDiagram<B, C, J>(T, U, second_lt, second_match)): StarDiagram<A, C, Pair<J, I>>(S, U, λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y), λ k a c => StarCompose<A, B, C, I, J>(first_match, second_match, k, a, c)) {
+theorem StarDiagram::compose<A, B, C, I, J>(S: A → A → Sort, T: B → B → Sort, U: C → C → Sort, first_lt: I → I → Sort, second_lt: J → J → Sort, first_match: I → A → B → Sort, second_match: J → B → C → Sort, first: StarDiagram<A, B, I>(S, T, first_lt, first_match), second: StarDiagram<B, C, J>(T, U, second_lt, second_match)): StarDiagram<A, C, J × I>(S, U, λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y), λ k a c => StarCompose<A, B, C, I, J>(first_match, second_match, k, a, c)) {
     λ k a a2 c matched step => match matched {
         ⟨b, links⟩ => match first(k.snd, a, a2, b, links.left, step) {
             ⟨i2, answer⟩ => match answer {
                 ⟨b2, one⟩ => {
-                    let follow = StarDiagram::follow<A, B, C, I, J>(T, U, first_lt, second_lt, first_match, second_match, second, k, a2, b, b2, c, i2, one.right, links.right);
+                    let follow := StarDiagram::follow<A, B, C, I, J>(T, U, first_lt, second_lt, first_match, second_match, second, k, a2, b, b2, c, i2, one.right, links.right);
                     match one.left {
                         Inl(moved) => follow(moved),
                         Inr(stutter) => match Star::cases<B>(T, b, b2, stutter.left) {
@@ -456,22 +456,22 @@ theorem StarDiagram::compose<A, B, C, I, J>(S: A → A → Sort, T: B → B → 
 //
 // Each step the target takes from a matched state is on the way to where
 // the diagram sends it, given that the source can step.
-theorem LockstepDiagram::backward<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort, diagram: LockstepDiagram<A, B>(S, T, Match), det: Deterministic<B>(T), a: A, b, b2: B, matched: Match(a, b), target: T(b, b2), progress: ∃ a2: A, S(a, a2)): ∃ a2: A, And<S(a, a2), Match(a2, b2)> {
-    let answer = diagram(a, progress.witness, b, matched, progress.proof);
+theorem LockstepDiagram::backward<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort, diagram: LockstepDiagram<A, B>(S, T, Match), det: Deterministic<B>(T), a: A, b, b2: B, matched: Match(a, b), target: T(b, b2), progress: ∃ a2: A, S(a, a2)): ∃ a2: A, S(a, a2) ∧ Match(a2, b2) {
+    let answer := diagram(a, progress.witness, b, matched, progress.proof);
     ⟨progress.witness, progress.proof, j(det(b, answer.witness, b2, answer.proof.left, target), λ e _ => Match(progress.witness, e), answer.proof.right)⟩
 }
 
-theorem PlusDiagram::backward<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort, diagram: PlusDiagram<A, B>(S, T, Match), det: Deterministic<B>(T), a, a2: A, b, b2: B, matched: Match(a, b), target: T(b, b2), source: S(a, a2)): ∃ b3: B, And<Star<B>(T, b2, b3), Match(a2, b3)> {
-    let answer = diagram(a, a2, b, matched, source);
+theorem PlusDiagram::backward<A, B>(S: A → A → Sort, T: B → B → Sort, Match: A → B → Sort, diagram: PlusDiagram<A, B>(S, T, Match), det: Deterministic<B>(T), a, a2: A, b, b2: B, matched: Match(a, b), target: T(b, b2), source: S(a, a2)): ∃ b3: B, Star<B>(T, b2, b3) ∧ Match(a2, b3) {
+    let answer := diagram(a, a2, b, matched, source);
     ⟨answer.witness, Plus::determined_step<B>(T, det, b, b2, answer.witness, target, answer.proof.left), answer.proof.right⟩
 }
 
 // A star diagram's source step either lies ahead of the target's step, or
 // was a stutter that left the target where it was.
-theorem StarDiagram::backward<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: StarDiagram<A, B, I>(S, T, lt, Match), det: Deterministic<B>(T), i: I, a, a2: A, b, b2: B, matched: Match(i, a, b), target: T(b, b2), source: S(a, a2)): ∃ index: I, Or<(∃ b3: B, And<Star<B>(T, b2, b3), Match(index, a2, b3)>), (And<lt(index, i), Match(index, a2, b)>)> {
-    let answer = diagram(i, a, a2, b, matched, source);
-    let b3 = answer.proof.witness;
-    let ahead: Plus<B>(T, b, b3) → Or<(∃ b4: B, And<Star<B>(T, b2, b4), Match(answer.witness, a2, b4)>), (And<lt(answer.witness, i), Match(answer.witness, a2, b)>)> = λ plus => Inl(⟨b3, Plus::determined_step<B>(T, det, b, b2, b3, target, plus), answer.proof.proof.right⟩);
+theorem StarDiagram::backward<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: StarDiagram<A, B, I>(S, T, lt, Match), det: Deterministic<B>(T), i: I, a, a2: A, b, b2: B, matched: Match(i, a, b), target: T(b, b2), source: S(a, a2)): ∃ index: I, (∃ b3: B, Star<B>(T, b2, b3) ∧ Match(index, a2, b3)) ∨ (lt(index, i) ∧ Match(index, a2, b)) {
+    let answer := diagram(i, a, a2, b, matched, source);
+    let b3 := answer.proof.witness;
+    let ahead: Plus<B>(T, b, b3) → (∃ b4: B, Star<B>(T, b2, b4) ∧ Match(answer.witness, a2, b4)) ∨ (lt(answer.witness, i) ∧ Match(answer.witness, a2, b)) := λ plus => Inl(⟨b3, Plus::determined_step<B>(T, det, b, b2, b3, target, plus), answer.proof.proof.right⟩);
     ⟨answer.witness, match answer.proof.proof.left {
         Inl(plus) => ahead(plus),
         Inr(stutter) => match Star::cases<B>(T, b, b3, stutter.left) {
@@ -485,33 +485,33 @@ theorem StarDiagram::backward<A, B, I>(S: A → A → Sort, T: B → B → Sort,
 // Well-founded orders
 //
 // What is reached going down from an accessible index is accessible.
-theorem Acc::down<I>(lt: I → I → Sort, n: Nat): (index, i: I) → StarN<I>(lt, n, index, i) → Acc(lt, i) → Acc(lt, index) {
+theorem Acc::down<I>(lt: I → I → Sort, n: ℕ): (index, i: I) → StarN<I>(lt, n, index, i) → Acc(lt, i) → Acc(lt, index) {
     match n {
-        Zero => λ index i same acc => j(same.symm, λ x _ => Acc(lt, x), acc),
-        Succ(_) with (ih) => λ index i run acc => Acc::below(ih(run.witness, i, run.proof.right, acc), index, run.proof.left),
+        0 => λ index i same acc => j(same.symm, λ x _ => Acc(lt, x), acc),
+        _ + 1 with (ih) => λ index i run acc => Acc::below(ih(run.witness, i, run.proof.right, acc), index, run.proof.left),
     }
 }
 
 // The last step of a plus run.
-theorem StarN::last<A>(R: A → A → Sort, n: Nat): (a, b, c: A) → R(a, b) → StarN<A>(R, n, b, c) → ∃ m: A, And<Star<A>(R, a, m), R(m, c)> {
+theorem StarN::last<A>(R: A → A → Sort, n: ℕ): (a, b, c: A) → R(a, b) → StarN<A>(R, n, b, c) → ∃ m: A, Star<A>(R, a, m) ∧ R(m, c) {
     match n {
-        Zero => λ a b c step same => ⟨a, Star::refl<A>(R, a), j(same, λ x _ => R(a, x), step)⟩,
-        Succ(_) with (ih) => λ a b c step run => {
-            let rest = ih(b, run.witness, c, run.proof.left, run.proof.right);
+        0 => λ a b c step same => ⟨a, Star::refl<A>(R, a), j(same, λ x _ => R(a, x), step)⟩,
+        _ + 1 with (ih) => λ a b c step run => {
+            let rest := ih(b, run.witness, c, run.proof.left, run.proof.right);
             ⟨rest.witness, Star::cons<A>(R, a, b, rest.witness, step, rest.proof.left), rest.proof.right⟩
         },
     }
 }
 
-theorem Plus::last<A>(R: A → A → Sort, a, c: A, run: Plus<A>(R, a, c)): ∃ m: A, And<Star<A>(R, a, m), R(m, c)> { StarN::last<A>(R, run.proof.right.witness, a, run.witness, c, run.proof.left, run.proof.right.proof) }
+theorem Plus::last<A>(R: A → A → Sort, a, c: A, run: Plus<A>(R, a, c)): ∃ m: A, Star<A>(R, a, m) ∧ R(m, c) { StarN::last<A>(R, run.proof.right.witness, a, run.witness, c, run.proof.left, run.proof.right.proof) }
 
 // An order's transitive closure is well-founded where the order is.
 theorem Acc::plus<I>(lt: I → I → Sort, i: I, acc: Acc(lt, i)): Acc(λ x y => Plus<I>(lt, x, y), i) {
     match acc {
         AccIntro(i1, below) with (ih) => AccIntro(i1, λ index less => {
-            let last = Plus::last<I>(lt, index, i1, less);
-            let m = last.witness;
-            let at_m = ih(m, last.proof.right);
+            let last := Plus::last<I>(lt, index, i1, less);
+            let m := last.witness;
+            let at_m := ih(m, last.proof.right);
             match Star::cases<I>(lt, index, m, last.proof.left) {
                 Inl(same) => j(same.symm, λ x _ => Acc(λ x2 y2 => Plus<I>(lt, x2, y2), x), at_m),
                 Inr(closer) => Acc::below(at_m, index, closer),
@@ -524,16 +524,16 @@ theorem WellFounded::plus<I>(lt: I → I → Sort, wf: WellFounded<I>(lt)): Well
 
 // The composite of two star diagrams is ordered well-foundedly when both
 // are.
-theorem WellFounded::star_compose<I, J>(first_lt: I → I → Sort, second_lt: J → J → Sort, first_wf: WellFounded<I>(first_lt), second_wf: WellFounded<J>(second_lt)): WellFounded<Pair<J, I>>(λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y)) { WellFounded::lex(WellFounded::plus<J>(second_lt, second_wf), first_wf) }
+theorem WellFounded::star_compose<I, J>(first_lt: I → I → Sort, second_lt: J → J → Sort, first_wf: WellFounded<I>(first_lt), second_wf: WellFounded<J>(second_lt)): WellFounded<J × I>(λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y)) { WellFounded::lex(WellFounded::plus<J>(second_lt, second_wf), first_wf) }
 
 // Nothing is below anything: the order of a diagram that never stutters.
 theorem WellFounded::empty<I>(): WellFounded<I>(λ x y => Void) { λ i => AccIntro(i, λ _ less => false_elim(less)) }
 
 // One fewer, on `Nat`.
-theorem WellFounded::nat_pred(): WellFounded<Nat>(λ index i => Succ(index) = i) {
+theorem WellFounded::nat_pred(): WellFounded<ℕ>(λ index i => Succ(index) = i) {
     λ n => match n {
-        Zero => AccIntro(0, λ j next => false_elim(succ_ne_zero(j, next))),
-        Succ(k) with (ih) => AccIntro(Succ(k), λ i next => j(succ_inj(i, k, next).symm, λ x _ => Acc<Nat>(λ j2 i2 => Succ(j2) = i2, x), ih)),
+        0 => AccIntro(0, λ j next => false_elim(succ_ne_zero(j, next))),
+        k + 1 with (ih) => AccIntro(Succ(k), λ i next => j(succ_inj(i, k, next).symm, λ x _ => Acc<ℕ>(λ j2 i2 => Succ(j2) = i2, x), ih)),
     }
 }
 
@@ -542,29 +542,29 @@ theorem WellFounded::nat_pred(): WellFounded<Nat>(λ index i => Succ(index) = i)
 // A coherent infinite path gives both observations of a run at every
 // position. The start equation ties the stream to the requested index.
 struct Forever<A>(R: A → A → Sort, a: A) {
-    path: Nat → A,
+    path: ℕ → A,
     start: path(0) = a,
-    steps: (n: Nat) → R(path(n), path(Succ(n))),
+    steps: (n: ℕ) → R(path(n), path(Succ(n))),
 }
 
 theorem Forever::head<A>(R: A → A → Sort, a: A, f: Forever<A>(R, a)): R(a, f.path(1)) { j(f.start, λ x _ => R(x, f.path(1)), f.steps(0)) }
 
-fn Forever::tail<A>(R: A → A → Sort, a: A, f: Forever<A>(R, a)) → Forever<A>(R, f.path(1)) { Forever::mk(|n: Nat| f.path(Succ(n)), rel_self(f.path(1)), λ n => f.steps(Succ(n))) }
+fn Forever::tail<A>(R: A → A → Sort, a: A, f: Forever<A>(R, a)) → Forever<A>(R, f.path(1)) { Forever::mk(λ(n: ℕ) => f.path(Succ(n)), rel_self(f.path(1)), λ n => f.steps(Succ(n))) }
 
-fn run_iterate<X>(next: X → X, seed: X, n: Nat) → X {
+fn run_iterate<X>(next: X → X, seed: X, n: ℕ) → X {
     match n {
-        Zero => seed,
-        Succ(_) with (ih) => next(ih)
+        0 => seed,
+        _ + 1 with (ih) => next(ih)
     }
 }
 
 // Unfold a productive transition on a state space that also carries
 // the evidence needed to take the next step.
-fn Forever::unfold<A, X>(R: A → A → Sort, state: X → A, next: X → X, moves: (x: X) → R(state(x), state(next(x))), seed: X) → Forever<A>(R, state(seed)) { Forever::mk(|n: Nat| state(run_iterate<X>(next, seed, n)), rel_self(state(seed)), λ n => moves(run_iterate<X>(next, seed, n))) }
+fn Forever::unfold<A, X>(R: A → A → Sort, state: X → A, next: X → X, moves: (x: X) → R(state(x), state(next(x))), seed: X) → Forever<A>(R, state(seed)) { Forever::mk(λ(n: ℕ) => state(run_iterate<X>(next, seed, n)), rel_self(state(seed)), λ n => moves(run_iterate<X>(next, seed, n))) }
 
-fn IndexedAnswer<B, I>(T: B → B → Sort, lt: I → I → Sort, x, y: Pair<I, B>) → Sort { StarAnswer<B, I>(T, lt, x.fst, y.fst, x.snd, y.snd) }
+fn IndexedAnswer<B, I>(T: B → B → Sort, lt: I → I → Sort, x, y: I × B) → Sort { StarAnswer<B, I>(T, lt, x.fst, y.fst, x.snd, y.snd) }
 
-fn ForeverN<B, I>(T: B → B → Sort, lt: I → I → Sort, i: I, b: B) → Sort { Forever<Pair<I, B>>(IndexedAnswer<B, I>(T, lt), (i, b)) }
+fn ForeverN<B, I>(T: B → B → Sort, lt: I → I → Sort, i: I, b: B) → Sort { Forever<I × B>(IndexedAnswer<B, I>(T, lt), (i, b)) }
 
 struct MatchedRun<A, B, I>(S: A → A → Sort, Match: I → A → B → Sort) {
     index: I,
@@ -574,31 +574,31 @@ struct MatchedRun<A, B, I>(S: A → A → Sort, Match: I → A → B → Sort) {
     run: Forever<A>(S, source),
 }
 
-fn run_index<A, B, I>({ S: A → A → Sort }, { Match: I → A → B → Sort }, x: MatchedRun<A, B, I>(S, Match)) → Pair<I, B> { (x.index, x.target) }
+fn run_index<A, B, I>({ S: A → A → Sort }, { Match: I → A → B → Sort }, x: MatchedRun<A, B, I>(S, Match)) → I × B { (x.index, x.target) }
 
 fn run_advance<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: StarDiagram<A, B, I>(S, T, lt, Match), x: MatchedRun<A, B, I>(S, Match)) → ∃ y: MatchedRun<A, B, I>(S, Match), IndexedAnswer<B, I>(T, lt, run_index(x), run_index(y)) {
-    let answer = diagram(x.index, x.source, x.run.path(1), x.target, x.related, Forever::head<A>(S, x.source, x.run));
+    let answer := diagram(x.index, x.source, x.run.path(1), x.target, x.related, Forever::head<A>(S, x.source, x.run));
     ⟨MatchedRun::mk(answer.witness, x.run.path(1), answer.proof.witness, answer.proof.proof.right, Forever::tail<A>(S, x.source, x.run)), answer.proof.proof.left⟩
 }
 
 fn StarDiagram::forever_n<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: StarDiagram<A, B, I>(S, T, lt, Match), i: I, a: A, b: B, matched: Match(i, a, b), source: Forever<A>(S, a)) → ForeverN<B, I>(T, lt, i, b) {
-    let advance = run_advance<A, B, I>(S, T, lt, Match, diagram);
-    Forever::unfold<Pair<I, B>, MatchedRun<A, B, I>(S, Match)>(IndexedAnswer<B, I>(T, lt), λ x => run_index(x), λ x => advance(x).witness, λ x => advance(x).proof, MatchedRun::mk(i, a, b, matched, source))
+    let advance := run_advance<A, B, I>(S, T, lt, Match, diagram);
+    Forever::unfold<I × B, MatchedRun<A, B, I>(S, Match)>(IndexedAnswer<B, I>(T, lt), λ x => run_index(x), λ x => advance(x).witness, λ x => advance(x).proof, MatchedRun::mk(i, a, b, matched, source))
 }
 
 theorem ForeverN::tail<B, I>(T: B → B → Sort, lt: I → I → Sort, i: I, b: B, f: ForeverN<B, I>(T, lt, i, b)): ForeverN<B, I>(T, lt, f.path(1).fst, f.path(1).snd) {
-    let x = f.path(1);
-    j(Pair::ext((x.fst, x.snd), x, Refl(), Refl()), λ y _ => Forever<Pair<I, B>>(IndexedAnswer<B, I>(T, lt), y), Forever::tail<Pair<I, B>>(IndexedAnswer<B, I>(T, lt), (i, b), f))
+    let x := f.path(1);
+    j(Pair::ext((x.fst, x.snd), x, Refl(), Refl()), λ y _ => Forever<I × B>(IndexedAnswer<B, I>(T, lt), y), Forever::tail<I × B>(IndexedAnswer<B, I>(T, lt), (i, b), f))
 }
 
 // A decreasing index permits only finitely many waits. A waiting
 // transition can itself carry a finite run, which prefixes the result.
-theorem ForeverN::first_plus<B, I>(T: B → B → Sort, lt: I → I → Sort, i: I, acc: Acc(lt, i)): (b: B) → ForeverN<B, I>(T, lt, i, b) → ∃ k: I, ∃ c: B, And<Plus<B>(T, b, c), ForeverN<B, I>(T, lt, k, c)> {
+theorem ForeverN::first_plus<B, I>(T: B → B → Sort, lt: I → I → Sort, i: I, acc: Acc(lt, i)): (b: B) → ForeverN<B, I>(T, lt, i, b) → ∃ k: I, ∃ c: B, Plus<B>(T, b, c) ∧ ForeverN<B, I>(T, lt, k, c) {
     match acc {
         AccIntro(index, below) with (ih) => λ b f => {
-            let answer = Forever::head<Pair<I, B>>(IndexedAnswer<B, I>(T, lt), (index, b), f);
-            let x = f.path(1);
-            let rest = ForeverN::tail<B, I>(T, lt, index, b, f);
+            let answer := Forever::head<I × B>(IndexedAnswer<B, I>(T, lt), (index, b), f);
+            let x := f.path(1);
+            let rest := ForeverN::tail<B, I>(T, lt, index, b, f);
             match answer {
                 Inl(plus) => ⟨x.fst, x.snd, plus, rest⟩,
                 Inr(wait) => match ih(x.fst, wait.right, x.snd, rest) {
@@ -633,17 +633,17 @@ theorem residual_step<B, I>(T: B → B → Sort, lt: I → I → Sort, wf: WellF
     }
 }
 
-fn ForeverN::forever_from<B, I>(T: B → B → Sort, lt: I → I → Sort, wf: WellFounded<I>(lt), n: Nat, m: B, index: I, b: B, run: StarN<B>(T, n, m, b), rest: ForeverN<B, I>(T, lt, index, b)) → Forever<B>(T, m) {
-    let advance = residual_step<B, I>(T, lt, wf);
+fn ForeverN::forever_from<B, I>(T: B → B → Sort, lt: I → I → Sort, wf: WellFounded<I>(lt), n: ℕ, m: B, index: I, b: B, run: StarN<B>(T, n, m, b), rest: ForeverN<B, I>(T, lt, index, b)) → Forever<B>(T, m) {
+    let advance := residual_step<B, I>(T, lt, wf);
     Forever::unfold<B, ResidualRun<B, I>(T, lt)>(T, λ x => x.current, λ x => advance(x).witness, λ x => advance(x).proof, ResidualRun::mk(m, index, b, ⟨n, run⟩, rest))
 }
 
 fn StarDiagram::forever<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: StarDiagram<A, B, I>(S, T, lt, Match), wf: WellFounded<I>(lt), i: I, a: A, b: B, matched: Match(i, a, b), source: Forever<A>(S, a)) → Forever<B>(T, b) { ForeverN::forever_from<B, I>(T, lt, wf, 0, b, i, b, Refl(), StarDiagram::forever_n<A, B, I>(S, T, lt, Match, diagram, i, a, b, matched, source)) }
 
-theorem Forever::never_stuck<A>(R: A → A → Sort, det: Deterministic<A>(R), n: Nat): (a, c: A) → Forever<A>(R, a) → StarN<A>(R, n, a, c) → ¬Stuck<A>(R, c) {
+theorem Forever::never_stuck<A>(R: A → A → Sort, det: Deterministic<A>(R), n: ℕ): (a, c: A) → Forever<A>(R, a) → StarN<A>(R, n, a, c) → ¬Stuck<A>(R, c) {
     match n {
-        Zero => λ a c f same stuck => stuck(f.path(1), j(same, λ x _ => R(x, f.path(1)), Forever::head<A>(R, a, f))),
-        Succ(_) with (ih) => λ a c f run => ih(run.witness, c, j(det(a, f.path(1), run.witness, Forever::head<A>(R, a, f), run.proof.left), λ x _ => Forever<A>(R, x), Forever::tail<A>(R, a, f)), run.proof.right),
+        0 => λ a c f same stuck => stuck(f.path(1), j(same, λ x _ => R(x, f.path(1)), Forever::head<A>(R, a, f))),
+        _ + 1 with (ih) => λ a c f run => ih(run.witness, c, j(det(a, f.path(1), run.witness, Forever::head<A>(R, a, f), run.proof.left), λ x _ => Forever<A>(R, x), Forever::tail<A>(R, a, f)), run.proof.right),
     }
 }
 
@@ -654,10 +654,10 @@ theorem Forever::never_stuck<A>(R: A → A → Sort, det: Deterministic<A>(R), n
 // with a well-founded order the second (`StarDiagram::forever`); into a
 // deterministic target where final states are stuck, the source's
 // behaviour is the target's only one.
-fn Terminates<A>(R: A → A → Sort, Final: A → Sort, a, b: A) → Sort { And<Star<A>(R, a, b), Final(b)> }
+fn Terminates<A>(R: A → A → Sort, Final: A → Sort, a, b: A) → Sort { Star<A>(R, a, b) ∧ Final(b) }
 
 theorem StarDiagram::terminates<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: StarDiagram<A, B, I>(S, T, lt, Match), SFinal: A → Sort, TFinal: B → Sort, finals: (i: I) → (a: A) → (b: B) → Match(i, a, b) → SFinal(a) → TFinal(b), i: I, a, a2: A, b: B, matched: Match(i, a, b), ends: Terminates<A>(S, SFinal, a, a2)): ∃ b2: B, Terminates<B>(T, TFinal, b, b2) {
-    let mapped = StarDiagram::runs<A, B, I>(S, T, lt, Match, diagram, ends.left.witness, i, a, a2, b, matched, ends.left.proof);
+    let mapped := StarDiagram::runs<A, B, I>(S, T, lt, Match, diagram, ends.left.witness, i, a, a2, b, matched, ends.left.proof);
     ⟨mapped.proof.witness, mapped.proof.proof.left, finals(mapped.witness, a2, mapped.proof.witness, mapped.proof.proof.right, ends.right)⟩
 }
 
@@ -665,8 +665,8 @@ theorem StarDiagram::terminates<A, B, I>(S: A → A → Sort, T: B → B → Sor
 // source is answered by the one end the target can stop in, and a source
 // that runs forever by a target that never stops.
 theorem StarDiagram::terminates_exactly<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: StarDiagram<A, B, I>(S, T, lt, Match), det: Deterministic<B>(T), SFinal: A → Sort, TFinal: B → Sort, finals: (i: I) → (a: A) → (b: B) → Match(i, a, b) → SFinal(a) → TFinal(b), final_stuck: (b: B) → TFinal(b) → Stuck<B>(T, b), i: I, a, a2: A, b: B, matched: Match(i, a, b), ends: Terminates<A>(S, SFinal, a, a2), c: B, stops: Star<B>(T, b, c), stuck: Stuck<B>(T, c)): TFinal(c) {
-    let answered = StarDiagram::terminates<A, B, I>(S, T, lt, Match, diagram, SFinal, TFinal, finals, i, a, a2, b, matched, ends);
-    let b2 = answered.witness;
+    let answered := StarDiagram::terminates<A, B, I>(S, T, lt, Match, diagram, SFinal, TFinal, finals, i, a, a2, b, matched, ends);
+    let b2 := answered.witness;
     j(Star::stuck_determined<B>(T, det, b, b2, c, answered.proof.left, final_stuck(b2, answered.proof.right), stops, stuck), λ x _ => TFinal(x), answered.proof.right)
 }
 

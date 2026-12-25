@@ -39,8 +39,8 @@ import x86::Syntax::System;
 namespace Confidential {
     fn udUnlessCpl0 → Sem(Unit) { Fault::udIf(bne((<- Sem::regs).cpl, Segment::ring0)) }
 
-    fn blockAt(g: Gpr, alignment: Nat) → Sem(Address) {
-        let a: Address = Address::inReg(Seg::ds, g, if Regs::in64BitMode((<- Sem::regs)) { Size16Up::b64 } else { Size16Up::b32 });
+    fn blockAt(g: Gpr, alignment: ℕ) → Sem(Address) {
+        let a: Address := Address::inReg(Seg::ds, g, if Regs::in64BitMode((<- Sem::regs)) { Size16Up::b64 } else { Size16Up::b32 });
         <- ReadWrite::requireAligned(a, alignment);
         Sem::pure(a)
     }
@@ -70,13 +70,13 @@ namespace Confidential {
         <- Fault::udIn8086Mode;
         <- Fault::nmIf(r.cr0.ts);
         <- Fault::udIf(! Regs::inUserMode(r));
-        <- Fault::gpIf(! List::contains([eenter, eresume], (<- ReadWrite::readGpr(Size::b32, Gpr::rax))));
-        <- Fault::gpIf((! r.cr0.ne) || beq(Segment::codeSize(r.cs), CodeSize::code16));
+        <- Fault::gpIf(! [eenter, eresume].contains((<- ReadWrite::readGpr(Size::b32, Gpr::rax))));
+        <- Fault::gpIf((! r.cr0.ne) || beq(r.cs.codeSize(), CodeSize::code16));
         <- requireEnclaves;
         <- Fault::mayGpIf(! Regs::in64BitMode(r));
         let thread <- blockAt(Gpr::rbx, Address::pageBytes);
         let kind <- Sem::anyOf(AccessKind::read, [AccessKind::write]);
-        <- Sem::void(ReadWrite::locateMem(thread, 1, kind));
+        <- ReadWrite::locateMem(thread, 1, kind).void();
         let la <- ReadWrite::linearPart(thread, 0, 1, kind);
         Sem::raise(Exception::pageFault(la, (<- Access::programAccess(kind)), (<- Sem::anyOf(PageFaultCause::notEnclave, [PageFaultCause::permissions]))))
     }
@@ -85,8 +85,8 @@ namespace Confidential {
     fn execGetsec → Sem(Unit) {
         <- requireSmx;
         let function <- ReadWrite::readGpr(Size::b32, Gpr::rax);
-        let report: Gpr → Sem(Unit) = |g| { Registers::setGpr(g, (<- Sem::anyBits(64))) };
-        <- Sem::when(bne(function, bv(0, 32)), Sem::maybe(Fault::ud));
+        let report: Gpr → Sem(Unit) := λ g => { Registers::setGpr(g, (<- Sem::anyBits(64))) };
+        <- Sem::when(bne(function, bv(0, 32)), Fault::ud.maybe());
         if beq(function, bv(0, 32)) { report(Gpr::rax) } else if beq(function, bv(6, 32)) { Sem::forM(report, [Gpr::rax, Gpr::rbx, Gpr::rcx]) } else {
             <- Fault::requireCpl0;
             Sem::stuck(Unmodelled::system)
@@ -97,9 +97,9 @@ namespace Confidential {
     // Narrower code faults as user code does. APM 2 3.2.1 and 15.36.2.
     fn refuseSnp → Sem(Unit) {
         <- if beq((<- Sem::regs).cpl, Segment::ring0) && Regs::in64BitMode((<- Sem::regs)) {
-            <- Fault::stuckIf(CpuModel::has((<- Sem::cpu), Feature::hypervisor));
+            <- Fault::stuckIf((<- Sem::cpu).has(Feature::hypervisor));
             Fault::stuckIf((<- PlatformMsr::isSet(AmdMsr::syscfg, 24)))
-        } else { Sem::maybe(Fault::gp) };
+        } else { Fault::gp.maybe() };
         Fault::ud
     }
 }
@@ -121,15 +121,15 @@ namespace Confidential {
     // Outside an encrypted guest it returns 0, and CF says that the page is unchanged.
     fn execPvalidate(seg: Seg, addressSize: Size16Up) → Sem(Unit) {
         <- Fault::requireCpl0;
-        let page = Bits::zext(64, (<- ReadWrite::readGpr(Size16Up::size(addressSize), Gpr::rax))) & (BitVec::complement(bv(0xFFF, 64)));
-        <- Sem::whenShown(Choice::pvalidateChecksPage, Sem::void(Access::locate(seg, page, 1, AccessKind::read)));
+        let page := Bits::zext(64, (<- ReadWrite::readGpr(addressSize.size(), Gpr::rax))) & (bv(0xFFF, 64).complement());
+        <- Sem::whenShown(Choice::pvalidateChecksPage, Access::locate(seg, page, 1, AccessKind::read).void());
         <- Registers::setGpr(Gpr::rax, bv(0, 64));
         <- Registers::setOnlyFlag(Flag::cf, true);
-        Registers::setFlags(|f| f with { zf = true, pf = true })
+        Registers::setFlags(λ f => f with { zf = true, pf = true })
     }
 
     // Any byte of a block may be the first to fault.
-    fn touchBlock(a: Address, kind: AccessKind) → Sem(Unit) { Sem::void(ReadWrite::locatePart(a, Bits::toNat((<- Sem::anyBits(8))), 1, kind)) }
+    fn touchBlock(a: Address, kind: AccessKind) → Sem(Unit) { ReadWrite::locatePart(a, (<- Sem::anyBits(8)).toNat(), 1, kind).void() }
 
     fn reportStatus(code: Bits(64)) → Sem(Unit) {
         <- Registers::setGpr(Gpr::rax, code);
@@ -142,13 +142,13 @@ namespace Confidential {
         <- udUnlessCpl0;
         let function <- ReadWrite::readGpr(Size::b32, Gpr::rax);
         <- Fault::gpIf(Bits::ult(if Regs::in64BitMode((<- Sem::regs)) { bv(2, 32) } else { bv(0, 32) }, function));
-        <- Sem::maybe(Fault::gp);
+        <- Fault::gp.maybe();
         <- touchBlock((<- blockAt(if beq(function, bv(2, 32)) { Gpr::rcx } else { Gpr::rbx }, 256)), AccessKind::read);
-        <- Sem::maybe(Fault::gp);
+        <- Fault::gp.maybe();
         reportStatus(Bits::zext(64, (<- Sem::anyBits(3))))
     }
 
-    fn blockField(firstByte, bits: Nat) → Bits(2048) { Bits::zext(2048, Bits::allOnes(bits)) << (8 * firstByte) }
+    fn blockField(firstByte, bits: ℕ) → Bits(2048) { Bits::zext(2048, Bits::allOnes(bits)) << (8 * firstByte) }
 
     // The fields that depend on the platform's secret key get any value. SDM 2B Table 4-13.
     fn execPbndkb → Sem(Unit) {
@@ -159,13 +159,13 @@ namespace Confidential {
         <- Sem::maybe(touchBlock(dst, AccessKind::write));
         <- touchBlock(src, AccessKind::read);
         let block <- Access::loadAt(Atomicity::bytewise, Seg::ds, (<- Registers::gpr(Gpr::rbx)), 2048);
-        let sealed = blockField(0, 128) | blockField(24, 96) | blockField(64, 512);
-        let challenge = blockField(128, 256);
-        let control = blockField(160, 1);
+        let sealed := blockField(0, 128) | blockField(24, 96) | blockField(64, 512);
+        let challenge := blockField(128, 256);
+        let control := blockField(160, 1);
         <- Fault::gpIf(bne(block & (BitVec::complement(sealed | challenge | control)), bv(0, 2048)));
         if (<- Sem::anyBool) { reportStatus(bv(1, 64)) } else {
             <- touchBlock(dst, AccessKind::write);
-            let result = ((<- Sem::anyBits(2048)) & sealed) | (block & control);
+            let result := ((<- Sem::anyBits(2048)) & sealed) | (block & control);
             <- Access::storeAt(Atomicity::bytewise, StoreKind::plain, Seg::ds, (<- Registers::gpr(Gpr::rcx)), result);
             reportStatus(bv(0, 64))
         }
@@ -179,11 +179,11 @@ namespace Confidential {
             pconfig => execPconfig,
             pbndkb => execPbndkb,
             tdcall => {
-                <- Fault::udIf(! CpuModel::has((<- Sem::cpu), Feature::hypervisor));
+                <- Fault::udIf(! (<- Sem::cpu).has(Feature::hypervisor));
                 <- Fault::requireCpl0;
                 Sem::stuck(Unmodelled::system)
             },
-            snp(op) => SnpOp::run(op),
+            snp(op) => op.run(),
             pvalidate(seg, addressSize) => execPvalidate(seg, addressSize),
             keyLocker(_) => {
                 <- Fault::udIf(! (<- Sem::regs).cr4.kl);

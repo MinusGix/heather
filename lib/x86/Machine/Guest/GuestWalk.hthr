@@ -58,8 +58,8 @@ record WalkPair {
 
 namespace WalkPair {
     fn permits(x: WalkPair, r: Paging, acc: Access) → Bool {
-        let purpose = GuestAccessKind::page(Option::all(|y| y.permissions.user, x.first), true, true);
-        Option::all(|y| Walk::permits(y, r, acc), x.first) && Option::all(|y| NestedWalk::allows(y, GuestAccess(address = 0, access = acc, purpose = purpose, type = Walk::writeBackType)), x.second)
+        let purpose := GuestAccessKind::page(Option::all(λ y => y.permissions.user, x.first), true, true);
+        Option::all(λ y => y.permits(r, acc), x.first) && Option::all(λ y => y.allows(GuestAccess(address = 0, access = acc, purpose = purpose, type = Walk::writeBackType)), x.second)
     }
 }
 
@@ -73,16 +73,16 @@ namespace NestedPaging {
 }
 
 namespace Paging {
-    fn usesEpt(r: Paging) → Bool { Option::isSome(Option::bind(Paging::nested(r), NestedPaging::eptRoot)) }
+    fn usesEpt(r: Paging) → Bool { r.nested().bind(NestedPaging::eptRoot).isSome() }
 
     // The top entries of PAE paging come from registers only. SDM 3C 31.3.1.
-    fn holdsPdptes(r: Paging) → Bool { usesEpt(r) && Paging::usesPae(r) }
+    fn holdsPdptes(r: Paging) → Bool { r.usesEpt() && r.usesPae() }
 
-    fn owner(r: Paging) → WalkOwner { WalkOwner(asid = Paging::asid(r), eptRoot = Option::bind(Paging::nested(r), NestedPaging::eptRoot), nested = Option::isSome(Paging::nested(r)), mode = if r.cr0.pg { Some(Walk::topLevel(r)) } else { None }, apicPage = Option::filter(|_| Option::isNone(Paging::nested(r)), Paging::apicPage(r))) }
+    fn owner(r: Paging) → WalkOwner { WalkOwner(asid = r.asid(), eptRoot = r.nested().bind(NestedPaging::eptRoot), nested = r.nested().isSome(), mode = if r.cr0.pg { Some(Walk::topLevel(r)) } else { None }, apicPage = Option::filter(λ _ => r.nested().isNone(), r.apicPage())) }
 }
 
 namespace Lookup {
-    fn site(q: Lookup, r: Paging, a: PAddr) → GuestUse { GuestUse(asid = Paging::asid(r), eptRoot = Paging::owner(r).eptRoot, pcid = Paging::pcid(r), linear = Option::map(|x| Bits::toNat(x.fst) / Address::pageBytes, Lookup::linear_opt(q)), code = Option::any(|x| Access::isFetch(x.snd), Lookup::linear_opt(q)), frame = a / Address::pageBytes) }
+    fn site(q: Lookup, r: Paging, a: PAddr) → GuestUse { GuestUse(asid = r.asid(), eptRoot = r.owner().eptRoot, pcid = r.pcid(), linear = Option::map(λ x => x.fst.toNat() / Address::pageBytes, q.linear_opt()), code = Option::any(λ x => x.snd.isFetch(), q.linear_opt()), frame = a / Address::pageBytes) }
 }
 
 namespace WalkOwner {
@@ -93,17 +93,17 @@ namespace WalkOwner {
 
     fn reachedBy(o: WalkOwner, r: Paging, z: TlbOp) → Bool {
         match z {
-            flush(f) => Asids::has(o.asid, f.asids) && ((! o.nested) || bne(f.nested, NestedReach::nothing)) && (Option::isSome(o.mode) || Option::isNone(f.pages)),
-            _ => beq(o.asid, Paging::asid(r)) && Option::isSome(o.mode)
+            flush(f) => Asids::has(o.asid, f.asids) && ((! o.nested) || bne(f.nested, NestedReach::nothing)) && (o.mode.isSome() || f.pages.isNone()),
+            _ => beq(o.asid, r.asid()) && o.mode.isSome()
         }
     }
 
     // Only the running guest's top entries are pinned. SDM 3C 31.4.3.1, APM 2 15.16.1.
     fn drops(o: WalkOwner, w: Walk, r: Paging, v: TlbOp) → Bool {
         match v {
-            invept(root) => Option::any(|own| Option::all(|x| beq(x, own), root), o.eptRoot),
-            newControls => beq(o.asid, Paging::asid(r)) && Option::isNone(o.mode) && r.cr0.pg,
-            _ => reachedBy(o, r, v) && (if r.inGuest && beq(o, Paging::owner(r)) { Walk::droppedBy(w, r, v) } else { Walk::matchedBy(w, view(o, r), v) })
+            invept(root) => Option::any(λ own => Option::all(λ x => beq(x, own), root), o.eptRoot),
+            newControls => beq(o.asid, r.asid()) && o.mode.isNone() && r.cr0.pg,
+            _ => o.reachedBy(r, v) && (if r.inGuest && beq(o, r.owner()) { w.droppedBy(r, v) } else { w.matchedBy(o.view(r), v) })
         }
     }
 }
@@ -122,14 +122,14 @@ namespace PhysFrame {
     // Write-back if it was so when found, else the type that its PAT index now selects, with
     // uncached in place of write-back.
     fn patType(f: PhysFrame, r: Paging) → Byte {
-        let now = Bits::lane(r.pat, 8, f.type);
+        let now := r.pat.lane(8, f.type);
         if f.writeBack { Walk::writeBackType } else if beq(now, Walk::writeBackType) { bv(0, 8) } else { now }
     }
 }
 
 namespace GuestAccess {
     fn ofTable(r: Paging, a: PAddr, marks: Bool, type: Byte) → GuestAccess {
-        let kind = if marks || Option::any(NestedPaging::readsAsWrite, Paging::nested(r)) { AccessKind::write } else { AccessKind::read };
+        let kind := if marks || Option::any(NestedPaging::readsAsWrite, r.nested()) { AccessKind::write } else { AccessKind::read };
         GuestAccess(address = a, access = Access(kind = kind, privilege = Privilege::user, width = Size32Up::b64), purpose = GuestAccessKind::table, type = type)
     }
 }
@@ -139,7 +139,7 @@ namespace Walk {
     fn unmarked(w: Walk, r: Paging, acc: Access) → Bool {
         match w.result {
             table(_) => ! w.permissions.accessed,
-            page(page) => Option::isNone(Walk::faultCause(w, r, acc)) && ((! w.permissions.accessed) || (Access::needsDirty(acc) && (! page.dirty))),
+            page(page) => w.faultCause(r, acc).isNone() && ((! w.permissions.accessed) || (acc.needsDirty() && (! page.dirty))),
             failed(_) => false
         }
     }
@@ -161,7 +161,7 @@ namespace Walk {
 
     fn endsOnApic(w: Walk, r: Paging) → Bool {
         match w.result {
-            page(page) => Paging::onApicAccessPage(r, page.base),
+            page(page) => r.onApicAccessPage(page.base),
             _ => false
         }
     }
@@ -170,8 +170,8 @@ namespace Walk {
 namespace WalkOwner {
     // Under EPT, an exit drops the clean page of its linear address. SDM 3C 31.4.3.1.
     fn settle(o: WalkOwner, w: Walk, r: Paging, site: GuestUse) → Walk {
-        let la = Bits::ofNat(64, Option::getD(site.linear, 0) * Address::pageBytes);
-        if Option::isSome(site.linear) && Option::isSome(o.eptRoot) && beq(o.eptRoot, site.eptRoot) && beq(o.asid, site.asid) && (Walk::global(w) || beq(w.pcid, site.pcid)) && Walk::isCleanPage(w) && beq(w.tag, Walk::tagOf(view(o, r), la, Walk::shift(w))) { w with { dropped = Cons(PagePart(number = Walk::tagOf(view(o, r), la, 12), code = site.code), w.dropped) } } else { w }
+        let la := Bits::ofNat(64, site.linear.getD(0) * Address::pageBytes);
+        if site.linear.isSome() && o.eptRoot.isSome() && beq(o.eptRoot, site.eptRoot) && beq(o.asid, site.asid) && (w.global() || beq(w.pcid, site.pcid)) && w.isCleanPage() && beq(w.tag, Walk::tagOf(o.view(r), la, w.shift())) { w with { dropped = [PagePart(number = Walk::tagOf(o.view(r), la, 12), code = site.code), ..w.dropped] } } else { w }
     }
 }
 
@@ -180,12 +180,12 @@ namespace Walk {
     // second table before its own flags are set.
     fn nestedAccess(w: Walk, cpu: CpuModel, r: Paging, la: Bits(64), acc: Access) → Option<NestedAccess> {
         match w.result {
-            table(table) => if Paging::holdsPdptes(r) && beq(w.level, PageLevel::paePdpt) { None } else { Some(NestedAccess(target = GuestAccess::ofTable(r, Walk::entryAddress(w, table, la), false, PhysFrame::patType(table, r)), final = false)) },
+            table(table) => if r.holdsPdptes() && beq(w.level, PageLevel::paePdpt) { None } else { Some(NestedAccess(target = GuestAccess::ofTable(r, w.entryAddress(table, la), false, table.patType(r)), final = false)) },
             page(page) => {
-                let purpose = if Option::isNone(Paging::nested(r)) && bne(Walk::shift(w), 12) { GuestAccessKind::largePage } else { GuestAccessKind::page(w.permissions.user, w.permissions.writable, w.permissions.executable) };
+                let purpose := if r.nested().isNone() && bne(w.shift(), 12) { GuestAccessKind::largePage } else { GuestAccessKind::page(w.permissions.user, w.permissions.writable, w.permissions.executable) };
                 {
-                    let marked = w.permissions.accessed && (page.dirty || (! Access::needsDirty(acc)) || Tlb::staysClean(cpu, page));
-                    if Walk::keeps(w, Walk::part(r, la, acc)) && Option::isNone(Walk::faultCause(w, r, acc)) && (marked || Paging::usesEpt(r)) { Some(NestedAccess(target = GuestAccess(address = Walk::target(w, page, la), access = acc, purpose = purpose, type = PhysFrame::patType(page.toPhysFrame, r)), final = marked)) } else { None }
+                    let marked := w.permissions.accessed && (page.dirty || (! acc.needsDirty()) || Tlb::staysClean(cpu, page));
+                    if w.keeps(Walk::part(r, la, acc)) && w.faultCause(r, acc).isNone() && (marked || r.usesEpt()) { Some(NestedAccess(target = GuestAccess(address = w.target(page, la), access = acc, purpose = purpose, type = page.toPhysFrame.patType(r)), final = marked)) } else { None }
                 }
             },
             failed(_) => None
@@ -196,15 +196,15 @@ namespace Walk {
 namespace MemEvent {
     fn moved(f: PAddr → PAddr, e: MemEvent) → MemEvent {
         match e {
-            walkRead(faults, bytes) => MemEvent::walkRead(faults, List::map(|x| (f(x.fst), x.snd), bytes)),
-            walkUpdate(changes) => MemEvent::walkUpdate(List::map(|x: ByteUpdate| x with { addr = f(x.addr) }, changes)),
+            walkRead(faults, bytes) => MemEvent::walkRead(faults, List::map(λ x => (f(x.fst), x.snd), bytes)),
+            walkUpdate(changes) => MemEvent::walkUpdate(List::map(λ(x: ByteUpdate) => x with { addr = f(x.addr) }, changes)),
             _ => e
         }
     }
 
     fn tableAccess(r: Paging, y: MemEvent) → GuestAccess {
         match y {
-            walkUpdate(changes) => GuestAccess::ofTable(r, List::headD(List::map(|x| x.addr, changes), 0), true, Walk::writeBackType),
+            walkUpdate(changes) => GuestAccess::ofTable(r, List::headD(List::map(λ x => x.addr, changes), 0), true, Walk::writeBackType),
             walkRead(_, bytes) => GuestAccess::ofTable(r, List::headD(Bytes::loc(bytes), 0), false, Walk::writeBackType),
             _ => GuestAccess::ofTable(r, 0, false, Walk::writeBackType)
         }
@@ -216,7 +216,7 @@ namespace Translation {
     fn reachesPage(x: Translation) → Bool {
         match x {
             ok(_) => true,
-            pageFault(nested(f)) => NestedFault::reachesApic(f),
+            pageFault(nested(f)) => f.reachesApic(),
             _ => false
         }
     }
@@ -231,5 +231,5 @@ namespace Translation {
 
 namespace GuestAccess {
     // A table that is read may be written next.
-    fn asWrite(x: GuestAccess, r: Paging) → GuestAccess { if GuestAccessKind::isTable(x.purpose) { ofTable(r, x.address, true, Walk::writeBackType) } else { x } }
+    fn asWrite(x: GuestAccess, r: Paging) → GuestAccess { if x.purpose.isTable() { ofTable(r, x.address, true, Walk::writeBackType) } else { x } }
 }

@@ -12,7 +12,7 @@ theorem along<T>(good: T → Sort, { call, body: T }, same: call = body, h: good
 }
 
 theorem either_branch<T>(test: Bool, good: T → Sort, { p, q: T }, yes: test = true → good(p), no: test = false → good(q)): good(if test { p } else { q }) {
-    match test generalizing (yes, no) {
+    match test {
         true => yes(Refl()),
         false => no(Refl()),
     }

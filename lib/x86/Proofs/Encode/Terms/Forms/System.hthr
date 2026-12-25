@@ -105,9 +105,9 @@ namespace System {
 
     theorem decodes_privileged_invpcid(kind: Gpr, descriptor: Address): Decodes(Instr::privileged(Privileged::invpcid(kind, descriptor))) { Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())) }
 
-    theorem decodes_privileged_lgdt(size: Size16Up, src: Address): Decodes(Instr::privileged(Privileged::lgdt(size, src))) { Tactic::twin(Tactic::plain(_), Puts::bind(_, Puts::tableOpSize, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Twin::bind(_, Twin::tableOpSize(_), |_| Twin::bind(_, Twin::same(Puts::mem, Refl()), |_| Twin::pure(_), src, Refl()), size, Refl()), Refl(), Refl()) }
+    theorem decodes_privileged_lgdt(size: Size16Up, src: Address): Decodes(Instr::privileged(Privileged::lgdt(size, src))) { Tactic::twin(Tactic::plain(_), Puts::bind(_, Puts::tableOpSize, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Twin::bind(_, Twin::tableOpSize(_), λ _ => Twin::bind(_, Twin::same(Puts::mem, Refl()), λ _ => Twin::pure(_), src, Refl()), size, Refl()), Refl(), Refl()) }
 
-    theorem decodes_privileged_lidt(size: Size16Up, src: Address): Decodes(Instr::privileged(Privileged::lidt(size, src))) { Tactic::twin(Tactic::plain(_), Puts::bind(_, Puts::tableOpSize, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Twin::bind(_, Twin::tableOpSize(_), |_| Twin::bind(_, Twin::same(Puts::mem, Refl()), |_| Twin::pure(_), src, Refl()), size, Refl()), Refl(), Refl()) }
+    theorem decodes_privileged_lidt(size: Size16Up, src: Address): Decodes(Instr::privileged(Privileged::lidt(size, src))) { Tactic::twin(Tactic::plain(_), Puts::bind(_, Puts::tableOpSize, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Twin::bind(_, Twin::tableOpSize(_), λ _ => Twin::bind(_, Twin::same(Puts::mem, Refl()), λ _ => Twin::pure(_), src, Refl()), size, Refl()), Refl(), Refl()) }
 
     theorem decodes_privileged_lkgs(selector: RegMem(Size::b16)): Decodes(Instr::privileged(Privileged::lkgs(selector))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
 
@@ -139,7 +139,7 @@ namespace System {
 
     theorem decodes_privileged_sysexit(size: Size32Up): Decodes(Instr::privileged(Privileged::sysexit(size))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
 
-    theorem decodes_privileged_sysret(size: Size32Up): Decodes(Instr::privileged(Privileged::sysret(size))) { Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Tactic::end, Refl()), Refl(), Refl(), Refl()), Tactic::when(size, Size32Up::b32, |e| by ground(e, then = Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())))) }
+    theorem decodes_privileged_sysret(size: Size32Up): Decodes(Instr::privileged(Privileged::sysret(size))) { Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Tactic::end, Refl()), Refl(), Refl(), Refl()), Tactic::when(size, Size32Up::b32, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())))) }
 
     theorem decodes_privileged_tlbsync: Decodes(Instr::privileged(Privileged::tlbsync)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
 
@@ -207,7 +207,7 @@ namespace System {
 
     theorem decodes_system_cpuid: Decodes(Instr::system(SystemInstr::cpuid)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
 
-    theorem decodes_system_ptwrite(size: Size32Up, src: RegMem(Size32Up::size(size))): Decodes(Instr::system(SystemInstr::ptwrite(size, src))) { Tactic::good(Tactic::plain(_), Puts::Row_ptwrite(_, _, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_system_ptwrite(size: Size32Up, src: RegMem(size.size())): Decodes(Instr::system(SystemInstr::ptwrite(size, src))) { Tactic::good(Tactic::plain(_), Puts::Row_ptwrite(_, _, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
 
     theorem decodes_system_random(op: RandomOp, size: Size16Up, dst: Gpr): Decodes(Instr::system(SystemInstr::random(op, size, dst))) {
         match op {
@@ -230,13 +230,13 @@ namespace System {
 
     theorem decodes_system_rsm: Decodes(Instr::system(SystemInstr::rsm)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
 
-    theorem decodes_system_sgdt(size: Size16Up, dst: Address): Decodes(Instr::system(SystemInstr::sgdt(size, dst))) { Tactic::twin(Tactic::plain(_), Puts::bind(_, Puts::tableOpSize, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Twin::bind(_, Twin::tableOpSize(_), |_| Twin::bind(_, Twin::same(Puts::mem, Refl()), |_| Twin::pure(_), dst, Refl()), size, Refl()), Refl(), Refl()) }
+    theorem decodes_system_sgdt(size: Size16Up, dst: Address): Decodes(Instr::system(SystemInstr::sgdt(size, dst))) { Tactic::twin(Tactic::plain(_), Puts::bind(_, Puts::tableOpSize, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Twin::bind(_, Twin::tableOpSize(_), λ _ => Twin::bind(_, Twin::same(Puts::mem, Refl()), λ _ => Twin::pure(_), dst, Refl()), size, Refl()), Refl(), Refl()) }
 
-    theorem decodes_system_sidt(size: Size16Up, dst: Address): Decodes(Instr::system(SystemInstr::sidt(size, dst))) { Tactic::twin(Tactic::plain(_), Puts::bind(_, Puts::tableOpSize, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Twin::bind(_, Twin::tableOpSize(_), |_| Twin::bind(_, Twin::same(Puts::mem, Refl()), |_| Twin::pure(_), dst, Refl()), size, Refl()), Refl(), Refl()) }
+    theorem decodes_system_sidt(size: Size16Up, dst: Address): Decodes(Instr::system(SystemInstr::sidt(size, dst))) { Tactic::twin(Tactic::plain(_), Puts::bind(_, Puts::tableOpSize, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Twin::bind(_, Twin::tableOpSize(_), λ _ => Twin::bind(_, Twin::same(Puts::mem, Refl()), λ _ => Twin::pure(_), dst, Refl()), size, Refl()), Refl(), Refl()) }
 
     theorem decodes_system_sldt(dst: RegMem16): Decodes(Instr::system(SystemInstr::sldt(dst))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::regMem16, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
 
-    theorem decodes_system_smsw(dst: RegMem16): Decodes(Instr::system(SystemInstr::smsw(dst))) { Tactic::twin(Tactic::plain(_), Puts::bind(_, Puts::regMem16, Tactic::end, Refl()), Refl(), Twin::bind(_, Twin::regMem16(_), |_| Twin::pure(_), dst, Refl()), Refl(), Refl()) }
+    theorem decodes_system_smsw(dst: RegMem16): Decodes(Instr::system(SystemInstr::smsw(dst))) { Tactic::twin(Tactic::plain(_), Puts::bind(_, Puts::regMem16, Tactic::end, Refl()), Refl(), Twin::bind(_, Twin::regMem16(_), λ _ => Twin::pure(_), dst, Refl()), Refl(), Refl()) }
 
     theorem decodes_system_str(dst: RegMem16): Decodes(Instr::system(SystemInstr::str(dst))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::regMem16, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
 
@@ -302,11 +302,11 @@ namespace System {
 
     theorem decodes_vmx_vmptrst(dst: Address): Decodes(Instr::vmx(VmxOp::vmptrst(dst))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
 
-    theorem decodes_vmx_vmread(size: Size32Up, dst: RegMem(Size32Up::size(size)), field: Gpr): Decodes(Instr::vmx(VmxOp::vmread(size, dst, field))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::modeSize, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_vmx_vmread(size: Size32Up, dst: RegMem(size.size()), field: Gpr): Decodes(Instr::vmx(VmxOp::vmread(size, dst, field))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::modeSize, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
 
     theorem decodes_vmx_vmresume: Decodes(Instr::vmx(VmxOp::vmresume)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
 
-    theorem decodes_vmx_vmwrite(size: Size32Up, field: Gpr, src: RegMem(Size32Up::size(size))): Decodes(Instr::vmx(VmxOp::vmwrite(size, field, src))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::modeSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_vmx_vmwrite(size: Size32Up, field: Gpr, src: RegMem(size.size())): Decodes(Instr::vmx(VmxOp::vmwrite(size, field, src))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::modeSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
 
     theorem decodes_vmx_vmxoff: Decodes(Instr::vmx(VmxOp::vmxoff)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
 

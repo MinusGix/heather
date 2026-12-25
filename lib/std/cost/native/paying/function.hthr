@@ -44,7 +44,7 @@ namespace Native {
     }
 
     theorem paid_right(p: Prices, f: Routine, c: Body(f), plan: Option<Plan>, v: Vals(f.params), most: ℕ, is: paid_by(p, f, c, plan, v) = Some(most)): Takes(p, f, c, v, most) {
-        λ D clock r h => match plan generalizing (is) {
+        λ D clock r h => match plan {
             None => Option::none_ne_some(most, is, _),
             Some(plan) => planned_right(p, f, c, plan, v, most, is)(D, clock, r, h),
         }

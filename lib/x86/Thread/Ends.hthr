@@ -22,9 +22,9 @@ fn Views → Sort(1) { View → Sort }
 // as they were in `start`.
 record Ends(K: Views, start, r: Regs, m: Bytewise) {
     view: View,
-    switches: Regs::switches(r) == Regs::switches(start),
+    switches: Regs::switches(r) = Regs::switches(start),
     regs: View::Registers(view, r),
-    mem: (la: Linear) → m(la) == view.mem(la),
+    mem: (la: Linear) → m(la) = view.mem(la),
     post: K(view)
 }
 
@@ -34,7 +34,7 @@ record Ends(K: Views, start, r: Regs, m: Bytewise) {
 // with RF doesn't stop like that.
 inductive Stops(I, K: Views, start, r: Regs, m: Bytewise) {
     ends(h: Ends(K, start, r, m)),
-    stalls(fresh: start.systemFlags.rf == false, resumes: r.systemFlags.rf == true, again: Ends(I, start, r, m))
+    stalls(fresh: start.systemFlags.rf = false, resumes: r.systemFlags.rf, again: Ends(I, start, r, m))
 }
 
 // The machine refused an access that the thread may make. Nothing is stored yet, and the saved
@@ -43,7 +43,7 @@ record Refused(own: Rights, I: Views, start: Regs, e: Exception, r: Regs, m: Byt
     la: Linear,
     kind: AccessKind,
     cause: PageFaultCause,
-    what: e == Exception::pageFault(la, Access(kind = kind, privilege = Privilege::user, width = Size32Up::b64), cause),
-    may: Rights::Permits(own, kind, la),
+    what: e = Exception::pageFault(la, Access(kind = kind, privilege = Privilege::user, width = Size32Up::b64), cause),
+    may: own.Permits(kind, la),
     again: Ends(I, start, r, m)
 }

@@ -33,8 +33,8 @@ theorem totient_pos({ n: ℕ }, pos: 0 < n): 0 < totient(n) {
 namespace Mod {
     fn product({ n: ℕ }, xs: List<Mod(n)>) → Mod(n) {
         match xs {
-            Nil => 1,
-            Cons(x, rest) => x * product(rest),
+            [] => 1,
+            [x, ..rest] => x * product(rest),
         }
     }
 
@@ -55,11 +55,11 @@ namespace Mod {
 
     theorem product_scale({ n: ℕ }, a: Mod(n), xs: List<Mod(n)>): product(xs.map(λ x => a * x)) = a ^ xs.len() * product(xs) {
         match xs {
-            Nil => {
+            [] => {
                 have none: (1: Mod(n)) = a ^ 0 * 1 := by ring;
                 none
             },
-            Cons(x, rest) with (ih) => {
+            [x, ..rest] with (ih) => {
                 have step: a * x * product(rest.map(λ x => a * x)) = a ^ Succ(rest.len()) * (x * product(rest)) := by ring(ih);
                 step
             },
@@ -69,9 +69,9 @@ namespace Mod {
 
 namespace Invertible {
     theorem product({ n: ℕ }, xs: List<Mod(n)>, h: ∀ x: Mod(n), Mem(x, xs) → Invertible(x)): Invertible(Mod::product(xs)) {
-        match xs generalizing (h) {
-            Nil => one,
-            Cons(x, rest) => mul(h(x, mem_head(x, rest)), product(rest, λ y m => h(y, mem_cons(y, x, rest, m)))),
+        match xs {
+            [] => one,
+            [x, ..rest] => mul(h(x, mem_head(x, rest)), product(rest, λ y m => h(y, mem_cons(y, x, rest, m)))),
         }
     }
 }
@@ -90,7 +90,7 @@ theorem mem_units({ n: ℕ }, pos: 0 < n, x: Mod(n)): Mem(x, units(n)) ↔ Inver
         Coprime::invertible(((mem_coprimes(n, k)).mp(hk.fst)).right)
     };
     ?listed := {
-        let k := x.remainder;
+        let k := x.remainder();
         have same: (↑k: Mod(n)) = x := Mod::of_nat_remainder(pos, x);
         rw(-same) in h;
         have here: Mem(k, coprimes(n)) := (mem_coprimes(n, k)).mpr(⟨Mod::remainder_lt(pos, x), Invertible::coprime(h)⟩);
@@ -129,7 +129,7 @@ theorem euler_pos({ n: ℕ }, pos: 0 < n, { a: Mod(n) }, h: Invertible(a)): a ^ 
 }
 
 theorem euler({ n: ℕ }, { a: Mod(n) }, h: Invertible(a)): a ^ totient(n) = 1 {
-    match n generalizing (a, h) {
+    match n {
         0 => Refl(),
         m + 1 => euler_pos(by omega, h),
     }
@@ -137,7 +137,7 @@ theorem euler({ n: ℕ }, { a: Mod(n) }, h: Invertible(a)): a ^ totient(n) = 1 {
 
 theorem totient_prime({ p: ℕ }, h: Prime(p)): totient(p) = p - 1 {
     have large: 2 <= p := h.large;
-    match p generalizing (h, large) {
+    match p {
         0 => false_elim(by omega),
         m + 1 => {
             let p := Succ(m);
@@ -222,7 +222,7 @@ theorem Prime::pow_back_both(
 {
     let u := p - 1;
     let v := q - 1;
-    let a := x.remainder;
+    let a := x.remainder();
     have ⟨j, split⟩ := Nat::of_mod_eq(once);
     have left: a ^ k % p = a % p := {
         rw(split, mul_assoc(u, v, j));

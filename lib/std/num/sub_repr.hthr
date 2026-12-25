@@ -2,29 +2,29 @@ import std::core::equality;
 import std::core::logic;
 
 // Numeric aliases share the core constructors and projections.
-fn NumIff<P, Q>() → Sort { Iff<P, Q> }
+fn NumIff<P, Q>() → Sort { P ↔ Q }
 
-fn NumAnd<P, Q>() → Sort { And<P, Q> }
+fn NumAnd<P, Q>() → Sort { P ∧ Q }
 
-fn NumOr<P, Q>() → Sort { Or<P, Q> }
+fn NumOr<P, Q>() → Sort { P ∨ Q }
 
-theorem sym<A>(x, y: A, h: x == y): y == x = by rw(h);
+theorem sym<A>(x, y: A, h: x = y): y = x { by rw(h) }
 
-theorem map_eq<A, B>(f: A → B, a, b: A, h: a == b): f(a) == f(b) = by rw(h);
+theorem map_eq<A, B>(f: A → B, a, b: A, h: a = b): f(a) = f(b) { by rw(h) }
 
 // Fits is an explicit family parameter to the dictionary.
 struct SubRepr<C, M>(f: C → M, fits: M → Sort) {
-    self_fit: Pi(|x: C| fits(f(x))),
-    of_model: Pi(|m: M| Squash(fits(m)) → C),
-    section: Pi(|m: M| Pi(|ok: Squash(fits(m))| f(of_model(m, ok)) == m)),
-    inj: Pi(|a, b: C| f(a) == f(b) → a == b),
+    self_fit: ∀ x: C, fits(f(x)),
+    of_model: (m: M) → Squash(fits(m)) → C,
+    section: ∀ m: M, ∀ ok: Squash(fits(m)), f(of_model(m, ok)) = m,
+    inj: ∀ a, b: C, f(a) = f(b) → a = b,
 }
 
-theorem of_model_to_model<C, M>(f: C → M, fits: M → Sort, r: SubRepr<C, M>(f, fits), x: C, ok: Squash(fits(f(x)))): r.of_model(f(x), ok) == x = r.inj(r.of_model(f(x), ok), x, r.section(f(x), ok));
+theorem of_model_to_model<C, M>(f: C → M, fits: M → Sort, r: SubRepr<C, M>(f, fits), x: C, ok: Squash(fits(f(x)))): r.of_model(f(x), ok) = x { r.inj(r.of_model(f(x), ok), x, r.section(f(x), ok)) }
 
-theorem eq_iff_model<C, M>(f: C → M, fits: M → Sort, r: SubRepr<C, M>(f, fits), a, b: C): NumIff::<a == b, f(a) == f(b)>() = ⟨map_eq(f, a, b), r.inj(a, b)⟩;
+theorem eq_iff_model<C, M>(f: C → M, fits: M → Sort, r: SubRepr<C, M>(f, fits), a, b: C): NumIff::<(a = b), f(a) = f(b)>() { ⟨map_eq(f, a, b), r.inj(a, b)⟩ }
 
-theorem trans<A>(x, y, z: A, h: x == y, g: y == z): x == z {
+theorem trans<A>(x, y, z: A, h: x = y, g: y = z): x = z {
     rw(-g);
     h
 }
@@ -39,12 +39,12 @@ fn project<M>(F: M → Sort, x: Restricted<M>(F)) → M { x.value }
 
 fn restrict<M>(F: M → Sort, x: M, h: Squash(F(x))) → Restricted<M>(F) { Restricted::mk(x, h) }
 
-theorem restrict_eq<M>(F: M → Sort, a, b: M, h: Squash(F(a)), e: a == b): Pi(|q: Squash(F(b))| restrict(F, a, h) == restrict(F, b, q)) = J(|v: M, p: a == v| Pi(|q: Squash(F(v))| restrict(F, a, h) == restrict(F, v, q)), |q: Squash(F(a))| Refl(), e);
+theorem restrict_eq<M>(F: M → Sort, a, b: M, h: Squash(F(a)), e: a = b): ∀ q: Squash(F(b)), restrict(F, a, h) = restrict(F, b, q) { J(λ(v: M, p: a = v) => ∀ q: Squash(F(v)), restrict(F, a, h) = restrict(F, v, q), λ(q: Squash(F(a))) => Refl(), e) }
 
-theorem project_inj<M>(F: M → Sort, x, y: Restricted<M>(F)): x.value == y.value → x == y {
+theorem project_inj<M>(F: M → Sort, x, y: Restricted<M>(F)): x.value = y.value → x = y {
     match x {
         Restricted::mk(a, h) => match y {
-            Restricted::mk(b, q) => |e: a == b| restrict_eq(F, a, b, h, e, q),
+            Restricted::mk(b, q) => λ(e: a = b) => restrict_eq(F, a, b, h, e, q),
         },
     }
 }
@@ -54,8 +54,8 @@ inst fn Restricted::dec_eq<M: DecEq>(implicit F: M → Sort) → DecEq<Restricte
 fn recover<P>(h: Squash(P), c: NumOr::<P, P → Empty>()) → P {
     match c {
         Inl(p) => p,
-        Inr(no) => ElimEmpty(|e: Empty| P, UnsquashEmpty(ElimSquash(|z: Squash(P)| Empty, |p: P| Squash::mk(no(p)), h))),
+        Inr(no) => ElimEmpty(λ(e: Empty) => P, UnsquashEmpty(ElimSquash(λ(z: Squash(P)) => Empty, λ(p: P) => Squash::mk(no(p)), h))),
     }
 }
 
-fn range_repr<M>(F: M → Sort, dec: Pi(|v: M| Or::<F(v), F(v) → Empty>)) → SubRepr<Restricted<M>(F), M>(project(F), F) { SubRepr::mk(|x: Restricted<M>(F)| recover(x.valid, dec(x.value)), restrict(F), |x: M, h: Squash(F(x))| Refl(x), project_inj(F)) }
+fn range_repr<M>(F: M → Sort, dec: ∀ v: M, F(v) ∨ (F(v) → Empty)) → SubRepr<Restricted<M>(F), M>(project(F), F) { SubRepr::mk(λ(x: Restricted<M>(F)) => recover(x.valid, dec(x.value)), restrict(F), λ(x: M, h: Squash(F(x))) => Refl(x), project_inj(F)) }

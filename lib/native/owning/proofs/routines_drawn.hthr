@@ -7,43 +7,43 @@ namespace Native {
         namespace Outline {
             // # The start
             // The reference with the number `j` is the place of the owner `j`, and that one is there.
-            fn Own_places(t: Places::Tree(), us: List<Ty>) → (j: Nat) → Vals(us) → Sort {
+            fn Own_places(t: Places::Tree, us: List<Ty>) → (j: ℕ) → Vals(us) → Sort {
                 match us {
-                    Nil => |_, _| Unit,
-                    Cons(u, _) with (ih) => |j, vs| Places::on_side(is_ref(u), Pair<Pair<place_in(Value::mk(u, vs.fst)) == Some([j]), Places::There(t, [j])>, ih(Succ(j), vs.snd)>, ih(j, vs.snd))
+                    [] => λ _ _ => Unit,
+                    [u, .._] with (ih) => λ j vs => Places::on_side(is_ref(u), ((place_in(Value::mk(u, vs.fst)) = Some([j])) × Places::There(t, [j])) × ih(Succ(j), vs.snd), ih(j, vs.snd))
                 }
             }
 
             struct Begins(us: List<Ty>, vs: Vals(us), s: Places::State) {
-                words: (i: Nat) → (v: Value) → value_nth(us)(vs)(i) == Some(v) → Numeric(v.ty) → Kept(v.ty)(v.val)(s.regs(i)),
+                words: (i: ℕ) → (v: Value) → value_nth(us)(vs)(i) = Some(v) → Numeric(v.ty) → Kept(v.ty)(v.val)(s.regs(i)),
                 places: Own_places(s.tree, us)(0, vs),
-                owners: (o: Thing) → left_owners(us)(vs) == Some(o) → Same_tree(s.tree, o)
+                owners: (o: Thing) → left_owners(us)(vs) = Some(o) → Same_tree(s.tree, o)
             }
 
             // # Taking the references
-            struct Enters_so(L: Places::Language(Places::State), cs: List<Places::Code>, is_: List<Is>, n: Nat, us: List<Ty>, vs: Vals(us), g: Values(), s: Places::State) {
-                regs: Nat → Places::Cell,
+            struct Enters_so(L: Places::Language(Places::State), cs: List<Places::Code>, is_: List<Is>, n: ℕ, us: List<Ty>, vs: Vals(us), g: Values, s: Places::State) {
+                regs: ℕ → Places::Cell,
                 runs: Through(L, cs)(s, Places::State::mk(regs, s.tree)),
-                right: (i: Nat) → (v: Value) → value_nth(us)(vs)(i) == Some(v) → Right(Places::at_or(is_, Is::other)(i), v, g, regs(n + i)),
-                low: (m: Nat) → m < n → regs(m) == s.regs(m)
+                right: (i: ℕ) → (v: Value) → value_nth(us)(vs)(i) = Some(v) → Right(Places::at_or(is_, Is::other)(i), v, g, regs(n + i)),
+                low: ∀ m < n, regs(m) = s.regs(m)
             }
 
-            fn Words_from(regs: Nat → Places::Cell, n: Nat, us: List<Ty>, vs: Vals(us)) → Sort { (i: Nat) → (v: Value) → value_nth(us)(vs)(i) == Some(v) → Numeric(v.ty) → Kept(v.ty)(v.val)(regs(n + i)) }
+            fn Words_from(regs: ℕ → Places::Cell, n: ℕ, us: List<Ty>, vs: Vals(us)) → Sort { (i: ℕ) → (v: Value) → value_nth(us)(vs)(i) = Some(v) → Numeric(v.ty) → Kept(v.ty)(v.val)(regs(n + i)) }
 
-            theorem not_the_first(n, i: Nat, e: Succ(n) + i == n): Empty { by omega }
+            theorem not_the_first(n, i: ℕ, e: Succ(n) + i = n): Empty { by omega }
 
-            theorem words_later(regs: Nat → Places::Cell, n: Nat, u: Ty, us: List<Ty>, vs: Vals(Cons(u, us)), h: Words_from(regs, n, Cons(u, us), vs)): Words_from(regs, Succ(n), us, vs.snd) { |i, v, e, k| Places::along(|m: Nat| Kept(v.ty)(v.val)(regs(m)), one_on(n, i), h(Succ(i), v, e, k)) }
+            theorem words_later(regs: ℕ → Places::Cell, n: ℕ, u: Ty, us: List<Ty>, vs: Vals([u, ..us]), h: Words_from(regs, n, [u, ..us], vs)): Words_from(regs, Succ(n), us, vs.snd) { λ i v e k => Places::along(λ(m: ℕ) => Kept(v.ty)(v.val)(regs(m)), one_on(n, i), h(Succ(i), v, e, k)) }
 
-            theorem words_kept(regs: Nat → Places::Cell, n: Nat, c: Places::Cell, us: List<Ty>, vs: Vals(us), h: Words_from(regs, Succ(n), us, vs)): Words_from(Places::set(regs, n, c), Succ(n), us, vs) {
-                |i, v, e, k| {
-                    rw(set_other(regs, n, c, Succ(n) + i, |e| not_the_first(n, i, e)));
+            theorem words_kept(regs: ℕ → Places::Cell, n: ℕ, c: Places::Cell, us: List<Ty>, vs: Vals(us), h: Words_from(regs, Succ(n), us, vs)): Words_from(Places::set(regs, n, c), Succ(n), us, vs) {
+                λ i v e k => {
+                    rw(set_other(regs, n, c, Succ(n) + i, λ e => not_the_first(n, i, e)));
                     h(i, v, e, k)
                 }
             }
 
-            theorem ref_value(u: Ty, v: Val(u), p: Place(), c: Places::Cell, r: is_ref(u) == true, is_: place_in(Value::mk(u, v)) == p, e: c == as_cell(p)): Kept(u)(v)(c) {
-                match u generalizing (v, r, is_) {
-                    owning(k) => match k generalizing (v, r, is_) {
+            theorem ref_value(u: Ty, v: Val(u), p: Place, c: Places::Cell, r: is_ref(u), is_: place_in(Value::mk(u, v)) = p, e: c = as_cell(p)): Kept(u)(v)(c) {
+                match u {
+                    owning(k) => match k {
                         place => Eq::trans(e, Places::mapped(as_cell, is_)),
                         look => Eq::trans(e, Places::mapped(as_cell, is_)),
                         owners => impossible_ft(r),
@@ -54,9 +54,9 @@ namespace Native {
             }
 
             // A parameter that isn't a reference has its register already.
-            theorem other_value(u: Ty, v: Val(u), c: Places::Cell, r: is_ref(u) == false, h: Numeric(u) → Kept(u)(v)(c)): Kept(u)(v)(c) {
-                match u generalizing (v, r, h) {
-                    owning(k) => match k generalizing (v, r, h) {
+            theorem other_value(u: Ty, v: Val(u), c: Places::Cell, r: is_ref(u) = false, h: Numeric(u) → Kept(u)(v)(c)): Kept(u)(v)(c) {
+                match u {
+                    owning(k) => match k {
                         owners => (),
                         block(_) => (),
                         _ => impossible_tf(r)
@@ -67,44 +67,44 @@ namespace Native {
             }
 
             // The same, where it is known whether the first one is a reference.
-            fn Enters_as(L: Places::Language(Places::State), b: Bool, ways: List<Places::Way>, n, j: Nat, u: Ty, us: List<Ty>, vs: Vals(Cons(u, us)), g: Values(), s: Places::State) → Sort { Enters_so(L, Places::on_side(b, Cons(does(Places::Op::lend(n, j, Places::at_or(ways, Places::Way::write)(0))), enters(us)(Places::Short::tail(ways), Succ(n), Succ(j))), enters(us)(ways, Succ(n), j)), Places::on_side(b, Cons(Is::own(j), params_are(us)(Succ(j))), Cons(Is::good, params_are(us)(j))), n, Cons(u, us), vs, g, s) }
+            fn Enters_as(L: Places::Language(Places::State), b: Bool, ways: List<Places::Way>, n, j: ℕ, u: Ty, us: List<Ty>, vs: Vals([u, ..us]), g: Values, s: Places::State) → Sort { Enters_so(L, Places::on_side(b, [does(Places::Op::lend(n, j, Places::at_or(ways, Places::Way::write)(0))), ..enters(us)(Places::Short::tail(ways), Succ(n), Succ(j))], enters(us)(ways, Succ(n), j)), Places::on_side(b, [Is::own(j), ..params_are(us)(Succ(j))], [Is::good, ..params_are(us)(j)]), n, [u, ..us], vs, g, s) }
 
-            theorem enters_right({ L: Places::Language(Places::State) }, S: Speaks(L), g: Values(), us: List<Ty>): (ways: List<Places::Way>) → (n, j: Nat) → (vs: Vals(us)) → (s: Places::State) → Own_places(s.tree, us)(j, vs) → Words_from(s.regs, n, us, vs) → Enters_so(L, enters(us)(ways, n, j), params_are(us)(j), n, us, vs, g, s) {
+            theorem enters_right({ L: Places::Language(Places::State) }, S: Speaks(L), g: Values, us: List<Ty>): (ways: List<Places::Way>) → (n, j: ℕ) → (vs: Vals(us)) → (s: Places::State) → Own_places(s.tree, us)(j, vs) → Words_from(s.regs, n, us, vs) → Enters_so(L, enters(us)(ways, n, j), params_are(us)(j), n, us, vs, g, s) {
                 match us {
-                    Nil => |ways, n, j, vs, s, _, _| Enters_so::mk(s.regs, Refl(), |_, v, h| Option::none_ne_some(v, h, _), |_, _| Refl()),
-                    Cons(u, us) with (ih) => |ways, n, j, vs, s| {
-                        let on: (b: Bool) → is_ref(u) == b → Places::on_side(b, Pair<Pair<place_in(Value::mk(u, vs.fst)) == Some([j]), Places::There(s.tree, [j])>, Own_places(s.tree, us)(Succ(j), vs.snd)>, Own_places(s.tree, us)(j, vs.snd)) → Words_from(s.regs, n, Cons(u, us), vs) → Enters_as(L, b, ways, n, j, u, us, vs, g, s) = |b| match b {
-                            true => |r, places, words| {
-                                let way = Places::at_or(ways, Places::Way::write)(0);
-                                let t = Places::State::mk(Places::set(s.regs, n, Places::Cell::ref([j])), s.tree);
-                                let rest = ih(Places::Short::tail(ways), Succ(n), Succ(j), vs.snd, t, places.snd, words_kept(s.regs, n, _, us, vs.snd, words_later(s.regs, n, u, us, vs, words)));
-                                have reg: rest.regs(n) == Places::Cell::ref([j]) := rest.low(n, one_less(n)).trans(set_here(s.regs, n, _));
-                                Enters_so::mk(rest.regs, ⟨t, ((Refl(), S.op(_, s, t, Places::Does::lend(n, j, way, s, places.fst.snd))), rest.runs)⟩, |i, v, e| match i generalizing (e) {
-                                    Zero => {
+                    [] => λ ways n j vs s _ _ => Enters_so::mk(s.regs, Refl(), λ _ v h => Option::none_ne_some(v, h, _), λ _ _ => Refl()),
+                    [u, ..us] with (ih) => λ ways n j vs s => {
+                        let on: (b: Bool) → is_ref(u) = b → Places::on_side(b, ((place_in(Value::mk(u, vs.fst)) = Some([j])) × Places::There(s.tree, [j])) × Own_places(s.tree, us)(Succ(j), vs.snd), Own_places(s.tree, us)(j, vs.snd)) → Words_from(s.regs, n, [u, ..us], vs) → Enters_as(L, b, ways, n, j, u, us, vs, g, s) := λ b => match b {
+                            true => λ r places words => {
+                                let way := Places::at_or(ways, Places::Way::write)(0);
+                                let t := Places::State::mk(Places::set(s.regs, n, Places::Cell::ref([j])), s.tree);
+                                let rest := ih(Places::Short::tail(ways), Succ(n), Succ(j), vs.snd, t, places.snd, words_kept(s.regs, n, _, us, vs.snd, words_later(s.regs, n, u, us, vs, words)));
+                                have reg: rest.regs(n) = Places::Cell::ref([j]) := rest.low(n, one_less(n)).trans(set_here(s.regs, n, _));
+                                Enters_so::mk(rest.regs, ⟨t, ((Refl(), S.op(_, s, t, Places::Does::lend(n, j, way, s, places.fst.snd))), rest.runs)⟩, λ i v e => match i {
+                                    0 => {
                                         rw(-Option::some_inj(_, _, e));
                                         rw(at_first(n));
                                         (ref_value(u, vs.fst, _, _, r, places.fst.fst, reg), places.fst.fst)
                                     },
-                                    Succ(i) => {
+                                    i + 1 => {
                                         rw(one_on(n, i));
                                         rest.right(i, v, e)
                                     }
-                                }, |m, low| rest.low(m, still_less(m, n, low)).trans(set_other(s.regs, n, _, m, |e| not_here(m, n, low, e))))
+                                }, λ m low => rest.low(m, still_less(m, n, low)).trans(set_other(s.regs, n, _, m, λ e => not_here(m, n, low, e))))
                             },
-                            false => |r, places, words| {
-                                let rest = ih(ways, Succ(n), j, vs.snd, s, places, words_later(s.regs, n, u, us, vs, words));
-                                Enters_so::mk(rest.regs, rest.runs, |i, v, e| match i generalizing (e) {
-                                    Zero => {
+                            false => λ r places words => {
+                                let rest := ih(ways, Succ(n), j, vs.snd, s, places, words_later(s.regs, n, u, us, vs, words));
+                                Enters_so::mk(rest.regs, rest.runs, λ i v e => match i {
+                                    0 => {
                                         rw(-Option::some_inj(_, _, e));
                                         rw(at_first(n));
                                         rw(rest.low(n, one_less(n)));
-                                        other_value(u, vs.fst, _, r, |k| Places::along(|m: Nat| Kept(u)(vs.fst)(s.regs(m)), at_first(n), words(0, Value::mk(u, vs.fst), Refl(), k)))
+                                        other_value(u, vs.fst, _, r, λ k => Places::along(λ(m: ℕ) => Kept(u)(vs.fst)(s.regs(m)), at_first(n), words(0, Value::mk(u, vs.fst), Refl(), k)))
                                     },
-                                    Succ(i) => {
+                                    i + 1 => {
                                         rw(one_on(n, i));
                                         rest.right(i, v, e)
                                     }
-                                }, |m, low| rest.low(m, still_less(m, n, low)))
+                                }, λ m low => rest.low(m, still_less(m, n, low)))
                             }
                         };
                         on(_, Refl())
@@ -113,34 +113,34 @@ namespace Native {
             }
 
             // # The parameters in scope
-            fn start_values(us: List<Ty>, vs: Vals(us)) → Values() { held(start(us, vs)) }
+            fn start_values(us: List<Ty>, vs: Vals(us)) → Values { held(start(us, vs)) }
 
-            theorem minus_none(n: Nat): n - 0 == n { by omega }
+            theorem minus_none(n: ℕ): n - 0 = n { by omega }
 
-            theorem start_is(us: List<Ty>, vs: Vals(us), n: Nat): start_values(us, vs)(n) == value_nth(us)(vs)(n) { held_pushed(us)(Table::empty(), Native::no_values(), vs, n).trans(Places::mapped(|m: Nat| value_nth(us)(vs)(m), minus_none(n))) }
+            theorem start_is(us: List<Ty>, vs: Vals(us), n: ℕ): start_values(us, vs)(n) = value_nth(us)(vs)(n) { held_pushed(us)(Table::empty, Native::no_values, vs, n).trans(Places::mapped(λ(m: ℕ) => value_nth(us)(vs)(m), minus_none(n))) }
 
-            theorem args_from(g: Values(), us: List<Ty>): (n: Nat) → (vs: Vals(us)) → ((i: Nat) → g(n + i) == value_nth(us)(vs)(i)) → Args(g, us)(from_on(n, us.len()), vs) {
+            theorem args_from(g: Values, us: List<Ty>): (n: ℕ) → (vs: Vals(us)) → ((i: ℕ) → g(n + i) = value_nth(us)(vs)(i)) → Args(g, us)(from_on(n, us.len()), vs) {
                 match us {
-                    Nil => |_, _, _| Refl(),
-                    Cons(u, us) with (ih) => |n, vs, h| (Eq::trans(Places::mapped(g, at_first(n)), h(0)), ih(Succ(n), vs.snd, |i| Eq::trans(Places::mapped(g, one_on(n, i)), h(Succ(i)))))
+                    [] => λ _ _ _ => Refl(),
+                    [u, ..us] with (ih) => λ n vs h => (Eq::trans(Places::mapped(g, at_first(n)), h(0)), ih(Succ(n), vs.snd, λ i => Eq::trans(Places::mapped(g, one_on(n, i)), h(Succ(i)))))
                 }
             }
 
-            theorem owners_at_start(g: Values(), t: Places::Tree(), m: Option<Nat>, l: Option<Thing>, b: Given_back(g, m, l), h: (o: Thing) → l == Some(o) → Same_tree(t, o)): Owned(Now::these(list_of(m)), g, t) {
+            theorem owners_at_start(g: Values, t: Places::Tree, m: Option<ℕ>, l: Option<Thing>, b: Given_back(g, m, l), h: (o: Thing) → l = Some(o) → Same_tree(t, o)): Owned(Now::these(list_of(m)), g, t) {
                 match b generalizing (h) {
-                    none => |_, no| impossible_ft(no),
-                    one(n, o, there_) => |k, in_| ⟨o, (Eq::trans(Places::mapped(g, only_one(n, k, in_)), there_), h(o, Refl()))⟩
+                    none => λ _ no => impossible_ft(no),
+                    one(n, o, there_) => λ k in_ => ⟨o, (Eq::trans(Places::mapped(g, only_one(n, k, in_)), there_), h(o, Refl()))⟩
                 }
             }
 
-            theorem le_pred(n, m: Nat, h: Succ(n) <= Succ(m)): n <= m { by omega }
+            theorem le_pred(n, m: ℕ, h: Succ(n) <= Succ(m)): n <= m { by omega }
 
-            theorem no_more_there(us: List<Ty>): (vs: Vals(us)) → (n: Nat) → us.len() <= n → value_nth(us)(vs)(n) == None<Value> {
+            theorem no_more_there(us: List<Ty>): (vs: Vals(us)) → (n: ℕ) → us.len() <= n → value_nth(us)(vs)(n) = None<Value> {
                 match us {
-                    Nil => |_, _, _| Refl(),
-                    Cons(_, _) with (ih) => |vs, n| match n {
-                        Zero => |h| false_elim(never_low(_, h)),
-                        Succ(n) => |h| ih(vs.snd, n, le_pred(_, _, h))
+                    [] => λ _ _ _ => Refl(),
+                    [_, .._] with (ih) => λ vs n => match n {
+                        0 => λ h => false_elim(never_low(_, h)),
+                        n + 1 => λ h => ih(vs.snd, n, le_pred(_, _, h))
                     }
                 }
             }
@@ -148,69 +148,69 @@ namespace Native {
             // # The ways out
             // The routine left by way `r`: number `w` says which, and its results are behind those of the
             // others.
-            fn Left_by(all: Nat, o: Option<Nat>, g: Values(), t: Places::State, outs: Ways()) → (w, base: Nat) → Left(outs) → Sort {
+            fn Left_by(all: ℕ, o: Option<ℕ>, g: Values, t: Places::State, outs: Ways) → (w, base: ℕ) → Left(outs) → Sort {
                 match outs {
-                    Nil => |_, _, _| Empty,
-                    Cons(us, _) with (ih) => |w, base, r| match r {
+                    [] => λ _ _ _ => Empty,
+                    [us, .._] with (ih) => λ w base r => match r {
                         Inl(vs) => Out(w, base, us, all, o, vs, g, t),
                         Inr(r) => ih(Succ(w), base + us.len(), r)
                     }
                 }
             }
 
-            fn Are_ways(ls: Nat → Label, o: Option<Nat>, all: Nat, outs: Ways(), w, base: Nat) → Sort { (i: Nat) → ls(w + i) == Places::at_or(way_labels(o, all, outs)(w, base), Label::block(0, Nil))(i) }
+            fn Are_ways(ls: ℕ → Label, o: Option<ℕ>, all: ℕ, outs: Ways, w, base: ℕ) → Sort { (i: ℕ) → ls(w + i) = Places::at_or(way_labels(o, all, outs)(w, base), Label::block(0, []))(i) }
 
-            theorem same_less(w: Nat): w - w == 0 { by omega }
+            theorem same_less(w: ℕ): w - w = 0 { by omega }
 
-            theorem leaves_by(ls: Nat → Label, ends: Nat → Option<Met>, o: Option<Nat>, all: Nat, g: Values(), s: Places::State, x: Option<Nat>, t: Places::State, outs: Ways()): (w, base: Nat) → Are_ways(ls, o, all, outs, w, base) → (r: Left(outs)) → Arrives(ls, ends, g, s, x, t, outs)(w)(r) → Pair<x == Some(0), Left_by(all, o, g, t, outs)(w, base, r)> {
+            theorem leaves_by(ls: ℕ → Label, ends: ℕ → Option<Met>, o: Option<ℕ>, all: ℕ, g: Values, s: Places::State, x: Option<ℕ>, t: Places::State, outs: Ways): (w, base: ℕ) → Are_ways(ls, o, all, outs, w, base) → (r: Left(outs)) → Arrives(ls, ends, g, s, x, t, outs)(w)(r) → (x = Some(0)) × Left_by(all, o, g, t, outs)(w, base, r) {
                 match outs {
-                    Nil => |_, _, _, _, h| false_elim(h),
-                    Cons(us, outs) with (ih) => |w, base, ways, r| match r {
-                        Inl(vs) => |h| {
-                            have here: ls(w) == Label::way(w, base, us, all, o) := Eq::trans(Places::mapped(ls, at_first(w)), ways(0));
+                    [] => λ _ _ _ _ h => false_elim(h),
+                    [us, ..outs] with (ih) => λ w base ways r => match r {
+                        Inl(vs) => λ h => {
+                            have here: ls(w) = Label::way(w, base, us, all, o) := Eq::trans(Places::mapped(ls, at_first(w)), ways(0));
                             have at_: At_label(ls(w), ends(w), w, us, vs, g, s, x, t) := h;
                             rw(here) in at_;
-                            (at_.fst.trans(Places::mapped(Some::<Nat>, same_less(w))), at_.snd)
+                            (at_.fst.trans(Places::mapped(Some::<ℕ>, same_less(w))), at_.snd)
                         },
-                        Inr(r) => ih(Succ(w), base + us.len(), |i| Eq::trans(Places::mapped(ls, one_on(w, i)), ways(Succ(i))), r)
+                        Inr(r) => ih(Succ(w), base + us.len(), λ i => Eq::trans(Places::mapped(ls, one_on(w, i)), ways(Succ(i))), r)
                     }
                 }
             }
 
-            theorem less_all(b, k, m, all: Nat, h: b + (k + m) <= all): b + k <= all { by omega }
+            theorem less_all(b, k, m, all: ℕ, h: b + (k + m) <= all): b + k <= all { by omega }
 
-            theorem more_base(b, k: Nat, h: 1 <= b): 1 <= b + k { by omega }
+            theorem more_base(b, k: ℕ, h: 1 <= b): 1 <= b + k { by omega }
 
-            theorem sum_moved(b, k, m, all: Nat, h: b + (k + m) <= all): b + k + m <= all { by omega }
+            theorem sum_moved(b, k, m, all: ℕ, h: b + (k + m) <= all): b + k + m <= all { by omega }
 
-            theorem ways_fit(ls: Nat → Label, o: Option<Nat>, all, size: Nat, low: Known_low(o, size), outs: Ways()): (w, base: Nat) → Are_ways(ls, o, all, outs, w, base) → 1 <= base → base + total(outs) <= all → Fit_labels(ls, size, outs)(w) {
+            theorem ways_fit(ls: ℕ → Label, o: Option<ℕ>, all, size: ℕ, low: Known_low(o, size), outs: Ways): (w, base: ℕ) → Are_ways(ls, o, all, outs, w, base) → 1 <= base → base + total(outs) <= all → Fit_labels(ls, size, outs)(w) {
                 match outs {
-                    Nil => |_, _, _, _, _| (),
-                    Cons(us, outs) with (ih) => |w, base, ways, one, fits| {
-                        have here: ls(w) == Label::way(w, base, us, all, o) := Eq::trans(Places::mapped(ls, at_first(w)), ways(0));
-                        (Places::along(|l: Label| Fits_label(l, size, w, us), here.symm, (Refl(), (one, (less_all(base, us.len(), total(outs), all, fits), (low, le_refl(w)))))), ih(Succ(w), base + us.len(), |i| Eq::trans(Places::mapped(ls, one_on(w, i)), ways(Succ(i))), more_base(base, us.len(), one), sum_moved(base, us.len(), total(outs), all, fits)))
+                    [] => λ _ _ _ _ _ => (),
+                    [us, ..outs] with (ih) => λ w base ways one fits => {
+                        have here: ls(w) = Label::way(w, base, us, all, o) := Eq::trans(Places::mapped(ls, at_first(w)), ways(0));
+                        (Places::along(λ(l: Label) => Fits_label(l, size, w, us), here.symm, (Refl(), (one, (less_all(base, us.len(), total(outs), all, fits), (low, le_refl(w)))))), ih(Succ(w), base + us.len(), λ i => Eq::trans(Places::mapped(ls, one_on(w, i)), ways(Succ(i))), more_base(base, us.len(), one), sum_moved(base, us.len(), total(outs), all, fits)))
                     }
                 }
             }
 
-            theorem low_first(n, k, size: Nat, h: n + Succ(k) <= size): n < size { by omega }
+            theorem low_first(n, k, size: ℕ, h: n + Succ(k) <= size): n < size { by omega }
 
-            theorem first_known(us: List<Ty>): (n, size: Nat) → n + us.len() <= size → Known_low(first_owners(us)(from_on(n, us.len())), size) {
+            theorem first_known(us: List<Ty>): (n, size: ℕ) → n + us.len() <= size → Known_low(first_owners(us)(from_on(n, us.len())), size) {
                 match us {
-                    Nil => |_, _, _| (),
-                    Cons(u, us) with (ih) => |n, size, h| match is_owners(u) {
+                    [] => λ _ _ _ => (),
+                    [u, ..us] with (ih) => λ n size h => match is_owners(u) {
                         true => low_first(n, us.len(), size, h),
                         false => ih(Succ(n), size, less_after(size, n, us.len(), h))
                     }
                 }
             }
 
-            theorem as_many_params(us: List<Ty>): (j: Nat) → params_are(us)(j).len() == us.len() {
+            theorem as_many_params(us: List<Ty>): (j: ℕ) → params_are(us)(j).len() = us.len() {
                 match us {
-                    Nil => |_| Refl(),
-                    Cons(u, _) with (ih) => |j| match is_ref(u) {
-                        true => Places::mapped(|n: Nat| Succ(n), ih(Succ(j))),
-                        false => Places::mapped(|n: Nat| Succ(n), ih(j))
+                    [] => λ _ => Refl(),
+                    [u, .._] with (ih) => λ j => match is_ref(u) {
+                        true => Places::mapped(λ(n: ℕ) => Succ(n), ih(Succ(j))),
+                        false => Places::mapped(λ(n: ℕ) => Succ(n), ih(j))
                     }
                 }
             }

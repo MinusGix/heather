@@ -11,10 +11,10 @@ import native::op;
 namespace Native {
     namespace Optimize {
         // About the time until the result is there, on a processor of the last years.
-        fn usual_price(o: Op) → Nat {
+        fn usual_price(o: Op) → ℕ {
             match o {
                 // Most are part of the instruction that uses them.
-                word(_, v) => match leb(BitVec::toNat(v), 2147483647) {
+                word(_, v) => match leb(v.toNat(), 2147483647) {
                     true => 0,
                     false => 1
                 },

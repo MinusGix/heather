@@ -39,7 +39,7 @@ namespace Native {
     // knows it, so a bound has to hold for any.
     fn Others → Sort { ∀ f: Routine, Vals(f.params) → ℕ }
 
-    fn once_time(p: Prices, D: Does(), clock: Clock(D), others: Others(), f: Routine, body: Option<Body(f)>, v: Vals(f.params), x: Left(f.ways)) → RunsOnce(D, f, body, v, x) → ℕ {
+    fn once_time(p: Prices, D: Does, clock: Clock(D), others: Others, f: Routine, body: Option<Body(f)>, v: Vals(f.params), x: Left(f.ways)) → RunsOnce(D, f, body, v, x) → ℕ {
         match body {
             None => λ _ => p.call + others(f, v),
             Some(c) => λ h => p.call + time(p, D, clock, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, h),
@@ -47,14 +47,14 @@ namespace Native {
     }
 
     // In a program, where calls go at most this deep.
-    fn clock_in(p: Prices, all: Program(), others: Others(), depth: ℕ) → Clock(RunsTo(all, depth)) {
+    fn clock_in(p: Prices, all: Program, others: Others, depth: ℕ) → Clock(RunsTo(all, depth)) {
         match depth {
-            Zero => λ f v x h => match h {},
-            Succ(_) with (rest) => λ f v x => once_time(p, RunsTo(all, _), rest, others, f, all(f), v, x),
+            0 => λ f v x h => match h {},
+            _ + 1 with (rest) => λ f v x => once_time(p, RunsTo(all, _), rest, others, f, all(f), v, x),
         }
     }
 
-    theorem once_at_most(p: Prices, D: Does(), clock: Clock(D), others: Others(), f: Routine, { body: Option<Body(f)> }, { c: Body(f) }, found: body = Some(c), v: Vals(f.params), x: Left(f.ways), most: ℕ, fits: ∀ h: Goes(D, f.ways, _, c)(start(f.params, v), x), time(p, D, clock, f.ways, _, c)(_, x, h) <= most):
+    theorem once_at_most(p: Prices, D: Does, clock: Clock(D), others: Others, f: Routine, { body: Option<Body(f)> }, { c: Body(f) }, found: body = Some(c), v: Vals(f.params), x: Left(f.ways), most: ℕ, fits: ∀ h: Goes(D, f.ways, _, c)(start(f.params, v), x), time(p, D, clock, f.ways, _, c)(_, x, h) <= most):
         ∀ h: RunsOnce(D, f, body, v, x), once_time(p, D, clock, others, f, body, v, x)(h) <= p.call + most
     {
         along(λ body => ∀ h: RunsOnce(D, f, body, v, x), once_time(p, D, clock, others, f, body, v, x)(h) <= p.call + most, found.symm, λ h => add_le_mono(_, _, _, _, le_refl(p.call), fits(h)))
@@ -62,23 +62,23 @@ namespace Native {
 
     // ## What one claims
     // Each call of `n` in this program takes at most `most`, besides what a call costs.
-    fn NativeCode::Called({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, most: Bound(n.how), all: Program(), others: Others(), depth: ℕ) → Sort {
+    fn NativeCode::Called({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, most: Bound(n.how), all: Program, others: Others, depth: ℕ) → Sort {
         Each(n.how)(most, λ v b => ∀ x: Left(n.routine.ways), ∀ h: RunsTo(all, depth)(n.routine, v, x), clock_in(p, all, others, depth)(n.routine, v, x, h) <= p.call + b)
     }
 
     // So it is in every program that has `n` and what `n` calls.
-    fn NativeCode::call_time_le({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, most: Bound(n.how)) → Sort { ∀ all: Program(), Linked(n, all) → ∀ others: Others(), ∀ depth: ℕ, n.Called(p, most, all, others, depth) }
+    fn NativeCode::call_time_le({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, most: Bound(n.how)) → Sort { ∀ all: Program, Linked(n, all) → ∀ others: Others, ∀ depth: ℕ, n.Called(p, most, all, others, depth) }
 
     // ## To prove it
     // Like `Account` (function.hthr), for calls of which it is known what they do and take. For each
     // call one says a number in `says`, and shows in `holds` that the call stays below it.
-    struct CallAccount(p: Prices, D: Does(), clock: Clock(D), f: Routine, c: Body(f), v: Vals(f.params), most: ℕ) {
+    struct CallAccount(p: Prices, D: Does, clock: Clock(D), f: Routine, c: Body(f), v: Vals(f.params), most: ℕ) {
         says: Said(f.ways, Table::of_list(f.params), c)(End),
         holds: Ensures(D, clock, f.ways, Table::of_list(f.params), c)(End, says, start(f.params, v), λ _ => Unit),
         bound: dearest_way(p, f.ways, Table::of_list(f.params), c)(says) <= most
     }
 
-    theorem each_always.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)): ∀ most: Bound(how), ∀ K: Vals(ps) → ℕ → Sort(u), (∀ v: Vals(ps), ∀ n: ℕ, K(v, n)) → Each(how)(most, K) {
+    theorem each_always.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)): ∀ most: Bound(how), ∀ K: Vals(ps) → ℕ → Sort(u), (∀ v: Vals(ps), ∀ n: ℕ, K(v, n)) → Each(how)(most, K) {
         match how {
             takes(T, us, put, _, ps, _, _) with (rest) => λ most K h x small => rest(x)(most(x), _, λ v => h(joined(us, ps)(put(x), v))),
             knows(T, _, _, _, _) with (rest) => λ most K h x => rest(x)(most(x), K, h),
@@ -90,13 +90,13 @@ namespace Native {
     // function that calls itself.
     theorem NativeCode::call_time_by(
         { A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) },
-        account: ∀ all: Program(), Linked(n, all) → ∀ others: Others(), ∀ depth: ℕ, n.Called(p, most, all, others, depth) → Each(n.how)(most, CallAccount(p, RunsTo(all, depth), clock_in(p, all, others, depth), n.routine, n.code))
+        account: ∀ all: Program, Linked(n, all) → ∀ others: Others, ∀ depth: ℕ, n.Called(p, most, all, others, depth) → Each(n.how)(most, CallAccount(p, RunsTo(all, depth), clock_in(p, all, others, depth), n.routine, n.code))
     ): n.call_time_le(p, most)
     {
         λ all linked others depth => match depth {
-            Zero => each_always(n.how)(most, _, λ v b x h => match h {}),
-            Succ(d) with (so_far) => {
-                let clock = clock_in(p, all, others, d);
+            0 => each_always(n.how)(most, _, λ v b x h => match h {}),
+            d + 1 with (so_far) => {
+                let clock := clock_in(p, all, others, d);
                 each_from(n.how)(most, _, _, λ v b a x => once_at_most(p, RunsTo(all, d), clock, others, n.routine, linked.found, v, x, b, λ h => le_trans(_, _, _, within(p, clock, h, a.says, a.holds), a.bound)), account(all, linked, others, d, so_far))
             },
         }
@@ -105,8 +105,8 @@ namespace Native {
     // A function that calls nothing: the bound of its code is the one of a call.
     theorem NativeCode::call_time_of({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) }, h: n.time_le(p, most)): n.call_time_le(p, most) {
         λ all linked others depth => match depth {
-            Zero => each_always(n.how)(most, _, λ v b x h => match h {}),
-            Succ(d) => each_from(n.how)(most, _, _, λ v b fits x => once_at_most(p, _, clock_in(p, all, others, d), others, n.routine, linked.found, v, x, b, fits(_, _, x)), h),
+            0 => each_always(n.how)(most, _, λ v b x h => match h {}),
+            d + 1 => each_from(n.how)(most, _, _, λ v b fits x => once_at_most(p, _, clock_in(p, all, others, d), others, n.routine, linked.found, v, x, b, fits(_, _, x)), h),
         }
     }
 }

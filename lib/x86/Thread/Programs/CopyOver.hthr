@@ -55,17 +55,17 @@ namespace CopyOver {
     // What RCX has after the CMOV.
     fn taken(v: View) → Bits(64) { if Cond::holds(Scalar::compareFlags(v.gpr.rcx, v.gpr.rdx, v.flags), Cond::above) { v.gpr.rdx } else { v.gpr.rcx } }
 
-    fn count(v: View) → Nat { Bits::toNat(taken(v)) }
+    fn count(v: View) → ℕ { taken(v).toNat() }
 
     // It is the smaller number.
-    theorem count_is(v: View): count(v) == (if ble(Bits::toNat(v.gpr.rcx), Bits::toNat(v.gpr.rdx)) { Bits::toNat(v.gpr.rcx) } else { Bits::toNat(v.gpr.rdx) }) {
-        let a = v.gpr.rcx;
-        let b = v.gpr.rdx;
-        have either: (c: Bool) → Bits::toNat(if ! c { b } else { a }) == (if c { Bits::toNat(a) } else { Bits::toNat(b) }) = |c| match c {
+    theorem count_is(v: View): count(v) = (if ble(v.gpr.rcx.toNat(), v.gpr.rdx.toNat()) { v.gpr.rcx.toNat() } else { v.gpr.rdx.toNat() }) {
+        let a := v.gpr.rcx;
+        let b := v.gpr.rdx;
+        have either: (c: Bool) → Bits::toNat(if ! c { b } else { a }) = (if c { a.toNat() } else { b.toNat() }) := λ c => match c {
             true => Refl(),
             false => Refl()
         };
-        either(_).trans(map_eq(|c: Bool| if c { Bits::toNat(a) } else { Bits::toNat(b) }, _, _, Compare::up_to64(a, b)))
+        either(_).trans(map_eq(λ(c: Bool) => if c { a.toNat() } else { b.toNat() }, _, _, Compare::up_to64(a, b)))
     }
 
     fn source(v: View) → Range { Range::mk(v.gpr.rsi, count(v)) }
@@ -74,34 +74,34 @@ namespace CopyOver {
 
     // What it may assume. The direction flag isn't among this: the code clears it.
     record Given(own: Rights, v: View) {
-        readable: Rights::Reads(own, View::top(v)),
-        lands: Lt(Bits::toNat(View::returnTo(v)), pow(2, 47)),
-        reads: Rights::Reads(own, source(v)),
-        writes: Rights::Writes(own, target(v)),
-        apart: Range::Apart(source(v), target(v)),
+        readable: own.Reads(v.top()),
+        lands: Lt(v.returnTo().toNat(), pow(2, 47)),
+        reads: own.Reads(source(v)),
+        writes: own.Writes(target(v)),
+        apart: source(v).Apart(target(v)),
         // The return address isn't written over.
-        below: Range::Apart(View::top(v), target(v))
+        below: v.top().Apart(target(v))
     }
 
     fn after(v: View) → View {
-        let n = bv(count(v), 64);
-        v with { gpr = v.gpr with { rax = v.gpr.rdi, rcx = bv(0, 64), rsi = v.gpr.rsi + n, rdi = v.gpr.rdi + n, rsp = v.gpr.rsp + bv(8, 64) }, mem = Bytewise::copy(v.mem, v.gpr.rdi, v.gpr.rsi, count(v)), rip = View::returnTo(v) }
+        let n := bv(count(v), 64);
+        v with { gpr = v.gpr with { rax = v.gpr.rdi, rcx = bv(0, 64), rsi = v.gpr.rsi + n, rdi = v.gpr.rdi + n, rsp = v.gpr.rsp + bv(8, 64) }, mem = v.mem.copy(v.gpr.rdi, v.gpr.rsi, count(v)), rip = v.returnTo() }
     }
 
     // `w` is `after(v)`, but for the flags.
     record Done(v, w: View) {
-        gpr: w.gpr == after(v).gpr,
-        mem: w.mem == after(v).mem,
-        rip: w.rip == after(v).rip,
-        kept: w.kept == v.kept,
-        vec: w.vec == v.vec,
-        up: w.flags.df == false
+        gpr: w.gpr = after(v).gpr,
+        mem: w.mem = after(v).mem,
+        rip: w.rip = after(v).rip,
+        kept: w.kept = v.kept,
+        vec: w.vec = v.vec,
+        up: w.flags.df = false
     }
 
-    theorem works({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), start: v.rip == base): Eventually(own, Done(v), v) {
-        let n = count(v);
-        let m = Bytewise::copy(v.mem, v.gpr.rdi, v.gpr.rsi, n);
-        have back: Bytewise::word(m, 64, 8, v.gpr.rsp) == View::returnTo(v) = Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp, |a, at| Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, n, a, g.below(a, at)));
-        Program::run(own := own, base := base, lines := code, p, [], Done(v), 0, v, start.trans(Linear::plus_zero(base).symm), |us| (Refl(), (Rights::writing(v.gpr.rdi, n, g.writes), (Rights::reading(v.gpr.rsi, n, g.reads), (Range::both_far(v.gpr.rsi, v.gpr.rdi, n, g.apart), (Rights::reading(v.gpr.rsp, 8, g.readable), (eq_subst_r(|x: Linear| Lt(Bits::toNat(x), pow(2, 47)), back, g.lands), Done(gpr = Refl(), mem = Refl(), rip = back, kept = Refl(), vec = Refl(), up = Refl()))))))))
+    theorem works({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), start: v.rip = base): Eventually(own, Done(v), v) {
+        let n := count(v);
+        let m := v.mem.copy(v.gpr.rdi, v.gpr.rsi, n);
+        have back: m.word(64, 8, v.gpr.rsp) = v.returnTo() := Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp, λ a at => Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, n, a, g.below(a, at)));
+        Program::run(own := own, base := base, lines := code, p, [], Done(v), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => (Refl(), (Rights::writing(v.gpr.rdi, n, g.writes), (Rights::reading(v.gpr.rsi, n, g.reads), (Range::both_far(v.gpr.rsi, v.gpr.rdi, n, g.apart), (Rights::reading(v.gpr.rsp, 8, g.readable), (eq_subst_r(λ(x: Linear) => Lt(x.toNat(), pow(2, 47)), back, g.lands), Done(gpr = Refl(), mem = Refl(), rip = back, kept = Refl(), vec = Refl(), up = Refl()))))))))
     }
 }

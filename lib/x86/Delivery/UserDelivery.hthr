@@ -36,7 +36,7 @@ import x86::Init::Basic::{ List::map };
 
 namespace UserDelivery {
     // Breakpoints watch the accesses. FRED may report a fault as nested; SDM 3A 8.3 is silent.
-    fn asEvent(m: Sem(Unit)) → Sem(Unit) { Sem::beforeFault(Breakpoint::watchingAccesses(Choice::debugTrapsInexact, m), { Sem::when((<- Sem::regs).cr4.fred, Sem::maybe(Sem::persist(|r| r with { delivering = Some(ExceptionClass::benign) }))) }) }
+    fn asEvent(m: Sem(Unit)) → Sem(Unit) { Breakpoint::watchingAccesses(Choice::debugTrapsInexact, m).beforeFault({ Sem::when((<- Sem::regs).cr4.fred, Sem::persist(λ r => r with { delivering = Some(ExceptionClass::benign) }).maybe()) }) }
 
     fn updateOwn(offset: Bits(64), f: Bits(64) → Bits(64)) → Sem(Bits(64)) {
         let r <- Sem::regs;
@@ -46,9 +46,9 @@ namespace UserDelivery {
 
     // Clear the mark that a notification is on its way, then take the posted vectors.
     fn collect → Sem(Unit) {
-        <- Sem::void(updateOwn(bv(0, 64), |x| Bits::setBit(x, 0, false)));
-        let posted <- updateOwn(bv(8, 64), |_| bv(0, 64));
-        Registers::setUintr(|u| u with { uirr = u.uirr | posted })
+        <- updateOwn(bv(0, 64), λ x => x.setBit(0, false)).void();
+        let posted <- updateOwn(bv(8, 64), λ _ => bv(0, 64));
+        Registers::setUintr(λ u => u with { uirr = u.uirr | posted })
     }
 
     fn stopAgain(x: Option<Stop>) → Sem(Unit) {
@@ -72,13 +72,13 @@ namespace UserDelivery {
     // cover spurious interrupts or those of an external controller, which never enter service. They are
     // delivered as usual, or processed with or without ending another interrupt.
     fn notify(stopped: Option<Stop>) → Sem(Unit) {
-        let vector = (<- Sem::regs).uintr.uinv;
-        if beq(VectorSet::highest((<- Sem::ask(Req::readApic)).isr), Some(vector)) {
+        let vector := (<- Sem::regs).uintr.uinv;
+        if beq((<- Sem::ask(Req::readApic)).isr.highest(), Some(vector)) {
             <- Registers::writeEoi;
             process(stopped)
         } else {
             if (<- Sem::anyBool) { Delivery::run(Interrupt::external(vector)) } else {
-                <- Sem::maybe(Registers::writeEoi);
+                <- Registers::writeEoi.maybe();
                 process(stopped)
             }
         }
@@ -86,25 +86,25 @@ namespace UserDelivery {
 
     // The top of the handler's frame, aligned down to 16.
     fn frameTop(r: Regs) → Bits(64) {
-        let adjust = r.uintr.stackAdjust;
+        let adjust := r.uintr.stackAdjust;
         (if Bits::bit(adjust, 0) { adjust } else { Table::get(r.gpr, Gpr::rsp) - adjust }) & (BitVec::complement(bv(15, 64)))
     }
 
     // A tagged stack pointer may be refused.
     fn enter → Sem(Unit) {
         let r <- Sem::regs;
-        let vector = Nat::log2(Bits::toNat(r.uintr.uirr));
-        let words: List<Bits(64)> = [Table::get(r.gpr, Gpr::rsp), Regs::rflags(r), r.rip, Bits::ofNat(64, vector)];
+        let vector := r.uintr.uirr.toNat().log2();
+        let words: List<Bits(64)> := [r.gpr.get(Gpr::rsp), Regs::rflags(r), r.rip, Bits::ofNat(64, vector)];
         <- Stack::jump(r.uintr.handler);
-        <- Sem::when(Segmentation::tagged(r, frameTop(r) - bv(8, 64)), Sem::maybe(Sem::raise(Exception::stackFault(ErrorCode::zero))));
+        <- Sem::when(Segmentation::tagged(r, frameTop(r) - bv(8, 64)), Sem::raise(Exception::stackFault(ErrorCode::zero)).maybe());
         <- Registers::setGpr(Gpr::rsp, frameTop(r));
-        <- Sem::void(Sem::par(Stack::fillSlots(false, Stack::stackSlot(64), List::map(|w| Sem::pure(MoveSource::value(w)), words), Sem::pure(())), Sem::when(Regs::shadowActive(r), ControlFlow::storeShadow(r.ssp - bv(8, 64), r.rip))));
-        <- Stack::moveStack(BitVec::neg(bv(32, 64)));
-        <- Sem::when(Regs::shadowActive(r), ControlFlow::addSsp(BitVec::neg(bv(8, 64))));
+        <- Stack::fillSlots(false, Stack::stackSlot(64), List::map(λ w => Sem::pure(MoveSource::value(w)), words), Sem::pure(())).par(Sem::when(Regs::shadowActive(r), ControlFlow::storeShadow(r.ssp - bv(8, 64), r.rip))).void();
+        <- Stack::moveStack(bv(32, 64).neg());
+        <- Sem::when(Regs::shadowActive(r), ControlFlow::addSsp(bv(8, 64).neg()));
         <- ControlFlow::setTracker(Tracker::waiting);
-        <- Registers::setUintr(|u| u with { uirr = Bits::setBit(u.uirr, vector, false), uif = false });
-        <- Registers::setSystemFlags(|f| f with { tf = false, rf = false });
-        Sem::modifyRegs(|s| s with { interruptShadow = InterruptShadow::none })
+        <- Registers::setUintr(λ u => u with { uirr = u.uirr.setBit(vector, false), uif = false });
+        <- Registers::setSystemFlags(λ f => f with { tf = false, rf = false });
+        Sem::modifyRegs(λ s => s with { interruptShadow = InterruptShadow::none })
     }
 
     fn run → Sem(Unit) {

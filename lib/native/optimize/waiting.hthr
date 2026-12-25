@@ -27,72 +27,72 @@ namespace Native {
         // It gives the values of the old places from number `first` on, out of those at the
         // places `needs`. `make` writes it in front of other code.
         record Waiting {
-            first: Nat,
+            first: ℕ,
             types: List<Ty>,
-            needs: List<Nat>,
-            make: Table<Nat> → (os: Ways()) → (ts: Scope()) → Code(os, Table::push_all(types)(ts)) → Code(os, ts)
+            needs: List<ℕ>,
+            make: Table<ℕ> → (os: Ways) → (ts: Scope) → Code(os, Table::push_all(types)(ts)) → Code(os, ts)
         }
 
         // The places `ns` before number `k` are found.
-        fn Serves(ns: List<Nat>, k: Nat, to: Table<Nat>, old, new: Table<Value>) → Sort { (n: Nat) → Places::has(n, ns) == true → n < k → (w: Value) → Table::get(old, n) == Some(w) → Table::get(new, number_in(to, n)) == Some(w) }
+        fn Serves(ns: List<ℕ>, k: ℕ, to: Table<ℕ>, old, new: Table<Value>) → Sort { (n: ℕ) → Places::has(n, ns) → n < k → (w: Value) → old.get(n) = Some(w) → new.get(number_in(to, n)) = Some(w) }
 
-        fn Makes(D: Does(), p: Waiting, old: Table<Value>, v: Vals(p.types)) → Sort { (to: Table<Nat>) → (os: Ways()) → (ts: Scope()) → (rest: Code(os, Table::push_all(p.types)(ts))) → (e: Env(ts)) → (r: Left(os)) → Serves(p.needs, p.first, to, old, e.vals) → Goes(D, os, _, rest)(push_vals(p.types)(ts, e, v), r) → Goes(D, os, ts, p.make(to, os, ts, rest))(e, r) }
+        fn Makes(D: Does, p: Waiting, old: Table<Value>, v: Vals(p.types)) → Sort { (to: Table<ℕ>) → (os: Ways) → (ts: Scope) → (rest: Code(os, Table::push_all(p.types)(ts))) → (e: Env(ts)) → (r: Left(os)) → Serves(p.needs, p.first, to, old, e.vals) → Goes(D, os, _, rest)(push_vals(p.types)(ts, e, v), r) → Goes(D, os, ts, p.make(to, os, ts, rest))(e, r) }
 
-        fn WaitingIs(D: Does(), p: Waiting, old: Table<Value>) → Sort { Exists<Vals(p.types)>(|v| Pair<From(old, p.types)(p.first, v), Makes(D, p, old, v)>) }
+        fn WaitingIs(D: Does, p: Waiting, old: Table<Value>) → Sort { ∃ v: Vals(p.types), From(old, p.types)(p.first, v) × Makes(D, p, old, v) }
 
         // What a part does is shown with the values that were there when it began to wait.
-        theorem waiting_from(D: Does(), p: Waiting, us: Scope(), d: Env(us), size: d.vals.size == p.first, v: Vals(p.types), a: Makes(D, p, d.vals, v)): WaitingIs(D, p, push_vals(p.types)(us, d, v).vals) { ⟨v, (carry(|k: Nat| From(push_vals(p.types)(us, d, v).vals, p.types)(k, v), us.size, p.first, env_size(d).symm.trans(size), pushed_from(p.types)(us, d, v)), |to, os, ts, rest, e, r, s| a(to, os, ts, rest, e, r, |n, h, low, w, q| s(n, h, low, w, push_all_grows(p.types)(us, d, v)(n, w, q))))⟩ }
+        theorem waiting_from(D: Does, p: Waiting, us: Scope, d: Env(us), size: d.vals.size = p.first, v: Vals(p.types), a: Makes(D, p, d.vals, v)): WaitingIs(D, p, push_vals(p.types)(us, d, v).vals) { ⟨v, (carry(λ(k: ℕ) => From(push_vals(p.types)(us, d, v).vals, p.types)(k, v), us.size, p.first, env_size(d).symm.trans(size), pushed_from(p.types)(us, d, v)), λ to os ts rest e r s => a(to, os, ts, rest, e, r, λ n h low w q => s(n, h, low, w, push_all_grows(p.types)(us, d, v)(n, w, q))))⟩ }
 
-        theorem from_later(g, h: Table<Value>, more: Grows(g, h), us: List<Ty>): (k: Nat) → (v: Vals(us)) → From(g, us)(k, v) → From(h, us)(k, v) {
+        theorem from_later(g, h: Table<Value>, more: Grows(g, h), us: List<Ty>): (k: ℕ) → (v: Vals(us)) → From(g, us)(k, v) → From(h, us)(k, v) {
             match us {
-                Nil => |_, _, _| (),
-                Cons(_, _) with (ih) => |k, v, a| (more(_, _, a.fst), ih(k + 1, v.snd, a.snd))
+                [] => λ _ _ _ => (),
+                [_, .._] with (ih) => λ k v a => (more(_, _, a.fst), ih(k + 1, v.snd, a.snd))
             }
         }
 
-        theorem waiting_later(D: Does(), p: Waiting, g, h: Table<Value>, more: Grows(g, h), a: WaitingIs(D, p, g)): WaitingIs(D, p, h) { ⟨a.witness, (from_later(g, h, more, p.types)(_, _, a.proof.fst), |to, os, ts, rest, e, r, s| a.proof.snd(to, os, ts, rest, e, r, |n, i, low, w, q| s(n, i, low, w, more(n, w, q))))⟩ }
+        theorem waiting_later(D: Does, p: Waiting, g, h: Table<Value>, more: Grows(g, h), a: WaitingIs(D, p, g)): WaitingIs(D, p, h) { ⟨a.witness, (from_later(g, h, more, p.types)(_, _, a.proof.fst), λ to os ts rest e r s => a.proof.snd(to, os, ts, rest, e, r, λ n i low w q => s(n, i, low, w, more(n, w, q))))⟩ }
 
         // ## All that wait
         // Place number `n` is one of those from number `k` on.
-        fn Within(us: List<Ty>) → Nat → Nat → Sort {
+        fn Within(us: List<Ty>) → ℕ → ℕ → Sort {
             match us {
-                Nil => |_, _| Empty,
-                Cons(_, _) with (ih) => |k, n| Or<n == k, ih(k + 1, n)>
+                [] => λ _ _ => Empty,
+                [_, .._] with (ih) => λ k n => n = k ∨ ih(k + 1, n)
             }
         }
 
-        theorem step_low(k, n: Nat, h: k + 1 <= n): k <= n { by omega }
+        theorem step_low(k, n: ℕ, h: k + 1 <= n): k <= n { by omega }
 
-        theorem next_not(k, n: Nat, h: k + 1 <= n, e: n == k): Empty { by omega }
+        theorem next_not(k, n: ℕ, h: k + 1 <= n, e: n = k): Empty { by omega }
 
-        theorem equal_low(k, n: Nat, e: n == k): k <= n { by omega }
+        theorem equal_low(k, n: ℕ, e: n = k): k <= n { by omega }
 
-        theorem within_low(us: List<Ty>): (k, n: Nat) → Within(us)(k, n) → k <= n {
+        theorem within_low(us: List<Ty>): (k, n: ℕ) → Within(us)(k, n) → k <= n {
             match us {
-                Nil => |_, _, a| false_elim(a),
-                Cons(_, _) with (ih) => |k, n, a| match a {
+                [] => λ _ _ a => false_elim(a),
+                [_, .._] with (ih) => λ k n a => match a {
                     Inl(e) => equal_low(k, n, e),
                     Inr(b) => step_low(k, n, ih(k + 1, n, b))
                 }
             }
         }
 
-        theorem equal_or(n, k: Nat): Or<n == k, n == k → Empty> {
-            let go: (b: Bool) → same(n, k) == b → Or<n == k, n == k → Empty> = |b| match b {
-                true => |q| Inl(same_sound(n, k, q)),
-                false => |q| Inr(|e| impossible_ft(q.symm.trans(Eq::trans(mapped(same(n), e), same_self(n)))))
+        theorem equal_or(n, k: ℕ): n = k ∨ (n = k → Empty) {
+            let go: (b: Bool) → same(n, k) = b → n = k ∨ (n = k → Empty) := λ b => match b {
+                true => λ q => Inl(same_sound(n, k, q)),
+                false => λ q => Inr(λ e => impossible_ft(q.symm.trans(Eq::trans(mapped(same(n), e), same_self(n)))))
             };
             go(_, Refl())
         }
 
-        theorem within_or(us: List<Ty>): (k, n: Nat) → Or<Within(us)(k, n), Within(us)(k, n) → Empty> {
+        theorem within_or(us: List<Ty>): (k, n: ℕ) → Within(us)(k, n) ∨ (Within(us)(k, n) → Empty) {
             match us {
-                Nil => |_, _| Inr(|a| a),
-                Cons(_, _) with (ih) => |k, n| match equal_or(n, k) {
+                [] => λ _ _ => Inr(λ a => a),
+                [_, .._] with (ih) => λ k n => match equal_or(n, k) {
                     Inl(e) => Inl(Inl(e)),
                     Inr(f) => match ih(k + 1, n) {
                         Inl(a) => Inl(Inr(a)),
-                        Inr(g) => Inr(|a| match a {
+                        Inr(g) => Inr(λ a => match a {
                             Inl(e) => f(e),
                             Inr(b) => g(b)
                         })
@@ -102,29 +102,29 @@ namespace Native {
         }
 
         // One of the parts gives the value of place `n`. The newest part is the first.
-        fn Given(late: List<Waiting>, n: Nat) → Sort {
+        fn Given(late: List<Waiting>, n: ℕ) → Sort {
             match late {
-                Nil => Empty,
-                Cons(p, _) with (ih) => Or<Within(p.types)(p.first, n), Pair<n < p.first, ih>>
+                [] => Empty,
+                [p, .._] with (ih) => Within(p.types)(p.first, n) ∨ (n < p.first) × ih
             }
         }
 
         // It gives places before number `k`.
-        fn EndsBefore(p: Waiting, k: Nat) → Sort { Pair<p.first <= k, (n: Nat) → Within(p.types)(p.first, n) → n < k> }
+        fn EndsBefore(p: Waiting, k: ℕ) → Sort { (p.first <= k) × (n: ℕ) → Within(p.types)(p.first, n) → n < k }
 
         // Each gives what it says, and the places are before number `k`, and before those of
         // the newer parts.
-        fn AllWait(D: Does(), old: Table<Value>, late: List<Waiting>) → Nat → Sort {
+        fn AllWait(D: Does, old: Table<Value>, late: List<Waiting>) → ℕ → Sort {
             match late {
-                Nil => |_| Unit,
-                Cons(p, _) with (ih) => |k| Pair<EndsBefore(p, k), Pair<WaitingIs(D, p, old), ih(p.first)>>
+                [] => λ _ => Unit,
+                [p, .._] with (ih) => λ k => EndsBefore(p, k) × WaitingIs(D, p, old) × ih(p.first)
             }
         }
 
-        theorem all_later(D: Does(), g, h: Table<Value>, more: Grows(g, h), late: List<Waiting>): (k, l: Nat) → k <= l → AllWait(D, g, late)(k) → AllWait(D, h, late)(l) {
+        theorem all_later(D: Does, g, h: Table<Value>, more: Grows(g, h), late: List<Waiting>): (k, l: ℕ) → k <= l → AllWait(D, g, late)(k) → AllWait(D, h, late)(l) {
             match late {
-                Nil => |_, _, _, a| a,
-                Cons(p, _) with (ih) => |k, l, m, a| ((le_trans(p.first, k, l, a.fst.fst, m), |n, i| le_trans(Succ(n), k, l, a.fst.snd(n, i), m)), (waiting_later(D, p, g, h, more, a.snd.fst), ih(p.first, p.first, le_refl(p.first), a.snd.snd)))
+                [] => λ _ _ _ a => a,
+                [p, .._] with (ih) => λ k l m a => ((le_trans(p.first, k, l, a.fst.fst, m), λ n i => le_trans(Succ(n), k, l, a.fst.snd(n, i), m)), (waiting_later(D, p, g, h, more, a.snd.fst), ih(p.first, p.first, le_refl(p.first), a.snd.snd)))
             }
         }
 
@@ -132,19 +132,19 @@ namespace Native {
         // `to` says where each old place is in the new scope. Where `waits` is true it is
         // nowhere, and one of the parts `late` gives it.
         record State {
-            to: Table<Nat>,
+            to: Table<ℕ>,
             waits: Table<Bool>,
             late: List<Waiting>
         }
 
-        fn flag_in(t: Table<Bool>, n: Nat) → Bool {
-            match Table::get(t, n) {
+        fn flag_in(t: Table<Bool>, n: ℕ) → Bool {
+            match t.get(n) {
                 None => false,
                 Some(b) => b
             }
         }
 
-        fn number_from(o: Option<Nat>) → Nat {
+        fn number_from(o: Option<ℕ>) → ℕ {
             match o {
                 None => 0,
                 Some(m) => m
@@ -158,122 +158,122 @@ namespace Native {
             }
         }
 
-        theorem flag_older(t: Table<Bool>, b: Bool, n: Nat, h: n < t.size): flag_in(Table::push(t, b), n) == flag_in(t, n) { mapped(flag_of, Table::get_older(t, b, n, h)) }
+        theorem flag_older(t: Table<Bool>, b: Bool, n: ℕ, h: n < t.size): flag_in(t.push(b), n) = flag_in(t, n) { mapped(flag_of, Table::get_older(t, b, n, h)) }
 
-        theorem flag_newest(t: Table<Bool>, b: Bool, n: Nat, e: n == t.size): flag_in(Table::push(t, b), n) == b { mapped(flag_of, mapped(Table::get(Table::push(t, b)), e).trans(Table::get_newest(t, b))) }
+        theorem flag_newest(t: Table<Bool>, b: Bool, n: ℕ, e: n = t.size): flag_in(t.push(b), n) = b { mapped(flag_of, mapped(t.push(b).get(), e).trans(Table::get_newest(t, b))) }
 
         // Where the value `w` of place `n` is.
-        fn Somewhere(waits: Bool, m: Nat, late: List<Waiting>, new: Table<Value>, n: Nat, w: Value) → Sort {
+        fn Somewhere(waits: Bool, m: ℕ, late: List<Waiting>, new: Table<Value>, n: ℕ, w: Value) → Sort {
             match waits {
-                false => Table::get(new, m) == Some(w),
+                false => new.get(m) = Some(w),
                 true => Given(late, n)
             }
         }
 
-        fn KnownAt(s: State, old, new: Table<Value>, n: Nat) → Sort { (w: Value) → Table::get(old, n) == Some(w) → Somewhere(flag_in(s.waits, n), number_in(s.to, n), s.late, new, n, w) }
+        fn KnownAt(s: State, old, new: Table<Value>, n: ℕ) → Sort { (w: Value) → old.get(n) = Some(w) → Somewhere(flag_in(s.waits, n), number_in(s.to, n), s.late, new, n, w) }
 
-        struct Held(D: Does(), s: State, old, new: Table<Value>) {
-            size: s.to.size == old.size,
-            flags: s.waits.size == old.size,
+        struct Held(D: Does, s: State, old, new: Table<Value>) {
+            size: s.to.size = old.size,
+            flags: s.waits.size = old.size,
             late: AllWait(D, old, s.late)(old.size),
-            each: (n: Nat) → KnownAt(s, old, new, n)
+            each: (n: ℕ) → KnownAt(s, old, new, n)
         }
 
-        theorem somewhere_later(late: List<Waiting>, new, now: Table<Value>, more: Grows(new, now), n, m: Nat, w: Value, b: Bool): Somewhere(b, m, late, new, n, w) → Somewhere(b, m, late, now, n, w) {
+        theorem somewhere_later(late: List<Waiting>, new, now: Table<Value>, more: Grows(new, now), n, m: ℕ, w: Value, b: Bool): Somewhere(b, m, late, new, n, w) → Somewhere(b, m, late, now, n, w) {
             match b {
-                false => |q| more(_, _, q),
-                true => |a| a
+                false => λ q => more(_, _, q),
+                true => λ a => a
             }
         }
 
-        theorem somewhere_moved(late: List<Waiting>, new: Table<Value>, n, m, k: Nat, w: Value, e: k == m, b: Bool): Somewhere(b, m, late, new, n, w) → Somewhere(b, k, late, new, n, w) {
+        theorem somewhere_moved(late: List<Waiting>, new: Table<Value>, n, m, k: ℕ, w: Value, e: k = m, b: Bool): Somewhere(b, m, late, new, n, w) → Somewhere(b, k, late, new, n, w) {
             match b {
-                false => |p| mapped(Table::get(new), e).trans(p),
-                true => |g| g
+                false => λ p => mapped(new.get(), e).trans(p),
+                true => λ g => g
             }
         }
 
-        theorem held_later(D: Does(), s: State, old, new, now: Table<Value>, more: Grows(new, now), a: Held(D, s, old, new)): Held(D, s, old, now) { Held::mk(a.size, a.flags, a.late, |n, w, q| somewhere_later(s.late, new, now, more, n, _, w, _, a.each(n, w, q))) }
+        theorem held_later(D: Does, s: State, old, new, now: Table<Value>, more: Grows(new, now), a: Held(D, s, old, new)): Held(D, s, old, now) { Held::mk(a.size, a.flags, a.late, λ n w q => somewhere_later(s.late, new, now, more, n, _, w, _, a.each(n, w, q))) }
 
-        theorem one_up(n: Nat): n <= n + 1 { by omega }
+        theorem one_up(n: ℕ): n <= n + 1 { by omega }
 
         // One more old value, at place `m`.
-        fn State::found(s: State, m: Nat) → State { State::mk(Table::push(s.to, m), Table::push(s.waits, false), s.late) }
+        fn State::found(s: State, m: ℕ) → State { State::mk(s.to.push(m), s.waits.push(false), s.late) }
 
-        theorem held_found(D: Does(), s: State, old, new: Table<Value>, a: Held(D, s, old, new), m: Nat, w: Value, i: Table::get(new, m) == Some(w)): Held(D, State::found(s, m), Table::push(old, w), new) {
-            Held::mk(mapped(|n: Nat| n + 1, a.size), mapped(|n: Nat| n + 1, a.flags), all_later(D, old, _, grows_push(old, w), s.late)(old.size, _, one_up(old.size), a.late), |n, u, q| {
-                let P = |b: Bool| Somewhere(b, number_in(Table::push(s.to, m), n), s.late, new, n, u);
-                match split(n, old.size, Table::get_below(Table::push(old, w), n, u, q)) {
+        theorem held_found(D: Does, s: State, old, new: Table<Value>, a: Held(D, s, old, new), m: ℕ, w: Value, i: new.get(m) = Some(w)): Held(D, s.found(m), old.push(w), new) {
+            Held::mk(mapped(λ(n: ℕ) => n + 1, a.size), mapped(λ(n: ℕ) => n + 1, a.flags), all_later(D, old, _, grows_push(old, w), s.late)(old.size, _, one_up(old.size), a.late), λ n u q => {
+                let P := λ(b: Bool) => Somewhere(b, number_in(s.to.push(m), n), s.late, new, n, u);
+                match split(n, old.size, Table::get_below(old.push(w), n, u, q)) {
                     before(low) => {
-                        let was: Table::get(old, n) == Some(u) = Table::get_older(old, w, n, low).symm.trans(q);
-                        carry(P, _, _, flag_older(s.waits, false, n, carry(|k: Nat| n < k, old.size, s.waits.size, a.flags, low)), somewhere_moved(s.late, new, n, _, _, u, number_older(s.to, m, n, carry(|k: Nat| n < k, old.size, s.to.size, a.size, low)), _, a.each(n, u, was)))
+                        let was: old.get(n) = Some(u) := Table::get_older(old, w, n, low).symm.trans(q);
+                        carry(P, _, _, flag_older(s.waits, false, n, carry(λ(k: ℕ) => n < k, old.size, s.waits.size, a.flags, low)), somewhere_moved(s.late, new, n, _, _, u, number_older(s.to, m, n, carry(λ(k: ℕ) => n < k, old.size, s.to.size, a.size, low)), _, a.each(n, u, was)))
                     },
                     last(e) => {
-                        let is: w == u = Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), mapped(Table::get(Table::push(old, w)), e.symm).trans(q)));
-                        carry(P, _, _, flag_newest(s.waits, false, n, Eq::trans(e, a.flags)).symm, mapped(Table::get(new), number_newest(s.to, m, n, Eq::trans(e, a.size))).trans(i.trans(mapped(Some::<Value>, is))))
+                        let is: w = u := Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), mapped(old.push(w).get(), e.symm).trans(q)));
+                        carry(P, _, _, flag_newest(s.waits, false, n, Eq::trans(e, a.flags)).symm, mapped(new.get(), number_newest(s.to, m, n, Eq::trans(e, a.size))).trans(i.trans(mapped(Some::<Value>, is))))
                     }
                 }
             })
         }
 
         // The old values of a label or loop, at the places from number `m` on.
-        fn State::come_in(us: List<Ty>) → Nat → State → State {
+        fn State::come_in(us: List<Ty>) → ℕ → State → State {
             match us {
-                Nil => |_, s| s,
-                Cons(_, _) with (ih) => |m, s| ih(m + 1, State::found(s, m))
+                [] => λ _ s => s,
+                [_, .._] with (ih) => λ m s => ih(m + 1, s.found(m))
             }
         }
 
-        theorem held_come_in(D: Does(), new: Table<Value>, us: List<Ty>): (m: Nat) → (s: State) → (ts: Scope()) → (d: Env(ts)) → (v: Vals(us)) → Held(D, s, d.vals, new) → From(new, us)(m, v) → Held(D, State::come_in(us)(m, s), push_vals(us)(ts, d, v).vals, new) {
+        theorem held_come_in(D: Does, new: Table<Value>, us: List<Ty>): (m: ℕ) → (s: State) → (ts: Scope) → (d: Env(ts)) → (v: Vals(us)) → Held(D, s, d.vals, new) → From(new, us)(m, v) → Held(D, State::come_in(us)(m, s), push_vals(us)(ts, d, v).vals, new) {
             match us {
-                Nil => |_, _, _, _, _, a, _| a,
-                Cons(u, _) with (ih) => |m, s, ts, d, v, a, f| ih(m + 1, State::found(s, m), Table::push(ts, u), push(d, v.fst), v.snd, held_found(D, s, d.vals, new, a, m, _, f.fst), f.snd)
+                [] => λ _ _ _ _ _ a _ => a,
+                [u, .._] with (ih) => λ m s ts d v a f => ih(m + 1, s.found(m), ts.push(u), push(d, v.fst), v.snd, held_found(D, s, d.vals, new, a, m, _, f.fst), f.snd)
             }
         }
 
         // ## One more part
-        theorem somewhere_before(p: Waiting, late: List<Waiting>, new: Table<Value>, n: Nat, w: Value, low: n < p.first, b: Bool, m: Nat): Somewhere(b, m, late, new, n, w) → Somewhere(b, m, Cons(p, late), new, n, w) {
+        theorem somewhere_before(p: Waiting, late: List<Waiting>, new: Table<Value>, n: ℕ, w: Value, low: n < p.first, b: Bool, m: ℕ): Somewhere(b, m, late, new, n, w) → Somewhere(b, m, [p, ..late], new, n, w) {
             match b {
-                false => |i| i,
-                true => |g| Inr((low, g))
+                false => λ i => i,
+                true => λ g => Inr((low, g))
             }
         }
 
-        fn all_wait(us: List<Ty>) → Table<Nat> → Table<Bool> → Pair<Table<Nat>, Table<Bool>> {
+        fn all_wait(us: List<Ty>) → Table<ℕ> → Table<Bool> → Table<ℕ> × Table<Bool> {
             match us {
-                Nil => |to, waits| (to, waits),
-                Cons(_, _) with (ih) => |to, waits| ih(Table::push(to, 0), Table::push(waits, true))
+                [] => λ to waits => (to, waits),
+                [_, .._] with (ih) => λ to waits => ih(to.push(0), waits.push(true))
             }
         }
 
-        fn State::with_late(p: Waiting, s: State, t: Pair<Table<Nat>, Table<Bool>>) → State { State::mk(t.fst, t.snd, Cons(p, s.late)) }
+        fn State::with_late(p: Waiting, s: State, t: Table<ℕ> × Table<Bool>) → State { State::mk(t.fst, t.snd, [p, ..s.late]) }
 
         fn State::later(s: State, p: Waiting) → State { State::with_late(p, s, all_wait(p.types)(s.to, s.waits)) }
 
         // What the tables say after `all_wait`, about places that were there and about new ones.
-        struct Widened(us: List<Ty>, k: Nat, to: Table<Nat>, waits: Table<Bool>, t: Pair<Table<Nat>, Table<Bool>>, now: Nat) {
-            size: t.fst.size == now,
-            flags: t.snd.size == now,
-            old: (n: Nat) → n < k → Pair<number_in(t.fst, n) == number_in(to, n), flag_in(t.snd, n) == flag_in(waits, n)>,
-            new: (n: Nat) → Within(us)(k, n) → flag_in(t.snd, n) == true,
-            all: (n: Nat) → n < now → Or<n < k, Within(us)(k, n)>
+        struct Widened(us: List<Ty>, k: ℕ, to: Table<ℕ>, waits: Table<Bool>, t: Table<ℕ> × Table<Bool>, now: ℕ) {
+            size: t.fst.size = now,
+            flags: t.snd.size = now,
+            old: (n: ℕ) → n < k → (number_in(t.fst, n) = number_in(to, n)) × (flag_in(t.snd, n) = flag_in(waits, n)),
+            new: (n: ℕ) → Within(us)(k, n) → flag_in(t.snd, n),
+            all: ∀ n < now, n < k ∨ Within(us)(k, n)
         }
 
-        theorem low_next(n, k: Nat, h: n < k): n < k + 1 { by omega }
+        theorem low_next(n, k: ℕ, h: n < k): n < k + 1 { by omega }
 
-        theorem all_wait_is(us: List<Ty>): (ts: Scope()) → (d: Env(ts)) → (v: Vals(us)) → (to: Table<Nat>) → (waits: Table<Bool>) → to.size == d.vals.size → waits.size == d.vals.size → Widened(us, d.vals.size, to, waits, all_wait(us)(to, waits), push_vals(us)(ts, d, v).vals.size) {
+        theorem all_wait_is(us: List<Ty>): (ts: Scope) → (d: Env(ts)) → (v: Vals(us)) → (to: Table<ℕ>) → (waits: Table<Bool>) → to.size = d.vals.size → waits.size = d.vals.size → Widened(us, d.vals.size, to, waits, all_wait(us)(to, waits), push_vals(us)(ts, d, v).vals.size) {
             match us {
-                Nil => |_, _, _, _, _, p, q| Widened::mk(p, q, |_, _| (Refl(), Refl()), |_, a| false_elim(a), |_, low| Inl(low)),
-                Cons(u, us) with (ih) => |ts, d, v, to, waits, p, q| {
-                    let k = d.vals.size;
-                    let r = ih(Table::push(ts, u), push(d, v.fst), v.snd, Table::push(to, 0), Table::push(waits, true), mapped(|n: Nat| n + 1, p), mapped(|n: Nat| n + 1, q));
-                    Widened::mk(r.size, r.flags, |n, low| {
-                        let a = r.old(n, low_next(n, k, low));
-                        (a.fst.trans(number_older(to, 0, n, carry(|k: Nat| n < k, k, to.size, p, low))), a.snd.trans(flag_older(waits, true, n, carry(|k: Nat| n < k, k, waits.size, q, low))))
-                    }, |n, a| match a {
-                        Inl(e) => (r.old(n, carry(|m: Nat| m < k + 1, k, n, e, new_last(k)))).snd.trans(flag_newest(waits, true, n, e.trans(q.symm))),
+                [] => λ _ _ _ _ _ p q => Widened::mk(p, q, λ _ _ => (Refl(), Refl()), λ _ a => false_elim(a), λ _ low => Inl(low)),
+                [u, ..us] with (ih) => λ ts d v to waits p q => {
+                    let k := d.vals.size;
+                    let r := ih(ts.push(u), push(d, v.fst), v.snd, to.push(0), waits.push(true), mapped(λ(n: ℕ) => n + 1, p), mapped(λ(n: ℕ) => n + 1, q));
+                    Widened::mk(r.size, r.flags, λ n low => {
+                        let a := r.old(n, low_next(n, k, low));
+                        (a.fst.trans(number_older(to, 0, n, carry(λ(k: ℕ) => n < k, k, to.size, p, low))), a.snd.trans(flag_older(waits, true, n, carry(λ(k: ℕ) => n < k, k, waits.size, q, low))))
+                    }, λ n a => match a {
+                        Inl(e) => (r.old(n, carry(λ(m: ℕ) => m < k + 1, k, n, e, new_last(k)))).snd.trans(flag_newest(waits, true, n, e.trans(q.symm))),
                         Inr(a) => r.new(n, a)
-                    }, |n, low| match r.all(n, low) {
+                    }, λ n low => match r.all(n, low) {
                         Inl(low) => match split(n, k, low) {
                             before(low) => Inl(low),
                             last(e) => Inr(Inl(e))
@@ -284,126 +284,126 @@ namespace Native {
             }
         }
 
-        theorem from_below(g: Table<Value>, us: List<Ty>): (k, n: Nat) → (v: Vals(us)) → From(g, us)(k, v) → Within(us)(k, n) → n < g.size {
+        theorem from_below(g: Table<Value>, us: List<Ty>): (k, n: ℕ) → (v: Vals(us)) → From(g, us)(k, v) → Within(us)(k, n) → n < g.size {
             match us {
-                Nil => |_, _, _, _, a| false_elim(a),
-                Cons(_, _) with (ih) => |k, n, v, f, a| match a {
-                    Inl(e) => carry(|m: Nat| m < g.size, k, n, e, Table::get_below(g, k, _, f.fst)),
+                [] => λ _ _ _ _ a => false_elim(a),
+                [_, .._] with (ih) => λ k n v f a => match a {
+                    Inl(e) => carry(λ(m: ℕ) => m < g.size, k, n, e, Table::get_below(g, k, _, f.fst)),
                     Inr(b) => ih(k + 1, n, v.snd, f.snd, b)
                 }
             }
         }
 
-        theorem pushed_size(us: List<Ty>): (ts: Scope()) → (d: Env(ts)) → (v: Vals(us)) → d.vals.size <= push_vals(us)(ts, d, v).vals.size {
+        theorem pushed_size(us: List<Ty>): (ts: Scope) → (d: Env(ts)) → (v: Vals(us)) → d.vals.size <= push_vals(us)(ts, d, v).vals.size {
             match us {
-                Nil => |_, d, _| le_refl(d.vals.size),
-                Cons(u, _) with (ih) => |ts, d, v| step_low(d.vals.size, _, ih(Table::push(ts, u), push(d, v.fst), v.snd))
+                [] => λ _ d _ => le_refl(d.vals.size),
+                [u, .._] with (ih) => λ ts d v => step_low(d.vals.size, _, ih(ts.push(u), push(d, v.fst), v.snd))
             }
         }
 
-        theorem held_waits(D: Does(), s: State, p: Waiting, ts: Scope(), d: Env(ts), v: Vals(p.types), new: Table<Value>, a: Held(D, s, d.vals, new), at_: p.first == d.vals.size, i: WaitingIs(D, p, push_vals(p.types)(ts, d, v).vals)): Held(D, State::later(s, p), push_vals(p.types)(ts, d, v).vals, new) {
-            let k = d.vals.size;
-            let t = all_wait(p.types)(s.to, s.waits);
-            let now = push_vals(p.types)(ts, d, v).vals;
-            let r = all_wait_is(p.types)(ts, d, v, s.to, s.waits, a.size, a.flags);
-            let more = push_all_grows(p.types)(ts, d, v);
-            Held::mk(r.size, r.flags, ((carry(|n: Nat| n <= now.size, k, p.first, at_, pushed_size(p.types)(ts, d, v)), |n, h| from_below(now, p.types)(p.first, n, i.witness, i.proof.fst, h)), (i, all_later(D, d.vals, now, more, s.late)(k, p.first, carry(|n: Nat| k <= n, k, p.first, at_, le_refl(k)), a.late))), |n, w, q| {
-                let P = |b: Bool| Somewhere(b, number_in(t.fst, n), Cons(p, s.late), new, n, w);
+        theorem held_waits(D: Does, s: State, p: Waiting, ts: Scope, d: Env(ts), v: Vals(p.types), new: Table<Value>, a: Held(D, s, d.vals, new), at_: p.first = d.vals.size, i: WaitingIs(D, p, push_vals(p.types)(ts, d, v).vals)): Held(D, s.later(p), push_vals(p.types)(ts, d, v).vals, new) {
+            let k := d.vals.size;
+            let t := all_wait(p.types)(s.to, s.waits);
+            let now := push_vals(p.types)(ts, d, v).vals;
+            let r := all_wait_is(p.types)(ts, d, v, s.to, s.waits, a.size, a.flags);
+            let more := push_all_grows(p.types)(ts, d, v);
+            Held::mk(r.size, r.flags, ((carry(λ(n: ℕ) => n <= now.size, k, p.first, at_, pushed_size(p.types)(ts, d, v)), λ n h => from_below(now, p.types)(p.first, n, i.witness, i.proof.fst, h)), (i, all_later(D, d.vals, now, more, s.late)(k, p.first, carry(λ(n: ℕ) => k <= n, k, p.first, at_, le_refl(k)), a.late))), λ n w q => {
+                let P := λ(b: Bool) => Somewhere(b, number_in(t.fst, n), [p, ..s.late], new, n, w);
                 match r.all(n, Table::get_below(now, n, w, q)) {
                     Inl(low) => {
-                        let same = r.old(n, low);
-                        let go: (o: Option<Value>) → Table::get(d.vals, n) == o → Has(o) → Table::get(d.vals, n) == Some(w) = |o| match o {
-                            None => |_, h| false_elim(h),
-                            Some(u) => |i, _| i.trans(Eq::trans(more(n, u, i), q))
+                        let same := r.old(n, low);
+                        let go: (o: Option<Value>) → d.vals.get(n) = o → Has(o) → d.vals.get(n) = Some(w) := λ o => match o {
+                            None => λ _ h => false_elim(h),
+                            Some(u) => λ i _ => i.trans(Eq::trans(more(n, u, i), q))
                         };
-                        carry(P, _, _, same.snd, somewhere_before(p, s.late, new, n, w, carry(|k: Nat| n < k, k, p.first, at_, low), _, _, somewhere_moved(s.late, new, n, _, _, w, same.fst, _, a.each(n, w, go(_, Refl(), Table::get_has(d.vals, n, low))))))
+                        carry(P, _, _, same.snd, somewhere_before(p, s.late, new, n, w, carry(λ(k: ℕ) => n < k, k, p.first, at_, low), _, _, somewhere_moved(s.late, new, n, _, _, w, same.fst, _, a.each(n, w, go(_, Refl(), Table::get_has(d.vals, n, low))))))
                     },
-                    Inr(b) => carry(P, _, _, r.new(n, b).symm, Inl(carry(|k: Nat| Within(p.types)(k, n), k, p.first, at_, b)))
+                    Inr(b) => carry(P, _, _, r.new(n, b).symm, Inl(carry(λ(k: ℕ) => Within(p.types)(k, n), k, p.first, at_, b)))
                 }
             })
         }
 
         // ## Writing what is needed
         // The values of a part that was written now, at the places from number `m` on.
-        fn State::arrive(us: List<Ty>) → (k, m: Nat) → State → State {
+        fn State::arrive(us: List<Ty>) → (k, m: ℕ) → State → State {
             match us {
-                Nil => |_, _, s| s,
-                Cons(_, _) with (ih) => |k, m, s| ih(k + 1, m + 1, State::mk(Table::put(s.to, k, m), Table::put(s.waits, k, false), s.late))
+                [] => λ _ _ s => s,
+                [_, .._] with (ih) => λ k m s => ih(k + 1, m + 1, State::mk(s.to.put(k, m), s.waits.put(k, false), s.late))
             }
         }
 
         // Nothing is said about places that aren't among them.
-        struct Arrived(us: List<Ty>, k: Nat, s, t: State, old, new: Table<Value>) {
-            size: t.to.size == s.to.size,
-            flags: t.waits.size == s.waits.size,
-            late: t.late == s.late,
-            here: (n: Nat) → Within(us)(k, n) → Pair<flag_in(t.waits, n) == false, (w: Value) → Table::get(old, n) == Some(w) → Table::get(new, number_in(t.to, n)) == Some(w)>,
-            other: (n: Nat) → (Within(us)(k, n) → Empty) → Pair<number_in(t.to, n) == number_in(s.to, n), flag_in(t.waits, n) == flag_in(s.waits, n)>
+        struct Arrived(us: List<Ty>, k: ℕ, s, t: State, old, new: Table<Value>) {
+            size: t.to.size = s.to.size,
+            flags: t.waits.size = s.waits.size,
+            late: t.late = s.late,
+            here: (n: ℕ) → Within(us)(k, n) → (flag_in(t.waits, n) = false) × (w: Value) → old.get(n) = Some(w) → new.get(number_in(t.to, n)) = Some(w),
+            other: (n: ℕ) → (Within(us)(k, n) → Empty) → (number_in(t.to, n) = number_in(s.to, n)) × (flag_in(t.waits, n) = flag_in(s.waits, n))
         }
 
-        theorem arrive_is(old, new: Table<Value>, us: List<Ty>): (k, m: Nat) → (s: State) → (v: Vals(us)) → From(old, us)(k, v) → From(new, us)(m, v) → s.to.size == old.size → s.waits.size == old.size → Arrived(us, k, s, State::arrive(us)(k, m, s), old, new) {
+        theorem arrive_is(old, new: Table<Value>, us: List<Ty>): (k, m: ℕ) → (s: State) → (v: Vals(us)) → From(old, us)(k, v) → From(new, us)(m, v) → s.to.size = old.size → s.waits.size = old.size → Arrived(us, k, s, State::arrive(us)(k, m, s), old, new) {
             match us {
-                Nil => |_, _, _, _, _, _, _, _| Arrived::mk(Refl(), Refl(), Refl(), |_, a| false_elim(a), |_, _| (Refl(), Refl())),
-                Cons(u, us) with (ih) => |k, m, s, v, f, g, p, q| {
-                    let s2 = State::mk(Table::put(s.to, k, m), Table::put(s.waits, k, false), s.late);
-                    let r = ih(k + 1, m + 1, s2, v.snd, f.snd, g.snd, p, q);
-                    let low = Table::get_below(old, k, _, f.fst);
-                    let number_k: number_in(s2.to, k) == m = number_of(s2.to, k, m, Table::get_put(s.to, k, m, carry(|n: Nat| k < n, _, _, p, low)));
-                    let flag_k: flag_in(s2.waits, k) == false = mapped(flag_of, Table::get_put(s.waits, k, false, carry(|n: Nat| k < n, _, _, q, low)));
-                    Arrived::mk(r.size, r.flags, r.late, |n, a| match within_or(us)(k + 1, n) {
+                [] => λ _ _ _ _ _ _ _ _ => Arrived::mk(Refl(), Refl(), Refl(), λ _ a => false_elim(a), λ _ _ => (Refl(), Refl())),
+                [u, ..us] with (ih) => λ k m s v f g p q => {
+                    let s2 := State::mk(s.to.put(k, m), s.waits.put(k, false), s.late);
+                    let r := ih(k + 1, m + 1, s2, v.snd, f.snd, g.snd, p, q);
+                    let low := Table::get_below(old, k, _, f.fst);
+                    let number_k: number_in(s2.to, k) = m := number_of(s2.to, k, m, Table::get_put(s.to, k, m, carry(λ(n: ℕ) => k < n, _, _, p, low)));
+                    let flag_k: flag_in(s2.waits, k) = false := mapped(flag_of, Table::get_put(s.waits, k, false, carry(λ(n: ℕ) => k < n, _, _, q, low)));
+                    Arrived::mk(r.size, r.flags, r.late, λ n a => match within_or(us)(k + 1, n) {
                         Inl(b) => r.here(n, b),
                         Inr(no) => match a {
                             Inl(e) => {
-                                let o = r.other(n, no);
-                                (o.snd.trans(mapped(flag_in(s2.waits), e).trans(flag_k)), |w, h| mapped(Table::get(new), o.fst.trans(mapped(number_in(s2.to), e).trans(number_k))).trans(g.fst.trans(Eq::trans(f.fst, mapped(Table::get(old), e.symm).trans(h)))))
+                                let o := r.other(n, no);
+                                (o.snd.trans(mapped(flag_in(s2.waits), e).trans(flag_k)), λ w h => mapped(new.get(), o.fst.trans(mapped(number_in(s2.to), e).trans(number_k))).trans(g.fst.trans(Eq::trans(f.fst, mapped(old.get(), e.symm).trans(h)))))
                             },
                             Inr(b) => false_elim(no(b))
                         }
-                    }, |n, no| {
-                        let o = r.other(n, |b| no(Inr(b)));
-                        let apart: k == n → Empty = |e| no(Inl(e.symm));
-                        (o.fst.trans(mapped(number_from, Table::get_put_other(s.to, k, m, n, carry(|n: Nat| k < n, _, _, p, low), apart))), o.snd.trans(mapped(flag_of, Table::get_put_other(s.waits, k, false, n, carry(|n: Nat| k < n, _, _, q, low), apart))))
+                    }, λ n no => {
+                        let o := r.other(n, λ b => no(Inr(b)));
+                        let apart: k = n → Empty := λ e => no(Inl(e.symm));
+                        (o.fst.trans(mapped(number_from, Table::get_put_other(s.to, k, m, n, carry(λ(n: ℕ) => k < n, _, _, p, low), apart))), o.snd.trans(mapped(flag_of, Table::get_put_other(s.waits, k, false, n, carry(λ(n: ℕ) => k < n, _, _, q, low), apart))))
                     })
                 }
             }
         }
 
         // Of these places, those that wait.
-        fn still(waits: Table<Bool>, ns: List<Nat>) → List<Nat> {
+        fn still(waits: Table<Bool>, ns: List<ℕ>) → List<ℕ> {
             match ns {
-                Nil => Nil,
-                Cons(n, _) with (ih) => one_of(flag_in(waits, n), Cons(n, ih), ih)
+                [] => [],
+                [n, .._] with (ih) => one_of(flag_in(waits, n), [n, ..ih], ih)
             }
         }
 
-        theorem still_has(waits: Table<Bool>, n: Nat, h: flag_in(waits, n) == true, ns: List<Nat>): Places::has(n, ns) == true → Places::has(n, still(waits, ns)) == true {
+        theorem still_has(waits: Table<Bool>, n: ℕ, h: flag_in(waits, n), ns: List<ℕ>): Places::has(n, ns) → Places::has(n, still(waits, ns)) {
             match ns {
-                Nil => |a| a,
-                Cons(m, ns) with (ih) => |a| match or_split(same(n, m), _, a) {
-                    Inl(e) => carry(|b: Bool| Places::has(n, one_of(b, Cons(m, still(waits, ns)), still(waits, ns))) == true, true, _, Eq::symm(Eq::trans(mapped(flag_in(waits), same_sound(n, m, e)), h)), or_first(same(n, m), _, e)),
-                    Inr(b) => one_of_is(|ns: List<Nat>| Places::has(n, ns) == true, flag_in(waits, m), _, _, or_after(same(n, m), _, ih(b)), ih(b))
+                [] => λ a => a,
+                [m, ..ns] with (ih) => λ a => match or_split(same(n, m), _, a) {
+                    Inl(e) => carry(λ(b: Bool) => Places::has(n, one_of(b, [m, ..still(waits, ns)], still(waits, ns))), true, _, Eq::symm(Eq::trans(mapped(flag_in(waits), same_sound(n, m, e)), h)), or_first(same(n, m), _, e)),
+                    Inr(b) => one_of_is(λ(ns: List<ℕ>) => Places::has(n, ns), flag_in(waits, m), _, _, or_after(same(n, m), _, ih(b)), ih(b))
                 }
             }
         }
 
         // Whether one of the places has number `k` or a later one.
-        fn any_from(k: Nat, ns: List<Nat>) → Bool {
+        fn any_from(k: ℕ, ns: List<ℕ>) → Bool {
             match ns {
-                Nil => false,
-                Cons(n, _) with (ih) => one_of(leb(k, n), true, ih)
+                [] => false,
+                [n, .._] with (ih) => one_of(leb(k, n), true, ih)
             }
         }
 
-        theorem not_from(k, n: Nat, ns: List<Nat>): any_from(k, ns) == false → Places::has(n, ns) == true → n < k {
+        theorem not_from(k, n: ℕ, ns: List<ℕ>): any_from(k, ns) = false → Places::has(n, ns) → n < k {
             match ns {
-                Nil => |_, h| impossible_ft(h),
-                Cons(m, ns) with (ih) => |a, h| {
-                    let go: (b: Bool) → leb(k, m) == b → one_of(b, true, any_from(k, ns)) == false → n < k = |b| match b {
-                        true => |_, a| impossible_ft(a),
-                        false => |q, a| match or_split(same(n, m), _, h) {
+                [] => λ _ h => impossible_ft(h),
+                [m, ..ns] with (ih) => λ a h => {
+                    let go: (b: Bool) → leb(k, m) = b → one_of(b, true, any_from(k, ns)) = false → n < k := λ b => match b {
+                        true => λ _ a => impossible_ft(a),
+                        false => λ q a => match or_split(same(n, m), _, h) {
                             Inl(e) => match lt_or_ge(n, k) {
                                 Inl(low) => low,
-                                Inr(high) => impossible_ft(Eq::trans(q, leb_true(k, m, carry(|n: Nat| k <= n, n, m, same_sound(n, m, e), high))))
+                                Inr(high) => impossible_ft(Eq::trans(q, leb_true(k, m, carry(λ(n: ℕ) => k <= n, n, m, same_sound(n, m, e), high))))
                             },
                             Inr(h) => ih(a, h)
                         }
@@ -415,129 +415,129 @@ namespace Native {
 
         // The parts that give one of the places `ns`, and what these need, are written. Then
         // comes what `then` says. The parts are written from the oldest to the newest.
-        fn written(os: Ways(), waits: Table<Bool>, to: Table<Nat>, late: List<Waiting>) → List<Nat> → (ts: Scope()) → (State → (ts: Scope()) → Code(os, ts)) → Code(os, ts) {
+        fn written(os: Ways, waits: Table<Bool>, to: Table<ℕ>, late: List<Waiting>) → List<ℕ> → (ts: Scope) → (State → (ts: Scope) → Code(os, ts)) → Code(os, ts) {
             match late {
-                Nil => |_, ts, then| then(State::mk(to, waits, Nil), ts),
-                Cons(p, _) with (ih) => |ns, ts, then| match any_from(p.first, ns) {
-                    true => ih(Places::merge(still(waits, p.needs))(Places::below(p.first, ns)), ts, |s, ts| p.make(s.to, os, ts, then(State::arrive(p.types)(p.first, ts.size, s), Table::push_all(p.types)(ts)))),
-                    false => ih(ns, ts, |s, ts| then(State::mk(s.to, s.waits, Cons(p, s.late)), ts))
+                [] => λ _ ts then => then(State::mk(to, waits, []), ts),
+                [p, .._] with (ih) => λ ns ts then => match any_from(p.first, ns) {
+                    true => ih(Places::merge(still(waits, p.needs))(Places::below(p.first, ns)), ts, λ s ts => p.make(s.to, os, ts, then(State::arrive(p.types)(p.first, ts.size, s), Table::push_all(p.types)(ts)))),
+                    false => ih(ns, ts, λ s ts => then(State::mk(s.to, s.waits, [p, ..s.late]), ts))
                 }
             }
         }
 
         // What is true after that. The parts `late` are asked about places before number `b`.
-        struct Settled(D: Does(), b: Nat, ns: List<Nat>, to: Table<Nat>, waits: Table<Bool>, s: State, old, new: Table<Value>) {
-            size: s.to.size == old.size,
-            flags: s.waits.size == old.size,
+        struct Settled(D: Does, b: ℕ, ns: List<ℕ>, to: Table<ℕ>, waits: Table<Bool>, s: State, old, new: Table<Value>) {
+            size: s.to.size = old.size,
+            flags: s.waits.size = old.size,
             late: AllWait(D, old, s.late)(b),
-            each: (n: Nat) → n < b → KnownAt(s, old, new, n),
-            here: (n: Nat) → n < b → Places::has(n, ns) == true → (w: Value) → Table::get(old, n) == Some(w) → flag_in(s.waits, n) == false,
-            kept: (n: Nat) → flag_in(waits, n) == false → flag_in(s.waits, n) == false,
-            other: (n: Nat) → b <= n → Pair<number_in(s.to, n) == number_in(to, n), flag_in(s.waits, n) == flag_in(waits, n)>
+            each: ∀ n < b, KnownAt(s, old, new, n),
+            here: ∀ n < b, Places::has(n, ns) → (w: Value) → old.get(n) = Some(w) → flag_in(s.waits, n) = false,
+            kept: (n: ℕ) → flag_in(waits, n) = false → flag_in(s.waits, n) = false,
+            other: (n: ℕ) → b <= n → (number_in(s.to, n) = number_in(to, n)) × (flag_in(s.waits, n) = flag_in(waits, n))
         }
 
-        theorem none_waits(m: Nat, new: Table<Value>, n: Nat, w: Value, f: Bool): Somewhere(f, m, Nil, new, n, w) → f == false {
+        theorem none_waits(m: ℕ, new: Table<Value>, n: ℕ, w: Value, f: Bool): Somewhere(f, m, [], new, n, w) → f = false {
             match f {
-                false => |_| Refl(),
-                true => |g| false_elim(g)
+                false => λ _ => Refl(),
+                true => λ g => false_elim(g)
             }
         }
 
-        theorem not_both(k, n: Nat, h: k <= n, g: n < k): Empty { by omega }
+        theorem not_both(k, n: ℕ, h: k <= n, g: n < k): Empty { by omega }
 
-        theorem written_goes(D: Does(), os: Ways(), waits: Table<Bool>, to: Table<Nat>, old: Table<Value>, size: to.size == old.size, flags: waits.size == old.size, r: Left(os), late: List<Waiting>): (b: Nat) → (ns: List<Nat>) → (ts: Scope()) → (then: State → (ts: Scope()) → Code(os, ts)) → (e: Env(ts)) → AllWait(D, old, late)(b) → b <= old.size → ((n: Nat) → n < b → KnownAt(State::mk(to, waits, late), old, e.vals, n)) → ((s: State) → (ts2: Scope()) → (e2: Env(ts2)) → Grows(e.vals, e2.vals) → Settled(D, b, ns, to, waits, s, old, e2.vals) → Goes(D, os, ts2, then(s, ts2))(e2, r)) → Goes(D, os, ts, written(os, waits, to, late)(ns, ts, then))(e, r) {
+        theorem written_goes(D: Does, os: Ways, waits: Table<Bool>, to: Table<ℕ>, old: Table<Value>, size: to.size = old.size, flags: waits.size = old.size, r: Left(os), late: List<Waiting>): (b: ℕ) → (ns: List<ℕ>) → (ts: Scope) → (then: State → (ts: Scope) → Code(os, ts)) → (e: Env(ts)) → AllWait(D, old, late)(b) → b <= old.size → (∀ n < b, KnownAt(State::mk(to, waits, late), old, e.vals, n)) → ((s: State) → (ts2: Scope) → (e2: Env(ts2)) → Grows(e.vals, e2.vals) → Settled(D, b, ns, to, waits, s, old, e2.vals) → Goes(D, os, ts2, then(s, ts2))(e2, r)) → Goes(D, os, ts, written(os, waits, to, late)(ns, ts, then))(e, r) {
             match late {
-                Nil => |b, ns, ts, then, e, _, _, a, k| k(_, ts, e, grows_self(e.vals), Settled::mk(size, flags, (), a, |n, low, _, w, q| none_waits(_, e.vals, n, w, _, a(n, low, w, q)), |_, q| q, |_, _| (Refl(), Refl()))),
-                Cons(p, late) with (ih) => |b, ns, ts, then, e, all, end, a, k| {
-                    let c = p.first;
-                    let below_b = |n: Nat, low: n < c| le_trans(Succ(n), c, b, low, all.fst.fst);
+                [] => λ b ns ts then e _ _ a k => k(_, ts, e, grows_self(e.vals), Settled::mk(size, flags, (), a, λ n low _ w q => none_waits(_, e.vals, n, w, _, a(n, low, w, q)), λ _ q => q, λ _ _ => (Refl(), Refl()))),
+                [p, ..late] with (ih) => λ b ns ts then e all end a k => {
+                    let c := p.first;
+                    let below_b := λ(n: ℕ, low: n < c) => le_trans(Succ(n), c, b, low, all.fst.fst);
                     // The places before this part are the business of the older ones.
-                    let before: (n: Nat) → n < c → KnownAt(State::mk(to, waits, late), old, e.vals, n) = |n, low, w, q| {
-                        let go: (f: Bool) → Somewhere(f, number_in(to, n), Cons(p, late), e.vals, n, w) → Somewhere(f, number_in(to, n), late, e.vals, n, w) = |f| match f {
-                            false => |i| i,
-                            true => |g| match g {
+                    let before: ∀ n < c, KnownAt(State::mk(to, waits, late), old, e.vals, n) := λ n low w q => {
+                        let go: (f: Bool) → Somewhere(f, number_in(to, n), [p, ..late], e.vals, n, w) → Somewhere(f, number_in(to, n), late, e.vals, n, w) := λ f => match f {
+                            false => λ i => i,
+                            true => λ g => match g {
                                 Inl(g) => false_elim(not_both(c, n, within_low(p.types)(c, n, g), low)),
                                 Inr(g) => g.snd
                             }
                         };
                         go(_, a(n, below_b(n, low), w, q))
                     };
-                    let older = |ms: List<Nat>, next: State → (ts: Scope()) → Code(os, ts)| ih(c, ms, ts, next, e, all.snd.snd, le_trans(c, b, old.size, all.fst.fst, end), before);
-                    let go: (hit: Bool) → any_from(c, ns) == hit → Goes(D, os, ts, match hit {
-                        true => written(os, waits, to, late)(Places::merge(still(waits, p.needs))(Places::below(c, ns)), ts, |s, ts| p.make(s.to, os, ts, then(State::arrive(p.types)(c, ts.size, s), Table::push_all(p.types)(ts)))),
-                        false => written(os, waits, to, late)(ns, ts, |s, ts| then(State::mk(s.to, s.waits, Cons(p, s.late)), ts))
-                    })(e, r) = |hit| match hit {
-                        false => |hit| older(ns, _, |s, ts2, e2, more, t| k(_, ts2, e2, more, Settled::mk(t.size, t.flags, (all.fst, (all.snd.fst, t.late)), |n, low, w, q| match lt_or_ge(n, c) {
+                    let older := λ(ms: List<ℕ>, next: State → (ts: Scope) → Code(os, ts)) => ih(c, ms, ts, next, e, all.snd.snd, le_trans(c, b, old.size, all.fst.fst, end), before);
+                    let go: (hit: Bool) → any_from(c, ns) = hit → Goes(D, os, ts, match hit {
+                        true => written(os, waits, to, late)(Places::merge(still(waits, p.needs))(Places::below(c, ns)), ts, λ s ts => p.make(s.to, os, ts, then(State::arrive(p.types)(c, ts.size, s), Table::push_all(p.types)(ts)))),
+                        false => written(os, waits, to, late)(ns, ts, λ s ts => then(State::mk(s.to, s.waits, [p, ..s.late]), ts))
+                    })(e, r) := λ hit => match hit {
+                        false => λ hit => older(ns, _, λ s ts2 e2 more t => k(_, ts2, e2, more, Settled::mk(t.size, t.flags, (all.fst, (all.snd.fst, t.late)), λ n low w q => match lt_or_ge(n, c) {
                             Inl(low) => somewhere_before(p, s.late, e2.vals, n, w, low, _, _, t.each(n, low, w, q)),
                             Inr(high) => {
-                                let o = t.other(n, high);
-                                let go: (f: Bool) → Somewhere(f, number_in(to, n), Cons(p, late), e.vals, n, w) → Somewhere(f, number_in(s.to, n), Cons(p, s.late), e2.vals, n, w) = |f| match f {
-                                    false => |i| mapped(Table::get(e2.vals), o.fst).trans(more(_, _, i)),
-                                    true => |g| match g {
+                                let o := t.other(n, high);
+                                let go: (f: Bool) → Somewhere(f, number_in(to, n), [p, ..late], e.vals, n, w) → Somewhere(f, number_in(s.to, n), [p, ..s.late], e2.vals, n, w) := λ f => match f {
+                                    false => λ i => mapped(e2.vals.get(), o.fst).trans(more(_, _, i)),
+                                    true => λ g => match g {
                                         Inl(g) => Inl(g),
                                         Inr(g) => false_elim(not_both(c, n, high, g.fst))
                                     }
                                 };
-                                carry(|f: Bool| Somewhere(f, number_in(s.to, n), Cons(p, s.late), e2.vals, n, w), _, _, o.snd, go(_, a(n, low, w, q)))
+                                carry(λ(f: Bool) => Somewhere(f, number_in(s.to, n), [p, ..s.late], e2.vals, n, w), _, _, o.snd, go(_, a(n, low, w, q)))
                             }
-                        }, |n, _, h| t.here(n, not_from(c, n, ns, hit, h), h), t.kept, |n, high| t.other(n, le_trans(c, b, n, all.fst.fst, high))))),
-                        true => |_| {
-                            let ms = Places::merge(still(waits, p.needs))(Places::below(c, ns));
-                            older(ms, _, |s, ts2, e2, more, t| {
-                                let i = all.snd.fst;
-                                let v = i.witness;
+                        }, λ n _ h => t.here(n, not_from(c, n, ns, hit, h), h), t.kept, λ n high => t.other(n, le_trans(c, b, n, all.fst.fst, high))))),
+                        true => λ _ => {
+                            let ms := Places::merge(still(waits, p.needs))(Places::below(c, ns));
+                            older(ms, _, λ s ts2 e2 more t => {
+                                let i := all.snd.fst;
+                                let v := i.witness;
                                 // What the part needs is there now.
-                                let serves: Serves(p.needs, c, s.to, old, e2.vals) = |n, h, low, w, q| {
-                                    let go: (f: Bool) → flag_in(waits, n) == f → flag_in(s.waits, n) == false = |f| match f {
-                                        false => |g| t.kept(n, g),
-                                        true => |g| t.here(n, low, has_left(n, still(waits, p.needs))(Places::below(c, ns), still_has(waits, n, g, p.needs, h)), w, q)
+                                let serves: Serves(p.needs, c, s.to, old, e2.vals) := λ n h low w q => {
+                                    let go: (f: Bool) → flag_in(waits, n) = f → flag_in(s.waits, n) = false := λ f => match f {
+                                        false => λ g => t.kept(n, g),
+                                        true => λ g => t.here(n, low, has_left(n, still(waits, p.needs))(Places::below(c, ns), still_has(waits, n, g, p.needs, h)), w, q)
                                     };
-                                    carry(|f: Bool| Somewhere(f, number_in(s.to, n), s.late, e2.vals, n, w), _, _, go(_, Refl()), t.each(n, low, w, q))
+                                    carry(λ(f: Bool) => Somewhere(f, number_in(s.to, n), s.late, e2.vals, n, w), _, _, go(_, Refl()), t.each(n, low, w, q))
                                 };
-                                let e3 = push_vals(p.types)(ts2, e2, v);
-                                let grow = push_all_grows(p.types)(ts2, e2, v);
-                                let u = arrive_is(old, e3.vals, p.types)(c, ts2.size, s, v, i.proof.fst, pushed_from(p.types)(ts2, e2, v), t.size, t.flags);
-                                let now = State::arrive(p.types)(c, ts2.size, s);
+                                let e3 := push_vals(p.types)(ts2, e2, v);
+                                let grow := push_all_grows(p.types)(ts2, e2, v);
+                                let u := arrive_is(old, e3.vals, p.types)(c, ts2.size, s, v, i.proof.fst, pushed_from(p.types)(ts2, e2, v), t.size, t.flags);
+                                let now := State::arrive(p.types)(c, ts2.size, s);
                                 // A place from number `c` on that isn't one of its own was found before.
-                                let found: (n: Nat) → n < b → c <= n → (Within(p.types)(c, n) → Empty) → (w: Value) → Table::get(old, n) == Some(w) → Pair<flag_in(waits, n) == false, Table::get(e.vals, number_in(to, n)) == Some(w)> = |n, low, high, no, w, q| {
-                                    let go: (f: Bool) → Somewhere(f, number_in(to, n), Cons(p, late), e.vals, n, w) → Pair<f == false, Table::get(e.vals, number_in(to, n)) == Some(w)> = |f| match f {
-                                        false => |i| (Refl(), i),
-                                        true => |g| match g {
+                                let found: ∀ n < b, c <= n → (Within(p.types)(c, n) → Empty) → (w: Value) → old.get(n) = Some(w) → (flag_in(waits, n) = false) × (e.vals.get(number_in(to, n)) = Some(w)) := λ n low high no w q => {
+                                    let go: (f: Bool) → Somewhere(f, number_in(to, n), [p, ..late], e.vals, n, w) → (f = false) × (e.vals.get(number_in(to, n)) = Some(w)) := λ f => match f {
+                                        false => λ i => (Refl(), i),
+                                        true => λ g => match g {
                                             Inl(g) => false_elim(no(g)),
                                             Inr(g) => false_elim(not_both(c, n, high, g.fst))
                                         }
                                     };
                                     go(_, a(n, low, w, q))
                                 };
-                                let P = |n: Nat, w: Value, f: Bool| Somewhere(f, number_in(now.to, n), now.late, e3.vals, n, w);
-                                i.proof.snd(s.to, os, ts2, _, e2, r, serves, k(now, _, e3, grows_after(e.vals, e2.vals, e3.vals, more, grow), Settled::mk(u.size.trans(t.size), u.flags.trans(t.flags), carry(|l: List<Waiting>| AllWait(D, old, l)(b), s.late, now.late, u.late, all_later(D, old, old, grows_self(old), s.late)(c, b, all.fst.fst, t.late)), |n, low, w, q| match within_or(p.types)(c, n) {
+                                let P := λ(n: ℕ, w: Value, f: Bool) => Somewhere(f, number_in(now.to, n), now.late, e3.vals, n, w);
+                                i.proof.snd(s.to, os, ts2, _, e2, r, serves, k(now, _, e3, grows_after(e.vals, e2.vals, e3.vals, more, grow), Settled::mk(u.size.trans(t.size), u.flags.trans(t.flags), carry(λ(l: List<Waiting>) => AllWait(D, old, l)(b), s.late, now.late, u.late, all_later(D, old, old, grows_self(old), s.late)(c, b, all.fst.fst, t.late)), λ n low w q => match within_or(p.types)(c, n) {
                                     Inl(is) => {
-                                        let h = u.here(n, is);
+                                        let h := u.here(n, is);
                                         carry(P(n, w), false, _, h.fst, h.snd(w, q))
                                     },
                                     Inr(no) => {
-                                        let o = u.other(n, no);
+                                        let o := u.other(n, no);
                                         match lt_or_ge(n, c) {
-                                            Inl(low) => carry(P(n, w), _, _, o.snd, somewhere_moved(now.late, e3.vals, n, _, _, w, o.fst, _, somewhere_later(now.late, e2.vals, e3.vals, grow, n, _, w, _, carry(|l: List<Waiting>| Somewhere(flag_in(s.waits, n), number_in(s.to, n), l, e2.vals, n, w), s.late, now.late, u.late, t.each(n, low, w, q))))),
+                                            Inl(low) => carry(P(n, w), _, _, o.snd, somewhere_moved(now.late, e3.vals, n, _, _, w, o.fst, _, somewhere_later(now.late, e2.vals, e3.vals, grow, n, _, w, _, carry(λ(l: List<Waiting>) => Somewhere(flag_in(s.waits, n), number_in(s.to, n), l, e2.vals, n, w), s.late, now.late, u.late, t.each(n, low, w, q))))),
                                             Inr(high) => {
-                                                let f = found(n, low, high, no, w, q);
-                                                let was = t.other(n, high);
-                                                carry(P(n, w), false, _, o.snd.trans(was.snd.trans(f.fst)), mapped(Table::get(e3.vals), o.fst.trans(was.fst)).trans(grow(_, _, more(_, _, f.snd))))
+                                                let f := found(n, low, high, no, w, q);
+                                                let was := t.other(n, high);
+                                                carry(P(n, w), false, _, o.snd.trans(was.snd.trans(f.fst)), mapped(e3.vals.get(), o.fst.trans(was.fst)).trans(grow(_, _, more(_, _, f.snd))))
                                             }
                                         }
                                     }
-                                }, |n, low, h, w, q| match within_or(p.types)(c, n) {
+                                }, λ n low h w q => match within_or(p.types)(c, n) {
                                     Inl(is) => (u.here(n, is)).fst,
                                     Inr(no) => (u.other(n, no)).snd.trans(match lt_or_ge(n, c) {
                                         Inl(low) => t.here(n, low, has_right(n, still(waits, p.needs))(Places::below(c, ns), has_below(c, n, low, ns)(h)), w, q),
                                         Inr(high) => (t.other(n, high)).snd.trans((found(n, low, high, no, w, q)).fst)
                                     })
-                                }, |n, h| match within_or(p.types)(c, n) {
+                                }, λ n h => match within_or(p.types)(c, n) {
                                     Inl(is) => (u.here(n, is)).fst,
                                     Inr(no) => (u.other(n, no)).snd.trans(t.kept(n, h))
-                                }, |n, high| {
-                                    let o = u.other(n, |is| not_both(b, n, high, all.fst.snd(n, is)));
-                                    let was = t.other(n, le_trans(c, b, n, all.fst.fst, high));
+                                }, λ n high => {
+                                    let o := u.other(n, λ is => not_both(b, n, high, all.fst.snd(n, is)));
+                                    let was := t.other(n, le_trans(c, b, n, all.fst.fst, high));
                                     (o.fst.trans(was.fst), o.snd.trans(was.snd))
                                 })))
                             })
@@ -549,45 +549,45 @@ namespace Native {
         }
 
         // The places `ns` have their values, and then comes what `then` says.
-        fn settle(os: Ways(), ns: List<Nat>, s: State, ts: Scope(), then: State → (ts: Scope()) → Code(os, ts)) → Code(os, ts) {
+        fn settle(os: Ways, ns: List<ℕ>, s: State, ts: Scope, then: State → (ts: Scope) → Code(os, ts)) → Code(os, ts) {
             match s.late {
-                Nil => then(s, ts),
-                Cons(_, _) => match still(s.waits, ns) {
-                    Nil => then(s, ts),
-                    Cons(m, ms) => written(os, s.waits, s.to, s.late)(Cons(m, ms), ts, then)
+                [] => then(s, ts),
+                [_, .._] => match still(s.waits, ns) {
+                    [] => then(s, ts),
+                    [m, ..ms] => written(os, s.waits, s.to, s.late)([m, ..ms], ts, then)
                 }
             }
         }
 
         // Where nothing waits, the value is there.
-        theorem there_now(s: State, old, new: Table<Value>, n: Nat, w: Value, q: flag_in(s.waits, n) == false): Somewhere(flag_in(s.waits, n), number_in(s.to, n), s.late, new, n, w) → Table::get(new, number_in(s.to, n)) == Some(w) { |i| carry(|f: Bool| Somewhere(f, number_in(s.to, n), s.late, new, n, w), _, _, q, i) }
+        theorem there_now(s: State, old, new: Table<Value>, n: ℕ, w: Value, q: flag_in(s.waits, n) = false): Somewhere(flag_in(s.waits, n), number_in(s.to, n), s.late, new, n, w) → new.get(number_in(s.to, n)) = Some(w) { λ i => carry(λ(f: Bool) => Somewhere(f, number_in(s.to, n), s.late, new, n, w), _, _, q, i) }
 
-        theorem not_waiting(waits: Table<Bool>, ns: List<Nat>, n: Nat, e: still(waits, ns) == Nil, h: Places::has(n, ns) == true): flag_in(waits, n) == false {
-            let go: (f: Bool) → flag_in(waits, n) == f → f == false = |f| match f {
-                false => |_| Refl(),
-                true => |q| impossible_ft(mapped(Places::has(n), e.symm).trans(still_has(waits, n, q, ns, h)))
+        theorem not_waiting(waits: Table<Bool>, ns: List<ℕ>, n: ℕ, e: still(waits, ns) = [], h: Places::has(n, ns)): flag_in(waits, n) = false {
+            let go: (f: Bool) → flag_in(waits, n) = f → f = false := λ f => match f {
+                false => λ _ => Refl(),
+                true => λ q => impossible_ft(mapped(Places::has(n), e.symm).trans(still_has(waits, n, q, ns, h)))
             };
             go(_, Refl())
         }
 
-        theorem settle_goes(D: Does(), os: Ways(), ns: List<Nat>, s: State, ts: Scope(), then: State → (ts: Scope()) → Code(os, ts), old: Table<Value>, e: Env(ts), r: Left(os), a: Held(D, s, old, e.vals), k: (s2: State) → (ts2: Scope()) → (e2: Env(ts2)) → Held(D, s2, old, e2.vals) → Shown(ns, s2.to, old, e2.vals) → Goes(D, os, ts2, then(s2, ts2))(e2, r)): Goes(D, os, ts, settle(os, ns, s, ts, then))(e, r) {
-            let shown = |f: (n: Nat) → Places::has(n, ns) == true → (w: Value) → Table::get(old, n) == Some(w) → flag_in(s.waits, n) == false| k(s, ts, e, a, Shown::mk(a.size, |n, h, w, q| there_now(s, old, e.vals, n, w, f(n, h, w, q))(a.each(n, w, q))));
-            let go: (l: List<Waiting>) → s.late == l → (ms: List<Nat>) → still(s.waits, ns) == ms → Goes(D, os, ts, match l {
-                Nil => then(s, ts),
-                Cons(_, _) => match ms {
-                    Nil => then(s, ts),
-                    Cons(m, ms) => written(os, s.waits, s.to, s.late)(Cons(m, ms), ts, then)
+        theorem settle_goes(D: Does, os: Ways, ns: List<ℕ>, s: State, ts: Scope, then: State → (ts: Scope) → Code(os, ts), old: Table<Value>, e: Env(ts), r: Left(os), a: Held(D, s, old, e.vals), k: (s2: State) → (ts2: Scope) → (e2: Env(ts2)) → Held(D, s2, old, e2.vals) → Shown(ns, s2.to, old, e2.vals) → Goes(D, os, ts2, then(s2, ts2))(e2, r)): Goes(D, os, ts, settle(os, ns, s, ts, then))(e, r) {
+            let shown := λ(f: (n: ℕ) → Places::has(n, ns) → (w: Value) → old.get(n) = Some(w) → flag_in(s.waits, n) = false) => k(s, ts, e, a, Shown::mk(a.size, λ n h w q => there_now(s, old, e.vals, n, w, f(n, h, w, q))(a.each(n, w, q))));
+            let go: (l: List<Waiting>) → s.late = l → (ms: List<ℕ>) → still(s.waits, ns) = ms → Goes(D, os, ts, match l {
+                [] => then(s, ts),
+                [_, .._] => match ms {
+                    [] => then(s, ts),
+                    [m, ..ms] => written(os, s.waits, s.to, s.late)([m, ..ms], ts, then)
                 }
-            })(e, r) = |l| match l {
-                Nil => |e1, _, _| shown(|n, _, w, q| none_waits(_, e.vals, n, w, _, carry(|l: List<Waiting>| Somewhere(flag_in(s.waits, n), number_in(s.to, n), l, e.vals, n, w), _, _, e1, a.each(n, w, q)))),
-                Cons(_, _) => |_, ms| match ms {
-                    Nil => |e2| shown(|n, h, _, _| not_waiting(s.waits, ns, n, e2, h)),
-                    Cons(m, ms) => |e2| written_goes(D, os, s.waits, s.to, old, a.size, a.flags, r, s.late)(old.size, Cons(m, ms), ts, then, e, a.late, le_refl(old.size), |n, _| a.each(n), |s2, ts2, e3, _, t| {
-                        let each: (n: Nat) → KnownAt(s2, old, e3.vals, n) = |n, w, q| t.each(n, Table::get_below(old, n, w, q), w, q);
-                        k(s2, ts2, e3, Held::mk(t.size, t.flags, t.late, each), Shown::mk(t.size, |n, h, w, q| there_now(s2, old, e3.vals, n, w, {
-                            let go: (f: Bool) → flag_in(s.waits, n) == f → flag_in(s2.waits, n) == false = |f| match f {
-                                false => |g| t.kept(n, g),
-                                true => |g| t.here(n, Table::get_below(old, n, w, q), carry(|ms: List<Nat>| Places::has(n, ms) == true, _, _, e2, still_has(s.waits, n, g, ns, h)), w, q)
+            })(e, r) := λ l => match l {
+                [] => λ e1 _ _ => shown(λ n _ w q => none_waits(_, e.vals, n, w, _, carry(λ(l: List<Waiting>) => Somewhere(flag_in(s.waits, n), number_in(s.to, n), l, e.vals, n, w), _, _, e1, a.each(n, w, q)))),
+                [_, .._] => λ _ ms => match ms {
+                    [] => λ e2 => shown(λ n h _ _ => not_waiting(s.waits, ns, n, e2, h)),
+                    [m, ..ms] => λ e2 => written_goes(D, os, s.waits, s.to, old, a.size, a.flags, r, s.late)(old.size, [m, ..ms], ts, then, e, a.late, le_refl(old.size), λ n _ => a.each(n), λ s2 ts2 e3 _ t => {
+                        let each: (n: ℕ) → KnownAt(s2, old, e3.vals, n) := λ n w q => t.each(n, Table::get_below(old, n, w, q), w, q);
+                        k(s2, ts2, e3, Held::mk(t.size, t.flags, t.late, each), Shown::mk(t.size, λ n h w q => there_now(s2, old, e3.vals, n, w, {
+                            let go: (f: Bool) → flag_in(s.waits, n) = f → flag_in(s2.waits, n) = false := λ f => match f {
+                                false => λ g => t.kept(n, g),
+                                true => λ g => t.here(n, Table::get_below(old, n, w, q), carry(λ(ms: List<ℕ>) => Places::has(n, ms), _, _, e2, still_has(s.waits, n, g, ns, h)), w, q)
                             };
                             go(_, Refl())
                         })(each(n, w, q))))
@@ -598,69 +598,69 @@ namespace Native {
         }
 
         // ## An operation that waits
-        fn waiting_op(k: Nat, o: Op, ns: List<Nat>) → Waiting { Waiting::mk(k, [gives(o)], Places::all_of(ns), |to, os, ts, rest| set_at(os, ts, o, moved(to, ns), rest)) }
+        fn waiting_op(k: ℕ, o: Op, ns: List<ℕ>) → Waiting { Waiting::mk(k, [gives(o)], Places::all_of(ns), λ to os ts rest => set_at(os, ts, o, moved(to, ns), rest)) }
 
-        theorem serves_held(k: Nat, to: Table<Nat>, old, new: Table<Value>, size: old.size == k, us: List<Ty>): (ns: List<Nat>) → Serves(Places::all_of(ns), k, to, old, new) → (v: Vals(us)) → HeldAll(old, us)(ns, v) → HeldAll(new, us)(moved(to, ns), v) {
+        theorem serves_held(k: ℕ, to: Table<ℕ>, old, new: Table<Value>, size: old.size = k, us: List<Ty>): (ns: List<ℕ>) → Serves(Places::all_of(ns), k, to, old, new) → (v: Vals(us)) → HeldAll(old, us)(ns, v) → HeldAll(new, us)(moved(to, ns), v) {
             match us {
-                Nil => |ns| match ns {
-                    Nil => |_, _, a| a,
-                    Cons(_, _) => |_, _, a| false_elim(a)
+                [] => λ ns => match ns {
+                    [] => λ _ _ a => a,
+                    [_, .._] => λ _ _ a => false_elim(a)
                 },
-                Cons(u, us) with (ih) => |ns| match ns {
-                    Nil => |_, _, a| false_elim(a),
-                    Cons(n, ns) => |s, v, a| (s(n, has_left(n, [n])(Places::all_of(ns), same_first(n)), carry(|k: Nat| n < k, old.size, k, size, Table::get_below(old, n, _, a.fst)), _, a.fst), ih(ns, |m, h| s(m, subset_right([n], Places::all_of(ns))(m, h)), v.snd, a.snd))
+                [u, ..us] with (ih) => λ ns => match ns {
+                    [] => λ _ _ a => false_elim(a),
+                    [n, ..ns] => λ s v a => (s(n, has_left(n, [n])(Places::all_of(ns), same_first(n)), carry(λ(k: ℕ) => n < k, old.size, k, size, Table::get_below(old, n, _, a.fst)), _, a.fst), ih(ns, λ m h => s(m, subset_right([n], Places::all_of(ns))(m, h)), v.snd, a.snd))
                 }
             }
         }
 
         // The answer of an operation.
-        theorem goes_ends(D: Does(), os: Ways(), ts: Scope(), c: Code(os, ts), e: Env(ts), r: Left(os), g: Goes(D, os, ts, c)(e, r)): Ends(D, os, ts, c)(e, |q| q == r) { ⟨r, (g, Refl())⟩ }
+        theorem goes_ends(D: Does, os: Ways, ts: Scope, c: Code(os, ts), e: Env(ts), r: Left(os), g: Goes(D, os, ts, c)(e, r)): Ends(D, os, ts, c)(e, λ q => q == r) { ⟨r, (g, Refl())⟩ }
 
-        theorem ends_goes(D: Does(), os: Ways(), ts: Scope(), c: Code(os, ts), e: Env(ts), r: Left(os), g: Ends(D, os, ts, c)(e, |q| q == r)): Goes(D, os, ts, c)(e, r) { carry(Goes(D, os, ts, c)(e), g.witness, r, g.proof.snd, g.proof.fst) }
+        theorem ends_goes(D: Does, os: Ways, ts: Scope, c: Code(os, ts), e: Env(ts), r: Left(os), g: Ends(D, os, ts, c)(e, λ q => q == r)): Goes(D, os, ts, c)(e, r) { carry(Goes(D, os, ts, c)(e), g.witness, r, g.proof.snd, g.proof.fst) }
 
-        theorem waiting_op_is(D: Does(), us: Scope(), d: Env(us), o: Op, ns: List<Nat>, v: Vals(takes(o)), a: HeldAll(d.vals, takes(o))(ns, v), fine: Fine(o)(v)): WaitingIs(D, waiting_op(us.size, o, ns), push(d, compute(o)(v)).vals) { waiting_from(D, waiting_op(us.size, o, ns), us, d, env_size(d), (compute(o)(v), ()), |to, os, ts, rest, e, r, s, g| ends_goes(D, os, ts, _, e, r, set_ends(D, os, ts, o, _, rest, e, |q| q == r, v, serves_held(us.size, to, d.vals, e.vals, env_size(d), takes(o))(ns, s, v, a), fine, goes_ends(D, os, _, rest, _, r, g)))) }
+        theorem waiting_op_is(D: Does, us: Scope, d: Env(us), o: Op, ns: List<ℕ>, v: Vals(takes(o)), a: HeldAll(d.vals, takes(o))(ns, v), fine: Fine(o)(v)): WaitingIs(D, waiting_op(us.size, o, ns), push(d, compute(o)(v)).vals) { waiting_from(D, waiting_op(us.size, o, ns), us, d, env_size(d), (compute(o)(v), ()), λ to os ts rest e r s g => ends_goes(D, os, ts, _, e, r, set_ends(D, os, ts, o, _, rest, e, λ q => q = r, v, serves_held(us.size, to, d.vals, e.vals, env_size(d), takes(o))(ns, s, v, a), fine, goes_ends(D, os, _, rest, _, r, g)))) }
 
         // ## A block that waits
         // Place number `n` is number `m` now.
-        fn told_one(to: Table<Nat>, n, m: Nat) → Table<Nat> { one_of(leb(Succ(n), to.size), Table::put(to, n, m), to) }
+        fn told_one(to: Table<ℕ>, n, m: ℕ) → Table<ℕ> { one_of(leb(Succ(n), to.size), to.put(n, m), to) }
 
         // The table `to` of the time when it began to wait, with what is known now of the places `ns`.
-        fn told(now: Table<Nat>, ns: List<Nat>) → Table<Nat> → Table<Nat> {
+        fn told(now: Table<ℕ>, ns: List<ℕ>) → Table<ℕ> → Table<ℕ> {
             match ns {
-                Nil => |to| to,
-                Cons(n, _) with (ih) => |to| ih(told_one(to, n, number_in(now, n)))
+                [] => λ to => to,
+                [n, .._] with (ih) => λ to => ih(told_one(to, n, number_in(now, n)))
             }
         }
 
-        theorem told_one_size(to: Table<Nat>, n, m: Nat): (told_one(to, n, m)).size == to.size { one_of_is(|t: Table<Nat>| t.size == to.size, leb(Succ(n), to.size), Table::put(to, n, m), to, Refl(), Refl()) }
+        theorem told_one_size(to: Table<ℕ>, n, m: ℕ): (told_one(to, n, m)).size = to.size { one_of_is(λ(t: Table<ℕ>) => t.size = to.size, leb(Succ(n), to.size), to.put(n, m), to, Refl(), Refl()) }
 
-        theorem told_one_other(to: Table<Nat>, k, m, n: Nat, no: k == n → Empty): number_in(told_one(to, k, m), n) == number_in(to, n) { one_of_true(|t: Table<Nat>| number_in(t, n) == number_in(to, n), leb(Succ(k), to.size), _, _, |low| mapped(number_from, Table::get_put_other(to, k, m, n, le_of_leb(Succ(k), to.size, low), no)), Refl()) }
+        theorem told_one_other(to: Table<ℕ>, k, m, n: ℕ, no: k = n → Empty): number_in(told_one(to, k, m), n) = number_in(to, n) { one_of_true(λ(t: Table<ℕ>) => number_in(t, n) = number_in(to, n), leb(Succ(k), to.size), _, _, λ low => mapped(number_from, Table::get_put_other(to, k, m, n, le_of_leb(Succ(k), to.size, low), no)), Refl()) }
 
-        theorem told_one_here(to: Table<Nat>, n, m: Nat, low: n < to.size): number_in(told_one(to, n, m), n) == m { mapped(|b: Bool| number_in(one_of(b, Table::put(to, n, m), to), n), leb_true(Succ(n), to.size, low)).trans(number_of(_, n, m, Table::get_put(to, n, m, low))) }
+        theorem told_one_here(to: Table<ℕ>, n, m: ℕ, low: n < to.size): number_in(told_one(to, n, m), n) = m { mapped(λ(b: Bool) => number_in(one_of(b, to.put(n, m), to), n), leb_true(Succ(n), to.size, low)).trans(number_of(_, n, m, Table::get_put(to, n, m, low))) }
 
-        theorem told_size(now: Table<Nat>, ns: List<Nat>): (to: Table<Nat>) → (told(now, ns)(to)).size == to.size {
+        theorem told_size(now: Table<ℕ>, ns: List<ℕ>): (to: Table<ℕ>) → (told(now, ns)(to)).size = to.size {
             match ns {
-                Nil => |_| Refl(),
-                Cons(n, _) with (ih) => |to| ih(_).trans(told_one_size(to, n, _))
+                [] => λ _ => Refl(),
+                [n, .._] with (ih) => λ to => ih(_).trans(told_one_size(to, n, _))
             }
         }
 
-        theorem told_at(now: Table<Nat>, n: Nat, ns: List<Nat>): (to: Table<Nat>) → n < to.size → Or<Places::has(n, ns) == true, number_in(to, n) == number_in(now, n)> → number_in(told(now, ns)(to), n) == number_in(now, n) {
+        theorem told_at(now: Table<ℕ>, n: ℕ, ns: List<ℕ>): (to: Table<ℕ>) → n < to.size → Places::has(n, ns) ∨ number_in(to, n) = number_in(now, n) → number_in(told(now, ns)(to), n) = number_in(now, n) {
             match ns {
-                Nil => |_, _, a| match a {
+                [] => λ _ _ a => match a {
                     Inl(h) => impossible_ft(h),
                     Inr(q) => q
                 },
-                Cons(m, ns) with (ih) => |to, low, a| {
-                    let low2 = carry(|k: Nat| n < k, to.size, _, told_one_size(to, m, _).symm, low);
+                [m, ..ns] with (ih) => λ to low a => {
+                    let low2 := carry(λ(k: ℕ) => n < k, to.size, _, told_one_size(to, m, _).symm, low);
                     match equal_or(n, m) {
-                        Inl(e) => ih(_, low2, Inr(carry(|m: Nat| number_in(told_one(to, m, number_in(now, m)), n) == number_in(now, n), n, m, e, told_one_here(to, n, _, low)))),
+                        Inl(e) => ih(_, low2, Inr(carry(λ(m: ℕ) => number_in(told_one(to, m, number_in(now, m)), n) = number_in(now, n), n, m, e, told_one_here(to, n, _, low)))),
                         Inr(no) => ih(_, low2, match a {
                             Inl(h) => match or_split(same(n, m), _, h) {
                                 Inl(e) => false_elim(no(same_sound(n, m, e))),
                                 Inr(h) => Inl(h)
                             },
-                            Inr(q) => Inr(told_one_other(to, m, _, n, |e| no(e)).trans(q))
+                            Inr(q) => Inr(told_one_other(to, m, _, n, λ e => no(e)).trans(q))
                         })
                     }
                 }
@@ -668,17 +668,17 @@ namespace Native {
         }
 
         // `before` is the table of the time when it began to wait.
-        fn waiting_block(k: Nat, us: List<Ty>, before: Table<Nat>, t: Thin([us], (None, ()))) → Waiting { Waiting::mk(k, us, t.live, |to, os, ts, rest| Code::block(os, ts, us, t.make(told(to, t.live)(before), Cons(us, os), (In::here(os, us), ()), ts), rest)) }
+        fn waiting_block(k: ℕ, us: List<Ty>, before: Table<ℕ>, t: Thin([us], (None, ()))) → Waiting { Waiting::mk(k, us, t.live, λ to os ts rest => Code::block(os, ts, us, t.make(told(to, t.live)(before), [us, ..os], (In::here(os, us), ()), ts), rest)) }
 
-        theorem waiting_block_is(D: Does(), us: Scope(), d: Env(us), vs: List<Ty>, before: Table<Nat>, size: before.size == d.vals.size, t: Thin([vs], (None, ())), old: Env(us) → Left([vs]) → Sort, is: ThinIs(D, [vs], us, old, (None, ()), t), v: Vals(vs), was: old(d, Inl(v))): WaitingIs(D, waiting_block(us.size, vs, before, t), push_vals(vs)(us, d, v).vals) {
-            waiting_from(D, waiting_block(us.size, vs, before, t), us, d, env_size(d), v, |to, os, ts, rest, e, r, s, g| {
-                let here: Labels(Cons(vs, os), [vs])((None, ())) = (In::here(os, vs), ());
-                let shown: Shown(t.live, told(to, t.live)(before), d.vals, e.vals) = Shown::mk(told_size(to, t.live)(before).trans(size), |n, h, w, q| {
-                    let low = Table::get_below(d.vals, n, w, q);
-                    mapped(Table::get(e.vals), told_at(to, n, t.live)(before, carry(|k: Nat| n < k, _, _, size, low), Inl(h))).trans(s(n, h, carry(|k: Nat| n < k, _, _, env_size(d), low), w, q))
+        theorem waiting_block_is(D: Does, us: Scope, d: Env(us), vs: List<Ty>, before: Table<ℕ>, size: before.size = d.vals.size, t: Thin([vs], (None, ())), old: Env(us) → Left([vs]) → Sort, is: ThinIs(D, [vs], us, old, (None, ()), t), v: Vals(vs), was: old(d, Inl(v))): WaitingIs(D, waiting_block(us.size, vs, before, t), push_vals(vs)(us, d, v).vals) {
+            waiting_from(D, waiting_block(us.size, vs, before, t), us, d, env_size(d), v, λ to os ts rest e r s g => {
+                let here: Labels([vs, ..os], [vs])((None, ())) := (In::here(os, vs), ());
+                let shown: Shown(t.live, told(to, t.live)(before), d.vals, e.vals) := Shown::mk(told_size(to, t.live)(before).trans(size), λ n h w q => {
+                    let low := Table::get_below(d.vals, n, w, q);
+                    mapped(e.vals.get(), told_at(to, n, t.live)(before, carry(λ(k: ℕ) => n < k, _, _, size, low), Inl(h))).trans(s(n, h, carry(λ(k: ℕ) => n < k, _, _, env_size(d), low), w, q))
                 });
-                let first = is(_, Cons(vs, os), here, ts, e, d, Inl(v), |q: Left(Cons(vs, os))| q == Inl(v), shown, was, Refl());
-                ⟨Inl(v), (ends_goes(D, Cons(vs, os), ts, _, e, Inl(v), first), g)⟩
+                let first := is(_, [vs, ..os], here, ts, e, d, Inl(v), λ(q: Left([vs, ..os])) => q == Inl(v), shown, was, Refl());
+                ⟨Inl(v), (ends_goes(D, [vs, ..os], ts, _, e, Inl(v), first), g)⟩
             })
         }
     }

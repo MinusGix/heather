@@ -9,8 +9,8 @@ import std::tactic::ground;
 
 fn Path<V: Compare>(g: Graph<V>, a: V, via: List<V>, b: V) → Sort {
     match via generalizing (a) {
-        Nil => a = b,
-        Cons(x, _) with (rest) => g.edge(a, x) ∧ rest(x)
+        [] => a = b,
+        [x, .._] with (rest) => g.edge(a, x) ∧ rest(x)
     }
 }
 
@@ -19,20 +19,20 @@ fn Reaches<V: Compare>(g: Graph<V>, a, b: V) → Sort { ∃ via: List<V>, Path(g
 namespace Path<V: Compare> {
     theorem join(g: Graph<V>, a, b, c: V, xs, ys: List<V>): Path(g, a, xs, b) → Path(g, b, ys, c) → Path(g, a, xs ++ ys, c) {
         match xs generalizing (a) {
-            Nil => λ p q => {
+            [] => λ p q => {
                 have same: a = b := p;
                 rw(same);
                 q
             },
-            Cons(x, _) with (ih) => λ p q => ⟨p.left, ih(x, p.right, q)⟩
+            [x, .._] with (ih) => λ p q => ⟨p.left, ih(x, p.right, q)⟩
         }
     }
 
     // A path through `xs ++ ys` goes through `xs`, and then through `ys`.
     theorem split(g: Graph<V>, a, c: V, xs, ys: List<V>): Path(g, a, xs ++ ys, c) → (∃ b: V, Path(g, a, xs, b) ∧ Path(g, b, ys, c)) {
         match xs generalizing (a) {
-            Nil => λ p => ⟨a, Refl(), p⟩,
-            Cons(x, _) with (ih) => λ p => {
+            [] => λ p => ⟨a, Refl(), p⟩,
+            [x, .._] with (ih) => λ p => {
                 let ⟨b, first, second⟩ := ih(x, p.right);
                 ⟨b, ⟨p.left, first⟩, second⟩
             }
@@ -42,8 +42,8 @@ namespace Path<V: Compare> {
     // Every node after the first one is a node of the graph.
     theorem inside(g: Graph<V>, a, b: V, via: List<V>): Path(g, a, via, b) → ∀ x ∈ via, x ∈ g.nodes {
         match via generalizing (a) {
-            Nil => λ _ x none => match none {},
-            Cons(y, _) with (ih) => λ p x m => match m {
+            [] => λ _ x none => match none {},
+            [y, .._] with (ih) => λ p x m => match m {
                 Inl(e) => {
                     rw(e);
                     g.ends(p.left).right
@@ -56,8 +56,8 @@ namespace Path<V: Compare> {
     // Turned around, the nodes come in the other order, and `a` is the last.
     theorem reverse(g: Graph<V>, a, b: V, via: List<V>): Path(g, a, via, b) → Reaches(g.reverse(), b, a) {
         match via generalizing (a) {
-            Nil => λ p => ⟨Nil, Eq::symm(p)⟩,
-            Cons(x, _) with (ih) => λ p => {
+            [] => λ p => ⟨[], Eq::symm(p)⟩,
+            [x, .._] with (ih) => λ p => {
                 let ⟨back, rest⟩ := ih(x, p.right);
                 ⟨back ++ [a], join(g.reverse(), b, x, a, back, [a], rest, ⟨g.edge_reverse(x, a).trans(p.left), Refl()⟩)⟩
             }
@@ -70,11 +70,11 @@ namespace Path<V: Compare> {
     // A path through `x` is one to `x` and one from there on.
     theorem part_at(g: Graph<V>, a, b, x: V, via: List<V>): Path(g, a, via, b) → x ∈ via → (∃ xs, ys: List<V>, via = xs ++ [x, ..ys] ∧ Path(g, a, xs ++ [x], x) ∧ Path(g, x, ys, b)) {
         match via generalizing (a) {
-            Nil => λ _ none => match none {},
-            Cons(y, t) with (ih) => λ p m => match m {
+            [] => λ _ none => match none {},
+            [y, ..t] with (ih) => λ p m => match m {
                 Inl(e) => {
                     rw(e);
-                    ⟨Nil, t, Refl(), ⟨p.left, Refl()⟩, p.right⟩
+                    ⟨[], t, Refl(), ⟨p.left, Refl()⟩, p.right⟩
                 },
                 Inr(m) => {
                     let ⟨xs, ys, all, first, rest⟩ := ih(y, p.right, m);
@@ -87,8 +87,8 @@ namespace Path<V: Compare> {
     // Leaving out the rounds gives a path that visits no node twice.
     theorem simple(g: Graph<V>, a, b: V, via: List<V>): Path(g, a, via, b) → (∃ ws: List<V>, Path(g, a, ws, b) ∧ NoDup([a, ..ws]) ∧ (∀ x ∈ ws, x ∈ via)) {
         match via generalizing (a) {
-            Nil => λ p => ⟨Nil, p, ⟨λ none => none, Triv⟩, λ x none => none⟩,
-            Cons(x, t) with (ih) => λ p => {
+            [] => λ p => ⟨[], p, ⟨λ none => none, Triv⟩, λ x none => none⟩,
+            [x, ..t] with (ih) => λ p => {
                 let ⟨ws, rest, once, from⟩ := ih(x, p.right);
                 have within: (∀ y ∈ [x, ..ws], y ∈ [x, ..t]) := λ y m => match m {
                     Inl(e) => Inl(e),
@@ -110,7 +110,7 @@ namespace Path<V: Compare> {
 }
 
 namespace Reaches<V: Compare> {
-    theorem refl(g: Graph<V>, a: V): Reaches(g, a, a) { ⟨Nil, Refl()⟩ }
+    theorem refl(g: Graph<V>, a: V): Reaches(g, a, a) { ⟨[], Refl()⟩ }
 
     theorem edge({ g: Graph<V> }, { a, b: V }, h: g.edge(a, b)): Reaches(g, a, b) { ⟨[b], h, Refl()⟩ }
 
@@ -129,12 +129,12 @@ namespace Reaches<V: Compare> {
     theorem keeps({ g: Graph<V> }, P: V → Sort, step: ∀ a, b: V, P(a) → g.edge(a, b) → P(b), { a, b: V }, start: P(a), h: Reaches(g, a, b)): P(b) {
         let ⟨via, p⟩ := h;
         have all: (∀ via: List<V>, ∀ a: V, P(a) → Path(g, a, via, b) → P(b)) := λ via => match via {
-            Nil => λ a here p => {
+            [] => λ a here p => {
                 have same: a = b := p;
                 rw(-same);
                 here
             },
-            Cons(x, _) with (ih) => λ a here p => ih(x, step(a, x, here, p.left), p.right)
+            [x, .._] with (ih) => λ a here p => ih(x, step(a, x, here, p.left), p.right)
         };
         all(via, a, start, p)
     }
@@ -148,12 +148,12 @@ namespace Reaches<V: Compare> {
 // A path as a run of the steps `R`.
 theorem Reaches::star<V: Compare>({ g: Graph<V> }, { R: V → V → Sort }, step: ∀ a, b: V, g.edge(a, b) → R(a, b), { a, b: V }, h: Reaches(g, a, b)): Star(R, a, b) {
     have walk: (∀ via: List<V>, ∀ a: V, Path(g, a, via, b) → Star(R, a, b)) := λ via => match via {
-        Nil => λ a p => {
+        [] => λ a p => {
             have same: a = b := p;
             rw(same);
             Star::refl(R, b)
         },
-        Cons(x, _) with (ih) => λ a p => Star::cons(R, a, x, b, step(a, x, p.left), ih(x, p.right))
+        [x, .._] with (ih) => λ a p => Star::cons(R, a, x, b, step(a, x, p.left), ih(x, p.right))
     };
     let ⟨via, p⟩ := h;
     walk(via, a, p)

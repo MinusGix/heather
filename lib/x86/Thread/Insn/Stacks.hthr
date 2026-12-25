@@ -66,89 +66,89 @@ import x86::Init::Basic::{ List::map };
 
 namespace Follows {
     // ## The stack
-    theorem stack_offset(cx: Running, { b: Bool }, delta: Bits(64)): Follows(cx, b, b, Stack::stackOffset(delta), |_| Act::bind(Act::gpr(Gpr::rsp), |sp| Act::pure(sp + delta))) {
-        have plain: (sp: Bits(64)) → Bits::zext(64, Bits::slice(sp + delta, 0, 64)) == sp + delta = |sp| whole_slice(sp + delta);
-        have h: Follows(cx, b, b, Sem::bind(Registers::gpr(Gpr::rsp), |sp| Sem::pure(Bits::zext(64, Bits::slice(sp + delta, 0, 64)))), |_| Act::bind(Act::gpr(Gpr::rsp), |sp| Act::pure(sp + delta))) = value_as(cx := cx, a := b, b := b, n := 64, k := 64, Registers::gpr(Gpr::rsp), Act::gpr(Gpr::rsp), gpr(cx := cx, b := b, Gpr::rsp), |sp| Bits::zext(64, Bits::slice(sp + delta, 0, 64)), |sp| sp + delta, plain);
-        at_user(cx := cx, a := b, b := b, Stack::stackOffset(delta), |_| Act::bind(Act::gpr(Gpr::rsp), |sp| Act::pure(sp + delta)), |v, q, s, m, w, same, clean| h(v, Regs::asUser(q), s, m, w, same, clean))
+    theorem stack_offset(cx: Running, { b: Bool }, delta: Bits(64)): Follows(cx, b, b, Stack::stackOffset(delta), λ _ => Act::gpr(Gpr::rsp).bind(λ sp => Act::pure(sp + delta))) {
+        have plain: (sp: Bits(64)) → Bits::zext(64, (sp + delta).slice(0, 64)) = sp + delta := λ sp => whole_slice(sp + delta);
+        have h: Follows(cx, b, b, Registers::gpr(Gpr::rsp).bind(λ sp => Sem::pure(Bits::zext(64, (sp + delta).slice(0, 64)))), λ _ => Act::gpr(Gpr::rsp).bind(λ sp => Act::pure(sp + delta))) := value_as(cx := cx, a := b, b := b, n := 64, k := 64, Registers::gpr(Gpr::rsp), Act::gpr(Gpr::rsp), gpr(cx := cx, b := b, Gpr::rsp), λ sp => Bits::zext(64, (sp + delta).slice(0, 64)), λ sp => sp + delta, plain);
+        at_user(cx := cx, a := b, b := b, Stack::stackOffset(delta), λ _ => Act::gpr(Gpr::rsp).bind(λ sp => Act::pure(sp + delta)), λ v q s m w same clean => h(v, Regs::asUser(q), s, m, w, same, clean))
     }
 
-    theorem set_stack(cx: Running, { b: Bool }, sp: Bits(64)): Follows(cx, b, b, Stack::setStack(sp), |_| Act::setGpr(Gpr::rsp, sp)) {
-        let value = |old: Bits(64)| Bits::splice(old, 0, Bits::slice(sp, 0, 64));
-        let code = Sem::bind(Registers::gpr(Gpr::rsp), |old| Registers::setGpr(Gpr::rsp, value(old)));
-        let long = Act::bind(Act::gpr(Gpr::rsp), |old| Act::setGpr(Gpr::rsp, value(old)));
-        have h: Follows(cx, b, b, code, |_| Act::setGpr(Gpr::rsp, sp)) = covered(cx := cx, a := b, b := b, code, |_| long, |_| Act::setGpr(Gpr::rsp, sp), |_, v| covers(long(v), Act::setGpr(Gpr::rsp, sp)(v), Refl(), map_eq(|x: Bits(64)| (Act::setGpr(Gpr::rsp, x)(v)).view, _, _, whole_splice(v.gpr.rsp, sp)), |_| ()), then(cx := cx, a := b, b := b, c := b, Registers::gpr(Gpr::rsp), |old| Registers::setGpr(Gpr::rsp, value(old)), Act::gpr(Gpr::rsp), |old, _| Act::setGpr(Gpr::rsp, value(old)), gpr(cx := cx, b := b, Gpr::rsp), |old| set_gpr(cx := cx, b := b, Gpr::rsp, value(old))));
-        at_user(cx := cx, a := b, b := b, Stack::setStack(sp), |_| Act::setGpr(Gpr::rsp, sp), |v, q, s, m, w, same, clean| h(v, Regs::asUser(q), s, m, w, same, clean))
+    theorem set_stack(cx: Running, { b: Bool }, sp: Bits(64)): Follows(cx, b, b, Stack::setStack(sp), λ _ => Act::setGpr(Gpr::rsp, sp)) {
+        let value := λ(old: Bits(64)) => old.splice(0, sp.slice(0, 64));
+        let code := Registers::gpr(Gpr::rsp).bind(λ old => Registers::setGpr(Gpr::rsp, value(old)));
+        let long := Act::gpr(Gpr::rsp).bind(λ old => Act::setGpr(Gpr::rsp, value(old)));
+        have h: Follows(cx, b, b, code, λ _ => Act::setGpr(Gpr::rsp, sp)) := covered(cx := cx, a := b, b := b, code, λ _ => long, λ _ => Act::setGpr(Gpr::rsp, sp), λ _ v => covers(long(v), Act::setGpr(Gpr::rsp, sp)(v), Refl(), map_eq(λ(x: Bits(64)) => (Act::setGpr(Gpr::rsp, x)(v)).view, _, _, whole_splice(v.gpr.rsp, sp)), λ _ => ()), then(cx := cx, a := b, b := b, c := b, Registers::gpr(Gpr::rsp), λ old => Registers::setGpr(Gpr::rsp, value(old)), Act::gpr(Gpr::rsp), λ old _ => Act::setGpr(Gpr::rsp, value(old)), gpr(cx := cx, b := b, Gpr::rsp), λ old => set_gpr(cx := cx, b := b, Gpr::rsp, value(old))));
+        at_user(cx := cx, a := b, b := b, Stack::setStack(sp), λ _ => Act::setGpr(Gpr::rsp, sp), λ v q s m w same clean => h(v, Regs::asUser(q), s, m, w, same, clean))
     }
 
-    theorem move_stack(cx: Running, { b: Bool }, delta: Bits(64)): Follows(cx, b, b, Stack::moveStack(delta), |_| Act::moveStack(delta)) { then(cx := cx, a := b, b := b, c := b, Registers::gpr(Gpr::rsp), |sp| Stack::setStack(sp + delta), Act::gpr(Gpr::rsp), |sp, _| Act::setGpr(Gpr::rsp, sp + delta), gpr(cx := cx, b := b, Gpr::rsp), |sp| set_stack(cx, b := b, sp + delta)) }
+    theorem move_stack(cx: Running, { b: Bool }, delta: Bits(64)): Follows(cx, b, b, Stack::moveStack(delta), λ _ => Act::moveStack(delta)) { then(cx := cx, a := b, b := b, c := b, Registers::gpr(Gpr::rsp), λ sp => Stack::setStack(sp + delta), Act::gpr(Gpr::rsp), λ sp _ => Act::setGpr(Gpr::rsp, sp + delta), gpr(cx := cx, b := b, Gpr::rsp), λ sp => set_stack(cx, b := b, sp + delta)) }
 
-    theorem drop_stack(cx: Running, { b: Bool }, delta: Bits(64)): Follows(cx, b, b, Stack::moveStack(delta), |_| Act::dropStack(delta)) { then(cx := cx, a := b, b := b, c := b, Registers::gpr(Gpr::rsp), |sp| Stack::setStack(sp + delta), Act::gpr(Gpr::rsp), |sp, _| Act::setGpr(Gpr::rsp, Act::moved(sp, delta)), gpr(cx := cx, b := b, Gpr::rsp), |sp| eq_subst_r(|x: Bits(64)| Follows(cx, b, b, Stack::setStack(sp + delta), |_| Act::setGpr(Gpr::rsp, x)), moved_sum(sp, delta), set_stack(cx, b := b, sp + delta))) }
+    theorem drop_stack(cx: Running, { b: Bool }, delta: Bits(64)): Follows(cx, b, b, Stack::moveStack(delta), λ _ => Act::dropStack(delta)) { then(cx := cx, a := b, b := b, c := b, Registers::gpr(Gpr::rsp), λ sp => Stack::setStack(sp + delta), Act::gpr(Gpr::rsp), λ sp _ => Act::setGpr(Gpr::rsp, Act::moved(sp, delta)), gpr(cx := cx, b := b, Gpr::rsp), λ sp => eq_subst_r(λ(x: Bits(64)) => Follows(cx, b, b, Stack::setStack(sp + delta), λ _ => Act::setGpr(Gpr::rsp, x)), moved_sum(sp, delta), set_stack(cx, b := b, sp + delta))) }
 
     // Where a slot of the stack is.
-    fn slotAct(f: Frames, kind: AccessKind, delta: Bits(64), sz: Size) → Act(Loc) { Act::bind(Act::bind(Act::gpr(Gpr::rsp), |sp| Act::pure(sp + delta)), |la| Act::find(f, kind, la, Size::bytes(sz))) }
+    fn slotAct(f: Frames, kind: AccessKind, delta: Bits(64), sz: Size) → Act(Loc) { Act::gpr(Gpr::rsp).bind(λ sp => Act::pure(sp + delta)).bind(λ la => Act::find(f, kind, la, sz.bytes())) }
 
-    theorem slot(cx: Running, kind: AccessKind, delta: Bits(64), sz: Size): Follows(cx, false, false, Sem::bind(Stack::stackOffset(delta), |la| Access::locate(Seg::ss, la, Size::bytes(sz), kind)), |_| slotAct(cx.frames, kind, delta, sz)) { then(cx := cx, a := false, b := false, c := false, Stack::stackOffset(delta), |la| Access::locate(Seg::ss, la, Size::bytes(sz), kind), Act::bind(Act::gpr(Gpr::rsp), |sp| Act::pure(sp + delta)), |la, _| Act::find(cx.frames, kind, la, Size::bytes(sz)), stack_offset(cx, b := false, delta), |la| located(cx, Seg::ss, Refl(), la, Size::bytes(sz), kind, some_bytes(sz), few_bytes(sz))) }
+    theorem slot(cx: Running, kind: AccessKind, delta: Bits(64), sz: Size): Follows(cx, false, false, Stack::stackOffset(delta).bind(λ la => Access::locate(Seg::ss, la, sz.bytes(), kind)), λ _ => slotAct(cx.frames, kind, delta, sz)) { then(cx := cx, a := false, b := false, c := false, Stack::stackOffset(delta), λ la => Access::locate(Seg::ss, la, sz.bytes(), kind), Act::gpr(Gpr::rsp).bind(λ sp => Act::pure(sp + delta)), λ la _ => Act::find(cx.frames, kind, la, sz.bytes()), stack_offset(cx, b := false, delta), λ la => located(cx, Seg::ss, Refl(), la, sz.bytes(), kind, some_bytes(sz), few_bytes(sz))) }
 
     // `pushValue`, with the number of bytes written apart.
-    fn pushAt(down, bytes, n: Nat, x: Bits(n)) → Sem(Unit) {
-        <- Access::store((<- Sem::bind(Stack::stackOffset(BitVec::neg(Bits::ofNat(64, down))), |la| Access::locate(Seg::ss, la, bytes, AccessKind::write))), x);
-        Stack::moveStack(BitVec::neg(Bits::ofNat(64, bytes)))
+    fn pushAt(down, bytes, n: ℕ, x: Bits(n)) → Sem(Unit) {
+        <- Access::store((<- Stack::stackOffset(Bits::ofNat(64, down).neg()).bind(λ la => Access::locate(Seg::ss, la, bytes, AccessKind::write))), x);
+        Stack::moveStack(Bits::ofNat(64, bytes).neg())
     }
 
-    theorem push_at(cx: Running, sz: Size, x: Bits(Size::bits(sz))): Follows(cx, false, true, pushAt(Size::bytes(sz), Size::bytes(sz), Size::bits(sz), x), |_| Act::push(sz, x)) {
-        |v| {
-            let n = Size::bytes(sz);
-            let delta = BitVec::neg(Bits::ofNat(64, n));
-            let la = v.gpr.rsp + delta;
-            let find = slotAct(cx.frames, AccessKind::write, delta, sz);
-            let rest = |loc: Loc| Sem::bind(Access::store(loc, x), |_| Stack::moveStack(delta));
-            let does = Act::bind(Act::store(sz, la, x), |_| Act::moveStack(delta));
-            let long = Act::bind(find, |_| does);
-            have next: From(cx, false, true, v, rest(List::map(Frames::place(cx.frames), Linear::span(la, n))), |_| does) = then(cx := cx, a := false, b := true, c := true, Access::store(List::map(Frames::place(cx.frames), Linear::span(la, n)), x), |_| Stack::moveStack(delta), Act::store(sz, la, x), |_, _| Act::moveStack(delta), stored(cx, b := false, sz, la, x), |_| move_stack(cx, b := true, delta))(v);
-            covered_from(cx := cx, a := false, b := true, v, pushAt(n, n, Size::bits(sz), x), |_| long, |_| Act::push(sz, x), |_| covers(long(v), Act::push(sz, x)(v), Refl(), Refl(), |met| (met.fst, met)), step(cx := cx, a := false, b := false, c := true, Sem::bind(Stack::stackOffset(delta), |la| Access::locate(Seg::ss, la, n, AccessKind::write)), rest, find, |_, _| does, v, slot(cx, AccessKind::write, delta, sz)(v), next))
+    theorem push_at(cx: Running, sz: Size, x: Bits(sz.bits())): Follows(cx, false, true, pushAt(sz.bytes(), sz.bytes(), sz.bits(), x), λ _ => Act::push(sz, x)) {
+        λ v => {
+            let n := sz.bytes();
+            let delta := Bits::ofNat(64, n).neg();
+            let la := v.gpr.rsp + delta;
+            let find := slotAct(cx.frames, AccessKind::write, delta, sz);
+            let rest := λ(loc: Loc) => Access::store(loc, x).bind(λ _ => Stack::moveStack(delta));
+            let does := Act::store(sz, la, x).bind(λ _ => Act::moveStack(delta));
+            let long := find.bind(λ _ => does);
+            have next: From(cx, false, true, v, rest(List::map(cx.frames.place(), Linear::span(la, n))), λ _ => does) := then(cx := cx, a := false, b := true, c := true, Access::store(List::map(cx.frames.place(), Linear::span(la, n)), x), λ _ => Stack::moveStack(delta), Act::store(sz, la, x), λ _ _ => Act::moveStack(delta), stored(cx, b := false, sz, la, x), λ _ => move_stack(cx, b := true, delta))(v);
+            covered_from(cx := cx, a := false, b := true, v, pushAt(n, n, sz.bits(), x), λ _ => long, λ _ => Act::push(sz, x), λ _ => covers(long(v), Act::push(sz, x)(v), Refl(), Refl(), λ met => (met.fst, met)), step(cx := cx, a := false, b := false, c := true, Stack::stackOffset(delta).bind(λ la => Access::locate(Seg::ss, la, n, AccessKind::write)), rest, find, λ _ _ => does, v, slot(cx, AccessKind::write, delta, sz)(v), next))
         }
     }
 
-    theorem once(n: Nat): n == 1 * n { mul_left_one(n) }
+    theorem once(n: ℕ): n = 1 * n { mul_left_one(n) }
 
-    theorem push_value(cx: Running, sz: Size, x: Bits(Size::bits(sz))): Follows(cx, false, true, Stack::pushValue(x), |_| Act::push(sz, x)) {
-        have whole: Follows(cx, false, true, pushAt(Size::bits(sz) / 8, Size::bits(sz) / 8, Size::bits(sz), x), |_| Act::push(sz, x)) = eq_subst_r(|k: Nat| Follows(cx, false, true, pushAt(k, k, Size::bits(sz), x), |_| Act::push(sz, x)), whole_bytes(sz), push_at(cx, sz, x));
-        eq_subst_r(|k: Nat| Follows(cx, false, true, pushAt(k, Size::bits(sz) / 8, Size::bits(sz), x), |_| Act::push(sz, x)), once(Size::bits(sz) / 8), whole)
+    theorem push_value(cx: Running, sz: Size, x: Bits(sz.bits())): Follows(cx, false, true, Stack::pushValue(x), λ _ => Act::push(sz, x)) {
+        have whole: Follows(cx, false, true, pushAt(sz.bits() / 8, sz.bits() / 8, sz.bits(), x), λ _ => Act::push(sz, x)) := eq_subst_r(λ(k: ℕ) => Follows(cx, false, true, pushAt(k, k, sz.bits(), x), λ _ => Act::push(sz, x)), whole_bytes(sz), push_at(cx, sz, x));
+        eq_subst_r(λ(k: ℕ) => Follows(cx, false, true, pushAt(k, sz.bits() / 8, sz.bits(), x), λ _ => Act::push(sz, x)), once(sz.bits() / 8), whole)
     }
 
-    fn popAt(bytes, n: Nat) → Sem(Bits(n)) {
-        let x <- Access::load(n, (<- Sem::bind(Stack::stackOffset(bv(0, 64)), |la| Access::locate(Seg::ss, la, bytes, AccessKind::read))));
+    fn popAt(bytes, n: ℕ) → Sem(Bits(n)) {
+        let x <- Access::load(n, (<- Stack::stackOffset(bv(0, 64)).bind(λ la => Access::locate(Seg::ss, la, bytes, AccessKind::read))));
         <- Stack::moveStack(Bits::ofNat(64, bytes));
         Sem::pure(x)
     }
 
-    theorem pop_at(cx: Running, sz: Size): Follows(cx, false, false, popAt(Size::bytes(sz), Size::bits(sz)), |_| Act::pop(sz)) {
-        |v| {
-            let n = Size::bytes(sz);
-            let delta = Bits::ofNat(64, n);
-            let find = slotAct(cx.frames, AccessKind::read, bv(0, 64), sz);
-            let up = |x: Bits(Size::bits(sz))| Sem::bind(Stack::moveStack(delta), |_| Sem::pure(x));
-            let does_up = |x: Bits(Size::bits(sz))| Act::bind(Act::moveStack(delta), |_| Act::pure(x));
-            let rest = |loc: Loc| Sem::bind(Access::load(Size::bits(sz), loc), up);
-            let does = |la: Linear| Act::bind(Act::load(sz, la), does_up);
-            let long = Act::bind(find, |_| does(v.gpr.rsp + bv(0, 64)));
-            have at: (la: Linear) → From(cx, false, false, v, rest(List::map(Frames::place(cx.frames), Linear::span(la, n))), |_| does(la)) = |la| then(cx := cx, a := false, b := false, c := false, Access::load(Size::bits(sz), List::map(Frames::place(cx.frames), Linear::span(la, n))), up, Act::load(sz, la), |x, _| does_up(x), loaded(cx, sz, la), |x| then(cx := cx, a := false, b := false, c := false, Stack::moveStack(delta), |_| Sem::pure(x), Act::moveStack(delta), |_, _| Act::pure(x), move_stack(cx, b := false, delta), |_| pure(cx := cx, b := false, x)))(v);
-            have h: From(cx, false, false, v, popAt(n, Size::bits(sz)), |_| long) = step(cx := cx, a := false, b := false, c := false, Sem::bind(Stack::stackOffset(bv(0, 64)), |la| Access::locate(Seg::ss, la, n, AccessKind::read)), rest, find, |_, _| does(v.gpr.rsp + bv(0, 64)), v, slot(cx, AccessKind::read, bv(0, 64), sz)(v), at(v.gpr.rsp + bv(0, 64)));
-            have there: v.gpr.rsp + bv(0, 64) == v.gpr.rsp = Linear::plus_zero(v.gpr.rsp);
-            covered_from(cx := cx, a := false, b := false, v, popAt(n, Size::bits(sz)), |_| long, |_| Act::pop(sz), |_| covers(long(v), Act::pop(sz)(v), map_eq(|la: Linear| Bytewise::word(v.mem, Size::bits(sz), n, la), _, _, there), Refl(), |met| eq_subst_r(|la: Linear| Meets(cx.own, [Need::reads(la, n)] ++ (does(la)(v)).needs), there, (met.fst, met))), h)
+    theorem pop_at(cx: Running, sz: Size): Follows(cx, false, false, popAt(sz.bytes(), sz.bits()), λ _ => Act::pop(sz)) {
+        λ v => {
+            let n := sz.bytes();
+            let delta := Bits::ofNat(64, n);
+            let find := slotAct(cx.frames, AccessKind::read, bv(0, 64), sz);
+            let up := λ(x: Bits(sz.bits())) => Stack::moveStack(delta).bind(λ _ => Sem::pure(x));
+            let does_up := λ(x: Bits(sz.bits())) => Act::moveStack(delta).bind(λ _ => Act::pure(x));
+            let rest := λ(loc: Loc) => Access::load(sz.bits(), loc).bind(up);
+            let does := λ(la: Linear) => Act::load(sz, la).bind(does_up);
+            let long := find.bind(λ _ => does(v.gpr.rsp + bv(0, 64)));
+            have at: (la: Linear) → From(cx, false, false, v, rest(List::map(cx.frames.place(), la.span(n))), λ _ => does(la)) := λ la => then(cx := cx, a := false, b := false, c := false, Access::load(sz.bits(), List::map(cx.frames.place(), la.span(n))), up, Act::load(sz, la), λ x _ => does_up(x), loaded(cx, sz, la), λ x => then(cx := cx, a := false, b := false, c := false, Stack::moveStack(delta), λ _ => Sem::pure(x), Act::moveStack(delta), λ _ _ => Act::pure(x), move_stack(cx, b := false, delta), λ _ => pure(cx := cx, b := false, x)))(v);
+            have h: From(cx, false, false, v, popAt(n, sz.bits()), λ _ => long) := step(cx := cx, a := false, b := false, c := false, Stack::stackOffset(bv(0, 64)).bind(λ la => Access::locate(Seg::ss, la, n, AccessKind::read)), rest, find, λ _ _ => does(v.gpr.rsp + bv(0, 64)), v, slot(cx, AccessKind::read, bv(0, 64), sz)(v), at(v.gpr.rsp + bv(0, 64)));
+            have there: v.gpr.rsp + bv(0, 64) = v.gpr.rsp := Linear::plus_zero(v.gpr.rsp);
+            covered_from(cx := cx, a := false, b := false, v, popAt(n, sz.bits()), λ _ => long, λ _ => Act::pop(sz), λ _ => covers(long(v), Act::pop(sz)(v), map_eq(λ(la: Linear) => v.mem.word(sz.bits(), n, la), _, _, there), Refl(), λ met => eq_subst_r(λ(la: Linear) => Meets(cx.own, [Need::reads(la, n)] ++ (does(la)(v)).needs), there, (met.fst, met))), h)
         }
     }
 
-    theorem pop_value(cx: Running, sz: Size): Follows(cx, false, false, Stack::popValue(Size::bits(sz)), |_| Act::pop(sz)) { eq_subst_r(|k: Nat| Follows(cx, false, false, popAt(k, Size::bits(sz)), |_| Act::pop(sz)), whole_bytes(sz), pop_at(cx, sz)) }
+    theorem pop_value(cx: Running, sz: Size): Follows(cx, false, false, Stack::popValue(sz.bits()), λ _ => Act::pop(sz)) { eq_subst_r(λ(k: ℕ) => Follows(cx, false, false, popAt(k, sz.bits()), λ _ => Act::pop(sz)), whole_bytes(sz), pop_at(cx, sz)) }
 
-    theorem stack(cx: Running, i: StackInstr): Follows(cx, false, true, StackInstr::run(i), |_| Act::stack(i)) {
+    theorem stack(cx: Running, i: StackInstr): Follows(cx, false, true, i.run(), λ _ => Act::stack(i)) {
         match i {
-            push(size, src) => then(cx := cx, a := false, b := false, c := true, RegMemImm::read(src), |x| Stack::pushValue(x), Act::readRegMemImm(src), |x, _| Act::push(Size16Up::size(size), x), read_reg_mem_imm(cx, src), |x| push_value(cx, Size16Up::size(size), x)),
+            push(size, src) => then(cx := cx, a := false, b := false, c := true, src.read(), λ x => Stack::pushValue(x), Act::readRegMemImm(src), λ x _ => Act::push(size.size(), x), read_reg_mem_imm(cx, src), λ x => push_value(cx, size.size(), x)),
             pop(size, dst) => match dst {
-                reg(r) => later(cx := cx, a := false, code := StackInstr::run(StackInstr::pop(size, RegMem::reg(r))), x := |_| Act::stack(StackInstr::pop(size, RegMem::reg(r))), then(cx := cx, a := false, b := false, c := false, Stack::popValue(Size::bits(Size16Up::size(size))), |x| ReadWrite::writeReg(r, x), Act::pop(Size16Up::size(size)), |x, _| Act::writeReg(r, x), pop_value(cx, Size16Up::size(size)), |x| write_reg(cx := cx, b := false, r, x))),
-                mem(a) => never(cx := cx, a := false, b := true, StackInstr::run(StackInstr::pop(size, RegMem::mem(a))), ())
+                reg(r) => later(cx := cx, a := false, code := StackInstr::pop(size, RegMem::reg(r)).run(), x := λ _ => Act::stack(StackInstr::pop(size, RegMem::reg(r))), then(cx := cx, a := false, b := false, c := false, Stack::popValue(size.size().bits()), λ x => ReadWrite::writeReg(r, x), Act::pop(size.size()), λ x _ => Act::writeReg(r, x), pop_value(cx, size.size()), λ x => write_reg(cx := cx, b := false, r, x))),
+                mem(a) => never(cx := cx, a := false, b := true, StackInstr::pop(size, RegMem::mem(a)).run(), ())
             },
-            _ => never(cx := cx, a := false, b := true, StackInstr::run(i), ())
+            _ => never(cx := cx, a := false, b := true, i.run(), ())
         }
     }
 }

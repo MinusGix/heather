@@ -22,39 +22,39 @@ namespace Native {
             any,
             constant,
             // The number of an operation that makes it.
-            made(by: Nat)
+            made(by: ℕ)
         }
 
         fn needs_of(known: List<Bool>, vars, ts: List<Ty>, c: Terms(vars, ts)) → List<Need> {
             match c {
-                none => Nil,
-                var (t, _, x, _) with (rest) => Cons(match is_marked(vars, t, x)(known) {
+                none => [],
+                var (t, _, x, _) with (rest) => [match is_marked(vars, t, x)(known) {
                     true => Need::constant,
                     false => Need::any
-                }, rest),
-                op(o, _, _, _) with (_, rest) => Cons(Need::made(op_number(o)), rest)
+                }, ..rest],
+                op(o, _, _, _) with (_, rest) => [Need::made(op_number(o)), ..rest]
             }
         }
 
         // What is seen of a class.
         struct Sight {
             constant: Bool,
-            made: List<Nat>
+            made: List<ℕ>
         }
 
         fn sight(p: Property, c: Option<Class(p)>) → Sight {
             match c {
-                None => Sight::mk(false, Nil),
-                Some(k) => Sight::mk(is_found(p.only(k.ty, k.known)), Graph::forms(p, c).map(|f| op_number(f.op)))
+                None => Sight::mk(false, []),
+                Some(k) => Sight::mk(is_found(p.only(k.ty, k.known)), Graph::forms(p, c).map(λ f => op_number(f.op)))
             }
         }
 
-        fn sights(p: Property, G: Graph(p), ns: List<Nat>) → List<Sight> { ns.map(|n| sight(p, Table::get(G.classes, Graph::root(p, G, n)))) }
+        fn sights(p: Property, G: Graph(p), ns: List<ℕ>) → List<Sight> { ns.map(λ n => sight(p, G.classes.get(Graph::root(p, G, n)))) }
 
-        fn among(n: Nat, ms: List<Nat>) → Bool {
+        fn among(n: ℕ, ms: List<ℕ>) → Bool {
             match ms {
-                Nil => false,
-                Cons(m, _) with (ih) => match same(n, m) {
+                [] => false,
+                [m, .._] with (ih) => match same(n, m) {
                     true => true,
                     false => ih
                 }
@@ -71,10 +71,10 @@ namespace Native {
 
         fn all_met(needs: List<Need>) → List<Sight> → Bool {
             match needs {
-                Nil => |_| true,
-                Cons(need, _) with (ih) => |ss| match ss {
-                    Nil => false,
-                    Cons(s, ss) => match is_met(need, s) {
+                [] => λ _ => true,
+                [need, .._] with (ih) => λ ss => match ss {
+                    [] => false,
+                    [s, ..ss] => match is_met(need, s) {
                         true => ih(ss),
                         false => false
                     }
@@ -87,7 +87,7 @@ namespace Native {
                 true => true,
                 false => match turns {
                     true => all_met(needs)(match ss {
-                        Cons(a, Cons(b, Nil)) => [b, a],
+                        [a, b] => [b, a],
                         _ => ss
                     }),
                     false => false
@@ -106,9 +106,9 @@ namespace Native {
         // The rules that may say something about an operation, by what is seen of its arguments.
         fn that_fit(p: Property, turns: Bool, ss: List<Sight>, es: List<Entry(p)>) → List<Entry(p)> {
             match es {
-                Nil => Nil,
-                Cons(e, _) with (ih) => match may_fit(turns, e.needs, ss) {
-                    true => Cons(e, ih),
+                [] => [],
+                [e, .._] with (ih) => match may_fit(turns, e.needs, ss) {
+                    true => [e, ..ih],
                     false => ih
                 }
             }

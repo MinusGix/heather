@@ -26,7 +26,7 @@ namespace Multiset<A: Compare> {
 
     instance Operator::FromList<Multiset<A>, A> { from_list := λ xs _ => of(xs) }
 
-    fn count(m: Multiset<A>, a: A) → Nat { m.elems.count(a) }
+    fn count(m: Multiset<A>, a: A) → ℕ { m.elems.count(a) }
 
     theorem count_of(xs: List<A>, a: A): of(xs).count(a) = xs.count(a) { List::count_sort(xs, a) }
 
@@ -49,7 +49,7 @@ namespace Multiset<A: Compare> {
     }
 
     fn eq_dec(m, n: Multiset<A>) → m = n ∨ ¬(m = n) {
-        match List::eq_dec(m.elems, n.elems) {
+        match m.elems.eq_dec(n.elems) {
             Inl(e) => Inl(eq_of_elems(e)),
             Inr(no) => Inr(λ h => no({
                 rw(h);
@@ -62,7 +62,7 @@ namespace Multiset<A: Compare> {
 // The operations. Each one works on the list of elements, and a `count_` theorem
 // says what it does.
 namespace Multiset<A: Compare> {
-    fn empty → Multiset<A> { of(Nil) }
+    fn empty → Multiset<A> { of([]) }
 
     theorem count_empty(a: A): empty.count(a) = 0 { Refl() }
 
@@ -97,7 +97,7 @@ namespace Multiset<A: Compare> {
         le := le
     }
 
-    fn size(m: Multiset<A>) → Nat { m.elems.len() }
+    fn size(m: Multiset<A>) → ℕ { m.elems.len() }
 
     theorem size_of(xs: List<A>): of(xs).size() = xs.len() { perm_len(xs, xs.sort(), List::perm_sort(xs)).symm }
 
@@ -199,8 +199,8 @@ namespace Multiset<A: Compare> {
     // more element keeps it.
     theorem induct_of(P: Multiset<A> → Sort, zero: P(empty), step: ∀ x: A, ∀ m: Multiset<A>, P(m) → P(single(x) + m), xs: List<A>): P(of(xs)) {
         match xs {
-            Nil => zero,
-            Cons(x, t) with (ih) => {
+            [] => zero,
+            [x, ..t] with (ih) => {
                 rw(of_cons(x, t));
                 step(x, of(t), ih)
             }
