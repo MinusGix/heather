@@ -14,10 +14,12 @@ const IN_BYTES: &[&str] = &["native", "in_bytes"];
 /// Whether a file has a text with values in it, such as `f"cat: {name}"`.
 fn has_values_in_text(source: &str) -> bool { source.contains("f\"") }
 
-/// The bytes that an input or a file can hold at a time (`zero_page` in lib/native/lent.hthr).
-const PAGE: usize = 4096;
+/// The bytes that an input or a file can hold at a time (`zero_input` in lib/native/lent.hthr).
+const PAGE: usize = 1 << 16;
+/// If they come in whole lines, a line has to fit (`zero_lines`).
+const LINES_PAGE: usize = 1 << 24;
 /// The one of its output also has two numbers: how much waits there, and what went wrong (`Paged` in std::world::paged).
-const OUT_ROOM: usize = PAGE + 16;
+const OUT_ROOM: usize = 4096 + 16;
 
 /// What a program can lend its `main`.
 #[derive(Clone, Copy, PartialEq)]
@@ -79,7 +81,7 @@ impl Shape {
     /// Whether its input or its files have a page.
     fn reads(&self) -> bool { self.lent.iter().any(|k| k.has_page()) }
     /// The first room of a program is for that page, or for the one of its output.
-    fn page(&self) -> usize { if self.reads() { PAGE } else if self.paged { OUT_ROOM } else { 0 } }
+    fn page(&self) -> usize { if self.lent.contains(&Lent::Lines) { LINES_PAGE } else if self.reads() { PAGE } else if self.paged { OUT_ROOM } else { 0 } }
     /// And if both have one, the second room is for the output. The address of the stack comes first in it.
     fn behind(&self) -> usize { if self.reads() && self.paged { OUT_ROOM + 8 } else { 0 } }
     /// The same as Heather writes it.
@@ -346,9 +348,12 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
     // What the routine gets: the pages, and where its words are.
     let two = shape.behind() > 0;
     let (mut first, mut passed) = (String::new(), vec![]);
+    // Its page, or the one of its output if it doesn't read.
+    let (page, small) = match shape.page() { PAGE => ("Native::zero_input", "input_small"), LINES_PAGE => ("Native::zero_lines", "lines_small"), _ => ("Native::zero_room", "room_small") };
+    let blank = "Native::zero_room";
     if shape.page() > 0 {
         first += "m.xs, ";
-        passed.push(format!("m.xs, (Native::{}(m.xs, m.long), ())", if shape.reads() { "page_small" } else { "room_small" }))
+        passed.push(format!("m.xs, (Native::{small}(m.xs, m.long), ())"))
     }
     if two {
         first += "m.second, m.stack, ";
@@ -359,14 +364,11 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
     }
     passed.extend(shape.lent.iter().map(|k| k.passed(", ((), ())")));
     let runs = if passed.is_empty() { runs } else { format!("{runs}({})", passed.join(", ")) };
-    let (zeros, blank) = ("Native::zero_page", "Native::zero_room");
     let from = if two { "Arguments::word(m.second, 0)" } else { "m.from" };
     let here = format!("Arguments::words({from}, m.stack)");
     let mut steps = vec![(call(&main.path, first), runs)];
     let mut step = |now: String, why: String| steps.push((now, why));
     let at = |x: &str, now: String, is: &str| format!("{whole}.gives_at(λ({x}) => {now}, {is}, _)");
-    // Its page, and the one of its output. A program that doesn't read has that in the place of the other.
-    let page = if shape.reads() { zeros } else { blank };
     let behind = if two { "Native::out_page(m.second)" } else { "m.xs" };
     if shape.asks_words() { step(started("m.xs", behind, &here), "_".into()) }
     if shape.page() > 0 { step(started(page, if two { behind } else { blank }, &here), at("page: List<u8>", started("page", if two { behind } else { "page" }, &here), "m.zeros")) }

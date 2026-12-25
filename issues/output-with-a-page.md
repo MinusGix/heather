@@ -47,6 +47,7 @@ theorem Buffered::write_append<W: Write>(b: Buffered<W>, s, t: Text): write(b, s
 | `last_first` with 200,000 numbers | 1.3 s | 0.02 s, 315 writes |
 
 - **`Paged` is only the page.** How many bytes wait, and what went wrong before, are two numbers behind its first 4,096 bytes ([number_in.hthr](../lib/std/text/number_in.hthr)). With fields for them, each call and each loop carried five words along, and `main` of `cat` and `hgrep` needed 126 and 137 million steps of the 100 million that one proof may take. With two words it is 95 and 97 million.
+- **`out.write(f"{n} lines\n")`** goes into the page part by part, for any number and any error (`Paged::says_number`, [parts.hthr](../lib/std/world/parts.hthr)).
 - **It is proved to be `Buffered`:** `Paged::same`, `Paged::write_append` and `Paged::flush_same`, and a page of zeros is an empty one (`Paged::begins`).
 - **`out: &mut Output` stays without a page.** That is Linux itself, so each `write` is a call, which is what a program wants that shows something and then waits for an answer.
 - **Where it lies:** a program that also reads has a second room for it (`Native::Room::behind`), and else it's the first one.

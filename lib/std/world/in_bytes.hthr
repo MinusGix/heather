@@ -4,8 +4,8 @@
 // `f"cat: {name}: {why}"`: each part goes out from where it is. That is as slow as it sounds, and right for a line
 // that says what went wrong. For more there is `Paged`.
 import self::error;
+import self::parts;
 import self::tell;
-import self::tells;
 import self::text;
 import self::write;
 import std::core::loop;
@@ -78,40 +78,11 @@ namespace InBytes {
         }
     }
 
-    theorem write_pieces<W: Write>(p: InBytes<W>, pieces: List<Text>):
-        write_all(p, pieces) = write(p, pieces.flatten())
-    {
-        match pieces generalizing (p) {
-            [] => write_none(p).symm,
-            [t, ..rest] with (later) => {
-                have one: write_all(p, [t, ..rest]) = match write(p, t) {
-                    (Ok(_), p) => write_all(p, rest),
-                    (Err(why), p) => (Err(why), p),
-                } := Refl();
-                rw(one, List::flatten, write_append(p, t, rest.flatten()));
-                match write(p, t) {
-                    (Ok(_), p) => later(p),
-                    (Err(_), _) => Refl(),
-                }
-            },
-        }
-    }
-
-    // So it doesn't matter in which pieces a text was written.
-    theorem given_is<W: Write>(
-        { was, out: InBytes<W> }, { t: Text }, { answer: Result<Unit, Error> },
-        given: Given(was, t, out, answer),
-    ): write(was, t) = (answer, out) {
-        let ⟨pieces, is, wrote⟩ := given;
-        rw(-is, -write_pieces(was, pieces));
-        wrote
-    }
-
     theorem says_error<W: Write>(p: InBytes<W>, why: Error): write(p, f"{why}") = write_error(p, why) {
-        given_is(writes_error(p, why))
+        Joins::error(write_append, p, why)
     }
 
     theorem says_number<W: Write>(p: InBytes<W>, n: u64): write(p, f"{n}") = write_number(p, n) {
-        given_is(writes_number(p, n))
+        Joins::number(write_append, p, n)
     }
 }

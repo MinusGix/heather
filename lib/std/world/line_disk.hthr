@@ -36,12 +36,22 @@ struct Filling {
 }
 
 namespace Filling {
+    // How much to ask for, if there is so much room. A page can be made for a very long line, and most of it is never
+    // touched then.
+    fn at_once(room: u64) → u64 { if room < 65536 { room } else { 65536 } }
+
+    theorem at_once_fits(room: u64): at_once(room).toNat() <= room.toNat() {
+        rw(at_once);
+        if room < 65536 { by omega } else { by omega }
+    }
+
     theorem has_room(page: Text, used: u64, room: used < BitVec::ofNat(page.len())):
-        used.toNat() + ((BitVec::ofNat(page.len()): u64) - used).toNat() <= page.len()
+        used.toNat() + at_once((BitVec::ofNat(page.len()): u64) - used).toNat() <= page.len()
     {
         have small := BitVec::toNat_ofNat_le(64, page.len());
         let all: u64 := BitVec::ofNat(page.len());
         have parts: used.toNat() + (all - used).toNat() = all.toNat() := by omega;
+        have part := at_once_fits(all - used);
         by omega
     }
 
@@ -67,7 +77,7 @@ namespace Filling {
     fn receive(self: &mut Filling) → Answer<Text> {
         let all: u64 := BitVec::ofNat(self.page.len());
         if room: self.used < all {
-            let most := all - self.used;
+            let most := at_once(all - self.used);
             let word :=
                 self.raw.read_into(self.number, self.used, most, &mut self.page, has_room(self.page, self.used, room));
             self.came(most, Answer::of(word))
@@ -140,7 +150,7 @@ namespace Filling {
         if room: file.used < all {
             rw(LinuxDisk::read_into);
             if there: 3 <= file.number.toNat() {
-                came_less(file, _, all - file.used, _, asks_once(file.raw.thing, _))
+                came_less(file, _, at_once(all - file.used), _, asks_once(file.raw.thing, _))
             } else {
                 ()
             }

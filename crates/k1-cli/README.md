@@ -124,15 +124,9 @@ Use a trusted local cache. Stop all readers and builders before running
 `fn main` becomes a program, without a C compiler or a linker:
 
 ```heather
-import std::std;
-import std::world::output;
+import std::world;
 
-fn main(out: &mut Output) → u8 {
-    match out.write(b"Hello!\n") {
-        Ok(_) => 0,
-        Err(_) => 1,
-    }
-}
+fn main(out: &mut impl Write) → Result<Unit, Error> { out.write(b"Hello!\n") }
 ```
 
 ```sh
@@ -142,20 +136,22 @@ heather build hello.hthr && ./hello
 
 In a project, `heather run` starts `main` of `src/main.hthr`, and `heather build` writes `target/<name>`.
 
-- `main` is lent what it takes, and the type says which one it is: `out: &mut Output`, `errors: &mut Errors`, `input: &mut Input<File<StandardInput>>` from `std::world::input` and `disk: &mut StandardDisk` from `std::world::disk`, each once at most.
+- `main` is lent what it takes, each once at most: `args: List<Text>`, `input: &mut impl Read`, `out: &mut impl Write`, `errors: &mut impl Write` and `disk: &mut D` with `D: Files<R>`. The names say which one it is.
+- **`out` has a page.** What is written waits there until it is 4,096 bytes, and the rest goes out at the end. So a loop that writes a million short lines is fine. If the last of it can't be written, the program says so and has the status for an error, whatever `main` has returned.
+- **A type in place of `impl` is Linux itself:** `out: &mut Output`, `errors: &mut Errors`, `input: &mut Input<File<StandardInput>>` from `std::world::input` and `disk: &mut StandardDisk` from `std::world::disk`. An `Output` has no page, so each `write` is seen at once. That is for a program that shows something and then waits.
   A program with a vector, a `RoomVec`, gets its memory from Linux without asking for it, as much as it needs. If there is no more, it writes `out of memory` and ends with status 71. [An example](../../lib/native/examples/last_first.hthr), and [how it works](../../docs/native/program-memory.md#a-program-that-says-nothing-about-memory).
   To have the memory in its own hands, `main` takes `memory: &mut Growing` from `std::memory::memory::growing`: the memory that asks Linux when it has no room left. [An example](../../lib/native/examples/primes/on_linux.hthr).
 - `disk.open(name)` opens a file to read it, and `disk.close(file)` gives it back. `main` can also be written for any disk: `fn main<R: Read, D: Files<R>>(disk: &mut D, …)`. One file can be open at a time, and a program that forgets to close one is refused. A program has memory for one page, so it can't have an input and a disk yet.
 - **Whole lines:** with `R: WholeLines` in place of `R: Read`, the files come in pieces that end where a line does. A line that is longer than a page is an error, `line too long`. The same as a type: `disk: &mut LineDisk` from `std::world::line_disk`.
-- `for piece in &mut input { … }` gets what comes, in pieces of up to 4096 bytes, until there is no more. If that is all `main` does with it, any `R: Read` will do: `fn main<R: Read>(input: &mut R, …)`. A piece is a `Result<Text, Error>`, so `out.write(piece?)?` copies it, or leaves the function with what went wrong. The loop has to stand in a function that returns a `Result`, and `main` can't yet.
+- `for piece in &mut input { … }` gets what comes, in pieces of up to 4096 bytes, until there is no more. A piece is a `Result<Text, Error>`, so `out.write(piece?)?` copies it, or leaves the function with what went wrong. The loop has to stand in a function that returns a `Result`, such as `main`.
 - If it returns a `u8`, that is the exit status. Otherwise the status is 0.
-- It can return a `Result<Unit, Error>`, or a `Result<u8, Error>` with a status. An `Err` is written to the errors as one line with the name of the program, such as `cat: no space left`, and the status is 1, or what `fn main::failed() → u8` gives. *Example:* `fn main(out: &mut Output) → Result<Unit, Error> { out.write(b"Hello!\n") }`. `Error` is in `std::world::error`.
+- It can return a `Result<Unit, Error>`, or a `Result<u8, Error>` with a status. An `Err` is written to the errors as one line with the name of the program, such as `cat: no space left`, and the status is 1, or what `fn main::failed() → u8` gives.
 - `out.write(text)` writes all of the text or says why it couldn't. The program above ends with 1 if its disk is full.
+- `out.write(f"{name}: {n} lines\n")` writes a text with values in it: texts, errors and numbers of the type `u64`. It needs no memory for that, since the parts go out one after the other. The same for `errors`.
 - The proof (`--proof <file>` keeps it) covers the whole file: when Linux starts it, the program asks for exactly what `main` asks for and then for its end, whatever Linux answers.
   [What it rests on](../../docs/trust-base.md#programs-that-heather-run-starts) is what is written down about Linux and the processor.
-- `args: List<Text>` has the arguments of the command line, without the name of the program. `match args { [word, name] => …, _ => … }` takes them apart. *Example:* `fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> { for a in args { out.write(a)?; } Ok(()) }`.
-- `errors.write(f"cat: {name}: {why}\n")` writes a text with values in it, if the errors are of any kind: `fn main<E: Write>(errors: &mut E, …)`. The same for `out` isn't there yet.
-- Not there yet: files to write to. A function that calls itself is refused, since no number says how much stack it needs.
+- `args: List<Text>` has the arguments of the command line, without the name of the program. `match args { [word, name] => …, _ => … }` takes them apart. *Example:* `fn main(args: List<Text>, out: &mut impl Write) → Result<Unit, Error> { for a in args { out.write(f"{a}\n")?; } Ok(()) }`.
+- Not there yet: files to write to, and numbers in ℕ. A long loop with [a number in the source](../../issues/constant-in-main-is-computed-by-the-kernel.md) can be refused. A function that calls itself is refused, since no number says how much stack it needs.
 
 ## Building a C-callable object
 
