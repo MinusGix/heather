@@ -6,7 +6,7 @@
 //! elaborator says what a declaration asked for, and just that one is redone.
 use super::*;
 use heather_elab_v2_arena::{Imports, registry::LAWS};
-use std::{cell::RefCell, sync::Arc};
+use std::{cell::RefCell, sync::{Arc, Mutex}};
 
 #[derive(Clone, Copy)]
 struct Row {
@@ -329,6 +329,13 @@ impl<'a> Index<'a> {
     fn class_of(&self, row: &DesignationRow) -> Result<usize> { class_of(self.deps, self.slots, row, &self.named(&row.class_sym)) }
 
     pub(super) fn compile(&self, crew: &Crew, name: &str, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
+        self.compile_from(crew, name, unit, self.start_of(unit)?, None)
+    }
+
+    fn start_of(&self, unit: &Unit<'_>) -> Result<Start> { self.start(unit.source, &unit.ast(), unit.rows.iter().map(|(name, ..)| name.as_str())) }
+
+    /// The same with the imports that a fork has already.
+    fn compile_from(&self, crew: &Crew, name: &str, unit: &Unit<'_>, start: Start, fork: Option<Fork>) -> Result<(Compiled, Module)> {
         let ast = unit.ast();
         // A tactic written in Heather looks at the proofs of what it uses, and
         // `grind` uses all theorems of its module, but no axioms. The first
@@ -339,14 +346,18 @@ impl<'a> Index<'a> {
             && (self.slots.iter().any(|s| phase_of(&s.name) == 2) || !Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX }));
         let theorems: Vec<_> = ast.roots.iter()
             .map(|&root| together && matches!(ast[leaf(&ast, root).1].kind.item, Item::Theorem(..))).collect();
-        let (mut passes, owners) = together::run(crew, name, &theorems, |walker, fork|
-            self.within(name, unit, fork, |first, m, load| pass(unit, first, m, load, Some(walker))))?;
+        let begin = Mutex::new(fork);
+        let (mut passes, owners) = together::run(crew, name, &theorems, |walker, fork| {
+            // The first one has no other to go on from.
+            let fork = fork.or_else(|| begin.lock().unwrap().take());
+            self.within_start(name, start.clone(), fork, |first, m, load| pass(unit, first, m, load, Some(walker)))
+        })?;
         let others = passes.split_off(1);
         let mut first = passes.pop().unwrap();
         let agreed = others.iter().all(|o| o.value.prints.iter().zip(&first.value.prints[o.value.first..]).all(|(a, b)| a == b));
         if !agreed {
             let _again = trace::phase_of("check again on one core", name);
-            first = self.within(name, unit, None, |first, m, load| pass::<()>(unit, first, m, load, None))?;
+            first = self.within_start(name, start, None, |first, m, load| pass::<()>(unit, first, m, load, None))?;
             first.restarts += 1;
         }
         let mut touched: BTreeSet<_> = first.touched.into_iter().collect();
@@ -718,7 +729,7 @@ impl Client<'_> {
         Ok(self.compile(source)?.0.touched.len())
     }
 
-    /// The same, and keep what came out.
+    /// The same, and keep what came out. As in a module, the theorems are proved side by side.
     pub fn elaborate(&self, source: &str) -> Result<Elaborated<'_>> {
         let (out, module) = self.compile(source)?;
         Ok(Elaborated { output: out.output, module, imports: self.index.slots })
@@ -729,15 +740,17 @@ impl Client<'_> {
         if unit.imports != self.original.imports || unit.filters != self.original.filters {
             return Err(invalid("imports changed"))
         }
-        let start = self.index.start(source, &unit.ast(), unit.rows.iter().map(|(name, ..)| name.as_str()))?;
+        let start = self.index.start_of(&unit)?;
         let mut kept = self.kept.borrow_mut();
         let all = self.with(kept.take(), start)?;
         let fork = Fork { module: all.module.copy(), slots: all.slots.clone(), next: 0 };
         let all = kept.insert(all);
-        let found = self.index.within_start(&self.name, all.start.clone(), Some(fork), |first, m, load| pass::<()>(&unit, first, m, load, None))?;
+        let crew = Crew::new(schedule::width());
+        let _busy = crew.at_work();
+        let found = self.index.compile_from(&crew, &self.name, &unit, all.start.clone(), Some(fork))?;
         // The next one probably asks for the same.
-        all.start.wanted.extend(&found.touched);
-        Ok((assemble(&unit, found.value, &found.module, found.touched, found.restarts)?, found.module))
+        all.start.wanted.extend(&found.0.touched);
+        Ok(found)
     }
 
     /// Load what a source needs besides what is there. `grind` tries every rule

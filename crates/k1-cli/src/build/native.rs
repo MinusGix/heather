@@ -883,6 +883,7 @@ fn text(trial: &mut Elaborated<'_>, i: usize) -> Result<Vec<u8>, String> { Ok(te
 /// The same with another limit, which is for what no proof is about, and with the steps that the kernel needed.
 fn text_within(trial: &mut Elaborated<'_>, i: usize, most: u64) -> Result<(Vec<u8>, u64), String> {
     let mut fuel = Fuel::new(most);
+    let _running = trace::phase("run the compiler in the kernel");
     let value = trial.value(i, &mut fuel).map_err(|e| match e {
         heather_k1::Error::Fuel => too_long(THIS),
         e => format!("the kernel can't run the compiler on it ({e:?})"),
