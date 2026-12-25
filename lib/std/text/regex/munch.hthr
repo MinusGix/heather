@@ -145,4 +145,43 @@ namespace Rules {
             },
         }
     }
+
+    // What that means for a beginning `u`.
+    theorem IsLongest::beginning<K>({ rules: Rules(K) }, { w: List<ℕ> }, { o: Option<(kind: K, len: ℕ)> }, h: IsLongest(rules, w, o), u, v: List<ℕ>, is: w = u ++ v): match o {
+        None => kind_of(rules, u) = None,
+        Some((_, n)) => n < len(u) → kind_of(rules, u) = None,
+    } {
+        have itself: take(w, len(u)) = u := {
+            rw(is);
+            take_append_len(u, v)
+        };
+        match o {
+            None => {
+                have none := h(len(u));
+                rw(itself) in none;
+                none
+            },
+            Some((_, n)) => λ longer => {
+                have inside: len(u) <= len(w) := {
+                    rw(is, len_append);
+                    by omega
+                };
+                have none := h.right.right(len(u), longer, inside);
+                rw(itself) in none;
+                none
+            },
+        }
+    }
+}
+
+theorem map_take<A, B>(xs: List<A>, f: A → B): ∀ n: ℕ, map(take(xs, n), f) = take(map(xs, f), n) {
+    match xs {
+        [] => λ n => match n {
+            _ => Refl()
+        },
+        [x, ..rest] with (ih) => λ n => match n {
+            0 => Refl(),
+            Succ(n) => cong(λ ys => [f(x), ..ys], _, _, ih(n)),
+        },
+    }
 }
