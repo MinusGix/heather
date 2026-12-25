@@ -129,7 +129,7 @@ fn list_patterns_say_what_they_take() {
     let text = refused("fn f(xs: List<Nat>) → Nat { match xs { [..t] => 0 } }");
     assert!(text.contains("main.hthr:3:41: error: expected an item before `..`, as in `[x, ..rest]`, found `.`\n"), "{text}");
     let text = refused("theorem t(xs: List<Nat>): xs.len() = 3 { match xs { [] => ?none, [x, ..rest] => ?some } }");
-    assert!(text.contains("goal: [x, ..rest].len() == 3\n"), "{text}");
+    assert!(text.contains("goal: List::len([x, ..rest]) == 3\n"), "{text}");
 }
 
 /// `(a, b)` is the library's `Pair` with or without an expected type, and
