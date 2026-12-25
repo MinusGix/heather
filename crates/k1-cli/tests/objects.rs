@@ -1481,7 +1481,9 @@ fn main(out: &mut Output) { say(squares(5), &mut out); }
         (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
     };
     assert_eq!(run(""), (Some(0), "0\n1\n4\n9\n16\n".into(), String::new()));
-    assert_eq!(run("ulimit -v 150;"), (Some(71), String::new(), "out of memory\n".into()));
+    // With the least that Linux needs to start it, there is nothing left for the program. How much that is depends on its size.
+    let least = (100..1000).step_by(4).map(|limit| run(&format!("ulimit -v {limit};"))).find(|out| out.0.is_some());
+    assert_eq!(least.unwrap(), (Some(71), String::new(), "out of memory\n".into()));
 }
 
 /// Where the arguments lie could matter for whether the memory is enough, so the promise is about any place.

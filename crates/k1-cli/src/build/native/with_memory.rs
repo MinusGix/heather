@@ -34,7 +34,7 @@ struct Steps {
 }
 
 /// Compile a program that needs memory. `None` if it doesn't need any.
-pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function: &mut Compiled<'_>, shape: &Shape, code: &mut Code) -> io::Result<Option<Program>> {
+pub(super) fn make(workspace: &Workspace, questions: &Questions, client: &Client<'_>, main: &Export<'_>, function: &mut Compiled<'_>, shape: &Shape, code: &mut Code) -> io::Result<Option<Program>> {
     let refuse = |why: &str| refusal(main, why);
     let Some(steps) = steps(questions, client, main, function, code)? else { return Ok(None) };
     if shape.lent.contains(&Lent::Memory) { return Err(refuse("it has a vector, which gets its memory from Linux by itself, and it takes `memory: &mut Growing` too. A program has one of these")) }
@@ -77,7 +77,7 @@ pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>
         _ => return Err(refuse("the compiler gave no answer")),
     };
     let proof = proof(&questions.head, &whole, function, shape, code, &steps, &file);
-    ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
+    questions.prove(workspace, exports, code, &proof)?;
     Ok(Some(Program { file, proof: questions.alone(proof) }))
 }
 

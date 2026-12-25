@@ -336,6 +336,20 @@ impl Questions {
         built.with_client(QUESTIONS, answer).map_err(|e| e.to_string())
     }
 
+    /// Have the proof checked as a file of its own, like any other. So all cores work on its theorems, and one that was
+    /// checked before is remembered.
+    fn prove(&self, workspace: &Workspace, exports: &[Export<'_>], code: &Code, proof: &str) -> io::Result<()> {
+        let _phase = trace::phase_of("question", "check the proof");
+        let mut files = self.files.clone();
+        proof.clone_into(&mut files.iter_mut().find(|f| f.name == QUESTIONS).expect("asked with it").text);
+        let why = match workspace.check(&files, false) {
+            Ok(Ok(_)) => return Ok(()),
+            Ok(Err(found)) => found.report(),
+            Err(e) => e,
+        };
+        Err(code.unproved(self, exports, &why))
+    }
+
     /// A proof that needs no module of this build: what was chosen is in it.
     fn alone(&self, proof: String) -> String {
         if self.choice.chosen.is_empty() { return proof }
@@ -652,8 +666,7 @@ impl Code {
     }
 
     /// Why there is no proof for the bytes that the compiler has made.
-    fn unproved(&self, questions: &Questions, exports: &[Export<'_>], e: &io::Error) -> io::Error {
-        let e = e.to_string();
+    fn unproved(&self, questions: &Questions, exports: &[Export<'_>], e: &str) -> io::Error {
         match self.routines.iter().max_by_key(|r| r.code.len()) {
             Some(r) if e.contains("ran out of steps") => {
                 questions.too_large(self, r);
@@ -733,7 +746,7 @@ pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[E
 
         // Then have it check that they are, and what follows from that.
         let proof = proof(questions, &definitions, &functions, &code, &object, program.as_deref());
-        ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
+        questions.prove(workspace, exports, &code, &proof)?;
         Ok(Made { functions, object, program, proof: questions.alone(proof), reports })
     }))
 }
