@@ -68,8 +68,9 @@ namespace Native {
         each: ℕ
     }
 
-    // The kernel works out a number in a list again each time that it is asked for. If that number takes a search, it is
-    // searched for in every round. So the search hands on to `k` what it has found, and doesn't give it back.
+    // The search hands on to `k` what it has found, and doesn't give it back. With rules that were given back, the kernel ran
+    // out of steps for `utf8_valid`, though it takes less than a second for each part. So it seems to search again for each
+    // use. A small example of that is still missing: where I tried it, it doesn't.
     //
     // The least factor above `low` that is enough, if `low + span` is. `span` is halved each time.
     fn least<A>(enough: ℕ → Bool, k: ℕ → A, rounds: ℕ) → ℕ → ℕ → A {
