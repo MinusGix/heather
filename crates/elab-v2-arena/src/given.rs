@@ -60,7 +60,9 @@ impl Module {
     /// A call of a function that takes functions, such as `each_file(b"cat", copy_file, …)`, as [Self::given_types] gives it. In four
     /// parts with `|` between them: the function with its types, the parameters that are left, the result, and all arguments,
     ///
-    ///     each_file<…>|a0: Text, a2: Disk, …|Bool|a0, copy_file<…>, a2, …
+    /// ```text
+    /// each_file<…>|a0: Text, a2: Disk, …|Bool|a0, copy_file<…>, a2, …
+    /// ```
     ///
     /// So a routine can be written for that call. A function among the arguments has to be one with a name, `copy_file` or
     /// `search(word)`. What it has of its own then is a parameter, too.
