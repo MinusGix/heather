@@ -63,6 +63,41 @@ fn literals_and_projection_boundaries() {
     }
 }
 
+/// The tokens of a text, each with the kinds that are nothing special as they are written.
+fn cut(src: &str) -> Vec<(Kind, &str)> {
+    lex(src).into_iter().filter(|t| t.kind != Kind::Eof).map(|t| (t.kind, &src[t.span])).collect()
+}
+
+#[test]
+fn a_token_is_the_longest_text_of_a_kind() {
+    use Kind::*;
+    for (src, tokens) in [
+        ("1e5x", vec![(Nat, "1e5"), (Ident, "x")]),
+        ("1e+x", vec![(Nat, "1"), (Ident, "e"), (Plus, "+"), (Ident, "x")]),
+        ("1u8.2", vec![(Nat, "1u8"), (Dot, "."), (Nat, "2")]),
+        ("1.5.2", vec![(Nat, "1.5"), (Dot, "."), (Nat, "2")]),
+        // What goes on further than a number is one piece.
+        ("1__2e5", vec![(Invalid, "1__2"), (Ident, "e5")]),
+        ("0x1u8z", vec![(Invalid, "0x1u8z")]),
+        ("0b12.5", vec![(Invalid, "0b12"), (Dot, "."), (Nat, "5")]),
+        ("b'a' b'a'c b' 'c", vec![(Str, "b'a'"), (Ident, "b'a'c"), (Str, "b' '"), (Ident, "c")]),
+    ] {
+        assert_eq!(cut(src), tokens, "{src}");
+    }
+}
+
+#[test]
+fn a_line_reads_the_same_whatever_is_before_it() {
+    use Kind::*;
+    let next = vec![(RBrace, "}"), (Str, "\"a\"")];
+    for line in ["", "}", "\"", "\"a\\", "'", "b\"a", "f\"", "f\"{", "f\"{ x // }", "f\"{ \"", "f\"{ {", "f\"{f\"{x} ", "f\"{f\"{} // "] {
+        for end in ["\n", "\r", "\r\n"] {
+            let (alone, both) = (cut(line), format!("{line}{end}}} \"a\""));
+            assert_eq!(cut(&both), [alone, next.clone()].concat(), "{both:?}");
+        }
+    }
+}
+
 #[test]
 fn patterns_and_rest_updates() {
     let out = canonical("
