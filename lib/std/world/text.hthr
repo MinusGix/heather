@@ -88,6 +88,25 @@ namespace Text {
         }
     }
 
+    // Together they are the text, and the line isn't empty.
+    theorem cut_some(t: Text): match t.cut() {
+        None => Unit,
+        Some((line, rest)) => t = line ++ rest ∧ 0 < len(line),
+    } {
+        match t {
+            [] => (),
+            [_, ..rest] => by ground(cut, len, cut_some(rest)),
+        }
+    }
+
+    theorem cut_shorter({ t, line, rest: Text }, h: t.cut() = Some((line, rest))): len(rest) < len(t) {
+        have parts := cut_some(t);
+        rw(h) in parts;
+        rw(parts.left, len_append(line, rest));
+        have some := parts.right;
+        by omega
+    }
+
     // What there is without a newline: nothing, or a last line.
     fn last_line(t: Text) → List<Text> {
         match t {

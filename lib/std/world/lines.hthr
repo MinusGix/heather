@@ -132,16 +132,6 @@ namespace Lines {
         }
     }
 
-    theorem cut_some(t: Text): match t.cut() {
-        None => Unit,
-        Some((line, rest)) => t = line ++ rest ∧ 0 < len(line),
-    } {
-        match t {
-            Nil => (),
-            Cons(c, rest) => by ground(Text::cut, len, cut_some(rest)),
-        }
-    }
-
     theorem last_first<R: Read>(t: Text, after: R, whole: t.cut() = None): First(Reading { text: t, trouble: None }, (unless_empty(t), Lines { inner: after, held: b"", ended: true })) {
         have last: (Reading { text: t, trouble: None }).lines() = t.last_line() := {
             rw(Reading::lines_split, whole);
@@ -177,7 +167,7 @@ namespace Lines {
             rw(gather_next(from, line, held));
             match is: held.cut() generalizing (found) {
                 Some((end, rest)) => {
-                    have parts := cut_some(held);
+                    have parts := held.cut_some;
                     rw(is) in parts;
                     rw(Reading::after, found) in first;
                     ⟨first, Refl(), {

@@ -384,11 +384,31 @@ impl Elab<'_, '_> {
 
     #[cold]
     pub(super) fn mismatch(&mut self, mut e: Box<Error>, expected: Local, found: Local) -> Box<Error> {
-        if e.message == "type mismatch" && self.module.tells_all() {
+        if e.message == "type mismatch" && e.shown.is_none() && self.module.tells_all() {
+            // It can be another expression that doesn't fit, now that this one
+            // says what the holes in its type are.
+            let mark = self.a.mark();
+            self.a.scope = self.ctx.iter().map(|&(_, ty)| ty).collect();
+            let awaited = self.a.tell(self.module, found, expected);
+            if let Some(about) = &awaited { e = self.mismatch_at(e, about); }
+            self.a.scope.clear();
+            self.a.rollback(mark);
+            if awaited.is_some() { return e }
             let found = self.a.beta(found).unwrap_or(found);
             let [expected, found] = self.format_both(expected, found);
             e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
         }
+        e
+    }
+
+    /// The message for a comparison that had to wait, at its own expression.
+    #[cold]
+    pub(super) fn mismatch_at(&mut self, mut e: Box<Error>, about: &super::solve::Awaited) -> Box<Error> {
+        let ctx = std::mem::replace(self.ctx, about.ctx.clone());
+        let [expected, found] = self.format_both(about.expected, about.found);
+        *self.ctx = ctx;
+        e.span = about.span;
+        e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
         e
     }
 

@@ -7,6 +7,7 @@ export import self::world::error;
 export import self::world::write;
 export import self::world::read;
 export import self::world::lines;
+export import self::world::blocks;
 export import self::world::number;
 export import self::world::terminal;
 export import self::world::console;
