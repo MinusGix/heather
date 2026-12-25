@@ -6,25 +6,25 @@ import native::read;
 import native::forms;
 
 // Only one arm uses the word.
-fn one_load(xs: List<u64>, n, i: u64, use: Bool, fits: n.toNat() <= len(xs), low: i < n) → u64 {
+fn one_load(xs: List<u64>, n, i: u64, use: Bool, fits: n.toNat() <= xs.len(), low: i < n) → u64 {
     let x = xs[i];
     if use { x + 1 } else { 0 }
 }
 
 // The byte at a place, or 0.
-fn byte_or(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs)) → u8 { if i < n { xs[i] } else { 0 } }
+fn byte_or(xs: List<u8>, n, i: u64, fits: n.toNat() <= xs.len()) → u8 { if i < n { xs[i] } else { 0 } }
 
 // A character of one or two bytes. The second byte is asked for before the first is known.
 fn short_width(b, c: u8) → u64 { if b < 0x80 { 1 } else if c & 0xc0 == 0x80 { 2 } else { 0 } }
 
 // Both bytes are there, so both could be loaded at once.
-fn first_width(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs), two: 2 <= n.toNat()) → u64 { short_width(xs[0], xs[1]) }
+fn first_width(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len(), two: 2 <= n.toNat()) → u64 { short_width(xs[0], xs[1]) }
 
-fn width_at(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs)) → u64 { short_width(byte_or(xs, n, i, fits), byte_or(xs, n, i + 1, fits)) }
+fn width_at(xs: List<u8>, n, i: u64, fits: n.toNat() <= xs.len()) → u64 { short_width(byte_or(xs, n, i, fits), byte_or(xs, n, i + 1, fits)) }
 
 // The buffer is written between the load and the arm that uses it, perhaps at the same place. So
 // the load stays before the store.
-fn load_before(xs: List<u64>, n, i, j, a: u64, use: Bool, room: n.toNat() <= len(xs), low: i < n, also: j < n) → List<u64> {
+fn load_before(xs: List<u64>, n, i, j, a: u64, use: Bool, room: n.toNat() <= xs.len(), low: i < n, also: j < n) → List<u64> {
     let mut ys = Buffer::mk(xs, room);
     let v = ys[j];
     ys[i] := a;
@@ -47,7 +47,7 @@ fn load_before::native → Native(load_before) { by read }
 // Numbers below `lo`, and those that are above `hi` once their bits are mixed. Both parts of the
 // test lead to the same three operations. The second one costs something, so it has a jump of its
 // own, and isn't computed for a number below `lo`.
-fn mixed_outside(xs: List<u32>, n: u64, lo, hi: u32, fits: n.toNat() <= len(xs)) → u32 {
+fn mixed_outside(xs: List<u32>, n: u64, lo, hi: u32, fits: n.toNat() <= xs.len()) → u32 {
     let mut t: u32 = 0;
     for i in n {
         if xs[i] < lo || hi < ((xs[i] ⊕ (xs[i] >> 7)) + 5) {
@@ -60,7 +60,7 @@ fn mixed_outside(xs: List<u32>, n: u64, lo, hi: u32, fits: n.toNat() <= len(xs))
 fn mixed_outside::native → Native(mixed_outside) { by read }
 
 // Here the second part is one comparison. A jump more could be guessed wrong, so both are computed.
-fn outside(xs: List<u32>, n: u64, lo, hi: u32, fits: n.toNat() <= len(xs)) → u32 {
+fn outside(xs: List<u32>, n: u64, lo, hi: u32, fits: n.toNat() <= xs.len()) → u32 {
     let mut t: u32 = 0;
     for i in n {
         if xs[i] < lo || hi < xs[i] {

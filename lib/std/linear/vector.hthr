@@ -25,10 +25,10 @@ instance<K, n: ℕ> Operator::Index<Vector<K, n>, ℕ, K> {
 }
 
 // `[1, 2, 3]` where a `Vector<K, 3>` is expected.
-fn Vector::of<K>({ n: ℕ }, numbers: List<K>, size: len(numbers) = n) → Vector<K, n> { Vector { items: Array::of(numbers, size) } }
+fn Vector::of<K>({ n: ℕ }, numbers: List<K>, size: numbers.len() = n) → Vector<K, n> { Vector { items: Array::of(numbers, size) } }
 
 instance<K, n: ℕ> Operator::FromList<Vector<K, n>, K> {
-    fits := λ numbers => len(numbers) = n,
+    fits := λ numbers => numbers.len() = n,
     from_list := λ numbers size => Vector::of(numbers, size)
 }
 

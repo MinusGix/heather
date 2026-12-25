@@ -22,6 +22,8 @@ import x86::State::Translation;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 fn Tlb → Sort { List<Walk> }
 
@@ -41,8 +43,8 @@ namespace Tlb {
 
     fn change(t: Tlb, r: Paging, v: TlbOp) → Tlb {
         match v {
-            newControls => append(t, List::filterMap(|x| Walk::reread(x, r), t)),
-            addPdptes(top) => append(t, List::map(|x| Walk::ofPdpte(r, x.fst, x.snd), List::zipIdx(top))),
+            newControls => t ++ List::filterMap(|x| Walk::reread(x, r), t),
+            addPdptes(top) => t ++ List::map(|x| Walk::ofPdpte(r, x.fst, x.snd), List::zipIdx(top)),
             faulted(la, acc) => afterFault(t, r, la, acc),
             _ => List::filter(|w| ! Walk::droppedBy(w, r, v), t)
         }

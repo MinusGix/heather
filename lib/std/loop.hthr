@@ -1,6 +1,6 @@
 // What a loop keeps: a claim that is true before each round is true at the end.
 //
-//     Loop::keeps(length::loop, λ done out => out = len(done), (xs, 0), Q = λ out => out = len(xs), round = …)
+//     Loop::keeps(length::loop, λ done out => out = done.len(), (xs, 0), Q = λ out => out = xs.len(), round = …)
 //
 // The loop, the claim, the state before the first round, and what one wants of the result. `Loop::keeps` is for every
 // loop. What the claim is about depends on it:

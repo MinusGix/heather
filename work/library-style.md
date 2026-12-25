@@ -9,7 +9,7 @@ Minus has read files from each folder of `lib/std` and finds in them what the st
 - [regex](../lib/std/text/regex/language.hthr) is written anew: 912 lines and not 1,830. For Minus to read, with [languages](../lib/std/data/list/language.hthr) and [grep.hthr](../examples/compiler-sketch/grep.hthr).
 
 ## Resume
-`List::map` and the other list functions move in one commit, by a script that branches can run too. Then folder by folder, beginning with the rest of `std/text`.
+`scripts/list-names` moves the list functions, `len(xs)` to `xs.len()` and 24 others. It is ready, and the coordinator picks the moment. Then folder by folder: the rest of `std/text`, `std/parse`, `std/core`, `std/data/list`, `std/num`.
 
 
 From the style thread, 2026-12-24, evening. The task is Minus's, in their words in [the style guide, section 5](../docs/library/program-and-proof-style.md#5-what-a-finished-file-reads-like), with
@@ -30,19 +30,20 @@ the same, so a script can change them anywhere: the terms stay the same (`script
 
 `mem_filter_of` has five users in files of other sessions (`graph`, `number`, `data/tree`), so it stays until those are read through. The proofs of the old `mem_…` lemmas can become one line each then, or go.
 
-## 2. `List::map` and the others
+## 2. `List::map` and the others: a script
 
-`map`, `filter`, `find`, `len`, `nth` are in `std/data/store/support.hthr`, `foldl`, `foldr`, `update`, `count` in `std/data/list/pointwise.hthr`, `take`, `drop`, `rev`, `append` in
-`std/data/list/list.hthr`. An alias does not exist in the language, and a second function that calls the first would be another term, so lemmas wouldn't fit. So it is a move in one commit,
-and branches run the same script, by the recipe in `scripts/native-names`.
+`scripts/list-names` does the move for a whole checkout in a minute and a half, and its first lines say what a branch does. It is a move in one commit, since the language has no alias, and a second function
+that calls the first would be another term, so lemmas wouldn't fit.
 
-- The `rename` example of heather-syntax-v2 can't do it as it is. The rule `map=List::map` is for families: it makes `List::map::append` of `map_append`, and even
-  `List::map::retraction` of a theorem about functors, and leaves `map` itself alone. It needs a rule for one whole name without `_`, for example `map==List::map`. That is a line in `main` (`whole: true`).
-- Then `scripts/dot-calls` with the same rules, `heather fmt --write`, a check of all of lib/, and `scripts/same-terms`.
-- `lib/x86` has a `List::map(f, xs)` of its own, with the arguments the other way round, and also `filter`, `foldl`, `foldr`, `take`, `drop`. 25 files see both.
-- I'd move all of the table in issues/names-into-namespaces.md at once, and not just four: each such commit costs every branch a merge by the recipe.
+Tried on a copy at 91935749e: 973 files change (869 in `lib/`), and all of `lib/` and the examples check with nothing changed by hand. A second run changes nothing. `scripts/same-terms` finds the terms of `std`,
+`native` and `x86` the same, except in `reads_name` (`std/world/disk.hthr`), where the items are now written `u8` and not `BitVec(8)`.
 
-## 3. `lib/std/text/regex`: done, for Minus to read
+Goes with it, by hand: about 20 lines of Heather in the strings of Rust tests, and the imports that `scripts/rattle-import` writes. A file that sees `List::map` of x86 too gets a line such as
+`import x86::Init::Basic::{ List::map };`, which the script writes.
+
+## 3. `lib/std/text`
+
+### `regex`: done, for Minus to read
 
 912 lines. It was 1,830, and 1,067 after the first round. What helped, and may help in the next folder:
 
@@ -58,8 +59,18 @@ and branches run the same script, by the recipe in `scripts/native-names`.
 - **No `fuel`.** Two functions that call each other, each on a shorter list, read a pattern in one pass.
 - `by ground` proves a `↔` by itself, unless an `∃` in it has to be filled.
 
-What was missing in the language: a `λ` with a pattern (there now), [[methods-of-a-type-that-has-a-name]], [[facts-show-a-recursion-opened]], characters as patterns ([[string-char-spec-types]]) and [[small-gaps-met-in-the-regex-files]].
+What was missing in the language: a `λ` with a pattern (there now), [[methods-of-a-type-that-has-a-name]], [[facts-show-a-recursion-opened]], characters as patterns ([[string-char-spec-types]]) and [[small-gaps-met-in-the-text-files]].
 Mended on the way: `ground` with functions that give a function, `omega` where much else is in scope, `rw` with a theorem about `f` that the solver wrote as `λ x => f(x)`, and the message for a `match` that misses a case.
+
+### `char`, `string`, `decimal`
+
+- `Char.valid` and what is like it **stand in bars**, `valid: ∥is_scalar(code)∥`. Then two characters with one code are the same by itself, and eight lemmas about proofs and tests were not needed any more. The same is worth a try wherever two
+  values differ only in a proof: `Buffer.room`, `Lanes.full`, `Finite` in `std/float`.
+- `DecEq::along(f, injective)` is the whole test for `=` on such a type.
+- `decimal(n)` goes down on `n / 10` and not on a `fuel`. 279 lines became 60, and the loop of `cat` in `lib/x86` has a shorter proof too.
+- `tens` and `places` stood between two ways to write a number. That the digits from the front are the same is one induction (`Digits::last` in `std/world/tells.hthr`).
+
+Left there: `utf8.hthr`, `utf8_check.hthr`, `edit_row_is.hthr`, `regex/search.hthr` and `regex/table.hthr`.
 
 ## 4. `↔` as a rule
 

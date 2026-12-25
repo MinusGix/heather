@@ -24,9 +24,9 @@ struct InBytes<W> {
 namespace InBytes {
     fn write<W: Write>(self: &mut InBytes<W>, t: Text) → Result<Unit, Error> {
         let mut rest := t;
-        while 0 < len(rest) decreasing len(rest) {
-            self.inner.write(take(rest, 1))?;
-            rest := drop(rest, 1);
+        while 0 < rest.len() decreasing rest.len() {
+            self.inner.write(rest.take(1))?;
+            rest := rest.drop(1);
         }
         Ok(())
     }
@@ -41,15 +41,15 @@ namespace InBytes {
         (Ok(_), w) => write(InBytes { inner: w }, t),
         (Err(why), w) => (Err(why), InBytes { inner: w }),
     } {
-        have first: take([c, ..t], 1) = [c] := cong(λ(rest: Text) => [c, ..rest], _, _, take_zero(t));
-        have front: drop([c, ..t], 1) = t := drop_zero(t);
-        have round: write(p, [c, ..t]) = match W.write(p.inner, take([c, ..t], 1)) {
-            (Ok(_), w) => write(InBytes { inner: w }, drop([c, ..t], 1)),
+        have first: [c, ..t].take(1) = [c] := cong(λ(rest: Text) => [c, ..rest], _, _, take_zero(t));
+        have front: [c, ..t].drop(1) = t := drop_zero(t);
+        have round: write(p, [c, ..t]) = match W.write(p.inner, [c, ..t].take(1)) {
+            (Ok(_), w) => write(InBytes { inner: w }, [c, ..t].drop(1)),
             (Err(why), w) => (Err(why), InBytes { inner: w }),
         } := {
             rw(write, write::loop_eq(p, [c, ..t]));
-            if some: 0 < len([c, ..t]) {
-                match (W.write(p.inner, take([c, ..t], 1))).fst {
+            if some: 0 < [c, ..t].len() {
+                match (W.write(p.inner, [c, ..t].take(1))).fst {
                     Ok(_) => Refl(),
                     Err(_) => Refl(),
                 }

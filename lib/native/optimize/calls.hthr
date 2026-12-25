@@ -5,7 +5,7 @@ import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::option::{ Option::map };
 import std::num::nat;
-import std::data::list::list::{ map };
+import std::data::list::list::{ List::map };
 import x86::Std::List;
 import native::table;
 import native::value;
@@ -128,8 +128,8 @@ namespace Native {
         }
 
         // What passed the test calls less, in every routine of the program.
-        theorem callees_improved(i: Improver, parts: List<Part>, tested: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(parts)(f) == Some(c) → calls_no_more(i, Part::mk(f, c)) == true, f: Routine): AllIn(callees(map(parts, improved_part(i)))(f), callees(parts)(f)) {
-            let better = map(parts, improved_part(i));
+        theorem callees_improved(i: Improver, parts: List<Part>, tested: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(parts)(f) == Some(c) → calls_no_more(i, Part::mk(f, c)) == true, f: Routine): AllIn(callees(parts.map(improved_part(i)))(f), callees(parts)(f)) {
+            let better = parts.map(improved_part(i));
             have by_code: (f: Routine) → (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) == x → AllIn(calls_of(f, then_some(improved_code(i, f), x)), calls_of(f, x)) := |f, x| match x {
                 None => |_| |_, h| h,
                 Some(c) => |found| what_is_there(_, tested(f, c, found))

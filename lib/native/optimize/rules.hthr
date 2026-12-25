@@ -61,13 +61,13 @@ namespace Native {
         }
 
         // The rules that this declaration makes.
-        fn named(name: List<u8>, xs: Rules()) → Rules() { map(xs, |x| x with { name = name }) }
+        fn named(name: List<u8>, xs: Rules()) → Rules() { xs.map(|x| x with { name = name }) }
 
         // What `by rules` gives: the rules of every `rule theorem` in scope, with their names.
         fn all_rules(xs: List<Rules()>) → Rules() {
             match xs {
                 Nil => Nil,
-                Cons(x, _) with (ih) => append(x, ih)
+                Cons(x, _) with (ih) => x ++ ih
             }
         }
 
@@ -417,7 +417,7 @@ namespace Native {
                 none => |_, _, _, _| Inl(Refusal::odd),
                 var (_, _, _, _) => |_, _, _, _| Inl(Refusal::no_operation),
                 op(o, ts, xs, rest) => match rest {
-                    none => |n, when, new, right| match is_nil(takes(o)) {
+                    none => |n, when, new, right| match takes(o).is_nil() {
                         true => Inl(Refusal::no_operation),
                         false => match first_missing(Places::merge(mentions(new))(mentions(when)), mentions(xs)) {
                             Some(k) => Inl(Refusal::loose(k)),

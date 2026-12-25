@@ -29,7 +29,7 @@ namespace Places {
     theorem cells_apart(q: Path(), i, j: Nat, no: i == j → Empty): Apart(Cons(i, q), Cons(j, q)) {
         let go: (i, j: Nat) → (i == j → Empty) → Under(Cons(i, q), Cons(j, q)) → Empty = |i, j, no, h| match under_cases(i, q, Cons(j, q), h) {
             Inl(e) => no(same_head(e)),
-            Inr(u) => append_some(u.witness, [j], |e| cons_ne_nil(j, Nil, e), append_same(append(u.witness, [j]), Nil, q, append_assoc(u.witness, [j], q).trans(u.proof)))
+            Inr(u) => append_some(u.witness, [j], |e| cons_ne_nil(j, Nil, e), append_same(u.witness ++ [j], Nil, q, append_assoc(u.witness, [j], q).trans(u.proof)))
         };
         Apart::mk(go(i, j, no), go(j, i, |e| no(e)))
     }
@@ -117,7 +117,7 @@ namespace Places {
         // }
         fn halves() → List<Code> { [let_(4, 0), part_(5, 0, 4, 3, Nil), plus_one(6, 3), minus(7, 1, 6), part_(8, 0, 6, 7, [5])] }
 
-        fn sort_code() → Code { one_after([let_(2, 2), less(2, 1, 2), Code::branch(2, Code::skip, one_after(append([call_slice(6, 0, 1, [(3, 2)])], append(halves(), [call_slice(7, 5, 3, Nil), call_slice(7, 8, 7, Nil)]))))]) }
+        fn sort_code() → Code { one_after([let_(2, 2), less(2, 1, 2), Code::branch(2, Code::skip, one_after([call_slice(6, 0, 1, [(3, 2)])] ++ halves() ++ [call_slice(7, 5, 3, Nil), call_slice(7, 8, 7, Nil)]))]) }
 
         fn sort() → Program { Program::mk(Signature::mk(1, Nil, Nil, of_slice(), plain(1, 0), false), Body::code(0, sort_code())) }
 
@@ -128,14 +128,14 @@ namespace Places {
         // fn add_to(xs: &mut [u64], x: &mut u64)    Two things that are apart, of which one is a slice.
         fn add_to() → Program { routine(library0(), 2, Nil, Nil, begins(2, Nil, [the_slice(), Nil]), one_after([lend(2, 1), load(3, 2), let_(4, 0), cell_(5, 0, 4, Nil), store(5, 3), store(2, 1)])) }
 
-        fn sorting() → List<Program> { append(library(), [partition(), sort(), rest_from(), add_to()]) }
+        fn sorting() → List<Program> { library() ++ [partition(), sort(), rest_from(), add_to()] }
 
         fn sorted_with(p: Program) → Bool { passes_check(table_of(sorting()), p) }
 
         theorem sorts(): Bool::and(sorted_with(partition()), Bool::and(sorted_with(sort()), Bool::and(sorted_with(rest_from()), sorted_with(add_to())))) == true { Refl() }
 
         // An array is lent to register 1. Registers 20, 21 and 22 have numbers.
-        fn of_array(c: List<Code>) → Answer { check(sorting(), 2, plain(2, 1), one_after(append([let_(20, 0), let_(21, 1), let_(22, 1), lend(1, 0)], c))) }
+        fn of_array(c: List<Code>) → Answer { check(sorting(), 2, plain(2, 1), one_after([let_(20, 0), let_(21, 1), let_(22, 1), lend(1, 0)] ++ c)) }
 
         fn set_in(xs: Nat) → Code { one_after([cell_(10, xs, 20, Nil), store(10, 21)]) }
 
@@ -143,37 +143,37 @@ namespace Places {
 
         // let (a, b) = xs.split_at_mut(n);
         // a[i] = 1; b[i] = 1; a[i] = 1; sort(a); b[i] = 1; xs[i] = 1;
-        theorem splits(): of_array(append(in_two([2]), [set_in(2), set_in(3), set_in(2), call_slice(7, 2, 21, Nil), set_in(3), step(4, 1, 20), store(4, 21)])) == Answer::fine { Refl() }
+        theorem splits(): of_array(in_two([2]) ++ [set_in(2), set_in(3), set_in(2), call_slice(7, 2, 21, Nil), set_in(3), step(4, 1, 20), store(4, 21)]) == Answer::fine { Refl() }
 
         // let rest = from(a, i); rest[0] = 1; a[0] = 1;
-        theorem uses_returned(): of_array(append(in_two([2]), [call_slice(8, 2, 21, [(5, 4), (6, 3)]), set_in(5), set_in(3), set_in(2)])) == Answer::fine { Refl() }
+        theorem uses_returned(): of_array(in_two([2]) ++ [call_slice(8, 2, 21, [(5, 4), (6, 3)]), set_in(5), set_in(3), set_in(2)]) == Answer::fine { Refl() }
 
         // let a = &xs[0..4]; let b = &xs[2..6]; a[i]; b[i]; a[i];
         fn look_at(xs: Nat) → Code { one_after([cell_(10, xs, 20, Nil), load(11, 10)]) }
 
-        theorem readers_overlap(): of_array(append(Cons(Code::op(Op::lend(1, 0, Way::read)), in_two(Nil)), [look_at(2), look_at(3), look_at(2)])) == Answer::fine { Refl() }
+        theorem readers_overlap(): of_array(Cons(Code::op(Op::lend(1, 0, Way::read)), in_two(Nil)) ++ [look_at(2), look_at(3), look_at(2)]) == Answer::fine { Refl() }
 
         // add_to(a, &mut b[i]); add_to(a, &mut ys);
-        theorem slice_and_other(): of_array(append(in_two([2]), [cell_(4, 3, 20, Nil), add_call(2, 4), lend(5, 1), add_call(2, 5), set_in(3)])) == Answer::fine { Refl() }
+        theorem slice_and_other(): of_array(in_two([2]) ++ [cell_(4, 3, 20, Nil), add_call(2, 4), lend(5, 1), add_call(2, 5), set_in(3)]) == Answer::fine { Refl() }
 
         // ## Refused
         // let a = &mut xs[0..4]; let b = &mut xs[2..6]; b[i] = 1; a[i] = 1;
-        theorem slices_overlap(): of_array(append(in_two(Nil), [set_in(3), set_in(2)])) == Answer::no(Why::ended(2)) { Refl() }
+        theorem slices_overlap(): of_array(in_two(Nil) ++ [set_in(3), set_in(2)]) == Answer::no(Why::ended(2)) { Refl() }
 
         // The first half is given back when `xs` is used.
-        theorem array_between(): of_array(append(in_two([2]), [step(4, 1, 20), store(4, 21), set_in(2)])) == Answer::no(Why::ended(2)) { Refl() }
+        theorem array_between(): of_array(in_two([2]) ++ [step(4, 1, 20), store(4, 21), set_in(2)]) == Answer::no(Why::ended(2)) { Refl() }
 
         // swap(&mut xs, &mut ys); a[i] = 1;
-        theorem array_replaced(): of_array(append(in_two([2]), [lend(4, 1), swap_(1, 4), set_in(2)])) == Answer::no(Why::ended(2)) { Refl() }
+        theorem array_replaced(): of_array(in_two([2]) ++ [lend(4, 1), swap_(1, 4), set_in(2)]) == Answer::no(Why::ended(2)) { Refl() }
 
         // let rest = from(a, i); a[0] = 1; rest[0] = 1;
-        theorem returned_ends(): of_array(append(in_two([2]), [call_slice(8, 2, 21, [(5, 4), (6, 3)]), set_in(2), set_in(5)])) == Answer::no(Why::ended(5)) { Refl() }
+        theorem returned_ends(): of_array(in_two([2]) ++ [call_slice(8, 2, 21, [(5, 4), (6, 3)]), set_in(2), set_in(5)]) == Answer::no(Why::ended(5)) { Refl() }
 
         // add_to(a, &mut a[i]);
-        theorem slice_and_its_own(): of_array(append(in_two([2]), [cell_(4, 2, 20, Nil), add_call(2, 4)])) == Answer::no(Why::overlap(2, 4)) { Refl() }
+        theorem slice_and_its_own(): of_array(in_two([2]) ++ [cell_(4, 2, 20, Nil), add_call(2, 4)]) == Answer::no(Why::overlap(2, 4)) { Refl() }
 
         // let x = &mut a[i]; let y = &mut a[j]; *y = 1; *x = 1;
-        theorem cells_of_slice(): of_array(append(in_two([2]), [cell_(4, 2, 20, Nil), cell_(5, 2, 21, Nil), store(5, 21), store(4, 21)])) == Answer::no(Why::ended(4)) { Refl() }
+        theorem cells_of_slice(): of_array(in_two([2]) ++ [cell_(4, 2, 20, Nil), cell_(5, 2, 21, Nil), store(5, 21), store(4, 21)]) == Answer::no(Why::ended(4)) { Refl() }
 
         // fn of_mine() → &mut [u64] { let mut xs = …; &mut xs[..] }
         theorem slice_of_its_own(): verdict(library(), routine_with(library(), 0, 1, plain(0, 0), [1], one_after([lend(2, 0), slice_(1, 2, 20, 21, Nil)]))) == Answer::no(Why::outlives(Name::reg(1), 0)) { Refl() }
@@ -191,7 +191,7 @@ namespace Places {
         // `Cons(x, rest)` on a slice is its first cell, and the slice from 1 on, which is apart from it.
         fn next_cell() → Program { routine(library0(), 3, [true, true, true], [Way::write, Way::write, Way::unwritten], begins(3, [(0, may_lie_in(2)), (1, may_lie_in(2))], Nil), one_after([nowhere(4), lend(1, 1), load(2, 1), Code::branch(2, one_after([lend(0, 0), load_ref(3, 0), let_(5, 0), let_(6, 1), minus(7, 2, 6), cell_(4, 3, 5, Nil), part_(8, 3, 6, 7, [4]), store_ref(0, 8), store(1, 7)]), Code::skip)])) }
 
-        fn storing() → List<Program> { append(sorting(), [next_cell()]) }
+        fn storing() → List<Program> { sorting() ++ [next_cell()] }
 
         theorem steps_on(): passes_check(table_of(storing()), next_cell()) == true { Refl() }
 
@@ -200,7 +200,7 @@ namespace Places {
 
         fn next_of(flag, d: Nat) → Code { one_after([call(10, [0, 1, 2], Nil, [(d, 4)]), Code::op(Op::filled(flag, d))]) }
 
-        fn with_iter(c: List<Code>) → Answer { check(storing(), 3, plain(3, 1), one_after(append(iter_cells(), c))) }
+        fn with_iter(c: List<Code>) → Answer { check(storing(), 3, plain(3, 1), one_after(iter_cells() ++ c)) }
 
         // let a = it.next(); let b = it.next(); (*a, *b) = (*b, *a);
         theorem two_cells(): with_iter([next_of(5, 6), next_of(7, 8), load(9, 6), load(10, 8), store(6, 10), store(8, 9)]) == Answer::fine { Refl() }
@@ -213,13 +213,13 @@ namespace Places {
         theorem array_under_iter(): with_iter([next_of(5, 6), lend(3, 2), step(4, 3, 20), store(4, 21), next_of(7, 8)]) == Answer::no(Why::asks(Call::mk(10, [0, 1, 2], Nil, Nil, [(8, 4)]))) { Refl() }
 
         // `it` walks through `xs`, and `ys` is sent along with it.
-        theorem wrong_array(): check(storing(), 4, plain(4, 1), one_after(append(iter_cells(), [along_(9, 3), Code::call(Call::mk(10, [0, 1, 9], Nil, Nil, [(6, 4)]))]))) == Answer::no(Why::escapes(Call::mk(10, [0, 1, 9], Nil, Nil, [(6, 4)]))) { Refl() }
+        theorem wrong_array(): check(storing(), 4, plain(4, 1), one_after(iter_cells() ++ [along_(9, 3), Code::call(Call::mk(10, [0, 1, 9], Nil, Nil, [(6, 4)]))])) == Answer::no(Why::escapes(Call::mk(10, [0, 1, 9], Nil, Nil, [(6, 4)]))) { Refl() }
 
         // let a = it.next(); it = xs.iter_mut(); let b = it.next(); *a = 1;
-        theorem starts_again(): with_iter(append(Cons(next_of(5, 6), iter_cells()), [next_of(7, 8), store(6, 21)])) == Answer::no(Why::ended(6)) { Refl() }
+        theorem starts_again(): with_iter(Cons(next_of(5, 6), iter_cells()) ++ [next_of(7, 8), store(6, 21)]) == Answer::no(Why::ended(6)) { Refl() }
 
         // Without the proof that the rest is apart from the first cell, or without moving on.
-        fn careless(c: List<Code>) → Answer { verdict(storing(), routine(library0(), 3, [true, true, true], [Way::write, Way::write, Way::along], begins(3, [(0, may_lie_in(2)), (1, may_lie_in(2))], Nil), one_after(append([lend(1, 1), load(2, 1), lend(0, 0), load_ref(3, 0), let_(5, 0), let_(6, 1), minus(7, 2, 6), cell_(4, 3, 5, Nil)], c)))) }
+        fn careless(c: List<Code>) → Answer { verdict(storing(), routine(library0(), 3, [true, true, true], [Way::write, Way::write, Way::along], begins(3, [(0, may_lie_in(2)), (1, may_lie_in(2))], Nil), one_after([lend(1, 1), load(2, 1), lend(0, 0), load_ref(3, 0), let_(5, 0), let_(6, 1), minus(7, 2, 6), cell_(4, 3, 5, Nil)] ++ c))) }
 
         theorem needs_apart(): careless([part_(8, 3, 6, 7, Nil), store_ref(0, 8), store(1, 7), store(4, 5)]) == Answer::no(Why::ended(4)) { Refl() }
 
@@ -227,7 +227,7 @@ namespace Places {
         // fn next(rest: &mut [u64]) → (Option<&mut u64>, &mut [u64])
         fn split_first() → Program { routine(library0(), 1, Nil, Nil, of_slice(), one_after([nowhere(2), let_(5, 0), let_(6, 1), Code::branch(1, one_after([cell_(2, 0, 5, Nil), minus(4, 1, 6), part_(3, 0, 6, 4, [2])]), one_after([let_(4, 0), part_(3, 0, 5, 4, Nil)]))])) }
 
-        fn valued() → List<Program> { append(storing(), [split_first()]) }
+        fn valued() → List<Program> { storing() ++ [split_first()] }
 
         fn first_of_(flag, d: Nat) → Code { one_after([call_slice(11, 2, 3, [(d, 2), (2, 3), (3, 4)]), Code::op(Op::filled(flag, d))]) }
 
@@ -257,14 +257,14 @@ namespace Places {
 
         fn word_() → Program { routine(library0(), 3, [true, true, true], [Way::write, Way::write, Way::read], holding(Kind::reads, begins(3, [(0, may_lie_in(2)), (1, may_lie_in(2))], Nil)), one_after([lend(0, 0), load_ref(3, 0), lend(1, 1), load(2, 1), letters(4, 3, 2), let_(5, 0), part_(6, 3, 5, 4, Nil), minus(7, 2, 4), part_(8, 3, 4, 7, Nil), store_ref(0, 8), store(1, 7)])) }
 
-        fn parsing() → List<Program> { append(valued(), [word_()]) }
+        fn parsing() → List<Program> { valued() ++ [word_()] }
 
         theorem parser_passes(): passes_check(table_of(parsing()), word_()) == true { Refl() }
 
         // let mut p = Parser { rest: &input };       `out` is the owner 3, for one word.
         fn next_word(d, n: Nat) → Code { Code::call(Call::mk(12, [0, 1, 2], Nil, Nil, [(d, 6), (n, 4)])) }
 
-        fn parse(c: List<Code>) → Answer { check(parsing(), 4, plain(4, 1), one_after(append([let_(20, 0), let_(21, 1), let_(22, 1), lend(0, 0), lend(1, 1), look(2, 2), slice_(4, 2, 20, 22, Nil), store_ref(0, 4), store(1, 22)], c))) }
+        fn parse(c: List<Code>) → Answer { check(parsing(), 4, plain(4, 1), one_after([let_(20, 0), let_(21, 1), let_(22, 1), lend(0, 0), lend(1, 1), look(2, 2), slice_(4, 2, 20, 22, Nil), store_ref(0, 4), store(1, 22)] ++ c)) }
 
         // let a = p.word(); let b = p.word(); a[0]; b[0]; a[0]; input[0];
         theorem two_words(): parse([next_word(5, 6), next_word(7, 8), look_at(5), look_at(7), look_at(5), step(9, 2, 20), load(9, 9)]) == Answer::fine { Refl() }

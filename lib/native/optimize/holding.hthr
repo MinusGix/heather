@@ -44,7 +44,7 @@ namespace Native {
             Facts::mk(Succ(F.n), |ns, G| {
                 let A = F.place(ns, G);
                 let B = one(ns, A.graph);
-                Placed::mk(B.graph, append(B.ns, A.ns))
+                Placed::mk(B.graph, B.ns ++ A.ns)
             })
         }
 

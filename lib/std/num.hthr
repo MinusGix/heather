@@ -42,4 +42,4 @@ fn word_wrap() → Bool { same(wrap_inc(project(below(pow(2, 3))), below(pow(2, 
 
 fn rational_midpoint() → Bool { same_bool(mid(rzero(), ofInt(OfNat(1))), inv_succ(1)) }
 
-fn rational_recip_zero() → Bool { same_bool(recip(rzero()), rzero()) }
+fn rational_recip_zero() → Bool { same_bool(rzero().recip(), rzero()) }

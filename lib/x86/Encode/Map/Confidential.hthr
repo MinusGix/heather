@@ -46,7 +46,7 @@ namespace Confidential {
             getsec => Form::op(0x0F37, [When::mandatory(MandatoryPrefix::np), When::has(Feature::smx)], Nil),
             pconfig => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC5), When::has(Feature::pconfig)], Nil),
             pbndkb => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::np), When::modrm(0xC7), When::has(Feature::pbndkb)], Nil),
-            tdcall => append(Form::op(0x0F01, [When::mandatory(MandatoryPrefix::p66), When::modrm(0xCC), When::has(Feature::vmx)], [Field::needing(Need::fails(When::has(Feature::hypervisor)))]), Form::op(0x0F01, [When::mandatory(MandatoryPrefix::p66), When::modrm(0xCC), When::has(Feature::vmx)], [Field::needing(Need::holds(When::amd))])),
+            tdcall => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::p66), When::modrm(0xCC), When::has(Feature::vmx)], [Field::needing(Need::fails(When::has(Feature::hypervisor)))]) ++ Form::op(0x0F01, [When::mandatory(MandatoryPrefix::p66), When::modrm(0xCC), When::has(Feature::vmx)], [Field::needing(Need::holds(When::amd))]),
             snp(rmpadjust) => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFE), When::has(Feature::snp)], Nil),
             snp(rmpquery) => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFD), When::has(Feature::rmpquery)], Nil),
             snp(rmpread) => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF2), When::modrm(0xFD), When::has(Feature::rmpread)], Nil),

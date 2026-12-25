@@ -304,6 +304,7 @@ impl Module {
                 self.register(&format!("{name}_eq"), at + count, modes.clone());
                 self.equations.insert(at, at + count);
                 if let Some(lends) = Lends::of(ast, &h.params, *ret) { self.lends.insert(at, lends); }
+                self.called.insert(at, crate::Called::of(ast, h));
                 if private { self.private.insert(at + count); }
             }
             if private { self.private.insert(at); }

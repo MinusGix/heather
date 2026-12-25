@@ -37,6 +37,8 @@ import x86::State::Virt;
 import x86::State::X87;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::foldl, List::take, List::zip };
 
 // `length` bytes from address `at` on. The first is the lowest of `value`.
 record Run {
@@ -139,7 +141,7 @@ namespace Tested {
     }
 
     // Features that a chip of this vendor does not have, or that no tested case may rely on.
-    fn absent(t: Tested) → List<Feature> { append([Feature::hypervisor, Feature::apx, Feature::avx10, Feature::avx10v2, Feature::fma4], append(Feature::unknown, append(Feature::retired, Vendor::foreign(vendor(t))))) }
+    fn absent(t: Tested) → List<Feature> { [Feature::hypervisor, Feature::apx, Feature::avx10, Feature::avx10v2, Feature::fma4] ++ Feature::unknown ++ Feature::retired ++ Vendor::foreign(vendor(t)) }
 
     fn has(t: Tested, f: Feature) → Bool { if List::isEmpty(t.leaves) { ! List::contains(absent(t), f) } else { Bits::bit(Bits::ofNat(32, word(t, f)), f.bit) || List::contains(Vendor::chipFeatures(vendor(t)), f) } }
 
@@ -193,7 +195,7 @@ namespace Page {
     // Whether two later states of a page are the same. Only what was written since can differ.
     fn same(before, p, q: Page) → Bool {
         let written = |x: Page| List::take(List::length(x.runs) - List::length(before.runs), x.runs);
-        List::all(append(written(p), written(q)), |x| beq(slice(p, x.at, x.length), slice(q, x.at, x.length)))
+        List::all(written(p) ++ written(q), |x| beq(slice(p, x.at, x.length), slice(q, x.at, x.length)))
     }
 
     fn permission(a: Access) → Nat { if Access::isFetch(a) { 1 } else if Access::stores(a) { 2 } else { 4 } }
@@ -222,8 +224,8 @@ namespace Observe {
     fn view(s: Scope, r: Regs) → List<Nat> {
         let vecs = List::map(|n| Bits::toNat(Table::get(r.vec, Bits::ofNat(5, n))) % pow(2, s.vecBits), List::range(s.vecs));
         let masks = List::map(|n| Bits::toNat(Table::get(r.mask, KReg(number = Bits::ofNat(3, n)))), List::range(8));
-        let x87 = append(List::map(|n| Bits::toNat(Table::get(r.x87.reg, Bits::ofNat(3, n))), List::range(8)), [Bits::toNat(X87::shortTags(r.x87)), Bits::toNat(X87::statusWord(r.x87)), Bits::toNat(X87Control::toBits(r.x87.control)), Bits::toNat(r.x87.lastOpcode), Bits::toNat(r.x87.lastIp), Bits::toNat(r.x87.lastData)]);
-        append(List::map(|n| Bits::toNat(Table::get(r.gpr, Gpr::ofNumber(n))), List::range(16)), append([Bits::toNat(r.rip), Bits::toNat(Regs::rflags(r) & Bits::ofNat(64, s.flags)), if s.mxcsr { Bits::toNat(Mxcsr::toBits(r.mxcsr)) } else { 0 }, if s.bases { Bits::toNat(r.fs.base) } else { 0 }, if s.bases { Bits::toNat(r.gs.base) } else { 0 }], append(vecs, if s.masksAndX87 { append(masks, x87) } else { Nil })))
+        let x87 = List::map(|n| Bits::toNat(Table::get(r.x87.reg, Bits::ofNat(3, n))), List::range(8)) ++ [Bits::toNat(X87::shortTags(r.x87)), Bits::toNat(X87::statusWord(r.x87)), Bits::toNat(X87Control::toBits(r.x87.control)), Bits::toNat(r.x87.lastOpcode), Bits::toNat(r.x87.lastIp), Bits::toNat(r.x87.lastData)];
+        List::map(|n| Bits::toNat(Table::get(r.gpr, Gpr::ofNumber(n))), List::range(16)) ++ [Bits::toNat(r.rip), Bits::toNat(Regs::rflags(r) & Bits::ofNat(64, s.flags)), if s.mxcsr { Bits::toNat(Mxcsr::toBits(r.mxcsr)) } else { 0 }, if s.bases { Bits::toNat(r.fs.base) } else { 0 }, if s.bases { Bits::toNat(r.gs.base) } else { 0 }] ++ vecs ++ (if s.masksAndX87 { masks ++ x87 } else { Nil })
     }
 
     fn faultCode(a: Access, cause: PageFaultCause) → Nat { (if beq(cause, PageFaultCause::permissions) { 1 } else { 0 }) + (if Access::stores(a) { 2 } else { 0 }) + (if Access::isUser(a) { 4 } else { 0 }) + (if Access::isFetch(a) { 16 } else { 0 }) }
@@ -331,13 +333,13 @@ namespace Observe {
 
     // Where the model and the processor differ: 1000 for how they stop, the place of a register, or
     // 2000 and on for a page.
-    fn compare(s: Scope, l: Loaded, seen: Seen, e: End) → List<Nat> { append(if beq(e.stop, seen.stop) { Nil } else { [1000] }, append(differing(0, view(s, e.regs), expected(s, l, seen)), strayPages(l, e.pages, seen.memory))) }
+    fn compare(s: Scope, l: Loaded, seen: Seen, e: End) → List<Nat> { (if beq(e.stop, seen.stop) { Nil } else { [1000] }) ++ differing(0, view(s, e.regs), expected(s, l, seen)) ++ strayPages(l, e.pages, seen.memory) }
 
     fn differences(t: Tested, s: Scope, answers: List<Nat>, l: Loaded, seen: Seen) → List<Nat> { compare(s, l, seen, end(t, Fill::chip, answers, l)) }
 
     // The registers when every bit that the manual leaves open is clear, and then when each is set.
     // The bits that differ are the open ones.
-    fn open(t: Tested, s: Scope, answers: List<Nat>, l: Loaded) → List<Nat> { append(view(s, end(t, Fill::zeros, answers, l).regs), view(s, end(t, Fill::ones, answers, l).regs)) }
+    fn open(t: Tested, s: Scope, answers: List<Nat>, l: Loaded) → List<Nat> { view(s, end(t, Fill::zeros, answers, l).regs) ++ view(s, end(t, Fill::ones, answers, l).regs) }
 
     // The kinds of fault that x86-hol tells apart: 1 to 3 for a page fault on a fetch, load or store,
     // 4 for #DE, 5 for #GP and 6 for #UD or #XM. 0 is INT3.
@@ -355,9 +357,9 @@ namespace Observe {
     // for MXCSR says that it was not.
     fn faultDifferences(t: Tested, answers: List<Nat>, l: Loaded, kind: Nat, mxcsr: Option<Nat>, memory: List<Run>) → List<Nat> {
         let e = end(t, Fill::chip, answers, l);
-        append(if beq(faultKind(e.stop), kind) { Nil } else { [1000] }, append(match mxcsr {
+        (if beq(faultKind(e.stop), kind) { Nil } else { [1000] }) ++ (match mxcsr {
             Some(x) => if beq(Bits::toNat(Mxcsr::toBits(e.regs.mxcsr)), x) { Nil } else { [18] },
             None => Nil
-        }, strayPages(l, e.pages, memory)))
+        }) ++ strayPages(l, e.pages, memory)
     }
 }

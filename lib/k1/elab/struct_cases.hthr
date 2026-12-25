@@ -32,7 +32,7 @@ fn struct_cases(env: ElabEnv, s: LocalScope, major, motive: Expr, arms: STerm, g
                         let ctor = apply_terms(Const(builder, NoneL), params);
                         let value = variables(shift(ctor, count, 0), count, 0);
                         let minor_ty = record_minor(t, App(shift(motive, count, 0), value));
-                        Option::map(case_body(s, append(a.names, gens), minor_ty, a.body, go), |branch: Expr| apply_projections(count, Succ(builder), params, major, branch))
+                        Option::map(case_body(s, a.names ++ gens, minor_ty, a.body, go), |branch: Expr| apply_projections(count, Succ(builder), params, major, branch))
                     },
                 },
             },

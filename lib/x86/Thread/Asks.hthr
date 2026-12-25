@@ -2,7 +2,7 @@
 // but over states that are written out (`Eager`), so that the goals stay small. This file is ours.
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
-import std::data::list::list::{ append, append_nil, rev, rev_acc, rev_acc_eq };
+import std::data::list::list::{ List::append, append_nil, List::rev, rev_acc, rev_acc_eq };
 import std::num;
 import x86::Base::Bits;
 import x86::Base::Size;
@@ -30,7 +30,7 @@ namespace State {
 }
 
 namespace Path {
-    theorem rev_acc_twice<α>(xs, ys, zs: List<α>): rev_acc(rev_acc(xs, ys), zs) == rev_acc(ys, append(xs, zs)) {
+    theorem rev_acc_twice<α>(xs, ys, zs: List<α>): rev_acc(rev_acc(xs, ys), zs) == rev_acc(ys, xs ++ zs) {
         match xs generalizing (ys) {
             Nil => Refl(),
             Cons(x, xs) => rev_acc_twice(xs, Cons(x, ys), zs)
@@ -111,12 +111,12 @@ namespace Path {
         }
     }
 
-    theorem needing_append(own: Rights, ms, ns: List<Need>, P: Sort, h: Needing(own, append(ms, ns), P)): Needing(own, ms, Needing(own, ns, P)) {
+    theorem needing_append(own: Rights, ms, ns: List<Need>, P: Sort, h: Needing(own, ms ++ ns, P)): Needing(own, ms, Needing(own, ns, P)) {
         match ms generalizing (h) {
             Nil => h,
             Cons(m, ms) => match m generalizing (h) {
                 uses(x) => {
-                    have either: (c: Bool) → (if c { Needing(own, append(ms, ns), P) } else { Empty }) → if c { Needing(own, ms, Needing(own, ns, P)) } else { Empty } = |c| match c {
+                    have either: (c: Bool) → (if c { Needing(own, ms ++ ns, P) } else { Empty }) → if c { Needing(own, ms, Needing(own, ns, P)) } else { Empty } = |c| match c {
                         true => |h| needing_append(own, ms, ns, P, h),
                         false => |h| h
                     };
@@ -129,9 +129,9 @@ namespace Path {
 
     // The needs of `ns` come after those that were due before.
     theorem due_first(own: Rights, ns, due: List<Need>, P: Sort, h: Due(own, rev_acc(ns, due), P)): Due(own, due, Needing(own, ns, P)) {
-        have front: rev_acc(due, Nil) == rev(due) = rev_acc_eq(due, Nil).trans(append_nil(rev(due)));
-        have all: rev_acc(rev_acc(ns, due), Nil) == append(rev(due), ns) = rev_acc_twice(ns, due, Nil).trans(map_eq(|xs: List<Need>| rev_acc(due, xs), _, _, append_nil(ns)).trans(rev_acc_eq(due, ns)));
-        eq_subst_r(|xs: List<Need>| Needing(own, xs, Needing(own, ns, P)), front, needing_append(own, rev(due), ns, P, eq_subst_r(|xs: List<Need>| Needing(own, xs, P), all, h)))
+        have front: rev_acc(due, Nil) == due.rev() = rev_acc_eq(due, Nil).trans(append_nil(due.rev()));
+        have all: rev_acc(rev_acc(ns, due), Nil) == due.rev() ++ ns = rev_acc_twice(ns, due, Nil).trans(map_eq(|xs: List<Need>| rev_acc(due, xs), _, _, append_nil(ns)).trans(rev_acc_eq(due, ns)));
+        eq_subst_r(|xs: List<Need>| Needing(own, xs, Needing(own, ns, P)), front, needing_append(own, due.rev(), ns, P, eq_subst_r(|xs: List<Need>| Needing(own, xs, P), all, h)))
     }
 
     theorem written(due: List<Need>, More: List<Need> → Sort, h: Written(due, More)): More(due) {

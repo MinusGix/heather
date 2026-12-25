@@ -182,8 +182,8 @@ namespace Native {
             }
 
             theorem starts_with_things(C: Heap_code, f: Native::Routine, takes: List<Bool>, v: Vals(f.params)): Things_right(at_start(C, f.params, takes), (start(f.params, v)).vals) {
-                let first = len(C.steady);
-                let heap = len(C.moving);
+                let first = C.steady.len();
+                let heap = C.moving.len();
                 let now0 = Now::mk(first + heap, Outline::from_on(first, heap), Nil, Nil, |_| Where::here(0), Nil, Nil, 0);
                 let one = things_come_in(listed(f.params)(v))(takes, now0, nothing, |_, n, no| Option::none_ne_some(n, no, _));
                 let two = carry(|us: List<Ty>| Things_right(come_in(us)(takes, 0, now0), Table::push_all(listed(f.params)(v))(nothing)), _, _, types_listed(f.params)(v), one);

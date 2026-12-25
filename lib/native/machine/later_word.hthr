@@ -47,10 +47,10 @@ namespace Native {
     fn space_word_range(i: Nat) → Range { element(Width::w64, later_start, i) }
 
     // The program has the word `i`.
-    theorem word_in({ at_: Nat → Range }, { v: Space }, { m: Memory }, h: SpaceLies(at_, v, m), i: Nat, below: i < len(v.words)): Range::Inside(space_word_range(i), later_range) { λ a in_ => words_inside(h.most, a, h.there.inside(i, below, a, in_)) }
+    theorem word_in({ at_: Nat → Range }, { v: Space }, { m: Memory }, h: SpaceLies(at_, v, m), i: Nat, below: i < v.words.len()): Range::Inside(space_word_range(i), later_range) { λ a in_ => words_inside(h.most, a, h.there.inside(i, below, a, in_)) }
 
     // So the thread may use each part `r` of it.
-    theorem word_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), { at_: Nat → Range }, { v: Space }, { m: Memory }, grows: Grows(A.at_), h: SpaceLies(at_, v, m), i: Nat, below: i < len(v.words), r: Range, part: Range::Inside(r, space_word_range(i))): Later(own, f, m.world, r) {
+    theorem word_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), { at_: Nat → Range }, { v: Space }, { m: Memory }, grows: Grows(A.at_), h: SpaceLies(at_, v, m), i: Nat, below: i < v.words.len(), r: Range, part: Range::Inside(r, space_word_range(i))): Later(own, f, m.world, r) {
         let far := A.clear(grows);
         let inside := λ(a: Linear)(in_: Range::Has(r, a)) => word_in(h, i, below, a, part(a, in_));
         Later::mk(λ a in_ => h.came(a, h.there.inside(i, below, a, part(a, in_))), part_sound(_, f.sound, λ a in_ => later_low(a, inside(a, in_)), λ a in_ => far.code(a, inside(a, in_))), λ a on in_ => far.frame(a, on, inside(a, in_)))
@@ -77,7 +77,7 @@ namespace Native {
 
     theorem space_stored({ at_: Nat → Range }, { v: Space }, { m: Memory }, h: SpaceLies(at_, v, m), w: Width, k: Bits(64), x: BitVec(bits(w)), below: has_item(w, v.words, k)): SpaceLies(at_, Space { words: put_item(w, v.words, k, x), linux: v.linux }, Memory::write(m, bytes_of(w), (element(w, later_start, k.toNat())).start, x)) {
         let ws := put_item(w, v.words, k, x);
-        have long: len(ws) = len(v.words) := length_replace(_, _, _);
+        have long: ws.len() = v.words.len() := length_replace(_, _, _);
         SpaceLies::mk(h.grows, h.thing, eq_subst_l(λ(n: Nat) => n <= Space::most, long, h.most), eq_subst_l(λ(n: Nat) => Lies(Width::w64, Bytewise::write(m.bytes, bytes_of(w), (element(w, later_start, k.toNat())).start, x), Range::mk(later_start, 8 * n), later_start, ws), long, item_put_there(w, h.there, k, x, below)), λ a in_ => h.came(a, eq_subst_r(λ(n: Nat) => Range::Has(Range::mk(later_start, 8 * n), a), long, in_)))
     }
 
@@ -111,7 +111,7 @@ namespace Native {
         have after: Memory::write(s.mem, Size::bytes(size_of(w)), at_address(s, place_in(w, b.ptr, i)), Act::low(size_of(w), arg_value(s, x))) = Memory::write(s.mem, bytes_of(w), (element(w, arg_value(s, b.ptr), k.toNat())).start, y) := written_as(w, s, _, x, _, y, e, new);
         ChosenRight::mk(Ran::mk((Inl(eq_subst_l(λ(r: Range) => CanWrite(f, r), e, write_part(f, _, area, inside, A.writes(who(b.area), can)))), ()), le_refl(n), λ _ _ => Refl(), eq_subst_l(λ(m: Memory) => Wrote(own, f, may, A, who, next, ts, s.mem, m), after, written_there(A, who, next, b.area, ts, can, others, s.mem, w, _, k.toNat(), y, inside))), λ at' g => {
             let there := h(at', g);
-            have same_len: len(put_item(w, ws, k, y)) = len(ws) := length_replace(_, _, _);
+            have same_len: put_item(w, ws, k, y).len() = ws.len() := length_replace(_, _, _);
             BufShows::mk(Eq::trans(there.size, map_eq(λ(k: Nat) => BitVec::ofNat(k), _, _, same_len.symm)), eq_subst_l(λ(m: Memory) => Lies(Width::w64, m.bytes, area, arg_value(Mach::mk(at', m), b.ptr), put_item(w, ws, k, y)), after, eq_subst_l(λ(p: Bits(64)) => Lies(Width::w64, Bytewise::write(s.mem.bytes, bytes_of(w), (element(w, arg_value(s, b.ptr), k.toNat())).start, y), area, p, put_item(w, ws, k, y)), (arg_kept(b.ptr, n, ptr, s, at', _, g)).symm, item_put_there(w, here.lies, k, y, below))))
         }, (le_refl(_), low))
     }

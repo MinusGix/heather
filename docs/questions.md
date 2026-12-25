@@ -56,6 +56,31 @@ now[j]                                      // the same item as xs[i]
 
 For maps, `Key(m)` would be a second name for the same type: a key that is in `m`. *Recommended.*
 
+#### 123. Is there one vector or two? (116 again, with what is new)
+
+You agreed on 23 December that the room of a `Vec` can't be seen (116 a). Since then there is [`RoomVec`](../lib/std/memory/vec/room.hthr): a program that uses it [is compiled](native/program-memory.md#a-program-that-says-nothing-about-memory) and gets its memory by itself, and `v.room` can be seen. A `Vec` can't be compiled yet. So do we make the compiler take a `RoomVec` where the program says `Vec`, or does `RoomVec` become the only `Vec`?
+
+```heather
+fn grown → RoomVec<u64> {
+    let mut v := RoomVec::new<u64>();       // room 0, and 4 after the first push
+    v.push(1);
+    v.push(2);
+    v
+}
+
+fn asked_first → RoomVec<u64> {
+    let mut v := RoomVec::with_room<u64>(2);        // room 2, all the time
+    v.push(1);
+    v.push(2);
+    v
+}
+```
+
+- (a) Two, as in 116. A program and its proofs say `Vec`, and the compiler proves that the one with room computes the same. *Recommended:* then `grown = asked_first` holds, as one expects of two vectors with the same items, and `push` always adds an item. Whoever wants to say something about room writes `RoomVec`. The price: the replacing has to be built. The law for it [is there](native/push-to-memory.md#3-the-law), and the part that writes the proof for a program isn't.
+- (b) One. Nothing is replaced, and it works today. But `grown = asked_first` is *false*, so theorems have to speak of `v.items()`. And "`push` adds an item" needs a proof that there are fewer than 2⁶⁴ − 1 items. Both are checked.
+
+Until you decide, a program that is to be compiled writes `RoomVec`.
+
 ### Needs some thought, and holds up little
 
 #### 111. May `attempt` change what it is lent?

@@ -1,6 +1,6 @@
 import self::copy_readable;
 
-theorem SpanCopy::append_snapshot<M>(data: ByteReadAccess<M>, spans: Spans, before, mid, after: M, dst, src: Loc, n: Nat, copy: SpanCopy<M>(data, spans, before, mid, dst, src, n), bytes: List<BitVec(8)>, prefix: Pi(|i: Nat| i < n → copy_read(data, spans, after, dst, i) == copy_read(data, spans, mid, dst, i)), stored: Pi(|i: Nat| n <= i → i < n + len(bytes) → copy_read(data, spans, after, dst, i) == nth(bytes, sub(i, n))), saved: Pi(|i: Nat| n <= i → i < n + len(bytes) → copy_read(data, spans, before, src, i) == nth(bytes, sub(i, n))), frame: Pi(|c, j: Nat| j < spans.size(c) → CopyApart(dst, n + len(bytes), c, j) → data.read(after, Spans::byte(spans, c, j)) == data.read(mid, Spans::byte(spans, c, j)))): SpanCopy<M>(data, spans, before, after, dst, src, n + len(bytes)) {
+theorem SpanCopy::append_snapshot<M>(data: ByteReadAccess<M>, spans: Spans, before, mid, after: M, dst, src: Loc, n: Nat, copy: SpanCopy<M>(data, spans, before, mid, dst, src, n), bytes: List<BitVec(8)>, prefix: Pi(|i: Nat| i < n → copy_read(data, spans, after, dst, i) == copy_read(data, spans, mid, dst, i)), stored: Pi(|i: Nat| n <= i → i < n + bytes.len() → copy_read(data, spans, after, dst, i) == bytes.get(sub(i, n))), saved: Pi(|i: Nat| n <= i → i < n + bytes.len() → copy_read(data, spans, before, src, i) == bytes.get(sub(i, n))), frame: Pi(|c, j: Nat| j < spans.size(c) → CopyApart(dst, n + bytes.len(), c, j) → data.read(after, Spans::byte(spans, c, j)) == data.read(mid, Spans::byte(spans, c, j)))): SpanCopy<M>(data, spans, before, after, dst, src, n + bytes.len()) {
     SpanCopy::mk(|i: _, short: _| match lt_or_ge(i, n) {
         Inl(here) => prefix(i, here).trans(copy.moved(i, here)),
         Inr(later) => stored(i, later, short).trans(saved(i, later, short).symm),
@@ -8,7 +8,7 @@ theorem SpanCopy::append_snapshot<M>(data: ByteReadAccess<M>, spans: Spans, befo
         Inl(other) => Inl(other),
         Inr(side) => Inr(match side {
             Inl(low) => Inl(low),
-            Inr(high) => Inr(le_trans(dst.offset + n, dst.offset + (n + len(bytes)), j, add_le_mono_l(dst.offset, n, n + len(bytes), le_add_l(n, len(bytes))), high)),
+            Inr(high) => Inr(le_trans(dst.offset + n, dst.offset + (n + bytes.len()), j, add_le_mono_l(dst.offset, n, n + bytes.len(), le_add_l(n, bytes.len())), high)),
         }),
     })))
 }

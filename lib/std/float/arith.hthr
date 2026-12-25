@@ -38,7 +38,7 @@ fn fmul(F: Format, a, b: Finite(F), m: Mode) → Float(F) { round_exact(F, m, dm
 
 fn ffma(F: Format, a, b, c: Finite(F), m: Mode) → Float(F) { round_sum(F, m, dmul(fdyadic(F, a), fdyadic(F, b)), fdyadic(F, c), sum_zero_neg(m, Bool::xor(a.neg, b.neg), c.neg)) }
 
-fn fquot(F: Format, a, b: Finite(F)) → Rat { rmul(fval(F, a), recip(fval(F, b))) }
+fn fquot(F: Format, a, b: Finite(F)) → Rat { rmul(fval(F, a), fval(F, b).recip()) }
 
 fn fdiv(F: Format, a, b: Finite(F), m: Mode) → Float(F) {
     match b.mag {
@@ -53,11 +53,11 @@ fn fconvert(F: Format, a: Finite(F), G: Format, m: Mode) → Float(G) { round_ex
 // When sticky, require at least one extra bit or fall back to the half-unit grid.
 fn root_exp(F: Format, a: Finite(F), c: Int) → Int { isub(isub(fq(F, a), c), c) }
 
-fn root_n(F: Format, a: Finite(F), c: Int) → Nat { mul(a.mag, pow_sq(2, pos_part(root_exp(F, a, c)))) }
+fn root_n(F: Format, a: Finite(F), c: Int) → Nat { mul(a.mag, pow_sq(2, root_exp(F, a, c).pos_part())) }
 
-fn root_m(F: Format, a: Finite(F), c: Int) → Nat { isqrt(shr(root_n(F, a, c), neg_part(root_exp(F, a, c)))) }
+fn root_m(F: Format, a: Finite(F), c: Int) → Nat { isqrt(shr(root_n(F, a, c), root_exp(F, a, c).neg_part())) }
 
-fn root_lost(F: Format, a: Finite(F), c: Int, k: Nat) → Bool { Bool::not(leb(root_n(F, a, c), mul(mul(k, k), pow_sq(2, neg_part(root_exp(F, a, c)))))) }
+fn root_lost(F: Format, a: Finite(F), c: Int, k: Nat) → Bool { Bool::not(leb(root_n(F, a, c), mul(mul(k, k), pow_sq(2, root_exp(F, a, c).neg_part())))) }
 
 fn sqrt_h(F: Format, a: Finite(F)) → Nat { root_m(F, a, ipred(qmin(F))) }
 
@@ -65,7 +65,7 @@ fn sqrt_st(F: Format, a: Finite(F)) → Bool { root_lost(F, a, ipred(qmin(F)), s
 
 fn sqrt_grid(F: Format, a: Finite(F), m: Mode) → Float(F) { round_at(F, m, false, sqrt_h(F, a), ipred(qmin(F)), sqrt_st(F, a)) }
 
-fn sqrt_fine(F: Format, a: Finite(F)) → Int { ishr(isub(fq(F, a), OfNat(sub(Succ(fprec(F) + fprec(F)), width(a.mag)))), 1) }
+fn sqrt_fine(F: Format, a: Finite(F)) → Int { ishr(isub(fq(F, a), OfNat(sub(Succ(fprec(F) + fprec(F)), a.mag.width()))), 1) }
 
 fn root_wide(F: Format, k: Nat, st: Bool) → Bool { Bool::or(Bool::not(st), leb(pow_sq(2, fprec(F)), k)) }
 

@@ -52,16 +52,16 @@ namespace Below<A>({ op as ⋄: A → A → A }, laws: CommMonoid<A>(op), { m: N
     }
 
     // Many places more, which is one round over a block.
-    theorem more(i: Nat, ys: List<A>, at: i <= m, there: i + len(ys) <= m, gives: ∀ j: Nat, ∀ h: i + j < m, j < len(ys) → nth(ys, j) = Some(value(i + j, h))): below(laws, value, i + len(ys), there) = below(laws, value, i, at) ⋄ CommMonoid::total(laws, ys) {
+    theorem more(i: Nat, ys: List<A>, at: i <= m, there: i + ys.len() <= m, gives: ∀ j: Nat, ∀ h: i + j < m, j < ys.len() → ys.get(j) = Some(value(i + j, h))): below(laws, value, i + ys.len(), there) = below(laws, value, i, at) ⋄ CommMonoid::total(laws, ys) {
         match ys generalizing (i, at, there, gives) {
             Nil => Eq::trans(same(laws, value, by omega, _, at), laws.laws.monoid.unit_r(_)),
             Cons(y, ys) with (rest) => {
-                have longer: len(Cons(y, ys)) = Succ(len(ys)) := Refl();
+                have longer: Cons(y, ys).len() = Succ(ys.len()) := Refl();
                 have here: i < m := by omega;
                 have first: y = value(i, here) := Option::some_inj(_, _, gives(0, by omega, by omega)).trans(same_value(laws, value, by omega, _, here));
-                have others: ∀ j: Nat, ∀ h: Succ(i) + j < m, j < len(ys) → nth(ys, j) = Some(value(Succ(i) + j, h)) := λ j h less => Eq::trans(gives(Succ(j), by omega, by omega), cong_fn(λ v => Some(v), same_value(laws, value, by omega, _, _)));
+                have others: ∀ j: Nat, ∀ h: Succ(i) + j < m, j < ys.len() → ys.get(j) = Some(value(Succ(i) + j, h)) := λ j h less => Eq::trans(gives(Succ(j), by omega, by omega), cong_fn(λ v => Some(v), same_value(laws, value, by omega, _, _)));
                 calc {
-                    below(laws, value, i + Succ(len(ys)), there) = below(laws, value, Succ(i) + len(ys), by omega) := same(laws, value, by omega, _, _),
+                    below(laws, value, i + Succ(ys.len()), there) = below(laws, value, Succ(i) + ys.len(), by omega) := same(laws, value, by omega, _, _),
                     = below(laws, value, Succ(i), by omega) ⋄ CommMonoid::total(laws, ys) := rest(Succ(i), _, _, others),
                     = below(laws, value, i, at) ⋄ y ⋄ CommMonoid::total(laws, ys) := cong_fn(λ t => t ⋄ CommMonoid::total(laws, ys), Eq::trans(next(laws, value, i, here), cong_fn(op(below(laws, value, i, at)), first))),
                     = below(laws, value, i, at) ⋄ (y ⋄ CommMonoid::total(laws, ys)) := laws.laws.monoid.assoc(_, _, _),
@@ -70,9 +70,9 @@ namespace Below<A>({ op as ⋄: A → A → A }, laws: CommMonoid<A>(op), { m: N
         }
     }
 
-    theorem block({ n: Nat }, b: Lanes<A, n>, i: Nat, at: i <= m, there: i + n <= m, gives: ∀ j: Nat, ∀ h: i + j < m, j < n → nth(b.items, j) = Some(value(i + j, h))): below(laws, value, i + n, there) = below(laws, value, i, at) ⋄ CommMonoid::total(laws, b.items) {
-        have full: len(b.items) = n := b.full;
-        have there': i + len(b.items) <= m := by omega;
+    theorem block({ n: Nat }, b: Lanes<A, n>, i: Nat, at: i <= m, there: i + n <= m, gives: ∀ j: Nat, ∀ h: i + j < m, j < n → b.items.get(j) = Some(value(i + j, h))): below(laws, value, i + n, there) = below(laws, value, i, at) ⋄ CommMonoid::total(laws, b.items) {
+        have full: b.items.len() = n := b.full;
+        have there': i + b.items.len() <= m := by omega;
         same(laws, value, by omega, there, there').trans(more(laws, value, i, b.items, at, there', λ j h less => gives(j, h, by omega)))
     }
 
@@ -155,15 +155,15 @@ theorem Lanes::fold_groups_same<A>(n, g, m: Nat, op as ⋄: A → A → A, inst 
 
 // The same for `for x in xs`. `f` is what is added for an item.
 namespace Lanes {
-    fn fold_list<A, B>(n: Nat, op: B → B → B, unit: B, f: A → B, xs: List<A>) → B { fold(n, len(xs), op, unit, λ i h => f(at(xs, i, h)), λ i there => each(f, load(xs, i, n, there))) }
+    fn fold_list<A, B>(n: Nat, op: B → B → B, unit: B, f: A → B, xs: List<A>) → B { fold(n, xs.len(), op, unit, λ i h => f(at(xs, i, h)), λ i there => each(f, load(xs, i, n, there))) }
 
     theorem fold_list_same<A, B>(n: Nat, op as ⋄: B → B → B, inst laws: CommMonoid<B>(op), f: A → B, xs: List<A>, start: B): start ⋄ fold_list(n, op, laws.laws.monoid.unit, f, xs) = Loop::run(Loop::each(λ x total => total ⋄ f(x)), (xs, start)) {
-        fold_same(n, len(xs), op, Gives::each(f, Gives::load(n, len(xs), xs)), start).trans(Loop::each_is_count(λ x total => total ⋄ f(x), xs, start).symm)
+        fold_same(n, xs.len(), op, Gives::each(f, Gives::load(n, xs.len(), xs)), start).trans(Loop::each_is_count(λ x total => total ⋄ f(x), xs, start).symm)
     }
 
-    fn fold_list_groups<A, B>(n, g: Nat, op: B → B → B, unit: B, f: A → B, xs: List<A>) → B { fold_groups(n, g, len(xs), op, unit, λ i h => f(at(xs, i, h)), λ i there => each(f, load(xs, i, n * g, there))) }
+    fn fold_list_groups<A, B>(n, g: Nat, op: B → B → B, unit: B, f: A → B, xs: List<A>) → B { fold_groups(n, g, xs.len(), op, unit, λ i h => f(at(xs, i, h)), λ i there => each(f, load(xs, i, n * g, there))) }
 
     theorem fold_list_groups_same<A, B>(n, g: Nat, op as ⋄: B → B → B, inst laws: CommMonoid<B>(op), f: A → B, xs: List<A>, start: B): start ⋄ fold_list_groups(n, g, op, laws.laws.monoid.unit, f, xs) = Loop::run(Loop::each(λ x total => total ⋄ f(x)), (xs, start)) {
-        fold_groups_same(n, g, len(xs), op, Gives::each(f, Gives::load(n * g, len(xs), xs)), start).trans(Loop::each_is_count(λ x total => total ⋄ f(x), xs, start).symm)
+        fold_groups_same(n, g, xs.len(), op, Gives::each(f, Gives::load(n * g, xs.len(), xs)), start).trans(Loop::each_is_count(λ x total => total ⋄ f(x), xs, start).symm)
     }
 }

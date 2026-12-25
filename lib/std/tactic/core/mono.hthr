@@ -93,12 +93,12 @@ struct Mono {
     pushes: Option<PushLaws>,
 }
 
-fn mono_laws(ls: List<MonoLaw>) → List<Law> { map(ls, |l: MonoLaw| Law::mk(l.strict, KGlobal(l.op), l.moves, l.lemma)) }
+fn mono_laws(ls: List<MonoLaw>) → List<Law> { ls.map(|l: MonoLaw| Law::mk(l.strict, KGlobal(l.op), l.moves, l.lemma)) }
 
-fn mono_signs(ls: List<SignLaw>) → List<Sign> { map(ls, |l: SignLaw| Sign::mk(l.strict, KGlobal(l.op), l.lemma)) }
+fn mono_signs(ls: List<SignLaw>) → List<Sign> { ls.map(|l: SignLaw| Sign::mk(l.strict, KGlobal(l.op), l.lemma)) }
 
 fn mono_index_key(h: MonoHost, args: List<Nat>, i: Nat) → Option<OpKey> {
-    match nth(args, i) {
+    match args.get(i) {
         None => None,
         Some(a) => match h.call(a) {
             None => None,
@@ -250,7 +250,7 @@ fn mono_same(h: MonoHost, fuel: Nat, xs, ys: List<Nat>) → Bool {
                         None => both(h.defeq(x, y), ih(xt, yt)),
                         Some(a) => match h.call(y) {
                             None => both(h.defeq(x, y), ih(xt, yt)),
-                            Some(b) => both(both(mono_key_same(a.op, b.op), same(len(a.args), len(b.args))), ih(tactic_append(a.args, xt), tactic_append(b.args, yt))),
+                            Some(b) => both(both(mono_key_same(a.op, b.op), same(a.args.len(), b.args.len())), ih(tactic_append(a.args, xt), tactic_append(b.args, yt))),
                         },
                     },
                 },
@@ -279,9 +279,9 @@ fn mono_covers(moves, diffs: List<Nat>) → Bool {
     }
 }
 
-fn mono_law_for(ls: List<Law>, strict: Bool, op: OpKey, diffs: List<Nat>) → Option<Law> { find(ls, |l: Law| both(equal(l.strict, strict), both(mono_key_same(l.op, op), mono_covers(l.moves, diffs)))) }
+fn mono_law_for(ls: List<Law>, strict: Bool, op: OpKey, diffs: List<Nat>) → Option<Law> { ls.find(|l: Law| both(equal(l.strict, strict), both(mono_key_same(l.op, op), mono_covers(l.moves, diffs)))) }
 
-fn mono_signs_for(ss: List<Sign>, strict: Bool, op: OpKey) → List<Sign> { filter(ss, |s: Sign| both(equal(s.strict, strict), mono_key_same(s.op, op))) }
+fn mono_signs_for(ss: List<Sign>, strict: Bool, op: OpKey) → List<Sign> { ss.filter(|s: Sign| both(equal(s.strict, strict), mono_key_same(s.op, op))) }
 
 fn mono_given(h: MonoHost, hs: List<Expr>) → Option<List<Given>> {
     match hs {
@@ -297,9 +297,9 @@ fn mono_given(h: MonoHost, hs: List<Expr>) → Option<List<Given>> {
 }
 
 fn mono_exact(h: MonoHost, gs: List<Given>, g: GoalInfo) → Option<Expr> {
-    match find(gs, |f: Given| h.defeq(f.ty, g.target)) {
+    match gs.find(|f: Given| h.defeq(f.ty, g.target)) {
         Some(f) => Some(f.e),
-        None => match find(g.locals, |l: LocalInfo| h.defeq(l.ty, g.target)) {
+        None => match g.locals.find(|l: LocalInfo| h.defeq(l.ty, g.target)) {
             Some(l) => Some(h.local_expr(l.id)),
             None => None,
         },
@@ -361,8 +361,8 @@ fn mono_leaf(h: MonoHost, m: Mono, gs: List<Given>, g: GoalInfo, prove: GoalInfo
         None => Nil,
     };
     let reflexive: List<Expr> := choose(strict, Nil<Expr>, [Global(m.reflexive)]);
-    let facts := tactic_append(map(gs, |f: Given| f.e), map(g.locals, |l: LocalInfo| h.local_expr(l.id)));
-    let candidates := tactic_append(reflexive, tactic_append(map(signs, |s: Sign| Global(s.lemma)), facts));
+    let facts := tactic_append(gs.map(|f: Given| f.e), g.locals.map(|l: LocalInfo| h.local_expr(l.id)));
+    let candidates := tactic_append(reflexive, tactic_append(signs.map(|s: Sign| Global(s.lemma)), facts));
     mono_or(mono_first(h, g, prove, candidates), mono_or(h.compute(g), choose(strict, None<Expr>, h.apply_to(g, Global(m.weaken), prove))))
 }
 
@@ -380,7 +380,7 @@ fn mono_split(h: MonoHost, m: Mono, es: List<MonoEntry>, gs: List<Given>, g: Goa
         None => fallback,
         Some(a) => match h.call(r) {
             None => fallback,
-            Some(b) => match both(mono_key_same(a.op, b.op), same(len(a.args), len(b.args))) {
+            Some(b) => match both(mono_key_same(a.op, b.op), same(a.args.len(), b.args.len())) {
                 false => match mono_unsub(h, es, choose(strict, m.lt, m.le), a, b, l, r) {
                     None => fallback,
                     Some(t) => mono_or(prove(GoalInfo::mk(t, g.locals)), fallback),

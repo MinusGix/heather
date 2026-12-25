@@ -14,7 +14,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem t(t: (a: ℕ, b: ℕ, c: ℕ)): t.a = t.c { ?goal }", &["\ngoal: t.a == t.c\n", "\n  t: (a: Nat, b: Nat, c: Nat)"]),
     ("theorem t(t: ℕ × (lo: ℕ, hi: ℕ)): t.snd.hi = 3 { ?goal }", &["\ngoal: t.snd.hi == 3\n", "\n  t: Nat × (lo: Nat, hi: Nat)"]),
     ("fn f(n: ℕ) → ℕ {\n    let mut lo := 0;\n    let mut hi := n;\n    while lo < hi { lo := lo + 1; hi := hi - 1; }\n    lo\n}\ntheorem t(n: ℕ): f(n) = 0 { rw(f); ?goal }",
-        &["\ngoal: Loop::run(f::loop, (0, n)).lo == 0\n"]),
+        &["\ngoal: f::loop.run((0, n)).lo == 0\n"]),
     ("fn f(n: ℕ) → ℕ {\n    let mut a := 0;\n    let mut b := n;\n    if n = 3 { a := 1; b := 2; }\n    b\n}\ntheorem t(n: ℕ): f(n) = 0 { rw(f); ?goal }",
         &["\ngoal: (if n == 3 { (1, 2) } else { (0, n) }).b == 0\n"]),
     // After an `if` that changes both variables, a goal has the whole state once.

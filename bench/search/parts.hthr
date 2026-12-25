@@ -4,14 +4,14 @@ import std::word;
 import std::text::regex::search;
 
 // Where the first line stops that the automaton of the table wants, or `from`.
-fn table_line(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= len(xs)) → u64 { find_line(class, next, start, xs, n, from, fits) }
+fn table_line(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 { find_line(class, next, start, xs, n, from, fits) }
 
 // Where the line starts that has the byte before `stop` in it.
-fn back(xs: List<u8>, from, stop: u64, fits: stop.toNat() <= len(xs)) → u64 { line_start(xs, from, stop, fits) }
+fn back(xs: List<u8>, from, stop: u64, fits: stop.toNat() <= xs.len()) → u64 { line_start(xs, from, stop, fits) }
 
 // The same with a test for the row at the start. `stays` says which bytes don't lead away from it. While nothing has begun,
 // `row` doesn't change, so no load waits for the one before. That is worth it if few bytes lead away. `table_from_is` below says that it finds the same.
-fn table_from(stays, class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= len(xs), all: 256 <= len(stays)) → u64 {
+fn table_from(stays, class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len(), all: 256 <= stays.len()) → u64 {
     let mut row = start;
     let mut i = from;
     while i < n && row != 0 {
@@ -26,14 +26,14 @@ fn table_from(stays, class: List<u8>, next: List<u16>, start: u64, xs: List<u8>,
 }
 
 // One round of `find_line`, and its end.
-theorem one_round(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= len(xs), row, i: u64, more: i < n ∧ ¬(row = 0)):
+theorem one_round(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len(), row, i: u64, more: i < n ∧ ¬(row = 0)):
     Loop::run(find_line::loop(class, next, start, xs, n, from, fits), (row, i)) = Loop::run(find_line::loop(class, next, start, xs, n, from, fits), (ByteTable::step(class, next, row, xs[i]), i + 1))
 {
     rw(find_line::loop_eq(class, next, start, xs, n, from, fits, row, i));
     if h: _ { Refl() } else { false_elim(h(more)) }
 }
 
-theorem no_round(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= len(xs), row, i: u64, stop: ¬(i < n ∧ ¬(row = 0))):
+theorem no_round(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len(), row, i: u64, stop: ¬(i < n ∧ ¬(row = 0))):
     Loop::run(find_line::loop(class, next, start, xs, n, from, fits), (row, i)) = (row, i)
 {
     rw(find_line::loop_eq(class, next, start, xs, n, from, fits, row, i));
@@ -41,8 +41,8 @@ theorem no_round(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, 
 }
 
 // If `stays` is only set where a byte leads back to the start, both loops go through the same rows.
-theorem table_from_is(stays, class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= len(xs), all: 256 <= len(stays),
-    back: ∀ b: u8, ∀ there: b.toNat() < len(stays), ¬(stays[b] = 0) → ByteTable::step(class, next, start, b) = start):
+theorem table_from_is(stays, class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len(), all: 256 <= stays.len(),
+    back: ∀ b: u8, ∀ there: b.toNat() < stays.len(), ¬(stays[b] = 0) → ByteTable::step(class, next, start, b) = start):
     table_from(stays, class, next, start, xs, n, from, fits, all) = find_line(class, next, start, xs, n, from, fits)
 {
     let plain := find_line::loop(class, next, start, xs, n, from, fits);

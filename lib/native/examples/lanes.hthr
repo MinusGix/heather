@@ -9,7 +9,7 @@ import native::native;
 import native::forms;
 
 // One operation after another, each on eight words of 32 bits.
-fn mixed(xs, ys: List<u32>, h: 8 <= len(xs), k: 8 <= len(ys)) → u32 {
+fn mixed(xs, ys: List<u32>, h: 8 <= xs.len(), k: 8 <= ys.len()) → u32 {
     let a: Lanes<u32, 8> = Lanes::load(xs, 0, 8, h);
     let b: Lanes<u32, 8> = Lanes::load(ys, 0, 8, k);
     let less = Lanes::both(λ x y => x - y, Lanes::both(λ x y => x + y, a, b), Lanes::all::<u32>(8, 3));
@@ -21,7 +21,7 @@ fn mixed(xs, ys: List<u32>, h: 8 <= len(xs), k: 8 <= len(ys)) → u32 {
 fn mixed::native → Native(mixed) { by read }
 
 // The processor multiplies words of 16 bits side by side.
-fn products(xs: List<u16>, x: u16, i: u64, h: i.toNat() + 8 <= len(xs)) → u16 {
+fn products(xs: List<u16>, x: u16, i: u64, h: i.toNat() + 8 <= xs.len()) → u16 {
     let a: Lanes<u16, 8> = Lanes::load(xs, i.toNat(), 8, h);
     Lanes::together(λ x y => x * y, 1, Lanes::both(λ x y => x * y, a, Lanes::all::<u16>(8, x)))
 }
@@ -30,7 +30,7 @@ fn products::native → Native(products) { by read }
 
 // Thirty-two bytes in a round. Each bit of the result says whether an odd number of bytes has this bit.
 fn parity(xs: List<u8>) → u8 {
-    let n: u64 = BitVec::ofNat(len(xs));
+    let n: u64 = BitVec::ofNat(xs.len());
     let mut all: Lanes<u8, 32> = Lanes::all(32, 0);
     let mut i: u64 = 0;
     while i.toNat() + 32 <= n.toNat() {
@@ -48,7 +48,7 @@ fn parity(xs: List<u8>) → u8 {
 fn parity::native → Native(parity) { by read }
 
 // Lanes in a choice. Such a function has no code of its own, and becomes a part of those that use it.
-fn four_from(xs: List<u64>, i: u64) → Option<Lanes<u64, 4>> { if h: i.toNat() + 4 <= len(xs) { Some(Lanes::load(xs, i.toNat(), 4, h)) } else { None } }
+fn four_from(xs: List<u64>, i: u64) → Option<Lanes<u64, 4>> { if h: i.toNat() + 4 <= xs.len() { Some(Lanes::load(xs, i.toNat(), 4, h)) } else { None } }
 
 fn common_bits(xs: List<u64>, i, j: u64) → u64 {
     let a = match four_from(xs, i) {
@@ -71,7 +71,7 @@ fn next::native → Native(next) { by read }
 
 register native next::native;
 
-fn over_a_call(xs: List<u32>, x: u32, h: 4 <= len(xs)) → u32 {
+fn over_a_call(xs: List<u32>, x: u32, h: 4 <= xs.len()) → u32 {
     let a: Lanes<u32, 4> = Lanes::load(xs, 0, 4, h);
     let y = next(x);
     Lanes::together(λ x y => x + y, 0, Lanes::both(λ x y => x ⊕ y, a, Lanes::all::<u32>(4, y))) + Lanes::together(λ x y => x + y, 0, a)
@@ -80,14 +80,14 @@ fn over_a_call(xs: List<u32>, x: u32, h: 4 <= len(xs)) → u32 {
 fn over_a_call::native → Native(over_a_call) { by read }
 
 // The processor adds a distance of 32 bits to an address. Here the second register is 8 bytes too far for that.
-fn two_gib_along(xs: List<u64>, h: 268435455 + 4 <= len(xs)) → u64 { Lanes::together(λ x y => x + y, 0, Lanes::load(xs, 268435455, 4, h)) }
+fn two_gib_along(xs: List<u64>, h: 268435455 + 4 <= xs.len()) → u64 { Lanes::together(λ x y => x + y, 0, Lanes::load(xs, 268435455, 4, h)) }
 
 fn two_gib_along::native → Native(two_gib_along) { by read }
 
 // # Writing
 // Two loads, and then two stores to where the other load was from. The first four words of each eight change
 // places with the last four.
-fn crossed(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
+fn crossed(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → List<u32> {
     let mut to: Buffer(u32, n.toNat()) = Buffer::mk(xs, fits);
     let mut i: u64 = 0;
     while i.toNat() + 8 <= n.toNat() {
@@ -104,7 +104,7 @@ fn crossed(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
 fn crossed::native → Native(crossed) { by read }
 
 // Each load sees what the stores before it wrote, of lanes and of single words.
-fn over_one_another(xs, ys: List<u16>, i: u64, h: i.toNat() + 20 <= len(xs), k: 16 <= len(ys)) → List<u16> {
+fn over_one_another(xs, ys: List<u16>, i: u64, h: i.toNat() + 20 <= xs.len(), k: 16 <= ys.len()) → List<u16> {
     let mut to: Buffer(u16, i.toNat() + 20) = Buffer::mk(xs, h);
     to := Lanes::store(to, i.toNat(), Lanes::load(ys, 0, 16, k), by omega);
     to[i + 5] := 7;
@@ -118,41 +118,41 @@ fn over_one_another::native → Native(over_one_another) { by read }
 
 // # Longer words
 // Every step doubles the width, and the value then takes twice as many registers.
-fn far_apart(xs, ys: List<u8>, h: 16 <= len(xs), k: 16 <= len(ys)) → u64 { Lanes::together(λ a b => a ⊕ b, 0, Lanes::both(λ x y => x.resize(64) - y.resize(64), Lanes::load(xs, 0, 16, h), Lanes::load(ys, 0, 16, k))) }
+fn far_apart(xs, ys: List<u8>, h: 16 <= xs.len(), k: 16 <= ys.len()) → u64 { Lanes::together(λ a b => a ⊕ b, 0, Lanes::both(λ x y => x.resize(64) - y.resize(64), Lanes::load(xs, 0, 16, h), Lanes::load(ys, 0, 16, k))) }
 
 fn far_apart::native → Native(far_apart) { by read }
 
 // With the sign, from each width to the next ones.
-fn signed_total(xs: List<u16>, ys: List<u32>, h: 24 <= len(xs), k: 8 <= len(ys)) → u64 {
+fn signed_total(xs: List<u16>, ys: List<u32>, h: 24 <= xs.len(), k: 8 <= ys.len()) → u64 {
     let short = Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => x.sresize(64), Lanes::load(xs, 0, 24, h)));
     short + Lanes::together(λ a b => a + b, 0, Lanes::each(λ y => y.sresize(64), Lanes::load(ys, 0, 8, k)))
 }
 
 fn signed_total::native → Native(signed_total) { by read }
 
-fn signed_bytes(xs: List<u8>, h: 32 <= len(xs)) → u32 { Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => x.sresize(32), Lanes::load(xs, 0, 32, h))) }
+fn signed_bytes(xs: List<u8>, h: 32 <= xs.len()) → u32 { Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => x.sresize(32), Lanes::load(xs, 0, 32, h))) }
 
 fn signed_bytes::native → Native(signed_bytes) { by read }
 
 // # Tests
 // A comparison gives `Lanes<Bool, n>`, and `Lanes::bits` a word with a bit for each lane. A function with
 // several operations is done one operation at a time, each with all lanes.
-fn small_letters(xs: List<u8>, i: u64, h: i.toNat() + 32 <= len(xs)) → u32 { Lanes::bits(Lanes::each(λ x => 97 <= x && x <= 122, Lanes::load(xs, i.toNat(), 32, h))) }
+fn small_letters(xs: List<u8>, i: u64, h: i.toNat() + 32 <= xs.len()) → u32 { Lanes::bits(Lanes::each(λ x => 97 <= x && x <= 122, Lanes::load(xs, i.toNat(), 32, h))) }
 
 fn small_letters::native → Native(small_letters) { by read }
 
 // Sixteen answers from four registers, for words of 32 bits.
-fn less_or_seven(xs, ys: List<u32>, h: 16 <= len(xs), k: 16 <= len(ys)) → u16 { Lanes::bits(Lanes::both(λ x y => x < y || y == 7, Lanes::load(xs, 0, 16, h), Lanes::load(ys, 0, 16, k))) }
+fn less_or_seven(xs, ys: List<u32>, h: 16 <= xs.len(), k: 16 <= ys.len()) → u16 { Lanes::bits(Lanes::both(λ x y => x < y || y == 7, Lanes::load(xs, 0, 16, h), Lanes::load(ys, 0, 16, k))) }
 
 fn less_or_seven::native → Native(less_or_seven) { by read }
 
 // Four answers in a word of 64 bits, with the sign.
-fn less_with_sign(xs: List<u32>, x: u32, h: 4 <= len(xs)) → u64 { Lanes::bits(Lanes::each(λ y => Bool::xor(BitVec::signed_lt_bit(x, y), y != 0), Lanes::load(xs, 0, 4, h))) }
+fn less_with_sign(xs: List<u32>, x: u32, h: 4 <= xs.len()) → u64 { Lanes::bits(Lanes::each(λ y => Bool::xor(BitVec::signed_lt_bit(x, y), y != 0), Lanes::load(xs, 0, 4, h))) }
 
 fn less_with_sign::native → Native(less_with_sign) { by read }
 
 // `λ x y => …` may use a side twice or not at all.
-fn any_far(xs, ys: List<u16>, h: 24 <= len(xs), k: 24 <= len(ys)) → Bool {
+fn any_far(xs, ys: List<u16>, h: 24 <= xs.len(), k: 24 <= ys.len()) → Bool {
     let a: Lanes<u16, 24> = Lanes::load(xs, 0, 24, h);
     let far = Lanes::both(λ x y => ! (x == y) && (x + 100 < y || y - x > 1000), a, Lanes::load(ys, 0, 24, k));
     Lanes::any(Lanes::both(λ far x => far && x != 3, far, a))
@@ -160,13 +160,13 @@ fn any_far(xs, ys: List<u16>, h: 24 <= len(xs), k: 24 <= len(ys)) → Bool {
 
 fn any_far::native → Native(any_far) { by read }
 
-fn polynomial(xs: List<u16>, k: u16, h: 8 <= len(xs)) → u16 { Lanes::together(λ x y => x + y, 0, Lanes::each(λ x => (x * x - 3) * (k + 1) + x.complement(), Lanes::load(xs, 0, 8, h))) }
+fn polynomial(xs: List<u16>, k: u16, h: 8 <= xs.len()) → u16 { Lanes::together(λ x y => x + y, 0, Lanes::each(λ x => (x * x - 3) * (k + 1) + x.complement(), Lanes::load(xs, 0, 8, h))) }
 
 fn polynomial::native → Native(polynomial) { by read }
 
 // # What takes more than one instruction
 // Products of each width. Only that of 16 bits has an instruction.
-fn all_products(xs: List<u8>, ys: List<u32>, zs: List<u64>, h: 32 <= len(xs), k: 8 <= len(ys), l: 4 <= len(zs)) → u64 {
+fn all_products(xs: List<u8>, ys: List<u32>, zs: List<u64>, h: 32 <= xs.len(), k: 8 <= ys.len(), l: 4 <= zs.len()) → u64 {
     let short = Lanes::together(λ a b => a ⊕ b, 0, Lanes::both(λ x y => x * y, Lanes::load(xs, 0, 16, by omega), Lanes::load(xs, 16, 16, by omega)));
     let middle = Lanes::together(λ a b => a ⊕ b, 0, Lanes::both(λ x y => x * y, Lanes::load(ys, 0, 4, by omega), Lanes::load(ys, 4, 4, by omega)));
     let long = Lanes::together(λ a b => a ⊕ b, 0, Lanes::both(λ x y => x * y, Lanes::load(zs, 0, 2, by omega), Lanes::load(zs, 2, 2, by omega)));
@@ -176,7 +176,7 @@ fn all_products(xs: List<u8>, ys: List<u32>, zs: List<u64>, h: 32 <= len(xs), k:
 fn all_products::native → Native(all_products) { by read }
 
 // Words of 16 and 32 bits times each other in 64, and a square: one instruction for two of them.
-fn long_products(xs: List<u16>, ys: List<u32>, h: 8 <= len(xs), k: 8 <= len(ys)) → u64 {
+fn long_products(xs: List<u16>, ys: List<u32>, h: 8 <= xs.len(), k: 8 <= ys.len()) → u64 {
     let v: Lanes<u32, 8> = Lanes::load(ys, 0, 8, k);
     let sum: Lanes<u64, 8> → u64 = λ v => Lanes::together(λ a b => a + b, 0, v);
     sum(Lanes::both(λ x y => x.resize(64) * y.resize(64), Lanes::load(xs, 0, 8, h), v)) ⊕ sum(Lanes::each(λ y => y.resize(64) * y.resize(64), v))
@@ -185,7 +185,7 @@ fn long_products(xs: List<u16>, ys: List<u32>, h: 8 <= len(xs), k: 8 <= len(ys))
 fn long_products::native → Native(long_products) { by read }
 
 // Words of 64 bits are compared by their halves.
-fn long_answers(xs, ys: List<u64>, h: 8 <= len(xs), k: 8 <= len(ys)) → u32 {
+fn long_answers(xs, ys: List<u64>, h: 8 <= xs.len(), k: 8 <= ys.len()) → u32 {
     let a = Lanes::load(xs, 0, 8, h);
     let b = Lanes::load(ys, 0, 8, k);
     let less: u32 = Lanes::bits(Lanes::both(λ x y => x < y, a, b));
@@ -197,17 +197,17 @@ fn long_answers(xs, ys: List<u64>, h: 8 <= len(xs), k: 8 <= len(ys)) → u32 {
 fn long_answers::native → Native(long_answers) { by read }
 
 // Shifts by a number of bits that is known. For bytes they are done with lanes of 16 bits.
-fn shifted_bytes(xs: List<u8>, h: 16 <= len(xs)) → u8 { Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => ((x << 3) + (x >> 2)) ⊕ x.arithmetic_shift_right(4), Lanes::load(xs, 0, 16, h))) }
+fn shifted_bytes(xs: List<u8>, h: 16 <= xs.len()) → u8 { Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => ((x << 3) + (x >> 2)) ⊕ x.arithmetic_shift_right(4), Lanes::load(xs, 0, 16, h))) }
 
 fn shifted_bytes::native → Native(shifted_bytes) { by read }
 
-fn turned_words(xs: List<u32>, h: 8 <= len(xs)) → u32 { Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => BitVec::rotr(x, 7) ⊕ x.arithmetic_shift_right(18) ⊕ (x >> 3), Lanes::load(xs, 0, 8, h))) }
+fn turned_words(xs: List<u32>, h: 8 <= xs.len()) → u32 { Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => BitVec::rotr(x, 7) ⊕ x.arithmetic_shift_right(18) ⊕ (x >> 3), Lanes::load(xs, 0, 8, h))) }
 
 fn turned_words::native → Native(turned_words) { by read }
 
 // # A choice in each lane
 // Both ways are done for all lanes, and the answers say which of them a lane takes.
-fn upper_case(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → List<u8> {
+fn upper_case(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → List<u8> {
     let mut to: Buffer(u8, n.toNat()) = Buffer::mk(xs, fits);
     let mut i: u64 = 0;
     while i.toNat() + 16 <= n.toNat() {
@@ -219,12 +219,12 @@ fn upper_case(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → List<u8> {
 
 fn upper_case::native → Native(upper_case) { by read }
 
-fn distances(xs, ys: List<u64>, h: 4 <= len(xs), k: 4 <= len(ys)) → u64 { Lanes::together(λ a b => a + b, 0, Lanes::both(λ x y => if x < y { y - x } else { x - y }, Lanes::load(xs, 0, 4, h), Lanes::load(ys, 0, 4, k))) }
+fn distances(xs, ys: List<u64>, h: 4 <= xs.len(), k: 4 <= ys.len()) → u64 { Lanes::together(λ a b => a + b, 0, Lanes::both(λ x y => if x < y { y - x } else { x - y }, Lanes::load(xs, 0, 4, h), Lanes::load(ys, 0, 4, k))) }
 
 fn distances::native → Native(distances) { by read }
 
 // One of three words, and then one of two answers.
-fn in_classes(xs: List<u32>, h: 8 <= len(xs)) → u32 {
+fn in_classes(xs: List<u32>, h: 8 <= xs.len()) → u32 {
     let v = Lanes::load(xs, 0, 8, h);
     let classes: u32 = Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => if x < 100 { 1 } else if x < 200 { 16 } else { 256 }, v));
     let picked: u32 = Lanes::bits(Lanes::each(λ x => if x < 100 { x == 7 } else { x != 200 }, v));
@@ -234,7 +234,7 @@ fn in_classes(xs: List<u32>, h: 8 <= len(xs)) → u32 {
 fn in_classes::native → Native(in_classes) { by read }
 
 // # Shorter words
-fn cut_short(xs: List<u64>, ys: List<u32>, zs: List<u16>, h: 16 <= len(xs), k: 16 <= len(ys), l: 16 <= len(zs)) → u32 {
+fn cut_short(xs: List<u64>, ys: List<u32>, zs: List<u16>, h: 16 <= xs.len(), k: 16 <= ys.len(), l: 16 <= zs.len()) → u32 {
     let longs = Lanes::load(xs, 0, 16, h);
     let halves = Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => x.resize(32), longs));
     let shorts = Lanes::together(λ a b => a + b, 0, Lanes::both(λ y z => (y >> 9).resize(16) - z, Lanes::load(ys, 0, 16, k), Lanes::load(zs, 0, 16, l)));
@@ -245,12 +245,12 @@ fn cut_short(xs: List<u64>, ys: List<u32>, zs: List<u16>, h: 16 <= len(xs), k: 1
 fn cut_short::native → Native(cut_short) { by read }
 
 // # Tests on words of two widths
-fn both_seven(xs: List<u32>, ys: List<u8>, h: 16 <= len(xs), k: 16 <= len(ys)) → u16 { Lanes::bits(Lanes::both(λ x y => x == 7 && y == 7 || x < 3 && y != 9, Lanes::load(xs, 0, 16, h), Lanes::load(ys, 0, 16, k))) }
+fn both_seven(xs: List<u32>, ys: List<u8>, h: 16 <= xs.len(), k: 16 <= ys.len()) → u16 { Lanes::bits(Lanes::both(λ x y => x == 7 && y == 7 || x < 3 && y != 9, Lanes::load(xs, 0, 16, h), Lanes::load(ys, 0, 16, k))) }
 
 fn both_seven::native → Native(both_seven) { by read }
 
 // The answers come from one of two tests, and are needed twice.
-fn either_test(xs: List<u64>, b: Bool, h: 4 <= len(xs)) → u32 {
+fn either_test(xs: List<u64>, b: Bool, h: 4 <= xs.len()) → u32 {
     let v = Lanes::load(xs, 0, 4, h);
     let m: Lanes<Bool, 4> = if b { Lanes::each(λ x => x == 7, v) } else { Lanes::each(λ x => x < 1000, v) };
     let first: u32 = if Lanes::any(m) { 16 } else { 32 };
@@ -261,12 +261,12 @@ fn either_test::native → Native(either_test) { by read }
 
 // # One by one
 // No instruction of SSE2 does one of these with all lanes. Each lane comes out, and goes back.
-fn one_by_one(xs: List<u32>, k: u32, h: 4 <= len(xs)) → u32 { Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => x.popcount() + (x >> k.toNat()) + x / 7, Lanes::load(xs, 0, 4, h))) }
+fn one_by_one(xs: List<u32>, k: u32, h: 4 <= xs.len()) → u32 { Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => x.popcount() + (x >> k.toNat()) + x / 7, Lanes::load(xs, 0, 4, h))) }
 
 fn one_by_one::native → Native(one_by_one) { by read }
 
 // Any operation puts the lanes together, and any word can be the start.
-fn least_and_most(xs: List<u16>, start: u16, h: 24 <= len(xs)) → u16 {
+fn least_and_most(xs: List<u16>, start: u16, h: 24 <= xs.len()) → u16 {
     let v: Lanes<u16, 24> = Lanes::load(xs, 0, 24, h);
     Lanes::together(λ x y => if x < y { x } else { y }, 65535, v) ⊕ Lanes::together(λ x y => if x < y { y } else { x }, start, v)
 }
@@ -274,14 +274,14 @@ fn least_and_most(xs: List<u16>, start: u16, h: 24 <= len(xs)) → u16 {
 fn least_and_most::native → Native(least_and_most) { by read }
 
 // But whether one or all of them pass is a single question.
-fn one_or_all(xs: List<u8>, b: Bool, h: 32 <= len(xs)) → u8 {
+fn one_or_all(xs: List<u8>, b: Bool, h: 32 <= xs.len()) → u8 {
     let small: Lanes<Bool, 32> = Lanes::each(λ x => x < 100, Lanes::load(xs, 0, 32, h));
     if Lanes::together(λ a b => a && b, true, small) { 1 } else if Lanes::together(λ a b => a || b, false, Lanes::both(λ a b => a && b, small, Lanes::all(32, b))) { 2 } else { 3 }
 }
 
 fn one_or_all::native → Native(one_or_all) { by read }
 
-fn far_signs(xs: List<u64>, h: 4 <= len(xs)) → u64 { Lanes::together(λ a b => a ⊕ b, 0, Lanes::each(λ x => x.arithmetic_shift_right(7), Lanes::load(xs, 0, 4, h))) }
+fn far_signs(xs: List<u64>, h: 4 <= xs.len()) → u64 { Lanes::together(λ a b => a ⊕ b, 0, Lanes::each(λ x => x.arithmetic_shift_right(7), Lanes::load(xs, 0, 4, h))) }
 
 fn far_signs::native → Native(far_signs) { by read }
 

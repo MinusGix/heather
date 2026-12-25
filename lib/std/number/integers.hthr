@@ -18,7 +18,7 @@ theorem Int::parts_of_step(a, b: Int, s: IntDivMod, h: DivModEquation(a, b, s)):
     }
 }
 
-theorem Int::bounds_of_step(b: Int, s: IntDivMod, h: DivModBounds(b, s)): 0 <= irem(s) ∧ irem(s) < abs(b) {
+theorem Int::bounds_of_step(b: Int, s: IntDivMod, h: DivModBounds(b, s)): 0 <= irem(s) ∧ irem(s) < b.abs() {
     match s generalizing (h) {
         IntDivMod::mk(q, r) => h
     }
@@ -41,8 +41,8 @@ namespace Int {
             rw(none) in pos;
             ilt_irrefl(0, pos)
         };
-        have same: abs(b) = b := abs_of_nonneg(b, by linarith);
-        have bounds: 0 <= a % b ∧ a % b < abs(b) := bounds_of_step(b, idivmod(a, b), divmod_bounds(a, b, some));
+        have same: b.abs() = b := abs_of_nonneg(b, by linarith);
+        have bounds: 0 <= a % b ∧ a % b < b.abs() := bounds_of_step(b, idivmod(a, b), divmod_bounds(a, b, some));
         rw(same) in bounds;
         bounds
     }

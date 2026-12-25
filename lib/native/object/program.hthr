@@ -40,7 +40,7 @@ namespace Native {
     fn Contents::compiled(all: Contents) → Compiled {
         let o := layout_in(true, all);
         Compiled {
-            ok: and_then(laid_out(o, all.placed)(len(all.front)), and_then(below_far_(len(code_of(all))), doors_fit(o, all))),
+            ok: and_then(laid_out(o, all.placed)(all.front.len()), and_then(below_far_(code_of(all).len()), doors_fit(o, all))),
             target: Target::usual,
             bytes: code_of(all),
             layout: o,
@@ -66,7 +66,7 @@ namespace Native {
         let parts := routines(all);
         let t := both_true(_, _, ok);
         let more := both_true(_, _, t.snd);
-        Compiles::mk(TablesFirst::mk(append(append(given_bytes(all.given), bytes_of_lines(jumps(all))), codes(all.placed)), append_assoc(_, _, _)), λ f found none vs r goes own base sound h => {
+        Compiles::mk(TablesFirst::mk((given_bytes(all.given) ++ bytes_of_lines(jumps(all))) ++ codes(all.placed), append_assoc(_, _, _)), λ f found none vs r goes own base sound h => {
             have low: Low(base) := low_before(own, sound, base, code_of(all), h.there, h.low);
             have there: Elf::Loaded(own, base, code_of(all)) := Elf::Loaded::mk(h.offers, h.there, ends_low(base, _, low, le_of_leb(_, _, more.fst), eq_subst_r(λ(n: Nat) => Low(after_bytes(base, n)), Elf::length_same(code_of(all)), h.low)));
             answers_there(own, base, o, parts, file_answers(own, base, all, FileFits::mk(rules, each, t.fst, more.snd), there), f, found, none, vs, r, goes)

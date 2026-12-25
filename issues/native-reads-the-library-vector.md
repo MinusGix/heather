@@ -35,7 +35,7 @@ Read from the code of both, not tried together:
 5. **`place_get` and `place_put` exist only for the rules.** The forms in [slots.hthr](../lib/native/slots.hthr) match `Option::get(xs.slot(i), h)` and `put_at(xs, i, Some(x), h)`, which `Slots` is written with. If `Block` is too, then three rules are left: `take` with a sum, `count` and `length`.
 6. **`has_blocks` in `with_memory.rs` looks for the file `std::memory::block`.** A program with `Slots` isn't found by that. `takes_blocks` in `build/native.rs` looks at the code itself.
 7. **"Isn't used by one owner after the other" is then a mistake of the reader,** and no longer of the source. The reader refuses with a place, or it takes a second block. A program that changes two versions of one block gets two, and one that only reads the old version needs none ([own_blocks.hthr](../lib/native/examples/own_blocks.hthr), `before` and `versions`).
-8. **[placed_in_memory.hthr](../lib/native/owning/placed_in_memory.hthr) isn't needed** if `program_on_linux` stays. Nothing uses it, so delete it.
+8. **`placed_in_memory.hthr` isn't needed** if `program_on_linux` stays. Nothing used it, and it went with the join.
 
 Good tests for the join: all of `own_blocks.hthr` and [own_vector.hthr](../lib/native/examples/own_vector.hthr), and `square_in_room` with its reads after a `push`: `let was := v[0]; v.push(x); was + v[0]`.
 

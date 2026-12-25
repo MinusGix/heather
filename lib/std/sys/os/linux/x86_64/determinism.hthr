@@ -127,15 +127,15 @@ theorem linux_runs_runs_as<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linu
     }
 }
 
-theorem lists_read_alike(left: List<BitVec(8)>): (source: Nat → Option<BitVec(8)>) → (right: List<BitVec(8)>) → len(left) = len(right) → ((i: Nat) → (byte: BitVec(8)) → nth(left, i) = Some(byte) → source(i) = Some(byte)) → ((i: Nat) → (byte: BitVec(8)) → nth(right, i) = Some(byte) → source(i) = Some(byte)) → left = right {
+theorem lists_read_alike(left: List<BitVec(8)>): (source: Nat → Option<BitVec(8)>) → (right: List<BitVec(8)>) → left.len() = right.len() → ((i: Nat) → (byte: BitVec(8)) → left.get(i) = Some(byte) → source(i) = Some(byte)) → ((i: Nat) → (byte: BitVec(8)) → right.get(i) = Some(byte) → source(i) = Some(byte)) → left = right {
     match left {
         Nil => λ source right => match right {
             Nil => λ length first second => Refl(),
-            Cons(_, ys) => λ length first second => false_elim(zero_ne_succ(len(ys), length)),
+            Cons(_, ys) => λ length first second => false_elim(zero_ne_succ(ys.len(), length)),
         },
         Cons(x, xs) => λ source right => match right {
-            Nil => λ length first second => false_elim(succ_ne_zero(len(xs), length)),
-            Cons(y, ys) => λ length first second => cons_eq(xs, ys, x, y, Option::some_inj(x, y, tree_trans(tree_flip(first(Zero, x, Refl())), second(Zero, y, Refl()))), lists_read_alike(xs, λ i => source(Succ(i)), ys, succ_inj(len(xs), len(ys), length), λ i byte found => first(Succ(i), byte, found), λ i byte found => second(Succ(i), byte, found))),
+            Nil => λ length first second => false_elim(succ_ne_zero(xs.len(), length)),
+            Cons(y, ys) => λ length first second => cons_eq(xs, ys, x, y, Option::some_inj(x, y, tree_trans(tree_flip(first(Zero, x, Refl())), second(Zero, y, Refl()))), lists_read_alike(xs, λ i => source(Succ(i)), ys, succ_inj(xs.len(), ys.len(), length), λ i byte found => first(Succ(i), byte, found), λ i byte found => second(Succ(i), byte, found))),
         },
     }
 }

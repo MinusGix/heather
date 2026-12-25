@@ -4,6 +4,7 @@ import self::blocks_print;
 import self::whole;
 import native::owning::program_in_memory;
 import native::whole;
+import std::data::store::support::{ List::map };
 
 namespace Native {
     namespace Owning {
@@ -28,14 +29,14 @@ namespace Native {
             fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
 
             // `push` gets its block for good. `primes_is` and `main` only call something that needs a heap, and the others don't.
-            theorem plans_are: map([18, 100, 107, 140], plans) == [None, Some([true, false, false]), Some(Nil), Some(Nil)] { Refl() }
+            theorem plans_are: List::map([18, 100, 107, 140], plans) == [None, Some([true, false, false]), Some(Nil), Some(Nil)] { Refl() }
 
             theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl(), InHeap::plans_small(olds, Refl())) }
 
             // With a heap of 16 pages.
             fn news → List<Part> { InHeap::memory_parts(there, plans, olds) }
 
-            theorem how_many: len(news) == 24 { Refl() }
+            theorem how_many: news.len() == 24 { Refl() }
 
             // The program that Linux starts, for whatever the compiler makes of its routines.
             fn program(code: Compiled) → Standalone { InHeap::program_with(there, plans, olds, 8191, code) }

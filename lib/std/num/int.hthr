@@ -27,30 +27,30 @@ fn int_neg(a: Int) → Int {
     }
 }
 
-fn toNat(a: Int) → Nat {
+fn Int::toNat(a: Int) → Nat {
     match a {
         OfNat(n) => n,
         NegSucc(_) => 0
     }
 }
 
-fn pos_part(a: Int) → Nat { toNat(a) }
+fn Int::pos_part(a: Int) → Nat { a.toNat() }
 
-fn neg_part(a: Int) → Nat {
+fn Int::neg_part(a: Int) → Nat {
     match a {
         OfNat(_) => 0,
         NegSucc(k) => Succ(k)
     }
 }
 
-fn natAbs(a: Int) → Nat {
+fn Int::natAbs(a: Int) → Nat {
     match a {
         OfNat(n) => n,
         NegSucc(k) => Succ(k)
     }
 }
 
-fn abs(a: Int) → Int { OfNat(natAbs(a)) }
+fn Int::abs(a: Int) → Int { OfNat(a.natAbs()) }
 
 fn of_sign(b: Bool, n: Nat) → Int { select(b, negOfNat(n), OfNat(n)) }
 
@@ -204,7 +204,7 @@ fn iLt(a, b: Int) → Sort { iLe(isucc(a), b) }
 
 fn DivModBounds(b: Int, s: IntDivMod) → Sort {
     match s {
-        IntDivMod::mk(q, r) => And::<iLe(OfNat(0), r), iLt(r, abs(b))>
+        IntDivMod::mk(q, r) => And::<iLe(OfNat(0), r), iLt(r, b.abs())>
     }
 }
 
@@ -248,7 +248,7 @@ theorem cong_ofnat(a, b: Nat, h: a == b): OfNat(a) == OfNat(b) = by rw(h);
 
 theorem cong_negsucc(a, b: Nat, h: a == b): NegSucc(a) == NegSucc(b) = by rw(h);
 
-theorem toNat_ofNat(n: Nat): toNat(OfNat(n)) == n = Refl();
+theorem toNat_ofNat(n: Nat): OfNat(n).toNat() == n = Refl();
 
 theorem neg_negOfNat(n: Nat): int_neg(negOfNat(n)) == OfNat(n) {
     match n {
@@ -327,7 +327,7 @@ theorem ofNat_add(m, n: Nat): OfNat(m + n) == iadd(OfNat(m), OfNat(n)) = Refl();
 
 theorem ofNat_mul(m, n: Nat): OfNat(mul(m, n)) == imul(OfNat(m), OfNat(n)) = Refl();
 
-theorem ofnat_inj(m, n: Nat, h: OfNat(m) == OfNat(n)): m == n = map_eq(toNat, OfNat(m), OfNat(n), h);
+theorem ofnat_inj(m, n: Nat, h: OfNat(m) == OfNat(n)): m == n = map_eq(Int::toNat, OfNat(m), OfNat(n), h);
 
 theorem iadd_comm(a, b: Int): iadd(a, b) == iadd(b, a) {
     match a {
@@ -372,32 +372,32 @@ theorem lt_isucc_self(a: Int): iLt(a, isucc(a)) = ile_refl(isucc(a));
 
 theorem zero_le_ofNat(n: Nat): iLe(OfNat(0), OfNat(n)) = nonneg(n);
 
-theorem abs_nonneg(a: Int): iLe(OfNat(0), abs(a)) = nonneg(natAbs(a));
+theorem abs_nonneg(a: Int): iLe(OfNat(0), a.abs()) = nonneg(a.natAbs());
 
-theorem natAbs_negOfNat(n: Nat): natAbs(negOfNat(n)) == n {
+theorem natAbs_negOfNat(n: Nat): negOfNat(n).natAbs() == n {
     match n {
         Zero => Refl(),
         Succ(k) => Refl()
     }
 }
 
-theorem natAbs_neg(a: Int): natAbs(int_neg(a)) == natAbs(a) {
+theorem natAbs_neg(a: Int): int_neg(a).natAbs() == a.natAbs() {
     match a {
         OfNat(n) => natAbs_negOfNat(n),
         NegSucc(k) => Refl()
     }
 }
 
-theorem abs_neg(a: Int): abs(int_neg(a)) == abs(a) = cong_ofnat(natAbs(int_neg(a)), natAbs(a), natAbs_neg(a));
+theorem abs_neg(a: Int): int_neg(a).abs() == a.abs() = cong_ofnat(int_neg(a).natAbs(), a.natAbs(), natAbs_neg(a));
 
-theorem natAbs_of_sign(b: Bool, m: Nat): natAbs(of_sign(b, m)) == m {
+theorem natAbs_of_sign(b: Bool, m: Nat): of_sign(b, m).natAbs() == m {
     match b {
         false => Refl(),
         true => natAbs_negOfNat(m)
     }
 }
 
-theorem natAbs_mul(a, b: Int): natAbs(imul(a, b)) == mul(natAbs(a), natAbs(b)) {
+theorem natAbs_mul(a, b: Int): imul(a, b).natAbs() == mul(a.natAbs(), b.natAbs()) {
     match a {
         OfNat(m) => match b {
             OfNat(n) => Refl(),
@@ -410,7 +410,7 @@ theorem natAbs_mul(a, b: Int): natAbs(imul(a, b)) == mul(natAbs(a), natAbs(b)) {
     }
 }
 
-theorem abs_mul(a, b: Int): abs(imul(a, b)) == imul(abs(a), abs(b)) = cong_ofnat(natAbs(imul(a, b)), mul(natAbs(a), natAbs(b)), natAbs_mul(a, b));
+theorem abs_mul(a, b: Int): imul(a, b).abs() == imul(a.abs(), b.abs()) = cong_ofnat(imul(a, b).natAbs(), mul(a.natAbs(), b.natAbs()), natAbs_mul(a, b));
 
 theorem ileb_reflects(a, b: Int): NatReflects::<iLe(a, b)>(ileb(a, b)) {
     match a {
@@ -457,7 +457,7 @@ theorem ofNat_le_iff(m, n: Nat): Iff::<m <= n, iLe(OfNat(m), OfNat(n))> = ⟨λ(
 
 theorem ofNat_lt_iff(m, n: Nat): Iff::<m < n, iLt(OfNat(m), OfNat(n))> = ⟨λ(h: m < n) => h, λ(h: m < n) => h⟩;
 
-theorem ofNat_toNat(a: Int): iLe(OfNat(0), a) → OfNat(toNat(a)) == a {
+theorem ofNat_toNat(a: Int): iLe(OfNat(0), a) → OfNat(a.toNat()) == a {
     match a {
         OfNat(n) => |h: 0 <= n| Refl(),
         NegSucc(k) => |h: Empty| ElimEmpty(|e: Empty| OfNat(0) == NegSucc(k), h),
@@ -692,7 +692,7 @@ theorem mul_neg_one(a: Int): imul(a, NegSucc(0)) == int_neg(a) {
     }
 }
 
-theorem pos_sub_neg(a: Int): a == isub(OfNat(pos_part(a)), OfNat(neg_part(a))) {
+theorem pos_sub_neg(a: Int): a == isub(OfNat(a.pos_part()), OfNat(a.neg_part())) {
     match a {
         OfNat(n) => isub_zero(OfNat(n)),
         NegSucc(k) => Refl(),
@@ -703,23 +703,23 @@ theorem idiv_zero(a: Int): idiv(a, OfNat(0)) == OfNat(0) = Refl();
 
 theorem imod_zero(a: Int): imod(a, OfNat(0)) == a = Refl();
 
-theorem le_abs(a: Int): iLe(a, abs(a)) {
+theorem le_abs(a: Int): iLe(a, a.abs()) {
     match a {
         OfNat(n) => le_refl(n),
         NegSucc(k) => Triv
     }
 }
 
-theorem neg_le_abs(a: Int): iLe(int_neg(a), abs(a)) = le_respects(int_neg(a), int_neg(a), abs(int_neg(a)), abs(a), Refl(), abs_neg(a), le_abs(int_neg(a)));
+theorem neg_le_abs(a: Int): iLe(int_neg(a), a.abs()) = le_respects(int_neg(a), int_neg(a), int_neg(a).abs(), a.abs(), Refl(), abs_neg(a), le_abs(int_neg(a)));
 
-theorem abs_of_nonneg(a: Int): iLe(OfNat(0), a) → abs(a) == a {
+theorem abs_of_nonneg(a: Int): iLe(OfNat(0), a) → a.abs() == a {
     match a {
         OfNat(n) => |h: 0 <= n| Refl(),
         NegSucc(k) => |h: Empty| ElimEmpty(|e: Empty| OfNat(Succ(k)) == NegSucc(k), h),
     }
 }
 
-theorem abs_cases(a: Int): Or::<And::<iLe(OfNat(0), a), abs(a) == a>, And::<iLt(a, OfNat(0)), abs(a) == int_neg(a)>> {
+theorem abs_cases(a: Int): Or::<And::<iLe(OfNat(0), a), a.abs() == a>, And::<iLt(a, OfNat(0)), a.abs() == int_neg(a)>> {
     match a {
         OfNat(n) => Inl(⟨nonneg(n), Refl(OfNat(n))⟩),
         NegSucc(k) => Inr(⟨negsucc_lt_ofnat(k, 0), Refl(OfNat(Succ(k)))⟩)
@@ -913,7 +913,7 @@ theorem mul_right_comm(a, b, c: Int): imul(imul(a, b), c) == imul(imul(a, c), b)
 
 theorem imul_shuffle(a, b, c, d: Int): imul(imul(a, b), imul(c, d)) == imul(imul(a, c), imul(b, d)) = int_chain(int_flip(imul_assoc(imul(a, b), c, d)), int_chain(under(|v: Int| imul(v, d), mul_right_comm(a, b, c)), imul_assoc(imul(a, c), b, d)));
 
-theorem cancel_magnitudes(x, y: Int, k: Nat, h: imul(x, OfNat(Succ(k))) == imul(y, OfNat(Succ(k)))): natAbs(x) == natAbs(y) = cancel_positive(natAbs(x), natAbs(y), Succ(k), nat_lift_le(0, k, nonneg(k)), Eq::trans(natAbs_mul(x, OfNat(Succ(k))), map_eq(natAbs, imul(x, OfNat(Succ(k))), imul(y, OfNat(Succ(k))), h).trans(natAbs_mul(y, OfNat(Succ(k))))));
+theorem cancel_magnitudes(x, y: Int, k: Nat, h: imul(x, OfNat(Succ(k))) == imul(y, OfNat(Succ(k)))): x.natAbs() == y.natAbs() = cancel_positive(x.natAbs(), y.natAbs(), Succ(k), nat_lift_le(0, k, nonneg(k)), Eq::trans(natAbs_mul(x, OfNat(Succ(k))), map_eq(Int::natAbs, imul(x, OfNat(Succ(k))), imul(y, OfNat(Succ(k))), h).trans(natAbs_mul(y, OfNat(Succ(k))))));
 
 theorem cancel_den(x, y: Int, k: Nat): imul(x, OfNat(Succ(k))) == imul(y, OfNat(Succ(k))) → x == y {
     match x {
@@ -1006,7 +1006,7 @@ theorem times_nat_order(a, b: Int, n: Nat, h: iLe(a, b)): iLe(imul(a, OfNat(n)),
     }
 }
 
-theorem imul_le_mono_r(a, b, k: Int, h: iLe(a, b), p: iLe(OfNat(0), k)): iLe(imul(a, k), imul(b, k)) = J(|v: Int, e: abs(k) == v| iLe(imul(a, v), imul(b, v)), times_nat_order(a, b, natAbs(k), h), abs_of_nonneg(k, p));
+theorem imul_le_mono_r(a, b, k: Int, h: iLe(a, b), p: iLe(OfNat(0), k)): iLe(imul(a, k), imul(b, k)) = J(|v: Int, e: k.abs() == v| iLe(imul(a, v), imul(b, v)), times_nat_order(a, b, k.natAbs(), h), abs_of_nonneg(k, p));
 
 theorem imul_le_mono_l(a, b, k: Int, h: iLe(a, b), p: iLe(OfNat(0), k)): iLe(imul(k, a), imul(k, b)) = le_respects(imul(a, k), imul(k, a), imul(b, k), imul(k, b), imul_comm(a, k), imul_comm(b, k), imul_le_mono_r(a, b, k, h, p));
 
@@ -1026,7 +1026,7 @@ theorem mul_cancel_pos_r(a, b, k: Int, p: iLt(OfNat(0), k), h: imul(a, k) == imu
 
 theorem mul_cancel_pos_l(k, a, b: Int, p: iLt(OfNat(0), k), h: imul(k, a) == imul(k, b)): a == b = mul_cancel_pos_r(a, b, k, p, int_chain(imul_comm(a, k), int_chain(h, imul_comm(k, b))));
 
-theorem natAbs_pos_of_ne(a: Int): (a == OfNat(0) → Empty) → 0 < natAbs(a) {
+theorem natAbs_pos_of_ne(a: Int): (a == OfNat(0) → Empty) → 0 < a.natAbs() {
     match a {
         OfNat(n) => |ne: OfNat(n) == OfNat(0) → Empty| pos_of_ne_zero(n, |h: n == 0| ne(cong_ofnat(n, 0, h))),
         NegSucc(k) => |ne: NegSucc(k) == OfNat(0) → Empty| nat_lift_le(0, k, nonneg(k)),
@@ -1035,8 +1035,8 @@ theorem natAbs_pos_of_ne(a: Int): (a == OfNat(0) → Empty) → 0 < natAbs(a) {
 
 theorem imul_cancel_l(k, a, b: Int, ne: k == OfNat(0) → Empty, h: imul(k, a) == imul(k, b)): a == b {
     match abs_cases(k) {
-        Inl(p) => mul_cancel_pos_l(abs(k), a, b, natAbs_pos_of_ne(k, ne), J(|v: Int, e: k == v| imul(v, a) == imul(v, b), h, int_flip(p.right))),
-        Inr(p) => mul_cancel_pos_l(abs(k), a, b, natAbs_pos_of_ne(k, ne), J(|v: Int, e: int_neg(k) == v| imul(v, a) == imul(v, b), int_chain(mul_neg_l(k, a), int_chain(under(int_neg, h), int_flip(mul_neg_l(k, b)))), int_flip(p.right))),
+        Inl(p) => mul_cancel_pos_l(k.abs(), a, b, natAbs_pos_of_ne(k, ne), J(|v: Int, e: k == v| imul(v, a) == imul(v, b), h, int_flip(p.right))),
+        Inr(p) => mul_cancel_pos_l(k.abs(), a, b, natAbs_pos_of_ne(k, ne), J(|v: Int, e: int_neg(k) == v| imul(v, a) == imul(v, b), int_chain(mul_neg_l(k, a), int_chain(under(int_neg, h), int_flip(mul_neg_l(k, b)))), int_flip(p.right))),
     }
 }
 
@@ -1126,7 +1126,7 @@ theorem divmod_positive_bounds(a: Int, p: Nat): DivModBounds(OfNat(Succ(p)), div
 
 theorem negate_divmod_bounds(b: Int, s: IntDivMod): DivModBounds(b, s) → DivModBounds(int_neg(b), negate_divmod_quotient(s)) {
     match s {
-        IntDivMod::mk(q, r) => |h: DivModBounds(b, IntDivMod::mk(q, r))| ⟨h.left, lt_respects(r, r, abs(b), abs(int_neg(b)), Refl(), int_flip(abs_neg(b)), h.right)⟩
+        IntDivMod::mk(q, r) => |h: DivModBounds(b, IntDivMod::mk(q, r))| ⟨h.left, lt_respects(r, r, b.abs(), int_neg(b).abs(), Refl(), int_flip(abs_neg(b)), h.right)⟩
     }
 }
 
@@ -1142,11 +1142,11 @@ theorem signed_bounds(a, b: Int, pos: Nat → IntDivMod, h: (p: Nat) → DivModB
 
 theorem divmod_bounds(a, b: Int): (b == OfNat(0) → Empty) → DivModBounds(b, idivmod(a, b)) = signed_bounds(a, b, divmod_positive(a), divmod_positive_bounds(a));
 
-theorem observed_bounds(a, b, q, r: Int, ne: b == OfNat(0) → Empty, h: idivmod(a, b) == IntDivMod::mk(q, r)): And::<iLe(OfNat(0), r), iLt(r, abs(b))> = J(|s: IntDivMod, e: idivmod(a, b) == s| DivModBounds(b, s), divmod_bounds(a, b, ne), h);
+theorem observed_bounds(a, b, q, r: Int, ne: b == OfNat(0) → Empty, h: idivmod(a, b) == IntDivMod::mk(q, r)): And::<iLe(OfNat(0), r), iLt(r, b.abs())> = J(|s: IntDivMod, e: idivmod(a, b) == s| DivModBounds(b, s), divmod_bounds(a, b, ne), h);
 
 theorem mod_nonneg(a, b, q, r: Int, ne: b == OfNat(0) → Empty, h: idivmod(a, b) == IntDivMod::mk(q, r)): iLe(OfNat(0), r) = observed_bounds(a, b, q, r, ne, h).left;
 
-theorem mod_lt_abs(a, b, q, r: Int, ne: b == OfNat(0) → Empty, h: idivmod(a, b) == IntDivMod::mk(q, r)): iLt(r, abs(b)) = observed_bounds(a, b, q, r, ne, h).right;
+theorem mod_lt_abs(a, b, q, r: Int, ne: b == OfNat(0) → Empty, h: idivmod(a, b) == IntDivMod::mk(q, r)): iLt(r, b.abs()) = observed_bounds(a, b, q, r, ne, h).right;
 
 theorem ishr_mul_le(a: Int, k: Nat): iLe(imul(ishr(a, k), OfNat(pow(2, k))), a) {
     match a {

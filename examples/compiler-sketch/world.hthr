@@ -17,7 +17,7 @@ class Read<R> {
     next: &mut R → Option<Text()>
 }
 
-inst fn in_memory → Write<Text()> { Write::mk(|w, t| append(w, t)) }
+inst fn in_memory → Write<Text()> { Write::mk(|w, t| w ++ t) }
 
 fn greet<W>(inst to: Write<W>, w: &mut W, name: Text()) {
     w.write(b"Hi ");
@@ -143,23 +143,23 @@ theorem each_means<W, M>(inst to: Write<W>, k: Means<W, M>(to), ts: List<Text()>
 fn joined(ts: List<Text()>) → Text() {
     match ts {
         Nil => Nil,
-        Cons(t, _) with (ih) => append(t, ih)
+        Cons(t, _) with (ih) => t ++ ih
     }
 }
 
-theorem adding_text(ts: List<Text()>): (m: Text()) → adding(|m, t| append(m, t), ts, m) == append(m, joined(ts)) {
+theorem adding_text(ts: List<Text()>): (m: Text()) → adding(|m, t| m ++ t, ts, m) == m ++ joined(ts) {
     match ts {
         Nil => |m| flip(append_nil(m)),
-        Cons(t, ts) with (ih) => |m| chain(ih(append(m, t)), append_assoc(m, t, joined(ts)))
+        Cons(t, ts) with (ih) => |m| chain(ih(m ++ t), append_assoc(m, t, joined(ts)))
     }
 }
 
 record Writes<W>(c: Write<W>) {
     text: W → Text(),
-    adds: (w: W) → (t: Text()) → text(c.write(w, t)) == append(text(w), t)
+    adds: (w: W) → (t: Text()) → text(c.write(w, t)) == text(w) ++ t
 }
 
-theorem each_writes<W>(inst to: Write<W>, k: Writes<W>(to), ts: List<Text()>, w: W): k.text(each(ts, w)) == append(k.text(w), joined(ts)) { chain(each_means(Means(seen = k.text, add = |m, t| append(m, t), adds = k.adds), ts, w), adding_text(ts, k.text(w))) }
+theorem each_writes<W>(inst to: Write<W>, k: Writes<W>(to), ts: List<Text()>, w: W): k.text(each(ts, w)) == k.text(w) ++ joined(ts) { chain(each_means(Means(seen = k.text, add = |m, t| m ++ t, adds = k.adds), ts, w), adding_text(ts, k.text(w))) }
 
 // ## A buffer in front of any other
 record Buffered<W> {
@@ -168,8 +168,8 @@ record Buffered<W> {
 }
 
 fn keep<W: Write>(b: &mut Buffered<W>, t: Text()) {
-    if leb(len(b.pending), 4096) {
-        b = b with { pending = append(b.pending, t) };
+    if leb(b.pending.len(), 4096) {
+        b = b with { pending = b.pending ++ t };
     } else {
         b.inner.write(b.pending);
         b = b with { pending = t };
@@ -185,22 +185,22 @@ fn flush<W>(inst c: Write<W>, b: Buffered<W>) → W {
     w
 }
 
-fn buffered_text<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>) → Text() { append(k.text(b.inner), b.pending) }
+fn buffered_text<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>) → Text() { k.text(b.inner) ++ b.pending }
 
-theorem buffered_adds<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>, t: Text(), room: Bool): buffered_text(c, k, if room { Buffered(inner = b.inner, pending = append(b.pending, t)) } else { Buffered(inner = c.write(b.inner, b.pending), pending = t) }) == append(buffered_text(c, k, b), t) {
+theorem buffered_adds<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>, t: Text(), room: Bool): buffered_text(c, k, if room { Buffered(inner = b.inner, pending = b.pending ++ t) } else { Buffered(inner = c.write(b.inner, b.pending), pending = t) }) == buffered_text(c, k, b) ++ t {
     match room {
         true => flip(append_assoc(k.text(b.inner), b.pending, t)),
-        false => map_eq(|x: Text()| append(x, t), _, _, k.adds(b.inner, b.pending))
+        false => map_eq(|x: Text()| x ++ t, _, _, k.adds(b.inner, b.pending))
     }
 }
 
 // Whoever writes to it can't tell the difference.
-fn buffered_writes<W>(c: Write<W>, k: Writes<W>(c)) → Writes<Buffered<W>>(buffered(c := c)) { Writes(text = buffered_text(c, k), adds = |b, t| buffered_adds(c, k, b, t, leb(len(b.pending), 4096))) }
+fn buffered_writes<W>(c: Write<W>, k: Writes<W>(c)) → Writes<Buffered<W>>(buffered(c := c)) { Writes(text = buffered_text(c, k), adds = |b, t| buffered_adds(c, k, b, t, leb(b.pending.len(), 4096))) }
 
 theorem flushed<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>): k.text(flush(b, c := c)) == buffered_text(c, k, b) { k.adds(b.inner, b.pending) }
 
 // `cat` through a buffer. Nothing new is said about `cat`.
-theorem buffered_cat<R, W>(inst from: Read<R>, inst to: Write<W>, ends: Ends<R>(from), k: Writes<W>(to), r: R, w: W): k.text(flush(cat(ends, r, Buffered(inner = w, pending = Nil), to := buffered(c := to)).snd)) == append(k.text(w), joined(ends.coming(r))) { chain(flushed(to, k, _), chain(map_eq(buffered_text(to, k), _, _, cat_does(ends, r, Buffered(inner = w, pending = Nil), to := buffered(c := to))), chain(each_writes(buffered_writes(to, k), ends.coming(r), Buffered(inner = w, pending = Nil), to := buffered(c := to)), map_eq(|x: Text()| append(x, joined(ends.coming(r))), _, _, append_nil(k.text(w)))))) }
+theorem buffered_cat<R, W>(inst from: Read<R>, inst to: Write<W>, ends: Ends<R>(from), k: Writes<W>(to), r: R, w: W): k.text(flush(cat(ends, r, Buffered(inner = w, pending = Nil), to := buffered(c := to)).snd)) == k.text(w) ++ joined(ends.coming(r)) { chain(flushed(to, k, _), chain(map_eq(buffered_text(to, k), _, _, cat_does(ends, r, Buffered(inner = w, pending = Nil), to := buffered(c := to))), chain(each_writes(buffered_writes(to, k), ends.coming(r), Buffered(inner = w, pending = Nil), to := buffered(c := to)), map_eq(|x: Text()| x ++ joined(ends.coming(r)), _, _, append_nil(k.text(w)))))) }
 
 // ## Writes that fail
 // A real write may do only a part, and says so. `left` is the part it didn't do.
@@ -211,7 +211,7 @@ class Attempt<W> {
 record Attempts<W>(c: Attempt<W>) {
     text: W → Text(),
     left: W → Text() → Text(),
-    adds: (w: W) → (t: Text()) → append(text(c.attempt(w, t).snd), left(w, t)) == append(text(w), t),
+    adds: (w: W) → (t: Text()) → text(c.attempt(w, t).snd) ++ left(w, t) == text(w) ++ t,
     all: (w: W) → (t: Text()) → c.attempt(w, t).fst == true → left(w, t) == Nil
 }
 
@@ -241,7 +241,7 @@ fn settle<W>(w: W, left: Text(), went: Bool) → (went == true → left == Nil) 
 
 fn put<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, missing: Text(), t: Text(), failed: Bool) → Careful<W> {
     match failed {
-        true => Careful(inner = w, failed = true, missing = append(missing, t), fine = |p| false_elim(never(p))),
+        true => Careful(inner = w, failed = true, missing = missing ++ t, fine = |p| false_elim(never(p))),
         false => settle(c.attempt(w, t).snd, k.left(w, t), c.attempt(w, t).fst, k.all(w, t))
     }
 }
@@ -249,19 +249,19 @@ fn put<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, missing: Text(), t: Text(), fa
 fn careful<W>(c: Attempt<W>, k: Attempts<W>(c)) → Write<Careful<W>> { Write::mk(|b, t| put(c, k, b.inner, b.missing, t, b.failed)) }
 
 // What it was asked to write.
-fn asked<W>(c: Attempt<W>, k: Attempts<W>(c), b: Careful<W>) → Text() { append(k.text(b.inner), b.missing) }
+fn asked<W>(c: Attempt<W>, k: Attempts<W>(c), b: Careful<W>) → Text() { k.text(b.inner) ++ b.missing }
 
-theorem settle_asked<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, left: Text(), went: Bool): (all: went == true → left == Nil) → asked(c, k, settle(w, left, went, all)) == append(k.text(w), left) {
+theorem settle_asked<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, left: Text(), went: Bool): (all: went == true → left == Nil) → asked(c, k, settle(w, left, went, all)) == k.text(w) ++ left {
     match went {
         true => |all| Refl(),
         false => |all| Refl()
     }
 }
 
-theorem put_asked<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, missing: Text(), t: Text(), failed: Bool): (failed == false → missing == Nil) → asked(c, k, put(c, k, w, missing, t, failed)) == append(append(k.text(w), missing), t) {
+theorem put_asked<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, missing: Text(), t: Text(), failed: Bool): (failed == false → missing == Nil) → asked(c, k, put(c, k, w, missing, t, failed)) == (k.text(w) ++ missing) ++ t {
     match failed {
         true => |fine| flip(append_assoc(k.text(w), missing, t)),
-        false => |fine| chain(settle_asked(c, k, c.attempt(w, t).snd, k.left(w, t), c.attempt(w, t).fst, k.all(w, t)), chain(k.adds(w, t), map_eq(|x: Text()| append(x, t), _, _, flip(chain(map_eq(|m: Text()| append(k.text(w), m), _, _, fine(Refl())), append_nil(k.text(w)))))))
+        false => |fine| chain(settle_asked(c, k, c.attempt(w, t).snd, k.left(w, t), c.attempt(w, t).fst, k.all(w, t)), chain(k.adds(w, t), map_eq(|x: Text()| x ++ t, _, _, flip(chain(map_eq(|m: Text()| k.text(w) ++ m, _, _, fine(Refl())), append_nil(k.text(w)))))))
     }
 }
 
@@ -270,21 +270,21 @@ fn careful_writes<W>(c: Attempt<W>, k: Attempts<W>(c)) → Writes<Careful<W>>(ca
 fn try_cat<R, W>(inst from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), ends: Ends<R>(from), r: R, w: W) → Careful<W> { cat(ends, r, Careful(inner = w, failed = false, missing = Nil, fine = |_| Refl()), to := careful(c, k)).snd }
 
 // What came out is a beginning of what should have, and all of it if no failure is reported.
-theorem try_cat_beginning<R, W>(inst from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), ends: Ends<R>(from), r: R, w: W): append(k.text(try_cat(c, k, ends, r, w).inner), try_cat(c, k, ends, r, w).missing) == append(k.text(w), joined(ends.coming(r))) { chain(map_eq(asked(c, k), _, _, cat_does(ends, r, Careful(inner = w, failed = false, missing = Nil, fine = |_| Refl()), to := careful(c, k))), chain(each_writes(careful_writes(c, k), ends.coming(r), Careful(inner = w, failed = false, missing = Nil, fine = |_| Refl()), to := careful(c, k)), map_eq(|x: Text()| append(x, joined(ends.coming(r))), _, _, append_nil(k.text(w))))) }
+theorem try_cat_beginning<R, W>(inst from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), ends: Ends<R>(from), r: R, w: W): k.text(try_cat(c, k, ends, r, w).inner) ++ try_cat(c, k, ends, r, w).missing == k.text(w) ++ joined(ends.coming(r)) { chain(map_eq(asked(c, k), _, _, cat_does(ends, r, Careful(inner = w, failed = false, missing = Nil, fine = |_| Refl()), to := careful(c, k))), chain(each_writes(careful_writes(c, k), ends.coming(r), Careful(inner = w, failed = false, missing = Nil, fine = |_| Refl()), to := careful(c, k)), map_eq(|x: Text()| x ++ joined(ends.coming(r)), _, _, append_nil(k.text(w))))) }
 
-theorem try_cat_all<R, W>(inst from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), ends: Ends<R>(from), r: R, w: W, ok: try_cat(c, k, ends, r, w).failed == false): k.text(try_cat(c, k, ends, r, w).inner) == append(k.text(w), joined(ends.coming(r))) { chain(flip(chain(map_eq(|m: Text()| append(k.text(try_cat(c, k, ends, r, w).inner), m), _, _, try_cat(c, k, ends, r, w).fine(ok)), append_nil(_))), try_cat_beginning(c, k, ends, r, w)) }
+theorem try_cat_all<R, W>(inst from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), ends: Ends<R>(from), r: R, w: W, ok: try_cat(c, k, ends, r, w).failed == false): k.text(try_cat(c, k, ends, r, w).inner) == k.text(w) ++ joined(ends.coming(r)) { chain(flip(chain(map_eq(|m: Text()| k.text(try_cat(c, k, ends, r, w).inner) ++ m, _, _, try_cat(c, k, ends, r, w).fine(ok)), append_nil(_))), try_cat_beginning(c, k, ends, r, w)) }
 
 // ## Asking whether it worked
 // To get the file back, one has to look at the answer. Only `complete` says that nothing is missing.
 inductive Finished<W>(c: Attempt<W>, k: Attempts<W>(c), asked: Text()) {
     complete(w: W, all: k.text(w) == asked),
-    failed(w: W, missing: Text(), some: append(k.text(w), missing) == asked)
+    failed(w: W, missing: Text(), some: k.text(w) ++ missing == asked)
 }
 
-fn finish_as<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, missing: Text(), failed: Bool) → (failed == false → missing == Nil) → Finished<W>(c, k, append(k.text(w), missing)) {
+fn finish_as<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, missing: Text(), failed: Bool) → (failed == false → missing == Nil) → Finished<W>(c, k, k.text(w) ++ missing) {
     match failed {
         true => |_| Finished::failed(w, missing, Refl()),
-        false => |fine| Finished::complete(w, flip(chain(map_eq(|m: Text()| append(k.text(w), m), _, _, fine(Refl())), append_nil(k.text(w)))))
+        false => |fine| Finished::complete(w, flip(chain(map_eq(|m: Text()| k.text(w) ++ m, _, _, fine(Refl())), append_nil(k.text(w)))))
     }
 }
 
@@ -318,7 +318,7 @@ fn serve<A, B>(inst a: Write<A>, inst o: Write<B>, b: &mut Both<A, B>, name: Tex
     greet(&mut b, name, to := on_out());
 }
 
-theorem log_first<A, B>(inst a: Write<A>, inst o: Write<B>, b: Both<A, B>, name: Text()): let before = b.order; serve(&mut b, name); b.order == append([Did::sent(name), Did::sent(b"Hi "), Did::logged(name), Did::logged(b"got ")], before) { Refl() }
+theorem log_first<A, B>(inst a: Write<A>, inst o: Write<B>, b: Both<A, B>, name: Text()): let before = b.order; serve(&mut b, name); b.order == [Did::sent(name), Did::sent(b"Hi "), Did::logged(name), Did::logged(b"got ")] ++ before { Refl() }
 
 theorem note_leaves_out<A, B>(inst a: Write<A>, b: Both<A, B>, name: Text()): let before = b.out; note(&mut b, name, to := on_log()); b.out == before { Refl() }
 
@@ -462,7 +462,7 @@ fn one_round<R, A, B>(inst from: Read<R>, inst a: Write<A>, inst o: Write<B>, s:
 
 inductive LogFirst: List<Did> → Sort {
     nothing: LogFirst(Nil),
-    served(h: List<Did>, name: Text(), before: LogFirst(h)): LogFirst(append([Did::sent(name), Did::sent(b"Hi "), Did::logged(name), Did::logged(b"got ")], h))
+    served(h: List<Did>, name: Text(), before: LogFirst(h)): LogFirst([Did::sent(name), Did::sent(b"Hi "), Did::logged(name), Did::logged(b"got ")] ++ h)
 }
 
 theorem respond_logs_first<R, A, B>(inst a: Write<A>, inst o: Write<B>, got: Option<Text()>, r: R, b: Both<A, B>, before: LogFirst(b.order)): LogFirst(respond(got, r, b).both.order) {
@@ -492,7 +492,7 @@ fn map_with<A, B, S>(xs: List<A>, f: S → A → Pair<B, S>) → S → Pair<List
     }
 }
 
-theorem map_with_nothing<A, B, S>(g: A → B, xs: List<A>, s: S): map_with(xs, |s: S, x: A| (g(x), s), s) == (map(xs, g), s) {
+theorem map_with_nothing<A, B, S>(g: A → B, xs: List<A>, s: S): map_with(xs, |s: S, x: A| (g(x), s), s) == (xs.map(g), s) {
     match xs {
         Nil => Refl(),
         Cons(x, _) with (ih) => map_eq(|r: Pair<List<B>, S>| (Cons(g(x), r.fst), r.snd), _, _, ih)
@@ -507,8 +507,8 @@ theorem map_keeps<A, B, S>(P: S → Sort, f: S → A → Pair<B, S>, one: (s: S)
     }
 }
 
-// `map(names, |name| { greet(&mut w, name); len(name) })`: the state is what the callback lends.
-fn greet_all<W>(inst to: Write<W>, names: List<Text()>, w: W) → Pair<List<Nat>, W> { map_with(names, |w: W, name: Text()| (len(name), greet(w, name)), w) }
+// `names.map(|name| { greet(&mut w, name); name.len() })`: the state is what the callback lends.
+fn greet_all<W>(inst to: Write<W>, names: List<Text()>, w: W) → Pair<List<Nat>, W> { map_with(names, |w: W, name: Text()| (name.len(), greet(w, name)), w) }
 
 theorem greeted: greet_all([b"Ada", b"Bo"], b"") == ([3, 2], b"Hi AdaHi Bo") { Refl() }
 
@@ -529,14 +529,14 @@ record Reads<S, A, B>(f: Closure<S, A, B>) {
 // Then it is a plain function, and fits wherever one is wanted.
 fn plain<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f)) → A → B { |x| f.call(f.state, x).fst }
 
-theorem reading_from<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f), s: S, xs: List<A>): map_with(xs, f.call, s) == (map(xs, |x: A| f.call(s, x).fst), s) {
+theorem reading_from<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f), s: S, xs: List<A>): map_with(xs, f.call, s) == (xs.map(|x: A| f.call(s, x).fst), s) {
     match xs {
         Nil => Refl(),
         Cons(x, xs) with (ih) => chain(map_eq(|z: S| (Cons(f.call(s, x).fst, map_with(xs, f.call, z).fst), map_with(xs, f.call, z).snd), _, _, r.keeps(s, x)), map_eq(|p: Pair<List<B>, S>| (Cons(f.call(s, x).fst, p.fst), p.snd), _, _, ih))
     }
 }
 
-theorem reading_is_plain<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f), xs: List<A>): map_closure(xs, f) == (map(xs, plain(f, r)), f.state) { reading_from(f, r, f.state, xs) }
+theorem reading_is_plain<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f), xs: List<A>): map_closure(xs, f) == (xs.map(plain(f, r)), f.state) { reading_from(f, r, f.state, xs) }
 
 // And one of our own: its calls may trade places, as when it counts. A parallel `map` would ask for this.
 record AnyOrder<S, A, B>(f: Closure<S, A, B>) {
@@ -552,7 +552,7 @@ fn adds(n: Nat) → Closure<Nat, Nat, Nat> { Closure(state = n, call = |n, x| (x
 fn adds_reads(n: Nat) → Reads<Nat, Nat, Nat>(adds(n)) { Reads(keeps = |s, x| Refl()) }
 
 // Greets, and carries the file.
-fn greets_into<W>(inst to: Write<W>, w: W) → Closure<W, Text(), Nat> { Closure(state = w, call = |w, name| (len(name), greet(w, name))) }
+fn greets_into<W>(inst to: Write<W>, w: W) → Closure<W, Text(), Nat> { Closure(state = w, call = |w, name| (name.len(), greet(w, name))) }
 
 // # May things be separate values?
 // Every program that uses any number of things `I`, as a tree of what it asks for.

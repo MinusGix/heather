@@ -124,7 +124,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("fn plus_itself<K: Ring>(x: K) → K { x + x }\nfn f(b: Bool) → Bool { plus_itself(b) }", &["error: there is no instance of `Ring<Bool>`\n"]),
     // `xs[i] := v` uses what is in scope, so the goal shows a name and no long proof.
     ("import std::memory::marked;
-        theorem t<n: Nat>(s: Marked<Nat, n>, i: Nat, h: i < n): { s[i] := 3; s.get(i) = Some(3) } { ?g }", &["\ngoal: Marked::get(Marked::set(s, i, 3, _), i) == Some(3)\n"]),
+        theorem t<n: Nat>(s: Marked<Nat, n>, i: Nat, h: i < n): { s[i] := 3; s.get(i) = Some(3) } { ?g }", &["\ngoal: s.set(i, 3, _).get(i) == Some(3)\n"]),
     // The operation of a class, by the type that has it or by the parameter.
     ("import std::data::list::list;\nclass Has<A> { get: A → Nat }\nstruct U { n: Nat }\ninstance Has<U> { get := λ _ => 0 }\ninstance Has<List<U>> { get := λ _ => 1 }
         fn all<A: Has>(a: A) → Nat { A.get(a) }
@@ -143,7 +143,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     // Nobody writes a proof that `omega` finds, so a goal doesn't show it either.
     ("import std::data::vec::array;\nfn swap<A, n: ℕ>(v: [A; n], i, j: ℕ, h: i < n := by omega, g: j < n := by omega) → [A; n] { v.put(i, v[j]).put(j, v[i]) }
         theorem t<A, n: ℕ>(v: [A; n + 2], h: (swap(v, 0, 1).cast(): [A; 2 + n]) = v.cast()): swap(v, 0, 1) = v { ?g }",
-        &["\ngoal: swap(v, 0, 1) == v\n", "\n  h: Array::cast::<A, n + 2, 2 + n>(swap(v, 0, 1)) == Array::cast(v)\n"]),
+        &["\ngoal: swap(v, 0, 1) == v\n", "\n  h: Array::cast::<A, n + 2, 2 + n>(swap(v, 0, 1)) == v.cast()\n"]),
     // A name that nothing has, whatever it is given.
     ("fn f(xs: Lst<Nat, 3>) → Nat { 0 }", &[":4:10: error: unknown name `Lst`\n"]),
     // A chain of an order has no sums, so the message doesn't mention them.

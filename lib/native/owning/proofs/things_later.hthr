@@ -27,7 +27,7 @@ namespace Native {
                 }
             }
 
-            theorem since_at(k: Lent, a: Value, xs: List<Value>): All_since(k, a, xs) → (i: Nat) → (x: Value) → nth(xs, i) == Some(x) → Since(k, a)(x) {
+            theorem since_at(k: Lent, a: Value, xs: List<Value>): All_since(k, a, xs) → (i: Nat) → (x: Value) → xs.get(i) == Some(x) → Since(k, a)(x) {
                 match xs {
                     Nil => |_, _, x, no| Option::none_ne_some(x, no, _),
                     Cons(y, _) with (ih) => |h, i, x| match i {
@@ -156,14 +156,14 @@ namespace Native {
             }
 
             // # Routines that the program doesn't have
-            theorem asked_more(k: Lent, a: Value, l: Lent, x, y: Lent::Val(l), more: Exists<List<Linux::Request>>(|more| append((Lent::thing(l)(x)).asked, more) == (Lent::thing(l)(y)).asked), h: Since(k, a)(Value::mk(Ty::thing(l), x))): Since(k, a)(Value::mk(Ty::thing(l), y)) {
+            theorem asked_more(k: Lent, a: Value, l: Lent, x, y: Lent::Val(l), more: Exists<List<Linux::Request>>(|more| (Lent::thing(l)(x)).asked ++ more == (Lent::thing(l)(y)).asked), h: Since(k, a)(Value::mk(Ty::thing(l), x))): Since(k, a)(Value::mk(Ty::thing(l), y)) {
                 |is| {
                     let e = h(is);
-                    ⟨append(e.witness, more.witness), (append_assoc(asked_of(a), e.witness, more.witness)).symm.trans((mapped(|xs: List<Linux::Request>| append(xs, more.witness), e.proof)).trans(more.proof))⟩
+                    ⟨e.witness ++ more.witness, (append_assoc(asked_of(a), e.witness, more.witness)).symm.trans((mapped(|xs: List<Linux::Request>| xs ++ more.witness, e.proof)).trans(more.proof))⟩
                 }
             }
 
-            theorem ask_more(x: std::world::thing::Thing, r: Linux::Request): Exists<List<Linux::Request>>(|more| append(x.asked, more) == ((std::world::thing::Thing::ask(x, r)).snd).asked) {
+            theorem ask_more(x: std::world::thing::Thing, r: Linux::Request): Exists<List<Linux::Request>>(|more| x.asked ++ more == ((std::world::thing::Thing::ask(x, r)).snd).asked) {
                 match x {
                     mk(answers, _) => match answers {
                         Nil => ⟨[r], Refl()⟩,
@@ -190,7 +190,7 @@ namespace Native {
                         errors => |v, h| (No(_, Refl()), (asked_more(k, a, Lent::errors, v.fst, _, ask_more(v.fst, _), h.fst), ()))
                     },
                     receive => |v, h| (No(_, Refl()), (asked_more(k, a, Lent::input, v.fst, _, ask_more(v.fst, _), h.fst), (No(_, Refl()), ()))),
-                    open => |v, h| either_since(k, a, LinuxCall::ways(LinuxCall::open), leb(4096, len(v.snd.fst)), LinuxCall::answered(LinuxCall::open)(v), LinuxCall::refused(LinuxCall::open)(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
+                    open => |v, h| either_since(k, a, LinuxCall::ways(LinuxCall::open), leb(4096, v.snd.fst.len()), LinuxCall::answered(LinuxCall::open)(v), LinuxCall::refused(LinuxCall::open)(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
                     fetch => |v, h| either_since(k, a, LinuxCall::ways(LinuxCall::fetch), leb(3, BitVec::toNat(v.snd.fst)), LinuxCall::answered(LinuxCall::fetch)(v), LinuxCall::refused(LinuxCall::fetch)(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), (No(_, Refl()), ()))), (No(_, Refl()), (h.fst, (No(_, Refl()), ())))),
                     close => |v, h| either_since(k, a, LinuxCall::ways(LinuxCall::close), leb(3, BitVec::toNat(v.snd.fst)), LinuxCall::answered(LinuxCall::close)(v), LinuxCall::refused(LinuxCall::close)(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
                     more => |v, h| (No(_, Refl()), (asked_more(k, a, Lent::memory, v.fst, _, ask_more(v.fst.linux, _), h.fst), ()))

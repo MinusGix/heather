@@ -139,6 +139,8 @@ impl Elab<'_, '_> {
             (POWER, [x, n]) => Some(Written::Power(x.kind.value, n.kind.value)),
             (BARS, [_]) => Some(Written::Bars),
             (name, [a, b]) if let Some(sign) = sets::SIGNS.into_iter().find(|s| *s == name) => Some(Written::Sets(sign, a.kind.value, b.kind.value)),
+            // With one `++`, this is a call like any other.
+            (CONCAT, [a, b]) if self.module.with_sign(JOINED).len() > 1 => Some(Written::Sets(JOINED, a.kind.value, b.kind.value)),
             ("∑" | "∏", [bound, body]) => self.ast.syntax.iter().find_map(|s| match s {
                 s::Surface::Range(x, op, closed) if *x == i =>
                     Some(Written::Repeated { op: *op, bound: bound.kind.value, closed: *closed, body: body.kind.value }),

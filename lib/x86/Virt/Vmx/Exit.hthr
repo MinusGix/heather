@@ -46,6 +46,8 @@ import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Save;
 import x86::Virt::Vmx::Space;
 import x86::Virt::Vmx::Swap;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace VmxRoot {
     // The lease is on a VMXON region or an active VMCS, and so outlasts the guest's run.
@@ -155,9 +157,9 @@ namespace VmxGuest {
         <- Sem::when(! Regs::in64BitMode((<- Sem::regs)), Registers::usuallyKeepUpperHalves(Choice::exitLosesUpperHalves));
         <- SegmentLoad::mayDropUpperRsp;
         let kept = (<- Sem::cpu).vmx.kept;
-        let fields = append(append((<- VmxGuest::report(g, x, during)), (<- VmxGuest::guestState(g, x, during))), x.details);
+        let fields = ((<- VmxGuest::report(g, x, during)) ++ (<- VmxGuest::guestState(g, x, during))) ++ x.details;
         let lost <- if Vmcs::lostGuest(Vmcs::setAll(g.vmcs, fields)) { loseGuest(fields) } else { Sem::pure(Nil) };
-        let v = Vmcs::setAll(g.vmcs, List::map(|f| (f.fst, f.snd & kept(f.fst)), append(fields, lost)));
+        let v = Vmcs::setAll(g.vmcs, List::map(|f| (f.fst, f.snd & kept(f.fst)), fields ++ lost));
         <- Sem::forM(|a| Sem::onFault(Vmcs::storeMsr(v, a), |_| abort(g, VmxAbort::storingMsrs)), (<- Vmcs::msrEntries(v, Vmcs::exitMsrStore, Vmcs::exitMsrStoreCount)));
         <- Sem::when((<- Sem::regs).efer.lma && (! Vmcs::has(v, VmxControl::host64)), { abort(g, (<- Sem::anyOf(VmxAbort::pdptes, [VmxAbort::leavingLongMode]))) });
         <- Sem::modifyRegs(|r| r with { nmiBlocked = VmxExit::byVector(x, VectorOf::nmi) || (r.nmiBlocked && (! Vmcs::has(v, VmxControl::virtualNmis))) });

@@ -120,7 +120,7 @@ namespace Whichever {
         path: List<Bool>
     }
 
-    fn part(p: Place, right: Bool) → Place { Place::mk(p.owner, append(p.path, [right])) }
+    fn part(p: Place, right: Bool) → Place { Place::mk(p.owner, p.path ++ [right]) }
 
     // Do the two ways part before one of them ends?
     fn differ(p: List<Bool>) → List<Bool> → Bool {
@@ -160,14 +160,14 @@ namespace Whichever {
     }
 
     fn read(env: List<Place>, gone: List<Place>, x: Nat) → Bool {
-        match nth(env, x) {
+        match env.get(x) {
             None => false,
             Some(p) => free(gone, p)
         }
     }
 
     // Giving a thing away makes its place one of those that are gone.
-    fn gives(env: List<Place>, gone: List<Place>, x: Nat) → Option<List<Place>> { after(nth(env, x), |p| when(free(gone, p), Some(Cons(p, gone)))) }
+    fn gives(env: List<Place>, gone: List<Place>, x: Nat) → Option<List<Place>> { after(env.get(x), |p| when(free(gone, p), Some(Cons(p, gone)))) }
 
     fn all_of<A>(xs: List<A>, f: A → Bool) → Bool {
         match xs {
@@ -213,12 +213,12 @@ namespace Whichever {
             give(x) => |env, _, gone| gives(env, gone, x),
             word(_, xs) => |env, _, gone| when(all_of(xs, read(env, gone)), Some(gone)),
             node(x, y) => |env, _, gone| after(gives(env, gone, x), |gone| gives(env, gone, y)),
-            call(f, xs) => |env, _, gone| when(same(len(xs), count(f)), after(give_args(env, xs)(takes(f), gone), |gone| when(read_args(env, gone, xs)(takes(f)), Some(gone)))),
+            call(f, xs) => |env, _, gone| when(same(xs.len(), count(f)), after(give_args(env, xs)(takes(f), gone), |gone| when(read_args(env, gone, xs)(takes(f)), Some(gone)))),
             bind(_, _) with (first, rest) => |env, n, gone| after(first(env, n, gone), |gone| after(rest(Cons(Place::mk(n, Nil), env), Succ(n), before(n, gone)), |gone| Some(before(n, gone)))),
-            branch(x, _, _) with (yes, no) => |env, n, gone| when(read(env, gone, x), after(yes(env, n, gone), |a| after(no(env, n, gone), |b| Some(append(a, b))))),
-            open(x, _, _) with (word_, node_) => |env, n, gone| match nth(env, x) {
+            branch(x, _, _) with (yes, no) => |env, n, gone| when(read(env, gone, x), after(yes(env, n, gone), |a| after(no(env, n, gone), |b| Some(a ++ b)))),
+            open(x, _, _) with (word_, node_) => |env, n, gone| match env.get(x) {
                 None => None,
-                Some(p) => when(free(gone, p), after(word_(env, n, gone), |a| after(node_(Cons(part(p, false), Cons(part(p, true), env)), n, gone), |b| Some(append(a, b)))))
+                Some(p) => when(free(gone, p), after(word_(env, n, gone), |a| after(node_(Cons(part(p, false), Cons(part(p, true), env)), n, gone), |b| Some(a ++ b))))
             }
         }
     }
@@ -226,7 +226,7 @@ namespace Whichever {
     fn owners_to(n: Nat) → List<Place> {
         match n {
             Zero => Nil,
-            Succ(m) with (ih) => append(ih, [Place::mk(m, Nil)])
+            Succ(m) with (ih) => ih ++ [Place::mk(m, Nil)]
         }
     }
 
@@ -274,12 +274,12 @@ namespace Whichever {
     }
 
     // The test of a whole program. Everything that is proved starts from it.
-    fn passes(fs: List<Fun>, takes: Nat → Nat → Bool) → Bool { below(len(fs), |f| fits(program(fs), takes, (program(fs)(f)).count, takes(f), (program(fs)(f)).body)) }
+    fn passes(fs: List<Fun>, takes: Nat → Nat → Bool) → Bool { below(fs.len(), |f| fits(program(fs), takes, (program(fs)(f)).count, takes(f), (program(fs)(f)).body)) }
 
     // # Which version a call uses
     // The places that the code may still use.
     fn one(env: List<Place>, x: Nat) → List<Place> {
-        match nth(env, x) {
+        match env.get(x) {
             None => Nil,
             Some(p) => [p]
         }
@@ -288,7 +288,7 @@ namespace Whichever {
     fn all(env: List<Place>, xs: List<Nat>) → List<Place> {
         match xs {
             Nil => Nil,
-            Cons(x, _) with (ih) => append(one(env, x), ih)
+            Cons(x, _) with (ih) => one(env, x) ++ ih
         }
     }
 
@@ -298,11 +298,11 @@ namespace Whichever {
             word(_, xs) => |env, _| all(env, xs),
             node(x, y) => |env, _| all(env, [x, y]),
             call(_, xs) => |env, _| all(env, each(|a: Arg| a.x, xs)),
-            bind(_, _) with (first, rest) => |env, n| append(first(env, n), before(n, rest(Cons(Place::mk(n, Nil), env), Succ(n)))),
-            branch(x, _, _) with (yes, no) => |env, n| append(one(env, x), append(yes(env, n), no(env, n))),
-            open(x, _, _) with (word_, node_) => |env, n| match nth(env, x) {
+            bind(_, _) with (first, rest) => |env, n| first(env, n) ++ before(n, rest(Cons(Place::mk(n, Nil), env), Succ(n))),
+            branch(x, _, _) with (yes, no) => |env, n| one(env, x) ++ yes(env, n) ++ no(env, n),
+            open(x, _, _) with (word_, node_) => |env, n| match env.get(x) {
                 None => Nil,
-                Some(p) => Cons(p, append(word_(env, n), node_(Cons(part(p, false), Cons(part(p, true), env)), n)))
+                Some(p) => Cons(p, word_(env, n) ++ node_(Cons(part(p, false), Cons(part(p, true), env)), n))
             }
         }
     }
@@ -318,10 +318,10 @@ namespace Whichever {
     fn choose_args(env, later: List<Place>, mine: Nat → Bool, xs: List<Arg>) → List<Place> → List<Arg> {
         match xs {
             Nil => |_| Nil,
-            Cons(a, xs) with (ih) => |seen| Cons(Arg::mk(a.x, match nth(env, a.x) {
+            Cons(a, xs) with (ih) => |seen| Cons(Arg::mk(a.x, match env.get(a.x) {
                 None => false,
-                Some(p) => Bool::and(mine(p.owner), free(append(seen, append(all(env, each(|a: Arg| a.x, xs)), later)), p))
-            }), ih(append(one(env, a.x), seen)))
+                Some(p) => Bool::and(mine(p.owner), free(seen ++ all(env, each(|a: Arg| a.x, xs)) ++ later, p))
+            }), ih(one(env, a.x) ++ seen))
         }
     }
 
@@ -330,10 +330,10 @@ namespace Whichever {
             call(f, xs) => |env, _, mine, later| Code::call(f, choose_args(env, later, mine, xs)(Nil)),
             bind(_, d) with (first, rest) => |env, n, mine, later| {
                 let inner = Cons(Place::mk(n, Nil), env);
-                Code::bind(first(env, n, mine, append(before(n, uses(d)(inner, Succ(n))), later)), rest(inner, Succ(n), set(mine, n, true), later))
+                Code::bind(first(env, n, mine, before(n, uses(d)(inner, Succ(n))) ++ later), rest(inner, Succ(n), set(mine, n, true), later))
             },
             branch(x, _, _) with (yes, no) => |env, n, mine, later| Code::branch(x, yes(env, n, mine, later), no(env, n, mine, later)),
-            open(x, w, d) with (word_, node_) => |env, n, mine, later| match nth(env, x) {
+            open(x, w, d) with (word_, node_) => |env, n, mine, later| match env.get(x) {
                 None => Code::open(x, w, d),
                 Some(p) => Code::open(x, word_(env, n, mine, later), node_(Cons(part(p, false), Cons(part(p, true), env)), n, mine, later))
             },
@@ -424,10 +424,10 @@ namespace Whichever {
         state: State
     }
 
-    fn look(env: List<Place>, s: State, x: Nat) → Option<Tree> { after(nth(env, x), |p| whole(at(p.path)(s.own(p.owner)))) }
+    fn look(env: List<Place>, s: State, x: Nat) → Option<Tree> { after(env.get(x), |p| whole(at(p.path)(s.own(p.owner)))) }
 
     // `mine` says which of the `n` owners may be taken from.
-    fn take(env: List<Place>, n: Nat, mine: Nat → Bool, s: State, x: Nat) → Option<Done> { after(nth(env, x), |p| when(Bool::and(leb(Succ(p.owner), n), mine(p.owner)), after(whole(at(p.path)(s.own(p.owner))), |t| Some(Done::mk(t, State::mk(set(s.own, p.owner, punch(p.path)(s.own(p.owner))), s.made, s.freed)))))) }
+    fn take(env: List<Place>, n: Nat, mine: Nat → Bool, s: State, x: Nat) → Option<Done> { after(env.get(x), |p| when(Bool::and(leb(Succ(p.owner), n), mine(p.owner)), after(whole(at(p.path)(s.own(p.owner))), |t| Some(Done::mk(t, State::mk(set(s.own, p.owner, punch(p.path)(s.own(p.owner))), s.made, s.freed)))))) }
 
     fn look_all(env: List<Place>, s: State, xs: List<Nat>) → Option<List<Tree>> {
         match xs {
@@ -509,7 +509,7 @@ namespace Whichever {
                 Zero => no(env, n, mine, s),
                 Succ(_) => yes(env, n, mine, s)
             }),
-            open(x, _, _) with (word_, node_) => |env, n, mine, s| after(nth(env, x), |p| match at(p.path)(s.own(p.owner)) {
+            open(x, _, _) with (word_, node_) => |env, n, mine, s| after(env.get(x), |p| match at(p.path)(s.own(p.owner)) {
                 hole => None,
                 word(_) => word_(env, n, mine, s),
                 node(_, _) => node_(Cons(part(p, false), Cons(part(p, true), env)), n, mine, s)
@@ -523,7 +523,7 @@ namespace Whichever {
             Zero => |_, _, _| None,
             Succ(_) with (ih) => |f, mine, ts| {
                 let n = (P(f)).count;
-                when(same(len(ts), n), after(run(ih, takes, body_for(P, takes, f, mine))(owners_to(n), n, mine, State::mk(|i| keep(value(ts, i)), 0, 0)), |d| Some(Made::mk(d.value, d.state.made, d.state.freed + held(n, mine, d.state.own)))))
+                when(same(ts.len(), n), after(run(ih, takes, body_for(P, takes, f, mine))(owners_to(n), n, mine, State::mk(|i| keep(value(ts, i)), 0, 0)), |d| Some(Made::mk(d.value, d.state.made, d.state.freed + held(n, mine, d.state.own)))))
             }
         }
     }
@@ -579,7 +579,7 @@ namespace Whichever {
 
     fn listed(t: List<List<Bool>>) → Nat → Nat → Bool { |f| at_or(at_or(t, Nil)(f), false) }
 
-    fn asked(fs: List<Fun>, m: Nat) → List<List<Bool>> { each(|f| each(rounds(program(fs), m)(f), std::data::list::list::range((program(fs)(f)).count)), std::data::list::list::range(len(fs))) }
+    fn asked(fs: List<Fun>, m: Nat) → List<List<Bool>> { each(|f| each(rounds(program(fs), m)(f), (program(fs)(f)).count.range()), fs.len().range()) }
 
     theorem table_found(): asked(functions(), 3) == table() { Refl() }
 

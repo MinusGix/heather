@@ -149,7 +149,7 @@ namespace Native {
                         None => false_elim(h),
                         Some(xs) => match b {
                             None => h,
-                            Some(ys) => wrote_more(A, who, next, xs, append(xs, ys), m, m', λ i on => in_left(i, xs, ys, on), h)
+                            Some(ys) => wrote_more(A, who, next, xs, xs ++ ys, m, m', λ i on => in_left(i, xs, ys, on), h)
                         }
                     },
                     Succ(l) => ih(bs, l, h)
@@ -168,7 +168,7 @@ namespace Native {
                         None => false_elim(h),
                         Some(ys) => match a {
                             None => h,
-                            Some(xs) => wrote_more(A, who, next, ys, append(xs, ys), m, m', λ i on => in_right(i, xs, ys, on), h)
+                            Some(xs) => wrote_more(A, who, next, ys, xs ++ ys, m, m', λ i on => in_right(i, xs, ys, on), h)
                         }
                     },
                     Succ(l) => ih(bs, l, h)
@@ -340,7 +340,7 @@ namespace Native {
     theorem zero_plus(n: Nat): 0 + n = n { by omega }
 
     // The registers of a value of lanes take two words each.
-    theorem lanes_sorted(all, ms: List<Pair<Nat, Arg>>, low_: Nat, r: Spread::Registers, base, count: Nat): (q: Nat) → low_ <= base + 2 * q → From_word(all, append(Spread::lane_moves(r, base, count)(q), ms), base + 2 * q) → (From_word(all, ms, base + 2 * (q + count)) → sorted_out(all, ms, low_) = true) → sorted_out(all, append(Spread::lane_moves(r, base, count)(q), ms), low_) = true {
+    theorem lanes_sorted(all, ms: List<Pair<Nat, Arg>>, low_: Nat, r: Spread::Registers, base, count: Nat): (q: Nat) → low_ <= base + 2 * q → From_word(all, Spread::lane_moves(r, base, count)(q) ++ ms, base + 2 * q) → (From_word(all, ms, base + 2 * (q + count)) → sorted_out(all, ms, low_) = true) → sorted_out(all, Spread::lane_moves(r, base, count)(q) ++ ms, low_) = true {
         match count {
             Zero => λ q _ h then => then(eq_subst_l(λ(n: Nat) => From_word(all, ms, base + 2 * n), (by omega: q + 0 = q), h)),
             Succ(count) with (ih) => λ q le h then => {
@@ -400,7 +400,7 @@ namespace Native {
     // Each of these registers of `r` in `u` is the one from `base` on in `t`.
     fn Lanes_gone(u, t: Mach, r: Spread::Registers, base, q, count: Nat) → Sort { ∀ i: Nat, q <= i → i < q + count → both_at(t.at, base + 2 * i) = both_at(u.at, Spread::register(r, i)) }
 
-    theorem lanes_gave(ms: List<Pair<Nat, Arg>>, u, t: Mach, r: Spread::Registers, base, count: Nat): (q: Nat) → Gave(append(Spread::lane_moves(r, base, count)(q), ms), u, t) → Pair<Lanes_gone(u, t, r, base, q, count), Gave(ms, u, t)> {
+    theorem lanes_gave(ms: List<Pair<Nat, Arg>>, u, t: Mach, r: Spread::Registers, base, count: Nat): (q: Nat) → Gave(Spread::lane_moves(r, base, count)(q) ++ ms, u, t) → Pair<Lanes_gone(u, t, r, base, q, count), Gave(ms, u, t)> {
         match count {
             Zero => λ q h => (λ i le less => false_elim(by omega), h),
             Succ(count) with (ih) => λ q h => {
@@ -478,7 +478,7 @@ namespace Native {
                         let more := send(rest)(λ j => at_(Succ(j)), base + 2 * count, c.next);
                         let e := run_append(c.code, more.code)(s);
                         SentRight::mk(ran_then(x, r.ran), λ t mem g => {
-                            let p := lanes_gave(more.moves, _, t, c.at_, base, count)(0, eq_subst_r(λ(u: Mach) => Gave(append(Spread::lane_moves(c.at_, base, count)(0), more.moves), u, t), e, g));
+                            let p := lanes_gave(more.moves, _, t, c.at_, base, count)(0, eq_subst_r(λ(u: Mach) => Gave(Spread::lane_moves(c.at_, base, count)(0) ++ more.moves, u, t), e, g));
                             (answers_moved(vs.fst, c.at_, base, _, t, Spread::answers_kept(there.shows, r.ran.at_, there.low), p.fst), r.there(t, mem.trans(map_eq(λ(u: Mach) => u.mem, _, _, e)), p.snd))
                         })
                     }
@@ -519,7 +519,7 @@ namespace Native {
     }
 
     // The other way round, for a call: its parameters have the callee's numbers there.
-    theorem own_len(us: List<Ty>): (k: Nat) → len(own_areas(us)(k)) = buffers_in(us) {
+    theorem own_len(us: List<Ty>): (k: Nat) → own_areas(us)(k).len() = buffers_in(us) {
         match us {
             Nil => λ _ => Refl(),
             Cons(u, _) with (ih) => λ k => match u {
@@ -533,7 +533,7 @@ namespace Native {
         }
     }
 
-    theorem sent_len(us: List<Ty>): (at_: Nat → Desc) → len(sent_areas(us)(at_)) = buffers_in(us) {
+    theorem sent_len(us: List<Ty>): (at_: Nat → Desc) → sent_areas(us)(at_).len() = buffers_in(us) {
         match us {
             Nil => λ _ => Refl(),
             Cons(u, _) with (ih) => λ at_ => match u {
@@ -548,7 +548,7 @@ namespace Native {
     }
 
     // Everything that is sent means something.
-    theorem sent_known(next: Nat, now: Versions(), us: List<Ty>): (at_: Nat → Desc) → (base, n: Nat) → ((i: Nat) → NotOld(next, now, at_(i))) → (send(us)(at_, base, n)).ok = true → (a: Nat) → a < len(sent_areas(us)(at_)) → nth_place(sent_areas(us)(at_))(a) < next {
+    theorem sent_known(next: Nat, now: Versions(), us: List<Ty>): (at_: Nat → Desc) → (base, n: Nat) → ((i: Nat) → NotOld(next, now, at_(i))) → (send(us)(at_, base, n)).ok = true → (a: Nat) → a < sent_areas(us)(at_).len() → nth_place(sent_areas(us)(at_))(a) < next {
         match us {
             Nil => λ _ _ _ _ _ a small => false_elim(below_zero(a, small)),
             Cons(u, rest) with (ih) => λ at_ base n known ok => match u generalizing (ok) {
@@ -740,7 +740,7 @@ namespace Native {
         params: ParamsAt(under(A, who), us)(vs)(base)(areas)(run_all(is_)(s))
     }
 
-    theorem handed({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, us: List<Ty>, vs: Vals(us), base, n: Nat, le: base <= n, areas: List<Nat>, x: Sent, s: Mach, h: SentRight(own, f, may, A, who, next, us, vs, base, areas, n, x, s), ok: sorted_out(x.moves, x.moves, base) = true): Handed(own, f, may, A, who, next, us, vs, base, areas, append(x.code, [WordIns::moves(x.moves)]), s) {
+    theorem handed({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, us: List<Ty>, vs: Vals(us), base, n: Nat, le: base <= n, areas: List<Nat>, x: Sent, s: Mach, h: SentRight(own, f, may, A, who, next, us, vs, base, areas, n, x, s), ok: sorted_out(x.moves, x.moves, base) = true): Handed(own, f, may, A, who, next, us, vs, base, areas, x.code ++ [WordIns::moves(x.moves)], s) {
         let u := run_all(x.code)(s);
         let e := run_append(x.code, [WordIns::moves(x.moves)])(s).symm;
         Handed::mk(fine_append(f, x.code, [WordIns::moves(x.moves)])(s, h.ran.fine, ((), ())), eq_subst_r(λ(t: Mach) => Below(base, s.at, t.at), e, below_then(base, _, _, _, below_less(base, n, _, _, le, h.ran.at_), moved_below(x.moves, base, u, ok))), eq_subst_r(λ(t: Mach) => Wrote(own, f, may, A, who, next, Nil, s.mem, t.mem), e, h.ran.mem), eq_subst_r(λ(t: Mach) => ParamsAt(under(A, who), us)(vs)(base)(areas)(t), e, h.there(Mach::mk(moved_to(x.moves, u), u.mem), Refl(), sorted_gave(x.moves, x.moves, base, u, ok))))
@@ -757,7 +757,7 @@ namespace Native {
         params: ParamsAt(under(A, who_), us)(vs)(w.base)(own_areas(us)(w.next))(run_all(is_)(s))
     }
 
-    theorem came_in({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, names: Names(), means: Means(few, names, next, who), now: Versions(), us: List<Ty>, vs: Vals(us), at_: Nat → Desc, known: (i: Nat) → NotOld(next, now, at_(i)), w: Way, n: Nat, reach: Reaches(few, names, next, n, w), s: Mach, shown: ArgsShown(under(A, who), n, us)(vs)(at_)(s), sends: (send(us)(at_, w.base, n)).ok = true, fit: names_fit(names, w.names, w.next, sent_areas(us)(at_), sent_areas(us)(at_))(0) = true): CameIn(own, f, may, A, few, who, next, us, vs, w, append((send(us)(at_, w.base, n)).code, [WordIns::moves((send(us)(at_, w.base, n)).moves)]), s) {
+    theorem came_in({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, names: Names(), means: Means(few, names, next, who), now: Versions(), us: List<Ty>, vs: Vals(us), at_: Nat → Desc, known: (i: Nat) → NotOld(next, now, at_(i)), w: Way, n: Nat, reach: Reaches(few, names, next, n, w), s: Mach, shown: ArgsShown(under(A, who), n, us)(vs)(at_)(s), sends: (send(us)(at_, w.base, n)).ok = true, fit: names_fit(names, w.names, w.next, sent_areas(us)(at_), sent_areas(us)(at_))(0) = true): CameIn(own, f, may, A, few, who, next, us, vs, w, (send(us)(at_, w.base, n)).code ++ [WordIns::moves((send(us)(at_, w.base, n)).moves)], s) {
         let sent := sent_areas(us)(at_);
         have common: who(Lent::area(Lent::memory)) = Lent::area(Lent::memory) := means.own_(_, lt_of_lt_of_le(_, _, _, lent_area(Lent::memory), means.all));
         let k := handed(A, who, next, us, vs, w.base, n, reach.base, sent, _, s, send_right(A, who, common, next, now, us)(vs, at_, w.base, n, s, known, shown, sends), sends_sorted(us, at_, w.base, n));
@@ -906,14 +906,14 @@ namespace Native {
         }
     }
 
-    theorem label_small(area: Nat → Range, s: Mach, outs: Ways()): (r: Left(outs)) → (ways: Nat → Way) → (l: Nat) → AtLabel(area, outs)(r)(ways)(l)(s) → l < len(outs) {
+    theorem label_small(area: Nat → Range, s: Mach, outs: Ways()): (r: Left(outs)) → (ways: Nat → Way) → (l: Nat) → AtLabel(area, outs)(r)(ways)(l)(s) → l < outs.len() {
         match outs {
             Nil => λ r _ _ bad => false_elim(bad),
             Cons(us, rest) with (ih) => λ r ways l g => match l generalizing (g) {
-                Zero => below_next_le(0, len(rest), le_of_leb(0, _, Refl())),
+                Zero => below_next_le(0, rest.len(), le_of_leb(0, _, Refl())),
                 Succ(l) => match r generalizing (g) {
                     Inl(_) => false_elim(g),
-                    Inr(r) => next_below(l, len(rest), ih(r, λ j => ways(Succ(j)), l, g))
+                    Inr(r) => next_below(l, rest.len(), ih(r, λ j => ways(Succ(j)), l, g))
                 }
             }
         }

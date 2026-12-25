@@ -31,6 +31,7 @@ import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Tree::{ Rights, Linear, Bytewise };
 import x86::Thread::View;
 import x86::Thread::View::{ View };
+import x86::Std::List::{ List::drop, List::take };
 
 namespace MulRow {
     // RDI is `r`, RSI is `a` and RDX is `b`. The word that doesn't fit into `r` comes back in RAX.
@@ -82,7 +83,7 @@ namespace MulRow {
     record Done(v, w: View) {
         returned: HasReturned(v, w),
         // The four words and RAX above them are `r + a * b`.
-        sum: Limbs::value(append(Bytewise::words(w.mem, v.gpr.rdi, 0, 4), [w.gpr.rax])) == Limbs::value(Bytewise::words(v.mem, v.gpr.rdi, 0, 4)) + Limbs::value(Bytewise::words(v.mem, v.gpr.rsi, 0, 4)) * Bits::toNat(v.gpr.rdx),
+        sum: Limbs::value(Bytewise::words(w.mem, v.gpr.rdi, 0, 4) ++ [w.gpr.rax]) == Limbs::value(Bytewise::words(v.mem, v.gpr.rdi, 0, 4)) + Limbs::value(Bytewise::words(v.mem, v.gpr.rsi, 0, 4)) * Bits::toNat(v.gpr.rdx),
         rest: (a: Linear) → (Range::Has(target(v), a) → Empty) → w.mem(a) == v.mem(a)
     }
 
@@ -106,7 +107,7 @@ namespace MulRow {
         have take0: Need::Met(mine, Need::reads(v.gpr.rsi, 8)) = Rights::reading(v.gpr.rsi, 8, |a, at| g.a(a, first(v.gpr.rsi, a, at)));
         have put0: Need::Met(mine, Need::writes(v.gpr.rdi, 8)) = Rights::writing(v.gpr.rdi, 8, |a, at| g.r(a, first(v.gpr.rdi, a, at)));
         have back: Bytewise::word(after(v), 64, 8, v.gpr.rsp) == View::returnTo(v) = Bytewise::same_word(after(v), v.mem, 64, 8, v.gpr.rsp, elsewhere(v, View::top(v), g.below));
-        have sum: Limbs::value(append(Bytewise::words(after(v), v.gpr.rdi, 0, 4), List::drop(4, answer(v)))) == Limbs::value(Bytewise::words(v.mem, v.gpr.rdi, 0, 4)) + Limbs::value(Bytewise::words(v.mem, v.gpr.rsi, 0, 4)) * Bits::toNat(v.gpr.rdx) = map_eq(|ws: List<Bits(64)>| Limbs::value(append(ws, List::drop(4, answer(v)))), _, _, Bytewise::words_stored(v.mem, v.gpr.rdi, 0, List::take(4, answer(v)), le_of_leb(32, pow(2, 64), Refl()))).trans(Limbs::whole_is(r(v, 0), a(v, 0), [(r(v, 8), a(v, 8)), (r(v, 16), a(v, 16)), (r(v, 24), a(v, 24))], v.gpr.rdx, le_of_leb(1, 64, Refl())));
+        have sum: Limbs::value(Bytewise::words(after(v), v.gpr.rdi, 0, 4) ++ List::drop(4, answer(v))) == Limbs::value(Bytewise::words(v.mem, v.gpr.rdi, 0, 4)) + Limbs::value(Bytewise::words(v.mem, v.gpr.rsi, 0, 4)) * Bits::toNat(v.gpr.rdx) = map_eq(|ws: List<Bits(64)>| Limbs::value(ws ++ List::drop(4, answer(v))), _, _, Bytewise::words_stored(v.mem, v.gpr.rdi, 0, List::take(4, answer(v)), le_of_leb(32, pow(2, 64), Refl()))).trans(Limbs::whole_is(r(v, 0), a(v, 0), [(r(v, 8), a(v, 8)), (r(v, 16), a(v, 16)), (r(v, 24), a(v, 24))], v.gpr.rdx, le_of_leb(1, 64, Refl())));
         Program::run(own := mine, base := base, lines := code, p, [], Done(v), 0, v, start.trans(Linear::plus_zero(base).symm), |us| (load0, (load(8, Refl()), (load(16, Refl()), (load(24, Refl()), (take0, (take(8, Refl()), (take(16, Refl()), (take(24, Refl()), (put0, (put(8, Refl()), (put(16, Refl()), (put(24, Refl()), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|x: Linear| Lt(Bits::toNat(x), pow(2, 47)), back, g.call.lands), Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), g.call.up)), sum = sum, rest = |a, no| elsewhere(v, Range::mk(a, 1), |x, in', at| no(eq_subst_r(|y: Linear| Range::Has(target(v), y), Range::only(a, x, at), in')), a, Range::itself(a))))))))))))))))))
     }
 }

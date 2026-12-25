@@ -28,6 +28,8 @@ import x86::Std::Nat;
 import x86::Virt::ControlMemory;
 import x86::Virt::VirtualApic;
 import x86::Virt::Vmx::Exit;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 namespace VmxGuest {
     // RVI and SVI: the highest virtual interrupts requested and in service.
@@ -44,7 +46,7 @@ namespace VmxGuest {
     // SDM 3C 32.1.1.
     fn ownedRegisters(g: VmxGuest) → List<Nat> {
         let sets: List<Nat> = List::flatMap(|first| List::map(|x| first + (16 * x), List::range(8)), [VirtualApic::isr, VirtualApic::irr]);
-        append(if VmxGuest::delivers(g) { Cons(VirtualApic::eoi, sets) } else { Nil }, if VmxGuest::delivers(g) || Vmcs::has(g.vmcs, VmxControl::ipiVirtualization) { [VirtualApic::icrLow, VirtualApic::icrHigh] } else { Nil })
+        (if VmxGuest::delivers(g) { Cons(VirtualApic::eoi, sets) } else { Nil }) ++ (if VmxGuest::delivers(g) || Vmcs::has(g.vmcs, VmxControl::ipiVirtualization) { [VirtualApic::icrLow, VirtualApic::icrHigh] } else { Nil })
     }
 
     fn leaseApic(g: VmxGuest) → Sem(Unit) {

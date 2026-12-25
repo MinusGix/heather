@@ -80,7 +80,7 @@ fn term_registered<E, H>(es: List<E>, h: Nat, find_type: List<E> → Nat → Tac
 
 fn repr_hit_in(host: ReprResolver, es: List<WordReprEntry>, hw: Nat) → Tac<Option<ReprHit>> { registered_hit_in<WordReprEntry, ReprHit>(host, es, hw, λ e => e.repr, λ e g ty => ReprHit::mk(e, g, ty)) }
 
-fn repr_carried(host: ReprResolver, es: List<WordReprEntry>, tg: Nat) → Tac<List<WordReprEntry>> { Pure(filter(es, |e: WordReprEntry| id_matches(tg, host.lookup(e.carrier)))) }
+fn repr_carried(host: ReprResolver, es: List<WordReprEntry>, tg: Nat) → Tac<List<WordReprEntry>> { Pure(es.filter(|e: WordReprEntry| id_matches(tg, host.lookup(e.carrier)))) }
 
 fn repr_hit(host: ReprResolver, es: List<WordReprEntry>, th: Nat) → Tac<Option<ReprHit>> { registered_hit(es, th, repr_carried(host), repr_hit_in(host)) }
 
@@ -88,7 +88,7 @@ fn term_repr(host: ReprResolver, es: List<WordReprEntry>, h: Nat) → Tac<Option
 
 fn packed_hit_in(host: ReprResolver, es: List<PackedReprEntry>, hw: Nat) → Tac<Option<PackedHit>> { registered_hit_in<PackedReprEntry, PackedHit>(host, es, hw, λ e => e.repr, λ e g ty => PackedHit::mk(e, g, ty)) }
 
-fn packed_carried(host: ReprResolver, es: List<PackedReprEntry>, tg: Nat) → Tac<List<PackedReprEntry>> { Pure(filter(es, |e: PackedReprEntry| id_matches(tg, host.lookup(e.carrier)))) }
+fn packed_carried(host: ReprResolver, es: List<PackedReprEntry>, tg: Nat) → Tac<List<PackedReprEntry>> { Pure(es.filter(|e: PackedReprEntry| id_matches(tg, host.lookup(e.carrier)))) }
 
 fn packed_hit(host: ReprResolver, es: List<PackedReprEntry>, th: Nat) → Tac<Option<PackedHit>> { registered_hit(es, th, packed_carried(host), packed_hit_in(host)) }
 

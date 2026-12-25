@@ -59,7 +59,7 @@ namespace Linux {
         }
     }
 
-    theorem in_buffer_length(bytes: List<BitVec(8)>, n: Nat): len(in_buffer(bytes, n)) = n {
+    theorem in_buffer_length(bytes: List<BitVec(8)>, n: Nat): in_buffer(bytes, n).len() = n {
         match n generalizing (bytes) {
             Zero => Refl(),
             Succ(_) with (rest) => match bytes {
@@ -70,9 +70,9 @@ namespace Linux {
     }
 
     // A page where Linux put up to `most` bytes, from `at_` on. The rest of it is as it was.
-    fn in_part(page: List<BitVec(8)>, at_, most: Nat, bytes: List<BitVec(8)>) → List<BitVec(8)> { put_window(page, at_, in_buffer(bytes, most)) }
+    fn in_part(page: List<BitVec(8)>, at_, most: Nat, bytes: List<BitVec(8)>) → List<BitVec(8)> { page.put_window(at_, in_buffer(bytes, most)) }
 
-    theorem in_part_length(page: List<BitVec(8)>, at_, most: Nat, bytes: List<BitVec(8)>, fits: at_ + most <= len(page)): len(in_part(page, at_, most, bytes)) = len(page) {
+    theorem in_part_length(page: List<BitVec(8)>, at_, most: Nat, bytes: List<BitVec(8)>, fits: at_ + most <= page.len()): in_part(page, at_, most, bytes).len() = page.len() {
         len_put_window(page, at_, _, {
             rw(in_buffer_length(bytes, most));
             by omega

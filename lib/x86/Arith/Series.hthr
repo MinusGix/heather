@@ -14,6 +14,7 @@ import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Init::Basic::{ List::foldr };
 
 namespace Series {
     // The number one, in fixed point.
@@ -169,7 +170,7 @@ namespace Series {
                     {
                         let quarter = ((4 * a * shift) - Bool::toNat(Ieee::away(s, mode))) / (b * place);
                         {
-                            let n = (2 * toNat(OfNat(quarter) + step)) + 1;
+                            let n = (2 * Int::toNat(OfNat(quarter) + step)) + 1;
                             {
                                 let x = 8 * a * shift;
                                 {

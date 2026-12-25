@@ -38,7 +38,7 @@ struct Good<S>(H: Heap<S>, s0, heap: S, block: Nat, q, count: u64) {
     size: q.toNat() = power(level),
     some: 0 < q.toNat(),
     fits: Fits(q),
-    long: len(words) = (21 * q).toNat(),
+    long: words.len() = (21 * q).toNat(),
     holds: ∀ r: Rows(7 * q), r.words = words → Holds(7 * q, 4 * q, (3 * q).toNat(), r, map),
     counted: count.toNat() = map.size(),
     heard: Heard(H, s0, grown(level), heap)
@@ -60,9 +60,9 @@ theorem Option::is_there<A>({ o: Option<A> }, { x: A }, is: o = Some(x)): Bool::
 theorem Option::get_is<A>(o: Option<A>, h: Bool::IsTrue(o.is_some()), { x: A }, is: o = Some(x)): Option::get(o, h) = x { Option::some_inj(_, _, Eq::trans(Option::some_get(o, h), is)) }
 
 // The slots in a block that has `words`.
-fn block_rows<S>(H: Heap<S>, heap: S, b: Nat, { q: u64 }, { words: List<u64> }, here: H.block(heap, b) = Some(words), long: len(words) = (21 * q).toNat(), fits: Fits(q)) → Rows(7 * q) { Rows::mk(Option::get(H.block(heap, b), Option::is_there(here)), cong(len, _, _, Option::get_is(_, _, here)).trans(long.trans(fits.slots().right)), fits.slots().left) }
+fn block_rows<S>(H: Heap<S>, heap: S, b: Nat, { q: u64 }, { words: List<u64> }, here: H.block(heap, b) = Some(words), long: words.len() = (21 * q).toNat(), fits: Fits(q)) → Rows(7 * q) { Rows::mk(Option::get(H.block(heap, b), Option::is_there(here)), cong(List::len, _, _, Option::get_is(_, _, here)).trans(long.trans(fits.slots().right)), fits.slots().left) }
 
-theorem rows_are<S>(H: Heap<S>, heap: S, b: Nat, { q: u64 }, { words: List<u64> }, here: H.block(heap, b) = Some(words), long: len(words) = (21 * q).toNat(), fits: Fits(q)): (block_rows(H, heap, b, here, long, fits)).words = words { Option::get_is(_, _, here) }
+theorem rows_are<S>(H: Heap<S>, heap: S, b: Nat, { q: u64 }, { words: List<u64> }, here: H.block(heap, b) = Some(words), long: words.len() = (21 * q).toNat(), fits: Fits(q)): (block_rows(H, heap, b, here, long, fits)).words = words { Option::get_is(_, _, here) }
 
 namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     // What the table means.
@@ -73,7 +73,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     theorem holds(s: Store(H, s0)): Holds(7 * s.q, 4 * s.q, (3 * s.q).toNat(), s.rows(), s.map()) { s.good.holds(s.rows(), rows_are(H, s.heap, s.block, s.good.here, s.good.long, s.good.fits)) }
 
     // # After a change of the slots
-    theorem as_long(s: Store(H, s0), r: Rows(7 * s.q)): len(r.words) = len(s.good.words) { r.long.trans(s.good.long.trans(s.good.fits.slots().right).symm) }
+    theorem as_long(s: Store(H, s0), r: Rows(7 * s.q)): r.words.len() = s.good.words.len() { r.long.trans(s.good.long.trans(s.good.fits.slots().right).symm) }
 
     fn stays_good(s: Store(H, s0), r: Rows(7 * s.q), count: u64, map: FinMap<u64, u64>, holds: Holds(7 * s.q, 4 * s.q, (3 * s.q).toNat(), r, map), counted: count.toNat() = map.size()) → Good(H, s0, H.store(s.heap, s.block, r.words), s.block, s.q, count) {
         Good {

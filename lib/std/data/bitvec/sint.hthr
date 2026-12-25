@@ -167,7 +167,7 @@ namespace SInt {
 }
 
 namespace SInt {
-    theorem rem_natAbs_lt(k: Nat, a, d: SInt(Succ(k)), nz: ¬(d == zero())): natAbs(toInt(rem(a, d))) < natAbs(toInt(d)) { BitVec::srem_natAbs_lt(k, a.bits, d.bits, bits_ne_zero(Succ(k), d, nz)) }
+    theorem rem_natAbs_lt(k: Nat, a, d: SInt(Succ(k)), nz: ¬(d == zero())): toInt(rem(a, d)).natAbs() < toInt(d).natAbs() { BitVec::srem_natAbs_lt(k, a.bits, d.bits, bits_ne_zero(Succ(k), d, nz)) }
 }
 
 namespace SInt {

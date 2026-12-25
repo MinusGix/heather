@@ -393,7 +393,7 @@ impl Elab<'_, '_> {
     }
 
     /// A proof of `claim` from one with bars, if `claim` has a test.
-    fn recover(&mut self, x: E, claim: E, d: usize) -> Result<Option<(E, E)>> {
+    pub(super) fn recover(&mut self, x: E, claim: E, d: usize) -> Result<Option<(E, E)>> {
         let claim = self.a.zonk(claim)?;
         let ty = self.a.put(Squash(claim))?;
         if self.a.unsolved(claim)? != 0 || !self.is_claim(claim, d)? || self.module.library(BOOL, "Squash::recover").is_none() { return Ok(None) }

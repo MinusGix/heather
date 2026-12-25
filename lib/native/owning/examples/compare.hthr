@@ -137,7 +137,7 @@ namespace Places {
         // is done.
         fn agree_call(k: Nat, os: List<Op>, c: Call, how: Nat → Way, steady: Nat → Bool, start: Rows(), body, more: List<Op>) → Bool {
             let m = count(c);
-            let width = list_len(os) + list_len(more) + len(c.back);
+            let width = list_len(os) + list_len(more) + c.back.len();
             let inside_ = both_after(m, start.size + list_len(body), body)(start, make(m, start.size + list_len(body), facts(m, start), Turn::mk(|x| from_arg(number(m, x), false, |i| is_mine(row_at(start, i))), |_, _| true, |j| takes_turn(how(j)))));
             let two = both_tables(k, width, os);
             let f = read(k, two.snd);

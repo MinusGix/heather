@@ -19,9 +19,9 @@ import std::finite::compare;
 
 // One edit: put an item in, take one out, or change one.
 inductive Edit<A>(xs, ys: List<A>) {
-    Insert(front, back: List<A>, y: A, before: xs = append(front, back), after: ys = append(front, Cons(y, back))),
-    Remove(front, back: List<A>, x: A, before: xs = append(front, Cons(x, back)), after: ys = append(front, back)),
-    Change(front, back: List<A>, x, y: A, before: xs = append(front, Cons(x, back)), after: ys = append(front, Cons(y, back)))
+    Insert(front, back: List<A>, y: A, before: xs = front ++ back, after: ys = front ++ Cons(y, back)),
+    Remove(front, back: List<A>, x: A, before: xs = front ++ Cons(x, back), after: ys = front ++ back),
+    Change(front, back: List<A>, x, y: A, before: xs = front ++ Cons(x, back), after: ys = front ++ Cons(y, back))
 }
 
 // `n` edits lead from `xs` to `ys`.
@@ -93,7 +93,7 @@ namespace Edits<A> {
     }
 
     // All of a list can be written, item by item.
-    theorem write(ys: List<A>): Edits(len(ys), Nil, ys) {
+    theorem write(ys: List<A>): Edits(ys.len(), Nil, ys) {
         match ys {
             Nil => Refl(),
             Cons(y, t) with (ih) => ⟨[y], Insert(Nil, Nil, y, Refl(), Refl()), after(y, ih)⟩,
@@ -103,27 +103,27 @@ namespace Edits<A> {
 
 namespace Edits<A> {
     // Read from the back, it is one edit too.
-    theorem edit_rev({ xs, ys: List<A> }, edit: Edit(xs, ys)): Edit(rev(xs), rev(ys)) {
-        have turned: ∀ front, back: List<A>, ∀ z: A, rev(append(front, Cons(z, back))) = append(rev(back), Cons(z, rev(front))) := λ front back z => {
+    theorem edit_rev({ xs, ys: List<A> }, edit: Edit(xs, ys)): Edit(xs.rev(), ys.rev()) {
+        have turned: ∀ front, back: List<A>, ∀ z: A, (front ++ Cons(z, back)).rev() = back.rev() ++ Cons(z, front.rev()) := λ front back z => {
             rw(rev_append(front, Cons(z, back)));
-            append_assoc(rev(back), [z], rev(front))
+            append_assoc(back.rev(), [z], front.rev())
         };
         match edit {
-            Insert(front, back, y, before, after) => Insert(rev(back), rev(front), y, by rw(before, rev_append(front, back)), by rw(after, turned(front, back, y))),
-            Remove(front, back, x, before, after) => Remove(rev(back), rev(front), x, by rw(before, turned(front, back, x)), by rw(after, rev_append(front, back))),
-            Change(front, back, x, y, before, after) => Change(rev(back), rev(front), x, y, by rw(before, turned(front, back, x)), by rw(after, turned(front, back, y))),
+            Insert(front, back, y, before, after) => Insert(back.rev(), front.rev(), y, by rw(before, rev_append(front, back)), by rw(after, turned(front, back, y))),
+            Remove(front, back, x, before, after) => Remove(back.rev(), front.rev(), x, by rw(before, turned(front, back, x)), by rw(after, rev_append(front, back))),
+            Change(front, back, x, y, before, after) => Change(back.rev(), front.rev(), x, y, by rw(before, turned(front, back, x)), by rw(after, turned(front, back, y))),
         }
     }
 
-    theorem reversed({ n: ℕ }, { xs, ys: List<A> }, way: Edits(n, xs, ys)): Edits(n, rev(xs), rev(ys)) {
+    theorem reversed({ n: ℕ }, { xs, ys: List<A> }, way: Edits(n, xs, ys)): Edits(n, xs.rev(), ys.rev()) {
         match n generalizing (xs) {
             Zero => {
                 have same: xs = ys := way;
-                cong(rev, _, _, same)
+                cong(List::rev, _, _, same)
             },
             Succ(k) with (ih) => {
                 let ⟨mid, edit, rest⟩ := way;
-                ⟨rev(mid), edit_rev(edit), ih(_, rest)⟩
+                ⟨mid.rev(), edit_rev(edit), ih(_, rest)⟩
             },
         }
     }
@@ -137,15 +137,15 @@ namespace List<A: Compare> {
     // before it, or the first items of both stand for each other.
     fn distance(self: List<A>, ys: List<A>) → ℕ {
         match self generalizing (ys) {
-            Nil => len(ys),
+            Nil => ys.len(),
             Cons(x, xs) with (after_x) => match ys {
-                Nil => len(xs) + 1,
+                Nil => xs.len() + 1,
                 Cons(y, ys) with (after_y) => min(min(after_x(Cons(y, ys)), after_y) + 1, after_x(ys) + price(x, y)),
             },
         }
     }
 
-    theorem distance_nil(xs: List<A>): xs.distance(Nil) = len(xs) {
+    theorem distance_nil(xs: List<A>): xs.distance(Nil) = xs.len() {
         match xs {
             Nil => Refl(),
             Cons(_, _) => by omega
@@ -212,22 +212,22 @@ namespace List<A: Compare> {
     }
 
     // The same after any beginning.
-    theorem distance_after(front, xs, ys: List<A>, near: ∀ zs: List<A>, xs.distance(zs) <= ys.distance(zs) + 1, zs: List<A>): append(front, xs).distance(zs) <= append(front, ys).distance(zs) + 1 {
+    theorem distance_after(front, xs, ys: List<A>, near: ∀ zs: List<A>, xs.distance(zs) <= ys.distance(zs) + 1, zs: List<A>): (front ++ xs).distance(zs) <= (front ++ ys).distance(zs) + 1 {
         match front generalizing (zs) {
             Nil => near(zs),
             Cons(f, more) with (ih) => match zs {
                 Nil => {
                     let one := ih(Nil);
-                    rw(distance_nil(append(more, xs)), distance_nil(append(more, ys))) in one;
+                    rw(distance_nil(more ++ xs), distance_nil(more ++ ys)) in one;
                     by omega
                 },
                 Cons(z, t) with (last) => {
-                    let from_x := distance_cons(f, append(more, xs), z, t);
-                    let from_y := distance_cons(f, append(more, ys), z, t);
+                    let from_x := distance_cons(f, more ++ xs, z, t);
+                    let from_y := distance_cons(f, more ++ ys, z, t);
                     let whole := ih(Cons(z, t));
                     let rest := ih(t);
-                    have later: [f, ..append(more, xs)].distance(t) <= [f, ..append(more, ys)].distance(t) + 1 := last;
-                    have here: [f, ..append(more, xs)].distance([z, ..t]) <= [f, ..append(more, ys)].distance([z, ..t]) + 1 := by omega;
+                    have later: [f, ..(more ++ xs)].distance(t) <= [f, ..(more ++ ys)].distance(t) + 1 := last;
+                    have here: [f, ..(more ++ xs)].distance([z, ..t]) <= [f, ..(more ++ ys)].distance([z, ..t]) + 1 := by omega;
                     here
                 },
             },
@@ -320,15 +320,15 @@ namespace List<A: Compare> {
 
     theorem distance_triangle(xs, ys, zs: List<A>): xs.distance(zs) <= xs.distance(ys) + ys.distance(zs) { distance_least(_, xs, zs, Edits::trans(distance_way(xs, ys), distance_way(ys, zs))) }
 
-    theorem distance_rev(xs, ys: List<A>): rev(xs).distance(rev(ys)) = xs.distance(ys) {
+    theorem distance_rev(xs, ys: List<A>): xs.rev().distance(ys.rev()) = xs.distance(ys) {
         let there := distance_least(_, _, _, Edits::reversed(distance_way(xs, ys)));
-        let turned := distance_least(_, _, _, Edits::reversed(distance_way(rev(xs), rev(ys))));
+        let turned := distance_least(_, _, _, Edits::reversed(distance_way(xs.rev(), ys.rev())));
         rw(rev_involutive(xs), rev_involutive(ys)) in turned;
         by omega
     }
 
     // Never more than the longer one.
-    theorem distance_bound(xs, ys: List<A>): xs.distance(ys) <= max(len(xs), len(ys)) {
+    theorem distance_bound(xs, ys: List<A>): xs.distance(ys) <= max(xs.len(), ys.len()) {
         match xs generalizing (ys) {
             Nil => by omega,
             Cons(x, s) with (ih) => match ys {
@@ -346,9 +346,9 @@ namespace List<A: Compare> {
     // # From the other end
     // A table is filled from the front, so its entries are the distances of
     // the beginnings.
-    theorem distance_end(xs: List<A>, x: A, ys: List<A>, y: A): append(xs, [x]).distance(append(ys, [y])) = min(min(xs.distance(append(ys, [y])), append(xs, [x]).distance(ys)) + 1, xs.distance(ys) + price(x, y)) {
-        have turn: ∀ zs: List<A>, ∀ z: A, rev(append(zs, [z])) = Cons(z, rev(zs)) := λ zs z => rev_append(zs, [z]);
-        rw(-distance_rev(append(xs, [x]), append(ys, [y])), -distance_rev(xs, append(ys, [y])), -distance_rev(append(xs, [x]), ys), -distance_rev(xs, ys), turn(xs, x), turn(ys, y));
-        distance_cons(x, rev(xs), y, rev(ys))
+    theorem distance_end(xs: List<A>, x: A, ys: List<A>, y: A): (xs ++ [x]).distance(ys ++ [y]) = min(min(xs.distance(ys ++ [y]), (xs ++ [x]).distance(ys)) + 1, xs.distance(ys) + price(x, y)) {
+        have turn: ∀ zs: List<A>, ∀ z: A, (zs ++ [z]).rev() = Cons(z, zs.rev()) := λ zs z => rev_append(zs, [z]);
+        rw(-distance_rev(xs ++ [x], ys ++ [y]), -distance_rev(xs, ys ++ [y]), -distance_rev(xs ++ [x], ys), -distance_rev(xs, ys), turn(xs, x), turn(ys, y));
+        distance_cons(x, xs.rev(), y, ys.rev())
     }
 }

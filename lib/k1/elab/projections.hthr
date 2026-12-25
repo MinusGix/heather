@@ -4,7 +4,7 @@ import self::terms;
 // A qualified name alone is insufficient: require an actual projection
 // of that family's builder, then reuse the receiver's parameter spine.
 fn project_field(env: ElabEnv, base: Nat, args: Ctx, receiver: Expr, field: List<Nat>) → Option<Expr> {
-    match nth(env.names, subtract(env.next, Succ(base))) {
+    match env.names.get(subtract(env.next, Succ(base))) {
         None => None,
         Some(owner) => match name_index(env.names, qualify_name(owner, field)) {
             None => None,

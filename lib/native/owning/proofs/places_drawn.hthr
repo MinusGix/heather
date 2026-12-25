@@ -189,21 +189,21 @@ namespace Native {
             theorem silent({ L: Places::Language(Places::State) }, { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), v: Value, x: Next(g, h, size, v), i: Is, now: Now, right: Right(i, v, h, s.regs(size)), owned: Owned(now, h, s.tree)): Follows(L, a, size, h, s, Step::mk(Nil, i, now)) { Follows::mk(s, Refl(), shown_next(sh, v, x, now, i, s, |_, _| Refl(), right, owned), |_, _| Refl()) }
 
             // The places that are lent.
-            fn places_of(ways: List<How>) → Vals(map(ways, how_ty)) → List<Place()> {
+            fn places_of(ways: List<How>) → Vals(ways.map(how_ty)) → List<Place()> {
                 match ways {
                     Nil => |_| Nil,
                     Cons(w, _) with (ih) => |vs| Cons(at_ref(is_look(w))(vs.fst), ih(vs.snd))
                 }
             }
 
-            theorem loans_are(ways: List<How>): (vs: Vals(map(ways, how_ty))) → loans(ways)(vs) == loans_of(places_of(ways)(vs))(ways) {
+            theorem loans_are(ways: List<How>): (vs: Vals(ways.map(how_ty))) → loans(ways)(vs) == loans_of(places_of(ways)(vs))(ways) {
                 match ways {
                     Nil => |_| Refl(),
                     Cons(w, _) with (ih) => |vs| Places::mapped(|ps: List<Loan>| Cons(Loan::mk(stays(w), at_ref(is_look(w))(vs.fst)), ps), ih(vs.snd))
                 }
             }
 
-            theorem places_there(g: Values(), ways: List<How>): (ns: List<Nat>) → (vs: Vals(map(ways, how_ty))) → Args(g, map(ways, how_ty))(ns, vs) → Places_at(g, ns)(places_of(ways)(vs)) {
+            theorem places_there(g: Values(), ways: List<How>): (ns: List<Nat>) → (vs: Vals(ways.map(how_ty))) → Args(g, ways.map(how_ty))(ns, vs) → Places_at(g, ns)(places_of(ways)(vs)) {
                 match ways {
                     Nil => |ns, _, e| Places::along(|ns: List<Nat>| Places_at(g, ns)(Nil), Eq::symm(e), Refl()),
                     Cons(w, _) with (ih) => |ns, vs| match ns {
@@ -214,7 +214,7 @@ namespace Native {
             }
 
             // The ways don't matter for the names.
-            theorem same_out(ps: List<Place()>, ways: List<How>, j: Nat): at_lent(nth(loans_of(ps)(ways), j)) == at_lent(nth(loans_of(ps)(Nil), j)) {
+            theorem same_out(ps: List<Place()>, ways: List<How>, j: Nat): at_lent(loans_of(ps)(ways).get(j)) == at_lent(loans_of(ps)(Nil).get(j)) {
                 match ps generalizing (ways, j) {
                     Nil => Refl(),
                     Cons(_, _) with (ih) => match j {

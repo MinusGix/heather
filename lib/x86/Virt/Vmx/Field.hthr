@@ -24,6 +24,7 @@ import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Virt::ControlMemory;
 import x86::Virt::Vmx::Format;
+import x86::Std::List::{ List::filter };
 
 namespace VmxRoot {
     fn hold(x: VmxRoot, address: PAddr, v: Vmcs) → VmxRoot { x with { active = Cons((address, v), List::filter(|y| bne(y.fst, address), x.active)) } }

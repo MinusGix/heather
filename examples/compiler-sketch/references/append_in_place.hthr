@@ -61,7 +61,7 @@ namespace Places {
 
         theorem too_deep(a, b: Nat, h: a + Succ(b) == b): Empty { by omega }
 
-        theorem not_under_child(p: Path(), h: Under(p, Cons(1, p))): Empty { too_deep(len(h.witness), len(p), chain(flip(len_append(h.witness, Cons(1, p))), mapped(|p: Path()| len(p), h.proof))) }
+        theorem not_under_child(p: Path(), h: Under(p, Cons(1, p))): Empty { too_deep(h.witness.len(), p.len(), chain(flip(len_append(h.witness, Cons(1, p))), mapped(|p: Path()| p.len(), h.proof))) }
 
         // What the insertion does to a tree: a new node at `q`, and the rest as it was.
         struct Grew(t, u: Tree(), q: Path(), x: Nat) {
@@ -71,7 +71,7 @@ namespace Places {
             others: (c: Path()) → (Under(c, q) → Empty) → u(c) == t(c)
         }
 
-        theorem list_grew(t, u: Tree(), x: Nat, xs: List<Nat>): (p: Path()) → IsList(t, xs)(p) → Grew(t, u, end_of(xs)(p), x) → IsList(u, append(xs, [x]))(p) {
+        theorem list_grew(t, u: Tree(), x: Nat, xs: List<Nat>): (p: Path()) → IsList(t, xs)(p) → Grew(t, u, end_of(xs)(p), x) → IsList(u, xs ++ [x])(p) {
             match xs {
                 Nil => |p, _, g| (g.node, (g.first, g.rest)),
                 Cons(y, xs) with (ih) => |p, h, g| {
@@ -208,7 +208,7 @@ namespace Places {
         struct Appended(s: State, x: Nat, xs: List<Nat>) {
             end: State,
             run: Runs(Meaning(G(), 1), append_code())(s)(None)(end),
-            list: IsList(end.tree, append(xs, [x]))([0])
+            list: IsList(end.tree, xs ++ [x])([0])
         }
 
         theorem end_empty(t: Tree(), xs: List<Nat>): (p: Path()) → IsList(t, xs)(p) → t(end_of(xs)(p)) == Cell::num(0) {
@@ -248,7 +248,7 @@ namespace Places {
         struct Machine_appends(s: State, m: Machine, at_: Path() → Adr, x: Nat, xs: List<Nat>) {
             end: Machine,
             run: Routine_acts(Machinery(G(), 1), G()(2))(m)(end),
-            list: Chain(end.mem, append(xs, [x]))(m.roots(0)),
+            list: Chain(end.mem, xs ++ [x])(m.roots(0)),
             others: (a: Adr) → m.mem.used(a.block) == true → Foreign(|_| false, s.tree, at_, a) → end.mem.at(a) == m.mem.at(a)
         }
 
@@ -276,7 +276,7 @@ namespace Places {
             let a = appends(first, x, xs, x_, list_same(s.tree, first.tree, |c, _, there| (was(0, 0, l, c, there)).holds, xs, [0], at_first(), h), |c| bare_own(is_own_cell(1, 0, c), _, bare(c)));
             let r = references_right(table_of(library()), library_passes, 1, 2)(s, m, at_, w, owned, _, ⟨a.end, (a.run, Refl())⟩);
             let there = list_there(s.tree, xs, [0], h);
-            Machine_appends::mk(r.machine, r.acts, along(|a: Adr| Chain(r.machine.mem, append(xs, [x]))(a), chain((r.kept.cells(0, Nil, there, w.lies.top)).same_, flip(w.roots(0, there))), list_lies(r.world.lies, append(xs, [x]), [0], list_same(a.end.tree, _, |c, in_, _| (caller_in(a.end.tree, c, in_)).holds, _, [0], at_first(), a.list))), |a, was, foreign| (r.kept.others(a, was, foreign)).fst.snd)
+            Machine_appends::mk(r.machine, r.acts, along(|a: Adr| Chain(r.machine.mem, xs ++ [x])(a), chain((r.kept.cells(0, Nil, there, w.lies.top)).same_, flip(w.roots(0, there))), list_lies(r.world.lies, xs ++ [x], [0], list_same(a.end.tree, _, |c, in_, _| (caller_in(a.end.tree, c, in_)).holds, _, [0], at_first(), a.list))), |a, was, foreign| (r.kept.others(a, was, foreign)).fst.snd)
         }
     }
 }

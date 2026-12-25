@@ -23,7 +23,7 @@ namespace Native {
                 }
             }
 
-            theorem not_named(parts: List<Part>, fs: List<Native::Routine>, f: Native::Routine): none_named(parts, fs) = true → ∀ i: ℕ, nth(fs, i) = Some(f) → program_of(parts)(f) = None {
+            theorem not_named(parts: List<Part>, fs: List<Native::Routine>, f: Native::Routine): none_named(parts, fs) = true → ∀ i: ℕ, fs.get(i) = Some(f) → program_of(parts)(f) = None {
                 match fs {
                     Nil => λ _ _ no => Option::none_ne_some(_, no, _),
                     Cons(g, _) with (rest) => λ all i => {
@@ -38,7 +38,7 @@ namespace Native {
 
             // What is known of a program that has them.
             struct Has_growing(parts: List<Part>) {
-                all: ∀ x: Part, ∀ i: ℕ, nth(growing_parts, i) = Some(x) → program_of(parts)(x.f) = Some(x.code),
+                all: ∀ x: Part, ∀ i: ℕ, growing_parts.get(i) = Some(x) → program_of(parts)(x.f) = Some(x.code),
                 doors: none_named(parts, entered) = true
             }
 

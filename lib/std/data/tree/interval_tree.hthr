@@ -70,7 +70,7 @@ namespace Tree<V: Type> {
         match t {
             leaf => Nil,
             node(_, past, _, i, v, _) with (left, right) => if past <= q.lo { Nil } else {
-                if q.hi < i.lo { left } else { append(left, if i.overlaps(q) { [(i, v), ..right] } else { right }) }
+                if q.hi < i.lo { left } else { left ++ (if i.overlaps(q) { [(i, v), ..right] } else { right }) }
             }
         }
     }
@@ -154,7 +154,7 @@ theorem InOrder::start_after<V>({ ys: List<Pair<Interval, V>> }, { i: Interval }
 
 namespace Tree<V: Type> {
     // The search gives exactly the entries that overlap `q`, and in their order.
-    theorem overlapping_eq(t: Tree<Interval, V, ℕ>, q: Interval): Balanced(t) → InOrder(t.entries()) → t.overlapping(q) = filter(t.entries(), λ e => e.fst.overlaps(q)) {
+    theorem overlapping_eq(t: Tree<Interval, V, ℕ>, q: Interval): Balanced(t) → InOrder(t.entries()) → t.overlapping(q) = t.entries().filter(λ e => e.fst.overlaps(q)) {
         match t {
             leaf => λ _ _ => Refl(),
             node(n, past, l, i, v, r) with (left, right) => λ h sorted => {
@@ -170,9 +170,9 @@ namespace Tree<V: Type> {
                     }));
                     by ground(overlapping, early)
                 } else {
-                    have parts: filter(t.entries(), λ e => e.fst.overlaps(q)) = append(filter(l.entries(), λ e => e.fst.overlaps(q)), filter([(i, v), ..r.entries()], λ e => e.fst.overlaps(q))) := filter_append(l.entries(), [(i, v), ..r.entries()], _);
+                    have parts: t.entries().filter(λ e => e.fst.overlaps(q)) = l.entries().filter(λ e => e.fst.overlaps(q)) ++ [(i, v), ..r.entries()].filter(λ e => e.fst.overlaps(q)) := filter_append(l.entries(), [(i, v), ..r.entries()], _);
                     if late: q.hi < i.lo {
-                        have none: filter([(i, v), ..r.entries()], λ e => e.fst.overlaps(q)) = Nil := filter_none(_, _, λ e m => match m {
+                        have none: [(i, v), ..r.entries()].filter(λ e => e.fst.overlaps(q)) = Nil := filter_none(_, _, λ e m => match m {
                             Inl(same) => {
                                 rw(same);
                                 Interval::apart_after(late)
@@ -186,7 +186,7 @@ namespace Tree<V: Type> {
                         by ground(overlapping, early, late, append_nil(l.overlapping(q)))
                     } else {
                         rw(parts, -left);
-                        by ground(overlapping, early, late, right, filter)
+                        by ground(overlapping, early, late, right, List::filter)
                     }
                 }
             }
@@ -269,7 +269,7 @@ namespace SummaryMap<V: Type> {
 
     theorem is_balanced(m: SummaryMap<Interval, V, ℕ>): Tree::Balanced(m.tree) { Squash::recover_with(m.balanced, Tree::balanced_or_not(m.tree, eq_dec)) }
 
-    theorem overlapping_entries(m: SummaryMap<Interval, V, ℕ>, q: Interval): m.overlapping(q) = filter(m.entries(), λ e => e.fst.overlaps(q)) {
+    theorem overlapping_entries(m: SummaryMap<Interval, V, ℕ>, q: Interval): m.overlapping(q) = m.entries().filter(λ e => e.fst.overlaps(q)) {
         Tree::overlapping_eq(m.tree, q, is_balanced(m), m.in_order())
     }
 

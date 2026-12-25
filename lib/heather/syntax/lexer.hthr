@@ -43,15 +43,15 @@ fn Kind::then_in(kind: Kind, values: Values()) → Values() {
 // begins here, `c` is a piece by itself.
 fn first_piece(values: Values(), c: Char, rest: List<Char>) → (kind: Kind, len: ℕ) {
     let begun := Rules::after(Kind::table(values.may_end()), c.stands_for());
-    (Rules::longest(map(rest, Char::stands_for))(begun)).unwrap_or((Other, 0))
+    (Rules::longest(rest.map(Char::stands_for))(begun)).unwrap_or((Other, 0))
 }
 
-fn pieces(text: List<Char>, values: Values()) → List<Piece> decreases len(text) {
+fn pieces(text: List<Char>, values: Values()) → List<Piece> decreases text.len() {
     match text {
         [] => [],
         [c, ..rest] => {
             let (kind, more) := first_piece(values, c, rest);
-            [Piece { kind: kind, text: [c, ..take(rest, more)] }, ..pieces(drop(rest, more), kind.then_in(values))]
+            [Piece { kind: kind, text: [c, ..rest.take(more)] }, ..pieces(rest.drop(more), kind.then_in(values))]
         },
     }
 }
@@ -78,7 +78,7 @@ fn placed(at: ℕ, pieces: List<Piece>) → List<Token> {
     match pieces {
         [] => [],
         [piece, ..rest] => {
-            let end := at + len(Utf8::encode_chars(piece.text));
+            let end := at + Utf8::encode_chars(piece.text).len();
             if piece.kind.is_blank() { placed(end, rest) } else { [Token { kind: piece.kind, start: at, end }, ..placed(end, rest)] }
         },
     }
@@ -88,7 +88,7 @@ fn tokens(text: String) → List<Token> { placed(0, pieces(text.chars, [])) }
 
 // # Examples
 // The kinds and the texts of the tokens.
-fn read(text: String) → List<Kind × String> { map(filter(pieces(text.chars, []), λ piece => ! piece.kind.is_blank()), λ piece => (piece.kind, String { chars: piece.text })) }
+fn read(text: String) → List<Kind × String> { pieces(text.chars, []).filter(λ piece => ! piece.kind.is_blank()).map(λ piece => (piece.kind, String { chars: piece.text })) }
 
 namespace read {
     theorem places: tokens("let é := 1; // one") = [

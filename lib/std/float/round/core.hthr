@@ -53,13 +53,13 @@ fn fBelow(F: Format, x: Rat, f: Finite(F)) → Sort { And::<rLe(fval(F, f), x), 
 
 fn fAbove(F: Format, x: Rat, f: Finite(F)) → Sort { And::<rLe(x, fval(F, f)), Pi(|g: Finite(F)| rLe(x, fval(F, g)) → fLe(F, f, g))> }
 
-fn fdist(F: Format, f: Finite(F), x: Rat) → Rat { rabs(rsub(fval(F, f), x)) }
+fn fdist(F: Format, f: Finite(F), x: Rat) → Rat { rsub(fval(F, f), x).abs() }
 
 fn fNearest(F: Format, x: Rat, f: Finite(F)) → Sort { Pi(|g: Finite(F)| rLe(fdist(F, f, x), fdist(F, g, x))) }
 
 fn fNearestEven(F: Format, x: Rat, f: Finite(F)) → Sort { And::<fNearest(F, x, f), Pi(|g: Finite(F)| fNearest(F, x, g) → Or::<fSame(F, g, f), fEven(F, f)>)> }
 
-fn fNearestAway(F: Format, x: Rat, f: Finite(F)) → Sort { And::<fNearest(F, x, f), Pi(|g: Finite(F)| fNearest(F, x, g) → rLe(rabs(fval(F, g)), rabs(fval(F, f))))> }
+fn fNearestAway(F: Format, x: Rat, f: Finite(F)) → Sort { And::<fNearest(F, x, f), Pi(|g: Finite(F)| fNearest(F, x, g) → rLe(fval(F, g).abs(), fval(F, f).abs()))> }
 
 fn Exceeds(F: Format, x: Rat) → Sort { Pi(|g: Finite(F)| rLt(fval(F, g), x)) }
 
@@ -71,7 +71,7 @@ fn ovf(F: Format) → Rat { fgrid(F, OfNat(ovf_h(F))) }
 
 fn TieStays(F: Format, even: Bool) → Sort { And::<Truth(even), MaxEven(F)> }
 
-fn fFits(F: Format, even: Bool, x: Rat) → Sort { Truth(has_inf(F.specials)) → Or::<rLt(rabs(x), ovf(F)), And::<TieStays(F, even), rSame(rabs(x), ovf(F))>> }
+fn fFits(F: Format, even: Bool, x: Rat) → Sort { Truth(has_inf(F.specials)) → Or::<rLt(x.abs(), ovf(F)), And::<TieStays(F, even), rSame(x.abs(), ovf(F))>> }
 
 fn Over(F: Format, even: Bool, x: Rat) → Sort { And::<rLe(ovf(F), x), TieStays(F, even) → rLt(ovf(F), x)> }
 
@@ -155,12 +155,12 @@ fn fpick(t, fuel: Nat) → Nat → Nat → Nat {
         Zero => |s, b: Nat| b,
         Succ(k) with (ih) => |s, b: Nat| match leb(Succ(s), t) {
             true => b,
-            false => ih(half(s), Succ(b))
+            false => ih(s.half(), Succ(b))
         },
     }
 }
 
-fn e_of(F: Format, h: Nat) → Nat { fpick(ftop(F), F.span, half(h), 0) }
+fn e_of(F: Format, h: Nat) → Nat { fpick(ftop(F), F.span, h.half(), 0) }
 
 fn m_of(F: Format, h: Nat) → Nat { shr(h, Succ(e_of(F, h))) }
 
@@ -253,8 +253,8 @@ fn past_cell(F: Format, mode: Mode) → Float(F) {
 }
 
 fn round_cell(F: Format, mode: Mode, b, n: Nat, st: Bool) → Float(F) {
-    match float_at(F, half(n), b) {
-        Some(d) => in_cell(F, mode, d, float_after(F, half(n), b), low_bit(n), st),
+    match float_at(F, n.half(), b) {
+        Some(d) => in_cell(F, mode, d, float_after(F, n.half(), b), low_bit(n), st),
         None => past_cell(F, mode),
     }
 }
@@ -273,15 +273,15 @@ fn scale2_lost(m, u, dn: Nat) → Bool { scale2_lost_at(m, u, dn, scale2(m, u, d
 fn fbinade_of(F: Format, m: Nat, e: Int) → Nat {
     match m {
         Zero => 0,
-        Succ(_) => pos_part(isub(isub(iadd(e, OfNat(width(m))), OfNat(fprec(F))), qmin(F)))
+        Succ(_) => isub(isub(iadd(e, OfNat(m.width())), OfNat(fprec(F))), qmin(F)).pos_part()
     }
 }
 
 fn shift_of(F: Format, m: Nat, e: Int) → Int { isub(e, iadd(isub(qmin(F), OfNat(1)), OfNat(fbinade_of(F, m, e)))) }
 
-fn count_of(F: Format, m: Nat, e: Int) → Nat { scale2(m, pos_part(shift_of(F, m, e)), neg_part(shift_of(F, m, e))) }
+fn count_of(F: Format, m: Nat, e: Int) → Nat { scale2(m, shift_of(F, m, e).pos_part(), shift_of(F, m, e).neg_part()) }
 
-fn lost_of(F: Format, m: Nat, e: Int) → Bool { scale2_lost(m, pos_part(shift_of(F, m, e)), neg_part(shift_of(F, m, e))) }
+fn lost_of(F: Format, m: Nat, e: Int) → Bool { scale2_lost(m, shift_of(F, m, e).pos_part(), shift_of(F, m, e).neg_part()) }
 
 fn round_mag(F: Format, mode: Mode, m: Nat, e: Int, sticky: Bool) → Float(F) { round_cell(F, mode, fbinade_of(F, m, e), count_of(F, m, e), Bool::or(sticky, lost_of(F, m, e))) }
 
@@ -298,21 +298,21 @@ fn round_h(F: Format, mode: Mode, h: Nat, st: Bool) → Float(F) { round_mag(F, 
 
 fn round_signed(F: Format, mode: Mode, neg: Bool, h: Nat, st: Bool) → Float(F) { round_at(F, mode, neg, h, isub(qmin(F), OfNat(1)), st) }
 
-fn dy_up(F: Format, e: Int) → Nat { pos_part(isub(e, isub(qmin(F), OfNat(1)))) }
+fn dy_up(F: Format, e: Int) → Nat { isub(e, isub(qmin(F), OfNat(1))).pos_part() }
 
-fn dy_dn(F: Format, e: Int) → Nat { neg_part(isub(e, isub(qmin(F), OfNat(1)))) }
+fn dy_dn(F: Format, e: Int) → Nat { isub(e, isub(qmin(F), OfNat(1))).neg_part() }
 
 fn dy_h(F: Format, n: Nat, e: Int) → Nat { shr(mul(n, pow(2, dy_up(F, e))), dy_dn(F, e)) }
 
 fn dy_st(F: Format, n: Nat, e: Int) → Bool { leb(Succ(mul(dy_h(F, n, e), pow(2, dy_dn(F, e)))), mul(n, pow(2, dy_up(F, e)))) }
 
-fn round_dyadic(F: Format, mode: Mode, d: Dyadic) → Float(F) { round_at(F, mode, dsign_or(d, false), natAbs(d.mant), d.exp, false) }
+fn round_dyadic(F: Format, mode: Mode, d: Dyadic) → Float(F) { round_at(F, mode, dsign_or(d, false), d.mant.natAbs(), d.exp, false) }
 
-fn rat_p(F: Format) → Nat { pow(2, pos_part(isub(qmin(F), OfNat(1)))) }
+fn rat_p(F: Format) → Nat { pow(2, isub(qmin(F), OfNat(1)).pos_part()) }
 
-fn rat_q(F: Format) → Nat { pow(2, neg_part(isub(qmin(F), OfNat(1)))) }
+fn rat_q(F: Format) → Nat { pow(2, isub(qmin(F), OfNat(1)).neg_part()) }
 
-fn rat_grid_div(F: Format, x: Rat) → DivMod { ldiv(mul(natAbs(x.num), rat_q(F)), mul(den(x), rat_p(F))) }
+fn rat_grid_div(F: Format, x: Rat) → DivMod { ldiv(mul(x.num.natAbs(), rat_q(F)), mul(x.den(), rat_p(F))) }
 
 fn rat_h(F: Format, x: Rat) → Nat { quot(rat_grid_div(F, x)) }
 
@@ -453,7 +453,7 @@ theorem nearest_self_same(F: Format, f, g: Finite(F), n: fNearest(F, fval(F, f),
 
 theorem nearest_even_self(F: Format, f: Finite(F)): fNearestEven(F, fval(F, f), f) = ⟨nearest_self(F, f), λ(g: Finite(F), n: fNearest(F, fval(F, f), g)) => Inl(nearest_self_same(F, f, g, n))⟩;
 
-theorem nearest_away_self(F: Format, f: Finite(F)): fNearestAway(F, fval(F, f), f) = ⟨nearest_self(F, f), λ(g: Finite(F), n: fNearest(F, fval(F, f), g)) => le_of_same(rabs(fval(F, g)), rabs(fval(F, f)), abs_respects(fval(F, g), fval(F, f), nearest_self_same(F, f, g, n)))⟩;
+theorem nearest_away_self(F: Format, f: Finite(F)): fNearestAway(F, fval(F, f), f) = ⟨nearest_self(F, f), λ(g: Finite(F), n: fNearest(F, fval(F, f), g)) => le_of_same(fval(F, g).abs(), fval(F, f).abs(), abs_respects(fval(F, g), fval(F, f), nearest_self_same(F, f, g, n)))⟩;
 
 theorem le_of_H_le(F: Format, f, g: Finite(F), h: iLe(fH(F, f), fH(F, g))): fLe(F, f, g) = le_of_same_of_le(fval(F, f), fgrid(F, fH(F, f)), fval(F, g), eft_val_grid(F, f), le_of_same_r(fgrid(F, fH(F, f)), fgrid(F, fH(F, g)), fval(F, g), eft_val_grid(F, g), fgrid_le(F, fH(F, f), fH(F, g), h)));
 
@@ -504,10 +504,10 @@ theorem lt_ovf(F: Format, f: Finite(F)): rLt(fval(F, f), ovf(F)) = lt_of_same_l(
 
 theorem ovf_pos(F: Format): Positive(ovf(F)) = lt_of_same_l(rzero(), fval(F, fzero(F, false)), ovf(F), same_sym(fval(F, fzero(F, false)), rzero(), fzero_val(F, false)), lt_ovf(F, fzero(F, false)));
 
-theorem abs_lt_ovf(F: Format, f: Finite(F)): rLt(rabs(fval(F, f)), ovf(F)) {
+theorem abs_lt_ovf(F: Format, f: Finite(F)): rLt(fval(F, f).abs(), ovf(F)) {
     match rabs_cases(fval(F, f)) {
-        Inl(c) => lt_of_same_l(rabs(fval(F, f)), fval(F, f), ovf(F), c.right, lt_ovf(F, f)),
-        Inr(c) => lt_of_same_l(rabs(fval(F, f)), fval(F, fneg(F, f)), ovf(F), same_trans(rabs(fval(F, f)), rneg(fval(F, f)), fval(F, fneg(F, f)), c.right, same_sym(fval(F, fneg(F, f)), rneg(fval(F, f)), fval_neg(F, f))), lt_ovf(F, fneg(F, f))),
+        Inl(c) => lt_of_same_l(fval(F, f).abs(), fval(F, f), ovf(F), c.right, lt_ovf(F, f)),
+        Inr(c) => lt_of_same_l(fval(F, f).abs(), fval(F, fneg(F, f)), ovf(F), same_trans(fval(F, f).abs(), rneg(fval(F, f)), fval(F, fneg(F, f)), c.right, same_sym(fval(F, fneg(F, f)), rneg(fval(F, f)), fval_neg(F, f))), lt_ovf(F, fneg(F, f))),
     }
 }
 
@@ -525,10 +525,10 @@ theorem rounds_exact(F: Format, mode: Mode, f: Finite(F)): RoundsTo(F, mode, fva
 
 // Align the exact input and two consecutive grid points at a common
 // exponent. The shift remainder determines whether both bounds are strict.
-theorem grid_align_exp(e, g: Int): iadd(isub(g, OfNat(neg_part(isub(e, g)))), OfNat(pos_part(isub(e, g)))) == e {
+theorem grid_align_exp(e, g: Int): iadd(isub(g, OfNat(isub(e, g).neg_part())), OfNat(isub(e, g).pos_part())) == e {
     let t = isub(e, g);
-    let p = OfNat(pos_part(t));
-    let n = OfNat(neg_part(t));
+    let p = OfNat(t.pos_part());
+    let n = OfNat(t.neg_part());
     dswap(g, int_neg(n), p).trans(iadd_assoc(g, p, int_neg(n)).trans(Eq::trans(under(iadd(g), pos_sub_neg(t)), iadd_comm(g, t).trans(add_neg_cancel_l(e, g)))))
 }
 
@@ -555,7 +555,7 @@ theorem dy_approx(F: Format, x: Rat, n: Nat, e: Int, value: rSame(drat(Dyadic::m
     grid_bracket(F, x, h, a, m, b, k, dalign_at(OfNat(h), k, d, g, at), same_trans(drat(Dyadic::mk(OfNat(m), k)), drat(Dyadic::mk(OfNat(n), e)), x, dalign_at(OfNat(n), k, u, e, grid_align_exp(e, g)), value), dalign_at(OfNat(Succ(h)), k, d, g, at), shr_mul_le(d, m), lt_succ_shr_mul(d, m), dy_st(F, n, e), Refl())
 }
 
-theorem dy_signed_parts(F: Format, m, e: Int): SignedApprox(F, drat(Dyadic::mk(m, e)), dsign_or(Dyadic::mk(m, e), false), dy_h(F, natAbs(m), e), dy_st(F, natAbs(m), e)) {
+theorem dy_signed_parts(F: Format, m, e: Int): SignedApprox(F, drat(Dyadic::mk(m, e)), dsign_or(Dyadic::mk(m, e), false), dy_h(F, m.natAbs(), e), dy_st(F, m.natAbs(), e)) {
     match m {
         OfNat(n) => match n {
             Zero => dy_approx(F, drat(Dyadic::mk(OfNat(0), e)), 0, e, same_refl(drat(Dyadic::mk(OfNat(0), e)))),
@@ -565,7 +565,7 @@ theorem dy_signed_parts(F: Format, m, e: Int): SignedApprox(F, drat(Dyadic::mk(m
     }
 }
 
-theorem dy_signed_approx(F: Format, d: Dyadic): SignedApprox(F, drat(d), dsign_or(d, false), dy_h(F, natAbs(d.mant), d.exp), dy_st(F, natAbs(d.mant), d.exp)) = dy_signed_parts(F, d.mant, d.exp);
+theorem dy_signed_approx(F: Format, d: Dyadic): SignedApprox(F, drat(d), dsign_or(d, false), dy_h(F, d.mant.natAbs(), d.exp), dy_st(F, d.mant.natAbs(), d.exp)) = dy_signed_parts(F, d.mant, d.exp);
 
 // Reflection in zero exchanges directed roundings and preserves both
 // nearest tie rules. Keep the input as -x so no equality of Rat records
@@ -583,7 +583,7 @@ theorem round_neg_undercuts(F: Format, x: Rat, p: Exceeds(F, rneg(x))): Undercut
 theorem round_neg_dist(F: Format, x: Rat, f: Finite(F)): rSame(fdist(F, fneg(F, f), rneg(x)), fdist(F, f, x)) {
     let a = fval(F, fneg(F, f));
     let b = fval(F, f);
-    same_trans(fdist(F, fneg(F, f), rneg(x)), rabs(rsub(rneg(b), rneg(x))), fdist(F, f, x), abs_respects(rsub(a, rneg(x)), rsub(rneg(b), rneg(x)), rsub_respects(a, rneg(b), rneg(x), rneg(x), fval_neg(F, f), same_refl(rneg(x)))), abs_neg_sub_neg(b, x))
+    same_trans(fdist(F, fneg(F, f), rneg(x)), rsub(rneg(b), rneg(x)).abs(), fdist(F, f, x), abs_respects(rsub(a, rneg(x)), rsub(rneg(b), rneg(x)), rsub_respects(a, rneg(b), rneg(x), rneg(x), fval_neg(F, f), same_refl(rneg(x)))), abs_neg_sub_neg(b, x))
 }
 
 theorem round_neg_dist_back(F: Format, x: Rat, f: Finite(F)): rSame(fdist(F, f, rneg(x)), fdist(F, fneg(F, f), x)) = eq_subst_r(|g: Finite(F)| rSame(fdist(F, g, rneg(x)), fdist(F, fneg(F, f), x)), fneg_neg(F, f), round_neg_dist(F, x, fneg(F, f)));
@@ -592,7 +592,7 @@ theorem round_neg_nearest(F: Format, x: Rat, f: Finite(F), p: fNearest(F, rneg(x
 
 theorem round_neg_rival(F: Format, x: Rat, g: Finite(F), p: fNearest(F, x, g)): fNearest(F, rneg(x), fneg(F, g)) = |f: Finite(F)| rle_respects(fdist(F, g, x), fdist(F, fneg(F, g), rneg(x)), fdist(F, fneg(F, f), x), fdist(F, f, rneg(x)), same_sym(fdist(F, fneg(F, g), rneg(x)), fdist(F, g, x), round_neg_dist(F, x, g)), same_sym(fdist(F, f, rneg(x)), fdist(F, fneg(F, f), x), round_neg_dist_back(F, x, f)), p(fneg(F, f)));
 
-theorem round_neg_abs(F: Format, f: Finite(F)): rSame(rabs(fval(F, fneg(F, f))), rabs(fval(F, f))) = same_trans(rabs(fval(F, fneg(F, f))), rabs(rneg(fval(F, f))), rabs(fval(F, f)), abs_respects(fval(F, fneg(F, f)), rneg(fval(F, f)), fval_neg(F, f)), rabs_neg(fval(F, f)));
+theorem round_neg_abs(F: Format, f: Finite(F)): rSame(fval(F, fneg(F, f)).abs(), fval(F, f).abs()) = same_trans(fval(F, fneg(F, f)).abs(), rneg(fval(F, f)).abs(), fval(F, f).abs(), abs_respects(fval(F, fneg(F, f)), rneg(fval(F, f)), fval_neg(F, f)), rabs_neg(fval(F, f)));
 
 theorem round_neg_same(F: Format, f, g: Finite(F), e: fSame(F, fneg(F, g), f)): fSame(F, g, fneg(F, f)) = eq_subst_r(|a: Finite(F)| fSame(F, a, fneg(F, f)), fneg_neg(F, g), le_antisymm(fval(F, fneg(F, fneg(F, g))), fval(F, fneg(F, f)), round_neg_le(F, f, fneg(F, g), fle_of_same(F, f, fneg(F, g), fsame_sym(F, fneg(F, g), f, e))), round_neg_le(F, fneg(F, g), f, fle_of_same(F, fneg(F, g), f, e))));
 
@@ -605,11 +605,11 @@ theorem round_neg_tie(F: Format, f, g: Finite(F), h: Or::<fSame(F, fneg(F, g), f
 
 theorem round_neg_even(F: Format, x: Rat, f: Finite(F), p: fNearestEven(F, rneg(x), f)): fNearestEven(F, x, fneg(F, f)) = ⟨round_neg_nearest(F, x, f, p.left), λ(g: Finite(F), n: fNearest(F, x, g)) => round_neg_tie(F, f, g, p.right(fneg(F, g), round_neg_rival(F, x, g, n)))⟩;
 
-theorem round_neg_away(F: Format, x: Rat, f: Finite(F), p: fNearestAway(F, rneg(x), f)): fNearestAway(F, x, fneg(F, f)) = ⟨round_neg_nearest(F, x, f, p.left), λ(g: Finite(F), n: fNearest(F, x, g)) => rle_respects(rabs(fval(F, fneg(F, g))), rabs(fval(F, g)), rabs(fval(F, f)), rabs(fval(F, fneg(F, f))), round_neg_abs(F, g), same_sym(rabs(fval(F, fneg(F, f))), rabs(fval(F, f)), round_neg_abs(F, f)), p.right(fneg(F, g), round_neg_rival(F, x, g, n)))⟩;
+theorem round_neg_away(F: Format, x: Rat, f: Finite(F), p: fNearestAway(F, rneg(x), f)): fNearestAway(F, x, fneg(F, f)) = ⟨round_neg_nearest(F, x, f, p.left), λ(g: Finite(F), n: fNearest(F, x, g)) => rle_respects(fval(F, fneg(F, g)).abs(), fval(F, g).abs(), fval(F, f).abs(), fval(F, fneg(F, f)).abs(), round_neg_abs(F, g), same_sym(fval(F, fneg(F, f)).abs(), fval(F, f).abs(), round_neg_abs(F, f)), p.right(fneg(F, g), round_neg_rival(F, x, g, n)))⟩;
 
-theorem round_neg_fits(F: Format, x: Rat, b: Bool, p: fFits(F, b, rneg(x)), has: Truth(has_inf(F.specials))): Or::<rLt(rabs(x), ovf(F)), And::<TieStays(F, b), rSame(rabs(x), ovf(F))>> = match p(has) {
-    Inl(l) => Inl(rlt_respects(rabs(rneg(x)), rabs(x), ovf(F), ovf(F), rabs_neg(x), same_refl(ovf(F)), l)),
-    Inr(e) => Inr(⟨e.left, same_trans(rabs(x), rabs(rneg(x)), ovf(F), same_sym(rabs(rneg(x)), rabs(x), rabs_neg(x)), e.right)⟩),
+theorem round_neg_fits(F: Format, x: Rat, b: Bool, p: fFits(F, b, rneg(x)), has: Truth(has_inf(F.specials))): Or::<rLt(x.abs(), ovf(F)), And::<TieStays(F, b), rSame(x.abs(), ovf(F))>> = match p(has) {
+    Inl(l) => Inl(rlt_respects(rneg(x).abs(), x.abs(), ovf(F), ovf(F), rabs_neg(x), same_refl(ovf(F)), l)),
+    Inr(e) => Inr(⟨e.left, same_trans(x.abs(), rneg(x).abs(), ovf(F), same_sym(rneg(x).abs(), x.abs(), rabs_neg(x)), e.right)⟩),
 };
 
 theorem round_neg_finite(F: Format, m: Mode, x: Rat, f: Finite(F)): RoundsTo(F, mode_conj(m), rneg(x), FFin(f)) → RoundsTo(F, m, x, FFin(fneg(F, f))) {
