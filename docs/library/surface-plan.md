@@ -270,7 +270,7 @@ The newer files have less of this, but not none. What the "files that show the s
 | [shortest.hthr](../../lib/std/graph/shortest.hthr) | | | done | 19 |
 | [paths.hthr](../../lib/std/linear/paths.hthr) | 11 | 3 | | 3 |
 | [multiset.hthr](../../lib/std/finite/multiset.hthr) | 4 | 2 | done | 3 |
-| [write.hthr](../../lib/std/world/write.hthr), [grep.hthr](../../examples/world/grep.hthr), [vec.hthr](../../lib/std/memory/vec.hthr) | 6 | 7 | done | |
+| [write.hthr](../../lib/std/world/write.hthr), [hgrep.hthr](../../examples/world/hgrep.hthr), [vec.hthr](../../lib/std/memory/vec.hthr) | 6 | 7 | done | |
 | [gcd.hthr](../../lib/std/number/gcd.hthr), [derivative.hthr](../../lib/std/analysis/calculus/derivative.hthr), [Hello.hthr](../../lib/x86/Thread/Programs/Hello.hthr) | | | 10 | |
 
 `chinese.hthr`, `exp.hthr`, `sin_cos.hthr` and `growth.hthr` have next to nothing of it.

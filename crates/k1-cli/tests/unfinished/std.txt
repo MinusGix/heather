@@ -758,7 +758,21 @@ std::text::edit_row_is::EditRow::outer_round
 std::text::edit_row_is::kitten
 std::text::literal_escapes
 std::text::literal_escapes_len
+std::text::regex::bytes::ByteTable::class_is
+std::text::regex::bytes::ByteTable::step_is
+std::text::regex::bytes::ByteTable::step_loads
 std::text::regex::core::Regex::parse_digits
+std::text::regex::search::answer_right
+std::text::regex::search::find_line::loop_eq
+std::text::regex::search::letters_plain
+std::text::regex::search::line_start_is
+std::text::regex::search::plain_has_none
+std::text::regex::search::plain_more
+std::text::regex::search::reads_next
+std::text::regex::search::row_is_none
+std::text::regex::search::walk_ends
+std::text::regex::search::wanted_last
+std::text::regex::search::wanted_line
 std::text::regex::utf8::Regex::spelled_small
 std::text::regex::utf8::Regex::spelling_same
 std::text::regex::utf8::Regex::utf8_range_same
@@ -804,7 +818,6 @@ std::text::utf8_check::Utf8::valid_up_to::loop_eq
 std::text::utf8_check::Utf8::valid_up_to_is
 # std::world: texts, a `match` on error numbers, and equations of loops (issues/small-kernel-repeats-shared-terms.md)
 std::world::answer::reads_registers
-std::world::console::Screen::gather_apart
 std::world::console::Screen::gathers
 std::world::console::Screen::write_true
 std::world::console::cut_parts
@@ -831,11 +844,10 @@ std::world::lines::Text::whole_lines_cut
 std::world::linux::File::send_all#agrees
 std::world::linux::File::send_all_eq
 std::world::linux::drop_shorter
-std::world::main::ends_zero
+std::world::main::talk_says
 std::world::number::before_newline_digits
 std::world::number::number_empty
 std::world::number::number_maybe
-std::world::number::number_of_decimal
 std::world::number::number_of_digits
 std::world::number::number_seven
 std::world::output::$instance

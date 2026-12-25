@@ -818,15 +818,15 @@ impl<'a> Printer<'a> {
                     }
                     todo.push(S(if generic { ">" } else { ")" }));
                 }
+                Lambda(ps, x) if ps.iter().any(|p| self.ast[p.kind.name.kind] == PART) => {
+                    let body = self.parameter_patterns(ps, *x);
+                    todo.push(E(body));
+                }
                 Lambda(_, x) if matches!(self.notes.extra.get(&id), Some(Surface::Sign(_))) => match &self.ast[*x].kind {
                     Binary(op, ..) => self.text(operator(*op).trim()),
                     Call(f, _) if let Path(name) = &self.ast[*f].kind => self.text(match self.ast[name[0].kind] { "Same" => "≈", "Concat" => "++", name => name }),
                     _ => unreachable!(),
                 },
-                Lambda(ps, x) if ps.iter().any(|p| self.ast[p.kind.name.kind] == PART) => {
-                    let body = self.parameter_patterns(ps, *x);
-                    todo.push(E(body));
-                }
                 Lambda(ps, x) => { self.params(ps, true); todo.push(E(*x)); }
                 By(x) => { self.text("by "); self.expr(*x); }
                 If { cond, capture, yes, no } => {

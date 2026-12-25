@@ -1,6 +1,6 @@
 //! A function that is called has its `()`, a proof and a field have none.
 mod programs;
-use programs::check;
+use programs::{check, check_files};
 
 #[test]
 fn what_is_written_as_agreed_has_no_warning() {
@@ -72,4 +72,15 @@ fn a_goal_has_the_brackets_too() {
     let source = format!("{BEFORE}theorem f(t: Two, h: t.sum() = start()): start() = origin.left {{ ?left }}\n");
     let (ok, text) = check("goal_brackets", &[source]).remove(0);
     assert!(!ok && text.contains("start() = origin.left") && text.contains("t.sum() = start()"), "{text}");
+}
+
+/// A caller has the same text as before, but the function that it calls has its `()` now.
+#[test]
+fn callers_are_looked_at_again_when_the_declaration_changes() {
+    let warned = |declared: &str| {
+        let (ok, text) = check_files("changed_brackets", &[format!("fn {declared} -> Nat {{ 3 }}\n"), "import a;\nfn f(n: Nat) -> Nat { start }\n".to_owned()]);
+        assert!(ok, "{text}");
+        text.contains("`start` is a function: write `start()`")
+    };
+    assert_eq!(["start", "start()", "start"].map(warned), [false, true, false]);
 }
