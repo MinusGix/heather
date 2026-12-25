@@ -62,14 +62,15 @@ const READ: &[(&str, &str)] = &[
     ("failing", ""),
     ("nested", ""),
     ("last_first", ""),
+    // The arguments of a program are texts on the stack, and `heather build` hands them over like this.
+    ("arguments", "(from: u64, stack: List<u8>, out: &mut Output) → Result<Unit, Error> { main(arguments(from, stack), &mut out) }"),
 ];
 
-/// Those that it can't read yet, and why.
+/// Those that it can't read yet, and why. All have a number in ℕ that no word is known to hold (question 107).
 const NOT_READ: &[(&str, &str, &str)] = &[
     ("two", "(xs: List<u64>) → u64 { let (a, b) := main(xs); BitVec::ofNat(a + b) }", "no word holds this number"),
     ("counted_down", "(n: u64) → u64 { BitVec::ofNat(main(n.toNat())) }", "a loop changes this number, or it comes in a pair, and nothing says how large it gets"),
     ("maybe", "(xs: List<u64>) → u64 { BitVec::ofNat(main(xs)) }", "no word holds this number"),
-    ("arguments", "", "values of its type have others of the same type in them"),
     ("sort", "", "a loop changes this number, or it comes in a pair, and nothing says how large it gets"),
 ];
 
@@ -77,7 +78,7 @@ const NOT_READ: &[(&str, &str, &str)] = &[
 fn a_program_with_room_is_read() {
     let (imports, programs) = PROGRAMS.split_at(PROGRAMS.find("\n\n").unwrap());
     let raw = with_room(programs);
-    let natives = ["native::native", "native::asking", "native::forms", "native::slots", "native::lent", "native::sending"].map(|m| format!("import {m};\n")).concat();
+    let natives = ["native::native", "native::asking", "native::forms", "native::slots", "native::lent", "native::sending", "native::arguments"].map(|m| format!("import {m};\n")).concat();
     // Each program alone, so that each says what is wrong with it.
     let source = |(name, start): (&str, &str)| {
         let at = raw.find(&format!("namespace {name} {{")).unwrap();

@@ -32,6 +32,6 @@ fn f(v: &mut RawVec<u64>, out: &mut Output) → u64 { v.push(1); out.send(b"x") 
 
 ### 2026-12-25
 
-Built as described: [stops.rs](../crates/elab-v2-arena/src/tactics/read/stops.rs) has the claims (1 and 3) and [later.rs](../crates/elab-v2-arena/src/tactics/read/later.rs) the walk through the source (2). `last_first` with `RawVec` is read, and so are nine of the fourteen programs of [through.hthr](../crates/k1-cli/tests/through.hthr) ([test](../crates/k1-cli/tests/through.rs)). The other five have a number in ℕ in a loop or a pair, or the arguments of the program as a list, which has nothing to do with this.
+Built as described: [stops.rs](../crates/elab-v2-arena/src/tactics/read/stops.rs) has the claims (1 and 3) and [later.rs](../crates/elab-v2-arena/src/tactics/read/later.rs) the walk through the source (2). `last_first` with `RawVec` is read, and it is one of ten of the fourteen programs of [through.hthr](../crates/k1-cli/tests/through.hthr) that are ([test](../crates/k1-cli/tests/through.rs)). The other four have a number in ℕ in a loop or a pair, which has nothing to do with this ([question 107](../docs/questions.md)).
 
 Two things were different from the plan. A call can stand in the source twice, once opened and once by its name, so what is known of its things is known of the call and isn't a new variable. The first version had one there, and the proof in a retry loop ("a signal came, so there is one signal less") didn't fit any more. And `Result<RawVec, Error>` beside an output had to be held in registers, with an empty block for an error.
