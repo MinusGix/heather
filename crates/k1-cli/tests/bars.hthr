@@ -293,3 +293,20 @@ theorem one_back_by_another_name(
 
 // What a sum or a difference of words holds, if it fits.
 theorem word_sums(i, n: u64, less: i < n, some: 0 < i): (i + 1).toNat() = i.toNat() + 1 ∧ (i - 1).toNat() < n.toNat() { by ground(less, some) }
+
+theorem places_of_words(xs: List<u8>, i, j: u64, small: i.toNat() + j.toNat() < 2 ^ 64, h: xs.get(i.toNat() + j.toNat()) = Some(1)):
+    xs.get((i + j).toNat()) = Some(1)
+{
+    by ground(h, small)
+}
+
+theorem place_before(xs: List<u8>, i: u64, some: 0 < i, h: xs.get(i.toNat() - 1) = Some(1)): xs.get((i - 1).toNat()) = Some(1) { by ground(h, some) }
+
+// `P ↔ Q` is a rule too if `P` has a proof in bars, and `f(x) = false` says `¬Q`.
+fn is_ten(xs: List<ℕ>, i: ℕ, h: ∥i < xs.len()∥) → Bool { xs[i] == 10 }
+
+theorem is_ten_iff({ xs: List<ℕ> }, { i: ℕ }, { h: ∥i < xs.len()∥ }): is_ten(xs, i, h) ↔ xs.get(i) = Some(10) { by ground(is_ten, at_nth) }
+
+theorem it_is(xs: List<ℕ>, i: ℕ, h: ∥i < xs.len()∥, k: is_ten(xs, i, h) = true): xs.get(i) = Some(10) { by ground(k, is_ten_iff) }
+
+theorem it_is_not(xs: List<ℕ>, i: ℕ, h: ∥i < xs.len()∥, k: is_ten(xs, i, h) = false): ¬(xs.get(i) = Some(10)) { by ground(k, is_ten_iff) }

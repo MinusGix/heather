@@ -397,3 +397,8 @@ theorem past_two_of_four(c: ℕ, xs: List<ℕ>, j: ℕ, h: [c, c, ..xs].get(j + 
 }
 
 theorem more_than_one(xs: List<ℕ>, j: ℕ, h: xs.get(j + 1) = Some(4)): 1 < xs.len() { by ground(h) }
+
+// A constant is a number like any other.
+fn page → ℕ { 4096 }
+
+theorem about_a_constant(f: Bool → ℕ, h: 0 < page, k: page < 1): f(true) = 5 { by ground(h, k) }

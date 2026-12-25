@@ -439,6 +439,9 @@ fn omega_and_holes_use_source_names() {
     assert!(text.ends_with("goal: low < high + 1\ncontext:\n  low: Nat\n  high: Nat\n  h: low < high\n"), "{text}");
     let text = run("import std::num;\ntheorem t: 2 * 3 == 7 = Refl();");
     assert!(text.contains("goal: 2 * 3 == 7\n left: 6\nright: 7"), "{text}");
+    // A goal that isn't about numbers needs numbers that can't be.
+    let text = run("import std::num;\ntheorem t(f: Nat → Bool, n: Nat, h: n < 3): f(n) = true { by omega }");
+    assert!(text.contains("(expected linear Nat arithmetic). What is known about numbers can be: [n = 0]"), "{text}");
 }
 
 #[test]
