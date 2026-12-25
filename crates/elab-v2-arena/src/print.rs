@@ -611,7 +611,7 @@ impl<'a> Printer<'a> {
         let h = self.bind(None, test, true);
         // What finds it also finds it in bars.
         let text = self.term(body, power, false).replace(&format!("Squash::mk({h})"), &h);
-        let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'' | '?');
+        let part = |c: char| c == '?' || heather_syntax_v2::in_name(c);
         let (mut out, mut rest) = (String::new(), text.as_str());
         while let Some(at) = rest.find(&h) {
             let (before, after) = (&rest[..at], &rest[at + h.len()..]);

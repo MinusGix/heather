@@ -62,7 +62,7 @@ fn module() -> String {
     out + "
 namespace Native {
   namespace Rows {
-    fn work(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+    fn work(outs: Ways, ts: Scope, c: Code(outs, ts)) → Nat {
         match c {
             set(_, _, _, _, _) with (rest) => rest + 1,
             _ => 0

@@ -1,7 +1,7 @@
 # crc32: a table of constants, and a load that waits for another
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as gcc, since each byte waits for the load before it. The table is computed in the source, stands in front of the code, and is found once, before the loop. **This was written for older machine code, with 10.03 instructions.**
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 7.97 (7.93–8.01) | 8.02 (7.95–8.03) | 8.00 (7.88–8.02) | 7.96 (7.63–8.03) |
-| 524,288 | 8.10 (8.05–8.10) | 8.10 (7.68–8.11) | 8.10 (7.98–8.12) | 8.10 (8.02–8.11) |
-| 16,777,216 | 8.18 (8.16–8.19) | 8.19 (8.11–8.19) | 8.19 (8.18–8.20) | 8.22 (8.05–8.23) |
+| 16,384 | 7.95 (7.78–8.01) | 7.90 (7.33–7.93) | 8.02 (8.02–8.02) | 7.91 (7.80–8.02) |
+| 524,288 | 8.00 (7.77–8.09) | 8.00 (7.88–8.11) | 8.05 (7.91–8.11) | 8.07 (7.36–8.14) |
+| 16,777,216 | 8.08 (7.69–8.20) | 8.20 (7.97–8.21) | 8.21 (8.07–8.23) | 8.20 (8.15–8.22) |
 | instructions | 9.03 | 9.03 | 9.03 | 6.55 |
 | bytes of code | 1091 | 51 | 51 | 132 |
 
@@ -26,27 +26,27 @@ import std::data::list::list;
 // One step of the polynomial. An entry of the table takes eight.
 fn crc_step(c: u32) → u32 { if c & 1 == 0 { c >> 1 } else { (c >> 1) ⊕ 0xedb88320 } }
 
-fn crc_entry(k: Nat) → u32 {
-    let mut c = BitVec::ofNat(k);
+fn crc_entry(k: ℕ) → u32 {
+    let mut c := BitVec::ofNat(k);
     for _ in 8 {
         c := crc_step(c);
     }
     c
 }
 
-fn crc_table → List<u32> { map(range(256), crc_entry) }
+fn crc_table → List<u32> { 256.range().map(crc_entry) }
 
 fn crc32(xs: List<u8>) → u32 {
-    let mut crc: u32 = BitVec::all_ones();
+    let mut crc: u32 := BitVec::all_ones;
     for x in xs {
-        crc := (crc >> 8) ⊕ crc_table()[crc.resize(8) ⊕ x];
+        crc := (crc >> 8) ⊕ crc_table[crc.resize(8) ⊕ x];
     }
     crc.complement()
 }
 
 // The same with a table that the caller has.
-fn crc32_lent(table: List<u32>, xs: List<u8>, full: 256 <= len(table)) → u32 {
-    let mut crc: u32 = BitVec::all_ones();
+fn crc32_lent(table: List<u32>, xs: List<u8>, full: 256 <= table.len()) → u32 {
+    let mut crc: u32 := BitVec::all_ones;
     for x in xs {
         crc := (crc >> 8) ⊕ table[crc.resize(8) ⊕ x];
     }
@@ -54,7 +54,9 @@ fn crc32_lent(table: List<u32>, xs: List<u8>, full: 256 <= len(table)) → u32 {
 }
 
 // With the table that `crc_table` computes, the two are the same function.
-theorem crc32_lent_same(xs: List<u8>, full: 256 <= len(crc_table())): crc32_lent(crc_table(), xs, full) == crc32(xs) { Refl() }
+theorem crc32_lent_same(xs: List<u8>, full: 256 <= crc_table.len()): crc32_lent(crc_table, xs, full) = crc32(xs) {
+    Refl()
+}
 ```
 
 ## C

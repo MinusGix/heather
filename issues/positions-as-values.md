@@ -58,4 +58,4 @@ The last two are tokens: they must be used once, and one of them has no value wh
 
 ## Log
 
-- 2026-12-25: `Within(xs)` is called `Index(xs)` (Minus). A trial with three programs, and what happens to a place when the list changes: [the design](../docs/library/index-design.md), [the files](../examples/index-sketch/index.hthr). `Document` above would be two gaps of `text`, and after each operation on `text` both `follow`. That isn't tried, and neither is a token.
+- 2026-12-25: `Within(xs)` is called `Index(xs)` (Minus). A trial with three programs, and what happens to a place when the list changes: [the design](../docs/library/index-design.md), [the files](../lib/std/data/list/index.hthr). `Document` above would be two gaps of `text`, and after each operation on `text` both `follow`. That isn't tried, and neither is a token.

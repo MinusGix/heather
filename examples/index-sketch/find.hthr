@@ -1,6 +1,6 @@
-// The first program: find an item, and change it, also after the list has grown.
-import index;
+// Find an item, and change it, also after the list has grown (lib/std/data/list/index.hthr).
 import std::std;
+import std::data::list::index;
 import std::finite::compare;
 import std::tactic::ground;
 
@@ -8,7 +8,7 @@ import std::tactic::ground;
 fn List::find<A: Compare>(xs: List<A>, x: A) → Option<Index(xs)> {
     for i in xs.len() {
         if xs[i] = x {
-            return Some(xs.place(i));
+            return Some(Index::of(xs, i));
         }
     }
     None
@@ -16,20 +16,21 @@ fn List::find<A: Compare>(xs: List<A>, x: A) → Option<Index(xs)> {
 
 fn replace<A: Compare>(xs: List<A>, x, y: A) → List<A> {
     match xs.find(x) {
-        Some(i) => xs.set(i, y),
+        Some(i) => xs.replace(i.at, y),
         None => xs,
     }
 }
 
 theorem replaces: replace([4, 7, 9], 7, 1) = [4, 1, 9] { Refl() }
 
-// The list grows between the search and the change. `i` is a place in `xs`, and `set` wants one in the new list.
+// The list grows between the search and the change. `i` is a place in `xs`, and `now[…]` wants one in the new list.
 fn grow_and_replace<A: Compare>(xs: List<A>, x, y, new: A) → List<A> {
     match xs.find(x) {
         Some(i) => {
-            let mut now := xs.push(new);
-            now := now.insert(now.first_gap(), new);
-            now.set(i.follow(), y)
+            let mut now := xs ++ [new];
+            now := now.insert_at(Gap::of(now, 0), new);
+            now[i.follow()] := y;
+            now
         },
         None => xs,
     }
@@ -39,14 +40,14 @@ theorem grows_and_replaces: grow_and_replace([4, 7, 9], 7, 1, 0) = [0, 4, 1, 9, 
 
 // What is there after both, for every place of the old list.
 theorem there_now<A>(xs: List<A>, i, j: Index(xs), y, new: A):
-    xs.set(i, y).push(new)[(j.follow(): Index(xs.set(i, y).push(new)))] = if j.at = i.at { y } else { xs[j] }
+    (xs.replace(i.at, y) ++ [new])[(j.follow(): Index((xs.replace(i.at, y) ++ [new])))] = if j.at = i.at { y } else { xs[j] }
 {
-    j.followed(ys := xs.set(i, y).push(new))
+    j.followed(ys := (xs.replace(i.at, y) ++ [new]))
 }
 
 // `remove` takes one place away, so `follow` needs to know that `i` isn't that one. It finds this in the test.
 fn unless_removed(from: List<ℕ>, i, k: Index(from)) → ℕ {
-    let xs := from.remove(k);
+    let xs := from.remove_at(k);
     if i.at = k.at {
         0
     } else {
@@ -55,15 +56,4 @@ fn unless_removed(from: List<ℕ>, i, k: Index(from)) → ℕ {
     }
 }
 
-theorem moves_back: unless_removed([4, 7, 9], [4, 7, 9].place(2), [4, 7, 9].place(0)) = 9 { Refl() }
-
-// # What still goes wrong
-
-// Nothing says `follow` here. The number is still inside, so this checks, and it reads the item before the one that `i` was for.
-// issues/an-index-reads-only-its-own-list.md has the repair.
-fn still_inside(xs: List<ℕ>, i: Index(xs)) → ℕ {
-    let now := xs.insert(xs.first_gap(), 0);
-    now[i]
-}
-
-theorem another_item: still_inside([4, 7, 9], [4, 7, 9].place(1)) = 4 { Refl() }
+theorem moves_back: unless_removed([4, 7, 9], Index::of([4, 7, 9], 2), Index::of([4, 7, 9], 0)) = 9 { Refl() }

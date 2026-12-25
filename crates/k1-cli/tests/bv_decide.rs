@@ -44,7 +44,7 @@ fn false_goals_have_counterexamples() {
         ("theorem wide(x: BitVec(128), h: BitVec::unsigned_lt(x, BitVec::ofNat(1))): BitVec::add(x, x) == BitVec::ofNat(1)", &[example, "\n  x = 0"]),
         ("theorem c(b: Bool, h: b == false): b == true", &[example, "\n  b = false"]),
         // What isn't understood is arbitrary, and the message says so.
-        ("theorem d(f: BitVec(8) → BitVec(8), x: BitVec(8)): f(x) == BitVec::zero()", &["the goal can be false\n", "These parts could have any value as far as bv_decide knows", "\n  f(x) = "]),
+        ("theorem d(f: BitVec(8) → BitVec(8), x: BitVec(8)): f(x) == BitVec::zero", &["the goal can be false\n", "These parts could have any value as far as bv_decide knows", "\n  f(x) = "]),
     ]);
 }
 

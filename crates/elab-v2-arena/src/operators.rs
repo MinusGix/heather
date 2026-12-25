@@ -627,8 +627,20 @@ impl Elab<'_, '_> {
         let mut bound = self.a.zonk(bound)?;
         // Of `(i, j).fst < m`, only `i < m` is worth telling.
         if matches!(self.ast[i].kind, X::Tuple(_)) { bound = self.a.plain(self.module, bound, d)?; }
+        // A place that belongs to one container, as `Index(xs)` does, is only for that one: `ys = xs`.
+        let own = if let Id(ty, a, b) = self.a.get(bound) && ty != E::NAT { Some((ty, a, b)) } else { None };
+        if let Some((ty, a, b)) = own && self.peeked(|el| Ok(el.equate(a, b).is_ok()))? {
+            self.equate(a, b)?;
+            return self.a.put(Refl(ty, a))
+        }
         self.by_call("omega", &[], bound, d).map_err(|mut e| {
-            if e.message.starts_with("omega: ") { e.message = format!("nothing here shows that this position is in range: {}", &e.message[7..]) }
+            if let Some((_, a, b)) = own && e.message.starts_with("omega: ") {
+                let [here, home] = [a, b].map(|x| self.format_local(x, self.ctx.len()));
+                e.message = format!("this position is one in `{home}`, and here it is used for `{here}`");
+                if self.module.library("std::data::list::index", "Index::follow").is_some() {
+                    e.message += ". `i.follow()` is what became of a position `i` in a list that has changed";
+                }
+            } else if e.message.starts_with("omega: ") { e.message = format!("nothing here shows that this position is in range: {}", &e.message[7..]) }
             e.at(self.ast[i].span)
         })
     }

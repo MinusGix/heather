@@ -110,7 +110,7 @@ fn duplicate_image() → Bool {
 
 fn bit_count() → Bool { same(count_lt(bit_remove(bit_insert(bit_insert(bit_empty(), 2), 4), 2), 6), 1) }
 
-fn vector_search() → Bool { vec_has(vec_remove(vec_insert(vec_insert(vec_empty(), 4), 1), 1), 4) }
+fn vector_search() → Bool { SortedVec::of([1, 4]).remove(1).has(4) }
 
 fn ring_read() → Bool { same(RingBuffer::new(0, 2).push_back(7, small_zero(1)).read(0), 7) }
 
