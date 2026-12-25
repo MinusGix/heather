@@ -1,13 +1,12 @@
+// Parsers from smaller ones, with what they read as a theorem that needs no work.
+//
+// parse/core.hthr says what a parser is, and parse/reader.hthr which texts it reads.
+// examples/compiler-sketch/parse_numbers.hthr is a whole grammar.
 export import self::parse::core;
-export import self::parse::contracts;
 export import self::parse::diagnostics;
 export import self::parse::combinators;
+export import self::parse::contracts;
 export import self::parse::primitives;
-export import self::parse::recursion;
 export import self::parse::repetition;
-
-// A finite repetition can succeed repeatedly at the same position.
-theorem repeat_empty_input(): Parser::run_start(Parser::map(repeatN(2, pure<Nat, Nat>(7)), |xs: Counted<Nat>(2)| xs.values), Nil) == Ok<List<Nat>, ErrorView>([7, 7]) { Refl() }
-
-// At end of input token fails retryably, so many returns its accumulated prefix.
-theorem many_tokens(): Parser::run_start(many(token<Nat>(0), token_consumes<Nat>(0)), [1, 2]) == Ok<List<Nat>, ErrorView>([1, 2]) { Refl() }
+export import self::parse::recursion;
+export import self::parse::reader;

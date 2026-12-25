@@ -403,12 +403,13 @@ impl Elab<'_, '_> {
 
     /// The message for a comparison that had to wait, at its own expression.
     #[cold]
-    pub(super) fn mismatch_at(&mut self, e: Box<Error>, about: &super::solve::Awaited) -> Box<Error> {
+    pub(super) fn mismatch_at(&mut self, mut e: Box<Error>, about: &super::solve::Awaited) -> Box<Error> {
         let ctx = std::mem::replace(self.ctx, about.ctx.clone());
         let [expected, found] = self.format_both(about.expected, about.found);
         *self.ctx = ctx;
-        let shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
-        Box::new(Error { span: about.span, shown, ..*e })
+        e.span = about.span;
+        e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
+        e
     }
 
     #[cold]
