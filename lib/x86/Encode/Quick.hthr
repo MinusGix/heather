@@ -1,0 +1,148 @@
+// The encoder's answer, with one test for each form in place of five.
+//
+// `Portable::portableBytes` asks of each form whether the base allows it, and then once more for each vendor and each treatment of
+// segments. A form that asks for neither is allowed by all of them if the base is Intel with few segments (`Above::valid`). That is
+// said of each form by a test that costs next to nothing (`calm`), and then it is asked once.
+//
+//   encodeQuickly        what the compiler uses
+//   encodes_the_same     `encodePortably` gives the same
+
+import std::core::bool::{ Bool::and_true_split, impossible_ft };
+import std::core::loop;
+import std::tactic::ground;
+import x86::Config::Config;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Decode::Line::{ When };
+import x86::Encode::Encoder;
+import x86::Encode::Form;
+import x86::Encode::Operands;
+import x86::Encode::Portable;
+import x86::Proofs::Basics;
+import x86::Proofs::Encode::Portable;
+import x86::Proofs::Encode::Slots;
+import x86::Std::List;
+import x86::Std::Option;
+import x86::Init::Basic::{ List::map };
+import x86::Syntax::Instr;
+import x86::Base::Bits;
+import x86::Std::List::{ List::all, List::filter };
+
+namespace Quick {
+    fn no_vendor(x: When) → Bool {
+        match x {
+            intel => false,
+            _ => true,
+        }
+    }
+
+    fn calm_need(x: Need) → Bool {
+        match x {
+            holds(c) => Slots::stable(c),
+            fails(_) => false,
+            either(c, e) => Slots::stable(c) && Slots::stable(e),
+            _ => true,
+        }
+    }
+
+    // The form asks neither for a vendor nor for segments.
+    fn calm(f: Form) → Bool {
+        ! f.operands.noTrack && f.variant.conditions.all(no_vendor) && f.operands.needs.all(calm_need)
+    }
+
+    fn bytes(base: Dialect, i: Instr, f: Form) → Option<List<Byte>> {
+        if calm(f) { Form::bytes(0, base, f) } else { Portable::portableBytes(base, i, 0, f) }
+    }
+
+    fn encodeQuickly(base: Dialect, i: Instr) → Option<List<Byte>> {
+        Encoder::best(bytes(base, i), Portable::lastingForms(i))
+    }
+
+    // ## It is the same
+
+    theorem not_intel(x: When): no_vendor(x) → bne(x, When::intel) {
+        match x {
+            intel => λ no => no,
+            _ => λ _ => Refl(),
+        }
+    }
+
+    // `notMmx` has a mark of its own there.
+    theorem steady_need(x: Need): calm_need(x) → Need::steady([Slots::Slot::split], x) {
+        match x {
+            fails(_) => λ no => impossible_ft(no),
+            holds(_) => λ h => h,
+            either(_, _) => λ h => h,
+            _ => λ _ => Refl(),
+        }
+    }
+
+    theorem lasting_need(x: Need): calm_need(x) → x.lasts() {
+        match x {
+            fails(_) => λ no => no,
+            _ => λ _ => Refl(),
+        }
+    }
+
+    // What the base allows, all variations allow.
+    theorem calm_varies(
+        base: Dialect, f: Form,
+        intel_: base.cpu.vendor = Vendor::intel, few: base.allSegments = false, is_: calm(f),
+        v: Vendor, s: Bool, valid: Form::valid(base, f),
+    ): Form::valid(Portable::vary(base, v, s), f) {
+        have ⟨first, needs⟩ := Bool::and_true_split(_, _, is_);
+        have ⟨track, conditions⟩ := Bool::and_true_split(_, _, first);
+        have still: f.operands.noTrack = false := by ground(track);
+        have above: Above(f, Portable::vary(base, v, s), base) :=
+            Above(more = Portable::extends_vary(base, v, base.cpu.vendor, s, base.allSegments), vendor = Sum::inr((intel_, (Portable::all_more(no_vendor, λ x => bne(x, When::intel), f.variant.conditions, not_intel, conditions), ([Slots::Slot::split], Portable::all_more(calm_need, Need::steady([Slots::Slot::split]), f.operands.needs, steady_need, needs))))), segments = Sum::inr((few, still)));
+        Above::valid(above, Portable::all_more(calm_need, Need::lasts, f.operands.needs, lasting_need, needs), valid)
+    }
+
+    theorem no_bytes<A>(p: A → Bool, o: Option<A>, h: (x: A) → o = Some(x) → p(x)): Option::filter(p, o) = o {
+        match o {
+            None => Refl(),
+            Some(x) => by ground(h(x, Refl()), Option::filter),
+        }
+    }
+
+    theorem all_vary(
+        base: Dialect, p: Dialect → Bool,
+        h: (v: Vendor) → (s: Bool) → p(Portable::vary(base, v, s)),
+    ): Portable::variations(base).all(p) {
+        by ground(h(Vendor::intel, false), h(Vendor::intel, true), h(Vendor::amd, false), h(Vendor::amd, true), Portable::variations, List::all, List::flatMap, List::flatten, List::map, List::append, Portable::vary)
+    }
+
+    theorem same_bytes(
+        base: Dialect, i: Instr,
+        intel_: base.cpu.vendor = Vendor::intel, few: base.allSegments = false,
+        f: Form,
+    ): bytes(base, i, f) = Portable::portableBytes(base, i, 0, f) {
+        match is_: calm(f) {
+            false => by ground(is_, bytes),
+            true => {
+                have here: bytes(base, i, f) = Form::bytes(0, base, f) := by ground(is_, bytes);
+                here.trans(no_bytes(λ bytes => Portable::variations(base).all(λ d => Form::valid(d, f) || List::filterMap(Form::bytes(0, d), Portable::lastingForms(i)).contains(bytes)), Form::bytes(0, base, f), λ bs some => all_vary(base, _, λ v s => by ground(calm_varies(base, f, intel_, few, is_, v, s, Portable::valid_of_bytes(0, base, f, bs, some))))).symm)
+            },
+        }
+    }
+
+    theorem same_some(
+        p, q: Form → Option<List<Byte>>,
+        h: (f: Form) → p(f) = q(f),
+        fs: List<Form>,
+    ): List::filterMap(p, fs) = List::filterMap(q, fs) {
+        match fs {
+            [] => Refl(),
+            [f, .._] with (ih) => by ground(h(f), ih, List::filterMap),
+        }
+    }
+
+    // **It gives the bytes that the encoder gives.**
+    theorem encodes_the_same(
+        base: Dialect, i: Instr,
+        intel_: base.cpu.vendor = Vendor::intel, few: base.allSegments = false,
+    ): encodeQuickly(base, i) = Portable::encodePortably(base, i) {
+        let same := same_some(bytes(base, i), Portable::portableBytes(base, i, 0), same_bytes(base, i, intel_, few));
+        by ground(same(Portable::lastingForms(i)), same(List::filter(λ x => ! x.unusual(), Portable::lastingForms(i))), encodeQuickly, Portable::encodePortably, Encoder::best)
+    }
+}

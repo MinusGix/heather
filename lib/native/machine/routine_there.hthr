@@ -251,7 +251,12 @@ namespace Native {
         // Whatever the encoder knows is a good line.
         theorem line_good(i: Instr, h: Found(i)): Lines_good([line_of(i)]) {
             have some: has_bytes(line_of(i).bytes) := line_there(i, h);
-            both_hold(_, _, both_hold(_, _, some, native::machine::all_lines::Native::Bytes::either_way(by_hand(i), _, in_first(_, _, _, best_in(Portable::portableBytes(Target::usual.least(), i, 0), Portable::lastingForms(i)), some))), Refl())
+            have listed: native::machine::encoded::Native::one_of(line_of(i).bytes, Portable::portableEncodings(Target::usual.least(), i)) := {
+                have by_encoder: has_bytes(or_none(Portable::encodePortably(Target::usual.least(), i))) :=
+                    eq_subst_l(λ(o: Option<List<Byte>>) => has_bytes(or_none(o)), encoded_is(i), some);
+                eq_subst_r(λ(o: Option<List<Byte>>) => native::machine::encoded::Native::one_of(or_none(o), Portable::portableEncodings(Target::usual.least(), i)), encoded_is(i), in_first(_, _, _, best_in(Portable::portableBytes(Target::usual.least(), i, 0), Portable::lastingForms(i)), by_encoder))
+            };
+            both_hold(_, _, both_hold(_, _, some, native::machine::all_lines::Native::Bytes::either_way(by_hand(i), _, listed)), Refl())
         }
 
         theorem all_good(is_: List<Instr>, h: All_there(is_)): Lines_good(lines_of(is_)) {
