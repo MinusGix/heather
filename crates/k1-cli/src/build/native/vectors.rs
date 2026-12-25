@@ -179,3 +179,52 @@ pub(super) fn copy(files: &mut Vec<files::Source>, module: &str, main: &str) -> 
     files.extend(new);
     Some(copy_of(module))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(name: &str, imports: &[&str], text: &str) -> files::Source {
+        let imports: Vec<String> = imports.iter().map(|&m| m.to_owned()).collect();
+        let head: String = imports.iter().map(|m| format!("import {m};\n")).collect();
+        files::Source { path: name.into(), text: head + text, name: name.into(), imports, library: false, refused: vec![] }
+    }
+
+    const SQUARES: &str = "// All of them.
+fn squares(n: u64) → Vec<u64> {
+    let mut v := Vec::new<u64>();
+    for i in n { v.push(i * i); }
+    v
+}
+
+fn twice(n: u64) → u64 { n + n }
+
+theorem none: squares(0).items = [] { Refl() }
+
+fn divided(v: Vec<u64>, n: u64) → Bool { v.len() = n }
+";
+
+    fn copies(main: &str) -> Option<Vec<files::Source>> {
+        let mut files = vec![file(VEC, &[], "struct Vec<A> { items: List<A> }\n"), file("squares", &[VEC], SQUARES), file("a", &["squares"], main)];
+        let name = copy(&mut files, "a", "main")?;
+        assert_eq!(name, "with_room::a");
+        Some(files.split_off(3))
+    }
+
+    #[test]
+    fn what_main_needs_is_copied_line_by_line() {
+        let all = copies("fn helper(n: u64) → u64 { twice(n) }\n\nfn main(n: u64) → u64 {\n    let v := squares(helper(n));\n    v.len()\n}\n").unwrap();
+        let [squares, main] = &all[..] else { panic!("{} copies", all.len()) };
+        assert_eq!((&*squares.name, &*main.name), ("with_room::squares", "with_room::a"));
+        assert_eq!(squares.text.lines().count(), SQUARES.lines().count() + 1);
+        assert!(squares.text.lines().any(|line| line == "    let mut v := RawVec::new<u64>();"), "{}", squares.text);
+        for other in ["twice", "theorem", "divided"] { assert!(!squares.text.contains(other), "{other}: {}", squares.text) }
+        assert!(main.imports.iter().any(|m| m == "with_room::squares") && main.text.contains("squares(helper(n))") && !main.text.contains("fn helper"), "{}", main.text);
+    }
+
+    /// A variable has the name of a function about vectors here, and a method of something else too.
+    #[test]
+    fn a_program_without_a_vector_stays_as_it_is() {
+        assert!(copies("fn main(squares: u64) → u64 {\n    let divided := squares + 1;\n    divided.none\n}\n").is_none());
+    }
+}
