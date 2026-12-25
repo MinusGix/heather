@@ -811,12 +811,13 @@ std::text::edit_row_is::EditRow::outer
 std::text::edit_row_is::EditRow::outer_round
 std::text::edit_row_is::kitten
 std::text::find::in_a_rose
-std::text::find_word::WordPlaces::next_after
-std::text::find_word::WordPlaces::next_stays
 std::text::find_word::WordPlaces::stands::loop_eq
 std::text::find_word::WordPlaces::stands_right
 std::text::find_word::find_word::loop_eq
 std::text::find_word::find_word_finds
+std::text::letter_pairs::LetterPairs::next_after
+std::text::letter_pairs::LetterPairs::next_stays
+std::text::letter_pairs::LetterPairs::skip_stays
 std::text::lines::Text::cut_line
 std::text::lines::Text::cut_none
 std::text::lines::Text::cut_plain
@@ -848,6 +849,7 @@ std::text::regex::line_search::SearchTable::next
 std::text::regex::line_search::SearchTable::next_right
 std::text::regex::line_search::SearchTable::stop_right
 std::text::regex::near::find_near_finds
+std::text::regex::near::next_line_near
 std::text::regex::near_tables::Around::count_is
 std::text::regex::near_tables::Pattern::count_near_is
 std::text::regex::near_tables::count_near::loop_eq
