@@ -440,6 +440,11 @@ namespace Native {
 
     theorem read_never(p: Program, outs: Ways, ts: Scope, e: Env(ts), r: Left(outs), h: Empty): Reads(p, outs, ts, never(outs, ts), e, r) { false_elim(h) }
 
+    // So it is with the other arm of a test that always holds, such as `xs.len() < 2 ^ 64`.
+    theorem read_other(p: Program, outs: Ways, ts: Scope, e: Env(ts), r: Left(outs), b: Bool, always: Small(e) → Computes(Op::flag(true), (), b), no: b = false): Reads(p, outs, ts, never(outs, ts), e, r) {
+        with_small(p, outs, ts, never(outs, ts), e, r, λ small => read_never(p, outs, ts, e, r, impossible_tf((always(small)).snd.trans(no))))
+    }
+
     // ## What the reader keeps for the values in scope
     // A table given by its trees, each with the proof that it is complete. The proof
     // for a tree has those for its two halves in it, so it is as deep as the tree is.

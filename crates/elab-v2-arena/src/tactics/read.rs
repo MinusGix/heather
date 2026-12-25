@@ -1435,7 +1435,10 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             let ty = self.t.shift(ty, 1)?;
             let mut scope = line.scope.clone();
             if k == 1 { scope.facts.is_true(held.at[0].0); }
-            let read = self.tail(Exp { head: arm.clone(), args }, ty, scope, dest)?;
+            let read = match if k == 0 { self.other_arm(b, &Exp { head: arm.clone(), args: Vec::clone(&args) }, line, dest)? } else { None } {
+                Some(read) => read,
+                None => self.tail(Exp { head: arm.clone(), args }, ty, scope, dest)?,
+            };
             let proof = self.t.at(read.proof)?;
             let value = self.t.at(read.value)?;
             let proof = self.t.leave(proof)?;
@@ -1474,6 +1477,31 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let code = self.t.call("Code::branch", &[dest.ways, ts, place, yes, no])?;
         let proof = self.t.call("read_if", &[p, dest.ways, ts, place, yes, no, env, b, is, either, y, n])?;
         self.done(code, proof, value, dest)
+    }
+
+    /// The arm `e` for `b == false`, whose proof is the innermost entry of the context, if the line before found that `b` always
+    /// holds. Nothing gets there, so it needn't be anything that code can compute.
+    fn other_arm(&mut self, b: Local, e: &Exp, line: &Line, dest: &Dest) -> Result<Option<Read>> {
+        let (yes, b) = (self.bit(true)?, self.t.shift(b, 1)?);
+        let always = self.t.call("Op::flag", &[yes])?;
+        let mut why = None;
+        for step in &line.steps {
+            if let Step::Set { op, value, why: (reason, None), .. } = step && *op == always {
+                if self.held(Key::Fun(*value))? == b { why = Some(reason.clone()); }
+            }
+        }
+        let Some(why) = why else { return Ok(None) };
+        let (p, ts, env, no) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?, self.t.var(0)?);
+        let x = self.t.whole(e)?;
+        let r = self.out(dest, x)?;
+        let small = self.t.call("Small", &[ts, env])?;
+        self.t.ctx.push(small);
+        let s = self.t.var(0)?;
+        let is = self.reason(&why, &line.scope, s)?;
+        let is = self.t.leave(is)?;
+        let code = self.t.call("never", &[dest.ways, ts])?;
+        let proof = self.t.call("read_other", &[p, dest.ways, ts, env, r, b, is, no])?;
+        self.done(code, proof, x, dest).map(Some)
     }
 
     /// Which further arguments of a match say what the matched value is. Others
