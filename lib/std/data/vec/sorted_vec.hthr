@@ -1,706 +1,256 @@
-import std::data::list::list;
+// A set as a list in order, each item once. A binary search finds an item, or the place where it
+// would go, in about `log₂ n` comparisons.
+//
+//     let s := SortedVec::of([5, 2, 9, 2]);
+//     s.items               // [2, 5, 9]
+//     s.has(5)              // true
+//     s.remove(5).items     // [2, 9]
+//
+// The positions are typed: `search` gives an `Index(s.items)` or a `Gap(s.items)`, so `insert` and
+// `remove` can't mix them up, or take one of another list.
+import std::core::loop;
+import std::data::list::facts;
+import std::data::list::index;
+import std::finite::distinct;
+import std::loop;
+import std::tactic::ground;
 
-fn AllGt(x: ℕ, xs: List<ℕ>) → Sort {
+struct SortedVec<A: Compare> {
+    items: List<A>,
+    increasing: ∥Increasing(items)∥,
+}
+
+namespace SortedVec<A: Compare> {
+    fn empty → SortedVec<A> { SortedVec { items: [], increasing: Squash::mk(Triv) } }
+
+    // In front of the first item that isn't below `x`.
+    fn gap_for(s: SortedVec<A>, x: A) → Gap(s.items) {
+        let mut lo := 0;
+        let mut hi := s.items.len();
+        while lo < hi {
+            let m := (lo + hi) / 2;
+            if s.items[m] < x {
+                lo := m + 1;
+            } else {
+                hi := m;
+            }
+        }
+        Gap { at: lo, inside: by omega }
+    }
+}
+
+// # Where the search ends
+
+theorem Increasing::at_most<A: Compare>(
+    { xs: List<A> },
+    h: Increasing(xs),
+    { i, j: Index(xs) },
+    le: i.at <= j.at,
+): xs[i] <= xs[j] {
+    if less: i.at < j.at {
+        A.le_of_lt(pairwise_nth(xs, A.lt, i.at, j.at, _, _, h, less, i.found, j.found))
+    } else {
+        rw(Index::ext((by omega: i.at = j.at)));
+        A.le_refl(_)
+    }
+}
+
+// All before `lo` is below `x`, and nothing from `hi` on is.
+struct Around<A: Compare>(xs: List<A>, x: A, lo, hi: ℕ) {
+    before: ∀ i: Index(xs), i.at < lo → xs[i] < x,
+    behind: ∀ i: Index(xs), hi <= i.at → x <= xs[i],
+    order: lo <= hi,
+}
+
+namespace SortedVec<A: Compare> {
+    theorem in_order(s: SortedVec<A>): Increasing(s.items) { Increasing::recover(s.increasing) }
+
+    theorem gap_for_around(s: SortedVec<A>, x: A): Around(s.items, x, s.gap_for(x).at, s.gap_for(x).at) {
+        rw(gap_for);
+        apply Loop::keeps(gap_for::loop(s, x), λ now => Around(s.items, x, now.lo, now.hi));
+        ?start := Around { before: λ i none => false_elim(by omega), behind: λ i past => false_elim(by omega), order: by omega };
+        ?round := λ now more known => {
+            let m := Index::of(s.items, (now.lo + now.hi) / 2);
+            if less: _ {
+                Around { before: λ i early => A.lt_of_le_of_lt(s.in_order.at_most(j = m, by omega), less), behind: known.behind, order: by omega }
+            } else {
+                Around { before: known.before, behind: λ i past => A.le_trans(A.le_of_not_lt(less), s.in_order.at_most(i = m, by omega)), order: by omega }
+            }
+        };
+        ?end := λ now over known => {
+            rw((by omega: now.hi = now.lo)) in known;
+            known
+        };
+    }
+}
+
+namespace Increasing<A: Compare> {
+    theorem insert_at(
+        { xs: List<A> }, { x: A },
+        h: Increasing(xs),
+        g: Gap(xs),
+        before: ∀ a ∈ xs.take(g.at), a < x,
+        behind: ∀ a ∈ xs.drop(g.at), x < a,
+    ): Increasing(xs.insert_at(g, x)) {
+        rw(-take_append_drop(xs, g.at)) in h;
+        let ⟨left, right, across⟩ := pairwise_split(h);
+        pairwise_append(xs.take(g.at), [x, ..xs.drop(g.at)], A.lt, pairwise_cons(A.lt, x, _, behind, right), left, λ a b m n => match n {
+            Inl(same) => {
+                rw(same);
+                before(a, m)
+            },
+            Inr(n) => across(a, b, m, n),
+        })
+    }
+
+    theorem mem_remove_at(
+        { xs: List<A> },
+        h: Increasing(xs),
+        i: Index(xs), a: A,
+    ): a ∈ xs.remove_at(i) ↔ ¬(a = xs[i]) ∧ a ∈ xs {
+        have all := mem_append_iff(xs.take(i.at), [xs[i], ..xs.drop(i.at + 1)], a);
+        rw(-i.split) in all;
+        rw(i.split) in h;
+        let ⟨_, right, across⟩ := pairwise_split(h);
+        have before: a ∈ xs.take(i.at) → ¬(a = xs[i]) := λ m => A.ne_of_lt(across(a, _, m, Inl(Refl())));
+        have after: a ∈ xs.drop(i.at + 1) → ¬(a = xs[i]) := λ m same => A.ne_of_lt(right.fst(a, m), same.symm);
+        have parts := mem_append_iff(xs.take(i.at), xs.drop(i.at + 1), a);
+        by ground(parts, all, before, after, List::remove_at)
+    }
+
+    theorem remove_at({ xs: List<A> }, h: Increasing(xs), i: Index(xs)): Increasing(xs.remove_at(i)) {
+        rw(i.split) in h;
+        let ⟨left, right, across⟩ := pairwise_split(h);
+        pairwise_append(xs.take(i.at), xs.drop(i.at + 1), A.lt, right.snd, left, λ a b m n => across(a, b, m, Inr(n)))
+    }
+}
+
+// Where `x` is, or where it would go.
+inductive SortedVec::Place<A: Compare>(xs: List<A>, x: A) {
+    Here(i: Index(xs), is: xs[i] = x),
+    Missing(g: Gap(xs), before: ∀ a ∈ xs.take(g.at), a < x, behind: ∀ a ∈ xs.drop(g.at), x < a),
+}
+
+namespace SortedVec<A: Compare> {
+    theorem before({ xs: List<A> }, { x: A }, { n, hi: ℕ }, h: Around(xs, x, n, hi)): ∀ a ∈ xs.take(n), a < x {
+        λ a m => {
+            let ⟨i, early, there⟩ := Index::of_mem_take(m);
+            rw(-there);
+            h.before(i, early)
+        }
+    }
+
+    fn search(s: SortedVec<A>, x: A) → Place(s.items, x) {
+        let g := s.gap_for(x);
+        have around := s.gap_for_around(x);
+        if more: g.at < s.items.len() {
+            let i := Index::of(s.items, g.at);
+            if is: s.items[i] = x {
+                return Here(i, is);
+            }
+            have next: x < s.items[i] := A.lt_of_not_le(λ back => is(A.eq_of_le(back, around.behind(i, by omega))));
+            return Missing(g, before(around), λ a m => {
+                let ⟨j, late, there⟩ := Index::of_mem_drop(m);
+                rw(-there);
+                A.lt_of_lt_of_le(next, s.in_order.at_most(i = i, by omega))
+            });
+        }
+        Missing(g, before(around), λ a m => {
+            let ⟨j, late, there⟩ := Index::of_mem_drop(m);
+            false_elim(by omega)
+        })
+    }
+
+    fn has(s: SortedVec<A>, x: A) → Bool {
+        match s.search(x) {
+            Here(_, _) => true,
+            Missing(_, _, _) => false,
+        }
+    }
+
+    fn insert(s: SortedVec<A>, x: A) → SortedVec<A> {
+        match s.search(x) {
+            Here(_, _) => s,
+            Missing(g, before, behind) =>
+                SortedVec { items: s.items.insert_at(g, x), increasing: Squash::mk(s.in_order.insert_at(g, before, behind)) },
+        }
+    }
+
+    fn remove(s: SortedVec<A>, x: A) → SortedVec<A> {
+        match s.search(x) {
+            Here(i, _) => SortedVec { items: s.items.remove_at(i), increasing: Squash::mk(s.in_order.remove_at(i)) },
+            Missing(_, _, _) => s,
+        }
+    }
+}
+
+fn SortedVec::of<A: Compare>(xs: List<A>) → SortedVec<A> {
     match xs {
-        [] => Unit,
-        [y, ..t] with (ih) => (x < y) × ih,
+        [] => SortedVec::empty,
+        [x, .._] with (rest) => rest.insert(x),
     }
 }
 
-fn StrictlySorted(xs: List<ℕ>) → Sort {
+// # What is in it
+
+namespace SortedVec<A: Compare> {
+    theorem mem_insert(s: SortedVec<A>, x, a: A): a ∈ s.insert(x).items ↔ a = x ∨ a ∈ s.items {
+        rw(insert);
+        match s.search(x) {
+            Here(i, is) => ⟨λ m => Inr(m), λ m => match m {
+                Inl(same) => by ground(same, is, i.mem),
+                Inr(m) => m,
+            }⟩,
+            Missing(g, _, _) => List::mem_insert_at(s.items, g, x, a),
+        }
+    }
+
+    theorem mem_remove(s: SortedVec<A>, x, a: A): a ∈ s.remove(x).items ↔ ¬(a = x) ∧ a ∈ s.items {
+        rw(remove);
+        match s.search(x) {
+            Here(i, is) => by ground(s.in_order.mem_remove_at(i, a), is),
+            Missing(g, before, behind) => {
+                have parts := mem_append_iff(s.items.take(g.at), s.items.drop(g.at), a);
+                rw(take_append_drop(s.items, g.at)) in parts;
+                have low: a ∈ s.items.take(g.at) → ¬(a = x) := λ m => A.ne_of_lt(before(a, m));
+                have high: a ∈ s.items.drop(g.at) → ¬(a = x) := λ m same => A.ne_of_lt(behind(a, m), same.symm);
+                by ground(parts, low, high)
+            },
+        }
+    }
+
+    // Neither half of the list has it.
+    theorem missing(
+        { s: SortedVec<A> }, { x: A }, g: Gap(s.items),
+        before: ∀ a ∈ s.items.take(g.at), a < x,
+        behind: ∀ a ∈ s.items.drop(g.at), x < a,
+    ): ¬(x ∈ s.items) {
+        have parts := mem_append_iff(s.items.take(g.at), s.items.drop(g.at), x);
+        rw(take_append_drop(s.items, g.at)) in parts;
+        λ m => match parts.mp(m) {
+            Inl(m) => A.ne_of_lt(before(x, m), Refl()),
+            Inr(m) => A.ne_of_lt(behind(x, m), Refl()),
+        }
+    }
+
+    theorem has_iff_mem(s: SortedVec<A>, x: A): s.has(x) ↔ x ∈ s.items {
+        rw(has);
+        match s.search(x) {
+            Here(i, is) => by ground(is, i.mem),
+            Missing(g, before, behind) => by ground(missing(g, before, behind)),
+        }
+    }
+}
+
+theorem SortedVec::mem_of<A: Compare>(xs: List<A>, a: A): a ∈ SortedVec::of(xs).items ↔ a ∈ xs {
     match xs {
-        [] => Unit,
-        [x, ..t] with (ih) => AllGt(x, t) × ih,
+        [] => ⟨λ m => m, λ m => m⟩,
+        [x, ..t] with (ih) => by ground(SortedVec::mem_insert(SortedVec::of(t), x, a), ih),
     }
 }
 
-theorem weaken_lt(x, y, z: ℕ, h: x <= y, g: y < z): x < z { by omega }
-
-theorem lt_le(x, y: ℕ, h: x < y): x <= y { by omega }
-
-theorem all_gt_weaken(x, y: ℕ, xs: List<ℕ>, h: x <= y): AllGt(y, xs) → AllGt(x, xs) {
-    match xs {
-        [] => λ(u: Unit) => Triv,
-        [z, ..t] with (ih) => λ(p: AllGt(y, [z, ..t])) => (weaken_lt(x, y, z, h, p.fst), ih(p.snd)),
-    }
-}
-
-theorem all_gt_mem(x, y: ℕ, xs: List<ℕ>): AllGt(x, xs) → Mem(y, xs) → x < y {
-    match xs {
-        [] => λ(u: Unit, h: Empty) => false_elim(h),
-        [z, ..t] with (ih) => λ(p: AllGt(x, [z, ..t]), h: Mem(y, [z, ..t])) => match h {
-            Inl(e) => J(λ(w: ℕ, q: z = w) => x < w, p.fst, e.symm),
-            Inr(m) => ih(p.snd, m),
-        },
-    }
-}
-
-theorem too_small(n: ℕ, h: n < n): Empty { by omega }
-
-theorem all_gt_not_mem(x: ℕ, xs: List<ℕ>, p: AllGt(x, xs), m: Mem(x, xs)): Empty {
-    too_small(x, all_gt_mem(x, x, xs, p, m))
-}
-
-theorem list_nth_of_at_sq(xs: List<ℕ>, i: ℕ, h: i < xs.len()): xs.get(i) = Some(at(xs, i, h)) {
-    read_index(xs, i, h).found
-}
-
-fn half_state(n: ℕ) → ℕ × ℕ {
-    match n {
-        0 => (0, 0),
-        k + 1 with (ih) => (ih.snd, Succ(ih.fst)),
-    }
-}
-
-fn half2(n: ℕ) → ℕ { half_state(n).fst }
-
-fn gap(hi, lo: ℕ) → ℕ {
-    match lo generalizing (hi) {
-        0 => hi,
-        k + 1 with (ih) => match hi {
-            0 => 0,
-            j + 1 => ih(j),
-        },
-    }
-}
-
-fn smaller_bit(x, y: ℕ) → Bool {
-    match x generalizing (y) {
-        0 => match y {
-            0 => false,
-            j + 1 => true,
-        },
-        k + 1 with (ih) => match y {
-            0 => false,
-            j + 1 => ih(j),
-        },
-    }
-}
-
-fn search_half(xs: List<ℕ>, target, lo, hi, mid: ℕ, step: ℕ → ℕ → ℕ) → ℕ {
-    choose(smaller_bit(lookup_option_payload(0, xs.get(mid)), target), step(Succ(mid), hi), step(lo, mid))
-}
-
-fn bsearch_fuel(xs: List<ℕ>, target, lo, hi, fuel: ℕ) → ℕ {
-    match fuel generalizing (lo, hi) {
-        0 => lo,
-        k + 1 with (ih) =>
-            choose(smaller_bit(lo, hi), search_half(xs, target, lo, hi, lo + half2(gap(hi, lo)), ih), lo),
-    }
-}
-
-fn LowerBoundSpec(xs: List<ℕ>, target, lb: ℕ) → Sort {
-    (lb <= xs.len()) × (∀ i < lb, (h: i < xs.len()) → at(xs, i, h) < target) × (i: ℕ) → lb <= i → (h: i < xs.len()) → target <= at(xs, i, h)
-}
-
-fn sorted_remove(xs: List<ℕ>, x: ℕ) → List<ℕ> {
-    match xs {
-        [] => [],
-        [y, ..t] with (ih) => choose(same(x, y), t, [y, ..ih]),
-    }
-}
-
-theorem gt_remove_step(
-    a, y: ℕ, t, rest: List<ℕ>, b: Bool,
-    h: AllGt(a, [y, ..t]),
-    p: AllGt(a, rest),
-): AllGt(a, choose(b, t, [y, ..rest])) {
-    match b {
-        true => h.snd,
-        false => (h.fst, p),
-    }
-}
-
-theorem all_gt_sorted_remove(a, x: ℕ, xs: List<ℕ>): AllGt(a, xs) → AllGt(a, sorted_remove(xs, x)) {
-    match xs {
-        [] => λ(u: Unit) => Triv,
-        [y, ..t] with (ih) =>
-            λ(p: AllGt(a, [y, ..t])) => gt_remove_step(a, y, t, sorted_remove(t, x), same(x, y), p, ih(p.snd)),
-    }
-}
-
-theorem remove_step(
-    y: ℕ, t, rest: List<ℕ>, b: Bool,
-    s: StrictlySorted(t),
-    g: AllGt(y, rest),
-    p: StrictlySorted(rest),
-): StrictlySorted(choose(b, t, [y, ..rest])) {
-    match b {
-        true => s,
-        false => (g, p),
-    }
-}
-
-theorem sorted_remove_sorted(xs: List<ℕ>, x: ℕ): StrictlySorted(xs) → StrictlySorted(sorted_remove(xs, x)) {
-    match xs {
-        [] => λ(u: Unit) => Triv,
-        [y, ..t] with (ih) =>
-            λ(p: StrictlySorted([y, ..t])) => remove_step(y, t, sorted_remove(t, x), same(x, y), p.snd, all_gt_sorted_remove(y, x, t, p.fst), ih(p.snd)),
-    }
-}
-
-fn Order3(x, y: ℕ) → Sort { x < y ∨ x = y ∨ y < x }
-
-theorem small_zero(k: ℕ): 0 < Succ(k) { by omega }
-
-theorem small_next(i, j: ℕ, p: i < j): Succ(i) < Succ(j) { by omega }
-
-fn lift_order(i, j: ℕ, h: Order3(i, j)) → Order3(Succ(i), Succ(j)) {
-    match h {
-        Inl(p) => Inl<Succ(i) < Succ(j), Succ(i) = Succ(j) ∨ Succ(j) < Succ(i)>(small_next(i, j, p)),
-        Inr(q) => Inr<Succ(i) < Succ(j), Succ(i) = Succ(j) ∨ Succ(j) < Succ(i)>(match q {
-            Inl(e) => Inl<Succ(i) = Succ(j), Succ(j) < Succ(i)>(next_eq(e)),
-            Inr(p) => Inr<Succ(i) = Succ(j), Succ(j) < Succ(i)>(small_next(j, i, p)),
-        }),
-    }
-}
-
-fn order3(x, y: ℕ) → Order3(x, y) {
-    match x generalizing (y) {
-        0 => match y {
-            0 => Inr<0 < 0, 0 = 0 ∨ 0 < 0>(Inl<0 = 0, 0 < 0>(Refl())),
-            j + 1 => Inl<0 < Succ(j), 0 = Succ(j) ∨ Succ(j) < 0>(small_zero(j)),
-        },
-        i + 1 with (ih) => match y {
-            0 => Inr<Succ(i) < 0, Succ(i) = 0 ∨ 0 < Succ(i)>(Inr<Succ(i) = 0, 0 < Succ(i)>(small_zero(i))),
-            j + 1 => lift_order(i, j, ih(j)),
-        },
-    }
-}
-
-fn insert_step(x, y: ℕ, t, rest: List<ℕ>, h: Order3(x, y)) → List<ℕ> {
-    match h {
-        Inl(p) => [x, y, ..t],
-        Inr(q) => match q {
-            Inl(e) => [y, ..t],
-            Inr(p) => [y, ..rest],
-        },
-    }
-}
-
-fn sorted_insert(xs: List<ℕ>, x: ℕ) → List<ℕ> {
-    match xs {
-        [] => [x],
-        [y, ..t] with (ih) => insert_step(x, y, t, ih, order3(x, y)),
-    }
-}
-
-theorem gt_insert_step(
-    a, x, y: ℕ, t, rest: List<ℕ>, h: Order3(x, y),
-    p: a < x,
-    g: AllGt(a, [y, ..t]),
-    r: AllGt(a, rest),
-): AllGt(a, insert_step(x, y, t, rest, h)) {
-    match h {
-        Inl(l) => (p, g),
-        Inr(q) => match q {
-            Inl(e) => g,
-            Inr(l) => (g.fst, r),
-        },
-    }
-}
-
-theorem all_gt_sorted_insert(a, x: ℕ, xs: List<ℕ>, h: a < x): AllGt(a, xs) → AllGt(a, sorted_insert(xs, x)) {
-    match xs {
-        [] => λ(u: Unit) => (h, Triv),
-        [y, ..t] with (ih) =>
-            λ(p: AllGt(a, [y, ..t])) => gt_insert_step(a, x, y, t, sorted_insert(t, x), order3(x, y), h, p, ih(p.snd)),
-    }
-}
-
-theorem insert_sorted_step(
-    x, y: ℕ, t: List<ℕ>, h: Order3(x, y),
-    s: StrictlySorted([y, ..t]),
-    ih: StrictlySorted(sorted_insert(t, x)),
-): StrictlySorted(insert_step(x, y, t, sorted_insert(t, x), h)) {
-    match h {
-        Inl(p) => ((p, all_gt_weaken(x, y, t, lt_le(x, y, p), s.fst)), s),
-        Inr(q) => match q {
-            Inl(e) => s,
-            Inr(p) => (all_gt_sorted_insert(y, x, t, p, s.fst), ih),
-        },
-    }
-}
-
-theorem sorted_insert_sorted(xs: List<ℕ>, x: ℕ): StrictlySorted(xs) → StrictlySorted(sorted_insert(xs, x)) {
-    match xs {
-        [] => λ(u: Unit) => (Triv, Triv),
-        [y, ..t] with (ih) => λ(s: StrictlySorted([y, ..t])) => insert_sorted_step(x, y, t, order3(x, y), s, ih(s.snd)),
-    }
-}
-
-struct SortedVec {
-    elems: List<ℕ>,
-    sorted: StrictlySorted(elems),
-}
-
-fn vec_empty() → SortedVec { SortedVec::mk([], Triv) }
-
-fn vec_clear(s: SortedVec) → SortedVec { vec_empty() }
-
-fn vec_len(s: SortedVec) → ℕ { s.elems.len() }
-
-fn vec_Mem(s: SortedVec, x: ℕ) → Sort { Mem(x, s.elems) }
-
-fn vec_at(s: SortedVec, i: ℕ, h: i < vec_len(s)) → ℕ { at(s.elems, i, h) }
-
-fn vec_min(s: SortedVec, h: 0 < vec_len(s)) → ℕ { vec_at(s, 0, h) }
-
-fn vec_lower_bound(s: SortedVec, x: ℕ) → ℕ { bsearch_fuel(s.elems, x, 0, vec_len(s), vec_len(s)) }
-
-fn vec_has(s: SortedVec, x: ℕ) → Bool {
-    match s.elems.get(vec_lower_bound(s, x)) {
-        None => false,
-        Some(v) => same(v, x),
-    }
-}
-
-fn vec_insert(s: SortedVec, x: ℕ) → SortedVec {
-    SortedVec::mk(sorted_insert(s.elems, x), sorted_insert_sorted(s.elems, x, s.sorted))
-}
-
-fn vec_remove(s: SortedVec, x: ℕ) → SortedVec {
-    SortedVec::mk(sorted_remove(s.elems, x), sorted_remove_sorted(s.elems, x, s.sorted))
-}
-
-theorem vec_len_empty(): vec_len(vec_empty()) = 0 { Refl() }
-
-theorem vec_len_clear(s: SortedVec): vec_len(vec_clear(s)) = 0 { Refl() }
-
-fn nat_lt_rel(i, j: ℕ) → Sort { i < j }
-
-theorem sorted_pairs(xs: List<ℕ>): StrictlySorted(xs) → Pairwise(xs, nat_lt_rel) {
-    match xs {
-        [] => λ(p: Unit) => Triv,
-        [x, ..t] with (ih) =>
-            λ(p: StrictlySorted([x, ..t])) => pairwise_cons(nat_lt_rel, x, t, λ(y: ℕ) => all_gt_mem(x, y, t, p.fst), ih(p.snd)),
-    }
-}
-
-theorem mem_of_at_sq(xs: List<ℕ>, i: ℕ, h: i < xs.len()): Mem(at(xs, i, h), xs) {
-    nth_mem(xs, i, at(xs, i, h), at_nth(xs, i, h))
-}
-
-struct Located(xs: List<ℕ>, x: ℕ) {
-    index: ℕ,
-    valid: index < xs.len(),
-    value: at(xs, index, valid) = x,
-}
-
-theorem exists_at_sq_of_mem(xs: List<ℕ>, x: ℕ, m: Mem(x, xs)): Located(xs, x) {
-    let w := mem_to_nth(xs, x, m);
-    Located::mk(w.witness, w.proof.fst, at_of_nth(xs, w.witness, w.proof.fst, x, w.proof.snd))
-}
-
-theorem all_gt_at(x: ℕ, xs: List<ℕ>, h: AllGt(x, xs), i: ℕ, p: i < xs.len()): x < at(xs, i, p) {
-    all_gt_mem(x, at(xs, i, p), xs, h, mem_of_at_sq(xs, i, p))
-}
-
-theorem sorted_mono_lt(
-    xs: List<ℕ>,
-    s: StrictlySorted(xs),
-    i, j: ℕ,
-    l: i < j,
-    p: i < xs.len(), q: j < xs.len(),
-): at(xs, i, p) < at(xs, j, q) {
-    pairwise_nth(xs, nat_lt_rel, i, j, at(xs, i, p), at(xs, j, q), sorted_pairs(xs, s), l, at_nth(xs, i, p), at_nth(xs, j, q))
-}
-
-theorem vec_le_eq(a, b: ℕ, h: a = b): a <= b { by omega }
-
-theorem vec_absurd(a, b: ℕ, h: a <= b, g: b < a): Empty { by omega }
-
-theorem vec_trans(a, b, c: ℕ, h: a <= b, p: b <= c): a <= c { by omega }
-
-theorem vec_bound(i, j, n: ℕ, h: i < j, g: j <= n): i < n { by omega }
-
-theorem vec_refl(n: ℕ): n <= n { by omega }
-
-theorem sorted_mono_le(
-    xs: List<ℕ>,
-    s: StrictlySorted(xs),
-    i, j: ℕ,
-    l: i <= j,
-    p: i < xs.len(), q: j < xs.len(),
-): at(xs, i, p) <= at(xs, j, q) {
-    match order3(i, j) {
-        Inl(h) => lt_le(at(xs, i, p), at(xs, j, q), sorted_mono_lt(xs, s, i, j, h, p, q)),
-        Inr(k) => match k {
-            Inl(e) =>
-                vec_le_eq(at(xs, i, p), at(xs, j, q), at_of_nth_eq(xs, xs, i, j, p, q, cong(List::get<ℕ>(xs), i, j, e))),
-            Inr(h) => false_elim(vec_absurd(i, j, l, h)),
-        },
-    }
-}
-
-theorem nth_or_at(xs: List<ℕ>, i, fallback: ℕ, h: i < xs.len()):
-    lookup_option_payload(fallback, xs.get(i)) = at(xs, i, h)
+theorem in_order_once:
+    SortedVec::of([5, 2, 9, 2]).items = [2, 5, 9] ∧ SortedVec::of([5, 2, 9, 2]).remove(5).items = [2, 9]
 {
-    cong(lookup_option_payload(fallback), xs.get(i), Some(at(xs, i, h)), at_nth(xs, i, h))
-}
-
-theorem half_sum_step(a, b, n: ℕ, e: a + b = n): b + Succ(a) = Succ(n) { by omega }
-
-theorem half_sum(n: ℕ): half_state(n).fst + half_state(n).snd = n {
-    match n {
-        0 => Refl(),
-        k + 1 with (ih) => half_sum_step(half_state(k).fst, half_state(k).snd, k, ih),
-    }
-}
-
-theorem half_gap(a, b: ℕ, e: a <= b, h: b <= Succ(a)): (b <= Succ(a)) × (Succ(a) <= Succ(b)) { (h, le_step(a, b, e)) }
-
-theorem half_order(n: ℕ): (half_state(n).fst <= half_state(n).snd) × (half_state(n).snd <= Succ(half_state(n).fst)) {
-    match n {
-        0 => (le_base(0), le_base(1)),
-        k + 1 with (ih) => half_gap(half_state(k).fst, half_state(k).snd, ih.fst, ih.snd),
-    }
-}
-
-theorem data_half_lower(a, b, n: ℕ, e: a + b = n, h: a <= b): a + a <= n { by omega }
-
-theorem data_half_upper(a, b, n: ℕ, e: a + b = n, h: b <= Succ(a)): n <= a + a + 1 { by omega }
-
-theorem half2_bounds(n: ℕ): (half2(n) + half2(n) <= n) × (n <= half2(n) + half2(n) + 1) {
-    (data_half_lower(half2(n), half_state(n).snd, n, half_sum(n), half_order(n).fst), data_half_upper(half2(n), half_state(n).snd, n, half_sum(n), half_order(n).snd))
-}
-
-fn MemberEq(z: ℕ, a, b: List<ℕ>) → Sort { Mem(z, a) ↔ Mem(z, b) }
-
-theorem mem_ident(z: ℕ, xs: List<ℕ>): MemberEq(z, xs, xs) { ⟨λ(m: Mem(z, xs)) => m, λ(m: Mem(z, xs)) => m⟩ }
-
-theorem skip_new(x, z: ℕ, xs: List<ℕ>, ne: (z = x) → Empty): MemberEq(z, [x, ..xs], xs) {
-    ⟨
-        λ(m: Mem(z, [x, ..xs])) => match m {
-            Inl(e) => false_elim(ne(e)),
-            Inr(k) => k,
-        },
-        mem_cons(z, x, xs),
-    ⟩
-}
-
-theorem keep_cons(z, x: ℕ, a, b: List<ℕ>, f: Mem(z, a) → Mem(z, b), m: Mem(z, [x, ..a])): Mem(z, [x, ..b]) {
-    match m {
-        Inl(e) => Inl<(z = x), Mem(z, b)>(e),
-        Inr(p) => mem_cons(z, x, b, f(p)),
-    }
-}
-
-theorem keep_pair(z, x: ℕ, a, b: List<ℕ>, p: MemberEq(z, a, b)): MemberEq(z, [x, ..a], [x, ..b]) {
-    ⟨keep_cons(z, x, a, b, p.mp), keep_cons(z, x, b, a, p.mpr)⟩
-}
-
-theorem insert_same_step(
-    x, y: ℕ, t, rest: List<ℕ>, p: Order3(x, y),
-    m: Mem(x, rest),
-): Mem(x, insert_step(x, y, t, rest, p)) {
-    match p {
-        Inl(l) => mem_head(x, [y, ..t]),
-        Inr(q) => match q {
-            Inl(e) => Inl<(x = y), Mem(x, t)>(e),
-            Inr(l) => mem_cons(x, y, rest, m),
-        },
-    }
-}
-
-theorem mem_sorted_insert_same(xs: List<ℕ>, x: ℕ): Mem(x, sorted_insert(xs, x)) {
-    match xs {
-        [] => mem_head(x, []),
-        [y, ..t] with (ih) => insert_same_step(x, y, t, sorted_insert(t, x), order3(x, y), ih),
-    }
-}
-
-theorem insert_other_step(
-    x, y, z: ℕ, t, rest: List<ℕ>,
-    ne: (z = x) → Empty,
-    p: Order3(x, y),
-    m: MemberEq(z, rest, t),
-): MemberEq(z, insert_step(x, y, t, rest, p), [y, ..t]) {
-    match p {
-        Inl(l) => skip_new(x, z, [y, ..t], ne),
-        Inr(q) => match q {
-            Inl(e) => mem_ident(z, [y, ..t]),
-            Inr(l) => keep_pair(z, y, rest, t, m),
-        },
-    }
-}
-
-theorem mem_sorted_insert_other(xs: List<ℕ>, x, z: ℕ, ne: (z = x) → Empty): MemberEq(z, sorted_insert(xs, x), xs) {
-    match xs {
-        [] => skip_new(x, z, [], ne),
-        [y, ..t] with (ih) => insert_other_step(x, y, z, t, sorted_insert(t, x), ne, order3(x, y), ih),
-    }
-}
-
-theorem remove_exclude(
-    x, y: ℕ, t, rest: List<ℕ>, b: Bool,
-    g: AllGt(y, t),
-    ih: Mem(x, rest) → Empty,
-): same(x, y) = b → Mem(x, choose(b, t, [y, ..rest])) → Empty {
-    match b {
-        true => λ(h: same(x, y), m: Mem(x, t)) => all_gt_not_mem(y, t, g, mem_move(x, y, t, same_sound(x, y, h), m)),
-        false => λ(h: same(x, y) = false, m: Mem(x, [y, ..rest])) => match m {
-            Inl(e) => conflict(same(x, y), h, J(λ(v: ℕ, p: x = v) => same(x, v), same_self(x), e)),
-            Inr(k) => ih(k),
-        },
-    }
-}
-
-theorem not_mem_sorted_remove_same(xs: List<ℕ>, x: ℕ): StrictlySorted(xs) → Mem(x, sorted_remove(xs, x)) → Empty {
-    match xs {
-        [] => λ(p: Unit, m: Empty) => m,
-        [y, ..t] with (ih) =>
-            λ(s: StrictlySorted([y, ..t])) => remove_exclude(x, y, t, sorted_remove(t, x), same(x, y), s.fst, ih(s.snd), Refl()),
-    }
-}
-
-theorem remove_other_step(
-    x, y, z: ℕ, t, rest: List<ℕ>,
-    ne: (z = x) → Empty,
-    b: Bool,
-    p: MemberEq(z, rest, t),
-): same(x, y) = b → MemberEq(z, choose(b, t, [y, ..rest]), [y, ..t]) {
-    match b {
-        false => λ(e: same(x, y) = false) => keep_pair(z, y, rest, t, p),
-        true =>
-            λ(e: same(x, y)) => ⟨mem_cons(z, y, t), skip_new(y, z, t, λ(q: z = y) => ne(q.trans(same_sound(x, y, e).symm))).mp⟩,
-    }
-}
-
-theorem mem_sorted_remove_other(xs: List<ℕ>, x, z: ℕ, ne: (z = x) → Empty): MemberEq(z, sorted_remove(xs, x), xs) {
-    match xs {
-        [] => mem_ident(z, []),
-        [y, ..t] with (ih) => remove_other_step(x, y, z, t, sorted_remove(t, x), ne, same(x, y), ih, Refl()),
-    }
-}
-
-theorem nth_past_none_nat(xs: List<ℕ>, k: ℕ, h: xs.len() <= k): xs.get(k) = None<ℕ> { nth_past_end(xs, k, h) }
-
-theorem min_le_all(s: SortedVec, h: 0 < vec_len(s), x: ℕ, m: vec_Mem(s, x)): vec_min(s, h) <= x {
-    let w := exists_at_sq_of_mem(s.elems, x, m);
-    vec_trans(vec_min(s, h), at(s.elems, w.index, w.valid), x, sorted_mono_le(s.elems, s.sorted, 0, w.index, le_base(w.index), h, w.valid), vec_le_eq(at(s.elems, w.index, w.valid), x, w.value))
-}
-
-theorem mem_insert_same(s: SortedVec, x: ℕ): vec_Mem(vec_insert(s, x), x) { mem_sorted_insert_same(s.elems, x) }
-
-theorem mem_insert_other(s: SortedVec, x, z: ℕ, ne: (z = x) → Empty): MemberEq(z, vec_insert(s, x).elems, s.elems) {
-    mem_sorted_insert_other(s.elems, x, z, ne)
-}
-
-theorem not_mem_remove_same(s: SortedVec, x: ℕ): vec_Mem(vec_remove(s, x), x) → Empty {
-    not_mem_sorted_remove_same(s.elems, x, s.sorted)
-}
-
-theorem mem_remove_other(s: SortedVec, x, z: ℕ, ne: (z = x) → Empty): MemberEq(z, vec_remove(s, x).elems, s.elems) {
-    mem_sorted_remove_other(s.elems, x, z, ne)
-}
-
-// The open interval [lo,hi) contains the as yet unclassified elements.
-// Each branch consumes one unit of fuel and classifies the midpoint.
-fn Comparison(a, b: ℕ, v: Bool) → Sort {
-    match v {
-        true => a < b,
-        false => b <= a,
-    }
-}
-
-theorem cmp_succ(a, b: ℕ, v: Bool): Comparison(a, b, v) → Comparison(Succ(a), Succ(b), v) {
-    match v {
-        true => small_next(a, b),
-        false => le_step(b, a),
-    }
-}
-
-theorem cmp_bit(a, b: ℕ): Comparison(a, b, smaller_bit(a, b)) {
-    match a generalizing (b) {
-        0 => match b {
-            0 => le_base(0),
-            k + 1 => small_zero(k),
-        },
-        i + 1 with (ih) => match b {
-            0 => le_base(Succ(i)),
-            k + 1 => cmp_succ(i, k, smaller_bit(i, k), ih(k)),
-        },
-    }
-}
-
-theorem gap_up(a, b, d: ℕ, h: b = a + d): Succ(b) = Succ(a) + d { by omega }
-
-theorem gap_sum(a, b: ℕ): a <= b → b = a + gap(b, a) {
-    match a generalizing (b) {
-        0 => λ(p: 0 <= b) => Refl(),
-        i + 1 with (ih) => match b {
-            0 => λ(p: Succ(i) <= 0) => false_elim(list_bad_zero(i, p)),
-            k + 1 => λ(p: Succ(i) <= Succ(k)) => gap_up(i, k, gap(k, i), ih(k, list_le_pred(i, k, p))),
-        },
-    }
-}
-
-theorem interval_width(a, b, d, n: ℕ, h: b = a + d, e: d <= n): b <= a + n { by omega }
-
-theorem left_edge(a, d: ℕ): a <= a + d { by omega }
-
-theorem pivot_inside(a, b, d, m: ℕ, h: a < b, e: b = a + d, p: m + m <= d): a + m < b { by omega }
-
-theorem fuel_left(a, b, m, k: ℕ, p: a <= m, q: m < b, f: b <= a + Succ(k)): m <= a + k { by omega }
-
-theorem fuel_right(a, b, m, k: ℕ, p: a <= m, q: m < b, f: b <= a + Succ(k)): b <= Succ(m) + k { by omega }
-
-theorem no_width(a, b: ℕ, h: b <= a + 0): b <= a { by omega }
-
-theorem interval_push(a, b, n: ℕ, h: a < b, p: b <= n): a <= n { by omega }
-
-fn BelowCut(xs: List<ℕ>, x, l: ℕ) → Sort { ∀ i < l, (p: i < xs.len()) → at(xs, i, p) < x }
-
-fn AboveCut(xs: List<ℕ>, x, r: ℕ) → Sort { (i: ℕ) → r <= i → (p: i < xs.len()) → x <= at(xs, i, p) }
-
-fn SearchLaw(xs: List<ℕ>, x, k: ℕ, f: ℕ → ℕ → ℕ) → Sort {
-    (l: ℕ) → (r: ℕ) → l <= r → r <= xs.len() → r <= l + k → BelowCut(xs, x, l) → AboveCut(xs, x, r) → LowerBoundSpec(xs, x, f(l, r))
-}
-
-theorem close_interval(
-    xs: List<ℕ>, x, l, r: ℕ,
-    p: l <= r,
-    q: r <= xs.len(),
-    done: r <= l,
-    a: BelowCut(xs, x, l),
-    b: AboveCut(xs, x, r),
-): LowerBoundSpec(xs, x, l) {
-    (vec_trans(l, r, xs.len(), p, q), (a, λ(i: ℕ, h: l <= i) => b(i, vec_trans(r, l, i, done, h))))
-}
-
-theorem split_interval(
-    xs: List<ℕ>,
-    s: StrictlySorted(xs),
-    x, l, r, m, k: ℕ, f: ℕ → ℕ → ℕ,
-    ih: SearchLaw(xs, x, k, f),
-    p: l <= m,
-    q: m < r,
-    u: r <= xs.len(),
-    fuel: r <= l + Succ(k),
-    a: BelowCut(xs, x, l),
-    b: AboveCut(xs, x, r),
-    valid: m < xs.len(), v: Bool,
-): Comparison(at(xs, m, valid), x, v) → LowerBoundSpec(xs, x, choose(v, f(Succ(m), r), f(l, m))) {
-    match v {
-        true =>
-            λ(lt: at(xs, m, valid) < x) => ih(Succ(m), r, q, u, fuel_right(l, r, m, k, p, q, fuel), λ(i: ℕ, h: i < Succ(m), t: i < xs.len()) => weaken_lt(at(xs, i, t), at(xs, m, valid), x, sorted_mono_le(xs, s, i, m, list_le_pred(i, m, h), t, valid), lt), b),
-        false =>
-            λ(ge: x <= at(xs, m, valid)) => ih(l, m, p, interval_push(m, r, xs.len(), q, u), fuel_left(l, r, m, k, p, q, fuel), a, λ(i: ℕ, h: m <= i, t: i < xs.len()) => vec_trans(x, at(xs, m, valid), at(xs, i, t), ge, sorted_mono_le(xs, s, m, i, h, valid, t))),
-    }
-}
-
-theorem search_step_spec(
-    xs: List<ℕ>,
-    s: StrictlySorted(xs),
-    x, l, r, k: ℕ, f: ℕ → ℕ → ℕ,
-    ih: SearchLaw(xs, x, k, f),
-    p: l <= r,
-    q: r <= xs.len(),
-    fuel: r <= l + Succ(k),
-    a: BelowCut(xs, x, l),
-    b: AboveCut(xs, x, r),
-    v: Bool,
-): Comparison(l, r, v) → LowerBoundSpec(xs, x, choose(v, search_half(xs, x, l, r, l + half2(gap(r, l)), f), l)) {
-    match v {
-        false => λ(done: r <= l) => close_interval(xs, x, l, r, p, q, done, a, b),
-        true => λ(lt: l < r) => {
-            let m := l + half2(gap(r, l));
-            let h := pivot_inside(l, r, gap(r, l), half2(gap(r, l)), lt, gap_sum(l, r, p), half2_bounds(gap(r, l)).fst);
-            let t := vec_bound(m, r, xs.len(), h, q);
-            let z := lookup_option_payload(0, xs.get(m));
-            split_interval(xs, s, x, l, r, m, k, f, ih, left_edge(l, half2(gap(r, l))), h, q, fuel, a, b, t, smaller_bit(z, x), J(λ(y: ℕ, e: z = y) => Comparison(y, x, smaller_bit(z, x)), cmp_bit(z, x), nth_or_at(xs, m, 0, t)))
-        },
-    }
-}
-
-theorem interval_search(xs: List<ℕ>, s: StrictlySorted(xs), x, k: ℕ):
-    SearchLaw(xs, x, k, λ(l, r: ℕ) => bsearch_fuel(xs, x, l, r, k))
-{
-    match k {
-        0 =>
-            λ(l, r: ℕ, p: l <= r, q: r <= xs.len(), fuel: r <= l + 0) => close_interval(xs, x, l, r, p, q, no_width(l, r, fuel)),
-        j + 1 with (ih) =>
-            λ(l, r: ℕ, p: l <= r, q: r <= xs.len(), fuel: r <= l + Succ(j), a: BelowCut(xs, x, l), b: AboveCut(xs, x, r)) => search_step_spec(xs, s, x, l, r, j, λ(i, n: ℕ) => bsearch_fuel(xs, x, i, n, j), ih, p, q, fuel, a, b, smaller_bit(l, r), cmp_bit(l, r)),
-    }
-}
-
-theorem bsearch_fuel_spec(
-    xs: List<ℕ>,
-    s: StrictlySorted(xs),
-    x, k, l, r: ℕ,
-    p: l <= r,
-    q: r <= xs.len(),
-    h: gap(r, l) <= k,
-    a: BelowCut(xs, x, l),
-    b: AboveCut(xs, x, r),
-): LowerBoundSpec(xs, x, bsearch_fuel(xs, x, l, r, k)) {
-    interval_search(xs, s, x, k, l, r, p, q, interval_width(l, r, gap(r, l), k, gap_sum(l, r, p), h), a, b)
-}
-
-theorem sorted_vec_lb_spec(s: SortedVec, x: ℕ): LowerBoundSpec(s.elems, x, vec_lower_bound(s, x)) {
-    let n := vec_len(s);
-    bsearch_fuel_spec(s.elems, s.sorted, x, n, 0, n, le_base(n), vec_refl(n), vec_refl(n), λ(i: ℕ, h: i < 0, p: i < n) => false_elim(below_empty(i, h)), λ(i: ℕ, h: n <= i, p: i < n) => false_elim(vec_absurd(n, i, h, p)))
-}
-
-theorem lower_bound_le(s: SortedVec, x: ℕ): vec_lower_bound(s, x) <= vec_len(s) { sorted_vec_lb_spec(s, x).fst }
-
-theorem lower_bound_below(s: SortedVec, x, i: ℕ, l: i < vec_lower_bound(s, x), h: i < vec_len(s)): vec_at(s, i, h) < x {
-    sorted_vec_lb_spec(s, x).snd.fst(i, l, h)
-}
-
-theorem lower_bound_above(
-    s: SortedVec, x, i: ℕ,
-    l: vec_lower_bound(s, x) <= i,
-    h: i < vec_len(s),
-): x <= vec_at(s, i, h) {
-    sorted_vec_lb_spec(s, x).snd.snd(i, l, h)
-}
-
-theorem index_after(i, b, a, x: ℕ, e: a = x, h: i < b → a < x): b <= i {
-    match order3(i, b) {
-        Inl(p) => false_elim(below_distinct(a, x, h(p), e)),
-        Inr(q) => match q {
-            Inl(p) => vec_le_eq(b, i, p),
-            Inr(p) => lt_le(b, i, p),
-        },
-    }
-}
-
-theorem eq_between(x, y, z: ℕ, p: x <= y, q: y <= z, e: z = x): y = x { by omega }
-
-theorem lb_member(s: SortedVec, x: ℕ, m: vec_Mem(s, x)): s.elems.get(vec_lower_bound(s, x)) = Some(x) {
-    let w := exists_at_sq_of_mem(s.elems, x, m);
-    let i := w.index;
-    let b := vec_lower_bound(s, x);
-    let l :=
-        index_after(i, b, vec_at(s, i, w.valid), x, w.value, λ(t: i < b) => lower_bound_below(s, x, i, t, w.valid));
-    let p := weaken_lt(b, i, vec_len(s), l, w.valid);
-    let e :=
-        eq_between(x, vec_at(s, b, p), vec_at(s, i, w.valid), lower_bound_above(s, x, b, vec_refl(b), p), sorted_mono_le(s.elems, s.sorted, b, i, l, p, w.valid), w.value);
-    at_nth(s.elems, b, p).trans(cong(Some<ℕ>, vec_at(s, b, p), x, e))
-}
-
-fn found_number(o: Option<ℕ>, x: ℕ) → Bool {
-    match o {
-        None => false,
-        Some(y) => same(y, x),
-    }
-}
-
-theorem number_hit(o: Option<ℕ>, x: ℕ): found_number(o, x) → o = Some(x) {
-    match o {
-        None => λ(e: false = true) => impossible(e),
-        Some(y) => λ(e: same(y, x)) => cong(Some<ℕ>, y, x, same_sound(y, x, e)),
-    }
-}
-
-theorem vec_hit(s: SortedVec, x: ℕ, m: vec_Mem(s, x)): vec_has(s, x) {
-    cong(λ(o: Option<ℕ>) => found_number(o, x), s.elems.get(vec_lower_bound(s, x)), Some(x), lb_member(s, x, m)).trans(same_self(x))
-}
-
-theorem has_reflects(s: SortedVec, x: ℕ):
-    ((vec_has(s, x)) → vec_Mem(s, x)) × ((vec_has(s, x) = false) → vec_Mem(s, x) → Empty)
-{
-    (λ(e: vec_has(s, x)) => nth_mem(s.elems, vec_lower_bound(s, x), x, number_hit(s.elems.get(vec_lower_bound(s, x)), x, e)), λ(e: vec_has(s, x) = false, m: vec_Mem(s, x)) => conflict(vec_has(s, x), e, vec_hit(s, x, m)))
+    ⟨Refl(), Refl()⟩
 }

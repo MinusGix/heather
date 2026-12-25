@@ -9,6 +9,8 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Answered on 25 December
 
+252: `Index(xs)` is [in the library](library/index-design.md), for lists. `ys[i]` is refused if `i` belongs to another list, and `i.follow()` is the same place there.
+
 168: `fn main::failed() → u8 { 2 }` beside `main` says which status an error has. "I do think it'd also work as just an enum with repr of u8 if we supported that": [an issue](../issues/enum-as-a-word.md) keeps that.
 
 432: `out: &mut impl Write`, as in Rust. "Makes it much nicer."
@@ -56,9 +58,7 @@ The proof has to say once that `f(x)` is the body of `f`. Two *calls* are compar
 
 With (a) the reader still has to say its equation for any number, which is my part. [The issue](../issues/constant-in-main-is-computed-by-the-kernel.md) has the details.
 
-### New: a type for a place in a list
-
-#### 252. Does `Index(xs)` go into the library, and is `ys[i]` refused for another list?
+### 252. Does `Index(xs)` go into the library, and is `ys[i]` refused for another list?
 
 `Index(xs)` is a number that is known to be inside `xs`. `find` can give one, and `xs[i]` then needs no test. [The trial](library/index-design.md) has three programs, and all of it checks. When the list changes, `i.follow()` is the same place in the new one:
 
