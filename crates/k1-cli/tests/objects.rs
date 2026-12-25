@@ -2079,6 +2079,33 @@ fn a_program_finds_the_lines_with_a_word() {
     assert_eq!(several(&["one", "lilies", "two"]), (2, "one:a rose\ntwo:no rose\n".into(), "hgrep: lilies: no such file\n".into()));
     assert_eq!(hgrep(&["rose", "lilies"], Stdio::piped()), (2, String::new(), "hgrep: lilies: no such file\n".into()));
     assert_eq!(hgrep(&["rose"], Stdio::piped()), (2, String::new(), "usage: hgrep WORD FILE...\n".into()));
+    // A folder, and those in it. Linux gives the names in any order. A link isn't followed, so one to a folder around it is no circle.
+    fs::create_dir_all(at.0.join("poems/old/none")).unwrap();
+    std::os::unix::fs::symlink("..", at.0.join("poems/old/up")).unwrap();
+    at.write("poems/new", "a rose\nis\n");
+    at.write("poems/.hidden", "a rose\n");
+    // The paths of these need more than one block of memory, and their names more than one call.
+    let many: Vec<String> = (1000..3000).map(|i| format!("poems/old/{i}{}", "x".repeat(100))).collect();
+    for name in &many { at.write(name, "is\na rose") }
+    let sorted = |(status, lines, said): (i32, String, String)| {
+        let mut lines: Vec<String> = lines.lines().map(str::to_owned).collect();
+        lines.sort();
+        (status, lines, said)
+    };
+    let mut all: Vec<String> = many.iter().map(|name| format!("{name}:a rose")).chain(["poems/new:a rose".into()]).collect();
+    all.sort();
+    assert_eq!(sorted(several(&["poems"])), (0, all.clone(), String::new()));
+    all.insert(0, "one:a rose".into());
+    assert_eq!(sorted(several(&["one", "poems/"])), (0, all, String::new()));
+    assert_eq!(several(&["poems/old/none"]), (1, String::new(), String::new()));
+    // One path too long for Linux doesn't stop it either.
+    let inside = "d".repeat(200);
+    let half = [inside.as_str(); 12].join("/");
+    for folder in ["deep", "half"] { fs::create_dir_all(at.0.join(folder).join(&half)).unwrap() }
+    fs::rename(at.0.join("half"), at.0.join("deep").join(&half).join("half")).unwrap();
+    at.write("deep/one", "a rose\n");
+    let (status, lines, said) = several(&["deep"]);
+    assert!(status == 2 && lines == "deep/one:a rose\n" && said.starts_with(&format!("hgrep: deep/{inside}/")) && said.ends_with("/: error 36\n"), "{status} {lines} {said}");
     at.write("text", "a rose\n");
     let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
     assert_eq!(hgrep(&["rose", "text"], full.into()), (2, String::new(), "hgrep: no space left\n".into()));

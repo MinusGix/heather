@@ -20,6 +20,7 @@ import std::world::output;
 import std::world::paged;
 import std::world::paths;
 import std::world::write;
+import self::arguments;
 import self::files;
 import self::forms;
 import self::growing;
@@ -49,6 +50,33 @@ register native Paths::add_folder::native;
 fn Paths::add::native → Native(Paths::add) { by read }
 
 register native Paths::add::native;
+
+// Those that the program was started with, from number `k` on. No register holds a list of texts, so the routine takes the stack.
+fn Paths::add_arguments(paths: &mut Paths, from: u64, stack: Text, k: u64) {
+    paths.add_all(arguments(from, stack).drop(k.toNat()));
+}
+
+theorem Paths::adds_arguments(paths: Paths, from: u64, stack: Text):
+    Paths::add_all(paths, arguments(from, stack)) = Paths::add_arguments(paths, from, stack, 0)
+{
+    have all_: arguments(from, stack).drop(0) = arguments(from, stack) := drop_zero(_);
+    have same: ∀ names: List<Text>, names = arguments(from, stack) → Paths::add_all(paths, arguments(from, stack)) = Paths::add_all(paths, names) := λ names is => by rw(is);
+    same(arguments(from, stack).drop(0), all_)
+}
+
+theorem Paths::adds_arguments_after(paths: Paths, from: u64, stack: Text, k: u64, n: ℕ, p: k.toNat() = n):
+    Paths::add_all(paths, arguments(from, stack).drop(n)) = Paths::add_arguments(paths, from, stack, k)
+{
+    by rw(Paths::add_arguments, p)
+}
+
+fn Paths::add_arguments::native → Native(Paths::add_arguments) { by read }
+
+register native Paths::add_arguments::native;
+
+register native Paths::adds_arguments;
+
+register native Paths::adds_arguments_after;
 
 fn Paths::add_entry::native → Native(Paths::add_entry) { by read }
 

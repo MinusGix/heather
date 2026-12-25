@@ -496,28 +496,25 @@ proved, not even for a tiny program. Both come before more library.
 **From top to bottom, with [`hgrep`](../../examples/world/hgrep.hthr).** The program is written and proved for any disk and any outputs:
 
 ```heather
-fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
-    args: List<Text>,
+fn search_all<R: WholeLines, F: Read, D: Files<R> + Folders<F>, O: Write, E: Write>(
+    word, alone: Text,
+    paths: Paths,
     out: &mut O,
     errors: &mut E,
     disk: &mut D,
 ) → Result<u8, Error> {
-    match args {
-        [] => usage(&mut errors),
-        [word, ..names] => {
-            if names.len() = 0 {
-                return usage(&mut errors);
-            }
-            let mut noted := Noted::new(out);
-            let whole := each_file(b"hgrep", search(word, names), &mut disk, names, &mut noted, &mut errors);
-            out := noted.inner;
-            if ! whole? { Ok(2) } else if noted.some { Ok(0) } else { Ok(1) }
-        },
-    }
+    let mut paths := paths;
+    let mut noted := Noted::new(out);
+    let whole := each_path(b"hgrep", search(word, alone), &mut disk, &mut paths, &mut noted, &mut errors);
+    out := noted.inner;
+    if ! whole? { Ok(2) } else if noted.some { Ok(0) } else { Ok(1) }
 }
 ```
 
-- **[`each_file`](../../lib/std/world/each_file.hthr) goes through the files,** in `cat` and here. A program only says what it does with one: `copy_file`, or `search(word, names)`. One that can't be read gets a line on the errors, and the others have their turn. `EachFile::gives` says what both outputs were given, for any such program. So `cat` has lost 200 lines, most of them proof, and `hgrep` never had them.
+`main` takes the word and the names out of its arguments and calls this.
+
+- **[`each_path`](../../lib/std/world/paths.hthr) goes through the files and the folders** ([more](#folders-in-folders)). A program only says what it does with one file.
+- **[`each_file`](../../lib/std/world/each_file.hthr) is the same for files alone,** as in `cat`, which gives it `copy_file`. One that can't be read gets a line on the errors, and the others have their turn. `EachFile::gives` says what both outputs were given, for any such program. So `cat` has lost 200 lines, most of them proof, and `hgrep` never had them.
 - **[`copy_lines`](../../lib/std/world/copy_lines.hthr) is a `copy` that only takes the lines that fit.** It gives each piece to the search, and `copy_lines::tells` says what comes out. A `Label` says whether the name of the file stands in front of each line, and a line that is printed ends with a newline, also the last one of a file that has none there. `copy` and it are both loops over an input, so they share one theorem, `EachPiece::tells` in [`copy.hthr`](../../lib/std/world/copy.hthr).
 - **`R: WholeLines`** is an input whose pieces end where a line ends ([`blocks.hthr`](../../lib/std/world/blocks.hthr)). So the search gets many lines at once and needn't think of half ones. `Blocks::new(input)` makes one of any input, and `ByLines { disk: … }` a disk with such files.
 - **The search is a value** that brings its proof along ([`search.hthr`](../../lib/std/text/search.hthr)):
@@ -537,30 +534,38 @@ fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
   [`LineSearch::word(word)`](../../lib/std/text/word_lines.hthr) looks for the word at 64 places in a round, and then for the line around it. [`SearchTable::search`](../../lib/std/text/regex/line_search.hthr) goes through the text with a table of bytes and only stops at a line that fits. The program and its theorems are the same for each of them, and for `LineSearch::plain(fits)`, which tries one line after the other.
 - **[`Noted`](../../lib/std/world/noted.hthr)** is an output that remembers whether it was given something. That is what a `grep` says with its status.
 
-`main` for any disk and any outputs has two theorems, `main::gives` and `main::works`. The layers below turn them into a claim about a run of `hgrep WORD FILE > arrived` on Linux:
+`main` for any disk and any outputs has two theorems, `main::gives` and `main::works`. The layers below turn them into a claim about a run of `hgrep WORD NAME... > arrived` on Linux:
 
 ```heather
-theorem hgrep_promises<I: Fetch, R: WholeLines, D: Files<R>, O: TakesPart, E: Write>(word, name: Text, input: I, out: O, errors: E, disk: D): {
-    let file := (Files::find(disk, name)).fst;
-    let lines := filter(file.text.lines(), λ line => line.contains(word));
+theorem hgrep_promises<I: Fetch, R: WholeLines, F: Read, D: Files<R> + Folders<F>, O: TakesPart, E: Writes>(
+    word, name: Text, more: List<Text>, input: I, out: O, errors: E, disk: D,
+): {
+    let found := Paths::found(disk, waiting([name, ..more]), 0);
+    let files := files_of(found);
+    let lines := files.flat_map(with_word(word));
+    // Each of them with a newline at its end, and behind the name of its file, unless that is the only name.
+    let shown := files.flat_map(printed(word, only(name, more)));
     let mut to := File { raw: out };
-    let status := run(started([word, name]), b"hgrep", input, &mut to, &mut errors, &mut disk);
+    let status := run(started([word, name, ..more]), b"hgrep", input, &mut to, &mut errors, &mut disk);
     let arrived := O.sent(to.raw);
 
-    // `lines` are the lines of the file with the word in them, and no others.
-    (∀ line: Text, line ∈ lines ↔ line ∈ file.text.lines() ∧ line.Has(word)) ∧
-        if status = 0 {
-            // There are some, and all of them arrived, in the order of the file.
-            file.trouble = None ∧ lines != [] ∧ arrived = O.sent(out) ++ lines.flatten()
+    // `with_word(word, file)` are the lines of a file with the word in them, and no others.
+    (∀ file: Found, file.trouble = None → ∀ line: Text, line ∈ with_word(word, file) ↔ line ∈ file.text.lines() ∧ line.Has(word))
+        ∧ if status = 0 {
+            // There are some, and all of them arrived, in the order of the files.
+            all_read(found) ∧ lines != [] ∧ arrived = O.sent(out) ++ shown
         } else if status = 1 {
-            // The file was read to its end, and there are none.
-            file.trouble = None ∧ lines = [] ∧ arrived = O.sent(out)
+            // Each file was read to its end, and there are none.
+            all_read(found) ∧ lines = [] ∧ arrived = O.sent(out)
         } else {
-            // Something went wrong: the file can't be read, or there was no room for the lines. What
+            // Something went wrong: a file or a folder can't be read, or there was no room for the lines. What
             // arrived until then isn't said here.
-            ¬(file.trouble = None ∧ Takes(File { raw: out }, lines.flatten()))
+            ¬(all_read(found) ∧ Takes(File { raw: out }, shown))
         }
-} ```
+}
+```
+
+`Paths::found` is what is there when the program looks: the files with these names, those in the folders with these names, and those in the folders in them.
 
 Pieces that end in the middle of a line, short writes, signals and full disks are all covered, and the author of `hgrep` didn't have to think of them. But for one thing: **a program says which status an error has** (`failed` in `Program`). `cat` says 1. For a `grep`, 1 means "not found", so it says 2. Before that was there, `hgrep` on a full disk would have ended with "not found", since only the end of the program sees that the last page doesn't fit.
 
@@ -1069,7 +1074,7 @@ It is a name like any other, and in the proofs it is the field `failed` of `Prog
 
 ### `hgrep` as a program
 
-`heather build examples/world/hgrep.hthr` makes a file of about 14 KB from the source as it stands, and proves it. It prints what `grep -F` prints, with the same status, but for a line of more than 16 MiB, which is an error, `line too long`. *Compared:* all 6,885 text files of this repository in one call, for three words, byte by byte.
+`heather build examples/world/hgrep.hthr` makes a file of about 34 KB from the source as it stands, and proves it. It prints what `grep -rF` prints, with the same status, but for three things: a line of more than 16 MiB is an error, `line too long`, names that begin with a dot are left out in folders, and the files come in another order. *Compared:* `lib`, `docs`, `issues` and `crates` for four words, 195,000 lines in all, and these are the same.
 
 - **The page has 16 MiB, and most of it is never touched.** It is memory that Linux gives when it is used, and `LineDisk` asks for at most 64 KiB at a time. So a line may be as long as it likes to be in practice, and an ordinary file takes no more than before.
 - **One page is enough** ([`line_disk.hthr`](../../lib/std/world/line_disk.hthr)). The beginning of a line waits at the front of the page, and Linux puts the next bytes behind it: `LinuxDisk::read_into(number, at, most, page)`. So no line is cut, and nothing is joined. *Instead of* a second page for the lines, or memory that grows, which a program that only looks at lines shouldn't need. [`LineDisk::reads`](../../lib/std/world/line_disk_right.hthr) says that nothing is lost: for any answers of Linux, what one reads out of a file is what Linux sent, all of it and in order, or a beginning of it and then a trouble. That is where such code goes wrong, when bytes move inside a buffer.
@@ -1087,7 +1092,43 @@ It is a name like any other, and in the proofs it is the field `failed` of `Prog
 - **For a program the call is `read` with another number** (`getdents64`, 217 in place of 0): Linux puts what it has into a buffer and says how many bytes that are. So the compiler's `LinuxCall::fetch` says *what* it fetches, `Contents::data` or `Contents::names`, and one proof covers both, from the registers to the bytes in memory.
 - **Signals, errors and the end are those of any input.** `Receive<OpenedFolder>` is all that a folder says about itself.
 - **`.` and `..` are among the names.** A program that leaves out hidden names leaves them out, too: `entry.is_hidden()`.
-- **Folders in folders** need a place for the paths that still wait. That is a vector of texts, and a compiled program can only have vectors of `u64` so far.
+
+### Folders in folders
+
+`each_path(program, one, disk, paths, out, errors)` does `one` with every file, and goes into every folder ([paths.hthr](../../lib/std/world/paths.hthr)). The paths that wait are one vector of bytes, each with a zero behind it. They are taken from the front, and what is in a folder is added at the end:
+
+```text
+lib/·
+lib/·lib/a.hthr·lib/std/·lib/c.hthr·
+     ↑
+```
+
+- **Nothing calls itself, and no folder is open while another one is.** So one page is enough for all of them, and the files in a folder come before those in the folders in it.
+- **The loop ends** since the place in the vector only gets larger, and a vector has a largest place. Nothing has to be assumed about the disk, such as that no folder is in itself. Links aren't followed. A path that is too long for Linux gets a line on the errors.
+- **A name on the command line may be a file or a folder.** It is taken for a file, and if reading it says "is a directory", it is added once more as a folder. So a file costs nothing more. That also works on disks that don't say what an entry is.
+- **What is promised** is [`each_path::gives`](../../lib/std/world/paths_right.hthr). `Paths::found` goes the same way and only looks. The outputs get what the program shows of each file that it finds, in this order, and a line for each file or folder that can't be read. It is a function of the disk, and of what Linux answers when the program asks. If somebody changes the folders in the meantime, it is what the program saw.
+- **In a program with a vector, the memory can run out.** Then it says so and has the status 71, and what it printed is a beginning ([program-memory.md](../native/program-memory.md)).
+
+*Not proved:* that a path which is told in a complaint about a folder is the one that was opened. The theorem says that it is what stands at its place in the vector after the entries were added. Nothing writes there, but that isn't a theorem yet.
+
+**A path in a vector is a text without a place.** `paths.path(at, size)` is a list of bytes to a program and to its proofs, and nobody makes that list. No register can hold it either, since a text in a register is an address and a length, and a vector is a block that is only asked for its places. So the compiler has laws for it ([vec_text.hthr](../../lib/native/vec_text.hthr)): how long it is, what stands at `i`, and how it is copied. With these it can be opened, printed, told in a complaint and compared.
+The [reader](../../crates/elab-v2-arena/src/tactics/read) takes any text that has such laws. It leaves it as it is written in a `let`, a parameter or a field of a struct. A routine takes texts by their place, so it isn't called with such a one: the function is opened there, and that is code of its own.
+
+**A function that gets a function has a routine for the one that it gets.** `each_path(b"hgrep", search(word, alone), …)` is too large to be written into `start`, and no register can hold `search(word, alone)`. So `heather build` writes a function, an equation and the native code for just this call ([given.rs](../../crates/elab-v2-arena/src/given.rs)):
+
+```heather
+fn each_path::for_1(a0: Text, a1_0: Text, a1_1: Text, a2: LineDisk, …) → … { each_path(a0, search(a1_0, a1_1), a2, …) }
+theorem each_path::for_1_is(…): each_path(a0, search(a1_0, a1_1), a2, …) = each_path::for_1(a0, a1_0, a1_1, a2, …) { Refl() }
+```
+
+*Race* (2026-12-25, best of 15, milliseconds, the four folders above with 6,248 files):
+
+| Word | `hgrep` | `rg -j1` | `rg`, 4 threads | `grep -r` |
+| --- | --- | --- | --- | --- |
+| `theorem` | 50 | 55 | 25 | 50 |
+| `getdents64` | 40 | 44 | 21 | 51 |
+| `the ` | 78 | 81 | 27 | 48 |
+
 
 ### The page in front of the output
 

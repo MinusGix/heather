@@ -673,6 +673,9 @@ std::memory::vec::room::programs::squares_room
 std::memory::vec::room::programs::squares_same
 std::memory::vec::room::pushed_is
 std::memory::vec::room::room_is_new
+std::memory::vec::text::copies_to
+std::memory::vec::text::text_get
+std::memory::vec::text::text_len
 # std::number: some compute with numbers. The others are `ring` on `Mod(n)`, and equations of functions (issues/small-kernel-opens-structures-first.md)
 std::number::barrett::barrett_computes
 std::number::certificate::seventeen
@@ -979,6 +982,7 @@ std::world::disk::OpenedFile::less
 std::world::disk::StandardDisk::less
 std::world::disk::StandardDisk::opened
 std::world::disk::Thing::asked_less
+std::world::each_byte::one_byte_is
 std::world::each_file::EachFile::gives_from
 std::world::each_file::EachFile::round
 std::world::error::Error::known
@@ -986,6 +990,11 @@ std::world::error::says_another
 std::world::error::says_missing
 std::world::error::says_number
 std::world::files::Files::finds
+std::world::folder::Entries::less
+std::world::folder::OpenedFolder::end
+std::world::folder::OpenedFolder::less
+std::world::folder::OpenedFolder::receive
+std::world::folder::rose_and_poems
 std::world::in_bytes::InBytes::write_append
 std::world::input::StandardInput::end
 std::world::input::StandardInput::fewer
@@ -1070,6 +1079,16 @@ std::world::paged::Paged::write_append
 std::world::paged::Paged::write_eq
 std::world::parts::Error::says_something
 std::world::parts::Paged::joins
+std::world::paths::each_path::loop
+std::world::paths::each_path::loop_eq
+std::world::paths_right::EachPath::done
+std::world::paths_right::EachPath::gives_from
+std::world::paths_right::EachPath::round
+std::world::paths_right::EachPath::visits
+std::world::paths_right::EachPath::visits_file
+std::world::paths_right::EachPath::visits_folder
+std::world::paths_right::Paths::found#agrees
+std::world::paths_right::Paths::found#step
 std::world::pretend::$instance
 std::world::pretend::calls_so_far
 std::world::pretend::disk_full
@@ -1095,6 +1114,7 @@ std::world::text::Text::lines_cut
 std::world::text::Text::lines_flatten
 std::world::text::Text::lines_of_a_poem
 std::world::text::each_append
+std::world::tree::written_again
 std::world::write::Buffered::cuts_same
 std::world::write::Buffered::holds_all
 std::world::write::Buffered::write#agrees
