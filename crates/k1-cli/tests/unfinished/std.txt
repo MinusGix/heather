@@ -247,11 +247,10 @@ std::linear::solve::Matrix::textbook_answer
 std::linear::unknowns::Matrix::more_unknowns
 # std::memory: hash tables, which are structures that hold finite maps (issues/small-kernel-opens-structures-first.md)
 std::memory::examples::backwards::from_linux::backwards_or_out_of_memory
-std::memory::examples::backwards::from_linux::backwards_or_refused
-std::memory::examples::backwards::from_linux::either
 std::memory::examples::backwards::keep_piece::loop_eq
 std::memory::examples::backwards::right::backwards_right
 std::memory::examples::backwards::right::keep_all_right
+std::memory::examples::backwards::right::keep_next
 std::memory::examples::backwards::right::keep_piece_right
 std::memory::examples::backwards::right::read_more
 std::memory::examples::backwards::right::say_all_right
@@ -654,6 +653,15 @@ std::memory::vec::right::Lies::see
 std::memory::vec::right::VecAt::moved_new
 std::memory::vec::right::VecAt::moved_on
 std::memory::vec::right::VecAt::next_is
+std::memory::vec::room::items_ready
+std::memory::vec::room::moved_look
+std::memory::vec::room::new_view
+std::memory::vec::room::programs::square_in_room
+std::memory::vec::room::programs::square_same
+std::memory::vec::room::programs::squares_ask_once
+std::memory::vec::room::programs::squares_room
+std::memory::vec::room::programs::squares_same
+std::memory::vec::room::room_is_new
 # std::number: some compute with numbers. The others are `ring` on `Mod(n)`, and equations of functions (issues/small-kernel-opens-structures-first.md)
 std::number::barrett::barrett_computes
 std::number::chinese::sun_tzu
