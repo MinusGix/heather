@@ -9,7 +9,7 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Answered on 24 December
 
-165: `.` and `[^a]` are whole characters, and `\d`, `\w` and `\b` know ASCII for now. [Unicode for all of them](../issues/unicode-in-patterns.md) comes later, "in due time though! Important." The parser library takes [its new shape](../examples/compiler-sketch/parse.hthr). 164 leans to a type around `Regex`, but first a third way is tried: a `Regex` over any letters, in which a boundary is a letter too.
+165: `.` and `[^a]` are whole characters, and `\d`, `\w` and `\b` know ASCII for now. [Unicode for all of them](../issues/unicode-in-patterns.md) comes later, "in due time though! Important." The parser library takes [its new shape](../lib/std/parse/core.hthr). 164 leans to a type around `Regex`, but first a third way is tried: a `Regex` over any letters, in which a boundary is a letter too.
 
 204: Heather writes no function that counts, for now. With [an elaborator in Heather](library/counting-design.md#what-connects-a-program-with-its-function) a text is a value, and "this text compares at most so often" is a theorem about it, which is neater.
 

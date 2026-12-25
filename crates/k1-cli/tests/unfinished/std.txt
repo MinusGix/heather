@@ -708,7 +708,10 @@ std::number::words::u32_montgomery_words
 std::number::words::u32_product
 std::number::words::u64_div_ten
 std::number::words::u64_montgomery
-# std::parse: nobody has looked why
+# std::parse: laws of places and failures, which are structures (issues/small-kernel-opens-structures-first.md). Nobody has looked closer
+std::parse::combinators::Parser::from_from
+std::parse::diagnostics::Parser::Failure::or_or
+std::parse::primitives::Parser::whole_ok
 # std::sys: nobody has looked why
 std::sys::arch::x86_64::mem::copy_word::copy_after_memory
 std::sys::arch::x86_64::sysv::core::sysv_arg0_DwordArg

@@ -652,6 +652,33 @@ fn a_file_has_each_function_once() {
     at.run("./caller", &[]);
 }
 
+/// A build notes which functions it made routines. The next one takes that, and a note that is wrong
+/// or can't be read does no harm.
+#[test]
+fn what_the_last_build_found_out_can_be_wrong() {
+    let at = Place::new("noted");
+    at.write("noted.hthr", &format!("{IMPORTS}
+fn halvings_of_noted(n: u64) → u64 decreases n.toNat() {{ if n < 2 {{ 0 }} else {{ halvings_of_noted(n / 2) + 1 }} }}
+fn noted(n: u64) → u64 {{ halvings_of_noted(n) + n }}
+"));
+    let build = || {
+        let said = at.ok(&["build", "noted.hthr", "--export", "noted", "--obj", "noted.o", "--report"]);
+        assert!(said.contains("halvings_of_noted is a routine of its own, since it calls itself"), "{said}");
+        fs::read(at.0.join("noted.o")).unwrap()
+    };
+    let first = build();
+    let note = fs::read_dir(format!("{ROOT}/target/k1-cache/routines")).unwrap().map(|e| e.unwrap().path())
+        .find(|path| fs::read_to_string(path).is_ok_and(|text| text.contains("halvings_of_noted"))).unwrap();
+    let text = fs::read_to_string(&note).unwrap();
+    let key = text.lines().next().unwrap();
+    for wrong in [text.clone(), format!("{key}\n"), text.replace("halvings_of_noted", "nobody"), "?".into()] {
+        fs::write(&note, wrong).unwrap();
+        assert!(build() == first);
+        assert_eq!(fs::read_to_string(&note).unwrap(), text);
+    }
+    fs::remove_file(note).unwrap();
+}
+
 /// The instructions on vector registers, against the same functions one word at a time. The buffers
 /// end where a page ends that nobody may read.
 const LANES_CALLER: &str = r#"
