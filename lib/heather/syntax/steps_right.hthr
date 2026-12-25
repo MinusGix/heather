@@ -318,7 +318,7 @@ namespace Automaton {
                     here
                 };
                 have some: now != [] := Condition::yes(Condition::not(DecEq::decides), List::all_iff.mp(more_come, now, nth_mem(_, _, _, at_1)));
-                ⟨λ no => by omega, λ no => false_elim(some(no))⟩
+                ⟨λ no => false_elim(by omega), λ no => false_elim(some(no))⟩
             },
         }
     }
