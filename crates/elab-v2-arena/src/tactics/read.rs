@@ -424,7 +424,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let (times, one) = (self.t.global_id(times)?, self.t.put(N::Lit(1))?);
         let product = self.t.apply(times, &[n, one])?;
         let Some(k) = self.t.el.a.ask_head(self.t.el.module, product)? else { return Ok(None) };
-        Ok(match self.t.el.a.get(k) { N::Lit(k) => Some(Some(k)), N::Big(_) => Some(None), _ => None })
+        Ok(match self.t.el.a.get(k) { N::Zero => Some(Some(0)), N::Lit(k) => Some(Some(k)), N::Big(_) => Some(None), _ => None })
     }
 
     /// What a term computes to, or itself if that isn't near by.
