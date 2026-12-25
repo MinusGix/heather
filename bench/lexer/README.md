@@ -1,6 +1,6 @@
 # The lexer in Heather beside the one in Rust
 
-[The compiled lexer](../../lib/heather/syntax/compiled.hthr) takes **10.6 cycles a byte**, and [the one in Rust](../../crates/syntax-v2/src/lex.rs) that everyone uses 21.2. Both read all of `lib/` as one text: 25.7 MB, 11.1 million pieces, 7.9 million of them tokens.
+[The compiled lexer](../../lib/heather/syntax/compiled.hthr) takes **10.6 cycles a byte**, and [the one in Rust](../../crates/syntax-v2/src/lex.rs) that everyone uses 21.2. Both read all of `lib/` as one text: 25.7 MB, 11.1 million pieces, 7.9 million of them tokens. That ours writes the right pieces [is proved](../../lib/heather/syntax/lex_right.hthr) (`lex::is_right`), down to the bytes.
 
 ```bash
 scripts/lexer-race

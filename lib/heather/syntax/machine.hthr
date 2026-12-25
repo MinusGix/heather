@@ -173,73 +173,53 @@ namespace Automaton {
         (from, count)
     }
 
+    // Behind a piece: with a run if nothing is open.
+    fn go_on({ size: ℕ }, text: List<u8>, n, from: u64, nest: Nest, count: u64, out: &mut Buffer(u64, size), fits: n.toNat() <= text.len(), room: n.toNat() <= size) → (from: u64, count: u64) {
+        if quiet: from < n && nest.depth = 0 { run(text, n, from, count, &mut out, fits, room, quiet.left) } else { (from, count) }
+    }
+
     // # A file
-    // Writes where each piece starts, times 256, plus its rule, and says how many there are. `None` if a line has too many
-    // values and braces inside each other.
-    fn lex({ size: ℕ }, text: List<u8>, n: u64, out: &mut Buffer(u64, size), fits: n.toNat() <= text.len(), room: n.toNat() <= size) → Option<u64> {
-        let mut from: u64 := 0;
-        let mut nest := Nest { bits: 0, depth: 0 };
-        let mut count: u64 := 0;
-        while from < n decreases n.toNat() - from.toNat() {
-            let (rule, end) := piece(text, n, from, nest.ends_value(), fits, by omega);
-            if inside: count < n {
-                out[count] := from << 8 | rule.resize(64);
-            }
-            count := count + 1;
-            match nest.after(rule) {
-                None => {
-                    return None;
-                },
-                Some(next) => {
-                    nest := next;
-                },
-            }
-            // It always is. With the test there is no proof in the loop.
-            if further: from < end {
-                from := end;
-            } else {
-                return None;
-            }
+    // How far the text was read: where the next piece starts, what is open there, and how many pieces were written.
+    struct Now {
+        from: u64,
+        nest: Nest,
+        count: u64
+    }
+
+    // Writes a piece, and a run behind it. `None` if too much is open.
+    fn some_pieces({ size: ℕ }, text: List<u8>, n: u64, now: Now, out: &mut Buffer(u64, size), fits: n.toNat() <= text.len(), room: n.toNat() <= size, here: now.from < n) → Option<Now> {
+        let (rule, end) := piece(text, n, now.from, now.nest.ends_value(), fits, here);
+        if inside: now.count < n {
+            out[now.count] := now.from << 8 | rule.resize(64);
         }
-        Some(count)
+        match now.nest.after(rule) {
+            None => None,
+            Some(nest) => {
+                let (from, count) := go_on(text, n, end, nest, now.count + 1, &mut out, fits, room);
+                Some(Now { from: from, nest: nest, count: count })
+            },
+        }
     }
 
     // Writes where each piece starts, times 256, plus its rule, and says how many there are. `None` if a line has too many
     // values and braces inside each other.
-    // TODO: only compared with the Rust lexer so far. `lex::is_right` is about `lex`, which cuts one piece after the other.
-    fn lex_in_runs({ size: ℕ }, text: List<u8>, n: u64, out: &mut Buffer(u64, size), fits: n.toNat() <= text.len(), room: n.toNat() <= size) → Option<u64> {
-        let mut from: u64 := 0;
-        let mut nest := Nest { bits: 0, depth: 0 };
-        let mut count: u64 := 0;
-        while from < n decreases n.toNat() - from.toNat() {
-            let (rule, end) := piece(text, n, from, nest.ends_value(), fits, by omega);
-            if inside: count < n {
-                out[count] := from << 8 | rule.resize(64);
-            }
-            count := count + 1;
-            match nest.after(rule) {
+    fn lex({ size: ℕ }, text: List<u8>, n: u64, out: &mut Buffer(u64, size), fits: n.toNat() <= text.len(), room: n.toNat() <= size) → Option<u64> {
+        let mut now := Now { from: 0, nest: Nest { bits: 0, depth: 0 }, count: 0 };
+        while now.from < n decreases n.toNat() - now.from.toNat() {
+            match some_pieces(text, n, now, &mut out, fits, room, by omega) {
                 None => {
                     return None;
                 },
                 Some(next) => {
-                    nest := next;
+                    // It always goes further. With the test there is no proof in the loop.
+                    if further: now.from < next.from {
+                        now := next;
+                    } else {
+                        return None;
+                    }
                 },
             }
-            // Each time `from` goes further. With the test there is no proof in the loop.
-            if inside: end < n && nest.depth = 0 {
-                let (on, more) := run(text, n, end, count, &mut out, fits, room, inside.left);
-                count := more;
-                if further: from < on {
-                    from := on;
-                } else {
-                    return None;
-                }
-            } else if further: from < end {
-                from := end;
-            } else {
-                return None;
-            }
         }
-        Some(count)
+        Some(now.count)
     }
 }

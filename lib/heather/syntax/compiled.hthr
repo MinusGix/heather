@@ -25,7 +25,7 @@ namespace Automaton {
 // `out[n]` is one more than the number of pieces, or 0 if there is no answer.
 fn lex(text: List<u8>, n: u64, out: List<u64>, fits: n.toNat() <= text.len(), room: n.toNat() < out.len()) → List<u64> {
     let mut to: Buffer(u64, n.toNat() + 1) := Buffer { items: out, room: by omega };
-    let count := Automaton::lex_in_runs(text, n, &mut to, fits, by omega);
+    let count := Automaton::lex(text, n, &mut to, fits, by omega);
     to[n] := match count {
         None => 0,
         Some(count) => count + 1,

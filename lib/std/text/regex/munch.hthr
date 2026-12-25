@@ -212,6 +212,63 @@ theorem Rules::longest_none<K>(w: List<ℕ>, rules: Rules(K), none: Rules::longe
     }
 }
 
+// Without a rule nothing is found.
+theorem Rules::longest_nothing<K>(w: List<ℕ>): Rules::longest(w)(Nil<(kind: K, texts: Regex)>) = None {
+    match w {
+        [] => Refl(),
+        [_, .._] => Refl(),
+    }
+}
+
+theorem Rules::after_nothing<K>(u: List<ℕ>): u.foldl(Rules::after<K>, []) = [] {
+    match u {
+        [] => Refl(),
+        [_, ..rest] with (ih) => ih,
+    }
+}
+
+// What is found behind `u` is found from the start on too, with `u` in front of it.
+theorem Rules::longest_behind<K>(u: List<ℕ>, v: List<ℕ>, { k: K }, { n: ℕ }): ∀ rules: Rules(K), Rules::longest(v)(u.foldl(Rules::after, rules)) = Some((k, n)) → Rules::longest(u ++ v)(rules) = Some((k, u.len() + n)) {
+    match u {
+        [] => λ _ found => {
+            have none: 0 + n = n := by omega;
+            found.trans(cong(λ m => Some((k, m)), _, _, none.symm))
+        },
+        [c, ..rest] with (ih) => λ rules found => match rules {
+            [] => {
+                rw(Rules::after_nothing, Rules::longest_nothing) in found;
+                by ground(found)
+            },
+            [rule, ..more] => {
+                have later := ih(Rules::after([rule, ..more], c), found);
+                have step := Rules::longest_step([rule, ..more], λ no => by ground(no), c, rest ++ v);
+                rw(later) in step;
+                have sum: Succ(rest.len() + n) = Succ(rest.len()) + n := by omega;
+                step.trans(cong(λ m => Some((k, m)), _, _, sum))
+            },
+        },
+    }
+}
+
+// Where a rule can end, and no other letter leads on.
+theorem Rules::longest_stops<K>({ rules: Rules(K) }, { k: K }, v: List<ℕ>, ends: rules.ends() = Some(k), stops: ∀ c: ℕ, ∀ rest: List<ℕ>, v = [c, ..rest] → rules.after(c) = []): Rules::longest(v)(rules) = Some((k, 0)) {
+    match v {
+        [] => {
+            have is: Rules::longest([])(rules) = rules.ends().map(λ k => (k, 0)) := Refl();
+            rw(is, ends);
+            Refl()
+        },
+        [c, ..rest] => {
+            have some: rules != [] := λ none => {
+                rw(none) in ends;
+                by ground(ends)
+            };
+            rw(Rules::longest_step(rules, some, c, rest), stops(c, rest, Refl()), Rules::longest_nothing, ends);
+            Refl()
+        },
+    }
+}
+
 // # Which kinds can be found
 // Only kinds that a rule has.
 namespace Rules {
