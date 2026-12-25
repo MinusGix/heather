@@ -14,6 +14,10 @@ fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
 
 type Found = BTreeMap<String, (String, Option<String>)>;
 
+/// One test at a time, and each with all cores. A thread reserves 128 MiB for its stack, so
+/// six tests with 16 threads each would need all of the 12 GiB that `scripts/test` allows.
+static TURN: Mutex<()> = Mutex::new(());
+
 /// Each statement of the files, with what its text says instead.
 fn read_back(root: &Path, dir: &str) -> Found {
     let mut paths = vec![];
@@ -24,15 +28,14 @@ fn read_back(root: &Path, dir: &str) -> Found {
 }
 
 fn statements(files: &[files::Source], dir: &str) -> Found {
+    let _turn = TURN.lock().unwrap_or_else(|failed| failed.into_inner());
     let build = build_files(&Path::new(ROOT).join("target/k1-cache"), files).unwrap();
     let statements = build.statements().unwrap();
     // `READ_BACK_ONLY=std::num` looks at part of the library.
     let only = std::env::var("READ_BACK_ONLY").unwrap_or_default();
     let names: Vec<_> = build.modules.keys().filter(|name| name.starts_with(dir) && name.contains(&only)).collect();
     let (next, found) = (AtomicUsize::new(0), Mutex::new(BTreeMap::new()));
-    // The tests here run at once, and each thread reserves 128 MiB for its stack. With 16
-    // threads for each test that alone was the 12 GiB that `scripts/test` allows.
-    let width = thread::available_parallelism().map_or(4, usize::from).min(6);
+    let width = thread::available_parallelism().map_or(4, usize::from);
     thread::scope(|scope| for _ in 0..width {
         heather_k1::nesting::spawn(scope, || while let Some(name) = names.get(next.fetch_add(1, Ordering::Relaxed)) {
             let rows = statements.read_back(name).unwrap_or_else(|e| panic!("{name}: {e}"));
