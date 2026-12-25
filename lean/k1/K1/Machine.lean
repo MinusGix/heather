@@ -659,6 +659,20 @@ theorem enter_nat {m b z k : Expr} {v um : Level} (cl : D.Closed) (h : Good D H 
     have e := Edge.elimNat (.nil (.direct dm)) xb.own oz xk.own
     simpa [natRec, Expr.put, inst, Expr.mapVars, Env.read, push, Expr.shift_zero] using e
 
+theorem lit_good : Good D H (.mk [] (.NatLit n) .Nat .zero .top) := .mk .closed .natLit (.direct .nat)
+
+theorem zero_lit : Result D H (.mk G .Zero .Nat .zero s) (.mk [] (.NatLit 0) .Nat .zero .top) :=
+  ⟨lit_good, rfl, .nil (.direct .nat), .symm (.single (.direct .natLit) (.direct .zero) .litZero)⟩
+
+theorem next_lit {K : Ctx} {T : Expr} {v : Level} {t : Env}
+    (r : Result D H (.mk G e .Nat .zero s) (.mk K (.NatLit n) T v t)) :
+    Result D H (.mk G (.Succ e) .Nat .zero s) (.mk [] (.NatLit (n+1)) .Nat .zero .top) := by
+  refine ⟨lit_good, rfl, .nil (.direct .nat), ?_⟩
+  have p : Conv D H .Nat (e.put s.read) (.NatLit n) := r.same
+  show Conv D H .Nat (.Succ (e.put s.read)) (.NatLit (n+1))
+  exact (Conv.single (.direct (.succ p.left)) (.direct (.succ p.right)) (.succ p)).trans
+    (Conv.single (.direct .natLit) (.direct (.succ p.right)) .litSucc).symm
+
 /-- `n + 1` as a successor. -/
 theorem succ_lit {n k : Nat} {A : Expr} (cl : D.Closed) (h : Good D H (.mk G (.NatLit (k+1)) A u s)) (z : u = .zero) :
     Result D H (.mk G (.NatLit (k+1)) A u s) (.mk [.Nat] (.Succ (.Var 0)) .Nat .zero (.cons ⟨fun _ => .NatLit k⟩ n (.mk [] (.NatLit k) .Nat .zero .top) .top)) := by

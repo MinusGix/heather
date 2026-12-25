@@ -60,6 +60,8 @@ structure Memo (D : Signature) where
   calls : DHashMap (Ctx × Expr × Expr) fun k => Machine.Call D k.1 k.2.1 k.2.2 := {}
   fns : DHashMap (Ctx × Expr) fun k => Machine.Fn D k.1 k.2 := {}
   full : HashMap Nat (Machine.Full D) := {}
+  /-- The values of closed terms. A table is computed once, and each of its entries too. -/
+  closedDone : HashMap Expr (Machine.Done D) := {}
   older : Older D := {}
   next : Nat := 0
   reds : DHashMap (Ctx × Expr × Expr × Level) fun k => Option (Machine.Red D k.1 k.2.1 k.2.2.1 k.2.2.2) := {}
@@ -728,6 +730,14 @@ partial def special (i : Nat) (ls : List Level) : M D (Option Nat) := do
     | none => return none
 
 partial def eval (cl : D.Closed) (H : Ctx) (c : Machine.Clo) (h : Machine.Good D H c) : M D { v // Machine.Result D H c v } := do
+  unless c.ctx.isEmpty && (c.e matches .Const .. | .App ..) do return ← evalOnce cl H c h
+  if let some r := (← get).closedDone.get? c.e then
+    if eq : r.ctx = H ∧ r.from' = c then return ⟨r.to, eq.1 ▸ eq.2 ▸ r.good (eq.1 ▸ eq.2 ▸ h)⟩
+  let ⟨v, p⟩ ← evalOnce cl H c h
+  modify fun m => { m with closedDone := m.closedDone.insert c.e ⟨H, c, v, fun _ => p⟩ }
+  return ⟨v, p⟩
+
+partial def evalOnce (cl : D.Closed) (H : Ctx) (c : Machine.Clo) (h : Machine.Good D H c) : M D { v // Machine.Result D H c v } := do
   tick
   match c, h with
   | .mk G e A u s, h =>
@@ -971,6 +981,32 @@ partial def spelled (cl : D.Closed) (H : Ctx) {c : Machine.Clo} (v : Machine.Clo
   let ⟨z, q'⟩ ← eval cl H w q.good
   return ⟨z, r.trans cl (q.trans cl q')⟩
 
+/-- `0`, or a successor of a successor and so on, as a literal. -/
+partial def numeral (cl : D.Closed) (H : Ctx) (v : Machine.Clo) (h : Machine.Good D H v) : M D (Option { w // Machine.Result D H v w }) := do
+  match v, h with
+  | .mk G (.Succ e) .Nat .zero s, h =>
+    let ⟨A, d⟩ ← infer G e
+    if eq : A = .Nat then
+      have g : Machine.Good D H (.mk G e .Nat .zero s) := .mk h.fits (eq ▸ d) (.direct .nat)
+      let ⟨w, r⟩ ← eval cl H _ g
+      let some ⟨w, q⟩ ← (match w, r with
+        | .mk K (.NatLit n) T u t, r => pure (some ⟨_, .refl cl r.good⟩)
+        | w, r => numeral cl H w r.good : M D (Option { x // Machine.Result D H w x })) | return none
+      match w, r.trans cl q with
+      | .mk _ (.NatLit n) _ _ _, r => return some ⟨_, Machine.next_lit r⟩
+      | _, _ => return none
+    else return none
+  | .mk G .Zero .Nat .zero s, h => return some ⟨_, Machine.zero_lit⟩
+  | _, _ => return none
+
+/-- The same as `value`, but a number is a literal if it can be. -/
+partial def settled (cl : D.Closed) (H : Ctx) (n : Nat) (c : Machine.Clo) (h : Machine.Good D H c) : M D { v // Machine.Result D H c v } := do
+  let ⟨v, r⟩ ← value cl H n c h
+  let some ⟨w, q⟩ ← numeral cl H v r.good | return ⟨v, r⟩
+  let r := r.trans cl q
+  modify fun m => { m with done := m.done.insert n ⟨H, c, w, fun _ => r⟩ }
+  return ⟨w, r⟩
+
 /-- A function on numbers or words, with all of its arguments. -/
 partial def fast (cl : D.Closed) (H : Ctx) (c : Machine.Clo) (h : Machine.Good D H c) : M D (Option { v // Machine.Result D H c v }) := do
   let (.Const i [], args) := c.e.spine | return none
@@ -983,7 +1019,7 @@ partial def fast (cl : D.Closed) (H : Ctx) (c : Machine.Clo) (h : Machine.Good D
       have ex : Conv D H (A.put s.read) x.get c.read := match f with | .cons _ _ _ e _ => e
       have types : Conv D H (.Sort c.u) c.type (A.put s.read) := match f with | .cons _ _ _ _ t => t
       let one : Equal D H ← if A matches .Pi .. then pure ⟨_, _, _, .nil ex.left⟩ else do
-        let ⟨v, r⟩ ← value cl H n c g
+        let ⟨v, r⟩ ← settled cl H n c g
         pure ⟨A.put s.read, x.get, v.read, ex.trans (Machine.cast r.same (g.has cl) (r.has cl) types)⟩
       if one.right.looseBvars > 0 then return none
       unless (match one.right with | .NatLit _ | .Zero | .Const .. | .App (.App (.Const _ []) (.NatLit _)) (.NatLit _) => true | _ => A matches .Pi ..) do return none
@@ -1012,7 +1048,7 @@ partial def fast (cl : D.Closed) (H : Ctx) (c : Machine.Clo) (h : Machine.Good D
 partial def deep (cl : D.Closed) (H : Ctx) (n : Nat) (c : Machine.Clo) (h : Machine.Good D H c) : M D { t // Conv D H c.type c.read t } := do
   if let some r := (← get).full.get? n then
     if eq : r.ctx = H ∧ r.from' = c then return ⟨r.to, eq.1 ▸ eq.2 ▸ r.good (eq.1 ▸ eq.2 ▸ h)⟩
-  let ⟨v, r⟩ ← value cl H n c h
+  let ⟨v, r⟩ ← settled cl H n c h
   let ⟨t, p⟩ ← parts v r
   modify fun m => { m with full := m.full.insert n ⟨H, c, t, fun _ => p⟩ }
   return ⟨t, p⟩

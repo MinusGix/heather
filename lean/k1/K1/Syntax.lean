@@ -1,4 +1,5 @@
 import K1.Level
+import Std.Data.HashMap
 
 namespace K1
 
@@ -256,32 +257,107 @@ end Expr
 
 deriving instance DecidableEq for Expr
 
+/-- Pairs that were found equal, by their addresses. Two equal terms can share most of their parts, each in its own way. Comparing the same
+parts again and again would take a time that doubles with each level. -/
+structure Seen where
+  /-- Small terms are compared without the table. -/
+  small : Nat := 200
+  pairs : Std.HashMap (USize × USize) (PSigma fun a : Expr => PSigma fun b : Expr => a = b) := {}
+
+/-- An answer that uses and extends the table. The addresses, and so the table, are different in each run. The `Squash` says that nothing can
+depend on them: the answer is the same. -/
+def Compare (p : Prop) := Squash Seen → Squash (Decidable p × Seen)
+
+namespace Compare
+variable {p q : Prop} {a b : Expr}
+
+def pure (d : Decidable p) : Compare p := fun s => s.lift fun s => Squash.mk (d, s)
+
+def bind (h : p ↔ q) (x : Compare p) : Compare q := fun s =>
+  (x s).lift fun (d, s) => Squash.mk (@decidable_of_iff _ _ h d, s)
+
+def and (x : Compare p) (y : Compare q) : Compare (p ∧ q) := fun s =>
+  (x s).lift fun
+    | (.isTrue h, s) => (y (Squash.mk s)).lift fun (d, s) => Squash.mk (@decidable_of_iff _ _ ⟨fun k => ⟨h, k⟩, And.right⟩ d, s)
+    | (.isFalse h, s) => Squash.mk (.isFalse fun k => h k.1, s)
+
+/-- Compare `a` and `b` with `k`, unless their addresses or the table have the answer. -/
+def node (a b : Expr) (k : _root_.Unit → Compare (a = b)) : Compare (a = b) := fun s =>
+  withPtrAddr a (fun u => withPtrAddr b (fun v =>
+    if u = v then pure (withPtrEqDecEq a b fun _ => instDecidableEqExpr a b) s
+    else if key : a.key = b.key then
+      s.lift fun s =>
+        if s.small > 0 then k () (Squash.mk { s with small := s.small - 1 })
+        else
+          match s.pairs[(u, v)]? with
+          | some ⟨x, y, e⟩ =>
+            Squash.mk (match withPtrEqDecEq a x (fun _ => instDecidableEqExpr a x), withPtrEqDecEq b y (fun _ => instDecidableEqExpr b y) with
+              | .isTrue f, .isTrue g => .isTrue (f.trans (e.trans g.symm))
+              | _, _ => instDecidableEqExpr a b, s)
+          | none => (k () (Squash.mk s)).lift fun
+              | (.isTrue h, s) => Squash.mk (.isTrue h, { s with pairs := s.pairs.insert (u, v) ⟨a, b, h⟩ })
+              | r => Squash.mk r
+    else pure (.isFalse fun h => key (by rw [h])) s) fun _ _ => Subsingleton.elim _ _) fun _ _ => Subsingleton.elim _ _
+
+def run (x : Compare p) : Decidable p := (x (Squash.mk {})).lift Prod.fst
+end Compare
+
 namespace Expr
 
-def same (a b : Expr) : Decidable (a = b) := withPtrEqDecEq a b fun _ =>
-  if key : a.key = b.key then match a, b with
-    | .Pi a b, .Pi w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
-    | .Lam a b, .Lam w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
-    | .App a b, .App w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
-    | .Sigma a b, .Sigma w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
-    | .Pair a b c, .Pair w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.same w) (@instDecidableAnd _ _ (b.same x) (c.same y)))
-    | .Fst a, .Fst w => @decidable_of_iff _ (a = w) (by simp) (a.same w)
-    | .Snd a, .Snd w => @decidable_of_iff _ (a = w) (by simp) (a.same w)
-    | .ElimEmpty a b, .ElimEmpty w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
-    | .Id a b c, .Id w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.same w) (@instDecidableAnd _ _ (b.same x) (c.same y)))
-    | .Refl a b, .Refl w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
-    | .J a b c, .J w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.same w) (@instDecidableAnd _ _ (b.same x) (c.same y)))
-    | .SEq a b c, .SEq w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.same w) (@instDecidableAnd _ _ (b.same x) (c.same y)))
-    | .SRefl a b, .SRefl w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
-    | .ElimSEmpty a b, .ElimSEmpty w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
-    | .Squash a, .Squash w => @decidable_of_iff _ (a = w) (by simp) (a.same w)
-    | .MkSquash a b, .MkSquash w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
-    | .ElimSquash a b c, .ElimSquash w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.same w) (@instDecidableAnd _ _ (b.same x) (c.same y)))
-    | .UnsquashEmpty a, .UnsquashEmpty w => @decidable_of_iff _ (a = w) (by simp) (a.same w)
-    | .Succ a, .Succ w => @decidable_of_iff _ (a = w) (by simp) (a.same w)
-    | .ElimNat a b c d, .ElimNat w x y z => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y ∧ d = z) (by simp) (@instDecidableAnd _ _ (a.same w) (@instDecidableAnd _ _ (b.same x) (@instDecidableAnd _ _ (c.same y) (d.same z))))
-    | a, b => instDecidableEqExpr a b
+def compare (a b : Expr) : Compare (a = b) := .node a b fun _ =>
+  match a, b with
+  | .Pi a b, .Pi w x => .bind (by simp) (.and (a.compare w) (b.compare x))
+  | .Lam a b, .Lam w x => .bind (by simp) (.and (a.compare w) (b.compare x))
+  | .App a b, .App w x => .bind (by simp) (.and (a.compare w) (b.compare x))
+  | .Sigma a b, .Sigma w x => .bind (by simp) (.and (a.compare w) (b.compare x))
+  | .Pair a b c, .Pair w x y => .bind (by simp) (.and (a.compare w) (.and (b.compare x) (c.compare y)))
+  | .Fst a, .Fst w => .bind (by simp) (a.compare w)
+  | .Snd a, .Snd w => .bind (by simp) (a.compare w)
+  | .ElimEmpty a b, .ElimEmpty w x => .bind (by simp) (.and (a.compare w) (b.compare x))
+  | .Id a b c, .Id w x y => .bind (by simp) (.and (a.compare w) (.and (b.compare x) (c.compare y)))
+  | .Refl a b, .Refl w x => .bind (by simp) (.and (a.compare w) (b.compare x))
+  | .J a b c, .J w x y => .bind (by simp) (.and (a.compare w) (.and (b.compare x) (c.compare y)))
+  | .SEq a b c, .SEq w x y => .bind (by simp) (.and (a.compare w) (.and (b.compare x) (c.compare y)))
+  | .SRefl a b, .SRefl w x => .bind (by simp) (.and (a.compare w) (b.compare x))
+  | .ElimSEmpty a b, .ElimSEmpty w x => .bind (by simp) (.and (a.compare w) (b.compare x))
+  | .Squash a, .Squash w => .bind (by simp) (a.compare w)
+  | .MkSquash a b, .MkSquash w x => .bind (by simp) (.and (a.compare w) (b.compare x))
+  | .ElimSquash a b c, .ElimSquash w x y => .bind (by simp) (.and (a.compare w) (.and (b.compare x) (c.compare y)))
+  | .UnsquashEmpty a, .UnsquashEmpty w => .bind (by simp) (a.compare w)
+  | .Succ a, .Succ w => .bind (by simp) (a.compare w)
+  | .ElimNat a b c d, .ElimNat w x y z => .bind (by simp) (.and (a.compare w) (.and (b.compare x) (.and (c.compare y) (d.compare z))))
+  | a, b => .pure (instDecidableEqExpr a b)
+
+/-- The first `n` levels without a table. Mostly the parts are the same objects below that. -/
+def near (n : _root_.Nat) (a b : Expr) : Decidable (a = b) := withPtrEqDecEq a b fun _ =>
+  if key : a.key = b.key then
+    match n with
+    | 0 => (a.compare b).run
+    | n+1 => match a, b with
+      | .Pi a b, .Pi w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.near n w) (b.near n x))
+      | .Lam a b, .Lam w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.near n w) (b.near n x))
+      | .App a b, .App w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.near n w) (b.near n x))
+      | .Sigma a b, .Sigma w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.near n w) (b.near n x))
+      | .Pair a b c, .Pair w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.near n w) (@instDecidableAnd _ _ (b.near n x) (c.near n y)))
+      | .Fst a, .Fst w => @decidable_of_iff _ (a = w) (by simp) (a.near n w)
+      | .Snd a, .Snd w => @decidable_of_iff _ (a = w) (by simp) (a.near n w)
+      | .ElimEmpty a b, .ElimEmpty w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.near n w) (b.near n x))
+      | .Id a b c, .Id w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.near n w) (@instDecidableAnd _ _ (b.near n x) (c.near n y)))
+      | .Refl a b, .Refl w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.near n w) (b.near n x))
+      | .J a b c, .J w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.near n w) (@instDecidableAnd _ _ (b.near n x) (c.near n y)))
+      | .SEq a b c, .SEq w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.near n w) (@instDecidableAnd _ _ (b.near n x) (c.near n y)))
+      | .SRefl a b, .SRefl w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.near n w) (b.near n x))
+      | .ElimSEmpty a b, .ElimSEmpty w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.near n w) (b.near n x))
+      | .Squash a, .Squash w => @decidable_of_iff _ (a = w) (by simp) (a.near n w)
+      | .MkSquash a b, .MkSquash w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.near n w) (b.near n x))
+      | .ElimSquash a b c, .ElimSquash w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.near n w) (@instDecidableAnd _ _ (b.near n x) (c.near n y)))
+      | .UnsquashEmpty a, .UnsquashEmpty w => @decidable_of_iff _ (a = w) (by simp) (a.near n w)
+      | .Succ a, .Succ w => @decidable_of_iff _ (a = w) (by simp) (a.near n w)
+      | .ElimNat a b c d, .ElimNat w x y z => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y ∧ d = z) (by simp) (@instDecidableAnd _ _ (a.near n w) (@instDecidableAnd _ _ (b.near n x) (@instDecidableAnd _ _ (c.near n y) (d.near n z))))
+      | a, b => instDecidableEqExpr a b
   else isFalse fun h => key (h ▸ rfl)
+
+def same : (a b : Expr) → Decidable (a = b) := near 3
 
 instance : DecidableEq Expr := same
 
