@@ -1,0 +1,96 @@
+# Small loops that show one property of a processor each. `heather processor` runs them and makes a profile of the
+# processor from what they take. `scripts/clock --measure` runs them, replays them in the model, and prints both.
+#
+#     name | how often the line is repeated in a round | instructions | the same in bytes
+#
+# `scripts/clock --encode` writes the last column, and a test compares it with what an assembler makes. `9f` is behind the line.
+#
+# The cycles are for the line once. In a chain each instruction waits for the one before, so it shows
+# how long a result takes. In a flood nothing waits, so it shows how many there are in a cycle.
+# r11 is a buffer of zeros, r12 is 0, r13 is 3, rcx is 3, and xmm15 is 0. rbx counts the rounds.
+
+## chains
+add r,r | 64 | add rax,r13 | 4c01e8
+add r,1 | 64 | add rax,1 | 4883c001
+add r32,1 | 64 | add eax,1 | 83c001
+mov, add | 32 | mov rdx,rax; add rdx,r13; mov rax,rdx | 4889c24c01ea4889d0
+lea [b+d] | 64 | lea rax,[rax+8] | 488d4008
+lea [b+i] | 64 | lea rax,[rax+r13] | 4a8d0428
+lea [b+i*4] | 64 | lea rax,[rax+r12*4] | 4a8d04a0
+lea [b+i+8] | 64 | lea rax,[rax+r12+8] | 4a8d442008
+movzx r32,r8 | 64 | movzx eax,al | 0fb6c0
+shl r,3 | 64 | shl rax,3 | 48c1e003
+shl r,cl | 64 | shl rax,cl | 48d3e0
+imul r,r | 64 | imul rax,r13 | 490fafc5
+mul, high half | 32 | mul r13; mov rax,rdx | 49f7e54889d0
+div r64 | 16 | xor edx,edx; div r13; or rax,1792 | 31d249f7f5480d00070000
+div r32 | 16 | xor edx,edx; div r13d; or eax,1792 | 31d241f7f50d00070000
+popcnt | 64 | popcnt rax,rax | f3480fb8c0
+tzcnt | 64 | tzcnt rax,rax | f3480fbcc0
+bswap r32 | 64 | bswap eax | 0fc8
+bswap r64 | 64 | bswap rax | 480fc8
+adc r,r | 64 | adc rax,r12 | 4c11e0
+cmp, setb, movzx | 32 | cmp rax,r13; setb al; movzx eax,al | 4c39e80f92c00fb6c0
+cmp, setbe, movzx | 32 | cmp rax,r13; setbe al; movzx eax,al | 4c39e80f96c00fb6c0
+cmp, cmovb | 32 | cmp rax,r13; cmovb rax,r13 | 4c39e8490f42c5
+cmp, cmovbe | 32 | cmp rax,r13; cmovbe rax,r13 | 4c39e8490f46c5
+two choices | 32 | cmp r13d,eax; cmovbe eax,r13d; add eax,1; cmp ecx,eax; cmovbe eax,ecx | 4139c5410f46c583c00139c10f46c1
+paddd | 64 | paddd xmm0,xmm15 | 66410ffec7
+pslld | 64 | pslld xmm0,1 | 660f72f001
+pshufd | 64 | pshufd xmm0,xmm0,27 | 660f70c01b
+pmuludq | 64 | pmuludq xmm0,xmm15 | 66410ff4c7
+psadbw | 64 | psadbw xmm0,xmm15 | 66410ff6c7
+movq there and back | 32 | movq xmm0,rax; movq rax,xmm0 | 66480f6ec066480f7ec0
+
+## floods
+nop | 60 | nop | 90
+6 mov r,imm | 8 | mov eax,5; mov edx,5; mov esi,5; mov edi,5; mov r8d,5; mov r9d,5 | b805000000ba05000000be05000000bf0500000041b80500000041b905000000
+6 mov, add | 8 | mov rax,rcx; add rax,r13; mov rdx,rcx; add rdx,r13; mov rsi,rcx; add rsi,r13; mov rdi,rcx; add rdi,r13; mov r8,rcx; add r8,r13; mov r9,rcx; add r9,r13 | 4889c84c01e84889ca4c01ea4889ce4c01ee4889cf4c01ef4989c84d01e84989c94d01e9
+6 mov, shl | 8 | mov rax,rcx; shl rax,3; mov rdx,rcx; shl rdx,3; mov rsi,rcx; shl rsi,3; mov rdi,rcx; shl rdi,3; mov r8,rcx; shl r8,3; mov r9,rcx; shl r9,3 | 4889c848c1e0034889ca48c1e2034889ce48c1e6034889cf48c1e7034989c849c1e0034989c949c1e103
+6 add r,r | 8 | add rax,r13; add rdx,r13; add rsi,r13; add rdi,r13; add r8,r13; add r9,r13 | 4c01e84c01ea4c01ee4c01ef4d01e84d01e9
+6 lea [b+i*4] | 8 | lea rax,[r13+r12*4]; lea rdx,[r13+r12*4]; lea rsi,[r13+r12*4]; lea rdi,[r13+r12*4]; lea r8,[r13+r12*4]; lea r9,[r13+r12*4] | 4b8d44a5004b8d54a5004b8d74a5004b8d7ca5004f8d44a5004f8d4ca500
+6 imul | 8 | imul rax,r13; imul rdx,r13; imul rsi,r13; imul rdi,r13; imul r8,r13; imul r9,r13 | 490fafc5490fafd5490faff5490faffd4d0fafc54d0fafcd
+6 setb | 8 | setb al; setb dl; setb sil; setb dil; setb r8b; setb r9b | 0f92c00f92c2400f92c6400f92c7410f92c0410f92c1
+6 cmovb | 8 | cmovb rax,r13; cmovb rdx,r13; cmovb rsi,r13; cmovb rdi,r13; cmovb r8,r13; cmovb r9,r13 | 490f42c5490f42d5490f42f5490f42fd4d0f42c54d0f42cd
+6 cmp, jump not taken | 8 | cmp r13,r12; jb 9f; cmp r13,r12; jb 9f; cmp r13,r12; jb 9f; cmp r13,r12; jb 9f; cmp r13,r12; jb 9f; cmp r13,r12; jb 9f | 4d39e572194d39e572144d39e5720f4d39e5720a4d39e572054d39e57200
+6 loads | 8 | mov rax,[r11]; mov rdx,[r11+8]; mov rsi,[r11+16]; mov rdi,[r11+24]; mov r8,[r11+32]; mov r9,[r11+40] | 498b03498b5308498b7310498b7b184d8b43204d8b4b28
+6 loads, add | 8 | mov rax,[r11]; add rax,r13; mov rdx,[r11+8]; add rdx,r13; mov rsi,[r11+16]; add rsi,r13; mov rdi,[r11+24]; add rdi,r13; mov r8,[r11+32]; add r8,r13; mov r9,[r11+40]; add r9,r13 | 498b034c01e8498b53084c01ea498b73104c01ee498b7b184c01ef4d8b43204d01e84d8b4b284d01e9
+6 stores, one line | 8 | mov [r11],r13; mov [r11+8],r13; mov [r11+16],r13; mov [r11+24],r13; mov [r11+32],r13; mov [r11+40],r13 | 4d892b4d896b084d896b104d896b184d896b204d896b28
+6 stores, six lines | 8 | mov [r11],r13; mov [r11+64],r13; mov [r11+128],r13; mov [r11+192],r13; mov [r11+256],r13; mov [r11+320],r13 | 4d892b4d896b404d89ab800000004d89abc00000004d89ab000100004d89ab40010000
+6 paddd | 8 | paddd xmm1,xmm15; paddd xmm2,xmm15; paddd xmm3,xmm15; paddd xmm4,xmm15; paddd xmm5,xmm15; paddd xmm6,xmm15 | 66410ffecf66410ffed766410ffedf66410ffee766410ffeef66410ffef7
+6 pslld | 8 | pslld xmm1,1; pslld xmm2,1; pslld xmm3,1; pslld xmm4,1; pslld xmm5,1; pslld xmm6,1 | 660f72f101660f72f201660f72f301660f72f401660f72f501660f72f601
+6 movdqa, pmuludq | 8 | movdqa xmm1,xmm15; pmuludq xmm1,xmm15; movdqa xmm2,xmm15; pmuludq xmm2,xmm15; movdqa xmm3,xmm15; pmuludq xmm3,xmm15; movdqa xmm4,xmm15; pmuludq xmm4,xmm15; movdqa xmm5,xmm15; pmuludq xmm5,xmm15; movdqa xmm6,xmm15; pmuludq xmm6,xmm15 | 66410f6fcf66410ff4cf66410f6fd766410ff4d766410f6fdf66410ff4df66410f6fe766410ff4e766410f6fef66410ff4ef66410f6ff766410ff4f7
+3 paddd, 3 mov | 8 | paddd xmm1,xmm15; mov eax,5; paddd xmm2,xmm15; mov edx,5; paddd xmm3,xmm15; mov esi,5 | 66410ffecfb80500000066410ffed7ba0500000066410ffedfbe05000000
+6 pshufd | 8 | pshufd xmm1,xmm15,27; pshufd xmm2,xmm15,27; pshufd xmm3,xmm15,27; pshufd xmm4,xmm15,27; pshufd xmm5,xmm15,27; pshufd xmm6,xmm15,27 | 66410f70cf1b66410f70d71b66410f70df1b66410f70e71b66410f70ef1b66410f70f71b
+
+## memory
+load, and it says where to load | 32 | mov rax,[r11+rax] | 498b0403
+load from a scaled place | 32 | mov rax,[r11+rax*8] | 498b04c3
+load 16 bytes, and back | 32 | movdqa xmm0,[r11+rax]; movq rax,xmm0 | 66410f6f040366480f7ec0
+store, load the same | 32 | mov [r11+64],rax; mov rax,[r11+64] | 49894340498b4340
+store, load the same, imul | 32 | mov [r11+64],rax; mov rax,[r11+64]; imul rax,r13 | 49894340498b4340490fafc5
+store, load the same, add | 32 | mov [r11+64],rax; mov rax,[r11+64]; add rax,r13 | 49894340498b43404c01e8
+store, load the same with an index | 32 | mov [r11+r12*8+64],rax; mov rax,[r11+r12*8+64] | 4b8944e3404b8b44e340
+two stores of 4, load 8 | 16 | mov [r11+64],eax; mov [r11+68],eax; mov rax,[r11+64] | 4189434041894344498b4340
+add [m],r | 32 | add [r11+64],r13 | 4d016b40
+adc [m],r | 32 | adc [r11+64],r12 | 4d116340
+push, pop | 32 | push rax; pop rax | 5058
+
+copy 2 KB | 1 | mov ecx,2048; mov rsi,r11; lea rdi,[r11+16384]; rep movsb | b9000800004c89de498dbb00400000f3a4
+copy 16 KB | 1 | mov ecx,16384; mov rsi,r11; lea rdi,[r11+16384]; rep movsb | b9004000004c89de498dbb00400000f3a4
+
+## small loops
+one jump | 1 | nop | 90
+copy a byte | 1 | movzx eax,byte ptr [r11+r12]; mov [r11+r12+64],al; add rdx,1 | 430fb6042343884423404883c201
+
+## jumps
+# name | how many of 100 bytes are 0 | how many bytes. For each byte: is it 0? One jump that the data
+# decides, and one for the loop. The bytes are the same in each run, so a processor can learn them.
+half of 64 | 50 | 64
+half of 2048 | 50 | 2048
+half of 8192 | 50 | 8192
+half of 32768 | 50 | 32768
+a quarter of 2048 | 25 | 2048
+a quarter of 32768 | 25 | 32768
+a tenth of 2048 | 10 | 2048
+a tenth of 32768 | 10 | 32768

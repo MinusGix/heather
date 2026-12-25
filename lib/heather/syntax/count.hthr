@@ -1,0 +1,35 @@
+// How many tokens a text has, without writing them down.
+import self::machine;
+
+namespace Automaton {
+    // The rules for what stands between the tokens, see `the_blanks`.
+    fn is_blank(rule: u8) → Bool { 89 <= rule && rule <= 91 }
+
+    // `None` if a line has too many values and braces inside each other.
+    fn count(text: List<u8>, n: u64, fits: n.toNat() <= text.len()) → Option<u64> {
+        let mut from: u64 := 0;
+        let mut nest := Nest { bits: 0, depth: 0 };
+        let mut count: u64 := 0;
+        while from < n decreases n.toNat() - from.toNat() {
+            let (rule, end) := piece(text, n, from, nest.ends_value(), fits, by omega);
+            if ! is_blank(rule) {
+                count := count + 1;
+            }
+            match nest.after(rule) {
+                None => {
+                    return None;
+                },
+                Some(next) => {
+                    nest := next;
+                },
+            }
+            // It always is. With the test there is no proof in the loop.
+            if further: from < end {
+                from := end;
+            } else {
+                return None;
+            }
+        }
+        Some(count)
+    }
+}

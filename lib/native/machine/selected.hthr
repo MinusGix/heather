@@ -163,7 +163,7 @@ namespace Native {
                 let b := buf_of(at_(0));
                 map_eq(λ(c: Bool) => store_to(and_then(and_then(is_buffer(at_(0)), and_then(c, arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2)))), w, place_in(w, b.ptr, word_arg(at_(1))), word_arg(at_(2)), buffer_after(b, now, touch), n, touch(b.area)), _, _, h)
             },
-            poke(w) => map_eq(λ(c: Bool) => store_to(and_then(and_then(is_thing(at_(0)), c), and_then(is_word(at_(1)), is_word(at_(2)))), w, space_at(w, word_arg(at_(1))), word_arg(at_(2)), memory_after(now, touch), n, touch(six)), _, _, h),
+            poke(w) => map_eq(λ(c: Bool) => store_to(and_then(and_then(is_thing(at_(0)), c), and_then(is_word(at_(1)), and_then(is_word(at_(2)), is_word(at_(3))))), w, place_in(w, word_arg(at_(1)), word_arg(at_(2))), word_arg(at_(3)), memory_after(now, touch), n, touch(six)), _, _, h),
             lanes(m, o) => match o {
                 store_lanes(w) => {
                     let count := registers_for(m, w);

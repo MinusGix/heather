@@ -7,20 +7,33 @@ import std::tactic::core::requests;
 import std::tactic::core::proof_context;
 
 // Where the names that the tactic needs are found. The elaborator looks them up.
-struct Names { one: Nat, mul: Nat, unit: Nat, letter: Nat, times: Nat, by_solving: Nat }
+struct Names {
+    one: ℕ,
+    mul: ℕ,
+    unit: ℕ,
+    letter: ℕ,
+    times: ℕ,
+    by_solving: ℕ
+}
 
 // ## a * (1 * b) = b * a
 
-struct Read { word: Expr, letters: List<Nat> }
+struct Read {
+    word: Expr,
+    letters: List<ℕ>
+}
 
-fn place(letters: List<Nat>, h: Nat) → Option<Nat> {
+fn place(letters: List<ℕ>, h: ℕ) → Option<ℕ> {
     match letters {
-        Nil => None,
-        Cons(l, rest) with (later) => choose(same(l, h), Some(0), match later { Some(i) => Some(Succ(i)), None => None }),
+        [] => None,
+        [l, ..rest] with (later) => choose(same(l, h), Some(0), match later {
+            Some(i) => Some(Succ(i)),
+            None => None
+        }),
     }
 }
 
-fn read_letter(k: Names, h: Nat, letters: List<Nat>) → Read {
+fn read_letter(k: Names, h: ℕ, letters: List<ℕ>) → Read {
     match place(letters, h) {
         Some(i) => Read::mk(App(Global(k.letter), NatLit(i)), letters),
         None => Read::mk(App(Global(k.letter), NatLit(letters.len())), letters ++ [h]),
@@ -28,14 +41,14 @@ fn read_letter(k: Names, h: Nat, letters: List<Nat>) → Read {
 }
 
 // Turns a term into a word, as an expression that the proof can contain.
-fn read(k: Names, fuel, h: Nat, letters: List<Nat>) → Tac<Read> {
+fn read(k: Names, fuel, h: ℕ, letters: List<ℕ>) → Tac<Read> {
     match fuel generalizing (h, letters) {
-        Zero => fail<Read>(BinderLimit),
-        Succ(_) with (next) => Ask<Read>(View(h), λ v => match v {
+        0 => fail<Read>(BinderLimit),
+        _ + 1 with (next) => Ask<Read>(View(h), λ v => match v {
             HGlobal(name, args) => choose(same(name, k.one), Pure(Read::mk(Global(k.unit), letters)),
                 choose(same(name, k.mul), match args {
                     // The type, the instance and the two factors. Another number of arguments is a mistake that only a test finds.
-                    Cons(_, Cons(_, Cons(a, Cons(b, Nil)))) => bind(next(a, letters), λ x => bind(next(b, x.letters), λ y =>
+                    [_, _, a, b] => bind(next(a, letters), λ x => bind(next(b, x.letters), λ y =>
                         Pure(Read::mk(App(App(Global(k.times), x.word), y.word), y.letters)))),
                     _ => fail<Read>(InvalidType),
                 }, Pure(read_letter(k, h, letters)))),
@@ -44,35 +57,41 @@ fn read(k: Names, fuel, h: Nat, letters: List<Nat>) → Tac<Read> {
     }
 }
 
-fn monoid(k: Names, left, right: Nat) → Tac<Expr> {
-    bind(read(k, 100, left, []), λ x => bind(read(k, 100, right, x.letters), λ y =>
+fn monoid(k: Names, left, right: ℕ) → Tac<Expr> {
+    bind(read(k, 100, left, []), λ x => bind(
+        read(k, 100, right, x.letters), λ y =>
         // The letters' values and the type are left for the elaborator to find.
-        Pure(App(App(App(App(Global(k.by_solving), Blank), x.word), y.word), Blank))))
+        Pure(App(App(App(App(Global(k.by_solving), Blank), x.word), y.word), Blank))
+    ))
 }
 
 // ## q ∧ s from the facts that the call names. The elaborator runs this one.
 
 // Which of the facts proves the goal?
-fn from_facts(facts: List<Nat>, target: Nat, otherwise: Tac<Expr>) → Tac<Expr> {
+fn from_facts(facts: List<ℕ>, target: ℕ, otherwise: Tac<Expr>) → Tac<Expr> {
     match facts {
-        Nil => otherwise,
-        Cons(fact, _) with (others) => Ask<Expr>(Infer(Hd(fact)), λ ty => match ty {
+        [] => otherwise,
+        [fact, .._] with (others) => Ask<Expr>(Infer(Hd(fact)), λ ty => match ty {
             None => others,
-            Some(ty) => Ask<Expr>(MatchConclusion(ty, target), λ fits => match fits { Some(_) => Pure(Hd(fact)), None => others }),
+            Some(ty) => Ask<Expr>(MatchConclusion(ty, target), λ fits => match fits {
+                Some(_) => Pure(Hd(fact)),
+                None => others
+            }),
         }),
     }
 }
 
 // Goes into every goal with one constructor, such as `and`.
-fn split(facts: List<Nat>, fuel, target: Nat) → Tac<Expr> {
+fn split(facts: List<ℕ>, fuel, target: ℕ) → Tac<Expr> {
     match fuel generalizing (target) {
-        Zero => fail<Expr>(BinderLimit),
-        Succ(_) with (next) => from_facts(facts, target,
-            bind(record_ctor(target), λ made => supply_fields(made.fields, made.term, Nil, λ part => next(part.target)))),
+        0 => fail<Expr>(BinderLimit),
+        _ + 1 with (next) => from_facts(facts, target,
+            bind(record_ctor(target), λ made => supply_fields(made.fields, made.term, [], λ part => next(part.target)))),
     }
 }
 
 fn split_two → Tac<Expr> { split([1, 2], 9, 0) }
+
 register tactic split_two;
 
 // One level of `and` works. For `r ∧ (r ∧ r)` the steps run out ("live tactic: Fuel").

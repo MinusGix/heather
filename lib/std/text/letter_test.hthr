@@ -1,0 +1,56 @@
+// A test for a letter in three instructions, which the vector registers can do for 16 letters at once: the bits outside of
+// `mask` go away, and what is left has to be between two numbers. `[0-9]`, `c`, `[Cc]` and `[A-Za-z]` are such tests.
+import self::letter_pairs;
+import std::word;
+import std::data::list::mem;
+import std::data::list::range;
+import std::tactic::ground;
+
+struct LetterTest {
+    mask: u8,
+    shift: u8,
+    limit: u8
+}
+
+namespace LetterTest {
+    // `shift` brings the least one to -128, and `limit` is above the greatest one.
+    fn holds(t: LetterTest, x: u8) → Bool { BitVec::signed_lt_bit((x & t.mask) + t.shift, t.limit) }
+
+    // From `lo` up to and with `hi`, after `mask`.
+    fn between(mask, lo, hi: ℕ) → LetterTest {
+        if hi < lo + 255 { LetterTest { mask: BitVec::ofNat(mask), shift: BitVec::ofNat(0x80 + 0x100 - lo), limit: BitVec::ofNat(0x81 + (hi - lo)) } } else { LetterTest { mask: 0, shift: 0x80, limit: 0x81 } }
+    }
+
+    // Does it hold for every byte that `f` holds for?
+    fn covers(t: LetterTest, f: ℕ → Bool) → Bool { (256).range().all(λ b => ! f(b) || t.holds(BitVec::ofNat(b))) }
+
+    theorem covers_holds({ t: LetterTest }, { f: ℕ → Bool }, all: t.covers(f), x: u8, is: f(x.toNat())): t.holds(x) {
+        have here := (List::all_iff.mp(all))(x.toNat(), (List::mem_range(256, x.toNat())).mpr(x.toNat_lt_pow));
+        rw(is) in here;
+        (cong_fn(t.holds(), BitVec::ofNat_toNat(x))).symm.trans(here)
+    }
+}
+
+// Two tests for letters that are `gap` places apart.
+struct Marks {
+    one: LetterTest,
+    two: LetterTest,
+    gap: u64
+}
+
+namespace Marks {
+    // The next place where both hold, or one of the last 64.
+    fn next(m: Marks, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 { LetterPairs::next(xs, n, m.one.holds(), m.two.holds(), m.gap, from, fits) }
+
+    fn Shows(m: Marks, xs: List<u8>, i: ℕ) → Type { LetterPairs::Shows(xs, m.one.holds(), m.two.holds(), m.gap.toNat(), i) }
+
+    theorem next_after(m: Marks, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()): from.toNat() <= (m.next(xs, n, from, fits)).toNat() { LetterPairs::next_after(xs, n, _, _, _, from, fits) }
+
+    theorem next_stays(m: Marks, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len(), k: ℕ, on: from.toNat() <= k, shows: m.Shows(xs, k)): (m.next(xs, n, from, fits)).toNat() <= k { LetterPairs::next_stays(xs, n, _, _, _, from, fits, k, on, shows) }
+}
+
+theorem digits: (LetterTest::between(0xff, 48, 57)).covers(λ b => 48 <= b && b <= 57) = true ∧ (LetterTest::between(0xff, 48, 57)).holds(58) = false ∧ (LetterTest::between(0xff, 48, 57)).holds(47) = false { ⟨Refl(), Refl(), Refl()⟩ }
+
+theorem any_case: (LetterTest::between(0xdf, 67, 67)).holds(67) = true ∧ (LetterTest::between(0xdf, 67, 67)).holds(99) = true ∧ (LetterTest::between(0xdf, 67, 67)).holds(68) = false { ⟨Refl(), Refl(), Refl()⟩ }
+
+theorem everything: (LetterTest::between(0xff, 0, 255)).covers(λ _ => true) = true { Refl() }

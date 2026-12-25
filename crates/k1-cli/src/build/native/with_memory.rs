@@ -37,10 +37,12 @@ struct Steps {
 pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function: &mut Compiled<'_>, shape: &Shape, code: &mut Code) -> io::Result<Option<Program>> {
     let refuse = |why: &str| refusal(main, why);
     let Some(steps) = steps(questions, client, main, function, code)? else { return Ok(None) };
+    questions.has_memory.set(true);
     if shape.lent.contains(&Lent::Memory) { return Err(refuse("it has a vector, which gets its memory from Linux by itself, and it takes `memory: &mut Growing` too. A program has one of these")) }
     let mut start = 9000;
     while code.called.iter().any(|c| c.number == Some(start)) { start += 1 }
     function.after = definitions(&steps, shape, code, start);
+    questions.begin(client, natives(function, code))?;
 
     // The memory's own routines come first, then those of the program, and then the start.
     let needs = |c: usize, own: &[usize]| [&code.called[c].calls[..], own].concat();
@@ -60,14 +62,11 @@ pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>
     for r in &mut all { r.name = questions.known(&r.name) }
 
     let exports = std::slice::from_ref(main);
-    let functions = std::slice::from_ref(&*function);
-    questions.front(client, functions, code, &mut all)?;
-    let (callers, others) = all.into_iter().partition(|r| r.front || !r.calls.is_empty());
-    questions.compile(client, exports, functions, code, others)?;
-    for r in callers { questions.compile(client, exports, functions, code, vec![r])? }
+    questions.front(client, code, &all)?;
+    questions.compile(client, exports, code, all)?;
 
     let whole = format!("{rules}\n{}    // The program: all its routines, and what Linux lends it.
-    fn whole → Native::Standalone {{ there.program(Native::routines(all), all.compiled) }}\n\n", routines(functions, code), rules = questions.rules);
+    fn whole → Native::Standalone {{ there.program(Native::routines(all), all.compiled) }}\n\n", routines(code), rules = questions.rules);
     let mut trial = ask(client, "compile the program", &questions.question(&format!("{whole}    fn outcome → Nat {{ whole.outcome }}\n")))?;
     let last = trial.len() - 1;
     let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {
@@ -76,7 +75,7 @@ pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>
         [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
         _ => return Err(refuse("the compiler gave no answer")),
     };
-    let proof = proof(&questions.head, &whole, function, shape, code, &steps, &file);
+    let proof = proof(&questions.head, &format!("{}{whole}", questions.natives.borrow()), function, shape, code, &steps, &file);
     ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
     Ok(Some(Program { file, proof: questions.alone(proof) }))
 }
@@ -106,7 +105,7 @@ fn steps(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function
     if let Some(&c) = olds.iter().find(|c| heap.contains(c)) { return Err(refuse(&format!("it has a vector, and it uses `{}` of the memory itself", short(&code.called[c].of)))) }
 
     let parts = |of: &[usize]| of.iter().map(|&c| code.called[c].part()).collect::<Vec<_>>().join(", ");
-    let mut trial = ask(client, "find who needs the memory", &questions.question(&format!("{}    fn olds → List<Native::Part> {{ [{}] }}\n    fn state → Nat {{ {HERE}::steps_outcome({HERE}::plans_of(olds), olds, [{}]) }}\n", natives(function, code), parts(&olds), parts(&heap))))?;
+    let mut trial = ask(client, "find who needs the memory", &questions.question(&format!("    fn olds → List<Native::Part> {{ [{}] }}\n    fn state → Nat {{ {HERE}::steps_outcome({HERE}::plans_of(olds), olds, [{}]) }}\n", parts(&olds), parts(&heap))))?;
     let last = trial.len() - 1;
     let answer = text(&mut trial, last).map_err(|e| refuse(&e))?;
     let (states, places) = answer.split_at_checked(olds.len()).ok_or_else(|| refuse("the compiler gave no answer about its memory"))?;

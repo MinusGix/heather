@@ -19,7 +19,7 @@ import search;
 
 // Is `c` among the first `n`?
 fn contains(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → Bool {
-    let mut found = false;
+    let mut found := false;
     for i in n {
         if xs[i] == c {
             found := true;
@@ -30,12 +30,12 @@ fn contains(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → Bool
 
 // The first word that isn't smaller is `c`, or `c` isn't there.
 fn contains_sorted(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → Bool {
-    let first = lower_bound(xs, c, n, fits);
+    let first := lower_bound(xs, c, n, fits);
     if first < n { xs[first] == c } else { false }
 }
 
 // # Both answer the same question
-fn Has(xs: List<u32>, c: u32, n: ℕ) → Sort { ∃ i: ℕ, i < n ∧ num(xs, i) = c.toNat() }
+fn Has(xs: List<u32>, c: u32, n: ℕ) → Sort { ∃ i < n, num(xs, i) = c.toNat() }
 
 fn Answers(b: Bool, P: Sort) → Sort {
     match b {
@@ -45,12 +45,12 @@ fn Answers(b: Bool, P: Sort) → Sort {
 }
 
 theorem one_answer({ P: Sort }, a, b: Bool, x: Answers(a, P), y: Answers(b, P)): a = b {
-    match a generalizing (x) {
-        true => match b generalizing (y) {
+    match a {
+        true => match b {
             true => Refl(),
             false => false_elim(y(x))
         },
-        false => match b generalizing (y) {
+        false => match b {
             true => false_elim(x(y)),
             false => Refl()
         }
@@ -82,7 +82,7 @@ theorem contains_answers(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.le
         ?yes := λ here => ⟨i.toNat(), by omega, chain(flip(num_is(_)), cong(λ(x: u32) => x.toNat(), _, _, here))⟩;
         ?no := λ here => {
             have other: ¬num(xs, i.toNat()) = c.toNat() := λ same => here(BitVec::toNat_inj(_, _, chain(num_is(_), same)));
-            match now generalizing (so_far) {
+            match now {
                 true => {
                     let ⟨k, less, same⟩ := so_far;
                     ⟨k, by omega, same⟩

@@ -4,7 +4,7 @@ import std::data::lanes;
 
 // What it stands for.
 fn one_by_one(out, key: List<u8>, n: u64, fits: n.toNat() <= out.len(), there: n.toNat() <= key.len()) → List<u8> {
-    let mut to: Buffer(u8, n.toNat()) = Buffer::mk(out, fits);
+    let mut to: Buffer(u8, n.toNat()) := Buffer::mk(out, fits);
     for i in n.toNat() {
         to[i] := to[i] ⊕ key[i];
     }
@@ -12,7 +12,7 @@ fn one_by_one(out, key: List<u8>, n: u64, fits: n.toNat() <= out.len(), there: n
 }
 
 // The type says what the loop does with one byte, and the value how it does that with 64.
-fn body(key: List<u8>, m: Nat, there: m <= key.len(), to: Buffer(u8, m)) → Widened(64, m, λ i to h => Buffer::set(m, to, i, Buffer::get(m, to, i, h) ⊕ key[i], h), to) {
+fn body(key: List<u8>, m: ℕ, there: m <= key.len(), to: Buffer(u8, m)) → Widened(64, m, λ i to h => Buffer::set(m, to, i, Buffer::get(m, to, i, h) ⊕ key[i], h), to) {
     Widened::change(λ i h now => now ⊕ key[i], block = λ i on now => Lanes::both(λ a b => a ⊕ b, now, Lanes::load(key, i, 64, by omega)), λ to => Gives::both(λ a b => a ⊕ b, Lanes::present_gives(64, to), Gives::load(64, m, key)), to)
 }
 

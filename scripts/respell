@@ -42,6 +42,7 @@ has to be left out. A proof that gets much slower without
 like this stays as it was.
 
 Ten files stay as they are but for the `()`, because the parser written in Heather reads them too.
+A folder that imports from `lib/` is its own root: `scripts/respell --root examples/world examples/world`.
 `lib/c0` has a root of its own, and an `And` of its own: `scripts/respell --root lib/c0 --without logic lib/c0`.
 
 A second run changes nothing. It works before `scripts/equations` or after it, on `lib/` or on the
@@ -157,10 +158,16 @@ def calls(args, root, files, old, refused, heather, receivers=False):
         for i in changed: write(i)
         def another(i):
             f = files[i]
-            if not f.is_relative_to(root): return []
-            run = capped("target/release/examples/same_terms", "--cache", args.cache, before, pathlib.Path(before) / f.relative_to(root), root, f)
-            if run.returncode: sys.exit(f"{f}: {run.stderr[-2000:]}")
-            return [x for x in run.stdout.splitlines() if x[0] != "#"]
+            def compared(*paths):
+                run = capped("target/release/examples/same_terms", "--cache", args.cache, *paths)
+                if run.returncode: sys.exit(f"{f}: {run.stderr[-2000:]}")
+                return [x for x in run.stdout.splitlines() if x[0] != "#"]
+            if f.is_relative_to(root): return compared(before, pathlib.Path(before) / f.relative_to(root), root, f)
+            # It imports from beside it as well.
+            with tempfile.NamedTemporaryFile("w", dir=f.parent, prefix="respell_", suffix=".hthr", encoding="utf-8") as copy:
+                copy.write(old[i])
+                copy.flush()
+                return compared(root, copy.name, root, f)
         look = changed
         while look:
             # An error in one file hides those of its users.
@@ -236,7 +243,7 @@ def main():
             out.mkdir(exist_ok=True)
             (scratch / "skip").write_text("".join(f"{n} {decl} {x}\n" for n, i in enumerate(todo) for decl, xs in skip[i].items() for x in sorted(xs)))
             (scratch / "list").write_text("\n".join(str(files[i]) for i in todo))
-            run = subprocess.run(["target/release/examples/respell", *(["--without", args.without] if args.without else []), "--lib", root,
+            run = subprocess.run(["target/release/examples/respell", *(["--without", args.without] if args.without else []), "--lib", root, "--lib", "lib",
                                   "--skip", scratch / "skip", "--out", out, *(files[i] for i in todo)], capture_output=True, text=True)
             if run.returncode: sys.exit(run.stderr)
             for line in run.stderr.splitlines():
@@ -290,7 +297,7 @@ def main():
                 for i, copy, failed, text, changed in pool.map(check, sorted(todo)):
                     if text is None: errors[i] = None
                     elif failed:
-                        found = [m for m in ERROR.finditer(text) if m[1] == str(copy)]
+                        found = [m for m in ERROR.finditer(text) if pathlib.Path(m[1]).resolve() == copy.resolve()]
                         if not found: sys.exit(f"{files[i]}:\n{text[-2000:]}")
                         errors[i] = [(declaration(i, int(m[2])), m[4]) for m in found]
                         if "of which these are the first" in text: unseen.add(i)

@@ -48,8 +48,8 @@ instance Writes<Text> {
 // It writes these one after the other, until one doesn't arrive.
 fn write_all<W: Write>(out: &mut W, pieces: List<Text>) → Result<Unit, Error> {
     match pieces {
-        Nil => Ok(()),
-        Cons(t, rest) => match out.write(t) {
+        [] => Ok(()),
+        [t, ..rest] => match out.write(t) {
             Ok(_) => write_all(&mut out, rest),
             Err(why) => Err(why),
         },
@@ -60,17 +60,17 @@ fn write_all<W: Write>(out: &mut W, pieces: List<Text>) → Result<Unit, Error> 
 // that. But it is true or false all the same, since what a file will answer is part of its model. As a
 // condition of a theorem it says "if the disk doesn't get full", and `¬Takes(out, t)` says that
 // there was a text that it didn't take.
-fn Takes<W: Write>(out: W, t: Text) → Sort { ∀ pieces: List<Text>, pieces.flatten = t → (write_all(out, pieces)).fst = Ok(()) }
+fn Takes<W: Write>(out: W, t: Text) → Sort { ∀ pieces: List<Text>, pieces.flatten() = t → (write_all(out, pieces)).fst = Ok(()) }
 
 // **What programs are put together from.** `was` was given `t` in some pieces, and was left alone after
 // the first trouble. `answer` says how that went.
-fn Given<W: Write>(was: W, t: Text, out: W, answer: Result<Unit, Error>) → Sort { ∃ pieces: List<Text>, pieces.flatten = t ∧ write_all(was, pieces) = (answer, out) }
+fn Given<W: Write>(was: W, t: Text, out: W, answer: Result<Unit, Error>) → Sort { ∃ pieces: List<Text>, pieces.flatten() = t ∧ write_all(was, pieces) = (answer, out) }
 
 // In memory everything can be written.
 theorem all_there(out: Text, pieces: List<Text>): (write_all(out, pieces)).fst = Ok(()) {
     match pieces {
-        Nil => Refl(),
-        Cons(t, rest) => all_there(out ++ t, rest),
+        [] => Refl(),
+        [t, ..rest] => all_there(out ++ t, rest),
     }
 }
 
@@ -79,9 +79,9 @@ theorem in_memory(out, t: Text): Takes(out, t) { λ pieces _ => all_there(out, p
 // # What follows from it
 // The pieces of two parts of a program: if the first ones arrived, then it goes on with the others.
 theorem goes_on<W: Write>(was, mid: W, first, second: List<Text>, wrote: write_all(was, first) = (Ok(()), mid)): write_all(was, first ++ second) = write_all(mid, second) {
-    match first generalizing (wrote) {
-        Nil => by ground(write_all, wrote),
-        Cons(t, rest) => match is: W.write(was, t) {
+    match first {
+        [] => by ground(write_all, wrote),
+        [t, ..rest] => match is: W.write(was, t) {
             (Ok(_), after) => {
                 have later: write_all(after, rest) = (Ok(()), mid) := by ground(write_all, is, wrote);
                 by ground(write_all, is, goes_on(after, mid, rest, second, later))
@@ -93,9 +93,9 @@ theorem goes_on<W: Write>(was, mid: W, first, second: List<Text>, wrote: write_a
 
 // If one didn't, then nothing more is written.
 theorem stops<W: Write>(was, out: W, first, second: List<Text>, why: Error, wrote: write_all(was, first) = (Err(why), out)): write_all(was, first ++ second) = (Err(why), out) {
-    match first generalizing (wrote) {
-        Nil => by ground(write_all, wrote),
-        Cons(t, rest) => match is: W.write(was, t) {
+    match first {
+        [] => by ground(write_all, wrote),
+        [t, ..rest] => match is: W.write(was, t) {
             (Ok(_), after) => {
                 have later: write_all(after, rest) = (Err(why), out) := by ground(write_all, is, wrote);
                 by ground(write_all, is, stops(after, out, rest, second, why, later))
@@ -107,33 +107,33 @@ theorem stops<W: Write>(was, out: W, first, second: List<Text>, why: Error, wrot
 
 theorem all_told<W: Writes>(was: W, pieces: List<Text>): {
     let (answer, out) := write_all(was, pieces);
-    Told(out.text, was.text ++ pieces.flatten, answer)
+    Told(out.text(), was.text() ++ pieces.flatten(), answer)
 } {
     match pieces {
-        Nil => flip(append_nil(_)),
-        Cons(t, rest) => {
-            have first: Told(W.text((W.write(was, t)).snd), was.text ++ t, (W.write(was, t)).fst) := W.adds(was, t);
-            rw(write_all, List::flatten, -append_assoc(was.text, t, rest.flatten));
+        [] => flip(append_nil(_)),
+        [t, ..rest] => {
+            have first: Told(W.text((W.write(was, t)).snd), was.text() ++ t, (W.write(was, t)).fst) := W.adds(was, t);
+            rw(write_all, List::flatten, -append_assoc(was.text(), t, rest.flatten()));
             match W.write(was, t) {
                 (Ok(_), after) => {
                     rw(-first);
                     all_told(after, rest)
                 },
-                (Err(_), _) => Begins::more(first, rest.flatten),
+                (Err(_), _) => Begins::more(first, rest.flatten()),
             }
         },
     }
 }
 
-theorem all_nothing<W: Writes>(w: W, pieces: List<Text>, empty: pieces.flatten = b""): write_all(w, pieces) = (Ok(()), w) {
-    match pieces generalizing (empty) {
-        Nil => Refl(),
-        Cons(t, rest) => match t generalizing (empty) {
-            Nil => {
+theorem all_nothing<W: Writes>(w: W, pieces: List<Text>, empty: pieces.flatten() = b""): write_all(w, pieces) = (Ok(()), w) {
+    match pieces {
+        [] => Refl(),
+        [t, ..rest] => match t {
+            [] => {
                 rw(write_all, W.nothing(w));
                 all_nothing(w, rest, empty)
             },
-            Cons(_, _) => by ground(empty, List::flatten),
+            [_, .._] => by ground(empty, List::flatten),
         },
     }
 }
@@ -171,7 +171,7 @@ namespace Given {
     }
 
     // **What is there afterwards.**
-    theorem tells<W: Writes>({ was, out: W }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer)): Told(out.text, was.text ++ t, answer) {
+    theorem tells<W: Writes>({ was, out: W }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer)): Told(out.text(), was.text() ++ t, answer) {
         let ⟨pieces, cut, wrote⟩ := given;
         have told := all_told(was, pieces);
         rw(wrote, cut) in told;
@@ -224,11 +224,11 @@ namespace Began {
         ⟨s ++ some, rest, by rw(cut, append_assoc(s, some, rest)), answer, Given::then(first, given)⟩
     }
 
-    theorem tells<W: Writes>({ was, out: W }, { t: Text }, began: Began(was, t, out)): Begins(out.text, was.text ++ t) {
+    theorem tells<W: Writes>({ was, out: W }, { t: Text }, began: Began(was, t, out)): Begins(out.text(), was.text() ++ t) {
         let ⟨some, rest, cut, answer, given⟩ := began;
-        have told: Told(out.text, was.text ++ some, answer) := Given::tells(given);
-        rw(cut, -append_assoc(was.text, some, rest));
-        match answer generalizing (told) {
+        have told: Told(out.text(), was.text() ++ some, answer) := Given::tells(given);
+        rw(cut, -append_assoc(was.text(), some, rest));
+        match answer {
             Ok(_) => {
                 rw(told);
                 ⟨rest, Refl()⟩
@@ -256,7 +256,7 @@ fn trouble(answer: Result<Unit, Error>) → Option<Error> {
 }
 
 namespace Buffered {
-    fn page → Nat { 4096 }
+    fn page → ℕ { 4096 }
 
     fn new<W>(w: W) → Buffered<W> { Buffered { inner: w, waiting: b"", trouble: None } }
 
@@ -296,7 +296,7 @@ namespace Buffered {
     }
 
     // Ends the buffer: whether all that was ever written arrived, and what it was in front of.
-    fn close<W: Write>(self: Buffered<W>) → Pair<Result<Unit, Error>, W> {
+    fn close<W: Write>(self: Buffered<W>) → Result<Unit, Error> × W {
         let mut last := self;
         let answer := last.flush();
         (answer, last.inner)
@@ -324,7 +324,7 @@ namespace Buffered {
     } {
         have both := Given::then(given, Given::one(inner, t));
         rw(send);
-        match W.write(inner, t) generalizing (both) {
+        match W.write(inner, t) {
             (Ok(()), _) => ⟨⟨s ++ t, flip(append_nil(_)), both⟩, Refl()⟩,
             (Err(_), _) => ⟨⟨Refl(), both⟩, Refl()⟩,
         }
@@ -335,8 +335,8 @@ namespace Buffered {
         let answer := after.write(s);
         Holds(was, t ++ s, after) ∧ trouble(answer) = after.trouble
     } {
-        match b generalizing (holds) {
-            { inner, waiting, trouble } => match trouble generalizing (holds) {
+        match b {
+            { inner, waiting, trouble } => match trouble {
                 Some(why) => {
                     let ⟨empty, given⟩ := holds;
                     ⟨⟨empty, Given::stop(given, s)⟩, Refl()⟩
@@ -350,7 +350,7 @@ namespace Buffered {
                         ⟨⟨sent, chain(map_eq(λ t => t ++ s, _, _, cut), append_assoc(sent, waiting, s)), given⟩, Refl()⟩
                     } else {
                         rw(flush, send);
-                        match W.write(inner, waiting) generalizing (flushed) {
+                        match W.write(inner, waiting) {
                             (Err(_), _) => ⟨⟨Refl(), Given::stop(flushed, s)⟩, Refl()⟩,
                             (Ok(_), after) => if s.len() <= page { ⟨⟨t, Refl(), flushed⟩, Refl()⟩ } else { holds_send(flushed, s) },
                         }
@@ -363,18 +363,18 @@ namespace Buffered {
     // **A buffer can't be seen from outside.** What was written to it is what the thing behind it
     // was given, and `close` says how that went.
     theorem hands_on<W: Write>({ was: W }, { t: Text }, b: Buffered<W>, holds: Holds(was, t, b)): {
-        let (answer, out) := b.close;
+        let (answer, out) := b.close();
         Given(was, t, out, answer)
     } {
-        match b generalizing (holds) {
-            { inner, waiting, trouble } => match trouble generalizing (holds) {
+        match b {
+            { inner, waiting, trouble } => match trouble {
                 Some(why) => holds.right,
                 None => {
                     let ⟨sent, cut, given⟩ := holds;
                     rw(cut);
                     have flushed := Given::then(given, Given::one(inner, waiting));
                     rw(close, flush, send);
-                    match W.write(inner, waiting) generalizing (flushed) {
+                    match W.write(inner, waiting) {
                         (Ok(_), _) => flushed,
                         (Err(_), _) => flushed,
                     }
@@ -383,35 +383,35 @@ namespace Buffered {
         }
     }
 
-    theorem holds_more<W: Write>({ was: W }, { t: Text }, { b: Buffered<W> }, holds: Holds(was, t, b), some: b.trouble.is_some, s: Text): Holds(was, t ++ s, b) {
-        match b generalizing (holds, some) {
-            { inner, waiting, trouble } => match trouble generalizing (holds, some) {
+    theorem holds_more<W: Write>({ was: W }, { t: Text }, { b: Buffered<W> }, holds: Holds(was, t, b), some: b.trouble.is_some(), s: Text): Holds(was, t ++ s, b) {
+        match b {
+            { inner, waiting, trouble } => match trouble {
                 None => impossible_ft(some),
                 Some(_) => ⟨holds.left, Given::stop(holds.right, s)⟩,
             },
         }
     }
 
-    theorem told_some({ why: Error }, { there: Option<Error> }, same: trouble(Err(why)) = there): there.is_some {
+    theorem told_some({ why: Error }, { there: Option<Error> }, same: trouble(Err(why)) = there): there.is_some() {
         rw(-same);
         Refl()
     }
 
     theorem holds_all<W: Write>({ was: W }, { t: Text }, b: Buffered<W>, holds: Holds(was, t, b), fine: b.trouble = None, pieces: List<Text>): {
         let (answer, after) := write_all(b, pieces);
-        Holds(was, t ++ pieces.flatten, after) ∧ trouble(answer) = after.trouble
+        Holds(was, t ++ pieces.flatten(), after) ∧ trouble(answer) = after.trouble
     } {
         match pieces {
-            Nil => {
+            [] => {
                 rw(List::flatten, append_nil(t));
                 ⟨holds, flip(fine)⟩
             },
-            Cons(s, rest) => {
+            [s, ..rest] => {
                 have first := holds_write(b, holds, s);
-                rw(write_all, List::flatten, -append_assoc(t, s, rest.flatten));
-                match write(b, s) generalizing (first) {
+                rw(write_all, List::flatten, -append_assoc(t, s, rest.flatten()));
+                match write(b, s) {
                     (Ok(_), after) => holds_all(t = t ++ s, after, first.left, flip(first.right), rest),
-                    (Err(_), after) => ⟨holds_more(first.left, told_some(first.right), rest.flatten), first.right⟩,
+                    (Err(_), after) => ⟨holds_more(first.left, told_some(first.right), rest.flatten()), first.right⟩,
                 }
             },
         }
@@ -420,7 +420,7 @@ namespace Buffered {
     // So a program that writes to a buffer writes to what is behind it. And if `close` says that all
     // is well, the program was never told anything else.
     theorem given<W: Write>({ was: W }, { t: Text }, { b: Buffered<W> }, { answer: Result<Unit, Error> }, given: Given(new(was), t, b, answer)): {
-        let (said, out) := b.close;
+        let (said, out) := b.close();
         ((said = Ok(())) → (answer = Ok(()))) ∧ Given(was, t, out, said)
     } {
         let ⟨pieces, cut, wrote⟩ := given;
@@ -428,7 +428,7 @@ namespace Buffered {
         rw(wrote, cut) in all;
         ⟨λ well => {
             have told := all.right;
-            match answer generalizing (told) {
+            match answer {
                 Ok(_) => Refl(),
                 Err(_) => by ground(close, flush, send, trouble, told, well),
             }
@@ -449,12 +449,12 @@ struct Reading {
     trouble: Option<Error>,
 }
 
-fn Reading::is_whole(self: Reading) → Bool { self.trouble.is_none }
+fn Reading::is_whole(self: Reading) → Bool { self.trouble.is_none() }
 
 fn text_of(pieces: Pieces) → Text {
     match pieces {
-        Nil => b"",
-        Cons(piece, rest) => match piece {
+        [] => b"",
+        [piece, ..rest] => match piece {
             Ok(t) => t ++ text_of(rest),
             Err(_) => b"",
         },
@@ -463,8 +463,8 @@ fn text_of(pieces: Pieces) → Text {
 
 fn trouble_of(pieces: Pieces) → Option<Error> {
     match pieces {
-        Nil => None,
-        Cons(piece, rest) => match piece {
+        [] => None,
+        [piece, ..rest] => match piece {
             Ok(_) => trouble_of(rest),
             Err(why) => Some(why),
         },
@@ -481,8 +481,8 @@ inductive CopyError {
 //     for piece in &mut from { to.write(piece?)?; }
 fn copy<W: Write>(from: Pieces, to: &mut W) → Result<Unit, CopyError> {
     match from {
-        Nil => Ok(()),
-        Cons(piece, rest) => match piece {
+        [] => Ok(()),
+        [piece, ..rest] => match piece {
             Err(why) => Err(CopyError::reading(why)),
             Ok(t) => match to.write(t) {
                 Err(why) => Err(CopyError::writing(why)),
@@ -504,7 +504,7 @@ fn Copied<W: Write>(trouble: Option<Error>, shown: Text, was, out: W, answer: Re
 
 // Something was written, and then the rest had its turn.
 theorem Copied::then<W: Write>({ was, mid, out: W }, { s, t: Text }, { trouble: Option<Error> }, { answer: Result<Unit, CopyError> }, first: Given(was, s, mid, Ok(())), later: Copied(trouble, t, mid, out, answer)): Copied(trouble, s ++ t, was, out, answer) {
-    match answer generalizing (later) {
+    match answer {
         Ok(_) => ⟨later.left, Given::then(first, later.right)⟩,
         Err(CopyError::reading(_)) => ⟨later.left, Given::then(first, later.right)⟩,
         Err(CopyError::writing(_)) => Given::then(first, later),
@@ -517,13 +517,13 @@ theorem copy_tells<W: Write>(from: Pieces, to: W): {
     Copied(trouble_of(from), text_of(from), was, to, copied)
 } {
     match from {
-        Nil => ⟨Refl(), Given::nothing(to)⟩,
-        Cons(piece, rest) => match piece {
+        [] => ⟨Refl(), Given::nothing(to)⟩,
+        [piece, ..rest] => match piece {
             Err(why) => ⟨Refl(), Given::nothing(to)⟩,
             Ok(t) => {
                 have first := Given::one(to, t);
                 rw(copy);
-                match W.write(to, t) generalizing (first) {
+                match W.write(to, t) {
                     (Err(_), _) => Given::stop(first, text_of(rest)),
                     (Ok(_), after) => Copied::then(first, copy_tells(rest, after)),
                 }
@@ -541,8 +541,8 @@ class Files<D> {
 // Where the reading of a file ends: at the end, or after the trouble.
 fn left_of(pieces: Pieces) → Pieces {
     match pieces {
-        Nil => [],
-        Cons(piece, rest) => match piece {
+        [] => [],
+        [piece, ..rest] => match piece {
             Ok(_) => left_of(rest),
             Err(_) => rest,
         },
@@ -563,8 +563,8 @@ namespace Files {
 
     fn reads<D: Files>(disk: D, names: List<Text>) → List<Reading> {
         match names {
-            Nil => [],
-            Cons(name, rest) => Cons((read(disk, name)).fst, reads((read(disk, name)).snd, rest)),
+            [] => [],
+            [name, ..rest] => [(read(disk, name)).fst, ..reads((read(disk, name)).snd, rest)],
         }
     }
 }
@@ -590,7 +590,7 @@ fn print_file<D: Files, O: Write>(disk: &mut D, name: Text, out: &mut O) → Res
     }
 }
 
-fn line(name: Text, why: Error) → Text { b"cat: " ++ name ++ b": " ++ why.text ++ b"\n" }
+fn line(name: Text, why: Error) → Text { b"cat: " ++ name ++ b": " ++ why.text() ++ b"\n" }
 
 fn also(fine: Bool, answer: Result<Bool, Error>) → Result<Bool, Error> {
     match answer {
@@ -601,8 +601,8 @@ fn also(fine: Bool, answer: Result<Bool, Error>) → Result<Bool, Error> {
 
 fn cat<D: Files, O: Write, E: Write>(disk: &mut D, names: List<Text>, out: &mut O, errors: &mut E) → Result<Bool, Error> {
     match names {
-        Nil => Ok(true),
-        Cons(name, rest) => match print_file(&mut disk, name, &mut out) {
+        [] => Ok(true),
+        [name, ..rest] => match print_file(&mut disk, name, &mut out) {
             Ok(_) => cat(&mut disk, rest, &mut out, &mut errors),
             Err(CopyError::writing(why)) => Err(why),
             Err(CopyError::reading(why)) => match errors.write(line(name, why)) {
@@ -641,27 +641,27 @@ theorem print_file_tells<D: Files, O: Write>(disk: D, name: Text, out: O): {
 // ## What the outputs were given
 // This is the theorem to prove, since it is about any `Write`, also a buffer, and since the parts of
 // a program put together give the whole. What people ask about follows from it.
-fn Cat::Gives<O: Write, E: Write>(files: List<Reading>, was, now: Pair<O, E>, answer: Result<Bool, Error>) → Sort {
+fn Cat::Gives<O: Write, E: Write>(files: List<Reading>, was, now: O × E, answer: Result<Bool, Error>) → Sort {
     let shown := files.flat_map(λ file => file.text);
     let said := files.flat_map(complaint);
     match answer {
-        Ok(fine) => Given(was.fst, shown, now.fst, Ok(())) ∧ Given(was.snd, said, now.snd, Ok(())) ∧ fine = files.all(λ file => file.is_whole),
+        Ok(fine) => Given(was.fst, shown, now.fst, Ok(())) ∧ Given(was.snd, said, now.snd, Ok(())) ∧ fine = files.all(λ file => file.is_whole()),
         Err(why) => Given(was.fst, shown, now.fst, Err(why)) ∧ Began(was.snd, said, now.snd) ∨ Began(was.fst, shown, now.fst) ∧ Given(was.snd, said, now.snd, Err(why)),
     }
 }
 
 // One file, and then the others.
 theorem Cat::next<O: Write, E: Write>(
-    { was, mid, now: Pair<O, E> },
+    { was, mid, now: O × E },
     file: Reading,
     { rest: List<Reading> },
     { answer: Result<Bool, Error> },
     shown: Given(was.fst, file.text, mid.fst, Ok(())),
     said: Given(was.snd, complaint(file), mid.snd, Ok(())),
     later: Cat::Gives(rest, mid, now, answer),
-): Cat::Gives(Cons(file, rest), was, now, also(file.is_whole, answer))
+): Cat::Gives([file, ..rest], was, now, also(file.is_whole(), answer))
 {
-    match answer generalizing (later) {
+    match answer {
         Ok(fine) => {
             let ⟨a, b, c⟩ := later;
             ⟨Given::then(shown, a), Given::then(said, b), by rw(c)⟩
@@ -680,14 +680,14 @@ theorem cat_gives<D: Files, O: Write, E: Write>(disk: D, names: List<Text>, out:
     Cat::Gives(files, was, (out, errors), answer)
 } {
     match names {
-        Nil => ⟨Given::nothing(out), Given::nothing(errors), Refl()⟩,
-        Cons(name, rest) => {
+        [] => ⟨Given::nothing(out), Given::nothing(errors), Refl()⟩,
+        [name, ..rest] => {
             let ⟨same, printed⟩ := print_file_tells(disk, name, out);
             rw(cat, Files::reads);
             rw(-same);
             let file := (Files::read(disk, name)).fst;
             have named: file.name = name := Files::read_name(disk, name);
-            match print_file(disk, name, out) generalizing (printed) {
+            match print_file(disk, name, out) {
                 (Err(CopyError::writing(why)), (disk, now)) => Inl(⟨Given::stop(printed, _), Began::all(Given::nothing(errors), _)⟩),
                 (Ok(_), (disk, now)) => {
                     let ⟨whole, printed⟩ := printed;
@@ -697,7 +697,7 @@ theorem cat_gives<D: Files, O: Write, E: Write>(disk: D, names: List<Text>, out:
                     };
                     have next := Cat::next(was = (out, errors), file, printed, said, cat_gives(disk, rest, now, errors));
                     rw(Reading::is_whole, whole) in next;
-                    match cat(disk, rest, now, errors) generalizing (next) {
+                    match cat(disk, rest, now, errors) {
                         (Ok(_), _) => next,
                         (Err(_), _) => next,
                     }
@@ -708,7 +708,7 @@ theorem cat_gives<D: Files, O: Write, E: Write>(disk: D, names: List<Text>, out:
                         rw(complaint, broken, named);
                         Given::one(errors, line(name, why))
                     };
-                    match E.write(errors, line(name, why)) generalizing (said) {
+                    match E.write(errors, line(name, why)) {
                         (Err(_), _) => Inr(⟨Began::all(printed, _), Given::stop(said, _)⟩),
                         (Ok(_), after) => {
                             have next := Cat::next(was = (out, errors), file, printed, said, cat_gives(disk, rest, now, after));
@@ -735,18 +735,18 @@ theorem cat_tells<D: Files, O: Writes, E: Writes>(disk: D, names: List<Text>, ou
     match cat(&mut disk, names, &mut out, &mut errors) {
         // It came to the end, and `fine` says that no file broke off.
         Ok(fine) =>
-            out.text = O.text(was.fst) ++ shown
-            ∧ errors.text = E.text(was.snd) ++ said
-            ∧ fine = files.all(λ file => file.is_whole),
+            out.text() = O.text(was.fst) ++ shown
+            ∧ errors.text() = E.text(was.snd) ++ said
+            ∧ fine = files.all(λ file => file.is_whole()),
         // One of the two didn't take everything. What arrived is a beginning.
         Err(_) =>
             ¬room
-            ∧ Begins(out.text, O.text(was.fst) ++ shown)
-            ∧ Begins(errors.text, E.text(was.snd) ++ said),
+            ∧ Begins(out.text(), O.text(was.fst) ++ shown)
+            ∧ Begins(errors.text(), E.text(was.snd) ++ said),
     }
 } {
     have gives := cat_gives(disk, names, out, errors);
-    match cat(disk, names, out, errors) generalizing (gives) {
+    match cat(disk, names, out, errors) {
         (Ok(fine), (_, (now, after))) => ⟨Given::tells(gives.left), Given::tells(gives.right.left), gives.right.right⟩,
         (Err(why), (_, (now, after))) => match gives {
             Inl(both) => ⟨λ room => Given::refused(both.left, room.left), Given::tells(both.left), Began::tells(both.right)⟩,
@@ -759,11 +759,11 @@ theorem cat_tells<D: Files, O: Writes, E: Writes>(disk: D, names: List<Text>, ou
 // after the other, and nothing to `errors`.
 fn texts_of(files: List<Reading>) → Result<List<Text>, Error> {
     match files {
-        Nil => Ok([]),
-        Cons(file, rest) => match file.trouble {
+        [] => Ok([]),
+        [file, ..rest] => match file.trouble {
             Some(why) => Err(why),
             None => match texts_of(rest) {
-                Ok(texts) => Ok(Cons(file.text, texts)),
+                Ok(texts) => Ok([file.text, ..texts]),
                 Err(why) => Err(why),
             },
         },
@@ -773,18 +773,18 @@ fn texts_of(files: List<Reading>) → Result<List<Text>, Error> {
 fn Files::read_all<D: Files>(disk: D, names: List<Text>) → Result<List<Text>, Error> { texts_of(Files::reads(disk, names)) }
 
 theorem all_whole(files: List<Reading>, texts: List<Text>, readable: texts_of(files) = Ok(texts)):
-    files.all(λ file => file.is_whole) = true
-    ∧ files.flat_map(λ file => file.text) = texts.flatten
+    files.all(λ file => file.is_whole())
+    ∧ files.flat_map(λ file => file.text) = texts.flatten()
     ∧ files.flat_map(complaint) = b""
 {
-    match files generalizing (readable) {
-        Nil => by ground(texts_of, readable, List::flatten, List::flat_map, List::map, List::all),
-        Cons(file, rest) => match one: file.trouble {
+    match files {
+        [] => by ground(texts_of, readable, List::flatten, List::flat_map, List::map, List::all),
+        [file, ..rest] => match one: file.trouble {
             Some(_) => by ground(texts_of, readable, one),
             None => match more: texts_of(rest) {
                 Err(_) => by ground(texts_of, readable, one, more),
                 Ok(others) => {
-                    have same: texts = Cons(file.text, others) := by ground(texts_of, readable, one, more);
+                    have same: texts = [file.text, ..others] := by ground(texts_of, readable, one, more);
                     let ⟨whole, shown, said⟩ := all_whole(rest, others, more);
                     rw(same);
                     ⟨by ground(one, whole, List::all, Reading::is_whole, Option::is_none), map_eq(λ t => file.text ++ t, _, _, shown), by ground(one, said, complaint, List::flat_map, List::flatten, List::map)⟩
@@ -802,16 +802,16 @@ theorem cat_joins<D: Files, O: Writes, E: Writes>(
     errors: E,
     texts: List<Text>,
     readable: Files::read_all(disk, names) = Ok(texts),
-    room: Takes(out, texts.flatten),
+    room: Takes(out, texts.flatten()),
 ): {
     let was := O.text(out);
     let answer := cat(&mut disk, names, &mut out, &mut errors);
-    answer = Ok(true) ∧ out.text = was ++ texts.flatten
+    answer = Ok(true) ∧ out.text() = was ++ texts.flatten()
 } {
     let ⟨whole, shown, said⟩ := all_whole(_, texts, readable);
     have tells := cat_tells(disk, names, out, errors);
     rw(whole, shown, said) in tells;
-    match cat(disk, names, out, errors) generalizing (tells) {
+    match cat(disk, names, out, errors) {
         (Ok(fine), _) => ⟨by rw(tells.right.right), tells.left⟩,
         (Err(_), _) => false_elim(tells.left(⟨room, takes_nothing(errors)⟩)),
     }
@@ -819,7 +819,7 @@ theorem cat_joins<D: Files, O: Writes, E: Writes>(
 
 // Nor does `cat_joins` say that `errors` is as before, and not only its text. Whoever needs that
 // takes `cat_gives`: who was given nothing is still the same.
-theorem cat_quiet<D: Files, O: Write, E: Writes>(disk: D, names: List<Text>, out: O, errors: E, texts: List<Text>, readable: Files::read_all(disk, names) = Ok(texts), room: Takes(out, texts.flatten)): {
+theorem cat_quiet<D: Files, O: Write, E: Writes>(disk: D, names: List<Text>, out: O, errors: E, texts: List<Text>, readable: Files::read_all(disk, names) = Ok(texts), room: Takes(out, texts.flatten())): {
     let was := errors;
     let _ := cat(&mut disk, names, &mut out, &mut errors);
     errors = was
@@ -827,7 +827,7 @@ theorem cat_quiet<D: Files, O: Write, E: Writes>(disk: D, names: List<Text>, out
     let ⟨_, shown, said⟩ := all_whole(_, texts, readable);
     have gives := cat_gives(disk, names, out, errors);
     rw(shown, said) in gives;
-    match cat(disk, names, out, errors) generalizing (gives) {
+    match cat(disk, names, out, errors) {
         (Ok(_), _) => (Given::still(gives.right.left)).left,
         (Err(_), _) => match gives {
             Inl(both) => false_elim(Given::refused(both.left, room)),
@@ -841,7 +841,7 @@ theorem cat_quiet<D: Files, O: Write, E: Writes>(disk: D, names: List<Text>, out
 fn cat_through_buffer<D: Files, O: Write, E: Write>(disk: &mut D, names: List<Text>, out: &mut O, errors: &mut E) → Result<Bool, Error> {
     let mut buffer := Buffered::new(out);
     let answer := cat(&mut disk, names, &mut buffer, &mut errors);
-    let (closed, inner) := buffer.close;
+    let (closed, inner) := buffer.close();
     out := inner;
     match closed {
         Err(why) => Err(why),
@@ -858,11 +858,11 @@ theorem buffer_gives<D: Files, O: Write, E: Write>(disk: D, names: List<Text>, o
 } {
     have gives := cat_gives(disk, names, Buffered::new(out), errors);
     rw(cat_through_buffer);
-    match cat(disk, names, Buffered::new(out), errors) generalizing (gives) {
+    match cat(disk, names, Buffered::new(out), errors) {
         (Ok(fine), (_, (b, now))) => {
             let ⟨shown, said, all⟩ := gives;
             let ⟨_, shown⟩ := Buffered::given(shown);
-            match b.close generalizing (shown) {
+            match b.close() {
                 (Ok(_), _) => ⟨shown, said, all⟩,
                 (Err(_), _) => Inl(⟨shown, Began::whole(said)⟩),
             }
@@ -870,7 +870,7 @@ theorem buffer_gives<D: Files, O: Write, E: Write>(disk: D, names: List<Text>, o
         (Err(why), (_, (b, now))) => match gives {
             Inl(both) => {
                 let ⟨told, shown⟩ := Buffered::given(both.left);
-                match b.close generalizing (told, shown) {
+                match b.close() {
                     (Ok(_), _) => {
                         // workaround: [[ground-one-value-of-unit]]
                         have fine: Err(why) = Ok(()) := told(Refl());
@@ -882,7 +882,7 @@ theorem buffer_gives<D: Files, O: Write, E: Write>(disk: D, names: List<Text>, o
             Inr(both) => {
                 let ⟨some, rest, cut, answer, given⟩ := both.left;
                 let ⟨_, shown⟩ := Buffered::given(given);
-                match b.close generalizing (shown) {
+                match b.close() {
                     (Ok(_), _) => Inr(⟨⟨some, rest, cut, Ok(()), shown⟩, both.right⟩),
                     (Err(_), _) => Inl(⟨{
                         rw(cut);
@@ -896,15 +896,15 @@ theorem buffer_gives<D: Files, O: Write, E: Write>(disk: D, names: List<Text>, o
 
 // ## On a small disk
 // Some files, each as the pieces that it will give.
-fn find(files: List<Pair<Text, Pieces>>, name: Text) → Result<Pieces, Error> {
+fn find(files: List<Text × Pieces>, name: Text) → Result<Pieces, Error> {
     match files {
-        Nil => Err(Error::missing),
-        Cons((other, file), rest) => if other == name { Ok(file) } else { find(rest, name) },
+        [] => Err(Error::missing),
+        [(other, file), ..rest] => if other == name { Ok(file) } else { find(rest, name) },
     }
 }
 
 struct Disk {
-    files: List<Pair<Text, Pieces>>,
+    files: List<Text × Pieces>,
 }
 
 instance Files<Disk> {
@@ -929,7 +929,7 @@ theorem garden_shown: {
 // A file on a disk where only so much fits. A program can't ask how much.
 struct Small {
     text: Text,
-    room: Nat,
+    room: ℕ,
 }
 
 fn Small::write(self: &mut Small, t: Text) → Result<Unit, Error> {
@@ -971,15 +971,15 @@ theorem small_shown: {
 // # grep
 // ## Lines
 // The lines of a text that end with a newline, and what comes after the last of them.
-fn split(t: Text) → Pair<List<Text>, Text> {
+fn split(t: Text) → List<Text> × Text {
     match t {
-        Nil => ([], b""),
-        Cons(c, rest) => {
+        [] => ([], b""),
+        [c, ..rest] => {
             let (lines, last) := split(rest);
-            if c == b'\n' { (Cons([c], lines), last) } else {
+            if c == b'\n' { ([[c], ..lines], last) } else {
                 match lines {
-                    Nil => ([], Cons(c, last)),
-                    Cons(line, more) => (Cons(Cons(c, line), more), last),
+                    [] => ([], [c, ..last]),
+                    [line, ..more] => ([[c, ..line], ..more], last),
                 }
             }
         },
@@ -999,11 +999,11 @@ fn lines_of(file: Pieces) → List<Text> {
 // What gives lines is something to read as well: these pieces, and then the trouble, if there is one.
 fn pieces_of(texts: List<Text>, trouble: Option<Error>) → Pieces {
     match texts {
-        Nil => match trouble {
+        [] => match trouble {
             None => [],
             Some(why) => [Err(why)],
         },
-        Cons(t, rest) => Cons(Ok(t), pieces_of(rest, trouble)),
+        [t, ..rest] => [Ok(t), ..pieces_of(rest, trouble)],
     }
 }
 
@@ -1013,8 +1013,8 @@ fn pieces_of(texts: List<Text>, trouble: Option<Error>) → Pieces {
 //     }
 fn copy_some<W: Write>(keep: Text → Bool, from: Pieces, to: &mut W) → Result<Unit, CopyError> {
     match from {
-        Nil => Ok(()),
-        Cons(piece, rest) => match piece {
+        [] => Ok(()),
+        [piece, ..rest] => match piece {
             Err(why) => Err(CopyError::reading(why)),
             Ok(t) => if keep(t) {
                 match to.write(t) {
@@ -1038,18 +1038,18 @@ theorem poem: {
 theorem copy_some_tells<W: Write>(keep: Text → Bool, texts: List<Text>, trouble: Option<Error>, to: W): {
     let was := to;
     let copied := copy_some(keep, pieces_of(texts, trouble), &mut to);
-    Copied(trouble, (texts.filter(keep)).flatten, was, to, copied)
+    Copied(trouble, (texts.filter(keep)).flatten(), was, to, copied)
 } {
     match texts {
-        Nil => match trouble {
+        [] => match trouble {
             None => ⟨Refl(), Given::nothing(to)⟩,
             Some(_) => ⟨Refl(), Given::nothing(to)⟩,
         },
-        Cons(t, rest) => {
+        [t, ..rest] => {
             rw(copy_some, pieces_of, List::filter);
             if keep(t) {
                 have first := Given::one(to, t);
-                match W.write(to, t) generalizing (first) {
+                match W.write(to, t) {
                     (Err(_), _) => Given::stop(first, _),
                     (Ok(_), after) => Copied::then(first, copy_some_tells(keep, rest, trouble, after)),
                 }
@@ -1061,5 +1061,5 @@ theorem copy_some_tells<W: Write>(keep: Text → Bool, texts: List<Text>, troubl
 theorem grep_tells<W: Write>(keep: Text → Bool, file: Pieces, out: W): {
     let was := out;
     let answer := grep(keep, file, &mut out);
-    Copied(trouble_of(file), (lines_of(file).filter(keep)).flatten, was, out, answer)
+    Copied(trouble_of(file), (lines_of(file).filter(keep)).flatten(), was, out, answer)
 } { copy_some_tells(keep, lines_of(file), trouble_of(file), out) }

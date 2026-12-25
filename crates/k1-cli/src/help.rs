@@ -140,6 +140,24 @@ yet, nothing is written, and the message says why. A Nat can be larger than any
 register, so a function on Nat is refused: use a word.",
     },
     Page {
+        name: "processor",
+        summary: "Measure what this processor takes for each thing",
+        text: "heather processor [--out <file>] [--from <profile>] [--quick]
+
+Runs about 60 short loops, for four seconds, and writes a profile of this
+processor: how many additions it does in a cycle, how long a load takes, what a
+wrong guess costs. It says what things cost, and not which instructions there
+are. Nothing else should run meanwhile. Linux on x86-64 only.
+
+  --out <file>      The profile (default: processor.toml)
+  --from <profile>  A profile of a processor like this one, for what a few loops
+                    don't show: golden_cove, zen3, or a file
+                    (default: by the maker of this processor)
+  --quick           Look only once. Good enough to see that it works
+
+`heather build` doesn't read a profile yet.",
+    },
+    Page {
         name: "fmt",
         summary: "Format source files",
         text: "heather fmt [<file|dir>...] [--check|--write] [--quiet]

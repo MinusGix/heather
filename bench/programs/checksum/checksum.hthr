@@ -4,7 +4,7 @@ import std::data::lanes;
 
 // What it stands for.
 fn one_by_one(xs: List<u32>) → u32 {
-    let mut total = 0;
+    let mut total := 0;
     for x in xs {
         total := total + x;
     }

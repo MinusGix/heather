@@ -8,41 +8,61 @@ const NEAR: [usize; 2] = [1, 2];
 const SMALL: u64 = 8;
 
 impl Ground<'_, '_, '_> {
-    /// Two terms that are the same except for numbers that are equal.
+    /// Two terms that are the same but for numbers and words that are equal, and calls that have a name.
     pub(super) fn alike(&mut self, s: &State, ty: Local, x: Local, y: Local) -> Result<Option<Local>> {
         let mut parts = vec![];
-        if !self.numbers_apart(s, x, y, &mut parts)? { return Ok(None) }
-        let nat = self.el.a.put(N::Nat)?;
+        if !self.apart_in(s, x, y, &mut parts)? { return Ok(None) }
         let mut from = x;
         let mut proof = self.el.a.put(N::Refl(ty, x))?;
-        for (a, b, e) in parts {
+        for Equation { ty: of, left, right, proof: e } in parts {
             // `x` itself keeps its form.
-            let motive = self.motive_of(nat, a, |g, z, path| {
-                let open = g.swapped_along(from, a, z, nat, path)?;
+            let motive = self.motive_of(of, left, |g, z, path| {
+                let open = g.swapped_along(from, left, z, of, path)?;
                 g.equal(ty, x, open)
             })?;
             proof = self.el.a.put(N::J(motive, proof, e))?;
-            from = self.swapped_along(from, a, b, nat, e)?;
+            from = self.swapped_along(from, left, right, of, e)?;
         }
         Ok((from == y).then_some(proof))
     }
 
-    /// The numbers in which two terms differ, with proofs that they are equal.
-    fn numbers_apart(&mut self, s: &State, x: Local, y: Local, out: &mut Vec<(Local, Local, Local)>) -> Result<bool> {
+    /// Where two terms differ, with proofs that it is the same there.
+    fn apart_in(&mut self, s: &State, x: Local, y: Local, out: &mut Vec<Equation>) -> Result<bool> {
         self.el.a.tick(0)?;
-        if x == y || out.iter().any(|p| (p.0, p.1) == (x, y)) { return Ok(true) }
+        if x == y || out.iter().any(|e| (e.left, e.right) == (x, y)) { return Ok(true) }
         if !self.el.a.is_closed(x) || !self.el.a.is_closed(y) { return Ok(false) }
         let nat = self.el.a.put(N::Nat)?;
-        if self.type_of(x)? == Some(nat) {
+        let ty = self.type_of(x)?;
+        if ty == Some(nat) {
             let goal = self.equal(nat, x, y)?;
             let part = State { goal, ..s.clone() };
             let Some(proof) = self.arithmetic(&part)? else { return Ok(false) };
-            out.push((x, y, proof));
+            out.push(Equation { ty: nat, left: x, right: y, proof });
+            return Ok(true);
+        }
+        if let Some(ty) = ty && self.is_word(ty) {
+            let Some(proof) = self.by_numbers(s, ty, x, y, Way::Obvious)? else { return Ok(false) };
+            out.push(Equation { ty, left: x, right: y, proof });
             return Ok(true);
         }
         let ((f, a), (g, b)) = (self.el.a.head_args(x), self.el.a.head_args(y));
-        if f != g || a.is_empty() || a.len() != b.len() { return Ok(false) }
-        for (a, b) in a.into_iter().zip(b) { if !self.numbers_apart(s, a, b, out)? { return Ok(false) } }
+        if f != g {
+            // `v ++ w := t` is known, and `t` is compared with another `++`.
+            for e in s.equations.clone() {
+                if e.right == x && !b.is_empty() && self.el.a.head_of(e.left) == g {
+                    out.push(Equation { ty: e.ty, left: x, right: e.left, proof: self.turned(e.ty, e.left, e.proof)? });
+                    return self.apart_in(s, e.left, y, out)
+                }
+                if e.right == y && !a.is_empty() && self.el.a.head_of(e.left) == f {
+                    if !self.apart_in(s, x, e.left, out)? { return Ok(false) }
+                    out.push(e);
+                    return Ok(true)
+                }
+            }
+            return Ok(false)
+        }
+        if a.is_empty() || a.len() != b.len() { return Ok(false) }
+        for (a, b) in a.into_iter().zip(b) { if !self.apart_in(s, a, b, out)? { return Ok(false) } }
         Ok(true)
     }
 

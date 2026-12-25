@@ -1,0 +1,145 @@
+// A pattern as a row of pieces, and cut in two between any of them.
+//
+//     (Pattern::of("\\bcat\\b")).cut_at(2)       // `\bc` and `at\b`
+import self::cut;
+import self::pattern;
+import self::utf8;
+import self::within;
+import self::grep;
+import std::data::list::mem;
+import std::text::find;
+import std::world::text;
+import std::tactic::ground;
+
+theorem same_answer({ a, b: Bool }, there: a = true → b = true, back: b = true → a = true): a = b { by ground(there, back) }
+
+// # Its pieces
+fn Regex::pieces(r: Regex) → List<Regex> {
+    match r {
+        Eps => [],
+        Seq(a, b) => a.pieces() ++ b.pieces(),
+        _ => [r],
+    }
+}
+
+namespace Pattern {
+    // They come one after the other.
+    fn pieces(p: Pattern) → List<Pattern> {
+        match p {
+            Plain(r) => r.pieces().map(λ r => Plain(r)),
+            Seq(p, q) => p.pieces() ++ q.pieces(),
+            _ => [p],
+        }
+    }
+
+    // One pattern of all of them.
+    fn row(ps: List<Pattern>) → Pattern {
+        match ps {
+            [] => Plain(Regex::Eps),
+            [p, ..rest] => if rest = [] { p } else { p.seq(row(rest)) },
+        }
+    }
+
+    theorem eps_goes({ a, b: Place }): (Plain(Regex::Eps)).Goes(a, b) ↔ a = b {
+        ⟨λ ⟨w, over, none⟩ => {
+            have none: w = [] := none;
+            rw(none) in over;
+            (over_none(over)).symm
+        }, λ same => {
+            rw(same);
+            ⟨[], ⟨Refl(), Refl()⟩, Refl()⟩
+        }⟩
+    }
+
+    theorem row_goes({ p: Pattern }, { rest: List<Pattern> }, { a, b: Place }): (row([p, ..rest])).Goes(a, b) ↔ ∃ m: Place, p.Goes(a, m) ∧ (row(rest)).Goes(m, b) {
+        rw(row);
+        if last: rest = [] {
+            rw(last);
+            ⟨λ h => ⟨b, h, eps_goes.mpr(Refl())⟩, λ ⟨m, h, stay⟩ => {
+                have same: m = b := eps_goes.mp(stay);
+                rw(-same);
+                h
+            }⟩
+        } else { p.seq_goes(row(rest), a, b) }
+    }
+
+    theorem rows_go({ ps, qs: List<Pattern> }): ∀ a, b: Place, (row(ps ++ qs)).Goes(a, b) ↔ ∃ m: Place, (row(ps)).Goes(a, m) ∧ (row(qs)).Goes(m, b) {
+        match ps {
+            [] => λ a b => ⟨λ h => ⟨a, eps_goes.mpr(Refl()), h⟩, λ ⟨m, stay, h⟩ => {
+                have same: a = m := eps_goes.mp(stay);
+                rw(same);
+                h
+            }⟩,
+            [p, ..rest] with (ih) => λ a b => ⟨λ h => {
+                let ⟨m, x, h⟩ := row_goes.mp(h);
+                let ⟨k, y, z⟩ := (ih(m, b)).mp(h);
+                ⟨k, row_goes.mpr(⟨m, x, y⟩), z⟩
+            }, λ ⟨k, h, z⟩ => {
+                let ⟨m, x, y⟩ := row_goes.mp(h);
+                row_goes.mpr(⟨m, x, (ih(m, b)).mpr(⟨k, y, z⟩)⟩)
+            }⟩,
+        }
+    }
+
+    theorem row_one({ p: Pattern }, { a, b: Place }): (row([p])).Goes(a, b) ↔ p.Goes(a, b) { Iff::refl }
+
+    theorem regex_pieces_go(r: Regex): ∀ a, b: Place, (row(r.pieces().map(λ r => Plain(r)))).Goes(a, b) ↔ (Plain(r)).Goes(a, b) {
+        match r {
+            NoMatch => λ _ _ => Iff::refl,
+            Eps => λ _ _ => Iff::refl,
+            Range(_, _) => λ _ _ => Iff::refl,
+            Seq(r, s) with (f, g) => λ a b => {
+                rw(Regex::pieces, map_append(r.pieces(), s.pieces(), λ r => Plain(r)));
+                (rows_go(a, b)).trans(⟨λ ⟨m, h, k⟩ => {
+                    let ⟨u, x, is⟩ := (f(a, m)).mp(h);
+                    let ⟨v, y, is2⟩ := (g(m, b)).mp(k);
+                    ⟨u ++ v, over_both(x, y), u, v, Refl(), is, is2⟩
+                }, λ ⟨w, over, u, v, whole, is, is2⟩ => {
+                    rw(whole) in over;
+                    let ⟨m, x, y⟩ := over_parts(u, v, over);
+                    ⟨m, (f(a, m)).mpr(⟨u, x, is⟩), (g(m, b)).mpr(⟨v, y, is2⟩)⟩
+                }⟩)
+            },
+            Alt(_, _) => λ _ _ => Iff::refl,
+            Star(_) => λ _ _ => Iff::refl,
+        }
+    }
+
+    theorem pieces_go(p: Pattern): ∀ a, b: Place, (row(p.pieces())).Goes(a, b) ↔ p.Goes(a, b) {
+        match p {
+            Plain(r) => regex_pieces_go(r),
+            At(_) => λ _ _ => Iff::refl,
+            Seq(p, q) with (f, g) => λ a b => (rows_go(a, b)).trans(⟨λ ⟨m, h, k⟩ => ⟨m, (f(a, m)).mp(h), (g(m, b)).mp(k)⟩, λ ⟨m, h, k⟩ => ⟨m, (f(a, m)).mpr(h), (g(m, b)).mpr(k)⟩⟩),
+            Alt(_, _) => λ _ _ => Iff::refl,
+            Star(_) => λ _ _ => Iff::refl,
+        }
+    }
+}
+
+// # Two halves
+namespace Pattern {
+    // It's cut before the piece `k`.
+    fn cut_at(p: Pattern, k: ℕ) → Cut { Cut { before: row(p.pieces().take(k)), after: row(p.pieces().drop(k)) } }
+
+    // **It goes where the pattern goes.**
+    theorem cut_goes(p: Pattern, k: ℕ, a, b: Place): (p.cut_at(k)).pattern().Goes(a, b) ↔ p.Goes(a, b) {
+        have whole := rows_go(a, b, ps := p.pieces().take(k), qs := p.pieces().drop(k));
+        rw(take_append_drop(p.pieces(), k)) in whole;
+        whole.symm.trans(p.pieces_go(a, b))
+    }
+
+    // So it finds the same lines.
+    theorem same_within({ p, q: Pattern }, same: ∀ a, b: Place, p.Goes(a, b) → q.Goes(a, b), line: List<ℕ>): p.Within(line) → q.Within(line) { λ ⟨a, on, b, h⟩ => ⟨a, on, b, same(a, b, h)⟩ }
+
+    theorem same_grep({ p, q: Pattern }, same: ∀ a, b: Place, p.Goes(a, b) ↔ q.Goes(a, b), text: Text): p.grep(text) = q.grep(text) {
+        filter_cong_mem(text.lines(), _, _, λ line _ => {
+            have there := same_within(λ a b => (same(a, b)).mp, letters(line));
+            have back := same_within(λ a b => (same(a, b)).mpr, letters(line));
+            let ⟨means, says⟩ := p.in_line_iff(letters(line));
+            let ⟨means2, says2⟩ := q.in_line_iff(letters(line));
+            same_answer(λ h => says2(there(means(h))), λ h => says(back(means2(h))))
+        })
+    }
+
+    theorem cut_grep(p: Pattern, k: ℕ, text: Text): (p.cut_at(k)).pattern().grep(text) = p.grep(text) { same_grep(p.cut_goes(k), text) }
+}

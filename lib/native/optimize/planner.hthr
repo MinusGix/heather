@@ -81,7 +81,7 @@ namespace Native {
         }
 
         // Worth computing before a loop: a word that takes an instruction, lanes, or the place of a table. A constant or a test is
-        // found too, since others need it, but isn't kept in a register for that.
+        // found too, since others need it, but only a large constant is kept in a register for that.
         fn moves_out(o: Op) → Bool {
             match o {
                 word(_, _) => true,
@@ -1054,6 +1054,7 @@ namespace Native {
             match xs {
                 [] => 0,
                 [x, .._] with (ih) => match x.op {
+                    word(w, v) => one_of(in_instruction(w, v), ih, ih + 1),
                     arith(_, _) => ih + 1,
                     unary(_, _) => ih + 1,
                     shift(_, _) => ih + 1,

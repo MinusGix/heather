@@ -163,7 +163,7 @@ theorem same_for_found(xs, ys: List<u32>, n: u64, h: n.toNat() <= xs.len(), h': 
 
 // A block of `find_byte` is one load, a comparison with the same value everywhere, and `not` twice.
 theorem find_byte_block(xs: List<u8>, n, i: u64, c: u8, within: n.toNat() <= xs.len(), there: i.toNat() + 32 <= n.toNat()):
-    Lanes::stops(32, n.toNat(), by omega, λ i e => ! BitVec::eq_bit(at(xs, i.toNat(), le_trans(_, _, _, Condition::yes(Nat::le_decide(), e), within)), c), i, there) = Lanes::each(λ x => ! ! BitVec::eq_bit(x, c), Lanes::load(xs, i.toNat(), 32, by omega))
+    Lanes::stops(32, n.toNat(), by omega, λ i e => ! BitVec::eq_bit(at(xs, i.toNat(), le_trans(_, _, _, Condition::yes(Nat::le_decide, e), within)), c), i, there) = Lanes::each(λ x => ! ! BitVec::eq_bit(x, c), Lanes::load(xs, i.toNat(), 32, by omega))
 {
     chain(Lanes::of_each(λ x => ! ! BitVec::eq_bit(x, c), _), cong_fn(Lanes::each(λ x => ! ! BitVec::eq_bit(x, c)), Lanes::of_load_at(xs, n.toNat(), by omega, within, i, there)))
 }

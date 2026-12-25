@@ -79,6 +79,10 @@ namespace Parser<T> {
         }
     }
 
+    theorem Each::iff<A>({ V, W: List<T> → A → Type }, same: ∀ w: List<T>, ∀ a: A, V(w, a) ↔ W(w, a), { w: List<T> }, { values: List<A> }): Each(V, w, values) ↔ Each(W, w, values) {
+        ⟨λ h => Each::mono(λ w a => (same(w, a)).mp, h), λ h => Each::mono(λ w a => (same(w, a)).mpr, h)⟩
+    }
+
     theorem many_from_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), { text: List<T> }, begin: Cursor(text)): Meets(p.many_from(begin), λ before a after => ∃ word: List<T>, before = word ++ after ∧ Each(W, word, a)) decreases begin.rest.len() {
         have first := h(text, begin);
         rw(many_from);
@@ -156,10 +160,7 @@ namespace Parser<T> {
         λ text begin here => {
             have ⟨s, run, value, rest⟩ := first(text, begin, here.trans(append_assoc([x, ..u], v, more)));
             have ⟨_, run2, value2, rest2⟩ := then(text, s.end, rest);
-            have further: begin.offset < s.end.offset := Cursor::further({
-                rw(here, rest, len_append, len_append, len_append);
-                by omega
-            });
+            have further: begin.offset < s.end.offset := Cursor::further(by ground(here, rest, List::len, len_append, List::append));
             rw(many_goes_on(run, further), run2);
             ⟨_, Refl(), by rw(value, value2), rest2⟩
         }

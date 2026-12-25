@@ -9,7 +9,7 @@ import std::tactic::ground;
 fn fill<R: Read, F: Write>(draft: &mut F, from: &mut R) → Result<Unit, Error> {
     let mut out := Buffered::new(draft);
     let copied := copy(&mut from, &mut out);
-    let (closed, inner) := out.close;
+    let (closed, inner) := out.close();
     draft := inner;
     copied.map_err(CopyError::why)?;
     closed
@@ -51,13 +51,13 @@ theorem fill_whole<R: Read, F: Writes>(draft: F, from: R, empty: F.text(draft) =
 } {
     have tells := copy_tells(from, Buffered::new(draft));
     rw(fill);
-    match copy(from, Buffered::new(draft)) generalizing (tells) {
-        (copied, (_, out)) => match copied generalizing (tells) {
+    match copy(from, Buffered::new(draft)) {
+        (copied, (_, out)) => match copied {
             Err(CopyError::reading(_)) => λ no => by ground(no),
             Err(CopyError::writing(_)) => λ no => by ground(no),
             Ok(_) => {
                 have given := (Buffered::given(tells.right)).right;
-                match out.close generalizing (given) {
+                match out.close() {
                     (closed, inner) => λ closed => {
                         rw(closed) in given;
                         have told := Given::tells(given);
@@ -82,12 +82,12 @@ theorem copy_to_is_safe<R: Fetches, F: Writes, D: Safe<F>>(from: R, disk: D, nam
     have start := D.drafted(disk, name, name);
     have reads := Input::reads(from);
     rw(copy_to);
-    match D.draft(disk, name) generalizing (empty, start) {
+    match D.draft(disk, name) {
         (Err(_), disk) => Inl(start),
         (Ok(draft), disk) => {
             have whole := fill_whole(draft, Input::new(from), empty);
-            match fill(draft, Input::new(from)) generalizing (whole) {
-                (answer, (draft, _)) => match answer generalizing (whole) {
+            match fill(draft, Input::new(from)) {
+                (answer, (draft, _)) => match answer {
                     Err(_) => Inl(chain(D.discarded(disk, draft, name), start)),
                     Ok(_) => {
                         let ⟨fine, text⟩ := whole(Refl());
@@ -113,7 +113,7 @@ theorem copy_on_linux<R: Gives, F: TakesPart, D: Renames<F>>(from: R, disk: D, n
 } { copy_to_is_safe(File { raw: from }, Folder { raw: disk }, name) }
 
 // `write` gives these answers.
-fn copied_with(answers: List<Answer<u64>>) → Pair<Result<Unit, Error>, List<Text>> {
+fn copied_with(answers: List<Answer<u64>>) → Result<Unit, Error> × List<Text> {
     let mut folder := Folder { raw: Drawer { disk: Disk { files: [(b"notes", b"old")] }, answers: answers } };
     let mut from := Input::new(b"new text");
     let answer := copy_to(&mut from, &mut folder, b"notes");
@@ -134,12 +134,12 @@ struct Seen {
 
 fn Seen::text(file: Seen) → Text {
     match file.held {
-        Nil => b"",
-        Cons(text, _) => text,
+        [] => b"",
+        [text, .._] => text,
     }
 }
 
-instance Write<Seen> { write := λ file new => (Ok(()), Seen { held: Cons(file.text ++ new, file.held) }) }
+instance Write<Seen> { write := λ file new => (Ok(()), Seen { held: [file.text() ++ new, ..file.held] }) }
 
 // Opening it for that makes it empty.
 fn Seen::over(old: Text) → Seen { Seen { held: [b"", old] } }
