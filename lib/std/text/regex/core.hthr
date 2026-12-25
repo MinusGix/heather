@@ -1,8 +1,10 @@
 // Regular expressions: what they are, how one matches a word by derivatives, and how
 // one is read from its usual spelling. A word is the list of its characters' codes.
 import std::core;
+import std::data::list::flatten;
 import std::data::list::list;
 import std::data::list::mem;
+import std::tactic::say;
 import std::text::string;
 
 inductive Regex {
@@ -46,12 +48,21 @@ namespace Regex {
 
 // # The spelling
 //
-// `ab`, `a|b`, `a*`, `a+`, `a?`, `(…)`, the classes `[a-z_]` of characters and ranges, and
-// `\c` for a character that would mean something else. Any other stands for itself.
+// `ab`, `a|b`, `a*`, `a+`, `a?`, `(…)`, the classes `[a-z_]` of characters and ranges, `[^a-z_]`
+// for all others, and `\c` for a character that would mean something else. Any other stands for
+// itself, and so does each one in a class.
 namespace Regex {
     fn codes(s: String) → List<ℕ> { map(s.chars, λ c => c.code) }
 
     fn one(c: ℕ) → Regex { Range(c, c) }
+
+    // This word and no other.
+    fn literal(w: List<ℕ>) → Regex {
+        match w {
+            [] => Eps,
+            [c, ..rest] => Seq(one(c), literal(rest)),
+        }
+    }
 
     // In these lists the last one that was read comes first.
     fn in_a_row(rs: List<Regex>) → Regex {
@@ -69,6 +80,21 @@ namespace Regex {
             [r, ..before] => Alt(any_of(before), r),
         }
     }
+
+    // # Classes
+    // The characters from the first number up to and with the second.
+    fn Span() → Type { ℕ × ℕ }
+
+    fn in_class(spans: List<Span()>) → Regex { any_of(map(spans, λ (lo, hi) => Range(lo, hi))) }
+
+    // What is left of the second without the first.
+    fn without(gone, span: Span()) → List<Span()> {
+        let (lo, hi) := gone;
+        let (from, to) := span;
+        if hi < from || to < lo { [span] } else { (if from < lo { [(from, lo - 1)] } else { [] }) ++ (if hi < to { [(hi + 1, to)] } else { [] }) }
+    }
+
+    fn not_in_class(spans: List<Span()>) → Regex { in_class(foldl(spans, λ left gone => (map(left, without(gone))).flatten(), [(0, 0x10ffff)])) }
 
     // What was read since the last `(`: the branches that a `|` has ended, and the parts
     // of the one that is being read.
@@ -132,7 +158,10 @@ namespace Regex {
             } else if c == '?'.code {
                 read(rest, now.change(λ r => Alt(Eps, r))?, outside)
             } else if c == '['.code {
-                read_class(rest, [], now, outside)
+                match rest {
+                    [c, ..others] => if c == '^'.code { read_class(others, [], not_in_class, now, outside) } else { read_class(rest, [], in_class, now, outside) },
+                    [] => None,
+                }
             } else if c == ']'.code {
                 None
             } else if c == '\\'.code {
@@ -146,14 +175,14 @@ namespace Regex {
         }
     }
 
-    // What is in a class, up to its `]`.
-    fn read_class(cs: List<ℕ>, items: List<Regex>, now: Open, outside: List<Open>) → Option<Regex> decreases len(cs) {
+    // What is in a class, up to its `]`, and what is made of it there.
+    fn read_class(cs: List<ℕ>, spans: List<Span()>, class: List<Span()> → Regex, now: Open, outside: List<Open>) → Option<Regex> decreases len(cs) {
         match cs {
             [] => None,
-            [c, ..rest] => if c == ']'.code { read(rest, now.then(any_of(items)), outside) } else {
+            [c, ..rest] => if c == ']'.code { read(rest, now.then(class(spans)), outside) } else {
                 match range_end(rest) {
-                    Some(⟨hi, rest, _⟩) => read_class(rest, [Range(c, hi), ..items], now, outside),
-                    None => read_class(rest, [one(c), ..items], now, outside),
+                    Some(⟨hi, rest, _⟩) => read_class(rest, [(c, hi), ..spans], class, now, outside),
+                    None => read_class(rest, [(c, c), ..spans], class, now, outside),
                 }
             },
         }
@@ -163,9 +192,14 @@ namespace Regex {
 
     fn parse(s: String) → Option<Regex> { parse_codes(codes(s)) }
 
+    // The expression with this spelling, which is checked where it is written.
+    fn of(s: String, h: OrSay(parse(s).is_some(), (s, " isn't an expression")) := by compute) → Regex { parse(s).unwrap_or(NoMatch) }
+
     fn accepts(r: Regex, s: String) → Bool { r.matches(codes(s)) }
 
     theorem parse_digits: parse("[0-9]+") = Some(Seq(Range(48, 57), Star(Range(48, 57)))) { Refl() }
+
+    theorem parse_others: parse("[^a-z]") = Some(Alt(Range(123, 0x10ffff), Range(0, 96))) { Refl() }
 
     theorem parse_unclosed: parse("(") = None { Refl() }
 }

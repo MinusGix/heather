@@ -18,6 +18,7 @@ import x86::Thread::Ranges;
 import x86::Thread::Tree;
 import x86::Thread::Pieces;
 import x86::Thread::View;
+import x86::Thread::View::{ View };
 import x86::Thread::Steps::{ Eventually };
 import native::table;
 import native::value;

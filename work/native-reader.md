@@ -24,8 +24,7 @@ Every function on words, buffers, and structs and choices of them is read, with 
 
 ## Remaining
 - Loops with lanes that count with a word, and those that add up wider words: [[native-plain-loops-in-lanes]].
-- `RoomVec`, the vector of the library. `v[i]` is read, and `push` isn't: [[native-reads-the-library-vector]] has the three things that are missing. One of them is a clause in what `Native(f)` says.
-- `heather build` refuses a function with a block, since what it makes has no heap yet. The theorem for that is there: [one theorem for a whole program](../docs/native/push-to-memory.md).
+- `heather build` puts the memory from Linux into a program with a `main` ([how](../docs/native/program-memory.md#a-program-that-says-nothing-about-memory)). A function with a block in an object file is refused, since nobody says there whose memory it is.
 - An old block that is read with a proof from one arm only, after the block was changed. The reader refuses that, and the source has to read it first.
 - Tests with a product of two words, `i * width + j < n`: [[native-reader-product-of-two-words]]. That needs the upper half of a multiplication as an operation.
 - `heather build` stops at about 100 operations, because the kernel runs the compiler for its proof, and that takes a million steps for each.

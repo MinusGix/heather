@@ -722,7 +722,8 @@ namespace Native {
         }
     }
 
-    theorem main_walks({ own: Rights }, { o: Layout }, { base, la: Linear }, { below, name: Nat }, { r: Room }, { ks: List<Lent> }, { texts: List<List<Byte>> }, { status: Bool }, { by_: Bits(64) }, { v: View }, h: Begun(own, o, base, la, main_routine(name, r, ks, status), status, below, by_, v), b: RoomFor(own, r, below + Succ(o.slots(main_routine(name, r, ks, status))), o.conv(main_routine(name, r, ks, status)), v, texts), fixed: changing((o.sums(main_routine(name, r, ks, status))).wrote)(0) = false, world: World, stand: Standing(world), after: Vals(back_types(status, ks)), serves: (m: Filled(r, texts)) → Serves(own, o, below, base, after_bytes(base, o.start(main_routine(name, r, ks, status))), main_routine(name, r, ks, status), main_given(r, ks, m, world), Inl(after)), Stopped: World → Sort, fits: Fits(ks, changing((o.sums(main_routine(name, r, ks, status))).wrote), things_back(status, ks)(after), status_back(status, ks)(after), world, Stopped)): Proceeds(own, λ _ _ => Empty, Stopped, world, v) {
+    // `after` says what the routine returns with the memory and the words that it finds.
+    theorem main_walks_so({ own: Rights }, { o: Layout }, { base, la: Linear }, { below, name: Nat }, { r: Room }, { ks: List<Lent> }, { texts: List<List<Byte>> }, { status: Bool }, { by_: Bits(64) }, { v: View }, h: Begun(own, o, base, la, main_routine(name, r, ks, status), status, below, by_, v), b: RoomFor(own, r, below + Succ(o.slots(main_routine(name, r, ks, status))), o.conv(main_routine(name, r, ks, status)), v, texts), fixed: changing((o.sums(main_routine(name, r, ks, status))).wrote)(0) = false, world: World, stand: Standing(world), Stopped: World → Sort, after: Filled(r, texts) → Vals(back_types(status, ks)), serves: (m: Filled(r, texts)) → Serves(own, o, below, base, after_bytes(base, o.start(main_routine(name, r, ks, status))), main_routine(name, r, ks, status), main_given(r, ks, m, world), Inl(after(m))), fits: (m: Filled(r, texts)) → Fits(ks, changing((o.sums(main_routine(name, r, ks, status))).wrote), things_back(status, ks)(after(m)), status_back(status, ks)(after(m)), world, Stopped)): Proceeds(own, λ _ _ => Empty, Stopped, world, v) {
         let f := main_routine(name, r, ks, status);
         let may := changing((o.sums(f)).wrote);
         let n := o.slots(f);
@@ -748,6 +749,8 @@ namespace Native {
         let filled := filled_from(r, x.mem, still, v.gpr.rsp, b.size, b.few, has);
         have given: GivenInside(A, n, o.conv(f), f.params, main_given(r, ks, filled, world), entered(fr, words_, Memory::mk(x.mem, world))) := main_finds(fr, A, r, ks, can_grow(ks, A.at_, Refl()), n, o.conv(f), words_, Memory::mk(x.mem, world), still, v.gpr.rsp, b.size, b.few, has, Refl(), Refl(), word_from(low(4, le_of_leb(_, _, Refl())), (passed_is(r, v, b.passed)).left), word_from(low(3, le_of_leb(_, _, Refl())), (passed_is(r, v, b.passed)).right), args_in(r, v, words_, b.size, low(4, le_of_leb(_, _, Refl())), low(3, le_of_leb(_, _, Refl())), low(2, le_of_leb(_, _, Refl())), low(1, le_of_leb(_, _, Refl())), low(5, le_of_leb(_, _, Refl())), b.args), b.places, b.small);
         have slots: fr.slots = all_slots(n, o.conv(f)) := Eq::trans((by omega: Succ(n) = Succ(n) + 0), map_eq(λ(k: Nat) => Succ(n) + k, _, _, Eq::symm(h.plain)));
+        let after := after(filled);
+        let fits := fits(filled);
         let walk := serves(filled, fr, λ _ => Refl(), slots, le_refl(_), A, HasConstants::mk(Refl(), Refl()), back, words_, world, x, arrived, given);
         Proceeds::runs(world, v, λ w => x = w, call_steps(h.sound, λ w => x = w, v, la, by_, to, h.at_, h.call, h.goes, h.low, push, Refl()), λ w is_ => J(λ(w: View)(_: x = w) => Proceeds(own, λ _ _ => Empty, Stopped, world, w), {
             // The rest of the way, with the world that the routine leaves.
@@ -770,6 +773,8 @@ namespace Native {
             })
         }, is_))
     }
+
+    theorem main_walks({ own: Rights }, { o: Layout }, { base, la: Linear }, { below, name: Nat }, { r: Room }, { ks: List<Lent> }, { texts: List<List<Byte>> }, { status: Bool }, { by_: Bits(64) }, { v: View }, h: Begun(own, o, base, la, main_routine(name, r, ks, status), status, below, by_, v), b: RoomFor(own, r, below + Succ(o.slots(main_routine(name, r, ks, status))), o.conv(main_routine(name, r, ks, status)), v, texts), fixed: changing((o.sums(main_routine(name, r, ks, status))).wrote)(0) = false, world: World, stand: Standing(world), after: Vals(back_types(status, ks)), serves: (m: Filled(r, texts)) → Serves(own, o, below, base, after_bytes(base, o.start(main_routine(name, r, ks, status))), main_routine(name, r, ks, status), main_given(r, ks, m, world), Inl(after)), Stopped: World → Sort, fits: Fits(ks, changing((o.sums(main_routine(name, r, ks, status))).wrote), things_back(status, ks)(after), status_back(status, ks)(after), world, Stopped)): Proceeds(own, λ _ _ => Empty, Stopped, world, v) { main_walks_so(h, b, fixed, world, stand, Stopped, λ _ => after, serves, λ _ => fits) }
 
     // ## The file
     // The program is one part of a file. It starts with these lines, and then comes what the
@@ -1089,10 +1094,10 @@ namespace Native {
     }
 
     // **A whole program is right.** The bytes of `c` are behind the call of one routine, whoever
-    // put them together. If that comes back with `after(args, o)` for all arguments and each world
-    // `o`, with zeros in its own memory, then the program that was started with `args` asks for what
-    // `after` says and then for its end. And that holds whatever the answers are.
-    theorem main_works(c: Compiled, tables: TablesFirst(c), below, name: Nat, r: Room, ks: List<Lent>, status: Bool, fine: main_ok(c, below, r, main_routine(name, r, ks, status), status) = true, command: Command, after: World → Vals(back_types(status, ks)), answers: (o: World) → (m: Filled(r, command.words)) → Answers(c, below, main_routine(name, r, ks, status), main_given(r, ks, m, o), Inl(after(o))), Stopped: (About → List<Linux::Reply>) → World → Sort, fits: (answers: About → List<Linux::Reply>) → Fits(ks, changing(((c).layout.sums(main_routine(name, r, ks, status))).wrote), things_back(status, ks)(after(World::start(About::together, answers))), status_back(status, ks)(after(World::start(About::together, answers))), World::start(About::together, answers), Stopped(answers))): (main_program(c, below, r, main_routine(name, r, ks, status), status)).Works(command, About::together, Stopped) {
+    // put them together. If that comes back with `after(o, m)` for each world `o` and all that it can find in memory
+    // when it starts (`m`: zeros in its own, and the words that it was started with, wherever they are), then the program asks for
+    // what `after` says and then for its end. And that holds whatever the answers are.
+    theorem main_works_so(c: Compiled, tables: TablesFirst(c), below, name: Nat, r: Room, ks: List<Lent>, status: Bool, fine: main_ok(c, below, r, main_routine(name, r, ks, status), status) = true, command: Command, Stopped: (About → List<Linux::Reply>) → World → Sort, after: World → Filled(r, command.words) → Vals(back_types(status, ks)), answers: (o: World) → (m: Filled(r, command.words)) → Answers(c, below, main_routine(name, r, ks, status), main_given(r, ks, m, o), Inl(after(o, m))), fits: (answers: About → List<Linux::Reply>) → (m: Filled(r, command.words)) → Fits(ks, changing(((c).layout.sums(main_routine(name, r, ks, status))).wrote), things_back(status, ks)(after(World::start(About::together, answers), m)), status_back(status, ks)(after(World::start(About::together, answers), m)), World::start(About::together, answers), Stopped(answers))): (main_program(c, below, r, main_routine(name, r, ks, status), status)).Works(command, About::together, Stopped) {
         λ stack v begins given => {
             let f := main_routine(name, r, ks, status);
             let o := World::start(About::together, given);
@@ -1104,10 +1109,13 @@ namespace Native {
             let Q := λ(u: View) => Searched(r, v, stack.above, command.words, bv(main_start(r), 64) + bv(arguments_size(r), 64), u);
             Proceeds::runs(o, v, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, v, start.at_, stack.above, List::length(command.args), command.words, Refl(), start.given), λ u found => Proceeds::runs(o, u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, u, _, found.rip.trans(behind), start.first), λ w ready => {
                 let g := start.begins(u, found, w, ready);
-                main_walks(g.fst, g.snd, fine.fixed, o, Standing::start(given), after(o), λ m => answers(o, m, _, _, start.sound, b.fst), Stopped(given), fits(given))
+                main_walks_so(g.fst, g.snd, fine.fixed, o, Standing::start(given), Stopped(given), after(o), λ m => answers(o, m, _, _, start.sound, b.fst), fits(given))
             }))
         }
     }
+
+    // The same for a program that does the same wherever the words are.
+    theorem main_works(c: Compiled, tables: TablesFirst(c), below, name: Nat, r: Room, ks: List<Lent>, status: Bool, fine: main_ok(c, below, r, main_routine(name, r, ks, status), status) = true, command: Command, after: World → Vals(back_types(status, ks)), answers: (o: World) → (m: Filled(r, command.words)) → Answers(c, below, main_routine(name, r, ks, status), main_given(r, ks, m, o), Inl(after(o))), Stopped: (About → List<Linux::Reply>) → World → Sort, fits: (answers: About → List<Linux::Reply>) → Fits(ks, changing(((c).layout.sums(main_routine(name, r, ks, status))).wrote), things_back(status, ks)(after(World::start(About::together, answers))), status_back(status, ks)(after(World::start(About::together, answers))), World::start(About::together, answers), Stopped(answers))): (main_program(c, below, r, main_routine(name, r, ks, status), status)).Works(command, About::together, Stopped) { main_works_so(c, tables, below, name, r, ks, status, fine, command, Stopped, λ o _ => after(o), answers, λ given _ => fits(given)) }
 
     // ## What it asks for in all
     theorem process_unlent: Unlent(About::process) {
