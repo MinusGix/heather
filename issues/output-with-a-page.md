@@ -1,6 +1,6 @@
 ---
 title: An output with a page, so that programs can write texts that are computed
-status: open
+status: closed
 labels: [k1,native,library]
 area: heather-in-heather
 milestone: [native-compiler]
@@ -52,12 +52,7 @@ theorem Buffered::write_append<W: Write>(b: Buffered<W>, s, t: Text): write(b, s
 - **`out: &mut Output` stays without a page.** That is Linux itself, so each `write` is a call, which is what a program wants that shows something and then waits for an answer.
 - **Where it lies:** a program that also reads has a second room for it (`Native::Room::behind`), and else it's the first one.
 
-## What's left
-
-- The errors have no page, so `errors.write(f"cat: {name}: {why}\n")` is a call for each byte ([`InBytes`](../lib/std/world/in_bytes.hthr)). For them a page has to be emptied at the end of each `write`.
-- A text of whole pages is copied, though it could go out from where it is if nothing waits. For `cat` of a large file that is the difference to `cat`.
-- The two numbers are read and written byte by byte. One instruction for eight bytes of a `Text` would do.
-- A loop with a number for its start and its end in the source is worked out by the kernel ([[constant-in-main-is-computed-by-the-kernel]]), and with a page that takes longer.
+What it still costs: [[what-an-output-with-a-page-still-costs]]. And a loop with a number for its start and its end in the source can be too much for the kernel: [[constant-in-main-is-computed-by-the-kernel]].
 
 ## Before that
 

@@ -1,20 +1,20 @@
 # interpreter: one of ten things in each round, and nobody knows which
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The compiler makes a tree of the ten tests, so there are at most four of them ([how](../../docs/native/compiler-design.md#one-word-against-many-numbers)). gcc jumps through a table. One after the other it was 10.3 cycles.
+The compiler makes a tree of the ten tests, so there are at most four of them ([how](../../docs/native/compiler-design.md#one-word-against-many-numbers)). gcc jumps through a table. One after the other it was 10.3 cycles. **This was written for older machine code, with 24.63 instructions.**
 
 Cycles for one instruction: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 7.74 (7.21–8.19) | 7.18 (6.88–7.85) | 7.19 (7.04–8.62) | 6.76 (6.52–6.87) |
-| 65,536 | 8.18 (7.53–8.37) | 7.49 (6.93–7.93) | 7.33 (7.27–8.82) | 7.01 (6.87–7.15) |
-| 1,048,576 | 8.54 (7.72–9.15) | 7.66 (7.51–8.43) | 7.64 (7.51–10.46) | 7.22 (7.05–7.28) |
-| instructions | 24.42 | 23.23 | 23.23 | 18.65 |
-| bytes of code | 878 | 288 | 288 | 233 |
+| 4,096 | 7.40 (7.18–8.23) | 7.14 (6.82–7.64) | 7.14 (6.69–8.64) | 6.73 (6.55–6.84) |
+| 65,536 | 7.60 (7.37–8.45) | 7.44 (7.12–7.96) | 7.37 (6.95–9.19) | 6.88 (6.81–7.12) |
+| 1,048,576 | 7.98 (7.58–8.75) | 7.57 (7.41–8.43) | 7.67 (7.51–10.43) | 7.14 (6.98–7.27) |
+| instructions | 24.26 | 23.23 | 23.23 | 18.65 |
+| bytes of code | 880 | 288 | 288 | 233 |
 
 ## Heather
 
@@ -24,17 +24,23 @@ Cycles for one instruction: the middle of four places for the code, and from the
 import std::word;
 import std::data::list::buffer;
 
-fn interpreter(code: List<u32>, registers: List<u64>, n, steps: u64, fits: n.toNat() <= len(code), all: 256 <= len(registers)) → List<u64> {
-    let mut r = Buffer::mk(registers, all);
-    let mut at: u64 = 0;
-    let mut left = steps;
+fn interpreter(
+    code: List<u32>,
+    registers: List<u64>,
+    n, steps: u64,
+    fits: n.toNat() <= code.len(),
+    all: 256 <= registers.len(),
+) → List<u64> {
+    let mut r := Buffer::mk(registers, all);
+    let mut at: u64 := 0;
+    let mut left := steps;
     // workaround: [[loop-with-two-tests-and-many-arms]]. Without the `decreases`, Heather looks for it too long.
     while at < n && 0 < left decreases left.toNat() {
-        let i = code[at];
-        let what: u8 = i.resize(8);
-        let a: u8 = (i >> 8).resize(8);
-        let b: u8 = (i >> 16).resize(8);
-        let c: u8 = (i >> 24).resize(8);
+        let i := code[at];
+        let what: u8 := i.resize(8);
+        let a: u8 := (i >> 8).resize(8);
+        let b: u8 := (i >> 16).resize(8);
+        let c: u8 := (i >> 24).resize(8);
         at := at + 1;
         left := left - 1;
         if what == 0 {
@@ -260,16 +266,16 @@ L10:
           jb L2
           jmp L15
 L11:
-    0.21  mov r10,rcx
-    0.21  shr r10d,0x18
     0.21  cmp cl,0x8
     0.21  jne L13
-    0.11  shr ecx,0x8
-    0.11  movzx ecx,cl
-    0.11  mov rcx,QWORD PTR [rdx+rcx*8]
-    0.11  cmp rcx,0x0
+    0.11  mov r10,rcx
+    0.11  shr r10d,0x8
+    0.11  movzx r10d,r10b
+    0.11  mov r10,QWORD PTR [rdx+r10*8]
+    0.11  cmp r10,0x0
     0.11  jne L12
-    0.05  movzx eax,r10b
+    0.05  shr ecx,0x18
+    0.05  movzx eax,cl
     0.05  sub r9,0x1
     0.05  cmp rax,r8
     0.05  jb L2
@@ -281,7 +287,8 @@ L12:
     0.05  jb L2
           jmp L15
 L13:
-    0.10  movzx eax,r10b
+    0.10  shr ecx,0x18
+    0.10  movzx eax,cl
     0.10  sub r9,0x1
     0.10  cmp rax,r8
     0.10  jb L2
@@ -343,7 +350,6 @@ L22:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          xchg ax,ax
 ```
 
-`instructions` in bench/programs.toml is 24.42 for this machine code.
+`instructions` in bench/programs.toml is 24.26 for this machine code.

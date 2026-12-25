@@ -24,6 +24,18 @@ fn count_all<R: Read>(from: &mut R) → Result<Option<u64>, Error> {
     Ok(Some(all))
 }
 
+fn count_file<R: Read, D: Files<R>>(disk: &mut D, name: Text) → Result<Option<u64>, Error> {
+    let mut file := disk.open(name)?;
+    let counted := count_all(&mut file);
+    disk.close(file);
+    counted
+}
+
+fn write_line<O: Write>(out: &mut O, n: u64) → Result<Unit, Error> {
+    write_number(&mut out, n)?;
+    out.write(b"\n")
+}
+
 fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
     args: List<Text>,
     out: &mut O,
@@ -31,21 +43,15 @@ fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
     disk: &mut D,
 ) → Result<u8, Error> {
     match args {
-        [name] => {
-            let mut file := disk.open(name)?;
-            let counted := count_all(&mut file);
-            disk.close(file);
-            match counted? {
-                None => {
-                    errors.write(b"hlex: a line has more than 64 values and braces inside each other\n")?;
-                    Ok(2)
-                },
-                Some(n) => {
-                    write_number(&mut out, n)?;
-                    out.write(b"\n")?;
-                    Ok(0)
-                },
-            }
+        [name] => match count_file(&mut disk, name)? {
+            Some(n) => {
+                write_line(&mut out, n)?;
+                Ok(0)
+            },
+            None => {
+                errors.write(b"hlex: a line has more than 64 values and braces inside each other\n")?;
+                Ok(2)
+            },
         },
         _ => {
             errors.write(b"usage: hlex FILE\n")?;

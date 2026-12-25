@@ -298,11 +298,31 @@ What is left is a larger block that no word can count. There `take` has run out,
 | | What | Where | |
 | --- | --- | --- | --- |
 | 1 | **Done.** The vector that counts in ℕ, `RawVec`. Each method of `Vec` has a theorem that both do the same, without a condition | [`vec/raw.hthr`](../../lib/std/memory/vec/raw.hthr) | memory |
-| 2 | From `main` with `Vec` to `main'` with room, and the proof of `main'(…) = main(…)`: through `if`, `match`, `let`, loops, `?` and calls | a tactic, and the build | memory |
+| 2 | From `main` with `Vec` to `main'` with room, and the proof of `main'(…) = main(…)`. **The proof is there:** [`by through`](#by-through). The build doesn't use it yet, since it needs 3 and 4 | [`through.rs`](../../crates/elab-v2-arena/src/tactics/through.rs), and the build | memory |
 | 3 | A field `len: ℕ` with `len <= room` beside it is a word, and `room` is the size of the block in the next field | the reader | reader |
 | 4 | `take` of more places than a word can count: "the code computes `f`, *or it asks for such a block*" | the reader's theorem. On the other side it's there: the step takes such a program (`Gets_on` in [memory_says.hthr](../../lib/native/owning/memory_says.hthr)) | reader and memory |
 
 1 and 2 can be proved and tested without 3 and 4: `main' = main` is a theorem about two functions of the source. 3 and 4 are what [the reader's list](../../issues/native-reads-the-library-vector.md) had before the vector with a `u64` went around them.
+
+#### `by through`
+
+```heather
+theorem main_same(input: Input<File<StandardInput>>, out: Output): with_room::main(input, out) = main(input, out) { by through }
+```
+
+`with_room` has the text of the program, with `RawVec` for each `Vec`. Nobody says anything about the other functions of the program, or about its loops. **The tactic goes over both programs side by side,** and at each point it knows how a value of the one is seen in the other: a vector by its `view`, a pair by its two parts, an `Option` by what is in it.
+
+| In the program | The proof about it |
+| --- | --- |
+| `all.push(x)` and the other methods | the theorem about the method, such as `RawVec::push_seen` in [raw.hthr](../../lib/std/memory/vec/raw.hthr) |
+| a loop | if each round can swap places with `view`, so can the loop. One theorem for each form that a loop has ([through.hthr](../../lib/std/memory/vec/through.hthr)) |
+| `if`, `match`, `?` | both arms, after what is tested |
+| `all.len() - 1 - i` | the places where the two differ, one after the other |
+| a call | the same for its body |
+
+So the proof has the shape of the program, and nothing in it is rewritten. The [test](../../crates/k1-cli/tests/through.rs) has [fourteen programs](../../crates/k1-cli/tests/through.hthr), such as `last_first` and a sort that swaps, and some pairs that differ. The message shows both sides at the place where they do.
+
+**What it doesn't know yet:** a vector in a struct of the program, if a loop carries that; a function that calls itself with a vector that has changed; `while` with a `break`; and vectors of vectors.
 
 *Decided against:*
 

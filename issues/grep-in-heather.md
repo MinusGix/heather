@@ -60,7 +60,7 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 
 **What's next, in this order** (2026-12-25, from "files, terminal and clock"):
 
-1. [A line longer than the page](a-line-that-is-longer-than-the-page.md). It is an error now, `line too long` with status 2. In Heather's own repository there are 86. The memory from Linux is there for it.
+1. A whole folder, as `rg theorem lib` does it. Linux gives the names in a folder with a call that no Heather program can make yet (`getdents64`), and one has to know which of them are folders. Then `.gitignore`, and which files aren't text.
 2. [Programs with constants in their loops](constant-in-main-is-computed-by-the-kernel.md), since `main` of `hgrep` and `cat` is close to what one proof may take, and every option of `hgrep` adds to it.
 3. More words at once, and a pattern from the command line.
 
@@ -73,3 +73,4 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 - 2026-12-24: Step 2 for any automaton that reads a line: lib/std/text/regex/bytes.hthr checks a table of bytes against a Dfa, and lib/std/text/regex/search.hthr has the loop on words, find_line, with next_line: the lines from a place on that are wanted are the one it finds, and those after it. Still to come: a table in a program of the race, and the spelling of patterns.
 - 2026-12-25: A table that is made from the pattern, with a theorem that it is right (`Dfa::table_is`), `r.grep(text)` with `grep_iff`, a loop that counts lines, and a program in the race, grep_count. The search for a word says where its line begins and ends (lib/std/text/word_lines.hthr), so it is a `LineSearch`, and hgrep uses it with the promise that it had. Next, in the order that the race beside rg measured: a word of the pattern first, only the letters around it, a loop for the start of the table.
 - 2026-12-25: Patterns have `^`, `$` and `\b` now (`Pattern`, a type around `Regex`, question 164), and a pattern around a word is searched for with vector registers and two short walks (`Around`, `next_line_near`, `grep_word` in the race). For `\btheorem\b` the search alone takes less time than all of `rg`. The word is read off the pattern. Next: the spelling of patterns, and a loop for the start of the table.
+- 2026-12-25: The output has a page, and a line can have 16 MiB. For each of the 6,861 text files in this repository, `hgrep theorem` prints what `grep -F theorem` prints. For 3 MB it asks Linux 50 times to read and 127 times to write.

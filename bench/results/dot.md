@@ -1,7 +1,7 @@
 # dot: two lists in step, and a multiplication
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The same loop as gcc's, instruction for instruction. gcc's vectors bring another 2 times.
@@ -10,10 +10,10 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.03 (1.02–1.03) | 1.02 (0.97–1.03) | 0.52 (0.50–0.53) | 0.73 (0.73–0.74) |
-| 65,536 | 1.04 (1.04–1.04) | 1.03 (1.03–1.04) | 0.50 (0.50–0.50) | 0.71 (0.71–0.71) |
-| 2,097,152 | 1.38 (1.35–1.40) | 1.39 (1.34–1.44) | 1.04 (1.03–1.04) | 1.05 (1.03–1.06) |
-| instructions | 7.07 | 7.03 | 1.72 | 3.82 |
+| 4,096 | 1.01 (0.96–1.03) | 1.01 (1.00–1.03) | 0.52 (0.50–0.52) | 0.73 (0.71–0.74) |
+| 65,536 | 1.03 (0.97–1.04) | 1.03 (0.98–1.04) | 0.49 (0.46–0.50) | 0.70 (0.68–0.71) |
+| 2,097,152 | 1.56 (1.43–1.60) | 1.51 (1.44–1.62) | 1.00 (0.92–1.12) | 1.12 (1.02–1.18) |
+| instructions | 7.07 | 7.03 | 1.97 | 3.82 |
 | bytes of code | 94 | 55 | 373 | 159 |
 
 ## Heather
@@ -22,8 +22,8 @@ Cycles for one word: the middle of four places for the code, and from the best t
 // The dot product of two lists of words.
 import std::word;
 
-fn dot(xs, ys: List<u32>, n: u64, p: n.toNat() <= len(xs), q: n.toNat() <= len(ys)) → u64 {
-    let mut total = 0;
+fn dot(xs, ys: List<u32>, n: u64, p: n.toNat() <= xs.len(), q: n.toNat() <= ys.len()) → u64 {
+    let mut total := 0;
     for i in n {
         total := total + xs[i].resize(64) * ys[i].resize(64);
     }
