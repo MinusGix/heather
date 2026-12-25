@@ -129,8 +129,8 @@ axiom uses_a_fact(a, b: Nat): (if h: a < b { below(a, b, h) } else { 0 }) == 0;
 axiom conditions(a, b: Nat, c: Bool): (if a != b && !(c || a <= b) { 1 } else if c { 2 } else { 3 }) == 0;
 axiom changed(c: Counter): c with { log = Cons(1, c.log) } == c;
 fn Path → Sort { List<Nat> }
-axiom type_of_the_constructor(n: Nat, x, y: Path()): Cons(n, x) == y;
-axiom type_of_the_rest(n: Nat, x, y: Path()): [n, ..x] == y;
+axiom type_of_the_constructor(n: Nat, x, y: Path): Cons(n, x) == y;
+axiom type_of_the_rest(n: Nat, x, y: Path): [n, ..x] == y;
 axiom changed_type(p: Pair<Nat, Nat>): Pair::mk(p.fst, true) == Pair::mk(p.fst, false);
 axiom nested(f: (Nat -> Nat) -> Nat -> Nat, g: Nat -> Nat): f(|x| f(g, x), 3) == f(f(g), 2);
 axiom functions: (|x: Nat, y: Nat| x - y - (x - 1)) == |x: Nat, y: Nat| x * (y + 1) * 2;

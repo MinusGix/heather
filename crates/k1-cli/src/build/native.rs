@@ -148,7 +148,7 @@ fn rules(without: Option<&str>) -> String {
         Some(name) => (format!(" but `{name}`"), format!("Native::Optimize::rules_without({}, by rules)", short_literal(name))),
         None => (String::new(), "by rules".into()),
     };
-    format!("    // What the optimizer may use: every `rule theorem` in scope{but}.\n    fn rules → Native::Optimize::Rules() {{ {all} }}\n")
+    format!("    // What the optimizer may use: every `rule theorem` in scope{but}.\n    fn rules → Native::Optimize::Rules {{ {all} }}\n")
 }
 
 /// `first_own` in `lib/native/outside.hthr`: the number of a routine's first buffer.
