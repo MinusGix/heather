@@ -12,7 +12,7 @@
 // Each node also keeps a summary of the entries below it, which `Summary` makes from
 // those of its two sides. A map without one has `Unit` there. An interval tree keeps
 // the largest end, to skip whole branches (`interval_tree.hthr`).
-export import self::around;
+export import self::cut;
 import std::core::condition;
 import std::tactic::ground;
 
