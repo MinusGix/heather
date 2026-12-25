@@ -383,7 +383,7 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, written: Option<&str>,
     let mut says = started(page, blank, "words");
     let mut other = String::new();
     if let Some(module) = written {
-        let (before, path) = shape.starts(&format!("{module}::{}", short(&main.path)));
+        let (before, path) = shape.starts(&format!("{module}::{}", short(&main.path)), &main.signature);
         other = if wrapped { format!("\n    // With the vector that is written there.\n    namespace Written {{\n{before}    }}\n") } else { String::new() };
         let same = if wrapped { format!("Written::{says}") } else { says.replacen(&main.path, &path, 1) };
         steps.push((same.clone(), format!("{whole}.gives_at(λ(r: {}) => r, (by through: {says} = {same}), _)", shape.result())));
