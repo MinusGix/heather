@@ -199,7 +199,7 @@ impl Elab<'_, '_> {
         if name != "omega" || failed.is_resource_error() { return Err(failed) }
         // What was proved with a name before can be what is missing.
         let mut facts = self.claims_in_scope(d)?;
-        facts.extend(self.kept_facts()?);
+        facts.extend(self.kept_facts(goal)?);
         if facts.is_empty() { return Err(failed) }
         let goal = self.a.shift(goal, facts.len() as u32)?;
         self.assuming(&facts, None, |el| {

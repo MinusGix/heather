@@ -389,7 +389,10 @@ namespace Native {
     }
 
     // What an entrance gives back has no buffer in it, and no block.
-    theorem small_way_out(us: List<Ty>, ok: words_then(us)): (v: Vals(way_out(us))) → small_all(way_out(us))(v) {
+    theorem small_way_out(
+        item: Width, us: List<Ty>,
+        ok: words_then(item, us),
+    ): (v: Vals(way_out(us))) → small_all(way_out(us))(v) {
         match us {
             [] => λ _ => (),
             [u, .._] with (ih) => match u {
@@ -403,13 +406,15 @@ namespace Native {
         }
     }
 
-    theorem small_ways_out(ways: Ways, ok: all_ways(ways)): (x: Left(ways_out(ways))) → small_left(ways_out(ways))(x) {
+    theorem small_ways_out(item: Width, ways: Ways, ok: all_ways(item, ways)):
+        (x: Left(ways_out(ways))) → small_left(ways_out(ways))(x)
+    {
         match ways {
             [] => λ _ => (),
             [us, ..rest] with (ih) => λ(x: Vals(way_out(us)) ∨ Left(ways_out(rest))) => {
                 let both := Bool::and_true_split(_, _, ok);
                 match x {
-                    Inl(v) => small_way_out(us, both.left)(v),
+                    Inl(v) => small_way_out(item, us, both.left)(v),
                     Inr(y) => ih(both.right)(y),
                 }
             },
@@ -425,7 +430,7 @@ namespace Native {
             λ f _ x => small_left(f.ways)(x),
             λ e name is_ _ x _ => {
                 let t := entrance_types(name, e.params(), ways_out(e.ways), e, is_);
-                small_ways_out(e.ways, Bool::and_true_split(_, _, t.fine).right)(x)
+                small_ways_out(e.item, e.ways, Bool::and_true_split(_, _, t.fine).right)(x)
             },
             f,
         )(v, x, h)
@@ -694,6 +699,15 @@ namespace Native {
         h: Empty,
     ): Reads(p, outs, ts, never(outs, ts), e, r) {
         false_elim(h)
+    }
+
+    // So it is with the other arm of a test that always holds, such as `xs.len() < 2 ^ 64`.
+    theorem read_other(
+        p: Program, outs: Ways, ts: Scope, e: Env(ts), r: Left(outs), b: Bool,
+        always: Small(e) → Computes(Op::flag(true), (), b),
+        no: b = false,
+    ): Reads(p, outs, ts, never(outs, ts), e, r) {
+        with_small(p, outs, ts, never(outs, ts), e, r, λ small => read_never(p, outs, ts, e, r, impossible_tf(always(small).snd.trans(no))))
     }
 
     // ## What the reader keeps for the values in scope

@@ -268,6 +268,17 @@ fn commands_know_where_they_are() {
     home.refuses("hello", &["check"], &["src has no .hthr files", "Move main.hthr there"]);
 }
 
+/// A `main` that takes nothing, declared with `()` and as a value. The program calls it as it is declared.
+#[test]
+fn a_program_can_take_nothing() {
+    let home = Home::hello("nothing");
+    for (head, status) in [("fn main()", 3), ("fn main", 4)] {
+        home.write("hello/src/main.hthr", &format!("import std::world;\n{head} → u8 {{ {status} }}\n"));
+        let out = home.heather("hello").arg("run").output().unwrap();
+        assert_eq!(out.status.code(), Some(status), "{head}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
 #[test]
 fn run_calls_the_compiled_function() {
     let home = Home::hello("run");
@@ -280,6 +291,7 @@ fn at(xs: List<u64>, i: u64, h: i.toNat() < xs.len()) → u64 { xs[i] }
 fn known(xs: List<u64>, h: xs == [1]) → u64 { 1 }
 fn same(xs: List<u16>) → List<u16> { xs }
 fn seven() → u64 { 7 }
+fn eight → u64 { 8 }
 fn second(xs: List<u8>, ys: List<u64>) → List<u64> { ys }
 fn primes() → List<u8> { [2, 3, 5] }
 fn many(xs, ys, zs: List<u8>, n: u64) → u64 { n }
@@ -304,6 +316,7 @@ fn of_known(k: Known) → u64 { 1 }
         (&["more::next", "255", "false"], "None\n"),
         (&["more::same", "1,2,65535"], "[1, 2, 65535]\n"),
         (&["more::seven"], "7\n"),
+        (&["more::eight"], "8\n"),
         (&["more::second", "1,2,3", "7,18446744073709551615"], "[7, 18446744073709551615]\n"),
         // This list is in the program, not among the arguments.
         (&["more::primes"], "[2, 3, 5]\n"),

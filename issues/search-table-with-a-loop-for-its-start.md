@@ -45,3 +45,8 @@ So `next_line` holds for the new loop after one rewrite.
 ## Done when
 
 Both loops are in the library with this theorem. The search chooses one of them, and in [the race](../bench/search/README.md) no pattern gets slower.
+
+## Log
+
+- 2026-12-25: `[A-Z][0-9][A-Z]` doesn't need this loop any more: a search for two of its letters takes a sixth of the time. What needs it are patterns whose letters are all common, such as `\w+\s+\w+`, where the search for two letters stops at every fourth place. `p.plan().rate` says how common they are, among 100 million places, so the choice can be made when compiling. The same loop is the way out for a line where the two short walks go far again and again, which takes time with the square of its length now: after a number of letters, the table goes on for the whole line.
+- 2026-12-25: The way out for long lines is there (`few_walks` and `line_has` in lib/std/text/regex/near.hthr): after 64 walks that failed, the table for whole lines says whether the line has a match. `x.*theorem` on one line of 512 KB takes 1.3 ms and took 31.7 seconds, and twice the length takes twice the time. The three patterns of the race are as fast as before. So what is left here is only the choice of the table for patterns whose letters are common.

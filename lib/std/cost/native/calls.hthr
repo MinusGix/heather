@@ -17,7 +17,7 @@
 // [calling.hthr](calling.hthr) has both examples.
 import self::bill;
 import self::bound;
-import self::function;
+import self::claim;
 import self::loops;
 import self::time;
 import std::core;
@@ -96,7 +96,7 @@ namespace Native {
 
     // ## To prove it
 
-    // Like `Account` (function.hthr), for calls of which it is known what they do and take. For each
+    // Like `Account` (claim.hthr), for calls of which it is known what they do and take. For each
     // call one says a number in `says`, and shows in `holds` that the call stays below it.
     struct CallAccount(p: Prices, D: Does, clock: Clock(D), f: Routine, c: Body(f), v: Vals(f.params), most: ℕ) {
         says: Said(f.ways, Table::of_list(f.params), c)(End),

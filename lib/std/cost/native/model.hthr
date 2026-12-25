@@ -25,7 +25,7 @@
 // - `cost_by`. One says for each loop what the rest of it costs at most, as a function of the
 //   state and the variables at the beginning of a round. `Costs` works out what has to be shown.
 //   [adding_up.hthr](adding_up.hthr) has both.
-import self::function;
+import self::claim;
 import self::loops::{ Native::Given };
 import self::time;
 import std::core;

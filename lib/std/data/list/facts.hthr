@@ -56,3 +56,26 @@ register omega rev_len;
 register omega len_update;
 
 register omega len_filter;
+
+// The other way round than `pairwise_append`.
+theorem pairwise_split<A>({ xs, ys: List<A> }, { r: A → A → Sort }):
+    Pairwise(xs ++ ys, r) → Pairwise(xs, r) ∧ Pairwise(ys, r) ∧ Cross(xs, ys, r)
+{
+    match xs {
+        [] => λ all => ⟨Triv, all, λ _ _ none => match none {}⟩,
+        [x, ..t] with (ih) => λ all => {
+            let ⟨left, right, across⟩ := ih(all.snd);
+            ⟨
+                pairwise_cons(r, x, t, λ y m => all.fst(y, mem_append_l(y, t, ys, m)), left),
+                    right,
+                    λ a b m n => match m {
+                        Inl(same) => {
+                            rw(same);
+                            all.fst(b, mem_append_r(b, t, ys, n))
+                        },
+                        Inr(m) => across(a, b, m, n),
+                    },
+            ⟩
+        },
+    }
+}
