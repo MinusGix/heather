@@ -69,19 +69,19 @@ theorem square_same(n, k: u64): square_in_room(n, k) = square_of(n, k) {
 // # Only here one can speak of the room
 // **With room for all of them from the start, the loop asks for nothing.** The room at the end is the one from the beginning, and
 // growing always makes it larger.
-theorem squares_ask_once(n: u64): (squares_in_room(n, n)).room() = n {
-    have all: (squares_in_room(n, n)).len.toNat() = n.toNat() ∧ (squares_in_room(n, n)).room() = n := Loop::words_rule(squares_in_room::loop(n), Refl(), λ k v => v.len.toNat() = k ∧ v.room() = n, λ i v low so_far => {
+theorem squares_ask_once(n: u64): (squares_in_room(n, n)).room = n {
+    have all: (squares_in_room(n, n)).len.toNat() = n.toNat() ∧ (squares_in_room(n, n)).room = n := Loop::words_rule(squares_in_room::loop(n), Refl(), λ k v => v.len.toNat() = k ∧ v.room = n, λ i v low so_far => {
         have ⟨long, room⟩ := so_far;
-        have free: v.len < v.room() := by omega;
+        have free: v.len < v.room := by omega;
         have more: Countable(v) := by omega;
         have next: (v.len + 1).toNat() = Succ(i.toNat()) := by omega;
         ⟨(cong(λ(n: u64) => n.toNat(), _, _, push_len(v, i * i, more))).trans(next), (push_stays(v, i * i, free)).trans(room)⟩
-    }, RoomVec::with_room(n), ⟨Refl(), Block::new_count(n)⟩);
+    }, RoomVec::with_room(n), ⟨Refl(), Refl()⟩);
     all.right
 }
 
 // And without knowing how many there will be, there is room for at most `2 * n + 4` at the end.
-theorem squares_room(n: u64): ((squares_in_room(n, 0)).room()).toNat() <= 2 * n.toNat() + 4 {
+theorem squares_room(n: u64): ((squares_in_room(n, 0)).room).toNat() <= 2 * n.toNat() + 4 {
     have all: (squares_in_room(n, 0)).len.toNat() = n.toNat() ∧ Tight(squares_in_room(n, 0)) := Loop::words_rule(squares_in_room::loop(n), Refl(), λ k v => v.len.toNat() = k ∧ Tight(v), λ i v low so_far => {
         have ⟨long, tight⟩ := so_far;
         have more: Countable(v) := by omega;
@@ -89,6 +89,6 @@ theorem squares_room(n: u64): ((squares_in_room(n, 0)).room()).toNat() <= 2 * n.
         ⟨(cong(λ(n: u64) => n.toNat(), _, _, push_len(v, i * i, more))).trans(next), push_tight(v, i * i, more, tight)⟩
     }, RoomVec::with_room(0), ⟨Refl(), by omega⟩);
     have ⟨long, tight⟩ := all;
-    have tight: ((squares_in_room(n, 0)).room()).toNat() <= 2 * (squares_in_room(n, 0)).len.toNat() + 4 := tight;
+    have tight: ((squares_in_room(n, 0)).room).toNat() <= 2 * (squares_in_room(n, 0)).len.toNat() + 4 := tight;
     by omega
 }

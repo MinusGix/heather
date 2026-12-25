@@ -7,10 +7,10 @@
 use super::{program::{Lent, Program, Shape}, *};
 
 /// What such a program is made with, and what the proof is about.
-pub(super) const MEMORY: [&[&str]; 3] = [&["native", "blocks"], &["native", "owning", "program_on_linux"], &["native", "owning", "asked"]];
+pub(super) const MEMORY: [&[&str]; 3] = [&["native", "slots"], &["native", "owning", "program_on_linux"], &["native", "owning", "asked"]];
 
 /// The file of the library that a function needs for a block.
-const BLOCK: &[&str] = &["std", "memory", "block"];
+const BLOCK: &[&str] = &["std", "memory", "slots"];
 
 /// Whether the files of a program have blocks. If they do, the program can still do without.
 pub(super) fn has_blocks(roots: &files::Roots, main: &Export<'_>) -> bool {

@@ -794,8 +794,8 @@ fn bits(trial: &Elaborated<'_>, term: &Expr, field: usize) -> Option<Vec<bool>> 
     }
 }
 
-// The step that puts a heap in is written (lib/native/owning/program_in_memory.hthr), and nothing uses it here so far.
-const NO_HEAP: &str = "it takes blocks of memory, as `Slots::new` does, and what `heather build` makes has no heap for them yet";
+// For a program, the step that puts the memory in is in native/with_memory.rs.
+const NO_HEAP: &str = "it takes blocks of memory, as `Slots::new` does. A program with a `main` gets memory from Linux for them, and an object file has none";
 
 /// Whether the code in a term made by `by read` takes blocks, changes them or reads them: the operation is `Op::owning`.
 fn takes_blocks(trial: &Elaborated<'_>, code: &Expr) -> bool {

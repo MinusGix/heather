@@ -1,6 +1,6 @@
 ---
 title: The reader takes RoomVec, the vector of the library
-status: open
+status: closed
 labels: [native,tactics]
 area: heather-in-heather
 milestone: [nc-optimizer]
@@ -32,3 +32,7 @@ places than a word can count". That is in the statement of every `Native(f)`, so
 **Decided against:** a test in the code before each `take`. If it fails, there is nothing that the code could do but run out, and the same clause is needed for that.
 
 *Also possible, without 3:* `RoomVec::push` asks for a proof that the length is less than 2^63. Then all three are the reader's. But each caller has to prove it, and `for x in xs { v.push(x); }` can't: all that is known about a buffer is that it has fewer than 2^64 items.
+
+## Log
+
+- 2026-12-25: Done, all three. `RoomVec` has the fields `room: u64` and `places: Slots<A, room.toNat()>` now, so the rules of `native/slots.hthr` read all of it: `push`, `set`, `v[i]` and `square_in_room` ([squares_in_room.hthr](../lib/native/examples/squares_in_room.hthr)). 1 and 2 went away with that, since the room is a word in the source. 3 needs no clause in what `Native(f)` says: `more_room` stops at the largest word, and `push` leaves a vector as it is whose length has no next word. So the source never takes more places than a word can count, and that is proved where `take` asks for it (`Slots::new<A, more.toNat()>()`).

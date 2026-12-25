@@ -3,13 +3,12 @@
 //
 // In `lib/native/owning/examples/squares.hthr` the same was written by hand, before the reader knew blocks.
 import std::word;
-import std::memory::block;
 import std::memory::vec::room;
 import std::memory::vec::room::programs;
 import native::native::{ Native };
 import native::native;
 import native::forms;
-import native::blocks;
+import native::slots;
 
 fn square_in_room::native → Native(square_in_room) { by read }
 

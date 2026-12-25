@@ -230,7 +230,7 @@ heather build lib/native/owning/examples/squares_in_memory.hthr --root lib --exp
 
 | From whom | What | Why |
 | --- | --- | --- |
-| **the reader** | **1.** *Done* ([how](compiler-design.md#7-reading-a-function)). `Slots<u64, n>` and [`Block<u64>`](../../lib/std/memory/block.hthr), which says its size itself, are values of type `Ty::owning(block)`: a list of places. Taking new ones is `take_block`, writing one is `write_block`, and reading one is `read_block` ([`native/slots.hthr`](../../lib/native/slots.hthr)). `b.count()` is `size_of_block` ([`native/blocks.hthr`](../../lib/native/blocks.hthr)) | `by read` makes what was written by hand in `squares.hthr`, and code from any program with a [`RoomVec`](../../lib/native/examples/squares_in_room.hthr) |
+| **the reader** | **1.** *Done* ([how](compiler-design.md#7-reading-a-function)). `Slots<u64, n>` is a value of type `Ty::owning(block)`: a list of places. Taking new ones is `take_block`, writing one is `write_block`, and reading one is `read_block` ([`native/slots.hthr`](../../lib/native/slots.hthr)). | `by read` makes what was written by hand in `squares.hthr`, and code from any program with a [`RoomVec`](../../lib/native/examples/squares_in_room.hthr) |
 | | **2.** The function with a `Vec` becomes the one with a block by [the rule](#one-program-all-the-way), before it is read | nobody writes blocks |
 | | **3.** *Done*, for memory from Linux: `heather build` puts it into each routine that has a block, one after the other ([`program_on_linux.hthr`](../../lib/native/owning/program_on_linux.hthr)), and [says so](program-memory.md#a-program-that-says-nothing-about-memory) | no function needs a text of its own |
 | **the start of a program** | **4.** *Done.* `Filled` says that the room is zeros (`m.zeros`), and `Standalone::Does` is only asked about that. So `main` is what the code does with a room of zeros | [`pass.hthr`](../../lib/native/examples/pass.hthr) shows how a proof uses it, with its page: `along(…, m.zeros, …)` |
@@ -329,7 +329,9 @@ I tried it with today's reader:
 | `Slots<u64, n>` | was refused, since it is a list of `Option`. **Since 25 December it is one value,** the block |
 | `Slots::new<A, n>()` | comes with it, as `take` |
 
-So the vector in the library, [`RoomVec`](../../lib/std/memory/vec/room.hthr), is a `Block` and a `u64` for its length. Its room isn't stored a second time: it is the size of the block, as `len(xs)` is that of a buffer.
+So the vector in the library, [`RoomVec`](../../lib/std/memory/vec/room.hthr), has these fields: `room: u64`, `places: Slots<A, room.toNat()>`, `len: u64` and two proofs. In registers that is three words, as in Rust: the room, the address and the length.
+
+*Decided against:* a second type for a block that says its size itself, `Block<A>`. It was built first, and `RoomVec` was on it. It saves the word for the room, since the memory knows the size of each block. But the library had two types for the same thing then, and `Slots` with a number in its type is the one that has the theorems and that the reader follows. On `Slots`, `room.hthr` is shorter too.
 
 **One snag, and how it went away: a room that no word holds.** `grow` asks for twice as many places, and in a word that can be too much. My first idea was a case of its own in the reader's theorem. It isn't needed: the room of a `RoomVec` is a word in the source already, and [`more_room`](../../lib/std/memory/vec/room.hthr) stops at the largest one. So the source never asks for more than a word can count, and "it ran out" has one reason, the memory.
 

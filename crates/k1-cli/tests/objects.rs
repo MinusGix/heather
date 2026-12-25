@@ -1204,7 +1204,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(xs, ys: List<u8>, n: u64) → u8 {\n    let mut zs := if n == 0 { ys } else { xs };\n    if h: 0 < len(zs) { zs[0] := 7; }\n    let a := if h: 0 < len(xs) { xs[0] } else { 0 };\n    if h: 0 < len(zs) { a + zs[0] } else { a }\n}", "it needs a buffer as it was before it changed"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
-    ("import std::memory::slots;\nimport native::slots;\nfn f(x: u64) → u64 {\n    let mut s := Slots::new<u64, 4>();\n    s[0] := x;\n    s.get(0, by ground())\n}", "it takes blocks of memory, as `Slots::new` does, and what `heather build` makes has no heap for them yet"),
+    ("import std::memory::slots;\nimport native::slots;\nfn f(x: u64) → u64 {\n    let mut s := Slots::new<u64, 4>();\n    s[0] := x;\n    s.get(0, by ground())\n}", "it takes blocks of memory, as `Slots::new` does. A program with a `main` gets memory from Linux for them, and an object file has none"),
     ("fn f(x, y: u64) → u64 { LONG }", "more than the 100 million steps that one proof may take"),
 ];
 const IMPORTS: &str = "import std::word;\nimport native::native;\nimport native::forms;\n";
