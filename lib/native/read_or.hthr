@@ -166,30 +166,16 @@ namespace Native {
     // An arm that stands in several places.
     theorem or_with_shared<B>(
         p: Program, outs: Ways, ts: Scope, first: Code([[], ..outs], ts), then: Code(outs, ts), e: Env(ts),
-        out: B → Left(outs), x: Option<B>, n: B, Q, P: Owning::InHeap::Outside → Sort,
+        out: B → Left(outs), x: Option<B>, n: B, Q: Owning::InHeap::Outside → Sort,
+        P: B → Owning::InHeap::Outside → Sort,
         h: Reads_or(p, [[], ..outs], ts, first, e, shared(outs, out, x), Q),
-        g: Reads_or(p, outs, ts, then, e, out(n), P),
-        up: (w: Owning::InHeap::Outside) → Q(w) → P(w),
-    ): Reads_or(p, outs, ts, Code::block(outs, ts, [], first, then), e, out(or_shared(x, n)), P) {
-        or_split(
-            p,
-            outs,
-            ts,
-            [],
-            first,
-            then,
-            e,
-            shared(outs, out, x),
-            out(or_shared(x, n)),
-            Q,
-            P,
-            h,
-            match x {
-                None => g,
-                Some(_) => Refl(),
-            },
-            up,
-        )
+        g: Reads_or(p, outs, ts, then, e, out(n), P(n)),
+        up: (w: Owning::InHeap::Outside) → Q(w) → P(or_shared(x, n))(w),
+    ): Reads_or(p, outs, ts, Code::block(outs, ts, [], first, then), e, out(or_shared(x, n)), P(or_shared(x, n))) {
+        or_split(p, outs, ts, [], first, then, e, shared(outs, out, x), out(or_shared(x, n)), Q, P(or_shared(x, n)), h, match x {
+            None => g,
+            Some(_) => Refl(),
+        }, up)
     }
 
     theorem taken_or(
@@ -206,29 +192,28 @@ namespace Native {
     // `if b { … } else { … }`. What each branch computes can use what the test says.
     theorem or_if(
         p: Program, outs: Ways, ts: Scope, c: Place(ts, Ty::bit), yes, no: Code(outs, ts), e: Env(ts), b: Bool,
-        P: Owning::InHeap::Outside → Sort,
         has: e.vals.get(c.n) = Some(Value::mk(Ty::bit, b)),
         R: (c: Bool) → b = c → Left(outs),
-        y: (h: b = true) → Reads_or(p, outs, ts, yes, e, R(true, h), P),
-        n: (h: b = false) → Reads_or(p, outs, ts, no, e, R(false, h), P),
-    ): Reads_or(p, outs, ts, Code::branch(outs, ts, c, yes, no), e, R(b, Refl()), P) {
+        P: (c: Bool) → b = c → Owning::InHeap::Outside → Sort,
+        y: (h: b = true) → Reads_or(p, outs, ts, yes, e, R(true, h), P(true, h)),
+        n: (h: b = false) → Reads_or(p, outs, ts, no, e, R(false, h), P(false, h)),
+    ): Reads_or(p, outs, ts, Code::branch(outs, ts, c, yes, no), e, R(b, Refl()), P(b, Refl())) {
         λ s => {
             let is := look_is(e, c, b, has);
-            let both: (d: Bool) → (h: b = d) → look(e, c) = d → Goes(Returns(p), outs, ts, Code::branch(outs, ts, c, yes, no))(e, R(d, h)) ∨ Too_much(p, outs, ts, Code::branch(outs, ts, c, yes, no), e, P) := λ d => match d {
+            let whole := Code::branch(outs, ts, c, yes, no);
+            let both: (d: Bool) → (h: b = d) → look(e, c) = d → Goes(Returns(p), outs, ts, whole)(e, R(d, h)) ∨ Too_much(p, outs, ts, whole, e, P(d, h)) := λ d => match d {
                 true => λ h now => {
                     let taken := λ(yes, no: Sort, x: yes) => along(λ(d: Bool) => Taken(d, yes, no), now.symm, x);
                     match y(h)(s) {
                         Inl(goes) => Inl(taken(_, _, goes)),
-                        Inr(more) =>
-                            Inr(Too_much::mk(more.n, more.w, more.beyond, taken(_, _, more.asks_), more.holds)),
+                        Inr(more) => Inr(Too_much::mk(more.n, more.w, more.beyond, taken(_, _, more.asks_), more.holds)),
                     }
                 },
                 false => λ h now => {
                     let taken := λ(yes, no: Sort, x: no) => along(λ(d: Bool) => Taken(d, yes, no), now.symm, x);
                     match n(h)(s) {
                         Inl(goes) => Inl(taken(_, _, goes)),
-                        Inr(more) =>
-                            Inr(Too_much::mk(more.n, more.w, more.beyond, taken(_, _, more.asks_), more.holds)),
+                        Inr(more) => Inr(Too_much::mk(more.n, more.w, more.beyond, taken(_, _, more.asks_), more.holds)),
                     }
                 },
             };
@@ -239,11 +224,11 @@ namespace Native {
     // Another way to write the same value.
     theorem or_same<A>(
         p: Program, outs: Ways, ts: Scope, c: Code(outs, ts), e: Env(ts), out: A → Left(outs), x, y: A,
-        P: Owning::InHeap::Outside → Sort,
+        P: A → Owning::InHeap::Outside → Sort,
         is: x = y,
-        h: Reads_or(p, outs, ts, c, e, out(y), P),
-    ): Reads_or(p, outs, ts, c, e, out(x), P) {
-        along(λ x => Reads_or(p, outs, ts, c, e, out(x), P), is.symm, h)
+        h: Reads_or(p, outs, ts, c, e, out(y), P(y)),
+    ): Reads_or(p, outs, ts, c, e, out(x), P(x)) {
+        along(λ x => Reads_or(p, outs, ts, c, e, out(x), P(x)), is.symm, h)
     }
 
     // A reading may use that the buffers in scope fit in memory.
@@ -584,135 +569,18 @@ namespace Native {
         }
     }
 
-    // # For a function that is lent nothing from outside
-
-    //
-    // Then nothing has to be said of what was printed. Each of these takes what the one in read.hthr takes, so the
-    // reader only has to choose between the two.
-    fn Reads_quiet(p: Program, outs: Ways, ts: Scope, c: Code(outs, ts), e: Env(ts), r: Left(outs)) → Sort {
-        Reads_or(p, outs, ts, c, e, r, anything)
-    }
-
-    theorem quiet_jump(
-        p: Program, outs: Ways, ts: Scope, us: List<Ty>, l: In<List<Ty>>(outs, us), xs: Places(ts, us), e: Env(ts),
-        v: Vals(us), r: Left(outs),
-        has: Has_all(us, e)(xs, v),
-        is: leave(outs, us, l)(v) = r,
-    ): Reads_quiet(p, outs, ts, Code::jump(outs, ts, us, l, xs), e, r) {
-        or_never_asks(p, outs, ts, _, e, r, anything, read_jump(p, outs, ts, us, l, xs, e, v, r, has, is))
-    }
-
-    theorem quiet_set(
-        p: Program, outs: Ways, ts: Scope, o: Op, xs: Places(ts, takes(o)), rest: Code(outs, ts.push(gives(o))),
-        e: Env(ts), v: Vals(takes(o)), x: Val(gives(o)), r: Left(outs),
-        has: Has_all(takes(o), e)(xs, v),
-        is: Small(e) → Computes(o, v, x),
-        h: Reads_quiet(p, outs, ts.push(gives(o)), rest, push(e, x), r),
-    ): Reads_quiet(p, outs, ts, Code::set(outs, ts, o, xs, rest), e, r) {
-        or_set(p, outs, ts, o, xs, rest, e, v, x, r, anything, has, is, h)
-    }
-
-    theorem quiet_take(
-        p: Program, outs: Ways, ts: Scope, w: Width, xs: Places(ts, [Ty::word(Width::w64), Ty::word(Width::w64)]),
-        rest: Code(outs, ts.push(Owning::block_ty(w))), e: Env(ts), a, b: u64, m: ℕ, r: Left(outs),
-        has: Has_all([Ty::word(Width::w64), Ty::word(Width::w64)], e)(xs, (a, (b, ()))),
-        is: Small(e) → Enough(a, b, m),
-        h: Reads_quiet(p, outs, ts.push(Owning::block_ty(w)), rest, push(e, List::replicate(m, (None: Option<BitVec(bits(w))>))), r),
-    ): Reads_quiet(p, outs, ts, Code::set(outs, ts, Op::owning(Owning::Op::take_block(w)), xs, rest), e, r) {
-        or_take(p, outs, ts, w, xs, rest, e, a, b, m, r, anything, has, is, (), h)
-    }
-
-    theorem quiet_block(
-        p: Program, outs: Ways, ts: Scope, us: List<Ty>, first: Code([us, ..outs], ts),
-        then: Code(outs, Table::push_all(us)(ts)), e: Env(ts), x: Vals(us), r: Left(outs),
-        h: Reads_quiet(p, [us, ..outs], ts, first, e, Inl(x)),
-        g: Reads_quiet(p, outs, Table::push_all(us)(ts), then, push_vals(us)(ts, e, x), r),
-    ): Reads_quiet(p, outs, ts, Code::block(outs, ts, us, first, then), e, r) {
-        or_block(p, outs, ts, us, first, then, e, x, r, anything, anything, h, g, λ _ h => h)
-    }
-
-    theorem quiet_split(
-        p: Program, outs: Ways, ts: Scope, us: List<Ty>, first: Code([us, ..outs], ts),
-        then: Code(outs, Table::push_all(us)(ts)), e: Env(ts), x: Left([us, ..outs]), r: Left(outs),
-        h: Reads_quiet(p, [us, ..outs], ts, first, e, x),
-        g: After(x, λ v => Reads_quiet(p, outs, Table::push_all(us)(ts), then, push_vals(us)(ts, e, v), r), r),
-    ): Reads_quiet(p, outs, ts, Code::block(outs, ts, us, first, then), e, r) {
-        or_split(p, outs, ts, us, first, then, e, x, r, anything, anything, h, g, λ _ h => h)
-    }
-
-    theorem quiet_shared<B>(
-        p: Program, outs: Ways, ts: Scope, first: Code([[], ..outs], ts), then: Code(outs, ts), e: Env(ts),
-        out: B → Left(outs), x: Option<B>, n: B,
-        h: Reads_quiet(p, [[], ..outs], ts, first, e, shared(outs, out, x)),
-        g: Reads_quiet(p, outs, ts, then, e, out(n)),
-    ): Reads_quiet(p, outs, ts, Code::block(outs, ts, [], first, then), e, out(or_shared(x, n))) {
-        or_with_shared(p, outs, ts, first, then, e, out, x, n, anything, anything, h, g, λ _ h => h)
-    }
-
-    theorem quiet_if(
-        p: Program, outs: Ways, ts: Scope, c: Place(ts, Ty::bit), yes, no: Code(outs, ts), e: Env(ts), b: Bool,
-        has: e.vals.get(c.n) = Some(Value::mk(Ty::bit, b)),
-        R: (c: Bool) → b = c → Left(outs),
-        y: (h: b = true) → Reads_quiet(p, outs, ts, yes, e, R(true, h)),
-        n: (h: b = false) → Reads_quiet(p, outs, ts, no, e, R(false, h)),
-    ): Reads_quiet(p, outs, ts, Code::branch(outs, ts, c, yes, no), e, R(b, Refl())) {
-        or_if(p, outs, ts, c, yes, no, e, b, anything, has, R, y, n)
-    }
-
+    // For a function that is lent nothing from outside, nothing has to be said of what was printed.
     theorem quiet_loop<S, Q>(
         p: Program, outs: Ways, ts: Scope, us: List<Ty>, first: Places(ts, us),
         body: Code([us, ..outs], Table::push_all(us)(ts)), e: Env(ts), l: Loop<S, Q>, put: S → Vals(us),
         out: Q → Left(outs), s: S,
         has: Has_all(us, e)(first, put(s)),
-        h: (s: S) → Reads_quiet(p, [us, ..outs], Table::push_all(us)(ts), body, push_vals(us)(ts, e, put(s)), turn(l.measure, s, put, out, l.step(s))),
-    ): Reads_quiet(p, outs, ts, Code::repeat(outs, ts, us, first, body), e, out(l.run(s))) {
+        h: (s: S) → Reads_or(p, [us, ..outs], Table::push_all(us)(ts), body, push_vals(us)(ts, e, put(s)), turn(l.measure, s, put, out, l.step(s)), anything),
+    ): Reads_or(p, outs, ts, Code::repeat(outs, ts, us, first, body), e, out(l.run(s)), anything) {
         let up: (s: S) → (p: Pass<S, Q>(l.measure, s)) → Pass::Keeps(l.measure, s, p, λ t => (w: Owning::InHeap::Outside) → anything(w) → anything(w), λ _ => Unit) := λ s p => match p {
             Again(_) => λ _ h => h,
             Done(_) => (),
         };
         or_loop(p, outs, ts, us, first, body, e, l, put, out, s, λ _ => anything, has, h, λ s => up(s, l.step(s)))
-    }
-
-    theorem quiet_call(
-        p: Program, outs: Ways, ts: Scope, f: Routine, xs: Places(ts, f.params), ls: Routes(outs, f.ways), e: Env(ts),
-        v: Vals(f.params), x: Left(f.ways), r: Left(outs),
-        has: Has_all(f.params, e)(xs, v),
-        does: small_all(f.params)(v) → Returns(p)(f, v, x),
-        to: route(outs, f.ways)(ls, x) = r,
-    ): Reads_quiet(p, outs, ts, Code::call(outs, ts, f, xs, ls), e, r) {
-        or_never_asks(p, outs, ts, _, e, r, anything, read_call(p, outs, ts, f, xs, ls, e, v, x, r, has, does, to))
-    }
-
-    // A call of a routine that asks for memory, too.
-    theorem quiet_call_asking(
-        p: Program, outs: Ways, ts: Scope, f: Routine, xs: Places(ts, f.params), ls: Routes(outs, f.ways), e: Env(ts),
-        v: Vals(f.params), x: Left(f.ways), r: Left(outs),
-        has: Has_all(f.params, e)(xs, v),
-        does: small_all(f.params)(v) → Arrives(p)(f, v, x),
-        to: route(outs, f.ways)(ls, x) = r,
-    ): Reads_quiet(p, outs, ts, Code::call(outs, ts, f, xs, ls), e, r) {
-        or_call(p, outs, ts, f, xs, ls, e, v, x, r, anything, has, does, to, λ _ _ => ())
-    }
-
-    theorem quiet_same<A>(
-        p: Program, outs: Ways, ts: Scope, c: Code(outs, ts), e: Env(ts), out: A → Left(outs), x, y: A,
-        is: x = y,
-        h: Reads_quiet(p, outs, ts, c, e, out(y)),
-    ): Reads_quiet(p, outs, ts, c, e, out(x)) {
-        or_same(p, outs, ts, c, e, out, x, y, anything, is, h)
-    }
-
-    theorem quiet_with_small(
-        p: Program, outs: Ways, ts: Scope, c: Code(outs, ts), e: Env(ts), r: Left(outs),
-        h: Small(e) → Reads_quiet(p, outs, ts, c, e, r),
-    ): Reads_quiet(p, outs, ts, c, e, r) {
-        or_with_small(p, outs, ts, c, e, r, anything, h)
-    }
-
-    theorem quiet_never(
-        p: Program, outs: Ways, ts: Scope, e: Env(ts), r: Left(outs),
-        h: Empty,
-    ): Reads_quiet(p, outs, ts, never(outs, ts), e, r) {
-        false_elim(h)
     }
 }

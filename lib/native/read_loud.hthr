@@ -124,6 +124,42 @@ namespace Native {
         }
     }
 
+    // # What the source says
+
+    // `u` is `t`, or `t` after it was asked for more.
+    fn Grows(t, u: Thing) → Sort { ∃ more: List<Linux::Request>, t.asked ++ more = u.asked }
+
+    theorem grows_self(t: Thing): Grows(t, t) { ⟨[], append_nil(_)⟩ }
+
+    theorem grows_trans(t, u, v: Thing, p: Grows(t, u), q: Grows(u, v)): Grows(t, v) {
+        ⟨p.witness ++ q.witness, (append_assoc(_, _, _).symm).trans(mapped(λ xs => xs ++ q.witness, p.proof)).trans(q.proof)⟩
+    }
+
+    // What holds of a value holds of whatever is equal to it.
+    theorem grown_same<A>(P: A → Sort, x, y: A, is: x = y, h: P(y)): P(x) { along(P, is.symm, h) }
+
+    // This is all that anybody can do with a thing.
+    theorem grows_asked(t: Thing, r: Linux::Request): Grows(t, Thing::ask(t, r).snd) {
+        ⟨[r], match t {
+            mk(answers, asked) => match answers {
+                [] => Refl(),
+                [_, .._] => Refl(),
+            },
+        }⟩
+    }
+
+    // What the things are where the code stops, as the reader names them.
+    theorem within_now(w: Owning::InHeap::Outside, now, last: Lasts, h: Within(now)(w), adds: All_add(now, last)): Within(last)(w) {
+        within_later(now, last, adds)(w, h)
+    }
+
+    theorem up_to_now(v: Value): Up_to(Some(v), Last::is(v)) { earlier_self(v) }
+
+    // For one result of a routine.
+    theorem since_last(k: Lent, w: Owning::InHeap::Outside, v: Value, h: Up_to(w(k), Last::is(v))): (a: Value) → w(k) = Some(a) → Owning::InHeap::Earlier(a, v) {
+        λ a is => along(λ o => Up_to(o, Last::is(v)), is, h)
+    }
+
     // # Loops
 
     // After one pass: what the things are in the next state, or in the result.

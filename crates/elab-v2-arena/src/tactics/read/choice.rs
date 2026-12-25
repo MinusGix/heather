@@ -286,10 +286,9 @@ impl Reader<'_, '_, '_> {
             self.t.ctx.push(fact);
             let (x, ty) = (self.t.shift(x, 1)?, self.t.shift(ty, 1)?);
             let read = if yes { self.found_out(i, true, ty, x, &line, all)? } else { self.ask(i + 1, ty, x, &mut line, all)? };
-            let proof = self.t.at(read.proof)?;
-            arms.push((read.code, self.t.leave(proof)?));
+            self.t.ctx.pop();
+            arms.push((read, fact));
         }
-        let ((no, n), (yes, y)) = (arms[0], arms[1]);
         // Whatever the answer is, the same is left to do.
         let (dest, b) = (all.dest, self.held(bit.term)?);
         let r = self.out(dest, x)?;
@@ -302,9 +301,8 @@ impl Reader<'_, '_, '_> {
         let either = self.t.leave(either)?;
         let (p, ts, env) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?);
         let (place, is) = (self.t.place(ts, bit.at[0])?, self.t.holds_at(Ty::Bit, b)?);
-        let code = self.t.call("Code::branch", &[dest.ways, ts, place, yes, no])?;
-        let proof = self.t.call("read_if", &[p, dest.ways, ts, place, yes, no, env, b, is, either, y, n])?;
-        let end = self.done(code, proof, x, dest)?;
+        // It only goes on to one label or another, and that can't stop.
+        let end = self.either([p, ts, env, place, b, is], [arms[0], arms[1]], [either; 2], x, &line.scope, dest)?;
         self.finish(line, end, dest, mark)
     }
 
@@ -394,8 +392,8 @@ impl Reader<'_, '_, '_> {
             is = self.t.apply(is, &[arm])?;
         }
         is = self.t.apply(is, &[x])?;
-        let (p, env, out, h, y) = (self.program()?, self.t.at(line.scope.env)?, self.t.at(dest.out)?, self.t.at(rest.proof)?, self.t.at(rest.value)?);
-        let proof = self.t.call("read_same", &[ty, p, dest.ways, line.scope.ts, rest.code, env, out, x, y, is, h])?;
-        self.done(rest.code, proof, x, dest)
+        let y = self.t.at(rest.value)?;
+        let proof = self.same_value(&rest, &line.scope, dest, [ty, x, y, is])?;
+        self.done_or(rest.stops, rest.code, proof, x, dest)
     }
 }

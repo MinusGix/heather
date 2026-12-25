@@ -568,7 +568,7 @@ impl Reader<'_, '_, '_> {
         }
         for (given, native) in self.natives.get(&id).cloned().unwrap_or_default() {
             // Only a function that may ask for memory can call one that does.
-            if have < given.len() || self.askers.contains(&native) && !self.t.asks || !self.same_types(&given, e)? { continue }
+            if have < given.len() || self.askers.contains(&native) && !self.can_ask(native)? || !self.same_types(&given, e)? { continue }
             let key = self.spelled(e)?;
             if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
             Self::take(e, given.len());

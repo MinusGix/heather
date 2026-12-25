@@ -43,15 +43,16 @@ const GUARD: Listed = &[
 
 /// The names for a goal `Asking(…)`.
 const ASKING: Listed = &[
-    ("native::asking", &["AskingCode", "AskingCode::mk", "LinkedAsking", "LinkedAsking::found", "LinkedAsking::needs", "quiet_right", "holds_exactly", "holds_more", "holds_times", "holds_timed", "enough_places", "enough_alone",
-        "more_places", "times_places", "first_places", "second_places", "no_more_places"]),
-    ("native::read_or", &["Arrives", "Reads_quiet", "quiet_jump", "quiet_set", "quiet_take", "quiet_block", "quiet_split", "quiet_shared", "quiet_if", "quiet_loop", "quiet_call", "quiet_call_asking",
-        "quiet_same", "quiet_with_small", "quiet_never"]),
+    ("native::asking", &["AskingCode", "AskingCode::mk", "LinkedAsking", "LinkedAsking::found", "LinkedAsking::needs", "quiet_right", "asking_right", "always_arrives",
+        "holds_exactly", "holds_more", "holds_times", "holds_timed", "enough_places", "enough_alone", "more_places", "times_places", "first_places", "second_places", "no_more_places"]),
+    ("native::read_or", &["Arrives", "Before", "Reads_or", "anything", "or_never_asks", "or_set", "or_take", "or_split", "or_block", "or_with_shared", "or_if", "or_call", "or_same", "or_with_small", "quiet_loop"]),
+    ("native::read_loud", &["Lasts", "Last::any", "Last::is", "Within", "Up_to", "Adds", "All_add", "within_later", "within_now", "up_to_now", "since_last", "adds_self", "lasts", "each_thing",
+        "Grows", "grows_self", "grows_trans", "grows_asked", "grown_same", "after_pass", "loud_loop"]),
+    ("native::outside", &["Lent", "Lent::clock"]),
+    ("native::owning::asks", &["Owning::InHeap::Outside", "Owning::InHeap::outside", "Owning::InHeap::over", "Owning::InHeap::things_of"]),
+    ("std::world::thing", &["Thing::ask"]),
+    ("std::core::loop", &["Loop::rule", "Pass::Keeps"]),
 ];
-
-/// For code that may ask for more than a word can count, there is another theorem for each of these. It takes the same.
-const INSTEAD: &[(&str, &str)] = &[("Reads", "Reads_quiet"), ("read_jump", "quiet_jump"), ("read_set", "quiet_set"), ("read_block", "quiet_block"), ("read_split", "quiet_split"),
-    ("read_shared", "quiet_shared"), ("read_if", "quiet_if"), ("read_loop", "quiet_loop"), ("read_call", "quiet_call"), ("read_same", "quiet_same"), ("with_small", "quiet_with_small"), ("read_never", "quiet_never")];
 
 /// What the reader uses of the standard library.
 const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "BitVec::ofNat", "BitVec::eq_bit", "false_elim", "impossible_tf", "impossible_ft", "Or", "Option", "Some", "List::len", "List::drop"];
@@ -280,9 +281,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         if self.el.module.built_by(id) == Some(family) { args.try_into().ok() } else { None }
     }
 
-    /// Apply a theorem or a function. Code that may ask for too much has theorems of its own.
     pub fn call(&mut self, name: &'static str, args: &[Local]) -> Result<Local> {
-        let name = INSTEAD.iter().find(|x| self.asks && x.0 == name).map_or(name, |x| x.1);
         let f = self.global(name)?;
         self.apply(f, args)
     }

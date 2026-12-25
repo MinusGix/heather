@@ -20,6 +20,7 @@ import self::code;
 import self::program;
 import self::read;
 import self::read_or;
+import self::read_loud;
 import self::sums;
 import self::native;
 import self::owning::asks;
@@ -242,9 +243,14 @@ namespace Native {
         found: p(f) = Some(c),
         v: Vals(f.params), x: Left(f.ways),
         s: small_all(f.params)(v),
-        h: Reads_quiet(p, f.ways, Table::of_list(f.params), c, start(f.params, v), x),
+        h: Reads_or(p, f.ways, Table::of_list(f.params), c, start(f.params, v), x, anything),
         none: gives_no_thing(f.ways) = true,
     ): Arrives(p)(f, v, x) {
         asking_right(p, f, c, found, v, x, s, anything, h, λ w _ => before_none(f.ways)(none, x, w))
+    }
+
+    // And for code that never asks for too much, or has no `take` at all.
+    theorem always_arrives(p: Program, f: Routine, v: Vals(f.params), x: Left(f.ways), h: Returns(p)(f, v, x)): Arrives(p)(f, v, x) {
+        Inl(h)
     }
 }
