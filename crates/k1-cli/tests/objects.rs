@@ -1244,22 +1244,23 @@ fn worked_out(at: &Place, args: &[&str]) -> Vec<String> {
 #[test]
 fn only_what_changed_is_compiled_again() {
     let at = Place::new("again");
-    // No other test has these numbers, so nobody has asked before.
+    // Answers are kept from one run of the tests to the next, so each run has a number of its own that nobody has asked about.
+    let own = 1_000_000 + std::time::UNIX_EPOCH.elapsed().unwrap().subsec_nanos();
     let program = |text: &str, factor: u32| format!("import std::word;\nfn text → List<u8> {{ b\"{text}\" }}\nfn letter(i: u64, h: i.toNat() < 5) → u8 {{ let xs := text(); xs[i] }}\nfn times(x: u64) → u64 {{ x * {factor} + 990017 }}\nfn plus(x: u64) → u64 {{ x / 990013 }}\n");
     let build = ["build", "f.hthr", "--export", "letter", "--export", "times", "--export", "plus", "--obj", "f.o"];
     let routines = |all: Vec<String>| all.iter().filter(|name| name.contains("outcome_")).count();
-    at.write("f.hthr", &program("agains", 990001));
+    at.write("f.hthr", &program("agains", own));
     let first = worked_out(&at, &build);
     assert!(routines(first.clone()) >= 3, "{first:?}");
     let made = fs::read(at.0.join("f.o")).unwrap();
     assert_eq!(worked_out(&at, &build), [""; 0]);
     assert!(made == fs::read(at.0.join("f.o")).unwrap());
-    at.write("f.hthr", &program("a text that is longer than the other one", 990001));
+    at.write("f.hthr", &program("a text that is longer than the other one", own));
     // `letter`, and the routine that tests its precondition.
     assert_eq!(routines(worked_out(&at, &build)), 2);
-    at.write("f.hthr", &program("agains", 990002));
+    at.write("f.hthr", &program("agains", own + 1));
     assert_eq!(routines(worked_out(&at, &build)), 1);
-    at.write("f.hthr", &program("agains", 990001));
+    at.write("f.hthr", &program("agains", own));
     assert_eq!(worked_out(&at, &build), [""; 0]);
     assert!(made == fs::read(at.0.join("f.o")).unwrap());
 }
