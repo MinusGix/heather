@@ -487,7 +487,7 @@ proved, not even for a tiny program. Both come before more library.
 
 | | What it speaks of | In |
 | --- | --- | --- |
-| **What a program sees** | A text that grows, and pieces that come: `Write`, `Read`, `Lines`, `Files`, `Drafts`, `Terminal`, `Clock`, `Logged` | `write` `read` `lines` `number` `files` `drafts` `terminal` `clock` `logged` |
+| **What a program sees** | A text that grows, and pieces that come: `Write`, `Read`, `Lines`, `Blocks`, `Files`, `Drafts`, `Terminal`, `Clock`, `Logged` | `write` `read` `lines` `number` `files` `drafts` `terminal` `clock` `logged` |
 | **What buffers and failures do** | Small writes are collected. After trouble nothing more is written, and it isn't forgotten: `Buffered`, `Input`, `Console` | `write` `paged` `read` `console` |
 | **What Linux's calls answer** | It did it, a signal came first, or it failed. It may take or give less than was asked for: `Send`, `Receive`, `Open`, `Rename`, `Tell` | `linux` |
 
@@ -496,28 +496,39 @@ proved, not even for a tiny program. Both come before more library.
 **From top to bottom, with [`hgrep`](../../examples/world/hgrep.hthr).** The program is written and proved for anything to read and write:
 
 ```heather
-fn print_matches<Fits: Text → Sort, R: Read, W: Write>(search: Search(Fits), lines: &mut R, out: &mut W, some: &mut Bool) → Result<Unit, CopyError> {
-    for line in &mut lines {
-        let line := line.map_err(CopyError::reading)?;
-        if search.finds(line) {
-            out.write(line).map_err(CopyError::writing)?;
-            some := true;
-        }
+fn print_lines<W: Write>({ fits: Text → Bool }, found: Finds(fits), out: &mut W, some: &mut Bool) → Result<Unit, Error> {
+    let mut found := found;
+    for line in &mut found {
+        out.write(line)?;
+        some := true;
+    }
+    Ok(())
+}
+
+fn print_matches<R: Read, W: Write>({ fits: Text → Bool }, search: LineSearch(fits), blocks: &mut R, out: &mut W, some: &mut Bool) → Result<Unit, CopyError> {
+    for block in &mut blocks {
+        let block := block.map_err(CopyError::reading)?;
+        print_lines(search.lines(block), &mut out, &mut some).map_err(CopyError::writing)?;
     }
     Ok(())
 }
 ```
 
-**The search is a value, and it brings its proof along:** that it finds the lines which it should (`Fits`). A faster one can take its place, or one for a pattern. The program and its theorems stay as they are.
+- **[`Blocks`](../../lib/std/world/blocks.hthr) gives whole lines,** many at a time. The pieces of a file end anywhere, and a block ends where a line ends. `blocks_come` says that the lines in the blocks are those of the whole file.
+- **The search is a value,** and it brings its proof along. `fits` says of one line whether it is wanted, as plainly as possible. How the lines are found is up to the search, which gets a whole block and says where the next one is ([`search.hthr`](../../lib/std/text/search.hthr)):
 
-```heather
-struct Search(Fits: Text → Sort) {
-    finds: Text → Bool,
-    right: ∀ line: Text, finds(line) = true ↔ Fits(line),
-}
+  ```heather
+  struct LineSearch(fits: Text → Bool) {
+      // The next line that fits, and what comes after it.
+      next: Text → Option<(line: Text, rest: Text)>,
+      right: ∀ text: Text, text.fitting(fits) = match next(text) {
+          None => [],
+          Some((line, rest)) => [line, ..rest.fitting(fits)],
+      },
+  }
+  ```
 
-fn Search::word(word: Text) → Search(Has(word)) { Search { finds: has(word), right: has_iff(word) } }
-```
+  `LineSearch::plain(fits)` tries one line after the other. [`SearchTable::search`](../../lib/std/text/regex/line_search.hthr) goes through the block with a table of bytes and only stops at a line that fits. The program and its theorems are the same for both.
 
 `grep_tells` says what each answer means for any input and output. The layers below turn that into a claim about a run of `hgrep WORD FILE > found` on Linux:
 
