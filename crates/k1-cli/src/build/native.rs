@@ -820,9 +820,9 @@ fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishes: Wishes<'
         // First let the kernel work out what the bytes are.
         let mut code = Code::default();
         let mut functions = exports.iter().zip(&questions.modules).map(|(export, module)| questions.read(client, export, module, &mut code)).collect::<io::Result<Vec<_>>>()?;
-        questions.begin(client, functions.iter().map(|f| natives(f, &code)).collect())?;
         // `heather run` calls the only one.
         let given = call.map(|call| call(&functions[0])).transpose().map_err(io::Error::other)?;
+        questions.begin(client, functions.iter().map(|f| natives(f, &code)).collect())?;
         questions.compile_all(client, exports, &functions, &mut code)?;
         questions.separate(client, exports, &mut functions, &mut code)?;
         let reports = if wishes.report { questions.reports(client, &functions, &code) } else { vec![] };
