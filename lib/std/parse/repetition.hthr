@@ -1,30 +1,210 @@
-import self::recursion;
+// Again and again.
+import self::combinators;
+import self::contracts;
+import self::core;
+import self::diagnostics;
+import self::primitives;
+import std::core;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
 
-// Stop at a retryable failure and propagate a committed one.
-fn many_at<T, A>(p: Parser<T, A>, progress: Consumes<T, A>(p, 1), source: List<T>, begin: Cursor<T>(source)) → ParserReply<T, List<A>>(source, begin) {
-    guarded<T, List<A>>(source, λ here recur => on_consuming<T, A, ParserReply<T, List<A>>(source, here)>(source, here, p.run(source, here), λ e => match e.retry {
-        Retryable => pure_at<T, List<A>>(source, here, Nil),
-        Committed => Err(e),
-    }, λ s step => rebase(source, here, s.end, s.forward, map_at<T, List<A>, List<A>>(source, s.end, recur(s.end, step), λ xs => Cons(s.value, xs))), progress.bound(source, here)), begin)
-}
+namespace Parser<T> {
+    // As many as there are, one after the other. It stops where `p` fails or reads nothing, and
+    // remembers why.
+    fn many_from<A>(p: Parser<T, A>, { text: List<T> }, begin: Cursor(text)) → Reply(begin, List<A>) decreases len(begin.rest) {
+        match p.run(begin) {
+            Ok(s) => if further: begin.offset < s.end.offset {
+                have before := begin.all;
+                have after := s.end.all;
+                from(s.forward, s.stopped, Reply::map(many_from(p, s.end), λ others => [s.value, ..others]))
+            } else { Ok(Success { value: [], end: begin, stopped: s.stopped, forward: by omega }) },
+            Err(e) => match e.retry {
+                Retryable => Ok(Success { value: [], end: begin, stopped: Some(e), forward: by omega }),
+                Committed => Err(e),
+            },
+        }
+    }
 
-fn many<T, A>(p: Parser<T, A>, progress: Consumes<T, A>(p, 1)) → Parser<T, List<A>> { Parser::mk(λ source begin => many_at(p, progress, source, begin)) }
+    fn many<A>(p: Parser<T, A>) → Parser<T, List<A>> { Parser { run: λ _ begin => many_from(p, begin) } }
 
-fn some<T, A>(p: Parser<T, A>, progress: Consumes<T, A>(p, 1)) → Parser<T, List<A>> { Parser::bind(p, |a: A| Parser::map(many(p, progress), |xs: List<A>| Cons(a, xs))) }
+    // One, and then as many as there are.
+    fn some<A>(p: Parser<T, A>) → Parser<T, List<A>> {
+        let first <- p;
+        let others <- p.many();
+        pure([first, ..others])
+    }
 
-struct Counted<A>(count: Nat) {
-    values: List<A>,
-    length: len(values) == count
-}
+    // None, or some with a `comma` between any two.
+    fn separated<A, B>(p: Parser<T, A>, comma: Parser<T, B>) → Parser<T, List<A>> {
+        let several: Parser<T, List<A>> = {
+            let first <- p;
+            let others <- (comma.then(p)).many();
+            pure([first, ..others])
+        };
+        several.or(pure([]))
+    }
 
-// A finite count permits parsers that succeed without consuming input.
-fn repeat_at<T, A>(count: Nat, p: Parser<T, A>, source: List<T>, begin: Cursor<T>(source)) → ParserReply<T, Counted<A>(count)>(source, begin) {
-    match count generalizing (begin) {
-        Zero => pure_at<T, Counted<A>(0)>(source, begin, Counted::mk(Nil, Refl())),
-        Succ(n) with (ih) => bind_at<T, A, Counted<A>(Succ(n))>(source, begin, p.run(source, begin), λ value middle forward => map_at<T, Counted<A>(n), Counted<A>(Succ(n))>(source, middle, ih(middle), λ tail => Counted::mk(Cons(value, tail.values), nat_cong(|i: Nat| Succ(i), len(tail.values), n, tail.length)))),
+    // `n` of them.
+    fn times<A>(p: Parser<T, A>, n: ℕ) → Parser<T, List<A>> {
+        match n {
+            0 => pure([]),
+            k + 1 => {
+                let first <- p;
+                let others <- times(p, k);
+                pure([first, ..others])
+            },
+        }
     }
 }
 
-fn repeatN<T, A>(count: Nat, p: Parser<T, A>) → Parser<T, Counted<A>(count)> { Parser::mk(λ source begin => repeat_at(count, p, source, begin)) }
+// # What they promise
 
-theorem some_consumes<T, A>(p: Parser<T, A>, progress: Consumes<T, A>(p, 1)): Consumes<T, List<A>>(some(p, progress), 1) { bind_consumes(p, |a: A| Parser::map(many(p, progress), |xs: List<A>| Cons(a, xs)), 1, 0, progress, |a: A| consumes_zero(Parser::map(many(p, progress), |xs: List<A>| Cons(a, xs)))) }
+namespace Parser<T> {
+    // A word of `W` for each value, one after the other.
+    fn Each<A>(W: List<T> → A → Type, word: List<T>, values: List<A>) → Type {
+        match values {
+            [] => word = [],
+            [a, ..others] => ∃ u, v: List<T>, word = u ++ v ∧ W(u, a) ∧ Each(W, v, others),
+        }
+    }
+
+    theorem Each::mono<A>({ V, W: List<T> → A → Type }, less: ∀ w: List<T>, ∀ a: A, V(w, a) → W(w, a), { w: List<T> }, { values: List<A> }, h: Each(V, w, values)): Each(W, w, values) {
+        match values {
+            [] => h,
+            [_, .._] => {
+                have ⟨u, v, same, one, later⟩ := h;
+                ⟨u, v, same, less(u, _, one), Each::mono(less, later)⟩
+            },
+        }
+    }
+
+    theorem many_from_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), { text: List<T> }, begin: Cursor(text)): Meets(many_from(p, begin), λ before a after => ∃ word: List<T>, before = word ++ after ∧ Each(W, word, a)) decreases len(begin.rest) {
+        have first := h(text, begin);
+        rw(many_from);
+        match p.run(begin) {
+            Ok(s) => if further: _ {
+                have before := begin.all;
+                have after := s.end.all;
+                have ⟨u, one, left⟩ := (first: ∃ u: List<T>, begin.rest = u ++ s.end.rest ∧ W(u, s.value));
+                have others := many_from_only(h, s.end);
+                match many_from(p, s.end) {
+                    Ok(more) => {
+                        have ⟨v, two, right⟩ := (others: ∃ v: List<T>, s.end.rest = v ++ more.end.rest ∧ Each(W, v, more.value));
+                        ⟨u ++ v, by ground(one, two, append_assoc), u, v, Refl(), left, right⟩
+                    },
+                    Err(_) => (),
+                }
+            } else { ⟨[], Refl(), Refl()⟩ },
+            Err(e) => match e.retry {
+                Committed => (),
+                Retryable => ⟨[], Refl(), Refl()⟩,
+            },
+        }
+    }
+
+    theorem many_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W)): p.many().Only(Each(W)) { λ _ begin => many_from_only(h, begin) }
+
+    // The first value belongs to `V`, and each of the others to `W`.
+    fn First<A>(V, W: List<T> → A → Type, word: List<T>, values: List<A>) → Type {
+        match values {
+            [] => Empty,
+            [a, ..others] => ∃ u, v: List<T>, word = u ++ v ∧ V(u, a) ∧ Each(W, v, others),
+        }
+    }
+
+    theorem first_only<A>({ p, q: Parser<T, A> }, { V, W: List<T> → A → Type }, h: p.Only(V), k: q.Only(W)): p.bind(λ a => q.many().bind(λ others => pure([a, ..others]))).Only(First(V, W)) {
+        Only::mono(bind_only(h, λ a => last_only(λ others => [a, ..others], many_only(k))), λ _ _ so => {
+            have ⟨a, u, v, same, left, others, value, right⟩ := so;
+            rw(value);
+            ⟨u, v, same, left, right⟩
+        })
+    }
+
+    // Nothing, or a first one of `V` and then others of `W`, such as with a comma in front.
+    fn Separated<A>(V, W: List<T> → A → Type, word: List<T>, values: List<A>) → Type { (word = [] ∧ values = []) ∨ First(V, W, word, values) }
+
+    theorem some_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W)): p.some().Only(First(W, W)) { first_only(h, h) }
+
+    theorem times_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), n: ℕ): (p.times(n)).Only(λ word values => len(values) = n ∧ Each(W, word, values)) {
+        match n {
+            0 => Only::mono(pure_only([]), λ _ _ ⟨word, values⟩ => {
+                rw(values);
+                ⟨Refl(), word⟩
+            }),
+            k + 1 => Only::mono(bind_only(h, λ a => last_only(λ others => [a, ..others], times_only(h, k))), λ _ _ ⟨a, u, v, same, left, others, value, count, right⟩ => {
+                rw(value);
+                ⟨by ground(count, len), u, v, same, left, right⟩
+            }),
+        }
+    }
+
+    theorem many_none<A>({ p: Parser<T, A> }, { more: List<T> }, no: p.Refuses(more)): p.many().Reads([], [], more) {
+        λ text begin here => {
+            have ⟨e, failed, retry⟩ := no(text, begin, here);
+            rw(many, many_from, failed, retry);
+            ⟨_, Refl(), Refl(), here⟩
+        }
+    }
+
+    theorem many_goes_on<A>({ p: Parser<T, A> }, { text: List<T> }, { begin: Cursor(text) }, { s: Success(text, begin) }, run: p.run(begin) = Ok(s), further: begin.offset < s.end.offset): p.many().run(begin) = from(s.forward, s.stopped, Reply::map(p.many().run(s.end), λ others => [s.value, ..others])) {
+        rw(many, many_from, run);
+        if on: _ { Refl() } else { match (by omega: Empty) {} }
+    }
+
+    theorem many_one<A>({ p: Parser<T, A> }, { x: T }, { u, v, more: List<T> }, { a: A }, { others: List<A> }, first: p.Reads([x, ..u], a, v ++ more), then: p.many().Reads(v, others, more)): p.many().Reads([x, ..u] ++ v, [a, ..others], more) {
+        λ text begin here => {
+            have ⟨s, run, value, rest⟩ := first(text, begin, here.trans(append_assoc([x, ..u], v, more)));
+            have ⟨_, run2, value2, rest2⟩ := then(text, s.end, rest);
+            have further: begin.offset < s.end.offset := Cursor::further({
+                rw(here, rest, len_append, len_append, len_append);
+                by omega
+            });
+            rw(many_goes_on(run, further), run2);
+            ⟨_, Refl(), by rw(value, value2), rest2⟩
+        }
+    }
+
+    theorem some_reads<A>({ p: Parser<T, A> }, { u, v, more: List<T> }, { a: A }, { others: List<A> }, first: p.Reads(u, a, v ++ more), then: p.many().Reads(v, others, more)): p.some().Reads(u ++ v, [a, ..others], more) { bind_reads(first, last_reads(then)) }
+}
+
+// # Items of a kind
+
+namespace Parser<T> {
+    // Items of a kind, one after the other, are the word itself.
+    theorem each_item({ takes: T → Bool }, word, values: List<T>, h: Each(λ w x => w = [x] ∧ takes(x), word, values)): word = values ∧ values.all(takes) {
+        match values {
+            [] => ⟨h, Refl()⟩,
+            [x, ..others] => {
+                have ⟨u, v, same, one, later⟩ := h;
+                have rest := each_item(v, others, later);
+                ⟨by ground(same, one, rest, append), by ground(one, rest, List::all)⟩
+            },
+        }
+    }
+
+    theorem some_items_only({ takes: T → Bool }, { word, values: List<T> }, h: First(λ w x => w = [x] ∧ takes(x), λ w x => w = [x] ∧ takes(x), word, values)): ¬(values = []) ∧ word = values ∧ values.all(takes) {
+        match values {
+            [] => match h {},
+            [_, .._] => {
+                have ⟨same, all⟩ := each_item(word, _, h);
+                ⟨λ no => by ground(no), same, all⟩
+            },
+        }
+    }
+
+    // All of them, up to the first that isn't one.
+    theorem many_items({ takes: T → Bool }, { expected: String }, word: List<T>, { more: List<T> }, all: word.all(takes), end: ¬more.starts(takes)): (one_of(takes, expected)).many().Reads(word, word, more) {
+        match word {
+            [] => many_none(one_refuses(end)),
+            [x, ..rest] => many_one(one_reads(by ground(all, List::all), _), many_items(rest, by ground(all, List::all), end)),
+        }
+    }
+
+    theorem some_items({ takes: T → Bool }, { expected: String }, { word: List<T> }, { more: List<T> }, some: ¬(word = []), all: word.all(takes), end: ¬more.starts(takes)): (one_of(takes, expected)).some().Reads(word, word, more) {
+        match word {
+            [] => match some(Refl()) {},
+            [x, ..rest] => some_reads(one_reads(by ground(all, List::all), _), many_items(rest, by ground(all, List::all), end)),
+        }
+    }
+}

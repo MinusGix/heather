@@ -64,6 +64,8 @@ By hand: 2 before the loop, 2 for the first test, 5 in each round, 2 at the end.
 | `load`, and the two `+` | 3 | 3 |
 | `return v5` | 0 | 2 |
 
+The other end is `peek` and `poke`, a word of the memory from Linux: one operation, and one instruction.
+
 So there is no fixed price for an operation. `size` is free here, and a `+` may need a `mov` in front of it, depending on the registers. **The price belongs to the place in the code, and not to the operation.** The compiler knows it for each place: it is the length of the list of lines that it wrote.
 
 **4. The theorem for `sum`,** when all is there:

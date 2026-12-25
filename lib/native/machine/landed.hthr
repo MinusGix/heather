@@ -680,7 +680,10 @@ namespace Native {
         }
     }
 
-    theorem stores_fit(few: Nat, may: Nat → Bool, names: Names(), next: Nat, who: Nat → Nat, h: Means(few, names, next, who)): Stores(may, who, next, may_through(few, may, names), contacts(names)) { Stores::mk(λ b low_ can => all_may_right(few, may, Cons(b, near_of(names, b)), can)(who(b), h.among(b, low_), h.low(b, low_)), λ b j low_ small free => h.differ(b, j, low_, small, contacts_meet(names, b, j, free))) }
+    theorem stores_fit(few: Nat, may: Nat → Bool, names: Names(), next: Nat, who: Nat → Nat, first: few <= next, h: Means(few, names, next, who)): Stores(may, who, next, may_through(few, may, names), contacts(names)) {
+        have six_low: six < few := lt_of_lt_of_le(_, _, _, lent_area(Lent::memory), h.all);
+        Stores::mk(λ b low_ can => all_may_right(few, may, Cons(b, near_of(names, b)), can)(who(b), h.among(b, low_), h.low(b, low_)), λ b j low_ small free => h.differ(b, j, low_, small, contacts_meet(names, b, j, free)), h.own_(six, six_low), lt_of_lt_of_le(_, _, _, six_low, first))
+    }
 
     theorem all_within_right(xs, ys: List<Nat>, h: all_within(xs, ys) = true): (i: Nat) → within(i, xs) = true → within(i, ys) = true {
         match xs generalizing (h) {

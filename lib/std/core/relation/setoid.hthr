@@ -1,0 +1,47 @@
+// A type with an equality of its own, written `≈`. `rw(h)` goes along `h: x ≈ y` wherever a
+// theorem says that what is around `x` respects it, which `register rw name;` adds.
+import std::core::logic;
+import self::equivalence;
+
+class Setoid<A> {
+    same as ≈: A → A → Sort,
+    refl: ∀ x: A, x ≈ x,
+    symm: ∀ { x, y: A }, x ≈ y → y ≈ x,
+    trans: ∀ { x, y, z: A }, x ≈ y → y ≈ z → x ≈ z,
+}
+
+// So `≈` has everything that the library proves about equivalences, and `calc`.
+inst fn Setoid::equivalence<K: Setoid> → Equivalence<K>(K.same) {
+    Equivalence { rel_refl: K.refl, rel_sym: λ x y h => K.symm(h), rel_trans: λ x y z h g => K.trans(h, g) }
+}
+
+theorem Setoid::same_of_eq<K: Setoid>({ x, y: K }, h: x = y): x ≈ y {
+    rw(h);
+    K.refl(y)
+}
+
+// The equality of a type, as the `≈` that classes ask for.
+fn Setoid::eq<A> → Setoid<A> {
+    Setoid {
+        same: λ x y => x = y,
+        refl: λ x => Refl(),
+        symm: λ x y h => by rw(h),
+        trans: λ x y z h g => by rw(h, g),
+    }
+}
+
+// Two statements are the same if each follows from the other. With this, `rw(Mem::append)` goes
+// along `↔`: below `∧`, `∨`, `¬`, `→`, `∀`, `∃`, `↔` and `∥…∥`.
+inst fn Setoid::statements → Setoid<Sort> {
+    Setoid { same: λ P Q => P ↔ Q, refl: λ P => iff_refl(), symm: λ P Q h => iff_sym(h), trans: λ P Q R h g => iff_trans(h, g) }
+}
+
+register rw iff_and_congr;
+
+register rw iff_or_congr;
+
+register rw iff_not_congr;
+
+register rw iff_iff_congr;
+
+register rw iff_exists_congr;

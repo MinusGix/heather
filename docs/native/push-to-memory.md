@@ -280,7 +280,7 @@ theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), 
 
 `room` is a number in ℕ in the type of the places, and it isn't stored: it is the size of the block. So `grow` can ask for twice as many without a condition. If that is more than a word can count, the program has run out there.
 
-**Ownership agrees: `ℕ`.** With `len: u64` the condition isn't only noise, `push` can't be written without it. The new vector needs the proof `fits` again, now for `len + 1`. In the source a room is a `ℕ` and grows as far as one likes, so nothing there says that `len + 1` doesn't start again at 0. The theorem that the word is `len` of the list would need the same condition. For the step it makes no difference: `take` gets its size as a word, and more than a word can count has run out already. So it is only the reader who has to say yes, to the one rule above.
+The step needs nothing for either choice. What would speak for a `ℕ` that is kept in a word is a program that has to carry this condition about, although it has no loop over a word to give it. That would be the case that question 32 in [the questions](../questions.md) waits for, and then it is written down there with the program.
 
 ### What isn't in it
 
@@ -394,7 +394,7 @@ That was my first proposal: a type for lists that grow, with `push` as an operat
 | **Memory** | Done: [`RoomVec`](../../lib/std/memory/vec/room.hthr) with its theorems, the contract of a heap, the heap that asks Linux, in the source and as machine code, and its theorems for many vectors at a time. Next: [8 and 9](#it-runs-and-what-is-missing-for-a-vec-in-the-source) |
 | **Ownership** (this session) | the type and the operations of the block, step 3 with its theorem, what is refused |
 | **Optimizer** | nothing for the first program. For lanes over `part`: that a buffer made before a loop stays outside of it |
-| **Machine code** | nothing for the first program, and no objection. [Which form of the code is fast](compiler-design.md#what-blocks-will-need): `push` in place and only `grow` as a routine, `part` before a loop that reads, one heap in the whole program. `read_block` and `write_block` cost no call any more: the heap's routines for one word are [tiny](compiler-design.md#tiny-routines), and their code stands in the loop. For the memory that asks Linux these two need [two operations](compiler-design.md#one-word-of-the-memory-from-linux), and nobody else has to change anything. **Please say early** if a `Vec<u8>` lies in a heap of words, which doesn't work yet |
+| **Machine code** | nothing for the first program, and no objection. [Which form of the code is fast](compiler-design.md#what-blocks-will-need): `push` in place and only `grow` as a routine, `part` before a loop that reads, one heap in the whole program. `read_block` and `write_block` cost no call any more: the heap's routines for one word are [tiny](compiler-design.md#tiny-routines), and their code stands in the loop. In the memory that asks Linux it is [the same](compiler-design.md#one-word-of-the-memory-from-linux). For [items narrower than a word](compiler-design.md#what-blocks-will-need) the step can call two routines for a byte, as it calls those for a word. What a byte of the words is can be defined and proved now, before any new operation |
 
 ## The order
 

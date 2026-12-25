@@ -63,7 +63,7 @@ How many operations the compiled code does, for any function that `by read` can 
 **A loop that counts needs no proof.** One writes the bound, and Heather computes it and compares:
 
 ```heather
-theorem sort_time: sort::native.time_le(operations, λ xs n _ => 13 * n.toNat() * n.toNat() + 8 * n.toNat() + 1) { sort::native.time_counted(Refl()) }
+theorem sort_time: sort::native.time_le(operations, λ xs n _ => 17 * n.toNat() * n.toNat() + 10 * n.toNat() + 1) { sort::native.time_counted(Refl()) }
 ```
 
 It finds loops that go up to anything known at the start, such as `n`, `len(xs)`, `n / 2`, `n * m` and `100`, or to the counter of the loop around it. They may go in steps, as with 64 bytes in a round. And it finds loops that go down.
@@ -71,7 +71,7 @@ It finds loops that go up to anything known at the start, such as `n`, `len(xs)`
 **I don't know the number.** Write any, such as `λ xs n _ => 0`. The message has the right one:
 
 ```
-error: the bound that the code gives is 13 * #1 * #1 + 8 * #1 + 1, where #0 is the first argument
+error: the bound that the code gives is 17 * #1 * #1 + 10 * #1 + 1, where #0 is the first argument
 ```
 
 It has this form: products first, with the most factors in front, and the number last. For a large function there may be no message, only that the bound is refused ([an issue](../../../issues/compute-a-goal-on-request.md)).
@@ -82,7 +82,7 @@ If the message says that a loop doesn't count, one says how many rounds are left
 theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
 ```
 
-**The optimizer's code:** `time_le` is about the code as it is read. `code_time_le` takes any code, such as `sort::native.better()`, which is the code after the optimizer.
+**The optimizer's code:** `time_le` is about the code as it is read. That also has a comparison for each thing that the source proves and nothing tests, such as `i - k < n` in the sort. The optimizer learns from them and drops them. `code_time_le` takes any code, such as `sort::native.better()`, which is the code after the optimizer.
 
 **Another model:** `operations` is a value of `Prices`, and one can write others. `sort_comparisons` counts how often two bytes are compared. If the price depends on what came before, as with a cache, it is a `CostModel`, and the theorem says `cost_le`.
 

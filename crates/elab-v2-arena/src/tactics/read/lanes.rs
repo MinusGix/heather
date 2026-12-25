@@ -167,8 +167,8 @@ impl Reader<'_, '_, '_> {
                 }
                 return Ok(Some((if count == 1 { "Lanes::apart::chosen_one" } else { "Lanes::apart::chosen_two" }, vec![], functions)))
             }
-            let next = if let N::Global(..) = head { let x = self.t.el.a.unfold(self.t.el.module, body)?; self.t.copy(x)? } else { body };
-            let next = if next == body { self.t.whnf(body)? } else { next };
+            let next = if let N::Global(..) = head { let x = self.t.el.a.open_once(self.t.el.module, body)?; self.t.copy(x)? } else { body };
+            let next = if next == body { self.opened(body)? } else { next };
             if next == body { return Ok(None) }
             body = next;
         }

@@ -1,8 +1,9 @@
 // How long insertion sort takes after the optimizer.
 //
-// The reader's code takes at most `13 * n * n + 8 * n + 1` operations (examples.hthr). The
-// optimizer's code takes at most `(9 * n + 8) * n + 1`: it computes `i - k` and loads each of
-// the two bytes once, where the program asks for them twice. Its inner loop is
+// The reader's code takes at most `17 * n * n + 10 * n + 1` operations (examples.hthr). The
+// optimizer's code takes at most `9 * n * n + 8 * n + 1`: it computes `i - k` and loads each of
+// the two bytes once, where the program asks for them twice. And it drops the comparisons that
+// only say what the source proves. Its inner loop is
 //
 //     to, k := to, 0
 //     repeat

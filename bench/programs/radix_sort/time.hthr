@@ -1,4 +1,4 @@
-// How long the radix sort takes: at most `100 * n + 8224` operations for `n` words, whatever they are.
+// How long the radix sort takes: at most `108 * n + 8224` operations for `n` words, whatever they are.
 //
 // The program is the one of the race, as it is there, and Heather finds the bound. It has sixteen loops, four for
 // each of the four bytes of a word:
@@ -8,7 +8,7 @@
 //     add up the 256 counts
 //     move each word to its place
 //
-// The first and the third don't depend on `n`: together they are the 8224. The other two are the 100 for each word.
+// The first and the third don't depend on `n`: together they are the 8224. The other two are the 108 for each word.
 // So for a short list most of the time goes to the counts.
 import self::radix_sort;
 import native::forms;
@@ -20,4 +20,4 @@ import std::word;
 
 fn radix_sort::native → native::native::Native(radix_sort) { by read }
 
-theorem radix_sort_time: radix_sort::native.time_le(Native::operations, λ xs other counts n _ _ _ => 100 * n.toNat() + 8224) { radix_sort::native.time_counted(Refl()) }
+theorem radix_sort_time: radix_sort::native.time_le(Native::operations, λ xs other counts n _ _ _ => 108 * n.toNat() + 8224) { radix_sort::native.time_counted(Refl()) }

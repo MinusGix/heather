@@ -1,0 +1,66 @@
+// An output that remembers whether it was given something.
+//
+//   let mut noted := Noted::new(out);
+//   …                                   // it is written to, or not
+//   if noted.some { … }
+//
+// A `grep` says with its exit status whether it printed a line.
+import self::error;
+import self::text;
+import self::write;
+import std::core::bool;
+import std::data::list::flatten;
+import std::tactic::ground;
+
+struct Noted<W> {
+    inner: W,
+    some: Bool,
+}
+
+namespace Noted {
+    fn new<W>(out: W) → Noted<W> { Noted { inner: out, some: false } }
+
+    fn write<W: Write>(self: &mut Noted<W>, t: Text) → Result<Unit, Error> {
+        let answer := self.inner.write(t);
+        self.some := self.some || 0 < len(t);
+        answer
+    }
+}
+
+instance<W: Write> Write<Noted<W>> { write := Noted::write }
+
+namespace Noted {
+    theorem some_of(a, b: Text): (0 < len(a) || 0 < len(b)) = (0 < len(a ++ b)) {
+        match a {
+            [] => Refl(),
+            [_, .._] => Refl(),
+        }
+    }
+
+    theorem all<W: Write>(pieces: List<Text>, was: Noted<W>): {
+        let (answer, out) := write_all(was, pieces);
+        write_all(was.inner, pieces) = (answer, out.inner) ∧ (answer = Ok(()) → out.some = (was.some || 0 < len(pieces.flatten())))
+    } {
+        match pieces generalizing (was) {
+            [] => ⟨Refl(), λ _ => by ground(write_all, List::flatten, len, Bool::or_false_iff)⟩,
+            [t, ..rest] with (ih) => {
+                rw(write_all, write);
+                match W.write(was.inner, t) {
+                    (Err(_), _) => ⟨Refl(), λ no => by ground(no)⟩,
+                    (Ok(_), inner) => {
+                        let ⟨same, some⟩ := ih(Noted { inner: inner, some: was.some || 0 < len(t) });
+                        ⟨same, λ fine => some(fine).trans((Bool::or_assoc(was.some, 0 < len(t), 0 < len(rest.flatten()))).trans(cong(λ more => was.some || more, _, _, some_of(t, rest.flatten()))))⟩
+                    },
+                }
+            },
+        }
+    }
+
+    // **What it was given, the output behind it was given.** And `some` says whether that was anything.
+    theorem given<W: Write>({ was, out: Noted<W> }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer)): Given(was.inner, t, out.inner, answer) ∧ (answer = Ok(()) → out.some = (was.some || 0 < len(t))) {
+        let ⟨pieces, cut, wrote⟩ := given;
+        have all := Noted::all(pieces, was);
+        rw(wrote, cut) in all;
+        ⟨⟨pieces, cut, all.left⟩, all.right⟩
+    }
+}

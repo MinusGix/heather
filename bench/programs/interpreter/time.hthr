@@ -1,4 +1,4 @@
-// How long the interpreter takes: at most `29 * steps + 3` operations, whatever the program is that it runs.
+// How long the interpreter takes: at most `32 * steps + 3` operations, whatever the program is that it runs.
 //
 // A step reads an instruction and up to two registers, does one of a few things, and writes a register. The bound
 // takes the dearest way through that for each step. Nobody says how many rounds the loop makes, since Heather finds that.
@@ -12,4 +12,4 @@ import std::word;
 
 fn interpreter::native → native::native::Native(interpreter) { by read }
 
-theorem interpreter_time: interpreter::native.time_le(Native::operations, λ code registers n steps _ _ => 29 * steps.toNat() + 3) { interpreter::native.time_counted(Refl()) }
+theorem interpreter_time: interpreter::native.time_le(Native::operations, λ code registers n steps _ _ => 32 * steps.toNat() + 3) { interpreter::native.time_counted(Refl()) }

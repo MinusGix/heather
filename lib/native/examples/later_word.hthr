@@ -1,0 +1,32 @@
+// A list in the memory that Linux gave while the program ran, word by word. Each `h.word(b, i)` is one load in the loop,
+// and each `h.set_word(b, i, x)` one store (`peek` and `poke`). Nothing is called.
+import std::word;
+import std::num;
+import std::memory::memory;
+import std::memory::memory::growing;
+import native::native::{ Native };
+import native::native;
+import native::forms;
+import native::growing;
+
+// The words of a block, `rounds` times over.
+fn sum_block(h: Growing, b, n, rounds: u64) → u64 {
+    let mut s: u64 := 0;
+    for r in rounds {
+        for i in n {
+            s := s + h.word(b, i);
+        }
+        s := s ⊕ r;
+    }
+    s
+}
+
+fn sum_block::native → Native(sum_block) { by read }
+
+fn fill_block(h: &mut Growing, b, n: u64) {
+    for i in n {
+        h.set_word(b, i, i * i);
+    }
+}
+
+fn fill_block::native → Native(fill_block) { by read }

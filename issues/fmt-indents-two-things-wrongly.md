@@ -28,3 +28,7 @@ The rest of the indentation is [[formatter-indentation]], which is done.
 ## Done when
 
 `d = m + m` is under `let`, and `⟩` is under `⟨`.
+
+## Where it stands
+
+Mended in the next layout (`Rules::mends` in `crates/syntax-v2/src/next.rs`), with a test. It is closed when `heather fmt` follows that ([[formatter-keeps-line-breaks]]).

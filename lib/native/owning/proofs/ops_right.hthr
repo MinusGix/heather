@@ -43,6 +43,7 @@ namespace Native {
                 }
             }
 
+            // The operations that only the heap may do, or its routines.
             fn is_block_op(o: Native::Op) → Bool {
                 match o {
                     owning(o) => match o {
@@ -53,6 +54,8 @@ namespace Native {
                         part_of_block(_) => true,
                         _ => false
                     },
+                    peek => true,
+                    poke => true,
                     _ => false
                 }
             }
@@ -117,6 +120,8 @@ namespace Native {
                         gather_lanes(w) => |_| (words_plain(w, n), Refl()),
                         _ => |_| (Refl(), Refl())
                     },
+                    peek => |no| impossible_tf(no),
+                    poke => |no| impossible_tf(no),
                     _ => |_| (Refl(), Refl())
                 }
             }
@@ -179,6 +184,8 @@ namespace Native {
                         part_of_block(_) => |no| impossible_tf(no),
                         _ => |_| Refl()
                     },
+                    peek => |no| impossible_tf(no),
+                    poke => |no| impossible_tf(no),
                     _ => |_| Refl()
                 }
             }

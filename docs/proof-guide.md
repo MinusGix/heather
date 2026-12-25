@@ -132,6 +132,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   respects `≈`: `+`, `*`, `-`, `^`, `∑`, `<`, `<=`, `|x| <= e`, `SeqConverges` and others. Add your own with
   `register rw name;`. The parts can have other types than the whole, each with its own `≈`, as in `f(a, c)` with
   `f: A → B → A`. If `ring` or `linarith` proves the goal, use that.
+- `rw(h)` also goes along `h: P ↔ Q`, at any place inside of `∧`, `∨`, `¬`, `→`, `↔`, `∀`, `∃` and `∥…∥`. So
+  `rw(Mem::append);` turns `x ∈ xs ++ ys` into `x ∈ xs ∨ x ∈ ys`, also in `∀ x ∈ xs ++ ys, P(x)`: along `↔` a place can be about
+  the variable of a `∀` or `∃`. A file that imports little needs `import std::core::relation::setoid;`.
 - `rw(f); p` with the name of a function puts what `f` does in the place of its calls, and
   `rw(f, Condition::taken(h))` then takes the branch that `h` decides. If `f` calls itself, a call
   changes only when the value it goes down on has a known form, as in `f(Succ(n))`, and the calls
@@ -505,6 +508,11 @@ an error that names the class.
 A file uses its own instances and those of the modules that it imports, directly or through others, unless they are `priv`.
 If instances of two modules fit and don't compute to the same, it is an error that names both, and
 [one that the file declares itself](../crates/k1-modules/README.md#names) settles it.
+
+An instance can need others, also one for each value: `inst rest: ∀ n: ℕ, Costs(next(n), b)`. The search sees through names, and it
+finds what an instance tells, such as `b`. So a class can work something out about a program from its parts, and prove it at the same time.
+[instances.hthr](../crates/k1-cli/tests/instances.hthr) counts the steps of a machine like this, and
+[reader.hthr](../lib/std/parse/reader.hthr) finds which texts a parser reads.
 
 **To teach `omega` a fact** about a function of yours, prove a theorem and write `register omega name;`. If its conclusion is
 about `f(x)`, `omega` uses it wherever `f(…)` occurs in the goal or a hypothesis. A last assumption between numbers can also say when. It is
