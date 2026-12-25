@@ -1,0 +1,374 @@
+// The table of a pattern that is in a row, made while the program runs.
+import self::marked;
+import self::pattern;
+import self::row;
+import self::row_words;
+import self::within;
+import std::word;
+import std::data::list::buffer;
+
+// # Letters that nothing tells apart
+
+// `cut[b]` is 1 if something may tell `b` from the letter before it.
+fn cut_at(cut: &mut Buffer(u8, 256), b: u64) → Unit {
+    if b < 256 {
+        cut[b] := 1;
+    }
+}
+
+fn cut_word_letters(cut: &mut Buffer(u8, 256)) → Unit {
+    cut_at(&mut cut, 48);
+    cut_at(&mut cut, 58);
+    cut_at(&mut cut, 65);
+    cut_at(&mut cut, 91);
+    cut_at(&mut cut, 95);
+    cut_at(&mut cut, 96);
+    cut_at(&mut cut, 97);
+    cut_at(&mut cut, 123);
+}
+
+// A range tells two neighbours apart where it begins and behind its end.
+fn cut_node(cut: &mut Buffer(u8, 256), node: u32) → Unit {
+    if node & 255 = 2 {
+        cut_at(&mut cut, (node >> 8 & 255).resize(64));
+        cut_at(&mut cut, (node >> 16 & 255).resize(64) + 1);
+    }
+}
+
+// 255 if the node asks what stands behind a place.
+fn asks_behind(node: u32) → u8 {
+    let kind := node & 255;
+    if kind = 3 || kind = 5 || kind = 6 { 255 } else { 0 }
+}
+
+// Cuts wherever the pattern may tell two neighbours apart. The result is 255 if it asks what stands behind a place.
+fn cut_letters(cut: &mut Buffer(u8, 256), row: List<u32>, n: u64, fits: n.toNat() <= row.len()) → u8 {
+    let mut looks: u8 := 0;
+    for b in 256 {
+        cut[b] := 0;
+    }
+    cut_at(&mut cut, 10);
+    cut_at(&mut cut, 11);
+    for i in n {
+        let node := row[i];
+        cut_node(&mut cut, node);
+        looks := looks | asks_behind(node);
+    }
+    if looks != 0 {
+        cut_word_letters(&mut cut);
+    }
+    looks
+}
+
+// The class of the letter `b`, if the one before it is in the class `last`.
+fn number_letter(class, letters: &mut Buffer(u8, 256), b: u64, last: u8, low: b < 256) → u8 {
+    let mut last := last;
+    if b != 0 && class[b] = 1 {
+        last := last + 1;
+        letters[last] := b.resize(8);
+    }
+    class[b] := last;
+    last
+}
+
+// The classes are numbered from 0 on, and `letters` has the first letter of each. This is the number of the last one.
+fn number_classes(class, letters: &mut Buffer(u8, 256)) → u8 {
+    let mut last: u8 := 0;
+    letters[(0: u8)] := 0;
+    for b in (256: u64) {
+        last := number_letter(&mut class, &mut letters, b, last, by omega);
+    }
+    last
+}
+
+// # States
+
+// The marks of a state, and behind them what stands behind the place. 3 says that this line has a match.
+fn found_code → u8 { 3 }
+
+fn side_code(c: u8) → u8 {
+    if 48 <= c && c < 58 || 65 <= c && c < 91 || c = 95 || 97 <= c && c < 123 { 1 } else { 2 }
+}
+
+fn write_empty(
+    size: ℕ,
+    states: &mut Buffer(u8, size),
+    n, to: u64,
+    code: u8,
+    there: to.toNat() + n.toNat() < size,
+    small: size < 2 ^ 64,
+) → Unit {
+    for i in n {
+        states[to + i] := 0;
+    }
+    states[to + n] := code;
+}
+
+// The state after the letter `c`, written at `to`. `says` and `notes` are from the walk up before it.
+fn next_state(
+    m, size: ℕ,
+    stack: &mut Buffer(u8, m),
+    states: &mut Buffer(u8, size),
+    notes: Buffer(u8, m),
+    row: List<u32>,
+    n, to: u64,
+    c, looks, says: u8,
+    room: n.toNat() < m,
+    fits: n.toNat() <= row.len(),
+    there: to.toNat() + n.toNat() < size,
+    small: size < 2 ^ 64,
+) → Unit {
+    if has_match(says) {
+        write_empty(size, &mut states, n, to, found_code, there, small);
+    } else {
+        walk_down(m, size, &mut stack, &mut states, notes, row, n, to, c, room, fits, by omega, small);
+        states[to + n] := looks & side_code(c);
+    }
+}
+
+// Where the state at `from` leads with a letter that is no newline. The new state is written at `to`. `looks` is 255 if the pattern
+// asks what stands behind a place, and otherwise 0.
+fn move_state(
+    m, size: ℕ,
+    stack, notes: &mut Buffer(u8, m),
+    states: &mut Buffer(u8, size),
+    row: List<u32>,
+    n, from, to: u64,
+    c, looks: u8,
+    room: n.toNat() < m,
+    fits: n.toNat() <= row.len(),
+    here: from.toNat() + n.toNat() < size,
+    there: to.toNat() + n.toNat() < size,
+    small: size < 2 ^ 64,
+) → Unit {
+    let behind := states[from + n];
+    if behind = found_code {
+        write_empty(size, &mut states, n, to, found_code, there, small);
+    } else {
+        let says :=
+            walk_up(m, size, &mut stack, &mut notes, states, row, n, from, behind, side_code(c), room, fits, by omega, small);
+        next_state(m, size, &mut stack, &mut states, notes, row, n, to, c, looks, says, room, fits, there, small);
+    }
+}
+
+// Whether the line may end in the state at `from`.
+fn may_end(
+    m, size: ℕ,
+    stack, notes: &mut Buffer(u8, m),
+    states: Buffer(u8, size),
+    row: List<u32>,
+    n, from: u64,
+    room: n.toNat() < m,
+    fits: n.toNat() <= row.len(),
+    here: from.toNat() + n.toNat() < size,
+    small: size < 2 ^ 64,
+) → Bool {
+    let behind := states[from + n];
+    if behind = found_code {
+        true
+    } else {
+        has_match(walk_up(m, size, &mut stack, &mut notes, states, row, n, from, behind, 0, room, fits, by omega, small))
+    }
+}
+
+fn same_state(
+    size: ℕ,
+    states: Buffer(u8, size),
+    n, a, b: u64,
+    here: a.toNat() + n.toNat() < size,
+    there: b.toNat() + n.toNat() < size,
+    small: size < 2 ^ 64,
+) → Bool {
+    let mut i: u64 := 0;
+    while i <= n && states[a + i] == states[b + i] {
+        i := i + 1;
+    }
+    n < i
+}
+
+// # The table
+
+// The row of the state that is written at `new`. If it was there before, this is the row that it has, and otherwise the one after all
+// others. The states are `n + 1` bytes apart, and their rows `width` numbers.
+fn find_state(
+    size: ℕ,
+    states: Buffer(u8, size),
+    n, new, last, width: u64,
+    there: new <= last,
+    fits: last.toNat() + n.toNat() < size,
+    small: size < 2 ^ 64,
+) → u64 {
+    let mut at: u64 := 0;
+    let mut row: u64 := 0;
+    while at < new && ! same_state(size, states, n, at, new, by omega, by omega, small) {
+        at := at + n + 1;
+        row := row + width;
+    }
+    row
+}
+
+// How far the table is: where the next state goes, and its row. If there is no room for one, it isn't `good`.
+struct TableEnd {
+    new: u64,
+    row: u64,
+    good: Bool,
+}
+
+// Writes the entry for the state whose row is `to`. If this row is the one after all others, the state at the end is new and stays.
+fn write_entry(
+    next: &mut Buffer(u16, 65536),
+    place, to, n, width: u64,
+    end: TableEnd,
+    inside: place < 65536,
+) → TableEnd {
+    next[place] := to.resize(16);
+    if to = end.row { TableEnd { new: end.new + n + 1, row: end.row + width, good: end.good } } else { end }
+}
+
+// The entry for a letter that is no newline. The state that it leads to is written behind the others, and stays there if it is new.
+fn letter_entry(
+    m, size: ℕ,
+    stack, notes: &mut Buffer(u8, m),
+    states: &mut Buffer(u8, size),
+    next: &mut Buffer(u16, 65536),
+    row: List<u32>,
+    n, from, place, last, width: u64,
+    c, looks: u8,
+    end: TableEnd,
+    room: n.toNat() < m,
+    fits: n.toNat() <= row.len(),
+    here: from <= last,
+    there: end.new <= last,
+    states_fit: last.toNat() + n.toNat() < size,
+    inside: place < 65536,
+    small: size < 2 ^ 64,
+) → TableEnd {
+    move_state(m, size, &mut stack, &mut notes, &mut states, row, n, from, end.new, c, looks, room, fits, by omega, by omega, small);
+    let to := find_state(size, states, n, end.new, last, width, there, states_fit, small);
+    write_entry(&mut next, place, to, n, width, end, inside)
+}
+
+// The entry at `place`: where the state at `from` leads with `c`. Row 0 is for "a line was found", and row `width` for the start of a
+// line.
+fn table_entry(
+    m, size: ℕ,
+    stack, notes: &mut Buffer(u8, m),
+    states: &mut Buffer(u8, size),
+    next: &mut Buffer(u16, 65536),
+    row: List<u32>,
+    n, from, place, last, last_row, width: u64,
+    c, looks: u8,
+    end: TableEnd,
+    room: n.toNat() < m,
+    fits: n.toNat() <= row.len(),
+    here: from <= last,
+    states_fit: last.toNat() + n.toNat() < size,
+    inside: place < 65536,
+    small: size < 2 ^ 64,
+) → TableEnd {
+    if c = 10 {
+        next[place] := if may_end(m, size, &mut stack, &mut notes, states, row, n, from, room, fits, by omega, small) { 0 } else { width.resize(16) };
+        end
+    } else if end.new <= last && end.row <= last_row {
+        letter_entry(m, size, &mut stack, &mut notes, &mut states, &mut next, row, n, from, place, last, width, c, looks, end, room, fits, here, by omega, states_fit, inside, small)
+    } else {
+        TableEnd { new: end.new, row: end.row, good: false }
+    }
+}
+
+// The row at `row_at`, for the state at `from`.
+fn table_row(
+    m, size: ℕ,
+    stack, notes: &mut Buffer(u8, m),
+    states: &mut Buffer(u8, size),
+    next: &mut Buffer(u16, 65536),
+    letters: Buffer(u8, 256),
+    row: List<u32>,
+    n, from, row_at, last, last_row, width: u64,
+    looks: u8,
+    end: TableEnd,
+    room: n.toNat() < m,
+    fits: n.toNat() <= row.len(),
+    here: from <= last,
+    states_fit: last.toNat() + n.toNat() < size,
+    row_here: row_at <= last_row,
+    rows_fit: last_row.toNat() + width.toNat() = 65536,
+    narrow: width <= 256,
+    small: size < 2 ^ 64,
+) → TableEnd {
+    let mut end := end;
+    for k in width {
+        end := table_entry(m, size, &mut stack, &mut notes, &mut states, &mut next, row, n, from, row_at + k, last, last_row, width, letters[k], looks, end, room, fits, here, states_fit, by omega, small);
+    }
+    end
+}
+
+// The states of the first two rows, and the first row. From "a line was found" no letter leads away.
+fn first_rows(
+    size: ℕ,
+    states: &mut Buffer(u8, size),
+    next: &mut Buffer(u16, 65536),
+    n, width: u64,
+    two: 2 * n.toNat() + 1 < size,
+    narrow: width <= 256,
+    small: size < 2 ^ 64,
+) → TableEnd {
+    write_empty(size, &mut states, n, 0, 4, by omega, small);
+    write_empty(size, &mut states, n, n + 1, 0, by omega, small);
+    for k in width {
+        next[k] := 0;
+    }
+    TableEnd { new: 2 * (n + 1), row: 2 * width, good: true }
+}
+
+// A row for each state that can be reached. Row 0 is for "a line was found", and row `width` for the start of a line.
+fn table_rows(
+    m, size: ℕ,
+    stack, notes: &mut Buffer(u8, m),
+    states: &mut Buffer(u8, size),
+    next: &mut Buffer(u16, 65536),
+    letters: Buffer(u8, 256),
+    row: List<u32>,
+    n, last, width: u64,
+    looks: u8,
+    room: n.toNat() < m,
+    fits: n.toNat() <= row.len(),
+    states_fit: last.toNat() + n.toNat() < size,
+    narrow: width <= 256,
+    two: n < last,
+    small: size < 2 ^ 64,
+) → Bool {
+    let last_row := 65536 - width;
+    let mut end := first_rows(size, &mut states, &mut next, n, width, by omega, narrow, small);
+    let mut from := n + 1;
+    let mut row_at := width;
+    while row_at < end.row && from <= last && row_at <= last_row && end.good {
+        end := table_row(m, size, &mut stack, &mut notes, &mut states, &mut next, letters, row, n, from, row_at, last, last_row, width, looks, end, room, fits, by omega, states_fit, by omega, by omega, narrow, small);
+        from := from + n + 1;
+        row_at := row_at + width;
+    }
+    end.good && end.row <= row_at
+}
+
+fn width_if(made: Bool, width: u64) → u64 { if made { width } else { 0 } }
+
+// The table of the pattern in `row`, or 0 if there is no room for it. Otherwise this is how wide a row is, which is where the row
+// for the start of a line stands.
+fn make_table(
+    m, size: ℕ,
+    stack, notes: &mut Buffer(u8, m),
+    states: &mut Buffer(u8, size),
+    class, letters: &mut Buffer(u8, 256),
+    next: &mut Buffer(u16, 65536),
+    row: List<u32>,
+    n, last: u64,
+    room: n.toNat() < m,
+    fits: n.toNat() <= row.len(),
+    states_fit: last.toNat() + n.toNat() < size,
+    two: n < last,
+    small: size < 2 ^ 64,
+) → u64 {
+    let looks := cut_letters(&mut class, row, n, fits);
+    let width := number_classes(&mut class, &mut letters).resize(64) + 1;
+    width_if(table_rows(m, size, &mut stack, &mut notes, &mut states, &mut next, letters, row, n, last, width, looks, room, fits, states_fit, by omega, two, small), width)
+}

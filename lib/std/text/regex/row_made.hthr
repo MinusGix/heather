@@ -1,0 +1,678 @@
+// The table that a program makes for a pattern is right.
+import std::word;
+import std::tactic::ground;
+import std::data::list::buffer;
+import std::data::list::written;
+import std::data::list::loop;
+import std::data::bitvec::loop_rule;
+import self::dfa;
+import self::pattern;
+import self::row;
+import self::row_words;
+import self::row_state;
+import self::row_table;
+import self::row_move;
+import self::search;
+
+// # The states so far
+
+// The states in `all` lie one behind the other. Each takes `apart` bytes.
+fn Stored(n, apart: ℕ, bytes: List<u8>, all: List<Option<Option<Row::State>>>) → Sort {
+    ∀ i: ℕ, ∀ s: Option<Option<Row::State>>, all.get(i) = Some(s) → Kept(n, bytes, i * apart, s)
+}
+
+theorem below_len<A>(xs: List<A>, i: ℕ, low: i < xs.len()): ∃ x: A, xs.get(i) = Some(x) {
+    ⟨at(xs, i, low), at_nth(xs, i, low)⟩
+}
+
+// The next place, where a state takes `n + 1` bytes and a row `width` numbers.
+theorem next_place(
+    at, n: u64, { x, apart, top: ℕ },
+    at_is: at.toNat() = x,
+    apart_is: apart = n.toNat() + 1,
+    inside: apart + x <= top,
+    small: top < 2 ^ 64,
+): (at + n + 1).toNat() = apart + x {
+    by omega
+}
+
+theorem next_row(
+    row, width: u64, { x, top: ℕ },
+    row_is: row.toNat() = x,
+    inside: width.toNat() + x <= top,
+    small: top < 2 ^ 64,
+): (row + width).toNat() = width.toNat() + x {
+    by omega
+}
+
+theorem mul_lt_of_lt(d, a, b: ℕ, some: 0 < d, less: a < b): a * d < b * d {
+    have most := mul_le_mono_r(d, Succ(a), b, less);
+    have next: Succ(a) * d = d + a * d := mul_succ_left(a, d);
+    by omega
+}
+
+theorem negated(b: Bool, no: b = false): Bool::not(b) = true {
+    rw(no);
+    Refl()
+}
+
+theorem still_before({ i, j: ℕ }, less: i < Succ(j), other: ¬(i = j)): i < j { by omega }
+
+theorem eq_less({ a, b, c, d: ℕ }, ab: a = b, cd: c = d, less: a < c): b < d { by omega }
+
+// The row that `find_state` gives is for the state at `new`, and it is the first one for it.
+theorem find_state_is(
+    size: ℕ, states: Buffer(u8, size), n, new, last, width: u64, there: new.toNat() <= last.toNat(),
+    fits: last.toNat() + n.toNat() < size, small: size < 2 ^ 64, { all: List<Option<Option<Row::State>>> },
+    { apart: ℕ },
+    apart_is: apart = n.toNat() + 1,
+    stored: Stored(n.toNat(), apart, states.items, all),
+    end: new.toNat() = all.len() * apart,
+    { s: Option<Option<Row::State>> },
+    kept: Kept(n.toNat(), states.items, new.toNat(), s),
+    room: all.len() * width.toNat() < 2 ^ 64,
+):
+    ∃ j: ℕ, find_state(size, states, n, new, last, width, there, fits, small).toNat() = j * width.toNat() ∧ (all ++ [s]).get(j) = Some(s) ∧ (∀ i < j, ¬(all.get(i) = Some(s)))
+{
+    let Before :=
+        λ(j: ℕ) (at, row: u64) => j <= all.len() ∧ at.toNat() = j * apart ∧ row.toNat() = j * width.toNat() ∧ (∀ i < j, ¬(all.get(i) = Some(s)));
+    let l := find_state::loop(size, states, n, new, last, width, there, fits, small);
+    have loop: ∃ j: ℕ, Before(j, l.run((0, 0)).at, l.run((0, 0)).row) ∧ (∀ s': Option<Option<Row::State>>, all.get(j) = Some(s') → s' = s) := {
+        apply Loop::repeat_rule(l, Refl(), λ r => ∃ j: ℕ, Before(j, r.at, r.row), λ r => ∃ j: ℕ, Before(j, r.at, r.row) ∧ (∀ s': Option<Option<Row::State>>, all.get(j) = Some(s') → s' = s));
+        ?start := ⟨0, by omega, Refl(), Refl(), λ i none => false_elim(by omega)⟩;
+        ?keeps := λ r more ⟨j, inside, at_is, row_is, before⟩ => {
+            have below: r.at.toNat() < new.toNat() := le_of_leb(_, _, Condition::also_left(_, _, more));
+            have differs := data_flip_yes(_, Condition::also_right(_, _, more));
+            have earlier: j < all.len() := lt_of_mul_lt_mul_r(j, all.len(), apart, eq_less(at_is, end, below));
+            let ⟨s', here⟩ := below_len(all, j, earlier);
+            have kept' := stored(j, s', here);
+            rw(-at_is) in kept';
+            have told := same_state_is(size, states, n, r.at, new, by omega, by omega, small, kept', kept);
+            rw(differs) in told;
+            have at_less: apart + j * apart <= all.len() * apart := mul_le_mono_r(apart, Succ(j), all.len(), earlier);
+            have row_less: width.toNat() + j * width.toNat() <= all.len() * width.toNat() :=
+                mul_le_mono_r(width.toNat(), Succ(j), all.len(), earlier);
+            rw(-end) in at_less;
+            ⟨Succ(j), earlier, next_place(r.at, n, at_is, apart_is, at_less, new.toNat_lt_pow), next_row(r.row, width, row_is, row_less, room), λ i less => if last: i = j {
+                λ is => {
+                    rw(last, here) in is;
+                    told(Option::some_inj(_, _, is))
+                }
+            } else {
+                before(i, still_before(less, last))
+            }⟩
+        };
+        ?done := λ r stop ⟨j, inside, at_is, row_is, before⟩ => ⟨j, ⟨inside, at_is, row_is, before⟩, λ s' here => {
+            have earlier := nth_some_below(_, _, _, here);
+            have kept' := stored(j, s', here);
+            rw(-at_is) in kept';
+            have below: r.at.toNat() < new.toNat() :=
+                eq_less(at_is.symm, end.symm, mul_lt_of_lt(apart, j, all.len(), by omega, earlier));
+            if same: same_state(size, states, n, r.at, new, by omega, by omega, small) {
+                have told := same_state_is(size, states, n, r.at, new, by omega, by omega, small, kept', kept);
+                rw(same) in told;
+                told
+            } else {
+                false_elim(stop(Condition::also_yes(_, _, leb_true(_, _, below), negated(_, same))))
+            }
+        }⟩;
+    };
+    let ⟨j, ⟨inside, at_is, row_is, before⟩, found⟩ := loop;
+    ⟨
+        j,
+        row_is,
+        {
+            if earlier: j < all.len() {
+                let ⟨s', here⟩ := below_len(all, j, earlier);
+                nth_append_lt(all, [s], j, earlier).trans(here.trans(cong(Some, _, _, found(s', here))))
+            } else {
+                have last: j = all.len() + 0 := by omega;
+                rw(last);
+                nth_append_r(all, [s], 0)
+            }
+        },
+        before,
+    ⟩
+}
+
+// # The entries so far
+
+// The states of the table for a pattern: the one that says that a line was found, the start of a line, and the others.
+fn all_states(nodes: List<Node>, more: List<Option<Option<Row::State>>>) → List<Option<Option<Row::State>>> {
+    [None, Some(Row::in_line(nodes).start), ..more]
+}
+
+// The entries before `filled` are right, where row `i` starts at `i * width`.
+struct Filled(nodes: List<Node>, n, apart, width: ℕ, letters: List<u8>, bytes: List<u8>, next: List<u16>, more: List<Option<Option<Row::State>>>, filled: ℕ) {
+    stored: Stored(n, apart, bytes, all_states(nodes, more)),
+    fresh: ∀ s ∈ more, ¬(s ∈ [None, Some(Row::in_line(nodes).start)]),
+    part: filled <= all_states(nodes, more).len() * width,
+    goes: ∀ i, k: ℕ, ∀ c: u8, ∀ s: Option<Option<Row::State>>, k < width
+        → i * width + k < filled
+        → letters.get(k) = Some(c)
+        → all_states(nodes, more).get(i) = Some(s)
+        → ∃ to: u16, next.get(i * width + k) = Some(to) ∧ ∃ j: ℕ, all_states(nodes, more).get(j) = Some(Row::in_line(nodes).search().step(s, c.toNat())) ∧ to.toNat() = j * width,
+}
+
+theorem row_ends({ i, k, width, rows: ℕ }, row: i < rows, low: k < width): i * width + Succ(k) <= rows * width {
+    have most := mul_le_mono_r(width, Succ(i), rows, row);
+    have next: Succ(i) * width = width + i * width := mul_succ_left(i, width);
+    by omega
+}
+
+theorem row_ends_before(
+    { i, j, n, apart, rows: ℕ },
+    row: i < rows,
+    low: j <= n ∧ apart = n + 1,
+): i * apart + j < rows * apart {
+    have most := mul_le_mono_r(apart, Succ(i), rows, row);
+    have next: Succ(i) * apart = apart + i * apart := mul_succ_left(i, apart);
+    have low := low;
+    by omega
+}
+
+theorem before_end({ p, k, filled, end: ℕ }, before: p + k < filled, part: filled <= end): p < end { by omega }
+
+theorem last_state<A>(
+    xs: List<A>, x: A, i: ℕ, y: A,
+    out: ¬(i < xs.len()),
+    here: (xs ++ [x]).get(i) = Some(y),
+): i = xs.len() ∧ y = x {
+    have low := nth_some_below(_, _, _, here);
+    have len: (xs ++ [x]).len() = xs.len() + 1 := len_append(xs, [x]);
+    have last: i = xs.len() := by omega;
+    have here': (xs ++ [x]).get(xs.len() + 0) = Some(y) := {
+        rw(plus_zero_right(xs.len()), -last);
+        here
+    };
+    ⟨last, Option::some_inj(_, _, here'.symm.trans(nth_append_r(xs, [x], 0)))⟩
+}
+
+theorem earlier({ p, q, k: ℕ }, before: p < q + Succ(k), other: ¬(p = q + k)): p < q + k { by omega }
+
+namespace Filled {
+    // One more entry.
+    theorem put(
+        { nodes: List<Node> }, { n, apart, width: ℕ }, { letters: List<u8> }, { bytes: List<u8> },
+        { next, next': List<u16> }, { more: List<Option<Option<Row::State>>> }, { i, k: ℕ },
+        f: Filled(nodes, n, apart, width, letters, bytes, next, more, i * width + k),
+        low: k < width,
+        { c: u8 },
+        letter: letters.get(k) = Some(c),
+        { s: Option<Option<Row::State>> },
+        state: all_states(nodes, more).get(i) = Some(s),
+        { to: u16 }, { j: ℕ },
+        leads: all_states(nodes, more).get(j) = Some(Row::in_line(nodes).search().step(s, c.toNat())),
+        to_is: to.toNat() = j * width,
+        written: next'.get(i * width + k) = Some(to),
+        others: ∀ p: ℕ, ¬(p = i * width + k) → next'.get(p) = next.get(p),
+    ): Filled(nodes, n, apart, width, letters, bytes, next', more, i * width + Succ(k)) {
+        Filled {
+            stored: f.stored,
+            fresh: f.fresh,
+            part: row_ends(nth_some_below(_, _, _, state), low),
+            goes: λ i' k' c' s' low' before letter' state' => if here: i' * width + k' = i * width + k {
+                have row: i' = i := unique_quotient(i * width + k, width, i', i, k', k, here, Refl(), low', low);
+                have column := unique_parts(i * width + k, width, i', i, k', k, here, Refl(), row).right;
+                rw(column) in letter';
+                rw(row) in state';
+                have c_is: c = c' := Option::some_inj(_, _, letter.symm.trans(letter'));
+                have s_is: s = s' := Option::some_inj(_, _, state.symm.trans(state'));
+                rw(here, -c_is, -s_is);
+                ⟨to, written, j, leads, to_is⟩
+            } else {
+                let ⟨to, entry, there⟩ := f.goes(i', k', c', s', low', earlier(before, here), letter', state');
+                ⟨to, others(i' * width + k', here).trans(entry), there⟩
+            },
+        }
+    }
+
+    // Behind the last state the bytes can change.
+    theorem behind(
+        { nodes: List<Node> }, { n, apart, width: ℕ }, { letters: List<u8> }, { bytes, bytes': List<u8> },
+        { next: List<u16> }, { more: List<Option<Option<Row::State>>> }, { filled: ℕ },
+        f: Filled(nodes, n, apart, width, letters, bytes, next, more, filled),
+        apart_is: apart = n + 1,
+        same: Elsewhere(n, all_states(nodes, more).len() * apart, bytes, bytes'),
+    ): Filled(nodes, n, apart, width, letters, bytes', next, more, filled) {
+        Filled {
+            stored: λ i s at_i => f.stored(i, s, at_i).stays(λ j low => same(i * apart + j, Inl(row_ends_before(nth_some_below(_, _, _, at_i), ⟨low, apart_is⟩)))),
+            fresh: f.fresh,
+            part: f.part,
+            goes: f.goes,
+        }
+    }
+
+    // One more state.
+    theorem add(
+        { nodes: List<Node> }, { n, apart, width: ℕ }, { letters: List<u8> }, { bytes, bytes': List<u8> },
+        { next: List<u16> }, { more: List<Option<Option<Row::State>>> }, { filled: ℕ },
+        f: Filled(nodes, n, apart, width, letters, bytes, next, more, filled),
+        apart_is: apart = n + 1,
+        { s: Option<Option<Row::State>> },
+        kept: Kept(n, bytes', all_states(nodes, more).len() * apart, s),
+        same: Elsewhere(n, all_states(nodes, more).len() * apart, bytes, bytes'),
+        new: ∀ i < all_states(nodes, more).len(), ¬(all_states(nodes, more).get(i) = Some(s)),
+    ): Filled(nodes, n, apart, width, letters, bytes', next, more ++ [s], filled) {
+        let all := all_states(nodes, more);
+        have grown: all_states(nodes, more ++ [s]) = all ++ [s] := Refl();
+        Filled {
+            stored: λ i s' at_i => {
+                rw(grown) in at_i;
+                if old: i < all.len() {
+                    rw(nth_append_lt(all, [s], i, old)) in at_i;
+                    f.behind(apart_is, same).stored(i, s', at_i)
+                } else {
+                    have ⟨last, is⟩ := last_state(all, s, i, s', old, at_i);
+                    rw(last, is);
+                    kept
+                }
+            },
+            fresh: λ x among first => match mem_append(more, [s], x, among) {
+                Inl(old) => f.fresh(x, old, first),
+                Inr(is) => match is {
+                    Inl(is) => {
+                        rw(is) in first;
+                        match first {
+                            Inl(none) => new(0, (by omega: 0 < Succ(Succ(more.len()))), cong(Some, _, _, none.symm)),
+                            Inr(rest) => match rest {
+                                Inl(start) =>
+                                    new(1, (by omega: 1 < Succ(Succ(more.len()))), cong(Some, _, _, start.symm)),
+                                Inr(no) => false_elim(no),
+                            },
+                        }
+                    },
+                    Inr(no) => false_elim(no),
+                },
+            },
+            part: {
+                have len: (all ++ [s]).len() = all.len() + 1 := len_append(all, [s]);
+                have more := mul_le_mono_r(width, all.len(), (all ++ [s]).len(), by omega);
+                le_trans(_, _, _, f.part, more)
+            },
+            goes: λ i k c s' low before letter state => {
+                rw(grown) in state;
+                have old: i < all.len() := lt_of_mul_lt_mul_r(i, all.len(), width, before_end(before, f.part));
+                rw(nth_append_lt(all, [s], i, old)) in state;
+                let ⟨to, entry, j, there, to_is⟩ := f.goes(i, k, c, s', low, before, letter, state);
+                ⟨
+                    to,
+                    entry,
+                    j,
+                    {
+                        rw(grown);
+                        nth_append_lt(all, [s], j, nth_some_below(_, _, _, there)).trans(there)
+                    },
+                    to_is,
+                ⟩
+            },
+        }
+    }
+}
+
+// # One row
+
+// One letter of a row, that is no newline.
+theorem Filled::letter(
+    { nodes: List<Node> }, { n, apart, width: ℕ }, { letters: List<u8> }, { bytes, bytes': List<u8> },
+    { next, next': List<u16> }, { more: List<Option<Option<Row::State>>> }, { i, k: ℕ },
+    f: Filled(nodes, n, apart, width, letters, bytes, next, more, i * width + k),
+    apart_is: apart = n + 1,
+    low: k < width,
+    { c: u8 },
+    letter: letters.get(k) = Some(c),
+    { s: Option<Option<Row::State>> },
+    state: all_states(nodes, more).get(i) = Some(s),
+    kept: Kept(n, bytes', all_states(nodes, more).len() * apart, Row::in_line(nodes).search().step(s, c.toNat())),
+    same: Elsewhere(n, all_states(nodes, more).len() * apart, bytes, bytes'),
+    { to: u16 }, { j: ℕ },
+    to_is: to.toNat() = j * width,
+    found: (all_states(nodes, more) ++ [Row::in_line(nodes).search().step(s, c.toNat())]).get(j) = Some(Row::in_line(nodes).search().step(s, c.toNat())),
+    first: ∀ i < j, ¬(all_states(nodes, more).get(i) = Some(Row::in_line(nodes).search().step(s, c.toNat()))),
+    written: next'.get(i * width + k) = Some(to),
+    others: ∀ p: ℕ, ¬(p = i * width + k) → next'.get(p) = next.get(p),
+):
+    (j = all_states(nodes, more).len() → Filled(nodes, n, apart, width, letters, bytes', next', more ++ [Row::in_line(nodes).search().step(s, c.toNat())], i * width + Succ(k)))
+        ∧ (¬(j = all_states(nodes, more).len()) → Filled(nodes, n, apart, width, letters, bytes', next', more, i * width + Succ(k)))
+{
+    let all := all_states(nodes, more);
+    let new := Row::in_line(nodes).search().step(s, c.toNat());
+    ⟨
+        λ last => {
+            rw(last) in first;
+            have state': all_states(nodes, more ++ [new]).get(i) = Some(s) :=
+                nth_append_lt(all, [new], i, nth_some_below(_, _, _, state)).trans(state);
+            f.add(apart_is, kept, same, first).put(low, letter, state', found, to_is, written, others)
+        },
+        λ last => {
+            have len: (all ++ [new]).len() = all.len() + 1 := len_append(all, [new]);
+            have inside := nth_some_below(_, _, _, found);
+            have inside: j < all.len() := by omega;
+            f.behind(apart_is, same).put(low, letter, state, nth_append_lt(all, [new], j, inside).symm.trans(found), to_is, written, others)
+        },
+    ⟩
+}
+
+// The table with `i * width + k` entries, where the row of the state `s` is number `i`. `end` says where the next state and its row go.
+fn Grown(
+    nodes: List<Node>,
+    n, apart, width: ℕ,
+    letters, states: List<u8>,
+    next: List<u16>,
+    end: TableEnd,
+    i, k: ℕ,
+    s: Option<Option<Row::State>>,
+) → Sort {
+    ∃ more: List<Option<Option<Row::State>>>, Filled(nodes, n, apart, width, letters, states, next, more, i * width + k)
+        ∧ end.new.toNat() = all_states(nodes, more).len() * apart
+        ∧ end.row.toNat() = all_states(nodes, more).len() * width
+        ∧ all_states(nodes, more).get(i) = Some(s)
+}
+
+theorem below_next({ j, rows: ℕ }, low: j < rows + 1): j <= rows { by omega }
+
+theorem half_word(
+    to: u64, { x, most, row: ℕ },
+    to_is: to.toNat() = x,
+    low: x <= most,
+    row_is: row = most,
+    small: row < 65536,
+): (to.resize(16): u16).toNat() = x {
+    by omega
+}
+
+theorem not_the_same({ x, y, z: ℕ }, less: x < y, is: z = x, is': z = y): Empty { by omega }
+
+theorem one_more({ x, rows, rows', d: ℕ }, is: x = rows * d, more: rows' = Succ(rows)): d + x = rows' * d {
+    rw(more, is);
+    mul_succ_left(rows, d).symm
+}
+
+// The entry for a newline.
+theorem Grown::newline(
+    { nodes: List<Node> }, { n, apart, width: ℕ }, { letters, states: List<u8> }, next: Buffer(u16, 65536),
+    { end: TableEnd }, { i, k: ℕ }, { line: Option<Row::State> },
+    grown: Grown(nodes, n, apart, width, letters, states, next.items, end, i, k, Some(line)),
+    low: k < width,
+    { c: u8 },
+    letter: letters.get(k) = Some(c),
+    newline: c = 10,
+    { place: ℕ },
+    place_is: place = i * width + k,
+    inside: place < 65536, { yes: Bool },
+    ends: yes = Row::in_line(nodes).accept(line),
+    { to: u16 },
+    to_is: to.toNat() = (if yes { 0 } else { width }),
+):
+    Grown(nodes, n, apart, width, letters, states, Buffer::set(65536, next, place, to, inside).items, end, i, Succ(k), Some(line))
+{
+    let ⟨more, f, new_is, row_is, state⟩ := grown;
+    let next' := Buffer::set(65536, next, place, to, inside);
+    have written: next'.items.get(i * width + k) = Some(to) :=
+        cong_fn(next'.items.get(), place_is.symm).trans(Buffer::set_here(next, place, to, inside));
+    have others: ∀ p: ℕ, ¬(p = i * width + k) → next'.items.get(p) = next.items.get(p) :=
+        λ p ne => Buffer::set_there(next, place, to, inside, p, λ is => ne(is.trans(place_is)));
+    have step: Row::in_line(nodes).search().step(Some(line), c.toNat()) = (if yes { None } else { Some(Row::in_line(nodes).start) }) := {
+        rw(newline, ends);
+        Refl()
+    };
+    if yes: yes {
+        ⟨more, f.put(low, letter, state, (Refl(): all_states(nodes, more).get(0) = Some(None)).trans(cong(Some, _, _, step.symm)), to_is, written, others), new_is, row_is, state⟩
+    } else {
+        ⟨more, f.put(low, letter, state, (Refl(): all_states(nodes, more).get(1) = Some(Some(Row::in_line(nodes).start))).trans(cong(Some, _, _, step.symm)), to_is.trans(mul_left_one(width).symm), written, others), new_is, row_is, state⟩
+    }
+}
+
+// The entry for another letter. `after` has the state that it leads to, at the place of the next state.
+theorem Grown::letter(
+    { nodes: List<Node> }, { n: u64 }, { apart: ℕ }, { width: u64 }, { letters, states, after: List<u8> },
+    next: Buffer(u16, 65536), { end: TableEnd }, { i, k: ℕ }, { line: Option<Row::State> },
+    grown: Grown(nodes, n.toNat(), apart, width.toNat(), letters, states, next.items, end, i, k, Some(line)),
+    apart_is: apart = n.toNat() + 1,
+    low: k < width.toNat(),
+    { c: u8 },
+    letter: letters.get(k) = Some(c),
+    other: ¬(c = 10),
+    { place: u64 },
+    place_is: place.toNat() = i * width.toNat() + k,
+    inside: place.toNat() < 65536,
+    kept: Kept(n.toNat(), after, end.new.toNat(), Some(Row::in_line(nodes).step(line, c.toNat()))),
+    same: Elsewhere(n.toNat(), end.new.toNat(), states, after),
+    { to: u64 },
+    found: ∀ more: List<Option<Option<Row::State>>>, Stored(n.toNat(), apart, after, all_states(nodes, more))
+        → end.new.toNat() = all_states(nodes, more).len() * apart
+        → end.row.toNat() = all_states(nodes, more).len() * width.toNat()
+        → ∃ j: ℕ, to.toNat() = j * width.toNat()
+            ∧ (all_states(nodes, more) ++ [Some(Row::in_line(nodes).step(line, c.toNat()))]).get(j) = Some(Some(Row::in_line(nodes).step(line, c.toNat())))
+            ∧ (∀ i < j, ¬(all_states(nodes, more).get(i) = Some(Some(Row::in_line(nodes).step(line, c.toNat()))))),
+    new_after: (end.new + n + 1).toNat() = apart + end.new.toNat(),
+    row_after: (end.row + width).toNat() = width.toNat() + end.row.toNat(),
+    rows: end.row.toNat() < 65536,
+): {
+    let (end, next) := write_entry(next, place, to, n, width, end, inside);
+    Grown(nodes, n.toNat(), apart, width.toNat(), letters, after, next.items, end, i, Succ(k), Some(line))
+} {
+    let ⟨more, f, new_is, row_is, state⟩ := grown;
+    let next' := Buffer::set(65536, next, place.toNat(), to.resize(16), inside);
+    have written: next'.items.get(i * width.toNat() + k) = Some(to.resize(16)) :=
+        cong_fn(next'.items.get(), place_is.symm).trans(Buffer::set_here(next, place.toNat(), to.resize(16), inside));
+    have others: ∀ p: ℕ, ¬(p = i * width.toNat() + k) → next'.items.get(p) = next.items.get(p) :=
+        λ p ne => Buffer::set_there(next, place.toNat(), to.resize(16), inside, p, λ is => ne(is.trans(place_is)));
+    have step: Row::in_line(nodes).search().step(Some(line), c.toNat()) = Some(Row::in_line(nodes).step(line, c.toNat())) := {
+        have other: ¬(c.toNat() = 10) := λ is => other(BitVec::toNat_inj(c, 10, is));
+        rw(Dfa::search);
+        if is: c.toNat() = 10 { false_elim(other(is)) } else { Refl() }
+    };
+    rw(new_is) in kept;
+    rw(new_is) in same;
+    let ⟨j, to_is, there, first⟩ := found(more, f.behind(apart_is, same).stored, new_is, row_is);
+    let all := all_states(nodes, more);
+    let new := Row::in_line(nodes).search().step(Some(line), c.toNat());
+    rw(-step) in kept;
+    rw(-step) in there;
+    rw(-step) in first;
+    have inside_j: j < all.len() + 1 := {
+        rw(-len_append(all, [new]));
+        nth_some_below(_, _, _, there)
+    };
+    have small: j * width.toNat() <= all.len() * width.toNat() :=
+        mul_le_mono_r(width.toNat(), j, all.len(), below_next(inside_j));
+    have to16: (to.resize(16): u16).toNat() = j * width.toNat() := half_word(to, to_is, small, row_is, rows);
+    have done := f.letter(apart_is, low, letter, state, kept, same, to16, there, first, written, others);
+    rw(write_entry);
+    if last: j = all.len() {
+        have here: to = end.row := {
+            rw(last) in to_is;
+            BitVec::toNat_inj(_, _, to_is.trans(row_is.symm))
+        };
+        have done := done.left(last);
+        have len: (all ++ [new]).len() = Succ(all.len()) :=
+            len_append(all, [new]).trans((by omega: all.len() + 1 = Succ(all.len())));
+        if yes: to = end.row {
+            ⟨more ++ [new], done, new_after.trans(one_more(new_is, len)), row_after.trans(one_more(row_is, len)), nth_append_lt(all, [new], i, nth_some_below(_, _, _, state)).trans(state)⟩
+        } else {
+            false_elim(yes(here))
+        }
+    } else {
+        have done := done.right(last);
+        if here: to = end.row {
+            rw(here) in to_is;
+            false_elim(not_the_same(mul_lt_of_lt(width.toNat(), j, all.len(), positive_bound(k, width.toNat(), low), still_before((by omega: j < Succ(all.len())), last)), to_is, row_is))
+        } else {
+            ⟨more, done, new_is, row_is, state⟩
+        }
+    }
+}
+
+theorem two_rows(yes: Bool, width: u64, narrow: width.toNat() <= 256):
+    ((if yes { 0 } else { width.resize(16) }): u16).toNat() = (if yes { 0 } else { width.toNat() })
+{
+    match yes {
+        true => Refl(),
+        false => (by omega: (width.resize(16): u16).toNat() = width.toNat()),
+    }
+}
+
+// What a function that fills entries says about its result, as long as there was room.
+fn Entered(
+    nodes: List<Node>,
+    n, apart, width: ℕ,
+    letters: List<u8>,
+    i, k: ℕ,
+    s: Option<Option<Row::State>>,
+    { m, size: ℕ },
+    r: TableEnd × Buffer(u8, m) × Buffer(u8, m) × Buffer(u8, size) × Buffer(u16, 65536),
+) → Sort {
+    let (end, (_, (_, (states, next)))) := r;
+    end.good → Grown(nodes, n, apart, width, letters, states.items, next.items, end, i, k, s)
+}
+
+theorem Grown::kept_at(
+    { nodes: List<Node> }, { n, apart, width: ℕ }, { letters, states: List<u8> }, { next: List<u16> },
+    { end: TableEnd }, { i, k: ℕ }, { s: Option<Option<Row::State>> },
+    grown: Grown(nodes, n, apart, width, letters, states, next, end, i, k, s),
+    { from: ℕ },
+    from_is: from = i * apart,
+): Kept(n, states, from, s) {
+    let ⟨_, f, _, _, state⟩ := grown;
+    rw(from_is);
+    f.stored(i, s, state)
+}
+
+theorem write_entry_good(
+    next: Buffer(u16, 65536), place, to, n, width: u64, end: TableEnd, inside: place.toNat() < 65536,
+): write_entry(next, place, to, n, width, end, inside).fst.good = end.good {
+    rw(write_entry);
+    if here: to = end.row { Refl() } else { Refl() }
+}
+
+theorem letter_entry_is(
+    { m, size: ℕ }, stack, notes: Buffer(u8, m), states: Buffer(u8, size), next: Buffer(u16, 65536), row: List<u32>,
+    n, from, place, last, width: u64, c, looks: u8, end: TableEnd, room: n.toNat() < m, fits: n.toNat() <= row.len(),
+    here: from.toNat() <= last.toNat(), states_fit: last.toNat() + n.toNat() < size, inside: place.toNat() < 65536,
+    small: size < 2 ^ 64,
+    short: n.toNat() + 1 < 2 ^ 64,
+    there: end.new.toNat() <= last.toNat(),
+    rows: end.row.toNat() + width.toNat() <= 65536,
+    other: ¬(c = 10),
+    { apart: ℕ },
+    apart_is: apart = n.toNat() + 1,
+    looks_is: looks = all_if(Row::looks(row_of(row, n.toNat()))),
+    { letters: List<u8> }, { i, k: ℕ },
+    low: k < width.toNat(),
+    letter: letters.get(k) = Some(c),
+    place_is: place.toNat() = i * width.toNat() + k,
+    from_is: from.toNat() = i * apart,
+    { line: Option<Row::State> },
+    grown: end.good → Grown(row_of(row, n.toNat()), n.toNat(), apart, width.toNat(), letters, states.items, next.items, end, i, k, Some(line)),
+):
+    Entered(row_of(row, n.toNat()), n.toNat(), apart, width.toNat(), letters, i, Succ(k), Some(line), letter_entry(m, size, stack, notes, states, next, row, n, from, place, last, width, c, looks, end, room, fits, here, there, states_fit, inside, small))
+{
+    λ good => {
+        have grown := grown(write_entry_good(_, _, _, n, width, end, inside).symm.trans(good));
+        have from_fits: from.toNat() + n.toNat() < size := by omega;
+        have new_fits: end.new.toNat() + n.toNat() < size := by omega;
+        have place_after :=
+            next_place(end.new, n, (Refl(): end.new.toNat() = end.new.toNat()), apart_is, (by omega: apart + end.new.toNat() <= size), small);
+        have row_after :=
+            next_row(end.row, width, (Refl(): end.row.toNat() = end.row.toNat()), (by omega: width.toNat() + end.row.toNat() <= 65536), by omega);
+        have rows: end.row.toNat() < 65536 := by omega;
+        have ⟨moved, same⟩ :=
+            move_state_is(stack, notes, states, row, n, from, end.new, c, looks, room, fits, from_fits, new_fits, small, short, grown.kept_at(from_is), looks_is);
+        grown.letter(
+            next,
+            apart_is,
+            low,
+            letter,
+            other,
+            place_is,
+            inside,
+            moved,
+            same,
+            λ more stored new_is row_is => find_state_is(size, _, n, end.new, last, width, there, states_fit, small, apart_is, stored, new_is, moved, {
+                rw(-row_is);
+                by omega
+            }),
+            place_after,
+            row_after,
+            rows,
+        )
+    }
+}
+
+theorem table_entry_is(
+    { m, size: ℕ }, stack, notes: Buffer(u8, m), states: Buffer(u8, size), next: Buffer(u16, 65536), row: List<u32>,
+    n, from, place, last, last_row, width: u64, c, looks: u8, end: TableEnd, room: n.toNat() < m,
+    fits: n.toNat() <= row.len(), here: from.toNat() <= last.toNat(), states_fit: last.toNat() + n.toNat() < size,
+    inside: place.toNat() < 65536, small: size < 2 ^ 64,
+    short: n.toNat() + 1 < 2 ^ 64, narrow: width.toNat() <= 256,
+    rows_fit: last_row.toNat() + width.toNat() = 65536,
+    { apart: ℕ },
+    apart_is: apart = n.toNat() + 1,
+    looks_is: looks = all_if(Row::looks(row_of(row, n.toNat()))),
+    { letters: List<u8> }, { i, k: ℕ },
+    low: k < width.toNat(),
+    letter: letters.get(k) = Some(c),
+    place_is: place.toNat() = i * width.toNat() + k,
+    from_is: from.toNat() = i * apart,
+    { line: Option<Row::State> },
+    grown: end.good → Grown(row_of(row, n.toNat()), n.toNat(), apart, width.toNat(), letters, states.items, next.items, end, i, k, Some(line)),
+):
+    Entered(row_of(row, n.toNat()), n.toNat(), apart, width.toNat(), letters, i, Succ(k), Some(line), table_entry(m, size, stack, notes, states, next, row, n, from, place, last, last_row, width, c, looks, end, room, fits, here, states_fit, inside, small))
+{
+    rw(table_entry);
+    if newline: c = 10 {
+        λ good => grown(good).newline(next, low, letter, newline, place_is, inside, may_end_is(stack, notes, states, row, n, from, room, fits, by omega, small, short, grown(good).kept_at(from_is)), two_rows(_, width, narrow))
+    } else if room': end.new <= last && end.row <= last_row {
+        letter_entry_is(stack, notes, states, next, row, n, from, place, last, width, c, looks, end, room, fits, here, states_fit, inside, small, short, room'.left, by omega, newline, apart_is, looks_is, low, letter, place_is, from_is, grown)
+    } else {
+        λ no => by ground(no)
+    }
+}
+
+theorem row_place(
+    { row_at, k: u64 }, { x: ℕ },
+    row_is: row_at.toNat() = x,
+    small: row_at.toNat() + k.toNat() < 65536,
+): (row_at + k).toNat() = x + k.toNat() {
+    by omega
+}
+
+theorem table_row_is(
+    { m, size: ℕ }, stack, notes: Buffer(u8, m), states: Buffer(u8, size), next: Buffer(u16, 65536),
+    letters: Buffer(u8, 256), row: List<u32>, n, from, row_at, last, last_row, width: u64, looks: u8, end: TableEnd,
+    room: n.toNat() < m, fits: n.toNat() <= row.len(), here: from.toNat() <= last.toNat(),
+    states_fit: last.toNat() + n.toNat() < size, row_here: row_at.toNat() <= last_row.toNat(),
+    rows_fit: last_row.toNat() + width.toNat() = 65536, narrow: width.toNat() <= 256, small: size < 2 ^ 64,
+    short: n.toNat() + 1 < 2 ^ 64,
+    { apart: ℕ },
+    apart_is: apart = n.toNat() + 1,
+    looks_is: looks = all_if(Row::looks(row_of(row, n.toNat()))),
+    { i: ℕ },
+    row_is: row_at.toNat() = i * width.toNat(),
+    from_is: from.toNat() = i * apart,
+    { line: Option<Row::State> },
+    grown: end.good → Grown(row_of(row, n.toNat()), n.toNat(), apart, width.toNat(), letters.items, states.items, next.items, end, i, 0, Some(line)),
+): {
+    let (end, (_, (_, (states, next)))) := table_row(m, size, stack, notes, states, next, letters, row, n, from, row_at, last, last_row, width, looks, end, room, fits, here, states_fit, row_here, rows_fit, narrow, small);
+    end.good → Grown(row_of(row, n.toNat()), n.toNat(), apart, width.toNat(), letters.items, states.items, next.items, end, i, width.toNat(), Some(line))
+} {
+    let l :=
+        table_row::loop(m, size, stack, notes, states, next, letters, row, n, from, row_at, last, last_row, width, looks, end, room, fits, here, states_fit, row_here, rows_fit, narrow, small);
+    let Holds := λ(k: ℕ) (s: (stack: Buffer(u8, m), notes: Buffer(u8, m), states: Buffer(u8, size), next: Buffer(u16, 65536), end: TableEnd)) =>
+        s.end.good → Grown(row_of(row, n.toNat()), n.toNat(), apart, width.toNat(), letters.items, s.states.items, s.next.items, s.end, i, k, Some(line));
+    Loop::word_rule(
+        l,
+        Refl(),
+        Holds,
+        λ k s less before => {
+            have less: k.toNat() < width.toNat() := less;
+            have inside: (row_at + k).toNat() < 65536 := by omega;
+            have place_is: (row_at + k).toNat() = i * width.toNat() + k.toNat() := row_place(row_is, by omega);
+            have letter := at_nth(letters.items, k.toNat(), Buffer::within(256, letters, k.toNat(), by omega));
+            table_entry_is(s.stack, s.notes, s.states, s.next, row, n, from, row_at + k, last, last_row, width, _, looks, s.end, room, fits, here, states_fit, inside, small, short, narrow, rows_fit, apart_is, looks_is, less, letter, place_is, from_is, before)
+        },
+        (stack, (notes, (states, (next, end)))),
+        grown,
+    )
+}

@@ -44,6 +44,9 @@ fn one_if(yes: Bool) → u8 { if yes { 1 } else { 0 } }
 
 fn Here::of_byte(b: u8) → Here { Here { stays: has_bit(b, 1), ends: has_bit(b, 2) } }
 
+// Whether a pattern that says this has a match that ends here.
+fn has_match(says: u8) → Bool { says & 3 != 0 }
+
 // Only a letter of a word has the lowest bit.
 fn Side::of_code(b: u8) → Side { if b = 0 { Nothing } else if has_bit(b, 1) { Word } else { Other } }
 

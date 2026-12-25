@@ -31,7 +31,7 @@ The compiler can use any instruction that makes ordinary code fast, and a proof 
 ## Remaining
 - No locked forms, AVX-512, x87, FS or GS. [[x86-view-more-instructions]] has the list.
 - Lanes that don't fill whole registers are refused, and a lane whose place isn't known ([[lanes-that-are-refused]]). [The five steps](../docs/native/vectors-in-the-source.md#which-files-change) are done. After them come [the equations in the reader](../docs/native/vectors-in-the-source.md#recommendation), so that a plain loop gets vectors. The library has them (`lib/std/data/lanes/word.hthr`).
-- Patterns that run ([the design](../docs/library/text-search-design.md), [[grep-in-heather]] has the steps). Next: a line in which the two letters stand often, but which has no match, still costs time with the square of its length. Then the table alone for patterns whose letters are common, several words at once, Unicode for `\w`, and a pattern that is an argument of the program.
+- Patterns that run ([the design](../docs/library/text-search-design.md), [[grep-in-heather]] has the steps). A pattern that is an argument of the program: the table that the program makes is there with its theorem (`make_table_is` in `lib/std/text/regex/row_rows.hthr`). Next is the parser on bytes, then `hgrep PATTERN FILE`. After that the table alone for patterns whose letters are common, several words at once, and Unicode for `\w`.
 - A proof can't change how floating point rounds, or say which floating-point flags were raised.
 - If a proof compares two long vector values in the wrong form, the kernel computes them bit by bit and runs out of steps ([[k1-projection-against-a-slice]]). Stating the fact for any function avoids it.
 

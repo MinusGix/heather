@@ -1,0 +1,453 @@
+// The step of the search on bytes: `move_state` writes the state that a letter leads to.
+import std::word;
+import std::tactic::bv_decide;
+import std::tactic::ground;
+import std::data::list::buffer;
+import std::data::list::written;
+import std::data::list::loop;
+import std::data::bitvec::loop_rule;
+import self::pattern;
+import self::row;
+import self::row_words;
+import self::row_stack;
+import self::row_state;
+import self::row_table;
+import self::row_up;
+import self::row_down;
+
+// Outside the state at `to` nothing changed.
+fn Elsewhere(n, to: ℕ, before, after: List<u8>) → Sort { ∀ j: ℕ, j < to ∨ to + n < j → after.get(j) = before.get(j) }
+
+theorem write_empty_is(
+    size: ℕ, states: Buffer(u8, size), n, to: u64, code: u8, there: to.toNat() + n.toNat() < size, small: size < 2 ^ 64,
+): {
+    let after := write_empty(size, states, n, to, code, there, small);
+    (∀ j < n.toNat(), after.items.get(to.toNat() + j) = Some(0)) ∧ after.items.get(to.toNat() + n.toNat()) = Some(code) ∧ Elsewhere(n.toNat(), to.toNat(), states.items, after.items)
+} {
+    let Holds :=
+        λ(k: ℕ) (s: Buffer(u8, size)) => (∀ j < k, s.items.get(to.toNat() + j) = Some(0)) ∧ (∀ j: ℕ, j < to.toNat() ∨ to.toNat() + k <= j → s.items.get(j) = states.items.get(j));
+    let l := write_empty::loop(size, states, n, to, code, there);
+    have loop: Holds(n.toNat(), l.run((0, states))) := {
+        apply Loop::word_rule(l, Refl(), Holds);
+        ?keeps := λ k s low ⟨zeros, same⟩ => {
+            have low: k.toNat() < n.toNat() := low;
+            have place: (to + k).toNat() = to.toNat() + k.toNat() := by omega;
+            have inside: (to + k).toNat() < size := by omega;
+            ⟨
+                λ j below => if here: j = k.toNat() {
+                    rw(here, -place);
+                    Buffer::set_here(s, (to + k).toNat(), 0, inside)
+                } else {
+                    Buffer::set_there(s, (to + k).toNat(), 0, inside, to.toNat() + j, by omega).trans(zeros(j, by omega))
+                },
+                λ j out => Buffer::set_there(s, (to + k).toNat(), 0, inside, j, match out {
+                    Inl(h) => by omega,
+                    Inr(h) => by omega,
+                }).trans(same(j, match out {
+                    Inl(h) => Inl(h),
+                    Inr(h) => Inr(by omega),
+                })),
+            ⟩
+        };
+        ?start := ⟨λ j none => false_elim(by omega), λ _ _ => Refl()⟩;
+    };
+    let s := l.run((0, states));
+    have place: (to + n).toNat() = to.toNat() + n.toNat() := by omega;
+    have inside: (to + n).toNat() < size := by omega;
+    ⟨λ j low => Buffer::set_there(s, (to + n).toNat(), code, inside, to.toNat() + j, by omega).trans(loop.left(j, low)),
+        cong_fn(Buffer::set(size, s, (to + n).toNat(), code, inside).items.get(), place.symm).trans(Buffer::set_here(s, (to + n).toNat(), code, inside)),
+        λ j out => Buffer::set_there(s, (to + n).toNat(), code, inside, j, match out {
+            Inl(h) => by omega,
+            Inr(h) => by omega,
+        }).trans(loop.right(j, match out {
+            Inl(h) => Inl(h),
+            Inr(h) => Inr(by omega),
+        }))⟩
+}
+
+// The nodes of the pattern whose words are the first `n` of `row`.
+fn row_of(row: List<u32>, n: ℕ) → List<Node> { row.take(n).map(Node::of_word) }
+
+theorem len_row_of(row: List<u32>, n: ℕ, fits: n <= row.len()): row_of(row, n).len() = n {
+    len_map(_, Node::of_word).trans(len_take(row, n, fits))
+}
+
+theorem list_min_same(n: ℕ): list_min(n, n) = n {
+    match n {
+        0 => Refl(),
+        _ + 1 with (ih) => cong_fn(λ k => Succ(k), ih),
+    }
+}
+
+theorem nth_zip<A, B>(
+    xs: List<A>, ys: List<B>, i: ℕ, { a: A }, { b: B },
+    x: xs.get(i) = Some(a),
+    y: ys.get(i) = Some(b),
+): xs.zip(ys).get(i) = Some((a, b)) {
+    match xs generalizing (ys, i, x, y) {
+        [] => Option::none_ne_some(_, x, _),
+        [x', .._] with (ih) => match ys {
+            [] => Option::none_ne_some(_, y, _),
+            [y', ..rest] => match i {
+                0 => {
+                    have a: x' = a := Option::some_inj(_, _, x);
+                    have b: y' = b := Option::some_inj(_, _, y);
+                    rw(a, b);
+                    Refl()
+                },
+                j + 1 => ih(rest, j, x, y),
+            },
+        },
+    }
+}
+
+theorem nth_row_of(
+    row: List<u32>, n, i: ℕ,
+    fits: n <= row.len(),
+    low: i < n,
+    { w: u32 },
+    word: row.get(i) = Some(w),
+): row_of(row, n).get(i) = Some(Node::of_word(w)) {
+    have len := len_take(row, n, fits);
+    nth_map_some(_, Node::of_word, i, w, nth_take(row, n, i, by omega).trans(word))
+}
+
+// The bytes of a state are the marks that the walk up reads.
+theorem Kept::spelled(
+    { row: List<u32> }, { n: ℕ }, { bytes: List<u8> }, { from: ℕ }, { s: Row::State },
+    fits: n <= row.len(),
+    here: Kept(n, bytes, from, Some(Some(s))),
+): Spelled(row, bytes, from, n, row_of(row, n).zip(s.marks)) {
+    Spelled {
+        many: {
+            have marks: s.marks.len() = n := here.len;
+            rw(len_zip, len_row_of(row, n, fits), marks);
+            list_min_same(n)
+        },
+        each: λ i low => {
+            have marks: s.marks.len() = n := here.len;
+            let m := at(s.marks, i, by omega);
+            have mark: s.marks.get(i) = Some(m) := at_nth(s.marks, i, by omega);
+            have word := at_nth(row, i, by omega);
+            have byte: bytes.get(from + i) = Some(one_if(m)) :=
+                here.marks(i, low).trans(nth_map_some(s.marks, one_if, i, m, mark));
+            ⟨at(row, i, by omega), one_if(m), word, byte, nth_zip(_, _, i, nth_row_of(row, n, i, fits, low, word), mark).trans(cong_fn(λ b => Some((Node::of_word(at(row, i, by omega)), b)), one_bit(m).symm))⟩
+        },
+    }
+}
+
+// # The walk up over the state at `from`
+
+theorem said_bits(says: u8): has_match(says) = (Here::of_byte(says).ends || Here::of_byte(says).stays) {
+    (by bv_decide: has_match(says) = (has_bit(says, 2) || has_bit(says, 1)))
+}
+
+theorem walk_up_is(
+    { m, size: ℕ }, stack, notes: Buffer(u8, m), states: Buffer(u8, size), row: List<u32>, n, from: u64,
+    behind, ahead: u8, room: n.toNat() < m, fits: n.toNat() <= row.len(), marks: from.toNat() + n.toNat() <= size,
+    small: size < 2 ^ 64,
+    short: n.toNat() + 1 < 2 ^ 64,
+    { s: Row::State },
+    here: Kept(n.toNat(), states.items, from.toNat(), Some(Some(s))),
+    behind_is: behind = s.behind.code(),
+): {
+    let (says, (_, notes)) := walk_up(m, size, stack, notes, states, row, n, from, behind, ahead, room, fits, marks, small);
+    let said := Row::up(row_of(row, n.toNat()), s.marks, s.behind, Side::of_code(ahead));
+    has_match(says) = said.done ∧ Noted(row, notes.items, n.toNat(), said.noted)
+} {
+    have spelled := here.spelled(fits);
+    let ⟨top, u, climbed, whole⟩ := walk_up_climbs(stack, notes, states, row, n, from, behind, ahead, room, fits, marks, small, short, spelled);
+    have behind: Side::of_code(behind) = s.behind := by rw(behind_is, Side::code_is(s.behind));
+    let nodes := row_of(row, n.toNat()).zip(s.marks);
+    have is: u = nodes.foldl(Up::step(s.behind, Side::of_code(ahead)), Up::new) := {
+        have all: nodes.take(n.toNat()) = nodes :=
+            cong_fn(λ k => nodes.take(k), spelled.many.symm).trans(take_len(nodes));
+        rw(-behind, -all);
+        climbed.is
+    };
+    rw(Row::up, -is);
+    ⟨
+        {
+            rw(said_bits, whole);
+            Refl()
+        },
+        Noted {
+            many: climbed.many,
+            each: λ i low => {
+                let ⟨w, b, word, _, node⟩ := spelled.each(i, low);
+                let ⟨n, note, node', byte, noted⟩ := climbed.noted(i, low);
+                have same: (Node::of_word(w), has_bit(b, 1)) = n := Option::some_inj(_, _, node.symm.trans(node'));
+                rw(-same) in noted;
+                ⟨w, note, word, byte, noted⟩
+            },
+        },
+    ⟩
+}
+
+// # A step
+
+theorem side_not_found(s: Side): ¬(s.code() = found_code) {
+    match s {
+        Nothing => λ(is: (0: u8) = 3) => by bv_decide,
+        Word => λ(is: (1: u8) = 3) => by bv_decide,
+        Other => λ(is: (2: u8) = 3) => by bv_decide,
+    }
+}
+
+// A state without marks.
+theorem Kept::empty(
+    { n: ℕ }, { bytes: List<u8> }, { at: ℕ }, { code: u8 }, s: Option<Option<Row::State>>,
+    is: bytes_of(n, s) = (List::replicate(n, false), code),
+    zeros: ∀ j < n, bytes.get(at + j) = Some(0),
+    last: bytes.get(at + n) = Some(code),
+): Kept(n, bytes, at, s) {
+    Kept {
+        len: {
+            rw(is);
+            len_replicate(n, false)
+        },
+        marks: λ j low => {
+            rw(is);
+            zeros(j, low).trans(nth_map_some(_, one_if, j, false, nth_replicate(false, n, j, low)).symm)
+        },
+        code: {
+            rw(is);
+            last
+        },
+    }
+}
+
+theorem Kept::last(
+    { n: ℕ }, { size: ℕ }, { states: Buffer(u8, size) }, { from: ℕ }, { s: Option<Option<Row::State>> },
+    here: Kept(n, states.items, from, s),
+    { at: ℕ },
+    place: at = from + n,
+    inside: at < size,
+): Buffer::get(size, states, at, inside) = bytes_of(n, s).code {
+    have found: states.items.get(at) = Some(bytes_of(n, s).code) := cong_fn(states.items.get(), place).trans(here.code);
+    Option::some_inj(_, _, at_nth(states.items, at, Buffer::within(size, states, at, inside)).symm.trans(found))
+}
+
+// 255 for yes and 0 for no.
+fn all_if(yes: Bool) → u8 { if yes { 255 } else { 0 } }
+
+theorem by_all_ones(b: u8): 255 & b = b { by bv_decide }
+
+theorem by_no_ones(b: u8): 0 & b = 0 { by bv_decide }
+
+theorem behind_code(asks: Bool, { looks: u8 }, is: looks = all_if(asks), c: u8):
+    (if asks { Side::of(c.toNat()) } else { Side::Nothing }).code() = looks & side_code(c)
+{
+    rw(is, side_code_is(c));
+    match asks {
+        true => by_all_ones(_).symm,
+        false => by_no_ones(_).symm,
+    }
+}
+
+theorem len_down(noted: List<(node: Node, first: Here)>, c: ℕ): Row::down(noted, c).len() = noted.len() {
+    match noted {
+        [] => Refl(),
+        [(node, first), ..rest] with (ih) => match node {
+            _ => cong_fn(λ k => Succ(k), ih),
+        },
+    }
+}
+
+theorem next_state_is(
+    { m, size: ℕ }, stack: Buffer(u8, m), states: Buffer(u8, size), notes: Buffer(u8, m), row: List<u32>, n, to: u64,
+    c, looks, says: u8, room: n.toNat() < m, fits: n.toNat() <= row.len(), there: to.toNat() + n.toNat() < size,
+    small: size < 2 ^ 64,
+    short: n.toNat() + 1 < 2 ^ 64,
+    s: Row::State,
+    looks_is: looks = all_if(Row::looks(row_of(row, n.toNat()))),
+    said: {
+        let said := Row::up(row_of(row, n.toNat()), s.marks, s.behind, Side::of(c.toNat()));
+        has_match(says) = said.done ∧ Noted(row, notes.items, n.toNat(), said.noted)
+    },
+): {
+    let (_, after) := next_state(m, size, stack, states, notes, row, n, to, c, looks, says, room, fits, there, small);
+    Kept(n.toNat(), after.items, to.toNat(), Some(Row::in_line(row_of(row, n.toNat())).step(Some(s), c.toNat()))) ∧ Elsewhere(n.toNat(), to.toNat(), states.items, after.items)
+} {
+    let ⟨done, noted⟩ := said;
+    rw(next_state, Row::in_line, -done);
+    if matched: has_match(says) {
+        have ⟨zeros, code, same⟩ := write_empty_is(size, states, n, to, found_code, there, small);
+        ⟨Kept::empty(Some(None), Refl(), zeros, code), same⟩
+    } else {
+        have ⟨marks, same⟩ :=
+            walk_down_is(stack, states, notes, row, n, to, c, room, fits, by omega, small, short, noted);
+        let after := walk_down(m, size, stack, states, notes, row, n, to, c, room, fits, by omega, small).snd;
+        have place: (to + n).toNat() = to.toNat() + n.toNat() := by omega;
+        have inside: (to + n).toNat() < size := by omega;
+        ⟨
+            Kept {
+                len: len_down(_, c.toNat()).trans(noted.many),
+                marks: λ j low => Buffer::set_there(after, (to + n).toNat(), looks & side_code(c), inside, to.toNat() + j, by omega).trans(marks(j, low)),
+                code: {
+                    rw(-place);
+                    Buffer::set_here(after, (to + n).toNat(), looks & side_code(c), inside).trans(cong(Some, _, _, behind_code(_, looks_is, c).symm))
+                },
+            },
+            λ j out => Buffer::set_there(after, (to + n).toNat(), looks & side_code(c), inside, j, match out {
+                Inl(h) => by omega,
+                Inr(h) => by omega,
+            }).trans(same(j, match out {
+                Inl(h) => Inl(h),
+                Inr(h) => Inr(by omega),
+            })),
+        ⟩
+    }
+}
+
+// The walk up before the letter `c`.
+theorem walk_up_to(
+    { m, size: ℕ }, stack, notes: Buffer(u8, m), states: Buffer(u8, size), row: List<u32>, n, from: u64, behind, c: u8,
+    room: n.toNat() < m, fits: n.toNat() <= row.len(), marks: from.toNat() + n.toNat() <= size, small: size < 2 ^ 64,
+    short: n.toNat() + 1 < 2 ^ 64,
+    { s: Row::State },
+    here: Kept(n.toNat(), states.items, from.toNat(), Some(Some(s))),
+    behind_is: behind = s.behind.code(),
+): {
+    let (says, (_, notes)) := walk_up(m, size, stack, notes, states, row, n, from, behind, side_code(c), room, fits, marks, small);
+    let said := Row::up(row_of(row, n.toNat()), s.marks, s.behind, Side::of(c.toNat()));
+    has_match(says) = said.done ∧ Noted(row, notes.items, n.toNat(), said.noted)
+} {
+    have said :=
+        walk_up_is(stack, notes, states, row, n, from, behind, side_code(c), room, fits, marks, small, short, here, behind_is);
+    have side: Side::of_code(side_code(c)) = Side::of(c.toNat()) :=
+        cong_fn(Side::of_code, side_code_is(c)).trans(Side::code_is(_));
+    rw(side) in said;
+    said
+}
+
+theorem move_state_is(
+    { m, size: ℕ }, stack, notes: Buffer(u8, m), states: Buffer(u8, size), row: List<u32>, n, from, to: u64,
+    c, looks: u8, room: n.toNat() < m, fits: n.toNat() <= row.len(), here: from.toNat() + n.toNat() < size,
+    there: to.toNat() + n.toNat() < size, small: size < 2 ^ 64,
+    short: n.toNat() + 1 < 2 ^ 64,
+    { line: Option<Row::State> },
+    kept: Kept(n.toNat(), states.items, from.toNat(), Some(line)),
+    looks_is: looks = all_if(Row::looks(row_of(row, n.toNat()))),
+): {
+    let (_, (_, after)) := move_state(m, size, stack, notes, states, row, n, from, to, c, looks, room, fits, here, there, small);
+    Kept(n.toNat(), after.items, to.toNat(), Some(Row::in_line(row_of(row, n.toNat())).step(line, c.toNat()))) ∧ Elsewhere(n.toNat(), to.toNat(), states.items, after.items)
+} {
+    have place: (from + n).toNat() = from.toNat() + n.toNat() := by omega;
+    have last := kept.last(place, by omega);
+    match line {
+        None => {
+            have behind: states[from + n] = found_code := last;
+            rw(move_state, behind);
+            have ⟨zeros, code, same⟩ := write_empty_is(size, states, n, to, found_code, there, small);
+            ⟨Kept::empty(Some(None), Refl(), zeros, code), same⟩
+        },
+        Some(s) => {
+            have behind: states[from + n] = s.behind.code() := last;
+            rw(move_state);
+            if dead: states[from + n] = found_code {
+                false_elim(side_not_found(s.behind, behind.symm.trans(dead)))
+            } else {
+                have marks: from.toNat() + n.toNat() <= size := by omega;
+                let up :=
+                    walk_up(m, size, stack, notes, states, row, n, from, states[from + n], side_code(c), room, fits, marks, small);
+                have said :=
+                    walk_up_to(stack, notes, states, row, n, from, states[from + n], c, room, fits, marks, small, short, kept, behind);
+                next_state_is(up.snd.fst, states, up.snd.snd, row, n, to, c, looks, up.fst, room, fits, there, small, short, s, looks_is, said)
+            }
+        },
+    }
+}
+
+// # The end of a line
+
+theorem may_end_is(
+    { m, size: ℕ }, stack, notes: Buffer(u8, m), states: Buffer(u8, size), row: List<u32>, n, from: u64,
+    room: n.toNat() < m, fits: n.toNat() <= row.len(), here: from.toNat() + n.toNat() < size, small: size < 2 ^ 64,
+    short: n.toNat() + 1 < 2 ^ 64,
+    { line: Option<Row::State> },
+    kept: Kept(n.toNat(), states.items, from.toNat(), Some(line)),
+):
+    may_end(m, size, stack, notes, states, row, n, from, room, fits, here, small).fst = Row::in_line(row_of(row, n.toNat())).accept(line)
+{
+    have place: (from + n).toNat() = from.toNat() + n.toNat() := by omega;
+    have last := kept.last(place, by omega);
+    match line {
+        None => {
+            have behind: states[from + n] = found_code := last;
+            rw(may_end, behind);
+            Refl()
+        },
+        Some(s) => {
+            have behind: states[from + n] = s.behind.code() := last;
+            rw(may_end);
+            if dead: states[from + n] = found_code {
+                false_elim(side_not_found(s.behind, behind.symm.trans(dead)))
+            } else {
+                walk_up_is(stack, notes, states, row, n, from, states[from + n], 0, room, fits, by omega, small, short, kept, behind).left
+            }
+        },
+    }
+}
+
+// # Finding a state again
+
+theorem byte_at(
+    { size: ℕ }, bytes: Buffer(u8, size), a, i: u64,
+    place: (a + i).toNat() = a.toNat() + i.toNat() ∧ (a + i).toNat() < size,
+): bytes.items.get(a.toNat() + i.toNat()) = Some(Buffer::get(size, bytes, (a + i).toNat(), place.right)) {
+    cong_fn(bytes.items.get(), place.left.symm).trans(at_nth(bytes.items, (a + i).toNat(), Buffer::within(size, bytes, (a + i).toNat(), place.right)))
+}
+
+theorem equal_bytes(a, b: u8, same: a = b): a.eq_bit(b) = true {
+    if yes: a.eq_bit(b) { Refl() } else { false_elim(BitVec::ne_of_eq_bit(8, a, b, yes, same)) }
+}
+
+theorem same_state_is(
+    size: ℕ, states: Buffer(u8, size), n, a, b: u64, here: a.toNat() + n.toNat() < size,
+    there: b.toNat() + n.toNat() < size, small: size < 2 ^ 64, { s, t: Option<Option<Row::State>> },
+    at_a: Kept(n.toNat(), states.items, a.toNat(), s),
+    at_b: Kept(n.toNat(), states.items, b.toNat(), t),
+): if same_state(size, states, n, a, b, here, there, small) { s = t } else { ¬(s = t) } {
+    let Same := λ(i: ℕ) => ∀ j < i, states.items.get(a.toNat() + j) = states.items.get(b.toNat() + j);
+    let Post :=
+        λ(i: u64) => i.toNat() <= n.toNat() + 1 ∧ Same(i.toNat()) ∧ (i.toNat() <= n.toNat() → ¬(states.items.get(a.toNat() + i.toNat()) = states.items.get(b.toNat() + i.toNat())));
+    let l := same_state::loop(size, states, n, a, b, here, there, small);
+    have loop: Post(l.run(0)) := {
+        apply Loop::repeat_rule(l, Refl(), λ i => i.toNat() <= n.toNat() + 1 ∧ Same(i.toNat()), Post);
+        ?start := ⟨by omega, λ j none => false_elim(by omega)⟩;
+        ?keeps := λ i more ⟨low, same⟩ => {
+            have below: i.toNat() <= n.toNat() := le_of_leb(_, _, Condition::also_left(_, _, more));
+            have equal: states[a + i] = states[b + i] :=
+                BitVec::eq_of_eq_bit(8, _, _, Condition::also_right(_, _, more));
+            have here := byte_at(states, a, i, ⟨by omega, by omega⟩);
+            have there := byte_at(states, b, i, ⟨by omega, by omega⟩);
+            ⟨by omega, λ j less => if last: j = i.toNat() {
+                rw(last, here, there, equal);
+                Refl()
+            } else {
+                same(j, by omega)
+            }⟩
+        };
+        ?done := λ i stop ⟨low, same⟩ => ⟨low, same, λ below equal => {
+            have here := byte_at(states, a, i, ⟨by omega, by omega⟩);
+            have there := byte_at(states, b, i, ⟨by omega, by omega⟩);
+            have equal: states[a + i] = states[b + i] := Option::some_inj(_, _, here.symm.trans(equal.trans(there)));
+            stop(Condition::also_yes(_, _, leb_true(_, _, below), equal_bytes(_, _, equal)))
+        }⟩;
+    };
+    let ⟨low, same, other⟩ := loop;
+    have is: same_state(size, states, n, a, b, here, there, small) = leb(Succ(n.toNat()), l.run(0).toNat()) := Refl();
+    if all: same_state(size, states, n, a, b, here, there, small) {
+        have past: Succ(n.toNat()) <= l.run(0).toNat() := le_of_leb(_, _, is.symm.trans(all));
+        at_a.same(at_b, λ j low => same(j, by omega))
+    } else {
+        λ equal => {
+            have low: l.run(0).toNat() <= n.toNat() := {
+                if past: Succ(n.toNat()) <= l.run(0).toNat() { by ground(all, is, leb_true(_, _, past)) } else { by omega }
+            };
+            rw(equal) in at_a;
+            other(low, at_a.alike(at_b, _, low))
+        }
+    }
+}
