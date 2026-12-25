@@ -104,7 +104,9 @@ fn a_new_project_checks_runs_and_builds() {
     // Any folder of the project will do, and nothing is checked twice.
     let again = home.ok("hello/src", &["check", "--deny-axioms"]);
     assert!(again.starts_with("hello: checked 4 declarations in 1 file, and ") && again.contains(" 0 misses"), "{again}");
-    assert_eq!(home.ok("hello/src", &["run", "main::sum", "10,20,12"]), "42\n");
+    // The first run after a change of the checker also says that it checks the compiler first.
+    let sum = home.ok("hello/src", &["run", "main::sum", "10,20,12"]);
+    assert_eq!(sum.lines().next(), Some("42"), "{sum}");
 
     let good = home.read("hello/src/main.hthr");
     for (from, to, says) in [

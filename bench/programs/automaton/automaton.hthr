@@ -3,9 +3,9 @@
 import std::word;
 
 fn automaton(table: List<u8>, xs: List<u8>, n, states, accepts: u64, fits: n.toNat() <= xs.len(), full: states.toNat() * 256 <= table.len()) → u64 {
-    let mut state: u64 = 1;
-    let mut i: u64 = 0;
-    let mut longest: u64 = 0;
+    let mut state: u64 := 1;
+    let mut i: u64 := 0;
+    let mut longest: u64 := 0;
     while i < n && state != 0 && state < states {
         state := table[state * 256 + xs[i].resize(64)].resize(64);
         i := i + 1;

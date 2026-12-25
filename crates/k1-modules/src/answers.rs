@@ -82,7 +82,7 @@ impl Answer {
     pub fn read(dir: &Path, content: &Hash) -> Option<Self> {
         let data = read(&path(dir, content, "k1a"))?;
         if data.len() % 8 != 0 { return None }
-        let mut words = data.chunks_exact(8).map(|w| u64::from_le_bytes(w.try_into().unwrap()));
+        let mut words = data.as_chunks::<8>().0.iter().map(|w| u64::from_le_bytes(*w));
         let steps = words.next()?;
         let found = words.next()? == 1;
         Some(Self { words: found.then(|| words.collect()), steps })

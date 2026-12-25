@@ -1,0 +1,213 @@
+// Which letters a match can begin with: a set of them for its first place, one for its second place, and so on.
+// `[A-Z][0-9]+` begins with `A-Z` and `0-9`, and `(cat|dog)` with `cd`, `ao` and `gt`.
+import self::core;
+import self::pattern;
+import self::utf8;
+import self::within;
+import std::data::list::mem;
+import std::tactic::ground;
+
+// Some letters, as ranges. Both ends are in it.
+fn LetterSet → Type { List<Regex::Span()> }
+
+namespace LetterSet {
+    fn has(s: LetterSet, c: ℕ) → Bool { s.any(λ r => r.fst <= c && c <= r.snd) }
+
+    theorem has_either({ s, t: LetterSet }, { c: ℕ }): has(s ++ t, c) = (has(s, c) || has(t, c)) {
+        match s {
+            [] => Refl(),
+            [r, .._] with (ih) => by ground(ih, has),
+        }
+    }
+}
+
+// `whole` says that a match has no more letters than these.
+struct Beginning {
+    sets: List<LetterSet>,
+    whole: Bool
+}
+
+namespace Beginning {
+    fn then(a, b: Beginning) → Beginning { if a.whole { Beginning { sets: a.sets ++ b.sets, whole: b.whole } } else { a } }
+
+    fn both_sets(xs, ys: List<LetterSet>) → List<LetterSet> {
+        match xs {
+            [] => [],
+            [x, ..xs] => match ys {
+                [] => [],
+                [y, ..ys] => [x ++ y, ..both_sets(xs, ys)],
+            },
+        }
+    }
+
+    fn or(a, b: Beginning) → Beginning { Beginning { sets: both_sets(a.sets, b.sets), whole: a.whole && b.whole && a.sets.len() == b.sets.len() } }
+
+    // Nothing is known.
+    fn unknown → Beginning { Beginning { sets: [], whole: false } }
+}
+
+fn Regex::begins(r: Regex) → Beginning {
+    match r {
+        NoMatch => Beginning::unknown,
+        Eps => Beginning { sets: [], whole: true },
+        Range(lo, hi) => Beginning { sets: [[(lo, hi)]], whole: true },
+        Seq(a, b) => a.begins().then(b.begins()),
+        Alt(a, b) => a.begins().or(b.begins()),
+        Star(_) => Beginning::unknown,
+    }
+}
+
+fn Pattern::begins(p: Pattern) → Beginning {
+    match p {
+        Plain(r) => r.begins(),
+        At(_) => Beginning { sets: [], whole: true },
+        Seq(p, q) => p.begins().then(q.begins()),
+        Alt(p, q) => p.begins().or(q.begins()),
+        Star(_) => Beginning::unknown,
+    }
+}
+
+// # They are the right ones
+namespace Beginning {
+    // `w` begins with a letter of each set.
+    fn Starts(sets: List<LetterSet>) → List<ℕ> → Type {
+        match sets {
+            [] => λ _ => Unit,
+            [s, .._] with (others) => λ w => match w {
+                [] => Empty,
+                [c, ..more] => s.has(c) ∧ others(more),
+            },
+        }
+    }
+
+    // Something went from `w` ahead to `rest` ahead, and that is how it begins.
+    fn Fits(b: Beginning, w, rest: List<ℕ>) → Type { Starts(b.sets)(w) ∧ (b.whole → rest = w.drop(b.sets.len())) }
+
+    theorem fits_none({ w: List<ℕ> }): Fits(Beginning { sets: [], whole: true }, w, w) { ⟨(), λ _ => (drop_zero(w)).symm⟩ }
+
+    theorem fits_unknown({ w, rest: List<ℕ> }): Fits(unknown, w, rest) { ⟨(), λ no => by ground(no)⟩ }
+
+    theorem starts_append(xs, ys: List<LetterSet>): ∀ w: List<ℕ>, Starts(xs)(w) → Starts(ys)(w.drop(xs.len())) → Starts(xs ++ ys)(w) {
+        match xs {
+            [] => λ w _ h => {
+                rw(drop_zero(w)) in h;
+                h
+            },
+            [_, ..rest] with (ih) => λ w h more => match w {
+                [] => match h {},
+                [_, ..w] => ⟨h.left, ih(w, h.right, more)⟩,
+            },
+        }
+    }
+
+    theorem fits_then({ a, b: Beginning }, { w, m, rest: List<ℕ> }, f: Fits(a, w, m), g: Fits(b, m, rest)): Fits(a.then(b), w, rest) {
+        rw(Beginning::then);
+        if whole: a.whole {
+            have here: m = w.drop(a.sets.len()) := f.right(whole);
+            rw(here) in g;
+            ⟨starts_append(a.sets, b.sets, w, f.left, g.left), λ whole => {
+                rw(len_append(a.sets, b.sets), g.right(whole));
+                drop_drop(w, a.sets.len(), b.sets.len())
+            }⟩
+        } else { ⟨f.left, λ yes => by ground(yes, whole)⟩ }
+    }
+
+    theorem starts_left(xs: List<LetterSet>): ∀ ys: List<LetterSet>, ∀ w: List<ℕ>, Starts(xs)(w) → Starts(both_sets(xs, ys))(w) {
+        match xs {
+            [] => λ _ _ h => h,
+            [x, ..xs] with (ih) => λ ys w h => match ys {
+                [] => (),
+                [y, ..ys] => match w {
+                    [] => match h {},
+                    [_, ..w] => ⟨by rw(LetterSet::has_either, h.left), ih(ys, w, h.right)⟩,
+                },
+            },
+        }
+    }
+
+    theorem starts_right(xs: List<LetterSet>): ∀ ys: List<LetterSet>, ∀ w: List<ℕ>, Starts(ys)(w) → Starts(both_sets(xs, ys))(w) {
+        match xs {
+            [] => λ _ _ _ => (),
+            [x, ..xs] with (ih) => λ ys w h => match ys {
+                [] => (),
+                [y, ..ys] => match w {
+                    [] => match h {},
+                    [c, ..w] => ⟨by ground(LetterSet::has_either(c := c, s := x, t := y), h.left), ih(ys, w, h.right)⟩,
+                },
+            },
+        }
+    }
+
+    theorem both_sets_len(xs: List<LetterSet>): ∀ ys: List<LetterSet>, xs.len() = ys.len() → both_sets(xs, ys).len() = xs.len() {
+        match xs {
+            [] => λ _ _ => Refl(),
+            [_, ..xs] with (ih) => λ ys same => match ys {
+                [] => false_elim(by omega),
+                [_, ..ys] => cong_fn(λ n => Succ(n), ih(ys, by omega)),
+            },
+        }
+    }
+
+    theorem fits_left({ a, b: Beginning }, { w, rest: List<ℕ> }, f: Fits(a, w, rest)): Fits(a.or(b), w, rest) {
+        ⟨starts_left(a.sets, b.sets, w, f.left), λ whole => {
+            have ⟨both, same⟩ := Bool::and_true_iff(_, _).mp(whole);
+            have ⟨whole, _⟩ := Bool::and_true_iff(_, _).mp(both);
+            rw(both_sets_len(a.sets, b.sets, by ground(same)));
+            f.right(whole)
+        }⟩
+    }
+
+    theorem fits_right({ a, b: Beginning }, { w, rest: List<ℕ> }, f: Fits(b, w, rest)): Fits(a.or(b), w, rest) {
+        ⟨starts_right(a.sets, b.sets, w, f.left), λ whole => {
+            have ⟨both, same⟩ := Bool::and_true_iff(_, _).mp(whole);
+            have ⟨_, whole⟩ := Bool::and_true_iff(_, _).mp(both);
+            have same: a.sets.len() = b.sets.len() := by ground(same);
+            rw(both_sets_len(a.sets, b.sets, same), same);
+            f.right(whole)
+        }⟩
+    }
+}
+
+theorem Regex::begins_right(r: Regex): ∀ w, rest: List<ℕ>, r.Denotes(w) → Beginning::Fits(r.begins(), w ++ rest, rest) {
+    match r {
+        NoMatch => λ _ _ no => match no {},
+        Eps => λ w rest none => {
+            have none: w = [] := none;
+            rw(none);
+            Beginning::fits_none
+        },
+        Range(lo, hi) => λ w rest ⟨c, one, low, high⟩ => {
+            rw(one);
+            ⟨⟨by ground(low, high, LetterSet::has), ()⟩, λ _ => (drop_zero(rest)).symm⟩
+        },
+        Seq(a, b) with (f, g) => λ w rest ⟨u, v, whole, x, y⟩ => {
+            rw(whole, append_assoc(u, v, rest));
+            Beginning::fits_then(f(u, v ++ rest, x), g(v, rest, y))
+        },
+        Alt(a, b) with (f, g) => λ w rest h => match h {
+            Inl(h) => Beginning::fits_left(f(w, rest, h)),
+            Inr(h) => Beginning::fits_right(g(w, rest, h)),
+        },
+        Star(_) => λ _ _ _ => Beginning::fits_unknown,
+    }
+}
+
+// **A match of `p` begins with these letters.**
+theorem Pattern::begins_right(p: Pattern): ∀ a, b: Place, p.Goes(a, b) → Beginning::Fits(p.begins(), a.ahead, b.ahead) {
+    match p {
+        Plain(r) => λ a b ⟨w, over, is⟩ => {
+            rw(over.left);
+            r.begins_right(w, b.ahead, is)
+        },
+        At(_) => λ a b ⟨same, _⟩ => {
+            rw(same);
+            Beginning::fits_none
+        },
+        Seq(p, q) with (f, g) => λ a b ⟨m, x, y⟩ => Beginning::fits_then(f(a, m, x), g(m, b, y)),
+        Alt(p, q) with (f, g) => λ a b h => match h {
+            Inl(h) => Beginning::fits_left(f(a, b, h)),
+            Inr(h) => Beginning::fits_right(g(a, b, h)),
+        },
+        Star(_) => λ _ _ _ => Beginning::fits_unknown,
+    }
+}

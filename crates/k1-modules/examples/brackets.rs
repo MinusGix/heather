@@ -6,6 +6,8 @@
 //! that has to go, in bytes, what comes there, and the warning. `scripts/respell` makes these edits. It is
 //! deleted with the pass.
 //!
+//! ROOT is `lib` or a folder that imports from it. Run this where `lib` is.
+//!
 //! With `--receivers` in front, the edits write `x.f(y)` for `T::f(x, y)`, where both are the same function.
 //! What it finds is kept with the checked modules, so that takes a cache of its own.
 use heather_elab_v2_arena::{RECEIVERS, Warning, Wrong};
@@ -42,7 +44,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let [flag, cache, root, named @ ..] = &args[..] else { return Err("expected --cache DIR ROOT FILE...".into()) };
     if flag != "--cache" { return Err("expected --cache".into()) }
     let named = named.iter().map(|f| Path::new(f).canonicalize()).collect::<Result<Vec<PathBuf>, _>>()?;
-    let sources = files::discover_all(&named.iter().map(PathBuf::as_path).collect::<Vec<_>>(), &*Path::new(root).canonicalize()?)?;
+    let sources = files::discover_all(&named.iter().map(PathBuf::as_path).collect::<Vec<_>>(), files::Roots::new(Path::new(root), &Ok("lib".into()))?)?;
     let build = build_files(Path::new(cache), &sources)?;
     for file in sources.iter().filter(|s| named.contains(&s.path)) {
         for w in build.warnings.get(&file.name).into_iter().flatten() {

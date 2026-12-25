@@ -13,10 +13,10 @@ fn width(b, c, d, e: u8) → u64 {
 }
 
 fn utf8_valid(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → Bool {
-    let mut i = 0;
-    let mut good = true;
+    let mut i := 0;
+    let mut good := true;
     while i < n {
-        let w = width(xs[i], byte_at(xs, n, i + 1, fits), byte_at(xs, n, i + 2, fits), byte_at(xs, n, i + 3, fits));
+        let w := width(xs[i], byte_at(xs, n, i + 1, fits), byte_at(xs, n, i + 2, fits), byte_at(xs, n, i + 3, fits));
         if 0 < w && w <= n - i {
             i := i + w;
         } else {
@@ -28,4 +28,4 @@ fn utf8_valid(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → Bool {
 }
 
 // It is the library's `Utf8::valid`, which says yes for every text and for nothing else.
-theorem utf8_valid_iff(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()): utf8_valid(xs, n, fits) = true ↔ Utf8::IsText(xs.take(n.toNat())) { Utf8::valid_iff(xs, n, fits) }
+theorem utf8_valid_iff(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()): utf8_valid(xs, n, fits) ↔ Utf8::IsText(xs.take(n.toNat())) { Utf8::valid_iff(xs, n, fits) }

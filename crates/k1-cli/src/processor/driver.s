@@ -31,7 +31,7 @@ row:
     push rax
     mov ecx, 1024
     mov edx, 3
-.balign 64
+.balign 64, 0x90
 1:
     .rept 16
     add rax, rdx
@@ -67,7 +67,7 @@ done:
 
 # A ring through `rdi` lines of 64 bytes, a power of two. Each line says where the next one is. n -> a * n + c goes through all of
 # them once, since c is odd and a is 1 more than a multiple of 4, in an order that no processor foresees.
-.balign 64
+.balign 64, 0x90
 ring:
     lea rdx, [rdi - 1]
     xor ecx, ecx
@@ -85,10 +85,10 @@ ring:
     ret
 
 # `rdi` times 32 steps around it, from where the last walk stopped.
-.balign 64
+.balign 64, 0x90
 walk:
     mov rax, [rsi + 8]
-.balign 64
+.balign 64, 0x90
 1:
     .rept 32
     mov rax, [rsi + rax]
@@ -99,16 +99,16 @@ walk:
     ret
 
 # `rdi` times 8 jumps over one addition, by a bit of a number that is new each time. For `easy` the bit is always 0.
-.balign 64
+.balign 64, 0x90
 easy:
     xor r9d, r9d
     jmp 2f
-.balign 64
+.balign 64, 0x90
 hard:
     mov r9d, 1
 2:  rdtsc
     lea r8, [rax + rax + 1]
-.balign 64
+.balign 64, 0x90
 1:
     .rept 8
     mov rax, r8
@@ -130,7 +130,7 @@ hard:
     ret
 
 # What stands around each line of loops.txt. `9:` of the source is behind the line.
-.balign 64
+.balign 64, 0x90
 before:
     mov rbx, rdi
     mov r11, rsi

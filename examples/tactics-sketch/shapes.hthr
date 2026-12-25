@@ -17,31 +17,40 @@ inductive Field: Sort(2) {
 // The fields of one constructor, where X stands for the type itself.
 fn Fields(X: Type, fs: List<Field>) → Type {
     match fs {
-        Nil => Unit,
-        Cons(f, rest) => match f { itself => Pair<X, Fields(X, rest)>, other(A, _) => Pair<A, Fields(X, rest)> },
+        [] => Unit,
+        [f, ..rest] => match f {
+            itself => X × Fields(X, rest),
+            other(A, _) => A × Fields(X, rest)
+        },
     }
 }
 
 // One of the constructors, with its fields.
 fn Layer(X: Type, cases: List<List<Field>>) → Type {
-    match cases { Nil => Empty, Cons(c, rest) => Or<Fields(X, c), Layer(X, rest)> }
+    match cases {
+        [] => Empty,
+        [c, ..rest] => Fields(X, c) ∨ Layer(X, rest)
+    }
 }
 
 // Every part of the type itself is smaller than n.
-fn FieldsBelow(X: Type, size: X → Nat, n: Nat, fs: List<Field>) → Fields(X, fs) → Sort {
+fn FieldsBelow(X: Type, size: X → ℕ, n: ℕ, fs: List<Field>) → Fields(X, fs) → Sort {
     match fs {
-        Nil => λ _ => Unit,
-        Cons(f, rest) => match f {
+        [] => λ _ => Unit,
+        [f, ..rest] => match f {
             itself => λ p => size(p.fst) < n ∧ FieldsBelow(X, size, n, rest)(p.snd),
             other(A, _) => λ p => FieldsBelow(X, size, n, rest)(p.snd),
         },
     }
 }
 
-fn Below(X: Type, size: X → Nat, n: Nat, cases: List<List<Field>>) → Layer(X, cases) → Sort {
+fn Below(X: Type, size: X → ℕ, n: ℕ, cases: List<List<Field>>) → Layer(X, cases) → Sort {
     match cases {
-        Nil => λ _ => Unit,
-        Cons(c, rest) => λ x => match x { Inl(fs) => FieldsBelow(X, size, n, c)(fs), Inr(r) => Below(X, size, n, rest)(r) },
+        [] => λ _ => Unit,
+        [c, ..rest] => λ x => match x {
+            Inl(fs) => FieldsBelow(X, size, n, c)(fs),
+            Inr(r) => Below(X, size, n, rest)(r)
+        },
     }
 }
 
@@ -50,7 +59,7 @@ class Described(X: Type) {
     open: X → Layer(X, cases),
     close: Layer(X, cases) → X,
     closes: (x: X) → close(open(x)) = x,
-    size: X → Nat,
+    size: X → ℕ,
     smaller: (x: X) → Below(X, size, size(x), cases)(open(x)),
 }
 
@@ -58,44 +67,55 @@ class Described(X: Type) {
 
 fn both_same<A, B>({ a, b: A }, { c, d: B }, p: Decided(a, b), q: Decided(c, d)) → Decided((a, c), (b, d)) {
     match p {
-        Inr(no) => Inr(λ e => no(cong_fn(λ (z: Pair<A, B>) => z.fst, e))),
+        Inr(no) => Inr(λ e => no(cong_fn(λ(z: A × B) => z.fst, e))),
         Inl(e) => match q {
-            Inr(no) => Inr(λ e => no(cong_fn(λ (z: Pair<A, B>) => z.snd, e))),
-            Inl(f) => Inl(cong_args(λ (u: A, v: B) => (u, v), e, f)),
+            Inr(no) => Inr(λ e => no(cong_fn(λ(z: A × B) => z.snd, e))),
+            Inl(f) => Inl(cong_args(λ(u: A, v: B) => (u, v), e, f)),
         },
     }
 }
 
-fn same_fields(X: Type, size: X → Nat, n: Nat, same: (x, y: X) → size(x) < n → Decided(x, y), fs: List<Field>)
+fn same_fields(X: Type, size: X → ℕ, n: ℕ, same: (x, y: X) → size(x) < n → Decided(x, y), fs: List<Field>)
     → (a, b: Fields(X, fs)) → FieldsBelow(X, size, n, fs)(a) → Decided(a, b)
 {
     match fs {
-        Nil => λ a b _ => Inl(Refl()),
-        Cons(f, rest) with (next) => match f {
+        [] => λ a b _ => Inl(Refl()),
+        [f, ..rest] with (next) => match f {
             itself => λ a b small => both_same(same(a.fst, b.fst, small.left), next(a.snd, b.snd, small.right)),
             other(A, here) => λ a b small => both_same(here(a.fst, b.fst), next(a.snd, b.snd, small)),
         },
     }
 }
 
-fn is_left<P, Q>(x: Or<P, Q>) → Bool { match x { Inl(_) => true, Inr(_) => false } }
-
-theorem sides_differ<P, Q>(p: P, q: Q): ¬((Inl(p): Or<P, Q>) = Inr(q)) { λ e => impossible_tf(cong_fn(λ (x: Or<P, Q>) => is_left(x), e)) }
-
-theorem inl_injective<P, Q>({ a, b: P }, e: (Inl(a): Or<P, Q>) = Inl(b)): a = b {
-    cong_fn(λ (x: Or<P, Q>) => match x { Inl(p) => p, Inr(_) => a }, e)
+fn is_left<P, Q>(x: P ∨ Q) → Bool {
+    match x {
+        Inl(_) => true,
+        Inr(_) => false
+    }
 }
 
-theorem inr_injective<P, Q>({ a, b: Q }, e: (Inr(a): Or<P, Q>) = Inr(b)): a = b {
-    cong_fn(λ (x: Or<P, Q>) => match x { Inl(_) => a, Inr(q) => q }, e)
+theorem sides_differ<P, Q>(p: P, q: Q): ¬((Inl(p): P ∨ Q) = Inr(q)) { λ e => impossible_tf(cong_fn(λ(x: P ∨ Q) => is_left(x), e)) }
+
+theorem inl_injective<P, Q>({ a, b: P }, e: (Inl(a): P ∨ Q) = Inl(b)): a = b {
+    cong_fn(λ(x: P ∨ Q) => match x {
+        Inl(p) => p,
+        Inr(_) => a
+    }, e)
 }
 
-fn same_layer(X: Type, size: X → Nat, n: Nat, same: (x, y: X) → size(x) < n → Decided(x, y), cases: List<List<Field>>)
+theorem inr_injective<P, Q>({ a, b: Q }, e: (Inr(a): P ∨ Q) = Inr(b)): a = b {
+    cong_fn(λ(x: P ∨ Q) => match x {
+        Inl(_) => a,
+        Inr(q) => q
+    }, e)
+}
+
+fn same_layer(X: Type, size: X → ℕ, n: ℕ, same: (x, y: X) → size(x) < n → Decided(x, y), cases: List<List<Field>>)
     → (a, b: Layer(X, cases)) → Below(X, size, n, cases)(a) → Decided(a, b)
 {
     match cases {
-        Nil => λ a b _ => match a {},
-        Cons(c, rest) with (next) => λ a b => match (a, b) {
+        [] => λ a b _ => match a {},
+        [c, ..rest] with (next) => λ a b => match (a, b) {
             (Inl(x), Inl(y)) => λ small => match same_fields(X, size, n, same, c)(x, y, small) {
                 Inl(e) => Inl(cong_fn(Inl, e)),
                 Inr(no) => Inr(λ e => no(inl_injective(e))),
@@ -110,13 +130,17 @@ fn same_layer(X: Type, size: X → Nat, n: Nat, same: (x, y: X) → size(x) < n 
     }
 }
 
-fn same_up_to(X: Type, d: Described(X), n: Nat) → (x, y: X) → d.size(x) < n → Decided(x, y) {
+fn same_up_to(X: Type, d: Described(X), n: ℕ) → (x, y: X) → d.size(x) < n → Decided(x, y) {
     match n {
-        Zero => λ x y small => absurd_of(small, by omega),
-        Succ(m) with (next) => λ x y small => {
-            let below = λ (u, v: X) (l: d.size(u) < d.size(x)) => next(u, v, by omega);
+        0 => λ x y small => absurd_of(small, by omega),
+        m + 1 with (next) => λ x y small => {
+            let below := λ(u, v: X)(l: d.size(u) < d.size(x)) => next(u, v, by omega);
             match same_layer(X, d.size, d.size(x), below, d.cases)(d.open(x), d.open(y), d.smaller(x)) {
-                Inl(e) => Inl(calc { x = d.close(d.open(x)) := flip(d.closes(x)), = d.close(d.open(y)) := cong_fn(d.close, e), = y := d.closes(y), }),
+                Inl(e) => Inl(calc {
+                    x = d.close(d.open(x)) := flip(d.closes(x)),
+                    = d.close(d.open(y)) := cong_fn(d.close, e),
+                    = y := d.closes(y),
+                }),
                 Inr(no) => Inr(λ e => no(cong_fn(d.open, e))),
             }
         },
@@ -127,50 +151,115 @@ fn same_up_to(X: Type, d: Described(X), n: Nat) → (x, y: X) → d.size(x) < n 
 fn same<X>(x, y: X, inst d: Described(X)) → Decided(x, y) { same_up_to(X, d, Succ(d.size(x)))(x, y, by omega) }
 
 // Which constructor it is.
-fn number(X: Type, cases: List<List<Field>>) → Layer(X, cases) → Nat {
-    match cases { Nil => λ no => match no {}, Cons(_, _) with (next) => λ x => match x { Inl(_) => 0, Inr(r) => Succ(next(r)) } }
+fn number(X: Type, cases: List<List<Field>>) → Layer(X, cases) → ℕ {
+    match cases {
+        [] => λ no => match no {},
+        [_, .._] with (next) => λ x => match x {
+            Inl(_) => 0,
+            Inr(r) => Succ(next(r))
+        }
+    }
 }
 
-fn case_of<X>(x: X, inst d: Described(X)) → Nat { number(X, d.cases)(d.open(x)) }
+fn case_of<X>(x: X, inst d: Described(X)) → ℕ { number(X, d.cases)(d.open(x)) }
 
-theorem cases_differ<X>({ x, y: X }, inst d: Described(X), h: ¬(case_of(x) = case_of(y))): ¬(x = y) { λ e => h(cong_fn(λ (z: X) => case_of(z), e)) }
+theorem cases_differ<X>({ x, y: X }, inst d: Described(X), h: ¬(case_of(x) = case_of(y))): ¬(x = y) { λ e => h(cong_fn(λ(z: X) => case_of(z), e)) }
 
 // ## Two types. The descriptions are what the elaborator would write.
 
-inductive Color { red, green, blue }
+inductive Color {
+    red,
+    green,
+    blue
+}
 
 instance Described(Color) {
     cases := [[], [], []],
-    open := λ x => match x { red => Inl(()), green => Inr(Inl(())), blue => Inr(Inr(Inl(()))) },
-    close := λ x => match x { Inl(_) => red, Inr(Inl(_)) => green, Inr(Inr(Inl(_))) => blue, Inr(Inr(Inr(no))) => match no {} },
-    closes := λ x => match x { red => Refl(), green => Refl(), blue => Refl() },
+    open := λ x => match x {
+        red => Inl(()),
+        green => Inr(Inl(())),
+        blue => Inr(Inr(Inl(())))
+    },
+    close := λ x => match x {
+        Inl(_) => red,
+        Inr(Inl(_)) => green,
+        Inr(Inr(Inl(_))) => blue,
+        Inr(Inr(Inr(no))) => match no {}
+    },
+    closes := λ x => match x {
+        red => Refl(),
+        green => Refl(),
+        blue => Refl()
+    },
     size := λ _ => 0,
-    smaller := λ x => match x { red => (), green => (), blue => () },
+    smaller := λ x => match x {
+        red => (),
+        green => (),
+        blue => ()
+    },
 }
 
-inductive Tree { leaf, node(left: Tree, value: Nat, right: Tree) }
+inductive Tree {
+    leaf,
+    node(left: Tree, value: ℕ, right: Tree)
+}
 
-fn weight(t: Tree) → Nat { match t { leaf => 0, node(l, _, r) => weight(l) + weight(r) + 1 } }
+fn weight(t: Tree) → ℕ {
+    match t {
+        leaf => 0,
+        node(l, _, r) => weight(l) + weight(r) + 1
+    }
+}
 
 instance Described(Tree) {
-    cases := [[], [itself, other(Nat, eq_dec), itself]],
-    open := λ t => match t { leaf => Inl(()), node(l, v, r) => Inr(Inl((l, (v, (r, ()))))) },
-    close := λ x => match x { Inl(_) => leaf, Inr(Inl(f)) => node(f.fst, f.snd.fst, f.snd.snd.fst), Inr(Inr(no)) => match no {} },
-    closes := λ t => match t { leaf => Refl(), node(_, _, _) => Refl() },
+    cases := [[], [itself, other(ℕ, eq_dec), itself]],
+    open := λ t => match t {
+        leaf => Inl(()),
+        node(l, v, r) => Inr(Inl((l, (v, (r, ())))))
+    },
+    close := λ x => match x {
+        Inl(_) => leaf,
+        Inr(Inl(f)) => node(f.fst, f.snd.fst, f.snd.snd.fst),
+        Inr(Inr(no)) => match no {}
+    },
+    closes := λ t => match t {
+        leaf => Refl(),
+        node(_, _, _) => Refl()
+    },
     size := weight,
-    smaller := λ t => match t { leaf => (), node(l, _, r) => ⟨by omega, ⟨by omega, ()⟩⟩ },
+    smaller := λ t => match t {
+        leaf => (),
+        node(l, _, r) => ⟨by omega, ⟨by omega, ()⟩⟩
+    },
 }
 
-fn yes<P>(d: Or<P, ¬P>) → Bool { match d { Inl(_) => true, Inr(_) => false } }
+fn yes<P>(d: P ∨ ¬P) → Bool {
+    match d {
+        Inl(_) => true,
+        Inr(_) => false
+    }
+}
 
-theorem proved<P>(d: Or<P, ¬P>): yes(d) = true → P { match d { Inl(p) => λ _ => p, Inr(_) => λ no => impossible_ft(no) } }
-theorem refuted<P>(d: Or<P, ¬P>): yes(d) = false → ¬P { match d { Inl(_) => λ no => impossible_tf(no), Inr(n) => λ _ => n } }
+theorem proved<P>(d: P ∨ ¬P): yes(d) → P {
+    match d {
+        Inl(p) => λ _ => p,
+        Inr(_) => λ no => impossible_ft(no)
+    }
+}
+
+theorem refuted<P>(d: P ∨ ¬P): yes(d) = false → ¬P {
+    match d {
+        Inl(_) => λ no => impossible_tf(no),
+        Inr(n) => λ _ => n
+    }
+}
 
 theorem red_is_not_blue: ¬(red = blue) { refuted(same(red, blue), Refl()) }
 
 fn three → Tree { node(node(leaf, 1, leaf), 2, node(leaf, 3, leaf)) }
+
 fn other_three → Tree { node(node(leaf, 1, leaf), 2, node(leaf, 4, leaf)) }
 
 theorem trees_differ: ¬(three = other_three) { refuted(same(three, other_three), Refl()) }
 
-theorem no_node_is_a_leaf(l, r: Tree, v: Nat): ¬(node(l, v, r) = leaf) { cases_differ(by omega) }
+theorem no_node_is_a_leaf(l, r: Tree, v: ℕ): ¬(node(l, v, r) = leaf) { cases_differ(by omega) }

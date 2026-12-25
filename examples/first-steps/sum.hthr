@@ -2,7 +2,7 @@ import std::word;
 
 // A list of u64 is passed to compiled code as a pointer and a length.
 fn sum(xs: List<u64>) → u64 {
-    let mut so_far = 0;
+    let mut so_far := 0;
     for x in xs {
         so_far := so_far + x;
     }

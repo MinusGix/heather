@@ -505,7 +505,7 @@ pub(crate) fn commas(ast: &Ast<'_>, layout: &[Layout]) -> (HashSet<usize>, HashS
     }
     // Lists in brackets: those with a comma between two items.
     for expr in &ast.exprs {
-        if let Some((_, close, items)) = items(ast, &places, expr) && items.len() > 1 { list(tokens, layout, close, &mut missing, &mut extra); }
+        if let Some((_, close, items)) = items(ast, &places, expr) && items.len() > 1 && !ends_with_rest(tokens, close) { list(tokens, layout, close, &mut missing, &mut extra); }
     }
     for decl in &ast.decls {
         let (Item::Fn(h, ..) | Item::Theorem(h, ..)) = &decl.kind.item else { continue };
@@ -518,7 +518,31 @@ pub(crate) fn commas(ast: &Ast<'_>, layout: &[Layout]) -> (HashSet<usize>, HashS
     (missing, extra)
 }
 
+/// Whether the last item is `..rest`. Nothing comes after it, so it has no comma either.
+fn ends_with_rest(tokens: &[Token], close: usize) -> bool {
+    let mut depth = 0;
+    for i in (0..close).rev() {
+        match tokens[i].kind {
+            RParen | RBracket | RBrace | RAngle => depth += 1,
+            LParen | LBracket | LBrace | LAngle if depth == 0 => return false,
+            LParen | LBracket | LBrace | LAngle => depth -= 1,
+            Comma if depth == 0 => return tokens[i + 1..close].iter().take_while(|t| t.kind == Dot).count() == 2,
+            _ => {}
+        }
+    }
+    false
+}
+
 fn list(tokens: &[Token], layout: &[Layout], close: usize, missing: &mut HashSet<usize>, extra: &mut HashSet<usize>) {
+    // Nothing can come after `..rest`, also no comma.
+    let mut depth = 0;
+    let before = (0..close).rev().find(|&i| match tokens[i].kind {
+        RParen | RBracket | RBrace | RAngle => { depth += 1; false }
+        LParen | LBracket | LBrace | LAngle if depth > 0 => { depth -= 1; false }
+        LParen | LBracket | LBrace | LAngle => true,
+        kind => kind == Comma && depth == 0,
+    });
+    if before.is_some_and(|i| tokens[i+1].kind == Dot && tokens[i+2].kind == Dot) { return }
     match (tokens[close-1].kind == Comma, layout[close].lines > 0) {
         (false, true) => { missing.insert(close - 1); }
         (true, false) => { extra.insert(close - 1); }

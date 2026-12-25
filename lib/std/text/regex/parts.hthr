@@ -1,7 +1,7 @@
-// The word that a search looks for, read off the pattern: `theorem` in `\btheorems?\b`, and `.` in `[0-9]+\.[0-9]+`.
+// A pattern as a row of pieces, and cut in two between any of them.
 //
-//     p.around().word
-import self::around;
+//     (Pattern::of("\\bcat\\b")).cut_at(2)       // `\bc` and `at\b`
+import self::cut;
 import self::pattern;
 import self::utf8;
 import self::within;
@@ -116,116 +116,16 @@ namespace Pattern {
     }
 }
 
-// # The longest word
+// # Two halves
 namespace Pattern {
-    fn one(c: u8) → Pattern { Plain(Regex::one(c.toNat())) }
-
-    fn letter(p: Pattern) → Option<u8> {
-        match p {
-            Plain(r) => match r {
-                Range(lo, _) => if p = one(BitVec::ofNat(lo)) { Some(BitVec::ofNat(lo)) } else { None },
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    theorem letter_is({ p: Pattern }, { c: u8 }, is: p.letter() = Some(c)): p = one(c) { by ground(is, letter) }
-
-    // The letters that these begin with, and what comes after them.
-    fn word_ahead(ps: List<Pattern>) → (word: Text, after: List<Pattern>) {
-        match ps {
-            [] => ([], []),
-            [p, ..rest] => match p.letter() {
-                None => ([], ps),
-                Some(c) => {
-                    let ahead := word_ahead(rest);
-                    ([c, ..ahead.word], ahead.after)
-                },
-            },
-        }
-    }
-
-    theorem word_ahead_is(ps: List<Pattern>): (word_ahead(ps)).word.map(one) ++ (word_ahead(ps)).after = ps {
-        match ps {
-            [] => Refl(),
-            [p, ..rest] with (ih) => {
-                rw(word_ahead);
-                match is: p.letter() {
-                    None => Refl(),
-                    Some(c) => {
-                        have here: p = one(c) := letter_is(is);
-                        cong_args(λ(p: Pattern, ps: List<Pattern>) => [p, ..ps], here.symm, ih)
-                    },
-                }
-            },
-        }
-    }
-
-    // The longest word that stands in a row in them, or the first of several.
-    fn longest(ps: List<Pattern>) → (before: List<Pattern>, word: Text, after: List<Pattern>) {
-        match ps {
-            [] => ([], [], []),
-            [p, ..rest] => {
-                let here := word_ahead(ps);
-                let later := longest(rest);
-                if later.word.len() <= here.word.len() { ([], here.word, here.after) } else { ([p, ..later.before], later.word, later.after) }
-            },
-        }
-    }
-
-    theorem longest_is(ps: List<Pattern>): (longest(ps)).before ++ (longest(ps)).word.map(one) ++ (longest(ps)).after = ps {
-        match ps {
-            [] => Refl(),
-            [p, ..rest] with (ih) => {
-                rw(longest);
-                if _ { word_ahead_is([p, ..rest]) } else { cong_fn(λ ps => [p, ..ps], ih) }
-            },
-        }
-    }
-
-    // `p` as something before its longest word, the word, and something after it.
-    fn around(p: Pattern) → Around {
-        let at := longest(p.pieces());
-        Around { before: row(at.before), word: at.word, after: row(at.after) }
-    }
-
-    theorem word_goes(word: Text): ∀ a, b: Place, (row(word.map(one))).Goes(a, b) ↔ a.Over(Regex::byte_codes(word), b) {
-        match word {
-            [] => λ a b => eps_goes.trans(⟨λ same => {
-                rw(same);
-                ⟨Refl(), Refl()⟩
-            }, λ over => (over_none(over)).symm⟩),
-            [c, ..rest] with (ih) => λ a b => row_goes.trans(⟨λ ⟨m, ⟨w, x, d, letter, low, high⟩, later⟩ => {
-                have same: d = c.toNat() := by omega;
-                rw(letter, same) in x;
-                over_both(x, (ih(m, b)).mp(later))
-            }, λ over => {
-                let ⟨m, x, y⟩ := over_parts([c.toNat()], Regex::byte_codes(rest), over);
-                ⟨m, ⟨[c.toNat()], x, c.toNat(), Refl(), le_refl(_), le_refl(_)⟩, (ih(m, b)).mpr(y)⟩
-            }⟩),
-        }
-    }
-
-    theorem literal_goes(w: List<ℕ>, a, b: Place): (Plain(Regex::literal(w))).Goes(a, b) ↔ a.Over(w, b) {
-        ⟨λ ⟨v, over, is⟩ => {
-            rw(((Regex::literal_iff(w))(v)).mp(is)) in over;
-            over
-        }, λ over => ⟨w, over, ((Regex::literal_iff(w))(w)).mpr(Refl())⟩⟩
-    }
+    // It's cut before the piece `k`.
+    fn cut_at(p: Pattern, k: ℕ) → Cut { Cut { before: row(p.pieces().take(k)), after: row(p.pieces().drop(k)) } }
 
     // **It goes where the pattern goes.**
-    theorem around_goes(p: Pattern, a, b: Place): p.around().pattern().Goes(a, b) ↔ p.Goes(a, b) {
-        let at := longest(p.pieces());
-        have whole: (row(at.before ++ at.word.map(one) ++ at.after)).Goes(a, b) ↔ p.Goes(a, b) := {
-            rw(longest_is(p.pieces()));
-            p.pieces_go(a, b)
-        };
-        Iff::trans(⟨λ ⟨m, x, k, y, z⟩ => (rows_go(a, b)).mpr(⟨m, x, (rows_go(m, b)).mpr(⟨k, (word_goes(at.word))(m, k).mpr((literal_goes(_, m, k)).mp(y)), z⟩)⟩), λ h => {
-            let ⟨m, x, h⟩ := (rows_go(a, b)).mp(h);
-            let ⟨k, y, z⟩ := (rows_go(m, b)).mp(h);
-            ⟨m, x, k, (literal_goes(_, m, k)).mpr((word_goes(at.word))(m, k).mp(y)), z⟩
-        }⟩, whole)
+    theorem cut_goes(p: Pattern, k: ℕ, a, b: Place): (p.cut_at(k)).pattern().Goes(a, b) ↔ p.Goes(a, b) {
+        have whole := rows_go(a, b, ps := p.pieces().take(k), qs := p.pieces().drop(k));
+        rw(take_append_drop(p.pieces(), k)) in whole;
+        whole.symm.trans(p.pieces_go(a, b))
     }
 
     // So it finds the same lines.
@@ -241,5 +141,5 @@ namespace Pattern {
         })
     }
 
-    theorem around_grep(p: Pattern, text: Text): p.around().pattern().grep(text) = p.grep(text) { same_grep(p.around_goes, text) }
+    theorem cut_grep(p: Pattern, k: ℕ, text: Text): (p.cut_at(k)).pattern().grep(text) = p.grep(text) { same_grep(p.cut_goes(k), text) }
 }
