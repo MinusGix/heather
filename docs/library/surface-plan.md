@@ -143,7 +143,7 @@ started) or **discuss**.
 |---|---|---|
 | One spelling: `λ`, `∧`, `∃`, `:=`, `=`, `{ proof }` | planned in detail, see [the spelling pass](spelling-pass.md). Done in `std/algebra` and `std/analysis` | [[one-spelling-pass]] |
 | Keep the author's line breaks and blank lines, and place `{` | done | [[formatter-keeps-line-breaks]] |
-| Trailing commas when there is one item per line | open | [[formatter-keeps-line-breaks]] |
+| Trailing commas when there is one item per line | done | [[formatter-keeps-line-breaks]] |
 | A page for browsing the library and marking what is wrong: `scripts/library serve` | done | [[library-browser]] |
 | Examples and code in docs checked by the formatter | open | [[one-spelling-pass]] |
 | Comments that say what a file is for | discuss | [[stdlib-doc-comment-audit]] |
@@ -310,7 +310,7 @@ Three that were meant to be good, [rsa](../../lib/std/number/rsa.hthr), [clock](
 | What is `Operator::Order`? Is there a proper hierarchy? | The class behind `<` and `<=`, without laws. There was no hierarchy, see 414 below | building, [[one-order-hierarchy]] |
 | `Monotone(f)` should have a name | In [order.hthr](../../lib/std/algebra/order.hthr#L28), and used in `std/graph`. `Injective(f)` exists, and is written out in full at 7 places in 5 files | done for `Monotone` |
 | `have absurd: Empty`, and then a `match` without arms | `False` is a name for it. `false_elim(by omega)` is one step, and later `by omega` alone | `solve.hthr` done, [[omega-closes-any-goal]] |
-| An `if` with one branch closed and one open | All open, or none. 158 places in 101 files | next, [[formatter-keeps-line-breaks]] |
+| An `if` with one branch closed and one open | All open, or none | done, [the layout](layout-design.md) |
 | `seg_` in front of every name | `SegTree::len` and `t.len()`. `scripts/prefixes` finds 115 such files with 2,301 names | open, [[names-into-namespaces]] |
 | `op` needs a symbol, and shouldn't be passed everywhere | [A trial](seg-tree-after.hthr): `op` is part of the type, and is written `⋄` | the symbol is built, [[symbol-on-a-parameter]]. The tree is still to be rewritten |
 | `SegMonoid` should be a monoid | `Monoid<A>(op)` in [algebra.hthr](../../lib/std/algebra/algebra.hthr), with instances for `+`, `*`, `min` and more | in the trial |
@@ -353,8 +353,8 @@ Other things that exist twice are listed in [[classes-made-twice]].
 | "Having to explicitly reproduce errors is kinda eh", and "can we define cat_joins in terms of cat_tells then?" | One full theorem, `cat_tells`, and small ones that follow from it and say only what somebody asks about. No syntax for it | [[theorems-say-what-changes]] |
 | `let was := (out: out.text, errors: errors.text)` is "beautiful" | Tuples whose parts have names | done, [[tuples-with-names]] |
 | What if one forgets to close a file? | It is an error (agreed), and `defer disk.close(file);` runs at every way out | [[defer-and-results-that-nobody-looks-at]] |
-| Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |
-| `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |
+| Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | done, [the layout](layout-design.md) |
+| `fn main` and `start` on one line | A long signature has a line for each parameter, and the body lines of its own | done, [the layout](layout-design.md) |
 | `disk.found(names)` | A function beside a class follows a dot, as its fields do | [[function-beside-a-class-after-a-dot]] |
 | Proofs should be more programmatic, to be read naturally | They go along the program, loop by loop, in the names of the source. `follow` is a tactic that opens the program in the goal, and ordinary theorems carry facts through its loops: no second language | a design with several ways, [[proofs-that-follow-the-program]] |
 

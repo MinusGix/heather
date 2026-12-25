@@ -26,6 +26,8 @@ import std::data::bitvec::ring;
 import std::data::bitvec::loop;
 import std::data::lanes::core::{ Lanes, Lanes::load };
 import std::data::lanes::write::{ Lanes::put };
+import std::data::list::facts;
+import std::data::list::facts;
 import std::data::list::list;
 import std::data::list::loop;
 import std::data::list::words;
@@ -281,6 +283,20 @@ namespace Native {
         theorem none_past<A>(xs: List<A>, n: ℕ, h: xs.len() <= n): xs.drop(n) = [] { drop_all(xs, n, λ low => by omega) }
 
         theorem all_before<A>(xs: List<A>, n: ℕ, h: xs.len() <= n): xs.take(n) = xs { append_nil(xs.take(n)).symm.trans(mapped(λ(ys: List<A>) => xs.take(n) ++ ys, none_past(xs, n, h).symm)).trans(take_append_drop(xs, n)) }
+
+        // ## A match on a list
+        // A list that is matched on is asked for its length: `[x, ..rest]` has 1 item or more, `x` is `xs[0]`, and `rest` is
+        // the places from 1 on. The next match, on `rest`, asks whether there are 2 or more. So all that a list needs is a
+        // length and places, and nothing is taken apart. Here `f` is the match, with all that is done to its result. The
+        // reader says itself where this applies, since a match has no name to register. `rest` can also be used as a list. For a buffer
+        // this is an operation, and for the arguments of a program see `counted_after` and `each_after` in arguments.hthr.
+        fn on_list<A, C>(f: List<A> → C, xs: List<A>) → C { f(xs) }
+
+        theorem match_from<A, C>(f: List<A> → C, xs: List<A>, k: ℕ): on_list(f, xs.drop(k)) = by_test(leb(Succ(k), xs.len()), λ h => f([std::data::list::words::at(xs, k, le_of_leb(Succ(k), xs.len(), h)), ..xs.drop(Succ(k))]), λ _ => f([])) {
+            by_test_is(_, _, _, _, λ h => mapped(f, drop_here(xs, k, le_of_leb(Succ(k), xs.len(), h))), λ h => mapped(f, drop_all(xs, k, not_le_of_leb(Succ(k), xs.len(), h))))
+        }
+
+        theorem match_first<A, C>(f: List<A> → C, xs: List<A>): on_list(f, xs) = by_test(leb(1, xs.len()), λ h => f([std::data::list::words::at(xs, 0, le_of_leb(1, xs.len(), h)), ..xs.drop(1)]), λ _ => f([])) { mapped(f, drop_zero(xs).symm).trans(match_from(f, xs, 0)) }
 
         // ## Places that are sums
         // `i + 1` is the number in the word `i + 1` only if that doesn't wrap. A place in a

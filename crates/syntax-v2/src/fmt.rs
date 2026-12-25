@@ -992,15 +992,10 @@ fn logical_sugar(source: &str, ast: &Ast<'_>) -> Option<String> {
 }
 
 /// Format a complete file, retaining comments and optional delimiters.
-pub fn format_source(source: &str) -> Result<String, Error> { format(source, &Rules::NOW, None) }
+pub fn format_source(source: &str) -> Result<String, Error> { format_by(source, &Rules::ALL) }
 
-/// The same by some of the rules that `heather fmt` doesn't follow yet.
-pub fn format_by(source: &str, rules: &Rules) -> Result<String, Error> { format(source, rules, None) }
-
-/// An experiment: also break lines that are wider than `width`.
-pub fn format_width(source: &str, width: Option<usize>, pack: bool) -> Result<String, Error> { format(source, &Rules::NOW, width.map(|w| (w, pack))) }
-
-fn format(source: &str, rules: &Rules, width: Option<(usize, bool)>) -> Result<String, Error> {
+/// The same by some of the rules.
+pub fn format_by(source: &str, rules: &Rules) -> Result<String, Error> {
     let ast = parse_file(source);
     if let Some(error) = ast.errors.first() {
         return Err(error.clone());
@@ -1047,7 +1042,7 @@ fn format(source: &str, rules: &Rules, width: Option<(usize, bool)>) -> Result<S
         if rules.joins { next::join_heads(&ast, source, &mut layout); }
         // How long the line of a head is depends on what is open in it.
         spread(source, tokens, &mut layout, rules);
-        while next::open_more(&ast, rules, &mut layout) { spread(source, tokens, &mut layout, rules); }
+        while next::open_more(&ast, source, rules, &mut layout) { spread(source, tokens, &mut layout, rules); }
         if rules.chains { next::break_chains(&ast, &mut layout); }
         if rules.bodies || rules.heads.is_some() || rules.claims.is_some() || rules.width.is_some() {
             let flat = flat(&layout);
@@ -1056,7 +1051,7 @@ fn format(source: &str, rules: &Rules, width: Option<(usize, bool)>) -> Result<S
         // What one rule opens can make a line too long for another.
         loop {
             spread(source, tokens, &mut layout, rules);
-            if next::open_more(&ast, rules, &mut layout) { continue }
+            if next::open_more(&ast, source, rules, &mut layout) { continue }
             let Some(limit) = rules.tails else { break };
             at = indentation(tokens, &layout, rules);
             let flat = flat(&layout);
@@ -1064,20 +1059,13 @@ fn format(source: &str, rules: &Rules, width: Option<(usize, bool)>) -> Result<S
         }
         at = indentation(tokens, &layout, rules);
     }
-    let (missing, extra) = if rules.commas { next::commas(&ast, &layout) } else { Default::default() };
-    if let Some((width, pack)) = width {
-        for (i, style) in layout.iter_mut().enumerate() {
-            if !gap(i).trim().is_empty() { style.lines = style.lines.max(1); }
-        }
-        let flat = flat(&layout);
-        crate::wrap::Wrap::new(&ast, tokens, &mut layout, &mut at, flat, width, pack).run();
-    }
     // A value in `f"…{x}…"` stays on its line.
     let mut values = 0;
     for (token, style) in tokens.iter().zip(&mut layout) {
         if values > 0 { style.lines = 0; }
         match token.kind { Kind::FormatStart => values += 1, Kind::FormatEnd => values -= 1, _ => {} }
     }
+    let (missing, extra) = if rules.commas { next::commas(&ast, &layout) } else { Default::default() };
     let mut out = String::with_capacity(source.len());
     for (i, (&token, style)) in tokens.iter().zip(layout).enumerate() {
         // A closing bracket's comments stand inside it.
@@ -1134,8 +1122,9 @@ pub(crate) struct Layout {
     space: Option<bool>,
     pub(crate) indent: bool,
     pub(crate) dedent: bool,
-    /// A line that goes on with what the line above it began.
-    pub(crate) goes_on: bool,
+    /// How much further in a line stands than the brackets around it say. A line that goes on
+    /// with what the one above it began has one step.
+    pub(crate) steps: usize,
 }
 
 pub(crate) fn opens(kind: Kind) -> bool { matches!(kind, Kind::LParen | Kind::LBracket | Kind::LBrace | Kind::LAngle) }
@@ -1144,17 +1133,16 @@ pub(crate) fn closes(kind: Kind) -> bool { matches!(kind, Kind::RParen | Kind::R
 /// How far each token would be indented if it started a line.
 fn indentation(tokens: &[Token], layout: &[Layout], rules: &Rules) -> Vec<usize> {
     let counts = |kind| rules.mends || !matches!(kind, Kind::LAngle | Kind::RAngle);
-    // For each open bracket, the indentation of what is in it, and whether the
-    // current line goes on with the one above.
-    let mut open = vec![(0, false)];
+    // For each open bracket, the indentation of what is in it, and the steps of the current line.
+    let mut open = vec![(0, 0)];
     let mut at = Vec::with_capacity(tokens.len());
     for (token, style) in tokens.iter().zip(layout) {
         if closes(token.kind) && counts(token.kind) { open.pop(); }
-        else if style.lines > 0 { open.last_mut().unwrap().1 = style.goes_on; }
-        let &(base, goes_on) = open.last().unwrap();
-        let here = base + usize::from(goes_on);
+        else if style.lines > 0 { open.last_mut().unwrap().1 = style.steps; }
+        let &(base, steps) = open.last().unwrap();
+        let here = base + steps;
         at.push(here);
-        if opens(token.kind) && counts(token.kind) { open.push((here + usize::from(style.indent), false)); }
+        if opens(token.kind) && counts(token.kind) { open.push((here + usize::from(style.indent), 0)); }
     }
     at
 }
@@ -1357,12 +1345,13 @@ fn keep_breaks(source: &str, ast: &Ast<'_>, layout: &mut [Layout], rules: &Rules
                 } else {
                     layout[i].lines = 1;
                     // The next statement, or the next item of an open list.
-                    layout[i].goes_on = claims.contains(&i) || !match before.kind {
+                    let item = !claims.contains(&i) && match before.kind {
                         Semi => true,
                         RBrace => open.last().is_some_and(|o| blocks.contains(o)),
                         Comma => open.last().is_some_and(|o| layout[*o].indent && !blocks.contains(o)),
                         _ => false,
                     };
+                    layout[i].steps = usize::from(!item);
                 }
             }
         }

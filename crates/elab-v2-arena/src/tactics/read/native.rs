@@ -679,7 +679,7 @@ impl Reader<'_, '_, '_> {
         }
         let (p, ts, env) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?);
         let routine = match by { Callee::Native(id) => self.part(id, 0)?, Callee::Itself(_) => self.recursion.as_ref().unwrap().routine };
-        let labels = match &dest.to { To::Label(k) => vec![*k], To::Each(ks) => ks.to_vec(), To::Turn { .. } => unreachable!() };
+        let labels = match &dest.to { To::Label(k) => vec![*k], To::Each(ks) => ks.to_vec(), To::Turn { .. } | To::Or { .. } => unreachable!() };
         let routes = self.t.routes(&dest.outs, &labels, &shape.ways)?;
         let places = self.t.places(ts, &at)?;
         let given = self.t.tuple(&shape.us, &values)?;
