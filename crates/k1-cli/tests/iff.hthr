@@ -1,0 +1,142 @@
+// `rw` along `↔`, and along `≈` into statements that are made of others.
+import std::std;
+import std::algebra::order;
+
+// A law of the library, below each connective.
+theorem alone<A>(xs, ys: List<A>, x: A, h: x ∈ xs ∨ x ∈ ys): x ∈ xs ++ ys {
+    rw(Mem::append);
+    h
+}
+
+theorem twice<A>(xs, ys, zs: List<A>, x: A, h: (x ∈ xs ∨ x ∈ ys) ∨ x ∈ zs): x ∈ (xs ++ ys) ++ zs {
+    rw(Mem::append, Mem::append);
+    h
+}
+
+theorem with_a_test<A>(xs: List<A>, p: A → Bool, x: A, h: x ∈ xs ∧ p(x) = true): x ∈ filter(xs, p) {
+    rw(Mem::filter);
+    h
+}
+
+theorem in_or(P, Q, R: Sort, h: P ↔ Q, r: ¬Q ∨ R): ¬P ∨ R {
+    rw(h);
+    r
+}
+
+theorem in_imp(P, Q, R: Sort, h: P ↔ Q, r: Q → R): P → R {
+    rw(h);
+    r
+}
+
+theorem in_forall(P, Q: Sort, R: ℕ → Sort, h: P ↔ Q, r: ∀ n: ℕ, R(n) ∧ Q): ∀ n: ℕ, R(n) ∧ P {
+    rw(h);
+    r
+}
+
+theorem in_exists(P, Q: Sort, R: ℕ → Sort, h: P ↔ Q, r: ∃ n: ℕ, R(n) ∧ Q): ∃ n: ℕ, R(n) ∧ P {
+    rw(h);
+    r
+}
+
+theorem in_bars(P, Q: Sort, h: P ↔ Q, r: ∥Q∥): ∥P∥ {
+    rw(h);
+    r
+}
+
+theorem both_sides(P, Q, R: Sort, h: P ↔ Q): P ∧ R ↔ Q ∧ R { by rw(h) }
+
+// In a hypothesis, and backwards.
+theorem in_hypothesis(P, Q, R: Sort, h: P ↔ Q, r: P → R): Q → R {
+    rw(h) in r;
+    r
+}
+
+theorem backwards(P, Q: Sort, h: P ↔ Q, p: P ∧ P): Q ∧ P {
+    rw(-h);
+    p
+}
+
+// Below a binder, the place can be about its variable.
+theorem each<A>(xs, ys: List<A>, P: A → Sort, h: ∀ x: A, x ∈ xs ∨ x ∈ ys → P(x)): ∀ x ∈ xs ++ ys, P(x) {
+    rw(Mem::append);
+    h
+}
+
+theorem each_in<A>(xs, ys: List<A>, P: A → Sort, h: ∀ x ∈ xs ++ ys, P(x)): ∀ x: A, x ∈ xs ∨ x ∈ ys → P(x) {
+    rw(Mem::append) in h;
+    h
+}
+
+theorem beside<A>(xs, ys, zs: List<A>, P, Q: A → Sort, h: (∀ x ∈ zs, P(x)) ∧ ∀ x: A, x ∈ xs ∨ x ∈ ys → Q(x)):
+    (∀ x ∈ zs, P(x)) ∧ ∀ x ∈ xs ++ ys, Q(x)
+{
+    rw(Mem::append);
+    h
+}
+
+theorem two_binders(P: ℕ → ℕ → Sort, Q: ℕ → Sort, same: ∀ m, n: ℕ, P(m, n) ↔ Q(m), h: ∀ m: ℕ, ∃ n: ℕ, Q(m) ∧ n = 3): ∀ m: ℕ, ∃ n: ℕ, P(m, n) ∧ n = 3 {
+    rw(same);
+    h
+}
+
+// There too, the place that is written like the rule comes first. `x ∈ doubled(xs)` is the same when it is opened.
+fn doubled(xs: List<ℕ>) → List<ℕ> { xs ++ xs }
+
+theorem written_below(xs, ys: List<ℕ>, h: ∀ x: ℕ, x ∈ doubled(xs) → x ∈ xs ∨ x ∈ ys): ∀ x: ℕ, x ∈ doubled(xs) → x ∈ xs ++ ys {
+    rw(Mem::append);
+    h
+}
+
+// If it is written nowhere, that one does, also if it is all that the `∀` says.
+theorem opened_below(xs: List<ℕ>, h: ∀ x: ℕ, x ∈ xs ∨ x ∈ xs): ∀ x: ℕ, x ∈ doubled(xs) {
+    rw(Mem::append);
+    h
+}
+
+// Each binder has a place of its own.
+theorem two_beside(xs, ys: List<ℕ>, P: ℕ → Sort, h: (∀ x: ℕ, x ∈ xs ∨ x ∈ ys → P(x)) ∧ ∀ x: ℕ, x ∈ ys ∨ x ∈ xs → P(x)): (∀ x ∈ xs ++ ys, P(x)) ∧ ∀ x ∈ ys ++ xs, P(x) {
+    rw(Mem::append);
+    h
+}
+
+theorem one_in_another(xs, ys: List<ℕ>, h: ∀ a: ℕ, a = a ∧ (a ∈ xs → ∀ b: ℕ, b ∈ xs ∨ b ∈ ys → b = a)): ∀ a: ℕ, a = a ∧ (a ∈ xs → ∀ b ∈ xs ++ ys, b = a) {
+    rw(Mem::append);
+    h
+}
+
+// Along `≈`, a part like `a <= c` changes by the theorem about `<=`.
+theorem order_in_and<K: Order>(a, b, c: K, h: a ≈ b, p: b <= c ∧ c <= b): a <= c ∧ c <= a {
+    rw(h);
+    p
+}
+
+theorem order_in_imp<K: Order>(a, b, c: K, h: a ≈ b, p: b <= c → c < b ∨ b ≈ c): a <= c → c < a ∨ a ≈ c {
+    rw(h);
+    p
+}
+
+theorem order_in_exists<K: Order>(a, b: K, h: a ≈ b, p: ∃ c: K, b <= c ∧ ¬c < b): ∃ c: K, a <= c ∧ ¬c < a {
+    rw(h);
+    p
+}
+
+theorem order_in_forall<K: Order>(a, b: K, h: a ≈ b, p: ∀ c: K, b <= c ↔ ¬c < b): ∀ c: K, a <= c ↔ ¬c < a {
+    rw(h);
+    p
+}
+
+theorem order_in_hypothesis<K: Order>(a, b, c: K, h: a ≈ b, p: a <= c ∧ c <= a): b <= c ∧ c <= b {
+    rw(h) in p;
+    p
+}
+
+// A `∀` over `K` is in the universe of `K`, and its parts are not.
+theorem over_a_type<K: Order>(P, R: Sort, b: K, h: P ↔ R, p: ∀ c: K, c <= b ∧ R): ∀ c: K, c <= b ∧ P {
+    rw(h);
+    p
+}
+
+theorem changes_a_forall<K: Order>(R: Sort, b: K, h: (∀ a: K, a <= b) ↔ R, p: R ∧ R): (∀ a: K, a <= b) ∧ R {
+    rw(h);
+    p
+}

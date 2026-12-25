@@ -613,6 +613,7 @@ namespace Native {
             lanes(_, _) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
             // Places have a check of their own, in `lib/native/owning`.
             owning(_) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
+            poke => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
             _ => Effect::mk(None, Nil, [Held::other])
         }
     }
@@ -1524,7 +1525,8 @@ namespace Native {
         first(w: Width): Kind(may, h, v, Op::prefix(w)),
         last(w: Width): Kind(may, h, v, Op::suffix(w)),
         side(n: Nat, o: LaneOp): Kind(may, h, v, Op::lanes(n, o)),
-        places(o: Owning::Op): Kind(may, h, v, Op::owning(o))
+        places(o: Owning::Op): Kind(may, h, v, Op::owning(o)),
+        pokes: Kind(may, h, v, Op::poke)
     }
 
     theorem kind_of(may: Nat → Bool, h: Held, v: Nat, o: Op): Kind(may, h, v, o) {
@@ -1535,6 +1537,7 @@ namespace Native {
             suffix(w) => Kind::last(w),
             lanes(n, o) => Kind::side(n, o),
             owning(o) => Kind::places(o),
+            poke => Kind::pokes(),
             _ => Kind::keeps(_, Refl(), Refl(), Refl())
         }
     }
@@ -1586,7 +1589,8 @@ namespace Native {
             first(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
             last(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
             side(_, _) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            places(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _))
+            places(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
+            pokes => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _))
         }
     }
 

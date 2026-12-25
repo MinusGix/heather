@@ -67,3 +67,9 @@ those fits, it opens functions in the others, as before. Two things came with it
 | all of `lib/std` and `lib/native` | 1,639 million | 1,619 million |
 
 No proof in the library had to change.
+
+## Together with `rw` along `↔` (2026-12-25)
+
+A rule that fits nothing outside of the binders is read again below each one ([[rewrite-every-instance]]). There too, the place that is written like the rule comes first. What didn't fit outside isn't remembered below a binder,
+since the same term is about another variable there. And below a binder the rule is read once for the whole body, not again for each part of it. With 32 parts beside the place, that is 0.64 million steps instead of 8.6 ("rw below a
+binder" in `crates/k1-bench`).

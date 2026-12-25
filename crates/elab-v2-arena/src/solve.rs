@@ -378,6 +378,8 @@ pub(super) struct Arena {
     pub(super) within_bars: bool,
     /// Keep an equation that a hole blocks until the hole is filled.
     patient: bool,
+    /// Comparing parts of two terms without holes.
+    finished: bool,
     /// Do so in the next attempt before trying anything else.
     pub(super) expectant: bool,
     /// The function that is being defined by a measure, and how many arguments
@@ -1402,7 +1404,10 @@ impl Arena {
         let mut whole = self.shift(made, k)?;
         for j in (0..k).rev() { let x = self.put(Var(j))?; whole = self.put(App(whole, x))?; }
         let mut values = vec![];
-        for j in (0..n).rev() { values.push(if j == i { whole } else { self.put(Var(j + k))? }); }
+        // A search for an instance has more variables than `scope`: those that the
+        // class is about.
+        let all = args.iter().map(|&a| self.loose(a)).fold(n.max(self.loose(t)), u32::max);
+        for j in (0..all).rev() { values.push(if j == i { whole } else { self.put(Var(j + k))? }); }
         let mut hole = self.put(m)?;
         for a in args {
             let a = self.instantiate_domain(a, &values)?;
@@ -1410,7 +1415,20 @@ impl Arena {
             hole = self.put(App(hole, a))?;
         }
         let t = self.instantiate_domain(t, &values)?;
+        // `(a, b).fst + k` still mentions `b`, and then `?f(a)` can't be it.
+        let t = self.projected_inside(module, t, &mut HashMap::default(), d)?;
         self.compare(module, hole, t, d + 1, false)
+    }
+    /// [Self::projected] everywhere in a term.
+    fn projected_inside(&mut self, module: &Module, x: ExprId, memo: &mut HashMap<ExprId, ExprId>, d: usize) -> Result<ExprId> {
+        self.tick(d)?;
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
+        let node = self.get(x);
+        let new = node.map(|y, _| self.projected_inside(module, y, memo, d + 1))?;
+        let y = if new == node { x } else { self.put(new)? };
+        let y = if matches!(new, App(..)) { self.projected(module, y)? } else { y };
+        memo.insert(x, y);
+        Ok(y)
     }
     /// The variable that `x` is a field of, or a field of a field.
     fn observed_local(&self, module: &Module, mut x: ExprId) -> Option<u32> {
@@ -1648,24 +1666,27 @@ impl Arena {
     /// Leave an eighth of the steps to a search that may find nothing, and keep
     /// the rest for what comes after it. [Self::give_back] gives them back.
     pub(super) fn hold_back(&mut self) -> usize {
-        let rest = self.levels.fuel - self.levels.fuel / 8;
+        self.allot(self.levels.fuel / 8)
+    }
+
+    pub(super) fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        let rest = self.allot(super::calls::TRIAL);
+        let result = f(self);
+        self.give_back(rest);
+        result
+    }
+
+    /// Leave only so many steps for what comes next, and say how many there are besides.
+    pub(super) fn allot(&mut self, steps: usize) -> usize {
+        let rest = self.levels.fuel.saturating_sub(steps);
         self.levels.fuel -= rest;
         self.next_ask = self.next_ask.saturating_sub(rest);
         rest
     }
+
     pub(super) fn give_back(&mut self, rest: usize) {
         self.levels.fuel += rest;
         self.next_ask = self.next_ask.saturating_add(rest);
-    }
-
-    pub(super) fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        let rest = self.levels.fuel.saturating_sub(super::calls::TRIAL);
-        self.levels.fuel -= rest;
-        self.next_ask = self.next_ask.saturating_sub(rest);
-        let result = f(self);
-        self.levels.fuel += rest;
-        self.next_ask = self.next_ask.saturating_add(rest);
-        result
     }
 
     /// The hole that keeps `x` from reducing.
@@ -1673,6 +1694,16 @@ impl Arena {
         if let Some(m) = self.flex(x) { return Ok(Some(m)) }
         // Each step down computes, which can take long for a word of 64 bits.
         if self.unsolved(x)? == 0 { return Ok(None) }
+        match self.needs_first(module, x, d)? { Some(on) => self.blocker(module, on, d + 1), None => Ok(None) }
+    }
+
+    /// The innermost part that keeps `x` from reducing.
+    pub(super) fn blocking(&mut self, module: &Module, x: ExprId, d: usize) -> Result<ExprId> {
+        match self.needs_first(module, x, d)? { Some(on) => self.blocking(module, on, d + 1), None => Ok(x) }
+    }
+
+    /// The part of `x` that has to be known before `x` can reduce.
+    fn needs_first(&mut self, module: &Module, x: ExprId, d: usize) -> Result<Option<ExprId>> {
         let (head, args) = self.head_args(x);
         let on = match head {
             Fst(p) | Snd(p) => Some(p),
@@ -1685,8 +1716,7 @@ impl Arena {
         };
         let Some(on) = on else { return Ok(None) };
         let on = self.whnf(module, on, d + 1)?;
-        if on == x { return Ok(None) }
-        self.blocker(module, on, d + 1)
+        Ok((on != x).then_some(on))
     }
     /// Retry the equations that waited for the holes filled since `from`.
     fn wake(&mut self, module: &Module, from: usize) -> Result<()> {
@@ -1738,6 +1768,8 @@ impl Arena {
         }
         Ok(())
     }
+    /// A function that an instance is about, so that [Self::names_function] may guess it.
+    pub(super) fn is_asked(&mut self, hole: ExprId) { if let Some(m) = self.flex(hole) { self.slots[m.0 as usize].asked = true; } }
     /// The class of an instance that is still to be found.
     pub(super) fn asked_about(&mut self, class: ExprId) -> Result<()> {
         let class = self.zonk(class)?;
@@ -1749,30 +1781,88 @@ impl Arena {
     /// If `?op(t, ?f(x))` is `xor(t, count(x))`, take `xor` for `?op` and `count(x)` for `?f(x)`. This is a
     /// guess, and only for a function that a class is about. Without it, the first instance for the
     /// type would say what the function is.
+    ///
+    /// The function takes what it can't see, and if it takes more, the last ones of the others. So with
+    /// `x` out of sight, `?f(?a)` is `resize(x, 64)` for `?f = λ a. resize(a, 64)`.
     fn names_function(&mut self, module: &Module, call: ExprId, value: ExprId, d: usize) -> Result<bool> {
         let Some(m) = self.flex(call) else { return Ok(false) };
-        let Slot { asked: true, scope, .. } = self.slots[m.0 as usize] else { return Ok(false) };
-        let (mut f, mut g) = (self.zonk(call)?, self.beta(value)?);
+        let Slot { asked: true, scope, ty, .. } = self.slots[m.0 as usize] else { return Ok(false) };
+        let (call, value) = (self.zonk(call)?, self.beta(value)?);
         // The first arguments of a hole are what it can see where it was made.
-        let given = self.head_args(f).1.len().saturating_sub(scope);
-        let mut args = vec![];
-        for _ in 0..given {
-            let (App(h, x), App(k, y)) = (self.get(f), self.get(g)) else { return Ok(false) };
-            args.push((x, y));
-            (f, g) = (h, k);
-        }
-        if given == 0 { return Ok(false) }
+        let (hole, mut sees) = self.head_args(call);
+        let takes = sees.split_off(scope.min(sees.len()));
+        let (Global(id, ls), args) = self.head_args(value) else { return Ok(false) };
+        if takes.is_empty() || args.len() < takes.len() { return Ok(false) }
+        let mut given = vec![];
+        for &arg in &args { given.push(!self.sees(&sees, arg)?); }
+        let hidden = given.iter().filter(|&&x| x).count();
+        if hidden > takes.len() { return Ok(false) }
+        let mut more = takes.len() - hidden;
+        for x in given.iter_mut().rev() { if !*x && more > 0 { *x = true; more -= 1; } }
         let mark = self.mark();
-        let agree = self.assign(module, f, g).and_then(|done| {
-            ensure(done, "non-pattern")?;
-            args.into_iter().rev().try_for_each(|(x, y)| self.compare(module, x, y, d + 1, false))
-        });
-        match agree {
-            Ok(()) => { module.presumed.set(true); return Ok(true) }
+        let made = (|| -> Result<bool> {
+            // The type of the hole, and with it those of what it takes.
+            let mut t = ty;
+            for &x in &sees { let u = self.whnf(module, t, d)?; let Pi(_, b) = self.get(u) else { return Ok(false) }; t = self.sub(b, x)?; }
+            let decl = module.db.borrow().decl_type(id).map_err(|_| "invalid function")?;
+            let mut u = self.import(module, decl, ls, 0)?;
+            let (mut same, mut domains) = (vec![], vec![]);
+            let k = takes.len() as u32;
+            let mut body = self.put(Global(id, ls))?;
+            for (&arg, &is) in args.iter().zip(&given) {
+                let v = self.whnf(module, u, d)?;
+                let Pi(a, b) = self.get(v) else { return Ok(false) };
+                u = self.sub(b, arg)?;
+                body = if is {
+                    // `resize(x, n)` has a type that depends on `n`.
+                    if self.depends_on(b, 0, d)? { return Ok(false) }
+                    let at = domains.len();
+                    let v = self.whnf(module, t, d)?;
+                    let Pi(dom, rest) = self.get(v) else { return Ok(false) };
+                    t = self.sub(rest, takes[at])?;
+                    same.push((dom, a));
+                    same.push((takes[at], arg));
+                    domains.push(self.shift(dom, at as u32)?);
+                    let x = self.put(Var(k - 1 - at as u32))?;
+                    self.put(App(body, x))?
+                } else { let x = self.shift(arg, k)?; self.put(App(body, x))? };
+            }
+            same.push((t, u));
+            // `λ a. count(a)` is `count`.
+            let last = given.iter().rev().take_while(|&&x| x).count();
+            let f = if last >= takes.len() {
+                let mut f = value;
+                for _ in 0..takes.len() { let App(g, _) = self.get(f) else { return Ok(false) }; f = g; }
+                f
+            } else {
+                for dom in domains.into_iter().rev() { body = self.put(Lam(dom, body))?; }
+                body
+            };
+            let hole = self.put(hole)?;
+            let hole = self.apply(hole, &sees)?;
+            ensure(self.assign(module, hole, f)?, "non-pattern")?;
+            for (x, y) in same { self.compare(module, x, y, d + 1, false)?; }
+            Ok(true)
+        })();
+        match made {
+            Ok(true) => { module.presumed.set(true); return Ok(true) }
             Err(e) if e.is_resource_error() => return Err(e),
-            Err(_) => self.rollback(mark),
+            _ => self.rollback(mark),
         }
         Ok(false)
+    }
+    /// Whether every variable in `x` is one of `vars`.
+    fn sees(&mut self, vars: &[ExprId], x: ExprId) -> Result<bool> {
+        let (mut todo, mut seen) = (vec![(x, 0)], HashSet::default());
+        while let Some((x, depth)) = todo.pop() {
+            if self.loose(x) <= depth || !seen.insert((x, depth)) { continue }
+            self.tick(0)?;
+            match self.get(x) {
+                Var(i) if i >= depth => if !vars.iter().any(|&v| self.get(v) == Var(i - depth)) { return Ok(false) },
+                node => { node.map(|y, under| -> Result<ExprId> { todo.push((y, depth + under)); Ok(y) })?; }
+            }
+        }
+        Ok(true)
     }
     /// Fill holes such as `?k` in `?k(x) = read(x, y)`, where `x` is a variable
     /// that `?k` can also see. This takes `λ x. read(x, y)`. It is a guess, since
@@ -1889,7 +1979,26 @@ impl Arena {
     }
     pub(super) fn waiting_count(&self) -> usize { self.waiting.len() }
 
-    pub(super) fn compare(&mut self, module: &Module, mut a: ExprId, mut b: ExprId, d: usize, defer: bool) -> Result<()> {
+    /// Whether two finished terms are equal is for the kernel to say, which has more
+    /// rules and more patience. It is asked before they count as different, once and
+    /// about the whole of them.
+    pub(super) fn compare(&mut self, module: &Module, a: ExprId, b: ExprId, d: usize, defer: bool) -> Result<()> {
+        if self.trying || self.finished || self.about[a.index()].holes || self.about[b.index()].holes {
+            return self.compare_here(module, a, b, d, defer)
+        }
+        let mark = self.mark();
+        self.finished = true;
+        let result = self.compare_here(module, a, b, d, defer);
+        self.finished = false;
+        match result {
+            Err(e) if e.message == "type mismatch" => {
+                self.rollback(mark);
+                if self.ask_same(module, a, b)? == Some(true) { Ok(()) } else { Err(e) }
+            }
+            result => result,
+        }
+    }
+    fn compare_here(&mut self, module: &Module, mut a: ExprId, mut b: ExprId, d: usize, defer: bool) -> Result<()> {
         // Matching the sides of a proof is to fill its holes. The kernel compares
         // the parts without any, and if they differ, `retry_certain` does too.
         if self.proving && !self.trying && !module.certain.get() && !module.explaining {
@@ -2096,6 +2205,21 @@ impl Arena {
             let (a, b) = (self.zonk(original.0)?, self.zonk(original.1)?);
             self.wait(a, b, blockers)?;
             return Ok(None);
+        }
+        // Comparing the arguments of a recursion with those of a value can't help.
+        if self.stands_still(module, a) != self.stands_still(module, b) {
+            let of = if self.stands_still(module, a) { a } else { b };
+            if self.is_measured(module, of, d)? {
+                if self.patient && self.unsolved(of)? != 0 {
+                    ensure(!self.trying, super::calls::UNDECIDED)?;
+                    ensure(defer, "non-pattern")?;
+                    let (a, b) = (self.zonk(original.0)?, self.zonk(original.1)?);
+                    self.wait(a, b, [None; 2])?;
+                    return Ok(None);
+                }
+                // Nothing else fills the holes, so compute as far as it goes without them.
+                if let Some(x) = self.ask_head(module, of)? && !self.stands_still(module, x) { return Ok(Some(if of == a { (x, b) } else { (a, x) })) }
+            }
         }
         match pair {
             // Compare a function with a lambda under the same fresh binder.

@@ -132,7 +132,7 @@ namespace Native {
     // The memory that an operation reads.
     fn OpMem({ own: Rights }, f: Frame(own), o: WordOp, s: Mach) → Sort {
         match o {
-            load(size, r) => CanRead(f, Range::mk(at_address(s, r), Size::bytes(size))),
+            load(size, r) => MayRead(f, s.mem.world, Range::mk(at_address(s, r), Size::bytes(size))),
             _ => Unit
         }
     }
@@ -203,7 +203,7 @@ namespace Native {
         match i {
             def(_, o) => OpMem(f, o, s),
             moves(_) => Unit,
-            store(size, r, _) => CanWrite(f, Range::mk(at_address(s, r), Size::bytes(size))),
+            store(size, r, _) => MayWrite(f, s.mem.world, Range::mk(at_address(s, r), Size::bytes(size))),
             pair(k, _, _, x, y) => Possible(k)(Act::low(long(is_wide(k)), arg_value(s, x)), Act::low(long(is_wide(k)), arg_value(s, y))),
             vector(v) => VecFine(f, v, s)
         }
@@ -742,7 +742,7 @@ namespace Native {
             },
             extend(sign, from, x) => (((), ()), got_set(s, d, _, _, map_eq(λ(a: Bits(64)) => Sign::extend(64, Act::low(Size32Down::size(from), a), sign), _, _, at_value(x, s, ok)))),
             address(r) => (((), ()), got_set(s, d, _, _, ref_same(r, s, ok))),
-            load(size, r) => ((eq_subst_l(λ(a: Linear) => CanRead(f, Range::mk(a, Size::bytes(size))), ref_same(r, s, ok), mem), ()), got_set(s, d, _, _, map_eq(λ(a: Linear) => Bits::zext(64, Bytewise::word(s.mem.bytes, Size::bits(size), Size::bytes(size), a)), _, _, ref_same(r, s, ok))))
+            load(size, r) => ((eq_subst_l(λ(a: Linear) => MayRead(f, s.mem.world, Range::mk(a, Size::bytes(size))), ref_same(r, s, ok), mem), ()), got_set(s, d, _, _, map_eq(λ(a: Linear) => Bits::zext(64, Bytewise::word(s.mem.bytes, Size::bits(size), Size::bytes(size), a)), _, _, ref_same(r, s, ok))))
         }
     }
 }

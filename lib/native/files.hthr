@@ -67,22 +67,36 @@ namespace Native {
     }
 
     // # Reading
-    // The page goes in, and comes back with what is in it then.
+    // The page goes in, and comes back with what is in it then. That the bytes have room in it is known
+    // to the proofs, and nothing is passed for it.
     fn reads → Routine { asking(21, LinuxCall::fetch) }
 
-    fn reads_code → Code(reads.ways, Table::of_list(reads.params)) { Code::call(_, _, Given::routine(Given::asks(LinuxCall::fetch)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), ()))), (In::here(Nil, _), ())) }
+    fn reads_code → Code(reads.ways, Table::of_list(reads.params)) { Code::call(_, _, Given::routine(Given::asks(LinuxCall::fetch)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), (Place::mk(4, Squash::mk(Refl())), ()))))), (In::here(Nil, _), ())) }
 
-    fn passes_page → Passing(LinuxDisk → u64 → List<BitVec(8)> → Pair<u64, Pair<LinuxDisk, List<BitVec(8)>>>, reads.params, reads.ways) { Passing::takes(LinuxDisk, [Ty::thing(Lent::disk)], λ disk => (disk.thing, ()), _, _, _, λ _ => Passing::takes(u64, [Ty::word(Width::w64)], λ n => (n, ()), _, _, _, λ _ => Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], λ t => (t, ()), _, _, _, λ _ => Passing::gives(Pair<u64, Pair<LinuxDisk, List<BitVec(8)>>>, _, λ r => Inl((r.fst, (r.snd.fst.thing, (r.snd.snd, ())))))))) }
+    fn ReadsInto → Sort { (disk: LinuxDisk) → (number, at, most: u64) → (page: List<BitVec(8)>) → at.toNat() + most.toNat() <= len(page) → Pair<u64, Pair<LinuxDisk, List<BitVec(8)>>> }
 
-    theorem read_is(disk: LinuxDisk, number: u64, page: Text): LinuxCall::done(LinuxCall::fetch)((disk.thing, (number, (page, ())))) = Inl(((LinuxDisk::read(disk, number, page)).fst, ((LinuxDisk::read(disk, number, page)).snd.fst.thing, ((LinuxDisk::read(disk, number, page)).snd.snd, ())))) {
-        either(LinuxCall::fetch, _, λ yes => by ground(LinuxDisk::read, yes), λ no => by ground(LinuxDisk::read, no))
+    fn passes_page → Passing(ReadsInto, reads.params, reads.ways) {
+        let word := [Ty::word(Width::w64)];
+        let After := Pair<u64, Pair<LinuxDisk, List<BitVec(8)>>>;
+        // Behind the disk and the three words.
+        let page := λ(at, most: u64) => Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], λ t => (t, ()), λ page => at.toNat() + most.toNat() <= len(page) → After, _, _, λ page => Passing::knows(at.toNat() + most.toNat() <= len(page), λ _ => After, _, _, λ _ => Passing::gives(After, _, λ r => Inl((r.fst, (r.snd.fst.thing, (r.snd.snd, ())))))));
+        Passing::takes(LinuxDisk, [Ty::thing(Lent::disk)], λ disk => (disk.thing, ()), _, _, _, λ _ => Passing::takes(u64, word, λ n => (n, ()), _, _, _, λ _ => Passing::takes(u64, word, λ n => (n, ()), _, _, _, λ at => Passing::takes(u64, word, λ n => (n, ()), _, _, _, λ most => page(at, most)))))
     }
 
-    fn read::native → Native(LinuxDisk::read) {
+    theorem read_is(disk: LinuxDisk, number, at, most: u64, page: Text, fits: at.toNat() + most.toNat() <= len(page)): LinuxCall::done(LinuxCall::fetch)((disk.thing, (number, (at, (most, (page, ())))))) = Inl(((LinuxDisk::read_into(disk, number, at, most, page, fits)).fst, ((LinuxDisk::read_into(disk, number, at, most, page, fits)).snd.fst.thing, ((LinuxDisk::read_into(disk, number, at, most, page, fits)).snd.snd, ())))) {
+        either(LinuxCall::fetch, _, λ yes => by ground(LinuxDisk::read_into, yes), λ no => by ground(LinuxDisk::read_into, no))
+    }
+
+    fn read_into::native → Native(LinuxDisk::read_into) {
         let k := Given::asks(LinuxCall::fetch);
-        NativeCode::mk(reads, passes_page, reads_code, λ p => Leaves(p, k), λ p found left disk _ number _ page _ => {
-            let v := (disk.thing, (number, (page, ())));
-            returns_right(p, reads, reads_code, found, v, _, ⟨LinuxCall::done(LinuxCall::fetch)(v), (given_returns(k, p, left, v, _, Refl()), routed(_, read_is(disk, number, page)))⟩)
+        NativeCode::mk(reads, passes_page, reads_code, λ p => Leaves(p, k), λ p found left disk _ number _ at _ most _ page _ fits => {
+            let v := (disk.thing, (number, (at, (most, (page, ())))));
+            // It has room, so it may ask.
+            have asked: LinuxCall::does(LinuxCall::fetch)(v) = Some(LinuxCall::done(LinuxCall::fetch)(v)) := map_eq(λ b => match b {
+                true => Some(LinuxCall::done(LinuxCall::fetch)(v)),
+                false => None,
+            }, _, _, leb_true(at.toNat() + most.toNat(), len(page), fits));
+            returns_right(p, reads, reads_code, found, v, _, ⟨LinuxCall::done(LinuxCall::fetch)(v), (given_returns(k, p, left, v, _, asked), routed(_, read_is(disk, number, at, most, page, fits)))⟩)
         })
     }
 
@@ -107,7 +121,7 @@ namespace Native {
 
     register native open::native;
 
-    register native read::native;
+    register native read_into::native;
 
     register native close::native;
 }

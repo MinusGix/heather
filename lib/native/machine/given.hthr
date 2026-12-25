@@ -36,7 +36,8 @@ namespace Native {
         // of the file if it is always the same. All registers but those of these numbers and the
         // two that SYSCALL spoils are kept.
         //
-        // `receive` and `fetch` give the buffer back, and it is still in rsi and rdx.
+        // `receive` gives the buffer back, and it is still in rsi and rdx. `fetch` has its page in r9 and r10,
+        // which Linux leaves alone, and rsi gets the address of the part that is filled.
         //
         // `more` has the address and the size where Linux wants them. Four more registers say what
         // kind of memory it should be.
@@ -45,7 +46,7 @@ namespace Native {
                 write(_) => Convention::mk([3, 2], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
                 receive => Convention::mk([3, 2], [0, 3, 2], [5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
                 open => Convention::mk([3, 2], [0], [3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
-                fetch => Convention::mk([4, 3, 2], [0, 3, 2], [5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
+                fetch => Convention::mk([4, 5, 2, 6, 7], [0, 6, 7], [9, 10, 11, 12, 13, 14], 0),
                 close => Convention::mk([4], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
                 more => Convention::mk([4, 3], [0], [3, 9, 10, 11, 12, 13, 14], 0)
             }
@@ -87,8 +88,17 @@ namespace Native {
             }
         }
 
+        // Where the bytes go: `lea rsi, [r9 + r8]`.
+        fn to_part → Instr { Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Does::scaled(Gpr::r9, Gpr::r8, Scale::x1, BitVec::ofNat(0)))) }
+
         // The instructions in front of the SYSCALL.
-        fn before(k: LinuxCall) → List<Instr> { map(numbers(k), λ n => Asm::movImm(Size::b32, n.fst, n.snd)) }
+        fn before(k: LinuxCall) → List<Instr> {
+            let set := map(numbers(k), λ n => Asm::movImm(Size::b32, n.fst, n.snd));
+            match k {
+                fetch => Cons(to_part, set),
+                _ => set
+            }
+        }
 
         // Behind the SYSCALL. Nothing is known of the flags there, so DF has to be cleared again.
         fn after → List<Instr> { [clear_up, Asm::ret] }

@@ -54,6 +54,28 @@ fn a_loop_says_which_operation_needs_laws() {
     ]);
 }
 
+/// An instance about a function that is left out: `Block(n, m, λ i h => ?f(?x(i, h)))` for
+/// `at(xs, i, h).resize(64)`. What `?f` can't see is what it takes.
+#[test]
+fn the_parts_of_a_loop_are_instances() {
+    let all = include_str!("rounds.hthr");
+    let (ok, text) = check("rounds", &[all.to_owned()]).remove(0);
+    assert!(ok, "{text}");
+    let parts = all.split("// ## ").next().unwrap();
+    let loops = "fn mixed(h, x: u64) → u64 { (h ⊕ x) * 31 }\nfn hash(xs: List<u64>) → u64 { let mut h = 0; for x in xs { h := mixed(h, x); } h }\n\
+        fn sums(xs: List<u64>) → u64 { let mut total = 0; let mut sums = 0; for x in xs { total := total + x; sums := sums + total; } sums }\n\
+        fn turned(m: Nat, out: Buffer(u64, m)) → Buffer(u64, m) { let mut out = out; for i in m { out[i] := out[m - 1 - i]; } out }\n";
+    let found = |what: &str, ty: &str| format!("theorem t(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: {ty}, {what} = fast {{ ⟨_, each_rounds(4, by omega, xs, fits)⟩ }}");
+    wrong_refusals("rounds-refused", &format!("{parts}{loops}"), &[
+        (&found("hash(xs)", "u64"), "error: there is no instance of `Lanes::Round<u64>(4, len(xs), |n, x, h| mixed(x, xs[n]), 0)`\n"),
+        // The second total adds up the first.
+        (&found("Loop::run(sums::loop, (xs, (0, 0)))", "(total: u64, sums: u64)"), "(x.total + xs[n], x.sums + (x.total + xs[n])), (0, 0))`\n"),
+        // It looks at a place that the same round may have written.
+        ("theorem t(m: Nat, out: Buffer(u64, m), fits: m < pow(2, 64)): ∃ fast: Buffer(u64, m), turned(m, out) = fast { ⟨_, count_rounds(4, m, by omega, fits)⟩ }",
+            "Buffer::set(m, x, n, x[m - 1 - n], _), out)`\n"),
+    ]);
+}
+
 #[test]
 fn a_receiver_that_changes_is_a_variable() {
     wrong_refusals("lent", "import std::core;\nstruct Log { count: Nat }\nfn Log::write(n: Nat, to: &mut Log) { to = Log(count := n); }\n", &[

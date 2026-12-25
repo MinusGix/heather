@@ -179,6 +179,7 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
 - `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib --deny-axioms <file>` checks it again.
 - `--report` also says how well the optimizer did: a line for each function with the operations in a round of its loop before and after, what saved most and what is left, and three facts that would help most.
   `--report=sum` says all about one function: each step with the theorem behind it and its place in your file, each test that is gone since it always holds, and each fact that would make the code better, such as `(x + y) <= 255` for `(x + y) & 255`. After an `if` that tests a fact, it is known.
+  With `import native::vectors;` in the file, plain loops can get the vector registers. The part "stays one by one" says which loop didn't, and why.
   `--report --json` prints that for every function, for a script. A name such as `v5` stands for a value of a loop. Gains are guesses, by a price for each operation. `--without RULE` compiles without a rule, so that one can measure it.
   The kernel runs the compiler for the proof, with at most 100 million steps for each function. `--report` names the functions that need more than 75 million, and `steps` in the JSON has the number for each. The report itself may take ten times as long. [More about it](../../docs/native/compiler-design.md#what-the-optimizer-says)
 - [What the proof rests on](../../docs/trust-base.md#object-files) is short, and worth reading.
