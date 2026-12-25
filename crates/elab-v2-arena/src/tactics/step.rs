@@ -330,7 +330,7 @@ impl Elab<'_, '_> {
             // A proof in it is about the old value. Along `≈` a new one can do.
             let Some(found) = self.equation_as_same(ty, &rule)? else {
                 let [from, to] = [rule.from, rule.to].map(|t| self.format_local(t, self.ctx.len()));
-                return Err(err(format!("rw can't change `{from}` to `{to}` here: `{part}` in the goal is about `{from}`, and would have to change too")).at(first.span))
+                return Err(err(format!("rw can't change `{from}` to `{to}` here: {part} in the goal is about `{from}`, and would have to change too")).at(first.span))
             };
             (rule, old) = (found, Some(part));
         }
@@ -377,7 +377,7 @@ impl Elab<'_, '_> {
         if let Some(why) = walk.unproved { return Err(err(format!("rw can't change `{from}` to `{to}`: {why}")).at(first.span)) }
         let stuck = walk.stuck.unwrap_or(start);
         if let Some(part) = old {
-            return Err(err(format!("rw can't change `{from}` to `{to}` here: `{part}` in the goal is about `{from}`. With a new proof the value is only `≈` the old one, and no theorem says that `{stuck}` respects that")).at(first.span))
+            return Err(err(format!("rw can't change `{from}` to `{to}` here: {part} in the goal is about `{from}`. With a new proof the value is only `≈` the old one, and no theorem says that `{stuck}` respects that")).at(first.span))
         }
         Err(err(format!("rw can't change `{from}` to `{to}` in `{stuck}`: no theorem says that this respects `≈`. One that does can be added with `register rw name;`")).at(first.span))
     }
@@ -492,6 +492,37 @@ impl Elab<'_, '_> {
         found
     }
 
+    /// What a proof proves, as its form tells. A tactic makes proofs along an
+    /// equation, pairs and functions, and a hole for one that was filled is a
+    /// function of all that was in scope.
+    fn proof_says(&mut self, x: Local) -> Result<Local> {
+        match self.a.get(x) {
+            S::Pair(ty, ..) => Ok(ty),
+            S::Refl(ty, y) => self.a.put(S::Id(ty, y, y)),
+            S::Lam(dom, body) => {
+                self.ctx.push((None, dom));
+                let claim = self.proof_says(body);
+                self.ctx.pop();
+                self.a.put(S::Pi(dom, claim?))
+            }
+            S::J(motive, _, same) => {
+                let of = self.proof_says(same)?;
+                let of = self.a.whnf(self.module, of, 0)?;
+                let S::Id(_, _, y) = self.a.get(of) else { return Err(err("expected an equation")) };
+                let claim = self.a.put(S::App(motive, y))?;
+                let claim = self.a.put(S::App(claim, same))?;
+                self.a.beta(claim)
+            }
+            S::App(f, y) => {
+                let of = self.proof_says(f)?;
+                let of = self.a.whnf(self.module, of, 0)?;
+                let S::Pi(_, claim) = self.a.get(of) else { return Err(err("expected a function")) };
+                self.a.sub(claim, y)
+            }
+            _ => self.neutral_type(x, 0),
+        }
+    }
+
     fn stays_old(&mut self, any: Local, from: Local, x: Local, seen: &mut heather_k1::hash::HashSet<(Local, usize)>) -> Result<Option<String>> {
         self.a.tick(self.ctx.len())?;
         if !seen.insert((x, self.ctx.len())) || !self.a.has_part(any, x)? { return Ok(None) }
@@ -530,16 +561,19 @@ impl Elab<'_, '_> {
         for (&y, &dom) in args.iter().zip(&takes) {
             let Some(dom) = dom else { return Ok(None) };
             if !barred(self, Some(dom)) && self.a.has_part(any, dom)? {
-                let stays = match self.neutral_type(y, 0) {
+                let stays = match self.proof_says(y) {
                     Ok(t) => !self.same(t, dom)?,
                     Err(e) if e.is_resource_error() => return Err(e),
                     // The kernel will say.
                     Err(_) => false,
                 };
                 if stays {
-                    let part = self.a.abstracted(y, any)?;
+                    // A proof that a tactic made has no name. Then it is called by what it proves.
+                    let nameless = matches!(self.a.head_args(y).0, S::Lam(..) | S::Pair(..) | S::Refl(..) | S::J(..));
+                    let part = self.a.abstracted(if nameless { dom } else { y }, any)?;
                     let part = self.a.sub(part, from)?;
-                    return Ok(Some(self.format_local(part, self.ctx.len())))
+                    let part = self.format_local(part, self.ctx.len());
+                    return Ok(Some(format!("{}`{part}`", if nameless { "the proof of " } else { "" })))
                 }
             }
         }
