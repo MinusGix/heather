@@ -122,7 +122,4 @@ theorem first_line_right(fits: Text → Bool, text: Text): text.fitting(fits) = 
 
 fn LineSearch::plain(fits: Text → Bool) → LineSearch { LineSearch { fits: fits, next: first_line(fits), right: first_line_right(fits) } }
 
-// The lines with a word in them. It tries every place.
-fn LineSearch::word(word: Text) → LineSearch { LineSearch::plain(λ line => line.contains(word)) }
-
 theorem plain_one: coming((LineSearch::plain(λ line => len(line) < 4)).lines(b"one\ntwo\nthree\nfo")) = [b"fo"] { Refl() }

@@ -541,7 +541,7 @@ fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
   }
   ```
 
-  `LineSearch::word(word)` tries every place. [`SearchTable::search`](../../lib/std/text/regex/line_search.hthr) goes through the text with a table of bytes and only stops at a line that fits. The program and its theorems are the same for both.
+  [`LineSearch::word(word)`](../../lib/std/text/word_lines.hthr) looks for the word at 64 places in a round, and then for the line around it. [`SearchTable::search`](../../lib/std/text/regex/line_search.hthr) goes through the text with a table of bytes and only stops at a line that fits. The program and its theorems are the same for each of them, and for `LineSearch::plain(fits)`, which tries one line after the other.
 - **[`Noted`](../../lib/std/world/noted.hthr)** is an output that remembers whether it was given something. That is what a `grep` says with its status.
 
 `main` for any disk and any outputs has two theorems, `main::gives` and `main::works`. The layers below turn them into a claim about a run of `hgrep WORD FILE > arrived` on Linux:
