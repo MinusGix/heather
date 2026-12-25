@@ -1,0 +1,423 @@
+// **Items that lie packed in words.** Eight `u8`, four `u16` or two `u32` lie in a word of 64 bits, the first one lowest. So a block
+// of items takes no more room than it has to.
+import std::word;
+import std::num;
+import std::data::list::list;
+import std::data::list::tabulate;
+import std::data::list::words;
+import std::data::bitvec::core;
+import std::tactic::bv_decide;
+import std::memory::heap::bits::{ not_true };
+import native::value;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // Item `i` lies in word `i >> word_shift(w)`, and it is number `i & last_in(w)` there.
+            fn word_shift(w: Width) → u64 {
+                match w {
+                    w8 => 3,
+                    w16 => 2,
+                    w32 => 1,
+                    w64 => 0
+                }
+            }
+
+            fn last_in(w: Width) → u64 {
+                match w {
+                    w8 => 7,
+                    w16 => 3,
+                    w32 => 1,
+                    w64 => 0
+                }
+            }
+
+            // How many bits lie below item `k` of a word.
+            fn below(w: Width, k: u64) → u64 {
+                match w {
+                    w8 => k << 3,
+                    w16 => k << 4,
+                    w32 => k << 5,
+                    w64 => 0
+                }
+            }
+
+            fn all_ones(w: Width) → u64 {
+                match w {
+                    w8 => 0xff,
+                    w16 => 0xffff,
+                    w32 => 0xffff_ffff,
+                    w64 => 0xffff_ffff_ffff_ffff
+                }
+            }
+
+            fn item_in(w: Width, word, k: u64) → BitVec(bits(w)) { BitVec::resize(word >> below(w, k), bits(w)) }
+
+            fn with_item(w: Width, word, k: u64, x: BitVec(bits(w))) → u64 { (word & BitVec::complement(all_ones(w) << below(w, k))) | (BitVec::resize(x, 64) << below(w, k)) }
+
+            // ## Bit by bit
+            // `n` bits of `word` from bit `s` on are now those of `x`.
+            theorem bit_there(n: ℕ, word, ones: u64, s: ℕ, x: BitVec(n), mask: ∀ t: ℕ, t < n → BitVec::bit_at(ones, t) = true, t: ℕ, low: t < n, fits: s + n <= 64): BitVec::bit_at((word & BitVec::complement(BitVec::shift_left(ones, s))) | BitVec::shift_left(BitVec::resize(x, 64), s), s + t) = BitVec::bit_at(x, t) {
+                rw(BitVec::bit_at_bor, BitVec::bit_at_band);
+                rw(BitVec::bit_at_complement(64, BitVec::shift_left(ones, s), s + t, by omega));
+                rw(BitVec::bit_at_shift_left_add(64, ones, s, t, by omega), BitVec::bit_at_shift_left_add(64, BitVec::resize(x, 64), s, t, by omega));
+                rw(mask(t, low), BitVec::bit_at_resize(x, 64, t, by omega));
+                match BitVec::bit_at(word, s + t) {
+                    true => Refl(),
+                    false => Refl()
+                }
+            }
+
+            theorem shifts_are(word, k: u64): word >> k = BitVec::shift_right(word, k.toNat()) ∧ word << k = BitVec::shift_left(word, k.toNat()) { ⟨Refl(), Refl()⟩ }
+
+            theorem below_8(k: u64, low: k <= 7): (k << 3).toNat() = k.toNat() * 8 ∧ k.toNat() * 8 + 8 <= 64 { ⟨by omega, by omega⟩ }
+
+            theorem below_16(k: u64, low: k <= 3): (k << 4).toNat() = k.toNat() * 16 ∧ k.toNat() * 16 + 16 <= 64 { ⟨by omega, by omega⟩ }
+
+            theorem below_32(k: u64, low: k <= 1): (k << 5).toNat() = k.toNat() * 32 ∧ k.toNat() * 32 + 32 <= 64 { ⟨by omega, by omega⟩ }
+
+            theorem below_64(k: u64, low: k <= 0): (0: u64).toNat() = k.toNat() * 64 ∧ k.toNat() * 64 + 64 <= 64 { ⟨by omega, by omega⟩ }
+
+            theorem below_is(w: Width, k: u64): k <= last_in(w) → (below(w, k)).toNat() = k.toNat() * bits(w) ∧ k.toNat() * bits(w) + bits(w) <= 64 {
+                match w {
+                    w8 => λ low => below_8(k, low),
+                    w16 => λ low => below_16(k, low),
+                    w32 => λ low => below_32(k, low),
+                    w64 => λ low => below_64(k, low)
+                }
+            }
+
+            // A bit outside of them is as it was.
+            theorem bit_before(n: ℕ, word, ones: u64, s: ℕ, x: BitVec(n), i: ℕ, low: i < s, fits: s < 64): BitVec::bit_at((word & BitVec::complement(BitVec::shift_left(ones, s))) | BitVec::shift_left(BitVec::resize(x, 64), s), i) = BitVec::bit_at(word, i) {
+                rw(BitVec::bit_at_bor, BitVec::bit_at_band);
+                rw(BitVec::bit_at_complement(64, BitVec::shift_left(ones, s), i, by omega));
+                rw(BitVec::bit_at_shift_left_lt(64, ones, s, i, by omega, low), BitVec::bit_at_shift_left_lt(64, BitVec::resize(x, 64), s, i, by omega, low));
+                match BitVec::bit_at(word, i) {
+                    true => Refl(),
+                    false => Refl()
+                }
+            }
+
+            theorem bit_after(n: ℕ, word, ones: u64, s: ℕ, x: BitVec(n), mask: ∀ t: ℕ, n <= t → BitVec::bit_at(ones, t) = false, t: ℕ, high: n <= t, fits: s + t < 64): BitVec::bit_at((word & BitVec::complement(BitVec::shift_left(ones, s))) | BitVec::shift_left(BitVec::resize(x, 64), s), s + t) = BitVec::bit_at(word, s + t) {
+                rw(BitVec::bit_at_bor, BitVec::bit_at_band);
+                rw(BitVec::bit_at_complement(64, BitVec::shift_left(ones, s), s + t, by omega));
+                rw(BitVec::bit_at_shift_left_add(64, ones, s, t, by omega), BitVec::bit_at_shift_left_add(64, BitVec::resize(x, 64), s, t, by omega));
+                rw(mask(t, high), BitVec::bit_at_resize(x, 64, t, by omega), BitVec::bit_at_ge(n, x, t, high));
+                match BitVec::bit_at(word, s + t) {
+                    true => Refl(),
+                    false => Refl()
+                }
+            }
+
+            // The mask has ones where an item is.
+            theorem ones_low(w: Width): ∀ t: ℕ, t < bits(w) → BitVec::bit_at(all_ones(w), t) = true {
+                match w {
+                    w8 => λ t low => BitVec::bit_at_low_mask(64, 8, t, by omega).trans(leb_true(Succ(t), 8, by omega)),
+                    w16 => λ t low => BitVec::bit_at_low_mask(64, 16, t, by omega).trans(leb_true(Succ(t), 16, by omega)),
+                    w32 => λ t low => BitVec::bit_at_low_mask(64, 32, t, by omega).trans(leb_true(Succ(t), 32, by omega)),
+                    w64 => λ t low => BitVec::bit_at_low_mask(64, 64, t, by omega).trans(leb_true(Succ(t), 64, by omega))
+                }
+            }
+
+            theorem not_below({ t, n: ℕ }, low: Succ(t) <= n, high: n <= t): Empty { by omega }
+
+            theorem ones_high(w: Width): ∀ t: ℕ, bits(w) <= t → BitVec::bit_at(all_ones(w), t) = false {
+                have later: ∀ n, t: ℕ, n <= t → t < 64 → BitVec::bit_at(BitVec::low_mask(n, n := 64), t) = false := λ n t high low => BitVec::bit_at_low_mask(64, n, t, low).trans(not_true(_, λ e => not_below(le_of_leb(Succ(t), n, e), high)));
+                have beyond: ∀ x: u64, ∀ t: ℕ, 64 <= t → BitVec::bit_at(x, t) = false := λ x t high => BitVec::bit_at_ge(64, x, t, high);
+                match w {
+                    w8 => λ t high => if low: t < 64 { later(8, t, high, low) } else { beyond(_, t, by omega) },
+                    w16 => λ t high => if low: t < 64 { later(16, t, high, low) } else { beyond(_, t, by omega) },
+                    w32 => λ t high => if low: t < 64 { later(32, t, high, low) } else { beyond(_, t, by omega) },
+                    w64 => λ t high => beyond(_, t, high)
+                }
+            }
+
+            // ## Item by item
+            theorem item_bit(w: Width, word, k: u64, t: ℕ, low: t < bits(w)): BitVec::bit_at(item_in(w, word, k), t) = BitVec::bit_at(word, (below(w, k)).toNat() + t) { BitVec::bit_at_resize(word >> below(w, k), bits(w), t, low).trans(BitVec::bit_at_shift_right(64, word, (below(w, k)).toNat(), t)) }
+
+            // **What was put there is there.**
+            theorem item_put(w: Width, word, k: u64, x: BitVec(bits(w)), low: k <= last_in(w)): item_in(w, with_item(w, word, k, x), k) = x {
+                have ⟨at_, fits⟩ := below_is(w, k, low);
+                BitVec::ext_bit_at(bits(w), _, _, λ t low_t => item_bit(w, _, k, t, low_t).trans(bit_there(bits(w), word, all_ones(w), (below(w, k)).toNat(), x, ones_low(w), t, low_t, eq_subst_r(λ(s: ℕ) => s + bits(w) <= 64, at_, fits))))
+            }
+
+            // **All others are as before.**
+            theorem apart_places(j, k, n: ℕ, other: ¬(j = k)): j * n + n <= k * n ∨ k * n + n <= j * n {
+                have further: ∀ a, b: ℕ, a < b → a * n + n <= b * n := λ a b less => {
+                    have one: Succ(a) * n <= b * n := mul_le_mono_r(n, Succ(a), b, less);
+                    have two: Succ(a) * n = n + a * n := Refl();
+                    by omega
+                };
+                if less: j < k { Inl(further(j, k, less)) } else { Inr(further(k, j, by omega)) }
+            }
+
+            theorem item_else(w: Width, word, k, j: u64, x: BitVec(bits(w)), low: k <= last_in(w), low2: j <= last_in(w), other: ¬(j = k)): item_in(w, with_item(w, word, k, x), j) = item_in(w, word, j) {
+                have ⟨at_, fits⟩ := below_is(w, k, low);
+                have ⟨at2, fits2⟩ := below_is(w, j, low2);
+                have ways := apart_places(j.toNat(), k.toNat(), bits(w), λ e => other(BitVec::toNat_inj(_, _, e)));
+                BitVec::ext_bit_at(bits(w), _, _, λ t low_t => {
+                    let s := (below(w, k)).toNat();
+                    let i := (below(w, j)).toNat() + t;
+                    have same_: BitVec::bit_at(with_item(w, word, k, x), i) = BitVec::bit_at(word, i) := if before: i < s {
+                        bit_before(bits(w), word, all_ones(w), s, x, i, before, by omega)
+                    } else {
+                        have is: i = s + (i - s) := by omega;
+                        eq_subst_r(λ(i: ℕ) => BitVec::bit_at(with_item(w, word, k, x), i) = BitVec::bit_at(word, i), is, bit_after(bits(w), word, all_ones(w), s, x, ones_high(w), i - s, {
+                            match ways {
+                                Inl(_) => by omega,
+                                Inr(_) => by omega
+                            }
+                        }, by omega))
+                    };
+                    item_bit(w, _, j, t, low_t).trans(same_.trans((item_bit(w, word, j, t, low_t)).symm))
+                })
+            }
+
+            // # A block of items
+            // How many items lie in a word.
+            fn per(w: Width) → ℕ {
+                match w {
+                    w8 => 8,
+                    w16 => 4,
+                    w32 => 2,
+                    w64 => 1
+                }
+            }
+
+            // How many words `n` items take.
+            fn words_for(w: Width, n: ℕ) → ℕ {
+                match w {
+                    w8 => (n + 7) / 8,
+                    w16 => (n + 3) / 4,
+                    w32 => (n + 1) / 2,
+                    w64 => n
+                }
+            }
+
+            // The same, computed. With `n + 7` it could start again at 0.
+            fn words_in(w: Width, n: u64) → u64 { (n >> word_shift(w)) + (((n & last_in(w)) + last_in(w)) >> word_shift(w)) }
+
+            // **What it means that the words `ws` are the items `xs`:** item `i` lies in word `i / per(w)`, as number `i % per(w)`.
+            struct Packed(w: Width, ws: List<u64>, xs: List<BitVec(bits(w))>) {
+                long: len(ws) = words_for(w, len(xs)),
+                each: ∀ i: ℕ, ∀ x: BitVec(bits(w)), nth(xs, i) = Some(x) → ∃ word: u64, nth(ws, i / per(w)) = Some(word) ∧ item_in(w, word, BitVec::ofNat(i % per(w))) = x
+            }
+
+            // ## Numbers
+            // The last bits of a word are what is left when it is divided.
+            theorem rest_8(n: u64): (n & 7).toNat() = n.toNat() % 8 { BitVec::toNat_band_low_mask(64, 3, n) }
+
+            theorem rest_16(n: u64): (n & 3).toNat() = n.toNat() % 4 { BitVec::toNat_band_low_mask(64, 2, n) }
+
+            theorem rest_32(n: u64): (n & 1).toNat() = n.toNat() % 2 { BitVec::toNat_band_low_mask(64, 1, n) }
+
+            theorem rest_64(n: u64): (n & 0).toNat() = n.toNat() % 1 { BitVec::toNat_band_low_mask(64, 0, n) }
+
+            theorem small_word(n: ℕ, low: n < 8): (BitVec::ofNat(n): u64).toNat() = n { BitVec::toNat_ofNat(64, n, by omega) }
+
+            theorem words_in_8(n: u64): ((n >> 3) + (((n & 7) + 7) >> 3)).toNat() = (n.toNat() + 7) / 8 {
+                have a := rest_8(n);
+                by omega
+            }
+
+            theorem words_in_16(n: u64): ((n >> 2) + (((n & 3) + 3) >> 2)).toNat() = (n.toNat() + 3) / 4 {
+                have a := rest_16(n);
+                by omega
+            }
+
+            theorem words_in_32(n: u64): ((n >> 1) + (((n & 1) + 1) >> 1)).toNat() = (n.toNat() + 1) / 2 {
+                have a := rest_32(n);
+                by omega
+            }
+
+            theorem words_in_64(n: u64): (n >> 0) + (((n & 0) + 0) >> 0) = n { by bv_decide }
+
+            theorem words_in_is(w: Width, n: u64): (words_in(w, n)).toNat() = words_for(w, n.toNat()) {
+                match w {
+                    w8 => words_in_8(n),
+                    w16 => words_in_16(n),
+                    w32 => words_in_32(n),
+                    w64 => cong(λ(x: u64) => x.toNat(), _, _, words_in_64(n))
+                }
+            }
+
+            theorem place_8(i: u64): (i >> 3).toNat() = i.toNat() / 8 ∧ i & 7 = BitVec::ofNat(i.toNat() % 8) { ⟨by omega, BitVec::toNat_inj(_, _, (rest_8(i)).trans((small_word(i.toNat() % 8, by omega)).symm))⟩ }
+
+            theorem place_16(i: u64): (i >> 2).toNat() = i.toNat() / 4 ∧ i & 3 = BitVec::ofNat(i.toNat() % 4) { ⟨by omega, BitVec::toNat_inj(_, _, (rest_16(i)).trans((small_word(i.toNat() % 4, by omega)).symm))⟩ }
+
+            theorem place_32(i: u64): (i >> 1).toNat() = i.toNat() / 2 ∧ i & 1 = BitVec::ofNat(i.toNat() % 2) { ⟨by omega, BitVec::toNat_inj(_, _, (rest_32(i)).trans((small_word(i.toNat() % 2, by omega)).symm))⟩ }
+
+            theorem place_64(i: u64): (i >> 0).toNat() = i.toNat() / 1 ∧ i & 0 = BitVec::ofNat(i.toNat() % 1) { ⟨by omega, BitVec::toNat_inj(_, _, (rest_64(i)).trans((small_word(i.toNat() % 1, by omega)).symm))⟩ }
+
+            theorem where_item(w: Width, i: u64): (i >> word_shift(w)).toNat() = i.toNat() / per(w) ∧ i & last_in(w) = BitVec::ofNat(i.toNat() % per(w)) {
+                match w {
+                    w8 => place_8(i),
+                    w16 => place_16(i),
+                    w32 => place_32(i),
+                    w64 => place_64(i)
+                }
+            }
+
+            theorem number_8(i, j: ℕ): (BitVec::ofNat(i % 8): u64) <= 7 ∧ (i / 8 = j / 8 → (BitVec::ofNat(i % 8): u64) = BitVec::ofNat(j % 8) → i = j) {
+                have a := small_word(i % 8, by omega);
+                have b := small_word(j % 8, by omega);
+                ⟨by omega, λ same_ k => {
+                    have c: (BitVec::ofNat(i % 8): u64).toNat() = (BitVec::ofNat(j % 8): u64).toNat() := cong(λ(x: u64) => x.toNat(), _, _, k);
+                    by omega
+                }⟩
+            }
+
+            theorem number_16(i, j: ℕ): (BitVec::ofNat(i % 4): u64) <= 3 ∧ (i / 4 = j / 4 → (BitVec::ofNat(i % 4): u64) = BitVec::ofNat(j % 4) → i = j) {
+                have a := small_word(i % 4, by omega);
+                have b := small_word(j % 4, by omega);
+                ⟨by omega, λ same_ k => {
+                    have c: (BitVec::ofNat(i % 4): u64).toNat() = (BitVec::ofNat(j % 4): u64).toNat() := cong(λ(x: u64) => x.toNat(), _, _, k);
+                    by omega
+                }⟩
+            }
+
+            theorem number_32(i, j: ℕ): (BitVec::ofNat(i % 2): u64) <= 1 ∧ (i / 2 = j / 2 → (BitVec::ofNat(i % 2): u64) = BitVec::ofNat(j % 2) → i = j) {
+                have a := small_word(i % 2, by omega);
+                have b := small_word(j % 2, by omega);
+                ⟨by omega, λ same_ k => {
+                    have c: (BitVec::ofNat(i % 2): u64).toNat() = (BitVec::ofNat(j % 2): u64).toNat() := cong(λ(x: u64) => x.toNat(), _, _, k);
+                    by omega
+                }⟩
+            }
+
+            theorem number_64(i, j: ℕ): (BitVec::ofNat(i % 1): u64) <= 0 ∧ (i / 1 = j / 1 → (BitVec::ofNat(i % 1): u64) = BitVec::ofNat(j % 1) → i = j) {
+                have a := small_word(i % 1, by omega);
+                have b := small_word(j % 1, by omega);
+                ⟨by omega, λ same_ k => {
+                    have c: (BitVec::ofNat(i % 1): u64).toNat() = (BitVec::ofNat(j % 1): u64).toNat() := cong(λ(x: u64) => x.toNat(), _, _, k);
+                    by omega
+                }⟩
+            }
+
+            theorem number_is(w: Width, i, j: ℕ): (BitVec::ofNat(i % per(w)): u64) <= last_in(w) ∧ (i / per(w) = j / per(w) → (BitVec::ofNat(i % per(w)): u64) = BitVec::ofNat(j % per(w)) → i = j) {
+                match w {
+                    w8 => number_8(i, j),
+                    w16 => number_16(i, j),
+                    w32 => number_32(i, j),
+                    w64 => number_64(i, j)
+                }
+            }
+
+            theorem word_there_8(i, n: ℕ, low: i < n): i / 8 < (n + 7) / 8 { by omega }
+
+            theorem word_there_16(i, n: ℕ, low: i < n): i / 4 < (n + 3) / 4 { by omega }
+
+            theorem word_there_32(i, n: ℕ, low: i < n): i / 2 < (n + 1) / 2 { by omega }
+
+            theorem word_there_64(i, n: ℕ, low: i < n): i / 1 < n { by omega }
+
+            theorem some_words_8(n: ℕ, some: 0 < n): 0 < (n + 7) / 8 { by omega }
+
+            theorem some_words_16(n: ℕ, some: 0 < n): 0 < (n + 3) / 4 { by omega }
+
+            theorem some_words_32(n: ℕ, some: 0 < n): 0 < (n + 1) / 2 { by omega }
+
+            theorem some_words(w: Width, n: ℕ, some: 0 < n): 0 < words_for(w, n) {
+                match w {
+                    w8 => some_words_8(n, some),
+                    w16 => some_words_16(n, some),
+                    w32 => some_words_32(n, some),
+                    w64 => some
+                }
+            }
+
+            theorem word_there(w: Width, i, n: ℕ, low: i < n): i / per(w) < words_for(w, n) {
+                match w {
+                    w8 => word_there_8(i, n, low),
+                    w16 => word_there_16(i, n, low),
+                    w32 => word_there_32(i, n, low),
+                    w64 => word_there_64(i, n, low)
+                }
+            }
+
+            theorem nth_none_past<A>(xs: List<A>, i: ℕ, none: nth(xs, i) = None, low: i < len(xs)): Empty {
+                have ⟨a, is⟩ := nth_present(xs, i, low);
+                Option::none_ne_some(a, none.symm.trans(is), _)
+            }
+
+            // ## A new block
+            // It holds whatever its words say.
+            fn unpacked(w: Width, ws: List<u64>, n: ℕ) → List<BitVec(bits(w))> {
+                List::tabulate(n, λ i => match nth(ws, i / per(w)) {
+                    None => 0,
+                    Some(word) => item_in(w, word, BitVec::ofNat(i % per(w)))
+                })
+            }
+
+            theorem packed_new(w: Width, ws: List<u64>, n: ℕ, long: len(ws) = words_for(w, n)): len(unpacked(w, ws, n)) = n ∧ Packed(w, ws, unpacked(w, ws, n)) {
+                have many := List::len_tabulate(n, λ(i: ℕ) => match nth(ws, i / per(w)) {
+                    None => (0: BitVec(bits(w))),
+                    Some(word) => item_in(w, word, BitVec::ofNat(i % per(w)))
+                });
+                ⟨many, Packed::mk(long.trans(cong(λ(n: ℕ) => words_for(w, n), _, _, many.symm)), λ i x is => {
+                    have low: i < n := eq_subst_l(λ(n: ℕ) => i < n, many, nth_some_below(_, i, x, is));
+                    have is2 := (List::nth_tabulate(n, λ(i: ℕ) => match nth(ws, i / per(w)) {
+                        None => (0: BitVec(bits(w))),
+                        Some(word) => item_in(w, word, BitVec::ofNat(i % per(w)))
+                    }, i, low)).symm.trans(is);
+                    match e: nth(ws, i / per(w)) {
+                        None => false_elim(nth_none_past(ws, i / per(w), e, eq_subst_r(λ(n: ℕ) => i / per(w) < n, long, word_there(w, i, n, low)))),
+                        Some(word) => ⟨word, ⟨Refl(), Option::some_inj(_, _, is2)⟩⟩
+                    }
+                })⟩
+            }
+
+            // ## Reading and writing
+            theorem packed_read(w: Width, ws: List<u64>, xs: List<BitVec(bits(w))>, p: Packed(w, ws, xs), i: u64, x: BitVec(bits(w)), is: nth(xs, i.toNat()) = Some(x)): ∃ word: u64, nth(ws, (i >> word_shift(w)).toNat()) = Some(word) ∧ item_in(w, word, i & last_in(w)) = x {
+                have ⟨at_, number⟩ := where_item(w, i);
+                rw(at_, number);
+                p.each(i.toNat(), x, is)
+            }
+
+            theorem packed_write(w: Width, ws: List<u64>, xs: List<BitVec(bits(w))>, p: Packed(w, ws, xs), i: ℕ, x: BitVec(bits(w)), word: u64, here: nth(ws, i / per(w)) = Some(word), low: i < len(xs)): Packed(w, replace(ws, i / per(w), with_item(w, word, BitVec::ofNat(i % per(w)), x)), replace(xs, i, x)) {
+                let k: u64 := BitVec::ofNat(i % per(w));
+                let new := with_item(w, word, k, x);
+                have low_word: i / per(w) < len(ws) := nth_some_below(ws, i / per(w), word, here);
+                have there: nth(replace(ws, i / per(w), new), i / per(w)) = Some(new) := std::data::list::words::written(ws, i / per(w), new, low_word);
+                Packed::mk((length_replace(ws, _, _)).trans(p.long.trans(cong(λ(n: ℕ) => words_for(w, n), _, _, (length_replace(xs, i, x)).symm))), λ j y is => {
+                    if same_: j = i {
+                        have is2: nth(replace(xs, i, x), i) = Some(y) := eq_subst_l(λ(j: ℕ) => nth(replace(xs, i, x), j) = Some(y), same_, is);
+                        have x_is: x = y := Option::some_inj(_, _, (std::data::list::words::written(xs, i, x, low)).symm.trans(is2));
+                        eq_subst_r(λ(j: ℕ) => ∃ v: u64, nth(replace(ws, i / per(w), new), j / per(w)) = Some(v) ∧ item_in(w, v, BitVec::ofNat(j % per(w))) = y, same_, ⟨new, ⟨there, (item_put(w, word, k, x, (number_is(w, i, i)).left)).trans(x_is)⟩⟩)
+                    } else {
+                        have old := (unchanged(xs, i, j, x, same_)).symm.trans(is);
+                        have ⟨v, at_, v_is⟩ := p.each(j, y, old);
+                        if word_: j / per(w) = i / per(w) {
+                            have v_word: v = word := Option::some_inj(_, _, at_.symm.trans((cong(λ(n: ℕ) => nth(ws, n), _, _, word_)).trans(here)));
+                            have other: ¬((BitVec::ofNat(j % per(w)): u64) = k) := λ e => same_((number_is(w, j, i)).right(word_, e));
+                            ⟨new, ⟨(cong(λ(n: ℕ) => nth(replace(ws, i / per(w), new), n), _, _, word_)).trans(there), (item_else(w, word, k, BitVec::ofNat(j % per(w)), x, (number_is(w, i, i)).left, (number_is(w, j, j)).left, other)).trans((cong(λ(v: u64) => item_in(w, v, BitVec::ofNat(j % per(w))), _, _, v_word.symm)).trans(v_is))⟩⟩
+                        } else {
+                            ⟨v, ⟨(unchanged(ws, i / per(w), j / per(w), new, word_)).trans(at_), v_is⟩⟩
+                        }
+                    }
+                })
+            }
+
+            // ## Whole words
+            theorem whole_item(word, k: u64): item_in(Width::w64, word, k) = word { by bv_decide }
+
+            theorem whole_put(word, k, x: u64): with_item(Width::w64, word, k, x) = x { by bv_decide }
+
+            theorem over_one(i: ℕ): i / 1 = i { by omega }
+
+            // A block of `u64` is the list of its words.
+            theorem packed_whole(ws: List<u64>): Packed(Width::w64, ws, ws) { Packed::mk(Refl(), λ i x is => ⟨x, ⟨(cong(λ(n: ℕ) => nth(ws, n), _, _, over_one(i))).trans(is), whole_item(x, _)⟩⟩) }
+
+            theorem whole_packed(ws, xs: List<u64>, p: Packed(Width::w64, ws, xs)): ws = xs {
+                ext_nth(ws, xs, p.long, λ i low => match e: nth(xs, i) {
+                    None => false_elim(nth_none_past(xs, i, e, eq_subst_l(λ(n: ℕ) => i < n, p.long, low))),
+                    Some(x) => {
+                        have ⟨word, at_, is⟩ := p.each(i, x, e);
+                        have one: nth(ws, i) = Some(word) := (cong(λ(n: ℕ) => nth(ws, n), _, _, (over_one(i)).symm)).trans(at_);
+                        one.trans(cong(λ(x: u64) => Some(x), _, _, (whole_item(word, _)).symm.trans(is)))
+                    }
+                })
+            }
+        }
+    }
+}

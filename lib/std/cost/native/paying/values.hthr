@@ -1,0 +1,433 @@
+// What is known of each value, for all runs at once.
+//
+//     8 := 4 + 7          if 4 holds `i` and 7 holds 1, then 8 holds the sum `i + 1`,
+//                         provided that it follows that this fits in a word
+//     9 := 8 < 2          a test: if it is `true`, then `i + 2 <= n`, and if not, `n <= i + 1`
+//
+// `known_of` says it for each operation, and `known_of_right` that it is so in every run. What
+// it doesn't understand it calls `nothing`, and that is always right.
+import self::sums;
+import std::core;
+import std::core::loop;
+import std::cost::native::notes;
+import std::cost::native::steps;
+import std::num;
+import std::num::facts;
+import std::word;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+
+namespace Native {
+    inductive Known {
+        // The number is this sum.
+        sum(p: Sum),
+        // What follows if the bit is `true`, and if it isn't.
+        test(yes: List<Sum>, no: List<Sum>),
+        nothing
+    }
+
+    fn Known::means(k: Known, env: Open(), a: ℕ) → Sort {
+        match k {
+            sum(p) => Worth(env, p, a),
+            test(yes, no) => (0 < a → All_hold(env, yes)) ∧ (a = 0 → All_hold(env, no)),
+            nothing => Unit,
+        }
+    }
+
+    // ## In scope
+    fn known_at(known: Table<Known>, n: ℕ) → Known { Option::unwrap_or(Table::get(known, n), nothing) }
+
+    // All of it is so, in this run.
+    struct Knows(ts: Scope(), env: Open(), known: Table<Known>, e: Env(ts)) {
+        size: known.size = ts.size,
+        each: ∀ n: ℕ, ∀ a: Number(), held(e, n) = Some(a) → (known_at(known, n)).means(env, a.fst)
+    }
+
+    theorem knows_look({ env: Open() }, { known: Table<Known> }, { ts: Scope() }, { t: Ty }, { e: Env(ts) }, h: Knows(ts, env, known, e), x: Place(ts, t)): (known_at(known, x.n)).means(env, as_number(t)(look(e, x))) { h.each(x.n, _, held_look(e, x)) }
+
+    theorem knows_push({ env: Open() }, { known: Table<Known> }, { ts: Scope() }, { t: Ty }, { e: Env(ts) }, h: Knows(ts, env, known, e), k: Known, v: Val(t), new: k.means(env, as_number(t)(v))): Knows(Table::push(ts, t), env, Table::push(known, k), push(e, v)) {
+        Knows {
+            size: mapped(λ n => n + 1, h.size),
+            each: λ n a is => match split(n, ts.size, held_below(push(e, v), n, a, is)) {
+                before(old) => {
+                    have there: n < known.size := {
+                        rw(h.size);
+                        old
+                    };
+                    rw(known_at, Table::get_older(known, k, n, there));
+                    h.each(n, a, held_older(e, v, n, old).symm.trans(is))
+                },
+                last(at_end) => {
+                    rw(at_end) in is;
+                    rw(at_end, -(h.size), known_at, Table::get_newest(known, k));
+                    rw(-(Option::some_inj(_, _, held_newest(e, v).symm.trans(is))));
+                    new
+                },
+            }
+        }
+    }
+
+    // ## Operations
+    fn never → Sum { just(1) }
+
+    fn if_so(b: Bool, k: Known) → Known {
+        match b {
+            true => k,
+            false => nothing,
+        }
+    }
+
+    theorem if_so_right({ env: Open() }, b: Bool, k: Known, a: ℕ, h: b = true → k.means(env, a)): (if_so(b, k)).means(env, a) {
+        match b {
+            true => h(Refl()),
+            false => (),
+        }
+    }
+
+    fn with_sum(a: Known, f: Sum → Known) → Known {
+        match a {
+            sum(p) => f(p),
+            _ => nothing,
+        }
+    }
+
+    theorem with_sum_right({ env: Open() }, k: Known, f: Sum → Known, a, b: ℕ, h: k.means(env, a), then: ∀ p: Sum, Worth(env, p, a) → (f(p)).means(env, b)): (with_sum(k, f)).means(env, b) {
+        match k {
+            sum(p) => then(p, h),
+            test(_, _) => (),
+            nothing => (),
+        }
+    }
+
+    // The optimizer writes `x - 1` as `x + 18446744073709551615`. So a large number is what is missing to `2 ^ n`.
+    fn missing(n: ℕ, q: Sum) → Option<ℕ> {
+        match q.parts {
+            Nil => if leb(2 ^ (n - 1), q.plus - q.minus) { Some(2 ^ n - (q.plus - q.minus)) } else { None },
+            Cons(_, _) => None,
+        }
+    }
+
+    theorem plain_worth(b, x, y, p, m: ℕ, f: x = 0, g: y = 0, h: b + (y + m) = x + p): p - m = b { by omega }
+
+    theorem missing_is({ env: Open() }, n: ℕ, q: Sum, b: ℕ, h: Worth(env, q, b)): ∀ d: ℕ, missing(n, q) = Some(d) → d = 2 ^ n - b {
+        let ⟨parts, plus, minus⟩ := q;
+        match parts generalizing (h) {
+            Nil => λ d is => {
+                let ⟨_, same⟩ := if_some_is(_, _, d, is);
+                have number: plus - minus = b := plain_worth(b, 0, 0, plus, minus, Refl(), Refl(), h);
+                rw(-number);
+                (Option::some_inj(_, _, same)).symm
+            },
+            Cons(_, _) => λ d no => Option::none_ne_some(d, no, _),
+        }
+    }
+
+    // `x + y`, if it follows that it fits.
+    fn known_sum(facts: List<Sum>, n: ℕ, p, q: Sum) → Known {
+        match missing(n, q) {
+            None => if_so(follows(facts, plus_sum(plus_sum(p, q), just(1)), just(2 ^ n)), sum(plus_sum(p, q))),
+            Some(d) => if_so(follows(facts, just(d), p), sum(minus_sum(p, just(d)))),
+        }
+    }
+
+    theorem known_sum_right({ env: Open() }, facts: List<Sum>, all: All_hold(env, facts), { n: ℕ }, x, y: BitVec(n), p, q: Sum, h: Worth(env, p, x.toNat()), g: Worth(env, q, y.toNat())): (known_sum(facts, n, p, q)).means(env, (x + y).toNat()) {
+        rw(known_sum);
+        match large: missing(n, q) {
+            None => if_so_right(_, _, _, λ ok => {
+                have fits := follows_right(facts, ok, all, worth_plus(worth_plus(h, g), worth_just(env, 1)), worth_just(env, 2 ^ n));
+                have same := further(x, y, by omega);
+                rw(same);
+                worth_plus(h, g)
+            }),
+            Some(d) => if_so_right(_, _, _, λ ok => {
+                have some := follows_right(facts, ok, all, worth_just(env, d), h);
+                have same := around(x, y, d, missing_is(n, q, _, g, d, large), some);
+                have same: (x + y).toNat() = x.toNat() - d := by omega;
+                rw(same);
+                worth_minus(h, worth_just(env, d), some)
+            }),
+        }
+    }
+
+    fn known_difference(facts: List<Sum>, p, q: Sum) → Known { if_so(follows(facts, q, p), sum(minus_sum(p, q))) }
+
+    theorem known_difference_right({ env: Open() }, facts: List<Sum>, all: All_hold(env, facts), { n: ℕ }, x, y: BitVec(n), p, q: Sum, h: Worth(env, p, x.toNat()), g: Worth(env, q, y.toNat())): (known_difference(facts, p, q)).means(env, (x - y).toNat()) {
+        if_so_right(_, _, _, λ ok => {
+            have some := follows_right(facts, ok, all, g, h);
+            have same: (x - y).toNat() = x.toNat() - y.toNat() := by omega;
+            rw(same);
+            worth_minus(h, g, some)
+        })
+    }
+
+    // The same number in another type.
+    fn known_resized(facts: List<Sum>, w: ℕ, p: Sum) → Known { if_so(follows(facts, plus_sum(p, just(1)), just(2 ^ w)), sum(p)) }
+
+    theorem known_resized_right({ env: Open() }, facts: List<Sum>, all: All_hold(env, facts), { v: ℕ }, w: ℕ, x: BitVec(v), p: Sum, h: Worth(env, p, x.toNat())): (known_resized(facts, w, p)).means(env, (BitVec::resize(x, w)).toNat()) {
+        if_so_right(_, _, _, λ ok => {
+            have fits := follows_right(facts, ok, all, worth_plus(h, worth_just(env, 1)), worth_just(env, 2 ^ w));
+            have same: (BitVec::resize(x, w)).toNat() = x.toNat() := BitVec::toNat_ofNat(w, x.toNat(), by omega);
+            rw(same);
+            h
+        })
+    }
+
+    // ## Tests
+    theorem at_most_itself({ m, n: ℕ }, h: n = m): m <= n { by omega }
+
+    theorem no_less(a, b: ℕ, h: ¬(Succ(a) <= b)): b <= a { by omega }
+
+    theorem bit_means({ env: Open() }, yes, no: List<Sum>, b: Bool, f: b = true → All_hold(env, yes), g: b = false → All_hold(env, no)): (test(yes, no)).means(env, as_number(Ty::bit)(b)) {
+        match b {
+            true => ⟨λ _ => f(Refl()), λ no => false_elim(succ_ne_zero(0, no))⟩,
+            false => ⟨λ no => false_elim(below_zero(0, no)), λ _ => g(Refl())⟩,
+        }
+    }
+
+    fn known_compare(k: Compare, p, q: Sum) → Known {
+        match k {
+            below => test([at_most_sum(plus_sum(p, just(1)), q)], [at_most_sum(q, p)]),
+            at_most => test([at_most_sum(p, q)], [at_most_sum(plus_sum(q, just(1)), p)]),
+            equal => test([at_most_sum(p, q), at_most_sum(q, p)], []),
+            _ => nothing,
+        }
+    }
+
+    theorem known_compare_right({ env: Open() }, k: Compare, { n: ℕ }, x, y: BitVec(n), p, q: Sum, h: Worth(env, p, x.toNat()), g: Worth(env, q, y.toNat())): (known_compare(k, p, q)).means(env, as_number(Ty::bit)(compare_of(k, x, y))) {
+        match k {
+            below => bit_means(_, _, x.unsigned_lt_bit(y), λ is => ⟨at_most_holds(worth_plus(h, worth_just(env, 1)), g, one_apart(_, _, le_of_leb(_, _, is))), ()⟩, λ is => ⟨at_most_holds(g, h, no_less(_, _, not_le_of_leb(_, _, is))), ()⟩),
+            at_most => bit_means(_, _, x.unsigned_le_bit(y), λ is => ⟨at_most_holds(h, g, le_of_leb(_, _, is)), ()⟩, λ is => ⟨at_most_holds(worth_plus(g, worth_just(env, 1)), h, not_at_most(_, _, not_le_of_leb(_, _, is))), ()⟩),
+            equal => bit_means(_, _, x.eq_bit(y), λ is => {
+                have same: x.toNat() = y.toNat() := same_sound(_, _, is);
+                ⟨at_most_holds(h, g, at_most_itself(same.symm)), ⟨at_most_holds(g, h, at_most_itself(same)), ()⟩⟩
+            }, λ _ => ()),
+            _ => (),
+        }
+    }
+
+    // What follows from a bit. Nothing is known of most.
+    fn Known::yes(k: Known) → List<Sum> {
+        match k {
+            test(yes, _) => yes,
+            _ => [],
+        }
+    }
+
+    fn Known::no(k: Known) → List<Sum> {
+        match k {
+            test(_, no) => no,
+            _ => [],
+        }
+    }
+
+    theorem yes_holds({ env: Open() }, k: Known, a: ℕ, h: k.means(env, a), some: 0 < a): All_hold(env, k.yes()) {
+        match k {
+            sum(_) => (),
+            test(_, _) => h.left(some),
+            nothing => (),
+        }
+    }
+
+    theorem no_holds({ env: Open() }, k: Known, a: ℕ, h: k.means(env, a), none: a = 0): All_hold(env, k.no()) {
+        match k {
+            sum(_) => (),
+            test(_, _) => h.right(none),
+            nothing => (),
+        }
+    }
+
+    theorem together_hold(env: Open(), xs, ys: List<Sum>, h: All_hold(env, xs), g: All_hold(env, ys)): All_hold(env, xs ++ ys) {
+        match xs generalizing (h) {
+            Nil => g,
+            Cons(_, _) with (ih) => ⟨h.left, ih(h.right)⟩,
+        }
+    }
+
+    // Nothing is open in it, and it is above 0.
+    fn above_zero(p: Sum) → Bool {
+        match p.parts {
+            Nil => ! leb(p.plus, p.minus),
+            Cons(_, _) => false,
+        }
+    }
+
+    theorem plainly_above(x, y, p, m: ℕ, f: x = 0, g: y = 0, low: x + p <= y + m): p <= m { by omega }
+
+    theorem above_zero_right(env: Open(), p: Sum): above_zero(p) = true → Low(env, p) → Empty {
+        let ⟨parts, plus, minus⟩ := p;
+        match parts {
+            Nil => λ h low => {
+                have above: (! leb(plus, minus)) = true := h;
+                rw(leb_true(_, _, plainly_above(_, _, plus, minus, Refl(), Refl(), low))) in above;
+                impossible_ft(above)
+            },
+            Cons(_, _) => λ no => impossible_ft(no),
+        }
+    }
+
+    // They can never be so. Only what is plain to see is found.
+    fn hopeless(facts: List<Sum>) → Bool {
+        match facts {
+            Nil => false,
+            Cons(p, _) with (rest) => above_zero(p) || rest,
+        }
+    }
+
+    theorem hopeless_right(env: Open(), facts: List<Sum>): hopeless(facts) = true → All_hold(env, facts) → Empty {
+        match facts {
+            Nil => λ no => impossible_ft(no),
+            Cons(p, _) with (ih) => λ h all => match Bool::or_true_split(_, _, h) {
+                Inl(now) => above_zero_right(env, p, now, all.left),
+                Inr(later) => ih(later, all.right),
+            },
+        }
+    }
+
+    // What follows from one of the two, if it isn't known which. Behind a constant `true` it is known.
+    fn either(xs, ys: List<Sum>) → List<Sum> { if hopeless(xs) { ys } else { if hopeless(ys) { xs } else { [] } } }
+
+    theorem either_left(env: Open(), xs, ys: List<Sum>, h: All_hold(env, xs)): All_hold(env, either(xs, ys)) {
+        rw(either);
+        match no: hopeless(xs) {
+            true => match hopeless_right(env, xs, no, h) {},
+            false => match hopeless(ys) {
+                true => h,
+                false => (),
+            },
+        }
+    }
+
+    theorem either_right(env: Open(), xs, ys: List<Sum>, h: All_hold(env, ys)): All_hold(env, either(xs, ys)) {
+        rw(either);
+        match hopeless(xs) {
+            true => h,
+            false => match no: hopeless(ys) {
+                true => match hopeless_right(env, ys, no, h) {},
+                false => (),
+            },
+        }
+    }
+
+    fn known_logic(k: Logic, a, b: Known) → Known {
+        match k {
+            and => test(a.yes() ++ b.yes(), either(a.no(), b.no())),
+            or => test(either(a.yes(), b.yes()), a.no() ++ b.no()),
+            xor => nothing,
+        }
+    }
+
+    theorem when_yes({ env: Open() }, k: Known, h: k.means(env, as_number(Ty::bit)(true))): All_hold(env, k.yes()) { yes_holds(k, 1, h, le_refl(1)) }
+
+    theorem when_no({ env: Open() }, k: Known, h: k.means(env, as_number(Ty::bit)(false))): All_hold(env, k.no()) { no_holds(k, 0, h, Refl()) }
+
+    theorem known_logic_right({ env: Open() }, k: Logic, a, b: Known, x, y: Bool, h: a.means(env, as_number(Ty::bit)(x)), g: b.means(env, as_number(Ty::bit)(y))): (known_logic(k, a, b)).means(env, as_number(Ty::bit)(logic_of(k, x, y))) {
+        match k {
+            and => match x generalizing (h) {
+                true => match y generalizing (g) {
+                    true => bit_means(_, _, true, λ _ => together_hold(env, _, _, when_yes(a, h), when_yes(b, g)), λ no => impossible_tf(no)),
+                    false => bit_means(_, _, false, λ no => impossible_ft(no), λ _ => either_right(env, _, _, when_no(b, g))),
+                },
+                false => bit_means(_, _, false, λ no => impossible_ft(no), λ _ => either_left(env, _, _, when_no(a, h))),
+            },
+            or => match x generalizing (h) {
+                true => bit_means(_, _, true, λ _ => either_left(env, _, _, when_yes(a, h)), λ no => impossible_tf(no)),
+                false => match y generalizing (g) {
+                    true => bit_means(_, _, true, λ _ => either_right(env, _, _, when_yes(b, g)), λ no => impossible_tf(no)),
+                    false => bit_means(_, _, false, λ no => impossible_ft(no), λ _ => together_hold(env, _, _, when_no(a, h), when_no(b, g))),
+                },
+            },
+            xor => (),
+        }
+    }
+
+    // ## Every operation
+    fn known_arith(facts: List<Sum>, n: ℕ, k: Arith, a, b: Known) → Known {
+        match k {
+            plus => with_sum(a, λ p => with_sum(b, λ q => known_sum(facts, n, p, q))),
+            minus => with_sum(a, λ p => with_sum(b, λ q => known_difference(facts, p, q))),
+            _ => nothing,
+        }
+    }
+
+    theorem known_arith_right({ env: Open() }, facts: List<Sum>, all: All_hold(env, facts), { n: ℕ }, k: Arith, a, b: Known, x, y: BitVec(n), h: a.means(env, x.toNat()), g: b.means(env, y.toNat())): (known_arith(facts, n, k, a, b)).means(env, (arith_of(k, x, y)).toNat()) {
+        match k {
+            plus => with_sum_right(_, _, _, _, h, λ p f => with_sum_right(_, _, _, _, g, λ q g => known_sum_right(facts, all, x, y, p, q, f, g))),
+            minus => with_sum_right(_, _, _, _, h, λ p f => with_sum_right(_, _, _, _, g, λ q g => known_difference_right(facts, all, x, y, p, q, f, g))),
+            times => (),
+            both => (),
+            either => (),
+            differ => (),
+        }
+    }
+
+    fn known_of(known: Table<Known>, facts: List<Sum>, o: Op, { ts: Scope() }) → Places(ts, takes(o)) → Known {
+        match o {
+            word(_, v) => λ _ => sum(just(v.toNat())),
+            flag(b) => λ _ => match b {
+                true => test([], [never()]),
+                false => test([never()], []),
+            },
+            data(_, xs) => λ _ => sum(just(len(xs))),
+            arith(k, w) => λ xs => known_arith(facts, bits(w), k, known_at(known, xs.fst.n), known_at(known, xs.snd.fst.n)),
+            compare(k, _) => λ xs => with_sum(known_at(known, xs.fst.n), λ p => with_sum(known_at(known, xs.snd.fst.n), λ q => known_compare(k, p, q))),
+            logic(k) => λ xs => known_logic(k, known_at(known, xs.fst.n), known_at(known, xs.snd.fst.n)),
+            invert => λ xs => test((known_at(known, xs.fst.n)).no(), (known_at(known, xs.fst.n)).yes()),
+            resize(_, w) => λ xs => with_sum(known_at(known, xs.fst.n), λ p => known_resized(facts, bits(w), p)),
+            store(_) => λ xs => known_at(known, xs.fst.n),
+            size(_) => λ xs => known_at(known, xs.fst.n),
+            random => λ xs => known_at(known, xs.fst.n),
+            _ => λ _ => nothing,
+        }
+    }
+
+    theorem known_not({ env: Open() }, k: Known, b: Bool, h: k.means(env, as_number(Ty::bit)(b))): (test(k.no(), k.yes())).means(env, as_number(Ty::bit)(Bool::not(b))) {
+        match b generalizing (h) {
+            true => bit_means(_, _, false, λ no => impossible_ft(no), λ _ => when_yes(k, h)),
+            false => bit_means(_, _, true, λ _ => when_no(k, h), λ no => impossible_tf(no)),
+        }
+    }
+
+    theorem means_same({ env: Open() }, k: Known, { a, b: ℕ }, h: k.means(env, a), same: b = a): k.means(env, b) {
+        rw(same);
+        h
+    }
+
+    theorem known_of_right({ env: Open() }, { known: Table<Known> }, { facts: List<Sum> }, all: All_hold(env, facts), { ts: Scope() }, { e: Env(ts) }, h: Knows(ts, env, known, e), o: Op):
+        ∀ xs: Places(ts, takes(o)), Fine(o)(read(takes(o), e)(xs)) → (known_of(known, facts, o)(xs)).means(env, as_number(gives(o))(compute(o)(read(takes(o), e)(xs))))
+    {
+        match o {
+            word(_, v) => λ _ _ => worth_just(env, v.toNat()),
+            flag(b) => λ _ _ => match b {
+                true => bit_means(_, _, true, λ _ => (), λ no => impossible_tf(no)),
+                false => bit_means(_, _, false, λ no => impossible_ft(no), λ _ => ()),
+            },
+            data(_, xs) => λ _ _ => worth_just(env, len(xs)),
+            arith(k, w) => λ xs _ => known_arith_right(facts, all, k, _, _, _, _, knows_look(h, xs.fst), knows_look(h, xs.snd.fst)),
+            compare(k, w) => λ xs _ => with_sum_right(_, _, _, _, knows_look(h, xs.fst), λ p f => with_sum_right(_, _, _, _, knows_look(h, xs.snd.fst), λ q g => known_compare_right(k, _, _, p, q, f, g))),
+            logic(k) => λ xs _ => known_logic_right(k, _, _, _, _, knows_look(h, xs.fst), knows_look(h, xs.snd.fst)),
+            invert => λ xs _ => known_not(_, _, knows_look(h, xs.fst)),
+            resize(_, w) => λ xs _ => with_sum_right(_, _, _, _, knows_look(h, xs.fst), λ p f => known_resized_right(facts, all, bits(w), _, p, f)),
+            store(_) => λ xs _ => means_same(_, knows_look(h, xs.fst), length_replace(_, _, _)),
+            size(_) => λ xs fine => means_same(_, knows_look(h, xs.fst), BitVec::toNat_ofNat(64, _, fine)),
+            random => λ xs _ => knows_look(h, xs.fst),
+            unary(_, _) => λ _ _ => (),
+            shift(_, _) => λ _ _ => (),
+            divide(_, _) => λ _ _ => (),
+            high_product => λ _ _ => (),
+            select(_) => λ _ _ => (),
+            signed_resize(_, _) => λ _ _ => (),
+            word_of_bit(_) => λ _ _ => (),
+            bit_of_word(_) => λ _ _ => (),
+            load(_) => λ _ _ => (),
+            prefix(_) => λ _ _ => (),
+            suffix(_) => λ _ _ => (),
+            known => λ _ _ => (),
+            lanes(_, _) => λ _ _ => (),
+            owning(_) => λ _ _ => (),
+            peek => λ _ _ => (),
+            poke => λ _ _ => (),
+        }
+    }
+}

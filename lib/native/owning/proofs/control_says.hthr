@@ -54,7 +54,7 @@ namespace Native {
             }
 
             // Calls of routines with a plan are right, for these depths.
-            fn Calls_right<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), does_: Does(), asks: Comes(), plans: Plans()) → Sort { (f: Native::Routine) → (takes: List<Bool>) → plans(f.name) == Some(takes) → (v: Vals(f.params)) → Or<Exists<Left(f.ways)>(|x| does_(f, v, x)), Exists<Nat>(|n| Exists<Outside()>(|w| Pair<pow(2, 64) <= n, asks(f, v, n, w)>))> → (m: X) → (was: Contents()) → K.is_.Holds(m, was) → (new: List<Value>) → (blocks: List<Option<Nat>>) → Kept(was, listed(f.params)(v), new, blocks) → Sent_apart(sent_blocks(true, f.params)(takes, blocks), sent_blocks(false, f.params)(takes, blocks)) → Call_ends(C, D, K, does_, asks, f, takes, v, m, was, new, blocks) }
+            fn Calls_right<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), does_: Does(), asks: Comes(), plans: Plans()) → Sort { (f: Native::Routine) → (takes: List<Bool>) → plans(f.name) == Some(takes) → (v: Vals(f.params)) → Or<Exists<Left(f.ways)>(|x| does_(f, v, x)), Exists<Wanted>(|n| Exists<Outside()>(|w| Pair<Beyond(n), asks(f, v, n, w)>))> → (m: X) → (was: Contents()) → K.is_.Holds(m, was) → (new: List<Value>) → (blocks: List<Option<Nat>>) → Kept(was, listed(f.params)(v), new, blocks) → Sent_apart(sent_blocks(true, f.params)(takes, blocks), sent_blocks(false, f.params)(takes, blocks)) → Call_ends(C, D, K, does_, asks, f, takes, v, m, was, new, blocks) }
 
             struct Around<X>(C: Heap_code, D: Does()) {
                 K: In_code::<X>(C, D),
@@ -69,17 +69,17 @@ namespace Native {
                 calls: Calls_right(C, D, K, does_, asks, plans),
                 // A routine without a plan does the same in the new program, and it never asks for memory.
                 same_: (f: Native::Routine) → plans(f.name) == None → is_door(f) == false → (v: Vals(f.params)) → (x: Left(f.ways)) → does_(f, v, x) → D(f, v, x),
-                quiet: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (n: Nat) → (w: Outside()) → asks(f, v, n, w) → Empty,
+                quiet: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (n: Wanted) → (w: Outside()) → asks(f, v, n, w) → Empty,
                 // The things that this routine is lent.
                 mine: List<Lent>
             }
 
             // It ran out. The old program asks for `n` places, and the things from outside are `w`.
-            struct Out_of<X>(C: Heap_code, D: Does(), A: Around::<X>(C, D), n: Nat, w: Outside(), ys: List<Value>) {
+            struct Out_of<X>(C: Heap_code, D: Does(), A: Around::<X>(C, D), n: Wanted, w: Outside(), ys: List<Value>) {
                 m: X,
                 after: Contents(),
                 things: List<Value>,
-                why: Or<pow(2, 64) <= n, A.K.No(m, n)>,
+                why: Or<Beyond(n), A.K.No(m, n)>,
                 holds: A.K.is_.Holds(m, after),
                 is_: ys == append(A.K.is_.moving(m), things),
                 then: things_then(A.mine, w) == Some(things),
@@ -88,12 +88,12 @@ namespace Native {
 
             // # How a piece of code ends
             // Of the old code: it leaves (`goes`), or it asks for so many places (`asks`).
-            fn Gets_there(outs: Ways(), goes: Left(outs) → Sort, asks: Nat → Outside() → Sort) → Sort { Or<Exists<Left(outs)>(goes), Exists<Nat>(|n| Exists<Outside()>(|w| Pair<pow(2, 64) <= n, asks(n, w)>))> }
+            fn Gets_there(outs: Ways(), goes: Left(outs) → Sort, asks: Wanted → Outside() → Sort) → Sort { Or<Exists<Left(outs)>(goes), Exists<Wanted>(|n| Exists<Outside()>(|w| Pair<Beyond(n), asks(n, w)>))> }
 
             // Of the new code, seen from the state at its beginning. It leaves to the same label with what is due there, or by the way
             // behind all others, since it ran out.
-            fn Good_end<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), now: Now, t: Table<Value>, who: Names(), bs: Contents(), ls: List<Label>, outs: Ways(), goes: Left(outs) → Sort, asks: Nat → Outside() → Sort) → End() {
-                |k, ys| Or<Exists<Left(outs)>(|r| Pair<goes(r), Exists<List<Value>>(|zs| Pair<returned(outs)(r) == (k, zs), Handed(C, A.K.is_, A.was, A.given, now, t, who, bs, label_at(ls, k), zs, ys)>)>), Pair<k == len(ls), Exists<Nat>(|n| Exists<Outside()>(|w| Pair<asks(n, w), Out_of(C, D, A, n, w, ys)>))>>
+            fn Good_end<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), now: Now, t: Table<Value>, who: Names(), bs: Contents(), ls: List<Label>, outs: Ways(), goes: Left(outs) → Sort, asks: Wanted → Outside() → Sort) → End() {
+                |k, ys| Or<Exists<Left(outs)>(|r| Pair<goes(r), Exists<List<Value>>(|zs| Pair<returned(outs)(r) == (k, zs), Handed(C, A.K.is_, A.was, A.given, now, t, who, bs, label_at(ls, k), zs, ys)>)>), Pair<k == len(ls), Exists<Wanted>(|n| Exists<Outside()>(|w| Pair<asks(n, w), Out_of(C, D, A, n, w, ys)>))>>
             }
 
             // Every label can be used from here.
@@ -165,7 +165,7 @@ namespace Native {
                 have same_: (v: Nat) → Same_for(now, at_value(n, now), v) = |v| Same_for::mk(Refl(), |free| free, Refl(), Refl());
                 In_step::mk(s.who, s.bs, s.holds, s.tidy, s.size, s.steady, s.heap, s.heap_long, |v, x, is| stands_on(|_, _, is| is, same_(v), |c, has_| (has_, Refl()), s.tidy, now.places(v))(s.values(v, x, is)), |c, v, has_| {
                     let o = s.owned(c, v, has_);
-                    Owned::mk(o.start, o.size, o.slots, o.at_, o.placed, o.ours, o.value, o.some, o.begins, o.is_)
+                    Owned::mk(o.start, o.size, o.wide, o.slots, o.at_, o.placed, o.ours, o.value, o.some, o.begins, o.is_)
                 }, s.things, s.lent, s.ours_old)
             }
 
@@ -186,14 +186,14 @@ namespace Native {
             }
 
             // # Two ways on
-            theorem good_as<X>({ C: Heap_code }, { D: Does() }, { A: Around::<X>(C, D) }, { now: Now }, { t: Table<Value> }, { who: Names() }, { bs: Contents() }, { ls: List<Label> }, { outs: Ways() }, { goes, goes2: Left(outs) → Sort }, { asks, asks2: Nat → Outside() → Sort }, f: (r: Left(outs)) → goes(r) → goes2(r), g: (n: Nat) → (w: Outside()) → asks(n, w) → asks2(n, w), k: Nat, ys: List<Value>, h: Good_end(A, now, t, who, bs, ls, outs, goes, asks)(k, ys)): Good_end(A, now, t, who, bs, ls, outs, goes2, asks2)(k, ys) {
+            theorem good_as<X>({ C: Heap_code }, { D: Does() }, { A: Around::<X>(C, D) }, { now: Now }, { t: Table<Value> }, { who: Names() }, { bs: Contents() }, { ls: List<Label> }, { outs: Ways() }, { goes, goes2: Left(outs) → Sort }, { asks, asks2: Wanted → Outside() → Sort }, f: (r: Left(outs)) → goes(r) → goes2(r), g: (n: Wanted) → (w: Outside()) → asks(n, w) → asks2(n, w), k: Nat, ys: List<Value>, h: Good_end(A, now, t, who, bs, ls, outs, goes, asks)(k, ys)): Good_end(A, now, t, who, bs, ls, outs, goes2, asks2)(k, ys) {
                 match h {
                     Inl(left) => Inl(⟨left.witness, (f(_, left.proof.fst), left.proof.snd)⟩),
                     Inr(out) => Inr((out.fst, ⟨out.snd.witness, ⟨out.snd.proof.witness, (g(_, _, out.snd.proof.proof.fst), out.snd.proof.proof.snd)⟩⟩))
                 }
             }
 
-            theorem gets_as({ outs: Ways() }, { goes, goes2: Left(outs) → Sort }, { asks, asks2: Nat → Outside() → Sort }, f: (r: Left(outs)) → goes(r) → goes2(r), g: (n: Nat) → (w: Outside()) → asks(n, w) → asks2(n, w), h: Gets_there(outs, goes, asks)): Gets_there(outs, goes2, asks2) {
+            theorem gets_as({ outs: Ways() }, { goes, goes2: Left(outs) → Sort }, { asks, asks2: Wanted → Outside() → Sort }, f: (r: Left(outs)) → goes(r) → goes2(r), g: (n: Wanted) → (w: Outside()) → asks(n, w) → asks2(n, w), h: Gets_there(outs, goes, asks)): Gets_there(outs, goes2, asks2) {
                 match h {
                     Inl(left) => Inl(⟨left.witness, f(_, left.proof)⟩),
                     Inr(out) => Inr(⟨out.witness, ⟨out.proof.witness, (out.proof.proof.fst, g(_, _, out.proof.proof.snd))⟩⟩)
@@ -207,7 +207,7 @@ namespace Native {
                         true => |no| found_no(no, _),
                         false => |is| ⟨m, ((found_ok(_, _, is)).symm, s.snd(e))⟩
                     },
-                    block(_, _) => |s, _, _| impossible_tf((mapped(|x: Value| is_block(x.ty), s.proof.fst)).symm.trans(plain))
+                    block(_, _, _) => |s, _, _| impossible_tf((mapped(|x: Value| is_block(x.ty), s.proof.fst)).symm.trans(plain))
                 }
             }
 

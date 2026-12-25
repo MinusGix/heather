@@ -11,7 +11,7 @@ use heather_k1_modules::{Client, Elaborated, Hash, digest};
 use heather_syntax_v2::{Ast, DeclId, Item, parse_file};
 use heather_trace as trace;
 use routines::{Choice, Stuck};
-use std::cell::{Cell, RefCell};
+use std::{cell::{Cell, RefCell}, collections::BTreeSet};
 
 /// What the compiler assumes about the processor.
 const TARGET: &str = "Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run.";
@@ -267,6 +267,8 @@ struct Questions {
     opened: Cell<bool>,
     /// Why there is no code, if another routine could help.
     stuck: RefCell<Option<Stuck>>,
+    /// The generic functions of the program, with the types that they are called with.
+    given: RefCell<BTreeSet<String>>,
 }
 
 /// Whether a module can be named in an `import`. A file called `by` or `a b` can't.
@@ -322,7 +324,7 @@ impl Questions {
         imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
         files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, refused: vec![] });
         let exports = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
-        Ok(Self { files, modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), opened: Cell::new(false), stuck: RefCell::new(None) })
+        Ok(Self { files, modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
     }
 
     /// The name of a declaration as someone knows it who wrote its file.
@@ -372,15 +374,24 @@ impl Questions {
     }
 
     /// What the reader says if there is no code. If a function calls itself, a routine helps.
-    fn unread(&self, module: &str, why: String) -> String {
+    fn unread(&self, client: &Client<'_>, module: &str, before: &str, path: &str, why: String) -> String {
         let name = why.split_once("can't make code for `").and_then(|(_, rest)| rest.split_once("`: this function calls itself"));
-        if let Some((name, _)) = name { *self.stuck.borrow_mut() = Some(Stuck::CallsItself(name.to_owned(), module.to_owned())) }
+        if let Some((name, _)) = name {
+            *self.stuck.borrow_mut() = Some(Stuck::CallsItself(name.to_owned(), module.to_owned()));
+            if let Ok(trial) = ask(client, "find the types of its calls", &self.question(&format!("{before}    fn types → {path} = {path} {{ Refl() }}\n"))) { self.learn(&trial, trial.len() - 1) }
+        }
         why
     }
 
     /// The function that this is the routine of.
     fn whose(&self, code: &Code, routine: &Routine) -> String {
         code.called.iter().find(|c| c.part() == routine.part).map_or_else(|| self.exports[routine.of].clone(), |c| c.of.clone())
+    }
+
+    /// Find out with which types the function is run that declaration `i` is the code of.
+    fn learn(&self, trial: &Elaborated<'_>, i: usize) {
+        let own = routines::modules(self);
+        self.given.borrow_mut().extend(trial.given_types(i, &|module| own.contains(module)));
     }
 
     /// This routine is too much for one proof.
@@ -411,12 +422,13 @@ impl Questions {
         let advice = if mentions_nat { "\nA `Nat` can be larger than any register. Use a word, such as `u64`" } else { "" };
         // The module can have a name that nobody wrote.
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = ask(client, "read the function", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read }}\n"))).map_err(|e| refuse(&(self.unread(module, said(e)) + advice)))?;
+        let mut trial = ask(client, "read the function", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read }}\n"))).map_err(|e| refuse(&(self.unread(client, module, "", &path, said(e)) + advice)))?;
         // issues/native-reader-long-functions.md
         if trial.body(0).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
             return Err(refuse("it is too long: what the reader makes of it is nested more deeply than a proof may be.\nSplit the function into shorter ones"))
         }
         let odd = || refuse("the reader's answer isn't code");
+        self.learn(&trial, 0);
         let (calls, remarks) = (code.callees(&mut trial, 0, NEEDS).ok_or_else(odd)?, trial.remarks());
         let number = trial.body(0).and_then(number);
         let (tested, open) = trial.body(1).and_then(|guard| Some((bits(&trial, guard, TESTED)?, bits(&trial, guard, OPEN)?))).ok_or_else(odd)?;
@@ -449,7 +461,9 @@ impl Questions {
     fn begin<'c>(&self, client: &'c Client<'_>, natives: String) -> io::Result<Elaborated<'c>> {
         *self.natives.borrow_mut() = natives;
         let _phase = trace::phase_of("question", "read the functions");
-        client.begin(&self.question(""))
+        let read = client.begin(&self.question(""));
+        if read.is_err() { self.natives.borrow_mut().clear(); }
+        read
     }
 
     /// What the optimizer says about the exported functions, and then about those that they call.
@@ -461,6 +475,7 @@ impl Questions {
         // Nobody asked for the names of these parameters. The source has them where a place is found.
         for c in &code.called { if !functions.iter().any(|f| f.path == c.of) { all.push(self.report(client, code, About { path: &c.of, part: &c.part(), names: "[]", params: &[] }).map(|mut r| {
             r.routine = self.choice.chosen.iter().find(|f| f.path == c.of).map(|f| f.why.clone());
+            if c.of.contains('<') { r.name = routines::shown(&c.of) }
             r
         })) } }
         all
@@ -749,7 +764,7 @@ impl Code {
             let part = self.called[c].part();
             if find(all, &part, *number).is_some() { continue }
             self.add_called(all, calls, of, if trouble.is_empty() { CALLS } else { trouble });
-            all.push(Routine { name: function.clone(), part, about: format!("The code of `{name}`."), number: *number, calls: calls.clone(), of, trouble, ..Routine::default() })
+            all.push(Routine { name: routines::symbol(function), part, about: format!("The code of `{name}`."), number: *number, calls: calls.clone(), of, trouble, ..Routine::default() })
         }
     }
 
@@ -948,7 +963,7 @@ fn needs(trial: &Elaborated<'_>, code: &Expr, field: usize) -> Option<Vec<Need>>
     };
     if let Some(inside) = enters(trial, code) {
         let (id, name) = named(&inside[2])?;
-        let of = named(&inside[1]).map_or_else(|| name.clone(), |f| f.1);
+        let of = trial.in_source(&inside[1]).unwrap_or_else(|| name.clone());
         return Some(vec![Need { id, name, of }])
     }
     let (_, args) = code.spine();
@@ -961,7 +976,7 @@ fn needs(trial: &Elaborated<'_>, code: &Expr, field: usize) -> Option<Vec<Need>>
         let (_, linked) = one.spine();
         let (id, name) = named(linked.get(2)?)?;
         // Someone can also register code for a function that has no name.
-        let of = named(&linked[1]).map_or_else(|| name.clone(), |f| f.1);
+        let of = trial.in_source(&linked[1]).unwrap_or_else(|| name.clone());
         out.push(Need { id, name, of });
         rest = more.clone();
     }
@@ -1062,21 +1077,28 @@ fn shape(trial: &Elaborated<'_>, body: &Expr) -> Option<Shape> {
     }
 }
 
-/// The declaration of a function. Its name includes its namespaces.
-fn function(ast: &Ast<'_>, name: &str) -> Option<DeclId> {
-    fn find(ast: &Ast<'_>, ids: &[DeclId], scope: &str, name: &str) -> Option<DeclId> {
-        ids.iter().find_map(|&id| match &ast[id].kind.item {
-            Item::Namespace(n, inner) => find(ast, inner, &format!("{scope}{}::", ast[n.kind]), name),
-            Item::Mutual(inner) => find(ast, inner, scope, name),
-            Item::Fn(h, ..) => {
-                let qualifier: String = heather_elab_v2_arena::Module::qualifier(ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect();
-                (format!("{scope}{qualifier}{}", ast[h.name.kind]) == name).then_some(id)
+/// The functions of a file. Their names include their namespaces.
+fn functions<'a>(ast: &'a Ast<'a>) -> Vec<(String, DeclId)> {
+    fn add(ast: &Ast<'_>, ids: &[DeclId], scope: &str, all: &mut Vec<(String, DeclId)>) {
+        for &id in ids {
+            match &ast[id].kind.item {
+                Item::Namespace(n, inner) => add(ast, inner, &format!("{scope}{}::", ast[n.kind]), all),
+                Item::Mutual(inner) => add(ast, inner, scope, all),
+                Item::Fn(h, ..) => {
+                    let qualifier: String = heather_elab_v2_arena::Module::qualifier(ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect();
+                    all.push((format!("{scope}{qualifier}{}", ast[h.name.kind]), id))
+                }
+                _ => {}
             }
-            _ => None,
-        })
+        }
     }
-    find(ast, &ast.roots, "", name)
+    let mut all = vec![];
+    add(ast, &ast.roots, "", &mut all);
+    all
 }
+
+/// The declaration of a function. Its name includes its namespaces.
+fn function(ast: &Ast<'_>, name: &str) -> Option<DeclId> { functions(ast).into_iter().find(|f| f.0 == name).map(|f| f.1) }
 
 /// The signature of a function as its source has it, and its parameters: each
 /// name, and what was written for it.

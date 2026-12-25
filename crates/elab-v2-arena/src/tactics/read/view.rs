@@ -409,7 +409,10 @@ impl Reader<'_, '_, '_> {
     fn again(&mut self, e: &mut Exp) -> Result<Option<View>> {
         let own = self.recursion.as_ref().unwrap();
         let (f, count) = (own.f, own.count + 1);
-        if e.args.len() != count { return Ok(None) }
+        // With other types it's another function.
+        let given = self.t.el.a.head_args(f).1;
+        if e.args.len() != given.len() + count || !self.same_types(&given, e)? { return Ok(None) }
+        Self::take(e, given.len());
         let mut args = Self::take(e, count);
         let less = args.pop().unwrap();
         // The proof that the arguments are smaller is not part of what is called.
@@ -433,6 +436,15 @@ impl Reader<'_, '_, '_> {
         let mut out = e.args.split_off(at);
         out.reverse();
         out
+    }
+
+    /// Whether the first arguments of `e` are these types and instances. They are closed.
+    fn same_types(&mut self, given: &[Local], e: &Exp) -> Result<bool> {
+        for (i, &x) in given.iter().enumerate() {
+            let y = self.t.term(&e.args[e.args.len() - 1 - i])?;
+            if x != y && (!self.t.el.a.is_closed(y) || self.t.el.a.attempt(self.t.el.module, x, y, false).is_err()) { return Ok(false) }
+        }
+        Ok(true)
     }
 
     fn applied(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {
@@ -529,11 +541,14 @@ impl Reader<'_, '_, '_> {
             let (start, l) = (args.pop().unwrap(), args.pop().unwrap());
             return Ok(Some(View::Run(key, Run::Loop { s: self.t.term(&args[0])?, r: self.t.term(&args[1])?, l, start })))
         }
-        if let Some(&native) = self.natives.get(&id) {
+        for (given, native) in self.natives.get(&id).cloned().unwrap_or_default() {
+            if have < given.len() || !self.same_types(&given, e)? { continue }
             let key = self.spelled(e)?;
             if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
-            let args = Self::take(e, have);
-            return Ok(Some(View::Run(key, Run::Call { f: self.t.put(N::Global(id, ls))?, by: Callee::Native(native), args })))
+            Self::take(e, given.len());
+            let args = Self::take(e, have - given.len());
+            let f = self.t.put(N::Global(id, ls))?;
+            return Ok(Some(View::Run(key, Run::Call { f: self.t.apply(f, &given)?, by: Callee::Native(native), args })))
         }
         if let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) && self.t.el.module.families[&of_struct].eta {
             // A field of a struct.
@@ -588,7 +603,7 @@ impl Reader<'_, '_, '_> {
             e.args.reverse();
             return Ok(Some(View::Never(h, self.t.whole(e)?)))
         }
-        if self.unfolding(id)?.is_some() {
+        if self.has_step(id) {
             // A rule about a pair may have given it already.
             let key = self.spelled(e)?;
             if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
