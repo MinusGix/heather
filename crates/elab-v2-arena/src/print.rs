@@ -1206,6 +1206,8 @@ impl<'a> Printer<'a> {
                 let Some(term) = self.with_operands(term, taken.saturating_sub(operands)) else { continue };
                 let (Global(head, _), args) = self.a.head_args(term) else { continue };
                 // The function has these operands last, and no others.
+                // `P ↔ Q` has a sign of its own, and is `≈` for statements.
+                if self.is(head, "std::core::logic", "Iff") { continue }
                 if operands > taken || args.len() < taken || m.projection(head).is_some() || m.arith_op(head).is_some()
                     || !args[args.len() - taken..].iter().zip((0..taken as u32).rev()).all(|(&x, i)| self.a.get(x) == Var(i)) { continue }
                 found.entry(head).or_default().push(Meaning { symbol, params, operands: taken, term });
