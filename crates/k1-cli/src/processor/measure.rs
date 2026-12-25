@@ -113,7 +113,7 @@ fn once(bursts: usize, caches: &[Cache]) -> Result<BTreeMap<String, Vec<f64>>, S
     for line in lines() {
         let code = &mut program.code;
         // The round begins at a line of 64 bytes, and what comes before it does nothing.
-        while (code.len() + start.len()) % 64 != 0 { code.push(0x90) }
+        code.resize((code.len() + start.len()).next_multiple_of(64) - start.len(), 0x90);
         let function = code.len() as u64;
         code.extend(&start);
         let round = code.len();

@@ -20,7 +20,7 @@ This runs the loops for four seconds and writes `processor.toml`. It needs no co
 
 **It finds a processor that it doesn't know.** On an Intel Xeon with Golden Cove, begun as `zen3`, it changed 4 additions in a cycle to 5, 4 cycles for a load to 5, 1 cycle for `popcnt` to 3, and so on. In the end all numbers of `Speeds` were those that had been found by hand, but for a wrong guess (18 cycles and 20). It did so three times out of three.
 
-**How good such a profile is,** on that Xeon, with the 120 programs of [the race](../bench/README.md) and the exact model (`scripts/clock`):
+**How good such a profile is,** on that Xeon, with the 40 programs of [the race](../bench/README.md) in three languages and the exact model (`scripts/clock`):
 
 | Profile | Off by, in the middle | Less than a tenth off | Two versions of a program in the right order |
 | --- | --: | --: | --: |
@@ -29,7 +29,7 @@ This runs the loops for four seconds and writes `processor.toml`. It needs no co
 | measured, begun as `zen3` | 1.12 | 73 | 62 of 64 |
 | `zen3` as it is, the wrong processor | 1.14 | 67 | 61 of 64 |
 
-**So the profile matters less than one would think.** Most of a program's time is in chains of operations and in wrong guesses, and there the two processors are alike. A profile makes a difference where a program uses what differs: `copy_bytes` one byte at a time is 0.67 cycles with the right one and 1.00 with the wrong one, `levenshtein` 6.5 and 4.5, and one with `popcnt` 2.0 and 1.5.
+**So the profile matters less than one would think.** Most of a program's time is in chains of operations and in wrong guesses, and there the two processors are alike. A profile makes a difference where a program uses what differs: `copy_bytes` one byte at a time is 0.67 cycles with the right one and 1.00 with the wrong one, gcc's `levenshtein` 6.5 and 4.5, and Rust's `count_bits` 2.0 and 1.5.
 
 **How it measures.** The clock of a processor changes all the time, so a loop is compared with a chain of additions right before it, and an addition takes a cycle on all of them. Other programs only make a loop slower. So there are 20 short passes over a few seconds, and one of the fastest runs counts.
 If the runs differ too much, it says so.
