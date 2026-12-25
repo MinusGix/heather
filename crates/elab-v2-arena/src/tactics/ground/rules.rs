@@ -403,12 +403,19 @@ impl Ground<'_, '_, '_> {
         let mut proof = self.el.check(body, rest, self.d)?;
         for (e, open) in steps.into_iter().rev() {
             let back = self.turned(e.ty, e.left, e.proof)?;
-            let y = self.place(e.ty)?;
-            let motive = self.motive(e.ty, y, e.right, open)?;
+            let motive = self.motive_with_place(&e, e.right, open)?;
             let (motive, back) = (self.abstracted(motive, &vars)?, self.abstracted(back, &vars)?);
             proof = self.el.a.put(N::J(motive, proof, back))?;
         }
         Ok(proof)
+    }
+
+    /// `|y, _| open`, for the variable `y` that `rewrite` put in the places that change.
+    fn motive_with_place(&mut self, e: &Equation, start: Local, open: Local) -> Result<Local> {
+        let y = self.place(e.ty)?;
+        let same = self.equal(e.ty, start, y)?;
+        let inner = self.el.a.put(N::Lam(same, open))?;
+        self.lambda(e.ty, y, inner)
     }
 
     /// What a claim says after rewriting it, with a proof.
@@ -416,8 +423,7 @@ impl Ground<'_, '_, '_> {
         let (claim, steps) = self.rewrite(claim, facts)?;
         let mut proof = self.enter(proof)?;
         for (e, open) in steps {
-            let y = self.place(e.ty)?;
-            let motive = self.motive(e.ty, y, e.left, open)?;
+            let motive = self.motive_with_place(&e, e.left, open)?;
             proof = self.el.a.put(N::J(motive, proof, e.proof))?;
         }
         let vars = self.context.clone();
@@ -454,7 +460,7 @@ impl Ground<'_, '_, '_> {
             // The right side can mention the left one, if only in the type
             // arguments of a projection. A variable keeps it out of reach.
             let mut e = e;
-            if self.mentions(e.right, e.left)? {
+            if self.occurs(e.right, e.left)? {
                 let z = self.variable(e.ty)?;
                 held.push((z, e.right));
                 e.right = z;
@@ -463,16 +469,18 @@ impl Ground<'_, '_, '_> {
             let mut memo: HashMap<Local, Local> = places.iter().map(|&p| (p, y)).collect();
             let open = self.swap_all(goal, &mut memo)?;
             steps.push((e, open));
-            goal = self.swapped(open, y, e.right)?;
+            // Nothing else is about `y`, so it can go everywhere.
+            goal = self.swap_all(open, &mut HashMap::from_iter([(y, e.right)]))?;
         }
         if steps.is_empty() {
             let shown = self.shown(goal)?;
             return Err(err(format!("ground: no rule fits a part of `{shown}`")));
         }
         for (z, right) in held.into_iter().rev() {
-            goal = self.swapped(goal, z, right)?;
+            let mut memo = HashMap::from_iter([(z, right)]);
+            goal = self.swap_all(goal, &mut memo)?;
             for (e, open) in &mut steps {
-                for x in [&mut e.left, &mut e.right, &mut e.proof, open] { *x = self.swapped(*x, z, right)?; }
+                for x in [&mut e.left, &mut e.right, &mut e.proof, open] { *x = self.swap_all(*x, &mut memo)?; }
             }
         }
         Ok((goal, steps))

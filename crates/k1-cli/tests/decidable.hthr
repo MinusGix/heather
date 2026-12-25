@@ -1,0 +1,51 @@
+import std::std;
+import std::algebra::order;
+import std::finite::compare;
+import std::finite::orders;
+import std::num::rat;
+import std::tactic::ground;
+
+// The signature says what is tested.
+fn larger<A: Order + Decidable(<)>(x, y: A) → A { if x < y { y } else { x } }
+
+theorem larger_is_above<A: Order + Decidable(<)>(x, y: A): x <= larger(x, y) {
+    if less: x < y { A.le_of_lt(less) } else { A.le_refl(x) }
+}
+
+// A test for `R(x, y)` and one for `R(y, x)` come from the same place.
+fn any<A>(R: A → A → Sort, inst _: Decidable<A>(R), x, y: A) → A { if R(x, y) { y } else { x } }
+fn swapped<A>(R: A → A → Sort, inst _: Decidable<A>(R), x, y: A) → A { if R(y, x) { y } else { x } }
+
+// `Decidable(=)` needs no other bound.
+fn same<A: Decidable(=)>(x, y: A) → Bool { if x = y { true } else { false } }
+
+// The bounds may be written in any order.
+fn both<A: Decidable(<) + Order + Decidable(<=)>(x, y: A) → A { if x <= y { larger(x, y) } else { larger(y, x) } }
+
+// What `Compare` has is enough, and so is the instance of a type for `x < y`.
+fn largest<A: Compare>(x: A, xs: List<A>) → A {
+    let mut best := x;
+    for y in xs {
+        best := larger(best, y);
+    }
+    best
+}
+theorem seven: larger(3, (7: ℕ)) = 7 { Refl() }
+theorem ten: largest(3, [(7: ℕ), 10, 2]) = 10 { Refl() }
+theorem by_le: any(<=, 3, (7: ℕ)) = 7 { Refl() }
+theorem by_divides: any(∣, 3, (6: ℕ)) = 6 { Refl() }
+theorem not_divides: swapped(∣, 3, (6: ℕ)) = 3 { Refl() }
+theorem of_lists: same([(1: ℕ), 2], [1, 2]) { Refl() }
+
+// A type can have it for a relation of its own.
+fn Near(m, n: ℕ) → Sort { m <= n + 1 ∧ n <= m + 1 }
+inst fn Near::test({ m, n: ℕ }) → Decide<Near(m, n)> { Decide::and_dec }
+theorem near: any(Near, 3, 4) = 4 { Refl() }
+
+// A struct and a class ask in the same way.
+struct Top<A: Order + Decidable(<)> { top: A, rest: List<A> }
+fn Top::raise<A: Order + Decidable(<)>(t: Top<A>, x: A) → A { larger(t.top, x) }
+class Sorts<A: Order + Decidable(<)> { sorted: List<A> → List<A> }
+
+// An operator in parentheses is a function, for any operator.
+theorem summed: foldr([1, 2, 3], (+), (0: ℕ)) = 6 { Refl() }

@@ -157,8 +157,8 @@ fn phases(jobs: &[trace::Job]) {
     let mut own: BTreeMap<String, f64> = BTreeMap::new();
     for p in jobs.iter().flat_map(|j| &j.phases).filter(|p| p.name != "build") {
         // What is done twice is worth a line however short it is, with all
-        // that happens in it. `scripts/test` looks for the first of these.
-        if ["start over", "check again on one core", "question"].contains(&p.name) {
+        // that happens in it. `scripts/test` looks for the first two of these.
+        if ["start over", "not kept", "check again on one core", "question"].contains(&p.name) {
             eprintln!("{:9.2} s  {} {}, in all", p.total as f64 / 1e9, p.name, p.detail)
         }
         let name = if p.name == "tactic" { p.detail.clone() } else { format!("{} {}", p.name, p.detail) };

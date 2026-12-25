@@ -7,7 +7,7 @@ The first part is about seven larger programs, and new. [The second](#the-first-
 Written on 2026-12-24. Most of the race is one loop. These have several, with tests that depend on the data and calls: [`queens`](programs/queens/queens.hthr),
 [`radix_sort`](programs/radix_sort/radix_sort.hthr), [`interpreter`](programs/interpreter/interpreter.hthr), [`count_words`](programs/count_words/count_words.hthr) (a hash table),
 [`automaton`](programs/automaton/automaton.hthr) (a regular expression), [`lz4`](programs/lz4/lz4.hthr) and [`json_scan`](programs/json_scan/json_scan.hthr).
-All seven compile and give C's answers. When they were written, two were as fast as `gcc -O2`, and four of the others lacked one thing each. **Three of these four are done**, on the same day:
+All seven compile and give C's answers. When they were written, two were as fast as `gcc -O2`, and four of the others lacked one thing each. **All four changes are done**, on the same day:
 
 | | Change | For | Before, in cycles for an item in the first cache | By hand | Now | gcc -O2 |
 | --- | --- | --- | --: | --: | --: | --: |
@@ -15,9 +15,9 @@ All seven compile and give C's answers. When they were written, two were as fast
 | | | `json_scan` | 6.4 | 5.0 | 4.6 | 2.9 |
 | 2, done | [**The count of a shift stays in `rcx`**](../issues/native-shift-count-stays-in-rcx.md) | `radix_sort` | 21.9 | 16.1 | 16.7 | 17.1 |
 | 3, done | [**A function that calls itself last jumps to its start**](../issues/optimizer-last-call-is-a-jump.md) | `queens` | 13.2 | 9.3 | 9.2 | 7.3 |
-| 4 | [**The compiler chooses what is a routine**](../issues/optimizer-chooses-what-is-a-routine.md) | `lz4` | 3.7 | | 3.1 | 1.8 |
+| 4, done | [**The compiler chooses what is a routine**](../issues/optimizer-chooses-what-is-a-routine.md) | `lz4` | 3.7 | | 3.1 | 1.8 |
 
-For 4, proofs take fewer steps now ([why](../issues/optimizer-looks-ahead-into-every-loop.md)), so `lz4` needs no routine any more, and is faster without one. `json_scan` and `radix_sort` still have one each, chosen by hand.
+For 4, proofs take fewer steps now ([why](../issues/optimizer-looks-ahead-into-every-loop.md)), so `lz4` needs no routine any more, and is faster without one. Where one is needed, `heather build` chooses it, and no program of the race has a word about machine code. That also saves `kruskal` a tenth of its instructions.
 
 ### What was refused
 
@@ -28,7 +28,7 @@ This is where I had to write something else than I wanted to. The last column sa
 | A loop over the free places, with a call of the function itself inside | `queens` | [the equation `place_eq` can't be proved](../issues/loop-around-a-call-of-the-function-itself.md) | the loop as a second call | every search is like this, and it costs time |
 | One loop that reads a part, tests it, and goes on or gives up | `lz4` | [nothing shows that this loop ends: fuel](../issues/loop-ends-through-three-ifs.md), after 75 s | a function for one part, and a test that `i` has moved | every decoder is like this |
 | A loop with two tests, `at < n && 0 < left` | `interpreter` | [elaboration exceeded its limit (fuel)](../issues/loop-with-two-tests-and-many-arms.md), after 45 s | `decreases left.toNat()` | easy, if one knows it |
-| Small functions, and no word about machine code | `json_scan`, `radix_sort`, and `lz4` before | [the proof takes more than 100 million steps](../issues/optimizer-chooses-what-is-a-routine.md) | two lines that make a routine of a function | which function is a guess |
+| Small functions, and no word about machine code. This works now | `json_scan`, `radix_sort`, `lz4` | [the proof takes more than 100 million steps](../issues/optimizer-chooses-what-is-a-routine.md) | two lines that make a routine of a function | which function is a guess |
 | A buffer and a number as the result | `lz4` | [its result takes 4 words, and C can receive two](../issues/native-results-of-three-words.md) | only the buffer | C needs the length |
 | `match what { 0 => …, 1 => …, _ => … }` on a byte | `interpreter` | [numeric pattern requires Nat](../issues/decimals-suffixes-and-word-patterns.md) | `if what == 0 { … } else if …` | more to write |
 | `let all = (1 << n) - 1;` | `queens` | [`<<` has no meaning on `Nat`](../issues/shift-of-a-number-in-a-let.md) | `let all: u32 = …` | the message leads the wrong way |

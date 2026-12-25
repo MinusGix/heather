@@ -42,29 +42,32 @@ fn write_error<W: Write>(out: &mut W, why: Error) → Result<Unit, Error> {
 }
 
 // # The end of a program
-// One line that says what went wrong. If that can't be written either, there is nobody left to tell.
-fn Errors::line(self: &mut Errors, why: Error) {
+// One line that says what went wrong, and in which program: `cat: no space left`. If that can't be written either, there is
+// nobody left to tell.
+fn Errors::line(self: &mut Errors, name: Text, why: Error) {
+    let _ := self.write(name);
+    let _ := self.write(b": ");
     let _ := write_error(&mut self, why);
     let _ := self.write(b"\n");
 }
 
-// The exit status of a `main` that may fail.
-fn Errors::status(self: &mut Errors, answer: Result<u8, Error>) → u8 {
+// The exit status of a `main` that may fail. `name` is what the program was called by.
+fn Errors::status(self: &mut Errors, name: Text, answer: Result<u8, Error>) → u8 {
     match answer {
         Ok(status) => status,
         Err(why) => {
-            self.line(why);
+            self.line(name, why);
             1
         },
     }
 }
 
 // The same for one that has no status of its own.
-fn Errors::status_of(self: &mut Errors, answer: Result<Unit, Error>) → u8 {
+fn Errors::status_of(self: &mut Errors, name: Text, answer: Result<Unit, Error>) → u8 {
     match answer {
         Ok(_) => 0,
         Err(why) => {
-            self.line(why);
+            self.line(name, why);
             1
         },
     }
@@ -83,8 +86,30 @@ fn Thing::Begins(some, all: Thing) → Sort { ∃ rest: List<Linux::Request>, al
 // **What a program with a heap promises.** `main` is what the source says, as if memory had no end: the exit status, and the
 // output and the errors afterwards. `ran` is what the program does.
 //
-// Either that is the same. Or it has written a beginning of it, then `out of memory` on the errors, and the status is 71.
-fn AllOrOutOfMemory(main, ran: Pair<u8, Pair<Output, Errors>>) → Sort {
+// Either that is the same. Or it has written a beginning of it, then `out of memory` on the errors, and the status is 71. And
+// then `why` holds, such as that Linux refused to give more. Without a reason, a program that always gives up would keep
+// this promise too.
+fn AllOrOutOfMemory(main, ran: Pair<u8, Pair<Output, Errors>>, why: Sort) → Sort {
     ran = main ∨ ∃ out: Output, ∃ errors: Errors,
-        Thing::Begins(out.thing, main.snd.fst.thing) ∧ Thing::Begins(errors.thing, main.snd.snd.thing) ∧ ran = (71, (out, (Errors::out_of_memory(errors)).snd))
+        Thing::Begins(out.thing, main.snd.fst.thing) ∧ Thing::Begins(errors.thing, main.snd.snd.thing) ∧ ran = (71, (out, (Errors::out_of_memory(errors)).snd)) ∧ why
+}
+
+// How a program ends that had enough memory, or not. In a `main` it stands written out.
+fn Errors::ends(self: &mut Errors, enough: Bool) → u8 { if enough { 0 } else { self.out_of_memory() } }
+
+// For a program that writes nothing to its errors before. `all` is what it would print, and `out` what it has printed.
+theorem ends_so({ why: Sort }, enough: Bool, all, out: Output, errors: Errors, h: (enough = true ∧ out = all) ∨ (enough = false ∧ Thing::Begins(out.thing, all.thing) ∧ why)): AllOrOutOfMemory((0, (all, errors)), ((Errors::ends(errors, enough)).fst, (out, (Errors::ends(errors, enough)).snd)), why) {
+    match enough generalizing (h) {
+        true => match h {
+            Inl(yes) => {
+                rw(yes.right);
+                Inl(Refl())
+            },
+            Inr(no) => impossible_tf(no.left),
+        },
+        false => match h {
+            Inl(no) => impossible_tf(no.left.symm),
+            Inr(some) => Inr(⟨out, ⟨errors, ⟨some.right.left, ⟨Nil, (append_nil(_)).symm⟩, Refl(), some.right.right⟩⟩⟩),
+        },
+    }
 }

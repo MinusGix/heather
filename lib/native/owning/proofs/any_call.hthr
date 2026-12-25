@@ -9,6 +9,7 @@ import native::value;
 import native::scope;
 import native::op;
 import native::code;
+import native::entrance;
 import native::program;
 import native::outside;
 import native::owning::op;
@@ -243,11 +244,12 @@ namespace Native {
                     let goes = sent_in(true, us)(Nil, ns);
                     let QT = Good_end(A, now1, t, s1.who, s1.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e));
                     let more = with_found(find_all(now1, ns), |ns| hand_on(goes)(now1, |now| ways_back(C, ls, false, f.ways)(tos, len(f.ways) - 1, now, Out::ok(Raw::call(f, ns, Outline::from_on(0, len(f.ways)))))));
-                    have is1: on_side(has_no_blocks(f), more, Out::no(Refused::not_yet)) == Out::ok(d) = (mapped(call_with(C, ls, A.mine, f, ns, tos, now1), plan)).symm.trans((asked_ok(_, _, _, _, d)(is)).fst);
-                    have by_side: (b: Bool) → has_no_blocks(f) == b → on_side(b, more, Out::no(Refused::not_yet)) == Out::ok(d) → Ends(D, d, t, QT) = |b| match b {
+                    have is1: on_side(is_as_it_was(f), more, Out::no(Refused::not_yet)) == Out::ok(d) = (mapped(call_with(C, ls, A.mine, f, ns, tos, now1), plan)).symm.trans((asked_ok(_, _, _, _, d)(is)).fst);
+                    have by_side: (b: Bool) → is_as_it_was(f) == b → on_side(b, more, Out::no(Refused::not_yet)) == Out::ok(d) → Ends(D, d, t, QT) = |b| match b {
                         false => |_, no| out_no(no, _),
                         true => |plain, is2| {
-                            let two = and_both(Bool::not(some_block(us)), Bool::not(any_way(f.ways)), plain);
+                            let was = and_both(Bool::not(is_door(f)), has_no_blocks(f), plain);
+                            let two = and_both(Bool::not(some_block(us)), Bool::not(any_way(f.ways)), was.snd);
                             let no_args = not_true(_)(two.fst);
                             let no_ways = not_true(_)(two.snd);
                             let w1 = with_found_ok(_, _, d, is2);
@@ -269,11 +271,11 @@ namespace Native {
                             let kept = plain_kept(s1.bs, zs)(way_plain(f.ways)(j, types(zs), no_ways, ty.fst));
                             let w = Went::mk(on, a.named, a.all_, Rest_stays::mk(|c, _, _| (Refl(), Refl()), |c, there| Inr((mapped(|xs: List<Nat>| Places::has(xs, c), none_sent), there))), |c, no| impossible_tf(no.symm));
                             let call_ = Raw::call(f, w1.ns, Outline::from_on(0, len(f.ways)));
-                            have does_: Does_so(D, f, listed(us)(v), j, zs) = ⟨v, ⟨x, ((Refl(), Refl()), A.same_(f, plan, v, x, came.proof))⟩⟩;
+                            have does_: Does_so(D, f, listed(us)(v), j, zs) = ⟨v, ⟨x, ((Refl(), Refl()), A.same_(f, plan, not_true(_)(was.fst), v, x, came.proof))⟩⟩;
                             back_right(A, outs, ts, f, xs, to, e, now1, h, t, m, s1, ls, fits, goes, sent, s1.bs, Nil, w, false, m, s1.holds, x, came.proof, zs, zs, kept, (), (Refl(), (mapped(vals_at(t), on.heap)).trans(s1.heap)), 0, len(f.ways) - 1, last_up(len(f.ways)), QT, |_, _, good| good, call_, d, h1.went, |R, r| ends_call(D, f, _, _, _, args, j, j, zs, does_, nth_from(len(f.ways))(0, _, ty.snd), r))
                         }
                     };
-                    ends_as(by_side(has_no_blocks(f), Refl(), is1), loop_from_value(ts.size, fits))
+                    ends_as(by_side(is_as_it_was(f), Refl(), is1), loop_from_value(ts.size, fits))
                 }
             }
 

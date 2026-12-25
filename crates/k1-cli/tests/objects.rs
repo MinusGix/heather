@@ -2,7 +2,7 @@
 //! What the code does is proved. These check what the proof assumes: that a
 //! linker, a loader and a C compiler do what `lib/native/object` and the
 //! convention say, and that the header fits. Programs that need no linker are here too.
-use std::{fs, path::PathBuf, process::{Command, Stdio}};
+use std::{fs, os::unix::process::CommandExt, path::PathBuf, process::{Command, Stdio}};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
@@ -626,6 +626,33 @@ fn a_file_has_each_function_once() {
     assert!(header.contains("Uses 40 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "calls.o", "-o", "caller"]);
     at.run("./caller", &[]);
+}
+
+/// A build notes which functions it made routines. The next one takes that, and a note that is wrong
+/// or can't be read does no harm.
+#[test]
+fn what_the_last_build_found_out_can_be_wrong() {
+    let at = Place::new("noted");
+    at.write("noted.hthr", &format!("{IMPORTS}
+fn halvings_of_noted(n: u64) → u64 decreases n.toNat() {{ if n < 2 {{ 0 }} else {{ halvings_of_noted(n / 2) + 1 }} }}
+fn noted(n: u64) → u64 {{ halvings_of_noted(n) + n }}
+"));
+    let build = || {
+        let said = at.ok(&["build", "noted.hthr", "--export", "noted", "--obj", "noted.o", "--report"]);
+        assert!(said.contains("halvings_of_noted is a routine of its own, since it calls itself"), "{said}");
+        fs::read(at.0.join("noted.o")).unwrap()
+    };
+    let first = build();
+    let note = fs::read_dir(format!("{ROOT}/target/k1-cache/routines")).unwrap().map(|e| e.unwrap().path())
+        .find(|path| fs::read_to_string(path).is_ok_and(|text| text.contains("halvings_of_noted"))).unwrap();
+    let text = fs::read_to_string(&note).unwrap();
+    let key = text.lines().next().unwrap();
+    for wrong in [text.clone(), format!("{key}\n"), text.replace("halvings_of_noted", "nobody"), "?".into()] {
+        fs::write(&note, wrong).unwrap();
+        assert!(build() == first);
+        assert_eq!(fs::read_to_string(&note).unwrap(), text);
+    }
+    fs::remove_file(note).unwrap();
 }
 
 /// The instructions on vector registers, against the same functions one word at a time. The buffers
@@ -1291,6 +1318,68 @@ fn a_program_reads_its_input_to_the_end() {
     assert_eq!(start("lines", fs::File::open(at.0.join("text")).unwrap().into()).status.code(), Some(1234 % 256));
 }
 
+/// Keeps how long each argument is and then the numbers that it reads, and prints all of them backwards.
+const KEEPS: &str = r#"import std::std;
+import std::word;
+import std::world::error;
+import std::world::text;
+import std::world::read;
+import std::world::input;
+import std::world::linux;
+import std::world::output;
+import std::world::tell;
+import std::memory::memory;
+import std::memory::memory::growing;
+import std::memory::vec::at;
+import std::memory::examples::backwards;
+import native::growing;
+import native::examples::primes::on_linux;
+
+fn main(args: List<Text>, input: &mut Input<File<StandardInput>>, memory: &mut Growing, out: &mut Output, errors: &mut Errors) → Result<u8, Error> {
+    let mut all := VecAt::none;
+    let mut n: u64 := 0;
+    let mut enough := true;
+    for a in args {
+        if enough { enough := all.push(&mut memory, BitVec::ofNat(len(a))); }
+    }
+    keep_all(&mut all, &mut n, &mut memory, &mut enough, &mut input)?;
+    if enough {
+        say_all(all, memory, &mut out);
+        Ok(0)
+    } else { Ok(errors.out_of_memory()) }
+}
+"#;
+
+/// Nobody says how much memory it may have. It asks Linux, and if there is no more, it says so.
+#[test]
+fn a_program_gets_its_memory_from_linux() {
+    let at = Place::new("memory");
+    at.write("keeps.hthr", KEEPS);
+    at.beside(&["build", "keeps.hthr", "--proof", "proof.hthr"]);
+    assert!(at.read("proof.hthr").contains("theorem made: whole.Made(main, file)"));
+    let backwards = |count: u32| (1..=count).rev().chain([0, 2, 1]).map(|n| format!("{n}\n")).collect::<String>();
+    let run = |count: u32, limit: &str| {
+        at.write("in", &(1..=count).map(|n| format!("{n}\n")).collect::<String>());
+        let out = Command::new("sh").current_dir(&at.0).args(["-c", &format!("{limit} exec ./keeps a bc '' < in")]).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    // It keeps all of them, and nothing says how many there are.
+    for count in [0, 1, 5, 40_000] { assert!(run(count, "") == (Some(0), backwards(count), String::new()), "{count}") }
+    // With less and less room Linux refuses at some point. Then it says so.
+    let (mut enough, mut refused) = (0, 0);
+    for size in [200, 400, 800, 1600, 3200, 6400] {
+        match run(40_000, &format!("ulimit -v {size};")) {
+            (Some(0), out, errors) => { enough += 1; assert!(out == backwards(40_000) && errors.is_empty(), "{size}") }
+            (Some(71), out, errors) => { refused += 1; assert_eq!((out.as_str(), errors.as_str()), ("", "out of memory\n"), "{size}") }
+            other => panic!("{size}: {other:?}"),
+        }
+    }
+    assert!(enough > 0 && refused > 0, "{enough} {refused}");
+    // An input that breaks off is another ending. Linux can't read a directory like a file.
+    let out = Command::new(at.0.join("keeps")).arg0("keeps").args(["a", "bc"]).stdin(fs::File::open(&at.0).unwrap()).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b"keeps: is a directory\n"[..]));
+}
+
 /// Three files by their names, of which one isn't there. The disk has one page, so one of them is open at a time.
 const SHOWS: &str = r#"import std::std;
 import std::world::disk;
@@ -1400,7 +1489,7 @@ fn a_program_gets_its_arguments() {
     // One line about a full disk, and not one for each argument: after the first trouble nothing more is written.
     let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
     let out = Command::new(at.0.join("says")).args(["a", "b"]).stdout(full).output().unwrap();
-    assert_eq!((out.status.code(), &*out.stderr), (Some(1), &b"no space left\n"[..]));
+    assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stderr)), (Some(1), format!("{}: no space left\n", at.0.join("says").display()).into()));
     // With all else that a program can get, in another order, and for any types. Its own memory comes first in the call then.
     let imports = SAYS.split("fn main").next().unwrap().trim_end();
     at.write("all.hthr", &format!("{imports}
@@ -1431,7 +1520,7 @@ fn a_program_says_what_went_wrong() {
     let out = says(Stdio::piped());
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"Hello!\n"[..], &b""[..]));
     let out = says(fs::OpenOptions::new().write(true).open("/dev/full").unwrap().into());
-    assert_eq!((out.status.code(), &*out.stderr), (Some(1), &b"no space left\n"[..]));
+    assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stderr)), (Some(1), format!("{}: no space left\n", at.0.join("says").display()).into()));
     // The number of an error can be any word, and it is written without zeros in front. Here `main` has a status and `errors` too.
     at.write("numbers.hthr", &format!("{imports}fn main(args: List<Text>, errors: &mut Errors) → Result<u8, Error> {{
     let mut n: u64 := 0;
@@ -1440,12 +1529,12 @@ fn a_program_says_what_went_wrong() {
 }}\n"));
     at.beside(&["build", "numbers.hthr"]);
     for (lengths, status, line) in [(&[7][..], 7, ""), (&[], 1, "error 18446744073709551615\n"), (&[1], 1, "impossible answer\n"), (&[3], 1, "no such file\n"), (&[8], 1, "error 7\n"), (&[1, 0, 0, 2], 1, "error 1001\n")] {
-        let out = Command::new(at.0.join("numbers")).args(lengths.iter().map(|&n| "x".repeat(n))).output().unwrap();
-        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stderr)), (Some(status), line));
+        let out = Command::new(at.0.join("numbers")).arg0("numbers").args(lengths.iter().map(|&n| "x".repeat(n))).output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stderr)), (Some(status), &*(if line.is_empty() { String::new() } else { format!("numbers: {line}") })));
     }
 }
 
-/// `cat a b c`, for any files and outputs. Two routines are named, since the proof about one that has it all would be too long.
+/// `cat a b c`, with nothing in it about machine code. It is too much for one proof, so `heather build` makes a routine of one part.
 const CAT: &str = r#"import std::std;
 import std::world::disk;
 import std::world::error;
@@ -1455,8 +1544,6 @@ import std::world::read;
 import std::world::tell;
 import std::world::text;
 import std::world::write;
-import native::native::{ Native };
-import native::routines;
 
 fn print_file(disk: &mut StandardDisk, name: Text, out: &mut Output) → Result<Unit, CopyError> {
     let mut file := disk.open(name).map_err(CopyError::reading)?;
@@ -1472,14 +1559,6 @@ fn complain(errors: &mut Errors, name: Text, why: Error) → Result<Unit, Error>
     write_error(&mut errors, why)?;
     errors.write(b"\n")
 }
-
-fn print_file::native → Native(print_file) { by read }
-
-register native print_file::native;
-
-fn complain::native → Native(complain) { by read }
-
-register native complain::native;
 
 fn main(args: List<Text>, out: &mut Output, errors: &mut Errors, disk: &mut StandardDisk) → Result<u8, Error> {
     let mut status: u8 := 0;
@@ -1509,7 +1588,7 @@ fn a_program_gets_arguments_and_opens_the_files_with_these_names() {
     at.write("roses", &roses);
     at.write("violets", "Violets are blue.\n");
     let cat = |names: &[&str], to: Stdio| {
-        let out = Command::new(at.0.join("cat")).args(names).current_dir(&at.0).stdout(to).stderr(Stdio::piped()).output().unwrap();
+        let out = Command::new(at.0.join("cat")).arg0("cat").args(names).current_dir(&at.0).stdout(to).stderr(Stdio::piped()).output().unwrap();
         (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
     };
     assert_eq!(cat(&[], Stdio::piped()), (0, String::new(), String::new()));
@@ -1518,7 +1597,7 @@ fn a_program_gets_arguments_and_opens_the_files_with_these_names() {
     assert_eq!(cat(&["lilies", ".", "violets"], Stdio::piped()), (1, "Violets are blue.\n".into(), "cat: lilies: no such file\ncat: .: is a directory\n".into()));
     // If the output takes no more, there is no use in going on.
     let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
-    assert_eq!(cat(&["violets", "lilies"], full.into()), (1, String::new(), "no space left\n".into()));
+    assert_eq!(cat(&["violets", "lilies"], full.into()), (1, String::new(), "cat: no space left\n".into()));
 }
 
 /// A name that no `import` takes.
@@ -1539,7 +1618,7 @@ fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
     let at = Place::new("mains");
     let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again::native → Native(again) { by read }\nregister native again::native;\n";
     for (before, main, args, why) in [
-        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output` and `errors: &mut Errors`"),
+        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output`, `errors: &mut Errors` and `memory: &mut Growing`"),
         ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
         ("import std::world::text;\n", "fn main(a: List<Text>, b: List<Text>) {}", &[], "it takes a `List<Text>` twice"),
         ("import std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut R) { let _ := a.next(); }", &[], "it takes `&mut Input<File<StandardInput>>` twice"),

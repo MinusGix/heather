@@ -1,0 +1,69 @@
+// The numbers backwards, in a memory that asks Linux when it has no room left. Nobody says how many there are.
+import std::std;
+import std::word;
+import std::core::result;
+import std::num;
+import std::world::read;
+import std::world::error;
+import std::world::output;
+import std::world::tell;
+import std::world::thing;
+import std::memory::memory;
+import std::memory::memory::growing;
+import std::memory::memory::growing::right;
+import std::memory::examples::primes::from_linux::{ Linux_refused };
+import std::memory::examples::primes::right::{ Began, Began::none, Began::then, number_began };
+import super::backwards;
+import self::right;
+
+fn main_on<M: Memory, R: Read>(from: &mut R, h: &mut M, out: &mut Output, errors: &mut Errors) → u8 {
+    match backwards_on(&mut from, &mut h, &mut out) {
+        Ok(enough) => if enough { 0 } else { errors.out_of_memory() },
+        Err(why) => errors.status_of(b"backwards", Err(why)),
+    }
+}
+
+// What it does with memory that has no end: a broken input is a line on the errors, and the status 1.
+fn main_of<R: Read>(from: R, out: &mut Output, errors: &mut Errors) → u8 {
+    let answer := backwards(from, &mut out);
+    errors.status_of(b"backwards", answer)
+}
+
+// Whatever is printed, what was there before is a beginning of it.
+theorem print_begins(out: Output, ns: List<u64>): Began(out, print_all(out, ns)) { Loop::each_keeps(λ _ now => Began(out, now), ns, out, Began::none(out), λ _ n now so_far => Began::then(so_far, number_began(now, n))) }
+
+theorem out_begins<R: Read>(from: R, out: Output): Began(out, (backwards(from, out)).snd) {
+    rw(backwards);
+    match (Read::all(from)).fst.trouble {
+        Some(_) => Began::none(out),
+        None => print_begins(out, _),
+    }
+}
+
+// **All numbers of the input are printed, the last one first. Or the input broke off, and a line says so. Or it stops with
+// `out of memory` and the status 71, since Linux gave no more.**
+theorem backwards_or_out_of_memory<R: Read>(linux: Thing, from: R, out: Output, errors: Errors): let ran := main_on(from, Growing::new(linux), out, errors); AllOrOutOfMemory(main_of(from, out, errors), (ran.fst, ran.snd.snd.snd), ∃ n: u64, Linux_refused(linux, n)) {
+    let new := Growing::new(linux);
+    have says: Says(new, out, backwards(from, out), (backwards_on(from, new, out)).fst, (backwards_on(from, new, out)).snd.snd.snd) := backwards_right(Growing::begins(linux), from, out);
+    have begins := out_begins(from, out);
+    rw(main_on, main_of);
+    match backwards_on(from, Growing::new(linux), out) generalizing (says) {
+        (Ok(enough), (_, (_, printed))) => match enough generalizing (says) {
+            true => {
+                rw(says);
+                Inl(Refl())
+            },
+            false => {
+                have ⟨fine, same, more⟩ := says;
+                have ⟨_, short⟩ := more;
+                have ⟨log, n, h, _, became, none⟩ := short;
+                rw(fine, same);
+                Inr(⟨out, ⟨errors, ⟨begins, ⟨Nil, (append_nil(_)).symm⟩, Refl(), ⟨n, ⟨log, h, became, none⟩⟩⟩⟩⟩)
+            }
+        },
+        (Err(_), _) => {
+            rw(says);
+            Inl(Refl())
+        },
+    }
+}

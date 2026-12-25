@@ -1,6 +1,6 @@
 # Where a program's memory comes from
 
-Status, 2026-12-24: in the source everything on this page is there and proved. Compiled, the fixed room runs, and the memory that asks Linux doesn't yet ([what runs today](#what-runs-today)).
+Status, 2026-12-24: everything on this page is there and proved, and the first two memories run as machine code ([what runs today](#what-runs-today)). What `heather build` can't do yet is to take the step from `Vec` to memory by itself.
 
 ```heather
 // Prints each prime below `limit`, found by dividing by those before it.
@@ -39,7 +39,7 @@ If it has run out, the program writes `out of memory` to its errors and ends wit
 ## A program that reads a file of any size
 
 - **It looks at the file piece by piece,** for example to count its lines. Then it needs one page for reading, however large the file is. This runs today: 3 GB went through 4096 bytes, and the count was right.
-- **It keeps what it reads,** for example to sort the lines. Then it needs about as much as the file has, and nobody has to say so. The memory grows with the list, as above, and it stops only if Linux refuses.
+- **It keeps what it reads,** for example to sort the lines. Then it needs about as much as the file has, and nobody has to say so. The memory grows with the list, as above, and it stops only if Linux refuses. This runs today too, with an input and the memory in its hands: [backwards.hthr](../../lib/native/examples/backwards.hthr) reads numbers and prints them with the last one first. Two million of them took 12 requests to Linux, and nothing in the source says how many there may be. Its theorem, `main_says`: all numbers are printed backwards. Or the input broke off, and a line says so. Or it stops with `out of memory`, and Linux had refused. It can have arguments beside that, and [a test](../../crates/k1-cli/tests/objects.rs) has a program with all of it.
 
 **Are there really no limits?** Two that you never see. There are addresses for 32 TiB, and that can be made more. And the memory can come in 255 pieces, each as large as all before it, so a program only gets there if Linux keeps refusing the large ones. I want to get rid of that one.
 
@@ -49,11 +49,74 @@ If it has run out, the program writes `out of memory` to its errors and ends wit
 
 | | In the source, with proof | Compiled |
 | --- | --- | --- |
-| It asks Linux | yes | **not yet.** The compiler's proofs know of memory that comes while a program runs. Two things are missing: the call to Linux itself, and code that works on a part of this memory |
-| A fixed room | yes | yes. 6,630 bytes, and it prints the 95 primes |
+| It asks Linux | yes | yes, with `heather build`. The file has 9,226 bytes and no memory of its own |
+| A fixed room | yes | yes. Less than 7,000 bytes, and 64 KiB of memory |
 | An arena | yes | nobody has tried |
 
-And in all three cases `heather build` can't make `print_primes_on` from `print_primes` yet. It is [30 lines by hand](../../lib/std/memory/examples/primes/on_memory.hthr). [From `Vec` to memory](push-to-memory.md) is about that step.
+This is all that the first one asks for, to print the 95 primes below 500:
+
+```
+mmap(0x1000000000, 4096, …)  = 0x1000000000      the list of the pieces
+mmap(0x1000001000, 65536, …) = 0x1000001000      the first piece
+```
+
+And this is what it does if Linux refuses (`strace` can make it do that):
+
+| Linux refuses | The program |
+| --- | --- |
+| everything | writes `out of memory`, status 71 |
+| only the 64 KiB | asks for 32 KiB, gets them, and prints all primes |
+| all but the first request | asks for 64, 32, 16 and 8 KiB, then `out of memory`, status 71 |
+
+With a limit of 200,000 there are 6 requests, each for as much as all before. If Linux refuses from the fourth on, 4,096 primes are printed, up to 38,873, and then it stops.
+
+**What is still by hand.** The program has the memory in its hands ([on_linux.hthr](../../lib/native/examples/primes/on_linux.hthr)):
+
+```heather
+fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
+    if print_primes_on(&mut memory, &mut out, 500) { 0 } else { errors.out_of_memory() }
+}
+```
+
+And `print_primes_on` is written from `print_primes`, [30 lines](../../lib/std/memory/examples/primes/on_memory.hthr).
+
+**Without a memory in its hands it runs too, but not from the source yet.** The compiler's language has [blocks of one's own](push-to-memory.md), and there `print_primes` and `push` know of no address and no memory. A step of the compiler puts one in. With the memory that asks Linux that gives a [program](../../lib/native/owning/examples/primes_on_linux.hthr) of 8,363 bytes, which prints the same 95 primes and makes the same two requests. And [the step is proved](push-to-memory.md#the-proof-in-pieces): the program with a memory does what the one with blocks does, or it runs out, and then what it has printed is a beginning. What is left until `heather build` does all of it stands in [a list](push-to-memory.md#it-runs-and-what-is-missing-for-a-vec-in-the-source), with a name at each piece. In short:
+
+| | Piece | Whose |
+| --- | --- | --- |
+| 1 | The reader makes that code from `Vec`: a form for a block whose places aren't written yet | [ownership](push-to-memory.md#2-what-the-reader-needs), and the reader |
+| 2 | `heather build` calls the step, puts this memory in, and says `out of memory` if it ran out. Then `main` doesn't ask for a memory any more. For one function and a fixed room this path is there, [written by hand](../../lib/native/owning/examples/squares_in_memory.hthr), and [`native_on_memory`](../../lib/native/owning/on_memory.hthr) is the theorem that it needs, for any memory. [`growing_in_code`](../../lib/native/owning/growing_code.hthr) says that this one is such a memory | this page's, next |
+
+Nothing more is needed from the machine code.
+
+## How often does it ask?
+
+That can be said in a theorem. `Watched` is a memory that writes down what it is asked for, and does everything else as the memory in it. The program is written for any `M: Memory`, so it runs on this one too, and nothing is added to it:
+
+```heather
+let h := Watched::of(memory);
+let ran := print_primes_on(h, out, 500);
+ran.snd.fst.log        // [gave(64), took(128), gave(32), took(64), gave(16), took(32), gave(8), took(16), gave(4), took(8), took(4)]
+```
+
+The last one comes first. So the list had a block of 4 words, then one of 8, and so on up to 128, and each time the old one went back.
+
+| Proved | |
+| --- | --- |
+| **The primes below 500 ask six times,** and for just these blocks. In any memory that has enough for them | [`asks_six_times`](../../lib/std/memory/examples/primes/asks.hthr) |
+| In a room of 16 pages there is always enough, so there it holds without a condition | `room_is_asked_six_times` |
+| For any limit: 4, 8, 16 and so on, up to the first that has room for all primes, and nothing else | `primes_ask_for` |
+| **`squares(n)` asks once,** in any memory and for any `n`. Its length is known from the start | [`squares_ask_once`](../../lib/std/memory/examples/squares.hthr) |
+
+*Six questions to the memory are two to Linux.* The first one brings 16 pages, and the other five blocks fit in there too. That is what `strace` shows above, and no theorem.
+
+These theorems speak of the program with the memory in its hands, `print_primes_on`. *And in a program that knows of no memory?* `print_primes` has only a `Vec`, and that shows its items and not its room. With a list whose room one can see, a theorem says it there too. [`RoomVec`](../../lib/std/memory/vec/room.hthr) is one, and the vector that the compiler takes in place of `Vec`:
+
+```heather
+theorem squares_ask_once(n: u64): (squares_in_room(n, n)).room = n.toNat() { … }
+```
+
+It ends with the room that it began with, and growing always makes the room larger, so the list never grew. For a program with several lists, or one that gives them away, `Watched` counts all of them.
 
 ## What is proved
 
@@ -61,7 +124,7 @@ About the one that asks Linux, for any `limit`, and whatever Linux answers:
 
 > All primes below `limit` are printed. Or the beginning of them is, there was no room for `n` more words, and Linux refused what would have been enough for them.
 
-That is [`all_or_refused`](../../lib/std/memory/examples/primes/from_linux.hthr). For the fixed room it is [`always_enough`](../../lib/std/memory/examples/primes/in_room.hthr): all primes below 500 are printed, whatever was in the room before. Both come from one proof, [`print_primes_right`](../../lib/std/memory/examples/primes/right.hthr), which holds for any memory that keeps the promises in [`Remembers`](../../lib/std/memory/memory.hthr).
+That is [`all_or_refused`](../../lib/std/memory/examples/primes/from_linux.hthr). For the `main` above, with its status and its message, it is [`main_says`](../../lib/native/examples/primes/on_linux.hthr), and that is the sentence for every program with a heap: `AllOrOutOfMemory(main, ran, why)` ([tell.hthr](../../lib/std/world/tell.hthr)). The program does what `main` says, or it stops after a beginning of it with `out of memory` and the status 71, and there was a reason. `heather build` proves that the file does what this `main` says, whatever Linux answers. For the fixed room it is [`always_enough`](../../lib/std/memory/examples/primes/in_room.hthr): all primes below 500 are printed, whatever was in the room before. Both come from one proof, [`print_primes_right`](../../lib/std/memory/examples/primes/right.hthr), which holds for any memory that keeps the promises in [`Remembers`](../../lib/std/memory/memory.hthr).
 
 The other reasons to say no, 32 TiB and 255 pieces, stand in the theorem as well.
 

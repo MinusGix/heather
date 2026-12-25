@@ -1411,8 +1411,9 @@ namespace Native {
                 let a := one(with_live(Live::mk(b.needs, b.vecs), of));
                 both_ways(a, b, a.needs, 0, λ ends => {
                     let y := b.given_(ends);
-                    // Hints for the first part, before it is known where the words will be.
-                    Made_::mk(y.hints, λ hs => {
+                    // Hints for what comes before, when it isn't known yet where the words will be at the label.
+                    let early := a.given_(with_know(Nil, ends));
+                    Made_::mk(λ k => or_else(early.hints(k), y.hints(k)), λ hs => {
                         let want := label_places(up, b.vecs, b.needs, hs, y.hints, λ _ => Liking::stay);
                         let x := a.given_(with_know(want, ends));
                         Plan::block(want, x.plan(hs), y.plan(want))

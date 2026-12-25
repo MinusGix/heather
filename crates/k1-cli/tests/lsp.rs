@@ -1218,6 +1218,31 @@ fn run(n: Nat) -> Nat { helper_a(n) }
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn a_missing_bound_has_a_quick_fix() {
+    let dir = temp_dir("missing-bound");
+    let main = dir.join("main.hthr");
+    let source = "import std::finite::compare;\n\nfn larger<A: Order>(x, y: A) → A { if x < y { y } else { x } }\n";
+    fs::write(&main, source).unwrap();
+    let uri = uri_of(&main);
+    let mut client = LspClient::start_in(&dir);
+    client.open(&uri, source);
+    let found = client.diagnostics(&uri);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let actions = client.request(2, "textDocument/codeAction", json!({
+        "textDocument": { "uri": uri }, "range": found[0]["range"], "context": { "diagnostics": found }
+    }));
+    assert_eq!(actions.as_array().unwrap().len(), 1, "{actions:#?}");
+    assert_eq!(actions[0]["title"], "Add `Decidable(<)` to `A`");
+    assert_eq!(actions[0]["edit"]["changes"][&uri], json!([{
+        "range": { "start": { "line": 2, "character": 18 }, "end": { "line": 2, "character": 18 } }, "newText": " + Decidable(<)"
+    }]));
+    let fixed = source.replace("A: Order", "A: Order + Decidable(<)");
+    client.change(&uri, 2, &fixed);
+    let left = client.diagnostics(&uri);
+    assert!(left.is_empty(), "{left:#?}");
+}
+
 /// Theorems on which the kernel spends about a second each.
 fn slow(steps: u32, count: u32) -> String {
     let mut text = format!("fn countdown(m: Nat, acc: Nat) -> Nat {{ match m {{ Zero => acc, Succ(_, ih) => ih, }} }}

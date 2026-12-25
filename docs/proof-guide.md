@@ -295,6 +295,10 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `Circle(3)`, `Point { x: 1, y: 2 }` ([examples](../crates/k1-cli/tests/format.hthr)).
 - `generate decidable_eq(Color);` after a type of your own makes `a == b`, `if a = b` and `by decide` work for its
   values ([examples](../crates/k1-cli/tests/equality.hthr)). A field can have any type that is compared like this. If the type has parameters, a function that compares its values asks for `<A: DecEq>`.
+- A function that tests `x < y` on a type that can be any says so: `fn larger<A: Order + Decidable(<)>(x, y: A) → A { if x < y { y } else { x } }`.
+  `Decidable(R)` says that `R(x, y)` can be tested for all `x` and `y`. It works for every relation: `Decidable(<=)`, `Decidable(=)`, `Decidable(≈)`, `Decidable(∣)`, or one of your own, and is there for a type
+  as soon as it has an `inst fn T::test({ x, y: T }) → Decide<R(x, y)>`. `Compare` is short for an order with all its tests. Without the bound the message says what to add, and the editor adds it.
+  An operator in parentheses is a function: `foldr(xs, (+), 0)`. As the only argument it needs no more of them, `Decidable(<)` ([examples](../crates/k1-cli/tests/decidable.hthr)).
 - `designation & := Class::method;` lets an operator work on your own types. It
   accepts `+ - * / % & | ^ << >> < <= ! && ||` and a few more.
 
@@ -507,6 +511,11 @@ an error that names the class.
 A file uses its own instances and those of the modules that it imports, directly or through others, unless they are `priv`.
 If instances of two modules fit and don't compute to the same, it is an error that names both, and
 [one that the file declares itself](../crates/k1-modules/README.md#names) settles it.
+
+An instance can need others, also one for each value: `inst rest: ∀ n: ℕ, Costs(next(n), b)`. The search sees through names, and it
+finds what an instance tells, such as `b`. So a class can work something out about a program from its parts, and prove it at the same time.
+[instances.hthr](../crates/k1-cli/tests/instances.hthr) counts the steps of a machine like this, and
+[reader.hthr](../lib/std/parse/reader.hthr) finds which texts a parser reads.
 
 **To teach `omega` a fact** about a function of yours, prove a theorem and write `register omega name;`. If its conclusion is
 about `f(x)`, `omega` uses it wherever `f(…)` occurs in the goal or a hypothesis. A last assumption between numbers can also say when. It is

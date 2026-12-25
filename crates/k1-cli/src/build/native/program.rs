@@ -4,12 +4,15 @@ use super::*;
 
 const PROGRAM: [&[&str]; 13] = [&["native", "arguments"], &["std", "world", "read"], &["std", "world", "input"], &["std", "world", "disk"], &["std", "world", "tell"], &["native", "lent"], &["native", "files"], &["native", "sending"], &["native", "routines"], &["native", "whole"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "program"]];
 
+/// What it needs too, if it is lent the memory that asks Linux.
+const MEMORY: &[&str] = &["native", "growing"];
+
 /// The bytes that an input or a file can hold at a time (`zero_page` in lib/native/lent.hthr).
 const PAGE: usize = 4096;
 
 /// What a program can lend its `main`.
 #[derive(Clone, Copy, PartialEq)]
-enum Lent { Input, Output, Errors, Disk }
+enum Lent { Input, Output, Errors, Disk, Memory }
 
 impl Lent {
     /// What a parameter is lent, as in `out: &mut Output`. An input can also be any `R: Read`, a disk any `D: Files<R>`,
@@ -20,20 +23,25 @@ impl Lent {
         if let Some(class) = params.iter().find_map(|(of, text)| if of == ty { class_of(text) } else { None }) {
             return match class { "Read" => Some(Self::Input), "Files" => Some(Self::Disk), "Write" if name == "errors" => Some(Self::Errors), "Write" => Some(Self::Output), _ => None }
         }
-        [Self::Input, Self::Output, Self::Errors, Self::Disk].into_iter().find(|k| short(ty) == k.names().0)
+        [Self::Input, Self::Output, Self::Errors, Self::Disk, Self::Memory].into_iter().find(|k| short(ty) == k.names().0)
     }
     /// Its type, and what Heather calls it elsewhere.
     fn names(self) -> (&'static str, &'static str) {
-        match self { Self::Input => ("Input<File<StandardInput>>", "input"), Self::Output => ("Output", "output"), Self::Errors => ("Errors", "errors"), Self::Disk => ("StandardDisk", "disk") }
+        match self { Self::Input => ("Input<File<StandardInput>>", "input"), Self::Output => ("Output", "output"), Self::Errors => ("Errors", "errors"), Self::Disk => ("StandardDisk", "disk"), Self::Memory => ("Growing", "memory") }
     }
     /// Whether it needs a page. A program has one.
     fn has_page(self) -> bool { matches!(self, Self::Input | Self::Disk) }
-    /// The type of what the routine gets. There is no page in it yet.
+    /// The type of what the routine gets. There is no page in it yet, and in the memory no word.
     fn raw(self) -> String {
-        match self { Self::Input => "Native::Unread".into(), Self::Disk => "std::world::disk::LinuxDisk".into(), _ => format!("std::world::output::{}", self.names().0) }
+        match self { Self::Input => "Native::Unread".into(), Self::Disk => "std::world::disk::LinuxDisk".into(), Self::Memory => "std::memory::space::Space".into(), _ => format!("std::world::output::{}", self.names().0) }
     }
     fn written(self) -> String { format!("Native::Lent::{}", self.names().1) }
-    fn given(self) -> String { format!("{}::mk(o.thing(x86::Thread::Proceeds::About::{}))", self.raw(), self.names().1) }
+    fn given(self) -> String {
+        let thing = format!("o.thing(x86::Thread::Proceeds::About::{})", self.names().1);
+        if self == Self::Memory { format!("{}::mk(Nil, {thing})", self.raw()) } else { format!("{}::mk({thing})", self.raw()) }
+    }
+    /// The same with its proofs, as an argument. The memory has no words.
+    fn passed(self, small: &str) -> String { format!("{}{small}{}", self.given(), if self == Self::Memory { ", Refl()" } else { "" }) }
 }
 
 /// The class of a parameter that is a type, as in `R: Read`, `W: Write` or `D: Files<R>`.
@@ -46,8 +54,8 @@ fn class_of(param: &str) -> Option<&str> {
 fn is_arguments(param: &str) -> bool { param.split_once(": ").is_some_and(|(_, ty)| matches!(ty.split_once('<'), Some(("List", "Text>" | "List<u8>>")))) }
 
 /// How `main` is called, and what comes back. `args` is the place of the arguments among its parameters.
-/// If it `fails`, it returns a `Result`. This is what `errors` makes a status of it with, and `errors` is lent
-/// for that. So more can be lent than the first `own` things, which `main` takes itself.
+/// If it `fails`, it returns a `Result`. This is what `errors` makes a status of it with, and `errors` and the name
+/// of the program are there for that. So more can be lent than the first `own` things, which `main` takes itself.
 struct Shape { args: Option<usize>, lent: Vec<Lent>, own: usize, status: bool, fails: Option<&'static str> }
 
 impl Shape {
@@ -55,28 +63,32 @@ impl Shape {
     fn page(&self) -> usize { if self.lent.iter().any(|k| k.has_page()) { PAGE } else { 0 } }
     /// The same as Heather writes it.
     fn room(&self) -> String {
-        match (self.page(), self.args.is_some()) { (0, false) => "Native::Room::none".into(), (count, args) => format!("Native::Room::mk(Native::Width::w8, {count}, {args})") }
+        match (self.page(), self.asks_words()) { (0, false) => "Native::Room::none".into(), (count, words) => format!("Native::Room::mk(Native::Width::w8, {count}, {words})") }
     }
+    /// Whether it needs something that it was started with: its arguments, or its name for an `Err`.
+    fn asks_words(&self) -> bool { self.args.is_some() || self.fails.is_some() }
     /// Whether Linux starts a function of its own, and not `main`.
-    fn is_wrapped(&self) -> bool { self.page() > 0 || self.args.is_some() || self.fails.is_some() }
+    fn is_wrapped(&self) -> bool { self.page() > 0 || self.asks_words() || self.lent.contains(&Lent::Memory) }
     /// What `started` gets in front of all that `main` is lent.
-    fn first(&self, page: &str, args: &str) -> String {
-        let page = if self.page() > 0 { format!("{page}, ") } else { String::new() };
-        if self.args.is_some() { page + args + ", " } else { page }
+    fn first(&self, page: &str, name: &str, args: &str) -> String {
+        [(self.page() > 0, page), (self.fails.is_some(), name), (self.args.is_some(), args)].into_iter().filter(|x| x.0).map(|x| format!("{}, ", x.1)).collect()
     }
+    /// The same if `words` are all that it was started with.
+    fn first_of(&self, page: &str, words: &str) -> String { self.first(page, &format!("Arguments::first({words})"), &format!("Arguments::rest({words})")) }
 
-    /// What Linux starts. That is `main` itself, if nothing needs a page, it takes no arguments and it can't
-    /// fail. Else the input or the disk gets the page first, which is zeros, as all memory of a program at its start.
-    /// And the arguments are read from the stack. And an `Err` becomes a line and a status.
+    /// What Linux starts. That is `main` itself, if nothing needs a page, it has no memory, takes no arguments and it
+    /// can't fail. Else the input or the disk gets the page first, which is zeros, as all memory of a program at its start.
+    /// And the arguments are read from the stack. The memory that asks Linux has no words yet. And an `Err` becomes a line and a status.
     fn starts(&self, path: &str) -> (String, String) {
         if !self.is_wrapped() { return (String::new(), path.to_owned()) }
         let nested = |all: Vec<String>, open: &str, close: &str, none: &str| all.into_iter().rev().reduce(|rest, one| format!("{open}{one}, {rest}{close}")).unwrap_or_else(|| none.into());
         let types: Vec<_> = self.lent.iter().map(|k| k.raw()).collect();
-        let lent: Vec<_> = self.lent.iter().zip(&types).map(|(k, ty)| format!("{}: {ty}", k.names().1)).collect();
+        let lent: Vec<_> = self.lent.iter().zip(&types).map(|(k, ty)| format!("{}: {ty}{}", k.names().1, if *k == Lent::Memory { ", none: memory.words = Nil" } else { "" })).collect();
         let result = nested([if self.status { vec!["u8".into()] } else { vec![] }, types].concat(), "Pair<", ">", "Unit");
         let owned: String = self.lent.iter().map(|k| match k {
             Lent::Input => "        let mut input := std::world::read::Input::new(std::world::linux::File { raw: std::world::input::StandardInput { thing: input.thing, page: page } });\n".into(),
             Lent::Disk => "        let mut disk := std::world::disk::StandardDisk::new(disk, page);\n".into(),
+            Lent::Memory => "        let mut memory := native::growing::begun(memory, none);\n".into(),
             other => format!("        let mut {0} := {0};\n", other.names().1),
         }).collect();
         let mut passed: Vec<_> = self.lent[..self.own].iter().map(|k| format!("&mut {}", k.names().1)).collect();
@@ -86,19 +98,20 @@ impl Shape {
         back.extend(self.lent.iter().map(|k| match k {
             Lent::Input => "Native::Unread { thing: input.inner.raw.thing }".into(),
             Lent::Disk => "disk.raw".into(),
+            Lent::Memory => "memory.space".into(),
             _ => k.names().1.to_owned(),
         }));
         // A call that changes nothing has to be given a name.
-        let call = if let Some(status) = self.fails { format!("let answer := {call};\n        let status := errors.{status}(answer)") } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
+        let call = if let Some(status) = self.fails { format!("let answer := {call};\n        let status := errors.{status}(name, answer)") } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
         let back = nested(back, "(", ")", "()");
         let list = |first: String| -> String { first.split_terminator(", ").map(str::to_owned).chain(lent.iter().cloned()).collect::<Vec<_>>().join(", ") };
-        let names: String = self.lent.iter().map(|k| k.names().1).collect::<Vec<_>>().join(", ");
+        let names: String = self.lent.iter().map(|k| if *k == Lent::Memory { "memory, none" } else { k.names().1 }).collect::<Vec<_>>().join(", ");
         let started = format!("    // `main` with all that it gets.
-    fn started({}) → {result} {{\n{owned}        {call};\n        {back}\n    }}\n\n", list(self.first("page: List<u8>", "args: List<List<u8>>")));
-        if self.args.is_none() { return (started, "started".into()) }
-        (format!("{started}    // The arguments are on the stack, which begins at `from`.
+    fn started({}) → {result} {{\n{owned}        {call};\n        {back}\n    }}\n\n", list(self.first("page: List<u8>", "name: List<u8>", "args: List<List<u8>>")));
+        if !self.asks_words() { return (started, "started".into()) }
+        (format!("{started}    // The name and the arguments are on the stack, which begins at `from`.
     fn start({}) → {result} {{ started({}{names}) }}\n\n",
-            list(self.first("page: List<u8>", "from: u64, stack: List<u8>")), self.first("page", "arguments(from, stack)")).replace(", )", ")"), "start".into())
+            list(format!("{}from: u64, stack: List<u8>, ", if self.page() > 0 { "page: List<u8>, " } else { "" })), self.first("page", "Arguments::name(from, stack)", "arguments(from, stack)")).replace(", )", ")"), "start".into())
     }
 }
 
@@ -121,8 +134,11 @@ pub(crate) fn there(source: &str) -> bool {
 /// Compile `main` with all that it calls, and have the kernel check the proof about it.
 pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, keep_proof: bool) -> Result<Program, String> {
     let exports = std::slice::from_ref(main);
-    let questions = |chosen: &[routines::Chosen]| Questions::new(roots, exports, keep_proof, &PROGRAM, None, chosen);
-    routines::choosing(questions, |questions| questions.ask(workspace, |client| {
+    // A `main` that isn't lent the memory doesn't wait for the proofs about it.
+    let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
+    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).collect();
+    let questions = |choice: &Choice| Questions::new(roots, exports, keep_proof, &modules, None, choice);
+    routines::choosing(&workspace.own, questions, |questions| questions.ask(workspace, |client| {
         let refuse = |why: &str| refusal(main, why);
         let mut code = Code::default();
         let (function, shape) = questions.main(client, main, &questions.modules[0], &mut code)?;
@@ -174,7 +190,7 @@ impl Questions {
                 continue
             }
             let Some(k) = Lent::of(text, &params) else {
-                return Err(refuse(&format!("a program has nothing to pass for `{text}`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output` and `errors: &mut Errors`")))
+                return Err(refuse(&format!("a program has nothing to pass for `{text}`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output`, `errors: &mut Errors` and `memory: &mut Growing`")))
             };
             if lent.contains(&k) { return Err(refuse(&format!("it takes `&mut {}` twice, and a program has one", k.names().0))) }
             // Rooms for more than one page: issues/executables-without-a-linker.md.
@@ -205,38 +221,39 @@ impl Questions {
 
 /// The module that says what the file is.
 fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, file: &[u8]) -> String {
-    let given: Vec<_> = shape.lent.iter().map(|k| k.given()).collect();
+    let given: Vec<_> = shape.lent.iter().map(|k| k.passed("")).collect();
     // The status comes first, and lending gives each thing back.
     let count = given.len() + usize::from(shape.status);
     let back: String = (0..count).map(|i| {
         let at = match (i, i + 1 == count) { (_, true) => format!("after{}", ".snd".repeat(i)), _ => format!("after{}.fst", ".snd".repeat(i)) };
-        format!("({at}{}, ", if i == 0 && shape.status { "" } else { ".thing" })
+        let lent = i.checked_sub(usize::from(shape.status)).map(|i| shape.lent[i]);
+        format!("({at}{}, ", if matches!(lent, None | Some(Lent::Memory)) { "" } else { ".thing" })
     }).collect();
     let back = format!("{back}(){}", ")".repeat(count));
     let wrapped = shape.is_wrapped();
-    let call = |page: &str, args: &str| {
-        if wrapped { return format!("started({}{})", shape.first(page, args), given.join(", ")).replace(", )", ")") }
+    let call = |page: &str, words: &str| {
+        if wrapped { return format!("started({}{})", shape.first_of(page, words), given.join(", ")).replace(", )", ")") }
         if given.is_empty() { main.path.clone() } else { format!("{}({})", main.path, given.join(", ")) }
     };
     let runs = format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls));
     let mut passed = vec![];
     if shape.page() > 0 { passed.push("m.xs, (Native::page_small(m.xs, m.long), ())".to_owned()) }
-    if shape.args.is_some() { passed.push("m.from, ((), ()), m.stack, (m.few, ())".to_owned()) }
-    passed.extend(given.iter().map(|g| format!("{g}, ((), ())")));
+    if shape.asks_words() { passed.push("m.from, ((), ()), m.stack, (m.few, ())".to_owned()) }
+    passed.extend(shape.lent.iter().map(|k| k.passed(", ((), ())")));
     let runs = if passed.is_empty() { runs } else { format!("{runs}({})", passed.join(", ")) };
-    // What the routine gives, if `main` gets this page and these arguments.
-    let gives = |page: &str, args: &str| format!("Native::Returns(program)(whole.routine, Native::main_given(whole.room, whole.lent, m, o), Inl({{
+    // What the routine gives, if `main` gets this page and was started with these words.
+    let gives = |page: &str, words: &str| format!("Native::Returns(program)(whole.routine, Native::main_given(whole.room, whole.lent, m, o), Inl({{
             let after := {};
             {back}
-        }}))", call(page, args));
+        }}))", call(page, words));
     let zeros = "Native::zero_page";
     // The page is zeros at first.
     let mut returns = runs;
-    if shape.page() > 0 { returns = format!("Native::along(λ(page: List<u8>) => {}, m.zeros, {returns})", gives("page", "arguments(m.from, m.stack)")) }
-    // And what is on the stack are the arguments.
-    if shape.args.is_some() { returns = format!("Native::along(λ(args: List<List<u8>>) => {}, m.has, {returns})", gives(zeros, "args")) }
-    let (returns, call) = (format!("λ o {} {} => {returns}", if shape.args.is_some() { "args" } else { "_" }, if wrapped { "m" } else { "_" }), call(zeros, "args"));
-    let args = if shape.args.is_some() { "args" } else { "_" };
+    if shape.page() > 0 { returns = format!("Native::along(λ(page: List<u8>) => {}, m.zeros, {returns})", gives("page", "Arguments::words(m.from, m.stack)")) }
+    // And what is on the stack are the words.
+    if shape.asks_words() { returns = format!("Native::along(λ(words: List<List<u8>>) => {}, m.has, {returns})", gives(zeros, "words")) }
+    let words = if shape.asks_words() { "words" } else { "_" };
+    let (returns, call) = (format!("λ o {words} {} => {returns}", if wrapped { "m" } else { "_" }), call(zeros, "words"));
     let (each, made) = made(code, true);
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
@@ -244,9 +261,9 @@ fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code
 namespace Proof {{
 {definitions}    fn program → Native::Program() {{ Native::program_of(whole.parts) }}
 {}
-    // The status that `main` returns, and how the things of the program are then.
+    // The status that `main` returns, and how the things of the program are then. `words` are its name and its arguments.
     fn main → whole.Main {{
-        λ {args} o => {{
+        λ {words} o => {{
             let after := {call};
             {back}
         }}

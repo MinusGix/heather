@@ -1,0 +1,260 @@
+// Going through an input in blocks of whole lines.
+//
+//   let mut blocks := Blocks::new(input);
+//   for lines in &mut blocks { … lines? … }
+//
+// The pieces of a file end anywhere, also in the middle of a line. A block ends where a line ends. So whoever
+// looks for something in a line can take a whole block at once, and doesn't have to go line by line
+// (`std::text::search`). As with `Lines`, a last line without a newline is a line too, but not if the input
+// breaks off with an error.
+import self::text;
+import self::read;
+import self::lines;
+import std::tactic::ground;
+
+namespace Text {
+    // Up to the last newline, which belongs to it, and the rest.
+    fn split_lines(t: Text) → (whole: Text, rest: Text) {
+        match t {
+            [] => ([], []),
+            [c, ..more] => match split_lines(more) {
+                ([], rest) => if c == newline() { ([c], rest) } else { ([], [c, ..rest]) },
+                ([d, ..whole], rest) => ([c, d, ..whole], rest),
+            },
+        }
+    }
+
+    theorem half_a_rose: split_lines(b"a rose\nis\na ro") = (b"a rose\nis\n", b"a ro") { Refl() }
+
+    // One more letter in front of some lines.
+    theorem more_lines(c: u8, w, more: Text, some: lines(w) != [], all: lines(w ++ more) = lines(w) ++ lines(more)): lines([c, ..w ++ more]) = lines([c, ..w]) ++ lines(more) {
+        have next: ∀ t: Text, lines([c, ..t]) = if c == newline() { [[c], ..lines(t)] } else { onto(c, lines(t)) } := λ _ => Refl();
+        rw(next(w ++ more), next(w), all);
+        match lines(w) generalizing (some) {
+            [] => false_elim(some(Refl())),
+            [_, .._] => if c == newline() { Refl() } else { Refl() },
+        }
+    }
+
+    theorem more_whole_lines(c: u8, w, more: Text, some: lines(w) != [], all: whole_lines(w ++ more) = lines(w) ++ whole_lines(more)): whole_lines([c, ..w ++ more]) = lines([c, ..w]) ++ whole_lines(more) {
+        have next: ∀ t: Text, lines([c, ..t]) = if c == newline() { [[c], ..lines(t)] } else { onto(c, lines(t)) } := λ _ => Refl();
+        have whole: ∀ t: Text, whole_lines([c, ..t]) = if c == newline() { [[c], ..whole_lines(t)] } else {
+            match whole_lines(t) {
+                [] => [],
+                [line, ..more] => [[c, ..line], ..more],
+            }
+        } := λ _ => Refl();
+        rw(whole(w ++ more), next(w), all);
+        match lines(w) generalizing (some) {
+            [] => false_elim(some(Refl())),
+            [_, .._] => if c == newline() { Refl() } else { Refl() },
+        }
+    }
+
+    theorem some_line(d: u8, t: Text): lines([d, ..t]) != [] {
+        rw(lines);
+        match lines(t) {
+            [] => λ no => by ground(no, onto),
+            [_, .._] => λ no => by ground(no, onto),
+        }
+    }
+
+    // What comes behind whole lines doesn't change them.
+    theorem split_then(t, more: Text): {
+        let (whole, rest) := t.split_lines();
+        t = whole ++ rest
+            ∧ Text::lines(whole ++ more) = whole.lines() ++ more.lines()
+            ∧ Text::whole_lines(whole ++ more) = whole.lines() ++ more.whole_lines()
+            ∧ (whole = [] → rest.cut() = None)
+    } {
+        match t {
+            [] => ⟨Refl(), Refl(), Refl(), λ _ => Refl()⟩,
+            [c, ..others] => {
+                have later := split_then(others, more);
+                rw(split_lines);
+                match split_lines(others) generalizing (later) {
+                    ([], rest) => if end: c == newline() {
+                        ⟨by rw(later.left), by ground(end, lines), by ground(end, whole_lines, lines), by ground(end)⟩
+                    } else {
+                        ⟨by rw(later.left), Refl(), Refl(), λ _ => by ground(end, cut, later.right.right.right(Refl()))⟩
+                    },
+                    ([d, ..whole], rest) => {
+                        let ⟨parts, all, full, _⟩ := later;
+                        have some := some_line(d, whole);
+                        ⟨by rw(parts), more_lines(c, [d, ..whole], more, some, all), more_whole_lines(c, [d, ..whole], more, some, full), λ no => by ground(no)⟩
+                    },
+                }
+            },
+        }
+    }
+}
+
+theorem Reading::lines_then(whole, more: Text, trouble: Option<Error>, all: Text::lines(whole ++ more) = whole.lines() ++ more.lines(), full: Text::whole_lines(whole ++ more) = whole.lines() ++ more.whole_lines()): (Reading { text: whole ++ more, trouble: trouble }).lines() = whole.lines() ++ (Reading { text: more, trouble: trouble }).lines() {
+    match trouble {
+        None => all,
+        Some(_) => full,
+    }
+}
+
+// # The blocks
+struct Blocks<R> {
+    inner: R,
+    // The beginning of a line.
+    held: Text,
+    // Whether `inner` said that this was all, or that something is wrong. It isn't asked again.
+    ended: Bool,
+}
+
+namespace Blocks {
+    fn new<R>(from: R) → Blocks<R> { Blocks { inner: from, held: b"", ended: false } }
+
+    // The whole lines that there are. If there is none yet, one more piece may end it.
+    fn gather<R: Read>(from: R, held: Text) → Pair<Option<Result<Text, Error>>, Blocks<R>> decreases R.left(from) {
+        match held.split_lines() {
+            ([c, ..whole], rest) => (Some(Ok([c, ..whole])), Blocks { inner: from, held: rest, ended: false }),
+            ([], _) => match pull(from) {
+                none(after) => (unless_empty(held), Blocks { inner: after, held: b"", ended: true }),
+                some(piece, after, _) => match piece {
+                    Ok(piece) => gather(after, held ++ piece),
+                    Err(why) => (Some(Err(why)), Blocks { inner: after, held: b"", ended: true }),
+                },
+            },
+        }
+    }
+
+    fn next<R: Read>(self: &mut Blocks<R>) → Option<Result<Text, Error>> {
+        if self.ended {
+            return None;
+        }
+        let (block, after) := gather(self.inner, self.held);
+        self := after;
+        block
+    }
+
+    // All that is still to come.
+    fn rest<R: Read>(self: Blocks<R>) → Reading { if self.ended { Reading { text: b"", trouble: None } } else { (Read::all(self.inner)).fst.after(self.held) } }
+
+    theorem gather_next<R: Read>(from: R, held: Text): gather(from, held) = match held.split_lines() {
+        ([c, ..whole], rest) => (Some(Ok([c, ..whole])), Blocks { inner: from, held: rest, ended: false }),
+        ([], _) => match R.next(from) {
+            (None, after) => (unless_empty(held), Blocks { inner: after, held: b"", ended: true }),
+            (Some(piece), after) => match piece {
+                Ok(piece) => gather(after, held ++ piece),
+                Err(why) => (Some(Err(why)), Blocks { inner: after, held: b"", ended: true }),
+            },
+        },
+    } {
+        rw(gather_eq(from, held));
+        match held.split_lines() {
+            ([_, .._], _) => Refl(),
+            ([], _) => pull_is(from, _, _),
+        }
+    }
+
+    // What a block says about all that was to come: its lines are the first ones, and the others are still to come.
+    fn First<R: Read>(all: Reading, got: Pair<Option<Result<Text, Error>>, Blocks<R>>) → Sort {
+        match got {
+            (None, _) => all.lines() = [] ∧ all.trouble = None,
+            (Some(piece), after) => match piece {
+                Ok(block) => all.lines() = block.lines() ++ after.rest().lines() ∧ all.trouble = after.rest().trouble ∧ len(after.rest().text) < len(all.text),
+                Err(why) => all.lines() = [] ∧ all.trouble = Some(why) ∧ after.ended = true,
+            },
+        }
+    }
+
+    theorem gathers<R: Read>(from: R): ∀ held: Text, First((Read::all(from)).fst.after(held), gather(from, held)) {
+        Read::induct(λ(from: R) => ∀ held: Text, First((Read::all(from)).fst.after(held), gather(from, held)), λ from later held => {
+            let all := (Read::all(from)).fst;
+            have parts := held.split_then(held.split_lines().rest ++ all.text);
+            rw(gather_next(from, held));
+            match held.split_lines() generalizing (parts) {
+                ([c, ..whole], rest) => {
+                    let ⟨is, lines, full, _⟩ := parts;
+                    have is: held = [c, ..whole] ++ rest := is;
+                    have same: held ++ all.text = [c, ..whole] ++ (rest ++ all.text) := by rw(is, append_assoc([c, ..whole], rest, all.text));
+                    rw(Reading::after, same);
+                    ⟨Reading::lines_then([c, ..whole], rest ++ all.text, all.trouble, lines, full), Refl(), by ground(len_append([c, ..whole], rest ++ all.text), len)⟩
+                },
+                ([], rest) => {
+                    rw(Read::all_next(from));
+                    match R.next(from) generalizing (later) {
+                        (None, after) => {
+                            rw(Reading::after, append_nil(held));
+                            match held {
+                                [] => ⟨Refl(), Refl()⟩,
+                                [_, .._] => ⟨(append_nil(_)).symm, Refl(), by ground(len)⟩,
+                            }
+                        },
+                        (Some(piece), after) => match piece {
+                            Ok(piece) => {
+                                have more := later(held ++ piece);
+                                rw(Reading::after, append_assoc(held, piece, _)) in more;
+                                more
+                            },
+                            Err(why) => {
+                                have none: held.cut() = None := by ground(parts);
+                                rw(Reading::after, append_nil(held));
+                                have half := held.whole_lines_cut;
+                                rw(none) in half;
+                                ⟨half, Refl(), Refl()⟩
+                            },
+                        },
+                    }
+                },
+            }
+        }, from)
+    }
+
+    theorem next_first<R: Read>(from: Blocks<R>): First(from.rest(), next(from)) {
+        match from {
+            Blocks::mk(_, _, true) => ⟨Refl(), Refl()⟩,
+            Blocks::mk(inner, held, false) => gathers(inner, held),
+        }
+    }
+
+    fn left<R: Read>(self: Blocks<R>) → Nat { if self.ended { 0 } else { 1 + len(self.rest().text) } }
+
+    theorem less<R: Read>(from: Blocks<R>): Source::Less(left, from, next(from)) {
+        match from {
+            Blocks::mk(_, _, true) => (),
+            Blocks::mk(inner, held, false) => {
+                have h := next_first(Blocks { inner: inner, held: held, ended: false });
+                match next(Blocks { inner: inner, held: held, ended: false }) generalizing (h) {
+                    (None, _) => (),
+                    (Some(piece), after) => match piece generalizing (h) {
+                        Ok(_) => by ground(left, rest, h.right.right),
+                        Err(_) => by ground(left, h.right.right),
+                    },
+                }
+            },
+        }
+    }
+}
+
+instance<R: Read> Read<Blocks<R>> {
+    next := Blocks::next,
+    left := Blocks::left,
+    less := Blocks::less
+}
+
+// **However the pieces are cut, the lines in the blocks are those of the whole text,** and then comes the
+// trouble, if there was some.
+theorem Blocks::come<R: Read>(from: Blocks<R>): texts_of(coming(from)).flat_map(Text::lines) = from.rest().lines() ∧ first_error(coming(from)) = from.rest().trouble {
+    Read::induct(λ(from: Blocks<R>) => texts_of(coming(from)).flat_map(Text::lines) = from.rest().lines() ∧ first_error(coming(from)) = from.rest().trouble, λ from later => {
+        have h := Blocks::next_first(from);
+        rw(coming_next(from));
+        match Blocks::next(from) generalizing (h, later) {
+            (None, _) => ⟨h.left.symm, h.right.symm⟩,
+            (Some(piece), after) => match piece generalizing (h) {
+                Ok(block) => ⟨h.left.trans(cong(λ more => block.lines() ++ more, _, _, later.left.symm)).symm, later.right.trans(h.right.left.symm)⟩,
+                Err(why) => ⟨h.left.symm, h.right.left.symm⟩,
+            },
+        }
+    }, from)
+}
+
+theorem blocks_come<R: Read>(from: R): {
+    let read := (Read::all(from)).fst;
+    let blocks := coming(Blocks::new(from));
+    texts_of(blocks).flat_map(Text::lines) = read.lines() ∧ first_error(blocks) = read.trouble
+} { Blocks::come(Blocks::new(from)) }

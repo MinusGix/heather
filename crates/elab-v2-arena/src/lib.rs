@@ -53,7 +53,7 @@ mod hydration;
 mod info;
 mod stop;
 pub use stop::Stop;
-pub use hydration::{BlockForm, Form, Imports, Learned, LeftOut, Slots};
+pub use hydration::{BlockForm, Form, Imports, Learned, LeftOut, MEMBER, Slots};
 pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, member_at, type_at};
 pub use linked::OPERATOR_PRELUDE;
 pub use registry::{RegistryDelta, RegistryReads};
@@ -2071,6 +2071,7 @@ impl<'a> Elab<'a, '_> {
         // It may need the operations that instances supply.
         if !self.pending.is_empty() { self.resolve_known()?; }
         self.same_names(u, t).map_err(|e| e.at(self.ast[i].span))?;
+        let waiting = self.a.waiting_count();
         let told = !self.pending.is_empty() && self.tried(|el| {
             ensure(el.instances_of_sides(u, t)?, "nothing new")?;
             el.equate(u, t)
@@ -2078,6 +2079,10 @@ impl<'a> Elab<'a, '_> {
         let mut comparison = if told { Ok(()) } else { self.equate(u, t) };
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
+        }
+        if comparison.is_ok() {
+            let (ctx, span) = (&*self.ctx, self.ast[i].span);
+            self.a.note_waiting(waiting, || solve::Awaited { span, expected: t, found: u, ctx: ctx.clone() });
         }
         // Nothing around this call can still say which type `≈` is about.
         if comparison.is_ok() && !self.waiting && !self.pending.is_empty() && self.a.types_from_equations(self.module)? { self.resolve_known()?; }

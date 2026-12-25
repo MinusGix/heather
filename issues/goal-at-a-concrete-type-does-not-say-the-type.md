@@ -56,3 +56,4 @@ The types of `x` and `y` would say it.
 
     The message contradicts itself, since that is a `≈`. `rw(Matrix::mul_assoc(A, A, A))` works, and so does `rw(Matrix::pow_fast(A, 50))`, where `rw(Matrix::pow_fast)` is refused.
 - 2026-12-24: The same for the numbers alone: `theorem r(x, y, z: Rat, h: x ≈ y): z * x ≈ z * y { rw(h); … }` says "rw can't change `x` to `y` in `rmul(z, x)`". The rule is about `*` of a class, and `rmul` is what that is for `Rat`. `by ring(h)` proves it.
+- 2026-12-24: `Matrix::by_test` is gone. `by decide` proves such an `A ≈ B`.

@@ -68,7 +68,7 @@ theorem Rat::lt_add_nonneg({ x, y, z: Rat }, h: x < y, hz: 0 <= z): x < y + z {
     }
 }
 
-inst fn Rat::same_decidable → DecidableRel<Rat>(rSame) { DecidableRel::mk(same_dec) }
+inst fn Rat::same_test({ x, y: Rat }) → Decide<rSame(x, y)> { Decide::of(same_dec(x, y)) }
 
 inst fn Rat::archimedean → Archimedean<Rat> {
     Archimedean {

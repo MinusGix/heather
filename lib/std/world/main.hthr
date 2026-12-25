@@ -14,7 +14,8 @@
 // It returns the exit status, where 0 means that all went well, or an `Err` that it could do nothing
 // about. What `main` can't see is done here: `out` has a buffer, which is emptied at the end, and an
 // `Err` is told on `errors` with the name that the program was started with, as `cat: no space left`.
-// Then the status is 1.
+// Which status it has then, is said by the program (`failed`). Most say 1. For a `grep` that means "not
+// found", so it says 2.
 import self::text;
 import self::error;
 import self::write;
@@ -30,13 +31,15 @@ import std::tactic::ground;
 
 // `main` with its arguments, and with the types that it runs with. The last is for all else that it
 // gets, such as a disk.
-struct Program<I, O, E, X> {
+struct Program<I: Type, O: Type, E: Type, X: Type> {
     main: &mut I → &mut O → &mut E → &mut X → Result<u8, Error>,
+    // The status after an error.
+    failed: u8,
 }
 
 // The status, from what `main` said and whether all that it wrote is out. If `errors` can't be
 // written either, there is nobody left to tell.
-fn ends<E: Write>(name: Text, said: Result<u8, Error>, closed: Result<Unit, Error>, errors: &mut E) → u8 {
+fn ends<E: Write>(name: Text, failed: u8, said: Result<u8, Error>, closed: Result<Unit, Error>, errors: &mut E) → u8 {
     let answer := match closed {
         Ok(_) => said,
         Err(why) => Err(why),
@@ -45,58 +48,57 @@ fn ends<E: Write>(name: Text, said: Result<u8, Error>, closed: Result<Unit, Erro
         Ok(status) => status,
         Err(why) => {
             let _ := errors.write(f"{name}: {why}\n");
-            1
+            failed
         },
     }
 }
 
-fn run<R: Fetch, W: Write, E: Write, X>(program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: &mut W, errors: &mut E, others: &mut X) → u8 {
+fn run<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: &mut W, errors: &mut E, others: &mut X) → u8 {
     let mut from := Input::new(input);
     let mut writes := Buffered::new(out);
     let said := program.main(&mut from, &mut writes, &mut errors, &mut others);
     let (closed, inner) := writes.close;
     out := inner;
-    ends(name, said, closed, &mut errors)
+    ends(name, program.failed, said, closed, &mut errors)
 }
 
-// **What a status of 0 says:** `main` said so too, and all that it wrote is out.
-theorem ends_zero<E: Write>(name: Text, said: Result<u8, Error>, closed: Result<Unit, Error>, errors: E): (ends(name, said, closed, errors)).fst = 0 ↔ said = Ok(0) ∧ closed = Ok(()) {
-    have not_one: ¬((1: u8) = 0) := λ is => by bv_decide;
+// **What a status says** that isn't the one for errors: `main` said so too, and all that it wrote is out.
+theorem ends_well<E: Write>(name: Text, failed: u8, said: Result<u8, Error>, closed: Result<Unit, Error>, errors: E, { status: u8 }, fine: status != failed): (ends(name, failed, said, closed, errors)).fst = status ↔ said = Ok(status) ∧ closed = Ok(()) {
     match closed {
-        Err(_) => ⟨λ zero => absurd_of(zero, not_one), λ both => by ground(both)⟩,
+        Err(_) => ⟨λ is => absurd_of(is.symm, fine), λ both => by ground(both)⟩,
         Ok(_) => match said {
-            Ok(_) => ⟨λ zero => ⟨by rw(-zero), Refl()⟩, λ both => by ground(both)⟩,
-            Err(_) => ⟨λ zero => absurd_of(zero, not_one), λ both => by ground(both)⟩,
+            Ok(_) => ⟨λ is => ⟨by rw(-is), Refl()⟩, λ both => by ground(both)⟩,
+            Err(_) => ⟨λ is => absurd_of(is.symm, fine), λ both => by ground(both)⟩,
         },
     }
 }
 
-// What `main` wrote into the buffer, and whether that is out when the program ends.
-fn Program::gives<R: Fetch, W: Write, E: Write, X>(program: Program<Input<R>, Buffered<W>, E, X>, input: R, out: W, errors: E, others: X, t: Text) → Sort {
+// What `main` wrote into the buffer if it says `status`, and whether that is out when the program ends.
+fn Program::gives<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Input<R>, Buffered<W>, E, X>, status: u8, input: R, out: W, errors: E, others: X, t: Text) → Sort {
     let (said, (_, (writes, _))) := program.main(Input::new(input), Buffered::new(out), errors, others);
-    said = Ok(0) → Given(Buffered::new(out), t, writes, Ok(()))
+    said = Ok(status) → Given(Buffered::new(out), t, writes, Ok(()))
 }
 
-// **If the status is 0, `main` said so too, and everything arrived.** `t` is what `main` writes if it says
-// that all went well.
-theorem zero_says<R: Fetch, W: Write, E: Write, X>(program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: W, errors: E, others: X, { t: Text }, gives: program.gives(input, out, errors, others, t)): {
+// **If the program ends with `status`, `main` said so too, and everything arrived.** `t` is what `main` writes
+// if it says that. Only the status for errors says nothing of the kind.
+theorem status_says<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: W, errors: E, others: X, { status: u8 }, { t: Text }, fine: status != program.failed, gives: program.gives(status, input, out, errors, others, t)): {
     let was := out;
     let said := (program.main(Input::new(input), Buffered::new(out), errors, others)).fst;
-    let status := run(program, name, input, &mut out, &mut errors, &mut others);
-    status = 0 → said = Ok(0) ∧ Given(was, t, out, Ok(()))
+    let ended := run(program, name, input, &mut out, &mut errors, &mut others);
+    ended = status → said = Ok(status) ∧ Given(was, t, out, Ok(()))
 } {
     rw(Program::gives) in gives;
     rw(run);
     match program.main(Input::new(input), Buffered::new(out), errors, others) generalizing (gives) {
         (said, (from, (writes, (errors, others)))) => {
-            have passed: (Buffered::close(writes)).fst = Ok(()) → said = Ok(0) → Given(out, t, (Buffered::close(writes)).snd, Ok(())) := λ closed said => {
+            have passed: (Buffered::close(writes)).fst = Ok(()) → said = Ok(status) → Given(out, t, (Buffered::close(writes)).snd, Ok(())) := λ closed said => {
                 have given := (Buffered::given(gives(said))).right;
                 rw(closed) in given;
                 given
             };
             match Buffered::close(writes) generalizing (passed) {
-                (closed, _) => λ zero => {
-                    let ⟨said, closed⟩ := (ends_zero(name, said, closed, errors)).mp(zero);
+                (closed, _) => λ ended => {
+                    let ⟨said, closed⟩ := (ends_well(name, program.failed, said, closed, errors, fine)).mp(ended);
                     ⟨said, passed(closed, said)⟩
                 },
             }
@@ -104,16 +106,16 @@ theorem zero_says<R: Fetch, W: Write, E: Write, X>(program: Program<Input<R>, Bu
     }
 }
 
-// **And if there is room for everything, it is 0.**
-theorem zero_if<R: Fetch, W: Write, E: Write, X>(program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: W, errors: E, others: X, { t: Text }, gives: program.gives(input, out, errors, others, t), fine: (program.main(Input::new(input), Buffered::new(out), errors, others)).fst = Ok(0), room: Takes(out, t)): (run(program, name, input, out, errors, others)).fst = 0 {
+// **And if `main` says it and there is room for everything, that is the status.**
+theorem status_is<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: W, errors: E, others: X, { status: u8 }, { t: Text }, fine: status != program.failed, gives: program.gives(status, input, out, errors, others, t), said: (program.main(Input::new(input), Buffered::new(out), errors, others)).fst = Ok(status), room: Takes(out, t)): (run(program, name, input, out, errors, others)).fst = status {
     rw(Program::gives) in gives;
     rw(run);
-    match program.main(Input::new(input), Buffered::new(out), errors, others) generalizing (gives, fine) {
-        (said, (from, (writes, (errors, others)))) => {
-            have given := (Buffered::given(gives(fine))).right;
+    match program.main(Input::new(input), Buffered::new(out), errors, others) generalizing (gives, said) {
+        (_, (from, (writes, (errors, others)))) => {
+            have given := (Buffered::given(gives(said))).right;
             have closed: (Buffered::close(writes)).fst = Ok(()) := Given::works(given, room);
             match Buffered::close(writes) generalizing (closed) {
-                (answer, _) => (ends_zero(name, said, answer, errors)).mpr(⟨fine, closed⟩),
+                (answer, _) => (ends_well(name, program.failed, _, answer, errors, fine)).mpr(⟨said, closed⟩),
             }
         },
     }
@@ -121,20 +123,20 @@ theorem zero_if<R: Fetch, W: Write, E: Write, X>(program: Program<Input<R>, Buff
 
 // # At a terminal
 // The same for a `main` that talks with someone.
-struct Conversation<T, E, X> {
+struct Conversation<T: Type, E: Type, X: Type> {
     main: &mut T → &mut E → &mut X → Result<u8, Error>,
 }
 
-fn talk<F: TwoWay, E: Write, X>(program: Conversation<Console<F>, E, X>, name: Text, file: &mut F, errors: &mut E, others: &mut X) → u8 {
+fn talk<F: TwoWay, E: Write, X: Type>(program: Conversation<Console<F>, E, X>, name: Text, file: &mut F, errors: &mut E, others: &mut X) → u8 {
     let mut terminal := Console::new(file);
     let said := program.main(&mut terminal, &mut errors, &mut others);
     let (closed, after) := terminal.close;
     file := after;
-    ends(name, said, closed, &mut errors)
+    ends(name, 1, said, closed, &mut errors)
 }
 
 // If the status is 0, then all that `main` said is on the screen.
-theorem talk_says<F: TwoWay, E: Write, X>(program: Conversation<Console<F>, E, X>, name: Text, file: F, errors: E, others: X): {
+theorem talk_says<F: TwoWay, E: Write, X: Type>(program: Conversation<Console<F>, E, X>, name: Text, file: F, errors: E, others: X): {
     let mut terminal := Console::new(file);
     let mut told := errors;
     let mut after := others;
@@ -148,7 +150,7 @@ theorem talk_says<F: TwoWay, E: Write, X>(program: Conversation<Console<F>, E, X
             have told := Console::close_tells(terminal);
             match Console::close(terminal) generalizing (told) {
                 (closed, after) => λ zero => {
-                    let ⟨said, closed⟩ := (ends_zero(name, said, closed, errors)).mp(zero);
+                    let ⟨said, closed⟩ := (ends_well(name, 1, said, closed, errors, status = 0, by bv_decide)).mp(zero);
                     rw(closed) in told;
                     ⟨said, told⟩
                 },

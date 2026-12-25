@@ -124,7 +124,10 @@ impl Elab<'_, '_> {
         if !self.unfilled.is_empty() {
             for group in self.groups()? { stuck |= !matches!(self.fill(&group, false)?, Found::One); }
         }
-        if self.a.open_count() != 0 { self.a.match_waiting(self.module)?; }
+        if self.a.open_count() != 0 && let Err(e) = self.a.match_waiting(self.module) {
+            let about = self.a.failed.take().filter(|_| e.message == "type mismatch" && self.module.tells_all());
+            return Err(match about { Some(about) => self.mismatch_at(e, &about), None => e })
+        }
         if stuck {
             for group in self.groups()? {
                 match self.fill(&group, false)? {
