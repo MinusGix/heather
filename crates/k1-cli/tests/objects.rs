@@ -1664,8 +1664,6 @@ fn a_program_finds_the_lines_with_a_word() {
     assert_eq!(hgrep(&["rose", "text"], full.into()), (2, String::new(), "hgrep: no space left\n".into()));
 }
 
-/// `cat a b c`, with nothing in it about machine code. It is too much for one proof, so `heather build` makes a routine of one part.
-
 /// `cat a b c`, with nothing in it about machine code, and for any disk and outputs. It is too much for one proof, so
 /// `heather build` makes a routine of `complain`, for the output that the program has.
 const CAT: &str = r#"import std::std;

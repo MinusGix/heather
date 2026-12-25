@@ -946,6 +946,10 @@ impl<'a> Printer<'a> {
         {
             return format!("({}, {})", self.value(args[x], 0, first), self.value(args[y], 0, second))
         }
+        // The state of a loop is its variables, and Heather finds the proof of what it keeps.
+        if let [_, _, now, _] = args[..] && self.m.built_by(id).is_some_and(|of| Some(of) == self.m.library("std::core::loop", "Loop::KeptState")) {
+            return self.value(now, ATOM, true)
+        }
         let name = self.global(id) + &self.at_levels(id, ls, args.len(), known);
         match shown {
             Shown::Some(shown) => self.applied(name, &shown.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>()),
