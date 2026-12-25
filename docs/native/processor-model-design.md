@@ -17,7 +17,7 @@ Not built: the optimizer doesn't use it yet, and there are no theorems about cyc
 | **What does it see?** | The small model sees *steps*: a part of the processor, how long it takes, which values it needs, and which one it gives. Both the optimizer's operations and the final instructions can be written that way. The replay sees final instructions only |
 | **Is it a Heather function?** | The small one is, so the compiler can ask it and a theorem can speak of it. The replay is a tool. It judges the small one, and finds out why a program is slow |
 | **What does it cost in the checker?** | 2 to 3 ms for a loop of 10 steps, and 8 to 21 for one of 70. The small kernel counts in unary and doesn't finish such examples, which matters once a theorem rests on them |
-| **How far is it off?** | The replay: 10% in the middle for 38 programs in three languages, and of 676 pairs of our programs, 6 are in the wrong order. The small one: 21% in the middle, and 21 of 570 pairs. [All numbers](../../bench/clock/results.md). [Two decisions](#where-it-is-wrong) it gets wrong are below |
+| **How far is it off?** | The replay: 10% in the middle for 40 programs in three languages, and of 749 pairs of our programs, 4 are in the wrong order. The small one: 23% in the middle, and 18 of 601 pairs. [All numbers](../../bench/clock/results.md). [Two decisions](#where-it-is-wrong) it gets wrong are below |
 | **What is measured?** | [All times of instructions](../../bench/clock/README.md#where-the-numbers-are-from), and what a wrong guess costs. Taken from tables: how many instructions are on the way at once |
 
 ## An example from start to end
@@ -127,7 +127,7 @@ So the small one chooses, and the detailed one says whether that choice was a go
 
 A comparison and the jump on it are one step. An address `xs[i]` is part of its load.
 
-**From instructions to steps.** `scripts/clock --small` does this, to compare with the race. The tables for it are in [golden_cove.toml](../../bench/clock/golden_cove.toml). A function on `Ins` in Heather would be the next step for the theorems below. The order of the two matters: the optimizer sees a loop before registers are given out, so it can't know that a value will be kept on the stack.
+**From instructions to steps.** `scripts/clock --small` does this, to compare with the race. The tables for it are in [golden_cove.toml](../../profiles/golden_cove.toml). A function on `Ins` in Heather would be the next step for the theorems below. The order of the two matters: the optimizer sees a loop before registers are given out, so it can't know that a value will be kept on the stack.
 
 ## What the optimizer does with it
 
@@ -186,7 +186,7 @@ The replay knows these, and [leaves out others](../../bench/clock/README.md#what
 **306. Which processor?** "Ideally we could tune it to the machine we're on, having a default profile for an arch and the particular machine someone is using." So there are two:
 
 - **A usual profile for each architecture.** It is taken if nobody says anything, and it is the same wherever one compiles. For x86-64 that is Golden Cove for now.
-- **A profile of one's own machine,** which a command measures and writes into a file. Whoever names it in `heather.toml` or on the command line gets code for that machine. The name stands in the report, so nobody wonders why two computers made different code.
+- **A profile of one's own machine,** which a command measures and writes into a file. Whoever names it in `heather.toml` or on the command line gets code for that machine. The name stands in the report, so nobody wonders why two computers made different code. **The command is there:** [`heather processor`](../../profiles/README.md) runs about 60 loops for four seconds and needs no compiler. That `heather build` reads the file comes with the first choice that the optimizer makes by it.
 
 A profile only says what things *cost*. Which instructions may be used is another setting, and a profile never turns one on.
 

@@ -269,7 +269,7 @@ const MODULE: u16 = u16::MAX;
 // Each installation is (local offset, width, declaration kinds). The
 // producers publish omega, Acc, then order when a root requests both. Pin
 // their widths to this cache version and reject partial or repeated blocks.
-fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[Symbol])
+pub(super) fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[Symbol])
     -> Result<(Vec<Row>, Vec<Symbol>)>
 {
     const OMEGA: usize = 60;

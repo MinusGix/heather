@@ -27,6 +27,26 @@ namespace List {
         }
     }
 
+    // What is in one of the lists is in all of them together.
+    theorem mem_flat_map<A, B>({ xs: List<A> }, { f: A → List<B> }, { y: B }): y ∈ xs.flat_map(f) ↔ ∃ x ∈ xs, y ∈ f(x) {
+        match xs {
+            [] => ⟨λ m => match m {}, λ ⟨_, none, _⟩ => match none {}⟩,
+            [x, ..rest] with (ih) => Mem::append.trans(⟨λ m => match m {
+                Inl(m) => ⟨x, Inl(Refl()), m⟩,
+                Inr(m) => {
+                    let ⟨x, there, m⟩ := ih.mp(m);
+                    ⟨x, Inr(there), m⟩
+                },
+            }, λ ⟨z, there, m⟩ => match there {
+                Inl(same) => {
+                    rw(same) in m;
+                    Inl(m)
+                },
+                Inr(there) => Inr(ih.mpr(⟨z, there, m⟩)),
+            }⟩),
+        }
+    }
+
     // One more list behind the others.
     theorem flatten_snoc<A>(xss: List<List<A>>, last: List<A>): (xss ++ [last]).flatten() = xss.flatten() ++ last {
         have one: [last].flatten() = last := append_nil(last);

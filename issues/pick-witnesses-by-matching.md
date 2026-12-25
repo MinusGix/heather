@@ -1,6 +1,6 @@
 ---
 title: "No tactic proves `∃ x, P(x) ∧ Q(x)` from facts that say which `x`"
-status: open
+status: closed
 labels: [tactics,ground]
 area: tactics
 created: 2026-12-24
@@ -36,3 +36,7 @@ theorem contains_iff({ t, word: Text }): t.contains(word) ↔ t.Has(word)       
 ```
 
 Everything but the witnesses is `ground`'s already: each case ends in `by ground(…)` or in the facts that it was given. The witnesses are always there to be matched: `t = ?rest` in the first step, `[c, ..rest] = [c, ..?before] ++ word ++ ?after` with the `before` and `after` of the case below. 40 lines would become two.
+
+## Log
+
+- 2026-12-25: Closed. `ground` finds the witnesses by matching, the first of the two ways (`crates/elab-v2-arena/src/tactics/ground/witness.rs`, [how it does it](../docs/tactics/ground-design.md)). The theorem above is `witnesses_in_another_order` in its tests. The five proofs in parse_numbers.hthr are one call each. `starts_with_iff` and `contains_iff` are a `match` with one call for each case. `rw` isn't needed there: a listed `P(x) ↔ Q(x)`, also an induction hypothesis, is now a rule for claims in `ground`.

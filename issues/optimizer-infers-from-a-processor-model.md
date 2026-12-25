@@ -45,14 +45,14 @@ The second one is what to ask, since it needs no knowledge of the data. [choices
    usual_processor.wants_choice(by_jump, by_choice, halves)     // : Bool
    ```
 
-   `halves` says whether each round halves what is left, or whether the mark is there. It has the questions 306 to 308 in it as they are recommended, and each is one line to change: `usual_processor` is Golden Cove, `wrong_guesses` is 50 of 100 or 10, and `is_worth` asks for a fifth.
+   `halves` says whether each round halves what is left, or whether the mark is there. The answers to 306 to 308 are in it: `usual_processor` is Golden Cove unless a project names another one, `wrong_guesses` is 50 of 100 or 10, and `is_worth` asks for more than the model is off on that processor (`off`, 23% for Golden Cove).
    `what_it_decides` proves that `lower_bound` gets a choice and `merge` a jump. For anything else that is unusual, there is `usual_processor.is_worth(usual, unusual)`.
 3. The same for the second part of `a || b`, in place of `apart_enough`.
 4. The report: both numbers with "about", and the last column as advice.
 
 It takes 2 to 3 ms in the checker for a loop of 10 steps, and up to 20 ms for one of 70. So ask it for loops, and not for every test.
 
-**It says no** to differences below a fifth. It is off by 18% on average. And it is wrong about two things: a merge that nobody can guess (it says that a choice wins, and there is no difference), and the next point.
+**It says no** to differences that are smaller than the model is off. For Golden Cove that is a fifth. And it is wrong about two things: a merge that nobody can guess (it says that a choice wins, and there is no difference), and the next point.
 
 ## Findings from the race for the optimizer
 

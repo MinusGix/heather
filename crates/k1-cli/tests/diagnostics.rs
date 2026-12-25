@@ -129,7 +129,7 @@ fn list_patterns_say_what_they_take() {
     let text = refused("fn f(xs: List<Nat>) → Nat { match xs { [..t] => 0 } }");
     assert!(text.contains("main.hthr:3:41: error: expected an item before `..`, as in `[x, ..rest]`, found `.`\n"), "{text}");
     let text = refused("theorem t(xs: List<Nat>): xs.len() = 3 { match xs { [] => ?none, [x, ..rest] => ?some } }");
-    assert!(text.contains("goal: List::len([x, ..rest]) == 3\n"), "{text}");
+    assert!(text.contains("goal: [x, ..rest].len() == 3\n"), "{text}");
 }
 
 /// `(a, b)` is the library's `Pair` with or without an expected type, and
@@ -764,6 +764,8 @@ fn goals_print_as_source() {
         ("o: Option<Nat>, f: Nat -> Nat", "o.map(f).unwrap_or(0) == 3 ∨ o.is_some() ∨ Some(3).is_none()"),
         ("p: 0 == 0 ↔ 1 == 1", "p.symm.symm == p"),
         ("n: Nat", "Option::unwrap_or(None, n) == n"),
+        // An empty list says what could be in it.
+        ("x: Nat, xs: List<Nat>", "[x, ..xs].len() == Nil<Nat>.len() ∨ [None<Nat>, Some(x)].len() == 2"),
         ("xs: List<Nat>", "[1, 2, 3] ++ xs == []"),
         ("x: Nat, xs: List<Nat>", "[x, ..xs] == [1, x, ..xs]"),
         ("a, b: Nat", "(a, b) == (b, a)"),

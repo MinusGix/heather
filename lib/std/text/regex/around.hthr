@@ -1,0 +1,252 @@
+// A pattern with a word in it that each match has. A search looks for the word, and then only at the letters around it.
+import self::back;
+import self::bytes;
+import self::grep;
+import self::pattern;
+import self::utf8;
+import self::walk;
+import self::within;
+import std::data::list::flatten;
+import std::data::list::mem;
+import std::tactic::ground;
+import std::world::text;
+
+// # What it means
+// `before`, then the word, and then `after`.
+struct Around {
+    before: Pattern,
+    word: Text,
+    after: Pattern
+}
+
+namespace Around {
+    fn codes(p: Around) → List<ℕ> { Regex::byte_codes(p.word) }
+
+    fn pattern(p: Around) → Pattern { Pattern::Seq(p.before, Pattern::Seq(Plain(Regex::literal(p.codes())), p.after)) }
+
+    // The word is at the place `a`. `before` is read backwards from there, and `after` on from the end of the word.
+    fn Fits(p: Around, a: Place) → Type { ∃ b: Place, a.Over(p.codes(), b) ∧ p.before.back().Begins(a.turned()) ∧ p.after.Begins(b) }
+}
+
+theorem Place::over_line({ a, b: Place }, { w: List<ℕ> }, over: a.Over(w, b)): a.line() = b.line() {
+    have ⟨there, moved⟩ := over;
+    rw(Place::line);
+    rw(there, moved, rev_append(w.rev(), a.behind), rev_involutive(w), append_assoc(a.behind.rev(), w, b.ahead));
+    Refl()
+}
+
+theorem runs_line({ R: Place → Place → Type }, f: ∀ a, b: Place, R(a, b) → a.line() = b.line(), n: ℕ): ∀ a, b: Place, std::core::relation::transition::StarN(R, n, a, b) → a.line() = b.line() {
+    match n {
+        0 => λ a b same => cong_fn(Place::line, same),
+        _ + 1 with (ih) => λ a b ⟨m, step, run⟩ => (f(a, m, step)).trans(ih(m, b, run)),
+    }
+}
+
+// A pattern stays in the line.
+theorem Pattern::goes_line(p: Pattern): ∀ a, b: Place, p.Goes(a, b) → a.line() = b.line() {
+    match p {
+        Plain(_) => λ a b ⟨_, over, _⟩ => Place::over_line(over),
+        At(_) => λ a b ⟨same, _⟩ => cong_fn(Place::line, same),
+        Seq(_, _) with (f, g) => λ a b ⟨m, x, y⟩ => (f(a, m, x)).trans(g(m, b, y)),
+        Alt(_, _) with (f, g) => λ a b h => match h {
+            Inl(x) => f(a, b, x),
+            Inr(y) => g(a, b, y),
+        },
+        Star(_) with (f) => λ a b ⟨n, run⟩ => runs_line(f, n, a, b, run),
+    }
+}
+
+namespace Around {
+    // **Somewhere in the line there is a match if the word is at some place where both sides go on.**
+    theorem within_iff(p: Around, line: List<ℕ>): p.pattern().Within(line) ↔ ∃ a: Place, a.line() = line ∧ p.Fits(a) {
+        ⟨λ ⟨x, whole, y, a, first, b, ⟨w, over, is⟩, last⟩ => {
+            rw((Regex::literal_iff(p.codes(), w)).mp(is)) in over;
+            ⟨a, (p.before.goes_line(x, a, first)).symm.trans(whole), b, over, ⟨x.turned(), (p.before.back_iff(x, a)).mpr(first)⟩, y, last⟩
+        }, λ ⟨a, whole, b, over, ⟨x, first⟩, y, last⟩ => {
+            have first: p.before.Goes(x.turned(), a) := (p.before.back_iff(x.turned(), a)).mp(first);
+            ⟨x.turned(), (p.before.goes_line(x.turned(), a, first)).trans(whole), y, a, first, b, ⟨p.codes(), over, (Regex::literal_iff(p.codes(), p.codes())).mpr(Refl())⟩, last⟩
+        }⟩
+    }
+}
+
+// # A table for each side
+namespace Pattern {
+    // It can stop here, whatever comes.
+    fn certain(p: Pattern) → Bool {
+        match p {
+            Plain(r) => r.nullable(),
+            At(_) => false,
+            Seq(p, q) => p.certain() && q.certain(),
+            Alt(p, q) => p.certain() || q.certain(),
+            Star(_) => true,
+        }
+    }
+
+    theorem certain_stays(p: Pattern, { behind: Side }, { ahead: Option<ℕ> }): p.certain() → p.stays(behind, ahead) {
+        match p {
+            Plain(_) => λ h => h,
+            At(_) => λ h => by ground(h, certain),
+            Seq(_, _) with (f, g) => λ h => by ground(f, g, h, certain, stays),
+            Alt(_, _) with (f, g) => λ h => by ground(f, g, h, certain, stays),
+            Star(_) => λ _ => Refl(),
+        }
+    }
+
+    fn sure(s: Option<Open>) → Option<Bool> {
+        match s {
+            None => Some(true),
+            Some(o) => if o.paths.any(certain) { Some(true) } else if o.paths = [] { Some(false) } else { None },
+        }
+    }
+
+    theorem follow_nothing(start: Open, w: List<ℕ>): ∀ o: Open, o.paths = [] → (follow([], start)).run_from(Some(o), w) = false {
+        match w {
+            [] => λ o none => {
+                have last: (follow([], start)).run_from(Some(o), []) = o.done(None) := Refl();
+                rw(last, Open::done, none);
+                Refl()
+            },
+            [c, ..rest] with (ih) => λ o none => {
+                have open: o.done(Some(c)) = false := {
+                    rw(Open::done, none);
+                    Refl()
+                };
+                have next: (follow([], start)).run_from(Some(o), [c, ..rest]) = (follow([], start)).run_from(if o.done(Some(c)) { None } else { Some(o.read([], c)) }, rest) := Refl();
+                rw(next, open);
+                ih(o.read([], c), {
+                    rw(Open::read, none);
+                    Refl()
+                })
+            },
+        }
+    }
+
+    theorem sure_is(start: Open): (follow([], start)).Sure(sure) {
+        λ s b known w => match s {
+            None => {
+                have yes: b = true := by ground(known, sure);
+                rw(yes);
+                follow_none([], start, w)
+            },
+            Some(o) => {
+                rw(sure) in known;
+                if stops: o.paths.any(certain) {
+                    have yes: b = true := by ground(known);
+                    rw(yes);
+                    have done: ∀ ahead: Option<ℕ>, o.done(ahead) := λ ahead => {
+                        let ⟨q, m, certain⟩ := List::any_iff.mp(stops);
+                        List::any_iff.mpr(⟨q, m, q.certain_stays(certain)⟩)
+                    };
+                    match w {
+                        [] => done(None),
+                        [c, ..rest] => {
+                            have next: (follow([], start)).run_from(Some(o), [c, ..rest]) = (follow([], start)).run_from(if o.done(Some(c)) { None } else { Some(o.read([], c)) }, rest) := Refl();
+                            rw(next, done(Some(c)));
+                            follow_none([], start, rest)
+                        },
+                    }
+                } else if none: o.paths = [] {
+                    have no: b = false := by ground(known);
+                    rw(no);
+                    follow_nothing(start, w, o, none)
+                } else { by ground(known) }
+            },
+        }
+    }
+
+    // Does `p` begin at a place with `behind` before it? `None` if the table is too large for numbers of 16 bits.
+    fn found_walk(p: Pattern, behind: Side) → Option<ByteTable> {
+        let d := p.from_here(behind);
+        d.to_answer(sure).table([Yes, No, Going(d.start)], p.or_newline().alike, p.first_letters())
+    }
+
+    fn has_walk(p: Pattern, behind: Side) → Bool {
+        match p.found_walk(behind) {
+            None => false,
+            Some(_) => true,
+        }
+    }
+
+    fn walk(p: Pattern, behind: Side) → ByteTable { (p.found_walk(behind)).unwrap_or(ByteTable { class: [], next: [], width: 0 }) }
+}
+
+fn good_answer<S>(good: S → Type, a: Answer<S>) → Type {
+    match a {
+        Going(s) => good(s),
+        _ => Unit,
+    }
+}
+
+theorem known_good<S>(good: S → Type, sure: S → Option<Bool>, { s: S }, fine: good(s)): good_answer(good, Answer::known(sure, s)) {
+    match known_cases(sure, s) {
+        Inl(yes) => {
+            rw(yes);
+            ()
+        },
+        Inr(Inl(no)) => {
+            rw(no);
+            ()
+        },
+        Inr(Inr(going)) => {
+            rw(going);
+            fine
+        },
+    }
+}
+
+theorem answer_tells<S>({ d: Dfa<S> }, { alike: ℕ → ℕ → Bool }, { good: S → Type }, tells: Dfa::Tells(d, alike, good), sure: S → Option<Bool>, newline: ∀ c, e: ℕ, alike(c, e) → (c = 10 ↔ e = 10)): Dfa::Tells(d.to_answer(sure), alike, good_answer(good)) {
+    Dfa::Tells {
+        next: λ a c fine => match a {
+            Going(s) => {
+                have step: d.to_answer(sure).step(Going(s), c) = if c = 10 { Answer::is(d.accept(s)) } else { Answer::known(sure, d.step(s, c)) } := Refl();
+                rw(step);
+                if c = 10 {
+                    match d.accept(s) {
+                        true => (),
+                        false => (),
+                    }
+                } else { known_good(good, sure, tells.next(s, c, fine)) }
+            },
+            Yes => (),
+            No => (),
+        },
+        same: λ a c e fine like => match a {
+            Going(s) => {
+                have step: ∀ c: ℕ, d.to_answer(sure).step(Going(s), c) = if c = 10 { Answer::is(d.accept(s)) } else { Answer::known(sure, d.step(s, c)) } := λ _ => Refl();
+                have both := newline(c, e, like);
+                rw(step(c), step(e), tells.same(s, c, e, fine, like));
+                if c = 10 { by ground(both) } else { by ground(both) }
+            },
+            Yes => Refl(),
+            No => Refl(),
+        },
+    }
+}
+
+// **The table of a pattern says whether it begins at a place.**
+theorem Pattern::walk_is(p: Pattern, behind: Side, has: p.has_walk(behind)): (p.walk(behind)).Walks(p.from_here(behind), sure) {
+    have tells := p.follow_tells([], Open::at(behind, [p]), List::each_nil);
+    have answers := answer_tells(tells.finer(λ c e like => (p.newline_alike(like)).right), sure, λ c e like => (p.newline_alike(like)).left);
+    rw(Pattern::has_walk) in has;
+    rw(Pattern::walk);
+    match found: p.found_walk(behind) {
+        None => by ground(has),
+        Some(t) => {
+            (p.from_here(behind)).to_answer(sure).table_is([Yes, No, Going((p.from_here(behind)).start)], answers, p.line_kinds, λ a m => match m {
+                Inl(same) => {
+                    rw(same);
+                    ()
+                },
+                Inr(Inl(same)) => {
+                    rw(same);
+                    ()
+                },
+                Inr(Inr(Inl(same))) => {
+                    rw(same);
+                    p.follows_start(behind)
+                },
+                Inr(Inr(Inr(none))) => match none {},
+            }, found)
+        },
+    }
+}

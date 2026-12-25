@@ -1,0 +1,453 @@
+// The machine cuts a whole file as the specification says.
+import std::data::list::range;
+import std::data::list::window;
+import std::data::list::written;
+import std::memory::middle;
+import std::tactic::ground;
+import self::machine_right;
+
+// # What a kind opens and closes
+fn Kind::is_quiet(kind: Kind) → Bool {
+    match kind {
+        FormatStart => false,
+        FormatEnd => false,
+        LBrace => false,
+        RBrace => false,
+        NewLine => false,
+        _ => true,
+    }
+}
+
+theorem Kind::quiet_then(kind: Kind, values: Values()): kind.is_quiet() → kind.then_in(values) = values {
+    match kind {
+        FormatStart => λ no => impossible(no),
+        FormatEnd => λ no => impossible(no),
+        LBrace => λ no => impossible(no),
+        RBrace => λ no => impossible(no),
+        NewLine => λ no => impossible(no),
+        _ => λ _ => Refl(),
+    }
+}
+
+namespace Automaton {
+    // # Values and braces that are open
+    // A `Nest` has a bit for each value and each brace that is open in the line, the innermost first: 1 for a brace.
+    fn IsNest(bits, depth: ℕ, values: Values()) → Sort {
+        match depth generalizing (bits, values) {
+            0 => bits = 0 ∧ values = [],
+            d + 1 with (ih) => ∃ outside: Values(), ih(bits / 2, outside) ∧ if bits % 2 = 0 { values = [0, ..outside] } else { ∃ open: ℕ, ∃ more: Values(), outside = [open, ..more] ∧ values = [open + 1, ..more] },
+        }
+    }
+
+    fn Nest::Is(nest: Nest, values: Values()) → Sort { IsNest(nest.bits.toNat(), nest.depth.toNat(), values) }
+
+    theorem IsNest::small({ bits, depth: ℕ }, { values: Values() }, is: IsNest(bits, depth, values)): bits < 2 ^ depth {
+        match depth {
+            0 => {
+                rw(is.left);
+                by omega
+            },
+            d + 1 => {
+                have ⟨outside, inner, _⟩ := is;
+                have half := IsNest::small(inner);
+                have twice: 2 ^ Succ(d) = 2 * 2 ^ d := by ring;
+                by omega
+            },
+        }
+    }
+
+    theorem even_bit(p: u64): p & 1 = 0 ↔ p.toNat() % 2 = 0 {
+        have halves: p = (p >> 1) + (p >> 1) + (p & 1) := by bv_decide;
+        have half: (p >> 1).toNat() = p.toNat() / 2 := by omega;
+        ⟨λ h => by omega, λ h => by omega⟩
+    }
+
+    // # What a piece opens and closes
+    theorem IsNest::none({ bits, depth: ℕ }, { values: Values() }, is: IsNest(bits, depth, values), none: depth = 0): values = [] {
+        rw(none) in is;
+        is.right
+    }
+
+    theorem IsNest::some({ bits, depth: ℕ }, { values: Values() }, is: IsNest(bits, depth, values), some: depth != 0): ∃ open: ℕ, ∃ more: Values(), values = [open, ..more] {
+        match depth {
+            0 => false_elim(some(Refl())),
+            d + 1 => {
+                have ⟨outside, _, open⟩ := is;
+                if even: bits % 2 = 0 {
+                    rw(Condition::taken(even)) in open;
+                    ⟨0, outside, open⟩
+                } else {
+                    rw(Condition::skipped(even)) in open;
+                    have ⟨open, more, _, is⟩ := open;
+                    ⟨open + 1, more, is⟩
+                }
+            },
+        }
+    }
+
+    // A value can end where one is open and no brace in it.
+    theorem IsNest::may_end({ bits, depth: ℕ }, { values: Values() }, is: IsNest(bits, depth, values), some: depth != 0): (bits % 2 = 0 → values.may_end()) ∧ (¬(bits % 2 = 0) → values.may_end() = false) {
+        match depth {
+            0 => false_elim(some(Refl())),
+            d + 1 => {
+                have ⟨outside, _, open⟩ := is;
+                if even: bits % 2 = 0 {
+                    rw(Condition::taken(even)) in open;
+                    rw(open);
+                    ⟨λ _ => Refl(), λ odd => false_elim(odd(even))⟩
+                } else {
+                    rw(Condition::skipped(even)) in open;
+                    have ⟨open, more, _, is⟩ := open;
+                    have next: open + 1 = Succ(open) := by omega;
+                    rw(is, next);
+                    ⟨λ is_even => false_elim(even(is_even)), λ _ => Refl()⟩
+                }
+            },
+        }
+    }
+
+    theorem second_fails(a, b: Bool, no: b → Empty): (a && b) = false {
+        match b {
+            true => false_elim(no(Refl())),
+            false => match a {
+                _ => Refl()
+            },
+        }
+    }
+
+    theorem Nest::ends_is({ nest: Nest }, { values: Values() }, is: nest.Is(values)): nest.ends_value() = values.may_end() {
+        rw(Nest::ends_value);
+        rw(Nest::Is) in is;
+        if none: nest.depth = 0 {
+            rw(none, is.none(by omega));
+            Refl()
+        } else {
+            have ends := is.may_end(λ zero => none(by omega));
+            if even: nest.bits & 1 = 0 {
+                rw(even, ends.left(even_bit(nest.bits).mp(even)));
+                by ground(none)
+            } else {
+                rw(ends.right(λ is_even => even(even_bit(nest.bits).mpr(is_even))));
+                second_fails(_, _, λ yes => even(Condition::yes(DecEq::decides, yes)))
+            }
+        }
+    }
+
+    theorem IsNest::with_value({ bits, depth: ℕ }, { values: Values() }, is: IsNest(bits, depth, values)): IsNest(2 * bits, Succ(depth), [0, ..values]) {
+        have half: 2 * bits / 2 = bits := by omega;
+        have even: 2 * bits % 2 = 0 := by omega;
+        ⟨values, {
+            rw(half);
+            is
+        }, {
+            rw(Condition::taken(even));
+            Refl()
+        }⟩
+    }
+
+    theorem IsNest::with_brace({ bits, depth, open: ℕ }, { more: Values() }, is: IsNest(bits, depth, [open, ..more])): IsNest(2 * bits + 1, Succ(depth), [open + 1, ..more]) {
+        have half: (2 * bits + 1) / 2 = bits := by omega;
+        have odd: ¬((2 * bits + 1) % 2 = 0) := by omega;
+        ⟨[open, ..more], {
+            rw(half);
+            is
+        }, {
+            rw(Condition::skipped(odd));
+            ⟨open, more, Refl(), Refl()⟩
+        }⟩
+    }
+
+    theorem one_bit_more(p, b: u64, small: p.toNat() < 2 ^ 63, bit: b <= 1): (p << 1 | b).toNat() = 2 * p.toNat() + b.toNat() {
+        have same: p << 1 | b = p + p + b := by bv_decide;
+        rw(same);
+        by omega
+    }
+
+    theorem Nest::has_room({ nest: Nest }, { values: Values() }, is: nest.Is(values), room: nest.depth < 64): nest.bits.toNat() < 2 ^ 63 {
+        have small := IsNest::small(is);
+        have most := pow_le_pow_r(2, nest.depth.toNat(), 63, by omega, by omega);
+        have most: 2 ^ nest.depth.toNat() <= 2 ^ 63 := most;
+        by omega
+    }
+
+    theorem quiet_rules: Nat::range(256).all(λ r => kind_at(r).is_quiet() || r = 31 || r = 45 || r = 90 || r = 92 || r = 93) { Refl() }
+
+    // The rules for `f"…{` and `{`, for the end of a line, and for `}` and `}…"`.
+    theorem rules_that_open: kind_at(31) = FormatStart ∧ kind_at(45) = LBrace ∧ kind_at(90) = NewLine ∧ kind_at(92) = RBrace ∧ kind_at(93) = FormatEnd { ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩ }
+
+    // A piece with this rule opens and closes the same in both.
+    theorem Nest::after_is({ nest: Nest }, { values: Values() }, is: nest.Is(values), rule: u8, known: rule != (if values.may_end() { 92 } else { 93 })): match nest.after(rule) {
+        None => Unit,
+        Some(next) => next.Is(kind_at(rule.toNat()).then_in(values)),
+    } {
+        rw(Nest::after);
+        have ⟨at_31, at_45, at_90, at_92, at_93⟩ := rules_that_open;
+        if opens: _ {
+            if room: _ {
+                have small := Nest::has_room(is, room);
+                have deeper: (nest.depth + 1).toNat() = Succ(nest.depth.toNat()) := by omega;
+                if brace: rule = 45 {
+                    have some: nest.depth != 0 := match opens {
+                        Inl(start) => false_elim(by omega),
+                        Inr(both) => both.right,
+                    };
+                    have ⟨open, more, are⟩ := IsNest::some(is, λ none => some(by omega));
+                    have is: IsNest(nest.bits.toNat(), nest.depth.toNat(), values) := is;
+                    rw(are) in is;
+                    have next: IsNest((nest.bits << 1 | 1).toNat(), (nest.depth + 1).toNat(), kind_at(rule.toNat()).then_in(values)) := {
+                        rw(one_bit_more(nest.bits, 1, small, by omega), deeper, brace, at_45, are);
+                        is.with_brace
+                    };
+                    next
+                } else {
+                    have start: rule = 31 := match opens {
+                        Inl(start) => start,
+                        Inr(both) => false_elim(brace(both.left)),
+                    };
+                    have next: IsNest((nest.bits << 1 | 0).toNat(), (nest.depth + 1).toNat(), kind_at(rule.toNat()).then_in(values)) := {
+                        have twice: (nest.bits << 1 | 0).toNat() = 2 * nest.bits.toNat() := {
+                            have more := one_bit_more(nest.bits, 0, small, by omega);
+                            by omega
+                        };
+                        rw(twice, deeper, start, at_31);
+                        IsNest::with_value(is)
+                    };
+                    next
+                }
+            } else { () }
+        } else if closes: _ {
+            have some: nest.depth != 0 := closes.right;
+            have half: (nest.bits >> 1).toNat() = nest.bits.toNat() / 2 := by omega;
+            have less: nest.depth.toNat() = Succ((nest.depth - 1).toNat()) := by omega;
+            have is: IsNest(nest.bits.toNat(), nest.depth.toNat(), values) := is;
+            have ends := is.may_end(λ none => some(by omega));
+            rw(less) in is;
+            have ⟨outside, inner, open⟩ := is;
+            have next: IsNest((nest.bits >> 1).toNat(), (nest.depth - 1).toNat(), kind_at(rule.toNat()).then_in(values)) := {
+                rw(half);
+                if brace: rule = 92 {
+                    have odd: ¬(nest.bits.toNat() % 2 = 0) := λ even => {
+                        rw(ends.left(even)) in known;
+                        known(brace)
+                    };
+                    rw(Condition::skipped(odd)) in open;
+                    have ⟨open, more, is_outside, are⟩ := open;
+                    rw(is_outside) in inner;
+                    have back: open + 1 - 1 = open := by omega;
+                    have closed: RBrace.then_in([open + 1, ..more]) = [open + 1 - 1, ..more] := Refl();
+                    rw(brace, at_92, are, closed, back);
+                    inner
+                } else {
+                    have end: rule = 93 := match closes.left {
+                        Inl(is) => false_elim(brace(is)),
+                        Inr(is) => is,
+                    };
+                    have even: nest.bits.toNat() % 2 = 0 := if even: nest.bits.toNat() % 2 = 0 { even } else {
+                        false_elim({
+                            rw(ends.right(even)) in known;
+                            known(end)
+                        })
+                    };
+                    rw(Condition::taken(even)) in open;
+                    rw(end, at_93, open);
+                    inner
+                }
+            };
+            next
+        } else if ends: _ {
+            rw(ends, at_90);
+            ⟨Refl(), Refl()⟩
+        } else {
+            have listed := List::all_iff.mp(quiet_rules, rule.toNat(), (List::mem_range(256, rule.toNat())).mpr(by omega));
+            if quiet: kind_at(rule.toNat()).is_quiet() {
+                rw(kind_at(rule.toNat()).quiet_then(values, quiet));
+                is
+            } else {
+                // With nothing open, a brace opens and closes nothing.
+                have one: rule = 45 ∨ rule = 92 ∨ rule = 93 := by ground(listed, quiet, opens, ends);
+                have none: nest.depth = 0 := if none: nest.depth = 0 { none } else { by ground(one, none, opens, closes) };
+                have empty := IsNest::none(is, by omega);
+                rw(empty);
+                rw(empty) in is;
+                match one {
+                    Inl(is_45) => {
+                        rw(is_45, at_45);
+                        is
+                    },
+                    Inr(Inl(is_92)) => {
+                        rw(is_92, at_92);
+                        is
+                    },
+                    Inr(Inr(is_93)) => {
+                        rw(is_93, at_93);
+                        is
+                    },
+                }
+            }
+        }
+    }
+
+    // # A whole file
+    // What `lex` writes for a piece: `from << 8 | rule`.
+    fn entry(w: u64) → (kind: Kind, start: ℕ) { (kind_at((w & 0xff).toNat()), (w >> 8).toNat()) }
+
+    // The kind of each piece and where it starts, counted in bytes.
+    fn starts(at: ℕ, pieces: List<Piece>) → List<(kind: Kind, start: ℕ)> {
+        match pieces generalizing (at) {
+            [] => [],
+            [piece, ..rest] with (ih) => [(piece.kind, at), ..ih(at + Utf8::encode_chars(piece.text).len())],
+        }
+    }
+
+    theorem entry_is(from: u64, rule: u8, small: from.toNat() < 2 ^ 56): entry(from << 8 | rule.resize(64)) = (kind_at(rule.toNat()), from.toNat()) {
+        have low: (from << 8 | rule.resize(64)) & 0xff = rule.resize(64) := by bv_decide;
+        have high: from < 0x100000000000000 → (from << 8 | rule.resize(64)) >> 8 = from := λ small => by bv_decide;
+        have same: (rule.resize(64): u64).toNat() = rule.toNat() := by omega;
+        rw(entry, low, high(by omega), same);
+        Refl()
+    }
+
+    // The first `count` entries, and one more.
+    theorem one_more({ size: ℕ }, out: Buffer(u64, size), count: u64, w: u64, room: count.toNat() < size, grows: (count + 1).toNat() = count.toNat() + 1): {
+        let next := Buffer::set(size, out, count.toNat(), w, room);
+        next.items.take((count + 1).toNat()).map(entry) = out.items.take(count.toNat()).map(entry) ++ [entry(w)]
+    } {
+        have before := List::take_put(out.items, count.toNat(), w, Buffer::within(size, out, count.toNat(), room));
+        have grown := take_next(_, count.toNat(), Buffer::set_here(out, count.toNat(), w, room));
+        rw(grows, grown, map_append);
+        cong(λ xs => xs.map(entry) ++ [entry(w)], _, _, before)
+    }
+
+    // The loop ends with these entries, unless it gives up.
+    fn Writes({ size: ℕ }, way: Leaving<(out: Buffer(u64, size), from: u64, nest: Nest, count: u64), Option<u64> × Buffer(u64, size)>, entries: List<(kind: Kind, start: ℕ)>) → Sort {
+        match way {
+            Leave(answer) => answer.fst = None,
+            Stay(end) => end.out.items.take(end.count.toNat()).map(entry) = entries,
+        }
+    }
+
+    // What is written for one piece, and then for the others.
+    theorem one_entry({ size: ℕ }, out: Buffer(u64, size), count, from, end: u64, rule: u8, { kind: Kind }, { text: List<Char> }, later: List<Piece>, room: count.toNat() < size, small: from.toNat() < 2 ^ 56, its_kind: kind_at(rule.toNat()) = kind, ends: end.toNat() = from.toNat() + Utf8::encode_chars(text).len()): {
+        let next := Buffer::set(size, out, count.toNat(), from << 8 | rule.resize(64), room);
+        (count + 1).toNat() = count.toNat() + 1 → next.items.take((count + 1).toNat()).map(entry) ++ starts(end.toNat(), later) = out.items.take(count.toNat()).map(entry) ++ starts(from.toNat(), [Piece { kind: kind, text: text }, ..later])
+    } {
+        λ grows => {
+            rw(one_more(out, count, from << 8 | rule.resize(64), room, grows), entry_is(from, rule, small), append_assoc, its_kind, ends);
+            Refl()
+        }
+    }
+
+    // It doesn't matter how one knows that a piece is left.
+    theorem piece::any_proof(text: List<u8>, n, from: u64, ends_value: Bool, fits: n.toNat() <= text.len(), h, more: from < n): piece(text, n, from, ends_value, fits, h) = piece(text, n, from, ends_value, fits, more) { cong(λ here => piece(text, n, from, ends_value, fits, here), _, _, le_unique(_, _, h, more)) }
+
+    theorem goes_on({ from, end, first, more, all: ℕ }, ends: end = from + all, longer: all = first + more, some: 0 < first): from < end { by omega }
+
+    theorem known_is(ends_value: Bool, rule: u8, allowed: may_find(ends_value, rule.toNat())): rule != (if ends_value { 92 } else { 93 }) {
+        match ends_value {
+            false => λ is => {
+                rw(is) in allowed;
+                impossible(allowed)
+            },
+            true => λ is => {
+                rw(is) in allowed;
+                impossible(allowed)
+            },
+        }
+    }
+
+    theorem lex::loop_is({ size: ℕ }, text: List<u8>, n: u64, start: Buffer(u64, size), fits: n.toNat() <= text.len(), room: n.toNat() <= size, small: n.toNat() < 2 ^ 56, chars: List<Char>, values: Values(), out: Buffer(u64, size), from: u64, nest: Nest, count: u64,
+        left: Rest(text, n, from, chars), is: nest.Is(values), few: count <= from): Writes(lex::loop(text, n, start, fits, room).run((out, from, nest, count)), out.items.take(count.toNat()).map(entry) ++ starts(from.toNat(), pieces(chars, values))) decreases chars.len()
+    {
+        rw(lex::loop_eq(text, n, start, fits, room, out, from, nest, count));
+        match chars {
+            [] => {
+                have over := left.over(fits);
+                if more: _ {
+                    have same: from.toNat() = n.toNat() := cong(λ(w: u64) => w.toNat(), _, _, over);
+                    have never: Empty := by omega;
+                    false_elim(never)
+                } else {
+                    rw(pieces);
+                    (append_nil(_)).symm
+                }
+            },
+            [c, ..rest] => {
+                have more := left.more(fits);
+                if yes: _ {
+                    have found := piece::is_first(text, n, from, values, fits, more, c, rest, left);
+                    rw(Nest::ends_is(is), piece::any_proof(text, n, from, values.may_end(), fits, _, more), pieces);
+                    match first_piece(values, c, rest) {
+                        (kind, len_) => {
+                            have ⟨its_kind, ends, allowed⟩ := found;
+                            have parts: Rest(text, n, from, [c, ..rest.take(len_)] ++ rest.drop(len_)) := {
+                                have joined: [c, ..rest.take(len_)] ++ rest.drop(len_) = [c, ..rest] := cong(λ xs => [c, ..xs], _, _, take_append_drop(rest, len_));
+                                rw(joined);
+                                left
+                            };
+                            have later := parts.past(fits, ends);
+                            have inside := parts.inside(fits);
+                            have further: from < (piece(text, n, from, values.may_end(), fits, more)).end := {
+                                have some := (Utf8::write_length(Utf8::word(c))).left;
+                                have some: 0 < Utf8::encode_char(c).len() := some;
+                                have longer: Utf8::encode_chars([c, ..rest.take(len_)]).len() = Utf8::encode_char(c).len() + Utf8::encode_chars(rest.take(len_)).len() := len_append(_, _);
+                                goes_on(ends, longer, some)
+                            };
+                            have after := Nest::after_is(is, (piece(text, n, from, values.may_end(), fits, more)).rule, known_is(values.may_end(), _, allowed));
+                            rw(its_kind) in after;
+                            match went: nest.after((piece(text, n, from, values.may_end(), fits, more)).rule) {
+                                None => Refl(),
+                                Some(next) => {
+                                    have short: count < n := by omega;
+                                    have small_from: from.toNat() < 2 ^ 56 := by omega;
+                                    if far: _ {
+                                        if near: _ {
+                                            have grows: (count + 1).toNat() = count.toNat() + 1 := by omega;
+                                            have there: count.toNat() < size := by omega;
+                                            have fewer: count + 1 <= (piece(text, n, from, values.may_end(), fits, more)).end := by omega;
+                                            have all := one_entry(out, count, from, (piece(text, n, from, values.may_end(), fits, more)).end, (piece(text, n, from, values.may_end(), fits, more)).rule, pieces(rest.drop(len_), kind.then_in(values)), there, small_from, its_kind, ends, grows);
+                                            have shorter := len_drop(rest, len_);
+                                            have rest := lex::loop_is(text, n, start, fits, room, small, rest.drop(len_), kind.then_in(values), Buffer::set(size, out, count.toNat(), from << 8 | (piece(text, n, from, values.may_end(), fits, more)).rule.resize(64), there), (piece(text, n, from, values.may_end(), fits, more)).end, next, count + 1, later, after, fewer);
+                                            rw(all) in rest;
+                                            rest
+                                        } else { false_elim(near(short)) }
+                                    } else { false_elim(far(further)) }
+                                },
+                            }
+                        },
+                    }
+                } else { false_elim(yes(more)) }
+            },
+        }
+    }
+
+    // **What the machine writes are the pieces of the text, and where they start.** It answers `None` where more than 64 values
+    // and braces are open in one line.
+    theorem lex::is_right({ size: ℕ }, text: String, n: u64, out: Buffer(u64, size), fits: n.toNat() <= Utf8::encode(text).len(), whole: Utf8::encode(text).len() <= n.toNat(), room: n.toNat() <= size, small: n.toNat() < 2 ^ 56): {
+        let (answer, out) := lex(Utf8::encode(text), n, out, fits, room);
+        match answer {
+            Some(count) => out.items.take(count.toNat()).map(entry) = starts(0, pieces(text.chars, [])),
+            None => Unit,
+        }
+    } {
+        have all: Rest(Utf8::encode(text), n, 0, text.chars) := ⟨by omega, {
+            have start: Utf8::left(Utf8::encode(text), n, 0) = Utf8::encode(text).drop(0).take(index_sub(n.toNat(), 0)) := Refl();
+            rw(start, drop_zero, index_sub_is);
+            have all := take_append_len(Utf8::encode(text), []);
+            have size: n.toNat() - 0 = Utf8::encode(text).len() := by omega;
+            rw(append_nil) in all;
+            rw(size);
+            all
+        }⟩;
+        have found := lex::loop_is(Utf8::encode(text), n, out, fits, room, small, text.chars, [], out, 0, Nest { bits: 0, depth: 0 }, 0, all, ⟨Refl(), Refl()⟩, by omega);
+        have nothing: out.items.take((0: u64).toNat()).map(entry) = [] := cong(λ xs => xs.map(entry), _, _, take_zero(out.items));
+        rw(nothing) in found;
+        rw(lex);
+        match (lex::loop(Utf8::encode(text), n, out, fits, room)).run((out, 0, Nest { bits: 0, depth: 0 }, 0)) {
+            Leave(answer) => match answer {
+                (None, _) => (),
+                (Some(_), _) => by ground(found),
+            },
+            Stay(_) => found,
+        }
+    }
+}

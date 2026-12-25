@@ -11,11 +11,14 @@ use std::{fs::File, path::PathBuf, time::SystemTime};
 /// How many folders of other versions stay.
 const KEEP: usize = 2;
 const LOCK: &str = "lock";
-const PARTS: [&str; 2] = ["segments", "receipts"];
+const PARTS: [&str; 3] = ["segments", "receipts", "answers"];
 const PREFIX: &str = "checker-";
 
 /// Where this version of the checker keeps its results in a cache.
 pub fn folder(cache: &Path) -> PathBuf { cache.join(format!("{PREFIX}{}", hex(&digest(KEY)[..16]))) }
+
+/// The part of it with what was worked out before.
+pub(super) fn answers(cache: &Path) -> PathBuf { folder(cache).join(PARTS[2]) }
 
 /// The part of it that says which files were checked.
 pub(super) fn receipts(cache: &Path) -> PathBuf { folder(cache).join(PARTS[1]) }
@@ -28,6 +31,7 @@ fn is_hex(s: &str) -> bool { s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=
 pub(super) struct Folder {
     pub segments: PathBuf,
     pub receipts: PathBuf,
+    pub answers: PathBuf,
     _lock: Option<File>,
 }
 
@@ -41,6 +45,9 @@ impl Folders {
         Ok(Self { own: Folder::open(caches.own)?, library })
     }
 
+    /// What the kernel has worked out. All projects share that, as they share the library.
+    pub fn answers(&self) -> &Path { &self.library.as_ref().unwrap_or(&self.own).answers }
+
     pub fn of(&self, file: &super::File<'_>) -> &Folder { self.library.as_ref().filter(|_| file.library).unwrap_or(&self.own) }
 }
 
@@ -49,11 +56,11 @@ impl Folder {
     pub fn open(cache: &Path) -> Result<Self> {
         let dir = folder(cache);
         let lock = hold(&dir)?;
-        let [segments, receipts] = PARTS.map(|part| dir.join(part));
-        for dir in [&segments, &receipts] { fs::create_dir_all(dir)? }
+        let [segments, receipts, answers] = PARTS.map(|part| dir.join(part));
+        for dir in [&segments, &receipts, &answers] { fs::create_dir_all(dir)? }
         // Failing to delete something is no reason to fail a check.
         if lock.is_some() { let _ = sweep(cache, &dir); }
-        Ok(Self { segments, receipts, _lock: lock })
+        Ok(Self { segments, receipts, answers, _lock: lock })
     }
 }
 
@@ -144,7 +151,7 @@ fn is_ours(name: &str) -> bool {
     let hash = |s: &str| matches!(s.len(), 32 | 64) && is_hex(s);
     let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     match parts[..] {
-        [key, "k1s" | "k1r" | "k1t"] => hash(key),
+        [key, "k1s" | "k1r" | "k1t" | "k1a" | "k1b"] | [key, "old", "k1s"] => hash(key),
         [key, delta, "k1r"] => hash(key) && hash(delta),
         [key, process, count, "tmp"] => hash(key) && number(process) && number(count),
         [key, delta, process, count, "tmp"] => hash(key) && hash(delta) && number(process) && number(count),
@@ -170,10 +177,11 @@ mod tests {
             let dir = self.0.join(format!("{PREFIX}{}", id.to_string().repeat(32)));
             for part in PARTS { fs::create_dir_all(dir.join(part)).unwrap() }
             let (a, b) = ("a".repeat(64), "b".repeat(64));
-            for name in [format!("{a}.k1s"), format!("{a}.k1r"), format!("{a}.{b}.k1r"), format!("{a}.7.0.tmp"), format!("{a}.{b}.7.1.tmp")] {
+            for name in [format!("{a}.k1s"), format!("{a}.old.k1s"), format!("{a}.k1r"), format!("{a}.{b}.k1r"), format!("{a}.7.0.tmp"), format!("{a}.{b}.7.1.tmp")] {
                 fs::write(dir.join("segments").join(name), "old").unwrap();
             }
             fs::write(dir.join("receipts").join(format!("{}.k1t", "c".repeat(32))), "old").unwrap();
+            fs::write(dir.join("answers").join(format!("{a}.k1a")), "old").unwrap();
             let lock = File::create(dir.join(LOCK)).unwrap();
             lock.set_modified(SystemTime::now() - Duration::from_secs(60 * age)).unwrap();
             dir
