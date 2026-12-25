@@ -22,11 +22,11 @@ import x86::Thread::Tree;
 import x86::Thread::WideMemory;
 
 namespace TwoWords {
-    fn joined(low, high: Bits(64)) → Bits(128) { BitVec::append(high, low) }
+    fn joined(low, high: Bits(64)) → Bits(128) { high.append(low) }
 
-    fn lower(x: Bits(128)) → Bits(64) { Bits::lane(x, 64, 0) }
+    fn lower(x: Bits(128)) → Bits(64) { x.lane(64, 0) }
 
-    fn upper(x: Bits(128)) → Bits(64) { Bits::lane(x, 64, 1) }
+    fn upper(x: Bits(128)) → Bits(64) { x.lane(64, 1) }
 
     theorem again(x: Bits(128)): joined(lower(x), upper(x)) = x { by bv_decide }
 
@@ -35,11 +35,11 @@ namespace TwoWords {
     theorem upper_is(low, high: Bits(64)): upper(joined(low, high)) = high { by bv_decide }
 
     // Two neighbours are read at once.
-    theorem read(m: Bytewise, la: Linear): joined(Bytewise::word(m, 64, 8, la), Bytewise::word(m, 64, 8, la + bv(8, 64))) = Bytewise::word(m, 128, 16, la) { BitVec::ofNat_toNat(_).symm.trans(Bytewise::word_halves(m, 64, 128, 8, 16, la, la + bv(8, 64), Refl(), Refl(), Refl(), Refl(), Refl())) }
+    theorem read(m: Bytewise, la: Linear): joined(m.word(64, 8, la), m.word(64, 8, la + bv(8, 64))) = m.word(128, 16, la) { BitVec::ofNat_toNat(_).symm.trans(Bytewise::word_halves(m, 64, 128, 8, 16, la, la + bv(8, 64), Refl(), Refl(), Refl(), Refl(), Refl())) }
 
     theorem next(a, la: Linear): a - (la + bv(8, 64)) = (a - la) - bv(8, 64) { by bv_decide }
 
-    theorem near(d: Bits(64), h: blt(Bits::toNat(d), 8)): blt(Bits::toNat(d - bv(8, 64)), 8) = false { by bv_decide }
+    theorem near(d: Bits(64), h: blt(d.toNat(), 8)): blt(Bits::toNat(d - bv(8, 64)), 8) = false { by bv_decide }
 
     theorem if_yes<A>({ b: Bool }, { x, y: A }, h: b = true): (if b { x } else { y }) = x { cong_fn(λ b => if b { x } else { y }, h) }
 
@@ -56,18 +56,18 @@ namespace TwoWords {
     theorem in_second(D: ℕ, from: 8 <= D): mul(8, 1) + sub(D, 8) = D { by omega }
 
     // And written at once.
-    theorem write(m: Bytewise, la: Linear, x: Bits(128), a: Linear): Bytewise::write(m, 16, la, x)(a) = Bytewise::write(Bytewise::write(m, 8, la, lower(x)), 8, la + bv(8, 64), upper(x))(a) {
+    theorem write(m: Bytewise, la: Linear, x: Bits(128), a: Linear): m.write(16, la, x)(a) = m.write(8, la, lower(x)).write(8, la + bv(8, 64), upper(x))(a) {
         let d := a - la;
-        let D := Bits::toNat(d);
-        let old := Bytewise::write(m, 8, la, lower(x))(a);
+        let D := d.toNat();
+        let old := m.write(8, la, lower(x))(a);
         // The last eight bytes, by how far they are from `la`.
-        let last := λ(d: Bits(64)) => if blt(Bits::toNat(d), 8) { Bits::lane(upper(x), 8, Bits::toNat(d)) } else { old };
+        let last := λ(d: Bits(64)) => if blt(d.toNat(), 8) { upper(x).lane(8, d.toNat()) } else { old };
         have to: last(a - (la + bv(8, 64))) = last(d - bv(8, 64)) := cong_fn(last, next(a, la));
         match lt_or_ge(D, 8) {
             Inl(early) => {
                 have first: blt(D, 8) := leb_true(_, _, early);
                 have inside: blt(D, 16) := leb_true(_, _, lt_of_lt_of_le(_, _, _, early, le_of_leb(8, 16, Refl())));
-                have value: Bits::lane(lower(x), 8, D) = Bits::lane(x, 8, D) := Bits::lane_lane(x, 64, 8, 0, D, Refl(), early).trans(cong_fn(Bits::lane(x, 8), in_first(D)));
+                have value: lower(x).lane(8, D) = x.lane(8, D) := Bits::lane_lane(x, 64, 8, 0, D, Refl(), early).trans(cong_fn(x.lane(8), in_first(D)));
                 Eq::trans(if_yes(inside), to.trans(if_no(near(d, first)).trans(if_yes(first).trans(value))))
             },
             Inr(from) => {
@@ -77,7 +77,7 @@ namespace TwoWords {
                     Inl(late) => {
                         have inside: blt(D, 16) := leb_true(_, _, late);
                         have second: blt(Bits::toNat(d - bv(8, 64)), 8) := cong_fn(λ n => blt(n, 8), back).trans(leb_true(_, _, far(D, from, late)));
-                        have value: Bits::lane(upper(x), 8, Bits::toNat(d - bv(8, 64))) = Bits::lane(x, 8, D) := cong_fn(Bits::lane(upper(x), 8), back).trans(Bits::lane_lane(x, 64, 8, 1, sub(D, 8), Refl(), far(D, from, late)).trans(cong_fn(Bits::lane(x, 8), in_second(D, from))));
+                        have value: upper(x).lane(8, Bits::toNat(d - bv(8, 64))) = x.lane(8, D) := cong_fn(upper(x).lane(8), back).trans(Bits::lane_lane(x, 64, 8, 1, sub(D, 8), Refl(), far(D, from, late)).trans(cong_fn(x.lane(8), in_second(D, from))));
                         Eq::trans(if_yes(inside), to.trans(if_yes(second).trans(value)))
                     },
                     Inr(out) => {

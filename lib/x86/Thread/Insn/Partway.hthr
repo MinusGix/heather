@@ -57,7 +57,7 @@ namespace Linear {
 
     // Which byte of an operand is at `a`, if any.
     theorem within(la: Linear, n: ℕ, a: Linear): Sigma(λ(i: ℕ) => Lt(i, n) × (a = la + bv(i, 64))) ∨ blt(Bits::toNat(a - la), n) = false {
-        match Bool::decide(blt(Bits::toNat(a - la), n)) {
+        match blt(Bits::toNat(a - la), n).decide() {
             Inl(e) => Inl((Bits::toNat(a - la), (le_of_leb(_, _, e), reach(la, a)))),
             Inr(e) => Inr(e)
         }
@@ -71,7 +71,7 @@ namespace Bytewise {
         eq_subst_r(λ(c: Bool) => (if c { f((to + bv(i, 64)) - to) } else { m(to + bv(i, 64)) }) = f(bv(i, 64)), near.symm, map_eq(f, _, _, distance))
     }
 
-    theorem spread_out(m: Bytewise, to: Linear, n: ℕ, f: Linear → Byte, a: Linear, h: blt(Bits::toNat(a - to), n) = false): spread(m, to, n, f)(a) = m(a) { eq_subst_r(λ(c: Bool) => (if c { f(a - to) } else { m(a) }) = m(a), h.symm, Refl()) }
+    theorem spread_out(m: Bytewise, to: Linear, n: ℕ, f: Linear → Byte, a: Linear, h: blt(Bits::toNat(a - to), n) = false): m.spread(to, n, f)(a) = m(a) { eq_subst_r(λ(c: Bool) => (if c { f(a - to) } else { m(a) }) = m(a), h.symm, Refl()) }
 }
 
 namespace Strings {

@@ -196,7 +196,7 @@ namespace Native {
     }
 
     // At the start there are no words, and that needs nothing.
-    theorem Lent::lies_first(at_: ℕ → Range, k: Lent, grows: k = Lent::memory → Grows(at_), m: Memory): Lent::Lies(at_, k)(Lent::at_first(k)(m.world.thing(Lent::about(k))))(m) {
+    theorem Lent::lies_first(at_: ℕ → Range, k: Lent, grows: k = Lent::memory → Grows(at_), m: Memory): Lent::Lies(at_, k)(k.at_first()(m.world.thing(k.about())))(m) {
         match k {
             memory => SpaceLies::mk(grows(Refl()), Refl(), le_of_leb(_, _, Refl()), Lies::mk(le_of_leb(_, _, Refl()), λ _ no => false_elim(below_zero(_, no)), λ _ no => false_elim(below_zero(_, no))), λ _ no => false_elim(below_zero(_, no))),
             _ => Refl()
@@ -264,7 +264,7 @@ namespace Native {
     // `n` words are free, and the last one of them gets the address to return to.
     fn free_words(v: View, n: ℕ) → Range { Range::mk(v.gpr.rsp + Asm::back(8 * n), 8 * n) }
 
-    theorem top_again(sp: Linear, n: ℕ): BitVec::add(sp + Asm::back(8 * n), BitVec::ofNat(8 * n)) = sp { BitVec::add_assoc(sp, _, _).trans(map_eq(λ(x: Bits(64)) => BitVec::add(sp, x), _, _, BitVec::add_comm(_, _).trans(BitVec::add_neg(BitVec::ofNat(8 * n)))).trans(Linear::plus_zero(sp))) }
+    theorem top_again(sp: Linear, n: ℕ): BitVec::add(sp + Asm::back(8 * n), BitVec::ofNat(8 * n)) = sp { BitVec::add_assoc(sp, _, _).trans(map_eq(λ(x: Bits(64)) => sp.add(x), _, _, BitVec::add_comm(_, _).trans(BitVec::add_neg(BitVec::ofNat(8 * n)))).trans(Linear::plus_zero(sp))) }
 
     // What comes after the call of the routine: `exit_group`. The status
     // is what the routine returns, which has one byte, or 0.
@@ -966,7 +966,7 @@ namespace Native {
     }
 
     // Each byte of its memory is a zero that it may write to.
-    theorem room_there(p: x86::Thread::Image::Part, r: Room, entry: ℕ, ordered: Parts::ordered([p, ..room_part(r)], 0), a: Linear, inside: Range::Has(Range::mk(room_start, r.bytes()), a)): (Image { entry: entry, parts: [p, ..room_part(r)] }).at(a) = Some((Use::write, bv(0, 8))) {
+    theorem room_there(p: x86::Thread::Image::Part, r: Room, entry: ℕ, ordered: Parts::ordered([p, ..room_part(r)], 0), a: Linear, inside: Range::mk(room_start, r.bytes()).Has(a)): (Image { entry: entry, parts: [p, ..room_part(r)] }).at(a) = Some((Use::write, bv(0, 8))) {
         match r {
             Room::mk(w, count, args) => match count {
                 0 => false_elim(none_there(_, eq_subst_l(λ(n: ℕ) => Bits::toNat(a - room_start) < n, mul_left_zero(bytes_of(w)), inside))),

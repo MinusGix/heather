@@ -240,7 +240,7 @@ record Spoilt {
 namespace Linux {
     // The bytes from `start` on, up to `size` of them, are now these. If there are fewer, the others are 0. That
     // never happens in a run, where all bytes of the buffer are given.
-    fn overlay(mem: Bytewise, start: Linear, size: ℕ, bytes: List<Byte>) → Bytewise { λ la => if Fills::within(start, size, la) { List::getD(bytes, Bits::toNat(la - start), bv(0, 8)) } else { mem(la) } }
+    fn overlay(mem: Bytewise, start: Linear, size: ℕ, bytes: List<Byte>) → Bytewise { λ la => if Fills::within(start, size, la) { bytes.getD(Bits::toNat(la - start), bv(0, 8)) } else { mem(la) } }
 
     fn Fills::lay(f: Fills, g: Gprs, mem: Bytewise, answer: Bits(64), bytes: List<Byte>) → Bytewise {
         match f {

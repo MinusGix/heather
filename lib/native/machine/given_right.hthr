@@ -834,9 +834,9 @@ namespace Native {
     }
 
     // What the thread gained holds all of it.
-    theorem gained_there(o: World, start: BitVec(64), size: ℕ, yes: beq((Thing::ask(o.thing(About::memory), Linux::Request::memory(start, size))).fst.word, start), a: Linear, h: Range::Has(Range::mk(start, size), a)): Came_later(World::ask(o, About::memory, Linux::Request::memory(start, size)), a) {
+    theorem gained_there(o: World, start: BitVec(64), size: ℕ, yes: beq((Thing::ask(o.thing(About::memory), Linux::Request::memory(start, size))).fst.word, start), a: Linear, h: Range::mk(start, size).Has(a)): Came_later(o.ask(About::memory, Linux::Request::memory(start, size)), a) {
         have one_: Linux::gained(Linux::Request::memory(start, size), (Thing::ask(o.thing(About::memory), Linux::Request::memory(start, size))).fst.word) = [Range::mk(start, size)] := map_eq(λ(b: Bool) => if b { [Range::mk(start, size)] } else { [] }, _, _, yes);
-        eq_subst_l(λ(rs: List<Range>) => List::any(rs ++ o.given, λ r => Linux::Fills::within(r.start, r.size, a)), one_, Rights::or_left(_, _, leb_true(_, _, h)))
+        eq_subst_l(λ(rs: List<Range>) => (rs ++ o.given).any(λ r => Linux::Fills::within(r.start, r.size, a)), one_, Rights::or_left(_, _, leb_true(_, _, h)))
     }
 
     theorem more_facts({ own: Rights }, f: Frame(own), A: Areas(own, f, changing((LinuxCall::more.summary()).wrote)), vs: Vals(LinuxCall::more.params()), next: comes_next(vs.fst, vs.snd.fst, vs.snd.snd.fst), regs: ℕ → Bits(64), o: World, x: View, reg: ∀ l < 15, reg_words(x.gpr)(l) = regs(l), given: GivenInside(A, 0, LinuxCall::more.convention(), LinuxCall::more.params(), vs, entered(f, regs, Memory::mk(x.mem, o)))): CallFacts(own, f, LinuxCall::more, A, vs, x, o, Linux::Service::more, Lent::memory) {

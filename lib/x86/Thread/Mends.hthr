@@ -310,10 +310,10 @@ namespace Mends {
     }
 
     // Every byte that the store covers is written again, and every other one is still the old one.
-    theorem storeVec(l: Length, la: Linear, x: Bits(Length::bits(l))): Mends(λ _ => Act::storeVec(l, la, x)) {
+    theorem storeVec(l: Length, la: Linear, x: Bits(l.bits())): Mends(λ _ => Act::storeVec(l, la, x)) {
         λ u u' v m between => {
-            let n := Length::bits(l) / 8;
-            have byte: (b: Linear, inside: Bool) → m(b) = v.mem(b) ∨ m(b) = (if inside { Bits::lane(x, 8, Bits::toNat(b - la)) } else { v.mem(b) }) → (if inside { Bits::lane(x, 8, Bits::toNat(b - la)) } else { m(b) }) = (if inside { Bits::lane(x, 8, Bits::toNat(b - la)) } else { v.mem(b) }) := λ b inside either => match inside {
+            let n := l.bits() / 8;
+            have byte: (b: Linear, inside: Bool) → m(b) = v.mem(b) ∨ m(b) = (if inside { x.lane(8, Bits::toNat(b - la)) } else { v.mem(b) }) → (if inside { x.lane(8, Bits::toNat(b - la)) } else { m(b) }) = (if inside { x.lane(8, Bits::toNat(b - la)) } else { v.mem(b) }) := λ b inside either => match inside {
                 true => Refl(),
                 false => match either {
                     Inl(h) => h,

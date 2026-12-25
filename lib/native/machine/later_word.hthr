@@ -64,15 +64,15 @@ namespace Native {
     }
 
     // Nothing else changes: no buffer, no other thing, and nothing on the stack.
-    theorem poked({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, ws: List<ℕ>, grows: Grows(A.at_), common: who(six) = six, low: six < next, can: may(who(six)), others: ∀ j < next, within(j, ws) = false → same(who(six), who(j)) = false, m: Memory, n: ℕ, la: Linear, { b: ℕ }, x: Bits(b), in_: Range::Inside(Range::mk(la, n), later_range)): Wrote(own, f, may, A, who, next, ws, m, Memory::write(m, n, la, x)) {
-        let m' := Memory::write(m, n, la, x);
-        have out_: ((a: Linear) → (Range::Has(later_range, a) → Empty) → m'.bytes(a) = m.bytes(a)) := λ a out => Bytewise::write_out(m.bytes, n, la, x, a, not_true(_, λ yes => out(in_(a, le_of_leb(_, _, yes)))));
+    theorem poked({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, ws: List<ℕ>, grows: Grows(A.at_), common: who(six) = six, low: six < next, can: may(who(six)), others: ∀ j < next, within(j, ws) = false → same(who(six), who(j)) = false, m: Memory, n: ℕ, la: Linear, { b: ℕ }, x: Bits(b), in_: Range::mk(la, n).Inside(later_range)): Wrote(own, f, may, A, who, next, ws, m, m.write(n, la, x)) {
+        let m' := m.write(n, la, x);
+        have out_: ((a: Linear) → (later_range.Has(a) → Empty) → m'.bytes(a) = m.bytes(a)) := λ a out => Bytewise::write_out(m.bytes, n, la, x, a, not_true(_, λ yes => out(in_(a, le_of_leb(_, _, yes)))));
         have mine: may(six) := eq_subst_r(λ(i: ℕ) => may(i), common, can);
         have other_: ((k: Lent) → (k = Lent::memory → Empty) → Kept_thing(A.at_, k, m, m')) := λ k no => Kept_thing::mk(Refl(), λ is_ => false_elim(no(is_)), λ _ had => had);
         Wrote::mk(λ j _ _ a has => out_(a, λ bad => (A.clear(grows)).areas(who(j), a, has, bad)), λ k free => other_(k, λ is_ => {
-            have free: within(six, ws) = false := eq_subst_r(λ(k: Lent) => within(Lent::area(k), ws) = false, is_, free);
+            have free: within(six, ws) = false := eq_subst_r(λ(k: Lent) => within(k.area(), ws) = false, is_, free);
             impossible_tf(Eq::trans((same_self(who(six))).symm, others(six, low, free)))
-        }), OnlyMay::mk(λ a _ out => out_(a, out(grows)), λ k no => other_(k, λ is_ => impossible_tf(Eq::trans(mine.symm, eq_subst_r(λ(k: Lent) => may(Lent::area(k)) = false, is_, no)))), λ _ _ => Refl()))
+        }), OnlyMay::mk(λ a _ out => out_(a, out(grows)), λ k no => other_(k, λ is_ => impossible_tf(Eq::trans(mine.symm, eq_subst_r(λ(k: Lent) => may(k.area()) = false, is_, no)))), λ _ _ => Refl()))
     }
 
     theorem space_stored({ at_: ℕ → Range }, { v: Space }, { m: Memory }, h: SpaceLies(at_, v, m), w: Width, k: Bits(64), x: BitVec(bits(w)), below: has_item(w, v.words, k)): SpaceLies(at_, Space { words: put_item(w, v.words, k, x), linux: v.linux }, m.write(bytes_of(w), (element(w, later_start, k.toNat())).start, x)) {

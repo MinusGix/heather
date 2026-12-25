@@ -225,27 +225,27 @@ namespace Native {
     }
 
     // How far an address is behind another one.
-    theorem distance(sp, a: Linear, later: Bits::toNat(sp) <= Bits::toNat(a)): Bits::toNat(a - sp) = sub(Bits::toNat(a), Bits::toNat(sp)) {
-        let d := sub(Bits::toNat(a), Bits::toNat(sp));
-        have wide: Bits::toNat(a) < pow(2, 64) := BitVec::toNat_lt_pow(a);
-        have sum: Bits::toNat(sp) + d = Bits::toNat(a) := by omega;
+    theorem distance(sp, a: Linear, later: sp.toNat() <= a.toNat()): Bits::toNat(a - sp) = sub(a.toNat(), sp.toNat()) {
+        let d := sub(a.toNat(), sp.toNat());
+        have wide: a.toNat() < pow(2, 64) := BitVec::toNat_lt_pow(a);
+        have sum: sp.toNat() + d = a.toNat() := by omega;
         have there: sp + bv(d, 64) = a := BitVec::toNat_inj(_, _, Linear::toNat_plus(sp, d, eq_subst_l(λ(n: ℕ) => n < pow(2, 64), sum, wide)).trans(sum));
         Eq::trans(map_eq(λ(a: Linear) => Bits::toNat(a - sp), _, _, there), Linear::between(sp, d, by omega))
     }
 
     // A text of Linux, seen from the stack pointer.
-    theorem text_placed({ s: Stack }, { sp: Linear }, p: Pointed(s, sp), m: Bytewise, i: ℕ, t: List<Byte>, at_: Linear, word: Bytewise::word(m, 64, 8, sp + bv(8 * i + 8, 64)) = at_, h: Linux::Marked(s.given(), m, at_, t)): OnStack(m, sp, s.above, i, t) {
+    theorem text_placed({ s: Stack }, { sp: Linear }, p: Pointed(s, sp), m: Bytewise, i: ℕ, t: List<Byte>, at_: Linear, word: m.word(64, 8, sp + bv(8 * i + 8, 64)) = at_, h: Linux::Marked(s.given(), m, at_, t)): OnStack(m, sp, s.above, i, t) {
         let off := Bits::toNat(at_ - sp);
         have there: sp + bv(off, 64) = at_ := Linear::reach(sp, at_);
         have near: off <= s.above := {
             let ⟨from, to⟩ := text_starts(t, h.there);
             have top_ := p.top;
-            have later: Bits::toNat(sp) <= Bits::toNat(at_) := by omega;
-            have apart: off = sub(Bits::toNat(at_), Bits::toNat(sp)) := distance(sp, at_, later);
+            have later: sp.toNat() <= at_.toNat() := by omega;
+            have apart: off = sub(at_.toNat(), sp.toNat()) := distance(sp, at_, later);
             by omega
         };
         have text: Linux::Text(s.given(), m, sp + bv(off, 64), t ++ [bv(0, 8)]) := eq_subst_r(λ(a: Linear) => Linux::Text(s.given(), m, a, t ++ [bv(0, 8)]), there, h.there);
-        have long: List::length(t ++ [bv(0, 8)]) = Succ(List::length(t)) := len_append(t, [bv(0, 8)]).trans((by omega: List::length(t) + 1 = Succ(List::length(t))));
+        have long: (t ++ [bv(0, 8)]).length() = Succ(t.length()) := len_append(t, [bv(0, 8)]).trans((by omega: t.length() + 1 = Succ(t.length())));
         OnStack { off: off, address: word.trans(there.symm), ends: eq_subst_r(λ(n: ℕ) => off + n <= s.above, long, text_ends(p, m, t ++ [bv(0, 8)])(off, near, text)), text: text_marked(m, t)(sp + bv(off, 64), text, h.whole) }
     }
 

@@ -127,16 +127,16 @@ namespace Bytewise {
         }))
     }
 
-    theorem set_apart(m: Bytewise, w, n: ℕ, la: Linear, wide: w = 8 * n, j, b: ℕ, h: Lt(j, n), g: Lt(b, 8), x: Bool, a: Linear, apart: Bits::toNat(a - la) = j → Empty): write(m, n, la, Bits::setBit(word(m, w, n, la), 8 * j + b, x))(a) = m(a) {
-        let old := word(m, w, n, la);
+    theorem set_apart(m: Bytewise, w, n: ℕ, la: Linear, wide: w = 8 * n, j, b: ℕ, h: Lt(j, n), g: Lt(b, 8), x: Bool, a: Linear, apart: Bits::toNat(a - la) = j → Empty): m.write(n, la, m.word(w, n, la).setBit(8 * j + b, x))(a) = m(a) {
+        let old := m.word(w, n, la);
         let d := Bits::toNat(a - la);
-        have by_place: (c: Bool) → blt(d, n) = c → (if c { Bits::lane(Bits::setBit(old, 8 * j + b, x), 8, d) } else { m(a) }) = m(a) := λ c => match c {
+        have by_place: (c: Bool) → blt(d, n) = c → (if c { old.setBit(8 * j + b, x).lane(8, d) } else { m(a) }) = m(a) := λ c => match c {
             true => λ e => {
                 have in_: Lt(d, n) := le_of_leb(Succ(d), n, e);
                 BitVec::ext_bit_at(8, _, _, λ c l => {
                     have fits: Lt(8 * d + c, w) := eq_subst_r(λ(k: ℕ) => Lt(8 * d + c, k), wide, byte_before(d, n, c, in_, l));
                     have away: beq(8 * d + c, 8 * j + b) = false := differ(8 * d + c, 8 * j + b, λ e => apart(by omega));
-                    Bits::lane_bit(Bits::setBit(old, 8 * j + b, x), d, c, l).trans(Bits::setBit_at(old, 8 * j + b, x, 8 * d + c, fits).trans(map_eq(λ(k: Bool) => if k { x } else { Bits::bit(old, 8 * d + c) }, _, _, away).trans(Bits::lane_bit(old, d, c, l).symm)))
+                    Bits::lane_bit(old.setBit(8 * j + b, x), d, c, l).trans(Bits::setBit_at(old, 8 * j + b, x, 8 * d + c, fits).trans(map_eq(λ(k: Bool) => if k { x } else { old.bit(8 * d + c) }, _, _, away).trans(Bits::lane_bit(old, d, c, l).symm)))
                 }).trans(word_lane(m, w, n, la, wide, d, in_).trans(map_eq(m, _, _, Linear::reach(la, a))))
             },
             false => λ _ => Refl()
@@ -145,15 +145,15 @@ namespace Bytewise {
     }
 
     // One bit of a word, changed in its byte alone.
-    theorem byte_set(m: Bytewise, w, n: ℕ, la: Linear, wide: w = 8 * n, small: Le(n, pow(2, 64)), j, b: ℕ, h: Lt(j, n), g: Lt(b, 8), x: Bool, a: Linear): write(m, 1, la + bv(j, 64), Bits::setBit(word(m, 8, 1, la + bv(j, 64)), b, x))(a) = write(m, n, la, Bits::setBit(word(m, w, n, la), 8 * j + b, x))(a) {
+    theorem byte_set(m: Bytewise, w, n: ℕ, la: Linear, wide: w = 8 * n, small: Le(n, pow(2, 64)), j, b: ℕ, h: Lt(j, n), g: Lt(b, 8), x: Bool, a: Linear): m.write(1, la + bv(j, 64), m.word(8, 1, la + bv(j, 64)).setBit(b, x))(a) = m.write(n, la, m.word(w, n, la).setBit(8 * j + b, x))(a) {
         let at := la + bv(j, 64);
-        let whole := write(m, n, la, Bits::setBit(word(m, w, n, la), 8 * j + b, x));
-        let part := write(m, 1, at, Bits::setBit(word(m, 8, 1, at), b, x));
+        let whole := m.write(n, la, m.word(w, n, la).setBit(8 * j + b, x));
+        let part := m.write(1, at, m.word(8, 1, at).setBit(b, x));
         let d := Bits::toNat(a - la);
         have by_place: (c: Bool) → beq(d, j) = c → part(a) = whole(a) := λ c => match c {
             true => λ e => {
                 have here: a = at := Eq::trans(Linear::reach(la, a), map_eq(λ(k: ℕ) => la + bv(k, 64), d, j, same_sound(d, j, e)));
-                have one: part(at) = Bits::setBit(m(at), b, x) := eq_subst_r(λ(a: Linear) => part(a) = Bits::setBit(m(a), b, x), Linear::plus_zero(at), set_here(m, 8, 1, at, Refl(), le_of_leb(1, pow(2, 64), Refl()), 0, b, lt_succ_self(0), g, x));
+                have one: part(at) = m(at).setBit(b, x) := eq_subst_r(λ(a: Linear) => part(a) = m(a).setBit(b, x), Linear::plus_zero(at), set_here(m, 8, 1, at, Refl(), le_of_leb(1, pow(2, 64), Refl()), 0, b, lt_succ_self(0), g, x));
                 eq_subst_r(λ(a: Linear) => part(a) = whole(a), here, Eq::trans(one, set_here(m, w, n, la, wide, small, j, b, h, g, x)))
             },
             false => λ e => {

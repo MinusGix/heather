@@ -242,7 +242,7 @@ namespace Native {
 
     theorem kept_under({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, common: who(Lent::memory.area()) = Lent::memory.area(), { k: Lent }, { m, m': Memory }, h: Kept_thing(A.at_, k, m, m')): Kept_thing(under(A, who), k, m, m') { Kept_thing::mk(h.thing, λ is_ grows => h.bytes(is_, eq_subst_r(λ(i: ℕ) => (A.at_(i)).start = later_start, common, grows)), h.came) }
 
-    theorem words_inside({ n: ℕ }, few: n <= Space::most, a: Linear, h: Range::Has(Range::mk(later_start, 8 * n), a)): Range::Has(later_range, a) { lt_of_lt_of_le(_, _, _, h, (by omega: 8 * n <= 8 * Space::most)) }
+    theorem words_inside({ n: ℕ }, few: n <= Space::most, a: Linear, h: Range::mk(later_start, 8 * n).Has(a)): later_range.Has(a) { lt_of_lt_of_le(_, _, _, h, (by omega: 8 * n <= 8 * Space::most)) }
 
     // So the program has the same of it.
     theorem Lent::lies_later(at_: ℕ → Range, k: Lent, v: k.Val(), m, m': Memory, h: Lent::Lies(at_, k)(v)(m), kept: Kept_thing(at_, k, m, m')): Lent::Lies(at_, k)(v)(m') {
