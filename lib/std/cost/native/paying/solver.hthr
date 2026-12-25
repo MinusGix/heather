@@ -1,0 +1,779 @@
+// What follows from inequalities between open numbers.
+//
+//     i + 1 <= j                                 a test says so
+//     spent <= 11 * j - 11 * i + 30              the loop before it says so
+//     spent + 9 <= 41 * (j + 1) - 41 * i         does this follow?
+//
+// `follows` answers that. It gets rid of the newest number and asks again, until no number is left:
+//
+//     spent + 9 - 41 * j - 41 + 41 * i <= 0      `spent` is at most what the second line says
+//     30 * i - 30 * j - 2 <= 0                   `j` is at least `i + 1`
+//     -32 <= 0                                   yes
+//
+// The facts are kept in a book with a page for each number, the newest first. On its page is each fact in which it is the
+// newest. So a question turns the pages once, and looks at few facts:
+//
+//     page of `spent`     spent <= 11 * j - 11 * i + 30
+//     page of `j`         i + 1 <= j                            limits: j + 1 <= 2 ^ 64
+//     page of `i`         0 <= i                                limits: i + 1 <= 2 ^ 64
+//
+// The kernel does all this, and has a limit of 10 million steps for a theorem. So no fact is there twice, short ones come
+// first, and the limits are only tried if the question is whether something fits in a word.
+//
+// It doesn't find everything that follows: a fact is only used for its newest number. The facts about code go from newer
+// to older numbers, so this finds what is needed here. A solver such as the one behind `omega` finds all, and takes far
+// longer.
+import self::sums;
+import std::core;
+import std::core::loop;
+import std::num;
+import std::num::facts;
+
+namespace Native {
+    // ## The book
+
+    // What stands on the page of `n`: `plus * n - minus * n + rest` isn't above 0.
+    struct Entry {
+        plus: ℕ,
+        minus: ℕ,
+        rest: Balance,
+    }
+
+    // `limits` are entries such as `n + 1 <= 2 ^ 64`, which come from the types. They only help if the question is about
+    // such a number, so they stand apart.
+    struct Page {
+        number: ℕ,
+        entries: List<Entry>,
+        limits: List<Entry>,
+    }
+
+    fn Book → Sort { List<Page> }
+
+    fn Entry::low(e: Entry, x: ℕ, env: Open) → Sort {
+        e.plus * x + e.rest.added(env) <= e.minus * x + e.rest.taken(env)
+    }
+
+    fn All_entries(env: Open, x: ℕ, es: List<Entry>) → Sort {
+        match es {
+            [] => Unit,
+            [e, .._] with (rest) => e.low(x, env) ∧ rest,
+        }
+    }
+
+    // In this run, all of it is so.
+    fn All_true(env: Open, book: Book) → Sort {
+        match book {
+            [] => Unit,
+            [p, .._] with (rest) =>
+                All_entries(env, env(p.number), p.entries) ∧ All_entries(env, env(p.number), p.limits) ∧ rest,
+        }
+    }
+
+    // ## Asking
+
+    // `a * p - c * f`, where the newest number is gone.
+    fn apart(a: ℕ, p: Balance, c: ℕ, f: Balance) → Balance { minus_sum(times_sum(a, p), times_sum(c, f)) }
+
+    // What is left to ask if this entry is used for the number `x`. It has to be on the same side in both.
+    fn asked_next(x: Share, rest: Balance, e: Entry) → Option<Balance> {
+        match x.minus {
+            0 => match e.minus {
+                0 => match e.plus {
+                    0 => None,
+                    _ + 1 => Some(apart(e.plus, rest, x.plus, e.rest)),
+                },
+                _ + 1 => None,
+            },
+            _ + 1 => match x.plus {
+                0 => match e.plus {
+                    0 => match e.minus {
+                        0 => None,
+                        _ + 1 => Some(apart(e.minus, rest, x.minus, e.rest)),
+                    },
+                    _ + 1 => None,
+                },
+                _ + 1 => None,
+            },
+        }
+    }
+
+    fn one_leads(x: Share, rest: Balance, asks: Balance → Bool, es: List<Entry>) → Bool {
+        match es {
+            [] => false,
+            [e, .._] with (others) => (match asked_next(x, rest, e) {
+                None => false,
+                Some(q) => asks(q),
+            }) || others,
+        }
+    }
+
+    // `p` has the newest number `x`. The facts about it are on its page, and all other pages are turned. A limit is used once at
+    // most, since after that `p` is far above 0.
+    fn on_page(page: Page, x: Share, rest: Balance, older: Bool → Balance → Bool, far: Bool, p: Balance) → Bool {
+        if same(page.number, x.number) {
+            one_leads(x, rest, older(far), page.entries) || far && one_leads(x, rest, older(false), page.limits)
+        } else {
+            older(far, p)
+        }
+    }
+
+    fn is_low(book: Book) → Bool → Balance → Bool {
+        match book {
+            [] => λ _ p => match p.parts {
+                [] => leb(p.plus, p.minus),
+                [_, .._] => false,
+            },
+            [page, .._] with (older) => λ far p => match p.parts {
+                [] => leb(p.plus, p.minus),
+                [x, ..parts] =>
+                    on_page(page, x, Balance { parts: parts, plus: p.plus, minus: p.minus }, older, far, p),
+            },
+        }
+    }
+
+    // So much is taken away that this must be about a limit.
+    fn is_far(p: Balance) → Bool { leb(p.plus + 2 ^ 31, p.minus) }
+
+    // Is `p` at most 0?
+    fn Book::knows(book: Book, p: Balance) → Bool { is_low(book)(is_far(p), p) }
+
+    theorem smaller_part(m, a, b: ℕ, h: Succ(m) * a <= Succ(m) * b): a <= b {
+        match le_dec(a, b) {
+            Inl(yes) => yes,
+            Inr(no) => {
+                have larger: Succ(m) * (b + 1) <= Succ(m) * a :=
+                    mul_le_mono(_, _, _, _, le_refl(Succ(m)), (by omega: b + 1 <= a));
+                have more: Succ(m) * (b + 1) = Succ(m) * b + Succ(m) := by ring;
+                by omega
+            },
+        }
+    }
+
+    // With `v` for `c * a * x`: what is left after both are multiplied.
+    theorem put_back(
+        u, d, v, p, m, f, g: ℕ,
+        low: u + (m + f) = d + (p + g),
+        rest: u <= d,
+        fact: v + f <= g,
+    ): v + p <= m {
+        by omega
+    }
+
+    // `a * (c * x + rest) = c * (a * x + f) + (a * rest - c * f)`, and neither part on the right is above 0.
+    theorem apart_leads(
+        env: Open, m, c, x: ℕ, rest, f: Balance,
+        next: Low(env, apart(Succ(m), rest, c, f)),
+        fact: Succ(m) * x + f.added(env) <= f.taken(env),
+    ): c * x + rest.added(env) <= rest.taken(env) {
+        let ⟨pa, pt⟩ := times_sum_is(env, Succ(m), rest);
+        let ⟨fa, ft⟩ := times_sum_is(env, c, f);
+        have both := minus_sum_is(env, times_sum(Succ(m), rest), times_sum(c, f));
+        rw(pa, pt, fa, ft) in both;
+        have scaled: c * (Succ(m) * x) + c * f.added(env) <= c * f.taken(env) := {
+            rw(-(mul_add_distr(c, _, _)));
+            mul_le_mono(_, _, _, _, le_refl(c), fact)
+        };
+        smaller_part(m, _, _, {
+            rw(mul_add_distr(Succ(m), c * x, _), (by ring: Succ(m) * (c * x) = c * (Succ(m) * x)));
+            put_back(_, _, _, _, _, _, _, both, next, scaled)
+        })
+    }
+
+    theorem put_back_below(
+        u, d, v, p, m, f, g: ℕ,
+        low: u + (m + f) = d + (p + g),
+        rest: u <= d,
+        fact: f <= v + g,
+    ): p <= v + m {
+        by omega
+    }
+
+    // The same for a number that is taken away.
+    theorem apart_leads_below(
+        env: Open, m, c, x: ℕ, rest, f: Balance,
+        next: Low(env, apart(Succ(m), rest, c, f)),
+        fact: f.added(env) <= Succ(m) * x + f.taken(env),
+    ): rest.added(env) <= c * x + rest.taken(env) {
+        let ⟨pa, pt⟩ := times_sum_is(env, Succ(m), rest);
+        let ⟨fa, ft⟩ := times_sum_is(env, c, f);
+        have both := minus_sum_is(env, times_sum(Succ(m), rest), times_sum(c, f));
+        rw(pa, pt, fa, ft) in both;
+        have scaled: c * f.added(env) <= c * (Succ(m) * x) + c * f.taken(env) := {
+            rw(-(mul_add_distr(c, _, _)));
+            mul_le_mono(_, _, _, _, le_refl(c), fact)
+        };
+        smaller_part(m, _, _, {
+            rw(mul_add_distr(Succ(m), c * x, _), (by ring: Succ(m) * (c * x) = c * (Succ(m) * x)));
+            put_back_below(_, _, _, _, _, _, _, both, next, scaled)
+        })
+    }
+
+    // The newest number of a sum, and the rest.
+    fn Share::low(x: Share, rest: Balance, env: Open) → Sort {
+        x.plus * env(x.number) + rest.added(env) <= x.minus * env(x.number) + rest.taken(env)
+    }
+
+    theorem no_minus(p, v, a, b: ℕ, h: p * v + a <= 0 * v + b): p * v + a <= b { by omega }
+
+    theorem no_plus(p, v, a, b: ℕ, h: 0 * v + a <= p * v + b): a <= p * v + b { by omega }
+
+    theorem with_no_minus(p, v, a, b: ℕ, h: p * v + a <= b): p * v + a <= 0 * v + b { by omega }
+
+    theorem with_no_plus(p, v, a, b: ℕ, h: a <= p * v + b): 0 * v + a <= p * v + b { by omega }
+
+    theorem asked_next_leads(env: Open, x: Share, rest: Balance, e: Entry, h: e.low(env(x.number), env)):
+        ∀ q: Balance, asked_next(x, rest, e) = Some(q) → Low(env, q) → x.low(rest, env)
+    {
+        let ⟨number, plus, minus⟩ := x;
+        let ⟨a, b, f⟩ := e;
+        match minus {
+            0 => match b {
+                0 => match a {
+                    0 => λ q no => Option::none_ne_some(q, no, _),
+                    m + 1 => λ q is low => {
+                        rw(-(Option::some_inj(_, _, is))) in low;
+                        with_no_minus(_, _, _, _, apart_leads(env, m, plus, env(number), rest, f, low, no_minus(_, _, _, _, h)))
+                    },
+                },
+                _ + 1 => λ q no => Option::none_ne_some(q, no, _),
+            },
+            _ + 1 => match plus {
+                0 => match a {
+                    0 => match b {
+                        0 => λ q no => Option::none_ne_some(q, no, _),
+                        m + 1 => λ q is low => {
+                            rw(-(Option::some_inj(_, _, is))) in low;
+                            with_no_plus(_, _, _, _, apart_leads_below(env, m, _, env(number), rest, f, low, no_plus(_, _, _, _, h)))
+                        },
+                    },
+                    _ + 1 => λ q no => Option::none_ne_some(q, no, _),
+                },
+                _ + 1 => λ q no => Option::none_ne_some(q, no, _),
+            },
+        }
+    }
+
+    theorem one_leads_right(
+        env: Open, x: Share, rest: Balance, asks: Balance → Bool,
+        right: ∀ q: Balance, asks(q) → Low(env, q),
+        es: List<Entry>,
+    ): All_entries(env, env(x.number), es) → one_leads(x, rest, asks, es) → x.low(rest, env) {
+        match es {
+            [] => λ _ no => impossible_ft(no),
+            [e, .._] with (ih) => λ all h => match Bool::or_true_split(_, _, h) {
+                Inr(other) => ih(all.right, other),
+                Inl(this) => match is: asked_next(x, rest, e) {
+                    None => impossible_ft(this),
+                    Some(q) => asked_next_leads(env, x, rest, e, all.left, q, is, right(q, this)),
+                },
+            },
+        }
+    }
+
+    theorem plainly_low(a, b, p, m: ℕ, f: a = 0, g: b = 0, h: p <= m): a + p <= b + m { by omega }
+
+    theorem same_number(a, b: ℕ, h: a <= b, g: b <= a): a = b { by omega }
+
+    theorem taken_in(a, r, p, b, s, m: ℕ, h: a + (r + p) <= b + (s + m)): a + r + p <= b + s + m { by omega }
+
+    theorem on_page_right(
+        env: Open, page: Page, x: Share, rest: Balance, older: Bool → Balance → Bool, far: Bool, p: Balance,
+        right: ∀ far: Bool, ∀ q: Balance, older(far, q) → Low(env, q),
+        all: All_entries(env, env(page.number), page.entries),
+        limits: All_entries(env, env(page.number), page.limits),
+        whole: x.low(rest, env) → Low(env, p),
+        h: on_page(page, x, rest, older, far, p),
+    ): Low(env, p) {
+        rw(on_page) in h;
+        match here: same(page.number, x.number) {
+            false => right(far, p, h),
+            true => {
+                rw(same_sound(page.number, x.number, here)) in all;
+                rw(same_sound(page.number, x.number, here)) in limits;
+                whole(match Bool::or_true_split(_, _, h) {
+                    Inl(entry) => one_leads_right(env, x, rest, _, right(far), page.entries, all, entry),
+                    Inr(limit) =>
+                        one_leads_right(env, x, rest, _, right(false), page.limits, limits, Bool::and_true_split(_, _, limit).right),
+                })
+            },
+        }
+    }
+
+    theorem is_low_right(env: Open, book: Book):
+        ∀ far: Bool, ∀ p: Balance, All_true(env, book) → is_low(book)(far, p) = true → Low(env, p)
+    {
+        match book {
+            [] => λ _ p _ => {
+                let ⟨parts, plus, minus⟩ := p;
+                match parts {
+                    [] => λ h => plainly_low(_, _, _, _, Refl(), Refl(), le_of_leb(_, _, h)),
+                    [_, .._] => λ no => impossible_ft(no),
+                }
+            },
+            [page, ..rest] with (ih) => λ far p all => {
+                let ⟨parts, plus, minus⟩ := p;
+                match parts {
+                    [] => λ h => plainly_low(_, _, _, _, Refl(), Refl(), le_of_leb(_, _, h)),
+                    [x, ..others] =>
+                        λ h => on_page_right(env, page, x, Balance { parts: others, plus: plus, minus: minus }, is_low(rest), far, _, λ far q => ih(far, q, all.right.right), all.left, all.right.left, λ low => taken_in(_, _, _, _, _, _, low), h),
+                }
+            },
+        }
+    }
+
+    theorem knows_right(env: Open, book: Book, p: Balance, all: All_true(env, book), h: book.knows(p)): Low(env, p) {
+        is_low_right(env, book, _, p, all, h)
+    }
+
+    // Does `p <= q` follow?
+    fn follows(book: Book, p, q: Balance) → Bool { book.knows(at_most_sum(p, q)) }
+
+    theorem follows_right(
+        { env: Open }, book: Book, { p, q: Balance }, { a, b: ℕ },
+        h: follows(book, p, q),
+        all: All_true(env, book),
+        f: Worth(env, p, a),
+        g: Worth(env, q, b),
+    ): a <= b {
+        at_most_says(f, g, knows_right(env, book, _, all, h))
+    }
+
+    // ## Writing in the book
+
+    fn same_parts(xs: List<Share>) → List<Share> → Bool {
+        match xs {
+            [] => λ ys => match ys {
+                [] => true,
+                [_, .._] => false,
+            },
+            [x, .._] with (rest) => λ ys => match ys {
+                [] => false,
+                [y, ..others] =>
+                    same(x.number, y.number) && same(x.plus, y.plus) && same(x.minus, y.minus) && rest(others),
+            },
+        }
+    }
+
+    // They differ in the plain number only.
+    fn Entry::is_like(a, b: Entry) → Bool {
+        same_parts(a.rest.parts)(b.rest.parts) && same(a.plus, b.plus) && same(a.minus, b.minus)
+    }
+
+    fn Entry::stronger(a, b: Entry) → Entry {
+        if leb(a.rest.plus + b.rest.minus, b.rest.plus + a.rest.minus) { b } else { a }
+    }
+
+    // Each of two entries that are alike says what the other does, so one of them is enough.
+    fn put_in(e: Entry, es: List<Entry>) → Option<List<Entry>> {
+        match es {
+            [] => None,
+            [x, ..others] with (rest) => if x.is_like(e) {
+                Some([x.stronger(e), ..others])
+            } else {
+                match rest {
+                    None => None,
+                    Some(new) => Some([x, ..new]),
+                }
+            },
+        }
+    }
+
+    fn is_shorter(xs: List<Share>) → List<Share> → Bool {
+        match xs {
+            [] => λ _ => true,
+            [_, .._] with (rest) => λ ys => match ys {
+                [] => false,
+                [_, ..more] => rest(more),
+            },
+        }
+    }
+
+    // Short facts first, so that the search doesn't go long ways where there is a short one. A plain number is the last to try.
+    fn comes_before(a, b: Entry) → Bool {
+        match b.rest.parts {
+            [] => true,
+            [_, ..ys] => match a.rest.parts {
+                [] => false,
+                [_, ..xs] => is_shorter(xs)(ys),
+            },
+        }
+    }
+
+    fn placed(e: Entry, es: List<Entry>) → List<Entry> {
+        match es {
+            [] => [e],
+            [x, ..others] with (rest) => if comes_before(e, x) { [e, x, ..others] } else { [x, ..rest] },
+        }
+    }
+
+    fn with_entry(e: Entry, es: List<Entry>) → List<Entry> { put_in(e, es).unwrap_or(placed(e, es)) }
+
+    theorem stronger_low(a, b: Entry, x: ℕ, env: Open, h: a.low(x, env), g: b.low(x, env)): a.stronger(b).low(x, env) {
+        rw(Entry::stronger);
+        match leb(a.rest.plus + b.rest.minus, b.rest.plus + a.rest.minus) {
+            true => g,
+            false => h,
+        }
+    }
+
+    theorem put_in_true(env: Open, x: ℕ, e: Entry, h: e.low(x, env), es: List<Entry>):
+        All_entries(env, x, es) → ∀ new: List<Entry>, put_in(e, es) = Some(new) → All_entries(env, x, new)
+    {
+        match es {
+            [] => λ _ new no => Option::none_ne_some(new, no, _),
+            [y, ..others] with (ih) => λ all new => {
+                rw(put_in);
+                match y.is_like(e) {
+                    true => λ is => {
+                        rw(-(Option::some_inj(_, _, is)));
+                        ⟨stronger_low(y, e, x, env, all.left, h), all.right⟩
+                    },
+                    false => match found: put_in(e, others) {
+                        None => λ no => Option::none_ne_some(new, no, _),
+                        Some(rest) => λ is => {
+                            rw(-(Option::some_inj(_, _, is)));
+                            ⟨all.left, ih(all.right, rest, found)⟩
+                        },
+                    },
+                }
+            },
+        }
+    }
+
+    theorem placed_true(
+        env: Open, x: ℕ, e: Entry,
+        h: e.low(x, env),
+        es: List<Entry>,
+    ): All_entries(env, x, es) → All_entries(env, x, placed(e, es)) {
+        match es {
+            [] => λ _ => ⟨h, ()⟩,
+            [y, .._] with (ih) => λ all => {
+                rw(placed);
+                match comes_before(e, y) {
+                    true => ⟨h, all⟩,
+                    false => ⟨all.left, ih(all.right)⟩,
+                }
+            },
+        }
+    }
+
+    theorem with_entry_true(
+        env: Open, x: ℕ, e: Entry,
+        h: e.low(x, env),
+        es: List<Entry>,
+        all: All_entries(env, x, es),
+    ): All_entries(env, x, with_entry(e, es)) {
+        rw(with_entry);
+        match found: put_in(e, es) {
+            None => placed_true(env, x, e, h, es, all),
+            Some(new) => put_in_true(env, x, e, h, es, all, new, found),
+        }
+    }
+
+    fn Page::and_entry(page: Page, e: Entry) → Page {
+        if is_far(e.rest) { Page { number: page.number, entries: page.entries, limits: with_entry(e, page.limits) } } else { Page { number: page.number, entries: with_entry(e, page.entries), limits: page.limits } }
+    }
+
+    fn new_page(n: ℕ, e: Entry) → Page { (Page { number: n, entries: [], limits: [] }).and_entry(e) }
+
+    fn written(n: ℕ, e: Entry, book: Book) → Book {
+        match book {
+            [] => [new_page(n, e)],
+            [page, ..older] with (rest) => if leb(page.number, n) {
+                if leb(n, page.number) { [page.and_entry(e), ..older] } else { [new_page(n, e), page, ..older] }
+            } else {
+                [page, ..rest]
+            },
+        }
+    }
+
+    // A fact without open numbers says nothing.
+    fn filed_one(f: Balance, book: Book) → Book {
+        match f.parts {
+            [] => book,
+            [x, ..parts] =>
+                written(x.number, Entry { plus: x.plus, minus: x.minus, rest: Balance { parts: parts, plus: f.plus, minus: f.minus } }, book),
+        }
+    }
+
+    fn filed(new: List<Balance>, book: Book) → Book {
+        match new {
+            [] => book,
+            [f, .._] with (rest) => filed_one(f, rest),
+        }
+    }
+
+    theorem and_entry_true(
+        env: Open, x: ℕ, page: Page, e: Entry,
+        h: e.low(x, env),
+        all: All_entries(env, x, page.entries),
+        limits: All_entries(env, x, page.limits),
+    ): All_entries(env, x, page.and_entry(e).entries) ∧ All_entries(env, x, page.and_entry(e).limits) {
+        rw(Page::and_entry);
+        match is_far(e.rest) {
+            true => ⟨all, with_entry_true(env, x, e, h, _, limits)⟩,
+            false => ⟨with_entry_true(env, x, e, h, _, all), limits⟩,
+        }
+    }
+
+    theorem same_page(page: Page, e: Entry): page.and_entry(e).number = page.number {
+        rw(Page::and_entry);
+        match is_far(e.rest) {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem page_true(
+        env: Open, page: Page, e: Entry,
+        h: e.low(env(page.number), env),
+        all: All_entries(env, env(page.number), page.entries),
+        limits: All_entries(env, env(page.number), page.limits),
+        book: Book,
+        rest: All_true(env, book),
+    ): All_true(env, [page.and_entry(e), ..book]) {
+        let ⟨entries, more⟩ := and_entry_true(env, env(page.number), page, e, h, all, limits);
+        rw(-(same_page(page, e))) in entries;
+        rw(-(same_page(page, e))) in more;
+        ⟨entries, ⟨more, rest⟩⟩
+    }
+
+    theorem written_true(
+        env: Open, n: ℕ, e: Entry,
+        h: e.low(env(n), env),
+        book: Book,
+    ): All_true(env, book) → All_true(env, written(n, e, book)) {
+        match book {
+            [] => λ _ => page_true(env, Page { number: n, entries: [], limits: [] }, e, h, (), (), [], ()),
+            [page, ..older] with (ih) => λ all => {
+                rw(written);
+                match not_newer: leb(page.number, n) {
+                    false => ⟨all.left, ⟨all.right.left, ih(all.right.right)⟩⟩,
+                    true => match not_older: leb(n, page.number) {
+                        false =>
+                            page_true(env, Page { number: n, entries: [], limits: [] }, e, h, (), (), [page, ..older], all),
+                        true => {
+                            rw(-(same_number(_, _, le_of_leb(_, _, not_newer), le_of_leb(_, _, not_older)))) in h;
+                            page_true(env, page, e, h, all.left, all.right.left, older, all.right.right)
+                        },
+                    },
+                }
+            },
+        }
+    }
+
+    theorem taken_out(a, r, p, b, s, m: ℕ, h: a + r + p <= b + s + m): a + (r + p) <= b + (s + m) { by omega }
+
+    theorem filed_one_true(
+        env: Open, f: Balance,
+        h: Low(env, f),
+        book: Book,
+        all: All_true(env, book),
+    ): All_true(env, filed_one(f, book)) {
+        let ⟨parts, plus, minus⟩ := f;
+        match parts {
+            [] => all,
+            [x, .._] => written_true(env, x.number, _, taken_out(_, _, _, _, _, _, h), book, all),
+        }
+    }
+
+    theorem filed_true(
+        env: Open, new: List<Balance>, book: Book,
+        h: All_hold(env, new),
+        all: All_true(env, book),
+    ): All_true(env, filed(new, book)) {
+        match new {
+            [] => all,
+            [f, .._] with (ih) => filed_one_true(env, f, h.left, _, ih(h.right)),
+        }
+    }
+
+    // ## What can't be
+
+    // The book says the opposite of one of these facts.
+    fn denied(book: Book, new: List<Balance>) → Bool {
+        match new {
+            [] => false,
+            [f, .._] with (rest) => book.knows(at_most_sum(just(1), f)) || rest,
+        }
+    }
+
+    theorem not_both(u, d, fa, ft: ℕ, h: u + (0 + 0 + fa) = d + (0 + 1 + ft), low: u <= d, fact: fa <= ft): Empty {
+        by omega
+    }
+
+    theorem denied_right(
+        env: Open, book: Book,
+        all: All_true(env, book),
+        new: List<Balance>,
+    ): denied(book, new) → All_hold(env, new) → Empty {
+        match new {
+            [] => λ no => impossible_ft(no),
+            [f, .._] with (ih) => λ h hold => match Bool::or_true_split(_, _, h) {
+                Inl(this) =>
+                    not_both(_, _, _, _, minus_sum_is(env, just(1), f), knows_right(env, book, _, all, this), hold.left),
+                Inr(later) => ih(later, hold.right),
+            },
+        }
+    }
+
+    // ## Putting facts together
+
+    // `v <= d` and `d + j <= n` say that `v + j <= n`. If `d` is the newest of them, a question about `v`, `j` and `n` never
+    // comes to the page of `d`. So a new fact is put together with those on its page that have the number on the other side,
+    // and what comes out goes on an older page.
+    //
+    // `c * x + f <= 0` and `g <= m * x`, and `x` is gone.
+    fn both(c: ℕ, f: Balance, m: ℕ, g: Balance) → Balance { plus_sum(times_sum(m, f), times_sum(c, g)) }
+
+    fn cancelled(x: Share, rest: Balance, e: Entry) → List<Balance> {
+        match x.minus {
+            0 => match e.plus {
+                0 => [both(x.plus, rest, e.minus, e.rest)],
+                _ + 1 => [],
+            },
+            _ + 1 => match x.plus {
+                0 => match e.minus {
+                    0 => [both(e.plus, e.rest, x.minus, rest)],
+                    _ + 1 => [],
+                },
+                _ + 1 => [],
+            },
+        }
+    }
+
+    fn all_cancelled(x: Share, rest: Balance, es: List<Entry>) → List<Balance> {
+        match es {
+            [] => [],
+            [e, .._] with (others) => cancelled(x, rest, e) ++ others,
+        }
+    }
+
+    fn page_of(n: ℕ, book: Book) → List<Entry> {
+        match book {
+            [] => [],
+            [page, .._] with (rest) => if same(page.number, n) { page.entries } else { rest },
+        }
+    }
+
+    fn consequences(f: Balance, book: Book) → List<Balance> {
+        match f.parts {
+            [] => [],
+            [x, ..parts] =>
+                all_cancelled(x, Balance { parts: parts, plus: f.plus, minus: f.minus }, page_of(x.number, book)),
+        }
+    }
+
+    // The new facts, and what they say together with the others.
+    fn told_the_book(new: List<Balance>, book: Book) → Book {
+        match new {
+            [] => book,
+            [f, .._] with (rest) => filed_one(f, filed(consequences(f, rest), rest)),
+        }
+    }
+
+    theorem page_of_true(env: Open, n: ℕ, book: Book):
+        All_true(env, book) → All_entries(env, env(n), page_of(n, book))
+    {
+        match book {
+            [] => λ _ => (),
+            [page, .._] with (ih) => λ all => {
+                rw(page_of);
+                match here: same(page.number, n) {
+                    false => ih(all.right.right),
+                    true => {
+                        have entries := all.left;
+                        rw(same_sound(_, _, here)) in entries;
+                        entries
+                    },
+                }
+            },
+        }
+    }
+
+    theorem both_low(u, d, v, p, m, g, t: ℕ, h: u + (m + t) = d + (p + g), f: v + p <= m, low: g <= v + t): u <= d {
+        by omega
+    }
+
+    theorem both_right(
+        env: Open, c, m, x: ℕ, f, g: Balance,
+        above: c * x + f.added(env) <= f.taken(env),
+        below: g.added(env) <= m * x + g.taken(env),
+    ): Low(env, both(c, f, m, g)) {
+        let ⟨fa, ft⟩ := times_sum_is(env, m, f);
+        let ⟨ga, gt⟩ := times_sum_is(env, c, g);
+        have sum := plus_sum_is(env, times_sum(m, f), times_sum(c, g));
+        rw(fa, ft, ga, gt) in sum;
+        have one: c * m * x + m * f.added(env) <= m * f.taken(env) := {
+            rw((by ring: c * m * x = m * (c * x)), -(mul_add_distr(m, _, _)));
+            mul_le_mono(_, _, _, _, le_refl(m), above)
+        };
+        have two: c * g.added(env) <= c * m * x + c * g.taken(env) := {
+            rw((by ring: c * m * x = c * (m * x)), -(mul_add_distr(c, _, _)));
+            mul_le_mono(_, _, _, _, le_refl(c), below)
+        };
+        both_low(_, _, _, _, _, _, _, sum, one, two)
+    }
+
+    theorem cancelled_hold(
+        env: Open, x: Share, rest: Balance,
+        h: x.low(rest, env),
+        e: Entry,
+        low: e.low(env(x.number), env),
+    ): All_hold(env, cancelled(x, rest, e)) {
+        let ⟨number, plus, minus⟩ := x;
+        let ⟨a, b, f⟩ := e;
+        match minus {
+            0 => match a {
+                0 => ⟨both_right(env, _, _, env(number), _, _, no_minus(_, _, _, _, h), no_plus(_, _, _, _, low)), ()⟩,
+                _ + 1 => (),
+            },
+            _ + 1 => match plus {
+                0 => match b {
+                    0 =>
+                        ⟨both_right(env, _, _, env(number), _, _, no_minus(_, _, _, _, low), no_plus(_, _, _, _, h)), ()⟩,
+                    _ + 1 => (),
+                },
+                _ + 1 => (),
+            },
+        }
+    }
+
+    theorem all_cancelled_hold(env: Open, x: Share, rest: Balance, h: x.low(rest, env), es: List<Entry>):
+        All_entries(env, env(x.number), es) → All_hold(env, all_cancelled(x, rest, es))
+    {
+        match es {
+            [] => λ _ => (),
+            [e, .._] with (ih) =>
+                λ all => together_hold(env, _, _, cancelled_hold(env, x, rest, h, e, all.left), ih(all.right)),
+        }
+    }
+
+    theorem consequences_hold(
+        env: Open, f: Balance,
+        h: Low(env, f),
+        book: Book,
+        all: All_true(env, book),
+    ): All_hold(env, consequences(f, book)) {
+        let ⟨parts, plus, minus⟩ := f;
+        match parts {
+            [] => (),
+            [x, .._] =>
+                all_cancelled_hold(env, x, _, taken_out(_, _, _, _, _, _, h), _, page_of_true(env, _, book, all)),
+        }
+    }
+
+    theorem told_the_book_true(
+        env: Open, new: List<Balance>, book: Book,
+        h: All_hold(env, new),
+        all: All_true(env, book),
+    ): All_true(env, told_the_book(new, book)) {
+        match new {
+            [] => all,
+            [f, .._] with (ih) => {
+                have others := ih(h.right);
+                filed_one_true(env, f, h.left, _, filed_true(env, _, _, consequences_hold(env, f, h.left, _, others), others))
+            },
+        }
+    }
+}

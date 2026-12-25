@@ -8,13 +8,15 @@
 // It is the method of amortized costs, with the places in the text as what is saved. Heather finds who pays (find.hthr),
 // and checks it (walk.hthr). That the check is right is proved (right.hthr).
 //
-// A plan (`Plan`) has the rules for each loop, and a bound. Nobody has to believe it. If the walk through the
-// code has no trouble with it (`problems`), then each run takes at most the bound (`plan_right`).
+// The rules for each loop and the bound come out of a search, and nobody has to believe them. The code is walked through with
+// these rules (`walked`). If none fails, and what was spent is within the bound wherever the function is left, then each run
+// takes at most the bound (`keeps_to_right`).
 //
 // The bound is a sum of the arguments, and it may also speak of the answer. For `find_byte(xs, n, c)`, the
 // arguments are `#0`, `#1` and `#2`, and what comes back is `#3`. So `5 * #3 + 4` says that the search stops where the byte is.
 import self::right;
 import self::rules;
+import self::solver;
 import self::sums;
 import self::values;
 import self::walk;
@@ -37,20 +39,13 @@ import native::read;
 import native::native;
 
 namespace Native {
-    // The rules have the number of their loop.
-    struct Plan {
-        rules: List<ℕ × List<Rule>>,
-        bound: List<Term>,
-    }
-
+    // Each list of rules has the number of its loop.
     fn rules_for_loop(rules: List<ℕ × List<Rule>>, n: ℕ) → List<Rule> {
         match rules {
             [] => [],
             [x, .._] with (rest) => if same(x.fst, n) { x.snd } else { rest },
         }
     }
-
-    fn rules_of(plan: Plan, n: ℕ) → List<Rule> { rules_for_loop(plan.rules, n) }
 
     // ## The bound as a rule
 
@@ -179,25 +174,40 @@ namespace Native {
 
     // ## At the end
 
-    fn enough(params, us: List<Ty>, ks: Each_known(us), seen: Seen, bound: Option<List<ℕ × Source>>) → List<Trouble> {
-        match bound {
-            None => [called],
-            Some(xs) =>
-                check(0, None, seen, seen_at(params, us, Table::empty, just(0), opened(params)(0), ks, seen.spent), [Rule { low: [(1, spent)], high: xs }])(0),
-        }
-    }
-
-    // At each way out, what was spent is at most the bound.
-    fn at_the_end(params: List<Ty>, answers: Bool, bound: List<Term>, outs: Ways) → Ahead(outs) {
+    fn at_the_end(params: List<Ty>, outs: Ways) → Ahead(outs) {
         match outs {
             [] => (),
             [us, .._] with (rest) =>
-                (λ ks seen => enough(params, us, ks, seen, linear(params.len(), answers, bound)), rest),
+                (λ ks seen => [left(seen, seen_at(params, us, Table::empty, just(0), opened(params)(0), ks, seen.spent))], rest),
         }
     }
 
-    fn problems(p: Prices, f: Routine, c: Body(f), answers: Bool, plan: Plan) → List<Trouble> {
-        walk(p, rules_of(plan), all_loops, f.ways, Table::of_list(f.params), c)(0, push_known(f.params)(Table::empty, opened(f.params)(0)), Seen { facts: bounds(f.params)(0), next: f.params.len(), spent: just(0) }, at_the_end(f.params, answers, plan.bound, f.ways))
+    fn walk_from_start(
+        p: Prices,
+        f: Routine,
+        c: Body(f),
+        rules: ℕ → List<Rule>,
+        only: Option<ℕ>,
+        k: Ahead(f.ways),
+    ) → List<Trouble> {
+        walk(p, rules, only, f.ways, Table::of_list(f.params), c)(0, push_known(f.params)(Table::empty, opened(f.params)(0)), Seen { facts: filed(bounds(f.params)(0), []), later: [], next: f.params.len(), spent: just(0) }, k)
+    }
+
+    fn walked(p: Prices, f: Routine, c: Body(f), rules: List<ℕ × List<Rule>>) → List<Trouble> {
+        walk_from_start(p, f, c, rules_for_loop(rules), None, at_the_end(f.params, f.ways))
+    }
+
+    // Not more was spent than that.
+    fn enough(bound: List<ℕ × Source>, seen: Seen, at: Source → Option<Balance>) → Bool {
+        (Rule { low: [(1, spent)], high: bound }).checked(seen.facts, at)
+    }
+
+    // No rule failed, and it was enough wherever the function was left.
+    fn keeps_to(m: ℕ, answers: Bool, bound: List<Term>, ts: List<Trouble>) → Bool {
+        match linear(m, answers, bound) {
+            None => false,
+            Some(xs) => fine(enough(xs), ts),
+        }
     }
 
     // What `args` has to be for this way out.
@@ -227,73 +237,105 @@ namespace Native {
 
     theorem not_more(t, most, b: ℕ, h: 1 * t + 0 <= most, is: most = b): t <= b { by omega }
 
-    theorem end_works(args: ℕ → ℕ, params: List<Ty>, answers: Bool, v: Vals(params), bound: List<Term>, outs: Ways):
-        Works(with_arguments(params, v), params.len(), outs)(at_the_end(params, answers, bound, outs), λ x t => Ends_as(args, params, answers, v, outs)(x) → t <= terms_worth(args, bound))
+    theorem end_works(
+        args: ℕ → ℕ, params: List<Ty>, answers: Bool, v: Vals(params), bound: List<Term>, xs: List<ℕ × Source>,
+        is: linear(params.len(), answers, bound) = Some(xs),
+        outs: Ways,
+    ):
+        Works(enough(xs), with_arguments(params, v), params.len(), outs)(at_the_end(params, outs), λ x t => Ends_as(args, params, answers, v, outs)(x) → t <= terms_worth(args, bound))
     {
         match outs {
             [] => (),
             [us, .._] with (ih) => ⟨
-                λ ks w seen b t agree _ arrived none reads => {
+                λ ks w seen b t agree _ arrived fits reads => {
                     let here := arrived(b, agree_self(_, b));
-                    have none: enough(params, us, ks, seen, linear(params.len(), answers, bound)) = [] := none;
-                    match is: linear(params.len(), answers, bound) {
-                        None => match cons_ne_nil(_, _, none) {},
-                        Some(xs) => {
-                            let says :=
-                                seen_right(params, us, knows_nothing(b), worth_just(b, 0), arguments_mean(params, v, b, agree).left, here.values, here.spent);
-                            let ⟨kept, _⟩ := check_right(says, 0, None, seen, here.facts, [Rule { low: [(1, spent)], high: xs }], 0, none);
-                            let same: Read_as(args, params.len(), answers, values_at(params, us, no_values, 0, v, w, t)) :=
-                                Read_as { arguments: reads.arguments, answer: reads.answer, one: Refl() };
-                            not_more(t, _, _, kept, linear_is(same, bound, xs, is))
-                        },
-                    }
+                    let says :=
+                        seen_right(params, us, knows_nothing(b), worth_just(b, 0), arguments_mean(params, v, b, agree).left, here.values, here.spent);
+                    have kept :=
+                        rule_follows(says, Rule { low: [(1, spent)], high: xs }, seen.facts, here.facts, Bool::and_true_split(_, _, fits).left);
+                    let same: Read_as(args, params.len(), answers, values_at(params, us, no_values, 0, v, w, t)) :=
+                        Read_as { arguments: reads.arguments, answer: reads.answer, one: Refl() };
+                    not_more(t, _, _, kept, linear_is(same, bound, xs, is))
                 },
                 ih,
             ⟩,
         }
     }
 
-    theorem plan_right(
-        p: Prices, f: Routine, c: Body(f), answers: Bool, plan: Plan,
-        none: problems(p, f, c, answers, plan) = [],
+    theorem keeps_to_right(
+        p: Prices, f: Routine, c: Body(f), rules: List<ℕ × List<Rule>>, answers: Bool, bound: List<Term>,
+        fits: keeps_to(f.params.len(), answers, bound, walked(p, f, c, rules)),
         args: ℕ → ℕ, v: Vals(f.params), D: Does, clock: Clock(D), r: Left(f.ways),
         h: Goes(D, f.ways, _, c)(start(f.params, v), r),
         reads: Ends_as(args, f.params, answers, v, f.ways)(r),
-    ): time(p, D, clock, f.ways, _, c)(start(f.params, v), r, h) <= sum_worth(args, plan.bound) {
-        rw(sum_is(args, plan.bound));
-        walk_right(p, rules_of(plan), D, clock, f.ways, _, c)(
-            0,
-            push_known(f.params)(Table::empty, opened(f.params)(0)),
-            Seen { facts: bounds(f.params)(0), next: f.params.len(), spent: just(0) },
-            _,
-            _,
-            with_arguments(f.params, v),
-            start(f.params, v),
-            0,
-            λ b agree => {
-                let ⟨values, types⟩ := arguments_mean(f.params, v, b, agree);
-                Stands { values: knows_push_all(b, f.params)(_, _, no_values, _, v, knows_nothing(b), values), facts: types, spent: worth_just(b, 0) }
-            },
-            end_works(args, f.params, answers, v, plan.bound, f.ways),
-            none,
-            r,
-            h,
-            reads,
-        )
-    }
-
-    // ## For a function
-
-    fn if_none<A>(xs: List<A>, n: ℕ) → Option<ℕ> {
-        match xs {
-            [] => Some(n),
-            [_, .._] => None,
+    ): time(p, D, clock, f.ways, _, c)(start(f.params, v), r, h) <= sum_worth(args, bound) {
+        rw(sum_is(args, bound));
+        rw(keeps_to) in fits;
+        match is: linear(f.params.len(), answers, bound) {
+            None => impossible_ft(fits),
+            Some(xs) => walk_right(enough(xs), p, rules_for_loop(rules), D, clock, f.ways, _, c)(
+                0,
+                push_known(f.params)(Table::empty, opened(f.params)(0)),
+                Seen { facts: filed(bounds(f.params)(0), []), later: [], next: f.params.len(), spent: just(0) },
+                _,
+                _,
+                with_arguments(f.params, v),
+                start(f.params, v),
+                0,
+                λ b agree => {
+                    let ⟨values, types⟩ := arguments_mean(f.params, v, b, agree);
+                    Stands { values: knows_push_all(b, f.params)(_, _, no_values, _, v, knows_nothing(b), values), facts: filed_true(b, _, [], types, ()), later: (), spent: worth_just(b, 0) }
+                },
+                end_works(args, f.params, answers, v, bound, xs, is, f.ways),
+                fits,
+                r,
+                h,
+                reads,
+            ),
         }
     }
 
-    fn planned(p: Prices, f: Routine, c: Body(f), plan: Plan, v: Vals(f.params)) → Option<ℕ> {
-        if_none(problems(p, f, c, false, plan), sum_worth(numbers(f.params)(v), plan.bound))
+    // ## Finding the bound and checking it, in one walk
+
+    fn if_kept(m: ℕ, answers: Bool, bound: Option<List<Term>>, ts: List<Trouble>) → Option<List<Term>> {
+        match bound {
+            None => None,
+            Some(b) => if keeps_to(m, answers, b, ts) { Some(b) } else { None },
+        }
     }
+
+    fn found_and_kept(
+        p: Prices,
+        f: Routine,
+        c: Body(f),
+        rules: List<ℕ × List<Rule>>,
+        answers: Bool,
+        find: List<Trouble> → Option<List<Term>>,
+    ) → Option<List<Term>> {
+        let ts := walked(p, f, c, rules);
+        if_kept(f.params.len(), answers, find(ts), ts)
+    }
+
+    theorem if_kept_is(
+        m: ℕ, answers: Bool, found: Option<List<Term>>, ts: List<Trouble>, bound: List<Term>,
+        is: if_kept(m, answers, found, ts) = Some(bound),
+    ): keeps_to(m, answers, bound, ts) {
+        match found {
+            None => Option::none_ne_some(bound, is, _),
+            Some(b) => {
+                rw(if_kept) in is;
+                match fits: keeps_to(m, answers, b, ts) {
+                    false => Option::none_ne_some(bound, is, _),
+                    true => {
+                        rw(-(Option::some_inj(_, _, is)));
+                        fits
+                    },
+                }
+            },
+        }
+    }
+
+    // ## For a function
 
     theorem ends_plainly(params: List<Ty>, v: Vals(params), outs: Ways):
         ∀ x: Left(outs), Ends_as(numbers(params)(v), params, false, v, outs)(x)
@@ -307,52 +349,12 @@ namespace Native {
         }
     }
 
-    theorem planned_right(
-        p: Prices, f: Routine, c: Body(f), plan: Plan, v: Vals(f.params), most: ℕ,
-        is: planned(p, f, c, plan, v) = Some(most),
-    ): Takes(p, f, c, v, most) {
-        λ D clock r h => {
-            have is: if_none(problems(p, f, c, false, plan), sum_worth(numbers(f.params)(v), plan.bound)) = Some(most) :=
-                is;
-            match none: problems(p, f, c, false, plan) {
-                [] => {
-                    rw(-(Option::some_inj(_, _, is)));
-                    plan_right(p, f, c, false, plan, none, _, v, D, clock, r, h, ends_plainly(f.params, v, f.ways)(r))
-                },
-                [_, .._] => Option::none_ne_some(most, is, _),
-            }
-        }
-    }
-
-    theorem NativeCode::code_time_by_plan(
-        { A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { c: Body(n.routine) }, { most: Bound(n.how) },
-        plan: Plan,
-        is: for_all(n.how)(planned(p, n.routine, c, plan)) = some_for(n.how)(most),
-    ): n.code_time_le(p, c, most) {
-        each_from(n.how)(most, _, _, λ v b is => planned_right(p, n.routine, c, plan, v, b, is), each_is(n.how)(_, most, is))
-    }
-
-    theorem NativeCode::time_by_plan(
-        { A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) }, plan: Plan,
-        is: for_all(n.how)(planned(p, n.routine, n.code, plan)) = some_for(n.how)(most),
-    ): n.time_le(p, most) {
-        n.code_time_by_plan(plan, is)
-    }
-
-    fn paid_by(p: Prices, f: Routine, c: Body(f), plan: Option<Plan>, v: Vals(f.params)) → Option<ℕ> {
-        match plan {
-            None => None,
-            Some(plan) => planned(p, f, c, plan, v),
-        }
-    }
-
-    theorem paid_right(
-        p: Prices, f: Routine, c: Body(f), plan: Option<Plan>, v: Vals(f.params), most: ℕ,
-        is: paid_by(p, f, c, plan, v) = Some(most),
-    ): Takes(p, f, c, v, most) {
-        λ D clock r h => match plan {
-            None => Option::none_ne_some(most, is, _),
-            Some(plan) => planned_right(p, f, c, plan, v, most, is)(D, clock, r, h),
-        }
+    // Without the answer in it, the bound is one for every run.
+    theorem keeps_to_takes(
+        p: Prices, f: Routine, c: Body(f), rules: List<ℕ × List<Rule>>, bound: List<Term>, v: Vals(f.params),
+        fits: keeps_to(f.params.len(), false, bound, walked(p, f, c, rules)),
+    ): Takes(p, f, c, v, sum_worth(numbers(f.params)(v), bound)) {
+        λ D clock r h =>
+            keeps_to_right(p, f, c, rules, false, bound, fits, _, v, D, clock, r, h, ends_plainly(f.params, v, f.ways)(r))
     }
 }
