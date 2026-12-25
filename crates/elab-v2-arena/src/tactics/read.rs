@@ -1486,9 +1486,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let always = self.t.call("Op::flag", &[yes])?;
         let mut why = None;
         for step in &line.steps {
-            if let Step::Set { op, value, why: (reason, None), .. } = step && *op == always {
-                if self.held(Key::Fun(*value))? == b { why = Some(reason.clone()); }
-            }
+            if let Step::Set { op, value, why: (reason, None), .. } = step && *op == always && self.held(Key::Fun(*value))? == b { why = Some(reason.clone()); }
         }
         let Some(why) = why else { return Ok(None) };
         let (p, ts, env, no) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?, self.t.var(0)?);
