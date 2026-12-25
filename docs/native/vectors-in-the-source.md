@@ -572,6 +572,71 @@ A `while` such as in `memchr` is the harder half. Its test, its step and its sta
 *A loop with several of these in it* is `Loop::each_widened(some, xs, fits, body)` or `Loop::count_widened(some, fits, body)`. The body is made of the parts [above](#one-program): `add` for a total, `write` or `change` for a buffer, and `both` for two of them. All bodies in the table are one such part, so these two would be enough for the first five rows.
 A block on the right is `Lanes::of(n, λ j => …)`, except for the first and the third, which read the list. `of_both`, `of_each`, `of_all`, `of_load`, `of_load_at` and `of_lanes` take it apart.
 
+**Second answer of the reader (2026-12-24): a form can ask for an instance now. And if the parts of a loop are instances too, two equations are enough for four of the six rows above, and for several such things in one loop, with nothing to write down.** These are the rows for totals over a list, totals over a count, `out[i] := value(i)`, and `out[i] := value(i, out[i])`.
+
+*In the reader.* It is built, and [totals.hthr](../../lib/native/totals.hthr) uses it: `foldr(xs, op, s)` becomes a loop if `op` has the laws. If nothing else can read an expression, the refusal says which instance would have helped ([the design](compiler-design.md#7-reading-a-function), at "A form can ask for laws").
+
+*The parts as instances.* Today whoever uses `Loop::count_widened` writes `Widened::both(Widened::write(…), Widened::add(…))`. The reader would have to find that. But a search that puts rules together is there already, the one for instances. Take a copy with a checksum:
+
+```heather
+for i in m {
+    out[i] := xs[i];
+    check := check ⊕ xs[i];
+}
+```
+
+| Asked for | Found by | Which asks for |
+| --- | --- | --- |
+| `Round(16, m, λ i s h => (s.fst with xs[i] at i, s.snd ⊕ xs[i]), (out, 0))` | `round_both` | the two below |
+| `Round(16, m, λ i out h => out with xs[i] at i, out)` | `round_change` | `There(16, m, λ i out h => xs[i])`, which is about a value that may look at `out[i]`. This one doesn't, so `Block` is enough |
+| `Round(16, m, λ i check h => check ⊕ xs[i], 0)` | `round_add` with `op := ⊕` | `CommMonoid<u8>(⊕)`, and the same `Block` |
+| `Block(16, m, λ i h => xs[i])` | `block_load` | nothing |
+
+`Round` holds a `Widened`, and `Block` holds a block with its `Gives`. That is all they are, and each instance is one of your theorems. It takes 100 lines, which are in [parts.hthr](../../lib/std/data/lanes/parts.hthr) now, with [tests](../../crates/k1-cli/tests/rounds.hthr).
+It finds a plain sum, `total + x.resize(64)`, `total + x.popcount()`, `total + k * x`, `found | (x & mask)`, `total + xs[i] * ys[i]`, two totals in one loop, the copy above, `out[i] := 0`, and `out[i] := out[i] + k * xs[i]`. And it says of the others which part it missed:
+
+```text
+error: there is no instance of `Lanes::Round<u64>(4, len(xs), |n, x, h| mixed(x, xs[n]), 0)`
+```
+
+For this the search had to learn one thing. In `Block(n, m, λ i h => ?f(?x(i, h)))` for `λ i h => xs[i].resize(64)`, nothing said what `?f` is. Now `?f` takes what it can't see, which is all that depends on `i`. So it is `λ a. a.resize(64)`.
+
+*Loops that look at what they write over.* In `out[i] := out[i] ⊕ key` the new value is a function of `out`, which changes in each round. Four places can only be done at once if it looks at `out[i]` and at no other place. That is a class too:
+
+```heather
+class There<A, B>(n, m: Nat, value: (i: Nat) → Buffer(A, m) → i < m → B) {
+    now: (i: Nat) → i < m → A → B,
+    same: ∀ i: Nat, ∀ out: Buffer(A, m), ∀ h: i < m, now(i, h, out[i]) = value(i, out, h),
+    …
+}
+```
+
+Its instances are `out[i]` itself, a `Block`, and an operation on one or two such values. So `out[i] ⊕ key` is found from the outside in, and your `Widened::change` gets its `value` from `now`. Nobody writes it down. A loop that looks elsewhere is refused:
+
+```text
+error: there is no instance of `Lanes::Round<Buffer<u64>(m)>(4, m, |n, x, h| Buffer::set(m, x, n, x[m - 1 - n], h), out)`
+```
+
+*What it doesn't find:* neighbours added up first, `Loop::each_in_groups`. I haven't tried it. It has the same loop on its left as a plain total, so something else has to choose between the two.
+
+**All of this is built (2026-12-24).** `Round`, `Block` and `There` are in the library, and so is the class that says how many lanes: `Lanes::Count<S> { count: Nat, some: 0 < count }`, with 32 for `u8`, 8 for `u32` and 4 for `u64`. That is two registers. The smallest counts if a loop changes several things. A faster processor would be another instance.
+
+A loop over a list needs no equation of its own, since it is read as one over its places before that. There is one for loops that count with a number and one for `for i in n` with a word `n`. Both are in [vectors.hthr](../../lib/native/vectors.hthr), and a file has them with `import native::vectors;`.
+
+| Loop, with that import | Today |
+| --- | --- |
+| `for x in xs { total := total + x; }` | two registers with 4 totals each, then the rest |
+| `for i in m.toNat() { out[i] := out[i] ⊕ key; }` | the same with loads and stores |
+| the copy with its checksum, above | 32 bytes in a round |
+| `total := total + k * x` for 32 bits, `total := total + x.resize(64)` | one by one. The parts are found, but the compiler has no such operation on lanes. The report says so |
+| all of these with `for i in n`, where `n` is a `u64` | the same |
+| `total := c[i] + (total + a[i] * b[i])` for 16 bits | the same: it adds `a[i] * b[i] + c[i]` |
+| `h := (h ⊕ x) * 16777619` | one by one, and it can't be otherwise |
+
+[The design](compiler-design.md#7-reading-a-function) follows the second one through the reader. What is missing in the fourth row is [an issue](../../issues/native-plain-loops-in-lanes.md).
+
+A search is an equation of its own, `Loop::search_in_lanes`, and a `while` that also writes has to wait: its test and its body are one expression.
+
 **Optimizer.** The equation is used when the loop is read, before you see it. A loop that becomes a plain sum only by your work is missed, for instance when a check goes away or a routine is placed inside. The same theorem could be yours, about `Code`, with one round there for 32 here.
 I would begin with the reader, and see in the output which loops are missed.
 *Does your theorem about loops allow 32 rounds for one, or does each round need its partner?*

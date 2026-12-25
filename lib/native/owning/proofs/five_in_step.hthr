@@ -134,9 +134,10 @@ namespace Native {
             struct Lost(mid: Now, v: Nat, y: Value) {
                 start: Nat,
                 size: Nat,
-                slots: List<Option<u64>>,
-                placed: mid.places(v) == Where::block(start, size),
-                was_: y == Value::mk(block_ty(Width::w64), slots),
+                wide: Width,
+                slots: List<Option<BitVec(bits(wide))>>,
+                placed: mid.places(v) == Where::block(start, size, wide),
+                was_: y == Value::mk(block_ty(wide), slots),
                 ours: Places::has(mid.ours, v) == false,
                 lent: Places::has(mid.lent, v) == false
             }
@@ -149,19 +150,19 @@ namespace Native {
             // `mid` is what the step knows after `v0` was handed on. `n` is the new value, whose block lies at `at_`. The new code has
             // where it begins and its size as the numbers `start` and `size`.
             fn block_new<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), mid: Now, v0: Nat, others: (v: Nat) → (v == v0 → Empty) → Same_for(now, mid, v), things_: mid.things == now.things, lent_: mid.lent == now.lent, less: (v: Nat) → Places::has(mid.ours, v) == true → Places::has(now.ours, v) == true, lost: (y: Value) → Table::get(vals, v0) == Some(y) → Lost(mid, v0, y),
-                at_, k: u64, slots: List<Option<u64>>, m2: X, to: Changed(C, H, was, given, v0, s.who, s.bs, m2), lies: Lies(to.now, at_, k, slots), named: Has_name(to.names, vals.size, at_, slots), from: Names_from(s.who, to.names, v0, Has_it(vals.size, at_, slots)),
+                at_, k: u64, wide: Width, slots: List<Option<BitVec(bits(wide))>>, m2: X, to: Changed(C, H, was, given, v0, s.who, s.bs, m2), lies: Lies(wide, to.now, at_, k, slots), named: Has_name(wide, to.names, vals.size, at_, slots), from: Names_from(s.who, to.names, v0, Has_it(wide, vals.size, at_, slots)),
                 u: Table<Value>, g: Grows(t, u), size2: Nat, size_: u.size == size2, heap2: List<Nat>, heap_: vals_at(u, heap2) == Some(H.moving(m2)), heap_long: len(heap2) == len(C.moving), start, size: Nat, begins: Table::get(u, start) == Some(word_value(at_)), places: Table::get(u, size) == Some(word_value(k))) →
-                In_step(C, H, was, given, now_with(mid, size2, heap2, Cons(vals.size, mid.ours), put_at(mid.places, vals.size, Where::block(start, size))), Table::push(vals, Value::mk(block_ty(Width::w64), slots)), u, m2)
+                In_step(C, H, was, given, now_with(mid, size2, heap2, Cons(vals.size, mid.ours), put_at(mid.places, vals.size, Where::block(start, size, wide))), Table::push(vals, Value::mk(block_ty(wide), slots)), u, m2)
             {
-                let x = Value::mk(block_ty(Width::w64), slots);
-                let next = now_with(mid, size2, heap2, Cons(vals.size, mid.ours), put_at(mid.places, vals.size, Where::block(start, size)));
-                let here = place_new(mid.places, vals.size, Where::block(start, size));
+                let x = Value::mk(block_ty(wide), slots);
+                let next = now_with(mid, size2, heap2, Cons(vals.size, mid.ours), put_at(mid.places, vals.size, Where::block(start, size, wide)));
+                let here = place_new(mid.places, vals.size, Where::block(start, size, wide));
                 let ours = has_cons_here(vals.size, mid.ours);
                 go_on(s, next, Table::push(vals, x), u, m2, v0, to, g, grows_one(vals, x), size_, heap_, heap_long,
                     |v, is_there, other| {
                         let o = others(v, other);
                         let new_ = older_one(vals, v, is_there);
-                        Same_for::mk((place_else(mid.places, vals.size, Where::block(start, size), v, new_)).trans(o.place), o.spent, (has_cons_else(vals.size, mid.ours, v, new_)).trans(o.ours), o.lent)
+                        Same_for::mk((place_else(mid.places, vals.size, Where::block(start, size, wide), v, new_)).trans(o.place), o.spent, (has_cons_else(vals.size, mid.ours, v, new_)).trans(o.ours), o.lent)
                     },
                     |v, y, is| match newest_or_old(vals, x, v, y, is) {
                         Inl(new_) => Inr(new_stands(here, ⟨slots, (Refl(), |_| Block_here::mk(at_, k, begins, places, lies, Inl((ours, named))))⟩, new_)),
@@ -169,14 +170,14 @@ namespace Native {
                             Inl(is0) => {
                                 let l = lost(y, carry(|v: Nat| Table::get(vals, v) == Some(y), _, _, is0, before.snd));
                                 let new_: v0 == vals.size → Empty = older_one(vals, v0, some_there(carry(|v: Nat| Table::get(vals, v) == Some(y), _, _, is0, before.snd)));
-                                Inr(carry(|v: Nat| Stands(next, u, was, given, to.names, to.now, v, y), _, _, is0.symm, lost_stands(next, u, was, given, to.names, to.now, v0, y, Lost::mk(l.start, l.size, l.slots, (place_else(mid.places, vals.size, Where::block(start, size), v0, new_)).trans(l.placed), l.was_, (has_cons_else(vals.size, mid.ours, v0, new_)).trans(l.ours), l.lent))))
+                                Inr(carry(|v: Nat| Stands(next, u, was, given, to.names, to.now, v, y), _, _, is0.symm, lost_stands(next, u, was, given, to.names, to.now, v0, y, Lost::mk(l.start, l.size, l.wide, l.slots, (place_else(mid.places, vals.size, Where::block(start, size, wide), v0, new_)).trans(l.placed), l.was_, (has_cons_else(vals.size, mid.ours, v0, new_)).trans(l.ours), l.lent))))
                             },
                             Inr(other) => Inl((before.snd, other))
                         }
                     },
                     |c, v, has_| match from(c, v, has_) {
                         Inl(before) => Inl(before),
-                        Inr(new_) => Inr(carry(|v: Nat| Owned(next, Table::push(vals, x), u, c, v), _, _, new_.fst.symm, Owned::mk(start, size, slots, at_, here, ours, Table::get_newest(vals, x), new_.snd.fst, begins, new_.snd.snd)))
+                        Inr(new_) => Inr(carry(|v: Nat| Owned(next, Table::push(vals, x), u, c, v), _, _, new_.fst.symm, Owned::mk(start, size, wide, slots, at_, here, ours, Table::get_newest(vals, x), new_.snd.fst, begins, new_.snd.snd)))
                     },
                     things_same(now, next, vals, x, things_, |_| Refl(), s.things), |v, has_| {
                         let l = s.lent(v, (mapped(|xs: List<Nat>| Places::has(xs, v), lent_)).symm.trans(has_));
@@ -201,7 +202,7 @@ namespace Native {
                     |v, y, is| match is_or_not(v, v0) {
                         Inl(is0) => {
                             let l = lost(y, carry(|v: Nat| Table::get(vals, v) == Some(y), _, _, is0, is));
-                            Inr(carry(|v: Nat| Stands(next, u, was, given, to.names, to.now, v, y), _, _, is0.symm, lost_stands(next, u, was, given, to.names, to.now, v0, y, Lost::mk(l.start, l.size, l.slots, l.placed, l.was_, l.ours, l.lent))))
+                            Inr(carry(|v: Nat| Stands(next, u, was, given, to.names, to.now, v, y), _, _, is0.symm, lost_stands(next, u, was, given, to.names, to.now, v0, y, Lost::mk(l.start, l.size, l.wide, l.slots, l.placed, l.was_, l.ours, l.lent))))
                         },
                         Inr(other) => Inl((is, other))
                     },
@@ -223,39 +224,59 @@ namespace Native {
 
             // # What the step knows of one of ours
             // `v` is one of ours, and has the block `slots` in the old code. This is all that one_block.hthr asks for.
-            struct Ours<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents(), given: List<Nat>, now: Now, vals, t: Table<Value>, who: Names(), bs: Contents(), v, start, size: Nat, slots: List<Option<u64>>) {
+            struct Ours<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents(), given: List<Nat>, now: Now, vals, t: Table<Value>, who: Names(), bs: Contents(), v, start, size: Nat, wide: Width, slots: List<Option<BitVec(bits(wide))>>) {
                 at_: u64,
                 n: u64,
                 begins: Table::get(t, start) == Some(word_value(at_)),
                 places: Table::get(t, size) == Some(word_value(n)),
-                lies: Lies(bs, at_, n, slots),
-                named: Has_name(who, v, at_, slots),
-                once: Only_there(who, v, at_, slots)
+                lies: Lies(wide, bs, at_, n, slots),
+                named: Has_name(wide, who, v, at_, slots),
+                once: Only_there(wide, who, v, at_, slots)
             }
 
-            theorem block_inj(start, size, start2, size2: Nat, is: Where::block(start, size) == Where::block(start2, size2)): Pair<start == start2, size == size2> {
+            theorem block_inj(start, size, start2, size2: Nat, wide, wide2: Width, is: Where::block(start, size, wide) == Where::block(start2, size2, wide2)): Pair<start == start2, size == size2> {
                 (mapped(|w: Where| match w {
                     here(m) => m,
-                    block(a, _) => a
+                    block(a, _, _) => a
                 }, is), mapped(|w: Where| match w {
                     here(m) => m,
-                    block(_, b) => b
+                    block(_, b, _) => b
                 }, is))
             }
 
-            theorem slots_inj(a, b: List<Option<u64>>, is: Value::mk(block_ty(Width::w64), a) == Value::mk(block_ty(Width::w64), b)): a == b { Value::inj(block_ty(Width::w64), a, b, is) }
+            theorem slots_inj(wide: Width, a, b: List<Option<BitVec(bits(wide))>>, is: Value::mk(block_ty(wide), a) == Value::mk(block_ty(wide), b)): a == b { Value::inj(block_ty(wide), a, b, is) }
 
-            theorem ours_is<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v: Nat, slots: List<Option<u64>>, is: Table::get(vals, v) == Some(Value::mk(block_ty(Width::w64), slots)), mine: Places::has(now.ours, v) == true, start, size: Nat, placed: now.places(v) == Where::block(start, size)): Ours(C, H, was, given, now, vals, t, s.who, s.bs, v, start, size, slots) {
-                have h: Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(Width::w64), slots), Where::block(start, size)) = carry(|w: Where| Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(Width::w64), slots), w), _, _, placed, s.values(v, _, is));
+            // One block has one width.
+            theorem one_width({ a, b: Width }, { xs: List<Option<BitVec(bits(a))>> }, { ys: List<Option<BitVec(bits(b))>> }, is: Value::mk(block_ty(a), xs) == Value::mk(block_ty(b), ys)): a == b { (width_is(a)).symm.trans(mapped(|v: Value| width_of(v.ty), is)).trans(width_is(b)) }
+
+            // How many places a value has, if it is a block of words.
+            fn places_in(v: Value) → Nat {
+                match v {
+                    mk(t, x) => match t generalizing (x) {
+                        owning(k) => match k generalizing (x) {
+                            block(i) => match i generalizing (x) {
+                                word(_) => len(x),
+                                _ => 0
+                            },
+                            _ => 0
+                        },
+                        _ => 0
+                    }
+                }
+            }
+
+            theorem ours_is<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v: Nat, wide: Width, slots: List<Option<BitVec(bits(wide))>>, is: Table::get(vals, v) == Some(Value::mk(block_ty(wide), slots)), mine: Places::has(now.ours, v) == true, start, size: Nat, there: Width, placed: now.places(v) == Where::block(start, size, there)): Ours(C, H, was, given, now, vals, t, s.who, s.bs, v, start, size, wide, slots) {
+                have h0: Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, there)) = carry(|w: Where| Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), w), _, _, placed, s.values(v, _, is));
+                have h: Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, wide)) = carry(|there: Width| Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, there)), _, _, (one_width(h0.proof.fst)).symm, h0);
                 let b = h.proof.snd(mapped(|b: Bool| Bool::or(b, Places::has(now.lent, v)), mine));
-                let eq = slots_inj(_, _, h.proof.fst);
+                let eq = slots_inj(wide, _, _, h.proof.fst);
                 match b.whose {
-                    Inl(ours) => Ours::mk(b.at_, b.n, b.begins, b.places, carry(|slots: List<Option<u64>>| Lies(s.bs, b.at_, b.n, slots), _, _, eq.symm, b.lies), carry(|slots: List<Option<u64>>| Has_name(s.who, v, b.at_, slots), _, _, eq.symm, ours.snd), |c, has_| {
+                    Inl(ours) => Ours::mk(b.at_, b.n, b.begins, b.places, carry(|slots: List<Option<BitVec(bits(wide))>>| Lies(wide, s.bs, b.at_, b.n, slots), _, _, eq.symm, b.lies), carry(|slots: List<Option<BitVec(bits(wide))>>| Has_name(wide, s.who, v, b.at_, slots), _, _, eq.symm, ours.snd), |c, has_| {
                         let o = s.owned(c, v, has_);
-                        let where_ = block_inj(_, _, _, _, placed.symm.trans(o.placed));
-                        let same_ = slots_inj(_, _, Option::some_inj(_, _, is.symm.trans(o.value)));
+                        let where_ = block_inj(_, _, _, _, _, _, placed.symm.trans(o.placed));
+                        have many: len(slots) == len(o.slots) = mapped(places_in, Option::some_inj(_, _, is.symm.trans(o.value)));
                         have at2: word_value(b.at_) == word_value(o.at_) = Option::some_inj(_, _, b.begins.symm.trans((mapped(Table::get(t), where_.fst)).trans(o.begins)));
-                        (carry(|slots: List<Option<u64>>| 0 < len(slots), _, _, same_.symm, o.some), o.is_.trans(mapped(|x: u64| BitVec::toNat(x), (Value::inj(w64_, _, _, at2)).symm)))
+                        (carry(|n: Nat| 0 < n, _, _, many.symm, o.some), o.is_.trans(mapped(|x: u64| BitVec::toNat(x), (Value::inj(w64_, _, _, at2)).symm)))
                     }),
                     Inr(no) => impossible_tf(mine.symm.trans(no.fst))
                 }

@@ -1,6 +1,40 @@
 # What would help most
 
-The first part is about seven larger programs, and new. [The second](#the-first-23-programs) is about the first 23, and mostly done.
+The first part is about searching text, and new. [The second](#seven-programs-like-real-ones) is about seven larger programs, and [the third](#the-first-23-programs) about the first 23. Both are mostly done.
+
+## Searching, beside ripgrep
+
+Written on 2026-12-25, for [the grep in Heather](../issues/grep-in-heather.md), which is to take at most twice as long as `rg`. [The race for searching](search/README.md) puts our proved searches into a small frame in C that reads and prints.
+
+**For a word we are there.** `find_word` takes 0.6 to 1.1 times as long as `rg`, whether the word is frequent, rare or not there. **For patterns, it depends on what the search does before it walks the table.** Milliseconds for 78 MB of Heather's own files, [all numbers here](search/results.md):
+
+| Looked for | rg | grep | ours, the table alone | ours, the best that was tried |
+| --- | --: | --: | --: | --: |
+| `theorem` | 26 | 62 | | 27 |
+| `ferret`, which isn't there | 21 | 75 | | 20 |
+| `\btheorem\b` | 28 | 63 | 172 | 43, a word first |
+| `[0-9]+\.[0-9]+` | 53 | 70 | 172 | 87, a loop for the start |
+| `[A-Z][0-9][A-Z]` | 154 | 103 | 163 | 95, a loop for the start |
+
+In this order:
+
+| | Change | For | What it brings |
+| --- | --- | --- | --- |
+| 1 | **A word that every match has, and the table only for its line.** [Section 4 of the design](../docs/library/text-search-design.md#4-faster-than-the-table), steps 1 and 3. All parts are there, and the theorem that joins them isn't | the library's search | `\btheorem\b` 172 to 43 ms. Most patterns that people type have such a word |
+| 2 | [**Around the word, and not the whole line**](../issues/search-looks-around-the-word-and-not-at-the-line.md) | the same | `[0-9]+\.[0-9]+` from 4.9 to 1.2 cycles a byte, so about 45 ms in place of 122 |
+| 3 | [**A loop for the start of the table**](../issues/search-table-with-a-loop-for-its-start.md), if few bytes lead away from it | the same, one `if` | `[A-Z][0-9][A-Z]` 163 to 95 ms, and `rg` needs 154. In `\btheorem\b` it would cost a half more |
+| 4 | [**Lines that are longer than the page**](../issues/a-line-that-is-longer-than-the-page.md) | the program around it | No time, but without it `hgrep` ends with an error on Heather's own files: 86 lines have more than 4 KB |
+| 5 | [**Files 64 KB at a time**](../issues/files-are-read-a-page-at-a-time.md) | the library's files | 22 to 18 ms for a search, and 37 to 29 for `cat` |
+
+**Where the rest goes.** Of the 20 ms for `ferret`, 14 are for reading the file, 5 for the search and 1 for starting. `rg` maps the file into its memory and waits for the same bytes in its search, so there is nothing to win.
+
+**What isn't worth it now:**
+
+- *AVX2 for `find_word`.* What `rg` uses has it, and in our frame that saves 0 to 5 ms of 20 to 27.
+- *Vector registers for the start of a line.* 1.7 of 27 ms, and that is with a line in 30 that is printed.
+- *Mapping the file.* No difference that shows.
+
+After these five, more threads are the next thing that helps, one file for each.
 
 ## Seven programs like real ones
 

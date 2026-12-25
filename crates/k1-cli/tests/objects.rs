@@ -362,6 +362,30 @@ fn the_report_has_three_forms() {
     assert!(!at.ok(&build).contains("by the rule"));
 }
 
+/// With `native::vectors`, a loop that a round of lanes can't do stays as it is, and the report says why.
+#[test]
+fn the_report_says_why_a_loop_stays_plain() {
+    let at = Place::new("one-by-one");
+    at.write("sums.hthr", "import std::word;
+import std::data::lanes;
+import native::vectors;
+fn total(xs: List<u32>) → u32 { let mut sum = 0; for x in xs { sum := sum + x; } sum }
+fn thirds(xs: List<u32>) → u32 { let mut sum = 0; for x in xs { sum := sum + x / 3; } sum }
+fn hash(xs: List<u32>) → u32 { let mut h = 0; for x in xs { h := (h ⊕ x) * 16777619; } h }
+");
+    let build = ["build", "sums.hthr", "--export", "total", "--export", "thirds", "--export", "hash", "--obj", "sums.o"];
+    let why = |name: &str| at.answer(&[&build[..], &[&format!("--report={name}")]].concat()).split_once("  stays one by one\n").map(|said| said.1.to_owned());
+    assert_eq!(why("total"), None);
+    // Lanes that somebody wrote would be divided one by one. That is no gain for a loop that is plain in the source.
+    let thirds = why("thirds").unwrap();
+    assert!(thirds.starts_with("    `Native::count_in_lanes` could read `Loop::run(") && thirds.contains("`read` can't make code for `BitVec::udiv<32>`: no instruction does this with all lanes at once"), "{thirds}");
+    let hash = why("hash").unwrap();
+    assert!(hash.contains("but there is no instance of `Lanes::Round<u32>(8, len(arg1), |n, x, h| (x ⊕ arg1[n]) * 16777619, 0)`"), "{hash}");
+    let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
+    let counts: Vec<_> = json.as_array().unwrap().iter().map(|f| f["one_by_one"].as_array().unwrap().len()).collect();
+    assert_eq!(counts, [0, 1, 1]);
+}
+
 #[test]
 fn the_header_fits_the_code() {
     let at = Place::new("shapes");
@@ -562,7 +586,7 @@ fn below(n: u64, h: 1 <= rank(n < 5)) → u64 { n }
 
     // Here nothing else decides it, and the output names what is missing.
     let said = more.beside(&["build", "tested.hthr", "--obj", "below.o", "--export", "below", "--header", "below.h"]);
-    for part in ["Assumed about the caller:\n  below: h: 1 <= rank(n < 5) (not tested: `read` can't make code for `", "`: no word holds this number", "(in `rank`"] { assert!(said.contains(part), "{part}\n{said}") }
+    for part in ["Assumed about the caller:\n  below: h: 1 <= rank(n < 5) (not tested: `read` can't make code for `rank(n < 5)`: no word holds this number", "(in `rank`))\n"] { assert!(said.contains(part), "{part}\n{said}") }
     assert!(fs::read_to_string(more.0.join("below.h")).unwrap().contains(" *   - h: 1 <= rank(n < 5)\n"));
 }
 
@@ -625,6 +649,22 @@ fn a_file_has_each_function_once() {
     let header = at.read("calls.h");
     assert!(header.contains("Uses 40 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "calls.o", "-o", "caller"]);
+    at.run("./caller", &[]);
+}
+
+/// A generic function that has to be a routine is one for each list of types that it's called with.
+#[test]
+fn a_generic_function_is_a_routine_for_each_of_its_types() {
+    let at = Place::new("kinds");
+    at.write("kinds.hthr", &format!("{IMPORTS}
+fn total<A>(kept: A, n, sum: u64) → u64 decreases n.toNat() {{ if 0 < n {{ total(kept, n - 1, sum + n) }} else {{ sum }} }}
+fn between<A>(kept: A, n: u64) → u64 {{ total(kept, n, 0) }}
+fn kinds(a: u64, b: u8, n: u64) → u64 {{ between(a, n) * 1000 + between(b, n + 1) + between(a, 1) }}
+"));
+    at.beside(&["build", "kinds.hthr", "--export", "kinds", "--obj", "kinds.o", "--header", "kinds.h"]);
+    assert_eq!(at.symbols("kinds.o"), ["T kinds", "t kinds::total<u64>", "t kinds::total<u8>"]);
+    at.write("caller.c", "#include \"kinds.h\"\nint main(void) { return kinds(7, 8, 3) != 6011 || kinds(0, 0, 0) != 2; }\n");
+    at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "caller.c", "kinds.o", "-o", "caller"]);
     at.run("./caller", &[]);
 }
 
@@ -1386,6 +1426,7 @@ import std::world::disk;
 import std::world::files;
 import std::world::output;
 import std::world::read;
+import std::world::copy;
 
 fn print_file<R: Read, D: Files<R>>(disk: &mut D, name: Text, out: &mut Output) → Result<Unit, CopyError> {
     let mut file := disk.open(name).map_err(CopyError::reading)?;
@@ -1494,6 +1535,7 @@ fn a_program_gets_its_arguments() {
     let imports = SAYS.split("fn main").next().unwrap().trim_end();
     at.write("all.hthr", &format!("{imports}
 import std::world::read;
+import std::world::copy;
 import std::world::write;
 
 fn main<R: Read, O: Write, E: Write>(errors: &mut E, input: &mut R, args: List<Text>, out: &mut O) → u8 {{
@@ -1534,25 +1576,115 @@ fn a_program_says_what_went_wrong() {
     }
 }
 
-/// `cat a b c`, with nothing in it about machine code. It is too much for one proof, so `heather build` makes a routine of one part.
+#[test]
+fn a_program_chooses_its_status_for_an_error() {
+    let at = Place::new("failed");
+    let says = "import std::std;\nimport std::word;\nimport std::world::error;\nimport std::world::output;\nimport std::world::text;\n
+fn main(out: &mut Output) → Result<Unit, Error> { out.write(b\"Hello!\\n\") }\n\n";
+    // What a program has under `main::` for itself is its own matter.
+    at.write("says.hthr", &format!("{says}namespace main {{\n    fn failed() → u8 {{ 2 }}\n\n    fn twice(n: u8) → u8 {{ n + n }}\n\n    fn greeting() → Text {{ b\"Hello!\" }}\n}}\n"));
+    at.beside(&["build", "says.hthr"]);
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let out = Command::new(at.0.join("says")).arg0("says").stdout(full).output().unwrap();
+    assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stderr)), (Some(2), "says: no space left\n"));
+    for (more, why) in [
+        ("fn main::fialed() → u8 { 2 }", "nothing asks for `main::fialed`\nThe exit status for an `Err` is 1, or what `fn main::failed() → u8` gives"),
+        ("fn main::failed() → u64 { 2 }", "`main::failed` takes nothing and gives a `u8`"),
+    ] {
+        at.write("other.hthr", &format!("{says}{more}\n"));
+        let (good, said) = at.heather(&["build", "other.hthr"]);
+        assert!(!good && said.contains(why), "{said}");
+    }
+}
+
+/// `main` of examples/world/hgrep.hthr, with two things written out that the reader can't take yet: a `match` on the list
+/// of the arguments, and a text with values in it (issues/hgrep-as-it-is-written.md).
+const HGREP: &str = r#"import std::world;
+import std::world::tell;
+import std::text::search;
+
+fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, disk: &mut D) → Result<u8, Error> {
+    if two: len(args) = 2 {
+        let name := args[1];
+        let mut noted := Noted::new(out);
+        let copied := copy_lines_of(LineSearch::word(args[0]), &mut disk, name, &mut noted);
+        out := noted.inner;
+        match copied {
+            Ok(_) => if noted.some { Ok(0) } else { Ok(1) },
+            Err(CopyError::reading(why)) => {
+                errors.write(b"hgrep: ")?;
+                errors.write(name)?;
+                errors.write(b": ")?;
+                write_error(&mut errors, why)?;
+                errors.write(b"\n")?;
+                Ok(2)
+            },
+            Err(CopyError::writing(why)) => Err(why),
+        }
+    } else {
+        errors.write(b"usage: hgrep WORD FILE\n")?;
+        Ok(2)
+    }
+}
+
+fn main::failed() → u8 { 2 }
+"#;
+
+#[test]
+fn a_program_finds_the_lines_with_a_word() {
+    let at = Place::new("hgrep");
+    at.write("hgrep.hthr", HGREP);
+    at.beside(&["build", "hgrep.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let hgrep = |args: &[&str], to: Stdio| {
+        let out = Command::new(at.0.join("hgrep")).arg0("hgrep").args(args).current_dir(&at.0).stdout(to).stderr(Stdio::piped()).output().unwrap();
+        (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    let found = |word: &str, text: &str| {
+        at.write("text", text);
+        hgrep(&[word, "text"], Stdio::piped())
+    };
+    // The lines of many pages. Their lengths go through all from 0 to 200, so that a page ends at each place of a line.
+    let lines: Vec<String> = (0..5000).map(|i| format!("{}{}{}\n", "-".repeat(i * 7 % 201), if i % 3 == 0 { "rose" } else { "ros" }, i)).collect();
+    let roses: String = lines.iter().filter(|l| l.contains("rose")).cloned().collect();
+    assert_eq!(found("rose", &lines.concat()), (0, roses, String::new()));
+    assert_eq!(found("rose1", "a rose\n"), (1, String::new(), String::new()));
+    assert_eq!(found("rose", ""), (1, String::new(), String::new()));
+    // The last line needs no newline, and each line has the empty word.
+    assert_eq!(found("rose", "is\na rose"), (0, "a rose".into(), String::new()));
+    assert_eq!(found("", "\n\nis"), (0, "\n\nis".into(), String::new()));
+    // A line may be as long as a page, and no longer.
+    let (full, more) = (format!("{}rose\n", "-".repeat(4091)), format!("rose\n{}rose\n", "-".repeat(4092)));
+    assert_eq!(found("rose", &full), (0, full.clone(), String::new()));
+    assert_eq!(found("rose", &more), (2, "rose\n".into(), "hgrep: text: line too long\n".into()));
+    assert_eq!(hgrep(&["rose", "lilies"], Stdio::piped()), (2, String::new(), "hgrep: lilies: no such file\n".into()));
+    assert_eq!(hgrep(&["rose"], Stdio::piped()), (2, String::new(), "usage: hgrep WORD FILE\n".into()));
+    at.write("text", "a rose\n");
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(hgrep(&["rose", "text"], full.into()), (2, String::new(), "hgrep: no space left\n".into()));
+}
+
+/// `cat a b c`, with nothing in it about machine code, and for any disk and outputs. It is too much for one proof, so
+/// `heather build` makes a routine of `complain`, for the output that the program has.
 const CAT: &str = r#"import std::std;
 import std::world::disk;
 import std::world::error;
 import std::world::files;
 import std::world::output;
 import std::world::read;
+import std::world::copy;
 import std::world::tell;
 import std::world::text;
 import std::world::write;
 
-fn print_file(disk: &mut StandardDisk, name: Text, out: &mut Output) → Result<Unit, CopyError> {
+fn print_file<R: Read, D: Files<R>, O: Write>(disk: &mut D, name: Text, out: &mut O) → Result<Unit, CopyError> {
     let mut file := disk.open(name).map_err(CopyError::reading)?;
     let copied := copy(&mut file, &mut out);
     disk.close(file);
     copied
 }
 
-fn complain(errors: &mut Errors, name: Text, why: Error) → Result<Unit, Error> {
+fn complain<E: Write>(errors: &mut E, name: Text, why: Error) → Result<Unit, Error> {
     errors.write(b"cat: ")?;
     errors.write(name)?;
     errors.write(b": ")?;
@@ -1560,7 +1692,7 @@ fn complain(errors: &mut Errors, name: Text, why: Error) → Result<Unit, Error>
     errors.write(b"\n")
 }
 
-fn main(args: List<Text>, out: &mut Output, errors: &mut Errors, disk: &mut StandardDisk) → Result<u8, Error> {
+fn main<R: Read, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, disk: &mut D) → Result<u8, Error> {
     let mut status: u8 := 0;
     for name in args {
         match print_file(&mut disk, name, &mut out) {
@@ -1584,6 +1716,7 @@ fn a_program_gets_arguments_and_opens_the_files_with_these_names() {
     at.write("cat.hthr", CAT);
     at.beside(&["build", "cat.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    assert!(at.read("proof.hthr").contains("fn cat::complain::for_1::native → Native(cat::complain<std::world::output::Errors>)"));
     let roses: String = (0..2000).map(|i| format!("rose {i}\n")).collect();
     at.write("roses", &roses);
     at.write("violets", "Violets are blue.\n");

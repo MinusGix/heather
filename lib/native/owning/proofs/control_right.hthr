@@ -62,7 +62,7 @@ namespace Native {
             }
 
             // # What is due after a step is due before it
-            theorem good_back<X>({ C: Heap_code }, { D: Does() }, { A: Around::<X>(C, D) }, { now, next: Now }, { vals, t, u: Table<Value> }, { who, names: Names() }, { bs, after: Contents() }, { ls: List<Label> }, { outs: Ways() }, { goes: Left(outs) → Sort }, { asks: Nat → Outside() → Sort }, g: Grows(t, u), fits: Labels_fit(ls, vals, t), s: Stayed(now, next, who, names, bs, after, vals.size), k: Nat, ys: List<Value>, h: Good_end(A, next, u, names, after, ls, outs, goes, asks)(k, ys)): Good_end(A, now, t, who, bs, ls, outs, goes, asks)(k, ys) {
+            theorem good_back<X>({ C: Heap_code }, { D: Does() }, { A: Around::<X>(C, D) }, { now, next: Now }, { vals, t, u: Table<Value> }, { who, names: Names() }, { bs, after: Contents() }, { ls: List<Label> }, { outs: Ways() }, { goes: Left(outs) → Sort }, { asks: Wanted → Outside() → Sort }, g: Grows(t, u), fits: Labels_fit(ls, vals, t), s: Stayed(now, next, who, names, bs, after, vals.size), k: Nat, ys: List<Value>, h: Good_end(A, next, u, names, after, ls, outs, goes, asks)(k, ys)): Good_end(A, now, t, who, bs, ls, outs, goes, asks)(k, ys) {
                 match h {
                     Inl(left) => Inl(⟨left.witness, (left.proof.fst, ⟨left.proof.snd.witness, (left.proof.snd.proof.fst, handed_back(g, fits(k), s, left.proof.snd.proof.snd))⟩)⟩),
                     Inr(out) => Inr(out)

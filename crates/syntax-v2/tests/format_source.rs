@@ -324,6 +324,188 @@ fn every_calculation_step_has_a_line() {
 }
 
 /// The values in a text are written as they are elsewhere, and stay on one line.
+/// What `heather fmt` doesn't write yet. See docs/library/layout-design.md.
+#[test]
+fn the_next_layout() {
+    let all = |source: &str| {
+        let once = format_by(source, &Rules::ALL).unwrap();
+        assert_eq!(format_by(&once, &Rules::ALL).unwrap(), once);
+        once
+    };
+    // Values share a line, and so do plain facts. The order stays.
+    assert_eq!(all("theorem pow_back({ p, q, k: ℕ }, hp: Prime(p), hq: Prime(q), apart: ¬(p = q), once: k % ((p - 1) * (q - 1)) = 1, x: Mod(p * q)): x ^ k = x { by ring }"),
+        "theorem pow_back(
+    { p, q, k: ℕ },
+    hp: Prime(p), hq: Prime(q),
+    apart: ¬(p = q),
+    once: k % ((p - 1) * (q - 1)) = 1,
+    x: Mod(p * q),
+): x ^ k = x
+{
+    by ring
+}
+");
+    assert_eq!(all("fn grep_file<R: Read>(search: LineSearch(fits), disk: &mut D, name: Text, out: &mut W, errors: &mut E) → Result<Bool, CopyError> { a }"),
+        "fn grep_file<R: Read>(
+    search: LineSearch(fits), disk: &mut D, name: Text, out: &mut W, errors: &mut E,
+) → Result<Bool, CopyError>
+{
+    a
+}
+");
+    // A `<` in a type is no comparison.
+    assert_eq!(all("fn main<R: Read, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, fits: n <= len(args)) → Result<u8, Error> { a }"),
+        "fn main<R: Read, D: Files<R>, O: Write, E: Write>(
+    args: List<Text>, out: &mut O, errors: &mut E,
+    fits: n <= len(args),
+) → Result<u8, Error>
+{
+    a
+}
+");
+    // It doesn't matter where the author broke a head.
+    let head = "theorem t(x, y: ℕ, h: x = y): y = x { h.symm }\n";
+    for broken in ["theorem t(\n    x, y: ℕ,\n    h: x = y,\n): y = x\n{ h.symm }", "theorem t(x, y: ℕ, h: x = y):\n    y = x\n{ h.symm }"] {
+        assert_eq!(all(broken), head);
+    }
+    // What is long breaks: here the claim, and not the parameters.
+    let sum = "theorem sum_swap(m, n: ℕ, f: (i: ℕ) → i < m → (j: ℕ) → j < n → K):
+    ∑ i < m, ∑ j < n, f(i, _, j, _) ≈ ∑ j < n, ∑ i < m, f(i, _, j, _)
+{
+    proof
+}
+";
+    assert_eq!(all(sum), sum);
+    // What an author laid out inside of a claim or a type stays, and so does a comment.
+    for kept in ["theorem four: code(p, 0) = [
+    first(1),
+    second(2),
+]
+{
+    Refl()
+}
+", "theorem t(
+    // The number of rounds.
+    n: ℕ,
+): P(n)
+{
+    proof
+}
+"] { assert_eq!(all(kept), kept); }
+    // What follows a block has a line of its own, and then everything has.
+    assert_eq!(all("theorem t: P {
+    (induct(P, λ x => {
+        let y := x;
+        y
+    }, found))(out)
+}
+"), "theorem t: P {
+    (induct(
+        P,
+        λ x => {
+            let y := x;
+            y
+        },
+        found,
+    ))(out)
+}
+");
+    assert_eq!(all("theorem t: P ↔ Q {
+    ⟨λ h => {
+        let y := h;
+        y
+    }, λ h => h⟩
+}
+"), "theorem t: P ↔ Q {
+    ⟨
+        λ h => {
+            let y := h;
+            y
+        },
+        λ h => h,
+    ⟩
+}
+");
+    // A block as the last thing is easy to find.
+    let last = "theorem t: P {\n    induct(P, λ x => {\n        let y := x;\n        y\n    })\n}\n";
+    assert_eq!(all(last), last);
+    assert_eq!(all("theorem t(a: ℕ): P(a) {
+    match a {
+        0 => (f(a)).left,
+        k + 1 => if c(k) { x } else {
+            let y := k;
+            (f(y)).left.right
+        }
+    }
+}
+"), "theorem t(a: ℕ): P(a) {
+    match a {
+        0 => f(a).left,
+        k + 1 => if c(k) {
+            x
+        } else {
+            let y := k;
+            f(y).left.right
+        },
+    }
+}
+");
+    assert_eq!(all("theorem t: a = c {\n    calc {\n        a = b := h,\n        = c := g,\n    }\n}\n"),
+        "theorem t: a = c {\n    calc {\n        a = b := h,\n        _ = c := g,\n    }\n}\n");
+    assert_eq!(all("theorem t: P {\n    out.text = a ∧ errors.text = b\n        ∧ fine\n}\n"),
+        "theorem t: P {\n    out.text = a\n    ∧ errors.text = b\n    ∧ fine\n}\n");
+    // A long claim has a line for each part, at the sign that binds most loosely.
+    let long = |claim: &str| all(&format!("theorem t(a: ℕ): {claim} {{ proof }}")).replace("theorem t(a: ℕ):\n", "");
+    let (p, q, r) = ("first_of_them(a, a, a, a, a, a, a, a)", "second_of_them(a, a, a, a, a, a, a, a)", "third_of_them(a, a, a, a, a, a, a, a)");
+    assert_eq!(long(&format!("{p} → {q} ∧ {r}")), format!("    {p}\n    → {q} ∧ {r}\n{{\n    proof\n}}\n"));
+    assert_eq!(long(&format!("{p} ↔ {q} ∧ {r}")), format!("    {p}\n    ↔ {q} ∧ {r}\n{{\n    proof\n}}\n"));
+    assert_eq!(long(&format!("{p} ∧ {q} ∧ {r}")), format!("    {p}\n    ∧ {q}\n    ∧ {r}\n{{\n    proof\n}}\n"));
+    // What stands under a `∀` stays with it.
+    let under = format!("∀ b: ℕ, {p} → {q} → {r}");
+    assert_eq!(long(&under), format!("    {under}\n{{\n    proof\n}}\n"));
+    // These come out wrong today.
+    let right = "theorem b(x, y: ℕ, h: x <= y):
+    let m := x + 1;
+    m <= y + 1
+{
+    by omega
+}
+
+fn two() → Two {
+    Two {
+        // The first.
+        a: 1,
+        b: 2,
+    }
+}
+
+fn sum() → ℕ {
+    for i in (32: u64) {
+        f(λ n (h: P(n)) => h);
+    }
+    ⟨
+        p,
+        q,
+    ⟩
+}
+";
+    assert_eq!(all(right), right);
+}
+
+/// All rules together change no program of the library, and a second pass changes nothing.
+#[test]
+fn the_next_layout_of_the_library() {
+    // `_ = b` in a `calc` is another tree than `= b`, though the same proof.
+    let rules = Rules { steps: false, ..Rules::ALL };
+    for (path, source) in &library() {
+        let once = format_by(source, &rules).unwrap_or_else(|e| panic!("{path:?}: {e:?}"));
+        assert_eq!(once, format_by(&once, &rules).unwrap_or_else(|e| panic!("{path:?}: {e:?}")), "{path:?}");
+        let (a, b) = (parse_file(source), parse_file(&once));
+        assert_eq!(normalized(&a), normalized(&b), "{path:?}");
+        assert_eq!(comments(source, &a.tokens), comments(&once, &b.tokens), "{path:?}");
+    }
+}
+
 #[test]
 fn values_in_a_text() {
     let long = "a_long_name + another_long_name + ".repeat(5);
