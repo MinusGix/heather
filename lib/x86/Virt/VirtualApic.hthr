@@ -14,6 +14,8 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Virt::ControlMemory;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 // The address of the page. Registers have 32 bits and lie 16 bytes apart.
 fn VirtualApic → Sort { PAddr }

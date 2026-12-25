@@ -43,7 +43,7 @@ namespace Native {
             fn fine_place(o: Op) → Vals(takes(o)) → Bool {
                 match o {
                     take_block(_) => |v| leb(Succ(BitVec::toNat(v.fst) + BitVec::toNat(v.snd.fst)), pow(2, 64)),
-                    write_block(_) => |v| leb(Succ(BitVec::toNat(v.snd.fst)), len(v.fst)),
+                    write_block(_) => |v| leb(Succ(BitVec::toNat(v.snd.fst)), v.fst.len()),
                     read_block(_) => |v| Option::is_some(place_at(v.fst, BitVec::toNat(v.snd.fst))),
                     size_of_block(_) => |_| true,
                     _ => |_| false
@@ -98,13 +98,13 @@ namespace Native {
                     shift(_, w) => |v| BitVec::unsigned_lt_bit(v.snd.fst, BitVec::ofNat(bits(w))),
                     bit_of_word(w) => |v| BitVec::unsigned_lt_bit(v.snd.fst, BitVec::ofNat(bits(w))),
                     divide(k, _) => |v| fine_divide(k, v.fst, v.snd.fst),
-                    load(_) => |v| leb(Succ(BitVec::toNat(v.snd.fst)), len(v.fst)),
-                    store(_) => |v| leb(Succ(BitVec::toNat(v.snd.fst)), len(v.fst)),
-                    size(_) => |v| leb(Succ(len(v.fst)), pow(2, 64)),
-                    prefix(_) => |v| leb(BitVec::toNat(v.snd.fst), len(v.fst)),
-                    suffix(_) => |v| leb(BitVec::toNat(v.snd.fst), len(v.fst)),
+                    load(_) => |v| leb(Succ(BitVec::toNat(v.snd.fst)), v.fst.len()),
+                    store(_) => |v| leb(Succ(BitVec::toNat(v.snd.fst)), v.fst.len()),
+                    size(_) => |v| leb(Succ(v.fst.len()), pow(2, 64)),
+                    prefix(_) => |v| leb(BitVec::toNat(v.snd.fst), v.fst.len()),
+                    suffix(_) => |v| leb(BitVec::toNat(v.snd.fst), v.fst.len()),
                     known => |v| v.fst,
-                    data(_, xs) => |_| leb(Succ(len(xs)), pow(2, 64)),
+                    data(_, xs) => |_| leb(Succ(xs.len()), pow(2, 64)),
                     owning(o) => fine_place(o),
                     _ => |_| false
                 }
@@ -482,7 +482,7 @@ namespace Native {
             // A heap of so many pages. One of them is for its own table.
             theorem some_pages(count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000): Region(count) { Region::mk(low, by omega) }
 
-            fn fixed_of(count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000) → Fixed(count) { Fixed::new(replicate(512 * count.toNat(), (5: u64)), by ground(len_replicate), some_pages(count, low, high), by omega) }
+            fn fixed_of(count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000) → Fixed(count) { Fixed::new(List::replicate(512 * count.toNat(), (5: u64)), by ground(len_replicate), some_pages(count, low, high), by omega) }
 
             fn heap_of(count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000) → List<u64> { (fixed_of(count, low, high)).room.pages.words }
 
@@ -530,7 +530,7 @@ namespace Native {
             fn as_before(f: Native::Routine, heap: List<u64>, i, n: Nat, x: Option<Left((InHeap::routine_with(H_, f)).ways)>) → Bool {
                 match x {
                     None => false,
-                    Some(x) => same_words(take(drop(heap, i), n))(take(drop(heap_after((InHeap::routine_with(H_, f)).ways)(x), i), n))
+                    Some(x) => same_words(heap.drop(i).take(n))(heap_after((InHeap::routine_with(H_, f)).ways)(x).drop(i).take(n))
                 }
             }
 

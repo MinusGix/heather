@@ -22,6 +22,7 @@ import x86::Proofs::Laws;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Instr;
+import x86::Init::Basic::{ List::map };
 
 record Entry(fs: List<Form>, rows: List<Row>, o: Operands) {
     eq: fs == Complete::entry(rows, o)
@@ -55,7 +56,7 @@ namespace Tactic {
 
     theorem added({ P: Line → Sort }, { l: Line }, { ls: List<Line> }, x: P(l), y: Every(P, ls)): Every(P, Cons(l, ls)) { Every::cons(x, y) }
 
-    theorem joined({ i: Instr }, { fs, gs: List<Form> }): Good(i, fs) → Good(i, gs) → Good(i, append(fs, gs)) { Good::append }
+    theorem joined({ i: Instr }, { fs, gs: List<Form> }): Good(i, fs) → Good(i, gs) → Good(i, fs ++ gs) { Good::append }
 
     theorem cases<α, G>(a: α, h: (b: α) → a == b → G): G { h(a, Refl()) }
 

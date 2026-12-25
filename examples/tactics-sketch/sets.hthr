@@ -36,17 +36,17 @@ fn Each(env: Nat → Sort, gs: List<Goal>) → Sort {
 // What a tactic gives back for P: what is left to prove, and why that is enough.
 struct Step(env: Nat → Sort, P: Sort) { left: List<Goal>, finish: Each(env, left) → P }
 
-fn front(env: Nat → Sort, xs, ys: List<Goal>) → Each(env, append(xs, ys)) → Each(env, xs) {
+fn front(env: Nat → Sort, xs, ys: List<Goal>) → Each(env, xs ++ ys) → Each(env, xs) {
     match xs { Nil => λ _ => (), Cons(g, rest) => λ h => ⟨h.left, front(env, rest, ys)(h.right)⟩ }
 }
-fn back(env: Nat → Sort, xs, ys: List<Goal>) → Each(env, append(xs, ys)) → Each(env, ys) {
+fn back(env: Nat → Sort, xs, ys: List<Goal>) → Each(env, xs ++ ys) → Each(env, ys) {
     match xs { Nil => λ h => h, Cons(g, rest) => λ h => back(env, rest, ys)(h.right) }
 }
 
 fn later(env: Nat → Sort, P, Q: Sort, f: P → Q, s: Step(env, P)) → Step(env, Q) { Step::mk(s.left, λ h => f(s.finish(h))) }
 
 fn two(env: Nat → Sort, P, Q, R: Sort, f: P → Q → R, s: Step(env, P), t: Step(env, Q)) → Step(env, R) {
-    Step::mk(append(s.left, t.left), λ h => f(s.finish(front(env, s.left, t.left)(h)), t.finish(back(env, s.left, t.left)(h))))
+    Step::mk(s.left ++ t.left, λ h => f(s.finish(front(env, s.left, t.left)(h)), t.finish(back(env, s.left, t.left)(h))))
 }
 
 fn none_left(gs: List<Goal>) → Bool { match gs { Nil => true, Cons(_, _) => false } }
@@ -88,7 +88,7 @@ fn known(env: Nat → Sort, facts: List<Form>, goal: Form) → Option<All(env, f
 // A proof of `goal` from facts to look at and facts that were looked at.
 fn From(env: Nat → Sort, todo, seen: List<Form>, goal: Form) → Sort { All(env, todo) → All(env, seen) → means(env, goal) }
 
-fn join(env: Nat → Sort, xs, ys: List<Form>) → All(env, xs) → All(env, ys) → All(env, append(xs, ys)) {
+fn join(env: Nat → Sort, xs, ys: List<Form>) → All(env, xs) → All(env, ys) → All(env, xs ++ ys) {
     match xs { Nil => λ _ h => h, Cons(f, rest) => λ g h => ⟨g.left, join(env, rest, ys)(g.right)(h)⟩ }
 }
 
@@ -101,7 +101,7 @@ fn by_implication(env: Nat → Sort, next: (todo, seen: List<Form>) → (goal: F
         Cons(f, tail) with (more) => {
             let here: Option<Step(env, All(env, before) → All(env, Cons(f, tail)) → means(env, goal))> = match f {
                 implies(p, q) => {
-                    let others = append(before, tail);
+                    let others = before ++ tail;
                     let first = next([], others, p);
                     let second = next([q], others, goal);
                     if none_left(first.left) && none_left(second.left) {
@@ -165,7 +165,7 @@ fn finish(env: Nat → Sort, next: (todo, seen: List<Form>) → (goal: Form) →
 // `fuel` bounds the depth. Its type is the theorem that it is right.
 fn search(env: Nat → Sort, fuel: Nat, todo, seen: List<Form>, goal: Form) → Step(env, From(env, todo, seen, goal)) {
     match fuel generalizing (todo, seen, goal) {
-        Zero => Step::mk([Goal::mk(append(todo, seen), goal)], λ h t s => h.left(join(env, todo, seen)(t)(s))),
+        Zero => Step::mk([Goal::mk(todo ++ seen, goal)], λ h t s => h.left(join(env, todo, seen)(t)(s))),
         Succ(_) with (next) => match goal {
             both(a, b) => two(env, From(env, todo, seen, a), From(env, todo, seen, b), From(env, todo, seen, both(a, b)),
                 λ p q t s => ⟨p(t)(s), q(t)(s)⟩, next(todo, seen, a), next(todo, seen, b)),
@@ -221,13 +221,13 @@ inst fn states_atom(implicit ps: List<Sort>, implicit Q: Sort, inst a: Among(ps,
 
 // Another module teaches the tactic its own operation with one instance.
 inst fn states_append<A>(implicit ps: List<Sort>, implicit x: A, implicit xs, ys: List<A>, inst p: States(ps, Mem(x, xs)), inst q: States(ps, Mem(x, ys)))
-    → States(ps, Mem(x, append(xs, ys)))
+    → States(ps, Mem(x, xs ++ ys))
 {
     States::mk(either(p.form, q.form), iff_trans(iff_or_congr(p.says, q.says), iff_sym(mem_append_iff(xs, ys, x))))
 }
 
 inst fn states_filter<A>(implicit ps: List<Sort>, implicit x: A, implicit xs: List<A>, implicit keep: A → Bool, inst p: States(ps, Mem(x, xs)), inst q: States(ps, keep(x) = true))
-    → States(ps, Mem(x, filter(xs, keep)))
+    → States(ps, Mem(x, xs.filter(keep)))
 {
     States::mk(both(p.form, q.form), iff_trans(iff_and_congr(p.says, q.says),
         ⟨λ h => mem_filter_of(xs, x, keep, h.left, h.right), λ m => ⟨mem_filter(xs, x, keep, m), mem_filter_holds(xs, x, keep, m)⟩⟩))
@@ -251,15 +251,15 @@ theorem sets_but(ps: List<Sort>, P, Q: Sort, inst p: States(ps, P), inst q: Stat
 
 theorem swap(P, Q: Sort): P ∧ Q → Q ∧ P { sets([P, Q], Refl()) }
 
-theorem append_comm<A>(x: A, a, b: List<A>): Mem(x, append(a, b)) → Mem(x, append(b, a)) { sets([Mem(x, a), Mem(x, b)], Refl()) }
+theorem append_comm<A>(x: A, a, b: List<A>): Mem(x, a ++ b) → Mem(x, b ++ a) { sets([Mem(x, a), Mem(x, b)], Refl()) }
 
-theorem append_mid<A>(x: A, a, b, c: List<A>): Mem(x, b) → Mem(x, append(append(a, b), c)) { sets([Mem(x, a), Mem(x, b), Mem(x, c)], Refl()) }
+theorem append_mid<A>(x: A, a, b, c: List<A>): Mem(x, b) → Mem(x, (a ++ b) ++ c) { sets([Mem(x, a), Mem(x, b), Mem(x, c)], Refl()) }
 
-theorem kept<A>(x: A, a, b: List<A>, p: A → Bool): Mem(x, filter(append(a, b), p)) → Mem(x, append(b, filter(a, p))) {
+theorem kept<A>(x: A, a, b: List<A>, p: A → Bool): Mem(x, (a ++ b).filter(p)) → Mem(x, b ++ a.filter(p)) {
     sets([Mem(x, a), Mem(x, b), p(x) = true], Refl())
 }
 
 // One goal is left: `x ∈ a` proves that x is in the result. The caller proves it.
-theorem leaves<A>(x: A, a, b: List<A>, p: A → Bool, all: p(x) = true): Mem(x, append(a, b)) → Mem(x, append(filter(b, p), a)) {
-    sets_but([Mem(x, a), Mem(x, b), p(x) = true], Mem(x, append(a, b)), Mem(x, append(filter(b, p), a)))(⟨λ facts => Inl(⟨facts.left, all⟩), ()⟩)
+theorem leaves<A>(x: A, a, b: List<A>, p: A → Bool, all: p(x) = true): Mem(x, a ++ b) → Mem(x, b.filter(p) ++ a) {
+    sets_but([Mem(x, a), Mem(x, b), p(x) = true], Mem(x, a ++ b), Mem(x, b.filter(p) ++ a))(⟨λ facts => Inl(⟨facts.left, all⟩), ()⟩)
 }

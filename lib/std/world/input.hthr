@@ -20,15 +20,15 @@ struct StandardInput {
 namespace StandardInput {
     // The word that Linux answers. As much as fits into the page may be new then.
     fn fill(self: &mut StandardInput) → u64 {
-        let answer := self.thing.ask(Linux::Request::read(0, len(self.page)));
-        self.page := Linux::in_buffer(answer.bytes, len(self.page));
+        let answer := self.thing.ask(Linux::Request::read(0, self.page.len()));
+        self.page := Linux::in_buffer(answer.bytes, self.page.len());
         answer.word
     }
 
     // What this answer says about the page.
     fn given(answer: Answer<u64>, page: Text) → Answer<Text> {
         match answer {
-            Answer::did(n) => if n.toNat() <= len(page) { Answer::did(take(page, n.toNat())) } else { Answer::failed(Error::impossible) },
+            Answer::did(n) => if n.toNat() <= page.len() { Answer::did(page.take(n.toNat())) } else { Answer::failed(Error::impossible) },
             Answer::interrupted => Answer::interrupted,
             Answer::failed(why) => Answer::failed(why),
         }
@@ -39,7 +39,7 @@ namespace StandardInput {
         given(Answer::of(word), self.page)
     }
 
-    fn left(input: StandardInput) → Nat { len(input.thing.answers) }
+    fn left(input: StandardInput) → Nat { input.thing.answers.len() }
 
     theorem end(from: StandardInput, page: Text, after: StandardInput): Received::Less(left, from, (given(Answer::did(0), page), after)) {
         match page {
@@ -53,14 +53,14 @@ namespace StandardInput {
         match input {
             StandardInput::mk(thing, page) => match thing {
                 Thing::mk(answers, asked) => match answers {
-                    Nil => end(_, Linux::in_buffer(Nil, len(page)), _),
+                    Nil => end(_, Linux::in_buffer(Nil, page.len()), _),
                     Cons(a, rest) => {
                         let from := StandardInput { thing: Thing { answers: Cons(a, rest), asked: asked }, page: page };
                         let after := (receive(from)).snd;
                         have any: ∀ answer: Answer<Text>, Received::Less(left, from, (answer, after)) := λ answer => match answer {
                             Answer::did(Nil) => (),
-                            Answer::did(Cons(_, _)) => le_refl(Succ(len(rest))),
-                            Answer::interrupted => le_refl(Succ(len(rest))),
+                            Answer::did(Cons(_, _)) => le_refl(Succ(rest.len())),
+                            Answer::interrupted => le_refl(Succ(rest.len())),
                             Answer::failed(_) => (),
                         };
                         any((receive(from)).fst)

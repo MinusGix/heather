@@ -49,6 +49,8 @@ import x86::Virt::Svm::Exit;
 import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Space;
 import x86::Virt::Svm::Swap;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::filter };
 
 namespace Insn {
     // A startup signal that came while INIT was held back may be lost.
@@ -82,7 +84,7 @@ namespace Vmcb {
     }
 
     // An exit writes these even if the guest has not changed them.
-    fn alwaysWritten → List<Nat> { append([Vmcb::attrib(Save::cs), Save::cpl, Save::rflags, Save::rip, Save::rsp, Save::ssp, Save::isstAddr, Save::debugCtl, Save::specCtrl], Vmcb::branchFields) }
+    fn alwaysWritten → List<Nat> { [Vmcb::attrib(Save::cs), Save::cpl, Save::rflags, Save::rip, Save::rsp, Save::ssp, Save::isstAddr, Save::debugCtl, Save::specCtrl] ++ Vmcb::branchFields }
 
     fn adjustments(raw: Vmcb, loaded: List<Vmcb::Slot>) → List<Pair<Nat, Bits(64)>> { List::map(|x| (x.offset, x.value), List::filter(|x| bne(Vmcb::fill(raw, [x]), raw) && (! List::contains(alwaysWritten, x.offset)), loaded)) }
 

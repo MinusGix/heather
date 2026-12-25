@@ -163,7 +163,7 @@ namespace Native {
         }
     }
 
-    fn both_parts(length: Nat, a, b: Round) → Round { Round::mk(length, append(a.loads, b.loads), append(a.stores, b.stores), append(a.jumps, b.jumps)) }
+    fn both_parts(length: Nat, a, b: Round) → Round { Round::mk(length, a.loads ++ b.loads, a.stores ++ b.stores, a.jumps ++ b.jumps) }
 
     fn is_put(o: Op) → Bool {
         match o {
@@ -214,7 +214,7 @@ namespace Native {
     fn read_next(n: Nat, x, y: Spot, back: List<Nat>) → Bool {
         let b := sub(x.buffer, n);
         let i := sub(x.index, n);
-        leb(n, x.buffer) && leb(n, x.index) && same(x.buffer, y.buffer) && Bool::not(same(x.index, y.index)) && leb(Succ(i), len(back)) && same(nth_place(back)(b), x.buffer) && same(nth_place(back)(i), y.index)
+        leb(n, x.buffer) && leb(n, x.index) && same(x.buffer, y.buffer) && Bool::not(same(x.index, y.index)) && leb(Succ(i), back.len()) && same(nth_place(back)(b), x.buffer) && same(nth_place(back)(i), y.index)
     }
 
     fn some_back(n: Nat, x, y: Spot, backs: List<List<Nat>>) → Bool {

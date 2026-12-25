@@ -44,6 +44,7 @@ import x86::Thread::WholeRun;
 import x86::Thread::Tree::{ Rights, Linear };
 import x86::Thread::View::{ View };
 import x86::Thread::View;
+import std::data::list::list::{ List::drop };
 
 namespace WriteAll {
     // RSI is what is still to be written, RDX its length. The text comes after the code.
@@ -92,10 +93,10 @@ namespace WriteAll {
     // `r` is left to be written, and there is some. `start` and `size` say where it is.
     record Left(own: Rights, r: List<Byte>, to: Bits(64), start: Linear, size: Bits(64), mem: Bytewise) {
         output: to = bv(1, 64),
-        sized: Bits::toNat(size) = len(r),
+        sized: Bits::toNat(size) = List::len(r),
         there: Linux::Text(own, mem, start, r),
         some: ¬(r = Nil),
-        small: len(r) < 140737488355329,
+        small: List::len(r) < 140737488355329,
     }
 
     fn LeftAt(own: Rights, r: List<Byte>) → Views { λ w => Left(own, r, w.gpr.rdi, w.gpr.rsi, w.gpr.rdx, w.mem) }
@@ -157,20 +158,20 @@ namespace WriteAll {
                 Next::ends(Ending(rip = Refl(), rax = Refl(), rdi = Bits::cleared(_)), SendAll::gives_up(x, r, real, Inl(zero)))
             }, λ some => (λ all => {
                 have all: (! blt(n, Bits::toNat(size))) = true := map_eq(λ(b: Bool) => ! b, _, _, Compare::below64(x, size).symm).trans(all);
-                have all: len(r) <= n := all_of_it(n, Bits::toNat(size), len(r), all, b.sized);
+                have all: List::len(r) <= n := all_of_it(n, Bits::toNat(size), List::len(r), all, b.sized);
                 Next::ends(Ending(rip = Refl(), rax = Refl(), rdi = Bits::cleared(_)), SendAll::gives_up(x, r, real, Inr(all)))
             }, λ part => {
                 have some: 0 < n := not_zero(x, some);
                 have part: (! blt(n, Bits::toNat(size))) = false := map_eq(λ(b: Bool) => ! b, _, _, Compare::below64(x, size).symm).trans(part);
-                have part: n < len(r) := only_a_part(n, Bits::toNat(size), len(r), part, b.sized);
-                have small: len(r) < 140737488355329 := b.small;
+                have part: n < List::len(r) := only_a_part(n, Bits::toNat(size), List::len(r), part, b.sized);
+                have small: List::len(r) < 140737488355329 := b.small;
                 have less := SendAll::len_left(r, n, by omega);
                 have word: bv(n, 64) = x := BitVec::ofNat_toNat(x);
-                have some': ¬(drop(r, n) = Nil) := λ none => {
-                    have none: len(drop(r, n)) = 0 := map_eq(λ(t: List<Byte>) => len(t), _, _, none);
+                have some': ¬(r.drop(n) = Nil) := λ none => {
+                    have none: List::len(r.drop(n)) = 0 := map_eq(λ(t: List<Byte>) => List::len(t), _, _, none);
                     by omega
                 };
-                have rest: Left(own, drop(r, n), v.gpr.rdi, v.gpr.rsi + x, size - x, v.mem) := Left(output = b.output, sized = SendAll::count_left(size, x, r, b.sized, by omega), there = eq_subst_r(λ(x: Bits(64)) => Linux::Text(own, v.mem, v.gpr.rsi + x, drop(r, n)), word, SendAll::rest_there(r, v.gpr.rsi, n, b.there)), some = some', small = by omega);
+                have rest: Left(own, r.drop(n), v.gpr.rdi, v.gpr.rsi + x, size - x, v.mem) := Left(output = b.output, sized = SendAll::count_left(size, x, r, b.sized, by omega), there = eq_subst_r(λ(x: Bits(64)) => Linux::Text(own, v.mem, v.gpr.rsi + x, r.drop(n)), word, SendAll::rest_there(r, v.gpr.rsi, n, b.there)), some = some', small = by omega);
                 Next::again(Refl(), eq_subst_l(λ(r: List<Byte>) => Left(own, r, v.gpr.rdi, v.gpr.rsi + x, size - x, v.mem), SendAll::took(x, r, some, part, b.small), rest))
             }))
         }))

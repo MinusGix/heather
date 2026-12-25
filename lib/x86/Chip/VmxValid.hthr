@@ -22,18 +22,20 @@ import x86::State::VmxControl;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop };
 
 namespace CpuModel {
     // The fields that the manual lists, and whether the processor has them.
     fn listedFields(c: CpuModel) → List<Pair<Nat, Bool>> {
         let moreTargets: Vmcs::Run = Vmcs::Run(first = Vmcs::cr3Targets + 8, count = VmxSupport::cr3TargetLimit(c.vmx) - 4, needs = Nil);
-        append(append(List::map(|x| (x, true), List::flatMap(Vmcs::Run_fields, Cons(moreTargets, Vmcs::basicRuns))), List::flatMap(|x| List::map(|y| (y, List::any(x.needs, VmxSupport::allows(c.vmx))), Vmcs::Run_fields(x)), Vmcs::optionalRuns)), [(Vmcs::injectedData, CpuModel::has(c, Feature::fred)), (Vmcs::originalData, CpuModel::has(c, Feature::fred)), (Vmcs::extendedInfo, CpuModel::has(c, Feature::apx))])
+        (List::map(|x| (x, true), List::flatMap(Vmcs::Run_fields, Cons(moreTargets, Vmcs::basicRuns))) ++ List::flatMap(|x| List::map(|y| (y, List::any(x.needs, VmxSupport::allows(c.vmx))), Vmcs::Run_fields(x)), Vmcs::optionalRuns)) ++ [(Vmcs::injectedData, CpuModel::has(c, Feature::fred)), (Vmcs::originalData, CpuModel::has(c, Feature::fred)), (Vmcs::extendedInfo, CpuModel::has(c, Feature::apx))]
     }
 
     // Fields for system management mode and unused CR3 targets, which a hypervisor may omit.
     fn mayOmit(c: CpuModel, field: Nat) → Bool {
         let targets = List::map(|x| Vmcs::cr3Targets + (2 * x), List::drop(VmxSupport::cr3TargetLimit(c.vmx), List::range(4)));
-        CpuModel::has(c, Feature::hypervisor) && List::contains(append([Vmcs::executiveVmcs, Vmcs::guestSmbase, Vmcs::ioRcx, Vmcs::ioRsi, Vmcs::ioRdi, Vmcs::ioRip], targets), field)
+        CpuModel::has(c, Feature::hypervisor) && List::contains([Vmcs::executiveVmcs, Vmcs::guestSmbase, Vmcs::ioRcx, Vmcs::ioRsi, Vmcs::ioRdi, Vmcs::ioRip] ++ targets, field)
     }
 
     // A field keeps all its bits if the processor has it, and none if not. Some processors drop the

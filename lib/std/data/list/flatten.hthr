@@ -13,7 +13,7 @@ namespace List {
     }
 
     // What `f` gives for each element, one after the other.
-    fn flat_map<A, B>(xs: List<A>, f: A → List<B>) → List<B> { flatten(map(xs, f)) }
+    fn flat_map<A, B>(xs: List<A>, f: A → List<B>) → List<B> { flatten(xs.map(f)) }
 
     theorem flat_map_id<A>(xss: List<List<A>>): xss.flat_map(λ xs => xs) = xss.flatten() { cong_fn(flatten<A>, map_id(xss)) }
 
@@ -54,10 +54,10 @@ namespace List {
     }
 
     // The lists that are kept, one after the other.
-    theorem flatten_filter<A>(xss: List<List<A>>, keep: List<A> → Bool): xss.flat_map(λ xs => if keep(xs) { xs } else { [] }) = (filter(xss, keep)).flatten() {
+    theorem flatten_filter<A>(xss: List<List<A>>, keep: List<A> → Bool): xss.flat_map(λ xs => if keep(xs) { xs } else { [] }) = (xss.filter(keep)).flatten() {
         match xss {
             Nil => Refl(),
-            Cons(xs, rest) => by ground(flat_map, flatten, flatten_filter(rest, keep), filter, map),
+            Cons(xs, rest) => by ground(flat_map, flatten, flatten_filter(rest, keep), List::filter, List::map),
         }
     }
 }
@@ -102,7 +102,7 @@ namespace List {
 
 // # Where `f` was applied before
 namespace List {
-    theorem map_injective<A, B>({ f: A → B }, inj: ∀ x, y: A, f(x) = f(y) → x = y, xs: List<A>): ∀ ys: List<A>, map(xs, f) = map(ys, f) → xs = ys {
+    theorem map_injective<A, B>({ f: A → B }, inj: ∀ x, y: A, f(x) = f(y) → x = y, xs: List<A>): ∀ ys: List<A>, xs.map(f) = ys.map(f) → xs = ys {
         match xs {
             [] => λ ys h => match ys {
                 [] => Refl(),
@@ -115,7 +115,7 @@ namespace List {
         }
     }
 
-    theorem map_is_append<A, B>({ f: A → B }, us: List<B>, { vs: List<B> }): ∀ xs: List<A>, map(xs, f) = us ++ vs → ∃ a, b: List<A>, xs = a ++ b ∧ map(a, f) = us ∧ map(b, f) = vs {
+    theorem map_is_append<A, B>({ f: A → B }, us: List<B>, { vs: List<B> }): ∀ xs: List<A>, xs.map(f) = us ++ vs → ∃ a, b: List<A>, xs = a ++ b ∧ a.map(f) = us ∧ b.map(f) = vs {
         match us {
             [] => λ xs h => ⟨[], xs, Refl(), Refl(), h⟩,
             [_, .._] with (ih) => λ xs h => match xs {
@@ -128,7 +128,7 @@ namespace List {
         }
     }
 
-    theorem map_is_flatten<A, B>({ f: A → B }, parts: List<List<B>>): ∀ xs: List<A>, map(xs, f) = parts.flatten() → ∃ pieces: List<List<A>>, xs = pieces.flatten() ∧ map(pieces, λ p => map(p, f)) = parts {
+    theorem map_is_flatten<A, B>({ f: A → B }, parts: List<List<B>>): ∀ xs: List<A>, xs.map(f) = parts.flatten() → ∃ pieces: List<List<A>>, xs = pieces.flatten() ∧ pieces.map(λ p => p.map(f)) = parts {
         match parts {
             [] => λ xs h => ⟨[], by ground(h), Refl()⟩,
             [part, .._] with (ih) => λ xs h => {
@@ -140,7 +140,7 @@ namespace List {
     }
 
     // If each element comes from something, the list comes from a list.
-    theorem all_come_from<A, B>({ f: A → B }, { P: A → Sort }, ys: List<B>): (∀ y ∈ ys, ∃ x: A, y = f(x) ∧ P(x)) → ∃ xs: List<A>, ys = map(xs, f) ∧ ∀ x ∈ xs, P(x) {
+    theorem all_come_from<A, B>({ f: A → B }, { P: A → Sort }, ys: List<B>): (∀ y ∈ ys, ∃ x: A, y = f(x) ∧ P(x)) → ∃ xs: List<A>, ys = xs.map(f) ∧ ∀ x ∈ xs, P(x) {
         match ys {
             [] => λ _ => ⟨[], Refl(), List::each_nil⟩,
             [_, .._] with (ih) => λ each => {
@@ -152,15 +152,15 @@ namespace List {
     }
 
     // What goes through `++` goes through `flatten`.
-    theorem through_flatten<A, B>({ f: List<A> → List<B> }, none: f([]) = [], append: ∀ xs, ys: List<A>, f(xs ++ ys) = f(xs) ++ f(ys), xss: List<List<A>>): f(xss.flatten()) = map(xss, f).flatten() {
+    theorem through_flatten<A, B>({ f: List<A> → List<B> }, none: f([]) = [], append: ∀ xs, ys: List<A>, f(xs ++ ys) = f(xs) ++ f(ys), xss: List<List<A>>): f(xss.flatten()) = xss.map(f).flatten() {
         match xss {
             [] => none,
             [xs, ..rest] with (ih) => {
-                have both: f(xs ++ rest.flatten()) = f(xs) ++ map(rest, f).flatten() := by rw(append, ih);
+                have both: f(xs ++ rest.flatten()) = f(xs) ++ rest.map(f).flatten() := by rw(append, ih);
                 both
             },
         }
     }
 
-    theorem map_flatten<A, B>(f: A → B, xss: List<List<A>>): map(xss.flatten(), f) = map(xss, λ xs => map(xs, f)).flatten() { through_flatten(f = λ xs => map(xs, f), Refl(), λ xs ys => map_append(xs, ys, f), xss) }
+    theorem map_flatten<A, B>(f: A → B, xss: List<List<A>>): xss.flatten().map(f) = xss.map(λ xs => xs.map(f)).flatten() { through_flatten(f = λ xs => xs.map(f), Refl(), λ xs ys => map_append(xs, ys, f), xss) }
 }

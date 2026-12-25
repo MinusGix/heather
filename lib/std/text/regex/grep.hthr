@@ -11,7 +11,7 @@ theorem Pattern::grep_iff(p: Pattern, text, line: Text): line ∈ p.grep(text) �
 
 // # How many there are
 // `grep -c`, with a table for the pattern.
-fn count_lines(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+fn count_lines(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
     let mut from: u64 = 0;
     let mut count: u64 = 0;
     while from < n {
@@ -26,21 +26,21 @@ fn count_lines(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n: u6
     count
 }
 
-theorem count_lines_is<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), start: u64, first: start.toNat() = t.width, xs: Text, n: u64, fits: n.toNat() <= len(xs)):
-    (count_lines(t.class, t.next, start, xs, n, fits)).toNat() = len(d.wanted(take(xs, n.toNat())))
+theorem count_lines_is<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), start: u64, first: start.toNat() = t.width, xs: Text, n: u64, fits: n.toNat() <= xs.len()):
+    (count_lines(t.class, t.next, start, xs, n, fits)).toNat() = d.wanted(xs.take(n.toNat())).len()
 {
     rw(count_lines);
     apply Loop::repeat_rule(count_lines::loop(t.class, t.next, start, xs, n, fits), Refl(),
-        λ(p: (from: u64, count: u64)) => p.from.toNat() <= n.toNat() ∧ p.count.toNat() <= p.from.toNat() ∧ p.count.toNat() + len(d.wanted(window(xs, p.from.toNat(), n.toNat()))) = len(d.wanted(take(xs, n.toNat()))),
-        λ(p: (from: u64, count: u64)) => p.count.toNat() = len(d.wanted(take(xs, n.toNat()))));
-    ?start := ⟨by omega, by omega, cong_fn(λ text => len(d.wanted(text)), window_from_start(xs, n.toNat()))⟩;
+        λ(p: (from: u64, count: u64)) => p.from.toNat() <= n.toNat() ∧ p.count.toNat() <= p.from.toNat() ∧ p.count.toNat() + d.wanted(xs.window(p.from.toNat(), n.toNat())).len() = d.wanted(xs.take(n.toNat())).len(),
+        λ(p: (from: u64, count: u64)) => p.count.toNat() = d.wanted(xs.take(n.toNat())).len());
+    ?start := ⟨by omega, by omega, cong_fn(λ text => d.wanted(text).len(), window_from_start(xs, n.toNat()))⟩;
     ?keeps := λ p more so_far => {
         have ⟨inside, few, total⟩ := so_far;
         have ⟨after, within⟩ := find_line_inside(right, start, first, xs, n, p.from, fits, inside);
         have next := next_line(right, start, first, xs, n, p.from, fits, inside, by omega);
         rw(next) in total;
         if found: _ {
-            have one: p.count.toNat() + (len(d.wanted(window(xs, (find_line(t.class, t.next, start, xs, n, p.from, fits)).toNat(), n.toNat()))) + 1) = len(d.wanted(take(xs, n.toNat()))) := {
+            have one: p.count.toNat() + (d.wanted(xs.window((find_line(t.class, t.next, start, xs, n, p.from, fits)).toNat(), n.toNat())).len() + 1) = d.wanted(xs.take(n.toNat())).len() := {
                 rw(-total);
                 if same: _ { false_elim(by omega) } else { by omega }
             };
@@ -55,7 +55,7 @@ theorem count_lines_is<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d),
         have ⟨inside, _, total⟩ := so_far;
         have ends: p.from.toNat() = n.toNat() := by omega;
         rw(ends, window_empty(xs, n.toNat())) in total;
-        have none: len(d.wanted([])) = 0 := Refl();
+        have none: d.wanted([]).len() = 0 := Refl();
         by omega
     };
 }
@@ -65,7 +65,7 @@ namespace Pattern {
     // The search also has to see a newline.
     fn or_newline(p: Pattern) → Pattern { Alt(Plain(Regex::Range(10, 10)), p) }
 
-    fn first_letters(p: Pattern) → List<ℕ> { filter([0, ..p.or_newline().cuts()], λ c => c < 256) }
+    fn first_letters(p: Pattern) → List<ℕ> { [0, ..p.or_newline().cuts()].filter(λ c => c < 256) }
 
     // The table for a search. `None` if it doesn't fit into numbers of 16 bits.
     fn found_table(p: Pattern) → Option<ByteTable> { p.in_line().search().table([None, Some(p.in_line().start)], p.or_newline().alike, p.first_letters()) }
@@ -115,10 +115,10 @@ namespace Pattern {
 
     theorem read_alike(p: Pattern, { again: List<Pattern> }, new: ∀ q ∈ again, q = p, { o: Open }, fine: p.Follows(Some(o)), { c, e: ℕ }, like: p.alike(c, e)): o.read(again, c) = o.read(again, e) {
         have after := p.read_follows(new, fine, c);
-        have moved: map(o.paths, λ q => q.next(o.behind, Some(c))) = map(o.paths, λ q => q.next(o.behind, Some(e))) := map_cong_mem(o.paths, _, _, λ q m => q.next_alike(fine(q, m, c, e, like)));
+        have moved: o.paths.map(λ q => q.next(o.behind, Some(c))) = o.paths.map(λ q => q.next(o.behind, Some(e))) := map_cong_mem(o.paths, _, _, λ q m => q.next_alike(fine(q, m, c, e, like)));
         rw(Open::read, List::flat_map) in after;
         rw(Open::read, List::flat_map, -moved);
-        let paths := once(again ++ (map(o.paths, λ q => q.next(o.behind, Some(c)))).flatten());
+        let paths := once(again ++ (o.paths.map(λ q => q.next(o.behind, Some(c)))).flatten());
         have side: paths.any(looks) → Side::of(c) = Side::of(e) := λ some => {
             let ⟨q, m, looks⟩ := List::any_iff.mp(some);
             q.looks_alike(looks, after(q, m, c, e, like))
@@ -203,7 +203,7 @@ namespace Pattern {
     }
 
     // For a program that counts the lines with `p` in them.
-    theorem count_is(p: Pattern, has: p.has_table(), start: u64, first: start.toNat() = p.table().width, xs: Text, n: u64, fits: n.toNat() <= len(xs)):
-        (count_lines(p.table().class, p.table().next, start, xs, n, fits)).toNat() = len(p.grep(take(xs, n.toNat())))
+    theorem count_is(p: Pattern, has: p.has_table(), start: u64, first: start.toNat() = p.table().width, xs: Text, n: u64, fits: n.toNat() <= xs.len()):
+        (count_lines(p.table().class, p.table().next, start, xs, n, fits)).toNat() = p.grep(xs.take(n.toNat())).len()
     { count_lines_is(p.table_searches(has), start, first, xs, n, fits) }
 }

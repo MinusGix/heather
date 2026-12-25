@@ -78,9 +78,9 @@ fn length(xs: List<Nat>) → Nat {
     for x in xs { out = out + 1; }
     out
 }
-theorem length_is(xs: List<Nat>): length(xs) == len(xs) {
+theorem length_is(xs: List<Nat>): length(xs) == xs.len() {
     rw(length);
-    apply Loop::keeps(length::loop, λ done out => out == len(done));
+    apply Loop::keeps(length::loop, λ done out => out == done.len());
     λ done x out same => {
         rw(len_append, same);
         Refl()

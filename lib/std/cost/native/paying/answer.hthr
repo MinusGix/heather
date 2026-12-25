@@ -122,10 +122,10 @@ namespace Native {
         }
     }
 
-    fn with_answer(params: List<Ty>, outs: Ways(), v: Vals(params), x: Left(outs)) → ℕ → ℕ { λ k => if leb(Succ(k), len(params)) { numbers(params)(v)(k) } else { answer_numbers(outs)(x)(k - len(params)) } }
+    fn with_answer(params: List<Ty>, outs: Ways(), v: Vals(params), x: Left(outs)) → ℕ → ℕ { λ k => if leb(Succ(k), params.len()) { numbers(params)(v)(k) } else { answer_numbers(outs)(x)(k - params.len()) } }
 
     theorem ends_with_answer(params: List<Ty>, v: Vals(params), args: ℕ → ℕ, outs: Ways()):
-        ∀ x: Left(outs), (∀ k: ℕ, k < len(params) → args(k) = numbers(params)(v)(k)) → (∀ k: ℕ, args(len(params) + k) = answer_numbers(outs)(x)(k)) → Ends_as(args, params, true, v, outs)(x)
+        ∀ x: Left(outs), (∀ k: ℕ, k < params.len() → args(k) = numbers(params)(v)(k)) → (∀ k: ℕ, args(params.len() + k) = answer_numbers(outs)(x)(k)) → Ends_as(args, params, true, v, outs)(x)
     {
         match outs {
             Nil => λ _ _ _ => (),
@@ -141,8 +141,8 @@ namespace Native {
             rw(with_answer, leb_true(_, _, small));
             Refl()
         }, λ k => {
-            have over: leb(Succ(len(params) + k), len(params)) = false := leb_false(_, _, (by omega: len(params) < Succ(len(params) + k)));
-            rw(with_answer, over, (by omega: len(params) + k - len(params) = k));
+            have over: leb(Succ(params.len() + k), params.len()) = false := leb_false(_, _, (by omega: params.len() < Succ(params.len() + k)));
+            rw(with_answer, over, (by omega: params.len() + k - params.len() = k));
             Refl()
         })
     }
@@ -210,7 +210,7 @@ namespace Native {
     fn NativeCode::answered_with({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices) → List<Part<ℕ>> {
         match plan_for(p, n.routine, n.code, true) {
             None => [Part::text("nobody pays for a loop in this function. Say how many rounds are left of each loop, with time_by")],
-            Some(plan) => [Part::text("the bound that the code gives is ")] ++ say_sum(plan.bound) ++ [Part::text(", where #0 is the first argument, and #"), Part::number(len(n.routine.params)), Part::text(" is the answer")],
+            Some(plan) => [Part::text("the bound that the code gives is ")] ++ say_sum(plan.bound) ++ [Part::text(", where #0 is the first argument, and #"), Part::number(n.routine.params.len()), Part::text(" is the answer")],
         }
     }
 

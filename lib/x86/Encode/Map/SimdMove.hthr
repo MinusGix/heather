@@ -420,7 +420,7 @@ namespace SimdMove {
     // MOVMSKPD
     fn simdMoveForms(x: SimdMove) → List<Form> {
         match x {
-            mov(a, lane, f, dst, reg(src)) => append(vecLoad([Field::form(Field::masking, f), Field::vecReg(dst), Field::vecMem(VecMem::reg(src))], a, lane), vecStore(When::register, [Field::form(Field::masking, f), Field::vecRm(dst), Field::vecReg(src)], a, lane)),
+            mov(a, lane, f, dst, reg(src)) => vecLoad([Field::form(Field::masking, f), Field::vecReg(dst), Field::vecMem(VecMem::reg(src))], a, lane) ++ vecStore(When::register, [Field::form(Field::masking, f), Field::vecRm(dst), Field::vecReg(src)], a, lane),
             mov(a, lane, f, dst, mem(src)) => vecLoad([Field::form(Field::masking, f), Field::vecReg(dst), Field::vecMem(VecMem::mem(src))], a, lane),
             movStore(a, lane, f, dst, src) => vecStore(When::memory, [Field::form(Field::mergeMask, f), Field::mem(dst), Field::vecReg(src)], a, lane),
             lddqu(f, dst, src) => Form::vector(MandatoryPrefix::pF2, 0x0FF0, [Line::sse([Feature::sse3]), Line::vexAvx], [Field::form(Field::invalid, f), Field::vecReg(dst), Field::mem(src)]),
@@ -433,14 +433,14 @@ namespace SimdMove {
             movntScalar(b64, dst, src) => Form::vector(MandatoryPrefix::pF2, 0x0F2B, [Line::sse([Feature::sse4a])], [Field::mem(dst), Field::vecReg(src)]),
             movFromInt(e, lane, dst, src) => {
                 let parts: List<Operands> = [Field::encoding(e), Field::vecReg(dst), Field::gprMem(src)];
-                append(fromInt(parts, lane), lowestLoad(When::memory, parts, lane))
+                fromInt(parts, lane) ++ lowestLoad(When::memory, parts, lane)
             },
             movToInt(e, lane, dst, src) => {
                 let parts: List<Operands> = [Field::encoding(e), Field::gprMem(dst), Field::vecReg(src)];
-                append(toInt(parts, lane), lowestStore(When::memory, parts, lane))
+                toInt(parts, lane) ++ lowestStore(When::memory, parts, lane)
             },
-            movLowest(e, lane, dst, src) => append(lowestLoad(When::register, [Field::encoding(e), Field::vecReg(dst), Field::vecRm(src)], lane), lowestStore(When::register, [Field::encoding(e), Field::vecRm(dst), Field::vecReg(src)], lane)),
-            movScalar(lane, x) => append(scalarMove(0x10, When::register, [Field::merged(Field::masking, Field::vecReg, Field::vecRm, x)], lane), scalarMove(0x11, When::register, [Field::merged(Field::masking, Field::vecRm, Field::vecReg, x)], lane)),
+            movLowest(e, lane, dst, src) => lowestLoad(When::register, [Field::encoding(e), Field::vecReg(dst), Field::vecRm(src)], lane) ++ lowestStore(When::register, [Field::encoding(e), Field::vecRm(dst), Field::vecReg(src)], lane),
+            movScalar(lane, x) => scalarMove(0x10, When::register, [Field::merged(Field::masking, Field::vecReg, Field::vecRm, x)], lane) ++ scalarMove(0x11, When::register, [Field::merged(Field::masking, Field::vecRm, Field::vecReg, x)], lane),
             movScalarLoad(lane, f, dst, src) => scalarMove(0x10, When::memory, [SimdField::scalarForm(Field::masking, f), Field::vecReg(dst), Field::mem(src)], lane),
             movScalarStore(lane, f, dst, src) => scalarMove(0x11, When::memory, [SimdField::scalarForm(Field::mergeMask, f), Field::mem(dst), Field::vecReg(src)], lane),
             movHalf(single, low, x) => Form::vector(MandatoryPrefix::np, 0x0F12, only128(Feature::sse, Nil, WBit::w0, 8), [Field::mergeInto(Field::vecMem, x)]),
@@ -455,7 +455,7 @@ namespace SimdMove {
             duplicateHalf(low, x) => Form::vector(MandatoryPrefix::pF3, 0x0F12, wholeVector(Feature::sse3, WBit::w0), [Field::unary(Field::vecMem, x)]),
             duplicateHalf(high, x) => Form::vector(MandatoryPrefix::pF3, 0x0F16, wholeVector(Feature::sse3, WBit::w0), [Field::unary(Field::vecMem, x)]),
             pinsr(lane, x, index) => pinsr([Field::mergeInto(Field::gprMem, x), Field::imm8(index)], lane),
-            pextr(e, b16, reg(dst), src, index) => append(Form::vector(MandatoryPrefix::p66, 0x0FC5, only128(Feature::sse2, [Feature::avx512bw], WBit::wig, 2), [Field::encoding(e), Field::regGpr(dst), Field::vecRm(src), Field::imm8(index)]), pextr([Field::encoding(e), Field::gprMem(GprMem::reg(dst)), Field::vecReg(src), Field::imm8(index)], Size::b16)),
+            pextr(e, b16, reg(dst), src, index) => Form::vector(MandatoryPrefix::p66, 0x0FC5, only128(Feature::sse2, [Feature::avx512bw], WBit::wig, 2), [Field::encoding(e), Field::regGpr(dst), Field::vecRm(src), Field::imm8(index)]) ++ pextr([Field::encoding(e), Field::gprMem(GprMem::reg(dst)), Field::vecReg(src), Field::imm8(index)], Size::b16),
             pextr(e, lane, dst, src, index) => pextr([Field::encoding(e), Field::gprMem(dst), Field::vecReg(src), Field::imm8(index)], lane),
             extractps(e, dst, src, index) => Form::vector(MandatoryPrefix::p66, 0x0F3A17, only128(Feature::sse41, Nil, WBit::wig, 4), [Field::encoding(e), Field::gprMem(dst), Field::vecReg(src), Field::imm8(index)]),
             insertps(x, src, dst, zeroed) => Form::vector(MandatoryPrefix::p66, 0x0F3A21, only128(Feature::sse41, Nil, WBit::w0, 4), [Field::mergeInto(Field::vecMem, x), Field::imm8(BitVec::append(BitVec::append(src, dst), zeroed))]),

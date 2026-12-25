@@ -142,7 +142,7 @@ namespace Native {
     fn pairs(ss: List<Span>) → (Nat → Bool) → List<Pair<Span, Span>> {
         match ss {
             Nil => λ _ => Nil,
-            Cons(s, ss) with (rest) => λ may => append(against(s, may(0), ss)(λ i => may(Succ(i))), rest(λ i => may(Succ(i))))
+            Cons(s, ss) with (rest) => λ may => against(s, may(0), ss)(λ i => may(Succ(i))) ++ rest(λ i => may(Succ(i)))
         }
     }
 
@@ -157,7 +157,7 @@ namespace Native {
 
     theorem if_and(c, a, b: Bool): (if c { Bool::and(a, b) } else { false }) = Bool::and(if c { a } else { false }, b) { by ground() }
 
-    theorem apart_append(words: Nat → Bits(64), ps, qs: List<Pair<Span, Span>>): pairs_apart(words, append(ps, qs)) = Bool::and(pairs_apart(words, ps), pairs_apart(words, qs)) {
+    theorem apart_append(words: Nat → Bits(64), ps, qs: List<Pair<Span, Span>>): pairs_apart(words, ps ++ qs) = Bool::and(pairs_apart(words, ps), pairs_apart(words, qs)) {
         match ps {
             Nil => Refl(),
             Cons(p, ps) with (ih) => map_eq(λ(r: Bool) => if clear_ranges(span_range(words, p.fst), span_range(words, p.snd)) { r } else { false }, _, _, ih).trans(if_and(_, _, _))
@@ -416,7 +416,7 @@ namespace Native {
         }
     }
 
-    theorem pairs_joined(n: Nat, ps, qs: List<Pair<Span, Span>>, h: PairsOk(n, ps), g: PairsOk(n, qs)): PairsOk(n, append(ps, qs)) {
+    theorem pairs_joined(n: Nat, ps, qs: List<Pair<Span, Span>>, h: PairsOk(n, ps), g: PairsOk(n, qs)): PairsOk(n, ps ++ qs) {
         match ps generalizing (h) {
             Nil => g,
             Cons(_, _) with (ih) => (h.fst, ih(h.snd))

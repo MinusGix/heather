@@ -53,7 +53,7 @@ theorem eg_propagate_fallback<Op, R>(fuel: Nat, b: EGraph<Op, R>, w: Op → Nat,
             Cons(i, rest) => {
                 let wave := Cons(i, rest);
                 let next := eg_extract_round(wave, b, w, t, t);
-                ih(eg_wake(b, wave, t, next), next, visits + len(wave))
+                ih(eg_wake(b, wave, t, next), next, visits + wave.len())
             },
         },
     }

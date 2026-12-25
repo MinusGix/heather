@@ -14,6 +14,8 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Simd;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace FloatLane {
     // The number nearest to `a / b`.
@@ -45,7 +47,7 @@ namespace FloatLane {
                 let lost = (! Ieee::isNan(before)) && bne(Ieee::compare(before, after), FloatOrder::equal);
                 {
                     let r = Ieee::operate(t, c, [x], Ieee::exactly(after));
-                    FloatResult(value = r.value, raised = append(append(r.raised, Ieee::raisedIf(lost && Ieee::subnormal(t, after), FloatException::underflow)), Ieee::raisedIf(lost, FloatException::inexact)))
+                    FloatResult(value = r.value, raised = (r.raised ++ Ieee::raisedIf(lost && Ieee::subnormal(t, after), FloatException::underflow)) ++ Ieee::raisedIf(lost, FloatException::inexact))
                 }
             }
         }

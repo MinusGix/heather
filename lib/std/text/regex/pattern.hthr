@@ -51,10 +51,10 @@ namespace Place {
     }
 
     // From `a` over the letters of `w` to `b`.
-    fn Over(a: Place, w: List<ℕ>, b: Place) → Type { a.ahead = w ++ b.ahead ∧ b.behind = rev(w) ++ a.behind }
+    fn Over(a: Place, w: List<ℕ>, b: Place) → Type { a.ahead = w ++ b.ahead ∧ b.behind = w.rev() ++ a.behind }
 
     // The line that the place is in.
-    fn line(a: Place) → List<ℕ> { rev(a.behind) ++ a.ahead }
+    fn line(a: Place) → List<ℕ> { a.behind.rev() ++ a.ahead }
 
     // The same place of the line that is read backwards.
     fn turned(a: Place) → Place { Place { behind: a.ahead, ahead: a.behind } }
@@ -146,16 +146,16 @@ namespace Pattern {
                 Some(c) => if r.deriv_simp(c) = Regex::NoMatch { [] } else { [Plain(r.deriv_simp(c))] },
             },
             At(_) => [],
-            Seq(p, q) => map(p.next(behind, ahead), λ x => x.seq(q)) ++ (if p.stays(behind, ahead) { q.next(behind, ahead) } else { [] }),
+            Seq(p, q) => p.next(behind, ahead).map(λ x => x.seq(q)) ++ (if p.stays(behind, ahead) { q.next(behind, ahead) } else { [] }),
             Alt(p, q) => p.next(behind, ahead) ++ q.next(behind, ahead),
-            Star(p) => map(p.next(behind, ahead), λ x => x.seq(Star(p))),
+            Star(p) => p.next(behind, ahead).map(λ x => x.seq(Star(p))),
         }
     }
 
     theorem over_none({ a, b: Place }, h: a.Over([], b)): b = a {
         match a generalizing (h) {
             Place { behind, ahead } => match b generalizing (h) {
-                Place { behind, ahead } => by ground(h, Place::Over, rev),
+                Place { behind, ahead } => by ground(h, Place::Over, List::rev),
             },
         }
     }
@@ -163,12 +163,12 @@ namespace Pattern {
     theorem over_both({ a, m, b: Place }, { u, v: List<ℕ> }, f: a.Over(u, m), g: m.Over(v, b)): a.Over(u ++ v, b) {
         have ⟨there, moved⟩ := f;
         have ⟨there2, moved2⟩ := g;
-        ⟨by rw(there, there2, append_assoc(u, v, b.ahead)), by rw(moved2, moved, rev_append(u, v), append_assoc(rev(v), rev(u), a.behind))⟩
+        ⟨by rw(there, there2, append_assoc(u, v, b.ahead)), by rw(moved2, moved, rev_append(u, v), append_assoc(v.rev(), u.rev(), a.behind))⟩
     }
 
     theorem over_parts({ a, b: Place }, u, v: List<ℕ>, h: a.Over(u ++ v, b)): ∃ m: Place, a.Over(u, m) ∧ m.Over(v, b) {
         have ⟨there, moved⟩ := h;
-        ⟨Place { behind: rev(u) ++ a.behind, ahead: v ++ b.ahead }, ⟨by rw(there, append_assoc(u, v, b.ahead)), Refl()⟩, ⟨Refl(), by rw(moved, rev_append(u, v), append_assoc(rev(v), rev(u), a.behind))⟩⟩
+        ⟨Place { behind: u.rev() ++ a.behind, ahead: v ++ b.ahead }, ⟨by rw(there, append_assoc(u, v, b.ahead)), Refl()⟩, ⟨Refl(), by rw(moved, rev_append(u, v), append_assoc(v.rev(), u.rev(), a.behind))⟩⟩
     }
 
     theorem seq_goes(p, q: Pattern, a, b: Place): (p.seq(q)).Goes(a, b) ↔ Seq(p, q).Goes(a, b) {
@@ -203,7 +203,7 @@ namespace Pattern {
     // The letter that is read first.
     theorem over_letter({ behind, rest, w: List<ℕ> }, { c, d: ℕ }, { b: Place }): Place { behind: behind, ahead: [c, ..rest] }.Over([d, ..w], b) ↔ d = c ∧ Place { behind: [c, ..behind], ahead: rest }.Over(w, b) {
         rw(Place::Over);
-        rw(rev, append_assoc(rev(w), [d], behind));
+        rw(List::rev, append_assoc(w.rev(), [d], behind));
         ⟨λ ⟨there, moved⟩ => {
             have same: d = c := by ground(there);
             rw(same) in there;

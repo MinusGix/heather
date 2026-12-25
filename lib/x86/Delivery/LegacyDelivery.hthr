@@ -26,6 +26,7 @@ import x86::State::Segment;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
 
 namespace Delivery {
     // Virtual-8086 code is left only for level 0, but the stack of another level may fault first.
@@ -63,12 +64,12 @@ namespace Delivery {
         let frame <- Delivery::savedFrame(e, r.cs.selector);
         let data <- Sem::mapM(|seg| framed(Regs::segment(r, seg).selector), leftBehind(r));
         let outer <- if beq(cpl, r.cpl) { Sem::pure(Nil) } else { Sem::pure([(<- framed(frame.ss)), frame.rsp]) };
-        let inner: List<Bits(64)> = append([frame.rflags, (<- framed(frame.cs)), frame.rip], List::ofOption((<- Delivery::errorCode(e))));
+        let inner: List<Bits(64)> = [frame.rflags, (<- framed(frame.cs)), frame.rip] ++ List::ofOption((<- Delivery::errorCode(e)));
         <- SegmentLoad::setCode(cs, cpl);
         <- Delivery::startHandler(gate);
         <- Sem::when(bne(cpl, r.cpl), Tss::switchStack(Interrupt::setsExt(e)));
         let stack = (<- Sem::regs).ss.selector;
-        <- Delivery::saveFrames(e, ReturnFrame::interrupted(frame, r), size, Sem::pure(None), Gate::pushGateFrame(Interrupt::faultCode(e, if beq(cpl, r.cpl) { ErrorIndex::none } else { ErrorIndex::segment(stack) }), 0, List::map(|w| Sem::pure(MoveSource::value(Bits::zext(Size::bits(size), w))), append(append(data, outer), inner)), gate.target));
+        <- Delivery::saveFrames(e, ReturnFrame::interrupted(frame, r), size, Sem::pure(None), Gate::pushGateFrame(Interrupt::faultCode(e, if beq(cpl, r.cpl) { ErrorIndex::none } else { ErrorIndex::segment(stack) }), 0, List::map(|w| Sem::pure(MoveSource::value(Bits::zext(Size::bits(size), w))), (data ++ outer) ++ inner), gate.target));
         Sem::forM(clearSegment, leftBehind(r))
     }
 

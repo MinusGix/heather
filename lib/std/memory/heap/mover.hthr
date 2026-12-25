@@ -25,14 +25,14 @@ class Mover<M> {
     back: &mut M → &mut List<u64> → u64 → u64 → u64 → Unit,
     done: &mut M → u64 → u64 → Unit,
     // The heap has as many words as before.
-    long_out: ∀ m: M, ∀ words: List<u64>, ∀ p, b, i: u64, len((out(m, words, p, b, i)).snd) = len(words),
-    long_back: ∀ m: M, ∀ words: List<u64>, ∀ b, i, p: u64, len((back(m, words, b, i, p)).snd) = len(words),
+    long_out: ∀ m: M, ∀ words: List<u64>, ∀ p, b, i: u64, (out(m, words, p, b, i)).snd.len() = words.len(),
+    long_back: ∀ m: M, ∀ words: List<u64>, ∀ b, i, p: u64, (back(m, words, b, i, p)).snd.len() = words.len(),
 }
 
 // Nothing is different but the words of the `k` pages from page `p` on.
 struct OnlyPages(xs, after: List<u64>, p, k: Nat) {
-    long: len(after) = len(xs),
-    others: ∀ i: Nat, i < 512 * p ∨ 512 * (p + k) <= i → nth(after, i) = nth(xs, i)
+    long: after.len() = xs.len(),
+    others: ∀ i: Nat, i < 512 * p ∨ 512 * (p + k) <= i → after.get(i) = xs.get(i)
 }
 
 theorem OnlyPages::none(xs: List<u64>, p, k: Nat): OnlyPages(xs, xs, p, k) { OnlyPages::mk(Refl(), λ _ _ => Refl()) }
@@ -78,7 +78,7 @@ struct NoPlace(s, after: Places, b, k: Nat) {
 
 struct Wrote(s, after: Places, b: Nat, xs: List<u64>) {
     size: SameSize(s, after, b),
-    now: take(after.words(b), len(xs)) = xs
+    now: after.words(b).take(xs.len()) = xs
 }
 
 // What the heap needs to know of a mover. As long as at most `most` pages have a place, there
@@ -86,7 +86,7 @@ struct Wrote(s, after: Places, b: Nat, xs: List<u64>) {
 // holds after it moved, no law says.
 class Moves<M: Mover> {
     seen: M → Places,
-    long: ∀ m: M, ∀ x: Nat, len((seen(m)).words(x)) = 512 * (seen(m)).held(x),
+    long: ∀ m: M, ∀ x: Nat, (seen(m)).words(x).len() = 512 * (seen(m)).held(x),
     part: ∀ m: M, ∀ x: Nat, (seen(m)).held(x) <= (seen(m)).all,
     same: ∀ m, after: M, (∀ x: Nat, (seen(after)).held(x) = (seen(m)).held(x)) → (seen(after)).all = (seen(m)).all,
     placed: ∀ m: M, ∀ k: u64, 1 <= k.toNat() → (seen(m)).all + k.toNat() <= (M.most).toNat() → NewPlace(seen(m), seen((M.place(m, k)).snd), ((M.place(m, k)).fst).toNat(), k.toNat()),
@@ -95,5 +95,5 @@ class Moves<M: Mover> {
     left: ∀ m: M, ∀ b, k: u64, 1 <= k.toNat() → (seen(m)).held(b.toNat()) = k.toNat() → NoPlace(seen(m), seen(M.done(m, b, k)), b.toNat(), k.toNat()),
     // The program writes to a place.
     write: M → Nat → List<u64> → M,
-    wrote: ∀ m: M, ∀ b: Nat, ∀ xs: List<u64>, len(xs) <= 512 * (seen(m)).held(b) → Wrote(seen(m), seen(write(m, b, xs)), b, xs),
+    wrote: ∀ m: M, ∀ b: Nat, ∀ xs: List<u64>, xs.len() <= 512 * (seen(m)).held(b) → Wrote(seen(m), seen(write(m, b, xs)), b, xs),
 }

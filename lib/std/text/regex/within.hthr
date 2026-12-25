@@ -95,9 +95,9 @@ namespace Pattern {
         match p {
             Plain(_) => Refl(),
             At(_) => Refl(),
-            Seq(_, _) with (f, g) => by ground(f, g, next, map),
+            Seq(_, _) with (f, g) => by ground(f, g, next, List::map),
             Alt(_, _) with (f, g) => by ground(f, g, next),
-            Star(_) with (f) => by ground(f, next, map),
+            Star(_) with (f) => by ground(f, next, List::map),
         }
     }
 }
@@ -283,7 +283,7 @@ namespace Pattern {
     }
 
     // A place in the line is the one where it starts, or one after a letter.
-    theorem later_iff({ p: Pattern }, ahead: List<ℕ>): ∀ behind: List<ℕ>, p.Begins(Place { behind: behind, ahead: ahead }) ∨ Later([p], ahead)(behind) ↔ ∃ u, v: List<ℕ>, ahead = u ++ v ∧ p.Begins(Place { behind: rev(u) ++ behind, ahead: v }) {
+    theorem later_iff({ p: Pattern }, ahead: List<ℕ>): ∀ behind: List<ℕ>, p.Begins(Place { behind: behind, ahead: ahead }) ∨ Later([p], ahead)(behind) ↔ ∃ u, v: List<ℕ>, ahead = u ++ v ∧ p.Begins(Place { behind: u.rev() ++ behind, ahead: v }) {
         match ahead {
             [] => λ behind => ⟨λ h => match h {
                 Inl(begins) => ⟨[], [], Refl(), begins⟩,
@@ -302,7 +302,7 @@ namespace Pattern {
                     };
                     let ⟨u, v, whole, begins⟩ := ih([c, ..behind]).mp(there);
                     ⟨[c, ..u], v, by rw(whole), {
-                        rw(rev, append_assoc(rev(u), [c], behind));
+                        rw(List::rev, append_assoc(u.rev(), [c], behind));
                         begins
                     }⟩
                 },
@@ -315,7 +315,7 @@ namespace Pattern {
                 [d, ..u] => {
                     have first: c = d := by ground(whole);
                     have rest_is: rest = u ++ v := by ground(whole);
-                    rw(rev, append_assoc(rev(u), [d], behind), -first) in begins;
+                    rw(List::rev, append_assoc(u.rev(), [d], behind), -first) in begins;
                     match ih([c, ..behind]).mpr(⟨u, v, rest_is, begins⟩) {
                         Inl(begins) => Inr(Inl(one_begins_iff.mpr(begins))),
                         Inr(later) => Inr(Inr(later)),
@@ -329,10 +329,10 @@ namespace Pattern {
     theorem in_line_iff(p: Pattern, line: List<ℕ>): p.in_line().run(line) ↔ p.Within(line) {
         have run := follow_iff([p], Open::at(Nothing, [p]), line)([], Open::at(Nothing, [p]), Open::at_knows([p], Place { behind: [], ahead: line }));
         have places := later_iff(line)([]);
-        run.trans((iff_or_congr(one_begins_iff, Iff::refl)).trans(places)).trans(⟨λ ⟨u, v, whole, begins⟩ => ⟨Place { behind: rev(u) ++ [], ahead: v }, {
-            rw(Place::line, append_nil(rev(u)), rev_involutive(u));
+        run.trans((iff_or_congr(one_begins_iff, Iff::refl)).trans(places)).trans(⟨λ ⟨u, v, whole, begins⟩ => ⟨Place { behind: u.rev() ++ [], ahead: v }, {
+            rw(Place::line, append_nil(u.rev()), rev_involutive(u));
             whole.symm
-        }, begins⟩, λ ⟨a, whole, begins⟩ => ⟨rev(a.behind), a.ahead, whole.symm, {
+        }, begins⟩, λ ⟨a, whole, begins⟩ => ⟨a.behind.rev(), a.ahead, whole.symm, {
             rw(rev_involutive(a.behind), append_nil(a.behind));
             begins
         }⟩⟩)
@@ -364,12 +364,12 @@ namespace Pattern {
 
     // Without an anchor, it only matters which letters are found.
     theorem plain_within(r: Regex, line: List<ℕ>): Plain(r).Within(line) ↔ ∃ before, found, after: List<ℕ>, line = before ++ found ++ after ∧ r.Denotes(found) {
-        ⟨λ ⟨a, whole, b, found, over, is⟩ => ⟨rev(a.behind), found, b.ahead, whole.symm.trans(cong_fn(λ t => rev(a.behind) ++ t, over.left)), is⟩, λ ⟨before, found, after, whole, is⟩ => ⟨Place { behind: rev(before), ahead: found ++ after }, (cong_fn(λ t => t ++ found ++ after, rev_involutive(before))).trans(whole.symm), Place { behind: rev(found) ++ rev(before), ahead: after }, found, ⟨Refl(), Refl()⟩, is⟩⟩
+        ⟨λ ⟨a, whole, b, found, over, is⟩ => ⟨a.behind.rev(), found, b.ahead, whole.symm.trans(cong_fn(λ t => a.behind.rev() ++ t, over.left)), is⟩, λ ⟨before, found, after, whole, is⟩ => ⟨Place { behind: before.rev(), ahead: found ++ after }, (cong_fn(λ t => t ++ found ++ after, rev_involutive(before))).trans(whole.symm), Place { behind: found.rev() ++ before.rev(), ahead: after }, found, ⟨Refl(), Refl()⟩, is⟩⟩
     }
 }
 
 // # Letters that a pattern doesn't tell apart
-theorem map_cong_mem<A, B>(xs: List<A>, f, g: A → B, same: ∀ x ∈ xs, f(x) = g(x)): map(xs, f) = map(xs, g) {
+theorem map_cong_mem<A, B>(xs: List<A>, f, g: A → B, same: ∀ x ∈ xs, f(x) = g(x)): xs.map(f) = xs.map(g) {
     match xs {
         [] => Refl(),
         [x, .._] with (ih) => cong_args(λ(y: B, ys: List<B>) => [y, ..ys], same(x, Inl(Refl())), ih(λ y m => same(y, Inr(m)))),

@@ -30,7 +30,7 @@ fn InRoom(bs: Contents, b, room: Nat, xs: List<u64>) → Type {
 }
 
 struct In(bs: Contents, v: VecAt, xs: List<u64>) {
-    size: v.len.toNat() = len(xs),
+    size: v.len.toNat() = xs.len(),
     items: InRoom(bs, v.start.toNat(), v.room.toNat(), xs)
 }
 
@@ -72,7 +72,7 @@ struct Pushed<M: Remembers>(s: M, bs: Contents, v, after: VecAt, xs: List<u64>, 
     log: List<Ask>,
     cs: Contents,
     now: M.Now(s, log, h, cs),
-    lies: In(cs, after, append(xs, [x])),
+    lies: In(cs, after, xs ++ [x]),
     // Its block was its own before, or nobody's.
     own: v.Owns(after.start.toNat()) ∨ bs(after.start.toNat()) = None,
     others: ∀ b: Nat, ¬(v.Owns(b)) → ¬(b = after.start.toNat()) → cs(b) = bs(b)
@@ -96,7 +96,7 @@ theorem has_room(len, room: u64, low: len < room, none: room.toNat() = 0): Empty
 theorem Now::in_place<M: Remembers>({ s, h: M }, { log: List<Ask> }, { bs: Contents }, now: M.Now(s, log, h, bs), v: VecAt, xs: List<u64>, l: In(bs, v, xs), x: u64, low: v.len < v.room): Pushed(s, bs, v, VecAt::mk(v.start, v.len + 1, v.room), xs, x, M.set_word(h, v.start, v.len, x)) {
     have some: ¬(v.room.toNat() = 0) := has_room(_, _, low);
     let t := put_behind(now, v.start, v.len, l.items.block(some), l.size, low, x);
-    Pushed::mk(log, t.cs, t.now, In::mk(next_len(v.len, len(xs), l.size, len_one_more(xs, x), low), InRoom::of(t.items)), Inl(⟨some, Refl()⟩), λ b _ not => t.others(b, not))
+    Pushed::mk(log, t.cs, t.now, In::mk(next_len(v.len, xs.len(), l.size, len_one_more(xs, x), low), InRoom::of(t.items)), Inl(⟨some, Refl()⟩), λ b _ not => t.others(b, not))
 }
 
 // It takes a larger block, and the items go there.
@@ -112,8 +112,8 @@ theorem Now::moved<M: Remembers>({ s, h1: M }, { log: List<Ask> }, { bs: Content
         have few := old.fits;
         have long := old.long;
         have found := f.long;
-        have in_old: v.len.toNat() <= len(old.ws) := by omega;
-        have in_new: v.len.toNat() <= len(f.found) := by omega;
+        have in_old: v.len.toNat() <= old.ws.len() := by omega;
+        have in_new: v.len.toNat() <= f.found.len() := by omega;
         let c := copied_right(f.now, v.start, b, v.len, old.ws, f.found, still, bs.here(b.toNat(), _), apart, in_old, in_new);
         have items: InBlock(c.cs, b.toNat(), n.toNat(), xs) := InBlock::mk(c.ws, c.here, c.long.trans(f.long), {
             rw(-size);
@@ -124,7 +124,7 @@ theorem Now::moved<M: Remembers>({ s, h1: M }, { log: List<Ask> }, { bs: Content
         let t := put_behind(c.now, b, v.len, items, size, more, x);
         have had: t.cs(v.start.toNat()) = Some(old.ws) := t.others(_, apart).trans(c.others(_, apart).trans(still));
         have gave := M.given(s, _, _, _, t.now, v.start, v.room, old.ws, had, old.long);
-        Pushed::mk(_, t.cs.with (v.start.toNat(), None), gave, In::mk(next_len(v.len, len(xs), size, len_one_more(xs, x), more), InRoom::of(InBlock::stays(t.items, t.cs.other(v.start.toNat(), _, λ same => apart(same))))), Inr(f.free), λ c' mine not => {
+        Pushed::mk(_, t.cs.with (v.start.toNat(), None), gave, In::mk(next_len(v.len, xs.len(), size, len_one_more(xs, x), more), InRoom::of(InBlock::stays(t.items, t.cs.other(v.start.toNat(), _, λ same => apart(same))))), Inr(f.free), λ c' mine not => {
             have away: ¬(c' = v.start.toNat()) := λ is => mine(⟨room, is⟩);
             t.cs.other(v.start.toNat(), _, away).trans(t.others(_, not).trans(c.others(_, not).trans(bs.other(b.toNat(), _, not))))
         })
@@ -135,7 +135,7 @@ theorem Now::moved<M: Remembers>({ s, h1: M }, { log: List<Ask> }, { bs: Content
         rw(room) in items;
         have empty: xs = Nil := items;
         have size := l.size;
-        have no_items: v.len.toNat() = 0 := size.trans(cong(λ(xs: List<u64>) => len(xs), _, _, empty));
+        have no_items: v.len.toNat() = 0 := size.trans(cong(λ(xs: List<u64>) => xs.len(), _, _, empty));
         rw(copy_none(h1, v.start, b, v.len, no_items));
         have first: InBlock(ds, b.toNat(), n.toNat(), xs) := InBlock::mk(f.found, bs.here(b.toNat(), _), f.long, {
             rw(empty);
@@ -145,7 +145,7 @@ theorem Now::moved<M: Remembers>({ s, h1: M }, { log: List<Ask> }, { bs: Content
             le_of_leb(0, _, Refl())
         });
         let t := put_behind(f.now, b, v.len, first, size, more, x);
-        Pushed::mk(_, t.cs, t.now, In::mk(next_len(v.len, len(xs), size, len_one_more(xs, x), more), InRoom::of(t.items)), Inr(f.free), λ c' _ not => t.others(_, not).trans(bs.other(b.toNat(), _, not)))
+        Pushed::mk(_, t.cs, t.now, In::mk(next_len(v.len, xs.len(), size, len_one_more(xs, x), more), InRoom::of(t.items)), Inr(f.free), λ c' _ not => t.others(_, not).trans(bs.other(b.toNat(), _, not)))
     }
 }
 
@@ -178,7 +178,7 @@ theorem In::fits({ bs: Contents }, { v: VecAt }, { xs: List<u64> }, l: In(bs, v,
         have items := l.items;
         rw(none) in items;
         have empty: xs = Nil := items;
-        have zero: len(xs) = 0 := cong(λ(xs: List<u64>) => len(xs), _, _, empty);
+        have zero: xs.len() = 0 := cong(λ(xs: List<u64>) => xs.len(), _, _, empty);
         by omega
     } else {
         have fits := (l.items.block(none)).fits;
@@ -228,12 +228,12 @@ theorem Now::give_back<M: Remembers>({ s, h: M }, { log: List<Ask> }, { bs: Cont
 }
 
 // # Reading
-theorem Now::at<M: Remembers>({ s, h: M }, { log: List<Ask> }, { bs: Contents }, now: M.Now(s, log, h, bs), v: VecAt, xs: List<u64>, l: In(bs, v, xs), i: u64, low: i.toNat() < len(xs)): nth(xs, i.toNat()) = Some(v.at(h, i)) {
+theorem Now::at<M: Remembers>({ s, h: M }, { log: List<Ask> }, { bs: Contents }, now: M.Now(s, log, h, bs), v: VecAt, xs: List<u64>, l: In(bs, v, xs), i: u64, low: i.toNat() < xs.len()): xs.get(i.toNat()) = Some(v.at(h, i)) {
     have fits := l.fits();
     have size := l.size;
     let b := l.items.block(λ none => by omega);
     have long := b.long;
-    have first: nth(xs, i.toNat()) = nth(b.ws, i.toNat()) := Eq::trans(cong(λ(ys: List<u64>) => nth(ys, i.toNat()), _, _, b.items), List::nth_start(b.ws, _, _, low));
+    have first: xs.get(i.toNat()) = b.ws.get(i.toNat()) := Eq::trans(cong(λ(ys: List<u64>) => ys.get(i.toNat()), _, _, b.items), List::nth_start(b.ws, _, _, low));
     first.trans(M.read(s, _, h, bs, now, v.start, i, b.ws, b.here, by omega))
 }
 

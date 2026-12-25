@@ -10,7 +10,7 @@ import std::world::text;
 import std::tactic::ground;
 
 // The place after `q` letters.
-fn Text::place(text: Text, q: ℕ) → Place { Place { behind: this_line(Regex::byte_codes(rev(take(text, q)))), ahead: this_line(Regex::byte_codes(drop(text, q))) } }
+fn Text::place(text: Text, q: ℕ) → Place { Place { behind: this_line(Regex::byte_codes(text.take(q).rev())), ahead: this_line(Regex::byte_codes(text.drop(q))) } }
 
 // The line `u ++ v ++ end` of a text. The place is between `u` and `v`.
 struct InLine(text, before, u, v, end, rest: Text) {
@@ -53,10 +53,10 @@ theorem codes_plain({ t: Text }, none: ¬(Text::newline() ∈ t)): ¬(10 ∈ Reg
 
 theorem codes_append(a, b: Text): Regex::byte_codes(a ++ b) = Regex::byte_codes(a) ++ Regex::byte_codes(b) { map_append(a, b, _) }
 
-theorem codes_rev(t: Text): Regex::byte_codes(rev(t)) = rev(Regex::byte_codes(t)) {
+theorem codes_rev(t: Text): Regex::byte_codes(t.rev()) = Regex::byte_codes(t).rev() {
     match t {
         [] => Refl(),
-        [c, ..rest] with (ih) => (codes_append(rev(rest), [c])).trans(cong_fn(λ w => w ++ [c.toNat()], ih)),
+        [c, ..rest] with (ih) => (codes_append(rest.rev(), [c])).trans(cong_fn(λ w => w ++ [c.toNat()], ih)),
     }
 }
 
@@ -71,7 +71,7 @@ theorem letters_none({ t: Text }, none: ¬(Text::newline() ∈ t)): letters(t) =
 }
 
 namespace InLine {
-    theorem place_is({ text, before, u, v, end, rest: Text }, h: InLine(text, before, u, v, end, rest)): text.place(len(before) + len(u)) = Place { behind: rev(Regex::byte_codes(u)), ahead: Regex::byte_codes(v) } {
+    theorem place_is({ text, before, u, v, end, rest: Text }, h: InLine(text, before, u, v, end, rest)): text.place(before.len() + u.len()) = Place { behind: Regex::byte_codes(u).rev(), ahead: Regex::byte_codes(v) } {
         have ⟨whole, fresh, plain, ends⟩ := h;
         have plain_u: ¬(Text::newline() ∈ u) := λ m => plain(Mem::append.mpr(Inl(m)));
         have plain_v: ¬(Text::newline() ∈ v) := λ m => plain(Mem::append.mpr(Inr(m)));
@@ -79,11 +79,11 @@ namespace InLine {
             rw(whole, append_assoc(u, v ++ end, rest), append_assoc(v, end, rest), append_assoc(before, u, v ++ (end ++ rest)));
             Refl()
         };
-        have size: len(before) + len(u) = len(before ++ u) := (len_append(before, u)).symm;
-        rw(Text::place, parts, size, take_append_len(_, _), window_drop_prefix(_, _), codes_append(v, end ++ rest), rev_append(before, u), codes_append(rev(u), rev(before)), codes_rev(u));
-        have behind: this_line(rev(Regex::byte_codes(u)) ++ Regex::byte_codes(rev(before))) = rev(Regex::byte_codes(u)) := this_line_stops(_, _, λ m => codes_plain(plain_u, Mem::reverse.mp(m)), match fresh {
+        have size: before.len() + u.len() = (before ++ u).len() := (len_append(before, u)).symm;
+        rw(Text::place, parts, size, take_append_len(_, _), window_drop_prefix(_, _), codes_append(v, end ++ rest), rev_append(before, u), codes_append(u.rev(), before.rev()), codes_rev(u));
+        have behind: this_line(Regex::byte_codes(u).rev() ++ Regex::byte_codes(before.rev())) = Regex::byte_codes(u).rev() := this_line_stops(_, _, λ m => codes_plain(plain_u, Mem::reverse.mp(m)), match fresh {
             Inl(none) => Inl(by rw(none)),
-            Inr(⟨b, ends⟩) => Inr(⟨Regex::byte_codes(rev(b)), {
+            Inr(⟨b, ends⟩) => Inr(⟨Regex::byte_codes(b.rev()), {
                 rw(ends, rev_append(b, [Text::newline()]));
                 Refl()
             }⟩),
@@ -122,10 +122,10 @@ namespace InLine {
 // # Each letter has such a place
 namespace InLine {
     // Place `p` of a text.
-    theorem at({ text: Text }, { p: ℕ }, l: LineAt(text, p)): ∃ u, v, end: Text, l.line = u ++ v ++ end ∧ InLine(text, l.before, u, v, end, l.rest) ∧ p = len(l.before) + len(u) {
+    theorem at({ text: Text }, { p: ℕ }, l: LineAt(text, p)): ∃ u, v, end: Text, l.line = u ++ v ++ end ∧ InLine(text, l.before, u, v, end, l.rest) ∧ p = l.before.len() + u.len() {
         let ⟨before, line, rest, whole, _, after, inside, _, fresh, ends⟩ := l;
         have ⟨r, place⟩ := Nat::apart(after);
-        have split: ∀ w: Text, r <= len(w) → ¬(Text::newline() ∈ w) → w = take(w, r) ++ drop(w, r) ∧ ¬(Text::newline() ∈ take(w, r) ++ drop(w, r)) ∧ p = len(before) + len(take(w, r)) := λ w fits none => {
+        have split: ∀ w: Text, r <= w.len() → ¬(Text::newline() ∈ w) → w = w.take(r) ++ w.drop(r) ∧ ¬(Text::newline() ∈ w.take(r) ++ w.drop(r)) ∧ p = before.len() + w.take(r).len() := λ w fits none => {
             have two := take_append_drop(w, r);
             ⟨two.symm, {
                 rw(two);
@@ -135,14 +135,14 @@ namespace InLine {
         match ends {
             Inl(⟨last, none⟩) => {
                 have ⟨two, plain, here⟩ := split(line, by omega, none);
-                have line_is: line = take(line, r) ++ drop(line, r) ++ [] := by rw(append_nil(drop(line, r)), two.symm);
-                ⟨take(line, r), drop(line, r), [], line_is, InLine { whole: by rw(whole, line_is.symm), fresh: fresh, plain: plain, ends: Inl(⟨Refl(), last⟩) }, here⟩
+                have line_is: line = line.take(r) ++ line.drop(r) ++ [] := by rw(append_nil(line.drop(r)), two.symm);
+                ⟨line.take(r), line.drop(r), [], line_is, InLine { whole: by rw(whole, line_is.symm), fresh: fresh, plain: plain, ends: Inl(⟨Refl(), last⟩) }, here⟩
             },
             Inr(⟨w, newline, none⟩) => {
-                have longer: len(line) = len(w) + 1 := cong_fn(λ x => len(x), newline).trans(len_append(w, [10]));
+                have longer: line.len() = w.len() + 1 := cong_fn(λ x => x.len(), newline).trans(len_append(w, [10]));
                 have ⟨two, plain, here⟩ := split(w, by omega, none);
-                have line_is: line = take(w, r) ++ drop(w, r) ++ [Text::newline()] := by rw(newline, (append_assoc(take(w, r), drop(w, r), [Text::newline()])).symm, two.symm);
-                ⟨take(w, r), drop(w, r), [Text::newline()], line_is, InLine { whole: by rw(whole, line_is.symm), fresh: fresh, plain: plain, ends: Inr(Refl()) }, here⟩
+                have line_is: line = w.take(r) ++ w.drop(r) ++ [Text::newline()] := by rw(newline, (append_assoc(w.take(r), w.drop(r), [Text::newline()])).symm, two.symm);
+                ⟨w.take(r), w.drop(r), [Text::newline()], line_is, InLine { whole: by rw(whole, line_is.symm), fresh: fresh, plain: plain, ends: Inr(Refl()) }, here⟩
             },
         }
     }
@@ -158,10 +158,10 @@ struct WholeLine(text, line: Text) {
     whole: text = before ++ (line ++ rest),
     fresh: before = [] ∨ ∃ b: Text, before = b ++ [Text::newline()],
     plain: ¬(Text::newline() ∈ w),
-    ends: (end = [] ∧ rest = [] ∧ 0 < len(w)) ∨ end = [Text::newline()]
+    ends: (end = [] ∧ rest = [] ∧ 0 < w.len()) ∨ end = [Text::newline()]
 }
 
-theorem only_line(text: Text, { line: Text }, m: line ∈ text.last_line()): line = text ∧ 0 < len(text) {
+theorem only_line(text: Text, { line: Text }, m: line ∈ text.last_line()): line = text ∧ 0 < text.len() {
     match text {
         [] => match m {},
         [_, .._] => match m {
@@ -171,7 +171,7 @@ theorem only_line(text: Text, { line: Text }, m: line ∈ text.last_line()): lin
     }
 }
 
-theorem Text::whole_line(text: Text, { line: Text }, m: line ∈ text.lines()): WholeLine(text, line) decreases len(text) {
+theorem Text::whole_line(text: Text, { line: Text }, m: line ∈ text.lines()): WholeLine(text, line) decreases text.len() {
     rw(text.lines_cut) in m;
     match cut: text.cut() generalizing (m) {
         None => {
@@ -185,7 +185,7 @@ theorem Text::whole_line(text: Text, { line: Text }, m: line ∈ text.lines()): 
             rw(cut) in parts;
             have ⟨whole, _⟩ := parts;
             have ⟨l, ends, none⟩ := Text::cut_line(first, rest, cut);
-            have shorter: len(rest) < len(text) := Text::cut_shorter(cut);
+            have shorter: rest.len() < text.len() := Text::cut_shorter(cut);
             match m {
                 Inl(same) => {
                     rw(same);
@@ -206,12 +206,12 @@ theorem Text::whole_line(text: Text, { line: Text }, m: line ∈ text.lines()): 
 
 // # The lines of a part
 // `first` is whole lines, or all of the text. A line of it is one of the text, and each place in the line is a place of the text.
-theorem last_of<A>({ before, w, b: List<A> }, { c: A }, joined: before ++ w = b ++ [c], some: 0 < len(w)): c ∈ w {
-    have turned: rev(w) ++ rev(before) = [c, ..rev(b)] := (rev_append(before, w)).symm.trans((cong_fn(rev, joined)).trans(rev_append(b, [c])));
+theorem last_of<A>({ before, w, b: List<A> }, { c: A }, joined: before ++ w = b ++ [c], some: 0 < w.len()): c ∈ w {
+    have turned: w.rev() ++ before.rev() = [c, ..b.rev()] := (rev_append(before, w)).symm.trans((cong_fn(List::rev, joined)).trans(rev_append(b, [c])));
     have size := rev_len(w);
-    Mem::reverse.mp(match rev(w) generalizing (turned, size) {
+    Mem::reverse.mp(match w.rev() generalizing (turned, size) {
         [] => {
-            have none: 0 = len(w) := size;
+            have none: 0 = w.len() := size;
             false_elim(by omega)
         },
         [x, .._] => {
@@ -222,7 +222,7 @@ theorem last_of<A>({ before, w, b: List<A> }, { c: A }, joined: before ++ w = b 
 }
 
 theorem line_place(text, first, more: Text, whole: text = first ++ more, closed: more = [] ∨ ∃ b: Text, first = b ++ [Text::newline()], { line: Text }, m: line ∈ first.lines(), a: Place, here: a.line() = letters(line)):
-    ∃ q: ℕ, text.place(q) = a ∧ (more = [] ∨ q < len(first))
+    ∃ q: ℕ, text.place(q) = a ∧ (more = [] ∨ q < first.len())
 {
     let ⟨before, w, end, rest, is, there, fresh, plain, ends⟩ := first.whole_line(m);
     have codes: letters(line) = Regex::byte_codes(w) := {
@@ -239,7 +239,7 @@ theorem line_place(text, first, more: Text, whole: text = first ++ more, closed:
         rw(is, letters_append(w, end), last, letters_none(plain));
         append_nil(_)
     };
-    have ⟨u, v, two, u_is, v_is⟩ := List::map_is_append(rev(a.behind), w, codes.symm.trans(here.symm));
+    have ⟨u, v, two, u_is, v_is⟩ := List::map_is_append(a.behind.rev(), w, codes.symm.trans(here.symm));
     have line_is: line = u ++ v ++ end := is.trans((cong_fn(λ t => t ++ end, two)).trans(append_assoc(u, v, end)));
     have parts: text = before ++ (line ++ (rest ++ more)) := by rw(whole, there, append_assoc(before, line ++ rest, more), append_assoc(line, rest, more));
     have last: (end = [] ∧ rest ++ more = []) ∨ end = [Text::newline()] := match ends {
@@ -262,16 +262,16 @@ theorem line_place(text, first, more: Text, whole: text = first ++ more, closed:
             plain
         }, ends: last
     };
-    ⟨len(before) + len(u), {
+    ⟨before.len() + u.len(), {
         rw(at.place_is);
-        have behind: Regex::byte_codes(u) = rev(a.behind) := u_is;
+        have behind: Regex::byte_codes(u) = a.behind.rev() := u_is;
         have ahead: Regex::byte_codes(v) = a.ahead := v_is;
         rw(behind, ahead, rev_involutive(a.behind));
         Refl()
     }, match last {
         Inl(⟨_, none⟩) => Inl((List::append_is_empty.mp(none.symm)).right),
         Inr(newline) => Inr({
-            have size: len(first) = len(before) + (len(u) + (len(v) + 1) + len(rest)) := {
+            have size: first.len() = before.len() + (u.len() + (v.len() + 1) + rest.len()) := {
                 rw(there, line_is, newline, len_append(before, _), len_append(_, rest), len_append(u, _), len_append(v, _));
                 Refl()
             };

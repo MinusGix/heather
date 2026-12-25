@@ -166,12 +166,12 @@ namespace Native {
     fn at_the_end(params: List<Ty>, answers: Bool, bound: List<Term>, outs: Ways()) → Ahead(outs) {
         match outs {
             Nil => (),
-            Cons(us, _) with (rest) => (λ ks seen => enough(params, us, ks, seen, linear(len(params), answers, bound)), rest),
+            Cons(us, _) with (rest) => (λ ks seen => enough(params, us, ks, seen, linear(params.len(), answers, bound)), rest),
         }
     }
 
     fn problems(p: Prices, f: Routine, c: Body(f), answers: Bool, plan: Plan) → List<Trouble> {
-        walk(p, rules_of(plan), all_loops, f.ways, Table::of_list(f.params), c)(0, push_known(f.params)(Table::empty(), opened(f.params)(0)), Seen { facts: bounds(f.params)(0), next: len(f.params), spent: just(0) }, at_the_end(f.params, answers, plan.bound, f.ways))
+        walk(p, rules_of(plan), all_loops, f.ways, Table::of_list(f.params), c)(0, push_known(f.params)(Table::empty(), opened(f.params)(0)), Seen { facts: bounds(f.params)(0), next: f.params.len(), spent: just(0) }, at_the_end(f.params, answers, plan.bound, f.ways))
     }
 
     // What `args` has to be for this way out.
@@ -179,7 +179,7 @@ namespace Native {
         match outs {
             Nil => λ _ => Unit,
             Cons(us, _) with (rest) => λ x => match x {
-                Inl(w) => Read_as(args, len(params), answers, values_at(params, us, no_values(), 0, v, w, 0)),
+                Inl(w) => Read_as(args, params.len(), answers, values_at(params, us, no_values(), 0, v, w, 0)),
                 Inr(y) => rest(y),
             },
         }
@@ -190,24 +190,24 @@ namespace Native {
     // The arguments are the first open numbers.
     fn with_arguments(params: List<Ty>, v: Vals(params)) → Open() { put_all(params)(λ _ => 0, 0, v) }
 
-    theorem arguments_mean(params: List<Ty>, v: Vals(params), b: Open(), agree: Agree(len(params), with_arguments(params, v), b)): All_mean(b, params)(opened(params)(0), v) ∧ All_hold(b, bounds(params)(0)) { opened_mean(params, λ _ => 0, 0, v, b, agree) }
+    theorem arguments_mean(params: List<Ty>, v: Vals(params), b: Open(), agree: Agree(params.len(), with_arguments(params, v), b)): All_mean(b, params)(opened(params)(0), v) ∧ All_hold(b, bounds(params)(0)) { opened_mean(params, λ _ => 0, 0, v, b, agree) }
 
     theorem not_more(t, most, b: ℕ, h: 1 * t + 0 <= most, is: most = b): t <= b { by omega }
 
     theorem end_works(args: ℕ → ℕ, params: List<Ty>, answers: Bool, v: Vals(params), bound: List<Term>, outs: Ways()):
-        Works(with_arguments(params, v), len(params), outs)(at_the_end(params, answers, bound, outs), λ x t => Ends_as(args, params, answers, v, outs)(x) → t <= terms_worth(args, bound))
+        Works(with_arguments(params, v), params.len(), outs)(at_the_end(params, answers, bound, outs), λ x t => Ends_as(args, params, answers, v, outs)(x) → t <= terms_worth(args, bound))
     {
         match outs {
             Nil => (),
             Cons(us, _) with (ih) => ⟨λ ks w seen b t agree _ arrived none reads => {
                 let here := arrived(b, agree_self(_, b));
-                have none: enough(params, us, ks, seen, linear(len(params), answers, bound)) = [] := none;
-                match is: linear(len(params), answers, bound) generalizing (none) {
+                have none: enough(params, us, ks, seen, linear(params.len(), answers, bound)) = [] := none;
+                match is: linear(params.len(), answers, bound) generalizing (none) {
                     None => match cons_ne_nil(_, _, none) {},
                     Some(xs) => {
                         let says := seen_right(params, us, knows_nothing(b), worth_just(b, 0), (arguments_mean(params, v, b, agree)).left, here.values, here.spent);
                         let ⟨kept, _⟩ := check_right(says, 0, None, seen, here.facts, [Rule { low: [(1, spent)], high: xs }], 0, none);
-                        let same: Read_as(args, len(params), answers, values_at(params, us, no_values(), 0, v, w, t)) := Read_as { arguments: reads.arguments, answer: reads.answer, one: Refl() };
+                        let same: Read_as(args, params.len(), answers, values_at(params, us, no_values(), 0, v, w, t)) := Read_as { arguments: reads.arguments, answer: reads.answer, one: Refl() };
                         not_more(t, _, _, kept, linear_is(same, bound, xs, is))
                     },
                 }
@@ -221,7 +221,7 @@ namespace Native {
     ): time(p, D, clock, f.ways, _, c)(start(f.params, v), r, h) <= sum_worth(args, plan.bound)
     {
         rw(sum_is(args, plan.bound));
-        walk_right(p, rules_of(plan), D, clock, f.ways, _, c)(0, push_known(f.params)(Table::empty(), opened(f.params)(0)), Seen { facts: bounds(f.params)(0), next: len(f.params), spent: just(0) }, _, _, with_arguments(f.params, v), start(f.params, v), 0, λ b agree => {
+        walk_right(p, rules_of(plan), D, clock, f.ways, _, c)(0, push_known(f.params)(Table::empty(), opened(f.params)(0)), Seen { facts: bounds(f.params)(0), next: f.params.len(), spent: just(0) }, _, _, with_arguments(f.params, v), start(f.params, v), 0, λ b agree => {
             let ⟨values, types⟩ := arguments_mean(f.params, v, b, agree);
             Stands { values: knows_push_all(b, f.params)(_, _, no_values(), _, v, knows_nothing(b), values), facts: types, spent: worth_just(b, 0) }
         }, end_works(args, f.params, answers, v, plan.bound, f.ways), none, r, h, reads)

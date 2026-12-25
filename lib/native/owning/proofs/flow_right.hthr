@@ -273,7 +273,7 @@ namespace Places {
             }
         }
 
-        theorem none_append(why: Nat → Option<Why>, xs, ys: List<Nat>): first_why(why, append(xs, ys)) == None → Pair<first_why(why, xs) == None, first_why(why, ys) == None> {
+        theorem none_append(why: Nat → Option<Why>, xs, ys: List<Nat>): first_why(why, xs ++ ys) == None → Pair<first_why(why, xs) == None, first_why(why, ys) == None> {
             match xs {
                 Nil => |h| (Refl(), h),
                 Cons(x, xs) with (ih) => |h| {
@@ -286,7 +286,7 @@ namespace Places {
 
         // ## The names of what comes back
         inductive Backed(g: Signature, back, named: List<Pair<Nat, Nat>>, n, after_: Nat → Nat, d, r: Nat) {
-            got(l: Nat, there_: gives(g, l) == true, is_: pick(back, r) == Some(l), that: pick(named, after_(r)) == Some(now(g.finish)(l)), low: d <= after_(r), high: after_(r) < d + len(named)),
+            got(l: Nat, there_: gives(g, l) == true, is_: pick(back, r) == Some(l), that: pick(named, after_(r)) == Some(now(g.finish)(l)), low: d <= after_(r), high: after_(r) < d + named.len()),
             kept(is_: pick(back, r) == None, same_: after_(r) == n(r))
         }
 
@@ -321,13 +321,13 @@ namespace Places {
                             let one: P(Cons((d, now(g.finish)(b.snd)), R), set_at(d, b.fst)(ys)) = |some| match eq_dec(b.fst, r) {
                                 Inl(e) => {
                                     let is_: at_or(set_at(d, b.fst)(ys), 0)(r) == d = Eq::trans(mapped(at_or(set_at(d, b.fst)(ys), 0), e), at_set(d, b.fst)(ys));
-                                    Backed::got(b.snd, yes, side_true(_, _, _, same_yes(r, b.fst, e)), side_true(_, _, _, same_yes(_, d, is_)), le_eq_(_, _, is_), along(|a: Nat| a < d + Succ(len(R)), is_, lt_first(d, len(R))))
+                                    Backed::got(b.snd, yes, side_true(_, _, _, same_yes(r, b.fst, e)), side_true(_, _, _, same_yes(_, d, is_)), le_eq_(_, _, is_), along(|a: Nat| a < d + Succ(R.len()), is_, lt_first(d, R.len())))
                                 },
                                 Inr(no) => {
                                     let is_: at_or(set_at(d, b.fst)(ys), 0)(r) == at_or(ys, 0)(r) = set_else(d, b.fst)(ys, r, no);
                                     let first: pick(Cons(b, back), r) == pick(back, r) = side_false(_, _, _, not_same(_, _, |e| no(e.symm)));
                                     match ih(Succ(d), r, |z| some(is_.trans(z))) {
-                                        got(l, y, a, c, low, high) => Backed::got(l, y, first.trans(a), mapped(pick(Cons((d, now(g.finish)(b.snd)), R)), is_).trans(side_false(_, _, _, not_same(_, _, |e| lt_not(d, _, low, e))).trans(c)), along(|n: Nat| d <= n, is_, le_drop(_, _, low)), along(|n: Nat| n < d + Succ(len(R)), is_, lt_shift(_, _, _, high))),
+                                        got(l, y, a, c, low, high) => Backed::got(l, y, first.trans(a), mapped(pick(Cons((d, now(g.finish)(b.snd)), R)), is_).trans(side_false(_, _, _, not_same(_, _, |e| lt_not(d, _, low, e))).trans(c)), along(|n: Nat| d <= n, is_, le_drop(_, _, low)), along(|n: Nat| n < d + Succ(R.len()), is_, lt_shift(_, _, _, high))),
                                         kept(a, c) => Backed::kept(first.trans(a), is_.trans(c))
                                     }
                                 }
@@ -343,7 +343,7 @@ namespace Places {
                                     let is_: at_or(set_at(0, b.fst)(ys), 0)(r) == at_or(ys, 0)(r) = set_else(0, b.fst)(ys, r, no);
                                     let first: pick(Cons(b, back), r) == pick(back, r) = side_false(_, _, _, not_same(_, _, |e| no(e.symm)));
                                     match ih(d, r, |z| some(is_.trans(z))) {
-                                        got(l, y, a, c, low, high) => Backed::got(l, y, first.trans(a), mapped(pick(R), is_).trans(c), along(|n: Nat| d <= n, is_, low), along(|n: Nat| n < d + len(R), is_, high)),
+                                        got(l, y, a, c, low, high) => Backed::got(l, y, first.trans(a), mapped(pick(R), is_).trans(c), along(|n: Nat| d <= n, is_, low), along(|n: Nat| n < d + R.len(), is_, high)),
                                         kept(a, c) => Backed::kept(first.trans(a), is_.trans(c))
                                     }
                                 }
@@ -438,14 +438,14 @@ namespace Places {
 
         theorem plus_none(a: Nat): a == a + 0 { by omega }
 
-        theorem give_size(k: Nat, t: Rows(), c: Call, end: Rows(), back: List<Pair<Nat, Nat>>): (v: Rows()) → (gave: List<Pair<Nat, Nat>>) → (give_back(k, t, c, end, back)(v, gave)).size == v.size + len(back) {
+        theorem give_size(k: Nat, t: Rows(), c: Call, end: Rows(), back: List<Pair<Nat, Nat>>): (v: Rows()) → (gave: List<Pair<Nat, Nat>>) → (give_back(k, t, c, end, back)(v, gave)).size == v.size + back.len() {
             match back {
                 Nil => |v, _| plus_none(v.size),
                 Cons(b, _) with (ih) => |v, gave| {
                     let l = up(count(c), b.snd);
                     let x = result(k, t, c, end, l);
                     let near = near_of(row_at(end, l));
-                    next_size(_, _, _, v.size, ih(_, Cons((v.size, l), gave)), enter_size(k, v, Use::none, usable(x), is_mine(x), kind_in(x), append(each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave), near_of(x)), from_of(x)))
+                    next_size(_, _, _, v.size, ih(_, Cons((v.size, l), gave)), enter_size(k, v, Use::none, usable(x), is_mine(x), kind_in(x), each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave) ++ near_of(x), from_of(x)))
                 }
             }
         }
@@ -489,7 +489,7 @@ namespace Places {
             let B = believed_right(k, p.rows, c2, first.there_, end, first.good, first.alone);
             let fits = fits_believed(first, B);
             let C = call_right(k, p.rows, c2, way_in(g), firm_of(g), v, d, F.good, fits, B.vague_);
-            let size: u.size == p.rows.size + len(R) = give_size(k, p.rows, c2, v, R)(_, _).trans(mapped(|m: Nat| m + len(R), (call_steps(k, p.rows, c2, way_in(g), firm_of(g), v, d, F.good, fits, B.vague_)).size));
+            let size: u.size == p.rows.size + R.len() = give_size(k, p.rows, c2, v, R)(_, _).trans(mapped(|m: Nat| m + R.len(), (call_steps(k, p.rows, c2, way_in(g), firm_of(g), v, d, F.good, fits, B.vague_)).size));
             let after_ = at_or(names_back(g, c.back, p.now)(d), 0);
             let nameless = still_nameless(F, C.steady_);
             let low: (r: Nat) → n(r) < d = |r| up_less(k, _, _, along(|m: Nat| up(k, n(r)) < m, up_unused(F).symm, F.below(r)));

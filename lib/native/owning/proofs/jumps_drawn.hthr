@@ -84,7 +84,7 @@ namespace Native {
                 }, |n, in_| sent_right(sh, us, base, xs, vs, args)(n, all_(n, in_))))⟩
             }
 
-            theorem into_label({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), us: List<Ty>, base, l: Nat, xs: List<Nat>, vs: Vals(us), args: Args(g, us)(xs, vs), ok: no_values(a, us)(xs) == None<Not>, now: List<Nat>, all_: (n: Nat) → Places::has(now, n) == true → Places::has(sent(a, us, base, xs), n) == true): Exists<Places::State>(|t| Pair<Places::Runs(L, one_after(append(hand_over(us, base, size + base, xs), [Places::Code::leave(l)])))(s, Some(l), t), Entered(base, us, vs, Met::mk(Now::these(now), all_good(us)), g, s, t)>) {
+            theorem into_label({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), us: List<Ty>, base, l: Nat, xs: List<Nat>, vs: Vals(us), args: Args(g, us)(xs, vs), ok: no_values(a, us)(xs) == None<Not>, now: List<Nat>, all_: (n: Nat) → Places::has(now, n) == true → Places::has(sent(a, us, base, xs), n) == true): Exists<Places::State>(|t| Pair<Places::Runs(L, one_after(hand_over(us, base, size + base, xs) ++ [Places::Code::leave(l)]))(s, Some(l), t), Entered(base, us, vs, Met::mk(Now::these(now), all_good(us)), g, s, t)>) {
                 let ⟨t, h⟩ = values_over(S, sh, us, base, size + base, first_le(size, base), base_below(size, base), xs, vs, args, ok, now, all_);
                 ⟨t, (through_then(L, _, Places::Code::leave(l))(s, t, t, Some(l), h.fst, (Refl(), Refl())), h.snd)⟩
             }
@@ -213,7 +213,7 @@ namespace Native {
 
             theorem not_tag_(n: Nat, h: 1 <= n, e: n == 0): Empty { by omega }
 
-            theorem out_of_way({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), us: List<Ty>, w, base, all, l: Nat, o: Option<Nat>, xs: List<Nat>, vs: Vals(us), args: Args(g, us)(xs, vs), ok: no_values(a, us)(xs) == None<Not>, left: no_result(a.now, first_owners(us)(xs), o) == None<Not>, one: 1 <= base, fits: base + len(us) <= all): Exists<Places::State>(|t| Pair<Places::Runs(L, one_after(append(way_out(us, w, base, all, size + all, xs), [Places::Code::leave(l)])))(s, Some(l), t), Out(w, base, us, all, o, vs, g, t)>) {
+            theorem out_of_way({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), us: List<Ty>, w, base, all, l: Nat, o: Option<Nat>, xs: List<Nat>, vs: Vals(us), args: Args(g, us)(xs, vs), ok: no_values(a, us)(xs) == None<Not>, left: no_result(a.now, first_owners(us)(xs), o) == None<Not>, one: 1 <= base, fits: base + us.len() <= all): Exists<Places::State>(|t| Pair<Places::Runs(L, one_after(way_out(us, w, base, all, size + all, xs) ++ [Places::Code::leave(l)]))(s, Some(l), t), Out(w, base, us, all, o, vs, g, t)>) {
                 let free = size + all;
                 let A = copies_right(S, us)(free, xs, vs, s, low_safe(us, s.regs, free)(xs, vs, 0, g, args, |n, v, e| below_all(size, all, n, below_size(sh, n, v, e))), args_kept(sh, us)(xs, vs, args, ok));
                 let s1 = Places::State::mk(A.regs, s.tree);
@@ -223,10 +223,10 @@ namespace Native {
                     rw(Z.others(free + i, Inr(beyond(size, all, i))));
                     A.kept(i, v, e)
                 };
-                let B = copies_right(S, us)(base, from_on(free, len(us)), vs, s2, from_on_safe(us)(free, base, 0, free_over(size, all, base, len(us), fits)), from_on_kept(Z.regs, us)(free, vs, kept));
+                let B = copies_right(S, us)(base, from_on(free, us.len()), vs, s2, from_on_safe(us)(free, base, 0, free_over(size, all, base, us.len(), fits)), from_on_kept(Z.regs, us)(free, vs, kept));
                 let s3 = Places::State::mk(B.regs, s.tree);
                 let t = Places::State::mk(Places::set(B.regs, 0, Places::Cell::num(w)), s.tree);
-                let last = through_both(L, copies(us)(base, from_on(free, len(us))), [let_(0, w)])(s2, s3, t, B.runs, ⟨t, (let_does(S, 0, w, s3), Refl())⟩);
+                let last = through_both(L, copies(us)(base, from_on(free, us.len())), [let_(0, w)])(s2, s3, t, B.runs, ⟨t, (let_does(S, 0, w, s3), Refl())⟩);
                 let runs = through_both(L, copies(us)(free, xs), _)(s, s1, t, A.runs, through_both(L, zeros(0, all), _)(s1, s2, t, Z.runs, last));
                 ⟨t, (through_then(L, _, Places::Code::leave(l))(s, t, t, Some(l), runs, (Refl(), Refl())), Out::mk(set_here(B.regs, 0, _), |i, v, e| {
                     rw(set_other(B.regs, 0, Places::Cell::num(w), base + i, |e| not_tag(base, i, one, e)));

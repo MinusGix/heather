@@ -35,6 +35,8 @@ import x86::Std::Option;
 import x86::Std::Sum;
 import x86::Syntax::Operand;
 import x86::Syntax::VecShape;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::filter, List::take, List::zip };
 
 // The lanes still to do: the sign bits of a vector register, or a mask register.
 inductive LaneMask {
@@ -178,7 +180,7 @@ namespace MaskedMove {
         if ! (<- Sem::shows(Choice::laterLanesTried)) { untilFault(f, lanes) } else {
             let k = List::length(lanes) - (<- Sem::anyUpTo(List::length(lanes)));
             let low <- attemptAll(d, f, List::take(k, lanes));
-            if Option::isSome(firstFault(low)) { Sem::pure(low) } else { Sem::pure(append(low, (<- attemptAll(d, f, List::drop(k, lanes))))) }
+            if Option::isSome(firstFault(low)) { Sem::pure(low) } else { Sem::pure(low ++ (<- attemptAll(d, f, List::drop(k, lanes)))) }
         }
     }
 
@@ -187,7 +189,7 @@ namespace MaskedMove {
         let found <- if (<- Sem::shows(Choice::loadsReorder)) { untilFault(find, lanes) } else { Sem::pure(Nil) };
         let k = List::length(List::takeWhile(|x| Sum::isRight(x.snd), found));
         let low <- attemptAll(Choice::loadsReorder, f, List::take(k, lanes));
-        if Option::isSome(firstFault(low)) { Sem::pure(low) } else { Sem::pure(append(low, (<- attemptLanes(Choice::loadsReorder, f, List::drop(k, lanes))))) }
+        if Option::isSome(firstFault(low)) { Sem::pure(low) } else { Sem::pure(low ++ (<- attemptLanes(Choice::loadsReorder, f, List::drop(k, lanes)))) }
     }
 
     // Lanes below the first fault complete; lanes above it may.

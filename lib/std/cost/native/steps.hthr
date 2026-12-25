@@ -1,7 +1,7 @@
 // What is known of the result of an operation.
 //
 // For a loop that counts, the tests matter (`<`, `<=`, `!`, `&&`, `||`), the `+` or `-` for the
-// next round, and how large the end can be: `len(xs)`, `n / 2`, `n >> 3`, `n + m` and `n * m` are
+// next round, and how large the end can be: `xs.len()`, `n / 2`, `n >> 3`, `n + m` and `n * m` are
 // at most something that is known if `xs`, `n` and `m` are. Of the other operations nothing is
 // known, which is always right.
 //
@@ -105,7 +105,7 @@ namespace Native {
     fn at_most_known(notes: Table<Note>, facts: Facts(), n: ℕ) → Option<Top> {
         match facts {
             None => None,
-            Some(xs) => highest(notes, xs, len(xs))(n),
+            Some(xs) => highest(notes, xs, xs.len())(n),
         }
     }
 
@@ -136,10 +136,10 @@ namespace Native {
     // then `x + gap + k` is at most `m`.
     fn top_after(notes: Table<Note>, xs: List<Apart>, bits, d, n, gap: ℕ) → Option<Top> {
         match leb(d, gap) {
-            true => highest(notes, xs, len(xs))(n),
+            true => highest(notes, xs, xs.len())(n),
             false => match (note_at(notes, n)).links.minus {
                 None => None,
-                Some(m) => if_some(same(m.bits, bits) && leb(d, gap + m.less) && enough(notes, xs, m.whole, m.less), highest(notes, xs, len(xs))(m.whole)),
+                Some(m) => if_some(same(m.bits, bits) && leb(d, gap + m.less) && enough(notes, xs, m.whole, m.less), highest(notes, xs, xs.len())(m.whole)),
             },
         }
     }
@@ -366,7 +366,7 @@ namespace Native {
         }
     }
 
-    theorem no_longer<A>(xs: List<A>, i: ℕ, x: A): len(replace(xs, i, x)) <= len(xs) {
+    theorem no_longer<A>(xs: List<A>, i: ℕ, x: A): xs.replace(i, x).len() <= xs.len() {
         rw(length_replace);
         le_refl(_)
     }

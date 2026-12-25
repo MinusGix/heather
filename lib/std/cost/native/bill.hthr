@@ -6,7 +6,7 @@
 //
 //     once 3, and for its loop: once 9
 //
-// Only `worth` puts the rounds in, and makes `9 * width(n) + 3` of it. Before that all numbers
+// Only `worth` puts the rounds in, and makes `9 * n.width() + 3` of it. Before that all numbers
 // are known, so that the dearer of two ways is too. A search leaves its loop when it finds
 // something and at the end, and both ways have paid for the same rounds. With the rounds put in
 // first, that would be the larger one of `5 * n` and `5 * n`, and with a variable `n` nothing
@@ -209,7 +209,7 @@ namespace Native {
     }
 
     fn dearest_way(p: Prices, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Said(outs, ts, c)(End) → ℕ {
-        λ m => match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), len(outs)) {
+        λ m => match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), outs.len()) {
             None => 0,
             Some(x) => total(x.once, worth(outs, ts, c)(End, m, x.loops)),
         }

@@ -85,7 +85,7 @@ fn Dfa::to_answer<S>(d: Dfa<S>, sure: S → Option<Bool>) → Dfa<Answer<S>> {
     }
 }
 
-theorem Dfa::answers<S>({ d: Dfa<S> }, { sure: S → Option<Bool> }, right: d.Sure(sure), w: List<ℕ>): ∀ a: Answer<S>, foldl(w ++ [10], d.to_answer(sure).step, a) = Answer::is(Answer::after(d, a, this_line(w))) {
+theorem Dfa::answers<S>({ d: Dfa<S> }, { sure: S → Option<Bool> }, right: d.Sure(sure), w: List<ℕ>): ∀ a: Answer<S>, (w ++ [10]).foldl(d.to_answer(sure).step, a) = Answer::is(Answer::after(d, a, this_line(w))) {
     match w {
         [] => λ a => match a {
             Yes => Refl(),
@@ -96,7 +96,7 @@ theorem Dfa::answers<S>({ d: Dfa<S> }, { sure: S → Option<Bool> }, right: d.Su
             Yes => ih(Yes),
             No => ih(No),
             Going(s) => {
-                have next: foldl([c, ..rest] ++ [10], d.to_answer(sure).step, Going(s)) = foldl(rest ++ [10], d.to_answer(sure).step, if c = 10 { Answer::is(d.accept(s)) } else { Answer::known(sure, d.step(s, c)) }) := Refl();
+                have next: ([c, ..rest] ++ [10]).foldl(d.to_answer(sure).step, Going(s)) = (rest ++ [10]).foldl(d.to_answer(sure).step, if c = 10 { Answer::is(d.accept(s)) } else { Answer::known(sure, d.step(s, c)) }) := Refl();
                 rw(next, this_line);
                 if c = 10 { (ih(Answer::is(d.accept(s)))).trans(cong_fn(Answer::is, Answer::after_is(_, _))) } else { (ih(Answer::known(sure, d.step(s, c)))).trans(cong_fn(Answer::is, Answer::after_known(right, _, _))) }
             },
@@ -104,7 +104,7 @@ theorem Dfa::answers<S>({ d: Dfa<S> }, { sure: S → Option<Bool> }, right: d.Su
     }
 }
 
-theorem Dfa::answer_stays<S>({ d: Dfa<S> }, { sure: S → Option<Bool> }, a: Answer<S>, known: a = Yes ∨ a = No, w: List<ℕ>): foldl(w, d.to_answer(sure).step, a) = a {
+theorem Dfa::answer_stays<S>({ d: Dfa<S> }, { sure: S → Option<Bool> }, a: Answer<S>, known: a = Yes ∨ a = No, w: List<ℕ>): w.foldl(d.to_answer(sure).step, a) = a {
     match w {
         [] => Refl(),
         [c, ..rest] with (ih) => {
@@ -118,7 +118,7 @@ theorem Dfa::answer_stays<S>({ d: Dfa<S> }, { sure: S → Option<Bool> }, a: Ans
                     Refl()
                 },
             };
-            have next: foldl([c, ..rest], d.to_answer(sure).step, a) = foldl(rest, d.to_answer(sure).step, d.to_answer(sure).step(a, c)) := Refl();
+            have next: [c, ..rest].foldl(d.to_answer(sure).step, a) = rest.foldl(d.to_answer(sure).step, d.to_answer(sure).step(a, c)) := Refl();
             rw(next, stays);
             ih
         },
@@ -129,7 +129,7 @@ theorem Dfa::answer_stays<S>({ d: Dfa<S> }, { sure: S → Option<Bool> }, a: Ans
 // `yes` has row 0, and `no` the row `dead`. The end of the text ends the line too.
 fn walk_answer(class: List<u8>, next: List<u16>, dead, row: u64) → Bool { if dead < row { ByteTable::step(class, next, row, 10) == 0 } else { row == 0 } }
 
-fn walk_on(class: List<u8>, next: List<u16>, dead, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= len(xs)) → Bool {
+fn walk_on(class: List<u8>, next: List<u16>, dead, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → Bool {
     let mut row = start;
     let mut i = from;
     while i < n && dead < row {
@@ -140,7 +140,7 @@ fn walk_on(class: List<u8>, next: List<u16>, dead, start: u64, xs: List<u8>, n, 
 }
 
 // From `at` back to `from`. The first letter it reads is the one before `at`.
-fn walk_back(class: List<u8>, next: List<u16>, dead, start: u64, xs: List<u8>, from, at: u64, fits: at.toNat() <= len(xs)) → Bool {
+fn walk_back(class: List<u8>, next: List<u16>, dead, start: u64, xs: List<u8>, from, at: u64, fits: at.toNat() <= xs.len()) → Bool {
     let mut row = start;
     let mut i = at;
     while from < i && i <= at && dead < row {
@@ -165,7 +165,7 @@ fn Answer::row<S>(a: Answer<S>, width: ℕ) → ℕ {
 
 // The row is the one of `a`, and with the letters `left` it gives `answer`.
 fn Walking<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, right: t.Walks(d, sure), row: u64, left: List<ℕ>, answer: Answer<S>) → Type {
-    ∃ a: Answer<S>, t.Is([Yes, No, Going(d.start), ..right.more], row, a) ∧ foldl(left ++ [10], d.to_answer(sure).step, a) = answer
+    ∃ a: Answer<S>, t.Is([Yes, No, Going(d.start), ..right.more], row, a) ∧ (left ++ [10]).foldl(d.to_answer(sure).step, a) = answer
 }
 
 theorem Answer::row_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, right: t.Walks(d, sure), { dead, row: u64 }, second: dead.toNat() = t.width, { a: Answer<S> }, here: t.Is([Yes, No, Going(d.start), ..right.more], row, a)):
@@ -209,7 +209,7 @@ theorem known_cases<S>(sure: S → Option<Bool>, s: S): Answer::known(sure, s) =
 }
 
 theorem walking_start<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, right: t.Walks(d, sure), { start: u64 }, first: start.toNat() = (Answer::known(sure, d.start)).row(t.width), all: List<ℕ>):
-    Walking(right, start, all, foldl(all ++ [10], d.to_answer(sure).step, Answer::known(sure, d.start)))
+    Walking(right, start, all, (all ++ [10]).foldl(d.to_answer(sure).step, Answer::known(sure, d.start)))
 {
     have small := right.narrow;
     match known_cases(sure, d.start) {
@@ -268,41 +268,41 @@ theorem Walking::ends<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<B
     }
 }
 
-theorem window_next({ xs: Text }, { i, n: ℕ }, less: i < n, there: i < len(xs)): window(xs, i, n) = [xs[i], ..window(xs, i + 1, n)] {
+theorem window_next({ xs: Text }, { i, n: ℕ }, less: i < n, there: i < xs.len()): xs.window(i, n) = [xs[i], ..xs.window(i + 1, n)] {
     have two: n - i = Succ(n - Succ(i)) := by omega;
     have next: i + 1 = Succ(i) := by omega;
-    rw(next, window, index_sub_is(n, i), index_sub_is(n, Succ(i)), two, drop_here(xs, i, there));
+    rw(next, List::window, index_sub_is(n, i), index_sub_is(n, Succ(i)), two, drop_here(xs, i, there));
     Refl()
 }
 
-theorem window_last({ xs: Text }, { from, i: ℕ }, after: from <= i, there: i < len(xs)): window(xs, from, i + 1) = window(xs, from, i) ++ [xs[i]] {
+theorem window_last({ xs: Text }, { from, i: ℕ }, after: from <= i, there: i < xs.len()): xs.window(from, i + 1) = xs.window(from, i) ++ [xs[i]] {
     have one: (i + 1) - from = (i - from) + 1 := by omega;
     have place: from + (i - from) = i := by omega;
-    have letter: nth(drop(xs, from), i - from) = Some(xs[i]) := {
+    have letter: xs.drop(from).get(i - from) = Some(xs[i]) := {
         rw(std::data::list::window::nth_from(xs, from, i - from), place);
         at_nth(xs, i, there)
     };
-    rw(window, index_sub_is(i + 1, from), index_sub_is(i, from), one);
-    take_next(drop(xs, from), i - from, letter)
+    rw(List::window, index_sub_is(i + 1, from), index_sub_is(i, from), one);
+    take_next(xs.drop(from), i - from, letter)
 }
 
 // **Forwards, it says whether `d` accepts the rest of the line.**
-theorem walk_on_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, right: t.Walks(d, sure), knows: d.Sure(sure), { dead, start: u64 }, second: dead.toNat() = t.width, first: start.toNat() = (Answer::known(sure, d.start)).row(t.width), xs: Text, n, from: u64, fits: n.toNat() <= len(xs), inside: from.toNat() <= n.toNat()):
-    walk_on(t.class, t.next, dead, start, xs, n, from, fits) = d.run(this_line(Regex::byte_codes(window(xs, from.toNat(), n.toNat()))))
+theorem walk_on_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, right: t.Walks(d, sure), knows: d.Sure(sure), { dead, start: u64 }, second: dead.toNat() = t.width, first: start.toNat() = (Answer::known(sure, d.start)).row(t.width), xs: Text, n, from: u64, fits: n.toNat() <= xs.len(), inside: from.toNat() <= n.toNat()):
+    walk_on(t.class, t.next, dead, start, xs, n, from, fits) = d.run(this_line(Regex::byte_codes(xs.window(from.toNat(), n.toNat()))))
 {
-    let line := Regex::byte_codes(window(xs, from.toNat(), n.toNat()));
+    let line := Regex::byte_codes(xs.window(from.toNat(), n.toNat()));
     have answers := (Dfa::answers(knows, line, Answer::known(sure, d.start))).trans(cong_fn(Answer::is, Answer::after_known(knows, d.start, _)));
     have begin := walking_start(right, first, line);
     rw(answers) in begin;
     rw(walk_on);
     apply Loop::repeat_rule(walk_on::loop(t.class, t.next, dead, start, xs, n, from, fits), Refl(),
-        λ(p: (row: u64, i: u64)) => p.i.toNat() <= n.toNat() ∧ Walking(right, p.row, Regex::byte_codes(window(xs, p.i.toNat(), n.toNat())), Answer::is(d.run_from(d.start, this_line(line)))),
+        λ(p: (row: u64, i: u64)) => p.i.toNat() <= n.toNat() ∧ Walking(right, p.row, Regex::byte_codes(xs.window(p.i.toNat(), n.toNat())), Answer::is(d.run_from(d.start, this_line(line)))),
         λ(p: (row: u64, i: u64)) => walk_answer(t.class, t.next, dead, p.row) = d.run_from(d.start, this_line(line)));
     ?start := ⟨inside, begin⟩;
     ?keeps := λ p more so_far => {
         have ⟨inside, walking⟩ := so_far;
         have on: (p.i + 1).toNat() = p.i.toNat() + 1 := by omega;
-        rw(window_next((by omega: p.i.toNat() < n.toNat()), (by omega: p.i.toNat() < len(xs)))) in walking;
+        rw(window_next((by omega: p.i.toNat() < n.toNat()), (by omega: p.i.toNat() < xs.len()))) in walking;
         rw(on);
         ⟨by omega, walking.next⟩
     };
@@ -317,22 +317,22 @@ theorem walk_on_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool
 }
 
 // **Backwards, it says whether `d` accepts the letters before `at`, read from there to the start of the line.**
-theorem walk_back_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, right: t.Walks(d, sure), knows: d.Sure(sure), { dead, start: u64 }, second: dead.toNat() = t.width, first: start.toNat() = (Answer::known(sure, d.start)).row(t.width), xs: Text, from, at: u64, fits: at.toNat() <= len(xs), inside: from.toNat() <= at.toNat()):
-    walk_back(t.class, t.next, dead, start, xs, from, at, fits) = d.run(this_line(Regex::byte_codes(rev(window(xs, from.toNat(), at.toNat())))))
+theorem walk_back_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, right: t.Walks(d, sure), knows: d.Sure(sure), { dead, start: u64 }, second: dead.toNat() = t.width, first: start.toNat() = (Answer::known(sure, d.start)).row(t.width), xs: Text, from, at: u64, fits: at.toNat() <= xs.len(), inside: from.toNat() <= at.toNat()):
+    walk_back(t.class, t.next, dead, start, xs, from, at, fits) = d.run(this_line(Regex::byte_codes(xs.window(from.toNat(), at.toNat()).rev())))
 {
-    let line := Regex::byte_codes(rev(window(xs, from.toNat(), at.toNat())));
+    let line := Regex::byte_codes(xs.window(from.toNat(), at.toNat()).rev());
     have answers := (Dfa::answers(knows, line, Answer::known(sure, d.start))).trans(cong_fn(Answer::is, Answer::after_known(knows, d.start, _)));
     have begin := walking_start(right, first, line);
     rw(answers) in begin;
     rw(walk_back);
     apply Loop::repeat_rule(walk_back::loop(t.class, t.next, dead, start, xs, from, at, fits), Refl(),
-        λ(p: (row: u64, i: u64)) => from.toNat() <= p.i.toNat() ∧ p.i.toNat() <= at.toNat() ∧ Walking(right, p.row, Regex::byte_codes(rev(window(xs, from.toNat(), p.i.toNat()))), Answer::is(d.run_from(d.start, this_line(line)))),
+        λ(p: (row: u64, i: u64)) => from.toNat() <= p.i.toNat() ∧ p.i.toNat() <= at.toNat() ∧ Walking(right, p.row, Regex::byte_codes(xs.window(from.toNat(), p.i.toNat()).rev()), Answer::is(d.run_from(d.start, this_line(line)))),
         λ(p: (row: u64, i: u64)) => walk_answer(t.class, t.next, dead, p.row) = d.run_from(d.start, this_line(line)));
     ?start := ⟨inside, le_refl(_), begin⟩;
     ?keeps := λ p more so_far => {
         have ⟨after, before, walking⟩ := so_far;
         have on: p.i.toNat() = (p.i - 1).toNat() + 1 := by omega;
-        rw(on, window_last((by omega: from.toNat() <= (p.i - 1).toNat()), (by omega: (p.i - 1).toNat() < len(xs))), rev_append(_, _)) in walking;
+        rw(on, window_last((by omega: from.toNat() <= (p.i - 1).toNat()), (by omega: (p.i - 1).toNat() < xs.len())), rev_append(_, _)) in walking;
         have after: from.toNat() <= (p.i - 1).toNat() := by omega;
         have before: (p.i - 1).toNat() <= at.toNat() := by omega;
         ⟨after, before, walking.next⟩

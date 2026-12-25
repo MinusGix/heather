@@ -143,7 +143,7 @@ namespace Native {
     }
 
     fn head(us: List<Ty>, known: Table<Known>, seen: Seen, start: Each_known(us), rules: List<Rule>) → Seen {
-        let after = seen.next + len(us);
+        let after = seen.next + us.len();
         Seen { facts: facts_of(seen_at(us, us, known, seen.spent, start, opened(us)(seen.next), open_number(after)), rules) ++ (bounds(us)(seen.next) ++ seen.facts), next: Succ(after), spent: open_number(after) }
     }
 
@@ -172,7 +172,7 @@ namespace Native {
                 let new = opened(us)(seen.next);
                 let mine = rules(n);
                 wanted(loops(n), check(n, None, seen, seen_at(us, us, known, seen.spent, begin, begin, seen.spent), mine)(0)) ++
-                    body(Succ(n), push_known(us)(known, new), head(us, known, seen, begin, mine), (λ ks later => wanted(loops(n), check(n, Some(seen_at(us, us, known, seen.spent, begin, new, open_number(seen.next + len(us)))), later, seen_at(us, us, known, seen.spent, begin, ks, later.spent), mine)(0)), k))
+                    body(Succ(n), push_known(us)(known, new), head(us, known, seen, begin, mine), (λ ks later => wanted(loops(n), check(n, Some(seen_at(us, us, known, seen.spent, begin, new, open_number(seen.next + us.len()))), later, seen_at(us, us, known, seen.spent, begin, ks, later.spent), mine)(0)), k))
             },
             call(_, _, _, _, _) => λ _ _ _ _ => [called],
         }

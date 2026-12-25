@@ -87,11 +87,11 @@ namespace Native {
             struct Coming<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents(), given: List<Nat>, now: Now, vals, t: Table<Value>, m: X, who: Names(), bs: Contents(), zs, new: List<Value>, blocks: List<Option<Nat>>) {
                 holds: H.Holds(m, bs),
                 tidy: Tidy(was, given, who, bs),
-                size: t.size == now.size + len(new),
-                steady: vals_at(t, Outline::from_on(0, len(C.steady))) == Some(H.steady),
+                size: t.size == now.size + new.len(),
+                steady: vals_at(t, Outline::from_on(0, C.steady.len())) == Some(H.steady),
                 heap: vals_at(t, now.heap) == Some(H.moving(m)),
-                heap_long: len(now.heap) == len(C.moving),
-                there: vals_at(t, Outline::from_on(now.size, len(new))) == Some(new),
+                heap_long: now.heap.len() == C.moving.len(),
+                there: vals_at(t, Outline::from_on(now.size, new.len())) == Some(new),
                 values: (v: Nat) → (x: Value) → Table::get(vals, v) == Some(x) → Stands(now, t, was, given, who, bs, v, x),
                 owned: (c, v: Nat) → who(c) == Some(v) → Or<Owned(now, vals, t, c, v), new_names(zs)(blocks, vals.size)(c) == Some(v)>,
                 named: (c, v: Nat) → new_names(zs)(blocks, vals.size)(c) == Some(v) → who(c) == Some(v),
@@ -162,7 +162,7 @@ namespace Native {
                 }
             }
 
-            theorem free_too(now, next: Now, v: Nat, same_: next.spent == now.spent, free: is_spent(next, v) == false): is_spent(now, v) == false { (mapped(|xs: List<Pair<Nat, Nat>>| Places::has(map(xs, |x: Pair<Nat, Nat>| x.fst), v), same_)).symm.trans(free) }
+            theorem free_too(now, next: Now, v: Nat, same_: next.spent == now.spent, free: is_spent(next, v) == false): is_spent(now, v) == false { (mapped(|xs: List<Pair<Nat, Nat>>| Places::has(xs.map(|x: Pair<Nat, Nat>| x.fst), v), same_)).symm.trans(free) }
 
             theorem next_plain<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, { who: Names() }, { bs: Contents() }, z: Value, { zs, new: List<Value> }, { blocks: List<Option<Nat>> }, s: Coming(C, H, was, given, now, vals, t, m, who, bs, Cons(z, zs), Cons(z, new), blocks), plain: is_block(z.ty) == false): Coming(C, H, was, given, come_one(z.ty, vals.size, now), Table::push(vals, z), t, m, who, bs, zs, new, blocks) {
                 let next = come_one(z.ty, vals.size, now);
@@ -171,8 +171,8 @@ namespace Native {
                 have names: (c: Nat) → new_names(Cons(z, zs))(blocks, vals.size)(c) == new_names(zs)(blocks, vals.size + 1)(c) = |c| (names_plain(z, zs, blocks, vals.size, c, plain)).trans(mapped(|n: Nat| new_names(zs)(blocks, n)(c), (next_is(vals.size)).symm));
                 let split = vals_split(s.there);
                 let eq = cons_inj(_, _, _, _, split.is_);
-                Coming::mk(s.holds, s.tidy, s.size.trans((one_further(now.size, len(new))).symm.trans(mapped(|n: Nat| n + len(new), one.size.symm))), s.steady, (mapped(vals_at(t), one.heap)).trans(s.heap), (mapped(|xs: List<Nat>| len(xs), one.heap)).trans(s.heap_long),
-                    (mapped(|n: Nat| vals_at(t, Outline::from_on(n, len(new))), one.size.trans(next_is(now.size)))).trans(split.more.trans(mapped(|xs: List<Value>| Some(xs), eq.snd))),
+                Coming::mk(s.holds, s.tidy, s.size.trans((one_further(now.size, new.len())).symm.trans(mapped(|n: Nat| n + new.len(), one.size.symm))), s.steady, (mapped(vals_at(t), one.heap)).trans(s.heap), (mapped(|xs: List<Nat>| xs.len(), one.heap)).trans(s.heap_long),
+                    (mapped(|n: Nat| vals_at(t, Outline::from_on(n, new.len())), one.size.trans(next_is(now.size)))).trans(split.more.trans(mapped(|xs: List<Value>| Some(xs), eq.snd))),
                     |v, y, is| match newest_or_old(vals, z, v, y, is) {
                         Inl(here) => new_stands(one.place, (plain, |_| split.one.trans(mapped(|x: Value| Some(x), eq.fst))), here),
                         Inr(before) => {
@@ -203,7 +203,7 @@ namespace Native {
             theorem two_next(n: Nat): n + 2 == Succ(Succ(n)) { by omega }
 
             // Behind the names that come later is the one of this block.
-            theorem name_of(wide: Width, at_: u64, slots: List<Option<BitVec(bits(wide))>>, zs: List<Value>, blocks: List<Option<Nat>>, n, c, v: Nat): new_names(Cons(Value::mk(block_ty(wide), slots), zs))(Cons(spot(wide, at_, slots), blocks), n)(c) == Some(v) → Or<Pair<v == n, Pair<0 < len(slots), c == BitVec::toNat(at_)>>, new_names(zs)(blocks, Succ(n))(c) == Some(v)> {
+            theorem name_of(wide: Width, at_: u64, slots: List<Option<BitVec(bits(wide))>>, zs: List<Value>, blocks: List<Option<Nat>>, n, c, v: Nat): new_names(Cons(Value::mk(block_ty(wide), slots), zs))(Cons(spot(wide, at_, slots), blocks), n)(c) == Some(v) → Or<Pair<v == n, Pair<0 < slots.len(), c == BitVec::toNat(at_)>>, new_names(zs)(blocks, Succ(n))(c) == Some(v)> {
                 match slots {
                     Nil => |is| Inr(is),
                     Cons(_, _) => |is| match is_or_not(c, BitVec::toNat(at_)) {
@@ -213,7 +213,7 @@ namespace Native {
                 }
             }
 
-            theorem named_first(wide: Width, at_: u64, slots: List<Option<BitVec(bits(wide))>>, zs: List<Value>, blocks: List<Option<Nat>>, n: Nat): 0 < len(slots) → new_names(Cons(Value::mk(block_ty(wide), slots), zs))(Cons(spot(wide, at_, slots), blocks), n)(BitVec::toNat(at_)) == Some(n) {
+            theorem named_first(wide: Width, at_: u64, slots: List<Option<BitVec(bits(wide))>>, zs: List<Value>, blocks: List<Option<Nat>>, n: Nat): 0 < slots.len() → new_names(Cons(Value::mk(block_ty(wide), slots), zs))(Cons(spot(wide, at_, slots), blocks), n)(BitVec::toNat(at_)) == Some(n) {
                 match slots {
                     Nil => |no| false_elim(lt_irrefl(0, no)),
                     Cons(_, _) => |_| put_here(_, _, _)
@@ -249,7 +249,7 @@ namespace Native {
                 have places: Table::get(t, now.size + 1) == Some(word_value(k)) = (mapped(Table::get(t), next_is(now.size))).trans(second.one.trans(mapped(|x: Value| Some(x), eq2.fst)));
                 have names: (c, v: Nat) → new_names(zs)(blocks, n + 1)(c) == Some(v) → new_names(zs)(blocks, Succ(n))(c) == Some(v) = |c, v, is| (mapped(|n: Nat| new_names(zs)(blocks, n)(c), next_is(n))).symm.trans(is);
                 have same_: (v: Nat) → (v == n → Empty) → Same_for(now, next, v) = |v, other| Same_for::mk(place_else(now.places, n, w, v, other), |free| free, has_cons_else(n, now.ours, v, other), Refl());
-                Coming::mk(s.holds, s.tidy, s.size.trans((two_further(now.size, len(new))).symm), s.steady, s.heap, s.heap_long, (mapped(|i: Nat| vals_at(t, Outline::from_on(i, len(new))), two_next(now.size))).trans(second.more.trans(mapped(|xs: List<Value>| Some(xs), eq2.snd))),
+                Coming::mk(s.holds, s.tidy, s.size.trans((two_further(now.size, new.len())).symm), s.steady, s.heap, s.heap_long, (mapped(|i: Nat| vals_at(t, Outline::from_on(i, new.len())), two_next(now.size))).trans(second.more.trans(mapped(|xs: List<Value>| Some(xs), eq2.snd))),
                     |v, y, is| match newest_or_old(vals, z, v, y, is) {
                         Inl(new_) => new_stands(here, ⟨slots, (Refl(), |_| Block_here::mk(at_, k, begins, places, lies, Inl((ours, |some| s.named(_, _, named_first(wide, at_, slots, zs, blocks, n, some))))))⟩, new_),
                         Inr(before) => {
@@ -276,7 +276,7 @@ namespace Native {
             }
 
             // # All of them
-            theorem spot_some(wide: Width, at_: u64, slots: List<Option<BitVec(bits(wide))>>): 0 < len(slots) → spot(wide, at_, slots) == Some(BitVec::toNat(at_)) {
+            theorem spot_some(wide: Width, at_: u64, slots: List<Option<BitVec(bits(wide))>>): 0 < slots.len() → spot(wide, at_, slots) == Some(BitVec::toNat(at_)) {
                 match slots {
                     Nil => |no| false_elim(lt_irrefl(0, no)),
                     Cons(_, _) => |_| Refl()

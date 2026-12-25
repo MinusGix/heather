@@ -15,6 +15,7 @@ import x86::Std::BitVec;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
+import x86::Init::Basic::{ List::map };
 
 // `add rax, rcx`
 fn operation → Arithmetic { Arithmetic::alu(AluOp::add, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(_, Gpr::rax), RegMemImm::reg(Reg::low(_, Gpr::rcx)))), FlagEffect::set) }

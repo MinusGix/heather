@@ -31,7 +31,7 @@ namespace Around {
 theorem Place::over_line({ a, b: Place }, { w: List<ℕ> }, over: a.Over(w, b)): a.line() = b.line() {
     have ⟨there, moved⟩ := over;
     rw(Place::line);
-    rw(there, moved, rev_append(rev(w), a.behind), rev_involutive(w), append_assoc(rev(a.behind), w, b.ahead));
+    rw(there, moved, rev_append(w.rev(), a.behind), rev_involutive(w), append_assoc(a.behind.rev(), w, b.ahead));
     Refl()
 }
 

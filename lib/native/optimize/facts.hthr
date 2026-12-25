@@ -49,7 +49,7 @@ namespace Native {
                 word(w) => |r, x| Within(r, BitVec::toNat(x)),
                 bit => |k, b| Agrees(k, b),
                 owning(_) => |_, _| Unit,
-                buffer(_) => |l, xs| Pair<l.least <= len(xs), at_most_some(len(xs), l.most)>,
+                buffer(_) => |l, xs| Pair<l.least <= xs.len(), at_most_some(xs.len(), l.most)>,
                 thing(_) => |_, _| Unit,
                 lanes(_, _) => |_, _| Unit
             }
@@ -164,7 +164,7 @@ namespace Native {
                 word(_) => |x| Range::just(BitVec::toNat(x)),
                 bit => |b| Some(b),
                 owning(_) => |_| (),
-                buffer(_) => |xs| Length::mk(len(xs), Some(len(xs))),
+                buffer(_) => |xs| Length::mk(xs.len(), Some(xs.len())),
                 thing(_) => |_| (),
                 lanes(_, _) => |_| ()
             }

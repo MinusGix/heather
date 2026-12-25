@@ -46,7 +46,7 @@ namespace Around {
     fn on_table(p: Around) → SideTable { p.after.side_table(p.to_word()) }
 
     // The word has a letter and no newline, and both tables fit into numbers of 16 bits.
-    fn has_tables(p: Around) → Bool { 0 < len(p.word) && len(p.word) < 18446744073709551616 && ! has_newline(p.word) && p.before.back().has_walk(p.from_word()) && p.after.has_walk(p.to_word()) }
+    fn has_tables(p: Around) → Bool { 0 < p.word.len() && p.word.len() < 18446744073709551616 && ! has_newline(p.word) && p.before.back().has_walk(p.from_word()) && p.after.has_walk(p.to_word()) }
 
     theorem tables(p: Around, has: p.has_tables()): p.Tables(p.back_table(), p.on_table()) {
         rw(has_tables) in has;
@@ -61,7 +61,7 @@ namespace Around {
 
 // # Counting
 // How many lines have a match.
-fn count_near(word: Text, back, on: SideTable, xs: List<u8>, m, n: u64, some: 0 < m.toNat(), all: m.toNat() <= len(word), fits: n.toNat() <= len(xs)) → u64 {
+fn count_near(word: Text, back, on: SideTable, xs: List<u8>, m, n: u64, some: 0 < m.toNat(), all: m.toNat() <= word.len(), fits: n.toNat() <= xs.len()) → u64 {
     let mut from: u64 = 0;
     let mut count: u64 = 0;
     while from < n {
@@ -77,23 +77,23 @@ fn count_near(word: Text, back, on: SideTable, xs: List<u8>, m, n: u64, some: 0 
     count
 }
 
-theorem count_near_is({ p: Around }, { back, on: SideTable }, t: p.Tables(back, on), xs: Text, m, n: u64, size: m.toNat() = len(p.word), some: 0 < m.toNat(), all: m.toNat() <= len(p.word), fits: n.toNat() <= len(xs)):
-    (count_near(p.word, back, on, xs, m, n, some, all, fits)).toNat() = len(p.pattern().grep(take(xs, n.toNat())))
+theorem count_near_is({ p: Around }, { back, on: SideTable }, t: p.Tables(back, on), xs: Text, m, n: u64, size: m.toNat() = p.word.len(), some: 0 < m.toNat(), all: m.toNat() <= p.word.len(), fits: n.toNat() <= xs.len()):
+    (count_near(p.word, back, on, xs, m, n, some, all, fits)).toNat() = p.pattern().grep(xs.take(n.toNat())).len()
 {
-    let found := λ(text: Text) => len(p.pattern().grep(text));
+    let found := λ(text: Text) => p.pattern().grep(text).len();
     rw(count_near);
     apply Loop::repeat_rule(count_near::loop(p.word, back, on, xs, m, n, some, all, fits), Refl(),
-        λ(s: (from: u64, count: u64)) => s.from.toNat() <= n.toNat() ∧ s.count.toNat() <= s.from.toNat() ∧ s.count.toNat() + found(window(xs, s.from.toNat(), n.toNat())) = found(take(xs, n.toNat())),
-        λ(s: (from: u64, count: u64)) => s.count.toNat() = found(take(xs, n.toNat())));
+        λ(s: (from: u64, count: u64)) => s.from.toNat() <= n.toNat() ∧ s.count.toNat() <= s.from.toNat() ∧ s.count.toNat() + found(xs.window(s.from.toNat(), n.toNat())) = found(xs.take(n.toNat())),
+        λ(s: (from: u64, count: u64)) => s.count.toNat() = found(xs.take(n.toNat())));
     ?start := ⟨by omega, by omega, cong_fn(found, window_from_start(xs, n.toNat()))⟩;
     ?keeps := λ s more so_far => {
         have ⟨inside, few, total⟩ := so_far;
         have first := find_near_finds(t, xs, m, n, s.from, size, some, all, fits);
         if there: (find_near(p.word, back, on, xs, m, n, s.from, some, all, fits)).toNat() < n.toNat() {
             let l := line_around(xs, s.from, n, _, fits, first.begins(there), there);
-            have next: found(window(xs, s.from.toNat(), n.toNat())) = found(window(xs, (line_stop(xs, n, find_near(p.word, back, on, xs, m, n, s.from, some, all, fits), fits)).toNat(), n.toNat())) + 1 := {
-                have one := cong_fn(λ ls => len(ls), first.next_line(t.some, fits, l, there));
-                have one: found(window(xs, s.from.toNat(), n.toNat())) = Succ(found(window(xs, (line_stop(xs, n, find_near(p.word, back, on, xs, m, n, s.from, some, all, fits), fits)).toNat(), n.toNat()))) := one;
+            have next: found(xs.window(s.from.toNat(), n.toNat())) = found(xs.window((line_stop(xs, n, find_near(p.word, back, on, xs, m, n, s.from, some, all, fits), fits)).toNat(), n.toNat())) + 1 := {
+                have one := cong_fn(λ ls => ls.len(), first.next_line(t.some, fits, l, there));
+                have one: found(xs.window(s.from.toNat(), n.toNat())) = Succ(found(xs.window((line_stop(xs, n, find_near(p.word, back, on, xs, m, n, s.from, some, all, fits), fits)).toNat(), n.toNat()))) := one;
                 by omega
             };
             have after := l.after;
@@ -102,7 +102,7 @@ theorem count_near_is({ p: Around }, { back, on: SideTable }, t: p.Tables(back, 
             have within := l.inside;
             if both: _ { ⟨within, by omega, by omega⟩ } else { false_elim(by omega) }
         } else {
-            have none: found(window(xs, s.from.toNat(), n.toNat())) = 0 := cong_fn(λ ls => len(ls), first.no_line(t.some, fits, by omega));
+            have none: found(xs.window(s.from.toNat(), n.toNat())) = 0 := cong_fn(λ ls => ls.len(), first.no_line(t.some, fits, by omega));
             rw(window_empty(xs, n.toNat()));
             ⟨by omega, by omega, (cong_fn(λ k => s.count.toNat() + k, none)).symm.trans(total)⟩
         }
@@ -117,9 +117,9 @@ theorem count_near_is({ p: Around }, { back, on: SideTable }, t: p.Tables(back, 
 }
 
 namespace Around {
-    fn size(p: Around) → u64 { BitVec::ofNat(len(p.word)) }
+    fn size(p: Around) → u64 { BitVec::ofNat(p.word.len()) }
 
-    theorem size_is(p: Around, has: p.has_tables()): p.size().toNat() = len(p.word) {
+    theorem size_is(p: Around, has: p.has_tables()): p.size().toNat() = p.word.len() {
         have ⟨has, _⟩ := Bool::and_true_iff(_, _).mp(has);
         have ⟨has, _⟩ := Bool::and_true_iff(_, _).mp(has);
         have ⟨has, _⟩ := Bool::and_true_iff(_, _).mp(has);
@@ -132,25 +132,25 @@ namespace Around {
         by omega
     }
 
-    theorem size_fits(p: Around, has: p.has_tables()): p.size().toNat() <= len(p.word) {
+    theorem size_fits(p: Around, has: p.has_tables()): p.size().toNat() <= p.word.len() {
         have size := p.size_is(has);
         by omega
     }
 
     // How many lines have the pattern in them.
-    fn count(p: Around, has: p.has_tables(), xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → u64 { count_near(p.word, p.back_table(), p.on_table(), xs, p.size(), n, p.size_some(has), p.size_fits(has), fits) }
+    fn count(p: Around, has: p.has_tables(), xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 { count_near(p.word, p.back_table(), p.on_table(), xs, p.size(), n, p.size_some(has), p.size_fits(has), fits) }
 
-    theorem count_is(p: Around, has: p.has_tables(), xs: Text, n: u64, fits: n.toNat() <= len(xs)): (p.count(has, xs, n, fits)).toNat() = len(p.pattern().grep(take(xs, n.toNat()))) { count_near_is(p.tables(has), xs, p.size(), n, p.size_is(has), _, _, fits) }
+    theorem count_is(p: Around, has: p.has_tables(), xs: Text, n: u64, fits: n.toNat() <= xs.len()): (p.count(has, xs, n, fits)).toNat() = p.pattern().grep(xs.take(n.toNat())).len() { count_near_is(p.tables(has), xs, p.size(), n, p.size_is(has), _, _, fits) }
 }
 
 namespace Pattern {
     // The search can look for the longest word in `p`. That fails if it has none, or if a table gets too large.
     fn has_near(p: Pattern) → Bool { p.around().has_tables() }
 
-    fn count_near(p: Pattern, has: p.has_near(), xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → u64 { p.around().count(has, xs, n, fits) }
+    fn count_near(p: Pattern, has: p.has_near(), xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 { p.around().count(has, xs, n, fits) }
 
-    theorem count_near_is(p: Pattern, has: p.has_near(), xs: Text, n: u64, fits: n.toNat() <= len(xs)): (p.count_near(has, xs, n, fits)).toNat() = len(p.grep(take(xs, n.toNat()))) {
-        rw(-p.around_grep(take(xs, n.toNat())));
+    theorem count_near_is(p: Pattern, has: p.has_near(), xs: Text, n: u64, fits: n.toNat() <= xs.len()): (p.count_near(has, xs, n, fits)).toNat() = p.grep(xs.take(n.toNat())).len() {
+        rw(-p.around_grep(xs.take(n.toNat())));
         p.around().count_is(has, xs, n, fits)
     }
 }

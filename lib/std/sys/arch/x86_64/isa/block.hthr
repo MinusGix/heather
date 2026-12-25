@@ -132,7 +132,7 @@ fn near_control_rip<M>(control: NearControl, before: MachineState<M>) → BitVec
 
 fn execute_near_control<M>(control: NearControl, before: MachineState<M>) → MachineState<M> { with_rip(before, near_control_rip(control, before)) }
 
-theorem short_control_bytes_length(c: ShortControl): len(short_control_bytes(c)) == 2 {
+theorem short_control_bytes_length(c: ShortControl): short_control_bytes(c).len() == 2 {
     match c {
         JumpIf(_, _) => Refl(),
         Jump(_) => Refl()
@@ -146,7 +146,7 @@ theorem execute_near_control_preserves_gprs<M>(c: NearControl, s: MachineState<M
 fn canonical_block_bytes(instructions: List<Instruction>) → List<BitVec(8)> {
     match instructions {
         Nil => Nil,
-        Cons(instruction, rest) with (ih) => append(canonical_bytes(instruction), ih),
+        Cons(instruction, rest) with (ih) => canonical_bytes(instruction) ++ ih,
     }
 }
 
@@ -157,7 +157,7 @@ fn execute_block_with<M>(step: Instruction → M → M, instructions: List<Instr
     }
 }
 
-theorem execute_block_append<M>(step: Instruction → M → M, xs, ys: List<Instruction>, before: M): execute_block_with(step, append(xs, ys), before) == execute_block_with(step, ys, execute_block_with(step, xs, before)) {
+theorem execute_block_append<M>(step: Instruction → M → M, xs, ys: List<Instruction>, before: M): execute_block_with(step, xs ++ ys, before) == execute_block_with(step, ys, execute_block_with(step, xs, before)) {
     match xs generalizing (before) {
         Nil => Refl(),
         Cons(i, rest) with (ih) => ih(step(i, before)),

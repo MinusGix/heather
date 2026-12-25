@@ -53,13 +53,13 @@ theorem Loop::each_amortized<X, S>(
     { body: X → S → S }, l: Loop<Pair<List<X>, S>, S>, same: l = Loop::each(body), price, saved: S → ℕ, most: ℕ,
     each: ∀ x: X, ∀ s: S, price(s) + saved(body(x, s)) <= saved(s) + most,
     xs: List<X>, s: S
-): Loop::work(l, λ now => price(now.snd), (xs, s)) + saved(Loop::run(l, (xs, s))) <= saved(s) + len(xs) * most
+): Loop::work(l, λ now => price(now.snd), (xs, s)) + saved(Loop::run(l, (xs, s))) <= saved(s) + xs.len() * most
 {
-    let all := saved(s) + len(xs) * most;
+    let all := saved(s) + xs.len() * most;
     let watch := λ(now: Pair<List<X>, S>) => λ(spent: ℕ) => spent + price(now.snd);
     rw(same);
     let kept := Loop::watched_rule(
-        Loop::each(body), watch, λ now spent => spent + saved(now.snd) + len(now.fst) * most <= all, λ end spent => spent + saved(end) <= all,
+        Loop::each(body), watch, λ now spent => spent + saved(now.snd) + now.fst.len() * most <= all, λ end spent => spent + saved(end) <= all,
         λ now spent so_far => match now {
             (rest, s) => match rest {
                 Nil => {
@@ -68,9 +68,9 @@ theorem Loop::each_amortized<X, S>(
                 },
                 Cons(x, more) => {
                     have paid := each(x, s);
-                    have before: spent + saved(s) + Succ(len(more)) * most <= all := so_far;
-                    have one_more: Succ(len(more)) * most = most + len(more) * most := by ring;
-                    (by omega: spent + price(s) + saved(body(x, s)) + len(more) * most <= all)
+                    have before: spent + saved(s) + Succ(more.len()) * most <= all := so_far;
+                    have one_more: Succ(more.len()) * most = most + more.len() * most := by ring;
+                    (by omega: spent + price(s) + saved(body(x, s)) + more.len() * most <= all)
                 },
             },
         },

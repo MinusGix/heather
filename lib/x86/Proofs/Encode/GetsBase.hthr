@@ -55,6 +55,7 @@ import x86::Encode::Field::{ Field::encoding, Field::er, Field::flagEffect, Fiel
 import x86::Encode::GeneralField::{ GeneralField::dfv, GeneralField::loadableSeg, GeneralField::portSize, GeneralField::rep, GeneralField::segReg, GeneralField::times, GeneralField::tracking };
 import x86::Encode::SimdField::{ SimdField::bf16Sae, SimdField::evexTileRm, SimdField::floatPredicate, SimdField::fromGprRounding, SimdField::getmantOp, SimdField::grid, SimdField::imm6, SimdField::maskPair, SimdField::minmaxOp, SimdField::neededMask, SimdField::rangeOp, SimdField::rowInReg, SimdField::sha1Stage, SimdField::signedPredicate, SimdField::strControl, SimdField::tileAddress, SimdField::tileReg, SimdField::tileRm, SimdField::unsignedPredicate, SimdField::vvvvTile };
 import x86::Encode::SystemField::{ SystemField::controlReg, SystemField::debugReg, SystemField::stackPos, SystemField::x87Layout, SystemField::x87Opcode };
+import x86::Std::List::{ List::filter };
 
 namespace Arrives {
     theorem address<α>({ w: Seen }, { T: Slots }, R: α → Operands → Sort, { p: Spot }, { o: Operands }, { n: Nat }, a: α, r: R(a, o), g: Gives(w, T, o, n), e: List::contains(T, Slots::Slot::operand) == true): Arrives(w, T, R, p, a, Spot::sawRm(p, n)) { (_, (_, (r, (g.only, (g.ok, (by ground(Spot::sawRm, Spot::hasModrm, List::contains, List::any), Leaves(modrm = |_, _, c| by ground(Spot::sawRm, Spot::hasModrm, List::contains, List::any), early = |_, c| by ground(Spot::sawRm, Spot::hasModrm, List::contains, List::any), seen = |_| Refl()))))))) }

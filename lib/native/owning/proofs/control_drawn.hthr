@@ -17,7 +17,7 @@ namespace Native {
 
             // What the check knows of a call: what is lent for writing is apart from all else that is lent.
             struct Lent_apart(ways: List<Places::Way>, c: Places::Call, s: Places::State) {
-                many: len(c.lent) == len(ways),
+                many: c.lent.len() == ways.len(),
                 apart: (i, j: Nat) → (p, q: Places::Path()) → (i == j → Empty) → Places::spots(s, c)(i) == Places::Cell::ref(p) → Places::spots(s, c)(j) == Places::Cell::ref(q) → read_only(Places::at_or(ways, Places::Way::write)(i)) == false → Places::Apart(p, q)
             }
 
@@ -40,7 +40,7 @@ namespace Native {
                 known: Native::Routine → Sort,
                 apart: (f: Native::Routine) → known(f) → (c: Places::Call) → (s: Places::State) → c.routine == Succ(Succ(f.name)) → at_calls(c, s) → Lent_apart(hows(f.name), c, s),
                 swaps: (c: Places::Call) → (s: Places::State) → c.routine == 1 → Places::Lends(c, s) → at_calls(c, s) → Pair<Swap_apart(c, s), Pair<Places::There((Places::enter(c, s)).tree, [0]), Places::There((Places::enter(c, s)).tree, [1])> → language.call(c)(s)(Places::leave(c, s, Places::State::mk((Places::enter(c, s)).regs, |z| (Places::enter(c, s)).tree(Places::crossed(z)))))>,
-                answers: (f: Native::Routine) → known(f) → (vs: Vals(f.params)) → (r: Left(f.ways)) → does_(f, vs, r) → (c: Places::Call) → (s: Places::State) → c.routine == Succ(Succ(f.name)) → c.slices == Nil<Nat> → Places::Lends(c, s) → at_calls(c, s) → Begins(f.params, vs, Places::enter(c, s)) → Exists<Places::State>(|v| Pair<language.call(c)(s)(Places::leave(c, s, Places::without_own(Places::count(c), v))), Left_by(Succ(total(f.ways)), first_owners(f.params)(from_on(0, len(f.params))), start_values(f.params, vs), v, f.ways)(0, 1, r)>)
+                answers: (f: Native::Routine) → known(f) → (vs: Vals(f.params)) → (r: Left(f.ways)) → does_(f, vs, r) → (c: Places::Call) → (s: Places::State) → c.routine == Succ(Succ(f.name)) → c.slices == Nil<Nat> → Places::Lends(c, s) → at_calls(c, s) → Begins(f.params, vs, Places::enter(c, s)) → Exists<Places::State>(|v| Pair<language.call(c)(s)(Places::leave(c, s, Places::without_own(Places::count(c), v))), Left_by(Succ(total(f.ways)), first_owners(f.params)(from_on(0, f.params.len())), start_values(f.params, vs), v, f.ways)(0, 1, r)>)
             }
 
             fn Follows_code(Z: Setting, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Sort { (ls: List<Label>) → (a: At) → (code: Places::Code) → (ends: List<Option<Met>>) → Fit_labels(label_at(ls), ts.size, outs)(0) → draw(Z.hows, outs, ts, c)(ls, a) == Drawn::ok(code, ends) → (e: Env(ts)) → (s: Places::State) → (r: Left(outs)) → Shown(a, ts.size, held(e), s) → Allowed(Z.language, Z.at_calls, code)(s) → Native::Goes(Z.does_, outs, ts, c)(e, r) → Reaches(Z.language, code, ls, ends, held(e), s, outs, r) }
@@ -86,12 +86,12 @@ namespace Native {
                 }
             }
 
-            theorem each_is(us: List<Ty>): (xs: List<Is>) → (i: Nat) → i < len(us) → Places::at_or(one_each(us, xs), Is::other)(i) == Places::at_or(xs, Is::other)(i) {
+            theorem each_is(us: List<Ty>): (xs: List<Is>) → (i: Nat) → i < us.len() → Places::at_or(one_each(us, xs), Is::other)(i) == Places::at_or(xs, Is::other)(i) {
                 match us {
                     Nil => |_, i, low| false_elim(no_low(i, low)),
                     Cons(_, us) with (ih) => |xs, i| match i {
                         Zero => |_| Refl(),
-                        Succ(i) => |low| ih(Places::Short::tail(xs), i, less_one(i, len(us), low)).trans(at_tail(xs, i))
+                        Succ(i) => |low| ih(Places::Short::tail(xs), i, less_one(i, us.len(), low)).trans(at_tail(xs, i))
                     }
                 }
             }
@@ -102,14 +102,14 @@ namespace Native {
                 }
             }
 
-            theorem each_many(us: List<Ty>): (xs: List<Is>) → len(one_each(us, xs)) == len(us) {
+            theorem each_many(us: List<Ty>): (xs: List<Is>) → one_each(us, xs).len() == us.len() {
                 match us {
                     Nil => |_| Refl(),
                     Cons(_, _) with (ih) => |xs| Places::mapped(|n: Nat| Succ(n), ih(Places::Short::tail(xs)))
                 }
             }
 
-            theorem value_low(us: List<Ty>): (vs: Vals(us)) → (i: Nat) → (v: Value) → value_nth(us)(vs)(i) == Some(v) → i < len(us) {
+            theorem value_low(us: List<Ty>): (vs: Vals(us)) → (i: Nat) → (v: Value) → value_nth(us)(vs)(i) == Some(v) → i < us.len() {
                 match us {
                     Nil => |_, _, v, h| Option::none_ne_some(v, h, _),
                     Cons(_, _) with (ih) => |vs, i, v| match i {
@@ -119,7 +119,7 @@ namespace Native {
                 }
             }
 
-            theorem none_there(us: List<Ty>): (vs: Vals(us)) → (n: Nat) → len(us) <= n → value_nth(us)(vs)(n) == None<Value> {
+            theorem none_there(us: List<Ty>): (vs: Vals(us)) → (n: Nat) → us.len() <= n → value_nth(us)(vs)(n) == None<Value> {
                 match us {
                     Nil => |_, _, _| Refl(),
                     Cons(_, _) with (ih) => |vs, n| match n {
@@ -138,10 +138,10 @@ namespace Native {
                 let g = held(push_vals(us)(ts, e, vs));
                 let xs = one_each(us, m.is_);
                 let is_ = |n: Nat| held_pushed(us)(ts, e, vs, n);
-                have size: (Table::push_all(us)(ts)).size == ts.size + len(us) := scope_size(us)(ts);
+                have size: (Table::push_all(us)(ts)).size == ts.size + us.len() := scope_size(us)(ts);
                 let from_entered: More(entered(held(e), ts.size, us, vs), g) = |n, w, h| is_(n).trans(h);
-                Shown::mk(Eq::trans(pushed_size(xs)(a.is_), Eq::trans(Places::mapped(|n: Nat| n + len(xs), sh.as_many), Eq::trans(Places::mapped(|n: Nat| ts.size + n, each_many(us)(m.is_)), size))), |n, high| {
-                    let up = far_up(ts.size, len(us), n, eq_subst_l(|m: Nat| m <= n, size, high));
+                Shown::mk(Eq::trans(pushed_size(xs)(a.is_), Eq::trans(Places::mapped(|n: Nat| n + xs.len(), sh.as_many), Eq::trans(Places::mapped(|n: Nat| ts.size + n, each_many(us)(m.is_)), size))), |n, high| {
+                    let up = far_up(ts.size, us.len(), n, eq_subst_l(|m: Nat| m <= n, size, high));
                     is_(n).trans(Places::side_false(leb(Succ(n), ts.size), _, _, leb_false(_, _, just_above(ts.size, n, up.fst))).trans(none_there(us)(vs, n - ts.size, up.snd)))
                 }, |n, v, h| {
                     have in_ := is_(n).symm.trans(h);
@@ -215,7 +215,7 @@ namespace Native {
                                     have m_: m == m2 := Option::some_inj(_, _, Eq::trans(some_, M.fst));
                                     let E = Places::along(|m: Met| Entered(ts.size, us, vs, m, held(e), s, R.t), m_.symm, M.snd);
                                     let run = in_run(L, A.code, s, R.t, R.x, R.arrives.fst, R.runs);
-                                    let R2 = two(ls, _, B.code, B.inner, labels_wider(label_at(ls), ts.size, (Table::push_all(us)(ts)).size, eq_subst_l(|m: Nat| ts.size <= m, scope_size(us)(ts), first_le(ts.size, len(us))), outs)(0, fit), B.first, push_vals(us)(ts, e, vs), R.t, r, shown_behind(sh, us, vs, m, R.t, E), fine.snd(R.t, run), went.snd);
+                                    let R2 = two(ls, _, B.code, B.inner, labels_wider(label_at(ls), ts.size, (Table::push_all(us)(ts)).size, eq_subst_l(|m: Nat| ts.size <= m, scope_size(us)(ts), first_le(ts.size, us.len())), outs)(0, fit), B.first, push_vals(us)(ts, e, vs), R.t, r, shown_behind(sh, us, vs, m, R.t, E), fine.snd(R.t, run), went.snd);
                                     Reaches::mk(R2.x, R2.t, Inl(⟨R.t, (run, R2.runs)⟩), arrives_second(ls, Places::Short::tail(A.inner), B.inner, held(e), s, R2.x, R2.t, outs, r, arrives_before(|n, low| before_values(e, us, vs, n, low), s, R.t, E.low, label_at(ls), Places::at_or(B.inner, None), R2.x, R2.t, outs)(0, fit, r, R2.arrives)))
                                 },
                                 Inr(r2) => {
@@ -262,11 +262,11 @@ namespace Native {
                 }
             }
 
-            theorem has_first(xs, ys: List<Nat>, n: Nat): Places::has(xs, n) == true → Places::has(append(xs, ys), n) == true {
+            theorem has_first(xs, ys: List<Nat>, n: Nat): Places::has(xs, n) == true → Places::has(xs ++ ys, n) == true {
                 match xs {
                     Nil => |h| impossible_ft(h),
                     Cons(x, xs) with (ih) => {
-                        let on: (b: Bool) → Bool::or(b, Places::has(xs, n)) == true → Bool::or(b, Places::has(append(xs, ys), n)) == true = |b| match b {
+                        let on: (b: Bool) → Bool::or(b, Places::has(xs, n)) == true → Bool::or(b, Places::has(xs ++ ys, n)) == true = |b| match b {
                             true => |_| Refl(),
                             false => ih
                         };
@@ -275,7 +275,7 @@ namespace Native {
                 }
             }
 
-            theorem has_second(xs, ys: List<Nat>, n: Nat, h: Places::has(ys, n) == true): Places::has(append(xs, ys), n) == true {
+            theorem has_second(xs, ys: List<Nat>, n: Nat, h: Places::has(ys, n) == true): Places::has(xs ++ ys, n) == true {
                 match xs {
                     Nil => h,
                     Cons(x, _) with (ih) => or_right(same(x, n), _, ih)
@@ -304,7 +304,7 @@ namespace Native {
                 }
             }
 
-            theorem now_sent({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), us: List<Ty>, xs: List<Nat>, quiet: Bool, n: Nat, h: Places::has(append(sent_new(a.now, us)(size, xs), Places::on_side(quiet, newest_in(a.now), Nil)), n) == true): Places::has(sent(a, us, size, xs), n) == true {
+            theorem now_sent({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), us: List<Ty>, xs: List<Nat>, quiet: Bool, n: Nat, h: Places::has(sent_new(a.now, us)(size, xs) ++ Places::on_side(quiet, newest_in(a.now), Nil), n) == true): Places::has(sent(a, us, size, xs), n) == true {
                 match in_both(_, _, n, h) {
                     Inl(h) => has_first(_, _, n, h),
                     Inr(h) => match quiet generalizing (h) {
@@ -322,17 +322,17 @@ namespace Native {
                     let L = Z.language;
                     let size = ts.size;
                     let xs = numbers(us)(start_);
-                    let now = append(sent_new(a.now, us)(size, xs), Places::on_side(is_quiet(_, _, body), newest_in(a.now), Nil));
+                    let now = sent_new(a.now, us)(size, xs) ++ Places::on_side(is_quiet(_, _, body), newest_in(a.now), Nil);
                     let ls1 = Cons(Label::round(size, us, now), ls);
                     let U = said(_, _, _, _, d);
                     let A = and_then(_, _, _, _, U.code);
                     let same_ = same_code(A.then);
                     let b = Places::Code::block(A.code);
                     let inner = Places::Short::tail(A.inner);
-                    let S1 = values_over(Z.speaks, sh, us, size, size + len(us), first_le(size, len(us)), first_le(size, len(us)), xs, Native::read(us, e)(start_), read_args(e, us)(start_), (both_none(_, _, U.none)).snd, now, |n, h| now_sent(sh, us, xs, _, n, h));
+                    let S1 = values_over(Z.speaks, sh, us, size, size + us.len(), first_le(size, us.len()), first_le(size, us.len()), xs, Native::read(us, e)(start_), read_args(e, us)(start_), (both_none(_, _, U.none)).snd, now, |n, h| now_sent(sh, us, xs, _, n, h));
                     let ⟨t0, first⟩ = S1;
                     let fine: Allowed(L, Z.at_calls, Places::Code::repeat(b))(t0) = allowed_then(L, Z.at_calls, _, Places::Code::repeat(b))(s, t0, Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(s), same_.fst, allowed), first.fst);
-                    have wide: ts.size <= (Table::push_all(us)(ts)).size := eq_subst_l(|m: Nat| ts.size <= m, scope_size(us)(ts), first_le(ts.size, len(us)));
+                    have wide: ts.size <= (Table::push_all(us)(ts)).size := eq_subst_l(|m: Nat| ts.size <= m, scope_size(us)(ts), first_le(ts.size, us.len()));
                     let fit0: Fit_labels(label_at(ls1), ts.size, Cons(us, outs))(0) = ((Refl(), le_refl(ts.size)), fits_in(label_at(ls1), ts.size, outs)(0, fit));
                     let round = |vs: Vals(us), x: Or<Vals(us), Left(outs)>| Native::Goes(Z.does_, Cons(us, outs), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, vs), x);
                     let one_round: (vs: Vals(us)) → (t: Places::State) → (x: Or<Vals(us), Left(outs)>) → Head(size, us, now, held(e), s)(vs, t) → Reached(Places::Runs(L, b), t0, t) → round(vs, x) → Round(L, b, ls, inner, held(e), s, outs, us, Head(size, us, now, held(e), s), t)(x) = |vs, t, x, at_, way, goes| {

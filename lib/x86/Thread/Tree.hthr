@@ -23,6 +23,8 @@ import x86::Std::List;
 import x86::Config::Feature;
 import x86::Thread::Features;
 import std::num;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 fn Linear → Sort { Bits(64) }
 

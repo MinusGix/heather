@@ -65,7 +65,7 @@ namespace Offsets {
 
     theorem few_words(n, all, k, most: Nat, there: k + n <= all, low: all <= most, small: 8 * most < pow(2, 60)): 8 * n < pow(2, 60) { by omega }
 
-    theorem part_length(ws: List<u64>, start, n: Nat, there: start + n <= len(ws)): len(window(ws, start, start + n)) = n {
+    theorem part_length(ws: List<u64>, start, n: Nat, there: start + n <= ws.len()): ws.window(start, start + n).len() = n {
         rw(len_window(ws, start, start + n, there));
         by omega
     }
@@ -75,8 +75,8 @@ namespace Offsets {
     theorem inside_window(start, i, n: Nat, low: i < n): start + i < start + n { by omega }
 
     // As many words are there afterwards.
-    theorem put_length(ws: List<u64>, start: Nat, xs: List<u64>, { n: Nat }, long: len(xs) = n, there: start + n <= len(ws)): len(put_window(ws, start, xs)) = len(ws) {
-        have fits: start + len(xs) <= len(ws) := by omega;
+    theorem put_length(ws: List<u64>, start: Nat, xs: List<u64>, { n: Nat }, long: xs.len() = n, there: start + n <= ws.len()): ws.put_window(start, xs).len() = ws.len() {
+        have fits: start + xs.len() <= ws.len() := by omega;
         List::len_written(ws, xs, start, fits)
     }
 

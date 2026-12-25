@@ -26,7 +26,7 @@ namespace Pattern {
     // They come one after the other.
     fn pieces(p: Pattern) → List<Pattern> {
         match p {
-            Plain(r) => map(r.pieces(), λ r => Plain(r)),
+            Plain(r) => r.pieces().map(λ r => Plain(r)),
             Seq(p, q) => p.pieces() ++ q.pieces(),
             _ => [p],
         }
@@ -83,7 +83,7 @@ namespace Pattern {
 
     theorem row_one({ p: Pattern }, { a, b: Place }): (row([p])).Goes(a, b) ↔ p.Goes(a, b) { Iff::refl }
 
-    theorem regex_pieces_go(r: Regex): ∀ a, b: Place, (row(map(r.pieces(), λ r => Plain(r)))).Goes(a, b) ↔ (Plain(r)).Goes(a, b) {
+    theorem regex_pieces_go(r: Regex): ∀ a, b: Place, (row(r.pieces().map(λ r => Plain(r)))).Goes(a, b) ↔ (Plain(r)).Goes(a, b) {
         match r {
             NoMatch => λ _ _ => Iff::refl,
             Eps => λ _ _ => Iff::refl,
@@ -146,7 +146,7 @@ namespace Pattern {
         }
     }
 
-    theorem word_ahead_is(ps: List<Pattern>): map((word_ahead(ps)).word, one) ++ (word_ahead(ps)).after = ps {
+    theorem word_ahead_is(ps: List<Pattern>): (word_ahead(ps)).word.map(one) ++ (word_ahead(ps)).after = ps {
         match ps {
             [] => Refl(),
             [p, ..rest] with (ih) => {
@@ -169,12 +169,12 @@ namespace Pattern {
             [p, ..rest] => {
                 let here := word_ahead(ps);
                 let later := longest(rest);
-                if len(later.word) <= len(here.word) { ([], here.word, here.after) } else { ([p, ..later.before], later.word, later.after) }
+                if later.word.len() <= here.word.len() { ([], here.word, here.after) } else { ([p, ..later.before], later.word, later.after) }
             },
         }
     }
 
-    theorem longest_is(ps: List<Pattern>): (longest(ps)).before ++ map((longest(ps)).word, one) ++ (longest(ps)).after = ps {
+    theorem longest_is(ps: List<Pattern>): (longest(ps)).before ++ (longest(ps)).word.map(one) ++ (longest(ps)).after = ps {
         match ps {
             [] => Refl(),
             [p, ..rest] with (ih) => {
@@ -190,7 +190,7 @@ namespace Pattern {
         Around { before: row(at.before), word: at.word, after: row(at.after) }
     }
 
-    theorem word_goes(word: Text): ∀ a, b: Place, (row(map(word, one))).Goes(a, b) ↔ a.Over(Regex::byte_codes(word), b) {
+    theorem word_goes(word: Text): ∀ a, b: Place, (row(word.map(one))).Goes(a, b) ↔ a.Over(Regex::byte_codes(word), b) {
         match word {
             [] => λ a b => eps_goes.trans(⟨λ same => {
                 rw(same);
@@ -217,7 +217,7 @@ namespace Pattern {
     // **It goes where the pattern goes.**
     theorem around_goes(p: Pattern, a, b: Place): p.around().pattern().Goes(a, b) ↔ p.Goes(a, b) {
         let at := longest(p.pieces());
-        have whole: (row(at.before ++ map(at.word, one) ++ at.after)).Goes(a, b) ↔ p.Goes(a, b) := {
+        have whole: (row(at.before ++ at.word.map(one) ++ at.after)).Goes(a, b) ↔ p.Goes(a, b) := {
             rw(longest_is(p.pieces()));
             p.pieces_go(a, b)
         };

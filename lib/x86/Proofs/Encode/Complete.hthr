@@ -42,6 +42,8 @@ import x86::Std::Option;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Init::Basic::{ Option::map };
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Complete {
     fn isBytes(a: TupleType) → Bool {
@@ -143,7 +145,7 @@ namespace Complete {
     theorem contains_of_mem<α>(inst i: DecidableEq<α>, inst i_law: LawfulEq<α>, { x: α }, { xs: List<α> }, m: Member<_>(x, xs)): List::contains(xs, x) == true { any_of(|x'| beq(x, x'), m, Basics::beq_self(x)) }
 
     // By hand.
-    theorem mem_append<α>({ x: α }, xs, ys: List<α>, m: Member<_>(x, append(xs, ys))): Sum::<Member<_>(x, xs), Member<_>(x, ys)> { Members::apart(xs, ys, m) }
+    theorem mem_append<α>({ x: α }, xs, ys: List<α>, m: Member<_>(x, xs ++ ys)): Sum::<Member<_>(x, xs), Member<_>(x, ys)> { Members::apart(xs, ys, m) }
 
     // By hand.
     theorem mem_cons<α>({ x, y: α }, { xs: List<α> }, x': Member<_>(x, Cons(y, xs))): Sum::<x == y, Member<_>(x, xs)> {
@@ -1312,7 +1314,7 @@ namespace Fits {
     theorem written_ble(x, y, m: Nat, e: x == y, h: ble(y, m) == true): ble(x, m) == true { Path::carry(|z| ble(z, m) == true, Path::back(e), h) }
 
     // The proof doesn't depend on how `Form::bytes` groups the three lists, only this statement does.
-    theorem written_count(a, b, c: List<Byte>, n: Nat, h: List::length(a) == n): List::length(append(append(a, b), c)) == n + List::length(b) + List::length(c) {
+    theorem written_count(a, b, c: List<Byte>, n: Nat, h: List::length(a) == n): List::length((a ++ b) ++ c) == n + List::length(b) + List::length(c) {
         by ground(h, Feed::length_append)
     }
 
@@ -1369,14 +1371,14 @@ namespace Fits {
 }
 
 namespace Done {
-    theorem left({ w: Seen }, { E: Slots }, { o: Operands }, { fs: List<Form> }, gs: List<Form>, h: Done(w, E, fs, o)): Done(w, E, append(fs, gs), o) {
+    theorem left({ w: Seen }, { E: Slots }, { o: Operands }, { fs: List<Form> }, gs: List<Form>, h: Done(w, E, fs, o)): Done(w, E, fs ++ gs, o) {
         Done(out = |n, s, a, b, c, d| {
             let pair = h.out(n, s, a, b, c, d);
             (pair.fst, (Reads::mem_left(gs, pair.snd.fst), pair.snd.snd))
         })
     }
 
-    theorem right({ w: Seen }, { E: Slots }, { o: Operands }, fs: List<Form>, { gs: List<Form> }, h: Done(w, E, gs, o)): Done(w, E, append(fs, gs), o) {
+    theorem right({ w: Seen }, { E: Slots }, { o: Operands }, fs: List<Form>, { gs: List<Form> }, h: Done(w, E, gs, o)): Done(w, E, fs ++ gs, o) {
         Done(out = |n, s, a, b, c, d| {
             let pair = h.out(n, s, a, b, c, d);
             (pair.fst, (Reads::mem_right(fs, pair.snd.fst), pair.snd.snd))
@@ -1498,7 +1500,7 @@ namespace Every {
         })
     }
 
-    theorem append({ P: Line → Sort }, { a, b: List<Line> }, x: Every(P, a), y: Every(P, b)): Every(P, std::data::list::list::append(a, b)) {
+    theorem append({ P: Line → Sort }, { a, b: List<Line> }, x: Every(P, a), y: Every(P, b)): Every(P, a ++ b) {
         Every(all = |l, m| match Complete::mem_append(a, b, m) {
             inl(c) => x.all(l, c),
             inr(c) => y.all(l, c)

@@ -13,6 +13,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Thread::Machine::Lists;
 import x86::Thread::Tree;
+import x86::Std::List::{ List::foldl };
 
 namespace Bytes {
     // No byte of the list is at `a`.
@@ -108,13 +109,13 @@ namespace Bytes {
     }
 
     // A write that overlaps none of the `older` ones may land before them.
-    theorem lands_first(e: Bytes, older, newer: List<Bytes>, a: PAddr, c: Byte, free: (s: Bytes) → Member<_>(s, older) → Address::overlap(Bytes::loc(e), Bytes::loc(s)) == false): List::foldl(Address::byteAfter(a), Address::byteAfter(a, c, e), append(older, newer)) == List::foldl(Address::byteAfter(a), c, append(older, Cons(e, newer))) {
+    theorem lands_first(e: Bytes, older, newer: List<Bytes>, a: PAddr, c: Byte, free: (s: Bytes) → Member<_>(s, older) → Address::overlap(Bytes::loc(e), Bytes::loc(s)) == false): List::foldl(Address::byteAfter(a), Address::byteAfter(a, c, e), older ++ newer) == List::foldl(Address::byteAfter(a), c, older ++ Cons(e, newer)) {
         let f = Address::byteAfter(a);
         match effect(e, a) {
             misses(miss) => {
                 have start: Address::byteAfter(a, c, e) == c = missed(e, a, c, miss);
                 have skip: Address::byteAfter(a, List::foldl(f, c, older), e) == List::foldl(f, c, older) = missed(e, a, List::foldl(f, c, older), miss);
-                Eq::trans(same_image(|c| List::foldl(f, c, append(older, newer)), start), Eq::trans(List::foldl_append(f, c, older, newer), List::foldl_append(f, c, older, Cons(e, newer)).trans(same_image(|c| List::foldl(f, c, newer), skip))))
+                Eq::trans(same_image(|c| List::foldl(f, c, older ++ newer), start), Eq::trans(List::foldl_append(f, c, older, newer), List::foldl_append(f, c, older, Cons(e, newer)).trans(same_image(|c| List::foldl(f, c, newer), skip))))
             },
             sets(d, hits, all) => {
                 have clear: (b: Byte) → List::foldl(f, b, older) == b = |b| all_missed(older, a, b, |s, m| miss_of_loc(s, a, not_shared(Bytes::loc(e), Bytes::loc(s), a, free(s, m), hits)));
@@ -125,11 +126,11 @@ namespace Bytes {
     }
 
     // And landing it leaves nothing to see of a copy that stays.
-    theorem lands_twice(e: Bytes, older, newer: List<Bytes>, a: PAddr, c: Byte, free: (s: Bytes) → Member<_>(s, older) → Address::overlap(Bytes::loc(e), Bytes::loc(s)) == false): List::foldl(Address::byteAfter(a), Address::byteAfter(a, c, e), append(older, Cons(e, newer))) == List::foldl(Address::byteAfter(a), c, append(older, Cons(e, newer))) {
+    theorem lands_twice(e: Bytes, older, newer: List<Bytes>, a: PAddr, c: Byte, free: (s: Bytes) → Member<_>(s, older) → Address::overlap(Bytes::loc(e), Bytes::loc(s)) == false): List::foldl(Address::byteAfter(a), Address::byteAfter(a, c, e), older ++ Cons(e, newer)) == List::foldl(Address::byteAfter(a), c, older ++ Cons(e, newer)) {
         have twice: Address::byteAfter(a, Address::byteAfter(a, c, e), e) == Address::byteAfter(a, c, e) = match effect(e, a) {
             misses(miss) => missed(e, a, Address::byteAfter(a, c, e), miss),
             sets(d, hits, all) => all(Address::byteAfter(a, c, e)).trans(all(c).symm)
         };
-        Eq::trans(lands_first(e, older, newer, a, Address::byteAfter(a, c, e), free), same_image(|c| List::foldl(Address::byteAfter(a), c, append(older, newer)), twice).trans(lands_first(e, older, newer, a, c, free)))
+        Eq::trans(lands_first(e, older, newer, a, Address::byteAfter(a, c, e), free), same_image(|c| List::foldl(Address::byteAfter(a), c, older ++ newer), twice).trans(lands_first(e, older, newer, a, c, free)))
     }
 }

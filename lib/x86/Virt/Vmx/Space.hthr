@@ -26,6 +26,8 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Virt::Space;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::zip };
 
 namespace Vmcs {
     // `supported` is IA32_VMX_EPT_VPID_CAP. SDM 3C 27.6.11, 3D A.10.

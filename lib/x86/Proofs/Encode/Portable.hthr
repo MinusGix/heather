@@ -101,6 +101,7 @@ import x86::Decode::Field::{ Field::byteImm, Field::cond, Field::encoding, Field
 import x86::Decode::GeneralField::{ GeneralField::bitIndex, GeneralField::dfv, GeneralField::exchanged, GeneralField::farConstant, GeneralField::loadableSeg, GeneralField::portSize, GeneralField::registerPair, GeneralField::rep, GeneralField::segReg, GeneralField::times, GeneralField::tracking };
 import x86::Decode::SimdField::{ SimdField::bf16Sae, SimdField::evexTileRm, SimdField::floatPredicate, SimdField::fromGprRounding, SimdField::getmantOp, SimdField::grid, SimdField::imm6, SimdField::maskPair, SimdField::minmaxOp, SimdField::neededMask, SimdField::rangeOp, SimdField::rowInImm, SimdField::rowInReg, SimdField::scalarForm, SimdField::sha1Stage, SimdField::shifted, SimdField::shiftedUnmasked, SimdField::signedPredicate, SimdField::strControl, SimdField::tileAddress, SimdField::tileReg, SimdField::tileRm, SimdField::unsignedPredicate, SimdField::vvvvTile };
 import x86::Decode::SystemField::{ SystemField::controlReg, SystemField::debugReg, SystemField::modeSize, SystemField::stackPos, SystemField::x87Layout, SystemField::x87Opcode };
+import x86::Std::List::{ List::filter };
 
 namespace Portable {
     theorem long_eq_long(m: Mode): Mode::is64Bit(m) == beq(Mode::codeSize(m), Size16Up::b64) {
@@ -189,7 +190,7 @@ namespace Portable {
     theorem in_contains<α>(inst i: DecidableEq<α>, inst i_law: LawfulEq<α>, { x: α }, { l: List<α> }, x': Member<_>(x, l)): List::contains(l, x) == true { Members::contains(x') }
 
     // The last element, if the others pass the test and this one does not.
-    theorem last<α>(p: α → Bool, x, y: α, l: List<α>, m: Member<_>(x, append(l, [y])), a: List::all(l, p) == true, n: p(x) == false): x == y {
+    theorem last<α>(p: α → Bool, x, y: α, l: List<α>, m: Member<_>(x, l ++ [y]), a: List::all(l, p) == true, n: p(x) == false): x == y {
         match l generalizing (m, a) {
             Nil => match of_cons(x, y, Nil, m) {
                 inl(s) => s,
@@ -353,9 +354,9 @@ namespace Above {
 
 namespace Portable {
     // By hand.
-    theorem in_left<α>({ x: α }, { xs: List<α> }, ys: List<α>, y: Member<_>(x, xs)): Member<_>(x, append(xs, ys)) { Members::left(ys, y) }
+    theorem in_left<α>({ x: α }, { xs: List<α> }, ys: List<α>, y: Member<_>(x, xs)): Member<_>(x, xs ++ ys) { Members::left(ys, y) }
 
-    theorem in_right<α>({ x: α }, xs: List<α>, { ys: List<α> }, m: Member<_>(x, ys)): Member<_>(x, append(xs, ys)) {
+    theorem in_right<α>({ x: α }, xs: List<α>, { ys: List<α> }, m: Member<_>(x, ys)): Member<_>(x, xs ++ ys) {
         match xs {
             Nil => m,
             Cons(_, xs) => Member::tail(_, _, in_right(xs, m))
@@ -363,7 +364,7 @@ namespace Portable {
     }
 
     // By hand.
-    theorem of_append<α>({ x: α }, xs, ys: List<α>, m: Member<_>(x, append(xs, ys))): Sum::<Member<_>(x, xs), Member<_>(x, ys)> { Members::apart(xs, ys, m) }
+    theorem of_append<α>({ x: α }, xs, ys: List<α>, m: Member<_>(x, xs ++ ys)): Sum::<Member<_>(x, xs), Member<_>(x, ys)> { Members::apart(xs, ys, m) }
 
     theorem of_flatMap<α, β>(g: α → List<β>, y: β, xs: List<α>, m: Member<_>(y, List::flatMap(g, xs))): Sigma(|x: α| Pair::<Member<_>(x, xs), Member<_>(y, g(x))>) {
         match xs generalizing (m) {
@@ -614,7 +615,7 @@ namespace Somewhere {
 }
 
 namespace Portable {
-    fn wordForm(cs: List<When>, o: Operands) → Form { Form(opcode = 0x63, variant = Variant(encoding = Encoding::legacy, conditions = append(cs, [When::only64, When::w(WBit::w0), When::memory]), tuple = TupleType::unscaled), operands = o) }
+    fn wordForm(cs: List<When>, o: Operands) → Form { Form(opcode = 0x63, variant = Variant(encoding = Encoding::legacy, conditions = cs ++ [When::only64, When::w(WBit::w0), When::memory], tuple = TupleType::unscaled), operands = o) }
 
     theorem same_word(base: Dialect, s: Bool, o: Operands): Pair::<Form::bytes(0, vary(base, Vendor::intel, s), wordForm([When::intel], o)) == Form::bytes(0, vary(base, Vendor::intel, s), wordForm(Nil, o)), Form::bytes(0, vary(base, Vendor::amd, s), wordForm([When::amd], o)) == Form::bytes(0, vary(base, Vendor::amd, s), wordForm(Nil, o))> { (Refl(), Refl()) }
 }

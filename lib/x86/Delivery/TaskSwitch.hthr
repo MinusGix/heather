@@ -45,6 +45,8 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::filter, List::take };
 
 // What causes the switch. `resume` is IRET.
 inductive TaskSwitch {
@@ -126,8 +128,8 @@ namespace TaskSwitch {
                 let shadow: List<Pair<Bool, Sem(Unit)>> = [(r.cr4.cet && beq(Descriptor::systemSize(d), Size16To32::b16), Sem::raise(Exception::invalidTss(code))), (popsShadow(r, how) && bne(Bits::toNat(r.ssp) % 8, 0), Sem::raise(Tss::invalidTss(r.tr)))];
                 // An SVM host may also see it before the check of the limit.
                 let first = if Virt::inSvmGuest(r.virt) { List::take(2, checks) } else { checks };
-                <- Sem::when(List::any(append(checks, shadow), |x| x.fst) && (! List::any(first, |x| x.fst)), Sem::maybe(Sem::notifyHost(GuestNotice::taskSwitch(request(s, r, how)))));
-                <- Sem::forM(|x| x.snd, (<- Sem::lift(Prog::permute(List::filter(|x| x.fst, append(checks, shadow))))));
+                <- Sem::when(List::any(checks ++ shadow, |x| x.fst) && (! List::any(first, |x| x.fst)), Sem::maybe(Sem::notifyHost(GuestNotice::taskSwitch(request(s, r, how)))));
+                <- Sem::forM(|x| x.snd, (<- Sem::lift(Prog::permute(List::filter(|x| x.fst, checks ++ shadow)))));
                 Sem::pure(Tss(toSystemSegment = Descriptor::systemSegment(d, s), size = Descriptor::systemSize(d)))
             }
         }
@@ -172,7 +174,7 @@ namespace TaskSwitch {
         Sem::maybe(Sem::void(SystemTable::locate(new.table, last, 1, AccessKind::read, Tss::invalidTss(new))))
     }
 
-    fn writes(how: TaskSwitch, old, new: Tss) → List<Sem(Unit)> { append(Cons(Tss::probe(old), Cons(Tss::probe(new), Cons(probeEnd(new), List::map(|x| Tss::save(old, x.fst, x.snd), Tss::slots(old))))), links(old, new, how)) }
+    fn writes(how: TaskSwitch, old, new: Tss) → List<Sem(Unit)> { Cons(Tss::probe(old), Cons(Tss::probe(new), Cons(probeEnd(new), List::map(|x| Tss::save(old, x.fst, x.snd), Tss::slots(old))))) ++ links(old, new, how) }
 
     fn unchanged(m: Sem(Unit)) → Sem(Regs → Regs) {
         <- m;
@@ -191,10 +193,10 @@ namespace TaskSwitch {
     // vendors they are listed in AMD's order, which reads the first field (CR3 in a 32-bit task) once
     // early and again last. Returns the trap bit.
     fn exchange(how: TaskSwitch, old, new: Tss) → Sem(Bool) {
-        let reads = List::map(|x| Tss::restore(new, x.fst, x.snd), append(List::drop(1, Tss::slots(new)), List::take(1, Tss::slots(new))));
+        let reads = List::map(|x| Tss::restore(new, x.fst, x.snd), List::drop(1, Tss::slots(new)) ++ List::take(1, Tss::slots(new)));
         let early <- Sem::anyBool;
         let trap <- if early { Tss::trapsOnEntry(new, 32) } else { Sem::pure(false) };
-        <- BusLock::parModifyLocking(append(List::map(unchanged, append(writes(how, old, new), [Sem::void(Tss::read(new, Tss::firstField))])), reads));
+        <- BusLock::parModifyLocking(List::map(unchanged, writes(how, old, new) ++ [Sem::void(Tss::read(new, Tss::firstField))]) ++ reads);
         if early { Sem::pure(trap) } else { Tss::trapsOnEntry(new, 32) }
     }
 
@@ -233,7 +235,7 @@ namespace TaskSwitch {
             let before <- Sem::regs;
             let undo = Cons(Sem::ask(Req::persist(|r| r with { cr3 = before.cr3 })), unlinks(old, new, how));
             let reads = List::map(|x| Sem::void(Tss::restore(new, x.fst, x.snd)), Tss::slots(new));
-            Sem::parModify(List::map(|m| unchanged(Sem::maybe(Sem::void(Sem::attempt(m)))), append(append(writes(how, old, new), reads), undo)))
+            Sem::parModify(List::map(|m| unchanged(Sem::maybe(Sem::void(Sem::attempt(m)))), (writes(how, old, new) ++ reads) ++ undo))
         })
     }
 
