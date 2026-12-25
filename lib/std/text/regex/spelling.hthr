@@ -269,7 +269,7 @@ namespace Pattern {
     // **The pattern with this spelling, which is checked where it is written.**
     fn of(s: String, h: OrSay(parse(s).is_some(), (s, " isn't a pattern")) := by compute) → Pattern { parse(s).unwrap_or(Plain(Regex::NoMatch)) }
 
-    theorem a_word: of("\\bcat\\b").utf8().around() = Around { before: At(WordEdge), word: b"cat", after: At(WordEdge) } { Refl() }
+    theorem a_word: of("\\bcat\\b").utf8().pieces() = [At(WordEdge), Plain(Regex::one(99)), Plain(Regex::one(97)), Plain(Regex::one(116)), At(WordEdge)] { Refl() }
 
     theorem edges: (of("\\bcat\\b")).finds("a cat.") ∧ (of("\\bcat\\b")).finds("cats") = false ∧ (of("cat\\B")).finds("cats") { ⟨Refl(), Refl(), Refl()⟩ }
 

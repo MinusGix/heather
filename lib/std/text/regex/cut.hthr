@@ -1,4 +1,5 @@
-// A pattern with a word in it that each match has. A search looks for the word, and then only at the letters around it.
+// A pattern that is cut in two. A search finds places where the second half may begin, and from there one short walk reads
+// the second half forwards, and another one the first half backwards.
 import self::back;
 import self::bytes;
 import self::grep;
@@ -12,20 +13,16 @@ import std::tactic::ground;
 import std::world::text;
 
 // # What it means
-// `before`, then the word, and then `after`.
-struct Around {
+struct Cut {
     before: Pattern,
-    word: Text,
     after: Pattern
 }
 
-namespace Around {
-    fn codes(p: Around) → List<ℕ> { Regex::byte_codes(p.word) }
+namespace Cut {
+    fn pattern(p: Cut) → Pattern { Pattern::Seq(p.before, p.after) }
 
-    fn pattern(p: Around) → Pattern { Pattern::Seq(p.before, Pattern::Seq(Plain(Regex::literal(p.codes())), p.after)) }
-
-    // The word is at the place `a`. `before` is read backwards from there, and `after` on from the end of the word.
-    fn Fits(p: Around, a: Place) → Type { ∃ b: Place, a.Over(p.codes(), b) ∧ p.before.back().Begins(a.turned()) ∧ p.after.Begins(b) }
+    // Each half has a match that ends or begins at `a`.
+    fn Fits(p: Cut, a: Place) → Type { p.before.back().Begins(a.turned()) ∧ p.after.Begins(a) }
 }
 
 theorem Place::over_line({ a, b: Place }, { w: List<ℕ> }, over: a.Over(w, b)): a.line() = b.line() {
@@ -56,20 +53,15 @@ theorem Pattern::goes_line(p: Pattern): ∀ a, b: Place, p.Goes(a, b) → a.line
     }
 }
 
-namespace Around {
-    // **Somewhere in the line there is a match if the word is at some place where both sides go on.**
-    theorem within_iff(p: Around, line: List<ℕ>): p.pattern().Within(line) ↔ ∃ a: Place, a.line() = line ∧ p.Fits(a) {
-        ⟨λ ⟨x, whole, y, a, first, b, ⟨w, over, is⟩, last⟩ => {
-            rw((Regex::literal_iff(p.codes(), w)).mp(is)) in over;
-            ⟨a, (p.before.goes_line(x, a, first)).symm.trans(whole), b, over, ⟨x.turned(), (p.before.back_iff(x, a)).mpr(first)⟩, y, last⟩
-        }, λ ⟨a, whole, b, over, ⟨x, first⟩, y, last⟩ => {
-            have first: p.before.Goes(x.turned(), a) := (p.before.back_iff(x.turned(), a)).mp(first);
-            ⟨x.turned(), (p.before.goes_line(x.turned(), a, first)).trans(whole), y, a, first, b, ⟨p.codes(), over, (Regex::literal_iff(p.codes(), p.codes())).mpr(Refl())⟩, last⟩
-        }⟩
-    }
+// **Somewhere in the line there is a match if both halves fit at some place.**
+theorem Cut::within_iff(p: Cut, line: List<ℕ>): p.pattern().Within(line) ↔ ∃ a: Place, a.line() = line ∧ p.Fits(a) {
+    ⟨λ ⟨x, whole, y, a, first, last⟩ => ⟨a, (p.before.goes_line(x, a, first)).symm.trans(whole), ⟨x.turned(), (p.before.back_iff(x, a)).mpr(first)⟩, y, last⟩, λ ⟨a, whole, ⟨x, first⟩, y, last⟩ => {
+        have first: p.before.Goes(x.turned(), a) := (p.before.back_iff(x.turned(), a)).mp(first);
+        ⟨x.turned(), (p.before.goes_line(x.turned(), a, first)).trans(whole), y, a, first, last⟩
+    }⟩
 }
 
-// # A table for each side
+// # A table for each half
 namespace Pattern {
     // It can stop here, whatever comes.
     fn certain(p: Pattern) → Bool {
@@ -154,20 +146,24 @@ namespace Pattern {
         }
     }
 
-    // Does `p` begin at a place with `behind` before it? `None` if the table is too large for numbers of 16 bits.
-    fn found_walk(p: Pattern, behind: Side) → Option<ByteTable> {
-        let d := p.from_here(behind);
-        d.to_answer(sure).table([Yes, No, Going(d.start)], p.or_newline().alike, p.first_letters())
-    }
+    // Where a walk starts, if `behind` stands before the place.
+    fn start_after(p: Pattern, behind: Side) → Option<Open> { Some(Open::at(behind, [p])) }
 
-    fn has_walk(p: Pattern, behind: Side) → Bool {
-        match p.found_walk(behind) {
+    fn starts(p: Pattern) → List<Option<Open>> { [p.start_after(Nothing), p.start_after(Word), p.start_after(Other)] }
+
+    // Whether `p` begins at a place. `None` if the table is too large for numbers of 16 bits.
+    fn found_walk(p: Pattern) → Option<ByteTable> { (p.from_here(Nothing)).to_answer(sure).table(Answer::first_rows(p.starts()), p.or_newline().alike, p.first_letters()) }
+
+    fn has_walk(p: Pattern) → Bool {
+        match p.found_walk() {
             None => false,
             Some(_) => true,
         }
     }
 
-    fn walk(p: Pattern, behind: Side) → ByteTable { (p.found_walk(behind)).unwrap_or(ByteTable { class: [], next: [], width: 0 }) }
+    fn walk(p: Pattern) → ByteTable { p.found_walk().unwrap_or(ByteTable { class: [], next: [], width: 0 }) }
+
+    theorem start_says(p: Pattern, a: Place): (p.from_here(Nothing)).run_from(p.start_after(a.side()), a.ahead) ↔ p.Begins(a) { p.from_here_iff(a) }
 }
 
 fn good_answer<S>(good: S → Type, a: Answer<S>) → Type {
@@ -224,15 +220,15 @@ theorem answer_tells<S>({ d: Dfa<S> }, { alike: ℕ → ℕ → Bool }, { good: 
 }
 
 // **The table of a pattern says whether it begins at a place.**
-theorem Pattern::walk_is(p: Pattern, behind: Side, has: p.has_walk(behind)): (p.walk(behind)).Walks(p.from_here(behind), sure) {
-    have tells := p.follow_tells([], Open::at(behind, [p]), List::each_nil);
+theorem Pattern::walk_is(p: Pattern, has: p.has_walk()): p.walk().Walks(p.from_here(Nothing), sure, p.starts()) {
+    have tells := p.follow_tells([], Open::at(Nothing, [p]), List::each_nil);
     have answers := answer_tells(tells.finer(λ c e like => (p.newline_alike(like)).right), sure, λ c e like => (p.newline_alike(like)).left);
     rw(Pattern::has_walk) in has;
     rw(Pattern::walk);
-    match found: p.found_walk(behind) {
+    match found: p.found_walk() {
         None => by ground(has),
         Some(t) => {
-            (p.from_here(behind)).to_answer(sure).table_is([Yes, No, Going((p.from_here(behind)).start)], answers, p.line_kinds, λ a m => match m {
+            (p.from_here(Nothing)).to_answer(sure).table_is(Answer::first_rows(p.starts()), answers, p.line_kinds, λ a m => match m {
                 Inl(same) => {
                     rw(same);
                     ()
@@ -243,9 +239,17 @@ theorem Pattern::walk_is(p: Pattern, behind: Side, has: p.has_walk(behind)): (p.
                 },
                 Inr(Inr(Inl(same))) => {
                     rw(same);
-                    p.follows_start(behind)
+                    p.follows_start(Nothing)
                 },
-                Inr(Inr(Inr(none))) => match none {},
+                Inr(Inr(Inr(Inl(same)))) => {
+                    rw(same);
+                    p.follows_start(Word)
+                },
+                Inr(Inr(Inr(Inr(Inl(same))))) => {
+                    rw(same);
+                    p.follows_start(Other)
+                },
+                Inr(Inr(Inr(Inr(Inr(none))))) => match none {},
             }, found)
         },
     }

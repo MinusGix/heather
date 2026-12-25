@@ -21,7 +21,9 @@ fn table_from(stays, class: List<u8>, next: List<u16>, start: u64, xs: List<u8>,
         i := i + 1;
     }
     if row == 0 { i } else {
-        if from < i && i <= n && xs[i - 1] != 10 && ByteTable::step(class, next, row, 10) == 0 { i } else { from }
+        if from < i && i <= n {
+            if xs[i - 1] == 10 { from } else if ByteTable::step(class, next, row, 10) == 0 { i } else { from }
+        } else { from }
     }
 }
 
