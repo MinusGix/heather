@@ -915,6 +915,8 @@ impl Reader<'_, '_, '_> {
             _ => {
                 let x = self.t.term(m)?;
                 if let Some(of) = self.counted_in(x) {
+                    // The state of a loop, and a pair that somebody wrote.
+                    if of == "Pair" { return self.refuse(x, "a loop changes this number, or it comes in a pair, and nothing says how large it gets. Take a word for it, such as `let mut i: u64 := 0`, or let `for i in n` count") }
                     return self.refuse(x, &format!("nothing in `{of}` says how large this number is. If the struct has a proof of it, such as `n <= xs.len()`, a word holds the number"))
                 }
                 return self.refuse(x, "no word holds this number, and there is no form for it. Compute with words, and use `toNat` for what is said about them")

@@ -67,10 +67,10 @@ const READ: &[(&str, &str)] = &[
 /// Those that it can't read yet, and why.
 const NOT_READ: &[(&str, &str, &str)] = &[
     ("two", "(xs: List<u64>) → u64 { let (a, b) := main(xs); BitVec::ofNat(a + b) }", "no word holds this number"),
-    ("counted_down", "(n: u64) → u64 { BitVec::ofNat(main(n.toNat())) }", "says how large this number is"),
+    ("counted_down", "(n: u64) → u64 { BitVec::ofNat(main(n.toNat())) }", "a loop changes this number, or it comes in a pair, and nothing says how large it gets"),
     ("maybe", "(xs: List<u64>) → u64 { BitVec::ofNat(main(xs)) }", "no word holds this number"),
     ("arguments", "", "values of its type have others of the same type in them"),
-    ("sort", "", "says how large this number is"),
+    ("sort", "", "a loop changes this number, or it comes in a pair, and nothing says how large it gets"),
 ];
 
 #[test]

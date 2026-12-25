@@ -118,6 +118,29 @@ The compiler refuses the piece if it asks for memory after its first change. So 
 Read: [the import, written three ways](native/memory-design.md#a-sixth-program-an-import-that-touches-five-tables).
 Waits: nothing before the compiler's part of the memory work.
 
+#### 107. May a `while` count in ℕ, now that `v.len()` is in ℕ? (32 again, with what is new)
+
+You said on 24 December that numbers in ℕ [wait](native/numbers-in-words.md) until a real program asks for them. This is one: it sorts a `Vec` while it reads.
+
+```heather
+for x in xs {
+    all.push(x);
+    let mut j := all.len() - 1;
+    while 0 < j && j < all.len() decreasing j {
+        …                                     // changes all[j] and all[j - 1], if they are the wrong way round
+        j := j - 1;
+    }
+}
+```
+
+`all.len()` is in ℕ, so `j` is, too, and the compiler refuses the program: "a loop changes this number, … and nothing says how large it gets. Take a word for it". With `let mut j: u64 := BitVec::ofNat(all.len() - 1)` it goes, and then each place is written `all[j.toNat()]`.
+
+*Recommended:* yes, with the rules of [that page](native/numbers-in-words.md#the-rules-if-we-want-it). A number may be in ℕ if each round keeps it below 2^64, given what is in memory and what the loop has tested. Here `j - 1` is below `j`. `omega` finds such a reason or it doesn't, and then the program is refused as today. So nothing gets slower in silence, and a sum such as `total := total + x.toNat()` stays refused.
+
+*Decided against:* `v.len()` as a `u64` in the source. Then `Vec` would need a proof at each `push` that there are fewer than 2^64 items.
+
+*It holds up* only programs that walk through a `Vec` with a `while`. `for i in v.len()` is compiled today.
+
 #### 93. Traits on references
 
 `fn sum<A: Add>(xs: List<A>)`, called with `A` as `&mut u64`, where `add` writes through its argument. `sum` doesn't know that it changes anything.
