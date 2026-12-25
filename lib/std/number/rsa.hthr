@@ -63,7 +63,7 @@ namespace SecretKey {
         }
     }
 
-    theorem example_sent: example().public().encrypt(65) = 2790 { Refl() }
+    test example().public().encrypt(65) = 2790;
 
     theorem example_back(message: Mod(3233)): example().decrypt(example().public().encrypt(message)) = message {
         example().decrypt_encrypt(message)

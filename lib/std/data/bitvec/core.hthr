@@ -384,7 +384,7 @@ namespace BitVec {
         a.sign_bit().xor(b.sign_bit()) && a.sign_bit().xor(a.sub(b).sign_bit())
     }
 
-    theorem low_bits_example: ofNat(6, n := 2) = BCons(1, false, BCons(0, true, BNil)) { Refl() }
+    test ofNat(6, n := 2) = BCons(1, false, BCons(0, true, BNil));
 }
 
 namespace BitVec {

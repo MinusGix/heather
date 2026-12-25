@@ -213,9 +213,9 @@ namespace Regex {
 
     fn accepts(r: Regex, s: String) → Bool { r.matches(codes(s)) }
 
-    theorem parse_digits: parse("[0-9]+") = Some(Seq(Range(48, 57), Star(Range(48, 57)))) { Refl() }
+    test parse("[0-9]+") = Some(Seq(Range(48, 57), Star(Range(48, 57))));
 
-    theorem parse_others: parse("[^a-z]") = Some(Alt(Range(123, 0x10ffff), Range(0, 96))) { Refl() }
+    test parse("[^a-z]") = Some(Alt(Range(123, 0x10ffff), Range(0, 96)));
 
-    theorem parse_unclosed: parse("(") = None { Refl() }
+    test parse("(") = None;
 }

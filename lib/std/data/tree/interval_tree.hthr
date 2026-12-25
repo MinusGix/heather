@@ -354,8 +354,8 @@ namespace SummaryMap<V: Type> {
 
 fn IntervalTree::meetings → IntervalTree<ℕ> { IntervalTree::of([(⟨2, 5⟩, 8), (⟨1, 2⟩, 9), (⟨7, 9⟩, 3)]) }
 
-theorem IntervalTree::touching: IntervalTree::meetings.around(2) = [(⟨1, 2⟩, 9), (⟨2, 5⟩, 8)] { Refl() }
+test IntervalTree::meetings.around(2) = [(⟨1, 2⟩, 9), (⟨2, 5⟩, 8)];
 
-theorem IntervalTree::free: IntervalTree::meetings.any_overlapping(⟨6, 6⟩) = None { Refl() }
+test IntervalTree::meetings.any_overlapping(⟨6, 6⟩) = None;
 
-theorem IntervalTree::freed: IntervalTree::meetings.remove(⟨2, 5⟩).overlaps(⟨3, 6⟩) = false { Refl() }
+test IntervalTree::meetings.remove(⟨2, 5⟩).overlaps(⟨3, 6⟩) = false;

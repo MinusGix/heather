@@ -5,7 +5,7 @@
 // `factor` gives the `k`, and `of` takes one.
 export import self::division;
 
-theorem seven_divides: 7 ∣ 1001 { Refl() }
+test 7 ∣ 1001;
 
 theorem Divides::no_rest(d, n: ℕ, h: d ∣ n): n % d = 0 { h }
 

@@ -7,7 +7,7 @@ fn Invertible({ n: ℕ }, x: Mod(n)) → Sort { ∃ y: Mod(n), x * y = 1 }
 // The inverse of `x` when it has one.
 fn Mod::inverse({ n: ℕ }, x: Mod(n)) → Mod(n) { Mod::of(bezout(x.remainder(), n).fst) }
 
-theorem inverse_computes: Mod::inverse((3: Mod(7))) = 5 { Refl() }
+test Mod::inverse((3: Mod(7))) = 5;
 
 // `a * x + n * y = 1` says that `a * x = 1` mod `n`.
 theorem Coprime::mul_bezout({ a, n: ℕ }, h: Coprime(a, n)): (↑a: Mod(n)) * Mod::of(bezout(a, n).fst) = 1 {

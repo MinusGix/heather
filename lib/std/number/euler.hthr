@@ -8,7 +8,7 @@ fn coprimes(n: ℕ) → List<ℕ> { count_from(0, n).filter(λ k => gcd(k, n) = 
 
 fn totient(n: ℕ) → ℕ { coprimes(n).len() }
 
-theorem totient_of_12: totient(12) = 4 { Refl() }
+test totient(12) = 4;
 
 theorem mem_coprimes(n, k: ℕ): Mem(k, coprimes(n)) ↔ k < n ∧ Coprime(k, n) {
     have below: Mem(k, count_from(0, n)) ↔ 0 <= k ∧ k < 0 + n := mem_count_from(n, 0, k);

@@ -194,6 +194,6 @@ namespace BitVec {
     }
 }
 
-theorem BitVec::first_from_example: (0b10100: u8).first_from(3) = Some(4) { Refl() }
+test (0b10100: u8).first_from(3) = Some(4);
 
-theorem BitVec::last_to_example: (0b10100: u8).last_to(3) = Some(2) { Refl() }
+test (0b10100: u8).last_to(3) = Some(2);

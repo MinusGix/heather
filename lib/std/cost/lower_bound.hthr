@@ -196,8 +196,4 @@ theorem at_most_64_rounds<A: Compare>(xs: List<A>, key: A, fits: Fits<u64>(xs.le
 }
 
 // The search from the top of the file, in ℕ and in `u8`.
-theorem eleven:
-    (lower_bound([2, 3, 5, 7, 11, 13, 17, 19], 11): ℕ) = 4 ∧ (lower_bound([2, 3, 5, 7, 11, 13, 17, 19], 11): u8) = 4
-{
-    ⟨Refl(), Refl()⟩
-}
+test (lower_bound([2, 3, 5, 7, 11, 13, 17, 19], 11): ℕ) = 4 ∧ (lower_bound([2, 3, 5, 7, 11, 13, 17, 19], 11): u8) = 4;

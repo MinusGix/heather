@@ -36,7 +36,7 @@ fn prime_factors(n: ℕ) → List<ℕ> decreases n {
     }
 }
 
-theorem factors_of_360: prime_factors(360) = [2, 2, 2, 3, 3, 5] { Refl() }
+test prime_factors(360) = [2, 2, 2, 3, 3, 5];
 
 theorem prime_factors_none(n: ℕ, h: n < 2): prime_factors(n) = [] { prime_factors_eq(n).trans(Condition::taken(h)) }
 

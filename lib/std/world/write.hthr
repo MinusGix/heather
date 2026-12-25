@@ -74,7 +74,7 @@ instance Writes<Text> {
 fn greet<W: Write>(out: &mut W, name: Text) → Result<Unit, Error> { out.write(f"Hello, {name}!\n") }
 
 // In memory, one can look at what it does.
-theorem greets_ada: greet(b"", b"Ada") = (Ok(()), b"Hello, Ada!\n") { Refl() }
+test greet(b"", b"Ada") = (Ok(()), b"Hello, Ada!\n");
 
 // # What a program did with an output
 

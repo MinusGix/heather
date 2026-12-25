@@ -278,7 +278,7 @@ theorem u64_div_ten(x: u64): (x.resize(128) * 0xCCCCCCCCCCCCCCCD >> 67).toNat() 
 }
 
 // `998244353 = 119 * 2 ^ 23 + 1` is a prime that fast Fourier transforms use.
-theorem u32_montgomery: redc_word((998244353: u32), 998244351, 121932631112635269) = 455383340 { Refl() }
+test redc_word((998244353: u32), 998244351, 121932631112635269) = 455383340;
 
 theorem u32_montgomery_words: MontgomeryWords(32, 998244353, 998244351) {
     have prime: BitVec::toNat((998244353: u32)) = 998244353 := by omega;
@@ -296,13 +296,9 @@ theorem u32_montgomery_words: MontgomeryWords(32, 998244353, 998244351) {
 }
 
 // The same at 64 bits, for the prime `2 ^ 61 - 1`.
-theorem u64_montgomery:
-    redc_word((2305843009213693951: u64), 2305843009213693953, 1219326312467611632360920590112635269) = 1814292895852802801
-{
-    Refl()
-}
+test redc_word((2305843009213693951: u64), 2305843009213693953, 1219326312467611632360920590112635269) = 1814292895852802801;
 
-theorem u32_barrett: barrett_word((998244353: u32), 2309898375, 29, 121932631112635269) = 263684735 { Refl() }
+test barrett_word((998244353: u32), 2309898375, 29, 121932631112635269) = 263684735;
 
 // So this is a product mod that prime: three products of words, two shifts and at most
 // three subtractions.

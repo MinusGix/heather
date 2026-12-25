@@ -158,9 +158,9 @@ theorem store_retain_some<A>(s: SlotMap<A>, keep: A → Bool, k: SlotKey, x: A):
 }
 
 // The key of 7 reads it still. The one of 4 reads nothing, also when a new value got its slot.
-theorem store_retain_example: {
+test {
     let ⟨s, four⟩ := slot_alloc(slot_empty<ℕ>(), 4);
     let ⟨t, seven⟩ := slot_alloc(s, 7);
     let after := slot_alloc(store_retain(t, λ x => leb(5, x)), 9).fst;
     (store_get(after, seven), store_get(after, four))
-} = (Some(7), None) { Refl() }
+} = (Some(7), None);

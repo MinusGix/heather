@@ -15,9 +15,9 @@ fn told → IncrementalCC<ℕ> { cc_union(cc_union(powers, 4, 1, 3), 6, 1, 5) }
 
 fn equal(s: IncrementalCC<ℕ>, i, j: ℕ) → Bool { uf_connected(s.uf(), i, j) }
 
-theorem before_closing: equal(told, 4, 1) ∧ equal(told, 2, 1) = false { ⟨Refl(), Refl()⟩ }
+test equal(told, 4, 1) ∧ equal(told, 2, 1) = false;
 
-theorem after_closing: equal(cc_close(told, λ _ => 0), 2, 1) { Refl() }
+test equal(cc_close(told, λ _ => 0), 2, 1);
 
 // With the first equality alone it doesn't follow.
-theorem not_from_one: equal(cc_close(cc_union(powers, 4, 1, 3), λ _ => 0), 2, 1) = false { Refl() }
+test equal(cc_close(cc_union(powers, 4, 1, 3), λ _ => 0), 2, 1) = false;

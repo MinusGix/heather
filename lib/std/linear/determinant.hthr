@@ -67,7 +67,7 @@ theorem Matrix::det_two<K: CommRing>(a, b, c, d: K): Matrix::det([[a, b], [c, d]
     sum
 }
 
-theorem Matrix::det_three: ([[6, 1, 1], [4, -2, 5], [2, 8, 7]]: Matrix<Int, 3, 3>).det() = -306 { Refl() }
+test ([[6, 1, 1], [4, -2, 5], [2, 8, 7]]: Matrix<Int, 3, 3>).det() = -306;
 
 theorem Matrix::det_congr<K: CommRing>({ n: ℕ }, { A, B: Matrix<K, n, n> }, h: A ≈ B): A.det() ≈ B.det() {
     match n {

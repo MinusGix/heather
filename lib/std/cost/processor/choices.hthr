@@ -97,25 +97,13 @@ namespace Processor {
         slower_from(v, by_jump, v.for_100(by_choice), 6)(0)
     }
 
-    theorem search_wants_a_choice: golden_cove.for_100(search_by_choice) < golden_cove.for_100(search_by_jump(50)) {
-        by decide
-    }
+    test golden_cove.for_100(search_by_choice) < golden_cove.for_100(search_by_jump(50));
 
-    theorem merge_wants_a_jump: golden_cove.for_100(merge_by_jump(0)) < golden_cove.for_100(merge_by_choice) {
-        by decide
-    }
+    test golden_cove.for_100(merge_by_jump(0)) < golden_cove.for_100(merge_by_choice);
 
-    theorem either_wants_one_jump:
-        golden_cove.for_100(either_by_one_jump) < golden_cove.for_100(either_by_two_jumps(50))
-    {
-        by decide
-    }
+    test golden_cove.for_100(either_by_one_jump) < golden_cove.for_100(either_by_two_jumps(50));
 
-    theorem from_which_guess:
-        (golden_cove.pays_from(search_by_jump, search_by_choice), golden_cove.pays_from(merge_by_jump, merge_by_choice)) = (30, 40)
-    {
-        by decide
-    }
+    test (golden_cove.pays_from(search_by_jump, search_by_choice), golden_cove.pays_from(merge_by_jump, merge_by_choice)) = (30, 40);
 
     // ## What the compiler does with it
 
@@ -137,16 +125,8 @@ namespace Processor {
     }
 
     // A binary search gets a choice and a merge a jump, as it was measured: 52 cycles in place of 214, and 2.7 in place of 11.1.
-    theorem what_it_decides:
-        (usual_processor.wants_choice(search_by_jump, search_by_choice, true), usual_processor.wants_choice(merge_by_jump, merge_by_choice, false)) = (true, false)
-    {
-        by decide
-    }
+    test (usual_processor.wants_choice(search_by_jump, search_by_choice, true), usual_processor.wants_choice(merge_by_jump, merge_by_choice, false)) = (true, false);
 
     // The same on Zen 3.
-    theorem what_it_decides_there:
-        (zen3.wants_choice(search_by_jump, search_by_choice, true), zen3.wants_choice(merge_by_jump, merge_by_choice, false)) = (true, false)
-    {
-        by decide
-    }
+    test (zen3.wants_choice(search_by_jump, search_by_choice, true), zen3.wants_choice(merge_by_jump, merge_by_choice, false)) = (true, false);
 }

@@ -790,13 +790,9 @@ namespace UnionFind {
 
     // The tree at the top of this file. `find` climbs from 7 to 0 in three steps,
     // and `log₂ 8` is 3. When it also shortens the path, one step is left.
-    theorem eight_elements:
-        eight.parent = [0, 0, 0, 2, 0, 4, 4, 6]
+    test eight.parent = [0, 0, 0, 2, 0, 4, 4, 6]
             ∧ eight.rank = [3, 0, 1, 0, 2, 0, 1, 0]
             ∧ uf_find(eight, 7) = 0
             ∧ eight.steps(7) = 3
-            ∧ uf_find_compress(eight, 7).fst.steps(7) = 1
-    {
-        ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩
-    }
+            ∧ uf_find_compress(eight, 7).fst.steps(7) = 1;
 }

@@ -131,25 +131,25 @@ fn hash(xs: List<u32>) → u32 {
 fn hash::native → Native(hash) { by read }
 
 namespace Native {
-    theorem total_in_lanes: counts(total::native).loops = 2 { Refl() }
+    test counts(total::native).loops = 2;
 
     theorem masked_in_lanes: counts(masked::native).loops = 2 { Refl() }
 
-    theorem copied_in_lanes: counts(copied::native).loops = 2 { Refl() }
+    test counts(copied::native).loops = 2;
 
-    theorem differences_in_lanes: counts(differences::native).loops = 2 { Refl() }
+    test counts(differences::native).loops = 2;
 
-    theorem keyed_in_lanes: counts(keyed::native).loops = 2 { Refl() }
+    test counts(keyed::native).loops = 2;
 
-    theorem terms_in_lanes: counts(terms::native).loops = 2 { Refl() }
+    test counts(terms::native).loops = 2;
 
-    theorem doubled_stays: counts(doubled::native).loops = 1 { Refl() }
+    test counts(doubled::native).loops = 1;
 
-    theorem places_stays: counts(places::native).loops = 1 { Refl() }
+    test counts(places::native).loops = 1;
 
-    theorem scaled_in_lanes: counts(scaled::native).loops = 2 { Refl() }
+    test counts(scaled::native).loops = 2;
 
-    theorem thirds_stays: counts(thirds::native).loops = 1 { Refl() }
+    test counts(thirds::native).loops = 1;
 
-    theorem hash_stays: counts(hash::native).loops = 1 { Refl() }
+    test counts(hash::native).loops = 1;
 }

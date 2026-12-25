@@ -500,9 +500,9 @@ namespace FenwickTree<K: CommRing> {
 namespace FenwickTree {
     fn some → FenwickTree<ℕ> { of([5, 2, 7, 1]) }
 
-    theorem some_slots: some.slots = [5, 7, 7, 15] { Refl() }
+    test some.slots = [5, 7, 7, 15];
 
-    theorem some_prefix: some.prefix(3) = 14 ∧ some.add(1, 10).prefix(3) = 24 { ⟨Refl(), Refl()⟩ }
+    test some.prefix(3) = 14 ∧ some.add(1, 10).prefix(3) = 24;
 
     // On ℕ a range is a difference as well, since a sum only grows.
     theorem count_between(xs: List<ℕ>, { low, high: ℕ }, h: low <= high):

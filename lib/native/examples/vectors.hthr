@@ -111,7 +111,7 @@ namespace Native {
         // 1c: movdqu xmm1,[rdi+rax*4]  44: movq rax,xmm0
         // 21: paddd  xmm0,xmm1       49: ret
         // 25: lea    rax,[rax+4]
-        theorem sum_is_short: Has(sum, 74, 0) { Refl() }
+        test Has(sum, 74, 0);
 
         // ## Where a byte is
 
@@ -126,7 +126,7 @@ namespace Native {
             run_words([vec(10, VecOp::vec_from(word(8))), vec(12, VecOp::vec_shuffle(10, 68)), WordIns::moves([(14, number(0))])], Native::Flow::repeat(round))
         }
 
-        theorem search_is_short: Has(search, 73, 0) { Refl() }
+        test Has(search, 73, 0);
 
         // ## Two values that change places
 
@@ -139,7 +139,7 @@ namespace Native {
         }
 
         // One goes through a third register.
-        theorem exchange_is_short: Has(exchange, 58, 0) { Refl() }
+        test Has(exchange, 58, 0);
 
         // ## A value that a call mustn't change
 
@@ -149,7 +149,7 @@ namespace Native {
             run_words([vec(10, VecOp::vec_load(at_far(7, 0))), WordIns::moves([(12, word(7)), (13, word(8))])], Native::Flow::run(Step::call(c), run_words([vec(14, VecOp::vec_two(add, 10, 10)), WordIns::vector(VecIns::vec_store(at_far(7, 0), 14)), WordIns::moves([(9, word(12))])], leave(0))))
         }
 
-        theorem call_takes_slots: Has(through_a_call, 46, 3) { Refl() }
+        test Has(through_a_call, 46, 3);
 
         // ## More values than registers
 
@@ -173,9 +173,9 @@ namespace Native {
 
         fn many(n: ℕ) → WordFlow { loads(Succ(n))(0, sums(n)(1, 100)) }
 
-        theorem sixteen_fit: Has(many(15), 185, 0) { Refl() }
+        test Has(many(15), 185, 0);
 
         // The two that are needed last go to four slots.
-        theorem two_too_many: Has(many(17), 243, 4) { Refl() }
+        test Has(many(17), 243, 4);
     }
 }

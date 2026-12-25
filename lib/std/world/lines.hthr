@@ -26,7 +26,7 @@ namespace Text {
         }
     }
 
-    theorem half_a_line: whole_lines(b"alpha\nbe") = [b"alpha\n"] { Refl() }
+    test whole_lines(b"alpha\nbe") = [b"alpha\n"];
 
     theorem whole_lines_cut(t: Text): t.whole_lines() = match t.cut() {
         None => [],

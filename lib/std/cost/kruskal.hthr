@@ -132,9 +132,7 @@ theorem Weighted::choose_cost({ n: ℕ }, g: Weighted<ℕ>, nodes: g.graph.nodes
 // these are 12 edges. Sorting them takes 26 comparisons, where the bound says 12 * 4, and the union-find takes 15 steps, not 12 * 8.
 fn towns → Weighted<ℕ> { Weighted { graph: Graph::of(FinSet::below(4), λ a b => a != b), weight: λ a b => a + b } }
 
-theorem towns_cost: {
+test {
     let found := towns.choose(4);
     towns.comparisons() = 26 ∧ found.steps = 15 ∧ found.kept.cost() = 6
-} {
-    ⟨Refl(), Refl(), Refl()⟩
 }

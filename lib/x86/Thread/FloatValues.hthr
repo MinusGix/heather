@@ -194,4 +194,4 @@ namespace Double {
 // How the ABI starts a program. So a program that never changes MXCSR has every exception masked.
 theorem Mxcsr::usual_masks: Mxcsr::ofBits(bv(0x1F80, 32)).masksAll() { Refl() }
 
-theorem Mxcsr::unmasked_faults: Mxcsr::ofBits(bv(0x1F00, 32)).masksAll() = false { Refl() }
+test Mxcsr::ofBits(bv(0x1F00, 32)).masksAll() = false;

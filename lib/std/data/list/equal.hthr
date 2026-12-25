@@ -16,4 +16,4 @@ inst fn list_dec_eq<A: DecEq>() → DecEq<List<A>> {
     DecEq::mk(λ xs ys => dec_of_reflects(_, same_lists(xs, ys)), λ xs ys => list_eq_bit(compares<A>, xs, ys), same_lists)
 }
 
-theorem longer_list: ([1, 2]: List<ℕ>) ≠ [1, 2, 3] { by decide }
+test ([1, 2]: List<ℕ>) ≠ [1, 2, 3];

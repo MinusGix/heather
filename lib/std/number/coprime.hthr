@@ -3,7 +3,7 @@ export import self::gcd;
 
 fn Coprime(a, b: ℕ) → Sort { gcd(a, b) = 1 }
 
-theorem nine_and_sixteen: Coprime(9, 16) { Refl() }
+test Coprime(9, 16);
 
 namespace Coprime {
     theorem one(a: ℕ): Coprime(a, 1) { gcd_one(a) }

@@ -483,12 +483,8 @@ fn example_from_105<K: OrderedRing>() → BigO(example_steps::<K>, λ n => K.of_
 }
 
 // These compute, like the starts in the table.
-theorem example_factor: example_from_1::<Int>().factor = 603 ∧ example_from_1::<Int>().start = 1 { ⟨Refl(), Refl()⟩ }
+test example_from_1::<Int>().factor = 603 ∧ example_from_1::<Int>().start = 1;
 
-theorem starts_for_100:
-    OrderedRing::log2_below_n::<Int>().start(100) = 16384
+test OrderedRing::log2_below_n::<Int>().start(100) = 16384
         ∧ OrderedRing::pow_below_two_pow::<Int>(2).start(100) = 4800
-        ∧ OrderedRing::two_pow_below_fact::<Int>().start(100) = 400
-{
-    ⟨Refl(), Refl(), Refl()⟩
-}
+        ∧ OrderedRing::two_pow_below_fact::<Int>().start(100) = 400;

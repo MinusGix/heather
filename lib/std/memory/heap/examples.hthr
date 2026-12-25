@@ -39,7 +39,7 @@ fn two_pages(old: u64) → List<Option<u64>> {
     [a, b, c, d]
 }
 
-theorem two_pages_are: two_pages(9) = [Some(512), None, Some(512), None] { Refl() }
+test two_pages(9) = [Some(512), None, Some(512), None];
 
 // Four pages, the first for the table. `a` and `c` are given back. So two pages are free, with
 // `b` between them.
@@ -63,10 +63,10 @@ fn four_pages<L: PageCalls>(linux: L) → Shelves<L, 4, 1> {
 
 // If somebody moves pages, the two are a block behind the heap, at word 2048. If nobody does,
 // they are too far from each other.
-theorem scattered_are: scattered(9, four_pages(Willing::mk())) = [Some(2048), None] { Refl() }
+test scattered(9, four_pages(Willing::mk())) = [Some(2048), None];
 
 // If Linux refuses to move them, the block is there all the same, and the program takes two pages more.
-theorem scattered_refused: scattered(9, four_pages(Refusing::mk())) = [Some(2048), None] { Refl() }
+test scattered(9, four_pages(Refusing::mk())) = [Some(2048), None];
 
 theorem too_far: scattered(9, (Alone::mk(): Alone(4))) = [None, Some(512)] { Refl() }
 
@@ -104,7 +104,7 @@ fn without(old: u64) → Option<u64> {
 
 // `x` and `a` have the first page together, and it is free again at the end. Without `x`,
 // it is `a` and `b`, and `c` is alone on the second.
-theorem lucky: with_unused(9) = Some(512) ∧ without(9) = None { ⟨Refl(), Refl()⟩ }
+test with_unused(9) = Some(512) ∧ without(9) = None;
 
 // So "it was enough for the first one" is no reason that it is enough for the second. The
 // count is: both need 3 pages for blocks, and then neither can be refused.
@@ -114,7 +114,7 @@ fn asked_unused → List<Ask> {
 
 fn asked_without → List<Ask> { [Ask::took(512), Ask::gave(256), Ask::took(256), Ask::took(256), Ask::took(256)] }
 
-theorem both_need_three: [new_pages(λ _ => 0, asked_unused), new_pages(λ _ => 0, asked_without)] = [3, 3] { Refl() }
+test [new_pages(λ _ => 0, asked_unused), new_pages(λ _ => 0, asked_without)] = [3, 3];
 
 theorem took_x(i: ℕ): 0 + 0 <= (0 + i) + 0 { by omega }
 

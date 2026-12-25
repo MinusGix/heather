@@ -128,17 +128,11 @@ namespace read {
 
     theorem no_number: read("1__2 0b12 0x1.8p3") = [(Broken, "1__2"), (Broken, "0b12"), (Number, "0x1.8p3")] { Refl() }
 
-    theorem characters: read("'\\u{e9}' '\\u{d800}' b'a' b'") = [
+    test read("'\\u{e9}' '\\u{d800}' b'a' b'") = [
         (Text, "'\\u{e9}'"), (Other, "'"), (Other, "\\"), (Name, "u"), (LBrace, "{"), (Name, "d800"), (RBrace, "}"), (Other, "'"), (Text, "b'a'"), (Name, "b'"),
-    ]
-    {
-        Refl()
-    }
+    ];
 
-    theorem outside_ascii: read("λ x₁² ⟨Aᵀ∀⟩") = [
+    test read("λ x₁² ⟨Aᵀ∀⟩") = [
         (Name, "λ"), (Name, "x₁²"), (LAngle, "⟨"), (Name, "A"), (Other, "ᵀ"), (Other, "∀"), (RAngle, "⟩"),
-    ]
-    {
-        Refl()
-    }
+    ];
 }

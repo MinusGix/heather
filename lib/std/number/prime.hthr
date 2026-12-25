@@ -104,7 +104,7 @@ theorem factor_from_least(
 
 fn least_factor(n: ℕ) → ℕ { factor_from(n, 2) }
 
-theorem least_factor_computes: least_factor(1001) = 7 { Refl() }
+test least_factor(1001) = 7;
 
 theorem LeastFactor::prime({ p, n: ℕ }, h: LeastFactor(p, n)): Prime(p) {
     ⟨h.large, λ d g => ?cases⟩;

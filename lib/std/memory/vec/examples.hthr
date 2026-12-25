@@ -23,7 +23,7 @@ fn six(old: u64) → VecAt × List<u64> {
 }
 
 // The fifth item needed a block of 8 words, and the one of 4 at word 512 went back.
-theorem six_are: six(99) = (VecAt::mk(1024, 6, 8), items) { Refl() }
+test six(99) = (VecAt::mk(1024, 6, 8), items);
 
 // # Where it goes
 

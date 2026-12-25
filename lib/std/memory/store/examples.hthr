@@ -19,11 +19,7 @@ fn replies(old: u64, requests: List<Request>) → List<Reply> {
     }
 }
 
-theorem it_grows:
-    replies(9, [Request::set(5, 50), Request::set(6, 60), Request::set(5, 51), Request::set(7, 70), Request::set(8, 80), Request::remove(6), Request::get(6), Request::get(5), Request::get(8)]) = [Reply::done(None), Reply::done(None), Reply::done(Some(50)), Reply::done(None), Reply::done(None), Reply::done(Some(60)), Reply::done(None), Reply::done(Some(51)), Reply::done(Some(80))]
-{
-    Refl()
-}
+test replies(9, [Request::set(5, 50), Request::set(6, 60), Request::set(5, 51), Request::set(7, 70), Request::set(8, 80), Request::remove(6), Request::get(6), Request::get(5), Request::get(8)]) = [Reply::done(None), Reply::done(None), Reply::done(Some(50)), Reply::done(None), Reply::done(None), Reply::done(Some(60)), Reply::done(None), Reply::done(Some(51)), Reply::done(Some(80))];
 
 // Two pages. There is no page for a larger table, so the fourth key is refused. A key that is
 // there can still change, and after a removal there is room again.
@@ -38,8 +34,4 @@ fn few_replies(old: u64, requests: List<Request>) → List<Reply> {
     }
 }
 
-theorem it_is_busy:
-    few_replies(9, [Request::set(1, 10), Request::set(2, 20), Request::set(3, 30), Request::set(4, 40), Request::set(3, 31), Request::remove(1), Request::set(4, 41)]) = [Reply::done(None), Reply::done(None), Reply::done(None), Reply::busy, Reply::done(Some(30)), Reply::done(Some(10)), Reply::done(None)]
-{
-    Refl()
-}
+test few_replies(9, [Request::set(1, 10), Request::set(2, 20), Request::set(3, 30), Request::set(4, 40), Request::set(3, 31), Request::remove(1), Request::set(4, 41)]) = [Reply::done(None), Reply::done(None), Reply::done(None), Reply::busy, Reply::done(Some(30)), Reply::done(Some(10)), Reply::done(None)];

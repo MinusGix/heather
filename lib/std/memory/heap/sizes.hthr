@@ -85,9 +85,7 @@ fn begins(c, j: ℕ) → Bool { j % size(c) == 0 && j + size(c) <= 512 }
 // How many blocks of class `c` a page has.
 fn per_page(c: ℕ) → ℕ { sum(512, λ j => one(begins(c, j))) }
 
-theorem per_page_is: 17.range().map(per_page) = [512, 256, 170, 128, 85, 64, 42, 32, 21, 16, 10, 8, 5, 4, 2, 2, 1] {
-    Refl()
-}
+test 17.range().map(per_page) = [512, 256, 170, 128, 85, 64, 42, 32, 21, 16, 10, 8, 5, 4, 2, 2, 1];
 
 theorem size_word_is(c: u64, h: c.toNat() < 17): size_word(c).toNat() = size(c.toNat()) {
     let test := λ(n: ℕ) => same(size_word(BitVec::ofNat(n)).toNat(), size(n));

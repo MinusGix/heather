@@ -192,30 +192,30 @@ fn at_three::native → Native(at_three) { by read }
 
 // ## Once each
 
-theorem sum_once: Native::counts(sum::native) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
+test Native::counts(sum::native) = Native::Counts::mk(1, 0, 1, 0);
 
 // The loop's end, and which half goes on. A division by 2 needs no test.
-theorem lower_bound_once: Native::counts(lower_bound::native) = Native::Counts::mk(1, 0, 2, 0) { Refl() }
+test Native::counts(lower_bound::native) = Native::Counts::mk(1, 0, 2, 0);
 
 // The inner loop gives back the buffer and an index. It stores twice.
-theorem sort_once: Native::counts(sort::native) = Native::Counts::mk(2, 0, 3, 2) { Refl() }
+test Native::counts(sort::native) = Native::Counts::mk(2, 0, 3, 2);
 
-theorem fill_rows_once: Native::counts(fill_rows::native) = Native::Counts::mk(2, 0, 2, 1) { Refl() }
+test Native::counts(fill_rows::native) = Native::Counts::mk(2, 0, 2, 1);
 
-theorem fill_once: Native::counts(fill::native) = Native::Counts::mk(1, 0, 1, 1) { Refl() }
+test Native::counts(fill::native) = Native::Counts::mk(1, 0, 1, 1);
 
-theorem fill_often_once: Native::counts(fill_often::native) = Native::Counts::mk(1, 1, 1, 0) { Refl() }
+test Native::counts(fill_often::native) = Native::Counts::mk(1, 1, 1, 0);
 
-theorem raise_once: Native::counts(raise::native) = Native::Counts::mk(1, 0, 2, 1) { Refl() }
+test Native::counts(raise::native) = Native::Counts::mk(1, 0, 2, 1);
 
-theorem trade_first_once: Native::counts(trade_first::native) = Native::Counts::mk(0, 2, 0, 0) { Refl() }
+test Native::counts(trade_first::native) = Native::Counts::mk(0, 2, 0, 0);
 
-theorem fill_twice_once: Native::counts(fill_twice::native) = Native::Counts::mk(2, 0, 3, 2) { Refl() }
+test Native::counts(fill_twice::native) = Native::Counts::mk(2, 0, 3, 2);
 
-theorem mark_end_once: Native::counts(mark_end::native) = Native::Counts::mk(1, 0, 2, 2) { Refl() }
+test Native::counts(mark_end::native) = Native::Counts::mk(1, 0, 2, 2);
 
-theorem third_once: Native::counts(third::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+test Native::counts(third::native) = Native::Counts::mk(0, 0, 0, 0);
 
-theorem above_least_once: Native::counts(above_least::native) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
+test Native::counts(above_least::native) = Native::Counts::mk(0, 0, 2, 0);
 
-theorem at_three_once: Native::counts(at_three::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+test Native::counts(at_three::native) = Native::Counts::mk(0, 0, 0, 0);

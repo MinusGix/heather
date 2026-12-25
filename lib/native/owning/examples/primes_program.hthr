@@ -39,9 +39,7 @@ namespace Native {
             fn plans → InHeap::Plans { InHeap::plans_of(olds) }
 
             // `push` gets its block for good. `primes_is` and `main` only call something that needs a heap, and the others don't.
-            theorem plans_are: [18, 100, 107, 140].map(plans) = [None, Some([true, false, false]), Some([]), Some([])] {
-                Refl()
-            }
+            test [18, 100, 107, 140].map(plans) = [None, Some([true, false, false]), Some([]), Some([])];
 
             theorem passes: InHeap::Passes(there, plans, olds) {
                 InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl(), InHeap::plans_small(olds, Refl()))

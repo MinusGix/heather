@@ -30,5 +30,5 @@ namespace Native {
     theorem mark_compiles: mark_program.ok { Refl() }
 
     // The callers know that it changes the first buffer.
-    theorem mark_tells: mark_program.layout.sums(mark_and_wait.f).wrote = [first_own] { Refl() }
+    test mark_program.layout.sums(mark_and_wait.f).wrote = [first_own];
 }

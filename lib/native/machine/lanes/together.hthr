@@ -456,15 +456,12 @@ namespace Native {
         }
 
         // Four words of 32 bits: PSHUFD, PADDD, PSHUFD, PADDD, and MOVQ.
-        theorem four_words: together_code(VecTwo::two_lanes(PackedOp::padd, Size::b32), Width::w32, 0, 0, from_(20), 22) = [
+        test together_code(VecTwo::two_lanes(PackedOp::padd, Size::b32), Width::w32, 0, 0, from_(20), 22) = [
             WordIns::vector(VecIns::vec_def(22, VecOp::vec_shuffle(20, 238))),
             WordIns::vector(VecIns::vec_def(24, VecOp::vec_two(VecTwo::two_lanes(PackedOp::padd, Size::b32), 20, 22))),
             WordIns::vector(VecIns::vec_def(26, VecOp::vec_shuffle(24, 85))),
             WordIns::vector(VecIns::vec_def(28, VecOp::vec_two(VecTwo::two_lanes(PackedOp::padd, Size::b32), 24, 26))),
             WordIns::vector(VecIns::vec_to(30, 28)),
-        ]
-        {
-            Refl()
-        }
+        ];
     }
 }

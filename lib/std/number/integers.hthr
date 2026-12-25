@@ -7,7 +7,7 @@ export import std::num::int::ring;
 export import self::divides;
 export import std::algebra::ring::naturals;
 
-theorem rounds_down: (-7: Int) / 2 = -4 ∧ (-7: Int) % 2 = 1 { ⟨Refl(), Refl()⟩ }
+test (-7: Int) / 2 = -4 ∧ (-7: Int) % 2 = 1;
 
 theorem Int::parts_of_step(a, b: Int, s: IntDivMod, h: DivModEquation(a, b, s)): b * iquot(s) + irem(s) = a {
     match s {

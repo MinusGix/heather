@@ -21,7 +21,7 @@ fn graph → Graph<ℕ> { Graph::of(FinSet::of([0, 1, 2, 3, 4, 5]), λ a b => (a
 
 // Which nodes can be reached. The proof is a computation, and what it means is
 // `Reaches`, a claim about paths.
-theorem from_three: graph.reach(3) = [1, 2, 3, 4, 5] { Refl() }
+test graph.reach(3) = [1, 2, 3, 4, 5];
 
 theorem end_from_start: Reaches(graph, 0, 5) { graph.has_reach(0, 5).mp(Refl()) }
 
@@ -33,21 +33,21 @@ theorem order: graph.reverse_postorder(0) = [0, 1, 5, 2, 3, 4] { Refl() }
 theorem has_cycles: ¬Acyclic(graph) { Acyclic::test(g := graph).reflects.right(Refl()) }
 
 // Seen from far enough away, there are none: 0, then the circle, then 5.
-theorem parts: graph.condensed().topological_order() = [0, 1, 5] { Refl() }
+test graph.condensed().topological_order() = [0, 1, 5];
 
 // Every path to 2 or 4 or 5 goes through 1, and every path to 4 through 3 as well.
-theorem dominators: graph.dominator_tree(0) = FinMap::of([(1, 0), (2, 1), (3, 2), (4, 3), (5, 1)]) { Refl() }
+test graph.dominator_tree(0) = FinMap::of([(1, 0), (2, 1), (3, 2), (4, 3), (5, 1)]);
 
 theorem circle: graph.component(3) = [1, 2, 3, 4] { Refl() }
 
 // Two loops, the one of node 3 inside the one of node 1.
-theorem loop_heads: graph.heads(0) = [1, 3] { Refl() }
+test graph.heads(0) = [1, 3];
 
-theorem outer: graph.loop(0, 1) = [1, 2, 3, 4] { Refl() }
+test graph.loop(0, 1) = [1, 2, 3, 4];
 
-theorem inner: graph.loop(0, 3) = [3] { Refl() }
+test graph.loop(0, 3) = [3];
 
-theorem depths: [0, 1, 2, 3, 4, 5].map(graph.depth(0)) = [0, 1, 1, 2, 1, 0] { Refl() }
+test [0, 1, 2, 3, 4, 5].map(graph.depth(0)) = [0, 1, 1, 2, 1, 0];
 
 // The variables of the program, by numbers.
 fn i → ℕ { 0 }
@@ -80,9 +80,9 @@ fn code → Code<ℕ, ℕ> {
 }
 
 // Before node 2, `j` isn't live, because node 2 writes it and doesn't read it.
-theorem before_the_body: code.live().at(2) = [i, n, s] { Refl() }
+test code.live().at(2) = [i, n, s];
 
-theorem in_the_inner_loop: code.live().at(3) = [i, j, n, s] { Refl() }
+test code.live().at(3) = [i, j, n, s];
 
 // Nobody has set `n` and `s` before the start, so they are live there.
 theorem at_the_start: code.live().at(0) = [n, s] { Refl() }
@@ -105,11 +105,11 @@ fn entries → Graph<ℕ> {
     Graph::of(FinSet::of([1, 2, 3, 4, 5, 6]), λ a b => (a, b) ∈ edges)
 }
 
-theorem all_below_six: entries.dominator_tree(6) = FinMap::of([(1, 6), (2, 6), (3, 6), (4, 6), (5, 6)]) { Refl() }
+test entries.dominator_tree(6) = FinMap::of([(1, 6), (2, 6), (3, 6), (4, 6), (5, 6)]);
 
-theorem no_heads: entries.heads(6) = [] { Refl() }
+test entries.heads(6) = [];
 
-theorem still_a_circle: entries.component(1) = [1, 2, 3] { Refl() }
+test entries.component(1) = [1, 2, 3];
 
 // Four towns with a road between each two. The road between `a` and `b` costs `a + b`.
 fn roads → Weighted<ℕ> {
@@ -124,19 +124,13 @@ theorem roads_both_ways: Weighted::Symmetric(roads) {
 }
 
 // The cheapest way to connect them goes through town 0, and costs 1 + 2 + 3.
-theorem roads_kept: roads.spanning_forest() = Graph::of(FinSet::below(4), λ a b => a != b && (a == 0 || b == 0)) {
-    Refl()
-}
+test roads.spanning_forest() = Graph::of(FinSet::below(4), λ a b => a != b && (a == 0 || b == 0));
 
-theorem roads_cost: roads.total(roads.spanning_forest()) = 6 { Refl() }
+test roads.total(roads.spanning_forest()) = 6;
 
 theorem no_cheaper({ t: Graph<ℕ> }, turn: Undirected(t), spans: Spanning(t, roads.graph)): 6 <= roads.total(t) {
     roads.spanning_forest_least(roads_both_ways, turn, spans)
 }
 
 // The way from 1 to 3: the road (0, 1) backwards, then (0, 3).
-theorem way_from_1_to_3:
-    buf_explain(roads.chosen().ways(4), 1, 3).unwrap_or([]).map(λ s => (s.start(), s.stop())) = [(1, 0), (0, 3)]
-{
-    Refl()
-}
+test buf_explain(roads.chosen().ways(4), 1, 3).unwrap_or([]).map(λ s => (s.start(), s.stop())) = [(1, 0), (0, 3)];

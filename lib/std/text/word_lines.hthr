@@ -263,8 +263,4 @@ fn LineSearch::word(word: Text) → LineSearch {
     LineSearch { fits: λ line => line.contains(word), next: WordLines::next(word), right: WordLines::right(word) }
 }
 
-theorem word_example:
-    coming(LineSearch::word(b"rose").lines(b"a rose is\nno\nrose\nand a rose")) = [b"a rose is\n", b"rose\n", b"and a rose"]
-{
-    Refl()
-}
+test coming(LineSearch::word(b"rose").lines(b"a rose is\nno\nrose\nand a rose")) = [b"a rose is\n", b"rose\n", b"and a rose"];

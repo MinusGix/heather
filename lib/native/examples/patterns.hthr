@@ -38,7 +38,7 @@ fn option(t: Text) → u8 {
 
 fn option::native → Native(option) { by read }
 
-theorem option_x: option(b"-x") = 120 { Refl() }
+test option(b"-x") = 120;
 
 // What is left is a part of the buffer.
 fn all_but_one(t: Text) → u64 {
@@ -89,9 +89,9 @@ fn known(x: u8) → u8 {
 
 fn known::native → Native(known) { by read }
 
-theorem known_is_no_test: Native::counts(known::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+test Native::counts(known::native) = Native::Counts::mk(0, 0, 0, 0);
 
-theorem first_or_asks_once: Native::counts(first_or::native) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
+test Native::counts(first_or::native) = Native::Counts::mk(0, 0, 1, 0);
 
 // ## An arm that stands in several places
 
@@ -112,7 +112,7 @@ fn product_or_hash(xs: List<u64>) → u64 {
 
 fn product_or_hash::native → Native(product_or_hash) { by read }
 
-theorem product_or_hash_has_one_loop: Native::counts(product_or_hash::native).loops = 1 { Refl() }
+test Native::counts(product_or_hash::native).loops = 1;
 
 // The same with four questions, one for each value.
 fn sum_or_hash(a, b, c, d: Option<u64>, xs: List<u64>) → u64 {
@@ -130,7 +130,7 @@ fn sum_or_hash(a, b, c, d: Option<u64>, xs: List<u64>) → u64 {
 
 fn sum_or_hash::native → Native(sum_or_hash) { by read }
 
-theorem sum_or_hash_has_one_loop: Native::counts(sum_or_hash::native).loops = 1 { Refl() }
+test Native::counts(sum_or_hash::native).loops = 1;
 
 // Two arms that each stand in several places. `0` is a constant, and each jump just hands it over.
 fn six_or_two(xs: List<u64>) → u64 {

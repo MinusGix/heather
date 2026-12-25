@@ -95,7 +95,7 @@ theorem uf_push_components(s: UnionFind): uf_push(s).fst.comps = Succ(s.comps) {
 
 theorem uf_new_size(n: ℕ): uf_new(n).parent.len() = n { len_count_from(0, n) }
 
-theorem uf_join_pair: uf_connected(uf_union(uf_new(2), 0, 1), 0, 1) { Refl() }
+test uf_connected(uf_union(uf_new(2), 0, 1), 0, 1);
 
 theorem uf_walk_step(stop: Bool, ps: List<ℕ>, i, next: ℕ, q: List<ℕ> × ℕ, h: q.snd = next): (match stop {
     true => (ps, i),

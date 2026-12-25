@@ -73,5 +73,5 @@ namespace Native {
     }
 
     // One word of stack for the calls, the address to return to.
-    theorem sends_room: room(compile_native(Target::usual, usual_rules, [two_sends]), 1)(two_sends.f) = 1 { Refl() }
+    test room(compile_native(Target::usual, usual_rules, [two_sends]), 1)(two_sends.f) = 1;
 }

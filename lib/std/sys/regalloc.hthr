@@ -992,14 +992,10 @@ fn three_values → List<LiveRange> {
 
 fn places(xs: List<AllocEntry>) → List<ℕ × RegLoc> { xs.map(λ(e: AllocEntry) => (e.range.vreg, e.loc)) }
 
-theorem two_registers: places(regalloc(2, three_values)) = [(2, Reg(1)), (0, Reg(0)), (1, Reg(1))] { Refl() }
+test places(regalloc(2, three_values)) = [(2, Reg(1)), (0, Reg(0)), (1, Reg(1))];
 
 // With one register, the value that ends last goes to memory.
-theorem one_register: places(regalloc(1, three_values)) = [(2, Reg(0)), (1, Reg(0)), (0, Spill(0))] { Refl() }
+test places(regalloc(1, three_values)) = [(2, Reg(0)), (1, Reg(0)), (0, Spill(0))];
 
 // The numbers in an interval are those from its beginning to its end, with both.
-theorem same_register_twice:
-    verify_reg([AllocEntry { range: LiveRange { vreg: 1, iv: ⟨1, 3⟩ }, loc: Reg(0) }, AllocEntry { range: LiveRange { vreg: 2, iv: ⟨3, 4⟩ }, loc: Reg(0) }], 0) = false
-{
-    Refl()
-}
+test verify_reg([AllocEntry { range: LiveRange { vreg: 1, iv: ⟨1, 3⟩ }, loc: Reg(0) }, AllocEntry { range: LiveRange { vreg: 2, iv: ⟨3, 4⟩ }, loc: Reg(0) }], 0) = false;

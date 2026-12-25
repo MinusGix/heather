@@ -115,6 +115,4 @@ theorem count_to_flips_less(n: ℕ, some: 0 < n): ∑ i < n, increment::flips(co
     }
 }
 
-theorem count_to_eight: count_to(8) = [false, false, false, true] ∧ ∑ i < 8, increment::flips(count_to(i)) = 15 {
-    ⟨Refl(), Refl()⟩
-}
+test count_to(8) = [false, false, false, true] ∧ ∑ i < 8, increment::flips(count_to(i)) = 15;

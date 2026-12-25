@@ -3,13 +3,13 @@ import self::deque;
 import self::min_heap;
 import self::priority_queue;
 
-theorem smallest: MinHeap::of([5, 2, 9, 2]).first() = Some(2) { Refl() }
+test MinHeap::of([5, 2, 9, 2]).first() = Some(2);
 
-theorem second: MinHeap::of([5, 2, 9]).rest().first() = Some(5) { Refl() }
+test MinHeap::of([5, 2, 9]).rest().first() = Some(5);
 
-theorem sorted: MinHeap::of([5, 2, 9, 2, 7]).in_order() = [2, 2, 5, 7, 9] { Refl() }
+test MinHeap::of([5, 2, 9, 2, 7]).in_order() = [2, 2, 5, 7, 9];
 
-theorem merged: MinHeap::of([4, 1]).merge(MinHeap::of([3, 0])).in_order() = [0, 1, 3, 4] { Refl() }
+test MinHeap::of([4, 1]).merge(MinHeap::of([3, 0])).in_order() = [0, 1, 3, 4];
 
 // A key's priority changes, and the queue has the key once.
 theorem moved_up: PriorityQueue::empty.insert(1, 30).insert(2, 50).insert(2, 10).first() = Some((10, 2)) { Refl() }

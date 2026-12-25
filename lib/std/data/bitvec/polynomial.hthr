@@ -32,7 +32,7 @@ namespace Poly2 {
     // The remainder of a polynomial of any length.
     fn reduce({ w, n: ℕ }, low: BitVec(w), b: BitVec(n)) → BitVec(w) { times(low, BitVec::one, b) }
 
-    theorem example_57_13: mul((0x1b: u8), 0x57, 0x13) = 0xfe { Refl() }
+    test mul((0x1b: u8), 0x57, 0x13) = 0xfe;
 
     // # Adding
 

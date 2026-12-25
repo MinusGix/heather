@@ -29,17 +29,9 @@ fn small_low_byte::native → Native(small_low_byte) { by read }
 
 namespace Native {
     namespace Examples {
-        theorem low_byte_missing:
-            Optimize::Report::would_help(usual_rules, [b"x", b"y"], part(low_byte::native)) = [b"`(x + y) & 255` is `x + y` by the rule `Native::Optimize::Standard::and_low`, if this is known: `(x + y) <= 255`"]
-        {
-            Refl()
-        }
+        test Optimize::Report::would_help(usual_rules, [b"x", b"y"], part(low_byte::native)) = [b"`(x + y) & 255` is `x + y` by the rule `Native::Optimize::Standard::and_low`, if this is known: `(x + y) <= 255`"];
 
-        theorem small_low_byte_missing:
-            Optimize::Report::would_help(usual_rules, [b"x", b"y"], part(small_low_byte::native)) = []
-        {
-            Refl()
-        }
+        test Optimize::Report::would_help(usual_rules, [b"x", b"y"], part(small_low_byte::native)) = [];
 
         theorem scaled_missing:
             Optimize::Report::would_help(usual_rules, [b"xs", b"n", b"a", b"b"], part(scaled::native)) = []

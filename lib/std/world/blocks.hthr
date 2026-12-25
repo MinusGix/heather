@@ -25,7 +25,7 @@ namespace Text {
         }
     }
 
-    theorem half_a_rose: split_lines(b"a rose\nis\na ro") = (b"a rose\nis\n", b"a ro") { Refl() }
+    test split_lines(b"a rose\nis\na ro") = (b"a rose\nis\n", b"a ro");
 
     // One more letter in front of some lines.
     theorem more_lines(

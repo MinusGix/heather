@@ -561,8 +561,8 @@ namespace Eytzinger<A: Compare> {
 
 fn Eytzinger::tens → Eytzinger<ℕ> { Eytzinger::of([40, 10, 30, 20]) }
 
-theorem Eytzinger::tens_items: Eytzinger::tens.items = [30, 20, 40, 10] { Refl() }
+test Eytzinger::tens.items = [30, 20, 40, 10];
 
-theorem Eytzinger::tens_at_least: Eytzinger::tens.at_least(25) = Some(30) { Refl() }
+test Eytzinger::tens.at_least(25) = Some(30);
 
-theorem Eytzinger::tens_past: Eytzinger::tens.at_least(41) = None { Refl() }
+test Eytzinger::tens.at_least(41) = None;
