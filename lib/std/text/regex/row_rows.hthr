@@ -3,6 +3,7 @@ import std::word;
 import std::tactic::ground;
 import std::data::list::buffer;
 import std::data::list::written;
+import std::data::list::window;
 import std::data::list::loop;
 import std::data::bitvec::loop_rule;
 import self::dfa;
@@ -207,6 +208,7 @@ struct Reached(nodes: List<Node>, n, apart, width: ℕ, letters, states: List<u8
     later: 1 <= i,
     from: from.toNat() = i * apart,
     row: row_at.toNat() = i * width,
+    few: row_at.toNat() <= 65536,
 }
 
 // One turn of the loop, for the next row.
@@ -242,13 +244,14 @@ theorem Reached::turn(
     have row_after := next_row(row_at, width, r.row, row_fits, by omega);
     λ good => {
         let ⟨more, rows⟩ := Rows::one_more(made(good));
-        ⟨Succ(i), more, Reached { rows: rows, later: by omega, from: from_after, row: row_after }⟩
+        ⟨Succ(i), more, Reached { rows: rows, later: by omega, from: from_after, row: row_after, few: by omega }⟩
     }
 }
 
 // A finished table: every state in it goes on to a state in it, with each letter of `letters`.
 struct Finished(nodes: List<Node>, width: ℕ, letters: List<u8>, next: List<u16>, more: List<Option<Option<Row::State>>>) {
     fresh: ∀ s ∈ more, ¬(s ∈ [None, Some(Row::in_line(nodes).start)]),
+    few: all_states(nodes, more).len() * width <= 65536,
     goes: ∀ i, k: ℕ, ∀ c: u8, ∀ s: Option<Option<Row::State>>, k < width
         → letters.get(k) = Some(c)
         → all_states(nodes, more).get(i) = Some(s)
@@ -261,9 +264,13 @@ theorem Reached::finish(
     r: Reached(nodes, n, apart, width, letters, states, next, end, from, row_at, i, more),
     all: end.row.toNat() <= row_at.toNat(),
 ): Finished(nodes, width, letters, next, more) {
-    rw(r.rows.row, r.row) in all;
+    have few := r.few;
+    rw(r.rows.row) in all;
+    have few: all_states(nodes, more).len() * width <= 65536 := by omega;
+    rw(r.row) in all;
     Finished {
         fresh: r.rows.filled.fresh,
+        few: few,
         goes: λ i' k c s low letter state => {
             have row := row_ends(nth_some_below(_, _, _, state), low);
             r.rows.filled.goes(i', k, c, s, low, by omega, letter, state)
@@ -299,6 +306,7 @@ theorem table_rows_is(
             later: by omega,
             from: (by omega: (n + 1).toNat() = 1 * (n.toNat() + 1)),
             row: mul_left_one(width.toNat()).symm,
+            few: by omega,
         }⟩;
         ?keeps := λ s more inv => {
             have ⟨⟨⟨open, here⟩, row_here⟩, good⟩ := more;
@@ -319,6 +327,11 @@ theorem table_rows_is(
 
 // # The whole table
 
+// The table that is in these buffers. What they have behind it says nothing.
+fn first_numbers(class: List<u8>, next: List<u16>, width: ℕ) → ByteTable {
+    ByteTable { class: class.take(256), next: next.take(65536), width: width }
+}
+
 theorem Finished::table(
     { nodes: List<Node> }, { width, last: ℕ }, { class, letters: List<u8> }, { next: List<u16> },
     { more: List<Option<Option<Row::State>>> },
@@ -326,15 +339,20 @@ theorem Finished::table(
     width_is: width = last + 1,
     few: last < 256, full: 256 <= class.len(),
     classes: ∀ p < 256, ∃ j: u8, class.get(p) = Some(j) ∧ Classed(Row::Alike(nodes), letters, last, j.toNat(), p),
-): ByteTable::Searches(ByteTable { class: class, next: next, width: width }, Row::in_line(nodes)) {
-    let t := ByteTable { class: class, next: next, width: width };
+): ByteTable::Searches(first_numbers(class, next, width), Row::in_line(nodes)) {
+    let t := first_numbers(class, next, width);
+    have long := len_take(class, 256, full);
     ByteTable::Made {
         more: more,
         right: ByteTable::Right {
-            full: full,
+            full: (by omega: 256 <= class.take(256).len()),
             leads: λ i s b state => {
                 let ⟨k, class_is, small, c, letter, alike⟩ := classes(b.toNat(), by omega);
+                have class_is := nth_of_take(class, 256, b.toNat(), by omega).trans(class_is);
                 let ⟨to, found, j, there, to_is⟩ := f.goes(i, k.toNat(), c, s, by omega, letter, state);
+                have row := row_ends(nth_some_below(_, _, _, state), (by omega: k.toNat() < width));
+                have few := f.few;
+                have found := nth_of_take(next, 65536, i * width + k.toNat(), by omega).trans(found);
                 have same: k.toNat() = t.class_of(b.toNat()) := cong_fn(λ c => c.unwrap_or(0).toNat(), class_is).symm;
                 rw(alike(s)) in there;
                 rw(same) in found;
@@ -356,7 +374,7 @@ theorem Finished::or_none(
     rows: made → ∃ more: List<Option<Option<Row::State>>>, Finished(nodes, width.toNat(), letters, next, more),
 ): {
     let width := width_if(made, width);
-    width != 0 → ByteTable::Searches(ByteTable { class: class, next: next, width: width.toNat() }, Row::in_line(nodes))
+    width != 0 → ByteTable::Searches(first_numbers(class, next, width.toNat()), Row::in_line(nodes))
 } {
     match made generalizing (rows) {
         true => {
@@ -374,7 +392,7 @@ theorem make_table_is(
     states_fit: last.toNat() + n.toNat() < size, two: n.toNat() < last.toNat(), small: size < 2 ^ 64,
 ): {
     let (width, (_, (_, (_, (class, (_, next)))))) := make_table(m, size, stack, notes, states, class, letters, next, row, n, last, room, fits, states_fit, two, small);
-    width != 0 → ByteTable::Searches(ByteTable { class: class.items, next: next.items, width: width.toNat() }, Row::in_line(row_of(row, n.toNat())))
+    width != 0 → ByteTable::Searches(first_numbers(class.items, next.items, width.toNat()), Row::in_line(row_of(row, n.toNat())))
 } {
     have ⟨looks_is, cuts⟩ := cut_letters_is(class, row, n, fits);
     let nodes := row_of(row, n.toNat());

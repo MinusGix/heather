@@ -153,7 +153,7 @@ theorem walk_up_is(
 ): {
     let (says, (_, notes)) := walk_up(m, size, stack, notes, states, row, n, from, behind, ahead, room, fits, marks, small);
     let said := Row::up(row_of(row, n.toNat()), s.marks, s.behind, Side::of_code(ahead));
-    has_match(says) = said.done ∧ Noted(row, notes.items, n.toNat(), said.noted)
+    has_match(says) = said.done ∧ With_notes(row, notes.items, n.toNat(), said.noted)
 } {
     have spelled := here.spelled(fits);
     let ⟨top, u, climbed, whole⟩ := walk_up_climbs(stack, notes, states, row, n, from, behind, ahead, room, fits, marks, small, short, spelled);
@@ -171,7 +171,7 @@ theorem walk_up_is(
             rw(said_bits, whole);
             Refl()
         },
-        Noted {
+        With_notes {
             many: climbed.many,
             each: λ i low => {
                 let ⟨w, b, word, _, node⟩ := spelled.each(i, low);
@@ -263,7 +263,7 @@ theorem next_state_is(
     looks_is: looks = all_if(Row::looks(row_of(row, n.toNat()))),
     said: {
         let said := Row::up(row_of(row, n.toNat()), s.marks, s.behind, Side::of(c.toNat()));
-        has_match(says) = said.done ∧ Noted(row, notes.items, n.toNat(), said.noted)
+        has_match(says) = said.done ∧ With_notes(row, notes.items, n.toNat(), said.noted)
     },
 ): {
     let (_, after) := next_state(m, size, stack, states, notes, row, n, to, c, looks, says, room, fits, there, small);
@@ -311,7 +311,7 @@ theorem walk_up_to(
 ): {
     let (says, (_, notes)) := walk_up(m, size, stack, notes, states, row, n, from, behind, side_code(c), room, fits, marks, small);
     let said := Row::up(row_of(row, n.toNat()), s.marks, s.behind, Side::of(c.toNat()));
-    has_match(says) = said.done ∧ Noted(row, notes.items, n.toNat(), said.noted)
+    has_match(says) = said.done ∧ With_notes(row, notes.items, n.toNat(), said.noted)
 } {
     have said :=
         walk_up_is(stack, notes, states, row, n, from, behind, side_code(c), room, fits, marks, small, short, here, behind_is);

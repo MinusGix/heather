@@ -1,0 +1,672 @@
+// The table of a pattern that nobody has seen before the program runs: made in the memory from Linux, and used there.
+//
+// `make_table` and `find_line` (`std/text/regex`) work on buffers. Here these buffers are parts of that memory, one behind
+// the other. So each of the two is one call of a second entrance (`native/entrance`).
+import std::word;
+import std::num;
+import std::data::list::list;
+import std::data::list::buffer;
+import std::memory::space;
+import std::memory::memory::growing;
+import std::text::regex::row_table;
+import std::text::regex::row_words;
+import std::text::regex::row_move::{ row_of };
+import std::text::regex::row_rows;
+import std::text::regex::search;
+import std::text::regex::bytes;
+import std::text::regex::line_search;
+import std::text::lines;
+import std::text::search;
+import std::world::text;
+import std::data::list::window;
+import std::tactic::ground;
+import self::native::{ Native };
+import self::native;
+import self::forms;
+import self::table;
+import self::value;
+import self::scope;
+import self::op;
+import self::code;
+import self::entrance;
+import self::program;
+import self::growing;
+import self::runs_apart;
+import self::find;
+import self::text;
+
+fn walk_up::native → Native(walk_up) { by read }
+
+register native walk_up::native;
+
+fn walk_down::native → Native(walk_down) { by read }
+
+register native walk_down::native;
+
+fn cut_letters::native → Native(cut_letters) { by read }
+
+register native cut_letters::native;
+
+fn number_classes::native → Native(number_classes) { by read }
+
+register native number_classes::native;
+
+fn write_empty::native → Native(write_empty) { by read }
+
+register native write_empty::native;
+
+fn move_state::native → Native(move_state) { by read }
+
+register native move_state::native;
+
+fn may_end::native → Native(may_end) { by read }
+
+register native may_end::native;
+
+fn same_state::native → Native(same_state) { by read }
+
+register native same_state::native;
+
+fn find_state::native → Native(find_state) { by read }
+
+register native find_state::native;
+
+fn table_row::native → Native(table_row) { by read }
+
+register native table_row::native;
+
+fn table_rows::native → Native(table_rows) { by read }
+
+register native table_rows::native;
+
+fn make_table::native → Native(make_table) { by read }
+
+register native make_table::native;
+
+// # Making it
+
+// A buffer with room for `size` items, where a part of the memory has so many.
+fn a_part(
+    { s: Space },
+    { w: Native::Width },
+    { start, n: u64 },
+    { size: ℕ },
+    there: Native::Part_in(s, w, start, n),
+    is: n.toNat() = size,
+) → Buffer(BitVec(Native::bits(w)), size) {
+    have long := Native::run_long(s, w, start, n, there.there);
+    Buffer::mk(Native::Space::run(s, w, start, n), by omega)
+}
+
+theorem all_there(
+    { s: Space }, { w: Native::Width }, { start, n: u64 },
+    there: Native::Part_in(s, w, start, n),
+): n.toNat() <= Native::Space::run(s, w, start, n).len() {
+    have long := Native::run_long(s, w, start, n, there.there);
+    by omega
+}
+
+// Where all that `make_table` works on lies: the numbers of the first items, and how many they are.
+struct Table_parts(s: Space, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last: u64) {
+    stack_there: Native::Part_in(s, Native::w8, stack, m),
+    notes_there: Native::Part_in(s, Native::w8, notes, m),
+    states_there: Native::Part_in(s, Native::w8, states, size),
+    class_there: Native::Part_in(s, Native::w8, class, bytes),
+    letters_there: Native::Part_in(s, Native::w8, letters, bytes),
+    next_there: Native::Part_in(s, Native::w16, next, entries),
+    row_there: Native::Part_in(s, Native::w32, row, n),
+    all_bytes: bytes.toNat() = 256,
+    all_entries: entries.toNat() = 65536,
+    after_stack: stack.toNat() + m.toNat() <= notes.toNat(),
+    after_notes: notes.toNat() + m.toNat() <= states.toNat(),
+    after_states: states.toNat() + size.toNat() <= class.toNat(),
+    after_class: class.toNat() + bytes.toNat() <= letters.toNat(),
+    after_letters: letters.toNat() + bytes.toNat() <= 2 * next.toNat(),
+    after_next: 2 * next.toNat() + 2 * entries.toNat() <= 4 * row.toNat(),
+    room: n.toNat() < m.toNat(),
+    two: n < last,
+    states_fit: last.toNat() + n.toNat() < size.toNat(),
+}
+
+fn make_table_parts(
+    s: Space,
+    stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last: u64,
+    there: Table_parts(s, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last),
+) → u64 × Buffer(u8, m.toNat()) × Buffer(u8, m.toNat()) × Buffer(u8, size.toNat()) × Buffer(u8, 256) × Buffer(u8, 256) × Buffer(u16, 65536) {
+    make_table(
+        m.toNat(),
+        size.toNat(),
+        a_part(there.stack_there, Refl()),
+        a_part(there.notes_there, Refl()),
+        a_part(there.states_there, Refl()),
+        a_part(there.class_there, there.all_bytes),
+        a_part(there.letters_there, there.all_bytes),
+        a_part(there.next_there, there.all_entries),
+        Native::Space::run(s, Native::w32, row, n),
+        n,
+        last,
+        there.room,
+        all_there(there.row_there),
+        there.states_fit,
+        there.two,
+        size.toNat_lt_pow,
+    )
+}
+
+// `make_table` on these parts. What it gives back is written where it was read.
+fn make_table_run(
+    s: &mut Space,
+    stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last: u64,
+    there: Table_parts(s, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last),
+) → u64 {
+    let was := s;
+    let (width, (stack', (notes', (states', (class', (letters', next')))))) := make_table_parts(was, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last, there);
+    let s1 := Native::Space::with_run(was, Native::w8, stack)(stack'.items.take(m.toNat()));
+    let s2 := Native::Space::with_run(s1, Native::w8, notes)(notes'.items.take(m.toNat()));
+    let s3 := Native::Space::with_run(s2, Native::w8, states)(states'.items.take(size.toNat()));
+    let s4 := Native::Space::with_run(s3, Native::w8, class)(class'.items.take(bytes.toNat()));
+    let s5 := Native::Space::with_run(s4, Native::w8, letters)(letters'.items.take(bytes.toNat()));
+    s := Native::Space::with_run(s5, Native::w16, next)(next'.items.take(entries.toNat()));
+    width
+}
+
+fn make_table_run_types(
+    s: &mut Space,
+    stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last: u64,
+    there: Table_parts(s, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last),
+) → u64 {
+    0
+}
+
+fn make_table_run_types::native → Native(make_table_run_types) { by read }
+
+namespace Native {
+    fn table_gets → List<ComesAs> {
+        [ComesAs::memory_part(w8, true), ComesAs::memory_part(w8, true), ComesAs::memory_part(w8, true), ComesAs::memory_part(w8, true), ComesAs::memory_part(w8, true), ComesAs::memory_part(w16, true), ComesAs::memory_part(w32, false), ComesAs::it_is(w), ComesAs::it_is(w)]
+    }
+
+    fn make_table_run_routine → Routine {
+        Routine::mk(2104, make_table_run_types::native.routine.params, make_table_run_types::native.routine.ways)
+    }
+
+    fn at_place(ts: Scope, n: ℕ, there: ts.get(n) = Some(w)) → Place(ts, w) { Place::mk(n, Squash::mk(there)) }
+
+    fn make_table_run_code → Code(make_table_run_routine.ways, Table::of_list(make_table_run_routine.params)) {
+        with_address(_, _, w8, at_place(_, 1, Refl()), with_address(_, _, w8, at_place(_, 3, Refl()), with_address(_, _, w8, at_place(_, 4, Refl()), with_address(_, _, w8, at_place(_, 6, Refl()), with_address(_, _, w8, at_place(_, 7, Refl()), with_address(_, _, w16, at_place(_, 9, Refl()), with_address(_, _, w32, at_place(_, 11, Refl()), Code::call(_, _, through(make_table::native, table_gets).outside(), (Place::mk(0, Squash::mk(Refl())), (at_place(_, 17, Refl()), (at_place(_, 2, Refl()), (at_place(_, 21, Refl()), (at_place(_, 2, Refl()), (at_place(_, 25, Refl()), (at_place(_, 5, Refl()), (at_place(_, 29, Refl()), (at_place(_, 8, Refl()), (at_place(_, 33, Refl()), (at_place(_, 8, Refl()), (at_place(_, 37, Refl()), (at_place(_, 10, Refl()), (at_place(_, 41, Refl()), (at_place(_, 12, Refl()), (at_place(_, 12, Refl()), (at_place(_, 13, Refl()), ()))))))))))))))))), (In::here([], _), ())))))))))
+    }
+
+    theorem table_apart(
+        s: Space, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last: u64,
+        there: Table_parts(s, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last),
+    ):
+        All_apart(parts_of(table_gets)((stack, (m, (notes, (m, (states, (size, (class, (bytes, (letters, (bytes, (next, (entries, (row, (n, (n, (last, ()))))))))))))))))))
+    {
+        have h1 := there.after_stack;
+        have h2 := there.after_notes;
+        have h3 := there.after_states;
+        have h4 := there.after_class;
+        have h5 := there.after_letters;
+        have h6 := there.after_next;
+        apart_in_order(_, (
+            (by omega: 1 * stack.toNat() + 1 * m.toNat() <= 1 * notes.toNat()),
+            ((by omega: 1 * notes.toNat() + 1 * m.toNat() <= 1 * states.toNat()),
+                ((by omega: 1 * states.toNat() + 1 * size.toNat() <= 1 * class.toNat()),
+                    ((by omega: 1 * class.toNat() + 1 * bytes.toNat() <= 1 * letters.toNat()),
+                        ((by omega: 1 * letters.toNat() + 1 * bytes.toNat() <= 2 * next.toNat()),
+                            ((by omega: 2 * next.toNat() + 2 * entries.toNat() <= 4 * row.toNat()), ()))))),
+        ))
+    }
+
+    fn make_table_run::native → Native(make_table_run) {
+        NativeCode::mk(make_table_run_routine, make_table_run_types::native.how, make_table_run_code, Entered(make_table::native, table_gets), λ p found needs => λ s _ stack _ m _ notes _ states _ size _ class _ letters _ bytes _ next _ entries _ row _ n _ last _ there => {
+            let got :=
+                make_table_parts(s, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last, there);
+            let width := got.fst;
+            let stack' := got.snd.fst;
+            let notes' := got.snd.snd.fst;
+            let states' := got.snd.snd.snd.fst;
+            let class' := got.snd.snd.snd.snd.fst;
+            let letters' := got.snd.snd.snd.snd.snd.fst;
+            let next' := got.snd.snd.snd.snd.snd.snd;
+            have all_bytes := there.all_bytes;
+            have all_entries := there.all_entries;
+            have class_room := class'.room;
+            have letters_room := letters'.room;
+            have next_room := next'.room;
+            have class_long: bytes.toNat() <= class'.items.len() := by omega;
+            have letters_long: bytes.toNat() <= letters'.items.len() := by omega;
+            have next_long: entries.toNat() <= next'.items.len() := by omega;
+            one_call(
+                p,
+                make_table_run_routine,
+                make_table_run_code,
+                found,
+                through(make_table::native, table_gets),
+                needs.fst,
+                Refl(),
+                (s, (stack, (m, (notes, (states, (size, (class, (letters, (bytes, (next, (entries, (row, (n, (last, ())))))))))))))),
+                _,
+                (s, (item_address(w8, stack), (m, (item_address(w8, notes), (m, (item_address(w8, states), (size, (item_address(w8, class), (bytes, (item_address(w8, letters), (bytes, (item_address(w16, next), (entries, (item_address(w32, row), (n, (n, (last, ()))))))))))))))))),
+                Inl((width, (s.with_run(w8, stack)(stack'.items.take(m.toNat())).with_run(w8, notes)(notes'.items.take(m.toNat())).with_run(w8, states)(states'.items.take(size.toNat())).with_run(w8, class)(class'.items.take(bytes.toNat())).with_run(w8, letters)(letters'.items.take(bytes.toNat())).with_run(w16, next)(next'.items.take(entries.toNat())), ()))),
+                (s.run(w8, stack, m), (s.run(w8, notes, m), (s.run(w8, states, size), (s.run(w8, class, bytes), (s.run(w8, letters, bytes), (s.run(w16, next, entries), (s.run(w32, row, n), (n, (last, ()))))))))),
+                Inl((width, (stack'.items, (notes'.items, (states'.items, (class'.items, (letters'.items, (next'.items, ())))))))),
+                λ D h => ⟨(stack, (m, (notes, (m, (states, (size, (class, (bytes, (letters, (bytes, (next, (entries, (row, (n, (n, (last, ())))))))))))))))), ⟨_, ThroughAs::mk(Refl(), (there.stack_there, (there.notes_there, (there.states_there, (there.class_there, (there.letters_there, (there.next_there, (there.row_there, ()))))))), table_apart(s, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last, there), h, (stack'.room, (notes'.room, (states'.room, (class_long, (letters_long, (next_long, ())))))), Refl())⟩⟩,
+                λ D h => ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ⟨_, (h, Refl())⟩)))))))))))))))))))))))))))),
+                make_table::native.right(p, needs.snd.found, needs.snd.needs)(m.toNat(), size.toNat(), a_part(there.stack_there, Refl()), (run_small(s, w8, stack, m, there.stack_there.there), ()), a_part(there.notes_there, Refl()), (run_small(s, w8, notes, m, there.notes_there.there), ()), a_part(there.states_there, Refl()), (run_small(s, w8, states, size, there.states_there.there), ()), a_part(there.class_there, there.all_bytes), (run_small(s, w8, class, bytes, there.class_there.there), ()), a_part(there.letters_there, there.all_bytes), (run_small(s, w8, letters, bytes, there.letters_there.there), ()), a_part(there.next_there, there.all_entries), (run_small(s, w16, next, entries, there.next_there.there), ()), s.run(w32, row, n), (run_small(s, w32, row, n, there.row_there.there), ()), n, ((), ()), last, ((), ()), there.room, all_there(there.row_there), there.states_fit, there.two, size.toNat_lt_pow),
+            )
+        })
+    }
+}
+
+// # Searching with it
+
+// The two parts of a finished table.
+struct Table_seen(s: Space, class, bytes, next, entries: u64) {
+    class_there: Native::Part_in(s, Native::w8, class, bytes),
+    next_there: Native::Part_in(s, Native::w16, next, entries),
+}
+
+fn find_line_run(
+    s: Space,
+    class, bytes, next, entries, start: u64,
+    xs: List<u8>,
+    n, from: u64,
+    there: Table_seen(s, class, bytes, next, entries),
+    fits: n.toNat() <= xs.len(),
+) → u64 {
+    find_line(Native::Space::run(s, Native::w8, class, bytes), Native::Space::run(s, Native::w16, next, entries), start, xs, n, from, fits)
+}
+
+fn find_line_run_types(
+    s: Space,
+    class, bytes, next, entries, start: u64,
+    xs: List<u8>,
+    n, from: u64,
+    there: Table_seen(s, class, bytes, next, entries),
+    fits: n.toNat() <= xs.len(),
+) → u64 {
+    0
+}
+
+fn find_line_run_types::native → Native(find_line_run_types) { by read }
+
+namespace Native {
+    fn search_gets → List<ComesAs> {
+        [ComesAs::memory_part(w8, false), ComesAs::memory_part(w16, false), ComesAs::it_is(w), ComesAs::it_is(Ty::buffer(w8)), ComesAs::it_is(w), ComesAs::it_is(w)]
+    }
+
+    fn find_line_run_routine → Routine {
+        Routine::mk(2105, find_line_run_types::native.routine.params, find_line_run_types::native.routine.ways)
+    }
+
+    fn find_line_run_code → Code(find_line_run_routine.ways, Table::of_list(find_line_run_routine.params)) {
+        with_address(_, _, w8, at_place(_, 1, Refl()), with_address(_, _, w16, at_place(_, 3, Refl()), Code::call(_, _, through(find_line::native, search_gets).outside(), (Place::mk(0, Squash::mk(Refl())), (at_place(_, 12, Refl()), (at_place(_, 2, Refl()), (at_place(_, 16, Refl()), (at_place(_, 4, Refl()), (at_place(_, 5, Refl()), (Place::mk(6, Squash::mk(Refl())), (at_place(_, 7, Refl()), (at_place(_, 8, Refl()), ()))))))))), (In::here([], _), ()))))
+    }
+
+    fn find_line_run::native → Native(find_line_run) {
+        NativeCode::mk(find_line_run_routine, find_line_run_types::native.how, find_line_run_code, Entered(find_line::native, search_gets), λ p found needs => λ s _ class _ bytes _ next _ entries _ start _ xs xs_small n _ from _ there fits => {
+            let classes := s.run(w8, class, bytes);
+            let rows := s.run(w16, next, entries);
+            let got := find_line(classes, rows, start, xs, n, from, fits);
+            one_call(
+                p,
+                find_line_run_routine,
+                find_line_run_code,
+                found,
+                through(find_line::native, search_gets),
+                needs.fst,
+                Refl(),
+                (s, (class, (bytes, (next, (entries, (start, (xs, (n, (from, ()))))))))),
+                _,
+                (s, (item_address(w8, class), (bytes, (item_address(w16, next), (entries, (start, (xs, (n, (from, ()))))))))),
+                Inl((got, ())),
+                (classes, (rows, (start, (xs, (n, (from, ())))))),
+                Inl((got, ())),
+                λ D h => ⟨(class, (bytes, (next, (entries, (start, (xs, (n, (from, ())))))))), ⟨_, ThroughAs::mk(Refl(), (there.class_there, (there.next_there, ())), ((λ no => by ground(no), ()), ((), ())), h, (), Refl())⟩⟩,
+                λ D h => ((), ((), ((), ((), ((), ((), ((), ((), ⟨_, (h, Refl())⟩)))))))),
+                find_line::native.right(p, needs.snd.found, needs.snd.needs)(classes, (run_small(s, w8, class, bytes, there.class_there.there), ()), rows, (run_small(s, w16, next, entries, there.next_there.there), ()), start, ((), ()), xs, xs_small, n, ((), ()), from, ((), ()), fits),
+            )
+        })
+    }
+}
+
+register native Native::make_table_run::native;
+
+register native Native::find_line_run::native;
+
+// # What the memory has then
+
+// Six runs are written one after the other. Those of the table are there at the end.
+theorem six_runs(
+    s: Space, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last: u64,
+    there: Table_parts(s, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last),
+    x1, x2, x3, x4, x5: List<u8>, x6: List<u16>,
+    long1: x1.len() = m.toNat(),
+    long2: x2.len() = m.toNat(),
+    long3: x3.len() = size.toNat(),
+    long4: x4.len() = bytes.toNat(),
+    long5: x5.len() = bytes.toNat(),
+    long6: x6.len() = entries.toNat(),
+): {
+    let s1 := Native::Space::with_run(s, Native::w8, stack)(x1);
+    let s2 := Native::Space::with_run(s1, Native::w8, notes)(x2);
+    let s3 := Native::Space::with_run(s2, Native::w8, states)(x3);
+    let s4 := Native::Space::with_run(s3, Native::w8, class)(x4);
+    let s5 := Native::Space::with_run(s4, Native::w8, letters)(x5);
+    let t := Native::Space::with_run(s5, Native::w16, next)(x6);
+    Native::Space::run(t, Native::w8, class, bytes) = x4
+        ∧ Native::Space::run(t, Native::w16, next, entries) = x6
+        ∧ t.words.len() = s.words.len()
+} {
+    let s1 := Native::Space::with_run(s, Native::w8, stack)(x1);
+    let s2 := Native::Space::with_run(s1, Native::w8, notes)(x2);
+    let s3 := Native::Space::with_run(s2, Native::w8, states)(x3);
+    let s4 := Native::Space::with_run(s3, Native::w8, class)(x4);
+    let s5 := Native::Space::with_run(s4, Native::w8, letters)(x5);
+    let t := Native::Space::with_run(s5, Native::w16, next)(x6);
+    have notes_there := there.notes_there.there;
+    have states_there := there.states_there.there;
+    have class_there := there.class_there.there;
+    have letters_there := there.letters_there.there;
+    have next_there := there.next_there.there;
+    have after_class := there.after_class;
+    have after_letters := there.after_letters;
+    have kept1: s1.words.len() = s.words.len() :=
+        Native::with_run_long(s, Native::w8, stack, m, x1, there.stack_there.there, long1);
+    have kept2: s2.words.len() = s.words.len() :=
+        Native::with_run_long(s1, Native::w8, notes, m, x2, Native::has_same_run(s, s1, Native::w8, notes, m, kept1, notes_there), long2).trans(kept1);
+    have kept3: s3.words.len() = s.words.len() :=
+        Native::with_run_long(s2, Native::w8, states, size, x3, Native::has_same_run(s, s2, Native::w8, states, size, kept2, states_there), long3).trans(kept2);
+    have class3 := Native::has_same_run(s, s3, Native::w8, class, bytes, kept3, class_there);
+    have kept4: s4.words.len() = s.words.len() :=
+        Native::with_run_long(s3, Native::w8, class, bytes, x4, class3, long4).trans(kept3);
+    have letters4 := Native::has_same_run(s, s4, Native::w8, letters, bytes, kept4, letters_there);
+    have class4 := Native::has_same_run(s, s4, Native::w8, class, bytes, kept4, class_there);
+    have kept5: s5.words.len() = s.words.len() :=
+        Native::with_run_long(s4, Native::w8, letters, bytes, x5, letters4, long5).trans(kept4);
+    have class5 := Native::has_same_run(s, s5, Native::w8, class, bytes, kept5, class_there);
+    have next5 := Native::has_same_run(s, s5, Native::w16, next, entries, kept5, next_there);
+    have first: Native::Space::run(s4, Native::w8, class, bytes) = x4 :=
+        Native::run_back(s3, Native::w8, class, bytes, x4, class3, long4);
+    have second: Native::Space::run(s5, Native::w8, class, bytes) = Native::Space::run(s4, Native::w8, class, bytes) :=
+        Native::run_elsewhere(s4, Native::w8, letters, bytes, x5, Native::w8, class, bytes, letters4, long5, class4, Inr((by omega: 1 * class.toNat() + 1 * bytes.toNat() <= 1 * letters.toNat())));
+    have third: Native::Space::run(t, Native::w8, class, bytes) = Native::Space::run(s5, Native::w8, class, bytes) :=
+        Native::run_elsewhere(s5, Native::w16, next, entries, x6, Native::w8, class, bytes, next5, long6, class5, Inr((by omega: 1 * class.toNat() + 1 * bytes.toNat() <= 2 * next.toNat())));
+    ⟨
+        third.trans(second.trans(first)),
+        Native::run_back(s5, Native::w16, next, entries, x6, next5, long6),
+        Native::with_run_long(s5, Native::w16, next, entries, x6, next5, long6).trans(kept5),
+    ⟩
+}
+
+// **If there is room for it, the table is in the memory, and it is right.**
+theorem table_there(
+    s: Space, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last: u64,
+    there: Table_parts(s, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last),
+): {
+    let nodes := row_of(Native::Space::run(s, Native::w32, row, n), n.toNat());
+    let (width, t) := make_table_run(s, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last, there);
+    t.words.len() = s.words.len()
+        ∧ (width != 0 → ByteTable::Searches(ByteTable { class: Native::Space::run(t, Native::w8, class, bytes), next: Native::Space::run(t, Native::w16, next, entries), width: width.toNat() }, Row::in_line(nodes)))
+} {
+    let got :=
+        make_table_parts(s, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last, there);
+    have all_bytes := there.all_bytes;
+    have all_entries := there.all_entries;
+    let class' := got.snd.snd.snd.snd.fst;
+    let letters' := got.snd.snd.snd.snd.snd.fst;
+    let next' := got.snd.snd.snd.snd.snd.snd;
+    have class_room := class'.room;
+    have letters_room := letters'.room;
+    have next_room := next'.room;
+    have ⟨class_is, next_is, long⟩ := six_runs(
+        s, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last, there,
+        got.snd.fst.items.take(m.toNat()),
+        got.snd.snd.fst.items.take(m.toNat()),
+        got.snd.snd.snd.fst.items.take(size.toNat()),
+        class'.items.take(bytes.toNat()),
+        letters'.items.take(bytes.toNat()),
+        next'.items.take(entries.toNat()),
+        len_take(_, _, got.snd.fst.room),
+        len_take(_, _, got.snd.snd.fst.room),
+        len_take(_, _, got.snd.snd.snd.fst.room),
+        len_take(_, _, by omega),
+        len_take(_, _, by omega),
+        len_take(_, _, by omega),
+    );
+    let t :=
+        make_table_run(s, stack, m, notes, states, size, class, letters, bytes, next, entries, row, n, last, there).snd;
+    have class_is: Native::Space::run(t, Native::w8, class, bytes) = class'.items.take(256) :=
+        class_is.trans(cong(λ(k: ℕ) => class'.items.take(k), _, _, all_bytes));
+    have next_is: Native::Space::run(t, Native::w16, next, entries) = next'.items.take(65536) :=
+        next_is.trans(cong(λ(k: ℕ) => next'.items.take(k), _, _, all_entries));
+    ⟨long, λ made => {
+        have right := make_table_is(
+            a_part(there.stack_there, Refl()),
+            a_part(there.notes_there, Refl()),
+            a_part(there.states_there, Refl()),
+            a_part(there.class_there, there.all_bytes),
+            a_part(there.letters_there, there.all_bytes),
+            a_part(there.next_there, there.all_entries),
+            Native::Space::run(s, Native::w32, row, n),
+            n,
+            last,
+            there.room,
+            all_there(there.row_there),
+            there.states_fit,
+            there.two,
+            size.toNat_lt_pow,
+        );
+        rw(class_is, next_is);
+        right(made)
+    }⟩
+}
+
+// # The next line
+
+fn next_in_memory(
+    s: Space,
+    class, next, width: u64,
+    text: Text,
+    small: text.len() < 2 ^ 64,
+    seen: Table_seen(s, class, 256, next, 65536),
+) → Option<(line: Text, rest: Text)> {
+    let n: u64 := BitVec::ofNat(text.len());
+    let stop := find_line_run(s, class, 256, next, 65536, width, text, n, 0, seen, SearchTable::fits(text, small));
+    if there: stop.toNat() <= text.len() {
+        if stop = 0 {
+            None
+        } else {
+            let start := line_start(text, 0, stop, there);
+            Some((text.window(start.toNat(), stop.toNat()), text.window(stop.toNat(), n.toNat())))
+        }
+    } else {
+        None
+    }
+}
+
+theorem next_in_memory_is(
+    s: Space, class, next, width: u64, text: Text, small: text.len() < 2 ^ 64,
+    seen: Table_seen(s, class, 256, next, 65536),
+):
+    next_in_memory(s, class, next, width, text, small, seen) = next_by_table(Native::Space::run(s, Native::w8, class, 256), Native::Space::run(s, Native::w16, next, 65536), width, text, small)
+{
+    Refl()
+}
+
+fn next_in_memory::native → Native(next_in_memory) { by read }
+
+register native next_in_memory::native;
+
+// The memory has a table for `d`, with its parts at these places.
+struct Table_at<S>(d: Dfa<S>, s: Space, class, next, width: u64) {
+    seen: Table_seen(s, class, 256, next, 65536),
+    right: ByteTable::Searches(ByteTable { class: Native::Space::run(s, Native::w8, class, 256), next: Native::Space::run(s, Native::w16, next, 65536), width: width.toNat() }, d),
+}
+
+namespace Table_at {
+    // As a table by itself.
+    fn table<S>(
+        { d: Dfa<S> },
+        { s: Space },
+        { class, next, width: u64 },
+        t: Table_at(d, s, class, next, width),
+    ) → SearchTable(d) {
+        SearchTable { table: ByteTable { class: Native::Space::run(s, Native::w8, class, 256), next: Native::Space::run(s, Native::w16, next, 65536), width: width.toNat() }, start: width, right: t.right, first: Refl() }
+    }
+
+    fn next_line<S>(
+        { d: Dfa<S> },
+        { s: Space },
+        { class, next, width: u64 },
+        t: Table_at(d, s, class, next, width),
+        text: Text,
+    ) → Option<(line: Text, rest: Text)> {
+        if small: text.len() < 2 ^ 64 { next_in_memory(s, class, next, width, text, small, t.seen) } else { first_line(d.fits, text) }
+    }
+
+    theorem next_line_right<S>(
+        { d: Dfa<S> }, { s: Space }, { class, next, width: u64 }, t: Table_at(d, s, class, next, width), text: Text,
+    ):
+        text.fitting(d.fits) = match t.next_line(text) {
+            None => [],
+            Some((line, rest)) => [line, ..rest.fitting(d.fits)],
+        }
+    {
+        rw(next_line);
+        if small: text.len() < 2 ^ 64 { next_by_table_right(t.table(), text, small) } else { first_line_right(d.fits, text) }
+    }
+
+    // **So a program can search with it,** for the lines that `d` accepts.
+    fn search<S>(
+        { d: Dfa<S> },
+        { s: Space },
+        { class, next, width: u64 },
+        t: Table_at(d, s, class, next, width),
+    ) → LineSearch {
+        LineSearch { fits: d.fits, next: t.next_line, right: t.next_line_right }
+    }
+}
+
+// # In one block of the memory
+
+// So many parts may a pattern have, and so many words does everything take together.
+fn most_nodes → u64 { 4096 }
+
+fn pattern_words → u64 { 150594 }
+
+// Where the parts are if the block begins at word `b`. They lie one behind the other, each from a whole word on:
+//
+//     word   0       what the walks put on their stack       4104 bytes
+//          513       their notes                             4104 bytes
+//         1026       the states                         1_048_576 bytes
+//       132098       the class of each byte                   256 bytes
+//       132130       a letter of each class                   256 bytes
+//       132162       the table                             65_536 u16
+//       148546       the row                                 4096 u32
+fn classes_at(b: u64) → u64 { (b + 132098) << 3 }
+
+fn numbers_at(b: u64) → u64 { (b + 132162) << 2 }
+
+fn row_at(b: u64) → u64 { (b + 148546) << 1 }
+
+theorem bytes_fit(
+    { s: Space }, { start, n: u64 },
+    there: start.toNat() + n.toNat() <= 8 * s.words.len(),
+    few: s.words.len() <= Space::most,
+): Native::Part_in(s, Native::w8, start, n) {
+    have few: s.words.len() <= 0x400_0000_0000 := few;
+    Native::Part_in::mk(there, (by omega: 1 * start.toNat() < pow(2, 64)))
+}
+
+theorem table_parts(h: Growing, b, n: u64, room: h.holds(Native::w64, b, pattern_words), few: n <= most_nodes):
+    Table_parts(h.space, b << 3, 4104, (b + 513) << 3, (b + 1026) << 3, 1048576, classes_at(b), (b + 132130) << 3, 256, numbers_at(b), 65536, row_at(b), n, 1048575 - n)
+{
+    have there: b.toNat() + 150594 <= h.space.words.len() := h.holds_is(Native::w64, b, pattern_words)(room);
+    have most: h.space.words.len() <= Space::most := {
+        rw(-h.known);
+        h.small
+    };
+    have most': h.space.words.len() <= 0x400_0000_0000 := most;
+    have few: n <= 4096 := few;
+    Table_parts {
+        stack_there: bytes_fit(by omega, most),
+        notes_there: bytes_fit(by omega, most),
+        states_there: bytes_fit(by omega, most),
+        class_there: bytes_fit((by omega: ((b + 132098) << 3).toNat() + 256 <= 8 * h.space.words.len()), most),
+        letters_there: bytes_fit(by omega, most),
+        next_there: Native::Part_in::mk((by omega: ((b + 132162) << 2).toNat() + 65536 <= 4 * h.space.words.len()), (by omega: 2 * ((b + 132162) << 2).toNat() < pow(2, 64))),
+        row_there: Native::Part_in::mk((by omega: ((b + 148546) << 1).toNat() + n.toNat() <= 2 * h.space.words.len()), (by omega: 4 * ((b + 148546) << 1).toNat() < pow(2, 64))),
+        all_bytes: Refl(),
+        all_entries: Refl(),
+        after_stack: by omega,
+        after_notes: by omega,
+        after_states: (by omega: ((b + 1026) << 3).toNat() + 1048576 <= ((b + 132098) << 3).toNat()),
+        after_class: (by omega: ((b + 132098) << 3).toNat() + 256 <= ((b + 132130) << 3).toNat()),
+        after_letters: (by omega: ((b + 132130) << 3).toNat() + 256 <= 2 * ((b + 132162) << 2).toNat()),
+        after_next: (by omega: 2 * ((b + 132162) << 2).toNat() + 2 * 65536 <= 4 * ((b + 148546) << 1).toNat()),
+        room: by omega,
+        two: by omega,
+        states_fit: by omega,
+    }
+}
+
+// The table for the row of `n` parts that is in the block. The result is 0 if it would have more than 65536 numbers.
+fn make_table_in(h: &mut Growing, b, n: u64, room: h.holds(Native::w64, b, pattern_words), few: n <= most_nodes) → u64 {
+    let made :=
+        make_table_run(h.space, b << 3, 4104, (b + 513) << 3, (b + 1026) << 3, 1048576, classes_at(b), (b + 132130) << 3, 256, numbers_at(b), 65536, row_at(b), n, 1048575 - n, table_parts(h, b, n, room, few));
+    h := growing_with(h, made.snd, table_there(h.space, b << 3, 4104, (b + 513) << 3, (b + 1026) << 3, 1048576, classes_at(b), (b + 132130) << 3, 256, numbers_at(b), 65536, row_at(b), n, 1048575 - n, table_parts(h, b, n, room, few)).left);
+    made.fst
+}
+
+// The same, and also 0 if the block isn't there or the row is too long.
+fn make_table_at(h: &mut Growing, b, n: u64) → u64 {
+    if room: h.holds(Native::w64, b, pattern_words) {
+        if few: n <= most_nodes { make_table_in(&mut h, b, n, room, few) } else { 0 }
+    } else {
+        0
+    }
+}
+
+fn make_table_at::native → Native(make_table_at) { by read }
+
+register native make_table_at::native;
+
+// The row that is in the block.
+fn row_in(h: Growing, b, n: u64) → List<Node> {
+    row_of(Native::Space::run(h.space, Native::w32, row_at(b), n), n.toNat())
+}
+
+// The memory after `make_table_at` has the table, if it gave its width.
+fn Has_table(h: Growing, b, n: u64, made: u64 × Growing) → Sort {
+    made.fst != 0 → Table_at(Row::in_line(row_in(h, b, n)), made.snd.space, classes_at(b), numbers_at(b), made.fst)
+}
+
+theorem table_in(
+    h: Growing, b, n: u64, room: h.holds(Native::w64, b, pattern_words), few: n <= most_nodes,
+): Has_table(h, b, n, make_table_in(h, b, n, room, few)) {
+    have right :=
+        table_there(h.space, b << 3, 4104, (b + 513) << 3, (b + 1026) << 3, 1048576, classes_at(b), (b + 132130) << 3, 256, numbers_at(b), 65536, row_at(b), n, 1048575 - n, table_parts(h, b, n, room, few));
+    have there := table_parts(h, b, n, room, few);
+    let t := make_table_in(h, b, n, room, few).snd.space;
+    have long: t.words.len() = h.space.words.len() := right.left;
+    have class_there := there.class_there;
+    have next_there := there.next_there;
+    λ made => Table_at {
+        seen: Table_seen {
+            class_there: Native::Part_in::mk(Native::has_same_run(h.space, t, Native::w8, classes_at(b), 256, long, class_there.there), class_there.small),
+            next_there: Native::Part_in::mk(Native::has_same_run(h.space, t, Native::w16, numbers_at(b), 65536, long, next_there.there), next_there.small),
+        },
+        right: right.right(made),
+    }
+}
+
+// **What a program needs to know to search with it.**
+theorem table_at(h: Growing, b, n: u64): Has_table(h, b, n, make_table_at(h, b, n)) {
+    rw(make_table_at);
+    if room: h.holds(Native::w64, b, pattern_words) {
+        if few: n <= most_nodes { table_in(h, b, n, room, few) } else { λ no => false_elim(no(Refl())) }
+    } else {
+        λ no => false_elim(no(Refl()))
+    }
+}

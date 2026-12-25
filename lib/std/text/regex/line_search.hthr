@@ -87,3 +87,49 @@ namespace SearchTable {
         LineSearch { fits: d.fits, next: t.next, right: t.next_right }
     }
 }
+
+// # The next line, from the table alone
+
+fn next_by_table(
+    class: List<u8>,
+    next: List<u16>,
+    start: u64,
+    text: Text,
+    small: text.len() < 2 ^ 64,
+) → Option<(line: Text, rest: Text)> {
+    let n: u64 := BitVec::ofNat(text.len());
+    let stop := find_line(class, next, start, text, n, 0, SearchTable::fits(text, small));
+    if there: stop.toNat() <= text.len() {
+        if stop = 0 {
+            None
+        } else {
+            let start := line_start(text, 0, stop, there);
+            Some((text.window(start.toNat(), stop.toNat()), text.window(stop.toNat(), n.toNat())))
+        }
+    } else {
+        None
+    }
+}
+
+// `find_line` never goes further than the text, so there is always an answer.
+theorem next_by_table_right<S>({ d: Dfa<S> }, t: SearchTable(d), text: Text, small: text.len() < 2 ^ 64):
+    text.fitting(d.fits) = match next_by_table(t.table.class, t.table.next, t.start, text, small) {
+        None => [],
+        Some((line, rest)) => [line, ..rest.fitting(d.fits)],
+    }
+{
+    have ⟨_, inside⟩ :=
+        find_line_inside(t.right, t.start, t.first, text, BitVec::ofNat(text.len()), 0, SearchTable::fits(text, small), by omega);
+    have long := SearchTable::length(text, small);
+    have inside: t.stop(text, small).toNat() <= (BitVec::ofNat(text.len()): u64).toNat() := inside;
+    have here: t.stop(text, small).toNat() <= text.len() := by omega;
+    have found := t.stop_right(text, small, here);
+    rw(SearchTable::stop) in found;
+    rw(SearchTable::stop) in here;
+    rw(found, next_by_table, long);
+    if there: find_line(t.table.class, t.table.next, t.start, text, BitVec::ofNat(text.len()), 0, SearchTable::fits(text, small)).toNat() <= text.len() {
+        if find_line(t.table.class, t.table.next, t.start, text, BitVec::ofNat(text.len()), 0, SearchTable::fits(text, small)) = 0 { Refl() } else { Refl() }
+    } else {
+        false_elim(there(here))
+    }
+}
