@@ -95,7 +95,7 @@ namespace Pattern {
     fn up_to(p: Pattern, n: ℕ) → Pattern {
         match n {
             0 => Plain(Regex::Eps),
-            n + 1 => Plain(Regex::Eps).or(p.seq(up_to(p, n))),
+            n + 1 => p.seq(up_to(p, n)).or(Plain(Regex::Eps)),
         }
     }
 
@@ -106,20 +106,20 @@ namespace Pattern {
                 rw(none) in h;
                 h
             }⟩),
-            n + 1 with (ih) => λ a b => Plain(Regex::Eps).or_goes(p.seq(p.up_to(n)), a, b).trans(⟨
+            n + 1 with (ih) => λ a b => p.seq(p.up_to(n)).or_goes(Plain(Regex::Eps), a, b).trans(⟨
                 λ h => match h {
-                    Inl(stay) => ⟨0, by omega, eps_goes.mp(stay)⟩,
-                    Inr(h) => {
+                    Inr(stay) => ⟨0, by omega, eps_goes.mp(stay)⟩,
+                    Inl(h) => {
                         let ⟨m, x, y⟩ := p.seq_goes(p.up_to(n), a, b).mp(h);
                         let ⟨k, few, more⟩ := ih(m, b).mp(y);
                         ⟨Succ(k), by omega, m, x, more⟩
                     },
                 },
                 λ ⟨k, few, h⟩ => match k {
-                    0 => Inl(eps_goes.mpr(h)),
+                    0 => Inr(eps_goes.mpr(h)),
                     k + 1 => {
                         let ⟨m, x, more⟩ := h;
-                        Inr(p.seq_goes(p.up_to(n), a, b).mpr(⟨m, x, ih(m, b).mpr(⟨k, by omega, more⟩)⟩))
+                        Inl(p.seq_goes(p.up_to(n), a, b).mpr(⟨m, x, ih(m, b).mpr(⟨k, by omega, more⟩)⟩))
                     },
                 },
             ⟩),

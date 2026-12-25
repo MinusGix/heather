@@ -256,6 +256,6 @@ if made: width != 0 {
 | 1 | Marks on a pattern: **done** | `p.marked().in_line().run(line) ↔ p.Within(line)` |
 | 2 | The row, and the two walks on lists: **done** | `Row::in_line(p.marked().row()).run(line) ↔ p.Within(line)` |
 | 3 | The two walks on words and buffers, and the table: **done** | the compiler makes them, and the table `Searches` (`make_table_is`) |
-| 4 | The parser on bytes | it writes the row of `Pattern::parse(…).utf8()` |
+| 4 | The parser on bytes | it writes the row of a pattern with the same matches as `Pattern::parse(…).utf8()` (`Pattern::Writes`). The pieces of a class are done (`put_piece`, `piece_takes`, `look`), the loop over the class and over the text is open |
 | 5 | `hgrep PATTERN FILE` | a program with its theorem, beside `rg` |
 | 6 | The two letters to look for, chosen when the program runs | as fast as with a fixed pattern |

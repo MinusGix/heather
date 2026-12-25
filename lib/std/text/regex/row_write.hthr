@@ -1,0 +1,607 @@
+// The program that writes the nodes of a pattern into a buffer, one behind the other.
+//
+// `n` says how many there are. A full buffer stays as it is, and `n` says that it is full. So nobody has to ask after each
+// node, and one test at the end is enough.
+import std::word;
+import std::tactic::ground;
+import std::data::list::buffer;
+import std::data::list::written;
+import std::data::list::window;
+import std::data::list::loop;
+import std::data::bitvec::loop_rule;
+import std::text::utf8;
+import std::tactic::bv_decide;
+import self::row;
+import self::row_words;
+import self::row_move;
+import self::row_pieces;
+import self::row_utf8;
+
+fn put(m: ℕ, most: u64, row: &mut Buffer(u32, m), n: u64, node: u32, fits: most.toNat() <= m) → u64 {
+    if n < most {
+        row[n] := node;
+        n + 1
+    } else {
+        n
+    }
+}
+
+fn put_times(m: ℕ, most: u64, row: &mut Buffer(u32, m), n: u64, node: u32, times: u64, fits: most.toNat() <= m) → u64 {
+    let mut n := n;
+    for _ in times {
+        n := put(m, most, &mut row, n, node, fits);
+    }
+    n
+}
+
+// The nodes as words: the kind is lowest, and `Node::of_word` says what they are.
+fn eps_word → u32 { 1 }
+
+fn letter_word(lo, hi: u8) → u32 { 2 | lo.resize(32) << 8 | hi.resize(32) << 16 }
+
+fn seq_word → u32 { 7 }
+
+fn alt_word → u32 { 8 }
+
+fn star_word → u32 { 9 }
+
+// # What they do: they append
+
+// What is there afterwards is what was there before, and then `zs`. This is only said if all of it had room.
+fn Appends(m: ℕ, most: u64, before, after: u64 × Buffer(u32, m), zs: List<Node>) → Sort {
+    after.fst < most → after.fst.toNat() = before.fst.toNat() + zs.len() ∧ row_of(after.snd.items, after.fst.toNat()) = row_of(before.snd.items, before.fst.toNat()) ++ zs
+}
+
+theorem appends_none({ m: ℕ }, { most: u64 }, { now: u64 × Buffer(u32, m) }): Appends(m, most, now, now, []) {
+    λ _ => ⟨by omega, append_nil(_).symm⟩
+}
+
+theorem appends_then(
+    { m: ℕ }, { most: u64 }, { a, b, c: u64 × Buffer(u32, m) }, { xs, ys: List<Node> },
+    f: Appends(m, most, a, b, xs),
+    g: Appends(m, most, b, c, ys),
+): Appends(m, most, a, c, xs ++ ys) {
+    λ room => {
+        let ⟨count, row⟩ := g(room);
+        let ⟨count2, row2⟩ := f(by omega);
+        have long := len_append(xs, ys);
+        ⟨by omega, by rw(row, row2, append_assoc(_, xs, ys))⟩
+    }
+}
+
+// The first `n` items, and one more. `f` says what they are.
+theorem put_next<A, B>({ m: ℕ }, b: Buffer(A, m), n: ℕ, x: A, inside: n < m, f: A → B):
+    Buffer::set(m, b, n, x, inside).items.take(n + 1).map(f) = b.items.take(n).map(f) ++ [f(x)]
+{
+    let now := Buffer::set(m, b, n, x, inside);
+    have long: m <= b.items.len() := b.room;
+    have long': m <= now.items.len() := now.room;
+    have before: now.items.take(n) = b.items.take(n) :=
+        take_same(_, _, n, by omega, by omega, λ k low => Buffer::set_there(b, n, x, inside, k, by omega));
+    have next := take_next(now.items, n, Buffer::set_here(b, n, x, inside));
+    rw(next, before);
+    map_append(b.items.take(n), [x], f)
+}
+
+theorem put_is(m: ℕ, most: u64, row: Buffer(u32, m), n: u64, node: u32, fits: most.toNat() <= m):
+    Appends(m, most, (n, row), put(m, most, row, n, node, fits), [Node::of_word(node)])
+{
+    rw(put);
+    if some: n < most {
+        λ _ => {
+            have next: (n + 1).toNat() = n.toNat() + 1 := by omega;
+            ⟨next, {
+                rw(next);
+                put_next(row, n.toNat(), node, by omega, Node::of_word)
+            }⟩
+        }
+    } else {
+        λ room => false_elim(some(room))
+    }
+}
+
+theorem put_times_is(m: ℕ, most: u64, row: Buffer(u32, m), n: u64, node: u32, times: u64, fits: most.toNat() <= m):
+    Appends(m, most, (n, row), put_times(m, most, row, n, node, times, fits), List::replicate(times.toNat(), Node::of_word(node)))
+{
+    Loop::word_rule(
+        put_times::loop(m, most, row, n, node, times, fits),
+        Refl(),
+        λ(k: ℕ) (now: (row: Buffer(u32, m), n: u64)) => Appends(m, most, (n, row), (now.n, now.row), List::replicate(k, Node::of_word(node))),
+        λ k now _ before => {
+            rw(-(replicate_last(k.toNat(), Node::of_word(node))));
+            appends_then(before, put_is(m, most, now.row, now.n, node, fits))
+        },
+        (row, n),
+        appends_none,
+    )
+}
+
+// # A piece of the characters
+
+// A later byte from `a` to `b`. Only characters from `least` on have it, and `x` is one of these characters.
+fn put_later(
+    m: ℕ,
+    most: u64,
+    row: &mut Buffer(u32, m),
+    n: u64,
+    least, x: u32,
+    a, b: u8,
+    fits: most.toNat() <= m,
+) → u64 {
+    if least <= x { put(m, most, &mut row, n, letter_word(a, b), fits) } else { n }
+}
+
+// How many bytes come after the first one.
+fn later_bytes(x: u32) → u64 { if 0x10000 <= x { 3 } else if 0x800 <= x { 2 } else if 0x80 <= x { 1 } else { 0 } }
+
+// The characters from `lo` to `top`, if they are one sequence of ranges.
+fn put_piece(m: ℕ, most: u64, row: &mut Buffer(u32, m), n: u64, lo, top: u32, fits: most.toNat() <= m) → u64 {
+    let n := put(m, most, &mut row, n, letter_word(Utf8::first_byte(lo), Utf8::first_byte(top)), fits);
+    let n := put_later(m, most, &mut row, n, 0x10000, lo, Utf8::later(lo, 12), Utf8::later(top, 12), fits);
+    let n := put_later(m, most, &mut row, n, 0x800, lo, Utf8::later(lo, 6), Utf8::later(top, 6), fits);
+    let n := put_later(m, most, &mut row, n, 0x80, lo, Utf8::later(lo, 0), Utf8::later(top, 0), fits);
+    put_times(m, most, &mut row, n, seq_word, later_bytes(lo), fits)
+}
+
+// The letter that goes from one byte to another.
+fn Node::bytes(lo, hi: u8) → Node { Letter(lo.toNat(), hi.toNat()) }
+
+theorem letter_is(lo, hi: u8): Node::of_word(letter_word(lo, hi)) = Node::bytes(lo, hi) {
+    have kind: letter_word(lo, hi) & 255 = 2 := by bv_decide;
+    have a: letter_word(lo, hi) >> 8 & 255 = lo.resize(32) := by bv_decide;
+    have b: letter_word(lo, hi) >> 16 & 255 = hi.resize(32) := by bv_decide;
+    have a': (letter_word(lo, hi) >> 8 & 255).toNat() = lo.toNat() := {
+        rw(a);
+        by omega
+    };
+    have b': (letter_word(lo, hi) >> 16 & 255).toNat() = hi.toNat() := {
+        rw(b);
+        by omega
+    };
+    rw(Node::of_word, kind, a', b');
+    Refl()
+}
+
+theorem put_letter_is(m: ℕ, most: u64, row: Buffer(u32, m), n: u64, lo, hi: u8, fits: most.toNat() <= m):
+    Appends(m, most, (n, row), put(m, most, row, n, letter_word(lo, hi), fits), [Node::bytes(lo, hi)])
+{
+    rw(-letter_is(lo, hi));
+    put_is(m, most, row, n, letter_word(lo, hi), fits)
+}
+
+theorem put_later_is(m: ℕ, most: u64, row: Buffer(u32, m), n: u64, least, x: u32, a, b: u8, fits: most.toNat() <= m):
+    Appends(m, most, (n, row), put_later(m, most, row, n, least, x, a, b, fits), if least <= x { [Node::bytes(a, b)] } else { [] })
+{
+    rw(put_later);
+    if there: least <= x { put_letter_is(m, most, row, n, a, b, fits) } else { appends_none }
+}
+
+// The row of a piece.
+fn piece_row(lo, top: u32) → List<Node> {
+    [Node::bytes(Utf8::first_byte(lo), Utf8::first_byte(top))] ++ (if 0x10000 <= lo { [Node::bytes(Utf8::later(lo, 12), Utf8::later(top, 12))] } else { [] }) ++ (if 0x800 <= lo { [Node::bytes(Utf8::later(lo, 6), Utf8::later(top, 6))] } else { [] }) ++ (if 0x80 <= lo { [Node::bytes(Utf8::later(lo, 0), Utf8::later(top, 0))] } else { [] }) ++ List::replicate(later_bytes(lo).toNat(), Node::Seq)
+}
+
+theorem put_piece_is(m: ℕ, most: u64, row: Buffer(u32, m), n: u64, lo, top: u32, fits: most.toNat() <= m):
+    Appends(m, most, (n, row), put_piece(m, most, row, n, lo, top, fits), piece_row(lo, top))
+{
+    let a := put(m, most, row, n, letter_word(Utf8::first_byte(lo), Utf8::first_byte(top)), fits);
+    let b := put_later(m, most, a.snd, a.fst, 0x10000, lo, Utf8::later(lo, 12), Utf8::later(top, 12), fits);
+    let c := put_later(m, most, b.snd, b.fst, 0x800, lo, Utf8::later(lo, 6), Utf8::later(top, 6), fits);
+    let d := put_later(m, most, c.snd, c.fst, 0x80, lo, Utf8::later(lo, 0), Utf8::later(top, 0), fits);
+    have one: Appends(m, most, (n, row), a, _) :=
+        put_letter_is(m, most, row, n, Utf8::first_byte(lo), Utf8::first_byte(top), fits);
+    have two: Appends(m, most, a, b, _) :=
+        put_later_is(m, most, a.snd, a.fst, 0x10000, lo, Utf8::later(lo, 12), Utf8::later(top, 12), fits);
+    have three: Appends(m, most, b, c, _) :=
+        put_later_is(m, most, b.snd, b.fst, 0x800, lo, Utf8::later(lo, 6), Utf8::later(top, 6), fits);
+    have four: Appends(m, most, c, d, _) :=
+        put_later_is(m, most, c.snd, c.fst, 0x80, lo, Utf8::later(lo, 0), Utf8::later(top, 0), fits);
+    appends_then(one, appends_then(two, appends_then(three, appends_then(four, put_times_is(m, most, d.snd, d.fst, seq_word, later_bytes(lo), fits)))))
+}
+
+// # What a piece takes
+
+namespace Regex {
+    // These bytes, one after the other, each from its range.
+    fn bytes_between(ranges: List<u8 × u8>) → Regex {
+        match ranges {
+            [] => Eps,
+            [r, ..rest] => match rest {
+                [] => Range(r.fst.toNat(), r.snd.toNat()),
+                [_, .._] => Seq(Range(r.fst.toNat(), r.snd.toNat()), bytes_between(rest)),
+            },
+        }
+    }
+
+    // The bytes `bs` are in the ranges.
+    fn Between(ranges: List<u8 × u8>) → List<u8> → Sort {
+        match ranges {
+            [] => λ bs => bs = [],
+            [r, .._] with (Rest) =>
+                λ bs => ∃ b: u8, ∃ more: List<u8>, bs = [b, ..more] ∧ Utf8::Within(r.fst, b, r.snd) ∧ Rest(more),
+        }
+    }
+
+    theorem byte_range({ lo, hi: u8 }, { w: List<ℕ> }):
+        Range(lo.toNat(), hi.toNat()).Denotes(w) ↔ ∃ b: u8, w = [b.toNat()] ∧ Utf8::Within(lo, b, hi)
+    {
+        ⟨
+            λ ⟨c, one, low, high⟩ => {
+                have small: c < 2 ^ 8 := by omega;
+                have same: (BitVec::ofNat(c): u8).toNat() = c := BitVec::toNat_ofNat(8, c, small);
+                ⟨BitVec::ofNat(c), by rw(one, same), by omega, by omega⟩
+            },
+            λ ⟨b, one, low, high⟩ => ⟨b.toNat(), one, by omega, by omega⟩,
+        ⟩
+    }
+
+    theorem bytes_between_iff(ranges: List<u8 × u8>):
+        ∀ w: List<ℕ>, bytes_between(ranges).Denotes(w) ↔ ∃ bs: List<u8>, w = byte_codes(bs) ∧ Between(ranges)(bs)
+    {
+        match ranges {
+            [] => λ w => ⟨λ none => ⟨[], none, Refl()⟩, λ ⟨bs, is, none⟩ => {
+                have none: bs = [] := none;
+                rw(none) in is;
+                is
+            }⟩,
+            [r, ..rest] with (ih) => match rest generalizing (ih) {
+                [] => λ w => byte_range.trans(⟨λ ⟨b, one, range⟩ => ⟨[b], one, b, [], Refl(), range, Refl()⟩, λ ⟨bs, is, b, more, whole, range, none⟩ => {
+                    have none: more = [] := none;
+                    rw(whole, none) in is;
+                    ⟨b, is, range⟩
+                }⟩),
+                [s, ..rest] => λ w => ⟨
+                    λ ⟨u, v, whole, first, later⟩ => {
+                        let ⟨b, one, range⟩ := byte_range.mp(first);
+                        let ⟨bs, is, more⟩ := ih(v).mp(later);
+                        ⟨[b, ..bs], by rw(whole, one, is), b, bs, Refl(), range, more⟩
+                    },
+                    λ ⟨bs, is, b, more, whole, range, later⟩ => {
+                        rw(whole) in is;
+                        ⟨[b.toNat()], byte_codes(more), is, byte_range.mpr(⟨b, Refl(), range⟩), ih(_).mpr(⟨more, Refl(), later⟩)⟩
+                    },
+                ⟩,
+            },
+        }
+    }
+}
+
+// The ranges of a piece.
+fn piece_ranges(lo, top: u32) → List<u8 × u8> {
+    let first := (Utf8::first_byte(lo), Utf8::first_byte(top));
+    let later := λ(n: ℕ) => (Utf8::later(lo, n), Utf8::later(top, n));
+    if 0x10000 <= lo { [first, later(12), later(6), later(0)] } else if 0x800 <= lo { [first, later(6), later(0)] } else if 0x80 <= lo { [first, later(0)] } else { [first] }
+}
+
+// They are what the row is made of.
+theorem piece_row_is(lo, top: u32): Regex::bytes_between(piece_ranges(lo, top)).marked().row() = piece_row(lo, top) {
+    rw(piece_ranges, piece_row, later_bytes);
+    if four: 0x10000 <= lo {
+        if three: 0x800 <= lo {
+            if two: 0x80 <= lo { Refl() } else { false_elim(by omega) }
+        } else {
+            false_elim(by omega)
+        }
+    } else if three: 0x800 <= lo {
+        if two: 0x80 <= lo { Refl() } else { false_elim(by omega) }
+    } else if two: 0x80 <= lo {
+        Refl()
+    } else {
+        Refl()
+    }
+}
+
+theorem between_there(
+    lo, top, x: u32,
+    end: top <= Utf8::kind_top(lo),
+    h: 0x80 <= lo → Utf8::Piece(lo, top),
+    low: lo <= x,
+    high: x <= top,
+): Regex::Between(piece_ranges(lo, top))(Utf8::write(x)) {
+    have ⟨four, three, two⟩ := Utf8::kind_there(lo, top, x, end, low, high);
+    have first := Utf8::first_there(lo, top, x, end, low, high);
+    rw(piece_ranges, Utf8::write_is(x));
+    if a: 0x10000 <= lo {
+        have a' := four.mp(a);
+        rw(Condition::taken(a'));
+        have h := h(by omega);
+        ⟨_, _, Refl(), first, _, _, Refl(), Utf8::second_there(lo, top, x, a, h, low, high), _, _, Refl(), Utf8::third_there(lo, top, x, by omega, h, low, high), _, _, Refl(), Utf8::last_there(lo, top, x, by omega, h, low, high), Refl()⟩
+    } else {
+        have a': ¬(0x10000 <= x) := λ h => a(four.mpr(h));
+        rw(Condition::skipped(a'));
+        if b: 0x800 <= lo {
+            have h := h(by omega);
+            rw(Condition::taken(three.mp(b)));
+            ⟨_, _, Refl(), first, _, _, Refl(), Utf8::third_there(lo, top, x, b, h, low, high), _, _, Refl(), Utf8::last_there(lo, top, x, by omega, h, low, high), Refl()⟩
+        } else {
+            have b': ¬(0x800 <= x) := λ h => b(three.mpr(h));
+            rw(Condition::skipped(b'));
+            if c: 0x80 <= lo {
+                rw(Condition::taken(two.mp(c)));
+                ⟨_, _, Refl(), first, _, _, Refl(), Utf8::last_there(lo, top, x, c, h(c), low, high), Refl()⟩
+            } else {
+                have c': ¬(0x80 <= x) := λ h => c(two.mpr(h));
+                rw(Condition::skipped(c'));
+                ⟨_, _, Refl(), first, Refl()⟩
+            }
+        }
+    }
+}
+
+// If the first bytes of these are a character, it is written so.
+theorem read_back(
+    { b, c, d, e: u8 }, { lo, top: u32 }, { bs: List<u8> }, n: ℕ,
+    wide: Utf8::width(b, c, d, e).toNat() = Succ(n),
+    is: bs = [b, c, d, e].take(Succ(n)),
+    low: lo <= Utf8::read(b, c, d, e),
+    high: Utf8::read(b, c, d, e) <= top,
+): ∃ x: u32, bs = Utf8::write(x) ∧ Utf8::Scalar(x) ∧ lo <= x ∧ x <= top {
+    have some: 0 < Utf8::width(b, c, d, e) := by omega;
+    have written := Utf8::write_read(b, c, d, e, some);
+    rw(wide) in written;
+    ⟨Utf8::read(b, c, d, e), is.trans(written.symm), Utf8::read_scalar(b, c, d, e, some), low, high⟩
+}
+
+theorem least_bytes(lo: u32): (0x10000 <= lo → 0x80 <= lo) ∧ (0x800 <= lo → 0x80 <= lo) {
+    ⟨λ _ => by omega, λ _ => by omega⟩
+}
+
+theorem most_bytes({ lo, least: u32 }, no: ¬(least <= lo)): lo < least { by omega }
+
+theorem between_back(
+    lo, top: u32,
+    some: lo <= top,
+    end: top <= Utf8::kind_top(lo),
+    high: lo <= 0x10ffff,
+    h: 0x80 <= lo → Utf8::Piece(lo, top),
+    no_gap: lo < 0xd800 ∨ 0xe000 <= lo,
+    bs: List<u8>,
+    there: Regex::Between(piece_ranges(lo, top))(bs),
+): ∃ x: u32, bs = Utf8::write(x) ∧ Utf8::Scalar(x) ∧ lo <= x ∧ x <= top {
+    rw(piece_ranges) in there;
+    if a: 0x10000 <= lo {
+        have later := least_bytes(lo).left(a);
+        rw(Condition::taken(a)) in there;
+        have ⟨b, _, is, x, c, _, is2, y, d, _, is3, z, e, _, is4, w, none⟩ := there;
+        have ⟨wide, from, to⟩ := Utf8::four_back(lo, top, b, c, d, e, a, high, h(later), x, y, z, w);
+        rw(is, is2, is3, is4, none);
+        read_back(3, cong_fn(λ(w: u64) => w.toNat(), wide), Refl(), from, to)
+    } else if a2: 0x800 <= lo {
+        have later := least_bytes(lo).right(a2);
+        have less := most_bytes(a);
+        rw(Condition::skipped(a), Condition::taken(a2)) in there;
+        have ⟨b, _, is, x, c, _, is2, y, d, _, is3, z, none⟩ := there;
+        have ⟨wide, from, to⟩ := Utf8::three_back(lo, top, b, c, d, a2, less, no_gap, h(later), x, y, z);
+        rw(is, is2, is3, none);
+        read_back(2, cong_fn(λ(w: u64) => w.toNat(), wide), Refl(), from, to)
+    } else if a3: 0x80 <= lo {
+        have less := most_bytes(a2);
+        rw(Condition::skipped(a), Condition::skipped(a2), Condition::taken(a3)) in there;
+        have ⟨b, _, is, x, c, _, is2, y, none⟩ := there;
+        have ⟨wide, from, to⟩ := Utf8::two_back(lo, top, b, c, a3, less, h(a3), x, y);
+        rw(is, is2, none);
+        read_back(1, cong_fn(λ(w: u64) => w.toNat(), wide), Refl(), from, to)
+    } else {
+        have less := most_bytes(a3);
+        rw(Condition::skipped(a), Condition::skipped(a2), Condition::skipped(a3)) in there;
+        have ⟨b, _, is, x, none⟩ := there;
+        have ⟨wide, from, to⟩ := Utf8::one_back(lo, top, b, less, some, end, x);
+        rw(is, none);
+        read_back(0, cong_fn(λ(w: u64) => w.toNat(), wide), Refl(), from, to)
+    }
+}
+
+theorem spelled_one(c: Char): Regex::spelled([c]) = Regex::byte_codes(Utf8::write(Utf8::word(c))) {
+    cong_fn(Regex::byte_codes, append_nil(_))
+}
+
+theorem word_range(c: Char, { lo, top: u32 }):
+    lo <= Utf8::word(c) ∧ Utf8::word(c) <= top ↔ lo.toNat() <= c.code ∧ c.code <= top.toNat()
+{
+    have code := Utf8::word_code(c);
+    ⟨λ ⟨low, high⟩ => ⟨by omega, by omega⟩, λ ⟨low, high⟩ => ⟨by omega, by omega⟩⟩
+}
+
+// **A piece takes the characters from `lo` to `top`.**
+theorem piece_takes(
+    lo, top: u32,
+    some: lo <= top,
+    end: top <= Utf8::kind_top(lo),
+    high: lo <= 0x10ffff,
+    h: 0x80 <= lo → Utf8::Piece(lo, top),
+    no_gap: lo < 0xd800 ∨ 0xe000 <= lo,
+): Pattern::Takes(λ c => lo.toNat() <= c ∧ c <= top.toNat())(piece_row(lo, top)) {
+    let ranges := piece_ranges(lo, top);
+    ⟨Pattern::Plain(Regex::bytes_between(ranges)), piece_row_is(lo, top), λ a b => ⟨
+        λ ⟨w, over, d⟩ => {
+            let ⟨bs, is, there⟩ := Regex::bytes_between_iff(ranges, w).mp(d);
+            let ⟨x, written, scalar, low, less⟩ := between_back(lo, top, some, end, high, h, no_gap, bs, there);
+            let c := Utf8::char(x);
+            have word: Utf8::word(c) = x := Utf8::word_char(x, scalar);
+            have range: lo <= Utf8::word(c) ∧ Utf8::word(c) <= top := {
+                rw(word);
+                ⟨low, less⟩
+            };
+            have spelled: w = Regex::spelled([c]) := by rw(spelled_one(c), word, is, written);
+            rw(spelled) in over;
+            ⟨c, over, word_range(c).mp(range)⟩
+        },
+        λ ⟨c, over, range⟩ => {
+            have ⟨low, less⟩ := word_range(c).mpr(range);
+            have there := between_there(lo, top, Utf8::word(c), end, h, low, less);
+            ⟨_, over, Regex::bytes_between_iff(ranges, _).mpr(⟨_, spelled_one(c), there⟩)⟩
+        },
+    ⟩⟩
+}
+
+// # The characters of a class
+
+// The characters from the lower half of the word to its upper half.
+fn span_word(lo, hi: u32) → u64 { lo.resize(64) | hi.resize(64) << 32 }
+
+fn span_lo(s: u64) → u32 { s.resize(32) }
+
+fn span_hi(s: u64) → u32 { (s >> 32).resize(32) }
+
+fn span_of(s: u64) → Regex::Span() { (span_lo(s).toNat(), span_hi(s).toNat()) }
+
+theorem span_of_word(lo, hi: u32): span_of(span_word(lo, hi)) = (lo.toNat(), hi.toNat()) {
+    have a: span_lo(span_word(lo, hi)) = lo := by bv_decide;
+    have b: span_hi(span_word(lo, hi)) = hi := by bv_decide;
+    rw(span_of, a, b);
+    Refl()
+}
+
+// Whether `lo` is in this span or was in one before, and up to where the answer is the same.
+fn look_one(s: u64, lo: u32, covered: Bool, top: u32) → (covered: Bool, top: u32) {
+    let from := span_lo(s);
+    let to := span_hi(s);
+    if from <= lo && lo <= to { (true, if to < top { to } else { top }) } else if lo < from && from <= top { (covered, from - 1) } else { (covered, top) }
+}
+
+// The same for all of them.
+fn look(j: ℕ, spans: Buffer(u64, j), count: u64, lo: u32, fits: count.toNat() <= j) → (covered: Bool, top: u32) {
+    let mut covered := false;
+    let mut top: u32 := 0x10ffff;
+    for i in count {
+        let (now, last) := look_one(spans[i], lo, covered, top);
+        covered := now;
+        top := last;
+    }
+    (covered, top)
+}
+
+fn spans_of(spans: List<u64>, count: ℕ) → List<Regex::Span()> { spans.take(count).map(span_of) }
+
+// The answer holds from `lo` to `top`.
+fn Looked(spans: List<Regex::Span()>, lo: u32, said: (covered: Bool, top: u32)) → Sort {
+    lo <= said.top ∧ said.top <= 0x10ffff ∧ ∀ c: ℕ, lo.toNat() <= c → c <= said.top.toNat() → (Regex::Covers(spans, c) ↔ said.covered = true)
+}
+
+theorem covers_last({ spans: List<Regex::Span()> }, { s: Regex::Span() }, { c: ℕ }):
+    Regex::Covers(spans ++ [s], c) ↔ Regex::Covers(spans, c) ∨ s.fst <= c ∧ c <= s.snd
+{
+    ⟨
+        λ ⟨t, there, range⟩ => match mem_append(spans, [s], t, there) {
+            Inl(there) => Inl(⟨t, there, range⟩),
+            Inr(Inl(same)) => {
+                rw(same) in range;
+                Inr(range)
+            },
+            Inr(Inr(no)) => match no {},
+        },
+        λ h => match h {
+            Inl(⟨t, there, range⟩) => ⟨t, mem_append_l(t, spans, [s], there), range⟩,
+            Inr(range) => ⟨s, mem_append_r(s, spans, [s], Inl(Refl())), range⟩,
+        },
+    ⟩
+}
+
+theorem covers_or_not(
+    { spans: List<Regex::Span()> }, { s: Regex::Span() }, { c: ℕ },
+    no: ¬(s.fst <= c ∧ c <= s.snd),
+): Regex::Covers(spans ++ [s], c) ↔ Regex::Covers(spans, c) {
+    covers_last.trans(⟨
+        λ h => match h {
+            Inl(h) => h,
+            Inr(h) => false_elim(no(h)),
+        },
+        Inl,
+    ⟩)
+}
+
+theorem before_span(s: u64, c: ℕ, h: c < span_lo(s).toNat()): ¬(span_of(s).fst <= c ∧ c <= span_of(s).snd) {
+    λ ⟨x, _⟩ => {
+        have x: span_lo(s).toNat() <= c := x;
+        by omega
+    }
+}
+
+theorem beside_span(
+    s: u64, lo, top: u32, c: ℕ,
+    outside: ¬(span_lo(s) <= lo ∧ lo <= span_hi(s)),
+    not_later: ¬(lo < span_lo(s) ∧ span_lo(s) <= top),
+    low: lo.toNat() <= c,
+    high: c <= top.toNat(),
+): ¬(span_of(s).fst <= c ∧ c <= span_of(s).snd) {
+    λ ⟨x, y⟩ => {
+        have x: span_lo(s).toNat() <= c := x;
+        have y: c <= span_hi(s).toNat() := y;
+        if a: span_lo(s) <= lo { outside(⟨a, by omega⟩) } else { not_later(⟨by omega, by omega⟩) }
+    }
+}
+
+theorem look_one_is(
+    { spans: List<Regex::Span()> }, s: u64, lo: u32, covered: Bool, top: u32,
+    before: Looked(spans, lo, (covered, top)),
+): Looked(spans ++ [span_of(s)], lo, look_one(s, lo, covered, top)) {
+    have ⟨some, high, says⟩ := before;
+    let from := span_lo(s);
+    let to := span_hi(s);
+    if inside: from <= lo && lo <= to {
+        have ⟨a, b⟩ := inside;
+        have in_it: ∀ c: ℕ, lo.toNat() <= c → c <= to.toNat() → Regex::Covers(spans ++ [span_of(s)], c) :=
+            λ c l h => covers_last.mpr(Inr(⟨by omega, h⟩));
+        have said: look_one(s, lo, covered, top) = (true, if to < top { to } else { top }) := Condition::taken(inside);
+        rw(said);
+        if less: to < top { ⟨by omega, by omega, λ c l h => ⟨λ _ => Refl(), λ _ => in_it(c, l, h)⟩⟩ } else { ⟨some, high, λ c l h => ⟨λ _ => Refl(), λ _ => in_it(c, l, by omega)⟩⟩ }
+    } else if later: lo < from && from <= top {
+        have ⟨a, b⟩ := later;
+        have said: look_one(s, lo, covered, top) = (covered, from - 1) :=
+            Condition::skipped(inside).trans(Condition::taken(later));
+        rw(said);
+        have less: (from - 1).toNat() < from.toNat() := by omega;
+        have down: (from - 1).toNat() <= top.toNat() := by omega;
+        ⟨by omega, by omega, λ c l h => {
+            have h: c <= (from - 1).toNat() := h;
+            covers_or_not(s := span_of(s), c := c, before_span(s, c, by omega)).trans(says(c, l, by omega))
+        }⟩
+    } else {
+        have said: look_one(s, lo, covered, top) = (covered, top) :=
+            Condition::skipped(inside).trans(Condition::skipped(later));
+        rw(said);
+        ⟨some, high, λ c l h => {
+            have h: c <= top.toNat() := h;
+            covers_or_not(s := span_of(s), c := c, beside_span(s, lo, top, c, inside, later, l, h)).trans(says(c, l, h))
+        }⟩
+    }
+}
+
+// One more of the first items.
+theorem map_take_next<A, B>({ m: ℕ }, b: Buffer(A, m), n: ℕ, inside: n < m, f: A → B):
+    b.items.take(Succ(n)).map(f) = b.items.take(n).map(f) ++ [f(b[n])]
+{
+    have next := take_next(b.items, n, at_nth(b.items, n, Buffer::within(m, b, n, inside)));
+    have one: n + 1 = Succ(n) := by omega;
+    rw(one) in next;
+    have next: b.items.take(Succ(n)) = b.items.take(n) ++ [b[n]] := next;
+    rw(next);
+    map_append(b.items.take(n), _, f)
+}
+
+theorem none_covered({ c: ℕ }): Regex::Covers([], c) ↔ false = true {
+    ⟨λ ⟨_, no, _⟩ => match no {}, λ no => by ground(no)⟩
+}
+
+theorem look_is(
+    j: ℕ, spans: Buffer(u64, j), count: u64, lo: u32, fits: count.toNat() <= j,
+    high: lo <= 0x10ffff,
+): Looked(spans_of(spans.items, count.toNat()), lo, look(j, spans, count, lo, fits)) {
+    rw(look);
+    Loop::word_rule(
+        look::loop(j, spans, count, lo, fits),
+        Refl(),
+        λ(k: ℕ) (now: (covered: Bool, top: u32)) => Looked(spans_of(spans.items, k), lo, now),
+        λ k now less before => {
+            have next: spans_of(spans.items, Succ(k.toNat())) = spans_of(spans.items, k.toNat()) ++ [span_of(spans[k])] :=
+                map_take_next(spans, k.toNat(), by omega, span_of);
+            rw(next);
+            look_one_is(spans[k], lo, now.covered, now.top, before)
+        },
+        (false, 0x10ffff),
+        ⟨high, by omega, λ c _ _ => {
+            rw(spans_of, take_zero(spans.items));
+            none_covered
+        }⟩,
+    )
+}

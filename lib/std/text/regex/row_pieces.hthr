@@ -1,0 +1,551 @@
+// What the nodes of a row mean while a program writes them. Each node makes one more pattern of what was written before:
+//
+//     a   b   c   |   *         three nodes write three patterns, then `|` makes one of `b` and `c`, and `*` one of `b|c`
+//     1   2   3   2   2         so many are there after each
+//
+// So what was written so far is a stack of patterns, and each node changes its top.
+import self::marked;
+import self::pattern;
+import self::row;
+import self::parts;
+import self::times;
+import self::spelling;
+import self::utf8;
+import self::within;
+import std::data::list::language;
+import std::tactic::ground;
+
+// The same item so many times, and one more.
+theorem replicate_both<A>(n: ℕ, x: A, rest: List<A>):
+    List::replicate(n, x) ++ [x, ..rest] = [x, ..List::replicate(n, x) ++ rest]
+{
+    match n {
+        0 => Refl(),
+        n + 1 with (ih) => cong_fn(λ xs => [x, ..xs], ih),
+    }
+}
+
+theorem replicate_last<A>(n: ℕ, x: A): List::replicate(n, x) ++ [x] = List::replicate(Succ(n), x) {
+    replicate_both(n, x, []).trans(cong_fn(λ xs => [x, ..xs], append_nil(List::replicate(n, x))))
+}
+
+namespace Regex {
+    theorem utf8_there(
+        { r, s: Regex },
+        same: r.Denotes() ≈ s.Denotes(),
+        w: List<ℕ>,
+        h: r.utf8().Denotes(w),
+    ): s.utf8().Denotes(w) {
+        let ⟨cs, is, d⟩ := r.utf8_same(w).mp(h);
+        s.utf8_same(w).mpr(⟨cs, is, same(_).mp(d)⟩)
+    }
+
+    theorem utf8_congr({ r, s: Regex }, same: r.Denotes() ≈ s.Denotes()): r.utf8().Denotes() ≈ s.utf8().Denotes() {
+        λ w => ⟨utf8_there(same, w), utf8_there(λ w => same(w).symm, w)⟩
+    }
+}
+
+namespace Pattern {
+    // Two that go the same way.
+    fn Same(p, q: Pattern) → Type { ∀ a, b: Place, p.Goes(a, b) ↔ q.Goes(a, b) }
+
+    theorem plain_same({ r, s: Regex }, same: r.Denotes() ≈ s.Denotes()): Plain(r).Same(Plain(s)) {
+        λ a b => ⟨λ ⟨w, over, d⟩ => ⟨w, over, same(w).mp(d)⟩, λ ⟨w, over, d⟩ => ⟨w, over, same(w).mpr(d)⟩⟩
+    }
+
+    theorem plain_seq({ r, s: Regex }): Plain(Regex::Seq(r, s)).Same(Seq(Plain(r), Plain(s))) {
+        λ a b => ⟨
+            λ ⟨w, over, u, v, whole, first, second⟩ => {
+                rw(whole) in over;
+                let ⟨m, x, y⟩ := over_parts(u, v, over);
+                ⟨m, ⟨u, x, first⟩, v, y, second⟩
+            },
+            λ ⟨m, ⟨u, x, is⟩, v, y, is2⟩ => ⟨u ++ v, over_both(x, y), u, v, Refl(), is, is2⟩,
+        ⟩
+    }
+
+    // # Over the bytes of UTF-8
+
+    theorem utf8_seq(p, q: Pattern): p.seq(q).utf8().Same(Seq(p.utf8(), q.utf8())) {
+        match p {
+            Plain(r) => {
+                rw(seq);
+                if empty: r = Regex::Eps {
+                    rw(empty);
+                    λ a b => ⟨λ h => ⟨a, eps_goes.mpr(Refl()), h⟩, λ ⟨m, stay, h⟩ => {
+                        have same: a = m := eps_goes.mp(stay);
+                        rw(same);
+                        h
+                    }⟩
+                } else {
+                    match q {
+                        Plain(s) =>
+                            λ a b => plain_same(Regex::utf8_congr(λ w => r.seq_same(s, w)), a, b).trans(plain_seq(a, b)),
+                        _ => λ a b => Plain(r.utf8()).seq_goes(q.utf8(), a, b),
+                    }
+                }
+            },
+            _ => λ a b => p.utf8().seq_goes(q.utf8(), a, b),
+        }
+    }
+
+    theorem utf8_or(p, q: Pattern): p.or(q).utf8() = p.utf8().or(q.utf8()) {
+        match (p, q) {
+            _ => Refl(),
+        }
+    }
+
+    theorem utf8_many(p: Pattern): p.many().utf8() = p.utf8().many() {
+        match p {
+            _ => Refl(),
+        }
+    }
+
+    // # The rows of patterns
+
+    // `xs` is the row of a pattern over bytes that goes like `p`, which is over characters.
+    fn Writes(p: Pattern, xs: List<Node>) → Sort { ∃ q: Pattern, q.marked().row() = xs ∧ q.Same(p.utf8()) }
+
+    theorem same_seq({ p, q, r, s: Pattern }, f: p.Same(r), g: q.Same(s)): Pattern::Seq(p, q).Same(Pattern::Seq(r, s)) {
+        λ a b => ⟨λ ⟨m, x, y⟩ => ⟨m, f(a, m).mp(x), g(m, b).mp(y)⟩, λ ⟨m, x, y⟩ => ⟨m, f(a, m).mpr(x), g(m, b).mpr(y)⟩⟩
+    }
+
+    theorem writes_same(
+        { p, r: Pattern }, { xs: List<Node> },
+        same: p.utf8().Same(r.utf8()),
+        h: p.Writes(xs),
+    ): r.Writes(xs) {
+        let ⟨q, row, is⟩ := h;
+        ⟨q, row, λ a b => is(a, b).trans(same(a, b))⟩
+    }
+
+    theorem writes_eps: Plain(Regex::Eps).Writes([Node::Eps]) { ⟨Plain(Regex::Eps), Refl(), λ _ _ => Iff::refl⟩ }
+
+    theorem writes_at(a: Anchor): Pattern::At(a).Writes([Node::At(a)]) { ⟨Pattern::At(a), Refl(), λ _ _ => Iff::refl⟩ }
+
+    theorem writes_seq(
+        { p, r: Pattern }, { xs, ys: List<Node> },
+        f: p.Writes(xs),
+        g: r.Writes(ys),
+    ): p.seq(r).Writes(xs ++ ys ++ [Node::Seq]) {
+        let ⟨q, row, is⟩ := f;
+        let ⟨s, row2, is2⟩ := g;
+        ⟨Pattern::Seq(q, s), Marked::row_seq(q.marked(), s.marked()).trans(by rw(row, row2)), λ a b => same_seq(is, is2, a, b).trans(utf8_seq(p, r, a, b).symm)⟩
+    }
+
+    theorem writes_or(
+        { p, r: Pattern }, { xs, ys: List<Node> },
+        f: p.Writes(xs),
+        g: r.Writes(ys),
+    ): p.or(r).Writes(xs ++ ys ++ [Node::Alt]) {
+        let ⟨q, row, is⟩ := f;
+        let ⟨s, row2, is2⟩ := g;
+        ⟨Pattern::Alt(q, s), Marked::row_alt(q.marked(), s.marked()).trans(by rw(row, row2)), λ a b => {
+            rw(p.utf8_or(r));
+            iff_or_congr(is(a, b), is2(a, b)).trans(p.utf8().or_goes(r.utf8(), a, b).symm)
+        }⟩
+    }
+
+    theorem writes_many({ p: Pattern }, { xs: List<Node> }, f: p.Writes(xs)): p.many().Writes(xs ++ [Node::Star]) {
+        let ⟨q, row, is⟩ := f;
+        ⟨Pattern::Star(q), Marked::row_star(q.marked()).trans(by rw(row)), λ a b => {
+            rw(p.utf8_many);
+            star_same(is, a, b).trans(p.utf8().many_goes(a, b).symm)
+        }⟩
+    }
+
+    // # The stack of patterns
+
+    // These were written, one after the other. The last one comes first.
+    fn Written(ps: List<Pattern>) → List<Node> → Sort {
+        match ps {
+            [] => λ xs => xs = [],
+            [p, .._] with (Before) =>
+                λ xs => ∃ before, last: List<Node>, xs = before ++ last ∧ Before(before) ∧ p.Writes(last),
+        }
+    }
+
+    theorem written_then(
+        { ps: List<Pattern> }, { p: Pattern }, { xs, ys: List<Node> },
+        f: Written(ps)(xs),
+        g: p.Writes(ys),
+    ): Written([p, ..ps])(xs ++ ys) {
+        ⟨xs, ys, Refl(), f, g⟩
+    }
+
+    theorem written_seq(
+        { ps: List<Pattern> }, { p, q: Pattern }, { xs: List<Node> },
+        h: Written([q, p, ..ps])(xs),
+    ): Written([p.seq(q), ..ps])(xs ++ [Node::Seq]) {
+        let ⟨most, last, whole, ⟨before, first, whole2, f, g⟩, l⟩ := h;
+        ⟨before, first ++ last ++ [Node::Seq], by rw(whole, whole2, append_assoc(before ++ first, last, [Node::Seq]), append_assoc(before, first, last ++ [Node::Seq])), f, writes_seq(g, l)⟩
+    }
+
+    theorem written_or(
+        { ps: List<Pattern> }, { p, q: Pattern }, { xs: List<Node> },
+        h: Written([q, p, ..ps])(xs),
+    ): Written([p.or(q), ..ps])(xs ++ [Node::Alt]) {
+        let ⟨most, last, whole, ⟨before, first, whole2, f, g⟩, l⟩ := h;
+        ⟨before, first ++ last ++ [Node::Alt], by rw(whole, whole2, append_assoc(before ++ first, last, [Node::Alt]), append_assoc(before, first, last ++ [Node::Alt])), f, writes_or(g, l)⟩
+    }
+
+    theorem written_many(
+        { ps: List<Pattern> }, { p: Pattern }, { xs: List<Node> },
+        h: Written([p, ..ps])(xs),
+    ): Written([p.many(), ..ps])(xs ++ [Node::Star]) {
+        let ⟨before, last, whole, f, l⟩ := h;
+        ⟨before, last ++ [Node::Star], by rw(whole, append_assoc(before, last, [Node::Star])), f, writes_many(l)⟩
+    }
+
+    // Two stacks, one on the other.
+    theorem written_both(
+        { ps, qs: List<Pattern> }, { xs, ys: List<Node> },
+        f: Written(ps)(xs),
+        g: Written(qs)(ys),
+    ): Written(qs ++ ps)(xs ++ ys) {
+        match qs generalizing (ys) {
+            [] => {
+                have none: ys = [] := g;
+                rw(none, append_nil(xs));
+                f
+            },
+            [q, ..qs] with (ih) => {
+                let ⟨before, last, whole, h, l⟩ := g;
+                ⟨xs ++ before, last, by rw(whole, append_assoc(xs, before, last)), ih(before, h), l⟩
+            },
+        }
+    }
+
+    theorem written_split(
+        { ps, qs: List<Pattern> }, { zs: List<Node> },
+        h: Written(qs ++ ps)(zs),
+    ): ∃ xs, ys: List<Node>, zs = xs ++ ys ∧ Written(ps)(xs) ∧ Written(qs)(ys) {
+        match qs generalizing (zs) {
+            [] => ⟨zs, [], append_nil(zs).symm, h, Refl()⟩,
+            [q, ..qs] with (ih) => {
+                let ⟨before, last, whole, h, l⟩ := h;
+                let ⟨xs, ys, whole2, f, g⟩ := ih(before, h);
+                ⟨xs, ys ++ last, by rw(whole, whole2, append_assoc(xs, ys, last)), f, ys, last, Refl(), g, l⟩
+            },
+        }
+    }
+
+    // # The end of a branch, and the end of a group
+
+    // What makes one branch of so many parts.
+    fn branch_end(parts: ℕ) → List<Node> {
+        match parts {
+            0 => [Node::Eps],
+            parts + 1 => List::replicate(parts, Node::Seq),
+        }
+    }
+
+    theorem written_rows(before: List<Pattern>, { rest: List<Pattern> }):
+        ∀ last: Pattern, ∀ done: List<Pattern>, ∀ xs: List<Node>, Written([row([last, ..done]), ..before ++ rest])(xs) → Written([row(before.rev() ++ [last, ..done]), ..rest])(xs ++ List::replicate(before.len(), Node::Seq))
+    {
+        match before {
+            [] => λ _ _ xs h => {
+                have same: xs ++ List::replicate(0, Node::Seq) = xs := append_nil(xs);
+                rw(same);
+                h
+            },
+            [p, ..before] with (ih) => λ last done xs h => {
+                have parts: ([p, ..before]).rev() ++ [last, ..done] = before.rev() ++ [p, last, ..done] :=
+                    append_assoc(before.rev(), [p], [last, ..done]);
+                have nodes: xs ++ List::replicate(([p, ..before]).len(), Node::Seq) = (xs ++ [Node::Seq]) ++ List::replicate(before.len(), Node::Seq) :=
+                    append_assoc(xs, [Node::Seq], _).symm;
+                rw(parts, nodes);
+                ih(p, [last, ..done], xs ++ [Node::Seq], written_seq(h))
+            },
+        }
+    }
+
+    theorem written_branch(
+        parts: List<Pattern>, { rest: List<Pattern> }, { xs: List<Node> },
+        h: Written(parts ++ rest)(xs),
+    ): Written([row(parts.rev()), ..rest])(xs ++ branch_end(parts.len())) {
+        match parts {
+            [] => written_then(h, writes_eps),
+            [last, ..before] => written_rows(before, last, [], xs, h),
+        }
+    }
+
+    theorem written_group(branches: List<Pattern>, { rest: List<Pattern> }):
+        ∀ last: Pattern, ∀ xs: List<Node>, Written([last, ..branches ++ rest])(xs) → Written([branches.foldl(λ later p => p.or(later), last), ..rest])(xs ++ List::replicate(branches.len(), Node::Alt))
+    {
+        match branches {
+            [] => λ _ xs h => {
+                have same: xs ++ List::replicate(0, Node::Alt) = xs := append_nil(xs);
+                rw(same);
+                h
+            },
+            [p, ..branches] with (ih) => λ last xs h => {
+                have nodes: xs ++ List::replicate(([p, ..branches]).len(), Node::Alt) = (xs ++ [Node::Alt]) ++ List::replicate(branches.len(), Node::Alt) :=
+                    append_assoc(xs, [Node::Alt], _).symm;
+                rw(nodes);
+                ih(p.or(last), xs ++ [Node::Alt], written_or(h))
+            },
+        }
+    }
+
+    // # How often something comes
+
+    fn copies(xs: List<Node>, n: ℕ) → List<Node> {
+        match n {
+            0 => [],
+            n + 1 => copies(xs, n) ++ xs,
+        }
+    }
+
+    // Each makes one more copy optional, with all that come after it.
+    fn choices(n: ℕ) → List<Node> {
+        match n {
+            0 => [],
+            n + 1 => [Node::Seq, Node::Eps, Node::Alt, ..choices(n)],
+        }
+    }
+
+    // So many copies does `p{least,most}` have.
+    fn copies_of(least: ℕ, most: Option<ℕ>) → ℕ {
+        match most {
+            None => Succ(least),
+            Some(most) => most - least + least,
+        }
+    }
+
+    // What comes after them.
+    fn times_end(least: ℕ, most: Option<ℕ>) → List<Node> {
+        match most {
+            None => [Node::Star, ..List::replicate(least, Node::Seq)],
+            Some(most) => [Node::Eps, ..choices(most - least)] ++ List::replicate(least, Node::Seq),
+        }
+    }
+
+    theorem written_copies(
+        { p: Pattern }, { xs: List<Node> },
+        h: p.Writes(xs),
+        n: ℕ,
+    ): Written(List::replicate(n, p))(copies(xs, n)) {
+        match n {
+            0 => Refl(),
+            n + 1 with (ih) => written_then(ih, h),
+        }
+    }
+
+    theorem written_choices({ p: Pattern }, { rest: List<Pattern> }, n: ℕ):
+        ∀ j: ℕ, ∀ xs: List<Node>, Written([p.up_to(j), ..List::replicate(n, p) ++ rest])(xs) → Written([p.up_to(n + j), ..rest])(xs ++ choices(n))
+    {
+        match n {
+            0 => λ j xs h => {
+                have same: xs ++ choices(0) = xs := append_nil(xs);
+                have count: 0 + j = j := by omega;
+                rw(same, count);
+                h
+            },
+            n + 1 with (ih) => λ j xs h => {
+                have nodes: xs ++ choices(Succ(n)) = (((xs ++ [Node::Seq]) ++ [Node::Eps]) ++ [Node::Alt]) ++ choices(n) :=
+                    by rw(append_assoc(xs, [Node::Seq], [Node::Eps]), append_assoc(xs, [Node::Seq, Node::Eps], [Node::Alt]), append_assoc(xs, [Node::Seq, Node::Eps, Node::Alt], choices(n)));
+                have count: Succ(n) + j = n + Succ(j) := by omega;
+                rw(nodes, count);
+                ih(Succ(j), _, written_or(written_then(written_seq(h), writes_eps)))
+            },
+        }
+    }
+
+    theorem rev_replicate(n: ℕ, { p: Pattern }): List::replicate(n, p).rev() = List::replicate(n, p) {
+        match n {
+            0 => Refl(),
+            n + 1 with (ih) => {
+                cong_fn(λ ps => ps ++ [p], ih).trans(replicate_last(n, p))
+            },
+        }
+    }
+
+    theorem replicate_more(n, m: ℕ, { p: Pattern }):
+        List::replicate(n + m, p) = List::replicate(n, p) ++ List::replicate(m, p)
+    {
+        match n {
+            0 => {
+                have count: 0 + m = m := by omega;
+                by rw(count)
+            },
+            n + 1 with (ih) => {
+                have count: Succ(n) + m = Succ(n + m) := by omega;
+                rw(count);
+                cong_fn(λ ps => [p, ..ps], ih)
+            },
+        }
+    }
+
+    theorem written_one({ p: Pattern }, { xs: List<Node> }, h: Written([p])(xs)): p.Writes(xs) {
+        let ⟨before, last, whole, none, h⟩ := h;
+        have none: before = [] := none;
+        rw(whole, none);
+        h
+    }
+
+    // The pattern `more`, after `p` so many times.
+    theorem writes_after(
+        { p, more: Pattern }, { xs: List<Node> }, least: ℕ,
+        h: Written([more, ..List::replicate(least, p)])(xs),
+    ): row(List::replicate(least, p) ++ [more]).Writes(xs ++ List::replicate(least, Node::Seq)) {
+        have h: Written([row([more]), ..List::replicate(least, p) ++ []])(xs) := {
+            rw(append_nil(List::replicate(least, p)));
+            h
+        };
+        have whole := written_one((written_rows(List::replicate(least, p)))(more, [], xs, h));
+        rw(rev_replicate(least), len_replicate(least, p)) in whole;
+        whole
+    }
+
+    theorem writes_times({ p: Pattern }, { xs: List<Node> }, h: p.Writes(xs), least: ℕ, most: Option<ℕ>):
+        p.times(least, most).Writes(copies(xs, copies_of(least, most)) ++ times_end(least, most))
+    {
+        have all := written_copies(h, copies_of(least, most));
+        match most generalizing (all) {
+            None => {
+                have nodes: copies(xs, Succ(least)) ++ times_end(least, None) = (copies(xs, Succ(least)) ++ [Node::Star]) ++ List::replicate(least, Node::Seq) :=
+                    append_assoc(_, [Node::Star], _).symm;
+                rw(nodes);
+                writes_after(least, written_many(all))
+            },
+            Some(most) => {
+                let k := most - least;
+                let zs := copies(xs, k + least);
+                have all: Written(List::replicate(k + least, p))(zs) := all;
+                rw(replicate_more(k, least)) in all;
+                have some := (written_choices(k))(0, zs ++ [Node::Eps], written_then(all, writes_eps));
+                have count: k + 0 = k := by omega;
+                rw(count) in some;
+                have nodes: zs ++ times_end(least, Some(most)) = ((zs ++ [Node::Eps]) ++ choices(k)) ++ List::replicate(least, Node::Seq) :=
+                    by rw(append_assoc(zs, [Node::Eps], choices(k)), append_assoc(zs, [Node::Eps, ..choices(k)], List::replicate(least, Node::Seq)));
+                rw(nodes);
+                writes_after(least, some)
+            },
+        }
+    }
+}
+
+// # A character of a class
+
+// `xs` is the row of a pattern that goes over one character that `K` holds for.
+fn Pattern::Takes(K: ℕ → Sort, xs: List<Node>) → Sort {
+    ∃ q: Pattern, q.marked().row() = xs ∧ ∀ a, b: Place, q.Goes(a, b) ↔ ∃ c: Char, a.Over(Regex::spelled([c]), b) ∧ K(c.code)
+}
+
+namespace Pattern {
+    theorem takes_none: Takes(λ _ => Empty)([Node::NoMatch]) {
+        ⟨Plain(Regex::NoMatch), Refl(), λ a b => ⟨λ ⟨_, _, no⟩ => match no {}, λ ⟨_, _, no⟩ => match no {}⟩⟩
+    }
+
+    theorem takes_or(
+        { K, L: ℕ → Sort }, { xs, ys: List<Node> },
+        f: Takes(K)(xs),
+        g: Takes(L)(ys),
+    ): Takes(λ c => K(c) ∨ L(c))(xs ++ ys ++ [Node::Alt]) {
+        let ⟨q, row, is⟩ := f;
+        let ⟨s, row2, is2⟩ := g;
+        ⟨Pattern::Alt(q, s), Marked::row_alt(q.marked(), s.marked()).trans(by rw(row, row2)), λ a b => ⟨
+            λ h => match h {
+                Inl(h) => {
+                    let ⟨c, over, k⟩ := is(a, b).mp(h);
+                    ⟨c, over, Inl(k)⟩
+                },
+                Inr(h) => {
+                    let ⟨c, over, l⟩ := is2(a, b).mp(h);
+                    ⟨c, over, Inr(l)⟩
+                },
+            },
+            λ ⟨c, over, h⟩ => match h {
+                Inl(k) => Inl(is(a, b).mpr(⟨c, over, k⟩)),
+                Inr(l) => Inr(is2(a, b).mpr(⟨c, over, l⟩)),
+            },
+        ⟩⟩
+    }
+
+    theorem takes_same(
+        { K, L: ℕ → Sort }, { xs: List<Node> },
+        same: ∀ c: Char, K(c.code) ↔ L(c.code),
+        h: Takes(K)(xs),
+    ): Takes(L)(xs) {
+        let ⟨q, row, is⟩ := h;
+        ⟨q, row, λ a b => is(a, b).trans(⟨λ ⟨c, over, k⟩ => ⟨c, over, same(c).mp(k)⟩, λ ⟨c, over, k⟩ => ⟨c, over, same(c).mpr(k)⟩⟩)⟩
+    }
+
+    // The bytes from `lo` to `hi`, each from one range.
+    fn bytes_between(ranges: List<ℕ × ℕ>) → Regex {
+        match ranges {
+            [] => Regex::Eps,
+            [(lo, hi), ..rest] =>
+                if rest = [] { Regex::Range(lo, hi) } else { Regex::Seq(Regex::Range(lo, hi), bytes_between(rest)) },
+        }
+    }
+}
+
+namespace Regex {
+    // The characters of a class.
+    fn Covers(spans: List<Span()>, c: ℕ) → Sort { ∃ s ∈ spans, s.fst <= c ∧ c <= s.snd }
+
+    theorem any_of_more({ r: Regex }, { rest: List<Regex> }, { w: List<ℕ> }):
+        any_of([r, ..rest]).Denotes(w) ↔ any_of(rest).Denotes(w) ∨ r.Denotes(w)
+    {
+        match rest {
+            [] => ⟨Inr, λ h => match h {
+                Inl(no) => match no {},
+                Inr(h) => h,
+            }⟩,
+            [_, .._] => Iff::refl,
+        }
+    }
+
+    theorem in_class_denotes(spans: List<Span()>, { w: List<ℕ> }):
+        in_class(spans).Denotes(w) ↔ ∃ c: ℕ, w = [c] ∧ Covers(spans, c)
+    {
+        match spans {
+            [] => ⟨λ h => match h {}, λ ⟨_, _, _, no, _⟩ => match no {}⟩,
+            [(lo, hi), ..rest] with (ih) => any_of_more.trans(⟨
+                λ h => match h {
+                    Inl(h) => {
+                        let ⟨c, is, s, there, range⟩ := ih.mp(h);
+                        ⟨c, is, s, Inr(there), range⟩
+                    },
+                    Inr(⟨c, is, range⟩) => ⟨c, is, (lo, hi), Inl(Refl()), range⟩,
+                },
+                λ ⟨c, is, s, there, range⟩ => match there {
+                    Inl(same) => {
+                        rw(same) in range;
+                        Inr(⟨c, is, range⟩)
+                    },
+                    Inr(there) => Inl(ih.mpr(⟨c, is, s, there, range⟩)),
+                },
+            ⟩),
+        }
+    }
+}
+
+namespace Pattern {
+    theorem writes_class(
+        spans: List<Regex::Span()>, { K: ℕ → Sort }, { xs: List<Node> },
+        same: ∀ c: Char, K(c.code) ↔ Regex::Covers(spans, c.code),
+        h: Takes(K)(xs),
+    ): Plain(Regex::in_class(spans)).Writes(xs) {
+        let ⟨q, row, is⟩ := h;
+        ⟨q, row, λ a b => is(a, b).trans(⟨
+            λ ⟨c, over, k⟩ => ⟨Regex::spelled([c]), over, Regex::in_class(spans).utf8_same(_).mpr(⟨[c], Refl(), Regex::in_class_denotes(spans).mpr(⟨c.code, Refl(), same(c).mp(k)⟩)⟩)⟩,
+            λ ⟨w, over, d⟩ => {
+                let ⟨cs, spelled, d⟩ := Regex::in_class(spans).utf8_same(w).mp(d);
+                let ⟨n, one, k⟩ := Regex::in_class_denotes(spans).mp(d);
+                match cs generalizing (spelled, one) {
+                    [] => by ground(one),
+                    [c] => {
+                        have is_c: c.code = n := by ground(one);
+                        rw(spelled) in over;
+                        rw(-is_c) in k;
+                        ⟨c, over, same(c).mpr(k)⟩
+                    },
+                    [_, _, .._] => by ground(one),
+                }
+            },
+        ⟩)⟩
+    }
+}

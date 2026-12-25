@@ -1,0 +1,208 @@
+// Characters in a row: from one number up to another, as few sequences of byte ranges.
+import std::word;
+import std::text::utf8;
+import std::tactic::bv_decide;
+import std::tactic::ground;
+
+namespace Utf8 {
+    // How far one can go from `lo` with whole blocks, or to the end of the first one, and not beyond `top`. `low` is the last
+    // number of the first block.
+    fn whole_blocks(lo, top, low: u32) → u32 {
+        if lo | low < top {
+            if lo & low != 0 { lo | low } else if top & low = low { top } else { (top ⊕ top & low) - 1 }
+        } else {
+            top
+        }
+    }
+
+    // The last number whose character has as many bytes as the one of `x`.
+    fn kind_top(x: u32) → u32 {
+        if x < 0x80 { 0x7f } else if x < 0x800 { 0x7ff } else if x < 0xd800 { 0xd7ff } else if x < 0xe000 { 0xdfff } else if x < 0x10000 { 0xffff } else { 0x10ffff }
+    }
+
+    fn kind_least(lo, top: u32) → u32 { if kind_top(lo) < top { kind_top(lo) } else { top } }
+
+    // From `lo` on, the characters up to this one are one sequence of ranges.
+    fn piece_top(lo, top: u32) → u32 {
+        if lo < 0x80 { kind_least(lo, top) } else { whole_blocks(lo, whole_blocks(lo, whole_blocks(lo, kind_least(lo, top), 63), 4095), 0x3ffff) }
+    }
+
+    // From `lo` to `top` is in one block, or it is whole blocks.
+    fn Even(lo, top, low: u32) → Sort { top <= lo | low ∨ lo & low = 0 ∧ top & low = low }
+
+    // What `piece_top` gives for characters with more than one byte.
+    fn Piece(lo, top: u32) → Sort {
+        lo <= top ∧ top <= kind_top(lo) ∧ Even(lo, top, 63) ∧ Even(lo, top, 4095) ∧ Even(lo, top, 0x3ffff)
+    }
+
+    theorem blocks_first(lo, top: u32, some: lo <= top):
+        (lo <= whole_blocks(lo, top, 63) ∧ whole_blocks(lo, top, 63) <= top) ∧ Even(lo, whole_blocks(lo, top, 63), 63)
+    {
+        by bv_decide
+    }
+
+    theorem blocks_second(lo, top: u32, some: lo <= top, one: Even(lo, top, 63)):
+        (lo <= whole_blocks(lo, top, 4095) ∧ whole_blocks(lo, top, 4095) <= top)
+            ∧ Even(lo, whole_blocks(lo, top, 4095), 63)
+            ∧ Even(lo, whole_blocks(lo, top, 4095), 4095)
+    {
+        by bv_decide
+    }
+
+    theorem blocks_third(lo, top: u32, some: lo <= top, one: Even(lo, top, 63), two: Even(lo, top, 4095)):
+        (lo <= whole_blocks(lo, top, 0x3ffff) ∧ whole_blocks(lo, top, 0x3ffff) <= top)
+            ∧ Even(lo, whole_blocks(lo, top, 0x3ffff), 63)
+            ∧ Even(lo, whole_blocks(lo, top, 0x3ffff), 4095)
+            ∧ Even(lo, whole_blocks(lo, top, 0x3ffff), 0x3ffff)
+    {
+        by bv_decide
+    }
+
+    theorem kind_least_is(lo, top: u32, some: lo <= top, high: top <= 0x10ffff):
+        lo <= kind_least(lo, top) ∧ kind_least(lo, top) <= top ∧ kind_least(lo, top) <= kind_top(lo)
+    {
+        by bv_decide
+    }
+
+    theorem piece_top_is(lo, top: u32, some: lo <= top, high: top <= 0x10ffff):
+        lo <= piece_top(lo, top)
+            ∧ piece_top(lo, top) <= top
+            ∧ piece_top(lo, top) <= kind_top(lo)
+            ∧ (0x80 <= lo → Piece(lo, piece_top(lo, top)))
+    {
+        let a := kind_least(lo, top);
+        let b := whole_blocks(lo, a, 63);
+        let c := whole_blocks(lo, b, 4095);
+        have ⟨a1, a2, a3⟩ := kind_least_is(lo, top, some, high);
+        have ⟨⟨b1, b2⟩, b3⟩ := blocks_first(lo, a, a1);
+        have ⟨⟨c1, c2⟩, c3, c4⟩ := blocks_second(lo, b, b1, b3);
+        have ⟨⟨d1, d2⟩, d3, d4, d5⟩ := blocks_third(lo, c, c1, c3, c4);
+        if one: lo < 0x80 {
+            have same: piece_top(lo, top) = a := Condition::taken(one);
+            rw(same);
+            ⟨a1, a2, a3, λ later => false_elim(by omega)⟩
+        } else {
+            have same: piece_top(lo, top) = whole_blocks(lo, c, 0x3ffff) := Condition::skipped(one);
+            rw(same);
+            ⟨d1, by omega, by omega, λ _ => ⟨d1, by omega, d3, d4, d5⟩⟩
+        }
+    }
+
+    // The first byte of the character `x`.
+    fn first_byte(x: u32) → u8 {
+        if 0x10000 <= x { first(x, 18, 0xf0) } else if 0x800 <= x { first(x, 12, 0xe0) } else if 0x80 <= x { first(x, 6, 0xc0) } else { x.resize(8) }
+    }
+
+    theorem write_is(x: u32):
+        write(x) = if 0x10000 <= x { [first_byte(x), later(x, 12), later(x, 6), later(x, 0)] } else if 0x800 <= x { [first_byte(x), later(x, 6), later(x, 0)] } else if 0x80 <= x { [first_byte(x), later(x, 0)] } else { [first_byte(x)] }
+    {
+        rw(write, first_byte);
+        if four: 0x10000 <= x {
+            if x < 0x80 { false_elim(by omega) } else if x < 0x800 { false_elim(by omega) } else if x < 0x10000 { false_elim(by omega) } else { Refl() }
+        } else if three: 0x800 <= x {
+            if x < 0x80 { false_elim(by omega) } else if x < 0x800 { false_elim(by omega) } else if x < 0x10000 { Refl() } else { false_elim(by omega) }
+        } else if two: 0x80 <= x {
+            if x < 0x80 { false_elim(by omega) } else if x < 0x800 { Refl() } else { false_elim(by omega) }
+        } else {
+            if x < 0x80 {
+                have same: first(x, 0, 0) = x.resize(8) := by bv_decide;
+                cong_fn(λ(b: u8) => [b], same)
+            } else {
+                false_elim(by omega)
+            }
+        }
+    }
+
+    // # A character is in a piece if its bytes are in the ranges
+
+    fn Within(lo, x, hi: u8) → Sort { lo <= x ∧ x <= hi }
+
+    // `x` is written in as many bytes as `lo`.
+    theorem kind_there(lo, top, x: u32, end: top <= kind_top(lo), low: lo <= x, high: x <= top):
+        (0x10000 <= lo ↔ 0x10000 <= x) ∧ (0x800 <= lo ↔ 0x800 <= x) ∧ (0x80 <= lo ↔ 0x80 <= x)
+    {
+        by bv_decide
+    }
+
+    theorem first_there(
+        lo, top, x: u32,
+        end: top <= kind_top(lo),
+        low: lo <= x,
+        high: x <= top,
+    ): Within(first_byte(lo), first_byte(x), first_byte(top)) {
+        by bv_decide
+    }
+
+    theorem last_there(
+        lo, top, x: u32,
+        a: 0x80 <= lo,
+        h: Piece(lo, top),
+        low: lo <= x,
+        high: x <= top,
+    ): Within(later(lo, 0), later(x, 0), later(top, 0)) {
+        by bv_decide
+    }
+
+    theorem third_there(
+        lo, top, x: u32,
+        a: 0x800 <= lo,
+        h: Piece(lo, top),
+        low: lo <= x,
+        high: x <= top,
+    ): Within(later(lo, 6), later(x, 6), later(top, 6)) {
+        by bv_decide
+    }
+
+    theorem second_there(
+        lo, top, x: u32,
+        a: 0x10000 <= lo,
+        h: Piece(lo, top),
+        low: lo <= x,
+        high: x <= top,
+    ): Within(later(lo, 12), later(x, 12), later(top, 12)) {
+        by bv_decide
+    }
+
+    theorem one_back(
+        lo, top: u32, b: u8,
+        l: lo < 0x80,
+        some: lo <= top,
+        end: top <= kind_top(lo),
+        x: Within(first_byte(lo), b, first_byte(top)),
+    ): width(b, 0, 0, 0) = 1 ∧ lo <= read(b, 0, 0, 0) ∧ read(b, 0, 0, 0) <= top {
+        by bv_decide
+    }
+
+    theorem two_back(
+        lo, top: u32, b, c: u8,
+        l: 0x80 <= lo, l2: lo < 0x800,
+        h: Piece(lo, top),
+        x: Within(first_byte(lo), b, first_byte(top)),
+        y: Within(later(lo, 0), c, later(top, 0)),
+    ): width(b, c, 0, 0) = 2 ∧ lo <= read(b, c, 0, 0) ∧ read(b, c, 0, 0) <= top {
+        by bv_decide
+    }
+
+    theorem three_back(
+        lo, top: u32, b, c, d: u8,
+        l: 0x800 <= lo, l2: lo < 0x10000, no_gap: lo < 0xd800 ∨ 0xe000 <= lo,
+        h: Piece(lo, top),
+        x: Within(first_byte(lo), b, first_byte(top)),
+        y: Within(later(lo, 6), c, later(top, 6)),
+        z: Within(later(lo, 0), d, later(top, 0)),
+    ): width(b, c, d, 0) = 3 ∧ lo <= read(b, c, d, 0) ∧ read(b, c, d, 0) <= top {
+        by bv_decide
+    }
+
+    theorem four_back(
+        lo, top: u32, b, c, d, e: u8,
+        l: 0x10000 <= lo, l2: lo <= 0x10ffff,
+        h: Piece(lo, top),
+        x: Within(first_byte(lo), b, first_byte(top)),
+        y: Within(later(lo, 12), c, later(top, 12)),
+        z: Within(later(lo, 6), d, later(top, 6)),
+        w: Within(later(lo, 0), e, later(top, 0)),
+    ): width(b, c, d, e) = 4 ∧ lo <= read(b, c, d, e) ∧ read(b, c, d, e) <= top {
+        by bv_decide
+    }
+}
