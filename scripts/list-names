@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Write `len(xs)` as `xs.len()`, `map(xs, f)` as `xs.map(f)`, and so on, in the whole checkout.
+Also `decimal(n)` as `n.decimal()`.
 
 The functions about lists live in `namespace List` (issues/names-into-namespaces.md). The
 terms are the same. A second run changes nothing.
@@ -40,6 +41,7 @@ MOVED = {
                                   "count==List::count_if split_by==List::split_by",
     "std::data::list::words": "replace==List::replace",
     "std::data::list::window": "window==List::window put_window==List::put_window",
+    "std::text::decimal": "decimal==Nat::decimal",
 }
 # These have no list to stand in front.
 STAY = {"std::data::list::list": "replicate==List::replicate"}
