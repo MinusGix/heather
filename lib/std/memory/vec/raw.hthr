@@ -324,3 +324,14 @@ namespace RawVec<A> {
         cong(Vec::mk, _, _, append_nil(_).symm.trans(all))
     }
 }
+
+// **`v[i]` is the same item,** also if the `Vec` and the place were computed in another way.
+theorem RawVec::same_item<A>(v: RawVec<A>, w: Vec<A>, i, j: ℕ, there: v.view() = w, place: i = j, low: i < v.len(), low_too: j < w.len()): v.at(i, low) = w[j] {
+    have one: v.view().get(i) = Some(v.at(i, low)) := v.view_at(i, low);
+    have two: w.get(j) = Some(w[j]) := w.get_at(j, low_too);
+    have both: v.view().get(i) = w.get(j) := {
+        rw(there, place);
+        Refl()
+    };
+    Option::some_inj(_, _, one.symm.trans(both).trans(two))
+}
