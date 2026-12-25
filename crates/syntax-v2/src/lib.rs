@@ -329,9 +329,9 @@ pub struct Header {
 pub const COMPUTES: &str = ":computes";
 
 impl Ast<'_> {
-    /// Whether this is a `test`, whose name is that word at its start.
+    /// Whether this is a `test`, whose name is that word at its start. A thread that leaves the proof to another one has it as an axiom.
     pub fn is_test(&self, id: DeclId) -> bool {
-        matches!(&self[id].kind.item, Item::Theorem(h, ..) if h.name.span.start == self[id].span.start && self[h.name.kind] == "test")
+        matches!(&self[id].kind.item, Item::Theorem(h, ..) | Item::Axiom(h, _) if h.name.span.start == self[id].span.start && self[h.name.kind] == "test")
     }
 }
 
