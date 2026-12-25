@@ -1875,7 +1875,7 @@ fn main<R: Read, W: Write>(args: List<Text>, input: &mut R, out: &mut W) → Res
     at.beside(&["build", "marks.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr", "--deny-axioms"]);
     at.beside(&["build", "hello.hthr"]);
-    at.write("roses", "a rose is a rose\n".repeat(700));
+    at.write("roses", &"a rose is a rose\n".repeat(700));
     let marks = |to: Stdio| {
         let mut run = Command::new(at.0.join("marks"));
         run.arg0("marks").args(["one", "", "two"]).stdin(fs::File::open(at.0.join("roses")).unwrap()).stdout(to).stderr(Stdio::piped());
@@ -1886,7 +1886,7 @@ fn main<R: Read, W: Write>(args: List<Text>, input: &mut R, out: &mut W) → Res
     let mut child = marks(OwnedFd::from(there).into()).spawn().unwrap();
     let text = fs::read(at.0.join("roses")).unwrap();
     let whole = [text.chunks(4096).flat_map(|piece| [piece, b"|"].concat()).collect(), b"one\n\ntwo\n".to_vec()].concat();
-    let mut sent = Vec::new();
+    let mut sent: Vec<Vec<u8>> = Vec::new();
     while sent.concat().len() < whole.len() {
         let mut message = vec![0; 2 * 4096];
         let size = here.recv(&mut message).unwrap();
