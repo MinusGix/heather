@@ -4,17 +4,25 @@ import std::core;
 import std::num;
 import std::data::list::core;
 
-inductive Kind { base(i: Nat), to(a, b: Kind) }
+inductive Kind {
+    base(i: ℕ),
+    to(a, b: Kind)
+}
 
-fn Kind::means(k: Kind, ts: Nat → Type) → Type { match k { base(i) => ts(i), to(a, b) with (x, y) => x → y } }
+fn Kind::means(k: Kind, ts: ℕ → Type) → Type {
+    match k {
+        base(i) => ts(i),
+        to(a, b) with (x, y) => x → y
+    }
+}
 
 // `kinds` are the types of the constants. Only terms with a type can be built.
-inductive Term(kinds: Nat → Kind): Kind → Sort(1) {
-    use(i: Nat): Term(kinds, kinds(i)),
+inductive Term(kinds: ℕ → Kind): Kind → Sort(1) {
+    use(i: ℕ): Term(kinds, kinds(i)),
     call(a, b: Kind, f: Term(kinds, to(a, b)), x: Term(kinds, a)): Term(kinds, b)
 }
 
-fn value(ts: Nat → Type, kinds: Nat → Kind, vals: (i: Nat) → (kinds(i)).means(ts), k: Kind, t: Term(kinds, k)) → k.means(ts) {
+fn value(ts: ℕ → Type, kinds: ℕ → Kind, vals: (i: ℕ) → (kinds(i)).means(ts), k: Kind, t: Term(kinds, k)) → k.means(ts) {
     match t {
         use(i) => vals(i),
         call(a, b, f, x) with (g, y) => g(y),

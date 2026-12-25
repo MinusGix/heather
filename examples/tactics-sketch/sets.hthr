@@ -9,9 +9,15 @@ import std::data::list::annotate;
 
 // ## Statements as data
 
-inductive Form { never, atom(i: Nat), both(a, b: Form), either(a, b: Form), implies(a, b: Form) }
+inductive Form {
+    never,
+    atom(i: ℕ),
+    both(a, b: Form),
+    either(a, b: Form),
+    implies(a, b: Form)
+}
 
-fn means(env: Nat → Sort, f: Form) → Sort {
+fn means(env: ℕ → Sort, f: Form) → Sort {
     match f {
         never => Void,
         atom(i) => env(i),
@@ -21,52 +27,86 @@ fn means(env: Nat → Sort, f: Form) → Sort {
     }
 }
 
-fn All(env: Nat → Sort, fs: List<Form>) → Sort {
-    match fs { Nil => Unit, Cons(f, rest) => means(env, f) ∧ All(env, rest) }
+fn All(env: ℕ → Sort, fs: List<Form>) → Sort {
+    match fs {
+        [] => Unit,
+        [f, ..rest] => means(env, f) ∧ All(env, rest)
+    }
 }
 
 // `facts` prove `goal`.
-struct Goal { facts: List<Form>, goal: Form }
-fn Goal::holds(g: Goal, env: Nat → Sort) → Sort { All(env, g.facts) → means(env, g.goal) }
+struct Goal {
+    facts: List<Form>,
+    goal: Form
+}
 
-fn Each(env: Nat → Sort, gs: List<Goal>) → Sort {
-    match gs { Nil => Unit, Cons(g, rest) => g.holds(env) ∧ Each(env, rest) }
+fn Goal::holds(g: Goal, env: ℕ → Sort) → Sort { All(env, g.facts) → means(env, g.goal) }
+
+fn Each(env: ℕ → Sort, gs: List<Goal>) → Sort {
+    match gs {
+        [] => Unit,
+        [g, ..rest] => g.holds(env) ∧ Each(env, rest)
+    }
 }
 
 // What a tactic gives back for P: what is left to prove, and why that is enough.
-struct Step(env: Nat → Sort, P: Sort) { left: List<Goal>, finish: Each(env, left) → P }
-
-fn front(env: Nat → Sort, xs, ys: List<Goal>) → Each(env, xs ++ ys) → Each(env, xs) {
-    match xs { Nil => λ _ => (), Cons(g, rest) => λ h => ⟨h.left, front(env, rest, ys)(h.right)⟩ }
-}
-fn back(env: Nat → Sort, xs, ys: List<Goal>) → Each(env, xs ++ ys) → Each(env, ys) {
-    match xs { Nil => λ h => h, Cons(g, rest) => λ h => back(env, rest, ys)(h.right) }
+struct Step(env: ℕ → Sort, P: Sort) {
+    left: List<Goal>,
+    finish: Each(env, left) → P
 }
 
-fn later(env: Nat → Sort, P, Q: Sort, f: P → Q, s: Step(env, P)) → Step(env, Q) { Step::mk(s.left, λ h => f(s.finish(h))) }
+fn front(env: ℕ → Sort, xs, ys: List<Goal>) → Each(env, xs ++ ys) → Each(env, xs) {
+    match xs {
+        [] => λ _ => (),
+        [g, ..rest] => λ h => ⟨h.left, front(env, rest, ys)(h.right)⟩
+    }
+}
 
-fn two(env: Nat → Sort, P, Q, R: Sort, f: P → Q → R, s: Step(env, P), t: Step(env, Q)) → Step(env, R) {
+fn back(env: ℕ → Sort, xs, ys: List<Goal>) → Each(env, xs ++ ys) → Each(env, ys) {
+    match xs {
+        [] => λ h => h,
+        [g, ..rest] => λ h => back(env, rest, ys)(h.right)
+    }
+}
+
+fn later(env: ℕ → Sort, P, Q: Sort, f: P → Q, s: Step(env, P)) → Step(env, Q) { Step::mk(s.left, λ h => f(s.finish(h))) }
+
+fn two(env: ℕ → Sort, P, Q, R: Sort, f: P → Q → R, s: Step(env, P), t: Step(env, Q)) → Step(env, R) {
     Step::mk(s.left ++ t.left, λ h => f(s.finish(front(env, s.left, t.left)(h)), t.finish(back(env, s.left, t.left)(h))))
 }
 
-fn none_left(gs: List<Goal>) → Bool { match gs { Nil => true, Cons(_, _) => false } }
-
-fn finished(env: Nat → Sort, P: Sort, left: List<Goal>) → (Each(env, left) → P) → none_left(left) = true → P {
-    match left { Nil => λ finish _ => finish(()), Cons(_, _) => λ _ no => impossible_ft(no) }
+fn none_left(gs: List<Goal>) → Bool {
+    match gs {
+        [] => true,
+        [_, .._] => false
+    }
 }
 
-theorem proof(env: Nat → Sort, P: Sort, s: Step(env, P), h: none_left(s.left) = true): P { finished(env, P, s.left)(s.finish)(h) }
+fn finished(env: ℕ → Sort, P: Sort, left: List<Goal>) → (Each(env, left) → P) → none_left(left) → P {
+    match left {
+        [] => λ finish _ => finish(()),
+        [_, .._] => λ _ no => impossible_ft(no)
+    }
+}
+
+theorem proof(env: ℕ → Sort, P: Sort, s: Step(env, P), h: none_left(s.left)): P { finished(env, P, s.left)(s.finish)(h) }
 
 // ## The search
 
 fn pair_same(make: Form → Form → Form, { x, y, u, v: Form }, p: Option<x = u>, q: Option<y = v>) → Option<make(x, y) = make(u, v)> {
-    match (p, q) { (Some(e), Some(f)) => Some(cong_args(make, e, f)), _ => None }
+    match (p, q) {
+        (Some(e), Some(f)) => Some(cong_args(make, e, f)),
+        _ => None
+    }
 }
 
 fn same_form(a, b: Form) → Option<a = b> {
     match (a, b) {
         (never, never) => Some(Refl()),
-        (atom(i), atom(j)) => match eq_dec(i, j) { Inl(e) => Some(cong_fn(atom, e)), Inr(_) => None },
+        (atom(i), atom(j)) => match eq_dec(i, j) {
+            Inl(e) => Some(cong_fn(atom, e)),
+            Inr(_) => None
+        },
         (both(x, y), both(u, v)) => pair_same(both, same_form(x, u), same_form(y, v)),
         (either(x, y), either(u, v)) => pair_same(either, same_form(x, u), same_form(y, v)),
         (implies(x, y), implies(u, v)) => pair_same(implies, same_form(x, u), same_form(y, v)),
@@ -75,39 +115,45 @@ fn same_form(a, b: Form) → Option<a = b> {
 }
 
 // One of the facts is the goal.
-fn known(env: Nat → Sort, facts: List<Form>, goal: Form) → Option<All(env, facts) → means(env, goal)> {
+fn known(env: ℕ → Sort, facts: List<Form>, goal: Form) → Option<All(env, facts) → means(env, goal)> {
     match facts {
-        Nil => None,
-        Cons(f, rest) => match same_form(f, goal) {
+        [] => None,
+        [f, ..rest] => match same_form(f, goal) {
             Some(e) => Some(λ h => J(λ x q => means(env, x), h.left, e)),
-            None => match known(env, rest, goal) { Some(p) => Some(λ h => p(h.right)), None => None },
+            None => match known(env, rest, goal) {
+                Some(p) => Some(λ h => p(h.right)),
+                None => None
+            },
         },
     }
 }
 
 // A proof of `goal` from facts to look at and facts that were looked at.
-fn From(env: Nat → Sort, todo, seen: List<Form>, goal: Form) → Sort { All(env, todo) → All(env, seen) → means(env, goal) }
+fn From(env: ℕ → Sort, todo, seen: List<Form>, goal: Form) → Sort { All(env, todo) → All(env, seen) → means(env, goal) }
 
-fn join(env: Nat → Sort, xs, ys: List<Form>) → All(env, xs) → All(env, ys) → All(env, xs ++ ys) {
-    match xs { Nil => λ _ h => h, Cons(f, rest) => λ g h => ⟨g.left, join(env, rest, ys)(g.right)(h)⟩ }
+fn join(env: ℕ → Sort, xs, ys: List<Form>) → All(env, xs) → All(env, ys) → All(env, xs ++ ys) {
+    match xs {
+        [] => λ _ h => h,
+        [f, ..rest] => λ g h => ⟨g.left, join(env, rest, ys)(g.right)(h)⟩
+    }
 }
 
 // Uses a fact `p → q`: proves p from the others, and then the goal from q and the others.
-fn by_implication(env: Nat → Sort, next: (todo, seen: List<Form>) → (goal: Form) → Step(env, From(env, todo, seen, goal)),
+fn by_implication(env: ℕ → Sort, next: (todo, seen: List<Form>) → (goal: Form) → Step(env, From(env, todo, seen, goal)),
     goal: Form, before, rest: List<Form>) → Option<Step(env, All(env, before) → All(env, rest) → means(env, goal))>
 {
     match rest generalizing (before) {
-        Nil => None,
-        Cons(f, tail) with (more) => {
-            let here: Option<Step(env, All(env, before) → All(env, Cons(f, tail)) → means(env, goal))> = match f {
+        [] => None,
+        [f, ..tail] with (more) => {
+            let here: Option<Step(env, All(env, before) → All(env, [f, ..tail]) → means(env, goal))> := match f {
                 implies(p, q) => {
-                    let others = before ++ tail;
-                    let first = next([], others, p);
-                    let second = next([q], others, goal);
+                    let others := before ++ tail;
+                    let first := next([], others, p);
+                    let second := next([q], others, goal);
                     if none_left(first.left) && none_left(second.left) {
-                        Some(two(env, From(env, [], others, p), From(env, [q], others, goal), All(env, before) → (All(env, Cons(implies(p, q), tail)) → means(env, goal)),
+                        Some(two(env, From(env, [], others, p), From(env, [q], others, goal), All(env, before) → (All(env, [implies(p, q), ..tail]) → means(env, goal)),
                             λ prove_p use_q b r => {
-                                let known = join(env, before, tail)(b)(r.right);
+                                let known := join(env, before, tail)(b)(r.right);
                                 use_q(⟨r.left(prove_p(())(known)), ()⟩)(known)
                             }, first, second))
                     } else { None }
@@ -116,8 +162,8 @@ fn by_implication(env: Nat → Sort, next: (todo, seen: List<Form>) → (goal: F
             };
             match here {
                 Some(s) => Some(s),
-                None => match more(Cons(f, before)) {
-                    Some(s) => Some(later(env, All(env, Cons(f, before)) → All(env, tail) → means(env, goal), All(env, before) → All(env, Cons(f, tail)) → means(env, goal),
+                None => match more([f, ..before]) {
+                    Some(s) => Some(later(env, All(env, [f, ..before]) → All(env, tail) → means(env, goal), All(env, before) → All(env, [f, ..tail]) → means(env, goal),
                         λ use b r => use(⟨r.left, b⟩)(r.right), s)),
                     None => None,
                 },
@@ -126,28 +172,26 @@ fn by_implication(env: Nat → Sort, next: (todo, seen: List<Form>) → (goal: F
     }
 }
 
-fn give_up(env: Nat → Sort, seen: List<Form>, goal: Form) → Step(env, From(env, [], seen, goal)) {
+fn give_up(env: ℕ → Sort, seen: List<Form>, goal: Form) → Step(env, From(env, [], seen, goal)) {
     Step::mk([Goal::mk(seen, goal)], λ h _ => h.left)
 }
 
 // Proves one side of an `or`.
-fn one_side(env: Nat → Sort, next: (todo, seen: List<Form>) → (goal: Form) → Step(env, From(env, todo, seen, goal)), seen: List<Form>, goal: Form)
+fn one_side(env: ℕ → Sort, next: (todo, seen: List<Form>) → (goal: Form) → Step(env, From(env, todo, seen, goal)), seen: List<Form>, goal: Form)
     → Option<Step(env, From(env, [], seen, goal))>
 {
     match goal {
         either(a, b) => {
-            let left = next([], seen, a);
-            let right = next([], seen, b);
-            if none_left(left.left) { Some(later(env, From(env, [], seen, a), From(env, [], seen, either(a, b)), λ p t s => Inl(p(t)(s)), left)) }
-            else if none_left(right.left) { Some(later(env, From(env, [], seen, b), From(env, [], seen, either(a, b)), λ p t s => Inr(p(t)(s)), right)) }
-            else { None }
+            let left := next([], seen, a);
+            let right := next([], seen, b);
+            if none_left(left.left) { Some(later(env, From(env, [], seen, a), From(env, [], seen, either(a, b)), λ p t s => Inl(p(t)(s)), left)) } else if none_left(right.left) { Some(later(env, From(env, [], seen, b), From(env, [], seen, either(a, b)), λ p t s => Inr(p(t)(s)), right)) } else { None }
         },
         _ => None,
     }
 }
 
 // All facts were looked at.
-fn finish(env: Nat → Sort, next: (todo, seen: List<Form>) → (goal: Form) → Step(env, From(env, todo, seen, goal)), seen: List<Form>, goal: Form)
+fn finish(env: ℕ → Sort, next: (todo, seen: List<Form>) → (goal: Form) → Step(env, From(env, todo, seen, goal)), seen: List<Form>, goal: Form)
     → Step(env, From(env, [], seen, goal))
 {
     match known(env, seen, goal) {
@@ -163,25 +207,28 @@ fn finish(env: Nat → Sort, next: (todo, seen: List<Form>) → (goal: Form) →
 }
 
 // `fuel` bounds the depth. Its type is the theorem that it is right.
-fn search(env: Nat → Sort, fuel: Nat, todo, seen: List<Form>, goal: Form) → Step(env, From(env, todo, seen, goal)) {
+fn search(env: ℕ → Sort, fuel: ℕ, todo, seen: List<Form>, goal: Form) → Step(env, From(env, todo, seen, goal)) {
     match fuel generalizing (todo, seen, goal) {
-        Zero => Step::mk([Goal::mk(todo ++ seen, goal)], λ h t s => h.left(join(env, todo, seen)(t)(s))),
-        Succ(_) with (next) => match goal {
+        0 => Step::mk([Goal::mk(todo ++ seen, goal)], λ h t s => h.left(join(env, todo, seen)(t)(s))),
+        _ + 1 with (next) => match goal {
             both(a, b) => two(env, From(env, todo, seen, a), From(env, todo, seen, b), From(env, todo, seen, both(a, b)),
                 λ p q t s => ⟨p(t)(s), q(t)(s)⟩, next(todo, seen, a), next(todo, seen, b)),
-            implies(a, b) => later(env, From(env, Cons(a, todo), seen, b), From(env, todo, seen, implies(a, b)),
-                λ p t s x => p(⟨x, t⟩)(s), next(Cons(a, todo), seen, b)),
+            implies(a, b) => later(env, From(env, [a, ..todo], seen, b), From(env, todo, seen, implies(a, b)),
+                λ p t s x => p(⟨x, t⟩)(s), next([a, ..todo], seen, b)),
             _ => match todo {
-                Nil => finish(env, next, seen, goal),
-                Cons(f, rest) => match f {
+                [] => finish(env, next, seen, goal),
+                [f, ..rest] => match f {
                     never => Step::mk([], λ _ t _ => false_elim(t.left)),
-                    both(a, b) => later(env, From(env, Cons(a, Cons(b, rest)), seen, goal), From(env, Cons(both(a, b), rest), seen, goal),
-                        λ p t s => p(⟨t.left.left, ⟨t.left.right, t.right⟩⟩)(s), next(Cons(a, Cons(b, rest)), seen, goal)),
-                    either(a, b) => two(env, From(env, Cons(a, rest), seen, goal), From(env, Cons(b, rest), seen, goal), From(env, Cons(either(a, b), rest), seen, goal),
-                        λ p q t s => match t.left { Inl(x) => p(⟨x, t.right⟩)(s), Inr(y) => q(⟨y, t.right⟩)(s) },
-                        next(Cons(a, rest), seen, goal), next(Cons(b, rest), seen, goal)),
-                    _ => later(env, From(env, rest, Cons(f, seen), goal), From(env, Cons(f, rest), seen, goal),
-                        λ p t s => p(t.right)(⟨t.left, s⟩), next(rest, Cons(f, seen), goal)),
+                    both(a, b) => later(env, From(env, [a, b, ..rest], seen, goal), From(env, [both(a, b), ..rest], seen, goal),
+                        λ p t s => p(⟨t.left.left, ⟨t.left.right, t.right⟩⟩)(s), next([a, b, ..rest], seen, goal)),
+                    either(a, b) => two(env, From(env, [a, ..rest], seen, goal), From(env, [b, ..rest], seen, goal), From(env, [either(a, b), ..rest], seen, goal),
+                        λ p q t s => match t.left {
+                            Inl(x) => p(⟨x, t.right⟩)(s),
+                            Inr(y) => q(⟨y, t.right⟩)(s)
+                        },
+                        next([a, ..rest], seen, goal), next([b, ..rest], seen, goal)),
+                    _ => later(env, From(env, rest, [f, ..seen], goal), From(env, [f, ..rest], seen, goal),
+                        λ p t s => p(t.right)(⟨t.left, s⟩), next(rest, [f, ..seen], goal)),
                 },
             },
         },
@@ -190,24 +237,33 @@ fn search(env: Nat → Sort, fuel: Nat, todo, seen: List<Form>, goal: Form) → 
 
 // ## Reading
 
-fn atoms(ps: List<Sort>, i: Nat) → Sort {
+fn atoms(ps: List<Sort>, i: ℕ) → Sort {
     match ps generalizing (i) {
-        Nil => Void,
-        Cons(p, rest) with (ih) => match i { Zero => p, Succ(j) => ih(j) },
+        [] => Void,
+        [p, ..rest] with (ih) => match i {
+            0 => p,
+            j + 1 => ih(j)
+        },
     }
 }
 
 // Q is statement number `place` of `ps`.
-class Among(ps: List<Sort>, Q: Sort) { place: Nat, found: atoms(ps, place) ↔ Q }
+class Among(ps: List<Sort>, Q: Sort) {
+    place: ℕ,
+    found: atoms(ps, place) ↔ Q
+}
 
 // `form` says the same as Q.
-class States(ps: List<Sort>, Q: Sort) { form: Form, says: means(atoms(ps), form) ↔ Q }
+class States(ps: List<Sort>, Q: Sort) {
+    form: Form,
+    says: means(atoms(ps), form) ↔ Q
+}
 
-inst fn first(implicit Q: Sort, implicit rest: List<Sort>) → Among(Cons(Q, rest), Q) { Among::mk(0, iff_refl()) }
+inst fn first(implicit Q: Sort, implicit rest: List<Sort>) → Among([Q, ..rest], Q) { Among::mk(0, Iff::refl) }
 
-inst fn after(implicit P, Q: Sort, implicit rest: List<Sort>, inst a: Among(rest, Q)) → Among(Cons(P, rest), Q) { Among::mk(Succ(a.place), a.found) }
+inst fn after(implicit P, Q: Sort, implicit rest: List<Sort>, inst a: Among(rest, Q)) → Among([P, ..rest], Q) { Among::mk(Succ(a.place), a.found) }
 
-inst fn states_void(implicit ps: List<Sort>) → States(ps, Void) { States::mk(never, iff_refl()) }
+inst fn states_void(implicit ps: List<Sort>) → States(ps, Void) { States::mk(never, Iff::refl) }
 
 inst fn states_and(implicit ps: List<Sort>, implicit P, Q: Sort, inst p: States(ps, P), inst q: States(ps, Q)) → States(ps, P ∧ Q) {
     States::mk(both(p.form, q.form), iff_and_congr(p.says, q.says))
@@ -223,21 +279,22 @@ inst fn states_atom(implicit ps: List<Sort>, implicit Q: Sort, inst a: Among(ps,
 inst fn states_append<A>(implicit ps: List<Sort>, implicit x: A, implicit xs, ys: List<A>, inst p: States(ps, Mem(x, xs)), inst q: States(ps, Mem(x, ys)))
     → States(ps, Mem(x, xs ++ ys))
 {
-    States::mk(either(p.form, q.form), iff_trans(iff_or_congr(p.says, q.says), iff_sym(mem_append_iff(xs, ys, x))))
+    States::mk(either(p.form, q.form), iff_or_congr(p.says, q.says).trans(mem_append_iff(xs, ys, x).symm))
 }
 
-inst fn states_filter<A>(implicit ps: List<Sort>, implicit x: A, implicit xs: List<A>, implicit keep: A → Bool, inst p: States(ps, Mem(x, xs)), inst q: States(ps, keep(x) = true))
+inst fn states_filter<A>(implicit ps: List<Sort>, implicit x: A, implicit xs: List<A>, implicit keep: A → Bool, inst p: States(ps, Mem(x, xs)), inst q: States(ps, keep(x)))
     → States(ps, Mem(x, xs.filter(keep)))
 {
-    States::mk(both(p.form, q.form), iff_trans(iff_and_congr(p.says, q.says),
-        ⟨λ h => mem_filter_of(xs, x, keep, h.left, h.right), λ m => ⟨mem_filter(xs, x, keep, m), mem_filter_holds(xs, x, keep, m)⟩⟩))
+    States::mk(both(p.form, q.form), iff_and_congr(p.says, q.says).trans(
+        ⟨λ h => mem_filter_of(xs, x, keep, h.left, h.right), λ m => ⟨mem_filter(xs, x, keep, m), mem_filter_holds(xs, x, keep, m)⟩⟩
+    ))
 }
 
 // Tries to prove the goal from the fact. `atoms` is what the statements that aren't taken apart mean.
 fn attempt(ps: List<Sort>, fact, goal: Form) → Step(atoms(ps), From(atoms(ps), [fact], [], goal)) { search(atoms(ps), 20, [fact], [], goal) }
 
 theorem sets(ps: List<Sort>, { P, Q: Sort }, inst p: States(ps, P), inst q: States(ps, Q),
-    h: none_left(attempt(ps, p.form, q.form).left) = true): P → Q
+    h: none_left(attempt(ps, p.form, q.form).left)): P → Q
 {
     λ x => q.says.mp(proof(atoms(ps), From(atoms(ps), [p.form], [], q.form), attempt(ps, p.form, q.form), h)(⟨p.says.mpr(x), ()⟩)(()))
 }
@@ -256,10 +313,10 @@ theorem append_comm<A>(x: A, a, b: List<A>): Mem(x, a ++ b) → Mem(x, b ++ a) {
 theorem append_mid<A>(x: A, a, b, c: List<A>): Mem(x, b) → Mem(x, (a ++ b) ++ c) { sets([Mem(x, a), Mem(x, b), Mem(x, c)], Refl()) }
 
 theorem kept<A>(x: A, a, b: List<A>, p: A → Bool): Mem(x, (a ++ b).filter(p)) → Mem(x, b ++ a.filter(p)) {
-    sets([Mem(x, a), Mem(x, b), p(x) = true], Refl())
+    sets([Mem(x, a), Mem(x, b), p(x)], Refl())
 }
 
 // One goal is left: `x ∈ a` proves that x is in the result. The caller proves it.
-theorem leaves<A>(x: A, a, b: List<A>, p: A → Bool, all: p(x) = true): Mem(x, a ++ b) → Mem(x, b.filter(p) ++ a) {
-    sets_but([Mem(x, a), Mem(x, b), p(x) = true], Mem(x, a ++ b), Mem(x, b.filter(p) ++ a))(⟨λ facts => Inl(⟨facts.left, all⟩), ()⟩)
+theorem leaves<A>(x: A, a, b: List<A>, p: A → Bool, all: p(x)): Mem(x, a ++ b) → Mem(x, b.filter(p) ++ a) {
+    sets_but([Mem(x, a), Mem(x, b), p(x)], Mem(x, a ++ b), Mem(x, b.filter(p) ++ a))(⟨λ facts => Inl(⟨facts.left, all⟩), ()⟩)
 }

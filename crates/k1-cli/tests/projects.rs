@@ -104,7 +104,9 @@ fn a_new_project_checks_runs_and_builds() {
     // Any folder of the project will do, and nothing is checked twice.
     let again = home.ok("hello/src", &["check", "--deny-axioms"]);
     assert!(again.starts_with("hello: checked 4 declarations in 1 file, and ") && again.contains(" 0 misses"), "{again}");
-    assert_eq!(home.ok("hello/src", &["run", "main::sum", "10,20,12"]), "42\n");
+    // The first run after a change of the checker also says that it checks the compiler first.
+    let sum = home.ok("hello/src", &["run", "main::sum", "10,20,12"]);
+    assert_eq!(sum.lines().next(), Some("42"), "{sum}");
 
     let good = home.read("hello/src/main.hthr");
     for (from, to, says) in [
@@ -336,6 +338,8 @@ fn of_known(k: Known) → u64 { 1 }
     home.refuses("hello", &["build", "--proof", "proof.hthr"], &["--proof takes one of them"]);
     // The report is about the functions for C. A script gets nothing but JSON.
     let said = home.ok("hello", &["build", "--report", "--json"]);
+    // Without a word about it, costs are those of the same processor everywhere.
+    assert!(said.contains(r#""processor":"golden_cove""#), "{said}");
     assert!(said.starts_with("[{\"function\":\"main::sum\"") && said.trim_end().ends_with("}]"), "{said}");
     home.ok("hello", &["build"]);
     assert_eq!(home.names("hello/target"), ["cache", "hello", "hello.h", "hello.o"]);

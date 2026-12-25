@@ -38,8 +38,8 @@ namespace Regex {
 
     fn matches(r: Regex, w: List<ℕ>) → Bool decreases w.len() {
         match w {
-            Nil => r.nullable(),
-            Cons(c, rest) => (r.deriv(c)).matches(rest),
+            [] => r.nullable(),
+            [c, ..rest] => (r.deriv(c)).matches(rest),
         }
     }
 

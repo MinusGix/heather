@@ -73,11 +73,11 @@ namespace Native {
 
     // ## What Linux laid down
     // Byte `i` behind `p`.
-    theorem laid_byte(m: Bytewise, p: Linear, n: ℕ, bytes: List<BitVec(8)>, i: ℕ, low: i < n, few: n < pow(2, 64)): (Linux::overlay(m, p, n, bytes))(BitVec::add(p, BitVec::ofNat(i))) = laid_at(bytes, i) {
-        let a := BitVec::add(p, BitVec::ofNat(i));
+    theorem laid_byte(m: Bytewise, p: Linear, n: ℕ, bytes: List<BitVec(8)>, i: ℕ, low: i < n, few: n < pow(2, 64)): (Linux::overlay(m, p, n, bytes))(p.add(BitVec::ofNat(i))) = laid_at(bytes, i) {
+        let a := p.add(BitVec::ofNat(i));
         have within_: Linux::Fills::within(p, n, a) := leb_true(_, _, Range::at(p, n, i, low));
-        have place: Bits::toNat(BitVec::sub(a, p)) = i := map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, Linux::offset(p, BitVec::ofNat(i))).trans(BitVec::toNat_ofNat(64, i, lt_trans(i, n, pow(2, 64), low, few)));
-        map_eq(λ(b: Bool) => if b { List::getD(bytes, Bits::toNat(BitVec::sub(a, p)), BitVec::ofNat(0)) } else { m(a) }, _, _, within_).trans(map_eq(λ(k: ℕ) => List::getD(bytes, k, BitVec::ofNat(0)), _, _, place).trans(byte_there(bytes, i)))
+        have place: Bits::toNat(a.sub(p)) = i := map_eq(λ(x: Bits(64)) => x.toNat(), _, _, Linux::offset(p, BitVec::ofNat(i))).trans(BitVec::toNat_ofNat(64, i, lt_trans(i, n, pow(2, 64), low, few)));
+        map_eq(λ(b: Bool) => if b { bytes.getD(Bits::toNat(a.sub(p)), BitVec::ofNat(0)) } else { m(a) }, _, _, within_).trans(map_eq(λ(k: ℕ) => bytes.getD(k, BitVec::ofNat(0)), _, _, place).trans(byte_there(bytes, i)))
     }
 
     theorem in_word({ j, n, q: ℕ }, low: j < n, few: q < 8): 8 * j + q < 8 * n { by omega }

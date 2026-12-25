@@ -29,6 +29,7 @@ its user would want. They use [`std::world`](../lib/std/world), which is explain
 |---|---|
 | [`cat.hthr`](world/cat.hthr) | Files one after the other, where one may be missing |
 | [`hgrep.hthr`](world/hgrep.hthr) | The lines with a word in them, of a file larger than memory, and what each exit status promises |
+| [`hlex.hthr`](world/hlex.hthr) | How many tokens of Heather a file has. The lexer is [`lib/heather/syntax`](../lib/heather/syntax/token.hthr), proved and compiled |
 | [`wc.hthr`](world/wc.hthr) | Lines, words and bytes, wherever the input is cut into pieces |
 | [`ask.hthr`](world/ask.hthr) | A question that is asked until the answer is a number |
 | [`copy.hthr`](world/copy.hthr) | A copy that is never half written, and why writing over the old file is no such copy |

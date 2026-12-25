@@ -54,7 +54,7 @@ namespace Native {
     namespace Form {
         // `m` places, and nobody has written to them. A block has as many as two numbers have together, and here the
         // second one is 0.
-        theorem new_block(w: Width, a, b: u64, m: ℕ, p: a.toNat() = m, q: b.toNat() = 0): Computes(Op::owning(Owning::take_block(w)), (a, (b, ())), List::replicate(m, None<BitVec(bits(w))>)) {
+        theorem new_block(w: Width, a, b: u64, m: ℕ, p: a.toNat() = m, q: b.toNat() = 0): Computes(Op::owning(Owning::take_block(w)), (a, (b, ())), List::replicate(m, (None: Option<BitVec(bits(w))>))) {
             have few: a.toNat() + b.toNat() < pow(2, 64) := by omega;
             have all: a.toNat() + b.toNat() = m := by omega;
             (few, mapped(λ n => List::replicate(n, None<BitVec(bits(w))>), all))

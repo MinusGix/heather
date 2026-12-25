@@ -191,7 +191,7 @@ namespace Native {
 
     theorem further_in(m, i, k: ℕ, h: i < k): m + i < m + k { by omega }
 
-    theorem asked({ own: Rights }, f: Frame(own), { may: ℕ → Bool }, A: Areas(own, f, may), n, k: ℕ, size: f.slots = n + k, v: Convention, f_: Routine, base, to, gbase, by_: Linear, regs: ℕ → Bits(64), x: View, arr: Arrived(own, f, n, may, A, base, to, regs, x), o: Layout, name, below: ℕ, home: Linear, has: HasConstants(own, f, may, A, o.constants, home), looks: Looks(o, guard_of(name, f_)), few: (o.conv(guard_of(name, f_))).over <= k, args: SameArgs(args_count(f_), v, o.conv(guard_of(name, f_))), first: nth_place((o.conv(guard_of(name, f_))).results)(0) = 0, vs: Vals(f_.params), b: Bool, serves: Serves_alone(own, o, below, home, gbase, guard_of(name, f_), vs, answered(b)), room: Succ(o.slots(guard_of(name, f_))) + below <= f.under + n, there: Lines(own, base, [call_line(by_)]), goes: BitVec::add(past_lines(base, [call_line(by_)]), by_) = gbase, low: Low(gbase), low_on: Low(past_lines(base, [call_line(by_)])), given: GivenInside(A, n, v, f_.params, vs, entered(f, regs, bare(x.mem)))): Eventually(own, λ w => ∃ t: Mach, Asked(own, unopened(f, n, k, size), o.conv(guard_of(name, f_)), past_lines(base, [call_line(by_)]), regs, x, b, t, w), x) {
+    theorem asked({ own: Rights }, f: Frame(own), { may: ℕ → Bool }, A: Areas(own, f, may), n, k: ℕ, size: f.slots = n + k, v: Convention, f_: Routine, base, to, gbase, by_: Linear, regs: ℕ → Bits(64), x: View, arr: Arrived(own, f, n, may, A, base, to, regs, x), o: Layout, name, below: ℕ, home: Linear, has: HasConstants(own, f, may, A, o.constants, home), looks: Looks(o, guard_of(name, f_)), few: (o.conv(guard_of(name, f_))).over <= k, args: SameArgs(args_count(f_), v, o.conv(guard_of(name, f_))), first: nth_place((o.conv(guard_of(name, f_))).results)(0) = 0, vs: Vals(f_.params), b: Bool, serves: Serves_alone(own, o, below, home, gbase, guard_of(name, f_), vs, answered(b)), room: Succ(o.slots(guard_of(name, f_))) + below <= f.under + n, there: Lines(own, base, [call_line(by_)]), goes: past_lines(base, [call_line(by_)]).add(by_) = gbase, low: Low(gbase), low_on: Low(past_lines(base, [call_line(by_)])), given: GivenInside(A, n, v, f_.params, vs, entered(f, regs, bare(x.mem)))): Eventually(own, λ w => ∃ t: Mach, Asked(own, unopened(f, n, k, size), o.conv(guard_of(name, f_)), past_lines(base, [call_line(by_)]), regs, x, b, t, w), x) {
         let g := guard_of(name, f_);
         let F := unopened(f, n, k, size);
         let m := o.slots(g);
@@ -203,15 +203,15 @@ namespace Native {
         have room1: Succ(m) <= F.under := first_room(m, below, F.under, room);
         let j := inner(F, m, over, room1, few);
         have whole: frame_range(F) = frame_range(f) := unopened_range(f, n, k, size);
-        have within_: Range::Inside(frame_range(j), frame_range(F)) := inner_inside(F, m, over, room1, few);
-        have inside: Range::Inside(frame_range(j), frame_range(f)) := eq_subst_r(λ(r: Range) => Range::Inside(frame_range(j), r), whole, within_);
+        have within_: frame_range(j).Inside(frame_range(F)) := inner_inside(F, m, over, room1, few);
+        have inside: frame_range(j).Inside(frame_range(f)) := eq_subst_r(λ(r: Range) => frame_range(j).Inside(r), whole, within_);
         let B := seen_areas(A, j, inside, (o.sums(g)).wrote, looks.changes);
         let on := past_lines(base, [call_line(by_)]);
-        let y := View::called(x, on, gbase);
-        have down_: View::down(x) = slot_at(j, m) := inner_down(F, m, over, room1, few, x, arr.sp);
-        have pushed: Range::Inside(Range::mk(View::down(x), 8), frame_range(j)) := λ a in_ => slot_inside(j, m, return_slot(m, over), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, 8), a), down_, in_));
-        have out_same: ((a: Linear) → (Range::Has(frame_range(j), a) → Empty) → y.mem(a) = x.mem(a)) := λ a out => Bytewise::write_out(x.mem, 8, View::down(x), on, a, leb_false(_, _, not_has(_, 8, λ bad => out(pushed(a, bad)))));
-        have agree: ((i: ℕ) → Bytewise::Agree(y.mem, x.mem, A.at_(i))) := λ i a in_ => out_same(a, λ bad => (A.reads(i)).snd(a, inside(a, bad), in_));
+        let y := x.called(on, gbase);
+        have down_: x.down() = slot_at(j, m) := inner_down(F, m, over, room1, few, x, arr.sp);
+        have pushed: Range::mk(x.down(), 8).Inside(frame_range(j)) := λ a in_ => slot_inside(j, m, return_slot(m, over), a, eq_subst_r(λ(p: Linear) => Range::mk(p, 8).Has(a), down_, in_));
+        have out_same: ((a: Linear) → (frame_range(j).Has(a) → Empty) → y.mem(a) = x.mem(a)) := λ a out => Bytewise::write_out(x.mem, 8, x.down(), on, a, leb_false(_, _, not_has(_, 8, λ bad => out(pushed(a, bad)))));
+        have agree: ((i: ℕ) → y.mem.Agree(x.mem, A.at_(i))) := λ i a in_ => out_same(a, λ bad => (A.reads(i)).snd(a, inside(a, bad), in_));
         have same_regs: (∀ l < 15, all_regs(x.gpr).get(l) = Some(s.at(l))) := λ l small => Eq::trans(arr.regs(l, small), map_eq(λ(x: Bits(64)) => Some(x), _, _, entered_reg(F, regs, bare(x.mem), l, small)));
         have arrived: Arrived(own, j, m, changing((o.sums(g)).wrote), B, gbase, on, s.at, y) := Arrived::mk(Refl(), down_, row_seen(row_same(arr.row, λ p big => entered_wide(F, regs, bare(x.mem), p, big)), Refl()), same_regs, arr.kept, low_on, called_view(x, _, on, gbase, down_), λ i small => agree(0, _, in_stock(A, _, Range::at(home_of(A), _, i, small))).trans(arr.stocked(i, small)), arr.up);
         let e := entered(j, s.at, bare(y.mem));
@@ -223,14 +223,14 @@ namespace Native {
                     let k := found_at(p, u.kept, in_);
                     eq_subst_r(λ(p: ℕ) => t.at(seen_inside(m, p)) = s.at(p), k.is_, came.kept(k.i, k.small).trans(seen(_, nth_given(over, u.kept, given_kept)(k.i))))
                 };
-                have still: ((a: Linear) → (Range::Has(frame_range(j), a) → Empty) → w.mem(a) = x.mem(a)) := λ a out => came.home.mem(a, out).trans(only_none(came.mem, λ i => map_eq(λ(xs: List<ℕ>) => within(i, xs), _, _, looks.changes), a).trans(out_same(a, out)));
+                have still: ((a: Linear) → (frame_range(j).Has(a) → Empty) → w.mem(a) = x.mem(a)) := λ a out => came.home.mem(a, out).trans(only_none(came.mem, λ i => map_eq(λ(xs: List<ℕ>) => within(i, xs), _, _, looks.changes), a).trans(out_same(a, out)));
                 let t' := entered(F, t.at, bare(x.mem));
-                have slots: (∀ i < F.slots, t'.at(15 + i) = Bytewise::word(x.mem, 64, 8, slot_at(F, i))) := λ i small => entered_slot(F, t.at, bare(x.mem), i, small);
-                have slots': (∀ i < F.slots, Bytewise::word(w.mem, 64, 8, slot_at(F, i)) = Bytewise::word(x.mem, 64, 8, slot_at(F, i))) := λ i small => match bool_dec(leb(over, i)) {
+                have slots: (∀ i < F.slots, t'.at(15 + i) = x.mem.word(64, 8, slot_at(F, i))) := λ i small => entered_slot(F, t.at, bare(x.mem), i, small);
+                have slots': (∀ i < F.slots, w.mem.word(64, 8, slot_at(F, i)) = x.mem.word(64, 8, slot_at(F, i))) := λ i small => match bool_dec(leb(over, i)) {
                     Inl(q) => Bytewise::same_word(w.mem, x.mem, 64, 8, slot_at(F, i), λ a in_ => still(a, λ bad => slot_apart(F, m, over, room1, few, i, small, le_of_leb(_, _, q), a, in_, bad))),
                     Inr(q) => {
                         have low_: i < over := lt_of_not_le(i, over, λ e => impossible_tf(Eq::trans(leb_true(_, _, e), q)));
-                        have now: Bytewise::word(w.mem, 64, 8, slot_at(F, i)) = t.at(15 + (Succ(m) + i)) := map_eq(Bytewise::word(w.mem, 64, 8), _, _, slots_meet(F, m, over, room1, few, i).symm).trans(came.home.slots(Succ(m) + i, further_in(Succ(m), i, over, low_)));
+                        have now: w.mem.word(64, 8, slot_at(F, i)) = t.at(15 + (Succ(m) + i)) := map_eq(w.mem.word(64, 8), _, _, slots_meet(F, m, over, room1, few, i).symm).trans(came.home.slots(Succ(m) + i, further_in(Succ(m), i, over, low_)));
                         have place: seen_inside(m, 15 + i) = 15 + (Succ(m) + i) := way_true(_, _, _, leb_true(_, _, slot_first(i))).trans(seen_slot(m, i));
                         now.trans(Eq::trans(map_eq(t.at, _, _, place), back_(15 + i, looks.stay(i, low_)).trans(entered_slot(F, regs, bare(x.mem), i, small))))
                     }

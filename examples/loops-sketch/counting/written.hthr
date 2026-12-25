@@ -31,11 +31,11 @@ theorem gcd_divisions_example: gcd::divisions(1071, 462) = 3 { Refl() }
 // `counted` is the text of the program again, and passes a number along that grows by 1 at each comparison. It gives the same
 // list as `merge_sort`, and the number that `comparisons` says. The proofs have the shape of the program: take the step of each `if`, use the
 // theorem for each call, and both sides are the same.
-fn merge::counted<A, K: Compare>(key: A → K, xs, ys: List<A>) → Pair<List<A>, ℕ> decreases xs.len() + ys.len() {
+fn merge::counted<A, K: Compare>(key: A → K, xs, ys: List<A>) → List<A> × ℕ decreases xs.len() + ys.len() {
     match (xs, ys) {
-        (Nil, _) => (ys, 0),
-        (_, Nil) => (xs, 0),
-        (Cons(x, more), Cons(y, rest)) => if key(x) <= key(y) {
+        ([], _) => (ys, 0),
+        (_, []) => (xs, 0),
+        ([x, ..more], [y, ..rest]) => if key(x) <= key(y) {
             let (out, n) := merge::counted(key, more, ys);
             ([x, ..out], 1 + n)
         } else {
@@ -45,7 +45,7 @@ fn merge::counted<A, K: Compare>(key: A → K, xs, ys: List<A>) → Pair<List<A>
     }
 }
 
-fn merge_sort::counted<A, K: Compare>(key: A → K, xs: List<A>) → Pair<List<A>, ℕ> decreases xs.len() {
+fn merge_sort::counted<A, K: Compare>(key: A → K, xs: List<A>) → List<A> × ℕ decreases xs.len() {
     if xs.len() < 2 { (xs, 0) } else {
         let half := xs.len() / 2;
         let (left, a) := merge_sort::counted(key, xs.take(half));
@@ -58,9 +58,9 @@ fn merge_sort::counted<A, K: Compare>(key: A → K, xs: List<A>) → Pair<List<A
 theorem merge_same<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::counted(key, xs, ys) = (merge(key, xs, ys), merge::comparisons(key, xs, ys)) decreases xs.len() + ys.len() {
     rw(merge::counted, merge, merge::comparisons);
     match (xs, ys) {
-        (Nil, _) => Refl(),
-        (Cons(x, more), Nil) => Refl(),
-        (Cons(x, more), Cons(y, rest)) => if first: key(x) <= key(y) {
+        ([], _) => Refl(),
+        ([x, ..more], []) => Refl(),
+        ([x, ..more], [y, ..rest]) => if first: key(x) <= key(y) {
             rw(merge_same(key, more, [y, ..rest]));
             Refl()
         } else {

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 const KNOWN: [(&str, &str); 2] = [("golden_cove", include_str!("../../../../profiles/golden_cove.toml")), ("zen3", include_str!("../../../../profiles/zen3.toml"))];
 /// The one that is taken if nobody says anything.
-const USUAL: &str = "golden_cove";
+pub const USUAL: &str = "golden_cove";
 
 /// The lines of the file, so that its remarks stay.
 #[derive(Clone)]

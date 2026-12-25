@@ -4,7 +4,7 @@ import std::data::list::sum;
 import std::word;
 
 fn count_bits(xs: List<u64>) → u64 {
-    let mut total = 0;
+    let mut total := 0;
     for x in xs {
         total := total + x.popcount();
     }
@@ -12,25 +12,25 @@ fn count_bits(xs: List<u64>) → u64 {
 }
 
 // The answer is how many bits are set in all the words, if that fits in a word.
-theorem count_bits_adds(xs: List<u64>, fits: Fits<u64>(xs.sum(BitVec::count_ones))): count_bits(xs).toNat() == xs.sum(BitVec::count_ones) {
-    apply Loop::each_rule(count_bits::loop, Refl(), λ rest total => rest.sum(BitVec::count_ones) + total.toNat() == xs.sum(BitVec::count_ones), start = by omega);
+theorem count_bits_adds(xs: List<u64>, fits: Fits<u64>(xs.sum(BitVec::count_ones))): count_bits(xs).toNat() = xs.sum(BitVec::count_ones) {
+    apply Loop::each_rule(count_bits::loop, Refl(), λ rest total => rest.sum(BitVec::count_ones) + total.toNat() = xs.sum(BitVec::count_ones), start = by omega);
     ?keeps := λ x rest total before => {
-        have here: x.popcount().toNat() == x.count_ones() := BitVec::popcount_toNat(x);
-        have next: (total + x.popcount()).toNat() == total.toNat() + x.count_ones() := by omega;
+        have here: x.popcount().toNat() = x.count_ones() := BitVec::popcount_toNat(x);
+        have next: (total + x.popcount()).toNat() = total.toNat() + x.count_ones() := by omega;
         by omega
     };
 }
 
 // The same without an instruction for it, by adding up neighbours.
 fn ones(x: u64) → u64 {
-    let a = x - ((x >> 1) & 0x5555555555555555);
-    let b = (a & 0x3333333333333333) + ((a >> 2) & 0x3333333333333333);
-    let c = (b + (b >> 4)) & 0x0f0f0f0f0f0f0f0f;
+    let a := x - ((x >> 1) & 0x5555555555555555);
+    let b := (a & 0x3333333333333333) + ((a >> 2) & 0x3333333333333333);
+    let c := (b + (b >> 4)) & 0x0f0f0f0f0f0f0f0f;
     (c * 0x0101010101010101) >> 56
 }
 
 fn count_bits_by_hand(xs: List<u64>) → u64 {
-    let mut total = 0;
+    let mut total := 0;
     for x in xs {
         total := total + ones(x);
     }

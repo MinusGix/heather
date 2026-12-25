@@ -218,9 +218,9 @@ namespace Prog {
         }
     }
 
-    theorem left_all({ place: Placement }, { w: ℕ }, m: Bytewise, n: ℕ, la: Linear, v: Bits(w), ps: List<Piece>, h: Cover(place, la, n, ps)): Left(Bytewise::write(m, n, la, v), m, la, ps) {
+    theorem left_all({ place: Placement }, { w: ℕ }, m: Bytewise, n: ℕ, la: Linear, v: Bits(w), ps: List<Piece>, h: Cover(place, la, n, ps)): Left(m.write(n, la, v), m, la, ps) {
         λ a => {
-            have by_place: (b: Bool) → blt(Bits::toNat(a - la), n) = b → m(a) = Bytewise::write(m, n, la, v)(a) ∨ Sigma(λ(p: Piece) => Member<_>(p, ps) × Sigma(λ(d: ℕ) => Lt(d, List::length(p.loc)) × ((la + bv(p.offset, 64)) + bv(d, 64) = a))) := λ b => match b {
+            have by_place: (b: Bool) → blt(Bits::toNat(a - la), n) = b → m(a) = m.write(n, la, v)(a) ∨ Sigma(λ(p: Piece) => Member<_>(p, ps) × Sigma(λ(d: ℕ) => Lt(d, p.loc.length()) × ((la + bv(p.offset, 64)) + bv(d, 64) = a))) := λ b => match b {
                 false => λ e => Inl(Bytewise::write_out(m, n, la, v, a, e).symm),
                 true => λ e => {
                     let i := h.all(Bits::toNat(a - la), le_of_leb(_, _, e));

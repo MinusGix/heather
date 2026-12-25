@@ -7,22 +7,22 @@ import std::text::edit_row;
 fn smaller(a, b: u32) → u32 { if a < b { a } else { b } }
 
 fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: ys.len() < row.len(), small: Fits<u64>(row.len())) → u32 {
-    let mut r: Buffer(u32, Succ(ys.len())) = Buffer::mk(row, room);
-    let mut k: u64 = 0;
+    let mut r: Buffer(u32, Succ(ys.len())) := Buffer::mk(row, room);
+    let mut k: u64 := 0;
     while k.toNat() < ys.len() {
         r[k] := k.resize(32);
         k := k + 1;
     }
     r[k] := k.resize(32);
-    let mut i: u32 = 0;
+    let mut i: u32 := 0;
     for x in xs {
-        let mut corner = i;
+        let mut corner := i;
         i := i + 1;
-        let mut left = i;
+        let mut left := i;
         r[0] := i;
-        let mut j: u64 = 0;
+        let mut j: u64 := 0;
         while j.toNat() < ys.len() {
-            let above = r[j + 1];
+            let above := r[j + 1];
             left := smaller(smaller(above, left) + 1, corner + if x == ys[j] { 0 } else { 1 });
             r[j + 1] := left;
             corner := above;

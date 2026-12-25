@@ -21,6 +21,13 @@ fn a_measured_profile_can_be_read_again() {
     let took = |name: &str| measured.lines().find_map(|l| l.strip_prefix(&format!("\"{name}\" = "))?.parse::<f64>().ok()).unwrap_or_else(|| panic!("no loop `{name}` in\n{text}"));
     // An addition is what a cycle is measured by, and no processor multiplies in one.
     assert!((0.7..2.0).contains(&took("add r,r")) && took("imul r,r") > 1.5 && took("memory") > took("the first cache"), "{measured}");
+    // A project names one beside its heather.toml, and a mistake is shown there.
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("src/main.hthr"), "").unwrap();
+    fs::write(dir.join("heather.toml"), "[package]\nname = \"a\"\n\n[build]\nexports = [\"main::f\"]\nprocessor = \"third.toml\"\n").unwrap();
+    let done = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&dir).arg("build").output().unwrap();
+    let said = String::from_utf8(done.stderr).unwrap();
+    assert!(said.starts_with("heather.toml:6:13: error: third.toml: ") && said.contains("golden_cove and zen3"), "{said}");
     fs::remove_dir_all(&dir).unwrap();
 }
 

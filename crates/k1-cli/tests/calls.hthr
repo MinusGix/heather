@@ -36,7 +36,7 @@ section<K: OrderedField>({ f, g, p, q: K → K }, { c, e: K }) {
     // Without arguments there is nothing to write.
     theorem bare(h: Below(f, g)): Below(f, g + 1) { h.next }
 
-    theorem empty(h: Below(f, g)): Below(f, g + 1) { h.next() }
+    theorem empty(h: Below(f, g)): Below(f, g + 1) { h.next }
 
     theorem behind(h: Below(f, g), pos: 0 < c): Below(c * f, c * g) { h.scale(c, _) }
 

@@ -127,6 +127,17 @@ There is no third case: a program can't run out for another reason ([`only_refus
 2. The build asks which routines have blocks, and puts the memory into these ([`new_part_of`](../../lib/native/owning/program_on_linux.hthr)). The others stay as they are.
 3. It adds the 32 routines of the memory, and a start that lends it to `main` and has the last words.
 
+**How long the build takes,** with four cores and a library that is checked already:
+
+| | |
+| --- | --- |
+| the first time | 35 s |
+| after a change in `keep` | 26 s |
+| nothing changed | 18 s |
+| another program with a vector | 22 s |
+
+Most of that is the proof. It says something about each of the 45 routines *in this program*, so all of them are proved again after each change ([issue](../../issues/proofs-about-routines-name-the-whole-program.md)). What the compiler says about a routine is remembered, also for other programs.
+
 **What is refused, and what doesn't work yet:**
 
 | | |

@@ -44,7 +44,7 @@ theorem Links::set<A>({ nodes: List<Node<A>> }, { node: Node<A> }, { i: Index(no
         let ⟨at, _, found⟩ := mem_to_nth(_, _, there);
         have inside: k < nodes.len() := if here: at = i.at {
             rw(here) in found;
-            have same: x = node := by ground(found, nth_update_here(nodes, i.at, λ _ => node, nodes[i], i.found()));
+            have same: x = node := by ground(found, nth_update_here(nodes, i.at, λ _ => node, nodes[i], i.found));
             rw(same) in edge;
             new(k, edge)
         } else { links(x, nth_mem(_, at, _, (nth_update_other(nodes, i.at, λ _ => node, at, here)).symm.trans(found)), k, edge) };
@@ -63,13 +63,13 @@ namespace Graph<A> {
     fn empty() → Graph<A> { Graph { nodes: [], links: Links::none } }
 
     // Where one can go from `i`
-    fn next(g: Graph<A>, i: Index(g.nodes)) → List<Index(g.nodes)> { g.nodes.places(g.nodes[i].next, squash_map(g.links, λ all => all(_, i.mem()))) }
+    fn next(g: Graph<A>, i: Index(g.nodes)) → List<Index(g.nodes)> { g.nodes.places(g.nodes[i].next, squash_map(g.links, λ all => all(_, i.mem))) }
 
     // A new node, with edges to nodes that are there
     fn add(g: Graph<A>, item: A, next: List<Index(g.nodes)>) → Graph<A> {
         Graph {
             nodes: g.nodes.push(Node { item: item, next: next.map(λ i => i.at) }),
-            links: squash_map(g.links, λ all => Links::push(all, List::each_map.mpr(λ i _ => i.below())))
+            links: squash_map(g.links, λ all => Links::push(all, List::each_map.mpr(λ i _ => i.below)))
         }
     }
 
@@ -78,7 +78,7 @@ namespace Graph<A> {
         let node := g.nodes[i];
         Graph {
             nodes: g.nodes.set(i, Node { item: node.item, next: [to.at, ..node.next] }),
-            links: squash_map(g.links, λ all => Links::set(all, List::each_cons.mpr(⟨to.below(), all(_, i.mem())⟩)))
+            links: squash_map(g.links, λ all => Links::set(all, List::each_cons.mpr(⟨to.below, all(_, i.mem)⟩)))
         }
     }
 }
@@ -99,7 +99,7 @@ fn Graph::walk<A>(g: Graph<A>, from: Index(g.nodes), steps: ℕ) → Index(g.nod
 
 // A loop of three nodes. `a` is a place in the first graph, and `follow` says where it is in the later ones.
 fn ring → Graph<ℕ> {
-    let one := Graph::empty.add(10, []);
+    let one := Graph::empty().add(10, []);
     let a: Index(one.nodes) := one.nodes.place(0);
     let two := one.add(20, [a]);
     let b: Index(two.nodes) := two.nodes.place(1);

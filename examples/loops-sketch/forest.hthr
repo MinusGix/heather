@@ -8,12 +8,12 @@ import std::tactic::ground;
 // `up(i)` is the parent of `i`, for the numbers below `n`. Whoever goes from parent to parent comes to `top(i)`, which is its own
 // parent, and `depth` gets smaller on the way.
 struct Roots(n: ℕ, up, top, depth: ℕ → ℕ) {
-    inside: ∀ i: ℕ, i < n → up(i) < n,
-    same: ∀ i: ℕ, i < n → top(up(i)) = top(i),
-    ends: ∀ i: ℕ, i < n → up(i) = i → top(i) = i,
-    down: ∀ i: ℕ, i < n → ¬(up(i) = i) → depth(up(i)) < depth(i),
-    top_inside: ∀ i: ℕ, i < n → top(i) < n,
-    top_stays: ∀ i: ℕ, i < n → up(top(i)) = top(i),
+    inside: ∀ i < n, up(i) < n,
+    same: ∀ i < n, top(up(i)) = top(i),
+    ends: ∀ i < n, up(i) = i → top(i) = i,
+    down: ∀ i < n, ¬(up(i) = i) → depth(up(i)) < depth(i),
+    top_inside: ∀ i < n, top(i) < n,
+    top_stays: ∀ i < n, up(top(i)) = top(i),
 }
 
 theorem FinSet::size_below(n: ℕ): FinSet::below(n).size() = n {
@@ -36,7 +36,7 @@ fn Put(old, new: ℕ → ℕ, p, v: ℕ) → Sort { new(p) = v ∧ ∀ i: ℕ, �
 
 namespace Roots {
     // At first each number is alone.
-    theorem alone(n: ℕ, up: ℕ → ℕ, own: ∀ i: ℕ, i < n → up(i) = i): Roots(n, up, λ i => i, λ _ => 0) {
+    theorem alone(n: ℕ, up: ℕ → ℕ, own: ∀ i < n, up(i) = i): Roots(n, up, λ i => i, λ _ => 0) {
         Roots {
             inside: λ i h => by ground(own(i, h), h),
             same: λ i h => own(i, h),

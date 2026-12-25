@@ -240,7 +240,7 @@ namespace Linear {
 
 namespace Bytewise {
     // The memory with the `n` bytes of `v` written at `la`.
-    fn write({ w: ℕ }, m: Bytewise, n: ℕ, la: Linear, v: Bits(w)) → Bytewise { λ a => if blt(Bits::toNat(a - la), n) { Bits::lane(v, 8, Bits::toNat(a - la)) } else { m(a) } }
+    fn write({ w: ℕ }, m: Bytewise, n: ℕ, la: Linear, v: Bits(w)) → Bytewise { λ a => if blt(Bits::toNat(a - la), n) { v.lane(8, Bits::toNat(a - la)) } else { m(a) } }
 
     theorem write_in({ w: ℕ }, m: Bytewise, n: ℕ, la: Linear, v: Bits(w), j: ℕ, h: Lt(j, n), small: Le(n, pow(2, 64))): m.write(n, la, v)(la + bv(j, 64)) = v.lane(8, j) {
         have at: Bits::toNat((la + bv(j, 64)) - la) = j := Linear::between(la, j, lt_of_lt_of_le(j, n, _, h, small));
@@ -248,5 +248,5 @@ namespace Bytewise {
         eq_subst_r(λ(i: ℕ) => (if blt(i, n) { v.lane(8, i) } else { m(la + bv(j, 64)) }) = v.lane(8, j), at, eq_subst_r(λ(b: Bool) => (if b { v.lane(8, j) } else { m(la + bv(j, 64)) }) = v.lane(8, j), in_.symm, Refl()))
     }
 
-    theorem write_out({ w: ℕ }, m: Bytewise, n: ℕ, la: Linear, v: Bits(w), a: Linear, h: blt(Bits::toNat(a - la), n) = false): write(m, n, la, v)(a) = m(a) { eq_subst_r(λ(b: Bool) => (if b { Bits::lane(v, 8, Bits::toNat(a - la)) } else { m(a) }) = m(a), h.symm, Refl()) }
+    theorem write_out({ w: ℕ }, m: Bytewise, n: ℕ, la: Linear, v: Bits(w), a: Linear, h: blt(Bits::toNat(a - la), n) = false): m.write(n, la, v)(a) = m(a) { eq_subst_r(λ(b: Bool) => (if b { v.lane(8, Bits::toNat(a - la)) } else { m(a) }) = m(a), h.symm, Refl()) }
 }

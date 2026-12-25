@@ -269,6 +269,7 @@ A number mod `2^255 - 19` is too long for one word, so a program keeps it in fiv
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
 | **419** | `f(a = b)` gives the parameter `a` a value. A proposition as an argument is `f((a = b))`. Is that fine? | Yes. The message says so when one forgets it | |
 | **420** | Does `let { a, b } := x` come back? It takes the fields `a` and `b` out of `x`. The parser knows more forms that are [refused today](../issues/unread-syntax-to-restore.md) | This one yes. The others go from the parser, unless somebody misses them | |
+| **136** | May `f<` always mean a generic, and `a < b` need its spaces? Today `a<b` can be both, and the parser looks up to 1,024 tokens ahead to find out ([the parser in Heather](library/parser-in-heather-plan.md#a-question-for-minus)). `List <Nat>` is refused already, and `heather fmt` writes `a < b` | Yes. No file that I know has to change | The parser in Heather can begin without it |
 
 ### Tools and tests
 

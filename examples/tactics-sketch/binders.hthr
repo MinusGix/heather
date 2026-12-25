@@ -7,39 +7,69 @@ import std::data::list::core;
 
 // ## Sums as data. In `sum(n, body)`, letter 0 of `body` is the index.
 
-inductive Sum { number(n: Nat), letter(i: Nat), plus(a, b: Sum), sum(n, body: Sum) }
+inductive Sum {
+    number(n: ℕ),
+    letter(i: ℕ),
+    plus(a, b: Sum),
+    sum(n, body: Sum)
+}
 
-fn letters(xs: List<Nat>, i: Nat) → Nat {
+fn letters(xs: List<ℕ>, i: ℕ) → ℕ {
     match xs generalizing (i) {
-        Nil => 0,
-        Cons(x, rest) with (ih) => match i { Zero => x, Succ(j) => ih(j) },
+        [] => 0,
+        [x, ..rest] with (ih) => match i {
+            0 => x,
+            j + 1 => ih(j)
+        },
     }
 }
 
-fn total(n: Nat, f: Nat → Nat) → Nat { match n { Zero => 0, Succ(k) => total(k, f) + f(k) } }
+fn total(n: ℕ, f: ℕ → ℕ) → ℕ {
+    match n {
+        0 => 0,
+        k + 1 => total(k, f) + f(k)
+    }
+}
 
-fn value(xs: List<Nat>, s: Sum) → Nat {
+fn value(xs: List<ℕ>, s: Sum) → ℕ {
     match s generalizing (xs) {
         number(n) => n,
         letter(i) => letters(xs, i),
         plus(a, b) with (x, y) => x(xs) + y(xs),
-        sum(n, body) with (count, each) => total(count(xs), λ i => each(Cons(i, xs))),
+        sum(n, body) with (count, each) => total(count(xs), λ i => each([i, ..xs])),
     }
 }
 
 // Two functions that agree everywhere have the same sum. No equality of functions is needed.
-theorem total_same(n: Nat, f, g: Nat → Nat, h: ∀ i: Nat, f(i) = g(i)): total(n, f) = total(n, g) {
-    match n { Zero => Refl(), Succ(k) => cong_args(add, total_same(k, f, g, h), h(k)) }
+theorem total_same(n: ℕ, f, g: ℕ → ℕ, h: ∀ i: ℕ, f(i) = g(i)): total(n, f) = total(n, g) {
+    match n {
+        0 => Refl(),
+        k + 1 => cong_args(add, total_same(k, f, g, h), h(k))
+    }
 }
 
 fn add_unless_zero(a, b: Sum) → Sum {
-    match b { number(n) => match n { Zero => a, Succ(k) => plus(a, number(Succ(k))) }, other => plus(a, other) }
+    match b {
+        number(n) => match n {
+            0 => a,
+            k + 1 => plus(a, number(Succ(k)))
+        },
+        other => plus(a, other)
+    }
 }
 
-theorem add_unless_zero_same(xs: List<Nat>, a, b: Sum): value(xs, add_unless_zero(a, b)) = value(xs, a) + value(xs, b) {
+theorem add_unless_zero_same(xs: List<ℕ>, a, b: Sum): value(xs, add_unless_zero(a, b)) = value(xs, a) + value(xs, b) {
     match b {
-        number(n) => match n { Zero => { have e: value(xs, a) = value(xs, a) + 0 := by omega; e }, Succ(_) => Refl() },
-        letter(_) => Refl(), plus(_, _) => Refl(), sum(_, _) => Refl(),
+        number(n) => match n {
+            0 => {
+                have e: value(xs, a) = value(xs, a) + 0 := by omega;
+                e
+            },
+            _ + 1 => Refl()
+        },
+        letter(_) => Refl(),
+        plus(_, _) => Refl(),
+        sum(_, _) => Refl(),
     }
 }
 
@@ -54,18 +84,19 @@ fn tidy(s: Sum) → Sum {
 }
 
 // It never changes the value, for any values of the letters.
-theorem tidy_same(xs: List<Nat>, s: Sum): value(xs, tidy(s)) = value(xs, s) {
+theorem tidy_same(xs: List<ℕ>, s: Sum): value(xs, tidy(s)) = value(xs, s) {
     match s generalizing (xs) {
         number(n) => Refl(),
         letter(i) => Refl(),
         plus(a, b) with (x, y) => chain(add_unless_zero_same(xs, tidy(a), tidy(b)), cong_args(add, x(xs), y(xs))),
         sum(n, body) with (count, each) => chain(
-            cong_fn(λ (m: Nat) => total(m, λ i => value(Cons(i, xs), tidy(body))), count(xs)),
-            total_same(value(xs, n), λ i => value(Cons(i, xs), tidy(body)), λ i => value(Cons(i, xs), body), λ i => each(Cons(i, xs)))),
+            cong_fn(λ(m: ℕ) => total(m, λ i => value([i, ..xs], tidy(body))), count(xs)),
+            total_same(value(xs, n), λ i => value([i, ..xs], tidy(body)), λ i => value([i, ..xs], body), λ i => each([i, ..xs]))
+        ),
     }
 }
 
 // The question written by hand: `f` is not needed, the letters are n and m.
-theorem example(n, m: Nat): total(n, λ i => total(i, λ j => j + m + 0) + 0) = total(n, λ i => total(i, λ j => j + m)) {
+theorem example(n, m: ℕ): total(n, λ i => total(i, λ j => j + m + 0) + 0) = total(n, λ i => total(i, λ j => j + m)) {
     flip(tidy_same([n, m], sum(letter(0), plus(sum(letter(0), plus(plus(letter(0), letter(3)), number(0))), number(0)))))
 }

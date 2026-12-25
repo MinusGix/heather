@@ -14,23 +14,23 @@ import std::memory::vec::room::programs;
 // The rooms that a new vector has, one after another, and all that it has asked for until then.
 fn room_after(grown: ℕ) → ℕ {
     match grown {
-        Zero => 0,
-        Succ(_) with (before) => before + (before + 4)
+        0 => 0,
+        _ + 1 with (before) => before + (before + 4)
     }
 }
 
 fn asked_after(grown: ℕ) → ℕ {
     match grown {
-        Zero => 0,
-        Succ(k) with (before) => before + room_after(Succ(k))
+        0 => 0,
+        k + 1 with (before) => before + room_after(Succ(k))
     }
 }
 
 // So the room at the end says how much it was, all in all.
 theorem all_asked(grown: ℕ): asked_after(grown) <= 2 * room_after(grown) {
     match grown {
-        Zero => by omega,
-        Succ(k) with (ih) => {
+        0 => by omega,
+        k + 1 with (ih) => {
             have next: room_after(Succ(k)) = room_after(k) + (room_after(k) + 4) := Refl();
             have all: asked_after(Succ(k)) = asked_after(k) + room_after(Succ(k)) := Refl();
             by omega

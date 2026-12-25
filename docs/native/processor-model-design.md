@@ -186,7 +186,7 @@ The replay knows these, and [leaves out others](../../bench/clock/README.md#what
 **306. Which processor?** "Ideally we could tune it to the machine we're on, having a default profile for an arch and the particular machine someone is using." So there are two:
 
 - **A usual profile for each architecture.** It is taken if nobody says anything, and it is the same wherever one compiles. For x86-64 that is Golden Cove for now.
-- **A profile of one's own machine,** which a command measures and writes into a file. Whoever names it in `heather.toml` or on the command line gets code for that machine. The name stands in the report, so nobody wonders why two computers made different code. **The command is there:** [`heather processor`](../../profiles/README.md) runs about 60 loops for four seconds and needs no compiler. That `heather build` reads the file comes with the first choice that the optimizer makes by it.
+- **A profile of one's own machine,** which a command measures and writes into a file. Whoever names it in `heather.toml` or on the command line gets code for that machine. The name stands in the report, so nobody wonders why two computers made different code. **The command is there:** [`heather processor`](../../profiles/README.md) runs about 60 loops for four seconds and needs no compiler. `heather build` takes the file with `processor = "processor.toml"` in `heather.toml` or `--processor`, and the report names it. No choice of the optimizer rests on it yet.
 
 A profile only says what things *cost*. Which instructions may be used is another setting, and a profile never turns one on.
 
@@ -200,5 +200,8 @@ Minus asks: "How much can we measure in representative cases without overfitting
 2. **From data, if a project has some.** It names several sets for a function, such as random, sorted and real keys. A run counts for each test how often it went wrong, and the counts go into a file in the project that one can read. So the code doesn't depend on who compiles.
 3. **What is used is a side and not a number.** For each choice the model knows from which rate on it pays, for example 40 of 100. If all sets are on one side of that, by a margin, the choice is clear. If they disagree, the one is taken whose worst case is less bad, and the report says so. A choice that only one set wants isn't made. That is what keeps it from being fitted to one case.
 4. **One set is left out and asked afterwards:** is the code faster on it, too?
+5. **Each value is seen once.** A processor learns a small set by heart if it comes again and again, and real data is new each time. *Measured* on Golden Cove, for a test that is random with half of the answers yes: 3.6 cycles for each if the same 2,048 bytes come again, 8.6 for 8,192 and 13.6 for 32,768 ([the loops](../../bench/clock/results.md)). So only the first way through the data counts, and it has at least some ten thousand tests.
+
+[An issue](../../issues/count-wrong-guesses-on-several-sets-of-data.md) says where to begin.
 
 **308. How sure must the model be?** It depends on how exact the model is, so the number is not a constant of ours: it is the error that the clock measures for the profile (`bench/clock/results.md`). For Golden Cove and the small model that is about a fifth. A profile with a larger error changes less.

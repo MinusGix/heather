@@ -84,7 +84,7 @@ struct Level {
 
 instance Descent<Level> {
     less := λ x y => x.size < y.size,
-    ends := WellFounded::via(nat_ends(), λ x => x.size)
+    ends := WellFounded::via(nat_ends, λ x => x.size)
 }
 
 fn halved(x: Level) → ℕ decreases x { if 1 < x.size { halved(Level::mk(x.size / 2)) + 1 } else { 0 } }

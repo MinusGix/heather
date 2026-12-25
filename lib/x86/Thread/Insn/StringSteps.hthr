@@ -145,8 +145,8 @@ namespace Strings {
 
     // Operands that are far enough from each other have no byte in common.
     theorem no_common(src, dst: Linear, n: ℕ, small: Le(n, pow(2, 64)), far: (ble(n, Bits::toNat(dst - src)) && ble(n, Bits::toNat(src - dst))) = true, i, j: ℕ, hi: Lt(i, n), hj: Lt(j, n), same: src + bv(i, 64) = dst + bv(j, 64)): Empty {
-        have at_src: Range::Has(Range::mk(src, n), src + bv(i, 64)) := eq_subst_r(λ(k: ℕ) => Lt(k, n), Linear::between(src, i, lt_of_lt_of_le(i, n, _, hi, small)), hi);
-        have at_dst: Range::Has(Range::mk(dst, n), src + bv(i, 64)) := eq_subst_r(λ(a: Linear) => Range::Has(Range::mk(dst, n), a), same.symm, eq_subst_r(λ(k: ℕ) => Lt(k, n), Linear::between(dst, j, lt_of_lt_of_le(j, n, _, hj, small)), hj));
+        have at_src: Range::mk(src, n).Has(src + bv(i, 64)) := eq_subst_r(λ(k: ℕ) => Lt(k, n), Linear::between(src, i, lt_of_lt_of_le(i, n, _, hi, small)), hi);
+        have at_dst: Range::mk(dst, n).Has(src + bv(i, 64)) := eq_subst_r(λ(a: Linear) => Range::mk(dst, n).Has(a), same.symm, eq_subst_r(λ(k: ℕ) => Lt(k, n), Linear::between(dst, j, lt_of_lt_of_le(j, n, _, hj, small)), hj));
         Range::apart(Range::mk(src, n), Range::mk(dst, n), le_of_leb(_, _, and_left(far)), le_of_leb(_, _, and_right(far)), src + bv(i, 64), at_src, at_dst)
     }
 
