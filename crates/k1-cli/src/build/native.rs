@@ -480,8 +480,9 @@ impl Questions {
         for (i, mut routine) in routines.into_iter().enumerate() {
             let refuse = |why: &str| refusal(&exports[routine.of], &format!("{}{why}", routine.trouble));
             let (answer, steps) = text_within(&mut trial, first + i, STEPS).map_err(|e| {
-                if e == too_long(THIS) { self.too_large(code, &routine) }
-                refuse(&e)
+                if e != too_long(THIS) { return refuse(&e) }
+                self.too_large(code, &routine);
+                refuse(&too_long(&format!("`{}`", routine.name)))
             })?;
             routine.steps = steps;
             if !routine.guard && let Some(stuck) = self.better(&self.whose(code, &routine), steps) {

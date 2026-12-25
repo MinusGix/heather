@@ -9,16 +9,22 @@ import std::data::list::list;
 import self::machine::encoded;
 
 namespace Native {
-    fn bytes_after(bytes: List<u8>) → Nat → Nat {
+    // The number goes on with these bytes. A step costs as much as the number is long, so it takes 64 bytes at once:
+    // `line` has those that wait, `scale` is 256 for each of them, and `free` says how many more it takes.
+    fn bytes_after(bytes: List<u8>) → (free, line, scale: Nat) → Nat → Nat {
         match bytes {
-            Nil => λ n => n,
-            Cons(b, _) with (rest) => λ n => rest(n * 256 + BitVec::toNat(b))
+            [] => λ _ line scale n => n * scale + line,
+            [b, .._] with (rest) => λ free line scale n => match free {
+                Zero => rest(63, BitVec::toNat(b), 256, n * scale + line),
+                Succ(free) => rest(free, line * 256 + BitVec::toNat(b), scale * 256, n),
+            },
         }
     }
 
-    // The kernel gives them as one number, all at once. It starts with a 1, for bytes that
-    // begin with zeros. Each byte multiplies it by 256 and is added.
-    fn answer(bytes: List<u8>) → Nat { 1 * bytes_after(bytes)(1) }
+    // The kernel gives them as one number, all at once. It starts with a 1, for bytes that begin with zeros.
+    fn answer(bytes: List<u8>) → Nat { 1 * bytes_after(bytes)(64, 0, 1, 1) }
+
+    theorem answer_is: answer([0, 1, 2]) = 0x1000102 { Refl() }
 }
 
 namespace Elf {
