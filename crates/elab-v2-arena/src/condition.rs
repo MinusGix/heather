@@ -52,7 +52,7 @@ impl Module {
                 "Nat::le_decide", "Nat::eq_decide"][..]),
             (&["&&"], &["Condition::also", "Condition::also_left", "Condition::also_right", "Condition::is_false"]),
             (&["||"], &["Condition::unless", "Condition::unless_left", "Condition::unless_right", "Condition::is_false"]),
-            (&["while", "for"], &["Loop::run", "Pair::mk", "Pair::Named", "Loop::Kept", "Loop::Kept::mk", "And", "And::mk"]),
+            (&["while", "for"], &["Loop::run", "Pair::mk", "Pair::Named", "Loop::KeptState", "Loop::KeptState::mk", "And", "And::mk"]),
             (&["while"], &["sub"]),
             (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
             (&["mut"], &["Pair", "Pair::mk", "Pair::Named"]),

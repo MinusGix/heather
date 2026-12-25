@@ -108,7 +108,7 @@ pub(super) fn is_tactic(name: &str) -> bool {
 pub(super) const SYNC: &str = "tactic needs a synchronized kernel context";
 
 /// A named hole with what was around it.
-pub(super) struct Passed { name: s::SymId, i: Index, ty: Local, ctx: Vec<(Option<s::SymId>, Local)>, lets: Vec<(Option<s::SymId>, usize, Local, Local)> }
+pub(super) struct Passed { name: s::SymId, i: Index, ty: Local, ctx: Vec<(Option<s::SymId>, Local)>, lets: Vec<(Option<s::SymId>, usize, Local, Local)>, starts: Vec<(usize, s::SymId)>, kept: Vec<super::kept::Known> }
 
 impl Elab<'_, '_> {
     #[cold]
@@ -375,17 +375,17 @@ impl Elab<'_, '_> {
         let e = self.hole(Some(name), expected).at(self.ast[i].span);
         let Some(found) = &self.module.holes else { return Err(e) };
         found.borrow_mut().push(*e);
-        self.passed.push(Passed { name, i, ty: expected, ctx: self.ctx.clone(), lets: self.lets.clone() });
+        self.passed.push(Passed { name, i, ty: expected, ctx: self.ctx.clone(), lets: self.lets.clone(), starts: self.starts.clone(), kept: self.kept_at.clone() });
         Ok(())
     }
 
     /// In `K.le_trans(?low, g)` only what comes after `?low` tells what it is
     /// between. So its goal is printed again when everything is there.
     pub(super) fn describe_passed(&mut self) {
-        for Passed { name, i, ty, ctx, lets } in std::mem::take(&mut self.passed) {
-            let around = (std::mem::replace(self.ctx, ctx), std::mem::replace(&mut self.lets, lets));
+        for Passed { name, i, ty, ctx, lets, starts, kept } in std::mem::take(&mut self.passed) {
+            let around = (std::mem::replace(self.ctx, ctx), std::mem::replace(&mut self.lets, lets), std::mem::replace(&mut self.starts, starts), std::mem::replace(&mut self.kept_at, kept));
             let e = self.hole(Some(name), ty).at(self.ast[i].span);
-            (*self.ctx, self.lets) = around;
+            (*self.ctx, self.lets, self.starts, self.kept_at) = around;
             if let Some(found) = &self.module.holes { found.borrow_mut().push(*e) }
         }
     }

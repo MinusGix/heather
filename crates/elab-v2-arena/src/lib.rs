@@ -720,12 +720,14 @@ impl Module {
     /// Elaborate a declaration, in the usual way and then in others.
     fn elaborated(&mut self, ast: &s::Ast<'_>, root: s::DeclId, accept: &mut impl FnMut(Checked), scratch: &mut Scratch) -> Result<()> {
         let started = if let Err(e) = self.fresh_parts(ast, root) { Err(e) } else if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, accept, scratch) };
-        started
+        let result = started
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e))
             .or_else(|e| self.retry_forward(ast, root, accept, scratch, e))
             .or_else(|e| self.retry_certain(ast, root, accept, scratch, e))
             .or_else(|e| self.retry_kept(ast, root, accept, scratch, e))
-            .or_else(|e| self.explain(ast, root, accept, scratch, e))
+            .or_else(|e| self.explain(ast, root, accept, scratch, e));
+        self.forget_kept();
+        result
     }
 
     /// Arguments are checked from left to right, and what is expected of a
@@ -782,7 +784,7 @@ impl Module {
         let again = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
         self.explaining = false;
-        if hole { return again.map_err(|found| if found.is_from_hole() { rejected } else { found }) }
+        if hole { return again.map_err(|found| if found.is_from_hole() || found.message == kept::AGAIN { rejected } else { found }) }
         again.map_err(|found| match found.shown {
             Some(_) => Box::new(Error { message: rejected.message, ..*found }),
             None => rejected,
@@ -1907,7 +1909,13 @@ impl<'a> Elab<'a, '_> {
                         self.params(std::slice::from_ref(p), d)?;
                         // `λ => e`, where the parser put both at the `λ`.
                         let unwritten = self.ast[p.kind.ty].span == p.kind.name.span;
-                        let given = self.ctx.last().unwrap().1;
+                        let mut given = self.ctx.last().unwrap().1;
+                        // The type that messages show for the state of a loop.
+                        if let Some(state) = self.a.kept_state_type(self.module, dom) && self.a.kept_state_type(self.module, given).is_none() {
+                            self.equate(given, state.plain)?;
+                            given = dom;
+                            self.ctx.last_mut().unwrap().1 = dom;
+                        }
                         if unwritten && self.tried(|el| el.equate(given, dom))?.is_err() {
                             let ty = self.format_local(dom, self.ctx.len() - 1);
                             return Err(tactics::err(format!("`λ =>` makes a function of `Unit`, and this one takes a `{ty}`. If the argument isn't used, write `λ _ =>`"))
@@ -2024,6 +2032,7 @@ impl<'a> Elab<'a, '_> {
             self.equate(u, state.plain).map_err(|e| self.mismatch(e, t, u).at(self.ast[i].span))?;
             return self.state_from(x, state, d)
         }
+        if let Some(x) = self.on_states(x, u, t)? { return Ok(x) }
         // A solved declaration body is checked against this exact signature
         // by K1. Avoid normalizing both equality endpoints twice. Nested
         // checks and comparisons that could solve implicits still run here.

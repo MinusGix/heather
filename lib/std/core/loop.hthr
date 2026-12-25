@@ -27,7 +27,7 @@ struct Lower<S>(m: S → Nat, s: S) {
 
 // The variables of a loop, with a proof of what every round keeps. Heather makes this of the state
 // where a proof needs such a claim, and nobody writes it: `now.lo` works without `now`.
-struct Loop::Kept<S>(keeps: S → Sort) {
+struct Loop::KeptState<S>(keeps: S → Sort) {
     now: S,
     kept: keeps(now)
 }

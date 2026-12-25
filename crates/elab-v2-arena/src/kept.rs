@@ -9,7 +9,7 @@
 //! doesn't keep then goes too, until nothing changes. In the end only those
 //! are left that a proof used, and what keeps them.
 //!
-//! The state of such a loop is the library's `Loop::Kept`, the variables with a
+//! The state of such a loop is the library's `Loop::KeptState`, the variables with a
 //! proof of the claims about them. So the claims go wherever the state goes:
 //! `now.lo` still is a variable of the loop, and `omega` knows what is kept.
 use super::*;
@@ -18,12 +18,12 @@ use loops::{Head, State};
 const LOOP: &str = "std::core::loop";
 const LOGIC: &str = "std::core::logic";
 /// The type of such a state. After it come its constructor and its fields.
-const KEPT: &str = "Loop::Kept";
+const KEPT: &str = "Loop::KeptState";
 const MAKE: u32 = 1;
 const NOW: u32 = 2;
 const PROOF: u32 = 3;
 /// The declaration has to be read again, with fewer guesses.
-const AGAIN: &str = "what a loop keeps isn't settled yet";
+pub(super) const AGAIN: &str = "what a loop keeps isn't settled yet";
 /// How often a declaration is read at most.
 const TRIES: usize = 24;
 /// How many comparisons one loop starts with.
@@ -68,7 +68,7 @@ pub(super) struct Keeping {
     /// The type of the variables, and the claims as a function of them.
     plain: E,
     family: E,
-    /// `Loop::Kept` of both.
+    /// `Loop::KeptState` of both.
     pub ty: E,
     /// Each claim as a function of the single variables.
     claims: Vec<E>,
@@ -118,9 +118,12 @@ impl Module {
                 }
             }
         }
-        *self.kept.get_mut() = Found::default();
+        // With a hole in it, `explain` reads it once more, and what was found holds there.
+        if result.as_ref().is_err_and(|e| e.is_from_hole()) { self.kept.get_mut().settled = true } else { self.forget_kept() }
         result
     }
+
+    pub(super) fn forget_kept(&mut self) { if self.kept.get_mut().on { *self.kept.get_mut() = Found::default() } }
 }
 
 /// Whether this is a function with a loop in its body.
@@ -228,6 +231,7 @@ impl Elab<'_, '_> {
         }
         let carrier = if self.is_nat(sides[0].1, d)? { E::NAT } else { sides[0].1 };
         let [low, high] = if g.below { [sides[0].0, sides[1].0] } else { [sides[1].0, sides[0].0] };
+        ensure(g.strict || !matches!(self.a.get(low), Zero | Lit(0)), "this is always true")?;
         let claim = if carrier == E::NAT {
             let ops = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?;
             let op = self.a.put(Global(ops[if g.strict { 3 } else { 2 }], 0))?;
@@ -523,6 +527,8 @@ impl Elab<'_, '_> {
             && self.tried(|el| el.equate(family, state.family))?.is_ok() { return Ok(x) }
         let claim = self.a.put(App(state.family, now))?;
         let claim = self.a.beta(claim)?;
+        // Nothing in the source says that this takes a tactic.
+        self.module.asked.set(true);
         let proof = self.by_call("omega", &[], claim, d).map_err(|mut e| {
             if e.message.starts_with("omega: ") {
                 let claim = self.format_local(claim, self.ctx.len());
@@ -532,6 +538,25 @@ impl Elab<'_, '_> {
         })?;
         let make = self.a.put(Global(state.id + MAKE, state.levels))?;
         self.a.apply(make, &[state.plain, state.family, now, proof])
+    }
+
+    /// A function on the variables, where one on states is expected.
+    pub(super) fn on_states(&mut self, x: E, u: E, t: E) -> Result<Option<E>> {
+        let (Pi(from, _), Pi(dom, rest)) = (self.a.get(self.a.solved(u)), self.a.get(self.a.solved(t))) else { return Ok(None) };
+        if self.a.kept_state_type(self.module, dom).is_none() || self.a.kept_state_type(self.module, from).is_some() || self.a.open_head(from) { return Ok(None) }
+        self.ctx.push((None, dom));
+        let (lifted, v) = (self.a.shift(dom, 1)?, self.a.put(Var(0))?);
+        let state = self.a.kept_state_type(self.module, lifted).ok_or("expected the state of a loop")?;
+        let (now, plain) = self.variables_of(v, state)?;
+        let (f, ty) = (self.a.shift(x, 1)?, self.a.shift(self.a.solved(u), 1)?);
+        let Pi(from, to) = self.a.get(ty) else { unreachable!() };
+        let to = self.a.sub(to, now)?;
+        let same = self.equate(from, plain).and_then(|()| self.equate(to, rest));
+        self.ctx.pop();
+        same?;
+        let call = self.a.put(App(f, now))?;
+        let call = self.a.beta(call)?;
+        self.a.put(Lam(dom, call)).map(Some)
     }
 
     /// What the loops around this place and those that a proof is about keep,
@@ -547,13 +572,15 @@ impl Elab<'_, '_> {
     }
 }
 
-/// `Loop::Kept<plain>(family)`
+/// `Loop::KeptState<plain>(family)`
 #[derive(Clone, Copy)]
 pub(super) struct KeptType { id: u32, levels: u32, pub plain: E, family: E }
 
 impl Arena {
     /// The parts of this type, if it is the state of a loop that keeps something.
-    pub(super) fn kept_state_type(&self, module: &Module, ty: E) -> Option<KeptType> {
+    pub(super) fn kept_state_type(&mut self, module: &Module, ty: E) -> Option<KeptType> {
+        // A hole that is filled still stands there, with its context as arguments.
+        let ty = if matches!(self.head_of(ty), Meta(_)) && !self.open_head(ty) { self.zonk(ty).ok()? } else { ty };
         let Global(id, levels) = self.head_of(ty) else { return None };
         if module.families.get(&id)?.owner != KEPT || module.library(LOOP, KEPT) != Some(id) { return None }
         let [plain, family] = self.head_args(ty).1[..] else { return None };

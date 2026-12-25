@@ -159,7 +159,7 @@ impl Elab<'_, '_> {
     /// from a theorem, as nothing more is known about that, and for other types.
     pub(super) fn named_parts(&mut self, (x, ty): (E, E), arm: &s::Arm, goal: Option<E>, d: usize) -> Result<Option<(E, E)>> {
         let (x, ty) = (self.a.zonk(x)?, self.a.zonk(ty)?);
-        if let Global(id, _) = self.a.head_of(x) && self.module.built_by(id).is_none() && self.proves(id) { return Ok(None) }
+        if let Global(id, _) = self.a.head_of(self.a.state_shown(self.module, x, false)) && self.module.built_by(id).is_none() && self.proves(id) { return Ok(None) }
         let mut parts = vec![];
         if !self.parts_of(arm.pat, (x, ty), &mut parts, d)? { return Ok(None) }
         let start = self.lets.len();
