@@ -277,7 +277,7 @@ namespace EditRow {
     }
 
     theorem nothing_filled(ys: List<u8>, r: Buffer(u32, Succ(ys.len()))): Filled(ys, r, 0) {
-        ⟨by omega, λ j less => match (by omega: Empty) {}⟩
+        ⟨by omega, λ j less => by omega⟩
     }
 
     theorem filled_all(

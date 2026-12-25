@@ -301,7 +301,7 @@ theorem take_whole(t: Text, n: ℕ, enough: t.len() <= n): t.take(n) = t {
     match t generalizing (n, enough) {
         [] => by ground(List::take),
         [c, ..t] with (later) => match n {
-            0 => false_elim(by omega),
+            0 => by omega,
             n + 1 => map_eq(λ rest => [c, ..rest], _, _, later(n, by omega)),
         },
     }
@@ -311,7 +311,7 @@ theorem drop_whole(t: Text, n: ℕ, enough: t.len() <= n): t.drop(n) = b"" {
     match t generalizing (n, enough) {
         [] => Refl(),
         [_, ..t] with (later) => match n {
-            0 => false_elim(by omega),
+            0 => by omega,
             n + 1 => later(n, by omega),
         },
     }

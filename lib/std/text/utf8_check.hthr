@@ -93,7 +93,7 @@ namespace Utf8 {
             [] => {
                 rw(-same) in size;
                 have none: 0 = m := size;
-                match (by omega: Empty) {}
+                by omega
             },
             [x, ..r] => {
                 let own := encode_char(x);
@@ -157,7 +157,7 @@ namespace Utf8 {
                 1 => byte_there(xs, n, i, i + 1, fits, 1, by omega, by omega),
                 2 => byte_there(xs, n, i, i + 2, fits, 2, by omega, by omega),
                 3 => byte_there(xs, n, i, i + 3, fits, 3, by omega, by omega),
-                _ => match (by omega: Empty) {},
+                _ => by omega,
             }
         }
     }
@@ -263,7 +263,7 @@ namespace Utf8 {
                     Inr(⟨Refl(), ends(xs, n, i, fits, h, is_b, text, go, n.toNat(), by omega, by omega), Refl()⟩)
                 }
             },
-            Inr(over) => match (by omega: Empty) {},
+            Inr(over) => by omega,
         }
     }
 
@@ -334,7 +334,7 @@ namespace Utf8 {
                     Inr(⟨Refl(), GoodUpTo::mk(by omega, text, ends(xs, n, i, fits, h, is_b, text, go))⟩)
                 }
             },
-            Inr(over) => match (by omega: Empty) {},
+            Inr(over) => by omega,
         }
     }
 
@@ -352,7 +352,7 @@ namespace Utf8 {
                 let ⟨_, text, all⟩ := on;
                 have same: i.toNat() = end.toNat() := by omega;
                 rw(same) in text;
-                GoodUpTo::mk(by omega, text, λ m longer in_n => match (by omega: Empty) {})
+                GoodUpTo::mk(by omega, text, λ m longer in_n => by omega)
             },
             Inr(over) => over.right,
         }

@@ -138,7 +138,7 @@ theorem next_line_with(
         have ⟨k, after, ends, stands⟩ := Text::stands_from_has(word, xs, from.toNat(), stop, by omega, some_word, h);
         rw(whole.symm) in stands;
         have first := before(k, after, by omega, stands);
-        false_elim(by omega)
+        by omega
     });
     if there: i.toNat() < n.toNat() {
         have ⟨on, inside, stands⟩ := match here {
