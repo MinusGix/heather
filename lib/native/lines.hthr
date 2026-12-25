@@ -1,5 +1,6 @@
 // The routines of a program that goes through the lines of a file: the next piece, the next line with a word, and the loop
 // that copies these lines.
+import std::text::regex::pattern_search;
 import std::text::search;
 import std::text::word_lines;
 import std::word;
@@ -29,6 +30,10 @@ register native WordLines::plain::native;
 fn WordLines::next::native → Native(WordLines::next) { by read }
 
 register native WordLines::next::native;
+
+fn next_near::native → Native(next_near) { by read }
+
+register native next_near::native;
 
 fn LineFile::copy_with(word: Text, from: &mut LineFile, to: &mut Noted<Output>) → Result<Unit, CopyError> { copy_lines(LineSearch::word(word), &mut from, &mut to) }
 
