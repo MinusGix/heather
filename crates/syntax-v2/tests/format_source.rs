@@ -332,7 +332,7 @@ fn the_next_layout() {
         assert_eq!(format_by(&once, &Rules::ALL).unwrap(), once);
         once
     };
-    // Values share a line, and so do plain facts. The order stays.
+    // In a theorem, values share a line, and so do plain facts. The order stays.
     assert_eq!(all("theorem pow_back({ p, q, k: ℕ }, hp: Prime(p), hq: Prime(q), apart: ¬(p = q), once: k % ((p - 1) * (q - 1)) = 1, x: Mod(p * q)): x ^ k = x { by ring }"),
         "theorem pow_back(
     { p, q, k: ℕ },
@@ -340,26 +340,31 @@ fn the_next_layout() {
     apart: ¬(p = q),
     once: k % ((p - 1) * (q - 1)) = 1,
     x: Mod(p * q),
-): x ^ k = x
-{
+): x ^ k = x {
     by ring
 }
 ");
     assert_eq!(all("fn grep_file<R: Read>(search: LineSearch(fits), disk: &mut D, name: Text, out: &mut W, errors: &mut E) → Result<Bool, CopyError> { a }"),
         "fn grep_file<R: Read>(
-    search: LineSearch(fits), disk: &mut D, name: Text, out: &mut W, errors: &mut E,
-) → Result<Bool, CopyError>
-{
+    search: LineSearch(fits),
+    disk: &mut D,
+    name: Text,
+    out: &mut W,
+    errors: &mut E,
+) → Result<Bool, CopyError> {
     a
 }
 ");
-    // A `<` in a type is no comparison.
-    assert_eq!(all("fn main<R: Read, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, fits: n <= len(args)) → Result<u8, Error> { a }"),
-        "fn main<R: Read, D: Files<R>, O: Write, E: Write>(
-    args: List<Text>, out: &mut O, errors: &mut E,
-    fits: n <= len(args),
-) → Result<u8, Error>
-{
+    // Each parameter of a function has a line. Names with one type are one parameter.
+    assert_eq!(all("fn joined<A: Number>({ m, n: ℕ }, left: Matrix<A, m, n>, right: Matrix<A, m, n>, x, y: A, fits: m <= n, more: List<A>) → A { a }"),
+        "fn joined<A: Number>(
+    { m, n: ℕ },
+    left: Matrix<A, m, n>,
+    right: Matrix<A, m, n>,
+    x, y: A,
+    fits: m <= n,
+    more: List<A>,
+) → A {
     a
 }
 ");
@@ -387,8 +392,7 @@ fn the_next_layout() {
 ", "theorem t(
     // The number of rounds.
     n: ℕ,
-): P(n)
-{
+): P(n) {
     proof
 }
 "] { assert_eq!(all(kept), kept); }
@@ -453,13 +457,16 @@ fn the_next_layout() {
     assert_eq!(all("theorem t: a = c {\n    calc {\n        a = b := h,\n        = c := g,\n    }\n}\n"),
         "theorem t: a = c {\n    calc {\n        a = b := h,\n        _ = c := g,\n    }\n}\n");
     assert_eq!(all("theorem t: P {\n    out.text = a ∧ errors.text = b\n        ∧ fine\n}\n"),
-        "theorem t: P {\n    out.text = a\n    ∧ errors.text = b\n    ∧ fine\n}\n");
-    // A long claim has a line for each part, at the sign that binds most loosely.
+        "theorem t: P {\n    out.text = a\n        ∧ errors.text = b\n        ∧ fine\n}\n");
+    // Two chains with the same first part.
+    assert_eq!(all("theorem t: P {\n    a ∧\n    b →\n    c\n}\n"), "theorem t: P {\n    a\n            ∧ b\n        → c\n}\n");
+    // A long claim has a line for each part, at the sign that binds most loosely, and those after the
+    // first one are further in.
     let long = |claim: &str| all(&format!("theorem t(a: ℕ): {claim} {{ proof }}")).replace("theorem t(a: ℕ):\n", "");
     let (p, q, r) = ("first_of_them(a, a, a, a, a, a, a, a)", "second_of_them(a, a, a, a, a, a, a, a)", "third_of_them(a, a, a, a, a, a, a, a)");
-    assert_eq!(long(&format!("{p} → {q} ∧ {r}")), format!("    {p}\n    → {q} ∧ {r}\n{{\n    proof\n}}\n"));
-    assert_eq!(long(&format!("{p} ↔ {q} ∧ {r}")), format!("    {p}\n    ↔ {q} ∧ {r}\n{{\n    proof\n}}\n"));
-    assert_eq!(long(&format!("{p} ∧ {q} ∧ {r}")), format!("    {p}\n    ∧ {q}\n    ∧ {r}\n{{\n    proof\n}}\n"));
+    assert_eq!(long(&format!("{p} → {q} ∧ {r}")), format!("    {p}\n        → {q} ∧ {r}\n{{\n    proof\n}}\n"));
+    assert_eq!(long(&format!("{p} ↔ {q} ∧ {r}")), format!("    {p}\n        ↔ {q} ∧ {r}\n{{\n    proof\n}}\n"));
+    assert_eq!(long(&format!("{p} ∧ {q} ∧ {r}")), format!("    {p}\n        ∧ {q}\n        ∧ {r}\n{{\n    proof\n}}\n"));
     // What stands under a `∀` stays with it.
     let under = format!("∀ b: ℕ, {p} → {q} → {r}");
     assert_eq!(long(&under), format!("    {under}\n{{\n    proof\n}}\n"));
