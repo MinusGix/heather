@@ -56,6 +56,13 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 
 `hgrep_promises` speaks of the text that the disk gives, and [`LineDisk::reads`](../lib/std/world/line_disk_right.hthr) says that this is what Linux sent, all of it and in order, or a beginning of it with a trouble.
 
+**What's next, in this order** (2026-12-25, from "files, terminal and clock"):
+
+1. The source as it stands: [[hgrep-as-it-is-written]] says how far that is.
+2. An output with a page: the second page of a program, or blocks from Linux.
+3. A line longer than the page. In Heather's own repository there are 86. The memory from Linux is there for it.
+4. `find_word` in place of `next_with`, once it says where its line begins and ends.
+
 ## Done when
 
 `hgrep` searches Heather's own repository with the patterns that people use, prints what `rg` prints, takes at most twice as long, and the theorem about the lines is for the bytes of the program.
