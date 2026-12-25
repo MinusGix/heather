@@ -67,7 +67,7 @@ theorem same_place(i: u64): i >> Native::Owning::InHeap::word_shift(Native::w64)
 
 theorem Native::whole_word_at(ws: List<u64>, i: u64): Native::word_of_item(Native::w64, i) = i.toNat() ∧ Native::item_at(Native::w64, ws, i) = Native::word_at(ws, i.toNat()) {
     have is_: Native::word_of_item(Native::w64, i) = i.toNat() := cong(λ(x: u64) => x.toNat(), _, _, same_place(i));
-    ⟨is_, (Native::Owning::InHeap::whole_item(_, _)).trans(cong(λ(n: Nat) => Native::word_at(ws, n), _, _, is_))⟩
+    ⟨is_, (Native::Owning::InHeap::whole_item(_, _)).trans(cong(λ(n: ℕ) => Native::word_at(ws, n), _, _, is_))⟩
 }
 
-theorem Native::whole_put(ws: List<u64>, i, x: u64): Native::put_item(Native::w64, ws, i, x) = ws.replace(i.toNat(), x) { cong_args(λ(n: Nat)(y: u64) => ws.replace(n, y), (Native::whole_word_at(ws, i)).left, Native::Owning::InHeap::whole_put(_, _, _)) }
+theorem Native::whole_put(ws: List<u64>, i, x: u64): Native::put_item(Native::w64, ws, i, x) = ws.replace(i.toNat(), x) { cong_args(λ(n: ℕ)(y: u64) => ws.replace(n, y), (Native::whole_word_at(ws, i)).left, Native::Owning::InHeap::whole_put(_, _, _)) }

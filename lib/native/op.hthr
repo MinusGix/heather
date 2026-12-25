@@ -94,9 +94,9 @@ namespace Native {
         // The lower bits of each lane. `to` is shorter, or this isn't chosen.
         shorter_lanes(from, to: Width),
         // Each lane shifted by the same number of bits, which is known.
-        shift_lanes(k: Shift, by_: Nat, w: Width),
+        shift_lanes(k: Shift, by_: ℕ, w: Width),
         // Lane `i` as a word.
-        lane_at(i: Nat, w: Width),
+        lane_at(i: ℕ, w: Width),
         // Lanes from as many words.
         gather_lanes(w: Width)
     }
@@ -155,14 +155,14 @@ namespace Native {
         // either.
         random,
         // `n` lanes at once.
-        lanes(n: Nat, o: LaneOp),
+        lanes(n: ℕ, o: LaneOp),
         // Places and what they lead to. These have a file of their own.
         owning(o: Owning::Op)
     }
 
     fn two(w: Width) → List<Ty> { [Ty::word(w), Ty::word(w)] }
 
-    fn lanes_take(n: Nat, o: LaneOp) → List<Ty> {
+    fn lanes_take(n: ℕ, o: LaneOp) → List<Ty> {
         match o {
             each_lane(_, w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))],
             every_lane(w) => [Ty::word(w)],
@@ -184,7 +184,7 @@ namespace Native {
         }
     }
 
-    fn lanes_give(n: Nat, o: LaneOp) → Ty {
+    fn lanes_give(n: ℕ, o: LaneOp) → Ty {
         match o {
             each_lane(_, w) => Ty::lanes(n, LaneTy::word(w)),
             every_lane(w) => Ty::lanes(n, LaneTy::word(w)),
@@ -278,105 +278,105 @@ namespace Native {
     // A larger one takes a register, like a word that is computed.
     fn in_instruction(w: Width, v: BitVec(bits(w))) → Bool {
         match w {
-            w64 => Bool::or(leb(Succ(BitVec::toNat(v)), 0x8000_0000), leb(0xffff_ffff_8000_0000, BitVec::toNat(v))),
+            w64 => leb(Succ(v.toNat()), 0x8000_0000) || leb(0xffff_ffff_8000_0000, v.toNat()),
             _ => true
         }
     }
 
     // ## What they compute
-    fn arith_of({ n: Nat }, k: Arith, x, y: BitVec(n)) → BitVec(n) {
+    fn arith_of({ n: ℕ }, k: Arith, x, y: BitVec(n)) → BitVec(n) {
         match k {
-            plus => BitVec::add(x, y),
-            minus => BitVec::sub(x, y),
-            times => BitVec::mul(x, y),
-            both => BitVec::band(x, y),
-            either => BitVec::bor(x, y),
-            differ => BitVec::bxor(x, y)
+            plus => x.add(y),
+            minus => x.sub(y),
+            times => x.mul(y),
+            both => x.band(y),
+            either => x.bor(y),
+            differ => x.bxor(y)
         }
     }
 
-    fn unary_of({ n: Nat }, k: Unary, x: BitVec(n)) → BitVec(n) {
+    fn unary_of({ n: ℕ }, k: Unary, x: BitVec(n)) → BitVec(n) {
         match k {
-            flip_bits => BitVec::complement(x),
-            negate => BitVec::neg(x),
-            count_ones => BitVec::popcount(x),
-            leading_zeros => BitVec::clz(x),
-            trailing_zeros => BitVec::ctz(x)
+            flip_bits => x.complement(),
+            negate => x.neg(),
+            count_ones => x.popcount(),
+            leading_zeros => x.clz(),
+            trailing_zeros => x.ctz()
         }
     }
 
-    fn compare_of({ n: Nat }, k: Compare, x, y: BitVec(n)) → Bool {
+    fn compare_of({ n: ℕ }, k: Compare, x, y: BitVec(n)) → Bool {
         match k {
-            equal => BitVec::eq_bit(x, y),
-            below => BitVec::unsigned_lt_bit(x, y),
-            at_most => BitVec::unsigned_le_bit(x, y),
-            signed_below => BitVec::signed_lt_bit(x, y)
+            equal => x.eq_bit(y),
+            below => x.unsigned_lt_bit(y),
+            at_most => x.unsigned_le_bit(y),
+            signed_below => x.signed_lt_bit(y)
         }
     }
 
-    fn shift_of({ n: Nat }, k: Shift, x, by_: BitVec(n)) → BitVec(n) {
+    fn shift_of({ n: ℕ }, k: Shift, x, by_: BitVec(n)) → BitVec(n) {
         match k {
-            left => BitVec::shift_left(x, BitVec::toNat(by_)),
-            right => BitVec::shift_right(x, BitVec::toNat(by_)),
-            signed_right => BitVec::arithmetic_shift_right(x, BitVec::toNat(by_)),
-            rotate_right => BitVec::rotr(x, BitVec::toNat(by_))
+            left => x.shift_left(by_.toNat()),
+            right => x.shift_right(by_.toNat()),
+            signed_right => x.arithmetic_shift_right(by_.toNat()),
+            rotate_right => x.rotr(by_.toNat())
         }
     }
 
     // All ones, or 0.
-    fn mask_of(n: Nat, b: Bool) → BitVec(n) {
+    fn mask_of(n: ℕ, b: Bool) → BitVec(n) {
         match b {
-            true => BitVec::all_ones(),
+            true => BitVec::all_ones,
             false => BitVec::ofNat(0)
         }
     }
 
     // The same by a number that is known.
-    fn shifted({ n: Nat }, k: Shift, a: BitVec(n), c: Nat) → BitVec(n) {
+    fn shifted({ n: ℕ }, k: Shift, a: BitVec(n), c: ℕ) → BitVec(n) {
         match k {
-            left => BitVec::shift_left(a, c),
-            right => BitVec::shift_right(a, c),
-            signed_right => BitVec::arithmetic_shift_right(a, c),
-            rotate_right => BitVec::rotr(a, c)
+            left => a.shift_left(c),
+            right => a.shift_right(c),
+            signed_right => a.arithmetic_shift_right(c),
+            rotate_right => a.rotr(c)
         }
     }
 
-    fn divide_of({ n: Nat }, k: Divide, x, y: BitVec(n)) → BitVec(n) {
+    fn divide_of({ n: ℕ }, k: Divide, x, y: BitVec(n)) → BitVec(n) {
         match k {
-            quotient => BitVec::udiv(x, y),
-            remainder => BitVec::urem(x, y),
-            signed_quotient => BitVec::sdiv(x, y),
-            signed_remainder => BitVec::srem(x, y)
+            quotient => x.udiv(y),
+            remainder => x.urem(y),
+            signed_quotient => x.sdiv(y),
+            signed_remainder => x.srem(y)
         }
     }
 
     // Of a product of twice the length.
-    fn high_half({ n: Nat }, x, y: BitVec(n)) → BitVec(n) { BitVec::ofNat(div(mul(BitVec::toNat(x), BitVec::toNat(y)), pow(2, n))) }
+    fn high_half({ n: ℕ }, x, y: BitVec(n)) → BitVec(n) { BitVec::ofNat(div(mul(x.toNat(), y.toNat()), pow(2, n))) }
 
     fn logic_of(k: Logic, a, b: Bool) → Bool {
         match k {
-            and => Bool::and(a, b),
-            or => Bool::or(a, b),
-            xor => Bool::xor(a, b)
+            and => a && b,
+            or => a || b,
+            xor => a.xor(b)
         }
     }
 
-    fn word_of({ n: Nat }, b: Bool) → BitVec(n) { BitVec::ofNat(of_bit(b)) }
+    fn word_of({ n: ℕ }, b: Bool) → BitVec(n) { BitVec::ofNat(of_bit(b)) }
 
-    fn or_zero({ n: Nat }, o: Option<BitVec(n)>) → BitVec(n) {
+    fn or_zero({ n: ℕ }, o: Option<BitVec(n)>) → BitVec(n) {
         match o {
-            None => BitVec::zero(),
+            None => BitVec::zero,
             Some(x) => x
         }
     }
 
     // The word at a place, and zero past the end. A load is only allowed before it.
-    fn word_at({ n: Nat }, xs: List<BitVec(n)>, i: Nat) → BitVec(n) { or_zero(xs.get(i)) }
+    fn word_at({ n: ℕ }, xs: List<BitVec(n)>, i: ℕ) → BitVec(n) { or_zero(xs.get(i)) }
 
     // Items that lie packed in words (`owning/packed`). Item `i` is in word `i >> 3` for bytes, and so on.
-    fn word_of_item(w: Width, i: BitVec(64)) → Nat { BitVec::toNat(BitVec::shift_right(i, BitVec::toNat(Owning::InHeap::word_shift(w)))) }
+    fn word_of_item(w: Width, i: BitVec(64)) → ℕ { i.shift_right(Owning::InHeap::word_shift(w).toNat()).toNat() }
 
-    fn in_its_word(w: Width, i: BitVec(64)) → BitVec(64) { BitVec::band(i, Owning::InHeap::last_in(w)) }
+    fn in_its_word(w: Width, i: BitVec(64)) → BitVec(64) { i.band(Owning::InHeap::last_in(w)) }
 
     fn has_item(w: Width, ws: List<BitVec(64)>, i: BitVec(64)) → Sort { word_of_item(w, i) < ws.len() }
 
@@ -385,90 +385,90 @@ namespace Native {
     fn put_item(w: Width, ws: List<BitVec(64)>, i: BitVec(64), x: BitVec(bits(w))) → List<BitVec(64)> { ws.replace(word_of_item(w, i), Owning::InHeap::with_item(w, word_at(ws, word_of_item(w, i)), in_its_word(w, i), x)) }
 
     // Adding up starts with this. `minus` has no law, so nobody adds up with it.
-    fn unit_of({ n: Nat }, k: Arith) → BitVec(n) {
+    fn unit_of({ n: ℕ }, k: Arith) → BitVec(n) {
         match k {
             times => BitVec::ofNat(1),
-            both => BitVec::all_ones(),
+            both => BitVec::all_ones,
             _ => BitVec::ofNat(0)
         }
     }
 
     // The words from `i` on, and zero past the end. A load is only allowed before it.
-    fn neighbours({ w: Nat }, n: Nat, xs: List<BitVec(w)>, i: Nat) → Lanes<BitVec(w), n> { Lanes::of(n, |j, _| word_at(xs, i + j)) }
+    fn neighbours({ w: ℕ }, n: ℕ, xs: List<BitVec(w)>, i: ℕ) → Lanes<BitVec(w), n> { Lanes::of(n, λ j _ => word_at(xs, i + j)) }
 
     // Two words as one, the first one low.
-    fn pair_of({ n: Nat }, m: Nat, low, high: BitVec(n)) → BitVec(m) { BitVec::ofNat(mul(BitVec::toNat(high), pow(2, n)) + BitVec::toNat(low)) }
+    fn pair_of({ n: ℕ }, m: ℕ, low, high: BitVec(n)) → BitVec(m) { BitVec::ofNat(mul(high.toNat(), pow(2, n)) + low.toNat()) }
 
     // All 64 bits of the product of the lower halves.
-    fn low_times(x, y: BitVec(64)) → BitVec(64) { BitVec::mul(BitVec::resize(BitVec::resize(x, 32), 64), BitVec::resize(BitVec::resize(y, 32), 64)) }
+    fn low_times(x, y: BitVec(64)) → BitVec(64) { x.resize(32).resize(64).mul(y.resize(32).resize(64)) }
 
     // `n` words, as a list.
-    fn listed_words(w: Width, n: Nat) → Vals(List::replicate(n, Ty::word(w))) → List<BitVec(bits(w))> {
+    fn listed_words(w: Width, n: ℕ) → Vals(List::replicate(n, Ty::word(w))) → List<BitVec(bits(w))> {
         match n {
-            Zero => |_| Nil,
-            Succ(_) with (rest) => |v| Cons(v.fst, rest(v.snd))
+            0 => λ _ => [],
+            _ + 1 with (rest) => λ v => [v.fst, ..rest(v.snd)]
         }
     }
 
-    theorem len_listed_words(w: Width, n: Nat): (v: Vals(List::replicate(n, Ty::word(w)))) → listed_words(w, n)(v).len() = n {
+    theorem len_listed_words(w: Width, n: ℕ): (v: Vals(List::replicate(n, Ty::word(w)))) → listed_words(w, n)(v).len() = n {
         match n {
-            Zero => |_| Refl(),
-            Succ(_) with (ih) => |v| cong_fn(|k| Succ(k), ih(v.snd))
+            0 => λ _ => Refl(),
+            _ + 1 with (ih) => λ v => cong_fn(λ k => Succ(k), ih(v.snd))
         }
     }
 
-    fn lanes_compute(n: Nat, o: LaneOp) → Vals(lanes_take(n, o)) → Val(lanes_give(n, o)) {
+    fn lanes_compute(n: ℕ, o: LaneOp) → Vals(lanes_take(n, o)) → Val(lanes_give(n, o)) {
         match o {
-            each_lane(k, _) => |v| Lanes::both(arith_of(k), v.fst, v.snd.fst),
-            every_lane(_) => |v| Lanes::all(n, v.fst),
-            load_lanes(_) => |v| neighbours(n, v.fst, BitVec::toNat(v.snd.fst)),
-            fold_lanes(k, _) => |v| Lanes::together(arith_of(k), unit_of(k), v.fst),
-            compare_lanes(k, _) => |v| Lanes::both(compare_of(k), v.fst, v.snd.fst),
-            logic_lanes(k) => |v| Lanes::both(logic_of(k), v.fst, v.snd.fst),
-            invert_lanes => |v| Lanes::each(Bool::not, v.fst),
-            any_lane => |v| Lanes::any(v.fst),
-            lane_bits(_) => |v| Lanes::bits(v.fst),
-            mask_lanes(w) => |v| Lanes::each(mask_of(bits(w)), v.fst),
-            store_lanes(_) => |v| stored(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst.items),
-            pair_lanes(w) => |v| Lanes::both(pair_of(bits(wider(w))), v.fst, v.snd.fst),
-            long_products => |v| Lanes::both(low_times, v.fst, v.snd.fst),
-            shorter_lanes(_, to) => |v| Lanes::each(|a| BitVec::resize(a, bits(to)), v.fst),
-            shift_lanes(k, c, _) => |v| Lanes::each(|a| shifted(k, a, c), v.fst),
-            lane_at(i, _) => |v| word_at(v.fst.items, i),
-            gather_lanes(w) => |v| Lanes::mk(listed_words(w, n)(v), len_listed_words(w, n)(v))
+            each_lane(k, _) => λ v => Lanes::both(arith_of(k), v.fst, v.snd.fst),
+            every_lane(_) => λ v => Lanes::all(n, v.fst),
+            load_lanes(_) => λ v => neighbours(n, v.fst, v.snd.fst.toNat()),
+            fold_lanes(k, _) => λ v => Lanes::together(arith_of(k), unit_of(k), v.fst),
+            compare_lanes(k, _) => λ v => Lanes::both(compare_of(k), v.fst, v.snd.fst),
+            logic_lanes(k) => λ v => Lanes::both(logic_of(k), v.fst, v.snd.fst),
+            invert_lanes => λ v => Lanes::each(Bool::not, v.fst),
+            any_lane => λ v => v.fst.any(),
+            lane_bits(_) => λ v => v.fst.bits(),
+            mask_lanes(w) => λ v => Lanes::each(mask_of(bits(w)), v.fst),
+            store_lanes(_) => λ v => stored(v.fst, v.snd.fst.toNat(), v.snd.snd.fst.items),
+            pair_lanes(w) => λ v => Lanes::both(pair_of(bits(wider(w))), v.fst, v.snd.fst),
+            long_products => λ v => Lanes::both(low_times, v.fst, v.snd.fst),
+            shorter_lanes(_, to) => λ v => Lanes::each(λ a => a.resize(bits(to)), v.fst),
+            shift_lanes(k, c, _) => λ v => Lanes::each(λ a => shifted(k, a, c), v.fst),
+            lane_at(i, _) => λ v => word_at(v.fst.items, i),
+            gather_lanes(w) => λ v => Lanes::mk(listed_words(w, n)(v), len_listed_words(w, n)(v))
         }
     }
 
     fn compute(o: Op) → Vals(takes(o)) → Val(gives(o)) {
         match o {
-            word(_, v) => |_| v,
-            flag(b) => |_| b,
-            data(_, xs) => |_| xs,
-            arith(k, _) => |v| arith_of(k, v.fst, v.snd.fst),
-            unary(k, _) => |v| unary_of(k, v.fst),
-            compare(k, _) => |v| compare_of(k, v.fst, v.snd.fst),
-            shift(k, _) => |v| shift_of(k, v.fst, v.snd.fst),
-            divide(k, _) => |v| divide_of(k, v.fst, v.snd.fst),
-            high_product => |v| high_half(v.fst, v.snd.fst),
-            logic(k) => |v| logic_of(k, v.fst, v.snd.fst),
-            invert => |v| Bool::not(v.fst),
-            select(_) => |v| Bool::select(v.fst, v.snd.fst, v.snd.snd.fst),
-            resize(_, w) => |v| BitVec::resize(v.fst, bits(w)),
-            signed_resize(_, w) => |v| BitVec::sresize(v.fst, bits(w)),
-            word_of_bit(_) => |v| word_of(v.fst),
-            bit_of_word(_) => |v| BitVec::bit_at(v.fst, BitVec::toNat(v.snd.fst)),
-            load(_) => |v| word_at(v.fst, BitVec::toNat(v.snd.fst)),
-            store(_) => |v| v.fst.replace(BitVec::toNat(v.snd.fst), v.snd.snd.fst),
-            size(_) => |v| BitVec::ofNat(v.fst.len()),
+            word(_, v) => λ _ => v,
+            flag(b) => λ _ => b,
+            data(_, xs) => λ _ => xs,
+            arith(k, _) => λ v => arith_of(k, v.fst, v.snd.fst),
+            unary(k, _) => λ v => unary_of(k, v.fst),
+            compare(k, _) => λ v => compare_of(k, v.fst, v.snd.fst),
+            shift(k, _) => λ v => shift_of(k, v.fst, v.snd.fst),
+            divide(k, _) => λ v => divide_of(k, v.fst, v.snd.fst),
+            high_product => λ v => high_half(v.fst, v.snd.fst),
+            logic(k) => λ v => logic_of(k, v.fst, v.snd.fst),
+            invert => λ v => ! v.fst,
+            select(_) => λ v => v.fst.select(v.snd.fst, v.snd.snd.fst),
+            resize(_, w) => λ v => v.fst.resize(bits(w)),
+            signed_resize(_, w) => λ v => v.fst.sresize(bits(w)),
+            word_of_bit(_) => λ v => word_of(v.fst),
+            bit_of_word(_) => λ v => v.fst.bit_at(v.snd.fst.toNat()),
+            load(_) => λ v => word_at(v.fst, v.snd.fst.toNat()),
+            store(_) => λ v => v.fst.replace(v.snd.fst.toNat(), v.snd.snd.fst),
+            size(_) => λ v => BitVec::ofNat(v.fst.len()),
             owning(o) => Owning::compute(o),
-            prefix(_) => |v| v.fst.take(BitVec::toNat(v.snd.fst)),
-            suffix(_) => |v| v.fst.drop(BitVec::toNat(v.snd.fst)),
-            load_item(w) => |v| item_at(w, v.fst, v.snd.fst),
-            store_item(w) => |v| put_item(w, v.fst, v.snd.fst, v.snd.snd.fst),
-            peek(w) => |v| item_at(w, (v.fst: Space).words, v.snd.snd.fst),
-            poke(w) => |v| Space { words: put_item(w, (v.fst: Space).words, v.snd.snd.fst, v.snd.snd.snd.fst), linux: (v.fst: Space).linux },
-            known => |_| true,
-            random => |v| v.fst,
+            prefix(_) => λ v => v.fst.take(v.snd.fst.toNat()),
+            suffix(_) => λ v => v.fst.drop(v.snd.fst.toNat()),
+            load_item(w) => λ v => item_at(w, v.fst, v.snd.fst),
+            store_item(w) => λ v => put_item(w, v.fst, v.snd.fst, v.snd.snd.fst),
+            peek(w) => λ v => item_at(w, (v.fst: Space).words, v.snd.snd.fst),
+            poke(w) => λ v => Space { words: put_item(w, (v.fst: Space).words, v.snd.snd.fst, v.snd.snd.snd.fst), linux: (v.fst: Space).linux },
+            known => λ _ => true,
+            random => λ v => v.fst,
             lanes(n, o) => lanes_compute(n, o)
         }
     }
@@ -476,60 +476,60 @@ namespace Native {
     // ## When they are allowed
     // The tests here are the ones that code can make, so a program that tests first
     // has the fact in the right form.
-    fn in_word({ n: Nat }, count: BitVec(n)) → Sort { BitVec::unsigned_lt_bit(count, BitVec::ofNat(n)) == true }
+    fn in_word({ n: ℕ }, count: BitVec(n)) → Sort { count.unsigned_lt_bit(BitVec::ofNat(n)) }
 
-    fn lowest({ n: Nat }) → BitVec(n) { BitVec::shift_left(BitVec::one(), sub(n, 1)) }
+    fn lowest({ n: ℕ }) → BitVec(n) { BitVec::shift_left(BitVec::one, sub(n, 1)) }
 
     // The one signed division whose result doesn't fit.
-    fn overflows({ n: Nat }, x, y: BitVec(n)) → Bool { Bool::and(BitVec::eq_bit(x, lowest()), BitVec::eq_bit(y, BitVec::complement(BitVec::zero()))) }
+    fn overflows({ n: ℕ }, x, y: BitVec(n)) → Bool { x.eq_bit(lowest) && y.eq_bit(BitVec::complement(BitVec::zero)) }
 
-    fn divides({ n: Nat }, k: Divide, x, y: BitVec(n)) → Sort {
+    fn divides({ n: ℕ }, k: Divide, x, y: BitVec(n)) → Sort {
         match k {
-            signed_quotient => Pair<BitVec::eq_bit(y, BitVec::zero()) == false, overflows(x, y) == false>,
-            signed_remainder => Pair<BitVec::eq_bit(y, BitVec::zero()) == false, overflows(x, y) == false>,
-            _ => BitVec::eq_bit(y, BitVec::zero()) == false
+            signed_quotient => (y.eq_bit(BitVec::zero) = false) × (overflows(x, y) = false),
+            signed_remainder => (y.eq_bit(BitVec::zero) = false) × (overflows(x, y) = false),
+            _ => y.eq_bit(BitVec::zero) = false
         }
     }
 
-    fn Lanes_fine(n: Nat, o: LaneOp) → Vals(lanes_take(n, o)) → Sort {
+    fn Lanes_fine(n: ℕ, o: LaneOp) → Vals(lanes_take(n, o)) → Sort {
         match o {
-            load_lanes(_) => |v| BitVec::toNat(v.snd.fst) + n <= v.fst.len(),
-            store_lanes(_) => |v| BitVec::toNat(v.snd.fst) + n <= v.fst.len(),
-            _ => |_| Unit
+            load_lanes(_) => λ v => v.snd.fst.toNat() + n <= v.fst.len(),
+            store_lanes(_) => λ v => v.snd.fst.toNat() + n <= v.fst.len(),
+            _ => λ _ => Unit
         }
     }
 
     fn Fine(o: Op) → Vals(takes(o)) → Sort {
         match o {
-            shift(_, _) => |v| in_word(v.snd.fst),
-            divide(k, _) => |v| divides(k, v.fst, v.snd.fst),
-            bit_of_word(_) => |v| in_word(v.snd.fst),
-            load(_) => |v| BitVec::toNat(v.snd.fst) < v.fst.len(),
-            store(_) => |v| BitVec::toNat(v.snd.fst) < v.fst.len(),
-            size(_) => |v| v.fst.len() < pow(2, 64),
-            prefix(_) => |v| BitVec::toNat(v.snd.fst) <= v.fst.len(),
-            suffix(_) => |v| BitVec::toNat(v.snd.fst) <= v.fst.len(),
-            load_item(w) => |v| has_item(w, v.fst, v.snd.fst),
-            store_item(w) => |v| has_item(w, v.fst, v.snd.fst),
-            peek(w) => |v| Pair<v.snd.fst = Space::first, has_item(w, (v.fst: Space).words, v.snd.snd.fst)>,
-            poke(w) => |v| Pair<v.snd.fst = Space::first, has_item(w, (v.fst: Space).words, v.snd.snd.fst)>,
-            data(_, xs) => |_| xs.len() < pow(2, 64),
-            known => |v| v.fst == true,
+            shift(_, _) => λ v => in_word(v.snd.fst),
+            divide(k, _) => λ v => divides(k, v.fst, v.snd.fst),
+            bit_of_word(_) => λ v => in_word(v.snd.fst),
+            load(_) => λ v => v.snd.fst.toNat() < v.fst.len(),
+            store(_) => λ v => v.snd.fst.toNat() < v.fst.len(),
+            size(_) => λ v => v.fst.len() < pow(2, 64),
+            prefix(_) => λ v => v.snd.fst.toNat() <= v.fst.len(),
+            suffix(_) => λ v => v.snd.fst.toNat() <= v.fst.len(),
+            load_item(w) => λ v => has_item(w, v.fst, v.snd.fst),
+            store_item(w) => λ v => has_item(w, v.fst, v.snd.fst),
+            peek(w) => λ v => (v.snd.fst = Space::first) × has_item(w, (v.fst: Space).words, v.snd.snd.fst),
+            poke(w) => λ v => (v.snd.fst = Space::first) × has_item(w, (v.fst: Space).words, v.snd.snd.fst),
+            data(_, xs) => λ _ => xs.len() < pow(2, 64),
+            known => λ v => v.fst == true,
             lanes(n, o) => Lanes_fine(n, o),
             owning(o) => Owning::Fine(o),
-            _ => |_| Unit
+            _ => λ _ => Unit
         }
     }
 
-    theorem word_at_right({ n: Nat }, xs: List<BitVec(n)>, i: Nat, h: i < xs.len()): word_at(xs, i) == at(xs, i, h) { cong(or_zero::<n>, xs.get(i), Some(at(xs, i, h)), read_index(xs, i, h).found) }
+    theorem word_at_right({ n: ℕ }, xs: List<BitVec(n)>, i: ℕ, h: i < xs.len()): word_at(xs, i) = at(xs, i, h) { cong(or_zero::<n>, xs.get(i), Some(at(xs, i, h)), read_index(xs, i, h).found) }
 
-    theorem lanes_stored({ w, n: Nat }, xs: List<BitVec(w)>, i: Nat, x: Lanes<BitVec(w), n>, there: i + n <= xs.len()): stored(xs, i, x.items).len() == xs.len() { len_stored(xs, i, x.items, carry(|m: Nat| i + m <= xs.len(), n, _, x.full, there)) }
+    theorem lanes_stored({ w, n: ℕ }, xs: List<BitVec(w)>, i: ℕ, x: Lanes<BitVec(w), n>, there: i + n <= xs.len()): stored(xs, i, x.items).len() = xs.len() { len_stored(xs, i, x.items, carry(λ(m: ℕ) => i + m <= xs.len(), n, _, x.full, there)) }
 
     // This is what the library loads.
-    theorem neighbours_are({ w: Nat }, n: Nat, xs: List<BitVec(w)>, i: Nat, there: i + n <= xs.len()): neighbours(n, xs, i) == Lanes::load(xs, i, n, there) {
-        Lanes::of_is(_, _, |j, less| {
+    theorem neighbours_are({ w: ℕ }, n: ℕ, xs: List<BitVec(w)>, i: ℕ, there: i + n <= xs.len()): neighbours(n, xs, i) = Lanes::load(xs, i, n, there) {
+        Lanes::of_is(_, _, λ j less => {
             have inside: i + j < xs.len() := by omega;
-            Eq::trans(Lanes::nth_load(xs, i, n, there, j, less), Eq::trans((read_index(xs, i + j, inside)).found, cong(|x: BitVec(w)| Some(x), _, _, word_at_right(xs, i + j, inside))))
+            Eq::trans(Lanes::nth_load(xs, i, n, there, j, less), Eq::trans((read_index(xs, i + j, inside)).found, cong(λ(x: BitVec(w)) => Some(x), _, _, word_at_right(xs, i + j, inside))))
         })
     }
 }
