@@ -94,7 +94,7 @@ fn it_reads_what_the_rust_lexer_reads() {
     let kinds: Vec<_> = KINDS.split_whitespace().collect();
     for inputs in inputs.chunks(200) {
         let out = at.run(at.0.join("caller"), inputs).stdout;
-        let mut words = out.chunks_exact(8).map(|w| u64::from_le_bytes(w.try_into().unwrap()));
+        let mut words = out.as_chunks().0.iter().map(|w| u64::from_le_bytes(*w));
         for input in inputs {
             let text = fs::read_to_string(input).unwrap();
             let count = words.next().unwrap() as usize;
@@ -128,9 +128,10 @@ fn hlex_counts_tokens() {
     assert_eq!(run(&["deep"]), (Some(2), String::new(), "hlex: a line has more than 64 values and braces inside each other\n".into()));
 }
 
-/// The numbers of the automaton are made by a script. The kernel checks them against the table, so this is only about who has to run it.
+/// The numbers of the automaton are made by a script, and so is the list of letters for the Rust lexer. The kernel checks
+/// the automaton against the table, so for that one this is only about who has to run it.
 #[test]
-fn the_automaton_is_up_to_date() {
+fn the_automaton_and_the_letters_are_up_to_date() {
     let out = Command::new(format!("{ROOT}/scripts/lexer-table")).arg("--check").output().unwrap();
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }

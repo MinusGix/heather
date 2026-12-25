@@ -12,6 +12,7 @@ mod section;
 mod readers;
 mod recursion;
 mod together;
+pub mod unicode_17;
 pub use fmt::{format_ast, format_by, format_source, format_width};
 pub use next::Rules;
 pub use lex::{Token, Kind, lex};

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Write lib/heather/syntax/steps.hthr, the automaton of the lexer, from the table in token.hthr.
+Also crates/syntax-v2/src/unicode_17.rs, for the lexer in Rust, from lib/std/text/letters.hthr.
 
-Run it after a change of the table:
+Run it after a change of the table or of the letters:
 
-    scripts/lexer-table            write the file
-    scripts/lexer-table --check    exit with 1 if it isn't up to date
+    scripts/lexer-table            write the files
+    scripts/lexer-table --check    exit with 1 if they aren't up to date
 
 Nothing rests on this script. `Automaton::right` in automaton.hthr has the kernel compare every number
 with the rules, so a mistake here only gives a file that doesn't check. It does the same as
@@ -332,7 +333,46 @@ namespace Automaton {{
     }}
 }}
 """
-path = SYNTAX / "steps.hthr"
-if "--check" in sys.argv: sys.exit(path.read_text() != text and f"{path} isn't up to date. Run scripts/lexer-table")
-path.write_text(text)
+
+# What a letter is, for the lexer in Rust. Rust's own `is_alphabetic` changes with the version of the compiler.
+REPOSITORY = SYNTAX.parent.parent.parent
+LETTERS = (REPOSITORY / "lib/std/text/letters.hthr").read_text()
+
+
+def changes(name):
+    found = re.search(rf"fn {name}(?:\(\))? → List<u32> \{{ \[([^\]]*)\]", LETTERS)
+    if not found: sys.exit(f"scripts/lexer-table can't find the list `{name}` in letters.hthr")
+    items, lines = found[1].split(", "), [""]
+    for item in items:
+        if len(lines[-1]) + len(item) > 112: lines.append("")
+        lines[-1] += f"{item}, "
+    return f"static {name.upper()}: [u32; {len(items)}] = [\n" + "".join(f"    {line.rstrip()}\n" for line in lines) + "];\n"
+
+
+rust = f"""//! Letters, numerals and white space, as Unicode 17 has them. Made by scripts/lexer-table from
+//! lib/std/text/letters.hthr, so that the lexer in Heather and the one in Rust read alike.
+//!
+//! Rust's `char::is_alphabetic` knows the Unicode of its own version: U+0558 isn't a letter for 1.97, and is one for
+//! 1.101. Two builds of Heather would read a file in two ways.
+
+/// Whether an odd number of these are at or before `c`: each list has the places where the answer changes.
+fn among(changes: &[u32], c: char) -> bool {{ changes.partition_point(|&at| at <= c as u32) % 2 == 1 }}
+
+/// The property `Alphabetic`.
+pub fn is_letter(c: char) -> bool {{ if c.is_ascii() {{ c.is_ascii_alphabetic() }} else {{ among(&LETTERS, c) }} }}
+
+/// The categories Nd, Nl and No: `7`, and also `²` and `½`.
+pub fn is_numeral(c: char) -> bool {{ if c.is_ascii() {{ c.is_ascii_digit() }} else {{ among(&NUMERALS, c) }} }}
+
+/// The property `White_Space`.
+pub fn is_white(c: char) -> bool {{ matches!(c, ' ' | '\\t'..='\\r') || among(&SPACES, c) }}
+
+{changes("letters")}
+{changes("numerals")}
+{changes("spaces")}"""
+
+files = {SYNTAX / "steps.hthr": text, REPOSITORY / "crates/syntax-v2/src/unicode_17.rs": rust}
+old = [str(path) for path, new in files.items() if not path.exists() or path.read_text() != new]
+if "--check" in sys.argv: sys.exit(f"Not up to date: {', '.join(old)}. Run scripts/lexer-table" if old else 0)
+for path, new in files.items(): path.write_text(new)
 print(f"{len(states)} states, {len(groups)} columns, {len(numbered)} rules, state {number[next_state(BEHIND, ord('}'))]} behind a value")
