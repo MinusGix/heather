@@ -22,7 +22,7 @@ Minus agreed on 2026-12-24 to delete the old rings, to have one name each for tu
 - [ ] **A fold for other operations.** `MonoidRel::fold(rel, op, m, xs)` and `foldr(xs, op, z)`. *Proposed:* `xs.sum(op)`, as in [the segment tree](../docs/library/seg-tree-after.hthr).
 - [ ] **Turning and joining equations.** Eleven names with 13,689 uses in 617 files of `lib/`. The plan is in [the spelling pass](../docs/library/spelling-pass.md#one-name-for-turning-and-joining-equations).
 - [ ] **One operation with its laws.** `Monoid<A>(op)` over `=`, and `MonoidRel<A>(rel, op)` over any relation. *Proposed:* one class over the `≈` of the type.
-- [ ] **Testing `x = y`.** `DecEq<A>` with `eq_dec` and `eq_bit`, `Decide<x = y>`, and `DecidableRel<A>(r)`. *Proposed:* `Decide<x = y>`, which `if h: x = y` finds. `DecEq` stays for a type
+- [ ] **Testing `x = y`.** `DecEq<A>` with `eq_dec` and `eq_bit`, `Decide<x = y>`, and `Decidable<A>(r)`, which is `∀ x, y: A, Decide<r(x, y)>` since 2026-12-24 and took the place of `DecidableRel` and `DecideLe`. Left: `DecEq<A>` is `Decidable<A>(=)` with a second field for the answer. *Proposed:* `Decide<x = y>`, which `if h: x = y` finds. `DecEq` stays for a type
   where every two values can be tested.
 
 `rangeFold(op, u, n, f)` stays. It isn't a second `∑`: the laws of `∑` and `∏` are both proved from it.

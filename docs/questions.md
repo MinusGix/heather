@@ -256,9 +256,9 @@ Files that show the style of new library code. The others will be written like t
   [hgrep.hthr](../examples/world/hgrep.hthr), a program down to Linux. Its last theorem says what each exit status promises
 - [multiset.hthr](../lib/std/finite/multiset.hthr): finite things
 - [matrix.hthr](../lib/std/linear/matrix.hthr): matrices, and [its README](../lib/std/linear/README.md). Questions 234 and 235 are about how they are written
-- [solve.hthr](../lib/std/linear/solve.hthr): `solve(A, b)` finds an `x` with `A * x ≈ b`, or the reason that there is none
+- [solve.hthr](../lib/std/linear/solve.hthr): `A.solve(b)` finds an `x` with `A * x ≈ b`, or the reason that there is none
 - [4-spaces.hthr](library/matrices/4-spaces.hthr): spaces, bases, the dimension, and that a linear map is a matrix. Question 236 is about it
-- [determinant.hthr](../lib/std/linear/determinant.hthr): the determinant, `det(A * B) ≈ det(A) * det(B)`, and that `A` has an inverse exactly if `det(A)` isn't 0
+- [determinant.hthr](../lib/std/linear/determinant.hthr): the determinant, `(A * B).det() ≈ A.det() * B.det()`, and that `A` has an inverse exactly if `A.det()` isn't 0
 - [shortest.hthr](../lib/std/graph/shortest.hthr): Dijkstra's algorithm on any graph
 - [Hello.hthr](../lib/x86/Thread/Programs/Hello.hthr): a whole program for Linux, from `out.send(b"Hello!\n")` to its bytes
 
