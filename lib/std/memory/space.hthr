@@ -49,11 +49,11 @@ fn little(bytes: List<u8>, k: Nat) → u64 {
 fn words_of(bytes: List<u8>, n: Nat) → List<u64> {
     match n generalizing (bytes) {
         Zero => Nil,
-        Succ(_) with (later) => Cons(little(bytes, 8), later(drop(bytes, 8)))
+        Succ(_) with (later) => Cons(little(bytes, 8), later(bytes.drop(8)))
     }
 }
 
-theorem words_of_len(bytes: List<u8>, n: Nat): len(words_of(bytes, n)) = n {
+theorem words_of_len(bytes: List<u8>, n: Nat): words_of(bytes, n).len() = n {
     match n generalizing (bytes) {
         Zero => Refl(),
         Succ(_) with (same) => map_eq(λ(k: Nat) => Succ(k), _, _, same(_))
@@ -69,14 +69,14 @@ namespace Space {
     fn grow(self: &mut Space, at, pages: u64) → Bool {
         let a := self.linux.ask(request(at, pages));
         if a.word = address(at) {
-            self.words := append(self.words, words_of(a.bytes, (512 * pages).toNat()));
+            self.words := self.words ++ words_of(a.bytes, (512 * pages).toNat());
             true
         } else { false }
     }
 
     // What that leaves behind: the memory is longer, or it is as before and Linux said no.
     inductive Grew(s: Space, at, pages: u64): Bool → Space → Sort {
-        yes(new: List<u64>, after: Space, is: after.words = append(s.words, new), long: len(new) = (512 * pages).toNat()): Grew(s, at, pages, true, after),
+        yes(new: List<u64>, after: Space, is: after.words = s.words ++ new, long: new.len() = (512 * pages).toNat()): Grew(s, at, pages, true, after),
         no(after: Space, is: after.words = s.words, said: ¬(((Thing::ask(s.linux, request(at, pages))).fst).word = address(at))): Grew(s, at, pages, false, after)
     }
 
@@ -89,22 +89,22 @@ namespace Space {
 
     // # Working on a part of it
     // The `n` words from `start` on. The caller has to know that they are there.
-    fn Has(s: Space, start, n: u64) → Sort { start.toNat() + n.toNat() <= len(s.words) }
+    fn Has(s: Space, start, n: u64) → Sort { start.toNat() + n.toNat() <= s.words.len() }
 
-    fn part(s: Space, start, n: u64) → List<u64> { window(s.words, start.toNat(), start.toNat() + n.toNat()) }
+    fn part(s: Space, start, n: u64) → List<u64> { s.words.window(start.toNat(), start.toNat() + n.toNat()) }
 
-    theorem part_len(s: Space, start, n: u64, there: s.Has(start, n)): len(s.part(start, n)) = n.toNat() {
+    theorem part_len(s: Space, start, n: u64, there: s.Has(start, n)): s.part(start, n).len() = n.toNat() {
         rw(part, len_window(s.words, start.toNat(), start.toNat() + n.toNat(), there));
         by omega
     }
 
     // `f` works on these words, as on a buffer, and they are there afterwards as it leaves them.
-    fn on<R>(self: &mut Space, start, n: u64, there: self.Has(start, n), f: (ws: List<u64>) → len(ws) = n.toNat() → Pair<R, List<u64>>) → R {
+    fn on<R>(self: &mut Space, start, n: u64, there: self.Has(start, n), f: (ws: List<u64>) → ws.len() = n.toNat() → Pair<R, List<u64>>) → R {
         let (r, ws) := f(self.part(start, n), part_len(self, start, n, there));
-        self.words := put_window(self.words, start.toNat(), ws);
+        self.words := self.words.put_window(start.toNat(), ws);
         r
     }
 
     // The same for an `f` that only reads.
-    fn see<R>(self: Space, start, n: u64, there: self.Has(start, n), f: (ws: List<u64>) → len(ws) = n.toNat() → R) → R { f(self.part(start, n), part_len(self, start, n, there)) }
+    fn see<R>(self: Space, start, n: u64, there: self.Has(start, n), f: (ws: List<u64>) → ws.len() = n.toNat() → R) → R { f(self.part(start, n), part_len(self, start, n, there)) }
 }

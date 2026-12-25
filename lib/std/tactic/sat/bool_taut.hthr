@@ -287,7 +287,7 @@ fn bool_taut(s: SnapInfo, kit: KitRefs, k: BoolRefs, infer_head: NatMap<SHead>) 
                 match is_bool(k, infer_head, h) {
                     false => NotBoolean(h),
                     true => {
-                        let fuel := len(s.nodes);
+                        let fuel := s.nodes.len();
                         let l := bool_reify(k, s, fuel, lr.fst, empty_atoms());
                         let r := bool_reify(k, s, fuel, lr.snd, l.t);
                         bool_decide(k, kit, l, r)

@@ -15,13 +15,13 @@ import self::lists;
 
 struct Slots<A, n: Nat> {
     slots: List<Option<A>>,
-    size: ∥len(slots) = n∥
+    size: ∥slots.len() = n∥
 }
 
-fn Slots::new<A, n: Nat>() → Slots<A, n> { Slots { slots: replicate(n, None), size: Squash::mk(len_replicate(n, None)) } }
+fn Slots::new<A, n: Nat>() → Slots<A, n> { Slots { slots: List::replicate(n, None), size: Squash::mk(len_replicate(n, None)) } }
 
 // What `omega` knows about slots.
-theorem Slots::has_size<A, n: Nat>(s: Slots<A, n>): len(s.slots) = n { Squash::recover_with(s.size, eq_dec(_, _)) }
+theorem Slots::has_size<A, n: Nat>(s: Slots<A, n>): s.slots.len() = n { Squash::recover_with(s.size, eq_dec(_, _)) }
 
 register omega Slots::has_size;
 
@@ -33,13 +33,13 @@ namespace Slots<A, n: Nat> {
     fn get(self: Slots<A, n>, i: Nat, h: self.Written(i)) → A { Option::get(self.look(i), h) }
 
     fn set(self: &mut Slots<A, n>, i: Nat, x: A, h: ∥i < n∥ := by omega) {
-        self := Slots { slots: replace(self.slots, i, Some(x)), size: Squash::mk(List::size_replace(self.slots, i, Some(x), self.has_size())) };
+        self := Slots { slots: self.slots.replace(i, Some(x)), size: Squash::mk(List::size_replace(self.slots, i, Some(x), self.has_size())) };
     }
 
     // Moves the item out. After that the slot counts as not written.
     fn take(self: &mut Slots<A, n>, i: Nat, h: self.Written(i)) → A {
         let x := self.get(i, h);
-        self := Slots { slots: replace(self.slots, i, None), size: Squash::mk(List::size_replace(self.slots, i, None, self.has_size())) };
+        self := Slots { slots: self.slots.replace(i, None), size: Squash::mk(List::size_replace(self.slots, i, None, self.has_size())) };
         x
     }
 }
@@ -62,7 +62,7 @@ theorem Slots::look_set<A, n: Nat>(s: Slots<A, n>, i: Nat, x: A, h: i < n, j: Na
 theorem Slots::look_get<A, n: Nat>(s: Slots<A, n>, i: Nat, h: s.Written(i)): s.look(i) = Some(s.get(i, h)) { Option::some_get(s.look(i), h) }
 
 theorem Slots::written_below<A, n: Nat>(s: Slots<A, n>, i: Nat, h: s.Written(i)): i < n {
-    have below: i < len(s.slots) := List::slot_below(s.slots, i, h);
+    have below: i < s.slots.len() := List::slot_below(s.slots, i, h);
     by omega
 }
 
@@ -86,5 +86,5 @@ theorem Slots::look_take<A, n: Nat>(s: Slots<A, n>, i: Nat, h: s.Written(i), j: 
 // Slots are known by what `look` says.
 theorem Slots::ext<A, n: Nat>({ s, t: Slots<A, n> }, same: ∀ i: Nat, s.look(i) = t.look(i)): s = t {
     have slots: s.slots = t.slots := List::slots_ext(s.slots, t.slots, s.has_size().trans(t.has_size().symm), same);
-    eq_subst_r(λ xs => ∀ size: ∥len(xs) = n∥, s = Slots::mk(xs, size), slots, λ _ => Refl())(t.size)
+    eq_subst_r(λ xs => ∀ size: ∥xs.len() = n∥, s = Slots::mk(xs, size), slots, λ _ => Refl())(t.size)
 }

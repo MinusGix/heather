@@ -45,6 +45,8 @@ import x86::Virt::Rights;
 import x86::Virt::Space;
 import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Swap;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::filter };
 
 namespace SvmGuest {
     // INT1, INT3 and INTO count as exceptions.
@@ -81,7 +83,7 @@ namespace SvmGuest {
     // The count, the bytes, and unusually anything after them.
     fn codeSlots(bytes: List<Byte>) → Sem(List<Vmcb::Slot>) {
         let spare <- if (<- Sem::shows(Choice::svmReportsFree)) { Sem::pure(Bits::toBytes((<- Sem::anyBits(120)))) } else { Sem::pure(Nil) };
-        let all = append(Cons(Bits::ofNat(8, List::length(bytes)), bytes), List::drop(List::length(bytes), spare));
+        let all = Cons(Bits::ofNat(8, List::length(bytes)), bytes) ++ List::drop(List::length(bytes), spare);
         Sem::pure(List::map(|x| Vmcb::Slot(offset = Vmcb::instructionBytes + x.snd, bytes = 1, value = Bits::zext(64, x.fst)), List::zipIdx(all)))
     }
 
@@ -100,7 +102,7 @@ namespace SvmGuest {
 
     fn report(x: SvmExit, event: EventWord) → Sem(List<Vmcb::Slot>) {
         let c <- Sem::cpu;
-        Sem::pure(append(append(Vmcb::words([(Vmcb::exitCode, Bits::ofNat(64, x.code)), (Vmcb::exitInfo1, (<- orZero(x.info1, reservedInfo(x).fst))), (Vmcb::exitInfo2, (<- orZero(x.info2, reservedInfo(x).snd))), (Vmcb::exitIntInfo, event)]), Vmcb::slotsIf(CpuModel::has(c, Feature::nrips), Vmcb::words([(Vmcb::nextRip, Option::getD(x.nextRip, bv(0, 64)))]))), Vmcb::slotsIf(CpuModel::has(c, Feature::decodeAssists), (<- codeSlots(x.bytes)))))
+        Sem::pure((Vmcb::words([(Vmcb::exitCode, Bits::ofNat(64, x.code)), (Vmcb::exitInfo1, (<- orZero(x.info1, reservedInfo(x).fst))), (Vmcb::exitInfo2, (<- orZero(x.info2, reservedInfo(x).snd))), (Vmcb::exitIntInfo, event)]) ++ Vmcb::slotsIf(CpuModel::has(c, Feature::nrips), Vmcb::words([(Vmcb::nextRip, Option::getD(x.nextRip, bv(0, 64)))]))) ++ Vmcb::slotsIf(CpuModel::has(c, Feature::decodeAssists), (<- codeSlots(x.bytes))))
     }
 
     // Two fields for encrypted guests may be cleared.
@@ -140,18 +142,18 @@ namespace SvmGuest {
         let all: List<Vmcb::Slot> = Cons(Vmcb::Slot(offset = Vmcb::intControl, bytes = 2, value = pending), Cons(Vmcb::Slot(offset = Vmcb::interruptShadow, bytes = 1, value = shadow), (<- Vmcb::exchanged(g.vmcb))));
         let unused = if Regs::in64BitMode((<- Sem::regs)) { [Vmcb::limit(Save::cs), Vmcb::base(Save::cs)] } else { Nil };
         let written <- Area::dropAny(|x| List::contains(g.adjusted, (x.offset, x.value)) || List::contains(unused, x.offset), all);
-        Sem::pure(append((<- Sem::mapM(Vmcb::unobserved, (<- Sem::mapM(openBits, written)))), records))
+        Sem::pure((<- Sem::mapM(Vmcb::unobserved, (<- Sem::mapM(openBits, written)))) ++ records)
     }
 
     fn spentControls(g: SvmGuest) → Sem(List<Vmcb::Slot>) { Sem::pure(Cons(Vmcb::Slot(offset = Vmcb::eventInj, bytes = 8, value = bv(0, 64)), Vmcb::slotsIf(CpuModel::has((<- Sem::cpu), Feature::busLockThreshold), [Vmcb::Slot(offset = Vmcb::busLocks, bytes = 2, value = Vmcb::word(g.vmcb, Vmcb::busLocks))]))) }
 
     fn savedState(g: SvmGuest, code: Nat, event: EventWord) → Sem(List<Vmcb::Slot>) {
         let state <- guestState(g, event);
-        let lost: Sem(List<Vmcb::Slot>) = { Sem::pure(append((<- Vmcb::scrambled(state)), (<- spentControls(g)))) };
+        let lost: Sem(List<Vmcb::Slot>) = { Sem::pure((<- Vmcb::scrambled(state)) ++ (<- spentControls(g))) };
         if (<- Sem::showsIf(Choice::shutdownLosesGuest, beq(code, SvmExit::shutdown))) {
             <- Sem::maybe({ Virt::storePhysical(g.address + Save::start, (<- Sem::anyBits(8 * (Address::pageBytes - Save::start)))) });
             lost
-        } else if bne(code, SvmExit::invalid) { Sem::pure(append(state, (<- spentControls(g)))) } else { if (<- Sem::shows(Choice::refusedVmrunSaves)) { lost } else { Sem::pure(Nil) } }
+        } else if bne(code, SvmExit::invalid) { Sem::pure(state ++ (<- spentControls(g))) } else { if (<- Sem::shows(Choice::refusedVmrunSaves)) { lost } else { Sem::pure(Nil) } }
     }
 
     fn reloadSegments → Sem(Unit) {
@@ -205,7 +207,7 @@ namespace SvmGuest {
         <- SegmentLoad::mayDropUpperRsp;
         let log <- logged(g, x.code);
         let state <- savedState(g, x.code, event);
-        let slots = append(append(append(log, state), (<- report(x, event))), (<- cleared(g)));
+        let slots = ((log ++ state) ++ (<- report(x, event))) ++ (<- cleared(g));
         <- Vmcb::storeSlots(g.address, slots);
         <- loadHost(g);
         <- Virt::setVirt(|s| s with { mode = VirtMode::bare, gif = false, leases = List::filter(|y| beq(y.start / Address::pageBytes, g.saveArea / Address::pageBytes), s.leases) });

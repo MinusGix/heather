@@ -76,10 +76,10 @@ namespace Native {
     // after that. The guard reads them there, and gives all of these words back.
     fn looking(words: Nat, ways: Ways()) → Convention {
         let over := way(leb(words, 6), 0, sub(words, 5));
-        Convention::mk(append([4, 3, 2, 1, 5, 6], places_from(sub(words, 6))(16)), match ways {
+        Convention::mk(List::append([4, 3, 2, 1, 5, 6], places_from(sub(words, 6))(16)), match ways {
             Cons(_, Nil) => [0, 7, 8],
             _ => [7, 8]
-        }, append([4, 3, 2, 1, 5, 6, 9, 10, 11, 12, 13, 14], places_from(over)(15)), over)
+        }, List::append([4, 3, 2, 1, 5, 6, 9, 10, 11, 12, 13, 14], places_from(over)(15)), over)
     }
 
     // ## Before the routine starts
@@ -117,10 +117,10 @@ namespace Native {
     theorem given_again({ own: Rights }, { f, g: Frame(own) }, { may, may': Nat → Bool }, A: Areas(own, f, may), B: Areas(own, g, may'), at_: (i: Nat) → B.at_(i) = A.at_(i), n, n': Nat, v, v': Convention, us: List<Ty>, vs: Vals(us), s, s': Mach, same_: (i: Nat) → i < after_params(us)(0) → s'.at(seen_inside(n', nth_place(v'.args)(i))) = s.at(seen_inside(n, nth_place(v.args)(i))), mem: (i: Nat) → Bytewise::Agree(s'.mem.bytes, s.mem.bytes, A.at_(i)), things: (k: Lent) → Kept_thing(A.at_, k, s.mem, s'.mem), h: GivenInside(A, n, v, us, vs, s)): GivenInside(B, n', v', us, vs, s') {
         let u := from_inside(n, v);
         let u' := from_inside(n', v');
-        params_carried(A.at_, B.at_, first_words(append(u.kept, u.args), s), first_words(append(u'.kept, u'.args), s'), Same_things::of(at_(_), things), us)(vs, Succ(len(v.kept)), Succ(len(v'.kept)), own_areas(us)(first_own), own_areas(us)(first_own), λ j below => {
-            have here: s'.at(nth_place(append(u'.kept, u'.args))(Succ(len(v'.kept)) + j)) = s'.at(seen_inside(n', nth_place(v'.args)(j))) := map_eq(s'.at, _, _, argument_inside(n', v', j));
-            have there: s.at(nth_place(append(u.kept, u.args))(Succ(len(v.kept)) + j)) = s.at(seen_inside(n, nth_place(v.args)(j))) := map_eq(s.at, _, _, argument_inside(n, v, j));
-            here.trans(same_(j, below_part(Succ(len(v.kept)), j, _, _, after_from(us)(Succ(len(v.kept))), below)).trans(there.symm))
+        params_carried(A.at_, B.at_, first_words(u.kept ++ u.args, s), first_words(u'.kept ++ u'.args, s'), Same_things::of(at_(_), things), us)(vs, Succ(v.kept.len()), Succ(v'.kept.len()), own_areas(us)(first_own), own_areas(us)(first_own), λ j below => {
+            have here: s'.at(nth_place(u'.kept ++ u'.args)(Succ(v'.kept.len()) + j)) = s'.at(seen_inside(n', nth_place(v'.args)(j))) := map_eq(s'.at, _, _, argument_inside(n', v', j));
+            have there: s.at(nth_place(u.kept ++ u.args)(Succ(v.kept.len()) + j)) = s.at(seen_inside(n, nth_place(v.args)(j))) := map_eq(s.at, _, _, argument_inside(n, v, j));
+            here.trans(same_(j, below_part(Succ(v.kept.len()), j, _, _, after_from(us)(Succ(v.kept.len())), below)).trans(there.symm))
         }, all_same(λ i j => Carried(A.at_(i), s.mem.bytes, B.at_(j), s'.mem.bytes), λ i w p xs x => eq_subst_l(λ(r: Range) => Lies(w, s'.mem.bytes, r, p, xs), at_(i), lies_same(w, s.mem.bytes, s'.mem.bytes, A.at_(i), p, xs, x, mem(i))), us)(_), h)
     }
 
@@ -211,7 +211,7 @@ namespace Native {
         have pushed: Range::Inside(Range::mk(View::down(x), 8), frame_range(j)) := λ a in_ => slot_inside(j, m, return_slot(m, over), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, 8), a), down_, in_));
         have out_same: ((a: Linear) → (Range::Has(frame_range(j), a) → Empty) → y.mem(a) = x.mem(a)) := λ a out => Bytewise::write_out(x.mem, 8, View::down(x), on, a, leb_false(_, _, not_has(_, 8, λ bad => out(pushed(a, bad)))));
         have agree: ((i: Nat) → Bytewise::Agree(y.mem, x.mem, A.at_(i))) := λ i a in_ => out_same(a, λ bad => (A.reads(i)).snd(a, inside(a, bad), in_));
-        have same_regs: ((l: Nat) → l < 15 → nth(all_regs(x.gpr), l) = Some(s.at(l))) := λ l small => Eq::trans(arr.regs(l, small), map_eq(λ(x: Bits(64)) => Some(x), _, _, entered_reg(F, regs, bare(x.mem), l, small)));
+        have same_regs: ((l: Nat) → l < 15 → all_regs(x.gpr).get(l) = Some(s.at(l))) := λ l small => Eq::trans(arr.regs(l, small), map_eq(λ(x: Bits(64)) => Some(x), _, _, entered_reg(F, regs, bare(x.mem), l, small)));
         have arrived: Arrived(own, j, m, changing((o.sums(g)).wrote), B, gbase, on, s.at, y) := Arrived::mk(Refl(), down_, row_seen(row_same(arr.row, λ p big => entered_wide(F, regs, bare(x.mem), p, big)), Refl()), same_regs, arr.kept, low_on, called_view(x, _, on, gbase, down_), λ i small => agree(0, _, in_stock(A, _, Range::at(home_of(A), _, i, small))).trans(arr.stocked(i, small)), arr.up);
         let e := entered(j, s.at, bare(y.mem));
         have seen: ((p: Nat) → p < 15 + over → e.at(seen_inside(m, p)) = s.at(p)) := seen_same(F, m, over, room1, few, s, bare(y.mem), λ i small => chain(pushed_slot(F, m, over, room1, few, x, flip(arr.sp), on, gbase, i, small), flip(entered_slot(F, regs, bare(x.mem), i, small))));
@@ -265,7 +265,7 @@ namespace Native {
     fn stub_size → Nat { stop_at + code_size(stop_lines) }
 
     // It calls the guard, tests the answer, and stops after a no.
-    fn stub_lines(ask, on: Bits(64)) → List<AsmLine> { Cons(call_line(ask), append(test_lines, Cons(jcc_line(Cond::notEqual, on), stop_lines))) }
+    fn stub_lines(ask, on: Bits(64)) → List<AsmLine> { Cons(call_line(ask), test_lines ++ Cons(jcc_line(Cond::notEqual, on), stop_lines)) }
 
     theorem stub_sized(ask, on: Bits(64)): code_size(stub_lines(ask, on)) = stub_size { Refl() }
 
@@ -294,7 +294,7 @@ namespace Native {
 
     theorem stub_parts(own: Rights, base: Linear, e: Stub, h: Lines(own, base, stub_lines(e.ask, e.on))): StubParts(own, base, e) {
         let jump := jcc_line(Cond::notEqual, e.on);
-        let a := lines_append(own, base, [call_line(e.ask)], append(test_lines, Cons(jump, stop_lines)), h);
+        let a := lines_append(own, base, [call_line(e.ask)], test_lines ++ Cons(jump, stop_lines), h);
         let b := lines_append(own, _, test_lines, Cons(jump, stop_lines), a.snd);
         have here: Lines(own, after_bytes(base, jump_at), Cons(jump, stop_lines)) := lines_after(own, base, 5, code_size(test_lines), test_lines, _, Refl(), b.snd);
         let c := lines_append(own, _, [jump], stop_lines, here);
@@ -369,11 +369,11 @@ namespace Native {
         few: (o.conv(g)).over <= Succ(v.over),
         args: SameArgs(args_count(g), v, o.conv(g)),
         first: nth_place((o.conv(g)).results)(0) = 0,
-        keeps: each_is(gives_back(o.conv(g)), append(v.kept, v.args)) = true,
+        keeps: each_is(gives_back(o.conv(g)), v.kept ++ v.args) = true,
         regs: of_regs(v) = true
     }
 
-    theorem within_last(p: Nat, xs, ys: List<Nat>, h: within(p, ys) = true): within(p, append(xs, ys)) = true {
+    theorem within_last(p: Nat, xs, ys: List<Nat>, h: within(p, ys) = true): within(p, xs ++ ys) = true {
         match xs {
             Nil => h,
             Cons(x, _) with (ih) => match bool_dec(same(x, p)) {
@@ -383,7 +383,7 @@ namespace Native {
         }
     }
 
-    theorem within_first(p: Nat, xs, ys: List<Nat>, h: within(p, xs) = true): within(p, append(xs, ys)) = true {
+    theorem within_first(p: Nat, xs, ys: List<Nat>, h: within(p, xs) = true): within(p, xs ++ ys) = true {
         match xs generalizing (h) {
             Nil => impossible_ft(h),
             Cons(x, xs) with (ih) => match bool_dec(same(x, p)) {
@@ -424,7 +424,7 @@ namespace Native {
     }
 
     // What it returns after that is what it returns.
-    theorem came_after({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, v: Convention, few: Nat, ways: Ways(), told: Nat → Option<Homes()>, r: Left(ways), regs, regs': Nat → Bits(64), m, m': Bytewise, same_: (i: Nat) → i < len(v.kept) → (entered(f, regs', bare(m'))).at(seen_inside(n, nth_place(v.kept)(i))) = (entered(f, regs, bare(m))).at(seen_inside(n, nth_place(v.kept)(i))), same_mem: (a: Linear) → (Range::Has(frame_range(f), a) → Empty) → m'(a) = m(a), to: Linear, w: View, l: Nat, t: Mach, h: Came(own, f, n, may, A, few, v, ways, told, r, entered(f, regs', bare(m')), to, w, l, t)): Came(own, f, n, may, A, few, v, ways, told, r, entered(f, regs, bare(m)), to, w, l, Mach::mk(t.at, Memory::mk(after_memory(f, m, t.mem.bytes), t.mem.world))) {
+    theorem came_after({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, v: Convention, few: Nat, ways: Ways(), told: Nat → Option<Homes()>, r: Left(ways), regs, regs': Nat → Bits(64), m, m': Bytewise, same_: (i: Nat) → i < v.kept.len() → (entered(f, regs', bare(m'))).at(seen_inside(n, nth_place(v.kept)(i))) = (entered(f, regs, bare(m))).at(seen_inside(n, nth_place(v.kept)(i))), same_mem: (a: Linear) → (Range::Has(frame_range(f), a) → Empty) → m'(a) = m(a), to: Linear, w: View, l: Nat, t: Mach, h: Came(own, f, n, may, A, few, v, ways, told, r, entered(f, regs', bare(m')), to, w, l, t)): Came(own, f, n, may, A, few, v, ways, told, r, entered(f, regs, bare(m)), to, w, l, Mach::mk(t.at, Memory::mk(after_memory(f, m, t.mem.bytes), t.mem.world))) {
         let t' := Mach::mk(t.at, Memory::mk(after_memory(f, m, t.mem.bytes), t.mem.world));
         have areas: ((i: Nat) → Bytewise::Agree(t'.mem.bytes, t.mem.bytes, A.at_(i))) := λ i a in_ => memory_out(f, m, t.mem.bytes, a, λ bad => (A.reads(i)).snd(a, bad, in_));
         Came::mk(Home::mk(h.home.rip, h.home.sp, h.home.regs, h.home.slots, λ a out => chain(h.home.mem(a, out), flip(memory_out(f, m, t.mem.bytes, a, out))), h.home.kept, h.home.row, h.home.up), h.who_, h.told_, label_carried(under(A, h.who_), under(A, h.who_), first_words(all_inside(n, v.results), t), first_words(all_inside(n, v.results), t'), Same_things::of(Refl(), λ k => kept_under(A, h.who_, h.told_.means.own_(_, seven(_, h.told_.means.all)), later_out(A, m, k, t.mem))), 0, 0, ways)(r, few, few, l, λ j _ => Refl(), all_same(λ i j => Carried(under(A, h.who_)(i), t.mem.bytes, under(A, h.who_)(j), t'.mem.bytes), λ i w p xs x => lies_same(w, t.mem.bytes, t'.mem.bytes, under(A, h.who_)(i), p, xs, x, areas(h.who_(i))), nth_way(ways)(l))(own_areas(nth_way(ways)(l))(few)), h.results), h.way_, λ i small => chain(h.kept(i, small), same_(i, small)), OnlyMay::mk(λ a out far => memory_same(f, m, t.mem.bytes, a, λ away => chain(h.mem.bytes(a, out, far), same_mem(a, away))), λ k no => Kept_thing::then(Kept_thing::mk(Refl(), λ _ grows a in_ => same_mem(a, λ bad => (A.clear(grows)).frame(a, bad, in_)), λ _ had => had), Kept_thing::then(h.mem.things(k, no), later_out(A, m, k, t.mem))), h.mem.others))
@@ -433,7 +433,7 @@ namespace Native {
     // `base` is where callers of `f` go. The guard takes what `q` takes, and has room. Both
     // are in one program, and its constants are the same for both.
     struct Guarded(own: Rights, o: Layout, below: Nat, base: Linear, f, q: Routine, p: Layout, name, more: Nat, e: Stub) {
-        fits: args_count(f) <= len((o.conv(f)).args),
+        fits: args_count(f) <= (o.conv(f)).args.len(),
         guards: Guards(p, guard_of(name, q), o.conv(f)),
         constants: o.constants = p.constants,
         room: Succ(p.slots(guard_of(name, q))) + more <= below + o.slots(f),
@@ -455,7 +455,7 @@ namespace Native {
     struct Ready(own: Rights, f: Frame(own), n: Nat, may: Nat → Bool, A: Areas(own, f, may), v: Convention, us: List<Ty>, vs: Vals(us), on, to: Linear, regs: Nat → Bits(64), x: View, t: Mach, y: View) {
         arrived: Arrived(own, f, n, may, A, on, to, t.at, y),
         given: GivenInside(A, n, v, us, vs, entered(f, t.at, bare(y.mem))),
-        kept: (i: Nat) → i < len(v.kept) → (entered(f, t.at, bare(y.mem))).at(seen_inside(n, nth_place(v.kept)(i))) = (entered(f, regs, bare(x.mem))).at(seen_inside(n, nth_place(v.kept)(i))),
+        kept: (i: Nat) → i < v.kept.len() → (entered(f, t.at, bare(y.mem))).at(seen_inside(n, nth_place(v.kept)(i))) = (entered(f, regs, bare(x.mem))).at(seen_inside(n, nth_place(v.kept)(i))),
         mem: (a: Linear) → (Range::Has(frame_range(f), a) → Empty) → y.mem(a) = x.mem(a)
     }
 
@@ -465,7 +465,7 @@ namespace Native {
         let g := h.guards;
         let u := p.conv(guard_of(name, q));
         let size := slots.trans(next_place(n, v.over));
-        let keeps := each_is_right(gives_back(u), append(v.kept, v.args), g.keeps);
+        let keeps := each_is_right(gives_back(u), v.kept ++ v.args, g.keeps);
         have given_: all_given(v.over, v.args) = true := (both_true(_, _, g.regs)).fst;
         have given_kept: all_given(v.over, v.kept) = true := (both_true(_, _, (both_true(_, _, g.regs)).snd)).snd;
         Eventually::weaken(asks, λ y found => match found {

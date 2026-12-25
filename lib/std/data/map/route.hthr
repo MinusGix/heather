@@ -91,7 +91,7 @@ namespace List {
         }
     }
 
-    theorem part_append(p, r, s: List<Bool>): append(part(p, r), s) = part(p, append(r, s)) {
+    theorem part_append(p, r, s: List<Bool>): part(p, r) ++ s = part(p, r ++ s) {
         match p {
             Nil => Refl(),
             Cons(b, _) with (ih) => by ground(ih),
@@ -124,7 +124,7 @@ namespace List {
     inst fn route<A: Route> → Route<List<A>> { Route { path: path, path_inj: path_inj } }
 
     // A list goes on where a list that it starts with ends.
-    theorem path_append<A: Route>(xs, ys: List<A>): path(append(xs, ys)) = append(path(xs), path(ys)) {
+    theorem path_append<A: Route>(xs, ys: List<A>): path(xs ++ ys) = path(xs) ++ path(ys) {
         match xs {
             Nil => Refl(),
             Cons(x, t) with (ih) => by ground(ih, part_append(A.path(x), path(t), path(ys))),
@@ -166,4 +166,4 @@ theorem path_of_six: Nat::bits(6) = [false, true, true] { Refl() }
 
 theorem path_of_a_list: List::path([6, 1]) = [true, false, true, true, true, true, false, true, true, false] { Refl() }
 
-theorem path_of_a_million: len(Nat::bits(1000000)) = 20 { Refl() }
+theorem path_of_a_million: Nat::bits(1000000).len() = 20 { Refl() }

@@ -123,19 +123,19 @@ fn words(x: u8) → u8 { 200 + (x + 200) }
 
 fn words::native → Native(words) { by read }
 
-fn size(xs: List<u16>) → u64 { BitVec::ofNat(len(xs)) }
+fn size(xs: List<u16>) → u64 { BitVec::ofNat(xs.len()) }
 
 fn size::native → Native(size) { by read }
 
-fn load(xs: List<u32>, i: u64, h: i.toNat() < len(xs)) → u32 { xs[i] }
+fn load(xs: List<u32>, i: u64, h: i.toNat() < xs.len()) → u32 { xs[i] }
 
 fn load::native → Native(load) { by read }
 
-fn load_narrow(xs: List<u8>, i: u16, h: i.toNat() < len(xs)) → u8 { xs[i] }
+fn load_narrow(xs: List<u8>, i: u16, h: i.toNat() < xs.len()) → u8 { xs[i] }
 
 fn load_narrow::native → Native(load_narrow) { by read }
 
-fn store(xs: List<u64>, i, v: u64, h: i.toNat() < len(xs)) → List<u64> {
+fn store(xs: List<u64>, i, v: u64, h: i.toNat() < xs.len()) → List<u64> {
     let mut ys = xs;
     ys[i] := v;
     ys
@@ -143,7 +143,7 @@ fn store(xs: List<u64>, i, v: u64, h: i.toNat() < len(xs)) → List<u64> {
 
 fn store::native → Native(store) { by read }
 
-fn store_first(xs: List<u16>, v: u16, h: 0 < len(xs)) → List<u16> {
+fn store_first(xs: List<u16>, v: u16, h: 0 < xs.len()) → List<u16> {
     let mut ys = xs;
     ys[0] := v;
     ys

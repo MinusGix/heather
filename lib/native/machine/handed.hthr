@@ -57,7 +57,7 @@ namespace Native {
         map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, product).trans(BitVec::toNat_ofNat(64, n * b, eq_subst_r(λ(m: Nat) => m < pow(2, 64), mul_comm(b, n), small)))
     }
 
-    theorem lies_exactly(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, r, p, xs)): Lies(w, m, Range::mk(p, len(xs) * bytes_of(w)), p, xs) { Lies::mk(h.small, λ i below => item_in(w, p, len(xs), i, below), h.words) }
+    theorem lies_exactly(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, r, p, xs)): Lies(w, m, Range::mk(p, xs.len() * bytes_of(w)), p, xs) { Lies::mk(h.small, λ i below => item_in(w, p, xs.len(), i, below), h.words) }
 
     // ## All buffers of a call
     // The words of the arguments are from number `c` on.
@@ -67,7 +67,7 @@ namespace Native {
 
     theorem handed_at({ words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), { a, n: Nat }, e: a = c + n): s.at(a) = words(n) { map_eq(s.at, _, _, e).trans(h(n)) }
 
-    theorem span_exact(at_: Nat → Range, w: Width, a, k, v: Nat, xs: List<BitVec(bits(w))>, { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), n: Nat, e: a = c + n, g: BufShows(at_, w, Buf::mk(Arg::at_(a), Arg::at_(a + 1), k, v), xs, s)): span_range(words, Span::mk(n, w)) = Range::mk(s.at(a), len(xs) * bytes_of(w)) { cong_args(Range::mk, handed_at(h, e).symm, size_right(words, Span::mk(n, w), len(xs), handed_at(h, one_further(a, c, n, 1, e)).symm.trans(g.size), g.lies.small)) }
+    theorem span_exact(at_: Nat → Range, w: Width, a, k, v: Nat, xs: List<BitVec(bits(w))>, { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), n: Nat, e: a = c + n, g: BufShows(at_, w, Buf::mk(Arg::at_(a), Arg::at_(a + 1), k, v), xs, s)): span_range(words, Span::mk(n, w)) = Range::mk(s.at(a), xs.len() * bytes_of(w)) { cong_args(Range::mk, handed_at(h, e).symm, size_right(words, Span::mk(n, w), xs.len(), handed_at(h, one_further(a, c, n, 1, e)).symm.trans(g.size), g.lies.small)) }
 
     // The caller has said of an area that has them all what it says of these bytes.
     theorem spans_inside({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), us: List<Ty>): (vs: Vals(us)) → (a, n, k: Nat) → a = c + n → ParamsAt(A.at_, us)(vs)(a)(own_areas(us)(k))(s) → (i, m: Nat) → m = k + i → Range::Inside(span_ranges(words, spans(us)(n))(i), A.at_(m)) {
@@ -181,11 +181,11 @@ namespace Native {
 
     // ## Separate buffers
     // The state in which the routine finds its arguments.
-    fn found_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise) → Mach { first_words(append((from_inside(o.slots(g), o.conv(g))).kept, (from_inside(o.slots(g), o.conv(g))).args), entered(f, regs, bare(m))) }
+    fn found_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise) → Mach { first_words((from_inside(o.slots(g), o.conv(g))).kept ++ (from_inside(o.slots(g), o.conv(g))).args, entered(f, regs, bare(m))) }
 
-    theorem handed_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise): Handed(passed(f, o, g, regs, m), Succ(len((o.conv(g)).kept)), found_words(f, o, g, regs, m)) { λ i => map_eq((entered(f, regs, bare(m))).at, _, _, argument_inside(o.slots(g), o.conv(g), i)) }
+    theorem handed_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise): Handed(passed(f, o, g, regs, m), Succ((o.conv(g)).kept.len()), found_words(f, o, g, regs, m)) { λ i => map_eq((entered(f, regs, bare(m))).at, _, _, argument_inside(o.slots(g), o.conv(g), i)) }
 
-    theorem handed_inside({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), i: Nat): Range::Inside(handed_ranges(f, o, g, regs, x.mem)(i), h.areas.at_(first_own + i)) { spans_inside(h.areas, handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ(len((o.conv(g)).kept)), 0, first_own, no_step(_), h.given, i, first_own + i, Refl()) }
+    theorem handed_inside({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), i: Nat): Range::Inside(handed_ranges(f, o, g, regs, x.mem)(i), h.areas.at_(first_own + i)) { spans_inside(h.areas, handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ((o.conv(g)).kept.len()), 0, first_own, no_step(_), h.given, i, first_own + i, Refl()) }
 
     // The areas that the routine's theorem is about: the constants as they are, and of each
     // buffer only its own bytes. Nobody can write to the constants, so no buffer that
@@ -211,7 +211,7 @@ namespace Native {
 
     theorem exact_has({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): HasConstants(own, f, changing((o.sums(g)).wrote), exact_areas(h, apart), o.constants, home) { HasConstants::mk(h.has.same_, h.has.home) }
 
-    theorem exact_given({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): GivenInside(exact_areas(h, apart), o.slots(g), o.conv(g), g.params, vs, entered(f, regs, bare(x.mem))) { given_exactly(h.areas, exact_areas(h, apart), h.never, handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ(len((o.conv(g)).kept)), 0, first_own, no_step(_), λ i m is_ => map_eq((exact_areas(h, apart)).at_, _, _, is_), h.given) }
+    theorem exact_given({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): GivenInside(exact_areas(h, apart), o.slots(g), o.conv(g), g.params, vs, entered(f, regs, bare(x.mem))) { given_exactly(h.areas, exact_areas(h, apart), h.never, handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ((o.conv(g)).kept.len()), 0, first_own, no_step(_), λ i m is_ => map_eq((exact_areas(h, apart)).at_, _, _, is_), h.given) }
 
     theorem exact_arrived({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): Arrived(own, f, o.slots(g), changing((o.sums(g)).wrote), exact_areas(h, apart), at_, to, regs, x) {
         let a := h.arrived;

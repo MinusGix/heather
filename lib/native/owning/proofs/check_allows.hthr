@@ -167,7 +167,7 @@ namespace Places {
         }
 
         // What the tests at a call say of the places that are lent.
-        theorem lent_known({ k: Nat }, { s0: Start }, { firm, fixed: Nat → Bool }, { p: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, what(k, p), s, m, at_), g: Signature, c: Call, T: Call_tests(k, firm, fixed, p, g, c), hows: List<Way>, ways_: g.ways == hows, many_: g.count == len(hows)): Native::Owning::Outline::Lent_apart(hows, c, s) {
+        theorem lent_known({ k: Nat }, { s0: Start }, { firm, fixed: Nat → Bool }, { p: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, what(k, p), s, m, at_), g: Signature, c: Call, T: Call_tests(k, firm, fixed, p, g, c), hows: List<Way>, ways_: g.ways == hows, many_: g.count == hows.len()): Native::Owning::Outline::Lent_apart(hows, c, s) {
             Native::Owning::Outline::Lent_apart::mk(T.many.trans(many_), |i, j, x, y, no, at_i, at_j, writes| {
                 let ⟨a, one⟩ = spot_arg(s.regs, c.lent)(i, x, at_i);
                 let ⟨b, two⟩ = spot_arg(s.regs, c.lent)(j, y, at_j);
@@ -270,7 +270,7 @@ namespace Places {
                         swap_known(w, g, c, T, loose, full, lends)
                     }, |name, is_, there_| {
                         have ways_: g.ways == hows(name) := mapped(|i: Nat| (sigs(P)(i)).ways, is_).trans(signed(name));
-                        have many_: g.count == len(hows(name)) := mapped(|i: Nat| (sigs(P)(i)).count, is_).trans(there_.fst);
+                        have many_: g.count == hows(name).len() := mapped(|i: Nat| (sigs(P)(i)).count, is_).trans(there_.fst);
                         have full: g.empty == false := mapped(|i: Nat| (sigs(P)(i)).empty, is_).trans(there_.snd);
                         (lent_known(w, g, c, T, hows(name), ways_, many_), |lends| {
                             let S = starts_in(A.goes.fine, firm, ways, w, c, g, O.starts_(c.routine), ok, along(|b: Bool| Sent(b, c, s), full.symm, lends));
@@ -291,7 +291,7 @@ namespace Native {
             // the registers of `v` and in its tree (`left`), and the machine has the same (`went`).
             struct Runs_there(Q: Nat → Places::Short::Program, d: Nat, f: Native::Routine, vs: Vals(f.params), r: Left(f.ways), s: Places::State, m: Places::Machine, at_: Places::Path() → Places::Adr) {
                 v: Places::State,
-                left: Left_by(Succ(total(f.ways)), first_owners(f.params)(from_on(0, len(f.params))), start_values(f.params, vs), v, f.ways)(0, 1, r),
+                left: Left_by(Succ(total(f.ways)), first_owners(f.params)(from_on(0, f.params.len())), start_values(f.params, vs), v, f.ways)(0, 1, r),
                 went: Places::Went((Places::Short::sigs(Q)(Succ(Succ(f.name)))).count, Places::Start::mk(s, Places::Short::fixed_in(Places::Short::sigs(Q)(Succ(Succ(f.name))))), Places::Short::firm_of(Places::Short::sigs(Q)(Succ(Succ(f.name)))), Places::Short::what((Places::Short::sigs(Q)(Succ(Succ(f.name)))).count, (Places::Short::sigs(Q)(Succ(Succ(f.name)))).finish), s, m, at_, Places::without_own((Places::Short::sigs(Q)(Succ(Succ(f.name)))).count, v), Places::Routine_acts(Places::Machinery(Places::Short::routines(Q), d), Places::Short::routines(Q)(Succ(Succ(f.name))))(m))
             }
 
@@ -314,7 +314,7 @@ namespace Native {
                         let s0 = Places::with_own(g.count, 0, s);
                         let fine0: Allowed(L, In, b)(s0) = Places::along(|r: Places::Routine| Allowed(L, In, body_of(r))(Places::with_own(g.count, own_of(r), s)), two.snd, fine);
                         let R = routine_right(setting(p, P, hows, O, d, program_answers(p, P, hows, O, d)), f, code, E.fst, b, ends, two.fst, vs, s0, begins_own(f.params, vs, g.count, s, B), fine0, r, goes);
-                        have many: g.count == len(hows(f.name)) := Places::mapped(|r: Places::Routine| r.count, two.snd);
+                        have many: g.count == hows(f.name).len() := Places::mapped(|r: Places::Routine| r.count, two.snd);
                         let does_: Places::Routine_does(L, P(i))(s)(Places::without_own(g.count, R.t)) = Places::along(|r: Places::Routine| Places::Routine_does(L, r)(s)(Places::without_own(g.count, R.t)), two.snd.trans(Places::mapped(|n: Nat| Places::Routine::mk(n, false, Places::Body::code(0, b)), many.symm)).symm, ⟨R.t, (R.runs, Refl())⟩);
                         Runs_there::mk(R.t, R.left, Places::Short::references_right(Q, pass, Succ(d), i)(s, m, at_, w, owned, _, does_))
                     }

@@ -15,7 +15,7 @@ struct Language {
 }
 
 // Nothing here knows an order on `K`. It can only ask `before`.
-fn merge::program<A, K>(L: Language, before: K → K → L.Gives(Bool), key: A → K, xs, ys: List<A>) → L.Gives(List<A>) decreases len(xs) + len(ys) {
+fn merge::program<A, K>(L: Language, before: K → K → L.Gives(Bool), key: A → K, xs, ys: List<A>) → L.Gives(List<A>) decreases xs.len() + ys.len() {
     match (xs, ys) {
         ([], _) => L.done(_, ys),
         (_, []) => L.done(_, xs),
@@ -59,7 +59,7 @@ theorem le_is<K: Compare, T>(a, b: K, { p, q, r, s: T }, yes: p = r, no: q = s):
 }
 
 // **In the plain language it is `merge`.**
-theorem merge::program_is<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::program(plain, le, key, xs, ys) = merge(key, xs, ys) decreases len(xs) + len(ys) {
+theorem merge::program_is<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::program(plain, le, key, xs, ys) = merge(key, xs, ys) decreases xs.len() + ys.len() {
     rw(merge::program, merge);
     match (xs, ys) {
         ([], _) => Refl(),

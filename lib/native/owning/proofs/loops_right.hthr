@@ -90,9 +90,9 @@ namespace Native {
             }
 
             // The values that the loop starts with: with the heap, or without it.
-            theorem start_vals<X>(C: Heap_code, H: Heap_is::<X>(C), t: Table<Value>, m: X, keeps, now_heap, ns: List<Nat>, new: List<Value>, heap: Option<List<Nat>>, own: (h: List<Nat>) → heap == Some(h) → h == now_heap, there: vals_at(t, ns) == Some(new), has_: vals_at(t, now_heap) == Some(H.moving(m))): Exists<List<Value>>(|ys| Pair<vals_at(t, on_side(takes_heap(Label::mk(keeps, heap)), append(now_heap, ns), ns)) == Some(ys), Heap_comes(C, H, t, heap, m, new, ys)>) {
+            theorem start_vals<X>(C: Heap_code, H: Heap_is::<X>(C), t: Table<Value>, m: X, keeps, now_heap, ns: List<Nat>, new: List<Value>, heap: Option<List<Nat>>, own: (h: List<Nat>) → heap == Some(h) → h == now_heap, there: vals_at(t, ns) == Some(new), has_: vals_at(t, now_heap) == Some(H.moving(m))): Exists<List<Value>>(|ys| Pair<vals_at(t, on_side(takes_heap(Label::mk(keeps, heap)), now_heap ++ ns, ns)) == Some(ys), Heap_comes(C, H, t, heap, m, new, ys)>) {
                 match heap {
-                    None => ⟨append(H.moving(m), new), (vals_append(now_heap, ns, new, there)(_, has_), Refl())⟩,
+                    None => ⟨H.moving(m) ++ new, (vals_append(now_heap, ns, new, there)(_, has_), Refl())⟩,
                     Some(h) => ⟨new, (there, (Refl(), (mapped(vals_at(t), own(h, Refl()))).trans(has_)))⟩
                 }
             }
@@ -157,7 +157,7 @@ namespace Native {
                                 Succ(j) => |r| r
                             })
                         }, v0, old)(ys0, same0);
-                    let whole = ends_loop(D, with_heap(C, takes_heap(l), us), on_side(takes_heap(l), append(h.after.heap, f.ns), f.ns), ys0, start2.proof.fst, rounds);
+                    let whole = ends_loop(D, with_heap(C, takes_heap(l), us), on_side(takes_heap(l), h.after.heap ++ f.ns, f.ns), ys0, start2.proof.fst, rounds);
                     let q = Code::repeat(outs, ts, us, start_, body);
                     carry(|d: Raw| Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e))), _, _, c.is_, ends_as(whole, loop_from_value(ts.size, fits)))
                 }

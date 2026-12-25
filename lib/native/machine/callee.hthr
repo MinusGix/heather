@@ -91,13 +91,13 @@ namespace Native {
     // No memory from Linux starts there.
     theorem nowhere_grows(h: nowhere.start = later_start): Empty { zero_isnt_later(map_eq(λ(a: Linear) => Bits::toNat(a), _, _, h)) }
 
-    theorem nth_within(xs: List<Nat>): (j: Nat) → j < len(xs) → within(nth_place(xs)(j), xs) = true {
+    theorem nth_within(xs: List<Nat>): (j: Nat) → j < xs.len() → within(nth_place(xs)(j), xs) = true {
         match xs {
             Nil => λ j small => false_elim(below_zero(j, small)),
             Cons(x, xs) with (ih) => λ j small => match j generalizing (small) {
                 Zero => map_eq(λ(b: Bool) => way(b, true, within(x, xs)), _, _, same_self(x)),
                 Succ(j) => {
-                    let more := ih(j, below_pred(j, len(xs), small));
+                    let more := ih(j, below_pred(j, xs.len(), small));
                     match bool_dec(same(x, nth_place(xs)(j))) {
                         Inl(p) => map_eq(λ(b: Bool) => way(b, true, within(nth_place(xs)(j), xs)), _, _, p),
                         Inr(p) => map_eq(λ(b: Bool) => way(b, true, within(nth_place(xs)(j), xs)), _, _, p).trans(more)
@@ -107,32 +107,32 @@ namespace Native {
         }
     }
 
-    theorem meets_no_right(names: Names(), a: Nat, areas: List<Nat>, h: meets_no(names, a, areas) = true): (j: Nat) → j < len(areas) → meets(names, a, nth_place(areas)(j)) = false {
+    theorem meets_no_right(names: Names(), a: Nat, areas: List<Nat>, h: meets_no(names, a, areas) = true): (j: Nat) → j < areas.len() → meets(names, a, nth_place(areas)(j)) = false {
         match areas generalizing (h) {
             Nil => λ j small => false_elim(below_zero(j, small)),
             Cons(_, areas) with (ih) => {
                 let two := both_true(_, _, h);
                 λ j small => match j generalizing (small) {
                     Zero => not_is(_, two.fst),
-                    Succ(j) => ih(two.snd)(j, below_pred(j, len(areas), small))
+                    Succ(j) => ih(two.snd)(j, below_pred(j, areas.len(), small))
                 }
             }
         }
     }
 
-    theorem only_there_right(names: Names(), a: Nat, areas: List<Nat>): (i: Nat) → only_there(names, a, areas)(i) = true → (j: Nat) → j < len(areas) → same(i, j) = false → meets(names, a, nth_place(areas)(j)) = false {
+    theorem only_there_right(names: Names(), a: Nat, areas: List<Nat>): (i: Nat) → only_there(names, a, areas)(i) = true → (j: Nat) → j < areas.len() → same(i, j) = false → meets(names, a, nth_place(areas)(j)) = false {
         match areas {
             Nil => λ i _ j small _ => false_elim(below_zero(j, small)),
             Cons(b, others) with (ih) => λ i h j small no => match i generalizing (h, no) {
                 Zero => match j generalizing (small, no) {
                     Zero => impossible_tf(no),
-                    Succ(j) => meets_no_right(names, a, others, h)(j, below_pred(j, len(others), small))
+                    Succ(j) => meets_no_right(names, a, others, h)(j, below_pred(j, others.len(), small))
                 },
                 Succ(i) => {
                     let two := both_true(_, _, h);
                     match j generalizing (small, no) {
                         Zero => not_is(_, two.fst),
-                        Succ(j) => ih(i, two.snd, j, below_pred(j, len(others), small), no)
+                        Succ(j) => ih(i, two.snd, j, below_pred(j, others.len(), small), no)
                     }
                 }
             }
@@ -169,11 +169,11 @@ namespace Native {
     // What a call may do with the caller's buffers: `areas` has a number for each of the
     // callee's, and the callee changes those in `wrote`.
     struct CallFits(may: Nat → Bool, names: Names(), next: Nat, who: Nat → Nat, areas, wrote: List<Nat>) {
-        writes: (i: Nat) → within(i, wrote) = true → i < len(areas) → may(who(nth_place(areas)(i))) = true,
-        apart: (i, j: Nat) → within(i, wrote) = true → i < len(areas) → j < len(areas) → same(i, j) = false → same(who(nth_place(areas)(i)), who(nth_place(areas)(j))) = false,
-        others: (i, j: Nat) → within(i, wrote) = true → i < len(areas) → j < next → within(j, all_contacts(names, areas, wrote)) = false → same(who(nth_place(areas)(i)), who(j)) = false,
+        writes: (i: Nat) → within(i, wrote) = true → i < areas.len() → may(who(nth_place(areas)(i))) = true,
+        apart: (i, j: Nat) → within(i, wrote) = true → i < areas.len() → j < areas.len() → same(i, j) = false → same(who(nth_place(areas)(i)), who(nth_place(areas)(j))) = false,
+        others: (i, j: Nat) → within(i, wrote) = true → i < areas.len() → j < next → within(j, all_contacts(names, areas, wrote)) = false → same(who(nth_place(areas)(i)), who(j)) = false,
         common: (i: Nat) → i < first_own → who(nth_place(areas)(i)) = i,
-        long: first_own <= len(areas)
+        long: first_own <= areas.len()
     }
 
     theorem past_first(n: Nat, small: Succ(Succ(Succ(Succ(Succ(Succ(Succ(n))))))) < first_own): Empty { by omega }
@@ -196,11 +196,11 @@ namespace Native {
 
     theorem past_small(a, n: Nat, h: first_own <= a, small: a < first_own + n): sub(a, first_own) < n { by omega }
 
-    theorem numbered_known(areas: List<Nat>, next: Nat, all: first_own <= next, known: (a: Nat) → a < len(areas) → nth_place(areas)(a) < next): (a: Nat) → a < len(numbered(areas)) → nth_place(numbered(areas))(a) < next {
+    theorem numbered_known(areas: List<Nat>, next: Nat, all: first_own <= next, known: (a: Nat) → a < areas.len() → nth_place(areas)(a) < next): (a: Nat) → a < numbered(areas).len() → nth_place(numbered(areas))(a) < next {
         λ a small => match bool_dec(leb(first_own, a)) {
             Inl(yes) => {
                 have past: first_own <= a := le_of_leb(_, _, yes);
-                eq_subst_l(λ(a: Nat) => nth_place(numbered(areas))(a) < next, past_common(a, past), known(sub(a, first_own), past_small(a, len(areas), past, small)))
+                eq_subst_l(λ(a: Nat) => nth_place(numbered(areas))(a) < next, past_common(a, past), known(sub(a, first_own), past_small(a, areas.len(), past, small)))
             },
             Inr(no) => {
                 have low_: a < first_own := lt_of_not_le(a, first_own, λ e => impossible_tf(Eq::trans(leb_true(_, _, e), no)));
@@ -209,12 +209,12 @@ namespace Native {
         }
     }
 
-    theorem call_fits_right(few: Nat, may: Nat → Bool, sums: Routine → Summary, c: Call, who: Nat → Nat, means: Means(few, c.names, c.next, who), first: few <= c.next, known: (a: Nat) → a < len(c.areas) → nth_place(c.areas)(a) < c.next, h: call_fits(few, may, sums, c) = true): CallFits(may, c.names, c.next, who, numbered(c.areas), (sums(c.f)).wrote) {
+    theorem call_fits_right(few: Nat, may: Nat → Bool, sums: Routine → Summary, c: Call, who: Nat → Nat, means: Means(few, c.names, c.next, who), first: few <= c.next, known: (a: Nat) → a < c.areas.len() → nth_place(c.areas)(a) < c.next, h: call_fits(few, may, sums, c) = true): CallFits(may, c.names, c.next, who, numbered(c.areas), (sums(c.f)).wrote) {
         let b := both_true(_, _, h);
         let areas := numbered(c.areas);
         let known' := numbered_known(c.areas, c.next, le_trans(_, _, _, means.all, first), known);
         let stores := stores_fit(few, may, c.names, c.next, who, first, means);
-        CallFits::mk(λ i on small => stores.allowed(_, known'(i, small), each_through(few, may, c.names, areas, _, b.fst)(i, on)), λ i j on small small' no => means.differ(_, _, known'(i, small), known'(j, small'), only_there_right(c.names, _, areas)(i, each_apart(c.names, areas, _, b.snd)(i, on), j, small', no)), λ i j on small low_ out => stores.others(_, j, known'(i, small), low_, not_true(_, λ e => impossible_tf(Eq::trans(in_all_contacts(c.names, areas, i, j, e, _)(on), out)))), λ i low_ => map_eq(who, _, _, common_first(c.areas, i, low_)).trans(means.own_(i, lt_of_lt_of_le(_, _, _, low_, means.all))), own_after(len(c.areas)))
+        CallFits::mk(λ i on small => stores.allowed(_, known'(i, small), each_through(few, may, c.names, areas, _, b.fst)(i, on)), λ i j on small small' no => means.differ(_, _, known'(i, small), known'(j, small'), only_there_right(c.names, _, areas)(i, each_apart(c.names, areas, _, b.snd)(i, on), j, small', no)), λ i j on small low_ out => stores.others(_, j, known'(i, small), low_, not_true(_, λ e => impossible_tf(Eq::trans(in_all_contacts(c.names, areas, i, j, e, _)(on), out)))), λ i low_ => map_eq(who, _, _, common_first(c.areas, i, low_)).trans(means.own_(i, lt_of_lt_of_le(_, _, _, low_, means.all))), own_after(c.areas.len()))
     }
 
     // A thing that the caller knows to be the same after the call is one that the callee
@@ -232,7 +232,7 @@ namespace Native {
 
     // The area of the callee's buffer `i`. There is nothing in areas for more buffers than
     // there are.
-    fn area_at(at_: Nat → Range, areas: List<Nat>) → Nat → Range { λ i => way(leb(Succ(i), len(areas)), at_(nth_place(areas)(i)), nowhere) }
+    fn area_at(at_: Nat → Range, areas: List<Nat>) → Nat → Range { λ i => way(leb(Succ(i), areas.len()), at_(nth_place(areas)(i)), nowhere) }
 
     theorem way_both(P: Range → Sort, b: Bool, r: Range, h: b = true → P(r), g: P(nowhere)): P(way(b, r, nowhere)) {
         match b generalizing (h) {
@@ -250,7 +250,7 @@ namespace Native {
     // in common with the others. The constants are the same.
     fn inner_areas({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), { names: Names() }, { next: Nat }, who: Nat → Nat, g: Frame(own), inside: Range::Inside(frame_range(g), frame_range(f)), areas, wrote: List<Nat>, fit: CallFits(may, names, next, who, areas, wrote)) → Areas(own, g, changing(wrote)) {
         let at_ := under(A, who);
-        have some: 0 < len(areas) := lt_of_lt_of_le(0, first_own, _, le_of_leb(1, first_own, Refl()), fit.long);
+        have some: 0 < areas.len() := lt_of_lt_of_le(0, first_own, _, le_of_leb(1, first_own, Refl()), fit.long);
         have zero_: area_at(at_, areas)(0) = A.at_(0) := map_eq(λ(b: Bool) => way(b, at_(nth_place(areas)(0)), nowhere), _, _, leb_true(_, _, some)).trans(map_eq(A.at_, _, _, fit.common(0, le_of_leb(1, first_own, Refl()))));
         Areas::mk(area_at(at_, areas), λ i j no on => way_both(λ r => Range::Apart(r, area_at(at_, areas)(j)), _, _, λ small => way_both(λ r => Range::Apart(at_(nth_place(areas)(i)), r), _, _, λ small' => A.apart(_, _, fit.apart(i, j, on, le_of_leb(_, _, small), le_of_leb(_, _, small'), no), fit.writes(i, on, le_of_leb(_, _, small))), λ a _ bad => not_nowhere(a, bad)), λ a bad _ => not_nowhere(a, bad)), λ i => way_both(CanRead(g), _, _, λ _ => {
             let r := A.reads(who(nth_place(areas)(i)));
@@ -328,7 +328,7 @@ namespace Native {
 
     // A buffer with an element isn't nowhere.
     theorem from_nowhere(w: Width, m, m': Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, nowhere, p, xs)): Lies(w, m', r, p, xs) {
-        have none: (i: Nat) → i < len(xs) → Empty := λ i small => not_nowhere(_, h.inside(i, small, _, Range::at((element(w, p, i)).start, bytes_of(w), 0, match w {
+        have none: (i: Nat) → i < xs.len() → Empty := λ i small => not_nowhere(_, h.inside(i, small, _, Range::at((element(w, p, i)).start, bytes_of(w), 0, match w {
             w8 => by omega,
             w16 => by omega,
             w32 => by omega,
@@ -374,16 +374,16 @@ namespace Native {
 
     theorem one_more_below(n, j, k: Nat, h: j + Succ(k) = n): j < n { by omega }
 
-    theorem carried_in(at_: Nat → Range, areas: List<Nat>, m, m': Bytewise, same_: (i: Nat) → Bytewise::Agree(m', m, at_(i)), i: Nat, small: i < len(areas), a: Nat, is_: nth_place(areas)(i) = a): Carried(at_(a), m, area_at(at_, areas)(i), m') { λ w p xs h => eq_subst_l(λ(b: Bool) => Lies(w, m', way(b, at_(nth_place(areas)(i)), nowhere), p, xs), leb_true(_, _, small), eq_subst_l(λ(a: Nat) => Lies(w, m', at_(a), p, xs), is_, lies_same(w, m, m', at_(a), p, xs, h, same_(a)))) }
+    theorem carried_in(at_: Nat → Range, areas: List<Nat>, m, m': Bytewise, same_: (i: Nat) → Bytewise::Agree(m', m, at_(i)), i: Nat, small: i < areas.len(), a: Nat, is_: nth_place(areas)(i) = a): Carried(at_(a), m, area_at(at_, areas)(i), m') { λ w p xs h => eq_subst_l(λ(b: Bool) => Lies(w, m', way(b, at_(nth_place(areas)(i)), nowhere), p, xs), leb_true(_, _, small), eq_subst_l(λ(a: Nat) => Lies(w, m', at_(a), p, xs), is_, lies_same(w, m, m', at_(a), p, xs, h, same_(a)))) }
 
     // The buffers that go in, under the callee's numbers: the first is `j`, the next one more.
-    theorem given_carried(at_: Nat → Range, areas: List<Nat>, m, m': Bytewise, same_: (i: Nat) → Bytewise::Agree(m', m, at_(i)), us: List<Ty>): (j: Nat) → (xs: List<Nat>) → ((i: Nat) → nth_place(areas)(j + i) = nth_place(xs)(i)) → len(xs) = len(own_areas(us)(j)) → j + len(xs) = len(areas) → AllCarried(λ i j => Carried(at_(i), m, area_at(at_, areas)(j), m'), us)(xs, own_areas(us)(j)) {
+    theorem given_carried(at_: Nat → Range, areas: List<Nat>, m, m': Bytewise, same_: (i: Nat) → Bytewise::Agree(m', m, at_(i)), us: List<Ty>): (j: Nat) → (xs: List<Nat>) → ((i: Nat) → nth_place(areas)(j + i) = nth_place(xs)(i)) → xs.len() = own_areas(us)(j).len() → j + xs.len() = areas.len() → AllCarried(λ i j => Carried(at_(i), m, area_at(at_, areas)(j), m'), us)(xs, own_areas(us)(j)) {
         match us {
             Nil => λ _ _ _ _ _ => (),
             Cons(u, _) with (ih) => match u {
                 buffer(_) => λ j xs is_ many all => match xs generalizing (is_, many, all) {
                     Nil => false_elim(zero_isnt(_, many)),
-                    Cons(x, xs) => (carried_in(at_, areas, m, m', same_, j, one_more_below(_, j, len(xs), all), x, Eq::trans(map_eq(nth_place(areas), _, _, no_step(j)), is_(0))), ih(Succ(j), xs, λ i => Eq::trans(map_eq(nth_place(areas), _, _, step_over(j, i)), is_(Succ(i))), one_less(_, _, many), rest_len(_, j, len(xs), all)))
+                    Cons(x, xs) => (carried_in(at_, areas, m, m', same_, j, one_more_below(_, j, xs.len(), all), x, Eq::trans(map_eq(nth_place(areas), _, _, no_step(j)), is_(0))), ih(Succ(j), xs, λ i => Eq::trans(map_eq(nth_place(areas), _, _, step_over(j, i)), is_(Succ(i))), one_less(_, _, many), rest_len(_, j, xs.len(), all)))
                 },
                 _ => λ j xs is_ many all => ih(j, xs, is_, many, all)
             }

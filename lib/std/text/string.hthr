@@ -13,12 +13,12 @@ namespace String {
 
     fn append as ++ (s, t: String) → String { String::mk(s.chars ++ t.chars) }
 
-    fn len(s: String) → ℕ { std::data::store::support::len(s.chars) }
+    fn len(s: String) → ℕ { s.chars.len() }
 
     // The first `n` characters, and those after them.
-    fn take(s: String, n: ℕ) → String { String::mk(std::data::list::list::take(s.chars, n)) }
+    fn take(s: String, n: ℕ) → String { String::mk(s.chars.take(n)) }
 
-    fn drop(s: String, n: ℕ) → String { String::mk(std::data::list::list::drop(s.chars, n)) }
+    fn drop(s: String, n: ℕ) → String { String::mk(s.chars.drop(n)) }
 
     theorem take_drop(s: String, n: ℕ): s.take(n) ++ s.drop(n) = s { of_chars(take_append_drop(s.chars, n)) }
 

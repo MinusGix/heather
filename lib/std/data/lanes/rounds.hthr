@@ -85,16 +85,16 @@ theorem one_by_one_both<S, S'>(n: Nat, one: (j: Nat) → j < n → S → S, one'
 }
 
 // `n` more values, added one by one or all at once.
-theorem one_by_one_add<A>({ op: A → A → A }, laws: CommMonoid<A>(op), { n: Nat }, value: (j: Nat) → j < n → A, b: Lanes<A, n>, gives: ∀ j: Nat, ∀ less: j < n, nth(b.items, j) = Some(value(j, less)), s: A): one_by_one(n, λ j less total => op(total, value(j, less)), s) = op(s, CommMonoid::total(laws, b.items)) {
+theorem one_by_one_add<A>({ op: A → A → A }, laws: CommMonoid<A>(op), { n: Nat }, value: (j: Nat) → j < n → A, b: Lanes<A, n>, gives: ∀ j: Nat, ∀ less: j < n, b.items.get(j) = Some(value(j, less)), s: A): one_by_one(n, λ j less total => op(total, value(j, less)), s) = op(s, CommMonoid::total(laws, b.items)) {
     let monoid := laws.laws.monoid;
-    have full: len(b.items) = n := b.full;
-    have there: 0 + len(b.items) <= n := by omega;
+    have full: b.items.len() = n := b.full;
+    have there: 0 + b.items.len() <= n := by omega;
     have singly: ∀ h: n <= n, one_by_one(n, λ j less total => op(total, value(j, less)), s) = op(s, Below::below(laws, value, n, h)) := one_by_one_rule(n, λ j less total => op(total, value(j, less)), λ j now => ∀ h: j <= n, now = op(s, Below::below(laws, value, j, h)),
         λ j less now so_far h => {
             have before: j <= n := by omega;
             cong_fn(λ t => op(t, value(j, less)), so_far(before)).trans(monoid.assoc(_, _, _).trans(cong_fn(op(s), Below::next(laws, value, j, less).symm)))
         }, s, λ h => monoid.unit_r(s));
-    have at_once: Below::below(laws, value, 0 + len(b.items), there) = op(monoid.unit, CommMonoid::total(laws, b.items)) := Below::more(laws, value, 0, b.items, nat_nonneg(n), there, λ j h less => gives(j, by omega).trans(cong_fn(λ v => Some(v), Below::same_value(laws, value, by omega, _, _))));
+    have at_once: Below::below(laws, value, 0 + b.items.len(), there) = op(monoid.unit, CommMonoid::total(laws, b.items)) := Below::more(laws, value, 0, b.items, nat_nonneg(n), there, λ j h less => gives(j, by omega).trans(cong_fn(λ v => Some(v), Below::same_value(laws, value, by omega, _, _))));
     singly(le_refl(n)).trans(cong_fn(op(s), Eq::trans(Below::same(laws, value, by omega, _, there), at_once.trans(monoid.unit_l(_)))))
 }
 
@@ -276,7 +276,7 @@ namespace Loop {
         cong_fn(λ s => Loop::run(Loop::count(m, one), (0, s)), body.begins.symm).trans(count_in_rounds(n, m, some, fits, body.right, body.start))
     }
 
-    theorem each_widened<A, S>({ n: Nat }, some: 0 < n, { step: A → S → S }, xs: List<A>, fits: len(xs) < pow(2, 64), { s: S }, body: Widened(n, len(xs), λ i s h => step(at(xs, i, h), s), s)): Loop::run(Loop::each(step), (xs, s)) = body.run(some, fits) {
+    theorem each_widened<A, S>({ n: Nat }, some: 0 < n, { step: A → S → S }, xs: List<A>, fits: xs.len() < pow(2, 64), { s: S }, body: Widened(n, xs.len(), λ i s h => step(at(xs, i, h), s), s)): Loop::run(Loop::each(step), (xs, s)) = body.run(some, fits) {
         Loop::each_is_count(step, xs, s).trans(count_widened(some, fits, body))
     }
 

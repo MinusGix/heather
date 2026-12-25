@@ -128,7 +128,7 @@ theorem sign_fit_lower(x, y, h, p: Nat, e: y + x == p, d: p == h + h, l: x <= h)
 
 theorem sign_fit_diff(x, p, z: Nat, e: z == 0, l: 0 < x, h: x < p): mod(bv_diff(z, p, x), p) == sub(p, x) { nchain(nunder(|v: Nat| mod(bv_diff(v, p, x), p), e), mod_of_lt(sub(p, x), p, bv_difference_limit(x, p, l, h))) }
 
-theorem sign_abs_cast(a: Int, s: Bool, x: Nat, e: a == of_sign(s, x)): natAbs(a) == x { nchain(map_eq(natAbs, a, of_sign(s, x), e), natAbs_of_sign(s, x)) }
+theorem sign_abs_cast(a: Int, s: Bool, x: Nat, e: a == of_sign(s, x)): a.natAbs() == x { nchain(map_eq(Int::natAbs, a, of_sign(s, x), e), natAbs_of_sign(s, x)) }
 
 namespace BitVec {
     theorem neg_toNat({ n: Nat }, x: BitVec(n), p: 0 < toNat(x)): toNat(neg(x)) == bv_magnitude(toNat(x), bv_limit(n)) { nchain(toNat_sub_mod(zero(), x), sign_fit_diff(toNat(x), bv_limit(n), toNat(zero(n := n)), toNat_zero(n), p, toNat_lt_pow(x))) }
@@ -150,7 +150,7 @@ namespace BitVec {
         }
     }
 
-    theorem magnitude_natAbs(k: Nat, x: BitVec(Succ(k))): natAbs(toInt(x)) == toNat(magnitude(x)) { sign_abs_cast(toInt(x), sign_bit(x), toNat(magnitude(x)), toInt_of_sign(k, x)) }
+    theorem magnitude_natAbs(k: Nat, x: BitVec(Succ(k))): toInt(x).natAbs() == toNat(magnitude(x)) { sign_abs_cast(toInt(x), sign_bit(x), toNat(magnitude(x)), toInt_of_sign(k, x)) }
 
     theorem magnitude_fits(k: Nat, x: BitVec(Succ(k))): SignedMagnitude(sign_bit(x), toNat(magnitude(x)), bv_limit(k)) {
         match lt_or_ge(toNat(x), bv_limit(k)) {
@@ -209,9 +209,9 @@ namespace BitVec {
         }
     }
 
-    theorem srem_natAbs_lt(k: Nat, a, d: BitVec(Succ(k)), nz: d == zero() → Empty): natAbs(toInt(srem(a, d))) < natAbs(toInt(d)) {
+    theorem srem_natAbs_lt(k: Nat, a, d: BitVec(Succ(k)), nz: d == zero() → Empty): toInt(srem(a, d)).natAbs() < toInt(d).natAbs() {
         let r = toNat(urem(magnitude(a), magnitude(d)));
-        lt_cast(r, natAbs(toInt(srem(a, d))), toNat(magnitude(d)), natAbs(toInt(d)), nflip(sign_abs_cast(toInt(srem(a, d)), sign_bit(a), r, srem_toInt(k, a, d))), nflip(magnitude_natAbs(k, d)), urem_lt(magnitude(a), magnitude(d), magnitude_pos(k, d, nz)))
+        lt_cast(r, toInt(srem(a, d)).natAbs(), toNat(magnitude(d)), toInt(d).natAbs(), nflip(sign_abs_cast(toInt(srem(a, d)), sign_bit(a), r, srem_toInt(k, a, d))), nflip(magnitude_natAbs(k, d)), urem_lt(magnitude(a), magnitude(d), magnitude_pos(k, d, nz)))
     }
 }
 

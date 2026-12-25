@@ -13,7 +13,7 @@ import self::sums;
 fn sizes → List<Nat> { [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512] }
 
 // How many words a block of class `c` has.
-fn size(c: Nat) → Nat { (nth(sizes(), c)).unwrap_or(512) }
+fn size(c: Nat) → Nat { (sizes().get(c)).unwrap_or(512) }
 
 // The class whose blocks hold `n` words.
 fn class_of(n: u64) → u64 {
@@ -76,7 +76,7 @@ fn begins(c, j: Nat) → Bool { j % size(c) == 0 && j + size(c) <= 512 }
 // How many blocks of class `c` a page has.
 fn per_page(c: Nat) → Nat { sum(512, λ j => one(begins(c, j))) }
 
-theorem per_page_is: map(range(17), per_page) = [512, 256, 170, 128, 85, 64, 42, 32, 21, 16, 10, 8, 5, 4, 2, 2, 1] { Refl() }
+theorem per_page_is: (17.range()).map(per_page) = [512, 256, 170, 128, 85, 64, 42, 32, 21, 16, 10, 8, 5, 4, 2, 2, 1] { Refl() }
 
 theorem size_word_is(c: u64, h: c.toNat() < 17): (size_word(c)).toNat() = size(c.toNat()) {
     let test := λ(n: Nat) => same((size_word(BitVec::ofNat(n))).toNat(), size(n));

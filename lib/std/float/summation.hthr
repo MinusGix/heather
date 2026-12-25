@@ -11,7 +11,7 @@ fn val_sum(F: Format, xs: List<Finite(F)>) → Rat {
 fn abs_sum(F: Format, xs: List<Finite(F)>) → Rat {
     match xs {
         Nil => rzero(),
-        Cons(y, t) with (ih) => radd(rabs(fval(F, y)), ih)
+        Cons(y, t) with (ih) => radd(fval(F, y).abs(), ih)
     }
 }
 
@@ -20,7 +20,7 @@ fn abs_sum(F: Format, xs: List<Finite(F)>) → Rat {
 fn RecSumWith(F: Format, step_fn: Finite(F) → Finite(F) → Mode → Float(F), xs: List<Finite(F)>, m: Mode, a, s: Finite(F)) → Sort {
     match xs generalizing (a) {
         Nil => a == s,
-        Cons(y, t) with (ih) => ∃ r: Finite(F), And::<rLe(rabs(radd(fval(F, a), fval(F, y))), fval(F, max_finite(F))), And::<step_fn(a, y, m) == FFin(r), ih(r)>>,
+        Cons(y, t) with (ih) => ∃ r: Finite(F), And::<rLe(radd(fval(F, a), fval(F, y)).abs(), fval(F, max_finite(F))), And::<step_fn(a, y, m) == FFin(r), ih(r)>>,
     }
 }
 
@@ -29,17 +29,17 @@ fn RecSum(F: Format, xs: List<Finite(F)>, m: Mode, a, s: Finite(F)) → Sort { R
 theorem abs_sum_nonneg(F: Format, xs: List<Finite(F)>): NonNeg(abs_sum(F, xs)) {
     match xs {
         Nil => rle_refl(rzero()),
-        Cons(y, t) with (ih) => add_nonneg(rabs(fval(F, y)), abs_sum(F, t), rabs_nonneg(fval(F, y)), ih),
+        Cons(y, t) with (ih) => add_nonneg(fval(F, y).abs(), abs_sum(F, t), rabs_nonneg(fval(F, y)), ih),
     }
 }
 
-theorem val_sum_bound(F: Format, xs: List<Finite(F)>): rLe(rabs(val_sum(F, xs)), abs_sum(F, xs)) {
+theorem val_sum_bound(F: Format, xs: List<Finite(F)>): rLe(val_sum(F, xs).abs(), abs_sum(F, xs)) {
     match xs {
         Nil => rle_refl(rzero()),
-        Cons(y, t) with (ih) => rle_trans(rabs(val_sum(F, Cons(y, t))), radd(rabs(fval(F, y)), rabs(val_sum(F, t))), abs_sum(F, Cons(y, t)), abs_triangle(fval(F, y), val_sum(F, t)), radd_le_mono_l(rabs(val_sum(F, t)), abs_sum(F, t), rabs(fval(F, y)), ih)),
+        Cons(y, t) with (ih) => rle_trans(val_sum(F, Cons(y, t)).abs(), radd(fval(F, y).abs(), val_sum(F, t).abs()), abs_sum(F, Cons(y, t)), abs_triangle(fval(F, y), val_sum(F, t)), radd_le_mono_l(val_sum(F, t).abs(), abs_sum(F, t), fval(F, y).abs(), ih)),
     }
 }
 
 theorem rec_sum_nil(F: Format, m: Mode, a: Finite(F)): RecSum(F, Nil, m, a, a) = Refl();
 
-theorem rec_sum_cons(F: Format, step_fn: Finite(F) → Finite(F) → Mode → Float(F), m: Mode, a, y, r, s: Finite(F), t: List<Finite(F)>, ok: rLe(rabs(radd(fval(F, a), fval(F, y))), fval(F, max_finite(F))), step: step_fn(a, y, m) == FFin(r), rest: RecSumWith(F, step_fn, t, m, r, s)): RecSumWith(F, step_fn, Cons(y, t), m, a, s) = ⟨r, ok, step, rest⟩;
+theorem rec_sum_cons(F: Format, step_fn: Finite(F) → Finite(F) → Mode → Float(F), m: Mode, a, y, r, s: Finite(F), t: List<Finite(F)>, ok: rLe(radd(fval(F, a), fval(F, y)).abs(), fval(F, max_finite(F))), step: step_fn(a, y, m) == FFin(r), rest: RecSumWith(F, step_fn, t, m, r, s)): RecSumWith(F, step_fn, Cons(y, t), m, a, s) = ⟨r, ok, step, rest⟩;

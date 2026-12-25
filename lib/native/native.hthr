@@ -14,7 +14,7 @@ import self::read;
 
 namespace Native {
     // ## How a function is called
-    fn joined(us, ps: List<Ty>) → Vals(us) → Vals(ps) → Vals(append(us, ps)) {
+    fn joined(us, ps: List<Ty>) → Vals(us) → Vals(ps) → Vals(us ++ ps) {
         match us {
             Nil => |_, w| w,
             Cons(_, _) with (ih) => |v, w| (v.fst, ih(v.snd, w))
@@ -25,7 +25,7 @@ namespace Native {
     // in which way and with what values each result comes back.
     inductive Passing: (A: Sort) → List<Ty> → Ways() → Sort(1) {
         // The argument is passed as these values.
-        takes(T: Sort, us: List<Ty>, put: T → Vals(us), B: T → Sort, ps: List<Ty>, ways: Ways(), rest: (x: T) → Passing(B(x), ps, ways)): Passing((x: T) → B(x), append(us, ps), ways),
+        takes(T: Sort, us: List<Ty>, put: T → Vals(us), B: T → Sort, ps: List<Ty>, ways: Ways(), rest: (x: T) → Passing(B(x), ps, ways)): Passing((x: T) → B(x), us ++ ps, ways),
         // The argument is there for the proofs only, so nothing is passed.
         knows(T: Sort, B: T → Sort, ps: List<Ty>, ways: Ways(), rest: (x: T) → Passing(B(x), ps, ways)): Passing((x: T) → B(x), ps, ways),
         gives(R: Sort, ways: Ways(), out: R → Left(ways)): Passing(R, Nil, ways)

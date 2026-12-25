@@ -107,7 +107,7 @@ theorem phases_ex: phases(Inr(2)) = 3 { Refl() }
 
 // A work list, where one entry can leave any number of smaller ones. The
 // proof that it gets smaller comes from `have`.
-theorem copies_below(n, k, m: ℕ): m ∈ replicate(n, k) → m < Succ(k) {
+theorem copies_below(n, k, m: ℕ): m ∈ List::replicate(n, k) → m < Succ(k) {
     match n {
         Zero => λ h => false_elim(h),
         Succ(_) with (ih) => λ h => match h {
@@ -126,8 +126,8 @@ fn steps(todo: List<ℕ>) → ℕ decreases Work::mk(todo) {
                 Succ(steps(rest))
             },
             Succ(k) => {
-                have h := Work::next(replicate(Succ(k), k), Succ(k), rest, λ m => copies_below(Succ(k), k, m));
-                Succ(steps(replicate(Succ(k), k) ++ rest))
+                have h := Work::next(List::replicate(Succ(k), k), Succ(k), rest, λ m => copies_below(Succ(k), k, m));
+                Succ(steps(List::replicate(Succ(k), k) ++ rest))
             }
         }
     }
@@ -142,11 +142,11 @@ fn rounds(todo: List<ℕ>) → ℕ decreases Work::mk(todo) {
     match todo {
         Nil => 0,
         Cons(n, rest) => {
-            have h := Work::later(replicate(n, n - 1), n, rest, match n {
+            have h := Work::later(List::replicate(n, n - 1), n, rest, match n {
                 Zero => λ m h => false_elim(h),
                 Succ(k) => λ m => copies_below(Succ(k), k, m)
             });
-            Succ(rounds(rest ++ replicate(n, n - 1)))
+            Succ(rounds(rest ++ List::replicate(n, n - 1)))
         }
     }
 }
@@ -155,7 +155,7 @@ theorem rounds_ex: rounds([3]) = 16 { Refl() }
 
 // What is known about other terms costs nothing. Here that is six tests of `c`, and
 // `omega` has to find that `rest` is shorter than `cs`.
-fn vowels(cs: List<Char>, n: ℕ) → ℕ decreases len(cs) {
+fn vowels(cs: List<Char>, n: ℕ) → ℕ decreases cs.len() {
     match cs {
         [] => n,
         [c, ..rest] => if c.code == 'a'.code { vowels(rest, n + 1) } else if c.code == 'e'.code { vowels(rest, n + 1) } else if c.code == 'i'.code { vowels(rest, n + 1) } else if c.code == 'o'.code { vowels(rest, n + 1) } else if c.code == 'u'.code { vowels(rest, n + 1) } else if c.code == 'y'.code { vowels(rest, n + 1) } else { vowels(rest, n) }
@@ -165,11 +165,11 @@ fn vowels(cs: List<Char>, n: ℕ) → ℕ decreases len(cs) {
 theorem vowels_ex: vowels("derivative".chars, 0) = 5 { Refl() }
 
 // `ground` uses the equation of such a function, for the calls that are written.
-fn digits(n: ℕ) → List<ℕ> { if n < 10 { [n] } else { append(digits(n / 10), [n % 10]) } }
+fn digits(n: ℕ) → List<ℕ> { if n < 10 { [n] } else { digits(n / 10) ++ [n % 10] } }
 
 theorem digits_one(n: ℕ, small: n < 10): digits(n) = [n] { by ground(digits, small) }
 
-theorem digits_more(n: ℕ, big: 10 <= n): digits(n) = append(digits(n / 10), [n % 10]) { by ground(digits, big) }
+theorem digits_more(n: ℕ, big: 10 <= n): digits(n) = digits(n / 10) ++ [n % 10] { by ground(digits, big) }
 
 theorem digits_some(n: ℕ, none: digits(n) = []): 0 = 1 {
     if n < 10 { by ground(digits, none) } else { by ground(digits, none, append_nil_parts) }

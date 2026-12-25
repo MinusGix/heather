@@ -16,6 +16,7 @@ import x86::Thread::Machine::Arith;
 import x86::Thread::Machine::Bytes;
 import x86::Thread::Machine::Lists;
 import x86::Thread::Machine::Words;
+import x86::Init::Basic::{ List::map };
 
 theorem same_word({ n: Nat }, { x, y: Bits(n) }, h: beq(x, y) == true): x == y { BitVec::toNat_inj(x, y, same_sound(BitVec::toNat(x), BitVec::toNat(y), h)) }
 

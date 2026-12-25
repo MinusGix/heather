@@ -43,7 +43,7 @@ import native::scope;
 import native::table;
 import native::value;
 
-fn add_up(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → u32 {
+fn add_up(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → u32 {
     let mut sum: u32 = 0;
     for i in n {
         sum := sum + xs[i];

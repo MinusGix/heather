@@ -14,7 +14,7 @@ fn crc_entry(k: Nat) → u32 {
     c
 }
 
-fn crc_table → List<u32> { map(range(256), crc_entry) }
+fn crc_table → List<u32> { (256.range()).map(crc_entry) }
 
 fn crc32(xs: List<u8>) → u32 {
     let mut crc: u32 = BitVec::all_ones();

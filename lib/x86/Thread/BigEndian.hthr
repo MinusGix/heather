@@ -19,6 +19,8 @@ import x86::Thread::Quads;
 import x86::Thread::Tree;
 import x86::Thread::VecRecipe;
 import x86::Thread::WideMemory;
+import std::data::list::pointwise::{ List::foldl };
+import x86::Init::Basic::{ List::foldr, List::map };
 
 namespace BigEndian {
     // Something that a computation can find out for each number below `n`.
@@ -66,7 +68,7 @@ namespace BigEndian {
         }
     }
 
-    fn value(xs: List<Byte>) → Nat { foldl(xs, λ acc b => mul(acc, 256) + BitVec::toNat(b), 0) }
+    fn value(xs: List<Byte>) → Nat { xs.foldl(λ acc b => mul(acc, 256) + BitVec::toNat(b), 0) }
 
     fn place(x: Byte, above: Nat) → Nat { Bits::toNat(x) + (pow(2, 8) * above) }
 
@@ -74,21 +76,21 @@ namespace BigEndian {
 
     theorem step(acc: Nat, x: Byte): place(x, acc) == mul(acc, 256) + BitVec::toNat(x) { either_way(acc, Bits::toNat(x)) }
 
-    theorem value_turned(xs, ys: List<Byte>, acc: Nat, h: List::foldr(place, 0, ys) == acc): foldl(xs, λ acc b => mul(acc, 256) + BitVec::toNat(b), acc) == List::foldr(place, 0, turned(xs, ys)) {
+    theorem value_turned(xs, ys: List<Byte>, acc: Nat, h: List::foldr(place, 0, ys) == acc): xs.foldl(λ acc b => mul(acc, 256) + BitVec::toNat(b), acc) == List::foldr(place, 0, turned(xs, ys)) {
         match xs generalizing (ys, acc, h) {
             Nil => h,
             Cons(x, _) with (ih) => ih(Cons(x, ys), mul(acc, 256) + BitVec::toNat(x), cong_fn(place(x), h).trans(step(acc, x)))
         }
     }
 
-    theorem past(xs, ys: List<Byte>, k: Nat, d: Byte): List::getD(turned(xs, ys), len(xs) + k, d) == List::getD(ys, k, d) {
+    theorem past(xs, ys: List<Byte>, k: Nat, d: Byte): List::getD(turned(xs, ys), List::len(xs) + k, d) == List::getD(ys, k, d) {
         match xs generalizing (ys, k) {
             Nil => cong_fn(λ n => List::getD(ys, n, d), by omega),
             Cons(x, r) with (ih) => Eq::trans(cong_fn(λ n => List::getD(turned(r, Cons(x, ys)), n, d), by omega), ih(Cons(x, ys), Succ(k)))
         }
     }
 
-    theorem inside(xs, ys: List<Byte>, k, i: Nat, d: Byte, h: Succ(k + i) = len(xs)): List::getD(turned(xs, ys), k, d) == List::getD(xs, i, d) {
+    theorem inside(xs, ys: List<Byte>, k, i: Nat, d: Byte, h: Succ(k + i) = List::len(xs)): List::getD(turned(xs, ys), k, d) == List::getD(xs, i, d) {
         match xs generalizing (ys, i, h) {
             Nil => false_elim(by omega),
             Cons(x, r) with (ih) => match i {
@@ -99,7 +101,7 @@ namespace BigEndian {
     }
 
     // Byte `i` of the number is the byte of the list that has `i` after it.
-    theorem number_byte(n: Nat, xs: List<Byte>, i, j: Nat, h: i < n / 8, e: Succ(i + j) = len(xs)): Bits::lane(bv(value(xs), n), 8, i) == List::getD(xs, j, bv(0, 8)) {
+    theorem number_byte(n: Nat, xs: List<Byte>, i, j: Nat, h: i < n / 8, e: Succ(i + j) = List::len(xs)): Bits::lane(bv(value(xs), n), 8, i) == List::getD(xs, j, bv(0, 8)) {
         have as_list: bv(value(xs), n) == Bits::ofList(n, turned(xs, [])) := cong_fn(λ v => bv(v, n), value_turned(xs, [], 0, Refl()));
         cong_fn(λ z => Bits::lane(z, 8, i), as_list).trans(Lanes::of_list(n, turned(xs, []), i, h).trans(inside(xs, [], i, j, bv(0, 8), e)))
     }
@@ -111,18 +113,18 @@ namespace BigEndian {
     // # Bytes in memory
     fn bytes(m: Bytewise, la: Linear, n: Nat) → List<Byte> { List::map(m, Linear::span(la, n)) }
 
-    theorem len_bytes(m: Bytewise, la: Linear, n: Nat): len(bytes(m, la, n)) == n {
+    theorem len_bytes(m: Bytewise, la: Linear, n: Nat): List::len(bytes(m, la, n)) == n {
         match n generalizing (la) {
             0 => Refl(),
             k + 1 with (ih) => cong_fn(λ n => Succ(n), ih(la + bv(1, 64)))
         }
     }
 
-    theorem bytes_add(m: Bytewise, la: Linear, a, b: Nat): bytes(m, la, a + b) == append(bytes(m, la, a), bytes(m, la + bv(a, 64), b)) {
+    theorem bytes_add(m: Bytewise, la: Linear, a, b: Nat): bytes(m, la, a + b) == bytes(m, la, a) ++ bytes(m, la + bv(a, 64), b) {
         match a generalizing (la) {
             0 => Eq::trans(cong_fn(bytes(m, la), by omega), cong_fn(λ p => bytes(m, p, b), Linear::plus_zero(la).symm)),
             k + 1 with (ih) => {
-                have rest: bytes(m, la + bv(1, 64), k + b) == append(bytes(m, la + bv(1, 64), k), bytes(m, la + bv(Succ(k), 64), b)) := ih(la + bv(1, 64)).trans(cong_fn(λ p => append(bytes(m, la + bv(1, 64), k), bytes(m, p, b)), Linear::step(la, k)));
+                have rest: bytes(m, la + bv(1, 64), k + b) == bytes(m, la + bv(1, 64), k) ++ bytes(m, la + bv(Succ(k), 64), b) := ih(la + bv(1, 64)).trans(cong_fn(λ p => bytes(m, la + bv(1, 64), k) ++ bytes(m, p, b), Linear::step(la, k)));
                 have longer: Succ(k) + b = Succ(k + b) := by omega;
                 cong_fn(bytes(m, la), longer).trans(cong_fn(λ bs => Cons(m(la), bs), rest))
             }

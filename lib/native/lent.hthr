@@ -87,9 +87,9 @@ namespace Native {
         thing: Thing,
     }
 
-    fn zero_page → List<u8> { replicate(4096, 0) }
+    fn zero_page → List<u8> { List::replicate(4096, 0) }
 
-    theorem page_small(page: List<u8>, long: len(page) = 4096): len(page) < pow(2, 64) { by omega }
+    theorem page_small(page: List<u8>, long: page.len() = 4096): page.len() < pow(2, 64) { by omega }
 
     register native write::native;
 

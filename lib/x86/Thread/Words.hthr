@@ -10,6 +10,7 @@ import x86::Thread::Arith;
 import x86::Thread::Bytes;
 import x86::Thread::Pieces;
 import x86::Thread::Tree;
+import x86::Init::Basic::{ List::map };
 
 namespace Bytewise {
     // Byte `j` of a word is the byte at its place.

@@ -37,21 +37,22 @@ import x86::Decode::SimdField::{ SimdField::rowInImm, SimdField::scalarForm, Sim
 import x86::Encode::Field::{ Field::cond, Field::encoding, Field::flagEffect, Field::maskReg, Field::maskRm, Field::nd, Field::nddOperands, Field::nf, Field::regGpr, Field::rmGpr, Field::sae, Field::vectorGpr, Field::vvvvGpr, Field::vvvvVec };
 import x86::Encode::GeneralField::{ GeneralField::farConstant, GeneralField::registerPair };
 import x86::Encode::SimdField::{ SimdField::fromGprRounding };
+import x86::Std::List::{ List::filter };
 
 namespace GetsField {
     fn rightSlots(imm: Bool) → Slots { if imm { Slots::immSlots } else { Slots::regSlots } }
 
     fn nddSlots → Slots { [Slots::Slot::nd, Slots::Slot::vvvv, Slots::Slot::lock] }
 
-    fn lastSlots(broadcast: Bool) → Slots { append(Slots::rmSlots, if broadcast { [Slots::Slot::rounding, Slots::Slot::static, Slots::Slot::broadcast] } else { [Slots::Slot::rounding, Slots::Slot::static] }) }
+    fn lastSlots(broadcast: Bool) → Slots { Slots::rmSlots ++ (if broadcast { [Slots::Slot::rounding, Slots::Slot::static, Slots::Slot::broadcast] } else { [Slots::Slot::rounding, Slots::Slot::static] }) }
 
-    fn laneSlots(broadcast: Bool) → Slots { append([Slots::Slot::reg, Slots::Slot::vvvv, Slots::Slot::mask, Slots::Slot::zeroing], lastSlots(broadcast)) }
+    fn laneSlots(broadcast: Bool) → Slots { [Slots::Slot::reg, Slots::Slot::vvvv, Slots::Slot::mask, Slots::Slot::zeroing] ++ lastSlots(broadcast) }
 
     fn vectorSlots(broadcast: Bool) → Slots { Cons(Slots::Slot::length, laneSlots(broadcast)) }
 
     fn formSlots → Slots { [Slots::Slot::length, Slots::Slot::modrm, Slots::Slot::mask, Slots::Slot::zeroing] }
 
-    fn shiftSlots → Slots { append([Slots::Slot::length, Slots::Slot::vvvv, Slots::Slot::mask, Slots::Slot::zeroing], lastSlots(true)) }
+    fn shiftSlots → Slots { [Slots::Slot::length, Slots::Slot::vvvv, Slots::Slot::mask, Slots::Slot::zeroing] ++ lastSlots(true) }
 }
 
 // A check on slots that evaluation settles.
@@ -103,7 +104,7 @@ namespace Undoes {
 
     theorem mmxMem({ w: Seen }): Undoes<_>(w, Slots::rmSlots, Field::mmxMem, x86::Encode::Field::Field::mmxMem) { Undoes(gets = GetsField::regOrMem(_, |c| GetsField::via(_, Undoes::threeBits(c), |_| Refl()), |_| Refl(), Refl())) }
 
-    theorem regMem16({ w: Seen }): Undoes<_>(w, append(Slots::sizeSlots, Slots::rmSlots), Field::regMem16, x86::Encode::Field::Field::regMem16) { Undoes(gets = GetsField::regOrMem(_, |c| GetsField::step(Undoes::opSize, |_| GetsField::final(_, Undoes::knownGpr(c), |_| Refl()), Refl()), |_| Refl(), Refl())) }
+    theorem regMem16({ w: Seen }): Undoes<_>(w, Slots::sizeSlots ++ Slots::rmSlots, Field::regMem16, x86::Encode::Field::Field::regMem16) { Undoes(gets = GetsField::regOrMem(_, |c| GetsField::step(Undoes::opSize, |_| GetsField::final(_, Undoes::knownGpr(c), |_| Refl()), Refl()), |_| Refl(), Refl())) }
 
     theorem rmwDest({ sz: Size }, { w: Seen }): Undoes<_>(w, Cons(Slots::Slot::lock, Slots::rmSlots), Field::rmwDest(sz = sz), x86::Encode::Field::Field::rmwDest(sz = sz)) { Undoes(gets = Gets::isRegister(|_| GetsField::via(_, Undoes::rmReg, |_| Refl()), GetsField::step(Undoes::lock, |_| GetsField::final(_, Undoes::mem, |_| Refl()), Refl()), Refl())) }
 
@@ -139,7 +140,7 @@ namespace Undoes {
         }
     }
 
-    theorem ndd<α>({ sz: Size }, { w: Seen }, { T: Slots }, { m: DecodeM(α) }, { write: α → Operands }, h: Undoes<_>(w, T, m, write), k: Slots::widens(None, T, append(GetsField::nddSlots, Slots::rmSlots)) == true): Undoes<_>(w, append(GetsField::nddSlots, Slots::rmSlots), Field::ndd(sz = sz, m), x86::Encode::Field::Field::ndd(sz = sz, write)) { Undoes(gets = Gets::ifNd(_, |g| GetsField::up(GetsField::add(g, GetsField::step(Undoes::vvvvGpr, |_| GetsField::final(_, rm, |_| Refl()), Refl()), Refl()), Refl()), GetsField::via(_, GetsField::wider(_, h, k), |_| Refl()))) }
+    theorem ndd<α>({ sz: Size }, { w: Seen }, { T: Slots }, { m: DecodeM(α) }, { write: α → Operands }, h: Undoes<_>(w, T, m, write), k: Slots::widens(None, T, GetsField::nddSlots ++ Slots::rmSlots) == true): Undoes<_>(w, GetsField::nddSlots ++ Slots::rmSlots, Field::ndd(sz = sz, m), x86::Encode::Field::Field::ndd(sz = sz, write)) { Undoes(gets = Gets::ifNd(_, |g| GetsField::up(GetsField::add(g, GetsField::step(Undoes::vvvvGpr, |_| GetsField::final(_, rm, |_| Refl()), Refl()), Refl()), Refl()), GetsField::via(_, GetsField::wider(_, h, k), |_| Refl()))) }
 
     theorem gprDest({ w: Seen }): Undoes<_>(w, [Slots::Slot::nd, Slots::Slot::vvvv, Slots::Slot::reg, Slots::Slot::modrm], Field::gprDest, x86::Encode::Field::Field::gprDest) { Undoes(gets = Gets::ifNd(_, |g| GetsField::up(GetsField::add(g, GetsField::step(Undoes::vvvvGpr, |_| GetsField::final(_, Undoes::regGpr, |_| Refl()), Refl()), Refl()), Refl()), GetsField::up(GetsField::via(_, Undoes::regGpr, |_| Refl()), Refl()))) }
 
@@ -208,9 +209,9 @@ namespace Undoes {
 
     theorem vecDest({ w: Seen }): Undoes<_>(w, GetsField::vectorSlots(false), Field::vecDest, x86::Encode::Field::Field::vecDest) { Undoes(gets = Gets::isRegister(|_| GetsField::step(form(Undoes::masking, Refl()), |_| GetsField::step(Undoes::vecRm, |_| GetsField::final(_, Undoes::vecReg, |_| Refl()), Refl()), Refl()), GetsField::step(form(Undoes::mergeMask, Refl()), |_| GetsField::step(Undoes::mem, |_| GetsField::final(_, Undoes::vecReg, |_| Refl()), Refl()), Refl()), Refl())) }
 
-    theorem merged_load({ w: Seen }): Undoes<_>(w, append([Slots::Slot::reg, Slots::Slot::vvvv, Slots::Slot::mask, Slots::Slot::zeroing], Slots::inRmSlots), Field::merged(Field::masking, Field::vecReg, Field::vecRm), x86::Encode::Field::Field::merged(x86::Encode::Field::Field::masking, x86::Encode::Field::Field::vecReg, x86::Encode::Field::Field::vecRm)) { Undoes(gets = Gets::byEncoding(GetsField::step(Undoes::vecReg, |_| GetsField::final(_, Undoes::vecRm, |_| Refl()), Refl()), GetsField::step(Undoes::vecReg, |_| GetsField::step(Undoes::vvvvVec, |_| GetsField::final(_, Undoes::vecRm, |_| Refl()), Refl()), Refl()), GetsField::step(Undoes::masking, |_| GetsField::step(Undoes::vecReg, |_| GetsField::step(Undoes::vvvvVec, |_| GetsField::final(_, Undoes::vecRm, |_| Refl()), Refl()), Refl()), Refl()), Refl())) }
+    theorem merged_load({ w: Seen }): Undoes<_>(w, [Slots::Slot::reg, Slots::Slot::vvvv, Slots::Slot::mask, Slots::Slot::zeroing] ++ Slots::inRmSlots, Field::merged(Field::masking, Field::vecReg, Field::vecRm), x86::Encode::Field::Field::merged(x86::Encode::Field::Field::masking, x86::Encode::Field::Field::vecReg, x86::Encode::Field::Field::vecRm)) { Undoes(gets = Gets::byEncoding(GetsField::step(Undoes::vecReg, |_| GetsField::final(_, Undoes::vecRm, |_| Refl()), Refl()), GetsField::step(Undoes::vecReg, |_| GetsField::step(Undoes::vvvvVec, |_| GetsField::final(_, Undoes::vecRm, |_| Refl()), Refl()), Refl()), GetsField::step(Undoes::masking, |_| GetsField::step(Undoes::vecReg, |_| GetsField::step(Undoes::vvvvVec, |_| GetsField::final(_, Undoes::vecRm, |_| Refl()), Refl()), Refl()), Refl()), Refl())) }
 
-    theorem merged_store({ w: Seen }): Undoes<_>(w, append([Slots::Slot::reg, Slots::Slot::vvvv, Slots::Slot::mask, Slots::Slot::zeroing], Slots::inRmSlots), Field::merged(Field::masking, Field::vecRm, Field::vecReg), x86::Encode::Field::Field::merged(x86::Encode::Field::Field::masking, x86::Encode::Field::Field::vecRm, x86::Encode::Field::Field::vecReg)) { Undoes(gets = Gets::byEncoding(GetsField::step(Undoes::vecRm, |_| GetsField::final(_, Undoes::vecReg, |_| Refl()), Refl()), GetsField::step(Undoes::vecRm, |_| GetsField::step(Undoes::vvvvVec, |_| GetsField::final(_, Undoes::vecReg, |_| Refl()), Refl()), Refl()), GetsField::step(Undoes::masking, |_| GetsField::step(Undoes::vecRm, |_| GetsField::step(Undoes::vvvvVec, |_| GetsField::final(_, Undoes::vecReg, |_| Refl()), Refl()), Refl()), Refl()), Refl())) }
+    theorem merged_store({ w: Seen }): Undoes<_>(w, [Slots::Slot::reg, Slots::Slot::vvvv, Slots::Slot::mask, Slots::Slot::zeroing] ++ Slots::inRmSlots, Field::merged(Field::masking, Field::vecRm, Field::vecReg), x86::Encode::Field::Field::merged(x86::Encode::Field::Field::masking, x86::Encode::Field::Field::vecRm, x86::Encode::Field::Field::vecReg)) { Undoes(gets = Gets::byEncoding(GetsField::step(Undoes::vecRm, |_| GetsField::final(_, Undoes::vecReg, |_| Refl()), Refl()), GetsField::step(Undoes::vecRm, |_| GetsField::step(Undoes::vvvvVec, |_| GetsField::final(_, Undoes::vecReg, |_| Refl()), Refl()), Refl()), GetsField::step(Undoes::masking, |_| GetsField::step(Undoes::vecRm, |_| GetsField::step(Undoes::vvvvVec, |_| GetsField::final(_, Undoes::vecReg, |_| Refl()), Refl()), Refl()), Refl()), Refl())) }
 
     theorem shifted({ w: Seen }): Undoes<_>(w, Cons(Slots::Slot::split, GetsField::shiftSlots), SimdField::shifted, x86::Encode::SimdField::SimdField::shifted) { Undoes(gets = Gets::ifMmx(GetsField::final(_, Undoes::mmxRm, |_| Refl()), Gets::byEncoding(GetsField::final(_, Undoes::vecRm, |_| Refl()), GetsField::step(Undoes::vexLength, |_| GetsField::step(Undoes::vvvvVec, |_| GetsField::final(_, Undoes::vecRm, |_| Refl()), Refl()), Refl()), GetsField::step(Undoes::length, |_| GetsField::step(Undoes::masking, |_| GetsField::step(Undoes::vvvvVec, |_| GetsField::final(_, vecSource, |_| Refl()), Refl()), Refl()), Refl()), Refl()), Refl())) }
 
@@ -252,7 +253,7 @@ namespace Gets {
         Field::nf,
         Field::vvvvGpr(g2),
         x86::Encode::Field::Field::rm(sz = Size16Up::size(s), x3)
-    ]))): Gets<_>(w, append([Slots::Slot::reg, Slots::Slot::nd, Slots::Slot::mask, Slots::Slot::vvvv], Slots::rmSlots), GeneralField::promotedMove(c, s), R)
+    ]))): Gets<_>(w, [Slots::Slot::reg, Slots::Slot::nd, Slots::Slot::mask, Slots::Slot::vvvv] ++ Slots::rmSlots, GeneralField::promotedMove(c, s), R)
     { GetsField::up(GetsField::step(U = Cons(Slots::Slot::nd, Cons(Slots::Slot::mask, Cons(Slots::Slot::vvvv, Slots::rmSlots))), Undoes::regGpr, |r| Gets::ifNd(_, |g| Gets::ifNf(_, |g'| GetsField::add(g, GetsField::add(g', GetsField::step(Undoes::vvvvGpr, |v| GetsField::final(_, Undoes::rm, f(r, v)), Refl()), Refl()), Refl()), GetsField::up(GetsField::add(g, GetsField::step(Undoes::vvvvGpr, |v| GetsField::final(_, Undoes::rm, e(r, v)), Refl()), Refl()), Refl())), Gets::ifNf(_, |g'| GetsField::up(GetsField::add(U = Slots::rmSlots, g', Gets::map(_, Gets::last(GetsField::regOrMem(_, |k| GetsField::via(_, Undoes::knownGpr(k), b(r)), d(r), Refl()))), Refl()), Refl()), GetsField::up(GetsField::final(_, Undoes::rm, a(r)), Refl()))), Refl()), Refl()) }
 }
 
@@ -276,15 +277,15 @@ namespace Gets {
         }
     }
 
-    theorem registerPair({ w: Seen }, { R: Pair::<Gpr, Gpr> → Operands → Sort }, k: (a, b: Gpr) → R((a, b), GeneralField::registerPair(a, b))): Gets<_>(w, append([Slots::Slot::nd, Slots::Slot::vvvv, Slots::Slot::loose], Slots::inRmSlots), x86::Decode::GeneralField::GeneralField::registerPair, R) {
+    theorem registerPair({ w: Seen }, { R: Pair::<Gpr, Gpr> → Operands → Sort }, k: (a, b: Gpr) → R((a, b), GeneralField::registerPair(a, b))): Gets<_>(w, [Slots::Slot::nd, Slots::Slot::vvvv, Slots::Slot::loose] ++ Slots::inRmSlots, x86::Decode::GeneralField::GeneralField::registerPair, R) {
         GetsField::up(Gets::consume(_, GetsField::step(Undoes::vvvvGpr, |a| GetsField::step(U = [Slots::Slot::nd], Undoes::rmGpr, |b| Gets::head(_, |_| Gets::require(|e| Gets::give((a, b),
             Path::carry(R((a, b)), Path::back(GetsField::pair(a, b, registerPair_rest(_, _, _, e))), k(a, b)),
             Gives::ndBit(registerPair_nd(_, _, _, e)), Refl()))), Refl()), Refl())), Refl())
     }
 
-    theorem setOrSetzu({ w: Seen }, { R: BitOps → Operands → Sort }, a: (c: Cond, g: Gpr) → R(BitOps::setzucc(c, g), Operands::join([Field::nd, Field::cond(c), Field::rmGpr(g)])), b: (c1: Cond, x: RegMem(Size::b8)) → R(BitOps::setcc(c1, x), Operands::join([Field::cond(c1), x86::Encode::Field::Field::rm(sz = Size::b8, x)]))): Gets<_>(w, append([Slots::Slot::nd, Slots::Slot::low, Slots::Slot::low16], Slots::rmSlots), GeneralField::setOrSetzu, R) { Gets::ifNd(_, |g| Gets::isRegister(|k| GetsField::add(g, GetsField::step(Undoes::cond, |c| GetsField::final(_, Undoes::knownGpr(k), a(c)), Refl()), Refl()), GetsField::step(Undoes::cond, |c| GetsField::final(_, Undoes::rm, b(c)), Refl()), Refl()), anyKind(|_| GetsField::up(GetsField::step(Undoes::cond, |c| GetsField::final(_, Undoes::rm, b(c)), Refl()), Refl()), Refl())) }
+    theorem setOrSetzu({ w: Seen }, { R: BitOps → Operands → Sort }, a: (c: Cond, g: Gpr) → R(BitOps::setzucc(c, g), Operands::join([Field::nd, Field::cond(c), Field::rmGpr(g)])), b: (c1: Cond, x: RegMem(Size::b8)) → R(BitOps::setcc(c1, x), Operands::join([Field::cond(c1), x86::Encode::Field::Field::rm(sz = Size::b8, x)]))): Gets<_>(w, [Slots::Slot::nd, Slots::Slot::low, Slots::Slot::low16] ++ Slots::rmSlots, GeneralField::setOrSetzu, R) { Gets::ifNd(_, |g| Gets::isRegister(|k| GetsField::add(g, GetsField::step(Undoes::cond, |c| GetsField::final(_, Undoes::knownGpr(k), a(c)), Refl()), Refl()), GetsField::step(Undoes::cond, |c| GetsField::final(_, Undoes::rm, b(c)), Refl()), Refl()), anyKind(|_| GetsField::up(GetsField::step(Undoes::cond, |c| GetsField::final(_, Undoes::rm, b(c)), Refl()), Refl()), Refl())) }
 
-    theorem multiply({ w: Seen }, m: (sz: Size) → DecodeM(Bits(Size::bits(sz))), { R: Arithmetic → Operands → Sort }, s: Size16Up, { write: Bits(Size16Up::bits(s)) → Operands }, h: Undoes<_>(w, Slots::immSlots, m(Size16Up::size(s)), write), b: (g: Gpr, x: RegMem(Size16Up::size(s)), v: Bits(Size16Up::bits(s)), e: FlagEffect) → R(Arithmetic::imulImm(s, g, x, v, e), Operands::join([Field::regGpr(g), x86::Encode::Field::Field::rm(x), write(v), Field::flagEffect(e)]))): Gets<_>(w, append([Slots::Slot::nd, Slots::Slot::reg, Slots::Slot::mask, Slots::Slot::imm], Slots::rmSlots), { DecodeM::pure(Arithmetic::imulImm(s, (<- x86::Decode::Field::Field::regGpr), (<- Field::rm), (<- m(Size16Up::size(s))), (<- x86::Decode::Field::Field::flagEffect))) }, R) { GetsField::up(GetsField::step(Undoes::regGpr, |g| GetsField::step(Undoes::rm, |x| GetsField::step(h, |v| GetsField::final(_, Undoes::flagEffect, b(g, x, v)), Refl()), Refl()), Refl()), Refl()) }
+    theorem multiply({ w: Seen }, m: (sz: Size) → DecodeM(Bits(Size::bits(sz))), { R: Arithmetic → Operands → Sort }, s: Size16Up, { write: Bits(Size16Up::bits(s)) → Operands }, h: Undoes<_>(w, Slots::immSlots, m(Size16Up::size(s)), write), b: (g: Gpr, x: RegMem(Size16Up::size(s)), v: Bits(Size16Up::bits(s)), e: FlagEffect) → R(Arithmetic::imulImm(s, g, x, v, e), Operands::join([Field::regGpr(g), x86::Encode::Field::Field::rm(x), write(v), Field::flagEffect(e)]))): Gets<_>(w, [Slots::Slot::nd, Slots::Slot::reg, Slots::Slot::mask, Slots::Slot::imm] ++ Slots::rmSlots, { DecodeM::pure(Arithmetic::imulImm(s, (<- x86::Decode::Field::Field::regGpr), (<- Field::rm), (<- m(Size16Up::size(s))), (<- x86::Decode::Field::Field::flagEffect))) }, R) { GetsField::up(GetsField::step(Undoes::regGpr, |g| GetsField::step(Undoes::rm, |x| GetsField::step(h, |v| GetsField::final(_, Undoes::flagEffect, b(g, x, v)), Refl()), Refl()), Refl()), Refl()) }
 
     theorem multiplyBy_b16({ w: Seen }, m: (sz: Size) → DecodeM(Bits(Size::bits(sz))), { R: Arithmetic → Operands → Sort }, { write: Bits(Size::bits(Size::b16)) → Operands }, h: Undoes<_>(w, Slots::immSlots, m(Size::b16), write), a: (g: Gpr, x: RegMem(Size::b16), v: Bits(16), e: FlagEffect) → R(Arithmetic::imulzu(g, x, v, e), Operands::join([
         Field::nd,
@@ -297,7 +298,7 @@ namespace Gets {
         x86::Encode::Field::Field::rm(sz = Size16Up::size(Size16Up::b16), x1),
         write(v1),
         Field::flagEffect(e1)
-    ]))): Gets<_>(w, append([Slots::Slot::nd, Slots::Slot::reg, Slots::Slot::mask, Slots::Slot::imm], Slots::rmSlots), GeneralField::multiplyBy(m, Size16Up::b16), R)
+    ]))): Gets<_>(w, [Slots::Slot::nd, Slots::Slot::reg, Slots::Slot::mask, Slots::Slot::imm] ++ Slots::rmSlots, GeneralField::multiplyBy(m, Size16Up::b16), R)
     { Gets::ifNd(_, |n| GetsField::up(GetsField::add(n, GetsField::step(Undoes::regGpr, |g| GetsField::step(Undoes::rm, |x| GetsField::step(h, |v| GetsField::final(_, Undoes::flagEffect, a(g, x, v)), Refl()), Refl()), Refl()), Refl()), Refl()), multiply(m, Size16Up::b16, h, b)) }
 
     theorem multiplyBy_b32({ w: Seen }, m: (sz: Size) → DecodeM(Bits(Size::bits(sz))), { R: Arithmetic → Operands → Sort }, { write: Bits(Size::bits(Size::b32)) → Operands }, h: Undoes<_>(w, Slots::immSlots, m(Size::b32), write), b: (g: Gpr, x: RegMem(Size16Up::size(Size16Up::b32)), v: Bits(Size16Up::bits(Size16Up::b32)), e: FlagEffect) → R(Arithmetic::imulImm(Size16Up::b32, g, x, v, e), Operands::join([
@@ -305,7 +306,7 @@ namespace Gets {
         x86::Encode::Field::Field::rm(sz = Size16Up::size(Size16Up::b32), x),
         write(v),
         Field::flagEffect(e)
-    ]))): Gets<_>(w, append([Slots::Slot::nd, Slots::Slot::reg, Slots::Slot::mask, Slots::Slot::imm], Slots::rmSlots), GeneralField::multiplyBy(m, Size16Up::b32), R)
+    ]))): Gets<_>(w, [Slots::Slot::nd, Slots::Slot::reg, Slots::Slot::mask, Slots::Slot::imm] ++ Slots::rmSlots, GeneralField::multiplyBy(m, Size16Up::b32), R)
     { Gets::ifNd(_, |_| multiply(m, Size16Up::b32, h, b), multiply(m, Size16Up::b32, h, b)) }
 
     theorem multiplyBy_b64({ w: Seen }, m: (sz: Size) → DecodeM(Bits(Size::bits(sz))), { R: Arithmetic → Operands → Sort }, { write: Bits(Size::bits(Size::b64)) → Operands }, h: Undoes<_>(w, Slots::immSlots, m(Size::b64), write), b: (g: Gpr, x: RegMem(Size16Up::size(Size16Up::b64)), v: Bits(Size16Up::bits(Size16Up::b64)), e: FlagEffect) → R(Arithmetic::imulImm(Size16Up::b64, g, x, v, e), Operands::join([
@@ -313,7 +314,7 @@ namespace Gets {
         x86::Encode::Field::Field::rm(sz = Size16Up::size(Size16Up::b64), x),
         write(v),
         Field::flagEffect(e)
-    ]))): Gets<_>(w, append([Slots::Slot::nd, Slots::Slot::reg, Slots::Slot::mask, Slots::Slot::imm], Slots::rmSlots), GeneralField::multiplyBy(m, Size16Up::b64), R)
+    ]))): Gets<_>(w, [Slots::Slot::nd, Slots::Slot::reg, Slots::Slot::mask, Slots::Slot::imm] ++ Slots::rmSlots, GeneralField::multiplyBy(m, Size16Up::b64), R)
     { Gets::ifNd(_, |_| multiply(m, Size16Up::b64, h, b), multiply(m, Size16Up::b64, h, b)) }
 
     theorem gprToMask({ w: Seen }, { R: MaskMove → Operands → Sort }, k: (x: KReg, g: Gpr) → R(MaskMove::fromGpr(x, g), Operands::join([Field::maskReg(x), Field::rmGpr(g)]))): Gets<_>(w, Cons(Slots::Slot::reg, Slots::inRmSlots), SimdField::gprToMask, R) { GetsField::up(GetsField::step(Undoes::maskReg, |x| GetsField::final(_, Undoes::checkedGpr, k(x)), Refl()), Refl()) }

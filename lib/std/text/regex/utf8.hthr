@@ -3,7 +3,7 @@ import self::dfa;
 import std::text::utf8;
 
 namespace Regex {
-    fn byte_codes(bs: List<u8>) → List<ℕ> { map(bs, λ b => b.toNat()) }
+    fn byte_codes(bs: List<u8>) → List<ℕ> { bs.map(λ b => b.toNat()) }
 
     // The bytes of these characters.
     fn spelled(cs: List<Char>) → List<ℕ> { byte_codes(Utf8::encode_chars(cs)) }

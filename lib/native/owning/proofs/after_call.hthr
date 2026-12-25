@@ -115,7 +115,7 @@ namespace Native {
             struct Behind_call<X>(C: Heap_code, H: Heap_is::<X>(C), now, h, next: Now, t, u: Table<Value>, m2: X) {
                 size: u.size == next.size,
                 heap: vals_at(u, next.heap) == Some(H.moving(m2)),
-                heap_long: len(next.heap) == len(C.moving),
+                heap_long: next.heap.len() == C.moving.len(),
                 places: next.places == now.places,
                 lent: next.lent == now.lent,
                 things: next.things == now.things,
@@ -148,7 +148,7 @@ namespace Native {
                                 Inl(no) => impossible_tf(no.fst.symm.trans(not_ours)),
                                 Inr(x) => x.snd
                             };
-                            have stays: (some: 0 < len(st.witness)) → Pair<Places::has(came, BitVec::toNat(k.at_)) == false, after(BitVec::toNat(k.at_)) == was(BitVec::toNat(k.at_))> = |some| {
+                            have stays: (some: 0 < st.witness.len()) → Pair<Places::has(came, BitVec::toNat(k.at_)) == false, after(BitVec::toNat(k.at_)) == was(BitVec::toNat(k.at_))> = |some| {
                                 let l = theirs.stays(some);
                                 theirs_stays(w, _, l.fst, some_there(l.snd.here))
                             };

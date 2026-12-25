@@ -166,7 +166,7 @@ namespace Native {
         }
     }
 
-    theorem items_count(w: Width, m: Bytewise, p: Linear, n: Nat): len(items_at(w, m, p, n)) = n {
+    theorem items_count(w: Width, m: Bytewise, p: Linear, n: Nat): items_at(w, m, p, n).len() = n {
         match n generalizing (p) {
             Zero => Refl(),
             Succ(_) with (ih) => map_eq(λ(n: Nat) => Succ(n), _, _, ih(_))

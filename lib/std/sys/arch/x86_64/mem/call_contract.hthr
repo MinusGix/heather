@@ -99,17 +99,17 @@ fn stuck_after(r: Ran<Answer>) → Option<List<Exchange>> {
 }
 
 // `later` is `earlier` with more exchanges after it (newest first).
-fn Extends(later, earlier: List<Exchange>) → Sort { ∃ extra: List<Exchange>, later == append(extra, earlier) }
+fn Extends(later, earlier: List<Exchange>) → Sort { ∃ extra: List<Exchange>, later == extra ++ earlier }
 
 theorem extends_refl(h: List<Exchange>): Extends(h, h) { ⟨Nil<Exchange>, rel_self(h)⟩ }
 
-theorem extends_trans(a, b, c: List<Exchange>, ab: Extends(a, b), bc: Extends(b, c)): Extends(a, c) { ⟨append(ab.witness, bc.witness), ab.proof.trans(cong_fn(|l: List<Exchange>| append(ab.witness, l), bc.proof).trans(append_assoc(ab.witness, bc.witness, c).symm))⟩ }
+theorem extends_trans(a, b, c: List<Exchange>, ab: Extends(a, b), bc: Extends(b, c)): Extends(a, c) { ⟨ab.witness ++ bc.witness, ab.proof.trans(cong_fn(|l: List<Exchange>| ab.witness ++ l, bc.proof).trans(append_assoc(ab.witness, bc.witness, c).symm))⟩ }
 
-theorem exchanged_len(io: Io, cmd: LinuxCmd<Nat>, answer: LinuxCmd::Resp(cmd)): len(Io::exchanged(io, cmd, answer).past) == Succ(len(io.past)) { Refl() }
+theorem exchanged_len(io: Io, cmd: LinuxCmd<Nat>, answer: LinuxCmd::Resp(cmd)): Io::exchanged(io, cmd, answer).past.len() == Succ(io.past.len()) { Refl() }
 
 fn Io::Answerable(io: Io) → Sort { (past: List<Exchange>) → (c: LinuxCmd<Nat>) → LinuxCmd::Answers(c, io.world(past, c)) }
 
-theorem lower_values_len(spans: Spans, vs: List<Value>): len(lower_values(spans, vs)) == len(vs) {
+theorem lower_values_len(spans: Spans, vs: List<Value>): lower_values(spans, vs).len() == vs.len() {
     match vs {
         Nil => Refl(),
         Cons(v, t) with (ih) => next_eq(ih)

@@ -21,17 +21,17 @@ fn sret_next() → List<BitVec(8)> { canonical_bytes(AddRI8(Rdi, stack_byte(8)))
 
 fn sret_out(r: Gpr) → List<BitVec(8)> { word_store_bytes(WordStore::mk(Rdi, r)) }
 
-fn sret_scatter_bytes() → List<BitVec(8)> { append(StackLoad::bytes(sret_restore()), append(sret_out(Rax), append(sret_first(), append(sret_out(Rdx), append(sret_next(), sret_out(Rcx)))))) }
+fn sret_scatter_bytes() → List<BitVec(8)> { StackLoad::bytes(sret_restore()) ++ sret_out(Rax) ++ sret_first() ++ sret_out(Rdx) ++ sret_next() ++ sret_out(Rcx) }
 
-fn sret_back() → List<BitVec(8)> { append(sret_scatter_bytes(), sysv_back()) }
+fn sret_back() → List<BitVec(8)> { sret_scatter_bytes() ++ sysv_back() }
 
-fn sret_lead() → List<BitVec(8)> { append(sysv_open(), append(StackStore::bytes(sret_save()), sret_shift())) }
+fn sret_lead() → List<BitVec(8)> { sysv_open() ++ StackStore::bytes(sret_save()) ++ sret_shift() }
 
-fn sysv_sret_bytes() → List<BitVec(8)> { append(sret_lead(), append(StackForm::bytes(CallNear(BitVec::ofNat(30))), sret_back())) }
+fn sysv_sret_bytes() → List<BitVec(8)> { sret_lead() ++ StackForm::bytes(CallNear(BitVec::ofNat(30))) ++ sret_back() }
 
-theorem sret_displacement(): len(sret_back()) == 30 { Refl() }
+theorem sret_displacement(): sret_back().len() == 30 { Refl() }
 
-theorem sret_call_site(): len(sret_lead()) == 15 { Refl() }
+theorem sret_call_site(): sret_lead().len() == 15 { Refl() }
 
 theorem sret_hidden<M>(s: MachineState<M>, saved: BitVec(64)): StackLoad::after(sret_restore(), saved, s).gprs.rdi == saved { Refl() }
 

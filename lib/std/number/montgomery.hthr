@@ -12,7 +12,7 @@ fn montgomery_sum(n, r, inverse, t: ℕ) → ℕ { t + (((t % r) * inverse) % r)
 fn redc(n, r, inverse, t: ℕ) → ℕ { subtract_once(n, montgomery_sum(n, r, inverse, t) / r) }
 
 // `n * montgomery_inverse(n, r) + 1` is a multiple of `r`.
-fn montgomery_inverse(n, r: ℕ) → ℕ { toNat(-bezout(n, r).fst % OfNat(r)) }
+fn montgomery_inverse(n, r: ℕ) → ℕ { (-bezout(n, r).fst % OfNat(r)).toNat() }
 
 // `13 * 256` and `1000` both leave `30` mod `97`.
 theorem redc_example: montgomery_inverse(97, 256) = 95 ∧ redc(97, 256, 95, 1000) = 13 { ⟨Refl(), Refl()⟩ }

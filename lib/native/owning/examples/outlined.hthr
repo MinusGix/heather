@@ -43,9 +43,9 @@ namespace Native {
                 no(why: Places::Short::Why)
             }
 
-            fn hows_of(ws: List<Written>) → Nat → List<Places::Way> { |i| Places::at_or(map(ws, |w: Written| w.hows), Nil)(i) }
+            fn hows_of(ws: List<Written>) → Nat → List<Places::Way> { |i| Places::at_or(ws.map(|w: Written| w.hows), Nil)(i) }
 
-            fn nothing_near(count: Nat) → List<List<Places::Short::Near>> { map(Outline::from_on(0, count), |_| Nil) }
+            fn nothing_near(count: Nat) → List<List<Places::Short::Near>> { Outline::from_on(0, count).map(|_| Nil) }
 
             struct Library {
                 routines: List<Places::Short::Program>,
@@ -53,15 +53,15 @@ namespace Native {
             }
 
             fn add_one(G: Nat → List<Places::Way>, L: Library, w: Written) → Library {
-                let refused = |v: Verdict| Library::mk(append(L.routines, [Places::Short::Program::mk(Places::Short::swap_sig(), Places::Body::swap)]), v);
+                let refused = |v: Verdict| Library::mk(L.routines ++ [Places::Short::Program::mk(Places::Short::swap_sig(), Places::Body::swap)], v);
                 match typed(w.code)(w.self_.ways, Table::of_list(w.self_.params)) {
                     None => refused(Verdict::untyped),
                     Some(c) => match Outline::routine(G, w.self_, c) {
                         no(why) => refused(Verdict::not(why)),
                         ok(c, _) => {
-                            let k = len(w.hows);
-                            let p = Places::Short::routine(L.routines, k, w.steady, w.hows, Places::Short::begins(k, w.holds, nothing_near(len(w.self_.params))), c);
-                            Library::mk(append(L.routines, [p]), match Places::Short::verdict(L.routines, p) {
+                            let k = w.hows.len();
+                            let p = Places::Short::routine(L.routines, k, w.steady, w.hows, Places::Short::begins(k, w.holds, nothing_near(w.self_.params.len())), c);
+                            Library::mk(L.routines ++ [p], match Places::Short::verdict(L.routines, p) {
                                 fine => Verdict::fine,
                                 no(why) => Verdict::no(why)
                             })
@@ -155,7 +155,7 @@ namespace Native {
 
             // fn f(x, y: &mut LinkedList, which: bool) { let r = longest(x, y, which); … }
             // `r` is the value 10 then, and the owners are 9.
-            fn with_longest(xs: List<Pair<Native::Op, List<Nat>>>, o: Nat) → Verdict { says([longest(), Written::mk(Native::Routine::mk(1, [P(), P(), O(), B()], [[O()]]), [Places::Way::write, Places::Way::write], Nil, Nil, steps(lend2(2, 0, 1), Raw::block([P(), O()], Raw::call(longest_is(), [5, 6, 4, 3], [0]), steps(append([after2(2, 8, 0, 1), out2(7, 0, 1)], xs), Raw::jump(0, [o])))))]) }
+            fn with_longest(xs: List<Pair<Native::Op, List<Nat>>>, o: Nat) → Verdict { says([longest(), Written::mk(Native::Routine::mk(1, [P(), P(), O(), B()], [[O()]]), [Places::Way::write, Places::Way::write], Nil, Nil, steps(lend2(2, 0, 1), Raw::block([P(), O()], Raw::call(longest_is(), [5, 6, 4, 3], [0]), steps([after2(2, 8, 0, 1), out2(7, 0, 1)] ++ xs, Raw::jump(0, [o])))))]) }
 
             // *r = 5;
             theorem writes_longest(): with_longest([let_(5), write(10, 11, 9)], 12) == Verdict::fine { Refl() }
@@ -183,7 +183,7 @@ namespace Native {
             theorem adds_ones(): says([next(), add_ones()]) == Verdict::fine { Refl() }
 
             // let a = it.next(); let b = it.next(); and then both are written to, in turns.
-            fn two_from_iter() → Written { Written::mk(Native::Routine::mk(1, [P(), P(), O()], [[O()]]), [Places::Way::write, Places::Way::write], Nil, Nil, steps(Cons(write_ref(0, 1, 2), lend_it(3, 0, 1)), Raw::block([O()], Raw::block([P(), O()], Raw::call(next_is(), [5, 6, 4], [0, 1]), steps(append([after_it(3, 8, 0, 1), out_it(7, 0, 1)], lend_it(9, 0, 1)), Raw::block([O()], Raw::block([P(), O()], Raw::call(next_is(), [12, 13, 11], [0, 1]), steps([after_it(9, 15, 0, 1), out_it(14, 0, 1), read(10, 16), read(17, 16), write(10, 19, 16), write(17, 18, 20)], Raw::jump(2, [21]))), steps([after_it(9, 14, 0, 1)], Raw::jump(1, [15]))))), steps([after_it(3, 7, 0, 1)], Raw::jump(0, [8]))))) }
+            fn two_from_iter() → Written { Written::mk(Native::Routine::mk(1, [P(), P(), O()], [[O()]]), [Places::Way::write, Places::Way::write], Nil, Nil, steps(Cons(write_ref(0, 1, 2), lend_it(3, 0, 1)), Raw::block([O()], Raw::block([P(), O()], Raw::call(next_is(), [5, 6, 4], [0, 1]), steps([after_it(3, 8, 0, 1), out_it(7, 0, 1)] ++ lend_it(9, 0, 1), Raw::block([O()], Raw::block([P(), O()], Raw::call(next_is(), [12, 13, 11], [0, 1]), steps([after_it(9, 15, 0, 1), out_it(14, 0, 1), read(10, 16), read(17, 16), write(10, 19, 16), write(17, 18, 20)], Raw::jump(2, [21]))), steps([after_it(9, 14, 0, 1)], Raw::jump(1, [15]))))), steps([after_it(3, 7, 0, 1)], Raw::jump(0, [8]))))) }
 
             theorem writes_both(): says([next(), two_from_iter()]) == Verdict::fine { Refl() }
 
@@ -230,7 +230,7 @@ namespace Native {
             fn seen2(o, x, y: Nat) → List<Pair<Native::Op, List<Nat>>> { [does(Op::lend([How::read, How::read]), [o, x, y]), does(Op::named(true, 0), [x]), does(Op::named(true, 1), [y])] }
 
             // *x = sum(&x, &x);
-            theorem lends_twice(): says([sum(), Written::mk(Native::Routine::mk(1, [P(), O()], [[O()]]), [Places::Way::write], Nil, Nil, steps(append([share(0), share(0)], seen2(1, 2, 3)), Raw::block([W()], Raw::call(sum_is(), [5, 6, 4], [0]), steps([write(0, 7, 1)], Raw::jump(0, [8])))))]) == Verdict::fine { Refl() }
+            theorem lends_twice(): says([sum(), Written::mk(Native::Routine::mk(1, [P(), O()], [[O()]]), [Places::Way::write], Nil, Nil, steps([share(0), share(0)] ++ seen2(1, 2, 3), Raw::block([W()], Raw::call(sum_is(), [5, 6, 4], [0]), steps([write(0, 7, 1)], Raw::jump(0, [8])))))]) == Verdict::fine { Refl() }
 
             // let r = &x; *x = 5; *r;
             theorem write_ends_look(): alone([P(), O()], steps([share(0), let_(5), write(0, 3, 1), look(2, 4)], Raw::jump(0, [4]))) == Verdict::no(Places::Short::Why::ended(2)) { Refl() }
@@ -260,7 +260,7 @@ namespace Native {
             theorem stores_abroad(): calls_longest(steps([after2(2, 8, 0, 1), write_ref(0, 7, 9)], Raw::jump(0, [10]))) == Verdict::not(Outline::Not::abroad(7)) { Refl() }
 
             // What goes along has to be a parameter itself, and not a place in one.
-            theorem along_whole(): says([next(), Written::mk(Native::Routine::mk(1, [P(), P(), O()], [[O()]]), [Places::Way::write, Places::Way::write], Nil, Nil, steps(append([let_(0), rest(1, 3, 2), write_ref(0, 4, 2)], lend_it(5, 0, 4)), Raw::block([O()], Raw::block([P(), O()], Raw::call(next_is(), [7, 8, 6], [0, 1]), steps([after_it(5, 10, 0, 4)], Raw::jump(1, [11]))), steps([after_it(5, 9, 0, 4)], Raw::jump(0, [10])))))]) == Verdict::not(Outline::Not::no_owner(4)) { Refl() }
+            theorem along_whole(): says([next(), Written::mk(Native::Routine::mk(1, [P(), P(), O()], [[O()]]), [Places::Way::write, Places::Way::write], Nil, Nil, steps([let_(0), rest(1, 3, 2), write_ref(0, 4, 2)] ++ lend_it(5, 0, 4), Raw::block([O()], Raw::block([P(), O()], Raw::call(next_is(), [7, 8, 6], [0, 1]), steps([after_it(5, 10, 0, 4)], Raw::jump(1, [11]))), steps([after_it(5, 9, 0, 4)], Raw::jump(0, [10])))))]) == Verdict::not(Outline::Not::no_owner(4)) { Refl() }
         }
     }
 }

@@ -26,6 +26,8 @@ import x86::Syntax::General;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::filter, List::take };
 
 namespace StrCompare {
     fn width(c: StrCompare) → Nat { Size::bits(Size16Down::size(c.char)) }
@@ -79,7 +81,7 @@ namespace StrLength {
     fn cut({ w: Nat }, chars: List<Bits(w)>, lengthReg: Gpr, z: StrLength) → Sem(List<Bits(w)>) {
         match z {
             implicit_ => Sem::pure(List::takeWhile(|x| bne(x, bv(0, w)), chars)),
-            explicit(size) => { Sem::pure(List::take(natAbs(Bits::toInt((<- ReadWrite::readGpr(Size32Up::size(size), lengthReg)))), chars)) }
+            explicit(size) => { Sem::pure(List::take(Int::natAbs(Bits::toInt((<- ReadWrite::readGpr(Size32Up::size(size), lengthReg)))), chars)) }
         }
     }
 

@@ -41,7 +41,7 @@ namespace Regex {
         }
     }
 
-    fn matches(r: Regex, w: List<ℕ>) → Bool { foldl(w, deriv, r).nullable() }
+    fn matches(r: Regex, w: List<ℕ>) → Bool { w.foldl(deriv, r).nullable() }
 }
 
 // # The spelling
@@ -49,7 +49,7 @@ namespace Regex {
 // `ab`, `a|b`, `a*`, `a+`, `a?`, `(…)`, the classes `[a-z_]` of characters and ranges, and
 // `\c` for a character that would mean something else. Any other stands for itself.
 namespace Regex {
-    fn codes(s: String) → List<ℕ> { map(s.chars, λ c => c.code) }
+    fn codes(s: String) → List<ℕ> { s.chars.map(λ c => c.code) }
 
     fn one(c: ℕ) → Regex { Range(c, c) }
 
@@ -99,7 +99,7 @@ namespace Regex {
     struct RangeEnd(cs: List<ℕ>) {
         hi: ℕ,
         rest: List<ℕ>,
-        shorter: len(rest) < len(cs),
+        shorter: rest.len() < cs.len(),
     }
 
     fn range_end(cs: List<ℕ>) → Option<RangeEnd(cs)> {
@@ -110,7 +110,7 @@ namespace Regex {
     }
 
     // `outside` has what each `(` that is still open came after.
-    fn read(cs: List<ℕ>, now: Open, outside: List<Open>) → Option<Regex> decreases len(cs) {
+    fn read(cs: List<ℕ>, now: Open, outside: List<Open>) → Option<Regex> decreases cs.len() {
         match cs {
             [] => match outside {
                 [] => Some(now.closed()),
@@ -147,7 +147,7 @@ namespace Regex {
     }
 
     // What is in a class, up to its `]`.
-    fn read_class(cs: List<ℕ>, items: List<Regex>, now: Open, outside: List<Open>) → Option<Regex> decreases len(cs) {
+    fn read_class(cs: List<ℕ>, items: List<Regex>, now: Open, outside: List<Open>) → Option<Regex> decreases cs.len() {
         match cs {
             [] => None,
             [c, ..rest] => if c == ']'.code { read(rest, now.then(any_of(items)), outside) } else {

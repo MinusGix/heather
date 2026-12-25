@@ -181,17 +181,17 @@ namespace Native {
             })
         }
 
-        theorem first_length_right<A>(xs: List<A>, i: Range, n: Nat, h: Within(i, n), fits: n <= len(xs)): Pair<i.lo <= len(take(xs, n)), len(take(xs, n)) <= i.hi> { carry(|k: Nat| Pair<i.lo <= k, k <= i.hi>, _, _, len_take(xs, n, fits), h) }
+        theorem first_length_right<A>(xs: List<A>, i: Range, n: Nat, h: Within(i, n), fits: n <= xs.len()): Pair<i.lo <= xs.take(n).len(), xs.take(n).len() <= i.hi> { carry(|k: Nat| Pair<i.lo <= k, k <= i.hi>, _, _, len_take(xs, n, fits), h) }
 
         theorem rest_least(n, least, k, hi: Nat, h: least <= n, g: k <= hi): sub(least, hi) <= sub(n, k) { by omega }
 
         theorem rest_most(n, m, k, lo: Nat, h: n <= m, g: lo <= k): sub(n, k) <= sub(m, lo) { by omega }
 
-        theorem rest_length_right<A>(xs: List<A>, l: Length, i: Range, n: Nat, least: l.least <= len(xs), most: at_most_some(len(xs), l.most), h: Within(i, n)): Pair<(rest_length(l, i)).least <= len(drop(xs, n)), at_most_some(len(drop(xs, n)), (rest_length(l, i)).most)> {
+        theorem rest_length_right<A>(xs: List<A>, l: Length, i: Range, n: Nat, least: l.least <= xs.len(), most: at_most_some(xs.len(), l.most), h: Within(i, n)): Pair<(rest_length(l, i)).least <= xs.drop(n).len(), at_most_some(xs.drop(n).len(), (rest_length(l, i)).most)> {
             let lo = h.fst;
             let hi = h.snd;
-            let is_: len(drop(xs, n)) == sub(len(xs), n) = len_drop(xs, n).trans(index_sub_is(len(xs), n));
-            let go: (m: Option<Nat>) → at_most_some(len(xs), m) → at_most_some(sub(len(xs), n), match m {
+            let is_: xs.drop(n).len() == sub(xs.len(), n) = len_drop(xs, n).trans(index_sub_is(xs.len(), n));
+            let go: (m: Option<Nat>) → at_most_some(xs.len(), m) → at_most_some(sub(xs.len(), n), match m {
                 None => None,
                 Some(m) => Some(sub(m, i.lo))
             }) = |m| match m {
@@ -503,7 +503,7 @@ namespace Native {
                 size(_) => |a| fits_word(a.fst.most),
                 prefix(_) => |a| leb(a.snd.fst.hi, a.fst.least),
                 suffix(_) => |a| leb(a.snd.fst.hi, a.fst.least),
-                data(_, xs) => |_| leb(Succ(len(xs)), pow(2, 64)),
+                data(_, xs) => |_| leb(Succ(xs.len()), pow(2, 64)),
                 known => |a| is_true(a.fst),
                 lanes(n, o) => lanes_may(n, o),
                 owning(_) => |_| false,
@@ -581,7 +581,7 @@ namespace Native {
                 bit_of_word(w) => |a, v, i, t| in_word_right(w, v.snd.fst, a.snd.fst, i.snd.fst, t),
                 load(_) => |a, _, i, t| inside(a.fst, a.snd.fst, _, _, t, i.snd.fst.snd, i.fst.fst),
                 store(_) => |a, _, i, t| inside(a.fst, a.snd.fst, _, _, t, i.snd.fst.snd, i.fst.fst),
-                size(_) => |a, v, i, t| fits_word_right(len(v.fst), a.fst.most, i.fst.snd)(t),
+                size(_) => |a, v, i, t| fits_word_right(v.fst.len(), a.fst.most, i.fst.snd)(t),
                 prefix(_) => |a, _, i, t| le_trans(_, _, _, i.snd.fst.snd, le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
                 suffix(_) => |a, _, i, t| le_trans(_, _, _, i.snd.fst.snd, le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
                 data(_, _) => |_, _, _, t| yes_le(_, _, t),

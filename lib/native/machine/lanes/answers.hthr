@@ -103,7 +103,7 @@ namespace Native {
             Packs::mk(λ a b j less c e => packs_low(size, a, b, j, less).trans(Eq::trans(cong_fn(packed_to(size), e), h(c))), λ a b i j at_ less c e => packs_high(size, a, b, i, j, at_, less).trans(cong_fn(packed_to(size), e).trans(h(c))))
         }
 
-        theorem same_place<A>({ n: Nat }, x: Lanes<A, n>, { i, j: Nat }, e: i = j, a: i < n, b: j < n): x.lane(i, a) = x.lane(j, b) { at_of_nth(x.items, i, _, _, Eq::trans(cong_fn(nth(x.items), e), at_nth(x.items, j, _))) }
+        theorem same_place<A>({ n: Nat }, x: Lanes<A, n>, { i, j: Nat }, e: i = j, a: i < n, b: j < n): x.lane(i, a) = x.lane(j, b) { at_of_nth(x.items, i, _, _, Eq::trans(cong_fn(List::get(x.items), e), at_nth(x.items, j, _))) }
 
         // **Two registers become one,** and every lane is still there.
         theorem narrow_shows<A>(size: PackSize, { wide, narrow, p: Nat }, { f: A → Bits(wide) }, { g: A → Bits(narrow) }, packs_: Packs(_, size, _, _, f, g, p), { n: Nat }, x: Lanes<A, n>, a: Registers, count, d: Nat, s: Mach, low: Low(a, count, d), all: n <= mul(count, p), h: Draws(n, wide, p, count, f, x, a, s)): Draws(n, narrow, p + p, half_of(count), g, x, from_(d), run_all(narrow_code(size, a, count, d))(s)) {

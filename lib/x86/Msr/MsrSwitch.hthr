@@ -15,6 +15,7 @@ import x86::Sem::Sem;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Init::Basic::{ List::map };
 
 // Applies when the bit has the given value.
 record MsrSwitch {
@@ -52,7 +53,7 @@ namespace MsrSwitch {
     fn kernelOnlyCpuid → List<MsrSwitch> { [MsrSwitch(reg = IntelMsr::miscFeatureEnables, bit = 0, value = true), MsrSwitch(reg = AmdMsr::hwcr, bit = 35, value = true)] }
 
     // The features that CPUID stops reporting.
-    fn hidden → List<Pair<MsrSwitch, List<Feature>>> { append([(noSpeedStep, [Feature::speedStep]), (noMonitor, [Feature::monitor, Feature::mwait]), (noExecuteOff, [Feature::nx]), (noTurbo, [Feature::turbo]), (hiddenRdseed, [Feature::rdseed])], List::map(|x| (x, [Feature::hle, Feature::rtm]), hiddenTransactions)) }
+    fn hidden → List<Pair<MsrSwitch, List<Feature>>> { [(noSpeedStep, [Feature::speedStep]), (noMonitor, [Feature::monitor, Feature::mwait]), (noExecuteOff, [Feature::nx]), (noTurbo, [Feature::turbo]), (hiddenRdseed, [Feature::rdseed])] ++ List::map(|x| (x, [Feature::hle, Feature::rtm]), hiddenTransactions) }
 
     // Chosen again at each check if the platform does not hold the register.
     fn applies(x: MsrSwitch) → Sem(Bool) { Sem::pure(Option::any(|v| beq(Bits::bit(v, x.bit), x.value), (<- PlatformMsr::setting(x.reg)))) }

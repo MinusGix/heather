@@ -31,7 +31,7 @@ namespace Native {
                 }
             }
 
-            theorem places(m: Nat): (from, j: Nat) → len(filled(m)(from, j)) == m {
+            theorem places(m: Nat): (from, j: Nat) → filled(m)(from, j).len() == m {
                 match m {
                     Zero => |_, _| Refl(),
                     Succ(_) with (ih) => |from, j| match j {
@@ -51,12 +51,12 @@ namespace Native {
 
             theorem one_less(j, m: Nat, low: Succ(j) < Succ(m)): j < m { by omega }
 
-            theorem one_more_square(m: Nat): (from, j: Nat) → j < m → replace(filled(m)(from, j), j, Some(square(from + j))) == filled(m)(from, Succ(j)) {
+            theorem one_more_square(m: Nat): (from, j: Nat) → j < m → filled(m)(from, j).replace(j, Some(square(from + j))) == filled(m)(from, Succ(j)) {
                 match m {
                     Zero => |_, j, no| false_elim(none_below(j, no)),
                     Succ(m) with (ih) => |from, j| match j {
                         Zero => |_| mapped(|n: Nat| Cons(Some(square(n)), filled(m)(from + 1, 0)), from_here(from)),
-                        Succ(j) => |low| mapped(|xs: List<Option<u64>>| Cons(Some(square(from)), xs), (mapped(|n: Nat| replace(filled(m)(from + 1, j), j, Some(square(n))), next_from(from, j))).symm.trans(ih(from + 1, j, one_less(j, m, low))))
+                        Succ(j) => |low| mapped(|xs: List<Option<u64>>| Cons(Some(square(from)), xs), (mapped(|n: Nat| filled(m)(from + 1, j).replace(j, Some(square(n))), next_from(from, j))).symm.trans(ih(from + 1, j, one_less(j, m, low))))
                     }
                 }
             }
@@ -115,7 +115,7 @@ namespace Native {
             }
 
             // One round, as the code says it: `s` is the block and i.
-            fn Round(n: u64) → State → Or<State, Left([[B], [W], Nil])> → Sort { |s, x| Pair<Unit, Taken(BitVec::unsigned_lt_bit(s.snd.fst, n), Pair<Unit, Pair<BitVec::toNat(s.snd.fst) < len(s.fst), Pair<Unit, Pair<Unit, Inl((replace(s.fst, BitVec::toNat(s.snd.fst), Some(BitVec::mul(s.snd.fst, s.snd.fst))), (BitVec::add(s.snd.fst, (1: u64)), ()))) == x>>>>, Inr(Inl((s.fst, ()))) == x)> }
+            fn Round(n: u64) → State → Or<State, Left([[B], [W], Nil])> → Sort { |s, x| Pair<Unit, Taken(BitVec::unsigned_lt_bit(s.snd.fst, n), Pair<Unit, Pair<BitVec::toNat(s.snd.fst) < s.fst.len(), Pair<Unit, Pair<Unit, Inl((s.fst.replace(BitVec::toNat(s.snd.fst), Some(BitVec::mul(s.snd.fst, s.snd.fst))), (BitVec::add(s.snd.fst, (1: u64)), ()))) == x>>>>, Inr(Inl((s.fst, ()))) == x)> }
 
             theorem taken_yes({ b: Bool }, { p, q: Sort }, is: b == true, h: p): Taken(b, p, q) { carry(|b: Bool| Taken(b, p, q), true, b, is.symm, h) }
 
@@ -133,8 +133,8 @@ namespace Native {
                 let m = BitVec::toNat(n);
                 let w: u64 = BitVec::ofNat(i);
                 have is_i: BitVec::toNat(w) == i = number(n, i, low);
-                have there: BitVec::toNat(w) < len(filled(m)(0, i)) = carry(|j: Nat| j < len(filled(m)(0, i)), _, _, is_i.symm, carry(|k: Nat| i < k, _, _, (places(m)(0, i)).symm, low));
-                have put: replace(filled(m)(0, i), BitVec::toNat(w), Some(square(i))) == filled(m)(0, Succ(i)) = (mapped(|j: Nat| replace(filled(m)(0, i), j, Some(square(i))), is_i)).trans((mapped(|j: Nat| replace(filled(m)(0, i), i, Some(square(j))), (from_none(i)).symm)).trans(one_more_square(m)(0, i, low)));
+                have there: BitVec::toNat(w) < filled(m)(0, i).len() = carry(|j: Nat| j < filled(m)(0, i).len(), _, _, is_i.symm, carry(|k: Nat| i < k, _, _, (places(m)(0, i)).symm, low));
+                have put: filled(m)(0, i).replace(BitVec::toNat(w), Some(square(i))) == filled(m)(0, Succ(i)) = (mapped(|j: Nat| filled(m)(0, i).replace(j, Some(square(i))), is_i)).trans((mapped(|j: Nat| filled(m)(0, i).replace(i, Some(square(j))), (from_none(i)).symm)).trans(one_more_square(m)(0, i, low)));
                 have next: BitVec::add(w, (1: u64)) == BitVec::ofNat(Succ(i)) = (BitVec::ofNat_succ(64, i)).symm;
                 ((), taken_yes(is_below(w, n, carry(|j: Nat| j < m, _, _, is_i.symm, low)), ((), (there, ((), ((), (mapped(|b: List<Option<u64>>| Inl((b, (BitVec::add(w, (1: u64)), ()))), put)).trans(mapped(|w: u64| Inl((filled(m)(0, Succ(i)), (w, ()))), next))))))))
             }

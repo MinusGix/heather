@@ -3,7 +3,7 @@
 // matched as usual.
 import std::core;
 import std::num::nat;
-import std::data::list::list::{ map };
+import std::data::list::list::{ List::map };
 import native::table;
 import native::value;
 import native::scope;
@@ -45,11 +45,11 @@ namespace Native {
         fn sight(p: Property, c: Option<Class(p)>) → Sight {
             match c {
                 None => Sight::mk(false, Nil),
-                Some(k) => Sight::mk(is_found(p.only(k.ty, k.known)), map(Graph::forms(p, c), |f| op_number(f.op)))
+                Some(k) => Sight::mk(is_found(p.only(k.ty, k.known)), Graph::forms(p, c).map(|f| op_number(f.op)))
             }
         }
 
-        fn sights(p: Property, G: Graph(p), ns: List<Nat>) → List<Sight> { map(ns, |n| sight(p, Table::get(G.classes, Graph::root(p, G, n)))) }
+        fn sights(p: Property, G: Graph(p), ns: List<Nat>) → List<Sight> { ns.map(|n| sight(p, Table::get(G.classes, Graph::root(p, G, n)))) }
 
         fn among(n: Nat, ms: List<Nat>) → Bool {
             match ms {

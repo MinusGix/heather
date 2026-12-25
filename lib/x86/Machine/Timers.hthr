@@ -13,6 +13,7 @@ import x86::State::Regs;
 import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
 
 namespace Apic {
     // The controller after one step of a timer, and what the timer signals.

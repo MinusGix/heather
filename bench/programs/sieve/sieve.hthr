@@ -2,7 +2,7 @@
 import std::word;
 import std::data::list::buffer;
 
-fn sieve(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → List<u8> {
+fn sieve(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → List<u8> {
     let mut a = Buffer::mk(xs, fits);
     let mut i = 2;
     while i < n && i * i < n {

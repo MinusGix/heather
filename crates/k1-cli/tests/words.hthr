@@ -44,7 +44,7 @@ theorem middle(lo, hi: u64, h: lo < hi): lo + (hi - lo) / 2 < hi { by omega }
 theorem nibble(x: u8): x & 15 < 16 { by omega }
 
 // Loops. Each one finds by itself that it ends and that its places are there.
-fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= xs.len()) → u64 {
     let mut i = 0;
     while i < n && xs[i] != c { i := i + 1; }
     i
@@ -87,7 +87,7 @@ fn around(from, n: u8) → u8 {
 
 theorem around_is: around(250, 4) == 10 { Refl() }
 
-fn places(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+fn places(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
     let mut t = 0;
     for i in n { if xs[i] == 1 { t := t + i; } }
     t
@@ -96,15 +96,15 @@ fn places(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 theorem places_are: places([1, 0, 1, 1], 3, by omega) == 2 { Refl() }
 
 // What a `have` proved is known after it.
-fn told(xs: List<u8>, i: u64, long: (n: u64) → n < 9 → n.toNat() < len(xs), h: i < 9) → u8 {
-    have there: i.toNat() < len(xs) := long(i, h);
+fn told(xs: List<u8>, i: u64, long: (n: u64) → n < 9 → n.toNat() < xs.len(), h: i < 9) → u8 {
+    have there: i.toNat() < xs.len() := long(i, h);
     xs[i]
 }
 
 // A place in a list can be a number too.
-fn first_two(xs: List<u8>, h: 2 <= len(xs)) → u8 { xs[0] + xs[1] }
+fn first_two(xs: List<u8>, h: 2 <= xs.len()) → u8 { xs[0] + xs[1] }
 
-fn swapped(xs: List<u8>, h: 2 <= len(xs)) → List<u8> {
+fn swapped(xs: List<u8>, h: 2 <= xs.len()) → List<u8> {
     let mut ys = xs;
     ys[0] := xs[1];
     ys[1] := xs[0];
@@ -141,7 +141,7 @@ namespace Seconds {
 
 theorem later(t: Seconds): t < t + 59 { by omega }
 
-fn at_second(xs: List<Nat>, t: Seconds, h: t.count < len(xs)) → Nat { xs[t] }
+fn at_second(xs: List<Nat>, t: Seconds, h: t.count < xs.len()) → Nat { xs[t] }
 
 // Code for any type with the operator. For each type it is what one writes there.
 fn squared<A>(inst m: Operator::Mul<A>, x: A) → A { x * x }
@@ -152,7 +152,7 @@ theorem squared_number(x: Nat): squared(x) == x * x { Refl() }
 
 // Binary search. The test says `hi <= n` in each round, since nothing else
 // keeps it for `omega`.
-fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → u64 {
     let mut lo = 0;
     let mut hi = n;
     while lo < hi && hi <= n {
@@ -166,31 +166,31 @@ theorem lower_bound_is: lower_bound([2, 3, 5, 8], 4, 4, by omega) == 2 { Refl() 
 
 namespace Bounds {
     // An argument that is left out and `xs[i]` take the same proof: what is in scope, before `omega`.
-    fn item(xs: List<u8>, i: ℕ, h: i < len(xs) := by omega) → u8 { at(xs, i, h) }
+    fn item(xs: List<u8>, i: ℕ, h: i < xs.len() := by omega) → u8 { at(xs, i, h) }
 
-    theorem named(xs: List<u8>, i: ℕ, h: i < len(xs)): xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h) { ⟨Refl(), Refl()⟩ }
+    theorem named(xs: List<u8>, i: ℕ, h: i < xs.len()): xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h) { ⟨Refl(), Refl()⟩ }
 
     // Of two, the first. A name that is used again stands for the later one.
-    theorem first(xs: List<u8>, i: ℕ, h, g: i < len(xs)): xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h) { ⟨Refl(), Refl()⟩ }
+    theorem first(xs: List<u8>, i: ℕ, h, g: i < xs.len()): xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h) { ⟨Refl(), Refl()⟩ }
 
-    theorem again(xs: List<u8>, i: ℕ, h: i < len(xs)): ∀ h: i < len(xs), xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h) { λ h => ⟨Refl(), Refl()⟩ }
+    theorem again(xs: List<u8>, i: ℕ, h: i < xs.len()): ∀ h: i < xs.len(), xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h) { λ h => ⟨Refl(), Refl()⟩ }
 
     // A condition and the bound of a loop have no name, and count too.
-    fn seven(xs: List<u8>, i: ℕ) → Bool { i < len(xs) && xs[i] == 7 }
+    fn seven(xs: List<u8>, i: ℕ) → Bool { i < xs.len() && xs[i] == 7 }
 
-    fn seven'(xs: List<u8>, i: ℕ) → Bool { i < len(xs) && item(xs, i) == 7 }
+    fn seven'(xs: List<u8>, i: ℕ) → Bool { i < xs.len() && item(xs, i) == 7 }
 
     theorem condition(xs: List<u8>, i: ℕ): seven(xs, i) = seven'(xs, i) { Refl() }
 
     fn sum(xs: List<u8>) → u8 {
         let mut s = 0;
-        for i in len(xs) { s := s + xs[i]; }
+        for i in xs.len() { s := s + xs[i]; }
         s
     }
 
     fn sum'(xs: List<u8>) → u8 {
         let mut s = 0;
-        for i in len(xs) { s := s + item(xs, i); }
+        for i in xs.len() { s := s + item(xs, i); }
         s
     }
 

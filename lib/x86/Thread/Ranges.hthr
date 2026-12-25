@@ -16,6 +16,7 @@ import x86::Thread::Pieces;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::Words;
+import x86::Init::Basic::{ List::map };
 
 // `size` bytes from `start` on. Addresses wrap around.
 record Range {

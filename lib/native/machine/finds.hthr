@@ -48,6 +48,7 @@ import native::machine::does::{ Native::Does };
 import self::ins;
 import self::encoded;
 import self::target;
+import x86::Std::List::{ List::filter };
 
 namespace Native {
     namespace Bytes {
@@ -132,14 +133,14 @@ namespace Native {
 
         // ## What a form writes isn't empty
         // The opcode is always there.
-        theorem last_there(xs, ys: List<Byte>, h: has_bytes(ys) = true): has_bytes(append(xs, ys)) = true {
+        theorem last_there(xs, ys: List<Byte>, h: has_bytes(ys) = true): has_bytes(xs ++ ys) = true {
             match xs {
                 Nil => h,
                 Cons(_, _) => Refl()
             }
         }
 
-        theorem first_there(xs, ys: List<Byte>, h: has_bytes(xs) = true): has_bytes(append(xs, ys)) = true {
+        theorem first_there(xs, ys: List<Byte>, h: has_bytes(xs) = true): has_bytes(xs ++ ys) = true {
             match xs generalizing (h) {
                 Nil => impossible_ft(h),
                 Cons(_, _) => Refl()
@@ -190,7 +191,7 @@ namespace Native {
             }
         }
 
-        theorem works_first(fs, gs: List<Form>, h: One_works(fs)): One_works(append(fs, gs)) {
+        theorem works_first(fs, gs: List<Form>, h: One_works(fs)): One_works(fs ++ gs) {
             match fs generalizing (h) {
                 Nil => false_elim(h),
                 Cons(f, fs) with (ih) => match h {
@@ -200,7 +201,7 @@ namespace Native {
             }
         }
 
-        theorem works_later(fs, gs: List<Form>, h: One_works(gs)): One_works(append(fs, gs)) {
+        theorem works_later(fs, gs: List<Form>, h: One_works(gs)): One_works(fs ++ gs) {
             match fs {
                 Nil => h,
                 Cons(_, _) with (ih) => Or::Inr(ih)
@@ -358,8 +359,8 @@ namespace Native {
 
         theorem escape_size(h: Head, few: h.rex2 = false): List::length(Prefixes::legacyEscape(h)) <= 1 + List::length(escapes(h)) {
             let small := byte_or_none(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h)));
-            have two: List::length(append(Prefixes::byteIf(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h))), escapes(h))) <= 1 + List::length(escapes(h)) := eq_subst_l(λ(n: Nat) => n <= 1 + List::length(escapes(h)), Feed::length_append(_, _), one_and(_, _, small));
-            eq_subst_l(λ(b: Bool) => List::length(if b { [bv(0xD5, 8), Prefixes::byte((128 * h.map) + (64 * Prefixes::bit4(h.r)) + (32 * Prefixes::bit4(h.x4)) + (16 * Prefixes::bit4(h.b)) + Prefixes::wrxb(h))] } else { append(Prefixes::byteIf(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h))), escapes(h)) }) <= 1 + List::length(escapes(h)), few, two)
+            have two: List::length(Prefixes::byteIf(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h))) ++ escapes(h)) <= 1 + List::length(escapes(h)) := eq_subst_l(λ(n: Nat) => n <= 1 + List::length(escapes(h)), Feed::length_append(_, _), one_and(_, _, small));
+            eq_subst_l(λ(b: Bool) => List::length(if b { [bv(0xD5, 8), Prefixes::byte((128 * h.map) + (64 * Prefixes::bit4(h.r)) + (32 * Prefixes::bit4(h.x4)) + (16 * Prefixes::bit4(h.b)) + Prefixes::wrxb(h))] } else { Prefixes::byteIf(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h))) ++ escapes(h) }) <= 1 + List::length(escapes(h)), few, two)
         }
 
         theorem in_all(a, p, e, c, o, i, k: Nat, no: a = 0, few: e <= 1 + c, room: p + c + i + k <= 13, small: o <= k): a + (p + e) + 1 + o + i <= 15 { by omega }
@@ -372,12 +373,12 @@ namespace Native {
             small: List::length(bytes) <= k
         }
 
-        fn whole(d: Dialect, f: Form, o: List<Byte>) → List<Byte> { append(append(Prefixes::headBytes(Form::head(d, f)), o), f.operands.imm) }
+        fn whole(d: Dialect, f: Form, o: List<Byte>) → List<Byte> { (Prefixes::headBytes(Form::head(d, f)) ++ o) ++ f.operands.imm }
 
         theorem whole_size(d: Dialect, f: Form, o: List<Byte>, old: f.variant.encoding = Encoding::legacy, near: Prefixes::addressPrefixes(Form::head(d, f)) = Nil, few: (Form::head(d, f)).rex2 = false, k: Nat, room: fixed_size(Form::head(d, f)) + List::length(f.operands.imm) + k <= 13, small: List::length(o) <= k): List::length(whole(d, f, o)) <= 15 {
             let h := Form::head(d, f);
             have escape: List::length(Prefixes::escape(h)) = List::length(Prefixes::legacyPrefixes(h)) + List::length(Prefixes::legacyEscape(h)) := eq_subst_l(λ(e: Encoding) => List::length(match e {
-                legacy => append(Prefixes::legacyPrefixes(h), Prefixes::legacyEscape(h)),
+                legacy => Prefixes::legacyPrefixes(h) ++ Prefixes::legacyEscape(h),
                 vex => Prefixes::vexEscape(h),
                 evex => Prefixes::evexEscape(h)
             }) = List::length(Prefixes::legacyPrefixes(h)) + List::length(Prefixes::legacyEscape(h)), old, Feed::length_append(_, _));
@@ -388,7 +389,7 @@ namespace Native {
 
         // ## The form works
         theorem no_prefix(d: Dialect, p: Parts_of, h: Form::segOverride(plain(p)) = None, g: Option::any(λ(x: Size16Up) => bne(x, Mode::codeSize(d.mode)), p.asz) = false): Prefixes::addressPrefixes(Form::head(d, plain(p))) = Nil {
-            eq_subst_l(λ(s: Option<Seg>) => append(if beq(s, Some(Seg::ds)) { [bv(0x3E, 8)] } else { List::ofOption(Option::map(Prefixes::segPrefix, s)) }, Prefixes::byteIf(Option::any(λ(x: Size16Up) => bne(x, Mode::codeSize(d.mode)), p.asz), bv(0x67, 8))) = Nil, h, eq_subst_l(λ(b: Bool) => Prefixes::byteIf(b, bv(0x67, 8)) = Nil, g, Refl()))
+            eq_subst_l(λ(s: Option<Seg>) => (if beq(s, Some(Seg::ds)) { [bv(0x3E, 8)] } else { List::ofOption(Option::map(Prefixes::segPrefix, s)) }) ++ Prefixes::byteIf(Option::any(λ(x: Size16Up) => bne(x, Mode::codeSize(d.mode)), p.asz), bv(0x67, 8)) = Nil, h, eq_subst_l(λ(b: Bool) => Prefixes::byteIf(b, bv(0x67, 8)) = Nil, g, Refl()))
         }
 
         theorem if_written(b: Bool, x: List<Byte>, h: b = true): Option::isSome(if b { Some(x) } else { None }) = true { eq_subst_l(λ(b: Bool) => Option::isSome(if b { Some(x) } else { None }) = true, h, Refl()) }
@@ -517,7 +518,7 @@ namespace Native {
 
         theorem displaced_small(rm: Nat, sib: List<Byte>, least, unit: Nat, c: Bits(32), h: List::length(sib) <= 1): Small_rm(Address::displaced(rm, sib, least, unit, 32, signed_far(c))) {
             let o := far_bytes(c);
-            have last: Small_rm(Option::map(λ(bytes: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = append(sib, bytes)), Address::signedBytes(32, signed_far(c)))) := eq_subst_l(λ(o: Option<List<Byte>>) => Small_rm(Option::map(λ(bytes: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = append(sib, bytes)), o)), o.is_, eq_subst_l(λ(n: Nat) => n <= 5, Feed::length_append(sib, o.bytes), one_more(_, _, h, o.four)));
+            have last: Small_rm(Option::map(λ(bytes: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = sib ++ bytes), Address::signedBytes(32, signed_far(c)))) := eq_subst_l(λ(o: Option<List<Byte>>) => Small_rm(Option::map(λ(bytes: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = sib ++ bytes), o)), o.is_, eq_subst_l(λ(n: Nat) => n <= 5, Feed::length_append(sib, o.bytes), one_more(_, _, h, o.four)));
             small_if(_, _, _, at_most_five(_, h), small_if(_, _, _, eq_subst_l(λ(n: Nat) => n <= 5, Feed::length_append(sib, _), and_one(_, h)), last))
         }
 

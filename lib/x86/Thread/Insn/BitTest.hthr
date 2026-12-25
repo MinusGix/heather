@@ -70,7 +70,7 @@ namespace Follows {
     // Two parts that may each leave something undefined. `pick` says what the two amount to.
     theorem then_any<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Undefined → Act(α), y: α → Undefined → Act(β), z: Undefined → Act(β), v: View, pick: (u, u': Undefined) → Undefined, covers: (u, u': Undefined) → Outcome::Covers<_>(cx.own, Act::bind(x(u), |r| y(r, u'))(v), z(pick(u, u'))(v)), first: From(cx, a, b, v, code, x), next: (r: α) → Follows(cx, b, c, f(r), y(r))): From(cx, a, c, v, Sem::bind(code, f), z) {
         |p, s, m, w, same, clean, met| {
-            have needs: (u, u': Undefined) → Meets(cx.own, append((x(u)(v)).needs, (y((x(u)(v)).value, u')((x(u)(v)).view)).needs)) = |u, u'| (covers(u, u')).needs(met(pick(u, u')));
+            have needs: (u, u': Undefined) → Meets(cx.own, (x(u)(v)).needs ++ (y((x(u)(v)).value, u')((x(u)(v)).view)).needs) = |u, u'| (covers(u, u')).needs(met(pick(u, u')));
             Prog::runs_bind(|r| f(r.fst, cx.env, r.snd), code(cx.env, p), s, m, Prog::runs_mono(own := cx.own, |r, s', m', h| {
                 let g = h.snd;
                 let u = h.fst;

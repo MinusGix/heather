@@ -18,13 +18,13 @@ namespace InLoops {
     fn starts_with(t, word: Text) → Bool {
         let mut rest := t;
         let mut more := word;
-        while 0 < len(more) decreasing len(more) {
-            if both: 0 < len(rest) && 0 < len(more) {
+        while 0 < more.len() decreasing more.len() {
+            if both: 0 < rest.len() && 0 < more.len() {
                 if rest[0] != more[0] {
                     return false;
                 }
-                rest := drop(rest, 1);
-                more := drop(more, 1);
+                rest := rest.drop(1);
+                more := more.drop(1);
             } else {
                 return false;
             }
@@ -34,12 +34,12 @@ namespace InLoops {
 
     fn cut(t: Text) → Option<Pair<Text, Text>> {
         let mut rest := t;
-        while 0 < len(rest) decreasing len(rest) {
-            if some: 0 < len(rest) {
+        while 0 < rest.len() decreasing rest.len() {
+            if some: 0 < rest.len() {
                 let c := rest[0];
-                rest := drop(rest, 1);
+                rest := rest.drop(1);
                 if c = 10 {
-                    return Some((take(t, len(t) - len(rest)), rest));
+                    return Some((t.take(t.len() - rest.len()), rest));
                 }
             }
         }
@@ -48,18 +48,18 @@ namespace InLoops {
 
     fn contains(t, word: Text) → Bool {
         let mut rest := t;
-        while 0 < len(rest) decreasing len(rest) {
+        while 0 < rest.len() decreasing rest.len() {
             if Text::starts_with(rest, word) {
                 return true;
             }
-            rest := drop(rest, 1);
+            rest := rest.drop(1);
         }
         Text::starts_with([], word)
     }
 
     fn first_line(fits: Text → Bool, text: Text) → Option<(line: Text, rest: Text)> {
         let mut rest := text;
-        while 0 < len(rest) decreasing len(rest) {
+        while 0 < rest.len() decreasing rest.len() {
             match rest.cut() {
                 None => {
                     return if fits(rest) { Some((rest, b"")) } else { None };
@@ -69,7 +69,7 @@ namespace InLoops {
                         return Some((line, after));
                     }
                     // It always is. With the test there is no proof in the loop.
-                    if shorter: len(after) < len(rest) {
+                    if shorter: after.len() < rest.len() {
                         rest := after;
                     } else {
                         return None;
@@ -80,10 +80,10 @@ namespace InLoops {
         None
     }
 
-    theorem starts_with_next(c, d: u8, rest, more: Text): starts_with([d, ..rest], [c, ..more]) = if [d, ..rest][0] != [c, ..more][0] { false } else { starts_with(drop([d, ..rest], 1), drop([c, ..more], 1)) } {
+    theorem starts_with_next(c, d: u8, rest, more: Text): starts_with([d, ..rest], [c, ..more]) = if [d, ..rest][0] != [c, ..more][0] { false } else { starts_with([d, ..rest].drop(1), [c, ..more].drop(1)) } {
         rw(starts_with, starts_with::loop_eq([d, ..rest], [c, ..more]));
-        if 0 < len([c, ..more]) {
-            if 0 < len([d, ..rest]) && 0 < len([c, ..more]) {
+        if 0 < [c, ..more].len() {
+            if 0 < [d, ..rest].len() && 0 < [c, ..more].len() {
                 if [d, ..rest][0] != [c, ..more][0] { Refl() } else { Refl() }
             } else { by omega }
         } else { by omega }
@@ -95,8 +95,8 @@ namespace InLoops {
             [c, ..more] with (ih) => match t {
                 [] => by ground(starts_with, starts_with::loop_eq),
                 [d, ..rest] => {
-                    have front: drop([d, ..rest], 1) = rest := drop_zero(rest);
-                    have back: drop([c, ..more], 1) = more := drop_zero(more);
+                    have front: [d, ..rest].drop(1) = rest := drop_zero(rest);
+                    have back: [c, ..more].drop(1) = more := drop_zero(more);
                     rw(starts_with_next(c, d, rest, more), front, back, Text::starts_with, ih(rest));
                     if same: d = c { by ground(same) } else { by ground(same) }
                 },
@@ -111,9 +111,9 @@ namespace InLoops {
         }
     }
 
-    theorem cut_next(t: Text, c: u8, rest: Text): cut_from(t, [c, ..rest]) = if [c, ..rest][0] = 10 { Some((take(t, len(t) - len(drop([c, ..rest], 1))), drop([c, ..rest], 1))) } else { cut_from(t, drop([c, ..rest], 1)) } {
+    theorem cut_next(t: Text, c: u8, rest: Text): cut_from(t, [c, ..rest]) = if [c, ..rest][0] = 10 { Some((t.take(t.len() - [c, ..rest].drop(1).len()), [c, ..rest].drop(1))) } else { cut_from(t, [c, ..rest].drop(1)) } {
         rw(cut_from, cut::loop_eq(t, [c, ..rest]));
-        if some: 0 < len([c, ..rest]) {
+        if some: 0 < [c, ..rest].len() {
             if [c, ..rest][0] = 10 { Refl() } else { Refl() }
         } else { false_elim(some(by omega)) }
     }
@@ -126,13 +126,13 @@ namespace InLoops {
         match rest generalizing (before, is) {
             [] => by ground(cut_from, cut::loop_eq, Text::cut),
             [c, ..more] with (ih) => {
-                have one: drop([c, ..more], 1) = more := drop_zero(more);
+                have one: [c, ..more].drop(1) = more := drop_zero(more);
                 have is: t = (before ++ [c]) ++ more := is.trans(append_assoc(before, [c], more).symm);
                 rw(cut_next(t, c, more), one, Text::cut);
                 have first: [c, ..more][0] = c := Refl();
                 rw(first, Text::newline);
                 if c = 10 {
-                    have length: len(t) - len(more) = len(before ++ [c]) := {
+                    have length: t.len() - more.len() = (before ++ [c]).len() := {
                         rw(is, len_append(before ++ [c], more));
                         by omega
                     };
@@ -158,9 +158,9 @@ namespace InLoops {
         }
     }
 
-    theorem contains_next(c: u8, rest, word: Text): contains([c, ..rest], word) = if Text::starts_with([c, ..rest], word) { true } else { contains(drop([c, ..rest], 1), word) } {
+    theorem contains_next(c: u8, rest, word: Text): contains([c, ..rest], word) = if Text::starts_with([c, ..rest], word) { true } else { contains([c, ..rest].drop(1), word) } {
         rw(contains, contains::loop_eq(word, [c, ..rest]));
-        if 0 < len([c, ..rest]) {
+        if 0 < [c, ..rest].len() {
             if Text::starts_with([c, ..rest], word) { Refl() } else { Refl() }
         } else { by omega }
     }
@@ -169,22 +169,22 @@ namespace InLoops {
         match t {
             [] => by ground(contains, contains::loop_eq),
             [c, ..rest] with (ih) => {
-                have one: drop([c, ..rest], 1) = rest := drop_zero(rest);
+                have one: [c, ..rest].drop(1) = rest := drop_zero(rest);
                 rw(contains_next(c, rest, word), one, Text::contains, ih);
                 if Text::starts_with([c, ..rest], word) { Refl() } else { Refl() }
             },
         }
     }
 
-    theorem first_line_is(fits: Text → Bool, text: Text): std::text::search::first_line(fits, text) = first_line(fits, text) decreases len(text) {
+    theorem first_line_is(fits: Text → Bool, text: Text): std::text::search::first_line(fits, text) = first_line(fits, text) decreases text.len() {
         rw(std::text::search::first_line, first_line, first_line::loop_eq(fits, text));
         match text generalizing (first_line_is) {
             [] => Refl(),
             [c, ..rest] => match is: Text::cut([c, ..rest]) {
                 None => if fits([c, ..rest]) { Refl() } else { Refl() },
                 Some((line, after)) => if fits(line) { Refl() } else {
-                    have shorter: len(after) < len([c, ..rest]) := Text::cut_shorter(is);
-                    if there: len(after) < len([c, ..rest]) { first_line_is(fits, after) } else { false_elim(there(shorter)) }
+                    have shorter: after.len() < [c, ..rest].len() := Text::cut_shorter(is);
+                    if there: after.len() < [c, ..rest].len() { first_line_is(fits, after) } else { false_elim(there(shorter)) }
                 },
             },
         }

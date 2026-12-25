@@ -178,7 +178,7 @@ namespace List {
     fn flatten<A>(x: List<List<A>>) → List<A> {
         match x {
             Nil => Nil,
-            Cons(xs, xss) => append(xs, flatten(xss))
+            Cons(xs, xss) => xs ++ flatten(xss)
         }
     }
 

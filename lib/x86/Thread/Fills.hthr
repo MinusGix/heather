@@ -24,6 +24,7 @@ import x86::Thread::Machine::Lists;
 import x86::Thread::Pieces;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
+import x86::Init::Basic::{ List::map };
 
 // What a program fills in: whose memory it is and where, what it may load, and the memory that it
 // wants.
@@ -43,9 +44,9 @@ fn Rising<α>(done: α → List<Linear> → Sort) → Sort { (a: α, xs, ys: Lis
 namespace Among {
     theorem refl(xs: List<Linear>): Among(xs, xs) { |_, i| i }
 
-    theorem more(new, xs: List<Linear>): Among(xs, append(new, xs)) { |_, i| Member::right(new, xs, i) }
+    theorem more(new, xs: List<Linear>): Among(xs, new ++ xs) { |_, i| Member::right(new, xs, i) }
 
-    theorem both(new: List<Linear>, { xs, ys: List<Linear> }, h: Among(xs, ys)): Among(append(new, xs), append(new, ys)) {
+    theorem both(new: List<Linear>, { xs, ys: List<Linear> }, h: Among(xs, ys)): Among(new ++ xs, new ++ ys) {
         |a, i| match Member::split(new, xs, i) {
             Inl(i) => Member::left(new, ys, i),
             Inr(i) => Member::right(new, ys, h(a, i))
@@ -86,7 +87,7 @@ namespace Prog {
                 choice(_) => (b: Bool) → rec(b, wrote),
                 translate(la, acc) => Pair<Pair<acc == Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64), Rights::Permits(f.own, acc.kind, la)>, Pair<rec(Translation::ok(f.place(la)), wrote), (c: PageFaultCause) → rec(Translation::pageFault(c), wrote)>>,
                 load(loc) => Sigma(|las: List<Linear>| Pair<Pair<loc == List::map(f.place, las), Each(|la| Pair<Rights::Readable(f.own, la), f.see.sure(la)>, las)>, rec(Bits::ofBytes(8 * List::length(loc), List::map(f.see.mem, las)), wrote)>),
-                store(kind, bytes) => Sigma(|s: Stored| Pair<Pair<bytes == Stored::at(f.place, s), Pair<Each(|x| f.own.writes(x.fst) == true, s), Stored::Agrees(f.want, s)>>, rec((), append(Stored::addresses(s), wrote))>),
+                store(kind, bytes) => Sigma(|s: Stored| Pair<Pair<bytes == Stored::at(f.place, s), Pair<Each(|x| f.own.writes(x.fst) == true, s), Stored::Agrees(f.want, s)>>, rec((), Stored::addresses(s) ++ wrote)>),
                 _ => Empty
             }
         }
@@ -289,7 +290,7 @@ namespace Filling {
         }
     }
 
-    theorem stored({ old, want: Bytewise }, { wrote: List<Linear> }, { m: Bytewise }, s: Stored, agrees: Stored::Agrees(want, s), h: Filling(old, want, wrote, m)): Filling(old, want, append(Stored::addresses(s), wrote), Stored::after(s, m)) {
+    theorem stored({ old, want: Bytewise }, { wrote: List<Linear> }, { m: Bytewise }, s: Stored, agrees: Stored::Agrees(want, s), h: Filling(old, want, wrote, m)): Filling(old, want, Stored::addresses(s) ++ wrote, Stored::after(s, m)) {
         Filling(torn = |a| match Stored::put_either(want, s, m(a), a, agrees) {
             Inl(e) => Inr(e),
             Inr(k) => match h.torn(a) {

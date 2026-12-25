@@ -20,7 +20,7 @@ import self::right;
 fn pages_until(step: Nat) → Nat { new_pages(λ _ => 0, in_pages(next_asked(step))) }
 
 // Each time it asks for more than all times before.
-theorem next_asked_more(step: Nat): ∃ more: List<Ask>, next_asked(Succ(step)) = append(more, next_asked(step)) {
+theorem next_asked_more(step: Nat): ∃ more: List<Ask>, next_asked(Succ(step)) = more ++ next_asked(step) {
     match step {
         Zero => ⟨[Ask::took(8)], Refl()⟩,
         Succ(k) => ⟨[Ask::took(doubled(Succ(Succ(k)))), Ask::gave(doubled(k))], Refl()⟩

@@ -5,7 +5,7 @@ import self::operations_drawn;
 namespace Native {
     namespace Owning {
         namespace Outline {
-            theorem crossed_first(rest: Places::Path()): Places::crossed(append(rest, [0])) == append(rest, [1]) {
+            theorem crossed_first(rest: Places::Path()): Places::crossed(rest ++ [0]) == rest ++ [1] {
                 match rest {
                     Nil => Refl(),
                     Cons(i, rest) with (ih) => match rest generalizing (ih) {
@@ -15,7 +15,7 @@ namespace Native {
                 }
             }
 
-            theorem crossed_second(rest: Places::Path()): Places::crossed(append(rest, [1])) == append(rest, [0]) {
+            theorem crossed_second(rest: Places::Path()): Places::crossed(rest ++ [1]) == rest ++ [0] {
                 match rest {
                     Nil => Refl(),
                     Cons(i, rest) with (ih) => match rest generalizing (ih) {
@@ -57,10 +57,10 @@ namespace Native {
             }
 
             // One place of the two, in the tree before.
-            theorem swapped_at(S: Nat → Places::Cell, t: Places::Tree(), o, x: Thing, tree: Same_tree(t, o), j: Nat, low: j < 2, c, rest: Places::Path(), some: Some(c) == Some(Nil) → Empty, spot: S(j) == Places::Cell::ref(c), at_: find(c)(o) == Some(x), stored: (q: Places::Path()) → Places::Ours(2, S, q) → Places::Covered(2, S, t(Places::outer(S)(q)))): Places::outward(S, Places::inside(2, S, t)(append(rest, [j]))) == cell_if(find(rest)(x)) {
+            theorem swapped_at(S: Nat → Places::Cell, t: Places::Tree(), o, x: Thing, tree: Same_tree(t, o), j: Nat, low: j < 2, c, rest: Places::Path(), some: Some(c) == Some(Nil) → Empty, spot: S(j) == Places::Cell::ref(c), at_: find(c)(o) == Some(x), stored: (q: Places::Path()) → Places::Ours(2, S, q) → Places::Covered(2, S, t(Places::outer(S)(q)))): Places::outward(S, Places::inside(2, S, t)(rest ++ [j])) == cell_if(find(rest)(x)) {
                 let ours = Places::Ours::mk(j, rest, low, Refl(), last_ref(S, j, c, spot, rest));
-                have out: Places::outer(S)(append(rest, [j])) == append(rest, c) := Places::outer_in(S, rest, j).trans(Places::mapped(|v: Places::Cell| append(rest, Places::place_of(v)), spot));
-                have cell: t(Places::outer(S)(append(rest, [j]))) == cell_if(find(rest)(x)) := Places::mapped(t, out).trans(tree(_).trans(tree_is(o, _, |e| over_some(rest, c, some, e)).trans(Places::mapped(cell_if, find_further(rest, c, o, x, at_)))));
+                have out: Places::outer(S)(rest ++ [j]) == rest ++ c := Places::outer_in(S, rest, j).trans(Places::mapped(|v: Places::Cell| rest ++ Places::place_of(v), spot));
+                have cell: t(Places::outer(S)(rest ++ [j])) == cell_if(find(rest)(x)) := Places::mapped(t, out).trans(tree(_).trans(tree_is(o, _, |e| over_some(rest, c, some, e)).trans(Places::mapped(cell_if, find_further(rest, c, o, x, at_)))));
                 Places::mapped(Places::outward(S), Places::inside_in(S, t, ours).trans(Places::mapped(Places::into(2, S), cell))).trans(back_covered(2, S, find(rest)(x), Places::along(Places::Covered(2, S), cell, stored(_, ours))))
             }
 
@@ -74,7 +74,7 @@ namespace Native {
                     have still_d: find(d)(one) == Some(y) := read_apart(c, d)(y, o, apart).trans(at_d);
                     let on: (m: Option<Places::Path()>) → Places::Inner(2, S, z, m) → Places::from_path(m, t(z), |q| Places::outward(S, Places::inside(2, S, t)(Places::crossed(q)))) == tree_of(new)(z) = |_, i| match i {
                         elsewhere(no) => {
-                            let out = |j: Nat, low: j < 2, e: Places::Path(), spot: S(j) == Places::Cell::ref(e), u: Places::Under(z, e)| no(append(u.witness, [j]), Places::Ours::mk(j, u.witness, low, Refl(), last_ref(S, j, e, spot, u.witness)), Places::outer_in(S, u.witness, j).trans(Places::mapped(|v: Places::Cell| append(u.witness, Places::place_of(v)), spot).trans(u.proof)));
+                            let out = |j: Nat, low: j < 2, e: Places::Path(), spot: S(j) == Places::Cell::ref(e), u: Places::Under(z, e)| no(u.witness ++ [j], Places::Ours::mk(j, u.witness, low, Refl(), last_ref(S, j, e, spot, u.witness)), Places::outer_in(S, u.witness, j).trans(Places::mapped(|v: Places::Cell| u.witness ++ Places::place_of(v), spot).trans(u.proof)));
                             tree(z).trans(same_at(o, new, z, cell_unwritten(one, y, x, d, z, still_d, |u| out(1, by omega, d, spot_d, u)).trans(cell_unwritten(o, x, y, c, z, at_c, |u| out(0, by omega, c, spot_c, u)))))
                         },
                         lent(q, ours, is_) => {
@@ -83,16 +83,16 @@ namespace Native {
                             have low := ours.low;
                             match j_: ours.j {
                                 Zero => {
-                                    have z_: append(rest, c) == z := Eq::trans(Places::outer_in(S, rest, 0).trans(Places::mapped(|v: Places::Cell| append(rest, Places::place_of(v)), spot_c)), Places::mapped(Places::outer(S), q_).trans(is_));
+                                    have z_: rest ++ c == z := Eq::trans(Places::outer_in(S, rest, 0).trans(Places::mapped(|v: Places::Cell| rest ++ Places::place_of(v), spot_c)), Places::mapped(Places::outer(S), q_).trans(is_));
                                     have small: Places::outward(S, Places::inside(2, S, t)(Places::crossed(q))) == cell_if(find(rest)(y)) := Eq::trans(Places::mapped(|q: Places::Path()| Places::outward(S, Places::inside(2, S, t)(q)), Eq::trans(Places::mapped(Places::crossed, q_), crossed_first(rest))), swapped_at(S, t, o, y, tree, 1, by omega, d, rest, some_d, spot_d, at_d, stored));
-                                    have typed: tree_of(new)(append(rest, c)) == cell_if(find(rest)(y)) := tree_is(new, _, |e| over_some(rest, c, some_c, e)).trans(cell_unwritten(one, y, x, d, append(rest, c), still_d, |u| not_two(rest, c, d, u, apart)).trans(cell_written(o, x, y, c, rest, at_c)));
+                                    have typed: tree_of(new)(rest ++ c) == cell_if(find(rest)(y)) := tree_is(new, _, |e| over_some(rest, c, some_c, e)).trans(cell_unwritten(one, y, x, d, rest ++ c, still_d, |u| not_two(rest, c, d, u, apart)).trans(cell_written(o, x, y, c, rest, at_c)));
                                     small.trans(Eq::trans(typed, Places::mapped(tree_of(new), z_)))
                                 },
                                 Succ(k) => match k_: k {
                                     Zero => {
-                                        have z_: append(rest, d) == z := Eq::trans(Places::outer_in(S, rest, 1).trans(Places::mapped(|v: Places::Cell| append(rest, Places::place_of(v)), spot_d)), Places::mapped(Places::outer(S), q_).trans(is_));
+                                        have z_: rest ++ d == z := Eq::trans(Places::outer_in(S, rest, 1).trans(Places::mapped(|v: Places::Cell| rest ++ Places::place_of(v), spot_d)), Places::mapped(Places::outer(S), q_).trans(is_));
                                         have small: Places::outward(S, Places::inside(2, S, t)(Places::crossed(q))) == cell_if(find(rest)(x)) := Eq::trans(Places::mapped(|q: Places::Path()| Places::outward(S, Places::inside(2, S, t)(q)), Eq::trans(Places::mapped(Places::crossed, q_), crossed_second(rest))), swapped_at(S, t, o, x, tree, 0, by omega, c, rest, some_c, spot_c, at_c, stored));
-                                        have typed: tree_of(new)(append(rest, d)) == cell_if(find(rest)(x)) := tree_is(new, _, |e| over_some(rest, d, some_d, e)).trans(cell_written(one, y, x, d, rest, still_d));
+                                        have typed: tree_of(new)(rest ++ d) == cell_if(find(rest)(x)) := tree_is(new, _, |e| over_some(rest, d, some_d, e)).trans(cell_written(one, y, x, d, rest, still_d));
                                         small.trans(Eq::trans(typed, Places::mapped(tree_of(new), z_)))
                                     },
                                     Succ(m) => {
@@ -161,7 +161,7 @@ namespace Native {
                 }
             }
 
-            theorem any_step_right(Z: Setting, { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Native::Op, far: List<Nat>, covers: Covered_op(o), ns: List<Nat>, vs: Vals(Native::takes(o)), args: Args(g, Native::takes(o))(ns, vs), fine: Native::Fine(o)(vs), x: Next(g, h, size, Value::mk(Native::gives(o), Native::compute(o)(vs))), far_: (p: Place()) → Ref_at(h, size, p) → Far_all(size, h, p, far), step: Step, e: step_of(o, a, size, far, ns) == Stepped::ok(step), then: Places::Code, allowed: Allowed(Z.language, Z.at_calls, one_after(append(step.code, [then])))(s)): Follows(Z.language, a, size, h, s, step) {
+            theorem any_step_right(Z: Setting, { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Native::Op, far: List<Nat>, covers: Covered_op(o), ns: List<Nat>, vs: Vals(Native::takes(o)), args: Args(g, Native::takes(o))(ns, vs), fine: Native::Fine(o)(vs), x: Next(g, h, size, Value::mk(Native::gives(o), Native::compute(o)(vs))), far_: (p: Place()) → Ref_at(h, size, p) → Far_all(size, h, p, far), step: Step, e: step_of(o, a, size, far, ns) == Stepped::ok(step), then: Places::Code, allowed: Allowed(Z.language, Z.at_calls, one_after(step.code ++ [then]))(s)): Follows(Z.language, a, size, h, s, step) {
                 match o generalizing (covers, vs, args, fine, x, e) {
                     owning(o) => match o generalizing (covers, vs, args, fine, x, e) {
                         swap => {
@@ -170,7 +170,7 @@ namespace Native {
                             rw(is_) in e;
                             let E = went_on(_, _, _, e);
                             let ok = both_none(_, _, E.none);
-                            let known = Places::along(|t: Step| Allowed(Z.language, Z.at_calls, one_after(append(t.code, [then])))(s), E.same_.symm, allowed);
+                            let known = Places::along(|t: Step| Allowed(Z.language, Z.at_calls, one_after(t.code ++ [then]))(s), E.same_.symm, allowed);
                             Places::along(|t: Step| Follows(Z.language, a, size, h, s, t), E.same_, swap_right(Z, sh, p, q, n, vs, args, fine, ok.fst, ok.snd, x, known.fst))
                         },
                         into(_, _) => false_elim(covers),

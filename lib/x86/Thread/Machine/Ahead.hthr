@@ -48,6 +48,8 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::filter, List::foldl, List::take };
 
 namespace Contents {
     theorem held(m: PAddr → Byte, bytes: Bytes, h: List::all(bytes, |x| beq(m(x.fst), x.snd)) == true, a: PAddr, b: Byte, at: Member<_>((a, b), bytes)): m(a) == b { same_word(Member::of_all(|x: Pair<PAddr, Byte>| beq(m(x.fst), x.snd), bytes, h, at)) }

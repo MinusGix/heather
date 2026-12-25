@@ -133,7 +133,7 @@ namespace Native {
     }
 
     fn head(us: List<Ty>, known: Table<Known>, seen: Seen, start: Each_known(us), rules: List<Rule>) → Seen {
-        let after = seen.next + len(us);
+        let after = seen.next + us.len();
         Seen { facts: facts_of(seen_at(us, us, known, seen.spent, start, opened(us)(seen.next), open_number(after)), rules) ++ (bounds(us)(seen.next) ++ seen.facts), next: Succ(after), spent: open_number(after) }
     }
 

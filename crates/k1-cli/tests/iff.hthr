@@ -13,7 +13,7 @@ theorem twice<A>(xs, ys, zs: List<A>, x: A, h: (x ∈ xs ∨ x ∈ ys) ∨ x ∈
     h
 }
 
-theorem with_a_test<A>(xs: List<A>, p: A → Bool, x: A, h: x ∈ xs ∧ p(x) = true): x ∈ filter(xs, p) {
+theorem with_a_test<A>(xs: List<A>, p: A → Bool, x: A, h: x ∈ xs ∧ p(x) = true): x ∈ xs.filter(p) {
     rw(Mem::filter);
     h
 }

@@ -29,8 +29,8 @@ struct LinuxDisk {
 }
 
 namespace LinuxDisk {
-    theorem whole_page(page: Text): (0: u64).toNat() + (BitVec::ofNat(len(page)): u64).toNat() <= len(page) {
-        have most := BitVec::toNat_ofNat_le(64, len(page));
+    theorem whole_page(page: Text): (0: u64).toNat() + (BitVec::ofNat(page.len()): u64).toNat() <= page.len() {
+        have most := BitVec::toNat_ofNat_le(64, page.len());
         by omega
     }
 
@@ -40,7 +40,7 @@ namespace LinuxDisk {
 
     // The name stands in the page, and a zero ends it. Linux looks at no more than 4096 bytes.
     fn open(self: &mut LinuxDisk, page: Text) → u64 {
-        if 4096 <= len(page) {
+        if 4096 <= page.len() {
             let answer := self.thing.ask(Linux::Request::open(Linux::name_in(page)));
             answer.word
         } else { wrong }
@@ -48,7 +48,7 @@ namespace LinuxDisk {
 
     // Up to `most` bytes of a file, into the page from `at` on. The rest of the page stays as it is. The numbers
     // below 3 are the files that a program has from the start.
-    fn read_into(self: &mut LinuxDisk, number, at, most: u64, page: &mut Text, fits: at.toNat() + most.toNat() <= len(page)) → u64 {
+    fn read_into(self: &mut LinuxDisk, number, at, most: u64, page: &mut Text, fits: at.toNat() + most.toNat() <= page.len()) → u64 {
         if 3 <= number.toNat() {
             let answer := self.thing.ask(Linux::Request::read(number, most.toNat()));
             page := Linux::in_part(page, at.toNat(), most.toNat(), answer.bytes);
@@ -57,7 +57,7 @@ namespace LinuxDisk {
     }
 
     // As much as the whole page can hold.
-    fn read(self: &mut LinuxDisk, number: u64, page: &mut Text) → u64 { self.read_into(number, 0, BitVec::ofNat(len(page)), &mut page, whole_page(page)) }
+    fn read(self: &mut LinuxDisk, number: u64, page: &mut Text) → u64 { self.read_into(number, 0, BitVec::ofNat(page.len()), &mut page, whole_page(page)) }
 
     fn close(self: &mut LinuxDisk, number: u64) → u64 {
         if 3 <= number.toNat() {
@@ -76,7 +76,7 @@ theorem Thing::asked_less(thing: Thing, r: Linux::Request): Answer::Less(Thing::
                 let before := Thing { answers: Cons(answer, rest), asked: asked };
                 let after := Thing { answers: rest, asked: asked ++ [r] };
                 have any: ∀ a: Answer<u64>, Answer::Less(Thing::left, before, (a, after)) := λ a => match a {
-                    Answer::interrupted => le_refl(Succ(len(rest))),
+                    Answer::interrupted => le_refl(Succ(rest.len())),
                     _ => (),
                 };
                 any(Answer::of(answer.word))
@@ -110,13 +110,13 @@ fn has_zero(t: Text) → Bool {
 }
 
 // The page with a name in it, and a zero behind it.
-fn with_name(page, name: Text, fits: len(name) < len(page)) → Text {
+fn with_name(page, name: Text, fits: name.len() < page.len()) → Text {
     let mut named := copy_over(page, name);
-    have fits: len(name) < len(named) := {
+    have fits: name.len() < named.len() := {
         rw(copy_over, copied_length(page, name));
         fits
     };
-    named[len(name)] := 0;
+    named[name.len()] := 0;
     named
 }
 
@@ -130,7 +130,7 @@ namespace StandardDisk {
 
     theorem less(disk: StandardDisk): Answer::Less(left, disk, ask(disk)) {
         rw(ask, LinuxDisk::open);
-        match leb(4096, len(disk.page)) {
+        match leb(4096, disk.page.len()) {
             true => Answer::less_inside(thing = λ(disk: StandardDisk) => disk.raw.thing, from = disk, _, _, Thing::asked_less(disk.raw.thing, _)),
             false => (),
         }
@@ -145,7 +145,7 @@ namespace StandardDisk {
         if has_zero(name) {
             return Err(Error::no_sense);
         }
-        if fits: len(name) < len(self.page) && len(name) < 4096 {
+        if fits: name.len() < self.page.len() && name.len() < 4096 {
             self.page := with_name(self.page, name, fits.left);
         } else {
             return Err(Error::long_name);
@@ -195,7 +195,7 @@ namespace OpenedFile {
                     Nil => end(_, _, _),
                     Cons(a, rest) => {
                         let from := OpenedFile { raw: LinuxDisk { thing: Thing { answers: Cons(a, rest), asked: asked } }, number: number, page: page };
-                        let most: u64 := BitVec::ofNat(len(page));
+                        let most: u64 := BitVec::ofNat(page.len());
                         let after := OpenedFile {
                             raw: LinuxDisk { thing: Thing { answers: rest, asked: asked ++ [Linux::Request::read(number, most.toNat())] } },
                             number: number,
@@ -203,8 +203,8 @@ namespace OpenedFile {
                         };
                         have any: ∀ answer: Answer<Text>, Received::Less(left, from, (answer, after)) := λ answer => match answer {
                             Answer::did(Nil) => (),
-                            Answer::did(Cons(_, _)) => le_refl(Succ(len(rest))),
-                            Answer::interrupted => le_refl(Succ(len(rest))),
+                            Answer::did(Cons(_, _)) => le_refl(Succ(rest.len())),
+                            Answer::interrupted => le_refl(Succ(rest.len())),
                             Answer::failed(_) => (),
                         };
                         any(StandardInput::given(Answer::of(a.word), after.page))
@@ -236,11 +236,11 @@ fn any_zero(t: Text) → Bool {
 
 theorem has_zero_is(t: Text): has_zero(t) = any_zero(t) { by ground(has_zero, Loop::each_same(has_zero::loop, Refl(), λ rest found => found || any_zero(rest), λ c rest found => by ground(any_zero), t, false)) }
 
-theorem reads_name(page: Text): ∀ name: Text, ∀ most: Nat, len(name) < len(page) → len(name) < most → any_zero(name) = false → Linux::before_zero(replace(copied(page, name), len(name), 0), most) = name {
+theorem reads_name(page: Text): ∀ name: Text, ∀ most: Nat, name.len() < page.len() → name.len() < most → any_zero(name) = false → Linux::before_zero(copied(page, name).replace(name.len(), 0), most) = name {
     match page {
-        Nil => λ name _ fits => false_elim(below_zero(len(name), fits)),
+        Nil => λ name _ fits => false_elim(below_zero(name.len(), fits)),
         Cons(_, page) with (later) => λ name most => match most {
-            Zero => λ _ short => false_elim(below_zero(len(name), short)),
+            Zero => λ _ short => false_elim(below_zero(name.len(), short)),
             Succ(most) => match name {
                 Nil => λ _ _ _ => Refl(),
                 Cons(c, name) => λ fits short clean => {
@@ -258,14 +258,14 @@ theorem reads_name(page: Text): ∀ name: Text, ∀ most: Nat, len(name) < len(p
     }
 }
 
-theorem named(page, name: Text, fits: len(name) < len(page), short: len(name) < 4096, clean: has_zero(name) = false): Linux::name_in(with_name(page, name, fits)) = name {
+theorem named(page, name: Text, fits: name.len() < page.len(), short: name.len() < 4096, clean: has_zero(name) = false): Linux::name_in(with_name(page, name, fits)) = name {
     rw(has_zero_is) in clean;
     reads_name(page, name, 4096, fits, short, clean)
 }
 
-theorem replicate_add<A>(m, n: Nat, x: A): replicate(m + n, x) = replicate(m, x) ++ replicate(n, x) {
+theorem replicate_add<A>(m, n: Nat, x: A): List::replicate(m + n, x) = List::replicate(m, x) ++ List::replicate(n, x) {
     match m {
-        Zero => by ground(replicate),
+        Zero => by ground(List::replicate),
         Succ(m) with (later) => {
             have next: Succ(m) + n = Succ(m + n) := by omega;
             rw(next);
@@ -284,7 +284,7 @@ theorem Thing::has_asked(thing: Thing, r: Linux::Request): (Thing::ask(thing, r)
 }
 
 // It asked for this and nothing else, some number of times.
-fn StandardDisk::Only(before, after: StandardDisk, r: Linux::Request) → Sort { ∃ times: Nat, after.raw.thing.asked = before.raw.thing.asked ++ replicate(times, r) }
+fn StandardDisk::Only(before, after: StandardDisk, r: Linux::Request) → Sort { ∃ times: Nat, after.raw.thing.asked = before.raw.thing.asked ++ List::replicate(times, r) }
 
 fn StandardDisk::opens(disk: StandardDisk) → Linux::Request { Linux::Request::open(Linux::name_in(disk.page)) }
 
@@ -310,7 +310,7 @@ theorem StandardDisk::opened_by(before, after: StandardDisk, page: after.page = 
 theorem StandardDisk::opened(disk: StandardDisk): StandardDisk::Opened(disk, insist(StandardDisk::left, StandardDisk::ask, StandardDisk::less, disk)) {
     have one: ∀ disk: StandardDisk, Insist(StandardDisk::Opened, disk, StandardDisk::ask(disk)) := λ disk => {
         rw(StandardDisk::ask, LinuxDisk::open);
-        if 4096 <= len(disk.page) {
+        if 4096 <= disk.page.len() {
             StandardDisk::opened_by(disk, _, Refl(), ⟨1, Thing::has_asked(disk.raw.thing, disk.opens)⟩, _)
         } else {
             StandardDisk::opened_by(disk, _, Refl(), ⟨0, append_nil(disk.raw.thing.asked).symm⟩, _)
@@ -324,7 +324,7 @@ theorem StandardDisk::numbers_name(disk: StandardDisk, name: Text): StandardDisk
     rw(StandardDisk::number_of);
     if disk.busy { none } else {
         if clean: has_zero(name) { none } else {
-            if fits: len(name) < len(disk.page) && len(name) < 4096 {
+            if fits: name.len() < disk.page.len() && name.len() < 4096 {
                 let asked := disk with { page = with_name(disk.page, name, fits.left) };
                 have ⟨_, only⟩ := StandardDisk::opened(asked);
                 have same: asked.opens = Linux::Request::open(name) := map_eq(Linux::Request::open, _, _, named(disk.page, name, fits.left, fits.right, clean));

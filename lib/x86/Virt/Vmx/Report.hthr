@@ -31,6 +31,7 @@ import x86::Virt::Common;
 import x86::Virt::Intercept;
 import x86::Virt::Rights;
 import x86::Virt::Vmx::Format;
+import x86::Std::List::{ List::foldl };
 
 // Where a fact goes in the instruction information, and in the wider field that APX adds.
 record InfoField {
@@ -92,8 +93,8 @@ namespace OperandInfo {
 
     fn origin(x: AddrOrigin) → OperandInfo {
         match x {
-            rip => append(base(None), index(None)),
-            regs(b, i) => append(base(b), index(i))
+            rip => base(None) ++ index(None),
+            regs(b, i) => base(b) ++ index(i)
         }
     }
 
@@ -118,7 +119,7 @@ namespace ExitReport {
 
     fn nothing → ExitReport { value(bv(0, 64)) }
 
-    fn adding(x: ExitReport, info: OperandInfo) → ExitReport { x with { info = append(info, x.info) } }
+    fn adding(x: ExitReport, info: OperandInfo) → ExitReport { x with { info = info ++ x.info } }
 
     fn displacement(a: Address) → Sem(Bits(64)) {
         let above <- if (<- Sem::showsIf(Choice::vmxReportsFree, bne(Address::width(a), 64))) { Sem::anyBits(64) } else { Sem::pure(bv(0, 64)) };
@@ -128,7 +129,7 @@ namespace ExitReport {
         }
     }
 
-    fn memory(a: Address) → Sem(ExitReport) { Sem::pure(adding(value((<- displacement(a))), append([(InfoField::isRegister, 0), (InfoField::addressSize, OperandInfo::sizeNumber(a.addressSize)), (InfoField::segment, Seg::number(a.seg))], OperandInfo::origin(a.origin)))) }
+    fn memory(a: Address) → Sem(ExitReport) { Sem::pure(adding(value((<- displacement(a))), [(InfoField::isRegister, 0), (InfoField::addressSize, OperandInfo::sizeNumber(a.addressSize)), (InfoField::segment, Seg::number(a.seg))] ++ OperandInfo::origin(a.origin))) }
 
     fn register(g: Gpr) → ExitReport { adding(nothing, Cons((InfoField::isRegister, 1), OperandInfo::register(InfoField::reg1, g))) }
 
@@ -180,7 +181,7 @@ namespace ExitReport {
 
 namespace VmxGuest {
     // Exit in place of the instruction.
-    fn exitWith<α>(code: Nat, x: ExitReport) → Sem(α) { Virt::vmExit(VmExit::vmx(VmxExit::qualified(code, x.qualification) with { linear = x.linear, nextRip = Some((<- Sem::regs).rip), details = append((<- OperandInfo::fields(x.info)), x.details) })) }
+    fn exitWith<α>(code: Nat, x: ExitReport) → Sem(α) { Virt::vmExit(VmExit::vmx(VmxExit::qualified(code, x.qualification) with { linear = x.linear, nextRip = Some((<- Sem::regs).rip), details = (<- OperandInfo::fields(x.info)) ++ x.details })) }
 
     fn exitAfter(first: Sem(Unit), code: Nat, x: Sem(ExitReport)) → Sem(Unit) {
         <- first;

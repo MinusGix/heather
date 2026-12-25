@@ -63,7 +63,7 @@ theorem items_next<A>(look: ℕ → Option<A>, n: ℕ, x: A, is: look(n) = Some(
 theorem is_some<A>(o: Option<A>, h: Bool::IsTrue(o.is_some())): ∃ x: A, o = Some(x) { ⟨Option::get(o, h), Option::some_get(o, h)⟩ }
 
 // Place `i` has item `i`.
-theorem items_nth<A>(look: ℕ → Option<A>, n: ℕ, filled: ∀ i: ℕ, i < n → Bool::IsTrue((look(i)).is_some())): len(items_of(look, n)) = n ∧ ∀ i: ℕ, i < n → nth(items_of(look, n), i) = look(i) {
+theorem items_nth<A>(look: ℕ → Option<A>, n: ℕ, filled: ∀ i: ℕ, i < n → Bool::IsTrue((look(i)).is_some())): items_of(look, n).len() = n ∧ ∀ i: ℕ, i < n → items_of(look, n).get(i) = look(i) {
     match n generalizing (filled) {
         Zero => ⟨Refl(), λ i no => false_elim(by omega)⟩,
         Succ(k) with (ih) => {
@@ -74,7 +74,7 @@ theorem items_nth<A>(look: ℕ → Option<A>, n: ℕ, filled: ∀ i: ℕ, i < n 
             rw(next);
             ⟨by omega, λ i low => {
                 rw(List::nth_append_last(items_of(look, k), x, i));
-                if last: i = len(items_of(look, k)) {
+                if last: i = items_of(look, k).len() {
                     have here: i = k := by omega;
                     rw(here);
                     is.symm
@@ -213,16 +213,16 @@ instance<A> Operator::Store<RoomVec<A>, u64, A> {
 
 // # What each operation does
 // The length is the one of the list, and item `i` is in place `i`.
-theorem all_there<A>(v: RoomVec<A>): len(v.items()) = v.len.toNat() ∧ ∀ i: ℕ, i < v.len.toNat() → nth(v.items(), i) = v.places.look(i) { items_nth(v.places.look, v.len.toNat(), v.filled) }
+theorem all_there<A>(v: RoomVec<A>): v.items().len() = v.len.toNat() ∧ ∀ i: ℕ, i < v.len.toNat() → v.items().get(i) = v.places.look(i) { items_nth(v.places.look, v.len.toNat(), v.filled) }
 
-theorem len_is<A>(v: RoomVec<A>): v.len.toNat() = len(v.items()) { ((all_there(v)).left).symm }
+theorem len_is<A>(v: RoomVec<A>): v.len.toNat() = v.items().len() { ((all_there(v)).left).symm }
 
 theorem room_is_new<A>(n: u64): (RoomVec::with_room<A>(n)).items() = [] { Refl() }
 
-theorem there_is<A>(v: RoomVec<A>, i: u64, low: i < v.len): nth(v.items(), i.toNat()) = Some(v.at(i, low)) { (all_there(v)).right(i.toNat(), low).trans(Slots::look_get(v.places, i.toNat(), v.filled(i.toNat(), low))) }
+theorem there_is<A>(v: RoomVec<A>, i: u64, low: i < v.len): v.items().get(i.toNat()) = Some(v.at(i, low)) { (all_there(v)).right(i.toNat(), low).trans(Slots::look_get(v.places, i.toNat(), v.filled(i.toNat(), low))) }
 
 // **`v[i]` is item `i`.**
-theorem at_is<A>(v: RoomVec<A>, i: u64, low: i < v.len): nth(v.items(), i.toNat()) = Some(v[i]) { there_is(v, i, _) }
+theorem at_is<A>(v: RoomVec<A>, i: u64, low: i < v.len): v.items().get(i.toNat()) = Some(v[i]) { there_is(v, i, _) }
 
 theorem items_ready<A>(v: RoomVec<A>): v.ready().items() = v.items() {
     if free: v.len.toNat() < v.room { Refl() } else { same_items(_, _, v.len.toNat(), λ i low => moved_look(v.places, v.len, le_of_lt(_, _, v.more_room()), v.filled, i, low)) }
@@ -263,7 +263,7 @@ theorem new_view<A>: (RoomVec::new<A>()).view() = Vec::new { Refl() }
 
 theorem not_below({ j, n: ℕ }, no: ¬(j < n)): n <= j { by omega }
 
-theorem set_there<A>(v: RoomVec<A>, i: u64, x: A, low: i < v.len, j: ℕ): (RoomVec::set(v, i, x, low)).len = v.len ∧ nth((RoomVec::set(v, i, x, low)).items(), j) = if j = i.toNat() { Some(x) } else { nth(v.items(), j) } {
+theorem set_there<A>(v: RoomVec<A>, i: u64, x: A, low: i < v.len, j: ℕ): (RoomVec::set(v, i, x, low)).len = v.len ∧ (RoomVec::set(v, i, x, low)).items().get(j) = if j = i.toNat() { Some(x) } else { v.items().get(j) } {
     have ⟨long, there⟩ := all_there(RoomVec::set(v, i, x, low));
     have ⟨was_long, was⟩ := all_there(v);
     have small: i.toNat() < v.len.toNat() := low;
@@ -273,8 +273,8 @@ theorem set_there<A>(v: RoomVec<A>, i: u64, x: A, low: i < v.len, j: ℕ): (Room
         Slots::look_set(v.places, i.toNat(), x, by omega, j)
     } else {
         have not: ¬(j = i.toNat()) := λ same => by omega;
-        have none: nth((RoomVec::set(v, i, x, low)).items(), j) = None := list_nth_past_none(_, _, eq_subst_l(λ(n: ℕ) => n <= j, long.symm, not_below(inside)));
-        have none_before: nth(v.items(), j) = None := list_nth_past_none(_, _, by omega);
+        have none: (RoomVec::set(v, i, x, low)).items().get(j) = None := list_nth_past_none(_, _, eq_subst_l(λ(n: ℕ) => n <= j, long.symm, not_below(inside)));
+        have none_before: v.items().get(j) = None := list_nth_past_none(_, _, by omega);
         none.trans((Condition::skipped(not)).trans(none_before).symm)
     }⟩
 }
@@ -283,7 +283,7 @@ theorem set_there<A>(v: RoomVec<A>, i: u64, x: A, low: i < v.len, j: ℕ): (Room
 theorem set_items<A>(v: RoomVec<A>, i: u64, x: A, low: i < v.len, j: ℕ): {
     let was := v;
     v[i] := x;
-    v.len = was.len ∧ nth(v.items(), j) = if j = i.toNat() { Some(x) } else { nth(was.items(), j) }
+    v.len = was.len ∧ v.items().get(j) = if j = i.toNat() { Some(x) } else { was.items().get(j) }
 } {
     set_there(v, i, x, _, j)
 }

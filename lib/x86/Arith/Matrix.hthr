@@ -19,6 +19,8 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 namespace ExactResult {
     // Exact on sums of FP8 products, which are whole numbers of units.
