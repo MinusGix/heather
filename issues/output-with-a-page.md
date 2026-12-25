@@ -49,4 +49,12 @@ theorem Buffered::write_append<W: Write>(b: Buffered<W>, s, t: Text): write(b, s
 
 *Recommended:* the first. It is what `main` of every program needs, whatever happens to the heap.
 
+**How the second room goes in,** after reading `machine/main.hthr`, `room.hthr` and `machine/arguments.hthr`:
+
+- `Native::Room` gets `behind`: the bytes of a second room, right behind the first. Only a program that has a first one has a second one, so that there are two new cases (with arguments and without) and not eight. A program with nothing but an output has its page in the first.
+- `main` gets three buffers: the page of its input or disk (RDI, RSI), the second room (RDX, RCX) and the stack (R8, R9). C's convention stays as it is.
+- *The seventh word goes into the second room.* With arguments, `main` also needs the address of the stack, `from`, since Linux gives the texts by address. The start code stores RSP in the first 8 bytes of the second room, and the page begins behind them. In Heather that is `Arguments::word(behind, 0)` and `drop(behind, 8)`. Nobody says that this room is zeros at first, and `Paged` doesn't ask.
+- What changes in the proofs: `main_area` has three areas of its own in place of two, and `RoomFor` says of the new one what it says of the others (it may be written, it is apart, and no memory from Linux comes there). Then `setup`, `Passed`, `ArgsPassed`, `hands_over` and `main_finds` have two cases more.
+- `heather build` puts `Paged` in front of an `out: &mut Output` and of any `W: Write` that isn't `errors`, and flushes it before the end and before an `Err` is told. A program that shows something and then waits for an answer has to flush too, or `ask` shows its question too late: `out.flush()`, or the terminal as today.
+
 **Done when** `out.write` in a loop, with `out: &mut Output` or any `W: Write`, makes one call for each 4096 bytes, and `last_first` takes less than a second.
