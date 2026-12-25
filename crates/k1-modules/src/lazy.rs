@@ -241,6 +241,7 @@ struct Start {
 struct Loaded<'i, 'a> {
     index: &'i Index<'a>,
     slots: Vec<bool>,
+    compared: Vec<bool>,
     /// Live producers audit the proofs that they use, too.
     live: bool,
     grind: bool,
@@ -449,8 +450,8 @@ impl<'a> Index<'a> {
             // `scripts/test` looks for this name there.
             let _again = (restarts != 0).then(|| trace::phase_of("start over", name));
             let mut loaded = Loaded::new(self, &start);
-            let (first, mut m) = if let Some(Fork { module, slots, next }) = fork.take() {
-                loaded.slots = slots;
+            let (first, mut m) = if let Some(Fork { module, slots, compared, next }) = fork.take() {
+                (loaded.slots, loaded.compared) = (slots, compared);
                 (next, module)
             } else { (0, loaded.begin(name, &start)?) };
             // Imports can ask for others while they are loaded, and perhaps no declaration follows.
@@ -465,7 +466,7 @@ impl<'a> Index<'a> {
                 continue
             }
             let value = result?;
-            Contents::new(self.deps, self.slots).check(&m)?;
+            Contents::new(self.deps, self.slots).check(&m, &loaded.compared)?;
             return Ok(Found { value, module: m, touched, restarts })
         }
     }
@@ -525,7 +526,7 @@ impl<'a> Index<'a> {
 
 impl<'i, 'a> Loaded<'i, 'a> {
     fn new(index: &'i Index<'a>, start: &Start) -> Self {
-        Self { index, slots: vec![false; index.slots.len()], live: start.needs.live(), grind: start.needs.grind, facts: start.facts, restart: None }
+        Self { index, slots: vec![false; index.slots.len()], compared: vec![], live: start.needs.live(), grind: start.needs.grind, facts: start.facts, restart: None }
     }
 
     /// Mark these slots and what they mention, with the bodies that can unfold.
@@ -619,6 +620,7 @@ impl<'i, 'a> Loaded<'i, 'a> {
 
 impl Load for Loaded<'_, '_> {
     fn slots(&self) -> &[bool] { &self.slots }
+    fn compared(&self) -> &[bool] { &self.compared }
 
     fn supply(&mut self, m: &mut Module, published: bool) -> Result<bool> {
         let _phase = trace::phase_of("load imports", "later");
@@ -652,6 +654,8 @@ struct Kept {
     start: Start,
     module: Module,
     slots: Vec<bool>,
+    /// Those that a copy of this module was compared with (`Contents::check`).
+    compared: Vec<bool>,
     /// The declarations that are there: their names and text, and what came out.
     begun: Vec<(Text, Output)>,
 }
@@ -767,10 +771,10 @@ impl Client<'_> {
         let mut kept = self.kept.borrow_mut();
         let found = self.go(&unit, &mut kept)?;
         let start = kept.take().expect("what this went on from").start;
-        let mut slots = vec![false; self.index.slots.len()];
-        for &i in &found.touched { slots[i] = true; }
+        // Another walker can have loaded more than this one.
+        let slots: Vec<bool> = { let arena = found.module.arena(); (0..self.index.slots.len()).map(|i| !arena.is_vacant(i as u32)).collect() };
         let begun = declared(&unit).zip(found.value.roots.iter().cloned()).collect();
-        *kept = Some(Kept { start, module: found.module.copy(), slots, begun });
+        *kept = Some(Kept { start, module: found.module.copy(), compared: slots.clone(), slots, begun });
         let out = assemble(&unit, found.value, &found.module, found.touched, found.restarts)?;
         self.elaborated(&unit, out, found.module)
     }
@@ -799,13 +803,15 @@ impl Client<'_> {
         let fits = |kept: &Kept| kept.begun.is_empty() || kept.begun.len() <= unit.widths.len() && kept.begun.iter().zip(declared(unit)).all(|(begun, new)| begun.0 == new);
         let all = self.with(kept.take().filter(fits), start)?;
         let first = all.begun.len();
-        let copy = Mutex::new(Some(Fork { module: all.module.copy(), slots: all.slots.clone(), next: first }));
+        let copy = Mutex::new(Some(Fork { module: all.module.copy(), slots: all.slots.clone(), compared: all.compared.clone(), next: first }));
         let all = kept.insert(all);
         let (index, name, start) = (&self.index, &*self.name, &all.start);
         let mut found = index.on_all(&Crew::new(schedule::width()), name, unit, first, &|fork, run| {
             let fork = fork.or_else(|| copy.lock().unwrap_or_else(PoisonError::into_inner).take());
             index.within_start(name, start.clone(), fork, run)
         })?;
+        // What the copies had at first is what this one has.
+        all.compared.clone_from(&all.slots);
         // The next one probably asks for the same.
         all.start.wanted.extend(&found.touched);
         for (rows, begun) in found.value.roots[..found.value.first].iter_mut().zip(&all.begun) { rows.clone_from(&begun.1); }
@@ -815,7 +821,7 @@ impl Client<'_> {
     /// Load what a source needs besides what is there. `grind` tries every rule
     /// that is, so a source that uses it has only its own imports.
     fn with(&self, old: Option<Kept>, mut start: Start) -> Result<Kept> {
-        if let Some(Kept { start: before, mut module, slots, begun }) = old.filter(|old| !old.start.needs.grind && !start.needs.grind) {
+        if let Some(Kept { start: before, mut module, slots, compared, begun }) = old.filter(|old| !old.start.needs.grind && !start.needs.grind) {
             // A tactic that looks at proofs needs those of what is there, too.
             let enough = before.needs.live() || !start.needs.live();
             start.needs.join(before.needs);
@@ -828,12 +834,12 @@ impl Client<'_> {
                 loaded.import(&mut module, &new)?;
                 loaded.link(&mut module, &start.needs)?;
                 module.import_registrations(&RegistryView::merge(&[&self.index.registered(&start.needs)])).map_err(invalid)?;
-                return Ok(Kept { start, module, slots: loaded.slots, begun })
+                return Ok(Kept { start, module, slots: loaded.slots, compared, begun })
             }
         }
         let mut loaded = Loaded::new(&self.index, &start);
         let module = loaded.begin(&self.name, &start)?;
-        Ok(Kept { start, module, slots: loaded.slots, begun: vec![] })
+        Ok(Kept { start, module, slots: loaded.slots, compared: vec![], begun: vec![] })
     }
 }
 
