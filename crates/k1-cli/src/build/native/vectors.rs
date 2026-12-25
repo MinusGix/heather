@@ -24,6 +24,61 @@ fn copy_of(module: &str) -> String { format!("{COPIES}::{module}") }
 /// The module that was copied, if this is a copy.
 pub(super) fn written(name: &str) -> &str { name.strip_prefix(COPIES).and_then(|rest| rest.strip_prefix("::")).unwrap_or(name) }
 
+/// Whether this line imports a copy.
+pub(super) fn is_import(line: &str) -> bool { line.strip_prefix("import ").and_then(|rest| rest.strip_prefix(COPIES)).is_some_and(|rest| rest.starts_with("::")) }
+
+/// A copy for a proof that has to stand alone: what it imports, and the rest in namespaces.
+pub(super) fn alone(file: &files::Source) -> (Vec<&str>, String) {
+    let ast = heather_syntax_v2::parse_imports(&file.text);
+    let spans: Vec<Span> = ast.roots.iter().filter(|&&id| matches!(ast[id].kind.item, Item::Import(_))).map(|&id| ast[id].span).collect();
+    let text = &file.text[spans.last().map_or(0, |s| s.end as usize)..];
+    let names: Vec<&str> = file.name.split("::").collect();
+    let lines = text.trim().lines().map(|line| if line.trim().is_empty() { "\n".to_owned() } else { format!("{line}\n") }).collect::<String>();
+    let open: String = names.iter().map(|name| format!("namespace {name} {{\n")).collect();
+    let about = format!("\n// What `main` needs of `{}`, with the vector that is compiled.\n", written(&file.name));
+    (spans.iter().map(|s| &file.text.as_str()[*s]).collect(), format!("{about}{open}{lines}{}", "}\n".repeat(names.len())))
+}
+
+/// All names that a file declares, with their namespaces.
+fn declared(ast: &Ast<'_>) -> HashSet<String> {
+    fn add(ast: &Ast<'_>, ids: &[DeclId], scope: &str, found: &mut HashSet<String>) {
+        for &id in ids {
+            let own = |name: heather_syntax_v2::Name| format!("{scope}{}{}", heather_elab_v2_arena::Module::qualifier(ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect::<String>(), ast[name.kind]);
+            match &ast[id].kind.item {
+                Item::Namespace(n, inner) => add(ast, inner, &format!("{scope}{}::", ast[n.kind]), found),
+                Item::Mutual(inner) => add(ast, inner, scope, found),
+                Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, _) | Item::Struct(h, ..) | Item::Coinductive(h, ..) | Item::Inductive(h, ..) => { found.insert(own(h.name)); }
+                _ => {}
+            }
+        }
+    }
+    let mut found = HashSet::default();
+    add(ast, &ast.roots, "", &mut found);
+    found
+}
+
+/// In a proof that stands alone, the copies stand among all imports of the compiler. A name can mean more there than in the
+/// file of the program. These imports choose what it means here.
+pub(super) fn choices(all: &[files::Source]) -> Vec<String> {
+    let names: Vec<HashSet<String>> = heather_k1_modules::map(all, |f| declared(&parse_file(&f.text)));
+    let at: BTreeMap<&str, usize> = all.iter().enumerate().map(|(i, f)| (f.name.as_str(), i)).collect();
+    let mut chosen = BTreeSet::new();
+    for file in all.iter().filter(|f| written(&f.name) != f.name) {
+        let Some(&own) = at.get(written(&file.name)) else { continue };
+        let (mut seen, mut open) = (BTreeSet::new(), vec![own]);
+        while let Some(i) = open.pop() { if seen.insert(i) { open.extend(all[i].imports.iter().filter_map(|name| at.get(name.as_str()))) } }
+        let said: BTreeSet<String> = pieces(&parse_file(&file.text), &file.text, 0).into_iter().flat_map(|p| p.said).collect();
+        for name in said {
+            let by: Vec<usize> = (0..all.len()).filter(|&i| written(&all[i].name) == all[i].name && names[i].contains(&name)).collect();
+            if by.len() < 2 || names[at[file.name.as_str()]].contains(&name) { continue }
+            // Its own file comes first.
+            let here: Vec<usize> = by.into_iter().filter(|i| seen.contains(i)).collect();
+            if let Some(i) = here.iter().copied().find(|&i| i == own).or(if let [one] = here[..] { Some(one) } else { None }) { chosen.insert(format!("import {}::{{ {name} }};", all[i].name)); }
+        }
+    }
+    chosen.into_iter().collect()
+}
+
 /// A declaration, with its whole names, and what it names itself: `said` in full or in part, and `asked` for as a field
 /// or a method. If it is `unnamed`, it is used without its name, as an instance is.
 struct Piece { file: usize, span: Span, names: Vec<String>, said: HashSet<String>, asked: HashSet<String>, has_vec: bool, unnamed: bool }

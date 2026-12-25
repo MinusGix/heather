@@ -106,7 +106,7 @@ fn Parts::ordered(parts: List<Part>, from: ℕ) → Bool {
 
 fn Image::ordered(image: Image) → Bool { Parts::ordered(image.parts, 0) }
 
-theorem through({ a, b, n, c: ℕ }, h: a <= b, g: b + n <= c): a <= c { by omega }
+theorem starts_below({ a, b, n, c: ℕ }, h: a <= b, g: b + n <= c): a <= c { by omega }
 
 theorem crossed({ a, b: ℕ }, h: a <= b, g: b < a): Empty { by omega }
 
@@ -136,7 +136,7 @@ theorem Parts::ends_low(parts: List<Part>, from: ℕ, h: Parts::ordered(parts, f
             let ⟨starts, more⟩ := Bool::and_true_split(_, _, h);
             have ends := ih(p.start + p.bytes.length(), more);
             have starts := le_of_leb(_, _, starts);
-            through(starts, ends)
+            starts_below(starts, ends)
         },
     }
 }
@@ -181,7 +181,7 @@ theorem Parts::between(
                 },
                 None => {
                     let ⟨after, before⟩ := ih(p.start + p.bytes.length(), more, h);
-                    ⟨through(starts, after), before⟩
+                    ⟨starts_below(starts, after), before⟩
                 },
             }
         },

@@ -1,0 +1,28 @@
+// **`push` of a `RawVec`, as a routine.** Without this it is written out where it stands, with the larger block and its loop
+// (native/room_vec.hthr has the same for a `RoomVec`). It asks for `room + (room + 4)` places, so this is `Asking`: it computes
+// `push`, or it asks for more than a word can count.
+//
+// `heather build` imports this by itself for a program with a `Vec`, which it compiles with a `RawVec` in its place.
+import std::word;
+import std::memory::vec::raw;
+import self::native::{ Native };
+import self::native;
+import self::asking;
+import self::forms;
+import self::slots;
+
+fn raw_vec_push_8::native → Native::Asking(RawVec::push<u8>) { by read }
+
+register native raw_vec_push_8::native;
+
+fn raw_vec_push_16::native → Native::Asking(RawVec::push<u16>) { by read }
+
+register native raw_vec_push_16::native;
+
+fn raw_vec_push_32::native → Native::Asking(RawVec::push<u32>) { by read }
+
+register native raw_vec_push_32::native;
+
+fn raw_vec_push_64::native → Native::Asking(RawVec::push<u64>) { by read }
+
+register native raw_vec_push_64::native;

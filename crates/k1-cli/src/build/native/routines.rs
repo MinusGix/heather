@@ -84,7 +84,7 @@ pub(super) struct Choice {
 pub(super) fn import() -> String { format!("import {MODULE};\n") }
 
 pub(super) fn declarations(chosen: &[Chosen]) -> String {
-    chosen.iter().zip(names(chosen)).map(|(Chosen { path, called, asks, .. }, name)| format!("fn {name}::native → {}({path}{}) {{ by read }}\n\nregister native {name}::native;\n\n", if *asks { "Native::Asking" } else { "Native" }, if *called { "()" } else { "" })).collect()
+    chosen.iter().zip(names(chosen)).map(|(Chosen { path, called, asks, .. }, name)| format!("fn {name}::native → {}({path}{}) {{ by read }}\n\nregister native {name}::native;\n\n", if *asks { "native::asking::Native::Asking" } else { "Native" }, if *called { "()" } else { "" })).collect()
 }
 
 /// Try, and choose other routines as long as something says that this could be better. `memory` is for what

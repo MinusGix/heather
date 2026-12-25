@@ -351,7 +351,7 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, written: Option<&str>,
     };
     let wrapped = shape.is_wrapped();
     let started = |page: &str, out_page: &str, words: &str| if wrapped { call("started", shape.first_of(page, out_page, words)) } else { call(&main.path, String::new()) };
-    let runs = if main.asks { format!("Native::arrives(main::native, program, Native::LinkedAsking::mk(Refl(), {}))", linked(&main.calls)) } else { format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls)) };
+    let runs = if main.asks { format!("native::asking::Native::arrives(main::native, program, native::asking::Native::LinkedAsking::mk(Refl(), {}))", linked(&main.calls)) } else { format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls)) };
     // A `main` that may ask for too much has the same steps about less (lib/native/owning/arrives_on_linux.hthr).
     const MAY: &str = "Native::Owning::InHeap";
     let gives_at = if main.asks { format!("{MAY}::may_give_at({whole}, ") } else { format!("{whole}.gives_at(") };
@@ -392,7 +392,7 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, written: Option<&str>,
     let mut says = started(page, blank, "words");
     let mut other = String::new();
     if let Some(module) = written {
-        let (before, path) = shape.starts(&format!("{module}::{}", short(&main.path)), &main.signature);
+        let (before, path) = shape.starts(&format!("{module}::{}", main.name), &main.signature);
         other = if wrapped { format!("\n    // With the vector that is written there.\n    namespace Written {{\n{before}    }}\n") } else { String::new() };
         let same = if wrapped { format!("Written::{says}") } else { says.replacen(&main.path, &path, 1) };
         steps.push((same.clone(), format!("{gives_at}λ(r: {}) => r, (by through: {says} = {same}), _)", shape.result())));

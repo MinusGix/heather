@@ -183,7 +183,7 @@ impl Called {
     fn linked(&self, k: usize) -> String {
         let needs = if self.leaves { "Refl()".into() } else if self.enters { format!("(Refl(), called_{})", self.calls[0]) } else { linked(&self.calls) };
         let name = &self.name;
-        if self.asks { return format!("    theorem called_{k}: Native::LinkedAsking(_, _, {name}, program) {{ Native::LinkedAsking::mk(Refl(), {needs}) }}\n") }
+        if self.asks { return format!("    theorem called_{k}: native::asking::Native::LinkedAsking(_, _, {name}, program) {{ native::asking::Native::LinkedAsking::mk(Refl(), {needs}) }}\n") }
         format!("    theorem called_{k}: Native::LinkedCode(_, _, {name}, program) {{ Native::link({name}, program, Refl(), {needs}) }}\n")
     }
 }
@@ -272,6 +272,8 @@ struct Questions {
     written: Option<String>,
     /// Whether the text with the other vector is no program.
     refused: Rc<Cell<bool>>,
+    /// Whether somebody will read the proof.
+    keep_proof: bool,
     /// The modules that got a name here, and what their files are called.
     unnamed: Vec<(String, String)>,
     /// The imports that a question starts with.
@@ -356,7 +358,7 @@ impl Questions {
         imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
         files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, refused: vec![] });
         let exports = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
-        Ok(Self { files, modules, written, refused: refused.clone(), unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
+        Ok(Self { files, modules, written, refused: refused.clone(), keep_proof, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
     }
 
     /// The name of a declaration as someone knows it who wrote its file.
@@ -399,11 +401,24 @@ impl Questions {
         built.with_client(QUESTIONS, answer).map_err(|e| e.to_string())
     }
 
-    /// A proof that needs no module of this build: what was chosen is in it.
+    /// A proof that needs no module of this build: what was chosen is in it, and the program with the other vector.
     fn alone(&self, proof: String) -> String {
-        if self.choice.chosen.is_empty() { return proof }
-        let chosen = format!("\n// These functions have routines of their own, since all in one would be too much for a proof, or they call themselves.\nnamespace {} {{\n{}}}\n", routines::MODULE, routines::declarations(&self.choice.chosen));
-        proof.replacen(&routines::import(), &chosen, 1)
+        let chosen = if self.keep_proof && self.written.is_some() { vectors::choices(&self.files) } else { vec![] };
+        let mut imports: Vec<&str> = self.head.lines().collect();
+        let mut inside = String::new();
+        for file in self.files.iter().filter(|f| vectors::written(&f.name) != f.name) {
+            let (more, text) = vectors::alone(file);
+            for line in more { if !imports.contains(&line) { imports.push(line) } }
+            inside += &text;
+        }
+        imports.extend(chosen.iter().map(String::as_str));
+        if !self.choice.chosen.is_empty() {
+            inside += &format!("\n// These functions have routines of their own, since all in one would be too much for a proof, or they call themselves.\nnamespace {} {{\n{}}}\n", routines::MODULE, routines::declarations(&self.choice.chosen));
+        }
+        if inside.is_empty() { return proof }
+        let made = |line: &str| line == routines::import().trim_end() || vectors::is_import(line);
+        let head: String = imports.into_iter().filter(|line| !made(line)).map(|line| format!("{line}\n")).collect();
+        proof.replacen(&self.head, &(head + &inside), 1)
     }
 
     /// What the reader says if there is no code. If a function calls itself, a routine helps, and if reading takes too
@@ -690,7 +705,7 @@ fn takes_brackets(source: &str) -> bool { source.split(['→', '{']).next().unwr
 fn asked(path: &str, signature: &str) -> String { if takes_brackets(signature) { format!("{path}()") } else { path.to_owned() } }
 
 fn native_of(name: &str, before: &str, path: &str, by: &str, asks: bool) -> String {
-    let kind = if asks { "Native::Asking" } else { "Native" };
+    let kind = if asks { "native::asking::Native::Asking" } else { "Native" };
     format!("{before}    // `{path}` in the compiler's language.\n    fn {name}::native → {kind}({path}) {{ {by} }}\n\n")
 }
 
@@ -1040,7 +1055,7 @@ struct Need { id: u32, name: String, of: String }
 
 /// Whether it is `Native::Asking`, by its constructor.
 fn asks(trial: &Elaborated<'_>, code: &Expr) -> bool {
-    matches!(&**code.spine().0, Node::Const(id, _) if trial.import(*id).is_some_and(|s| s.name == "Native::AskingCode::mk"))
+    matches!(&**code.spine().0, Node::Const(id, _) if trial.import(*id).is_some_and(|s| s.module == "native::asking" && s.name == "Native::AskingCode::mk"))
 }
 
 /// What a term made by `by read` calls. `needs` is a function of the program,

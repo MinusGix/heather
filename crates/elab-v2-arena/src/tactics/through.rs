@@ -322,8 +322,23 @@ impl Through<'_, '_, '_> {
             N::Rec(id, ls) if ls != 0 => N::Rec(id, self.universes(ls)?),
             node => node.map(|y, _| self.tidied(y))?,
         };
+        // A number has one form.
+        let new = match new {
+            N::Lit(0) => N::Zero,
+            N::Succ(n) => match self.el.a.get(n) { N::Zero => N::Lit(1), N::Lit(n) if n < 1 << 16 => N::Lit(n + 1), _ => new },
+            _ => new,
+        };
         let mut y = if new == node { x } else { self.put(new)? };
-        if let Some(next) = self.el.a.plain_step(self.el.module, y, self.d)? { y = self.tidied(next)?; }
+        let next = match self.el.a.head_args(y) {
+            // `n - 1` is a recursion on the 1 in some places, and is written out in others.
+            (N::ElimNat(m, base, step, count), args) if let N::Lit(count @ 1..=8) = self.el.a.get(count) => {
+                let before = self.put(N::Lit(count - 1))?;
+                let so_far = self.put(N::ElimNat(m, base, step, before))?;
+                Some(self.el.a.apply(step, &[&[before, so_far][..], &args].concat())?)
+            }
+            _ => self.el.a.plain_step(self.el.module, y, self.d)?,
+        };
+        if let Some(next) = next { y = self.tidied(next)?; }
         self.tidy.insert(x, y);
         Ok(y)
     }
