@@ -40,16 +40,16 @@ theorem log_is_full: {
 // # Nothing is confirmed that isn't in the log
 fn has(did: Did, order: List<Did>) → Sort {
     match order {
-        Nil => Empty,
-        Cons(one, before) => one = did ∨ has(did, before),
+        [] => Empty,
+        [one, ..before] => one = did ∨ has(did, before),
     }
 }
 
 // `order` has every moment in it: what was done before that is the rest of the list.
 fn Honest(order: List<Did>) → Sort {
     match order {
-        Nil => Unit,
-        Cons(did, before) => match did {
+        [] => Unit,
+        [did, ..before] => match did {
             Did::sent(text) => (∃ item: Text, text = f"Thank you for {item}" ∧ has(Did::logged(item), before)) ∧ Honest(before),
             Did::logged(_) => Honest(before),
         },
@@ -80,13 +80,13 @@ theorem serve_careful<R: Read, L: Write, W: Write>(orders: R, log: L, out: W): H
     let Careful := λ(orders: R) => ∀ shop: Logged<L, W>, Honest(shop.order) → Honest((serve(orders, shop)).snd.snd.order);
     (Read::induct(Careful, λ orders later shop h => {
         rw(serve_next(orders, shop));
-        match R.next(orders) generalizing (later) {
+        match R.next(orders) {
             (None, _) => h,
             (Some(order), _) => match order {
                 Err(_) => h,
                 Ok(order) => {
                     have careful := confirm_careful(shop, order, h);
-                    match confirm(shop, order) generalizing (careful) {
+                    match confirm(shop, order) {
                         (Err(_), _) => careful,
                         (Ok(_), shop) => later(shop, careful),
                     }

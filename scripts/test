@@ -117,7 +117,7 @@ if [[ $scope == full || $scope == checks || $scope == library ]]; then
   # C0 still uses unqualified imports relative to its own directory.
   "${check[@]}" --root lib/c0 lib/c0/entry.hthr
   MEMORY_GIB=16 CPU_SECONDS=1500 "${check[@]}" --timings --profile "$profile" --root lib \
-    lib/std lib/native lib/k1/entry.hthr lib/x86/entry.hthr "$together" > "$library_log" 2>&1 &
+    lib/std lib/native lib/heather lib/k1/entry.hthr lib/x86/entry.hthr "$together" > "$library_log" 2>&1 &
   library=$!
   if [[ $scope == full ]]; then
     step='build of the tests'

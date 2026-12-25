@@ -115,6 +115,13 @@ impl Elab<'_, '_> {
         let same = self.peeked(|el| {
             let (v, written) = el.before_dot(x, d)?;
             if el.named_part(v, written, field, d)?.is_some() { return Ok(false) }
+            // `BitVec::toNat(a - b)` expects a `Bits(64)`, and `a - b` alone can be a `Linear`, which is
+            // another name for it. Then the `-` in the term says `Linear`.
+            if brackets {
+                let named = el.a.beta(written)?;
+                let ty = el.a.whnf(el.module, written, d)?;
+                if el.a.head_of(named) != el.a.head_of(ty) { return Ok(false) }
+            }
             if let Some(found) = el.named_method(written, field, d)? { return Ok(found.id == id && found.slot == 0) }
             let ty = el.a.whnf(el.module, written, d)?;
             let (owner, receiver) = match el.a.head_of(ty) {

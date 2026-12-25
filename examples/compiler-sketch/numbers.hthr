@@ -18,7 +18,7 @@ class InWords<S, R> {
     back: ∀ s: S, Small(s) → means(put(s)) = s,
 }
 
-theorem choose_bit_map<P, A, B>(d: Decide<P>, F: A → B, yes: P → A, no: A, bit: Bool): (e: d.bit == bit) → F(Condition::choose_bit(d, yes, no, bit, e)) = Condition::choose_bit(d, λ h => F(yes(h)), F(no), bit, e) {
+theorem choose_bit_map<P, A, B>(d: Decide<P>, F: A → B, yes: P → A, no: A, bit: Bool): (e: d.bit = bit) → F(Condition::choose_bit(d, yes, no, bit, e)) = Condition::choose_bit(d, λ h => F(yes(h)), F(no), bit, e) {
     match bit {
         false => λ _ => Refl(),
         true => λ _ => Refl(),
@@ -33,28 +33,28 @@ fn While::in_words<S, R, Q, T>(inst w: InWords<S, R>, inst v: InWords<Q, T>, m: 
 }
 
 // **The same loop,** if it begins with something small.
-theorem While::runs_in_words<S, R, Q, T>(inst w: InWords<S, R>, inst v: InWords<Q, T>, m: S → ℕ, P: S → Sort, test: ∀ s: S, Decide<P(s)>, after: ∀ s: S, P(s) → S, less: ∀ s: S, ∀ h: P(s), m(after(s, h)) < m(s), result: S → Q, round: ∀ s: S, w.Small(s) → ∀ h: P(s), w.Small(after(s, h)), next: ∀ r: R, P(w.means(r)) → R, same: ∀ r: R, ∀ h: P(w.means(r)), next(r, h) = w.put(after(w.means(r), h)), end: ∀ s: S, w.Small(s) → ¬P(s) → v.Small(result(s)), s: S, start: w.Small(s)): Loop::run(Loop::repeat(m, P, test, after, less, result), s) = v.means(Loop::run(While::in_words(w = w, v = v, m, P, test, after, less, result, round, next, same), w.put(s))) {
+theorem While::runs_in_words<S, R, Q, T>(inst w: InWords<S, R>, inst v: InWords<Q, T>, m: S → ℕ, P: S → Sort, test: ∀ s: S, Decide<P(s)>, after: ∀ s: S, P(s) → S, less: ∀ s: S, ∀ h: P(s), m(after(s, h)) < m(s), result: S → Q, round: ∀ s: S, w.Small(s) → ∀ h: P(s), w.Small(after(s, h)), next: ∀ r: R, P(w.means(r)) → R, same: ∀ r: R, ∀ h: P(w.means(r)), next(r, h) = w.put(after(w.means(r), h)), end: ∀ s: S, w.Small(s) → ¬P(s) → v.Small(result(s)), s: S, start: w.Small(s)): Loop::repeat(m, P, test, after, less, result).run(s) = v.means(While::in_words(w = w, v = v, m, P, test, after, less, result, round, next, same).run(w.put(s))) {
     let l := Loop::repeat(m, P, test, after, less, result);
     let raw := While::in_words(w = w, v = v, m, P, test, after, less, result, round, next, same);
-    have each: ∀ r: R, v.put(Loop::run(l, w.means(r))) = Loop::run(raw, r) := Loop::repeat_is(λ r => m(w.means(r)), λ r => P(w.means(r)), λ r => test(w.means(r)), next, _, λ r => v.put(result(w.means(r))), λ r => v.put(Loop::run(l, w.means(r))), λ r => {
+    have each: ∀ r: R, v.put(l.run(w.means(r))) = raw.run(r) := Loop::repeat_is(λ r => m(w.means(r)), λ r => P(w.means(r)), λ r => test(w.means(r)), next, _, λ r => v.put(result(w.means(r))), λ r => v.put(l.run(w.means(r))), λ r => {
         let s := w.means(r);
-        have one: Loop::run(l, s) = Condition::choose(test(s), λ h => Loop::run(l, after(s, h)), result(s)) := Loop::repeat_unfold(m, P, test, after, less, result, l, Refl(), s);
+        have one: l.run(s) = Condition::choose(test(s), λ h => l.run(after(s, h)), result(s)) := Loop::repeat_unfold(m, P, test, after, less, result, l, Refl(), s);
         have kept: ∀ h: P(s), after(s, h) = w.means(next(r, h)) := λ h => flip(chain(map_eq(w.means, _, _, same(r, h)), w.back(after(s, h), round(s, w.small(r), h))));
-        chain(map_eq(v.put, _, _, one), chain(choose_bit_map(test(s), v.put, λ h => Loop::run(l, after(s, h)), result(s), test(s).bit)(Refl()), Condition::choose_same(test(s), _, _, _, _, λ h => map_eq(λ s => v.put(Loop::run(l, s)), _, _, kept(h)), λ _ => Refl())))
+        chain(map_eq(v.put, _, _, one), chain(choose_bit_map(test(s), v.put, λ h => l.run(after(s, h)), result(s), test(s).bit)(Refl()), Condition::choose_same(test(s), _, _, _, _, λ h => map_eq(λ s => v.put(l.run(s)), _, _, kept(h)), λ _ => Refl())))
     });
-    have last: v.Small(Loop::run(l, s)) := Loop::repeat_rule(l, Refl(), w.Small, v.Small, λ s h small => round(s, small, h), λ s stop small => end(s, small, stop), s, start);
-    chain(flip(v.back(_, last)), map_eq(v.means, _, _, chain(map_eq(λ s => v.put(Loop::run(l, s)), _, _, flip(w.back(s, start))), each(w.put(s)))))
+    have last: v.Small(l.run(s)) := Loop::repeat_rule(l, Refl(), w.Small, v.Small, λ s h small => round(s, small, h), λ s stop small => end(s, small, stop), s, start);
+    chain(flip(v.back(_, last)), map_eq(v.means, _, _, chain(map_eq(λ s => v.put(l.run(s)), _, _, flip(w.back(s, start))), each(w.put(s)))))
 }
 
 // # One operation at a time
-theorem sum_put(m, n: ℕ): BitVec::ofNat(m + n, n := 64) == BitVec::add(BitVec::ofNat(m), BitVec::ofNat(n)) { BitVec::ofNat_add(64, m, n) }
+theorem sum_put(m, n: ℕ): BitVec::ofNat(m + n, n := 64) = BitVec::add(BitVec::ofNat(m), BitVec::ofNat(n)) { BitVec::ofNat_add(64, m, n) }
 
-theorem number_put(x: u64, n: ℕ, p: x.toNat() == n): BitVec::ofNat(n, n := 64) == x { chain(map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := 64), _, _, flip(p)), BitVec::ofNat_toNat(x)) }
+theorem number_put(x: u64, n: ℕ, p: x.toNat() = n): BitVec::ofNat(n, n := 64) = x { chain(map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := 64), _, _, flip(p)), BitVec::ofNat_toNat(x)) }
 
 // The middle of any two words. The sum in between is never made, so nothing has to fit.
 fn middle(x, y: u64) → u64 { (x & y) + ((x ⊕ y) >> 1) }
 
-theorem bit_sums(a, b: Bool): of_bit(Bool::xor(a, b)) + (of_bit(Bool::and(a, b)) + of_bit(Bool::and(a, b))) = of_bit(a) + of_bit(b) {
+theorem bit_sums(a, b: Bool): of_bit(a.xor(b)) + (of_bit(a && b) + of_bit(a && b)) = of_bit(a) + of_bit(b) {
     match a {
         false => match b {
             false => Refl(),
@@ -69,18 +69,18 @@ theorem bit_sums(a, b: Bool): of_bit(Bool::xor(a, b)) + (of_bit(Bool::and(a, b))
 
 theorem digits(s, d, t, u, k, m, a, b, y: ℕ, ih: s + (d + d) = t + u, bits: k + (m + m) = a + b, is: y = u + u + b): (s + s + k) + ((d + d + m) + (d + d + m)) = (t + t + a) + y { by omega }
 
-theorem sum_of_bits(n: ℕ, x, y: BitVec(n)): (BitVec::bxor(x, y)).toNat() + ((BitVec::band(x, y)).toNat() + (BitVec::band(x, y)).toNat()) = x.toNat() + y.toNat() {
+theorem sum_of_bits(n: ℕ, x, y: BitVec(n)): (x.bxor(y)).toNat() + ((x.band(y)).toNat() + (x.band(y)).toNat()) = x.toNat() + y.toNat() {
     match x generalizing (y) {
         BNil => flip(BitVec::read_nil(y)),
         BCons(k, b, t) with (ih) => {
-            let u := BitVec::tail_bits(y);
-            let a := BitVec::head_bit(y);
-            digits((BitVec::bxor(t, u)).toNat(), (BitVec::band(t, u)).toNat(), t.toNat(), u.toNat(), of_bit(Bool::xor(b, a)), of_bit(Bool::and(b, a)), of_bit(b), of_bit(a), y.toNat(), ih(u), bit_sums(b, a), BitVec::read_cons(k, y))
+            let u := y.tail_bits();
+            let a := y.head_bit();
+            digits((t.bxor(u)).toNat(), (t.band(u)).toNat(), t.toNat(), u.toNat(), of_bit(b.xor(a)), of_bit(b && a), of_bit(b), of_bit(a), y.toNat(), ih(u), bit_sums(b, a), BitVec::read_cons(k, y))
         }
     }
 }
 
-theorem middle_is(x, y: u64, m, n: ℕ, p: x.toNat() == m, q: y.toNat() == n): (middle(x, y)).toNat() == (m + n) / 2 {
+theorem middle_is(x, y: u64, m, n: ℕ, p: x.toNat() = m, q: y.toNat() = n): (middle(x, y)).toNat() = (m + n) / 2 {
     have sum := sum_of_bits(64, x, y);
     have half: ((x ⊕ y) >> 1).toNat() = (x ⊕ y).toNat() / 2 := by omega;
     have all: ((x & y) + ((x ⊕ y) >> 1)).toNat() = (x & y).toNat() + (x ⊕ y).toNat() / 2 := by omega;
@@ -92,7 +92,7 @@ fn two → InWords<(lo: ℕ, hi: ℕ), Sigma(λ(_: u64) => u64)> {
     InWords {
         put: λ s => (BitVec::ofNat(s.lo), BitVec::ofNat(s.hi)),
         means: λ r => (r.fst.toNat(), r.snd.toNat()),
-        Small: λ s => Pair<s.lo < 2 ^ 64, s.hi < 2 ^ 64>,
+        Small: λ s => (s.lo < 2 ^ 64) × (s.hi < 2 ^ 64),
         small: λ r => (BitVec::toNat_lt_pow(r.fst), BitVec::toNat_lt_pow(r.snd)),
         back: λ s => match s {
             (x, y) => λ h => cong_args(λ(x, y: ℕ) => ((x, y): (lo: ℕ, hi: ℕ)), BitVec::toNat_ofNat(64, x, h.fst), BitVec::toNat_ofNat(64, y, h.snd))
@@ -166,10 +166,10 @@ fn round_in_words(xs: List<u32>, c: u32, r: Sigma(λ(_: u64) => u64), h: r.fst.t
     if xs[(r.fst.toNat() + r.snd.toNat()) / 2] < c { (middle(r.fst, r.snd) + 1, r.snd) } else { (r.fst, middle(r.fst, r.snd)) }
 }
 
-fn both(xs: List<u32>, s: (lo: ℕ, hi: ℕ)) → Decide<s.fst < s.snd ∧ s.snd <= xs.len()> { Decide::and_dec(p = Nat::le_decide(), q = Nat::le_decide()) }
+fn both(xs: List<u32>, s: (lo: ℕ, hi: ℕ)) → Decide<s.fst < s.snd ∧ s.snd <= xs.len()> { Decide::and_dec(p = Nat::le_decide, q = Nat::le_decide) }
 
 fn lower_bound_in_words(xs: List<u32>, c: u32, fits: xs.len() < 2 ^ 64) → u64 {
-    let end := Loop::run(While::in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= xs.len(), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd)), two.put((0, xs.len())));
+    let end := While::in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= xs.len(), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd)).run(two.put((0, xs.len())));
     end.fst
 }
 

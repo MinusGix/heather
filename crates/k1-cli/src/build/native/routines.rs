@@ -146,9 +146,10 @@ impl Questions {
         }
     }
 
-    /// Whether another choice could be better, now that the kernel has compiled this one.
+    /// Whether another choice could be better, now that the kernel has compiled this one. In a program with a
+    /// memory a try takes much longer than a smaller proof could save.
     pub fn better(&self, path: &str, steps: u64) -> Option<Stuck> {
-        if self.choice.settled || steps <= MUCH { return None }
+        if self.choice.settled || steps <= MUCH || self.has_memory.get() { return None }
         let much = Stuck::Much(path.to_owned(), steps);
         Functions::of(self).next(&much, &self.choice).is_some().then_some(much)
     }

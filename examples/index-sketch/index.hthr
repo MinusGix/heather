@@ -52,7 +52,7 @@ namespace Index<A>({ xs: List<A> }) {
 
     theorem found(i: Index(xs)): xs.get(i.at) = Some(xs[i]) { at_nth(xs, i.at, by omega) }
 
-    theorem mem(i: Index(xs)): xs[i] ∈ xs { nth_mem(xs, i.at, _, i.found()) }
+    theorem mem(i: Index(xs)): xs[i] ∈ xs { nth_mem(xs, i.at, _, i.found) }
 }
 
 register omega Index::before_at;
@@ -93,12 +93,12 @@ inst fn Follows::then<A>({ xs, ys, zs: List<A> }, inst last: Step(ys, zs), inst 
 
 namespace Index<A>({ xs, ys: List<A> }) {
     fn follow(i: Index(xs), inst f: Follows(xs, ys), kept: ∥f.way.kept(i.at)∥ := by ground) → Index(ys) {
-        Index { at: f.way.to(i.at), inside: squash_map(kept, λ k => nth_some_below(ys, _, _, f.way.same(i.at, xs[i], k, i.found()))) }
+        Index { at: f.way.to(i.at), inside: squash_map(kept, λ k => nth_some_below(ys, _, _, f.way.same(i.at, xs[i], k, i.found))) }
     }
 
     // What is there now
     theorem followed(i: Index(xs), inst f: Follows(xs, ys), kept: f.way.kept(i.at) := by ground): ys[(i.follow(): Index(ys))] = f.way.item(i.at, xs[i]) {
-        at_of_nth(ys, _, _, _, f.way.same(i.at, xs[i], kept, i.found()))
+        at_of_nth(ys, _, _, _, f.way.same(i.at, xs[i], kept, i.found))
     }
 }
 
@@ -137,7 +137,7 @@ namespace List<A> {
     theorem nth_insert_here(xs: List<A>, g: Gap(xs), x: A): xs.insert(g, x).get(g.at) = Some(x) {
         have there: g.at = xs.take(g.at).len() + 0 := by omega;
         calc {
-            xs.insert(g, x).get(g.at) = xs.insert(g, x).get(xs.take(g.at).len() + 0) := cong_fn(List::get(xs.insert(g, x)), there),
+            xs.insert(g, x).get(g.at) = xs.insert(g, x).get(xs.take(g.at).len() + 0) := cong_fn(xs.insert(g, x).get(), there),
             = Some(x) := nth_append_r(_, _, 0),
         }
     }
@@ -155,7 +155,7 @@ namespace List<A> {
             calc {
                 (xs.take(g.at) ++ [x, ..xs.drop(g.at)]).get(xs.take(g.at).len() + Succ(i - g.at)) = xs.drop(g.at).get(i - g.at) := nth_append_r(_, _, _),
                 = xs.get(g.at + (i - g.at)) := nth_from(xs, _, _),
-                = xs.get(i) := cong_fn(List::get(xs), by omega),
+                = xs.get(i) := cong_fn(xs.get(), by omega),
             }
         }
     }
@@ -173,7 +173,7 @@ namespace List<A> {
             calc {
                 (xs.take(at.at) ++ xs.drop(at.at + 1)).get(xs.take(at.at).len() + (i - (at.at + 1))) = xs.drop(at.at + 1).get(i - (at.at + 1)) := nth_append_r(_, _, _),
                 = xs.get(at.at + 1 + (i - (at.at + 1))) := nth_from(xs, _, _),
-                = xs.get(i) := cong_fn(List::get(xs), by omega),
+                = xs.get(i) := cong_fn(xs.get(), by omega),
             }
         }
     }

@@ -42,4 +42,4 @@ theorem grep_iff(r: Regex, text, line: Text): line ∈ grep(r, text) ↔ line �
     Mem::filter.trans(iff_and_congr(Iff::refl, (anywhere(r)).matches_iff(codes(line)).trans(anywhere_iff(r, line))))
 }
 
-theorem try_it: Option::map(Regex::parse("(cat|dog)s?"), λ r => grep(r, b"two cats\na bird\nhotdog\n")) = Some([b"two cats\n", b"hotdog\n"]) { Refl() }
+theorem try_it: Regex::parse("(cat|dog)s?").map(λ r => grep(r, b"two cats\na bird\nhotdog\n")) = Some([b"two cats\n", b"hotdog\n"]) { Refl() }
