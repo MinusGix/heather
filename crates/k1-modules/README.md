@@ -134,6 +134,18 @@ declaration, and `Contents::check` compares:
 
 The keys below use the same hashes. The library takes as long to check as without all this.
 
+## What was worked out before
+
+`heather build` has the kernel run the compiler, and most of what it asks after an edit it has asked before.
+`Elaborated::number` keeps each answer in `answers/`, under the content hash of the definition that was asked about. That hash covers
+all that the kernel goes by, through every constant behind it (see above), so it doesn't matter where the
+definition was or what changed elsewhere. All projects share these answers, as they share the library. No proof rests on them.
+
+The same folder has the files that a whole build has made (`kept`), by a hash of all texts, of what was asked for, and of the
+program `heather` itself. The older half goes once there are 4,096.
+
+`Client::begin` is for sources that all begin with the same declarations. They are elaborated once.
+
 ## Incremental builds
 
 `check_files`, which `heather check` uses, opens nothing that did not change.

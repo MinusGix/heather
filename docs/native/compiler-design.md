@@ -2900,8 +2900,17 @@ So there is one kind of file, and none whose bytes were only computed by a progr
 runs (stage 3 below), that will be a second kind, and the output must say which one it is.
 
 **How the command does it.** First it asks the kernel for the bytes: `Native::outcome` gives the code of a routine or the reason why there is none, and `Native::file_outcome` the file. Nothing rests on these answers.
-The first question of all is `Native::front_outcome`, for what comes before the routines: the tables of constants, and `copy` if a routine calls it. Then all routines that call nothing and use none of these are in one question, since each question has to load what it mentions. The others
-come one by one and after what they call, because a call has the distance in it, and so has the address of a table.
+The functions in the compiler's language come first in each question and in the proof, and are read once. The first question is `Native::front_outcome`, for what comes before the routines: the tables of constants, and
+`copy` if a routine calls it.
+
+**Each routine is compiled by itself, and then they are linked.** `Native::outcome` takes a routine and what is known of those that it calls. It has the routine at an agreed place, with only its own tables in front, and says besides the code
+where that refers to something outside: the last 4 bytes of a call, or of an instruction that loads the address of a table. `heather build` gives each its place and fills these in (`Code::link`), as a linker does.
+Nothing about this is proved, since the theorems are about the linked bytes.
+
+- Routines whose calls are known are compiled side by side.
+- An answer doesn't change with the rest of the program. The kernel's answers are kept by the content of the question ([`answers.rs`](../../crates/k1-modules/src/answers.rs)), so after an edit only what changed is compiled, and those that call it.
+- A table that begins like another can have one place by itself and two in the program. Then the routine is compiled once more with all tables.
+
 Then it writes a module with the literal bytes and the theorems above. The file is written only if the kernel accepts that module. `--proof <file>` keeps it, and `heather check` proves it again.
 
 **More sections and relocations** fit without a new start. A section is a name, a kind, flags and contents, and the writer takes a list of them. Tables could have one of their own, which nobody may run. A relocation is
