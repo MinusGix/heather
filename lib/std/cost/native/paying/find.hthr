@@ -199,7 +199,7 @@ namespace Native {
         match stops {
             [] => λ w => w,
             [s, .._] with (rest) =>
-                λ w => rest(price(s.facts, minus_sum(s.cost, s.paid(others)), s.gain(x.who, x.up), w)),
+                λ w => rest(price(s.facts, minus_sum(s.cost(), s.paid(others)), s.gain(x.who, x.up), w)),
         }
     }
 
