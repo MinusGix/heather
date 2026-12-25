@@ -106,6 +106,8 @@ a proof fail. It can't make a false claim pass.
 
 - It does no induction. Use a recursive theorem, and list the call for the smaller value.
 - It uses `∀ x, P(x)` only as a rule, if it is listed.
+- A proof that only passes two parts on can be cheaper by hand. If the parts compute, as in `w = spelled([c]) ∧ P(c)`,
+  `ground` can come to open what `λ ⟨c, is, p⟩ => ⟨c, is, h(c).mp(p)⟩` never looks at, and the kernel computes it again.
 - It finds a witness that some fact or equation has, and doesn't calculate one: for `∃ k, n = m + k` from `m <= n`,
   write `⟨n - m, by omega⟩`.
 - 3000 splits, and as much evaluation as one declaration may use, for each `by ground`.

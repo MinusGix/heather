@@ -64,6 +64,17 @@ fn a_wrong_witness_proves_nothing() {
     ]);
 }
 
+/// What `w` is known to be stays closed, and in the goal the branches of `wide` are open. It's the same value.
+/// This is here and not in the library, since the small kernel takes long to compute it.
+#[test]
+fn a_witness_is_found_behind_a_branch() {
+    let source = "import std::std;\nimport std::word;
+fn wide(c: u32) → List<u8> { if c < 10 { [c.truncate()] } else if c < 20 { [(c / 10).truncate(), c.truncate()] } else { [c.truncate(), c.truncate(), c.truncate()] } }
+theorem same(P, Q: ℕ → Type, h: ∀ c: ℕ, P(c) ↔ Q(c)): ∀ w: List<ℕ>, (∃ c: ℕ, w = (wide(BitVec::ofNat(c)) ++ []).map(λ b => b.toNat()) ∧ P(c)) ↔ ∃ c: ℕ, w = (wide(BitVec::ofNat(c)) ++ []).map(λ b => b.toNat()) ∧ Q(c) { λ _ => by ground(h) }\n";
+    let (ok, text) = &check("branch", &[source.into()])[0];
+    assert!(ok, "{text}");
+}
+
 #[test]
 fn a_rule_that_fits_nowhere_is_named() {
     refused("rules", &[
