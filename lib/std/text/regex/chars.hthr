@@ -1,0 +1,337 @@
+// The characters from one number up to another, as a pattern over the bytes of UTF-8: `[^a]` and `.` in few pieces.
+//
+// The last byte of a character says its number in base 64 on, `128 + x % 64`, and what is before it writes `x / 64`. So the
+// numbers from `lo` to `hi` come in at most three pieces: those that begin like `lo`, those that begin like `hi`, and all between.
+import self::dfa;
+import std::number::division;
+import std::tactic::bv_decide;
+import std::tactic::ground;
+import std::text::utf8;
+
+namespace Regex {
+    fn byte_codes(bs: List<u8>) → List<ℕ> { bs.map(λ b => b.toNat()) }
+
+    // The bytes of these characters.
+    fn spelled(cs: List<Char>) → List<ℕ> { byte_codes(Utf8::encode_chars(cs)) }
+
+    // The characters that `P` holds for, as bytes.
+    fn Spelled(P: Char → Sort) → Language(ℕ) { λ w => ∃ c: Char, w = spelled([c]) ∧ P(c) }
+}
+
+namespace Utf8 {
+    // `x` with `n` later bytes. `mark` is in the first byte.
+    fn written(n, mark, x: ℕ) → List<ℕ> {
+        match n {
+            0 => [mark + x],
+            n + 1 => written(n, mark, x / 64) ++ [128 + x % 64],
+        }
+    }
+
+    theorem low_six(x: u32): (x & 63).toNat() = x.toNat() % 64 { BitVec::toNat_band_low_mask(32, 6, x) }
+
+    theorem later_number(x: u32, n: ℕ): later(x, n).toNat() = 128 + (x >> n).toNat() % 64 {
+        have six := low_six(x >> n);
+        have same: later(x, n) = 128 + (x >> n & 63).resize(8) := {
+            let y := x >> n;
+            have same: 128 | (y & 63).resize(8) = 128 + (y & 63).resize(8) := by bv_decide;
+            same
+        };
+        by omega
+    }
+
+    theorem one_byte({ x: u32 }, high: x.toNat() < 0x80): Regex::byte_codes(write(x)) = written(0, 0, x.toNat()) {
+        rw(write);
+        if x < 0x80 {
+            have same: first(x, 0, 0) = x.resize(8) := by bv_decide;
+            have a: first(x, 0, 0).toNat() = 0 + x.toNat() := by omega;
+            cong_fn(λ(a: ℕ) => [a], a)
+        } else { false_elim(by omega) }
+    }
+
+    theorem two_bytes({ x: u32 }, low: 0x80 <= x.toNat(), high: x.toNat() < 0x800): Regex::byte_codes(write(x)) = written(1, 0xc0, x.toNat()) {
+        have last := later_number(x, 0);
+        rw(write);
+        if x < 0x80 { false_elim(by omega) } else if x < 0x800 {
+            have same: first(x, 6, 0xc0) = 0xc0 + (x >> 6).resize(8) := by bv_decide;
+            have a: first(x, 6, 0xc0).toNat() = 0xc0 + x.toNat() / 64 := by omega;
+            have b: later(x, 0).toNat() = 128 + x.toNat() % 64 := by omega;
+            cong_args(λ(a, b: ℕ) => [a, b], a, b)
+        } else { false_elim(by omega) }
+    }
+
+    theorem three_bytes({ x: u32 }, low: 0x800 <= x.toNat(), high: x.toNat() < 0x10000): Regex::byte_codes(write(x)) = written(2, 0xe0, x.toNat()) {
+        have last := later_number(x, 0);
+        have third := later_number(x, 6);
+        rw(write);
+        if x < 0x80 { false_elim(by omega) } else if x < 0x800 { false_elim(by omega) } else if x < 0x10000 {
+            have same: first(x, 12, 0xe0) = 0xe0 + (x >> 12).resize(8) := by bv_decide;
+            have a: first(x, 12, 0xe0).toNat() = 0xe0 + x.toNat() / 64 / 64 := by omega;
+            have b: later(x, 6).toNat() = 128 + x.toNat() / 64 % 64 := by omega;
+            have c: later(x, 0).toNat() = 128 + x.toNat() % 64 := by omega;
+            cong_args(λ(a: ℕ, bc: List<ℕ>) => [a, ..bc], a, cong_args(λ(b, c: ℕ) => [b, c], b, c))
+        } else { false_elim(by omega) }
+    }
+
+    theorem four_bytes({ x: u32 }, low: 0x10000 <= x.toNat(), high: x.toNat() < 0x110000): Regex::byte_codes(write(x)) = written(3, 0xf0, x.toNat()) {
+        have last := later_number(x, 0);
+        have third := later_number(x, 6);
+        have second := later_number(x, 12);
+        rw(write);
+        if x < 0x80 { false_elim(by omega) } else if x < 0x800 { false_elim(by omega) } else if x < 0x10000 { false_elim(by omega) } else {
+            have same: first(x, 18, 0xf0) = 0xf0 + (x >> 18).resize(8) := by bv_decide;
+            have a: first(x, 18, 0xf0).toNat() = 0xf0 + x.toNat() / 64 / 64 / 64 := by omega;
+            have b: later(x, 12).toNat() = 128 + x.toNat() / 64 / 64 % 64 := by omega;
+            have c: later(x, 6).toNat() = 128 + x.toNat() / 64 % 64 := by omega;
+            have d: later(x, 0).toNat() = 128 + x.toNat() % 64 := by omega;
+            cong_args(λ(ab, cd: List<ℕ>) => ab ++ cd, cong_args(λ(a, b: ℕ) => [a, b], a, b), cong_args(λ(c, d: ℕ) => [c, d], c, d))
+        }
+    }
+}
+
+namespace Regex {
+    fn only(c: Bool, r: Regex) → Regex { if c { r } else { NoMatch } }
+
+    theorem only_iff({ c: Bool }, { r: Regex }, { w: List<ℕ> }): (only(c, r)).Denotes(w) ↔ c = true ∧ r.Denotes(w) {
+        match c {
+            true => ⟨λ h => ⟨Refl(), h⟩, λ ⟨_, h⟩ => h⟩,
+            false => ⟨λ h => match h {}, λ ⟨no, _⟩ => by ground(no)⟩,
+        }
+    }
+
+    // The numbers from `lo` to `hi`, with `n` later bytes. Between the two ends all last digits are right, so a piece that has all
+    // of them is part of what is between.
+    fn written_range(n, mark, lo, hi: ℕ) → Regex {
+        match n {
+            0 => Range(mark + lo, mark + hi),
+            n + 1 => {
+                let block := λ(from, to, first, last: ℕ) => written_range(n, mark, from, to).seq(Range(128 + first, 128 + last));
+                if lo / 64 = hi / 64 { block(lo / 64, lo / 64, lo % 64, hi % 64) } else {
+                    let from := (lo + 63) / 64;
+                    let to := (hi + 1) / 64 - 1;
+                    only(0 < lo % 64, block(lo / 64, lo / 64, lo % 64, 63)).alt((only(from <= to, block(from, to, 0, 63))).alt(only(hi % 64 < 63, block(hi / 64, hi / 64, 0, hi % 64))))
+                }
+            },
+        }
+    }
+
+    // What is said about the pieces. `K` is about `x / 64` and `x % 64`.
+    fn Written(n, mark: ℕ, K: ℕ → Type) → Language(ℕ) { λ w => ∃ x: ℕ, w = Utf8::written(n, mark, x) ∧ K(x) }
+
+    theorem block_iff({ n, mark, from, to: ℕ }, before: ∀ u: List<ℕ>, written_range(n, mark, from, to).Denotes(u) ↔ Written(n, mark, λ x => from <= x ∧ x <= to, u), first, last: ℕ, small: last < 64, w: List<ℕ>):
+        (written_range(n, mark, from, to).seq(Range(128 + first, 128 + last))).Denotes(w) ↔ Written(Succ(n), mark, λ x => (from <= x / 64 ∧ x / 64 <= to) ∧ first <= x % 64 ∧ x % 64 <= last, w)
+    {
+        Iff::trans((written_range(n, mark, from, to)).seq_same(Range(128 + first, 128 + last), w), ⟨λ ⟨u, v, whole, h, c, one, low, high⟩ => {
+            let ⟨y, is, above, below⟩ := (before(u)).mp(h);
+            let x := 64 * y + (c - 128);
+            have tens: x / 64 = y := by omega;
+            have ones: 128 + x % 64 = c := by omega;
+            have written: Utf8::written(Succ(n), mark, x) = Utf8::written(n, mark, x / 64) ++ [128 + x % 64] := Refl();
+            ⟨x, by rw(whole, written, tens, ones, is, one), ⟨by omega, by omega⟩, by omega, by omega⟩
+        }, λ ⟨x, is, tens, ones⟩ => ⟨Utf8::written(n, mark, x / 64), [128 + x % 64], is, (before(_)).mpr(⟨x / 64, Refl(), tens⟩), 128 + x % 64, Refl(), by omega, by omega⟩⟩)
+    }
+
+    theorem written_range_iff(n, mark: ℕ): ∀ lo, hi: ℕ, lo <= hi → ∀ w: List<ℕ>, written_range(n, mark, lo, hi).Denotes(w) ↔ Written(n, mark, λ x => lo <= x ∧ x <= hi, w) {
+        match n {
+            0 => λ lo hi _ w => ⟨λ ⟨c, one, low, high⟩ => ⟨c - mark, by rw(one, Utf8::written, (by omega: mark + (c - mark) = c)), by omega, by omega⟩, λ ⟨x, is, low, high⟩ => ⟨mark + x, is, by omega, by omega⟩⟩,
+            n + 1 with (ih) => λ lo hi least w => {
+                rw(written_range);
+                if together: lo / 64 = hi / 64 {
+                    (block_iff(ih(lo / 64, lo / 64, le_refl(_)), lo % 64, hi % 64, by omega, w)).trans(⟨λ ⟨x, is, tens, ones⟩ => ⟨x, is, by omega, by omega⟩, λ ⟨x, is, low, high⟩ => ⟨x, is, ⟨by omega, by omega⟩, by omega, by omega⟩⟩)
+                } else {
+                    let from := (lo + 63) / 64;
+                    let to := (hi + 1) / 64 - 1;
+                    have begins := block_iff(ih(lo / 64, lo / 64, le_refl(_)), lo % 64, 63, by omega, w);
+                    have ends := block_iff(ih(hi / 64, hi / 64, le_refl(_)), 0, hi % 64, by omega, w);
+                    have three := λ(a, b, c: Regex) => Iff::trans(alt_same(a, b.alt(c), w), iff_or_congr(Iff::refl, alt_same(b, c, w)));
+                    (three(_, _, _)).trans(⟨λ h => match h {
+                        Inl(h) => {
+                            let ⟨x, is, tens, ones⟩ := begins.mp((only_iff.mp(h)).right);
+                            ⟨x, is, by omega, by omega⟩
+                        },
+                        Inr(Inl(h)) => {
+                            let ⟨some, h⟩ := only_iff.mp(h);
+                            have some: from <= to := le_of_leb(_, _, some);
+                            let ⟨x, is, tens, ones⟩ := (block_iff(ih(from, to, some), 0, 63, by omega, w)).mp(h);
+                            ⟨x, is, by omega, by omega⟩
+                        },
+                        Inr(Inr(h)) => {
+                            let ⟨x, is, tens, ones⟩ := ends.mp((only_iff.mp(h)).right);
+                            ⟨x, is, by omega, by omega⟩
+                        },
+                    }, λ ⟨x, is, low, high⟩ => if first: 0 < lo % 64 ∧ x / 64 = lo / 64 { Inl(only_iff.mpr(⟨leb_true(_, _, first.left), begins.mpr(⟨x, is, ⟨by omega, by omega⟩, by omega, by omega⟩)⟩)) } else if last: hi % 64 < 63 ∧ x / 64 = hi / 64 { Inr(Inr(only_iff.mpr(⟨leb_true(_, _, last.left), ends.mpr(⟨x, is, ⟨by omega, by omega⟩, by omega, by omega⟩)⟩))) } else {
+                        have some: from <= to := by omega;
+                        Inr(Inl(only_iff.mpr(⟨leb_true(_, _, some), (block_iff(ih(from, to, some), 0, 63, by omega, w)).mpr(⟨x, is, ⟨by omega, by omega⟩, by omega, by omega⟩)⟩)))
+                    }⟩)
+                }
+            },
+        }
+    }
+}
+
+// # The characters
+// The numbers from `lo` to `hi` that are written alike.
+struct Alike {
+    later: ℕ,
+    mark: ℕ,
+    lo: ℕ,
+    hi: ℕ
+}
+
+// All that characters have. Between 0xd7ff and 0xe000 there are none.
+fn Alike::all → List<Alike> { [Alike { later: 0, mark: 0, lo: 0, hi: 0x7f }, Alike { later: 1, mark: 0xc0, lo: 0x80, hi: 0x7ff }, Alike { later: 2, mark: 0xe0, lo: 0x800, hi: 0xd7ff }, Alike { later: 2, mark: 0xe0, lo: 0xe000, hi: 0xffff }, Alike { later: 3, mark: 0xf0, lo: 0x10000, hi: 0x10ffff }] }
+
+namespace Alike {
+    fn Has(k: Alike, x: ℕ) → Type { k.lo <= x ∧ x <= k.hi }
+
+    theorem some(c: Char): ∃ k ∈ all, k.Has(c.code) {
+        let ⟨top, gap⟩ := c.bounds;
+        if a: c.code < 0x80 { ⟨_, Inl(Refl()), by omega, by omega⟩ } else if b: c.code < 0x800 { ⟨_, Inr(Inl(Refl())), by omega, by omega⟩ } else if d: c.code < 0xd800 { ⟨_, Inr(Inr(Inl(Refl()))), by omega, by omega⟩ } else {
+            have after: 0xe000 <= c.code := by omega;
+            if e: c.code < 0x10000 { ⟨_, Inr(Inr(Inr(Inl(Refl())))), by omega, by omega⟩ } else { ⟨_, Inr(Inr(Inr(Inr(Inl(Refl()))))), by omega, by omega⟩ }
+        }
+    }
+
+    // How each of them is written.
+    theorem writes(k: Alike, there: k ∈ all, c: Char, low: k.lo <= c.code, high: c.code <= k.hi): Regex::spelled([c]) = Utf8::written(k.later, k.mark, c.code) {
+        have code := Utf8::word_code(c);
+        have one: Regex::spelled([c]) = Regex::byte_codes(Utf8::write(Utf8::word(c))) := cong_fn(Regex::byte_codes, append_nil(_));
+        rw(one, -code);
+        match there {
+            Inl(same) => {
+                rw(same) in low;
+                rw(same) in high;
+                rw(same);
+                Utf8::one_byte(by omega)
+            },
+            Inr(Inl(same)) => {
+                rw(same) in low;
+                rw(same) in high;
+                rw(same);
+                Utf8::two_bytes(by omega, by omega)
+            },
+            Inr(Inr(Inl(same))) => {
+                rw(same) in low;
+                rw(same) in high;
+                rw(same);
+                Utf8::three_bytes(by omega, by omega)
+            },
+            Inr(Inr(Inr(Inl(same)))) => {
+                rw(same) in low;
+                rw(same) in high;
+                rw(same);
+                Utf8::three_bytes(by omega, by omega)
+            },
+            Inr(Inr(Inr(Inr(Inl(same))))) => {
+                rw(same) in low;
+                rw(same) in high;
+                rw(same);
+                Utf8::four_bytes(by omega, by omega)
+            },
+            Inr(Inr(Inr(Inr(Inr(no))))) => match no {},
+        }
+    }
+
+    // Each number in it is one of a character.
+    theorem has_char(k: Alike, there: k ∈ all, x: ℕ, low: k.lo <= x, high: x <= k.hi): is_scalar(x) {
+        match there {
+            Inl(same) => {
+                rw(same) in low;
+                rw(same) in high;
+                Char::is_scalar_iff.mpr(⟨by omega, λ gap => by omega⟩)
+            },
+            Inr(Inl(same)) => {
+                rw(same) in low;
+                rw(same) in high;
+                Char::is_scalar_iff.mpr(⟨by omega, λ gap => by omega⟩)
+            },
+            Inr(Inr(Inl(same))) => {
+                rw(same) in low;
+                rw(same) in high;
+                Char::is_scalar_iff.mpr(⟨by omega, λ gap => by omega⟩)
+            },
+            Inr(Inr(Inr(Inl(same)))) => {
+                rw(same) in low;
+                rw(same) in high;
+                Char::is_scalar_iff.mpr(⟨by omega, λ gap => by omega⟩)
+            },
+            Inr(Inr(Inr(Inr(Inl(same))))) => {
+                rw(same) in low;
+                rw(same) in high;
+                Char::is_scalar_iff.mpr(⟨by omega, λ gap => by omega⟩)
+            },
+            Inr(Inr(Inr(Inr(Inr(no))))) => match no {},
+        }
+    }
+
+    // Those from `lo` to `hi`.
+    fn range(k: Alike, lo, hi: ℕ) → Regex {
+        let from := if lo <= k.lo { k.lo } else { lo };
+        let to := if k.hi <= hi { k.hi } else { hi };
+        Regex::only(from <= to, Regex::written_range(k.later, k.mark, from, to))
+    }
+
+    theorem range_iff(k: Alike, there: k ∈ all, lo, hi: ℕ, w: List<ℕ>): (k.range(lo, hi)).Denotes(w) ↔ Regex::Spelled(λ c => k.Has(c.code) ∧ lo <= c.code ∧ c.code <= hi, w) {
+        let from := if lo <= k.lo { k.lo } else { lo };
+        let to := if k.hi <= hi { k.hi } else { hi };
+        have least: (∀ x: ℕ, from <= x ↔ k.lo <= x ∧ lo <= x) := λ x => if h: lo <= k.lo { ⟨λ _ => ⟨by omega, by omega⟩, λ _ => by omega⟩ } else { ⟨λ _ => ⟨by omega, by omega⟩, λ _ => by omega⟩ };
+        have most: (∀ x: ℕ, x <= to ↔ x <= k.hi ∧ x <= hi) := λ x => if h: k.hi <= hi { ⟨λ _ => ⟨by omega, by omega⟩, λ _ => by omega⟩ } else { ⟨λ _ => ⟨by omega, by omega⟩, λ _ => by omega⟩ };
+        ⟨λ h => {
+            let ⟨some, h⟩ := Regex::only_iff.mp(h);
+            let ⟨x, is, low, high⟩ := (Regex::written_range_iff(k.later, k.mark))(from, to, le_of_leb(_, _, some), w).mp(h);
+            let ⟨low, low2⟩ := (least(x)).mp(low);
+            let ⟨high, high2⟩ := (most(x)).mp(high);
+            let c := Char { code: x, valid: k.has_char(there, x, low, high) };
+            ⟨c, is.trans((k.writes(there, c, low, high)).symm), ⟨low, high⟩, low2, high2⟩
+        }, λ ⟨c, is, ⟨low, high⟩, low2, high2⟩ => {
+            have above := (least(c.code)).mpr(⟨low, low2⟩);
+            have below := (most(c.code)).mpr(⟨high, high2⟩);
+            have some: from <= to := le_trans(from, c.code, to, above, below);
+            Regex::only_iff.mpr(⟨leb_true(_, _, some), ((Regex::written_range_iff(k.later, k.mark))(from, to, some, w)).mpr(⟨c.code, is.trans(k.writes(there, c, low, high)), above, below⟩)⟩)
+        }⟩
+    }
+}
+
+namespace Regex {
+    fn char_ranges(ks: List<Alike>, lo, hi: ℕ) → Regex {
+        match ks {
+            [] => NoMatch,
+            [k, ..rest] => (k.range(lo, hi)).alt(char_ranges(rest, lo, hi)),
+        }
+    }
+
+    theorem char_ranges_iff(ks: List<Alike>, lo, hi: ℕ, w: List<ℕ>): (char_ranges(ks, lo, hi)).Denotes(w) ↔ ∃ k ∈ ks, (k.range(lo, hi)).Denotes(w) {
+        match ks {
+            [] => ⟨λ h => match h {}, λ ⟨_, no, _⟩ => match no {}⟩,
+            [k, ..rest] with (ih) => (alt_same(k.range(lo, hi), char_ranges(rest, lo, hi), w)).trans(⟨λ h => match h {
+                Inl(h) => ⟨k, Inl(Refl()), h⟩,
+                Inr(h) => {
+                    let ⟨j, there, h⟩ := ih.mp(h);
+                    ⟨j, Inr(there), h⟩
+                },
+            }, λ ⟨j, there, h⟩ => match there {
+                Inl(same) => {
+                    rw(same) in h;
+                    Inl(h)
+                },
+                Inr(there) => Inr(ih.mpr(⟨j, there, h⟩)),
+            }⟩),
+        }
+    }
+
+    // **The characters from `lo` up to and with `hi`, as bytes.**
+    fn char_range(lo, hi: ℕ) → Regex { char_ranges(Alike::all, lo, hi) }
+
+    theorem char_range_same(lo, hi: ℕ): (char_range(lo, hi)).Denotes() ≈ Spelled(λ c => lo <= c.code ∧ c.code <= hi) {
+        λ w => (char_ranges_iff(Alike::all, lo, hi, w)).trans(⟨λ ⟨k, there, h⟩ => {
+            let ⟨c, is, _, range⟩ := (k.range_iff(there, lo, hi, w)).mp(h);
+            ⟨c, is, range⟩
+        }, λ ⟨c, is, range⟩ => {
+            let ⟨k, there, has⟩ := Alike::some(c);
+            ⟨k, there, (k.range_iff(there, lo, hi, w)).mpr(⟨c, is, has, range⟩)⟩
+        }⟩)
+    }
+
+    theorem ascii: char_range('a'.code, 'z'.code) = Range(97, 122) { Refl() }
+
+    theorem cyrillic: char_range(0x400, 0x4ff) = Seq(Range(0xd0, 0xd3), Range(0x80, 0xbf)) { Refl() }
+}
