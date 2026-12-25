@@ -144,7 +144,7 @@ impl Reader<'_, '_, '_> {
         // `NativeCode` is about functions between values.
         if self.t.el.carrier_level(a, 0)? != 0 {
             let f = self.t.show(f);
-            return Err(err(format!("`read` can't make code for `{f}`: it takes or gives types, and there are none at run time. For a function that works for any type, say which one you want, as in `Native({f}<u64>)`")))
+            return Err(err(format!("`read` can't make code for `{f}`: it takes or gives types, and there are none at run time. If it works for any type, say which one you want, as in `Native(twice<Output>)`")))
         }
         // The context of all that follows: a program, what the calls need of
         // it, for a recursion what holds of smaller calls, and the parameters.
