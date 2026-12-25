@@ -151,6 +151,9 @@ impl<'scope, 'env, F: Send + 'scope, T: Send> Walker<'scope, 'env, F, T> {
         let crew = share.crew;
         let loading = share.loading.get().map_or(0, Duration::as_nanos);
         let due = if crew.eager { crew.width } else { (share.start.elapsed().as_nanos().saturating_sub(loading) / (PATIENCE * loading).max(1)) as usize };
+        // After an error the theorems behind it stay unclaimed, and need nobody. A
+        // helper comes here before it hears of the error, and would hire the next.
+        if share.failed.load(Relaxed) != usize::MAX { return }
         if share.left.load(Relaxed) == 0 || !crew.has_room() { return }
         let me = share.walkers.load(Relaxed) + 1;
         if me > due + 1 || share.walkers.compare_exchange(me - 1, me, Relaxed, Relaxed).is_err() { return }
@@ -199,4 +202,32 @@ pub(super) fn run<F: Send, T: Send>(crew: &Crew, name: &str, theorems: &[bool],
     found.sort_by_key(|(me, _)| *me);
     if let Some((_, e)) = errors.into_inner().unwrap_or_else(PoisonError::into_inner).pop_first() { return Err(e) }
     Ok((found.into_iter().map(|(_, found)| found).collect(), share.owners.into_iter().map(|owner| owner.into_inner().saturating_sub(1)).collect()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The walkers meet the error before anyone claims the theorem behind it. A helper
+    /// that begins there may hire one more, but not after it could know of the error.
+    #[test]
+    fn helpers_end_after_an_error() {
+        let crew = Crew::new(4);
+        let _busy = crew.at_work();
+        let helpers = AtomicUsize::new(0);
+        let result = run(&crew, "client", &[true, true], |walker, fork: Option<()>| {
+            if fork.is_some() { assert!(helpers.fetch_add(1, Relaxed) < 1000, "each helper hires the next") }
+            // As `lazy` does it: first more hands, and then the next declaration.
+            for i in 0..2 {
+                if fork.is_none() && i == 0 { walker.turn(0)?; thread::sleep(Duration::from_millis(5)); }
+                walker.hire(|| ());
+                walker.turn(i)?;
+                if walker.me == 1 { return Err(invalid("the first theorem is wrong")) }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Ok(())
+        });
+        let error = result.err().unwrap().to_string();
+        assert!(error.contains("the first theorem is wrong"), "{error}");
+    }
 }
