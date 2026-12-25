@@ -12,7 +12,7 @@ const PAGE: usize = 4096;
 
 /// What a program can lend its `main`.
 #[derive(Clone, Copy, PartialEq)]
-enum Lent { Input, Output, Errors, Disk, Memory }
+pub(super) enum Lent { Input, Output, Errors, Disk, Memory }
 
 impl Lent {
     /// What a parameter is lent, as in `out: &mut Output`. An input can also be any `R: Read`, a disk any `D: Files<R>`,
@@ -35,7 +35,7 @@ impl Lent {
     fn raw(self) -> String {
         match self { Self::Input => "Native::Unread".into(), Self::Disk => "std::world::disk::LinuxDisk".into(), Self::Memory => "std::memory::space::Space".into(), _ => format!("std::world::output::{}", self.names().0) }
     }
-    fn written(self) -> String { format!("Native::Lent::{}", self.names().1) }
+    pub(super) fn written(self) -> String { format!("Native::Lent::{}", self.names().1) }
     fn given(self) -> String {
         let thing = format!("o.thing(x86::Thread::Proceeds::About::{})", self.names().1);
         if self == Self::Memory { format!("{}::mk(Nil, {thing})", self.raw()) } else { format!("{}::mk({thing})", self.raw()) }
@@ -56,17 +56,18 @@ fn is_arguments(param: &str) -> bool { param.split_once(": ").is_some_and(|(_, t
 /// How `main` is called, and what comes back. `args` is the place of the arguments among its parameters.
 /// If it `fails`, it returns a `Result`. This is what `errors` makes a status of it with, and `errors` is lent
 /// for that. So more can be lent than the first `own` things, which `main` takes itself.
-struct Shape { args: Option<usize>, lent: Vec<Lent>, own: usize, status: bool, fails: Option<&'static str> }
+/// If it is `quiet`, it says no status, and the program that needs one says 0.
+pub(super) struct Shape { pub args: Option<usize>, pub lent: Vec<Lent>, own: usize, status: bool, quiet: bool, fails: Option<&'static str> }
 
 impl Shape {
     /// A program has memory for the page of its input, or of its files.
     fn page(&self) -> usize { if self.lent.iter().any(|k| k.has_page()) { PAGE } else { 0 } }
     /// The same as Heather writes it.
-    fn room(&self) -> String {
+    pub(super) fn room(&self) -> String {
         match (self.page(), self.args.is_some()) { (0, false) => "Native::Room::none".into(), (count, args) => format!("Native::Room::mk(Native::Width::w8, {count}, {args})") }
     }
     /// Whether Linux starts a function of its own, and not `main`.
-    fn is_wrapped(&self) -> bool { self.page() > 0 || self.args.is_some() || self.fails.is_some() || self.lent.contains(&Lent::Memory) }
+    fn is_wrapped(&self) -> bool { self.quiet || self.own < self.lent.len() || self.page() > 0 || self.args.is_some() || self.fails.is_some() || self.lent.contains(&Lent::Memory) }
     /// What `started` gets in front of all that `main` is lent.
     fn first(&self, page: &str, args: &str) -> String {
         let page = if self.page() > 0 { format!("{page}, ") } else { String::new() };
@@ -99,7 +100,7 @@ impl Shape {
             _ => k.names().1.to_owned(),
         }));
         // A call that changes nothing has to be given a name.
-        let call = if let Some(status) = self.fails { format!("let answer := {call};\n        let status := errors.{status}(answer)") } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
+        let call = if let Some(status) = self.fails { format!("let answer := {call};\n        let status := errors.{status}(answer)") } else if self.quiet && self.own == 0 { format!("let _ := {call};\n        let status: u8 := 0") } else if self.quiet { format!("{call};\n        let status: u8 := 0") } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
         let back = nested(back, "(", ")", "()");
         let list = |first: String| -> String { first.split_terminator(", ").map(str::to_owned).chain(lent.iter().cloned()).collect::<Vec<_>>().join(", ") };
         let names: String = self.lent.iter().map(|k| if *k == Lent::Memory { "memory, none" } else { k.names().1 }).collect::<Vec<_>>().join(", ");
@@ -109,6 +110,34 @@ impl Shape {
         (format!("{started}    // The arguments are on the stack, which begins at `from`.
     fn start({}) → {result} {{ started({}{names}) }}\n\n",
             list(self.first("page: List<u8>", "from: u64, stack: List<u8>")), self.first("page", "arguments(from, stack)")).replace(", )", ")"), "start".into())
+    }
+}
+
+impl Shape {
+    /// How the status and the things come back, from what `after` is: the status first, and then each thing.
+    fn back(&self) -> String {
+        // The status comes first, and lending gives each thing back.
+        let count = self.lent.len() + usize::from(self.status);
+        let back: String = (0..count).map(|i| {
+            let at = match (i, i + 1 == count) { (_, true) => format!("after{}", ".snd".repeat(i)), _ => format!("after{}.fst", ".snd".repeat(i)) };
+            let lent = i.checked_sub(usize::from(self.status)).map(|i| self.lent[i]);
+            format!("({at}{}, ", if matches!(lent, None | Some(Lent::Memory)) { "" } else { ".thing" })
+        }).collect();
+        format!("{back}(){}", ")".repeat(count))
+    }
+
+    /// What a program with memory from Linux says of the `main` of its source, for the things of the world `o`: what `main` returns, and
+    /// why its code returns that. `runs` is `Native::runs` for it.
+    pub(super) fn old_main(&self, runs: &str) -> (String, String) {
+        let list = |first: &str, small: &str| [first.to_owned()].into_iter().filter(|x| !x.is_empty()).chain(self.lent.iter().map(|k| k.passed(small))).collect::<Vec<_>>().join(", ");
+        let returned = |first: &str| format!("{{
+            let after := started({});
+            {}
+        }}", list(first, ""), self.back());
+        if self.page() == 0 { return (returned(""), format!("λ o => {runs}({})", list("", ", ((), ())"))) }
+        let (main, page) = (returned("page"), PAGE - 1);
+        let ran = format!("λ o => Native::Owning::InHeap::ran_with_page(program, there.main, there.ks, {page}, Refl(), Native::lent_from(o, there.ks), λ page => {main}, λ page small => {runs}({}))", list("page, (small, ())", ", ((), ())"));
+        (returned(&format!("Native::Owning::InHeap::first_page({page})")), ran)
     }
 }
 
@@ -133,12 +162,14 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
     let exports = std::slice::from_ref(main);
     // A `main` that isn't lent the memory doesn't wait for the proofs about it.
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
-    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).collect();
+    let blocks = with_memory::has_blocks(roots, main);
+    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(with_memory::MEMORY.into_iter().filter(|_| blocks)).collect();
     let questions = |chosen: &[routines::Chosen]| Questions::new(roots, exports, keep_proof, &modules, None, chosen);
     routines::choosing(questions, |questions| questions.ask(workspace, |client| {
         let refuse = |why: &str| refusal(main, why);
         let mut code = Code::default();
-        let (function, shape) = questions.main(client, main, &questions.modules[0], &mut code)?;
+        let (mut function, shape) = questions.main(client, main, &questions.modules[0], &mut code, blocks)?;
+        if blocks && let Some(program) = with_memory::make(questions, client, main, &mut function, &shape, &mut code)? { return Ok(program) }
         let functions = [function];
         questions.compile_all(client, exports, &functions, &mut code).map_err(|e| {
             let e = e.to_string();
@@ -174,8 +205,8 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
 }
 
 impl Questions {
-    /// Read `main`, and see what it is lent and what it returns.
-    fn main<'a>(&self, client: &Client<'_>, export: &Export<'a>, module: &str, code: &mut Code) -> io::Result<(Compiled<'a>, Shape)> {
+    /// Read `main`, and see what it is lent and what it returns. If there may be `blocks`, the program needs a status and the errors.
+    fn main<'a>(&self, client: &Client<'_>, export: &Export<'a>, module: &str, code: &mut Code, blocks: bool) -> io::Result<(Compiled<'a>, Shape)> {
         let refuse = |why: &str| refusal(export, why);
         let path = format!("{module}::{}", export.name);
         let (signature, params) = self.source(export, module)?;
@@ -203,15 +234,16 @@ impl Questions {
             Some(ty) => return Err(refuse(&format!("it returns `{ty}`. A program can return its exit status, a `u8`, or a `Result<Unit, Error>` or `Result<u8, Error>`"))),
         };
         let own = lent.len();
-        if fails.is_some() && !lent.contains(&Lent::Errors) { lent.push(Lent::Errors) }
-        let shape = Shape { args, lent, own, status, fails };
+        // A program that needs memory can run out of it, and says so.
+        if (fails.is_some() || blocks) && !lent.contains(&Lent::Errors) { lent.push(Lent::Errors) }
+        let shape = Shape { args, lent, own, status: status || blocks, quiet: blocks && !status, fails };
         let (before, path) = shape.starts(&path);
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
         let mut trial = ask(client, "read the function", &self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&self.unread(module, said(e))))?;
         let last = trial.len() - 1;
         let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
         let number = trial.body(last).and_then(number);
-        let main = Compiled { name: "main", before, path, signature, params: vec![], ways: vec![], number, calls, guard: None, separate: None, answer: Answer::default() };
+        let main = Compiled { name: "main", before, after: String::new(), path, signature, params: vec![], ways: vec![], number, calls, guard: None, separate: None, answer: Answer::default() };
         Ok((main, shape))
     }
 }
@@ -219,14 +251,7 @@ impl Questions {
 /// The module that says what the file is.
 fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, file: &[u8]) -> String {
     let given: Vec<_> = shape.lent.iter().map(|k| k.passed("")).collect();
-    // The status comes first, and lending gives each thing back.
-    let count = given.len() + usize::from(shape.status);
-    let back: String = (0..count).map(|i| {
-        let at = match (i, i + 1 == count) { (_, true) => format!("after{}", ".snd".repeat(i)), _ => format!("after{}.fst", ".snd".repeat(i)) };
-        let lent = i.checked_sub(usize::from(shape.status)).map(|i| shape.lent[i]);
-        format!("({at}{}, ", if matches!(lent, None | Some(Lent::Memory)) { "" } else { ".thing" })
-    }).collect();
-    let back = format!("{back}(){}", ")".repeat(count));
+    let back = shape.back();
     let wrapped = shape.is_wrapped();
     let call = |page: &str, args: &str| {
         if wrapped { return format!("started({}{})", shape.first(page, args), given.join(", ")).replace(", )", ")") }

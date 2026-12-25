@@ -215,6 +215,20 @@ namespace Native {
                 }
             }
 
+            // The page of a program that has one, and that it fits in memory.
+            fn first_page(count: ℕ) → List<u8> { (front_zeros(Room::mk(Width::w8, Succ(count), false))).fst }
+
+            theorem first_page_small(count: ℕ, few: leb(Succ(Succ(count)), pow(2, 64)) = true): len(first_page(count)) < pow(2, 64) {
+                have long: len(first_page(count)) = Succ(count) := len_replicate(Succ(count), (0: u8));
+                eq_subst_l(λ(n: ℕ) => n < pow(2, 64), long.symm, le_of_leb(_, _, few))
+            }
+
+            // What `main` returns for any page, it returns for the first one. Said for any `count`, nobody goes through its zeros.
+            theorem ran_with_page(p: Program(), name: ℕ, ks: List<Lent>, count: ℕ, few: leb(Succ(Succ(count)), pow(2, 64)) = true, lent: Vals(lent_types(ks)), x: List<u8> → Vals(back_types(true, ks)), go: ∀ page: List<u8>, len(page) < pow(2, 64) → Returns(p)(Native::Routine::mk(name, Cons(Ty::buffer(Width::w8), lent_types(ks)), [back_types(true, ks)]), (page, lent), Inl(x(page)))): {
+                let room := Room::mk(Width::w8, Succ(count), false);
+                Returns(p)(main_behind(name, front_of(room), ks), mine(front_of(room), ks, front_zeros(room), lent), Inl(x(first_page(count))))
+            } { go(first_page(count), first_page_small(count, few)) }
+
             // What the old `main` does with the things of the program. It takes no arguments of the command line.
             struct Says(m: Main_on, olds: List<Part>) {
                 no_args: m.room.args = false,

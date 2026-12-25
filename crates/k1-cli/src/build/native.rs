@@ -4,6 +4,7 @@
 //! it. The C header is the one output that no proof is about.
 pub(crate) mod program;
 mod routines;
+mod with_memory;
 
 use super::{*, report::Report};
 use heather_k1::{Decl, Fuel};
@@ -91,6 +92,8 @@ pub(crate) struct Compiled<'a> {
     name: &'a str,
     /// What a question has to define before it, if it isn't in the source as it is compiled.
     before: String,
+    /// And after it, if a build needs more about it.
+    after: String,
     /// Its whole name, such as `main::sum`.
     path: String,
     /// The first line of its source.
@@ -140,6 +143,9 @@ fn rules(without: Option<&str>) -> String {
 
 /// `first_own` in `lib/native/outside.hthr`: the number of a routine's first buffer.
 const FIRST_OWN: u8 = 7;
+
+/// Stands for the number of a `main` that is asked about, which is no constant of a module.
+const MAIN: u32 = u32::MAX;
 
 /// Registered native code, by the number and the name of its constant, with what it calls.
 struct Called {
@@ -395,7 +401,7 @@ impl Questions {
             let why = ask(client, "read a precondition", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}) }}\n"))).err();
             if let Some(e) = why { let e = said(e); *reason = e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned(); }
         }
-        Ok(Compiled { name: short(export.name), before: String::new(), path, signature, params, ways: shape.ways, number, calls, guard, separate: None, answer: Answer::default() })
+        Ok(Compiled { name: short(export.name), before: String::new(), after: String::new(), path, signature, params, ways: shape.ways, number, calls, guard, separate: None, answer: Answer::default() })
     }
 
     /// The source of a question.
@@ -539,9 +545,9 @@ fn refusal(export: &Export<'_>, why: &str) -> io::Error { io::Error::other((expo
 
 /// A function in the compiler's language, and the tests of its preconditions.
 fn natives(f: &Compiled<'_>, code: &Code) -> String {
-    let Compiled { name, before, path, .. } = f;
+    let Compiled { name, before, after, path, .. } = f;
     let tests = if f.guard.is_some() { format!("    fn {name}::tests → Guard({name}::native) {{ by read }}\n\n") } else { String::new() };
-    format!("{before}    // `{path}` in the compiler's language.\n    fn {name}::native → Native({path}) {{ {} }}\n\n{tests}", code.native(f))
+    format!("{before}    // `{path}` in the compiler's language.\n    fn {name}::native → Native({path}) {{ {} }}\n\n{after}{tests}", code.native(f))
 }
 
 impl Routine {
@@ -601,7 +607,7 @@ impl Code {
 
     /// The registered code of an exported function, if a function here calls it. The file
     /// has it once.
-    fn registered(&self, f: &Compiled<'_>) -> Option<usize> { self.called.iter().position(|c| f.number.is_some() && c.number == f.number) }
+    fn registered(&self, f: &Compiled<'_>) -> Option<usize> { self.called.iter().position(|c| c.id != MAIN && f.number.is_some() && c.number == f.number) }
     fn native(&self, f: &Compiled<'_>) -> &str { self.registered(f).map_or("by read", |c| &self.called[c].name) }
 
     /// Add native code that a function calls, each after that which it calls itself.
