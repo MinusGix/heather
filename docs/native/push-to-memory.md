@@ -297,7 +297,7 @@ What is left is a larger block that no word can count. There `take` has run out,
 
 | | What | Where | |
 | --- | --- | --- | --- |
-| 1 | The vector that counts in ℕ, and `push_same`, `get_same`, `len_same` without a condition | `lib/std/memory/vec/` | memory |
+| 1 | **Done.** The vector that counts in ℕ, `RawVec`. Each method of `Vec` has a theorem that both do the same, without a condition | [`vec/raw.hthr`](../../lib/std/memory/vec/raw.hthr) | memory |
 | 2 | From `main` with `Vec` to `main'` with room, and the proof of `main'(…) = main(…)`: through `if`, `match`, `let`, loops, `?` and calls | a tactic, and the build | memory |
 | 3 | A field `len: ℕ` with `len <= room` beside it is a word, and `room` is the size of the block in the next field | the reader | reader |
 | 4 | `take` of more places than a word can count: "the code computes `f`, *or it asks for such a block*" | the reader's theorem. On the other side it's there: the step takes such a program (`Gets_on` in [memory_says.hthr](../../lib/native/owning/memory_says.hthr)) | reader and memory |
