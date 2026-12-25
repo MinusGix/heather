@@ -1250,12 +1250,12 @@ A function that another one calls is written into it. That is the fastest, and t
 
 1. **One that calls itself.** It can't be written into anything.
 2. **One that is too much.** If all in one takes more than 100 million steps, the function that is called in the fewest loops becomes a routine, and of several the largest. Then it is tried again.
-3. **One that makes the proof much smaller.** If a routine takes more than half of that, the build tries the same with one function cut out, or two if the first didn't help. It stays out if the largest proof then takes at most two thirds.
+3. **One that makes the proof much smaller.** If a routine takes more than 90 million steps, the build tries the same with one function cut out, or two if the first didn't help. It stays out if the largest proof then takes at most two thirds.
    What is called in a loop is only tried if it has a loop itself. The kernel stops a trial where it has taken those two thirds.
 
 **A generic function** gets a routine for each list of types that the program calls it with. The source of a call doesn't say them, but the elaborated term does: the build starts at the function that it compiles, whose types are all known, and goes into each function with the types that it is given there ([given.rs](../../crates/elab-v2-arena/src/given.rs)). For `cat` of any disk and any output that gives `print_file<Input<File<OpenedFile>>, StandardDisk, Output>`. Somebody can write the same by hand, as `Native(twice<Output>)`.
 
-The third rule is about time, and about room: a proof just below the limit is too much after the next small change. It never asks how fast the code is, but it has two reasons to think that a call costs little: what takes a third of the steps is large, and what has a loop runs for a while. This is what it did in the race when it was built. By now a proof takes fewer steps, so `heapsort` and `json_scan` are one routine again:
+The third rule is about room: a proof just below the limit is too much after the next small change. (It began at 50 million steps, to save time as well. But each try is a build, and most ended in a refusal: a program with 84 million took four builds, 65 seconds after each edit in place of 24.) It never asks how fast the code is, but it has two reasons to think that a call costs little: what takes a third of the steps is large, and what has a loop runs for a while. This is what it did in the race when it was built. By now a proof takes fewer steps, so `heapsort` and `json_scan` are one routine again:
 
 | | Largest proof, in million steps | Cycles for an item | |
 | --- | --- | --- | --- |
