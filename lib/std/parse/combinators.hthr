@@ -105,7 +105,7 @@ namespace Parser<T> {
         }
     }
 
-    theorem from_from<A>({ text: List<T> }, { a, b, c: Cursor(text) }, ab: ∥a.offset <= b.offset∥, bc: ∥b.offset <= c.offset∥, s, t: Option<Failure(text)>, r: Reply(c, A)): from(ab, s, from(bc, t, r)) = from(by omega, Failure::also(s, t), r) {
+    theorem from_from<A>({ text: List<T> }, { a, b, c: Cursor(text) }, ab: ∥a.offset <= b.offset∥, bc: ∥b.offset <= c.offset∥, ac: ∥a.offset <= c.offset∥, s, t: Option<Failure(text)>, r: Reply(c, A)): from(ab, s, from(bc, t, r)) = from(ac, Failure::also(s, t), r) {
         match r {
             Ok(x) => by ground(from, Failure::also_also(s, t, x.stopped)),
             Err(e) => {
@@ -118,7 +118,7 @@ namespace Parser<T> {
 
     theorem from_then<A, B>({ text: List<T> }, { begin, middle: Cursor(text) }, forward: ∥begin.offset <= middle.offset∥, stopped: Option<Failure(text)>, r: Reply(middle, A), next: A → Parser<T, B>): Reply::then(from(forward, stopped, r), next) = from(forward, stopped, Reply::then(r, next)) {
         match r {
-            Ok(s) => (from_from(forward, s.forward, _, _, _)).symm,
+            Ok(s) => (from_from(forward, s.forward, _, _, _, _)).symm,
             Err(_) => Refl(),
         }
     }
