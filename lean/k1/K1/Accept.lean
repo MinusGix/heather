@@ -105,6 +105,8 @@ structure Budget where
   steps : Nat
   /-- For another try with the machine. Its steps are short. -/
   machine : Nat := 20 * steps
+  /-- For a last try without the machine. -/
+  last : Nat := 10 * steps
 
 /-- Whether all globals so far are closed. Without the proof, the checker works too, but slower. -/
 abbrev Tidy (D : Signature) := Option (PLift D.Closed)
@@ -298,14 +300,17 @@ def accept (budget : Budget) (d : Dev) (c : Tidy d.signature) (older : ∀ k, Ol
       let ⟨u, c⟩ ← formation [] t
       let ⟨h⟩ ← verify [] e t
       return ⟨a, b, ⟨u, c⟩, h⟩
-    -- Most need few steps. The machine is better at what needs many.
-    let (p, memo) := match work.run.run { steps := budget.steps, closed := c.params k, plain := true } with
+    -- Most need few steps. For the others, some are quick with the machine, and some without it but with more steps.
+    let without (steps : Nat) := work.run.run { steps, closed := c.params k, plain := true }
+    let (p, memo) := match without budget.steps with
       | (.error .late, m) =>
         -- What wasn't recognized may only have run out of steps.
         let quick := m.quick.filter (fun _ => Option.isSome)
         let words := m.words.filter (fun _ => Option.isSome)
         let ops := m.ops.filter (fun _ => Option.isSome)
-        work.run.run { steps := budget.machine, closed := c.params k, older := older k, types := m.types, quick, words, ops }
+        match work.run.run { steps := budget.machine, closed := c.params k, older := older k, types := m.types, quick, words, ops } with
+        | (.error _, _) => without budget.last
+        | r => r
       | r => r
     (p.map fun ⟨p⟩ => ⟨fun h => let ⟨a, b, ⟨_, c⟩, e⟩ := p; Dev.good_push (.defn r h a b c e)⟩, some ⟨k, memo⟩)
   | x => (block budget d c x, none)
