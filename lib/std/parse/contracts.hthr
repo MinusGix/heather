@@ -1,94 +1,218 @@
+// What a parser promises.
+//
+// A promise speaks of what is left to read before and after, and never of places in a text, so
+// promises can be joined without a word about the text that they are about. There are three:
+//
+// - `p.Only(W)`: whatever `p` reads is a word of `W`, with its value.
+// - `p.Reads(word, a, more)`: in front of `word` and then `more`, `p` does read `a`.
+// - `p.Refuses(more)`: in front of `more` it fails, and a choice may go on.
+//
+// One rarely writes them down: `Reader` in reader.hthr finds them for a whole parser.
+import self::combinators;
 import self::core;
+import self::diagnostics;
+import std::core;
+import std::data::list::facts;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
 
-// A lower bound on tokens consumed by this reply; any failure satisfies it vacuously.
-fn ParserBound<T, A>(source: List<T>, begin: Cursor<T>(source), amount: Nat, r: ParserReply<T, A>(source, begin)) → Sort {
-    match r {
-        Err(_) => Unit,
-        Ok(s) => begin.offset + amount <= s.end.offset
+// What was left before, the value, and what is left after it.
+fn Parser::Spec(T, A: Type) → Sort(1) { List<T> → A → List<T> → Type }
+
+namespace Parser<T, A> {
+    fn Meets({ text: List<T> }, { begin: Cursor(text) }, r: Reply(begin, A), spec: Spec(T, A)) → Type {
+        match r {
+            Ok(s) => spec(begin.rest, s.value, s.end.rest),
+            Err(_) => Unit,
+        }
+    }
+
+    // Whatever `p` reads is as `spec` says. A failure promises nothing.
+    fn Sound(p: Parser<T, A>, spec: Spec(T, A)) → Type { ∀ text: List<T>, ∀ begin: Cursor(text), Meets(p.run(begin), spec) }
+
+    // A promise that says less.
+    theorem Meets::mono({ text: List<T> }, { begin: Cursor(text) }, { r: Reply(begin, A) }, { P, Q: Spec(T, A) }, h: Meets(r, P), less: ∀ a: A, ∀ after: List<T>, P(begin.rest, a, after) → Q(begin.rest, a, after)): Meets(r, Q) {
+        match r {
+            Ok(s) => less(s.value, s.end.rest, h),
+            Err(_) => (),
+        }
+    }
+
+    theorem Sound::mono({ p: Parser<T, A> }, { P, Q: Spec(T, A) }, h: p.Sound(P), less: ∀ before: List<T>, ∀ a: A, ∀ after: List<T>, P(before, a, after) → Q(before, a, after)): p.Sound(Q) { λ text begin => Meets::mono(h(text, begin), less(begin.rest)) }
+}
+
+namespace Parser<T> {
+    // The mirror of `Reads`: whatever `p` reads is a word of `W`, with its value.
+    fn Only<A>(p: Parser<T, A>, W: List<T> → A → Type) → Type { p.Sound(λ before a after => ∃ word: List<T>, before = word ++ after ∧ W(word, a)) }
+
+    // The other direction: from a place where `word` is followed by `more`, `p` does read `a`,
+    // and it stops in front of `more`.
+    fn Reads<A>(p: Parser<T, A>, word: List<T>, a: A, more: List<T>) → Type {
+        ∀ text: List<T>, ∀ begin: Cursor(text), begin.rest = word ++ more → ∃ s: Success(text, begin), p.run(begin) = Ok(s) ∧ s.value = a ∧ s.end.rest = more
+    }
+
+    // In front of `more`, `p` fails, and a choice may go on with its other branch.
+    fn Refuses<A>(p: Parser<T, A>, more: List<T>) → Type {
+        ∀ text: List<T>, ∀ begin: Cursor(text), begin.rest = more → ∃ e: Failure(text), p.run(begin) = Err(e) ∧ e.retry = Retryable
+    }
+
+    theorem Only::mono<A>({ p: Parser<T, A> }, { V, W: List<T> → A → Type }, h: p.Only(V), less: ∀ word: List<T>, ∀ a: A, V(word, a) → W(word, a)): p.Only(W) {
+        Sound::mono(h, λ _ a _ h => {
+            have ⟨word, same, so⟩ := h;
+            ⟨word, same, less(word, a, so)⟩
+        })
     }
 }
 
-// Every success of p consumes at least amount tokens; failures impose no bound.
-// Consumes(p,1) permits unbounded repetition, while Consumes(p,0) permits empty success.
-struct Consumes<T, A>(p: Parser<T, A>, amount: Nat) {
-    bound: (source: List<T>) → (begin: Cursor<T>(source)) → ParserBound(source, begin, amount, p.run(source, begin)),
-}
+// # Joining promises
 
-// Extract a concrete consumption bound once a reply is known to be Ok(s).
-theorem bound_on_success<T, A>(source: List<T>, begin: Cursor<T>(source), amount: Nat, r: ParserReply<T, A>(source, begin), bound: ParserBound(source, begin, amount, r), s: Success<T, A>(source, begin), shape: r == Ok(s)): begin.offset + amount <= s.end.offset { J(|answer: ParserReply<T, A>(source, begin), q: r == answer| ParserBound(source, begin, amount, answer), bound, shape) }
+namespace Parser<T> {
+    // Two promises make one, if `join` follows from both around the place in the middle.
+    theorem bind_sound<A, B>({ p: Parser<T, A> }, { next: A → Parser<T, B> }, { P: Spec(T, A) }, { Q: A → Spec(T, B) }, { R: Spec(T, B) }, h: p.Sound(P), each: ∀ a: A, next(a).Sound(Q(a)),
+        join: ∀ before, middle, after: List<T>, ∀ a: A, ∀ b: B, P(before, a, middle) → Q(a)(middle, b, after) → R(before, b, after)): p.bind(next).Sound(R)
+    {
+        λ text begin => {
+            have first := h(text, begin);
+            rw(bind);
+            match p.run(begin) {
+                Err(_) => (),
+                Ok(s) => {
+                    have second := each(s.value)(text, s.end);
+                    match next(s.value).run(s.end) {
+                        Err(_) => (),
+                        Ok(_) => join(_, _, _, s.value, _, first, second),
+                    }
+                },
+            }
+        }
+    }
 
-// A relation required of successful replies, with no condition on failures.
-fn Post<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: ParserReply<T, A>(source, begin)) → Sort {
-    match r {
-        Err(_) => Unit,
-        Ok(s) => relation(source, begin, s.end, s.value)
+    theorem pure_only<A>(a: A): ((pure(a): Parser<T, A>)).Only(λ word b => word = [] ∧ b = a) { λ _ _ => ⟨[], Refl(), Refl(), Refl()⟩ }
+
+    theorem bind_only<A, B>({ p: Parser<T, A> }, { next: A → Parser<T, B> }, { V: List<T> → A → Type }, { W: A → List<T> → B → Type }, h: p.Only(V), each: ∀ a: A, next(a).Only(W(a))): p.bind(next).Only(λ word b => ∃ a: A, ∃ u, v: List<T>, word = u ++ v ∧ V(u, a) ∧ W(a)(v, b)) {
+        bind_sound(h, each, λ _ _ _ a _ first second => {
+            have ⟨u, one, left⟩ := first;
+            have ⟨v, two, right⟩ := second;
+            ⟨u ++ v, by ground(one, two, append_assoc), a, u, v, Refl(), left, right⟩
+        })
+    }
+
+    // The last step of most parsers, which only puts together what was read.
+    theorem last_only<A, B>({ p: Parser<T, A> }, { W: List<T> → A → Type }, f: A → B, h: p.Only(W)): p.bind(λ x => pure(f(x))).Only(λ word b => ∃ a: A, b = f(a) ∧ W(word, a)) {
+        λ text begin => {
+            have first := h(text, begin);
+            rw(bind);
+            match p.run(begin) {
+                Ok(s) => {
+                    have ⟨u, same, so⟩ := (first: ∃ u: List<T>, begin.rest = u ++ s.end.rest ∧ W(u, s.value));
+                    ⟨u, same, s.value, Refl(), so⟩
+                },
+                Err(_) => (),
+            }
+        }
+    }
+
+    theorem before_only<A, B>({ p: Parser<T, A> }, { q: Parser<T, B> }, { V: List<T> → A → Type }, { W: List<T> → B → Type }, h: p.Only(V), k: q.Only(W)): p.before(q).Only(λ word a => ∃ u, v: List<T>, word = u ++ v ∧ V(u, a) ∧ ∃ b: B, W(v, b)) {
+        Only::mono(bind_only(h, λ a => last_only(λ _ => a, k)), λ _ _ so => {
+            have ⟨a, u, v, same, left, b, value, right⟩ := so;
+            rw(value);
+            ⟨u, v, same, left, b, right⟩
+        })
+    }
+
+    theorem then_only<A, B>({ p: Parser<T, A> }, { q: Parser<T, B> }, { V: List<T> → A → Type }, { W: List<T> → B → Type }, h: p.Only(V), k: q.Only(W)): p.then(q).Only(λ word b => ∃ u, v: List<T>, word = u ++ v ∧ (∃ a: A, V(u, a)) ∧ W(v, b)) {
+        Only::mono(bind_only(h, λ _ => k), λ _ _ so => {
+            have ⟨a, u, v, same, left, right⟩ := so;
+            ⟨u, v, same, ⟨a, left⟩, right⟩
+        })
+    }
+
+    theorem or_only<A>({ p, q: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), k: q.Only(W)): p.or(q).Only(W) {
+        λ text begin => {
+            have first := h(text, begin);
+            have second := k(text, begin);
+            rw(or);
+            match p.run(begin) {
+                Ok(_) => first,
+                Err(e) => match e.retry {
+                    Committed => (),
+                    Retryable => match q.run(begin) {
+                        Ok(_) => second,
+                        Err(_) => (),
+                    },
+                },
+            }
+        }
+    }
+
+    theorem pure_reads<A>(a: A, more: List<T>): pure(a).Reads([], a, more) { λ _ begin here => ⟨_, Refl(), Refl(), here⟩ }
+
+    theorem bind_reads<A, B>({ p: Parser<T, A> }, { next: A → Parser<T, B> }, { u, v, more: List<T> }, { a: A }, { b: B }, first: p.Reads(u, a, v ++ more), second: next(a).Reads(v, b, more)): p.bind(next).Reads(u ++ v, b, more) {
+        λ text begin here => {
+            have ⟨s, run, value, rest⟩ := first(text, begin, here.trans(append_assoc(u, v, more)));
+            have ⟨_, then, last, end⟩ := second(text, s.end, rest);
+            rw(bind, run, Reply::then, value, then);
+            ⟨_, Refl(), last, end⟩
+        }
+    }
+
+    // The last step of most parsers, which only puts together what was read.
+    theorem last_reads<A, B>({ p: Parser<T, A> }, { f: A → B }, { word, more: List<T> }, { a: A }, h: p.Reads(word, a, more)): p.bind(λ x => pure(f(x))).Reads(word, f(a), more) {
+        λ text begin here => {
+            have ⟨s, run, value, rest⟩ := h(text, begin, here);
+            rw(bind, run, Reply::then, value);
+            ⟨_, Refl(), Refl(), rest⟩
+        }
+    }
+
+    theorem before_reads<A, B>({ p: Parser<T, A> }, { q: Parser<T, B> }, { u, v, more: List<T> }, { a: A }, { b: B }, first: p.Reads(u, a, v ++ more), then: q.Reads(v, b, more)): p.before(q).Reads(u ++ v, a, more) { bind_reads(first, last_reads(then)) }
+
+    theorem bind_refuses<A, B>({ p: Parser<T, A> }, next: A → Parser<T, B>, { more: List<T> }, h: p.Refuses(more)): p.bind(next).Refuses(more) {
+        λ text begin here => {
+            have ⟨e, run, retry⟩ := h(text, begin, here);
+            rw(bind, run);
+            ⟨e, Refl(), retry⟩
+        }
+    }
+
+    theorem or_first<A>({ p: Parser<T, A> }, q: Parser<T, A>, { word: List<T> }, { a: A }, { more: List<T> }, h: p.Reads(word, a, more)): p.or(q).Reads(word, a, more) {
+        λ text begin here => {
+            have ⟨s, run, value, rest⟩ := h(text, begin, here);
+            rw(or, run);
+            ⟨s, Refl(), value, rest⟩
+        }
+    }
+
+    theorem or_second<A>({ p, q: Parser<T, A> }, { word: List<T> }, { a: A }, { more: List<T> }, no: p.Refuses(word ++ more), h: q.Reads(word, a, more)): p.or(q).Reads(word, a, more) {
+        λ text begin here => {
+            have ⟨e, failed, retry⟩ := no(text, begin, here);
+            have ⟨s, run, value, rest⟩ := h(text, begin, here);
+            rw(or, failed, retry, run);
+            ⟨s with { stopped = Failure::also(Some(e), s.stopped) }, Refl(), value, rest⟩
+        }
     }
 }
 
-// Every success of p satisfies a relation on its source, span, and value.
-// For a format parser, the relation can say its length field matches its payload.
-// This says nothing about whether every valid encoding is accepted.
-struct Sound<T, A>(p: Parser<T, A>, relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort) {
-    law: (source: List<T>) → (begin: Cursor<T>(source)) → Post(source, begin, relation, p.run(source, begin)),
-}
+// # From the start
 
-// Extract the source-span relation from a sound reply known to be Ok(s).
-theorem post_on_success<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: ParserReply<T, A>(source, begin), proof: Post(source, begin, relation, r), s: Success<T, A>(source, begin), shape: r == Ok(s)): relation(source, begin, s.end, s.value) { J(|answer: ParserReply<T, A>(source, begin), q: r == answer| Post(source, begin, relation, answer), proof, shape) }
+namespace Parser<T> {
+    theorem parse_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, { text: List<T> }, { a: A }, h: p.Only(W), read: p.parse(text) = Ok(a)): ∃ word, rest: List<T>, text = word ++ rest ∧ W(word, a) {
+        have sound := h(text, Cursor::start(text));
+        rw(parse) in read;
+        match p.run(Cursor::start(text)) {
+            Ok(s) => {
+                have ⟨word, same, is⟩ := (sound: ∃ word: List<T>, text = word ++ s.end.rest ∧ W(word, s.value));
+                have value: s.value = a := by ground(read);
+                rw(value) in is;
+                ⟨word, s.end.rest, same, is⟩
+            },
+            Err(_) => by ground(read),
+        }
+    }
 
-// Relax a reply's minimum consumption using an explicit small <= big proof.
-theorem weaken_bound<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin), small, big: Nat, order: small <= big): ParserBound(source, begin, big, r) → ParserBound(source, begin, small, r) {
-    match r {
-        Ok(s) => |h: begin.offset + big <= s.end.offset| le_trans(begin.offset + small, begin.offset + big, s.end.offset, add_le_mono_l(begin.offset, small, big, order), h),
-        Err(_) => |h: Unit| Triv
+    theorem parse_reads<A>({ p: Parser<T, A> }, { text: List<T> }, { a: A }, h: p.Reads(text, a, [])): p.parse(text) = Ok(a) {
+        have ⟨_, run, value, _⟩ := h(text, Cursor::start(text), (append_nil(text)).symm);
+        by ground(run, value, parse)
     }
 }
-
-// Relax a parser's minimum consumption; e.g. a two-token bound implies a one-token bound.
-fn weaken_consumes<T, A>(p: Parser<T, A>, small, big: Nat, order: small <= big, proof: Consumes<T, A>(p, big)) → Consumes<T, A>(p, small) { Consumes::mk(|source: List<T>, begin: Cursor<T>(source)| weaken_bound(source, begin, p.run(source, begin), small, big, order, proof.bound(source, begin))) }
-
-// A successful value and cursor packaged with evidence of their source-span relation.
-struct Certified<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort) {
-    value: A,
-    end: Cursor<T>(source),
-    forward: begin.offset <= end.offset,
-    evidence: relation(source, begin, end, value),
-}
-
-fn certify_reply<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: ParserReply<T, A>(source, begin)) → Post(source, begin, relation, r) → Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)> {
-    match r {
-        Ok(s) => |evidence: relation(source, begin, s.end, s.value)| Ok(Certified::mk(s.value, s.end, s.forward, evidence)),
-        Err(e) => |h: Unit| Err(e),
-    }
-}
-
-// Run a parser and attach the evidence supplied by its Sound certificate.
-fn certify_at<T, A>(p: Parser<T, A>, relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, proof: Sound<T, A>(p, relation), source: List<T>, begin: Cursor<T>(source)) → Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)> { certify_reply(source, begin, relation, p.run(source, begin), proof.law(source, begin)) }
-
-theorem zero_consumption(a, b: Nat, h: a <= b): a + 0 <= b { by omega }
-
-// Every successful reply already carries the proof of zero minimum consumption.
-theorem ParserReply::zero_bound<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)): ParserBound(source, begin, 0, r) {
-    match r {
-        Err(_) => Triv,
-        Ok(s) => zero_consumption(begin.offset, s.end.offset, s.forward)
-    }
-}
-
-// Give any parser its always-available zero-consumption certificate.
-fn consumes_zero<T, A>(p: Parser<T, A>) → Consumes<T, A>(p, 0) { Consumes::mk(|source: List<T>, begin: Cursor<T>(source)| ParserReply::zero_bound(source, begin, p.run(source, begin))) }
-
-// Proof-carrying replies let a recursive implementation establish its
-// postcondition as it parses. Forgetting evidence recovers an ordinary reply.
-fn forget_at<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>) → ParserReply<T, A>(source, begin) { Result::map(r, |c: Certified<T, A>(source, begin, relation)| Success::mk(c.value, c.end, c.forward)) }
-
-// Projecting an ordinary reply still leaves its postcondition provable from the certificate.
-theorem forget_post<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>): Post(source, begin, relation, forget_at(source, begin, relation, r)) {
-    match r {
-        Err(_) => Triv,
-        Ok(c) => c.evidence
-    }
-}
-
-// Require both the supplied relation and an empty remainder at the ending cursor.
-// This describes whole-input success; it is not a completeness claim about accepted inputs.
-fn CompleteSpec<T, A>(relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, source: List<T>, begin, end: Cursor<T>(source), value: A) → Sort { And::<relation(source, begin, end, value), rest(source, end) == Nil<T>> }

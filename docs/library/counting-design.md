@@ -260,7 +260,7 @@ inst fn costs_then({ m: Machine }, { next: ℕ → Machine }, { a, b: ℕ },
 theorem names_are_seen_through: cost(six()) = 6 { Refl() }
 ```
 
-Nobody writes the 6. There `Costs` has no field, so nothing says that the number is right. In [parse_reader.hthr](../../examples/compiler-sketch/parse_reader.hthr) the class has the proofs too. For a grammar it finds which texts are read, and proves that these are read and no others.
+Nobody writes the 6. There `Costs` has no field, so nothing says that the number is right. In [reader.hthr](../../lib/std/parse/reader.hthr) the class has the proofs too. For a grammar it finds which texts are read, and proves that these are read and no others.
 
 - **What that gives for question 4.** "This function has a program in `L`, and it costs at most this" can be such a class, with rules for `if`, for a call and for `then`. The rules belong to the language, and nobody writes the program. That isn't tried.
 - **It goes by the text,** and that's no contradiction to the section below. What it finds is a statement about the function, as `Native(merge)` is. The text only decides whether it is found.

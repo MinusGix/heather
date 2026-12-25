@@ -1,38 +1,32 @@
+// Parsers that use themselves, as for brackets inside of brackets.
 import self::combinators;
+import self::contracts;
+import self::core;
+import std::core;
+import std::data::list::list;
+import std::text::string;
 
-// The body can recurse only at a strictly later position on this source.
-fn Grammar<T, A>(source: List<T>) → Sort { (begin: Cursor<T>(source)) → ((later: Cursor<T>(source)) → (begin.offset < later.offset) → ParserReply<T, A>(source, later)) → ParserReply<T, A>(source, begin) }
-
-theorem remaining_step(i, j, n: Nat, smaller: i < j, bound: j < Succ(n)): i < n { by omega }
-
-// Structural recursion on a strict upper bound. The zero case is unreachable.
-fn guarded_within<T, A>(source: List<T>, body: Grammar<T, A>(source), n: Nat) → (begin: Cursor<T>(source)) → (len(rest(source, begin)) < n) → ParserReply<T, A>(source, begin) {
-    match n {
-        Zero => λ begin h => false_elim(nat_succ_not_le_zero(len(rest(source, begin)), h)),
-        Succ(k) with (ih) => λ begin h => body(begin, λ later advance => ih(later, remaining_step(len(rest(source, later)), len(rest(source, begin)), k, drop_length_strict(source, begin.offset, later.offset, advance, later.within), h))),
+namespace Parser<T> {
+    // `body` around itself, up to so many times.
+    fn nested<A>(body: Parser<T, A> → Parser<T, A>, depth: ℕ) → Parser<T, A> {
+        match depth {
+            0 => fail("something before the next part"),
+            n + 1 => body(nested(body, n)),
+        }
     }
-}
 
-fn guarded<T, A>(source: List<T>, body: Grammar<T, A>(source), begin: Cursor<T>(source)) → ParserReply<T, A>(source, begin) { guarded_within<T, A>(source, body, Succ(len(rest(source, begin))), begin, le_refl(Succ(len(rest(source, begin))))) }
+    // `body` gets the parser that it makes, for the parts inside. If it reads something before
+    // each of them, there can't be more of them inside each other than there are items.
+    fn recursive<A>(body: Parser<T, A> → Parser<T, A>) → Parser<T, A> { Parser { run: λ text begin => (nested(body, len(begin.rest) + 1)).run(begin) } }
 
-theorem progress_after<T>(source: List<T>, begin, middle, end: Cursor<T>(source), prefix: begin.offset <= middle.offset, step: middle.offset < end.offset): len(rest(source, end)) < len(rest(source, begin)) { drop_length_strict(source, begin.offset, end.offset, le_trans(Succ(begin.offset), Succ(middle.offset), end.offset, nat_lift_le(begin.offset, middle.offset, prefix), step), end.within) }
-
-theorem consuming_step(i, j: Nat, h: i + 1 <= j): i < j { by omega }
-
-// Recover the strict step in the success branch, where ParserBound reduces to an inequality.
-fn on_consuming<T, A, R>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin), failure: ParserFailure<T>(source) → R, success: (s: Success<T, A>(source, begin)) → (begin.offset < s.end.offset) → R) → ParserBound<T, A>(source, begin, 1, r) → R {
-    match r {
-        Err(e) => λ h => failure(e),
-        Ok(s) => λ h => success(s, consuming_step(begin.offset, s.end.offset, h)),
+    // If `body` keeps a promise that its parts keep, so does the whole.
+    theorem recursive_sound<A>({ body: Parser<T, A> → Parser<T, A> }, { spec: Spec(T, A) }, step: ∀ p: Parser<T, A>, p.Sound(spec) → body(p).Sound(spec)): recursive(body).Sound(spec) {
+        have each: ∀ depth: ℕ, (nested(body, depth)).Sound(spec) := λ depth => match depth {
+            0 => λ _ _ => (),
+            n + 1 with (ih) => step(_, ih),
+        };
+        λ text begin => each(_)(text, begin)
     }
-}
 
-// A retryable operator ends the expression. A committed failure propagates.
-fn extend_at<T, A, B>(source: List<T>, begin: Cursor<T>(source), left: Success<T, A>(source, begin), op: Parser<T, B>, progress: Consumes<T, B>(op, 1), next: B → (end: Cursor<T>(source)) → (len(rest(source, end)) < len(rest(source, begin))) → ParserReply<T, A>(source, end)) → ParserReply<T, A>(source, begin) {
-    on_consuming<T, B, ParserReply<T, A>(source, begin)>(source, left.end, op.run(source, left.end), λ e => match e.retry {
-        Retryable => Ok(left),
-        Committed => Err(e)
-    }, λ s step => rebase(source, begin, left.end, left.forward, rebase(source, left.end, s.end, s.forward, next(s.value, s.end, progress_after(source, begin, left.end, s.end, left.forward, step)))), progress.bound(source, left.end))
+    theorem recursive_only<A>({ body: Parser<T, A> → Parser<T, A> }, { W: List<T> → A → Type }, step: ∀ p: Parser<T, A>, p.Only(W) → body(p).Only(W)): recursive(body).Only(W) { recursive_sound(step) }
 }
-
-fn after_at<T, A, B>(source: List<T>, begin: Cursor<T>(source), p: Parser<T, A>, progress: Consumes<T, A>(p, 1), next: A → (end: Cursor<T>(source)) → (len(rest(source, end)) < len(rest(source, begin))) → ParserReply<T, B>(source, end)) → ParserReply<T, B>(source, begin) { on_consuming<T, A, ParserReply<T, B>(source, begin)>(source, begin, p.run(source, begin), λ e => Err(e), λ s step => rebase(source, begin, s.end, s.forward, next(s.value, s.end, progress_after(source, begin, begin, s.end, le_refl(begin.offset), step))), progress.bound(source, begin)) }

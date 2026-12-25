@@ -16,7 +16,7 @@ inst fn bind(…) → Small(p.bind(next), λ x => f(x) || (d && g(x)), d && e)  
 
 `prune` in `crates/elab-v2-arena/src/solve.rs` replaces an unknown that sees `a` by one that doesn't. It goes through calls, and not under a `λ`, where the variables have other numbers. That is my reading. I didn't try to change it.
 
-[parse_reader.hthr](../examples/compiler-sketch/parse_reader.hthr) uses the first form.
+[reader.hthr](../lib/std/parse/reader.hthr) uses the first form.
 
 ## Done when
 

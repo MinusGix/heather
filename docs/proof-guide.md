@@ -505,7 +505,7 @@ If instances of two modules fit and don't compute to the same, it is an error th
 An instance can need others, also one for each value: `inst rest: ∀ n: ℕ, Costs(next(n), b)`. The search sees through names, and it
 finds what an instance tells, such as `b`. So a class can work something out about a program from its parts, and prove it at the same time.
 [instances.hthr](../crates/k1-cli/tests/instances.hthr) counts the steps of a machine like this, and
-[parse_reader.hthr](../examples/compiler-sketch/parse_reader.hthr) finds which texts a parser reads.
+[reader.hthr](../lib/std/parse/reader.hthr) finds which texts a parser reads.
 
 **To teach `omega` a fact** about a function of yours, prove a theorem and write `register omega name;`. If its conclusion is
 about `f(x)`, `omega` uses it wherever `f(…)` occurs in the goal or a hypothesis. A last assumption between numbers can also say when. It is
