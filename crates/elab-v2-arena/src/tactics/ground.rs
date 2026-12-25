@@ -800,7 +800,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     fn abstract_at(&mut self, x: Local, cut: u32, vars: &[Local], bits: (u128, u128), memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
         let open = self.open(x)?;
-        if open == 0 || open & bits.0 == 0 && (bits.1 == 0 || self.mask(x)? & bits.1 == 0) { return Ok(x) }
+        // A constant such as `page` can be one of those that stand for a term, without a variable in it.
+        if open & bits.0 == 0 && (bits.1 == 0 || self.mask(x)? & bits.1 == 0) { return Ok(x) }
         if let Some(i) = vars.iter().rev().position(|&v| v == x) { return self.el.a.put(N::Var(cut + i as u32)) }
         if let Some(&y) = memo.get(&(x, cut)) { return Ok(y) }
         self.el.a.tick(0)?;
