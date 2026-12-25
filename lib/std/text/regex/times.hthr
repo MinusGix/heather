@@ -61,7 +61,7 @@ namespace Pattern {
                 rw(same);
                 ⟨[], ⟨Refl(), Refl()⟩, List::each_nil⟩
             },
-            Succ(n) with (ih) => λ a b ⟨m, ⟨w, x, is⟩, h⟩ => {
+            n + 1 with (ih) => λ a b ⟨m, ⟨w, x, is⟩, h⟩ => {
                 let ⟨parts, y, each⟩ := ih(m, b, h);
                 ⟨[w, ..parts], over_both(x, y), List::each_cons.mpr(⟨is, each⟩)⟩
             },
@@ -85,18 +85,18 @@ namespace Pattern {
     fn up_to(p: Pattern, n: ℕ) → Pattern {
         match n {
             0 => Plain(Regex::Eps),
-            Succ(n) => Plain(Regex::Eps).or(p.seq(up_to(p, n))),
+            n + 1 => Plain(Regex::Eps).or(p.seq(up_to(p, n))),
         }
     }
 
-    theorem up_to_goes(p: Pattern, n: ℕ): ∀ a, b: Place, (p.up_to(n)).Goes(a, b) ↔ ∃ k: ℕ, k <= n ∧ p.Repeats(k, a, b) {
+    theorem up_to_goes(p: Pattern, n: ℕ): ∀ a, b: Place, (p.up_to(n)).Goes(a, b) ↔ ∃ k <= n, p.Repeats(k, a, b) {
         match n {
             0 => λ a b => eps_goes.trans(⟨λ same => ⟨0, le_refl(0), same⟩, λ ⟨k, few, h⟩ => {
                 have none: k = 0 := by omega;
                 rw(none) in h;
                 h
             }⟩),
-            Succ(n) with (ih) => λ a b => ((Plain(Regex::Eps)).or_goes(p.seq(p.up_to(n)), a, b)).trans(⟨λ h => match h {
+            n + 1 with (ih) => λ a b => ((Plain(Regex::Eps)).or_goes(p.seq(p.up_to(n)), a, b)).trans(⟨λ h => match h {
                 Inl(stay) => ⟨0, by omega, eps_goes.mp(stay)⟩,
                 Inr(h) => {
                     let ⟨m, x, y⟩ := (p.seq_goes(p.up_to(n), a, b)).mp(h);
@@ -105,7 +105,7 @@ namespace Pattern {
                 },
             }, λ ⟨k, few, h⟩ => match k {
                 0 => Inl(eps_goes.mpr(h)),
-                Succ(k) => {
+                k + 1 => {
                     let ⟨m, x, more⟩ := h;
                     Inr((p.seq_goes(p.up_to(n), a, b)).mpr(⟨m, x, (ih(m, b)).mpr(⟨k, by omega, more⟩)⟩))
                 },
@@ -116,7 +116,7 @@ namespace Pattern {
     theorem replicate_goes(p: Pattern, n: ℕ): ∀ a, b: Place, (row(List::replicate(n, p))).Goes(a, b) ↔ p.Repeats(n, a, b) {
         match n {
             0 => λ _ _ => eps_goes,
-            Succ(n) with (ih) => λ a b => row_goes.trans(⟨λ ⟨m, x, h⟩ => ⟨m, x, (ih(m, b)).mp(h)⟩, λ ⟨m, x, h⟩ => ⟨m, x, (ih(m, b)).mpr(h)⟩⟩),
+            n + 1 with (ih) => λ a b => row_goes.trans(⟨λ ⟨m, x, h⟩ => ⟨m, x, (ih(m, b)).mp(h)⟩, λ ⟨m, x, h⟩ => ⟨m, x, (ih(m, b)).mpr(h)⟩⟩),
         }
     }
 

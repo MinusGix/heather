@@ -84,7 +84,7 @@ namespace Text {
 }
 
 // # The next line with the word
-theorem first_kept<A>(p: A → Bool, before: List<A>, x: A, after: List<A>, none: before.filter(p) = [], here: p(x) = true): (before ++ [x, ..after]).filter(p) = [x, ..after.filter(p)] {
+theorem first_kept<A>(p: A → Bool, before: List<A>, x: A, after: List<A>, none: before.filter(p) = [], here: p(x)): (before ++ [x, ..after]).filter(p) = [x, ..after.filter(p)] {
     have kept: [x, ..after].filter(p) = [x, ..after.filter(p)] := {
         rw(List::filter);
         rw(here);
@@ -95,10 +95,10 @@ theorem first_kept<A>(p: A → Bool, before: List<A>, x: A, after: List<A>, none
 
 // The word is at place `i`, and `i` is `n` if no line from `from` on has it.
 theorem next_line_with(word, xs: Text, m, n, from: u64, some: 0 < m.toNat(), whole: m.toNat() = word.len(), all: m.toNat() <= word.len(), fits: n.toNat() <= xs.len(), plain: ¬(Text::newline() ∈ word)):
-    let i = find_word(word, xs, m, n, from, some, all, fits);
+    let i := find_word(word, xs, m, n, from, some, all, fits);
 Text::fitting(xs.window(from.toNat(), n.toNat()), λ line => line.contains(word)) = if there: i < n {
-    let start = line_start(xs, from, i + 1, next_fits(fits, there));
-    let stop = line_stop(xs, n, i, fits);
+    let start := line_start(xs, from, i + 1, next_fits(fits, there));
+    let stop := line_stop(xs, n, i, fits);
     [xs.window(start.toNat(), stop.toNat()), ..Text::fitting(xs.window(stop.toNat(), n.toNat()), λ line => line.contains(word))]
 } else { [] } {
     let i := find_word(word, xs, m, n, from, some, all, fits);
@@ -106,7 +106,7 @@ Text::fitting(xs.window(from.toNat(), n.toNat()), λ line => line.contains(word)
     have some_word: 0 < word.len() := by omega;
     have ⟨before, here⟩ := find_word_finds(word, xs, m, n, from, some, all, fits);
     // Where nothing is found before `stop`, no line has the word.
-    have nothing: ∀ stop: ℕ, stop <= n.toNat() → stop <= i.toNat() → Text::fitting(xs.window(from.toNat(), stop), has) = [] := λ stop inside early => Text::none_fit(_, word, λ h => {
+    have nothing: ∀ stop <= n.toNat(), stop <= i.toNat() → Text::fitting(xs.window(from.toNat(), stop), has) = [] := λ stop inside early => Text::none_fit(_, word, λ h => {
         have ⟨k, after, ends, stands⟩ := Text::stands_from_has(word, xs, from.toNat(), stop, by omega, some_word, h);
         rw(whole.symm) in stands;
         have first := before(k, after, by omega, stands);
@@ -135,7 +135,7 @@ Text::fitting(xs.window(from.toNat(), n.toNat()), λ line => line.contains(word)
         have early: i.toNat() <= n.toNat() := by omega;
         have first: Text::fitting(xs.window(from.toNat(), start), has) = [] := nothing(start, le_trans(_, _, _, begun, early), begun);
         rw(whole) in stands;
-        have this: has(xs.window(start, stop)) = true := Text::contains_iff.mpr(Text::has_from_stands(word, xs, start, stop, i.toNat(), by omega, begun, by omega, stands));
+        have this: has(xs.window(start, stop)) := Text::contains_iff.mpr(Text::has_from_stands(word, xs, start, stop, i.toNat(), by omega, begun, by omega, stands));
         cong_fn(λ ls => ls.filter(has), lines).trans(first_kept(has, _, _, _, first, this))
     } else { nothing(n.toNat(), le_refl(_), by omega) }
 }
@@ -161,7 +161,7 @@ fn any_newline(t: Text) → Bool {
 theorem has_newline_is(t: Text): has_newline(t) = any_newline(t) { by ground(has_newline, Loop::each_same(has_newline::loop, Refl(), λ rest found => found || any_newline(rest), λ c rest found => by ground(any_newline), t, false)) }
 
 theorem no_newline({ t: Text }, none: any_newline(t) = false): ¬(Text::newline() ∈ t) {
-    match t generalizing (none) {
+    match t {
         [] => λ h => match h {},
         [c, ..rest] with (ih) => λ h => match h {
             Inl(here) => by ground(none, here, any_newline, Text::newline),
@@ -180,13 +180,13 @@ namespace WordLines {
     // The next line with the word in it, and what comes after it. A word that is empty or has a newline in it is for
     // the plain search, and so is a text that is longer than all memory.
     fn next(word, text: Text) → Option<(line: Text, rest: Text)> {
-        let m: u64 = BitVec::ofNat(word.len());
-        let n: u64 = BitVec::ofNat(text.len());
+        let m: u64 := BitVec::ofNat(word.len());
+        let n: u64 := BitVec::ofNat(text.len());
         if usable: 0 < m.toNat() ∧ m.toNat() = word.len() ∧ n.toNat() = text.len() ∧ has_newline(word) = false {
-            let i = find_word(word, text, m, n, 0, usable.left, all_of(usable.right.left), all_of(usable.right.right.left));
+            let i := find_word(word, text, m, n, 0, usable.left, all_of(usable.right.left), all_of(usable.right.right.left));
             if there: i.toNat() < n.toNat() {
-                let start = line_start(text, 0, i + 1, next_fits(all_of(usable.right.right.left), there));
-                let stop = line_stop(text, n, i, all_of(usable.right.right.left));
+                let start := line_start(text, 0, i + 1, next_fits(all_of(usable.right.right.left), there));
+                let stop := line_stop(text, n, i, all_of(usable.right.right.left));
                 Some((text.window(start.toNat(), stop.toNat()), text.window(stop.toNat(), n.toNat())))
             } else { None }
         } else { plain(word, text) }

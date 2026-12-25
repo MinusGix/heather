@@ -45,7 +45,7 @@ theorem find_word_on(word, xs: List<u8>, m, n, i: u64, some: 0 < m.toNat(), all:
 
 // The first place from `from` on where the word stands and both walks say yes, or `n`.
 fn find_near(word: List<u8>, back, on: SideTable, xs: List<u8>, m, n, from: u64, some: 0 < m.toNat(), all: m.toNat() <= word.len(), fits: n.toNat() <= xs.len()) → u64 {
-    let mut i = find_word(word, xs, m, n, from, some, all, fits);
+    let mut i := find_word(word, xs, m, n, from, some, all, fits);
     while i.toNat() < n.toNat() && ! goes_around(back, on, xs, m, n, from, i, fits, by omega) decreasing n.toNat() - i.toNat() {
         have further := find_word_on(word, xs, m, n, i, some, all, fits, by omega);
         i := find_word(word, xs, m, n, i + 1, some, all, fits);
@@ -77,7 +77,7 @@ struct Around::Tables(p: Around, back, on: SideTable) {
 }
 
 theorem this_line_plain(w, more: List<ℕ>, none: ¬(10 ∈ w)): this_line(w ++ more) = w ++ this_line(more) {
-    match w generalizing (none) {
+    match w {
         [] => Refl(),
         [c, ..rest] with (ih) => {
             have other: ¬(c = 10) := λ same => none(Inl(same.symm));
@@ -111,7 +111,7 @@ theorem drop_window<A>(xs: List<A>, from, n, k: ℕ): xs.window(from, n).drop(k)
 // The word stands at place `from + q` of the buffer, which is place `q` of the text.
 theorem stands_text({ word, xs: Text }, { from, n, q: ℕ }, fits: n <= xs.len(), inside: from + q + word.len() <= n): WordPlaces::Stands(word, xs, word.len(), from + q) ↔ xs.window(from, n).drop(q) = word ++ xs.window(from, n).drop(q + word.len()) {
     let text := xs.window(from, n);
-    have letter: ∀ j: ℕ, j < word.len() → text.drop(q).get(j) = xs.get(from + q + j) := λ j less => {
+    have letter: ∀ j < word.len(), text.drop(q).get(j) = xs.get(from + q + j) := λ j less => {
         have there: from + (q + j) < n := by omega;
         have sum: from + (q + j) = from + q + j := by omega;
         have here := nth_window(xs, there);
@@ -358,7 +358,7 @@ theorem FirstNear::next_line({ p: Around }, { xs: Text }, { n, from, i, start, s
         rw(p_is, in_line.place_is, l.line, line_is, in_line.letters_are, Place::line, rev_involutive(Regex::byte_codes(u)));
         Refl()
     };
-    have this: has(xs.window(start, stop)) = true := (p.wants_iff(_)).mpr(⟨text.place(l.p), here, around⟩);
+    have this: has(xs.window(start, stop)) := (p.wants_iff(_)).mpr(⟨text.place(l.p), here, around⟩);
     have early: from + l.at.before.len() <= i := {
         have begin := l.begin;
         have before := l.before;
@@ -392,10 +392,10 @@ theorem FirstNear::no_line({ p: Around }, { xs: Text }, { n, from, i: ℕ }, fou
 
 // **The line around the found place is the next one with a match, and with `n` no line has one.**
 theorem next_line_near({ p: Around }, { back, on: SideTable }, t: p.Tables(back, on), xs: Text, m, n, from: u64, size: m.toNat() = p.word.len(), some: 0 < m.toNat(), all: m.toNat() <= p.word.len(), fits: n.toNat() <= xs.len()):
-    let i = find_near(p.word, back, on, xs, m, n, from, some, all, fits);
+    let i := find_near(p.word, back, on, xs, m, n, from, some, all, fits);
 p.pattern().grep(xs.window(from.toNat(), n.toNat())) = if there: i.toNat() < n.toNat() {
-    let start = line_start(xs, from, i + 1, next_fits(fits, there));
-    let stop = line_stop(xs, n, i, fits);
+    let start := line_start(xs, from, i + 1, next_fits(fits, there));
+    let stop := line_stop(xs, n, i, fits);
     [xs.window(start.toNat(), stop.toNat()), ..p.pattern().grep(xs.window(stop.toNat(), n.toNat()))]
 } else { [] } {
     let i := find_near(p.word, back, on, xs, m, n, from, some, all, fits);

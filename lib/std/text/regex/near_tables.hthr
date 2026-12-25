@@ -62,11 +62,11 @@ namespace Around {
 // # Counting
 // How many lines have a match.
 fn count_near(word: Text, back, on: SideTable, xs: List<u8>, m, n: u64, some: 0 < m.toNat(), all: m.toNat() <= word.len(), fits: n.toNat() <= xs.len()) → u64 {
-    let mut from: u64 = 0;
-    let mut count: u64 = 0;
+    let mut from: u64 := 0;
+    let mut count: u64 := 0;
     while from < n {
-        let i = find_near(word, back, on, xs, m, n, from, some, all, fits);
-        let stop = line_stop(xs, n, i, fits);
+        let i := find_near(word, back, on, xs, m, n, from, some, all, fits);
+        let stop := line_stop(xs, n, i, fits);
         if i < n && from < stop {
             from := stop;
             count := count + 1;

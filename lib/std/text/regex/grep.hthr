@@ -12,10 +12,10 @@ theorem Pattern::grep_iff(p: Pattern, text, line: Text): line ∈ p.grep(text) �
 // # How many there are
 // `grep -c`, with a table for the pattern.
 fn count_lines(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut from: u64 = 0;
-    let mut count: u64 = 0;
+    let mut from: u64 := 0;
+    let mut count: u64 := 0;
     while from < n {
-        let stop = find_line(class, next, start, xs, n, from, fits);
+        let stop := find_line(class, next, start, xs, n, from, fits);
         if from < stop && stop <= n {
             from := stop;
             count := count + 1;
@@ -184,7 +184,7 @@ namespace Pattern {
         have line := tells_search(tells.finer(λ c e like => (p.newline_alike(like)).right), p.follows_start(Nothing), λ c e like => (p.newline_alike(like)).left);
         rw(has_table) in has;
         rw(table);
-        match found: p.found_table() generalizing (has) {
+        match found: p.found_table() {
             None => by ground(has),
             Some(t) => {
                 p.in_line().search().table_is([None, Some(p.in_line().start)], line, p.line_kinds, λ s m => match m {

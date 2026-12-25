@@ -153,8 +153,8 @@ namespace Pattern {
     }
 
     theorem over_none({ a, b: Place }, h: a.Over([], b)): b = a {
-        match a generalizing (h) {
-            Place { behind, ahead } => match b generalizing (h) {
+        match a {
+            Place { behind, ahead } => match b {
                 Place { behind, ahead } => by ground(h, Place::Over, List::rev),
             },
         }
@@ -290,7 +290,7 @@ namespace Pattern {
     {
         match n {
             0 => λ same => Inl(⟨same.symm, Refl()⟩),
-            Succ(n) with (ih) => λ ⟨m, turn, run⟩ => match f(m).mp(turn) {
+            n + 1 with (ih) => λ ⟨m, turn, run⟩ => match f(m).mp(turn) {
                 Inl(⟨same, _⟩) => {
                     rw(same) in run;
                     ih(run)

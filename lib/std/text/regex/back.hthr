@@ -104,7 +104,7 @@ namespace Pattern {
     {
         match n {
             0 => λ a b same => cong_fn(Place::turned, same.symm),
-            Succ(n) with (ih) => λ a b ⟨m, step, run⟩ => std::core::relation::transition::StarN::snoc(p.Goes(), n, b.turned(), m.turned(), a.turned(), ih(m, b, run), f(a, m, step)),
+            n + 1 with (ih) => λ a b ⟨m, step, run⟩ => std::core::relation::transition::StarN::snoc(p.Goes(), n, b.turned(), m.turned(), a.turned(), ih(m, b, run), f(a, m, step)),
         }
     }
 

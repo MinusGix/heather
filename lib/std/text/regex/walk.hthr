@@ -130,8 +130,8 @@ theorem Dfa::answer_stays<S>({ d: Dfa<S> }, { sure: S → Option<Bool> }, a: Ans
 fn walk_answer(class: List<u8>, next: List<u16>, dead, row: u64) → Bool { if dead < row { ByteTable::step(class, next, row, 10) == 0 } else { row == 0 } }
 
 fn walk_on(class: List<u8>, next: List<u16>, dead, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → Bool {
-    let mut row = start;
-    let mut i = from;
+    let mut row := start;
+    let mut i := from;
     while i < n && dead < row {
         row := ByteTable::step(class, next, row, xs[i]);
         i := i + 1;
@@ -141,8 +141,8 @@ fn walk_on(class: List<u8>, next: List<u16>, dead, start: u64, xs: List<u8>, n, 
 
 // From `at` back to `from`. The first letter it reads is the one before `at`.
 fn walk_back(class: List<u8>, next: List<u16>, dead, start: u64, xs: List<u8>, from, at: u64, fits: at.toNat() <= xs.len()) → Bool {
-    let mut row = start;
-    let mut i = at;
+    let mut row := start;
+    let mut i := at;
     while from < i && i <= at && dead < row {
         i := i - 1;
         row := ByteTable::step(class, next, row, xs[i]);
@@ -173,7 +173,7 @@ theorem Answer::row_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<
 {
     have wide := right.wide;
     let ⟨i, there, place, _⟩ := here;
-    match i generalizing (there, place) {
+    match i {
         0 => ⟨⟨λ _ => (Option::some_inj(_, _, there)).symm, λ _ => BitVec::toNat_inj(row, 0, by omega)⟩, Inr(Inl((Option::some_inj(_, _, there)).symm))⟩,
         Succ(0) => {
             have no: a = No := (Option::some_inj(_, _, there)).symm;
@@ -182,11 +182,11 @@ theorem Answer::row_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<
                 false_elim(by omega)
             }, λ yes => by ground(yes, no)⟩, Inr(Inr(no))⟩
         },
-        Succ(Succ(j)) => {
+        j + 2 => {
             have far: Succ(Succ(j)) * t.width = j * t.width + t.width + t.width := by ring;
-            have some: ¬(a = Yes) := match j generalizing (there) {
+            have some: ¬(a = Yes) := match j {
                 0 => λ yes => by ground(there, yes),
-                Succ(k) => λ yes => {
+                k + 1 => λ yes => {
                     rw(yes) in there;
                     right.fresh(Yes, nth_mem(right.more, k, Yes, there), Inl(Refl()))
                 },
@@ -242,7 +242,7 @@ theorem Walking::next<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<B
 // The loop is through when the answer is known or the line is read.
 theorem Walking::ends<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, { right: t.Walks(d, sure) }, { dead, row: u64 }, second: dead.toNat() = t.width, { left: List<ℕ> }, { b: Bool }, h: Walking(right, row, left, Answer::is(b)), over: dead.toNat() < row.toNat() → left = []): walk_answer(t.class, t.next, dead, row) = b {
     let ⟨a, here, ends⟩ := h;
-    have yes: ∀ row: u64, ∀ x: Answer<S>, (row = 0 ↔ x = Yes) → x = Answer::is(b) → ((row == 0): Bool) = b := λ row x zero is => match b generalizing (is) {
+    have yes: ∀ row: u64, ∀ x: Answer<S>, (row = 0 ↔ x = Yes) → x = Answer::is(b) → ((row == 0): Bool) = b := λ row x zero is => match b {
         true => by ground(zero, is, Answer::is),
         false => force_false(_, λ h => {
             have there: row = 0 := by ground(h);

@@ -21,7 +21,7 @@ struct InLine(text, before, u, v, end, rest: Text) {
 }
 
 theorem this_line_stops(w, more: List<ℕ>, none: ¬(10 ∈ w), stops: more = [] ∨ ∃ rest: List<ℕ>, more = [10, ..rest]): this_line(w ++ more) = w {
-    match w generalizing (none) {
+    match w {
         [] => match stops {
             Inl(end) => {
                 rw(end);
@@ -173,7 +173,7 @@ theorem only_line(text: Text, { line: Text }, m: line ∈ text.last_line()): lin
 
 theorem Text::whole_line(text: Text, { line: Text }, m: line ∈ text.lines()): WholeLine(text, line) decreases text.len() {
     rw(text.lines_cut) in m;
-    match cut: text.cut() generalizing (m) {
+    match cut: text.cut() {
         None => {
             have none: ¬(Text::newline() ∈ text) := Text::cut_none(cut);
             have ⟨same, some⟩ := only_line(text, m);
@@ -209,7 +209,7 @@ theorem Text::whole_line(text: Text, { line: Text }, m: line ∈ text.lines()): 
 theorem last_of<A>({ before, w, b: List<A> }, { c: A }, joined: before ++ w = b ++ [c], some: 0 < w.len()): c ∈ w {
     have turned: w.rev() ++ before.rev() = [c, ..b.rev()] := (rev_append(before, w)).symm.trans((cong_fn(List::rev, joined)).trans(rev_append(b, [c])));
     have size := rev_len(w);
-    Mem::reverse.mp(match w.rev() generalizing (turned, size) {
+    Mem::reverse.mp(match w.rev() {
         [] => {
             have none: 0 = w.len() := size;
             false_elim(by omega)

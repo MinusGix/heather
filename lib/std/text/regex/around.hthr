@@ -38,7 +38,7 @@ theorem Place::over_line({ a, b: Place }, { w: List<ℕ> }, over: a.Over(w, b)):
 theorem runs_line({ R: Place → Place → Type }, f: ∀ a, b: Place, R(a, b) → a.line() = b.line(), n: ℕ): ∀ a, b: Place, std::core::relation::transition::StarN(R, n, a, b) → a.line() = b.line() {
     match n {
         0 => λ a b same => cong_fn(Place::line, same),
-        Succ(_) with (ih) => λ a b ⟨m, step, run⟩ => (f(a, m, step)).trans(ih(m, b, run)),
+        _ + 1 with (ih) => λ a b ⟨m, step, run⟩ => (f(a, m, step)).trans(ih(m, b, run)),
     }
 }
 
@@ -133,7 +133,7 @@ namespace Pattern {
                 if stops: o.paths.any(certain) {
                     have yes: b = true := by ground(known);
                     rw(yes);
-                    have done: ∀ ahead: Option<ℕ>, o.done(ahead) = true := λ ahead => {
+                    have done: ∀ ahead: Option<ℕ>, o.done(ahead) := λ ahead => {
                         let ⟨q, m, certain⟩ := List::any_iff.mp(stops);
                         List::any_iff.mpr(⟨q, m, q.certain_stays(certain)⟩)
                     };
@@ -229,7 +229,7 @@ theorem Pattern::walk_is(p: Pattern, behind: Side, has: p.has_walk(behind)): (p.
     have answers := answer_tells(tells.finer(λ c e like => (p.newline_alike(like)).right), sure, λ c e like => (p.newline_alike(like)).left);
     rw(Pattern::has_walk) in has;
     rw(Pattern::walk);
-    match found: p.found_walk(behind) generalizing (has) {
+    match found: p.found_walk(behind) {
         None => by ground(has),
         Some(t) => {
             (p.from_here(behind)).to_answer(sure).table_is([Yes, No, Going((p.from_here(behind)).start)], answers, p.line_kinds, λ a m => match m {

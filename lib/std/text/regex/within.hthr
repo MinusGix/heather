@@ -179,7 +179,7 @@ namespace Pattern {
     // Does it begin here, where `behind` stands before the place?
     fn from_here(p: Pattern, behind: Side) → Dfa<Option<Open>> { follow([], Open::at(behind, [p])) }
 
-    theorem follow_none(again: List<Pattern>, start: Open, w: List<ℕ>): (follow(again, start)).run_from(None, w) = true {
+    theorem follow_none(again: List<Pattern>, start: Open, w: List<ℕ>): (follow(again, start)).run_from(None, w) {
         match w {
             [] => Refl(),
             [_, .._] with (ih) => ih,
@@ -580,11 +580,11 @@ namespace Pattern {
 
     theorem seq_alike({ p, q: Pattern }, { c, e: ℕ }, f: p.alike(c, e), g: q.alike(c, e)): (p.seq(q)).alike(c, e) {
         have both: Pattern::Seq(p, q).alike(c, e) := (Bool::and_true_iff(_, _)).mpr(⟨f, g⟩);
-        match p generalizing (f, both) {
+        match p {
             Plain(r) => {
                 rw(seq);
                 if _ { g } else {
-                    match q generalizing (g, both) {
+                    match q {
                         Plain(_) => Regex::seq_alike(f, g),
                         _ => both,
                     }
@@ -677,12 +677,12 @@ namespace Pattern {
 
     fn finds(p: Pattern, line: String) → Bool { p.in_line().run(Regex::codes(line)) }
 
-    theorem at_the_start: finds(Seq(At(Start), word_cat), "cat, dog") = true ∧ finds(Seq(At(Start), word_cat), "a cat") = false { ⟨Refl(), Refl()⟩ }
+    theorem at_the_start: finds(Seq(At(Start), word_cat), "cat, dog") ∧ finds(Seq(At(Start), word_cat), "a cat") = false { ⟨Refl(), Refl()⟩ }
 
-    theorem at_the_end: finds(Seq(word_cat, At(End)), "a cat") = true ∧ finds(Seq(word_cat, At(End)), "cats") = false { ⟨Refl(), Refl()⟩ }
+    theorem at_the_end: finds(Seq(word_cat, At(End)), "a cat") ∧ finds(Seq(word_cat, At(End)), "cats") = false { ⟨Refl(), Refl()⟩ }
 
-    theorem alone: finds(Seq(At(WordEdge), Seq(word_cat, At(WordEdge))), "a cat.") = true ∧ finds(Seq(At(WordEdge), Seq(word_cat, At(WordEdge))), "bobcat, cats") = false { ⟨Refl(), Refl()⟩ }
+    theorem alone: finds(Seq(At(WordEdge), Seq(word_cat, At(WordEdge))), "a cat.") ∧ finds(Seq(At(WordEdge), Seq(word_cat, At(WordEdge))), "bobcat, cats") = false { ⟨Refl(), Refl()⟩ }
 
     // Only the empty line has its start where its end is.
-    theorem empty_line: finds(Seq(At(Start), At(End)), "") = true ∧ finds(Seq(At(Start), At(End)), " ") = false { ⟨Refl(), Refl()⟩ }
+    theorem empty_line: finds(Seq(At(Start), At(End)), "") ∧ finds(Seq(At(Start), At(End)), " ") = false { ⟨Refl(), Refl()⟩ }
 }

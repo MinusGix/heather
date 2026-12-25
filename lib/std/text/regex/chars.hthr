@@ -23,7 +23,7 @@ namespace Utf8 {
     fn written(n, mark, x: ℕ) → List<ℕ> {
         match n {
             0 => [mark + x],
-            Succ(n) => written(n, mark, x / 64) ++ [128 + x % 64],
+            n + 1 => written(n, mark, x / 64) ++ [128 + x % 64],
         }
     }
 
@@ -103,7 +103,7 @@ namespace Regex {
     fn written_range(n, mark, lo, hi: ℕ) → Regex {
         match n {
             0 => Range(mark + lo, mark + hi),
-            Succ(n) => {
+            n + 1 => {
                 let block := λ(from, to, first, last: ℕ) => written_range(n, mark, from, to).seq(Range(128 + first, 128 + last));
                 if lo / 64 = hi / 64 { block(lo / 64, lo / 64, lo % 64, hi % 64) } else {
                     let from := (lo + 63) / 64;
@@ -133,7 +133,7 @@ namespace Regex {
     theorem written_range_iff(n, mark: ℕ): ∀ lo, hi: ℕ, lo <= hi → ∀ w: List<ℕ>, written_range(n, mark, lo, hi).Denotes(w) ↔ Written(n, mark, λ x => lo <= x ∧ x <= hi, w) {
         match n {
             0 => λ lo hi _ w => ⟨λ ⟨c, one, low, high⟩ => ⟨c - mark, by rw(one, Utf8::written, (by omega: mark + (c - mark) = c)), by omega, by omega⟩, λ ⟨x, is, low, high⟩ => ⟨mark + x, is, by omega, by omega⟩⟩,
-            Succ(n) with (ih) => λ lo hi least w => {
+            n + 1 with (ih) => λ lo hi least w => {
                 rw(written_range);
                 if together: lo / 64 = hi / 64 {
                     (block_iff(ih(lo / 64, lo / 64, le_refl(_)), lo % 64, hi % 64, by omega, w)).trans(⟨λ ⟨x, is, tens, ones⟩ => ⟨x, is, by omega, by omega⟩, λ ⟨x, is, low, high⟩ => ⟨x, is, ⟨by omega, by omega⟩, by omega, by omega⟩⟩)

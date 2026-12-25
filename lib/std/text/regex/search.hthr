@@ -26,8 +26,8 @@ fn Dfa::search<S>(line: Dfa<S>) → Dfa<Option<S>> {
 // Where the first line from `from` on that is wanted stops, or `from` if there is none. `class` and
 // `next` are a table for `line.search`. The row for `None` is 0, and `start` is the one to begin with.
 fn find_line(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut row = start;
-    let mut i = from;
+    let mut row := start;
+    let mut i := from;
     while i < n && row != 0 {
         row := ByteTable::step(class, next, row, xs[i]);
         i := i + 1;
@@ -59,7 +59,7 @@ theorem letters_plain(t: Text, plain: t.cut() = None): letters(t) = Regex::byte_
             rw(Text::cut) in plain;
             if newline: c = Text::newline() { by ground(plain, newline) } else {
                 have other: ¬(c.toNat() = 10) := λ same => newline(BitVec::toNat_inj(c, Text::newline(), same));
-                match open: Text::cut(rest) generalizing (plain) {
+                match open: Text::cut(rest) {
                     None => by ground(ih(open), other, letters, Regex::byte_codes),
                     Some(_) => by ground(plain, newline),
                 }
@@ -118,7 +118,7 @@ theorem plain_has_none(line: Text, plain: line.cut() = None): ¬(10 ∈ line) {
         [c, ..rest] with (ih) => {
             rw(Text::cut) in plain;
             if newline: c = Text::newline() { by ground(plain, newline) } else {
-                match open: Text::cut(rest) generalizing (plain) {
+                match open: Text::cut(rest) {
                     None => λ h => match h {
                         Inl(same) => newline(same.symm),
                         Inr(more) => ih(open, more),
@@ -167,7 +167,7 @@ theorem reads_next<S>({ d: Dfa<S> }, { text: Text }, { k: ℕ }, { q: S }, h: Re
         rw(newline) in skipped;
         rw(newline) in longer;
         rw(ran, skipped.symm) in line;
-        match wants: d.accept(q) generalizing (line) {
+        match wants: d.accept(q) {
             true => Found {
                 before: p.before, line: p.line ++ [10], rest: after, whole: whole, place: by omega, some: by omega, first: line, one: λ j before here => {
                     rw(nth_append_lt(p.line, [10], j, by omega)) in here;
@@ -226,17 +226,17 @@ theorem tells_search<S>({ d: Dfa<S> }, { alike: ℕ → ℕ → Bool }, { good: 
 theorem row_is_none<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), { row: u64 }, { s: Option<S> }, here: t.Is([None, Some(d.start), ..right.more], row, s)): row = 0 ↔ s = None {
     have wide := right.wide;
     let ⟨i, there, place, _⟩ := here;
-    match i generalizing (there, place) {
+    match i {
         0 => ⟨λ _ => (Option::some_inj(_, _, there)).symm, λ _ => BitVec::toNat_inj(row, 0, by omega)⟩,
-        Succ(j) => ⟨λ zero => {
+        j + 1 => ⟨λ zero => {
             have none: row.toNat() = 0 := cong_fn(λ r => r.toNat(), zero);
             have some: Succ(j) * t.width = j * t.width + t.width := by ring;
             false_elim(by omega)
         }, λ none => {
             rw(none) in there;
-            match j generalizing (there) {
+            match j {
                 0 => by ground(there),
-                Succ(k) => false_elim(right.fresh(None, nth_mem(right.more, k, None, there), Inl(Refl()))),
+                k + 1 => false_elim(right.fresh(None, nth_mem(right.more, k, None, there), Inl(Refl()))),
             }
         }⟩,
     }
@@ -247,7 +247,7 @@ theorem row_is_none<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), { 
 fn Next<S>(d: Dfa<S>, text: Text, k: ℕ) → Sort {
     match k {
         0 => d.wanted(text) = [],
-        Succ(_) => Found(d, text, k),
+        _ + 1 => Found(d, text, k),
     }
 }
 
@@ -264,7 +264,7 @@ theorem Walked::more<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), {
     Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, ByteTable::step(t.class, t.next, row, xs[i]), i + 1)
 {
     let ⟨after, inside, state, row_of, reads⟩ := h;
-    match state generalizing (row_of, reads) {
+    match state {
         None => false_elim(going((row_is_none(right, row_of)).mpr(Refl()))),
         Some(q) => {
             have on: (i + 1).toNat() = i.toNat() + 1 := by omega;
@@ -283,7 +283,7 @@ theorem Walked::more<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), {
 }
 
 theorem walk_ends<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), start: u64, first: start.toNat() = t.width, xs: Text, n, from: u64, fits: n.toNat() <= xs.len(), inside: from.toNat() <= n.toNat()):
-    let p = find_line::loop(t.class, t.next, start, xs, n, from, fits).run((start, from));
+    let p := find_line::loop(t.class, t.next, start, xs, n, from, fits).run((start, from));
 Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i) ∧ (p.row = 0 ∨ p.i = n)
 {
     apply Loop::repeat_rule(find_line::loop(t.class, t.next, start, xs, n, from, fits), Refl(), λ(p: (row: u64, i: u64)) => Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i), λ(p: (row: u64, i: u64)) => Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i) ∧ (p.row = 0 ∨ p.i = n));
@@ -327,7 +327,7 @@ theorem last_is_newline(before, line: Text, fresh: before = [] ∨ ∃ b: Text, 
             false_elim(plain_has_none(line, plain, there))
         }, λ none => by omega⟩
     } else {
-        have none: line = [] := match line generalizing (begun) {
+        have none: line = [] := match line {
             [] => Refl(),
             [_, .._] => false_elim(begun(by omega)),
         };
@@ -401,21 +401,21 @@ theorem nothing_there<A>(xs: List<A>, none: xs.len() = 0): xs = [] {
 }
 
 theorem Found::next<S>({ d: Dfa<S> }, { text: Text }, { k: ℕ }, h: Found(d, text, k)): Next(d, text, k) {
-    match k generalizing (h) {
+    match k {
         0 => {
             have place := h.place;
             have some := h.some;
             false_elim(by omega)
         },
-        Succ(_) => h,
+        _ + 1 => h,
     }
 }
 
 // What `find_line` answers when its loop is through.
 theorem Next::found<S>({ d: Dfa<S> }, { text: Text }, { k: ℕ }, h: Next(d, text, k), some: 0 < k): Found(d, text, k) {
-    match k generalizing (h) {
+    match k {
         0 => false_elim(by omega),
-        Succ(_) => h,
+        _ + 1 => h,
     }
 }
 
@@ -428,7 +428,7 @@ fn answer(class: List<u8>, next: List<u16>, xs: List<u8>, n, from: u64, fits: n.
 }
 
 theorem refused<P>({ b: Bool }, says: P ↔ b, no: ¬P): b = false {
-    match b generalizing (says) {
+    match b {
         true => false_elim(no(says.mpr(Refl()))),
         false => Refl(),
     }
@@ -470,12 +470,12 @@ theorem either_right<S>({ d: Dfa<S> }, { text: Text }, { from, i, to: u64 }, aft
 }
 
 theorem answer_right<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), { xs: Text }, { n, from, row, i: u64 }, fits: n.toNat() <= xs.len(), walked: Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, row, i), ends: row = 0 ∨ i = n):
-    let stop = (answer(t.class, t.next, xs, n, from, fits, row, i)).toNat();
+    let stop := (answer(t.class, t.next, xs, n, from, fits, row, i)).toNat();
 from.toNat() <= stop ∧ Next(d, xs.window(from.toNat(), n.toNat()), stop - from.toNat())
 {
     let ⟨after, below, state, row_of, reads⟩ := walked;
     apply either_right(after);
-    match state generalizing (row_of, reads) {
+    match state {
         None => Inl(⟨{
             have zero := (row_is_none(right, row_of)).mpr(Refl());
             by ground(answer, zero)
@@ -519,7 +519,7 @@ from.toNat() <= stop ∧ Next(d, xs.window(from.toNat(), n.toNat()), stop - from
 
 // From `from` on, `find_line` stops after the first line that is wanted, or at `from` if there is none.
 theorem find_line_finds<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), start: u64, first: start.toNat() = t.width, xs: Text, n, from: u64, fits: n.toNat() <= xs.len(), inside: from.toNat() <= n.toNat()):
-    let stop = (find_line(t.class, t.next, start, xs, n, from, fits)).toNat();
+    let stop := (find_line(t.class, t.next, start, xs, n, from, fits)).toNat();
 from.toNat() <= stop ∧ Next(d, xs.window(from.toNat(), n.toNat()), stop - from.toNat())
 {
     have ⟨walked, ends⟩ := walk_ends(right, start, first, xs, n, from, fits, inside);
@@ -546,9 +546,9 @@ theorem found_there<S>({ d: Dfa<S> }, xs: Text, n, from, stop: u64, fits: n.toNa
 }
 
 theorem Next::inside<S>({ d: Dfa<S> }, { text: Text }, { k: ℕ }, h: Next(d, text, k)): k <= text.len() {
-    match k generalizing (h) {
+    match k {
         0 => by omega,
-        Succ(_) => {
+        _ + 1 => {
             have parts := len_append(h.before, h.line ++ h.rest);
             have more := len_append(h.line, h.rest);
             have place := h.place;
@@ -569,7 +569,7 @@ theorem find_line_inside<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d
 
 // The lines from `from` on that are wanted are the one that is found, and those that come after it.
 theorem next_line<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), start: u64, first: start.toNat() = t.width, xs: Text, n, from: u64, fits: n.toNat() <= xs.len(), inside: from.toNat() <= n.toNat(), there: (find_line(t.class, t.next, start, xs, n, from, fits)).toNat() <= xs.len()):
-    let stop = find_line(t.class, t.next, start, xs, n, from, fits);
+    let stop := find_line(t.class, t.next, start, xs, n, from, fits);
 d.wanted(xs.window(from.toNat(), n.toNat())) = if stop = from { [] } else { [xs.window((line_start(xs, from, stop, there)).toNat(), stop.toNat()), ..d.wanted(xs.window(stop.toNat(), n.toNat()))] }
 {
     have ⟨after, next⟩ := find_line_finds(right, start, first, xs, n, from, fits, inside);
