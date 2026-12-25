@@ -358,24 +358,32 @@ impl Ground<'_, '_, '_> {
     }
 
     /// The number `x` of a word that is a sum or a difference, where that fits.
-    fn about_words(&mut self, s: &State, x: Local, word: Local, limit: Local) -> Result<Option<Fact>> {
+    pub(super) fn word_sum(&mut self, s: &State, x: Local) -> Result<Option<Equation>> {
+        let (N::Global(f, _), args) = self.el.a.head_args(x) else { return Ok(None) };
+        let (Some(Known::Number), &[width, word]) = (self.known.get(&f), &args[..]) else { return Ok(None) };
         let (N::Global(id, _), args) = self.el.a.head_args(word) else { return Ok(None) };
-        let &[width, a, b, carry] = &args[..] else { return Ok(None) };
-        if carry != self.truth[0] { return Ok(None) }
+        let &[_, a, b, carry] = &args[..] else { return Ok(None) };
+        if carry != self.truth[0] || self.less.contains(&x) { return Ok(None) }
         let is = |g: &Self, name| g.el.module.known(name) == Some(id);
         let sum = is(self, "BitVec::add_bits");
         if !sum && !is(self, "BitVec::sub_bits") { return Ok(None) }
         let Some(law) = self.el.module.known(if sum { "Word::sum_fits" } else { "Word::difference_fits" }) else { return Ok(None) };
-        let (nat, m, n) = (self.el.a.put(N::Nat)?, self.operation(Known::Number, &[width, a])?, self.operation(Known::Number, &[width, b])?);
+        let (m, n) = (self.operation(Known::Number, &[width, a])?, self.operation(Known::Number, &[width, b])?);
         let (m, n) = (self.value(m)?, self.value(n)?);
-        let (whole, part) = if sum { (x, m) } else { (m, x) };
-        let parts = self.operation(Known::Plus, &[part, n])?;
-        let claim = if sum { self.operation(Known::Lt, &[parts, limit])? } else { self.operation(Known::Le, &[n, m])? };
-        let Some(fits) = self.proved(s, claim)? else { return Ok(None) };
+        let right = self.operation(if sum { Known::Plus } else { Known::Minus }, &[m, n])?;
+        let claim = if sum {
+            let two = self.el.a.put(N::Lit(2))?;
+            let limit = self.operation(Known::Arithmetic, &[two, width])?;
+            let limit = self.value(limit)?;
+            self.operation(Known::Lt, &[right, limit])?
+        } else { self.operation(Known::Le, &[n, m])? };
+        self.less.push(x);
+        let fits = self.proved(s, claim);
+        self.less.pop();
+        let Some(fits) = fits? else { self.waiting_sums = true; return Ok(None) };
         let Some(is) = self.number_in(width, n)? else { return Ok(None) };
-        let law = self.global(law)?;
-        let prop = if sum { self.equal(nat, whole, parts)? } else { self.equal(nat, parts, whole)? };
-        Ok(Some(Fact { prop, proof: self.el.a.apply(law, &[width, a, b, n, is, fits])? }))
+        let (nat, law) = (self.el.a.put(N::Nat)?, self.global(law)?);
+        Ok(Some(Equation { ty: nat, left: x, right: self.value(right)?, proof: self.el.a.apply(law, &[width, a, b, n, is, fits])? }))
     }
 
     /// A proof that `n` is the number of the word it comes from. For a literal the kernel would add up the bits.
@@ -400,12 +408,7 @@ impl Ground<'_, '_, '_> {
             let limit = self.operation(Known::Arithmetic, &[two, a])?;
             let limit = self.value(limit)?;
             let mut out = vec![Fact { prop: self.operation(Known::Lt, &[x, limit])?, proof: self.el.a.apply(law, &[a, b])? }];
-            if !self.less.contains(&x) {
-                self.less.push(x);
-                let fits = self.about_words(s, x, b, limit);
-                self.less.pop();
-                out.extend(fits?);
-            }
+            if let Some(e) = self.word_sum(s, x)? { out.push(Fact { prop: self.equal(e.ty, x, e.right)?, proof: e.proof }); }
             return Ok(out);
         }
         if k == Known::Minus {

@@ -140,11 +140,11 @@ namespace Word {
         n: ℕ, x, y: BitVec(n), k: ℕ,
         is: k = y.toNat(),
         h: k <= x.toNat(),
-    ): x.sub_bits(y, false).toNat() + k = x.toNat() {
+    ): x.sub_bits(y, false).toNat() = x.toNat() - k {
         rw(is);
         rw(is) in h;
         match sub_known(n, x, y) {
-            Inl(fits) => fits.right,
+            Inl(fits) => by omega,
             Inr(less) => false_elim(lt_irrefl(_, lt_of_lt_of_le(_, _, _, less.left, h))),
         }
     }

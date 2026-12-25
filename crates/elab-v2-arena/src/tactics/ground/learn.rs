@@ -543,6 +543,7 @@ impl Ground<'_, '_, '_> {
         if let Some(e) = self.told_value(s, x)? { return Ok(Some(e)) }
         if let Some(e) = self.past_sum(x)? { return Ok(Some(e)) }
         if let Some(e) = self.number_of_word(x)? { return Ok(Some(e)) }
+        if let Some(e) = self.word_sum(s, x)? { return Ok(Some(e)) }
         if let Some(e) = self.digits(s, x)? { return Ok(Some(e)) }
         if !self.rules.is_empty() && let Some(e) = self.rule_at(s, x)? { return Ok(Some(e)) }
         Ok(None)
@@ -686,7 +687,7 @@ impl Ground<'_, '_, '_> {
                 for x in new { if !self.plain.contains(&x) { self.given.insert(x); } }
             }
             let more = self.discharge(s)?
-                || self.rules.iter().any(|r| r.is_conditional()) && self.renewed(s)?
+                || (self.waiting_sums || self.rules.iter().any(|r| r.is_conditional())) && self.renewed(s)?
                 || self.refresh_rules(s)? && self.renewed(s)?;
             if !more { return Ok(None) }
         }
@@ -809,6 +810,21 @@ impl Ground<'_, '_, '_> {
     /// Learn what a listed `P ↔ Q` says for this claim. Whether that is all of it.
     fn say(&mut self, s: &mut State, claim: Local, proof: Local) -> Result<bool> {
         if self.sides.is_empty() || s.said.contains(&claim) { return Ok(false) }
+        // `f(x) ↔ P(x)` is about `f(x) = true`, so `f(x) = false` says `¬P(x)`.
+        if let N::Id(ty, x, no) = self.el.a.get(claim) && ty == self.boolean && no == self.truth[0] && !self.truth.contains(&x) {
+            let test = self.equal(ty, x, self.truth[1])?;
+            if let Some((other, _, back)) = self.side_of(s, test)? {
+                s.said.push(claim);
+                let h = self.variable(other)?;
+                let yes = self.el.a.put(N::App(back, h))?;
+                let motive = self.motive_of(ty, x, |g, y, _| g.equal(ty, y, g.truth[1]))?;
+                let both = self.el.a.put(N::J(motive, yes, proof))?;
+                let bad = self.call("Ground::differ", &[both])?;
+                let empty = self.el.a.put(N::Empty(0))?;
+                s.queue.push_back(Fact { prop: self.el.a.put(N::Pi(other, empty))?, proof: self.lambda(other, h, bad)? });
+            }
+            return Ok(false)
+        }
         let Some((other, there, _)) = self.side_of(s, claim)? else { return Ok(false) };
         s.said.push(claim);
         s.queue.push_back(Fact { prop: other, proof: self.el.a.put(N::App(there, proof))? });

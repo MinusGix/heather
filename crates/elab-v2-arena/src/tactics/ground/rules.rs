@@ -103,7 +103,7 @@ impl Ground<'_, '_, '_> {
         let (left, right) = if back { (right, left) } else { (left, right) };
         let (left, right) = (self.value(left)?, self.value(right)?);
         if vars.is_empty() || left == right || vars.contains(&left) { return Ok(None) }
-        for &x in &vars { if !self.mentions(left, x)? { return Ok(None) } }
+        if !self.tells(left, &vars)? { return Ok(None) }
         Ok(Some(Rule { vars, conditions, ty: prop, left, right, proof, loose, finds: false }))
     }
 
@@ -162,6 +162,12 @@ impl Ground<'_, '_, '_> {
     /// to find, also if its type is a variable and so could be a claim.
     fn is_condition(&mut self, a: Local, b: Local) -> Result<bool> { Ok(self.el.a.is_closed(b) && self.claims(a)?) }
 
+    /// Whether what `left` fits says what these variables are. Of a proof in bars, any will do.
+    fn tells(&mut self, left: Local, vars: &[Local]) -> Result<bool> {
+        for &x in vars { if !self.mentions(left, x)? && !self.is_barred(x)? { return Ok(false) } }
+        Ok(true)
+    }
+
     /// Whether a variable stands for a proof in bars.
     fn is_barred(&mut self, x: Local) -> Result<bool> {
         let N::Meta(m) = self.el.a.get(x) else { return Ok(false) };
@@ -181,7 +187,7 @@ impl Ground<'_, '_, '_> {
         if vars.is_empty() || !self.claims(prop)? { return Ok(None) }
         let left = self.value(prop)?;
         if matches!(self.el.a.head_of(left), N::Meta(_)) { return Ok(None) }
-        for &x in &vars { if !self.mentions(left, x)? { return Ok(None) } }
+        if !self.tells(left, &vars)? { return Ok(None) }
         Ok(Some(Rule { vars, conditions, ty: left, left, right: left, proof, loose, finds: false }))
     }
 
