@@ -308,7 +308,7 @@ impl Functions {
     fn parts(&self, from: &str, own: &[String]) -> Vec<(usize, usize)> {
         let Some(from) = self.at(from) else { return vec![] };
         let mut all = self.reached(from, own);
-        all.sort_by_key(|&(at, loops)| (loops, std::cmp::Reverse(self.whole_size(at, own))));
+        all.sort_by_cached_key(|&(at, loops)| (loops, std::cmp::Reverse(self.whole_size(at, own))));
         all
     }
 
