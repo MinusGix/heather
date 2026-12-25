@@ -108,7 +108,7 @@ pub(super) fn is_tactic(name: &str) -> bool {
 pub(super) const SYNC: &str = "tactic needs a synchronized kernel context";
 
 /// A named hole with what was around it.
-pub(super) struct Passed { name: s::SymId, i: Index, ty: Local, ctx: Vec<(Option<s::SymId>, Local)>, lets: Vec<(Option<s::SymId>, usize, Local, Local)> }
+pub(super) struct Passed { name: s::SymId, i: Index, ty: Local, ctx: Vec<(Option<s::SymId>, Local)>, lets: Vec<(Option<s::SymId>, usize, Local, Local)>, starts: Vec<(usize, s::SymId)>, kept: Vec<super::kept::Known> }
 
 impl Elab<'_, '_> {
     #[cold]
@@ -120,9 +120,10 @@ impl Elab<'_, '_> {
             })
         }
         let _phase = trace::phase_of("tactic", name);
-        if !trace::watched() { return self.call_tactic(name, args, goal, d) }
         let steps = self.a.levels.steps();
         let result = self.call_tactic(name, args, goal, d);
+        if let Ok(proof) = result { self.note_kept(proof)?; }
+        if !trace::watched() { return result }
         let outcome = if result.is_err() { trace::Outcome::Failed } else { trace::Outcome::Done };
         trace::annotate(name.into(), 0, outcome, self.a.levels.steps() - steps);
         result
@@ -176,6 +177,16 @@ impl Elab<'_, '_> {
         }
         self.synchronized()?;
         self.resolve()?;
+        if name == "omega" && !self.after.is_empty() {
+            let found = self.with_after(goal, d, |el, goal| {
+                let proof = el.tactic(name, goal, args, d)?;
+                el.a.proof(el.module, &proof, &mut Default::default(), d)
+            });
+            match found {
+                Ok(None) => {}
+                found => return found.map(Option::unwrap),
+            }
+        }
         // What a rule leaves open would stand in the way of the next try.
         let result = if name == "rw" { self.tried(|el| el.tactic(name, goal, args, d))? } else { self.tactic(name, goal, args, d) };
         let failed = match result {
@@ -185,7 +196,8 @@ impl Elab<'_, '_> {
         if name == "rw" && !failed.is_resource_error() && let Some(proof) = self.rw_similar(args, goal, failed.message == crate::solve::OPEN, d)? { return Ok(proof) }
         if name != "omega" || failed.is_resource_error() { return Err(failed) }
         // What was proved with a name before can be what is missing.
-        let facts = self.claims_in_scope(d)?;
+        let mut facts = self.claims_in_scope(d)?;
+        facts.extend(self.kept_facts()?);
         if facts.is_empty() { return Err(failed) }
         let goal = self.a.shift(goal, facts.len() as u32)?;
         self.assuming(&facts, None, |el| {
@@ -243,7 +255,7 @@ impl Elab<'_, '_> {
     }
 
     /// The names that `let` and `have` gave to proofs about numbers, with what they prove.
-    fn claims_in_scope(&mut self, d: usize) -> Result<Vec<(Local, Local)>> {
+    pub(super) fn claims_in_scope(&mut self, d: usize) -> Result<Vec<(Local, Local)>> {
         let mut facts = vec![];
         for id in 0..self.lets.len() {
             let (Some(name), depth, x, ty) = self.lets[id] else { continue };
@@ -367,17 +379,17 @@ impl Elab<'_, '_> {
         let e = self.hole(Some(name), expected).at(self.ast[i].span);
         let Some(found) = &self.module.holes else { return Err(e) };
         found.borrow_mut().push(*e);
-        self.passed.push(Passed { name, i, ty: expected, ctx: self.ctx.clone(), lets: self.lets.clone() });
+        self.passed.push(Passed { name, i, ty: expected, ctx: self.ctx.clone(), lets: self.lets.clone(), starts: self.starts.clone(), kept: self.kept_at.clone() });
         Ok(())
     }
 
     /// In `K.le_trans(?low, g)` only what comes after `?low` tells what it is
     /// between. So its goal is printed again when everything is there.
     pub(super) fn describe_passed(&mut self) {
-        for Passed { name, i, ty, ctx, lets } in std::mem::take(&mut self.passed) {
-            let around = (std::mem::replace(self.ctx, ctx), std::mem::replace(&mut self.lets, lets));
+        for Passed { name, i, ty, ctx, lets, starts, kept } in std::mem::take(&mut self.passed) {
+            let around = (std::mem::replace(self.ctx, ctx), std::mem::replace(&mut self.lets, lets), std::mem::replace(&mut self.starts, starts), std::mem::replace(&mut self.kept_at, kept));
             let e = self.hole(Some(name), ty).at(self.ast[i].span);
-            (*self.ctx, self.lets) = around;
+            (*self.ctx, self.lets, self.starts, self.kept_at) = around;
             if let Some(found) = &self.module.holes { found.borrow_mut().push(*e) }
         }
     }
@@ -611,8 +623,13 @@ impl Elab<'_, '_> {
         let names = self.context_names(self.ctx.len());
         let mut lines = Vec::new();
         for (idx, name) in names.into_iter().enumerate() {
-            if self.ctx[idx].0.is_none() { continue }
-            let ty = self.format_plain(self.ctx[idx].1, idx);
+            let kept = self.kept_shown(idx);
+            if self.ctx[idx].0.is_none() {
+                if let Some(claim) = kept { lines.push((false, "the loop keeps".into(), claim)); }
+                continue
+            }
+            let mut ty = self.format_plain(self.ctx[idx].1, idx);
+            if let Some(claim) = kept { ty += &format!(", and the loop keeps {claim}"); }
             // The parser gives names that begin with `#` to what has none.
             lines.push((name.ends_with('✝') || name.starts_with('#'), name, ty));
         }
@@ -708,7 +725,7 @@ impl Elab<'_, '_> {
     }
 
     pub(super) fn domains(&mut self) -> Result<Vec<E>> {
-        (0..self.ctx.len()).map(|i| self.kernel_term(self.ctx[i].1)).collect()
+        (0..self.ctx.len()).map(|i| if self.unread == Some(i) { Ok(Nat.expr()) } else { self.kernel_term(self.ctx[i].1) }).collect()
     }
 
     fn tactic_ctx(&mut self, goal: &E, proofs: &[E]) -> Result<(Vec<E>,u16)> {

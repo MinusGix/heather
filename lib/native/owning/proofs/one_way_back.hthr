@@ -47,8 +47,8 @@ namespace Native {
                 match k {
                     none => Refl(),
                     same_value(z, old, new, _, plain, _) with (ih) => (mapped(|n: Nat| Succ(n), ih)).trans((mapped(|b: Bool| len(on_side(b, append([w64_, w64_], flat(types(old))), Cons(z.ty, flat(types(old))))), plain)).symm),
-                    block(_, _, _, _, _, _, _, _, _, _) with (ih) => mapped(|n: Nat| Succ(Succ(n)), ih),
-                    no_places(_, _, _, _, _) with (ih) => mapped(|n: Nat| Succ(Succ(n)), ih)
+                    block(_, _, _, _, _, _, _, _, _, _, _) with (ih) => mapped(|n: Nat| Succ(Succ(n)), ih),
+                    no_places(_, _, _, _, _, _) with (ih) => mapped(|n: Nat| Succ(Succ(n)), ih)
                 }
             }
 
