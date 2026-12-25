@@ -212,10 +212,11 @@ impl Elab<'_, '_> {
         self.with_rules(rules, Some(rest.kind.value), goal, d)
     }
 
-    /// `by rw(h)` for `x ≈ y`: both sides have to be the same in the end.
+    /// `by rw(h)` for `x ≈ y`: both sides have to be the same in the end. For `x = y`
+    /// this is `rw(h); Refl()`, which takes proofs in bars along.
     pub(super) fn rw_similar(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Option<Local>> {
         let goal = self.a.beta(goal)?;
-        if matches!(self.a.get(goal), S::Id(..)) { return Ok(None) }
+        if matches!(self.a.get(goal), S::Id(..)) { return Ok(self.tried(|el| el.with_rules(args, None, goal, d))?.ok()) }
         let Some((relation, ..)) = self.sides(goal)? else { return Ok(None) };
         match self.setoid_of(relation) {
             Ok(_) => self.with_rules(args, None, goal, d).map(Some),
@@ -225,6 +226,7 @@ impl Elab<'_, '_> {
     }
 
     fn closed(&mut self, goal: Local) -> Result<Local> {
+        if let S::Id(ty, x, y) = self.a.get(goal) && self.same(x, y)? { return self.a.put(S::Refl(ty, x)) }
         if let Some((relation, x, y)) = self.sides(goal)? && self.same(x, y)? {
             let setoid = self.setoid_of(relation)?;
             let refl = self.class_field(setoid, "refl")?.0;
