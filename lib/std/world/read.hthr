@@ -319,7 +319,7 @@ fn Got::Less<R>(left: R → Nat, from: R, got: Pair<Got, R>) → Sort {
     }
 }
 
-class Fetch<R> {
+class Fetch<R: Type> {
     fetch: &mut R → Got,
     left: R → Nat,
     less: ∀ from: R, Got::Less(left, from, fetch(from)),

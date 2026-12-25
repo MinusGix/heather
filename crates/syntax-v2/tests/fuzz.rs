@@ -40,8 +40,11 @@ fn checked<'a>(src: &str, mut a: Ast<'a>) -> Ast<'a> {
         name(&mut h.name); params(&mut h.params);
         h.universes.iter_mut().for_each(name);
     }
+    // The names in `λ x y => x < y` aren't written where it is `(<)`.
+    let signs: Vec<_> = a.syntax.iter().filter_map(|s| if let Surface::Sign(id) = s { Some(a[*id].span) } else { None }).collect();
     for e in &mut a.exprs {
         use Expr::*;
+        if signs.contains(&e.span) { *node(src, e) = Hole(None); continue }
         match node(src, e) {
             Path(path) => path.iter_mut().for_each(name),
             Hole(Some(n)) | Project(_, n) | If { capture: Some(n), .. } => name(n),

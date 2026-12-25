@@ -33,9 +33,9 @@ of the first part.
 | **After one change in a file of `lib/`,** until all of std is checked | | |
 | nothing changed | 0.14 | 0.26 |
 | the proof of a theorem in `data/list/list.hthr` | 0.3 | 0.6 |
-| a new theorem in `graph/kruskal.hthr`, which 3 modules import | 1.2 | 2.4 |
-| a new theorem in `data/list/list.hthr`: 1,048 of 1,190 modules are checked again | **54** | **201** |
-| a new theorem in `num/nat.hthr`: 1,159 modules | **58** | **216** |
+| a new theorem in `graph/kruskal.hthr`, which 3 modules import | 0.6 | 1.0 |
+| a new theorem in `data/list/list.hthr`: 2 of 1,220 modules are checked again. It was 1,048, in 54 s | 2.1 | 5.1 |
+| a new theorem in `num/nat.hthr`: 4 modules. It was 1,159, in 58 s | 2.0 | 4.9 |
 | **`heather build`** | | |
 | one function, `(x + y) / 2` | 2.0 | 3.9 |
 | the program that writes `Hello!` | 2.2 | 4.3 |
@@ -46,11 +46,11 @@ of the first part.
 
 **The largest part of each:**
 
-1. **A new name in a module that many import.** Nobody uses it yet, but all that import the module are checked again, since a
-   receipt belongs to everything that the imports offer. A changed proof offers the same, and costs next to nothing. So the
-   cause is one question that the cache can't answer: would this module have looked at the new name? Most of what a module
-   reads is known already (`registry_reads`, and the declarations that it used). What isn't written down is what it looked for and didn't
-   find, and which names it would have found twice.
+1. **A new name in a module that many import.** This was the largest cost, and is **built** now: a module says what it asked
+   its imports for, and is checked again only if an answer would differ
+   ([what a module saw](../../crates/k1-modules/README.md#what-a-module-saw)). The 2 s that are left go to opening all the modules
+   that import it, to ask that question. A receipt doesn't know enough to answer it. An empty cache takes as many instructions as before
+   (+0.1% for `list.hthr` with its imports).
 2. **Opening the library, for each build.** With `--timings` on one core, 3.0 of the 4.8 s for one function go there, and 1.4 to the
    five questions to the compiler. The kernel's check of the proof about the bytes is under 0.1 s. A build asks the
    compiler, so it needs its modules, and for that all modules behind them are opened: each text is parsed (1.35 s), and for each

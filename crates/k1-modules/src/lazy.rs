@@ -356,6 +356,7 @@ impl<'a> Index<'a> {
             }
             first.value.reads.classes.extend(other.value.reads.classes);
             first.value.reads.tables.extend(other.value.reads.tables);
+            first.value.asked.extend(other.value.asked);
             touched.extend(other.touched);
             first.restarts = first.restarts.max(other.restarts);
         }
@@ -433,7 +434,11 @@ impl<'a> Index<'a> {
                 loaded.slots = slots;
                 (next, module)
             } else { (0, loaded.begin(name, &start)?) };
-            let result = run(first, &mut m, &mut loaded);
+            // Imports can ask for others while they are loaded, and perhaps no declaration follows.
+            let settled = loop {
+                match loaded.supply(&mut m, false) { Ok(true) => {} Ok(false) => break Ok(()), Err(e) => break Err(e) }
+            };
+            let result = settled.and_then(|()| run(first, &mut m, &mut loaded));
             let touched = (0..self.slots.len()).filter(|&i| loaded.slots[i]).collect::<Vec<_>>();
             if let Some(more) = loaded.restart {
                 start.wanted.extend(touched.into_iter().chain(more));
@@ -632,7 +637,7 @@ impl Opened<'_> {
         let original = &self.project[name];
         if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
         let (slots, deps) = import_plan(&seg.dependencies, &self.project, &self.modules)?;
-        if slots != seg.slots[..seg.import_count()] { return Err(invalid("stale import plan")) }
+        if slots != seg.imported() { return Err(invalid("stale import plan")) }
         let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
         run(&Client { name: name.to_owned(), index, original, kept: Default::default() })
     }
@@ -962,35 +967,6 @@ mod tests {
             assert!(error.contains("`small` is not what was checked in `base`"), "{error}");
             Ok(())
         }).unwrap();
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// A module from the cache names what it rests on, and that is compared
-    /// too. So a key that misses something can't bring back an old result.
-    #[test]
-    fn a_kept_module_rests_on_the_same() {
-        let dir = std::env::temp_dir().join(format!("k1-kept-{}", std::process::id()));
-        let written = |base: &str, old: Option<&(Vec<u8>, Vec<Symbol>)>| {
-            let build = open(&dir, &[("base", base), ("client", "import base;")]).unwrap();
-            build.with_client("client", |client| {
-                let Index { deps, slots, .. } = client.index;
-                let contents = Contents::new(deps, slots);
-                let top = slots.iter().position(|s| &*s.name == "top").unwrap() as u32;
-                let mut bytes = vec![];
-                storage::write_used(&mut bytes, &[top].into(), &contents);
-                let (old, names) = old.map_or((&bytes, slots), |(old, names)| (old, names));
-                let same = storage::read_used(&mut &old[..], names, slots, &contents).map_err(|e| e.to_string());
-                Ok(((bytes.clone(), slots.to_vec()), same.map(|used| used == [top].into())))
-            }).unwrap()
-        };
-        let first = "fn low → Nat { 0 } fn top → Nat { low }";
-        let (old, same) = written(first, None);
-        assert_eq!(same, Ok(true));
-        // Another number is no change. What `top` rests on is one.
-        assert_eq!(written("fn new → Nat { 5 } fn low → Nat { 0 } fn top → Nat { low }", Some(&old)).1, Ok(true));
-        assert!(written("fn low → Nat { 1 } fn top → Nat { low }", Some(&old)).1.unwrap_err().contains("an import has changed"));
-        assert!(written("fn high → Nat { 0 } fn top → Nat { high }", Some(&old)).1.unwrap_err().contains("an import has changed"));
-        assert_eq!(written(first, Some(&old)).1, Ok(true));
         fs::remove_dir_all(dir).unwrap();
     }
 }

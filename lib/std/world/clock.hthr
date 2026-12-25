@@ -14,7 +14,7 @@ import std::core::source;
 import std::num;
 import std::tactic::ground;
 
-class Clock<C> {
+class Clock<C: Type> {
     now: &mut C → Nat,
 }
 
