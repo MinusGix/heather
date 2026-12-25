@@ -32,7 +32,7 @@ They lie in memory (`/dev/shm`), so no disk takes part.
 - **Whole programs** are in milliseconds from the start of the program to its end, the middle of 15 rounds. From one run to the next they differ by 10 to 15%.
 - **Only the search** is in cycles for a byte, for a text that is in memory already.
 - **Where the time goes** is from samples, 20,000 in a second (`perf`, with the clock and not the processor's counters). "Reading" is copying from the system for us. `rg` maps the file into its memory instead, so for `rg` the time that a byte needs to arrive is a part of "finding the word".
-- The two finders with "a loop for its start" and the one "only around the dot" have no theorem. They are here to see what the next step is worth.
+- "A loop for its start" finds the same as the table alone (`table_from_is` in [parts.hthr](parts.hthr)). "Only around the dot" has no theorem, and is here to see what the next step is worth.
 
 ## Adding a question
 

@@ -1,0 +1,176 @@
+// What one computes with whole numbers. Every answer here is checked.
+// [What is there](../../lib/std/number/README.md).
+import std::number;
+import std::linear;
+import std::num;
+import std::num::facts;
+import std::data::list::mem;
+
+// # Two buses
+//
+// One leaves every 12 minutes and the other every 18. If both leave now, when is the next time?
+theorem next_time: lcm(12, 18) = 36 { Refl() }
+
+// Now one leaves 5 minutes after the full hour and every 12, the other 11 minutes after and every 35. They meet at minute 221, and then every 420.
+theorem meet: chinese_list([(5, 12), (11, 35)]) = 221 { Refl() }
+
+// # The day of the week
+fn leap(year: ℕ) → Bool { 4 ∣ year && ! (100 ∣ year) || 400 ∣ year }
+
+fn month_length(year, month: ℕ) → ℕ { if month = 2 { if leap(year) { 29 } else { 28 } } else { if month ∈ [4, 6, 9, 11] { 30 } else { 31 } } }
+
+// A year begins in March here. Then the 29th of February is its last day, and the lengths of the other months are always the same.
+fn before_year(y: ℕ) → ℕ { 365 * y + y / 4 - y / 100 + y / 400 }
+
+fn before_month(month: ℕ) → ℕ { (153 * ((month + 9) % 12) + 2) / 5 }
+
+fn day_number(year, month, day: ℕ) → ℕ { before_year(if month <= 2 { year - 1 } else { year }) + before_month(month) + day }
+
+// Why that is right. After each month comes the next one, and February ends after 365 days, or after 366 in a leap year.
+theorem months: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 1].all(λ month => before_month(month) + month_length(2026, month) = before_month(month % 12 + 1)) { Refl() }
+
+theorem february: before_month(2) + 28 = 365 { Refl() }
+
+theorem year_length(y: ℕ): before_year(y + 1) = before_year(y) + if leap(y + 1) { 366 } else { 365 } {
+    have four: (y + 1) / 4 = y / 4 + if 4 ∣ y + 1 { 1 } else { 0 } := Nat::succ_div(by omega, y);
+    have hundred: (y + 1) / 100 = y / 100 + if 100 ∣ y + 1 { 1 } else { 0 } := Nat::succ_div(by omega, y);
+    have both: (y + 1) / 400 = y / 400 + if 400 ∣ y + 1 { 1 } else { 0 } := Nat::succ_div(by omega, y);
+    have fits: y / 100 <= y / 4 := by omega;
+    rw(before_year, leap, four, hundred, both);
+    if a: 4 ∣ y + 1 {
+        if b: 100 ∣ y + 1 { if c: 400 ∣ y + 1 { by omega } else { by omega } } else {
+            if c: 400 ∣ y + 1 { false_elim(by omega) } else { by omega }
+        }
+    } else {
+        if b: 100 ∣ y + 1 { false_elim(by omega) } else {
+            if c: 400 ∣ y + 1 { false_elim(by omega) } else { by omega }
+        }
+    }
+}
+
+// 0 is a Monday.
+fn weekday(year, month, day: ℕ) → ℕ { (day_number(year, month, day) + 1) % 7 }
+
+theorem christmas_day: weekday(2026, 12, 25) = 4 { Refl() }
+
+// 400 years have 146097 days, and that is a multiple of 7. So the days of the week come again in the same way.
+theorem four_centuries(y: ℕ): before_year(y + 400) = before_year(y) + 146097 {
+    rw(before_year);
+    by omega
+}
+
+theorem again(year, month, day: ℕ, some: 0 < year): weekday(year + 400, month, day) = weekday(year, month, day) {
+    rw(weekday, day_number);
+    if _ {
+        have shifted: year + 400 - 1 = year - 1 + 400 := by omega;
+        rw(shifted, four_centuries);
+        by omega
+    } else {
+        rw(four_centuries);
+        by omega
+    }
+}
+
+// How often the 13th of a month is a Monday, a Tuesday and so on, in 400 years
+fn thirteenths → [ℕ; 7] {
+    let mut counts: [ℕ; 7] := [0, 0, 0, 0, 0, 0, 0];
+    for month in 4800 {
+        let day := weekday(1601 + month / 12, month % 12 + 1, 13);
+        have low: day < 7 := mod_lt(_, 7, by omega);
+        counts[day] := counts[day] + 1;
+    }
+    counts
+}
+
+// The 13th is more often a Friday than any other day.
+theorem friday_the_13th: thirteenths = [685, 685, 687, 684, 688, 684, 687] { Refl() }
+
+// # A digit that was typed wrong
+//
+// The digits of an ISBN are numbers mod 11, and the sum of the first, 2 times the second, 3 times the third and so on is 0.
+fn weights → Vector<Mod(11), 10> { Vector::build(λ i _ => ↑(i + 1)) }
+
+theorem an_isbn: weights.dot([0, 2, 6, 2, 0, 3, 3, 8, 4, 4]) = 0 { Refl() }
+
+theorem eleven: Prime(11) { Prime::by_test(Refl()) }
+
+theorem weight_not_zero(i: ℕ, inside: i < 10): ¬(weights[i] = 0) {
+    rw(weights, Vector::build_at);
+    λ zero => {
+        have same: i + 1 = 0 := Mod::same_number(by omega, by omega, zero);
+        by omega
+    }
+}
+
+// One wrong digit is always noticed: two numbers that both have the sum 0, and are the same at all places but `i`, are the same at `i` too.
+theorem one_wrong_digit(x, y: Vector<Mod(11), 10>, good: weights.dot(x) = 0, also: weights.dot(y) = 0, i: ℕ, inside: i < 10, others: ∀ j < 10, ¬(j = i) → x[j] = y[j]): x[i] = y[i] {
+    have parts: weights.dot(x) = weights.dot(y) + ∑ j < 10, weights[j] * (x[j] - y[j]) := calc {
+        weights.dot(x) = ∑ j < 10, weights[j] * y[j] + weights[j] * (x[j] - y[j]) := AddCommMonoid::sum_congr<Mod(11)>(10, λ j low => by ring),
+        = weights.dot(y) + ∑ j < 10, weights[j] * (x[j] - y[j]) := AddCommMonoid::sum_add<Mod(11)>(10, _, _),
+    };
+    have only: (∑ j < 10, weights[j] * (x[j] - y[j])) = weights[i] * (x[i] - y[i]) := AddCommMonoid::sum_single<Mod(11)>(i, inside, λ j low other => {
+        rw(others(j, low, other));
+        by ring
+    });
+    have at_i: weights[i] * (x[i] - y[i]) = 0 := by ring(parts, only, good, also);
+    match eleven.mul_eq_zero(at_i) {
+        Inl(none) => false_elim(weight_not_zero(i, inside, none)),
+        Inr(same) => by ring(same),
+    }
+}
+
+// # A secret for five people, of whom any three can read it
+//
+// It is the value at 0 of `s + a * x + b * x²`, and each person has the value at another place, mod a large prime.
+inst fn shares → DecidableField<Mod(2 ^ 61 - 1)> { Mod::decidable_field(Prime::mersenne_61) }
+
+fn places → Matrix<Mod(2 ^ 61 - 1), 3, 3> { [[1, 1, 1], [1, 3, 9], [1, 4, 16]] }
+
+theorem first_third_and_fourth: places.solve([1543209877802469123, 1045433936630523066, 1310291128104369727]).finds([1234567890, 987654321012345678, 555555555555555555]) { Refl() }
+
+// # Bitcoin's curve
+//
+// Its points are the solutions of `y² = x³ + 7` mod the prime `2²⁵⁶ - 2³² - 977`.
+fn OnCurve({ p: ℕ }, x, y: Mod(p)) → Sort { y ^ 2 = x ^ 3 + 7 }
+
+fn P → ℕ { 2 ^ 256 - 2 ^ 32 - 977 }
+
+// The point that everybody begins with
+fn base → Mod(P) × Mod(P) { (55066263022277343669578718895168534326250603453777594175500187360389116729240, 32670510020758816978083085130507043184471273380659243275938904335757337482424) }
+
+theorem base_on_curve: OnCurve(base.fst, base.snd) { Refl() }
+
+// The line that touches the curve at a point meets it once more, and the mirror image of that is twice the point.
+fn slope({ p: ℕ }, x, y: Mod(p)) → Mod(p) { 3 * x ^ 2 * (2 * y).inverse }
+
+fn twice({ p: ℕ }, x, y: Mod(p)) → Mod(p) × Mod(p) {
+    let s := slope(x, y);
+    let next := s ^ 2 - 2 * x;
+    (next, s * (x - next) - y)
+}
+
+theorem twice_base: twice(base.fst, base.snd) = (89565891926547004231252920425935692360644145829622209833684329913297188986597, 12158399299693830322967808612713398636155367887041628176798871954788371653930) { Refl() }
+
+// Twice a point is a point again. In a division, one has to know that the number below isn't 0, and for that `p` has to be a prime.
+theorem twice_on_curve({ p: ℕ }, prime: Prime(p), odd: 2 < p, x, y: Mod(p), here: OnCurve(x, y), some: ¬(y = 0)): OnCurve((twice(x, y)).fst, (twice(x, y)).snd) {
+    have two: ¬((2: Mod(p)) = 0) := λ zero => {
+        have same: 2 = 0 := Mod::same_number(odd, by omega, zero);
+        by omega
+    };
+    have below: ¬(2 * y = 0) := λ zero => match prime.mul_eq_zero(zero) {
+        Inl(none) => two(none),
+        Inr(none) => some(none),
+    };
+    have divided: 2 * y * (2 * y).inverse = 1 := Mod::mul_inverse(prime.pos, prime.invertible(below));
+    let s := slope(x, y);
+    have tangent: 2 * y * s = 3 * x ^ 2 := {
+        rw(slope);
+        by ring(divided)
+    };
+    have times: 2 * y * s * (3 * x - s ^ 2) = 3 * x ^ 2 * (3 * x - s ^ 2) := by rw(tangent);
+    have point: y ^ 2 = x ^ 3 + 7 := here;
+    have goal: (s * (x - (s ^ 2 - 2 * x)) - y) ^ 2 = (s ^ 2 - 2 * x) ^ 3 + 7 := by ring(times, point);
+    goal
+}
+
+theorem twice_on_this_curve(x, y: Mod(P), here: OnCurve(x, y), some: ¬(y = 0)): OnCurve((twice(x, y)).fst, (twice(x, y)).snd) { twice_on_curve(Prime::secp256k1, by omega, x, y, here, some) }

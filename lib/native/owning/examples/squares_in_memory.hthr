@@ -8,7 +8,8 @@ import native::owning::in_program;
 namespace Native {
     namespace Owning {
         namespace Squares {
-            // `heather build` reads the number of a routine and what it calls from the term. So `square_on::native` has them written out.
+            // `heather build` reads the number of a routine and what it calls from the term. So `square_on::native` has them written out:
+            // the number is the one that `by read` gave to `square_of`.
             fn Buf → Ty { Ty::buffer(Width::w64) }
 
             fn C_ → InHeap::Heap_code { Blocks::H_ }
@@ -16,7 +17,7 @@ namespace Native {
             // `square_of` calls nothing. So this is the whole program before.
             fn before_ → Program() { Program::with_native(Program::empty, square_of::native) }
 
-            fn plans_ → InHeap::Plans() { |n| on_side(same(n, 120), Some(Nil), None) }
+            fn plans_ → InHeap::Plans() { |n| on_side(same(n, square_is.name), Some(Nil), None) }
 
             fn new_is → Native::Routine { InHeap::routine_with(C_, square_is) }
 
@@ -31,10 +32,10 @@ namespace Native {
 
             theorem square_in_step: in_step(square_is, square_code) { ⟨_, (Refl(), Refl())⟩ }
 
-            // 120 is no name of a second entrance.
+            // Its number is no name of a second entrance.
             theorem small_plans_: (n: Nat) → (takes: List<Bool>) → plans_(n) == Some(takes) → leb(pow(2, 64), n) == false {
                 |n, takes| {
-                    have by_side: (b: Bool) → same(n, 120) == b → on_side(b, Some(Nil), None) == Some(takes) → leb(pow(2, 64), n) == false = |b| match b {
+                    have by_side: (b: Bool) → same(n, square_is.name) == b → on_side(b, Some(Nil), None) == Some(takes) → leb(pow(2, 64), n) == false = |b| match b {
                         true => |is, _| carry(|n: Nat| leb(pow(2, 64), n) == false, _, _, (same_sound(_, _, is)).symm, Refl()),
                         false => |_, no| Option::none_ne_some(takes, no, _)
                     };
@@ -73,8 +74,8 @@ namespace Native {
 
             fn put_words(a: Answer, words: List<u64>) → Left(new_is.ways) {
                 match a {
-                    Answer::is(x) => Inl((words, (x, ()))),
-                    Answer::none => Inr(Inl((words, ()))),
+                    Answer::none => Inl((words, ())),
+                    Answer::is(x) => Inr(Inl((words, (x, ())))),
                     Answer::ran_out => Inr(Inr(Inl((words, ()))))
                 }
             }
@@ -86,8 +87,8 @@ namespace Native {
 
             theorem comes_back({ count: u64 }, o: Option<u64>, after: Fixed(count), values: List<Value>): values == (InHeap::returned(square_is.ways)(found(o))).snd → InHeap::returned(new_is.ways)(put((says(o), after))) == ((InHeap::returned(square_is.ways)(found(o))).fst, append(fixed_moving(after), values)) {
                 match o {
-                    Some(x) => |is| mapped(|vs: List<Value>| (0, append(fixed_moving(after), vs)), is.symm),
-                    None => |is| mapped(|vs: List<Value>| (1, append(fixed_moving(after), vs)), is.symm)
+                    None => |is| mapped(|vs: List<Value>| (0, append(fixed_moving(after), vs)), is.symm),
+                    Some(x) => |is| mapped(|vs: List<Value>| (1, append(fixed_moving(after), vs)), is.symm)
                 }
             }
 
@@ -138,7 +139,7 @@ namespace Native {
             }
 
             fn square_on::native → NativeCode(_, square_on) {
-                NativeCode::mk(Native::Routine::mk(120, [W, Buf, W, W], [[Buf, W], [Buf], [Buf]]), passes_heap, new_code, |p| Pair<LinkedCode(_, _, fixed_block_take::native, p), Pair<LinkedCode(_, _, fixed_block_give::native, p), Pair<LinkedCode(_, _, fixed_word::native, p), Pair<LinkedCode(_, _, fixed_set_word::native, p), Unit>>>>, |p, there, h, count, _, m, _, new, n, _, k, _| {
+                NativeCode::mk(Native::Routine::mk(13040533985696599258, [W, Buf, W, W], [[Buf], [Buf, W], [Buf]]), passes_heap, new_code, |p| Pair<LinkedCode(_, _, fixed_block_take::native, p), Pair<LinkedCode(_, _, fixed_block_give::native, p), Pair<LinkedCode(_, _, fixed_word::native, p), Pair<LinkedCode(_, _, fixed_set_word::native, p), Unit>>>>, |p, there, h, count, _, m, _, new, n, _, k, _| {
                     let r = (it_returns(count, m, new, n, k)).proof.snd;
                     ⟨r.witness, InHeap::runs_in(after_, p, all_there_(p, there, h), r.witness)(new_is, Refl(), _, _, r.proof)⟩
                 })
@@ -174,7 +175,7 @@ namespace Native {
 
             // 0: the room, 1: n, 2: k, 3: 4 pages, 4: the heap. Each way back has a block of its own.
             fn in_raw → Raw {
-                let ends = Raw::block([Buf, W], Raw::block([Buf], Raw::block([Buf], Raw::call(new_is, [3, 4, 1, 2], [2, 1, 0]), Raw::jump(4, Nil)), Raw::jump(2, Nil)), Raw::jump(0, [6]));
+                let ends = Raw::block([Buf, W], Raw::block([Buf], Raw::block([Buf], Raw::call(new_is, [3, 4, 1, 2], [1, 2, 0]), Raw::jump(4, Nil)), Raw::jump(2, Nil)), Raw::jump(0, [6]));
                 steps([Blocks::let_(4)], Raw::block([Buf], Raw::call(fixed_new::native.routine, [3, 0], [0]), ends))
             }
 

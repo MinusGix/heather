@@ -193,7 +193,7 @@ impl Elab<'_, '_> {
             Ok(proof) => return self.a.proof(self.module, &proof, &mut Default::default(), d),
             Err(e) => e,
         };
-        if name == "rw" && !failed.is_resource_error() && let Some(proof) = self.rw_similar(args, goal, d)? { return Ok(proof) }
+        if name == "rw" && !failed.is_resource_error() && let Some(proof) = self.rw_similar(args, goal, failed.message == crate::solve::OPEN, d)? { return Ok(proof) }
         if name != "omega" || failed.is_resource_error() { return Err(failed) }
         // What was proved with a name before can be what is missing.
         let mut facts = self.claims_in_scope(d)?;
@@ -407,8 +407,7 @@ impl Elab<'_, '_> {
             self.a.rollback(mark);
             if awaited.is_some() { return e }
             let found = self.a.beta(found).unwrap_or(found);
-            let [expected, found] = self.format_both(expected, found);
-            e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
+            e.shown = Some(super::print::mismatched(self.format_both(expected, found)).into());
         }
         e
     }
@@ -417,10 +416,10 @@ impl Elab<'_, '_> {
     #[cold]
     pub(super) fn mismatch_at(&mut self, mut e: Box<Error>, about: &super::solve::Awaited) -> Box<Error> {
         let ctx = std::mem::replace(self.ctx, about.ctx.clone());
-        let [expected, found] = self.format_both(about.expected, about.found);
+        let both = self.format_both(about.expected, about.found);
         *self.ctx = ctx;
         e.span = about.span;
-        e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
+        e.shown = Some(super::print::mismatched(both).into());
         e
     }
 
@@ -628,6 +627,7 @@ impl Elab<'_, '_> {
                 if let Some(claim) = kept { lines.push((false, "the loop keeps".into(), claim)); }
                 continue
             }
+            if super::print::said_by_impl(&name) { continue }
             let mut ty = self.format_plain(self.ctx[idx].1, idx);
             if let Some(claim) = kept { ty += &format!(", and the loop keeps {claim}"); }
             // The parser gives names that begin with `#` to what has none.

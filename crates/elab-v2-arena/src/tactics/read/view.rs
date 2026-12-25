@@ -355,7 +355,7 @@ impl Reader<'_, '_, '_> {
                     if !e.args.is_empty() { return self.refuse(p, "this equation changes the type of a function, and there is no form for that") }
                     let motive = self.t.term(&self.t.child(&head, motive))?;
                     let key = self.spelled(&e)?;
-                    if let Some(held) = self.known.get(&key) { return Ok(View::Held(held.clone())) }
+                    if let Some(held) = self.at_hand(&key) { return Ok(View::Held(held)) }
                     return Ok(View::Run(key, Run::Cast { motive, base, proof }))
                 }
                 _ => { e.args.reverse(); return Ok(View::Opaque(self.t.whole(&e)?)) }
@@ -419,7 +419,7 @@ impl Reader<'_, '_, '_> {
         let mut x = f;
         for a in &args { let a = self.t.term(a)?; x = self.t.apply(x, &[a])?; }
         let key = self.key(x)?;
-        if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+        if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
         Ok(Some(View::Run(key, Run::Call { f, by: Callee::Itself(less), args })))
     }
 
@@ -464,7 +464,7 @@ impl Reader<'_, '_, '_> {
         if let Some(rules) = self.rules.get(&id).cloned() {
             let args: Vec<_> = e.args.iter().rev().cloned().collect();
             let key = self.spelled(e)?;
-            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+            if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
             // For a sum there can be another rule, after those for numbers in words.
             let sums = rules.iter().any(|r| r.sums());
             let mut in_words = None;
@@ -510,7 +510,7 @@ impl Reader<'_, '_, '_> {
             let lanes = self.t.call("Lanes", &args[..2])?;
             if let Some(Ty::Answers(n)) = self.machine(lanes)? && let Some((rule, found)) = self.same_answers(args[1], args[2], n)? {
                 let key = self.spelled(e)?;
-                if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+                if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
                 return Ok(Some(View::Run(key, Run::Same(rule, found))))
             }
         }
@@ -522,7 +522,7 @@ impl Reader<'_, '_, '_> {
             let lanes = self.t.call("Lanes", &args[..2])?;
             if self.machine(lanes)?.is_none() || have != at + takes { continue }
             let key = self.spelled(e)?;
-            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+            if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
             let all = e.args.iter().rev().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
             let apart = if name == "Lanes::together" { None } else { self.apart(takes - 1, &all)? };
             let (rule, found) = match apart {
@@ -536,7 +536,7 @@ impl Reader<'_, '_, '_> {
         // A loop that no theorem puts in another form.
         if id == self.t.id("Loop::run") && have == 4 {
             let key = self.spelled(e)?;
-            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+            if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
             let mut args = Self::take(e, 4);
             let (start, l) = (args.pop().unwrap(), args.pop().unwrap());
             return Ok(Some(View::Run(key, Run::Loop { s: self.t.term(&args[0])?, r: self.t.term(&args[1])?, l, start })))
@@ -544,7 +544,7 @@ impl Reader<'_, '_, '_> {
         for (given, native) in self.natives.get(&id).cloned().unwrap_or_default() {
             if have < given.len() || !self.same_types(&given, e)? { continue }
             let key = self.spelled(e)?;
-            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+            if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
             Self::take(e, given.len());
             let args = Self::take(e, have - given.len());
             let f = self.t.put(N::Global(id, ls))?;
@@ -606,7 +606,7 @@ impl Reader<'_, '_, '_> {
         if self.has_step(id) {
             // A rule about a pair may have given it already.
             let key = self.spelled(e)?;
-            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+            if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
             let mut x = self.t.global_id(id)?;
             // Functions that call each other are one function, and nobody wrote that one.
             if self.t.el.module.display_name(id).is_some_and(|name| name.ends_with("#all")) {
@@ -664,7 +664,7 @@ impl Reader<'_, '_, '_> {
             return Ok(Some(View::Opaque(self.t.whole(e)?)))
         }
         let key = self.spelled(e)?;
-        if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+        if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
         let front = Self::take(e, params + 1);
         let arms = Self::take(e, ctors);
         Self::take(e, indices);
@@ -737,7 +737,12 @@ impl Reader<'_, '_, '_> {
                 }
                 if family == self.list || family == self.word || plain.is_none() {
                     let x = self.view_term(&view)?;
-                    return self.refuse(x, "this takes a buffer or word apart one piece at a time. Use a loop over its places")
+                    let ty = self.t.put(N::Global(family, ls))?;
+                    let ty = self.t.apply(ty, &front[..params])?;
+                    let block = self.machine(ty)?.is_some_and(Ty::is_block);
+                    let why = if block { self.no_block("this goes through a block, place by place. What can be done with one is to take it, write to a place and read a place") }
+                        else { "this takes a buffer or word apart one piece at a time. Use a loop over its places" };
+                    return self.refuse(x, why)
                 }
                 let extra = Self::take(e, e.args.len());
                 Ok(Some(View::Run(key, Run::Cases(Box::new(Cases { family, head: rec, motive: front[params], arms, on: view, extra })))))

@@ -2,7 +2,7 @@
 //
 // The type will be called `Index(xs)` (Minus, the same day).
 //
-// Open: what happens to a place when the list changes (`after_push` carries one over by hand), and one type for all that has `xs[i]`.
+// What happens to a place when the list changes, and one type for all that has `xs[i]`: ../index-sketch and docs/library/index-design.md.
 import std::std;
 import std::word;
 import std::finite::compare;

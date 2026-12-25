@@ -1,6 +1,9 @@
 # From `Vec` to memory: the reader's answer
 
-*This is the answer to `docs/native/push-to-memory.md` on the branch `claude/ownership-design` (67c9ab7fd), and belongs into that page once both are on one branch. 2026-12-24. Nothing of it is built. What I tried is marked as such.*
+*This is the answer to [push-to-memory.md](push-to-memory.md), from 2026-12-24, before anything of it was built.*
+
+*Since 2026-12-25, `Slots<u64, n>` in the source is a block, and [section 7 of the design](compiler-design.md#7-reading-a-function) says how it is read. **Point 1 below turned out simpler:** `Slots::new` needs no number, and an expression is known by its term as before. A block that was changed isn't known any more, so where the program needs that value again, the
+reader makes another block. `turns` below gets two that way, as soon as `a` and `b` are both changed. Points 2 to 4 are open.*
 
 **In short:** the way is right, and a block fits into the reader. It is one more kind of value, next to words and buffers, and goes through loops, structs, `Option`s and both arms of an `if` as a buffer does today. Four things have to be different from the page. The first one would make its own example wrong.
 
