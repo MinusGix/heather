@@ -10,6 +10,7 @@ import std::memory::vec::raw;
 import std::world::error;
 import std::world::linux;
 import std::world::output;
+import std::world::paged;
 import std::world::tell;
 import native::native;
 import native::native::{ Native };
@@ -22,6 +23,7 @@ import native::forms;
 import native::read_or;
 import native::slots;
 import native::lent;
+import native::paged;
 import native::sending;
 import native::examples::once;
 import native::examples::own_blocks::{ Native::BlockCounts, Native::blocks_in };
@@ -108,6 +110,19 @@ fn count_numbers(n: u64, out: &mut Output) → Result<u64, Error> {
 }
 
 fn count_numbers::native → Native::Asking(count_numbers) { by read }
+
+// With a page in front of the output. A write goes into the page byte by byte, in a loop that takes apart what is left of the text,
+// and only a full page is sent.
+fn in_pages(n: u64, out: &mut Paged<Output>) → Result<Unit, Error> {
+    let mut all := RawVec::new<u64>();
+    for i in n {
+        all.push(i);
+        out.write(b"line\n")?;
+    }
+    out.flush()
+}
+
+fn in_pages::native → Native::Asking(in_pages) { by read }
 
 // This one asks for nothing. The promise is the same, and the code never stops.
 fn dots(n: u64, out: &mut Output) {
