@@ -21,3 +21,7 @@ that was just formatted.
 
 Found in translated proofs (`lib/x86/Proofs/Encode/PutsOperand.hthr`,
 `Sound.hthr`), which are formatted twice for now.
+
+## Where it stands
+
+Mended in the next layout (`Rules::mends` in `crates/syntax-v2/src/next.rs`): one pass is enough, and the `{` of the body stands alone. It is closed when `heather fmt` follows that ([[formatter-keeps-line-breaks]]).
