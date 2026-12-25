@@ -623,7 +623,7 @@ fn a_file_has_each_function_once() {
     // A debugger can name the others, too.
     assert_eq!(at.symbols("calls.o"), ["T both", "T far", "T fibonacci", "T four", "t helper::mix", "t helper::twice", "t other::stir"]);
     let header = at.read("calls.h");
-    assert!(header.contains("Uses 48 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
+    assert!(header.contains("Uses 40 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "calls.o", "-o", "caller"]);
     at.run("./caller", &[]);
 }
