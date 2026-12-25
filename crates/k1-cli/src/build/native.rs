@@ -3,7 +3,6 @@
 //! writes a Heather module that says what the file is, and the kernel checks
 //! it. The C header is the one output that no proof is about.
 pub(crate) mod program;
-mod answers;
 mod routines;
 mod with_memory;
 
@@ -11,10 +10,9 @@ use super::{*, report::Report};
 use heather_k1::{Decl, Fuel};
 use heather_k1_modules::{Client, Elaborated};
 use heather_syntax_v2::{Ast, DeclId, Item, parse_file};
-use answers::{Answers, Texts};
 use heather_trace as trace;
-use routines::{Choice, Stuck, write_whole};
-use std::{cell::{Cell, OnceCell, RefCell}, collections::BTreeSet, rc::Rc};
+use routines::{Choice, Stuck};
+use std::{cell::{Cell, RefCell}, collections::BTreeSet};
 
 /// What the compiler assumes about the processor.
 const TARGET: &str = "Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run.";
@@ -254,11 +252,6 @@ struct Questions {
     stuck: RefCell<Option<Stuck>>,
     /// The generic functions of the program, with the types that they are called with.
     given: RefCell<BTreeSet<String>>,
-    /// What the compiler said before.
-    answers: Rc<RefCell<Answers>>,
-    texts: OnceCell<Texts>,
-    /// Whether this is a program that gets memory. See [Self::better].
-    has_memory: Cell<bool>,
 }
 
 /// Whether a module can be named in an `import`. A file called `by` or `a b` can't.
@@ -314,7 +307,7 @@ impl Questions {
         imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
         files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, refused: vec![] });
         let exports = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
-        Ok(Self { files, modules, unnamed, head, rules: rules(without), compiler, exports, choice: choice.clone(), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default(), answers: Rc::default(), texts: OnceCell::new(), has_memory: Cell::new(false) })
+        Ok(Self { files, modules, unnamed, head, rules: rules(without), compiler, exports, choice: choice.clone(), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
     }
 
     /// The name of a declaration as someone knows it who wrote its file.
@@ -341,21 +334,6 @@ impl Questions {
             }
         }
         built.with_client(QUESTIONS, answer).map_err(|e| e.to_string())
-    }
-
-    /// Have the proof checked. A long one is checked as a file of its own, like any other: then all cores work on its theorems,
-    /// and one that was checked before is remembered. For a short one that would only load again what is there.
-    fn prove(&self, workspace: &Workspace, client: &Client<'_>, exports: &[Export<'_>], code: &Code, proof: &str) -> io::Result<()> {
-        if code.routines.iter().map(|r| r.steps).sum::<u64>() < STEPS / 2 { return ask(client, "check the proof", proof).map(|_| ()).map_err(|e| code.unproved(self, exports, &e.to_string())) }
-        let _phase = trace::phase_of("question", "check the proof");
-        let mut files = self.files.clone();
-        proof.clone_into(&mut files.iter_mut().find(|f| f.name == QUESTIONS).expect("asked with it").text);
-        let why = match workspace.check(&files, false) {
-            Ok(Ok(_)) => return Ok(()),
-            Ok(Err(found)) => found.report(),
-            Err(e) => e,
-        };
-        Err(code.unproved(self, exports, &why))
     }
 
     /// A proof that needs no module of this build: what was chosen is in it.
@@ -498,38 +476,24 @@ impl Questions {
     /// call others or use a table, since the code for that depends on where it is.
     fn compile<'a>(&self, client: &Client<'_>, exports: &[Export<'a>], functions: &[Compiled<'a>], code: &mut Code, routines: Vec<Routine>) -> io::Result<()> {
         if routines.is_empty() { return Ok(()) }
-        let (front, start) = (code.front(), code.size());
-        let questions: Vec<_> = routines.iter().map(|r| {
+        let (mut declarations, start) = (format!("{}{}", self.rules, code.front()), code.size());
+        // A routine of a module needs no function of this build, and reading one again takes a while.
+        let own = |r: &Routine| code.called.iter().all(|c| c.id == MAIN || c.part() != r.part);
+        for (i, f) in functions.iter().enumerate() { if routines.iter().any(|r| r.of == i && own(r)) { declarations += &natives(f, code) } }
+        for (i, r) in routines.iter().enumerate() {
             let before: Vec<_> = r.calls.iter().filter_map(|&c| Some(code.called(c)?.written("Nil"))).collect();
-            format!("Native::outcome(rules, tables, others, doors, [{}], {}, {start}, {})", before.join(", "), r.guard, r.part)
-        }).collect();
-        // A routine of a module needs no function of this build, and reading one again takes a while. Its answer may be known.
-        let theirs = |r: &Routine| code.called.iter().find(|c| c.id != MAIN && c.part() == r.part);
-        let doors: Vec<_> = code.called.iter().filter(|c| c.enters).map(|c| c.name.as_str()).collect();
-        let keys: Vec<_> = routines.iter().zip(&questions).map(|(r, question)| self.texts.get_or_init(|| Texts::of(self)).key(&format!("{}{question}", if r.front { &front } else { "" }), &[&doors[..], &[&theirs(r)?.name]].concat())).collect();
-        let known: Vec<_> = keys.iter().map(|key| self.answers.borrow_mut().get(key.as_ref()?)).collect();
-        let mut declarations = format!("{}{front}", self.rules);
-        for (i, f) in functions.iter().enumerate() { if routines.iter().any(|r| r.of == i && theirs(r).is_none()) { declarations += &natives(f, code) } }
-        for ((i, question), _) in questions.iter().enumerate().zip(&known).filter(|q| q.1.is_none()) { declarations += &format!("    fn outcome_{i} → Nat {{ {question} }}\n") }
-        let mut trial = if known.iter().all(Option::is_some) { None } else { Some(ask(client, "compile a routine", &self.question(&declarations))?) };
-        let mut next = trial.as_ref().map_or(0, |trial| trial.len() - known.iter().filter(|k| k.is_none()).count());
-        for (mut routine, (key, known)) in routines.into_iter().zip(keys.into_iter().zip(known)) {
+            declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, tables, others, doors, [{}], {}, {start}, {}) }}\n", before.join(", "), r.guard, r.part);
+        }
+        let mut trial = ask(client, "compile a routine", &self.question(&declarations))?;
+        let first = trial.len() - routines.len();
+        for (i, mut routine) in routines.into_iter().enumerate() {
             let refuse = |why: &str| refusal(&exports[routine.of], &format!("{}{why}", routine.trouble));
             let path = self.whose(code, &routine);
             let most = if routine.guard { STEPS } else { self.most(&path) };
-            let answer = match known {
-                Some(known) if known.1 <= most => Ok(known),
-                Some(_) => Err(too_long(THIS)),
-                None => {
-                    next += 1;
-                    text_within(trial.as_mut().expect("asked"), next - 1, most)
-                }
-            };
-            let (answer, steps) = answer.map_err(|e| {
+            let (answer, steps) = text_within(&mut trial, first + i, most).map_err(|e| {
                 if e == too_long(THIS) { *self.stuck.borrow_mut() = Some(if most < STEPS { Stuck::NoHelp } else { Stuck::TooLarge(path.clone()) }) }
                 refuse(&e)
             })?;
-            if let Some(key) = key { self.answers.borrow_mut().put(key, &answer, steps) }
             routine.steps = steps;
             if !routine.guard && let Some(stuck) = self.better(&path, steps) {
                 *self.stuck.borrow_mut() = Some(stuck);
@@ -688,16 +652,14 @@ impl Code {
     }
 
     /// Why there is no proof for the bytes that the compiler has made.
-    fn unproved(&self, questions: &Questions, exports: &[Export<'_>], e: &str) -> io::Error {
+    fn unproved(&self, questions: &Questions, exports: &[Export<'_>], e: &io::Error) -> io::Error {
+        let e = e.to_string();
         match self.routines.iter().max_by_key(|r| r.code.len()) {
             Some(r) if e.contains("ran out of steps") => {
                 questions.too_large(self, r);
                 refusal(&exports[r.of], &too_long(&format!("`{}` with {} bytes of code", r.name, r.code.len())))
             }
-            _ => {
-                questions.answers.borrow_mut().refuse();
-                io::Error::other(format!("the kernel doesn't accept the proof about this code, which is a mistake in Heather:\n{e}"))
-            }
+            _ => io::Error::other(format!("the kernel doesn't accept the proof about this code, which is a mistake in Heather:\n{e}")),
         }
     }
 
@@ -771,7 +733,7 @@ pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[E
 
         // Then have it check that they are, and what follows from that.
         let proof = proof(questions, &definitions, &functions, &code, &object, program.as_deref());
-        questions.prove(workspace, client, exports, &code, &proof)?;
+        ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
         Ok(Made { functions, object, program, proof: questions.alone(proof), reports })
     }))
 }

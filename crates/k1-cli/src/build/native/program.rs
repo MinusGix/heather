@@ -174,7 +174,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
         let refuse = |why: &str| refusal(main, why);
         let mut code = Code::default();
         let (mut function, shape) = questions.main(client, main, &questions.modules[0], &mut code, blocks)?;
-        if blocks && let Some(program) = with_memory::make(workspace, questions, client, main, &mut function, &shape, &mut code)? { return Ok(program) }
+        if blocks && let Some(program) = with_memory::make(questions, client, main, &mut function, &shape, &mut code)? { return Ok(program) }
         let functions = [function];
         questions.compile_all(client, exports, &functions, &mut code).map_err(|e| {
             let e = e.to_string();
@@ -204,7 +204,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
             _ => return Err(refuse("the compiler gave no answer")),
         };
         let proof = proof(&questions.head, &definitions, function, &shape, &code, &file);
-        questions.prove(workspace, client, exports, &code, &proof)?;
+        ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
         Ok(Program { file, proof: questions.alone(proof) })
     }))
 }
