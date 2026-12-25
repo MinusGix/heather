@@ -978,7 +978,7 @@ fn detect_unused_imports(source: &str, ast: &s::Ast<'_>, build: &Build, imports:
         let Some(seg) = build.modules.get(dep.as_str()) else { continue };
         // Check if any public symbol exported by `dep` (or its transitive chain) is mentioned.
         let mut used = false;
-        for sym in &seg.slots {
+        for sym in &seg.visible {
             if seg.hidden.contains(sym) || sym.name.starts_with(['#', '$']) {
                 continue;
             }

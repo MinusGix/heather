@@ -8,7 +8,7 @@
 //! what the old one still finds is dropped. So the kernel needs no way to be
 //! interrupted, and an unfinished check is never taken for an answer.
 use crate::Resolver;
-use crate::actions::{code_actions, format_document};
+use crate::actions::{add_bound, code_actions, format_document};
 use crate::complete::complete;
 use crate::hover::{goal_response, hover_response};
 use crate::nav::{DeclEntry, View, collect_decls, definition, document_symbols, extract_workspace_roots, references, workspace_symbols};
@@ -611,7 +611,14 @@ impl Question {
             "textDocument/codeAction" => {
                 let start = place("/params/range/start").unwrap_or(0);
                 let end = place("/params/range/end").unwrap_or(start);
-                Value::Array(code_actions(&self.uri, &text, start, end, &self.unused_imports))
+                let mut actions = code_actions(&self.uri, &text, start, end, &self.unused_imports);
+                let shown = self.request.pointer("/params/context/diagnostics").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+                actions.extend(shown.iter().filter_map(|d| {
+                    let at = d.pointer("/range/start")?;
+                    let at = byte_at(&text, at["line"].as_u64()? as u32, at["character"].as_u64()? as u32) as u32;
+                    add_bound(&self.uri, &text, d["message"].as_str()?, at)
+                }));
+                Value::Array(actions)
             }
             method => {
                 let Some(byte) = place("/params/position") else { return (Value::Null, self.session) };

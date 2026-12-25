@@ -189,6 +189,16 @@ struct Ground<'e, 'a, 'b> {
     /// Numbers that met some set of claims, the latest first.
     models: VecDeque<HashMap<Local, u128>>,
     fixed: HashMap<(Local, Local), bool>,
+    /// The same for `is_in_type`.
+    typed: HashMap<(Local, Local), bool>,
+    /// What `is_typed_by` said.
+    typed_by: HashMap<(Local, Local), bool>,
+    /// What `occurs` said about the last part.
+    occurring: (Local, HashMap<Local, bool>),
+    /// What `is_guarded` said.
+    guarded: HashMap<Local, bool>,
+    /// What `arguments_in_type` said.
+    in_result: HashMap<u32, (usize, u64, bool)>,
     truth: [Local; 2],
     boolean: Local,
     /// The test for equal numbers, once it was looked for.
@@ -386,7 +396,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let truth = [el.a.put(N::Global(no, 0))?, el.a.put(N::Global(yes, 0))?];
         let boolean = el.a.put(N::Global(boolean, 0))?;
         Ok(Self {
-            el, d, inside: 0, context: vec![], variables: vec![], holes: vec![], places: Table::default(), fixed: HashMap::default(), atoms: Table::default(), focus: vec![], listed, names: known.iter().map(|(id, k)| (*k, *id)).collect(), known, theorems: Default::default(), walks: Walks::default(), rules: vec![], offers: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], copies: Table::default(),
+            el, d, inside: 0, context: vec![], variables: vec![], holes: vec![], places: Table::default(), fixed: HashMap::default(), typed: HashMap::default(), occurring: (Local::NAT, HashMap::default()), guarded: HashMap::default(), typed_by: HashMap::default(), in_result: HashMap::default(), atoms: Table::default(), focus: vec![], listed, names: known.iter().map(|(id, k)| (*k, *id)).collect(), known, theorems: Default::default(), walks: Walks::default(), rules: vec![], offers: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], copies: Table::default(),
             universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), rooted: Table::default(),
             values: Table::default(), first: HashMap::default(), passing: vec![], carrying: Table::default(), left: false, inner_places: Table::default(), small: HashMap::default(), folds: HashMap::default(), sizes: Table::default(),
             open: Table::default(), claims: Table::default(), lawful: HashMap::default(),
@@ -812,8 +822,13 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     /// Whether `part` has to stay in `x` when it is replaced elsewhere.
     fn is_fixed(&mut self, x: Local, part: Local) -> Result<bool> {
+        if let N::Id(ty, l, r) = self.el.a.get(x) {
+            // The type can't change without the sides.
+            return Ok(self.is_open(ty)? && self.occurs(ty, part)? && (self.keeps_type(l, part)? || self.keeps_type(r, part)?))
+        }
         if !matches!(self.el.a.get(x), N::App(..)) { return Ok(false) }
-        if !self.is_opaque(x) { return self.is_typed_by(x, part) }
+        if self.told(x)? == Some(part) { return Ok(true) }
+        if !self.is_opaque(x) { return Ok(self.has_fixed_proof(x, part)? || self.is_typed_by(x, part)?) }
         if !matches!(self.el.a.get(part), N::Meta(_)) { return Ok(true) }
         // A variable can be replaced in all arguments at once, unless another
         // variable in them is a proof about it.
@@ -837,6 +852,52 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         Ok(fixed)
     }
 
+    /// `c` in an `if h: c` or `match h: c` where a branch uses `h`. It says
+    /// something about `c`, so that `c` can't be replaced by another term.
+    fn told(&mut self, x: Local) -> Result<Option<Local>> {
+        let N::App(call, same) = self.el.a.get(x) else { return Ok(None) };
+        let (N::App(_, c), N::Refl(_, side)) = (self.el.a.get(call), self.el.a.get(same)) else { return Ok(None) };
+        if c != side { return Ok(None) }
+        let (N::Rec(id, _), args) = self.el.a.head_args(call) else { return Ok(None) };
+        let Some((at, _)) = self.recursion(id) else { return Ok(None) };
+        if at + 1 != args.len() { return Ok(None) }
+        for &arm in &args[..at] {
+            let mut arm = arm;
+            let mut last = None;
+            while let N::Lam(_, body) = self.el.a.get(arm) { last = Some(body); arm = body; }
+            if let Some(body) = last && self.el.a.mentions(body, 0, self.d)? { return Ok(Some(c)) }
+        }
+        Ok(None)
+    }
+
+    /// The proof in bars that `x` takes last, if `x` is below a binder. There
+    /// the proof can't go along an equation, since nothing says what it proves.
+    fn proof_below_binder(&self, x: Local) -> Option<Local> {
+        let N::App(f, p) = self.el.a.get(x) else { return None };
+        (!self.el.a.is_closed(x) && self.el.a.call_takes_bars(self.el.module, f)).then_some(p)
+    }
+
+    /// Whether such a proof has a part that keeps `part`, so that the call has
+    /// to wait until it is no longer below the binder.
+    fn has_fixed_proof(&mut self, x: Local, part: Local) -> Result<bool> {
+        let Some(p) = self.proof_below_binder(x) else { return Ok(false) };
+        if let Some(&b) = self.fixed.get(&(x, part)) { return Ok(b) }
+        let found = self.has_fixed_part(p, part)?;
+        self.fixed.insert((x, part), found);
+        Ok(found)
+    }
+
+    fn has_fixed_part(&mut self, p: Local, part: Local) -> Result<bool> {
+        let (mut todo, mut seen) = (vec![p], self.walks.start());
+        while let Some(x) = todo.pop() {
+            if x == part || !self.may_have(x, part)? || !seen.insert(x) { continue }
+            self.el.a.tick(0)?;
+            if self.is_fixed(x, part)? && self.occurs(x, part)? { return Ok(true) }
+            todo.extend(self.el.a.get(x).children());
+        }
+        Ok(false)
+    }
+
     /// Whether a call takes a variable whose type has `part` in it, and `part`
     /// in another argument, as the types in a projection from that variable.
     fn is_typed_by(&mut self, x: Local, part: Local) -> Result<bool> {
@@ -849,17 +910,83 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         }
         if !self.rooted.contains_key(&x) {
             let mut rooted = false;
-            for &a in &args { rooted = rooted || self.source(a)?.is_some(); }
+            for &a in &args { rooted = rooted || self.source(a)?.is_some() || self.has_open_type(a)?; }
             self.rooted.insert(x, rooted);
             if !rooted { return Ok(false) }
         }
         if !self.may_have(x, part)? { return Ok(false) }
+        if let Some(&b) = self.typed_by.get(&(x, part)) { return Ok(b) }
+        let mut found = false;
         for &a in &args {
-            let Some(v) = self.root(a)? else { continue };
-            if a == part || v == part || !self.is_in_type(a, part)? { continue }
-            for &b in &args { if b != a && self.occurs(b, part)? { return Ok(true) } }
+            if found { break }
+            if !self.keeps_type(a, part)? { continue }
+            for &b in &args { found = found || b != a && self.occurs(b, part)?; }
         }
-        Ok(false)
+        self.typed_by.insert((x, part), found);
+        Ok(found)
+    }
+
+    /// Whether the type of `x` has `part` in it, and still does when `part` is
+    /// replaced in `x`.
+    fn keeps_type(&mut self, x: Local, part: Local) -> Result<bool> {
+        if x == part { return Ok(false) }
+        match self.root(x)? {
+            // What a theorem proves follows its arguments.
+            Some(v) if !matches!(self.el.a.get(v), N::Meta(_)) && !self.is_fixed(v, part)? => Ok(false),
+            Some(v) => Ok(v != part && self.is_in_type(x, part)?),
+            // What the type says beyond the arguments doesn't follow them.
+            None => Ok(self.has_open_type(x)? && self.is_in_type(x, part)? && (self.is_fixed(x, part)? || self.type_of(x)?.is_some() && !self.occurs(x, part)?)),
+        }
+    }
+
+    /// Whether `x` is a call whose type has a variable in it.
+    fn has_open_type(&mut self, x: Local) -> Result<bool> { Ok(self.type_mentions(x)? != 0) }
+
+    /// The bits of the variables in the type of a call, or a few more.
+    fn type_mentions(&mut self, x: Local) -> Result<u128> {
+        if !matches!(self.el.a.get(x), N::App(..)) || !self.is_open(x)? { return Ok(0) }
+        let (N::Global(id, _), args) = self.el.a.head_args(x) else {
+            return match self.type_of(x)? { Some(ty) => self.open(ty), None => Ok(0) }
+        };
+        let (count, used, _) = self.arguments_in_type(id, x)?;
+        let mut bits = 0;
+        // What is applied to more arguments than its type has says little.
+        for i in 0..args.len().min(count) { if i >= 64 || used >> i & 1 == 1 { bits |= self.open(args[i])?; } }
+        Ok(bits)
+    }
+
+    /// The bits of the variables that are types.
+    fn type_variables(&self) -> u128 {
+        self.context.iter().filter(|&&v| matches!(self.el.a.get(v), N::Meta(m) if matches!(self.el.a.get(self.el.a.meta_type(m)), N::Sort(_))))
+            .fold(0, |bits, &v| bits | self.variable_bit(v))
+    }
+
+    /// Whether the type of a call has a term about its arguments that the
+    /// arguments don't have, as `n + 1` in the type of `f(n): Fin(n + 1)`.
+    fn computes_in_type(&mut self, x: Local) -> Result<bool> {
+        let N::Global(id, _) = self.el.a.head_of(x) else { return Ok(true) };
+        Ok(self.arguments_in_type(id, x)?.2)
+    }
+
+    /// How many arguments a function has, which of the first 64 the type of its
+    /// result mentions, and whether only as they are.
+    fn arguments_in_type(&mut self, id: u32, call: Local) -> Result<(usize, u64, bool)> {
+        if let Some(&found) = self.in_result.get(&id) { return Ok(found) }
+        let head = self.el.a.head_of(call);
+        let head = self.el.a.put(head)?;
+        let Some(mut ty) = self.type_of(head)? else { return Ok((0, 0, false)) };
+        let mut count = 0;
+        while let N::Pi(_, rest) = self.el.a.get(ty) { ty = rest; count += 1; }
+        let mut used = 0;
+        for i in 0..count.min(64) { if self.el.a.mentions(ty, (count - 1 - i) as u32, self.d)? { used |= 1 << i; } }
+        let (mut head, mut computes) = (ty, false);
+        while let N::App(f, a) = self.el.a.get(head) {
+            head = f;
+            computes = computes || !matches!(self.el.a.get(a), N::Var(_)) && !self.el.a.is_closed(a);
+        }
+        computes = computes || !matches!(self.el.a.get(head), N::Global(..) | N::Var(_) | N::Sort(_));
+        self.in_result.insert(id, (count, used, computes));
+        Ok((count, used, computes))
     }
 
     /// The variable or use of a theorem that `x` is, or is a field of. The
@@ -899,37 +1026,62 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     /// Whether something in `x` may have to stay when it is replaced elsewhere.
     fn is_guarded(&mut self, x: Local) -> Result<bool> {
-        if !matches!(self.el.a.get(x), N::App(..)) { return Ok(false) }
-        if self.is_opaque(x) { return Ok(true) }
-        for a in self.el.a.head_args(x).1 {
-            let Some(v) = self.root(a)? else { continue };
-            let N::Meta(m) = self.el.a.get(v) else { return Ok(true) };
-            let ty = self.el.a.meta_type(m);
-            if self.is_open(ty)? { return Ok(true) }
+        if !matches!(self.el.a.get(x), N::Id(..) | N::App(..)) { return Ok(false) }
+        if let Some(&b) = self.guarded.get(&x) { return Ok(b) }
+        self.el.a.tick(0)?;
+        let b = self.has_guarded_part(x)?;
+        self.guarded.insert(x, b);
+        Ok(b)
+    }
+
+    fn has_guarded_part(&mut self, x: Local) -> Result<bool> {
+        let args = match self.el.a.get(x) {
+            N::Id(ty, l, r) => if self.is_open(ty)? { vec![l, r] } else { return Ok(false) },
+            N::App(..) if self.is_opaque(x) || self.proof_below_binder(x).is_some() || self.told(x)?.is_some() => return Ok(true),
+            N::App(..) => self.el.a.head_args(x).1.to_vec(),
+            _ => return Ok(false),
+        };
+        let whole = matches!(self.el.a.get(x), N::Id(..));
+        for (i, &a) in args.iter().enumerate() {
+            let about = match self.root(a)? {
+                Some(v) => {
+                    let N::Meta(m) = self.el.a.get(v) else { return Ok(true) };
+                    let ty = self.el.a.meta_type(m);
+                    self.open(ty)?
+                }
+                None => match self.type_mentions(a)? { 0 => 0, m => if self.computes_in_type(a)? || self.is_guarded(a)? { m } else { 0 } },
+            };
+            if about == 0 { continue }
+            if whole { return Ok(true) }
+            // Only what another argument mentions too is replaced there. That is never a type.
+            let about = about & !self.type_variables();
+            for (j, &b) in args.iter().enumerate() { if i != j && self.open(b)? & about != 0 { return Ok(true) } }
         }
         Ok(false)
     }
 
     /// Whether the type of a variable or of one of its fields has `part` in it.
     fn is_in_type(&mut self, v: Local, part: Local) -> Result<bool> {
-        if let Some(&b) = self.fixed.get(&(v, part)) { return Ok(b) }
+        if let Some(&b) = self.typed.get(&(v, part)) { return Ok(b) }
         let b = match self.type_of(v)? {
             Some(ty) => self.occurs(ty, part)?,
             None => true,
         };
-        self.fixed.insert((v, part), b);
+        self.typed.insert((v, part), b);
         Ok(b)
     }
 
     fn occurs(&mut self, x: Local, part: Local) -> Result<bool> {
-        let (mut todo, mut seen) = (vec![x], self.walks.start());
-        while let Some(x) = todo.pop() {
-            if x == part { return Ok(true) }
-            if !self.may_have(x, part)? || !seen.insert(x) { continue }
-            self.el.a.tick(0)?;
-            todo.extend(self.el.a.get(x).children());
-        }
-        Ok(false)
+        if x == part { return Ok(true) }
+        if !self.may_have(x, part)? { return Ok(false) }
+        // Many questions about the same part come one after the other.
+        if self.occurring.0 != part { self.occurring = (part, HashMap::default()); }
+        if let Some(&b) = self.occurring.1.get(&x) { return Ok(b) }
+        self.el.a.tick(0)?;
+        let mut found = false;
+        for y in self.el.a.get(x).children() { found = found || self.occurs(y, part)?; }
+        self.occurring.1.insert(x, found);
+        Ok(found)
     }
 
     fn mentions(&mut self, x: Local, part: Local) -> Result<bool> {
