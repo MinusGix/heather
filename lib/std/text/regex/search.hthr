@@ -52,13 +52,13 @@ theorem letters_append(a, b: Text): letters(a ++ b) = letters(a) ++ letters(b) {
     Refl()
 }
 
-theorem letters_plain(t: Text, plain: t.cut = None): letters(t) = Regex::byte_codes(t) {
+theorem letters_plain(t: Text, plain: t.cut() = None): letters(t) = Regex::byte_codes(t) {
     match t {
         [] => Refl(),
         [c, ..rest] with (ih) => {
             rw(Text::cut) in plain;
-            if newline: c = Text::newline { by ground(plain, newline) } else {
-                have other: ¬(c.toNat() = 10) := λ same => newline(BitVec::toNat_inj(c, Text::newline, same));
+            if newline: c = Text::newline() { by ground(plain, newline) } else {
+                have other: ¬(c.toNat() = 10) := λ same => newline(BitVec::toNat_inj(c, Text::newline(), same));
                 match open: Text::cut(rest) generalizing (plain) {
                     None => by ground(ih(open), other, letters, Regex::byte_codes),
                     Some(_) => by ground(plain, newline),
@@ -75,7 +75,7 @@ struct Part<S>(d: Dfa<S>, text: Text, k: ℕ) {
     rest: Text,
     whole: text = before ++ (line ++ rest),
     place: k = before.len() + line.len(),
-    plain: line.cut = None,
+    plain: line.cut() = None,
     skipped: d.wanted(text) = d.wanted(line ++ rest),
     fresh: before = [] ∨ ∃ b: Text, before = b ++ [10]
 }
@@ -93,7 +93,7 @@ struct Found<S>(d: Dfa<S>, text: Text, k: ℕ) {
     fresh: before = [] ∨ ∃ b: Text, before = b ++ [10]
 }
 
-theorem wanted_line<S>(d: Dfa<S>, line, rest: Text, plain: line.cut = None): d.wanted(line ++ [10, ..rest]) = if d.run(Regex::byte_codes(line)) { [line ++ [10], ..d.wanted(rest)] } else { d.wanted(rest) } {
+theorem wanted_line<S>(d: Dfa<S>, line, rest: Text, plain: line.cut() = None): d.wanted(line ++ [10, ..rest]) = if d.run(Regex::byte_codes(line)) { [line ++ [10], ..d.wanted(rest)] } else { d.wanted(rest) } {
     have cut: Text::cut(line ++ [10, ..rest]) = Some((line ++ [10], rest)) := {
         rw(Text::cut_append(line, [10, ..rest]), plain);
         Refl()
@@ -106,18 +106,18 @@ theorem wanted_line<S>(d: Dfa<S>, line, rest: Text, plain: line.cut = None): d.w
     by ground(ends)
 }
 
-theorem plain_more(line: Text, c: u8, plain: line.cut = None, other: ¬(c.toNat() = 10)): Text::cut(line ++ [c]) = None {
-    have other: ¬(c = Text::newline) := λ same => other(cong_fn(λ c => c.toNat(), same));
+theorem plain_more(line: Text, c: u8, plain: line.cut() = None, other: ¬(c.toNat() = 10)): Text::cut(line ++ [c]) = None {
+    have other: ¬(c = Text::newline()) := λ same => other(cong_fn(λ c => c.toNat(), same));
     rw(Text::cut_append(line, [c]), plain);
     by ground(other, Text::cut)
 }
 
-theorem plain_has_none(line: Text, plain: line.cut = None): ¬(10 ∈ line) {
+theorem plain_has_none(line: Text, plain: line.cut() = None): ¬(10 ∈ line) {
     match line {
         [] => λ h => match h {},
         [c, ..rest] with (ih) => {
             rw(Text::cut) in plain;
-            if newline: c = Text::newline { by ground(plain, newline) } else {
+            if newline: c = Text::newline() { by ground(plain, newline) } else {
                 match open: Text::cut(rest) generalizing (plain) {
                     None => λ h => match h {
                         Inl(same) => newline(same.symm),
@@ -283,7 +283,7 @@ theorem Walked::more<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), {
 }
 
 theorem walk_ends<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), start: u64, first: start.toNat() = t.width, xs: Text, n, from: u64, fits: n.toNat() <= xs.len(), inside: from.toNat() <= n.toNat()):
-    let p = Loop::run(find_line::loop(t.class, t.next, start, xs, n, from, fits), (start, from));
+    let p = find_line::loop(t.class, t.next, start, xs, n, from, fits).run((start, from));
 Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i) ∧ (p.row = 0 ∨ p.i = n)
 {
     apply Loop::repeat_rule(find_line::loop(t.class, t.next, start, xs, n, from, fits), Refl(), λ(p: (row: u64, i: u64)) => Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i), λ(p: (row: u64, i: u64)) => Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i) ∧ (p.row = 0 ∨ p.i = n));
@@ -306,7 +306,7 @@ Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i) ∧ (
 }
 
 // # The end of the text
-theorem wanted_last<S>(d: Dfa<S>, line: Text, plain: line.cut = None): d.wanted(line) = if 0 < line.len() && d.run(Regex::byte_codes(line)) { [line] } else { [] } {
+theorem wanted_last<S>(d: Dfa<S>, line: Text, plain: line.cut() = None): d.wanted(line) = if 0 < line.len() && d.run(Regex::byte_codes(line)) { [line] } else { [] } {
     have same := letters_plain(line, plain);
     rw(Dfa::wanted, Text::lines_cut(line), plain);
     match line {
@@ -316,7 +316,7 @@ theorem wanted_last<S>(d: Dfa<S>, line: Text, plain: line.cut = None): d.wanted(
 }
 
 // The last letter that is read is a newline exactly if no line is begun.
-theorem last_is_newline(before, line: Text, fresh: before = [] ∨ ∃ b: Text, before = b ++ [10], some: 0 < (before ++ line).len(), c: u8, last: (before ++ line).get((before ++ line).len() - 1) = Some(c), plain: line.cut = None): c = 10 ↔ line.len() = 0 {
+theorem last_is_newline(before, line: Text, fresh: before = [] ∨ ∃ b: Text, before = b ++ [10], some: 0 < (before ++ line).len(), c: u8, last: (before ++ line).get((before ++ line).len() - 1) = Some(c), plain: line.cut() = None): c = 10 ↔ line.len() = 0 {
     have joined := len_append(before, line);
     if begun: 0 < line.len() {
         have place: (before ++ line).len() - 1 = before.len() + (line.len() - 1) := by omega;

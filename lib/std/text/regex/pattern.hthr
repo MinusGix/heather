@@ -64,7 +64,7 @@ namespace Place {
 fn word_letters → List<(lo: ℕ, hi: ℕ)> { [(48, 57), (65, 90), (95, 95), (97, 122)] }
 
 namespace Side {
-    fn of(c: ℕ) → Side { if word_letters().any(λ r => r.lo <= c && c <= r.hi) { Word } else { Other } }
+    fn of(c: ℕ) → Side { if word_letters.any(λ r => r.lo <= c && c <= r.hi) { Word } else { Other } }
 
     fn is_word(s: Side) → Bool {
         match s {
@@ -110,7 +110,7 @@ namespace Pattern {
             At(anchor) => λ a b => a = b ∧ anchor.holds(a.side(), Side::seen(a.letter())),
             Seq(p, q) => λ a b => ∃ m: Place, p.Goes(a, m) ∧ q.Goes(m, b),
             Alt(p, q) => λ a b => p.Goes(a, b) ∨ q.Goes(a, b),
-            Star(p) => λ a b => std::core::relation::transition::Star(p.Goes, a, b),
+            Star(p) => λ a b => std::core::relation::transition::Star(p.Goes(), a, b),
         }
     }
 
@@ -286,7 +286,7 @@ namespace Pattern {
 
     // The first turn that moves is the one that reads the letter.
     theorem star_goes({ p: Pattern }, { a, b: Place }, f: ∀ b: Place, p.Goes(a, b) ↔ (b = a ∧ p.stays(a.side(), a.letter())) ∨ ∃ q ∈ p.next(a.side(), a.letter()), q.Goes(a.after(), b), n: ℕ):
-        std::core::relation::transition::StarN(p.Goes, n, a, b) → (b = a ∧ Star(p).stays(a.side(), a.letter())) ∨ ∃ q ∈ Star(p).next(a.side(), a.letter()), q.Goes(a.after(), b)
+        std::core::relation::transition::StarN(p.Goes(), n, a, b) → (b = a ∧ Star(p).stays(a.side(), a.letter())) ∨ ∃ q ∈ Star(p).next(a.side(), a.letter()), q.Goes(a.after(), b)
     {
         match n {
             0 => λ same => Inl(⟨same.symm, Refl()⟩),

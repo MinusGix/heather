@@ -113,7 +113,7 @@ theorem one_of_each_has(alike: ℕ → ℕ → Bool, refl: ∀ c: ℕ, alike(c, 
         [first, ..rest] with (ih) => λ c m => {
             rw(one_of_each);
             // `if` doesn't choose what stands under the `∃`, so `rw` does.
-            if there: List::any(one_of_each(alike, rest), λ p => alike(p, first)) {
+            if there: one_of_each(alike, rest).any(λ p => alike(p, first)) {
                 rw(there);
                 match m {
                     Inl(same) => {
@@ -308,7 +308,7 @@ namespace Dfa {
 }
 
 // # A row for each state
-theorem List::nth_rows<A>(rows: List<List<A>>, width: ℕ, even: ∀ row ∈ rows, row.len() = width, i, k: ℕ, small: k < width, row: List<A>, there: rows.get(i) = Some(row)): rows.flatten.get(i * width + k) = row.get(k) {
+theorem List::nth_rows<A>(rows: List<List<A>>, width: ℕ, even: ∀ row ∈ rows, row.len() = width, i, k: ℕ, small: k < width, row: List<A>, there: rows.get(i) = Some(row)): rows.flatten().get(i * width + k) = row.get(k) {
     match rows generalizing (i) {
         [] => by ground(there),
         [first, ..rest] with (ih) => {
@@ -317,12 +317,12 @@ theorem List::nth_rows<A>(rows: List<List<A>>, width: ℕ, even: ∀ row ∈ row
                 0 => {
                     have same: first = row := Option::some_inj(_, _, there);
                     rw(-same);
-                    nth_append_lt(first, rest.flatten, k, by omega)
+                    nth_append_lt(first, rest.flatten(), k, by omega)
                 },
                 Succ(i) => {
                     have place: Succ(i) * width + k = first.len() + (i * width + k) := by ring(wide);
                     rw(place);
-                    (nth_append_r(first, rest.flatten, i * width + k)).trans(ih(λ row m => even(row, Inr(m)), i, there))
+                    (nth_append_r(first, rest.flatten(), i * width + k)).trans(ih(λ row m => even(row, Inr(m)), i, there))
                 },
             }
         },
@@ -346,7 +346,7 @@ namespace ByteTable {
     fn of<S: DecEq>(d: Dfa<S>, alike: ℕ → ℕ → Bool, letters: List<ℕ>, all: List<S>) → ByteTable {
         ByteTable {
             class: classes(alike, letters),
-            next: (all.map(row(d, letters, all))).flatten,
+            next: (all.map(row(d, letters, all))).flatten(),
             width: letters.len(),
         }
     }
@@ -361,7 +361,7 @@ namespace ByteTable {
                 have near := nth_some_below(letters, _, c, place);
                 have low := nth_some_below(all, _, _, spot);
                 have fine: d.step(s, c) = d.step(s, b.toNat()) := tells.same(s, c, b.toNat(), fine(s, m), like);
-                have class: class_of(of(d, alike, letters, all), b.toNat()) = place_by(letters, λ c => alike(c, b.toNat())) := {
+                have class: of(d, alike, letters, all).class_of(b.toNat()) = place_by(letters, λ c => alike(c, b.toNat())) := {
                     rw(class_of, of, nth_classes(alike, letters, b.toNat(), b.toNat_lt_pow));
                     BitVec::toNat_ofNat(8, _, lt_of_lt_of_le(_, _, _, near, few))
                 };

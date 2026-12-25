@@ -3,7 +3,7 @@
 A design for the middle part of [the grep](../../issues/grep-in-heather.md): from a pattern to the lines that have it in them, fast, and with a theorem about
 the program's bytes. The program around it (arguments, files, output) is the files session's.
 
-[search.hthr](../../examples/compiler-sketch/search.hthr) is the first sketch of all of it, and its functions run. Functions of lists are written `xs.drop(n)` here, as they will be after their move.
+[search.hthr](../../examples/compiler-sketch/search.hthr) is the first sketch of all of it, and its functions run.
 [Section 5](#5-the-order-of-work) says what is in the library, and [section 6](#6-what-was-decided) what was decided.
 
 ## 1. The theorem
@@ -100,12 +100,12 @@ So for a pattern that is known when compiling, this is a whole program ([`grep_c
 
 ```heather
 fn number → Regex { … }                              // [0-9]+\.[0-9]+
-fn class → List<u8> { number().table().class }
-fn next → List<u16> { number().table().next }
+fn class → List<u8> { number.table().class }
+fn next → List<u16> { number.table().next }
 
-fn grep_count(xs: List<u8>, n: u64, fits: …) → u64 { count_lines(class(), next(), 4, xs, n, fits) }
+fn grep_count(xs: List<u8>, n: u64, fits: …) → u64 { count_lines(class, next, 4, xs, n, fits) }
 
-theorem counts(…): grep_count(xs, n, fits).toNat() = len(number().grep(take(xs, n.toNat()))) { number().count_is(Refl(), 4, Refl(), xs, n, fits) }
+theorem counts(…): grep_count(xs, n, fits).toNat() = number.grep(xs.take(n.toNat())).len() { number.count_is(Refl(), 4, Refl(), xs, n, fits) }
 ```
 
 It takes the time of one load for each byte, since each load needs the one before. C with the same table takes as long.
@@ -128,9 +128,9 @@ It takes half as long as `memmem` of the C library. Then [`line_around`](../../l
 **2. Only around the word.** This is all that a program has to say ([`grep_word`](../../bench/programs/grep_word/grep_word.hthr) in the race):
 
 ```heather
-fn grep_word(xs: List<u8>, n: u64, fits: …) → u64 { cat().count_near(Refl(), xs, n, fits) }     // cat() is `\bcat\b`
+fn grep_word(xs: List<u8>, n: u64, fits: …) → u64 { cat.count_near(Refl(), xs, n, fits) }     // cat is `\bcat\b`
 
-theorem grep_word_is(…): grep_word(xs, n, fits).toNat() = len(cat().grep(take(xs, n.toNat()))) { cat().count_near_is(Refl(), xs, n, fits) }
+theorem grep_word_is(…): grep_word(xs, n, fits).toNat() = cat.grep(xs.take(n.toNat())).len() { cat.count_near_is(Refl(), xs, n, fits) }
 ```
 
 [`p.around()`](../../lib/std/text/regex/parts.hthr) finds the longest word that stands in a row in `p`, and gives what is before it, the word, and what is after it. For `[0-9]+\.[0-9]+` it is `.`, since one letter is a word too. `around_goes` says that this goes where `p` goes.
@@ -171,7 +171,7 @@ Step 4 goes on first, since it brings the most.
 
 | What I wanted | What happens | Instead |
 | --- | --- | --- |
-| `fn next → List<u16> { number().table().next }`, and the compiler computes it | "elaboration exceeded its limit (fuel)", since it compared terms that were known to agree ([issue](../../issues/computed-table-runs-out-of-steps.md)) | it works now, up to about 20 states with 15 columns |
+| `fn next → List<u16> { number.table().next }`, and the compiler computes it | "elaboration exceeded its limit (fuel)", since it compared terms that were known to agree ([issue](../../issues/computed-table-runs-out-of-steps.md)) | it works now, up to about 20 states with 15 columns |
 | to see the table | `heather run` only calls functions on machine words | a script outside, and Heather compares |
 | `t.next[row + t.class[b]]` for any `Table` | nothing shows that the place is in range. It is, for each table that is `closed` | a test in the loop, which costs nothing here |
 | `Lanes::load(xs, i.toNat() + gap.toNat(), 64)`, and `xs[i.toNat() + j.toNat()]` | "a match on a number, which no word holds" ([issue](../../issues/place-that-is-a-sum-of-two-words.md)) | `(i + gap).toNat()`, and a proof that the sum fits |

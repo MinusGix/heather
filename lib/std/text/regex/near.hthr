@@ -222,7 +222,7 @@ theorem find_near_finds({ p: Around }, { back, on: SideTable }, t: p.Tables(back
         SoFar { before: λ q inside stands _ => before(from.toNat() + q, by omega, inside, stands), word_here: here }
     };
     ?keeps := λ i more so_far => {
-        have less: i.toNat() < n.toNat() := Condition::yes(Nat::le_decide(), Condition::also_left(_, _, more));
+        have less: i.toNat() < n.toNat() := Condition::yes(Nat::le_decide, Condition::also_left(_, _, more));
         have no := data_flip_yes(_, Condition::also_right(_, _, more));
         have ⟨on, inside, stands⟩ := so_far.stands_here(less);
         have ⟨p0, place⟩ := Nat::apart(on);
@@ -252,7 +252,7 @@ theorem find_near_finds({ p: Around }, { back, on: SideTable }, t: p.Tables(back
         here: if less: i.toNat() < n.toNat() {
             have ⟨on, inside, stands⟩ := so_far.stands_here(less);
             have ⟨q, place⟩ := Nat::apart(on);
-            have ⟨_, yes⟩ := Condition::also_fails(_, _, stop, decide_bit_of(Nat::le_decide(), less));
+            have ⟨_, yes⟩ := Condition::also_fails(_, _, stop, decide_bit_of(Nat::le_decide, less));
             have around := goes_around_is(t, xs, m, n, from, i, size, fits, _, q, place, inside, stands);
             Inr(⟨q, place, inside, stands, around.mp(data_flip_no(_, yes))⟩)
         } else {

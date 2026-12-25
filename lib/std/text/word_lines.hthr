@@ -192,7 +192,7 @@ namespace WordLines {
         } else { plain(word, text) }
     }
 
-    theorem right(word, text: Text): Text::fitting(text, λ line => line.contains(word)) = match next(word, text) {
+    theorem right(word, text: Text): text.fitting(λ line => line.contains(word)) = match next(word, text) {
         None => [],
         Some((line, rest)) => [line, ..rest.fitting(λ line => line.contains(word))],
     } {

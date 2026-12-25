@@ -636,26 +636,26 @@ namespace Pattern {
     }
 
     // Where one side stops and another begins.
-    fn side_cuts → List<ℕ> { word_letters().flat_map(λ r => [r.lo, r.hi + 1]) }
+    fn side_cuts → List<ℕ> { word_letters.flat_map(λ r => [r.lo, r.hi + 1]) }
 
     fn cuts(p: Pattern) → List<ℕ> {
         match p {
             Plain(r) => r.cuts(),
-            At(_) => side_cuts(),
+            At(_) => side_cuts,
             Seq(p, q) => p.cuts() ++ q.cuts(),
             Alt(p, q) => p.cuts() ++ q.cuts(),
             Star(p) => p.cuts(),
         }
     }
 
-    theorem side_cuts_alike({ c, e: ℕ }, same: Regex::SameClass(side_cuts(), c, e)): same_side(c, e) {
-        have each: ∀ r ∈ word_letters(), (r.lo <= c && c <= r.hi) = (r.lo <= e && e <= r.hi) := λ r m => {
+    theorem side_cuts_alike({ c, e: ℕ }, same: Regex::SameClass(side_cuts, c, e)): same_side(c, e) {
+        have each: ∀ r ∈ word_letters, (r.lo <= c && c <= r.hi) = (r.lo <= e && e <= r.hi) := λ r m => {
             have low := same(r.lo, List::mem_flat_map.mpr(⟨r, m, Inl(Refl())⟩));
             have high := same(r.hi + 1, List::mem_flat_map.mpr(⟨r, m, Inr(Inl(Refl()))⟩));
             by ground(low, high)
         };
         same_side_iff.mpr({
-            rw(Side::of, any_same(word_letters(), each));
+            rw(Side::of, any_same(word_letters, each));
             Refl()
         })
     }
@@ -677,11 +677,11 @@ namespace Pattern {
 
     fn finds(p: Pattern, line: String) → Bool { p.in_line().run(Regex::codes(line)) }
 
-    theorem at_the_start: finds(Seq(At(Start), word_cat()), "cat, dog") = true ∧ finds(Seq(At(Start), word_cat()), "a cat") = false { ⟨Refl(), Refl()⟩ }
+    theorem at_the_start: finds(Seq(At(Start), word_cat), "cat, dog") = true ∧ finds(Seq(At(Start), word_cat), "a cat") = false { ⟨Refl(), Refl()⟩ }
 
-    theorem at_the_end: finds(Seq(word_cat(), At(End)), "a cat") = true ∧ finds(Seq(word_cat(), At(End)), "cats") = false { ⟨Refl(), Refl()⟩ }
+    theorem at_the_end: finds(Seq(word_cat, At(End)), "a cat") = true ∧ finds(Seq(word_cat, At(End)), "cats") = false { ⟨Refl(), Refl()⟩ }
 
-    theorem alone: finds(Seq(At(WordEdge), Seq(word_cat(), At(WordEdge))), "a cat.") = true ∧ finds(Seq(At(WordEdge), Seq(word_cat(), At(WordEdge))), "bobcat, cats") = false { ⟨Refl(), Refl()⟩ }
+    theorem alone: finds(Seq(At(WordEdge), Seq(word_cat, At(WordEdge))), "a cat.") = true ∧ finds(Seq(At(WordEdge), Seq(word_cat, At(WordEdge))), "bobcat, cats") = false { ⟨Refl(), Refl()⟩ }
 
     // Only the empty line has its start where its end is.
     theorem empty_line: finds(Seq(At(Start), At(End)), "") = true ∧ finds(Seq(At(Start), At(End)), " ") = false { ⟨Refl(), Refl()⟩ }

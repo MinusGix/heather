@@ -100,11 +100,11 @@ namespace Pattern {
     }
 
     theorem back_runs({ p: Pattern }, f: ∀ a, b: Place, p.back().Goes(a, b) → p.Goes(b.turned(), a.turned()), n: ℕ):
-        ∀ a, b: Place, std::core::relation::transition::StarN(p.back().Goes, n, a, b) → std::core::relation::transition::StarN(p.Goes, n, b.turned(), a.turned())
+        ∀ a, b: Place, std::core::relation::transition::StarN(p.back().Goes(), n, a, b) → std::core::relation::transition::StarN(p.Goes(), n, b.turned(), a.turned())
     {
         match n {
             0 => λ a b same => cong_fn(Place::turned, same.symm),
-            Succ(n) with (ih) => λ a b ⟨m, step, run⟩ => std::core::relation::transition::StarN::snoc(p.Goes, n, b.turned(), m.turned(), a.turned(), ih(m, b, run), f(a, m, step)),
+            Succ(n) with (ih) => λ a b ⟨m, step, run⟩ => std::core::relation::transition::StarN::snoc(p.Goes(), n, b.turned(), m.turned(), a.turned(), ih(m, b, run), f(a, m, step)),
         }
     }
 
