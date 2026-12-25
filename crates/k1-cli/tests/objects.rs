@@ -1355,6 +1355,96 @@ fn a_program_gets_its_memory_from_linux() {
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b"is a directory\n"[..]));
 }
 
+/// A program with a vector says nothing about memory, and gets it from Linux all the same.
+#[test]
+fn a_program_with_a_vector_gets_memory_by_itself() {
+    let at = Place::new("vector");
+    at.ok(&["build", &format!("{ROOT}/lib/native/examples/last_first.hthr"), "--out", "last_first", "--proof", "proof.hthr"]);
+    let proof = at.read("proof.hthr");
+    // It does what the source says, or Linux refused.
+    for part in ["theorem ends(", "Ends_on(there.ks, there.at_,", "theorem made: whole.Made(main, file)"] { assert!(proof.contains(part), "{part}") }
+    let run = |input: &str, limit: &str| {
+        at.write("in", input);
+        let out = Command::new("sh").current_dir(&at.0).args(["-c", &format!("{limit} exec ./last_first < in")]).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    let lines = |ns: &mut dyn Iterator<Item = u32>| ns.map(|n| format!("{n}\n")).collect::<String>();
+    for count in [0, 1, 4, 5, 40_000] { assert!(run(&lines(&mut (1..=count)), "") == (Some(0), lines(&mut (1..=count).rev()), String::new()), "{count}") }
+    // The last line hasn't ended, so its number isn't there yet.
+    assert_eq!(run("7\n8\n9", ""), (Some(0), "8\n7\n".into(), String::new()));
+    let (mut enough, mut refused) = (0, 0);
+    for size in [200, 400, 800, 1600, 3200, 6400] {
+        match run(&lines(&mut (1..=40_000)), &format!("ulimit -v {size};")) {
+            (Some(0), out, errors) => { enough += 1; assert!(out == lines(&mut (1..=40_000).rev()) && errors.is_empty(), "{size}") }
+            (Some(71), out, errors) => { refused += 1; assert_eq!((out.as_str(), errors.as_str()), ("", "out of memory\n"), "{size}") }
+            other => panic!("{size}: {other:?}"),
+        }
+    }
+    assert!(enough > 0 && refused > 0, "{enough} {refused}");
+    let out = Command::new(at.0.join("last_first")).stdin(fs::File::open(&at.0).unwrap()).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b"is a directory\n"[..]));
+}
+
+/// What the programs below begin with.
+const WITH_VECTOR: &str = "import std::word;\nimport std::num;\nimport std::memory::vec::room;\nimport std::world::error;\nimport std::world::input;\nimport std::world::linux;\nimport std::world::output;\nimport std::world::read;\nimport std::world::tell;\n\n";
+
+/// A function returns a vector and another one gets it. `main` says no status, and there is one if memory runs out.
+#[test]
+fn a_program_with_only_an_output_can_run_out_of_memory() {
+    let at = Place::new("squares");
+    at.write("squares.hthr", &format!("{WITH_VECTOR}{}", r#"fn squares(n: u64) → RoomVec<u64> {
+    let mut all := RoomVec::new<u64>();
+    for i in n { all.push(i * i); }
+    all
+}
+
+fn say(all: RoomVec<u64>, out: &mut Output) {
+    for i in all.len {
+        let _ := write_number(&mut out, all[i]);
+        let _ := out.write(b"\n");
+    }
+}
+
+fn main(out: &mut Output) { say(squares(5), &mut out); }
+"#));
+    at.beside(&["build", "squares.hthr", "--proof", "proof.hthr"]);
+    // Its proof has the promise in the words of the source.
+    assert!(at.read("proof.hthr").contains("AllOrOutOfMemory("));
+    let run = |limit: &str| {
+        let out = Command::new("sh").current_dir(&at.0).args(["-c", &format!("{limit} exec ./squares")]).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    assert_eq!(run(""), (Some(0), "0\n1\n4\n9\n16\n".into(), String::new()));
+    assert_eq!(run("ulimit -v 150;"), (Some(71), String::new(), "out of memory\n".into()));
+}
+
+/// A vector has one owner, and there are programs that can't have one yet.
+#[test]
+fn a_vector_without_one_owner_is_refused_with_the_reason() {
+    let at = Place::new("owners");
+    let keep = "fn keep(all: &mut RoomVec<u64>, piece: List<u8>) {\n    for b in piece { all.push(BitVec::resize(b, 64)); }\n}\n\n";
+    for (name, main, why) in [
+        ("again", r#"fn main(input: &mut Input<File<StandardInput>>, out: &mut Output) → Result<Unit, Error> {
+    let mut all := RoomVec::new<u64>();
+    let old := all;
+    for piece in &mut input { keep(&mut all, piece?); }
+    if some: 0 < old.len { write_number(&mut out, old[0])?; }
+    write_number(&mut out, all.len)
+}
+"#, "`main` uses a vector again after it was changed, or handed on"),
+        ("args", r#"fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+    let mut all := RoomVec::new<u64>();
+    for _ in args { all.push(1); }
+    write_number(&mut out, all.len)
+}
+"#, "a program with a vector can't take the arguments of the command line yet"),
+    ] {
+        at.write(&format!("{name}.hthr"), &format!("{WITH_VECTOR}{keep}{main}"));
+        let (good, said) = at.heather(&["build", &format!("{name}.hthr")]);
+        assert!(!good && said.contains(why), "{name}: {said}");
+    }
+}
+
 /// Three files by their names, of which one isn't there. The disk has one page, so one of them is open at a time.
 const SHOWS: &str = r#"import std::std;
 import std::world::disk;

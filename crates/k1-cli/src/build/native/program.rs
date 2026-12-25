@@ -239,7 +239,8 @@ impl Questions {
         let shape = Shape { args, lent, own, status: status || blocks, quiet: blocks && !status, fails };
         let (before, path) = shape.starts(&path);
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = ask(client, "read the function", &self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&self.unread(module, said(e))))?;
+        let mut trial = ask(client, "read the function", &self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n")))
+            .map_err(|e| { let why = self.unread(module, said(e)); refuse(&if blocks && shape.args.is_some() { format!("{}.\nWithout it: {why}", with_memory::NO_ARGS) } else { why }) })?;
         let last = trial.len() - 1;
         let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
         let number = trial.body(last).and_then(number);

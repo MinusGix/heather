@@ -230,14 +230,14 @@ heather build lib/native/owning/examples/squares_in_memory.hthr --root lib --exp
 
 | From whom | What | Why |
 | --- | --- | --- |
-| **the reader** | **1.** `Slots<u64, n>` is a value of type `Ty::owning(block)`, and that is its `slots`. `Slots::new` is `take_block`, `s[i] := x` is `write_block`, and `s.get(i, _)` is `read_block`. Its types are fixed in `tactics/read.rs`, so no `register native` can add one | then `by read` makes what I wrote by hand in `squares.hthr` |
+| **the reader** | **1.** *Done.* `Block<u64>` ([block.hthr](../../lib/std/memory/block.hthr)) is a value of type `Ty::owning(block)`, and that is its `places`. Its operations are rules in [`native/blocks.hthr`](../../lib/native/blocks.hthr): `Block::new` is `take_block`, `set` is `write_block`, and `get` is `read_block`. In `tactics/read.rs` one kind of value is new for that | `by read` makes from [the source](../../lib/native/examples/squares_in_room.hthr) what I wrote by hand in `squares.hthr` |
 | | **2.** The function with a `Vec` becomes the one with a block by [the rule](#one-program-all-the-way), before it is read | nobody writes blocks |
-| | **3.** `heather build` compiles `memory_parts(…)` in place of its own list of routines, if one of them has a block. [What it has to write](#one-theorem-for-a-whole-program) | then no function needs a text of its own |
+| | **3.** *Done*, for memory from Linux: `heather build` puts it into each routine that has a block, one after the other ([`program_on_linux.hthr`](../../lib/native/owning/program_on_linux.hthr)), and [says so](program-memory.md#a-program-that-says-nothing-about-memory) | no function needs a text of its own |
 | **the start of a program** | **4.** *Done.* `Filled` says that the room is zeros (`m.zeros`), and `Standalone::Does` is only asked about that. So `main` is what the code does with a room of zeros | [`pass.hthr`](../../lib/native/examples/pass.hthr) shows how a proof uses it, with its page: `along(…, m.zeros, …)` |
 | | **5.** *Done.* `errors.out_of_memory()` writes the line and gives the status 71. `AllOrOutOfMemory(main, ran, why)` is the promise: the program does what `main` says, or it has written a beginning of it, then `out of memory`, the status is 71, and `why` holds, such as that Linux refused. (Without a reason, a program that always gives up would keep the promise too.) | [`ends.hthr`](../../lib/std/memory/examples/primes/ends.hthr) proves it for the primes with a heap that asks Linux. Your last function calls it on the way "ran out" |
 | **this side** | **6.** *Done* for a whole program, for a room: [one theorem](#one-theorem-for-a-whole-program) | |
-| **the memory** | **7.** *Done.* [`RoomVec`](../../lib/std/memory/vec/room.hthr) is the vector that the reader reads: a block, its room, and its [length as a word](#what-a-length-is), with `new`, `push`, `v[i]`, `v[i] := x` and `len`. For each there is the theorem that it does what the one on `Vec` does (`push_view`, `at_is`, `set_items`, `len_is`). `Loop::words_both` carries that through a loop, and [one program](../../lib/std/memory/vec/room/programs.hthr) is written both ways and proved the same (`square_same`) | 2 has its theorems, and 1 something to try. Today's reader compiles `with_room(n).len`, and says of `square_in_room`: `v4.snd.len` "is not there at run time (in `RoomVec::ready`)". That is the block in the state of the loop |
-| | **8.** The same start as in 6, with the memory that asks Linux in place of a room. `heather build` lends it (`begun`), so a `main` doesn't ask for it, and nobody says how many pages there are. The reason in `AllOrOutOfMemory(main, ran, why)` is then that Linux refused | then nobody writes `memory: &mut Growing` any more. `start_in_memory` is written for a room (`fixed_code`), and `growing_code` has the same four routines. It doesn't wait for the reader: `square_program` is there to try it with |
+| **the memory** | **7.** *Done.* [`RoomVec`](../../lib/std/memory/vec/room.hthr) is the vector that the reader reads: a block, its room, and its [length as a word](#what-a-length-is), with `new`, `push`, `v[i]`, `v[i] := x` and `len`. For each there is the theorem that it does what the one on `Vec` does (`push_view`, `at_is`, `set_items`, `len_is`). `Loop::words_both` carries that through a loop, and [one program](../../lib/std/memory/vec/room/programs.hthr) is written both ways and proved the same (`square_same`) | 2 has its theorems, and 1 something to try. The reader reads all of it, such as `square_in_room` |
+| | **8.** *Done.* The same start as in 6, with the memory that asks Linux in place of a room ([`start_on_linux.hthr`](../../lib/native/owning/start_on_linux.hthr)). Nobody says how many pages there are, `main` doesn't ask for a memory, and the only reason to run out is that Linux refused | nobody writes `memory: &mut Growing` any more, unless they want to |
 | | **9.** A loop over the items on the memory from Linux, as a call through the second entrance (`part_of_block`). For one function it is written by hand (`space_divided`). It has to come out of the step for any | without it such a loop calls a routine for each item. The word in place, `v[i]` as one load, is the [machine code's](compiler-design.md#what-blocks-will-need) |
 
 **What each side hands to the next.** The library gives 2 its theorems (7). The reader gives `Native(f)` with blocks in its code (1, 2). The step makes a program with a heap of it (6, and 8 for memory from Linux). `heather build` compiles that one (3). Nothing goes back from a later step to an earlier one, so each can be tried with a piece that is written by hand in front of it.
@@ -278,7 +278,7 @@ theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), 
 
 *What that costs:* on a vector with 2⁶⁴ − 1 items the length after a `push` would be 0. So the theorem about `push` has one condition, that the length has a next word. No program ever comes there: a block gets its size as a word, and whoever asks for more has run out. In a loop over a `u64` the condition follows from the loop.
 
-`room` is a number in ℕ in the type of the places, and it isn't stored: it is the size of the block. So `grow` can ask for twice as many without a condition. If that is more than a word can count, the program has run out there.
+The room is a word too, and it isn't stored: it is the size of the block. `grow` asks for twice as many and four more, or for as many as a word can count.
 
 **Ownership agrees: `ℕ`.** With `len: u64` the condition isn't only noise, `push` can't be written without it. The new vector needs the proof `fits` again, now for `len + 1`. In the source a room is a `ℕ` and grows as far as one likes, so nothing there says that `len + 1` doesn't start again at 0. The theorem that the word is `len` of the list would need the same condition. For the step it makes no difference: `take` gets its size as a word, and more than a word can count has run out already. So it is only the reader who has to say yes, to the one rule above.
 
@@ -301,14 +301,11 @@ I tried it with today's reader:
 | `struct V { room: u64, block: Sized(room.toNat()), len: u64, fits: len <= room }` | **works.** It is three words. The type that depends on the room and the proof `fits` make no trouble |
 | `if free: v.len < v.room { put(v, x, free) } else { v }`, in a loop that has `v` as its state | **works** |
 | `room: ℕ` | refused: "no word holds this number" |
-| `Slots<u64, n>` | refused, since it is a list of `Option`. **This is the form that is missing:** a `Slots` is one value, the block |
-| `Slots::new<A, n>()` | comes with it, as `take` |
+| `Block<u64>`, a list of `Option` words | **works now.** It is one value, the block. `Slots<u64, n>` with a number `n` in its type is read as well, but nobody has given its operations rules |
 
-So the vector in the library, [`RoomVec`](../../lib/std/memory/vec/room.hthr), has two things otherwise than the sketch `raw_vec.hthr`. Its `len` is a `u64`. And its `room` is a `ℕ` in the type and isn't stored a second time: it is the size of the block, as `len(xs)` is that of a buffer.
+So the vector in the library, [`RoomVec`](../../lib/std/memory/vec/room.hthr), is a `Block` and a `u64` for its length. Its room isn't stored a second time: it is the size of the block, as `len(xs)` is that of a buffer.
 
-**One real snag: a room that no word holds.** `grow` asks for twice as many places. In the source that is a `ℕ` and always works. In a word it can be too large. Nobody can prove that it isn't, and nobody has to, because no heap has so much. So `take` gets its size as a sum of two words, and if that is too large, it has run out.
-
-**For the user this is the same as "it ran out", and so it is one case in the theorem.** That case says: *the program came to a `take` of `n` places, and there weren't `n` places.* Whether `n` is a million or more than 2⁶⁴ makes no difference in it. The reader's theorem speaks of the same point: "it computes `f`, or it comes to a `take` of more places than a word can count". The step then turns both reasons into one.
+**One snag, and how it went away: a room that no word holds.** `grow` asks for twice as many places, and in a word that can be too much. My first idea was a case of its own in the reader's theorem. It isn't needed: the room of a `RoomVec` is a word in the source already, and [`more_room`](../../lib/std/memory/vec/room.hthr) stops at the largest one. So the source never asks for more than a word can count, and "it ran out" has one reason, the memory.
 
 ## 3. The law
 
@@ -391,7 +388,7 @@ That was my first proposal: a type for lists that grow, with `push` as an operat
 | | |
 | --- | --- |
 | **Reader** | a form for `Slots<u64, n>`, and for `len` of it as the size. Then the rule of step 2: in a program on `Vec`, a value that means `r` is kept as `r`, and each operation is replaced by the one that fits |
-| **Memory** | Done: [`RoomVec`](../../lib/std/memory/vec/room.hthr) with its theorems, the contract of a heap, the heap that asks Linux, in the source and as machine code, and its theorems for many vectors at a time. Next: [8 and 9](#it-runs-and-what-is-missing-for-a-vec-in-the-source) |
+| **Memory** | Done: [`RoomVec`](../../lib/std/memory/vec/room.hthr) with its theorems, the contract of a heap, the heap that asks Linux, in the source and as machine code, its theorems for many vectors at a time, and that `heather build` puts it in. Next: [9](#it-runs-and-what-is-missing-for-a-vec-in-the-source), and a program that takes arguments too |
 | **Ownership** (this session) | the type and the operations of the block, step 3 with its theorem, what is refused |
 | **Optimizer** | nothing for the first program. For lanes over `part`: that a buffer made before a loop stays outside of it |
 | **Machine code** | nothing for the first program, and no objection. [Which form of the code is fast](compiler-design.md#what-blocks-will-need): `push` in place and only `grow` as a routine, `part` before a loop that reads, one heap in the whole program. `read_block` and `write_block` cost no call any more: the heap's routines for one word are [tiny](compiler-design.md#tiny-routines), and their code stands in the loop. For the memory that asks Linux these two need [two operations](compiler-design.md#one-word-of-the-memory-from-linux), and nobody else has to change anything. **Please say early** if a `Vec<u8>` lies in a heap of words, which doesn't work yet |
@@ -401,7 +398,7 @@ That was my first proposal: a type for lists that grow, with `push` as an operat
 1. ✓ The block in the compiler's language. It is one more type in `lib/native/owning`. The compiler outside takes `owning(…)` as a whole, and only the prices in `std/cost/native` name each operation.
 2. ✓ Step 3 without a proof, on code written by hand: `remember`, `turns`, a block that waits while another one goes through a routine. Run before and after, with the same results.
 3. ✓ The statement, with `remember`, `turns` and the primes as witnesses, and its proof for all programs. A first function runs, [called from C](#it-runs-and-what-is-missing-for-a-vec-in-the-source).
-4. The reader's form for `Slots`, and `square_in_room` on [`RoomVec`](../../lib/std/memory/vec/room/programs.hthr) from its source to bytes.
+4. ✓ The reader's form for a block, and a program on [`RoomVec`](../../lib/native/examples/last_first.hthr) from its source to a file.
 5. The rule of step 2, and `remember` as you wrote it.
 6. ✓ A block goes back [right after its last use](#when-a-block-goes-back).
 7. Blocks of `u8`, `u32` and `u64`, packed.

@@ -20,6 +20,9 @@ pub(super) fn has_blocks(roots: &files::Roots, main: &Export<'_>) -> bool {
 /// The routines of the memory that the new code calls, and the one with the last words.
 const NEEDED: [&str; 5] = ["growing_block_take", "growing_block_give", "growing_word", "growing_set_word", "Errors::out_of_memory"];
 
+/// Whether it runs out could depend on where its arguments lie, as far as anybody has proved.
+pub(super) const NO_ARGS: &str = "a program with a vector can't take the arguments of the command line yet. It can read an input";
+
 const HERE: &str = "Native::Owning::InHeap";
 
 /// The routines of a program, before and after the memory is there.
@@ -37,7 +40,7 @@ pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>
     let refuse = |why: &str| refusal(main, why);
     let Some(steps) = steps(questions, client, main, function, code)? else { return Ok(None) };
     if shape.lent.contains(&Lent::Memory) { return Err(refuse("it has a vector, which gets its memory from Linux by itself, and it takes `memory: &mut Growing` too. A program has one of these")) }
-    if shape.args.is_some() { return Err(refuse("a program with a vector can't take the arguments of the command line yet (docs/native/program-memory.md)")) }
+    if shape.args.is_some() { return Err(refuse(NO_ARGS)) }
     let mut start = 9000;
     while code.called.iter().any(|c| c.number == Some(start)) { start += 1 }
     function.after = definitions(&steps, shape, code, start);
@@ -110,7 +113,9 @@ fn steps(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function
     let answer = text(&mut trial, last).map_err(|e| refuse(&e))?;
     let (states, places) = answer.split_at_checked(olds.len()).ok_or_else(|| refuse("the compiler gave no answer about its memory"))?;
     if let Some(k) = states.iter().position(|&state| state == 2) {
-        return Err(refuse(&format!("`{}` has a vector, or another block of memory, that isn't used by one owner after the other. One that was changed or handed on is used again, or one is kept in two places", short(&code.called[olds[k]].of))))
+        // The last one is `main`, which has a name of its own here.
+        let name = if k + 1 == olds.len() { main.name } else { short(&code.called[olds[k]].of) };
+        return Err(refuse(&format!("`{name}` uses a vector again after it was changed, or handed on. Its places in memory have one owner, and after a `push` the old vector isn't there any more.\nUse it before that, or keep what you need of it, such as its length")))
     }
     if states.iter().all(|&state| state == 0) { return Ok(None) }
     let order: Vec<_> = places.iter().filter_map(|&at| heap.get(usize::from(at)).copied()).collect();

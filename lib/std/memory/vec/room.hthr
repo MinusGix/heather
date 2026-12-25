@@ -241,6 +241,22 @@ instance<A> Operator::Store<RoomVec<A>, u64, A> {
     put := λ v i x low => RoomVec::set(v, i, x, low)
 }
 
+// The same with a number that is written out, as in `v[0]`.
+theorem RoomVec::same_place<A>(v: RoomVec<A>, i: ℕ, low: i < v.len.toNat()): (BitVec::ofNat(i): u64) < v.len {
+    have same: (BitVec::ofNat(i): u64).toNat() = i := BitVec::toNat_ofNat(64, i, by omega);
+    by omega
+}
+
+instance<A> Operator::Index<RoomVec<A>, ℕ, A> {
+    within := λ v i => i < v.len.toNat(),
+    get := λ v i low => v.at(BitVec::ofNat(i), RoomVec::same_place(v, i, low))
+}
+
+instance<A> Operator::Store<RoomVec<A>, ℕ, A> {
+    room := λ v i => i < v.len.toNat(),
+    put := λ v i x low => RoomVec::set(v, BitVec::ofNat(i), x, RoomVec::same_place(v, i, low))
+}
+
 // # What each operation does
 // The length is the one of the list, and item `i` is in place `i`.
 theorem all_there<A>(v: RoomVec<A>): len(v.items()) = v.len.toNat() ∧ ∀ i: ℕ, i < v.len.toNat() → nth(v.items(), i) = v.block.look(i) { items_nth(v.block.look, v.len.toNat(), v.filled) }
