@@ -136,7 +136,7 @@ The theorem for `next_line` comes from the one in 1: a line without any of the w
 | `find_word` | 0.16 | 0.16 | 0.34 |
 | `memmem` of the C library | 0.41 | 0.47 | 0.65 |
 
-So most of the time will be reading the file.
+So most of the time will be reading the file. [Measured in whole programs](../../bench/search/results.md), a search for a word takes 0.6 to 1.1 times as long as `rg`, and two thirds of that are for reading.
 
 A pattern without a word, such as `[0-9]+\.[0-9]+`, has a letter that every match has (`.`), which is a word of length one. Only patterns such as `\w+\s+\w+` are left for the table alone.
 

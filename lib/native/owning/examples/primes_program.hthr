@@ -13,7 +13,7 @@ namespace Native {
             // `main(out, errors)` prints the primes below 500, and its status is 0. 0: the output, 1: the errors, 2: 500, 3: the output.
             fn main_raw → Raw { steps([Blocks::let_(500)], Raw::block([Blocks::T], Raw::call(Blocks::primes_is, [0, 2], [0]), steps([(Native::Op::word(Width::w8, 0), Nil)], Raw::jump(0, [4, 3, 1])))) }
 
-            fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 16) }
+            fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 16, InHeap::Uses::mk(false, false, false)) }
 
             fn main_ → Native::Routine { InHeap::main_is(140, false, [Lent::output, Lent::errors]) }
 

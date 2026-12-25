@@ -77,7 +77,7 @@ namespace Native {
                         let v = named(c, in_);
                         some_there(v.proof.snd, x.fst)
                     });
-                    (ro.stays(c, not_in, carry(There::<List<u64>>, _, _, x.snd.symm, there))).trans(x.snd)
+                    (ro.stays(c, not_in, carry(There::<Items>, _, _, x.snd.symm, there))).trans(x.snd)
                 });
                 have ran: Ends(D, Raw::jump(len(ls), append(next.heap, f_.ns)), u, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, Code::call(outs, ts, f, xs, to))(e), Asks(A.does_, A.asks, outs, ts, Code::call(outs, ts, f, xs, to))(e))) = ends_jump(D, len(ls), _, append(H.moving(ro.after), found.things), vals_append(next.heap, f_.ns, found.things, found.there)(_, l.heap), Inr((Refl(), ⟨ro.n, ⟨w, (⟨ro.w, (ro.asks_, |_| Refl())⟩, out)⟩⟩)));
                 carry(|d: Raw| Ends(D, d, u, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, Code::call(outs, ts, f, xs, to))(e), Asks(A.does_, A.asks, outs, ts, Code::call(outs, ts, f, xs, to))(e))), _, _, out_ok(_, _, f_.went), ran)
@@ -178,8 +178,8 @@ namespace Native {
                 match k {
                     none => |_| Refl(),
                     same_value(z, old, _, _, plain, _) with (ih) => |no| mapped(|zs: List<Value>| Cons(z, zs), ih((mapped(|b: Bool| Bool::or(b, some_block(types(old))), plain)).symm.trans(no))),
-                    block(_, _, _, _, _, _, _, _, _, _) => |no| impossible_tf(no),
-                    no_places(_, _, _, _, _) => |no| impossible_tf(no)
+                    block(_, _, _, _, _, _, _, _, _, _, _) => |no| impossible_tf(no),
+                    no_places(_, _, _, _, _, _) => |no| impossible_tf(no)
                 }
             }
 

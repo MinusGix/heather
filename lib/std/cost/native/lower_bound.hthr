@@ -34,18 +34,19 @@ fn place_of::native → Native(place_of) { by read }
 // All before the place are smaller than `key`, and from the place on none is.
 theorem place_of_finds(xs: List<u32>, key: u32, sorted: Sorted(xs), fits: Fits<u64>(len(xs))): Found(xs, key, (place_of(xs, key)).toNat(), (place_of(xs, key)).toNat()) { lower_bound_finds<u64, u32>(xs, key, sorted, fits) }
 
-// The search that is written for `u32` takes `9 * (…) + 3` (`lower_bound_time` in examples.hthr). Here `xs[m] < key` is the one
-// of `Compare`, "not `key <= xs[m]`", which is an operation more in each round, until the optimizer turns the comparison
-// around. And it asks for the length once.
-theorem place_of_time: place_of::native.time_le(Native::operations, λ xs key => 10 * (len(xs).log2() + 1) + 4) {
+// Just as much as the search that is written for `u32` (`lower_bound_time` in examples.hthr), which tests `hi <= n` in each round.
+// Here the loop keeps that by itself. The compiler's reader says it in the code once more, for the optimizer, and that is the `_` in
+// `λ lo hi _`: one operation where a test takes two. In return `xs[m] < key` is the one of `Compare`, "not `key <= xs[m]`", which is
+// one more, until the optimizer turns the comparison around.
+theorem place_of_time: place_of::native.time_le(Native::operations, λ xs key => 9 * (len(xs).log2() + 1) + 3) {
     place_of::native.time_by(λ xs small key _ => {
         let n: u64 := BitVec::ofNat(len(xs));
         have fits: len(xs) < 2 ^ 64 := small.fst;
         have whole: n.toNat() = len(xs) := by omega;
         Native::Account {
             says: Native::rounds(n.toNat().log2() + 1, λ lo hi => width((hi - lo).toNat()), Native::done),
-            holds: λ _ _ => ⟨Native::width_at_first(n), λ lo hi => ⟨λ on => {
-                let half := Native::halves(lo, hi, n, on);
+            holds: λ _ _ => ⟨Native::width_at_first(n), λ lo hi _ => ⟨λ on => {
+                let half := Native::halves(lo, hi, Native::is_below(on));
                 ⟨λ _ => half.left, λ _ => half.right⟩
             }, λ _ => ()⟩⟩,
             bound: {

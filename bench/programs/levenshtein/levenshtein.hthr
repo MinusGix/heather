@@ -13,9 +13,7 @@ fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small
         r[k] := k.resize(32);
         k := k + 1;
     }
-    if k.toNat() < Succ(len(ys)) {
-        r[k] := k.resize(32);
-    }
+    r[k] := k.resize(32);
     let mut i: u32 = 0;
     for x in xs {
         let mut corner = i;
@@ -31,7 +29,7 @@ fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small
             j := j + 1;
         }
     }
-    if k.toNat() < Succ(len(ys)) { r[k] } else { 0 }
+    r[k]
 }
 
 // It is the library's `EditRow::distance`. `EditRow::distance_is` proves that this is the least number of edits.

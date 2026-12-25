@@ -1,0 +1,63 @@
+# What `scripts/search-race` looks for. The texts are made from this commit: `source` is all of its text files as one,
+# `english` its Markdown files, and `log` eight times what `git log --numstat` says.
+commit = "082b5205a7be6e1f3e6a1e401818de81e5c6b300"
+
+[[case]]
+text = "source"
+word = "theorem"
+asks = "frequent"
+
+[[case]]
+text = "source"
+word = "umbrella"
+asks = "rare"
+
+[[case]]
+text = "source"
+word = "ferret"
+asks = "isn't there"
+
+[[case]]
+text = "source"
+pattern = '[0-9]+\.[0-9]+'
+asks = "a number with a dot in it"
+
+[[case]]
+text = "source"
+pattern = '\btheorem\b'
+asks = "a word that stands alone"
+
+[[case]]
+text = "source"
+pattern = '[A-Z][0-9][A-Z]'
+asks = "no letter is sure, and it is rare"
+
+[[case]]
+text = "english"
+word = "the"
+asks = "in two of five lines"
+
+[[case]]
+text = "english"
+word = "umbrella"
+asks = "rare"
+
+[[case]]
+text = "english"
+word = "ferret"
+asks = "isn't there"
+
+[[case]]
+text = "log"
+word = "issues/"
+asks = "in one of four lines"
+
+[[case]]
+text = "log"
+word = "quicksort"
+asks = "rare"
+
+[[case]]
+text = "log"
+word = "ferret"
+asks = "isn't there"

@@ -353,6 +353,45 @@ fn the_next_layout() {
     a
 }
 ");
+    // A `<` in a type is no comparison.
+    assert_eq!(all("fn main<R: Read, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, fits: n <= len(args)) → Result<u8, Error> { a }"),
+        "fn main<R: Read, D: Files<R>, O: Write, E: Write>(
+    args: List<Text>, out: &mut O, errors: &mut E,
+    fits: n <= len(args),
+) → Result<u8, Error>
+{
+    a
+}
+");
+    // It doesn't matter where the author broke a head.
+    let head = "theorem t(x, y: ℕ, h: x = y): y = x { h.symm }\n";
+    for broken in ["theorem t(\n    x, y: ℕ,\n    h: x = y,\n): y = x\n{ h.symm }", "theorem t(x, y: ℕ, h: x = y):\n    y = x\n{ h.symm }"] {
+        assert_eq!(all(broken), head);
+    }
+    // What is long breaks: here the claim, and not the parameters.
+    let sum = "theorem sum_swap(m, n: ℕ, f: (i: ℕ) → i < m → (j: ℕ) → j < n → K):
+    ∑ i < m, ∑ j < n, f(i, _, j, _) ≈ ∑ j < n, ∑ i < m, f(i, _, j, _)
+{
+    proof
+}
+";
+    assert_eq!(all(sum), sum);
+    // What an author laid out inside of a claim or a type stays, and so does a comment.
+    for kept in ["theorem four: code(p, 0) = [
+    first(1),
+    second(2),
+]
+{
+    Refl()
+}
+", "theorem t(
+    // The number of rounds.
+    n: ℕ,
+): P(n)
+{
+    proof
+}
+"] { assert_eq!(all(kept), kept); }
     // What follows a block has a line of its own, and then everything has.
     assert_eq!(all("theorem t: P {
     (induct(P, λ x => {
@@ -416,13 +455,14 @@ fn the_next_layout() {
     assert_eq!(all("theorem t: P {\n    out.text = a ∧ errors.text = b\n        ∧ fine\n}\n"),
         "theorem t: P {\n    out.text = a\n    ∧ errors.text = b\n    ∧ fine\n}\n");
     // A long claim has a line for each part, at the sign that binds most loosely.
-    let long = |claim: &str| all(&format!("theorem t(a: ℕ): {claim} {{ proof }}")).replace("theorem t(\n    a: ℕ,\n):\n", "");
+    let long = |claim: &str| all(&format!("theorem t(a: ℕ): {claim} {{ proof }}")).replace("theorem t(a: ℕ):\n", "");
     let (p, q, r) = ("first_of_them(a, a, a, a, a, a, a, a)", "second_of_them(a, a, a, a, a, a, a, a)", "third_of_them(a, a, a, a, a, a, a, a)");
     assert_eq!(long(&format!("{p} → {q} ∧ {r}")), format!("    {p}\n    → {q} ∧ {r}\n{{\n    proof\n}}\n"));
     assert_eq!(long(&format!("{p} ↔ {q} ∧ {r}")), format!("    {p}\n    ↔ {q} ∧ {r}\n{{\n    proof\n}}\n"));
     assert_eq!(long(&format!("{p} ∧ {q} ∧ {r}")), format!("    {p}\n    ∧ {q}\n    ∧ {r}\n{{\n    proof\n}}\n"));
     // What stands under a `∀` stays with it.
-    assert!(long(&format!("∀ b: ℕ, {p} → {q} → {r}")).starts_with("theorem"));
+    let under = format!("∀ b: ℕ, {p} → {q} → {r}");
+    assert_eq!(long(&under), format!("    {under}\n{{\n    proof\n}}\n"));
     // These come out wrong today.
     let right = "theorem b(x, y: ℕ, h: x <= y):
     let m := x + 1;

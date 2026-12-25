@@ -1,0 +1,59 @@
+// Something to write to, with the text that it says that it took. This file is ours.
+import std::data::list::list;
+import std::num;
+import std::world::answer::{ Answer };
+import std::world::linux::{ Answer::Less, Send, TakesPart, Took };
+import x86::Base::Bits;
+import x86::Std::BitVec;
+import x86::Std::List;
+
+// So `Takes` holds here by definition, whatever the answers are.
+struct Counted<F> {
+    raw: F,
+    sent: List<Byte>,
+}
+
+namespace Counted {
+    fn part(answer: Answer<Bits(64)>, t: List<Byte>) → List<Byte> {
+        match answer {
+            Answer::did(n) => take(t, n.toNat()),
+            _ => Nil
+        }
+    }
+
+    fn send<F: Send>(self: &mut Counted<F>, t: List<Byte>) → Answer<Bits(64)> {
+        let answer := self.raw.send(t);
+        self.sent := self.sent ++ part(answer, t);
+        answer
+    }
+
+    theorem fewer<F: Send>(c: Counted<F>, t: List<Byte>): Answer::Less(λ c => F.signals(c.raw), c, send(c, t)) {
+        have less := F.less(c.raw, t);
+        rw(send);
+        match F.send(c.raw, t) generalizing (less) {
+            (Answer::did(_), _) => (),
+            (Answer::interrupted, _) => less,
+            (Answer::failed(_), _) => ()
+        }
+    }
+}
+
+instance<F: Send> Send<Counted<F>> {
+    send := Counted::send,
+    signals := λ c => F.signals(c.raw),
+    less := Counted::fewer
+}
+
+theorem Counted::took<F: Send>(c: Counted<F>, t: List<Byte>): Took(λ c => c.sent, c, t, Counted::send(c, t)) {
+    rw(Counted::send);
+    match F.send(c.raw, t) {
+        (Answer::did(_), _) => Refl(),
+        (Answer::interrupted, _) => append_nil(c.sent),
+        (Answer::failed(_), _) => append_nil(c.sent)
+    }
+}
+
+instance<F: Send> TakesPart<Counted<F>> {
+    sent := λ c => c.sent,
+    took := Counted::took
+}

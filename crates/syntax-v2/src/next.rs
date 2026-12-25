@@ -31,6 +31,8 @@ pub struct Rules {
     pub sections: bool,
     /// A head that is longer than this is broken by what its parameters are.
     pub heads: Option<usize>,
+    /// It doesn't matter where an author broke a head: it is one line if it fits.
+    pub joins: bool,
     /// A claim that is longer than this has a line for each part of its chain of `→`, `↔`, `∨` or `∧`.
     pub claims: Option<usize>,
     /// A step or an arm that is longer than this goes on below its `:=` or `=>`.
@@ -41,9 +43,9 @@ pub struct Rules {
 
 impl Rules {
     pub const NOW: Rules = Rules { mends: false, commas: false, groups: false, steps: false, branches: false, bodies: false,
-        chains: false, blocks: false, sections: false, heads: None, claims: None, tails: None, width: None };
+        chains: false, blocks: false, sections: false, joins: false, heads: None, claims: None, tails: None, width: None };
     pub const ALL: Rules = Rules { mends: true, commas: true, groups: true, steps: true, branches: true, bodies: true,
-        chains: true, blocks: true, sections: true, heads: Some(120), claims: Some(120), tails: Some(120), width: Some(120) };
+        chains: true, blocks: true, sections: true, joins: true, heads: Some(120), claims: Some(120), tails: Some(120), width: Some(120) };
 
     /// Names of rules with commas between them, such as `chains,heads`, or `all`.
     pub fn named(names: &str) -> Option<Rules> {
@@ -62,6 +64,7 @@ impl Rules {
                 "blocks" => rules.blocks = true,
                 "sections" => rules.sections = true,
                 "heads" => rules.heads = Some(120),
+                "joins" => rules.joins = true,
                 "claims" => rules.claims = Some(120),
                 "tails" => rules.tails = Some(120),
                 "width" => rules.width = Some(120),
@@ -258,6 +261,33 @@ fn line_end(layout: &[Layout], from: usize, end: usize) -> usize {
     (from + 1..=end).find(|&i| layout[i].lines > 0).map_or(end, |i| i - 1)
 }
 
+/// Take back the breaks that an author made between the parameters of a head, after its colon and
+/// before its body. What stands inside of a type or a claim stays, and so does a head with a comment.
+pub(crate) fn join_heads(ast: &Ast<'_>, source: &str, layout: &mut [Layout]) {
+    let places = Places { tokens: &ast.tokens };
+    let tokens = &ast.tokens;
+    for decl in &ast.decls {
+        let (Item::Fn(header, claim, body) | Item::Theorem(header, claim, body)) = &decl.kind.item else { continue };
+        let (start, brace) = (places.at(decl.span.start), places.at(ast[*body].span.start));
+        if brace <= start || !matches!(ast[*body].kind, Expr::Block(..)) || tokens[brace].kind != LBrace
+            || source[tokens[start].span.start as usize..tokens[brace].span.start as usize].contains("//") { continue }
+        let mut joined = vec![brace];
+        // A claim that has other breaks inside stays where it is, and one after `let …;` too.
+        let first = places.at(ast[*claim].span.start);
+        if let Some(signs) = signs(ast, source, first, brace)
+            && (first + 1..brace).all(|i| layout[i].lines == 0 || signs.contains(&i) || signs.contains(&(i - 1))) {
+            joined.push(first);
+            joined.extend(signs.into_iter().flat_map(|i| [i, i + 1]));
+        }
+        if let Some((open, close)) = brackets(ast, &places, header, start, brace) {
+            joined.extend(parameters(ast, header, open, close).iter().map(|x| x.0));
+            joined.extend([close, close + 1].into_iter().filter(|&i| i != first));
+            (layout[open].indent, layout[close].dedent) = (false, false);
+        }
+        for i in joined { (layout[i].lines, layout[i].goes_on) = (0, false); }
+    }
+}
+
 /// Break heads that are too long, and give bodies lines of their own.
 pub(crate) fn break_heads(ast: &Ast<'_>, source: &str, rules: &Rules, layout: &mut [Layout], flat: &[(usize, usize)], at: &[usize]) {
     let places = Places { tokens: &ast.tokens };
@@ -274,14 +304,21 @@ pub(crate) fn break_heads(ast: &Ast<'_>, source: &str, rules: &Rules, layout: &m
         if brace <= start || !matches!(ast[body].kind, Expr::Block(..)) || tokens[brace].kind != LBrace || end < brace + 2 { continue }
         if let Some(limit) = rules.heads && let Some((open, close)) = brackets(ast, &places, header, start, brace) {
             let lengths = Lengths { flat, at, limit };
-            let kept = (start + 1..=close).any(|i| layout[i].lines > 0);
-            // A block in the claim ends the line, as `match x {` does.
-            if !kept && lengths.long(start, line_end(layout, close, brace)) {
-                break_parameters(ast, source, header, &Head { start, open, close, brace, theorem }, &lengths, layout);
+            let mut starts: Vec<_> = parameters(ast, header, open, close).iter().map(|x| x.0).collect();
+            starts.push(close);
+            let kept = starts.iter().any(|&i| layout[i].lines > 0);
+            // A type with several lines has to stand alone, and a block in the claim ends the line, as
+            // `match x {` does.
+            let several = (open..close).any(|i| layout[i].lines > 0);
+            if !kept && (several || lengths.long(start, line_end(layout, close, brace))) {
+                // What is long breaks first: the parameters, or a claim that can stand below them.
+                let claim = theorem && !several && line_end(layout, close, brace) == brace && !lengths.long(start, close + 1)
+                    && flat[brace-1].1 - flat[close+1].1 >= flat[close].1 - flat[open].0;
+                if !claim { break_parameters(ast, source, header, &Head { start, open, close, brace, theorem }, &lengths, layout); }
             }
         }
-        if let Item::Theorem(_, claim, _) = decl.kind.item && let Some(limit) = rules.claims {
-            break_claim(ast, places.of(ast[claim].span), start, brace, &Lengths { flat, at, limit }, source, layout);
+        if let Item::Theorem(_, claim, _) = decl.kind.item && let Some(limit) = rules.claims.or(rules.heads) {
+            break_claim(ast, places.of(ast[claim].span), start, brace, &Lengths { flat, at, limit }, source, layout, rules.claims.is_some());
         }
         let long = rules.width.is_some_and(|limit| line_end(layout, start, end - 1) == end - 1
             && Lengths { flat, at, limit }.long(start, end - 1));
@@ -290,29 +327,46 @@ pub(crate) fn break_heads(ast: &Ast<'_>, source: &str, rules: &Rules, layout: &m
     }
 }
 
-/// A line for each part of a long claim, below the head.
-fn break_claim(ast: &Ast<'_>, (first, end): (usize, usize), start: usize, brace: usize, lengths: &Lengths<'_>, source: &str, layout: &mut [Layout]) {
+/// Put a claim below its head if its line is too long, and give it a line for each of its `parts`
+/// if that isn't enough.
+#[allow(clippy::too_many_arguments)]
+fn break_claim(ast: &Ast<'_>, (first, end): (usize, usize), start: usize, brace: usize, lengths: &Lengths<'_>, source: &str, layout: &mut [Layout], parts: bool) {
     let tokens = &ast.tokens;
     // The line on which the claim stands begins at the head or at its closing bracket.
     let line = (start..=first).rev().find(|&i| i == start || layout[i].lines > 0).unwrap();
-    if first >= end || end != brace || line == first || (first + 1..brace).any(|i| layout[i].lines > 0) || !lengths.longer(lengths.at[start], line, brace - 1) { return }
-    // What stands under a `∀` or an `∃` belongs to it.
+    // A `let` before the claim is no part of it, and a block in it ends the line.
+    if first >= end || end != brace || (first + 1..brace).any(|i| layout[i].lines > 0) || tokens[first].kind == LBrace { return }
+    let Some(signs) = signs(ast, source, first, brace) else { return };
+    if line != first {
+        if !lengths.longer(lengths.at[start], line, brace) { return }
+        begin(layout, first, true);
+        begin(layout, brace, false);
+    }
+    if !parts || !lengths.longer(lengths.at[start] + 1, first, brace - 1) { return }
+    for i in signs { begin(layout, i, true); }
+}
+
+/// The signs between the parts of a claim: the `→`, `↔`, `∨` or `∧` that bind most loosely. There
+/// is nothing to take apart if a `let` stands before it.
+fn signs(ast: &Ast<'_>, source: &str, first: usize, brace: usize) -> Option<Vec<usize>> {
+    let tokens = &ast.tokens;
     let mut depth = 0;
+    let mut under = false;
     let mut signs = vec![];
     for i in first..brace {
         if fmt::closes(tokens[i].kind) { depth -= 1; }
         if depth == 0 {
-            if matches!(&source[tokens[i].span], "∀" | "∃" | "λ") { break }
-            // A `let` before the claim is no part of it.
-            if tokens[i].kind == Semi { return }
-            if matches!(tokens[i].kind, Arrow | Iff | Disj | Conj) { signs.push(i); }
+            if tokens[i].kind == Semi { return None }
+            // What stands under a `∀` or an `∃` belongs to it.
+            under |= matches!(&source[tokens[i].span], "∀" | "∃" | "λ");
+            if !under && matches!(tokens[i].kind, Arrow | Iff | Disj | Conj) { signs.push(i); }
         }
         if fmt::opens(tokens[i].kind) { depth += 1; }
     }
-    let Some(loosest) = [Arrow, Iff, Disj, Conj].into_iter().find(|&k| signs.iter().any(|&i| tokens[i].kind == k)) else { return };
-    begin(layout, first, true);
-    for i in signs { if tokens[i].kind == loosest { begin(layout, i, true); } }
-    begin(layout, brace, false);
+    if let Some(loosest) = [Arrow, Iff, Disj, Conj].into_iter().find(|&k| signs.iter().any(|&i| tokens[i].kind == k)) {
+        signs.retain(|&i| tokens[i].kind == loosest);
+    }
+    Some(signs)
 }
 
 fn brackets(ast: &Ast<'_>, places: &Places<'_>, header: &Header, start: usize, brace: usize) -> Option<(usize, usize)> {
@@ -328,21 +382,38 @@ fn brackets(ast: &Ast<'_>, places: &Places<'_>, header: &Header, start: usize, b
     Some((open, close))
 }
 
-/// Give the parameters of a head lines of their own. Values that follow each other share one,
-/// and so do plain facts. The order stays.
-fn break_parameters(ast: &Ast<'_>, source: &str, header: &Header, head: &Head, lengths: &Lengths<'_>, layout: &mut [Layout]) {
+/// Where each parameter begins between the brackets of a head. Names with one type are one, `x, y: ℕ`.
+fn parameters(ast: &Ast<'_>, header: &Header, open: usize, close: usize) -> Vec<(usize, ExprId)> {
     let places = Places { tokens: &ast.tokens };
-    let tokens = &ast.tokens;
-    let &Head { start, open, close, brace, theorem } = head;
-    // Names with one type are one item, `x, y: ℕ`.
-    let mut items: Vec<usize> = vec![];
+    let mut items: Vec<(usize, ExprId)> = vec![];
     let mut last = None;
     for p in header.params.iter().filter(|p| !p.kind.generic) {
         if last.replace(p.kind.ty) == Some(p.kind.ty) { continue }
         let mut i = places.at(p.span.start);
-        while i > open + 1 && tokens[i-1].kind != Comma { i -= 1; }
-        if (open + 1..close).contains(&i) && items.last() != Some(&i) { items.push(i); }
+        while i > open + 1 && ast.tokens[i-1].kind != Comma { i -= 1; }
+        if (open + 1..close).contains(&i) && items.last().is_none_or(|x| x.0 != i) { items.push((i, p.kind.ty)); }
     }
+    items
+}
+
+/// Whether a type is a statement, such as `x = y` or `∀ i < n, P(i)`, as far as one can see.
+fn says_something(ast: &Ast<'_>, ty: ExprId) -> bool {
+    match &ast[ty].kind {
+        Expr::Group(x) => says_something(ast, *x),
+        Expr::Binary(op, ..) => !matches!(op, Binary::Arrow | Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem),
+        Expr::Unary(op, _) => *op == Unary::Not,
+        // `≈` and `∀` are calls.
+        Expr::Call(f, _) => matches!(ast.tokens[ast.tokens.partition_point(|t| t.span.start < ast[*f].span.start)].kind, Approx | Not | Divides),
+        _ => false,
+    }
+}
+
+/// Give the parameters of a head lines of their own. Values that follow each other share one,
+/// and so do plain facts. The order stays.
+fn break_parameters(ast: &Ast<'_>, source: &str, header: &Header, head: &Head, lengths: &Lengths<'_>, layout: &mut [Layout]) {
+    let tokens = &ast.tokens;
+    let &Head { start, open, close, brace, theorem } = head;
+    let (items, types): (Vec<_>, Vec<_>) = parameters(ast, header, open, close).into_iter().unzip();
     if items.is_empty() { return }
     let ends: Vec<_> = items.iter().skip(1).copied().chain([close]).collect();
     let words = |a: usize, b: usize| (a..b).filter(|&i| tokens[i].kind == Ident).map(|i| &source[tokens[i].span]);
@@ -353,7 +424,7 @@ fn break_parameters(ast: &Ast<'_>, source: &str, header: &Header, head: &Head, l
         let names: Vec<_> = words(a, colon).collect();
         if theorem {
             if words(b, brace).any(|w| names.contains(&w)) { return Role::Value }
-        } else if !(colon..b).any(|i| matches!(tokens[i].kind, Eq | Ne | Lt | Le | Ge | Conj | Disj | Not | Iff | Divides)) {
+        } else if !says_something(ast, types[k]) {
             // The result of a function mostly says nothing about its parameters.
             return Role::Value
         }
@@ -368,8 +439,10 @@ fn break_parameters(ast: &Ast<'_>, source: &str, header: &Header, head: &Head, l
     let mut line = items[0];
     begin(layout, line, false);
     for k in 1..items.len() {
+        // The last one gets a comma if it has none.
+        let comma = usize::from(tokens[ends[k]-1].kind != Comma);
         let together = roles[k] == roles[k-1] && roles[k] != Role::Alone
-            && !lengths.longer(lengths.at[start] + 1, line, ends[k] - 1);
+            && 4 * (lengths.at[start] + 1) + lengths.flat[ends[k]-1].1 + comma - lengths.flat[line].0 <= lengths.limit;
         if !together { line = items[k]; begin(layout, line, false); }
     }
     begin(layout, close, false);
