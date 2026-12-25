@@ -261,19 +261,32 @@ namespace Native {
     }
 
     // ## The bound
-    // `p` is at most this, without the newest number in it.
-    fn without_newest(p, f: Balance) → Option<Balance> {
-        match p.parts {
+    // The numbers of the arguments are below `m`, and those of the answer begin here.
+    fn answers_from → ℕ { 1000000 }
+
+    fn settled(m, n: ℕ) → Bool { leb(Succ(n), m) || leb(answers_from(), n) }
+
+    // The newest number that is neither.
+    fn newest_open(m: ℕ, xs: List<Share>) → Option<Share> {
+        match xs {
             Nil => None,
-            Cons(x, _) => match factors(x, f) {
+            Cons(x, _) with (rest) => if settled(m, x.number) { rest } else { Some(x) },
+        }
+    }
+
+    // `p` is at most this, without that number.
+    fn without(m: ℕ, x: Share, p, f: Balance) → Option<Balance> {
+        match newest_open(m, f.parts) {
+            None => None,
+            Some(y) => match factors(x, Balance { parts: [y], plus: 0, minus: 0 }) {
                 None => None,
                 Some(k) => if same(k.fst, 1) { Some(minus_sum(p, times_sum(k.snd, f))) } else { None },
             },
         }
     }
 
-    // The smaller one: fewer in all, if each open number is 1.
-    fn size_of(p: Balance) → ℕ { added_parts(λ _ => 1, p.parts) + p.plus }
+    // The smaller one. The plain number counts least, then the answer, and an argument most.
+    fn size_of(p: Balance) → ℕ { added_parts(λ n => if leb(answers_from(), n) { 1000 } else { 100000 }, p.parts) + p.plus }
 
     fn smaller(a, b: Option<Balance>) → Option<Balance> {
         match a {
@@ -285,23 +298,34 @@ namespace Native {
         }
     }
 
-    fn best_of(p: Balance, climb: Balance → Option<Balance>, facts: List<Balance>) → Option<Balance> {
+    fn best_of(m: ℕ, x: Share, p: Balance, climb: Balance → Option<Balance>, facts: List<Balance>) → Option<Balance> {
         match facts {
             Nil => None,
-            Cons(f, _) with (rest) => match without_newest(p, f) {
+            Cons(f, _) with (rest) => match without(m, x, p, f) {
                 None => rest,
                 Some(q) => smaller(climb(q), rest),
             },
         }
     }
 
-    // `p` is at most this sum of the first `m` numbers.
+    // `p` is at most this sum of settled numbers.
     fn climbed(m, rounds: ℕ) → List<Balance> → Balance → Option<Balance> {
         match rounds {
             0 => λ _ _ => None,
-            _ + 1 with (later) => λ facts p => match p.parts {
-                Nil => Some(p),
-                Cons(x, _) => if leb(Succ(x.number), m) { Some(p) } else { best_of(p, later(facts), facts) },
+            _ + 1 with (later) => λ facts p => match newest_open(m, p.parts) {
+                None => Some(p),
+                Some(x) => best_of(m, x, p, later(facts), facts),
+            },
+        }
+    }
+
+    // What leaves is what comes back, in this place of the answer.
+    fn about_answer(at: Source → Option<Balance>, ns: List<ℕ>) → List<Balance> {
+        match ns {
+            Nil => [],
+            Cons(n, _) with (rest) => match at(now(n)) {
+                None => rest,
+                Some(p) => Cons(at_most_sum(p, open_number(answers_from() + n)), rest),
             },
         }
     }
@@ -337,17 +361,17 @@ namespace Native {
     fn all_covered(p, q: Balance, m: ℕ) → Balance {
         let a = p.parts;
         let b = q.parts;
-        Balance { parts: covered_parts(up_to(m), a, b), plus: larger_of(p.plus - p.minus, q.plus - q.minus), minus: 0 }
+        Balance { parts: covered_parts(up_to(m) ++ [1000000, 1000001, 1000002, 1000003], a, b), plus: larger_of(p.plus - p.minus, q.plus - q.minus), minus: 0 }
     }
 
-    fn bound_of(m: ℕ, stops: List<Stop>) → Option<Balance> {
+    fn bound_of(m: ℕ, answers: Bool, stops: List<Stop>) → Option<Balance> {
         match stops {
             Nil => Some(just(0)),
             Cons(s, _) with (rest) => match rest {
                 None => None,
                 Some(q) => match s.at(spent) {
                     None => None,
-                    Some(p) => match climbed(m, 12)(useful(s.facts), p) {
+                    Some(p) => match climbed(m, 12)((if answers { about_answer(s.at, [0, 1, 2, 3]) } else { [] }) ++ useful(s.facts), p) {
                         None => None,
                         Some(p) => Some(all_covered(p, q, m)),
                     },
@@ -356,16 +380,16 @@ namespace Native {
         }
     }
 
-    // The parts are from the last argument to the first, and the terms the other way round.
-    fn argument_terms(xs: List<Share>) → List<Term> {
+    // The parts are from the last argument to the first, and the terms the other way round. The answer comes after the `m` arguments.
+    fn argument_terms(m: ℕ, xs: List<Share>) → List<Term> {
         match xs {
             Nil => [],
-            Cons(x, _) with (rest) => rest ++ [Term { times: x.plus, of: [argument(x.number)] }],
+            Cons(x, _) with (rest) => rest ++ [Term { times: x.plus, of: [argument(if leb(answers_from(), x.number) { m + (x.number - answers_from()) } else { x.number })] }],
         }
     }
 
-    fn as_terms(p: Balance) → List<Term> {
-        argument_terms(p.parts) ++ (match p.plus {
+    fn as_terms(m: ℕ, p: Balance) → List<Term> {
+        argument_terms(m, p.parts) ++ (match p.plus {
             0 => [],
             k => [Term { times: k, of: [] }],
         })
@@ -379,12 +403,13 @@ namespace Native {
         }
     }
 
-    fn plan_for(p: Prices, f: Routine, c: Body(f)) → Option<Plan> {
+    // With `answers`, the bound may speak of the answer.
+    fn plan_for(p: Prices, f: Routine, c: Body(f), answers: Bool) → Option<Plan> {
         let ts = Table::of_list(f.params);
         let loops = loops_in(f.ways, ts, c);
-        all_rules(p, f, c, λ rules => match bound_of(len(f.params), stops_of(loops, walk_from_start(p, f, c, rules_for_loop(rules), λ _ => false, stop_at_end(f.params, loops, f.ways)))) {
+        all_rules(p, f, c, λ rules => match bound_of(len(f.params), answers, stops_of(loops, walk_from_start(p, f, c, rules_for_loop(rules), λ _ => false, stop_at_end(f.params, loops, f.ways)))) {
             None => None,
-            Some(b) => Some(Plan { rules: rules, bound: as_terms(b) }),
+            Some(b) => Some(Plan { rules: rules, bound: as_terms(len(f.params), b) }),
         }, in_order(f.ways, ts, c)(0))([])
     }
 }
