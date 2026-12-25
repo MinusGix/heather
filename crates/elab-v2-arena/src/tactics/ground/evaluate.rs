@@ -220,7 +220,7 @@ impl Ground<'_, '_, '_> {
     /// What a match on this value sees. The value is evaluated already, so
     /// doing that again to a stuck one would only repeat work. None if nothing
     /// shows a constructor.
-    fn made(&mut self, family: u32, x: Local) -> Result<Option<Local>> {
+    pub(super) fn made(&mut self, family: u32, x: Local) -> Result<Option<Local>> {
         let head = self.el.a.head_of(x);
         if matches!(head, N::Global(c, _) if self.el.module.families[&family].has_constructor(c)) { return Ok(Some(x)) }
         if self.is_constant(x)? {

@@ -493,40 +493,67 @@ proved, not even for a tiny program. Both come before more library.
 
 `main` has what stands around a `main`, and `pretend` a Linux for tests, which answers what the test says. All three assumptions hold there, so they don't contradict each other.
 
-**From top to bottom, with `grep`.** The program is written and proved for anything to read and write:
+**From top to bottom, with [`hgrep`](../../examples/world/hgrep.hthr).** The program is written and proved for anything to read and write:
 
 ```heather
-fn print_matches<R: Read, W: Write>(word: Text, lines: &mut R, out: &mut W) → Result<Unit, CopyError> {
+fn print_matches<Fits: Text → Sort, R: Read, W: Write>(search: Search(Fits), lines: &mut R, out: &mut W, some: &mut Bool) → Result<Unit, CopyError> {
     for line in &mut lines {
         let line := line.map_err(CopyError::reading)?;
-        if has(word, line) {
+        if search.finds(line) {
             out.write(line).map_err(CopyError::writing)?;
+            some := true;
         }
     }
     Ok(())
 }
 ```
 
-`grep_tells` says that `out` was given `filter(read.lines, has(word)).flatten`, where `read` is all that came, and what each answer means. The layers below turn that into a claim about a run of `grep WORD < file > found` on Linux:
+**The search is a value, and it brings its proof along:** that it finds the lines which it should (`Fits`). A faster one can take its place, or one for a pattern. The program and its theorems stay as they are.
 
 ```heather
-theorem grep_on_linux<R: Gives, W: TakesPart, E: Write>(word: Text, input: R, out: W, errors: E): {
-    let mut found := File { raw: out };
-    let mut others := ();
-    let status := run(started(word), b"grep", File { raw: input }, &mut found, &mut errors, &mut others);
-    status = 0 → W.sent(found.raw) = W.sent(out) ++ filter(R.rest(input).lines, has(word)).flatten
+struct Search(Fits: Text → Sort) {
+    finds: Text → Bool,
+    right: ∀ line: Text, finds(line) = true ↔ Fits(line),
 }
+
+fn Search::word(word: Text) → Search(Has(word)) { Search { finds: has(word), right: has_iff(word) } }
 ```
 
-If the status is 0, then `found` has exactly the lines with the word. Pieces that end in the middle of a line, short writes, signals and full disks are all covered, and the author of `grep` didn't have to think of them.
+`grep_tells` says what each answer means for any input and output. The layers below turn that into a claim about a run of `hgrep WORD FILE > found` on Linux:
 
-**The programs**, in [`examples/world`](../../examples/world). `cat`, `wc`, `grep` and `copy` have a theorem down to Linux's calls, the others one for anything to read from and write to:
+```heather
+theorem hgrep_promises<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: Write>(word, name: Text, input: I, out: O, errors: E, disk: D): {
+    let mut found := File { raw: out };
+    let mut folder := Folder { raw: disk };
+    let file := (Files::find(folder, name)).fst;
+    let lines := filter(file.text.lines(), has(word));
+    let status := run(started([word, name]), b"hgrep", File { raw: input }, &mut found, &mut errors, &mut folder);
+    let arrived := O.sent(found.raw);
+
+    // `lines` are the lines of the file with the word in them, and no others.
+    (∀ line: Text, line ∈ lines ↔ line ∈ file.text.lines() ∧ Has(word, line)) ∧
+        if status = 0 {
+            // There are some, and all of them arrived, in the order of the file.
+            file.trouble = None ∧ lines != [] ∧ arrived = O.sent(out) ++ lines.flatten()
+        } else if status = 1 {
+            // The file was read to its end, and there are none.
+            file.trouble = None ∧ lines = [] ∧ arrived = O.sent(out)
+        } else {
+            // Something went wrong: the file can't be read, or there was no room for the lines. What
+            // arrived until then isn't said here.
+            ¬(file.trouble = None ∧ Takes(File { raw: out }, lines.flatten()))
+        }
+} ```
+
+Pieces that end in the middle of a line, short writes, signals and full disks are all covered, and the author of `hgrep` didn't have to think of them. But for one thing: **a program says which status an error has** (`failed` in `Program`). `cat` says 1. For a `grep`, 1 means "not found", so it says 2. Before that was there, `hgrep` on a full disk would have ended with "not found", since only the end of the program sees that the last page doesn't fit.
+
+**The programs**, in [`examples/world`](../../examples/world). `cat`, `wc`, `hgrep` and `copy` have a theorem down to Linux's calls, the others one for anything to read from and write to:
 
 | Program | What is proved |
 | --- | --- |
 | `cat` | All files that can be read, in order, and a line for each one that can't. If the status is 0, the output has each file to its last byte. And if all can be read and there is room, the status is 0 |
 | `wc` | The three numbers are those of the whole file, wherever the pieces are cut |
-| `grep` | As above |
+| `hgrep` | As above |
 | `copy` | Whoever opens the name sees the old text or all of the new one, never a part. *Writing over the old file doesn't have that property*, and `writing_over_is_not_safe` proves so |
 | `ask` | At any terminal: each question is shown before its answer is typed, the first line that is a number counts, and the reply comes after it. A terminal that went away is an error, and not the end of the input |
 | `timed` | The number is the time that the copying took |
@@ -980,7 +1007,7 @@ fn Copied<W: Write>(trouble: Option<Error>, shown: Text, was, out: W, answer: Re
 
 ### The second program: `grep`
 
-`grep_tells` is `Copied(read.trouble, filter(read.lines, has(word)).flatten, was, out, answer)`, and its proof is the one of `copy` with an `if` in it. So the form isn't only for `cat`. Where it gets in the way:
+`print_matches_tells` in [hgrep.hthr](../../examples/world/hgrep.hthr) is `Copied(first_error(pieces), found.flatten, was, out, printed)`, and its proof is the one of `copy` with an `if` in it. So the form isn't only for `cat`. Where it gets in the way:
 
 - **A last line that breaks off.** The file gives `or`, and then an error. Is that a line? The statement asks, and without the question one wouldn't have noticed. No, says Minus (question 159), since nobody knows how it would have gone on, and a program that acts on lines would act on half of one. So `Reading::lines` looks at the trouble. A last line without a newline in a file that ends well is a line, as today.
 - **`match` in the statement or a name for it?** `cat_tells` is read best with the `match` in it. Three programs with the same three cases are read best with `Copied`. A name pays off from the second program on.
@@ -991,11 +1018,11 @@ fn Copied<W: Write>(trouble: Option<Error>, shown: Text, was, out: W, answer: Re
 `main` returns `Result<u8, Error>`. What stands around it:
 
 - **`Ok(status)`:** the output is closed. If that worked, the status is `status`.
-- **`Err(why)`, or a trouble that only `close` tells:** `cat: no space left` on `errors`, and status 1. The name is the one that the program was started with (question 158).
+- **`Err(why)`, or a trouble that only `close` tells:** `cat: no space left` on `errors`, and the status that the program gives to errors (`failed`, mostly 1). The name is the one that the program was started with (question 158).
 - **If `errors` can't be written to either,** the status is all that is left.
 - **`cat big | head -1`:** Linux ends `cat` with a signal when nobody reads any more, before `write` can return anything. That stays, since a message there would only be in the way. If whoever started `cat` switched the signal off, `write` returns an error like any other.
 
-**Status 0 says that all of it arrived** (`zero_says`), for any program. **The other direction holds too** (`zero_if`): if `main` says `Ok(0)` and the output takes what it was given, the status is 0. For `cat` both are proved down to Linux's calls, `cat_on_linux` and `cat_on_linux_works`. Without the second one, a `cat` that always ends with 1 would do.
+**Status 0 says that all of it arrived** (`status_says`), for any program, and so does every other status but `failed`. **The other direction holds too** (`status_is`): if `main` says `Ok(0)` and the output takes what it was given, the status is 0. For `cat` both are proved down to Linux's calls, `cat_on_linux` and `cat_on_linux_works`. Without the second one, a `cat` that always ends with 1 would do.
 
 One difference to GNU's `cat`: if the line on `errors` can't be written, ours stops with `Err`, as in the sketch. GNU's goes on with the other files. Who wants that writes `let _ := errors.write(…);`.
 
@@ -1018,6 +1045,16 @@ One difference to GNU's `cat`: if the line on `errors` can't be written, ours st
 
 **The `cat` in machine code** (`lib/x86/Thread/Programs/Cat`) was written by hand for the old way: it remembers a trouble and goes on to the end. Its theorem speaks in those words, and [`Quietly.hthr`](../../lib/x86/Thread/Quietly.hthr) has them for it alone. Both go when the compiler makes `cat` from its source.
 
+### The status for errors
+
+**Question 168: how does a program say which status an error has?** `hgrep` needs it, since 1 means "not found" there, and so do `diff` and `cmp`. In the proofs it is the field `failed` of `Program`. In the source there is nothing for it yet. *Recommended:* a constant beside `main`, and 1 if there is none:
+
+```heather
+fn main::failed → u8 { 2 }
+```
+
+It is a name like any other, `heather build` looks for it as it looks for `main`, and the theorem about the program says which status it was. Two other ways: every error has the status 2 in all programs, but a `cat` says 1 everywhere else. Or `Error` carries a status, and then each place that makes an error has to think of it.
+
 ### What a compiled program has
 
 ```heather
@@ -1037,5 +1074,6 @@ This is `echo` with one argument on each line, a program of 2883 bytes. With `/d
 - **What has no text yet** is written in pieces: `write_number(&mut out, n)` and `write_error(&mut errors, why)` ([`tell`](../../lib/std/world/tell.hthr)). [`writes_number`](../../lib/std/world/tells.hthr) and `writes_error` prove that this gives the output `n.shown` and `why.text`. They hold for any `W: Write`, and `Given::tells` says what is there afterwards.
 - **If the memory runs out,** `errors.out_of_memory()` is the ending, with the status 71 (`AllOrOutOfMemory`).
 - **One loop can't be left with `return` yet:** one that has an output beside it and [doesn't use it](../../issues/reader-leaves-a-loop-beside-an-output.md).
+- **The status after an error is always 1** in a compiled program. `hgrep` needs 2: question 168, above.
 
 Is there also a `print`? *Recommended:* only for what isn't a text yet, as `out.print(n)` for a number. For a text it would be a second name for `write`. Minus decides.

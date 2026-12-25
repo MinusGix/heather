@@ -62,8 +62,6 @@ inst fn Int::ordered_ring → OrderedRing<Int> {
     }
 }
 
-inst fn Int::same_decidable → DecidableRel<Int>(λ x y => x = y) { DecidableRel::mk(λ x y => (Int::eq_decide: Decide<x = y>).dec) }
-
 // `a % b` is never negative, and `b * (a / b) + a % b = a`.
 instance Operator::Div<Int> {
     div := idiv

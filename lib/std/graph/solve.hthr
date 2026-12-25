@@ -10,8 +10,6 @@ export import std::order::semilattice;
 import std::tactic::ground;
 
 namespace FinSet<A: Compare> {
-    instance DecideLe<FinSet<A>> { le_decide := λ s t => FinSet::le_test }
-
     // The least `s` with `s = f(s)`, for a monotone `f` with `f(u) ⊆ u`.
     fn least(f: FinSet<A> → FinSet<A>, u: FinSet<A>) → FinSet<A> { settle(f, u.size(), []) }
 

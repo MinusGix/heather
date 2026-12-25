@@ -344,12 +344,13 @@ theorem main_gives<R: Read, D: Files<R>, O: Write, E: Write>(args: List<Text>, o
 }
 
 // What it is started with. This will come from the names of the parameters.
-fn started<I, R: Read, D: Files<R>, O: Write, E: Write>(args: List<Text>) → Program<I, O, E, D> {
+fn started<I: Type, R: Read, D: Files<R>, O: Write, E: Write>(args: List<Text>) → Program<I, O, E, D> {
     Program {
         main: λ input out errors disk => {
             let (said, (out, (errors, disk))) := main(args, out, errors, disk);
             (said, (input, (out, (errors, disk))))
-        }
+        },
+        failed: 1,
     }
 }
 
@@ -376,7 +377,7 @@ theorem cat_on_linux<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: Write>
     let folder := Folder { raw: disk };
     have gives := main_gives(args, Buffered::new(to), errors, folder);
     λ zero => {
-        let ⟨said, arrived⟩ := zero_says(started(args), b"cat", from, to, errors, folder, λ said => (gives(said)).right, zero);
+        let ⟨said, arrived⟩ := status_says(started(args), b"cat", from, to, errors, folder, by bv_decide, λ said => (gives(said)).right, zero);
         ⟨(gives(said)).left, Given::tells(arrived)⟩
     }
 }
@@ -388,7 +389,7 @@ theorem cat_on_linux_works<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: 
     let ⟨whole, shown, _⟩ := all_whole(_, texts, readable);
     have works := cat_works(folder, args, Buffered::new(to), errors, texts, readable, Buffered::takes(room));
     have fine: (main(args, Buffered::new(to), errors, folder)).fst = Ok(0) := by ground(main, works);
-    zero_if(started(args), b"cat", File { raw: input }, to, errors, folder, t = texts.flatten(), λ said => {
+    status_is(started(args), b"cat", File { raw: input }, to, errors, folder, t = texts.flatten(), by bv_decide, λ said => {
         rw(-shown);
         (main_gives(args, Buffered::new(to), errors, folder, said)).right
     }, fine, room)

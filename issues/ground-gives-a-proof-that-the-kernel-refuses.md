@@ -1,6 +1,6 @@
 ---
 title: "`ground` gives a proof that the kernel refuses, for an `if` whose branches use its proof"
-status: open
+status: closed
 labels: [bug, tactics]
 area: language
 milestone: [none]
@@ -66,3 +66,16 @@ Perhaps the same as [[ground-after-loop-eq-of-a-loop-that-leaves]].
 ## Done when
 
 `ground` proves `push_stays`, or says that it can't. A proof that the kernel refuses is always a mistake of the tactic, and the message says so.
+
+## Done
+
+`push_stays` checks as it is written above. There were four mistakes, and each could give a proof that the kernel refuses:
+
+1. **`if h: c` where a branch uses `h`.** `h` is about `c`, so `c` can't be replaced alone. `ground` did it. Now it waits until `c` is `true` or `false`, and then gives the branch its proof.
+2. **A value whose type mentions what is replaced.** In `Place { at: a, inside: h }: Place(len(xs))` the length has to stay when something else in the call changes. `ground` asked only for variables, not for calls. Such calls became frequent when [`xs[i]` got its proof in bars](any-two-proofs-in-bars.md).
+3. **A law or a rule instead of an equation** (`m(x) = x`, or the number of a word) didn't ask at all whether its place may change. That gave "the rules rewrite without end", or no answer until the fuel was gone.
+4. **`then =`** took a term that stands only where it has to stay for one that is gone, and used the same equation for ever.
+
+The cases are in `crates/k1-cli/tests/bars.hthr`. The whole library takes as long as before.
+
+What `ground` still can't prove, but says so: [a branch that numbers rule out, and an equation in the place of a type](ground-cannot-follow-a-value-whose-type-changes.md).

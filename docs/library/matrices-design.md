@@ -146,7 +146,7 @@ less. Its `x` gets the first unknown from row `p`. Its `y` goes back to the rows
 **What the numbers have to do.** `solve` asks one question: is `x` 0, and if not, what is its inverse? That is the class `DecidableField` in
 [field.hthr](../../lib/std/algebra/field.hthr). It also asks how to write a number as short as possible, which is where a fraction is reduced. The rational numbers and the numbers mod a prime have it. The real numbers can't, since nothing decides whether one is 0.
 
-I first wanted `Field`, with an instance for `Rat`, and `DecidableRel` for the test. But `Rat` is an `OrderedField`, whose `⁻¹` asks for `x < 0 ∨ 0 < x`, and the one of `Field` asks for `¬(x ≈ 0)`.
+I first wanted `Field`, with an instance for `Rat`, and `Decidable(≈)` for the test. But `Rat` is an `OrderedField`, whose `⁻¹` asks for `x < 0 ∨ 0 < x`, and the one of `Field` asks for `¬(x ≈ 0)`.
 With both instances, `1 / 3` in `Rat` has two meanings, and is refused. A class without a symbol can't collide, and one question is easier to answer than two.
 
 **What it computes.** Each step makes the numbers short (`A.short()`), and `Solved::replace` takes the answer back to the matrix that was meant. For fractions,
@@ -193,19 +193,19 @@ apart from 0 (`more_unknowns`), so `f * x = e * (A * x) = 0`, and `f` is no basi
 
 | Name | What it says |
 | --- | --- |
-| `det(A)` | By the first column: `A[0, 0] * det(…) - A[1, 0] * det(…) + …` |
+| `A.det()` | By the first column: `A[0, 0] * (…).det() - A[1, 0] * (…).det() + …` |
 | `Alternating(D)` | `D` is linear in each row, and 0 if two neighbouring rows are equal. `det_alternating`: `det` is one |
-| `Alternating::is_det` | `D(A) ≈ det(A) * D(1)`: up to a number, there is no other |
-| `det_mul` | `det(A * B) ≈ det(A) * det(B)`. `A ↦ det(A * B)` is `Alternating`, and at the identity it is `det(B)` |
-| `det_transpose` | `det(Aᵀ) ≈ det(A)` |
+| `Alternating::is_det` | `D(A) ≈ A.det() * D(1)`: up to a number, there is no other |
+| `det_mul` | `(A * B).det() ≈ A.det() * B.det()`. `A ↦ (A * B).det()` is `Alternating`, and at the identity it is `B.det()` |
+| `det_transpose` | `Aᵀ.det() ≈ A.det()` |
 | `det_dependent` | If a combination of the rows is 0 and one row counts once in it, the determinant is 0. It follows from `det_mul` and `det_transpose` |
-| `Matrix::inverse_of_det`, `Inverse::det_apart` | Over a field, `A` has an inverse exactly if `det(A)` isn't 0 |
+| `Matrix::inverse_of_det`, `Inverse::det_apart` | Over a field, `A` has an inverse exactly if `A.det()` isn't 0 |
 
 I took the three laws and not the sum over all permutations, since the laws are what one uses. The definition is opened in four proofs only: `det_congr`, `det_alternating`, `det_column_linear` and `det_one`.
 
-- For columns: if two are equal, `A` is `A * E`, where `E` takes the first one for both. The other row of `E` is 0, so `det(A) ≈ det(A) * 0`. With that, `A ↦ det(Aᵀ)` is `Alternating` too,
+- For columns: if two are equal, `A` is `A * E`, where `E` takes the first one for both. The other row of `E` is 0, so `A.det() ≈ A.det() * 0`. With that, `A ↦ Aᵀ.det()` is `Alternating` too,
   and `is_det` gives `det_transpose`.
-- As a program, the definition takes `n!` steps. `find_det(A)` takes `n³`, with the same elimination as `solve`, and returns the number with the proof that it is `≈ det(A)`. That taking a multiple
+- As a program, the definition takes `n!` steps. `A.find_det()` takes `n³`, with the same elimination as `solve`, and returns the number with the proof that it is `≈ A.det()`. That taking a multiple
   of one row from the others changes nothing follows from the laws alone (`Alternating::without_row`). With it, the kernel computes the determinant of Hilbert's matrix with 10 rows,
   `1 / 46206893947914691316295628839036278726983680000000000`.
 - A good part of the file is about which row is where: 14 theorems only say which way an `if` goes ([[rw-takes-the-way-of-an-if]]).

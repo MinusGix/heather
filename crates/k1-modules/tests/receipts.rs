@@ -2,7 +2,8 @@
 //! accepts and refuses the same files, for the same reason, and elaborates
 //! the same modules as one that opens everything. So does one that has no
 //! cache at all.
-use heather_k1_modules::{Build, build_files, check_files, files};
+use heather_k1::Decl;
+use heather_k1_modules::{Build, Segment, build_files, check_files, files};
 use std::{collections::BTreeSet, fs, path::{Path, PathBuf}};
 
 struct Project(PathBuf);
@@ -167,6 +168,135 @@ fn receipts_and_segments_change_no_answer() {
         }
     }
     assert!(accepted > 100 && refused.len() > 8 && skipped > 300, "{accepted} accepted, {skipped} skipped, refused: {refused:#?}");
+}
+
+/// A module is left alone while it would see the same. So names come and go here
+/// that nobody asked for, that mean two things, that hide another one, or that only
+/// a member, a part of a name or an operator leads to.
+const NAMES: &[(&str, &[&str])] = &[
+    ("low", &[
+        "fn f(x: Nat) → Nat { Succ(x) }\ntheorem f_is(x: Nat): f(x) == Succ(x) { Refl() }\n",
+        "fn unused → Nat { 7 }\nfn f(x: Nat) → Nat { Succ(x) }\ntheorem f_is(x: Nat): f(x) == Succ(x) { Refl() }\ntheorem more(x: Nat): x == x { Refl() }\n",
+        "fn f(x: Nat) → Nat { Succ(x) }\nfn g → Nat { 7 }\ntheorem f_is(x: Nat): f(x) == Succ(x) { Refl() }\n",
+        "fn f(x: Nat) → Nat { Succ(x) }\ntheorem f_is(y: Nat): f(y) == Succ(y) { Refl() }\n",
+        "fn h(x: Nat) → Nat { Succ(x) }\nfn f(x: Nat) → Nat { h(x) }\ntheorem f_is(x: Nat): f(x) == Succ(x) { Refl() }\n",
+        "theorem f_is(x: Nat): Succ(x) == Succ(x) { Refl() }\nfn f(x: Nat) → Nat { Succ(x) }\n",
+        "fn f(x: Nat) → Nat { Succ(x) }\npriv fn local → Nat { 3 }\ntheorem f_is(x: Nat): f(x) == Succ(x) { Refl() }\n",
+        "fn f(x: Nat) → Nat { Succ(x) }\nfn Shape::size(s: Nat) → Nat { s }\ntheorem f_is(x: Nat): f(x) == Succ(x) { Refl() }\n",
+    ]),
+    ("shape", &[
+        "inductive Shape { dot, line(n: Nat) }\nfn Shape::len(s: Shape) → Nat { match s { dot => 0, line(n) => n } }\nclass Zero_<A> { zero_: A }\ninstance Zero_<Nat> { zero_ := 0 }\n",
+        "inductive Shape { dot, line(n: Nat) }\nfn Shape::len(s: Shape) → Nat { match s { dot => 0, line(n) => n } }\nfn Shape::twice(s: Shape) → Nat { 2 }\nclass Zero_<A> { zero_: A }\ninstance Zero_<Nat> { zero_ := 0 }\n",
+        "inductive Shape { dot, line(n: Nat), box }\nfn Shape::len(s: Shape) → Nat { match s { dot => 0, line(n) => n, box => 4 } }\nclass Zero_<A> { zero_: A }\ninstance Zero_<Nat> { zero_ := 0 }\n",
+        "inductive Shape { dot, line(n: Nat) }\nfn Shape::len(s: Shape) → Nat { match s { dot => 0, line(n) => n } }\nclass Zero_<A> { zero_: A }\nclass Also<A> { zero_: A }\ninstance Zero_<Nat> { zero_ := 0 }\n",
+        "inductive Shape { dot, line(n: Nat) }\nfn Shape::len(s: Shape) → Nat { match s { dot => 0, line(n) => n } }\nclass Zero_<A> { zero_: A }\nclass Also<A> { zero_: A }\ninstance Also<Nat> { zero_ := 0 }\ninstance Zero_<Nat> { zero_ := 0 }\n",
+        "inductive Shape { dot, line(n: Nat) }\nfn Shape::len(s: Shape) → Nat { match s { dot => 0, line(n) => n } }\nclass Zero_<A> { zero_: A }\ninstance Zero_<Nat> { zero_ := 0 }\ninstance Zero_<Shape> { zero_ := dot }\n",
+    ]),
+    ("other", &[
+        "fn o → Nat { 5 }\n",
+        "fn o → Nat { 5 }\nfn f(x: Nat) → Nat { x }\n",
+        "fn o → Nat { 5 }\nfn g → Nat { 5 }\n",
+        "fn o → Nat { 5 }\nfn dot → Nat { 5 }\n",
+        "fn o → Nat { 5 }\npriv fn f(x: Nat) → Nat { x }\n",
+        "import low;\nfn o → Nat { f(4) }\n",
+        "export import low;\nfn o → Nat { f(4) }\n",
+        "fn o → Nat { 5 }\nnamespace Inner { fn f(x: Nat) → Nat { x } }\n",
+    ]),
+    ("mid", &[
+        "import low;\nimport shape;\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len }\nfn made → Nat { len(line(3)) }\nnamespace Shape { fn again(s: Shape) → Nat { len(s) } }\n",
+        "import low;\nimport shape;\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len }\nnamespace Inner { fn deep → Nat { f(0) } }\n",
+        "import low;\nimport shape;\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len }\nfn zero → Nat { Nat.zero_ }\n",
+        "import low;\nimport shape;\nfn f(x: Nat) → Nat { x }\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len }\n",
+        "export import low;\nimport shape;\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len }\n",
+    ]),
+    ("top", &[
+        "import mid;\nimport other;\nimport low;\ntheorem t(x: Nat): g(f(x)) == g(Succ(x)) { Refl() }\nfn five → Nat { o }\n",
+        "import other;\nimport mid;\nimport shape;\nfn all(s: Shape) → Nat { match s { dot => long(dot), line(n) => g(n) } }\n",
+        "import low;\nimport other;\nfn Shape::size(s: Nat) → Nat { s }\ntheorem t(x: Nat): f(x) == Succ(x) { f_is(x) }\n",
+        "import mid;\nimport other;\nfn g → Nat { 1 }\nfn h → Nat { g }\n",
+        "import low;\nimport mid;\nimport other;\nnamespace Inner { fn deep → Nat { f(o) } }\n",
+    ]),
+];
+
+#[test]
+fn a_module_that_sees_the_same_is_the_same() {
+    let p = Project::new("names");
+    let content = |b: &Build| b.modules.iter().map(|(name, m)| format!("{name}: {:?} {:?}", m.interface(), m.declarations().iter().map(|s| (&s.name, s.content)).collect::<Vec<_>>())).collect::<Vec<_>>();
+    // A new check can load a new name that it guessed from the text and then didn't use.
+    // So the numbers in a kept proof can be others, and stand for the same.
+    let same_bodies = |cold: &Build, warm: &Build| for (name, new) in &cold.modules {
+        let old = &warm.modules[name];
+        for row in new.declarations() {
+            let of = |m: &Segment| match m.body(m.id(name, &row.name).unwrap()).unwrap() {
+                Some(Decl::Def { ty, body, .. }) => Some([ty, body].map(|x| new.relocate(m, x).unwrap())),
+                _ => None,
+            };
+            assert_eq!(of(new), of(old), "{name}: {}", row.name);
+        }
+    };
+    for (name, texts) in NAMES { p.write(name, texts[0]) }
+    let mut seed = 5u64;
+    let mut random = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let (mut accepted, mut refused, mut kept) = (0, BTreeSet::new(), 0);
+    for _ in 0..600 {
+        let (name, texts) = NAMES[random(NAMES.len())];
+        let text = if random(2) > 0 { 0 } else { random(texts.len()) };
+        let edited = name != "top" && fs::read_to_string(p.0.join(format!("{name}.hthr"))).unwrap() != texts[text];
+        p.write(name, texts[text]);
+        let _ = fs::remove_dir_all(p.0.join("empty"));
+        match (p.run(|dir, files| build_files(dir, files), "empty", "top"), p.run(|dir, files| build_files(dir, files), "other", "top")) {
+            (Ok(cold), Ok(warm)) => {
+                assert_eq!(content(&cold), content(&warm));
+                same_bodies(&cold, &warm);
+                accepted += 1;
+                if edited && warm.checked.iter().all(|checked| checked == name) { kept += 1 }
+            }
+            (Err(cold), Err(warm)) => {
+                assert_eq!(cold, warm);
+                refused.insert(cold);
+            }
+            (cold, warm) => panic!("{:?} without a cache, {:?} with one", cold.err(), warm.err()),
+        }
+    }
+    assert!(accepted > 150 && refused.len() > 8 && kept > 30, "{accepted} accepted, {kept} kept, refused: {refused:#?}");
+}
+
+/// A new name reaches those who asked for it when it meant nothing, and nobody else.
+#[test]
+fn a_new_name_reaches_who_asked_for_it() {
+    let base = "class Zero_<A> { zero_: A }\ninstance Zero_<Nat> { zero_ := 0 }\nfn f(x: Nat) → Nat { Succ(x) }\n";
+    for (case, extra, user, reached) in [
+        ("nobody", "fn new → Nat { 7 }", "fn u → Nat { f(1) }", false),
+        ("own", "fn u → Nat { 7 }", "fn u → Nat { f(1) }", false),
+        ("inner", "fn Inner::f(x: Nat) → Nat { x }", "namespace Inner { fn u → Nat { f(1) } }", true),
+        ("elsewhere", "fn Inner::f(x: Nat) → Nat { x }", "namespace Outer { fn u → Nat { f(1) } }", false),
+        ("member", "class Also<A> { zero_: A }\ninstance Also<Nat> { zero_ := 1 }", "fn u → Nat { Nat.zero_ }", true),
+        ("another member", "class Also<A> { one_: A }\ninstance Also<Nat> { one_ := 1 }", "fn u → Nat { Nat.zero_ }", false),
+    ] {
+        let p = Project::new(&format!("reached-{}", case.replace(' ', "-")));
+        p.write("user", &format!("import base;\n{user}\n"));
+        p.write("base", base);
+        p.check("user");
+        p.write("base", &format!("{base}{extra}\n"));
+        let run = |cache| p.run(|dir, files| build_files(dir, files), cache, "user");
+        match (run("cache"), run("empty")) {
+            (Ok(warm), Ok(cold)) => {
+                assert_eq!(warm.checked.contains("user"), reached, "{case}");
+                let found = |b: &Build| b.modules["user"].declarations().iter().map(|s| s.content).collect::<Vec<_>>();
+                assert_eq!(found(&warm), found(&cold), "{case}");
+            }
+            (Err(warm), Err(cold)) => {
+                assert!(reached, "{case}: {cold}");
+                assert_eq!(warm, cold, "{case}");
+            }
+            (warm, cold) => panic!("{case}: {:?} with a cache, {:?} without", warm.err(), cold.err()),
+        }
+    }
 }
 
 /// Of two instances that are the same, the older one is taken. How old they are

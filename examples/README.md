@@ -28,7 +28,7 @@ its user would want. They use [`std::world`](../lib/std/world), which is explain
 | File | Shows |
 |---|---|
 | [`cat.hthr`](world/cat.hthr) | Files one after the other, where one may be missing |
-| [`grep.hthr`](world/grep.hthr) | The lines with a word in them, of a file larger than memory |
+| [`hgrep.hthr`](world/hgrep.hthr) | The lines with a word in them, of a file larger than memory, and what each exit status promises |
 | [`wc.hthr`](world/wc.hthr) | Lines, words and bytes, wherever the input is cut into pieces |
 | [`ask.hthr`](world/ask.hthr) | A question that is asked until the answer is a number |
 | [`copy.hthr`](world/copy.hthr) | A copy that is never half written, and why writing over the old file is no such copy |

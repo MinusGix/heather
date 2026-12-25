@@ -57,7 +57,7 @@ namespace Native {
     theorem sends_run(out: Thing, text: List<BitVec(8)>): RunsTo(program_of([two_sends]), 2)(two_sends.f, (out, (text, ())), both_sent(out, text)) {
         let first := send_text(out, text);
         let second := send_text(first.snd, text);
-        ⟨Inl((first.fst.word, (first.snd, ()))), (⟨_, (Refl(), Refl())⟩, ⟨Inl((second.fst.word, (second.snd, ()))), (⟨_, (Refl(), Refl())⟩, (Triv, Refl()))⟩)⟩
+        ⟨Inl((first.fst.word, (first.snd, ()))), (⟨_, (Inl(Refl()), Refl())⟩, ⟨Inl((second.fst.word, (second.snd, ()))), (⟨_, (Inl(Refl()), Refl())⟩, (Triv, Refl()))⟩)⟩
     }
 
     // **From `Thing::ask` to the bytes.** Wherever the program is in memory, a call of its bytes
