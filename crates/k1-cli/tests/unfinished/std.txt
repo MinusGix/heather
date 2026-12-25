@@ -885,6 +885,7 @@ std::world::error::says_another
 std::world::error::says_missing
 std::world::error::says_number
 std::world::files::Files::finds
+std::world::in_bytes::InBytes::write_append
 std::world::input::StandardInput::end
 std::world::input::StandardInput::fewer
 std::world::line_disk::$instance
@@ -904,6 +905,17 @@ std::world::line_disk::lines_end_inside
 std::world::line_disk::next_end_finds
 std::world::line_disk::next_end_next
 std::world::line_disk::next_shows
+std::world::line_disk_right::Filling::keeps
+std::world::line_disk_right::Filling::one_call
+std::world::line_disk_right::LineDisk::reads
+std::world::line_disk_right::LineFile::comes
+std::world::line_disk_right::LineFile::more_comes
+std::world::line_disk_right::LineFile::piece_comes
+std::world::line_disk_right::LineFile::reads
+std::world::line_disk_right::Linux::sent_by_one
+std::world::line_disk_right::next_end_loses
+std::world::line_disk_right::next_loses
+std::world::line_disk_right::to_front_is
 std::world::lines::Lines::come
 std::world::lines::Lines::gather#agrees
 std::world::lines::Lines::gather_eq
