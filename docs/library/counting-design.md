@@ -247,6 +247,25 @@ theorem merge::program_is<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::
 3. **Theorems about all programs of a language,** such as "no program needs fewer", want a program as data. `Method` (§5) is that, and leads to every other language. How the two fit together isn't written down.
 4. **Who writes `merge::program`?** `by read` goes through a function in the same way, and what to do with each part is said by theorems of the library (`register native`). It knows one language. Rules for each language would be the general form. That is large, and by hand one can learn first what it has to do.
 
+### A class can work it out from the parts
+
+Tried on parsers on 24 December, and it carried further than expected. A class says what there is to know of a program, and there is one instance for each way to put programs together. The search for instances reads the program as it is written, also through names, and works out the data and the proof at the same time. [instances.hthr](../../crates/k1-cli/tests/instances.hthr) has it for a small machine that asks and goes on with the answer:
+
+```heather
+class Costs(m: Machine, steps: ℕ) { }
+
+inst fn costs_then({ m: Machine }, { next: ℕ → Machine }, { a, b: ℕ },
+    inst first: Costs(m, a), inst rest: ∀ n: ℕ, Costs(next(n), b)) → Costs(then(m, next), a + b)
+
+theorem names_are_seen_through: cost(six()) = 6 { Refl() }
+```
+
+Nobody writes the 6. There `Costs` has no field, so nothing says that the number is right. In [parse_reader.hthr](../../examples/compiler-sketch/parse_reader.hthr) the class has the proofs too. For a grammar it finds which texts are read, and proves that these are read and no others.
+
+- **What that gives for question 4.** "This function has a program in `L`, and it costs at most this" can be such a class, with rules for `if`, for a call and for `then`. The rules belong to the language, and nobody writes the program. That isn't tried.
+- **It goes by the text,** and that's no contradiction to the section below. What it finds is a statement about the function, as `Native(merge)` is. The text only decides whether it is found.
+- **What it can't do yet:** a loop or a function that calls itself needs a rule with an induction, and parsers don't have one either. And what a class tells has to be the same for every answer, so a cost that depends on the data needs a bound, or a function in place of the number.
+
 ### What connects a program with its function
 
 Minus, a little later: is it a fundamental issue, that compiling and complexity relate to an embedding, and not to the program itself? And would an elaborator in Heather resolve it?
