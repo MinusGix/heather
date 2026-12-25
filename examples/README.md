@@ -39,6 +39,9 @@ its user would want. They use [`std::world`](../lib/std/world), which is explain
 [`mathematics/matrices.hthr`](mathematics/matrices.hthr) computes with matrices: the prices behind two bills, a parabola through three points,
 the weather in the long run, flights, and a puzzle with nine lights. [What the library has](../lib/std/linear/README.md) is listed there.
 
+[`mathematics/numbers.hthr`](mathematics/numbers.hthr) computes with whole numbers: the day of the week and why the 13th is most often a Friday, that a mistyped digit of an ISBN is always noticed,
+a secret that any three of five people can read, and the curve of Bitcoin mod a prime of 256 bits.
+
 [`language_tour.hthr`](../book/src/examples/language_tour.hthr) and the
 [propositions world](../web/worlds/propositions.hthr) also check.
 

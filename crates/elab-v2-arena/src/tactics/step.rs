@@ -107,7 +107,14 @@ fn slots(ty: &heather_k1::Expr) -> Option<(Vec<Slot>, Vec<usize>)> {
 /// A rule that isn't for a certain place yet, with the function that it is about and how many
 /// arguments that has there.
 #[derive(Clone, Copy)]
-struct Open { source: Source, reverse: bool, call: (S, usize) }
+struct Open {
+    source: Source,
+    reverse: bool,
+    call: (S, usize),
+    /// How long the context was where the rule was read last. It fits no place there, so
+    /// it isn't read again for the parts, up to the next binder.
+    read_at: usize,
+}
 
 struct Walk {
     /// The hypotheses that could be laws, the nearest first.
@@ -218,6 +225,23 @@ impl crate::Arena {
     }
 }
 
+/// The rule fits, and leaves something open that the place should have said.
+const OPEN_PLACE: &str = "rw place";
+
+/// Places that a rule didn't fit. The goal is looked at in several forms, and they
+/// have most places in common.
+#[derive(Default)]
+struct Misses {
+    /// Whether the two differ. If not, an equation was left open.
+    places: HashMap<Local, bool>,
+    /// The terms before this one stay when an attempt is undone. The place of a later
+    /// one can be given to another.
+    lasting: usize,
+}
+impl Misses {
+    fn add(&mut self, x: Local, differs: bool) { if x.index() < self.lasting { self.places.insert(x, differs); } }
+}
+
 /// What [Elab::carried] replaces, in a context with `base` entries.
 struct Carry { base: usize, ty: Local, from: Local }
 
@@ -228,10 +252,11 @@ impl Elab<'_, '_> {
         self.with_rules(rules, Some(rest.kind.value), goal, d)
     }
 
-    /// `by rw(h)` for `x ≈ y`: both sides have to be the same in the end.
-    pub(super) fn rw_similar(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Option<Local>> {
+    /// `by rw(h)` for `x ≈ y`: both sides have to be the same in the end. Also for
+    /// `x = y` if a rule is still `open`, as a theorem is whose arguments the goal has to say.
+    pub(super) fn rw_similar(&mut self, args: &[Node<Arg>], goal: Local, open: bool, d: usize) -> Result<Option<Local>> {
         let goal = self.a.beta(goal)?;
-        if matches!(self.a.get(goal), S::Id(..)) { return Ok(None) }
+        if matches!(self.a.get(goal), S::Id(..)) { return if open { self.with_rules(args, None, goal, d).map(Some) } else { Ok(None) } }
         let Some((relation, ..)) = self.sides(goal)? else { return Ok(None) };
         match self.setoid_of(relation) {
             Ok(_) => self.with_rules(args, None, goal, d).map(Some),
@@ -241,6 +266,7 @@ impl Elab<'_, '_> {
     }
 
     fn closed(&mut self, goal: Local) -> Result<Local> {
+        if let S::Id(ty, x, y) = self.a.get(goal) && self.tried(|el| el.equate(x, y))?.is_ok() { return self.a.put(S::Refl(ty, x)) }
         if let Some((relation, x, y)) = self.sides(goal)? && self.same(x, y)? {
             let setoid = self.setoid_of(relation)?;
             let refl = self.class_field(setoid, "refl")?.0;
@@ -307,11 +333,12 @@ impl Elab<'_, '_> {
             },
             _ => Source::Written(i),
         };
-        let mut found = self.rule_in(i, goal, reverse, d)?;
+        let mut misses = Misses::default();
+        let mut found = self.rule_in(i, goal, reverse, &mut misses, d)?;
         // A goal is shown after the steps that are plain to see.
         if found.is_none() {
             let shown = self.a.plain(self.module, goal, d)?;
-            if shown != goal { (start, goal) = (shown, shown); found = self.rule_in(i, goal, reverse, d)?; }
+            if shown != goal { (start, goal) = (shown, shown); found = self.rule_in(i, goal, reverse, &mut misses, d)?; }
         }
         // The name of a statement hides what it says: first as it is written,
         // then without the name.
@@ -320,20 +347,20 @@ impl Elab<'_, '_> {
             let inside = self.a.unfold(self.module, goal)?;
             if inside == goal { break }
             goal = inside;
-            found = self.rule_in(i, goal, reverse, d)?;
+            found = self.rule_in(i, goal, reverse, &mut misses, d)?;
         }
         if found.is_none() {
             goal = start;
-            if let Some((inside, rule)) = self.inside_a_side(i, goal, reverse, d)? { (goal, found) = (inside, Some(rule)); }
+            if let Some((inside, rule)) = self.inside_a_side(i, goal, reverse, &mut misses, d)? { (goal, found) = (inside, Some(rule)); }
         }
         // An operation of a class may be the function that the rule is about.
         if found.is_none() {
             let inside = self.opened(start, d)?;
-            if inside != start { (goal, found) = (inside, self.rule_in(i, inside, reverse, d)?); }
+            if inside != start { (goal, found) = (inside, self.rule_in(i, inside, reverse, &mut misses, d)?); }
         }
-        if found.is_none() && let Some(found) = self.below_binders(i, start, reverse, given, d)? { return Ok(found) }
+        if found.is_none() && let Some(found) = self.below_binders(i, start, reverse, given, &mut misses, d)? { return Ok(found) }
         let Some(mut rule) = found else {
-            let rule = self.rule_of(i, start, reverse, d)?;
+            let rule = self.rule_of(i, start, reverse, &mut misses, d)?;
             let under = !self.is_iff(rule.relation) && self.a.unsolved(rule.from)? != 0 && self.under_a_binder(rule.from, start)?;
             let from = self.with_blanks(rule.from)?;
             let goal = self.format_local(start, self.ctx.len());
@@ -400,10 +427,10 @@ impl Elab<'_, '_> {
 
     /// Change a statement along `↔` in places that are about the variables of binders. Below
     /// each binder, that is the first place that the rule fits.
-    fn below_binders(&mut self, i: Source, start: Local, reverse: bool, given: Option<Local>, d: usize) -> Result<Restated> {
+    fn below_binders(&mut self, i: Source, start: Local, reverse: bool, given: Option<Local>, misses: &mut Misses, d: usize) -> Result<Restated> {
         // The rule is only here to see what it is about. Its holes are filled further in.
         let call = self.undoing(|_| true, |el| {
-            let rule = el.rule_of(i, start, reverse, d)?;
+            let rule = el.rule_of(i, start, reverse, misses, d)?;
             let along = el.is_iff(rule.relation);
             let (head, args) = el.a.head_args(rule.from);
             Ok((along && el.a.unsolved(rule.from)? != 0 && el.under_a_binder(rule.from, start)?).then_some((head, args.len())))
@@ -413,7 +440,7 @@ impl Elab<'_, '_> {
         self.undoing(|found| !matches!(found, Ok(Some(_))), |el| {
             let setoid = el.setoid_of(relation)?;
             let mut walk = el.walk(Rule { relation, from: start, to: start, proof: start, equation: None }, setoid, given, d)?;
-            walk.open = Some(Open { source: i, reverse, call });
+            walk.open = Some(Open { source: i, reverse, call, read_at: el.ctx.len() });
             Ok(el.statement(&mut walk, start, d)?.filter(|_| walk.changed))
         })?
     }
@@ -440,7 +467,7 @@ impl Elab<'_, '_> {
         for call in places {
             if !matches!(self.a.head_args(call).0, S::Global(f, _) if f == id) || !self.a.has_part(call, now)? { continue }
             let mut body = self.a.unfold(self.module, call)?;
-            if let S::ElimNat(m, base, step, n) = self.a.head_args(body).0 {
+            if let S::ElimNat(m, base, step, n) = self.a.head_args(body).0 && !self.is_before(step) {
                 let rest = self.a.head_args(body).1;
                 let arm = match self.a.get(n) {
                     S::Zero | S::Lit(0) => base,
@@ -464,6 +491,11 @@ impl Elab<'_, '_> {
         self.a.beta(now).map(Some)
     }
 
+    /// Whether a match on a number is `n - 1`, and so no recursion.
+    fn is_before(&self, step: Local) -> bool {
+        matches!(self.a.get(step), S::Lam(_, f) if matches!(self.a.get(f), S::Lam(_, x) if matches!(self.a.get(x), S::Var(1))))
+    }
+
     /// `x` with calls of a function again, where its recursion shows.
     fn with_calls(&mut self, id: u32, x: Local, d: usize) -> Result<Local> {
         let mut places = vec![];
@@ -473,7 +505,7 @@ impl Elab<'_, '_> {
             // Only a match on something that has smaller parts can be a recursion.
             let recursive = match self.a.head_args(part).0 {
                 S::Rec(rec, _) => self.module.recursors.get(&rec).is_some_and(|of| !self.module.families[of].is_flat()),
-                S::ElimNat(..) => true,
+                S::ElimNat(_, _, step, _) => !self.is_before(step),
                 _ => false,
             };
             if !recursive || !self.a.has_part(part, now)? { continue }
@@ -710,7 +742,7 @@ impl Elab<'_, '_> {
 
     /// The goal with one side written out until the rule fits, as in
     /// `card(a) <= n` for a rule about `len(a.elems)`.
-    fn inside_a_side(&mut self, i: Source, goal: Local, reverse: bool, d: usize) -> Result<Option<(Local, Rule)>> {
+    fn inside_a_side(&mut self, i: Source, goal: Local, reverse: bool, misses: &mut Misses, d: usize) -> Result<Option<(Local, Rule)>> {
         for side in 0..2 {
             let (mut goal, mut fuel) = (goal, 8);
             loop {
@@ -728,7 +760,7 @@ impl Elab<'_, '_> {
                 let next = self.a.put(next)?;
                 if next == goal || fuel == 0 { break }
                 (goal, fuel) = (next, fuel - 1);
-                if let Some(rule) = self.rule_in(i, goal, reverse, d)? { return Ok(Some((goal, rule))) }
+                if let Some(rule) = self.rule_in(i, goal, reverse, misses, d)? { return Ok(Some((goal, rule))) }
             }
         }
         Ok(None)
@@ -776,10 +808,11 @@ impl Elab<'_, '_> {
 
     /// The rule, if it fits a place in the goal. If not, nothing is left of the
     /// attempt, such as an argument that no place says.
-    fn rule_in(&mut self, i: Source, goal: Local, reverse: bool, d: usize) -> Result<Option<Rule>> {
+    fn rule_in(&mut self, i: Source, goal: Local, reverse: bool, misses: &mut Misses, d: usize) -> Result<Option<Rule>> {
         let mut found = None;
+        misses.lasting = self.a.term_count();
         let fits = self.undoing(|fits| !matches!(fits, Ok(true)), |el| {
-            let rule = el.rule_of(i, goal, reverse, d)?;
+            let rule = el.rule_of(i, goal, reverse, misses, d)?;
             let fits = el.a.has_part(rule.from, goal)?;
             found = Some(rule);
             Ok(fits)
@@ -788,7 +821,7 @@ impl Elab<'_, '_> {
     }
 
     /// The rule, for the first place in the goal that it fits.
-    fn rule_of(&mut self, i: Source, goal: Local, reverse: bool, d: usize) -> Result<Rule> {
+    fn rule_of(&mut self, i: Source, goal: Local, reverse: bool, misses: &mut Misses, d: usize) -> Result<Rule> {
         let (span, (mut proof, mut ty)) = match i {
             Source::Written(i) => (self.ast[i].span, self.infer(i, d)?),
             Source::Equation(id, i) => (self.ast[i].span, self.global(id, None)?),
@@ -832,6 +865,7 @@ impl Elab<'_, '_> {
         let equation = if let S::Id(own, ..) = self.a.get(ty) { Some(own) } else { None };
         if reverse { (from, to) = (to, from); }
         from = self.a.zonk(from)?;
+        let mut place = None;
         if self.a.unsolved(from)? != 0 {
             let mut places = vec![];
             self.a.places(goal, &mut places)?;
@@ -841,35 +875,35 @@ impl Elab<'_, '_> {
             // compute to it. An equation that waits for something else says
             // nothing about whether the rule fits, as `?f(?x) = a`.
             let (named, others): (Vec<_>, Vec<_>) = places.into_iter().partition(|&x| self.same_relation(x, from));
+            let named = self.names_first(from, named)?;
             let own = self.neutral_type(from, 0).ok();
             let others = others.into_iter().map(|x| (x, true));
             for (x, other) in named.into_iter().map(|x| (x, false)).chain(others) {
                 if self.a.open_head(from) { break }
-                let fits = self.tried(|el| {
-                    if other && let Some(own) = own && let Ok(ty) = el.neutral_type(x, 0) { el.equate(own, ty)?; }
-                    let open = el.a.open_count();
-                    el.equate(from, x)?;
-                    ensure(el.a.open_count() == open, "rw place")
-                })?;
-                if fits.is_ok() { break }
+                if misses.places.contains_key(&x) { continue }
+                let Err(e) = self.fits_place(from, x, own.filter(|_| other), false)? else { place = Some(x); break };
+                misses.add(x, e.message != OPEN_PLACE);
             }
         }
         from = self.a.zonk(from)?;
         // The same call can be written differently, for example with `n + 1` for
         // `Succ(n)`. Then this is about the one in the goal.
         if matches!(self.a.get(from), S::App(..)) && !self.a.has_part(from, goal)? {
-            // The comparison can wait for what the goal doesn't say yet, but not for the rule.
-            let known = self.a.unsolved(goal)? == 0;
-            let mut places = vec![];
-            self.a.places(goal, &mut places)?;
-            for x in places {
-                if x == goal || !self.same_relation(x, from) || self.a.head_args(x).1.len() != self.a.head_args(from).1.len() { continue }
-                let fits = self.tried(|el| {
-                    let open = el.a.open_count();
-                    el.equate(from, x)?;
-                    ensure(!known || el.a.open_count() == open, "rw place")
-                })?;
-                if fits.is_ok() { from = x; break }
+            let alike = |el: &Self, x| el.same_relation(x, from) && el.a.head_args(x).1.len() == el.a.head_args(from).1.len();
+            match place {
+                Some(x) if alike(self, x) && self.a.has_part(x, goal)? => from = x,
+                _ => {
+                    let mut places = vec![];
+                    self.a.places(goal, &mut places)?;
+                    places.retain(|&x| alike(self, x));
+                    for x in self.names_first(from, places)? {
+                        if misses.places.get(&x) == Some(&true) { continue }
+                        // A hole in the goal can still turn out to be right.
+                        let waits = self.a.unsolved(x)? != 0;
+                        if self.fits_place(from, x, None, waits)?.is_ok() { from = x; break }
+                        misses.add(x, true);
+                    }
+                }
             }
         }
         if reverse {
@@ -881,6 +915,67 @@ impl Elab<'_, '_> {
             };
         }
         Ok(Rule { relation: self.a.zonk(relation)?, from: self.a.zonk(from)?, to: self.a.zonk(to)?, proof: self.a.zonk(proof)?, equation: equation.map(|t| self.a.zonk(t)).transpose()? })
+    }
+
+    /// Compare the rule with this place, which has to answer all that this asks, unless
+    /// it `waits` for something itself. For another function than the rule's, the
+    /// types come first.
+    fn fits_place(&mut self, rule: Local, x: Local, own: Option<Local>, waits: bool) -> Result<std::result::Result<(), Box<Error>>> {
+        self.tried(|el| {
+            if let Some(own) = own && let Ok(ty) = el.neutral_type(x, 0) { el.equate(own, ty)?; }
+            let open = el.a.open_count();
+            el.equate(rule, x)?;
+            ensure(waits || el.a.open_count() == open, OPEN_PLACE)
+        })
+    }
+
+    /// The places that have the names of the rule come first, each part in the order
+    /// of the goal. Another place can only fit after a function in it is opened, and
+    /// to find that it doesn't takes far more than the rest of the step.
+    fn names_first(&mut self, rule: Local, places: Vec<Local>) -> Result<Vec<Local>> {
+        if places.len() < 2 { return Ok(places) }
+        let (mut first, mut others) = (vec![], vec![]);
+        for x in places { if self.written_alike(rule, x)? { first.push(x) } else { others.push(x) } }
+        first.append(&mut others);
+        Ok(first)
+    }
+
+    /// Whether `x` can be `rule` as it is written. Holes of the rule stand for
+    /// anything. Numbers, types, instances and proofs in bars aren't looked at,
+    /// since they are often the same in another form.
+    fn written_alike(&mut self, rule: Local, x: Local) -> Result<bool> {
+        self.a.tick(0)?;
+        let [mut rule, mut x] = [rule, x].map(|t| self.a.solved(t));
+        if rule == x || self.a.open_head(rule) { return Ok(true) }
+        // `(0: T)` is a `let` for its value.
+        if let S::Lam(..) = self.a.head_args(rule).0 { rule = self.a.beta(rule)?; }
+        if let S::Lam(..) = self.a.head_args(x).0 { x = self.a.beta(x)?; }
+        match (self.a.get(rule), self.a.get(x)) {
+            (S::Lam(_, f), S::Lam(_, g)) | (S::Succ(f), S::Succ(g)) => return self.written_alike(f, g),
+            (S::Succ(_), S::Var(_) | S::Zero) | (S::Var(_) | S::Zero, S::Succ(_)) => return Ok(false),
+            _ => {}
+        }
+        // What the goal doesn't say yet can't say what the rule is about.
+        if self.a.open_head(x) { return Ok(false) }
+        let ((f, xs), (g, ys)) = (self.a.head_args(rule), self.a.head_args(x));
+        let hidden = match (f, g) {
+            (S::Global(i, _), S::Global(j, _)) if i == j => self.unwritten(i),
+            (S::Var(i), S::Var(j)) if i == j => 0,
+            (S::Global(..) | S::Var(_), S::Global(..) | S::Var(_)) => return Ok(false),
+            _ => return Ok(true),
+        };
+        if xs.len() != ys.len() { return Ok(false) }
+        for (i, (&a, &b)) in xs.iter().zip(&ys).enumerate().take(64) {
+            if hidden >> i & 1 == 1 || self.a.in_bars(self.module, a) || self.a.in_bars(self.module, b) { continue }
+            if !self.written_alike(a, b)? { return Ok(false) }
+        }
+        Ok(true)
+    }
+
+    /// The arguments of a function that aren't written, as bits.
+    fn unwritten(&self, id: u32) -> u64 {
+        if let Some(&(class, _)) = self.module.observations.get(&id) { return (2 << self.module.families[&class].params.len()) - 1 }
+        self.module.modes.get(&id).map_or(0, |modes| modes.iter().take(64).enumerate().fold(0, |all, (i, p)| all | u64::from(p.mode != s::Mode::Explicit) << i))
     }
 
     /// `to = from`, for a rule `from = to`.
@@ -1074,8 +1169,9 @@ impl Elab<'_, '_> {
         let x = self.a.zonk(x)?;
         let x = self.a.beta(x)?;
         let from = self.a.shift(walk.rule.from, (self.ctx.len() - walk.base) as u32)?;
-        if let Some(open) = walk.open {
-            if self.ctx.len() > walk.base && let Some(rule) = self.rule_in(open.source, x, open.reverse, d)? {
+        if let Some(open) = walk.open && self.ctx.len() > open.read_at {
+            // The variables aren't those of another place, so what didn't fit there says nothing.
+            if let Some(rule) = self.rule_in(open.source, x, open.reverse, &mut Misses::default(), d)? {
                 let outer = (std::mem::replace(&mut walk.rule, rule), std::mem::replace(&mut walk.base, self.ctx.len()),
                     std::mem::take(&mut walk.parts), std::mem::replace(&mut walk.old_terms, self.a.term_count()));
                 walk.open = None;
@@ -1085,7 +1181,12 @@ impl Elab<'_, '_> {
                 walk.changed |= matches!(found, Ok(Some(_)));
                 return found
             }
-        } else if same.by_rule && self.a.alike(x, from)? {
+            walk.open = Some(Open { read_at: self.ctx.len(), ..open });
+            let found = self.value(walk, same, x, d);
+            walk.open = Some(open);
+            return found
+        }
+        if walk.open.is_none() && same.by_rule && self.a.alike(x, from)? {
             let by = (self.ctx.len() - walk.base) as u32;
             return Ok(Some((self.a.shift(walk.rule.to, by)?, self.a.shift(walk.rule.proof, by)?)))
         }

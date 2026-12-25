@@ -128,6 +128,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   [which theorems can be rules](native/compiler-design.md#rules).
 - `rw(h); p` changes `a` to `b` everywhere in the goal, where `h: a = b` or `h: a ≈ b`, and `p`
   proves what is left. `rw(-h)` goes from `b` to `a`, and `rw(h, g)` does one after the other.
+  A rule with variables, as `h: ∀ n: ℕ, f(n) = n`, takes the first place that is written like that, and changes all with the same `n`.
   `rw(h) in p;` changes the hypothesis `p`. Along `≈` it goes through whatever a theorem says
   respects `≈`: `+`, `*`, `-`, `^`, `∑`, `<`, `<=`, `|x| <= e`, `SeqConverges` and others. Add your own with
   `register rw name;`. The parts can have other types than the whole, each with its own `≈`, as in `f(a, c)` with
