@@ -11,7 +11,7 @@
 //! vector, and one for each form of a loop. docs/native/push-to-memory.md, "Vec in the source".
 use super::*;
 use crate::solve::Node as N;
-use std::collections::HashMap;
+use heather_k1::hash::{HashMap, HashSet};
 
 const RAW: &str = "std::memory::vec::raw";
 const VEC: &str = "std::memory::vec";
@@ -57,7 +57,7 @@ impl Elab<'_, '_> {
         let goal = self.a.whnf(self.module, goal, d)?;
         let N::Id(_, raw, plain) = self.a.get(goal) else { return Err(err("`through` proves that two programs give the same")) };
         self.a.fuel = crate::CERTIFICATE_GAS;
-        let proof = Through { el: &mut *self, d, known: HashMap::new(), tidy: HashMap::new(), rows: HashMap::new(), depth: 0 }.same(raw, plain)?;
+        let proof = Through { el: &mut *self, d, known: HashMap::default(), tidy: HashMap::default(), rows: HashMap::default(), depth: 0 }.same(raw, plain)?;
         let proof = self.a.zonk(proof)?;
         Ok(proof)
     }
@@ -204,7 +204,7 @@ impl Through<'_, '_, '_> {
 
     fn has_vector(&mut self, x: Local) -> Result<bool> {
         let id = self.id(RAW, "RawVec")?;
-        let (mut todo, mut seen) = (vec![x], std::collections::HashSet::new());
+        let (mut todo, mut seen) = (vec![x], HashSet::default());
         while let Some(x) = todo.pop() {
             if !seen.insert(x) { continue }
             let node = self.el.a.get(x);

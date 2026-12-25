@@ -1,7 +1,7 @@
 # bubble_pass: a swap that happens half of the time
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The stores are behind an `if`, as in C, and a round has two instructions more than gcc's: the next index is computed apart, and there is a jump over its move. That isn't what makes it slow. gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay. With an index the load waits four cycles, and Rust's code does the same. [By hand, with two `lea`](../what-if/address/bubble_pass.s), it is 1.8 cycles. **This was written for older machine code, with 10.95 instructions.**
@@ -10,9 +10,9 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.70 (1.65–1.71) | 1.29 (1.28–1.29) | 1.29 (1.29–1.29) | 5.01 (4.96–5.03) |
-| 131,072 | 1.67 (1.67–1.67) | 1.19 (1.19–1.19) | 1.19 (1.19–1.28) | 5.02 (5.01–5.02) |
-| 2,097,152 | 6.45 (5.70–6.84) | 5.46 (4.31–5.97) | 5.28 (4.73–6.17) | 6.72 (6.57–7.16) |
+| 4,096 | 1.70 (1.64–1.71) | 1.28 (1.26–1.29) | 1.29 (1.29–1.30) | 4.96 (4.91–5.02) |
+| 131,072 | 1.65 (1.63–1.67) | 1.19 (1.19–1.19) | 1.19 (1.07–1.24) | 4.98 (4.42–5.02) |
+| 2,097,152 | 4.50 (3.75–6.72) | 3.55 (3.09–5.94) | 3.29 (2.95–5.41) | 5.88 (5.60–6.54) |
 | instructions | 11.95 | 8.93 | 8.93 | 8.47 |
 | bytes of code | 178 | 40 | 40 | 136 |
 
@@ -23,11 +23,11 @@ Cycles for one word: the middle of four places for the code, and from the best t
 import std::word;
 import std::data::list::buffer;
 
-fn bubble_pass(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs), some: 0 < n) → List<u32> {
-    let mut a = Buffer::mk(xs, fits);
+fn bubble_pass(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len(), some: 0 < n) → List<u32> {
+    let mut a := Buffer::mk(xs, fits);
     for i in n - 1 {
-        let x = a[i];
-        let y = a[i + 1];
+        let x := a[i];
+        let y := a[i + 1];
         if y < x {
             a[i] := y;
             a[i + 1] := x;
@@ -37,11 +37,11 @@ fn bubble_pass(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs), some: 0 < n) �
 }
 
 // The same, with both words stored in every round.
-fn bubble_pass_always(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs), some: 0 < n) → List<u32> {
-    let mut a = Buffer::mk(xs, fits);
+fn bubble_pass_always(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len(), some: 0 < n) → List<u32> {
+    let mut a := Buffer::mk(xs, fits);
     for i in n - 1 {
-        let x = a[i];
-        let y = a[i + 1];
+        let x := a[i];
+        let y := a[i + 1];
         a[i] := if y < x { y } else { x };
         a[i + 1] := if y < x { x } else { y };
     }

@@ -1,7 +1,7 @@
 # merge: three buffers, and two places that move by turns
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 About as fast as gcc -O2, with nearly the same instructions. How well the processor learns the data decides here, from run to run. Both choose the smaller word with a jump, and add up the place in the result in each round. That is right for this data: [by hand, without the jump](../what-if/steers/merge.s), it takes 10 cycles here, and no less than with it when the words don't fit in the cache. **This was written for older machine code, with 12.91 instructions.**
@@ -10,9 +10,9 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.56 (2.29–2.74) | 2.82 (2.19–3.59) | 2.02 (1.89–2.09) | 2.77 (2.74–3.06) |
-| 131,072 | 10.88 (10.66–11.18) | 10.56 (10.29–10.66) | 9.78 (9.51–10.08) | 12.06 (11.65–13.21) |
-| 2,097,152 | 12.15 (11.78–12.86) | 11.74 (11.34–11.88) | 11.33 (11.11–11.46) | 13.17 (12.92–14.36) |
+| 4,096 | 2.53 (2.20–2.76) | 2.80 (2.08–3.22) | 2.01 (1.85–2.10) | 2.75 (2.66–3.06) |
+| 131,072 | 10.85 (10.66–11.18) | 10.47 (9.89–10.66) | 9.76 (9.55–9.88) | 11.92 (11.53–13.28) |
+| 2,097,152 | 11.95 (11.64–12.71) | 11.45 (11.33–11.59) | 11.03 (10.84–11.35) | 13.14 (12.28–14.20) |
 | instructions | 11.35 | 12.58 | 11.61 | 13.12 |
 | bytes of code | 699 | 193 | 217 | 581 |
 
@@ -24,19 +24,26 @@ import std::word;
 import std::data::list::buffer;
 
 // What is left of `xs`, from place `i` on. `j` words of the other list are out already.
-fn copy_rest(k: Nat, out: &mut Buffer(u32, k), xs, ys: List<u32>, i, j: u64, room: len(xs) + len(ys) <= k, small: Fits<u64>(k)) → Unit {
-    let mut i = i;
-    while i.toNat() < len(xs) && j.toNat() <= len(ys) {
+fn copy_rest(
+    k: ℕ,
+    out: &mut Buffer(u32, k),
+    xs, ys: List<u32>,
+    i, j: u64,
+    room: xs.len() + ys.len() <= k,
+    small: Fits<u64>(k),
+) → Unit {
+    let mut i := i;
+    while i.toNat() < xs.len() && j.toNat() <= ys.len() {
         out[i + j] := xs[i];
         i := i + 1;
     }
 }
 
-fn merge(to, xs, ys: List<u32>, room: len(xs) + len(ys) <= len(to), small: Fits<u64>(len(to))) → List<u32> {
-    let mut out = Buffer::mk(to, room);
-    let mut i: u64 = 0;
-    let mut j: u64 = 0;
-    while i.toNat() < len(xs) && j.toNat() < len(ys) {
+fn merge(to, xs, ys: List<u32>, room: xs.len() + ys.len() <= to.len(), small: Fits<u64>(to.len())) → List<u32> {
+    let mut out := Buffer::mk(to, room);
+    let mut i: u64 := 0;
+    let mut j: u64 := 0;
+    while i.toNat() < xs.len() && j.toNat() < ys.len() {
         if xs[i] <= ys[j] {
             out[i + j] := xs[i];
             i := i + 1;
@@ -45,8 +52,8 @@ fn merge(to, xs, ys: List<u32>, room: len(xs) + len(ys) <= len(to), small: Fits<
             j := j + 1;
         }
     }
-    copy_rest(len(xs) + len(ys), &mut out, xs, ys, i, j, by omega, by omega);
-    copy_rest(len(xs) + len(ys), &mut out, ys, xs, j, i, by omega, by omega);
+    copy_rest(xs.len() + ys.len(), &mut out, xs, ys, i, j, by omega, by omega);
+    copy_rest(xs.len() + ys.len(), &mut out, ys, xs, j, i, by omega, by omega);
     out.items
 }
 ```

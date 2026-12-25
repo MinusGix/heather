@@ -1,7 +1,7 @@
 # checksum_by_hand: does the library's loop cost anything?
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 No. This is `checksum` with its two loops written in the program, and the code of the loops is the same. `checksum` only has a precondition more, [which is tested and always holds](../../issues/native-precondition-that-always-holds.md).
@@ -10,9 +10,9 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.13 (0.13–0.13) | 1.00 (0.93–1.02) | 0.15 (0.15–0.15) | 0.17 (0.16–0.17) |
-| 131,072 | 0.17 (0.17–0.17) | 0.98 (0.92–0.99) | 0.12 (0.12–0.13) | 0.17 (0.17–0.17) |
-| 4,194,304 | 0.52 (0.49–0.52) | 1.07 (1.04–1.10) | 0.52 (0.52–0.54) | 0.51 (0.49–0.52) |
+| 4,096 | 0.13 (0.13–0.13) | 1.02 (1.01–1.02) | 0.15 (0.15–0.15) | 0.17 (0.16–0.17) |
+| 131,072 | 0.17 (0.16–0.17) | 1.00 (0.99–1.00) | 0.13 (0.12–0.13) | 0.17 (0.16–0.17) |
+| 4,194,304 | 0.48 (0.46–0.55) | 1.17 (1.15–1.23) | 0.47 (0.46–0.52) | 0.49 (0.48–0.52) |
 | instructions | 0.79 | 4.02 | 0.61 | 0.95 |
 | bytes of code | 222 | 35 | 246 | 116 |
 
@@ -25,7 +25,7 @@ import std::data::lanes;
 
 // What it stands for.
 fn one_by_one(xs: List<u32>) → u32 {
-    let mut total = 0;
+    let mut total := 0;
     for x in xs {
         total := total + x;
     }
@@ -34,14 +34,14 @@ fn one_by_one(xs: List<u32>) → u32 {
 
 // Sixteen totals side by side, and then what is left one by one.
 fn checksum_by_hand(xs: List<u32>) → u32 {
-    let n: u64 = BitVec::ofNat(len(xs));
-    let mut totals: Lanes<u32, 16> = Lanes::all(16, 0);
-    let mut i: u64 = 0;
+    let n: u64 := BitVec::ofNat(xs.len());
+    let mut totals: Lanes<u32, 16> := Lanes::all(16, 0);
+    let mut i: u64 := 0;
     while i.toNat() + 16 <= n.toNat() {
         totals := Lanes::both(λ a b => a + b, totals, Lanes::load(xs, i.toNat(), 16, by omega));
         i := i + 16;
     }
-    let mut total = Lanes::together(λ a b => a + b, 0, totals);
+    let mut total := Lanes::together(λ a b => a + b, 0, totals);
     while i < n {
         total := total + xs[i];
         i := i + 1;
@@ -50,6 +50,7 @@ fn checksum_by_hand(xs: List<u32>) → u32 {
 }
 
 // # It is the plain loop
+
 // Both add up the list. What is there so far, with what is left, is always all of it.
 theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) = ∑ x ∈ xs, x {
     rw(one_by_one);
@@ -60,14 +61,14 @@ theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) = ∑ x ∈ xs, x {
     }
 }
 
-theorem checksum_by_hand_adds(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum_by_hand(xs) = ∑ x ∈ xs, x {
+theorem checksum_by_hand_adds(xs: List<u32>, fits: Fits<u64>(xs.len())): checksum_by_hand(xs) = ∑ x ∈ xs, x {
     let all := ∑ x ∈ xs, x;
-    let left := λ(i: u64) => ∑ x ∈ drop(xs, i.toNat()), x;
+    let left := λ(i: u64) => ∑ x ∈ xs.drop(i.toNat()), x;
     rw(checksum_by_hand);
 
     // sixteen at a time
     apply Loop::keeps(checksum_by_hand::loop(xs), λ now => now.totals.sum() + left(now.i) = all);
-    ?start := Lanes::sum_start();
+    ?start := Lanes::sum_start;
     ?round := λ now more so_far => Lanes::sum_next(so_far);
     ?end := λ now over so_far => {
         // and then one at a time
@@ -78,7 +79,9 @@ theorem checksum_by_hand_adds(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum
     };
 }
 
-theorem checksum_by_hand_is_the_loop(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum_by_hand(xs) = one_by_one(xs) { chain(checksum_by_hand_adds(xs, fits), flip(one_by_one_adds(xs))) }
+theorem checksum_by_hand_is_the_loop(xs: List<u32>, fits: Fits<u64>(xs.len())): checksum_by_hand(xs) = one_by_one(xs) {
+    chain(checksum_by_hand_adds(xs, fits), flip(one_by_one_adds(xs)))
+}
 ```
 
 ## C
