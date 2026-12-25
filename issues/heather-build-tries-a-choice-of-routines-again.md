@@ -1,5 +1,5 @@
 ---
-title: A build that finds out which functions need a routine does so again each time
+title: After each change in a function, a build finds out anew which functions need a routine
 status: open
 labels: [native, perf, cli]
 area: heather-in-heather
@@ -8,15 +8,15 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-If a program is too much for one proof, `heather build` [makes a routine of one of its functions](../docs/native/compiler-design.md#which-functions-are-routines) and tries again. To find that out, the kernel runs the compiler up to 100 million steps. For `radix_sort` in the race that is about half of the 24 seconds that the build takes, and the next build does the same again, also if only a comment has changed.
+`heather build` [makes routines](../docs/native/compiler-design.md#which-functions-are-routines) of some functions so that no proof is too large, and tries for that. What it finds out is in the cache, and holds for the same functions and the same compiler. After a change in one of them it tries again from nothing. For `json_scan` in the race that doubles the time of the build.
 
-The choice could be in the cache, by the text of the program's files and the version of the compiler. It is no part of any proof, so a wrong or old one makes slow code at most.
+Mostly the old answer is still right after a small change. It could be where the search begins. But then a function that has got small stays cut out, unless something notices.
 
 Two more things that the choice doesn't know:
 
-- **What a call costs.** Of two functions outside of all loops the larger one is taken. A small one with a loop of its own could be better, if it has few arguments.
-- **Where a step is spent.** The size is the number of expressions in the source. The kernel's steps for each function would be better, and `--report --json` has them for those that are routines.
+- **What a call costs.** A function without a loop is never cut out of a loop, and one with a loop may be, however seldom that loop runs.
+- **Where a step is spent.** The size is the number of expressions in the source. The kernel's steps for each function would be better.
 
 ## Done when
 
-The second build of `radix_sort` compiles it once, and `--report` says what a call of a routine saves and fetches.
+A small change in `json_scan` compiles it once, and `--report` says what a call of a routine saves and fetches.

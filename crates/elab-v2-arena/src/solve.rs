@@ -273,7 +273,17 @@ struct Slot {
     /// Whether a class is about it, as in `CommMonoid<u64>(?op)`.
     asked: bool,
 }
+/// An expression whose type had to wait before it could be compared with the
+/// one that was expected.
+pub(super) struct Awaited {
+    pub span: super::Span,
+    pub expected: ExprId,
+    pub found: ExprId,
+    pub ctx: Vec<(Option<heather_syntax_v2::SymId>, ExprId)>,
+}
 struct Equation {
+    /// What it is a part of, for the message if it fails.
+    about: Option<std::sync::Arc<Awaited>>,
     /// The kernel compares these sides anyway, so they only matter while they
     /// have holes.
     proof: bool,
@@ -426,6 +436,10 @@ pub(super) struct Arena {
     /// How many steps the kernel may take over this declaration.
     pub fuel: u64,
     waiting: Vec<Equation>,
+    /// Leave everything as it is after a failure, to say what failed.
+    telling: bool,
+    /// The comparison that failed after it had waited.
+    pub(super) failed: Option<std::sync::Arc<Awaited>>,
     watches: Vec<Watch>,
     retired: Vec<usize>,
 }
@@ -1689,13 +1703,19 @@ impl Arena {
                     eq.active = false;
                     self.retired.push(j);
                     let (a, b, proof) = (eq.lhs, eq.rhs, eq.proof);
-                    if proof && self.unsolved(a)? + self.unsolved(b)? == 0 { continue }
+                    if proof && self.unsolved(a)? + self.unsolved(b)? == 0 {
+                        // As in `compare`, the kernel has the last word.
+                        module.presumed.set(true);
+                        continue
+                    }
                     let eq = &mut self.waiting[j];
                     let scope = std::mem::take(&mut eq.scope);
                     let scope = std::mem::replace(&mut self.scope, scope);
                     let before = (self.patient, self.proving);
                     (self.patient, self.proving) = (true, proof);
                     let mark = self.mark();
+                    let about = self.waiting[j].about.clone();
+                    let first = self.waiting.len();
                     let mut result = self.compare(module, a, b, 0, true).and_then(|()| self.settle_names(module, a, b));
                     if result.as_ref().is_err_and(|e| e.message == "type mismatch") {
                         // It can look like this while another hole is open, such
@@ -1706,6 +1726,10 @@ impl Arena {
                     }
                     (self.patient, self.proving) = before;
                     self.waiting[j].scope = std::mem::replace(&mut self.scope, scope);
+                    if about.is_some() {
+                        for eq in &mut self.waiting[first..] { eq.about = about.clone(); }
+                        if result.is_err() { self.failed = about; }
+                    }
                     result?;
                 }
             }
@@ -1810,7 +1834,11 @@ impl Arena {
             self.eager = !module.certain.get();
             let guess = self.attempt_once(module, a, b, true);
             self.eager = false;
-            if guess.is_err() { self.attempt_once(module, a, b, true)?; }
+            if guess.is_err() && let Err(e) = self.attempt_once(module, a, b, true) {
+                self.scope.clear();
+                self.failed = self.waiting[j].about.clone();
+                return Err(e)
+            }
         }
         self.scope.clear();
         Ok(())
@@ -1834,11 +1862,31 @@ impl Arena {
         let mark = self.mark();
         let mut result = self.compare(module, a, b, 0, defer).and_then(|()| self.settle_names(module, a, b));
         if result.is_ok() && !self.held { result = self.wake(module, mark.2); }
-        if result.is_err() {
+        if result.is_err() && !self.telling {
             self.rollback(mark)
         }
         result
     }
+
+    /// Compare two terms that differ once more. If that is because of a
+    /// comparison that had waited, say which, and leave the holes filled that
+    /// show it. The caller has to undo that.
+    #[cold]
+    pub(super) fn tell(&mut self, module: &Module, a: ExprId, b: ExprId) -> Option<std::sync::Arc<Awaited>> {
+        (self.telling, self.failed) = (true, None);
+        let result = self.attempt_once(module, a, b, true);
+        self.telling = false;
+        result.err().filter(|e| e.message == "type mismatch").and_then(|_| self.failed.take())
+    }
+
+    /// The equations that wait since there were `first` of them come from this comparison.
+    pub(super) fn note_waiting(&mut self, first: usize, about: impl FnOnce() -> Awaited) {
+        if self.waiting.len() <= first { return }
+        let about = std::sync::Arc::new(about());
+        for eq in &mut self.waiting[first..] { eq.about.get_or_insert_with(|| about.clone()); }
+    }
+    pub(super) fn waiting_count(&self) -> usize { self.waiting.len() }
+
     pub(super) fn compare(&mut self, module: &Module, mut a: ExprId, mut b: ExprId, d: usize, defer: bool) -> Result<()> {
         // Matching the sides of a proof is to fill its holes. The kernel compares
         // the parts without any, and if they differ, `retry_certain` does too.
@@ -1892,6 +1940,7 @@ impl Arena {
     fn wait(&mut self, a: ExprId, b: ExprId, blockers: [Option<MetaId>; 2]) -> Result<()> {
         let equation = self.waiting.len();
         self.waiting.push(Equation {
+            about: None,
             scope: self.scope.clone(),
             proof: self.proving,
             lhs: a,
