@@ -266,6 +266,13 @@ impl Reader<'_, '_, '_> {
         if is_field { self.t.copy(open) } else { Ok(m) }
     }
 
+    /// The struct that this number is a field of, by its name.
+    pub(super) fn counted_in(&self, m: Local) -> Option<String> {
+        let N::Global(field, _) = self.t.el.a.head_of(m) else { return None };
+        let &(of, _) = self.t.el.module.observations.get(&field)?;
+        self.t.el.module.display_name(of).map(|name| name.to_string())
+    }
+
     fn count_as_number(&mut self, counted: Counted, line: &mut Line) -> Result<forms::Number> {
         Ok(match counted {
             Counted::Word { x, m, at, why } => forms::Number { m: self.held(Key::Fun(m))?, x: self.held(Key::Fun(x))?, width: Width::W64, at, why },

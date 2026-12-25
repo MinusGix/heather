@@ -141,7 +141,7 @@ impl Reader<'_, '_, '_> {
         let types = given.iter().map(|&x| self.in_full(x)).collect::<Result<Vec<_>>>()?.join(", ");
         let name = self.named(id, &if given.is_empty() { String::new() } else { format!("<{types}>") })?;
         let Made { routine, how, code, needs, right, .. } = self.function(a, f, name)?;
-        self.t.call("NativeCode::mk", &[a, f, routine, how, code, needs, right])
+        self.t.call(if self.t.asks { "AskingCode::mk" } else { "NativeCode::mk" }, &[a, f, routine, how, code, needs, right])
     }
 
     /// The code of the closed function `f`, whose routine gets this name.
@@ -194,6 +194,9 @@ impl Reader<'_, '_, '_> {
             self.has_facts(x, ty, &mut scope)?;
         }
         self.nothing_lost(&shape)?;
+        if self.t.asks && shape.us.iter().chain(shape.ways.iter().flatten()).any(|t| matches!(t, Ty::Thing(_))) {
+            return self.refuse(f, "it is lent something from outside, such as an output, and may ask for more memory than there can be. There is no code for both yet. Ask in a function of its own")
+        }
         let dest = self.results(&shape)?;
         let routine = self.routine(name, &shape, &dest)?;
         let read = match equation {
@@ -321,7 +324,10 @@ impl Reader<'_, '_, '_> {
     fn right(&mut self, shape: &Shape, routine: Local, read: &Read, given: &[Local], small: Local, vars: &[usize]) -> Result<Local> {
         let (p, found) = (self.program()?, self.entry(1)?);
         let (v, x, h) = (self.t.tuple(&shape.us, given)?, self.along(read.left, vars)?, self.along(read.proof, vars)?);
-        self.t.call("native_right", &[p, routine, read.code, found, v, x, small, h])
+        if !self.t.asks { return self.t.call("native_right", &[p, routine, read.code, found, v, x, small, h]) }
+        // None of its ways out has a thing in it.
+        let none = self.small_data()?;
+        self.t.call("quiet_right", &[p, routine, read.code, found, v, x, small, h, none])
     }
 
     // Recursion.
@@ -397,7 +403,7 @@ impl Reader<'_, '_, '_> {
         let below = self.t.apply(less, &[measure, bound])?;
         let small = self.small_all(&shape.us, &values)?;
         let (p, v, x) = (self.program()?, self.t.tuple(&shape.us, &values)?, self.out(&dest, whole)?);
-        let returns = self.t.call("Returns", &[p, routine, v, x])?;
+        let returns = self.t.call(if self.t.asks { "Arrives" } else { "Returns" }, &[p, routine, v, x])?;
         let mut out = self.t.shift(returns, 2)?;
         let small = self.t.shift(small, 1)?;
         out = self.t.put(N::Pi(small, out))?;
@@ -567,7 +573,8 @@ impl Reader<'_, '_, '_> {
 
     fn part(&mut self, id: u32, k: u32) -> Result<Local> {
         let (n, a, f) = self.native_of(id)?;
-        let proj = self.t.global_id(self.t.id("NativeCode") + 2 + k)?;
+        // Both have the same fields.
+        let proj = self.t.global_id(self.t.id(if self.askers.contains(&id) { "AskingCode" } else { "NativeCode" }) + 2 + k)?;
         self.t.apply(proj, &[a, f, n])
     }
 
@@ -575,7 +582,7 @@ impl Reader<'_, '_, '_> {
     fn need(&mut self, id: u32, by: usize) -> Result<Local> {
         let (n, a, f) = self.native_of(id)?;
         let p = self.t.var(by)?;
-        self.t.call("LinkedCode", &[a, f, n, p])
+        self.t.call(if self.askers.contains(&id) { "LinkedAsking" } else { "LinkedCode" }, &[a, f, n, p])
     }
 
     /// Which of its inputs a function that is called changes or hands on, by their number. Its code says it.
@@ -612,9 +619,9 @@ impl Reader<'_, '_, '_> {
                 self.blocks_in(args[3])?
             } else if is("Code::repeat") { todo.push(args[4]); self.blocks_in(args[3])? }
             else if is("Code::call") {
-                let routine = self.t.id("NativeCode") + 2;
+                let routines = [Some(self.t.id("NativeCode")), self.t.optional("AskingCode")].map(|id| id.map(|id| id + 2));
                 let theirs = match self.t.el.a.head_args(args[2]) {
-                    (N::Global(id, _), of) if id == routine && let N::Global(id, _) = self.t.el.a.get(of[2]) => {
+                    (N::Global(id, _), of) if routines.contains(&Some(id)) && let N::Global(id, _) = self.t.el.a.get(of[2]) => {
                         let ty = self.native_of(id)?.1;
                         let ctx = std::mem::take(&mut self.t.ctx);
                         let shape = self.shape(ty)?;
@@ -718,6 +725,8 @@ impl Reader<'_, '_, '_> {
         // Why it returns that.
         let small = self.small_all(&shape.us, &values)?;
         self.t.ctx.push(small);
+        // What it does by itself, or what it does if it asks for memory, too.
+        let theorem = match by { Callee::Native(id) if !self.askers.contains(&id) => "read_call", _ if self.t.asks => "quiet_call_asking", _ => "read_call" };
         let does = match by {
             Callee::Native(id) => self.does(id, &shape, &terms, &values)?,
             Callee::Itself(less) => self.does_again(&less, &terms)?,
@@ -725,7 +734,7 @@ impl Reader<'_, '_, '_> {
         let does = self.t.leave(does)?;
         let is = self.t.has_all(ts, env, &at, &values)?;
         let code = self.t.call("Code::call", &[dest.ways, ts, routine, places, routes])?;
-        let proof = self.t.call("read_call", &[p, dest.ways, ts, routine, places, routes, env, given, x, r, is, does, to])?;
+        let proof = self.t.call(theorem, &[p, dest.ways, ts, routine, places, routes, env, given, x, r, is, does, to])?;
         self.done(code, proof, value, dest)
     }
 
@@ -743,8 +752,9 @@ impl Reader<'_, '_, '_> {
         }
         let (n, a, f) = self.native_of(native)?;
         let p = self.t.var(level - 1)?;
-        let has = self.t.call("LinkedCode::found", &[a, f, n, p, needs])?;
-        let more = self.t.call("LinkedCode::needs", &[a, f, n, p, needs])?;
+        let [found, needed] = if self.askers.contains(&native) { ["LinkedAsking::found", "LinkedAsking::needs"] } else { ["LinkedCode::found", "LinkedCode::needs"] };
+        let has = self.t.call(found, &[a, f, n, p, needs])?;
+        let more = self.t.call(needed, &[a, f, n, p, needs])?;
         let right = self.part(native, 4)?;
         let mut does = self.t.apply(right, &[p, has, more])?;
         let s = self.t.var(0)?;

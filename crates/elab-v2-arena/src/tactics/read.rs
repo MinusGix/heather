@@ -89,6 +89,9 @@ enum Step {
     /// other side of that.
     Set { op: Local, xs: Vec<Place>, value: Fun, why: (Reason, Option<Same>), before: Scope },
     Block { first: Read, us: Vec<Ty>, values: Fun, before: Scope },
+    /// A new block of `m` places, which can be too many. `why` says that the two words in `xs` are `m` together,
+    /// or more than a word can count.
+    Take { w: Width, xs: Vec<Place>, value: Fun, m: Fun, why: Reason, before: Scope },
 }
 
 /// How many values can be in scope, and how many can be read inside of each other.
@@ -131,6 +134,8 @@ struct Reader<'e, 'a, 'b> {
     used: Vec<usize>,
     /// Whether blocks can be read at all. If not, nothing has to be in order. See [Self::in_order].
     blocks: bool,
+    /// The rule for a new block.
+    new_block: Option<u32>,
     /// What reads a block that is gone, while the reader goes back to before that.
     wanted: Option<Wanted>,
     /// What to read first in an expression, and the blocks for which that didn't help.
@@ -150,6 +155,8 @@ struct Reader<'e, 'a, 'b> {
     rules: HashMap<u32, Vec<Rc<Rule>>>,
     /// The functions with native code, and the declaration that has it.
     natives: HashMap<u32, Vec<(Vec<Local>, u32)>>,
+    /// Those of them that ask for memory: `Asking(f)`.
+    askers: HashSet<u32>,
     /// The native functions that were called.
     called: Vec<u32>,
     /// Tests that are known to come out this way, with the proof.
@@ -215,19 +222,20 @@ impl Elab<'_, '_> {
         // A `main` is read with all that it calls, in one piece. `cat` takes 10 million steps.
         self.a.levels.raise(2 * crate::GAS as usize);
         let goal = self.a.zonk(goal)?;
-        let (native, guard, args) = {
+        let (native, guard, asks, args) = {
             let mut t = Terms::new(self, d)?;
             let goal = t.whnf(goal)?;
             let (head, args) = t.el.a.head_args(goal);
             let is = |id: Option<u32>| matches!(head, N::Global(g, _) if Some(g) == id);
-            (is(Some(t.id("NativeCode"))), is(t.optional("GuardCode")), args)
+            (is(Some(t.id("NativeCode"))), is(t.optional("GuardCode")), is(t.optional("AskingCode")), args)
         };
-        ensure(native || guard, "`read` proves `Native(f)` for a function `f`, or `Guard(n)` for its native code")?;
+        ensure(native || guard || asks, "`read` proves `Native(f)` or `Native::Asking(f)` for a function `f`, or `Guard(n)` for its native code")?;
         ensure(args.iter().all(|&x| self.a.is_closed(x)), "`read` needs a function that doesn't depend on anything local")?;
         if guard { return self.guard([args[0], args[1], args[2]], wanted, &names, d) }
         ensure(wanted.is_none(), "`read` takes the number of a precondition only for `Guard(n)`")?;
         self.reading(d, |reader| {
             let (a, f) = (reader.t.copy(args[0])?, reader.t.copy(args[1])?);
+            reader.t.asks = asks;
             reader.native(a, f)
         })
     }
@@ -256,10 +264,11 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             ("std::world::disk", "LinuxDisk", Lent::Disk)]
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let (thing, space) = (t.el.module.library("std::world::thing", "Thing"), t.el.module.library("std::memory::space", "Space"));
-        let mut reader = Self { t, known: HashMap::default(), log: vec![], gone: HashSet::default(), asked: HashMap::default(), apart: HashSet::default(), used: vec![], blocks: false, wanted: None, early: HashMap::default(), too_late: HashSet::default(), again: false, outside: 0, uses: HashMap::default(), own_uses: Rc::default(), placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
+        let mut reader = Self { t, known: HashMap::default(), log: vec![], gone: HashSet::default(), asked: HashMap::default(), apart: HashSet::default(), used: vec![], blocks: false, new_block: None, wanted: None, early: HashMap::default(), too_late: HashSet::default(), again: false, outside: 0, uses: HashMap::default(), own_uses: Rc::default(), placed: vec![], rules: HashMap::default(), natives: HashMap::default(), askers: HashSet::default(),
             called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), counts_kept: HashMap::default(), counted: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, option, word, lanes, to_nat, lent, space, thing, no_case };
         reader.load()?;
-        reader.blocks = reader.t.el.module.known("native::slots::Native::Form::new_block").is_some();
+        reader.new_block = reader.t.el.module.known("native::slots::Native::Form::new_block");
+        reader.blocks = reader.new_block.is_some();
         Ok(reader)
     }
 
@@ -1256,6 +1265,21 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                     (self.t.call("Code::set", &[dest.ways, before.ts, op, places, end.code])?,
                         self.t.call("read_set", &[p, dest.ways, before.ts, op, places, end.code, env, given, x, r, has, is, h])?)
                 }
+                Step::Take { w, xs, value: _, m, why, before } => {
+                    let (at, vs): (Vec<_>, Vec<_>) = xs.into_iter().unzip();
+                    let vs = vs.into_iter().map(|v| self.held(v)).collect::<Result<Vec<_>>>()?;
+                    let (env, m, places, w_) = (self.t.at(before.env)?, self.t.at(m)?, self.t.places(before.ts, &at)?, self.t.width(w)?);
+                    let has = self.t.has_all(before.ts, env, &at, &vs)?;
+                    let small = self.t.call("Small", &[before.ts, env])?;
+                    self.t.ctx.push(small);
+                    let s = self.t.var(0)?;
+                    let is = self.reason(&why, &before, s)?;
+                    let is = self.t.leave(is)?;
+                    let op = self.t.call("Owning::Op::take_block", &[w_])?;
+                    let op = self.t.call("Op::owning", &[op])?;
+                    (self.t.call("Code::set", &[dest.ways, before.ts, op, places, end.code])?,
+                        self.t.call("quiet_take", &[p, dest.ways, before.ts, w_, places, end.code, env, vs[0], vs[1], m, r, has, is, h])?)
+                }
                 Step::Block { first, us, values, before } => {
                     let (env, values, us_) = (self.t.at(before.env)?, self.t.at(values)?, self.t.tys(&us)?);
                     let g = self.t.at(first.proof)?;
@@ -1383,6 +1407,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let fits = inside.steps.iter().all(|step| match step {
             Step::Set { value, why: (reason, _), before, .. } => value.level <= level && before.env.level <= level && self.is_within(reason, level),
             Step::Block { first, values, before, .. } => [first.proof, first.value, first.left, *values, before.env].iter().all(|f| f.level <= level),
+            Step::Take { value, m, why, before, .. } => [*value, *m, before.env].iter().all(|f| f.level <= level) && self.is_within(why, level),
         });
         if !fits { return Ok(None) }
         line.steps.append(&mut inside.steps);

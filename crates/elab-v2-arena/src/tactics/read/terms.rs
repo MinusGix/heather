@@ -10,7 +10,7 @@ const PLACES: Listed = &[
     ("native::table", &["Table::mk", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
     ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Ty::thing", "Ty::lanes", "Ty::owning", "LaneTy::word", "LaneTy::bit", "Val", "Value", "Value::mk", "Vals", "bits"]),
     ("native::owning::things", &["Owning::Kind::block", "Owning::Item::word"]),
-    ("native::owning::op", &["Owning::block_ty", "Owning::Op::write_block"]),
+    ("native::owning::op", &["Owning::block_ty", "Owning::Op::write_block", "Owning::Op::take_block"]),
     ("native::outside", &["Lent::output", "Lent::errors", "Lent::input", "Lent::disk", "Lent::memory"]),
     ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
     ("native::op", &["Op::word", "Op::flag", "Op::data", "Op::compare", "Op::logic", "Op::invert", "Op::known", "Op::owning", "Op::lanes", "LaneOp::gather_lanes", "Logic::or", "Logic::and", "gives"]),
@@ -41,6 +41,18 @@ const GUARD: Listed = &[
     ("std::core::logic", &["Exists", "Exists::mk"]),
 ];
 
+/// The names for a goal `Asking(…)`.
+const ASKING: Listed = &[
+    ("native::asking", &["AskingCode", "AskingCode::mk", "LinkedAsking", "LinkedAsking::found", "LinkedAsking::needs", "quiet_right", "holds_exactly", "holds_more", "holds_times", "holds_timed", "enough_places", "enough_alone",
+        "more_places", "times_places", "first_places", "second_places", "no_more_places"]),
+    ("native::read_or", &["Arrives", "Reads_quiet", "quiet_jump", "quiet_set", "quiet_take", "quiet_block", "quiet_split", "quiet_shared", "quiet_if", "quiet_loop", "quiet_call", "quiet_call_asking",
+        "quiet_same", "quiet_with_small", "quiet_never"]),
+];
+
+/// For code that may ask for more than a word can count, there is another theorem for each of these. It takes the same.
+const INSTEAD: &[(&str, &str)] = &[("Reads", "Reads_quiet"), ("read_jump", "quiet_jump"), ("read_set", "quiet_set"), ("read_block", "quiet_block"), ("read_split", "quiet_split"),
+    ("read_shared", "quiet_shared"), ("read_if", "quiet_if"), ("read_loop", "quiet_loop"), ("read_call", "quiet_call"), ("read_same", "quiet_same"), ("with_small", "quiet_with_small"), ("read_never", "quiet_never")];
+
 /// What the reader uses of the standard library.
 const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "BitVec::ofNat", "BitVec::eq_bit", "false_elim", "impossible_tf", "impossible_ft", "Or", "Option", "Some", "List::len", "List::drop"];
 
@@ -53,7 +65,7 @@ fn full(module: &str, name: &str) -> String {
 
 impl crate::Module {
     /// The names that `read` looks up in any use, to load them from the start.
-    pub fn read_names() -> impl Iterator<Item = String> { names(PLACES).chain(names(GUARD)).chain(BASICS.iter().map(|&name| name.to_owned())) }
+    pub fn read_names() -> impl Iterator<Item = String> { names(PLACES).chain(names(GUARD)).chain(names(ASKING)).chain(BASICS.iter().map(|&name| name.to_owned())) }
 }
 
 /// Library names by the module that declares them.
@@ -134,6 +146,8 @@ pub(super) struct Terms<'e, 'a, 'b> {
     pub parameters: (usize, usize),
     /// Their names, if the function is in this file.
     pub names: Vec<String>,
+    /// Whether the goal is `Asking(f)`: the code may come to a `take` of more than a word can count.
+    pub asks: bool,
     nodes: HashMap<N, Local>,
     copies: HashMap<Local, Local>,
     /// Functions without one of their parameters.
@@ -158,10 +172,11 @@ pub(super) struct Terms<'e, 'a, 'b> {
 
 impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     pub fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
-        let mut t = Self { el, d, ctx: vec![], parameters: (0, 0), names: vec![], nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), weights: HashMap::default(),
+        let mut t = Self { el, d, ctx: vec![], parameters: (0, 0), names: vec![], asks: false, nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), weights: HashMap::default(),
             innermost: HashMap::default(), bares: HashMap::default(), lowered: HashMap::default(), terms: HashMap::default(), kept: vec![], dropped: HashMap::default(), globals: HashMap::default(), lists: HashMap::default(), rows: HashMap::default() };
         // A file may do without the module of `Guard`, and then has no such goal.
         t.also(&GUARD[..1]);
+        t.also(ASKING);
         let missing = [PLACES, &GUARD[1..]].map(|places| t.also(places));
         if let Some(name) = missing.into_iter().flatten().next() { return Err(err(format!("`read` needs `import native::forms;` (there is no `{name}`)"))) }
         Ok(t)
@@ -265,7 +280,9 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         if self.el.module.built_by(id) == Some(family) { args.try_into().ok() } else { None }
     }
 
+    /// Apply a theorem or a function. Code that may ask for too much has theorems of its own.
     pub fn call(&mut self, name: &'static str, args: &[Local]) -> Result<Local> {
+        let name = INSTEAD.iter().find(|x| self.asks && x.0 == name).map_or(name, |x| x.1);
         let f = self.global(name)?;
         self.apply(f, args)
     }

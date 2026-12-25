@@ -9,6 +9,9 @@ import std::core;
 import std::core::bool::{ Bool::and_true_split, impossible_ft };
 import std::num::nat;
 import std::word;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bitvec::resize;
 import std::data::list::list;
 import self::table;
 import self::value;
@@ -17,6 +20,7 @@ import self::code;
 import self::program;
 import self::read;
 import self::read_or;
+import self::sums;
 import self::native;
 import self::owning::asks;
 
@@ -63,6 +67,53 @@ namespace Native {
         }
     }
 
+    // `k * m`, for a constant `k`. The largest word that can be taken `k` times is known when the code is made.
+    fn times_places(k: ℕ, x: u64) → u64 {
+        if x <= Sum::most(k) { BitVec::ofNat(k, n := 64) * x } else { most }
+    }
+
+    theorem holds_times(
+        k: ℕ, x: u64, m: ℕ,
+        p: Holds_or_most(x, m),
+        some: leb(1, k) = true,
+        few: leb(Succ(k), pow(2, 64)) = true,
+    ): Holds_or_most(times_places(k, x), k * m) {
+        have some := le_of_leb(_, _, some);
+        have few: k < pow(2, 64) := le_of_leb(_, _, few);
+        rw(times_places);
+        if fits: x <= Sum::most(k) {
+            have below: x.toNat() <= div(18446744073709551615, k) := {
+                rw(-Sum::most_is(k));
+                by omega
+            };
+            have all: k * x.toNat() <= 18446744073709551615 := Sum::below_most(_, k, x.toNat(), below);
+            have is: (BitVec::ofNat(k, n := 64) * x).toNat() = k * x.toNat() := {
+                have one: BitVec::ofNat(k, n := 64).toNat() = k := BitVec::toNat_ofNat(64, k, few);
+                BitVec::toNat_mul_mod(BitVec::ofNat(k, n := 64), x).trans({
+                    rw(one);
+                    mod_of_lt(k * x.toNat(), pow(2, 64), by omega)
+                })
+            };
+            match p {
+                Inl(p) => Inl(is.trans(mapped(λ n => k * n, p))),
+                Inr(large) => Inr({
+                    have more: 1 * x.toNat() <= k * x.toNat() := mul_le_mono_r(_, _, _, some);
+                    by omega
+                }),
+            }
+        } else { Inr(Refl()) }
+    }
+
+    theorem holds_timed(
+        k: ℕ, x: u64, m: ℕ,
+        p: Holds_or_most(x, m),
+        some: leb(1, k) = true,
+        few: leb(Succ(k), pow(2, 64)) = true,
+    ): Holds_or_most(times_places(k, x), m * k) {
+        rw(mul_comm(m, k));
+        holds_times(k, x, m, p, some, few)
+    }
+
     theorem enough_places(
         x, y: u64, m, n: ℕ,
         p: Holds_or_most(x, m),
@@ -76,6 +127,19 @@ namespace Native {
                     Inr(q) => false_elim(large(Inr(by omega))),
                 },
                 Inr(p) => false_elim(large(Inl(by omega))),
+            }
+        }
+    }
+
+    // The same for a number that is no sum. The second word is 0 then, if the first one holds it.
+    fn no_more_places(x: u64) → u64 { if x = most { most } else { 0 } }
+
+    theorem enough_alone(x: u64, m: ℕ, p: Holds_or_most(x, m)): Enough(x, no_more_places(x), m) {
+        rw(no_more_places);
+        if large: x = most { Inr(by omega) } else {
+            match p {
+                Inl(p) => Inl(by omega),
+                Inr(p) => false_elim(large(by omega)),
             }
         }
     }
@@ -161,7 +225,15 @@ namespace Native {
         })
     }
 
-    theorem gives_none_back(outs: Ways, yes: gives_no_thing(outs) = true, x: Left(outs)): (w: Owning::InHeap::Outside) → anything(w) → Before(outs)(x)(w) {
-        λ w _ => before_none(outs)(yes, x, w)
+    // The same for one that is lent nothing. It takes what `native_right` takes, and `none`.
+    theorem quiet_right(
+        p: Program, f: Routine, c: Code(f.ways, Table::of_list(f.params)),
+        found: p(f) = Some(c),
+        v: Vals(f.params), x: Left(f.ways),
+        s: small_all(f.params)(v),
+        h: Reads_quiet(p, f.ways, Table::of_list(f.params), c, start(f.params, v), x),
+        none: gives_no_thing(f.ways) = true,
+    ): Arrives(p)(f, v, x) {
+        asking_right(p, f, c, found, v, x, s, anything, h, λ w _ => before_none(f.ways)(none, x, w))
     }
 }
