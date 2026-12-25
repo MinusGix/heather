@@ -1,0 +1,880 @@
+// A pattern with marks on its letters: an automaton that a program can make while it runs.
+//
+// A mark says that this letter was just read. The next letter moves the marks, and the pattern stays as it is. So a
+// state is one bit for each letter of the pattern, and a program needs no derivatives, which are new patterns each time.
+import self::pattern;
+import self::times;
+import self::within;
+import std::core::relation::transition;
+import std::data::list::language;
+import std::tactic::ground;
+
+inductive Marked {
+    NoMatch,
+    Eps,
+    // A character from `lo` up to and with `hi`.
+    Letter(lo, hi: ℕ, read: Bool),
+    At(a: Anchor),
+    Seq(p, q: Marked),
+    Alt(p, q: Marked),
+    Star(p: Marked),
+}
+
+generate decidable_eq(Marked);
+
+namespace Marked {
+    // The pattern that it was made of.
+    fn pattern(t: Marked) → Pattern {
+        match t {
+            NoMatch => Pattern::Plain(Regex::NoMatch),
+            Eps => Pattern::Plain(Regex::Eps),
+            Letter(lo, hi, _) => Pattern::Plain(Regex::Range(lo, hi)),
+            At(a) => Pattern::At(a),
+            Seq(p, q) => Pattern::Seq(p.pattern(), q.pattern()),
+            Alt(p, q) => Pattern::Alt(p.pattern(), q.pattern()),
+            Star(p) => Pattern::Star(p.pattern()),
+        }
+    }
+
+    // Whether it matches nothing, between these two.
+    fn stays(t: Marked, behind: Side, ahead: Option<ℕ>) → Bool { t.pattern().stays(behind, ahead) }
+
+    // Whether a match that is under way can end here.
+    fn ends(t: Marked, behind: Side, ahead: Option<ℕ>) → Bool {
+        match t {
+            NoMatch => false,
+            Eps => false,
+            Letter(_, _, read) => read,
+            At(_) => false,
+            Seq(p, q) => q.ends(behind, ahead) || p.ends(behind, ahead) && q.stays(behind, ahead),
+            Alt(p, q) => p.ends(behind, ahead) || q.ends(behind, ahead),
+            Star(p) => p.ends(behind, ahead),
+        }
+    }
+
+    // The marks after the letter `c`. `enters` says whether a match can begin in front of it.
+    fn read(t: Marked, behind: Side, c: ℕ) → (enters: Bool) → Marked {
+        match t {
+            Letter(lo, hi, _) => λ enters => Letter(lo, hi, enters && lo <= c && c <= hi),
+            Seq(p, q) with (f, g) =>
+                λ enters => Seq(f(enters), g(p.ends(behind, Some(c)) || enters && p.stays(behind, Some(c)))),
+            Alt(_, _) with (f, g) => λ enters => Alt(f(enters), g(enters)),
+            Star(p) with (f) => λ enters => Star(f(enters || p.ends(behind, Some(c)))),
+            NoMatch => λ _ => NoMatch,
+            Eps => λ _ => Eps,
+            At(a) => λ _ => At(a),
+        }
+    }
+
+    theorem read_pattern(t: Marked, { behind: Side }, { c: ℕ }):
+        ∀ enters: Bool, t.read(behind, c)(enters).pattern() = t.pattern()
+    {
+        match t {
+            Seq(_, _) with (f, g) => λ _ => by rw(read, pattern, f, g),
+            Alt(_, _) with (f, g) => λ _ => by rw(read, pattern, f, g),
+            Star(_) with (f) => λ _ => by rw(read, pattern, f),
+            _ => λ _ => Refl(),
+        }
+    }
+}
+
+// # What the marks mean
+
+namespace Place {
+    // `b` is further on in the line.
+    fn Before(a, b: Place) → Type { b.ahead.len() < a.ahead.len() }
+
+    fn UpTo(a, b: Place) → Type { b = a ∨ a.Before(b) }
+
+    theorem up_to_trans({ a, m, b: Place }, f: a.UpTo(m), g: m.UpTo(b)): a.UpTo(b) {
+        match f {
+            Inl(same) => {
+                rw(same) in g;
+                g
+            },
+            Inr(before) => match g {
+                Inl(same) => {
+                    rw(same);
+                    Inr(before)
+                },
+                Inr(later) => Inr(lt_trans(_, _, _, later, before)),
+            },
+        }
+    }
+
+    theorem not_before_itself({ a: Place }): ¬(a.Before(a)) { λ h => lt_irrefl(_, h) }
+
+    // Nobody goes on and comes back.
+    theorem up_to_itself({ a, m: Place }, f: a.UpTo(m), g: m.UpTo(a)): m = a {
+        match f {
+            Inl(same) => same,
+            Inr(before) => match g {
+                Inl(same) => same.symm,
+                Inr(later) => false_elim(lt_irrefl(_, lt_trans(_, _, _, later, before))),
+            },
+        }
+    }
+}
+
+namespace Pattern {
+    // No pattern goes back.
+    theorem goes_on(p: Pattern): ∀ a, b: Place, p.Goes(a, b) → a.UpTo(b) {
+        match p {
+            Plain(_) => λ a b ⟨w, over, _⟩ => match w {
+                [] => Inl(over_none(over)),
+                [c, ..w] => {
+                    have far: a.ahead.len() = ([c, ..w] ++ b.ahead).len() := cong_fn(List::len, over.left);
+                    rw(len_append([c, ..w], b.ahead)) in far;
+                    have less: b.ahead.len() < a.ahead.len() := by omega;
+                    Inr(less)
+                },
+            },
+            At(_) => λ _ _ h => Inl(h.left.symm),
+            Seq(_, _) with (f, g) => λ a b ⟨m, x, y⟩ => Place::up_to_trans(f(a, m, x), g(m, b, y)),
+            Alt(_, _) with (f, g) => λ a b h => match h {
+                Inl(x) => f(a, b, x),
+                Inr(y) => g(a, b, y),
+            },
+            Star(p) with (f) => {
+                have runs: ∀ n: ℕ, ∀ a, b: Place, StarN(p.Goes(), n, a, b) → a.UpTo(b) := λ n => match n {
+                    0 => λ a b same => Inl(same.symm),
+                    _ + 1 with (ih) => λ a b ⟨m, x, run⟩ => Place::up_to_trans(f(a, m, x), ih(m, b, run)),
+                };
+                λ a b ⟨n, run⟩ => runs(n, a, b, run)
+            },
+        }
+    }
+}
+
+namespace Marked {
+    // What is left of the pattern after one of its marks goes from `a` to `b`.
+    fn From(t: Marked) → Place → Place → Type {
+        match t {
+            NoMatch => λ _ _ => Empty,
+            Eps => λ _ _ => Empty,
+            Letter(_, _, read) => λ a b => read = true ∧ b = a,
+            At(_) => λ _ _ => Empty,
+            Seq(p, q) => λ a b => (∃ m: Place, p.From(a, m) ∧ q.pattern().Goes(m, b)) ∨ q.From(a, b),
+            Alt(p, q) => λ a b => p.From(a, b) ∨ q.From(a, b),
+            Star(p) => λ a b => ∃ m: Place, p.From(a, m) ∧ Pattern::Star(p.pattern()).Goes(m, b),
+        }
+    }
+
+    theorem from_goes_on(t: Marked): ∀ a, b: Place, t.From(a, b) → a.UpTo(b) {
+        match t {
+            NoMatch => λ _ _ h => match h {},
+            Eps => λ _ _ h => match h {},
+            Letter(_, _, _) => λ _ _ h => Inl(h.right),
+            At(_) => λ _ _ h => match h {},
+            Seq(_, q) with (f, g) => λ a b h => match h {
+                Inl(⟨m, x, y⟩) => Place::up_to_trans(f(a, m, x), q.pattern().goes_on(m, b, y)),
+                Inr(y) => g(a, b, y),
+            },
+            Alt(_, _) with (f, g) => λ a b h => match h {
+                Inl(x) => f(a, b, x),
+                Inr(y) => g(a, b, y),
+            },
+            Star(p) with (f) =>
+                λ a b ⟨m, x, y⟩ => Place::up_to_trans(f(a, m, x), Pattern::Star(p.pattern()).goes_on(m, b, y)),
+        }
+    }
+
+    theorem stays_iff(p: Pattern, a: Place): p.Goes(a, a) ↔ p.stays(a.side(), a.letter()) {
+        ⟨
+            λ h => match p.goes_iff(a, a).mp(h) {
+                Inl(⟨_, stays⟩) => stays,
+                Inr(⟨q, there, goes⟩) => {
+                    have on := q.goes_on(a.after(), a, goes);
+                    match a {
+                        Place { behind, ahead } => match ahead {
+                            [] => {
+                                rw(p.next_none) in there;
+                                match there {}
+                            },
+                            [c, ..rest] => match on {
+                                Inl(same) => {
+                                    have same: Succ(rest.len()) = rest.len() :=
+                                        cong_fn(λ(x: Place) => x.ahead.len(), same);
+                                    false_elim(by omega)
+                                },
+                                Inr(less) => {
+                                    have less: Succ(rest.len()) < rest.len() := less;
+                                    false_elim(by omega)
+                                },
+                            },
+                        },
+                    }
+                },
+            },
+            λ stays => p.goes_iff(a, a).mpr(Inl(⟨Refl(), stays⟩)),
+        ⟩
+    }
+
+    // **`ends` says whether a match that is under way can end here.**
+    theorem ends_iff(t: Marked, a: Place): t.From(a, a) ↔ t.ends(a.side(), a.letter()) {
+        match t {
+            NoMatch => ⟨λ h => match h {}, λ h => by ground(h)⟩,
+            Eps => ⟨λ h => match h {}, λ h => by ground(h)⟩,
+            Letter(_, _, _) => ⟨λ h => h.left, λ h => ⟨h, Refl()⟩⟩,
+            At(_) => ⟨λ h => match h {}, λ h => by ground(h)⟩,
+            Seq(p, q) with (f, g) => ⟨
+                λ h => match h {
+                    Inl(⟨m, x, y⟩) => {
+                        have same := Place::up_to_itself(p.from_goes_on(a, m, x), q.pattern().goes_on(m, a, y));
+                        rw(same) in x;
+                        rw(same) in y;
+                        have ends := f.mp(x);
+                        have stays: q.stays(a.side(), a.letter()) := stays_iff(q.pattern(), a).mp(y);
+                        by ground(ends, stays, ends)
+                    },
+                    Inr(y) => {
+                        have ends := g.mp(y);
+                        by ground(ends, ends)
+                    },
+                },
+                λ h => match Bool::or_true_iff(_, _).mp(h) {
+                    Inl(ends) => Inr(g.mpr(ends)),
+                    Inr(both) => {
+                        have ⟨ends, stays⟩ := Bool::and_true_iff(_, _).mp(both);
+                        Inl(⟨a, f.mpr(ends), stays_iff(q.pattern(), a).mpr(stays)⟩)
+                    },
+                },
+            ⟩,
+            Alt(_, _) with (f, g) => iff_or_congr(f, g).trans(Bool::or_true_iff(_, _).symm),
+            Star(p) with (f) => ⟨
+                λ ⟨m, x, y⟩ => {
+                    have same :=
+                        Place::up_to_itself(p.from_goes_on(a, m, x), Pattern::Star(p.pattern()).goes_on(m, a, y));
+                    rw(same) in x;
+                    f.mp(x)
+                },
+                λ ends => ⟨a, f.mpr(ends), 0, Refl()⟩,
+            ⟩,
+        }
+    }
+}
+
+// # Reading a letter
+
+namespace Pattern {
+    // The first turn that goes on. The turns before it stay where they are.
+    theorem star_goes_on({ p: Pattern }, { a, b: Place }, n: ℕ):
+        StarN(p.Goes(), n, a, b) → b = a ∨ ∃ m: Place, a.Before(m) ∧ p.Goes(a, m) ∧ Pattern::Star(p).Goes(m, b)
+    {
+        match n {
+            0 => λ same => Inl(same.symm),
+            n + 1 with (ih) => λ ⟨m, x, run⟩ => match p.goes_on(a, m, x) {
+                Inl(same) => {
+                    rw(same) in run;
+                    ih(run)
+                },
+                Inr(before) => Inr(⟨m, before, x, n, run⟩),
+            },
+        }
+    }
+}
+
+namespace Marked {
+    // A way from `a` that has read the next letter: on from a mark, or a new one if one can begin at `a`.
+    fn Reads(t: Marked, enters: Bool, a, b: Place) → Type {
+        a.Before(b) ∧ (t.From(a, b) ∨ (enters = true ∧ t.pattern().Goes(a, b)))
+    }
+
+    theorem before_then({ a, m, b: Place }, f: a.Before(m), g: m.UpTo(b)): a.Before(b) {
+        match g {
+            Inl(same) => {
+                rw(same);
+                f
+            },
+            Inr(later) => lt_trans(_, _, _, later, f),
+        }
+    }
+
+    // **After the letter, the marks say what is under way.**
+    theorem read_iff(t: Marked, { behind: List<ℕ> }, { c: ℕ }, { rest: List<ℕ> }):
+        ∀ enters: Bool, ∀ b: Place, t.read(Side::seen(first(behind)), c)(enters).From(Place { behind: [c, ..behind], ahead: rest }, b) ↔ t.Reads(enters, Place { behind: behind, ahead: [c, ..rest] }, b)
+    {
+        let a := Place { behind: behind, ahead: [c, ..rest] };
+        let next := Place { behind: [c, ..behind], ahead: rest };
+        match t {
+            NoMatch => λ enters b => ⟨λ h => match h {}, λ h => match h.right {
+                Inl(h) => match h {},
+                Inr(⟨_, w, _, none⟩) => match none {},
+            }⟩,
+            Eps => λ enters b => ⟨λ h => match h {}, λ ⟨before, h⟩ => match h {
+                Inl(h) => match h {},
+                Inr(⟨_, stay⟩) => {
+                    have same: a = b := Pattern::eps_goes.mp(stay);
+                    rw(-same) in before;
+                    false_elim(Place::not_before_itself(before))
+                },
+            }⟩,
+            Letter(lo, hi, _) => λ enters b => ⟨
+                λ ⟨marked, same⟩ => {
+                    have ⟨both, high⟩ := Bool::and_true_iff(_, _).mp(marked);
+                    have ⟨can, low⟩ := Bool::and_true_iff(_, _).mp(both);
+                    rw(same);
+                    have less: rest.len() < Succ(rest.len()) := by omega;
+                    ⟨less, Inr(⟨can, [c], ⟨Refl(), Refl()⟩, c, Refl(), by ground(low), by ground(high)⟩)⟩
+                },
+                λ ⟨before, h⟩ => match h {
+                    Inl(⟨_, same⟩) => {
+                        rw(same) in before;
+                        false_elim(Place::not_before_itself(before))
+                    },
+                    Inr(⟨can, w, over, d, one, low, high⟩) => {
+                        rw(one) in over;
+                        have ⟨same, on⟩ := Pattern::over_letter.mp(over);
+                        rw(same) in low;
+                        rw(same) in high;
+                        ⟨by ground(can, low, high), Pattern::over_none(on)⟩
+                    },
+                },
+            ⟩,
+            At(_) => λ enters b => ⟨λ h => match h {}, λ ⟨before, h⟩ => match h {
+                Inl(h) => match h {},
+                Inr(⟨_, same, _⟩) => {
+                    rw(-same) in before;
+                    false_elim(Place::not_before_itself(before))
+                },
+            }⟩,
+            Seq(p, q) with (f, g) => λ enters b => {
+                let on :=
+                    p.ends(Side::seen(first(behind)), Some(c)) || enters && p.stays(Side::seen(first(behind)), Some(c));
+                have same_q := q.read_pattern(on, behind := Side::seen(first(behind)), c := c);
+                ⟨
+                    λ h => match h {
+                        Inl(⟨m, x, y⟩) => {
+                            have ⟨before, x⟩ := f(enters, m).mp(x);
+                            rw(same_q) in y;
+                            ⟨before_then(before, q.pattern().goes_on(m, b, y)), match x {
+                                Inl(from) => Inl(Inl(⟨m, from, y⟩)),
+                                Inr(⟨can, goes⟩) => Inr(⟨can, m, goes, y⟩),
+                            }⟩
+                        },
+                        Inr(y) => {
+                            have ⟨before, y⟩ := g(on, b).mp(y);
+                            ⟨before, match y {
+                                Inl(from) => Inl(Inr(from)),
+                                Inr(⟨can, goes⟩) => match Bool::or_true_iff(_, _).mp(can) {
+                                    Inl(ends) => Inl(Inl(⟨a, p.ends_iff(a).mpr(ends), goes⟩)),
+                                    Inr(both) => {
+                                        have ⟨can, stays⟩ := Bool::and_true_iff(_, _).mp(both);
+                                        Inr(⟨can, a, stays_iff(p.pattern(), a).mpr(stays), goes⟩)
+                                    },
+                                },
+                            }⟩
+                        },
+                    },
+                    λ ⟨before, h⟩ => {
+                        have first: on = true → q.pattern().Goes(a, b) → t.read(Side::seen(first(behind)), c)(enters).From(next, b) :=
+                            λ on goes => Inr(g(_, b).mpr(⟨before, Inr(⟨on, goes⟩)⟩));
+                        match h {
+                            Inl(Inl(⟨m, x, y⟩)) => match p.from_goes_on(a, m, x) {
+                                Inl(same) => {
+                                    rw(same) in x;
+                                    rw(same) in y;
+                                    first(Bool::or_true_iff(_, _).mpr(Inl(p.ends_iff(a).mp(x))), y)
+                                },
+                                Inr(later) => Inl(⟨m, f(enters, m).mpr(⟨later, Inl(x)⟩), {
+                                    rw(same_q);
+                                    y
+                                }⟩),
+                            },
+                            Inl(Inr(y)) => Inr(g(_, b).mpr(⟨before, Inl(y)⟩)),
+                            Inr(⟨can, m, x, y⟩) => match p.pattern().goes_on(a, m, x) {
+                                Inl(same) => {
+                                    rw(same) in x;
+                                    rw(same) in y;
+                                    have stays := stays_iff(p.pattern(), a).mp(x);
+                                    first(Bool::or_true_iff(_, _).mpr(Inr(Bool::and_true_iff(_, _).mpr(⟨can, stays⟩))), y)
+                                },
+                                Inr(later) => Inl(⟨m, f(enters, m).mpr(⟨later, Inr(⟨can, x⟩)⟩), {
+                                    rw(same_q);
+                                    y
+                                }⟩),
+                            },
+                        }
+                    },
+                ⟩
+            },
+            Alt(p, q) with (f, g) => λ enters b => iff_or_congr(f(enters, b), g(enters, b)).trans(⟨
+                λ h => match h {
+                    Inl(⟨before, x⟩) => ⟨before, match x {
+                        Inl(from) => Inl(Inl(from)),
+                        Inr(⟨can, goes⟩) => Inr(⟨can, Inl(goes)⟩),
+                    }⟩,
+                    Inr(⟨before, y⟩) => ⟨before, match y {
+                        Inl(from) => Inl(Inr(from)),
+                        Inr(⟨can, goes⟩) => Inr(⟨can, Inr(goes)⟩),
+                    }⟩,
+                },
+                λ ⟨before, h⟩ => match h {
+                    Inl(Inl(from)) => Inl(⟨before, Inl(from)⟩),
+                    Inl(Inr(from)) => Inr(⟨before, Inl(from)⟩),
+                    Inr(⟨can, Inl(goes)⟩) => Inl(⟨before, Inr(⟨can, goes⟩)⟩),
+                    Inr(⟨can, Inr(goes)⟩) => Inr(⟨before, Inr(⟨can, goes⟩)⟩),
+                },
+            ⟩),
+            Star(p) with (f) => λ enters b => {
+                let on := enters || p.ends(Side::seen(first(behind)), Some(c));
+                have same_p := p.read_pattern(on, behind := Side::seen(first(behind)), c := c);
+                ⟨
+                    λ ⟨m, x, y⟩ => {
+                        have ⟨before, x⟩ := f(on, m).mp(x);
+                        rw(same_p) in y;
+                        ⟨before_then(before, Pattern::Star(p.pattern()).goes_on(m, b, y)), match x {
+                            Inl(from) => Inl(⟨m, from, y⟩),
+                            Inr(⟨can, goes⟩) => {
+                                have whole: Pattern::Star(p.pattern()).Goes(a, b) := {
+                                    let ⟨n, run⟩ := y;
+                                    ⟨Succ(n), m, goes, run⟩
+                                };
+                                match Bool::or_true_iff(_, _).mp(can) {
+                                    Inl(can) => Inr(⟨can, whole⟩),
+                                    Inr(ends) => Inl(⟨a, p.ends_iff(a).mpr(ends), whole⟩),
+                                }
+                            },
+                        }⟩
+                    },
+                    λ ⟨before, h⟩ => {
+                        have first: on = true → Pattern::Star(p.pattern()).Goes(a, b) → t.read(Side::seen(first(behind)), c)(enters).From(next, b) := λ on ⟨n, run⟩ => match Pattern::star_goes_on(n, run) {
+                            Inl(same) => {
+                                rw(same) in before;
+                                false_elim(Place::not_before_itself(before))
+                            },
+                            Inr(⟨m, later, goes, y⟩) =>
+                                ⟨m, f(_, m).mpr(⟨later, Inr(⟨on, goes⟩)⟩), {
+                                    rw(same_p);
+                                    y
+                                }⟩,
+                        };
+                        match h {
+                            Inl(⟨m, x, y⟩) => match p.from_goes_on(a, m, x) {
+                                Inl(same) => {
+                                    rw(same) in x;
+                                    rw(same) in y;
+                                    first(Bool::or_true_iff(_, _).mpr(Inr(p.ends_iff(a).mp(x))), y)
+                                },
+                                Inr(later) => ⟨m, f(_, m).mpr(⟨later, Inl(x)⟩), {
+                                    rw(same_p);
+                                    y
+                                }⟩,
+                            },
+                            Inr(⟨can, y⟩) => first(Bool::or_true_iff(_, _).mpr(Inl(can)), y),
+                        }
+                    },
+                ⟩
+            },
+        }
+    }
+}
+
+// # Without marks
+
+namespace Regex {
+    fn marked(r: Regex) → Marked {
+        match r {
+            NoMatch => Marked::NoMatch,
+            Eps => Marked::Eps,
+            Range(lo, hi) => Marked::Letter(lo, hi, false),
+            Seq(a, b) => Marked::Seq(a.marked(), b.marked()),
+            Alt(a, b) => Marked::Alt(a.marked(), b.marked()),
+            Star(r) => Marked::Star(r.marked()),
+        }
+    }
+}
+
+namespace Pattern {
+    // It has no mark yet.
+    fn marked(p: Pattern) → Marked {
+        match p {
+            Plain(r) => r.marked(),
+            At(a) => Marked::At(a),
+            Seq(p, q) => Marked::Seq(p.marked(), q.marked()),
+            Alt(p, q) => Marked::Alt(p.marked(), q.marked()),
+            Star(p) => Marked::Star(p.marked()),
+        }
+    }
+
+    theorem runs_same(
+        { p, q: Pattern },
+        same: ∀ a, b: Place, p.Goes(a, b) ↔ q.Goes(a, b),
+        n: ℕ,
+    ): ∀ a, b: Place, StarN(p.Goes(), n, a, b) → StarN(q.Goes(), n, a, b) {
+        match n {
+            0 => λ _ _ h => h,
+            _ + 1 with (ih) => λ _ b ⟨m, x, run⟩ => ⟨m, same(_, m).mp(x), ih(m, b, run)⟩,
+        }
+    }
+
+    theorem star_same({ p, q: Pattern }, same: ∀ a, b: Place, p.Goes(a, b) ↔ q.Goes(a, b)):
+        ∀ a, b: Place, Pattern::Star(p).Goes(a, b) ↔ Pattern::Star(q).Goes(a, b)
+    {
+        λ a b => ⟨λ ⟨n, run⟩ => ⟨n, runs_same(same, n, a, b, run)⟩, λ ⟨n, run⟩ => ⟨n, runs_same(λ a b => same(a, b).symm, n, a, b, run)⟩⟩
+    }
+
+    theorem plain_marked_goes(r: Regex): ∀ a, b: Place, r.marked().pattern().Goes(a, b) ↔ Plain(r).Goes(a, b) {
+        match r {
+            NoMatch => λ _ _ => Iff::refl,
+            Eps => λ _ _ => Iff::refl,
+            Range(_, _) => λ _ _ => Iff::refl,
+            Seq(_, _) with (f, g) => λ a b => ⟨
+                λ ⟨m, x, y⟩ => {
+                    let ⟨u, x, is⟩ := f(a, m).mp(x);
+                    let ⟨v, y, is2⟩ := g(m, b).mp(y);
+                    ⟨u ++ v, over_both(x, y), u, v, Refl(), is, is2⟩
+                },
+                λ ⟨w, over, u, v, whole, is, is2⟩ => {
+                    rw(whole) in over;
+                    let ⟨m, x, y⟩ := over_parts(u, v, over);
+                    ⟨m, f(a, m).mpr(⟨u, x, is⟩), g(m, b).mpr(⟨v, y, is2⟩)⟩
+                },
+            ⟩,
+            Alt(r, s) with (f, g) =>
+                λ a b => iff_or_congr(f(a, b), g(a, b)).trans(Plain(r).or_goes(Plain(s), a, b).symm),
+            Star(r) with (f) => λ a b => star_same(f, a, b).trans(Plain(r).many_goes(a, b).symm),
+        }
+    }
+
+    // It goes where the pattern goes.
+    theorem marked_goes(p: Pattern): ∀ a, b: Place, p.marked().pattern().Goes(a, b) ↔ p.Goes(a, b) {
+        match p {
+            Plain(r) => plain_marked_goes(r),
+            At(_) => λ _ _ => Iff::refl,
+            Seq(_, _) with (f, g) =>
+                λ a b => ⟨λ ⟨m, x, y⟩ => ⟨m, f(a, m).mp(x), g(m, b).mp(y)⟩, λ ⟨m, x, y⟩ => ⟨m, f(a, m).mpr(x), g(m, b).mpr(y)⟩⟩,
+            Alt(_, _) with (f, g) => λ a b => iff_or_congr(f(a, b), g(a, b)),
+            Star(_) with (f) => star_same(f),
+        }
+    }
+
+    theorem marked_from(p: Pattern): ∀ a, b: Place, ¬(p.marked().From(a, b)) {
+        have plain: ∀ r: Regex, ∀ a, b: Place, ¬(r.marked().From(a, b)) := λ r => match r {
+            NoMatch => λ _ _ h => match h {},
+            Eps => λ _ _ h => match h {},
+            Range(_, _) => λ _ _ h => by ground(h.left),
+            Seq(_, _) with (f, g) => λ a b h => match h {
+                Inl(⟨m, x, _⟩) => f(a, m, x),
+                Inr(y) => g(a, b, y),
+            },
+            Alt(_, _) with (f, g) => λ a b h => match h {
+                Inl(x) => f(a, b, x),
+                Inr(y) => g(a, b, y),
+            },
+            Star(_) with (f) => λ a _ ⟨m, x, _⟩ => f(a, m, x),
+        };
+        match p {
+            Plain(r) => plain(r),
+            At(_) => λ _ _ h => match h {},
+            Seq(_, _) with (f, g) => λ a b h => match h {
+                Inl(⟨m, x, _⟩) => f(a, m, x),
+                Inr(y) => g(a, b, y),
+            },
+            Alt(_, _) with (f, g) => λ a b h => match h {
+                Inl(x) => f(a, b, x),
+                Inr(y) => g(a, b, y),
+            },
+            Star(_) with (f) => λ a _ ⟨m, x, _⟩ => f(a, m, x),
+        }
+    }
+}
+
+// # What stands behind
+
+namespace Marked {
+    // Whether it asks what stands behind a place. `$` only looks ahead.
+    fn looks(t: Marked) → Bool {
+        match t {
+            At(a) => a != Anchor::End,
+            Seq(p, q) => p.looks() || q.looks(),
+            Alt(p, q) => p.looks() || q.looks(),
+            Star(p) => p.looks(),
+            _ => false,
+        }
+    }
+
+    theorem stays_same(t: Marked, { x, y: Side }, { ahead: Option<ℕ> }):
+        t.looks() = false → t.stays(x, ahead) = t.stays(y, ahead)
+    {
+        match t {
+            At(a) => λ h => match a {
+                End => Refl(),
+                _ => by ground(h),
+            },
+            Seq(p, q) with (f, g) => λ h => {
+                have ⟨h, k⟩ := Bool::or_false_iff(_, _).mp(h);
+                cong_args(λ(a, b: Bool) => a && b, f(h), g(k))
+            },
+            Alt(p, q) with (f, g) => λ h => {
+                have ⟨h, k⟩ := Bool::or_false_iff(_, _).mp(h);
+                cong_args(λ(a, b: Bool) => a || b, f(h), g(k))
+            },
+            _ => λ _ => Refl(),
+        }
+    }
+
+    theorem ends_same(t: Marked, { x, y: Side }, { ahead: Option<ℕ> }):
+        t.looks() = false → t.ends(x, ahead) = t.ends(y, ahead)
+    {
+        match t {
+            Seq(p, q) with (f, g) => λ h => {
+                have ⟨h, k⟩ := Bool::or_false_iff(_, _).mp(h);
+                by rw(ends, f(h), g(k), q.stays_same(k, x := x, y := y))
+            },
+            Alt(p, q) with (f, g) => λ h => {
+                have ⟨h, k⟩ := Bool::or_false_iff(_, _).mp(h);
+                by rw(ends, f(h), g(k))
+            },
+            Star(p) with (f) => λ h => f(h),
+            _ => λ _ => Refl(),
+        }
+    }
+
+    theorem read_same(t: Marked, { x, y: Side }, { c: ℕ }):
+        t.looks() = false → ∀ enters: Bool, t.read(x, c)(enters) = t.read(y, c)(enters)
+    {
+        match t {
+            Seq(p, q) with (f, g) => λ h enters => {
+                have ⟨h, k⟩ := Bool::or_false_iff(_, _).mp(h);
+                rw(read, f(h), p.ends_same(h, x := x, y := y), p.stays_same(h, x := x, y := y), g(k));
+                Refl()
+            },
+            Alt(p, q) with (f, g) => λ h enters => {
+                have ⟨h, k⟩ := Bool::or_false_iff(_, _).mp(h);
+                by rw(read, f(h), g(k))
+            },
+            Star(p) with (f) => λ h enters => by rw(read, f(h), p.ends_same(h, x := x, y := y)),
+            _ => λ _ _ => Refl(),
+        }
+    }
+
+    theorem read_looks(t: Marked, { behind: Side }, { c: ℕ }):
+        ∀ enters: Bool, t.read(behind, c)(enters).looks() = t.looks()
+    {
+        match t {
+            Seq(_, _) with (f, g) => λ _ => by rw(read, looks, f, g),
+            Alt(_, _) with (f, g) => λ _ => by rw(read, looks, f, g),
+            Star(_) with (f) => λ _ => by rw(read, looks, f),
+            _ => λ _ => Refl(),
+        }
+    }
+}
+
+// # The automaton
+
+// A place in a line, as far as the pattern has to know it.
+struct Marks {
+    // What stands behind it, if the pattern asks for that.
+    behind: Side,
+    marks: Marked,
+}
+
+generate decidable_eq(Marks);
+
+namespace Marks {
+    fn at(behind: Side, marks: Marked) → Marks {
+        Marks { behind: if marks.looks() { behind } else { Nothing }, marks: marks }
+    }
+
+    // A match ends here.
+    fn done(m: Marks, ahead: Option<ℕ>) → Bool { m.marks.ends(m.behind, ahead) || m.marks.stays(m.behind, ahead) }
+
+    // After the letter `c`. A match can begin at each place.
+    fn read(m: Marks, c: ℕ) → Marks { at(Side::of(c), m.marks.read(m.behind, c)(true)) }
+
+    theorem done_is({ marks: Marked }, { behind: Side }, { ahead: Option<ℕ> }):
+        at(behind, marks).done(ahead) = (marks.ends(behind, ahead) || marks.stays(behind, ahead))
+    {
+        rw(at);
+        if looks: marks.looks() {
+            Refl()
+        } else {
+            cong_args(λ(a, b: Bool) => a || b, marks.ends_same(looks), marks.stays_same(looks))
+        }
+    }
+
+    theorem read_is({ marks: Marked }, { behind: Side }, { c: ℕ }):
+        at(behind, marks).read(c) = at(Side::of(c), marks.read(behind, c)(true))
+    {
+        rw(at);
+        if looks: marks.looks() {
+            Refl()
+        } else {
+            cong_fn(at(Side::of(c)), marks.read_same(looks, true))
+        }
+    }
+}
+
+namespace Marked {
+    // Is the pattern somewhere in the line? `None` says that a match was found.
+    fn in_line(t: Marked) → Dfa<Option<Marks>> {
+        Dfa {
+            start: Some(Marks::at(Nothing, t)),
+            step: λ s c => match s {
+                None => None,
+                Some(m) => if m.done(Some(c)) { None } else { Some(m.read(c)) },
+            },
+            accept: λ s => match s {
+                None => true,
+                Some(m) => m.done(None),
+            },
+        }
+    }
+
+    theorem found_stays(t: Marked, w: List<ℕ>): t.in_line().run_from(None, w) {
+        match w {
+            [] => Refl(),
+            [_, .._] with (ih) => ih,
+        }
+    }
+
+    // A match that is under way ends here, or an empty one does.
+    theorem done_iff(t: Marked, a: Place):
+        Marks::at(a.side(), t).done(a.letter()) ↔ t.From(a, a) ∨ t.pattern().Goes(a, a)
+    {
+        rw(Marks::done_is);
+        Bool::or_true_iff(_, _).trans(iff_or_congr(t.ends_iff(a).symm, stays_iff(t.pattern(), a).symm))
+    }
+
+    // What a match can still do: go on from a mark, or begin here, or begin later.
+    fn Can(t: Marked, behind, ahead: List<ℕ>) → Type {
+        let a := Place { behind: behind, ahead: ahead };
+        (∃ b: Place, t.From(a, b)) ∨ (t.pattern().Begins(a) ∨ Pattern::Later([t.pattern()], ahead)(behind))
+    }
+
+    theorem follow_iff(whole: Marked, ahead: List<ℕ>):
+        ∀ behind: List<ℕ>, ∀ t: Marked, whole.in_line().run_from(Some(Marks::at(Side::seen(first(behind)), t)), ahead) ↔ t.Can(behind, ahead)
+    {
+        match ahead {
+            [] => λ behind t => {
+                let a := Place { behind: behind, ahead: [] };
+                have here := t.done_iff(a);
+                have only: ∀ b: Place, a.UpTo(b) → b = a := λ b on => match on {
+                    Inl(same) => same,
+                    Inr(less) => false_elim(by omega),
+                };
+                here.trans(⟨
+                    λ h => match h {
+                        Inl(from) => Inl(⟨a, from⟩),
+                        Inr(goes) => Inr(Inl(⟨a, goes⟩)),
+                    },
+                    λ h => match h {
+                        Inl(⟨b, from⟩) => {
+                            have same := only(b, t.from_goes_on(a, b, from));
+                            rw(same) in from;
+                            Inl(from)
+                        },
+                        Inr(Inl(⟨b, goes⟩)) => {
+                            have same := only(b, t.pattern().goes_on(a, b, goes));
+                            rw(same) in goes;
+                            Inr(goes)
+                        },
+                        Inr(Inr(none)) => match none {},
+                    },
+                ⟩)
+            },
+            [c, ..rest] with (ih) => λ behind t => {
+                let a := Place { behind: behind, ahead: [c, ..rest] };
+                let next := Place { behind: [c, ..behind], ahead: rest };
+                let m := Marks::at(Side::seen(first(behind)), t);
+                have here: m.done(Some(c)) ↔ t.From(a, a) ∨ t.pattern().Goes(a, a) := t.done_iff(a);
+                have on: whole.in_line().run_from(Some(m), [c, ..rest]) = whole.in_line().run_from(if m.done(Some(c)) { None } else { Some(m.read(c)) }, rest) :=
+                    Refl();
+                rw(on);
+                if done: m.done(Some(c)) {
+                    rw(whole.found_stays(rest));
+                    ⟨
+                        λ _ => match here.mp(done) {
+                            Inl(from) => Inl(⟨a, from⟩),
+                            Inr(goes) => Inr(Inl(⟨a, goes⟩)),
+                        },
+                        λ _ => Refl(),
+                    ⟩
+                } else {
+                    have moved := Marks::read_is(marks := t, behind := Side::seen(first(behind)), c := c);
+                    rw(moved);
+                    let u := t.read(Side::seen(first(behind)), c)(true);
+                    have same: u.pattern() = t.pattern() := t.read_pattern(true);
+                    have reads := t.read_iff(true, behind := behind, c := c, rest := rest);
+                    // Nothing ends here, so each way from `a` reads the letter.
+                    have further: ∀ b: Place, a.UpTo(b) → t.From(a, b) ∨ t.pattern().Goes(a, b) → a.Before(b) := λ b on h => match on {
+                        Inl(same) => {
+                            rw(same) in h;
+                            by ground(here.mpr(h), done)
+                        },
+                        Inr(before) => before,
+                    };
+                    ih([c, ..behind], u).trans(⟨
+                        λ h => match h {
+                            Inl(⟨b, from⟩) => match reads(b).mp(from).right {
+                                Inl(from) => Inl(⟨b, from⟩),
+                                Inr(⟨_, goes⟩) => Inr(Inl(⟨b, goes⟩)),
+                            },
+                            Inr(Inl(begins)) => {
+                                rw(same) in begins;
+                                Inr(Inr(Inl(Pattern::one_begins_iff.mpr(begins))))
+                            },
+                            Inr(Inr(later)) => {
+                                rw(same) in later;
+                                Inr(Inr(Inr(later)))
+                            },
+                        },
+                        λ h => match h {
+                            Inl(⟨b, from⟩) =>
+                                Inl(⟨b, reads(b).mpr(⟨further(b, t.from_goes_on(a, b, from), Inl(from)), Inl(from)⟩)⟩),
+                            Inr(Inl(⟨b, goes⟩)) =>
+                                Inl(⟨b, reads(b).mpr(⟨further(b, t.pattern().goes_on(a, b, goes), Inr(goes)), Inr(⟨Refl(), goes⟩)⟩)⟩),
+                            Inr(Inr(Inl(begins))) => {
+                                rw(-same) in begins;
+                                Inr(Inl(Pattern::one_begins_iff.mp(begins)))
+                            },
+                            Inr(Inr(Inr(later))) => {
+                                rw(-same) in later;
+                                Inr(Inr(later))
+                            },
+                        },
+                    ⟩)
+                }
+            },
+        }
+    }
+}
+
+namespace Pattern {
+    // **The marks find the pattern in the lines where it is.**
+    theorem marked_iff(p: Pattern, line: List<ℕ>): p.marked().in_line().run(line) ↔ p.Within(line) {
+        have run := p.marked().follow_iff(line)([], p.marked());
+        have places := later_iff(line, p := p.marked().pattern())([]);
+        have only: p.marked().Can([], line) ↔ p.marked().pattern().Within(line) := ⟨
+            λ h => match h {
+                Inl(⟨b, from⟩) => false_elim(p.marked_from(_, b, from)),
+                Inr(h) => within_iff.mp(places.mp(h)),
+            },
+            λ h => Inr(places.mpr(within_iff.mpr(h))),
+        ⟩;
+        run.trans(only.trans(⟨same_within(λ a b => p.marked_goes(a, b).mp, line), same_within(λ a b => p.marked_goes(a, b).mpr, line)⟩))
+    }
+}
+
+// # An example
+
+namespace Marked {
+    // `a(b|c)*d`
+    fn example → Pattern {
+        Pattern::Plain(Regex::Seq(Regex::one(97), Regex::Seq(Regex::Star(Regex::Alt(Regex::one(98), Regex::one(99))), Regex::one(100))))
+    }
+
+    // After `xab` only the `b` was just read.
+    theorem example_marks: [120, 97, 98].foldl(example.marked().in_line().step, example.marked().in_line().start) = Some(Marks {
+        behind: Nothing,
+        marks: Seq(Letter(97, 97, false), Seq(Star(Alt(Letter(98, 98, true), Letter(99, 99, false))), Letter(100, 100, false))),
+    }) { Refl() }
+
+    theorem example_found:
+        example.marked().in_line().run([120, 97, 98, 99, 100, 120])
+            ∧ example.marked().in_line().run([97, 98, 120, 100]) = false
+    {
+        ⟨Refl(), Refl()⟩
+    }
+}

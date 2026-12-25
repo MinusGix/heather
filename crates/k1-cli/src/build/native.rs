@@ -4,6 +4,7 @@
 //! it. The C header is the one output that no proof is about.
 pub(crate) mod program;
 mod routines;
+mod vectors;
 mod with_memory;
 
 use super::{*, report::Report};
@@ -255,6 +256,8 @@ struct Questions {
     files: Vec<files::Source>,
     /// The module of each function.
     modules: Vec<String>,
+    /// The one that somebody wrote, if the program is compiled with another vector.
+    written: Option<String>,
     /// The modules that got a name here, and what their files are called.
     unnamed: Vec<(String, String)>,
     /// The imports that a question starts with.
@@ -315,7 +318,12 @@ impl Questions {
             let path = entry.canonicalize().map_err(|e| format!("{}: {e}", entry.display()))?;
             Ok(own_names.iter().find(|f| f.0 == path).ok_or("expected entry file")?.1.clone())
         };
-        let modules = exports.iter().map(|e| module(&e.entry)).collect::<Result<Vec<_>, _>>()?;
+        let mut modules = exports.iter().map(|e| module(&e.entry)).collect::<Result<Vec<_>, _>>()?;
+        let mut written = None;
+        if more.contains(&vectors::MORE[0]) && let Some(copy) = vectors::copy(&mut files, &modules[0], exports[0].name) {
+            own_names.push((PathBuf::new(), copy.clone()));
+            written = Some(std::mem::replace(&mut modules[0], copy));
+        }
         let compiler: Vec<_> = library().map(|m| m.join("::")).collect();
         let mut imports = compiler.clone();
         for (_, name) in own_names { if !imports.contains(&name) { imports.push(name) } }
@@ -334,11 +342,12 @@ impl Questions {
         imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
         files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, refused: vec![] });
         let exports = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
-        Ok(Self { files, modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
+        Ok(Self { files, modules, written, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
     }
 
     /// The name of a declaration as someone knows it who wrote its file.
     fn known(&self, name: &str) -> String {
+        let name = vectors::written(name);
         let of_file = |(module, file): &(String, String)| Some(format!("{file}{}", name.strip_prefix(module.as_str()).filter(|rest| rest.starts_with("::"))?));
         self.unnamed.iter().find_map(of_file).unwrap_or_else(|| name.to_owned())
     }

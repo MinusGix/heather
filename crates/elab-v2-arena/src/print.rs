@@ -1604,12 +1604,22 @@ impl<'a> Printer<'a> {
         Some((ATOM, match ty { Some(ty) => format!("({text}: {})", self.term(ty, 0, false)), None => text }))
     }
 
+    /// The `i: Index(xs)` that this is the number of, for the same `xs`.
+    fn index_of(&mut self, at: E, xs: E) -> Option<E> {
+        let (Global(id, _), args) = self.a.head_args(at) else { return None };
+        let (family, 0) = self.m.projection(id)? else { return None };
+        if self.m.library("std::data::list::index", "Index") != Some(family) { return None }
+        // The type of the items, the list, the kind of number and what is known about it.
+        if let [_, own, _, _, i] = args[..] && own == xs { Some(i) } else { None }
+    }
+
     /// `xs[i]`, if reading that gives the same term.
     fn element(&mut self, t: E) -> Option<(u8, String)> {
         let ("[]", given) = self.meant(t)? else { return None };
         let [xs, i, ref proof @ ..] = given[..] else { return None };
         if self.full || proof.iter().any(|&p| self.is_later(p)) || self.has_other_items(t, xs) { return None }
         let i = self.position(i).unwrap_or(i);
+        let i = self.index_of(i, xs).unwrap_or(i);
         let xs = self.term(xs, ATOM, false);
         // `A[i, j]` is `A[(i, j)]`.
         let i = match self.a.head_args(i) {

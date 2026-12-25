@@ -501,31 +501,24 @@ fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
     out: &mut O,
     errors: &mut E,
     disk: &mut D,
-) → Result<u8, Error>
-{
+) → Result<u8, Error> {
     match args {
-        [word, name] => {
-            let mut noted := Noted::new(out);
-            let copied := copy_lines_of(LineSearch::word(word), &mut disk, name, &mut noted);
-            out := noted.inner;
-            match copied {
-                Ok(_) => if noted.some { Ok(0) } else { Ok(1) },
-                Err(CopyError::reading(why)) => {
-                    errors.write(f"hgrep: {name}: {why}\n")?;
-                    Ok(2)
-                },
-                Err(CopyError::writing(why)) => Err(why),
+        [] => usage(&mut errors),
+        [word, ..names] => {
+            if names.len() = 0 {
+                return usage(&mut errors);
             }
-        },
-        _ => {
-            errors.write(b"usage: hgrep WORD FILE\n")?;
-            Ok(2)
+            let mut noted := Noted::new(out);
+            let whole := each_file(b"hgrep", search(word, names), &mut disk, names, &mut noted, &mut errors);
+            out := noted.inner;
+            if ! whole? { Ok(2) } else if noted.some { Ok(0) } else { Ok(1) }
         },
     }
 }
 ```
 
-- **[`copy_lines`](../../lib/std/world/copy_lines.hthr) is a `copy` that only takes the lines that fit.** It gives each piece to the search, and `copy_lines::tells` says what comes out. `copy` and it are both loops over an input, so they share one theorem, `EachPiece::tells` in [`copy.hthr`](../../lib/std/world/copy.hthr).
+- **[`each_file`](../../lib/std/world/each_file.hthr) goes through the files,** in `cat` and here. A program only says what it does with one: `copy_file`, or `search(word, names)`. One that can't be read gets a line on the errors, and the others have their turn. `EachFile::gives` says what both outputs were given, for any such program. So `cat` has lost 200 lines, most of them proof, and `hgrep` never had them.
+- **[`copy_lines`](../../lib/std/world/copy_lines.hthr) is a `copy` that only takes the lines that fit.** It gives each piece to the search, and `copy_lines::tells` says what comes out. A `Label` says whether the name of the file stands in front of each line, and a line that is printed ends with a newline, also the last one of a file that has none there. `copy` and it are both loops over an input, so they share one theorem, `EachPiece::tells` in [`copy.hthr`](../../lib/std/world/copy.hthr).
 - **`R: WholeLines`** is an input whose pieces end where a line ends ([`blocks.hthr`](../../lib/std/world/blocks.hthr)). So the search gets many lines at once and needn't think of half ones. `Blocks::new(input)` makes one of any input, and `ByLines { disk: … }` a disk with such files.
 - **The search is a value** that brings its proof along ([`search.hthr`](../../lib/std/text/search.hthr)):
 
@@ -1062,7 +1055,7 @@ One difference to GNU's `cat`: if the line on `errors` can't be written, ours st
 - **`f::loop_eq` is the round of such a loop,** for any input: ask, and go on with what is left. So a theorem about the round is one line (`by ground(copy, copy::loop_eq)`), and an induction over the input has the same cases as the program.
 - **The compiler makes code for it.** [`pass.hthr`](../../lib/native/examples/pass.hthr) is the loop above, proved down to the calls of Linux, and `heather build` makes a program of it.
 
-**What is still written by hand:** a name for a loop when it is halfway. `cat` starts with `fine := true`, and after a bad file the rest runs with `false`. So the induction is about `cat_from(fine, …)`, the loop from any `fine` on (16 lines).
+**What is still written by hand:** a name for a loop when it is halfway. `each_file` starts with `fine := true`, and after a bad file the rest runs with `false`. So the induction is about `EachFile::from(fine, …)`, the loop from any `fine` on. That is in the library now, once for all programs that go through files.
 
 ### The status for errors
 
@@ -1076,7 +1069,7 @@ It is a name like any other, and in the proofs it is the field `failed` of `Prog
 
 ### `hgrep` as a program
 
-`heather build examples/world/hgrep.hthr` makes a file of about 14 KB from the source as it stands, and proves it. It prints what `grep` prints, and there are two differences on purpose: a last line without a newline stays without one, and a line of more than 16 MiB is an error, `line too long`, with the status 2.
+`heather build examples/world/hgrep.hthr` makes a file of about 14 KB from the source as it stands, and proves it. It prints what `grep -F` prints, with the same status, but for a line of more than 16 MiB, which is an error, `line too long`. *Compared:* all 6,885 text files of this repository in one call, for three words, byte by byte.
 
 - **The page has 16 MiB, and most of it is never touched.** It is memory that Linux gives when it is used, and `LineDisk` asks for at most 64 KiB at a time. So a line may be as long as it likes to be in practice, and an ordinary file takes no more than before.
 - **One page is enough** ([`line_disk.hthr`](../../lib/std/world/line_disk.hthr)). The beginning of a line waits at the front of the page, and Linux puts the next bytes behind it: `LinuxDisk::read_into(number, at, most, page)`. So no line is cut, and nothing is joined. *Instead of* a second page for the lines, or memory that grows, which a program that only looks at lines shouldn't need. [`LineDisk::reads`](../../lib/std/world/line_disk_right.hthr) says that nothing is lost: for any answers of Linux, what one reads out of a file is what Linux sent, all of it and in order, or a beginning of it and then a trouble. That is where such code goes wrong, when bytes move inside a buffer.
@@ -1084,7 +1077,7 @@ It is a name like any other, and in the proofs it is the field `failed` of `Prog
 - **A search is a value in the source, and gone in the program.** The type of what goes through a text carries the search, `Finds(search)`, so that no loop has to keep a function in a register.
 - **What calls itself in the library is a loop in the program.** `contains`, `starts_with`, `cut` and `first_line` stand in `std` as one likes to read them. [`native/text.hthr`](../../lib/native/text.hthr) has a loop for each, with the theorem that it is the same, and the reader takes that. `LineSearch::word` finds the word with vector registers first, and then the line around it. That is read as it stands.
 - **`match args { [word, name] => … }` is a row of tests** of how many arguments there are. `Form::match_from` says so for whatever is done with a list, and any list that has a length and places will do ([forms.hthr](../../lib/native/forms.hthr)).
-- **`errors.write(f"hgrep: {name}: {why}\n")` needs no place for the text.** `heather build` lends such a `main` an output for errors that gets a text byte by byte, [`InBytes`](../../lib/std/world/in_bytes.hthr). There, to write two joined texts is to write one and then the other, call for call. It's slow, and for a line about an error that's fine.
+- **A line about a file that can't be read, `hgrep: missing: no such file`, needs no place for the text.** `heather build` lends such a `main` an output for errors that gets a text byte by byte, [`InBytes`](../../lib/std/world/in_bytes.hthr). There, to write two joined texts is to write one and then the other, call for call. It's slow, and for a line about an error that's fine.
 - **What it prints waits in a page:** 127 calls of Linux for 3 MB, and 6,396 without.
 
 ### The page in front of the output

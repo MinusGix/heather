@@ -110,8 +110,7 @@ theorem counts(…): grep_count(xs, n, fits).toNat() = number.grep(xs.take(n.toN
 
 It takes the time of one load for each byte, since each load needs the one before. C with the same table takes as long.
 
-**For a pattern that is given when the program runs**, `r.table()` is computed there. That needs memory that grows, and it is the same function with the same theorem. The rows should be made when they are first reached,
-since a pattern can have very many. What is shown about a row doesn't depend on when it is made.
+**For a pattern that is given when the program runs**, the program has to make the table itself. [Section 8](#8-a-pattern-from-the-command-line) says how. What is shown about a table doesn't depend on when it is made.
 
 ## 4. Faster than the table
 
@@ -173,7 +172,7 @@ If so, that is the next line, and if not, the search goes on after it. So the ti
 | 2 | The table of bytes for any `Dfa`, and the walk over a buffer: **done** | one program in the race, whose table the compiler makes |
 | 3 | The spelling: `.`, `\d`, `\w`, `\b`, `[^a]`, `^`, `$`, `{2,5}`: **done** (`Pattern::of`). Then `-i` | the parser reads them, each with an example |
 | 4 | Vector registers: one word, and a pattern by two of its letters, are **done**. Then a loop for the start of the table, and several words | each is a `LineSearch`, and a program in the race beside `rg` |
-| 5 | The table when the program runs, row by row | after memory that grows. Then `hgrep PATTERN FILE` |
+| 5 | The table when the program runs ([section 8](#8-a-pattern-from-the-command-line)) | `hgrep PATTERN FILE` |
 
 Step 4 goes on first, since it brings the most.
 
@@ -193,3 +192,49 @@ Step 4 goes on first, since it brings the most.
 | `Lanes::load(xs, i.toNat() + gap.toNat(), 64)`, and `xs[i.toNat() + j.toNat()]` | "a match on a number, which no word holds" ([issue](../../issues/place-that-is-a-sum-of-two-words.md)) | `(i + gap).toNat()`, and a proof that the sum fits |
 | `λ a b => a && b` for two lanes of `Bool` | `a` and `b` are taken for propositions | `λ (a, b: Bool) => a && b` |
 | `copy_lines(wanted.search(Refl()), …)` in `main`, and nothing else | the proof about `main` takes too many steps, since the loop over the lines is written into it. `heather build` can't cut the loop out, as it takes a function ([issue](../../issues/loop-that-takes-a-search-as-its-own-routine.md)) | a function `copy_wanted` without the search as an argument, the equation that they are the same, and both registered |
+
+## 8. A pattern from the command line
+
+In `hgrep '\btheorem\b' FILE`, nobody has seen the pattern before the program runs. So the program itself does what the compiler does for a fixed pattern: read the spelling, and make the table. The loop over the text stays as it is, with its theorem. It only wants to know that the table is right (`table.Searches(d)`).
+
+**What a state is.** For a fixed pattern a state is a list of patterns, since a derivative is a new pattern each time. That is short to say and to prove, but a program would build and compare trees. So at run time a state is something flatter: *marks* on the letters of the pattern. A mark says that this letter was just read.
+
+```
+\bcat\b     after "a ca"      \b c a t \b
+                                    ^           one mark: `a` was read
+```
+
+The pattern never changes, so a state is one bit for each letter, and what stands behind the place if the pattern has a `\b` or a `^`. Two functions are all that is needed ([`Marked`](../../lib/std/text/regex/marked.hthr)):
+
+- `t.ends(behind, ahead)`: whether a match that is under way can end here.
+- `t.read(behind, c)(enters)`: the marks after the letter `c`. `enters` says whether a match can begin in front of it, which is always so for a search.
+
+`marked_iff` is the theorem: `p.marked().in_line()` accepts a line exactly if the pattern is somewhere in it. Its proof says what a set of marks means (`t.From(a, b)`: what is left of the pattern after one of its marks goes from `a` to `b`), and that `read` keeps this (`read_iff`).
+
+**How a program holds it.** The compiler has buffers and loops, and no trees. So the pattern is a [*row*](../../lib/std/text/regex/row.hthr), in which each part comes after the parts that it is made of, as on a calculator:
+
+```
+a(b|c)*d      a   b   c   |   *   d   ·   ·          `·` puts the two parts before it one after the other
+```
+
+A letter is two walks over the row, and each has a stack:
+
+- **Up,** for `ends` and `stays`. A letter puts on the stack what it says. `|`, `*` and `·` take what their parts said, and put there what they say themselves. For each of them the walk writes down what its first part said, since the way down asks for that.
+- **Down,** for `read`. On the stack is whether a match can enter the part that comes next. A letter takes that, and is marked if it is the letter that was read.
+
+So a step is two plain loops, which look at one item and the top of a stack. The proof is the one for calculators: whatever was on the stack, after a part there is one more item on it, which is what the part says (`up_is`, `down_is`). `row_iff` is the theorem for lines again, now without any tree.
+The parser writes this order anyway, and `x{2,5}` copies a piece of the row.
+
+**The table** is made as `Dfa::table` does it: a list of states that grows, a row for each, and for each letter that the pattern tells apart a step, a look whether that state is there already, and a new one if not. If there are too many states for it, the marks can still walk over the text without a table, slowly.
+Making rows only when they are first reached, as `rg` does, comes after that.
+
+**In this order,** and each can be used by itself:
+
+| | Piece | Done when |
+| --- | --- | --- |
+| 1 | Marks on a pattern: **done** | `p.marked().in_line().run(line) ↔ p.Within(line)` |
+| 2 | The row, and the two walks on lists: **done** | `Row::in_line(p.marked().row()).run(line) ↔ p.Within(line)` |
+| 3 | The two walks on words and buffers, and the table | `heather build` makes them, and the table `Searches` |
+| 4 | The parser on bytes | it writes the row of `Pattern::parse(…).utf8()` |
+| 5 | `hgrep PATTERN FILE` | a program with its theorem, beside `rg` |
+| 6 | The two letters to look for, chosen when the program runs | as fast as with a fixed pattern |

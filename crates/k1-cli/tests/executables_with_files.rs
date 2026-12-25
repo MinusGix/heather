@@ -98,9 +98,9 @@ fn a_program_finds_the_lines_with_a_word() {
     assert_eq!(found("rose", &lines.concat()), (0, roses, String::new()));
     assert_eq!(found("rose1", "a rose\n"), (1, String::new(), String::new()));
     assert_eq!(found("rose", ""), (1, String::new(), String::new()));
-    // The last line needs no newline, and each line has the empty word.
-    assert_eq!(found("rose", "is\na rose"), (0, "a rose".into(), String::new()));
-    assert_eq!(found("", "\n\nis"), (0, "\n\nis".into(), String::new()));
+    // The last line needs no newline and gets one, and each line has the empty word.
+    assert_eq!(found("rose", "is\na rose"), (0, "a rose\n".into(), String::new()));
+    assert_eq!(found("", "\n\nis"), (0, "\n\nis\n".into(), String::new()));
     // A line may have 16 MiB with its newline, and no more. It is read in many parts.
     let line = |size: usize| format!("rose\n{}rose\n", "-".repeat(size - 5));
     for size in [4096, 4097, (1 << 16) + 1, 1 << 24] {
@@ -108,8 +108,14 @@ fn a_program_finds_the_lines_with_a_word() {
         assert!(status == 0 && lines == line(size) && said.is_empty(), "{size}: {status} {said}");
     }
     assert_eq!(found("rose", &line((1 << 24) + 1)), (2, "rose\n".into(), "hgrep: text: line too long\n".into()));
+    // Of several files each line says where it is from. One that isn't there doesn't stop it.
+    at.write("one", "a rose\nis\n");
+    at.write("two", "no rose");
+    let several = |names: &[&str]| hgrep(&[&["rose"], names].concat(), Stdio::piped());
+    assert_eq!(several(&["one", "two", "one"]), (0, "one:a rose\ntwo:no rose\none:a rose\n".into(), String::new()));
+    assert_eq!(several(&["one", "lilies", "two"]), (2, "one:a rose\ntwo:no rose\n".into(), "hgrep: lilies: no such file\n".into()));
     assert_eq!(hgrep(&["rose", "lilies"], Stdio::piped()), (2, String::new(), "hgrep: lilies: no such file\n".into()));
-    assert_eq!(hgrep(&["rose"], Stdio::piped()), (2, String::new(), "usage: hgrep WORD FILE\n".into()));
+    assert_eq!(hgrep(&["rose"], Stdio::piped()), (2, String::new(), "usage: hgrep WORD FILE...\n".into()));
     at.write("text", "a rose\n");
     let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
     assert_eq!(hgrep(&["rose", "text"], full.into()), (2, String::new(), "hgrep: no space left\n".into()));

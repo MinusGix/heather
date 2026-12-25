@@ -1,0 +1,458 @@
+// A pattern with marks as a row, for a program that has loops and no trees: each part comes after the parts that it is
+// made of.
+//
+//     a(b|c)*      a   b   c   |   *   ·
+//
+// One letter is two walks over the row, first up and then down. Both have a stack, as a calculator has.
+import self::marked;
+import self::pattern;
+import self::within;
+import std::tactic::ground;
+
+inductive Node {
+    NoMatch,
+    Eps,
+    Letter(lo, hi: ℕ),
+    At(a: Anchor),
+    // The two parts before it, one after the other.
+    Seq,
+    Alt,
+    Star,
+}
+
+// What a part of the pattern says about a place in a line.
+struct Here {
+    // It matches nothing there.
+    stays: Bool,
+    // A match of it that is under way can end there.
+    ends: Bool,
+}
+
+namespace Marked {
+    // Each node with its mark. Only a letter can have one.
+    fn nodes(t: Marked) → List<(node: Node, read: Bool)> {
+        match t {
+            NoMatch => [(Node::NoMatch, false)],
+            Eps => [(Node::Eps, false)],
+            Letter(lo, hi, read) => [(Node::Letter(lo, hi), read)],
+            At(a) => [(Node::At(a), false)],
+            Seq(p, q) => p.nodes() ++ (q.nodes() ++ [(Node::Seq, false)]),
+            Alt(p, q) => p.nodes() ++ (q.nodes() ++ [(Node::Alt, false)]),
+            Star(p) => p.nodes() ++ [(Node::Star, false)],
+        }
+    }
+
+    fn row(t: Marked) → List<Node> { t.nodes().map(λ n => n.node) }
+
+    fn marks(t: Marked) → List<Bool> { t.nodes().map(λ n => n.read) }
+
+    fn here(t: Marked, behind: Side, ahead: Option<ℕ>) → Here {
+        Here { stays: t.stays(behind, ahead), ends: t.ends(behind, ahead) }
+    }
+}
+
+// The top of a stack and what is under it. If it is empty, `none` is the top.
+fn pop<A>(none: A, stack: List<A>) → (top: A, under: List<A>) {
+    match stack {
+        [] => (none, []),
+        [x, ..rest] => (x, rest),
+    }
+}
+
+// # Up: what each part says about the place
+
+namespace Here {
+    fn none → Here { Here { stays: false, ends: false } }
+
+    fn seq(p, q: Here) → Here { Here { stays: p.stays && q.stays, ends: q.ends || p.ends && q.stays } }
+
+    fn alt(p, q: Here) → Here { Here { stays: p.stays || q.stays, ends: p.ends || q.ends } }
+
+    fn star(p: Here) → Here { Here { stays: true, ends: p.ends } }
+}
+
+// While the walk goes up: what the parts say that no larger part has taken yet, and for each node what its first part
+// said, since the walk down asks for that.
+struct Up {
+    stack: List<Here>,
+    noted: List<(node: Node, first: Here)>,
+}
+
+namespace Up {
+    fn new → Up { Up { stack: [], noted: [] } }
+
+    fn step(behind, ahead: Side, u: Up, n: (node: Node, read: Bool)) → Up {
+        let says :=
+            λ(h, first: Here, stack: List<Here>) => Up { stack: [h, ..stack], noted: u.noted ++ [(n.node, first)] };
+        match n.node {
+            NoMatch => says(Here::none, Here::none, u.stack),
+            Eps => says(Here { stays: true, ends: false }, Here::none, u.stack),
+            Letter(_, _) => says(Here { stays: false, ends: n.read }, Here::none, u.stack),
+            At(a) => says(Here { stays: a.holds(behind, ahead), ends: false }, Here::none, u.stack),
+            Seq => {
+                let (q, stack) := pop(Here::none, u.stack);
+                let (p, stack) := pop(Here::none, stack);
+                says(p.seq(q), p, stack)
+            },
+            Alt => {
+                let (q, stack) := pop(Here::none, u.stack);
+                let (p, stack) := pop(Here::none, stack);
+                says(p.alt(q), p, stack)
+            },
+            Star => {
+                let (p, stack) := pop(Here::none, u.stack);
+                says(p.star(), p, stack)
+            },
+        }
+    }
+}
+
+namespace Marked {
+    // Each node with what its first part says.
+    fn noted(t: Marked, behind: Side, ahead: Option<ℕ>) → List<(node: Node, first: Here)> {
+        match t {
+            NoMatch => [(Node::NoMatch, Here::none)],
+            Eps => [(Node::Eps, Here::none)],
+            Letter(lo, hi, _) => [(Node::Letter(lo, hi), Here::none)],
+            At(a) => [(Node::At(a), Here::none)],
+            Seq(p, q) => p.noted(behind, ahead) ++ (q.noted(behind, ahead) ++ [(Node::Seq, p.here(behind, ahead))]),
+            Alt(p, q) => p.noted(behind, ahead) ++ (q.noted(behind, ahead) ++ [(Node::Alt, p.here(behind, ahead))]),
+            Star(p) => p.noted(behind, ahead) ++ [(Node::Star, p.here(behind, ahead))],
+        }
+    }
+
+    // **The walk up leaves on the stack what the whole pattern says.**
+    theorem up_is(
+        t: Marked, { behind: Side }, { ahead: Option<ℕ> },
+    ): ∀ u: Up, t.nodes().foldl(Up::step(behind, Side::seen(ahead)), u) = Up {
+        stack: [t.here(behind, ahead), ..u.stack],
+        noted: u.noted ++ t.noted(behind, ahead),
+    } {
+        match t {
+            Seq(p, q) with (f, g) => λ u => {
+                rw(nodes, foldl_append(p.nodes(), _, _, u), f, foldl_append(q.nodes(), _, _, _), g);
+                rw(noted, -append_assoc(u.noted, p.noted(behind, ahead), _), -append_assoc(u.noted ++ p.noted(behind, ahead), q.noted(behind, ahead), _));
+                Refl()
+            },
+            Alt(p, q) with (f, g) => λ u => {
+                rw(nodes, foldl_append(p.nodes(), _, _, u), f, foldl_append(q.nodes(), _, _, _), g);
+                rw(noted, -append_assoc(u.noted, p.noted(behind, ahead), _), -append_assoc(u.noted ++ p.noted(behind, ahead), q.noted(behind, ahead), _));
+                Refl()
+            },
+            Star(p) with (f) => λ u => {
+                rw(nodes, foldl_append(p.nodes(), _, _, u), f);
+                rw(noted, -append_assoc(u.noted, p.noted(behind, ahead), _));
+                Refl()
+            },
+            _ => λ _ => Refl(),
+        }
+    }
+}
+
+// # Down: the new marks
+
+// While the walk goes down: whether a match can enter the parts that come next, and the marks so far.
+struct Down {
+    stack: List<Bool>,
+    marks: List<Bool>,
+}
+
+namespace Down {
+    fn new → Down { Down { stack: [true], marks: [] } }
+
+    fn step(c: ℕ, n: (node: Node, first: Here), d: Down) → Down {
+        let (enters, stack) := pop(false, d.stack);
+        let first := n.first;
+        match n.node {
+            Letter(lo, hi) => Down { stack: stack, marks: [enters && lo <= c && c <= hi, ..d.marks] },
+            Seq => Down { stack: [first.ends || enters && first.stays, enters, ..stack], marks: [false, ..d.marks] },
+            Alt => Down { stack: [enters, enters, ..stack], marks: [false, ..d.marks] },
+            Star => Down { stack: [enters || first.ends, ..stack], marks: [false, ..d.marks] },
+            _ => Down { stack: stack, marks: [false, ..d.marks] },
+        }
+    }
+}
+
+namespace Marked {
+    // **The walk down leaves the marks after the letter `c`.**
+    theorem down_is(
+        t: Marked, { behind: Side }, { c: ℕ },
+    ): ∀ enters: Bool, ∀ stack, marks: List<Bool>, t.noted(behind, Some(c)).foldr(Down::step(c), Down { stack: [enters, ..stack], marks: marks }) = Down {
+        stack: stack,
+        marks: t.read(behind, c)(enters).marks() ++ marks,
+    } {
+        match t {
+            Seq(p, q) with (f, g) => λ enters stack marks => {
+                rw(noted, foldr_append(p.noted(behind, Some(c)), _, _, _), foldr_append(q.noted(behind, Some(c)), _, _, _));
+                rw(g, f);
+                rw(read, Marked::marks, nodes, map_append, map_append, append_assoc, append_assoc);
+                Refl()
+            },
+            Alt(p, q) with (f, g) => λ enters stack marks => {
+                rw(noted, foldr_append(p.noted(behind, Some(c)), _, _, _), foldr_append(q.noted(behind, Some(c)), _, _, _));
+                rw(g, f);
+                rw(read, Marked::marks, nodes, map_append, map_append, append_assoc, append_assoc);
+                Refl()
+            },
+            Star(p) with (f) => λ enters stack marks => {
+                rw(noted, foldr_append(p.noted(behind, Some(c)), _, _, _));
+                rw(f);
+                rw(read, Marked::marks, nodes, map_append, append_assoc);
+                Refl()
+            },
+            _ => λ _ _ _ => Refl(),
+        }
+    }
+}
+
+// # Both walks
+
+// What a row says at a place: whether a match can end there or be empty, and what the walk down needs.
+struct Row::Said {
+    done: Bool,
+    noted: List<(node: Node, first: Here)>,
+}
+
+// `marks` has one for each node.
+fn Row::up(row: List<Node>, marks: List<Bool>, behind, ahead: Side) → Row::Said {
+    let up := row.zip(marks).foldl(Up::step(behind, ahead), Up::new);
+    let (whole, _) := pop(Here::none, up.stack);
+    Said { done: whole.ends || whole.stays, noted: up.noted }
+}
+
+fn Row::down(noted: List<(node: Node, first: Here)>, c: ℕ) → List<Bool> { noted.foldr(Down::step(c), Down::new).marks }
+
+namespace Marked {
+    theorem row_and_marks(t: Marked): t.row().zip(t.marks()) = t.nodes() {
+        have each: ∀ ns: List<(node: Node, read: Bool)>, ns.map(λ n => n.node).zip(ns.map(λ n => n.read)) = ns := λ ns => match ns {
+            [] => Refl(),
+            [(node, read), .._] with (ih) => cong_fn(λ rest => [(node, read), ..rest], ih),
+        };
+        each(t.nodes())
+    }
+
+    theorem row_up(
+        t: Marked, { behind: Side }, { ahead: Option<ℕ> },
+    ): Row::up(t.row(), t.marks(), behind, Side::seen(ahead)) = Row::Said {
+        done: t.ends(behind, ahead) || t.stays(behind, ahead),
+        noted: t.noted(behind, ahead),
+    } {
+        rw(Row::up, t.row_and_marks, t.up_is(Up::new));
+        Refl()
+    }
+
+    theorem row_down(t: Marked, { behind: Side }, { c: ℕ }):
+        Row::down(t.noted(behind, Some(c)), c) = t.read(behind, c)(true).marks()
+    {
+        rw(Row::down, Down::new, t.down_is(true, [], []));
+        append_nil(_)
+    }
+
+    theorem row_seq(p, q: Marked): Marked::Seq(p, q).row() = p.row() ++ (q.row() ++ [Node::Seq]) {
+        map_append(p.nodes(), _, _).trans(cong_fn(λ r => p.row() ++ r, map_append(q.nodes(), _, _)))
+    }
+
+    theorem row_alt(p, q: Marked): Marked::Alt(p, q).row() = p.row() ++ (q.row() ++ [Node::Alt]) {
+        map_append(p.nodes(), _, _).trans(cong_fn(λ r => p.row() ++ r, map_append(q.nodes(), _, _)))
+    }
+
+    theorem row_star(p: Marked): Marked::Star(p).row() = p.row() ++ [Node::Star] { map_append(p.nodes(), _, _) }
+
+    theorem marks_seq(p, q: Marked): Marked::Seq(p, q).marks() = p.marks() ++ (q.marks() ++ [false]) {
+        map_append(p.nodes(), _, _).trans(cong_fn(λ r => p.marks() ++ r, map_append(q.nodes(), _, _)))
+    }
+
+    theorem marks_alt(p, q: Marked): Marked::Alt(p, q).marks() = p.marks() ++ (q.marks() ++ [false]) {
+        map_append(p.nodes(), _, _).trans(cong_fn(λ r => p.marks() ++ r, map_append(q.nodes(), _, _)))
+    }
+
+    theorem marks_star(p: Marked): Marked::Star(p).marks() = p.marks() ++ [false] { map_append(p.nodes(), _, _) }
+
+    // The row stays as it is.
+    theorem read_row(t: Marked, { behind: Side }, { c: ℕ }): ∀ enters: Bool, t.read(behind, c)(enters).row() = t.row() {
+        match t {
+            Seq(_, _) with (f, g) => λ enters => by rw(read, row_seq, row_seq, f, g),
+            Alt(_, _) with (f, g) => λ enters => by rw(read, row_alt, row_alt, f, g),
+            Star(_) with (f) => λ enters => by rw(read, row_star, row_star, f),
+            _ => λ _ => Refl(),
+        }
+    }
+}
+
+// # A line
+
+// A place in a line, as far as the row has to know it.
+struct Row::State {
+    behind: Side,
+    marks: List<Bool>,
+}
+
+generate decidable_eq(Row::State);
+
+namespace Row {
+    fn looks(row: List<Node>) → Bool {
+        match row {
+            [] => false,
+            [n, ..rest] => match n {
+                At(a) => a != Anchor::End || looks(rest),
+                _ => looks(rest),
+            },
+        }
+    }
+
+    theorem looks_append(row, more: List<Node>): looks(row ++ more) = (looks(row) || looks(more)) {
+        match row {
+            [] => Refl(),
+            [n, .._] with (ih) => match n {
+                At(a) => cong_fn(λ b => a != Anchor::End || b, ih).trans(Bool::or_assoc(_, _, _).symm),
+                _ => ih,
+            },
+        }
+    }
+
+    // Is the pattern somewhere in the line? `None` says that a match was found.
+    fn in_line(row: List<Node>) → Dfa<Option<State>> {
+        Dfa {
+            start: Some(State { behind: Nothing, marks: row.map(λ _ => false) }),
+            step: λ s c => match s {
+                None => None,
+                Some(s) => {
+                    let said := up(row, s.marks, s.behind, Side::of(c));
+                    if said.done { None } else { Some(State { behind: if looks(row) { Side::of(c) } else { Nothing }, marks: down(said.noted, c) }) }
+                },
+            },
+            accept: λ s => match s {
+                None => true,
+                Some(s) => up(row, s.marks, s.behind, Nothing).done,
+            },
+        }
+    }
+}
+
+namespace Marks {
+    fn flat(m: Marks) → Row::State { Row::State { behind: m.behind, marks: m.marks.marks() } }
+}
+
+namespace Marked {
+    theorem row_looks(t: Marked): Row::looks(t.row()) = t.looks() {
+        match t {
+            Seq(p, q) with (f, g) => {
+                rw(row_seq, Row::looks_append, Row::looks_append, f, g);
+                cong_fn(λ b => p.looks() || b, Bool::or_false_r(_))
+            },
+            Alt(p, q) with (f, g) => {
+                rw(row_alt, Row::looks_append, Row::looks_append, f, g);
+                cong_fn(λ b => p.looks() || b, Bool::or_false_r(_))
+            },
+            Star(p) with (f) => {
+                rw(row_star, Row::looks_append, f);
+                Bool::or_false_r(_)
+            },
+            At(_) => Bool::or_false_r(_),
+            _ => Refl(),
+        }
+    }
+
+    // A letter moves the marks in the row as it moves them in the pattern.
+    theorem row_step(t: Marked, whole: Marked, m: Marks, same: m.marks.row() = t.row(), c: ℕ):
+        Row::in_line(t.row()).step(Some(m.flat()), c) = whole.in_line().step(Some(m), c).map(λ m => m.flat())
+    {
+        rw(Row::in_line, Marks::flat, in_line);
+        have up := m.marks.row_up(behind := m.behind, ahead := Some(c));
+        rw(-same, up, m.marks.row_looks);
+        rw(Marks::done);
+        if done: m.marks.ends(m.behind, Some(c)) || m.marks.stays(m.behind, Some(c)) {
+            Refl()
+        } else {
+            rw(Marks::read, Marks::at, m.marks.row_down, m.marks.read_looks(true));
+            Refl()
+        }
+    }
+
+    theorem row_run(t: Marked, line: List<ℕ>):
+        ∀ s: Option<Marks>, (∀ m: Marks, s = Some(m) → m.marks.row() = t.row()) → Row::in_line(t.row()).run_from(s.map(λ m => m.flat()), line) = t.in_line().run_from(s, line)
+    {
+        match line {
+            [] => λ s same => match s {
+                None => Refl(),
+                Some(m) => {
+                    have up := m.marks.row_up(behind := m.behind, ahead := None);
+                    rw(same(m, Refl())) in up;
+                    cong_fn(λ s => s.done, up)
+                },
+            },
+            [c, ..rest] with (ih) => λ s same => match s {
+                None => ih(None, λ _ none => by ground(none)),
+                Some(m) => {
+                    have step := t.row_step(t, m, same(m, Refl()), c);
+                    have next := ih(t.in_line().step(Some(m), c), λ n is => {
+                        rw(in_line) in is;
+                        if done: m.done(Some(c)) {
+                            by ground(is, done)
+                        } else {
+                            have is: m.read(c) = n := by ground(is, done);
+                            rw(-is);
+                            m.marks.read_row(true).trans(same(m, Refl()))
+                        }
+                    });
+                    cong_fn(λ s => Row::in_line(t.row()).run_from(s, rest), step).trans(next)
+                },
+            },
+        }
+    }
+}
+
+namespace Regex {
+    theorem marked_marks(r: Regex): r.marked().marks() = r.marked().row().map(λ _ => false) {
+        match r {
+            Seq(_, _) with (f, g) => by rw(marked, Marked::marks_seq, Marked::row_seq, map_append, map_append, f, g),
+            Alt(_, _) with (f, g) => by rw(marked, Marked::marks_alt, Marked::row_alt, map_append, map_append, f, g),
+            Star(_) with (f) => by rw(marked, Marked::marks_star, Marked::row_star, map_append, f),
+            _ => Refl(),
+        }
+    }
+}
+
+namespace Pattern {
+    theorem marked_marks(p: Pattern): p.marked().marks() = p.marked().row().map(λ _ => false) {
+        match p {
+            Plain(r) => r.marked_marks,
+            At(_) => Refl(),
+            Seq(_, _) with (f, g) => by rw(marked, Marked::marks_seq, Marked::row_seq, map_append, map_append, f, g),
+            Alt(_, _) with (f, g) => by rw(marked, Marked::marks_alt, Marked::row_alt, map_append, map_append, f, g),
+            Star(_) with (f) => by rw(marked, Marked::marks_star, Marked::row_star, map_append, f),
+        }
+    }
+
+    // **The row of a pattern finds it in the lines where it is.**
+    theorem row_iff(p: Pattern, line: List<ℕ>): Row::in_line(p.marked().row()).run(line) ↔ p.Within(line) {
+        let t := p.marked();
+        have start: Row::in_line(t.row()).start = t.in_line().start.map(λ m => m.flat()) := {
+            rw(Row::in_line, Marked::in_line, Option::map, Marks::flat, Marks::at, p.marked_marks);
+            if looks: t.looks() { Refl() } else { Refl() }
+        };
+        have run := t.row_run(line, t.in_line().start, λ m is => {
+            have is: Marks::at(Nothing, t) = m := Option::some_inj(_, _, is);
+            by rw(-is)
+        });
+        rw(Dfa::run, start, run);
+        p.marked_iff(line)
+    }
+}
+
+// # An example
+
+// `a(b|c)*d`
+theorem Row::example: Marked::example.marked().row() = [
+    Node::Letter(97, 97),
+    Node::Letter(98, 98),
+    Node::Letter(99, 99),
+    Node::Alt,
+    Node::Star,
+    Node::Letter(100, 100),
+    Node::Seq,
+    Node::Seq,
+] ∧ Row::in_line(Marked::example.marked().row()).run([120, 97, 98, 99, 100, 120])
+{
+    ⟨Refl(), Refl()⟩
+}
