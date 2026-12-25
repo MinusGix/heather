@@ -1,0 +1,68 @@
+// A small disk with folders, for examples.
+//
+//   Tree { disk: Disk { files: [(b"poems/rose", b"a rose\n")] }, folders: [(b"poems/", [a_file(b"rose")])] }
+import self::error;
+import self::files;
+import self::folder;
+import self::paths;
+import self::read;
+import self::text;
+import std::core::result;
+import std::data::list::flatten;
+import std::word;
+
+// An entry as Linux writes it, so that `entries` reads it again.
+fn Entry::written(self: Entry) → Text {
+    let size: u8 := BitVec::ofNat(self.name.len() + 20);
+    List::replicate(16, 0) ++ [size, 0, self.kind] ++ self.name ++ [0]
+}
+
+theorem written_again:
+    coming(entries([a_folder(b"."), a_file(b"rose")].flat_map(Entry::written))) = [Ok(a_folder(b".")), Ok(a_file(b"rose"))]
+{
+    Refl()
+}
+
+struct Tree<D> {
+    disk: D,
+    folders: List<Text × List<Entry>>,
+}
+
+fn entries_of(folders: List<Text × List<Entry>>, name: Text) → Option<Text> {
+    match folders {
+        [] => None,
+        [(other, inside), ..rest] =>
+            if other == name { Some(inside.flat_map(Entry::written)) } else { entries_of(rest, name) },
+    }
+}
+
+namespace Tree {
+    // A folder that is opened as a file can't be read.
+    fn open<R: Read, D: Files<R>>(self: &mut Tree<D>, name: Text) → Result<R, Error> {
+        match entries_of(self.folders, name ++ b"/") {
+            Some(_) => Err(Error::is_folder),
+            None => self.disk.open(name),
+        }
+    }
+
+    fn close<R: Read, D: Files<R>>(self: &mut Tree<D>, file: R) {
+        self.disk.close(file);
+    }
+
+    fn open_folder<D: Type>(self: &mut Tree<D>, name: Text) → Result<Input<Text>, Error> {
+        match entries_of(self.folders, name) {
+            Some(row) => Ok(Input::new(row)),
+            None => Err(Error::missing),
+        }
+    }
+}
+
+instance<R: Read, D: Files<R>> Files<Tree<D>, R> {
+    open := Tree::open,
+    close := Tree::close,
+}
+
+instance<D: Type> Folders<Tree<D>, Input<Text>> {
+    open_folder := Tree::open_folder,
+    close_folder := λ disk _ => disk,
+}

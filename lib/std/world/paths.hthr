@@ -1,8 +1,8 @@
 // The files in a folder, and in the folders in it.
 //
 //   let mut paths := Paths::new();
-//   paths.add_folder(b"lib");
-//   each_path(b"files", print_path, &mut disk, &mut paths, &mut out, &mut errors)
+//   paths.add(b"lib");
+//   each_path(b"cat", copy_file, &mut disk, &mut paths, &mut out, &mut errors)
 //
 // The paths wait in one vector of bytes, each with a zero behind it, and they are taken from the front. A `/` at the end says that
 // it is the path of a folder. When its turn comes, the paths of what is in it are added at the end:
@@ -10,6 +10,8 @@
 //   lib/·
 //   lib/·lib/a.hthr·lib/std/·lib/c.hthr·
 //        ↑
+//
+// A path without a `/` is taken for a file. If reading it says that it is a folder, it is added once more, as one.
 //
 // So nothing calls itself, and no folder is open while another one is. The files come breadth first: those in a folder before those in
 // the folders in it. Names that begin with a dot are left out, and so is what is neither a file nor a folder, such as a link.
@@ -19,6 +21,7 @@ import self::each_file;
 import self::error;
 import self::folder;
 import self::input;
+import self::line_disk;
 import self::linux;
 import self::read;
 import self::text;
@@ -38,6 +41,9 @@ class Folders<D: Type, F: Type> {
     open_folder: &mut D → Text → Result<F, Error>,
     close_folder: &mut D → F → Unit,
 }
+
+// What Linux says to a program that reads a folder as a file.
+fn Error::is_folder → Error { Error { number: 21 } }
 
 // # Paths in a row
 
@@ -89,6 +95,21 @@ namespace Paths {
                 self.bytes.push(b'/');
             }
         }
+        self.bytes.push(0);
+    }
+
+    // A path that is a file's, or that nobody has looked at yet.
+    fn add(self: &mut Paths, name: Text) {
+        self.add_text(name);
+        self.bytes.push(0);
+    }
+
+    // The path at `at` once more, now as the one of a folder.
+    fn add_again(self: &mut Paths, at, size: u64) {
+        for i in size {
+            self.bytes.push(self.bytes.byte(at + i));
+        }
+        self.bytes.push(b'/');
         self.bytes.push(0);
     }
 
@@ -149,9 +170,9 @@ namespace Paths {
         Ok(true)
     }
 
-    // The same for a file that a program is done with. `Err` is trouble with an output.
+    // The same for a file that a program is done with. If it was a folder, that has its turn later. `Err` is trouble with an output.
     fn done<E: Write>(
-        self: Paths,
+        self: &mut Paths,
         program: Text,
         at, size: u64,
         answer: Result<Unit, CopyError>,
@@ -160,11 +181,34 @@ namespace Paths {
         match answer {
             Ok(_) => Ok(true),
             Err(CopyError::reading(why)) => {
+                if why.number = Error::is_folder.number {
+                    self.add_again(at, size);
+                    return Ok(true);
+                }
                 complain(&mut errors, program, self.path(at, size), why)?;
                 Ok(false)
             },
             Err(CopyError::writing(why)) => Err(why),
         }
+    }
+
+    // One path. `one` is what the program does with a file.
+    fn visit<F: Read, D: Folders<F>, W: Type, E: Write>(
+        self: &mut Paths,
+        program: Text,
+        one: D → Text → W → Result<Unit, CopyError> × D × W,
+        disk: &mut D,
+        at, size: u64,
+        out: &mut W,
+        errors: &mut E,
+    ) → Result<Bool, Error> {
+        if self.is_folder(at, size) {
+            return self.open_or_tell(program, &mut disk, at, size, &mut errors);
+        }
+        let (answer, (disk', out')) := one(disk, self.path(at, size), out);
+        disk := disk';
+        out := out';
+        self.done(program, at, size, answer, &mut errors)
     }
 }
 
@@ -184,14 +228,8 @@ fn each_path<F: Read, D: Folders<F>, W: Type, E: Write>(
         let size := paths.size_at(at);
         let next := paths.behind(at, size);
         have later := Paths::behind_later(paths, at, size, by omega);
-        if paths.is_folder(at, size) {
-            fine := paths.open_or_tell(program, &mut disk, at, size, &mut errors)? && fine;
-        } else {
-            let (answer, (disk', out')) := one(disk, paths.path(at, size), out);
-            disk := disk';
-            out := out';
-            fine := paths.done(program, at, size, answer, &mut errors)? && fine;
-        }
+        let whole := paths.visit(program, one, &mut disk, at, size, &mut out, &mut errors)?;
+        fine := fine && whole;
         at := next;
     }
     Ok(fine)
@@ -200,4 +238,19 @@ fn each_path<F: Read, D: Folders<F>, W: Type, E: Write>(
 instance Folders<StandardDisk, Input<File<OpenedFolder>>> {
     open_folder := StandardDisk::open_folder,
     close_folder := StandardDisk::close_folder,
+}
+
+namespace LineDisk {
+    fn open_folder(self: &mut LineDisk, name: Text) → Result<Input<File<OpenedFolder>>, Error> {
+        self.inner.open_folder(name)
+    }
+
+    fn close_folder(self: &mut LineDisk, folder: Input<File<OpenedFolder>>) {
+        self.inner.close_folder(folder);
+    }
+}
+
+instance Folders<LineDisk, Input<File<OpenedFolder>>> {
+    open_folder := LineDisk::open_folder,
+    close_folder := LineDisk::close_folder,
 }

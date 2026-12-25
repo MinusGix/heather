@@ -22,7 +22,7 @@ const OUT_ROOM: usize = 4096 + 16;
 pub(super) enum Lent { Input, Output, Errors, Disk, Lines, Memory }
 
 impl Lent {
-    /// What a parameter is lent, as in `out: &mut Output`. An input can also be any `R: Read`, a disk any `D: Files<R>`,
+    /// What a parameter is lent, as in `out: &mut Output`. An input can also be any `R: Read`, a disk any `D: Files<R>` or `D: Folders<F>`,
     /// and an output any `W: Write`. If that parameter is called `errors`, it is for those. With `R: WholeLines` the
     /// files come in whole lines.
     fn of(param: &str, params: &[(String, String)]) -> Option<Self> {
@@ -30,8 +30,8 @@ impl Lent {
         let ty = ty.strip_prefix("&mut ")?;
         let class = |ty: &str| params.iter().find(|p| p.0 == ty).and_then(|p| Some((class_of(&p.1)?, p.1.as_str())));
         if let Some((name_of_class, text)) = class(ty) {
-            let lines = || text.split_once('<').and_then(|(_, file)| class(file.trim_end_matches('>'))).is_some_and(|c| c.0 == "WholeLines");
-            return match name_of_class { "Read" => Some(Self::Input), "Files" => Some(if lines() { Self::Lines } else { Self::Disk }), "Write" if name == "errors" => Some(Self::Errors), "Write" => Some(Self::Output), _ => None }
+            let lines = || text.split_once("Files<").and_then(|(_, file)| class(file.split('>').next()?)).is_some_and(|c| c.0 == "WholeLines");
+            return match name_of_class { "Read" => Some(Self::Input), "Files" | "Folders" => Some(if lines() { Self::Lines } else { Self::Disk }), "Write" if name == "errors" => Some(Self::Errors), "Write" => Some(Self::Output), _ => None }
         }
         [Self::Input, Self::Output, Self::Errors, Self::Disk, Self::Lines, Self::Memory].into_iter().find(|k| short(ty) == k.names().0)
     }
@@ -54,10 +54,11 @@ impl Lent {
     fn passed(self, small: &str) -> String { format!("{}{small}{}", self.given(), if self == Self::Memory { ", Refl()" } else { "" }) }
 }
 
-/// The class of a parameter that is a type, as in `R: Read`, `W: Write`, `D: Files<R>` or `R: WholeLines`.
+/// The class of a parameter that is a type, as in `R: Read`, `W: Write`, `D: Files<R>`, `D: Files<R> + Folders<F>` or
+/// `R: WholeLines`.
 fn class_of(param: &str) -> Option<&str> {
     let class = short(param.split_once(": ")?.1);
-    ["Read", "Files", "Write", "WholeLines"].into_iter().find(|name| class.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('<')))
+    ["Read", "Files", "Folders", "Write", "WholeLines"].into_iter().find(|name| class.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('<')))
 }
 
 /// Whether a parameter is for the arguments of the program.

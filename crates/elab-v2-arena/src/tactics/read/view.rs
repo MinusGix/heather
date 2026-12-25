@@ -173,7 +173,7 @@ impl Reader<'_, '_, '_> {
         // What a pattern binds and nobody uses has no code.
         if later.value.is_none() && !self.is_used(later.body)? && self.runs(ty)? { return self.t.term(arg) }
         // A choice that is only matched on, right away, needs no tag.
-        if self.runs(ty)? && !(self.kept(ty)?.is_some() && self.matched_next(later)?) && !self.known_later(arg, line)? {
+        if self.runs(ty)? && !(self.kept(ty)?.is_some() && self.matched_next(later)?) && !self.is_later(arg, line)? && !self.has_placeless(arg, ty, line)? {
             let before = if matches!(self.machine(ty)?, Some(Ty::Buffer(_))) { Some(self.before(line)) } else { None };
             match (self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line), before) {
                 (Ok(held), _) => {
@@ -195,14 +195,32 @@ impl Reader<'_, '_, '_> {
         self.held(key)
     }
 
+    /// Whether this is a struct with a text that has no place, such as a label with a name from a vector. It stays as it is written, too.
+    fn has_placeless(&mut self, arg: &Src, ty: Local, line: &mut Line) -> Result<bool> {
+        if self.machine(ty)?.is_some() { return Ok(false) }
+        let x = self.t.term(arg)?;
+        self.placeless(x, ty, line)
+    }
+
+    fn is_later(&mut self, arg: &Src, line: &mut Line) -> Result<bool> {
+        let x = self.t.term(arg)?;
+        self.known_later(x, line)
+    }
+
     /// Whether this is a field of a struct that nothing can hold and that is made on more than one way, such as the disk in
     /// `(file or error, disk)`. What comes next asks which way it is, and then the field is known without a place for both ways.
     /// And it may have the same thing in it as another field, such as the disk that a file takes with it. Worked out here, that
     /// thing would be used twice.
-    fn known_later(&mut self, arg: &Src, line: &mut Line) -> Result<bool> {
-        let x = self.t.term(arg)?;
+    fn known_later(&mut self, x: Local, line: &mut Line) -> Result<bool> {
+        let x = self.t.without_name(x)?;
         let (h, args) = self.t.el.a.head_args(x);
         let N::Global(id, ls) = h else { return Ok(false) };
+        // A struct with such a field.
+        if let Some(family) = self.t.el.module.built_by(id) && self.t.el.module.families[&family].eta {
+            let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+            for &y in args.iter().skip(params) { if self.known_later(y, line)? { return Ok(true) } }
+            return Ok(false)
+        }
         let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) else { return Ok(false) };
         let params = self.t.el.module.modes.get(&of_struct).map_or(0, Vec::len);
         if args.len() != params + 1 || !self.t.el.module.families[&of_struct].eta || of_struct == self.lanes { return Ok(false) }
@@ -210,7 +228,15 @@ impl Reader<'_, '_, '_> {
         let ty = self.t.apply(ty, &args[..params])?;
         if !self.is_nowhere(ty)? { return Ok(false) }
         let on = self.t.src(args[params]);
-        Ok(matches!(self.view(Exp { head: on, args: vec![] }, line)?, View::Run(_, Run::Cases(cases)) if cases.extra.is_empty()))
+        match self.view(Exp { head: on, args: vec![] }, line)? {
+            View::Run(_, Run::Cases(cases)) => Ok(cases.extra.is_empty()),
+            // It is taken from another one, as a disk does that has a disk in it.
+            View::Make { fields, .. } => {
+                let y = self.t.term(&fields[(id - of_struct - 2) as usize])?;
+                self.known_later(y, line)
+            }
+            _ => Ok(false),
+        }
     }
 
     /// Whether the body of a function needs its argument when it runs. A match on the rest of a list doesn't: it asks for

@@ -4,6 +4,7 @@
 import std::core::loop;
 import std::data::list::buffer;
 import std::data::list::list;
+import std::data::list::same_bytes;
 import std::data::list::window;
 import std::num;
 import std::tactic::ground;
@@ -223,3 +224,10 @@ namespace InLoops {
 
     register native first_line_is;
 }
+
+// `xs == ys` for two texts.
+fn same_bytes::native → Native(same_bytes) { by read }
+
+register native same_bytes::native;
+
+register native same_bytes_is;

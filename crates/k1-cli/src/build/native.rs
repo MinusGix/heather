@@ -414,7 +414,8 @@ impl Questions {
 
     /// The function that this is the routine of.
     fn whose(&self, code: &Code, routine: &Routine) -> String {
-        code.called.iter().find(|c| c.part() == routine.part).map_or_else(|| self.exports[routine.of].clone(), |c| c.of.clone())
+        // With a memory the code is another one, and the number is the same.
+        code.called.iter().find(|c| c.part() == routine.part || c.number.is_some() && c.number == routine.number).filter(|c| c.of != "start").map_or_else(|| self.exports[routine.of].clone(), |c| routines::written_for(&c.of, &self.choice.chosen).to_owned())
     }
 
     /// Find out with which types the function is run that declaration `i` is the code of.

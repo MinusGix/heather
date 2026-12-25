@@ -1,0 +1,72 @@
+// Two lists of bytes are compared place by place, as a program does it: `xs == ys` is `same_bytes(xs, ys)`.
+import self::equal;
+import self::list;
+import self::words;
+import std::core::loop;
+import std::num;
+import std::word;
+
+fn same_bytes(xs, ys: List<u8>) → Bool {
+    if long: xs.len() = ys.len() {
+        let mut same := true;
+        for i in xs.len() {
+            if xs[i] != ys[i] {
+                same := false;
+            }
+        }
+        same
+    } else {
+        false
+    }
+}
+
+// Two tests of the same thing give the same.
+theorem one_answer<P>({ a, b: Bool }, x: Reflects(P, a), y: b = true ↔ P): a = b {
+    match a {
+        true => match b {
+            true => Refl(),
+            false => y.mpr(x.left(Refl())).symm,
+        },
+        false => match b {
+            true => false_elim(x.right(Refl(), y.mp(Refl()))),
+            false => Refl(),
+        },
+    }
+}
+
+theorem same_bytes_means(xs, ys: List<u8>): same_bytes(xs, ys) = true ↔ xs = ys {
+    rw(same_bytes);
+    if long: xs.len() = ys.len() {
+        let So_far := λ(i: ℕ) (same: Bool) => same = true ↔ ∀ j: ℕ, j < i → xs.get(j) = ys.get(j);
+        have keeps: ∀ i: ℕ, ∀ same: Bool, ∀ low: i < xs.len(), So_far(i, same) → So_far(Succ(i), if xs[i] != ys[i] { false } else { same }) := λ i same low so_far => {
+            have mine: xs.get(i) = Some(xs[i]) := read_index(xs, i, low).found;
+            have other: ys.get(i) = Some(ys[i]) := read_index(ys, i, by omega).found;
+            if differ: xs[i] != ys[i] {
+                ⟨λ no => impossible_ft(no), λ each => {
+                    have here := each(i, by omega);
+                    rw(mine, other) in here;
+                    false_elim(differ(lookup_some_injective(_, _, here)))
+                }⟩
+            } else {
+                have equal: xs[i] = ys[i] := if yes: xs[i] = ys[i] { yes } else { false_elim(differ(yes)) };
+                have here: xs.get(i) = ys.get(i) := by rw(mine, other, equal);
+                ⟨λ yes j below => if last: j = i { by rw(last, here) } else { so_far.mp(yes)(j, by omega) }, λ each => so_far.mpr(λ j below => each(j, by omega))⟩
+            }
+        };
+        have all_: So_far(xs.len(), same_bytes::loop(xs, ys, long).run((0, true))) := Loop::count_rule(
+            same_bytes::loop(xs, ys, long),
+            Refl(),
+            So_far,
+            keeps,
+            true,
+            ⟨λ _ j none => false_elim(by omega), λ _ => Refl()⟩,
+        );
+        ⟨λ yes => ext_nth(xs, ys, long, all_.mp(yes)), λ is => all_.mpr(λ j _ => cong(λ(t: List<u8>) => t.get(j), _, _, is))⟩
+    } else {
+        ⟨λ no => impossible_ft(no), λ is => false_elim(long(cong(List::len<u8>, _, _, is)))⟩
+    }
+}
+
+theorem same_bytes_is(xs, ys: List<u8>): list_eq_bit(compares<u8>, xs, ys) = same_bytes(xs, ys) {
+    one_answer(same_lists(xs, ys), same_bytes_means(xs, ys))
+}

@@ -504,13 +504,12 @@ impl Reader<'_, '_, '_> {
             if equation && !self.is_for_a_routine(rule) { continue }
             let env = self.filled(&found[..i]);
             let ty = self.t.term(&Src { x: binder.ty, ..env })?;
-            if !matches!(self.machine(ty)?, Some(Ty::Buffer(_))) { continue }
             if equation {
-                let list = self.t.whnf(ty)?;
-                let (item, xs) = (self.t.el.a.head_args(list).1[0], self.t.term(src)?);
-                let xs = self.t.without_name(xs)?;
-                if !self.has_length(item, xs)? { continue }
+                let x = self.t.term(src)?;
+                if self.placeless(x, ty, line)? { return Ok(false) }
+                continue
             }
+            if !matches!(self.machine(ty)?, Some(Ty::Buffer(_))) { continue }
             let before = self.before(line);
             match self.value(&Exp { head: src.clone(), args: vec![] }, ty, line) {
                 Ok(_) => {}

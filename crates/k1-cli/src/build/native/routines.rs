@@ -14,7 +14,8 @@
 //!
 //! What is chosen here goes into a module, with the two lines for each that somebody could have
 //! written: `fn f::native → Native(f) { by read }` and `register native f::native`. A generic function gets
-//! them for the types that the program calls it with: `Native(twice<Output>)`. So nothing here has to
+//! them for the types that the program calls it with: `Native(twice<Output>)`. And one that takes a function gets a function of
+//! its own for each that it is called with, `each_file(program, copy_file, …)`, and an equation. So nothing here has to
 //! be right: a bad choice makes slow code, or none. That's also why the next build may simply take what
 //! the last one has found out.
 use super::*;
@@ -47,11 +48,15 @@ pub(super) enum Stuck {
 pub(super) struct Chosen { pub path: String, pub why: String, called: bool }
 
 /// The function, without the types that it is given: `twice` of `twice<Output>`.
-fn function(path: &str) -> &str { path.split_once('<').map_or(path, |(f, _)| f) }
+fn function(path: &str) -> &str { path.split_once(['<', '|']).map_or(path, |(f, _)| f) }
+
+/// A call with a function among the arguments: the function that is called with its types, the parameters that are left, the
+/// result, and the arguments (`Module::with_functions` in the elaborator).
+fn call_with(path: &str) -> Option<[&str; 4]> { path.split('|').collect::<Vec<_>>().try_into().ok() }
 
 /// The same without the modules: `twice<Output>` of `cat::twice<std::world::output::Output>`.
 pub(super) fn shown(path: &str) -> String {
-    path.split_inclusive(|c: char| !c.is_alphanumeric() && !"_:".contains(c)).map(short).collect()
+    path.split('|').next().unwrap().split_inclusive(|c: char| !c.is_alphanumeric() && !"_:".contains(c)).map(short).collect()
 }
 
 /// The same with the module of the function, as a debugger shows it.
@@ -83,7 +88,31 @@ pub(super) struct Choice {
 pub(super) fn import() -> String { format!("import {MODULE};\n") }
 
 pub(super) fn declarations(chosen: &[Chosen]) -> String {
-    chosen.iter().zip(names(chosen)).map(|(Chosen { path, called, .. }, name)| format!("fn {name}::native → Native({path}{}) {{ by read }}\n\nregister native {name}::native;\n\n", if *called { "()" } else { "" })).collect()
+    chosen.iter().zip(names(chosen)).map(|(Chosen { path, called, .. }, name)| if let Some([call, params, result, args]) = call_with(path) {
+        format!("fn {name}({params}) → {result} {{ {call}({args}) }}\n\ntheorem {name}_is({params}): {call}({args}) = {name}({}) {{ Refl() }}\n\nfn {name}::native → Native({name}) {{ by read }}\n\nregister native {name}::native;\n\nregister native {name}_is;\n\n", arguments(params))
+    } else {
+        format!("fn {name}::native → Native({path}{}) {{ by read }}\n\nregister native {name}::native;\n\n", if *called { "()" } else { "" })
+    }).collect()
+}
+
+/// The names of these parameters. A type has commas only between brackets.
+fn arguments(params: &str) -> String {
+    let (mut deep, mut names, mut at) = (0i32, vec![], 0);
+    for (i, c) in params.char_indices().chain([(params.len(), ',')]) {
+        match c {
+            '<' | '(' => deep += 1,
+            '>' | ')' => deep -= 1,
+            ',' if deep == 0 => { names.extend(params[at..i].split_once(':').map(|(name, _)| name.trim())); at = i + 1; }
+            _ => {}
+        }
+    }
+    names.join(", ")
+}
+
+/// The function that a routine is about, if this is one that [declarations] has written for it.
+pub(super) fn written_for<'a>(of: &'a str, chosen: &'a [Chosen]) -> &'a str {
+    let Some(name) = of.strip_prefix(MODULE).and_then(|rest| rest.strip_prefix("::")) else { return of };
+    chosen.iter().zip(names(chosen)).find(|(_, n)| n == name).map_or(of, |(c, _)| &c.path)
 }
 
 /// Try, and choose other routines as long as something says that this could be better. `memory` is for what
@@ -248,6 +277,15 @@ impl Functions {
     fn of(q: &Questions) -> Self {
         let own = modules(q);
         let (mut all, mut registered) = (Vec::new(), Vec::new());
+        // One of the library that the program gives a function to is as much the program's. Those that it calls have their
+        // routines, or are written into it.
+        for file in q.files.iter().filter(|f| !own.contains(f.name.as_str())) {
+            let given = q.given.borrow();
+            let of_file: Vec<_> = given.iter().filter(|path| path.contains('|')).filter_map(|path| function(path).strip_prefix(&file.name)?.strip_prefix("::")).collect();
+            if of_file.is_empty() { continue }
+            let ast = parse_file(&file.text);
+            functions(&ast, &ast.roots, "", &mut |id, name| if of_file.contains(&&*name) { all.push(Function::of(&ast, id, file, &name)) });
+        }
         for file in q.files.iter().filter(|f| own.contains(f.name.as_str()) && f.name != QUESTIONS) {
             let ast = parse_file(&file.text);
             functions(&ast, &ast.roots, "", &mut |id, name| all.push(Function::of(&ast, id, file, &name)));
@@ -275,7 +313,7 @@ impl Functions {
     /// What can become routines for one function: itself, or if it is generic, itself for each list of types.
     fn closed(&self, at: usize) -> Vec<String> {
         let f = &self.0[at];
-        if !f.generic { return vec![f.path.clone()] }
+        if !f.generic && !self.2.iter().any(|path| path.contains('|') && function(path) == f.path) { return vec![f.path.clone()] }
         self.2.iter().filter(|path| function(path) == f.path).cloned().collect()
     }
 

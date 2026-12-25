@@ -195,15 +195,15 @@ instance Operator::Source<Entries, Result<Entry, Error>> {
     less := Entries::less,
 }
 
-fn a_folder(name: Text) → Result<Entry, Error> { Ok(Entry { name: name, kind: 4 }) }
+fn a_folder(name: Text) → Entry { Entry { name: name, kind: 4 } }
 
-fn a_file(name: Text) → Result<Entry, Error> { Ok(Entry { name: name, kind: 8 }) }
+fn a_file(name: Text) → Entry { Entry { name: name, kind: 8 } }
 
 // A folder with a file and another folder in it. Each entry begins with two numbers, which are zeros here.
 theorem rose_and_poems: {
     let row :=
         b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x18\x00\x04.\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x18\x00\x08rose\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00 \x00\x04poems\x00\x00\x00\x00\x00\x00\x00\x00";
-    coming(entries(row)) = [a_folder(b"."), a_file(b"rose"), a_folder(b"poems")]
+    coming(entries(row)) = [Ok(a_folder(b".")), Ok(a_file(b"rose")), Ok(a_folder(b"poems"))]
 } { Refl() }
 
 // A row that breaks off is an error, and nothing comes after it.
