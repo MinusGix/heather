@@ -910,21 +910,28 @@ fn shape(trial: &Elaborated<'_>, body: &Expr) -> Option<Shape> {
     }
 }
 
-/// The declaration of a function. Its name includes its namespaces.
-fn function(ast: &Ast<'_>, name: &str) -> Option<DeclId> {
-    fn find(ast: &Ast<'_>, ids: &[DeclId], scope: &str, name: &str) -> Option<DeclId> {
-        ids.iter().find_map(|&id| match &ast[id].kind.item {
-            Item::Namespace(n, inner) => find(ast, inner, &format!("{scope}{}::", ast[n.kind]), name),
-            Item::Mutual(inner) => find(ast, inner, scope, name),
-            Item::Fn(h, ..) => {
-                let qualifier: String = heather_elab_v2_arena::Module::qualifier(ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect();
-                (format!("{scope}{qualifier}{}", ast[h.name.kind]) == name).then_some(id)
+/// The functions of a file. Their names include their namespaces.
+fn functions<'a>(ast: &'a Ast<'a>) -> Vec<(String, DeclId)> {
+    fn add(ast: &Ast<'_>, ids: &[DeclId], scope: &str, all: &mut Vec<(String, DeclId)>) {
+        for &id in ids {
+            match &ast[id].kind.item {
+                Item::Namespace(n, inner) => add(ast, inner, &format!("{scope}{}::", ast[n.kind]), all),
+                Item::Mutual(inner) => add(ast, inner, scope, all),
+                Item::Fn(h, ..) => {
+                    let qualifier: String = heather_elab_v2_arena::Module::qualifier(ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect();
+                    all.push((format!("{scope}{qualifier}{}", ast[h.name.kind]), id))
+                }
+                _ => {}
             }
-            _ => None,
-        })
+        }
     }
-    find(ast, &ast.roots, "", name)
+    let mut all = vec![];
+    add(ast, &ast.roots, "", &mut all);
+    all
 }
+
+/// The declaration of a function. Its name includes its namespaces.
+fn function(ast: &Ast<'_>, name: &str) -> Option<DeclId> { functions(ast).into_iter().find(|f| f.0 == name).map(|f| f.1) }
 
 /// The signature of a function as its source has it, and its parameters: each
 /// name, and what was written for it.

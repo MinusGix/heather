@@ -5,7 +5,7 @@ labels: [native, compiler, library, perf]
 area: heather-in-heather
 milestone: [native-compiler]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 Minus, 2026-12-24: "Small grep would be good though I'd target more full ripgrep, we can get regex working efficiently, use it as a strong target for making things fast and elegant."
@@ -45,20 +45,15 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 *From "files, terminal and clock", 2026-12-25.* **The source is there, with its theorem:** [examples/world/hgrep.hthr](../examples/world/hgrep.hthr), `hgrep WORD FILE`. `hgrep_promises` says what the statuses 0, 1 and 2 mean, for a run on Linux.
 
 - **The search is a value,** [`LineSearch`](../lib/std/text/search.hthr), with the equation of [text-search-design.md](../docs/library/text-search-design.md): the lines of a text that fit are the next one that it finds, and those of the rest. It gets many lines at a time, so a fast one can jump. `LineSearch::word(word)` is the plain one, which tries every place.
-- **The search with a table fits,** without a change to the program or its promise: [`SearchTable::search`](../lib/std/text/regex/line_search.hthr) makes a `LineSearch` of `find_line`, by `next_line`. `find_word` can come the same way, once it says where the line of the word begins and ends.
+- **The search with a table fits,** without a change to the program or its promise: [`SearchTable::search`](../lib/std/text/regex/line_search.hthr) makes a `LineSearch` of `find_line`, by `next_line`. `find_word` can come the same way, once it says where the line of the word begins and ends. For a compiled program it is one more equation in [native/text.hthr](../lib/native/text.hthr), for `next_with(word, text)`.
 - **0, 1 or 2:** `main` says which, and a program says which status an error has (`failed` in `Program`).
 
-**To compile it,** it needs things to read from and write to that code can have, and a proof for each that it is what the plain one is:
+**It is a program,** 7,410 bytes, and `heather build` proves it (`a_program_finds_the_lines_with_a_word` in `crates/k1-cli/tests/objects.rs`). It prints what `grep` prints for 3 MB of random lines. [How](../docs/language/outside-world-design.md#hgrep-as-a-program). Next:
 
-| | Plain | For code | |
-| --- | --- | --- | --- |
-| **output** | `Buffered` | `Paged`, a page and a count | `Paged::same` is proved |
-| **file** | `Folder` | `StandardDisk` | compiles, one file at a time |
-| **lines** | `Blocks`, which joins the end of one piece with the beginning of the next | one page: what is left of a line moves to its beginning, and the next piece is read behind it | to do, with a theorem as `Paged::same` |
-| **status for an error** | `failed: 2` | 1 for every program (`Errors::status` in `lib/std/world/tell.hthr`) | to do |
-
-- **A line that doesn't fit into the page is an error,** `line too long`, with status 2. The theorem says so already: 0 and 1 mean that every line was looked at.
-- **It needs two pages,** for the blocks and the output, and a program has one today (`Native::Room`). They could be blocks of the class `Memory` instead, once a program can lend that.
+- **The source as it stands** can't be built yet: [[hgrep-as-it-is-written]].
+- **An output with a page.** Each line that fits is a call of Linux, 6,400 for those 3 MB, and they take most of the time. `Paged` is there with its proof (`Paged::same`), but a program has one page today (`Native::Room`), and the lines are in it.
+- **A fast search:** `find_word` in place of `next_with`.
+- **That the lines are those of the file.** `hgrep_promises` speaks of the text that the disk gives. That this is what Linux sent, all of it and in order, is a theorem about `LineFile` that is still to come.
 
 ## Done when
 
