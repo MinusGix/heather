@@ -11,7 +11,6 @@ import self::pattern;
 import self::search;
 import self::within;
 import std::data::list::window;
-import std::text::letter_test;
 import std::text::lines;
 import std::text::search;
 import std::text::word_lines;
@@ -19,9 +18,9 @@ import std::world::text;
 import std::tactic::ground;
 
 // The next line, from the tables alone.
-fn next_near(m: Marks, back, on: SideTable, text: Text, small: text.len() < 2 ^ 64) → Option<(line: Text, rest: Text)> {
+fn next_near(t: NearTables, text: Text, small: text.len() < 2 ^ 64) → Option<(line: Text, rest: Text)> {
     let n: u64 := BitVec::ofNat(text.len());
-    let i := find_near(m, back, on, text, n, 0, SearchTable::fits(text, small));
+    let i := find_near(t, text, n, 0, SearchTable::fits(text, small));
     if there: i.toNat() < n.toNat() {
         let start := line_start(text, 0, i + 1, next_fits(SearchTable::fits(text, small), there));
         let stop := line_stop(text, n, i, SearchTable::fits(text, small));
@@ -36,7 +35,7 @@ namespace Pattern {
 
     // The next line with a match in it, and what comes after it. A text that is longer than all memory isn't for the tables.
     fn next_match(p: Pattern, has: p.has_near(), text: Text) → Option<(line: Text, rest: Text)> {
-        if small: text.len() < 2 ^ 64 { next_near(p.marks(), p.back_table(), p.on_table(), text, small) } else { first_line(p.fits, text) }
+        if small: text.len() < 2 ^ 64 { next_near(p.near(), text, small) } else { first_line(p.fits, text) }
     }
 
     theorem next_match_right(
@@ -51,7 +50,7 @@ namespace Pattern {
             let n: u64 := BitVec::ofNat(text.len());
             have all: text.window(0, n.toNat()) = text :=
                 window_from_start(text, n.toNat()).trans(cong_fn(λ n => text.take(n), SearchTable::length(text, small)).trans(take_len(text)));
-            have found := next_line_near(p.near_tables(has), text, n, 0, SearchTable::fits(text, small));
+            have found := next_line_near(p.near_right(has), text, n, 0, SearchTable::fits(text, small));
             have same: ∀ t: Text, p.cut().pattern().grep(t) = t.fitting(p.fits) := λ t => p.cut_grep(p.plan().cut, t);
             rw(same) in found;
             rw(all) in found;

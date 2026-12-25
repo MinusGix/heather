@@ -150,6 +150,7 @@ The theorem has these parts:
 - `Pattern::back_iff`: `p.back()` goes from `b` to `a` exactly if `p` goes from `a` to `b`, seen from behind.
 - `Cut::within_iff`: a line has a match exactly if there is a place in it from where both sides go on.
 - `Marks::seen`: at such a place both letters are right, so the search doesn't miss it.
+- `line_has_is`: the table says yes for a line exactly if there is such a place in it.
 - `next_line_near`: the equation of section 1. The lines from a place on that have a match are the one that is found, and those after it.
 
 `\b` depends on the letter behind the place. So a table has a first row for each of the 256 letters that can stand there, and [Unicode](../../issues/unicode-in-patterns.md) will only change what is in these rows.
@@ -157,7 +158,8 @@ The theorem has these parts:
 In the frame of [the race](../../bench/search/README.md), `\btheorem\b` takes as long as `rg` with this, `[0-9]+\.[0-9]+` half as long, and `[A-Z][0-9][A-Z]` a sixth, for which `rg` walks its table over every byte.
 One thing isn't the same: `rg` makes its table when it starts, and here the compiler has made it.
 
-**What is missing** is a way out for a line where the walks go far again and again. It takes time with the square of its length now. After too many letters the search has to go over to the table for the whole line.
+**No line is read again and again.** In a long line of `theorem theorem …`, `x.*theorem` finds its two letters everywhere, and each walk backwards for the `x` goes to the start of the line. So the search has *patience* for 64 walks that fail. Then the table for whole lines says whether the line that it is in has a match.
+If so, that is the next line, and if not, the search goes on after it. So the time grows with the length of the text, whatever stands in it. For a line of 512 KB that is 1.3 ms, where it was half a minute without this. `few_walks_find` and `line_has_is` say why nothing is missed.
 
 **3. A loop for the start of the table,** for patterns whose letters are all common, like `\w+\s+\w+`. There a search for two letters stops at every fourth place, and the table is better. While nothing has begun, the next row is the one that it is at, and no load has to wait. `p.plan().rate` says how common the letters are, so the compiler can choose.
 
