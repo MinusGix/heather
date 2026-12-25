@@ -127,9 +127,10 @@ namespace Native {
 
             // # What has to be known of the new program
 
-            struct Starts_on(parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ) {
+            struct Starts_on(u: Uses, parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ) {
                 errors: ks.get(at_) = Some(Lent::errors),
                 heap: Has_growing(parts),
+                items: Has_parts(parts, growing_items_of(u)),
                 // What it does if there is no memory left.
                 last_words: (e: Lent::errors.Val()) → Returns(program_of(parts))(Errors::out_of_memory::native.routine, (e, ()), Inl((71, (Errors::out_of_memory(Errors::mk(e)).snd.thing, ())))),
                 code_: Code(start_on(name, front, ks).ways, Table::of_list(start_on(name, front, ks).params)),
@@ -145,8 +146,8 @@ namespace Native {
 
             // From what its code does to what the routine returns.
             theorem start_on_returns(
-                parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
-                s: Starts_on(parts, main, name, front, ks, at_),
+                { u: Uses }, parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
+                s: Starts_on(u, parts, main, name, front, ks, at_),
                 linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)), ys: List<Value>,
                 e: Ends(Returns(program_of(parts)), start_on_raw(main, front, ks, at_), table_on(front, ks, linux, before, lent), λ k zs => (k = 0) × (zs = ys)),
             ):
@@ -165,8 +166,8 @@ namespace Native {
 
             // `main` came back with `w`.
             theorem start_on_did(
-                parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
-                s: Starts_on(parts, main, name, front, ks, at_),
+                { u: Uses }, parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
+                s: Starts_on(u, parts, main, name, front, ks, at_),
                 linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)),
                 w: Vals(back_types(true, ks)), after: std::memory::space::Space, long: Value,
                 does_: Does_so(Returns(program_of(parts)), routine_with(growing_code, main_behind(main, front, ks)), [space_value(new_space(linux)), no_words_yet, ..listed(with_front(front, ks))(mine(front, ks, before, lent))], 0, [space_value(after), long, ..listed(back_types(true, ks))(w)]),
@@ -202,8 +203,8 @@ namespace Native {
 
             // It ran out, and the things were `ts` then.
             theorem start_on_ran(
-                parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
-                s: Starts_on(parts, main, name, front, ks, at_),
+                { u: Uses }, parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
+                s: Starts_on(u, parts, main, name, front, ks, at_),
                 linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)),
                 after: std::memory::space::Space, long: Value, ts: List<Value>,
                 many: ts.len() = ks.len(),
@@ -259,9 +260,10 @@ namespace Native {
 
             // A word can count what it asked for, so there is one reason.
             theorem only_refused(
-                linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts), n: Wanted, after: Growing,
+                u: Uses, linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts),
+                i: Has_parts(parts, growing_items_of(u)), n: Wanted, after: Growing,
                 few: n.count < pow(2, 64),
-                why: Beyond(n) ∨ growing_heap(linux, parts, h).No(after, n),
+                why: Beyond(n) ∨ growing_heap(u, linux, parts, h, i).No(after, n),
             ): ∃ n: u64, Linux_refused(linux, n) {
                 match why {
                     Inl(_) => false_elim(not_both(n, few, _)),
@@ -332,14 +334,15 @@ namespace Native {
 
             // **The program does what `main` says, or it ended early.** `p` is the old program, with blocks and without a memory.
             theorem start_on_any(
-                p: Program, parts: List<Part>, G: Plans,
-                step_: Step_of(growing_code, p, program_of(parts), G),
-                main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ, s: Starts_on(parts, main, name, front, ks, at_),
+                { u: Uses }, p: Program, parts: List<Part>, G: Plans,
+                step_: Step_of(growing_code_of(u), p, program_of(parts), G),
+                main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
+                s: Starts_on(u, parts, main, name, front, ks, at_),
                 plan: G(main) = Some([]),
                 bare: Bare(front),
                 linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)),
                 x: Left([back_types(true, ks)]), depth: ℕ, Why: Sort,
-                says: Says(p, depth, main_behind(main, front, ks), mine(front, ks, before, lent), x, growing_heap(linux, parts, s.heap).No, Why),
+                says: Says(p, depth, main_behind(main, front, ks), mine(front, ks, before, lent), x, growing_heap(u, linux, parts, s.heap, s.items).No, Why),
             ):
                 ∃ r: Back_on(ks), Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)) ∧ Ends_with(ks, at_, x, r, Why)
             {
@@ -347,7 +350,7 @@ namespace Native {
                 let D := Returns(q);
                 let f := main_behind(main, front, ks);
                 let us := with_front(front, ks);
-                let K := growing_heap(linux, parts, s.heap);
+                let K := growing_heap(u, linux, parts, s.heap, s.items);
                 let v := mine(front, ks, before, lent);
                 let vs := listed(us)(v);
                 have plain_front: some_block(us) = false :=
@@ -358,11 +361,11 @@ namespace Native {
                 let apart := λ(good: Bool) => sent_none(good, us)(plain_front, []);
                 have sent: Sent_apart(sent_blocks(true, us)([], []), sent_blocks(false, us)([], [])) :=
                     carry(λ(a: List<ℕ>) => Sent_apart(a, sent_blocks(false, us)([], [])), _, _, apart(true).symm, ((), λ _ no => impossible_tf(no.symm)));
-                match step_right(growing_code, p, q, G, K, step_)(depth, f, [], plan, v, says.gets, Growing::new(linux), no_blocks, growing_is_new(linux, parts, s.heap), vs, [], kept_plain(no_blocks, vs)(plain), sent) {
+                match step_right(growing_code_of(u), p, q, G, K, step_)(depth, f, [], plan, v, says.gets, Growing::new(linux), no_blocks, growing_is_new(u, linux, parts, s.heap, s.items), vs, [], kept_plain(no_blocks, vs)(plain), sent) {
                     Inl(came) => {
                         have same_: came.witness = x := says.same_(came.witness, came.proof.fst);
                         let back :=
-                            carry(λ(x: Left(f.ways)) => Came_back(growing_code, D, K.is_, f, Growing::new(linux), no_blocks, sent_blocks(true, us)([], []), vs, x), _, _, same_, came.proof.snd);
+                            carry(λ(x: Left(f.ways)) => Came_back(growing_code_of(u), D, K.is_, f, Growing::new(linux), no_blocks, sent_blocks(true, us)([], []), vs, x), _, _, same_, came.proof.snd);
                         let w := way_only(x);
                         let ys := listed(back_types(true, ks))(w.witness);
                         have ret: returned([back_types(true, ks)])(x) = (0, ys) :=
@@ -412,10 +415,10 @@ namespace Native {
 
             // **If the old program comes to its end, there is one reason to end early: Linux refused.**
             theorem start_on_right(
-                p: Program, parts: List<Part>, G: Plans,
-                step_: Step_of(growing_code, p, program_of(parts), G),
+                { u: Uses }, p: Program, parts: List<Part>, G: Plans,
+                step_: Step_of(growing_code_of(u), p, program_of(parts), G),
                 main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
-                s: Starts_on(parts, main, name, front, ks, at_),
+                s: Starts_on(u, parts, main, name, front, ks, at_),
                 plan: G(main) = Some([]),
                 bare: Bare(front),
                 linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)),
@@ -430,9 +433,9 @@ namespace Native {
                 let says := Says::mk(
                     Inl(⟨x, ran.proof⟩),
                     λ y came => runs_one_way(p, depth)(f, v, y, x, came, ran.proof),
-                    λ n w asks k _ a is_a i b there kind => prints_a_beginning(growing_code, p, program_of(parts), G, step_)(depth, f, [], plan, v, n, w, asks, x, ran.proof, k, a, b, is_a, i, there, kind),
+                    λ n w asks k _ a is_a i b there kind => prints_a_beginning(growing_code_of(u), p, program_of(parts), G, step_)(depth, f, [], plan, v, n, w, asks, x, ran.proof, k, a, b, is_a, i, there, kind),
                     // It never asks for more places than a word can count.
-                    λ n w after asks why => only_refused(linux, parts, s.heap, n, after, runs_few(p, depth)(f, v, x, n, w, ran.proof, asks), why),
+                    λ n w after asks why => only_refused(u, linux, parts, s.heap, s.items, n, after, runs_few(p, depth)(f, v, x, n, w, ran.proof, asks), why),
                 );
                 start_on_any(p, parts, G, step_, main, name, front, ks, at_, s, plan, bare, linux, before, lent, x, depth, ∃ n: u64, Linux_refused(linux, n), says)
             }
