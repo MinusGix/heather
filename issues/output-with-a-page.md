@@ -49,6 +49,8 @@ theorem Buffered::write_append<W: Write>(b: Buffered<W>, s, t: Text): write(b, s
 
 *Recommended:* the first. It is what `main` of every program needs, whatever happens to the heap.
 
+**The second room is there** (2026-12-25): `Native::Room::behind`, proved from the first instruction to the end in [main.hthr](../lib/native/machine/main.hthr), and all programs still pass their tests with it. *Left:* `heather build` asks for one, and puts `Paged` in front of the output.
+
 **How the second room goes in,** after reading `machine/main.hthr`, `room.hthr` and `machine/arguments.hthr`:
 
 - `Native::Room` gets `behind`: the bytes of a second room, right behind the first. Only a program that has a first one has a second one, so that there are two new cases (with arguments and without) and not eight. A program with nothing but an output has its page in the first.
