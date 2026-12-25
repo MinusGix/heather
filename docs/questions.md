@@ -56,6 +56,31 @@ now[j]                                      // the same item as xs[i]
 
 For maps, `Key(m)` would be a second name for the same type: a key that is in `m`. *Recommended.*
 
+#### 123. Is there one vector or two? (116 again, with what is new)
+
+You agreed on 23 December that the room of a `Vec` can't be seen (116 a). Since then there is [`RoomVec`](../lib/std/memory/vec/room.hthr): a program that uses it [is compiled](native/program-memory.md#a-program-that-says-nothing-about-memory) and gets its memory by itself, and `v.room` can be seen. A `Vec` can't be compiled yet. So do we make the compiler take a `RoomVec` where the program says `Vec`, or does `RoomVec` become the only `Vec`?
+
+```heather
+fn grown → RoomVec<u64> {
+    let mut v := RoomVec::new<u64>();       // room 0, and 4 after the first push
+    v.push(1);
+    v.push(2);
+    v
+}
+
+fn asked_first → RoomVec<u64> {
+    let mut v := RoomVec::with_room<u64>(2);        // room 2, all the time
+    v.push(1);
+    v.push(2);
+    v
+}
+```
+
+- (a) Two, as in 116. A program and its proofs say `Vec`, and the compiler proves that the one with room computes the same. *Recommended:* then `grown = asked_first` holds, as one expects of two vectors with the same items, and `push` always adds an item. Whoever wants to say something about room writes `RoomVec`. The price: the replacing has to be built. The law for it [is there](native/push-to-memory.md#3-the-law), and the part that writes the proof for a program isn't.
+- (b) One. Nothing is replaced, and it works today. But `grown = asked_first` is *false*, so theorems have to speak of `v.items()`. And "`push` adds an item" needs a proof that there are fewer than 2⁶⁴ − 1 items. Both are checked.
+
+Until you decide, a program that is to be compiled writes `RoomVec`.
+
 ### Needs some thought, and holds up little
 
 #### 111. May `attempt` change what it is lent?
@@ -115,6 +140,7 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 | --- | --- | --- | --- |
 | **101** | May the small kernel have one shortcut? To compare `f(a, b)` with `f(a, c)`, it would compare `b` with `c` first, and only unfold `f` if they differ. We agreed that it gets no shortcuts, so that it stays easy to trust. It is about 40 lines, and a yes from it is always the ordinary rule for calls. With it, 231 proofs of `lib/std` are too slow for the small kernel, and without it 424 | **No, it stays without** (24 December, after a count). A checker written in Lean, proved to follow the rules, has such shortcuts, and there they cost no trust, since its proof covers them. Of the 20,498 declarations of `std`, 54 are left that neither of the two finishes, down from 404. The Lean checker works out known numbers and words in one step, each with a proof | The two commits with the shortcut are dropped, and nothing changes in the small kernel |
 | **102** | May the fast kernel take over what another part of the same run has just checked? Each module has a kernel of its own, and it checks all imports again. [Taking them over](../issues/kernel-takes-over-what-it-checked.md) would save 6% of the time for all of `lib/x86`, and next to nothing when you edit one file. It is trusted code | Not now. The gain is small for something that has to be right, and the design stays in the issue | Nothing is built before your answer |
+| **122** | May the fast kernel compare a *field of a call* before it computes the call? Today `fn main(out: &mut Output) → … { write_number(&mut out, sum_to(3000)) }` [can't be compiled](../issues/constant-in-main-is-computed-by-the-kernel.md): the kernel computes the whole sum while it checks the proof about the program. Two *calls* it compares by their arguments first, and only if they differ it computes them. For `f(x).fst`, and for a `match` on `f(x)`, it doesn't | Yes, with the tests of 100 and 104. A yes from it is the same rule as for calls, and nothing else becomes true. My first try of 20 lines wasn't enough yet, so somebody has to look at it properly. A number from an input or the arguments is no problem | Programs that compute for long with a number in their source |
 | **240** | Should `heather verify` check a whole project again with the small kernel, without a cache? | Yes | |
 | **285** | When a solver is compiled one day, does its answer count as a proof? You want this kept open: a compiled *check* with a proof is what large theorems from outside need | Decide when a real file is too large for the kernel. Such a theorem would say that it rests on a run ([more](metaprogramming/tactics-in-heather-design.md#compiled-answers-question-285)) | Nothing |
 | **64** | Export proofs to Lean soon? | Yes, and Lean before Rocq | |

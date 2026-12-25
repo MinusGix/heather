@@ -54,8 +54,8 @@ namespace Native {
                         part_of_block(_) => true,
                         _ => false
                     },
-                    peek => true,
-                    poke => true,
+                    peek(_) => true,
+                    poke(_) => true,
                     _ => false
                 }
             }
@@ -120,8 +120,8 @@ namespace Native {
                         gather_lanes(w) => |_| (words_plain(w, n), Refl()),
                         _ => |_| (Refl(), Refl())
                     },
-                    peek => |no| impossible_tf(no),
-                    poke => |no| impossible_tf(no),
+                    peek(_) => |no| impossible_tf(no),
+                    poke(_) => |no| impossible_tf(no),
                     _ => |_| (Refl(), Refl())
                 }
             }
@@ -184,8 +184,8 @@ namespace Native {
                         part_of_block(_) => |no| impossible_tf(no),
                         _ => |_| Refl()
                     },
-                    peek => |no| impossible_tf(no),
-                    poke => |no| impossible_tf(no),
+                    peek(_) => |no| impossible_tf(no),
+                    poke(_) => |no| impossible_tf(no),
                     _ => |_| Refl()
                 }
             }

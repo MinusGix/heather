@@ -1,10 +1,10 @@
 ---
 title: Find the time of loops that count down, in steps of 64, or with a widened number
-status: open
+status: closed
 labels: [library,native,feature]
 area: heather-in-heather
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 `time_counted` finds the time of a program if its loops go up in steps of 1 ([counting.hthr](../lib/std/cost/native/counting.hthr)). Of the 39 programs of the [race](../bench/README.md) that is so for 17. For these it isn't, and the reason is one of four:
@@ -30,3 +30,7 @@ All four can be said by hand today, with `time_by` and how many rounds are left.
 ## Done when
 
 `time_counted(Refl())` proves the time of `sum_in_lanes`, `insertion_sort` and `pass` in `radix_sort`.
+
+## Log
+
+- 2026-12-25: All four kinds in the table are found now. Steps and counting down by `time_counted`, and widened numbers too. Two counters of which one moves, and loops up to `n - 1`, by `time_paid`, where each round is paid by the variable that moves on ([how it works](../docs/library/cost-design.md#loops-that-share-a-way)). The theorems for `sum_in_lanes`, `insertion_sort` and the whole `radix_sort` are beside the programs, in `time.hthr`. What is left for other programs: [[times-that-are-still-by-hand]].

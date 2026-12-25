@@ -18,6 +18,7 @@ import std::memory::space::{ Space, Space::first };
 import self::outside;
 import self::value;
 import self::owning::op;
+import self::owning::item_in_word;
 
 namespace Native {
     inductive Arith {
@@ -139,9 +140,13 @@ namespace Native {
         // buffer is where the buffer is.
         prefix(w: Width),
         suffix(w: Width),
-        // One word of the memory that Linux has given to the program so far, by its number.
-        peek,
-        poke,
+        // One item of a buffer of words in which items of width `w` lie packed.
+        load_item(w: Width),
+        store_item(w: Width),
+        // One word of the memory that Linux has given to the program so far, by its number, or one item
+        // that lies packed in it.
+        peek(w: Width),
+        poke(w: Width),
         // A bit that is `true`, because the source proves it. There is no code for this. It is how
         // the optimizer hears of it.
         known,
@@ -224,8 +229,10 @@ namespace Native {
             owning(o) => Owning::takes(o),
             prefix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             suffix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
-            peek => [Ty::thing(Lent::memory), Ty::word(Width::w64)],
-            poke => [Ty::thing(Lent::memory), Ty::word(Width::w64), Ty::word(Width::w64)],
+            load_item(_) => [Ty::buffer(Width::w64), Ty::word(Width::w64)],
+            store_item(w) => [Ty::buffer(Width::w64), Ty::word(Width::w64), Ty::word(w)],
+            peek(_) => [Ty::thing(Lent::memory), Ty::word(Width::w64)],
+            poke(w) => [Ty::thing(Lent::memory), Ty::word(Width::w64), Ty::word(w)],
             known => [Ty::bit],
             random => [Ty::bit],
             lanes(n, o) => lanes_take(n, o)
@@ -256,8 +263,10 @@ namespace Native {
             owning(o) => Owning::gives(o),
             prefix(w) => Ty::buffer(w),
             suffix(w) => Ty::buffer(w),
-            peek => Ty::word(Width::w64),
-            poke => Ty::thing(Lent::memory),
+            load_item(w) => Ty::word(w),
+            store_item(_) => Ty::buffer(Width::w64),
+            peek(w) => Ty::word(w),
+            poke(_) => Ty::thing(Lent::memory),
             known => Ty::bit,
             random => Ty::bit,
             lanes(n, o) => lanes_give(n, o)
@@ -354,6 +363,17 @@ namespace Native {
     // The word at a place, and zero past the end. A load is only allowed before it.
     fn word_at({ n: Nat }, xs: List<BitVec(n)>, i: Nat) → BitVec(n) { or_zero(nth(xs, i)) }
 
+    // Items that lie packed in words (`owning/packed`). Item `i` is in word `i >> 3` for bytes, and so on.
+    fn word_of_item(w: Width, i: BitVec(64)) → Nat { BitVec::toNat(BitVec::shift_right(i, BitVec::toNat(Owning::InHeap::word_shift(w)))) }
+
+    fn in_its_word(w: Width, i: BitVec(64)) → BitVec(64) { BitVec::band(i, Owning::InHeap::last_in(w)) }
+
+    fn has_item(w: Width, ws: List<BitVec(64)>, i: BitVec(64)) → Sort { word_of_item(w, i) < len(ws) }
+
+    fn item_at(w: Width, ws: List<BitVec(64)>, i: BitVec(64)) → BitVec(bits(w)) { Owning::InHeap::item_in(w, word_at(ws, word_of_item(w, i)), in_its_word(w, i)) }
+
+    fn put_item(w: Width, ws: List<BitVec(64)>, i: BitVec(64), x: BitVec(bits(w))) → List<BitVec(64)> { replace(ws, word_of_item(w, i), Owning::InHeap::with_item(w, word_at(ws, word_of_item(w, i)), in_its_word(w, i), x)) }
+
     // Adding up starts with this. `minus` has no law, so nobody adds up with it.
     fn unit_of({ n: Nat }, k: Arith) → BitVec(n) {
         match k {
@@ -433,8 +453,10 @@ namespace Native {
             owning(o) => Owning::compute(o),
             prefix(_) => |v| take(v.fst, BitVec::toNat(v.snd.fst)),
             suffix(_) => |v| drop(v.fst, BitVec::toNat(v.snd.fst)),
-            peek => |v| word_at((v.fst: Space).words, BitVec::toNat(v.snd.fst)),
-            poke => |v| Space { words: replace((v.fst: Space).words, BitVec::toNat(v.snd.fst), v.snd.snd.fst), linux: (v.fst: Space).linux },
+            load_item(w) => |v| item_at(w, v.fst, v.snd.fst),
+            store_item(w) => |v| put_item(w, v.fst, v.snd.fst, v.snd.snd.fst),
+            peek(w) => |v| item_at(w, (v.fst: Space).words, v.snd.fst),
+            poke(w) => |v| Space { words: put_item(w, (v.fst: Space).words, v.snd.fst, v.snd.snd.fst), linux: (v.fst: Space).linux },
             known => |_| true,
             random => |v| v.fst,
             lanes(n, o) => lanes_compute(n, o)
@@ -477,8 +499,10 @@ namespace Native {
             size(_) => |v| len(v.fst) < pow(2, 64),
             prefix(_) => |v| BitVec::toNat(v.snd.fst) <= len(v.fst),
             suffix(_) => |v| BitVec::toNat(v.snd.fst) <= len(v.fst),
-            peek => |v| BitVec::toNat(v.snd.fst) < len((v.fst: Space).words),
-            poke => |v| BitVec::toNat(v.snd.fst) < len((v.fst: Space).words),
+            load_item(w) => |v| has_item(w, v.fst, v.snd.fst),
+            store_item(w) => |v| has_item(w, v.fst, v.snd.fst),
+            peek(w) => |v| has_item(w, (v.fst: Space).words, v.snd.fst),
+            poke(w) => |v| has_item(w, (v.fst: Space).words, v.snd.fst),
             data(_, xs) => |_| len(xs) < pow(2, 64),
             known => |v| v.fst == true,
             lanes(n, o) => Lanes_fine(n, o),

@@ -653,7 +653,11 @@ std::memory::vec::right::Lies::see
 std::memory::vec::right::VecAt::moved_new
 std::memory::vec::right::VecAt::moved_on
 std::memory::vec::right::VecAt::next_is
-std::memory::vec::room::items_ready
+std::memory::vec::room::RoomVec::push_full
+std::memory::vec::room::RoomVec::same_place
+std::memory::vec::room::items_grow
+std::memory::vec::room::more_is_more
+std::memory::vec::room::more_is_tight
 std::memory::vec::room::moved_look
 std::memory::vec::room::new_view
 std::memory::vec::room::programs::square_in_room
@@ -661,6 +665,7 @@ std::memory::vec::room::programs::square_same
 std::memory::vec::room::programs::squares_ask_once
 std::memory::vec::room::programs::squares_room
 std::memory::vec::room::programs::squares_same
+std::memory::vec::room::pushed_is
 std::memory::vec::room::room_is_new
 # std::number: some compute with numbers. The others are `ring` on `Mod(n)`, and equations of functions (issues/small-kernel-opens-structures-first.md)
 std::number::barrett::barrett_computes
@@ -820,6 +825,7 @@ std::text::regex::bytes::ByteTable::step_is
 std::text::regex::bytes::ByteTable::step_loads
 std::text::regex::bytes::Dfa::table_is
 std::text::regex::core::Regex::parse_digits
+std::text::regex::core::Regex::parse_others
 std::text::regex::grep::count_lines::loop_eq
 std::text::regex::grep::count_lines_is
 std::text::regex::line_search::SearchTable::length
@@ -882,7 +888,9 @@ std::text::utf8_check::Utf8::valid_up_to::loop_eq
 std::text::utf8_check::Utf8::valid_up_to_is
 std::text::word_lines::WordLines::next
 std::text::word_lines::WordLines::right
+std::text::word_lines::has_newline_is
 std::text::word_lines::next_line_with
+std::text::word_lines::no_newline
 std::text::word_lines::word_example
 # std::world: texts, a `match` on error numbers, and equations of loops (issues/small-kernel-repeats-shared-terms.md)
 std::world::answer::reads_registers
@@ -913,6 +921,7 @@ std::world::error::says_another
 std::world::error::says_missing
 std::world::error::says_number
 std::world::files::Files::finds
+std::world::in_bytes::InBytes::write_append
 std::world::input::StandardInput::end
 std::world::input::StandardInput::fewer
 std::world::line_disk::$instance

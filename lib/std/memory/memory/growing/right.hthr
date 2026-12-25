@@ -573,3 +573,13 @@ instance Remembers<Growing> {
 
 // A new one has no blocks. It has asked for nothing yet.
 fn Growing::begins(linux: Thing) → Growing::Now(Growing::new(linux), Nil, Growing::new(linux), λ _ => None) { Growing::Now::mk(Became::begins, Nil, Inl(Nothing_yet::mk(Refl(), Refl())), λ _ => Refl()) }
+
+// # Why a program has no memory left
+// The memory `h`, which was new at first, had no room for `n` words more, and Linux gave none.
+fn Linux_refused(linux: Thing, n: u64) → Sort { ∃ log: List<Ask>, ∃ h: Growing, Became(Growing::new(linux), log, h) ∧ Out_of_memory(h, n) }
+
+// A block of `n` words can't be had only if Linux refused.
+theorem short_is_refused(linux: Thing, { all: List<Ask> }, short: Growing::Short(Growing::new(linux), all)): ∃ n: u64, Linux_refused(linux, n) {
+    have ⟨log, n, h, _, became, none⟩ := short;
+    ⟨n, log, h, became, none⟩
+}

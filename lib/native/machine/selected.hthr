@@ -103,7 +103,8 @@ namespace Native {
     theorem no_store(o: Op, c: Constant, h: constant_of(o) = Some(c)): is_store(o) = false {
         match o generalizing (h) {
             store(_) => Option::none_ne_some(c, h, _),
-            poke => Option::none_ne_some(c, h, _),
+            store_item(_) => Option::none_ne_some(c, h, _),
+            poke(_) => Option::none_ne_some(c, h, _),
             lanes(_, _) => Option::none_ne_some(c, h, _),
             _ => Refl()
         }
@@ -112,7 +113,8 @@ namespace Native {
     theorem store_plain(o: Op, yes: is_store(o) = true): constant_of(o) = None {
         match o generalizing (yes) {
             store(_) => Refl(),
-            poke => Refl(),
+            store_item(_) => Refl(),
+            poke(_) => Refl(),
             lanes(_, _) => Refl(),
             _ => impossible_ft(yes)
         }
@@ -135,7 +137,8 @@ namespace Native {
     theorem store_can(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, o: Op, at_: Nat → Desc, now: Versions(), n: Nat, ok: (choose_op(ahead, can, touch, o, at_, now, n)).ok = true): way(is_store(o), can(store_area(o, at_(0))), true) = true {
         match o generalizing (ok) {
             store(w) => (store_parts(ahead, can, touch, w, at_, now, n, ok)).snd,
-            poke => (both_true(_, _, (both_true(_, _, ok)).fst)).snd,
+            store_item(_) => (both_true(_, _, (both_true(_, _, (both_true(_, _, ok)).fst)).snd)).fst,
+            poke(_) => (both_true(_, _, (both_true(_, _, ok)).fst)).snd,
             lanes(m, o) => match o generalizing (ok) {
                 store_lanes(w) => (lanes_parts(can, touch, m, w, at_, now, n, ok)).snd,
                 _ => Refl()
@@ -156,7 +159,11 @@ namespace Native {
                     way(ahead, there_first(r, n, store_to(ok, w, at_word(n), word_arg(at_(2)), d, n + 1, touch(b.area))), store_to(ok, w, r, word_arg(at_(2)), d, n, touch(b.area)))
                 }, _, _, h)
             },
-            poke => map_eq(λ(c: Bool) => store_to(and_then(and_then(is_thing(at_(0)), c), and_then(is_word(at_(1)), is_word(at_(2)))), Width::w64, space_at(word_arg(at_(1))), word_arg(at_(2)), memory_after(now, touch), n, touch(six)), _, _, h),
+            store_item(w) => {
+                let b := buf_of(at_(0));
+                map_eq(λ(c: Bool) => store_to(and_then(and_then(is_buffer(at_(0)), and_then(c, arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2)))), w, place_in(w, b.ptr, word_arg(at_(1))), word_arg(at_(2)), buffer_after(b, now, touch), n, touch(b.area)), _, _, h)
+            },
+            poke(w) => map_eq(λ(c: Bool) => store_to(and_then(and_then(is_thing(at_(0)), c), and_then(is_word(at_(1)), is_word(at_(2)))), w, space_at(w, word_arg(at_(1))), word_arg(at_(2)), memory_after(now, touch), n, touch(six)), _, _, h),
             lanes(m, o) => match o generalizing (h) {
                 store_lanes(w) => {
                     let count := registers_for(m, w);

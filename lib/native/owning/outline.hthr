@@ -644,8 +644,8 @@ namespace Native {
             fn step_of(o: Native::Op, a: At, n: Nat, far: List<Nat>, xs: List<Nat>) → Stepped {
                 match o {
                     owning(o) => place_step(o, a, n, far, xs),
-                    peek => Stepped::no(Not::outside(n)),
-                    poke => Stepped::no(Not::outside(n)),
+                    peek(_) => Stepped::no(Not::outside(n)),
+                    poke(_) => Stepped::no(Not::outside(n)),
                     _ => if_none(first_not(no_values(a, Native::takes(o))(xs), or_not(Bool::not(is_thing(Native::gives(o))), Not::outside(n))), plain_op(a, Places::Op::word(n, on_numbers(o), xs)))
                 }
             }

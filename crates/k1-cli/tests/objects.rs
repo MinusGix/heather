@@ -1204,7 +1204,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(xs, ys: List<u8>, n: u64) → u8 {\n    let mut zs := if n == 0 { ys } else { xs };\n    if h: 0 < len(zs) { zs[0] := 7; }\n    let a := if h: 0 < len(xs) { xs[0] } else { 0 };\n    if h: 0 < len(zs) { a + zs[0] } else { a }\n}", "it needs a buffer as it was before it changed"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
-    ("import std::memory::slots;\nimport native::slots;\nfn f(x: u64) → u64 {\n    let mut s := Slots::new<u64, 4>();\n    s[0] := x;\n    s.get(0, by ground())\n}", "it takes blocks of memory, as `Slots::new` does, and what `heather build` makes has no heap for them yet"),
+    ("import std::memory::slots;\nimport native::slots;\nfn f(x: u64) → u64 {\n    let mut s := Slots::new<u64, 4>();\n    s[0] := x;\n    s.get(0, by ground())\n}", "it takes blocks of memory, as `Slots::new` does. A program with a `main` gets memory from Linux for them, and an object file has none"),
     ("fn f(x, y: u64) → u64 { LONG }", "more than the 100 million steps that one proof may take"),
 ];
 const IMPORTS: &str = "import std::word;\nimport native::native;\nimport native::forms;\n";
@@ -1421,6 +1421,142 @@ fn a_program_gets_its_memory_from_linux() {
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b"keeps: is a directory\n"[..]));
 }
 
+/// A program with a vector says nothing about memory, and gets it from Linux all the same.
+#[test]
+fn a_program_with_a_vector_gets_memory_by_itself() {
+    let at = Place::new("vector");
+    at.ok(&["build", &format!("{ROOT}/lib/native/examples/last_first.hthr"), "--out", "last_first", "--proof", "proof.hthr"]);
+    let proof = at.read("proof.hthr");
+    // It does what the source says, or Linux refused.
+    for part in ["Ends_on(there.ks, there.at_,", "theorem made: whole.MadeSo(promise, file)"] { assert!(proof.contains(part), "{part}") }
+    let run = |input: &str, limit: &str| {
+        at.write("in", input);
+        let out = Command::new("sh").current_dir(&at.0).args(["-c", &format!("{limit} exec ./last_first < in")]).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    let lines = |ns: &mut dyn Iterator<Item = u32>| ns.map(|n| format!("{n}\n")).collect::<String>();
+    for count in [0, 1, 4, 5, 40_000] { assert!(run(&lines(&mut (1..=count)), "") == (Some(0), lines(&mut (1..=count).rev()), String::new()), "{count}") }
+    // The last line hasn't ended, so its number isn't there yet.
+    assert_eq!(run("7\n8\n9", ""), (Some(0), "8\n7\n".into(), String::new()));
+    let (mut enough, mut refused) = (0, 0);
+    for size in [200, 400, 800, 1600, 3200, 6400] {
+        match run(&lines(&mut (1..=40_000)), &format!("ulimit -v {size};")) {
+            (Some(0), out, errors) => { enough += 1; assert!(out == lines(&mut (1..=40_000).rev()) && errors.is_empty(), "{size}") }
+            (Some(71), out, errors) => { refused += 1; assert_eq!((out.as_str(), errors.as_str()), ("", "out of memory\n"), "{size}") }
+            other => panic!("{size}: {other:?}"),
+        }
+    }
+    assert!(enough > 0 && refused > 0, "{enough} {refused}");
+    let out = Command::new(at.0.join("last_first")).stdin(fs::File::open(&at.0).unwrap()).output().unwrap();
+    assert!(out.status.code() == Some(1) && out.stdout.is_empty() && String::from_utf8(out.stderr).unwrap().ends_with("/last_first: is a directory\n"));
+}
+
+/// What the programs below begin with.
+const WITH_VECTOR: &str = "import std::word;\nimport std::num;\nimport std::memory::vec::room;\nimport std::world::error;\nimport std::world::input;\nimport std::world::linux;\nimport std::world::output;\nimport std::world::read;\nimport std::world::tell;\n\n";
+
+/// A function returns a vector and another one gets it. `main` says no status, and there is one if memory runs out.
+#[test]
+fn a_program_with_only_an_output_can_run_out_of_memory() {
+    let at = Place::new("squares");
+    at.write("squares.hthr", &format!("{WITH_VECTOR}{}", r#"fn squares(n: u64) → RoomVec<u64> {
+    let mut all := RoomVec::new<u64>();
+    for i in n { all.push(i * i); }
+    all
+}
+
+fn say(all: RoomVec<u64>, out: &mut Output) {
+    for i in all.len {
+        let _ := write_number(&mut out, all[i]);
+        let _ := out.write(b"\n");
+    }
+}
+
+fn main(out: &mut Output) { say(squares(5), &mut out); }
+"#));
+    at.beside(&["build", "squares.hthr", "--proof", "proof.hthr"]);
+    // Its proof has the promise in the words of the source.
+    assert!(at.read("proof.hthr").contains("AllOrOutOfMemory("));
+    let run = |limit: &str| {
+        let out = Command::new("sh").current_dir(&at.0).args(["-c", &format!("{limit} exec ./squares")]).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    assert_eq!(run(""), (Some(0), "0\n1\n4\n9\n16\n".into(), String::new()));
+    assert_eq!(run("ulimit -v 180;"), (Some(71), String::new(), "out of memory\n".into()));
+}
+
+/// Where the arguments lie could matter for whether the memory is enough, so the promise is about any place.
+#[test]
+fn a_program_with_a_vector_takes_arguments() {
+    let at = Place::new("arguments-vector");
+    at.write("bytes.hthr", &format!("{WITH_VECTOR}{}", r#"fn add(all: &mut RoomVec<u64>, a: List<u8>) {
+    for b in a { all.push(BitVec::resize(b, 64)); }
+}
+
+fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+    let mut all := RoomVec::new<u64>();
+    for a in args { add(&mut all, a); }
+    for i in all.len {
+        write_number(&mut out, all[i])?;
+        out.write(b" ")?;
+    }
+    Ok(())
+}
+"#));
+    at.beside(&["build", "bytes.hthr", "--proof", "proof.hthr"]);
+    assert!(at.read("proof.hthr").contains("theorem made: whole.MadeSo(promise, file)"));
+    let out = Command::new(at.0.join("bytes")).args(["ab", "", "c"]).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"97 98 99 "[..], &b""[..]));
+}
+
+/// A place in memory has one owner. Who changes a vector and the one from before gets two, each with its own items.
+#[test]
+fn a_vector_that_is_changed_twice_becomes_two() {
+    let at = Place::new("owners");
+    at.write("again.hthr", &format!("{WITH_VECTOR}{}", r#"fn last(v: RoomVec<u64>) → u64 { if some: 0 < v.len { v[v.len - 1] } else { 0 } }
+
+fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+    let mut all := RoomVec::new<u64>();
+    for a in args { all.push(1); }
+    let mut old := all;
+    all.push(5);
+    old.push(6);
+    write_number(&mut out, last(all) * 10 + last(old))
+}
+"#));
+    at.beside(&["build", "again.hthr"]);
+    let out = Command::new(at.0.join("again")).args(["a", "b"]).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"56"[..], &b""[..]));
+}
+
+#[test]
+fn a_vector_of_bytes_is_refused_with_the_reason() {
+    let at = Place::new("byte-vector");
+    at.write("bytes.hthr", &format!("{WITH_VECTOR}{}", r#"fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+    let mut all := RoomVec::new<u8>();
+    for a in args { all.push(1); }
+    write_number(&mut out, all.len)
+}
+"#));
+    let (good, said) = at.heather(&["build", "bytes.hthr"]);
+    assert!(!good && said.contains("it has a vector with items that are smaller than a `u64` (in `pushed`). So far a program gets memory for vectors of `u64` only"), "{said}");
+}
+
+/// Importing vectors asks for nothing.
+#[test]
+fn a_program_that_imports_vectors_and_has_none_is_as_any_other() {
+    let at = Place::new("no-vector");
+    at.write("counts.hthr", &format!("{WITH_VECTOR}{}", r#"fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+    let mut n: u64 := 0;
+    for _ in args { n := n + 1; }
+    write_number(&mut out, n)
+}
+"#));
+    at.beside(&["build", "counts.hthr", "--proof", "proof.hthr"]);
+    assert!(at.read("proof.hthr").contains("theorem made: whole.Made(main, file)"));
+    let out = Command::new(at.0.join("counts")).args(["a", "b"]).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"2"[..], &b""[..]));
+}
+
 /// Three files by their names, of which one isn't there. The disk has one page, so one of them is open at a time.
 const SHOWS: &str = r#"import std::std;
 import std::world::disk;
@@ -1511,6 +1647,37 @@ fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
 "#;
 
 #[test]
+fn a_program_takes_its_arguments_apart() {
+    let at = Place::new("apart");
+    at.write("copies.hthr", "import std::std;
+import std::world::error;
+import std::world::output;
+import std::world::text;
+
+fn main(args: List<Text>, out: &mut Output) → Result<u8, Error> {
+    match args {
+        [from, to] => {
+            out.write(from)?;
+            out.write(b\" to \")?;
+            out.write(to)?;
+            Ok(0)
+        },
+        [name] => {
+            out.write(name)?;
+            Ok(1)
+        },
+        _ => Ok(2),
+    }
+}
+");
+    at.beside(&["build", "copies.hthr"]);
+    for (args, status, said) in [(&["a", "bc"][..], 0, "a to bc"), (&["", ""], 0, " to "), (&["a"], 1, "a"), (&[], 2, ""), (&["a", "b", "c"], 2, "")] {
+        let out = Command::new(at.0.join("copies")).args(args).output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stdout)), (Some(status), said), "{args:?}");
+    }
+}
+
+#[test]
 fn a_program_gets_its_arguments() {
     let at = Place::new("arguments");
     at.write("says.hthr", SAYS);
@@ -1598,43 +1765,11 @@ fn main(out: &mut Output) → Result<Unit, Error> { out.write(b\"Hello!\\n\") }\
     }
 }
 
-/// `main` of examples/world/hgrep.hthr, with two things written out that the reader can't take yet: a `match` on the list
-/// of the arguments, and a text with values in it (issues/hgrep-as-it-is-written.md).
-const HGREP: &str = r#"import std::world;
-import std::world::tell;
-import std::text::search;
-
-fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, disk: &mut D) → Result<u8, Error> {
-    if two: len(args) = 2 {
-        let name := args[1];
-        let mut noted := Noted::new(out);
-        let copied := copy_lines_of(LineSearch::word(args[0]), &mut disk, name, &mut noted);
-        out := noted.inner;
-        match copied {
-            Ok(_) => if noted.some { Ok(0) } else { Ok(1) },
-            Err(CopyError::reading(why)) => {
-                errors.write(b"hgrep: ")?;
-                errors.write(name)?;
-                errors.write(b": ")?;
-                write_error(&mut errors, why)?;
-                errors.write(b"\n")?;
-                Ok(2)
-            },
-            Err(CopyError::writing(why)) => Err(why),
-        }
-    } else {
-        errors.write(b"usage: hgrep WORD FILE\n")?;
-        Ok(2)
-    }
-}
-
-fn main::failed() → u8 { 2 }
-"#;
-
+/// The example as it stands, with its theorems.
 #[test]
 fn a_program_finds_the_lines_with_a_word() {
     let at = Place::new("hgrep");
-    at.write("hgrep.hthr", HGREP);
+    at.write("hgrep.hthr", &fs::read_to_string(format!("{ROOT}/examples/world/hgrep.hthr")).unwrap());
     at.beside(&["build", "hgrep.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr", "--deny-axioms"]);
     let hgrep = |args: &[&str], to: Stdio| {
@@ -1665,8 +1800,7 @@ fn a_program_finds_the_lines_with_a_word() {
     assert_eq!(hgrep(&["rose", "text"], full.into()), (2, String::new(), "hgrep: no space left\n".into()));
 }
 
-/// `cat a b c`, with nothing in it about machine code, and for any disk and outputs. It is too much for one proof, so
-/// `heather build` makes a routine of one of its functions, for the disk and the outputs that the program has.
+/// `cat a b c`, with nothing in it about machine code, and for any disk and outputs.
 const CAT: &str = r#"import std::std;
 import std::world::disk;
 import std::world::error;
@@ -1717,8 +1851,6 @@ fn a_program_gets_arguments_and_opens_the_files_with_these_names() {
     at.write("cat.hthr", CAT);
     at.beside(&["build", "cat.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr", "--deny-axioms"]);
-    // Which function that is depends on what the proofs cost. Each is generic, so the routine is for certain types.
-    assert!(at.read("proof.hthr").contains("::for_1::native → Native(cat::"));
     let roses: String = (0..2000).map(|i| format!("rose {i}\n")).collect();
     at.write("roses", &roses);
     at.write("violets", "Violets are blue.\n");

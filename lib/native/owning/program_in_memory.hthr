@@ -214,7 +214,7 @@ namespace Native {
                 code_found(memory_parts(m, G, olds), x, own, in_first(more, new_parts(fixed_code_of(m.uses), G, olds), x, in_))
             }
 
-            theorem pages_fit(count: u64, mem: List<u64>, long: len(mem) == 512 * BitVec::toNat(count), some: 1 <= BitVec::toNat(count), few: BitVec::toNat(count) <= pow(2, 32)): Region(count) ∧ BitVec::toNat(count) <= pow(2, 53) ∧ len(mem) < pow(2, 64) ∧ 512 * BitVec::toNat(count) <= len(mem) { ⟨Region::mk(some, by omega), by omega, by omega, by omega⟩ }
+            theorem pages_fit(count: u64, mem: List<u64>, long: len(mem) == 512 * BitVec::toNat(count), some: 1 <= BitVec::toNat(count), few: BitVec::toNat(count) <= pow(2, 32)): Region(count) ∧ BitVec::toNat(count) <= pow(2, 52) ∧ len(mem) < pow(2, 64) ∧ 512 * BitVec::toNat(count) <= len(mem) { ⟨Region::mk(some, by omega), by omega, by omega, by omega⟩ }
 
             theorem runs_in_memory(m: Main_there, G: Plans(), olds: List<Part>, t: Passes(m, G, olds), mem: List<u64>, long: len(mem) == 512 * BitVec::toNat(m.pages), some: 1 <= BitVec::toNat(m.pages), few: BitVec::toNat(m.pages) <= pow(2, 32), v: Vals(args_types(m.args, m.ks)), x: Left([back_types(true, m.ks)]), ran: Returns(program_of(olds))(main_is(m.main, m.args, m.ks), v, x)): Exists<Vals(back_types(true, m.ks))>(|r| Pair<Returns(program_of(memory_parts(m, G, olds)))(start_is(m.name, m.args, m.ks), (mem, v), Inl(r)), Ends_so(m, x, r, Room_short(m, olds, v))>) {
                 let q = program_of(memory_parts(m, G, olds));

@@ -1,0 +1,224 @@
+// Reading or writing one packed item is one instruction, for the memories that the code has. `items` says it with the whole word around
+// the item. Here it is `mov`, on the item alone:
+//
+//   item_write(w8, h, b, i, x)       mov byte ptr [r + 8*b + i], x
+import std::word;
+import std::num;
+import std::data::list::list;
+import std::memory::memory;
+import std::memory::memory::fixed;
+import std::memory::memory::growing;
+import std::memory::space;
+import std::memory::heap::table;
+import std::memory::heap::pages;
+import std::memory::heap;
+import std::tactic::bv_decide;
+import native::native::{ Native };
+import native::native;
+import native::forms;
+import native::heap;
+import native::growing;
+import native::item_forms;
+import native::value;
+import self::items;
+import self::packed;
+
+// Item `i` of the block at `b` is this one of the whole memory.
+fn from_start(w: Native::Width, b, i: u64) → u64 { (b << Native::Owning::InHeap::word_shift(w)) + i }
+
+theorem from_start_8(b, i: u64, low: b + (i >> 3) < 0x2000_0000_0000_0000): ((b << 3) + i) >> 3 = b + (i >> 3) ∧ ((b << 3) + i) & 7 = i & 7 { by bv_decide }
+
+theorem from_start_16(b, i: u64, low: b + (i >> 2) < 0x2000_0000_0000_0000): ((b << 2) + i) >> 2 = b + (i >> 2) ∧ ((b << 2) + i) & 3 = i & 3 { by bv_decide }
+
+theorem from_start_32(b, i: u64, low: b + (i >> 1) < 0x2000_0000_0000_0000): ((b << 1) + i) >> 1 = b + (i >> 1) ∧ ((b << 1) + i) & 1 = i & 1 { by bv_decide }
+
+theorem from_start_64(b, i: u64, low: b + (i >> 0) < 0x2000_0000_0000_0000): ((b << 0) + i) >> 0 = b + (i >> 0) ∧ ((b << 0) + i) & 0 = i & 0 { by bv_decide }
+
+theorem from_start_is(w: Native::Width, b, i: u64): b + (i >> Native::Owning::InHeap::word_shift(w)) < 0x2000_0000_0000_0000 → from_start(w, b, i) >> Native::Owning::InHeap::word_shift(w) = b + (i >> Native::Owning::InHeap::word_shift(w)) ∧ from_start(w, b, i) & Native::Owning::InHeap::last_in(w) = i & Native::Owning::InHeap::last_in(w) {
+    match w {
+        w8 => λ low => from_start_8(b, i, low),
+        w16 => λ low => from_start_16(b, i, low),
+        w32 => λ low => from_start_32(b, i, low),
+        w64 => λ low => from_start_64(b, i, low)
+    }
+}
+
+theorem nothing_8(k: u64): Native::Owning::InHeap::item_in(Native::w8, 0, k) = 0 { by bv_decide }
+
+theorem nothing_16(k: u64): Native::Owning::InHeap::item_in(Native::w16, 0, k) = 0 { by bv_decide }
+
+theorem nothing_32(k: u64): Native::Owning::InHeap::item_in(Native::w32, 0, k) = 0 { by bv_decide }
+
+theorem nothing_64(k: u64): Native::Owning::InHeap::item_in(Native::w64, 0, k) = 0 { by bv_decide }
+
+theorem nothing_there(w: Native::Width, k: u64): Native::Owning::InHeap::item_in(w, 0, k) = 0 {
+    match w {
+        w8 => nothing_8(k),
+        w16 => nothing_16(k),
+        w32 => nothing_32(k),
+        w64 => nothing_64(k)
+    }
+}
+
+// # In a room of a size that never changes
+theorem low_enough({ count: u64 }, h: Fixed(count), { at_: u64 }, low: at_ < 512 * count): at_ < 0x2000_0000_0000_0000 ∧ at_.toNat() < len(h.room.pages.words) {
+    have fits := h.room.pages.region.fits;
+    have room := h.room.pages.room;
+    have small := h.small;
+    ⟨by omega, by omega⟩
+}
+
+theorem has_item({ count: u64 }, w: Native::Width, h: Fixed(count), b, i: u64, low: b + (i >> Native::Owning::InHeap::word_shift(w)) < 512 * count): Has_item(w, h.room.pages.words, from_start(w, b, i)) {
+    have is_low := low_enough(h, low);
+    have found := from_start_is(w, b, i, is_low.left);
+    eq_subst_l(λ(at_: u64) => at_.toNat() < len(h.room.pages.words), found.left.symm, is_low.right)
+}
+
+fn fixed_item(w: Native::Width, count: u64, h: Fixed(count), b, i: u64) → BitVec(Native::bits(w)) {
+    if low: b + (i >> Native::Owning::InHeap::word_shift(w)) < 512 * count { word_item(w, h.room.pages.words, from_start(w, b, i), has_item(w, h, b, i, low)) } else { 0 }
+}
+
+fn fixed_put_item(w: Native::Width, count: u64, h: &mut Fixed(count), b, i: u64, x: BitVec(Native::bits(w))) {
+    if low: b + (i >> Native::Owning::InHeap::word_shift(w)) < 512 * count {
+        let s := h.room.pages;
+        let ws := word_put_item(w, s.words, from_start(w, b, i), x, has_item(w, h, b, i, low));
+        h := Fixed::mk(Room::mk(Pages::mk(ws, still_room(s.words, _, _, has_item(w, h, b, i, low), s.room), s.region), h.room.mover), h.small);
+    }
+}
+
+// # The same as with the whole word
+theorem word_low({ count: u64 }, s: Pages(count), b, i: u64, low: b + i < 512 * count, there: (b + i).toNat() < len(s.words)): s.word(b, i) = at(s.words, (b + i).toNat(), there) {
+    rw(Pages::word);
+    if on: b + i < 512 * count { Refl() } else { false_elim(on(low)) }
+}
+
+theorem word_high({ count: u64 }, s: Pages(count), b, i: u64, high: ¬(b + i < 512 * count)): s.word(b, i) = 0 {
+    rw(Pages::word);
+    if on: b + i < 512 * count { false_elim(high(on)) } else { Refl() }
+}
+
+// A word and the number of the item in it, found in two ways.
+theorem same_item(w: Native::Width, ws: List<u64>, { a, b: u64 }, { k, l: u64 }, is: a = b, number: k = l, p: a.toNat() < len(ws), q: b.toNat() < len(ws)): Native::Owning::InHeap::item_in(w, at(ws, a.toNat(), p), k) = Native::Owning::InHeap::item_in(w, at(ws, b.toNat(), q), l) {
+    J(λ(b: u64) _ => ∀ q: b.toNat() < len(ws), Native::Owning::InHeap::item_in(w, at(ws, a.toNat(), p), k) = Native::Owning::InHeap::item_in(w, at(ws, b.toNat(), q), l), λ _ => cong(λ(k: u64) => Native::Owning::InHeap::item_in(w, at(ws, a.toNat(), p), k), _, _, number), is)(q)
+}
+
+theorem same_put(w: Native::Width, ws: List<u64>, { a, b: u64 }, { k, l: u64 }, x: BitVec(Native::bits(w)), is: a = b, number: k = l, p: a.toNat() < len(ws), q: b.toNat() < len(ws)): put_at(ws, a.toNat(), Native::Owning::InHeap::with_item(w, at(ws, a.toNat(), p), k, x), p) = put_at(ws, b.toNat(), Native::Owning::InHeap::with_item(w, at(ws, b.toNat(), q), l, x), q) {
+    J(λ(b: u64) _ => ∀ q: b.toNat() < len(ws), put_at(ws, a.toNat(), Native::Owning::InHeap::with_item(w, at(ws, a.toNat(), p), k, x), p) = put_at(ws, b.toNat(), Native::Owning::InHeap::with_item(w, at(ws, b.toNat(), q), l, x), q), λ _ => cong(λ(k: u64) => put_at(ws, a.toNat(), Native::Owning::InHeap::with_item(w, at(ws, a.toNat(), p), k, x), p), _, _, number), is)(q)
+}
+
+theorem fixed_item_is(w: Native::Width, count: u64, h: Fixed(count), b, i: u64): item_read(w, h, b, i) = fixed_item(w, count, h, b, i) {
+    rw(item_read, fixed_item);
+    let ws := h.room.pages.words;
+    let j := i >> Native::Owning::InHeap::word_shift(w);
+    let k := i & Native::Owning::InHeap::last_in(w);
+    if low: b + j < 512 * count {
+        have is_low := low_enough(h, low);
+        have found := from_start_is(w, b, i, is_low.left);
+        (cong(λ(x: u64) => Native::Owning::InHeap::item_in(w, x, k), _, _, word_low(h.room.pages, b, j, low, is_low.right))).trans(same_item(w, ws, found.left.symm, found.right.symm, is_low.right, has_item(w, h, b, i, low)))
+    } else { (cong(λ(x: u64) => Native::Owning::InHeap::item_in(w, x, k), _, _, word_high(h.room.pages, b, j, low))).trans(nothing_there(w, k)) }
+}
+
+// The room with these words in it.
+fn with_words({ count: u64 }, h: Fixed(count), ws: List<u64>, room: 512 * count.toNat() <= len(ws)) → Fixed(count) { Fixed::mk(Room::mk(Pages::mk(ws, room, h.room.pages.region), h.room.mover), h.small) }
+
+theorem same_words({ count: u64 }, h: Fixed(count), { a, b: List<u64> }, is: a = b, p: 512 * count.toNat() <= len(a), q: 512 * count.toNat() <= len(b)): with_words(h, a, p) = with_words(h, b, q) { J(λ(b: List<u64>) _ => ∀ q: 512 * count.toNat() <= len(b), with_words(h, a, p) = with_words(h, b, q), λ q => cong(with_words(h, a), p, q, le_unique(_, _, p, q)), is)(q) }
+
+theorem put_low({ count: u64 }, h: Fixed(count), b, i, x: u64, low: b + i < 512 * count, there: (b + i).toNat() < len(h.room.pages.words)): Fixed(count).set_word(h, b, i, x) = with_words(h, put_at(h.room.pages.words, (b + i).toNat(), x, there), still_room(h.room.pages.words, _, _, there, h.room.pages.room)) {
+    rw(Pages::set_word);
+    if on: b + i < 512 * count { same_words(h, Refl(), _, _) } else { false_elim(on(low)) }
+}
+
+theorem put_high({ count: u64 }, h: Fixed(count), b, i, x: u64, high: ¬(b + i < 512 * count)): Fixed(count).set_word(h, b, i, x) = h {
+    rw(Pages::set_word);
+    if on: b + i < 512 * count { false_elim(high(on)) } else { Refl() }
+}
+
+theorem fixed_put_item_is(w: Native::Width, count: u64, h: Fixed(count), b, i: u64, x: BitVec(Native::bits(w))): item_write(w, h, b, i, x) = fixed_put_item(w, count, h, b, i, x) {
+    rw(item_write, fixed_put_item);
+    let ws := h.room.pages.words;
+    let j := i >> Native::Owning::InHeap::word_shift(w);
+    let k := i & Native::Owning::InHeap::last_in(w);
+    if low: b + j < 512 * count {
+        have is_low := low_enough(h, low);
+        have found := from_start_is(w, b, i, is_low.left);
+        have old: h.room.pages.word(b, j) = at(ws, (b + j).toNat(), is_low.right) := word_low(h.room.pages, b, j, low, is_low.right);
+        (cong(λ(y: u64) => Fixed(count).set_word(h, b, j, Native::Owning::InHeap::with_item(w, y, k, x)), _, _, old)).trans((put_low(h, b, j, _, low, is_low.right)).trans(same_words(h, same_put(w, ws, x, found.left.symm, found.right.symm, is_low.right, has_item(w, h, b, i, low)), _, _)))
+    } else { put_high(h, b, j, _, low) }
+}
+
+// # In memory that grows
+theorem low_in_growing(h: Growing, { at_: u64 }, low: at_ < h.long): at_ < 0x2000_0000_0000_0000 ∧ at_.toNat() < len(h.space.words) {
+    have known := h.known;
+    have small := h.small;
+    ⟨by omega, by omega⟩
+}
+
+theorem growing_has_item(w: Native::Width, h: Growing, b, i: u64, low: b + (i >> Native::Owning::InHeap::word_shift(w)) < h.long): Has_item(w, h.space.words, from_start(w, b, i)) {
+    have is_low := low_in_growing(h, low);
+    have found := from_start_is(w, b, i, is_low.left);
+    eq_subst_l(λ(at_: u64) => at_.toNat() < len(h.space.words), found.left.symm, is_low.right)
+}
+
+fn growing_item(w: Native::Width, h: Growing, b, i: u64) → BitVec(Native::bits(w)) {
+    if low: b + (i >> Native::Owning::InHeap::word_shift(w)) < h.long { space_item(w, h.space, from_start(w, b, i), growing_has_item(w, h, b, i, low)) } else { 0 }
+}
+
+fn growing_put_item(w: Native::Width, h: &mut Growing, b, i: u64, x: BitVec(Native::bits(w))) {
+    if low: b + (i >> Native::Owning::InHeap::word_shift(w)) < h.long {
+        h := growing_with(h, space_put_item(w, h.space, from_start(w, b, i), x, growing_has_item(w, h, b, i, low)), length_replace(_, _, _));
+    }
+}
+
+theorem at_low(h: Growing, i: u64, low: i < h.long, there: i.toNat() < len(h.space.words)): h.at(i) = at(h.space.words, i.toNat(), there) {
+    rw(calls_at(h, i), growing_at);
+    if on: i < h.long { Refl() } else { false_elim(on(low)) }
+}
+
+theorem at_high(h: Growing, i: u64, high: ¬(i < h.long)): h.at(i) = 0 {
+    rw(calls_at(h, i), growing_at);
+    if on: i < h.long { false_elim(high(on)) } else { Refl() }
+}
+
+theorem growing_item_is(w: Native::Width, h: Growing, b, i: u64): item_read(w, h, b, i) = growing_item(w, h, b, i) {
+    rw(item_read, growing_item);
+    let j := i >> Native::Owning::InHeap::word_shift(w);
+    let k := i & Native::Owning::InHeap::last_in(w);
+    if low: b + j < h.long {
+        have is_low := low_in_growing(h, low);
+        have found := from_start_is(w, b, i, is_low.left);
+        (cong(λ(x: u64) => Native::Owning::InHeap::item_in(w, x, k), _, _, at_low(h, b + j, low, is_low.right))).trans(same_item(w, h.space.words, found.left.symm, found.right.symm, is_low.right, growing_has_item(w, h, b, i, low)))
+    } else { (cong(λ(x: u64) => Native::Owning::InHeap::item_in(w, x, k), _, _, at_high(h, b + j, low))).trans(nothing_there(w, k)) }
+}
+
+theorem put_in_low(h: Growing, i, x: u64, low: i < h.long, there: i.toNat() < len(h.space.words)): Growing::put(h, i, x) = growing_with(h, Space { words: put_at(h.space.words, i.toNat(), x, there), linux: h.space.linux }, length_replace(_, _, _)) {
+    rw(calls_put(h, i, x), growing_put);
+    if on: i < h.long { Refl() } else { false_elim(on(low)) }
+}
+
+theorem put_in_high(h: Growing, i, x: u64, high: ¬(i < h.long)): Growing::put(h, i, x) = h {
+    rw(calls_put(h, i, x), growing_put);
+    if on: i < h.long { false_elim(high(on)) } else { Refl() }
+}
+
+theorem growing_put_item_is(w: Native::Width, h: Growing, b, i: u64, x: BitVec(Native::bits(w))): item_write(w, h, b, i, x) = growing_put_item(w, h, b, i, x) {
+    rw(item_write, growing_put_item);
+    let ws := h.space.words;
+    let j := i >> Native::Owning::InHeap::word_shift(w);
+    let k := i & Native::Owning::InHeap::last_in(w);
+    if low: b + j < h.long {
+        have is_low := low_in_growing(h, low);
+        have found := from_start_is(w, b, i, is_low.left);
+        have old: h.at(b + j) = at(ws, (b + j).toNat(), is_low.right) := at_low(h, b + j, low, is_low.right);
+        have same_ := cong(λ(ws: List<u64>) => Space { words: ws, linux: h.space.linux }, _, _, same_put(w, ws, x, found.left.symm, found.right.symm, is_low.right, growing_has_item(w, h, b, i, low)));
+        (cong(λ(y: u64) => Growing::put(h, b + j, Native::Owning::InHeap::with_item(w, y, k, x)), _, _, old)).trans((put_in_low(h, b + j, _, low, is_low.right)).trans(same_with(h, same_, _, _)))
+    } else { put_in_high(h, b + j, _, low) }
+}
+
+// The reader takes the short way wherever code asks for an item.
+register native growing_item_is;
+
+register native growing_put_item_is;
+
+register native fixed_item_is;
+
+register native fixed_put_item_is;

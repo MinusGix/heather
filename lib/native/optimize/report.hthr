@@ -139,7 +139,8 @@ namespace Native {
             fn is_a_load(o: Op) → Bool {
                 match o {
                     load(_) => true,
-                    peek => true,
+                    load_item(_) => true,
+                    peek(_) => true,
                     _ => false
                 }
             }
@@ -382,8 +383,10 @@ namespace Native {
                 match o {
                     load(_) => Some(b"an arm has a load, which is only allowed behind the test"),
                     store(_) => Some(b"an arm has a store, which has to stay behind the test"),
-                    peek => Some(b"an arm has a load, which is only allowed behind the test"),
-                    poke => Some(b"an arm has a store, which has to stay behind the test"),
+                    load_item(_) => Some(b"an arm has a load, which is only allowed behind the test"),
+                    store_item(_) => Some(b"an arm has a store, which has to stay behind the test"),
+                    peek(_) => Some(b"an arm has a load, which is only allowed behind the test"),
+                    poke(_) => Some(b"an arm has a store, which has to stay behind the test"),
                     divide(_, _) => Some(b"an arm has a division, which is only allowed behind the test"),
                     _ => first_reason(later, one_of(always(o), None, Some(b"an arm has an operation that is only allowed behind the test")))
                 }
