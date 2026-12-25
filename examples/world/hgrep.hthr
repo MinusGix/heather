@@ -39,14 +39,12 @@ fn search<R: Read, D: Files<R>, W: Write>(
     copy_lines_of(LineSearch::word(word), label(alone, name), &mut disk, name, &mut out)
 }
 
-// The name if there is only one.
-fn only(names: List<Text>) → Text { if one: names.len() = 1 { names[0] } else { b"" } }
+// The name, if there are no more.
+fn only(name: Text, more: List<Text>) → Text { if more.len() = 0 { name } else { b"" } }
 
 fn waiting(names: List<Text>) → Paths {
     let mut paths := Paths::new();
-    for name in names {
-        paths.add(name);
-    }
+    paths.add_all(names);
     paths
 }
 
@@ -72,13 +70,9 @@ fn main<R: WholeLines, F: Read, D: Files<R> + Folders<F>, O: Write, E: Write>(
     disk: &mut D,
 ) → Result<u8, Error> {
     match args {
-        [] => usage(&mut errors),
-        [word, ..names] => {
-            if names.len() = 0 {
-                return usage(&mut errors);
-            }
-            search_all(word, only(names), waiting(names), &mut out, &mut errors, &mut disk)
-        },
+        [word, name, ..more] =>
+            search_all(word, only(name, more), waiting(args.drop(1)), &mut out, &mut errors, &mut disk),
+        _ => usage(&mut errors),
     }
 }
 
@@ -359,44 +353,27 @@ namespace search_all {
     }
 }
 
-theorem main::is<R: WholeLines, F: Read, D: Files<R> + Folders<F>, O: Write, E: Write>(
-    word: Text, names: List<Text>,
-    some: names != [],
-    out: O, errors: E, disk: D,
-): main([word, ..names], out, errors, disk) = search_all(word, only(names), waiting(names), out, errors, disk) {
-    match names generalizing (some) {
-        [] => false_elim(some(Refl())),
-        [_, .._] => Refl(),
-    }
-}
-
 namespace main {
     theorem gives<R: WholeLines, F: Read, D: Files<R> + Folders<F>, O: Write, E: Write>(
-        word: Text, names: List<Text>,
-        some: names != [],
-        out: O, errors: E, disk: D,
+        word, name: Text, more: List<Text>, out: O, errors: E, disk: D,
     ): {
         let was := out;
-        let found := Paths::found(disk, waiting(names), 0);
+        let found := Paths::found(disk, waiting([name, ..more]), 0);
         let files := files_of(found);
-        let said := main([word, ..names], &mut out, &mut errors, &mut disk);
-        ∀ status: u8, status != 2 → said = Ok(status) → all_read(found) ∧ status = verdict(files.flat_map(with_word(word))) ∧ Given(was, files.flat_map(printed(word, only(names))), out, Ok(()))
+        let said := main([word, name, ..more], &mut out, &mut errors, &mut disk);
+        ∀ status: u8, status != 2 → said = Ok(status) → all_read(found) ∧ status = verdict(files.flat_map(with_word(word))) ∧ Given(was, files.flat_map(printed(word, only(name, more))), out, Ok(()))
     } {
-        rw(is(word, names, some, out, errors, disk));
-        search_all::gives(word, only(names), waiting(names), out, errors, disk)
+        search_all::gives(word, only(name, more), waiting([name, ..more]), out, errors, disk)
     }
 
     theorem works<R: WholeLines, F: Read, D: Files<R> + Folders<F>, O: Write, E: Writes>(
-        word: Text, names: List<Text>,
-        some: names != [],
-        out: O, errors: E, disk: D,
+        word, name: Text, more: List<Text>, out: O, errors: E, disk: D,
     ): {
-        let found := Paths::found(disk, waiting(names), 0);
+        let found := Paths::found(disk, waiting([name, ..more]), 0);
         let files := files_of(found);
-        all_read(found) → Takes(out, files.flat_map(printed(word, only(names)))) → main([word, ..names], out, errors, disk).fst = Ok(verdict(files.flat_map(with_word(word))))
+        all_read(found) → Takes(out, files.flat_map(printed(word, only(name, more)))) → main([word, name, ..more], out, errors, disk).fst = Ok(verdict(files.flat_map(with_word(word))))
     } {
-        rw(is(word, names, some, out, errors, disk));
-        search_all::works(word, only(names), waiting(names), out, errors, disk)
+        search_all::works(word, only(name, more), waiting([name, ..more]), out, errors, disk)
     }
 }
 
@@ -405,15 +382,15 @@ namespace main {
 // `hgrep WORD NAME... > arrived`, with any disk whose files come in whole lines, whatever Linux answers. `found` is what is there
 // when the program looks: the files with these names, and those in the folders with these names and in the folders in them.
 theorem hgrep_promises<I: Fetch, R: WholeLines, F: Read, D: Files<R> + Folders<F>, O: TakesPart, E: Writes>(
-    word: Text, names: List<Text>, some: names != [], input: I, out: O, errors: E, disk: D,
+    word, name: Text, more: List<Text>, input: I, out: O, errors: E, disk: D,
 ): {
-    let found := Paths::found(disk, waiting(names), 0);
+    let found := Paths::found(disk, waiting([name, ..more]), 0);
     let files := files_of(found);
     let lines := files.flat_map(with_word(word));
     // Each of them with a newline at its end, and behind the name of its file, unless that is the only name.
-    let shown := files.flat_map(printed(word, only(names)));
+    let shown := files.flat_map(printed(word, only(name, more)));
     let mut to := File { raw: out };
-    let status := run(started([word, ..names]), b"hgrep", input, &mut to, &mut errors, &mut disk);
+    let status := run(started([word, name, ..more]), b"hgrep", input, &mut to, &mut errors, &mut disk);
     let arrived := O.sent(to.raw);
 
     // `with_word(word, file)` are the lines of a file with the word in them, and no others.
@@ -431,13 +408,13 @@ theorem hgrep_promises<I: Fetch, R: WholeLines, F: Read, D: Files<R> + Folders<F
         }
 } {
     let to := File { raw: out };
-    let program := started([word, ..names]);
-    let alone := only(names);
-    let found := Paths::found(disk, waiting(names), 0);
+    let program := started([word, name, ..more]);
+    let alone := only(name, more);
+    let found := Paths::found(disk, waiting([name, ..more]), 0);
     let files := files_of(found);
     let lines := files.flat_map(with_word(word));
     let shown := files.flat_map(printed(word, alone));
-    have gives := main::gives(word, names, some, Buffered::new(to), errors, disk);
+    have gives := main::gives(word, name, more, Buffered::new(to), errors, disk);
     let (status, (after, _)) := run(program, b"hgrep", input, to, errors, disk);
     have says: ∀ s: u8, s != 2 → status = s → all_read(found) ∧ s = verdict(lines) ∧ O.sent(after.raw) = O.sent(out) ++ shown := λ s fine ended => {
         let ⟨said, arrived⟩ := status_says(program, b"hgrep", input, to, errors, disk, fine, λ said => gives(s, fine, said).right.right, ended);
@@ -446,7 +423,7 @@ theorem hgrep_promises<I: Fetch, R: WholeLines, F: Read, D: Files<R> + Folders<F
     };
     have works: all_read(found) → Takes(to, shown) → status = verdict(lines) := λ whole room => {
         let one := verdict::not_two(lines);
-        have said := main::works(word, names, some, Buffered::new(to), errors, disk, whole, Buffered::takes(room));
+        have said := main::works(word, name, more, Buffered::new(to), errors, disk, whole, Buffered::takes(room));
         status_is(program, b"hgrep", input, to, errors, disk, one, λ said => gives(verdict(lines), one, said).right.right, said, room)
     };
     ⟨
