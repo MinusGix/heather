@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Write `test P;` for `theorem name: P { Refl() }` where nobody uses the name.
+
+    cargo build --release -p heather-k1-cli
+    scripts/theorems-to-tests [--write] PATH...
+
+A theorem becomes a test if all of this is true:
+
+- it has no parameters, and its proof only computes: `Refl()`, `by decide`, `by compute`, or some of these in `⟨…⟩`,
+- it is about a value: its claim has a number, a text, a list or another constant in it,
+- its name occurs nowhere else in the repository, not in a comment or document either. A name that is one common word, such as
+  `size`, may occur, but not in its own file.
+
+Those that only miss one of the last two are listed as doubtful and stay. A file that a script has written stays, too.
+`--write` changes the files, checks all of `lib/` and the examples, and puts back each theorem that doesn't check as a test, or
+that somebody uses. Without it, the script only lists. The comment above stays. In the lists of what the small kernel doesn't finish
+(crates/k1-cli/tests/unfinished), `$test` takes the place of the name.
+"""
+import argparse, collections, os, pathlib, re, subprocess, sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+PROOF = r"(?:Refl\(\)|by decide|by compute|⟨(?:Refl\(\)|by decide)(?:, (?:Refl\(\)|by decide))*⟩)"
+# The claim ends where the proof begins. A line that begins another declaration can't be in it.
+THEOREM = re.compile(rf"(?m)^(?P<in> *)theorem (?P<name>[\w:']+):(?=[ \n])(?P<claim>(?:(?!\n(?P=in)\S*(?:theorem|fn|test|instance|struct|inductive|class|namespace|inst|axiom)\b)[\s\S])*?)[ \n]+\{{\s*{PROOF}\s*\}}$")
+LISTS = "crates/k1-cli/tests/unfinished/"
+CHECKED = ["lib/std", "lib/k1", "lib/native", "lib/x86", "lib/heather"]
+VALUE = re.compile(r"(?<![\w.])\d|\"|'.'|\[|\b(?:true|false|None|Some|Nil|Cons)\b")
+
+
+def words():
+    """How often each word occurs in the texts of the repository."""
+    count = collections.Counter()
+    files = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
+    for f in files:
+        if f.startswith(("vendor/", "issues/", LISTS)): continue
+        try: text = (ROOT / f).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError): continue
+        count.update(re.findall(r"[\w']+", text))
+    return count
+
+
+def main():
+    args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    args.add_argument("paths", nargs="+", type=pathlib.Path)
+    args.add_argument("--write", action="store_true")
+    args.add_argument("--root", default="lib")
+    args.add_argument("--cache", default="target/k1-cache")
+    args = args.parse_args()
+    used, chosen, doubtful = words(), collections.defaultdict(list), []
+    for f in sorted({f for p in args.paths for f in (p.rglob("*.hthr") if p.is_dir() else [p])}):
+        text = f.read_text(encoding="utf-8")
+        if re.search(r"(?m)^// Written by scripts/", text[:1000]): continue
+        for m in THEOREM.finditer(text):
+            line = text.count("\n", 0, m.start()) + 1
+            last = m["name"].split("::")[-1]
+            here = len(re.findall(rf"(?<![\w.']){re.escape(last)}(?![\w'])", text))
+            if (used[last] if "_" in last else here) > 1: why = f"`{last}` occurs {used[last] if '_' in last else here} times"
+            elif not VALUE.search(m["claim"]): why = "about no value"
+            else:
+                chosen[f].append(m)
+                continue
+            doubtful.append(f"{f}:{line}: {m['name']}:{' '.join(m['claim'].split())[:100]}  ({why})")
+    print("doubtful, and left:\n  " + "\n  ".join(doubtful))
+    print(f"{sum(map(len, chosen.values()))} tests in {len(chosen)} files, {len(doubtful)} doubtful")
+    if not args.write:
+        for f, found in chosen.items():
+            for m in found: print(f"{f}: {m['name']}:{' '.join(m['claim'].split())[:140]}")
+        return
+    def write(f, found):
+        text = old[f]
+        for m in reversed(found):
+            claim = m["claim"].strip()
+            # Statements lead up to a claim in braces.
+            end = "" if claim.startswith("{") and claim.endswith("}") else ";"
+            text = text[:m.start()] + f"{m['in']}test {claim}{end}" + text[m.end():]
+        f.write_text(text, encoding="utf-8")
+    old = {f: f.read_text(encoding="utf-8") for f in chosen}
+    for f in chosen: write(f, chosen[f])
+    while True:
+        paths = CHECKED if args.root == "lib" else [args.root]
+        run = subprocess.run([ROOT / "scripts/capped", ROOT / "target/release/heather", "check", "--root", args.root, "--cache", args.cache, *paths],
+                             capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "14", "CPU_SECONDS": "3000"})
+        bad = collections.defaultdict(set)
+        for path, line in re.findall(r"(?m)^(\S+\.hthr):(\d+):\d+: error: ", run.stdout + run.stderr): bad[pathlib.Path(path)].add(int(line))
+        if run.returncode == 0: break
+        # Somebody uses one after all.
+        lost = set(re.findall(r"unknown name `([\w:']+)`", run.stdout + run.stderr))
+        gone = {f: {n for n, m in enumerate(chosen[f]) if m["name"].split("::")[-1] in {x.split("::")[-1] for x in lost}} for f in chosen}
+        if any(gone.values()):
+            for f, ns in gone.items():
+                if not ns: continue
+                for n in sorted(ns): print(f"put back, since it is used: {f}: {chosen[f][n]['name']}")
+                chosen[f] = [m for n, m in enumerate(chosen[f]) if n not in ns]
+                write(f, chosen[f])
+            continue
+        if not any(f in chosen for f in bad): sys.exit(run.stdout + run.stderr)
+        for f, lines in bad.items():
+            if f not in chosen: continue
+            # A test begins at the line of its error, or above.
+            text = f.read_text(encoding="utf-8")
+            starts = [text.count("\n", 0, m.start()) + 1 for m in re.finditer(r"(?m)^ *test ", text)]
+            before = [m for m in re.finditer(r"(?m)^ *test ", old[f])]
+            gone = {len([s for s in starts if s <= line]) - 1 - len(before) for line in lines}
+            left = [m for n, m in enumerate(chosen[f]) if n not in gone]
+            if len(left) == len(chosen[f]): sys.exit(f"{f}: no test at the lines {sorted(lines)}")
+            for n in sorted(gone): print(f"put back: {f}: {chosen[f][n]['name']}")
+            chosen[f] = left
+            write(f, left)
+    print(f"all of them check: {sum(map(len, chosen.values()))} tests")
+    names = {}
+    for f, found in chosen.items():
+        module = "::".join(f.resolve().relative_to((ROOT / args.root).resolve()).with_suffix("").parts)
+        for m in found: names[f"{module}::{m['name']}"] = f"{module}::$test"
+    for path in (ROOT / LISTS).glob("*.txt"):
+        lines, out = path.read_text(encoding="utf-8").splitlines(), []
+        for line in lines:
+            end = [new for name, new in names.items() if line == name or line.startswith(f"{module_of(name)}::") and line.endswith("::" + name.split("::")[-1]) and line not in out]
+            line = end[0] if end and any(line == n or line.endswith("::" + n.split("::")[-1]) for n in names) else line
+            if line not in out or line.startswith("#") or not line: out.append(line)
+        path.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__": main()

@@ -1052,7 +1052,7 @@ mod tests {
                 let ast = scoped_ast(&source);
                 let own: BTreeSet<_> = ast.roots.iter().flat_map(|&root| { let (scope, id) = leaf(&ast, root); declared_names(&ast, &scope, id) }).collect();
                 let unit = Unit::parse(&source).unwrap();
-                let rows: BTreeSet<_> = unit.rows.iter().map(|row| row.0.clone()).filter(|name| !name.starts_with("$instance")).collect();
+                let rows: BTreeSet<_> = unit.rows.iter().map(|row| row.0.clone()).filter(|name| !name.starts_with('$')).collect();
                 assert_eq!(own, rows, "{}", path.display());
                 seen += rows.len();
             }

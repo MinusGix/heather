@@ -84,7 +84,7 @@ fn replay(name: &str, build: &Build, skip: &[&str], steps: u64) {
     assert_eq!((report.entries, report.axioms), (linked.symbols.len(), 0));
     // An instance without a name has a number, which changes with each declaration
     // that is written above it. So all of a module stand on one line.
-    let named = |s: &Symbol| format!("{}::{}", s.module, if s.name.starts_with("$instance") { "$instance" } else { s.name.as_str() });
+    let named = |s: &Symbol| format!("{}::{}", s.module, ["$instance", "$test"].into_iter().find(|all| s.name.starts_with(all)).unwrap_or(s.name.as_str()));
     let all: BTreeSet<_> = linked.symbols.iter().map(named).collect();
     let unfinished: BTreeSet<_> = report.unfinished.iter().map(|&id| &linked.symbols[id as usize])
         .filter(|s| !below(&s.module, skip)).map(named).collect();
