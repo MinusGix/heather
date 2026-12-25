@@ -709,8 +709,6 @@ std::number::words::u32_product
 std::number::words::u64_div_ten
 std::number::words::u64_montgomery
 # std::parse: nobody has looked why
-std::parse::many_tokens
-std::parse::repeat_empty_input
 # std::sys: nobody has looked why
 std::sys::arch::x86_64::mem::copy_word::copy_after_memory
 std::sys::arch::x86_64::sysv::core::sysv_arg0_DwordArg
