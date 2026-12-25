@@ -62,7 +62,7 @@ struct Place<A>(xs: List<A>) {
 }
 ```
 
-*Recommended:* `u64`, as the library does it now, and `Place(xs)` where the caller goes on with `xs[p]`. Both are useful without numbers in ℕ. A loop can't walk with a `Place` yet, because of [a gap in `omega`](../../issues/omega-doesnt-take-a-field-under-tonat.md).
+*Recommended:* `u64`, as the library does it now, and `Place(xs)` where the caller goes on with `xs[p]`. Both are useful without numbers in ℕ. A loop can walk with a `Place` too, where the length is known to fit into a word.
 
 ## One that is refused
 
