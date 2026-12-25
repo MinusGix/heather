@@ -5,7 +5,7 @@ labels: [tactics,diagnostics,proofs]
 area: tactics
 milestone: [tac-general]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 A statement about compiled code is computed from the code, and says something simple. In `lib/std/cost/native/examples.hthr`, `memchr_time`, what is left to show for a round that goes on is
@@ -53,3 +53,4 @@ That goals are shown as they are written is right in general (they can be pasted
   - `omega` and `ring` don't see through the computed side either. So "at most `(13 * n + 8) * n + 1`" can't be shown by a tactic for code that takes less,
     and a better optimizer breaks the line until somebody writes the new number. `le_refl(_)` and `Refl()` want the exact one.
 - 2026-12-24: `by compute` exists now, for something smaller: it proves an equation whose sides compute to the same value, as `Refl()` does. It changes no goal. If an open goal is to be computed, that can be a form of it.
+- 2026-12-25: A wrong bound in `lib/std/cost/native` is told the right one now: "the bound that the code gives is 17 * #1 * #1 + 10 * #1 + 1, where #0 is the first argument". That is an `OrSay` around the `Refl()`. For large functions (`json_scan`, `radix_sort`, `interpreter`) there is only "K1 rejected declaration": the elaborator gives up working out the text, though the kernel works out the bound. So of this issue, "seeing the number" is done for the small ones.

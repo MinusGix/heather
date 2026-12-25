@@ -128,6 +128,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   [which theorems can be rules](native/compiler-design.md#rules).
 - `rw(h); p` changes `a` to `b` everywhere in the goal, where `h: a = b` or `h: a ≈ b`, and `p`
   proves what is left. `rw(-h)` goes from `b` to `a`, and `rw(h, g)` does one after the other.
+  A rule with variables, as `h: ∀ n: ℕ, f(n) = n`, takes the first place that is written like that, and changes all with the same `n`.
   `rw(h) in p;` changes the hypothesis `p`. Along `≈` it goes through whatever a theorem says
   respects `≈`: `+`, `*`, `-`, `^`, `∑`, `<`, `<=`, `|x| <= e`, `SeqConverges` and others. Add your own with
   `register rw name;`. The parts can have other types than the whole, each with its own `≈`, as in `f(a, c)` with
@@ -301,6 +302,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `Circle(3)`, `Point { x: 1, y: 2 }` ([examples](../crates/k1-cli/tests/format.hthr)).
 - `generate decidable_eq(Color);` after a type of your own makes `a == b`, `if a = b` and `by decide` work for its
   values ([examples](../crates/k1-cli/tests/equality.hthr)). A field can have any type that is compared like this. If the type has parameters, a function that compares its values asks for `<A: DecEq>`.
+- `out: &mut impl Write` takes anything that can be written to. It means the same as `<W: Write>(out: &mut W)`, and each `impl` is a type of its own. Write the name where you need it: for two parameters of one type, for the result, or for `W.write(w, t)`.
+  It stands in the types of the parameters of a `fn` or `theorem`, also inside of another type, as in `List<impl Show>` ([examples](../crates/k1-cli/tests/opaque.hthr)).
 - A function that tests `x < y` on a type that can be any says so: `fn larger<A: Order + Decidable(<)>(x, y: A) → A { if x < y { y } else { x } }`.
   `Decidable(R)` says that `R(x, y)` can be tested for all `x` and `y`. It works for every relation: `Decidable(<=)`, `Decidable(=)`, `Decidable(≈)`, `Decidable(∣)`, or one of your own, and is there for a type
   as soon as it has an `inst fn T::test({ x, y: T }) → Decide<R(x, y)>`. `Compare` is short for an order with all its tests. Without the bound the message says what to add, and the editor adds it.

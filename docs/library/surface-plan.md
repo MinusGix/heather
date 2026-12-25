@@ -332,6 +332,7 @@ Decided (Minus, 2026-12-24):
 
 - **428.** A function says in its signature what it tests: `<A: Order + Decidable(<)>`. `Decidable(R)` is the one notion for every relation, and took the place of `DecidableRel` and `DecideLe`
   ([[decidable-relations-and-comparison]], [examples](../../crates/k1-cli/tests/decidable.hthr)). Built.
+- **432.** `out: &mut impl Write` for `<W: Write>(out: &mut W)`, as in Rust. In a result it is refused, since nobody would learn the type. [The type of an open file](../../issues/type-of-a-file-follows-from-the-disk.md) could then go away, too
 
 Other things that exist twice are listed in [[classes-made-twice]].
 

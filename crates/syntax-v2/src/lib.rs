@@ -223,6 +223,9 @@ pub enum Surface {
     Each(ExprId, bool),
     /// `(<)`, which is `λ x y => x < y`.
     Sign(ExprId),
+    /// `impl Write` in the type of a parameter: the name of the type that it
+    /// stands for, which is one of the generics, and what it says after `impl`.
+    Opaque(Name, ExprId),
     /// `a ∉ s`, which is the call `¬(a ∈ s)`.
     NotIn(ExprId),
     LoopMeasure(StmtId, ExprId),

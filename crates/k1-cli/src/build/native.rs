@@ -4,6 +4,7 @@
 //! it. The C header is the one output that no proof is about.
 pub(crate) mod program;
 mod routines;
+mod with_memory;
 
 use super::{*, report::Report};
 use heather_k1::{Decl, Fuel};
@@ -91,6 +92,8 @@ pub(crate) struct Compiled<'a> {
     name: &'a str,
     /// What a question has to define before it, if it isn't in the source as it is compiled.
     before: String,
+    /// And after it, if a build needs more about it.
+    after: String,
     /// Its whole name, such as `main::sum`.
     path: String,
     /// The first line of its source.
@@ -142,6 +145,9 @@ fn rules(without: Option<&str>) -> String {
 
 /// `first_own` in `lib/native/outside.hthr`: the number of a routine's first buffer.
 const FIRST_OWN: u8 = 7;
+
+/// Stands for the number of a `main` that is asked about, which is no constant of a module.
+const MAIN: u32 = u32::MAX;
 
 /// Registered native code, by the number and the name of its constant, with what it calls.
 struct Called {
@@ -391,6 +397,7 @@ impl Questions {
         if trial.body(0).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
             return Err(refuse("it is too long: what the reader makes of it is nested more deeply than a proof may be.\nSplit the function into shorter ones"))
         }
+        if trial.body(0).is_some_and(|body| takes_blocks(&trial, body)) { return Err(refuse(NO_HEAP)) }
         let odd = || refuse("the reader's answer isn't code");
         self.learn(&trial, 0);
         let (calls, remarks) = (code.callees(&mut trial, 0, NEEDS).ok_or_else(odd)?, trial.remarks());
@@ -415,7 +422,7 @@ impl Questions {
             let why = ask(client, "read a precondition", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}{names}) }}\n"))).err();
             if let Some(e) = why { let e = said(e); *reason = e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned(); }
         }
-        Ok(Compiled { name: short(export.name), before: String::new(), path, signature, params, ways: shape.ways, number, remarks, calls, guard, separate: None, answer: Answer::default() })
+        Ok(Compiled { name: short(export.name), before: String::new(), after: String::new(), path, signature, params, ways: shape.ways, number, remarks, calls, guard, separate: None, answer: Answer::default() })
     }
 
     /// The source of a question.
@@ -470,7 +477,9 @@ impl Questions {
     fn compile<'a>(&self, client: &Client<'_>, exports: &[Export<'a>], functions: &[Compiled<'a>], code: &mut Code, routines: Vec<Routine>) -> io::Result<()> {
         if routines.is_empty() { return Ok(()) }
         let (mut declarations, start) = (format!("{}{}", self.rules, code.front()), code.size());
-        for (i, f) in functions.iter().enumerate() { if routines.iter().any(|r| r.of == i) { declarations += &natives(f, code) } }
+        // A routine of a module needs no function of this build, and reading one again takes a while.
+        let own = |r: &Routine| code.called.iter().all(|c| c.id == MAIN || c.part() != r.part);
+        for (i, f) in functions.iter().enumerate() { if routines.iter().any(|r| r.of == i && own(r)) { declarations += &natives(f, code) } }
         for (i, r) in routines.iter().enumerate() {
             let before: Vec<_> = r.calls.iter().filter_map(|&c| Some(code.called(c)?.written("Nil"))).collect();
             declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, tables, others, doors, [{}], {}, {start}, {}) }}\n", before.join(", "), r.guard, r.part);
@@ -479,12 +488,14 @@ impl Questions {
         let first = trial.len() - routines.len();
         for (i, mut routine) in routines.into_iter().enumerate() {
             let refuse = |why: &str| refusal(&exports[routine.of], &format!("{}{why}", routine.trouble));
-            let (answer, steps) = text_within(&mut trial, first + i, STEPS).map_err(|e| {
-                if e == too_long(THIS) { self.too_large(code, &routine) }
+            let path = self.whose(code, &routine);
+            let most = if routine.guard { STEPS } else { self.most(&path) };
+            let (answer, steps) = text_within(&mut trial, first + i, most).map_err(|e| {
+                if e == too_long(THIS) { *self.stuck.borrow_mut() = Some(if most < STEPS { Stuck::NoHelp } else { Stuck::TooLarge(path.clone()) }) }
                 refuse(&e)
             })?;
             routine.steps = steps;
-            if !routine.guard && let Some(stuck) = self.better(&self.whose(code, &routine), steps) {
+            if !routine.guard && let Some(stuck) = self.better(&path, steps) {
                 *self.stuck.borrow_mut() = Some(stuck);
                 return Err(refuse("another choice of its routines could be better"))
             }
@@ -564,9 +575,9 @@ fn refusal(export: &Export<'_>, why: &str) -> io::Error { io::Error::other((expo
 
 /// A function in the compiler's language, and the tests of its preconditions.
 fn natives(f: &Compiled<'_>, code: &Code) -> String {
-    let Compiled { name, before, path, .. } = f;
+    let Compiled { name, before, after, path, .. } = f;
     let tests = if f.guard.is_some() { format!("    fn {name}::tests → Guard({name}::native) {{ by read }}\n\n") } else { String::new() };
-    format!("{before}    // `{path}` in the compiler's language.\n    fn {name}::native → Native({path}) {{ {} }}\n\n{tests}", code.native(f))
+    format!("{before}    // `{path}` in the compiler's language.\n    fn {name}::native → Native({path}) {{ {} }}\n\n{after}{tests}", code.native(f))
 }
 
 impl Routine {
@@ -626,7 +637,7 @@ impl Code {
 
     /// The registered code of an exported function, if a function here calls it. The file
     /// has it once.
-    fn registered(&self, f: &Compiled<'_>) -> Option<usize> { self.called.iter().position(|c| f.number.is_some() && c.number == f.number) }
+    fn registered(&self, f: &Compiled<'_>) -> Option<usize> { self.called.iter().position(|c| c.id != MAIN && f.number.is_some() && c.number == f.number) }
     fn native(&self, f: &Compiled<'_>) -> &str { self.registered(f).map_or("by read", |c| &self.called[c].name) }
 
     /// Add native code that a function calls, each after that which it calls itself.
@@ -767,6 +778,7 @@ impl Answer {
 
 // Where the terms made by `by read` have these fields. The types come first.
 const ROUTINE: usize = 2;
+const CODE: usize = 4;
 const NEEDS: usize = 5;
 const GUARD_NEEDS: usize = 6;
 const TESTED: usize = 8;
@@ -782,6 +794,20 @@ fn bits(trial: &Elaborated<'_>, term: &Expr, field: usize) -> Option<Vec<bool>> 
         out.push(trial.import(*id)?.name.ends_with("true"));
         rest = more.clone();
     }
+}
+
+// For a program, the step that puts the memory in is in native/with_memory.rs.
+const NO_HEAP: &str = "it takes blocks of memory, as `Slots::new` does. A program with a `main` gets memory from Linux for them, and an object file has none";
+
+/// Whether the code in a term made by `by read` takes blocks, changes them or reads them: the operation is `Op::owning`.
+fn takes_blocks(trial: &Elaborated<'_>, code: &Expr) -> bool {
+    let (mut todo, mut seen) = (code.spine().1.get(CODE).cloned().into_iter().collect::<Vec<_>>(), HashSet::default());
+    while let Some(e) = todo.pop() {
+        if !seen.insert(&raw const *e) { continue }
+        if let Node::Const(id, _) = &*e && trial.import(*id).is_some_and(|s| s.module == "native::op" && s.name == "Native::owning") { return true }
+        let _ = e.map(&mut todo, |todo, x, _| { todo.push(x.clone()); Ok(x.clone()) }, |_, l| Ok(l.clone()));
+    }
+    false
 }
 
 /// The number of the routine in a term made by `by read`.

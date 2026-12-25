@@ -9,7 +9,11 @@
 // - Four registers are another 1.4 times as fast from about a thousand words on, but up to 16 cycles slower where a list just
 //   misses the block.
 //
-// 16 and 64 bits follow from that and weren't measured. docs/native/vectors-in-the-source.md has the table.
+// `then` is one smaller block after those, before the rest goes one by one. With bytes it saves up to 13 of 25 cycles where 16 or
+// more are left, and with 16 bits up to 11 of 19 where 8 or more are. With `u32` it is slower for lists of mixed lengths, since the
+// processor guesses one more jump, and at most seven words are left there anyway.
+//
+// The large blocks for 16 and 64 bits follow from the others. docs/native/vectors-in-the-source.md has the table.
 //
 // `A` is what the lanes hold in a round. So a sum of `u32` in a `u64` takes four. A processor with wider registers can have
 // other instances.
@@ -18,12 +22,14 @@ import std::word;
 class Lanes::Count<A> {
     count: Nat,
     some: 0 < count,
+    // How many are done at once after that, if there are so many more. 0 is for none.
+    then: Nat,
 }
 
-inst fn Lanes::Count::of_u8 → Lanes::Count<u8> { Lanes::Count::mk(32, by omega) }
+inst fn Lanes::Count::of_u8 → Lanes::Count<u8> { Lanes::Count::mk(32, by omega, 16) }
 
-inst fn Lanes::Count::of_u16 → Lanes::Count<u16> { Lanes::Count::mk(16, by omega) }
+inst fn Lanes::Count::of_u16 → Lanes::Count<u16> { Lanes::Count::mk(16, by omega, 8) }
 
-inst fn Lanes::Count::of_u32 → Lanes::Count<u32> { Lanes::Count::mk(8, by omega) }
+inst fn Lanes::Count::of_u32 → Lanes::Count<u32> { Lanes::Count::mk(8, by omega, 0) }
 
-inst fn Lanes::Count::of_u64 → Lanes::Count<u64> { Lanes::Count::mk(4, by omega) }
+inst fn Lanes::Count::of_u64 → Lanes::Count<u64> { Lanes::Count::mk(4, by omega, 0) }

@@ -66,18 +66,17 @@ The same theorems, before and after. A step of the elaborator or the kernel does
 
 | | Lines, characters | Steps of the elaborator | Steps of the kernel |
 | --- | --- | --- | --- |
-| `mul_assoc` | 9, 539 → 11, 667 | 0.33 → 0.33 million | 15,000 → 34,000 |
-| `matrix.hthr` | 225, 10473 → 254, 13126 | 2.2 → 2.8 million | 0.35 → 0.36 million |
-| `first_from`, one step of elimination | 25, 1031 → 36, 1247 | 0.44 → 4.6 million | 56,000 → 60,000 |
+| `mul_assoc` | 9, 539 → 11, 667 | 0.33 → 0.22 million | 15,000 → 13,000 |
+| `matrix.hthr` | 225, 10473 → 254, 13126 | 2.2 → 2.1 million | 0.35 → 0.33 million |
+| `first_from`, one step of elimination | 25, 1031 → 36, 1247 | 0.44 → 0.88 million | 56,000 → 60,000 |
 | `solve` | 17, 846 → 17, 829 | 0.15 → 0.19 million | 41,000 → 96,000 |
-| `solve.hthr` | 206, 8670 → 261, 11676 | 2.0 → 7.9 million | 1.6 → 6.9 million |
-| `find_det`, the determinant by elimination | 17, 645 → 19, 683 | 0.19 → 0.24 million | 106,000 → 55,000 |
-| `determinant.hthr` | 859, 36401 → 804, 36771 | 6.0 → 30 million | 2.3 → 9.7 million |
+| `solve.hthr` | 206, 8670 → 261, 11676 | 2.0 → 3.1 million | 1.6 → 6.9 million |
+| `find_det`, the determinant by elimination | 17, 645 → 19, 683 | 0.19 → 0.23 million | 106,000 → 55,000 |
+| `determinant.hthr` | 859, 36401 → 804, 36771 | 6.0 → 17 million | 2.3 → 7.2 million |
 
-A product of matrices costs what it did. What costs more is a proof that changes the *place* of an entry, and there are two reasons. Neither is the statement or the idea of a proof:
+A product of matrices costs what it did. What costs more is a proof that changes the *place* of an entry:
 
-- **Entries don't compute any more**, so there are more `rw`s, and `rw` is expensive at the places that *don't* fit: with the rule `(x.take(…))[?i]` it opens `(y.times(c))[i]` down to the lists before it says no. In `first_from`
-  that is 69 % of the work, and 40 to 63 % in the three largest proofs about the determinant ([[rw-computes-before-it-says-no]]). This is the weakness to repair.
+- **Entries don't compute any more**, so there are more `rw`s. Until `rw` compared names first ([[rw-computes-before-it-says-no]]), the determinant took 30 million steps and `solve.hthr` 7.9.
 - **The kernel computes with `i * n + j`**, and with `/` and `%` in `Matrix::build`. That is why `det_hilbert` and the examples take more steps. `solve` for Hilbert's matrix went up to 18 unknowns before and goes up to 11 now, within the same limit, and mod 7 it is
   the same. An item of a block is also found by walking through the list, which has `n * n` items and not `n`.
 

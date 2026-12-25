@@ -225,3 +225,13 @@ theorem branch_with_its_proof_in_bars(x: Bool, f: ∥x = true∥ → ℕ, y: x =
 theorem not_that_branch(i, j: ℕ, g: (j: ℕ) → j != i → ℕ, e: (if h: j = i { 3 } else { g(j, h) }) = 4): j != i { by ground }
 
 theorem not_that_branch_in_bars(i, j: ℕ, g: (j: ℕ) → ∥j != i∥ → ℕ, e: (if h: j = i { 3 } else { g(j, h) }) = 4): j != i { by ground }
+
+// A rule needs a value of `f.kept(i)`, which can be a claim or data. One in scope will do.
+struct Way(b: ℕ) {
+    kept: ℕ → Sort,
+    back: ∀ i: ℕ, kept(i) → b = i
+}
+
+theorem Way::moved({ b: ℕ }, i: ℕ, f: Way(b), kept: f.kept(i)): b = i { f.back(i, kept) }
+
+theorem rule_with_a_value_from_scope({ b: ℕ }, i: ℕ, f: Way(b), kept: f.kept(i)): b = i { by ground(Way::moved(i, f)) }

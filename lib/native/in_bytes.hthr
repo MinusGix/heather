@@ -1,0 +1,53 @@
+// How a program writes a text with values in it, `errors.write(f"cat: {name}: {why}")`, if it has no place for it: one part
+// after the other. The equations say that this is the same, call for call.
+import std::word;
+import std::world::error;
+import std::world::in_bytes;
+import std::world::output;
+import std::world::tell;
+import std::world::text;
+import std::world::write;
+import self::forms;
+import self::lent;
+import self::native;
+import self::native::{ Native };
+import self::routines;
+import self::sending;
+
+register native InBytes::write_append;
+
+register native InBytes::says_error;
+
+register native InBytes::says_number;
+
+// A part, once for the whole program.
+fn Errors::bytes(self: &mut InBytes<Errors>, t: Text) → Result<Unit, Error> { self.write(t) }
+
+theorem Errors::says_bytes(out: InBytes<Errors>, t: Text): InBytes::write(out, t) = Errors::bytes(out, t) { Refl() }
+
+fn Errors::bytes::native → Native(Errors::bytes) { by read }
+
+register native Errors::bytes::native;
+
+register native Errors::says_bytes;
+
+// What went wrong, and a number in it.
+fn Errors::digits_in_bytes(self: &mut InBytes<Errors>, n: u64) → Result<Unit, Error> { write_number(&mut self, n) }
+
+fn Errors::told_in_bytes(self: &mut InBytes<Errors>, why: Error) → Result<Unit, Error> { write_error(&mut self, why) }
+
+theorem Errors::digits_in_bytes_is(out: InBytes<Errors>, n: u64): write_number(out, n) = Errors::digits_in_bytes(out, n) { Refl() }
+
+theorem Errors::told_in_bytes_is(out: InBytes<Errors>, why: Error): write_error(out, why) = Errors::told_in_bytes(out, why) { Refl() }
+
+fn Errors::digits_in_bytes::native → Native(Errors::digits_in_bytes) { by read }
+
+register native Errors::digits_in_bytes::native;
+
+register native Errors::digits_in_bytes_is;
+
+fn Errors::told_in_bytes::native → Native(Errors::told_in_bytes) { by read }
+
+register native Errors::told_in_bytes::native;
+
+register native Errors::told_in_bytes_is;

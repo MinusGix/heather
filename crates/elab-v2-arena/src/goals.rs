@@ -246,7 +246,7 @@ impl Elab<'_, '_> {
             // A type in the goal can need that this is `t`, and nothing else.
             if values.len() == 1 && !matches!(self.a.get(t), Var(_)) && let Some(part) = self.about_old(dom, t, goal)? {
                 let [name, t] = [self.head_text(call), self.format_local(t, self.ctx.len())];
-                return Err(tactics::err(format!("`{name}` proves something for any value in the place of `{t}`, and `{part}` in the goal is only right for this one")))
+                return Err(tactics::err(format!("`{name}` proves something for any value in the place of `{t}`, and {part} in the goal is only right for this one")))
             }
             domains.push(dom);
             own.push(t);

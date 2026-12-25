@@ -30,22 +30,23 @@ import native::code;
 namespace Native {
     // What is known when a label is reached.
     struct Seen {
-        facts: List<Sum>,
+        facts: List<Balance>,
         // All open numbers are below that.
         next: ℕ,
-        spent: Sum
+        spent: Balance
     }
 
-    // A rule that doesn't follow: which one, of which loop, and what is known there. At the start of the loop, or for the next round.
+    // A rule that doesn't follow: which one, of which loop, and what is known there. If it is for the next round, `begin` is what
+    // was known when this one began.
     inductive Trouble {
         called,
-        broken(loop: ℕ, rule: ℕ, again: Bool, seen: Seen, at: Source → Option<Sum>)
+        broken(loop: ℕ, rule: ℕ, begin: Option<Source → Option<Balance>>, seen: Seen, at: Source → Option<Balance>)
     }
 
-    fn check(loop: ℕ, again: Bool, seen: Seen, at: Source → Option<Sum>, rules: List<Rule>) → ℕ → List<Trouble> {
+    fn check(loop: ℕ, begin: Option<Source → Option<Balance>>, seen: Seen, at: Source → Option<Balance>, rules: List<Rule>) → ℕ → List<Trouble> {
         match rules {
             Nil => λ _ => [],
-            Cons(r, _) with (rest) => λ n => if r.checked(seen.facts, at) { rest(Succ(n)) } else { Cons(broken(loop, n, again, seen, at), rest(Succ(n))) },
+            Cons(r, _) with (rest) => λ n => if r.checked(seen.facts, at) { rest(Succ(n)) } else { Cons(broken(loop, n, begin, seen, at), rest(Succ(n))) },
         }
     }
 
@@ -86,7 +87,7 @@ namespace Native {
     }
 
     // What its type says.
-    fn bounds_one(t: Ty, n: ℕ) → List<Sum> {
+    fn bounds_one(t: Ty, n: ℕ) → List<Balance> {
         match t {
             word(w) => [at_most_sum(just(0), open_number(n)), at_most_sum(plus_sum(open_number(n), just(1)), just(2 ^ bits(w)))],
             buffer(_) => [at_most_sum(just(0), open_number(n))],
@@ -102,7 +103,7 @@ namespace Native {
         }
     }
 
-    fn bounds(us: List<Ty>) → ℕ → List<Sum> {
+    fn bounds(us: List<Ty>) → ℕ → List<Balance> {
         match us {
             Nil => λ _ => [],
             Cons(t, _) with (rest) => λ n => bounds_one(t, n) ++ rest(Succ(n)),
@@ -110,16 +111,25 @@ namespace Native {
     }
 
     // ## The walk
-    fn spend(p: Sum, k: ℕ) → Sum {
+    fn spend(p: Balance, k: ℕ) → Balance {
         match k {
             0 => p,
             _ + 1 => plus_sum(p, just(k)),
         }
     }
 
-    fn facts_after(known: Table<Known>, facts: List<Sum>, o: Op, { ts: Scope() }) → Places(ts, takes(o)) → List<Sum> {
+    fn short(k: Known) → List<Balance> {
+        match k {
+            sum(p) => [at_most_sum(plus_sum(p, just(1)), just(2 ^ 64))],
+            _ => [],
+        }
+    }
+
+    fn facts_after(known: Table<Known>, facts: List<Balance>, o: Op, { ts: Scope() }) → Places(ts, takes(o)) → List<Balance> {
         match o {
             known => λ xs => (known_at(known, xs.fst.n)).yes() ++ facts,
+            // No run asks for the size of a list that is too long for a word.
+            size(_) => λ xs => short(known_at(known, xs.fst.n)) ++ facts,
             _ => λ _ => facts,
         }
     }
@@ -137,7 +147,17 @@ namespace Native {
         Seen { facts: facts_of(seen_at(us, us, known, seen.spent, start, opened(us)(seen.next), open_number(after)), rules) ++ (bounds(us)(seen.next) ++ seen.facts), next: Succ(after), spent: open_number(after) }
     }
 
-    fn walk(p: Prices, rules: ℕ → List<Rule>, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ℕ → Table<Known> → Seen → Ahead(outs) → List<Trouble> {
+    // The search for a plan wants to look at one loop only.
+    fn wanted(b: Bool, xs: List<Trouble>) → List<Trouble> {
+        match b {
+            true => xs,
+            false => [],
+        }
+    }
+
+    fn all_loops(n: ℕ) → Bool { true }
+
+    fn walk(p: Prices, rules: ℕ → List<Rule>, loops: ℕ → Bool, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ℕ → Table<Known> → Seen → Ahead(outs) → List<Trouble> {
         match c {
             jump(outs, _, us, l, xs) => λ n known seen k => reach(outs, us, l)(k)(known_places(known, us)(xs))(seen),
             set(_, _, o, xs, _) with (rest) => λ n known seen k => rest(n, Table::push(known, known_of(known, seen.facts, o)(xs)), Seen { facts: facts_after(known, seen.facts, o)(xs), next: seen.next, spent: spend(seen.spent, p.op(o)) }, k),
@@ -149,8 +169,10 @@ namespace Native {
             block(outs, ts, us, a, _) with (first, then) => λ n known seen k => first(n, known, seen, (λ ks later => then(n + loops_in(Cons(us, outs), ts, a), push_known(us)(known, ks), later, k), k)),
             repeat(outs, ts, us, start, _) with (body) => λ n known seen k => {
                 let begin = known_places(known, us)(start);
+                let new = opened(us)(seen.next);
                 let mine = rules(n);
-                check(n, false, seen, seen_at(us, us, known, seen.spent, begin, begin, seen.spent), mine)(0) ++ body(Succ(n), push_known(us)(known, opened(us)(seen.next)), head(us, known, seen, begin, mine), (λ ks later => check(n, true, later, seen_at(us, us, known, seen.spent, begin, ks, later.spent), mine)(0), k))
+                wanted(loops(n), check(n, None, seen, seen_at(us, us, known, seen.spent, begin, begin, seen.spent), mine)(0)) ++
+                    body(Succ(n), push_known(us)(known, new), head(us, known, seen, begin, mine), (λ ks later => wanted(loops(n), check(n, Some(seen_at(us, us, known, seen.spent, begin, new, open_number(seen.next + len(us)))), later, seen_at(us, us, known, seen.spent, begin, ks, later.spent), mine)(0)), k))
             },
             call(_, _, _, _, _) => λ _ _ _ _ => [called],
         }

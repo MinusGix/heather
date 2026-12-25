@@ -1,0 +1,16 @@
+// How long the test for valid UTF-8 takes: at most `37 * n + 1` operations for `n` bytes.
+//
+// A round goes past one character, and that is one to four bytes. The code only shows that it is more than none
+// (`0 < w`), and not more than there are (`w <= n - i`). That is enough: each round is paid by the bytes that it goes past.
+import self::utf8_valid;
+import native::forms;
+import native::native;
+import std::cost::native::function;
+import std::cost::native::paying::function;
+import std::cost::native::time;
+import std::num;
+import std::word;
+
+fn utf8_valid::native → native::native::Native(utf8_valid) { by read }
+
+theorem utf8_valid_time: utf8_valid::native.time_le(Native::operations, λ xs n _ => 37 * n.toNat() + 1) { utf8_valid::native.time_paid(Refl()) }

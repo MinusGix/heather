@@ -1,0 +1,27 @@
+// What `heather build` asks about a program with blocks, before it puts the memory in. Nothing rests on the answer: the proof tests
+// again what it says.
+import native::object::outcome;
+import self::program_on_linux;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // 0: the routine stays as it is. 1: it gets the memory. 2: the step refuses it.
+            fn step_state(G: Plans(), x: Part) → ℕ {
+                let plan := G(x.f.name);
+                if can_step(G, x, plan) { if Option::is_some(plan) { 1 } else { 0 } } else { 2 }
+            }
+
+            // Where a routine of this name is.
+            fn place_of(parts: List<Part>, name: ℕ) → ℕ {
+                match parts {
+                    Nil => 0,
+                    Cons(x, _) with (later) => if x.f.name = name { 0 } else { later + 1 },
+                }
+            }
+
+            // That for each routine of the program. And for each of the memory's own, where it is in `heap`.
+            fn steps_outcome(G: Plans(), olds, heap: List<Part>) → ℕ { answer(append(map(olds, λ x => as_byte(step_state(G, x))), map(growing_parts, λ x => as_byte(place_of(heap, x.f.name))))) }
+        }
+    }
+}

@@ -33,6 +33,15 @@ The processor guesses the `if`, and while it is right, nothing waits. This is `t
 **So not always.** In `\btheorem\b` something begins at each word, the guess is wrong all the time, and it costs a half more. Whoever makes the table can count: in how many of 256 bytes does `stays` hold, or better, in how many of the first 4,096 bytes of the file.
 A pattern with a word in it doesn't need this loop at all, but [the word first](search-looks-around-the-word-and-not-at-the-line.md).
 
+**The theorem is there**, 40 lines, in the same file:
+
+```heather
+theorem table_from_is(…, back: ∀ b: u8, ∀ there: b.toNat() < len(stays), ¬(stays[b] = 0) → ByteTable::step(class, next, start, b) = start):
+    table_from(stays, class, next, start, xs, n, from, fits, all) = find_line(class, next, start, xs, n, from, fits)
+```
+
+So `next_line` holds for the new loop after one rewrite.
+
 ## Done when
 
-`find_line` has both loops, with one theorem: if `stays[b]` is only set where the step leads back to the start, both find the same. The search chooses one of them, and in [the race](../bench/search/README.md) no pattern gets slower.
+Both loops are in the library with this theorem. The search chooses one of them, and in [the race](../bench/search/README.md) no pattern gets slower.

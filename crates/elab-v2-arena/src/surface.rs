@@ -29,6 +29,17 @@ impl Module {
 }
 
 impl Elab<'_, '_> {
+    /// The parser gives `xs ++ ys`, `∃` and `¬` a name, and something in scope can be called the same, such as a
+    /// constructor `Exists`. The sign means the one of the library all the same. Without a library it is that name.
+    fn meant_by_sign(&self, name: s::Name) -> Option<u32> {
+        let text = self.ast[name.kind];
+        if !matches!(text, notation::CONCAT | "Exists" | "Not") { return None }
+        let token = self.ast.tokens.get(self.ast.tokens.partition_point(|t| t.span.start < name.span.start))?;
+        if !matches!(token.kind, s::Kind::Concat | s::Kind::Exists | s::Kind::Not) { return None }
+        if text == notation::CONCAT { return self.module.called_by(text).ok().flatten() }
+        self.module.library("std::core::logic", text)
+    }
+
     /// Whether a path is the name of the declaration that is being made, or of
     /// one that is made together with it.
     pub(super) fn is_own(&self, path: &[s::Name]) -> bool {
@@ -405,6 +416,10 @@ impl Elab<'_, '_> {
                 }
             }
             &X::Known(id) => {
+                global = Some(id);
+                self.global(id, levels)?
+            }
+            X::Path(p) if let [name] = p.as_slice() && let Some(id) = self.meant_by_sign(*name) => {
                 global = Some(id);
                 self.global(id, levels)?
             }

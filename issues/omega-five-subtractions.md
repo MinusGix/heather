@@ -4,7 +4,7 @@ status: open
 labels: [omega,tactics,arithmetic,diagnostics]
 area: tactics
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 Four different subtractions on `ℕ` are fine, and five are not:
@@ -34,3 +34,7 @@ subtraction less.
 ## Done when
 
 - `five` checks, or the error says that there are too many subtractions, and names them.
+
+## Log
+
+- 2026-12-25: Also slow before it gives up. In `line_around` (lib/std/text/lines.hthr) four subtractions were in the context, and each `by omega` took 1 to 1.5 s, 17 s in all, since every one of them splits all four. With `have ⟨p, place⟩ := Nat::apart(on)`, which gives the difference a name (`from + p = i`), the same proof takes 1.7 s. A subtraction that the goal has nothing to do with should not be split.

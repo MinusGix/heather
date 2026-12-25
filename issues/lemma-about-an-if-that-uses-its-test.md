@@ -67,3 +67,12 @@ So a program that reads `xs[i]` under a test can't use the rules in `lib/std/cos
 proof, and `binary_search.hthr` ends with `match size` instead of a test.
 
 [[definition-branch-equations]] is about naming a branch without writing it out, and [[if-evidence-proof-by-cases]] about a test in a goal.
+
+**A round of a `while` has the same gap**, since `xs[i]` uses the test. Until this is mended, take the step in the goal, with `if h: _`:
+
+```heather
+rw(find_line::loop_eq(class, next, start, xs, n, from, fits, row, i));
+if h: _ { Refl() } else { false_elim(h(more)) }                                  // checks
+```
+
+where `(find_line::loop_eq(…)).trans(Condition::taken(more))` is refused, with an expected and a found type that print the same. `one_round` and `no_round` in [parts.hthr](../bench/search/parts.hthr) are such lemmas.
