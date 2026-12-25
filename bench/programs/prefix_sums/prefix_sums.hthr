@@ -3,8 +3,8 @@ import std::word;
 import std::data::list::buffer;
 
 fn prefix_sums(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → List<u32> {
-    let mut a = Buffer::mk(xs, fits);
-    let mut total = 0;
+    let mut a := Buffer::mk(xs, fits);
+    let mut total := 0;
     for i in n {
         total := total + a[i];
         a[i] := total;

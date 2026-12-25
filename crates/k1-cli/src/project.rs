@@ -16,6 +16,8 @@ pub struct Project {
     pub name: String,
     /// The functions for `heather build`, as `module::function`.
     pub exports: Vec<Text>,
+    /// The profile that `heather build` chooses by: a name, or a file beside `heather.toml`.
+    pub processor: Option<Text>,
     source: String,
 }
 
@@ -122,7 +124,7 @@ fn is_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
-fn read(source: &str) -> Refused<(String, Vec<Text>)> {
+fn read(source: &str) -> Refused<(String, Vec<Text>, Option<Text>)> {
     let entries = Toml { source, at: 0 }.entries()?;
     // A project for another version may use keys that this one doesn't know,
     // so its version is the first thing to say.
@@ -137,7 +139,7 @@ fn read(source: &str) -> Refused<(String, Vec<Text>)> {
             }
         }
     }
-    let (mut name, mut exports) = (None, Vec::new());
+    let (mut name, mut exports, mut processor) = (None, Vec::new(), None);
     for Entry { table, key, value } in entries {
         match (&*table, &*key.text, value) {
             ("package", "name", Value::Text(text)) => {
@@ -146,10 +148,12 @@ fn read(source: &str) -> Refused<(String, Vec<Text>)> {
             }
             ("package", "heather", Value::Text(_)) => {}
             ("build", "exports", Value::List(list)) => exports = list,
+            ("build", "processor", Value::Text(text)) => processor = Some(text),
             ("package", "name" | "heather", _) => return Err((key.span, format!("`{}` takes one text, such as {} = \"…\"", key.text, key.text))),
+            ("build", "processor", _) => return Err((key.span, "`processor` takes one text, such as processor = \"processor.toml\"".into())),
             ("build", "exports", _) => return Err((key.span, "`exports` takes a list, such as exports = [\"main::sum\"]".into())),
             _ => {
-                let known: &[&str] = if table == "package" { &["name", "heather"] } else { &["exports"] };
+                let known: &[&str] = if table == "package" { &["name", "heather"] } else { &["exports", "processor"] };
                 let hint = match nearest(&key.text, known.iter().copied()) {
                     Some(near) => format!("Did you mean `{near}`?"),
                     None => format!("`[{table}]` has {}.", known.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(" and ")),
@@ -159,7 +163,7 @@ fn read(source: &str) -> Refused<(String, Vec<Text>)> {
         }
     }
     let name = name.ok_or_else(|| (Span { start: 0, end: 0 }, "the project has no name\nAdd `name = \"…\"` under `[package]`.".to_owned()))?;
-    Ok((name, exports))
+    Ok((name, exports, processor))
 }
 
 /// The nearest folder with a `heather.toml`, from this one up.
@@ -176,7 +180,7 @@ impl Project {
         let file = dir.join(FILE);
         let source = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", label(&file)))?;
         match read(&source) {
-            Ok((name, exports)) => Ok(Some(Self { dir, name, exports, source })),
+            Ok((name, exports, processor)) => Ok(Some(Self { dir, name, exports, processor, source })),
             Err((span, message)) => Err(diagnostic(&label(&file), &source, span, &message)),
         }
     }
@@ -305,8 +309,9 @@ mod tests {
 
     #[test]
     fn a_whole_file() {
-        let source = "# ours\n[package]\nname = \"a-b\" # short\n\n[build]\nexports = [\n  \"main::f\", # one\n  \"util::g\",\n]\n";
-        let (name, exports) = read(source).ok().unwrap();
+        let source = "# ours\n[package]\nname = \"a-b\" # short\n\n[build]\nexports = [\n  \"main::f\", # one\n  \"util::g\",\n]\nprocessor = \"mine.toml\"\n";
+        let (name, exports, processor) = read(source).ok().unwrap();
+        assert_eq!(processor.map(|p| p.text).as_deref(), Some("mine.toml"));
         assert_eq!((&*name, exports.iter().map(|e| &*e.text).collect::<Vec<_>>()), ("a-b", vec!["main::f", "util::g"]));
     }
 
@@ -325,6 +330,7 @@ mod tests {
             ("[package]\n", "1:1", "Add `name = \"…\"` under `[package]`."),
             ("[build]\nexports = \"main::f\"", "2:1", "`exports` takes a list"),
             ("[build]\nexports = [\"a\" \"b\"]", "2:16", "expected `,` or `]`"),
+            ("[build]\nprocessor = [\"zen3\"]", "2:1", "`processor` takes one text"),
             ("[targets.main]", "1:2", "heather.toml has `[package]` and `[build]`."),
             ("name = \"a\"", "1:1", "Put `[package]` above it."),
             // Keys of another version are its own business.

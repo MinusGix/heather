@@ -112,7 +112,7 @@ namespace Native {
         }
     }
 
-    fn part_areas({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), grows: Grows(A.at_), r: Range, inside: Range::Inside(r, later_range), sound: Rights::Sound(own.with_range(r)), may': ℕ → Bool, no: may'(0) = false) → Areas(own.with_range(r), part_frame(f, r, sound), may') {
+    fn part_areas({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), grows: Grows(A.at_), r: Range, inside: r.Inside(later_range), sound: Rights::Sound(own.with_range(r)), may': ℕ → Bool, no: may'(0) = false) → Areas(own.with_range(r), part_frame(f, r, sound), may') {
         let far := A.clear(grows);
         let g := part_frame(f, r, sound);
         have mine: CanWrite(g, r) := (λ a in_ => Rights::or_right(_, _, leb_true(_, _, in_)), λ a on_stack in_ => far.frame(a, on_stack, inside(a, in_)));
@@ -121,7 +121,7 @@ namespace Native {
         Areas::mk(part_area(A.at_(0), r), λ i j other can => match i generalizing (other, can) {
             0 => impossible_ft(Eq::trans(no, can)),
             i + 1 => match j generalizing (other) {
-                0 => buffer_or_none(λ(q: Range) => Range::Apart(q, A.at_(0)), r, _, same(Succ(i), first_own), λ a in_ bad => far.areas(0)(a, bad, inside(a, in_)), λ a in_ _ => not_nowhere(a, in_)),
+                0 => buffer_or_none(λ(q: Range) => q.Apart(A.at_(0)), r, _, same(Succ(i), first_own), λ a in_ bad => far.areas(0)(a, bad, inside(a, in_)), λ a in_ _ => not_nowhere(a, in_)),
                 j + 1 => one_apart(r, _, _, same(Succ(i), first_own), same(Succ(j), first_own), not_nowhere, not_nowhere, both_first(Succ(i), Succ(j), other))
             }
         }, λ i => match i {

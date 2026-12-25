@@ -57,7 +57,7 @@ namespace Native {
             fn old_main_args → InHeap::Old_main(there_args, plans_args, olds_args, 2047) { InHeap::Old_main::mk(passes_args, Refl(), by omega, by omega, λ _ => main_does, λ _ o from stack _ _ => main_args_runs(o, from, stack)) }
 
             // Whatever the command line is, and whatever else is on the stack.
-            theorem starts_with_args(code: Compiled, o: World, texts: List<Text>, filled: Filled(Room::mk(Width::w64, 2048, true), texts)): ∃ r: Vals(back_types(true, [Lent::output, Lent::errors])), Returns(program_of(InHeap::memory_parts(there_args, plans_args, olds_args)))((InHeap::program_with(there_args, plans_args, olds_args, 2047, code)).routine(), main_given(Room::mk(Width::w64, 2048, true), [Lent::output, Lent::errors], filled, o), Inl(r)) × InHeap::Ends_so(there_args, Inl(main_does(o)), r, InHeap::Room_short(there_args, olds_args, args_given(true, [Lent::output, Lent::errors], filled.from, filled.stack, o))) { InHeap::starts_in_memory(code, old_main_args, o, texts, filled) }
+            theorem starts_with_args(code: Compiled, o: World, texts: List<Text>, filled: Filled(Room::mk(Width::w64, 2048, true, 0), texts)): ∃ r: Vals(back_types(true, [Lent::output, Lent::errors])), Returns(program_of(InHeap::memory_parts(there_args, plans_args, olds_args)))((InHeap::program_with(there_args, plans_args, olds_args, 2047, code)).routine(), main_given(Room::mk(Width::w64, 2048, true, 0), [Lent::output, Lent::errors], filled, o), Inl(r)) × InHeap::Ends_so(there_args, Inl(main_does(o)), r, InHeap::Room_short(there_args, olds_args, args_given(true, [Lent::output, Lent::errors], filled.from, filled.stack, o))) { InHeap::starts_in_memory(code, old_main_args, o, texts, filled) }
         }
     }
 }

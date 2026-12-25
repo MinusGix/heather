@@ -20,7 +20,7 @@ fn is_space(c: u8) → Bool { c == b' ' }
 // `p`, and the spaces after it.
 fn word<A>(p: Parser<u8, A>) → Parser<u8, A> { p.before((Parser::one_of(is_space, "a space")).many().quiet()) }
 
-fn sign(c: u8, name: String) → Parser<u8, u8> { word(Parser::one_of(λ d => d == c, name)) }
+fn sign(c: u8, name: String) → Parser<u8, u8> { word(Parser::one_of(λ d => d = c, name)) }
 
 fn open() → Parser<u8, u8> { sign(b'[', "`[`") }
 
@@ -43,7 +43,7 @@ fn numbers() → Parser<u8, List<ℕ>> {
 theorem try_it: numbers().whole(b"[1, 2 ,30 ]") = Ok([1, 2, 30]) { Refl() }
 
 // Where it stopped, and what could have stood there.
-fn says(text: Text) → Option<Pair<ℕ, List<String>>> {
+fn says(text: Text) → Option<ℕ × List<String>> {
     match numbers().whole(text) {
         Ok(_) => None,
         Err(e) => Some((e.at.offset, e.expected)),
@@ -74,7 +74,7 @@ theorem number_words({ t: Text }, { n: ℕ }): number().Word(t, n) ↔ IsNumber(
 theorem next_words({ t: Text }, { n: ℕ }): (comma().then(number())).Word(t, n) ↔ IsNext(t, n) { by ground(IsNext, IsNumber, Spaced) }
 
 theorem inside_words({ t: Text }, { ns: List<ℕ> }): (number().separated(comma())).Word(t, ns) ↔ Parser::Separated(IsNumber, IsNext, t, ns) {
-    by ground(Parser::Separated, Parser::First, IsNumber, Spaced, Parser::Each::iff(V := (comma().then(number())).Word, λ _ _ => next_words))
+    by ground(Parser::Separated, Parser::First, IsNumber, Spaced, Parser::Each::iff(V := (comma().then(number())).Word(), λ _ _ => next_words))
 }
 
 // A text is read as these numbers if it is a list of them.

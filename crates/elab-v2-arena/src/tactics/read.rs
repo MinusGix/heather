@@ -12,7 +12,7 @@
 use super::*;
 use crate::{blame::{Blamed, Form, Text}, ensure, solve::Node as N};
 use heather_k1::{hash::{HashMap, HashSet}, nesting};
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 mod choice;
 mod facts;
@@ -21,6 +21,7 @@ mod guard;
 mod lanes;
 mod native;
 mod rule;
+mod shared;
 mod terms;
 mod view;
 use facts::{Asking, Facts};
@@ -64,6 +65,9 @@ enum To {
     Each(Rc<Vec<usize>>),
     /// The value is a pass of a loop: around again, or out with a result.
     Turn { again: usize, state: Fun, done: Rc<Dest> },
+    /// The value is `None` for an arm that stands in several places, and the code for that is behind
+    /// a label. `Some(r)` is a result. The blocks that are used up on a way to the label are gone there.
+    Or { other: usize, gone: Rc<RefCell<Vec<usize>>>, done: Rc<Dest> },
 }
 
 /// Code, the proof that it computes `value`, and what it leaves with.
@@ -118,6 +122,10 @@ struct Reader<'e, 'a, 'b> {
     log: Vec<Undo>,
     /// Where blocks were that the code has changed or handed on. See [Self::block_at].
     gone: HashSet<usize>,
+    /// Whether a term needs one of its variables when it runs, as [Self::asks_for] says.
+    asked: HashMap<(Local, u32, bool), bool>,
+    /// Arms that stand in several places and can't be read behind a label.
+    apart: HashSet<Local>,
     /// The same for all code that was read, also where the scope has ended.
     used: Vec<usize>,
     /// Whether blocks can be read at all. If not, nothing has to be in order. See [Self::in_order].
@@ -139,8 +147,6 @@ struct Reader<'e, 'a, 'b> {
     placed: Vec<Key>,
     /// Rules by the function whose applications they read.
     rules: HashMap<u32, Vec<Rc<Rule>>>,
-    /// The equations about `f(e)` for any `f`, by the function in `e`. They say how a match on `e` goes on.
-    matches: HashMap<u32, Rc<Rule>>,
     /// The functions with native code, and the declaration that has it.
     natives: HashMap<u32, Vec<(Vec<Local>, u32)>>,
     /// The native functions that were called.
@@ -201,6 +207,8 @@ impl Elab<'_, '_> {
         };
         self.resolve()?;
         self.a.fuel = crate::CERTIFICATE_GAS;
+        // A `main` is read with all that it calls, in one piece. `cat` takes 10 million steps.
+        self.a.levels.raise(2 * crate::GAS as usize);
         let goal = self.a.zonk(goal)?;
         let (native, guard, args) = {
             let mut t = Terms::new(self, d)?;
@@ -243,7 +251,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             ("std::world::disk", "LinuxDisk", Lent::Disk)]
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let (thing, space) = (t.el.module.library("std::world::thing", "Thing"), t.el.module.library("std::memory::space", "Space"));
-        let mut reader = Self { t, known: HashMap::default(), log: vec![], gone: HashSet::default(), used: vec![], blocks: false, wanted: None, early: HashMap::default(), too_late: HashSet::default(), again: false, outside: 0, uses: HashMap::default(), own_uses: Rc::default(), placed: vec![], rules: HashMap::default(), matches: HashMap::default(), natives: HashMap::default(),
+        let mut reader = Self { t, known: HashMap::default(), log: vec![], gone: HashSet::default(), asked: HashMap::default(), apart: HashSet::default(), used: vec![], blocks: false, wanted: None, early: HashMap::default(), too_late: HashSet::default(), again: false, outside: 0, uses: HashMap::default(), own_uses: Rc::default(), placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
             called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, option, word, lanes, to_nat, lent, space, thing, no_case };
         reader.load()?;
         reader.blocks = reader.t.el.module.known("native::slots::Native::Form::new_block").is_some();
@@ -373,7 +381,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn literal(&mut self, n: Local) -> Result<Option<u64>> {
         // The length of a table can take millions of steps. The kernel is fast, and it
         // works out both sides of a product before it gives an answer.
-        if matches!(self.t.el.a.get(n), N::App(..) | N::Global(..)) && self.t.el.a.is_closed(n)
+        if matches!(self.t.el.a.get(n), N::App(..) | N::Global(..) | N::Succ(..)) && self.t.el.a.is_closed(n)
             && let Some(times) = self.t.el.state().omega.as_ref().map(|laws| laws.mul)
         {
             let (times, one) = (self.t.global_id(times)?, self.t.put(N::Lit(1))?);
@@ -1147,6 +1155,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             To::Label(k) => To::Label(k + by),
             To::Each(ks) => To::Each(ks.iter().map(|k| k + by).collect::<Vec<_>>().into()),
             To::Turn { again, state, done } => To::Turn { again: again + by, state: *state, done: Rc::new(self.inner(done, new)?) },
+            To::Or { other, gone, done } => To::Or { other: other + by, gone: Rc::clone(gone), done: Rc::new(self.inner(done, new)?) },
         };
         self.dest_of(outs, to, out)
     }
@@ -1245,6 +1254,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 Err(view) => self.end(view, ty, line, dest),
             }
         }
+        if let Some(whole) = self.whole_match(&view)? && let Some(read) = self.shared(whole, ty, line, dest)? { return Ok(read) }
         match (view, &dest.to) {
             (View::Run(_, Run::Cases(cases)), _) if cases.family == self.boolean => self.branch(*cases, ty, line, dest),
             (View::Run(_, Run::Cases(cases)), _) => match self.inward(&cases, ty, line, dest)? {
@@ -1277,6 +1287,17 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let k = labels[(id - self.t.el.module.families[&family].first_constructor()) as usize];
                 let (x, at) = self.made(id, ls, head, params, &fields, line)?;
                 self.jump(k, &at, x, line, dest)
+            }
+            (View::Make { head, params, fields }, To::Or { other, gone, done }) => {
+                let x = self.t.apply(head, &params)?;
+                let Some(field) = fields.first() else {
+                    gone.borrow_mut().extend(&self.gone);
+                    return self.jump(*other, &[], x, line, dest)
+                };
+                let rest = self.tail(Exp { head: field.clone(), args: vec![] }, params[0], line.scope.clone(), done)?;
+                let (y, proof) = (self.t.at(rest.value)?, self.t.at(rest.proof)?);
+                let x = self.t.apply(x, &[y])?;
+                self.done(rest.code, proof, x, dest)
             }
             (View::Make { head, params, fields }, To::Turn { again, state, done }) => {
                 let N::Global(id, _) = self.t.el.a.get(head) else { unreachable!() };

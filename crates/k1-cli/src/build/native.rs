@@ -148,7 +148,7 @@ fn rules(without: Option<&str>) -> String {
         Some(name) => (format!(" but `{name}`"), format!("Native::Optimize::rules_without({}, by rules)", short_literal(name))),
         None => (String::new(), "by rules".into()),
     };
-    format!("    // What the optimizer may use: every `rule theorem` in scope{but}.\n    fn rules → Native::Optimize::Rules() {{ {all} }}\n")
+    format!("    // What the optimizer may use: every `rule theorem` in scope{but}.\n    fn rules → Native::Optimize::Rules {{ {all} }}\n")
 }
 
 /// `first_own` in `lib/native/outside.hthr`: the number of a routine's first buffer.
@@ -275,6 +275,8 @@ struct Questions {
     stuck: RefCell<Option<Stuck>>,
     /// The generic functions of the program, with the types that they are called with.
     given: RefCell<BTreeSet<String>>,
+    /// Whether this program gets a memory. See [Self::better].
+    has_memory: Cell<bool>,
 }
 
 /// Whether a module can be named in an `import`. A file called `by` or `a b` can't.
@@ -330,7 +332,7 @@ impl Questions {
         imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
         files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, refused: vec![] });
         let exports = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
-        Ok(Self { files, modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
+        Ok(Self { files, modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), has_memory: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
     }
 
     /// The name of a declaration as someone knows it who wrote its file.
@@ -379,11 +381,18 @@ impl Questions {
         proof.replacen(&routines::import(), &chosen, 1)
     }
 
-    /// What the reader says if there is no code. If a function calls itself, a routine helps.
+    /// What the reader says if there is no code. If a function calls itself, a routine helps, and if reading takes too
+    /// much, one for a part of it does.
     fn unread(&self, client: &Client<'_>, module: &str, before: &str, path: &str, why: String) -> String {
         let name = why.split_once("can't make code for `").and_then(|(_, rest)| rest.split_once("`: this function calls itself"));
-        if let Some((name, _)) = name {
-            *self.stuck.borrow_mut() = Some(Stuck::CallsItself(name.to_owned(), module.to_owned()));
+        let stuck = match name {
+            Some((name, _)) => Some(Stuck::CallsItself(name.to_owned(), module.to_owned())),
+            // The function that Linux starts isn't one of the source.
+            None if why.contains("exceeded its limit (fuel)") => Some(Stuck::TooLarge(self.exports.iter().find(|e| *e == path).unwrap_or(&self.exports[0]).clone())),
+            None => None,
+        };
+        if stuck.is_some() {
+            *self.stuck.borrow_mut() = stuck;
             if let Ok(trial) = ask(client, "find the types of its calls", &self.question(&format!("{before}    fn types → {path} = {path} {{ Refl() }}\n"))) { self.learn(&trial, trial.len() - 1) }
         }
         why

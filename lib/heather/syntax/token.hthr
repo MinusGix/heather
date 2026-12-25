@@ -1,7 +1,13 @@
 // What the tokens of Heather look like: for each kind the texts that it stands for.
 //
-// A token is the longest text that some kind has, and of two kinds with the same text the one that stands first
-// in `table`. The lexer that everyone uses, `crates/syntax-v2/src/lex.rs`, cuts by the same rule.
+//     let é := 1;      Let  Name  Define  Number  Semi
+//
+// The table below is all there is to know, with one rule: **a token is the longest text that some kind has**, and of two
+// kinds with the same text it is the one that stands first. So `fns` is one name and not `fn` and `s`, and `fn` is a
+// word and not a name. The lexer that everyone uses, `crates/syntax-v2/src/lex.rs`, cuts by the same rule.
+//
+// `lexer.hthr` reads a text by this table, `right.hthr` proves that there is only one way to do it, and
+// `machine.hthr` does it fast.
 import std::text::letters;
 import std::text::regex::munch;
 import std::text::regex::written;
@@ -110,8 +116,28 @@ inductive Kind {
 fn Kind::signs_outside_ascii → String { "¬←→↔∃∘∣∥∧∨≈≠≤≥≫⊢⊥⟨⟩" }
 
 fn Char::stands_for(c: Char) → ℕ {
-    if c.code < 0x80 { if c.code = 11 || c.code = 12 { ' '.code } else { c.code } } else if c.is_letter() && c != 'ᵀ' { 'λ'.code } else if c.is_numeral() { '²'.code } else if c.is_white() { ' '.code } else if c ∈ Kind::signs_outside_ascii.chars { c.code } else { '#'.code }
+    if c.code < 0x80 {
+        // Two rare ones that move the page and not the line.
+        if c.code = 11 || c.code = 12 { ' '.code } else { c.code }
+    } else if c.is_letter() && c != 'ᵀ' {
+        'λ'.code
+    } else if c.is_numeral() {
+        '²'.code
+    } else if c.is_white() {
+        ' '.code
+    } else if c ∈ Kind::signs_outside_ascii.chars {
+        c.code
+    } else {
+        '#'.code
+    }
 }
+
+// For the examples: by these rules, each of the texts has this kind, or none.
+fn Rules::kinds_of(rules: Rules(Kind), texts: List<String>) → List<Option<Kind>> { texts.map(λ text => rules.kind_of(text.chars.map(Char::stands_for))) }
+
+fn Rules::Have(rules: Rules(Kind), kind: Kind, texts: List<String>) → Sort { rules.kinds_of(texts) = texts.map(λ _ => Some(kind)) }
+
+fn Rules::HaveNot(rules: Rules(Kind), texts: List<String>) → Sort { rules.kinds_of(texts) = texts.map(λ _ => None) }
 
 namespace Kind {
     fn words → Rules(Kind) {
@@ -141,6 +167,11 @@ namespace Kind {
     // `x`, `b'` and `λ`, and `⊥`.
     fn names → Rules(Kind) { [(Name, Regex::of("[A-Za-z_λ][A-Za-z0-9_'λ²]*")), (Name, ["⊥"])] }
 
+    theorem names::such_as:
+        names.Have(Name, ["x", "x'", "b'", "_x2", "λ", "é₁", "x²", "⊥"])
+        ∧ names.HaveNot(["2x", "'x", "xᵀ", "x-y"])
+    { ⟨Refl(), Refl()⟩ }
+
     // `1_000`, `8u16`, `1.5` and `2e-3`, and the same in base 16, 8 and 2. The power in base 16 begins with `p`.
     fn numbers → Rules(Kind) {
         [
@@ -155,6 +186,12 @@ namespace Kind {
             (Broken, Regex::of("0[xXoObB][A-Za-z0-9_]*")),
         ]
     }
+
+    theorem numbers::such_as:
+        numbers.Have(Number, ["0", "1_000", "8u16", "1.5", "2e-3", "0xff", "0xffu8", "0x1.8p3", "0o17", "0b1010"])
+        ∧ numbers.Have(Broken, ["1__2", "0b12", "0x"])
+        ∧ numbers.HaveNot(["1.", ".5", "-1", "1e", "8u"])
+    { ⟨Refl(), Refl(), Refl()⟩ }
 
     // What stands between the quotes of a text. After a `\` comes any character.
     fn inside → Regex { Regex::of("([^\"\\\n\r]|\\\\[^\n\r])*") }
@@ -191,6 +228,12 @@ namespace Kind {
         ]
     }
 
+    theorem texts::such_as:
+        texts.Have(Text, ["\"\"", "\"a \\\" b\"", "b\"a\"", "'c'", "'\\n'", "'\\u{e9}'", "b'c'"])
+        ∧ texts.Have(Broken, ["\"no end", "\"no end \\"])
+        ∧ texts.HaveNot(["''", "'ab'", "'\\u{d800}'"])
+    { ⟨Refl(), Refl(), Refl()⟩ }
+
     // `f"…"`, up to the first value or up to the end.
     fn formats → Rules(Kind) {
         [
@@ -199,6 +242,12 @@ namespace Kind {
             (Broken, Regex::row([["f\""], between, ["", "\\"]])),
         ]
     }
+
+    theorem formats::such_as:
+        formats.Have(Format, ["f\"\"", "f\"a {{ b\""])
+        ∧ formats.Have(FormatStart, ["f\"{", "f\"a {{ {"])
+        ∧ formats.Have(Broken, ["f\"no end"])
+    { ⟨Refl(), Refl(), Refl()⟩ }
 
     // What the `}` begins that ends a value. Any other `}` is a sign.
     fn after_value → Rules(Kind) {
@@ -209,8 +258,21 @@ namespace Kind {
         ]
     }
 
+    theorem after_value::such_as:
+        after_value.Have(FormatEnd, ["}\"", "} b\""])
+        ∧ after_value.Have(FormatMiddle, ["}{", "} and {"])
+        ∧ after_value.Have(Broken, ["}", "} no end"])
+    { ⟨Refl(), Refl(), Refl()⟩ }
+
     // White space, and `// …` up to the end of the line.
     fn blanks → Rules(Kind) { [(Space, Regex::of("[ \t]+")), (NewLine, ["\n", "\r"]), (Comment, Regex::of("//[^\n\r]*"))] }
+
+    theorem blanks::such_as:
+        blanks.Have(Space, [" ", " \t "])
+        ∧ blanks.Have(NewLine, ["\n", "\r"])
+        ∧ blanks.Have(Comment, ["//", "// a b"])
+        ∧ blanks.HaveNot([" \n", "// a\n"])
+    { ⟨Refl(), Refl(), Refl(), Refl()⟩ }
 
     // All but `}`. The order matters for the few texts that two kinds have: `fn` is a word before it is a name,
     // `b'a'` is a text before it is a name, and `12` is a number before it is something broken.

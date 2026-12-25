@@ -56,7 +56,10 @@ namespace Native {
     fn room_stored(r: Room) → List<Elf::Stored> {
         match r.count {
             0 => [],
-            _ + 1 => [Elf::Stored::mk(room_at, Elf::May::write, [], r.bytes())]
+            _ + 1 => match r.behind {
+                0 => [Elf::Stored::mk(room_at, Elf::May::write, [], r.bytes())],
+                _ + 1 => [Elf::Stored::mk(second_at, Elf::May::write, [], r.behind), Elf::Stored::mk(room_at, Elf::May::write, [], r.bytes())]
+            }
         }
     }
 
@@ -69,9 +72,15 @@ namespace Native {
 
     theorem room_is(r: Room): room_stored(r).map(Elf::Stored::segment).map(Part::of) = room_part(r) {
         match r {
-            Room::mk(w, count, args) => match count {
+            Room::mk(w, count, args, behind) => match count {
                 0 => Refl(),
-                n + 1 => map_eq(λ(bytes: List<u8>) => [x86::Thread::Image::Part { start: room_at, use: Use::write, bytes: bytes }], _, _, only_zeros((Room::mk(w, Succ(n), args)).bytes()))
+                n + 1 => {
+                    let part := λ(start: ℕ)(bytes: List<u8>) => x86::Thread::Image::Part { start: start, use: Use::write, bytes: bytes };
+                    match behind {
+                        0 => map_eq(λ(bytes: List<u8>) => [part(room_at, bytes)], _, _, only_zeros((Room::mk(w, Succ(n), args, 0)).bytes())),
+                        j + 1 => cong_args(λ(second, first: List<u8>) => [part(second_at, second), part(room_at, first)], only_zeros(Succ(j)), only_zeros((Room::mk(w, Succ(n), args, 0)).bytes()))
+                    }
+                }
             }
         }
     }
@@ -108,6 +117,13 @@ namespace Native {
             there: IsPart(self.parts, self.routine()),
             returns: (o: World) → (words: List<Text>) → (m: Filled(self.room, words)) → Returns(program_of(self.parts))(self.routine(), main_given(self.room, self.lent, m, o), Inl(main(words, o)))
         }
+
+        // What the routine does if `main` gives `after`. That is a call of `main` with all that it gets, and the proof about a program
+        // goes from one such call to the next: two calls are compared by what they are given, and nobody runs the program.
+        fn Gives<R: Sort>(self: Standalone, o: World, { words: List<Text> }, m: Filled(self.room, words), after: R, back: R → Vals(back_types(self.status, self.lent))) → Sort { Returns(program_of(self.parts))(self.routine(), main_given(self.room, self.lent, m, o), Inl(back(after))) }
+
+        // The same call with something else that is equal.
+        theorem gives_at<X: Sort, R: Sort>(self: Standalone, { o: World }, { words: List<Text> }, { m: Filled(self.room, words) }, { back: R → Vals(back_types(self.status, self.lent)) }, { x, y: X }, f: X → R, is: x = y, h: self.Gives(o, m, f(x), back)): self.Gives(o, m, f(y), back) { along(λ x => self.Gives(o, m, f(x), back), is, h) }
 
         // It asks for what `main` asks for, and then for its end.
         fn plan(self: Standalone, main: self.Main(), words: List<Text>) → World::Plan { main_plan(self.lent, self.status, main(words)) }

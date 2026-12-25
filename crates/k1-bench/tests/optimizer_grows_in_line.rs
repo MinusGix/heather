@@ -37,7 +37,8 @@ const ROWS: &[Row] = &[
     ("hash", |e, n, y, _| format!("(({e} + {y}) * 31 + {n})"), 50),
     ("digits", |e, _, y, _| format!("({e} * 10 + ({y} - 48))"), 50),
     // `x - x / 10 * 10` mentions `x` twice, and has to be worth it however long the row before it is.
-    ("remainders", |e, _, y, _| format!("({e} % 10 + {y})"), 128),
+    // The large number of the product by which it divides is there once, for all of them.
+    ("remainders", |e, _, y, _| format!("({e} % 10 + {y})"), 113),
     // Variables alone.
     ("sum", |e, _, y, _| format!("({e} + {y})"), 16),
     ("shared", |e, _, y, z| format!("(({e} & {y}) ⊕ (x & {z}))"), 36),

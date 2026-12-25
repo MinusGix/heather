@@ -72,7 +72,7 @@ theorem Bits::minus_one(x: Bits(64)): x - bv(1, 64) = x.sub_bits(BitVec::zero(n 
     eq_subst_r(λ(x: Bits(64)) => x.sub(bv(1, 64)) = x.sub_bits(BitVec::zero(n := 64), true), BitVec::cons_head_tail(x), parts(x.head_bit(), x.tail_bits()))
 }
 
-theorem Bits::lowest_cleared(x: Bits(64), some: beq(x, bv(0, 64)) = false): Succ(BitVec::count_ones(x & (x - bv(1, 64)))) = BitVec::count_ones(x) { map_eq(λ(y: Bits(64)) => Succ(BitVec::count_ones(x & y)), _, _, minus_one(x)).trans(BitVec::one_fewer(x, λ e => impossible_ft(Eq::trans(some, eq_subst_r(λ(y: Bits(64)) => beq(y, bv(0, 64)), e.symm, Refl()))))) }
+theorem Bits::lowest_cleared(x: Bits(64), some: beq(x, bv(0, 64)) = false): Succ((x & (x - bv(1, 64))).count_ones()) = x.count_ones() { map_eq(λ(y: Bits(64)) => Succ(BitVec::count_ones(x & y)), _, _, minus_one(x)).trans(BitVec::one_fewer(x, λ e => impossible_ft(Eq::trans(some, eq_subst_r(λ(y: Bits(64)) => beq(y, bv(0, 64)), e.symm, Refl()))))) }
 
 theorem Bits::is_zero(x: Bits(64), h: beq(x, bv(0, 64))): x = BitVec::zero(n := 64) { BitVec::toNat_inj(x, bv(0, 64), same_sound(_, _, h)) }
 

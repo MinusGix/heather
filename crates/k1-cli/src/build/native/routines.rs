@@ -5,7 +5,7 @@
 //! So there are three reasons for a routine:
 //!
 //! - A function calls itself. It can't be written into anything.
-//! - A function is too much for one proof. Then the largest one that it calls becomes a routine, outside of
+//! - A function is too much for one proof, or to read. Then the largest one that it calls becomes a routine, outside of
 //!   loops if there is one.
 //! - A function takes more than half of what one proof may take, and with another one cut out the largest
 //!   proof takes at most two thirds. What helps less isn't cut out, since code without the call is faster.
@@ -32,7 +32,7 @@ const TRIED: usize = 2;
 /// Why another choice could be better.
 #[derive(Clone)]
 pub(super) enum Stuck {
-    /// The proof about the code of this one takes too many steps.
+    /// The proof about the code of this one takes too many steps, or reading it does.
     TooLarge(String),
     /// It takes this many, which is much.
     Much(String, u64),
@@ -146,9 +146,10 @@ impl Questions {
         }
     }
 
-    /// Whether another choice could be better, now that the kernel has compiled this one.
+    /// Whether another choice could be better, now that the kernel has compiled this one. In a program with a
+    /// memory a try takes much longer than a smaller proof could save.
     pub fn better(&self, path: &str, steps: u64) -> Option<Stuck> {
-        if self.choice.settled || steps <= MUCH { return None }
+        if self.choice.settled || steps <= MUCH || self.has_memory.get() { return None }
         let much = Stuck::Much(path.to_owned(), steps);
         Functions::of(self).next(&much, &self.choice).is_some().then_some(much)
     }

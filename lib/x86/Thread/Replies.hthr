@@ -131,9 +131,9 @@ namespace Linux {
     }
 
     theorem overlay_same(mem, seen: Bytewise, start: Linear, size: ℕ, filled: Bytewise, outside: (la: Linear) → Fills::within(start, size, la) = false → filled(la) = mem(la), inside: (la: Linear) → Fills::within(start, size, la) → seen(la) = filled(la), la: Linear): filled(la) = overlay(mem, start, size, bytes(seen, start, size))(la) {
-        have each: (b: Bool) → (Fills::within(start, size, la) = b) → (filled(la) = if b { List::getD(bytes(seen, start, size), Bits::toNat(la - start), bv(0, 8)) } else { mem(la) }) := λ b at => match b {
+        have each: (b: Bool) → (Fills::within(start, size, la) = b) → (filled(la) = if b { bytes(seen, start, size).getD(Bits::toNat(la - start), bv(0, 8)) } else { mem(la) }) := λ b at => match b {
             true => {
-                have here: List::getD(bytes(seen, start, size), Bits::toNat(la - start), bv(0, 8)) = seen(start + bv(Bits::toNat(la - start), 64)) := bytes_at(seen, start, size, _, le_of_leb(_, _, at), _);
+                have here: bytes(seen, start, size).getD(Bits::toNat(la - start), bv(0, 8)) = seen(start + bv(Bits::toNat(la - start), 64)) := bytes_at(seen, start, size, _, le_of_leb(_, _, at), _);
                 here.trans(map_eq(seen, _, _, Linear::reach(start, la)).trans(inside(la, at)))
             },
             false => outside(la, at)

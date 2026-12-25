@@ -66,6 +66,7 @@ Proofs, library and tests:
 - [`Index(xs)`](library/index-design.md): a place in a list, a matrix or a map as a value, and what happens to it when the list changes. A trial, with a question for Minus.
 - [Matrices](library/matrices-design.md): the function for proofs and the rows for programs, sizes in the type, and what the language lacks for them.
 - [Searching text for a pattern](library/text-search-design.md): what `^`, `$` and `\b` mean, a table of bytes for any automaton, and a search with vector registers, with one theorem for all of them.
+- [The parser of Heather in Heather](library/parser-in-heather-plan.md): a plan in three passes, one theorem for the tree, and how it lies in memory. The lexer is there.
 - [What the surface is getting](library/surface-plan.md): the notation, tactics and names being brought back or improved, and where each stands.
 - [The spelling pass](library/spelling-pass.md): the plan for writing all of `lib/` in the agreed spelling at once, and how to show that nothing else changed.
 - [Testing generated terms](testing-generated-terms.md): the axes a test of generated terms varies.

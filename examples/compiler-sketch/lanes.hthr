@@ -24,7 +24,7 @@ theorem find_by_32_or_8(xs: List<u8>, c: u8): Bytes::find_by(32, xs, c) = Bytes:
 fn mixed(h, x: u64) → u64 { (h ⊕ x) * 1099511628211 }
 
 fn hash(xs: List<u64>) → u64 {
-    let mut h = 14695981039346656037;
+    let mut h := 14695981039346656037;
     for x in xs {
         h := mixed(h, x);
     }
@@ -40,7 +40,7 @@ fn one → Float(binary32()) { FFin(Finite::mk(false, pow(2, 23), 126, ())) }
 
 fn tiny → Float(binary32()) { FFin(Finite::mk(false, pow(2, 23), 102, ())) }
 
-fn magnitude(x: Float(binary32())) → Nat {
+fn magnitude(x: Float(binary32())) → ℕ {
     match x {
         FFin(a) => a.mag,
         Inf(_, _) => 0,
@@ -49,7 +49,7 @@ fn magnitude(x: Float(binary32())) → Nat {
 }
 
 // `1 + tiny` is rounded to `1`, and `tiny + tiny` isn't lost.
-theorem plus_in_order: plus(plus(one(), tiny()), tiny()) ≠ plus(one(), plus(tiny(), tiny())) {
+theorem plus_in_order: plus(plus(one, tiny), tiny) ≠ plus(one, plus(tiny, tiny)) {
     λ h => {
         have same: pow(2, 23) = pow(2, 23) + 1 := cong_fn(magnitude, h);
         by omega

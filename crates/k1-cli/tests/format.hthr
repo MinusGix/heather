@@ -7,9 +7,9 @@ import std::tactic::ground;
 fn complain<E: Write>(errors: &mut E, name: Text, why: Error) → Result<Unit, Error> { errors.write(f"cat: {name}: {why}\n") }
 
 theorem complain_tells<E: Writes>(errors: E, name: Text, why: Error): {
-    let was := errors.text;
+    let was := errors.text();
     let answer := complain(&mut errors, name, why);
-    Told(errors.text, was ++ f"cat: {name}: {why}\n", answer)
+    Told(errors.text(), was ++ f"cat: {name}: {why}\n", answer)
 } { E.adds(errors, _) }
 
 // It means its parts joined.

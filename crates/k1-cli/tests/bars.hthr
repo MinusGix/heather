@@ -133,7 +133,7 @@ fn found(k, n: ℕ, h: k < n) → ℕ { entry(n, k, _) }
 
 fn found_in_bars(k, n: ℕ, h: ∥k < n∥) → ℕ { bare(k, n, _) }
 
-theorem left_out(k, n: ℕ, h: k < n): ∥k < Succ(n)∥ { kept() }
+theorem left_out(k, n: ℕ, h: k < n): ∥k < Succ(n)∥ { kept }
 
 // ## Lists
 

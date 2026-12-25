@@ -51,15 +51,12 @@ fn statements(files: &[files::Source], dir: &str) -> Found {
 /// Statements whose text says something else, or nothing. The kernel decides
 /// that, so another spelling of the same statement is not here. Shorten this
 /// list, never extend it: a new entry means that errors now show a wrong term.
-const EXCEPTIONS: [(&str, &str); 3] = [
+const EXCEPTIONS: [(&str, &str); 2] = [
     // The type of a finished call no longer has holes, so a later argument
     // can't give it a plainer name (issues/type-names-in-finished-calls.md).
     ("x86::Thread::Machine::Words::some_bytes", "`Byte` instead of `Bits(8)`"),
     // No arm of the `match` gives both parameters of its type.
     ("k1::kernel::laws::Kernel::expect_bit", "blocked conversion"),
-    // Both names mean `BitVec(…)`, and the text has neither. It goes when `Slots` and `Block` are one
-    // type (issues/native-reads-the-library-vector.md).
-    ("native::slots::Native::Form::new_block", "`Native::Owning::Held_item` instead of `BitVec`"),
 ];
 
 fn check(area: &str, root: &str, dir: &str) {
@@ -129,8 +126,8 @@ axiom uses_a_fact(a, b: Nat): (if h: a < b { below(a, b, h) } else { 0 }) == 0;
 axiom conditions(a, b: Nat, c: Bool): (if a != b && !(c || a <= b) { 1 } else if c { 2 } else { 3 }) == 0;
 axiom changed(c: Counter): c with { log = Cons(1, c.log) } == c;
 fn Path → Sort { List<Nat> }
-axiom type_of_the_constructor(n: Nat, x, y: Path()): Cons(n, x) == y;
-axiom type_of_the_rest(n: Nat, x, y: Path()): [n, ..x] == y;
+axiom type_of_the_constructor(n: Nat, x, y: Path): Cons(n, x) == y;
+axiom type_of_the_rest(n: Nat, x, y: Path): [n, ..x] == y;
 axiom changed_type(p: Pair<Nat, Nat>): Pair::mk(p.fst, true) == Pair::mk(p.fst, false);
 axiom nested(f: (Nat -> Nat) -> Nat -> Nat, g: Nat -> Nat): f(|x| f(g, x), 3) == f(f(g), 2);
 axiom functions: (|x: Nat, y: Nat| x - y - (x - 1)) == |x: Nat, y: Nat| x * (y + 1) * 2;

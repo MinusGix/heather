@@ -3,7 +3,7 @@ import std::word;
 import std::data::list::buffer;
 
 fn copy_bytes(to, from: List<u8>, n: u64, room: n.toNat() <= to.len(), fits: n.toNat() <= from.len()) → List<u8> {
-    let mut out = Buffer::mk(to, room);
+    let mut out := Buffer::mk(to, room);
     for i in n {
         out[i] := from[i];
     }
@@ -11,14 +11,14 @@ fn copy_bytes(to, from: List<u8>, n: u64, room: n.toNat() <= to.len(), fits: n.t
 }
 
 // The first `n` bytes come from `from`, and the rest stay as they were.
-theorem copy_bytes_copies(to, from: List<u8>, n: u64, room: n.toNat() <= to.len(), fits: n.toNat() <= from.len(), k: Nat): let out = copy_bytes(to, from, n, room, fits); (k < n.toNat() → out.get(k) == from.get(k)) ∧ (n.toNat() <= k → out.get(k) == to.get(k)) {
+theorem copy_bytes_copies(to, from: List<u8>, n: u64, room: n.toNat() <= to.len(), fits: n.toNat() <= from.len(), k: ℕ): let out := copy_bytes(to, from, n, room, fits); (k < n.toNat() → out.get(k) = from.get(k)) ∧ (n.toNat() <= k → out.get(k) = to.get(k)) {
     apply Loop::repeat_rule(copy_bytes::loop(to, from, n, room, fits), Refl(),
-        λ s => s.fst <= n ∧ (k < s.fst.toNat() → s.snd.items.get(k) == from.get(k)) ∧ (s.fst.toNat() <= k → s.snd.items.get(k) == to.get(k)),
-        λ out => (k < n.toNat() → out.items.get(k) == from.get(k)) ∧ (n.toNat() <= k → out.items.get(k) == to.get(k)),
+        λ s => s.fst <= n ∧ (k < s.fst.toNat() → s.snd.items.get(k) = from.get(k)) ∧ (s.fst.toNat() <= k → s.snd.items.get(k) = to.get(k)),
+        λ out => (k < n.toNat() → out.items.get(k) = from.get(k)) ∧ (n.toNat() <= k → out.items.get(k) = to.get(k)),
         s = (0, Buffer::mk(to, room)), start = ⟨by omega, λ h => false_elim(below_zero(k, h)), λ h => Refl()⟩);
     ?keeps := λ s more before => {
         have less: s.fst < n := more;
-        have next: (s.fst + 1).toNat() == s.fst.toNat() + 1 := by omega;
+        have next: (s.fst + 1).toNat() = s.fst.toNat() + 1 := by omega;
         ⟨by omega,
             λ h => if here: k == s.fst.toNat() {
                 rw(here);

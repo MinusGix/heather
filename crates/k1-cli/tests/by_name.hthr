@@ -103,7 +103,7 @@ theorem grouped<A>(x, y, z: List<A>): (x ++ y) ++ ([] ++ z) = x ++ (y ++ z) { by
 
 theorem without_by<A>(f: List<A> → List<A>, x, y: List<A>): f(x ++ y) ++ (x ++ []) = f(x ++ y) ++ x { lists }
 
-theorem of_numbers(x: List<Nat>): (x ++ x) ++ x = x ++ (x ++ x) { by lists() }
+theorem of_numbers(x: List<Nat>): (x ++ x) ++ x = x ++ (x ++ x) { by lists }
 
 // # Equal sums in any commutative ring. `ring` does this too, and says the same.
 fn show_product<K>(xs: List<K>, m: RingMono) → List<Part<K>> {

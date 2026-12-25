@@ -63,7 +63,7 @@ fn pass::native → Native(pass_with) { by read }
 namespace Native {
     fn pass_parts → List<Part> { [part(fill::native), part(write::native), part(Output::write::native), part(pass::native)] }
 
-    fn pass_program → Standalone { Standalone::in_one(Target::usual, usual_rules, pass_parts, pass::native.routine.name, Room::mk(Width::w8, 4096, false), [Lent::input, Lent::output], true) }
+    fn pass_program → Standalone { Standalone::in_one(Target::usual, usual_rules, pass_parts, pass::native.routine.name, Room::mk(Width::w8, 4096, false, 0), [Lent::input, Lent::output], true) }
 
     // The kernel runs the compiler for this. With one `Refl()` the elaborator would do it first,
     // and it may take a tenth of the steps.

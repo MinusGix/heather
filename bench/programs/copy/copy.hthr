@@ -5,6 +5,6 @@ import std::data::list::copied;
 fn copy(to, from: List<u8>) → List<u8> { copy_over(to, from) }
 
 // What both have comes from `from`, and what is past its end stays as it was.
-theorem copy_copies(to, from: List<u8>, k: Nat, there: k < to.len(), some: k < from.len()): copy(to, from).get(k) == from.get(k) { copied_at(to, from, k, there, some) }
+theorem copy_copies(to, from: List<u8>, k: ℕ, there: k < to.len(), some: k < from.len()): copy(to, from).get(k) = from.get(k) { copied_at(to, from, k, there, some) }
 
-theorem copy_keeps(to, from: List<u8>, k: Nat, past: from.len() <= k): copy(to, from).get(k) == to.get(k) { copied_past(to, from, k, past) }
+theorem copy_keeps(to, from: List<u8>, k: ℕ, past: from.len() <= k): copy(to, from).get(k) = to.get(k) { copied_past(to, from, k, past) }

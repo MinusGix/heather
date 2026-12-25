@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# The compiled lexer from lib/heather/syntax beside the Rust one, on all of lib/ as one text. bench/lexer/README.md has
+# the last answer. It takes half a minute, and nothing else should run meanwhile.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo build --quiet --release -p heather-k1-cli --bin heather
+at=$(mktemp -d)
+trap 'rm -r "$at"' EXIT
+MEMORY_GIB=12 CPU_SECONDS=600 scripts/capped target/release/heather build lib/heather/syntax/compiled.hthr --root lib --cache target/k1-cache \
+  --export lex --obj "$at/lexer.o" > /dev/null
+rustc --edition 2024 -O -C link-arg="$at/lexer.o" -o "$at/race" bench/lexer/race.rs
+git ls-files -z 'lib/*.hthr' | xargs -0 cat > "$at/lib.hthr"
+"$at/race" "$at/lib.hthr"

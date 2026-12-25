@@ -11,11 +11,11 @@ import forest;
 
 // The root of `x`. Each number on the way gets the parent of its parent, so the next way is shorter.
 // `left` ends the walk even if the parents go in a circle, which they never do.
-fn root(k: Nat, parents: &mut Buffer(u32, k), n, x: u64, fits: n.toNat() <= k) → u64 {
-    let mut at = x;
-    let mut left = n;
+fn root(k: ℕ, parents: &mut Buffer(u32, k), n, x: u64, fits: n.toNat() <= k) → u64 {
+    let mut at := x;
+    let mut left := n;
     while 0 < left && at < n decreases left.toNat() {
-        let up = parents[at].resize(64);
+        let up := parents[at].resize(64);
         if up < n && up != at {
             parents[at] := parents[up];
             at := up;
@@ -35,7 +35,7 @@ theorem up_get({ k: ℕ }, { parents: Buffer(u32, k) }, { i: ℕ }, { h: i < k }
 
 // The same as a word of 64 bits.
 theorem next_is({ k: ℕ }, { parents: Buffer(u32, k) }, { i: ℕ }, { h: i < k }): ((Buffer::get(k, parents, i, h)).resize(64)).toNat() = up(parents, i) {
-    have here: (Buffer::get(k, parents, i, h)).toNat() = up(parents, i) := up_get();
+    have here: (Buffer::get(k, parents, i, h)).toNat() = up(parents, i) := up_get;
     by omega
 }
 
@@ -45,9 +45,9 @@ theorem up_set({ k: ℕ }, { parents: Buffer(u32, k) }, { p: ℕ }, { v: u32 }, 
 
 // The parent of `j` is stored at `i`.
 theorem put_next({ k: ℕ }, { parents: Buffer(u32, k) }, { i, j, p: ℕ }, { in_i: i < k }, { in_j: j < k }, is: j = p): Put(up(parents), up(Buffer::set(k, parents, i, Buffer::get(k, parents, j, in_j), in_i)), i, up(parents, p)) {
-    have found: (Buffer::get(k, parents, j, in_j)).toNat() = up(parents, j) := up_get();
+    have found: (Buffer::get(k, parents, j, in_j)).toNat() = up(parents, j) := up_get;
     rw(-is, -found);
-    up_set()
+    up_set
 }
 
 // What one round of `root` does, without words: `at` gets the parent of its parent, and the walk goes on at the old one.
@@ -117,14 +117,14 @@ theorem climbs({ k: ℕ }, { n: u64 }, { now: Buffer(u32, k) }, { at, left: u64 
     Climbs(k, n.toNat(), now, at, left, Buffer::set(k, now, at.toNat(), Buffer::get(k, now, next.toNat(), in_j), again), next, left - 1)
 } {
     let next := (Buffer::get(k, now, at.toNat(), in_i)).resize(64);
-    have is: next.toNat() = up(now, at.toNat()) := next_is();
+    have is: next.toNat() = up(now, at.toNat()) := next_is;
     have low: next < n := on.left;
     Climbs { low: by omega, higher: λ own => on.right(BitVec::toNat_inj(next, at, chain(is, own))), is: is, one: one_less(more), put: put_next(is) }
 }
 
 theorem stays({ k: ℕ }, { n: u64 }, { now: Buffer(u32, k) }, { at: u64 }, { in_i: at.toNat() < k }, off: ¬((Buffer::get(k, now, at.toNat(), in_i)).resize(64) < n ∧ (Buffer::get(k, now, at.toNat(), in_i)).resize(64) != at)): Stays(k, n.toNat(), now, at, now, at) {
     let next := (Buffer::get(k, now, at.toNat(), in_i)).resize(64);
-    have is: next.toNat() = up(now, at.toNat()) := next_is();
+    have is: next.toNat() = up(now, at.toNat()) := next_is;
     Stays { own: λ low => if at_top: next = at { by omega } else { match off(⟨by omega, at_top⟩) {} }, parents: Refl(), place: Refl() }
 }
 

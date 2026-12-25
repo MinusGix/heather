@@ -31,14 +31,14 @@ namespace Linux {
         }
     }
 
-    theorem text_reads({ own: Rights }, { mem: Bytewise }, t: List<Byte>, start: Linear, text: Text(own, mem, start, t)): Rights::Reads(own, Range(start = start, size = List::length(t))) { λ la has => eq_subst_r(λ(a: Linear) => Rights::Readable(own, a), Linear::reach(start, la), text_at(t, start, Bits::toNat(la - start), text, has)) }
+    theorem text_reads({ own: Rights }, { mem: Bytewise }, t: List<Byte>, start: Linear, text: Text(own, mem, start, t)): own.Reads(Range(start = start, size = t.length())) { λ la has => eq_subst_r(λ(a: Linear) => own.Readable(a), Linear::reach(start, la), text_at(t, start, Bits::toNat(la - start), text, has)) }
 
     // A thread at a SYSCALL that writes the text `t` to a file.
     record Writing(own: Rights, v: View, file: Bits(64), t: List<Byte>) {
         here: SysCall::Here(own, v),
         number: v.gpr.rax = bv(1, 64),
         file: v.gpr.rdi = file,
-        size: Bits::toNat(v.gpr.rdx) = List::length(t),
+        size: v.gpr.rdx.toNat() = t.length(),
         text: Text(own, v.mem, v.gpr.rsi, t),
     }
 
