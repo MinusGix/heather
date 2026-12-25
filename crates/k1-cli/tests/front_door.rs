@@ -30,7 +30,7 @@ struct Checkout(PathBuf);
 impl Checkout {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("heather-front-door-{}-{name}", std::process::id())).join("heather");
-        for path in ["lib/std", "lib/native", "lib/x86", "examples/first-steps", "examples/compiler-sketch", "examples/index-sketch", "examples/tactics-sketch", "examples/loops-sketch", "examples/world", "examples/mathematics", "book/src/examples", "web/worlds"] {
+        for path in ["lib/std", "lib/native", "lib/heather", "lib/x86", "examples/first-steps", "examples/compiler-sketch", "examples/index-sketch", "examples/tactics-sketch", "examples/loops-sketch", "examples/world", "examples/mathematics", "book/src/examples", "web/worlds"] {
             copy(&Path::new(REPO).join(path), &dir.join(path));
         }
         fs::create_dir_all(dir.join("target/release")).unwrap();
