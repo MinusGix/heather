@@ -1,143 +1,117 @@
-import self::contracts;
+// Failures: which one is shown if there are several, and whether a choice may go on after one.
+import self::core;
+import std::core;
+import std::data::list::list;
+import std::tactic::ground;
 
-// Mark a diagnostic committed while keeping its position and expectations.
-fn committed<T>(source: List<T>, error: ParserFailure<T>(source)) → ParserFailure<T>(source) { error with { retry = Committed } }
-
-fn commit_decision<T>(source: List<T>, a, b: Nat, error: ParserFailure<T>(source), d: Or::<a < b, (a < b) → Empty>) → ParserFailure<T>(source) {
-    match d {
-        Inl(_) => committed(source, error),
-        Inr(_) => error,
+namespace Parser<T>({ text: List<T> }) {
+    // Of two failures the one further on says more. At the same place, both count. Whether a choice
+    // may go on is said by the second one.
+    fn Failure::or(e, other: Failure(text)) → Failure(text) {
+        if e.at.offset < other.at.offset { other } else if other.at.offset < e.at.offset { e with { retry = other.retry } } else { other with { expected = e.expected ++ other.expected } }
     }
-}
 
-// Add commitment when middle is strictly later than begin.
-fn commit_offsets<T>(source: List<T>, begin, middle: Nat, error: ParserFailure<T>(source)) → ParserFailure<T>(source) { commit_decision(source, begin, middle, error, nat_le_dec(Succ(begin), middle)) }
-
-// Apply the commitment caused by movement across a parsed prefix.
-fn commit_after<T>(source: List<T>, begin, middle: Cursor<T>(source), error: ParserFailure<T>(source)) → ParserFailure<T>(source) { commit_offsets(source, begin.offset, middle.offset, error) }
-
-// Make a failure retryable while preserving its diagnostic; preserve successful replies.
-fn attempt_at<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)) → ParserReply<T, A>(source, begin) {
-    match r {
-        Err(e) => Err(e with { retry = Retryable }),
-        Ok(s) => Ok(s)
+    // The same, where there may be none.
+    fn Failure::also(a, b: Option<Failure(text)>) → Option<Failure(text)> {
+        match a {
+            None => b,
+            Some(x) => Some(match b {
+                None => x,
+                Some(y) => x.or(y),
+            }),
+        }
     }
-}
 
-// Allow an enclosing choice to retry after p fails, including after consumed input.
-// For example, choice(attempt(word), identifier) can fall back after a partial word match.
-fn attempt<T, A>(p: Parser<T, A>) → Parser<T, A> { Parser::transform(p, attempt_at) }
-
-// Mark a failed reply committed and preserve successful replies.
-fn ParserReply::commit_at<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)) → ParserReply<T, A>(source, begin) {
-    match r {
-        Err(e) => Err(committed(source, e)),
-        Ok(s) => Ok(s)
+    // A failure after something that had stopped.
+    fn Failure::past(stopped: Option<Failure(text)>, e: Failure(text)) → Failure(text) {
+        match stopped {
+            None => e,
+            Some(x) => x.or(e),
+        }
     }
-}
 
-// Make p's failures committed so an enclosing choice cannot retry them.
-// A successful commit(p) does not commit a later failure; this is not a persistent cut.
-fn commit<T, A>(p: Parser<T, A>) → Parser<T, A> { Parser::transform(p, ParserReply::commit_at) }
+    theorem Failure::or_or(a, b, c: Failure(text)): a.or(b).or(c) = a.or(b.or(c)) { by ground(or, append_assoc) }
 
-// Append a missing expected-token code, preserving the order of existing codes.
-fn insert_expected(code: Nat, expected: List<Nat>) → List<Nat> {
-    match expected {
-        Nil => [code],
-        Cons(head, tail) with (ih) => match same(code, head) {
-            true => Cons(head, tail),
-            false => Cons(head, ih),
+    theorem Failure::past_retry(stopped: Option<Failure(text)>, e: Failure(text)): (Failure::past(stopped, e)).retry = e.retry {
+        match stopped {
+            None => Refl(),
+            Some(_) => by ground(or),
+        }
+    }
+
+    // Whether a choice may go on has no part in what is shown.
+    theorem Failure::past_with(stopped: Option<Failure(text)>, e: Failure(text), r, now: Retry): (Failure::past(stopped, e with { retry = r })) with { retry = now } = (Failure::past(stopped, e)) with { retry = now } {
+        match stopped {
+            None => Refl(),
+            Some(_) => by ground(or),
+        }
+    }
+
+    theorem Failure::also_none(a: Option<Failure(text)>): Failure::also(a, None) = a {
+        match a {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem Failure::also_also(a, b, c: Option<Failure(text)>): Failure::also(Failure::also(a, b), c) = Failure::also(a, Failure::also(b, c)) {
+        match (a, b, c) {
+            (None, _, _) => Refl(),
+            (Some(_), None, _) => Refl(),
+            (Some(_), Some(_), None) => Refl(),
+            (Some(x), Some(y), Some(z)) => cong(Some, _, _, Failure::or_or(x, y, z)),
+        }
+    }
+
+    theorem Failure::past_past(a, b: Option<Failure(text)>, e: Failure(text)): Failure::past(a, Failure::past(b, e)) = Failure::past(Failure::also(a, b), e) {
+        match (a, b) {
+            (None, _) => Refl(),
+            (Some(_), None) => Refl(),
+            (Some(x), Some(y)) => (Failure::or_or(x, y, e)).symm,
         }
     }
 }
 
-theorem insert_expected_present_deeper(): insert_expected(2, [1, 2, 3]) == [1, 2, 3] { Refl() }
+// # What a parser says and does when it fails
 
-// Add the right-hand expectations to the left, suppressing newly introduced duplicates.
-fn merge_expected(left, right: List<Nat>) → List<Nat> {
-    match right generalizing (left) {
-        Nil => left,
-        Cons(code, tail) with (ih) => ih(insert_expected(code, left))
+namespace Parser<T, A> {
+    // If `p` fails, a choice may still try its other branch, however far `p` came.
+    fn attempt(p: Parser<T, A>) → Parser<T, A> {
+        Parser {
+            run: λ _ begin => match p.run(begin) {
+                Ok(s) => Ok(s),
+                Err(e) => Err(e with { retry = Retryable }),
+            }
+        }
     }
-}
 
-// Keep the farther diagnostic, merging expectations in left-to-right order on ties.
-// The resulting retry status always comes from the right-hand failure.
-fn merge_error<T>(source: List<T>, left, right: ParserFailure<T>(source)) → ParserFailure<T>(source) {
-    match nat_le_dec(Succ(left.at.offset), right.at.offset) {
-        Inl(_) => right,
-        Inr(_) => match nat_le_dec(Succ(right.at.offset), left.at.offset) {
-            Inl(_) => left with { retry = right.retry },
-            Inr(_) => right with { expected = merge_expected(left.expected, right.expected) },
-        },
+    // If `p` fails, no choice around it goes on.
+    fn commit(p: Parser<T, A>) → Parser<T, A> {
+        Parser {
+            run: λ _ begin => match p.run(begin) {
+                Ok(s) => Ok(s),
+                Err(e) => Err(e with { retry = Committed }),
+            }
+        }
     }
-}
 
-// Making a failure retryable preserves the consumption bound on successes.
-theorem attempt_bound<T, A>(source: List<T>, begin: Cursor<T>(source), amount: Nat, r: ParserReply<T, A>(source, begin)): ParserBound(source, begin, amount, r) → ParserBound(source, begin, amount, attempt_at(source, begin, r)) {
-    match r {
-        Err(_) => |h: Unit| Triv,
-        Ok(s) => |h: begin.offset + amount <= s.end.offset| h
+    // `p`, and no message says that it could have gone on, as for spaces.
+    fn quiet(p: Parser<T, A>) → Parser<T, A> {
+        Parser {
+            run: λ _ begin => match p.run(begin) {
+                Ok(s) => Ok(s with { stopped = None }),
+                Err(e) => Err(e with { expected = [] }),
+            }
+        }
     }
-}
 
-// Transport a consumption certificate through attempt.
-fn attempt_consumes<T, A>(p: Parser<T, A>, amount: Nat, certificate: Consumes<T, A>(p, amount)) → Consumes<T, A>(attempt(p), amount) { Consumes::mk(|source: List<T>, begin: Cursor<T>(source)| attempt_bound(source, begin, amount, p.run(source, begin), certificate.bound(source, begin))) }
-
-// Applying attempt twice has the same observation as applying it once.
-theorem attempt_idempotent<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)): observe(source, begin, attempt_at(source, begin, attempt_at(source, begin, r))) == observe(source, begin, attempt_at(source, begin, r)) {
-    match r {
-        Err(_) => Refl(),
-        Ok(_) => Refl()
-    }
-}
-
-// Explicit commitment preserves consumption bounds on successes.
-theorem commit_bound<T, A>(source: List<T>, begin: Cursor<T>(source), amount: Nat, r: ParserReply<T, A>(source, begin)): ParserBound(source, begin, amount, r) → ParserBound(source, begin, amount, ParserReply::commit_at(source, begin, r)) {
-    match r {
-        Err(_) => |h: Unit| Triv,
-        Ok(s) => |h: begin.offset + amount <= s.end.offset| h
-    }
-}
-
-// Transport a consumption certificate through commit.
-fn commit_consumes<T, A>(p: Parser<T, A>, amount: Nat, proof: Consumes<T, A>(p, amount)) → Consumes<T, A>(commit(p), amount) { Consumes::mk(|source: List<T>, begin: Cursor<T>(source)| commit_bound(source, begin, amount, p.run(source, begin), proof.bound(source, begin))) }
-
-theorem commit_decision_later<T>(source: List<T>, a, b: Nat, error: ParserFailure<T>(source), d: Or::<a < b, (a < b) → Empty>, later: a < b): commit_decision(source, a, b, error, d) == committed(source, error) {
-    match d {
-        Inl(yes) => Refl(),
-        Inr(no) => false_elim(no(later))
-    }
-}
-
-theorem commit_decision_stayed<T>(source: List<T>, a, b: Nat, error: ParserFailure<T>(source), d: Or::<a < b, (a < b) → Empty>, stayed: a < b → Empty): commit_decision(source, a, b, error, d) == error {
-    match d {
-        Inl(yes) => false_elim(stayed(yes)),
-        Inr(no) => Refl()
-    }
-}
-
-// A strictly consuming prefix makes a later failure committed.
-theorem commit_later<T>(source: List<T>, a, b: Nat, error: ParserFailure<T>(source), later: a < b): commit_offsets(source, a, b, error) == committed(source, error) { commit_decision_later(source, a, b, error, nat_le_dec(Succ(a), b), later) }
-
-theorem commit_not_later<T>(source: List<T>, a, b: Nat, error: ParserFailure<T>(source), stayed: a < b → Empty): commit_offsets(source, a, b, error) == error { commit_decision_stayed(source, a, b, error, nat_le_dec(Succ(a), b), stayed) }
-
-theorem commit_same<T>(source: List<T>, offset: Nat, error: ParserFailure<T>(source)): commit_offsets(source, offset, offset, error) == error { commit_not_later(source, offset, offset, error, lt_irrefl(offset)) }
-
-// Committing twice retains the original diagnostic.
-theorem commit_absorbs<T>(source: List<T>, a, b: Nat, error: ParserFailure<T>(source)): committed(source, commit_offsets(source, a, b, error)) == committed(source, error) {
-    match nat_le_dec(Succ(a), b) {
-        Inl(_) => Refl(),
-        Inr(_) => Refl()
-    }
-}
-
-theorem no_total_progress(a, b, c: Nat, first: a < b → Empty, second: b < c → Empty, total: a < c): Empty { lt_irrefl(a, lt_of_lt_of_le(a, c, a, total, le_trans(c, b, a, le_of_not_lt(b, c, second), le_of_not_lt(a, b, first)))) }
-
-// If the first prefix made no progress, its endpoints coincide.
-theorem commit_chain<T>(source: List<T>, a, b, c: Nat, ab: a <= b, bc: b <= c, error: ParserFailure<T>(source)): commit_offsets(source, a, b, commit_offsets(source, b, c, error)) == commit_offsets(source, a, c, error) {
-    match nat_le_dec(Succ(a), b) {
-        Inl(first) => commit_absorbs(source, b, c, error).trans(commit_later(source, a, c, error, lt_of_lt_of_le(a, b, c, first, bc)).symm),
-        Inr(stayed) => J(|k: Nat, eq: a == k| commit_offsets(source, k, c, error) == commit_offsets(source, a, c, error), Refl(), le_antisym(a, b, ab, le_of_not_lt(a, b, stayed))),
+    // `p`, which a message calls `name` where it can't begin.
+    fn called(p: Parser<T, A>, name: String) → Parser<T, A> {
+        Parser {
+            run: λ _ begin => match p.run(begin) {
+                Ok(s) => Ok(s),
+                Err(e) => Err(if begin.offset < e.at.offset { e } else { e with { expected = [name] } }),
+            }
+        }
     }
 }

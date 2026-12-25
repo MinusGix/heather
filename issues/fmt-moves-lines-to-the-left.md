@@ -70,3 +70,7 @@ braces, `theorem b(…): { let m = …; … } { … }`, which the formatter leav
 ## Done when
 
 The three texts and both lambdas come back unchanged.
+
+## Where it stands
+
+The first text, the third, the list after a comment and `λ n (le: …)` are mended in the next layout (`Rules::mends` in `crates/syntax-v2/src/next.rs`), with a test. The second is as it should be: a sign that goes on with a chain stands under its first part. `λ(m: ℕ) =>` stays as all of `lib/` writes it. It is closed when `heather fmt` follows that ([[formatter-keeps-line-breaks]]).

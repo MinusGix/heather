@@ -73,11 +73,18 @@ namespace Native {
                 }
             }
 
-            // No operation makes a thing.
-            theorem op_no_thing(o: Native::Op): is_thing(native::op::Native::gives(o)) == false {
+            fn is_poke(o: Native::Op) → Bool {
+                match o {
+                    poke => true,
+                    _ => false
+                }
+            }
+
+            // No other operation makes a thing.
+            theorem op_no_thing(o: Native::Op, no: is_poke(o) == false): is_thing(native::op::Native::gives(o)) == false {
                 match b: is_block_op(o) {
                     false => plain_no_thing(_)((op_plain(o)(b)).snd),
-                    true => match o generalizing (b) {
+                    true => match o generalizing (b, no) {
                         owning(o) => match o generalizing (b) {
                             take_block(_) => Refl(),
                             write_block(_) => Refl(),
@@ -86,6 +93,8 @@ namespace Native {
                             part_of_block(_) => Refl(),
                             _ => impossible_tf(b.symm)
                         },
+                        peek => Refl(),
+                        poke => impossible_tf(no),
                         _ => impossible_tf(b.symm)
                     }
                 }
@@ -99,6 +108,17 @@ namespace Native {
                 match b {
                     true => f,
                     false => g
+                }
+            }
+
+            // And a word that is written asks for nothing.
+            theorem op_since(k: Lent, a: Value, { ts: Scope() }, e: Env(ts), o: Native::Op, xs: Native::Places(ts, native::op::Native::takes(o)), h: Scope_since(k, a, e.vals)): Since(k, a)(Value::mk(native::op::Native::gives(o), Native::compute(o)(Native::read(native::op::Native::takes(o), e)(xs)))) {
+                match b: is_poke(o) {
+                    false => since_other(k, a, _, op_no_thing(o, b)),
+                    true => match o generalizing (b, xs) {
+                        poke => (since_vals(k, a, e.vals, h, number_in(native::op::Native::takes(Native::Op::poke), xs))(_, numbers_there(e, native::op::Native::takes(Native::Op::poke))(xs))).fst,
+                        _ => impossible_tf(b.symm)
+                    }
                 }
             }
 
@@ -116,7 +136,7 @@ namespace Native {
                         let v = Native::read(us, e)(xs);
                         carry(|r: Left(outs)| All_since(k, a, (returned(outs)(r)).snd), _, _, go, carry(|p: Pair<Nat, List<Value>>| All_since(k, a, p.snd), _, _, (label_says(outs, us, l)(v)).symm, since_vals(k, a, e.vals, h, number_in(us, xs))(_, numbers_there(e, us)(xs))))
                     },
-                    set(outs, ts, o, xs, _) with (rest) => |e, r, h, go| rest(_, r, since_push(k, a, e.vals, _, h, since_other(k, a, _, op_no_thing(o))), go.snd),
+                    set(outs, ts, o, xs, _) with (rest) => |e, r, h, go| rest(_, r, since_push(k, a, e.vals, _, h, op_since(k, a, e, o, xs, h)), go.snd),
                     branch(outs, ts, c, _, _) with (yes, no) => |e, r, h| taken_to(Native::look(e, c), yes(e, r, h), no(e, r, h)),
                     block(outs, ts, us, first_, then_) with (first, then) => |e, r, h, go| {
                         let x = go.witness;

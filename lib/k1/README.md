@@ -39,7 +39,7 @@ distinguish a syntax error from a well-formed program rejected by elaboration.
 | elab | 172 | 37 | Name lookup, inference, match lowering, checked declaration sequences and examples |
 | entry.hthr | 8 | 2 | String and wire adapters, namespace checks |
 
-The 23 files contain 669 source declarations including 157 theorems,
+The 23 files contain 670 source declarations including 157 theorems,
 up from 448 and 109 in 14 files. Counts exclude imports, namespace
 wrappers, generated kernel slots and the standard library.
 

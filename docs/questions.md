@@ -9,7 +9,7 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Answered on 24 December
 
-165: `.` and `[^a]` are whole characters, and `\d`, `\w` and `\b` know ASCII for now. [Unicode for all of them](../issues/unicode-in-patterns.md) comes later, "in due time though! Important." The parser library takes [its new shape](../examples/compiler-sketch/parse.hthr). 164 leans to a type around `Regex`, but first a third way is tried: a `Regex` over any letters, in which a boundary is a letter too.
+165: `.` and `[^a]` are whole characters, and `\d`, `\w` and `\b` know ASCII for now. [Unicode for all of them](../issues/unicode-in-patterns.md) comes later, "in due time though! Important." The parser library takes [its new shape](../lib/std/parse/core.hthr). 164 leans to a type around `Regex`, but first a third way is tried: a `Regex` over any letters, in which a boundary is a letter too.
 
 204: Heather writes no function that counts, for now. With [an elaborator in Heather](library/counting-design.md#what-connects-a-program-with-its-function) a text is a value, and "this text compares at most so often" is a theorem about it, which is neater.
 
@@ -53,6 +53,12 @@ Lean has this as `example`, also without a name.
 - (a) `test`. *Recommended.*
 - (b) `test theorem name: …`, a theorem that isn't exported.
 - (c) A folder of its own for them, as was planned for the old toolchain. Then they no longer stand beside what they explain.
+
+#### 434. How is code laid out?
+
+`heather fmt` keeps every line break that an author made and never makes one, so one theorem has a line for each parameter, and the next is 190 characters long. [Eight rules to choose from](library/layout-design.md), each with code from a real file as it is and as it would be. All are built and wait for the choice, and for a moment in which `lib/` can be written again.
+
+*Recommended:* all of them. The first is that a head of more than 120 characters breaks by what its parameters are.
 
 ### Needs some thought, and holds up little
 
@@ -154,7 +160,7 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 
 ### How much work a program does
 
-A theorem can say how long a compiled program takes at most, such as `(13 * n + 8) * n + 1` operations for insertion sort. For loops that count up, Heather finds the number by itself. The number belongs to the compiled code, so it changes with the compiler.
+A theorem can say how long a compiled program takes at most, such as `(17 * n + 10) * n + 1` operations for insertion sort. For loops that count up, Heather finds the number by itself. The number belongs to the compiled code, so it changes with the compiler.
 [The reasons for each](library/cost-design.md#a-guard-and-the-complexity-of-a-method), with an example and what a textbook does.
 
 | | Question | Recommended | Waits |

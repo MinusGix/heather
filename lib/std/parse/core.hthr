@@ -1,121 +1,137 @@
-import std::data::list::list;
+// What a parser is: from a place in a text it reads a value and stops at a later place, or it
+// says what it would have needed.
+//
+// ```heather
+// fn pair() → Parser<u8, Pair<ℕ, ℕ>> {
+//     let a <- number();
+//     let _ <- comma();
+//     let b <- number();
+//     Parser::pure((a, b))
+// }
+// ```
+//
+// The parts are in combinators.hthr, primitives.hthr, repetition.hthr and recursion.hthr. Which texts
+// a parser reads is found by itself, and `whole_iff` in reader.hthr is the theorem about it.
+// examples/compiler-sketch/parse_numbers.hthr is a whole grammar.
+import std::core;
 import std::core::result;
+import std::data::list::facts;
+import std::data::list::list;
+import std::num::nat;
+import std::tactic::ground;
+import std::text::string;
 
-// A position bounded by, and indexed by, the particular source being parsed.
-struct Cursor<T>(source: List<T>) {
-    // Keep the source itself in the witness, even when lengths coincide.
-    identity: source == source,
-    offset: Nat,
-    within: offset <= len(source),
+// # Places
+
+// A place in `text`: how far it is, and what is left to read there.
+//
+// The offset is the length of the text without the rest, and still a field. `many` asks after each
+// item whether something was read, and would count all that is left each time. The checker then
+// runs out of steps before 800 items, and like this it reads 3200.
+struct Cursor<T>(text: List<T>) {
+    offset: ℕ,
+    rest: List<T>,
+    left: ∥drop(text, offset) = rest∥,
+    all: ∥len(rest) + offset = len(text)∥,
 }
 
-// Start at offset zero, with the entire source remaining.
-fn Cursor::start<T>(source: List<T>) → Cursor<T>(source) { Cursor::mk(Refl(), 0, nonneg(len(source))) }
+fn Cursor::start<T>(text: List<T>) → Cursor(text) { Cursor { offset: 0, rest: text, left: Squash::mk(drop_zero(text)), all: by omega } }
 
-// Return the source suffix beginning at this cursor.
-fn rest<T>(source: List<T>, c: Cursor<T>(source)) → List<T> { drop(source, c.offset) }
-
-// Step one token forwards using evidence that this cursor is not at the end.
-fn Cursor::advance<T>(source: List<T>, c: Cursor<T>(source), room: c.offset < len(source)) → Cursor<T>(source) { Cursor::mk(Refl(), Succ(c.offset), room) }
-
-// A parsed value and ending cursor, with evidence that parsing moved forwards or stayed put.
-struct Success<T, A>(source: List<T>, begin: Cursor<T>(source)) {
-    value: A,
-    end: Cursor<T>(source),
-    forward: begin.offset <= end.offset,
-}
-
-// Whether an enclosing choice may try its other branch after this failure.
-inductive ParserRetry {
-    Retryable,
-    Committed
-}
-
-// A diagnostic position and expected-token codes, with a separate retry decision.
-struct ParserFailure<T>(source: List<T>) {
-    at: Cursor<T>(source),
-    expected: List<Nat>,
-    retry: ParserRetry,
-}
-
-// A source-independent diagnostic suitable for reporting to a caller.
-struct ErrorView {
-    offset: Nat,
-    expected: List<Nat>,
-    retry: ParserRetry
-}
-
-// Either a success measured from begin, or a failure somewhere in the same source.
-fn ParserReply<T, A>(source: List<T>, begin: Cursor<T>(source)) → Sort { Result<Success<T, A>(source, begin), ParserFailure<T>(source)> }
-
-// Project a failure to its reportable offset, expectations, and retry status.
-fn ParserFailure::error_view<T>(source: List<T>, error: ParserFailure<T>(source)) → ErrorView { ErrorView::mk(error.at.offset, error.expected, error.retry) }
-
-// A parser that can start at any valid cursor over any source of tokens T.
-struct Parser<T, A> {
-    run: (source: List<T>) → (begin: Cursor<T>(source)) → ParserReply<T, A>(source, begin),
-}
-
-// Parse from the start and report the value or diagnostic; trailing input is allowed.
-// Use complete(p,expected) before run when the whole input must be consumed.
-fn Parser::run_start<T, A>(p: Parser<T, A>, source: List<T>) → Result<A, ErrorView> {
-    match p.run(source, Cursor::start(source)) {
-        Ok(s) => Ok(s.value),
-        Err(e) => Err(ParserFailure::error_view(source, e))
+namespace Cursor<T>({ text: List<T> }) {
+    // The next item, if the text doesn't end here.
+    fn item(c: Cursor(text)) → Option<T> {
+        match c.rest {
+            [] => None,
+            [x, .._] => Some(x),
+        }
     }
-}
 
-// Apply the transformation at the same source and starting cursor.
-fn Parser::transform<T, A, B>(p: Parser<T, A>, f: (source: List<T>) → (begin: Cursor<T>(source)) → ParserReply<T, A>(source, begin) → ParserReply<T, B>(source, begin)) → Parser<T, B> { Parser::mk(|source: List<T>, begin: Cursor<T>(source)| f(source, begin, p.run(source, begin))) }
-
-// Equality observes the result and position, not the forward witness.
-fn observe<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)) → Result<Pair<A, Nat>, ErrorView> {
-    match r {
-        Ok(s) => Ok((s.value, s.end.offset)),
-        Err(e) => Err(ParserFailure::error_view(source, e))
-    }
-}
-
-// The initial cursor's remainder is the original source, including open lists.
-theorem initial_rest<T>(source: List<T>): rest(source, Cursor::start(source)) == source { drop_zero(source) }
-
-// A stored remainder with evidence that it agrees with the source and cursor.
-struct CachedCursor<T>(source: List<T>) {
-    cursor: Cursor<T>(source),
-    suffix: List<T>,
-    coherent: suffix == rest(source, cursor),
-}
-
-// Store the current suffix together with its equality to rest(source,c).
-fn cache<T>(source: List<T>, c: Cursor<T>(source)) → CachedCursor<T>(source) { CachedCursor::mk(c, rest(source, c), Refl()) }
-
-// Recover the coherence proof relating a cached suffix to its source cursor.
-theorem cached_rest<T>(source: List<T>, c: CachedCursor<T>(source)): c.suffix == rest(source, c.cursor) { c.coherent }
-
-// Taking a suffix never increases the number of remaining tokens.
-theorem drop_length_le<T>(source: List<T>, n: Nat): len(drop(source, n)) <= len(source) {
-    match source generalizing (n) {
-        Nil => le_refl(0),
-        Cons(h, t) with (ih) => match n {
-            Zero => le_refl(Succ(len(t))),
-            Succ(k) => le_succ_r(len(drop(t, k)), len(t), ih(k)),
-        },
-    }
-}
-
-// Forward progress at a valid offset strictly shortens the remainder.
-theorem drop_length_strict<T>(source: List<T>, n, m: Nat): n < m → m <= len(source) → len(drop(source, m)) < len(drop(source, n)) {
-    match source generalizing (n, m) {
-        Nil => |smaller: n < m, within: m <= 0| false_elim(nat_succ_not_le_zero(n, le_trans(Succ(n), m, 0, smaller, within))),
-        Cons(h, t) with (ih) => match m {
-            Zero => |smaller: n < 0, within: 0 <= Succ(len(t))| false_elim(nat_succ_not_le_zero(n, smaller)),
-            Succ(j) => match n {
-                Zero => |smaller: 0 < Succ(j), within: Succ(j) <= Succ(len(t))| nat_lift_le(len(drop(t, j)), len(t), drop_length_le(t, j)),
-                Succ(i) => |smaller: Succ(i) < Succ(j), within: Succ(j) <= Succ(len(t))| ih(i, j, nat_lower_le(Succ(i), j, smaller), nat_lower_le(j, len(t), within)),
+    // Behind the next item. At the end of the text it stays there.
+    fn next(c: Cursor(text)) → Cursor(text) {
+        have left := c.left;
+        have all := c.all;
+        match here: c.rest {
+            [] => c,
+            [_, ..more] => {
+                have one: len(c.rest) = len(more) + 1 := by ground(here, len);
+                Cursor { offset: c.offset + 1, rest: more, left: squash_map(left, λ h => by ground(h, here, drop_succ(text, c.offset), drop_zero(more), drop)), all: by omega }
             },
-        },
+        }
+    }
+
+    theorem next_later(c: Cursor(text)): c.offset <= c.next().offset {
+        match c {
+            Cursor { offset, rest, .. } => match rest {
+                [] => le_refl(_),
+                [_, .._] => (by omega: offset <= offset + 1),
+            }
+        }
+    }
+
+    // Whoever has less left is further on.
+    theorem further({ a, b: Cursor(text) }, less: len(b.rest) < len(a.rest)): a.offset < b.offset {
+        have before := a.all;
+        have after := b.all;
+        by omega
+    }
+
+    theorem rest_iff({ c: Cursor(text) }, { x: T }, { more: List<T> }): c.rest = [x, ..more] ↔ c.item() = Some(x) ∧ c.next().rest = more {
+        match c {
+            Cursor { rest, .. } => match rest {
+                [] => ⟨λ h => by ground(h), λ h => by ground(h.left)⟩,
+                [_, .._] => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
+            }
+        }
+    }
+
+    theorem rest_empty_iff({ c: Cursor(text) }): c.rest = [] ↔ c.item() = None {
+        rw(item);
+        match c.rest {
+            [] => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            [_, .._] => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
+        }
     }
 }
 
-// Two consecutive suffix operations equal one at the summed offset.
-theorem drop_add<T>(source: List<T>, first, second: Nat): drop(source, first + second) == drop(drop(source, first), second) { drop_drop(source, first, second) }
+// # Parsers
+
+namespace Parser {
+    // Whether a choice may still try its other branch after a failure.
+    inductive Retry {
+        Retryable,
+        Committed
+    }
+
+    // `expected` says what could have stood at this place, such as "a digit".
+    struct Failure<T>(text: List<T>) {
+        at: Cursor(text),
+        expected: List<String>,
+        retry: Retry
+    }
+
+    // `stopped` is why it didn't go further, if something could have. After `[1` there may be a
+    // comma, so if the next parser fails there, that belongs into the message.
+    struct Success<T, A>(text: List<T>, begin: Cursor(text)) {
+        value: A,
+        end: Cursor(text),
+        stopped: Option<Failure(text)>,
+        forward: ∥begin.offset <= end.offset∥
+    }
+
+    fn Reply<T>({ text: List<T> }, begin: Cursor(text), A: Type) → Type { Result<Success<T, A>(text, begin), Failure(text)> }
+}
+
+// Reads an `A` from any place in any text of `T`s.
+struct Parser<T, A> {
+    run: { text: List<T> } → (begin: Cursor(text)) → Parser::Reply(begin, A)
+}
+
+namespace Parser {
+    // From the start. What comes after the `A` is not looked at. For that, see `whole`.
+    fn parse<T, A>(p: Parser<T, A>, text: List<T>) → Result<A, Failure(text)> {
+        match p.run(Cursor::start(text)) {
+            Ok(s) => Ok(s.value),
+            Err(e) => Err(e),
+        }
+    }
+}
