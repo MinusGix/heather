@@ -26,6 +26,8 @@ import std::data::bitvec::ring;
 import std::data::bitvec::loop;
 import std::data::lanes::core::{ Lanes, Lanes::load };
 import std::data::lanes::write::{ Lanes::put };
+import std::data::list::facts;
+import std::data::list::facts;
 import std::data::list::list;
 import std::data::list::loop;
 import std::data::list::words;
@@ -282,6 +284,41 @@ namespace Native {
 
         theorem all_before<A>(xs: List<A>, n: Nat, h: len(xs) <= n): take(xs, n) == xs { append_nil(take(xs, n)).symm.trans(mapped(|ys: List<A>| append(take(xs, n), ys), none_past(xs, n, h).symm)).trans(take_append_drop(xs, n)) }
 
+        // ## A match on a list
+        // `match xs { [] => none, [x, ..rest] => some(x, rest) }` asks for the length, and then `x` is `xs[0]` and `rest` the
+        // places from 1 on. The next match, on `rest`, asks for `xs[1]`. So all that a list needs is a length and places. The
+        // reader says itself where these apply, since a match isn't a function.
+        //
+        // An arm also gets what the match gives for `rest`. Only a function that goes on for the whole list needs that. And `use`
+        // is what is done with the result: a match in a match gives a function, and that is applied.
+        //
+        // `none` is a function too, though it gets nothing: it stands in several places here, and what stands in two places is
+        // computed before both of them. But only one arm runs, and it can write to a file.
+        fn rest_of_match<A, B>(xs: List<A>, none: Unit → B, some: A → List<A> → B → B) → B {
+            match xs {
+                Nil => none(()),
+                Cons(x, rest) with (all) => some(x, rest, all)
+            }
+        }
+
+        fn matched<A, B, C>(xs: List<A>, none: Unit → B, some: A → List<A> → B → B, use: B → C) → C { use(rest_of_match(xs, none, some)) }
+
+        fn some_from<A, B, C>(xs: List<A>, k: Nat, none: Unit → B, some: A → List<A> → B → B, use: B → C, h: leb(Succ(k), len(xs)) == true) → C { use(some(std::data::list::words::at(xs, k, le_of_leb(Succ(k), len(xs), h)), drop(xs, Succ(k)), rest_of_match(drop(xs, Succ(k)), none, some))) }
+
+        theorem match_from<A, B, C>(xs: List<A>, k: Nat, none: Unit → B, some: A → List<A> → B → B, use: B → C): matched(drop(xs, k), none, some, use) == by_test(leb(Succ(k), len(xs)), |h| some_from(xs, k, none, some, use, h), |_| use(none(()))) {
+            by_test_is(_, _, _, _, |h| mapped(|xs: List<A>| matched(xs, none, some, use), drop_here(xs, k, le_of_leb(Succ(k), len(xs), h))), |h| mapped(|xs: List<A>| matched(xs, none, some, use), drop_all(xs, k, not_le_of_leb(Succ(k), len(xs), h))))
+        }
+
+        theorem match_first<A, B, C>(xs: List<A>, none: Unit → B, some: A → List<A> → B → B, use: B → C): matched(xs, none, some, use) == by_test(leb(1, len(xs)), |h| some_from(xs, 0, none, some, use, h), |_| use(none(()))) { mapped(|xs: List<A>| matched(xs, none, some, use), drop_zero(xs).symm).trans(match_from(xs, 0, none, some, use)) }
+
+        // And if somebody uses `rest` as a list. For a buffer this is an operation. No register holds a list of texts, so here
+        // each length and place is one of the whole list.
+        theorem rest_length<A>(x, y: u64, xs: List<List<A>>, k: Nat, p: BitVec::toNat(x) == len(xs), q: BitVec::toNat(y) == k): BitVec::toNat(Sum::take_away(x, y)) == len(drop(xs, k)) { (Sum::difference(x, y, len(xs), k, p, q)).trans((List::drop_known(xs, k)).symm) }
+
+        theorem rest_place<A>(xs: List<List<A>>, k, i: Nat, h: ∥i < len(drop(xs, k))∥): ∥k + i < len(xs)∥ { by omega }
+
+        theorem rest_at<A>(xs: List<List<A>>, k, i: Nat, h: ∥i < len(drop(xs, k))∥): std::data::list::words::at(drop(xs, k), i, h) == std::data::list::words::at(xs, k + i, rest_place(xs, k, i, h)) { at_of_nth(drop(xs, k), i, h, _, (nth_drop(drop(xs, k), i)).trans(mapped(|ys: List<List<A>>| nth(ys, 0), drop_drop(xs, k, i))).trans((nth_drop(xs, k + i)).symm).trans(at_nth(xs, k + i, rest_place(xs, k, i, h)))) }
+
         // ## Places that are sums
         // `i + 1` is the number in the word `i + 1` only if that doesn't wrap. A place in a
         // buffer never does: it is at most the length, and that is less than 2 ^ 64.
@@ -534,6 +571,10 @@ namespace Native {
     register native Form::prefix_tested;
 
     register native Form::suffix_tested;
+
+    register native Form::rest_length;
+
+    register native Form::rest_at;
 
     register native Form::divide;
 

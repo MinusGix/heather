@@ -56,6 +56,8 @@ pub(super) struct Cases {
     pub extra: Vec<Src>,
 }
 
+const REST: &str = "this goes through a list, one item after the other, with a call for the rest. Use a loop over its places";
+
 /// What comes after a `let`: a body, whose innermost variable is the value. In a
 /// block the value is written out instead, in the `let`s that follow and in the
 /// value of the block, which is then the body.
@@ -162,12 +164,16 @@ impl Reader<'_, '_, '_> {
     /// The value of a `let`, computed if it is there at run time.
     fn bound(&mut self, lam: &Src, ty: Local, arg: &Src, later: Later, line: &mut Line) -> Result<Local> {
         if let N::Var(i) = self.t.el.a.get(arg.x) { return self.t.stands_for(arg, i as usize) }
+        // What a match on a list gives for the rest of it, which an arm hardly ever uses. If it does, that is refused there.
+        if matches!(self.t.el.a.head_of(arg.x), N::Global(id, _) if id == self.t.id("Form::rest_of_match")) { return self.t.term(arg) }
         let ty = self.t.term(&self.t.child(lam, ty))?;
         // `true` and `false` decide matches. They are put into a register where one is used.
         if self.machine(ty)? == Some(Ty::Bit) && !self.t.is_open(arg) {
             let x = self.t.term(arg)?;
             if self.t.el.a.is_closed(x) && let Some(x) = self.decided(x)? { return Ok(x) }
         }
+        // What a pattern binds and nobody uses has no code.
+        if later.value.is_none() && !self.is_used(later.body)? { return self.t.term(arg) }
         // A choice that is only matched on, right away, needs no tag.
         if self.runs(ty)? && !(self.kept(ty)?.is_some() && self.matched_next(later)?) {
             let held = self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line)?;
@@ -181,6 +187,19 @@ impl Reader<'_, '_, '_> {
         self.say_facts(line)?;
         let key = self.key(x)?;
         self.held(key)
+    }
+
+    /// Whether the body of a function needs its argument when it runs. The types in it don't, and neither does a match on
+    /// the rest of a list: it asks for the places of the whole one, as [Self::by_places] says.
+    fn is_used(&mut self, mut body: Local) -> Result<bool> {
+        let mut i = 0;
+        while let N::Lam(_, inner) = self.t.el.a.get(body) { (body, i) = (inner, i + 1); }
+        if !self.t.el.a.depends_on(body, i, self.t.d)? { return Ok(false) }
+        let (N::Rec(id, _), args) = self.t.el.a.head_args(body) else { return Ok(true) };
+        // The type of the items, the motive and the two arms come before the list.
+        if self.t.el.module.recursors.get(&id) != Some(&self.list) || args.len() < 5 || self.t.el.a.get(args[4]) != N::Var(i) { return Ok(true) }
+        for (k, &x) in args.iter().enumerate() { if k != 1 && k != 4 && self.t.el.a.depends_on(x, i, self.t.d)? { return Ok(true) } }
+        Ok(false)
     }
 
     /// The values of a row of `let`s, and then what comes after them.
@@ -461,6 +480,11 @@ impl Reader<'_, '_, '_> {
             let x = args.pop().unwrap();
             return Ok(Some(View::ToNat(self.t.term(&args[0])?, x)))
         }
+        if id == self.t.id("Form::rest_of_match") {
+            // `[x, ..rest] => … f(rest)`. An arm asks for what the function gives for the rest.
+            let x = self.t.term(&e.args[have - 3])?;
+            return self.refuse(x, REST)
+        }
         if let Some(rules) = self.rules.get(&id).cloned() {
             let args: Vec<_> = e.args.iter().rev().cloned().collect();
             let key = self.spelled(e)?;
@@ -652,6 +676,78 @@ impl Reader<'_, '_, '_> {
         Ok(Some(View::Make { head: self.t.put(h)?, params, fields }))
     }
 
+    /// For a match on a list that has a length and places at run time: the equation that asks for these.
+    ///
+    /// `[x, ..rest]` is a list with 1 item or more. `x` is `xs[0]`, and `rest` is `drop(xs, 1)`. So a match on `rest`
+    /// asks for `xs[1]`, and nothing is taken apart.
+    fn by_places(&mut self, on: &Src, front: &[Local], arms: &[Src], e: &mut Exp, line: &mut Line) -> Result<Option<(Rc<Rule>, forms::Found)>> {
+        let &[item, motive] = front else { return Ok(None) };
+        // What it gives may mention the list only in what an equal type of the elaborator has left.
+        let motive = self.t.written(motive, &mut HashMap::default())?;
+        let N::Lam(_, gives) = self.t.el.a.get(motive) else { return Ok(None) };
+        if self.t.el.a.depends_on(gives, 0, self.t.d)? { return Ok(None) }
+        // The first places can be gone already.
+        let (mut xs, mut from) = (self.t.term(on)?, 0);
+        let dropped = self.t.known("drop")?;
+        loop {
+            xs = self.t.without_name(xs)?;
+            let (N::Global(id, _), args) = self.t.el.a.head_args(xs) else { break };
+            if id != dropped || args.len() != 3 { break }
+            let Some(k) = self.literal(args[2])? else { break };
+            (xs, from) = (args[1], from + k);
+        }
+        if matches!(self.machine(item)?, Some(Ty::Word(_))) {
+            if from == 0 {
+                match self.reading(on, |me| me.view(Exp { head: on.clone(), args: vec![] }, line))? {
+                    View::Make { .. } => return Ok(None),
+                    View::Held(held) => xs = self.held(held.term)?,
+                    _ => {}
+                }
+                // A list that is written out is taken apart here, and not when the program runs.
+                if self.t.el.a.is_closed(xs) { return Ok(None) }
+            }
+        } else if !self.has_length(item, xs)? { return Ok(None) }
+        // What it gives for the rest is the third argument of the second arm.
+        let (mut arm, mut under) = (arms[1].x, 0);
+        while let N::Lam(_, inner) = self.t.el.a.get(arm) { (arm, under) = (inner, under + 1); }
+        if under >= 3 && self.asks(arm, under - 3)? {
+            self.read_at(on);
+            return self.refuse(xs, REST)
+        }
+        let gives = self.t.lower(gives, 1, 0)?;
+        let mut arms = arms.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+        // Both arms are functions, so that nothing of an arm is computed before the test.
+        let nothing = self.t.put(N::Unit(0))?;
+        arms[0] = self.t.shift(arms[0], 1)?;
+        arms[0] = self.t.lam(nothing, arms[0])?;
+        // What the result is applied to, and the type of all of it.
+        let extra = Self::take(e, e.args.len()).iter().map(|x| self.t.term(x)).collect::<Result<Vec<_>>>()?;
+        let mut ty = gives;
+        for &x in &extra {
+            let open = self.t.whnf(ty)?;
+            let N::Pi(_, b) = self.t.el.a.get(open) else { return Err(err("`read`: a match is applied to too much")) };
+            ty = self.t.sub(b, x)?;
+        }
+        self.t.ctx.push(gives);
+        let (over, x) = (extra.iter().map(|&x| self.t.shift(x, 1)).collect::<Result<Vec<_>>>()?, self.t.var(0)?);
+        let body = self.t.apply(x, &over)?;
+        self.t.ctx.pop();
+        let then = self.t.lam(gives, body)?;
+        let (name, k) = if from == 0 { ("Form::match_first", None) } else { ("Form::match_from", Some(self.t.number(from as usize)?)) };
+        let all = [item, gives, ty, xs].into_iter().chain(k).chain([arms[0], arms[1], then]);
+        Ok(Some((self.named_rule(name)?, all.map(|x| Some(self.t.src(x))).collect())))
+    }
+
+    /// Whether a word holds the length of this list, though no register holds the list.
+    fn has_length(&mut self, item: Local, xs: Local) -> Result<bool> {
+        let len = self.t.known("len")?;
+        let args = [self.t.src(item), self.t.src(xs)];
+        for rule in self.rules.get(&len).cloned().unwrap_or_default() {
+            if matches!(rule.does, forms::Does::Holds { .. }) && self.applies(&rule, &args)?.is_some() { return Ok(true) }
+        }
+        Ok(false)
+    }
+
     fn matched(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {
         let family = self.t.el.module.recursors[&id];
         let shape = &self.t.el.module.families[&family];
@@ -672,6 +768,9 @@ impl Reader<'_, '_, '_> {
         let front = front.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
         let rec = self.t.term(&head)?;
         let rec = self.t.apply(rec, &front)?;
+        if family == self.list && let Some((rule, found)) = self.by_places(&on, &front, &arms, e, line)? {
+            return Ok(Some(View::Run(key, Run::Same(rule, found))))
+        }
         let mut view = self.reading(&on, |me| me.view(Exp { head: on.clone(), args: vec![] }, line))?;
         // From here on, a message is about what is matched on.
         self.read_at(&on);

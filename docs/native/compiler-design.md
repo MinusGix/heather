@@ -573,6 +573,27 @@ The same goes for writing, for `take` and `drop`, for lanes, and for products. T
 `BitVec::ofNat(i + 1)` alone needs only the last step, and no proof. *We decided against* looking for a proof that each sum fits, wherever one is found: only at a place is there one for certain.
 Where a sum has to fit and nothing says so, as in `for i in m.toNat() + 1`, it is refused with that reason.
 
+**A match on a list asks for its length and reads places.** Nothing takes a list apart when the program runs. The arguments of a program aren't even in one piece: the stack has an
+address for each. But a length and places are there, and a match needs no more:
+
+```heather
+match args {
+    [word, name] => search(word, name),
+    _ => usage(),
+}
+```
+
+| The elaborator has made of it | The reader reads |
+| --- | --- |
+| a match on `args`, with an arm for `[]` and one for `[word, ..r]` | `if 1 <= len(args)`. Then `word` is `args[0]`, and `r` is `drop(args, 1)` |
+| in the second arm, a match on `r` | `if 2 <= len(args)`. Then `name` is `args[1]`, and what is left is `drop(args, 2)` |
+| in there, a match on that | `if 3 <= len(args)`. Then it's `usage()`, and else `search(word, name)` |
+
+The equations are [`match_first` and `match_from`](../../lib/native/forms.hthr). They hold for every list, so a buffer has them too, and `[45, x] => …` works on bytes. If an arm uses `r` as a list, `len(r)` is
+`len(args) - 1` and `r[i]` is `args[1 + i]`; for a buffer it is a part of the same buffer. What a pattern binds and nobody uses has no code: in `[_, name]` nobody looks for the end of the first text.
+*Decided against:* one test `len(args) == 2` in place of three. It would be shorter here, but patterns such as `[45, ..rest]` test the items in between, and those need the steps anyway.
+The [examples](../../lib/native/examples/patterns.hthr) have one of each.
+
 **A block of one's own.** `Slots<u64, n>` in the source is `n` places in memory. The first three rows are all that there is for one, and they come with `import native::slots;` ([slots.hthr](../../lib/native/slots.hthr)):
 
 | Source | Code |
@@ -629,7 +650,7 @@ The [examples](../../lib/native/examples/own_blocks.hthr) have theorems about ho
 | --- | --- |
 | A result that no register or buffer holds, such as a `Nat`, a function or a 24-bit word | the code would leave it out, and the theorem would say nothing about it |
 | A match on a `Nat`, or a `Nat` as an index without a word for it | no word holds it |
-| A list taken apart one item at a time, or built that way | it is a buffer. Use a loop over its places |
+| A function that takes a list apart one item at a time and calls itself for the rest, or that builds one that way | it is a buffer. Use a loop over its places |
 | A match on a type with values of its own type in it, such as a tree | there is no form for it in registers. That needs memory, and so ownership (§13) |
 | A match on a disjunction | it is a proof. Test a word or a `Bool` |
 | A call of a function that is a parameter | the code to call isn't known |
