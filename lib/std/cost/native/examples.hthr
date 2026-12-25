@@ -113,10 +113,7 @@ namespace Native {
 
     // ## Half as much is left
     // Both halves of the part between `lo` and `hi` have fewer binary digits than the part.
-    theorem halves(lo, hi, n: u64, on: (lo < hi && hi <= n) = true):
-        width((hi - (lo + (hi - lo) / 2 + 1)).toNat()) < width((hi - lo).toNat()) ∧ width((lo + (hi - lo) / 2 - lo).toNat()) < width((hi - lo).toNat())
-    {
-        have some: lo < hi := is_below((Bool::and_true_split(_, _, on)).left);
+    theorem halves(lo, hi: u64, some: lo < hi): width((hi - (lo + (hi - lo) / 2 + 1)).toNat()) < width((hi - lo).toNat()) ∧ width((lo + (hi - lo) / 2 - lo).toNat()) < width((hi - lo).toNat()) {
         ⟨Nat::width_lt(by omega, by omega), Nat::width_lt(by omega, by omega)⟩
     }
 
@@ -131,7 +128,7 @@ namespace Native {
         lower_bound::native.time_by(λ xs _ c _ n _ _ => Account {
             says: rounds(n.toNat().log2() + 1, λ lo hi => width((hi - lo).toNat()), done),
             holds: λ _ _ => ⟨width_at_first(n), λ lo hi => ⟨λ on => {
-                let half := halves(lo, hi, n, on);
+                let half := halves(lo, hi, is_below((Bool::and_true_split(_, _, on)).left));
                 ⟨λ _ => half.left, λ _ => half.right⟩
             }, λ _ => ()⟩⟩,
             bound: le_refl(_)

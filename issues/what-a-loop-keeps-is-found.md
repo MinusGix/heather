@@ -32,4 +32,4 @@ What was found is shown by the editor and by `?goal`. A word in the head of the 
 
 The binary search above is written without `&& hi <= len(xs)`, and a count over `lib/`, `bench/` and `examples/` says how many such tests went away.
 
-Done on 2026-12-25. Of 18 such tests 10 went away, and 8 of 11 `if`s. The others stay for a reason, which the design has in a table.
+Done on 2026-12-25. Of 18 such tests 13 went away, and 9 of 11 `if`s. The others stay for a reason, which the design has in a table.
