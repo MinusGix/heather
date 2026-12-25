@@ -1,6 +1,6 @@
 # hash_probe: multiply, mask, and load from memory that isn't in the cache
 
-2026-12-25 01:19 UTC, commit e3b4e6463  
+2026-12-25 02:33 UTC, commit ffca562f7  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one lookup: the middle of four places for the code, and from the best
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 50.27 (49.14–51.43) | 44.49 (43.93–46.44) | 44.37 (43.79–44.83) | 45.79 (44.17–47.51) |
-| 65,536 | 57.66 (52.75–59.00) | 44.25 (42.80–48.30) | 43.12 (42.12–45.51) | 50.27 (49.05–51.55) |
-| 2,097,152 | 79.82 (69.54–92.71) | 60.43 (57.40–62.13) | 62.99 (60.06–66.22) | 70.32 (68.38–77.75) |
-| instructions | 38.41 | 18.91 | 18.91 | 22.78 |
-| bytes of code | 163 | 62 | 61 | 78 |
+| 2,048 | 47.79 (45.25–48.47) | 44.29 (42.39–44.44) | 44.17 (43.99–44.46) | 45.74 (45.40–46.07) |
+| 65,536 | 53.38 (52.40–54.28) | 43.28 (42.74–45.14) | 43.45 (42.70–45.96) | 48.63 (48.07–48.89) |
+| 2,097,152 | 74.19 (70.49–79.90) | 60.79 (57.39–67.07) | 60.91 (60.06–66.55) | 68.52 (64.19–78.13) |
+| instructions | 37.41 | 18.91 | 18.91 | 22.78 |
+| bytes of code | 142 | 62 | 61 | 78 |
 
 ## Heather
 
@@ -56,72 +56,63 @@ size_t hash_probe(const uint64_t *keys, size_t mask, uint64_t key) {
 In front of each instruction is how often it runs for one lookup. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                      gcc -O2
-          int3                                   1.00  movabs rax,0x9e3779b97f4a7c15
-          int3                                   1.00  imul rax,rdx
-          int3                                   1.00  shr rax,0x20
-          int3                                   1.00  and rax,rsi
-          int3                                   1.00  mov rcx,QWORD PTR [rdi+rax*8]
-          int3                                   1.00  test rcx,rcx
-          int3                                   1.00  je L3
-          int3                                   0.84  cmp rdx,rcx
-          int3                                   0.84  jne L2
-          int3                                   0.41  ret
-          int3                                         nop DWORD PTR [rax+0x0]
-          int3                               L1:
-          int3                                   1.09  cmp rcx,rdx
-          int3                                   1.09  je L3
-          int3                               L2:
-          int3                                   1.41  add rax,0x1
-          int3                                   1.41  and rax,rsi
-          int3                                   1.41  mov rcx,QWORD PTR [rdi+rax*8]
-          int3                                   1.41  test rcx,rcx
-L1:                                              1.41  jne L1
-    1.00  movabs rax,0x9e3779b97f4a7c15      L3:
-    1.00  imul rax,rcx                           0.59  ret
-    1.00  shr rax,0x20                                 xchg ax,ax
+Heather                                    gcc -O2
+          int3                                 1.00  movabs rax,0x9e3779b97f4a7c15
+          int3                                 1.00  imul rax,rdx
+          int3                                 1.00  shr rax,0x20
+          int3                                 1.00  and rax,rsi
+          int3                                 1.00  mov rcx,QWORD PTR [rdi+rax*8]
+          int3                                 1.00  test rcx,rcx
+          int3                                 1.00  je L3
+          int3                                 0.84  cmp rdx,rcx
+          int3                                 0.84  jne L2
+          int3                                 0.41  ret
+          int3                                       nop DWORD PTR [rax+0x0]
+          int3                             L1:
+          int3                                 1.09  cmp rcx,rdx
+          int3                                 1.09  je L3
+          int3                             L2:
+          int3                                 1.41  add rax,0x1
+          int3                                 1.41  and rax,rsi
+          int3                                 1.41  mov rcx,QWORD PTR [rdi+rax*8]
+          int3                                 1.41  test rcx,rcx
+L1:                                            1.41  jne L1
+    1.00  movabs rax,0x9e3779b97f4a7c15    L3:
+    1.00  imul rax,rcx                         0.59  ret
+    1.00  shr rax,0x20                               xchg ax,ax
     1.00  and rax,rdx
     1.00  mov esi,0x0
     1.00  mov r8,rax
     1.00  and r8,rdx
-    1.00  mov r9,QWORD PTR [rdi+r8*8]
+    1.00  mov r8,QWORD PTR [rdi+r8*8]
     1.00  cmp rsi,rdx
-    1.00  jae L5
+    1.00  jae L3
 L2:
-    2.41  cmp r9,rcx
+    2.41  cmp r8,rcx
     2.41  je L3
-    1.88  cmp r9,0x0
-    1.88  je L4
+    1.88  cmp r8,0x0
+    1.88  je L3
     1.41  add rax,0x1
     1.41  add rsi,0x1
     1.41  mov r8,rax
     1.41  and r8,rdx
-    1.41  mov r9,QWORD PTR [rdi+r8*8]
+    1.41  mov r8,QWORD PTR [rdi+r8*8]
     1.41  cmp rsi,rdx
     1.41  jb L2
-          jmp L5
 L3:
-    0.53  mov rax,r8
-    0.53  jmp L6
-L4:
-    0.47  mov rax,r8
-    0.47  jmp L6
-L5:
-          mov rax,r8
-L6:
+    1.00  and rax,rdx
     1.00  ret
-L7:
+L4:
     1.00  mov eax,0x0
     1.00  cmp rdx,rsi
     1.00  setb al
     1.00  ret
 a call starts here:
-    1.00  call L7
+    1.00  call L4
     1.00  cmp eax,0x0
     1.00  jne L1
           ud2
-          cs nop WORD PTR [rax+rax*1+0x0]
-          nop DWORD PTR [rax]
+          xchg ax,ax
 ```
 
-`instructions` in bench/programs.toml is 38.41 for this machine code.
+`instructions` in bench/programs.toml is 37.41 for this machine code.

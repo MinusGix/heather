@@ -1,20 +1,20 @@
 # queens: a function that calls itself in a loop
 
-2026-12-25 01:19 UTC, commit e3b4e6463  
+2026-12-25 02:33 UTC, commit ffca562f7  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The second call is a loop with a sum in our code, as in gcc's. Before the first call, the words that it gets are moved into the registers for its arguments one by one, where gcc computes them there.
+The second call is a loop with a sum in our code, as in gcc's. Before the first call, the words that it gets are moved into the registers for its arguments one by one, where gcc computes them there. **This was written for older machine code, with 57.98 instructions.**
 
 Cycles for one queen: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 8 | 9.16 (8.98–9.19) | 7.41 (7.14–7.46) | 4.37 (4.26–4.47) | 8.03 (7.73–9.09) |
-| 10 | 21.94 (21.46–22.29) | 20.75 (19.98–20.90) | 15.77 (15.14–16.35) | 21.07 (20.77–27.44) |
-| 12 | 24.87 (24.57–25.08) | 24.06 (23.96–24.37) | 19.91 (19.83–20.21) | 24.98 (24.73–30.77) |
-| instructions | 57.98 | 48.57 | 28.93 | 48.82 |
-| bytes of code | 286 | 27 | 114 | 26 |
+| 8 | 9.01 (8.93–9.02) | 7.50 (7.37–7.54) | 4.47 (4.44–4.49) | 7.81 (7.68–7.93) |
+| 10 | 22.17 (21.94–22.35) | 21.08 (20.82–22.52) | 16.46 (16.03–16.77) | 21.29 (20.72–22.12) |
+| 12 | 24.76 (24.68–25.22) | 24.17 (24.05–24.26) | 19.85 (19.65–20.18) | 24.92 (24.89–25.35) |
+| instructions | 57.01 | 48.57 | 28.93 | 48.82 |
+| bytes of code | 283 | 27 | 114 | 26 |
 
 ## Heather
 
@@ -73,18 +73,18 @@ uint64_t queens(uint32_t n) { return place((1u << n) - 1, 0, 0, 0, n); }
 In front of each instruction is how often it runs for one queen. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                   gcc -O2
-L1:                                           0.01  mov r8d,edi
-    0.98  sub rsp,0x40                        0.01  mov edi,0x1
-    0.98  mov rax,r9                          0.01  xor edx,edx
-    0.98  sub eax,0x1                         0.01  xor esi,esi
-    0.98  mov r10d,0x0                        0.01  mov ecx,r8d
-    0.98  mov QWORD PTR [rsp],rbx             0.01  shl edi,cl
-    0.98  mov QWORD PTR [rsp+0x8],rbp         0.01  xor ecx,ecx
-    0.98  mov QWORD PTR [rsp+0x10],r12        0.01  sub edi,0x1
-    0.98  mov QWORD PTR [rsp+0x18],r13        0.01  jmp <place>
-    0.98  mov QWORD PTR [rsp+0x20],r14              nop DWORD PTR [rax+rax*1+0x0]
-    0.98  mov QWORD PTR [rsp+0x28],r15       48.51  in place
+Heather                                    gcc -O2
+L1:                                            0.01  mov r8d,edi
+    0.98  sub rsp,0x40                         0.01  mov edi,0x1
+    0.98  mov rax,r9                           0.01  xor edx,edx
+    0.98  sub eax,0x1                          0.01  xor esi,esi
+    0.98  mov r10d,0x0                         0.01  mov ecx,r8d
+    0.98  mov QWORD PTR [rsp],rbx              0.01  shl edi,cl
+    0.98  mov QWORD PTR [rsp+0x8],rbp          0.01  xor ecx,ecx
+    0.98  mov QWORD PTR [rsp+0x10],r12         0.01  sub edi,0x1
+    0.98  mov QWORD PTR [rsp+0x18],r13         0.01  jmp <place>
+    0.98  mov QWORD PTR [rsp+0x20],r14               nop DWORD PTR [rax+rax*1+0x0]
+    0.98  mov QWORD PTR [rsp+0x28],r15        48.51  in place
     0.98  mov QWORD PTR [rsp+0x30],rdi
     0.98  mov QWORD PTR [rsp+0x38],rax
     0.98  mov rbx,r8
@@ -101,21 +101,20 @@ L2:
     0.97  mov eax,0x0
     0.97  sub eax,ebx
     0.97  and eax,ebx
-    0.97  mov rcx,r13
-    0.97  or ecx,eax
+    0.97  mov rsi,r13
+    0.97  or esi,eax
     0.97  mov rdx,r14
     0.97  or edx,eax
     0.97  shl edx,1
     0.97  or eax,r15d
     0.97  shr eax,1
-    0.97  mov rsi,rcx
-    0.97  or esi,edx
-    0.97  or esi,eax
-    0.97  not esi
-    0.97  and esi,DWORD PTR [rsp+0x30]
+    0.97  mov rcx,rsi
+    0.97  or ecx,edx
+    0.97  or ecx,eax
+    0.97  not ecx
+    0.97  and ecx,DWORD PTR [rsp+0x30]
     0.97  mov rdi,QWORD PTR [rsp+0x30]
-    0.97  mov r8,rsi
-    0.97  mov rsi,rcx
+    0.97  mov r8,rcx
     0.97  mov rcx,rax
     0.97  mov r9,QWORD PTR [rsp+0x38]
     0.97  call L1
@@ -159,7 +158,7 @@ L7:
     0.01  mov rdi,rax
     0.01  call L1
     0.01  ret
-          xchg ax,ax
+          nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 57.98 for this machine code.
+`instructions` in bench/programs.toml is 57.01 for this machine code.

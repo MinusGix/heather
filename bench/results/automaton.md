@@ -1,6 +1,6 @@
 # automaton: the inner loop of a regular expression, where each load says where the next one is
 
-2026-12-25 01:19 UTC, commit e3b4e6463  
+2026-12-25 02:33 UTC, commit ffca562f7  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 7.15 (7.11–7.23) | 6.99 (6.71–7.12) | 7.04 (6.83–7.06) | 8.83 (8.71–8.93) |
-| 524,288 | 7.40 (7.31–7.41) | 7.14 (6.96–7.24) | 7.14 (6.68–7.24) | 8.97 (8.61–9.08) |
-| 16,777,216 | 7.55 (7.47–7.59) | 7.30 (7.26–7.32) | 7.31 (7.00–7.33) | 9.19 (9.16–9.30) |
+| 16,384 | 7.23 (6.90–7.30) | 7.06 (6.98–7.14) | 7.00 (6.84–7.14) | 8.88 (8.73–8.93) |
+| 524,288 | 7.41 (7.32–7.41) | 7.19 (7.14–7.24) | 7.23 (7.14–7.23) | 9.03 (9.00–9.04) |
+| 16,777,216 | 7.50 (7.48–7.53) | 7.29 (7.19–7.35) | 7.33 (7.30–7.34) | 9.13 (9.11–9.14) |
 | instructions | 13.03 | 11.01 | 11.01 | 16.01 |
 | bytes of code | 221 | 78 | 78 | 108 |
 

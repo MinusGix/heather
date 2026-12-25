@@ -1,19 +1,19 @@
 # insertion_sort: a short loop inside a loop, on one buffer
 
-2026-12-25 01:19 UTC, commit e3b4e6463  
+2026-12-25 02:33 UTC, commit ffca562f7  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The inner loop has 8 instructions, as many as gcc's, and the test `j <= i` of the source, which is only there for the proof, is gone. gcc steps a pointer where we have an index.
+The inner loop has 8 instructions, as many as gcc's, and the test `j <= i` of the source, which is only there for the proof, is gone. gcc steps a pointer where we have an index. **This was written for older machine code, with 139.45 instructions.**
 
 Cycles for one word: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 64 | 47.96 (46.45–50.64) | 44.62 (43.92–46.26) | 43.95 (42.65–47.70) | 49.90 (48.71–52.04) |
-| 1,024 | 278.89 (269.51–293.64) | 272.75 (271.50–286.51) | 273.12 (270.10–294.56) | 380.77 (360.21–386.44) |
-| instructions | 138.47 | 136.55 | 136.55 | 107.39 |
-| bytes of code | 163 | 81 | 81 | 84 |
+| 64 | 47.25 (46.07–50.00) | 43.21 (42.77–47.62) | 43.74 (42.84–47.62) | 50.73 (49.60–51.55) |
+| 1,024 | 284.83 (275.67–298.37) | 272.55 (271.41–292.25) | 272.45 (272.24–291.51) | 381.03 (357.75–386.51) |
+| instructions | 136.58 | 136.55 | 136.55 | 107.39 |
+| bytes of code | 136 | 81 | 81 | 84 |
 
 ## Heather
 
@@ -63,59 +63,51 @@ void insertion_sort(uint32_t *xs, size_t n) {
 In front of each instruction is how often it runs for one word. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                      gcc -O2
-L1:                                              0.02  test rsi,rsi
-    0.02  mov eax,0x0                            0.02  je L4
-    0.02  cmp rax,rdx                            0.02  mov ecx,DWORD PTR [rdi]
-    0.02  jae L7                                 0.02  mov r9,rdi
-L2:                                              0.02  xor r10d,r10d
-    1.00  mov ecx,DWORD PTR [rdi+rax*4]          0.02  nop DWORD PTR [rax]
-    1.00  mov r8,rax                         L1:
-    1.00  cmp rax,0x0                            0.06  mov r8,rdi
-    1.00  je L4                              L2:
-L3:                                              1.00  add r10,0x1
-   16.52  lea r9,[rax-0x1]                       1.00  mov DWORD PTR [r8],ecx
-   16.52  mov r10d,DWORD PTR [rdi+r9*4]          1.00  add r9,0x4
-   16.52  cmp ecx,r10d                           1.00  cmp rsi,r10
-   16.52  jae L5                                 1.00  je L4
-   15.58  mov DWORD PTR [rdi+rax*4],r10d         0.98  mov ecx,DWORD PTR [r9]
-   15.58  mov rax,r9                             0.98  mov rax,r9
-   15.58  cmp rax,0x0                            0.98  nop DWORD PTR [rax+0x0]
-   15.58  jne L3                             L3:
-L4:                                             16.52  mov edx,DWORD PTR [rax-0x4]
-    0.06  mov DWORD PTR [rdi+rax*4],ecx         16.52  mov r8,rax
-    0.06  lea rax,[r8+0x1]                      16.52  cmp ecx,edx
-    0.06  cmp rax,rdx                           16.52  jae L2
-    0.06  jb L2                                 15.58  mov DWORD PTR [rax],edx
-          jmp L7                                15.58  sub rax,0x4
-L5:                                             15.58  cmp rax,rdi
-    0.94  cmp rax,rdx                           15.58  jne L3
-    0.94  jae L6                                 0.05  jmp L1
-    0.94  mov DWORD PTR [rdi+rax*4],ecx                nop WORD PTR [rax+rax*1+0x0]
-    0.94  lea rax,[r8+0x1]                   L4:
-    0.94  cmp rax,rdx                            0.02  ret
-    0.94  jb L2                                        cs nop WORD PTR [rax+rax*1+0x0]
-    0.02  jmp L7                                       nop DWORD PTR [rax+rax*1+0x0]
-L6:
-          lea rax,[r8+0x1]
-          cmp rax,rdx
-          jb L2
-L7:
-    0.02  mov rax,rdi
-    0.02  mov rdx,rsi
+Heather                                     gcc -O2
+L1:                                             0.02  test rsi,rsi
+    0.02  mov eax,0x0                           0.02  je L4
+    0.02  cmp rax,rdx                           0.02  mov ecx,DWORD PTR [rdi]
+    0.02  jae L6                                0.02  mov r9,rdi
+L2:                                             0.02  xor r10d,r10d
+    1.00  mov ecx,DWORD PTR [rdi+rax*4]         0.02  nop DWORD PTR [rax]
+    1.00  mov r8,rax                        L1:
+    1.00  cmp rax,0x0                           0.06  mov r8,rdi
+    1.00  je L4                             L2:
+L3:                                             1.00  add r10,0x1
+   16.52  lea r9,[rax-0x1]                      1.00  mov DWORD PTR [r8],ecx
+   16.52  mov r10d,DWORD PTR [rdi+r9*4]         1.00  add r9,0x4
+   16.52  cmp ecx,r10d                          1.00  cmp rsi,r10
+   16.52  jae L5                                1.00  je L4
+   15.58  mov DWORD PTR [rdi+rax*4],r10d        0.98  mov ecx,DWORD PTR [r9]
+   15.58  mov rax,r9                            0.98  mov rax,r9
+   15.58  cmp rax,0x0                           0.98  nop DWORD PTR [rax+0x0]
+   15.58  jne L3                            L3:
+L4:                                            16.52  mov edx,DWORD PTR [rax-0x4]
+    0.06  mov DWORD PTR [rdi+rax*4],ecx        16.52  mov r8,rax
+    0.06  lea rax,[r8+0x1]                     16.52  cmp ecx,edx
+    0.06  cmp rax,rdx                          16.52  jae L2
+    0.06  jb L2                                15.58  mov DWORD PTR [rax],edx
+          jmp L6                               15.58  sub rax,0x4
+L5:                                            15.58  cmp rax,rdi
+    0.94  mov DWORD PTR [rdi+rax*4],ecx        15.58  jne L3
+    0.94  lea rax,[r8+0x1]                      0.05  jmp L1
+    0.94  cmp rax,rdx                                 nop WORD PTR [rax+rax*1+0x0]
+    0.94  jb L2                             L4:
+L6:                                             0.02  ret
+    0.02  mov rax,rdi                                 cs nop WORD PTR [rax+rax*1+0x0]
+    0.02  mov rdx,rsi                                 nop DWORD PTR [rax+rax*1+0x0]
     0.02  ret
-L8:
+L7:
     0.02  mov eax,0x0
     0.02  cmp rdx,rsi
     0.02  setbe al
     0.02  ret
 a call starts here:
-    0.02  call L8
+    0.02  call L7
     0.02  cmp eax,0x0
     0.02  jne L1
           ud2
-          cs nop WORD PTR [rax+rax*1+0x0]
-          nop DWORD PTR [rax]
+          nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 138.47 for this machine code.
+`instructions` in bench/programs.toml is 136.58 for this machine code.
