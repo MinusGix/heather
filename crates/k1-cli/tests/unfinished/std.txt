@@ -861,8 +861,11 @@ std::text::regex::line_search::SearchTable::next
 std::text::regex::line_search::SearchTable::next_right
 std::text::regex::line_search::SearchTable::stop_right
 std::text::regex::marks::Marks::takes_letter
+std::text::regex::near::few_walks::loop_eq
+std::text::regex::near::few_walks_find
 std::text::regex::near::find_near_finds
 std::text::regex::near::goes_near_is
+std::text::regex::near::line_has_is
 std::text::regex::near::next_line_near
 std::text::regex::near::side_of_line
 std::text::regex::near_tables::Pattern::count_near_is
