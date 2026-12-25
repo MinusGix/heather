@@ -2405,11 +2405,37 @@ and Linux puts new pages behind the old ones or refuses. So it takes no register
 | **an entrance** ([`entrance`](../../lib/native/entrance.hthr)): a routine for buffers works on a part of this memory | `take`, `give`, moving a list, a loop over a list | two instructions and a jump, once for each call | **built.** `heather build` makes programs with it |
 | **one word in place** | `v[i]`, and a `push` that finds room | `mov rax, [r + 8*i]`, with the start in `r` | **built.** [See below](#one-word-of-the-memory-from-linux) |
 
-**Items that aren't as wide as the heap's words** [lie packed in them](push-to-memory.md#blocks-of-u8-u16-and-u32), and today's operations are enough for it: reading a byte is a load of the word and a shift. Writing one takes about 20 instructions, because the word is put together again. In the proofs these are `item_in` and `with_item` in [`packed.hthr`](../../lib/native/owning/packed.hthr). **What makes it fast:**
+**Items that aren't as wide as the heap's words** [lie packed in them](push-to-memory.md#blocks-of-u8-u16-and-u32).
 
-- *The step stays as it is.* What stands in the routines for one item is machine code's part, and they are [tiny](#tiny-routines), so a byte will cost one load or store in a loop.
-- *In a fixed room* the code is one new operation, a part of a buffer seen as words of another width. It does nothing on the machine, and its value is what the bytes say, lowest first. `load` and `store` of that width follow.
-- *In the memory from Linux* that doesn't help, since it is no buffer. There `peek` and `poke` get a width. The proof is the same but for the size of the range.
+### Items of 1, 2 and 4 bytes in words
+
+*Built (2026-12-25).* Reading or writing a byte of a packed block is one `mov`. *Example:* the loop in [`through_8`](../../lib/native/owning/examples/bytes_in_memory.hthr) fills a block of `u8`. A round has 12 instructions, where it had 29:
+
+```text
+before: the word is put together again            now
+
+  shr, add, cmp, jae     is it there?              shr, add, cmp, jae     is it there?
+  mov  r9, [rdi + 8*rcx]                           lea  r10, [rax + r9]   8*b + i
+  and, shl, mov, shl, not, and    make a gap       mov, add               the value
+  add, movzx, shl, or             fill it          mov  byte ptr [rdi + r10], r11b
+  mov  [rdi + 8*r14], r9                           add, cmp, jb
+  add, cmp, jb
+```
+
+Filling 4,000 bytes, with taking the block and giving it back, went from 1.95 ns a byte to 1.04.
+
+There are two new operations for a buffer of words, and `peek` and `poke` have a width. All four count items from the start of the memory, so byte 3 of word 5 is item 43:
+
+| Operation | Value |
+| --- | --- |
+| `load_item(w)`, `peek(w)` | `item_in(w, word, k)`: the word shifted down |
+| `store_item(w)`, `poke(w)` | the words, with `with_item(w, word, k, x)` in place of `word` |
+
+These are the functions with which [`packed.hthr`](../../lib/native/owning/packed.hthr) describes blocks. So no proof about blocks changed. Machine code has to show that the bytes are the same thing: [`item_bytes`](../../lib/native/machine/item_bytes.hthr) proves that a load of these bytes gives `item_in`, and that after a store of them the word is `with_item`.
+
+*Where they come in:* [`item_places.hthr`](../../lib/native/owning/item_places.hthr) proves for both memories that `item_read` and `item_write` do the same as one of these, and registers that for the reader. Nobody writes anything for it. `write_a_byte` in [`optimized`](../../lib/native/examples/optimized.hthr) says that there is one store and no load. For it, a room of fixed size has at most 2^52 pages and not 2^53, so that the number of a byte fits in a word.
+
+*What is still missing:* a part of the words seen as a **buffer** of bytes. A loop with vector registers, or a call of a routine for `List<u8>` on a packed block, needs that. An operation for one item doesn't give it.
 
 ### One word of the memory from Linux
 
@@ -2417,8 +2443,8 @@ and Linux puts new pages behind the old ones or refuses. So it takes no register
 
 | Operation | Takes | Gives | Allowed if | Code |
 | --- | --- | --- | --- | --- |
-| `peek` | the memory, `i` | `words[i]` | `i < len(words)` | `mov rax, [r + 8*i]` |
-| `poke` | the memory, `i`, `x` | the memory with `x` at `i` | `i < len(words)` | `mov [r + 8*i], x` |
+| `peek(w64)` | the memory, `i` | `words[i]` | `i < len(words)` | `mov rax, [r + 8*i]` |
+| `poke(w64)` | the memory, `i`, `x` | the memory with `x` at `i` | `i < len(words)` | `mov [r + 8*i], x` |
 
 `r` has the start of this memory, `0x10_0000_0000`, which is the same in every program. *Example:* [`sum_block`](../../lib/native/examples/later_word.hthr), with `s := s + h.word(b, i)` in a loop over a block of 1,000 words:
 

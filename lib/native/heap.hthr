@@ -178,12 +178,12 @@ theorem calls_push(count: u64, v: VecAt, h: Fixed(count), x: u64): VecAt::push(v
 
 register native calls_push;
 
-fn fixed_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count), small: count.toNat() <= pow(2, 53)) → Fixed(count) { Fixed::new(mem, room, region, small) }
+fn fixed_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count), small: count.toNat() <= pow(2, 52)) → Fixed(count) { Fixed::new(mem, room, region, small) }
 
 fn fixed_new::native → Native(fixed_new) { by read }
 
 register native fixed_new::native;
 
-theorem calls_fixed_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count), small: count.toNat() <= pow(2, 53)): Fixed::new(mem, room, region, small) = fixed_new(count, mem, room, region, small) { Refl() }
+theorem calls_fixed_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count), small: count.toNat() <= pow(2, 52)): Fixed::new(mem, room, region, small) = fixed_new(count, mem, room, region, small) { Refl() }
 
 register native calls_fixed_new;
