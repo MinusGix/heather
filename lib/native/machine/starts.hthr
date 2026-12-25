@@ -23,7 +23,7 @@ namespace Native {
     // From the start of a loop to the end of the jump back, counted from the start of the routine.
     struct Span_ {
         from: ℕ,
-        to: ℕ
+        to: ℕ,
     }
 
     // `end` is where the jump ends. One that goes back has a distance below zero.
@@ -42,11 +42,11 @@ namespace Native {
                     branch(b) => match b {
                         jmp(_, by_) => round_of(by_, end, rest(end)),
                         jcc(_, _, by_) => round_of(by_, end, rest(end)),
-                        _ => rest(end)
+                        _ => rest(end),
                     },
-                    _ => rest(end)
+                    _ => rest(end),
                 }
-            }
+            },
         }
     }
 
@@ -54,7 +54,7 @@ namespace Native {
     fn short_ones(rs: List<Span_>) → List<Span_> {
         match rs {
             [] => [],
-            [r, .._] with (rest) => way(leb(r.to, r.from + line_size), [r, ..rest], rest)
+            [r, .._] with (rest) => way(leb(r.to, r.from + line_size), [r, ..rest], rest),
         }
     }
 
@@ -62,7 +62,8 @@ namespace Native {
     fn cut_by(rs: List<Span_>, n: ℕ) → ℕ {
         match rs {
             [] => 0,
-            [r, .._] with (rest) => way(leb(mod(n + r.from, line_size) + (r.to - r.from), line_size), rest, Succ(rest))
+            [r, .._] with (rest) =>
+                way(leb(mod(n + r.from, line_size) + (r.to - r.from), line_size), rest, Succ(rest)),
         }
     }
 
@@ -73,7 +74,7 @@ namespace Native {
             n + 1 with (more) => λ least best => {
                 let cut := cut_by(rs, n);
                 way(same(cut, least), more(least, [n, ..best]), way(leb(cut, least), more(cut, [n]), more(least, best)))
-            }
+            },
         }
     }
 
@@ -81,7 +82,7 @@ namespace Native {
     fn best_starts(lines: List<AsmLine>) → List<ℕ> {
         match short_ones(rounds(lines)(0)) {
             [] => [],
-            [r, ..rs] => best_places([r, ..rs])(line_size)(Succ(Succ(rs.len())))([])
+            [r, ..rs] => best_places([r, ..rs])(line_size)(Succ(Succ(rs.len())))([]),
         }
     }
 
@@ -91,7 +92,7 @@ namespace Native {
             [n, .._] with (rest) => {
                 let here := mod(n + (line_size - mod(at_, line_size)), line_size);
                 way(leb(here, rest), here, rest)
-            }
+            },
         }
     }
 

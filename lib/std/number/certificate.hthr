@@ -26,9 +26,14 @@ theorem Divides::pred({ p, r: ℕ }, large: 2 <= p, same: r % p = 1 % p): p ∣ 
 }
 
 // `F` is the product of `primes`, and `n - 1` is a multiple of it.
-theorem Prime::pocklington({ n: ℕ }, a: ℕ, primes: List<ℕ>, all: AllPrime(primes), large: 2 <= n, part: Nat::product(primes) ∣ n - 1, enough: n <= Nat::product(primes) * Nat::product(primes),
-    round: (↑a: Mod(n)) ^ (n - 1) = 1, apart: ∀ q ∈ primes, Coprime(((↑a: Mod(n)) ^ ((n - 1) / q)).remainder() - 1, n)): Prime(n)
-{
+theorem Prime::pocklington(
+    { n: ℕ }, a: ℕ, primes: List<ℕ>,
+    all: AllPrime(primes), large: 2 <= n,
+    part: Nat::product(primes) ∣ n - 1,
+    enough: n <= Nat::product(primes) * Nat::product(primes),
+    round: (↑a: Mod(n)) ^ (n - 1) = 1,
+    apart: ∀ q ∈ primes, Coprime(((↑a: Mod(n)) ^ ((n - 1) / q)).remainder() - 1, n),
+): Prime(n) {
     let F := Nat::product(primes);
     let p := least_factor(n);
     have prime: Prime(p) := least_factor_prime(large);
@@ -37,12 +42,14 @@ theorem Prime::pocklington({ n: ℕ }, a: ℕ, primes: List<ℕ>, all: AllPrime(
     let x: Mod(p) := ↑a;
     have one: x ^ (n - 1) = 1 := Mod::pow_below(below, a, n - 1, 1, round);
     have some: 0 < n - 1 := by omega;
-    have unit: Invertible(x) := ⟨x ^ (n - 1 - 1), (Mod::pow_split(x, some)).symm.trans(one)⟩;
+    have unit: Invertible(x) := ⟨x ^ (n - 1 - 1), Mod::pow_split(x, some).symm.trans(one)⟩;
     let d := order(x);
-    have ⟨g, parts⟩ := Divides::factor((order_divides(prime.pos, unit, n - 1)).mp(one));
+    have ⟨g, parts⟩ := Divides::factor(order_divides(prime.pos, unit, n - 1).mp(one));
     // No prime of `F` is in `g`. Otherwise `a ^ ((n - 1) / q)` is 1 mod `p`.
     have none: Coprime(F, g) := Coprime::of(λ c left right => ?none);
-    ?none := if done: c = 1 { done } else {
+    ?none := if done: c = 1 {
+        done
+    } else {
         have pos: 0 < F := Divides::pos(part, some);
         have c_pos: 0 < c := Divides::pos(left, pos);
         have c_large: 2 <= c := by omega;
@@ -57,13 +64,14 @@ theorem Prime::pocklington({ n: ℕ }, a: ℕ, primes: List<ℕ>, all: AllPrime(
             rw(parts, times);
             by ring
         };
-        have again: q * k = n - 1 := Divides::times_quotient(Divides::trans(Divides::of(d, Refl()), Divides::of(m, whole)));
+        have again: q * k = n - 1 :=
+            Divides::times_quotient(Divides::trans(Divides::of(d, Refl()), Divides::of(m, whole)));
         have multiple: d ∣ k := Divides::cancel(q_prime.pos, Divides::of(m, again.trans(whole)));
-        have power: x ^ k = 1 := (order_divides(prime.pos, unit, k)).mpr(multiple);
+        have power: x ^ k = 1 := order_divides(prime.pos, unit, k).mpr(multiple);
         let r := ((↑a: Mod(n)) ^ k).remainder();
-        have rest: x ^ k = ↑r := Mod::pow_below(below, a, k, r, (Mod::of_nat_remainder(by omega, (↑a: Mod(n)) ^ k)).symm);
+        have rest: x ^ k = ↑r := Mod::pow_below(below, a, k, r, Mod::of_nat_remainder(by omega, (↑a: Mod(n)) ^ k).symm);
         have divides: p ∣ r - 1 := Divides::pred(prime.large, Mod::of_nat_inj(rest.symm.trans(power)));
-        have p_one: p = 1 := (apart(q, in_list)).common(divides, below);
+        have p_one: p = 1 := apart(q, in_list).common(divides, below);
         have large_p: 2 <= p := prime.large;
         false_elim(by omega)
     };
@@ -83,7 +91,7 @@ theorem Prime::pocklington({ n: ℕ }, a: ℕ, primes: List<ℕ>, all: AllPrime(
         rw(-same);
         prime
     } else {
-        have square: p * p <= n := (least_factor_least(large)).square(by omega, same);
+        have square: p * p <= n := least_factor_least(large).square(by omega, same);
         have more: Succ(F) * Succ(F) <= p * p := Nat::mul_le(by omega, by omega);
         have longer: Succ(F) * Succ(F) = F * F + 2 * F + 1 := by ring;
         false_elim(by omega)
@@ -100,28 +108,36 @@ fn Prime::reason(known: List<ℕ × ℕ × List<ℕ>>, n, a: ℕ, primes: List<�
     let part := Nat::product(primes);
     let power := λ(k: ℕ) => fast_pow((↑a: Mod(n)), k);
     2 <= n && part ∣ n - 1 && n <= part * part && power(n - 1) = 1
-        && primes.all(λ q => (Prime::listed(known, q) || is_prime(q)) && gcd((power((n - 1) / q)).remainder() - 1, n) = 1)
+        && primes.all(λ q => (Prime::listed(known, q) || is_prime(q)) && gcd(power((n - 1) / q).remainder() - 1, n) = 1)
 }
 
-theorem Prime::by_reason({ known: List<ℕ × ℕ × List<ℕ>> }, all: ∀ p: ℕ, Prime::listed(known, p) → Prime(p), { n, a: ℕ }, { primes: List<ℕ> }, reason: Prime::reason(known, n, a, primes)): Prime(n) {
-    let ⟨four, each⟩ := (Bool::and_true_iff(_, _)).mp(reason);
-    let ⟨three, round⟩ := (Bool::and_true_iff(_, _)).mp(four);
-    let ⟨two, enough⟩ := (Bool::and_true_iff(_, _)).mp(three);
-    let ⟨large, part⟩ := (Bool::and_true_iff(_, _)).mp(two);
-    have every: (∀ q ∈ primes, Prime(q) ∧ Coprime((fast_pow((↑a: Mod(n)), (n - 1) / q)).remainder() - 1, n)) := λ q here => {
-        let ⟨prime, apart⟩ := (Bool::and_true_iff(_, _)).mp(List::all_iff.mp(each)(q, here));
-        ⟨match (Bool::or_true_iff(_, _)).mp(prime) {
-            Inl(before) => all(q, before),
-            Inr(small) => Prime::by_test(small),
-        }, Condition::yes(Nat::eq_decide, apart)⟩
+theorem Prime::by_reason(
+    { known: List<ℕ × ℕ × List<ℕ>> },
+    all: ∀ p: ℕ, Prime::listed(known, p) → Prime(p),
+    { n, a: ℕ }, { primes: List<ℕ> },
+    reason: Prime::reason(known, n, a, primes),
+): Prime(n) {
+    let ⟨four, each⟩ := Bool::and_true_iff(_, _).mp(reason);
+    let ⟨three, round⟩ := Bool::and_true_iff(_, _).mp(four);
+    let ⟨two, enough⟩ := Bool::and_true_iff(_, _).mp(three);
+    let ⟨large, part⟩ := Bool::and_true_iff(_, _).mp(two);
+    have every: (∀ q ∈ primes, Prime(q) ∧ Coprime(fast_pow((↑a: Mod(n)), (n - 1) / q).remainder() - 1, n)) := λ q here => {
+        let ⟨prime, apart⟩ := Bool::and_true_iff(_, _).mp(List::all_iff.mp(each)(q, here));
+        ⟨
+            match Bool::or_true_iff(_, _).mp(prime) {
+                Inl(before) => all(q, before),
+                Inr(small) => Prime::by_test(small),
+            },
+            Condition::yes(Nat::eq_decide, apart),
+        ⟩
     };
     have once: (↑a: Mod(n)) ^ (n - 1) = 1 := {
         rw(pow_fast);
         Condition::yes(Mod::decide, round)
     };
-    Prime::pocklington(a, primes, λ q here => (every(q, here)).left, Condition::yes(Nat::le_decide, large), Condition::yes(Nat::eq_decide, part), Condition::yes(Nat::le_decide, enough), once, λ q here => {
+    Prime::pocklington(a, primes, λ q here => every(q, here).left, Condition::yes(Nat::le_decide, large), Condition::yes(Nat::eq_decide, part), Condition::yes(Nat::le_decide, enough), once, λ q here => {
         rw(pow_fast);
-        (every(q, here)).right
+        every(q, here).right
     })
 }
 
@@ -133,12 +149,17 @@ fn Prime::reasons(steps: List<ℕ × ℕ × List<ℕ>>) → Bool {
     }
 }
 
-theorem Prime::by_reasons(steps: List<ℕ × ℕ × List<ℕ>>, h: Prime::reasons(steps), p: ℕ, here: Prime::listed(steps, p)): Prime(p) {
+theorem Prime::by_reasons(
+    steps: List<ℕ × ℕ × List<ℕ>>,
+    h: Prime::reasons(steps),
+    p: ℕ,
+    here: Prime::listed(steps, p),
+): Prime(p) {
     match steps generalizing (p) {
         [] => impossible_ft(here),
         [step, ..rest] with (ih) => {
-            let ⟨before, reason⟩ := (Bool::and_true_iff(_, _)).mp(h);
-            match (Bool::or_true_iff(_, _)).mp(here) {
+            let ⟨before, reason⟩ := Bool::and_true_iff(_, _).mp(h);
+            match Bool::or_true_iff(_, _).mp(here) {
                 Inl(first) => {
                     rw(-Condition::yes(Nat::eq_decide, first));
                     Prime::by_reason(λ q earlier => ih(before, q, earlier), reason)
@@ -152,7 +173,7 @@ theorem Prime::by_reasons(steps: List<ℕ × ℕ × List<ℕ>>, h: Prime::reason
 fn Prime::certified(steps: List<ℕ × ℕ × List<ℕ>>, n: ℕ) → Bool { Prime::reasons(steps) && Prime::listed(steps, n) }
 
 theorem Prime::by_certificate({ n: ℕ }, steps: List<ℕ × ℕ × List<ℕ>>, h: Prime::certified(steps, n)): Prime(n) {
-    let ⟨right, here⟩ := (Bool::and_true_iff(_, _)).mp(h);
+    let ⟨right, here⟩ := Bool::and_true_iff(_, _).mp(h);
     Prime::by_reasons(steps, right, n, here)
 }
 

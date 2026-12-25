@@ -3,13 +3,17 @@ import self::list;
 import std::core::condition;
 import std::core::equality;
 
-fn compares<A: DecEq> → DataDecEq<A> { DataDecEq::mk(A.eq_bit, λ x y => (A.eq_reflects(x, y)).left, λ x y no is => false_elim((A.eq_reflects(x, y)).right(no, is))) }
+fn compares<A: DecEq> → DataDecEq<A> {
+    DataDecEq::mk(A.eq_bit, λ x y => A.eq_reflects(x, y).left, λ x y no is => false_elim(A.eq_reflects(x, y).right(no, is)))
+}
 
 theorem same_lists<A: DecEq>(xs, ys: List<A>): Reflects((xs = ys), list_eq_bit(compares<A>, xs, ys)) {
     let same := list_eq_bit_reflects(compares<A>, xs, ys);
     ⟨same.yes, λ no is => false_elim(same.no(no, is))⟩
 }
 
-inst fn list_dec_eq<A: DecEq>() → DecEq<List<A>> { DecEq::mk(λ xs ys => dec_of_reflects(_, same_lists(xs, ys)), λ xs ys => list_eq_bit(compares<A>, xs, ys), same_lists) }
+inst fn list_dec_eq<A: DecEq>() → DecEq<List<A>> {
+    DecEq::mk(λ xs ys => dec_of_reflects(_, same_lists(xs, ys)), λ xs ys => list_eq_bit(compares<A>, xs, ys), same_lists)
+}
 
 theorem longer_list: ([1, 2]: List<ℕ>) ≠ [1, 2, 3] { by decide }

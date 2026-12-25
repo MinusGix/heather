@@ -12,22 +12,38 @@ struct Footprint {
 namespace Footprint {
     fn own(s: SpanSet) → Footprint { Footprint::mk(s, λ(x: ℕ) => false) }
 
-    fn join(f, g: Footprint) → Footprint { Footprint::mk(span_set_union(f.spans, g.spans), λ(x: ℕ) => either(either(f.clash(x), g.clash(x)), both(span_set_has(f.spans, x), span_set_has(g.spans, x)))) }
+    fn join(f, g: Footprint) → Footprint {
+        Footprint::mk(span_set_union(f.spans, g.spans), λ(x: ℕ) => either(either(f.clash(x), g.clash(x)), both(span_set_has(f.spans, x), span_set_has(g.spans, x))))
+    }
 
-    fn Same(f, g: Footprint) → Sort { ∀ x: ℕ, f.clash(x) = g.clash(x) ∧ span_set_has(f.spans, x) = span_set_has(g.spans, x) }
+    fn Same(f, g: Footprint) → Sort {
+        ∀ x: ℕ, f.clash(x) = g.clash(x) ∧ span_set_has(f.spans, x) = span_set_has(g.spans, x)
+    }
 
     fn Valid(f: Footprint) → Sort { ∀ x: ℕ, f.clash(x) = false }
 
-    theorem apart_of_valid(f, g: Footprint, h: f.join(g).Valid(), x: ℕ, hf: span_set_has(f.spans, x), hg: span_set_has(g.spans, x)): Empty {
-        let clear := Bool::or_false_parts(either(f.clash(x), g.clash(x)), both(span_set_has(f.spans, x), span_set_has(g.spans, x)), h(x));
+    theorem apart_of_valid(
+        f, g: Footprint,
+        h: f.join(g).Valid(),
+        x: ℕ,
+        hf: span_set_has(f.spans, x),
+        hg: span_set_has(g.spans, x),
+    ): Empty {
+        let clear :=
+            Bool::or_false_parts(either(f.clash(x), g.clash(x)), both(span_set_has(f.spans, x), span_set_has(g.spans, x)), h(x));
         impossible_tf(cong_args(both, hf, hg).symm.trans(clear.right))
     }
 
-    theorem frame_valid(t: SpanSet, P: Footprint → Sort, r: Footprint, ok: r.Valid(), h: Sep<Footprint>(Same, join, λ(f: Footprint) => f.Same(own(t)), P, r)): own(t).join(h.right).Valid() {
+    theorem frame_valid(
+        t: SpanSet, P: Footprint → Sort, r: Footprint,
+        ok: r.Valid(),
+        h: Sep<Footprint>(Same, join, λ(f: Footprint) => f.Same(own(t)), P, r),
+    ): own(t).join(h.right).Valid() {
         λ(x: ℕ) => {
             let e := h.holds_l(x);
             let clashes := cong(λ(b: Bool) => either(b, h.right.clash(x)), h.left.clash(x), false, e.left);
-            let overlap := cong(λ(b: Bool) => both(b, span_set_has(h.right.spans, x)), span_set_has(h.left.spans, x), span_set_has(t, x), e.right);
+            let overlap :=
+                cong(λ(b: Bool) => both(b, span_set_has(h.right.spans, x)), span_set_has(h.left.spans, x), span_set_has(t, x), e.right);
             Eq::trans(cong_args(either, clashes, overlap), h.parts(x).left.trans(ok(x)))
         }
     }
@@ -41,17 +57,63 @@ struct AgreesOn<A, C>(space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), s
 }
 
 namespace Footprint {
-    fn Local<A, C>(space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), s: SpanSet, Q: Memory<A, C> → Sort) → Sort { (m, n: Memory<A, C>) → AgreesOn<A, C>(space, top, nb, s, m, n) → Q(m) → Q(n) }
+    fn Local<A, C>(space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), s: SpanSet, Q: Memory<A, C> → Sort) → Sort {
+        (m, n: Memory<A, C>) → AgreesOn<A, C>(space, top, nb, s, m, n) → Q(m) → Q(n)
+    }
 
-    theorem store_outside<A, C>(space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>, sp: m.space = space, a: A, { k: ℕ }, cs: [C; k], fits: nb.number(a) + k <= top, x: A, out: ¬(span_has(Span::mk(nb.number(a), k), nb.number(x)))): m.set_span(a, cs).get(x) = m.get(x) {
+    theorem store_outside<A, C>(
+        space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
+        sp: m.space = space,
+        a: A, { k: ℕ }, cs: [C; k],
+        fits: nb.number(a) + k <= top,
+        x: A,
+        out: ¬(span_has(Span::mk(nb.number(a), k), nb.number(x))),
+    ): m.set_span(a, cs).get(x) = m.get(x) {
         let away := Numbering::outside(space, top, nb, a, k, fits, x, out);
         Memory::get_set_span_outside(m, a, cs, x, J(λ(s: Space<A>, e: space = s) => ∀ p < k, s.same(s.offset(a, p), x) = false, away, sp.symm))
     }
 
-    theorem store_agrees<A, C>(space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>, sp: m.space = space, a: A, { k: ℕ }, cs: [C; k], fits: nb.number(a) + k <= top, s: SpanSet, apart: (y: ℕ) → span_has(Span::mk(nb.number(a), k), y) → span_set_has(s, y) → Empty): AgreesOn<A, C>(space, top, nb, s, m, m.set_span(a, cs)) { AgreesOn::mk(Refl(), Refl(), λ x hx => store_outside(space, top, nb, m, sp, a, cs, fits, x, λ hin => apart(nb.number(x), hin, hx))) }
+    theorem store_agrees<A, C>(
+        space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
+        sp: m.space = space,
+        a: A, { k: ℕ }, cs: [C; k],
+        fits: nb.number(a) + k <= top,
+        s: SpanSet,
+        apart: (y: ℕ) → span_has(Span::mk(nb.number(a), k), y) → span_set_has(s, y) → Empty,
+    ): AgreesOn<A, C>(space, top, nb, s, m, m.set_span(a, cs)) {
+        AgreesOn::mk(Refl(), Refl(), λ x hx => store_outside(space, top, nb, m, sp, a, cs, fits, x, λ hin => apart(nb.number(x), hin, hx)))
+    }
 
     // A predicate local to the frame survives any store within the owned set.
-    theorem store_keeps<A, C>(space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>, sp: m.space = space, a: A, { k: ℕ }, cs: [C; k], fits: nb.number(a) + k <= top, t: SpanSet, inside: ∀ y: ℕ, span_has(Span::mk(nb.number(a), k), y) → span_set_has(t, y), g: Footprint, composed: own(t).join(g).Valid(), Q: Memory<A, C> → Sort, local: Local(space, top, nb, g.spans, Q), holds: Q(m)): Q(m.set_span(a, cs)) { local(m, m.set_span(a, cs), store_agrees(space, top, nb, m, sp, a, cs, fits, g.spans, λ y hin hg => apart_of_valid(own(t), g, composed, y, inside(y, hin), hg)), holds) }
+    theorem store_keeps<A, C>(
+        space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
+        sp: m.space = space,
+        a: A, { k: ℕ }, cs: [C; k],
+        fits: nb.number(a) + k <= top,
+        t: SpanSet,
+        inside: ∀ y: ℕ, span_has(Span::mk(nb.number(a), k), y) → span_set_has(t, y),
+        g: Footprint,
+        composed: own(t).join(g).Valid(),
+        Q: Memory<A, C> → Sort,
+        local: Local(space, top, nb, g.spans, Q),
+        holds: Q(m),
+    ): Q(m.set_span(a, cs)) {
+        local(m, m.set_span(a, cs), store_agrees(space, top, nb, m, sp, a, cs, fits, g.spans, λ y hin hg => apart_of_valid(own(t), g, composed, y, inside(y, hin), hg)), holds)
+    }
 
-    theorem store_keeps_sep<A, C>(space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>, sp: m.space = space, a: A, { k: ℕ }, cs: [C; k], fits: nb.number(a) + k <= top, t: SpanSet, inside: ∀ y: ℕ, span_has(Span::mk(nb.number(a), k), y) → span_set_has(t, y), P: Footprint → Sort, r: Footprint, ok: r.Valid(), h: Sep<Footprint>(Same, join, λ(f: Footprint) => f.Same(own(t)), P, r), Q: Memory<A, C> → Sort, local: Local(space, top, nb, h.right.spans, Q), holds: Q(m)): Q(m.set_span(a, cs)) { store_keeps(space, top, nb, m, sp, a, cs, fits, t, inside, h.right, frame_valid(t, P, r, ok, h), Q, local, holds) }
+    theorem store_keeps_sep<A, C>(
+        space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
+        sp: m.space = space,
+        a: A, { k: ℕ }, cs: [C; k],
+        fits: nb.number(a) + k <= top,
+        t: SpanSet,
+        inside: ∀ y: ℕ, span_has(Span::mk(nb.number(a), k), y) → span_set_has(t, y),
+        P: Footprint → Sort, r: Footprint,
+        ok: r.Valid(),
+        h: Sep<Footprint>(Same, join, λ(f: Footprint) => f.Same(own(t)), P, r), Q: Memory<A, C> → Sort,
+        local: Local(space, top, nb, h.right.spans, Q),
+        holds: Q(m),
+    ): Q(m.set_span(a, cs)) {
+        store_keeps(space, top, nb, m, sp, a, cs, fits, t, inside, h.right, frame_valid(t, P, r, ok, h), Q, local, holds)
+    }
 }

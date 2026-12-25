@@ -28,48 +28,72 @@ fn syscall_flags() → Flags { Flags::mk(false, false, false, false, false, fals
 // After a successful read: the bytes are stored at RSI, RAX holds their count,
 // and RIP is past the SYSCALL. RCX and R11 hold whatever the rule was given:
 // the rule quantifies over them, so a run can't depend on their values.
-fn linux_read_return<M>(io: LinuxIo<M>, state: MachineState<M>, bytes: List<BitVec(8)>, rcx, r11: BitVec(64)) → MachineState<M> { MachineState::mk(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, BitVec::ofNat(bytes.len()), state.gprs))), syscall_flags(), advance_rip(state.rip, 2), io.store(state.memory, read_gpr(Rsi, state.gprs), bytes)) }
+fn linux_read_return<M>(
+    io: LinuxIo<M>,
+    state: MachineState<M>,
+    bytes: List<BitVec(8)>,
+    rcx, r11: BitVec(64),
+) → MachineState<M> {
+    MachineState::mk(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, BitVec::ofNat(bytes.len()), state.gprs))), syscall_flags(), advance_rip(state.rip, 2), io.store(state.memory, read_gpr(Rsi, state.gprs), bytes))
+}
 
 // After a failed read: RAX holds the negated errno. Linux does not promise
 // the buffer was left alone, so `junk`, which the rule quantifies over, is
 // stored where the bytes would have gone.
-fn linux_read_failed_return<M>(io: LinuxIo<M>, state: MachineState<M>, errno: ℕ, junk: List<BitVec(8)>, rcx, r11: BitVec(64)) → MachineState<M> { MachineState::mk(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, errno_word(errno), state.gprs))), syscall_flags(), advance_rip(state.rip, 2), io.store(state.memory, read_gpr(Rsi, state.gprs), junk)) }
+fn linux_read_failed_return<M>(
+    io: LinuxIo<M>,
+    state: MachineState<M>,
+    errno: ℕ,
+    junk: List<BitVec(8)>,
+    rcx, r11: BitVec(64),
+) → MachineState<M> {
+    MachineState::mk(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, errno_word(errno), state.gprs))), syscall_flags(), advance_rip(state.rip, 2), io.store(state.memory, read_gpr(Rsi, state.gprs), junk))
+}
 
 // After a write, whole, short or failed: RAX holds the count sent or the
 // negated errno, and RIP is past the SYSCALL; memory is unchanged. RCX and R11
 // are quantified over, as for read.
-fn linux_write_return<M>(state: MachineState<M>, rax, rcx, r11: BitVec(64)) → MachineState<M> { MachineState::mk(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, rax, state.gprs))), syscall_flags(), advance_rip(state.rip, 2), state.memory) }
+fn linux_write_return<M>(state: MachineState<M>, rax, rcx, r11: BitVec(64)) → MachineState<M> {
+    MachineState::mk(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, rax, state.gprs))), syscall_flags(), advance_rip(state.rip, 2), state.memory)
+}
 
 // What a write sends: every byte of `bytes` reads back at its place from
 // `buffer`, addresses counted by value.
-fn LinuxWritesFrom<M>(io: LinuxIo<M>, memory: M, buffer: BitVec(64), bytes: List<BitVec(8)>) → Sort { (i: ℕ) → (byte: BitVec(8)) → bytes.get(i) = Some(byte) → io.data.read(memory, BitVec::ofNat(buffer.toNat() + i)) = Some(byte) }
+fn LinuxWritesFrom<M>(io: LinuxIo<M>, memory: M, buffer: BitVec(64), bytes: List<BitVec(8)>) → Sort {
+    (i: ℕ) → (byte: BitVec(8)) → bytes.get(i) = Some(byte) → io.data.read(memory, BitVec::ofNat(buffer.toNat() + i)) = Some(byte)
+}
 
 // A NUL-terminated string read from `source`, with no NUL before its end:
 // the bytes are `path`, the NUL is not.
 fn CStringFrom(path: List<BitVec(8)>) → (ℕ → Option<BitVec(8)>) → Sort {
     match path {
         [] => λ source => source(0) = Some(BitVec::ofNat(0)),
-        [byte, ..rest] => λ source => (source(0) = Some(byte)) ∧ ¬(byte = BitVec::ofNat(0)) ∧ CStringFrom(rest, λ i => source(i + 1)),
+        [byte, ..rest] =>
+            λ source => (source(0) = Some(byte)) ∧ ¬(byte = BitVec::ofNat(0)) ∧ CStringFrom(rest, λ i => source(i + 1)),
     }
 }
 
-fn CStringAt<M>(data: ByteReadAccess<M>, memory: M, address: BitVec(64), path: List<BitVec(8)>) → Sort { CStringFrom(path, λ i => data.read(memory, BitVec::ofNat(address.toNat() + i))) }
+fn CStringAt<M>(data: ByteReadAccess<M>, memory: M, address: BitVec(64), path: List<BitVec(8)>) → Sort {
+    CStringFrom(path, λ i => data.read(memory, BitVec::ofNat(address.toNat() + i)))
+}
 
 fn at_fdcwd() → BitVec(64) { BitVec::ofNat(sub(pow(2, 64), 100)) }
 
-fn OpenRequest<M>(io: LinuxIo<M>, at: MachineState<M>, path: List<BitVec(8)>) → Sort { (read_gpr(Rax, at.gprs) = BitVec::ofNat(257)) ∧ (read_gpr(Rdi, at.gprs) = at_fdcwd()) ∧ (read_gpr(Rdx, at.gprs) = BitVec::ofNat(0)) ∧ CStringAt(io.data, at.memory, read_gpr(Rsi, at.gprs), path) }
+fn OpenRequest<M>(io: LinuxIo<M>, at: MachineState<M>, path: List<BitVec(8)>) → Sort {
+    (read_gpr(Rax, at.gprs) = BitVec::ofNat(257)) ∧ (read_gpr(Rdi, at.gprs) = at_fdcwd()) ∧ (read_gpr(Rdx, at.gprs) = BitVec::ofNat(0)) ∧ CStringAt(io.data, at.memory, read_gpr(Rsi, at.gprs), path)
+}
 
 fn open_rax(result: OpenResult) → BitVec(64) {
     match result {
         Opened(fd) => BitVec::ofNat(fd),
-        OpenFailed(errno) => errno_word(errno)
+        OpenFailed(errno) => errno_word(errno),
     }
 }
 
 fn close_rax(result: CloseResult) → BitVec(64) {
     match result {
         Closed => BitVec::ofNat(0),
-        CloseFailed(errno) => errno_word(errno)
+        CloseFailed(errno) => errno_word(errno),
     }
 }
 
@@ -79,20 +103,31 @@ fn close_rax(result: CloseResult) → BitVec(64) {
 fn stat_buffer(target: StatTarget, gprs: Gprs) → BitVec(64) {
     match target {
         StatPath(_) => read_gpr(Rdx, gprs),
-        StatFd(_) => read_gpr(Rsi, gprs)
+        StatFd(_) => read_gpr(Rsi, gprs),
     }
 }
 
 fn StatAsked<M>(io: LinuxIo<M>, at: MachineState<M>, target: StatTarget) → Sort {
     match target {
-        StatPath(path) => (read_gpr(Rax, at.gprs) = BitVec::ofNat(262)) ∧ (read_gpr(Rdi, at.gprs) = at_fdcwd()) ∧ (read_gpr(R10, at.gprs) = BitVec::ofNat(0)) ∧ CStringAt(io.data, at.memory, read_gpr(Rsi, at.gprs), path),
+        StatPath(path) =>
+            (read_gpr(Rax, at.gprs) = BitVec::ofNat(262)) ∧ (read_gpr(Rdi, at.gprs) = at_fdcwd()) ∧ (read_gpr(R10, at.gprs) = BitVec::ofNat(0)) ∧ CStringAt(io.data, at.memory, read_gpr(Rsi, at.gprs), path),
         StatFd(fd) => (read_gpr(Rax, at.gprs) = BitVec::ofNat(5)) ∧ (read_gpr(Rdi, at.gprs) = fd),
     }
 }
 
-fn linux_stat_return<M>(io: LinuxIo<M>, state: MachineState<M>, target: StatTarget, bytes: List<BitVec(8)>, rax, rcx, r11: BitVec(64)) → MachineState<M> { MachineState::mk(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, rax, state.gprs))), syscall_flags(), advance_rip(state.rip, 2), io.store(state.memory, stat_buffer(target, state.gprs), bytes)) }
+fn linux_stat_return<M>(
+    io: LinuxIo<M>,
+    state: MachineState<M>,
+    target: StatTarget,
+    bytes: List<BitVec(8)>,
+    rax, rcx, r11: BitVec(64),
+) → MachineState<M> {
+    MachineState::mk(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, rax, state.gprs))), syscall_flags(), advance_rip(state.rip, 2), io.store(state.memory, stat_buffer(target, state.gprs), bytes))
+}
 
-fn LinuxSyscallAt<M>(io: LinuxIo<M>, state: MachineState<M>) → Sort { X86FetchedFrom<M>(io.fetch, state.memory, X86InstructionBytes::mk(state.rip, syscall_bytes())) }
+fn LinuxSyscallAt<M>(io: LinuxIo<M>, state: MachineState<M>) → Sort {
+    X86FetchedFrom<M>(io.fetch, state.memory, X86InstructionBytes::mk(state.rip, syscall_bytes()))
+}
 
 // ---------------------------------------------------------------------------
 // Steps between syscalls: the fetched forms, or a word store through the
@@ -100,30 +135,62 @@ fn LinuxSyscallAt<M>(io: LinuxIo<M>, state: MachineState<M>) → Sort { X86Fetch
 fn linux_writes<M>(io: LinuxIo<M>) → ByteWrites<M> { ByteWrites::mk(io.writable, io.store) }
 
 struct LinuxStep<M>(io: LinuxIo<M>, before, after: MachineState<M>) {
-    step: MachineStep(io.fetch, io.data, linux_writes(io), before, after)
+    step: MachineStep(io.fetch, io.data, linux_writes(io), before, after),
 }
 
 // `StarN`, `Star` and `Plus` (transition.hthr) at `LinuxStep`.
-fn LinuxStepsN<M>(io: LinuxIo<M>, n: ℕ) → MachineState<M> → MachineState<M> → Sort { StarN<MachineState<M>>(λ before after => LinuxStep<M>(io, before, after), n) }
+fn LinuxStepsN<M>(io: LinuxIo<M>, n: ℕ) → MachineState<M> → MachineState<M> → Sort {
+    StarN<MachineState<M>>(λ before after => LinuxStep<M>(io, before, after), n)
+}
 
-fn LinuxSteps<M>(io: LinuxIo<M>, before, after: MachineState<M>) → Sort { Star<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), before, after) }
+fn LinuxSteps<M>(io: LinuxIo<M>, before, after: MachineState<M>) → Sort {
+    Star<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), before, after)
+}
 
-theorem linux_steps_cons<M>(io: LinuxIo<M>, before, middle, after: MachineState<M>, step: LinuxStep<M>(io, before, middle), rest: LinuxSteps(io, middle, after)): LinuxSteps(io, before, after) { Star::cons<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), before, middle, after, step, rest) }
+theorem linux_steps_cons<M>(
+    io: LinuxIo<M>, before, middle, after: MachineState<M>,
+    step: LinuxStep<M>(io, before, middle),
+    rest: LinuxSteps(io, middle, after),
+): LinuxSteps(io, before, after) {
+    Star::cons<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), before, middle, after, step, rest)
+}
 
-theorem linux_steps_n_append<M>(io: LinuxIo<M>, n: ℕ, before, middle, after: MachineState<M>, first: LinuxStepsN(io, n, before, middle), second: LinuxSteps(io, middle, after)): LinuxSteps(io, before, after) { StarN::then_star<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), n, before, middle, after, first, second) }
+theorem linux_steps_n_append<M>(
+    io: LinuxIo<M>, n: ℕ, before, middle, after: MachineState<M>,
+    first: LinuxStepsN(io, n, before, middle),
+    second: LinuxSteps(io, middle, after),
+): LinuxSteps(io, before, after) {
+    StarN::then_star<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), n, before, middle, after, first, second)
+}
 
-theorem linux_steps_trans<M>(io: LinuxIo<M>, before, middle, after: MachineState<M>, first: LinuxSteps(io, before, middle), second: LinuxSteps(io, middle, after)): LinuxSteps(io, before, after) { Star::trans<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), before, middle, after, first, second) }
+theorem linux_steps_trans<M>(
+    io: LinuxIo<M>, before, middle, after: MachineState<M>,
+    first: LinuxSteps(io, before, middle),
+    second: LinuxSteps(io, middle, after),
+): LinuxSteps(io, before, after) {
+    Star::trans<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), before, middle, after, first, second)
+}
 
 // At least one step: what a silent step of a tree costs the machine
 // (`linux_x86_64_sim_paid`, `linux_x86_64_sim_co`).
-fn LinuxPlus<M>(io: LinuxIo<M>, before, after: MachineState<M>) → Sort { Plus<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), before, after) }
+fn LinuxPlus<M>(io: LinuxIo<M>, before, after: MachineState<M>) → Sort {
+    Plus<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), before, after)
+}
 
-theorem linux_plus_back<M>(io: LinuxIo<M>, n: ℕ, before, middle, after: MachineState<M>, first: LinuxStepsN(io, n, before, middle), plus: LinuxPlus(io, middle, after)): LinuxPlus(io, before, after) { StarN::then_plus<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), n, before, middle, after, first, plus) }
+theorem linux_plus_back<M>(
+    io: LinuxIo<M>, n: ℕ, before, middle, after: MachineState<M>,
+    first: LinuxStepsN(io, n, before, middle),
+    plus: LinuxPlus(io, middle, after),
+): LinuxPlus(io, before, after) {
+    StarN::then_plus<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), n, before, middle, after, first, plus)
+}
 
 fn LinuxAsks<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>) → Sort {
     match c {
-        ReadCmd(fd, max) => (read_gpr(Rax, at.gprs) = BitVec::ofNat(0)) ∧ (read_gpr(Rdi, at.gprs) = fd) ∧ (read_gpr(Rdx, at.gprs).toNat() = max),
-        WriteCmd(fd, bytes) => (read_gpr(Rax, at.gprs) = BitVec::ofNat(1)) ∧ (read_gpr(Rdi, at.gprs) = fd) ∧ (read_gpr(Rdx, at.gprs).toNat() = bytes.len()) ∧ LinuxWritesFrom(io, at.memory, read_gpr(Rsi, at.gprs), bytes),
+        ReadCmd(fd, max) =>
+            (read_gpr(Rax, at.gprs) = BitVec::ofNat(0)) ∧ (read_gpr(Rdi, at.gprs) = fd) ∧ (read_gpr(Rdx, at.gprs).toNat() = max),
+        WriteCmd(fd, bytes) =>
+            (read_gpr(Rax, at.gprs) = BitVec::ofNat(1)) ∧ (read_gpr(Rdi, at.gprs) = fd) ∧ (read_gpr(Rdx, at.gprs).toNat() = bytes.len()) ∧ LinuxWritesFrom(io, at.memory, read_gpr(Rsi, at.gprs), bytes),
         OpenCmd(path) => OpenRequest(io, at, path),
         CloseCmd(fd) => (read_gpr(Rax, at.gprs) = BitVec::ofNat(3)) ∧ (read_gpr(Rdi, at.gprs) = fd),
         StatCmd(target) => StatAsked(io, at, target),
@@ -144,7 +211,7 @@ fn LinuxBuffers<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>) → So
 
 struct LinuxRequests<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>) {
     left: LinuxAsks(io, at, c),
-    right: LinuxBuffers(io, at, c)
+    right: LinuxBuffers(io, at, c),
 }
 
 // What Linux may leave in the buffer besides an answer: anything up to the
@@ -167,7 +234,11 @@ fn LinuxLeaves(c: LinuxCmd<ℕ>) → c.Resp() → List<BitVec(8)> → Sort {
 
 // The state Linux resumes the process in after answering `a`, having left
 // `junk` and the given RCX and R11.
-fn linux_answered<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>) → c.Resp() → List<BitVec(8)> → BitVec(64) → BitVec(64) → MachineState<M> {
+fn linux_answered<M>(
+    io: LinuxIo<M>,
+    at: MachineState<M>,
+    c: LinuxCmd<ℕ>,
+) → c.Resp() → List<BitVec(8)> → BitVec(64) → BitVec(64) → MachineState<M> {
     match c {
         ReadCmd(_, _) => λ(r: ReadResult) junk rcx r11 => match r {
             ReadBytes(bytes) => linux_read_return(io, at, bytes, rcx, r11),
@@ -193,20 +264,30 @@ struct LinuxResumedState<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ
     leaves: LinuxLeaves(c, a, junk),
     rcx: BitVec(64),
     r11: BitVec(64),
-    resumed: state = linux_answered(io, at, c, a, junk, rcx, r11)
+    resumed: state = linux_answered(io, at, c, a, junk, rcx, r11),
 }
 
-fn LinuxResumes<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>, a: c.Resp(), next: MachineState<M> → Sort) → Sort { (state: MachineState<M>) → LinuxResumedState<M>(io, at, c, a, state) → next(state) }
+fn LinuxResumes<M>(
+    io: LinuxIo<M>,
+    at: MachineState<M>,
+    c: LinuxCmd<ℕ>,
+    a: c.Resp(),
+    next: MachineState<M> → Sort,
+) → Sort {
+    (state: MachineState<M>) → LinuxResumedState<M>(io, at, c, a, state) → next(state)
+}
 
 // The call at `at` is `c`, Linux answered it with `a`, as it may, and every
 // way it resumes the process meets `next`.
 struct LinuxAnswered<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>, a: c.Resp(), next: MachineState<M> → Sort) {
     requests: LinuxRequests<M>(io, at, c),
     answer: c.Answers(a),
-    resumes: LinuxResumes<M>(io, at, c, a, next)
+    resumes: LinuxResumes<M>(io, at, c, a, next),
 }
 
-fn LinuxExits<M>(at: MachineState<M>, status: BitVec(64)) → Sort { (read_gpr(Rax, at.gprs) = BitVec::ofNat(60)) ∧ (read_gpr(Rdi, at.gprs) = status) }
+fn LinuxExits<M>(at: MachineState<M>, status: BitVec(64)) → Sort {
+    (read_gpr(Rax, at.gprs) = BitVec::ofNat(60)) ∧ (read_gpr(Rdi, at.gprs) = status)
+}
 
 // Where Linux may store into the process on answering `c` (a read's buffer
 // at RSI, a stat's), and what it stores there: the answer's bytes, or what a
@@ -225,14 +306,14 @@ fn linux_stored(c: LinuxCmd<ℕ>) → c.Resp() → List<BitVec(8)> → List<BitV
     match c {
         ReadCmd(_, _) => λ(r: ReadResult) junk => match r {
             ReadBytes(bytes) => bytes,
-            ReadFailed(_) => junk
+            ReadFailed(_) => junk,
         },
         WriteCmd(_, _) => λ ans junk => [],
         OpenCmd(_) => λ ans junk => [],
         CloseCmd(_) => λ ans junk => [],
         StatCmd(_) => λ(r: StatResult) junk => match r {
             Stated(st) => st,
-            StatFailed(_) => junk
+            StatFailed(_) => junk,
         },
     }
 }
@@ -240,45 +321,55 @@ fn linux_stored(c: LinuxCmd<ℕ>) → c.Resp() → List<BitVec(8)> → List<BitV
 fn linux_left<M>(io: LinuxIo<M>, memory: M, c: LinuxCmd<ℕ>, gprs: Gprs, a: c.Resp(), junk: List<BitVec(8)>) → M {
     match linux_buffer(c, gprs) {
         None => memory,
-        Some(buffer) => io.store(memory, buffer, linux_stored(c, a, junk))
+        Some(buffer) => io.store(memory, buffer, linux_stored(c, a, junk)),
     }
 }
 
 // Every answer resumes past the SYSCALL, with that memory.
-theorem linux_answered_memory<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>): (a: c.Resp()) → (junk: List<BitVec(8)>) → (rcx, r11: BitVec(64)) → linux_answered(io, at, c, a, junk, rcx, r11).memory = linux_left(io, at.memory, c, at.gprs, a, junk) {
+theorem linux_answered_memory<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>):
+    (a: c.Resp())
+        → (junk: List<BitVec(8)>)
+        → (rcx, r11: BitVec(64))
+        → linux_answered(io, at, c, a, junk, rcx, r11).memory = linux_left(io, at.memory, c, at.gprs, a, junk)
+{
     match c {
         ReadCmd(_, _) => λ(r: ReadResult) junk rcx r11 => match r {
             ReadBytes(_) => Refl(),
-            ReadFailed(_) => Refl()
+            ReadFailed(_) => Refl(),
         },
         WriteCmd(_, _) => λ(r: WriteResult) junk rcx r11 => match r {
             Wrote(_) => Refl(),
-            WriteFailed(_) => Refl()
+            WriteFailed(_) => Refl(),
         },
         OpenCmd(_) => λ _ junk rcx r11 => Refl(),
         CloseCmd(_) => λ _ junk rcx r11 => Refl(),
         StatCmd(_) => λ(r: StatResult) junk rcx r11 => match r {
             Stated(_) => Refl(),
-            StatFailed(_) => Refl()
+            StatFailed(_) => Refl(),
         },
     }
 }
 
-theorem linux_answered_rip<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>): (a: c.Resp()) → (junk: List<BitVec(8)>) → (rcx, r11: BitVec(64)) → linux_answered(io, at, c, a, junk, rcx, r11).rip = advance_rip(at.rip, 2) {
+theorem linux_answered_rip<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>):
+    (a: c.Resp())
+        → (junk: List<BitVec(8)>)
+        → (rcx, r11: BitVec(64))
+        → linux_answered(io, at, c, a, junk, rcx, r11).rip = advance_rip(at.rip, 2)
+{
     match c {
         ReadCmd(_, _) => λ(r: ReadResult) junk rcx r11 => match r {
             ReadBytes(_) => Refl(),
-            ReadFailed(_) => Refl()
+            ReadFailed(_) => Refl(),
         },
         WriteCmd(_, _) => λ(r: WriteResult) junk rcx r11 => match r {
             Wrote(_) => Refl(),
-            WriteFailed(_) => Refl()
+            WriteFailed(_) => Refl(),
         },
         OpenCmd(_) => λ _ junk rcx r11 => Refl(),
         CloseCmd(_) => λ _ junk rcx r11 => Refl(),
         StatCmd(_) => λ(r: StatResult) junk rcx r11 => match r {
             Stated(_) => Refl(),
-            StatFailed(_) => Refl()
+            StatFailed(_) => Refl(),
         },
     }
 }
@@ -288,21 +379,33 @@ theorem linux_leaves_nil(c: LinuxCmd<ℕ>): (a: c.Resp()) → LinuxLeaves(c, a, 
     match c {
         ReadCmd(_, max) => λ(r: ReadResult) => match r {
             ReadBytes(_) => Refl(),
-            ReadFailed(_) => nonneg(max)
+            ReadFailed(_) => nonneg(max),
         },
         WriteCmd(_, _) => λ _ => Refl(),
         OpenCmd(_) => λ _ => Refl(),
         CloseCmd(_) => λ _ => Refl(),
         StatCmd(_) => λ(r: StatResult) => match r {
             Stated(_) => Refl(),
-            StatFailed(_) => nonneg(stat_length())
+            StatFailed(_) => nonneg(stat_length()),
         },
     }
 }
 
-theorem linux_resumes_mono<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>, a: c.Resp(), next, more: MachineState<M> → Sort, weaker: (state: MachineState<M>) → next(state) → more(state), resumes: LinuxResumes(io, at, c, a, next)): LinuxResumes(io, at, c, a, more) { λ state h => weaker(state, resumes(state, h)) }
+theorem linux_resumes_mono<M>(
+    io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>, a: c.Resp(), next, more: MachineState<M> → Sort,
+    weaker: (state: MachineState<M>) → next(state) → more(state),
+    resumes: LinuxResumes(io, at, c, a, next),
+): LinuxResumes(io, at, c, a, more) {
+    λ state h => weaker(state, resumes(state, h))
+}
 
-fn LinuxEventRun<M>(io: LinuxIo<M>, at: MachineState<M>, event: LinuxEvent, rest: List<LinuxEvent>, next: MachineState<M> → Sort) → Sort {
+fn LinuxEventRun<M>(
+    io: LinuxIo<M>,
+    at: MachineState<M>,
+    event: LinuxEvent,
+    rest: List<LinuxEvent>,
+    next: MachineState<M> → Sort,
+) → Sort {
     match event {
         CallEvent(c, a) => LinuxAnswered<M>(io, at, c, a, next),
         ExitEvent(status) => LinuxExits(at, status) ∧ (rest = []),
@@ -313,13 +416,14 @@ struct LinuxReached<M>(io: LinuxIo<M>, before: MachineState<M>, rest: MachineSta
     at: MachineState<M>,
     steps: LinuxSteps(io, before, at),
     syscall: LinuxSyscallAt(io, at),
-    tail: rest(at)
+    tail: rest(at),
 }
 
 // A run producing exactly `events`, ending at an exit.
 fn LinuxRuns<M>(io: LinuxIo<M>, events: List<LinuxEvent>) → MachineState<M> → Sort {
     match events {
         [] => λ state => Empty,
-        [event, ..rest] => λ state => LinuxReached<M>(io, state, λ at => LinuxEventRun(io, at, event, rest, LinuxRuns(io, rest))),
+        [event, ..rest] =>
+            λ state => LinuxReached<M>(io, state, λ at => LinuxEventRun(io, at, event, rest, LinuxRuns(io, rest))),
     }
 }

@@ -15,8 +15,9 @@ namespace Native {
                     [] => λ ys => ys,
                     [x, ..xs] with (ih) => λ ys => match ys {
                         [] => [x, ..xs],
-                        [y, ..ys] with (after) => one_of(same(x, y), [x, ..ih(ys)], one_of(leb(x, y), [y, ..after], [x, ..ih([y, ..ys])]))
-                    }
+                        [y, ..ys] with (after) =>
+                            one_of(same(x, y), [x, ..ih(ys)], one_of(leb(x, y), [y, ..after], [x, ..ih([y, ..ys])])),
+                    },
                 }
             }
 
@@ -26,8 +27,9 @@ namespace Native {
                     [] => λ _ => [],
                     [x, .._] with (ih) => λ ys => match ys {
                         [] => [],
-                        [y, ..ys] with (after) => one_of(same(x, y), [x, ..ih(ys)], one_of(leb(x, y), after, ih([y, ..ys])))
-                    }
+                        [y, ..ys] with (after) =>
+                            one_of(same(x, y), [x, ..ih(ys)], one_of(leb(x, y), after, ih([y, ..ys]))),
+                    },
                 }
             }
 
@@ -35,21 +37,21 @@ namespace Native {
             fn below(k: ℕ, xs: List<ℕ>) → List<ℕ> {
                 match xs {
                     [] => [],
-                    [x, ..xs] with (ih) => one_of(leb(k, x), ih, [x, ..xs])
+                    [x, ..xs] with (ih) => one_of(leb(k, x), ih, [x, ..xs]),
                 }
             }
 
             fn has(n: ℕ, xs: List<ℕ>) → Bool {
                 match xs {
                     [] => false,
-                    [x, .._] with (ih) => one_of(same(n, x), true, ih)
+                    [x, .._] with (ih) => one_of(same(n, x), true, ih),
                 }
             }
 
             fn all_of(xs: List<ℕ>) → List<ℕ> {
                 match xs {
                     [] => [],
-                    [x, .._] with (ih) => merge([x])(ih)
+                    [x, .._] with (ih) => merge([x])(ih),
                 }
             }
 
@@ -58,8 +60,8 @@ namespace Native {
                     [] => [],
                     [x, .._] with (ih) => match x {
                         None => ih,
-                        Some(n) => merge([n])(ih)
-                    }
+                        Some(n) => merge([n])(ih),
+                    },
                 }
             }
         }
@@ -67,32 +69,38 @@ namespace Native {
         // Whatever is in the first is in the second.
         fn Subset(xs, ys: List<ℕ>) → Sort { (n: ℕ) → Places::has(n, xs) → Places::has(n, ys) }
 
-        theorem subset_after(xs, ys, zs: List<ℕ>, a: Subset(xs, ys), b: Subset(ys, zs)): Subset(xs, zs) { λ n h => b(n, a(n, h)) }
+        theorem subset_after(xs, ys, zs: List<ℕ>, a: Subset(xs, ys), b: Subset(ys, zs)): Subset(xs, zs) {
+            λ n h => b(n, a(n, h))
+        }
 
         theorem or_after(b, z: Bool, h: z = true): one_of(b, true, z) {
             match b {
                 true => Refl(),
-                false => h
+                false => h,
             }
         }
 
-        theorem or_first(b, z: Bool, h: b = true): one_of(b, true, z) { carry(λ(b: Bool) => one_of(b, true, z), true, b, h, Refl()) }
+        theorem or_first(b, z: Bool, h: b = true): one_of(b, true, z) {
+            carry(λ(b: Bool) => one_of(b, true, z), true, b, h, Refl())
+        }
 
         theorem or_same(b, y, z: Bool, f: y = true → z = true): one_of(b, true, y) → one_of(b, true, z) {
             match b {
                 true => λ _ => Refl(),
-                false => f
+                false => f,
             }
         }
 
         theorem or_split(b, y: Bool): one_of(b, true, y) → b = true ∨ y = true {
             match b {
                 true => λ _ => Inl(Refl()),
-                false => λ h => Inr(h)
+                false => λ h => Inr(h),
             }
         }
 
-        theorem has_left(n: ℕ, xs: List<ℕ>): (ys: List<ℕ>) → Places::has(n, xs) → Places::has(n, Places::merge(xs)(ys)) {
+        theorem has_left(n: ℕ, xs: List<ℕ>):
+            (ys: List<ℕ>) → Places::has(n, xs) → Places::has(n, Places::merge(xs)(ys))
+        {
             match xs {
                 [] => λ _ h => impossible_ft(h),
                 [x, ..xs] with (ih) => λ ys => match ys {
@@ -100,12 +108,14 @@ namespace Native {
                     [y, ..ys] with (after) => λ h => {
                         let P := λ(zs: List<ℕ>) => Places::has(n, zs) == true;
                         one_of_is(P, same(x, y), _, _, or_same(same(n, x), _, _, ih(ys), h), one_of_is(P, leb(x, y), _, _, or_after(same(n, y), _, after(h)), or_same(same(n, x), _, _, ih([y, ..ys]), h)))
-                    }
-                }
+                    },
+                },
             }
         }
 
-        theorem has_right(n: ℕ, xs: List<ℕ>): (ys: List<ℕ>) → Places::has(n, ys) → Places::has(n, Places::merge(xs)(ys)) {
+        theorem has_right(n: ℕ, xs: List<ℕ>):
+            (ys: List<ℕ>) → Places::has(n, ys) → Places::has(n, Places::merge(xs)(ys))
+        {
             match xs {
                 [] => λ _ h => h,
                 [x, ..xs] with (ih) => λ ys => match ys {
@@ -113,8 +123,8 @@ namespace Native {
                     [y, ..ys] with (after) => λ h => {
                         let P := λ(zs: List<ℕ>) => Places::has(n, zs) == true;
                         one_of_true(P, same(x, y), _, _, λ q => carry(λ(z: ℕ) => P([z, ..Places::merge(xs)(ys)]), y, x, same_sound(x, y, q), or_same(same(n, y), _, _, ih(ys), h)), one_of_is(P, leb(x, y), _, _, or_same(same(n, y), _, _, after, h), or_after(same(n, x), _, ih([y, ..ys], h))))
-                    }
-                }
+                    },
+                },
             }
         }
 
@@ -129,10 +139,17 @@ namespace Native {
         theorem has_below(k, n: ℕ, low: n < k, xs: List<ℕ>): Places::has(n, xs) → Places::has(n, Places::below(k, xs)) {
             match xs {
                 [] => λ h => h,
-                [x, ..xs] with (ih) => λ h => one_of_true(λ(zs: List<ℕ>) => Places::has(n, zs), leb(k, x), _, _, λ q => match or_split(same(n, x), _, h) {
-                    Inl(e) => false_elim(apart_from(k, n, x, low, same_sound(n, x, e), le_of_leb(k, x, q))),
-                    Inr(h) => ih(h)
-                }, h)
+                [x, ..xs] with (ih) => λ h => one_of_true(
+                    λ(zs: List<ℕ>) => Places::has(n, zs),
+                    leb(k, x),
+                    _,
+                    _,
+                    λ q => match or_split(same(n, x), _, h) {
+                        Inl(e) => false_elim(apart_from(k, n, x, low, same_sound(n, x, e), le_of_leb(k, x, q))),
+                        Inr(h) => ih(h),
+                    },
+                    h,
+                ),
             }
         }
     }

@@ -44,9 +44,13 @@ import x86::Std::List::{ List::filter };
 
 namespace Cr4 {
     // Bits above 10 exist only with a feature.
-    fn optional → List<ℕ × Feature> { [(11, Feature::umip), (12, Feature::la57), (13, Feature::vmx), (14, Feature::smx), (16, Feature::fsgsbase), (17, Feature::pcid), (18, Feature::xsave), (19, Feature::keyLocker), (20, Feature::smep), (21, Feature::smap), (22, Feature::pku), (23, Feature::cetSs), (23, Feature::cetIbt), (24, Feature::pks), (25, Feature::uintr), (27, Feature::lass), (28, Feature::lam), (32, Feature::fred)] }
+    fn optional → List<ℕ × Feature> {
+        [(11, Feature::umip), (12, Feature::la57), (13, Feature::vmx), (14, Feature::smx), (16, Feature::fsgsbase), (17, Feature::pcid), (18, Feature::xsave), (19, Feature::keyLocker), (20, Feature::smep), (21, Feature::smap), (22, Feature::pku), (23, Feature::cetSs), (23, Feature::cetIbt), (24, Feature::pks), (25, Feature::uintr), (27, Feature::lass), (28, Feature::lam), (32, Feature::fred)]
+    }
 
-    fn implemented(c: CpuModel) → Bits(64) { bv(0x7FF, 64) | Bits::ofFlags(64, List::map(λ x => (x.fst, true), List::filter(λ x => c.has(x.snd), optional))) }
+    fn implemented(c: CpuModel) → Bits(64) {
+        bv(0x7FF, 64) | Bits::ofFlags(64, List::map(λ x => (x.fst, true), List::filter(λ x => c.has(x.snd), optional)))
+    }
 }
 
 namespace ControlReg {
@@ -56,7 +60,7 @@ namespace ControlReg {
             cr2 => 2,
             cr3 => 3,
             cr4 => 4,
-            cr8 => 8
+            cr8 => 8,
         }
     }
 
@@ -66,7 +70,7 @@ namespace ControlReg {
             cr2 => r.cr2,
             cr3 => r.cr3.toBits(),
             cr4 => r.cr4.toBits(),
-            cr8 => Bits::zext(64, r.cr8)
+            cr8 => Bits::zext(64, r.cr8),
         }
     }
 
@@ -77,7 +81,7 @@ namespace ControlReg {
                 let kept <- if (<- Sem::shows(Choice::initKeepsCr8)) { Sem::pure((<- Sem::ask(Req::readApic)).priorityReset) } else { Sem::pure(false) };
                 if kept { Masks::anyWithin(bv(15, 64)) } else { Sem::pure(read((<- Sem::regs), ControlReg::cr8)) }
             },
-            _ => { Sem::pure(read((<- Sem::regs), cr)) }
+            _ => { Sem::pure(read((<- Sem::regs), cr)) },
         }
     }
 
@@ -97,7 +101,9 @@ namespace ControlReg {
         loadPdptes(r).void()
     }
 
-    fn mayCheckPdptes(r: Paging) → Sem(Unit) { Sem::when((<- Sem::showsBare(Choice::writeProtectLoadsPdptes)), checkPdptes(r)) }
+    fn mayCheckPdptes(r: Paging) → Sem(Unit) {
+        Sem::when((<- Sem::showsBare(Choice::writeProtectLoadsPdptes)), checkPdptes(r))
+    }
 
     // Old walks of the context being entered go before the walker can use them.
     fn reloadAfter(change: Regs → Regs, v: TlbOp) → Sem(Unit) {
@@ -160,10 +166,14 @@ namespace ControlReg {
         if (<- Sem::showsIf(Choice::cr0DropsUnused, bne(unused, bv(0, 64)))) {
             <- Fault::gp.maybe();
             Sem::pure(x with { spare = (<- Masks::anyWithin(unused)) })
-        } else { Sem::pure(x with { spare = unused }) }
+        } else {
+            Sem::pure(x with { spare = unused })
+        }
     }
 
-    fn switchPaging(old, x: Cr0) → Sem(Unit) { if beq(x.pg, old.pg) { Access::serialize } else if x.pg { enablePaging(x) } else { disablePaging(x) } }
+    fn switchPaging(old, x: Cr0) → Sem(Unit) {
+        if beq(x.pg, old.pg) { Access::serialize } else if x.pg { enablePaging(x) } else { disablePaging(x) }
+    }
 
     // Running with caches disabled is not modelled.
     fn writeCr0(v: Bits(64)) → Sem(Unit) {
@@ -183,7 +193,9 @@ namespace ControlReg {
         if (<- Sem::showsIf(Choice::cr3DropsUnused, bne(x.low, used))) {
             <- Fault::mayGpIf((<- Sem::quirk(Quirk::unusedControlBitsLoose)));
             Sem::pure(used)
-        } else { Sem::pure(x.low) }
+        } else {
+            Sem::pure(x.low)
+        }
     }
 
     // With context identifiers on, the top bit asks to keep cached translations.
@@ -193,13 +205,15 @@ namespace ControlReg {
         let pcide := r.cr4.pcide;
         let keep := pcide && v.msb();
         let x := Cr3::ofBits(v);
-        let address := v & (Bits::ofFlags(64, [(61, c.has(Feature::lam)), (62, c.has(Feature::lam)), (63, pcide)]).complement());
+        let address :=
+            v & (Bits::ofFlags(64, [(61, c.has(Feature::lam)), (62, c.has(Feature::lam)), (63, pcide)]).complement());
         let tooHigh := bne(address >> c.physBits(), bv(0, 64));
         <- Fault::gpIf(bne(address >> 52, bv(0, 64)) || (tooHigh && (! c.hasQuirk(Quirk::unusedControlBitsLoose))));
         <- Fault::mayGpIf(tooHigh);
         let low <- if pcide { Sem::pure(x.low) } else { keptLow(x) };
         let change: Regs → Regs := λ s => s with { cr3 = x with { low = low } };
-        let reload := reloadAfter(change, if keep { TlbOp::dropFailedWalks } else { TlbOp::invpcidContext(if pcide { low } else { bv(0, 12) }) });
+        let reload :=
+            reloadAfter(change, if keep { TlbOp::dropFailedWalks } else { TlbOp::invpcidContext(if pcide { low } else { bv(0, 12) }) });
         if (<- Sem::showsIf(Choice::pdptesPassStores, Regs::paging(r).usesPae())) {
             let top <- loadPdptes(Regs::paging(change(r)));
             <- reload;
@@ -249,7 +263,7 @@ namespace ControlReg {
                 <- if (<- Sem::showsIf(Choice::initKeepsCr8, a.priorityReset && (! same))) { update.maybe() } else { update };
                 <- Sem::unlessShown(Choice::cr8WriteKeepsBuffer, Access::serialize);
                 Registers::writeApic(λ b => b with { priorityMoved = true })
-            }
+            },
         }
     }
 

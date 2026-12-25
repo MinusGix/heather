@@ -25,11 +25,15 @@ import x86::Thread::View;
 import x86::Thread::View::{ View };
 
 namespace Asm {
-    fn doubleOp(op: FloatOp, dst, src: Xmm) → Instr { Instr::simdFloat(SimdFloat::scalar(op, IeeePrecision::double, Scalar::legacy(dst.reg(), VecMem::reg(src.reg())))) }
+    fn doubleOp(op: FloatOp, dst, src: Xmm) → Instr {
+        Instr::simdFloat(SimdFloat::scalar(op, IeeePrecision::double, Scalar::legacy(dst.reg(), VecMem::reg(src.reg()))))
+    }
 }
 
 namespace MulAdd {
-    fn code → Code { [asm([0xF2, 0x0F, 0x59, 0xC1], Asm::doubleOp(FloatOp::mul, Xmm::x0, Xmm::x1)), asm([0xF2, 0x0F, 0x58, 0xC2], Asm::doubleOp(FloatOp::add, Xmm::x0, Xmm::x2)), asm([0xC3], Asm::ret)] }
+    fn code → Code {
+        [asm([0xF2, 0x0F, 0x59, 0xC1], Asm::doubleOp(FloatOp::mul, Xmm::x0, Xmm::x1)), asm([0xF2, 0x0F, 0x58, 0xC2], Asm::doubleOp(FloatOp::add, Xmm::x0, Xmm::x2)), asm([0xC3], Asm::ret)]
+    }
 
     fn features → List<Feature> { [Feature::sse2] }
 
@@ -44,16 +48,22 @@ namespace MulAdd {
     record Given(own: Rights, v: View) {
         call: Called(own, v),
         // No exception of floating point is a fault. The ABI starts a program this way.
-        masked: v.kept.mxcsr.masksAll()
+        masked: v.kept.mxcsr.masksAll(),
     }
 
     record Done(v, w: View) {
         returned: HasReturned(v, w),
         result: Double::of(w.xmm(Xmm::x0)) = answer(v),
-        memory: w.mem = v.mem
+        memory: w.mem = v.mem,
     }
 
-    theorem works({ own: Rights }, { base: Linear }, p: Program(own.using(features), base, code), v: View, g: Given(own, v), start: v.rip = base): Eventually(own.using(features), Done(v), v) {
+    theorem works(
+        { own: Rights }, { base: Linear },
+        p: Program(own.using(features), base, code),
+        v: View,
+        g: Given(own, v),
+        start: v.rip = base,
+    ): Eventually(own.using(features), Done(v), v) {
         let mine := own.using(features);
         let c := v.kept.mxcsr;
         let a := v.xmm(Xmm::x0);
@@ -64,7 +74,8 @@ namespace MulAdd {
         let product := Double::after(FloatOp::mul, Encoding::legacy, x1, c, a, a, b);
         let sum := Double::after(FloatOp::add, Encoding::legacy, x2, c, product, product, d);
         let first := Double::after_is(FloatOp::mul, Encoding::legacy, x1, c, a, a, Double::of(a), b, Refl());
-        let second := Double::after_is(FloatOp::add, Encoding::legacy, x2, c, product, product, Double::on(FloatOp::mul, c, Double::of(a), b), d, first);
+        let second :=
+            Double::after_is(FloatOp::add, Encoding::legacy, x2, c, product, product, Double::on(FloatOp::mul, c, Double::of(a), b), d, first);
         // `map_eq` compares the registers. The numbers in them would be compared bit by bit.
         Program::run(own := mine, base := base, lines := code, p, [], Done(v), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => (g.masked, (g.masked, (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = g.call.up), result = map_eq(Double::of, _, sum, Refl()).trans(second), memory = Refl()))))))
     }

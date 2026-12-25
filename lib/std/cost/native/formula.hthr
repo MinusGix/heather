@@ -21,7 +21,7 @@ namespace Native {
     // `times` times the product of `of`.
     struct Term {
         times: ℕ,
-        of: List<Top>
+        of: List<Top>,
     }
 
     fn product(args: ℕ → ℕ, start: ℕ, xs: List<Top>) → ℕ {
@@ -58,6 +58,7 @@ namespace Native {
     }
 
     // ## Simplifying
+
     // Numbers for the arguments, so that products and sums have an order.
     fn rank(t: Top) → ℕ {
         match t {
@@ -107,12 +108,16 @@ namespace Native {
         }
     }
 
-    fn stands_before(xs, ys: List<Top>) → Bool { leb(Succ(ys.len()), xs.len()) || same(xs.len(), ys.len()) && ranks_before(xs)(ys) }
+    fn stands_before(xs, ys: List<Top>) → Bool {
+        leb(Succ(ys.len()), xs.len()) || same(xs.len(), ys.len()) && ranks_before(xs)(ys)
+    }
 
     fn insert_term(t: Term, ts: List<Term>) → List<Term> {
         match ts {
             [] => [t],
-            [u, ..us] => if same_factors(t.of)(u.of) { [Term { times: t.times + u.times, of: u.of }, ..us] } else {
+            [u, ..us] => if same_factors(t.of)(u.of) {
+                [Term { times: t.times + u.times, of: u.of }, ..us]
+            } else {
                 if stands_before(t.of, u.of) { [t, u, ..us] } else { [u, ..insert_term(t, us)] }
             },
         }
@@ -157,6 +162,7 @@ namespace Native {
     }
 
     // ## It is worth the same
+
     // A product and a sum in any order, to compute with.
     fn factors_worth(args: ℕ → ℕ, xs: List<Top>) → ℕ {
         match xs {
@@ -172,7 +178,9 @@ namespace Native {
         }
     }
 
-    theorem product_is(args: ℕ → ℕ, xs: List<Top>): ∀ start: ℕ, product(args, start, xs) = start * factors_worth(args, xs) {
+    theorem product_is(args: ℕ → ℕ, xs: List<Top>):
+        ∀ start: ℕ, product(args, start, xs) = start * factors_worth(args, xs)
+    {
         match xs {
             [] => λ start => by omega,
             [x, ..xs] with (ih) => λ start => {
@@ -206,7 +214,9 @@ namespace Native {
         }
     }
 
-    theorem sum_from_is(args: ℕ → ℕ, ts: List<Term>): ∀ start: ℕ, sum_from(args, start, ts) = start + terms_worth(args, ts) {
+    theorem sum_from_is(args: ℕ → ℕ, ts: List<Term>):
+        ∀ start: ℕ, sum_from(args, start, ts) = start + terms_worth(args, ts)
+    {
         match ts {
             [] => λ start => by omega,
             [t, ..ts] with (ih) => λ start => {
@@ -229,28 +239,35 @@ namespace Native {
     }
 
     // ## Simplifying changes nothing
-    theorem insert_factor_is(args: ℕ → ℕ, x: Top, xs: List<Top>): factors_worth(args, insert_factor(x, xs)) = x.worth(args) * factors_worth(args, xs) {
+
+    theorem insert_factor_is(args: ℕ → ℕ, x: Top, xs: List<Top>):
+        factors_worth(args, insert_factor(x, xs)) = x.worth(args) * factors_worth(args, xs)
+    {
         match xs {
             [] => Refl(),
             [y, ..ys] => {
                 have ih := insert_factor_is(args, x, ys);
                 rw(insert_factor);
-                if _ { Refl() } else {
+                if _ {
+                    Refl()
+                } else {
                     calc {
                         y.worth(args) * factors_worth(args, insert_factor(x, ys)) = y.worth(args) * (x.worth(args) * factors_worth(args, ys)) := by rw(ih),
-                        = x.worth(args) * (y.worth(args) * factors_worth(args, ys)) := by ring,
+                        _ = x.worth(args) * (y.worth(args) * factors_worth(args, ys)) := by ring,
                     }
                 }
             },
         }
     }
 
-    theorem all_factors_are(args: ℕ → ℕ, xs, ys: List<Top>): factors_worth(args, all_factors(xs, ys)) = factors_worth(args, xs) * factors_worth(args, ys) {
+    theorem all_factors_are(args: ℕ → ℕ, xs, ys: List<Top>):
+        factors_worth(args, all_factors(xs, ys)) = factors_worth(args, xs) * factors_worth(args, ys)
+    {
         match xs {
             [] => (by omega: factors_worth(args, ys) = 1 * factors_worth(args, ys)),
-            [x, ..xs] with (ih) => (insert_factor_is(args, x, all_factors(xs, ys))).trans(calc {
+            [x, ..xs] with (ih) => insert_factor_is(args, x, all_factors(xs, ys)).trans(calc {
                 x.worth(args) * factors_worth(args, all_factors(xs, ys)) = x.worth(args) * (factors_worth(args, xs) * factors_worth(args, ys)) := by rw(ih),
-                = x.worth(args) * factors_worth(args, xs) * factors_worth(args, ys) := by ring,
+                _ = x.worth(args) * factors_worth(args, xs) * factors_worth(args, ys) := by ring,
             }),
         }
     }
@@ -272,7 +289,9 @@ namespace Native {
         }
     }
 
-    theorem insert_term_is(args: ℕ → ℕ, t: Term, ts: List<Term>): terms_worth(args, insert_term(t, ts)) = t.times * factors_worth(args, t.of) + terms_worth(args, ts) {
+    theorem insert_term_is(args: ℕ → ℕ, t: Term, ts: List<Term>):
+        terms_worth(args, insert_term(t, ts)) = t.times * factors_worth(args, t.of) + terms_worth(args, ts)
+    {
         match ts {
             [] => Refl(),
             [u, ..us] => {
@@ -289,7 +308,9 @@ namespace Native {
         }
     }
 
-    theorem all_terms_are(args: ℕ → ℕ, ts, us: List<Term>): terms_worth(args, all_terms(ts, us)) = terms_worth(args, ts) + terms_worth(args, us) {
+    theorem all_terms_are(args: ℕ → ℕ, ts, us: List<Term>):
+        terms_worth(args, all_terms(ts, us)) = terms_worth(args, ts) + terms_worth(args, us)
+    {
         match ts {
             [] => by omega,
             [t, ..ts] with (ih) => {
@@ -299,27 +320,32 @@ namespace Native {
         }
     }
 
-    theorem times_term_is(args: ℕ → ℕ, t: Term, us: List<Term>): terms_worth(args, times_term(t, us)) = t.times * factors_worth(args, t.of) * terms_worth(args, us) {
+    theorem times_term_is(args: ℕ → ℕ, t: Term, us: List<Term>):
+        terms_worth(args, times_term(t, us)) = t.times * factors_worth(args, t.of) * terms_worth(args, us)
+    {
         match us {
             [] => by omega,
             [u, ..us] with (ih) => {
-                have one := insert_term_is(args, Term { times: t.times * u.times, of: all_factors(t.of, u.of) }, times_term(t, us));
+                have one :=
+                    insert_term_is(args, Term { times: t.times * u.times, of: all_factors(t.of, u.of) }, times_term(t, us));
                 one.trans(calc {
                     t.times * u.times * factors_worth(args, all_factors(t.of, u.of)) + terms_worth(args, times_term(t, us)) = t.times * u.times * (factors_worth(args, t.of) * factors_worth(args, u.of)) + t.times * factors_worth(args, t.of) * terms_worth(args, us) := by rw(all_factors_are(args, t.of, u.of), ih),
-                    = t.times * factors_worth(args, t.of) * (u.times * factors_worth(args, u.of) + terms_worth(args, us)) := by ring,
+                    _ = t.times * factors_worth(args, t.of) * (u.times * factors_worth(args, u.of) + terms_worth(args, us)) := by ring,
                 })
             },
         }
     }
 
-    theorem times_all_are(args: ℕ → ℕ, ts, us: List<Term>): terms_worth(args, times_all(ts, us)) = terms_worth(args, ts) * terms_worth(args, us) {
+    theorem times_all_are(args: ℕ → ℕ, ts, us: List<Term>):
+        terms_worth(args, times_all(ts, us)) = terms_worth(args, ts) * terms_worth(args, us)
+    {
         match ts {
             [] => by omega,
             [t, ..ts] with (ih) => {
                 have one := all_terms_are(args, times_term(t, us), times_all(ts, us));
                 one.trans(calc {
                     terms_worth(args, times_term(t, us)) + terms_worth(args, times_all(ts, us)) = t.times * factors_worth(args, t.of) * terms_worth(args, us) + terms_worth(args, ts) * terms_worth(args, us) := by rw(times_term_is(args, t, us), ih),
-                    = (t.times * factors_worth(args, t.of) + terms_worth(args, ts)) * terms_worth(args, us) := by ring,
+                    _ = (t.times * factors_worth(args, t.of) + terms_worth(args, ts)) * terms_worth(args, us) := by ring,
                 })
             },
         }
@@ -332,15 +358,20 @@ namespace Native {
                 j + 1 => (by omega: Succ(j) * 1 + 0 = Succ(j)),
             },
             argument(n) => (by omega: 1 * (args(n) * 1) + 0 = args(n)),
-            plus_top(a, b) with (f, g) => (all_terms_are(args, simple(a), simple(b))).trans((by rw(f, g): terms_worth(args, simple(a)) + terms_worth(args, simple(b)) = a.worth(args) + b.worth(args))),
-            times_top(a, b) with (f, g) => (times_all_are(args, simple(a), simple(b))).trans((by rw(f, g): terms_worth(args, simple(a)) * terms_worth(args, simple(b)) = a.worth(args) * b.worth(args))),
+            plus_top(a, b) with (f, g) =>
+                all_terms_are(args, simple(a), simple(b)).trans((by rw(f, g): terms_worth(args, simple(a)) + terms_worth(args, simple(b)) = a.worth(args) + b.worth(args))),
+            times_top(a, b) with (f, g) =>
+                times_all_are(args, simple(a), simple(b)).trans((by rw(f, g): terms_worth(args, simple(a)) * terms_worth(args, simple(b)) = a.worth(args) * b.worth(args))),
             over_top(a, d) => (by omega: 1 * (a.worth(args) / d * 1) + 0 = a.worth(args) / d),
         }
     }
 
-    theorem simple_is(args: ℕ → ℕ, t: Top): sum_worth(args, simple(t)) = t.worth(args) { (sum_is(args, simple(t))).trans(simple_terms(args, t)) }
+    theorem simple_is(args: ℕ → ℕ, t: Top): sum_worth(args, simple(t)) = t.worth(args) {
+        sum_is(args, simple(t)).trans(simple_terms(args, t))
+    }
 
     // ## As a message
+
     // `#5` is the argument in place 5, counted from 0. A precondition has no place.
     fn Top::say(t: Top) → List<Part<ℕ>> {
         match t {

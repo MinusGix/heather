@@ -2,15 +2,24 @@ export import std::category::functor;
 
 struct NatTrans.[u, v](C: Category.[u], D: Category.[v], F, G: Functor(C, D)): Sort(u) {
     app: (x: C.obj) → D.hom(F.fobj(x), G.fobj(x)),
-    natural: (x, y: C.obj) → (f: C.hom(x, y)) → D.eqv(F.fobj(x), G.fobj(y), D.comp(F.fobj(x), F.fobj(y), G.fobj(y), F.fmap(x, y, f), app(y)), D.comp(F.fobj(x), G.fobj(x), G.fobj(y), app(x), G.fmap(x, y, f)))
+    natural: (x, y: C.obj) → (f: C.hom(x, y)) → D.eqv(F.fobj(x), G.fobj(y), D.comp(F.fobj(x), F.fobj(y), G.fobj(y), F.fmap(x, y, f), app(y)), D.comp(F.fobj(x), G.fobj(x), G.fobj(y), app(x), G.fmap(x, y, f))),
 }
 
-fn TransEq.[u, v](C: Category.[u], D: Category.[v], F, G: Functor(C, D), a, b: NatTrans(C, D, F, G)) → Sort(u) { (x: C.obj) → D.eqv(F.fobj(x), G.fobj(x), a.app(x), b.app(x)) }
+fn TransEq.[u, v](C: Category.[u], D: Category.[v], F, G: Functor(C, D), a, b: NatTrans(C, D, F, G)) → Sort(u) {
+    (x: C.obj) → D.eqv(F.fobj(x), G.fobj(x), a.app(x), b.app(x))
+}
 
-fn id_trans.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)) → NatTrans(C, D, F, F) { NatTrans::mk(λ x => D.ident(F.fobj(x)), λ x y f => D.htrans(F.fobj(x), F.fobj(y), D.comp(F.fobj(x), F.fobj(y), F.fobj(y), F.fmap(x, y, f), D.ident(F.fobj(y))), F.fmap(x, y, f), D.comp(F.fobj(x), F.fobj(x), F.fobj(y), D.ident(F.fobj(x)), F.fmap(x, y, f)), D.rid(F.fobj(x), F.fobj(y), F.fmap(x, y, f)), D.hsym(F.fobj(x), F.fobj(y), D.comp(F.fobj(x), F.fobj(x), F.fobj(y), D.ident(F.fobj(x)), F.fmap(x, y, f)), F.fmap(x, y, f), D.lid(F.fobj(x), F.fobj(y), F.fmap(x, y, f))))) }
+fn id_trans.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)) → NatTrans(C, D, F, F) {
+    NatTrans::mk(λ x => D.ident(F.fobj(x)), λ x y f => D.htrans(F.fobj(x), F.fobj(y), D.comp(F.fobj(x), F.fobj(y), F.fobj(y), F.fmap(x, y, f), D.ident(F.fobj(y))), F.fmap(x, y, f), D.comp(F.fobj(x), F.fobj(x), F.fobj(y), D.ident(F.fobj(x)), F.fmap(x, y, f)), D.rid(F.fobj(x), F.fobj(y), F.fmap(x, y, f)), D.hsym(F.fobj(x), F.fobj(y), D.comp(F.fobj(x), F.fobj(x), F.fobj(y), D.ident(F.fobj(x)), F.fmap(x, y, f)), F.fmap(x, y, f), D.lid(F.fobj(x), F.fobj(y), F.fmap(x, y, f)))))
+}
 
 // Two commuting squares sharing the edge g give the outer rectangle.
-theorem paste_squares.[v](D: Category.[v], a, b, c, d, e, t: D.obj, f: D.hom(a, b), g: D.hom(c, d), h: D.hom(e, t), i: D.hom(a, c), j: D.hom(b, d), k: D.hom(c, e), l: D.hom(d, t), p: D.eqv(a, d, D.comp(a, b, d, f, j), D.comp(a, c, d, i, g)), q: D.eqv(c, t, D.comp(c, d, t, g, l), D.comp(c, e, t, k, h))): D.eqv(a, t, D.comp(a, b, t, f, D.comp(b, d, t, j, l)), D.comp(a, e, t, D.comp(a, c, e, i, k), h)) {
+theorem paste_squares.[v](
+    D: Category.[v], a, b, c, d, e, t: D.obj, f: D.hom(a, b), g: D.hom(c, d), h: D.hom(e, t), i: D.hom(a, c),
+    j: D.hom(b, d), k: D.hom(c, e), l: D.hom(d, t),
+    p: D.eqv(a, d, D.comp(a, b, d, f, j), D.comp(a, c, d, i, g)),
+    q: D.eqv(c, t, D.comp(c, d, t, g, l), D.comp(c, e, t, k, h)),
+): D.eqv(a, t, D.comp(a, b, t, f, D.comp(b, d, t, j, l)), D.comp(a, e, t, D.comp(a, c, e, i, k), h)) {
     let fj := D.comp(a, b, d, f, j);
     let ig := D.comp(a, c, d, i, g);
     let gl := D.comp(c, d, t, g, l);
@@ -20,13 +29,29 @@ theorem paste_squares.[v](D: Category.[v], a, b, c, d, e, t: D.obj, f: D.hom(a, 
     D.htrans(a, t, src, D.comp(a, d, t, fj, l), dst, D.hsym(a, t, D.comp(a, d, t, fj, l), src, D.assoc(a, b, d, t, f, j, l)), D.htrans(a, t, D.comp(a, d, t, fj, l), D.comp(a, d, t, ig, l), dst, D.resp(a, d, t, fj, ig, l, l, p, D.hrefl(d, t, l)), D.htrans(a, t, D.comp(a, d, t, ig, l), D.comp(a, c, t, i, gl), dst, D.assoc(a, c, d, t, i, g, l), D.htrans(a, t, D.comp(a, c, t, i, gl), D.comp(a, c, t, i, kh), dst, D.resp(a, c, t, i, i, gl, kh, D.hrefl(a, c, i), q), D.hsym(a, t, dst, D.comp(a, c, t, i, kh), D.assoc(a, c, e, t, i, k, h))))))
 }
 
-fn vcomp.[u, v](C: Category.[u], D: Category.[v], F, G, H: Functor(C, D), a: NatTrans(C, D, F, G), b: NatTrans(C, D, G, H)) → NatTrans(C, D, F, H) { NatTrans::mk(λ x => D.comp(F.fobj(x), G.fobj(x), H.fobj(x), a.app(x), b.app(x)), λ x y f => paste_squares(D, F.fobj(x), F.fobj(y), G.fobj(x), G.fobj(y), H.fobj(x), H.fobj(y), F.fmap(x, y, f), G.fmap(x, y, f), H.fmap(x, y, f), a.app(x), a.app(y), b.app(x), b.app(y), a.natural(x, y, f), b.natural(x, y, f))) }
+fn vcomp.[u, v](
+    C: Category.[u],
+    D: Category.[v],
+    F, G, H: Functor(C, D),
+    a: NatTrans(C, D, F, G),
+    b: NatTrans(C, D, G, H),
+) → NatTrans(C, D, F, H) {
+    NatTrans::mk(λ x => D.comp(F.fobj(x), G.fobj(x), H.fobj(x), a.app(x), b.app(x)), λ x y f => paste_squares(D, F.fobj(x), F.fobj(y), G.fobj(x), G.fobj(y), H.fobj(x), H.fobj(y), F.fmap(x, y, f), G.fmap(x, y, f), H.fmap(x, y, f), a.app(x), a.app(y), b.app(x), b.app(y), a.natural(x, y, f), b.natural(x, y, f)))
+}
 
 // A small source keeps families of components in the hom universe.
-fn Fun.[v](C: Category.[0], D: Category.[v]) → Category.[v] { Category::mk(Functor(C, D), NatTrans(C, D), TransEq(C, D), id_trans(C, D), vcomp(C, D), λ F G a x => D.hrefl(F.fobj(x), G.fobj(x), a.app(x)), λ F G a b p x => D.hsym(F.fobj(x), G.fobj(x), a.app(x), b.app(x), p(x)), λ F G a b c p q x => D.htrans(F.fobj(x), G.fobj(x), a.app(x), b.app(x), c.app(x), p(x), q(x)), λ F G H a b c d p q x => D.resp(F.fobj(x), G.fobj(x), H.fobj(x), a.app(x), b.app(x), c.app(x), d.app(x), p(x), q(x)), λ F G a x => D.lid(F.fobj(x), G.fobj(x), a.app(x)), λ F G a x => D.rid(F.fobj(x), G.fobj(x), a.app(x)), λ F G H K a b c x => D.assoc(F.fobj(x), G.fobj(x), H.fobj(x), K.fobj(x), a.app(x), b.app(x), c.app(x))) }
+fn Fun.[v](C: Category.[0], D: Category.[v]) → Category.[v] {
+    Category::mk(Functor(C, D), NatTrans(C, D), TransEq(C, D), id_trans(C, D), vcomp(C, D), λ F G a x => D.hrefl(F.fobj(x), G.fobj(x), a.app(x)), λ F G a b p x => D.hsym(F.fobj(x), G.fobj(x), a.app(x), b.app(x), p(x)), λ F G a b c p q x => D.htrans(F.fobj(x), G.fobj(x), a.app(x), b.app(x), c.app(x), p(x), q(x)), λ F G H a b c d p q x => D.resp(F.fobj(x), G.fobj(x), H.fobj(x), a.app(x), b.app(x), c.app(x), d.app(x), p(x), q(x)), λ F G a x => D.lid(F.fobj(x), G.fobj(x), a.app(x)), λ F G a x => D.rid(F.fobj(x), G.fobj(x), a.app(x)), λ F G H K a b c x => D.assoc(F.fobj(x), G.fobj(x), H.fobj(x), K.fobj(x), a.app(x), b.app(x), c.app(x)))
+}
 
 // Applying H to a commuting square uses both directions of fcomp.
-theorem map_square.[v, w](D: Category.[v], E: Category.[w], H: Functor(D, E), x, y, z, t: D.obj, f: D.hom(x, y), g: D.hom(y, t), h: D.hom(x, z), k: D.hom(z, t), p: D.eqv(x, t, D.comp(x, y, t, f, g), D.comp(x, z, t, h, k))): E.eqv(H.fobj(x), H.fobj(t), E.comp(H.fobj(x), H.fobj(y), H.fobj(t), H.fmap(x, y, f), H.fmap(y, t, g)), E.comp(H.fobj(x), H.fobj(z), H.fobj(t), H.fmap(x, z, h), H.fmap(z, t, k))) {
+theorem map_square.[v, w](
+    D: Category.[v], E: Category.[w], H: Functor(D, E), x, y, z, t: D.obj, f: D.hom(x, y), g: D.hom(y, t),
+    h: D.hom(x, z), k: D.hom(z, t),
+    p: D.eqv(x, t, D.comp(x, y, t, f, g), D.comp(x, z, t, h, k)),
+):
+    E.eqv(H.fobj(x), H.fobj(t), E.comp(H.fobj(x), H.fobj(y), H.fobj(t), H.fmap(x, y, f), H.fmap(y, t, g)), E.comp(H.fobj(x), H.fobj(z), H.fobj(t), H.fmap(x, z, h), H.fmap(z, t, k)))
+{
     let a := E.comp(H.fobj(x), H.fobj(y), H.fobj(t), H.fmap(x, y, f), H.fmap(y, t, g));
     let b := H.fmap(x, t, D.comp(x, y, t, f, g));
     let c := H.fmap(x, t, D.comp(x, z, t, h, k));
@@ -34,15 +59,47 @@ theorem map_square.[v, w](D: Category.[v], E: Category.[w], H: Functor(D, E), x,
     E.htrans(H.fobj(x), H.fobj(t), a, b, d, E.hsym(H.fobj(x), H.fobj(t), b, a, H.fcomp(x, y, t, f, g)), E.htrans(H.fobj(x), H.fobj(t), b, c, d, H.fresp(x, t, D.comp(x, y, t, f, g), D.comp(x, z, t, h, k), p), H.fcomp(x, z, t, h, k)))
 }
 
-fn post_whisker.[u, v, w](C: Category.[u], D: Category.[v], E: Category.[w], F, G: Functor(C, D), H: Functor(D, E), a: NatTrans(C, D, F, G)) → NatTrans(C, E, comp_functor(C, D, E, F, H), comp_functor(C, D, E, G, H)) { NatTrans::mk(λ x => H.fmap(F.fobj(x), G.fobj(x), a.app(x)), λ x y f => map_square(D, E, H, F.fobj(x), F.fobj(y), G.fobj(x), G.fobj(y), F.fmap(x, y, f), a.app(y), a.app(x), G.fmap(x, y, f), a.natural(x, y, f))) }
+fn post_whisker.[u, v, w](
+    C: Category.[u],
+    D: Category.[v],
+    E: Category.[w],
+    F, G: Functor(C, D),
+    H: Functor(D, E),
+    a: NatTrans(C, D, F, G),
+) → NatTrans(C, E, comp_functor(C, D, E, F, H), comp_functor(C, D, E, G, H)) {
+    NatTrans::mk(λ x => H.fmap(F.fobj(x), G.fobj(x), a.app(x)), λ x y f => map_square(D, E, H, F.fobj(x), F.fobj(y), G.fobj(x), G.fobj(y), F.fmap(x, y, f), a.app(y), a.app(x), G.fmap(x, y, f), a.natural(x, y, f)))
+}
 
-fn pre_whisker.[u, v, w](C: Category.[u], D: Category.[v], E: Category.[w], F: Functor(C, D), H, K: Functor(D, E), b: NatTrans(D, E, H, K)) → NatTrans(C, E, comp_functor(C, D, E, F, H), comp_functor(C, D, E, F, K)) { NatTrans::mk(λ x => b.app(F.fobj(x)), λ x y f => b.natural(F.fobj(x), F.fobj(y), F.fmap(x, y, f))) }
+fn pre_whisker.[u, v, w](
+    C: Category.[u],
+    D: Category.[v],
+    E: Category.[w],
+    F: Functor(C, D),
+    H, K: Functor(D, E),
+    b: NatTrans(D, E, H, K),
+) → NatTrans(C, E, comp_functor(C, D, E, F, H), comp_functor(C, D, E, F, K)) {
+    NatTrans::mk(λ x => b.app(F.fobj(x)), λ x y f => b.natural(F.fobj(x), F.fobj(y), F.fmap(x, y, f)))
+}
 
 // Godement product at x is H(a_x) followed by b at G(x).
-fn hcomp.[u, v, w](C: Category.[u], D: Category.[v], E: Category.[w], F, G: Functor(C, D), H, K: Functor(D, E), a: NatTrans(C, D, F, G), b: NatTrans(D, E, H, K)) → NatTrans(C, E, comp_functor(C, D, E, F, H), comp_functor(C, D, E, G, K)) { vcomp(C, E, comp_functor(C, D, E, F, H), comp_functor(C, D, E, G, H), comp_functor(C, D, E, G, K), post_whisker(C, D, E, F, G, H, a), pre_whisker(C, D, E, G, H, K, b)) }
+fn hcomp.[u, v, w](
+    C: Category.[u],
+    D: Category.[v],
+    E: Category.[w],
+    F, G: Functor(C, D),
+    H, K: Functor(D, E),
+    a: NatTrans(C, D, F, G),
+    b: NatTrans(D, E, H, K),
+) → NatTrans(C, E, comp_functor(C, D, E, F, H), comp_functor(C, D, E, G, K)) {
+    vcomp(C, E, comp_functor(C, D, E, F, H), comp_functor(C, D, E, G, H), comp_functor(C, D, E, G, K), post_whisker(C, D, E, F, G, H, a), pre_whisker(C, D, E, G, H, K, b))
+}
 
 // Reassociate a four-arrow composite to expose its central pair.
-theorem middle_pair.[w](E: Category.[w], a, b, c, d, e: E.obj, f: E.hom(a, b), g: E.hom(b, c), h: E.hom(c, d), k: E.hom(d, e)): E.eqv(a, e, E.comp(a, c, e, E.comp(a, b, c, f, g), E.comp(c, d, e, h, k)), E.comp(a, b, e, f, E.comp(b, d, e, E.comp(b, c, d, g, h), k))) {
+theorem middle_pair.[w](
+    E: Category.[w], a, b, c, d, e: E.obj, f: E.hom(a, b), g: E.hom(b, c), h: E.hom(c, d), k: E.hom(d, e),
+):
+    E.eqv(a, e, E.comp(a, c, e, E.comp(a, b, c, f, g), E.comp(c, d, e, h, k)), E.comp(a, b, e, f, E.comp(b, d, e, E.comp(b, c, d, g, h), k)))
+{
     let gh := E.comp(b, c, d, g, h);
     let hk := E.comp(c, d, e, h, k);
     let l := E.comp(b, c, e, g, hk);
@@ -52,7 +109,13 @@ theorem middle_pair.[w](E: Category.[w], a, b, c, d, e: E.obj, f: E.hom(a, b), g
 
 // Replace the central pair using a commuting square. The outer
 // arrows stay fixed throughout.
-theorem middle_square.[w](E: Category.[w], a, b, c, t, d, e: E.obj, f: E.hom(a, b), g: E.hom(b, c), h: E.hom(c, d), i: E.hom(b, t), j: E.hom(t, d), k: E.hom(d, e), p: E.eqv(b, d, E.comp(b, t, d, i, j), E.comp(b, c, d, g, h))): E.eqv(a, e, E.comp(a, c, e, E.comp(a, b, c, f, g), E.comp(c, d, e, h, k)), E.comp(a, t, e, E.comp(a, b, t, f, i), E.comp(t, d, e, j, k))) {
+theorem middle_square.[w](
+    E: Category.[w], a, b, c, t, d, e: E.obj, f: E.hom(a, b), g: E.hom(b, c), h: E.hom(c, d), i: E.hom(b, t),
+    j: E.hom(t, d), k: E.hom(d, e),
+    p: E.eqv(b, d, E.comp(b, t, d, i, j), E.comp(b, c, d, g, h)),
+):
+    E.eqv(a, e, E.comp(a, c, e, E.comp(a, b, c, f, g), E.comp(c, d, e, h, k)), E.comp(a, t, e, E.comp(a, b, t, f, i), E.comp(t, d, e, j, k)))
+{
     let gh := E.comp(b, c, d, g, h);
     let ij := E.comp(b, t, d, i, j);
     let l := E.comp(b, d, e, gh, k);
@@ -62,7 +125,12 @@ theorem middle_square.[w](E: Category.[w], a, b, c, t, d, e: E.obj, f: E.hom(a, 
     E.htrans(a, e, s, E.comp(a, b, e, f, l), z, middle_pair(E, a, b, c, d, e, f, g, h, k), E.htrans(a, e, E.comp(a, b, e, f, l), E.comp(a, b, e, f, r), z, E.resp(a, b, e, f, f, l, r, E.hrefl(a, b, f), E.resp(b, d, e, gh, ij, k, k, E.hsym(b, d, ij, gh, p), E.hrefl(d, e, k))), E.hsym(a, e, z, E.comp(a, b, e, f, r), middle_pair(E, a, b, t, d, e, f, i, j, k))))
 }
 
-theorem interchange.[u, v, w](C: Category.[u], D: Category.[v], E: Category.[w], F, G, L: Functor(C, D), H, K, M: Functor(D, E), a: NatTrans(C, D, F, G), a2: NatTrans(C, D, G, L), b: NatTrans(D, E, H, K), b2: NatTrans(D, E, K, M)): TransEq(C, E, comp_functor(C, D, E, F, H), comp_functor(C, D, E, L, M), vcomp(C, E, comp_functor(C, D, E, F, H), comp_functor(C, D, E, G, K), comp_functor(C, D, E, L, M), hcomp(C, D, E, F, G, H, K, a, b), hcomp(C, D, E, G, L, K, M, a2, b2)), hcomp(C, D, E, F, L, H, M, vcomp(C, D, F, G, L, a, a2), vcomp(D, E, H, K, M, b, b2))) {
+theorem interchange.[u, v, w](
+    C: Category.[u], D: Category.[v], E: Category.[w], F, G, L: Functor(C, D), H, K, M: Functor(D, E),
+    a: NatTrans(C, D, F, G), a2: NatTrans(C, D, G, L), b: NatTrans(D, E, H, K), b2: NatTrans(D, E, K, M),
+):
+    TransEq(C, E, comp_functor(C, D, E, F, H), comp_functor(C, D, E, L, M), vcomp(C, E, comp_functor(C, D, E, F, H), comp_functor(C, D, E, G, K), comp_functor(C, D, E, L, M), hcomp(C, D, E, F, G, H, K, a, b), hcomp(C, D, E, G, L, K, M, a2, b2)), hcomp(C, D, E, F, L, H, M, vcomp(C, D, F, G, L, a, a2), vcomp(D, E, H, K, M, b, b2)))
+{
     λ x => {
         let y := F.fobj(x);
         let z := G.fobj(x);

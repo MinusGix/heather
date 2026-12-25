@@ -15,10 +15,12 @@ import self::lists;
 
 struct Slots<A, n: ℕ> {
     slots: List<Option<A>>,
-    size: ∥slots.len() = n∥
+    size: ∥slots.len() = n∥,
 }
 
-fn Slots::new<A, n: ℕ>() → Slots<A, n> { Slots { slots: List::replicate(n, None), size: Squash::mk(len_replicate(n, None)) } }
+fn Slots::new<A, n: ℕ>() → Slots<A, n> {
+    Slots { slots: List::replicate(n, None), size: Squash::mk(len_replicate(n, None)) }
+}
 
 // What `omega` knows about slots.
 theorem Slots::has_size<A, n: ℕ>(s: Slots<A, n>): s.slots.len() = n { Squash::recover_with(s.size, eq_dec(_, _)) }
@@ -48,10 +50,11 @@ namespace Slots<A, n: Nat> {
 // `s[i] := x`.
 instance<A, n: ℕ, I: Operator::Position> Operator::Store<Slots<A, n>, I, A> {
     room := λ s i => I.position(i) < n,
-    put := λ s i x h => Slots::set(s, I.position(i), x, h)
+    put := λ s i x h => Slots::set(s, I.position(i), x, h),
 }
 
 // # What each operation does
+
 theorem Slots::look_new<A>(n, i: ℕ): Slots::new<A, n>().look(i) = None { List::slot_replicate(n, i) }
 
 theorem Slots::look_set<A, n: ℕ>(s: Slots<A, n>, i: ℕ, x: A, h: i < n, j: ℕ): {
@@ -60,7 +63,9 @@ theorem Slots::look_set<A, n: ℕ>(s: Slots<A, n>, i: ℕ, x: A, h: i < n, j: �
     s.look(j) = if j = i { Some(x) } else { was.look(j) }
 } { List::slot_replace(s.slots, Some(x), i, j, by omega) }
 
-theorem Slots::look_get<A, n: ℕ>(s: Slots<A, n>, i: ℕ, h: s.Written(i)): s.look(i) = Some(s.get(i, h)) { Option::some_get(s.look(i), h) }
+theorem Slots::look_get<A, n: ℕ>(s: Slots<A, n>, i: ℕ, h: s.Written(i)): s.look(i) = Some(s.get(i, h)) {
+    Option::some_get(s.look(i), h)
+}
 
 theorem Slots::written_below<A, n: ℕ>(s: Slots<A, n>, i: ℕ, h: s.Written(i)): i < n {
     have below: i < s.slots.len() := List::slot_below(s.slots, i, h);
@@ -69,11 +74,13 @@ theorem Slots::written_below<A, n: ℕ>(s: Slots<A, n>, i: ℕ, h: s.Written(i))
 
 // A slot is written if one can say what is in it.
 theorem Slots::written_of<A, n: ℕ>(s: Slots<A, n>, i: ℕ, x: A, is: s.look(i) = Some(x)): s.Written(i) {
-    have sure: (Some(x)).is_some().IsTrue() := Bool::is_true_of_eq(true, Refl());
+    have sure: Some(x).is_some().IsTrue() := Bool::is_true_of_eq(true, Refl());
     eq_subst_r(λ(o: Option<A>) => o.is_some().IsTrue(), is, sure)
 }
 
-theorem Slots::written_set<A, n: ℕ>(s: Slots<A, n>, i: ℕ, x: A, h: i < n): (Slots::set(s, i, x, h)).Written(i) { Slots::written_of(_, i, x, (Slots::look_set(s, i, x, h, i)).trans(Condition::taken((Refl(): i = i)))) }
+theorem Slots::written_set<A, n: ℕ>(s: Slots<A, n>, i: ℕ, x: A, h: i < n): Slots::set(s, i, x, h).Written(i) {
+    Slots::written_of(_, i, x, Slots::look_set(s, i, x, h, i).trans(Condition::taken((Refl(): i = i))))
+}
 
 // Beyond the last slot there is nothing.
 theorem Slots::look_past<A, n: ℕ>(s: Slots<A, n>, i: ℕ, h: n <= i): s.look(i) = None {

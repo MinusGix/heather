@@ -28,4 +28,8 @@ fn utf8_valid(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → Bool {
 }
 
 // It is the library's `Utf8::valid`, which says yes for every text and for nothing else.
-theorem utf8_valid_iff(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()): utf8_valid(xs, n, fits) ↔ Utf8::IsText(xs.take(n.toNat())) { Utf8::valid_iff(xs, n, fits) }
+theorem utf8_valid_iff(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()):
+    utf8_valid(xs, n, fits) ↔ Utf8::IsText(xs.take(n.toNat()))
+{
+    Utf8::valid_iff(xs, n, fits)
+}

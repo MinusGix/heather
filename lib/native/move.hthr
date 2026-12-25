@@ -11,17 +11,22 @@ import self::code;
 
 namespace Native {
     // ## Labels
+
     fn pick(outs, os: Ways, us: List<Ty>, l: In<List<Ty>>(os, us)) → Routes(outs, os) → In<List<Ty>>(outs, us) {
         match l {
             here(_, _) => λ ls => ls.fst,
-            there(_, _, _, _) with (ih) => λ ls => ih(ls.snd)
+            there(_, _, _, _) with (ih) => λ ls => ih(ls.snd),
         }
     }
 
-    theorem route_leave(outs, os: Ways, us: List<Ty>, l: In<List<Ty>>(os, us)): (ls: Routes(outs, os)) → (v: Vals(us)) → leave(outs, us, pick(outs, os, us, l)(ls))(v) = route(outs, os)(ls, leave(os, us, l)(v)) {
+    theorem route_leave(outs, os: Ways, us: List<Ty>, l: In<List<Ty>>(os, us)):
+        (ls: Routes(outs, os))
+            → (v: Vals(us))
+            → leave(outs, us, pick(outs, os, us, l)(ls))(v) = route(outs, os)(ls, leave(os, us, l)(v))
+    {
         match l {
             here(_, _) => λ ls v => Refl(),
-            there(_, _, _, _) with (ih) => λ ls v => ih(ls.snd, v)
+            there(_, _, _, _) with (ih) => λ ls v => ih(ls.snd, v),
         }
     }
 
@@ -29,50 +34,62 @@ namespace Native {
     fn inner(us: List<Ty>, outs, os: Ways) → Routes(outs, os) → Routes([us, ..outs], os) {
         match os {
             [] => λ _ => (),
-            [o, .._] with (ih) => λ ls => (In::there(outs, o, us, ls.fst), ih(ls.snd))
+            [o, .._] with (ih) => λ ls => (In::there(outs, o, us, ls.fst), ih(ls.snd)),
         }
     }
 
-    theorem route_inner(us: List<Ty>, outs, os: Ways): (ls: Routes(outs, os)) → (x: Left(os)) → route([us, ..outs], os)(inner(us, outs, os)(ls), x) = Inr(route(outs, os)(ls, x)) {
+    theorem route_inner(us: List<Ty>, outs, os: Ways):
+        (ls: Routes(outs, os))
+            → (x: Left(os))
+            → route([us, ..outs], os)(inner(us, outs, os)(ls), x) = Inr(route(outs, os)(ls, x))
+    {
         match os {
             [] => λ ls x => false_elim(x),
             [o, .._] with (ih) => λ ls x => match x {
                 Inl(v) => Refl(),
-                Inr(y) => ih(ls.snd, y)
-            }
+                Inr(y) => ih(ls.snd, y),
+            },
         }
     }
 
-    fn under_label(us: List<Ty>, outs, os: Ways, ls: Routes(outs, os)) → Routes([us, ..outs], [us, ..os]) { (In::here(outs, us), inner(us, outs, os)(ls)) }
+    fn under_label(us: List<Ty>, outs, os: Ways, ls: Routes(outs, os)) → Routes([us, ..outs], [us, ..os]) {
+        (In::here(outs, us), inner(us, outs, os)(ls))
+    }
 
     fn past<V, A, B>(f: A → B, x: V ∨ A) → V ∨ B {
         match x {
             Inl(v) => Inl(v),
-            Inr(y) => Inr(f(y))
+            Inr(y) => Inr(f(y)),
         }
     }
 
-    theorem route_under(us: List<Ty>, outs, os: Ways, ls: Routes(outs, os), x: Vals(us) ∨ Left(os)): route([us, ..outs], [us, ..os])(under_label(us, outs, os, ls), x) = past(route(outs, os)(ls), x) {
+    theorem route_under(us: List<Ty>, outs, os: Ways, ls: Routes(outs, os), x: Vals(us) ∨ Left(os)):
+        route([us, ..outs], [us, ..os])(under_label(us, outs, os, ls), x) = past(route(outs, os)(ls), x)
+    {
         match x {
             Inl(v) => Refl(),
-            Inr(y) => route_inner(us, outs, os)(ls, y)
+            Inr(y) => route_inner(us, outs, os)(ls, y),
         }
     }
 
     fn both_routes(outs, os: Ways, ls: Routes(outs, os), ps: Ways) → Routes(os, ps) → Routes(outs, ps) {
         match ps {
             [] => λ _ => (),
-            [p, .._] with (ih) => λ ks => (pick(outs, os, p, ks.fst)(ls), ih(ks.snd))
+            [p, .._] with (ih) => λ ks => (pick(outs, os, p, ks.fst)(ls), ih(ks.snd)),
         }
     }
 
-    theorem route_both(outs, os: Ways, ls: Routes(outs, os), ps: Ways): (ks: Routes(os, ps)) → (x: Left(ps)) → route(outs, ps)(both_routes(outs, os, ls, ps)(ks), x) = route(outs, os)(ls, route(os, ps)(ks, x)) {
+    theorem route_both(outs, os: Ways, ls: Routes(outs, os), ps: Ways):
+        (ks: Routes(os, ps))
+            → (x: Left(ps))
+            → route(outs, ps)(both_routes(outs, os, ls, ps)(ks), x) = route(outs, os)(ls, route(os, ps)(ks, x))
+    {
         match ps {
             [] => λ ks x => false_elim(x),
             [p, .._] with (ih) => λ ks x => match x {
                 Inl(v) => route_leave(outs, os, p, ks.fst)(ls, v),
-                Inr(y) => ih(ks.snd, y)
-            }
+                Inr(y) => ih(ks.snd, y),
+            },
         }
     }
 
@@ -80,7 +97,7 @@ namespace Native {
     fn own(outs: Ways) → Routes(outs, outs) {
         match outs {
             [] => (),
-            [us, ..rest] with (ih) => under_label(us, rest, rest, ih)
+            [us, ..rest] with (ih) => under_label(us, rest, rest, ih),
         }
     }
 
@@ -89,55 +106,97 @@ namespace Native {
             [] => λ x => false_elim(x),
             [us, ..rest] with (ih) => λ x => match x {
                 Inl(v) => Refl(),
-                Inr(y) => route_inner(us, rest, rest)(own(rest), y).trans(mapped(λ(y: Left(rest)) => Inr::<Vals(us), Left(rest)>(y), ih(y)))
-            }
+                Inr(y) =>
+                    route_inner(us, rest, rest)(own(rest), y).trans(mapped(λ(y: Left(rest)) => Inr::<Vals(us), Left(rest)>(y), ih(y))),
+            },
         }
     }
 
     // ## Moving
-    fn move(os: Ways, us: Scope, c: Code(os, us)) → (outs: Ways) → (ts: Scope) → Routes(outs, os) → Moves(us, ts) → Code(outs, ts) {
+
+    fn move(
+        os: Ways,
+        us: Scope,
+        c: Code(os, us),
+    ) → (outs: Ways) → (ts: Scope) → Routes(outs, os) → Moves(us, ts) → Code(outs, ts) {
         match c {
-            jump(os, us, vs, l, xs) => λ outs ts ls m => Code::jump(outs, ts, vs, pick(outs, os, vs, l)(ls), move_places(m, vs)(xs)),
-            set(os, us, o, xs, _) with (rest) => λ outs ts ls m => Code::set(outs, ts, o, move_places(m, takes(o))(xs), rest(outs, ts.push(gives(o)), ls, lift(m))),
-            branch(os, us, c, _, _) with (yes, no) => λ outs ts ls m => Code::branch(outs, ts, move_place(m, c), yes(outs, ts, ls, m), no(outs, ts, ls, m)),
-            block(os, us, vs, _, _) with (first, then) => λ outs ts ls m => Code::block(outs, ts, vs, first([vs, ..outs], ts, under_label(vs, outs, os, ls), m), then(outs, Table::push_all(vs)(ts), ls, lift_all(vs)(us, ts, m))),
-            repeat(os, us, vs, begin_, _) with (body) => λ outs ts ls m => Code::repeat(outs, ts, vs, move_places(m, vs)(begin_), body([vs, ..outs], Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m))),
-            call(os, us, f, xs, ks) => λ outs ts ls m => Code::call(outs, ts, f, move_places(m, f.params)(xs), both_routes(outs, os, ls, f.ways)(ks))
+            jump(os, us, vs, l, xs) =>
+                λ outs ts ls m => Code::jump(outs, ts, vs, pick(outs, os, vs, l)(ls), move_places(m, vs)(xs)),
+            set(os, us, o, xs, _) with (rest) =>
+                λ outs ts ls m => Code::set(outs, ts, o, move_places(m, takes(o))(xs), rest(outs, ts.push(gives(o)), ls, lift(m))),
+            branch(os, us, c, _, _) with (yes, no) =>
+                λ outs ts ls m => Code::branch(outs, ts, move_place(m, c), yes(outs, ts, ls, m), no(outs, ts, ls, m)),
+            block(os, us, vs, _, _) with (first, then) =>
+                λ outs ts ls m => Code::block(outs, ts, vs, first([vs, ..outs], ts, under_label(vs, outs, os, ls), m), then(outs, Table::push_all(vs)(ts), ls, lift_all(vs)(us, ts, m))),
+            repeat(os, us, vs, begin_, _) with (body) =>
+                λ outs ts ls m => Code::repeat(outs, ts, vs, move_places(m, vs)(begin_), body([vs, ..outs], Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m))),
+            call(os, us, f, xs, ks) =>
+                λ outs ts ls m => Code::call(outs, ts, f, move_places(m, f.params)(xs), both_routes(outs, os, ls, f.ways)(ks)),
         }
     }
 
-    theorem taken_maps(c, d: Bool, a, b, p, q: Sort, same: d = c, yes: a → p, no: b → q): Taken(c, a, b) → Taken(d, p, q) {
+    theorem taken_maps(
+        c, d: Bool, a, b, p, q: Sort,
+        same: d = c,
+        yes: a → p,
+        no: b → q,
+    ): Taken(c, a, b) → Taken(d, p, q) {
         along(λ d => Taken(c, a, b) → Taken(d, p, q), same.symm, match c {
             true => yes,
-            false => no
+            false => no,
         })
     }
 
-    theorem after_maps<V, R, Q>(g: R → Q, x: V ∨ R, a, b: V → Sort, r: R, f: (v: V) → a(v) → b(v)): After(x, a, r) → After(past(g, x), b, g(r)) {
+    theorem after_maps<V, R, Q>(
+        g: R → Q, x: V ∨ R, a, b: V → Sort, r: R,
+        f: (v: V) → a(v) → b(v),
+    ): After(x, a, r) → After(past(g, x), b, g(r)) {
         match x {
             Inl(v) => f(v),
-            Inr(_) => λ h => mapped(g, h)
+            Inr(_) => λ h => mapped(g, h),
         }
     }
 
-    theorem rounds_map<S, R, Q>(g: R → Q, a: S → S ∨ R → Sort, b: S → S ∨ Q → Sort, f: (s: S) → (x: S ∨ R) → a(s, x) → b(s, past(g, x)), s: S, r: R, h: Rounds<S, R>(a, s, r)): Rounds<S, Q>(b, s, g(r)) {
+    theorem rounds_map<S, R, Q>(
+        g: R → Q, a: S → S ∨ R → Sort, b: S → S ∨ Q → Sort,
+        f: (s: S) → (x: S ∨ R) → a(s, x) → b(s, past(g, x)),
+        s: S, r: R,
+        h: Rounds<S, R>(a, s, r),
+    ): Rounds<S, Q>(b, s, g(r)) {
         match h {
             last(s, r, h) => Rounds::last(s, g(r), f(s, Inr(r), h)),
-            next(s, t, r, h, _) with (ih) => Rounds::next(s, t, g(r), f(s, Inl(t), h), ih)
+            next(s, t, r, h, _) with (ih) => Rounds::next(s, t, g(r), f(s, Inl(t), h), ih),
         }
     }
 
-    theorem rounds_same<S, R>(a, b: S → S ∨ R → Sort, f: (s: S) → (x: S ∨ R) → a(s, x) → b(s, x), s: S, r: R, h: Rounds<S, R>(a, s, r)): Rounds<S, R>(b, s, r) {
+    theorem rounds_same<S, R>(
+        a, b: S → S ∨ R → Sort,
+        f: (s: S) → (x: S ∨ R) → a(s, x) → b(s, x),
+        s: S, r: R,
+        h: Rounds<S, R>(a, s, r),
+    ): Rounds<S, R>(b, s, r) {
         match h {
             last(s, r, h) => Rounds::last(s, r, f(s, Inr(r), h)),
-            next(s, t, r, h, _) with (ih) => Rounds::next(s, t, r, f(s, Inl(t), h), ih)
+            next(s, t, r, h, _) with (ih) => Rounds::next(s, t, r, f(s, Inl(t), h), ih),
         }
     }
 
     // Moved code does the same, on the values that the places name.
-    theorem move_goes(D: Does, os: Ways, us: Scope, c: Code(os, us)): (outs: Ways) → (ts: Scope) → (ls: Routes(outs, os)) → (m: Moves(us, ts)) → (e: Env(ts)) → (d: Env(us)) → Alike(m, e, d) → (r: Left(os)) → Goes(D, os, us, c)(d, r) → Goes(D, outs, ts, move(os, us, c)(outs, ts, ls, m))(e, route(outs, os)(ls, r)) {
+    theorem move_goes(D: Does, os: Ways, us: Scope, c: Code(os, us)):
+        (outs: Ways)
+            → (ts: Scope)
+            → (ls: Routes(outs, os))
+            → (m: Moves(us, ts))
+            → (e: Env(ts))
+            → (d: Env(us))
+            → Alike(m, e, d)
+            → (r: Left(os))
+            → Goes(D, os, us, c)(d, r)
+            → Goes(D, outs, ts, move(os, us, c)(outs, ts, ls, m))(e, route(outs, os)(ls, r))
+    {
         match c {
-            jump(os, us, vs, l, xs) => λ outs ts ls m e d p r h => mapped(leave(outs, vs, pick(outs, os, vs, l)(ls)), same_read(m, e, d, p, vs)(xs)).trans(route_leave(outs, os, vs, l)(ls, _).trans(mapped(route(outs, os)(ls), h))),
+            jump(os, us, vs, l, xs) =>
+                λ outs ts ls m e d p r h => mapped(leave(outs, vs, pick(outs, os, vs, l)(ls)), same_read(m, e, d, p, vs)(xs)).trans(route_leave(outs, os, vs, l)(ls, _).trans(mapped(route(outs, os)(ls), h))),
             set(os, us, o, xs, _) with (rest) => λ outs ts ls m e d p r h => {
                 let q := same_read(m, e, d, p, takes(o))(xs);
                 let v := compute(o)(read(takes(o), e)(move_places(m, takes(o))(xs)));
@@ -145,49 +204,106 @@ namespace Native {
                 let same: v = w := mapped(compute(o), q);
                 (along(Fine(o), q, h.fst), rest(outs, ts.push(gives(o)), ls, lift(m), push(e, v), push(d, w), along(λ w => Alike(lift::<us, ts, gives(o)>(m), push(e, v), push(d, w)), same, same_lift(m, e, d, p, v)), r, h.snd))
             },
-            branch(os, us, c, _, _) with (yes, no) => λ outs ts ls m e d p r => taken_maps(_, _, _, _, _, _, p(Ty::bit, c), yes(outs, ts, ls, m, e, d, p, r), no(outs, ts, ls, m, e, d, p, r)),
-            block(os, us, vs, a, b) with (first, then) => λ outs ts ls m e d p r h => ⟨past(route(outs, os)(ls), h.witness), (along(Goes(D, [vs, ..outs], ts, move([vs, ..os], us, a)([vs, ..outs], ts, under_label(vs, outs, os, ls), m))(e), route_under(vs, outs, os, ls, h.witness), first([vs, ..outs], ts, under_label(vs, outs, os, ls), m, e, d, p, h.witness, h.proof.fst)), after_maps(route(outs, os)(ls), h.witness, _, _, r, λ v => then(outs, Table::push_all(vs)(ts), ls, lift_all(vs)(us, ts, m), push_vals(vs)(ts, e, v), push_vals(vs)(us, d, v), same_lift_all(vs)(us, ts, m, e, d, p, v), r))(h.proof.snd))⟩,
+            branch(os, us, c, _, _) with (yes, no) =>
+                λ outs ts ls m e d p r => taken_maps(_, _, _, _, _, _, p(Ty::bit, c), yes(outs, ts, ls, m, e, d, p, r), no(outs, ts, ls, m, e, d, p, r)),
+            block(os, us, vs, a, b) with (first, then) =>
+                λ outs ts ls m e d p r h => ⟨past(route(outs, os)(ls), h.witness), (along(Goes(D, [vs, ..outs], ts, move([vs, ..os], us, a)([vs, ..outs], ts, under_label(vs, outs, os, ls), m))(e), route_under(vs, outs, os, ls, h.witness), first([vs, ..outs], ts, under_label(vs, outs, os, ls), m, e, d, p, h.witness, h.proof.fst)), after_maps(route(outs, os)(ls), h.witness, _, _, r, λ v => then(outs, Table::push_all(vs)(ts), ls, lift_all(vs)(us, ts, m), push_vals(vs)(ts, e, v), push_vals(vs)(us, d, v), same_lift_all(vs)(us, ts, m, e, d, p, v), r))(h.proof.snd))⟩,
             repeat(os, us, vs, begin_, b) with (body) => λ outs ts ls m e d p r h => {
-                let new := move([vs, ..os], Table::push_all(vs)(us), b)([vs, ..outs], Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m));
+                let new :=
+                    move([vs, ..os], Table::push_all(vs)(us), b)([vs, ..outs], Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m));
                 along(λ s => Rounds<Vals(vs), Left(outs)>(λ s x => Goes(D, [vs, ..outs], Table::push_all(vs)(ts), new)(push_vals(vs)(ts, e, s), x), s, route(outs, os)(ls, r)), same_read(m, e, d, p, vs)(begin_).symm, rounds_map(route(outs, os)(ls), _, _, λ s x h => along(Goes(D, [vs, ..outs], Table::push_all(vs)(ts), new)(push_vals(vs)(ts, e, s)), route_under(vs, outs, os, ls, x), body([vs, ..outs], Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m), push_vals(vs)(ts, e, s), push_vals(vs)(us, d, s), same_lift_all(vs)(us, ts, m, e, d, p, s), x, h)), _, r, h))
             },
-            call(os, us, f, xs, ks) => λ outs ts ls m e d p r h => ⟨h.witness, (along(λ v => D(f, v, h.witness), same_read(m, e, d, p, f.params)(xs).symm, h.proof.fst), route_both(outs, os, ls, f.ways)(ks, h.witness).trans(mapped(route(outs, os)(ls), h.proof.snd)))⟩
+            call(os, us, f, xs, ks) =>
+                λ outs ts ls m e d p r h => ⟨h.witness, (along(λ v => D(f, v, h.witness), same_read(m, e, d, p, f.params)(xs).symm, h.proof.fst), route_both(outs, os, ls, f.ways)(ks, h.witness).trans(mapped(route(outs, os)(ls), h.proof.snd)))⟩,
         }
     }
 
     // ## Placing a routine in its caller
-    // The routine's code, with the caller's arguments and labels in place of its own.
-    fn placed(f: Routine, body: Code(f.ways, Table::of_list(f.params)), outs: Ways, ts: Scope, xs: Places(ts, f.params), ls: Routes(outs, f.ways)) → Code(outs, ts) { move(f.ways, Table::of_list(f.params), body)(outs, ts, ls, onto(f.params, xs)) }
 
-    theorem placed_goes(D: Does, f: Routine, body: Code(f.ways, Table::of_list(f.params)), right: (v: Vals(f.params)) → (x: Left(f.ways)) → D(f, v, x) → Goes(D, f.ways, Table::of_list(f.params), body)(start(f.params, v), x), outs: Ways, ts: Scope, xs: Places(ts, f.params), ls: Routes(outs, f.ways), e: Env(ts), r: Left(outs), h: Goes(D, outs, ts, Code::call(outs, ts, f, xs, ls))(e, r)): Goes(D, outs, ts, placed(f, body, outs, ts, xs, ls))(e, r) { along(Goes(D, outs, ts, placed(f, body, outs, ts, xs, ls))(e), h.proof.snd, move_goes(D, f.ways, Table::of_list(f.params), body)(outs, ts, ls, onto(f.params, xs), e, start(f.params, read(f.params, e)(xs)), same_onto(f.params, e, xs), h.witness, right(_, h.witness, h.proof.fst))) }
+    // The routine's code, with the caller's arguments and labels in place of its own.
+    fn placed(
+        f: Routine,
+        body: Code(f.ways, Table::of_list(f.params)),
+        outs: Ways,
+        ts: Scope,
+        xs: Places(ts, f.params),
+        ls: Routes(outs, f.ways),
+    ) → Code(outs, ts) {
+        move(f.ways, Table::of_list(f.params), body)(outs, ts, ls, onto(f.params, xs))
+    }
+
+    theorem placed_goes(
+        D: Does, f: Routine, body: Code(f.ways, Table::of_list(f.params)),
+        right: (v: Vals(f.params)) → (x: Left(f.ways)) → D(f, v, x) → Goes(D, f.ways, Table::of_list(f.params), body)(start(f.params, v), x),
+        outs: Ways, ts: Scope, xs: Places(ts, f.params), ls: Routes(outs, f.ways), e: Env(ts), r: Left(outs),
+        h: Goes(D, outs, ts, Code::call(outs, ts, f, xs, ls))(e, r),
+    ): Goes(D, outs, ts, placed(f, body, outs, ts, xs, ls))(e, r) {
+        along(Goes(D, outs, ts, placed(f, body, outs, ts, xs, ls))(e), h.proof.snd, move_goes(D, f.ways, Table::of_list(f.params), body)(outs, ts, ls, onto(f.params, xs), e, start(f.params, read(f.params, e)(xs)), same_onto(f.params, e, xs), h.witness, right(_, h.witness, h.proof.fst)))
+    }
 
     // ## Taking work out of a loop
-    // The value from inside the loop, found outside it.
-    fn exchange(us: List<Ty>, ts: Scope, t: Ty) → Moves(Table::push_all(us)(ts).push(t), Table::push_all(us)(ts.push(t))) { extend(lift_all(us)(ts, ts.push(t), weaken(stay(ts))), over(us)(ts.push(t), t, newest)) }
 
-    theorem exchange_same(us: List<Ty>, ts: Scope, t: Ty, e: Env(ts), v: Val(t), s: Vals(us)): Alike(exchange(us, ts, t), push_vals(us)(ts.push(t), push(e, v), s), push(push_vals(us)(ts, e, s), v)) { same_extend(lift_all(us)(ts, ts.push(t), weaken(stay(ts))), push_vals(us)(ts.push(t), push(e, v), s), push_vals(us)(ts, e, s), same_lift_all(us)(ts, ts.push(t), weaken(stay(ts)), push(e, v), e, same_weaken::<ts, ts, t>(stay(ts), e, e, same_stay(e), v), s), over(us)(ts.push(t), t, newest), v, look_over(us)(ts.push(t), t, newest, push(e, v), s).trans(look_newest(e, v))) }
+    // The value from inside the loop, found outside it.
+    fn exchange(
+        us: List<Ty>,
+        ts: Scope,
+        t: Ty,
+    ) → Moves(Table::push_all(us)(ts).push(t), Table::push_all(us)(ts.push(t))) {
+        extend(lift_all(us)(ts, ts.push(t), weaken(stay(ts))), over(us)(ts.push(t), t, newest))
+    }
+
+    theorem exchange_same(us: List<Ty>, ts: Scope, t: Ty, e: Env(ts), v: Val(t), s: Vals(us)):
+        Alike(exchange(us, ts, t), push_vals(us)(ts.push(t), push(e, v), s), push(push_vals(us)(ts, e, s), v))
+    {
+        same_extend(lift_all(us)(ts, ts.push(t), weaken(stay(ts))), push_vals(us)(ts.push(t), push(e, v), s), push_vals(us)(ts, e, s), same_lift_all(us)(ts, ts.push(t), weaken(stay(ts)), push(e, v), e, same_weaken::<ts, ts, t>(stay(ts), e, e, same_stay(e), v), s), over(us)(ts.push(t), t, newest), v, look_over(us)(ts.push(t), t, newest, push(e, v), s).trans(look_newest(e, v)))
+    }
 
     // loop { let v = op(outside); rest }  becomes  let v = op(outside); loop { rest }
-    fn inside(outs: Ways, ts: Scope, us: List<Ty>, start: Places(ts, us), o: Op, xs: Places(ts, takes(o)), rest: Code([us, ..outs], Table::push_all(us)(ts).push(gives(o)))) → Code(outs, ts) { Code::repeat(outs, ts, us, start, Code::set(_, _, o, all_over(us, ts, takes(o))(xs), rest)) }
+    fn inside(
+        outs: Ways,
+        ts: Scope,
+        us: List<Ty>,
+        start: Places(ts, us),
+        o: Op,
+        xs: Places(ts, takes(o)),
+        rest: Code([us, ..outs], Table::push_all(us)(ts).push(gives(o))),
+    ) → Code(outs, ts) {
+        Code::repeat(outs, ts, us, start, Code::set(_, _, o, all_over(us, ts, takes(o))(xs), rest))
+    }
 
-    fn outside(outs: Ways, ts: Scope, us: List<Ty>, start: Places(ts, us), o: Op, xs: Places(ts, takes(o)), rest: Code([us, ..outs], Table::push_all(us)(ts).push(gives(o)))) → Code(outs, ts) { Code::set(outs, ts, o, xs, Code::repeat(outs, ts.push(gives(o)), us, move_places(weaken::<ts, ts, gives(o)>(stay(ts)), us)(start), move(_, _, rest)(_, _, own([us, ..outs]), exchange(us, ts, gives(o))))) }
+    fn outside(
+        outs: Ways,
+        ts: Scope,
+        us: List<Ty>,
+        start: Places(ts, us),
+        o: Op,
+        xs: Places(ts, takes(o)),
+        rest: Code([us, ..outs], Table::push_all(us)(ts).push(gives(o))),
+    ) → Code(outs, ts) {
+        Code::set(outs, ts, o, xs, Code::repeat(outs, ts.push(gives(o)), us, move_places(weaken::<ts, ts, gives(o)>(stay(ts)), us)(start), move(_, _, rest)(_, _, own([us, ..outs]), exchange(us, ts, gives(o)))))
+    }
 
-    theorem hoist_right(D: Does, outs: Ways, ts: Scope, us: List<Ty>, start: Places(ts, us), o: Op, xs: Places(ts, takes(o)), rest: Code([us, ..outs], Table::push_all(us)(ts).push(gives(o))), e: Env(ts), r: Left(outs), h: Goes(D, outs, ts, inside(outs, ts, us, start, o, xs, rest))(e, r)): Goes(D, outs, ts, outside(outs, ts, us, start, o, xs, rest))(e, r) {
+    theorem hoist_right(
+        D: Does, outs: Ways, ts: Scope, us: List<Ty>, start: Places(ts, us), o: Op, xs: Places(ts, takes(o)),
+        rest: Code([us, ..outs], Table::push_all(us)(ts).push(gives(o))), e: Env(ts), r: Left(outs),
+        h: Goes(D, outs, ts, inside(outs, ts, us, start, o, xs, rest))(e, r),
+    ): Goes(D, outs, ts, outside(outs, ts, us, start, o, xs, rest))(e, r) {
         let v := compute(o)(read(takes(o), e)(xs));
         let same := λ(s: Vals(us)) => read_over(us, ts, e, s, takes(o))(xs);
         let fine: Fine(o)(read(takes(o), e)(xs)) := match first_round(_, read(us, e)(start), r, h) {
             Inl(g) => along(Fine(o), same(_), g.fst),
-            Inr(g) => along(Fine(o), same(_), g.proof.fst.fst)
+            Inr(g) => along(Fine(o), same(_), g.proof.fst.fst),
         };
         let new := move(_, _, rest)(_, _, own([us, ..outs]), exchange(us, ts, gives(o)));
-        let old := λ(s: Vals(us)) => compute(o)(read(takes(o), push_vals(us)(ts, e, s))(all_over(us, ts, takes(o))(xs)));
+        let old :=
+            λ(s: Vals(us)) => compute(o)(read(takes(o), push_vals(us)(ts, e, s))(all_over(us, ts, takes(o))(xs)));
         (fine, along(λ s => Rounds<Vals(us), Left(outs)>(λ s x => Goes(D, [us, ..outs], Table::push_all(us)(ts.push(gives(o))), new)(push_vals(us)(ts.push(gives(o)), push(e, v), s), x), s, r), same_read(weaken::<ts, ts, gives(o)>(stay(ts)), push(e, v), e, same_weaken::<ts, ts, gives(o)>(stay(ts), e, e, same_stay(e), v), us)(start).symm, rounds_same(_, _, λ s x g => along(Goes(D, [us, ..outs], Table::push_all(us)(ts.push(gives(o))), new)(push_vals(us)(ts.push(gives(o)), push(e, v), s)), route_own([us, ..outs])(x), move_goes(D, _, _, rest)(_, _, own([us, ..outs]), exchange(us, ts, gives(o)), push_vals(us)(ts.push(gives(o)), push(e, v), s), push(push_vals(us)(ts, e, s), old(s)), along(λ w => Alike(exchange(us, ts, gives(o)), push_vals(us)(ts.push(gives(o)), push(e, v), s), push(push_vals(us)(ts, e, s), w)), mapped(compute(o), same(s).symm), exchange_same(us, ts, gives(o), e, v, s)), x, g.snd)), _, r, h)))
     }
 
     theorem after_same<V, R>(x: V ∨ R, a, b: V → Sort, r: R, f: (v: V) → a(v) → b(v)): After(x, a, r) → After(x, b, r) {
         match x {
             Inl(v) => f(v),
-            Inr(_) => λ h => h
+            Inr(_) => λ h => h,
         }
     }
 }

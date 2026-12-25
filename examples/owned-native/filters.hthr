@@ -71,7 +71,9 @@ owned fn untab(w: &mut io::World, buf: &mut List<u8>) → u64 {
         left -= 1;
         let k: u64 = io::read(&mut w, 0, &mut buf, 1);
         if k == 1 {
-            if buf.nth(0).unwrap_or(0) == b'\t' { buf[0] := b' '; }
+            if buf.nth(0).unwrap_or(0) == b'\t' {
+                buf[0] := b' ';
+            }
             let put = io::write(&mut w, 1, buf, 1);
             if put == 1 {
                 stop := 0;
@@ -114,7 +116,7 @@ owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
             status := 1;
             stop := 18446744073709551615;
         } else {
-            total += k;
+            total + = k;
         }
     }
     // The count's digits: `len` of them, the powers of ten up to it.
@@ -123,9 +125,9 @@ owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
     let most: u64 = 19;
     for _i in 0..most {
         if p <= total {
-            len += 1;
+            len + = 1;
         }
-        p *= 10;
+        p * = 10;
     }
     // Written from the last place back, a digit a place.
     let mut rest: u64 = total;

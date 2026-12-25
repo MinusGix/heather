@@ -14,14 +14,18 @@ namespace Regex {
     theorem literal_iff(w: List<ℕ>): ∀ v: List<ℕ>, literal(w).Denotes(v) ↔ v = w {
         match w {
             [] => λ _ => Iff::refl,
-            [c, ..rest] with (ih) => λ _ => ⟨λ ⟨_, v, joined, ⟨d, one, low, high⟩, later⟩ => {
-                have same: d = c := by omega;
-                by rw(joined, one, ih(v).mp(later), same)
-            }, λ h => ⟨[c], rest, h, ⟨c, Refl(), le_refl(c), le_refl(c)⟩, ih(rest).mpr(Refl())⟩⟩,
+            [c, ..rest] with (ih) => λ _ => ⟨
+                λ ⟨_, v, joined, ⟨d, one, low, high⟩, later⟩ => {
+                    have same: d = c := by omega;
+                    by rw(joined, one, ih(v).mp(later), same)
+                },
+                λ h => ⟨[c], rest, h, ⟨c, Refl(), le_refl(c), le_refl(c)⟩, ih(rest).mpr(Refl())⟩,
+            ⟩,
         }
     }
 
     // # Any expression
+
     fn utf8(r: Regex) → Regex {
         match r {
             Range(lo, hi) => char_range(lo, hi),
@@ -32,12 +36,17 @@ namespace Regex {
         }
     }
 
-    theorem spelled_letter({ p: ℕ → Sort }): Language::letter(p).through(λ(c: Char) => c.code).image(spelled) ≈ Spelled(λ c => p(c.code)) {
-        λ _ => ⟨λ ⟨cs, is, _, one, h⟩ => match cs {
-            [] => by ground(one),
-            [c] => ⟨c, is, by ground(one, h)⟩,
-            [_, _, .._] => by ground(one),
-        }, λ ⟨c, is, h⟩ => ⟨[c], is, c.code, Refl(), h⟩⟩
+    theorem spelled_letter({ p: ℕ → Sort }):
+        Language::letter(p).through(λ(c: Char) => c.code).image(spelled) ≈ Spelled(λ c => p(c.code))
+    {
+        λ _ => ⟨
+            λ ⟨cs, is, _, one, h⟩ => match cs {
+                [] => by ground(one),
+                [c] => ⟨c, is, by ground(one, h)⟩,
+                [_, _, .._] => by ground(one),
+            },
+            λ ⟨c, is, h⟩ => ⟨[c], is, c.code, Refl(), h⟩,
+        ⟩
     }
 
     // What `r.utf8` matches are the characters that `r` matches, as bytes.
@@ -49,7 +58,8 @@ namespace Regex {
                 [_, .._] => by ground(none),
             }⟩,
             Range(lo, hi) => λ w => char_range_same(lo, hi, w).trans(spelled_letter(w).symm),
-            Seq(_, _) with (f, g) => by rw(utf8, Denotes, f, g, Language::through_then, Language::image_then(spelled_joins)),
+            Seq(_, _) with (f, g) =>
+                by rw(utf8, Denotes, f, g, Language::through_then, Language::image_then(spelled_joins)),
             Alt(_, _) with (f, g) => by rw(utf8, Denotes, f, g, Language::image_or),
             Star(_) with (f) => by rw(utf8, Denotes, f, Language::through_many, Language::image_many(spelled_joins)),
         }
@@ -57,18 +67,26 @@ namespace Regex {
 
     // `r.utf8` matches exactly the bytes that decode to a string that `r` matches. So bytes
     // that aren't UTF-8 are never matched.
-    theorem utf8_iff(r: Regex, bs: List<u8>): r.utf8().Denotes(byte_codes(bs)) ↔ ∃ s: String, Utf8::decode(bs) = Some(s) ∧ r.Denotes(codes(s)) {
-        r.utf8_same(byte_codes(bs)).trans(⟨λ ⟨cs, is, d⟩ => {
-            let s := String { chars: cs };
-            ⟨s, Utf8::decode_iff(bs, s).mpr((List::map_injective(λ x y => BitVec::toNat_inj(x, y), bs, _, is)).symm), d⟩
-        }, λ ⟨s, decoded, d⟩ => ⟨s.chars, by rw(-Utf8::encode_decode(decoded)), d⟩⟩)
+    theorem utf8_iff(r: Regex, bs: List<u8>):
+        r.utf8().Denotes(byte_codes(bs)) ↔ ∃ s: String, Utf8::decode(bs) = Some(s) ∧ r.Denotes(codes(s))
+    {
+        r.utf8_same(byte_codes(bs)).trans(⟨
+            λ ⟨cs, is, d⟩ => {
+                let s := String { chars: cs };
+                ⟨s, Utf8::decode_iff(bs, s).mpr(List::map_injective(λ x y => BitVec::toNat_inj(x, y), bs, _, is).symm), d⟩
+            },
+            λ ⟨s, decoded, d⟩ => ⟨s.chars, by rw(-Utf8::encode_decode(decoded)), d⟩,
+        ⟩)
     }
 
     theorem utf8_string(r: Regex, s: String): r.utf8().Denotes(byte_codes(Utf8::encode(s))) ↔ r.Denotes(codes(s)) {
-        r.utf8_iff(Utf8::encode(s)).trans(⟨λ ⟨t, decoded, d⟩ => {
-            have same: t = s := Utf8::encode_injective(t, s, Utf8::encode_decode(decoded));
-            rw(-same);
-            d
-        }, λ d => ⟨s, Utf8::decode_encode(s), d⟩⟩)
+        r.utf8_iff(Utf8::encode(s)).trans(⟨
+            λ ⟨t, decoded, d⟩ => {
+                have same: t = s := Utf8::encode_injective(t, s, Utf8::encode_decode(decoded));
+                rw(-same);
+                d
+            },
+            λ d => ⟨s, Utf8::decode_encode(s), d⟩,
+        ⟩)
     }
 }

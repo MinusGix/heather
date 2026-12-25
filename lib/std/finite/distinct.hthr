@@ -10,7 +10,7 @@ import std::tactic::ground;
 fn List::has<A: Compare>(xs: List<A>, a: A) → Bool {
     match xs {
         [] => false,
-        [x, ..t] with (ih) => if a = x { true } else { ih }
+        [x, ..t] with (ih) => if a = x { true } else { ih },
     }
 }
 
@@ -18,7 +18,7 @@ fn List::has<A: Compare>(xs: List<A>, a: A) → Bool {
 fn List::place<A: Compare>(xs: List<A>, x: A) → ℕ {
     match xs {
         [] => 0,
-        [y, .._] with (later) => if x = y { 0 } else { Succ(later) }
+        [y, .._] with (later) => if x = y { 0 } else { Succ(later) },
     }
 }
 
@@ -29,7 +29,7 @@ fn Increasing<A: Order>(xs: List<A>) → Sort { Pairwise(xs, A.lt) }
 fn List::insert_new<A: Compare>(xs: List<A>, x: A) → List<A> {
     match xs {
         [] => [x],
-        [y, ..t] with (ih) => if x = y { [y, ..t] } else { if x <= y { [x, y, ..t] } else { [y, ..ih] } }
+        [y, ..t] with (ih) => if x = y { [y, ..t] } else { if x <= y { [x, y, ..t] } else { [y, ..ih] } },
     }
 }
 
@@ -37,7 +37,7 @@ fn List::insert_new<A: Compare>(xs: List<A>, x: A) → List<A> {
 fn List::distinct<A: Compare>(xs: List<A>) → List<A> {
     match xs {
         [] => [],
-        [x, ..t] with (ih) => ih.insert_new(x)
+        [x, ..t] with (ih) => ih.insert_new(x),
     }
 }
 
@@ -45,50 +45,54 @@ namespace List<A: Compare> {
     theorem has_iff_mem(xs: List<A>, a: A): xs.has(a) ↔ a ∈ xs {
         match xs {
             [] => by ground(),
-            [x, ..t] with (ih) => by ground(ih, A.eq_bit(a, x))
+            [x, ..t] with (ih) => by ground(ih, A.eq_bit(a, x)),
         }
     }
 
     theorem has_head(xs: List<A>, a, other: A): xs.has(a) → xs.has(xs.head_or(other)) {
         match xs {
             [] => λ none => impossible_ft(none),
-            [x, ..t] => λ _ => has_iff_mem([x, ..t], x).mpr(Inl(Refl()))
+            [x, ..t] => λ _ => has_iff_mem([x, ..t], x).mpr(Inl(Refl())),
         }
     }
 
     theorem head_eq(xs: List<A>, a, x, y: A): xs.has(a) → xs.head_or(x) = xs.head_or(y) {
         match xs {
             [] => λ none => impossible_ft(none),
-            [_, .._] => λ _ => Refl()
+            [_, .._] => λ _ => Refl(),
         }
     }
 
     theorem has_append(xs, ys: List<A>, a: A): (xs ++ ys).has(a) = (xs.has(a) || ys.has(a)) {
         match xs {
             [] => Refl(),
-            [x, ..t] with (ih) => by ground(ih)
+            [x, ..t] with (ih) => by ground(ih),
         }
     }
 
     theorem has_filter(xs: List<A>, p: A → Bool, a: A): xs.filter(p).has(a) = (xs.has(a) && p(a)) {
         match xs {
             [] => Refl(),
-            [x, ..t] with (ih) => by ground(ih, A.eq_bit(a, x))
+            [x, ..t] with (ih) => by ground(ih, A.eq_bit(a, x)),
         }
     }
 
     theorem has_insert_new(xs: List<A>, x, a: A): xs.insert_new(x).has(a) = [x, ..xs].has(a) {
         match xs {
             [] => Refl(),
-            [y, ..t] with (ih) => by ground(List::insert_new, ih, A.eq_bit(x, y))
+            [y, ..t] with (ih) => by ground(List::insert_new, ih, A.eq_bit(x, y)),
         }
     }
 
-    theorem insert_new_lt({ x, y: A }, h: x < y, t: List<A>): [y, ..t].insert_new(x) = [x, y, ..t] { Condition::skipped(A.ne_of_lt(h)).trans(Condition::taken(A.le_of_lt(h))) }
+    theorem insert_new_lt({ x, y: A }, h: x < y, t: List<A>): [y, ..t].insert_new(x) = [x, y, ..t] {
+        Condition::skipped(A.ne_of_lt(h)).trans(Condition::taken(A.le_of_lt(h)))
+    }
 
     theorem insert_new_eq({ x, y: A }, h: x = y, t: List<A>): [y, ..t].insert_new(x) = [y, ..t] { Condition::taken(h) }
 
-    theorem insert_new_gt({ x, y: A }, h: y < x, t: List<A>): [y, ..t].insert_new(x) = [y, ..t.insert_new(x)] { Condition::skipped(λ e => A.ne_of_lt(h, Eq::symm(e))).trans(Condition::skipped(A.not_le_of_lt(h))) }
+    theorem insert_new_gt({ x, y: A }, h: y < x, t: List<A>): [y, ..t].insert_new(x) = [y, ..t.insert_new(x)] {
+        Condition::skipped(λ e => A.ne_of_lt(h, Eq::symm(e))).trans(Condition::skipped(A.not_le_of_lt(h)))
+    }
 
     theorem has_distinct(xs: List<A>, a: A): xs.distinct().has(a) = xs.has(a) {
         match xs {
@@ -96,23 +100,28 @@ namespace List<A: Compare> {
             [x, ..t] with (ih) => {
                 rw(has_insert_new(t.distinct(), x));
                 by ground(ih)
-            }
+            },
         }
     }
 }
 
 namespace Increasing<A: Compare> {
-    theorem sorted({ xs: List<A> }, h: Increasing(xs)): Sorted(xs) { pairwise_mono(xs, A.lt, A.le, λ x y lt => A.le_of_lt(lt), h) }
+    theorem sorted({ xs: List<A> }, h: Increasing(xs)): Sorted(xs) {
+        pairwise_mono(xs, A.lt, A.le, λ x y lt => A.le_of_lt(lt), h)
+    }
 
     // `y` goes to the front if it is below the first element, and so below all of them.
     theorem cons({ x, y: A }, { t: List<A> }, lt: x < y, h: Increasing([y, ..t])): Increasing([x, y, ..t]) {
-        ⟨λ z m => match m {
-            Inl(e) => {
-                rw(e);
-                lt
+        ⟨
+            λ z m => match m {
+                Inl(e) => {
+                    rw(e);
+                    lt
+                },
+                Inr(m) => A.lt_trans(lt, h.fst(z, m)),
             },
-            Inr(m) => A.lt_trans(lt, h.fst(z, m)),
-        }, h⟩
+            h,
+        ⟩
     }
 
     theorem insert_new(xs: List<A>, x: A): Increasing(xs) → Increasing(xs.insert_new(x)) {
@@ -146,14 +155,14 @@ namespace Increasing<A: Compare> {
                         ⟨later(gt), ih(h.snd)⟩
                     },
                 }
-            }
+            },
         }
     }
 
     theorem distinct(xs: List<A>): Increasing(xs.distinct()) {
         match xs {
             [] => Triv,
-            [x, ..t] with (ih) => insert_new(t.distinct(), x, ih)
+            [x, ..t] with (ih) => insert_new(t.distinct(), x, ih),
         }
     }
 
@@ -165,11 +174,15 @@ namespace Increasing<A: Compare> {
     theorem count(xs: List<A>, a: A): Increasing(xs) → xs.count(a) = (if xs.has(a) { 1 } else { 0 }) {
         match xs {
             [] => λ h => Refl(),
-            [x, ..t] with (ih) => λ h => by ground(ih(h.snd), head_new(h), A.eq_bit(a, x))
+            [x, ..t] with (ih) => λ h => by ground(ih(h.snd), head_new(h), A.eq_bit(a, x)),
         }
     }
 
-    theorem unique(xs, ys: List<A>, hx: Increasing(xs), hy: Increasing(ys), same: ∀ a: A, xs.has(a) = ys.has(a)): xs = ys {
+    theorem unique(
+        xs, ys: List<A>,
+        hx: Increasing(xs), hy: Increasing(ys),
+        same: ∀ a: A, xs.has(a) = ys.has(a),
+    ): xs = ys {
         Sorted::unique(xs, ys, sorted(hx), sorted(hy), λ a => by rw(count(xs, a, hx), count(ys, a, hy), same(a)))
     }
 
@@ -202,20 +215,26 @@ theorem List::mem_rev_iff<A>(xs: List<A>, a: A): a ∈ xs.rev() ↔ a ∈ xs {
 theorem List::nodup_rev<A>(xs: List<A>): NoDup(xs) → NoDup(xs.rev()) {
     match xs {
         [] => λ h => h,
-        [x, ..t] with (ih) => λ h => nodup_append(t.rev(), [x], λ a m same => match same {
-            Inl(e) => h.fst({
-                rw(-e);
-                mem_rev(t, a, m)
-            }),
-            Inr(none) => none,
-        }, ih(h.snd), ⟨λ none => none, Triv⟩)
+        [x, ..t] with (ih) => λ h => nodup_append(
+            t.rev(),
+            [x],
+            λ a m same => match same {
+                Inl(e) => h.fst({
+                    rw(-e);
+                    mem_rev(t, a, m)
+                }),
+                Inr(none) => none,
+            },
+            ih(h.snd),
+            ⟨λ none => none, Triv⟩,
+        ),
     }
 }
 
 theorem List::nodup_later<A>(xs, ys: List<A>): NoDup(xs ++ ys) → NoDup(ys) {
     match xs {
         [] => λ h => h,
-        [_, .._] with (ih) => λ h => ih(h.snd)
+        [_, .._] with (ih) => λ h => ih(h.snd),
     }
 }
 
@@ -228,6 +247,6 @@ theorem List::nodup_apart<A>(xs, ys: List<A>, x: A): NoDup(xs ++ ys) → x ∈ x
                 mem_append_r(x, t, ys, there)
             }),
             Inr(m) => ih(h.snd, m, there),
-        }
+        },
     }
 }

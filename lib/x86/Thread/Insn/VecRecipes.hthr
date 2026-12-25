@@ -29,16 +29,29 @@ import x86::Thread::Spans;
 import x86::Thread::VecRecipe;
 import x86::Thread::VecSteps;
 
-theorem Operands::recipe_runs(v: VecShape::Operands, source: VecShape::Shape → VecShape::Shape, f: VecFn): Recipe::Runs(Operands::run(v, source, f), Operands::recipe(v, source, f)) { Refl() }
+theorem Operands::recipe_runs(
+    v: VecShape::Operands, source: VecShape::Shape → VecShape::Shape, f: VecFn,
+): Recipe::Runs(Operands::run(v, source, f), Operands::recipe(v, source, f)) {
+    Refl()
+}
 
-theorem OrMmx::recipe_runs<α>(operands: α → VecShape::Operands, source: VecShape::Shape → VecShape::Shape, f: VecFn, v: OrMmx<α>): Recipe::Runs(OrMmx::run(operands, source, f, v), OrMmx::recipe(operands, source, f, v)) {
+theorem OrMmx::recipe_runs<α>(
+    operands: α → VecShape::Operands, source: VecShape::Shape → VecShape::Shape, f: VecFn, v: OrMmx<α>,
+): Recipe::Runs(OrMmx::run(operands, source, f, v), OrMmx::recipe(operands, source, f, v)) {
     match v {
         vec(v) => Operands::recipe_runs(operands(v), source, f),
-        mmx(_, _) => ()
+        mmx(_, _) => (),
     }
 }
 
-theorem VecOperand::recipe_runs(encoding: Encoding, length: Length, dst, left: VReg, right: VecMem, f: (old, left, right: Bits(length.bits())) → Bits(length.bits())): Recipe::Runs(VecOperand::runAt(encoding, length, dst, left, right, f), VecOperand::recipeAt(encoding, length, dst, left, right, f)) { Refl() }
+theorem VecOperand::recipe_runs(
+    encoding: Encoding, length: Length, dst, left: VReg, right: VecMem,
+    f: (old, left, right: Bits(length.bits())) → Bits(length.bits()),
+):
+    Recipe::Runs(VecOperand::runAt(encoding, length, dst, left, right, f), VecOperand::recipeAt(encoding, length, dst, left, right, f))
+{
+    Refl()
+}
 
 theorem SimdInt::recipe_runs(i: SimdInt): Recipe::Runs(i.run(), i.recipe()) {
     match i {
@@ -51,21 +64,21 @@ theorem SimdInt::recipe_runs(i: SimdInt): Recipe::Runs(i.run(), i.recipe()) {
             vec(v) => match v {
                 legacy(dst, right) => match right {
                     reg(_) => Refl(),
-                    mem(_) => ()
+                    mem(_) => (),
                 },
                 vex(length, dst, left, right) => Refl(),
-                evex(_, _, _, _, _) => ()
-            }
+                evex(_, _, _, _, _) => (),
+            },
         },
         shiftImm(op, lane, v, count) => match v {
             mmx(_) => (),
             legacy(_) => match lane {
-                _ => Refl()
+                _ => Refl(),
             },
             vex(_, _, _) => match lane {
-                _ => Refl()
+                _ => Refl(),
             },
-            evex(_, _, _, _) => ()
+            evex(_, _, _, _) => (),
         },
         pmadd(op, v) => OrMmx::recipe_runs(_, _, _, v),
         psadbw(v) => OrMmx::recipe_runs(_, _, _, v),
@@ -73,7 +86,7 @@ theorem SimdInt::recipe_runs(i: SimdInt): Recipe::Runs(i.run(), i.recipe()) {
         vpdp(element, left, right, overflow, v) => Refl(),
         vpmadd52(half, v) => Refl(),
         phminposuw(encoding, dst, src) => Refl(),
-        _ => ()
+        _ => (),
     }
 }
 
@@ -83,7 +96,7 @@ theorem SimdCompare::recipe_runs(i: SimdCompare): Recipe::Runs(i.run(), i.recipe
         pcmpgt(lane, v) => OrMmx::recipe_runs(_, _, _, v),
         ptest(form, left, right) => Refl(),
         vtest(lane, length, left, right) => Refl(),
-        _ => ()
+        _ => (),
     }
 }
 
@@ -95,15 +108,15 @@ theorem SimdShuffle::recipe_runs(i: SimdShuffle): Recipe::Runs(i.run(), i.recipe
             vec(v) => match v {
                 legacy(dst, right) => match right {
                     reg(_) => match half {
-                        _ => Refl()
+                        _ => Refl(),
                     },
-                    mem(_) => ()
+                    mem(_) => (),
                 },
                 vex(length, dst, left, right) => match half {
-                    _ => Refl()
+                    _ => Refl(),
                 },
-                evex(_, _, _, _, _) => ()
-            }
+                evex(_, _, _, _, _) => (),
+            },
         },
         shuffle(op, v, control) => OrMmx::recipe_runs(_, _, _, v),
         shufp(lane, v, control) => Refl(),
@@ -118,18 +131,18 @@ theorem SimdShuffle::recipe_runs(i: SimdShuffle): Recipe::Runs(i.run(), i.recipe
         vbroadcast(lane, v) => match v {
             legacy(dst, src) => match src {
                 reg(_) => Refl(),
-                mem(_) => ()
+                mem(_) => (),
             },
             vex(length, dst, src) => match src {
                 reg(_) => Refl(),
-                mem(_) => ()
+                mem(_) => (),
             },
             evex(length, masking, dst, src) => match src {
                 reg(_) => Refl(),
-                mem(_) => ()
-            }
+                mem(_) => (),
+            },
         },
-        _ => ()
+        _ => (),
     }
 }
 
@@ -137,7 +150,7 @@ theorem SimdMove::recipe_runs(i: SimdMove): Recipe::Runs(i.run(), i.recipe()) {
     match i {
         mov(alignment, lane, form, dst, src) => match src {
             reg(_) => Refl(),
-            mem(_) => Refl()
+            mem(_) => Refl(),
         },
         movStore(alignment, lane, form, dst, src) => Refl(),
         lddqu(form, dst, src) => Refl(),
@@ -148,85 +161,85 @@ theorem SimdMove::recipe_runs(i: SimdMove): Recipe::Runs(i.run(), i.recipe()) {
         movScalarLoad(lane, form, dst, src) => Refl(),
         movScalarStore(lane, form, dst, src) => match form {
             legacy => match lane {
-                _ => Refl()
+                _ => Refl(),
             },
             vex => match lane {
-                _ => Refl()
+                _ => Refl(),
             },
-            evex(_) => ()
+            evex(_) => (),
         },
         movHalf(_, half, v) => match v {
             legacy(dst, src) => match src {
-                _ => Refl()
+                _ => Refl(),
             },
             vex(dst, left, src) => match src {
-                _ => Refl()
+                _ => Refl(),
             },
             evex(_, dst, left, src) => match src {
-                _ => Refl()
-            }
+                _ => Refl(),
+            },
         },
         movHalfStore(_, half, encoding, dst, src) => Refl(),
         movddup(v) => match v {
             legacy(dst, src) => match src {
                 reg(_) => Refl(),
-                mem(_) => ()
+                mem(_) => (),
             },
             vex(length, dst, src) => match src {
                 reg(_) => match length {
-                    _ => Refl()
+                    _ => Refl(),
                 },
-                mem(_) => ()
+                mem(_) => (),
             },
             evex(length, masking, dst, src) => match src {
                 reg(_) => match length {
-                    _ => Refl()
+                    _ => Refl(),
                 },
-                mem(_) => ()
-            }
+                mem(_) => (),
+            },
         },
         duplicateHalf(half, v) => Refl(),
         pinsr(lane, v, index) => match v {
-            _ => Refl()
+            _ => Refl(),
         },
         pextr(encoding, lane, dst, src, index) => Refl(),
         extractps(encoding, dst, src, index) => Refl(),
         insertps(v, srcIndex, dstIndex, zeroed) => match v {
             legacy(dst, src) => match src {
-                _ => Refl()
+                _ => Refl(),
             },
             vex(dst, left, src) => match src {
-                _ => Refl()
+                _ => Refl(),
             },
             evex(_, dst, left, src) => match src {
-                _ => Refl()
-            }
+                _ => Refl(),
+            },
         },
         vinsert(lane, block, v, index) => Refl(),
         vextract(lane, block, v, index) => match v {
             reg(_, _, _) => Refl(),
             mem(form, _, _) => match form {
                 vex(_) => Refl(),
-                _ => ()
-            }
+                _ => (),
+            },
         },
         widen(sign, widths, v) => match v {
             legacy(dst, src) => match widths {
-                _ => Refl()
+                _ => Refl(),
             },
             vex(length, dst, src) => match length {
                 _ => match widths {
-                    _ => Refl()
-                }
+                    _ => Refl(),
+                },
             },
             evex(length, masking, dst, src) => match length {
                 _ => match widths {
-                    _ => Refl()
-                }
-            }
+                    _ => Refl(),
+                },
+            },
         },
         movmsk(lane, form, dst, src) => Refl(),
         pmovmskb(form, dst, src) => Refl(),
-        _ => ()
+        _ => (),
     }
 }

@@ -32,7 +32,7 @@ inductive EntryPoint {
     // The response to an exception just raised. A pending INIT may replace a single-step trap.
     exception(e: Exception),
     // The response to an interrupt, which may have ended a stop.
-    accepted(e: Accepted, stopped: Option<Stop>)
+    accepted(e: Accepted, stopped: Option<Stop>),
 }
 
 // An instruction set: what a processor with these registers does at each entry point.
@@ -41,7 +41,7 @@ fn Isa → Sort { CpuModel → Regs → EntryPoint → Prog<Regs> }
 inductive Status {
     ready,
     stopped(s: Stop),
-    running(entry: EntryPoint, rest: Prog<Regs>)
+    running(entry: EntryPoint, rest: Prog<Regs>),
 }
 
 namespace Status {
@@ -49,7 +49,7 @@ namespace Status {
     fn asking(x: Status) → Bool {
         match x {
             running(_, ask(_, _)) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -57,7 +57,7 @@ namespace Status {
         match x {
             stopped(s) => Some(s),
             ready => None,
-            running(_, _) => None
+            running(_, _) => None,
         }
     }
 }
@@ -68,11 +68,13 @@ record Processor extends Mmu as mmu {
     status: Status,
     apic: Apic,
     // What was read ahead of a page walk.
-    readAhead: Option<ReadAhead>
+    readAhead: Option<ReadAhead>,
 }
 
 namespace Processor {
-    fn enter(c: Processor, isa: Isa, cpu: CpuModel, entry: EntryPoint) → Processor { c with { status = Status::running(entry, isa(cpu, c.regs, entry)) } }
+    fn enter(c: Processor, isa: Isa, cpu: CpuModel, entry: EntryPoint) → Processor {
+        c with { status = Status::running(entry, isa(cpu, c.regs, entry)) }
+    }
 }
 
 inductive ProcessorEvent {
@@ -92,14 +94,14 @@ inductive ProcessorEvent {
     // Bytes read earlier take the place of this access.
     early(e: MemEvent),
     // A cached walk is dropped.
-    evict
+    evict,
 }
 
 namespace ProcessorEvent {
     fn ofTranslation(x: Option<MemEvent>) → ProcessorEvent {
         match x {
             Some(e) => ProcessorEvent::memory(e),
-            None => ProcessorEvent::tau
+            None => ProcessorEvent::tau,
         }
     }
 
@@ -114,7 +116,7 @@ namespace ProcessorEvent {
             raise(_) => None,
             interrupt(_) => None,
             early(_) => None,
-            evict => None
+            evict => None,
         }
     }
 
@@ -129,7 +131,7 @@ namespace ProcessorEvent {
             memory(_) => false,
             platform(_, _) => false,
             receive(_) => false,
-            speculative(_) => false
+            speculative(_) => false,
         }
     }
 
@@ -145,7 +147,7 @@ namespace ProcessorEvent {
             interrupt(_) => false,
             speculative(_) => false,
             early(_) => false,
-            evict => false
+            evict => false,
         }
     }
 }
@@ -157,7 +159,7 @@ namespace Stop {
             halted => bne(x', Arrival::sipi),
             waiting(_) => bne(x', Arrival::sipi),
             shutdown => [init, Arrival::nmi, Arrival::virtualNmi, Arrival::preemption].contains(x'),
-            waitForSipi => beq(x', Arrival::sipi)
+            waitForSipi => beq(x', Arrival::sipi),
         }
     }
 
@@ -173,7 +175,7 @@ namespace Stop {
             (waitForSipi, deliver(_)) => false,
             (_, user) => false,
             (_, ignoredInit) => false,
-            (_, sipi(_)) => false
+            (_, sipi(_)) => false,
         }
     }
 }
@@ -190,7 +192,7 @@ namespace Status {
             (ready, ignoredInit) => false,
             (ready, sipi(_)) => false,
             (running(_, _), _) => false,
-            (stopped(s), _) => s.accepts(e)
+            (stopped(s), _) => s.accepts(e),
         }
     }
 }
@@ -200,7 +202,7 @@ namespace Req {
         match x {
             translate(la, acc) => Some(Lookup::linear(la, acc)),
             translatePhysical(a, kind) => Some(Lookup::physical(a, kind)),
-            _ => None
+            _ => None,
         }
     }
 }
@@ -214,7 +216,7 @@ namespace Processor {
             isRam(a) => isRam(a),
             unflushed => c.guestTlb.clashes(Regs::paging(c.regs)),
             caches(asid) => c.guestTlb.linear.any(λ x => beq(x.fst.asid, asid)),
-            logged => c.guestTlb.log
+            logged => c.guestTlb.log,
         }
     }
 
@@ -223,7 +225,8 @@ namespace Processor {
     fn leases(c: Processor) → List<Lease> {
         match c.status {
             running(_, _) => [],
-            _ => if c.regs.virt.inGuest() || (beq(c.regs.cpl, Segment::ring0) && (! c.regs.virt.isBare())) { c.regs.virt.leases } else { [] }
+            _ =>
+                if c.regs.virt.inGuest() || (beq(c.regs.cpl, Segment::ring0) && (! c.regs.virt.isBare())) { c.regs.virt.leases } else { [] },
         }
     }
 
@@ -235,8 +238,9 @@ namespace Processor {
                 let virt := c.regs.virt with { leases = List::map(λ x => x.afterWrite(y), leases(c)) };
                 if leases(c).any(λ x => x.admits(y.addr)) { Some(c with { regs = c.regs with { virt = virt } }) } else { None }
             },
-            load(bytes) => if leases(c).any(λ x => x.brokenBy(bytes)) { Some(c with { status = Status::running(EntryPoint::instruction, Prog::exit(Exit::stuck(Unmodelled::controlBlock))) }) } else { None },
-            _ => None
+            load(bytes) =>
+                if leases(c).any(λ x => x.brokenBy(bytes)) { Some(c with { status = Status::running(EntryPoint::instruction, Prog::exit(Exit::stuck(Unmodelled::controlBlock))) }) } else { None },
+            _ => None,
         }
     }
 }

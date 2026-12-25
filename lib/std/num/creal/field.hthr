@@ -7,7 +7,9 @@ import std::num::nat::{ sub };
 
 fn CReal::of_nat(n: ℕ) → CReal { ofRat(Rat::of_nat(n)) }
 
-theorem CReal::of_nat_succ(n: ℕ): RealSame(CReal::of_nat(Succ(n)), cadd(CReal::of_nat(n), cone())) { csame_of_terms(CReal::of_nat(Succ(n)), cadd(CReal::of_nat(n), cone()), λ i => Rat::of_nat_succ(n)) }
+theorem CReal::of_nat_succ(n: ℕ): RealSame(CReal::of_nat(Succ(n)), cadd(CReal::of_nat(n), cone())) {
+    csame_of_terms(CReal::of_nat(Succ(n)), cadd(CReal::of_nat(n), cone()), λ i => Rat::of_nat_succ(n))
+}
 
 // From some place on, the approximations of `x * y` are above `1 / (j + 1)` and
 // those of `x` between `0` and a fixed number. So those of `y` keep a distance from `0`.
@@ -24,7 +26,8 @@ theorem CReal::pos_of_mul_pos({ x, y: CReal }, hx: cLt(czero(), x), h: cLt(czero
             rw(-at_i);
             p.law(n)
         };
-        have high: rLe(inv_succ(h.k), rmul(x.at(i), y.at(i))) := rle_respects(_, _, _, _, same_refl(_), product, cpositive_sample(p.value, h, n, by omega));
+        have high: rLe(inv_succ(h.k), rmul(x.at(i), y.at(i))) :=
+            rle_respects(_, _, _, _, same_refl(_), product, cpositive_sample(p.value, h, n, by omega));
         have low: Positive(x.at(i)) := clt_sample(czero(), x, hx, i, by omega);
         le_of_same_of_le(_, _, _, rzero_add(_), le_of_mul_le_bounded(_, _, h.k, l, low, below, high))
     })
@@ -85,7 +88,8 @@ struct CReal::Operations {
 theorem CReal::operations: CReal::Operations {
     have numbers: ∀ n: ℕ, RealSame(FieldLaws::of_nat<CReal, CReal::laws>(n), CReal::of_nat(n)) := λ n => match n {
         0 => csame_refl(czero()),
-        m + 1 with (ih) => csame_trans(_, _, _, cadd_respects(_, _, _, _, ih, csame_refl(cone())), csame_sym(_, _, CReal::of_nat_succ(m))),
+        m + 1 with (ih) =>
+            csame_trans(_, _, _, cadd_respects(_, _, _, _, ih, csame_refl(cone())), csame_sym(_, _, CReal::of_nat_succ(m))),
     };
     CReal::Operations {
         field: FieldLaws::field<CReal, CReal::laws>,
@@ -129,21 +133,21 @@ namespace ofRat {
     theorem add(p, q: Rat): ofRat(p + q) ≈ ofRat(p) + ofRat(q) {
         calc {
             ofRat(p + q) ≈ cadd(ofRat(p), ofRat(q)) := CReal::same_iff(_, _).mpr(ofRat_add(p, q)),
-            ≈ ofRat(p) + ofRat(q) := CReal::field.symm(CReal::add_eq(_, _)),
+            _ ≈ ofRat(p) + ofRat(q) := CReal::field.symm(CReal::add_eq(_, _)),
         }
     }
 
     theorem mul(p, q: Rat): ofRat(p * q) ≈ ofRat(p) * ofRat(q) {
         calc {
             ofRat(p * q) ≈ cmul(ofRat(p), ofRat(q)) := CReal::same_iff(_, _).mpr(ofRat_mul(p, q)),
-            ≈ ofRat(p) * ofRat(q) := CReal::field.symm(CReal::mul_eq(_, _)),
+            _ ≈ ofRat(p) * ofRat(q) := CReal::field.symm(CReal::mul_eq(_, _)),
         }
     }
 
     theorem neg(p: Rat): ofRat(-p) ≈ -ofRat(p) {
         calc {
             ofRat(-p) ≈ real_neg(ofRat(p)) := CReal::same_iff(_, _).mpr(ofRat_neg(p)),
-            ≈ -ofRat(p) := CReal::field.symm(CReal::neg_eq(_)),
+            _ ≈ -ofRat(p) := CReal::field.symm(CReal::neg_eq(_)),
         }
     }
 

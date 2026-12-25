@@ -23,21 +23,21 @@ import x86::Init::Basic::{ List::foldr, List::map };
 inductive X87Value {
     number(v: FloatValue, denormal: Bool),
     nan(x: Bits(80)),
-    unsupported
+    unsupported,
 }
 
 namespace X87Value {
     fn isZero(x: X87Value) → Bool {
         match x {
             number(finite(_, u), _) => beq(u, 0),
-            _ => false
+            _ => false,
         }
     }
 
     fn isInfinite(x: X87Value) → Bool {
         match x {
             number(infinity(_), _) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -45,7 +45,7 @@ namespace X87Value {
     fn isBeyond(tooLarge: ℕ → Bool, y: X87Value) → Bool {
         match y {
             number(finite(_, u), _) => tooLarge(u),
-            _ => false
+            _ => false,
         }
     }
 }
@@ -54,7 +54,7 @@ namespace X87Value {
 record Rounded(n: ℕ) {
     value: Bits(n),
     raised: List<FloatException>,
-    up: Bool
+    up: Bool,
 }
 
 namespace Extended {
@@ -68,7 +68,9 @@ namespace Extended {
 
     fn signBit → ℕ { 79 }
 
-    fn store(x: Bits(format.width())) → Bits(80) { Bits::zext(80, x).splice(64, x.slice(63, 16)).setBit(integerBit, bne(x.field(63, 15), 0)) }
+    fn store(x: Bits(format.width())) → Bits(80) {
+        Bits::zext(80, x).splice(64, x.slice(63, 16)).setBit(integerBit, bne(x.field(63, 15), 0))
+    }
 
     fn indefinite → Bits(80) { store(Ieee::defaultNan(format)) }
 
@@ -83,17 +85,23 @@ namespace Extended {
 
     fn ofFloat(t: FloatFormat, x: Bits(t.width())) → X87Value {
         match Ieee::unpack(t, Mxcsr::initial, x) {
-            finite(s, u) => X87Value::number(FloatValue::finite(s, (u * one) / Ieee::one(t)), Ieee::subnormal(t, FloatValue::finite(s, u))),
+            finite(s, u) =>
+                X87Value::number(FloatValue::finite(s, (u * one) / Ieee::one(t)), Ieee::subnormal(t, FloatValue::finite(s, u))),
             infinity(s) => X87Value::number(FloatValue::infinity(s), false),
-            nan(signaling) => X87Value::nan(store(Ieee::convert(t, format, Mxcsr::initial, x).value).setBit(quietBit, ! signaling))
+            nan(signaling) =>
+                X87Value::nan(store(Ieee::convert(t, format, Mxcsr::initial, x).value).setBit(quietBit, ! signaling)),
         }
     }
 
-    fn ofSigned({ n: ℕ }, x: Bits(n)) → X87Value { X87Value::number(FloatValue::finite(x.msb(), x.toInt().natAbs() * one), false) }
+    fn ofSigned({ n: ℕ }, x: Bits(n)) → X87Value {
+        X87Value::number(FloatValue::finite(x.msb(), x.toInt().natAbs() * one), false)
+    }
 
     fn digits(x: Bits(80)) → List<ℕ> { List::map(λ i => x.field(4 * i, 4), List::range(18)) }
 
-    fn ofDecimal(x: Bits(80)) → X87Value { X87Value::number(FloatValue::finite(x.msb(), List::foldr(λ d v => d + (10 * v), 0, digits(x)) * one), false) }
+    fn ofDecimal(x: Bits(80)) → X87Value {
+        X87Value::number(FloatValue::finite(x.msb(), List::foldr(λ d v => d + (10 * v), 0, digits(x)) * one), false)
+    }
 
     fn distance(a, b: ℕ) → ℕ { max(a, b) - min(a, b) }
 
@@ -108,10 +116,11 @@ namespace Extended {
     // The result of an operation with an operand that is not a number.
     fn propagate(x, y: X87Value) → Rounded(80) {
         match (x, y) {
-            (nan(x), nan(y)) => Rounded(value = largerNan(x, y).setBit(quietBit, true), raised = signals(x) ++ signals(y), up = false),
+            (nan(x), nan(y)) =>
+                Rounded(value = largerNan(x, y).setBit(quietBit, true), raised = signals(x) ++ signals(y), up = false),
             (nan(x), number(_, _)) => Rounded(value = x.setBit(quietBit, true), raised = signals(x), up = false),
             (number(_, _), nan(x)) => Rounded(value = x.setBit(quietBit, true), raised = signals(x), up = false),
-            (_, _) => Rounded(value = indefinite, raised = [FloatException::invalid], up = false)
+            (_, _) => Rounded(value = indefinite, raised = [FloatException::invalid], up = false),
         }
     }
 
@@ -119,7 +128,7 @@ namespace Extended {
         match (x, y) {
             (finite(_, u), ratio(_, a, b)) => blt(a, u * b),
             (infinity(_), ratio(_, _, _)) => true,
-            (_, _) => false
+            (_, _) => false,
         }
     }
 
@@ -144,7 +153,9 @@ namespace Extended {
 
     // After an unmasked overflow or underflow the register holds the result scaled back into range,
     // or `limit` if that is not enough. SDM 1 8.5.4 and 8.5.5.
-    fn rescaled(cause: FloatException, limit: ℕ, r: Rounded(80)) → Rounded(80) { if r.raised.contains(cause) { Rounded(value = store(Ieee::pack(format, r.value.msb(), limit)), raised = [FloatException::inexact, ..r.raised], up = bne(limit, 0)) } else { r with { raised = [cause, ..r.raised] } } }
+    fn rescaled(cause: FloatException, limit: ℕ, r: Rounded(80)) → Rounded(80) {
+        if r.raised.contains(cause) { Rounded(value = store(Ieee::pack(format, r.value.msb(), limit)), raised = [FloatException::inexact, ..r.raised], up = bne(limit, 0)) } else { r with { raised = [cause, ..r.raised] } }
+    }
 
     fn round(c: X87Control, operands: List<FloatException>, e: ExactResult) → Rounded(80) {
         let r := roundInRange(c, operands, e);
@@ -164,32 +175,41 @@ namespace Extended {
                 let payload := x.field(format.fraction - t.fraction, t.fraction);
                 Rounded(value = Ieee::quiet(t, Ieee::pack(t, x.msb(), Ieee::infinityCode(t) + payload)), raised = signals(x), up = false)
             },
-            unsupported => Rounded(value = Ieee::defaultNan(t), raised = [FloatException::invalid], up = false)
+            unsupported => Rounded(value = Ieee::defaultNan(t), raised = [FloatException::invalid], up = false),
         }
     }
 
     // Round to a whole number, which `encode` may refuse.
-    fn toWhole({ n: ℕ }, mode: RoundMode, encode: (negative: Bool) → ℕ → Option<Bits(n)>, refused: Bits(n), u: X87Value) → Rounded(n) {
+    fn toWhole(
+        { n: ℕ },
+        mode: RoundMode,
+        encode: (negative: Bool) → ℕ → Option<Bits(n)>,
+        refused: Bits(n),
+        u: X87Value,
+    ) → Rounded(n) {
         match u {
             number(finite(s, u), _) => {
                 let whole := Ieee::roundDiv(mode, s, u, one);
                 match encode(s, whole) {
-                    Some(x) => Rounded(value = x, raised = Ieee::raisedIf(bne(whole * one, u), FloatException::inexact), up = blt(u, whole * one)),
-                    None => Rounded(value = refused, raised = [FloatException::invalid], up = false)
+                    Some(x) =>
+                        Rounded(value = x, raised = Ieee::raisedIf(bne(whole * one, u), FloatException::inexact), up = blt(u, whole * one)),
+                    None => Rounded(value = refused, raised = [FloatException::invalid], up = false),
                 }
             },
-            _ => Rounded(value = refused, raised = [FloatException::invalid], up = false)
+            _ => Rounded(value = refused, raised = [FloatException::invalid], up = false),
         }
     }
 
     fn toSigned(n: ℕ, mode: RoundMode) → X87Value → Rounded(n) {
-        let encode: Bool → ℕ → Option<Bits(n)> := λ s k => if ble(pow(2, n - 1) + s.toNat(), k) { None } else { Some(if s { Bits::ofNat(n, k).neg() } else { Bits::ofNat(n, k) }) };
+        let encode: Bool → ℕ → Option<Bits(n)> :=
+            λ s k => if ble(pow(2, n - 1) + s.toNat(), k) { None } else { Some(if s { Bits::ofNat(n, k).neg() } else { Bits::ofNat(n, k) }) };
         toWhole(mode, encode, Bits::ofNat(n, pow(2, n - 1)))
     }
 
     // Eighteen decimal digits and a sign. SDM 1 4.7.
     fn toDecimal(mode: RoundMode) → X87Value → Rounded(80) {
-        let encode: Bool → ℕ → Option<Bits(80)> := λ s k => if ble(pow(10, 18), k) { None } else { Some(Bits::ofLanes(80, 4, λ i => Bits::ofNat(4, (k / pow(10, i)) % 10)).setBit(signBit, s)) };
+        let encode: Bool → ℕ → Option<Bits(80)> :=
+            λ s k => if ble(pow(10, 18), k) { None } else { Some(Bits::ofLanes(80, 4, λ i => Bits::ofNat(4, (k / pow(10, i)) % 10)).setBit(signBit, s)) };
         toWhole(mode, encode, indefinite)
     }
 
@@ -201,21 +221,21 @@ namespace Extended {
                 if down { Ieee::scale(1, factor, Ieee::exactly(x)) } else { Ieee::scale(factor, 1, Ieee::exactly(x)) }
             },
             infinity(true) => Ieee::div(format, x, FloatValue::infinity(false)),
-            _ => Ieee::mul(format, x, y)
+            _ => Ieee::mul(format, x, y),
         }
     }
 
     fn significand(v: FloatValue) → ExactResult {
         match v {
             finite(s, u) => ExactResult::ratio(s, u * one, pow(2, u.log2())),
-            _ => Ieee::exactly(v)
+            _ => Ieee::exactly(v),
         }
     }
 
     fn exponent(x: FloatValue) → ExactResult {
         match x {
             finite(_, u) => if beq(u, 0) { ExactResult::dividedByZero(true) } else { Ieee::logB(format, u) },
-            _ => ExactResult::infinite(false)
+            _ => ExactResult::infinite(false),
         }
     }
 }

@@ -22,10 +22,14 @@ theorem tactic_same_refl<A>(t: Tac<A>): TacSame(t, t) {
     }
 }
 
-theorem same_bind<A, B>(t, u: Tac<A>, f, g: A → Tac<B>, next: (a: A) → TacSame(f(a), g(a))): TacSame(t, u) → TacSame(bind(t, f), bind(u, g)) {
+theorem same_bind<A, B>(
+    t, u: Tac<A>, f, g: A → Tac<B>,
+    next: (a: A) → TacSame(f(a), g(a)),
+): TacSame(t, u) → TacSame(bind(t, f), bind(u, g)) {
     match t generalizing (u) {
         Pure(a) => λ(h: u = Pure(a)) => J(λ(x: Tac<A>, e: Pure(a) = x) => TacSame(f(a), bind(x, g)), next(a), h.symm),
-        Ask(r, k) with (ih) => λ(p: TacSame(Ask<A>(r, k), u)) => SameAsk::mk<B>(λ(x: Resp(r)) => bind(p.next(x), g), cong(λ(v: Tac<A>) => bind(v, g), u, Ask<A>(r, p.next), p.at), λ(x: Resp(r)) => ih(x, p.next(x), p.sub(x))),
+        Ask(r, k) with (ih) =>
+            λ(p: TacSame(Ask<A>(r, k), u)) => SameAsk::mk<B>(λ(x: Resp(r)) => bind(p.next(x), g), cong(λ(v: Tac<A>) => bind(v, g), u, Ask<A>(r, p.next), p.at), λ(x: Resp(r)) => ih(x, p.next(x), p.sub(x))),
     }
 }
 
@@ -61,7 +65,9 @@ struct Intermediate<A, B>(t: Tac<A>, allow: (r: Req) → Resp(r) → Sort, f: A 
     second: Under(f(value), allow, b),
 }
 
-theorem bind_under<A, B>(t: Tac<A>, allow: (r: Req) → Resp(r) → Sort, f: A → Tac<B>, b: B): Under(bind(t, f), allow, b) → Intermediate<A, B>(t, allow, f, b) {
+theorem bind_under<A, B>(
+    t: Tac<A>, allow: (r: Req) → Resp(r) → Sort, f: A → Tac<B>, b: B,
+): Under(bind(t, f), allow, b) → Intermediate<A, B>(t, allow, f, b) {
     match t {
         Pure(x) => λ(done: Under(f(x), allow, b)) => Intermediate::mk::<A, B, Pure(x), allow, f, b>(x, Refl(), done),
         Ask(r, k) with (ih) => λ(done: Under(bind(Ask<A>(r, k), f), allow, b)) => {
@@ -71,17 +77,31 @@ theorem bind_under<A, B>(t: Tac<A>, allow: (r: Req) → Resp(r) → Sort, f: A �
     }
 }
 
-theorem bind_returns<A, B>(t: Tac<A>, f: A → Tac<B>, b: B): Returns(bind(t, f), b) → Intermediate<A, B>(t, permit, f, b) { bind_under(t, permit, f, b) }
+theorem bind_returns<A, B>(t: Tac<A>, f: A → Tac<B>, b: B):
+    Returns(bind(t, f), b) → Intermediate<A, B>(t, permit, f, b)
+{
+    bind_under(t, permit, f, b)
+}
 
 fn TacIff<P, Q>() → Sort { P ↔ Q }
 
-theorem reply_iff(r: Req, allow: (q: Req) → Resp(q) → Sort, p, q: Resp(r) → Sort, sub: (x: Resp(r)) → TacIff<p(x), q(x)>()): TacIff<Reply(r, allow, p), Reply(r, allow, q)>() { Iff::mk::<Reply(r, allow, p), Reply(r, allow, q)>(λ(d: Reply(r, allow, p)) => Reply::mk(d.witness, d.ok, sub(d.witness).mp(d.sub)), λ(d: Reply(r, allow, q)) => Reply::mk(d.witness, d.ok, sub(d.witness).mpr(d.sub))) }
+theorem reply_iff(
+    r: Req, allow: (q: Req) → Resp(q) → Sort, p, q: Resp(r) → Sort,
+    sub: (x: Resp(r)) → TacIff<p(x), q(x)>(),
+): TacIff<Reply(r, allow, p), Reply(r, allow, q)>() {
+    Iff::mk::<Reply(r, allow, p), Reply(r, allow, q)>(λ(d: Reply(r, allow, p)) => Reply::mk(d.witness, d.ok, sub(d.witness).mp(d.sub)), λ(d: Reply(r, allow, q)) => Reply::mk(d.witness, d.ok, sub(d.witness).mpr(d.sub)))
+}
 
-theorem move_iff<A>(p: A → Sort, x, y, z: A, eq: z = y, h: TacIff<p(x), p(y)>()): TacIff<p(x), p(z)>() { J(λ(w: A, e: y = w) => TacIff<p(x), p(w)>(), h, eq.symm) }
+theorem move_iff<A>(p: A → Sort, x, y, z: A, eq: z = y, h: TacIff<p(x), p(y)>()): TacIff<p(x), p(z)>() {
+    J(λ(w: A, e: y = w) => TacIff<p(x), p(w)>(), h, eq.symm)
+}
 
-theorem same_under<A>(t, u: Tac<A>, allow: (q: Req) → Resp(q) → Sort, a: A): TacSame(t, u) → TacIff<Under(t, allow, a), Under(u, allow, a)>() {
+theorem same_under<A>(t, u: Tac<A>, allow: (q: Req) → Resp(q) → Sort, a: A):
+    TacSame(t, u) → TacIff<Under(t, allow, a), Under(u, allow, a)>()
+{
     match t generalizing (u) {
-        Pure(x) => λ(h: u = Pure(x)) => J(λ(v: Tac<A>, e: Pure(x) = v) => TacIff<Under(Pure(x), allow, a), Under(v, allow, a)>(), ⟨λ(p: a = x) => p, λ(p: a = x) => p⟩, h.symm),
+        Pure(x) =>
+            λ(h: u = Pure(x)) => J(λ(v: Tac<A>, e: Pure(x) = v) => TacIff<Under(Pure(x), allow, a), Under(v, allow, a)>(), ⟨λ(p: a = x) => p, λ(p: a = x) => p⟩, h.symm),
         Ask(r, k) with (ih) => λ(p: TacSame(Ask<A>(r, k), u)) => {
             let l := Ask<A>(r, k);
             let v := Ask<A>(r, p.next);
@@ -90,4 +110,6 @@ theorem same_under<A>(t, u: Tac<A>, allow: (q: Req) → Resp(q) → Sort, a: A):
     }
 }
 
-theorem same_returns<A>(t, u: Tac<A>, h: TacSame(t, u), a: A): TacIff<Returns(t, a), Returns(u, a)>() { same_under(t, u, permit, a, h) }
+theorem same_returns<A>(t, u: Tac<A>, h: TacSame(t, u), a: A): TacIff<Returns(t, a), Returns(u, a)>() {
+    same_under(t, u, permit, a, h)
+}

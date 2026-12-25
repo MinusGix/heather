@@ -50,55 +50,100 @@ import x86::Std::List::{ List::filter };
 namespace PutsRow {
     // `x` acts as `m` where the form holds `o`.
     // By hand.
-    theorem like<α>({ U: Slots }, { o: Operands }, { m, x: DecodeM(α) }, { a: α }, h: Puts<_>(U, m, a, o), k: (f: Form, c: Ctx(f), p, q: Pos, b: α) → Carries(_, c, U, o) → Reads<_>(_, c, m, p, b, q) → Reads<_>(_, c, x, p, b, q)): Puts<_>(U, x, a, o) {
+    theorem like<α>(
+        { U: Slots }, { o: Operands }, { m, x: DecodeM(α) }, { a: α },
+        h: Puts<_>(U, m, a, o),
+        k: (f: Form, c: Ctx(f), p, q: Pos, b: α) → Carries(_, c, U, o) → Reads<_>(_, c, m, p, b, q) → Reads<_>(_, c, x, p, b, q),
+    ): Puts<_>(U, x, a, o) {
         Puts(only = h.only, finds = λ f c p r x e i => {
             let one := h.finds(f, c, p, r, x, e, i);
             (one.fst, (one.snd.fst, (one.snd.snd.fst, (k(f, c, p, one.snd.fst, one.fst, x, one.snd.snd.snd.fst), one.snd.snd.snd.snd))))
         })
     }
 
-    theorem zero_rm({ f: Form }, c: Ctx(f), e: f.operands.rm = Some(RmField::reg(RegField::plain(0)))): (c.m.field(6, 2) = 3) × (c.m.field(0, 3) = 0) {
-        let n := c.notMem(by ground(e, Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Form::rm, RmField::register, RegField::number, Option::or, List::findSome_opt, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, Option::isNone));
+    theorem zero_rm(
+        { f: Form }, c: Ctx(f),
+        e: f.operands.rm = Some(RmField::reg(RegField::plain(0))),
+    ): (c.m.field(6, 2) = 3) × (c.m.field(0, 3) = 0) {
+        let n :=
+            c.notMem(by ground(e, Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Form::rm, RmField::register, RegField::number, Option::or, List::findSome_opt, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, Option::isNone));
         (n.fst, by ground(e, n.snd.fst, Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Form::rm, RmField::register, RegField::number, Option::or, List::findSome_opt, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, Option::isNone))
     }
 
-    theorem skips({ f: Form }, c: Ctx(f), e: f.operands.rm = Some(RmField::reg(RegField::plain(0))), p: Pos): Reads<_>(_, c, DecodeM::skipOperand, p, (), p.sawModrm()) { Reads::bind(_, Reads::to(b = true, Reads::isRegister(by ground(e, Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Form::rm, DecodeM::skipOperand, DecodeM::regOrMem, Option::or, List::findSome_opt, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, Option::isNone)), by ground(e, Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Form::rm, DecodeM::skipOperand, DecodeM::regOrMem, Option::or, List::findSome_opt, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, Option::isNone)), Reads::pure) }
+    theorem skips(
+        { f: Form }, c: Ctx(f),
+        e: f.operands.rm = Some(RmField::reg(RegField::plain(0))),
+        p: Pos,
+    ): Reads<_>(_, c, DecodeM::skipOperand, p, (), p.sawModrm()) {
+        Reads::bind(_, Reads::to(b = true, Reads::isRegister(by ground(e, Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Form::rm, DecodeM::skipOperand, DecodeM::regOrMem, Option::or, List::findSome_opt, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, Option::isNone)), by ground(e, Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Form::rm, DecodeM::skipOperand, DecodeM::regOrMem, Option::or, List::findSome_opt, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, Option::isNone)), Reads::pure)
+    }
 
-    theorem skipped<α>({ f: Form }, c: Ctx(f), e: f.operands.rm = Some(RmField::reg(RegField::plain(0))), { p, q: Pos }, m: DecodeM(α), { a: α }, x: Reads<_>(_, c, DecodeM::skipOperand.bind(λ _ => m), p, a, q)): Reads<_>(_, c, m, p.sawModrm(), a, q) { Reads(out = by ground(Address::run_bind, skips(c, e, p).out, x.out)) }
+    theorem skipped<α>(
+        { f: Form }, c: Ctx(f),
+        e: f.operands.rm = Some(RmField::reg(RegField::plain(0))),
+        { p, q: Pos }, m: DecodeM(α), { a: α },
+        x: Reads<_>(_, c, DecodeM::skipOperand.bind(λ _ => m), p, a, q),
+    ): Reads<_>(_, c, m, p.sawModrm(), a, q) {
+        Reads(out = by ground(Address::run_bind, skips(c, e, p).out, x.out))
+    }
 }
 
 namespace Puts {
-    theorem Row_bfloat16<α>({ U: Slots }, { o: Operands }, { m: DecodeM(α) }, { a: α }, h: Puts<_>(U, m, a, o)): Puts<_>(U, DecodeM::hasEmbeddedRounding.bind(λ x => DecodeM::require(! x).bind(λ _ => m)), a, Field::needing(Need::noRounding).merge(o)) { Puts::bind(_, Puts::noRounding, h, Refl()) }
+    theorem Row_bfloat16<α>({ U: Slots }, { o: Operands }, { m: DecodeM(α) }, { a: α }, h: Puts<_>(U, m, a, o)):
+        Puts<_>(U, DecodeM::hasEmbeddedRounding.bind(λ x => DecodeM::require(! x).bind(λ _ => m)), a, Field::needing(Need::noRounding).merge(o))
+    {
+        Puts::bind(_, Puts::noRounding, h, Refl())
+    }
 }
 
 namespace Twin {
     // By hand.
-    theorem Row_bfloat16<α>({ U: Slots }, { o: Operands }, { m: DecodeM(α) }, h: Twin<_>(U, m, o)): Twin<_>(U, DecodeM::hasEmbeddedRounding.bind(λ x => DecodeM::require(! x).bind(λ _ => m)), Field::needing(Need::noRounding).merge(o)) {
-        let relaxed: Reads::relax(Field::needing(Need::noRounding).merge(o)) = Field::needing(Need::noRounding).merge(Reads::relax(o)) := Reads::relax_merge(_, _);
+    theorem Row_bfloat16<α>({ U: Slots }, { o: Operands }, { m: DecodeM(α) }, h: Twin<_>(U, m, o)):
+        Twin<_>(U, DecodeM::hasEmbeddedRounding.bind(λ x => DecodeM::require(! x).bind(λ _ => m)), Field::needing(Need::noRounding).merge(o))
+    {
+        let relaxed: Reads::relax(Field::needing(Need::noRounding).merge(o)) = Field::needing(Need::noRounding).merge(Reads::relax(o)) :=
+            Reads::relax_merge(_, _);
         let reader: Bool → DecodeM(α) := λ x => DecodeM::require(! x).bind(λ _ => m);
         Twin(
             only = Path::carry(Only(U), Path::back(relaxed), Only::both(Puts::noRounding.only, h.only, Refl())),
             finds = Path::carry(Finds(U, DecodeM::hasEmbeddedRounding.bind(reader), λ _ => Unit), Path::back(relaxed),
-                Finds::bind(T = [], reader, λ x => x = false, λ _ => Unit, Puts::noRounding.finds, λ b e => Path::carry(λ(b: Bool) => Finds(U, reader(b), λ _ => Unit, Reads::relax(o)), Path::back(e), h.finds), Puts::noRounding.only, h.only, Refl()))
+                Finds::bind(T = [], reader, λ x => x = false, λ _ => Unit, Puts::noRounding.finds, λ b e => Path::carry(λ(b: Bool) => Finds(U, reader(b), λ _ => Unit, Reads::relax(o)), Path::back(e), h.finds), Puts::noRounding.only, h.only, Refl())),
         )
     }
 }
 
 namespace Puts {
-    theorem Row_jmpabs<α>({ U: Slots }, { o: Operands }, { m: DecodeM(α) }, { a: α }, h: Puts<_>(U, m, a, o)): (k: Slots::apart([Slots::Slot::addr], U)) → Puts<_>(Slots::seq([Slots::Slot::addr], U), DecodeM::head.bind(λ x => DecodeM::require(! x.prefix67).bind(λ _ => m)), a, o) {
-        let test: Puts<_>([Slots::Slot::addr], DecodeM::head.bind(λ x => DecodeM::require(! x.prefix67)), (), Operands::blank) := Puts::of(λ x => x, [], by ground(Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, Ctx::stateWith, Form::head, Option::any, List::any, List::contains, Option::isSome, Ctx::h, List::filter, List::isEmpty, List::all, List::range, List::range', Option::all, Option::isNone), Refl(), λ f c p k => Reads(out = by ground(k.same, Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, Ctx::stateWith, Form::head, Option::any, List::any, List::contains, Option::isSome, Ctx::h, List::filter, List::isEmpty, List::all, List::range, List::range', Option::all, Option::isNone)));
+    theorem Row_jmpabs<α>({ U: Slots }, { o: Operands }, { m: DecodeM(α) }, { a: α }, h: Puts<_>(U, m, a, o)):
+        (k: Slots::apart([Slots::Slot::addr], U))
+            → Puts<_>(Slots::seq([Slots::Slot::addr], U), DecodeM::head.bind(λ x => DecodeM::require(! x.prefix67).bind(λ _ => m)), a, o)
+    {
+        let test: Puts<_>([Slots::Slot::addr], DecodeM::head.bind(λ x => DecodeM::require(! x.prefix67)), (), Operands::blank) :=
+            Puts::of(λ x => x, [], by ground(Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, Ctx::stateWith, Form::head, Option::any, List::any, List::contains, Option::isSome, Ctx::h, List::filter, List::isEmpty, List::all, List::range, List::range', Option::all, Option::isNone), Refl(), λ f c p k => Reads(out = by ground(k.same, Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, Ctx::stateWith, Form::head, Option::any, List::any, List::contains, Option::isSome, Ctx::h, List::filter, List::isEmpty, List::all, List::range, List::range', Option::all, Option::isNone)));
         Puts::skip(λ _ => m, test, h)
     }
 
-    theorem Row_ptwrite<α>({ U: Slots }, { o: Operands }, { a: α }, k: Size32Up → DecodeM(α), s: Size32Up, h: Puts<_>(U, k(s), a, o), e: Slots::sizeSlots.apart(U)): Puts<_>(Slots::sizeSlots.seq(U), DecodeM::head.bind(λ x => DecodeM::require(! x.prefix66).bind(λ _ => DecodeM::opSize32or64.bind(k))), a, Field::opSize32or64(s).merge(o)) {
+    theorem Row_ptwrite<α>(
+        { U: Slots }, { o: Operands }, { a: α }, k: Size32Up → DecodeM(α), s: Size32Up,
+        h: Puts<_>(U, k(s), a, o),
+        e: Slots::sizeSlots.apart(U),
+    ):
+        Puts<_>(Slots::sizeSlots.seq(U), DecodeM::head.bind(λ x => DecodeM::require(! x.prefix66).bind(λ _ => DecodeM::opSize32or64.bind(k))), a, Field::opSize32or64(s).merge(o))
+    {
         let b := Puts::widen(U = Slots::sizeSlots, Puts::opSize32or64(s = s), Refl());
         {
-            let n: o.size = None := by ground(Slots::apart_out(b.only, h.only, e, Slots::Slot::size).fst(Refl()), PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Ctx::stateWith, Operands::merge, Field::opSize32or64, Field::opSize, Option::or, Ctx::h, List::filter, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, Option::isNone, Slots::sizeSlots);
+            let n: o.size = None :=
+                by ground(Slots::apart_out(b.only, h.only, e, Slots::Slot::size).fst(Refl()), PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Ctx::stateWith, Operands::merge, Field::opSize32or64, Field::opSize, Option::or, Ctx::h, List::filter, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, Option::isNone, Slots::sizeSlots);
             PutsRow::like(Puts::bind(k, b, h, e), λ f c p q a x r => Reads::bind(_, Reads::head, Reads::bind(_, Reads::require(by ground(Carries::sized(x, Refl(), Refl()).snd, PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Ctx::stateWith, Operands::merge, Field::opSize32or64, Field::opSize, Option::or, Ctx::h, List::filter, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, Option::isNone, Slots::sizeSlots)), r)))
         }
     }
 
-    theorem Row_tilezero<α>({ U: Slots }, { o: Operands }, { m: DecodeM(α) }, { a: α }, h: Puts<_>(U, m, a, o), k: Slots::inRmSlots.apart(U)): Puts<_>(Slots::inRmSlots.seq(U), DecodeM::modrm.bind(λ x => DecodeM::require(beq(x.field(0, 3), 0)).bind(λ _ => m)), a, Field::anyRegister.merge(o)) {
+    theorem Row_tilezero<α>(
+        { U: Slots }, { o: Operands }, { m: DecodeM(α) }, { a: α },
+        h: Puts<_>(U, m, a, o),
+        k: Slots::inRmSlots.apart(U),
+    ):
+        Puts<_>(Slots::inRmSlots.seq(U), DecodeM::modrm.bind(λ x => DecodeM::require(beq(x.field(0, 3), 0)).bind(λ _ => m)), a, Field::anyRegister.merge(o))
+    {
         PutsRow::like(Puts::bind(λ _ => m, Puts::skipOperand_register, h, k), λ f c p q a x r => {
             let e := Path::along(λ o => o.rm, x.same);
             Reads::bind(_, Reads::modrm(x.modrm(Refl())), Reads::bind(_, Reads::require(by ground(PutsRow::zero_rm(c, e).snd, PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Operands::merge, Field::anyRegister, Option::or, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, Option::isNone, List::filter, Slots::inRmSlots)), PutsRow::skipped(c, e, m, r)))
@@ -106,7 +151,10 @@ namespace Puts {
     }
 
     // By hand.
-    theorem Row_hreset_byte(m: Byte, a: m.field(6, 2) = 3, b: m.field(0, 3) = 0, c: m.field(3, 3) = 0): beq(m, bv(0xC0, 8)) {
+    theorem Row_hreset_byte(
+        m: Byte,
+        a: m.field(6, 2) = 3, b: m.field(0, 3) = 0, c: m.field(3, 3) = 0,
+    ): beq(m, bv(0xC0, 8)) {
         let top: (m.toNat() / 64) % 4 = 3 := Path::then(Path::back(Feed::field_eq(m, 6, 2)), a);
         let low: (m.toNat() / 1) % 8 = 0 := Path::then(Path::back(Feed::field_eq(m, 0, 3)), b);
         let mid: (m.toNat() / 8) % 8 = 0 := Path::then(Path::back(Feed::field_eq(m, 3, 3)), c);
@@ -119,40 +167,81 @@ namespace Puts {
     theorem Row_hreset_twice(x: Phase): PutsRule::afterModrm(x) = PutsRule::afterModrm(PutsRule::afterModrm(x)) {
         match x {
             address => Refl(),
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
-    theorem Row_hreset<α>({ U: Slots }, { o: Operands }, { m: DecodeM(α) }, { a: α }, h: Puts<_>(U, m, a, o), k: Slots::apart([Slots::Slot::reg, ..Slots::inRmSlots], U)): Puts<_>(Slots::seq([Slots::Slot::reg, ..Slots::inRmSlots], U), DecodeM::modrm.bind(λ x => DecodeM::mayRejectUnless(Choice::hresetOperand, beq(x, bv(0xC0, 8))).bind(λ _ => DecodeM::skipOperand.bind(λ _ => m))), a, Field::inReg(RegField::plain(0)).merge(Field::anyRegister.merge(o))) {
-        let reg: Puts<_>([Slots::Slot::reg], DecodeM::pure(()), (), Field::inReg(RegField::plain(0))) := Puts::of(λ x => x, [], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ _ _ _ _ => Reads::pure);
+    theorem Row_hreset<α>(
+        { U: Slots }, { o: Operands }, { m: DecodeM(α) }, { a: α },
+        h: Puts<_>(U, m, a, o),
+        k: Slots::apart([Slots::Slot::reg, ..Slots::inRmSlots], U),
+    ):
+        Puts<_>(Slots::seq([Slots::Slot::reg, ..Slots::inRmSlots], U), DecodeM::modrm.bind(λ x => DecodeM::mayRejectUnless(Choice::hresetOperand, beq(x, bv(0xC0, 8))).bind(λ _ => DecodeM::skipOperand.bind(λ _ => m))), a, Field::inReg(RegField::plain(0)).merge(Field::anyRegister.merge(o)))
+    {
+        let reg: Puts<_>([Slots::Slot::reg], DecodeM::pure(()), (), Field::inReg(RegField::plain(0))) :=
+            Puts::of(λ x => x, [], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ _ _ _ _ => Reads::pure);
         let both: Puts<_>(Slots::seq([Slots::Slot::reg, ..Slots::inRmSlots], U), DecodeM::pure(()).bind(λ _ => DecodeM::skipOperand).bind(λ _ => m), a, Field::inReg(RegField::plain(0)).merge(Field::anyRegister).merge(o)) :=
             Puts::bind(λ _ => m, Puts::bind(λ _ => DecodeM::skipOperand, reg, Puts::skipOperand_register, Refl()), h, k);
         Path::carry(Puts<_>(Slots::seq([Slots::Slot::reg, ..Slots::inRmSlots], U), _, a), Slots::merge_assoc(Field::inReg(RegField::plain(0)), Field::anyRegister, o), PutsRow::like(both, λ f c p q b x r => {
-            let e: f.operands.rm = Some(RmField::reg(RegField::plain(0))) := Path::along(λ(o: Operands) => o.rm, x.same);
-            let reg: f.reg() = RegField::plain(0) := PutsOperand::form_reg(f, _, Path::along(λ(o: Operands) => o.reg, x.same));
+            let e: f.operands.rm = Some(RmField::reg(RegField::plain(0))) :=
+                Path::along(λ(o: Operands) => o.rm, x.same);
+            let reg: f.reg() = RegField::plain(0) :=
+                PutsOperand::form_reg(f, _, Path::along(λ(o: Operands) => o.reg, x.same));
             let zero := PutsRow::zero_rm(c, e);
             let digit: c.m.field(3, 3) = 0 := Path::then(c.digit, Path::along(λ(r: RegField) => r.number() % 8, reg));
-            let twice: p.sawModrm() = p.sawModrm().sawModrm() := Path::along(λ(x: Phase) => p with { phase = x }, Row_hreset_twice(p.phase));
+            let twice: p.sawModrm() = p.sawModrm().sawModrm() :=
+                Path::along(λ(x: Phase) => p with { phase = x }, Row_hreset_twice(p.phase));
             Reads::bind(_, Reads::modrm(x.modrm(Refl())), Reads::bind(_, PutsOperand::reads_unless(_, Row_hreset_byte(c.m, zero.fst, zero.snd, digit)),
                 Reads::bind(_, PutsRow::skips(c, e, _), Path::carry(λ(t: Pos) => Reads<_>(f, c, m, t, b, q), twice, PutsRow::skipped(c, e, p = p, q = q, m, a = b, r)))))
         }))
     }
 
-    theorem Row_uwrmsr({ v: Bits(Size::b64.bits()) }, { src: Gpr }): Puts<_>(Slots::immSlots, Field::unsigned(32).bind(λ x => DecodeM::pure(Instr::system(SystemInstr::uwrmsr(RegImm::imm(Bits::zext(0x40, x)), src)))), Instr::system(SystemInstr::uwrmsr(RegImm::imm(v), src)), Operands::join([Field::narrowed(32, v)])) { Puts::last(Puts::narrowed(32, v, λ x => Instr::system(SystemInstr::uwrmsr(RegImm::imm(x), src)), Refl())) }
+    theorem Row_uwrmsr({ v: Bits(Size::b64.bits()) }, { src: Gpr }):
+        Puts<_>(Slots::immSlots, Field::unsigned(32).bind(λ x => DecodeM::pure(Instr::system(SystemInstr::uwrmsr(RegImm::imm(Bits::zext(0x40, x)), src)))), Instr::system(SystemInstr::uwrmsr(RegImm::imm(v), src)), Operands::join([Field::narrowed(32, v)]))
+    {
+        Puts::last(Puts::narrowed(32, v, λ x => Instr::system(SystemInstr::uwrmsr(RegImm::imm(x), src)), Refl()))
+    }
 
-    theorem Row_urdmsr({ v: Bits(Size::b64.bits()) }, { dst: Gpr }): Puts<_>(Slots::immSlots, Field::unsigned(32).bind(λ x => DecodeM::pure(Instr::system(SystemInstr::urdmsr(dst, RegImm::imm(Bits::zext(0x40, x)))))), Instr::system(SystemInstr::urdmsr(dst, RegImm::imm(v))), Operands::join([Field::narrowed(32, v)])) { Puts::last(Puts::narrowed(32, v, λ x => Instr::system(SystemInstr::urdmsr(dst, RegImm::imm(x))), Refl())) }
+    theorem Row_urdmsr({ v: Bits(Size::b64.bits()) }, { dst: Gpr }):
+        Puts<_>(Slots::immSlots, Field::unsigned(32).bind(λ x => DecodeM::pure(Instr::system(SystemInstr::urdmsr(dst, RegImm::imm(Bits::zext(0x40, x)))))), Instr::system(SystemInstr::urdmsr(dst, RegImm::imm(v))), Operands::join([Field::narrowed(32, v)]))
+    {
+        Puts::last(Puts::narrowed(32, v, λ x => Instr::system(SystemInstr::urdmsr(dst, RegImm::imm(x))), Refl()))
+    }
 
     // By hand.
-    theorem Row_insertps_total(c, i, s, d, z: ℕ, hs: s < 4, hd: d < 4, hz: z < 16, inner: i = (s * 4 + d) % 16, outer: c = (i * 16 + z) % 256): c = 64 * s + 16 * d + z {
+    theorem Row_insertps_total(
+        c, i, s, d, z: ℕ,
+        hs: s < 4, hd: d < 4, hz: z < 16,
+        inner: i = (s * 4 + d) % 16,
+        outer: c = (i * 16 + z) % 256,
+    ): c = 64 * s + 16 * d + z {
         let i': i = s * 4 + d := by ground(inner, hs, hd);
         by ground(outer, i', hs, hd, hz)
     }
 
-    theorem Row_insertps_high(c, s, d, z: ℕ, hs: s < 4, hd: d < 4, hz: z < 16, total: c = 64 * s + 16 * d + z): (c / 64) % 4 = s { by ground(total, hs, hd, hz) }
+    theorem Row_insertps_high(
+        c, s, d, z: ℕ,
+        hs: s < 4, hd: d < 4, hz: z < 16,
+        total: c = 64 * s + 16 * d + z,
+    ): (c / 64) % 4 = s {
+        by ground(total, hs, hd, hz)
+    }
 
-    theorem Row_insertps_mid(c, s, d, z: ℕ, hs: s < 4, hd: d < 4, hz: z < 16, total: c = 64 * s + 16 * d + z): (c / 16) % 4 = d { by ground(total, hs, hd, hz) }
+    theorem Row_insertps_mid(
+        c, s, d, z: ℕ,
+        hs: s < 4, hd: d < 4, hz: z < 16,
+        total: c = 64 * s + 16 * d + z,
+    ): (c / 16) % 4 = d {
+        by ground(total, hs, hd, hz)
+    }
 
-    theorem Row_insertps_low(c, s, d, z: ℕ, hs: s < 4, hd: d < 4, hz: z < 16, total: c = 64 * s + 16 * d + z): (c / 1) % 16 = z { by ground(total, hs, hd, hz) }
+    theorem Row_insertps_low(
+        c, s, d, z: ℕ,
+        hs: s < 4, hd: d < 4, hz: z < 16,
+        total: c = 64 * s + 16 * d + z,
+    ): (c / 1) % 16 = z {
+        by ground(total, hs, hd, hz)
+    }
 
     theorem Row_insertps_parts(s, d: Bits(2), z: Bits(4)): {
         let c := s.append(d).append(z);
@@ -162,15 +251,20 @@ namespace Puts {
         let hs: s.toNat() < 4 := Native::toNat_lt(s);
         let hd: d.toNat() < 4 := Native::toNat_lt(d);
         let hz: z.toNat() < 16 := Native::toNat_lt(z);
-        let inner: Bits::toNat(s.append(d)) = (s.toNat() * 4 + d.toNat()) % 16 := Native::toNat_ofNat(4, s.toNat() * 4 + d.toNat());
-        let outer: c.toNat() = (Bits::toNat(s.append(d)) * 16 + z.toNat()) % 256 := Native::toNat_ofNat(8, Bits::toNat(s.append(d)) * 16 + z.toNat());
-        let total: c.toNat() = 64 * s.toNat() + 16 * d.toNat() + z.toNat() := Row_insertps_total(_, _, _, _, _, hs, hd, hz, inner, outer);
+        let inner: Bits::toNat(s.append(d)) = (s.toNat() * 4 + d.toNat()) % 16 :=
+            Native::toNat_ofNat(4, s.toNat() * 4 + d.toNat());
+        let outer: c.toNat() = (Bits::toNat(s.append(d)) * 16 + z.toNat()) % 256 :=
+            Native::toNat_ofNat(8, Bits::toNat(s.append(d)) * 16 + z.toNat());
+        let total: c.toNat() = 64 * s.toNat() + 16 * d.toNat() + z.toNat() :=
+            Row_insertps_total(_, _, _, _, _, hs, hd, hz, inner, outer);
         (Native::word_ext(_, _, Path::then(Feed::field_eq(c, 6, 2), Row_insertps_high(_, _, _, _, hs, hd, hz, total))),
             (Native::word_ext(_, _, Path::then(Feed::field_eq(c, 4, 2), Row_insertps_mid(_, _, _, _, hs, hd, hz, total))),
                 Native::word_ext(_, _, Path::then(Feed::field_eq(c, 0, 4), Row_insertps_low(_, _, _, _, hs, hd, hz, total)))))
     }
 
-    theorem Row_insertps({ x: Merged<Unit, VecMem> }, { src, dst: Bits(2) }, { zeroed: Bits(4) }): Puts<_>(Slots::immSlots, Field::imm8.bind(λ c => DecodeM::pure(Instr::simdMove(SimdMove::insertps(x, c.slice(6, 2), c.slice(4, 2), c.slice(0, 4))))), Instr::simdMove(SimdMove::insertps(x, src, dst, zeroed)), Operands::join([x86::Encode::Field::Field::imm8(src.append(dst).append(zeroed))])) {
+    theorem Row_insertps({ x: Merged<Unit, VecMem> }, { src, dst: Bits(2) }, { zeroed: Bits(4) }):
+        Puts<_>(Slots::immSlots, Field::imm8.bind(λ c => DecodeM::pure(Instr::simdMove(SimdMove::insertps(x, c.slice(6, 2), c.slice(4, 2), c.slice(0, 4))))), Instr::simdMove(SimdMove::insertps(x, src, dst, zeroed)), Operands::join([x86::Encode::Field::Field::imm8(src.append(dst).append(zeroed))]))
+    {
         let parts := Row_insertps_parts(src, dst, zeroed);
         let c: Byte := src.append(dst).append(zeroed);
         let same: Instr::simdMove(SimdMove::insertps(x, c.slice(6, 2), c.slice(4, 2), c.slice(0, 4))) = Instr::simdMove(SimdMove::insertps(x, src, dst, zeroed)) :=
@@ -180,9 +274,13 @@ namespace Puts {
     }
 
     // By hand.
-    theorem Row_dpp_high(c, a, b: ℕ, ha: a < 16, hb: b < 16, total: c = (a * 16 + b) % 256): (c / 16) % 16 = a { by ground(total, ha, hb) }
+    theorem Row_dpp_high(c, a, b: ℕ, ha: a < 16, hb: b < 16, total: c = (a * 16 + b) % 256): (c / 16) % 16 = a {
+        by ground(total, ha, hb)
+    }
 
-    theorem Row_dpp_low(c, a, b: ℕ, ha: a < 16, hb: b < 16, total: c = (a * 16 + b) % 256): (c / 1) % 16 = b { by ground(total, ha, hb) }
+    theorem Row_dpp_low(c, a, b: ℕ, ha: a < 16, hb: b < 16, total: c = (a * 16 + b) % 256): (c / 1) % 16 = b {
+        by ground(total, ha, hb)
+    }
 
     theorem Row_dpp_parts(a, b: Bits(4)): {
         let c := a.append(b);
@@ -195,7 +293,9 @@ namespace Puts {
         (Native::word_ext(_, _, Path::then(Feed::field_eq(c, 4, 4), Row_dpp_high(_, _, _, ha, hb, total))), Native::word_ext(_, _, Path::then(Feed::field_eq(c, 0, 4), Row_dpp_low(_, _, _, ha, hb, total))))
     }
 
-    theorem Row_dpp({ p: SsePrecision }, { x: Packed<Bottom> }, { a, b: Bits(4) }): Puts<_>(Slots::immSlots, Field::imm8.bind(λ c => DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, c.slice(4, 4), c.slice(0, 4))))), Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, a, b)), Operands::join([x86::Encode::Field::Field::imm8(a.append(b))])) {
+    theorem Row_dpp({ p: SsePrecision }, { x: Packed<Bottom> }, { a, b: Bits(4) }):
+        Puts<_>(Slots::immSlots, Field::imm8.bind(λ c => DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, c.slice(4, 4), c.slice(0, 4))))), Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, a, b)), Operands::join([x86::Encode::Field::Field::imm8(a.append(b))]))
+    {
         let parts := Row_dpp_parts(a, b);
         let c: Byte := a.append(b);
         let same: Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, c.slice(4, 4), c.slice(0, 4))) = Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, a, b)) :=
@@ -203,34 +303,55 @@ namespace Puts {
         Puts::last(Puts::to(Puts::map(λ(c: Byte) => Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, c.slice(4, 4), c.slice(0, 4))), Puts::imm8), same))
     }
 
-    theorem Row_pclmulqdq({ x: Unmasked }, { l, r: Half }): Puts<_>(Slots::immSlots, Field::imm8.bind(λ c => DecodeM::pure(Instr::crypto(Crypto::pclmulqdq(x, SimdField::halfAt(c, 0), SimdField::halfAt(c, 4))))), Instr::crypto(Crypto::pclmulqdq(x, l, r)), Operands::join([x86::Encode::Field::Field::imm8(Prefixes::byte(l.index() + (16 * r.index())))])) { Puts::last(Puts::to(Puts::map(_, Puts::imm8), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, SimdField::halfAt, Half::index, Bits::ofNat, Bits::toNat, List::contains, List::all, List::any, Option::any, List::filter, Slots::immSlots))) }
+    theorem Row_pclmulqdq({ x: Unmasked }, { l, r: Half }):
+        Puts<_>(Slots::immSlots, Field::imm8.bind(λ c => DecodeM::pure(Instr::crypto(Crypto::pclmulqdq(x, SimdField::halfAt(c, 0), SimdField::halfAt(c, 4))))), Instr::crypto(Crypto::pclmulqdq(x, l, r)), Operands::join([x86::Encode::Field::Field::imm8(Prefixes::byte(l.index() + (16 * r.index())))]))
+    {
+        Puts::last(Puts::to(Puts::map(_, Puts::imm8), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, SimdField::halfAt, Half::index, Bits::ofNat, Bits::toNat, List::contains, List::all, List::any, Option::any, List::filter, Slots::immSlots)))
+    }
 
-    theorem Row_sm3({ n: Bits(5) }, { dst, left: VReg }, { src: VecMem }): Puts<_>([Slots::Slot::vvvv, ..Slots::regSlots] ++ Slots::immSlots, Field::imm8.bind(λ x => Field::vecReg.bind(λ x1 => Field::vvvvVec.bind(λ x2 => DecodeM::pure(Instr::crypto(Crypto::sm3(Sm3Op::rnds2(x.slice(1, 5)), x1, x2, src)))))), Instr::crypto(Crypto::sm3(Sm3Op::rnds2(n), dst, left, src)), Operands::join([x86::Encode::Field::Field::imm8(Prefixes::byte(2 * n.toNat())), x86::Encode::Field::Field::vecReg(dst), x86::Encode::Field::Field::vvvvVec(left)])) { Puts::to(Steps::to(Puts::next(_, Puts::imm8, Puts::next(_, Puts::vecReg, Puts::next(_, Puts::vvvvVec, Steps::done))), Refl()), Path::along(λ x => Instr::crypto(Crypto::sm3(Sm3Op::rnds2(x), dst, left, src)), Native::word_ext(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(n), PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat, List::contains, List::all, List::any, Option::any, List::filter, Slots::regSlots, Slots::immSlots)))) }
+    theorem Row_sm3({ n: Bits(5) }, { dst, left: VReg }, { src: VecMem }):
+        Puts<_>([Slots::Slot::vvvv, ..Slots::regSlots] ++ Slots::immSlots, Field::imm8.bind(λ x => Field::vecReg.bind(λ x1 => Field::vvvvVec.bind(λ x2 => DecodeM::pure(Instr::crypto(Crypto::sm3(Sm3Op::rnds2(x.slice(1, 5)), x1, x2, src)))))), Instr::crypto(Crypto::sm3(Sm3Op::rnds2(n), dst, left, src)), Operands::join([x86::Encode::Field::Field::imm8(Prefixes::byte(2 * n.toNat())), x86::Encode::Field::Field::vecReg(dst), x86::Encode::Field::Field::vvvvVec(left)]))
+    {
+        Puts::to(Steps::to(Puts::next(_, Puts::imm8, Puts::next(_, Puts::vecReg, Puts::next(_, Puts::vvvvVec, Steps::done))), Refl()), Path::along(λ x => Instr::crypto(Crypto::sm3(Sm3Op::rnds2(x), dst, left, src)), Native::word_ext(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(n), PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat, List::contains, List::all, List::any, Option::any, List::filter, Slots::regSlots, Slots::immSlots))))
+    }
 }
 
 namespace PutsRow {
     // The length is read and dropped.
-    theorem any_length<α, β>({ T, U: Slots }, { o, o': Operands }, { b: β }, m: Length → DecodeM(α), k: α → DecodeM(β), a: Length → α, x: (l: Length) → Puts<_>(T, m(l), a(l), o), y: (l: Length) → Puts<_>(U, k(a(l)), b, o'), ok: T.apart(U)): Puts<_>(T.seq(U), DecodeM::length.bind(m).bind(k), b, o.merge(o')) {
-        let first: Finds(T, DecodeM::length.bind(m), λ v => Sigma(λ(l: Length) => v = a(l)), o) := by ground(-Slots::blank_merge(o), PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, List::contains, List::all, List::any, Option::any, List::filter, then = Finds::bind(m, _, _, Finds::length, λ l _ => Finds::mono(_, _, x(l).finds, λ v e => (l, e)), Only::blank, x(Length::v128).only, Refl()));
+    theorem any_length<α, β>(
+        { T, U: Slots }, { o, o': Operands }, { b: β }, m: Length → DecodeM(α), k: α → DecodeM(β), a: Length → α,
+        x: (l: Length) → Puts<_>(T, m(l), a(l), o),
+        y: (l: Length) → Puts<_>(U, k(a(l)), b, o'),
+        ok: T.apart(U),
+    ): Puts<_>(T.seq(U), DecodeM::length.bind(m).bind(k), b, o.merge(o')) {
+        let first: Finds(T, DecodeM::length.bind(m), λ v => Sigma(λ(l: Length) => v = a(l)), o) :=
+            by ground(-Slots::blank_merge(o), PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, List::contains, List::all, List::any, Option::any, List::filter, then = Finds::bind(m, _, _, Finds::length, λ l _ => Finds::mono(_, _, x(l).finds, λ v e => (l, e)), Only::blank, x(Length::v128).only, Refl()));
         Puts(only = Only::both(x(Length::v128).only, y(Length::v128).only, ok), finds = Finds::bind(k, _, _, first, λ v e => by ground(e.snd, y(e.fst).finds, PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, List::contains, List::all, List::any, Option::any, List::filter), x(Length::v128).only, y(Length::v128).only, ok))
     }
 }
 
 namespace Puts {
     // By hand.
-    theorem Row_cmpScalarToMask({ q: FloatPredicate }, { p: IeeePrecision }, { k: Option<Writemask> }, { dst: KReg }, { left: VReg }, { right: FloatScalar }): Puts<_>([Slots::Slot::imm, ..PutsVector::scalarSlots([Slots::Slot::rounding, ..Slots::rmSlots])], Field::maskOperands(Field::floatScalar(Field::sae)).bind(λ v => SimdField::floatPredicate.bind(λ x => DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, v.mask, v.dst, v.left, v.right))))), Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(q, p, k, dst, left, right)), Operands::join([
+    theorem Row_cmpScalarToMask(
+        { q: FloatPredicate }, { p: IeeePrecision }, { k: Option<Writemask> }, { dst: KReg }, { left: VReg },
+        { right: FloatScalar },
+    ): Puts<_>([Slots::Slot::imm, ..PutsVector::scalarSlots([Slots::Slot::rounding, ..Slots::rmSlots])], Field::maskOperands(Field::floatScalar(Field::sae)).bind(λ v => SimdField::floatPredicate.bind(λ x => DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, v.mask, v.dst, v.left, v.right))))), Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(q, p, k, dst, left, right)), Operands::join([
         Field::mergeMask(k),
         Field::maskReg(dst),
         x86::Encode::Field::Field::vvvvVec(left),
         x86::Encode::Field::Field::floatScalar(x86::Encode::Field::Field::sae, right),
-        x86::Encode::SimdField::SimdField::floatPredicate(q)
+        x86::Encode::SimdField::SimdField::floatPredicate(q),
     ]))
     {
-        let parts: List<Operands> := [x86::Encode::Field::Field::mergeMask(k), x86::Encode::Field::Field::maskReg(dst), x86::Encode::Field::Field::vvvvVec(left), x86::Encode::Field::Field::floatScalar(x86::Encode::Field::Field::sae, right)];
+        let parts: List<Operands> :=
+            [x86::Encode::Field::Field::mergeMask(k), x86::Encode::Field::Field::maskReg(dst), x86::Encode::Field::Field::vvvvVec(left), x86::Encode::Field::Field::floatScalar(x86::Encode::Field::Field::sae, right)];
         let last: Operands := x86::Encode::SimdField::SimdField::floatPredicate(q).merge(Operands::blank);
-        let read: Length → DecodeM(MaskOperands<FloatScalar>) := λ l => x86::Decode::Field::Field::mergeMask.bind(λ a => x86::Decode::Field::Field::maskReg.bind(λ b => x86::Decode::Field::Field::vvvvVec.bind(λ c => x86::Decode::Field::Field::floatScalar(x86::Decode::Field::Field::sae).bind(λ d => DecodeM::pure(MaskOperands(length = l, mask = a, dst = b, left = c, right = d))))));
-        let next: MaskOperands<FloatScalar> → DecodeM(Instr) := λ v => SimdField::floatPredicate.bind(λ x => DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, v.mask, v.dst, v.left, v.right))));
-        let found: Length → MaskOperands<FloatScalar> := λ l => MaskOperands(length = l, mask = k, dst = dst, left = left, right = right);
+        let read: Length → DecodeM(MaskOperands<FloatScalar>) :=
+            λ l => x86::Decode::Field::Field::mergeMask.bind(λ a => x86::Decode::Field::Field::maskReg.bind(λ b => x86::Decode::Field::Field::vvvvVec.bind(λ c => x86::Decode::Field::Field::floatScalar(x86::Decode::Field::Field::sae).bind(λ d => DecodeM::pure(MaskOperands(length = l, mask = a, dst = b, left = c, right = d))))));
+        let next: MaskOperands<FloatScalar> → DecodeM(Instr) :=
+            λ v => SimdField::floatPredicate.bind(λ x => DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, v.mask, v.dst, v.left, v.right))));
+        let found: Length → MaskOperands<FloatScalar> :=
+            λ l => MaskOperands(length = l, mask = k, dst = dst, left = left, right = right);
         Path::carry(Puts<_>([Slots::Slot::imm, ..PutsVector::scalarSlots([Slots::Slot::rounding, ..Slots::rmSlots])], DecodeM::length.bind(read).bind(next), Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(q, p, k, dst, left, right))), Path::back(Slots::merge_join(parts, last)),
             Puts::widen(PutsRow::any_length(o = Operands::join(parts), o' = last, U = Slots::immSlots, read, next, found,
                 λ l => Puts::next(_, Puts::mergeMask, Puts::next(_, Puts::maskReg, Puts::next(_, Puts::vvvvVec, Puts::next(_, Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Steps::done)))).out(Refl()),
@@ -240,22 +361,28 @@ namespace Puts {
 
 namespace Twin {
     // By hand.
-    theorem Row_cmpScalarToMask(q: FloatPredicate, p: IeeePrecision, k: Option<Writemask>, dst: KReg, left: VReg, right: FloatScalar): Twin<_>([Slots::Slot::imm, ..PutsVector::scalarSlots([Slots::Slot::rounding, ..Slots::rmSlots])], Field::maskOperands(Field::floatScalar(Field::sae)).bind(λ v => SimdField::floatPredicate.bind(λ x => DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, v.mask, v.dst, v.left, v.right))))), Operands::join([
+    theorem Row_cmpScalarToMask(
+        q: FloatPredicate, p: IeeePrecision, k: Option<Writemask>, dst: KReg, left: VReg, right: FloatScalar,
+    ): Twin<_>([Slots::Slot::imm, ..PutsVector::scalarSlots([Slots::Slot::rounding, ..Slots::rmSlots])], Field::maskOperands(Field::floatScalar(Field::sae)).bind(λ v => SimdField::floatPredicate.bind(λ x => DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, v.mask, v.dst, v.left, v.right))))), Operands::join([
         Field::mergeMask(k),
         Field::maskReg(dst),
         x86::Encode::Field::Field::vvvvVec(left),
         x86::Encode::Field::Field::floatScalar(x86::Encode::Field::Field::sae, right),
-        x86::Encode::SimdField::SimdField::floatPredicate(q)
+        x86::Encode::SimdField::SimdField::floatPredicate(q),
     ]))
     {
         let length: Twin<_>([], DecodeM::length, Operands::blank) := Twin(only = Only::blank, finds = Finds::length);
-        let parts: List<Operands> := [x86::Encode::Field::Field::mergeMask(k), x86::Encode::Field::Field::maskReg(dst), x86::Encode::Field::Field::vvvvVec(left), x86::Encode::Field::Field::floatScalar(x86::Encode::Field::Field::sae, right)];
+        let parts: List<Operands> :=
+            [x86::Encode::Field::Field::mergeMask(k), x86::Encode::Field::Field::maskReg(dst), x86::Encode::Field::Field::vvvvVec(left), x86::Encode::Field::Field::floatScalar(x86::Encode::Field::Field::sae, right)];
         let last: Operands := x86::Encode::SimdField::SimdField::floatPredicate(q).merge(Operands::blank);
         let T: Slots := PutsVector::scalarSlots([Slots::Slot::rounding, ..Slots::rmSlots]);
         let read: DecodeM(MaskOperands<FloatScalar>) := Field::maskOperands(Field::floatScalar(Field::sae));
-        let next: MaskOperands<FloatScalar> → DecodeM(Instr) := λ v => SimdField::floatPredicate.bind(λ x => DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, v.mask, v.dst, v.left, v.right))));
-        let first: Twin<_>(T, read, Operands::blank.merge(Operands::join(parts))) := Twins::to(Twin::next(_, length, Length::v128, λ l => Puts::still(_, Puts::mergeMask(k = k), Refl(), λ a => Puts::still(_, Puts::maskReg(v = dst), Refl(), λ b => Puts::still(_, Puts::vvvvVec(v = left), Refl(), λ c => Twin::next(_, Twin::floatScalar(_, Twin::sae, Refl(), Refl(), right), right, λ d => Twins::done(MaskOperands(length = l, mask = a, dst = b, left = c, right = d))))))), Refl());
-        let first': Twin<_>(T, read, Operands::join(parts)) := Path::carry(Twin<_>(T, read), Slots::blank_merge(Operands::join(parts)), first);
+        let next: MaskOperands<FloatScalar> → DecodeM(Instr) :=
+            λ v => SimdField::floatPredicate.bind(λ x => DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, v.mask, v.dst, v.left, v.right))));
+        let first: Twin<_>(T, read, Operands::blank.merge(Operands::join(parts))) :=
+            Twins::to(Twin::next(_, length, Length::v128, λ l => Puts::still(_, Puts::mergeMask(k = k), Refl(), λ a => Puts::still(_, Puts::maskReg(v = dst), Refl(), λ b => Puts::still(_, Puts::vvvvVec(v = left), Refl(), λ c => Twin::next(_, Twin::floatScalar(_, Twin::sae, Refl(), Refl(), right), right, λ d => Twins::done(MaskOperands(length = l, mask = a, dst = b, left = c, right = d))))))), Refl());
+        let first': Twin<_>(T, read, Operands::join(parts)) :=
+            Path::carry(Twin<_>(T, read), Slots::blank_merge(Operands::join(parts)), first);
         Path::carry(Twin<_>([Slots::Slot::imm, ..T], read.bind(next)), Path::back(Slots::merge_join(parts, last)),
             Twins::to(Twin::next(next, first', MaskOperands(length = Length::v128, mask = k, dst = dst, left = left, right = right), λ v => Puts::still(_, Puts::floatPredicate(v = q), Refl(), λ x => Twins::done(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, v.mask, v.dst, v.left, v.right))))), Refl()))
     }

@@ -20,6 +20,7 @@ import self::steps;
 import self::table;
 
 // # One entry before another
+
 theorem is_after<P: Compare, V>(p: P, e: P × V, h: ¬(p <= e.fst)): Some(e).comes_before(p) { Condition::skipped(h) }
 
 theorem not_after<P: Compare, V>(p: P, e: P × V, h: p <= e.fst): Some(e).comes_before(p) = false { Condition::taken(h) }
@@ -28,7 +29,9 @@ theorem read_same<P: Compare, V>(p: P, e: P × V, h: p = e.fst): Some(e).read(p)
 
 theorem read_other<P: Compare, V>(p: P, e: P × V, h: ¬(p = e.fst)): Some(e).read(p) = None { Condition::skipped(h) }
 
-theorem before_is(there, key, val, h, k: u64, home: ¬(h = 0)): is_before(there, key, h, k) = entry(there, key, val).comes_before((h.toNat() - 1, k)) {
+theorem before_is(there, key, val, h, k: u64, home: ¬(h = 0)):
+    is_before(there, key, h, k) = entry(there, key, val).comes_before((h.toNat() - 1, k))
+{
     match zero_or_not(there) {
         Inl(none) => {
             rw(none);
@@ -46,13 +49,15 @@ theorem before_is(there, key, val, h, k: u64, home: ¬(h = 0)): is_before(there,
                 Inr(⟨is, not⟩) => {
                     have le: p <= q := not;
                     Eq::trans(is, not_after(p, (q, val), le))
-                }
+                },
             }
-        }
+        },
     }
 }
 
-theorem read_is(there, key, val, h, k: u64, home: ¬(h = 0)): value_for(there, key, val, h, k) = entry(there, key, val).read((h.toNat() - 1, k)) {
+theorem read_is(there, key, val, h, k: u64, home: ¬(h = 0)):
+    value_for(there, key, val, h, k) = entry(there, key, val).read((h.toNat() - 1, k))
+{
     match zero_or_not(there) {
         Inl(none) => {
             rw(none);
@@ -64,30 +69,42 @@ theorem read_is(there, key, val, h, k: u64, home: ¬(h = 0)): value_for(there, k
             rw(entry_some(there, key, val, some));
             match read_says(there, key, val, h, k, some, home) {
                 Inl(⟨is, both⟩) => is.trans(read_same(p, (q, val), Pair::ext(p, q, both.left, both.right)).symm),
-                Inr(⟨is, not⟩) => is.trans(read_other(p, (q, val), λ(same: p = q) => not(⟨cong(λ(p: ℕ × u64) => p.fst, _, _, same), cong(λ(p: ℕ × u64) => p.snd, _, _, same)⟩)).symm)
+                Inr(⟨is, not⟩) =>
+                    is.trans(read_other(p, (q, val), λ(same: p = q) => not(⟨cong(λ(p: ℕ × u64) => p.fst, _, _, same), cong(λ(p: ℕ × u64) => p.snd, _, _, same)⟩)).symm),
             }
-        }
+        },
     }
 }
 
 namespace Marked<P: Compare + Home, V, n: Nat> {
-    theorem write_nothing(s: Marked<P × V, n>, i: ℕ, old: Option<V>, p: P, v: V, past: ¬(i < n)): Marked::write(s, i, old, p, v) = s { Bool::if_skipped(Condition::off(past)) }
+    theorem write_nothing(
+        s: Marked<P × V, n>, i: ℕ, old: Option<V>, p: P, v: V,
+        past: ¬(i < n),
+    ): Marked::write(s, i, old, p, v) = s {
+        Bool::if_skipped(Condition::off(past))
+    }
 
-    theorem list_stored(s: Marked<P × V, n>, i: ℕ, p: P, v: V, h: i < n, w: V): (Marked::write(s, i, Some(w), p, v)).list() = s.list().replace(i, Some((p, v))) { cong(Marked::list, _, _, s.write_stores(i, p, v, h, w)).trans(s.list_set(i, (p, v), h)) }
+    theorem list_stored(s: Marked<P × V, n>, i: ℕ, p: P, v: V, h: i < n, w: V):
+        Marked::write(s, i, Some(w), p, v).list() = s.list().replace(i, Some((p, v)))
+    {
+        cong(Marked::list, _, _, s.write_stores(i, p, v, h, w)).trans(s.list_set(i, (p, v), h))
+    }
 
     // What `remove_at` does if there is an entry.
-    theorem remove_closes(s: Marked<P × V, n>, i: ℕ, w: V): (Marked::remove_at(s, i, Some(w))).list() = s.list().change_from(i, λ t => t.close_here(Entry::home, i)) {
+    theorem remove_closes(s: Marked<P × V, n>, i: ℕ, w: V):
+        Marked::remove_at(s, i, Some(w)).list() = s.list().change_from(i, λ t => t.close_here(Entry::home, i))
+    {
         have here: i = i := Refl();
         have size: s.list().len() = n := s.list_len;
-        have taken: (Marked::take(s, i)).snd.list() = s.list().replace(i, None) := s.list_take(i);
-        have gap: (Marked::take(s, i)).snd.list().slot(i) = None := match lt_or_ge(i, n) {
+        have taken: Marked::take(s, i).snd.list() = s.list().replace(i, None) := s.list_take(i);
+        have gap: Marked::take(s, i).snd.list().slot(i) = None := match lt_or_ge(i, n) {
             Inl(h) => {
                 rw(taken, List::slot_replace(s.list(), None, i, i, by omega));
                 Condition::taken(here)
             },
-            Inr(past) => (Marked::take(s, i)).snd.list_past(i, past)
+            Inr(past) => Marked::take(s, i).snd.list_past(i, past),
         };
-        list_close_up(Entry::home, n, i, (Marked::take(s, i)).snd, gap, by omega).trans({
+        list_close_up(Entry::home, n, i, Marked::take(s, i).snd, gap, by omega).trans({
             rw(taken);
             List::close_after(Entry::home, i, None, s.list(), i)
         })
@@ -95,47 +112,110 @@ namespace Marked<P: Compare + Home, V, n: Nat> {
 }
 
 // # The two tables side by side
+
 namespace Rows({ n: u64 }) {
     fn Shows(r: Rows(n), { homes, room: ℕ }, t: Table<u64, u64, homes, room>) → Sort { r.slots() = t.slots.list() }
 }
 
 namespace Rows({ n: u64 }, { homes, room: Nat }) {
-    theorem same_size(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t)): n.toNat() = homes + room { Eq::trans(r.has_slots, cong(List::len, _, _, same).trans(t.slots.list_len)) }
+    theorem same_size(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t)): n.toNat() = homes + room {
+        Eq::trans(r.has_slots, cong(List::len, _, _, same).trans(t.slots.list_len))
+    }
 
-    theorem past_too(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i: u64, past: ¬(i < n)): homes + room <= i.toNat() {
+    theorem past_too(
+        r: Rows(n), t: Table<u64, u64, homes, room>,
+        same: r.Shows(t),
+        i: u64,
+        past: ¬(i < n),
+    ): homes + room <= i.toNat() {
         have size: n.toNat() = homes + room := r.same_size(t, same);
         rw(-size);
         not_below(past)
     }
 
-    theorem inside_too(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i: u64, low: i < n): i.toNat() < homes + room { eq_subst_l(λ(m: ℕ) => i.toNat() < m, r.same_size(t, same), low) }
+    theorem inside_too(
+        r: Rows(n), t: Table<u64, u64, homes, room>,
+        same: r.Shows(t),
+        i: u64,
+        low: i < n,
+    ): i.toNat() < homes + room {
+        eq_subst_l(λ(m: ℕ) => i.toNat() < m, r.same_size(t, same), low)
+    }
 
     // What the other table has in a slot.
-    theorem same_slot(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i: u64, a, b, c: i < n): t.slots.get(i.toNat()) = entry(r.home(i, a), r.key(i, b), r.value(i, c)) { t.slots.list_get(i.toNat()).trans(cong(λ xs => xs.slot(i.toNat()), _, _, Eq::symm(same)).trans(r.slot_at(i, a, b, c))) }
+    theorem same_slot(
+        r: Rows(n), t: Table<u64, u64, homes, room>,
+        same: r.Shows(t),
+        i: u64, a, b, c: i < n,
+    ): t.slots.get(i.toNat()) = entry(r.home(i, a), r.key(i, b), r.value(i, c)) {
+        t.slots.list_get(i.toNat()).trans(cong(λ xs => xs.slot(i.toNat()), _, _, Eq::symm(same)).trans(r.slot_at(i, a, b, c)))
+    }
 
-    theorem same_before(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k: u64, low: i < n, home: ¬(h = 0)): r.before(i, h, k, low) = t.slots.get(i.toNat()).comes_before((h.toNat() - 1, k)) {
+    theorem same_before(
+        r: Rows(n), t: Table<u64, u64, homes, room>,
+        same: r.Shows(t),
+        i, h, k: u64, low: i < n,
+        home: ¬(h = 0),
+    ): r.before(i, h, k, low) = t.slots.get(i.toNat()).comes_before((h.toNat() - 1, k)) {
         rw(r.same_slot(t, same, i, low, low, low));
         before_is(r.home(i, low), r.key(i, low), r.value(i, low), h, k, home)
     }
 
-    theorem before_again(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k: u64, home: ¬(h = 0), a, b: i < n): r.before(i, h, k, a) = r.before(i, h, k, b) { r.same_before(t, same, i, h, k, a, home).trans(r.same_before(t, same, i, h, k, b, home).symm) }
+    theorem before_again(
+        r: Rows(n), t: Table<u64, u64, homes, room>,
+        same: r.Shows(t),
+        i, h, k: u64,
+        home: ¬(h = 0),
+        a, b: i < n,
+    ): r.before(i, h, k, a) = r.before(i, h, k, b) {
+        r.same_before(t, same, i, h, k, a, home).trans(r.same_before(t, same, i, h, k, b, home).symm)
+    }
 
-    theorem seek_goes(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k: u64, home: ¬(h = 0), all: ℕ, so_far: i.toNat() + t.slots.to_go((h.toNat() - 1, k), i.toNat()) = all, low: i < n, on: r.before(i, h, k, low)): (i + 1).toNat() + t.slots.to_go((h.toNat() - 1, k), (i + 1).toNat()) = all {
-        have before: t.slots.get(i.toNat()).comes_before((h.toNat() - 1, k)) := Eq::trans(r.same_before(t, same, i, h, k, low, home), on);
+    theorem seek_goes(
+        r: Rows(n), t: Table<u64, u64, homes, room>,
+        same: r.Shows(t),
+        i, h, k: u64,
+        home: ¬(h = 0),
+        all: ℕ,
+        so_far: i.toNat() + t.slots.to_go((h.toNat() - 1, k), i.toNat()) = all,
+        low: i < n,
+        on: r.before(i, h, k, low),
+    ): (i + 1).toNat() + t.slots.to_go((h.toNat() - 1, k), (i + 1).toNat()) = all {
+        have before: t.slots.get(i.toNat()).comes_before((h.toNat() - 1, k)) :=
+            Eq::trans(r.same_before(t, same, i, h, k, low, home), on);
         rw(one_on(low));
         still_going(Refl(), t.slots.goes_on((h.toNat() - 1, k), i.toNat(), before), so_far)
     }
 
-    theorem seek_ends(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k: u64, home: ¬(h = 0), all: ℕ, so_far: i.toNat() + t.slots.to_go((h.toNat() - 1, k), i.toNat()) = all, b: Bool, then: b = true → Bool, stop: ¬(Condition::also(b, then)), says: i < n → b = true, is: ∀ on: b = true, ∀ low: i < n, r.before(i, h, k, low) = then(on)): i.toNat() = all {
-        at_the_end(t.slots.ends((h.toNat() - 1, k), i.toNat(), λ goes => {
-            have low: i < n := eq_subst_l(λ(m: ℕ) => i.toNat() < m, r.same_size(t, same), goes.left);
-            have ⟨on, off⟩ := Condition::second_fails(b, then, stop, says(low));
-            clash(Eq::trans(is(on, low).trans(off), r.same_before(t, same, i, h, k, low, home).trans(goes.right)))
-        }), so_far)
+    theorem seek_ends(
+        r: Rows(n), t: Table<u64, u64, homes, room>,
+        same: r.Shows(t),
+        i, h, k: u64,
+        home: ¬(h = 0),
+        all: ℕ,
+        so_far: i.toNat() + t.slots.to_go((h.toNat() - 1, k), i.toNat()) = all,
+        b: Bool, then: b = true → Bool,
+        stop: ¬(Condition::also(b, then)),
+        says: i < n → b = true,
+        is: ∀ on: b = true, ∀ low: i < n, r.before(i, h, k, low) = then(on),
+    ): i.toNat() = all {
+        at_the_end(
+            t.slots.ends((h.toNat() - 1, k), i.toNat(), λ goes => {
+                have low: i < n := eq_subst_l(λ(m: ℕ) => i.toNat() < m, r.same_size(t, same), goes.left);
+                have ⟨on, off⟩ := Condition::second_fails(b, then, stop, says(low));
+                clash(Eq::trans(is(on, low).trans(off), r.same_before(t, same, i, h, k, low, home).trans(goes.right)))
+            }),
+            so_far,
+        )
     }
 
     // The search ends at the same slot.
-    theorem same_seek(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), h, k: u64, home: ¬(h = 0)): (r.seek(h, k)).toNat() = t.slots.seek((h.toNat() - 1, k)) {
+    theorem same_seek(
+        r: Rows(n), t: Table<u64, u64, homes, room>,
+        same: r.Shows(t),
+        h, k: u64,
+        home: ¬(h = 0),
+    ): r.seek(h, k).toNat() = t.slots.seek((h.toNat() - 1, k)) {
         let p: ℕ × u64 := (h.toNat() - 1, k);
         let all := h.toNat() - 1 + t.slots.to_go(p, h.toNat() - 1);
         Loop::repeat_rule(
@@ -144,56 +224,94 @@ namespace Rows({ n: u64 }, { homes, room: Nat }) {
             λ(i: u64) => i.toNat() = all,
             λ i on so_far => r.seek_goes(t, same, i, h, k, home, all, so_far, _, Condition::also_right(_, _, on)),
             λ i stop so_far => r.seek_ends(t, same, i, h, k, home, all, so_far, _, _, stop, λ less => Condition::on(less), λ _ _ => r.before_again(t, same, i, h, k, home, _, _)),
-            h - 1, cong(λ(j: ℕ) => j + t.slots.to_go(p, j), _, _, one_back(h, home))
+            h - 1, cong(λ(j: ℕ) => j + t.slots.to_go(p, j), _, _, one_back(h, home)),
         ).trans(t.slots.seek_finds(p).symm)
     }
 
     // What is read there, and what is there after a change.
-    theorem same_read(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k: u64, home: ¬(h = 0)): r.read(i, h, k) = t.slots.read(i.toNat(), (h.toNat() - 1, k)) {
+    theorem same_read(
+        r: Rows(n), t: Table<u64, u64, homes, room>,
+        same: r.Shows(t),
+        i, h, k: u64,
+        home: ¬(h = 0),
+    ): r.read(i, h, k) = t.slots.read(i.toNat(), (h.toNat() - 1, k)) {
         Condition::if_rule(
             λ o => o = t.slots.read(i.toNat(), (h.toNat() - 1, k)),
             λ low => {
-                have here: t.slots.get(i.toNat()) = entry(r.home(i, low), r.key(i, low), r.value(i, low)) := r.same_slot(t, same, i, low, low, low);
+                have here: t.slots.get(i.toNat()) = entry(r.home(i, low), r.key(i, low), r.value(i, low)) :=
+                    r.same_slot(t, same, i, low, low, low);
                 read_is(_, _, _, h, k, home).trans(cong(λ(slot: Option<(ℕ × u64) × u64>) => slot.read((h.toNat() - 1, k)), _, _, here.symm))
             },
             λ past => {
-                have none: t.slots.get(i.toNat()) = None := t.slots.list_get(i.toNat()).trans(t.slots.list_past(i.toNat(), r.past_too(t, same, i, past)));
+                have none: t.slots.get(i.toNat()) = None :=
+                    t.slots.list_get(i.toNat()).trans(t.slots.list_past(i.toNat(), r.past_too(t, same, i, past)));
                 cong(λ(slot: Option<(ℕ × u64) × u64>) => slot.read((h.toNat() - 1, k)), _, _, none.symm)
-            }
+            },
         )
     }
 
-    theorem same_shift(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k, v: u64, home: ¬(h = 0)): (Rows::shift_in(r, i, h, k, v)).slots() = (Marked::shift_in(t.slots, i.toNat(), ((h.toNat() - 1, k), v))).list() {
+    theorem same_shift(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k, v: u64, home: ¬(h = 0)):
+        Rows::shift_in(r, i, h, k, v).slots() = Marked::shift_in(t.slots, i.toNat(), ((h.toNat() - 1, k), v)).list()
+    {
         rw(r.shift_in_is(i, h, k, v), entry_some(h, k, v, home), same, Marked::list_shift_in(homes + room, i.toNat(), t.slots, ((h.toNat() - 1, k), v), le_add_r(i.toNat(), homes + room)));
         Refl()
     }
 
-    theorem same_write_known(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k, v: u64, home: ¬(h = 0), w: u64): (Rows::write(r, i, Some(w), h, k, v)).slots() = (Marked::write(t.slots, i.toNat(), Some(w), (h.toNat() - 1, k), v)).list() {
+    theorem same_write_known(
+        r: Rows(n), t: Table<u64, u64, homes, room>,
+        same: r.Shows(t),
+        i, h, k, v: u64,
+        home: ¬(h = 0),
+        w: u64,
+    ):
+        Rows::write(r, i, Some(w), h, k, v).slots() = Marked::write(t.slots, i.toNat(), Some(w), (h.toNat() - 1, k), v).list()
+    {
         let p: ℕ × u64 := (h.toNat() - 1, k);
         match below_or_not(i, n) {
             Inl(low) => {
                 have inside: i.toNat() < homes + room := r.inside_too(t, same, i, low);
-                have mine: (Rows::write(r, i, Some(w), h, k, v)).slots() = t.slots.list().replace(i.toNat(), Some((p, v))) := r.write_there(i, w, h, k, v, low).trans(cong(λ xs => xs.replace(i.toNat(), entry(h, k, v)), _, _, same).trans(cong(λ e => t.slots.list().replace(i.toNat(), e), _, _, entry_some(h, k, v, home))));
-                have theirs: (Marked::write(t.slots, i.toNat(), Some(w), p, v)).list() = t.slots.list().replace(i.toNat(), Some((p, v))) := t.slots.list_stored(i.toNat(), p, v, inside, w);
+                have mine: Rows::write(r, i, Some(w), h, k, v).slots() = t.slots.list().replace(i.toNat(), Some((p, v))) :=
+                    r.write_there(i, w, h, k, v, low).trans(cong(λ xs => xs.replace(i.toNat(), entry(h, k, v)), _, _, same).trans(cong(λ e => t.slots.list().replace(i.toNat(), e), _, _, entry_some(h, k, v, home))));
+                have theirs: Marked::write(t.slots, i.toNat(), Some(w), p, v).list() = t.slots.list().replace(i.toNat(), Some((p, v))) :=
+                    t.slots.list_stored(i.toNat(), p, v, inside, w);
                 mine.trans(theirs.symm)
             },
             Inr(past) => {
                 have outside: ¬(i.toNat() < homes + room) := not_inside(r.past_too(t, same, i, past));
                 cong(Rows::slots, _, _, r.write_past(i, w, h, k, v, past)).trans(Eq::trans(same, cong(Marked::list, _, _, t.slots.write_nothing(i.toNat(), Some(w), p, v, outside)).symm))
-            }
+            },
         }
     }
 
-    theorem same_write_new(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k, v: u64, home: ¬(h = 0)): (Rows::write(r, i, None, h, k, v)).slots() = (Marked::write(t.slots, i.toNat(), None, (h.toNat() - 1, k), v)).list() { r.same_shift(t, same, i, h, k, v, home).trans(cong(Marked::list, _, _, t.slots.write_shifts(i.toNat(), (h.toNat() - 1, k), v)).symm) }
+    theorem same_write_new(
+        r: Rows(n), t: Table<u64, u64, homes, room>,
+        same: r.Shows(t),
+        i, h, k, v: u64,
+        home: ¬(h = 0),
+    ):
+        Rows::write(r, i, None, h, k, v).slots() = Marked::write(t.slots, i.toNat(), None, (h.toNat() - 1, k), v).list()
+    {
+        r.same_shift(t, same, i, h, k, v, home).trans(cong(Marked::list, _, _, t.slots.write_shifts(i.toNat(), (h.toNat() - 1, k), v)).symm)
+    }
 
-    theorem same_write(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k, v: u64, home: ¬(h = 0), old: Option<u64>): (Rows::write(r, i, old, h, k, v)).slots() = (Marked::write(t.slots, i.toNat(), old, (h.toNat() - 1, k), v)).list() {
+    theorem same_write(
+        r: Rows(n), t: Table<u64, u64, homes, room>,
+        same: r.Shows(t),
+        i, h, k, v: u64,
+        home: ¬(h = 0),
+        old: Option<u64>,
+    ): Rows::write(r, i, old, h, k, v).slots() = Marked::write(t.slots, i.toNat(), old, (h.toNat() - 1, k), v).list() {
         match old {
             None => r.same_write_new(t, same, i, h, k, v, home),
-            Some(w) => r.same_write_known(t, same, i, h, k, v, home, w)
+            Some(w) => r.same_write_known(t, same, i, h, k, v, home, w),
         }
     }
 
-    theorem same_remove(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i: u64, old: Option<u64>): (Rows::remove_at(r, i, old)).slots() = (Marked::remove_at(t.slots, i.toNat(), old)).list() {
+    theorem same_remove(
+        r: Rows(n), t: Table<u64, u64, homes, room>,
+        same: r.Shows(t),
+        i: u64, old: Option<u64>,
+    ): Rows::remove_at(r, i, old).slots() = Marked::remove_at(t.slots, i.toNat(), old).list() {
         match old {
             None => same,
             Some(w) => match below_or_not(i, n) {
@@ -204,78 +322,128 @@ namespace Rows({ n: u64 }, { homes, room: Nat }) {
                 Inr(past) => {
                     rw(r.remove_past(i, w, past), t.slots.remove_closes(i.toNat(), w), t.slots.list_change_past(i.toNat(), r.past_too(t, same, i, past), λ t => t.close_here(at_home, i.toNat()), Refl()));
                     same
-                }
-            }
+                },
+            },
         }
     }
 }
 
 // # The operations
-// The place of a key is the same for both.
-theorem same_two<A, B, C>(f: A → B → C, { a, a2: A }, { b, b2: B }, first: a = a2, second: b = b2): f(a, b) = f(a2, b2) { by rw(first, second) }
 
-theorem same_three<A, B, C, D>(f: A → B → C → D, { a, a2: A }, { b, b2: B }, { c, c2: C }, first: a = a2, second: b = b2, third: c = c2): f(a, b, c) = f(a2, b2, c2) { by rw(first, second, third) }
+// The place of a key is the same for both.
+theorem same_two<A, B, C>(
+    f: A → B → C, { a, a2: A }, { b, b2: B },
+    first: a = a2,
+    second: b = b2,
+): f(a, b) = f(a2, b2) {
+    by rw(first, second)
+}
+
+theorem same_three<A, B, C, D>(
+    f: A → B → C → D, { a, a2: A }, { b, b2: B }, { c, c2: C },
+    first: a = a2,
+    second: b = b2,
+    third: c = c2,
+): f(a, b, c) = f(a2, b2, c2) {
+    by rw(first, second, third)
+}
 
 theorem one_less({ a, b: ℕ }, k: u64, is: a = b + 1): (a - 1, k) = (b, k) {
     have less: a - 1 = b := by omega;
     by rw(less)
 }
 
-theorem place_is(homes, k: u64, some: 0 < homes.toNat()): ((home_of(homes, k)).toNat() - 1, k) = place(homes.toNat(), k) { one_less(k, home_of_is(homes, k, some)) }
+theorem place_is(homes, k: u64, some: 0 < homes.toNat()): (home_of(homes, k).toNat() - 1, k) = place(homes.toNat(), k) {
+    one_less(k, home_of_is(homes, k, some))
+}
 
 namespace Rows({ n: u64 }, { homes: u64 }, { room: Nat }) {
-    theorem same_place(r: Rows(n), t: Table<u64, u64, homes.toNat(), room>, same: r.Shows(t), k: u64): (r.seek(home_of(homes, k), k)).toNat() = t.slots.seek(place(homes.toNat(), k)) {
+    theorem same_place(
+        r: Rows(n), t: Table<u64, u64, homes.toNat(), room>,
+        same: r.Shows(t),
+        k: u64,
+    ): r.seek(home_of(homes, k), k).toNat() = t.slots.seek(place(homes.toNat(), k)) {
         have some: 0 < homes.toNat() := t.known.some_home;
         r.same_seek(t, same, home_of(homes, k), k, home_of_some(homes, k, some)).trans(cong(λ p => t.slots.seek(p), _, _, place_is(homes, k, some)))
     }
 
-    theorem same_get(r: Rows(n), t: Table<u64, u64, homes.toNat(), room>, same: r.Shows(t), k: u64): r.get(homes, k) = t.get(k) {
+    theorem same_get(
+        r: Rows(n), t: Table<u64, u64, homes.toNat(), room>,
+        same: r.Shows(t),
+        k: u64,
+    ): r.get(homes, k) = t.get(k) {
         have some: 0 < homes.toNat() := t.known.some_home;
-        have found: r.get(homes, k) = t.slots.read((r.seek(home_of(homes, k), k)).toNat(), ((home_of(homes, k)).toNat() - 1, k)) := r.same_read(t, same, _, home_of(homes, k), k, home_of_some(homes, k, some));
-        found.trans(cong(λ i => t.slots.read(i, ((home_of(homes, k)).toNat() - 1, k)), _, _, r.same_place(t, same, k)).trans(cong(λ p => t.slots.read(t.slots.seek(place(homes.toNat(), k)), p), _, _, place_is(homes, k, some))))
+        have found: r.get(homes, k) = t.slots.read(r.seek(home_of(homes, k), k).toNat(), (home_of(homes, k).toNat() - 1, k)) :=
+            r.same_read(t, same, _, home_of(homes, k), k, home_of_some(homes, k, some));
+        found.trans(cong(λ i => t.slots.read(i, (home_of(homes, k).toNat() - 1, k)), _, _, r.same_place(t, same, k)).trans(cong(λ p => t.slots.read(t.slots.seek(place(homes.toNat(), k)), p), _, _, place_is(homes, k, some))))
     }
 
-    theorem same_set(r: Rows(n), t: Table<u64, u64, homes.toNat(), room>, same: r.Shows(t), k, v: u64, fits: (if t.get(k).is_some() { t.count } else { t.count + 1 }) <= room): (Rows::set(r, homes, k, v)).snd.Shows((Table::put(t, k, v, fits)).snd) {
+    theorem same_set(
+        r: Rows(n), t: Table<u64, u64, homes.toNat(), room>,
+        same: r.Shows(t),
+        k, v: u64, fits: (if t.get(k).is_some() { t.count } else { t.count + 1 }) <= room,
+    ): Rows::set(r, homes, k, v).snd.Shows(Table::put(t, k, v, fits).snd) {
         have some: 0 < homes.toNat() := t.known.some_home;
         let i := r.seek(home_of(homes, k), k);
         let p := place(homes.toNat(), k);
-        have wrote: (Rows::set(r, homes, k, v)).snd.slots() = (Marked::write(t.slots, i.toNat(), r.get(homes, k), ((home_of(homes, k)).toNat() - 1, k), v)).list() := r.same_write(t, same, i, home_of(homes, k), k, v, home_of_some(homes, k, some), r.get(homes, k));
-        have place: (Marked::write(t.slots, i.toNat(), r.get(homes, k), ((home_of(homes, k)).toNat() - 1, k), v)).list() = (Marked::write(t.slots, t.slots.seek(p), t.get(k), p, v)).list() := same_three(λ i old p => (Marked::write(t.slots, i, old, p, v)).list(), r.same_place(t, same, k), r.same_get(t, same, k), place_is(homes, k, some));
+        have wrote: Rows::set(r, homes, k, v).snd.slots() = Marked::write(t.slots, i.toNat(), r.get(homes, k), (home_of(homes, k).toNat() - 1, k), v).list() :=
+            r.same_write(t, same, i, home_of(homes, k), k, v, home_of_some(homes, k, some), r.get(homes, k));
+        have place: Marked::write(t.slots, i.toNat(), r.get(homes, k), (home_of(homes, k).toNat() - 1, k), v).list() = Marked::write(t.slots, t.slots.seek(p), t.get(k), p, v).list() :=
+            same_three(λ i old p => Marked::write(t.slots, i, old, p, v).list(), r.same_place(t, same, k), r.same_get(t, same, k), place_is(homes, k, some));
         wrote.trans(place)
     }
 
-    theorem same_removed(r: Rows(n), t: Table<u64, u64, homes.toNat(), room>, same: r.Shows(t), k: u64): (Rows::remove(r, homes, k)).snd.Shows((Table::remove(t, k)).snd) {
+    theorem same_removed(
+        r: Rows(n), t: Table<u64, u64, homes.toNat(), room>,
+        same: r.Shows(t),
+        k: u64,
+    ): Rows::remove(r, homes, k).snd.Shows(Table::remove(t, k).snd) {
         let i := r.seek(home_of(homes, k), k);
-        have wrote: (Rows::remove(r, homes, k)).snd.slots() = (Marked::remove_at(t.slots, i.toNat(), r.get(homes, k))).list() := r.same_remove(t, same, i, r.get(homes, k));
-        have place: (Marked::remove_at(t.slots, i.toNat(), r.get(homes, k))).list() = (Marked::remove_at(t.slots, t.slots.seek(place(homes.toNat(), k)), t.get(k))).list() := same_two(λ i old => (Marked::remove_at(t.slots, i, old)).list(), r.same_place(t, same, k), r.same_get(t, same, k));
+        have wrote: Rows::remove(r, homes, k).snd.slots() = Marked::remove_at(t.slots, i.toNat(), r.get(homes, k)).list() :=
+            r.same_remove(t, same, i, r.get(homes, k));
+        have place: Marked::remove_at(t.slots, i.toNat(), r.get(homes, k)).list() = Marked::remove_at(t.slots, t.slots.seek(place(homes.toNat(), k)), t.get(k)).list() :=
+            same_two(λ i old => Marked::remove_at(t.slots, i, old).list(), r.same_place(t, same, k), r.same_get(t, same, k));
         wrote.trans(place)
     }
 }
 
 // # The same as a map
+
 // These rows are a table for the entries of `m`, with room for `room` of them.
 struct Holds(n, homes: u64, room: ℕ, r: Rows(n), m: FinMap<u64, u64>) {
     table: Table<u64, u64, homes.toNat(), room>,
     shows: r.Shows(table),
-    means: table.map() = m
+    means: table.map() = m,
 }
 
-theorem one_more_fits({ count, room: ℕ }, found: Bool, now: count <= room, less: count < room): (if found { count } else { count + 1 }) <= room {
+theorem one_more_fits(
+    { count, room: ℕ }, found: Bool,
+    now: count <= room,
+    less: count < room,
+): (if found { count } else { count + 1 }) <= room {
     match found {
         true => now,
-        false => by omega
+        false => by omega,
     }
 }
 
 namespace Holds({ n, homes: u64 }, { room: Nat }, { r: Rows(n) }, { m: FinMap<u64, u64> }) {
-    theorem count(h: Holds(n, homes, room, r, m)): h.table.count = m.size() { h.table.size_map.trans(cong(FinMap::size, _, _, h.means)) }
+    theorem count(h: Holds(n, homes, room, r, m)): h.table.count = m.size() {
+        h.table.size_map.trans(cong(FinMap::size, _, _, h.means))
+    }
 
-    theorem get(h: Holds(n, homes, room, r, m), k: u64): r.get(homes, k) = m.get(k) { r.same_get(h.table, h.shows, k).trans(h.table.get_map(k).trans(cong(λ(m: FinMap<u64, u64>) => m.get(k), _, _, h.means))) }
+    theorem get(h: Holds(n, homes, room, r, m), k: u64): r.get(homes, k) = m.get(k) {
+        r.same_get(h.table, h.shows, k).trans(h.table.get_map(k).trans(cong(λ(m: FinMap<u64, u64>) => m.get(k), _, _, h.means)))
+    }
 
     // There is room for a key that is there already, and for one more if there are fewer than `room`.
-    theorem may_set(h: Holds(n, homes, room, r, m), k: u64, fits: m.size() < room ∨ m.get(k).is_some()): (if h.table.get(k).is_some() { h.table.count } else { h.table.count + 1 }) <= room {
+    theorem may_set(
+        h: Holds(n, homes, room, r, m), k: u64,
+        fits: m.size() < room ∨ m.get(k).is_some(),
+    ): (if h.table.get(k).is_some() { h.table.count } else { h.table.count + 1 }) <= room {
         have fits_now: h.table.count <= room := h.table.known.fits;
-        have found: h.table.get(k) = m.get(k) := h.table.get_map(k).trans(cong(λ(m: FinMap<u64, u64>) => m.get(k), _, _, h.means));
+        have found: h.table.get(k) = m.get(k) :=
+            h.table.get_map(k).trans(cong(λ(m: FinMap<u64, u64>) => m.get(k), _, _, h.means));
         rw(found);
         match fits {
             Inl(less) => {
@@ -285,47 +453,73 @@ namespace Holds({ n, homes: u64 }, { room: Nat }, { r: Rows(n) }, { m: FinMap<u6
             Inr(there) => {
                 rw(there);
                 fits_now
-            }
+            },
         }
     }
 
-    theorem set(h: Holds(n, homes, room, r, m), k, v: u64, fits: m.size() < room ∨ m.get(k).is_some()): (Rows::set(r, homes, k, v)).fst = m.get(k) ∧ Holds(n, homes, room, (Rows::set(r, homes, k, v)).snd, m.insert(k, v)) {
-        ⟨h.get(k), Holds::mk((Table::put(h.table, k, v, h.may_set(k, fits))).snd, r.same_set(h.table, h.shows, k, v, h.may_set(k, fits)), (h.table.map_put(k, v, h.may_set(k, fits))).right.trans(cong(λ(m: FinMap<u64, u64>) => m.insert(k, v), _, _, h.means)))⟩
+    theorem set(h: Holds(n, homes, room, r, m), k, v: u64, fits: m.size() < room ∨ m.get(k).is_some()):
+        Rows::set(r, homes, k, v).fst = m.get(k) ∧ Holds(n, homes, room, Rows::set(r, homes, k, v).snd, m.insert(k, v))
+    {
+        ⟨h.get(k), Holds::mk(Table::put(h.table, k, v, h.may_set(k, fits)).snd, r.same_set(h.table, h.shows, k, v, h.may_set(k, fits)), h.table.map_put(k, v, h.may_set(k, fits)).right.trans(cong(λ(m: FinMap<u64, u64>) => m.insert(k, v), _, _, h.means)))⟩
     }
 
-    theorem remove(h: Holds(n, homes, room, r, m), k: u64): (Rows::remove(r, homes, k)).fst = m.get(k) ∧ Holds(n, homes, room, (Rows::remove(r, homes, k)).snd, m.remove(k)) {
-        ⟨h.get(k), Holds::mk((Table::remove(h.table, k)).snd, r.same_removed(h.table, h.shows, k), (h.table.map_remove(k)).right.trans(cong(λ(m: FinMap<u64, u64>) => m.remove(k), _, _, h.means)))⟩
+    theorem remove(h: Holds(n, homes, room, r, m), k: u64):
+        Rows::remove(r, homes, k).fst = m.get(k) ∧ Holds(n, homes, room, Rows::remove(r, homes, k).snd, m.remove(k))
+    {
+        ⟨h.get(k), Holds::mk(Table::remove(h.table, k).snd, r.same_removed(h.table, h.shows, k), h.table.map_remove(k).right.trans(cong(λ(m: FinMap<u64, u64>) => m.remove(k), _, _, h.means)))⟩
     }
 
     // How many entries there are after a change.
-    theorem size_set(h: Holds(n, homes, room, r, m), k, v: u64, fits: m.size() < room ∨ m.get(k).is_some()): (m.insert(k, v)).size() = (if m.get(k).is_some() { m.size() } else { m.size() + 1 }) {
-        let after := (Table::put(h.table, k, v, h.may_set(k, fits))).snd;
-        have found: h.table.get(k) = m.get(k) := h.table.get_map(k).trans(cong(λ(m: FinMap<u64, u64>) => m.get(k), _, _, h.means));
-        have counted: after.count = (m.insert(k, v)).size() := after.size_map.trans(cong(FinMap::size, _, _, (h.table.map_put(k, v, h.may_set(k, fits))).right.trans(cong(λ(m: FinMap<u64, u64>) => m.insert(k, v), _, _, h.means))));
-        have counts: (after.count = if m.get(k).is_some() { m.size() } else { m.size() + 1 }) := same_two(λ(o: Option<u64>)(c: ℕ) => if o.is_some() { c } else { c + 1 }, found, h.count);
+    theorem size_set(
+        h: Holds(n, homes, room, r, m),
+        k, v: u64,
+        fits: m.size() < room ∨ m.get(k).is_some(),
+    ): m.insert(k, v).size() = (if m.get(k).is_some() { m.size() } else { m.size() + 1 }) {
+        let after := Table::put(h.table, k, v, h.may_set(k, fits)).snd;
+        have found: h.table.get(k) = m.get(k) :=
+            h.table.get_map(k).trans(cong(λ(m: FinMap<u64, u64>) => m.get(k), _, _, h.means));
+        have counted: after.count = m.insert(k, v).size() :=
+            after.size_map.trans(cong(FinMap::size, _, _, h.table.map_put(k, v, h.may_set(k, fits)).right.trans(cong(λ(m: FinMap<u64, u64>) => m.insert(k, v), _, _, h.means))));
+        have counts: (after.count = if m.get(k).is_some() { m.size() } else { m.size() + 1 }) :=
+            same_two(λ(o: Option<u64>) (c: ℕ) => if o.is_some() { c } else { c + 1 }, found, h.count);
         Eq::trans(counted, counts)
     }
 
-    theorem size_removed(h: Holds(n, homes, room, r, m), k: u64): (m.remove(k)).size() = (if m.get(k).is_some() { m.size() - 1 } else { m.size() }) {
-        let after := (Table::remove(h.table, k)).snd;
-        have found: h.table.get(k) = m.get(k) := h.table.get_map(k).trans(cong(λ(m: FinMap<u64, u64>) => m.get(k), _, _, h.means));
-        have counted: after.count = (m.remove(k)).size() := after.size_map.trans(cong(FinMap::size, _, _, (h.table.map_remove(k)).right.trans(cong(λ(m: FinMap<u64, u64>) => m.remove(k), _, _, h.means))));
-        have counts: (after.count = if m.get(k).is_some() { m.size() - 1 } else { m.size() }) := same_two(λ(o: Option<u64>)(c: ℕ) => if o.is_some() { c - 1 } else { c }, found, h.count);
+    theorem size_removed(h: Holds(n, homes, room, r, m), k: u64):
+        m.remove(k).size() = (if m.get(k).is_some() { m.size() - 1 } else { m.size() })
+    {
+        let after := Table::remove(h.table, k).snd;
+        have found: h.table.get(k) = m.get(k) :=
+            h.table.get_map(k).trans(cong(λ(m: FinMap<u64, u64>) => m.get(k), _, _, h.means));
+        have counted: after.count = m.remove(k).size() :=
+            after.size_map.trans(cong(FinMap::size, _, _, h.table.map_remove(k).right.trans(cong(λ(m: FinMap<u64, u64>) => m.remove(k), _, _, h.means))));
+        have counts: (after.count = if m.get(k).is_some() { m.size() - 1 } else { m.size() }) :=
+            same_two(λ(o: Option<u64>) (c: ℕ) => if o.is_some() { c - 1 } else { c }, found, h.count);
         Eq::trans(counted, counts)
     }
 
     // There are never more than there is room for.
-    theorem size_fits(h: Holds(n, homes, room, r, m)): m.size() <= room { eq_subst_l(λ(c: ℕ) => c <= room, h.count, h.table.known.fits) }
+    theorem size_fits(h: Holds(n, homes, room, r, m)): m.size() <= room {
+        eq_subst_l(λ(c: ℕ) => c <= room, h.count, h.table.known.fits)
+    }
 
     // Rows with the same words hold the same.
-    theorem of_words(h: Holds(n, homes, room, r, m), r2: Rows(n), same: r2.words = r.words): Holds(n, homes, room, r2, m) { Holds::mk(h.table, cong(λ(xs: List<u64>) => List::first_of(λ i => three(xs, 3 * i), n.toNat()), _, _, same).trans(h.shows), h.means) }
+    theorem of_words(
+        h: Holds(n, homes, room, r, m),
+        r2: Rows(n),
+        same: r2.words = r.words,
+    ): Holds(n, homes, room, r2, m) {
+        Holds::mk(h.table, cong(λ(xs: List<u64>) => List::first_of(λ i => three(xs, 3 * i), n.toNat()), _, _, same).trans(h.shows), h.means)
+    }
 
     // Where a key has a value, there is an entry.
     theorem some_there(h: Holds(n, homes, room, r, m), k: u64, there: m.get(k).is_some()): 0 < m.size() {
         let t := h.table;
         let p := place(homes.toNat(), k);
-        have found: t.entries().lookup(p).is_some() := cong(λ(o: Option<u64>) => o.is_some(), _, _, t.read_entries(k).symm.trans(t.get_map(k).trans(cong(λ(m: FinMap<u64, u64>) => m.get(k), _, _, h.means)))).trans(there);
-        have length: t.entries().len() = Succ(t.entries().without(p).len()) := by rw(List::len_without(p, t.entries(), t.ordered), found);
+        have found: t.entries().lookup(p).is_some() :=
+            cong(λ(o: Option<u64>) => o.is_some(), _, _, t.read_entries(k).symm.trans(t.get_map(k).trans(cong(λ(m: FinMap<u64, u64>) => m.get(k), _, _, h.means)))).trans(there);
+        have length: t.entries().len() = Succ(t.entries().without(p).len()) :=
+            by rw(List::len_without(p, t.entries(), t.ordered), found);
         have size: m.size() = Succ(t.entries().without(p).len()) := h.count.symm.trans(t.size.symm.trans(length));
         rw(size);
         by omega

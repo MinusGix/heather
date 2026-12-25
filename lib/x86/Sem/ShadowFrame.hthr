@@ -74,7 +74,9 @@ namespace ShadowFrame {
     }
 
     // `shows d`, but either answer in a task switch.
-    fn showsOutsideTask(d: Choice) → Sem(Bool) { if beq((<- Sem::regs).tr.selector.index, (<- Sem::startRegs).tr.selector.index) { Sem::shows(d) } else { Sem::anyBool } }
+    fn showsOutsideTask(d: Choice) → Sem(Bool) {
+        if beq((<- Sem::regs).tr.selector.index, (<- Sem::startRegs).tr.selector.index) { Sem::shows(d) } else { Sem::anyBool }
+    }
 
     // The token and a frame should fit in one aligned block of 32 bytes, which not every processor
     // checks.
@@ -93,7 +95,8 @@ namespace ShadowFrame {
         let caller := Segmentation::instructionStart(old);
         let pad := ControlFlow::storeShadow(ssp - bv(4, 64), bv(0, 32));
         <- if ssp.bit(2) { pad } else if claimed { pad.maybe() } else { Sem::whenShown(Choice::shadowPaddedAlways, pad) };
-        let slot: Bits(64) → Bits(64) → Sem(DataMove(64)) := λ offset v => { Sem::pure(DataMove(src = MoveSource::value(v), dst = (<- ControlFlow::locateShadow(top + offset, 8, AccessKind::shadowWrite)))) };
+        let slot: Bits(64) → Bits(64) → Sem(DataMove(64)) :=
+            λ offset v => { Sem::pure(DataMove(src = MoveSource::value(v), dst = (<- ControlFlow::locateShadow(top + offset, 8, AccessKind::shadowWrite)))) };
         <- Access::storeFrame((<- showsOutsideTask(Choice::shadowFramePushedInOrder)), [slot(bv(16, 64), info.append(old.cs.selector.toBits())), slot(bv(8, 64), caller), slot(bv(0, 64), old.ssp)], Sem::pure(()));
         ControlFlow::addSsp(top - ssp)
     }
@@ -114,12 +117,15 @@ namespace ShadowFrame {
     // SYSRET leaves the kernel's segment in place.
     fn leavesUser(old: Regs) → Sem(Bool) {
         let leaves := Regs::inUserMode(old) && (! Regs::inUserMode((<- Sem::regs)));
-        let odd := (! old.efer.lma) && bne(old.ss.dpl, Segment::ring3) && (! (<- Sem::quirk(Quirk::sysretKeepsStackSegment)));
+        let odd :=
+            (! old.efer.lma) && bne(old.ss.dpl, Segment::ring3) && (! (<- Sem::quirk(Quirk::sysretKeepsStackSegment)));
         if leaves && odd { Sem::anyBool } else { Sem::pure(leaves) }
     }
 
     // In virtual-8086 mode a shadow stack that is enabled may count.
-    fn hadShadow(old: Regs) → Sem(Bool) { if Regs::shadowEnabled(old) && Regs::inV86Mode(old) { Sem::anyBool } else { Sem::pure(Regs::shadowActive(old)) } }
+    fn hadShadow(old: Regs) → Sem(Bool) {
+        if Regs::shadowEnabled(old) && Regs::inV86Mode(old) { Sem::anyBool } else { Sem::pure(Regs::shadowActive(old)) }
+    }
 
     // After a call or interrupt, which may name a `dedicated` stack, and may save the user SSP from
     // virtual-8086 mode.
@@ -148,7 +154,7 @@ namespace ShadowFrame {
 record ShadowFrame {
     cs: Bits(64),
     caller: Bits(64),
-    ssp: Bits(64)
+    ssp: Bits(64),
 }
 
 namespace ShadowFrame {
@@ -159,7 +165,9 @@ namespace ShadowFrame {
         Sem::pure(ShadowFrame(cs = pair.fst, caller = pair.snd.fst, ssp = pair.snd.snd))
     }
 
-    fn returnsTo(f: ShadowFrame, new: Regs, info: Bits(48)) → Bool { beq(f.cs, info.append(new.cs.selector.toBits())) && beq(f.caller, Segmentation::instructionStart(new)) }
+    fn returnsTo(f: ShadowFrame, new: Regs, info: Bits(48)) → Bool {
+        beq(f.cs, info.append(new.cs.selector.toBits())) && beq(f.caller, Segmentation::instructionStart(new))
+    }
 
     // The stack top saved in a frame that must match the return address in `new`.
     fn popShadowFrame(new: Regs, info: Bits(48)) → Sem(Bits(64)) {
@@ -189,20 +197,20 @@ namespace ShadowFrame {
 
 inductive FarReturn {
     ret,
-    iret
+    iret,
 }
 
 namespace FarReturn {
     fn position(x: FarReturn) → ℕ {
         match x {
             ret => 0,
-            iret => 1
+            iret => 1,
         }
     }
 }
 
 instance DecidableEq<FarReturn> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace ShadowFrame {

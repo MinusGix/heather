@@ -15,15 +15,17 @@ namespace Native {
         loops: ℕ,
         calls: ℕ,
         branches: ℕ,
-        stores: ℕ
+        stores: ℕ,
     }
 
-    fn Counts::plus(a, b: Counts) → Counts { Counts::mk(a.loops + b.loops, a.calls + b.calls, a.branches + b.branches, a.stores + b.stores) }
+    fn Counts::plus(a, b: Counts) → Counts {
+        Counts::mk(a.loops + b.loops, a.calls + b.calls, a.branches + b.branches, a.stores + b.stores)
+    }
 
     fn stores_in(o: Op) → ℕ {
         match o {
             store(_) => 1,
-            _ => 0
+            _ => 0,
         }
     }
 
@@ -34,7 +36,7 @@ namespace Native {
             branch(_, _, _, _, _) with (yes, no) => Counts::mk(0, 0, 1, 0).plus(yes.plus(no)),
             block(_, _, _, _, _) with (first, then) => first.plus(then),
             repeat(_, _, _, _, _) with (body) => Counts::mk(1, 0, 0, 0).plus(body),
-            call(_, _, _, _, _) => Counts::mk(0, 1, 0, 0)
+            call(_, _, _, _, _) => Counts::mk(0, 1, 0, 0),
         }
     }
 
@@ -113,7 +115,13 @@ fn trade_first(xs, ys: List<u8>, a: 0 < xs.len(), b: 0 < ys.len()) → List<u8> 
 fn trade_first::native → Native(trade_first) { by read }
 
 // An equation changes the type that the buffer has. The buffer stays.
-fn fill_twice(xs: List<u8>, n, m: u64, same: n.toNat() = m.toNat(), room: n.toNat() <= xs.len(), v: u8) → u8 × Buffer(u8, m.toNat()) {
+fn fill_twice(
+    xs: List<u8>,
+    n, m: u64,
+    same: n.toNat() = m.toNat(),
+    room: n.toNat() <= xs.len(),
+    v: u8,
+) → u8 × Buffer(u8, m.toNat()) {
     let mut to := Buffer::mk(xs, room);
     for i in n {
         to[i] := v;
@@ -147,7 +155,7 @@ fn mark_end::native → Native(mark_end) { by read }
 // and isn't in the code.
 inductive Order {
     last,
-    then(rest: Order)
+    then(rest: Order),
 }
 
 fn in_order(s: Order) → u64 → u64 → Bool {
@@ -155,8 +163,8 @@ fn in_order(s: Order) → u64 → u64 → Bool {
         last => λ x y => x < y,
         then(rest) => λ x y => match rest {
             last => if x < y { x == 3 } else { y == 7 },
-            then(_) => y < x
-        }
+            then(_) => y < x,
+        },
     }
 }
 
@@ -176,13 +184,14 @@ fn above_least::native → Native(above_least) { by read }
 fn at_three(x, y: u64) → Bool {
     match 3 {
         0 => if x < y { x == 3 } else { y == 7 },
-        _ + 1 => y < x
+        _ + 1 => y < x,
     }
 }
 
 fn at_three::native → Native(at_three) { by read }
 
 // ## Once each
+
 theorem sum_once: Native::counts(sum::native) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
 
 // The loop's end, and which half goes on. A division by 2 needs no test.

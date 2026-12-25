@@ -28,8 +28,15 @@ struct RawVec<A> {
 }
 
 // # A larger block
+
 // The first `n` items go there. The old block isn't used after that.
-fn moved_over<A>(room: ℕ, old: Slots<A, room>, n, more: ℕ, fits: n <= more, filled: ∀ i < n, old.Written(i)) → Slots<A, more> {
+fn moved_over<A>(
+    room: ℕ,
+    old: Slots<A, room>,
+    n, more: ℕ,
+    fits: n <= more,
+    filled: ∀ i < n, old.Written(i),
+) → Slots<A, more> {
     let mut new := Slots::new<A, more>();
     for i in n {
         new.set(i, old.get(i, filled(i, by omega)), by omega);
@@ -37,9 +44,14 @@ fn moved_over<A>(room: ℕ, old: Slots<A, room>, n, more: ℕ, fits: n <= more, 
     new
 }
 
-theorem moved_over_look<A>(room: ℕ, old: Slots<A, room>, n, more: ℕ, fits: n <= more, filled: ∀ i < n, old.Written(i), j: ℕ, low: j < n): moved_over(room, old, n, more, fits, filled).look(j) = old.look(j) {
+theorem moved_over_look<A>(
+    room: ℕ, old: Slots<A, room>, n, more: ℕ, fits: n <= more, filled: ∀ i < n, old.Written(i), j: ℕ,
+    low: j < n,
+): moved_over(room, old, n, more, fits, filled).look(j) = old.look(j) {
     have all := Loop::keeps(
-        moved_over::loop(room, old, n, more, fits, filled), λ i new => ∀ j < i, new.look(j) = old.look(j), (0, Slots::new<A, more>()),
+        moved_over::loop(room, old, n, more, fits, filled),
+        λ i new => ∀ j < i, new.look(j) = old.look(j),
+        (0, Slots::new<A, more>()),
         Q = λ new => ∀ j < n, new.look(j) = old.look(j),
         start = λ j none => false_elim(by omega),
         round = λ i new more_ so_far j low => {
@@ -47,17 +59,22 @@ theorem moved_over_look<A>(room: ℕ, old: Slots<A, room>, n, more: ℕ, fits: n
             if last: j = i {
                 rw(last);
                 Slots::look_get(old, i, _).symm
-            } else { so_far(j, by omega) }
+            } else {
+                so_far(j, by omega)
+            }
         },
-        end = λ new so_far => so_far
+        end = λ new so_far => so_far,
     );
     all(j, low)
 }
 
 // # The vector
+
 namespace RawVec<A> {
     // Room for `n` items. Nobody is asked for more before they are there.
-    fn with_room(n: ℕ) → RawVec<A> { RawVec { room: n, places: Slots::new<A, n>(), used: 0, fits: by omega, filled: λ i none => false_elim(by omega) } }
+    fn with_room(n: ℕ) → RawVec<A> {
+        RawVec { room: n, places: Slots::new<A, n>(), used: 0, fits: by omega, filled: λ i none => false_elim(by omega) }
+    }
 
     // Takes nothing yet.
     fn new() → RawVec<A> { with_room(0) }
@@ -141,7 +158,9 @@ namespace RawVec<A> {
             let last := self.at(self.used - 1, by omega);
             self := self.first(self.used - 1, by omega);
             Some(last)
-        } else { None }
+        } else {
+            None
+        }
     }
 
     fn extend(self: &mut RawVec<A>, xs: List<A>) {
@@ -176,17 +195,24 @@ fn RawVec::set<A>(v: &mut RawVec<A>, i: ℕ, x: A, low: i < v.used) {
 // `v[i]` and `v[i] := x`. `omega` finds that `i` is in range.
 instance<A, I: Operator::Position> Operator::Index<RawVec<A>, I, A> {
     within := λ v i => I.position(i) < v.used,
-    get := λ v i low => v.at(I.position(i), low)
+    get := λ v i low => v.at(I.position(i), low),
 }
 
 instance<A, I: Operator::Position> Operator::Store<RawVec<A>, I, A> {
     room := λ v i => I.position(i) < v.used,
-    put := λ v i x low => RawVec::set(v, I.position(i), x, low)
+    put := λ v i x low => RawVec::set(v, I.position(i), x, low),
 }
 
 // # What it stands for
+
 // A list of the same length with the same items is the one that the places stand for. All of the theorems below use this.
-theorem items_are<A>(look: ℕ → Option<A>, n: ℕ, filled: ∀ i < n, look(i).is_some().IsTrue(), xs: List<A>, long: xs.len() = n, same: ∀ i < n, xs.get(i) = look(i)): items_of(look, n) = xs {
+theorem items_are<A>(
+    look: ℕ → Option<A>, n: ℕ,
+    filled: ∀ i < n, look(i).is_some().IsTrue(),
+    xs: List<A>,
+    long: xs.len() = n,
+    same: ∀ i < n, xs.get(i) = look(i),
+): items_of(look, n) = xs {
     have ⟨length, there⟩ := items_nth(look, n, filled);
     ext_nth(items_of(look, n), xs, length.trans(long.symm), λ i low => {
         have below: i < n := by omega;
@@ -195,7 +221,11 @@ theorem items_are<A>(look: ℕ → Option<A>, n: ℕ, filled: ∀ i < n, look(i)
 }
 
 namespace RawVec<A> {
-    theorem all_there(v: RawVec<A>): v.view().items.len() = v.used ∧ ∀ i < v.used, v.view().items.get(i) = v.places.look(i) { items_nth(v.places.look, v.used, v.filled) }
+    theorem all_there(v: RawVec<A>):
+        v.view().items.len() = v.used ∧ ∀ i < v.used, v.view().items.get(i) = v.places.look(i)
+    {
+        items_nth(v.places.look, v.used, v.filled)
+    }
 
     theorem view_new: new<A>().view() = Vec::new() { Refl() }
 
@@ -203,11 +233,14 @@ namespace RawVec<A> {
 
     theorem view_len(v: RawVec<A>): v.len() = v.view().len() { v.all_there.left.symm }
 
-    theorem view_grow(v: RawVec<A>, more: ℕ, fits: v.used <= more): v.grow(more, fits).view() = v.view() { cong(Vec::mk, _, _, same_items(_, _, v.used, λ i low => moved_over_look(v.room, v.places, v.used, more, fits, v.filled, i, low))) }
+    theorem view_grow(v: RawVec<A>, more: ℕ, fits: v.used <= more): v.grow(more, fits).view() = v.view() {
+        cong(Vec::mk, _, _, same_items(_, _, v.used, λ i low => moved_over_look(v.room, v.places, v.used, more, fits, v.filled, i, low)))
+    }
 
     theorem view_put(v: RawVec<A>, x: A, free: v.used < v.room): v.put(x, free).view().items = v.view().items ++ [x] {
         let look := Slots::set(v.places, v.used, x, free).look;
-        have last: look(v.used) = Some(x) := Slots::look_set(v.places, v.used, x, free, v.used).trans(Condition::taken((Refl(): v.used = v.used)));
+        have last: look(v.used) = Some(x) :=
+            Slots::look_set(v.places, v.used, x, free, v.used).trans(Condition::taken((Refl(): v.used = v.used)));
         have others: items_of(look, v.used) = items_of(v.places.look, v.used) := same_items(_, _, v.used, λ i low => {
             have not: ¬(i = v.used) := λ same => by omega;
             Slots::look_set(v.places, v.used, x, free, i).trans(Condition::skipped(not))
@@ -225,25 +258,33 @@ namespace RawVec<A> {
         v.view() = plain
     } {
         rw(RawVec::push);
-        if free: v.used < v.room { cong(Vec::mk, _, _, v.view_put(x, free)) } else {
+        if free: v.used < v.room {
+            cong(Vec::mk, _, _, v.view_put(x, free))
+        } else {
             let bigger := v.grow(v.room + (v.room + 4), at_most_that(v.less_than_twice));
             have same: bigger.view() = v.view() := v.view_grow(_, _);
             cong(Vec::mk, _, _, bigger.view_put(x, v.less_than_twice).trans(cong(λ w => w.items ++ [x], _, _, same)))
         }
     }
 
-    theorem view_at(v: RawVec<A>, i: ℕ, low: i < v.used): v.view().get(i) = Some(v.at(i, low)) { v.all_there.right(i, low).trans(Slots::look_get(v.places, i, v.filled(i, low))) }
+    theorem view_at(v: RawVec<A>, i: ℕ, low: i < v.used): v.view().get(i) = Some(v.at(i, low)) {
+        v.all_there.right(i, low).trans(Slots::look_get(v.places, i, v.filled(i, low)))
+    }
 
     theorem view_get(v: RawVec<A>, i: ℕ): v.get(i) = v.view().get(i) {
         rw(RawVec::get);
-        if low: i < v.used { v.view_at(i, low).symm } else {
+        if low: i < v.used {
+            v.view_at(i, low).symm
+        } else {
             have ⟨long, _⟩ := v.all_there;
             list_nth_past_none(v.view().items, i, by omega).symm
         }
     }
 
     // **`v[i] := x` changes item `i` and no other.**
-    theorem view_set(v: RawVec<A>, i: ℕ, x: A, low: i < v.used, low_too: i < v.view().len()): RawVec::set(v, i, x, low).view().items = put_at(v.view().items, i, x, low_too) {
+    theorem view_set(v: RawVec<A>, i: ℕ, x: A, low: i < v.used, low_too: i < v.view().len()):
+        RawVec::set(v, i, x, low).view().items = put_at(v.view().items, i, x, low_too)
+    {
         let new := RawVec::set(v, i, x, low);
         have ⟨long, there⟩ := v.all_there;
         items_are(new.places.look, v.used, new.filled, _, length_replace(v.view().items, i, x).trans(long), λ j below => {
@@ -265,7 +306,9 @@ namespace RawVec<A> {
         v.view() = plain
     } {
         rw(RawVec::truncate);
-        if fewer: n < v.used { cong(Vec::mk, _, _, v.view_first(n, at_most_that(fewer))) } else {
+        if fewer: n < v.used {
+            cong(Vec::mk, _, _, v.view_first(n, at_most_that(fewer)))
+        } else {
             have ⟨long, _⟩ := v.all_there;
             cong(Vec::mk, _, _, seg_take_all(v.view().items, n, by omega).symm)
         }
@@ -290,8 +333,10 @@ namespace RawVec<A> {
             let x := v.at(v.used - 1, by omega);
             have is: v.places.look(v.used - 1) = Some(x) := Slots::look_get(v.places, v.used - 1, _);
             have next: v.used = Succ(v.used - 1) := by omega;
-            have all: v.view().items = items_of(v.places.look, v.used - 1) ++ [x] := cong(items_of(v.places.look), _, _, next).trans(items_next(v.places.look, v.used - 1, x, is));
-            have split: v.view().items.split_last() = (items_of(v.places.look, v.used - 1), Some(x)) := cong(List::split_last, _, _, all).trans(List::split_last_append(_, x));
+            have all: v.view().items = items_of(v.places.look, v.used - 1) ++ [x] :=
+                cong(items_of(v.places.look), _, _, next).trans(items_next(v.places.look, v.used - 1, x, is));
+            have split: v.view().items.split_last() = (items_of(v.places.look, v.used - 1), Some(x)) :=
+                cong(List::split_last, _, _, all).trans(List::split_last_append(_, x));
             ⟨cong(λ s => s.snd, _, _, split).symm, cong(λ s => Vec::mk(s.fst), _, _, split).symm⟩
         } else {
             have none: v.used = 0 := by omega;
@@ -317,16 +362,29 @@ namespace RawVec<A> {
         plain.extend(xs);
         v.view() = plain
     } {
-        have all: extend(v, xs).view().items ++ [] = v.view().items ++ xs := Loop::each_same(extend::loop, Refl(), λ rest w => w.view().items ++ rest, λ x rest w => {
-            have one: push(w, x).view().items = w.view().items ++ [x] := cong(λ p => p.items, _, _, w.view_push(x));
-            cong(λ ys => ys ++ rest, _, _, one).trans(append_assoc(w.view().items, [x], rest))
-        }, xs, v);
+        have all: extend(v, xs).view().items ++ [] = v.view().items ++ xs := Loop::each_same(
+            extend::loop,
+            Refl(),
+            λ rest w => w.view().items ++ rest,
+            λ x rest w => {
+                have one: push(w, x).view().items = w.view().items ++ [x] := cong(λ p => p.items, _, _, w.view_push(x));
+                cong(λ ys => ys ++ rest, _, _, one).trans(append_assoc(w.view().items, [x], rest))
+            },
+            xs,
+            v,
+        );
         cong(Vec::mk, _, _, append_nil(_).symm.trans(all))
     }
 }
 
 // **`v[i]` is the same item,** also if the `Vec` and the place were computed in another way.
-theorem RawVec::same_item<A>(v: RawVec<A>, w: Vec<A>, i, j: ℕ, there: v.view() = w, place: i = j, low: i < v.len(), low_too: j < w.len()): v.at(i, low) = w[j] {
+theorem RawVec::same_item<A>(
+    v: RawVec<A>, w: Vec<A>, i, j: ℕ,
+    there: v.view() = w,
+    place: i = j,
+    low: i < v.len(),
+    low_too: j < w.len(),
+): v.at(i, low) = w[j] {
     have one: v.view().get(i) = Some(v.at(i, low)) := v.view_at(i, low);
     have two: w.get(j) = Some(w[j]) := w.get_at(j, low_too);
     have both: v.view().get(i) = w.get(j) := {

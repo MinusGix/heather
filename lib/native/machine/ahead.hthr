@@ -25,20 +25,20 @@ namespace Native {
     // A place in a buffer, by the numbers of two values: the buffer and the index.
     struct Spot {
         buffer: ℕ,
-        index: ℕ
+        index: ℕ,
     }
 
     fn is_at_spot(x: Spot, xs: List<Spot>) → Bool {
         match xs {
             [] => false,
-            [y, .._] with (rest) => way(same(x.buffer, y.buffer), way(same(x.index, y.index), true, rest), rest)
+            [y, .._] with (rest) => way(same(x.buffer, y.buffer), way(same(x.index, y.index), true, rest), rest),
         }
     }
 
     // The places whose address is worked out first.
     struct Ahead {
         loads: List<Spot>,
-        stores: List<Spot>
+        stores: List<Spot>,
     }
 
     fn no_access → Ahead { Ahead::mk([], []) }
@@ -47,14 +47,14 @@ namespace Native {
     fn label_number({ outs: Ways }, { us: List<Ty> }, l: In<List<Ty>>(outs, us)) → ℕ {
         match l {
             here(_, _) => 0,
-            there(_, _, _, _) with (ih) => Succ(ih)
+            there(_, _, _, _) with (ih) => Succ(ih),
         }
     }
 
     fn value_numbers({ ts: Scope }, us: List<Ty>) → Places(ts, us) → List<ℕ> {
         match us {
             [] => λ _ => [],
-            [_, .._] with (rest) => λ xs => [xs.fst.n, ..rest(xs.snd)]
+            [_, .._] with (rest) => λ xs => [xs.fst.n, ..rest(xs.snd)],
         }
     }
 
@@ -64,9 +64,9 @@ namespace Native {
             store(_) => λ xs => Spot::mk(xs.fst.n, xs.snd.fst.n),
             lanes(_, o) => match o {
                 store_lanes(_) => λ xs => Spot::mk(xs.fst.n, xs.snd.fst.n),
-                _ => λ _ => Spot::mk(0, 0)
+                _ => λ _ => Spot::mk(0, 0),
             },
-            _ => λ _ => Spot::mk(0, 0)
+            _ => λ _ => Spot::mk(0, 0),
         }
     }
 
@@ -74,11 +74,12 @@ namespace Native {
         match o {
             load(_) => is_at_spot(x, a.loads),
             store(_) => is_at_spot(x, a.stores),
-            _ => false
+            _ => false,
         }
     }
 
     // ## Where a value comes from
+
     // A store gives its buffer a new number, and so does a label to what comes there. For each
     // number, the one that it had at first in this round.
     fn First → Sort { ℕ → ℕ }
@@ -88,13 +89,13 @@ namespace Native {
     // What a jump passes on, by the first numbers.
     struct Jump {
         label: ℕ,
-        passed: List<ℕ>
+        passed: List<ℕ>,
     }
 
     fn jumps_to(js: List<Jump>, l: ℕ) → List<List<ℕ>> {
         match js {
             [] => [],
-            [j, .._] with (rest) => way(same(j.label, l), [j.passed, ..rest], rest)
+            [j, .._] with (rest) => way(same(j.label, l), [j.passed, ..rest], rest),
         }
     }
 
@@ -104,15 +105,15 @@ namespace Native {
             [] => [],
             [j, .._] with (rest) => match j.label {
                 0 => rest,
-                l + 1 => [Jump::mk(l, j.passed), ..rest]
-            }
+                l + 1 => [Jump::mk(l, j.passed), ..rest],
+            },
         }
     }
 
     fn all_pass(ways: List<List<ℕ>>, p, n: ℕ) → Bool {
         match ways {
             [] => true,
-            [xs, .._] with (rest) => way(same(nth_place(xs)(p), n), rest, false)
+            [xs, .._] with (rest) => way(same(nth_place(xs)(p), n), rest, false),
         }
     }
 
@@ -124,22 +125,23 @@ namespace Native {
             [x, .._] with (rest) => λ p => {
                 let more := rest(Succ(p));
                 way(all_pass(ways, p, x), comes_from(more, n + p, x), more)
-            }
+            },
         }
     }
 
     fn after_label(ways: List<List<ℕ>>, n: ℕ, first: First) → First {
         match ways {
             [] => first,
-            [xs, .._] => params_from(ways, n, first, xs)(0)
+            [xs, .._] => params_from(ways, n, first, xs)(0),
         }
     }
 
     // ## What a loop does in a round
+
     // A load or a store: its own numbers, and the first ones.
     struct Access {
         own: Spot,
-        first: Spot
+        first: Spot,
     }
 
     // The longest way through it, its loads and stores, and its jumps. A loop inside it, or a
@@ -148,7 +150,7 @@ namespace Native {
         length: ℕ,
         loads: List<Access>,
         stores: List<Access>,
-        jumps: List<Jump>
+        jumps: List<Jump>,
     }
 
     fn too_long → ℕ { 100 }
@@ -159,33 +161,36 @@ namespace Native {
         match o {
             load(_) => Round::mk(Succ(r.length), [x, ..r.loads], r.stores, r.jumps),
             store(_) => Round::mk(Succ(r.length), r.loads, [x, ..r.stores], r.jumps),
-            _ => Round::mk(Succ(r.length), r.loads, r.stores, r.jumps)
+            _ => Round::mk(Succ(r.length), r.loads, r.stores, r.jumps),
         }
     }
 
-    fn both_parts(length: ℕ, a, b: Round) → Round { Round::mk(length, a.loads ++ b.loads, a.stores ++ b.stores, a.jumps ++ b.jumps) }
+    fn both_parts(length: ℕ, a, b: Round) → Round {
+        Round::mk(length, a.loads ++ b.loads, a.stores ++ b.stores, a.jumps ++ b.jumps)
+    }
 
     fn is_put(o: Op) → Bool {
         match o {
             store(_) => true,
             lanes(_, o) => match o {
                 store_lanes(_) => true,
-                _ => false
+                _ => false,
             },
-            _ => false
+            _ => false,
         }
     }
 
     fn all_first(first: First, ns: List<ℕ>) → List<ℕ> {
         match ns {
             [] => [],
-            [n, .._] with (rest) => [first(n), ..rest]
+            [n, .._] with (rest) => [first(n), ..rest],
         }
     }
 
     fn round_of({ outs: Ways }, { ts: Scope }, c: Native::Code(outs, ts)) → First → Round {
         match c {
-            jump(_, _, us, l, xs) => λ first => Round::mk(1, [], [], [Jump::mk(label_number(l), all_first(first, value_numbers(us)(xs)))]),
+            jump(_, _, us, l, xs) =>
+                λ first => Round::mk(1, [], [], [Jump::mk(label_number(l), all_first(first, value_numbers(us)(xs)))]),
             set(_, ts, o, xs, _) with (rest) => λ first => {
                 let own := spot_of(o)(xs);
                 let here := Spot::mk(first(own.buffer), first(own.index));
@@ -202,11 +207,12 @@ namespace Native {
                 both_parts(a.length + b.length, Round::mk(a.length, a.loads, a.stores, jumps_out(a.jumps)), b)
             },
             repeat(_, _, _, _, _) => λ _ => long_round,
-            call(_, _, _, _, _) => λ _ => long_round
+            call(_, _, _, _, _) => λ _ => long_round,
         }
     }
 
     // ## The pairs
+
     // This store writes where the load `x` reads in the next round: a jump back passes the same
     // buffer on, and the index of the store for the index of the load. `n` is the number of the
     // loop's first parameter. An index that stays as it is doesn't count: mostly that is a way
@@ -220,21 +226,21 @@ namespace Native {
     fn some_back(n: ℕ, x, y: Spot, backs: List<List<ℕ>>) → Bool {
         match backs {
             [] => false,
-            [b, .._] with (rest) => way(read_next(n, x, y, b), true, rest)
+            [b, .._] with (rest) => way(read_next(n, x, y, b), true, rest),
         }
     }
 
     fn some_access(pairs: Spot → Bool, ys: List<Access>) → Bool {
         match ys {
             [] => false,
-            [y, .._] with (rest) => way(pairs(y.first), true, rest)
+            [y, .._] with (rest) => way(pairs(y.first), true, rest),
         }
     }
 
     fn own_spots(pairs: Spot → Bool, xs: List<Access>) → List<Spot> {
         match xs {
             [] => [],
-            [x, .._] with (rest) => way(pairs(x.first), [x.own, ..rest], rest)
+            [x, .._] with (rest) => way(pairs(x.first), [x.own, ..rest], rest),
         }
     }
 

@@ -3,7 +3,7 @@ import std::data::map::certified_lookup;
 fn tail<A>(xs: List<A>) → List<A> {
     match xs {
         [] => [],
-        [x, ..t] => t
+        [x, ..t] => t,
     }
 }
 
@@ -39,32 +39,41 @@ theorem swap_step<A>(xs, ys: List<A>, x: A): interleave([x, ..xs], ys) = [x, ..i
 theorem join_halves<A>(xs: List<A>): interleave(halves(xs).fst, halves(xs).snd) = xs {
     match xs {
         [] => Refl(),
-        [x, ..t] with (ih) => swap_step(halves(t).snd, halves(t).fst, x).trans(cong(λ(l: List<A>) => [x, ..l], interleave(halves(t).fst, halves(t).snd), t, ih)),
+        [x, ..t] with (ih) =>
+            swap_step(halves(t).snd, halves(t).fst, x).trans(cong(λ(l: List<A>) => [x, ..l], interleave(halves(t).fst, halves(t).snd), t, ih)),
     }
 }
 
 theorem second_half<A>(xs: List<A>): array_alternate(tail(xs)) = halves(xs).snd {
     match xs {
         [] => Refl(),
-        [x, ..t] => Refl()
+        [x, ..t] => Refl(),
     }
 }
 
-theorem array_interleave<A>(xs: List<A>): interleave(array_alternate(xs), array_alternate(tail(xs))) = xs { cong(interleave(array_alternate(xs)), array_alternate(tail(xs)), halves(xs).snd, second_half(xs)).trans(join_halves(xs)) }
+theorem array_interleave<A>(xs: List<A>): interleave(array_alternate(xs), array_alternate(tail(xs))) = xs {
+    cong(interleave(array_alternate(xs)), array_alternate(tail(xs)), halves(xs).snd, second_half(xs)).trans(join_halves(xs))
+}
 
 fn twice(i: ℕ) → ℕ {
     match i {
         0 => 0,
-        k + 1 with (ih) => Succ(Succ(ih))
+        k + 1 with (ih) => Succ(Succ(ih)),
     }
 }
 
-fn Alternating<A>(xs: List<A>) → Sort { ((i: ℕ) → halves(xs).fst.get(i) = xs.get(twice(i))) × (i: ℕ) → halves(xs).snd.get(i) = xs.get(Succ(twice(i))) }
+fn Alternating<A>(xs: List<A>) → Sort {
+    ((i: ℕ) → halves(xs).fst.get(i) = xs.get(twice(i))) × (i: ℕ) → halves(xs).snd.get(i) = xs.get(Succ(twice(i)))
+}
 
-theorem even_step<A>(x: A, t: List<A>, odd: (j: ℕ) → halves(t).snd.get(j) = t.get(Succ(twice(j))), i: ℕ): halves([x, ..t]).fst.get(i) = Cons(x, t).get(twice(i)) {
+theorem even_step<A>(
+    x: A, t: List<A>,
+    odd: (j: ℕ) → halves(t).snd.get(j) = t.get(Succ(twice(j))),
+    i: ℕ,
+): halves([x, ..t]).fst.get(i) = Cons(x, t).get(twice(i)) {
     match i {
         0 => Refl(),
-        k + 1 => odd(k)
+        k + 1 => odd(k),
     }
 }
 
@@ -75,12 +84,14 @@ theorem alternating<A>(xs: List<A>): Alternating(xs) {
     }
 }
 
-theorem array_alternate_nth<A>(xs: List<A>, i: ℕ): array_alternate(xs).get(i) = xs.get(twice(i)) { alternating(xs).fst(i) }
+theorem array_alternate_nth<A>(xs: List<A>, i: ℕ): array_alternate(xs).get(i) = xs.get(twice(i)) {
+    alternating(xs).fst(i)
+}
 
 theorem array_nth_tail<A>(xs: List<A>, i: ℕ): xs.get(Succ(i)) = tail(xs).get(i) {
     match xs {
         [] => Refl(),
-        [x, ..t] => Refl()
+        [x, ..t] => Refl(),
     }
 }
 
@@ -88,14 +99,14 @@ theorem array_nth_tail<A>(xs: List<A>, i: ℕ): xs.get(Succ(i)) = tail(xs).get(i
 fn advance(p: ℕ × ℕ) → ℕ × ℕ {
     match p.fst {
         0 => (1, p.snd),
-        k + 1 => (0, Succ(p.snd))
+        k + 1 => (0, Succ(p.snd)),
     }
 }
 
 fn data_bits(n: ℕ) → ℕ × ℕ {
     match n {
         0 => (0, 0),
-        k + 1 with (ih) => advance(ih)
+        k + 1 with (ih) => advance(ih),
     }
 }
 
@@ -108,17 +119,21 @@ theorem even_bits(i: ℕ): data_bits(twice(i)) = (0, i) {
 
 theorem odd_bits(i: ℕ): data_bits(Succ(twice(i))) = (1, i) { cong(advance, data_bits(twice(i)), (0, i), even_bits(i)) }
 
-theorem array_bits(i: ℕ): (data_bits(twice(i)).fst = 0) × (data_bits(Succ(twice(i))).fst = 1) × (data_bits(Succ(twice(i))).snd = i) { (cong(λ(p: ℕ × ℕ) => p.fst, data_bits(twice(i)), (0, i), even_bits(i)), (cong(λ(p: ℕ × ℕ) => p.fst, data_bits(Succ(twice(i))), (1, i), odd_bits(i)), cong(λ(p: ℕ × ℕ) => p.snd, data_bits(Succ(twice(i))), (1, i), odd_bits(i)))) }
+theorem array_bits(i: ℕ):
+    (data_bits(twice(i)).fst = 0) × (data_bits(Succ(twice(i))).fst = 1) × (data_bits(Succ(twice(i))).snd = i)
+{
+    (cong(λ(p: ℕ × ℕ) => p.fst, data_bits(twice(i)), (0, i), even_bits(i)), (cong(λ(p: ℕ × ℕ) => p.fst, data_bits(Succ(twice(i))), (1, i), odd_bits(i)), cong(λ(p: ℕ × ℕ) => p.snd, data_bits(Succ(twice(i))), (1, i), odd_bits(i))))
+}
 
 inductive DataNatMap<A> {
     MEmpty,
-    MNode(slot: Option<A>, left: DataNatMap<A>, right: DataNatMap<A>)
+    MNode(slot: Option<A>, left: DataNatMap<A>, right: DataNatMap<A>),
 }
 
 fn branch<A>(l, r: ℕ → Option<A>, p: ℕ × ℕ) → Option<A> {
     match p.fst {
         0 => l(p.snd),
-        k + 1 => r(p.snd)
+        k + 1 => r(p.snd),
     }
 }
 
@@ -127,7 +142,7 @@ fn at_key<A>(m: DataNatMap<A>, i: ℕ) → Option<A> {
         MEmpty => None,
         MNode(o, l, r) with (il, ir) => match i {
             0 => o,
-            k + 1 => branch(il, ir, data_bits(k))
+            k + 1 => branch(il, ir, data_bits(k)),
         },
     }
 }
@@ -144,20 +159,41 @@ fn dense<A>(m: DataNatMap<A>) → List<A> {
 
 fn Exact<A>(m: DataNatMap<A>, xs: List<A>) → Sort { (i: ℕ) → at_key(m, i) = xs.get(i) }
 
-theorem left_exact<A>(x, y: A, l, r: DataNatMap<A>, t: List<A>, h: Exact(MNode(Some(x), l, r), [y, ..t]), i: ℕ): at_key(l, i) = array_alternate(t).get(i) { cong(branch(at_key(l), at_key(r)), (0, i), data_bits(twice(i)), even_bits(i)).trans(h(Succ(twice(i))).trans(array_alternate_nth(t, i).symm)) }
+theorem left_exact<A>(
+    x, y: A, l, r: DataNatMap<A>, t: List<A>,
+    h: Exact(MNode(Some(x), l, r), [y, ..t]),
+    i: ℕ,
+): at_key(l, i) = array_alternate(t).get(i) {
+    cong(branch(at_key(l), at_key(r)), (0, i), data_bits(twice(i)), even_bits(i)).trans(h(Succ(twice(i))).trans(array_alternate_nth(t, i).symm))
+}
 
-theorem right_exact<A>(x, y: A, l, r: DataNatMap<A>, t: List<A>, h: Exact(MNode(Some(x), l, r), [y, ..t]), i: ℕ): at_key(r, i) = array_alternate(tail(t)).get(i) { cong(branch(at_key(l), at_key(r)), (1, i), data_bits(Succ(twice(i))), odd_bits(i)).trans(h(Succ(Succ(twice(i)))).trans(array_nth_tail(t, twice(i)).trans(array_alternate_nth(tail(t), i).symm))) }
+theorem right_exact<A>(
+    x, y: A, l, r: DataNatMap<A>, t: List<A>,
+    h: Exact(MNode(Some(x), l, r), [y, ..t]),
+    i: ℕ,
+): at_key(r, i) = array_alternate(tail(t)).get(i) {
+    cong(branch(at_key(l), at_key(r)), (1, i), data_bits(Succ(twice(i))), odd_bits(i)).trans(h(Succ(Succ(twice(i)))).trans(array_nth_tail(t, twice(i)).trans(array_alternate_nth(tail(t), i).symm)))
+}
 
 fn Correct<A>(m: DataNatMap<A>) → Sort { (xs: List<A>) → Exact(m, xs) → dense(m) = xs }
 
-theorem nonempty_exact<A>(x: A, l, r: DataNatMap<A>, il: Correct(l), ir: Correct(r), xs: List<A>): Exact(MNode(Some(x), l, r), xs) → dense(MNode(Some(x), l, r)) = xs {
+theorem nonempty_exact<A>(
+    x: A, l, r: DataNatMap<A>,
+    il: Correct(l), ir: Correct(r),
+    xs: List<A>,
+): Exact(MNode(Some(x), l, r), xs) → dense(MNode(Some(x), l, r)) = xs {
     match xs {
         [] => λ(h: Exact(MNode(Some(x), l, r), [])) => false_elim(lookup_none_ne_some(x, h(0))),
-        [y, ..t] => λ(h: Exact(MNode(Some(x), l, r), [y, ..t])) => binary(λ(a: A, v: List<A>) => [a, ..v], x, y, interleave(dense(l), dense(r)), t, lookup_some_injective(x, y, h(0)), binary(interleave<A>, dense(l), array_alternate(t), dense(r), array_alternate(tail(t)), il(array_alternate(t), left_exact(x, y, l, r, t, h)), ir(array_alternate(tail(t)), right_exact(x, y, l, r, t, h))).trans(array_interleave(t))),
+        [y, ..t] =>
+            λ(h: Exact(MNode(Some(x), l, r), [y, ..t])) => binary(λ(a: A, v: List<A>) => [a, ..v], x, y, interleave(dense(l), dense(r)), t, lookup_some_injective(x, y, h(0)), binary(interleave<A>, dense(l), array_alternate(t), dense(r), array_alternate(tail(t)), il(array_alternate(t), left_exact(x, y, l, r, t, h)), ir(array_alternate(tail(t)), right_exact(x, y, l, r, t, h))).trans(array_interleave(t))),
     }
 }
 
-theorem missing_root<A>(m: DataNatMap<A>, absent: at_key(m, 0) = None<A>, empty: dense(m) = Nil<A>, xs: List<A>): Exact(m, xs) → dense(m) = xs {
+theorem missing_root<A>(
+    m: DataNatMap<A>,
+    absent: at_key(m, 0) = None<A>, empty: dense(m) = Nil<A>,
+    xs: List<A>,
+): Exact(m, xs) → dense(m) = xs {
     match xs {
         [] => λ(h: Exact(m, [])) => empty,
         [y, ..t] => λ(h: Exact(m, [y, ..t])) => false_elim(lookup_none_ne_some(y, Eq::trans(absent, h(0)))),

@@ -36,11 +36,16 @@ import x86::Encode::Field::{ Field::rmGpr };
 namespace UintrInstr {
     fn uintrForms(x: UintrInstr) → List<Form> {
         match x {
-            clui => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xEE), When::has(Feature::uintr)], []),
-            stui => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xEF), When::has(Feature::uintr)], []),
-            testui => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xED), When::has(Feature::uintr)], []),
-            uiret => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xEC), When::has(Feature::uintr)], []),
-            senduipi(index) => Form::op(0x0FC7, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::register, When::digit(6), When::has(Feature::uintr)], [Field::rmGpr(index)])
+            clui =>
+                Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xEE), When::has(Feature::uintr)], []),
+            stui =>
+                Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xEF), When::has(Feature::uintr)], []),
+            testui =>
+                Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xED), When::has(Feature::uintr)], []),
+            uiret =>
+                Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xEC), When::has(Feature::uintr)], []),
+            senduipi(index) =>
+                Form::op(0x0FC7, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::register, When::digit(6), When::has(Feature::uintr)], [Field::rmGpr(index)]),
         }
     }
 }

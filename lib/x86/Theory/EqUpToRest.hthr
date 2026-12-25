@@ -17,7 +17,7 @@ namespace Processor {
     // Equal, or running with different remains of an instruction.
     inductive EqUpToRest(c: Processor): Processor → Sort {
         same: EqUpToRest(c, c),
-        running(entry: EntryPoint, rest, other: Prog<Regs>, busy: c.status = Status::running(entry, rest)): EqUpToRest(c, c with { status = Status::running(entry, other) })
+        running(entry: EntryPoint, rest, other: Prog<Regs>, busy: c.status = Status::running(entry, rest)): EqUpToRest(c, c with { status = Status::running(entry, other) }),
     }
 }
 
@@ -27,6 +27,6 @@ namespace Machine {
         processors: (i: Fin(n)) → Processor::EqUpToRest(s.processors.get(i), t.processors.get(i)),
         mem: s.mem = t.mem,
         platform: s.platform = t.platform,
-        outcome: s.outcome() = t.outcome()
+        outcome: s.outcome() = t.outcome(),
     }
 }

@@ -53,6 +53,7 @@ fn in_either(xs, ys: List<u32>, i, j: u64) → Bool { 3 * i.toNat() + 5 * j.toNa
 fn in_either::native → Native(in_either) { by read }
 
 // ## Places
+
 // Here the code does add. A place in a buffer is less than its length, and so less than
 // 2 ^ 64, and then the sum of the words is the word of the sum.
 fn later(m: u64, xs: List<u8>, p: m.toNat() + 1 <= xs.len()) → u8 {

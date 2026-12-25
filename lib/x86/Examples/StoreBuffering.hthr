@@ -39,9 +39,13 @@ import x86::Init::Basic::{ List::map };
 
 namespace StoreBuffering {
     // An Intel processor with no optional feature. It is too small to be `Config.Valid`.
-    fn processor(i: Fin(2)) → CpuModel { CpuModel(vendor = Vendor::intel, cpuid = λ leaf _ => if beq(leaf, 0) { CpuidResult(eax = bv(1, 32), ebx = Vendor::intel.signature(), ecx = bv(0, 32), edx = bv(0, 32)) } else if beq(leaf, 1) { CpuidResult(eax = bv(0, 32), ebx = bv(i.val * pow(2, 24), 32), ecx = bv(0, 32), edx = bv(0, 32)) } else { CpuidResult(eax = bv(0, 32), ebx = bv(0, 32), ecx = bv(0, 32), edx = bv(0, 32)) }, result = λ _ w _ => bv(0, w), lacksMsr = λ _ => false, features = λ _ => false, vmx = VmxSupport::absent) }
+    fn processor(i: Fin(2)) → CpuModel {
+        CpuModel(vendor = Vendor::intel, cpuid = λ leaf _ => if beq(leaf, 0) { CpuidResult(eax = bv(1, 32), ebx = Vendor::intel.signature(), ecx = bv(0, 32), edx = bv(0, 32)) } else if beq(leaf, 1) { CpuidResult(eax = bv(0, 32), ebx = bv(i.val * pow(2, 24), 32), ecx = bv(0, 32), edx = bv(0, 32)) } else { CpuidResult(eax = bv(0, 32), ebx = bv(0, 32), ecx = bv(0, 32), edx = bv(0, 32)) }, result = λ _ w _ => bv(0, w), lacksMsr = λ _ => false, features = λ _ => false, vmx = VmxSupport::absent)
+    }
 
-    fn config → Config(2) { Config(cpu = processor, topology = Topology(core = λ i => i.val, socket = λ _ => 0), msrScope = λ _ => None, ramPage = λ p => beq(p, 0), profile = Vendor::intel.profile()) }
+    fn config → Config(2) {
+        Config(cpu = processor, topology = Topology(core = λ i => i.val, socket = λ _ => 0), msrScope = λ _ => None, ramPage = λ p => beq(p, 0), profile = Vendor::intel.profile())
+    }
 
     // `mov byte [ebx], 1; mov al, [ecx]; hlt`
     fn code → List<Byte> { [bv(0xC6, 8), bv(0x03, 8), bv(1, 8), bv(0x8A, 8), bv(0x01, 8), bv(0xF4, 8)] }
@@ -55,12 +59,18 @@ namespace StoreBuffering {
         Regs(user = UserRegs(gpr = Table::set(Table::const_(bv(0, 64)), Gpr::rbx, address(i.val)).set(Gpr::rcx, address(1 - i.val)), vec = Table::const_(bv(0, 512)), mask = Table::const_(bv(0, 64)), rip = bv(0, 64), flags = Flags::ofBits(bv(0, 64)), systemFlags = SystemFlags::ofBits(bv(0, 64)), mxcsr = Mxcsr::initial, pkru = bv(0, 32), ssp = bv(0, 64), x87 = X87::initial, tiles = Tiles::initial, cs = Segment::flatCode32(Selector::ofBits(bv(8, 16)), Segment::ring0), ss = d, ds = d, es = d, fs = d, gs = d), system = SystemRegs(ldtr = SystemSegment::empty(Selector::null(Segment::ring0)), tr = Tss(toSystemSegment = SystemSegment(selector = Selector::null(Segment::ring0), table = SystemTable(base = bv(0, 64), limit = bv(0xFFFF, 32)), accessRights = bv(0x8B, 16)), size = Size16To32::b32), gdtr = TableRegister(base = bv(0, 64), limit = bv(0, 16)), idtr = TableRegister(base = bv(0, 64), limit = bv(0, 16)), cpl = Segment::ring0, cr0 = Cr0::ofBits(bv(0x11, 64)), cr2 = bv(0, 64), cr3 = Cr3::ofBits(bv(0, 64)), cr4 = Cr4::ofBits(bv(0, 64)), cr8 = bv(0, 4), xcr0 = Xcr0(x87 = true, sse = false, avx = false, bndregs = false, bndcsr = false, opmask = false, zmmHi256 = false, hi16Zmm = false, pkru = false, tilecfg = false, tiledata = false, apx = false), efer = Efer::known(bv(0, 64)), debug = Debug::initial, xss = bv(0, 64), xfd = bv(0, 64), xfdErr = bv(0, 64), pkrs = bv(0, 32), uintr = Uintr::initial, pasid = bv(0, 64), userMsrCtl = bv(0, 64), star = Star::ofBits(bv(0, 64)), lstar = bv(0, 64), cstar = bv(0, 64), fmask = bv(0, 64), kernelGsBase = bv(0, 64), sysenter = Sysenter(cs = Selector::null(Segment::ring0), rsp = bv(0, 64), rip = bv(0, 64), spare = bv(0, 16)), tscAux = bv(0, 32), tscAdjust = bv(0, 64), cet = Cet::initial, fred = Fred::initial, virt = Virt::initial, pat = bv(0x0007040600070406, 64)), hidden = HiddenRegs::initial)
     }
 
-    fn start → X86Machine(2) { Machine(processors = Table::ofFn(λ i => Processor(mmu = Mmu::empty, regs = registers(i), status = Status::ready, apic = Apic::idle, readAhead = None)), mem = Memory::initial(Table::ofFn(λ a => code.getD(a, bv(0, 8)))), platform = Platform(msr = Table::const_(Table::const_(bv(0, 64))), time = Table::const_(0), inFlight = [], shootdowns = [])) }
+    fn start → X86Machine(2) {
+        Machine(processors = Table::ofFn(λ i => Processor(mmu = Mmu::empty, regs = registers(i), status = Status::ready, apic = Apic::idle, readAhead = None)), mem = Memory::initial(Table::ofFn(λ a => code.getD(a, bv(0, 8)))), platform = Platform(msr = Table::const_(Table::const_(bv(0, 64))), time = Table::const_(0), inFlight = [], shootdowns = []))
+    }
 
     // The processors swap every `turn` steps.
-    fn schedule(turn: ℕ) → Schedule(2) { Interp::scheduleBy(config, λ step => Pick(processor = step / turn, background = None, value = 0)) }
+    fn schedule(turn: ℕ) → Schedule(2) {
+        Interp::scheduleBy(config, λ step => Pick(processor = step / turn, background = None, value = 0))
+    }
 
-    fn loaded(s: X86Machine(2)) → List<ℕ> { List::map(λ i => s.processors.get(i).regs.gpr.get(Gpr::rax).toNat(), List::finRange(2)) }
+    fn loaded(s: X86Machine(2)) → List<ℕ> {
+        List::map(λ i => s.processors.get(i).regs.gpr.get(Gpr::rax).toNat(), List::finRange(2))
+    }
 
     // The outcome and the two values loaded.
     fn result(turn: ℕ) → Outcome × List<ℕ> {

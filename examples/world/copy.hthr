@@ -45,7 +45,7 @@ theorem half_a_file: {
 
 // If it says that all is well, all of the text is in the draft.
 theorem fill_whole<R: Read, F: Writes>(draft: F, from: R, empty: F.text(draft) = b""): {
-    let all := (Read::all(from)).fst;
+    let all := Read::all(from).fst;
     let answer := fill(&mut draft, &mut from);
     answer = Ok(()) → all.trouble = None ∧ F.text(draft) = all.text
 } {
@@ -56,7 +56,7 @@ theorem fill_whole<R: Read, F: Writes>(draft: F, from: R, empty: F.text(draft) =
             Err(CopyError::reading(_)) => λ no => by ground(no),
             Err(CopyError::writing(_)) => λ no => by ground(no),
             Ok(_) => {
-                have given := (Buffered::given(tells.right)).right;
+                have given := Buffered::given(tells.right).right;
                 match out.close() {
                     (closed, inner) => λ closed => {
                         rw(closed) in given;
@@ -96,13 +96,14 @@ theorem copy_to_is_safe<R: Fetches, F: Writes, D: Safe<F>>(from: R, disk: D, nam
                         rw(start, text, reads) in placed;
                         placed
                     },
-                }
+                },
             }
         },
     }
 }
 
 // # On Linux
+
 // The three assumptions about its calls are all that this needs. How much a call reads or
 // writes at once, where signals come and what fails doesn't matter.
 theorem copy_on_linux<R: Gives, F: TakesPart, D: Renames<F>>(from: R, disk: D, name: Text): {
@@ -120,12 +121,15 @@ fn copied_with(answers: List<Answer<u64>>) → Result<Unit, Error> × List<Text>
     (answer, folder.raw.disk.held(b"notes"))
 }
 
-theorem in_parts: copied_with([Answer::did(3), Answer::interrupted, Answer::did(1)]) = (Ok(()), [b"new text", b"old"]) { Refl() }
+theorem in_parts: copied_with([Answer::did(3), Answer::interrupted, Answer::did(1)]) = (Ok(()), [b"new text", b"old"]) {
+    Refl()
+}
 
 // The disk is full after three letters. The name still has the old text, and never had `new`.
 theorem disk_full: copied_with([Answer::did(3), Answer::failed(Error::full)]) = (Err(Error::full), [b"old"]) { Refl() }
 
 // # Why not write over the old file?
+
 // Here the name stands for the file while it is written. So a name has held each of the
 // texts on the way, the last one first.
 struct Seen {

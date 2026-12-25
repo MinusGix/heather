@@ -7,21 +7,36 @@ export import std::analysis::calculus::mean_value;
 // the entire tail, including for negative x.
 fn exp_taylor(x: Rat, n: ℕ) → Rat { series_sum(exp_series(x), Succ(n)) }
 
-theorem taylor_tail(x: CReal, a, b: Rat, k: ℕ, h: (∀ i: ℕ, k <= i → rLe(rsub(x.at(i), a).abs(), b))): cLe(cabs(csub(x, ofRat(a))), ofRat(b)) { series_eventual_le(cabs(csub(x, ofRat(a))), ofRat(b), k, λ(i: ℕ, hi: k <= i) => h(Succ(i), le_trans(k, i, Succ(i), hi, cnext(i)))) }
+theorem taylor_tail(
+    x: CReal, a, b: Rat, k: ℕ,
+    h: (∀ i: ℕ, k <= i → rLe(rsub(x.at(i), a).abs(), b)),
+): cLe(cabs(csub(x, ofRat(a))), ofRat(b)) {
+    series_eventual_le(cabs(csub(x, ofRat(a))), ofRat(b), k, λ(i: ℕ, hi: k <= i) => h(Succ(i), le_trans(k, i, Succ(i), hi, cnext(i))))
+}
 
-theorem series_taylor_remainder(s: Series, k: ℕ, h: s.start <= k): cLe(cabs(csub(series_real(s), ofRat(series_sum(s, k)))), ofRat(series_err(s, k))) { taylor_tail(series_real(s), series_sum(s, k), series_err(s, k), k, λ(i: ℕ, hi: k <= i) => series_sum_close(s, k, series_index(s, i), h, series_index_le(s, k, i, hi))) }
+theorem series_taylor_remainder(s: Series, k: ℕ, h: s.start <= k):
+    cLe(cabs(csub(series_real(s), ofRat(series_sum(s, k)))), ofRat(series_err(s, k)))
+{
+    taylor_tail(series_real(s), series_sum(s, k), series_err(s, k), k, λ(i: ℕ, hi: k <= i) => series_sum_close(s, k, series_index(s, i), h, series_index_le(s, k, i, hi)))
+}
 
 struct TaylorTail(s: Series, k: ℕ) {
     bound: cLe(cabs(csub(series_real(s), ofRat(series_sum(s, k)))), ofRat(series_err(s, k))),
 }
 
-theorem series_taylor_tail(s: Series, k: ℕ, h: s.start <= k): TaylorTail(s, k) { TaylorTail::mk(series_taylor_remainder(s, k, h)) }
+theorem series_taylor_tail(s: Series, k: ℕ, h: s.start <= k): TaylorTail(s, k) {
+    TaylorTail::mk(series_taylor_remainder(s, k, h))
+}
 
-theorem exp_taylor_remainder(x: Rat, n: ℕ, h: exp_series(x).start <= Succ(n)): TaylorTail(exp_series(x), Succ(n)) { series_taylor_tail(exp_series(x), Succ(n), h) }
+theorem exp_taylor_remainder(x: Rat, n: ℕ, h: exp_series(x).start <= Succ(n)): TaylorTail(exp_series(x), Succ(n)) {
+    series_taylor_tail(exp_series(x), Succ(n), h)
+}
 
 // Replacing the Taylor polynomial by p/q costs a computable rational
 // correction. This can be checked before evaluating the real limit.
-theorem series_rational_remainder(s: Series, k: ℕ, b: Rat, h: s.start <= k): cLe(cabs(csub(series_real(s), ofRat(b))), ofRat(radd(series_err(s, k), rsub(series_sum(s, k), b).abs()))) {
+theorem series_rational_remainder(s: Series, k: ℕ, b: Rat, h: s.start <= k):
+    cLe(cabs(csub(series_real(s), ofRat(b))), ofRat(radd(series_err(s, k), rsub(series_sum(s, k), b).abs())))
+{
     let a := series_sum(s, k);
     let t := rsub(a, b).abs();
     taylor_tail(series_real(s), b, radd(series_err(s, k), t), k, λ(i: ℕ, hi: k <= i) => {
@@ -34,13 +49,22 @@ struct RationalTail(s: Series, k: ℕ, b: Rat) {
     bound: cLe(cabs(csub(series_real(s), ofRat(b))), ofRat(radd(series_err(s, k), rsub(series_sum(s, k), b).abs()))),
 }
 
-theorem series_rational_tail(s: Series, k: ℕ, b: Rat, h: s.start <= k): RationalTail(s, k, b) { RationalTail::mk(series_rational_remainder(s, k, b, h)) }
+theorem series_rational_tail(s: Series, k: ℕ, b: Rat, h: s.start <= k): RationalTail(s, k, b) {
+    RationalTail::mk(series_rational_remainder(s, k, b, h))
+}
 
-theorem exp_rational_remainder(x, p, q: Rat, nz: Apart(q, rzero()), n: ℕ, h: exp_series(x).start <= Succ(n)): RationalTail(exp_series(x), Succ(n), rdiv(p, q, nz)) { series_rational_tail(exp_series(x), Succ(n), rdiv(p, q, nz), h) }
+theorem exp_rational_remainder(
+    x, p, q: Rat, nz: Apart(q, rzero()), n: ℕ,
+    h: exp_series(x).start <= Succ(n),
+): RationalTail(exp_series(x), Succ(n), rdiv(p, q, nz)) {
+    series_rational_tail(exp_series(x), Succ(n), rdiv(p, q, nz), h)
+}
 
 fn taylor_monomial(c: ℕ → Rat, x: Rat, i: ℕ) → Rat { rmul(c(i), npow(x, i)) }
 
-theorem taylor_polynomial_split(f: ℕ → Rat, n, j: ℕ): rSame(rat_sum(j + n, f), radd(rat_sum(n, f), rat_sum(j, λ(i: ℕ) => f(i + n)))) {
+theorem taylor_polynomial_split(f: ℕ → Rat, n, j: ℕ):
+    rSame(rat_sum(j + n, f), radd(rat_sum(n, f), rat_sum(j, λ(i: ℕ) => f(i + n))))
+{
     let a := rat_sum(n, f);
     match j {
         0 => same_sym(radd(a, rzero()), a, radd_zero(a)),
@@ -53,7 +77,9 @@ theorem taylor_polynomial_split(f: ℕ → Rat, n, j: ℕ): rSame(rat_sum(j + n,
 }
 
 // A polynomial with j terms beyond degree n has an exact finite tail.
-theorem taylor_polynomial_remainder(c: ℕ → Rat, x: Rat, n, j: ℕ): rLe(rsub(rat_sum(j + Succ(n), taylor_monomial(c, x)), rat_sum(Succ(n), taylor_monomial(c, x))).abs(), rat_sum(j, λ(i: ℕ) => taylor_monomial(c, x, i + Succ(n)).abs())) {
+theorem taylor_polynomial_remainder(c: ℕ → Rat, x: Rat, n, j: ℕ):
+    rLe(rsub(rat_sum(j + Succ(n), taylor_monomial(c, x)), rat_sum(Succ(n), taylor_monomial(c, x))).abs(), rat_sum(j, λ(i: ℕ) => taylor_monomial(c, x, i + Succ(n)).abs()))
+{
     let f := taylor_monomial(c, x);
     let k := Succ(n);
     let a := rat_sum(k, f);
@@ -65,15 +91,19 @@ theorem taylor_polynomial_remainder(c: ℕ → Rat, x: Rat, n, j: ℕ): rLe(rsub
 
 // Finite geometric expansion. The identity is valid even outside
 // the disk of convergence, and only division needs apartness.
-theorem geometric_taylor_product(x: Rat, n: ℕ): rSame(rmul(rat_sum(n, npow(x)), rsub(rone(), x)), rsub(rone(), npow(x, n))) {
+theorem geometric_taylor_product(x: Rat, n: ℕ):
+    rSame(rmul(rat_sum(n, npow(x)), rsub(rone(), x)), rsub(rone(), npow(x, n)))
+{
     let q := rsub(rone(), x);
     match n {
-        0 => same_trans(rmul(rzero(), q), rzero(), rsub(rone(), rone()), rzero_mul(q), same_sym(rsub(rone(), rone()), rzero(), radd_neg(rone()))),
+        0 =>
+            same_trans(rmul(rzero(), q), rzero(), rsub(rone(), rone()), rzero_mul(q), same_sym(rsub(rone(), rone()), rzero(), radd_neg(rone()))),
         i + 1 with (ih) => {
             let a := rat_sum(i, npow(x));
             let b := npow(x, i);
             let c := rmul(b, x);
-            let h := same_trans(rmul(b, q), rsub(rmul(b, rone()), c), rsub(b, c), mul_sub(b, rone(), x), rsub_respects(rmul(b, rone()), b, c, c, rmul_one(b), same_refl(c)));
+            let h :=
+                same_trans(rmul(b, q), rsub(rmul(b, rone()), c), rsub(b, c), mul_sub(b, rone(), x), rsub_respects(rmul(b, rone()), b, c, c, rmul_one(b), same_refl(c)));
             let t := radd(rmul(a, q), rmul(b, q));
             let u := radd(rsub(rone(), b), rsub(b, c));
             same_trans(rmul(radd(a, b), q), t, rsub(rone(), c), radd_mul_distr(a, b, q), same_trans(t, u, rsub(rone(), c), radd_respects(rmul(a, q), rsub(rone(), b), rmul(b, q), rsub(b, c), ih, h), sub_add_sub(rone(), b, c)))
@@ -81,7 +111,9 @@ theorem geometric_taylor_product(x: Rat, n: ℕ): rSame(rmul(rat_sum(n, npow(x))
     }
 }
 
-theorem reciprocal_taylor_remainder(x: Rat, n: ℕ, h: Apart(rsub(rone(), x), rzero())): rSame(rsub(inv(rsub(rone(), x), h), rat_sum(Succ(n), npow(x))), rdiv(npow(x, Succ(n)), rsub(rone(), x), h)) {
+theorem reciprocal_taylor_remainder(x: Rat, n: ℕ, h: Apart(rsub(rone(), x), rzero())):
+    rSame(rsub(inv(rsub(rone(), x), h), rat_sum(Succ(n), npow(x))), rdiv(npow(x, Succ(n)), rsub(rone(), x), h))
+{
     let a := rat_sum(Succ(n), npow(x));
     let b := npow(x, Succ(n));
     let q := rsub(rone(), x);
@@ -89,9 +121,12 @@ theorem reciprocal_taylor_remainder(x: Rat, n: ℕ, h: Apart(rsub(rone(), x), rz
     let v := inv(q, h);
     let p := rmul(a, q);
     let u := radd(p, b);
-    let g := same_trans(u, radd(rsub(rone(), b), b), rone(), radd_respects(p, rsub(rone(), b), b, b, geometric_taylor_product(x, Succ(n)), same_refl(b)), rsub_add_cancel(rone(), b));
-    let e := same_trans(rdiv(u, q, h), radd(rdiv(p, q, h), t), radd(a, t), add_div(p, b, q, h), radd_respects(rdiv(p, q, h), a, t, t, mul_div_cancel(a, q, h), same_refl(t)));
-    let j := same_trans(v, rdiv(rone(), q, h), rdiv(u, q, h), same_sym(rdiv(rone(), q, h), v, one_div(q, h)), div_respects(rone(), u, q, q, same_sym(u, rone(), g), same_refl(q), h, h));
+    let g :=
+        same_trans(u, radd(rsub(rone(), b), b), rone(), radd_respects(p, rsub(rone(), b), b, b, geometric_taylor_product(x, Succ(n)), same_refl(b)), rsub_add_cancel(rone(), b));
+    let e :=
+        same_trans(rdiv(u, q, h), radd(rdiv(p, q, h), t), radd(a, t), add_div(p, b, q, h), radd_respects(rdiv(p, q, h), a, t, t, mul_div_cancel(a, q, h), same_refl(t)));
+    let j :=
+        same_trans(v, rdiv(rone(), q, h), rdiv(u, q, h), same_sym(rdiv(rone(), q, h), v, one_div(q, h)), div_respects(rone(), u, q, q, same_sym(u, rone(), g), same_refl(q), h, h));
     same_trans(rsub(v, a), rsub(radd(a, t), a), t, rsub_respects(v, radd(a, t), a, a, same_trans(v, rdiv(u, q, h), radd(a, t), j, e), same_refl(a)), add_sub_cancel_l(a, t))
 }
 
@@ -116,11 +151,17 @@ namespace taylor_term<K: OrderedField>({ a: K }) {
         by ring(zero)
     }
 
-    theorem deriv({ d: K → Sort }, { m: K }, small: Bounded(d, λ x => x - a, m), i: ℕ): Deriv(d, taylor_term(a, Succ(i)), taylor_term(a, i)) {
+    theorem deriv(
+        { d: K → Sort }, { m: K },
+        small: Bounded(d, λ x => x - a, m),
+        i: ℕ,
+    ): Deriv(d, taylor_term(a, Succ(i)), taylor_term(a, i)) {
         have shift: Deriv(d, λ x => x - a, λ _ => 1) := Deriv::linear(λ x y => by ring);
         let u: K → Sort := λ x => |x| <= m;
-        have power: Deriv(u, λ x => x ^ Succ(i), λ x => pow_slope(x, Succ(i))) := Deriv::pow(⟨small.left, λ x hx => hx⟩, Succ(i));
-        have size: Bounded(u, λ x => pow_slope(x, Succ(i)), pow_slope(m, Succ(i))) := Bounded::pow_slope(⟨small.left, λ x hx => hx⟩, Succ(i));
+        have power: Deriv(u, λ x => x ^ Succ(i), λ x => pow_slope(x, Succ(i))) :=
+            Deriv::pow(⟨small.left, λ x hx => hx⟩, Succ(i));
+        have size: Bounded(u, λ x => pow_slope(x, Succ(i)), pow_slope(m, Succ(i))) :=
+            Bounded::pow_slope(⟨small.left, λ x hx => hx⟩, Succ(i));
         shift.chain(power, small.right, Bounded::constant(1), size).scale(inv_factorial(Succ(i))).congr(λ x _ => K.refl(_), λ x _ => by ring)
     }
 }
@@ -128,7 +169,8 @@ namespace taylor_term<K: OrderedField>({ a: K }) {
 namespace taylor_polynomial<K: OrderedField>({ a: K }, f: Nat → K → K, n: Nat) {
     // At `a` only the first term is left.
     theorem center: taylor_polynomial(f, a, Succ(n), a) ≈ f(0, a) {
-        have rest: (∑ i < n, f(Succ(i), a) * taylor_term(a, Succ(i), a)) ≈ 0 := K.sum_zero(n, λ i _ => by ring(taylor_term::center(a = a, i)));
+        have rest: (∑ i < n, f(Succ(i), a) * taylor_term(a, Succ(i), a)) ≈ 0 :=
+            K.sum_zero(n, λ i _ => by ring(taylor_term::center(a = a, i)));
         by ring(K.sum_first(n, λ i _ => f(i, a) * taylor_term(a, i, a)), rest)
     }
 
@@ -147,15 +189,12 @@ namespace taylor_polynomial<K: OrderedField>({ a: K }, f: Nat → K → K, n: Na
 // most `m * (x - a)^n / n!`. No point in between is needed. The derivative of
 // the error is the error of the derivative, so this goes up one step at a time.
 theorem taylor_remainder<K: OrderedField + Archimedean>(
-    n: ℕ,
-    { f: ℕ → K → K },
-    { a, z, m: K },
+    n: ℕ, { f: ℕ → K → K }, { a, z, m: K },
     jet: ∀ i < n, Deriv(Interval(a, z), f(i), f(Succ(i))),
     last: Bounded(Interval(a, z), f(n), m),
     { x: K },
     dx: Interval(a, z, x),
-): |f(0, x) - taylor_polynomial(f, a, n, x)| <= m * taylor_term(a, n, x)
-{
+): |f(0, x) - taylor_polynomial(f, a, n, x)| <= m * taylor_term(a, n, x) {
     match n generalizing (f, jet, last, x, dx) {
         0 => by linarith(last.right(x, dx)),
         k + 1 with (ih) => {
@@ -170,8 +209,10 @@ theorem taylor_remainder<K: OrderedField + Archimedean>(
             have none: m * taylor_term(a, Succ(k), a) ≈ 0 := by ring(taylor_term::center(a = a, k));
             let cv := Interval::convex(a, z);
             let hf := jet(0, by omega);
-            let high := Deriv::compare(cv, hf, poly.add(error), λ y dy => by linarith(before(y, dy)), da, dx, dx.left, by linarith);
-            let low := Deriv::compare(cv, poly.sub(error), hf, λ y dy => by linarith(before(y, dy)), da, dx, dx.left, by linarith);
+            let high :=
+                Deriv::compare(cv, hf, poly.add(error), λ y dy => by linarith(before(y, dy)), da, dx, dx.left, by linarith);
+            let low :=
+                Deriv::compare(cv, poly.sub(error), hf, λ y dy => by linarith(before(y, dy)), da, dx, dx.left, by linarith);
             by linarith(high, low)
         },
     }

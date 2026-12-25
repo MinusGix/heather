@@ -41,21 +41,27 @@ namespace Regs {
             instruction => r,
             exception(debug(_)) => r,
             accepted(diverted(_), _) => r,
-            _ => beforeEvent(r)
+            _ => beforeEvent(r),
         }
     }
 }
 
 namespace Virt {
     // The bits above an address may hold flags.
-    fn branchRecord(x: Bits(64)) → Sem(Bits(64)) { Masks::disturb(Masks::bitsBelow((<- Sem::cpu).linearBits()).complement(), x) }
+    fn branchRecord(x: Bits(64)) → Sem(Bits(64)) {
+        Masks::disturb(Masks::bitsBelow((<- Sem::cpu).linearBits()).complement(), x)
+    }
 
     fn readBranch(k: ℕ) → Sem(Bits(64)) { Virt::orAny(List::drop(k, (<- Sem::regs).virt.branches).head_opt()) }
 
-    fn branchNumber(index: Bits(32)) → Option<ℕ> { List::find_opt(λ x => beq(PlatformMsr::lastBranchAndInt.first + x, index.toNat()), List::range(4)) }
+    fn branchNumber(index: Bits(32)) → Option<ℕ> {
+        List::find_opt(λ x => beq(PlatformMsr::lastBranchAndInt.first + x, index.toNat()), List::range(4))
+    }
 
     // Recording exists, and no counter's interrupt can stop it.
-    fn recordsSurely → Sem(Bool) { Sem::pure((<- Sem::cpu).reports(Feature::lbrVirt) && (! (<- Sem::regs).debug.debugCtl.toBits().bit(11))) }
+    fn recordsSurely → Sem(Bool) {
+        Sem::pure((<- Sem::cpu).reports(Feature::lbrVirt) && (! (<- Sem::regs).debug.debugCtl.toBits().bit(11)))
+    }
 
     fn recordBranch → Sem(Unit) {
         let pair <- Sem::mapM(branchRecord, [(<- Sem::startRegs).rip, (<- Sem::regs).rip]);
@@ -90,7 +96,7 @@ namespace Virt {
             interruptible => m,
             retried => m,
             cfcmov(_) => m,
-            plain => m
+            plain => m,
         }
     }
 

@@ -11,6 +11,7 @@ inductive Choice {
     // An undefined flag or result is any value, not the processor's function of the inputs.
     free(f: ChipResult),
     // ## Store buffers
+
     // A load combines bytes from its own buffer with bytes from memory. APM 2 7.2.
     partialForwarding,
     // Non-temporal stores pass, and are passed by, other stores. SDM 3A 11.2.2, APM 2 Table 7-4.
@@ -26,6 +27,7 @@ inductive Choice {
     // stores. Marking a segment's descriptor this way also needs `markKeepsBuffer`.
     postingKeepsBuffer,
     // ## Page walks and cached translations
+
     // A page walk misses its own processor's buffered stores. SDM 3A 11.1.2.2, APM 2 7.3.1.
     walkSkipsBuffer,
     // A data access faults on an entry that its own buffered store replaces. APM 2 5.5.3.
@@ -43,6 +45,7 @@ inductive Choice {
     // A load runs before the page walk of an older access. APM 2 5.4.2.
     loadPassesWalk,
     // ## Code fetched early
+
     // Code is copied early and run later, but not after newer code has run. SDM 3A 11.1.3, APM 2
     // 7.6.1.
     staleCode,
@@ -55,6 +58,7 @@ inductive Choice {
     // SDM 1 10.4.6.2, 3A 14.3.1, APM 2 7.5.2.
     streamedCodeMissed,
     // ## Shootdowns and startup signals
+
     // Translations are dropped for INVLPGB before the issuer's stores land. APM 3 INVLPGB.
     invlpgbPassesIssuer,
     // Translations are dropped for INVLPGB while accesses still use them. APM 3 TLBSYNC.
@@ -78,6 +82,7 @@ inductive Choice {
     // A startup signal that arrives before INIT is taken is lost. SDM 3A 13.6.1.
     startupLost,
     // ## Tearing
+
     // A misaligned access of up to 8 bytes tears inside a cache line. APM 2 7.3.2.
     tearInLine,
     // With AVX, an aligned 16-byte access tears unless it is an aligned move. SDM 3A 11.1.1.
@@ -100,6 +105,7 @@ inductive Choice {
     // multiples of 8. SDM 3A 11.2.3.1.
     tearIntoBytes,
     // ## Order and repeats of the accesses of one instruction
+
     // Independent accesses of one instruction happen in any order, apart from those under
     // `loadsReorder` and `storesReorder`, and a scatter skips a lane that later lanes overwrite.
     // SDM 3A 11.2.3.1, 2 VPSCATTERDD.
@@ -133,6 +139,7 @@ inductive Choice {
     // A 128-bit VEX masked store writes lane 0 and starts over. APM 2 7.4.3.
     maskedStoreRestarts,
     // ## Late and repeated translations
+
     // Some stores of an instruction are made before it faults. SDM 3A 11.1.1.
     partialStoreOnFault,
     // A torn wide move stores some pieces before it translates others. SDM 3A 11.1.1.
@@ -146,6 +153,7 @@ inductive Choice {
     // An access across pages translates each of them a second time.
     pagesTranslatedTwice,
     // ## What drains the buffer or serializes
+
     // Fetch, clock reads and APIC writes pass MFENCE. SDM 2 MFENCE and RDTSC, 3A 13.12.3.
     mfenceOrdersDataOnly,
     // CLFLUSH does not order stores to other lines. APM 3 CLFLUSH.
@@ -173,6 +181,7 @@ inductive Choice {
     // SDM 3A 11.3 does not list it.
     interruptKeepsPrefetch,
     // ## Addresses and segments
+
     // An offset must be canonical before the FS or GS base is added. APM 2 1.1.3 against 4.5.3.
     offsetCheckedBeforeBase,
     // The base of FS, GS or a system table must be canonical for a 64-bit address.
@@ -211,6 +220,7 @@ inductive Choice {
     // Some EVEX instructions misread RSP. AMD erratum 1513.
     evexMisreadsRsp,
     // ## Alignment
+
     // An operand that must be aligned reports a segment fault first.
     segmentBeforeAlignment,
     // In 64-bit mode a bad end of a small operand faults before its alignment.
@@ -242,6 +252,7 @@ inductive Choice {
     // A misaligned lock inside a line counts as a bus lock. APM 2 7.3.3.
     misalignedBusLock,
     // ## Invalid and overlong instructions
+
     // Invalid bytes are fetched up to any length that an instruction could have. APM 2 Table 8-9.
     invalidLengthFree,
     // Without AVX-512, bytes that start like EVEX are fetched to the length of BOUND.
@@ -253,6 +264,7 @@ inductive Choice {
     // An instruction that is too long fetches its sixteenth byte before it faults.
     overlongFetchesNext,
     // ## Reserved bits of an encoding
+
     // VEX.L set on a scalar instruction is unpredictable, here #UD. SDM 2 ADDSS.
     scalarVexLength,
     // F3 90 with REX.B, where vendors differ, raises #UD. SDM 2A 2.1.1, APM 3 1.2.6.
@@ -294,6 +306,7 @@ inductive Choice {
     // HRESET ignores its ModRM byte. SDM 2A HRESET.
     hresetOperand,
     // ## Doubtful encodings that run
+
     // A stray 66, F2 or F3 prefix on `0F 01` is ignored unless another choice names the form.
     systemPrefixIgnored,
     // A stray prefix on CLAC, STAC or an SVM instruction other than STGI and SKINIT is ignored.
@@ -332,6 +345,7 @@ inductive Choice {
     // TDCALL is decoded in a virtual machine.
     tdcallInGuest,
     // ## Integer instructions
+
     // OF after SAR by more than one need not be clear.
     sarFreesOverflow,
     // A shift of memory by zero does not store. Neither manual says.
@@ -357,6 +371,7 @@ inductive Choice {
     // PREFETCHW marks its page dirty.
     prefetchwMarks,
     // ## Stack and near calls
+
     // POP to memory from a 16-bit stack addresses its operand with a stack pointer that carries past
     // 16 bits. SDM 3B 25.31.1.
     narrowPopCarries,
@@ -373,6 +388,7 @@ inductive Choice {
     // A taken conditional branch that ends its code segment raises #GP. AMD erratum 1499.
     lastBranchFaults,
     // ## Strings and ports
+
     // REP MOVS that overwrites its source through another mapping stores any value.
     aliasedCopyUndefined,
     // A repeated string instruction goes on after it is overwritten.
@@ -404,6 +420,7 @@ inductive Choice {
     // A port map that starts at E000H or above is refused. SDM 1 20.5.2.
     highPortMapRefused,
     // ## Vector arithmetic
+
     // One half of a 256-bit dot product faults before the other adds. AMD erratum 1288.
     vdppsHalvesApart,
     // An SSE instruction of several steps sets its status flags, and then starts again.
@@ -430,6 +447,7 @@ inductive Choice {
     // A text comparison sets its flags, and then faults on the operand it has read.
     pcmpstrFlagsBeforeFault,
     // ## Partial and masked operands
+
     // A 256-bit VMOVDDUP reads only the lanes it uses.
     vmovddupReadsLess,
     // An SSE instruction reads only the half of its operand that it uses. SDM 2 UNPCKLPS.
@@ -464,6 +482,7 @@ inductive Choice {
     // MASKMOVDQU checks its upper half first.
     maskmovUpperFirst,
     // ## Gathers, scatters and tile moves
+
     // After some progress the fault of a gather, scatter or tile move waits for the next attempt.
     gatherDefersFault,
     // A gather, scatter or tile move tries lanes or rows above a fault.
@@ -489,6 +508,7 @@ inductive Choice {
     // A gather that faults at once clears its destination above the vector length.
     idleGatherCutsResult,
     // ## Disabled state
+
     // Under `avxMayNeedSse`, VEX forms need SSE enabled. APM 4 VPERMD, VTESTPS.
     vexNeedsSse,
     // Under `avxMayNeedSse`, AVX-512 forms need SSE enabled. APM 4 3.2.1.
@@ -505,6 +525,7 @@ inductive Choice {
     // An instruction that names a register twice first faults for disabled state.
     repeatCheckedLast,
     // ## x87
+
     // An x87 function gives any result outside its domain.
     outsideDomainFree,
     // FSCALE by zero and a remainder by infinity can underflow. SDM 2 FSCALE, FPREM, FPREM1.
@@ -533,6 +554,7 @@ inductive Choice {
     // An interrupt that STI or a load of SS delays is taken before #MF.
     x87ErrorEndsDelay,
     // ## MMX
+
     // CVTPI2PS from memory uses the MMX unit. SDM 2 and APM 5 CVTPI2PS.
     cvtpi2psEntersMmx,
     // CVTPI2PD from memory uses the MMX unit. APM 5 CVTPI2PD.
@@ -544,6 +566,7 @@ inductive Choice {
     // A MASKMOVQ that faults keeps the x87 state. SDM 3A 7.5, APM 2 8.1.2.
     maskmovqFaultKeepsX87,
     // ## Save areas
+
     // A save area and its header are checked in any order, except by XSAVES and XRSTORS.
     areaChecksFree,
     // XSAVES and XRSTORS check their area in any order.
@@ -578,6 +601,7 @@ inductive Choice {
     // memory operand outside 64-bit mode.
     dataPointerCut,
     // ## Descriptors and segment loads
+
     // A null selector keeps the old base. APM 2 4.5.1 and 4.5.3.
     nullSelectorKeepsBase,
     // A segment that a transfer makes null keeps the old base.
@@ -614,6 +638,7 @@ inductive Choice {
     // task slot is #TS or #GP.
     errorCodeFree,
     // ## Changes of width
+
     // The upper halves of registers may be lost in code that cannot name them.
     upperHalvesLost,
     // The upper halves may be lost while long mode is off.
@@ -639,6 +664,7 @@ inductive Choice {
     // A target in narrower code of an outer level must be canonical.
     outerTargetCanonical,
     // ## Far transfers
+
     // A far CALL pushes in the old mode, unless through a gate. SDM 2 CALL.
     farCallPushesFirst,
     // A call gate checks its target before it finds the new stack.
@@ -658,6 +684,7 @@ inductive Choice {
     // A return to an outer level makes such a segment unusable and keeps its selector.
     returnDisablesNull,
     // ## Delivery
+
     // Delivery and call gates check and store one slot at a time from the top, then the target.
     framePushedInOrder,
     // Delivery need not pad a selector with zeros.
@@ -679,6 +706,7 @@ inductive Choice {
     // The FRED frame of an NMI omits the delay after STI. SDM 3A 8.3.2.1 against 8.3.5.
     fredDropsStiDelay,
     // ## Tasks
+
     // Changing the busy bit of a task checks, and may write, all eight bytes of its descriptor.
     taskCheckedWhole,
     // A task switch departs from what chips do where the manuals are open: what it saves, the
@@ -693,6 +721,7 @@ inductive Choice {
     // In a 16-bit task INT n obeys a redirection map, ignores it or faults. SDM 3A 10.6.
     narrowTaskMapFree,
     // ## Virtual-8086 mode and virtual interrupts
+
     // A pending virtual interrupt faults under the CR4 bit for the mode. SDM 3B 23.3.2, 23.4.
     vipFaults,
     // A pending virtual interrupt faults in virtual-8086 mode under CR4.PVI alone.
@@ -717,6 +746,7 @@ inductive Choice {
     // IRET inside virtual-8086 mode clears RF.
     v86IretClearsRf,
     // ## Shadow stacks
+
     // A near CALL stores to its two stacks in any order. A near RET or INCSSP may report the fault
     // of its second load first.
     shadowOrderFree,
@@ -763,6 +793,7 @@ inductive Choice {
     // RDSSP runs in the 8086 modes. SDM 2B RDSSP.
     rdsspIn8086Mode,
     // ## Branch tracking and transactions
+
     // A direct far transfer is not tracked. SDM 1 18.3 against 2A JMP.
     directFarUntracked,
     // A missing ENDBR faults before an instruction that is too long.
@@ -779,6 +810,7 @@ inductive Choice {
     // XTEST finds itself inside a lock that XACQUIRE elided.
     lockElided,
     // ## Breakpoints
+
     // Debug traps do not follow and report exactly the accesses to watched bytes, and the trap on a
     // task switch saves RF as 1.
     debugTrapsInexact,
@@ -810,6 +842,7 @@ inductive Choice {
     // DR6 and DR7 keep or reset their bits for transactions and bus locks.
     debugBitsFree,
     // ## Single steps, held traps and the resume flag
+
     // Stepping on branches, and recording them, counts those not taken. APM 2 13.1.6.
     untakenBranchTraps,
     // With a held trap, stepping on branches counts one that is not taken.
@@ -841,6 +874,7 @@ inductive Choice {
     // The fault for a guarded debug register saves RF as 0.
     gdFaultClearsRf,
     // ## Control registers and paging modes
+
     // CR0 need not keep its unused low bits. APM 2 3.1.1, APM 3 MOV CRn.
     cr0DropsUnused,
     // CR3 need not keep its unused low bits. SDM 3A 5.5.2, APM 2 3.1.2.
@@ -862,6 +896,7 @@ inductive Choice {
     // CR4.LA57 can change in long mode, which is not modelled. APM 2 3.1.3.
     la57Changes,
     // ## Other system instructions and registers
+
     // SYSCALL does not check its entry point. APM 3 SYSCALL.
     syscallUnchecked,
     // SYSENTER_CS keeps 16 bits. APM 2 6.1.2.
@@ -887,6 +922,7 @@ inductive Choice {
     // A write-only MSR may accept reserved bits, against SDM 2D WRMSR.
     commandBitsUnchecked,
     // ## INIT and the APIC
+
     // After INIT, CR8 reads as before, and a write of that value is lost, against APM 2 14.1.3.
     initKeepsCr8,
     // INIT keeps XCR0 or the breakpoint masks. APM 2 14.1.3.
@@ -912,6 +948,7 @@ inductive Choice {
     // SDM 3A 13.5.4.
     lastCountFree,
     // ## Virtual machines
+
     // Entering a guest does not wait for buffered stores. SDM 3A 11.3 and APM 2 7.6.4 do not list
     // entries as serializing.
     entryKeepsBuffer,
@@ -929,6 +966,7 @@ inductive Choice {
     // SDM 1 3.4.1.1; the APM is silent.
     switchLosesRegisters,
     // ## SVM entries
+
     // Which doubtful states VMRUN refuses, and small effects of entering, running and leaving a
     // guest, need not be the usual ones (docs/GUESTS.md).
     svmEffectsFree,
@@ -955,6 +993,7 @@ inductive Choice {
     // A refused VMRUN that saves nothing keeps the cached copy of the VMCB. APM 2 15.15.
     refusedVmrunKeepsCopy,
     // ## SVM intercepts and exits
+
     // Memory faults of MONITOR precede its intercept, and the intercepts of INVLPGB precede #UD.
     // APM 2 15.9.
     interceptOrder,
@@ -977,6 +1016,7 @@ inductive Choice {
     // A null segment may be saved in a VMCB other than as it was, without attributes, or cleared.
     nullSegmentSavedFree,
     // #VMEXIT reads the host's descriptors again. APM 2 15.6.
+
     exitReadsDescriptors,
     // An exit for #DB leaves the branch controls of DEBUGCTL set. APM 2 15.12.
     debugExitKeepsControls,
@@ -987,6 +1027,7 @@ inductive Choice {
     // An exit for INT1 saves RF as it was before the instruction.
     int1ExitKeepsRf,
     // ## Nested paging and AVIC
+
     // INVLPGA misses a guest with nested paging. Linux 7.2, `svm_flush_tlb_gva`.
     invlpgaSparesNested,
     // A host that changes a guest's paging controls must flush, or is stuck. APM 2 15.16.
@@ -1012,6 +1053,7 @@ inductive Choice {
     // cluster plus a quarter of the cluster's number, rounded down.
     ipiIndexCountsCluster,
     // ## VMX entries
+
     // Wrong controls for the size of addresses count as wrong host state. SDM 3C 29.2.4.
     sizesAreHostState,
     // A VM entry does not check the upper half of the secondary exit controls, against
@@ -1040,6 +1082,7 @@ inductive Choice {
     // A VMCS that is active at VMXOFF may be written at any later time, so stuck. SDM 3C 27.11.1.
     unclearedVmcsLingers,
     // ## VMX exits
+
     // A VM exit goes before #NM. SDM 3C 28.1.1.
     exitBeforeDeviceFault,
     // Task-state segments fault before the exit for a task switch. SDM 3C 28.4.2.
@@ -1068,6 +1111,7 @@ inductive Choice {
     // An exit after MOV SS need not save the delayed single step. SDM 3C 30.3.4.
     exitDropsHeldStep,
     // ## Timers in guests
+
     // A VMX preemption timer of 1 never expires. Intel erratum SPR61.
     timerOfOneStalls,
     // The preemption timer may lose less than its conversion to ticks of the crystal clock drops.
@@ -1086,6 +1130,7 @@ inductive Choice {
     // An SVM guest with a scaled counter reads anything from TSC_ADJUST.
     scaledAdjustFree,
     // ## EPT and the virtual APIC
+
     // A violation on a guest's table gives #VE although the entry suppresses it. Intel erratum
     // SKX84.
     suppressIgnored,
@@ -1101,5 +1146,5 @@ inductive Choice {
     // not, or pass where they touch nothing. SDM 3C 32.4.4.
     apicExitsOptional,
     // A shadowed MOV to CR8 writes four bytes. SDM 3C 32.3.
-    virtualTprNarrow
+    virtualTprNarrow,
 }

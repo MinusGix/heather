@@ -11,7 +11,7 @@ namespace Ground {
     fn IsFalse(b: Bool) → Sort {
         match b {
             false => Unit,
-            true => Empty
+            true => Empty,
         }
     }
 
@@ -20,28 +20,28 @@ namespace Ground {
     theorem both(a, b: Bool, h: (a && b) = true): a = true ∧ b = true {
         match a {
             true => ⟨Refl(), h⟩,
-            false => ⟨h, false_elim(differ(h))⟩
+            false => ⟨h, false_elim(differ(h))⟩,
         }
     }
 
     theorem neither(a, b: Bool, h: (a || b) = false): a = false ∧ b = false {
         match a {
             false => ⟨Refl(), h⟩,
-            true => ⟨h, false_elim(differ(h))⟩
+            true => ⟨h, false_elim(differ(h))⟩,
         }
     }
 
     theorem not_true(a: Bool, h: ! a = true): a = false {
         match a {
             false => Refl(),
-            true => h
+            true => h,
         }
     }
 
     theorem not_false(a: Bool, h: ! a = false): a = true {
         match a {
             true => Refl(),
-            false => h
+            false => h,
         }
     }
 
@@ -49,12 +49,12 @@ namespace Ground {
         match a {
             true => match b {
                 true => Refl(),
-                false => Refl()
+                false => Refl(),
             },
             false => match b {
                 true => Refl(),
-                false => Refl()
-            }
+                false => Refl(),
+            },
         }
     }
 
@@ -62,12 +62,12 @@ namespace Ground {
         match a {
             true => match b {
                 true => Refl(),
-                false => Refl()
+                false => Refl(),
             },
             false => match b {
                 true => Refl(),
-                false => Refl()
-            }
+                false => Refl(),
+            },
         }
     }
 
@@ -78,7 +78,7 @@ namespace Ground {
     theorem more(a, b: ℕ, h: leb(a, b) = false): b < a {
         match lt_or_ge(b, a) {
             Inl(p) => p,
-            Inr(p) => false_elim(not_le_of_leb(a, b, h, p))
+            Inr(p) => false_elim(not_le_of_leb(a, b, h, p)),
         }
     }
 
@@ -92,14 +92,14 @@ namespace Ground {
     theorem last(x, k: ℕ, h: x < Succ(k)): x < k ∨ x = k {
         match lt_or_ge(x, k) {
             Inl(p) => Inl(p),
-            Inr(p) => Inr(highest(x, k, h, p))
+            Inr(p) => Inr(highest(x, k, h, p)),
         }
     }
 
     theorem bit(x: ℕ, h: x < 2): x = 0 ∨ x = 1 {
         match last(x, 1, h) {
             Inl(p) => Inl(none(x, p)),
-            Inr(p) => Inr(p)
+            Inr(p) => Inr(p),
         }
     }
 
@@ -111,7 +111,9 @@ namespace Ground {
 
     theorem divided_step(x, y, r, n: ℕ, h: x + r = n, e: x = y): y + r = n { by omega }
 
-    theorem divided(n, d: ℕ): mul(d, div(n, d)) + mod(n, d) = n { divided_step(mul(div(n, d), d), mul(d, div(n, d)), mod(n, d), n, div_mul_add_mod(n, d), mul_comm(div(n, d), d)) }
+    theorem divided(n, d: ℕ): mul(d, div(n, d)) + mod(n, d) = n {
+        divided_step(mul(div(n, d), d), mul(d, div(n, d)), mod(n, d), n, div_mul_add_mod(n, d), mul_comm(div(n, d), d))
+    }
 
     theorem rest(n, k: ℕ): mod(n, Succ(k)) < Succ(k) { mod_lt(n, Succ(k), by omega) }
 

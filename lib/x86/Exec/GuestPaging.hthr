@@ -30,27 +30,27 @@ import x86::Machine::Guest::GuestTlb::{ GuestTlb::logFull };
 
 inductive DirtyOracle {
     mark(table: ℕ),
-    apart(old, table: ℕ)
+    apart(old, table: ℕ),
 }
 
 inductive GuestFillOracle {
     guest(first: FillOracle, place: ℕ),
     extend(table: ℕ, a: PAddr),
     setAccessed(table: ℕ, a: PAddr),
-    tableDirty(q: Lookup, need: ℕ, dirty: DirtyOracle)
+    tableDirty(q: Lookup, need: ℕ, dirty: DirtyOracle),
 }
 
 inductive GuestDirtyOracle {
     guest(first: TranslateOracle, place: ℕ),
     apart(old, table, place: ℕ),
-    nested(need: ℕ, dirty: DirtyOracle)
+    nested(need: ℕ, dirty: DirtyOracle),
 }
 
 namespace GuestDirtyOracle {
     fn isNested(x: GuestDirtyOracle) → Bool {
         match x {
             nested(_, _) => true,
-            _ => false
+            _ => false,
         }
     }
 }
@@ -59,21 +59,52 @@ namespace GuestTlb {
     fn unwalked(isRam: PAddr → Bool, r: Paging, x: GuestAccess, u: Option<NestedWalk>) → Option<Translation> {
         match u {
             None => Some(GuestTlb::unnestedAddress(isRam, r, x)),
-            Some(root) => Paging::guardThen(! root.covers(x.address), NestedWalk::beyond(x))
+            Some(root) => Paging::guardThen(! root.covers(x.address), NestedWalk::beyond(x)),
         }
     }
 
-    fn consult_match(p: Profile, isRam: PAddr → Bool, r: Paging, site: GuestUse, x: GuestAccess, w: NestedWalk, x': Option<NestedFaultCause>, y: WalkResult) → Option<Translation> {
+    fn consult_match(
+        p: Profile,
+        isRam: PAddr → Bool,
+        r: Paging,
+        site: GuestUse,
+        x: GuestAccess,
+        w: NestedWalk,
+        x': Option<NestedFaultCause>,
+        y: WalkResult,
+    ) → Option<Translation> {
         match (x', y) {
-            (Some(cause), _) => Paging::guardThen((w.failed() && site.code) || ((! w.failed()) && p.allows(Choice::spuriousPageFault)), w.fault(x, cause)),
-            (None, table(table)) => Paging::guardThen(! table.holdsNested(isRam, r), w.fault(x, NestedFaultCause::misplaced)),
-            (None, _) => w.serves(x).bind(λ page => Paging::guardThen((! w.settled.contains(site)) || p.allows(Choice::nestedFaultKeepsPage), w.address(page, isRam, r, x)))
+            (Some(cause), _) =>
+                Paging::guardThen((w.failed() && site.code) || ((! w.failed()) && p.allows(Choice::spuriousPageFault)), w.fault(x, cause)),
+            (None, table(table)) =>
+                Paging::guardThen(! table.holdsNested(isRam, r), w.fault(x, NestedFaultCause::misplaced)),
+            (None, _) =>
+                w.serves(x).bind(λ page => Paging::guardThen((! w.settled.contains(site)) || p.allows(Choice::nestedFaultKeepsPage), w.address(page, isRam, r, x))),
         }
     }
 
-    fn consult(p: Profile, isRam: PAddr → Bool, r: Paging, site: GuestUse, x: GuestAccess, w: NestedWalk) → Option<Translation> { consult_match(p, isRam, r, site, x, w, w.faultCause(x, site), w.result) }
+    fn consult(
+        p: Profile,
+        isRam: PAddr → Bool,
+        r: Paging,
+        site: GuestUse,
+        x: GuestAccess,
+        w: NestedWalk,
+    ) → Option<Translation> {
+        consult_match(p, isRam, r, site, x, w, w.faultCause(x, site), w.result)
+    }
 
-    fn resolve(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, g: GuestTlb, e: PageEntry, site: GuestUse, x: GuestAccess, x': TranslateOracle) → Option<Option<MemEvent> × Translation> {
+    fn resolve(
+        p: Profile,
+        cpu: CpuModel,
+        isRam: PAddr → Bool,
+        r: Paging,
+        g: GuestTlb,
+        e: PageEntry,
+        site: GuestUse,
+        x: GuestAccess,
+        x': TranslateOracle,
+    ) → Option<Option<MemEvent> × Translation> {
         match x' {
             noWalk => { Option::pure((None, (<- unwalked(isRam, r, x, NestedWalk::root(r))))) },
             cached(k) => {
@@ -90,17 +121,27 @@ namespace GuestTlb {
                 let w <- g.lookup(r, x.address).get_opt(k);
                 Paging::guardThen(g.logFull(r) && w.lacksFlag(x), (None, w.fault(x, NestedFaultCause::logFull)))
             },
-            largeApic => Paging::guardThen(GuestTlb::largeOnApic(r, g, x), (None, GuestTlb::allowedBut(x, NestedFaultCause::apicPage))),
+            largeApic =>
+                Paging::guardThen(GuestTlb::largeOnApic(r, g, x), (None, GuestTlb::allowedBut(x, NestedFaultCause::apicPage))),
             wideTable => Paging::guardThen(GuestTlb::marksBeyond(r, g, site, x), (None, Translation::unmodelled)),
             setDirty(_) => None,
             outsideRam(_, _) => None,
             placed(_, _) => None,
             nested(_, _) => None,
-            markRefused(_, _) => None
+            markRefused(_, _) => None,
         }
     }
 
-    fn translate(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, g: GuestTlb, e: PageEntry, q: Lookup, y: TranslateOracle) → Option<Option<MemEvent> × Translation × GuestTlb> {
+    fn translate(
+        p: Profile,
+        cpu: CpuModel,
+        isRam: PAddr → Bool,
+        r: Paging,
+        g: GuestTlb,
+        e: PageEntry,
+        q: Lookup,
+        y: TranslateOracle,
+    ) → Option<Option<MemEvent> × Translation × GuestTlb> {
         match y {
             placed(first, k) => {
                 let x <- q.linear_opt();
@@ -130,11 +171,19 @@ namespace GuestTlb {
             outsideRam(_, _) => None,
             logFull(_) => None,
             largeApic => None,
-            wideTable => None
+            wideTable => None,
         }
     }
 
-    fn setNestedDirty(p: Profile, cpu: CpuModel, r: Paging, g: GuestTlb, e: PageEntry, x: GuestAccess, x': DirtyOracle) → Option<MemEvent × GuestTlb> {
+    fn setNestedDirty(
+        p: Profile,
+        cpu: CpuModel,
+        r: Paging,
+        g: GuestTlb,
+        e: PageEntry,
+        x: GuestAccess,
+        x': DirtyOracle,
+    ) → Option<MemEvent × GuestTlb> {
         match x' {
             mark(k) => {
                 let w <- g.lookup(r, x.address).get_opt(k);
@@ -149,11 +198,18 @@ namespace GuestTlb {
                 let table <- w.result.table_opt();
                 let now <- w.next(cpu, r, x.address, e).result.page_opt();
                 Paging::guardThen(p.allows(Choice::refusingEntryMarked) && old.allows(x) && (! (page.dirty && old.permissions.accessed)) && g.marksBelow(r, w) && x.access.stores(), (Tlb::markEvent(w.entry(table, x.address), e, λ y => NestedOwner::setDirty(y, w.owner)), g.logging(r, x, now)))
-            }
+            },
         }
     }
 
-    fn fill(p: Profile, cpu: CpuModel, r: Paging, g: GuestTlb, e: PageEntry, w: GuestFillOracle) → Option<MemEvent × GuestTlb> {
+    fn fill(
+        p: Profile,
+        cpu: CpuModel,
+        r: Paging,
+        g: GuestTlb,
+        e: PageEntry,
+        w: GuestFillOracle,
+    ) → Option<MemEvent × GuestTlb> {
         match w {
             guest(first, k) => {
                 let y <- Tlb::fill(p, cpu, r, g.walks(r), e, first);
@@ -173,11 +229,19 @@ namespace GuestTlb {
                 let x <- g.uses(cpu, r, q).get_opt(j);
                 let y <- setNestedDirty(p, cpu, r, g, e, x, k);
                 Paging::guardThen(x.purpose.isTable(), y)
-            }
+            },
         }
     }
 
-    fn setDirty(p: Profile, cpu: CpuModel, r: Paging, g: GuestTlb, e: PageEntry, q: Lookup, x: GuestDirtyOracle) → Option<MemEvent × GuestTlb> {
+    fn setDirty(
+        p: Profile,
+        cpu: CpuModel,
+        r: Paging,
+        g: GuestTlb,
+        e: PageEntry,
+        q: Lookup,
+        x: GuestDirtyOracle,
+    ) → Option<MemEvent × GuestTlb> {
         match x {
             guest(first, k) => {
                 let x <- q.linear_opt();
@@ -190,7 +254,7 @@ namespace GuestTlb {
                 let y <- Tlb::setDirty(p, cpu, r, x.fst, x.snd, g.walks(r), e, i, j);
                 Option::pure(((<- g.places(r, y.fst).get_opt(k)), g.setWalks(r, y.snd)))
             },
-            nested(j, k) => { setNestedDirty(p, cpu, r, g, e, (<- g.uses(cpu, r, q).get_opt(j)), k) }
+            nested(j, k) => { setNestedDirty(p, cpu, r, g, e, (<- g.uses(cpu, r, q).get_opt(j)), k) },
         }
     }
 }

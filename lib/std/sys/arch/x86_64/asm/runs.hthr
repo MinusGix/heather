@@ -13,15 +13,15 @@ fn Prog::no_holes(p: Prog) → Bool {
         Start => true,
         At(before, _, item) with (ih) => match item {
             Hole(_, _) => false,
-            _ => ih
-        }
+            _ => ih,
+        },
     }
 }
 
 fn Prog::lacks(p: Prog, name: ℕ) → Bool {
     match p {
         Start => true,
-        At(_, m, _) with (ih) => ! same(name, m) && ih
+        At(_, m, _) with (ih) => ! same(name, m) && ih,
     }
 }
 
@@ -30,22 +30,22 @@ fn Prog::names_unique(p: Prog) → Bool {
         Start => true,
         At(q, n, _) with (ih) => match n {
             0 => ih,
-            _ + 1 => q.lacks(n) && ih
-        }
+            _ + 1 => q.lacks(n) && ih,
+        },
     }
 }
 
 fn jcc_item(short: Bool, cc: ConditionCode, t: ℕ) → Asm {
     match short {
         true => JccShort(cc, t),
-        false => Jcc(cc, t)
+        false => Jcc(cc, t),
     }
 }
 
 fn jmp_item(short: Bool, t: ℕ) → Asm {
     match short {
         true => JmpShort(t),
-        false => Jmp(t)
+        false => Jmp(t),
     }
 }
 
@@ -73,7 +73,7 @@ fn item_lands(labels: ℕ → ℕ, here: ℕ, item: Asm) → Bool {
 fn jumps_land_in(labels: ℕ → ℕ, p: Prog) → Bool {
     match p {
         Start => true,
-        At(q, _, i) with (ih) => item_lands(labels, prog_len(q), i) && ih
+        At(q, _, i) with (ih) => item_lands(labels, prog_len(q), i) && ih,
     }
 }
 
@@ -87,10 +87,22 @@ struct Site<M> {
     origin: BitVec(64),
 }
 
-fn Site::Resident<M>(site: Site<M>, memory: M) → Sort { CodeResident(site.fetch, memory, assemble(no_fills(), site.program, site.last), advance_rip(site.origin, 0)) }
+fn Site::Resident<M>(site: Site<M>, memory: M) → Sort {
+    CodeResident(site.fetch, memory, assemble(no_fills(), site.program, site.last), advance_rip(site.origin, 0))
+}
 
-fn Site::Reaches<M>(site: Site<M>, s: MachineState<M>, to: ℕ, post: Gprs → Sort) → Sort { ∃ t: MachineState<M>, FetchedSteps(site.fetch, site.data, s, t) ∧ t.rip = advance_rip(site.origin, to) ∧ t.memory = s.memory ∧ post(t.gprs) }
+fn Site::Reaches<M>(site: Site<M>, s: MachineState<M>, to: ℕ, post: Gprs → Sort) → Sort {
+    ∃ t: MachineState<M>, FetchedSteps(site.fetch, site.data, s, t) ∧ t.rip = advance_rip(site.origin, to) ∧ t.memory = s.memory ∧ post(t.gprs)
+}
 
-fn Site::Runs<M>(site: Site<M>, from, to: ℕ, pre, post: Gprs → Sort) → Sort { (s: MachineState<M>) → s.rip = advance_rip(site.origin, from) → site.Resident(s.memory) → pre(s.gprs) → site.Reaches(s, to, post) }
+fn Site::Runs<M>(site: Site<M>, from, to: ℕ, pre, post: Gprs → Sort) → Sort {
+    (s: MachineState<M>) → s.rip = advance_rip(site.origin, from) → site.Resident(s.memory) → pre(s.gprs) → site.Reaches(s, to, post)
+}
 
-theorem Site::runs_weaken<M>(site: Site<M>, from, to: ℕ, pre, entry, post: Gprs → Sort, run: site.Runs(from, to, pre, post), into: (g: Gprs) → entry(g) → pre(g)): site.Runs(from, to, entry, post) { λ s here resident ok => run(s, here, resident, into(s.gprs, ok)) }
+theorem Site::runs_weaken<M>(
+    site: Site<M>, from, to: ℕ, pre, entry, post: Gprs → Sort,
+    run: site.Runs(from, to, pre, post),
+    into: (g: Gprs) → entry(g) → pre(g),
+): site.Runs(from, to, entry, post) {
+    λ s here resident ok => run(s, here, resident, into(s.gprs, ok))
+}

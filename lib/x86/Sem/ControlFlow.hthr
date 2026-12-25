@@ -21,9 +21,13 @@ import x86::Std::BitVec;
 import x86::Std::Nat;
 
 namespace ControlFlow {
-    fn setTracker(t: Tracker) → Sem(Unit) { Sem::when(Regs::tracking((<- Sem::regs)), Sem::modifyRegs(λ x => Regs::withTracker(x, t))) }
+    fn setTracker(t: Tracker) → Sem(Unit) {
+        Sem::when(Regs::tracking((<- Sem::regs)), Sem::modifyRegs(λ x => Regs::withTracker(x, t)))
+    }
 
-    fn waitUnlessSuppressed → Sem(Unit) { Sem::when(bne(Regs::cetControl((<- Sem::regs)).tracker, Tracker::suppressed), setTracker(Tracker::waiting)) }
+    fn waitUnlessSuppressed → Sem(Unit) {
+        Sem::when(bne(Regs::cetControl((<- Sem::regs)).tracker, Tracker::suppressed), setTracker(Tracker::waiting))
+    }
 
     // Whether the legacy map marks the page of this instruction. SDM 1 18.3.6.
     fn onLegacyPage → Sem(Bool) {
@@ -63,9 +67,13 @@ namespace ControlFlow {
         Access::locateLinear(r, Regs::addressWidth(r).wrap(la), size, Access(kind = kind, privilege = privilege, width = Regs::addressWidth(r)), Fault::gp)
     }
 
-    fn loadShadow(n: ℕ, la: Bits(64)) → Sem(Bits(n)) { Access::load(n, (<- locateShadow(la, n / 8, AccessKind::shadowRead))) }
+    fn loadShadow(n: ℕ, la: Bits(64)) → Sem(Bits(n)) {
+        Access::load(n, (<- locateShadow(la, n / 8, AccessKind::shadowRead)))
+    }
 
-    fn storeShadow({ n: ℕ }, la: Bits(64), v: Bits(n)) → Sem(Unit) { Access::store((<- locateShadow(la, n / 8, AccessKind::shadowWrite)), v) }
+    fn storeShadow({ n: ℕ }, la: Bits(64), v: Bits(n)) → Sem(Unit) {
+        Access::store((<- locateShadow(la, n / 8, AccessKind::shadowWrite)), v)
+    }
 
     fn setSsp(ssp: Bits(64)) → Sem(Unit) { Sem::modifyRegs(λ r => r with { ssp = ssp }) }
 

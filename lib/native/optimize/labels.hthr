@@ -18,24 +18,25 @@ import self::places;
 namespace Native {
     namespace Optimize {
         // ## Some of several values
+
         fn is_kept(bs: List<Bool>) → Bool {
             match bs {
                 [] => true,
-                [b, .._] => b
+                [b, .._] => b,
             }
         }
 
         fn rest_kept(bs: List<Bool>) → List<Bool> {
             match bs {
                 [] => [],
-                [_, ..bs] => bs
+                [_, ..bs] => bs,
             }
         }
 
         fn with_if<A>(b: Bool, a: A, rest: List<A>) → List<A> {
             match b {
                 true => [a, ..rest],
-                false => rest
+                false => rest,
             }
         }
 
@@ -43,29 +44,36 @@ namespace Native {
         fn kept<A>(xs: List<A>) → List<Bool> → List<A> {
             match xs {
                 [] => λ _ => [],
-                [x, .._] with (ih) => λ bs => with_if(is_kept(bs), x, ih(rest_kept(bs)))
+                [x, .._] with (ih) => λ bs => with_if(is_kept(bs), x, ih(rest_kept(bs))),
             }
         }
 
         fn val_if(b: Bool, u: Ty, us: List<Ty>, v: Val(u), rest: Vals(us)) → Vals(with_if(b, u, us)) {
             match b {
                 true => (v, rest),
-                false => rest
+                false => rest,
             }
         }
 
         fn kept_vals(us: List<Ty>) → (bs: List<Bool>) → Vals(us) → Vals(kept(us)(bs)) {
             match us {
                 [] => λ _ _ => (),
-                [u, ..us] with (ih) => λ bs v => val_if(is_kept(bs), u, kept(us)(rest_kept(bs)), v.fst, ih(rest_kept(bs), v.snd))
+                [u, ..us] with (ih) =>
+                    λ bs v => val_if(is_kept(bs), u, kept(us)(rest_kept(bs)), v.fst, ih(rest_kept(bs), v.snd)),
             }
         }
 
-        theorem kept_held(g: Table<Value>, us: List<Ty>): (bs: List<Bool>) → (ns: List<ℕ>) → (v: Vals(us)) → HeldAll(g, us)(ns, v) → HeldAll(g, kept(us)(bs))(kept(ns)(bs), kept_vals(us)(bs, v)) {
+        theorem kept_held(g: Table<Value>, us: List<Ty>):
+            (bs: List<Bool>)
+                → (ns: List<ℕ>)
+                → (v: Vals(us))
+                → HeldAll(g, us)(ns, v)
+                → HeldAll(g, kept(us)(bs))(kept(ns)(bs), kept_vals(us)(bs, v))
+        {
             match us {
                 [] => λ _ ns _ => match ns {
                     [] => λ a => a,
-                    [_, .._] => λ a => false_elim(a)
+                    [_, .._] => λ a => false_elim(a),
                 },
                 [u, ..us] with (ih) => λ bs ns v => match ns {
                     [] => λ a => false_elim(a),
@@ -73,11 +81,11 @@ namespace Native {
                         let rest := ih(rest_kept(bs), ns, v.snd, a.snd);
                         let go: (b: Bool) → HeldAll(g, with_if(b, u, kept(us)(rest_kept(bs))))(with_if(b, n, kept(ns)(rest_kept(bs))), val_if(b, u, kept(us)(rest_kept(bs)), v.fst, kept_vals(us)(rest_kept(bs), v.snd))) := λ b => match b {
                             true => (a.fst, rest),
-                            false => rest
+                            false => rest,
                         };
                         go(_)
-                    }
-                }
+                    },
+                },
             }
         }
 
@@ -87,30 +95,34 @@ namespace Native {
         fn passed<A>(xs: List<A>, c: Choice) → List<A> {
             match c {
                 None => xs,
-                Some(bs) => kept(xs)(bs)
+                Some(bs) => kept(xs)(bs),
             }
         }
 
         fn passed_vals(us: List<Ty>, c: Choice, v: Vals(us)) → Vals(passed(us, c)) {
             match c {
                 None => v,
-                Some(bs) => kept_vals(us)(bs, v)
+                Some(bs) => kept_vals(us)(bs, v),
             }
         }
 
-        theorem passed_held(g: Table<Value>, us: List<Ty>, c: Choice, ns: List<ℕ>, v: Vals(us), a: HeldAll(g, us)(ns, v)): HeldAll(g, passed(us, c))(passed(ns, c), passed_vals(us, c, v)) {
+        theorem passed_held(
+            g: Table<Value>, us: List<Ty>, c: Choice, ns: List<ℕ>, v: Vals(us),
+            a: HeldAll(g, us)(ns, v),
+        ): HeldAll(g, passed(us, c))(passed(ns, c), passed_vals(us, c, v)) {
             match c {
                 None => a,
-                Some(bs) => kept_held(g, us)(bs, ns, v, a)
+                Some(bs) => kept_held(g, us)(bs, ns, v, a),
             }
         }
 
         // ## The ways out
+
         // A choice for each way out.
         fn Choices(outs: Ways) → Sort {
             match outs {
                 [] => Unit,
-                [_, .._] with (ih) => Choice × ih
+                [_, .._] with (ih) => Choice × ih,
             }
         }
 
@@ -118,81 +130,105 @@ namespace Native {
         fn Labels(os, outs: Ways) → Choices(outs) → Sort {
             match outs {
                 [] => λ _ => Unit,
-                [o, .._] with (ih) => λ w => In<List<Ty>>(os, passed(o, w.fst)) × ih(w.snd)
+                [o, .._] with (ih) => λ w => In<List<Ty>>(os, passed(o, w.fst)) × ih(w.snd),
             }
         }
 
         // The same labels, inside one more.
-        fn labels_inside(us: List<Ty>, os, outs: Ways) → (w: Choices(outs)) → Labels(os, outs)(w) → Labels([us, ..os], outs)(w) {
+        fn labels_inside(
+            us: List<Ty>,
+            os, outs: Ways,
+        ) → (w: Choices(outs)) → Labels(os, outs)(w) → Labels([us, ..os], outs)(w) {
             match outs {
                 [] => λ _ _ => (),
-                [o, .._] with (ih) => λ w L => (In::there(os, passed(o, w.fst), us, L.fst), ih(w.snd, L.snd))
+                [o, .._] with (ih) => λ w L => (In::there(os, passed(o, w.fst), us, L.fst), ih(w.snd, L.snd)),
             }
         }
 
         fn choice_at(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)) → Choices(outs) → Choice {
             match l {
                 here(_, _) => λ w => w.fst,
-                there(_, _, _, _) with (ih) => λ w => ih(w.snd)
+                there(_, _, _, _) with (ih) => λ w => ih(w.snd),
             }
         }
 
-        fn label_at(os, outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)) → (w: Choices(outs)) → Labels(os, outs)(w) → In<List<Ty>>(os, passed(us, choice_at(outs, us, l)(w))) {
+        fn label_at(
+            os, outs: Ways,
+            us: List<Ty>,
+            l: In<List<Ty>>(outs, us),
+        ) → (w: Choices(outs)) → Labels(os, outs)(w) → In<List<Ty>>(os, passed(us, choice_at(outs, us, l)(w))) {
             match l {
                 here(_, _) => λ _ L => L.fst,
-                there(_, _, _, _) with (ih) => λ w L => ih(w.snd, L.snd)
+                there(_, _, _, _) with (ih) => λ w L => ih(w.snd, L.snd),
             }
         }
 
         // `Q` accepts the new way out for the old one.
-        fn Arrives(os: Ways, Q: Left(os) → Sort, outs: Ways) → (w: Choices(outs)) → Labels(os, outs)(w) → Left(outs) → Sort {
+        fn Arrives(
+            os: Ways,
+            Q: Left(os) → Sort,
+            outs: Ways,
+        ) → (w: Choices(outs)) → Labels(os, outs)(w) → Left(outs) → Sort {
             match outs {
                 [] => λ _ _ _ => Unit,
                 [o, .._] with (ih) => λ w L x => match x {
                     Inl(v) => Q(leave(os, passed(o, w.fst), L.fst)(passed_vals(o, w.fst, v))),
-                    Inr(x) => ih(w.snd, L.snd, x)
-                }
+                    Inr(x) => ih(w.snd, L.snd, x),
+                },
             }
         }
 
-        theorem arrives_inside(us: List<Ty>, os: Ways, To: Vals(us) → Sort, Q: Left(os) → Sort, outs: Ways): (w: Choices(outs)) → (L: Labels(os, outs)(w)) → (x: Left(outs)) → Arrives(os, Q, outs)(w, L, x) → Arrives([us, ..os], Splits(us, os, To, Q), outs)(w, labels_inside(us, os, outs)(w, L), x) {
+        theorem arrives_inside(us: List<Ty>, os: Ways, To: Vals(us) → Sort, Q: Left(os) → Sort, outs: Ways):
+            (w: Choices(outs))
+                → (L: Labels(os, outs)(w))
+                → (x: Left(outs))
+                → Arrives(os, Q, outs)(w, L, x)
+                → Arrives([us, ..os], Splits(us, os, To, Q), outs)(w, labels_inside(us, os, outs)(w, L), x)
+        {
             match outs {
                 [] => λ _ _ _ _ => (),
                 [_, .._] with (ih) => λ w L x => match x {
                     Inl(_) => λ a => a,
-                    Inr(x) => ih(w.snd, L.snd, x)
-                }
+                    Inr(x) => ih(w.snd, L.snd, x),
+                },
             }
         }
 
-        theorem arrives_at(os: Ways, Q: Left(os) → Sort, outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)): (w: Choices(outs)) → (L: Labels(os, outs)(w)) → (v: Vals(us)) → Arrives(os, Q, outs)(w, L, leave(outs, us, l)(v)) → Q(leave(os, passed(us, choice_at(outs, us, l)(w)), label_at(os, outs, us, l)(w, L))(passed_vals(us, choice_at(outs, us, l)(w), v))) {
+        theorem arrives_at(os: Ways, Q: Left(os) → Sort, outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)):
+            (w: Choices(outs))
+                → (L: Labels(os, outs)(w))
+                → (v: Vals(us))
+                → Arrives(os, Q, outs)(w, L, leave(outs, us, l)(v))
+                → Q(leave(os, passed(us, choice_at(outs, us, l)(w)), label_at(os, outs, us, l)(w, L))(passed_vals(us, choice_at(outs, us, l)(w), v)))
+        {
             match l {
                 here(_, _) => λ _ _ _ a => a,
-                there(_, _, _, _) with (ih) => λ w L v a => ih(w.snd, L.snd, v, a)
+                there(_, _, _, _) with (ih) => λ w L v a => ih(w.snd, L.snd, v, a),
             }
         }
 
         // ## What the jumps to a label have in common
+
         // For each way out: nothing if no jump goes there. Else the places that all jumps give.
         // Past the end of the list nothing is known.
         fn Uses(outs: Ways) → Sort {
             match outs {
                 [] => Unit,
-                [_, .._] with (ih) => Option<List<Option<ℕ>>> × ih
+                [_, .._] with (ih) => Option<List<Option<ℕ>>> × ih,
             }
         }
 
         fn first_of(xs: List<Option<ℕ>>) → Option<ℕ> {
             match xs {
                 [] => None,
-                [x, .._] => x
+                [x, .._] => x,
             }
         }
 
         fn rest_of(xs: List<Option<ℕ>>) → List<Option<ℕ>> {
             match xs {
                 [] => [],
-                [_, ..xs] => xs
+                [_, ..xs] => xs,
             }
         }
 
@@ -202,7 +238,8 @@ namespace Native {
         fn GivenAre(vals: Table<Value>, us: List<Ty>) → List<Option<ℕ>> → Vals(us) → Sort {
             match us {
                 [] => λ _ _ => Unit,
-                [u, .._] with (ih) => λ xs v => Perhaps(GivesThis(vals, Value::mk(u, v.fst)), first_of(xs)) × ih(rest_of(xs), v.snd)
+                [u, .._] with (ih) =>
+                    λ xs v => Perhaps(GivesThis(vals, Value::mk(u, v.fst)), first_of(xs)) × ih(rest_of(xs), v.snd),
             }
         }
 
@@ -212,78 +249,91 @@ namespace Native {
                 [] => λ _ _ => Unit,
                 [o, .._] with (ih) => λ s x => match x {
                     Inl(v) => There(λ(xs: List<Option<ℕ>>) => GivenAre(vals, o)(xs, v), s.fst),
-                    Inr(x) => ih(s.snd, x)
-                }
+                    Inr(x) => ih(s.snd, x),
+                },
             }
         }
 
         theorem perhaps_map<A>(P, Q: A → Sort, f: (a: A) → P(a) → Q(a), o: Option<A>): Perhaps(P, o) → Perhaps(Q, o) {
             match o {
                 None => λ _ => (),
-                Some(a) => f(a)
+                Some(a) => f(a),
             }
         }
 
         theorem there_map<A>(P, Q: A → Sort, f: (a: A) → P(a) → Q(a), o: Option<A>): There(P, o) → There(Q, o) {
             match o {
                 None => λ a => a,
-                Some(a) => f(a)
+                Some(a) => f(a),
             }
         }
 
-        theorem given_before(g, h: Table<Value>, m: Grows(g, h), us: List<Ty>): (xs: List<Option<ℕ>>) → (v: Vals(us)) → GivenAre(h, us)(xs, v) → GivenAre(g, us)(xs, v) {
+        theorem given_before(g, h: Table<Value>, m: Grows(g, h), us: List<Ty>):
+            (xs: List<Option<ℕ>>) → (v: Vals(us)) → GivenAre(h, us)(xs, v) → GivenAre(g, us)(xs, v)
+        {
             match us {
                 [] => λ _ _ _ => (),
-                [u, .._] with (ih) => λ xs v a => (perhaps_map(GivesThis(h, Value::mk(u, v.fst)), GivesThis(g, Value::mk(u, v.fst)), λ n i w q => i(w, m(n, w, q)), first_of(xs))(a.fst), ih(rest_of(xs), v.snd, a.snd))
+                [u, .._] with (ih) =>
+                    λ xs v a => (perhaps_map(GivesThis(h, Value::mk(u, v.fst)), GivesThis(g, Value::mk(u, v.fst)), λ n i w q => i(w, m(n, w, q)), first_of(xs))(a.fst), ih(rest_of(xs), v.snd, a.snd)),
             }
         }
 
         // What is said of the places in a larger scope holds for those outside too.
-        theorem gave_before(g, h: Table<Value>, m: Grows(g, h), outs: Ways): (s: Uses(outs)) → (x: Left(outs)) → Gave(h, outs)(s, x) → Gave(g, outs)(s, x) {
+        theorem gave_before(g, h: Table<Value>, m: Grows(g, h), outs: Ways):
+            (s: Uses(outs)) → (x: Left(outs)) → Gave(h, outs)(s, x) → Gave(g, outs)(s, x)
+        {
             match outs {
                 [] => λ _ _ _ => (),
                 [o, .._] with (ih) => λ s x => match x {
-                    Inl(v) => there_map(λ(xs: List<Option<ℕ>>) => GivenAre(h, o)(xs, v), λ(xs: List<Option<ℕ>>) => GivenAre(g, o)(xs, v), λ xs => given_before(g, h, m, o)(xs, v), s.fst),
-                    Inr(x) => ih(s.snd, x)
-                }
+                    Inl(v) =>
+                        there_map(λ(xs: List<Option<ℕ>>) => GivenAre(h, o)(xs, v), λ(xs: List<Option<ℕ>>) => GivenAre(g, o)(xs, v), λ xs => given_before(g, h, m, o)(xs, v), s.fst),
+                    Inr(x) => ih(s.snd, x),
+                },
             }
         }
 
         fn none_used(outs: Ways) → Uses(outs) {
             match outs {
                 [] => (),
-                [_, .._] with (ih) => (None, ih)
+                [_, .._] with (ih) => (None, ih),
             }
         }
 
         fn used_at(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)) → List<Option<ℕ>> → Uses(outs) {
             match l {
                 here(ts, _) => λ xs => (Some(xs), none_used(ts)),
-                there(_, _, _, _) with (ih) => λ xs => (None, ih(xs))
+                there(_, _, _, _) with (ih) => λ xs => (None, ih(xs)),
             }
         }
 
-        theorem used_at_gave(vals: Table<Value>, outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)): (xs: List<Option<ℕ>>) → (v: Vals(us)) → GivenAre(vals, us)(xs, v) → Gave(vals, outs)(used_at(outs, us, l)(xs), leave(outs, us, l)(v)) {
+        theorem used_at_gave(vals: Table<Value>, outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)):
+            (xs: List<Option<ℕ>>)
+                → (v: Vals(us))
+                → GivenAre(vals, us)(xs, v)
+                → Gave(vals, outs)(used_at(outs, us, l)(xs), leave(outs, us, l)(v))
+        {
             match l {
                 here(_, _) => λ _ _ a => a,
-                there(_, _, _, _) with (ih) => ih
+                there(_, _, _, _) with (ih) => ih,
             }
         }
 
         fn given_all(ns: List<ℕ>) → List<Option<ℕ>> {
             match ns {
                 [] => [],
-                [n, .._] with (ih) => [Some(n), ..ih]
+                [n, .._] with (ih) => [Some(n), ..ih],
             }
         }
 
-        theorem given_all_are(vals: Table<Value>, us: List<Ty>): (ns: List<ℕ>) → (v: Vals(us)) → HeldAll(vals, us)(ns, v) → GivenAre(vals, us)(given_all(ns), v) {
+        theorem given_all_are(vals: Table<Value>, us: List<Ty>):
+            (ns: List<ℕ>) → (v: Vals(us)) → HeldAll(vals, us)(ns, v) → GivenAre(vals, us)(given_all(ns), v)
+        {
             match us {
                 [] => λ _ _ _ => (),
                 [_, .._] with (ih) => λ ns v => match ns {
                     [] => λ a => false_elim(a),
-                    [_, ..ns] => λ a => (λ _ q => Option::some_inj(_, _, Eq::trans(q, a.fst)), ih(ns, v.snd, a.snd))
-                }
+                    [_, ..ns] => λ a => (λ _ q => Option::some_inj(_, _, Eq::trans(q, a.fst)), ih(ns, v.snd, a.snd)),
+                },
             }
         }
 
@@ -292,8 +342,8 @@ namespace Native {
                 None => None,
                 Some(x) => match b {
                     None => None,
-                    Some(y) => one_of(same(x, y), Some(x), None)
-                }
+                    Some(y) => one_of(same(x, y), Some(x), None),
+                },
             }
         }
 
@@ -302,8 +352,8 @@ namespace Native {
                 None => (),
                 Some(x) => match b {
                     None => (),
-                    Some(y) => one_of_is(Perhaps(P), same(x, y), Some(x), None, i, ())
-                }
+                    Some(y) => one_of_is(Perhaps(P), same(x, y), Some(x), None, i, ()),
+                },
             }
         }
 
@@ -312,42 +362,55 @@ namespace Native {
                 None => (),
                 Some(x) => match b {
                     None => (),
-                    Some(y) => one_of_true(Perhaps(P), same(x, y), Some(x), None, λ q => carry(P, y, x, same_sound(x, y, q), i), ())
-                }
+                    Some(y) =>
+                        one_of_true(Perhaps(P), same(x, y), Some(x), None, λ q => carry(P, y, x, same_sound(x, y, q), i), ()),
+                },
             }
         }
 
         fn same_ones(xs: List<Option<ℕ>>) → List<Option<ℕ>> → List<Option<ℕ>> {
             match xs {
                 [] => λ _ => [],
-                [x, .._] with (ih) => λ ys => [if_same(x, first_of(ys)), ..ih(rest_of(ys))]
+                [x, .._] with (ih) => λ ys => [if_same(x, first_of(ys)), ..ih(rest_of(ys))],
             }
         }
 
-        theorem same_ones_first(vals: Table<Value>, us: List<Ty>): (xs, ys: List<Option<ℕ>>) → (v: Vals(us)) → GivenAre(vals, us)(xs, v) → GivenAre(vals, us)(same_ones(xs)(ys), v) {
+        theorem same_ones_first(vals: Table<Value>, us: List<Ty>):
+            (xs, ys: List<Option<ℕ>>)
+                → (v: Vals(us))
+                → GivenAre(vals, us)(xs, v)
+                → GivenAre(vals, us)(same_ones(xs)(ys), v)
+        {
             match us {
                 [] => λ _ _ _ _ => (),
                 [u, .._] with (ih) => λ xs ys v => match xs {
                     [] => λ a => a,
-                    [x, ..xs] => λ a => (if_same_first(GivesThis(vals, Value::mk(u, v.fst)), x, first_of(ys), a.fst), ih(xs, rest_of(ys), v.snd, a.snd))
-                }
+                    [x, ..xs] =>
+                        λ a => (if_same_first(GivesThis(vals, Value::mk(u, v.fst)), x, first_of(ys), a.fst), ih(xs, rest_of(ys), v.snd, a.snd)),
+                },
             }
         }
 
         theorem nothing_given(vals: Table<Value>, us: List<Ty>): (v: Vals(us)) → GivenAre(vals, us)([], v) {
             match us {
                 [] => λ _ => (),
-                [_, .._] with (ih) => λ v => ((), ih(v.snd))
+                [_, .._] with (ih) => λ v => ((), ih(v.snd)),
             }
         }
 
-        theorem same_ones_second(vals: Table<Value>, us: List<Ty>): (xs, ys: List<Option<ℕ>>) → (v: Vals(us)) → GivenAre(vals, us)(ys, v) → GivenAre(vals, us)(same_ones(xs)(ys), v) {
+        theorem same_ones_second(vals: Table<Value>, us: List<Ty>):
+            (xs, ys: List<Option<ℕ>>)
+                → (v: Vals(us))
+                → GivenAre(vals, us)(ys, v)
+                → GivenAre(vals, us)(same_ones(xs)(ys), v)
+        {
             match us {
                 [] => λ _ _ _ _ => (),
                 [u, ..us] with (ih) => λ xs ys v => match xs {
                     [] => λ _ => nothing_given(vals, [u, ..us])(v),
-                    [x, ..xs] => λ a => (if_same_second(GivesThis(vals, Value::mk(u, v.fst)), x, first_of(ys), a.fst), ih(xs, rest_of(ys), v.snd, a.snd))
-                }
+                    [x, ..xs] =>
+                        λ a => (if_same_second(GivesThis(vals, Value::mk(u, v.fst)), x, first_of(ys), a.fst), ih(xs, rest_of(ys), v.snd, a.snd)),
+                },
             }
         }
 
@@ -356,19 +419,21 @@ namespace Native {
                 None => b,
                 Some(xs) => match b {
                     None => a,
-                    Some(ys) => Some(same_ones(xs)(ys))
-                }
+                    Some(ys) => Some(same_ones(xs)(ys)),
+                },
             }
         }
 
         fn joined_uses(outs: Ways) → Uses(outs) → Uses(outs) → Uses(outs) {
             match outs {
                 [] => λ _ _ => (),
-                [_, .._] with (ih) => λ a b => (both_used(a.fst, b.fst), ih(a.snd, b.snd))
+                [_, .._] with (ih) => λ a b => (both_used(a.fst, b.fst), ih(a.snd, b.snd)),
             }
         }
 
-        theorem gave_first(vals: Table<Value>, outs: Ways): (a, b: Uses(outs)) → (x: Left(outs)) → Gave(vals, outs)(a, x) → Gave(vals, outs)(joined_uses(outs)(a, b), x) {
+        theorem gave_first(vals: Table<Value>, outs: Ways):
+            (a, b: Uses(outs)) → (x: Left(outs)) → Gave(vals, outs)(a, x) → Gave(vals, outs)(joined_uses(outs)(a, b), x)
+        {
             match outs {
                 [] => λ _ _ _ _ => (),
                 [o, .._] with (ih) => λ a b x => match x {
@@ -378,17 +443,19 @@ namespace Native {
                             None => λ i => false_elim(i),
                             Some(xs) => match b {
                                 None => λ i => i,
-                                Some(ys) => same_ones_first(vals, o)(xs, ys, v)
-                            }
+                                Some(ys) => same_ones_first(vals, o)(xs, ys, v),
+                            },
                         };
                         go(a.fst, b.fst)
                     },
-                    Inr(x) => ih(a.snd, b.snd, x)
-                }
+                    Inr(x) => ih(a.snd, b.snd, x),
+                },
             }
         }
 
-        theorem gave_second(vals: Table<Value>, outs: Ways): (a, b: Uses(outs)) → (x: Left(outs)) → Gave(vals, outs)(b, x) → Gave(vals, outs)(joined_uses(outs)(a, b), x) {
+        theorem gave_second(vals: Table<Value>, outs: Ways):
+            (a, b: Uses(outs)) → (x: Left(outs)) → Gave(vals, outs)(b, x) → Gave(vals, outs)(joined_uses(outs)(a, b), x)
+        {
             match outs {
                 [] => λ _ _ _ _ => (),
                 [o, .._] with (ih) => λ a b x => match x {
@@ -398,13 +465,13 @@ namespace Native {
                             None => λ i => i,
                             Some(xs) => match b {
                                 None => λ i => false_elim(i),
-                                Some(ys) => same_ones_second(vals, o)(xs, ys, v)
-                            }
+                                Some(ys) => same_ones_second(vals, o)(xs, ys, v),
+                            },
                         };
                         go(a.fst, b.fst)
                     },
-                    Inr(x) => ih(a.snd, b.snd, x)
-                }
+                    Inr(x) => ih(a.snd, b.snd, x),
+                },
             }
         }
 
@@ -412,11 +479,13 @@ namespace Native {
         fn quiet(outs: Ways) → Uses(outs) → Bool {
             match outs {
                 [] => λ _ => true,
-                [_, .._] with (ih) => λ s => one_of(is_found(s.fst), false, ih(s.snd))
+                [_, .._] with (ih) => λ s => one_of(is_found(s.fst), false, ih(s.snd)),
             }
         }
 
-        theorem quiet_right(vals: Table<Value>, outs: Ways): (s: Uses(outs)) → quiet(outs)(s) = true → (x: Left(outs)) → Gave(vals, outs)(s, x) → Empty {
+        theorem quiet_right(vals: Table<Value>, outs: Ways):
+            (s: Uses(outs)) → quiet(outs)(s) = true → (x: Left(outs)) → Gave(vals, outs)(s, x) → Empty
+        {
             match outs {
                 [] => λ _ _ x _ => x,
                 [o, ..outs] with (ih) => λ s q x => {
@@ -424,11 +493,11 @@ namespace Native {
                         Some(_) => λ q => impossible_ft(q),
                         None => λ q => match x {
                             Inl(_) => λ a => a,
-                            Inr(x) => ih(s.snd, q, x)
-                        }
+                            Inr(x) => ih(s.snd, q, x),
+                        },
                     };
                     go(s.fst, q)
-                }
+                },
             }
         }
     }

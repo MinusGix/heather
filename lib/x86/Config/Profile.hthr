@@ -10,7 +10,7 @@ import x86::Init::Basic;
 inductive Policy {
     never,
     may,
-    always
+    always,
 }
 
 namespace Policy {
@@ -18,7 +18,7 @@ namespace Policy {
         match x {
             never => ! shown,
             may => true,
-            always => shown
+            always => shown,
         }
     }
 
@@ -51,7 +51,7 @@ namespace Profile {
             disabledSlotsReported => Policy::never,
             trapResumeFlagFree => Policy::never,
             exitDropsHeldStep => Policy::never,
-            _ => p(d)
+            _ => p(d),
         }
     }
 
@@ -62,7 +62,7 @@ namespace Profile {
             staleCode => Policy::never,
             staleOwnCode => Policy::never,
             streamedCodeMissed => Policy::never,
-            _ => p(d)
+            _ => p(d),
         }
     }
 
@@ -73,7 +73,7 @@ namespace Profile {
             invlpgbPassesIssuer => Policy::never,
             invlpgbPassesTarget => Policy::never,
             invlpgbKeepsCode => Policy::never,
-            _ => p(d)
+            _ => p(d),
         }
     }
 
@@ -84,7 +84,7 @@ namespace Profile {
         match d {
             startupUnordered => Policy::never,
             apicErrorsFree => Policy::never,
-            _ => p(d)
+            _ => p(d),
         }
     }
 

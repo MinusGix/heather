@@ -10,11 +10,12 @@ namespace Places {
     fn on_side<B>(near: Bool, x, y: B) → B {
         match near {
             true => x,
-            false => y
+            false => y,
         }
     }
 
     // # Places
+
     // A place is a path in the owners' trees, innermost step first: `[2, 0]` is cell 2 of what
     // lies in the cell of owner 0. `[0]` is that owner's own cell.
     fn Path → Sort { List<ℕ> }
@@ -28,26 +29,26 @@ namespace Places {
     // Neither lies in the other.
     struct Apart(p, q: Path) {
         left: Under(p, q) → Empty,
-        right: Under(q, p) → Empty
+        right: Under(q, p) → Empty,
     }
 
     fn eq_path(xs, ys: Path) → Bool {
         match xs generalizing (ys) {
             [] => match ys {
                 [] => true,
-                [_, .._] => false
+                [_, .._] => false,
             },
             [x, .._] with (ih) => match ys {
                 [] => false,
-                [y, ..ys] => same(x, y) && ih(ys)
-            }
+                [y, ..ys] => same(x, y) && ih(ys),
+            },
         }
     }
 
     fn one_further(i: ℕ, o: Option<Path>) → Option<Path> {
         match o {
             None => None,
-            Some(rest) => Some([i, ..rest])
+            Some(rest) => Some([i, ..rest]),
         }
     }
 
@@ -55,7 +56,7 @@ namespace Places {
     fn strip(p, c: Path) → Option<Path> {
         match c {
             [] => on_side(eq_path([], p), Some([]), None),
-            [i, ..c] with (ih) => on_side(eq_path([i, ..c], p), Some([]), one_further(i, ih))
+            [i, ..c] with (ih) => on_side(eq_path([i, ..c], p), Some([]), one_further(i, ih)),
         }
     }
 }

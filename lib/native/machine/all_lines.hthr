@@ -21,34 +21,35 @@ import self::x86;
 namespace Native {
     namespace Bytes {
         // ## Flows, pieces and rows
+
         fn Flow_all<I, C>(P: I → Sort, T: C → Sort, f: Native::Flow<I, C>) → Sort {
             match f {
                 go(_) => Unit,
                 run(i, _) with (rest) => P(i) × rest,
                 branch(c, _, _) with (yes, no) => T(c) × yes × no,
                 block(_, _) with (first, then) => first × then,
-                repeat(_) with (body) => body
+                repeat(_) with (body) => body,
             }
         }
 
         fn Each<A>(P: A → Sort, xs: List<A>) → Sort {
             match xs {
                 [] => Unit,
-                [x, .._] with (rest) => P(x) × rest
+                [x, .._] with (rest) => P(x) × rest,
             }
         }
 
         theorem each_append<A>(P: A → Sort, xs, ys: List<A>, h: Each(P, xs), g: Each(P, ys)): Each(P, xs ++ ys) {
             match xs {
                 [] => g,
-                [_, .._] with (ih) => (h.fst, ih(h.snd))
+                [_, .._] with (ih) => (h.fst, ih(h.snd)),
             }
         }
 
         fn Last_all<C>(T: C → Sort, e: Onward<C>) → Sort {
             match e {
                 on(_) => Unit,
-                fork(c, _, _) => T(c)
+                fork(c, _, _) => T(c),
             }
         }
 
@@ -58,24 +59,30 @@ namespace Native {
 
         struct Cut_all<I, C>(P: I → Sort, T: C → Sort, c: Cut<I, C>) {
             first: Piece_all(P, T, c.first),
-            more: Each(λ(p: Piece<I, C>) => Piece_all(P, T, p), c.more)
+            more: Each(λ(p: Piece<I, C>) => Piece_all(P, T, p), c.more),
         }
 
-        theorem there_all<I, C>(P: I → Sort, T: C → Sort, o: Option<ℕ>, c: Cut<I, C>, h: Cut_all(P, T, c)): Each(λ(p: Piece<I, C>) => Piece_all(P, T, p), pieces_there(o, c)) {
+        theorem there_all<I, C>(
+            P: I → Sort, T: C → Sort, o: Option<ℕ>, c: Cut<I, C>,
+            h: Cut_all(P, T, c),
+        ): Each(λ(p: Piece<I, C>) => Piece_all(P, T, p), pieces_there(o, c)) {
             match o {
                 None => (h.first, h.more),
-                Some(_) => ()
+                Some(_) => (),
             }
         }
 
-        theorem cut_all<I, C>(P: I → Sort, T: C → Sort, f: Native::Flow<I, C>): Flow_all(P, T, f) → (n: ℕ) → (to: ℕ → Goto) → Cut_all(P, T, cut(f)(n, to)) {
+        theorem cut_all<I, C>(P: I → Sort, T: C → Sort, f: Native::Flow<I, C>):
+            Flow_all(P, T, f) → (n: ℕ) → (to: ℕ → Goto) → Cut_all(P, T, cut(f)(n, to))
+        {
             match f {
                 go(_) => λ _ _ _ => Cut_all::mk(((), ()), ()),
                 run(_, _) with (ih) => λ h n to => {
                     let c := ih(h.snd, n, to);
                     Cut_all::mk(((h.fst, c.first.fst), c.first.snd), c.more)
                 },
-                branch(_, a, b) with (yes, no) => λ h n to => Cut_all::mk(((), h.fst), each_append(_, _, _, there_all(P, T, leaves(a), _, yes(h.snd.fst, _, _)), there_all(P, T, leaves(b), _, no(h.snd.snd, _, _)))),
+                branch(_, a, b) with (yes, no) =>
+                    λ h n to => Cut_all::mk(((), h.fst), each_append(_, _, _, there_all(P, T, leaves(a), _, yes(h.snd.fst, _, _)), there_all(P, T, leaves(b), _, no(h.snd.snd, _, _)))),
                 block(_, b) with (first, then) => λ h n to => {
                     let c := first(h.fst, n, _);
                     Cut_all::mk(c.first, each_append(_, _, _, c.more, there_all(P, T, leaves(b), _, then(h.snd, _, _))))
@@ -83,7 +90,7 @@ namespace Native {
                 repeat(_) with (body) => λ h n to => {
                     let c := body(h, Succ(n), _);
                     Cut_all::mk(((), ()), (c.first, c.more))
-                }
+                },
             }
         }
 
@@ -92,48 +99,64 @@ namespace Native {
                 [] => λ n x e => Option::none_ne_some(_, e, _),
                 [y, .._] with (ih) => λ n x e => match n {
                     0 => eq_subst_r(P, Option::some_inj(_, _, e), h.fst),
-                    n + 1 => ih(h.snd, n, x, e)
-                }
+                    n + 1 => ih(h.snd, n, x, e),
+                },
             }
         }
 
-        theorem rows_for_all<I, C>(P: I → Sort, T: C → Sort, ps: List<Piece<I, C>>, h: Each(λ(p: Piece<I, C>) => Piece_all(P, T, p), ps), order: List<ℕ>): Each(λ(r: Row<I, C>) => Row_all(P, T, r), rows_for(ps, order)) {
+        theorem rows_for_all<I, C>(
+            P: I → Sort, T: C → Sort, ps: List<Piece<I, C>>,
+            h: Each(λ(p: Piece<I, C>) => Piece_all(P, T, p), ps),
+            order: List<ℕ>,
+        ): Each(λ(r: Row<I, C>) => Row_all(P, T, r), rows_for(ps, order)) {
             match order {
                 [] => (),
                 [n, .._] with (ih) => {
                     have found: ((p: Piece<I, C>) → ps.get(n) = Some(p) → Piece_all(P, T, p)) := nth_all(_, ps, h, n);
                     match ps.get(n) {
                         None => ih,
-                        Some(p) => (found(p, Refl()), ih)
+                        Some(p) => (found(p, Refl()), ih),
                     }
-                }
+                },
             }
         }
 
-        theorem numbered_all<I, C>(P: I → Sort, T: C → Sort, ps: List<Piece<I, C>>, h: Each(λ(p: Piece<I, C>) => Piece_all(P, T, p), ps)): (n: ℕ) → Each(λ(r: Row<I, C>) => Row_all(P, T, r), numbered_from(ps)(n)) {
+        theorem numbered_all<I, C>(
+            P: I → Sort, T: C → Sort, ps: List<Piece<I, C>>,
+            h: Each(λ(p: Piece<I, C>) => Piece_all(P, T, p), ps),
+        ): (n: ℕ) → Each(λ(r: Row<I, C>) => Row_all(P, T, r), numbered_from(ps)(n)) {
             match ps {
                 [] => λ _ => (),
-                [_, .._] with (ih) => λ n => (h.fst, ih(h.snd, Succ(n)))
+                [_, .._] with (ih) => λ n => (h.fst, ih(h.snd, Succ(n))),
             }
         }
 
-        theorem left_all<I, C>(P: I → Sort, T: C → Sort, rows, all: List<Row<I, C>>, h: Each(λ(r: Row<I, C>) => Row_all(P, T, r), all)): Each(λ(r: Row<I, C>) => Row_all(P, T, r), left_out(rows, all)) {
+        theorem left_all<I, C>(
+            P: I → Sort, T: C → Sort, rows, all: List<Row<I, C>>,
+            h: Each(λ(r: Row<I, C>) => Row_all(P, T, r), all),
+        ): Each(λ(r: Row<I, C>) => Row_all(P, T, r), left_out(rows, all)) {
             match all {
                 [] => (),
                 [r, .._] with (ih) => match has_row(rows, r.id) {
                     true => ih(h.snd),
-                    false => (h.fst, ih(h.snd))
-                }
+                    false => (h.fst, ih(h.snd)),
+                },
             }
         }
 
-        theorem rows_all<I, C>(P: I → Sort, T: C → Sort, f: Native::Flow<I, C>, h: Flow_all(P, T, f), order: List<ℕ>): Each(λ(r: Row<I, C>) => Row_all(P, T, r), rows_of(f, order)) {
+        theorem rows_all<I, C>(
+            P: I → Sort, T: C → Sort, f: Native::Flow<I, C>,
+            h: Flow_all(P, T, f),
+            order: List<ℕ>,
+        ): Each(λ(r: Row<I, C>) => Row_all(P, T, r), rows_of(f, order)) {
             let c := cut_all(P, T, f, h, 1, λ l => Goto::out(l));
-            have some: Each(λ(r: Row<I, C>) => Row_all(P, T, r), [Row::mk(0, (cut(f)(1, λ l => Goto::out(l))).first), ..rows_for([(cut(f)(1, λ l => Goto::out(l))).first, ..(cut(f)(1, λ l => Goto::out(l))).more], order)]) := (c.first, rows_for_all(P, T, _, (c.first, c.more), order));
+            have some: Each(λ(r: Row<I, C>) => Row_all(P, T, r), [Row::mk(0, cut(f)(1, λ l => Goto::out(l)).first), ..rows_for([cut(f)(1, λ l => Goto::out(l)).first, ..cut(f)(1, λ l => Goto::out(l)).more], order)]) :=
+                (c.first, rows_for_all(P, T, _, (c.first, c.more), order));
             each_append(_, _, _, some, left_all(P, T, _, _, numbered_all(P, T, _, c.more, 1)))
         }
 
         // ## Places
+
         // Each row starts before the end.
         fn Starts_in(at_: List<ℕ × ℕ>, end: ℕ) → Sort { Each(λ(s: ℕ × ℕ) => s.snd <= end, at_) }
 
@@ -141,61 +164,77 @@ namespace Native {
 
         struct Starts_before(s: Starts_, k: ℕ) {
             first: k <= s.end,
-            all: Starts_in(s.at_, s.end)
+            all: Starts_in(s.at_, s.end),
         }
 
-        theorem starts_before<I, C>(z: Sizing<I, C>, rows: List<Row<I, C>>): (k: ℕ) → Starts_before(starts_of(z, rows)(k), k) {
+        theorem starts_before<I, C>(z: Sizing<I, C>, rows: List<Row<I, C>>):
+            (k: ℕ) → Starts_before(starts_of(z, rows)(k), k)
+        {
             match rows {
                 [] => λ k => Starts_before::mk(le_refl(k), ()),
                 [r, ..more] with (ih) => λ k => {
                     let s := ih(k + piece_size(z, r.piece.ins, r.piece.last, next_of(more)));
-                    have here: k <= (starts_of(z, more)(k + piece_size(z, r.piece.ins, r.piece.last, next_of(more)))).end := past_start(k, _, _, s.first);
+                    have here: k <= starts_of(z, more)(k + piece_size(z, r.piece.ins, r.piece.last, next_of(more))).end :=
+                        past_start(k, _, _, s.first);
                     Starts_before::mk(here, (here, s.all))
-                }
+                },
             }
         }
 
-        theorem one_before(o: Option<ℕ>, b: Bool, x, end: ℕ, h: x <= end, later: (k: ℕ) → o = Some(k) → k <= end): (k: ℕ) → (match o {
+        theorem one_before(
+            o: Option<ℕ>, b: Bool, x, end: ℕ,
+            h: x <= end,
+            later: (k: ℕ) → o = Some(k) → k <= end,
+        ): (k: ℕ) → (match o {
             Some(k) => Some(k),
-            None => way(b, Some(x), None)
+            None => way(b, Some(x), None),
         }) = Some(k) → k <= end {
             match o {
                 Some(_) => later,
                 None => match b {
                     true => λ k e => eq_subst_r(λ(k: ℕ) => k <= end, Option::some_inj(_, _, e), h),
-                    false => λ k e => Option::none_ne_some(_, e, _)
-                }
+                    false => λ k e => Option::none_ne_some(_, e, _),
+                },
             }
         }
 
-        theorem last_before(at_: List<ℕ × ℕ>, end, n: ℕ, h: Starts_in(at_, end)): (k: ℕ) → last_start(at_, n) = Some(k) → k <= end {
+        theorem last_before(
+            at_: List<ℕ × ℕ>, end, n: ℕ,
+            h: Starts_in(at_, end),
+        ): (k: ℕ) → last_start(at_, n) = Some(k) → k <= end {
             match at_ {
                 [] => λ k e => Option::none_ne_some(_, e, _),
-                [s, ..at_] with (ih) => one_before(last_start(at_, n), same(s.fst, n), s.snd, end, h.fst, ih(h.snd))
+                [s, ..at_] with (ih) => one_before(last_start(at_, n), same(s.fst, n), s.snd, end, h.fst, ih(h.snd)),
             }
         }
 
-        theorem goes_before(at_: List<ℕ × ℕ>, out: ℕ → ℕ, end: ℕ, h: Starts_in(at_, end), outs: (l: ℕ) → out(l) <= end, to: Goto): where_(at_, out)(to) <= end {
+        theorem goes_before(
+            at_: List<ℕ × ℕ>, out: ℕ → ℕ, end: ℕ,
+            h: Starts_in(at_, end),
+            outs: (l: ℕ) → out(l) <= end,
+            to: Goto,
+        ): where_(at_, out)(to) <= end {
             match to {
                 out(l) => outs(l),
                 piece(n) => {
                     have it: ((k: ℕ) → last_start(at_, n) = Some(k) → k <= end) := last_before(at_, end, n, h);
                     match last_start(at_, n) {
                         None => (by omega: 0 <= end),
-                        Some(k) => it(k, Refl())
+                        Some(k) => it(k, Refl()),
                     }
-                }
+                },
             }
         }
 
         theorem later_ends(at_: List<ℕ × ℕ>, end, top: ℕ, h: Starts_in(at_, end), le: end <= top): Starts_in(at_, top) {
             match at_ {
                 [] => (),
-                [_, .._] with (ih) => (le_trans(_, _, _, h.fst, le), ih(h.snd))
+                [_, .._] with (ih) => (le_trans(_, _, _, h.fst, le), ih(h.snd)),
             }
         }
 
         // ## Lines
+
         fn Lines_good(ls: List<AsmLine>) → Sort { well_encoded(Target::usual, ls) }
 
         theorem good_append(xs, ys: List<AsmLine>, h: Lines_good(xs), g: Lines_good(ys)): Lines_good(xs ++ ys) {
@@ -204,32 +243,39 @@ namespace Native {
                 [_, .._] with (ih) => {
                     let b := both_true(_, _, h);
                     both_hold(_, _, b.fst, ih(b.snd))
-                }
+                },
             }
         }
 
-        theorem good_way(b: Bool, xs, ys: List<AsmLine>, h: Lines_good(xs), g: Lines_good(ys)): Lines_good(way(b, xs, ys)) {
+        theorem good_way(
+            b: Bool, xs, ys: List<AsmLine>,
+            h: Lines_good(xs), g: Lines_good(ys),
+        ): Lines_good(way(b, xs, ys)) {
             match b {
                 true => h,
-                false => g
+                false => g,
             }
         }
 
         theorem either_way(b, x: Bool, h: x = true): way(b, x, true) {
             match b {
                 true => h,
-                false => Refl()
+                false => Refl(),
             }
         }
 
-        theorem hand_good(l: AsmLine, some: has_bytes(l.bytes), h: Line_is(l)): Lines_good([l]) { both_hold(_, _, both_hold(_, _, some, either_way(by_hand(l.instr), _, h)), Refl()) }
+        theorem hand_good(l: AsmLine, some: has_bytes(l.bytes), h: Line_is(l)): Lines_good([l]) {
+            both_hold(_, _, both_hold(_, _, some, either_way(by_hand(l.instr), _, h)), Refl())
+        }
 
         // `size` is less than 2 GiB, and nothing in the routine ends after it.
         struct Room(size: ℕ) {
-            small: size < 2147483648
+            small: size < 2147483648,
         }
 
-        theorem in_room(n, top: ℕ, r: Room(top), h: n <= top): n < 2147483648 { le_trans(Succ(n), Succ(top), 2147483648, nat_lift_le(n, top, h), r.small) }
+        theorem in_room(n, top: ℕ, r: Room(top), h: n <= top): n < 2147483648 {
+            le_trans(Succ(n), Succ(top), 2147483648, nat_lift_le(n, top, h), r.small)
+        }
 
         theorem jump_good(k, to, top: ℕ, r: Room(top), a: k + 5 <= top, b: to <= top): Lines_good([jump_to(k, to)]) {
             have near_: Near(from_to(k, 5, to)) := from_to_near(k, 5, to, in_room(_, top, r, a), in_room(_, top, r, b));
@@ -237,7 +283,12 @@ namespace Native {
             hand_good(jmp_line(from_to(k, 5, to)), Refl(), is_)
         }
 
-        theorem jump_if_good(k: ℕ, c: Cond, to, top: ℕ, r: Room(top), a: k + 6 <= top, b: to <= top): Lines_good([jump_if(k, c, to)]) {
+        theorem jump_if_good(
+            k: ℕ, c: Cond, to, top: ℕ,
+            r: Room(top),
+            a: k + 6 <= top,
+            b: to <= top,
+        ): Lines_good([jump_if(k, c, to)]) {
             have near_: Near(from_to(k, 6, to)) := from_to_near(k, 6, to, in_room(_, top, r, a), in_room(_, top, r, b));
             hand_good(jcc_line(c, from_to(k, 6, to)), Refl(), jcc_there(c, from_to(k, 6, to), near_))
         }
@@ -249,48 +300,91 @@ namespace Native {
         // What the lines of an instruction and of a test need.
         struct Codes<I, C>(z: Coding<I, C>, P: I → Sort, T: C → Sort, top: ℕ) {
             ins: (k: ℕ) → (i: I) → P(i) → k + z.size.ins(i) <= top → Lines_good(z.lines(k, i)),
-            test: (c: C) → T(c) → Lines_good(z.test(c))
+            test: (c: C) → T(c) → Lines_good(z.test(c)),
         }
 
-        theorem fork_good(c: Cond, k: ℕ, at_: Goto → ℕ, yes, no, next: Goto, top: ℕ, r: Room(top), ends: k + fork_size(yes, no, next) <= top, goes: (g: Goto) → at_(g) <= top): Lines_good(fork_lines(c, k, at_, yes, no, next)) {
+        theorem fork_good(
+            c: Cond, k: ℕ, at_: Goto → ℕ, yes, no, next: Goto, top: ℕ,
+            r: Room(top),
+            ends: k + fork_size(yes, no, next) <= top,
+            goes: (g: Goto) → at_(g) <= top,
+        ): Lines_good(fork_lines(c, k, at_, yes, no, next)) {
             match same_spot(next, no) generalizing (ends) {
                 true => jump_if_good(k, _, _, top, r, ends, goes(yes)),
                 false => match same_spot(next, yes) generalizing (ends) {
                     true => jump_if_good(k, _, _, top, r, ends, goes(no)),
-                    false => good_append([_], [_], jump_if_good(k, _, _, top, r, first_six(k, top, ends), goes(yes)), jump_good(k + 6, _, top, r, jump_after(k, 0, top, ends), goes(no)))
-                }
+                    false =>
+                        good_append([_], [_], jump_if_good(k, _, _, top, r, first_six(k, top, ends), goes(yes)), jump_good(k + 6, _, top, r, jump_after(k, 0, top, ends), goes(no))),
+                },
             }
         }
 
-        theorem last_good<I, C>(z: Coding<I, C>, P: I → Sort, T: C → Sort, top: ℕ, r: Room(top), codes: Codes(z, P, T, top), e: Onward<C>, h: Last_all(T, e), k: ℕ, at_: Goto → ℕ, next: Goto, ends: k + last_size(z.size, e, next) <= top, goes: (g: Goto) → at_(g) <= top): Lines_good(last_lines(z, e, k, at_, next)) {
+        theorem last_good<I, C>(
+            z: Coding<I, C>, P: I → Sort, T: C → Sort, top: ℕ,
+            r: Room(top),
+            codes: Codes(z, P, T, top),
+            e: Onward<C>,
+            h: Last_all(T, e),
+            k: ℕ, at_: Goto → ℕ, next: Goto,
+            ends: k + last_size(z.size, e, next) <= top,
+            goes: (g: Goto) → at_(g) <= top,
+        ): Lines_good(last_lines(z, e, k, at_, next)) {
             match e {
                 on(to) => match same_spot(next, to) generalizing (ends) {
                     true => Refl(),
-                    false => jump_good(k, _, top, r, ends, goes(to))
+                    false => jump_good(k, _, top, r, ends, goes(to)),
                 },
-                fork(c, yes, no) => good_append(_, _, codes.test(c, h), fork_good(_, _, at_, yes, no, next, top, r, eq_subst_r(λ(n: ℕ) => n <= top, add_assoc_r(k, z.size.test(c), fork_size(yes, no, next)), ends), goes))
+                fork(c, yes, no) =>
+                    good_append(_, _, codes.test(c, h), fork_good(_, _, at_, yes, no, next, top, r, eq_subst_r(λ(n: ℕ) => n <= top, add_assoc_r(k, z.size.test(c), fork_size(yes, no, next)), ends), goes)),
             }
         }
 
-        theorem piece_good<I, C>(z: Coding<I, C>, P: I → Sort, T: C → Sort, top: ℕ, r: Room(top), codes: Codes(z, P, T, top), is_: List<I>, e: Onward<C>, h: Last_all(T, e), all: Each(P, is_), at_: Goto → ℕ, next: Goto, goes: (g: Goto) → at_(g) <= top): (k: ℕ) → k + piece_size(z.size, is_, e, next) <= top → Lines_good(piece_lines(z, is_, e)(k, at_, next)) {
+        theorem piece_good<I, C>(
+            z: Coding<I, C>, P: I → Sort, T: C → Sort, top: ℕ,
+            r: Room(top),
+            codes: Codes(z, P, T, top),
+            is_: List<I>, e: Onward<C>,
+            h: Last_all(T, e),
+            all: Each(P, is_),
+            at_: Goto → ℕ, next: Goto,
+            goes: (g: Goto) → at_(g) <= top,
+        ): (k: ℕ) → k + piece_size(z.size, is_, e, next) <= top → Lines_good(piece_lines(z, is_, e)(k, at_, next)) {
             match is_ {
                 [] => λ k ends => last_good(z, P, T, top, r, codes, e, h, k, at_, next, ends, goes),
                 [i, .._] with (ih) => λ k ends => {
-                    have rest: k + z.size.ins(i) + _ <= top := eq_subst_r(λ(n: ℕ) => n <= top, add_assoc_r(k, z.size.ins(i), _), ends);
+                    have rest: k + z.size.ins(i) + _ <= top :=
+                        eq_subst_r(λ(n: ℕ) => n <= top, add_assoc_r(k, z.size.ins(i), _), ends);
                     good_append(_, _, codes.ins(k, i, all.fst, past_start(_, _, _, rest)), ih(all.snd, _, rest))
-                }
+                },
             }
         }
 
-        theorem rows_good<I, C>(z: Coding<I, C>, P: I → Sort, T: C → Sort, top: ℕ, r: Room(top), codes: Codes(z, P, T, top), rows: List<Row<I, C>>, all: Each(λ(r: Row<I, C>) => Row_all(P, T, r), rows), at_: Goto → ℕ, goes: (g: Goto) → at_(g) <= top): (k: ℕ) → (starts_of(z.size, rows)(k)).end <= top → Lines_good(rows_lines(z, rows)(k, at_)) {
+        theorem rows_good<I, C>(
+            z: Coding<I, C>, P: I → Sort, T: C → Sort, top: ℕ, r: Room(top),
+            codes: Codes(z, P, T, top),
+            rows: List<Row<I, C>>,
+            all: Each(λ(r: Row<I, C>) => Row_all(P, T, r), rows),
+            at_: Goto → ℕ,
+            goes: (g: Goto) → at_(g) <= top,
+        ): (k: ℕ) → starts_of(z.size, rows)(k).end <= top → Lines_good(rows_lines(z, rows)(k, at_)) {
             match rows {
                 [] => λ _ _ => Refl(),
-                [row, ..more] with (ih) => λ k ends => good_append(_, _, piece_good(z, P, T, top, r, codes, _, _, all.fst.snd, all.fst.fst, at_, _, goes, k, le_trans(_, _, _, (starts_before(z.size, more, _)).first, ends)), ih(all.snd, _, ends))
+                [row, ..more] with (ih) =>
+                    λ k ends => good_append(_, _, piece_good(z, P, T, top, r, codes, _, _, all.fst.snd, all.fst.fst, at_, _, goes, k, le_trans(_, _, _, starts_before(z.size, more, _).first, ends)), ih(all.snd, _, ends)),
             }
         }
 
         // **The layout adds nothing but jumps that work.**
-        theorem flow_good<I, C>(z: Coding<I, C>, P: I → Sort, T: C → Sort, top: ℕ, r: Room(top), codes: Codes(z, P, T, top), f: Native::Flow<I, C>, all: Flow_all(P, T, f), order: List<ℕ>, k: ℕ, out: ℕ → ℕ, ends: (starts_of(z.size, rows_of(f, order))(k)).end <= top, outs: (l: ℕ) → out(l) <= top): Lines_good(stand(z, rows_of(f, order), starts_of(z.size, rows_of(f, order))(k), out, k)) {
+        theorem flow_good<I, C>(
+            z: Coding<I, C>, P: I → Sort, T: C → Sort, top: ℕ,
+            r: Room(top),
+            codes: Codes(z, P, T, top),
+            f: Native::Flow<I, C>,
+            all: Flow_all(P, T, f),
+            order: List<ℕ>, k: ℕ, out: ℕ → ℕ,
+            ends: starts_of(z.size, rows_of(f, order))(k).end <= top,
+            outs: (l: ℕ) → out(l) <= top,
+        ): Lines_good(stand(z, rows_of(f, order), starts_of(z.size, rows_of(f, order))(k), out, k)) {
             let rows := rows_of(f, order);
             let s := starts_before(z.size, rows, k);
             rows_good(z, P, T, top, r, codes, rows, rows_all(P, T, f, all, order), _, goes_before(_, out, top, later_ends(_, _, top, s.all, ends), outs), k, ends)

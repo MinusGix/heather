@@ -28,7 +28,8 @@ namespace StandardInput {
     // What this answer says about the page.
     fn given(answer: Answer<u64>, page: Text) → Answer<Text> {
         match answer {
-            Answer::did(n) => if n.toNat() <= page.len() { Answer::did(page.take(n.toNat())) } else { Answer::failed(Error::impossible) },
+            Answer::did(n) =>
+                if n.toNat() <= page.len() { Answer::did(page.take(n.toNat())) } else { Answer::failed(Error::impossible) },
             Answer::interrupted => Answer::interrupted,
             Answer::failed(why) => Answer::failed(why),
         }
@@ -41,7 +42,9 @@ namespace StandardInput {
 
     fn left(input: StandardInput) → ℕ { input.thing.answers.len() }
 
-    theorem end(from: StandardInput, page: Text, after: StandardInput): Received::Less(left, from, (given(Answer::did(0), page), after)) {
+    theorem end(from: StandardInput, page: Text, after: StandardInput):
+        Received::Less(left, from, (given(Answer::did(0), page), after))
+    {
         match page {
             [] => (),
             [_, .._] => (),
@@ -56,14 +59,14 @@ namespace StandardInput {
                     [] => end(_, Linux::in_buffer([], page.len()), _),
                     [a, ..rest] => {
                         let from := StandardInput { thing: Thing { answers: [a, ..rest], asked: asked }, page: page };
-                        let after := (receive(from)).snd;
+                        let after := receive(from).snd;
                         have any: ∀ answer: Answer<Text>, Received::Less(left, from, (answer, after)) := λ answer => match answer {
                             Answer::did([]) => (),
                             Answer::did([_, .._]) => le_refl(Succ(rest.len())),
                             Answer::interrupted => le_refl(Succ(rest.len())),
                             Answer::failed(_) => (),
                         };
-                        any((receive(from)).fst)
+                        any(receive(from).fst)
                     },
                 },
             },

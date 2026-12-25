@@ -102,8 +102,8 @@ namespace Nat {
             rw(parts);
             by ring
         };
-        rw((div_mod_unique(parts, small)).right);
-        (div_mod_unique(scaled, mul_lt(pos, small))).right
+        rw(div_mod_unique(parts, small).right);
+        div_mod_unique(scaled, mul_lt(pos, small)).right
     }
 
     theorem lt_of_mul_lt({ c, a, b: ℕ }, h: c * a < c * b): a < b {
@@ -181,7 +181,7 @@ namespace Nat {
     theorem div_eq({ n, d, q: ℕ }, low: d * q <= n, high: n < d * (q + 1)): n / d = q {
         have next: d * (q + 1) = d * q + d := by ring;
         have parts: n = d * q + (n - d * q) := by omega;
-        (div_mod_unique(parts, by omega)).left
+        div_mod_unique(parts, by omega).left
     }
 
     theorem pow_sum(a, m, n: ℕ): a ^ (m + n) = a ^ m * a ^ n { pow_add(a, m, n) }

@@ -112,7 +112,7 @@ fn descriptor(word: BitVec(64)) → BitVec(32) {
     let tail := BitVec::take_low(31, 32, word.tail_bits());
     match word.head_bit() {
         true => BCons(31, true, tail),
-        false => BCons(31, false, tail)
+        false => BCons(31, false, tail),
     }
 }
 
@@ -120,7 +120,7 @@ fn WriteResult::bytes(to, fd: BitVec(64), bytes: List<BitVec(8)>, r: WriteResult
     match descriptor(to).eq_dec(descriptor(fd)) {
         Inl(_) => match r {
             Wrote(count) => bytes.take(count),
-            WriteFailed(_) => []
+            WriteFailed(_) => [],
         },
         Inr(_) => [],
     }
@@ -130,7 +130,7 @@ fn ReadResult::bytes(from, fd: BitVec(64), r: ReadResult) → List<BitVec(8)> {
     match descriptor(from).eq_dec(descriptor(fd)) {
         Inl(_) => match r {
             ReadBytes(bytes) => bytes,
-            ReadFailed(_) => []
+            ReadFailed(_) => [],
         },
         Inr(_) => [],
     }

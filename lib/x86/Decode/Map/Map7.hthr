@@ -40,22 +40,25 @@ import x86::Decode::Field::{ Field::rmGpr, Field::unsigned };
 namespace Map7 {
     // WRMSRNS
     fn map7Lines → List<Line> {
-        [Line::given([When::register, When::digit(0), When::only64], Line::vector(MandatoryPrefix::pF3, 0x07F6, [Line::vexOrApx([Feature::msrImm], WBit::wig)], {
-            <- SystemField::checkMsrImmW;
-            let src <- Field::rmGpr;
-            DecodeM::pure(Instr::privileged(Privileged::wrmsrnsImm((<- Field::unsigned(32)), src)))
-        })), Line::given([When::register, When::digit(0), When::only64], Line::vector(MandatoryPrefix::pF2, 0x07F6, [Line::vexOrApx([Feature::msrImm], WBit::wig)], { // RDMSR
-            <- SystemField::checkMsrImmW;
-            DecodeM::pure(Instr::privileged(Privileged::rdmsrImm((<- Field::rmGpr), (<- Field::unsigned(32)))))
-        })), Line::given([
-            // UWRMSR
-            When::register, When::digit(0), When::only64
-        ], Line::vector(MandatoryPrefix::pF3, 0x07F8, [Line::vexOrApx([Feature::userMsr], WBit::w0)], {
-            let src <- Field::rmGpr;
-            DecodeM::pure(Instr::system(SystemInstr::uwrmsr(RegImm::imm(Bits::zext(64, (<- Field::unsigned(32)))), src)))
-        })), Line::given([
-            // URDMSR
-            When::register, When::digit(0), When::only64
-        ], Line::vector(MandatoryPrefix::pF2, 0x07F8, [Line::vexOrApx([Feature::userMsr], WBit::w0)], { DecodeM::pure(Instr::system(SystemInstr::urdmsr((<- Field::rmGpr), RegImm::imm(Bits::zext(64, (<- Field::unsigned(32))))))) }))]
+        [
+            Line::given([When::register, When::digit(0), When::only64], Line::vector(MandatoryPrefix::pF3, 0x07F6, [Line::vexOrApx([Feature::msrImm], WBit::wig)], {
+                <- SystemField::checkMsrImmW;
+                let src <- Field::rmGpr;
+                DecodeM::pure(Instr::privileged(Privileged::wrmsrnsImm((<- Field::unsigned(32)), src)))
+            })),
+            Line::given([When::register, When::digit(0), When::only64], Line::vector(MandatoryPrefix::pF2, 0x07F6, [Line::vexOrApx([Feature::msrImm], WBit::wig)], { // RDMSR
+                <- SystemField::checkMsrImmW;
+                DecodeM::pure(Instr::privileged(Privileged::rdmsrImm((<- Field::rmGpr), (<- Field::unsigned(32)))))
+            })), Line::given([
+                // UWRMSR
+                When::register, When::digit(0), When::only64,
+            ], Line::vector(MandatoryPrefix::pF3, 0x07F8, [Line::vexOrApx([Feature::userMsr], WBit::w0)], {
+                let src <- Field::rmGpr;
+                DecodeM::pure(Instr::system(SystemInstr::uwrmsr(RegImm::imm(Bits::zext(64, (<- Field::unsigned(32)))), src)))
+            })), Line::given([
+                // URDMSR
+                When::register, When::digit(0), When::only64,
+            ], Line::vector(MandatoryPrefix::pF2, 0x07F8, [Line::vexOrApx([Feature::userMsr], WBit::w0)], { DecodeM::pure(Instr::system(SystemInstr::urdmsr((<- Field::rmGpr), RegImm::imm(Bits::zext(64, (<- Field::unsigned(32))))))) })),
+        ]
     }
 }

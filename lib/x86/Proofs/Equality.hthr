@@ -28,17 +28,19 @@ theorem Size_back(x: Size): Size_at(x.position()) = x {
         b8 => Refl(),
         b16 => Refl(),
         b32 => Refl(),
-        b64 => Refl()
+        b64 => Refl(),
     }
 }
 
-theorem Size_sound(a, b: Size, h: beq(a, b)): a = b { by ground(Size_back(a), Size_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Size_sound(a, b: Size, h: beq(a, b)): a = b {
+    by ground(Size_back(a), Size_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Size_same(a: Size): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Size> {
     sound := Size_sound,
-    same := Size_same
+    same := Size_same,
 }
 
 fn Size16Up_at(n: ℕ) → Size16Up { [Size16Up::b16, Size16Up::b32, Size16Up::b64].get_opt(n).getD(Size16Up::b16) }
@@ -47,17 +49,19 @@ theorem Size16Up_back(x: Size16Up): Size16Up_at(x.position()) = x {
     match x {
         b16 => Refl(),
         b32 => Refl(),
-        b64 => Refl()
+        b64 => Refl(),
     }
 }
 
-theorem Size16Up_sound(a, b: Size16Up, h: beq(a, b)): a = b { by ground(Size16Up_back(a), Size16Up_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Size16Up_sound(a, b: Size16Up, h: beq(a, b)): a = b {
+    by ground(Size16Up_back(a), Size16Up_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Size16Up_same(a: Size16Up): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Size16Up> {
     sound := Size16Up_sound,
-    same := Size16Up_same
+    same := Size16Up_same,
 }
 
 fn Size32Up_at(n: ℕ) → Size32Up { [Size32Up::b32, Size32Up::b64].get_opt(n).getD(Size32Up::b32) }
@@ -65,17 +69,19 @@ fn Size32Up_at(n: ℕ) → Size32Up { [Size32Up::b32, Size32Up::b64].get_opt(n).
 theorem Size32Up_back(x: Size32Up): Size32Up_at(x.position()) = x {
     match x {
         b32 => Refl(),
-        b64 => Refl()
+        b64 => Refl(),
     }
 }
 
-theorem Size32Up_sound(a, b: Size32Up, h: beq(a, b)): a = b { by ground(Size32Up_back(a), Size32Up_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Size32Up_sound(a, b: Size32Up, h: beq(a, b)): a = b {
+    by ground(Size32Up_back(a), Size32Up_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Size32Up_same(a: Size32Up): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Size32Up> {
     sound := Size32Up_sound,
-    same := Size32Up_same
+    same := Size32Up_same,
 }
 
 fn Size16To32_at(n: ℕ) → Size16To32 { [Size16To32::b16, Size16To32::b32].get_opt(n).getD(Size16To32::b16) }
@@ -83,37 +89,43 @@ fn Size16To32_at(n: ℕ) → Size16To32 { [Size16To32::b16, Size16To32::b32].get
 theorem Size16To32_back(x: Size16To32): Size16To32_at(x.position()) = x {
     match x {
         b16 => Refl(),
-        b32 => Refl()
+        b32 => Refl(),
     }
 }
 
-theorem Size16To32_sound(a, b: Size16To32, h: beq(a, b)): a = b { by ground(Size16To32_back(a), Size16To32_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Size16To32_sound(a, b: Size16To32, h: beq(a, b)): a = b {
+    by ground(Size16To32_back(a), Size16To32_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Size16To32_same(a: Size16To32): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Size16To32> {
     sound := Size16To32_sound,
-    same := Size16To32_same
+    same := Size16To32_same,
 }
 
-fn CpuidReg_at(n: ℕ) → CpuidReg { [CpuidReg::eax, CpuidReg::ebx, CpuidReg::ecx, CpuidReg::edx].get_opt(n).getD(CpuidReg::eax) }
+fn CpuidReg_at(n: ℕ) → CpuidReg {
+    [CpuidReg::eax, CpuidReg::ebx, CpuidReg::ecx, CpuidReg::edx].get_opt(n).getD(CpuidReg::eax)
+}
 
 theorem CpuidReg_back(x: CpuidReg): CpuidReg_at(x.position()) = x {
     match x {
         eax => Refl(),
         ebx => Refl(),
         ecx => Refl(),
-        edx => Refl()
+        edx => Refl(),
     }
 }
 
-theorem CpuidReg_sound(a, b: CpuidReg, h: beq(a, b)): a = b { by ground(CpuidReg_back(a), CpuidReg_back(b), same_sound(a.position(), b.position(), h)) }
+theorem CpuidReg_sound(a, b: CpuidReg, h: beq(a, b)): a = b {
+    by ground(CpuidReg_back(a), CpuidReg_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem CpuidReg_same(a: CpuidReg): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<CpuidReg> {
     sound := CpuidReg_sound,
-    same := CpuidReg_same
+    same := CpuidReg_same,
 }
 
 theorem Feature_sound(a, b: Feature, h: beq(a, b)): a = b { by ground(Feature::same) }
@@ -122,7 +134,7 @@ theorem Feature_same(a: Feature): beq(a, a) { by ground(Feature::same) }
 
 instance LawfulEq<Feature> {
     sound := Feature_sound,
-    same := Feature_same
+    same := Feature_same,
 }
 
 fn Vendor_at(n: ℕ) → Vendor { [Vendor::intel, Vendor::amd].get_opt(n).getD(Vendor::intel) }
@@ -130,17 +142,19 @@ fn Vendor_at(n: ℕ) → Vendor { [Vendor::intel, Vendor::amd].get_opt(n).getD(V
 theorem Vendor_back(x: Vendor): Vendor_at(x.position()) = x {
     match x {
         intel => Refl(),
-        amd => Refl()
+        amd => Refl(),
     }
 }
 
-theorem Vendor_sound(a, b: Vendor, h: beq(a, b)): a = b { by ground(Vendor_back(a), Vendor_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Vendor_sound(a, b: Vendor, h: beq(a, b)): a = b {
+    by ground(Vendor_back(a), Vendor_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Vendor_same(a: Vendor): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Vendor> {
     sound := Vendor_sound,
-    same := Vendor_same
+    same := Vendor_same,
 }
 
 fn Tracker_at(n: ℕ) → Tracker { [Tracker::idle, Tracker::waiting, Tracker::suppressed].get_opt(n).getD(Tracker::idle) }
@@ -149,37 +163,43 @@ theorem Tracker_back(x: Tracker): Tracker_at(x.position()) = x {
     match x {
         idle => Refl(),
         waiting => Refl(),
-        suppressed => Refl()
+        suppressed => Refl(),
     }
 }
 
-theorem Tracker_sound(a, b: Tracker, h: beq(a, b)): a = b { by ground(Tracker_back(a), Tracker_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Tracker_sound(a, b: Tracker, h: beq(a, b)): a = b {
+    by ground(Tracker_back(a), Tracker_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Tracker_same(a: Tracker): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Tracker> {
     sound := Tracker_sound,
-    same := Tracker_same
+    same := Tracker_same,
 }
 
-fn BreakpointKind_at(n: ℕ) → BreakpointKind { [BreakpointKind::off, BreakpointKind::code, BreakpointKind::memory, BreakpointKind::port].get_opt(n).getD(BreakpointKind::off) }
+fn BreakpointKind_at(n: ℕ) → BreakpointKind {
+    [BreakpointKind::off, BreakpointKind::code, BreakpointKind::memory, BreakpointKind::port].get_opt(n).getD(BreakpointKind::off)
+}
 
 theorem BreakpointKind_back(x: BreakpointKind): BreakpointKind_at(x.position()) = x {
     match x {
         off => Refl(),
         code => Refl(),
         memory => Refl(),
-        port => Refl()
+        port => Refl(),
     }
 }
 
-theorem BreakpointKind_sound(a, b: BreakpointKind, h: beq(a, b)): a = b { by ground(BreakpointKind_back(a), BreakpointKind_back(b), same_sound(a.position(), b.position(), h)) }
+theorem BreakpointKind_sound(a, b: BreakpointKind, h: beq(a, b)): a = b {
+    by ground(BreakpointKind_back(a), BreakpointKind_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem BreakpointKind_same(a: BreakpointKind): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<BreakpointKind> {
     sound := BreakpointKind_sound,
-    same := BreakpointKind_same
+    same := BreakpointKind_same,
 }
 
 theorem PendingBreakpoint_sound(a, b: PendingBreakpoint, h: beq(a, b)): a = b { by ground(PendingBreakpoint::same) }
@@ -188,10 +208,12 @@ theorem PendingBreakpoint_same(a: PendingBreakpoint): beq(a, a) { by ground(Pend
 
 instance LawfulEq<PendingBreakpoint> {
     sound := PendingBreakpoint_sound,
-    same := PendingBreakpoint_same
+    same := PendingBreakpoint_same,
 }
 
-fn FloatException_at(n: ℕ) → FloatException { [FloatException::invalid, FloatException::denormal, FloatException::zeroDivide, FloatException::overflow, FloatException::underflow, FloatException::inexact].get_opt(n).getD(FloatException::invalid) }
+fn FloatException_at(n: ℕ) → FloatException {
+    [FloatException::invalid, FloatException::denormal, FloatException::zeroDivide, FloatException::overflow, FloatException::underflow, FloatException::inexact].get_opt(n).getD(FloatException::invalid)
+}
 
 theorem FloatException_back(x: FloatException): FloatException_at(x.position()) = x {
     match x {
@@ -200,60 +222,72 @@ theorem FloatException_back(x: FloatException): FloatException_at(x.position()) 
         zeroDivide => Refl(),
         overflow => Refl(),
         underflow => Refl(),
-        inexact => Refl()
+        inexact => Refl(),
     }
 }
 
-theorem FloatException_sound(a, b: FloatException, h: beq(a, b)): a = b { by ground(FloatException_back(a), FloatException_back(b), same_sound(a.position(), b.position(), h)) }
+theorem FloatException_sound(a, b: FloatException, h: beq(a, b)): a = b {
+    by ground(FloatException_back(a), FloatException_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem FloatException_same(a: FloatException): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<FloatException> {
     sound := FloatException_sound,
-    same := FloatException_same
+    same := FloatException_same,
 }
 
-fn RoundMode_at(n: ℕ) → RoundMode { [RoundMode::nearest, RoundMode::down, RoundMode::up, RoundMode::towardZero].get_opt(n).getD(RoundMode::nearest) }
+fn RoundMode_at(n: ℕ) → RoundMode {
+    [RoundMode::nearest, RoundMode::down, RoundMode::up, RoundMode::towardZero].get_opt(n).getD(RoundMode::nearest)
+}
 
 theorem RoundMode_back(x: RoundMode): RoundMode_at(x.position()) = x {
     match x {
         nearest => Refl(),
         down => Refl(),
         up => Refl(),
-        towardZero => Refl()
+        towardZero => Refl(),
     }
 }
 
-theorem RoundMode_sound(a, b: RoundMode, h: beq(a, b)): a = b { by ground(RoundMode_back(a), RoundMode_back(b), same_sound(a.position(), b.position(), h)) }
+theorem RoundMode_sound(a, b: RoundMode, h: beq(a, b)): a = b {
+    by ground(RoundMode_back(a), RoundMode_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem RoundMode_same(a: RoundMode): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<RoundMode> {
     sound := RoundMode_sound,
-    same := RoundMode_same
+    same := RoundMode_same,
 }
 
-fn CodeSize_at(n: ℕ) → CodeSize { [CodeSize::code16, CodeSize::code32, CodeSize::code64, CodeSize::reserved].get_opt(n).getD(CodeSize::code16) }
+fn CodeSize_at(n: ℕ) → CodeSize {
+    [CodeSize::code16, CodeSize::code32, CodeSize::code64, CodeSize::reserved].get_opt(n).getD(CodeSize::code16)
+}
 
 theorem CodeSize_back(x: CodeSize): CodeSize_at(x.position()) = x {
     match x {
         code16 => Refl(),
         code32 => Refl(),
         code64 => Refl(),
-        reserved => Refl()
+        reserved => Refl(),
     }
 }
 
-theorem CodeSize_sound(a, b: CodeSize, h: beq(a, b)): a = b { by ground(CodeSize_back(a), CodeSize_back(b), same_sound(a.position(), b.position(), h)) }
+theorem CodeSize_sound(a, b: CodeSize, h: beq(a, b)): a = b {
+    by ground(CodeSize_back(a), CodeSize_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem CodeSize_same(a: CodeSize): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<CodeSize> {
     sound := CodeSize_sound,
-    same := CodeSize_same
+    same := CodeSize_same,
 }
 
-fn Gpr_at(n: ℕ) → Gpr { [Gpr::rax, Gpr::rcx, Gpr::rdx, Gpr::rbx, Gpr::rsp, Gpr::rbp, Gpr::rsi, Gpr::rdi, Gpr::r8, Gpr::r9, Gpr::r10, Gpr::r11, Gpr::r12, Gpr::r13, Gpr::r14, Gpr::r15, Gpr::r16, Gpr::r17, Gpr::r18, Gpr::r19, Gpr::r20, Gpr::r21, Gpr::r22, Gpr::r23, Gpr::r24, Gpr::r25, Gpr::r26, Gpr::r27, Gpr::r28, Gpr::r29, Gpr::r30, Gpr::r31].get_opt(n).getD(Gpr::rax) }
+fn Gpr_at(n: ℕ) → Gpr {
+    [Gpr::rax, Gpr::rcx, Gpr::rdx, Gpr::rbx, Gpr::rsp, Gpr::rbp, Gpr::rsi, Gpr::rdi, Gpr::r8, Gpr::r9, Gpr::r10, Gpr::r11, Gpr::r12, Gpr::r13, Gpr::r14, Gpr::r15, Gpr::r16, Gpr::r17, Gpr::r18, Gpr::r19, Gpr::r20, Gpr::r21, Gpr::r22, Gpr::r23, Gpr::r24, Gpr::r25, Gpr::r26, Gpr::r27, Gpr::r28, Gpr::r29, Gpr::r30, Gpr::r31].get_opt(n).getD(Gpr::rax)
+}
 
 theorem Gpr_back(x: Gpr): Gpr_at(x.position()) = x {
     match x {
@@ -288,17 +322,19 @@ theorem Gpr_back(x: Gpr): Gpr_at(x.position()) = x {
         r28 => Refl(),
         r29 => Refl(),
         r30 => Refl(),
-        r31 => Refl()
+        r31 => Refl(),
     }
 }
 
-theorem Gpr_sound(a, b: Gpr, h: beq(a, b)): a = b { by ground(Gpr_back(a), Gpr_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Gpr_sound(a, b: Gpr, h: beq(a, b)): a = b {
+    by ground(Gpr_back(a), Gpr_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Gpr_same(a: Gpr): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Gpr> {
     sound := Gpr_sound,
-    same := Gpr_same
+    same := Gpr_same,
 }
 
 theorem KReg_sound(a, b: KReg, h: beq(a, b)): a = b { by ground(KReg::same) }
@@ -307,7 +343,7 @@ theorem KReg_same(a: KReg): beq(a, a) { by ground(KReg::same) }
 
 instance LawfulEq<KReg> {
     sound := KReg_sound,
-    same := KReg_same
+    same := KReg_same,
 }
 
 fn Seg_at(n: ℕ) → Seg { [Seg::es, Seg::cs, Seg::ss, Seg::ds, Seg::fs, Seg::gs].get_opt(n).getD(Seg::es) }
@@ -319,20 +355,24 @@ theorem Seg_back(x: Seg): Seg_at(x.position()) = x {
         ss => Refl(),
         ds => Refl(),
         fs => Refl(),
-        gs => Refl()
+        gs => Refl(),
     }
 }
 
-theorem Seg_sound(a, b: Seg, h: beq(a, b)): a = b { by ground(Seg_back(a), Seg_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Seg_sound(a, b: Seg, h: beq(a, b)): a = b {
+    by ground(Seg_back(a), Seg_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Seg_same(a: Seg): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Seg> {
     sound := Seg_sound,
-    same := Seg_same
+    same := Seg_same,
 }
 
-fn Mode_at(n: ℕ) → Mode { [Mode::real16, Mode::real32, Mode::v86, Mode::wideV86, Mode::protected16, Mode::protected32, Mode::compat16, Mode::compat32, Mode::long64].get_opt(n).getD(Mode::real16) }
+fn Mode_at(n: ℕ) → Mode {
+    [Mode::real16, Mode::real32, Mode::v86, Mode::wideV86, Mode::protected16, Mode::protected32, Mode::compat16, Mode::compat32, Mode::long64].get_opt(n).getD(Mode::real16)
+}
 
 theorem Mode_back(x: Mode): Mode_at(x.position()) = x {
     match x {
@@ -344,17 +384,19 @@ theorem Mode_back(x: Mode): Mode_at(x.position()) = x {
         protected32 => Refl(),
         compat16 => Refl(),
         compat32 => Refl(),
-        long64 => Refl()
+        long64 => Refl(),
     }
 }
 
-theorem Mode_sound(a, b: Mode, h: beq(a, b)): a = b { by ground(Mode_back(a), Mode_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Mode_sound(a, b: Mode, h: beq(a, b)): a = b {
+    by ground(Mode_back(a), Mode_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Mode_same(a: Mode): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Mode> {
     sound := Mode_sound,
-    same := Mode_same
+    same := Mode_same,
 }
 
 fn Lock_at(n: ℕ) → Lock { [Lock::unlocked, Lock::locked].get_opt(n).getD(Lock::unlocked) }
@@ -362,17 +404,19 @@ fn Lock_at(n: ℕ) → Lock { [Lock::unlocked, Lock::locked].get_opt(n).getD(Loc
 theorem Lock_back(x: Lock): Lock_at(x.position()) = x {
     match x {
         unlocked => Refl(),
-        locked => Refl()
+        locked => Refl(),
     }
 }
 
-theorem Lock_sound(a, b: Lock, h: beq(a, b)): a = b { by ground(Lock_back(a), Lock_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Lock_sound(a, b: Lock, h: beq(a, b)): a = b {
+    by ground(Lock_back(a), Lock_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Lock_same(a: Lock): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Lock> {
     sound := Lock_sound,
-    same := Lock_same
+    same := Lock_same,
 }
 
 fn Rep_at(n: ℕ) → Rep { [Rep::none, Rep::rep, Rep::repne].get_opt(n).getD(Rep::none) }
@@ -381,17 +425,19 @@ theorem Rep_back(x: Rep): Rep_at(x.position()) = x {
     match x {
         none => Refl(),
         rep => Refl(),
-        repne => Refl()
+        repne => Refl(),
     }
 }
 
-theorem Rep_sound(a, b: Rep, h: beq(a, b)): a = b { by ground(Rep_back(a), Rep_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Rep_sound(a, b: Rep, h: beq(a, b)): a = b {
+    by ground(Rep_back(a), Rep_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Rep_same(a: Rep): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Rep> {
     sound := Rep_sound,
-    same := Rep_same
+    same := Rep_same,
 }
 
 fn Encoding_at(n: ℕ) → Encoding { [Encoding::legacy, Encoding::vex, Encoding::evex].get_opt(n).getD(Encoding::legacy) }
@@ -400,17 +446,19 @@ theorem Encoding_back(x: Encoding): Encoding_at(x.position()) = x {
     match x {
         legacy => Refl(),
         vex => Refl(),
-        evex => Refl()
+        evex => Refl(),
     }
 }
 
-theorem Encoding_sound(a, b: Encoding, h: beq(a, b)): a = b { by ground(Encoding_back(a), Encoding_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Encoding_sound(a, b: Encoding, h: beq(a, b)): a = b {
+    by ground(Encoding_back(a), Encoding_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Encoding_same(a: Encoding): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Encoding> {
     sound := Encoding_sound,
-    same := Encoding_same
+    same := Encoding_same,
 }
 
 fn Length_at(n: ℕ) → Length { [Length::v128, Length::v256, Length::v512].get_opt(n).getD(Length::v128) }
@@ -419,40 +467,48 @@ theorem Length_back(x: Length): Length_at(x.position()) = x {
     match x {
         v128 => Refl(),
         v256 => Refl(),
-        v512 => Refl()
+        v512 => Refl(),
     }
 }
 
-theorem Length_sound(a, b: Length, h: beq(a, b)): a = b { by ground(Length_back(a), Length_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Length_sound(a, b: Length, h: beq(a, b)): a = b {
+    by ground(Length_back(a), Length_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Length_same(a: Length): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Length> {
     sound := Length_sound,
-    same := Length_same
+    same := Length_same,
 }
 
-fn MandatoryPrefix_at(n: ℕ) → MandatoryPrefix { [MandatoryPrefix::np, MandatoryPrefix::p66, MandatoryPrefix::pF3, MandatoryPrefix::pF2].get_opt(n).getD(MandatoryPrefix::np) }
+fn MandatoryPrefix_at(n: ℕ) → MandatoryPrefix {
+    [MandatoryPrefix::np, MandatoryPrefix::p66, MandatoryPrefix::pF3, MandatoryPrefix::pF2].get_opt(n).getD(MandatoryPrefix::np)
+}
 
 theorem MandatoryPrefix_back(x: MandatoryPrefix): MandatoryPrefix_at(x.position()) = x {
     match x {
         np => Refl(),
         p66 => Refl(),
         pF3 => Refl(),
-        pF2 => Refl()
+        pF2 => Refl(),
     }
 }
 
-theorem MandatoryPrefix_sound(a, b: MandatoryPrefix, h: beq(a, b)): a = b { by ground(MandatoryPrefix_back(a), MandatoryPrefix_back(b), same_sound(a.position(), b.position(), h)) }
+theorem MandatoryPrefix_sound(a, b: MandatoryPrefix, h: beq(a, b)): a = b {
+    by ground(MandatoryPrefix_back(a), MandatoryPrefix_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem MandatoryPrefix_same(a: MandatoryPrefix): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<MandatoryPrefix> {
     sound := MandatoryPrefix_sound,
-    same := MandatoryPrefix_same
+    same := MandatoryPrefix_same,
 }
 
-fn PrefixField_at(n: ℕ) → PrefixField { [PrefixField::lock, PrefixField::x4, PrefixField::vvvv, PrefixField::v4, PrefixField::aaa, PrefixField::z, PrefixField::evexB, PrefixField::nd].get_opt(n).getD(PrefixField::lock) }
+fn PrefixField_at(n: ℕ) → PrefixField {
+    [PrefixField::lock, PrefixField::x4, PrefixField::vvvv, PrefixField::v4, PrefixField::aaa, PrefixField::z, PrefixField::evexB, PrefixField::nd].get_opt(n).getD(PrefixField::lock)
+}
 
 theorem PrefixField_back(x: PrefixField): PrefixField_at(x.position()) = x {
     match x {
@@ -463,17 +519,19 @@ theorem PrefixField_back(x: PrefixField): PrefixField_at(x.position()) = x {
         aaa => Refl(),
         z => Refl(),
         evexB => Refl(),
-        nd => Refl()
+        nd => Refl(),
     }
 }
 
-theorem PrefixField_sound(a, b: PrefixField, h: beq(a, b)): a = b { by ground(PrefixField_back(a), PrefixField_back(b), same_sound(a.position(), b.position(), h)) }
+theorem PrefixField_sound(a, b: PrefixField, h: beq(a, b)): a = b {
+    by ground(PrefixField_back(a), PrefixField_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem PrefixField_same(a: PrefixField): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<PrefixField> {
     sound := PrefixField_sound,
-    same := PrefixField_same
+    same := PrefixField_same,
 }
 
 theorem TupleType_sound(a, b: TupleType, h: beq(a, b)): a = b { by ground(TupleType::same) }
@@ -482,7 +540,7 @@ theorem TupleType_same(a: TupleType): beq(a, a) { by ground(TupleType::same) }
 
 instance LawfulEq<TupleType> {
     sound := TupleType_sound,
-    same := TupleType_same
+    same := TupleType_same,
 }
 
 fn Tracking_at(n: ℕ) → Tracking { [Tracking::tracked, Tracking::noTrack].get_opt(n).getD(Tracking::tracked) }
@@ -490,37 +548,43 @@ fn Tracking_at(n: ℕ) → Tracking { [Tracking::tracked, Tracking::noTrack].get
 theorem Tracking_back(x: Tracking): Tracking_at(x.position()) = x {
     match x {
         tracked => Refl(),
-        noTrack => Refl()
+        noTrack => Refl(),
     }
 }
 
-theorem Tracking_sound(a, b: Tracking, h: beq(a, b)): a = b { by ground(Tracking_back(a), Tracking_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Tracking_sound(a, b: Tracking, h: beq(a, b)): a = b {
+    by ground(Tracking_back(a), Tracking_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Tracking_same(a: Tracking): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Tracking> {
     sound := Tracking_sound,
-    same := Tracking_same
+    same := Tracking_same,
 }
 
-fn SaveOp_at(n: ℕ) → SaveOp { [SaveOp::xsave, SaveOp::xsaveopt, SaveOp::xsavec, SaveOp::xsaves].get_opt(n).getD(SaveOp::xsave) }
+fn SaveOp_at(n: ℕ) → SaveOp {
+    [SaveOp::xsave, SaveOp::xsaveopt, SaveOp::xsavec, SaveOp::xsaves].get_opt(n).getD(SaveOp::xsave)
+}
 
 theorem SaveOp_back(x: SaveOp): SaveOp_at(x.position()) = x {
     match x {
         xsave => Refl(),
         xsaveopt => Refl(),
         xsavec => Refl(),
-        xsaves => Refl()
+        xsaves => Refl(),
     }
 }
 
-theorem SaveOp_sound(a, b: SaveOp, h: beq(a, b)): a = b { by ground(SaveOp_back(a), SaveOp_back(b), same_sound(a.position(), b.position(), h)) }
+theorem SaveOp_sound(a, b: SaveOp, h: beq(a, b)): a = b {
+    by ground(SaveOp_back(a), SaveOp_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem SaveOp_same(a: SaveOp): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<SaveOp> {
     sound := SaveOp_sound,
-    same := SaveOp_same
+    same := SaveOp_same,
 }
 
 fn RestoreOp_at(n: ℕ) → RestoreOp { [RestoreOp::xrstor, RestoreOp::xrstors].get_opt(n).getD(RestoreOp::xrstor) }
@@ -528,17 +592,19 @@ fn RestoreOp_at(n: ℕ) → RestoreOp { [RestoreOp::xrstor, RestoreOp::xrstors].
 theorem RestoreOp_back(x: RestoreOp): RestoreOp_at(x.position()) = x {
     match x {
         xrstor => Refl(),
-        xrstors => Refl()
+        xrstors => Refl(),
     }
 }
 
-theorem RestoreOp_sound(a, b: RestoreOp, h: beq(a, b)): a = b { by ground(RestoreOp_back(a), RestoreOp_back(b), same_sound(a.position(), b.position(), h)) }
+theorem RestoreOp_sound(a, b: RestoreOp, h: beq(a, b)): a = b {
+    by ground(RestoreOp_back(a), RestoreOp_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem RestoreOp_same(a: RestoreOp): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<RestoreOp> {
     sound := RestoreOp_sound,
-    same := RestoreOp_same
+    same := RestoreOp_same,
 }
 
 fn WBit_at(n: ℕ) → WBit { [WBit::wig, WBit::w0, WBit::w1, WBit::size32, WBit::size64].get_opt(n).getD(WBit::wig) }
@@ -549,17 +615,19 @@ theorem WBit_back(x: WBit): WBit_at(x.position()) = x {
         w0 => Refl(),
         w1 => Refl(),
         size32 => Refl(),
-        size64 => Refl()
+        size64 => Refl(),
     }
 }
 
-theorem WBit_sound(a, b: WBit, h: beq(a, b)): a = b { by ground(WBit_back(a), WBit_back(b), same_sound(a.position(), b.position(), h)) }
+theorem WBit_sound(a, b: WBit, h: beq(a, b)): a = b {
+    by ground(WBit_back(a), WBit_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem WBit_same(a: WBit): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<WBit> {
     sound := WBit_sound,
-    same := WBit_same
+    same := WBit_same,
 }
 
 theorem When_sound(a, b: When, h: beq(a, b)): a = b { by ground(When::same) }
@@ -568,5 +636,5 @@ theorem When_same(a: When): beq(a, a) { by ground(When::same) }
 
 instance LawfulEq<When> {
     sound := When_sound,
-    same := When_same
+    same := When_same,
 }

@@ -14,18 +14,30 @@ fn cc_watch_pair<R>(s: IncrementalCC<R>, a, b, id: ℕ) → IncrementalCC<R> {
 
 fn cc_drain_pairs<R>(s: IncrementalCC<R>) → IncrementalCC<R> { cc_set_apart(s, CCApart::mk(s.tables.apart.rows, [])) }
 
-theorem cc_drain_row<R>(s: IncrementalCC<R>, k: ℕ): cc_row(cc_drain_pairs(s).tables.apart.rows, k) = cc_row(s.tables.apart.rows, k) { Refl() }
+theorem cc_drain_row<R>(s: IncrementalCC<R>, k: ℕ):
+    cc_row(cc_drain_pairs(s).tables.apart.rows, k) = cc_row(s.tables.apart.rows, k)
+{
+    Refl()
+}
 
-theorem cc_watch_pending<R>(s: IncrementalCC<R>, a, b, id: ℕ): cc_watch_pair(s, a, b, id).tables.apart.pending = [id, ..s.tables.apart.pending] { Refl() }
+theorem cc_watch_pending<R>(s: IncrementalCC<R>, a, b, id: ℕ):
+    cc_watch_pair(s, a, b, id).tables.apart.pending = [id, ..s.tables.apart.pending]
+{
+    Refl()
+}
 
-theorem cc_watch_rollback<R>(s: IncrementalCC<R>, a, b, id: ℕ): cc_rollback(cc_watch_pair(cc_checkpoint(s), a, b, id)) = s {
+theorem cc_watch_rollback<R>(s: IncrementalCC<R>, a, b, id: ℕ):
+    cc_rollback(cc_watch_pair(cc_checkpoint(s), a, b, id)) = s
+{
     match s {
-        IncrementalCC::mk(f, t, saved) => cong(λ(g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), buf_rollback(buf_checkpoint(f)), f, buf_restore(f)),
+        IncrementalCC::mk(f, t, saved) =>
+            cong(λ(g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), buf_rollback(buf_checkpoint(f)), f, buf_restore(f)),
     }
 }
 
 theorem cc_drain_rollback<R>(s: IncrementalCC<R>): cc_rollback(cc_drain_pairs(cc_checkpoint(s))) = s {
     match s {
-        IncrementalCC::mk(f, t, saved) => cong(λ(g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), buf_rollback(buf_checkpoint(f)), f, buf_restore(f)),
+        IncrementalCC::mk(f, t, saved) =>
+            cong(λ(g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), buf_rollback(buf_checkpoint(f)), f, buf_restore(f)),
     }
 }

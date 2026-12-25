@@ -22,9 +22,13 @@ import x86::Syntax::Instr;
 namespace Cycle {
     // A virtual interrupt is both pending and enabled. SDM 3A 2.3, 3B 23.3.2 and 23.4 and APM 2 8.10
     // differ on when this faults, so the test is wide.
-    fn virtualInterruptDue(r: Regs) → Bool { r.systemFlags.vif && r.systemFlags.vip && Regs::inUserMode(r) && (r.cr4.pvi || (r.cr4.vme && (! Regs::in64BitMode(r)))) }
+    fn virtualInterruptDue(r: Regs) → Bool {
+        r.systemFlags.vif && r.systemFlags.vip && Regs::inUserMode(r) && (r.cr4.pvi || (r.cr4.vme && (! Regs::in64BitMode(r))))
+    }
 
-    fn virtualInterruptChoice(r: Regs) → Choice { if Regs::inV86Mode(r) && (! r.cr4.vme) { Choice::pviCoversV86 } else if (! Regs::inV86Mode(r)) && (! r.cr4.pvi) { Choice::vmeCoversProtectedMode } else { Choice::vipFaults } }
+    fn virtualInterruptChoice(r: Regs) → Choice {
+        if Regs::inV86Mode(r) && (! r.cr4.vme) { Choice::pviCoversV86 } else if (! Regs::inV86Mode(r)) && (! r.cr4.pvi) { Choice::vmeCoversProtectedMode } else { Choice::vipFaults }
+    }
 
     // The fault for a virtual interrupt comes after a trap that is due.
     fn beforeFetch(r: Regs) → Sem(Unit) {
@@ -34,7 +38,9 @@ namespace Cycle {
     }
 
     // Raise the single-step trap if the instruction asks for it. A load of SS postpones it.
-    fn singleStep(i: Instr, start: Regs) → Sem(Unit) { Sem::when((<- Instr::stepTrap(start, i)) && bne((<- Sem::regs).interruptShadow, InterruptShadow::movSs), Breakpoint::singleStepTrap) }
+    fn singleStep(i: Instr, start: Regs) → Sem(Unit) {
+        Sem::when((<- Instr::stepTrap(start, i)) && bne((<- Sem::regs).interruptShadow, InterruptShadow::movSs), Breakpoint::singleStepTrap)
+    }
 }
 
 namespace Instr {
@@ -53,7 +59,7 @@ namespace Cycle {
     fn runFetched(start: Regs, y: Option<Instr>) → Sem(Unit) {
         match y {
             None => Sem::modifyRegs(λ r => r with { rip = start.rip }),
-            Some(i) => Instr::runWithTraps(start, i)
+            Some(i) => Instr::runWithTraps(start, i),
         }
     }
 }

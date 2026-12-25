@@ -24,27 +24,59 @@ fn RelEquivalent<A, B>(R, S: A → B → Sort) → Sort { RelIncluded<A, B>(R, S
 // is allowed by the specification. Must refinement adds guarantees: every
 // behavior required by the specification is supplied by the implementation.
 // Naming both directions prevents a bare `refines` from making callers guess.
-fn MayRefines<A, B>(implementation, specification: A → B → Sort) → Sort { RelIncluded<A, B>(implementation, specification) }
+fn MayRefines<A, B>(implementation, specification: A → B → Sort) → Sort {
+    RelIncluded<A, B>(implementation, specification)
+}
 
-fn MustRefines<A, B>(implementation, specification: A → B → Sort) → Sort { RelIncluded<A, B>(specification, implementation) }
+fn MustRefines<A, B>(implementation, specification: A → B → Sort) → Sort {
+    RelIncluded<A, B>(specification, implementation)
+}
 
 theorem included_refl<A, B>(R: A → B → Sort): RelIncluded<A, B>(R, R) { λ a b h => h }
 
-theorem included_trans<A, B>(R, S, T: A → B → Sort, rs: RelIncluded<A, B>(R, S), st: RelIncluded<A, B>(S, T)): RelIncluded<A, B>(R, T) { λ a b h => st(a, b, rs(a, b, h)) }
+theorem included_trans<A, B>(
+    R, S, T: A → B → Sort,
+    rs: RelIncluded<A, B>(R, S),
+    st: RelIncluded<A, B>(S, T),
+): RelIncluded<A, B>(R, T) {
+    λ a b h => st(a, b, rs(a, b, h))
+}
 
-theorem rel_equivalent_refl<A, B>(R: A → B → Sort): RelEquivalent<A, B>(R, R) { ⟨included_refl<A, B>(R), included_refl<A, B>(R)⟩ }
+theorem rel_equivalent_refl<A, B>(R: A → B → Sort): RelEquivalent<A, B>(R, R) {
+    ⟨included_refl<A, B>(R), included_refl<A, B>(R)⟩
+}
 
-theorem rel_equivalent_sym<A, B>(R, S: A → B → Sort, h: RelEquivalent<A, B>(R, S)): RelEquivalent<A, B>(S, R) { ⟨h.right, h.left⟩ }
+theorem rel_equivalent_sym<A, B>(R, S: A → B → Sort, h: RelEquivalent<A, B>(R, S)): RelEquivalent<A, B>(S, R) {
+    ⟨h.right, h.left⟩
+}
 
-theorem rel_equivalent_trans<A, B>(R, S, T: A → B → Sort, rs: RelEquivalent<A, B>(R, S), st: RelEquivalent<A, B>(S, T)): RelEquivalent<A, B>(R, T) { ⟨included_trans<A, B>(R, S, T, rs.left, st.left), included_trans<A, B>(T, S, R, st.right, rs.right)⟩ }
+theorem rel_equivalent_trans<A, B>(
+    R, S, T: A → B → Sort,
+    rs: RelEquivalent<A, B>(R, S),
+    st: RelEquivalent<A, B>(S, T),
+): RelEquivalent<A, B>(R, T) {
+    ⟨included_trans<A, B>(R, S, T, rs.left, st.left), included_trans<A, B>(T, S, R, st.right, rs.right)⟩
+}
 
 theorem may_refines_refl<A, B>(R: A → B → Sort): MayRefines<A, B>(R, R) { included_refl<A, B>(R) }
 
-theorem may_refines_trans<A, B>(R, S, T: A → B → Sort, rs: MayRefines<A, B>(R, S), st: MayRefines<A, B>(S, T)): MayRefines<A, B>(R, T) { included_trans<A, B>(R, S, T, rs, st) }
+theorem may_refines_trans<A, B>(
+    R, S, T: A → B → Sort,
+    rs: MayRefines<A, B>(R, S),
+    st: MayRefines<A, B>(S, T),
+): MayRefines<A, B>(R, T) {
+    included_trans<A, B>(R, S, T, rs, st)
+}
 
 theorem must_refines_refl<A, B>(R: A → B → Sort): MustRefines<A, B>(R, R) { included_refl<A, B>(R) }
 
-theorem must_refines_trans<A, B>(R, S, T: A → B → Sort, rs: MustRefines<A, B>(R, S), st: MustRefines<A, B>(S, T)): MustRefines<A, B>(R, T) { included_trans<A, B>(T, S, R, st, rs) }
+theorem must_refines_trans<A, B>(
+    R, S, T: A → B → Sort,
+    rs: MustRefines<A, B>(R, S),
+    st: MustRefines<A, B>(S, T),
+): MustRefines<A, B>(R, T) {
+    included_trans<A, B>(T, S, R, st, rs)
+}
 
 // ---------------------------------------------------------------------------
 // Identity, converse, composition, and deterministic graphs.
@@ -56,25 +88,55 @@ fn Compose<A, B, C>(R: A → B → Sort, S: B → C → Sort) → A → C → So
 
 fn RelGraph<A, B>(f: A → B) → A → B → Sort { λ a b => f(a) = b }
 
-theorem rel_equiv_intro<A, B>(R, S: A → B → Sort, l: RelIncluded<A, B>(R, S), r: RelIncluded<A, B>(S, R)): RelEquivalent<A, B>(R, S) { ⟨l, r⟩ }
+theorem rel_equiv_intro<A, B>(
+    R, S: A → B → Sort,
+    l: RelIncluded<A, B>(R, S),
+    r: RelIncluded<A, B>(S, R),
+): RelEquivalent<A, B>(R, S) {
+    ⟨l, r⟩
+}
 
-theorem compose_assoc<A, B, C, D>(R: A → B → Sort, S: B → C → Sort, T: C → D → Sort): RelEquivalent<A, D>(Compose<A, C, D>(Compose<A, B, C>(R, S), T), Compose<A, B, D>(R, Compose<B, C, D>(S, T))) { rel_equiv_intro<A, D>(Compose<A, C, D>(Compose<A, B, C>(R, S), T), Compose<A, B, D>(R, Compose<B, C, D>(S, T)), λ a d h => ⟨h.proof.left.witness, h.proof.left.proof.left, h.witness, h.proof.left.proof.right, h.proof.right⟩, λ a d h => ⟨h.proof.right.witness, ⟨h.witness, h.proof.left, h.proof.right.proof.left⟩, h.proof.right.proof.right⟩,) }
+theorem compose_assoc<A, B, C, D>(R: A → B → Sort, S: B → C → Sort, T: C → D → Sort):
+    RelEquivalent<A, D>(Compose<A, C, D>(Compose<A, B, C>(R, S), T), Compose<A, B, D>(R, Compose<B, C, D>(S, T)))
+{
+    rel_equiv_intro<A, D>(Compose<A, C, D>(Compose<A, B, C>(R, S), T), Compose<A, B, D>(R, Compose<B, C, D>(S, T)), λ a d h => ⟨h.proof.left.witness, h.proof.left.proof.left, h.witness, h.proof.left.proof.right, h.proof.right⟩, λ a d h => ⟨h.proof.right.witness, ⟨h.witness, h.proof.left, h.proof.right.proof.left⟩, h.proof.right.proof.right⟩)
+}
 
-theorem compose_left_id<A, B>(R: A → B → Sort): RelEquivalent<A, B>(Compose<A, A, B>(λ a b => RelId(a, b), R), R) { rel_equiv_intro<A, B>(Compose<A, A, B>(RelId<A>, R), R, λ a b h => j(rel_symm(h.proof.left), λ x _ => R(x, b), h.proof.right), λ a b h => ⟨a, rel_self(a), h⟩,) }
+theorem compose_left_id<A, B>(R: A → B → Sort): RelEquivalent<A, B>(Compose<A, A, B>(λ a b => RelId(a, b), R), R) {
+    rel_equiv_intro<A, B>(Compose<A, A, B>(RelId<A>, R), R, λ a b h => j(rel_symm(h.proof.left), λ x _ => R(x, b), h.proof.right), λ a b h => ⟨a, rel_self(a), h⟩)
+}
 
-theorem compose_right_id<A, B>(R: A → B → Sort): RelEquivalent<A, B>(Compose<A, B, B>(R, λ a b => RelId(a, b)), R) { rel_equiv_intro<A, B>(Compose<A, B, B>(R, RelId<B>), R, λ a b h => j(h.proof.right, λ y _ => R(a, y), h.proof.left), λ a b h => ⟨b, h, rel_self(b)⟩,) }
+theorem compose_right_id<A, B>(R: A → B → Sort): RelEquivalent<A, B>(Compose<A, B, B>(R, λ a b => RelId(a, b)), R) {
+    rel_equiv_intro<A, B>(Compose<A, B, B>(R, RelId<B>), R, λ a b h => j(h.proof.right, λ y _ => R(a, y), h.proof.left), λ a b h => ⟨b, h, rel_self(b)⟩)
+}
 
-theorem compose_monotone<A, B, C>(R1, R2: A → B → Sort, S1, S2: B → C → Sort, rr: RelIncluded<A, B>(R1, R2), ss: RelIncluded<B, C>(S1, S2)): RelIncluded<A, C>(Compose<A, B, C>(R1, S1), Compose<A, B, C>(R2, S2)) { λ a c h => ⟨h.witness, rr(a, h.witness, h.proof.left), ss(h.witness, c, h.proof.right)⟩ }
+theorem compose_monotone<A, B, C>(
+    R1, R2: A → B → Sort, S1, S2: B → C → Sort,
+    rr: RelIncluded<A, B>(R1, R2),
+    ss: RelIncluded<B, C>(S1, S2),
+): RelIncluded<A, C>(Compose<A, B, C>(R1, S1), Compose<A, B, C>(R2, S2)) {
+    λ a c h => ⟨h.witness, rr(a, h.witness, h.proof.left), ss(h.witness, c, h.proof.right)⟩
+}
 
-theorem graph_compose<A, B, C>(f: A → B, g: B → C): RelEquivalent<A, C>(Compose<A, B, C>(RelGraph<A, B>(f), RelGraph<B, C>(g)), RelGraph<A, C>(λ(a: A) => g(f(a)))) { rel_equiv_intro<A, C>(Compose<A, B, C>(RelGraph<A, B>(f), RelGraph<B, C>(g)), RelGraph<A, C>(λ(a: A) => g(f(a))), λ a c h => rel_comp_eq(rel_cong(g, h.proof.left), h.proof.right), λ a c h => ⟨f(a), rel_self(f(a)), h⟩,) }
+theorem graph_compose<A, B, C>(f: A → B, g: B → C):
+    RelEquivalent<A, C>(Compose<A, B, C>(RelGraph<A, B>(f), RelGraph<B, C>(g)), RelGraph<A, C>(λ(a: A) => g(f(a))))
+{
+    rel_equiv_intro<A, C>(Compose<A, B, C>(RelGraph<A, B>(f), RelGraph<B, C>(g)), RelGraph<A, C>(λ(a: A) => g(f(a))), λ a c h => rel_comp_eq(rel_cong(g, h.proof.left), h.proof.right), λ a c h => ⟨f(a), rel_self(f(a)), h⟩)
+}
 
 // ---------------------------------------------------------------------------
 // Products, framing, choice, and havoc.
-fn RelProduct<A, B, C, D>(R: A → B → Sort, S: C → D → Sort, source: A × C, target: B × D) → Sort { R(source.fst, target.fst) ∧ S(source.snd, target.snd) }
+fn RelProduct<A, B, C, D>(R: A → B → Sort, S: C → D → Sort, source: A × C, target: B × D) → Sort {
+    R(source.fst, target.fst) ∧ S(source.snd, target.snd)
+}
 
-fn FrameFirst<A, B, C>(R: A → B → Sort, source: A × C, target: B × C) → Sort { R(source.fst, target.fst) ∧ (source.snd = target.snd) }
+fn FrameFirst<A, B, C>(R: A → B → Sort, source: A × C, target: B × C) → Sort {
+    R(source.fst, target.fst) ∧ (source.snd = target.snd)
+}
 
-fn FrameSecond<A, B, C>(R: A → B → Sort, source: C × A, target: C × B) → Sort { (source.fst = target.fst) ∧ R(source.snd, target.snd) }
+fn FrameSecond<A, B, C>(R: A → B → Sort, source: C × A, target: C × B) → Sort {
+    (source.fst = target.fst) ∧ R(source.snd, target.snd)
+}
 
 fn RelChoice<A, B>(R, S: A → B → Sort, a: A, b: B) → Sort { R(a, b) ∨ S(a, b) }
 
@@ -87,9 +149,19 @@ fn AnyOf<A, B>(relations: List<A → B → Sort>) → A → B → Sort {
 
 fn Havoc<A>(before, after: A) → Sort { Unit }
 
-theorem frame_first_preserves<A, B, C>(R: A → B → Sort, source: A × C, target: B × C, h: FrameFirst<A, B, C>(R, source, target)): (source.snd = target.snd) { h.right }
+theorem frame_first_preserves<A, B, C>(
+    R: A → B → Sort, source: A × C, target: B × C,
+    h: FrameFirst<A, B, C>(R, source, target),
+): (source.snd = target.snd) {
+    h.right
+}
 
-theorem localized_havoc_preserves_neighbor<A, C>(source, target: A × C, h: FrameFirst<A, A, C>(Havoc<A>, source, target)): (source.snd = target.snd) { h.right }
+theorem localized_havoc_preserves_neighbor<A, C>(
+    source, target: A × C,
+    h: FrameFirst<A, A, C>(Havoc<A>, source, target),
+): (source.snd = target.snd) {
+    h.right
+}
 
 // ---------------------------------------------------------------------------
 // Semantic outcomes remain separate from model coverage. A supported fault is
@@ -119,19 +191,31 @@ fn execute_steps<I, S>(step: I → S → S, instructions: List<I>) → S → S {
 fn ExecuteSteps<I, S>(Step: I → S → S → Sort, instructions: List<I>) → S → S → Sort {
     match instructions {
         [] => λ before after => before = after,
-        [instruction, ..rest] with (ih) => λ before after => ∃ middle: S, Step(instruction, before, middle) ∧ ih(middle, after),
+        [instruction, ..rest] with (ih) =>
+            λ before after => ∃ middle: S, Step(instruction, before, middle) ∧ ih(middle, after),
     }
 }
 
-theorem execute_steps_are_allowed<I, S>(step: I → S → S, Step: I → S → S → Sort, step_allowed: (instruction: I) → (before: S) → Step(instruction, before, step(instruction, before)), instructions: List<I>): (before: S) → ExecuteSteps<I, S>(Step, instructions, before, execute_steps<I, S>(step, instructions, before)) {
+theorem execute_steps_are_allowed<I, S>(
+    step: I → S → S, Step: I → S → S → Sort,
+    step_allowed: (instruction: I) → (before: S) → Step(instruction, before, step(instruction, before)),
+    instructions: List<I>,
+): (before: S) → ExecuteSteps<I, S>(Step, instructions, before, execute_steps<I, S>(step, instructions, before)) {
     match instructions {
         [] => λ before => Refl(),
-        [instruction, ..rest] with (ih) => λ before => ⟨step(instruction, before), step_allowed(instruction, before), ih(step(instruction, before))⟩,
+        [instruction, ..rest] with (ih) =>
+            λ before => ⟨step(instruction, before), step_allowed(instruction, before), ih(step(instruction, before))⟩,
     }
 }
 
 theorem execute_steps_nil<I, S>(Step: I → S → S → Sort, state: S): ExecuteSteps<I, S>(Step, [], state, state) { Refl() }
 
-theorem execute_steps_cons<I, S>(Step: I → S → S → Sort, instruction: I, rest: List<I>, before, middle, after: S, head: Step(instruction, before, middle), tail: ExecuteSteps<I, S>(Step, rest, middle, after)): ExecuteSteps<I, S>(Step, [instruction, ..rest], before, after) { ⟨middle, head, tail⟩ }
+theorem execute_steps_cons<I, S>(
+    Step: I → S → S → Sort, instruction: I, rest: List<I>, before, middle, after: S,
+    head: Step(instruction, before, middle),
+    tail: ExecuteSteps<I, S>(Step, rest, middle, after),
+): ExecuteSteps<I, S>(Step, [instruction, ..rest], before, after) {
+    ⟨middle, head, tail⟩
+}
 // Runs of a step relation (its reflexive-transitive closure, counted and
 // not), invariants and simulation diagrams are transition.hthr's.

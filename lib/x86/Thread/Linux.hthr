@@ -46,7 +46,7 @@ namespace Linux {
             nothing => false,
             some(start, size) => within(word(g, start), size, la),
             counted(start, size) => within(word(g, start), word(g, size).toNat(), la),
-            fresh(_, _) => false
+            fresh(_, _) => false,
         }
     }
 
@@ -54,7 +54,7 @@ namespace Linux {
     fn Fills::changes(f: Fills, g: Gprs, answer: Bits(64), la: Linear) → Bool {
         match f {
             fresh(start, size) => beq(answer, word(g, start)) && within(word(g, start), word(g, size).toNat(), la),
-            _ => f.covers(g, la)
+            _ => f.covers(g, la),
         }
     }
 
@@ -69,7 +69,7 @@ namespace Linux {
     fn Fills::Meant(f: Fills, g: Gprs) → Sort {
         match f {
             fresh(_, _) => (g.rdx = to_have) ∧ (g.r10 = only_new) ∧ (g.r8 = no_file) ∧ (g.r9 = bv(0, 64)),
-            _ => Unit
+            _ => Unit,
         }
     }
 
@@ -110,14 +110,14 @@ namespace Linux {
             // unlinkat(folder, name, flags)
             Service(number = 263, looks = [Look::name(Gpr::rsi)], fills = Fills::nothing, returns = true),
             // renameat(folder, name, folder, name)
-            Service(number = 264, looks = [Look::name(Gpr::rsi), Look::name(Gpr::r10)], fills = Fills::nothing, returns = true)
+            Service(number = 264, looks = [Look::name(Gpr::rsi), Look::name(Gpr::r10)], fills = Fills::nothing, returns = true),
         ]
     }
 
     fn find(number: Bits(64), services: List<Service>) → Option<Service> {
         match services {
             [] => None,
-            [s, .._] with (later) => if beq(number, bv(s.number, 64)) { Some(s) } else { later }
+            [s, .._] with (later) => if beq(number, bv(s.number, 64)) { Some(s) } else { later },
         }
     }
 
@@ -144,7 +144,7 @@ namespace Linux {
     fn bytes(mem: Bytewise, start: Linear, size: ℕ) → List<Byte> {
         match size generalizing (start) {
             0 => [],
-            _ + 1 with (rest) => [mem(start), ..rest(start + bv(1, 64))]
+            _ + 1 with (rest) => [mem(start), ..rest(start + bv(1, 64))],
         }
     }
 
@@ -152,7 +152,7 @@ namespace Linux {
     fn name(mem: Bytewise, start: Linear, most: ℕ) → List<Byte> {
         match most generalizing (start) {
             0 => [],
-            _ + 1 with (rest) => if beq(mem(start), bv(0, 8)) { [] } else { [mem(start), ..rest(start + bv(1, 64))] }
+            _ + 1 with (rest) => if beq(mem(start), bv(0, 8)) { [] } else { [mem(start), ..rest(start + bv(1, 64))] },
         }
     }
 
@@ -162,14 +162,14 @@ namespace Linux {
     fn Look::text(look: Look, word: Gpr → Bits(64), mem: Bytewise) → List<Byte> {
         match look {
             counted(start, size) => bytes(mem, word(start), word(size).toNat()),
-            name(start) => Linux::name(mem, word(start), longest)
+            name(start) => Linux::name(mem, word(start), longest),
         }
     }
 
     fn looks(number: Bits(64)) → List<Look> {
         match service(number) {
             Some(s) => s.looks,
-            None => []
+            None => [],
         }
     }
 
@@ -182,7 +182,7 @@ namespace Linux {
     fn first_text(texts: List<List<Byte>>) → List<Byte> {
         match texts {
             [] => [],
-            [t, .._] => t
+            [t, .._] => t,
         }
     }
 
@@ -207,10 +207,15 @@ namespace Linux {
         }
     }
 
-    fn asked(number: Bits(64), word: Gpr → Bits(64), mem: Bytewise) → Request { said(number, word(Gpr::rdi), word(Gpr::rsi), word(Gpr::rdx), word(Gpr::r10), word(Gpr::r8), word(Gpr::r9), List::map(λ look => look.text(word, mem), looks(number))) }
+    fn asked(number: Bits(64), word: Gpr → Bits(64), mem: Bytewise) → Request {
+        said(number, word(Gpr::rdi), word(Gpr::rsi), word(Gpr::rdx), word(Gpr::r10), word(Gpr::r8), word(Gpr::r9), List::map(λ look => look.text(word, mem), looks(number)))
+    }
 
     // The request for more memory, if the registers say this.
-    theorem asks_memory(g: Gprs, mem: Bytewise, number: g.rax = bv(9, 64), meant: Fills::fresh(Gpr::rdi, Gpr::rsi).Meant(g)): asked(Fills::word(g, Gpr::rax), Fills::word(g), mem) = Request::memory(g.rdi, g.rsi.toNat()) {
+    theorem asks_memory(
+        g: Gprs, mem: Bytewise,
+        number: g.rax = bv(9, 64), meant: Fills::fresh(Gpr::rdi, Gpr::rsi).Meant(g),
+    ): asked(Fills::word(g, Gpr::rax), Fills::word(g), mem) = Request::memory(g.rdi, g.rsi.toNat()) {
         have number: Fills::word(g, Gpr::rax) = bv(9, 64) := number;
         have rdx: Fills::word(g, Gpr::rdx) = to_have := meant.left;
         have r10: Fills::word(g, Gpr::r10) = only_new := meant.right.left;
@@ -226,18 +231,23 @@ namespace Linux {
     fn Text(own: Rights, mem: Bytewise, start: Linear, t: List<Byte>) → Sort {
         match t generalizing (start) {
             [] => Unit,
-            [b, .._] with (Rest) => (own.Readable(start) × (mem(start) = b)) × Rest(start + bv(1, 64))
+            [b, .._] with (Rest) => (own.Readable(start) × (mem(start) = b)) × Rest(start + bv(1, 64)),
         }
     }
 
-    theorem text_bytes({ own: Rights }, { mem, seen: Bytewise }, same: (la: Linear) → own.Readable(la) → seen(la) = mem(la), start: Linear, t: List<Byte>, h: Text(own, mem, start, t)): bytes(seen, start, t.length()) = t {
+    theorem text_bytes(
+        { own: Rights }, { mem, seen: Bytewise },
+        same: (la: Linear) → own.Readable(la) → seen(la) = mem(la),
+        start: Linear, t: List<Byte>,
+        h: Text(own, mem, start, t),
+    ): bytes(seen, start, t.length()) = t {
         match t generalizing (start, h) {
             [] => Refl(),
             [b, ..t] with (rest) => {
                 have first: seen(start) = b := same(start, h.fst.fst).trans(h.fst.snd);
                 have more: bytes(seen, start + bv(1, 64), t.length()) = t := rest(start + bv(1, 64), h.snd);
                 map_eq(λ(x: Byte) => [x, ..bytes(seen, start + bv(1, 64), t.length())], _, _, first).trans(map_eq(Cons(b), _, _, more))
-            }
+            },
         }
     }
 }

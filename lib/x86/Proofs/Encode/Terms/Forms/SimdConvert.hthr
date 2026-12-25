@@ -37,325 +37,569 @@ import x86::Encode::SimdField::{ SimdField::evexTileRm, SimdField::rowInImm, Sim
 import x86::Proofs::Encode::Tactic::{ Decodes };
 
 namespace SimdConvert {
-    theorem decodes_amx_ldtilecfg(src: Address): Decodes(Instr::amx(Amx::ldtilecfg(src))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_amx_ldtilecfg(src: Address): Decodes(Instr::amx(Amx::ldtilecfg(src))) {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_amx_multiplyAdd(product: TileProduct, dst, left, right: TReg): Decodes(Instr::amx(x86::Syntax::Simd::Amx::multiplyAdd(product, dst, left, right))) {
+    theorem decodes_amx_multiplyAdd(product: TileProduct, dst, left, right: TReg):
+        Decodes(Instr::amx(x86::Syntax::Simd::Amx::multiplyAdd(product, dst, left, right)))
+    {
         match product {
-            int8(unsigned, unsigned) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            int8(unsigned, signed) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            int8(signed, unsigned) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            int8(signed, signed) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            fp8(bf8, bf8) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            fp8(bf8, hf8) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            fp8(hf8, bf8) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            fp8(hf8, hf8) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+            int8(unsigned, unsigned) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            int8(unsigned, signed) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            int8(signed, unsigned) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            int8(signed, signed) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            fp8(bf8, bf8) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            fp8(bf8, hf8) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            fp8(hf8, bf8) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            fp8(hf8, hf8) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileRm, Puts::bind(_, Puts::vvvvTile, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_amx_rowToVector(conversion: RowConversion, dst: VReg, src: TReg, row: RegImm(Size::b32)): Decodes(Instr::amx(Amx::rowToVector(conversion, dst, src, row))) {
-        Tactic::joined(Tactic::of(Amx::rowByReg([SimdField::evexTileRm(src), Field::vecReg(dst), SimdField::rowInReg(row)], conversion), match conversion {
-            tilemovrow => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            tcvtrowd2ps => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            tcvtrowps2(half, low) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            tcvtrowps2(half, high) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            tcvtrowps2(bfloat16, low) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            tcvtrowps2(bfloat16, high) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
-        }), Tactic::of(Amx::rowByImm([SimdField::evexTileRm(src), Field::vecReg(dst), SimdField::rowInImm(row)], conversion), match conversion {
-            tilemovrow => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInImm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            tcvtrowd2ps => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInImm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            tcvtrowps2(half, low) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInImm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            tcvtrowps2(half, high) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInImm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            tcvtrowps2(bfloat16, low) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInImm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            tcvtrowps2(bfloat16, high) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInImm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
-        }))
+    theorem decodes_amx_rowToVector(
+        conversion: RowConversion, dst: VReg, src: TReg, row: RegImm(Size::b32),
+    ): Decodes(Instr::amx(Amx::rowToVector(conversion, dst, src, row))) {
+        Tactic::joined(
+            Tactic::of(Amx::rowByReg([SimdField::evexTileRm(src), Field::vecReg(dst), SimdField::rowInReg(row)], conversion), match conversion {
+                tilemovrow =>
+                    Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                tcvtrowd2ps =>
+                    Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                tcvtrowps2(half, low) =>
+                    Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                tcvtrowps2(half, high) =>
+                    Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                tcvtrowps2(bfloat16, low) =>
+                    Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                tcvtrowps2(bfloat16, high) =>
+                    Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            }),
+            Tactic::of(Amx::rowByImm([SimdField::evexTileRm(src), Field::vecReg(dst), SimdField::rowInImm(row)], conversion), match conversion {
+                tilemovrow =>
+                    Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInImm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                tcvtrowd2ps =>
+                    Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInImm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                tcvtrowps2(half, low) =>
+                    Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInImm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                tcvtrowps2(half, high) =>
+                    Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInImm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                tcvtrowps2(bfloat16, low) =>
+                    Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInImm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                tcvtrowps2(bfloat16, high) =>
+                    Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::evexTileRm, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::rowInImm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            }),
+        )
     }
 
-    theorem decodes_amx_sttilecfg(dst: Address): Decodes(Instr::amx(Amx::sttilecfg(dst))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_amx_sttilecfg(dst: Address): Decodes(Instr::amx(Amx::sttilecfg(dst))) {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_amx_tileloadd(hint: TileHint, dst: TReg, src: TileAddress): Decodes(Instr::amx(Amx::tileloadd(hint, dst, src))) {
+    theorem decodes_amx_tileloadd(hint: TileHint, dst: TReg, src: TileAddress):
+        Decodes(Instr::amx(Amx::tileloadd(hint, dst, src)))
+    {
         match hint {
-            none => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileAddress, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileAddress, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            none =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileAddress, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileReg, Puts::bind(_, Puts::tileAddress, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_amx_tilerelease: Decodes(Instr::amx(Amx::tilerelease)) { Tactic::good(Tactic::vector(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_amx_tilerelease: Decodes(Instr::amx(Amx::tilerelease)) {
+        Tactic::good(Tactic::vector(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_amx_tilestored(dst: TileAddress, src: TReg): Decodes(Instr::amx(Amx::tilestored(dst, src))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileAddress, Puts::bind(_, Puts::tileReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_amx_tilestored(dst: TileAddress, src: TReg): Decodes(Instr::amx(Amx::tilestored(dst, src))) {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::tileAddress, Puts::bind(_, Puts::tileReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_amx_tilezero(dst: TReg): Decodes(Instr::amx(Amx::tilezero(dst))) { Tactic::good(Tactic::vector(_), Puts::Row_tilezero(Puts::bind(_, Puts::tileReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_amx_tilezero(dst: TReg): Decodes(Instr::amx(Amx::tilezero(dst))) {
+        Tactic::good(Tactic::vector(_), Puts::Row_tilezero(Puts::bind(_, Puts::tileReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_crypto_aes(round: AesRound, operands: Unmasked): Decodes(Instr::crypto(Crypto::aes(round, operands))) {
+    theorem decodes_crypto_aes(round: AesRound, operands: Unmasked):
+        Decodes(Instr::crypto(Crypto::aes(round, operands)))
+    {
         match round {
-            aesenc => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unmasked, Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unmasked, Tactic::end, Refl()), Refl(), Refl(), Refl())
+            aesenc =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unmasked, Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            _ =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unmasked, Tactic::end, Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_crypto_aesimc(encoding: Encoding, dst: VReg, src: VecMem): Decodes(Instr::crypto(Crypto::aesimc(encoding, dst, src))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_crypto_aesimc(encoding: Encoding, dst: VReg, src: VecMem):
+        Decodes(Instr::crypto(Crypto::aesimc(encoding, dst, src)))
+    {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_crypto_aeskeygenassist(encoding: Encoding, dst: VReg, src: VecMem, roundConstant: Bits(8)): Decodes(Instr::crypto(Crypto::aeskeygenassist(encoding, dst, src, roundConstant))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_crypto_aeskeygenassist(encoding: Encoding, dst: VReg, src: VecMem, roundConstant: Bits(8)):
+        Decodes(Instr::crypto(Crypto::aeskeygenassist(encoding, dst, src, roundConstant)))
+    {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_crypto_gf2p8affine(input: AffineInput, operands: Packed<VecSource>, constant: Bits(8)): Decodes(Instr::crypto(Crypto::gf2p8affine(input, operands, constant))) {
+    theorem decodes_crypto_gf2p8affine(input: AffineInput, operands: Packed<VecSource>, constant: Bits(8)):
+        Decodes(Instr::crypto(Crypto::gf2p8affine(input, operands, constant)))
+    {
         match input {
-            plain => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            fieldInverse => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            plain =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            fieldInverse =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_crypto_gf2p8mulb(operands: Packed<VecMem>): Decodes(Instr::crypto(Crypto::gf2p8mulb(operands))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_crypto_gf2p8mulb(operands: Packed<VecMem>): Decodes(Instr::crypto(Crypto::gf2p8mulb(operands))) {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_crypto_pclmulqdq(operands: Unmasked, leftHalf, rightHalf: Half): Decodes(Instr::crypto(Crypto::pclmulqdq(operands, leftHalf, rightHalf))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unmasked, Puts::Row_pclmulqdq, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_crypto_pclmulqdq(operands: Unmasked, leftHalf, rightHalf: Half):
+        Decodes(Instr::crypto(Crypto::pclmulqdq(operands, leftHalf, rightHalf)))
+    {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unmasked, Puts::Row_pclmulqdq, Refl()), Refl(), Refl(), Refl())
+    }
 
     theorem decodes_crypto_sha(op: ShaOp, dst: VReg, src: VecMem): Decodes(Instr::crypto(Crypto::sha(op, dst, src))) {
         match op {
-            sha1msg(msg1) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            sha1msg(msg2) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            sha1rnds4(_) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::sha1Stage, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            sha256msg(msg1) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            sha256msg(msg2) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            sha1msg(msg1) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            sha1msg(msg2) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            sha1rnds4(_) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::sha1Stage, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            sha256msg(msg1) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            sha256msg(msg2) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_crypto_sha512msg(step: ScheduleStep, dst, src: VReg): Decodes(Instr::crypto(Crypto::sha512msg(step, dst, src))) {
+    theorem decodes_crypto_sha512msg(step: ScheduleStep, dst, src: VReg):
+        Decodes(Instr::crypto(Crypto::sha512msg(step, dst, src)))
+    {
         match step {
-            msg1 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            msg2 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            msg1 =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            msg2 =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_crypto_sha512rnds2(dst, left, right: VReg): Decodes(Instr::crypto(Crypto::sha512rnds2(dst, left, right))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vvvvVec, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_crypto_sha512rnds2(dst, left, right: VReg):
+        Decodes(Instr::crypto(Crypto::sha512rnds2(dst, left, right)))
+    {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vvvvVec, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_crypto_sm3(op: Sm3Op, dst, left: VReg, right: VecMem): Decodes(Instr::crypto(Crypto::sm3(op, dst, left, right))) {
+    theorem decodes_crypto_sm3(op: Sm3Op, dst, left: VReg, right: VecMem):
+        Decodes(Instr::crypto(Crypto::sm3(op, dst, left, right)))
+    {
         match op {
-            msg(msg1) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vvvvVec, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            msg(msg2) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vvvvVec, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            rnds2(_) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::Row_sm3, Refl()), Refl(), Refl(), Refl())
+            msg(msg1) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vvvvVec, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            msg(msg2) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vvvvVec, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            rnds2(_) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecMem, Puts::Row_sm3, Refl()), Refl(), Refl(), Refl()),
         }
     }
 
     theorem decodes_crypto_sm4(op: Sm4Op, operands: Unmasked): Decodes(Instr::crypto(Crypto::sm4(op, operands))) {
         match op {
-            key4 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unmasked, Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            rnds4 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unmasked, Tactic::end, Refl()), Refl(), Refl(), Refl())
+            key4 =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unmasked, Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            rnds4 =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unmasked, Tactic::end, Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_biasedToFp8(format: Format8, tooLarge: TooLarge, operands: Packed<VecSource>): Decodes(Instr::simdConvert(SimdConvert::biasedToFp8(format, tooLarge, operands))) {
+    theorem decodes_simdConvert_biasedToFp8(format: Format8, tooLarge: TooLarge, operands: Packed<VecSource>):
+        Decodes(Instr::simdConvert(SimdConvert::biasedToFp8(format, tooLarge, operands)))
+    {
         match (format, tooLarge) {
-            (bf8, notFinite) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (bf8, largest) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (hf8, notFinite) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (hf8, largest) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+            (bf8, notFinite) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (bf8, largest) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (hf8, notFinite) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (hf8, largest) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_fromGpr(sign: Sign, size: Size32Up, precision: IeeePrecision, operands: Merged<Unit, GprMem>): Decodes(Instr::simdConvert(x86::Syntax::Simd::SimdConvert::fromGpr(sign, size, precision, operands))) {
+    theorem decodes_simdConvert_fromGpr(
+        sign: Sign, size: Size32Up, precision: IeeePrecision, operands: Merged<Unit, GprMem>,
+    ): Decodes(Instr::simdConvert(x86::Syntax::Simd::SimdConvert::fromGpr(sign, size, precision, operands))) {
         match (sign, precision) {
-            (unsigned, half) => Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_plain), Refl(), Refl(), Refl()),
-            (unsigned, _) => Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_plain), Refl(), Refl(), Refl()),
-            (signed, half) => Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_plain), Refl(), Refl(), Refl()),
-            (signed, _) => Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_plain), Refl(), Refl(), Refl())
+            (unsigned, half) =>
+                Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_plain), Refl(), Refl(), Refl()),
+            (unsigned, _) =>
+                Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_plain), Refl(), Refl(), Refl()),
+            (signed, half) =>
+                Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_plain), Refl(), Refl(), Refl()),
+            (signed, _) =>
+                Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_plain), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_fromGprStatic(sign: Sign, size: Size32Up, precision: IeeePrecision, mode: RoundMode, dst, left: VReg, src: GprMem): Decodes(Instr::simdConvert(SimdConvert::fromGprStatic(sign, size, precision, mode, dst, left, src))) {
+    theorem decodes_simdConvert_fromGprStatic(
+        sign: Sign, size: Size32Up, precision: IeeePrecision, mode: RoundMode, dst, left: VReg, src: GprMem,
+    ): Decodes(Instr::simdConvert(SimdConvert::fromGprStatic(sign, size, precision, mode, dst, left, src))) {
         match (sign, precision) {
-            (unsigned, half) => Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_static), Refl(), Refl(), Refl()),
-            (unsigned, _) => Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_static), Refl(), Refl(), Refl()),
-            (signed, half) => Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_static), Refl(), Refl(), Refl()),
-            (signed, _) => Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_static), Refl(), Refl(), Refl())
+            (unsigned, half) =>
+                Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_static), Refl(), Refl(), Refl()),
+            (unsigned, _) =>
+                Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_static), Refl(), Refl(), Refl()),
+            (signed, half) =>
+                Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_static), Refl(), Refl(), Refl()),
+            (signed, _) =>
+                Tactic::good(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertFromGpr_static), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_fromMmx(precision: SsePrecision, dst: VReg, src: MmxMem): Decodes(Instr::simdConvert(SimdConvert::fromMmx(precision, dst, src))) {
+    theorem decodes_simdConvert_fromMmx(precision: SsePrecision, dst: VReg, src: MmxMem):
+        Decodes(Instr::simdConvert(SimdConvert::fromMmx(precision, dst, src)))
+    {
         match precision {
-            single => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mmxMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            double => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mmxMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            single =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mmxMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            double =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mmxMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_halfPairToFp8(format: Format8, tooLarge: TooLarge, operands: Packed<VecSource>): Decodes(Instr::simdConvert(SimdConvert::halfPairToFp8(format, tooLarge, operands))) {
+    theorem decodes_simdConvert_halfPairToFp8(format: Format8, tooLarge: TooLarge, operands: Packed<VecSource>):
+        Decodes(Instr::simdConvert(SimdConvert::halfPairToFp8(format, tooLarge, operands)))
+    {
         match (format, tooLarge) {
-            (bf8, notFinite) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (bf8, largest) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (hf8, notFinite) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (hf8, largest) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+            (bf8, notFinite) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (bf8, largest) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (hf8, notFinite) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (hf8, largest) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_halfToFp8(format: Format8, tooLarge: TooLarge, operands: Unary<VecSource>): Decodes(Instr::simdConvert(SimdConvert::halfToFp8(format, tooLarge, operands))) {
+    theorem decodes_simdConvert_halfToFp8(format: Format8, tooLarge: TooLarge, operands: Unary<VecSource>):
+        Decodes(Instr::simdConvert(SimdConvert::halfToFp8(format, tooLarge, operands)))
+    {
         match (format, tooLarge) {
-            (bf8, notFinite) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (bf8, largest) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (hf8, notFinite) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (hf8, largest) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+            (bf8, notFinite) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (bf8, largest) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (hf8, notFinite) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (hf8, largest) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_loadSingles(format: Format16, elements: Elements, length: VexLength, dst: VReg, src: Address): Decodes(Instr::simdConvert(x86::Syntax::Simd::SimdConvert::loadSingles(format, elements, length, dst, src))) {
+    theorem decodes_simdConvert_loadSingles(
+        format: Format16, elements: Elements, length: VexLength, dst: VReg, src: Address,
+    ): Decodes(Instr::simdConvert(x86::Syntax::Simd::SimdConvert::loadSingles(format, elements, length, dst, src))) {
         match (format, elements) {
-            (half, even) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (half, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (bfloat16, even) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (bfloat16, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+            (half, even) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (half, _) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (bfloat16, even) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (bfloat16, _) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_packed_float(src, dst: IeeePrecision, operands: Unary<FloatSource>): Decodes(Instr::simdConvert(SimdConvert::packed(Conversion::float(src, dst), operands))) {
+    theorem decodes_simdConvert_packed_float(src, dst: IeeePrecision, operands: Unary<FloatSource>):
+        Decodes(Instr::simdConvert(SimdConvert::packed(Conversion::float(src, dst), operands)))
+    {
         match (src, dst) {
             (half, half) => Good::nil,
-            (half, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (single, half) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (half, _) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (single, half) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
             (single, single) => Good::nil,
-            (single, double) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (double, half) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (double, single) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (double, double) => Good::nil
+            (single, double) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (double, half) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (double, single) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (double, double) => Good::nil,
         }
     }
 
-    theorem decodes_simdConvert_packed_fromInt(sign: Sign, src: Size16Up, dst: IeeePrecision, operands: Unary<FloatSource>): Decodes(Instr::simdConvert(SimdConvert::packed(Conversion::fromInt(sign, src, dst), operands))) {
+    theorem decodes_simdConvert_packed_fromInt(
+        sign: Sign, src: Size16Up, dst: IeeePrecision, operands: Unary<FloatSource>,
+    ): Decodes(Instr::simdConvert(SimdConvert::packed(Conversion::fromInt(sign, src, dst), operands))) {
         match (sign, src, dst) {
-            (unsigned, b16, half) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (unsigned, b16, half) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
             (unsigned, b16, _) => Good::nil,
-            (unsigned, b32, half) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (unsigned, b32, single) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (unsigned, b32, double) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::ignoredEr, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (unsigned, b64, half) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (unsigned, b64, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (signed, b16, half) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (unsigned, b32, half) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (unsigned, b32, single) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (unsigned, b32, double) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::ignoredEr, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (unsigned, b64, half) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (unsigned, b64, _) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (signed, b16, half) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
             (signed, b16, _) => Good::nil,
-            (signed, b32, half) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (signed, b32, single) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (signed, b32, double) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::ignoredEr, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (signed, b64, half) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (signed, b64, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+            (signed, b32, half) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (signed, b32, single) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (signed, b32, double) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::ignoredEr, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (signed, b64, half) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (signed, b64, _) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_packed_toInt(fraction: Fraction, src: IeeePrecision, sign: Sign, dst: Size16Up, operands: Unary<FloatSource>): Decodes(Instr::simdConvert(SimdConvert::packed(Conversion::toInt(fraction, src, sign, dst), operands))) {
+    theorem decodes_simdConvert_packed_toInt(
+        fraction: Fraction, src: IeeePrecision, sign: Sign, dst: Size16Up, operands: Unary<FloatSource>,
+    ): Decodes(Instr::simdConvert(SimdConvert::packed(Conversion::toInt(fraction, src, sign, dst), operands))) {
         match (fraction, src, sign, dst) {
-            (rounded, half, unsigned, b16) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (rounded, half, unsigned, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (rounded, half, signed, b16) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (rounded, half, signed, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (rounded, half, unsigned, b16) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (rounded, half, unsigned, _) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (rounded, half, signed, b16) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (rounded, half, signed, _) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
             (rounded, _, unsigned, b16) => Good::nil,
-            (rounded, _, unsigned, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (rounded, _, unsigned, _) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
             (rounded, _, signed, b16) => Good::nil,
-            (rounded, _, signed, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (truncated, half, unsigned, b16) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (truncated, half, unsigned, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (truncated, half, signed, b16) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (truncated, half, signed, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (rounded, _, signed, _) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (truncated, half, unsigned, b16) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (truncated, half, unsigned, _) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (truncated, half, signed, b16) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (truncated, half, signed, _) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
             (truncated, _, unsigned, b16) => Good::nil,
-            (truncated, _, unsigned, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (truncated, _, unsigned, _) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
             (truncated, _, signed, b16) => Good::nil,
-            (truncated, _, signed, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+            (truncated, _, signed, _) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_packed_toSaturated(src: SsePrecision, sign: Sign, dst: Size32Up, operands: Unary<FloatSource>): Decodes(Instr::simdConvert(SimdConvert::packed(Conversion::toSaturated(src, sign, dst), operands))) {
+    theorem decodes_simdConvert_packed_toSaturated(
+        src: SsePrecision, sign: Sign, dst: Size32Up, operands: Unary<FloatSource>,
+    ): Decodes(Instr::simdConvert(SimdConvert::packed(Conversion::toSaturated(src, sign, dst), operands))) {
         match (src, sign, dst) {
-            (single, unsigned, b32) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (single, unsigned, b64) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (single, signed, b32) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (single, signed, b64) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (double, unsigned, b32) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (double, unsigned, b64) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (double, signed, b32) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (double, signed, b64) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+            (single, unsigned, b32) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (single, unsigned, b64) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (single, signed, b32) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (single, signed, b64) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (double, unsigned, b32) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (double, unsigned, b64) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (double, signed, b32) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (double, signed, b64) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_packed_toByte(fraction: Fraction, src: Precision, sign: Sign, operands: Unary<FloatSource>): Decodes(Instr::simdConvert(SimdConvert::packed(Conversion::toByte(fraction, src, sign), operands))) {
+    theorem decodes_simdConvert_packed_toByte(
+        fraction: Fraction, src: Precision, sign: Sign, operands: Unary<FloatSource>,
+    ): Decodes(Instr::simdConvert(SimdConvert::packed(Conversion::toByte(fraction, src, sign), operands))) {
         match (fraction, src, sign) {
-            (rounded, half, unsigned) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (rounded, half, signed) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (rounded, single, unsigned) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (rounded, single, signed) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (rounded, half, unsigned) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (rounded, half, signed) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (rounded, single, unsigned) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (rounded, single, signed) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
             (rounded, double, _) => Good::nil,
-            (rounded, bfloat16, unsigned) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::noEr, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (rounded, bfloat16, signed) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::noEr, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (truncated, half, unsigned) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (truncated, half, signed) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (truncated, single, unsigned) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (truncated, single, signed) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (rounded, bfloat16, unsigned) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::noEr, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (rounded, bfloat16, signed) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::noEr, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (truncated, half, unsigned) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (truncated, half, signed) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (truncated, single, unsigned) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (truncated, single, signed) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
             (truncated, double, _) => Good::nil,
-            (truncated, bfloat16, unsigned) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::bf16Sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (truncated, bfloat16, signed) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::bf16Sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+            (truncated, bfloat16, unsigned) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::bf16Sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (truncated, bfloat16, signed) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatSource(_, λ _ => Puts::bf16Sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_packed(conversion: Conversion, operands: Unary<FloatSource>): Decodes(Instr::simdConvert(SimdConvert::packed(conversion, operands))) {
+    theorem decodes_simdConvert_packed(conversion: Conversion, operands: Unary<FloatSource>):
+        Decodes(Instr::simdConvert(SimdConvert::packed(conversion, operands)))
+    {
         match conversion {
             float(src, dst) => decodes_simdConvert_packed_float(src, dst, operands),
             fromInt(sign, src1, dst1) => decodes_simdConvert_packed_fromInt(sign, src1, dst1, operands),
-            toInt(fraction, src2, sign1, dst2) => decodes_simdConvert_packed_toInt(fraction, src2, sign1, dst2, operands),
+            toInt(fraction, src2, sign1, dst2) =>
+                decodes_simdConvert_packed_toInt(fraction, src2, sign1, dst2, operands),
             toSaturated(src3, sign2, dst3) => decodes_simdConvert_packed_toSaturated(src3, sign2, dst3, operands),
-            toByte(fraction1, src4, sign3) => decodes_simdConvert_packed_toByte(fraction1, src4, sign3, operands)
+            toByte(fraction1, src4, sign3) => decodes_simdConvert_packed_toByte(fraction1, src4, sign3, operands),
         }
     }
 
-    theorem decodes_simdConvert_scalar(src, dst: IeeePrecision, operands: Scalar<FloatScalar>): Decodes(Instr::simdConvert(SimdConvert::scalar(src, dst, operands))) {
+    theorem decodes_simdConvert_scalar(src, dst: IeeePrecision, operands: Scalar<FloatScalar>):
+        Decodes(Instr::simdConvert(SimdConvert::scalar(src, dst, operands)))
+    {
         match (src, dst) {
             (half, half) => Good::nil,
-            (half, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalar(_, λ _ => Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (single, half) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalar(_, λ _ => Puts::floatScalar(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (half, _) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalar(_, λ _ => Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (single, half) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalar(_, λ _ => Puts::floatScalar(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
             (single, single) => Good::nil,
-            (single, double) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalar(_, λ _ => Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (double, half) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalar(_, λ _ => Puts::floatScalar(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (double, single) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalar(_, λ _ => Puts::floatScalar(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (double, double) => Good::nil
+            (single, double) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalar(_, λ _ => Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (double, half) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalar(_, λ _ => Puts::floatScalar(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (double, single) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalar(_, λ _ => Puts::floatScalar(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (double, double) => Good::nil,
         }
     }
 
-    theorem decodes_simdConvert_toGpr(fraction: Fraction, precision: IeeePrecision, sign: Sign, size: Size32Up, dst: Gpr, src: ScalarSource): Decodes(Instr::simdConvert(x86::Syntax::Simd::SimdConvert::toGpr(fraction, precision, sign, size, dst, src))) {
+    theorem decodes_simdConvert_toGpr(
+        fraction: Fraction, precision: IeeePrecision, sign: Sign, size: Size32Up, dst: Gpr, src: ScalarSource,
+    ): Decodes(Instr::simdConvert(x86::Syntax::Simd::SimdConvert::toGpr(fraction, precision, sign, size, dst, src))) {
         match (fraction, precision, sign) {
-            (rounded, half, unsigned) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::er, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (rounded, half, signed) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::er, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (rounded, _, unsigned) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::er, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (rounded, _, signed) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::er, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (truncated, half, unsigned) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::sae, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (truncated, half, signed) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::sae, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (truncated, _, unsigned) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::sae, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (truncated, _, signed) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::sae, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+            (rounded, half, unsigned) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::er, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (rounded, half, signed) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::er, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (rounded, _, unsigned) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::er, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (rounded, _, signed) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::er, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (truncated, half, unsigned) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::sae, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (truncated, half, signed) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::sae, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (truncated, _, unsigned) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::sae, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (truncated, _, signed) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::scalarSource(_, λ _ => Puts::sae, Refl(), Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_toGprSaturated(precision: SsePrecision, sign: Sign, size: Size32Up, dst: Gpr, src: FloatScalar): Decodes(Instr::simdConvert(x86::Syntax::Simd::SimdConvert::toGprSaturated(precision, sign, size, dst, src))) {
+    theorem decodes_simdConvert_toGprSaturated(
+        precision: SsePrecision, sign: Sign, size: Size32Up, dst: Gpr, src: FloatScalar,
+    ): Decodes(Instr::simdConvert(x86::Syntax::Simd::SimdConvert::toGprSaturated(precision, sign, size, dst, src))) {
         match (precision, sign) {
-            (single, unsigned) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (single, signed) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (double, unsigned) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (double, signed) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+            (single, unsigned) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (single, signed) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (double, unsigned) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (double, signed) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_toMmx(fraction: Fraction, precision: SsePrecision, dst: MReg, src: VecMem): Decodes(Instr::simdConvert(SimdConvert::toMmx(fraction, precision, dst, src))) {
+    theorem decodes_simdConvert_toMmx(fraction: Fraction, precision: SsePrecision, dst: MReg, src: VecMem):
+        Decodes(Instr::simdConvert(SimdConvert::toMmx(fraction, precision, dst, src)))
+    {
         match (fraction, precision) {
-            (rounded, single) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            (rounded, double) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            (truncated, single) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            (truncated, double) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            (rounded, single) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            (rounded, double) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            (truncated, single) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            (truncated, double) =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_simdConvert_vcvt2ps2phx(operands: Packed<FloatSource>): Decodes(Instr::simdConvert(SimdConvert::vcvt2ps2phx(operands))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_simdConvert_vcvt2ps2phx(operands: Packed<FloatSource>):
+        Decodes(Instr::simdConvert(SimdConvert::vcvt2ps2phx(operands)))
+    {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::floatSource(_, λ _ => Puts::er, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_simdConvert_vcvthf82ph(operands: Unary<VecMem>): Decodes(Instr::simdConvert(SimdConvert::vcvthf82ph(operands))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_simdConvert_vcvthf82ph(operands: Unary<VecMem>):
+        Decodes(Instr::simdConvert(SimdConvert::vcvthf82ph(operands)))
+    {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_simdConvert_vcvtne2ps2bf16(operands: Packed<VecSource>): Decodes(Instr::simdConvert(SimdConvert::vcvtne2ps2bf16(operands))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_simdConvert_vcvtne2ps2bf16(operands: Packed<VecSource>):
+        Decodes(Instr::simdConvert(SimdConvert::vcvtne2ps2bf16(operands)))
+    {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_simdConvert_vcvtneps2bf16(operands: Unary<VecSource>): Decodes(Instr::simdConvert(SimdConvert::vcvtneps2bf16(operands))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_simdConvert_vcvtneps2bf16(operands: Unary<VecSource>):
+        Decodes(Instr::simdConvert(SimdConvert::vcvtneps2bf16(operands)))
+    {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_simdConvert_vcvtph2ps(operands: Unary<FloatScalar>): Decodes(Instr::simdConvert(SimdConvert::vcvtph2ps(operands))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_simdConvert_vcvtph2ps(operands: Unary<FloatScalar>):
+        Decodes(Instr::simdConvert(SimdConvert::vcvtph2ps(operands)))
+    {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_simdConvert_vcvtps2ph(operands: VecDest, mode: Option<RoundMode>): Decodes(Instr::simdConvert(SimdConvert::vcvtps2ph(operands, mode))) { Tactic::twin(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertToHalves_plain), Refl(), Twin::map(Instr::simdConvert, Twin::convertToHalves_plain(_, _)), Refl(), Refl()) }
+    theorem decodes_simdConvert_vcvtps2ph(operands: VecDest, mode: Option<RoundMode>):
+        Decodes(Instr::simdConvert(SimdConvert::vcvtps2ph(operands, mode)))
+    {
+        Tactic::twin(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertToHalves_plain), Refl(), Twin::map(Instr::simdConvert, Twin::convertToHalves_plain(_, _)), Refl(), Refl())
+    }
 
-    theorem decodes_simdConvert_vcvtps2phSae(masking: Masking, dst, src: VReg, mode: Option<RoundMode>): Decodes(Instr::simdConvert(SimdConvert::vcvtps2phSae(masking, dst, src, mode))) { Tactic::twin(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertToHalves_sae), Refl(), Twin::map(Instr::simdConvert, Twin::convertToHalves_sae(_, _, _, _)), Refl(), Refl()) }
+    theorem decodes_simdConvert_vcvtps2phSae(masking: Masking, dst, src: VReg, mode: Option<RoundMode>):
+        Decodes(Instr::simdConvert(SimdConvert::vcvtps2phSae(masking, dst, src, mode)))
+    {
+        Tactic::twin(Tactic::vector(_), Puts::map(Instr::simdConvert, Puts::convertToHalves_sae), Refl(), Twin::map(Instr::simdConvert, Twin::convertToHalves_sae(_, _, _, _)), Refl(), Refl())
+    }
 
     theorem decodes_amx(i: Amx): Decodes(Instr::amx(i)) {
         match i {
@@ -366,7 +610,7 @@ namespace SimdConvert {
             tileloadd(hint, dst2, src1) => decodes_amx_tileloadd(hint, dst2, src1),
             tilestored(dst3, src2) => decodes_amx_tilestored(dst3, src2),
             multiplyAdd(product, dst4, left1, right1) => decodes_amx_multiplyAdd(product, dst4, left1, right1),
-            rowToVector(conversion, dst5, src3, row) => decodes_amx_rowToVector(conversion, dst5, src3, row)
+            rowToVector(conversion, dst5, src3, row) => decodes_amx_rowToVector(conversion, dst5, src3, row),
         }
     }
 
@@ -374,7 +618,8 @@ namespace SimdConvert {
         match i {
             aes(round, operands) => decodes_crypto_aes(round, operands),
             aesimc(encoding, dst, src) => decodes_crypto_aesimc(encoding, dst, src),
-            aeskeygenassist(encoding1, dst1, src1, roundConstant) => decodes_crypto_aeskeygenassist(encoding1, dst1, src1, roundConstant),
+            aeskeygenassist(encoding1, dst1, src1, roundConstant) =>
+                decodes_crypto_aeskeygenassist(encoding1, dst1, src1, roundConstant),
             sha(op, dst2, src2) => decodes_crypto_sha(op, dst2, src2),
             sha512msg(step1, dst3, src3) => decodes_crypto_sha512msg(step1, dst3, src3),
             sha512rnds2(dst4, left1, right1) => decodes_crypto_sha512rnds2(dst4, left1, right1),
@@ -382,7 +627,7 @@ namespace SimdConvert {
             sm4(op2, operands1) => decodes_crypto_sm4(op2, operands1),
             pclmulqdq(operands2, leftHalf, rightHalf) => decodes_crypto_pclmulqdq(operands2, leftHalf, rightHalf),
             gf2p8mulb(operands3) => decodes_crypto_gf2p8mulb(operands3),
-            gf2p8affine(input, operands4, constant) => decodes_crypto_gf2p8affine(input, operands4, constant)
+            gf2p8affine(input, operands4, constant) => decodes_crypto_gf2p8affine(input, operands4, constant),
         }
     }
 
@@ -391,9 +636,12 @@ namespace SimdConvert {
             packed(conversion, operands) => decodes_simdConvert_packed(conversion, operands),
             scalar(src, dst, operands1) => decodes_simdConvert_scalar(src, dst, operands1),
             fromGpr(sign, size, precision, operands2) => decodes_simdConvert_fromGpr(sign, size, precision, operands2),
-            fromGprStatic(sign1, size1, precision1, mode, dst1, left1, src1) => decodes_simdConvert_fromGprStatic(sign1, size1, precision1, mode, dst1, left1, src1),
-            toGpr(fraction, precision2, sign2, size2, dst2, src2) => decodes_simdConvert_toGpr(fraction, precision2, sign2, size2, dst2, src2),
-            toGprSaturated(precision3, sign3, size3, dst3, src3) => decodes_simdConvert_toGprSaturated(precision3, sign3, size3, dst3, src3),
+            fromGprStatic(sign1, size1, precision1, mode, dst1, left1, src1) =>
+                decodes_simdConvert_fromGprStatic(sign1, size1, precision1, mode, dst1, left1, src1),
+            toGpr(fraction, precision2, sign2, size2, dst2, src2) =>
+                decodes_simdConvert_toGpr(fraction, precision2, sign2, size2, dst2, src2),
+            toGprSaturated(precision3, sign3, size3, dst3, src3) =>
+                decodes_simdConvert_toGprSaturated(precision3, sign3, size3, dst3, src3),
             fromMmx(precision4, dst4, src4) => decodes_simdConvert_fromMmx(precision4, dst4, src4),
             toMmx(fraction1, precision5, dst5, src5) => decodes_simdConvert_toMmx(fraction1, precision5, dst5, src5),
             vcvtph2ps(operands3) => decodes_simdConvert_vcvtph2ps(operands3),
@@ -403,10 +651,13 @@ namespace SimdConvert {
             vcvtne2ps2bf16(operands6) => decodes_simdConvert_vcvtne2ps2bf16(operands6),
             vcvt2ps2phx(operands7) => decodes_simdConvert_vcvt2ps2phx(operands7),
             halfToFp8(format, tooLarge, operands8) => decodes_simdConvert_halfToFp8(format, tooLarge, operands8),
-            halfPairToFp8(format1, tooLarge1, operands9) => decodes_simdConvert_halfPairToFp8(format1, tooLarge1, operands9),
-            biasedToFp8(format2, tooLarge2, operands10) => decodes_simdConvert_biasedToFp8(format2, tooLarge2, operands10),
+            halfPairToFp8(format1, tooLarge1, operands9) =>
+                decodes_simdConvert_halfPairToFp8(format1, tooLarge1, operands9),
+            biasedToFp8(format2, tooLarge2, operands10) =>
+                decodes_simdConvert_biasedToFp8(format2, tooLarge2, operands10),
             vcvthf82ph(operands11) => decodes_simdConvert_vcvthf82ph(operands11),
-            loadSingles(format3, elements, length, dst7, src7) => decodes_simdConvert_loadSingles(format3, elements, length, dst7, src7)
+            loadSingles(format3, elements, length, dst7, src7) =>
+                decodes_simdConvert_loadSingles(format3, elements, length, dst7, src7),
         }
     }
 }

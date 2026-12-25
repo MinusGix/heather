@@ -9,7 +9,8 @@ fn CReal::far(x: CReal, k, s: ℕ, h: inv_succ(k) + (inv_pow2(s) + inv_pow2(s)) 
         start: s,
         lower: λ j later => {
             have near: (x.at(s) - x.at(j)).abs() <= inv_pow2(s) + inv_pow2(j) := x.regular(s, j);
-            have sizes: |x.at(s).abs() - x.at(j).abs()| <= (x.at(s) - x.at(j)).abs() := Rat::abs_iff(_, _).mpr(abs_sub_abs_le(x.at(s), x.at(j)));
+            have sizes: |x.at(s).abs() - x.at(j).abs()| <= (x.at(s) - x.at(j)).abs() :=
+                Rat::abs_iff(_, _).mpr(abs_sub_abs_le(x.at(s), x.at(j)));
             by linarith(h, near, sizes, inv_pow2_antitone(s, j, later))
         },
     }
@@ -26,7 +27,15 @@ fn CReal::away(x: CReal, slow: CAway(x), tries: ℕ) → ℕ → CAway(x) {
     }
 }
 
-theorem inverse_unique<K: OrderedField>({ x, y, i, j, p: K }, same: x ≈ y, hi: x * i ≈ 1, hj: y * j ≈ p, one: p ≈ 1): i ≈ j { by ring(same, hi, hj, one) }
+theorem inverse_unique<K: OrderedField>(
+    { x, y, i, j, p: K },
+    same: x ≈ y,
+    hi: x * i ≈ 1,
+    hj: y * j ≈ p,
+    one: p ≈ 1,
+): i ≈ j {
+    by ring(same, hi, hj, one)
+}
 
 namespace CReal({ x, y: CReal }) {
     theorem apart(h: x < 0 ∨ 0 < x, same: x ≈ y): cApart(y, czero()) {
@@ -37,13 +46,16 @@ namespace CReal({ x, y: CReal }) {
     }
 
     theorem inv_eq({ h: x < 0 ∨ 0 < x }, same: x ≈ y, w: CAway(y)): field.inv(x, h) ≈ cinv_gap(y, w) {
-        have one: cmul(y, cinv_gap(y, w)) ≈ ofRat(1) := same_iff(_, _).mpr(cmul_inv_gap(y, w, cmul_data(y, cinv_gap(y, w))));
+        have one: cmul(y, cinv_gap(y, w)) ≈ ofRat(1) :=
+            same_iff(_, _).mpr(cmul_inv_gap(y, w, cmul_data(y, cinv_gap(y, w))));
         inverse_unique(same, field.mul_inv(x, h), mul_eq(_, _), field.trans(one, ofRat::one))
     }
 }
 
 namespace Approx({ x: CReal }) {
-    fn inverse({ y: CReal }, { h: x < 0 ∨ 0 < x }, same: x ≈ y, w: CAway(y)) → Approx(CReal::field.inv(x, h)) { of_real(cinv_gap(y, w), CReal::inv_eq(same, w)) }
+    fn inverse({ y: CReal }, { h: x < 0 ∨ 0 < x }, same: x ≈ y, w: CAway(y)) → Approx(CReal::field.inv(x, h)) {
+        of_real(cinv_gap(y, w), CReal::inv_eq(same, w))
+    }
 
     inst fn inv({ h: x < 0 ∨ 0 < x }, inst wx: Approx(x)) → Approx(CReal::field.inv(x, h)) {
         short(inverse(same(wx), wx.real().away(caway_of_apart(_, CReal::apart(h, same(wx))), 1000, 0)))

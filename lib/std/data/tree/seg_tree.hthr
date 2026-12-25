@@ -22,7 +22,9 @@ fn seg_query_all<A>(t: SegTree<A>, z: A) → A {
     }
 }
 
-fn seg_join<A>(op as ⋄: A → A → A, z: A, l, r: SegTree<A>) → SegTree<A> { SBranch(seg_len(l) + seg_len(r), seg_query_all(l, z) ⋄ seg_query_all(r, z), l, r) }
+fn seg_join<A>(op as ⋄: A → A → A, z: A, l, r: SegTree<A>) → SegTree<A> {
+    SBranch(seg_len(l) + seg_len(r), seg_query_all(l, z) ⋄ seg_query_all(r, z), l, r)
+}
 
 fn seg_build<A>(op: A → A → A, z: A, xs: List<A>, fuel: ℕ) → SegTree<A> {
     match fuel generalizing (xs) {
@@ -59,7 +61,8 @@ fn seg_modify<A>(op: A → A → A, z: A, t: SegTree<A>, i: ℕ, f: A → A) →
     match t generalizing (i) {
         SEmpty => SEmpty,
         SLeaf(x) => SLeaf(choose(same(i, 0), f(x), x)),
-        SBranch(n, v, l, r) with (il, ir) => choose(leb(seg_len(l), i), seg_join(op, z, l, ir(sub(i, seg_len(l)))), seg_join(op, z, il(i), r)),
+        SBranch(n, v, l, r) with (il, ir) =>
+            choose(leb(seg_len(l), i), seg_join(op, z, l, ir(sub(i, seg_len(l)))), seg_join(op, z, il(i), r)),
     }
 }
 
@@ -69,21 +72,40 @@ fn seg_query<A>(op as ⋄: A → A → A, z: A, t: SegTree<A>, lo, hi: ℕ) → 
     match t generalizing (lo, hi) {
         SEmpty => z,
         SLeaf(x) => choose(both(same(lo, 0), leb(1, hi)), x, z),
-        SBranch(n, v, l, r) with (il, ir) => choose(either(leb(hi, lo), leb(n, lo)), z, choose(both(same(lo, 0), leb(n, hi)), v, il(lo, hi) ⋄ ir(sub(lo, seg_len(l)), sub(hi, seg_len(l))))),
+        SBranch(n, v, l, r) with (il, ir) =>
+            choose(either(leb(hi, lo), leb(n, lo)), z, choose(both(same(lo, 0), leb(n, hi)), v, il(lo, hi) ⋄ ir(sub(lo, seg_len(l)), sub(hi, seg_len(l))))),
     }
 }
 
-theorem seg_join_len<A>(op: A → A → A, z: A, l, r: SegTree<A>): seg_len(seg_join(op, z, l, r)) = seg_len(l) + seg_len(r) { Refl() }
+theorem seg_join_len<A>(op: A → A → A, z: A, l, r: SegTree<A>):
+    seg_len(seg_join(op, z, l, r)) = seg_len(l) + seg_len(r)
+{
+    Refl()
+}
 
-theorem seg_join_query_all<A>(op as ⋄: A → A → A, z: A, l, r: SegTree<A>): seg_query_all(seg_join(op, z, l, r), z) = seg_query_all(l, z) ⋄ seg_query_all(r, z) { Refl() }
+theorem seg_join_query_all<A>(op as ⋄: A → A → A, z: A, l, r: SegTree<A>):
+    seg_query_all(seg_join(op, z, l, r), z) = seg_query_all(l, z) ⋄ seg_query_all(r, z)
+{
+    Refl()
+}
 
 theorem seg_query_empty<A>(op: A → A → A, z: A, lo, hi: ℕ): seg_query(op, z, SEmpty, lo, hi) = z { Refl() }
 
-theorem seg_query_pair<A>(op as ⋄: A → A → A, z, x, y: A): seg_query(op, z, seg_from_list(op, z, [x, y]), 0, 2) = x ⋄ y { Refl() }
+theorem seg_query_pair<A>(op as ⋄: A → A → A, z, x, y: A):
+    seg_query(op, z, seg_from_list(op, z, [x, y]), 0, 2) = x ⋄ y
+{
+    Refl()
+}
 
-theorem seg_update_pair<A>(op as ⋄: A → A → A, z, x, y, a: A): seg_query_all(seg_update(op, z, seg_from_list(op, z, [x, y]), 1, a), z) = x ⋄ a { Refl() }
+theorem seg_update_pair<A>(op as ⋄: A → A → A, z, x, y, a: A):
+    seg_query_all(seg_update(op, z, seg_from_list(op, z, [x, y]), 1, a), z) = x ⋄ a
+{
+    Refl()
+}
 
-theorem seg_range_example: seg_query(add, 0, seg_update(add, 0, seg_from_list(add, 0, [1, 2, 3, 4]), 2, 5), 1, 3) = 7 { Refl() }
+theorem seg_range_example: seg_query(add, 0, seg_update(add, 0, seg_from_list(add, 0, [1, 2, 3, 4]), 2, 5), 1, 3) = 7 {
+    Refl()
+}
 
 fn SegSizeOk<A>(t: SegTree<A>) → Sort {
     match t {
@@ -93,13 +115,19 @@ fn SegSizeOk<A>(t: SegTree<A>) → Sort {
     }
 }
 
-theorem seg_join_size_ok<A>(op: A → A → A, z: A, l, r: SegTree<A>, h: SegSizeOk(l), g: SegSizeOk(r)): SegSizeOk(seg_join(op, z, l, r)) { (seg_join_len(op, z, l, r), (h, g)) }
+theorem seg_join_size_ok<A>(
+    op: A → A → A, z: A, l, r: SegTree<A>,
+    h: SegSizeOk(l), g: SegSizeOk(r),
+): SegSizeOk(seg_join(op, z, l, r)) {
+    (seg_join_len(op, z, l, r), (h, g))
+}
 
 theorem seg_len_to_list<A>(t: SegTree<A>): SegSizeOk(t) → seg_to_list(t).len() = seg_len(t) {
     match t {
         SEmpty => λ(h: Unit) => Refl(),
         SLeaf(x) => λ(h: Unit) => Refl(),
-        SBranch(n, v, l, r) with (il, ir) => λ(h: SegSizeOk(SBranch(n, v, l, r))) => len_append(seg_to_list(l), seg_to_list(r)).trans(binary(add, seg_to_list(l).len(), seg_len(l), seg_to_list(r).len(), seg_len(r), il(h.snd.fst), ir(h.snd.snd)).trans(h.fst.symm)),
+        SBranch(n, v, l, r) with (il, ir) =>
+            λ(h: SegSizeOk(SBranch(n, v, l, r))) => len_append(seg_to_list(l), seg_to_list(r)).trans(binary(add, seg_to_list(l).len(), seg_len(l), seg_to_list(r).len(), seg_len(r), il(h.snd.fst), ir(h.snd.snd)).trans(h.fst.symm)),
     }
 }
 
@@ -110,7 +138,8 @@ theorem seg_build_ok<A>(op: A → A → A, z: A, xs: List<A>, fuel: ℕ): SegSiz
             [] => Triv,
             [x, ..t] => match t {
                 [] => Triv,
-                [y, ..u] => seg_join_size_ok(op, z, seg_build(op, z, Cons(x, [y, ..u]).take(Cons(x, [y, ..u]).len().half()), k), seg_build(op, z, Cons(x, [y, ..u]).drop(Cons(x, [y, ..u]).len().half()), k), ih(Cons(x, [y, ..u]).take(Cons(x, [y, ..u]).len().half())), ih(Cons(x, [y, ..u]).drop(Cons(x, [y, ..u]).len().half()))),
+                [y, ..u] =>
+                    seg_join_size_ok(op, z, seg_build(op, z, Cons(x, [y, ..u]).take(Cons(x, [y, ..u]).len().half()), k), seg_build(op, z, Cons(x, [y, ..u]).drop(Cons(x, [y, ..u]).len().half()), k), ih(Cons(x, [y, ..u]).take(Cons(x, [y, ..u]).len().half())), ih(Cons(x, [y, ..u]).drop(Cons(x, [y, ..u]).len().half()))),
             },
         },
     }
@@ -122,7 +151,7 @@ theorem seg_index_sub(n, k: ℕ): index_sub(n, k) = sub(n, k) {
         0 => sub_zero_of_le(0, k, le_base(k)),
         i + 1 with (ih) => match k {
             0 => Refl(),
-            j + 1 => ih(j)
+            j + 1 => ih(j),
         },
     }
 }
@@ -131,13 +160,28 @@ theorem seg_left_fuel(n, k, h: ℕ, p: n <= Succ(k), q: h + h <= n): h <= k { by
 
 theorem seg_right_fuel(n, k, h: ℕ, p: n <= Succ(k), q: n <= h + h + 1, g: 2 <= n): n <= k + h { by omega }
 
-theorem seg_halves<A>(xs: List<A>, k: ℕ, g: 2 <= xs.len(), p: xs.len() <= Succ(k)): (xs.take(xs.len().half()).len() <= k) × (xs.drop(xs.len().half()).len() <= k) { (le_cast(xs.len().half(), xs.take(xs.len().half()).len(), k, k, len_take(xs, xs.len().half(), half_le(xs.len())), Refl(), seg_left_fuel(xs.len(), k, xs.len().half(), p, half_add_le(xs.len()))), le_cast(sub(xs.len(), xs.len().half()), xs.drop(xs.len().half()).len(), k, k, len_drop(xs, xs.len().half()).trans(seg_index_sub(xs.len(), xs.len().half())), Refl(), sub_le_of_le_add(xs.len(), xs.len().half(), k, seg_right_fuel(xs.len(), k, xs.len().half(), p, le_succ_half_add(xs.len()), g)))) }
+theorem seg_halves<A>(xs: List<A>, k: ℕ, g: 2 <= xs.len(), p: xs.len() <= Succ(k)):
+    (xs.take(xs.len().half()).len() <= k) × (xs.drop(xs.len().half()).len() <= k)
+{
+    (le_cast(xs.len().half(), xs.take(xs.len().half()).len(), k, k, len_take(xs, xs.len().half(), half_le(xs.len())), Refl(), seg_left_fuel(xs.len(), k, xs.len().half(), p, half_add_le(xs.len()))), le_cast(sub(xs.len(), xs.len().half()), xs.drop(xs.len().half()).len(), k, k, len_drop(xs, xs.len().half()).trans(seg_index_sub(xs.len(), xs.len().half())), Refl(), sub_le_of_le_add(xs.len(), xs.len().half(), k, seg_right_fuel(xs.len(), k, xs.len().half(), p, le_succ_half_add(xs.len()), g))))
+}
 
-theorem seg_build_split<A>(op: A → A → A, z: A, xs: List<A>, k: ℕ, ih: (ys: List<A>) → ys.len() <= k → seg_to_list(seg_build(op, z, ys, k)) = ys, g: 2 <= xs.len(), p: xs.len() <= Succ(k)): seg_to_list(seg_build(op, z, xs.take(xs.len().half()), k)) ++ seg_to_list(seg_build(op, z, xs.drop(xs.len().half()), k)) = xs { binary(List::append<A>, seg_to_list(seg_build(op, z, xs.take(xs.len().half()), k)), xs.take(xs.len().half()), seg_to_list(seg_build(op, z, xs.drop(xs.len().half()), k)), xs.drop(xs.len().half()), ih(xs.take(xs.len().half()), seg_halves(xs, k, g, p).fst), ih(xs.drop(xs.len().half()), seg_halves(xs, k, g, p).snd)).trans(take_append_drop(xs, xs.len().half())) }
+theorem seg_build_split<A>(
+    op: A → A → A, z: A, xs: List<A>, k: ℕ,
+    ih: (ys: List<A>) → ys.len() <= k → seg_to_list(seg_build(op, z, ys, k)) = ys,
+    g: 2 <= xs.len(),
+    p: xs.len() <= Succ(k),
+):
+    seg_to_list(seg_build(op, z, xs.take(xs.len().half()), k)) ++ seg_to_list(seg_build(op, z, xs.drop(xs.len().half()), k)) = xs
+{
+    binary(List::append<A>, seg_to_list(seg_build(op, z, xs.take(xs.len().half()), k)), xs.take(xs.len().half()), seg_to_list(seg_build(op, z, xs.drop(xs.len().half()), k)), xs.drop(xs.len().half()), ih(xs.take(xs.len().half()), seg_halves(xs, k, g, p).fst), ih(xs.drop(xs.len().half()), seg_halves(xs, k, g, p).snd)).trans(take_append_drop(xs, xs.len().half()))
+}
 
 theorem seg_two_le(n: ℕ): 2 <= Succ(Succ(n)) { by omega }
 
-theorem seg_build_to_list<A>(op: A → A → A, z: A, xs: List<A>, fuel: ℕ): xs.len() <= fuel → seg_to_list(seg_build(op, z, xs, fuel)) = xs {
+theorem seg_build_to_list<A>(op: A → A → A, z: A, xs: List<A>, fuel: ℕ):
+    xs.len() <= fuel → seg_to_list(seg_build(op, z, xs, fuel)) = xs
+{
     match fuel generalizing (xs) {
         0 => match xs {
             [] => λ(p: 0 <= 0) => Refl(),
@@ -147,101 +191,159 @@ theorem seg_build_to_list<A>(op: A → A → A, z: A, xs: List<A>, fuel: ℕ): x
             [] => λ(p: 0 <= Succ(k)) => Refl(),
             [x, ..t] => match t {
                 [] => λ(p: 1 <= Succ(k)) => Refl(),
-                [y, ..u] => λ(p: Succ(Succ(u.len())) <= Succ(k)) => seg_build_split(op, z, [x, y, ..u], k, ih, seg_two_le(u.len()), p),
+                [y, ..u] =>
+                    λ(p: Succ(Succ(u.len())) <= Succ(k)) => seg_build_split(op, z, [x, y, ..u], k, ih, seg_two_le(u.len()), p),
             },
         },
     }
 }
 
-theorem seg_to_list_from_list<A>(op: A → A → A, z: A, xs: List<A>): seg_to_list(seg_from_list(op, z, xs)) = xs { seg_build_to_list(op, z, xs, xs.len(), le_refl(xs.len())) }
+theorem seg_to_list_from_list<A>(op: A → A → A, z: A, xs: List<A>): seg_to_list(seg_from_list(op, z, xs)) = xs {
+    seg_build_to_list(op, z, xs, xs.len(), le_refl(xs.len()))
+}
 
-theorem seg_len_from_list<A>(op: A → A → A, z: A, xs: List<A>): seg_len(seg_from_list(op, z, xs)) = xs.len() { Eq::trans(seg_len_to_list(seg_from_list(op, z, xs), seg_build_ok(op, z, xs, xs.len())), cong_fn(List::len<A>, seg_to_list_from_list(op, z, xs))) }
+theorem seg_len_from_list<A>(op: A → A → A, z: A, xs: List<A>): seg_len(seg_from_list(op, z, xs)) = xs.len() {
+    Eq::trans(seg_len_to_list(seg_from_list(op, z, xs), seg_build_ok(op, z, xs, xs.len())), cong_fn(List::len<A>, seg_to_list_from_list(op, z, xs)))
+}
 
 // The branch test and the shifted index implement lookup in a concatenation.
-theorem seg_nth_append<A>(xs, ys: List<A>, i: ℕ): choose(leb(xs.len(), i), ys.get(sub(i, xs.len())), xs.get(i)) = (xs ++ ys).get(i) {
+theorem seg_nth_append<A>(xs, ys: List<A>, i: ℕ):
+    choose(leb(xs.len(), i), ys.get(sub(i, xs.len())), xs.get(i)) = (xs ++ ys).get(i)
+{
     match xs generalizing (i) {
         [] => Refl(),
         [x, ..t] with (ih) => match i {
             0 => Refl(),
-            k + 1 => ih(k)
+            k + 1 => ih(k),
         },
     }
 }
 
-theorem seg_nth_size<A>(xs, ys: List<A>, i, n: ℕ, p: xs.len() = n): choose(leb(n, i), ys.get(sub(i, n)), xs.get(i)) = (xs ++ ys).get(i) { Eq::trans(cong_fn(λ(m: ℕ) => choose(leb(m, i), ys.get(sub(i, m)), xs.get(i)), p), seg_nth_append(xs, ys, i)) }
+theorem seg_nth_size<A>(xs, ys: List<A>, i, n: ℕ, p: xs.len() = n):
+    choose(leb(n, i), ys.get(sub(i, n)), xs.get(i)) = (xs ++ ys).get(i)
+{
+    Eq::trans(cong_fn(λ(m: ℕ) => choose(leb(m, i), ys.get(sub(i, m)), xs.get(i)), p), seg_nth_append(xs, ys, i))
+}
 
 theorem seg_lookup_eq_nth<A>(t: SegTree<A>, i: ℕ): SegSizeOk(t) → seg_lookup(t, i) = seg_to_list(t).get(i) {
     match t generalizing (i) {
         SEmpty => λ(h: Unit) => Refl(),
         SLeaf(x) => match i {
             0 => λ(h: Unit) => Refl(),
-            k + 1 => λ(h: Unit) => Refl()
+            k + 1 => λ(h: Unit) => Refl(),
         },
-        SBranch(n, v, l, r) with (il, ir) => λ(h: SegSizeOk(SBranch(n, v, l, r))) => binary(choose<Option<A>>(leb(seg_len(l), i)), seg_lookup(r, sub(i, seg_len(l))), seg_to_list(r).get(sub(i, seg_len(l))), seg_lookup(l, i), seg_to_list(l).get(i), ir(sub(i, seg_len(l)), h.snd.snd), il(i, h.snd.fst)).trans(seg_nth_size(seg_to_list(l), seg_to_list(r), i, seg_len(l), seg_len_to_list(l, h.snd.fst))),
+        SBranch(n, v, l, r) with (il, ir) =>
+            λ(h: SegSizeOk(SBranch(n, v, l, r))) => binary(choose<Option<A>>(leb(seg_len(l), i)), seg_lookup(r, sub(i, seg_len(l))), seg_to_list(r).get(sub(i, seg_len(l))), seg_lookup(l, i), seg_to_list(l).get(i), ir(sub(i, seg_len(l)), h.snd.snd), il(i, h.snd.fst)).trans(seg_nth_size(seg_to_list(l), seg_to_list(r), i, seg_len(l), seg_len_to_list(l, h.snd.fst))),
     }
 }
 
-theorem seg_lookup_from_list<A>(op: A → A → A, z: A, xs: List<A>, i: ℕ): seg_lookup(seg_from_list(op, z, xs), i) = xs.get(i) { seg_lookup_eq_nth(seg_from_list(op, z, xs), i, seg_build_ok(op, z, xs, xs.len())).trans(cong_fn(λ(ys: List<A>) => ys.get(i), seg_to_list_from_list(op, z, xs))) }
+theorem seg_lookup_from_list<A>(op: A → A → A, z: A, xs: List<A>, i: ℕ):
+    seg_lookup(seg_from_list(op, z, xs), i) = xs.get(i)
+{
+    seg_lookup_eq_nth(seg_from_list(op, z, xs), i, seg_build_ok(op, z, xs, xs.len())).trans(cong_fn(λ(ys: List<A>) => ys.get(i), seg_to_list_from_list(op, z, xs)))
+}
 
 theorem seg_choose_cons<A>(b: Bool, x: A, xs, ys: List<A>): choose(b, [x, ..xs], [x, ..ys]) = [x, ..choose(b, xs, ys)] {
     match b {
         true => Refl(),
-        false => Refl()
+        false => Refl(),
     }
 }
 
-theorem seg_update_append<A>(xs, ys: List<A>, i: ℕ, f: A → A): choose(leb(xs.len(), i), xs ++ ys.update(sub(i, xs.len()), f), xs.update(i, f) ++ ys) = (xs ++ ys).update(i, f) {
+theorem seg_update_append<A>(xs, ys: List<A>, i: ℕ, f: A → A):
+    choose(leb(xs.len(), i), xs ++ ys.update(sub(i, xs.len()), f), xs.update(i, f) ++ ys) = (xs ++ ys).update(i, f)
+{
     match xs generalizing (i) {
         [] => Refl(),
         [x, ..t] with (ih) => match i {
             0 => Refl(),
-            k + 1 => seg_choose_cons(leb(t.len(), k), x, t ++ ys.update(sub(k, t.len()), f), t.update(k, f) ++ ys).trans(cong_fn(Cons<A>(x), ih(k))),
+            k + 1 =>
+                seg_choose_cons(leb(t.len(), k), x, t ++ ys.update(sub(k, t.len()), f), t.update(k, f) ++ ys).trans(cong_fn(Cons<A>(x), ih(k))),
         },
     }
 }
 
-theorem seg_modify_route<A>(op: A → A → A, z: A, l, r, ll, rr: SegTree<A>, b: Bool, xs: List<A>): choose(b, seg_to_list(l) ++ seg_to_list(rr), seg_to_list(ll) ++ seg_to_list(r)) = xs → seg_to_list(choose(b, seg_join(op, z, l, rr), seg_join(op, z, ll, r))) = xs {
+theorem seg_modify_route<A>(op: A → A → A, z: A, l, r, ll, rr: SegTree<A>, b: Bool, xs: List<A>):
+    choose(b, seg_to_list(l) ++ seg_to_list(rr), seg_to_list(ll) ++ seg_to_list(r)) = xs
+        → seg_to_list(choose(b, seg_join(op, z, l, rr), seg_join(op, z, ll, r))) = xs
+{
     match b {
         true => λ(h: seg_to_list(l) ++ seg_to_list(rr) = xs) => h,
         false => λ(h: seg_to_list(ll) ++ seg_to_list(r) = xs) => h,
     }
 }
 
-theorem seg_update_size<A>(xs, ys: List<A>, i, n: ℕ, f: A → A, p: xs.len() = n): choose(leb(n, i), xs ++ ys.update(sub(i, n), f), xs.update(i, f) ++ ys) = (xs ++ ys).update(i, f) { Eq::trans(cong_fn(λ(m: ℕ) => choose(leb(m, i), xs ++ ys.update(sub(i, m), f), xs.update(i, f) ++ ys), p), seg_update_append(xs, ys, i, f)) }
+theorem seg_update_size<A>(xs, ys: List<A>, i, n: ℕ, f: A → A, p: xs.len() = n):
+    choose(leb(n, i), xs ++ ys.update(sub(i, n), f), xs.update(i, f) ++ ys) = (xs ++ ys).update(i, f)
+{
+    Eq::trans(cong_fn(λ(m: ℕ) => choose(leb(m, i), xs ++ ys.update(sub(i, m), f), xs.update(i, f) ++ ys), p), seg_update_append(xs, ys, i, f))
+}
 
-theorem seg_modify_branch<A>(op: A → A → A, z: A, l, r, ll, rr: SegTree<A>, i, n: ℕ, f: A → A, p: seg_to_list(l).len() = n, a: seg_to_list(ll) = seg_to_list(l).update(i, f), b: seg_to_list(rr) = seg_to_list(r).update(sub(i, n), f)): seg_to_list(choose(leb(n, i), seg_join(op, z, l, rr), seg_join(op, z, ll, r))) = (seg_to_list(l) ++ seg_to_list(r)).update(i, f) { seg_modify_route(op, z, l, r, ll, rr, leb(n, i), (seg_to_list(l) ++ seg_to_list(r)).update(i, f), binary(choose<List<A>>(leb(n, i)), seg_to_list(l) ++ seg_to_list(rr), seg_to_list(l) ++ seg_to_list(r).update(sub(i, n), f), seg_to_list(ll) ++ seg_to_list(r), seg_to_list(l).update(i, f) ++ seg_to_list(r), cong_fn(List::append<A>(seg_to_list(l)), b), cong_fn(λ(xs: List<A>) => xs ++ seg_to_list(r), a)).trans(seg_update_size(seg_to_list(l), seg_to_list(r), i, n, f, p))) }
+theorem seg_modify_branch<A>(
+    op: A → A → A, z: A, l, r, ll, rr: SegTree<A>, i, n: ℕ, f: A → A,
+    p: seg_to_list(l).len() = n,
+    a: seg_to_list(ll) = seg_to_list(l).update(i, f),
+    b: seg_to_list(rr) = seg_to_list(r).update(sub(i, n), f),
+):
+    seg_to_list(choose(leb(n, i), seg_join(op, z, l, rr), seg_join(op, z, ll, r))) = (seg_to_list(l) ++ seg_to_list(r)).update(i, f)
+{
+    seg_modify_route(op, z, l, r, ll, rr, leb(n, i), (seg_to_list(l) ++ seg_to_list(r)).update(i, f), binary(choose<List<A>>(leb(n, i)), seg_to_list(l) ++ seg_to_list(rr), seg_to_list(l) ++ seg_to_list(r).update(sub(i, n), f), seg_to_list(ll) ++ seg_to_list(r), seg_to_list(l).update(i, f) ++ seg_to_list(r), cong_fn(List::append<A>(seg_to_list(l)), b), cong_fn(λ(xs: List<A>) => xs ++ seg_to_list(r), a)).trans(seg_update_size(seg_to_list(l), seg_to_list(r), i, n, f, p)))
+}
 
-theorem seg_to_list_modify<A>(op: A → A → A, z: A, t: SegTree<A>, i: ℕ, f: A → A): SegSizeOk(t) → seg_to_list(seg_modify(op, z, t, i, f)) = seg_to_list(t).update(i, f) {
+theorem seg_to_list_modify<A>(op: A → A → A, z: A, t: SegTree<A>, i: ℕ, f: A → A):
+    SegSizeOk(t) → seg_to_list(seg_modify(op, z, t, i, f)) = seg_to_list(t).update(i, f)
+{
     match t generalizing (i) {
         SEmpty => λ(h: Unit) => Refl(),
         SLeaf(x) => match i {
             0 => λ(h: Unit) => Refl(),
-            k + 1 => λ(h: Unit) => Refl()
+            k + 1 => λ(h: Unit) => Refl(),
         },
-        SBranch(n, v, l, r) with (il, ir) => λ(h: SegSizeOk(SBranch(n, v, l, r))) => seg_modify_branch(op, z, l, r, seg_modify(op, z, l, i, f), seg_modify(op, z, r, sub(i, seg_len(l)), f), i, seg_len(l), f, seg_len_to_list(l, h.snd.fst), il(i, h.snd.fst), ir(sub(i, seg_len(l)), h.snd.snd)),
+        SBranch(n, v, l, r) with (il, ir) =>
+            λ(h: SegSizeOk(SBranch(n, v, l, r))) => seg_modify_branch(op, z, l, r, seg_modify(op, z, l, i, f), seg_modify(op, z, r, sub(i, seg_len(l)), f), i, seg_len(l), f, seg_len_to_list(l, h.snd.fst), il(i, h.snd.fst), ir(sub(i, seg_len(l)), h.snd.snd)),
     }
 }
 
 theorem seg_choose_ok<A>(b: Bool, l, r: SegTree<A>, p: SegSizeOk(l), q: SegSizeOk(r)): SegSizeOk(choose(b, l, r)) {
     match b {
         true => p,
-        false => q
+        false => q,
     }
 }
 
-theorem seg_modify_ok<A>(op: A → A → A, z: A, t: SegTree<A>, i: ℕ, f: A → A): SegSizeOk(t) → SegSizeOk(seg_modify(op, z, t, i, f)) {
+theorem seg_modify_ok<A>(op: A → A → A, z: A, t: SegTree<A>, i: ℕ, f: A → A):
+    SegSizeOk(t) → SegSizeOk(seg_modify(op, z, t, i, f))
+{
     match t generalizing (i) {
         SEmpty => λ(h: Unit) => Triv,
         SLeaf(x) => λ(h: Unit) => Triv,
-        SBranch(n, v, l, r) with (il, ir) => λ(h: SegSizeOk(SBranch(n, v, l, r))) => seg_choose_ok(leb(seg_len(l), i), seg_join(op, z, l, seg_modify(op, z, r, sub(i, seg_len(l)), f)), seg_join(op, z, seg_modify(op, z, l, i, f), r), seg_join_size_ok(op, z, l, seg_modify(op, z, r, sub(i, seg_len(l)), f), h.snd.fst, ir(sub(i, seg_len(l)), h.snd.snd)), seg_join_size_ok(op, z, seg_modify(op, z, l, i, f), r, il(i, h.snd.fst), h.snd.snd)),
+        SBranch(n, v, l, r) with (il, ir) =>
+            λ(h: SegSizeOk(SBranch(n, v, l, r))) => seg_choose_ok(leb(seg_len(l), i), seg_join(op, z, l, seg_modify(op, z, r, sub(i, seg_len(l)), f)), seg_join(op, z, seg_modify(op, z, l, i, f), r), seg_join_size_ok(op, z, l, seg_modify(op, z, r, sub(i, seg_len(l)), f), h.snd.fst, ir(sub(i, seg_len(l)), h.snd.snd)), seg_join_size_ok(op, z, seg_modify(op, z, l, i, f), r, il(i, h.snd.fst), h.snd.snd)),
     }
 }
 
-theorem seg_lookup_modify<A>(op: A → A → A, z: A, t: SegTree<A>, i, j: ℕ, f: A → A, h: SegSizeOk(t)): seg_lookup(seg_modify(op, z, t, i, f), j) = seg_to_list(t).update(i, f).get(j) { seg_lookup_eq_nth(seg_modify(op, z, t, i, f), j, seg_modify_ok(op, z, t, i, f, h)).trans(cong_fn(λ(xs: List<A>) => xs.get(j), seg_to_list_modify(op, z, t, i, f, h))) }
+theorem seg_lookup_modify<A>(op: A → A → A, z: A, t: SegTree<A>, i, j: ℕ, f: A → A, h: SegSizeOk(t)):
+    seg_lookup(seg_modify(op, z, t, i, f), j) = seg_to_list(t).update(i, f).get(j)
+{
+    seg_lookup_eq_nth(seg_modify(op, z, t, i, f), j, seg_modify_ok(op, z, t, i, f, h)).trans(cong_fn(λ(xs: List<A>) => xs.get(j), seg_to_list_modify(op, z, t, i, f, h)))
+}
 
-theorem seg_lookup_modify_same<A>(op: A → A → A, z: A, t: SegTree<A>, i: ℕ, f: A → A, h: SegSizeOk(t), x: A, e: seg_lookup(t, i) = Some(x)): seg_lookup(seg_modify(op, z, t, i, f), i) = Some(f(x)) { seg_lookup_modify(op, z, t, i, i, f, h).trans(nth_update_here(seg_to_list(t), i, f, x, Eq::trans(seg_lookup_eq_nth(t, i, h), e))) }
+theorem seg_lookup_modify_same<A>(
+    op: A → A → A, z: A, t: SegTree<A>, i: ℕ, f: A → A,
+    h: SegSizeOk(t),
+    x: A,
+    e: seg_lookup(t, i) = Some(x),
+): seg_lookup(seg_modify(op, z, t, i, f), i) = Some(f(x)) {
+    seg_lookup_modify(op, z, t, i, i, f, h).trans(nth_update_here(seg_to_list(t), i, f, x, Eq::trans(seg_lookup_eq_nth(t, i, h), e)))
+}
 
-theorem seg_lookup_modify_other<A>(op: A → A → A, z: A, t: SegTree<A>, i, j: ℕ, f: A → A, h: SegSizeOk(t), ne: j = i → Empty): seg_lookup(seg_modify(op, z, t, i, f), j) = seg_lookup(t, j) { seg_lookup_modify(op, z, t, i, j, f, h).trans(nth_update_other(seg_to_list(t), i, f, j, ne).trans(seg_lookup_eq_nth(t, j, h).symm)) }
+theorem seg_lookup_modify_other<A>(
+    op: A → A → A, z: A, t: SegTree<A>, i, j: ℕ, f: A → A,
+    h: SegSizeOk(t),
+    ne: j = i → Empty,
+): seg_lookup(seg_modify(op, z, t, i, f), j) = seg_lookup(t, j) {
+    seg_lookup_modify(op, z, t, i, j, f, h).trans(nth_update_other(seg_to_list(t), i, f, j, ne).trans(seg_lookup_eq_nth(t, j, h).symm))
+}
 
 // Aggregates obey the monoid fold in leaf order. No commutativity is needed.
 struct SegMonoid<A>(op as ⋄: A → A → A, z: A) {
@@ -258,7 +360,13 @@ fn SegAggOk<A>(op as ⋄: A → A → A, z: A, t: SegTree<A>) → Sort {
     }
 }
 
-theorem seg_join_agg_ok<A>(op: A → A → A, z: A, l, r: SegTree<A>, a: SegAggOk(op, z, l), b: SegAggOk(op, z, r)): SegAggOk(op, z, seg_join(op, z, l, r)) { (seg_join_query_all(op, z, l, r), (a, b)) }
+theorem seg_join_agg_ok<A>(
+    op: A → A → A, z: A, l, r: SegTree<A>,
+    a: SegAggOk(op, z, l),
+    b: SegAggOk(op, z, r),
+): SegAggOk(op, z, seg_join(op, z, l, r)) {
+    (seg_join_query_all(op, z, l, r), (a, b))
+}
 
 theorem seg_build_agg_ok<A>(op: A → A → A, z: A, xs: List<A>, fuel: ℕ): SegAggOk(op, z, seg_build(op, z, xs, fuel)) {
     match fuel generalizing (xs) {
@@ -267,51 +375,80 @@ theorem seg_build_agg_ok<A>(op: A → A → A, z: A, xs: List<A>, fuel: ℕ): Se
             [] => Triv,
             [x, ..t] => match t {
                 [] => Triv,
-                [y, ..u] => seg_join_agg_ok(op, z, seg_build(op, z, Cons(x, [y, ..u]).take(Cons(x, [y, ..u]).len().half()), k), seg_build(op, z, Cons(x, [y, ..u]).drop(Cons(x, [y, ..u]).len().half()), k), ih(Cons(x, [y, ..u]).take(Cons(x, [y, ..u]).len().half())), ih(Cons(x, [y, ..u]).drop(Cons(x, [y, ..u]).len().half()))),
+                [y, ..u] =>
+                    seg_join_agg_ok(op, z, seg_build(op, z, Cons(x, [y, ..u]).take(Cons(x, [y, ..u]).len().half()), k), seg_build(op, z, Cons(x, [y, ..u]).drop(Cons(x, [y, ..u]).len().half()), k), ih(Cons(x, [y, ..u]).take(Cons(x, [y, ..u]).len().half())), ih(Cons(x, [y, ..u]).drop(Cons(x, [y, ..u]).len().half()))),
             },
         },
     }
 }
 
-theorem seg_fold_append<A>(op as ⋄: A → A → A, z: A, m: SegMonoid<A>(op, z), xs, ys: List<A>): xs.foldr(op, z) ⋄ ys.foldr(op, z) = (xs ++ ys).foldr(op, z) {
+theorem seg_fold_append<A>(
+    op as ⋄: A → A → A, z: A,
+    m: SegMonoid<A>(op, z),
+    xs, ys: List<A>,
+): xs.foldr(op, z) ⋄ ys.foldr(op, z) = (xs ++ ys).foldr(op, z) {
     match xs {
         [] => m.left_id(ys.foldr(op, z)),
         [x, ..t] with (ih) => m.assoc(x, t.foldr(op, z), ys.foldr(op, z)).trans(cong_fn(op(x), ih)),
     }
 }
 
-theorem seg_query_all_eq_fold<A>(op as ⋄: A → A → A, z: A, m: SegMonoid<A>(op, z), t: SegTree<A>): SegAggOk(op, z, t) → seg_query_all(t, z) = seg_to_list(t).foldr(op, z) {
+theorem seg_query_all_eq_fold<A>(op as ⋄: A → A → A, z: A, m: SegMonoid<A>(op, z), t: SegTree<A>):
+    SegAggOk(op, z, t) → seg_query_all(t, z) = seg_to_list(t).foldr(op, z)
+{
     match t {
         SEmpty => λ(h: Unit) => Refl(),
         SLeaf(x) => λ(h: Unit) => m.right_id(x),
-        SBranch(n, v, l, r) with (il, ir) => λ(h: SegAggOk(op, z, SBranch(n, v, l, r))) => h.fst.trans(binary(op, seg_query_all(l, z), seg_to_list(l).foldr(op, z), seg_query_all(r, z), seg_to_list(r).foldr(op, z), il(h.snd.fst), ir(h.snd.snd)).trans(seg_fold_append(op, z, m, seg_to_list(l), seg_to_list(r)))),
+        SBranch(n, v, l, r) with (il, ir) =>
+            λ(h: SegAggOk(op, z, SBranch(n, v, l, r))) => h.fst.trans(binary(op, seg_query_all(l, z), seg_to_list(l).foldr(op, z), seg_query_all(r, z), seg_to_list(r).foldr(op, z), il(h.snd.fst), ir(h.snd.snd)).trans(seg_fold_append(op, z, m, seg_to_list(l), seg_to_list(r)))),
     }
 }
 
-theorem seg_query_all_from_list<A>(op: A → A → A, z: A, m: SegMonoid<A>(op, z), xs: List<A>): seg_query_all(seg_from_list(op, z, xs), z) = xs.foldr(op, z) { seg_query_all_eq_fold(op, z, m, seg_from_list(op, z, xs), seg_build_agg_ok(op, z, xs, xs.len())).trans(cong_fn(λ(ys: List<A>) => ys.foldr(op, z), seg_to_list_from_list(op, z, xs))) }
+theorem seg_query_all_from_list<A>(op: A → A → A, z: A, m: SegMonoid<A>(op, z), xs: List<A>):
+    seg_query_all(seg_from_list(op, z, xs), z) = xs.foldr(op, z)
+{
+    seg_query_all_eq_fold(op, z, m, seg_from_list(op, z, xs), seg_build_agg_ok(op, z, xs, xs.len())).trans(cong_fn(λ(ys: List<A>) => ys.foldr(op, z), seg_to_list_from_list(op, z, xs)))
+}
 
-theorem seg_choose_agg_ok<A>(op: A → A → A, z: A, b: Bool, l, r: SegTree<A>, p: SegAggOk(op, z, l), q: SegAggOk(op, z, r)): SegAggOk(op, z, choose(b, l, r)) {
+theorem seg_choose_agg_ok<A>(
+    op: A → A → A, z: A, b: Bool, l, r: SegTree<A>,
+    p: SegAggOk(op, z, l),
+    q: SegAggOk(op, z, r),
+): SegAggOk(op, z, choose(b, l, r)) {
     match b {
         true => p,
-        false => q
+        false => q,
     }
 }
 
-theorem seg_modify_agg_ok<A>(op: A → A → A, z: A, t: SegTree<A>, i: ℕ, f: A → A): SegAggOk(op, z, t) → SegAggOk(op, z, seg_modify(op, z, t, i, f)) {
+theorem seg_modify_agg_ok<A>(op: A → A → A, z: A, t: SegTree<A>, i: ℕ, f: A → A):
+    SegAggOk(op, z, t) → SegAggOk(op, z, seg_modify(op, z, t, i, f))
+{
     match t generalizing (i) {
         SEmpty => λ(h: Unit) => Triv,
         SLeaf(x) => λ(h: Unit) => Triv,
-        SBranch(n, v, l, r) with (il, ir) => λ(h: SegAggOk(op, z, SBranch(n, v, l, r))) => seg_choose_agg_ok(op, z, leb(seg_len(l), i), seg_join(op, z, l, seg_modify(op, z, r, sub(i, seg_len(l)), f)), seg_join(op, z, seg_modify(op, z, l, i, f), r), seg_join_agg_ok(op, z, l, seg_modify(op, z, r, sub(i, seg_len(l)), f), h.snd.fst, ir(sub(i, seg_len(l)), h.snd.snd)), seg_join_agg_ok(op, z, seg_modify(op, z, l, i, f), r, il(i, h.snd.fst), h.snd.snd)),
+        SBranch(n, v, l, r) with (il, ir) =>
+            λ(h: SegAggOk(op, z, SBranch(n, v, l, r))) => seg_choose_agg_ok(op, z, leb(seg_len(l), i), seg_join(op, z, l, seg_modify(op, z, r, sub(i, seg_len(l)), f)), seg_join(op, z, seg_modify(op, z, l, i, f), r), seg_join_agg_ok(op, z, l, seg_modify(op, z, r, sub(i, seg_len(l)), f), h.snd.fst, ir(sub(i, seg_len(l)), h.snd.snd)), seg_join_agg_ok(op, z, seg_modify(op, z, l, i, f), r, il(i, h.snd.fst), h.snd.snd)),
     }
 }
 
-theorem seg_query_all_modify<A>(op: A → A → A, z: A, m: SegMonoid<A>(op, z), t: SegTree<A>, i: ℕ, f: A → A, sizes: SegSizeOk(t), aggs: SegAggOk(op, z, t)): seg_query_all(seg_modify(op, z, t, i, f), z) = seg_to_list(t).update(i, f).foldr(op, z) { seg_query_all_eq_fold(op, z, m, seg_modify(op, z, t, i, f), seg_modify_agg_ok(op, z, t, i, f, aggs)).trans(cong_fn(λ(ys: List<A>) => ys.foldr(op, z), seg_to_list_modify(op, z, t, i, f, sizes))) }
+theorem seg_query_all_modify<A>(
+    op: A → A → A, z: A,
+    m: SegMonoid<A>(op, z),
+    t: SegTree<A>, i: ℕ, f: A → A,
+    sizes: SegSizeOk(t),
+    aggs: SegAggOk(op, z, t),
+): seg_query_all(seg_modify(op, z, t, i, f), z) = seg_to_list(t).update(i, f).foldr(op, z) {
+    seg_query_all_eq_fold(op, z, m, seg_modify(op, z, t, i, f), seg_modify_agg_ok(op, z, t, i, f, aggs)).trans(cong_fn(λ(ys: List<A>) => ys.foldr(op, z), seg_to_list_modify(op, z, t, i, f, sizes)))
+}
 
 // Half-open slices commute with concatenation, shifting both endpoints by
 // the left subtree's length. Truncated subtraction covers crossing ranges.
 fn seg_slice<A>(xs: List<A>, lo, hi: ℕ) → List<A> { xs.take(hi).drop(lo) }
 
-theorem seg_slice_nil<A>(xs: List<A>, lo: ℕ): seg_slice(xs, lo, 0) = Nil<A> { cong_fn(λ(ys: List<A>) => ys.drop(lo), take_zero(xs)) }
+theorem seg_slice_nil<A>(xs: List<A>, lo: ℕ): seg_slice(xs, lo, 0) = Nil<A> {
+    cong_fn(λ(ys: List<A>) => ys.drop(lo), take_zero(xs))
+}
 
 theorem seg_slice_empty<A>(xs: List<A>, lo, hi: ℕ): hi <= lo → seg_slice(xs, lo, hi) = Nil<A> {
     match xs generalizing (lo, hi) {
@@ -349,25 +486,30 @@ theorem seg_take_all<A>(xs: List<A>, hi: ℕ): xs.len() <= hi → xs.take(hi) = 
     }
 }
 
-theorem seg_slice_full<A>(xs: List<A>, lo, hi: ℕ, h: lo = 0, p: xs.len() <= hi): seg_slice(xs, lo, hi) = xs { cong_fn(List::drop<A>(xs.take(hi)), h).trans(drop_zero(xs.take(hi)).trans(seg_take_all(xs, hi, p))) }
+theorem seg_slice_full<A>(xs: List<A>, lo, hi: ℕ, h: lo = 0, p: xs.len() <= hi): seg_slice(xs, lo, hi) = xs {
+    cong_fn(List::drop<A>(xs.take(hi)), h).trans(drop_zero(xs.take(hi)).trans(seg_take_all(xs, hi, p)))
+}
 
 theorem seg_take_append<A>(xs, ys: List<A>, hi: ℕ): xs.take(hi) ++ ys.take(sub(hi, xs.len())) = (xs ++ ys).take(hi) {
     match xs generalizing (hi) {
         [] => Refl(),
         [x, ..t] with (ih) => match hi {
             0 => take_zero(ys),
-            j + 1 => cong_fn(Cons<A>(x), ih(j))
+            j + 1 => cong_fn(Cons<A>(x), ih(j)),
         },
     }
 }
 
-theorem seg_slice_append<A>(xs, ys: List<A>, lo, hi: ℕ): seg_slice(xs, lo, hi) ++ seg_slice(ys, sub(lo, xs.len()), sub(hi, xs.len())) = seg_slice(xs ++ ys, lo, hi) {
+theorem seg_slice_append<A>(xs, ys: List<A>, lo, hi: ℕ):
+    seg_slice(xs, lo, hi) ++ seg_slice(ys, sub(lo, xs.len()), sub(hi, xs.len())) = seg_slice(xs ++ ys, lo, hi)
+{
     match xs generalizing (lo, hi) {
         [] => Refl(),
         [x, ..t] with (ih) => match hi {
             0 => seg_slice_nil(ys, sub(lo, Succ(t.len()))),
             j + 1 => match lo {
-                0 => cong_fn(Cons<A>(x), cong_fn(List::append<A>(t.take(j)), drop_zero(ys.take(sub(j, t.len())))).trans(seg_take_append(t, ys, j))),
+                0 =>
+                    cong_fn(Cons<A>(x), cong_fn(List::append<A>(t.take(j)), drop_zero(ys.take(sub(j, t.len())))).trans(seg_take_append(t, ys, j))),
                 i + 1 => ih(i, j),
             },
         },
@@ -397,16 +539,41 @@ theorem seg_both(a, b: Bool): both(a, b) → (a = true) × (b = true) {
     }
 }
 
-theorem seg_query_shortcuts<A>(op: A → A → A, z: A, xs: List<A>, n, lo, hi: ℕ, v, w: A, size: xs.len() = n, agg: v = xs.foldr(op, z), rest: w = seg_slice(xs, lo, hi).foldr(op, z)): choose(either(leb(hi, lo), leb(n, lo)), z, choose(both(same(lo, 0), leb(n, hi)), v, w)) = seg_slice(xs, lo, hi).foldr(op, z) {
-    seg_shortcut(either(leb(hi, lo), leb(n, lo)), z, choose(both(same(lo, 0), leb(n, hi)), v, w), seg_slice(xs, lo, hi).foldr(op, z), λ(p: either(leb(hi, lo), leb(n, lo))) => cong(λ(ys: List<A>) => ys.foldr(op, z), [], seg_slice(xs, lo, hi), Eq::symm(match seg_either(leb(hi, lo), leb(n, lo), p) {
-        Inl(h) => seg_slice_empty(xs, lo, hi, le_of_leb(hi, lo, h)),
-        Inr(h) => seg_slice_past(xs, lo, hi, le_cast(n, xs.len(), lo, lo, size, Refl(), le_of_leb(n, lo, h))),
-    })), seg_shortcut(both(same(lo, 0), leb(n, hi)), v, w, seg_slice(xs, lo, hi).foldr(op, z), λ(p: both(same(lo, 0), leb(n, hi))) => Eq::trans(agg, cong_fn(λ(ys: List<A>) => ys.foldr(op, z), seg_slice_full(xs, lo, hi, same_sound(lo, 0, seg_both(same(lo, 0), leb(n, hi), p).fst), le_cast(n, xs.len(), hi, hi, size, Refl(), le_of_leb(n, hi, seg_both(same(lo, 0), leb(n, hi), p).snd))))), rest))
+theorem seg_query_shortcuts<A>(
+    op: A → A → A, z: A, xs: List<A>, n, lo, hi: ℕ, v, w: A,
+    size: xs.len() = n,
+    agg: v = xs.foldr(op, z),
+    rest: w = seg_slice(xs, lo, hi).foldr(op, z),
+):
+    choose(either(leb(hi, lo), leb(n, lo)), z, choose(both(same(lo, 0), leb(n, hi)), v, w)) = seg_slice(xs, lo, hi).foldr(op, z)
+{
+    seg_shortcut(
+        either(leb(hi, lo), leb(n, lo)),
+        z,
+        choose(both(same(lo, 0), leb(n, hi)), v, w),
+        seg_slice(xs, lo, hi).foldr(op, z),
+        λ(p: either(leb(hi, lo), leb(n, lo))) => cong(λ(ys: List<A>) => ys.foldr(op, z), [], seg_slice(xs, lo, hi), Eq::symm(match seg_either(leb(hi, lo), leb(n, lo), p) {
+            Inl(h) => seg_slice_empty(xs, lo, hi, le_of_leb(hi, lo, h)),
+            Inr(h) => seg_slice_past(xs, lo, hi, le_cast(n, xs.len(), lo, lo, size, Refl(), le_of_leb(n, lo, h))),
+        })),
+        seg_shortcut(both(same(lo, 0), leb(n, hi)), v, w, seg_slice(xs, lo, hi).foldr(op, z), λ(p: both(same(lo, 0), leb(n, hi))) => Eq::trans(agg, cong_fn(λ(ys: List<A>) => ys.foldr(op, z), seg_slice_full(xs, lo, hi, same_sound(lo, 0, seg_both(same(lo, 0), leb(n, hi), p).fst), le_cast(n, xs.len(), hi, hi, size, Refl(), le_of_leb(n, hi, seg_both(same(lo, 0), leb(n, hi), p).snd))))), rest),
+    )
 }
 
-theorem seg_query_parts<A>(op as ⋄: A → A → A, z: A, m: SegMonoid<A>(op, z), xs, ys: List<A>, n, lo, hi: ℕ, a, b: A, size: xs.len() = n, p: a = seg_slice(xs, lo, hi).foldr(op, z), q: b = seg_slice(ys, sub(lo, n), sub(hi, n)).foldr(op, z)): a ⋄ b = seg_slice(xs ++ ys, lo, hi).foldr(op, z) { binary(op, a, seg_slice(xs, lo, hi).foldr(op, z), b, seg_slice(ys, sub(lo, n), sub(hi, n)).foldr(op, z), p, q).trans(seg_fold_append(op, z, m, seg_slice(xs, lo, hi), seg_slice(ys, sub(lo, n), sub(hi, n))).trans(cong_fn(λ(us: List<A>) => us.foldr(op, z), Eq::trans(cong_fn(λ(i: ℕ) => seg_slice(xs, lo, hi) ++ seg_slice(ys, sub(lo, i), sub(hi, i)), size), seg_slice_append(xs, ys, lo, hi))))) }
+theorem seg_query_parts<A>(
+    op as ⋄: A → A → A, z: A,
+    m: SegMonoid<A>(op, z),
+    xs, ys: List<A>, n, lo, hi: ℕ, a, b: A,
+    size: xs.len() = n,
+    p: a = seg_slice(xs, lo, hi).foldr(op, z),
+    q: b = seg_slice(ys, sub(lo, n), sub(hi, n)).foldr(op, z),
+): a ⋄ b = seg_slice(xs ++ ys, lo, hi).foldr(op, z) {
+    binary(op, a, seg_slice(xs, lo, hi).foldr(op, z), b, seg_slice(ys, sub(lo, n), sub(hi, n)).foldr(op, z), p, q).trans(seg_fold_append(op, z, m, seg_slice(xs, lo, hi), seg_slice(ys, sub(lo, n), sub(hi, n))).trans(cong_fn(λ(us: List<A>) => us.foldr(op, z), Eq::trans(cong_fn(λ(i: ℕ) => seg_slice(xs, lo, hi) ++ seg_slice(ys, sub(lo, i), sub(hi, i)), size), seg_slice_append(xs, ys, lo, hi)))))
+}
 
-theorem seg_query_eq_fold_slice<A>(op as ⋄: A → A → A, z: A, m: SegMonoid<A>(op, z), t: SegTree<A>, lo, hi: ℕ): SegSizeOk(t) → SegAggOk(op, z, t) → seg_query(op, z, t, lo, hi) = seg_slice(seg_to_list(t), lo, hi).foldr(op, z) {
+theorem seg_query_eq_fold_slice<A>(op as ⋄: A → A → A, z: A, m: SegMonoid<A>(op, z), t: SegTree<A>, lo, hi: ℕ):
+    SegSizeOk(t) → SegAggOk(op, z, t) → seg_query(op, z, t, lo, hi) = seg_slice(seg_to_list(t), lo, hi).foldr(op, z)
+{
     match t generalizing (lo, hi) {
         SEmpty => λ(p: Unit, q: Unit) => Refl(),
         SLeaf(x) => match lo {
@@ -419,10 +586,23 @@ theorem seg_query_eq_fold_slice<A>(op as ⋄: A → A → A, z: A, m: SegMonoid<
                 j + 1 => λ(p: Unit, q: Unit) => Refl(),
             },
         },
-        SBranch(n, v, l, r) with (il, ir) => λ(p: SegSizeOk(SBranch(n, v, l, r)), q: SegAggOk(op, z, SBranch(n, v, l, r))) => seg_query_shortcuts(op, z, seg_to_list(l) ++ seg_to_list(r), n, lo, hi, v, seg_query(op, z, l, lo, hi) ⋄ seg_query(op, z, r, sub(lo, seg_len(l)), sub(hi, seg_len(l))), seg_len_to_list(SBranch(n, v, l, r), p), seg_query_all_eq_fold(op, z, m, SBranch(n, v, l, r), q), seg_query_parts(op, z, m, seg_to_list(l), seg_to_list(r), seg_len(l), lo, hi, seg_query(op, z, l, lo, hi), seg_query(op, z, r, sub(lo, seg_len(l)), sub(hi, seg_len(l))), seg_len_to_list(l, p.snd.fst), il(lo, hi, p.snd.fst, q.snd.fst), ir(sub(lo, seg_len(l)), sub(hi, seg_len(l)), p.snd.snd, q.snd.snd))),
+        SBranch(n, v, l, r) with (il, ir) =>
+            λ(p: SegSizeOk(SBranch(n, v, l, r)), q: SegAggOk(op, z, SBranch(n, v, l, r))) => seg_query_shortcuts(op, z, seg_to_list(l) ++ seg_to_list(r), n, lo, hi, v, seg_query(op, z, l, lo, hi) ⋄ seg_query(op, z, r, sub(lo, seg_len(l)), sub(hi, seg_len(l))), seg_len_to_list(SBranch(n, v, l, r), p), seg_query_all_eq_fold(op, z, m, SBranch(n, v, l, r), q), seg_query_parts(op, z, m, seg_to_list(l), seg_to_list(r), seg_len(l), lo, hi, seg_query(op, z, l, lo, hi), seg_query(op, z, r, sub(lo, seg_len(l)), sub(hi, seg_len(l))), seg_len_to_list(l, p.snd.fst), il(lo, hi, p.snd.fst, q.snd.fst), ir(sub(lo, seg_len(l)), sub(hi, seg_len(l)), p.snd.snd, q.snd.snd))),
     }
 }
 
-theorem seg_query_from_list<A>(op: A → A → A, z: A, m: SegMonoid<A>(op, z), xs: List<A>, lo, hi: ℕ): seg_query(op, z, seg_from_list(op, z, xs), lo, hi) = seg_slice(xs, lo, hi).foldr(op, z) { seg_query_eq_fold_slice(op, z, m, seg_from_list(op, z, xs), lo, hi, seg_build_ok(op, z, xs, xs.len()), seg_build_agg_ok(op, z, xs, xs.len())).trans(cong_fn(λ(ys: List<A>) => seg_slice(ys, lo, hi).foldr(op, z), seg_to_list_from_list(op, z, xs))) }
+theorem seg_query_from_list<A>(op: A → A → A, z: A, m: SegMonoid<A>(op, z), xs: List<A>, lo, hi: ℕ):
+    seg_query(op, z, seg_from_list(op, z, xs), lo, hi) = seg_slice(xs, lo, hi).foldr(op, z)
+{
+    seg_query_eq_fold_slice(op, z, m, seg_from_list(op, z, xs), lo, hi, seg_build_ok(op, z, xs, xs.len()), seg_build_agg_ok(op, z, xs, xs.len())).trans(cong_fn(λ(ys: List<A>) => seg_slice(ys, lo, hi).foldr(op, z), seg_to_list_from_list(op, z, xs)))
+}
 
-theorem seg_query_modify<A>(op: A → A → A, z: A, m: SegMonoid<A>(op, z), t: SegTree<A>, i, lo, hi: ℕ, f: A → A, sizes: SegSizeOk(t), aggs: SegAggOk(op, z, t)): seg_query(op, z, seg_modify(op, z, t, i, f), lo, hi) = seg_slice(seg_to_list(t).update(i, f), lo, hi).foldr(op, z) { seg_query_eq_fold_slice(op, z, m, seg_modify(op, z, t, i, f), lo, hi, seg_modify_ok(op, z, t, i, f, sizes), seg_modify_agg_ok(op, z, t, i, f, aggs)).trans(cong_fn(λ(ys: List<A>) => seg_slice(ys, lo, hi).foldr(op, z), seg_to_list_modify(op, z, t, i, f, sizes))) }
+theorem seg_query_modify<A>(
+    op: A → A → A, z: A,
+    m: SegMonoid<A>(op, z),
+    t: SegTree<A>, i, lo, hi: ℕ, f: A → A,
+    sizes: SegSizeOk(t),
+    aggs: SegAggOk(op, z, t),
+): seg_query(op, z, seg_modify(op, z, t, i, f), lo, hi) = seg_slice(seg_to_list(t).update(i, f), lo, hi).foldr(op, z) {
+    seg_query_eq_fold_slice(op, z, m, seg_modify(op, z, t, i, f), lo, hi, seg_modify_ok(op, z, t, i, f, sizes), seg_modify_agg_ok(op, z, t, i, f, aggs)).trans(cong_fn(λ(ys: List<A>) => seg_slice(ys, lo, hi).foldr(op, z), seg_to_list_modify(op, z, t, i, f, sizes)))
+}

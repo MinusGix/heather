@@ -46,13 +46,22 @@ fn Ascending(s: List<u8>, n: u64) → Type {
 
 // Every byte before `r` is below `key`, and from `r` to the end none is.
 fn Below(s: List<u8>, n, key, r: u64) → Type { (j: u64) → j < r → s.byte_within(n, j).zero_extend(56) < key }
-fn Above(s: List<u8>, n, key, r: u64) → Type { (j: u64) → r <= j → j < n → ¬(s.byte_within(n, j).zero_extend(56) < key) }
+
+fn Above(s: List<u8>, n, key, r: u64) → Type {
+    (j: u64) → r <= j → j < n → ¬(s.byte_within(n, j).zero_extend(56) < key)
+}
 
 // The loop keeps both sides: what lies below `lo` is below `key`, what lies
 // from `hi` on is not, and the answer stays in the range. The local
 // ascending-order proof justifies discarding either half.
-theorem lower_bound_in_splits(s: List<u8>, n, key, lo, hi: u64, asc: Ascending(s, n), order: lo <= hi, fits: hi <= n,
-    below: Below(s, n, key, lo), above: Above(s, n, key, hi)):
+theorem lower_bound_in_splits(
+    s: List<u8>, n, key, lo, hi: u64,
+    asc: Ascending(s, n),
+    order: lo <= hi,
+    fits: hi <= n,
+    below: Below(s, n, key, lo),
+    above: Above(s, n, key, hi),
+):
     And<lower_bound_in(s, n, key, lo, hi) <= hi, And<Below(s, n, key, lower_bound_in(s, n, key, lo, hi)), Above(s, n, key, lower_bound_in(s, n, key, lo, hi))>>
 {
     by verify_loop()
@@ -64,18 +73,21 @@ theorem lower_bound_in_splits(s: List<u8>, n, key, lo, hi: u64, asc: Ascending(s
 // answer is at most the length.
 theorem lower_bound_splits(s: List<u8>, n, key: u64, asc: Ascending(s, n)):
     And<lower_bound(s, n, key) <= n,
-        (j: u64) → j < n → Iff<s.byte_within(n, j).zero_extend(56) < key, j < lower_bound(s, n, key)>>
+    (j: u64) → j < n → Iff<s.byte_within(n, j).zero_extend(56) < key, j < lower_bound(s, n, key)>>
 {
-    let none_below: Below(s, n, key, 0) = λ (j: u64) (before: j < 0) => bv_omega;
-    let none_above: Above(s, n, key, n) = λ (j: u64) (after: n <= j) (within: j < n) (lt: s.byte_within(n, j).zero_extend(56) < key) => bv_omega;
+    let none_below: Below(s, n, key, 0) = λ(j: u64) (before: j < 0) => bv_omega;
+    let none_above: Above(s, n, key, n) = λ(j: u64) (after: n <= j) (within: j < n) (lt: s.byte_within(n, j).zero_extend(56) < key) => bv_omega;
     let start: ((0: u64).toNat() <= n.toNat()) = bv_omega;
     let sides = lower_bound_in_splits(s, n, key, 0, n, asc, start, n.toNat().le_refl(), none_below, none_above);
     let r = lower_bound(s, n, key);
-    ⟨sides.left, λ (j: u64) (within: j < n) => Iff(
+    ⟨sides.left, λ(j: u64) (within: j < n) => Iff(
         mp := λ lt => match c: decide_bit<j < r>() {
             True => decide_bit_true<j < r>(c),
             False => {
-                let past: (r <= j) = { let not = decide_bit_false<j < r>(c); omega };
+                let past: (r <= j) = {
+                    let not = decide_bit_false<j < r>(c);
+                    omega
+                };
                 false_elim(sides.right.right(j, past, within, lt))
             },
         },
@@ -84,19 +96,18 @@ theorem lower_bound_splits(s: List<u8>, n, key: u64, asc: Ascending(s, n)):
 }
 
 // The safe midpoint `lo + (hi - lo) / 2` always stays in `[lo, hi)`.
-theorem midpoint_in_range(lo, hi: u64, h: lo < hi):
-    lo <= lo + (hi - lo) / 2 ∧ lo + (hi - lo) / 2 < hi {
+theorem midpoint_in_range(lo, hi: u64, h: lo < hi): lo <= lo + (hi - lo) / 2 ∧ lo + (hi - lo) / 2 < hi {
     ⟨bv_omega, bv_omega⟩
 }
 
 // The naive `(lo + hi) / 2` can overflow and wrap below `lo`
 // (the bug Joshua Bloch found in the JDK's binary search in 2006).
-theorem naive_midpoint_escapes():
-    ∃ lo: u64, ∃ hi: u64, lo < hi ∧ (lo + hi) / 2 < lo {
+theorem naive_midpoint_escapes(): ∃ lo: u64, ∃ hi: u64, lo < hi ∧ (lo + hi) / 2 < lo {
     let max: u64 = BitVec::max_value();
     let half: u64 = max / 2 + 1;
     ⟨half, ⟨half + 1, ⟨bv_omega, bv_omega⟩⟩⟩
 }
 
 theorem midpoint_from(lo, hi: u64, h: lo < hi): lo <= lo + ((hi - lo) >> 1) { bv_omega }
+
 theorem midpoint_below(lo, hi: u64, h: lo < hi): lo + ((hi - lo) >> 1) < hi { bv_omega }

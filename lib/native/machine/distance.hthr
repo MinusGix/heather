@@ -4,19 +4,32 @@ import std::num;
 import std::word;
 
 namespace Native {
-    theorem less_wraps(a, b: u64, h: a.toNat() < b.toNat()): (a - b).toNat() + b.toNat() = 2 ^ 64 + a.toNat() { by omega }
+    theorem less_wraps(a, b: u64, h: a.toNat() < b.toNat()): (a - b).toNat() + b.toNat() = 2 ^ 64 + a.toNat() {
+        by omega
+    }
 
     theorem more_stays(a, b: u64, h: b.toNat() <= a.toNat()): (a - b).toNat() + b.toNat() = a.toNat() { by omega }
 
     // How far item `i` is from the part that starts at `at_`, if it stands before it or behind it.
-    theorem far_before(i, at_, most, all: ℕ, small: all < 2 ^ 64, fits: at_ + most <= all, here: i < all, before: i < at_): most <= ((BitVec::ofNat(i): u64) - BitVec::ofNat(at_)).toNat() {
+    theorem far_before(
+        i, at_, most, all: ℕ,
+        small: all < 2 ^ 64,
+        fits: at_ + most <= all,
+        here: i < all,
+        before: i < at_,
+    ): most <= ((BitVec::ofNat(i): u64) - BitVec::ofNat(at_)).toNat() {
         have a: (BitVec::ofNat(i): u64).toNat() = i := BitVec::toNat_ofNat(64, i, by omega);
         have b: (BitVec::ofNat(at_): u64).toNat() = at_ := BitVec::toNat_ofNat(64, at_, by omega);
         have far := less_wraps(BitVec::ofNat(i), BitVec::ofNat(at_), by omega);
         by omega
     }
 
-    theorem far_behind(i, at_, most, all: ℕ, small: all < 2 ^ 64, here: i < all, behind: at_ + most <= i): most <= ((BitVec::ofNat(i): u64) - BitVec::ofNat(at_)).toNat() {
+    theorem far_behind(
+        i, at_, most, all: ℕ,
+        small: all < 2 ^ 64,
+        here: i < all,
+        behind: at_ + most <= i,
+    ): most <= ((BitVec::ofNat(i): u64) - BitVec::ofNat(at_)).toNat() {
         have a: (BitVec::ofNat(i): u64).toNat() = i := BitVec::toNat_ofNat(64, i, by omega);
         have b: (BitVec::ofNat(at_): u64).toNat() = at_ := BitVec::toNat_ofNat(64, at_, by omega);
         have far := more_stays(BitVec::ofNat(i), BitVec::ofNat(at_), by omega);

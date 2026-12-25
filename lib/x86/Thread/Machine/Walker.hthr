@@ -36,13 +36,19 @@ import x86::Thread::View;
 fn WalkResult::isPage(x: WalkResult) → Bool {
     match x {
         page(_) => true,
-        _ => false
+        _ => false,
     }
 }
 
 namespace PageEntry {
     // A page is found at the level of the entry that maps it.
-    theorem page_level(absent, reserved: Bool, e: PageEntry, r: Paging, level: PageLevel, below: Option<PageLevel>, large: Bool, p: Page, h: (if absent { (level, WalkResult::failed(false)) } else if reserved { (level, WalkResult::failed(true)) } else { e.follow_match(r, level, below, large) }).snd = WalkResult::page(p)): (if absent { (level, WalkResult::failed(false)) } else if reserved { (level, WalkResult::failed(true)) } else { e.follow_match(r, level, below, large) }).fst = level {
+    theorem page_level(
+        absent, reserved: Bool, e: PageEntry, r: Paging, level: PageLevel, below: Option<PageLevel>, large: Bool,
+        p: Page,
+        h: (if absent { (level, WalkResult::failed(false)) } else if reserved { (level, WalkResult::failed(true)) } else { e.follow_match(r, level, below, large) }).snd = WalkResult::page(p),
+    ):
+        (if absent { (level, WalkResult::failed(false)) } else if reserved { (level, WalkResult::failed(true)) } else { e.follow_match(r, level, below, large) }).fst = level
+    {
         match absent {
             true => Refl(),
             false => match reserved {
@@ -51,37 +57,54 @@ namespace PageEntry {
                     None => Refl(),
                     Some(lower) => match large {
                         true => Refl(),
-                        false => impossible_ft(eq_subst_l(λ(x: WalkResult) => x.isPage(), h, Refl()))
-                    }
-                }
-            }
+                        false => impossible_ft(eq_subst_l(λ(x: WalkResult) => x.isPage(), h, Refl())),
+                    },
+                },
+            },
         }
     }
 }
 
 namespace Walk {
     // A lookup that stopped at a table is for the present address space alone.
-    theorem table_current(w: Walk, r: Paging, table: PhysFrame, reached: w.result = WalkResult::table(table), current: w.current(r)): beq(w.pcid, r.pcid()) {
-        have local: w.global() = false := same_image(λ(x: WalkResult) => match x {
-            page(leaf) => leaf.global,
-            _ => false
-        }, reached);
+    theorem table_current(
+        w: Walk, r: Paging, table: PhysFrame,
+        reached: w.result = WalkResult::table(table),
+        current: w.current(r),
+    ): beq(w.pcid, r.pcid()) {
+        have local: w.global() = false := same_image(
+            λ(x: WalkResult) => match x {
+                page(leaf) => leaf.global,
+                _ => false,
+            },
+            reached,
+        );
         match or_cases(current) {
             Inl(global) => impossible_tf(Eq::trans(global, local)),
-            Inr(same) => same
+            Inr(same) => same,
         }
     }
 
     // A lookup carried on to a page still covers the address.
-    theorem next_covers(w: Walk, cpu: CpuModel, r: Paging, la: Linear, e: PageEntry, table: PhysFrame, page: Page, reached: w.result = WalkResult::table(table), covers: w.covers(r, la), leaf: w.next(cpu, r, la, e).result = WalkResult::page(page)): w.next(cpu, r, la, e).covers(r, la) {
+    theorem next_covers(
+        w: Walk, cpu: CpuModel, r: Paging, la: Linear, e: PageEntry, table: PhysFrame, page: Page,
+        reached: w.result = WalkResult::table(table),
+        covers: w.covers(r, la),
+        leaf: w.next(cpu, r, la, e).result = WalkResult::page(page),
+    ): w.next(cpu, r, la, e).covers(r, la) {
         let x := e.trim(w.level);
         let w' := w.next(cpu, r, la, e);
-        have level: w'.level = w.level := PageEntry::page_level(! x.present(), x.hasReservedBit(cpu, r, w.level), x, r, w.level, w.level.below(), x.isLarge(r, w.level), page, leaf);
-        have at_page: w'.shift() = w'.level.shift() := same_image(λ(y: WalkResult) => match y {
-            table(_) => w'.level.shift() + w'.level.indexBits(),
-            _ => w'.level.shift()
-        }, leaf);
-        have tag: beq(Walk::tagOf(r, la, w.level.shift()), Walk::tagOf(r, la, w'.shift())) := eq_subst_l(λ(k: ℕ) => beq(Walk::tagOf(r, la, w.level.shift()), Walk::tagOf(r, la, k)), at_page.trans(same_image(PageLevel::shift, level)), self_nat(Walk::tagOf(r, la, w.level.shift())));
+        have level: w'.level = w.level :=
+            PageEntry::page_level(! x.present(), x.hasReservedBit(cpu, r, w.level), x, r, w.level, w.level.below(), x.isLarge(r, w.level), page, leaf);
+        have at_page: w'.shift() = w'.level.shift() := same_image(
+            λ(y: WalkResult) => match y {
+                table(_) => w'.level.shift() + w'.level.indexBits(),
+                _ => w'.level.shift(),
+            },
+            leaf,
+        );
+        have tag: beq(Walk::tagOf(r, la, w.level.shift()), Walk::tagOf(r, la, w'.shift())) :=
+            eq_subst_l(λ(k: ℕ) => beq(Walk::tagOf(r, la, w.level.shift()), Walk::tagOf(r, la, k)), at_page.trans(same_image(PageLevel::shift, level)), self_nat(Walk::tagOf(r, la, w.level.shift())));
         both_true(or_second(w'.global(), table_current(w, r, table, reached, and_left(covers))), tag)
     }
 }
@@ -90,36 +113,100 @@ namespace Walk {
 record Below(t: Tables, w: Walk, a: PAddr) {
     entry: PageEntry,
     here: t(a) = Some(entry),
-    eight: w.level.entryBytes() = 8
+    eight: w.level.entryBytes() = 8,
 }
 
 namespace Mapped {
-    theorem below({ cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, mapped: Mapped(cpu, isRam, own, r, f, t), w: Walk, table: PhysFrame, la: Linear, u: Cached::Usable(cpu, r, t, w, la), reached: w.result = WalkResult::table(table)): Below(t, w, w.entryAddress(table, la)) {
+    theorem below(
+        { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables },
+        mapped: Mapped(cpu, isRam, own, r, f, t),
+        w: Walk, table: PhysFrame, la: Linear,
+        u: Cached::Usable(cpu, r, t, w, la),
+        reached: w.result = WalkResult::table(table),
+    ): Below(t, w, w.entryAddress(table, la)) {
         let at := mapped.entries(w, table, la, u.leads, reached, u.covers);
         Below(entry = at.fst.fst, here = at.fst.snd, eight = same_image(λ(b: Bool) => if b { 4 } else { 8 }, at.snd))
     }
 }
 
 namespace Below {
-    theorem read_shape({ t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, w.entryAddress(table, la)), faults: Bool, e: PageEntry): Tlb::read(faults, w.entry(table, la), e) = MemEvent::walkRead(faults, Bytes::run(w.entryAddress(table, la), bytesOf(e))) { same_image(λ(k: ℕ) => Tlb::read(faults, List::range'(w.entryAddress(table, la), k), e), h.eight).trans(same_image(λ(b: Bytes) => MemEvent::walkRead(faults, b), entry_bytes(w.entryAddress(table, la), e))) }
+    theorem read_shape(
+        { t: Tables }, w: Walk, table: PhysFrame, la: Linear,
+        h: Below(t, w, w.entryAddress(table, la)),
+        faults: Bool, e: PageEntry,
+    ):
+        Tlb::read(faults, w.entry(table, la), e) = MemEvent::walkRead(faults, Bytes::run(w.entryAddress(table, la), bytesOf(e)))
+    {
+        same_image(λ(k: ℕ) => Tlb::read(faults, List::range'(w.entryAddress(table, la), k), e), h.eight).trans(same_image(λ(b: Bytes) => MemEvent::walkRead(faults, b), entry_bytes(w.entryAddress(table, la), e)))
+    }
 
-    theorem mark_shape({ t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, w.entryAddress(table, la)), e: PageEntry, f: PageEntry → PageEntry): Tlb::markEvent(w.entry(table, la), e, f) = MemEvent::walkUpdate(Loc::change(List::range'(w.entryAddress(table, la), 8), e, f(e))) { same_image(λ(k: ℕ) => Tlb::markEvent(List::range'(w.entryAddress(table, la), k), e, f), h.eight) }
+    theorem mark_shape(
+        { t: Tables }, w: Walk, table: PhysFrame, la: Linear,
+        h: Below(t, w, w.entryAddress(table, la)),
+        e: PageEntry, f: PageEntry → PageEntry,
+    ):
+        Tlb::markEvent(w.entry(table, la), e, f) = MemEvent::walkUpdate(Loc::change(List::range'(w.entryAddress(table, la), 8), e, f(e)))
+    {
+        same_image(λ(k: ℕ) => Tlb::markEvent(List::range'(w.entryAddress(table, la), k), e, f), h.eight)
+    }
 
-    theorem told_read({ t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, w.entryAddress(table, la)), faults: Bool, e: PageEntry, told: Told(t, Tlb::read(faults, w.entry(table, la), e))): PageEntry::Agree(e, h.entry) { told(w.entryAddress(table, la), e, h.entry, same_image(λ(k: ℕ) => Loc::place(List::range'(w.entryAddress(table, la), k), e), h.eight).trans(entry_bytes(w.entryAddress(table, la), e)), h.here) }
+    theorem told_read(
+        { t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, w.entryAddress(table, la)), faults: Bool,
+        e: PageEntry,
+        told: Told(t, Tlb::read(faults, w.entry(table, la), e)),
+    ): PageEntry::Agree(e, h.entry) {
+        told(w.entryAddress(table, la), e, h.entry, same_image(λ(k: ℕ) => Loc::place(List::range'(w.entryAddress(table, la), k), e), h.eight).trans(entry_bytes(w.entryAddress(table, la), e)), h.here)
+    }
 
-    theorem told_mark({ t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, w.entryAddress(table, la)), e: PageEntry, g: PageEntry → PageEntry, flags: PageEntry::Agree(g(e), e), told: Told(t, Tlb::markEvent(w.entry(table, la), e, g))): PageEntry::Agree(e, h.entry) { told(w.entryAddress(table, la), e, g(e), h.entry, same_image(λ(k: ℕ) => Loc::change(List::range'(w.entryAddress(table, la), k), e, g(e)), h.eight), h.here, flags) }
+    theorem told_mark(
+        { t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, w.entryAddress(table, la)), e: PageEntry,
+        g: PageEntry → PageEntry,
+        flags: PageEntry::Agree(g(e), e),
+        told: Told(t, Tlb::markEvent(w.entry(table, la), e, g)),
+    ): PageEntry::Agree(e, h.entry) {
+        told(w.entryAddress(table, la), e, g(e), h.entry, same_image(λ(k: ℕ) => Loc::change(List::range'(w.entryAddress(table, la), k), e, g(e)), h.eight), h.here, flags)
+    }
 
-    theorem read_event({ t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, w.entryAddress(table, la)), faults: Bool, e: PageEntry): WalkEvent(t, Tlb::read(faults, w.entry(table, la), e)) { WalkEvent::reads(faults, w.entryAddress(table, la), e, h.entry, h.here, read_shape(w, table, la, h, faults, e)) }
+    theorem read_event(
+        { t: Tables }, w: Walk, table: PhysFrame, la: Linear,
+        h: Below(t, w, w.entryAddress(table, la)),
+        faults: Bool, e: PageEntry,
+    ): WalkEvent(t, Tlb::read(faults, w.entry(table, la), e)) {
+        WalkEvent::reads(faults, w.entryAddress(table, la), e, h.entry, h.here, read_shape(w, table, la, h, faults, e))
+    }
 
-    theorem mark_event({ t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, w.entryAddress(table, la)), e: PageEntry, g: PageEntry → PageEntry, flags: PageEntry::Agree(g(e), e)): WalkEvent(t, Tlb::markEvent(w.entry(table, la), e, g)) { WalkEvent::marks(w.entryAddress(table, la), e, g(e), h.entry, h.here, mark_shape(w, table, la, h, e, g), flags) }
+    theorem mark_event(
+        { t: Tables }, w: Walk, table: PhysFrame, la: Linear,
+        h: Below(t, w, w.entryAddress(table, la)),
+        e: PageEntry, g: PageEntry → PageEntry,
+        flags: PageEntry::Agree(g(e), e),
+    ): WalkEvent(t, Tlb::markEvent(w.entry(table, la), e, g)) {
+        WalkEvent::marks(w.entryAddress(table, la), e, g(e), h.entry, h.here, mark_shape(w, table, la, h, e, g), flags)
+    }
 
     // The lookup carried on through what the walker found.
-    theorem leads({ cpu: CpuModel }, { r: Paging }, { t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, w.entryAddress(table, la)), u: Cached::Usable(cpu, r, t, w, la), reached: w.result = WalkResult::table(table), e: PageEntry, says: PageEntry::Agree(e, h.entry)): Leads(cpu, r, t, w.next(cpu, r, la, e)) { Leads::next(w, table, la, e, h.entry, u.leads, u.covers, reached, h.here, says) }
+    theorem leads(
+        { cpu: CpuModel }, { r: Paging }, { t: Tables }, w: Walk, table: PhysFrame, la: Linear,
+        h: Below(t, w, w.entryAddress(table, la)),
+        u: Cached::Usable(cpu, r, t, w, la),
+        reached: w.result = WalkResult::table(table),
+        e: PageEntry,
+        says: PageEntry::Agree(e, h.entry),
+    ): Leads(cpu, r, t, w.next(cpu, r, la, e)) {
+        Leads::next(w, table, la, e, h.entry, u.leads, u.covers, reached, h.here, says)
+    }
 }
 
 namespace Walked {
     // The walker reads or marks an entry on its own.
-    theorem fill({ p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { tlb, tlb': Tlb }, { e: MemEvent }, mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg, h: Cached(cpu, r, t, tlb), s: Tlb::Fill(p, cpu, r, tlb, e, tlb')): Walked(cpu, r, t, e, tlb') {
+    theorem fill(
+        { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames },
+        { t: Tables }, { tlb, tlb': Tlb }, { e: MemEvent },
+        mapped: Mapped(cpu, isRam, own, r, f, t),
+        on: r.cr0.pg,
+        h: Cached(cpu, r, t, tlb),
+        s: Tlb::Fill(p, cpu, r, tlb, e, tlb'),
+    ): Walked(cpu, r, t, e, tlb') {
         match s {
             extend(w, table, la, e, held, reached, _) => {
                 let u := Cached::usable(h, on, w, la, held);
@@ -135,24 +222,32 @@ namespace Walked {
                 let u := Cached::usable(h, on, w, la, held);
                 let b := Mapped::below(mapped, w, table, la, u, reached);
                 Walked(event = Below::read_event(w, table, la, b, false, e), after = λ told => Cached::more(h, w.next(cpu, r, la, e), Below::leads(w, table, la, b, u, reached, e, Below::told_read(w, table, la, b, false, e, told))))
-            }
+            },
         }
     }
 
     // It marks a page dirty for a write that waits.
-    theorem dirty({ p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { tlb, tlb': Tlb }, { e: MemEvent }, { la: Linear }, { acc: Access }, mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg, h: Cached(cpu, r, t, tlb), s: Tlb::SetDirty(p, cpu, r, la, acc, tlb, e, tlb')): Walked(cpu, r, t, e, tlb') {
+    theorem dirty(
+        { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames },
+        { t: Tables }, { tlb, tlb': Tlb }, { e: MemEvent }, { la: Linear }, { acc: Access },
+        mapped: Mapped(cpu, isRam, own, r, f, t),
+        on: r.cr0.pg,
+        h: Cached(cpu, r, t, tlb),
+        s: Tlb::SetDirty(p, cpu, r, la, acc, tlb, e, tlb'),
+    ): Walked(cpu, r, t, e, tlb') {
         match s {
             dirty(old, w, table, page, now, e, _, oldHeld, oldReached, _, _, _, _, held, reached, _, _, _) => {
                 let u := Cached::usable(h, on, w, la, held);
                 let b := Mapped::below(mapped, w, table, la, u, reached);
                 have old_leads: Leads(cpu, r, t, old) := Cached::usable(h, on, old, la, oldHeld).leads;
-                have more: Cached(cpu, r, t, [old with { result = WalkResult::page(page with { dirty = true }) }, ..tlb]) := Cached::more(h, old with { result = WalkResult::page(page with { dirty = true }) }, Leads::dirtied(old, page, old_leads, oldReached));
+                have more: Cached(cpu, r, t, [old with { result = WalkResult::page(page with { dirty = true }) }, ..tlb]) :=
+                    Cached::more(h, old with { result = WalkResult::page(page with { dirty = true }) }, Leads::dirtied(old, page, old_leads, oldReached));
                 have either: (c: Bool) → Cached(cpu, r, t, if c { [old with { result = WalkResult::page(page with { dirty = true }) }, ..tlb] } else { tlb }) := λ c => match c {
                     true => more,
-                    false => h
+                    false => h,
                 };
                 Walked(event = Below::mark_event(w, table, la, b, e, PageEntry::setDirty, PageEntry::dirty_agrees(e)), after = λ told => either(beq(old.level, w.level) && beq(page.base, now.base) && now.writable))
-            }
+            },
         }
     }
 }

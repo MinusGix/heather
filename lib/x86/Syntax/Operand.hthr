@@ -19,7 +19,7 @@ inductive Scale {
     x1,
     x2,
     x4,
-    x8
+    x8,
 }
 
 namespace Scale {
@@ -28,20 +28,20 @@ namespace Scale {
             x1 => 0,
             x2 => 1,
             x4 => 2,
-            x8 => 3
+            x8 => 3,
         }
     }
 }
 
 record Index {
     reg: Gpr,
-    scale: Scale
+    scale: Scale,
 }
 
 inductive AddrOrigin {
     // The address of the next instruction.
     rip,
-    regs(base: Option<Gpr>, index: Option<Index>)
+    regs(base: Option<Gpr>, index: Option<Index>),
 }
 
 // `origin + disp`, truncated to `addressSize`, as an offset in segment `seg`.
@@ -49,7 +49,7 @@ record Address {
     seg: Seg,
     origin: AddrOrigin,
     disp: Bits(64),
-    addressSize: Size16Up
+    addressSize: Size16Up,
 }
 
 // One address per lane of `index` (vector SIB addressing).
@@ -59,7 +59,7 @@ record Vsib {
     index: VReg,
     scale: Scale,
     disp: Bits(64),
-    addressSize: Size16Up
+    addressSize: Size16Up,
 }
 
 // The second byte of RAX, RCX, RDX or RBX.
@@ -67,77 +67,77 @@ inductive HighByte {
     ah,
     ch,
     dh,
-    bh
+    bh,
 }
 
 inductive Reg: Size → Sort {
     low(sz: Size, r: Gpr): Reg(sz),
-    high(r: HighByte): Reg(Size::b8)
+    high(r: HighByte): Reg(Size::b8),
 }
 
 inductive RegMem(sz: Size) {
     reg(r: Reg(sz)),
-    mem(a: Address)
+    mem(a: Address),
 }
 
 inductive RegImm(sz: Size) {
     reg(r: Reg(sz)),
-    imm(v: Bits(sz.bits()))
+    imm(v: Bits(sz.bits())),
 }
 
 inductive RegMemImm(sz: Size) {
     reg(r: Reg(sz)),
     mem(a: Address),
-    imm(v: Bits(sz.bits()))
+    imm(v: Bits(sz.bits())),
 }
 
 // Two operands, at most one of them in memory.
 inductive TwoOperands(sz: Size) {
     reg(left: Reg(sz), right: RegMemImm(sz)),
-    mem(left: Address, right: RegImm(sz))
+    mem(left: Address, right: RegImm(sz)),
 }
 
 // The LOCK prefix makes the update of a memory destination one indivisible step.
 inductive Lock {
     unlocked,
-    locked
+    locked,
 }
 
 namespace Lock {
     fn position(x: Lock) → ℕ {
         match x {
             unlocked => 0,
-            locked => 1
+            locked => 1,
         }
     }
 }
 
 instance DecidableEq<Lock> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 // An operand that is read and then written.
 inductive RmwDest(sz: Size) {
     reg(r: Reg(sz)),
-    mem(lock: Lock, a: Address)
+    mem(lock: Lock, a: Address),
 }
 
 // A destination and a source, at most one of them in memory.
 inductive RmwOperands(sz: Size) {
     reg(dst: Reg(sz), src: RegMemImm(sz)),
-    mem(lock: Lock, dst: Address, src: RegImm(sz))
+    mem(lock: Lock, dst: Address, src: RegImm(sz)),
 }
 
 // A result replaces the first source, or goes `into` a register, whose other bits it clears (APX's
 // new data destination).
 inductive Ndd<Same, Sources> {
     inPlace(operands: Same),
-    into(dst: Gpr, operands: Sources)
+    into(dst: Gpr, operands: Sources),
 }
 
 inductive ShiftCount {
     cl,
-    imm(k: Bits(8))
+    imm(k: Bits(8)),
 }
 
 // Every segment register but CS.
@@ -146,7 +146,7 @@ inductive LoadableSeg {
     ss,
     ds,
     fs,
-    gs
+    gs,
 }
 
 inductive ControlReg {
@@ -154,13 +154,13 @@ inductive ControlReg {
     cr2,
     cr3,
     cr4,
-    cr8
+    cr8,
 }
 
 inductive Rep {
     none,
     rep,
-    repne
+    repne,
 }
 
 namespace Rep {
@@ -168,13 +168,13 @@ namespace Rep {
         match x {
             none => 0,
             rep => 1,
-            repne => 2
+            repne => 2,
         }
     }
 }
 
 instance DecidableEq<Rep> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 // Below and above compare unsigned numbers; less and greater compare signed ones. In order: O, NO,
@@ -195,14 +195,14 @@ inductive Cond {
     less,
     greaterOrEqual,
     lessOrEqual,
-    greater
+    greater,
 }
 
 // The three generations of vector encoding: SSE, AVX and AVX-512.
 inductive Encoding {
     legacy,
     vex,
-    evex
+    evex,
 }
 
 namespace Encoding {
@@ -210,24 +210,24 @@ namespace Encoding {
         match x {
             legacy => 0,
             vex => 1,
-            evex => 2
+            evex => 2,
         }
     }
 }
 
 instance DecidableEq<Encoding> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 inductive VexLength {
     v128,
-    v256
+    v256,
 }
 
 inductive Length {
     v128,
     v256,
-    v512
+    v512,
 }
 
 namespace Length {
@@ -235,13 +235,13 @@ namespace Length {
         match x {
             v128 => 0,
             v256 => 1,
-            v512 => 2
+            v512 => 2,
         }
     }
 }
 
 instance DecidableEq<Length> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace Length {
@@ -250,7 +250,7 @@ namespace Length {
         match x {
             v128 => 0,
             v256 => 1,
-            v512 => 2
+            v512 => 2,
         }
     }
 }
@@ -263,33 +263,33 @@ inductive Writemask {
     k4,
     k5,
     k6,
-    k7
+    k7,
 }
 
 // Lanes whose bit in `k` is clear keep their old value or become zero.
 inductive Masking {
     none,
     merge(k: Writemask),
-    zero(k: Writemask)
+    zero(k: Writemask),
 }
 
 // An encoding with its length. `Mask` is the masking the instruction accepts.
 inductive VecForm<Mask> {
     legacy,
     vex(length: VexLength),
-    evex(length: Length, mask: Mask)
+    evex(length: Length, mask: Mask),
 }
 
 inductive VecMem {
     reg(v: VReg),
-    mem(a: Address)
+    mem(a: Address),
 }
 
 inductive VecSource {
     reg(v: VReg),
     mem(a: Address),
     // One lane read from memory and used in every lane.
-    broadcast(a: Address)
+    broadcast(a: Address),
 }
 
 inductive Rounding {
@@ -300,60 +300,60 @@ inductive Rounding {
     // Round as MXCSR says and record exceptions as if all were masked. It has no encoding.
     masked,
     // Round by `mode` and report nothing.
-    static(mode: RoundMode)
+    static(mode: RoundMode),
 }
 
 // The last source of an AVX-512 floating-point instruction. Only a register sets rounding.
 inductive FloatSource {
     reg(rounding: Rounding, v: VReg),
     mem(a: Address),
-    broadcast(a: Address)
+    broadcast(a: Address),
 }
 
 inductive FloatScalar {
     reg(rounding: Rounding, v: VReg),
-    mem(a: Address)
+    mem(a: Address),
 }
 
 // One source.
 inductive Unary<Last> {
     legacy(dst: VReg, src: VecMem),
     vex(length: VexLength, dst: VReg, src: VecMem),
-    evex(length: Length, masking: Masking, dst: VReg, src: Last)
+    evex(length: Length, masking: Masking, dst: VReg, src: Last),
 }
 
 // Two sources. In SSE `dst` is also the left source.
 inductive Packed<Last> {
     legacy(dst: VReg, right: VecMem),
     vex(length: VexLength, dst, left: VReg, right: VecMem),
-    evex(length: Length, masking: Masking, dst, left: VReg, right: Last)
+    evex(length: Length, masking: Masking, dst, left: VReg, right: Last),
 }
 
 // Two sources, for instructions that take no mask.
 inductive Unmasked {
     legacy(dst: VReg, right: VecMem),
     vex(length: VexLength, dst, left: VReg, right: VecMem),
-    evex(length: Length, dst, left: VReg, right: VecMem)
+    evex(length: Length, dst, left: VReg, right: VecMem),
 }
 
 // An operation on the lowest lane; the other lanes come from `left`.
 inductive Scalar<Last> {
     legacy(dst: VReg, right: VecMem),
     vex(dst, left: VReg, right: VecMem),
-    evex(masking: Masking, dst, left: VReg, right: Last)
+    evex(masking: Masking, dst, left: VReg, right: Last),
 }
 
 // The lowest lane as a source, when the result does not go to a vector.
 inductive ScalarSource {
     legacy(src: VecMem),
     vex(src: VecMem),
-    evex(src: FloatScalar)
+    evex(src: FloatScalar),
 }
 
 // A vector source with a destination in a register or memory.
 inductive VecDest {
     reg(form: VecForm<Masking>, dst, src: VReg),
-    mem(form: VecForm<Option<Writemask>>, dst: Address, src: VReg)
+    mem(form: VecForm<Option<Writemask>>, dst: Address, src: VReg),
 }
 
 // A result of one bit per lane; lanes outside `mask` give zero.
@@ -362,21 +362,21 @@ record MaskOperands<Last> {
     mask: Option<Writemask>,
     dst: KReg,
     left: VReg,
-    right: Last
+    right: Last,
 }
 
 // The encoding of an instruction on one lane.
 inductive ScalarForm<Mask> {
     legacy,
     vex,
-    evex(mask: Mask)
+    evex(mask: Mask),
 }
 
 // A source put into part of a 128-bit vector; the rest comes from `left`.
 inductive Merged<Mask, Source> {
     legacy(dst: VReg, src: Source),
     vex(dst, left: VReg, src: Source),
-    evex(mask: Mask, dst, left: VReg, src: Source)
+    evex(mask: Mask, dst, left: VReg, src: Source),
 }
 
 // The integer side of a vector move. A write to a register clears its other bits.
@@ -384,41 +384,41 @@ inductive GprMem {
     reg(r: Gpr),
     mem(a: Address),
     // RSP, written as usual but possibly read as any value. AMD erratum 1513.
-    anyRsp
+    anyRsp,
 }
 
 inductive MmxMem {
     reg(m: MReg),
-    mem(a: Address)
+    mem(a: Address),
 }
 
 // Operands of an instruction that also has a 64-bit MMX form.
 inductive OrMmx<Operands> {
     mmx(dst: MReg, src: MmxMem),
-    vec(operands: Operands)
+    vec(operands: Operands),
 }
 
 // The low or high half of a value, or the end that a bit scan starts from.
 inductive Half {
     low,
-    high
+    high,
 }
 
 // An aligned move faults unless its address is a multiple of its size.
 inductive Alignment {
     unaligned,
-    aligned
+    aligned,
 }
 
 namespace Alignment {
     fn position(x: Alignment) → ℕ {
         match x {
             unaligned => 0,
-            aligned => 1
+            aligned => 1,
         }
     }
 }
 
 instance DecidableEq<Alignment> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }

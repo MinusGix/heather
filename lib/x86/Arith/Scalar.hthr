@@ -25,7 +25,7 @@ namespace AluOp {
             sub => a - b,
             and => a & b,
             or => a | b,
-            xor => a ⊕ b
+            xor => a ⊕ b,
         }
     }
 }
@@ -34,7 +34,7 @@ namespace CarryOp {
     fn apply({ n: ℕ }, carry: Bool, a, b: Bits(n), u: CarryOp) → Bits(n) {
         match u {
             adc => a + b + Bits::ofBool(n, carry),
-            sbb => a - b - Bits::ofBool(n, carry)
+            sbb => a - b - Bits::ofBool(n, carry),
         }
     }
 }
@@ -44,7 +44,7 @@ namespace UnaryOp {
         match y {
             inc => a + bv(1, n),
             dec => a - bv(1, n),
-            neg => a.neg()
+            neg => a.neg(),
         }
     }
 }
@@ -53,7 +53,7 @@ namespace Adjusted {
     fn apply({ n: ℕ }, a, correction: Bits(n), z: Adjusted) → Bits(n) {
         match z {
             sum => a + correction,
-            difference => a - correction
+            difference => a - correction,
         }
     }
 }
@@ -63,7 +63,7 @@ namespace Scalar {
     fn countBits(x: Size) → ℕ {
         match x {
             b64 => 6,
-            _ => 5
+            _ => 5,
         }
     }
 }
@@ -75,7 +75,7 @@ namespace ShiftOp {
             shr => a >> k,
             sar => a.sshiftRight(k),
             rol => (a << (k % n)) | (a >>(n - (k % n))),
-            ror => (a >>(k % n)) | (a << (n - (k % n)))
+            ror => (a >>(k % n)) | (a << (n - (k % n))),
         }
     }
 }
@@ -85,7 +85,7 @@ namespace PlainShift {
         match x {
             shl => ShiftOp::shl,
             shr => ShiftOp::shr,
-            sar => ShiftOp::sar
+            sar => ShiftOp::sar,
         }
     }
 }
@@ -97,7 +97,7 @@ namespace ShiftOp {
             shr => a.bit(k - 1),
             sar => a.bit(min(k - 1, n - 1)),
             rol => x.bit(0),
-            ror => x.msb()
+            ror => x.msb(),
         }
     }
 }
@@ -106,7 +106,7 @@ namespace Direction {
     fn pick<α>(left, right: α, z: Direction) → α {
         match z {
             left => left,
-            right => right
+            right => right,
         }
     }
 }
@@ -115,7 +115,7 @@ namespace Sign {
     fn pick<α>(unsigned, signed: α, z: Sign) → α {
         match z {
             unsigned => unsigned,
-            signed => signed
+            signed => signed,
         }
     }
 }
@@ -124,7 +124,7 @@ namespace Half {
     fn pick<α>(low, high: α, z: Half) → α {
         match z {
             low => low,
-            high => high
+            high => high,
         }
     }
 }
@@ -133,7 +133,7 @@ namespace Adjusted {
     fn pick<α>(sum, difference: α, z: Adjusted) → α {
         match z {
             sum => sum,
-            difference => difference
+            difference => difference,
         }
     }
 }
@@ -143,7 +143,7 @@ namespace Direction {
     fn rotateWithCarry({ n: ℕ }, carry: Bool, a: Bits(n), k: ℕ, u: Direction) → Bits(1 + n) {
         match u {
             left => ShiftOp::apply(Bits::ofBool(1, carry).append(a), k, ShiftOp::rol),
-            right => ShiftOp::apply(Bits::ofBool(1, carry).append(a), k, ShiftOp::ror)
+            right => ShiftOp::apply(Bits::ofBool(1, carry).append(a), k, ShiftOp::ror),
         }
     }
 
@@ -151,14 +151,14 @@ namespace Direction {
     fn shiftIn({ n: ℕ }, a, b: Bits(n), k: ℕ, u: Direction) → Bits(n) {
         match u {
             left => Bits::slice(a.append(b), n - k, n),
-            right => Bits::slice(b.append(a), k, n)
+            right => Bits::slice(b.append(a), k, n),
         }
     }
 
     fn lastOut({ n: ℕ }, a: Bits(n), k: ℕ, z: Direction) → Bool {
         match z {
             left => a.bit(n - k),
-            right => a.bit(k - 1)
+            right => a.bit(k - 1),
         }
     }
 }
@@ -167,21 +167,21 @@ namespace Sign {
     fn extend({ n: ℕ }, m: ℕ, x: Bits(n), z: Sign) → Bits(m) {
         match z {
             unsigned => Bits::zext(m, x),
-            signed => Bits::sext(m, x)
+            signed => Bits::sext(m, x),
         }
     }
 
     fn toInt({ n: ℕ }, x: Bits(n), y: Sign) → Int {
         match y {
             unsigned => OfNat(x.toNat()),
-            signed => x.toInt()
+            signed => x.toInt(),
         }
     }
 
     fn negative({ n: ℕ }, x: Bits(n), y: Sign) → Bool {
         match y {
             unsigned => false,
-            signed => x.msb()
+            signed => x.msb(),
         }
     }
 
@@ -196,18 +196,26 @@ namespace Scalar {
 }
 
 namespace Sign {
-    fn magnitude({ n: ℕ }, sign: Sign, m: ℕ, x: Bits(n)) → Bits(m) { Scalar::negateIf(negative(x, sign), extend(m, x, sign)) }
+    fn magnitude({ n: ℕ }, sign: Sign, m: ℕ, x: Bits(n)) → Bits(m) {
+        Scalar::negateIf(negative(x, sign), extend(m, x, sign))
+    }
 }
 
 namespace Scalar {
     // PF is the even parity of bits 0 to 7.
-    fn resultFlags({ n: ℕ }, x: Bits(n), f: Flags) → Flags { f with { zf = beq(x, bv(0, n)), sf = x.msb(), pf = beq(List::filter(x.bit(), List::range(8)).length() % 2, 0) } }
+    fn resultFlags({ n: ℕ }, x: Bits(n), f: Flags) → Flags {
+        f with { zf = beq(x, bv(0, n)), sf = x.msb(), pf = beq(List::filter(x.bit(), List::range(8)).length() % 2, 0) }
+    }
 
     // Flags after `x = a + b`, with or without a carry in.
-    fn addFlags({ n: ℕ }, a, b, x: Bits(n), f: Flags) → Flags { resultFlags(x, f) with { cf = Bits::msb((a & b) | ((a | b) & (x.complement()))), af = (a ⊕ b ⊕ x).bit(4), of = ((a ⊕ x) & (b ⊕ x)).msb() } }
+    fn addFlags({ n: ℕ }, a, b, x: Bits(n), f: Flags) → Flags {
+        resultFlags(x, f) with { cf = Bits::msb((a & b) | ((a | b) & (x.complement()))), af = (a ⊕ b ⊕ x).bit(4), of = ((a ⊕ x) & (b ⊕ x)).msb() }
+    }
 
     // Flags after `x = a - b`, with or without a borrow in.
-    fn subFlags({ n: ℕ }, a, b, x: Bits(n), f: Flags) → Flags { resultFlags(x, f) with { cf = Bits::msb(((a.complement()) & b) | (((a.complement()) | b) & x)), af = (a ⊕ b ⊕ x).bit(4), of = ((a ⊕ b) & (a ⊕ x)).msb() } }
+    fn subFlags({ n: ℕ }, a, b, x: Bits(n), f: Flags) → Flags {
+        resultFlags(x, f) with { cf = Bits::msb(((a.complement()) & b) | (((a.complement()) | b) & x)), af = (a ⊕ b ⊕ x).bit(4), of = ((a ⊕ b) & (a ⊕ x)).msb() }
+    }
 
     fn compareFlags({ n: ℕ }, a, b: Bits(n)) → Flags → Flags { subFlags(a, b, a - b) }
 }
@@ -216,7 +224,7 @@ namespace CarryOp {
     fn flags({ n: ℕ }, a, b, x: Bits(n), f: Flags, v: CarryOp) → Flags {
         match v {
             adc => Scalar::addFlags(a, b, x, f),
-            sbb => Scalar::subFlags(a, b, x, f)
+            sbb => Scalar::subFlags(a, b, x, f),
         }
     }
 }
@@ -225,14 +233,14 @@ namespace AdxOp {
     fn read(f: Flags, y: AdxOp) → Bool {
         match y {
             adcx => f.cf,
-            adox => f.of
+            adox => f.of,
         }
     }
 
     fn flag(x: AdxOp) → Flag {
         match x {
             adcx => Flag::cf,
-            adox => Flag::of
+            adox => Flag::of,
         }
     }
 }
@@ -242,7 +250,7 @@ namespace UnaryOp {
         match u {
             inc => Scalar::addFlags(a, bv(1, n), x, f) with { cf = f.cf },
             dec => Scalar::subFlags(a, bv(1, n), x, f) with { cf = f.cf },
-            neg => Scalar::subFlags(bv(0, n), a, x, f)
+            neg => Scalar::subFlags(bv(0, n), a, x, f),
         }
     }
 }
@@ -265,7 +273,7 @@ namespace Cond {
             less => bne(f.sf, f.of),
             greaterOrEqual => beq(f.sf, f.of),
             lessOrEqual => f.zf || bne(f.sf, f.of),
-            greater => (! f.zf) && beq(f.sf, f.of)
+            greater => (! f.zf) && beq(f.sf, f.of),
         }
     }
 }
@@ -275,7 +283,7 @@ namespace SourceCond {
         match y {
             always => true,
             never => false,
-            cond(c) => Cond::holds(f, c)
+            cond(c) => Cond::holds(f, c),
         }
     }
 }
@@ -285,7 +293,7 @@ namespace LoopOp {
         match y {
             loop => true,
             loope => f.zf,
-            loopne => ! f.zf
+            loopne => ! f.zf,
         }
     }
 }
@@ -295,7 +303,7 @@ namespace Half {
     fn zeros({ n: ℕ }, x: Bits(n), y: Half) → ℕ {
         match y {
             low => Lanes::trailingZeros(x),
-            high => Lanes::leadingZeros(x)
+            high => Lanes::leadingZeros(x),
         }
     }
 }
@@ -305,7 +313,7 @@ namespace BlsOp {
         match y {
             blsi => x & x.neg(),
             blsmsk => x ⊕ (x - bv(1, n)),
-            blsr => x & (x - bv(1, n))
+            blsr => x & (x - bv(1, n)),
         }
     }
 
@@ -313,7 +321,7 @@ namespace BlsOp {
         match y {
             blsi => bne(x, bv(0, n)),
             blsmsk => beq(x, bv(0, n)),
-            blsr => beq(x, bv(0, n))
+            blsr => beq(x, bv(0, n)),
         }
     }
 }
@@ -327,7 +335,7 @@ namespace BtOp {
         match z {
             bts => a.setBit(k, true),
             btr => a.setBit(k, false),
-            btc => a.setBit(k, ! a.bit(k))
+            btc => a.setBit(k, ! a.bit(k)),
         }
     }
 }
@@ -336,7 +344,7 @@ namespace Half {
     fn firstSet({ n: ℕ }, x: Bits(n), y: Half) → ℕ {
         match y {
             low => Lanes::trailingZeros(x),
-            high => x.toNat().log2()
+            high => x.toNat().log2(),
         }
     }
 }

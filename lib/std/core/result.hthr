@@ -2,20 +2,20 @@ import self::logic;
 
 inductive Result<A, E> {
     Ok(value: A),
-    Err(error: E)
+    Err(error: E),
 }
 
 fn Result::map<A, B, E>(r: Result<A, E>, f: A → B) → Result<B, E> {
     match r {
         Ok(value) => Ok(f(value)),
-        Err(error) => Err(error)
+        Err(error) => Err(error),
     }
 }
 
 fn Result::bind<A, B, E>(r: Result<A, E>, f: A → Result<B, E>) → Result<B, E> {
     match r {
         Ok(value) => f(value),
-        Err(error) => Err(error)
+        Err(error) => Err(error),
     }
 }
 
@@ -24,41 +24,51 @@ theorem Result::bind_ret_l<A, B, E>(a: A, f: A → Result<B, E>): Result::bind(O
 theorem Result::bind_ret_r<A, E>(r: Result<A, E>): Result::bind(r, λ a => Ok(a)) = r {
     match r {
         Ok(_) => Refl(),
-        Err(_) => Refl()
+        Err(_) => Refl(),
     }
 }
 
-theorem Result::bind_assoc<A, B, C, E>(r: Result<A, E>, f: A → Result<B, E>, g: B → Result<C, E>): Result::bind(Result::bind(r, f), g) = Result::bind(r, λ a => Result::bind(f(a), g)) {
+theorem Result::bind_assoc<A, B, C, E>(r: Result<A, E>, f: A → Result<B, E>, g: B → Result<C, E>):
+    Result::bind(Result::bind(r, f), g) = Result::bind(r, λ a => Result::bind(f(a), g))
+{
     match r {
         Ok(_) => Refl(),
-        Err(_) => Refl()
+        Err(_) => Refl(),
     }
 }
 
 fn Result::map_err<A, E, F>(r: Result<A, E>, f: E → F) → Result<A, F> {
     match r {
         Ok(value) => Ok(value),
-        Err(error) => Err(f(error))
+        Err(error) => Err(f(error)),
     }
 }
 
 fn Result::unwrap_or<A, E>(r: Result<A, E>, fallback: A) → A {
     match r {
         Ok(value) => value,
-        Err(_) => fallback
+        Err(_) => fallback,
     }
 }
 
 fn Result::fold<A, E, B>(r: Result<A, E>, success: A → B, failure: E → B) → B {
     match r {
         Ok(value) => success(value),
-        Err(error) => failure(error)
+        Err(error) => failure(error),
     }
 }
 
-theorem Result::fold_ok<A, E, B>(value: A, success: A → B, failure: E → B): Result::fold(Ok<A, E>(value), success, failure) = success(value) { Refl() }
+theorem Result::fold_ok<A, E, B>(value: A, success: A → B, failure: E → B):
+    Result::fold(Ok<A, E>(value), success, failure) = success(value)
+{
+    Refl()
+}
 
-theorem Result::fold_err<A, E, B>(error: E, success: A → B, failure: E → B): Result::fold(Err<A, E>(error), success, failure) = failure(error) { Refl() }
+theorem Result::fold_err<A, E, B>(error: E, success: A → B, failure: E → B):
+    Result::fold(Err<A, E>(error), success, failure) = failure(error)
+{
+    Refl()
+}
 
 inst fn bind_result<E>() → Bind(λ A => Result<A, E>) { Bind::mk(λ A B r f => Result::bind(r, f)) }
 

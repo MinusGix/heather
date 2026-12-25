@@ -9,7 +9,10 @@ fn eg_settle_next<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool, k: ℕ, pair:
     }
 }
 
-theorem eg_next_nodes<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool, k: ℕ, pair: Option<ℕ × ℕ>, ih: ∀ b: EGraph<Op, R>, eg_settle_some(b, eq, k).nodes = b.nodes): eg_settle_next(g, eq, k, pair).nodes = g.nodes {
+theorem eg_next_nodes<Op, R>(
+    g: EGraph<Op, R>, eq: Op → Op → Bool, k: ℕ, pair: Option<ℕ × ℕ>,
+    ih: ∀ b: EGraph<Op, R>, eg_settle_some(b, eq, k).nodes = b.nodes,
+): eg_settle_next(g, eq, k, pair).nodes = g.nodes {
     match pair {
         None => Refl(),
         Some(p) => {
@@ -19,16 +22,22 @@ theorem eg_next_nodes<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool, k: ℕ, p
     }
 }
 
-theorem eg_settle_nodes<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool, fuel: ℕ): eg_settle_some(g, eq, fuel).nodes = g.nodes {
+theorem eg_settle_nodes<Op, R>(
+    g: EGraph<Op, R>, eq: Op → Op → Bool, fuel: ℕ,
+): eg_settle_some(g, eq, fuel).nodes = g.nodes {
     match fuel generalizing (g) {
         0 => Refl(),
         k + 1 with (ih) => eg_next_nodes(g, eq, k, eg_pending(g, eq), ih),
     }
 }
 
-theorem eg_close_nodes<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool): eg_close(g, eq).nodes = g.nodes { eg_settle_nodes(g, eq, eg_size(g)) }
+theorem eg_close_nodes<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool): eg_close(g, eq).nodes = g.nodes {
+    eg_settle_nodes(g, eq, eg_size(g))
+}
 
-theorem eg_rebuild_nodes<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool, rule: ERewrite<Op, R>): eg_rebuild_with(g, eq, rule).nodes = eg_intern(rule.rhs, g, eq).g.nodes {
+theorem eg_rebuild_nodes<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool, rule: ERewrite<Op, R>):
+    eg_rebuild_with(g, eq, rule).nodes = eg_intern(rule.rhs, g, eq).g.nodes
+{
     let rhs := eg_intern(rule.rhs, g, eq);
     let b := eg_union(rhs.g, rule.lhs, rhs.id, rule.reason);
     eg_close_nodes(b, eq).trans(eg_merge_nodes(rhs.g, rule.lhs, rhs.id, EGiven(rule.reason)))

@@ -6,7 +6,7 @@ import native::forms;
 
 record Two {
     a: u64,
-    b: u64
+    b: u64,
 }
 
 fn add_to(x: &mut u64, y: u64) {

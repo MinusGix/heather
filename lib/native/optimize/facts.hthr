@@ -23,13 +23,13 @@ namespace Native {
         // A length. Nothing is said about how large it may be unless `most` does.
         struct Length {
             least: ℕ,
-            most: Option<ℕ>
+            most: Option<ℕ>,
         }
 
         fn at_most_some(x: ℕ, m: Option<ℕ>) → Sort {
             match m {
                 None => Unit,
-                Some(m) => x <= m
+                Some(m) => x <= m,
             }
         }
 
@@ -40,7 +40,7 @@ namespace Native {
                 owning(_) => Unit,
                 buffer(_) => Length,
                 thing(_) => Unit,
-                lanes(_, _) => Unit
+                lanes(_, _) => Unit,
             }
         }
 
@@ -51,7 +51,7 @@ namespace Native {
                 owning(_) => λ _ _ => Unit,
                 buffer(_) => λ l xs => (l.least <= xs.len()) × at_most_some(xs.len(), l.most),
                 thing(_) => λ _ _ => Unit,
-                lanes(_, _) => λ _ _ => Unit
+                lanes(_, _) => λ _ _ => Unit,
             }
         }
 
@@ -62,7 +62,7 @@ namespace Native {
                 owning(_) => (),
                 buffer(_) => Length::mk(0, None),
                 thing(_) => (),
-                lanes(_, _) => ()
+                lanes(_, _) => (),
             }
         }
 
@@ -73,22 +73,27 @@ namespace Native {
                 owning(_) => λ _ => (),
                 buffer(_) => λ _ => (nonneg(_), ()),
                 thing(_) => λ _ => (),
-                lanes(_, _) => λ _ => ()
+                lanes(_, _) => λ _ => (),
             }
         }
 
         // ## Two facts
+
         fn first_some<A>(a, b: Option<A>) → Option<A> {
             match a {
                 None => b,
-                Some(_) => a
+                Some(_) => a,
             }
         }
 
-        theorem first_some_right<A>(a, b: Option<A>, v: A, i: Agrees(a, v), j: Agrees(b, v)): Agrees(first_some(a, b), v) {
+        theorem first_some_right<A>(
+            a, b: Option<A>, v: A,
+            i: Agrees(a, v),
+            j: Agrees(b, v),
+        ): Agrees(first_some(a, b), v) {
             match a {
                 None => j,
-                Some(_) => i
+                Some(_) => i,
             }
         }
 
@@ -97,18 +102,20 @@ namespace Native {
                 None => b,
                 Some(x) => match b {
                     None => a,
-                    Some(y) => Some(min(x, y))
-                }
+                    Some(y) => Some(min(x, y)),
+                },
             }
         }
 
-        theorem least_some_right(a, b: Option<ℕ>, x: ℕ): at_most_some(x, a) → at_most_some(x, b) → at_most_some(x, least_some(a, b)) {
+        theorem least_some_right(a, b: Option<ℕ>, x: ℕ):
+            at_most_some(x, a) → at_most_some(x, b) → at_most_some(x, least_some(a, b))
+        {
             match a {
                 None => λ _ j => j,
                 Some(m) => match b {
                     None => λ i _ => i,
-                    Some(n) => λ i j => le_min(m, n, x, i, j)
-                }
+                    Some(n) => λ i j => le_min(m, n, x, i, j),
+                },
             }
         }
 
@@ -119,22 +126,26 @@ namespace Native {
                 owning(_) => λ _ _ => (),
                 buffer(_) => λ a b => Length::mk(max(a.least, b.least), least_some(a.most, b.most)),
                 thing(_) => λ _ _ => (),
-                lanes(_, _) => λ _ _ => ()
+                lanes(_, _) => λ _ _ => (),
             }
         }
 
-        theorem both_facts_right(t: Ty): (a, b: Fact(t)) → (v: Val(t)) → FactIs(t)(a, v) → FactIs(t)(b, v) → FactIs(t)(both_facts(t)(a, b), v) {
+        theorem both_facts_right(t: Ty):
+            (a, b: Fact(t)) → (v: Val(t)) → FactIs(t)(a, v) → FactIs(t)(b, v) → FactIs(t)(both_facts(t)(a, b), v)
+        {
             match t {
                 word(_) => λ a b _ i j => meet_right(a, b, _, i, j),
                 bit => λ a b v i j => first_some_right(a, b, v, i, j),
                 owning(_) => λ _ _ _ _ _ => (),
-                buffer(_) => λ a b _ i j => (max_le(a.least, b.least, _, i.fst, j.fst), least_some_right(a.most, b.most, _)(i.snd, j.snd)),
+                buffer(_) =>
+                    λ a b _ i j => (max_le(a.least, b.least, _, i.fst, j.fst), least_some_right(a.most, b.most, _)(i.snd, j.snd)),
                 thing(_) => λ _ _ _ _ _ => (),
-                lanes(_, _) => λ _ _ _ _ _ => ()
+                lanes(_, _) => λ _ _ _ _ _ => (),
             }
         }
 
         // ## One value left
+
         fn only_value(t: Ty) → Fact(t) → Option<Val(t)> {
             match t {
                 word(_) => λ r => one_of(r.single(), Some(BitVec::ofNat(r.lo)), None),
@@ -142,11 +153,15 @@ namespace Native {
                 owning(_) => λ _ => None,
                 buffer(_) => λ _ => None,
                 thing(_) => λ _ => None,
-                lanes(_, _) => λ _ => None
+                lanes(_, _) => λ _ => None,
             }
         }
 
-        theorem only_word({ n: ℕ }, r: Range, x: BitVec(n), i: Within(r, x.toNat())): Agrees(one_of(r.single(), Some(BitVec::ofNat(r.lo)), None), x) { either_way(λ(o: Option<BitVec(n)>) => Agrees(o, x), _, _, _, λ t => Eq::trans(BitVec::ofNat_toNat(x), mapped(λ(m: ℕ) => BitVec::ofNat(m, n := n), le_antisym(_, _, carry(λ(m: ℕ) => x.toNat() <= m, _, _, same_sound(r.lo, r.hi, t), i.snd), i.fst))), λ _ => ()) }
+        theorem only_word({ n: ℕ }, r: Range, x: BitVec(n), i: Within(r, x.toNat())):
+            Agrees(one_of(r.single(), Some(BitVec::ofNat(r.lo)), None), x)
+        {
+            either_way(λ(o: Option<BitVec(n)>) => Agrees(o, x), _, _, _, λ t => Eq::trans(BitVec::ofNat_toNat(x), mapped(λ(m: ℕ) => BitVec::ofNat(m, n := n), le_antisym(_, _, carry(λ(m: ℕ) => x.toNat() <= m, _, _, same_sound(r.lo, r.hi, t), i.snd), i.fst))), λ _ => ())
+        }
 
         theorem only_value_right(t: Ty): (a: Fact(t)) → (v: Val(t)) → FactIs(t)(a, v) → Agrees(only_value(t)(a), v) {
             match t {
@@ -155,7 +170,7 @@ namespace Native {
                 owning(_) => λ _ _ _ => (),
                 buffer(_) => λ _ _ _ => (),
                 thing(_) => λ _ _ _ => (),
-                lanes(_, _) => λ _ _ _ => ()
+                lanes(_, _) => λ _ _ _ => (),
             }
         }
 
@@ -166,7 +181,7 @@ namespace Native {
                 owning(_) => λ _ => (),
                 buffer(_) => λ xs => Length::mk(xs.len(), Some(xs.len())),
                 thing(_) => λ _ => (),
-                lanes(_, _) => λ _ => ()
+                lanes(_, _) => λ _ => (),
             }
         }
 
@@ -177,18 +192,19 @@ namespace Native {
                 owning(_) => λ _ => (),
                 buffer(_) => λ _ => (le_refl(_), le_refl(_)),
                 thing(_) => λ _ => (),
-                lanes(_, _) => λ _ => ()
+                lanes(_, _) => λ _ => (),
             }
         }
 
         // ## Which says more
+
         fn new_some<A>(a, b: Option<A>) → Bool {
             match a {
                 None => false,
                 Some(_) => match b {
                     None => true,
-                    Some(_) => false
-                }
+                    Some(_) => false,
+                },
             }
         }
 
@@ -199,10 +215,12 @@ namespace Native {
                 owning(_) => λ _ _ => false,
                 buffer(_) => λ a b => leb(Succ(b.least), a.least) || new_some(a.most, b.most),
                 thing(_) => λ _ _ => false,
-                lanes(_, _) => λ _ _ => false
+                lanes(_, _) => λ _ _ => false,
             }
         }
 
-        fn facts() → Property { Property::mk(Fact, λ t a v => FactIs(t)(a, v), no_fact, λ t v => no_fact_right(t)(v), λ t a b => both_facts(t)(a, b), λ t a b v i j => both_facts_right(t)(a, b, v, i, j), λ t a => only_value(t)(a), λ t a v i => only_value_right(t)(a, v, i), λ t v => exact(t)(v), λ t v => exact_right(t)(v), λ t a b => says_more(t)(a, b)) }
+        fn facts() → Property {
+            Property::mk(Fact, λ t a v => FactIs(t)(a, v), no_fact, λ t v => no_fact_right(t)(v), λ t a b => both_facts(t)(a, b), λ t a b v i j => both_facts_right(t)(a, b, v, i, j), λ t a => only_value(t)(a), λ t a v i => only_value_right(t)(a, v, i), λ t v => exact(t)(v), λ t v => exact_right(t)(v), λ t a b => says_more(t)(a, b))
+        }
     }
 }

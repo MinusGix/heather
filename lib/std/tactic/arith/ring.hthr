@@ -22,18 +22,18 @@ inductive RingExpr {
 // A product of powers of atoms, in the order of the atoms and with no exponent 0.
 inductive RingMono {
     MOne,
-    MPow(atom, exponent: ℕ, rest: RingMono)
+    MPow(atom, exponent: ℕ, rest: RingMono),
 }
 
 inductive RingPoly {
     PZero,
-    PTerm(coeff: Int, mono: RingMono, rest: RingPoly)
+    PTerm(coeff: Int, mono: RingMono, rest: RingPoly),
 }
 
 inductive RingOrder {
     RLess,
     RSame,
-    RMore
+    RMore,
 }
 
 // Of two monomials the greater one has the greater exponent at the first atom where
@@ -91,7 +91,12 @@ namespace RingOrder {
         }
     }
 
-    theorem same_then({ P, Q, R: Sort }, o, next: RingOrder, h: o.IfSame(P), g: next.IfSame(Q), both: P → Q → R): o.then(next).IfSame(R) {
+    theorem same_then(
+        { P, Q, R: Sort }, o, next: RingOrder,
+        h: o.IfSame(P),
+        g: next.IfSame(Q),
+        both: P → Q → R,
+    ): o.then(next).IfSame(R) {
         match o {
             RLess => h,
             RSame => same_map(next, g, both(h)),
@@ -145,7 +150,8 @@ namespace RingMono {
     fn mul_into(i, a: ℕ, mul_m: RingMono → RingMono, n: RingMono) → RingMono {
         match n generalizing (i, a, mul_m) {
             MOne => MPow(i, a, mul_m(MOne)),
-            MPow(j, b, ns) with (ih) => mul_step(RingOrder::of_nats(i, j), i, a, j, b, mul_m(MPow(j, b, ns)), ih(i, a, mul_m), mul_m(ns)),
+            MPow(j, b, ns) with (ih) =>
+                mul_step(RingOrder::of_nats(i, j), i, a, j, b, mul_m(MPow(j, b, ns)), ih(i, a, mul_m), mul_m(ns)),
         }
     }
 
@@ -186,7 +192,8 @@ namespace RingPoly {
     fn add_into(c: Int, m: RingMono, add_p: RingPoly → RingPoly, q: RingPoly) → RingPoly {
         match q generalizing (c, m, add_p) {
             PZero => PTerm(c, m, add_p(PZero)),
-            PTerm(d, n, r) with (ih) => add_step(RingOrder::of_monos(m, n), c, m, d, n, add_p(PTerm(d, n, r)), ih(c, m, add_p), add_p(r)),
+            PTerm(d, n, r) with (ih) =>
+                add_step(RingOrder::of_monos(m, n), c, m, d, n, add_p(PTerm(d, n, r)), ih(c, m, add_p), add_p(r)),
         }
     }
 
@@ -286,10 +293,10 @@ namespace RingMono<K: CommRing> {
     theorem mul_mul_comm(x, y, z, w: K): (x * y) * (z * w) ≈ (x * z) * (y * w) {
         calc {
             (x * y) * (z * w) ≈ x * (y * (z * w)) := K.mul_assoc(x, y, z * w),
-            ≈ x * ((y * z) * w) := K.mul_congr(K.refl(x), K.symm(K.mul_assoc(y, z, w))),
-            ≈ x * ((z * y) * w) := K.mul_congr(K.refl(x), K.mul_congr(K.mul_comm(y, z), K.refl(w))),
-            ≈ x * (z * (y * w)) := K.mul_congr(K.refl(x), K.mul_assoc(z, y, w)),
-            ≈ (x * z) * (y * w) := K.symm(K.mul_assoc(x, z, y * w)),
+            _ ≈ x * ((y * z) * w) := K.mul_congr(K.refl(x), K.symm(K.mul_assoc(y, z, w))),
+            _ ≈ x * ((z * y) * w) := K.mul_congr(K.refl(x), K.mul_congr(K.mul_comm(y, z), K.refl(w))),
+            _ ≈ x * (z * (y * w)) := K.mul_congr(K.refl(x), K.mul_assoc(z, y, w)),
+            _ ≈ (x * z) * (y * w) := K.symm(K.mul_assoc(x, z, y * w)),
         }
     }
 
@@ -308,15 +315,13 @@ namespace RingMono<K: CommRing> {
 
 namespace RingMono<K: CommRing>({ xs: List<K> }) {
     theorem value_mul_step(
-        o: RingOrder,
-        i, a, j, b: ℕ,
-        { less, more, same: RingMono },
-        { u, v: K },
+        o: RingOrder, i, a, j, b: ℕ, { less, more, same: RingMono }, { u, v: K },
         hl: less.value(xs) ≈ u * (power(RingExpr::atom(j, xs), b) * v),
         hm: more.value(xs) ≈ (power(RingExpr::atom(i, xs), a) * u) * v,
         hs: same.value(xs) ≈ u * v,
         ij: o.IfSame((i = j)),
-    ): mul_step(o, i, a, j, b, less, more, same).value(xs) ≈ (power(RingExpr::atom(i, xs), a) * u) * (power(RingExpr::atom(j, xs), b) * v)
+    ):
+        mul_step(o, i, a, j, b, less, more, same).value(xs) ≈ (power(RingExpr::atom(i, xs), a) * u) * (power(RingExpr::atom(j, xs), b) * v)
     {
         let x := power(RingExpr::atom(i, xs), a);
         let y := power(RingExpr::atom(j, xs), b);
@@ -325,7 +330,8 @@ namespace RingMono<K: CommRing>({ xs: List<K> }) {
             RSame => {
                 have ij: i = j := ij;
                 let z := power(RingExpr::atom(i, xs), b);
-                have both: power(RingExpr::atom(i, xs), a + b) * same.value(xs) ≈ (x * u) * (z * v) := K.trans(K.mul_congr(power_add(_, a, b), hs), mul_mul_comm(x, z, u, v));
+                have both: power(RingExpr::atom(i, xs), a + b) * same.value(xs) ≈ (x * u) * (z * v) :=
+                    K.trans(K.mul_congr(power_add(_, a, b), hs), mul_mul_comm(x, z, u, v));
                 K.trans(both, K.same_of_eq(map_eq(λ k => (x * u) * (power(RingExpr::atom(k, xs), b) * v), i, j, ij)))
             },
             RMore => K.trans(K.mul_congr(K.refl(y), hm), mul_left_comm(y, x * u, v)),
@@ -333,16 +339,14 @@ namespace RingMono<K: CommRing>({ xs: List<K> }) {
     }
 
     theorem value_mul_into(
-        i, a: ℕ,
-        m: RingMono,
-        mul_m: RingMono → RingMono,
+        i, a: ℕ, m: RingMono, mul_m: RingMono → RingMono,
         ih: ∀ n: RingMono, mul_m(n).value(xs) ≈ m.value(xs) * n.value(xs),
         n: RingMono,
-    ): mul_into(i, a, mul_m, n).value(xs) ≈ MPow(i, a, m).value(xs) * n.value(xs)
-    {
+    ): mul_into(i, a, mul_m, n).value(xs) ≈ MPow(i, a, m).value(xs) * n.value(xs) {
         match n {
             MOne => K.trans(K.mul_congr(K.refl(_), ih(MOne)), K.symm(K.mul_assoc(_, _, _))),
-            MPow(j, b, r) with (more) => value_mul_step(RingOrder::of_nats(i, j), i, a, j, b, ih(MPow(j, b, r)), more, ih(r), RingOrder::same_nats(i, j)),
+            MPow(j, b, r) with (more) =>
+                value_mul_step(RingOrder::of_nats(i, j), i, a, j, b, ih(MPow(j, b, r)), more, ih(r), RingOrder::same_nats(i, j)),
         }
     }
 
@@ -364,7 +368,9 @@ namespace RingPoly<K: CommRing> {
 }
 
 namespace RingPoly<K: CommRing>({ xs: List<K> }) {
-    theorem value_term(c: Int, m: RingMono, p: RingPoly): term(c, m, p).value(xs) ≈ K.of_int(c) * m.value(xs) + p.value(xs) {
+    theorem value_term(c: Int, m: RingMono, p: RingPoly):
+        term(c, m, p).value(xs) ≈ K.of_int(c) * m.value(xs) + p.value(xs)
+    {
         let y := p.value(xs);
         match c {
             OfNat(n) => match n {
@@ -383,25 +389,20 @@ namespace RingPoly<K: CommRing>({ xs: List<K> }) {
         let w := m.value(xs);
         calc {
             term(iadd(c, d), m, p).value(xs) ≈ K.of_int(iadd(c, d)) * w + p.value(xs) := value_term(iadd(c, d), m, p),
-            ≈ (a + b) * w + (u + v) := K.add_congr(K.mul_congr(K.of_int_add(c, d), K.refl(w)), h),
-            ≈ (a * w + b * w) + (u + v) := K.add_congr(K.add_mul(a, b, w), K.refl(u + v)),
-            ≈ (a * w + u) + (b * w + v) := K.add_add_comm(a * w, b * w, u, v),
+            _ ≈ (a + b) * w + (u + v) := K.add_congr(K.mul_congr(K.of_int_add(c, d), K.refl(w)), h),
+            _ ≈ (a * w + b * w) + (u + v) := K.add_congr(K.add_mul(a, b, w), K.refl(u + v)),
+            _ ≈ (a * w + u) + (b * w + v) := K.add_add_comm(a * w, b * w, u, v),
         }
     }
 
     theorem value_add_step(
-        o: RingOrder,
-        c: Int,
-        m: RingMono,
-        d: Int,
-        n: RingMono,
-        { less, more, same: RingPoly },
-        { u, v: K },
+        o: RingOrder, c: Int, m: RingMono, d: Int, n: RingMono, { less, more, same: RingPoly }, { u, v: K },
         hl: less.value(xs) ≈ u + (K.of_int(d) * n.value(xs) + v),
         hm: more.value(xs) ≈ (K.of_int(c) * m.value(xs) + u) + v,
         hs: same.value(xs) ≈ u + v,
         mn: o.IfSame((m = n)),
-    ): add_step(o, c, m, d, n, less, more, same).value(xs) ≈ (K.of_int(c) * m.value(xs) + u) + (K.of_int(d) * n.value(xs) + v)
+    ):
+        add_step(o, c, m, d, n, less, more, same).value(xs) ≈ (K.of_int(c) * m.value(xs) + u) + (K.of_int(d) * n.value(xs) + v)
     {
         let x := K.of_int(c) * m.value(xs);
         let y := K.of_int(d) * n.value(xs);
@@ -416,14 +417,10 @@ namespace RingPoly<K: CommRing>({ xs: List<K> }) {
     }
 
     theorem value_add_into(
-        c: Int,
-        m: RingMono,
-        p: RingPoly,
-        add_p: RingPoly → RingPoly,
+        c: Int, m: RingMono, p: RingPoly, add_p: RingPoly → RingPoly,
         ih: ∀ q: RingPoly, add_p(q).value(xs) ≈ p.value(xs) + q.value(xs),
         q: RingPoly,
-    ): add_into(c, m, add_p, q).value(xs) ≈ PTerm(c, m, p).value(xs) + q.value(xs)
-    {
+    ): add_into(c, m, add_p, q).value(xs) ≈ PTerm(c, m, p).value(xs) + q.value(xs) {
         match q {
             PZero => K.trans(K.add_congr(K.refl(_), ih(PZero)), K.symm(K.add_assoc(_, _, _))),
             PTerm(d, n, r) with (more) =>
@@ -446,14 +443,16 @@ namespace RingPoly<K: CommRing>({ xs: List<K> }) {
                 let w := m.value(xs);
                 calc {
                     K.of_int(int_neg(c)) * w + r.neg().value(xs) ≈ -a * w + -r.value(xs) := K.add_congr(K.mul_congr(K.of_int_neg(c), K.refl(w)), ih),
-                    ≈ -(a * w) + -r.value(xs) := K.add_congr(K.neg_mul(a, w), K.refl(_)),
-                    ≈ -(a * w + r.value(xs)) := K.symm(K.neg_add(a * w, r.value(xs))),
+                    _ ≈ -(a * w) + -r.value(xs) := K.add_congr(K.neg_mul(a, w), K.refl(_)),
+                    _ ≈ -(a * w + r.value(xs)) := K.symm(K.neg_add(a * w, r.value(xs))),
                 }
             },
         }
     }
 
-    theorem value_scale(c: Int, m: RingMono, q: RingPoly): scale(c, m, q).value(xs) ≈ (K.of_int(c) * m.value(xs)) * q.value(xs) {
+    theorem value_scale(c: Int, m: RingMono, q: RingPoly):
+        scale(c, m, q).value(xs) ≈ (K.of_int(c) * m.value(xs)) * q.value(xs)
+    {
         let x := K.of_int(c) * m.value(xs);
         match q {
             PZero => K.symm(K.mul_zero(x)),
@@ -474,8 +473,8 @@ namespace RingPoly<K: CommRing>({ xs: List<K> }) {
                 let x := K.of_int(c) * m.value(xs);
                 calc {
                     scale(c, m, q).add(r.mul(q)).value(xs) ≈ scale(c, m, q).value(xs) + r.mul(q).value(xs) := value_add(_, _),
-                    ≈ x * z + r.value(xs) * z := K.add_congr(value_scale(c, m, q), ih),
-                    ≈ (x + r.value(xs)) * z := K.symm(K.add_mul(x, r.value(xs), z)),
+                    _ ≈ x * z + r.value(xs) * z := K.add_congr(value_scale(c, m, q), ih),
+                    _ ≈ (x + r.value(xs)) * z := K.symm(K.add_mul(x, r.value(xs), z)),
                 }
             },
         }
@@ -504,7 +503,11 @@ namespace RingExpr<K: CommRing>({ xs: List<K> }) {
     }
 
     // `d` is known to be 0, and `a - b` has the same normal form.
-    theorem same_with(a, b, d: RingExpr, hd: d.value(xs) ≈ 0, h: RSub(a, b).norm() = d.norm()): a.value(xs) ≈ b.value(xs) {
+    theorem same_with(
+        a, b, d: RingExpr,
+        hd: d.value(xs) ≈ 0,
+        h: RSub(a, b).norm() = d.norm(),
+    ): a.value(xs) ≈ b.value(xs) {
         K.eq_of_sub(K.trans(same_of_norm(RSub(a, b), d, h), hd))
     }
 
@@ -521,6 +524,7 @@ namespace RingExpr<K: CommRing>({ xs: List<K> }) {
 }
 
 // ## How a term is read
+
 //
 // `expr` says what `x` is made of, and the entries of `xs` are its unknown parts.
 // Each instance reads one operation, the last one that fits comes first, and
@@ -541,20 +545,34 @@ namespace RingExpr<K: CommRing>({ xs: List<K> }) {
 
     inst fn reads_one → Reads<K>(xs, 1) { Reads::mk(RConst(OfNat(1)), K.refl(1)) }
 
-    inst fn reads_add({ x, y: K }, inst a: Reads<K>(xs, x), inst b: Reads<K>(xs, y)) → Reads<K>(xs, x + y) { Reads::mk(RAdd(a.expr, b.expr), K.add_congr(a.means, b.means)) }
+    inst fn reads_add({ x, y: K }, inst a: Reads<K>(xs, x), inst b: Reads<K>(xs, y)) → Reads<K>(xs, x + y) {
+        Reads::mk(RAdd(a.expr, b.expr), K.add_congr(a.means, b.means))
+    }
 
-    inst fn reads_mul({ x, y: K }, inst a: Reads<K>(xs, x), inst b: Reads<K>(xs, y)) → Reads<K>(xs, x * y) { Reads::mk(RMul(a.expr, b.expr), K.mul_congr(a.means, b.means)) }
+    inst fn reads_mul({ x, y: K }, inst a: Reads<K>(xs, x), inst b: Reads<K>(xs, y)) → Reads<K>(xs, x * y) {
+        Reads::mk(RMul(a.expr, b.expr), K.mul_congr(a.means, b.means))
+    }
 
-    inst fn reads_neg({ x: K }, inst a: Reads<K>(xs, x)) → Reads<K>(xs, -x) { Reads::mk(RNeg(a.expr), K.neg_congr(a.means)) }
+    inst fn reads_neg({ x: K }, inst a: Reads<K>(xs, x)) → Reads<K>(xs, -x) {
+        Reads::mk(RNeg(a.expr), K.neg_congr(a.means))
+    }
 
     // Numbers, and numbers with an unknown in them.
     inst fn reads_of_int({ c: Int }) → Reads<K>(xs, K.of_int(c)) { Reads::mk(RConst(c), K.refl(_)) }
 
-    inst fn reads_of_nat_add({ m, n: ℕ }, inst a: Reads<K>(xs, K.of_nat(m)), inst b: Reads<K>(xs, K.of_nat(n))) → Reads<K>(xs, K.of_nat(m + n)) {
+    inst fn reads_of_nat_add(
+        { m, n: ℕ },
+        inst a: Reads<K>(xs, K.of_nat(m)),
+        inst b: Reads<K>(xs, K.of_nat(n)),
+    ) → Reads<K>(xs, K.of_nat(m + n)) {
         Reads::mk(RAdd(a.expr, b.expr), K.trans(K.add_congr(a.means, b.means), K.symm(K.of_nat_add(m, n))))
     }
 
-    inst fn reads_of_nat_mul({ m, n: ℕ }, inst a: Reads<K>(xs, K.of_nat(m)), inst b: Reads<K>(xs, K.of_nat(n))) → Reads<K>(xs, K.of_nat(m * n)) {
+    inst fn reads_of_nat_mul(
+        { m, n: ℕ },
+        inst a: Reads<K>(xs, K.of_nat(m)),
+        inst b: Reads<K>(xs, K.of_nat(n)),
+    ) → Reads<K>(xs, K.of_nat(m * n)) {
         Reads::mk(RMul(a.expr, b.expr), K.trans(K.mul_congr(a.means, b.means), K.symm(K.of_nat_mul(m, n))))
     }
 
@@ -565,24 +583,48 @@ namespace RingExpr<K: CommRing>({ xs: List<K> }) {
     inst fn reads_of_nat({ n: ℕ }) → Reads<K>(xs, K.of_nat(n)) { Reads::mk(RConst(OfNat(n)), K.count_eq(n)) }
 
     // An exponent is written out as far as it is known.
-    inst fn reads_pow_mul({ x: K }, { m, n: ℕ }, inst a: Reads<K>(xs, (x ^ n) ^ m)) → Reads<K>(xs, x ^ (m * n)) { Reads::mk(a.expr, K.trans(a.means, K.symm(K.pow_mul(x, m, n)))) }
+    inst fn reads_pow_mul({ x: K }, { m, n: ℕ }, inst a: Reads<K>(xs, (x ^ n) ^ m)) → Reads<K>(xs, x ^ (m * n)) {
+        Reads::mk(a.expr, K.trans(a.means, K.symm(K.pow_mul(x, m, n))))
+    }
 
-    inst fn reads_pow_add({ x: K }, { m, n: ℕ }, inst a: Reads<K>(xs, x ^ m), inst b: Reads<K>(xs, x ^ n)) → Reads<K>(xs, x ^ (m + n)) {
+    inst fn reads_pow_add(
+        { x: K },
+        { m, n: ℕ },
+        inst a: Reads<K>(xs, x ^ m),
+        inst b: Reads<K>(xs, x ^ n),
+    ) → Reads<K>(xs, x ^ (m + n)) {
         Reads::mk(RMul(a.expr, b.expr), K.trans(K.mul_congr(a.means, b.means), K.symm(K.pow_add(x, m, n))))
     }
 
-    inst fn reads_pow_succ({ x: K }, { n: ℕ }, inst a: Reads<K>(xs, x ^ n), inst b: Reads<K>(xs, x)) → Reads<K>(xs, x ^ Succ(n)) { Reads::mk(RMul(a.expr, b.expr), K.mul_congr(a.means, b.means)) }
+    inst fn reads_pow_succ(
+        { x: K },
+        { n: ℕ },
+        inst a: Reads<K>(xs, x ^ n),
+        inst b: Reads<K>(xs, x),
+    ) → Reads<K>(xs, x ^ Succ(n)) {
+        Reads::mk(RMul(a.expr, b.expr), K.mul_congr(a.means, b.means))
+    }
 
     inst fn reads_pow_zero({ x: K }) → Reads<K>(xs, x ^ 0) { Reads::mk(RConst(OfNat(1)), K.refl(1)) }
 
     // From the terms to what was read, and back. The expressions `d` and `e` are what
     // `a` and `b` compute to. So a kernel compares expressions, and not their values.
-    theorem read_same({ x, y: K }, a: Reads<K>(xs, x), b: Reads<K>(xs, y), d, e: RingExpr, ha: a.expr = d, hb: b.expr = e, h: x ≈ y): d.value(xs) ≈ e.value(xs) {
+    theorem read_same(
+        { x, y: K }, a: Reads<K>(xs, x), b: Reads<K>(xs, y), d, e: RingExpr,
+        ha: a.expr = d,
+        hb: b.expr = e,
+        h: x ≈ y,
+    ): d.value(xs) ≈ e.value(xs) {
         rw(-ha, -hb);
         K.trans(a.means, K.trans(h, K.symm(b.means)))
     }
 
-    theorem same_of_reads({ x, y: K }, a: Reads<K>(xs, x), b: Reads<K>(xs, y), d, e: RingExpr, ha: a.expr = d, hb: b.expr = e, h: d.value(xs) ≈ e.value(xs)): x ≈ y {
+    theorem same_of_reads(
+        { x, y: K }, a: Reads<K>(xs, x), b: Reads<K>(xs, y), d, e: RingExpr,
+        ha: a.expr = d,
+        hb: b.expr = e,
+        h: d.value(xs) ≈ e.value(xs),
+    ): x ≈ y {
         have back: a.expr.value(xs) ≈ b.expr.value(xs) := {
             rw(ha, hb);
             h
@@ -592,6 +634,7 @@ namespace RingExpr<K: CommRing>({ xs: List<K> }) {
 }
 
 // # Natural numbers
+
 // ℕ has no `-`, so it is no ring. But an expression without `-` has the same value in
 // `Int`, and a number is known by its value there.
 inductive NatExpr {
@@ -700,11 +743,13 @@ namespace NatExpr {
                 },
             },
             NAdd(a, b) with (ha, hb) => {
-                have parts: iadd(a.int_value(xs), b.int_value(xs)) = iadd(OfNat(a.value(xs)), OfNat(b.value(xs))) := by rw(ha, hb);
+                have parts: iadd(a.int_value(xs), b.int_value(xs)) = iadd(OfNat(a.value(xs)), OfNat(b.value(xs))) :=
+                    by rw(ha, hb);
                 parts
             },
             NMul(a, b) with (ha, hb) => {
-                have parts: imul(a.int_value(xs), b.int_value(xs)) = imul(OfNat(a.value(xs)), OfNat(b.value(xs))) := by rw(ha, hb);
+                have parts: imul(a.int_value(xs), b.int_value(xs)) = imul(OfNat(a.value(xs)), OfNat(b.value(xs))) :=
+                    by rw(ha, hb);
                 parts
             },
         }
@@ -721,6 +766,7 @@ namespace NatExpr {
     }
 
     // ## How a number is read
+
     class Reads(xs: List<ℕ>, x: ℕ) {
         expr: NatExpr,
         means: expr.value(xs) = x,
@@ -745,14 +791,26 @@ namespace NatExpr {
         Reads::mk(NAdd(NConst(1), a.expr), parts)
     }
 
-    inst fn reads_pow_mul({ xs: List<ℕ> }, { x, m, n: ℕ }, inst a: Reads(xs, (x ^ m) ^ n)) → Reads(xs, x ^ (m * n)) { Reads::mk(a.expr, a.means.trans(pow_mul(x, m, n).symm)) }
+    inst fn reads_pow_mul({ xs: List<ℕ> }, { x, m, n: ℕ }, inst a: Reads(xs, (x ^ m) ^ n)) → Reads(xs, x ^ (m * n)) {
+        Reads::mk(a.expr, a.means.trans(pow_mul(x, m, n).symm))
+    }
 
-    inst fn reads_pow_add({ xs: List<ℕ> }, { x, m, n: ℕ }, inst a: Reads(xs, x ^ m), inst b: Reads(xs, x ^ n)) → Reads(xs, x ^ (m + n)) {
+    inst fn reads_pow_add(
+        { xs: List<ℕ> },
+        { x, m, n: ℕ },
+        inst a: Reads(xs, x ^ m),
+        inst b: Reads(xs, x ^ n),
+    ) → Reads(xs, x ^ (m + n)) {
         have parts: a.expr.value(xs) * b.expr.value(xs) = x ^ m * x ^ n := by rw(a.means, b.means);
         Reads::mk(NMul(a.expr, b.expr), parts.trans(pow_add(x, m, n).symm))
     }
 
-    inst fn reads_pow_succ({ xs: List<ℕ> }, { x, n: ℕ }, inst a: Reads(xs, x ^ n), inst b: Reads(xs, x)) → Reads(xs, x ^ Succ(n)) {
+    inst fn reads_pow_succ(
+        { xs: List<ℕ> },
+        { x, n: ℕ },
+        inst a: Reads(xs, x ^ n),
+        inst b: Reads(xs, x),
+    ) → Reads(xs, x ^ Succ(n)) {
         have parts: a.expr.value(xs) * b.expr.value(xs) = x ^ n * x := by rw(a.means, b.means);
         Reads::mk(NMul(a.expr, b.expr), parts)
     }
@@ -762,12 +820,22 @@ namespace NatExpr {
     inst fn reads_number({ xs: List<ℕ> }, { n: ℕ }) → Reads(xs, n) { Reads::mk(NConst(n), Refl()) }
 
     // From the numbers to what was read, and back.
-    theorem read_same(xs: List<ℕ>, x, y: ℕ, a: Reads(xs, x), b: Reads(xs, y), d, e: NatExpr, ha: a.expr = d, hb: b.expr = e, h: x = y): d.value(xs) = e.value(xs) {
+    theorem read_same(
+        xs: List<ℕ>, x, y: ℕ, a: Reads(xs, x), b: Reads(xs, y), d, e: NatExpr,
+        ha: a.expr = d,
+        hb: b.expr = e,
+        h: x = y,
+    ): d.value(xs) = e.value(xs) {
         rw(-ha, -hb);
         a.means.trans(h.trans(b.means.symm))
     }
 
-    theorem same_of_reads(xs: List<ℕ>, x, y: ℕ, a: Reads(xs, x), b: Reads(xs, y), d, e: NatExpr, ha: a.expr = d, hb: b.expr = e, h: d.value(xs) = e.value(xs)): x = y {
+    theorem same_of_reads(
+        xs: List<ℕ>, x, y: ℕ, a: Reads(xs, x), b: Reads(xs, y), d, e: NatExpr,
+        ha: a.expr = d,
+        hb: b.expr = e,
+        h: d.value(xs) = e.value(xs),
+    ): x = y {
         have back: a.expr.value(xs) = b.expr.value(xs) := {
             rw(ha, hb);
             h

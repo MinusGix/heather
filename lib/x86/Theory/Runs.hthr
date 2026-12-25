@@ -24,7 +24,7 @@ namespace MemEvent {
             fetch(_, _) => false,
             prefetch(_) => false,
             walkRead(_, _) => false,
-            walkUpdate(_) => false
+            walkUpdate(_) => false,
         }
     }
 }
@@ -42,14 +42,16 @@ namespace Label {
             tick(_) => None,
             timer(_, _) => None,
             shootdown(_) => None,
-            silent => None
+            silent => None,
         }
     }
 }
 
 namespace ReadAhead {
     // No bytes are held, and a read ahead cannot miss a flag in a shared byte.
-    fn unused(shared: PAddr → Bool, x: ReadAhead) → Bool { x.reads.isEmpty() && (! x.marked.any(λ y => shared(y.addr))) }
+    fn unused(shared: PAddr → Bool, x: ReadAhead) → Bool {
+        x.reads.isEmpty() && (! x.marked.any(λ y => shared(y.addr)))
+    }
 }
 
 namespace ProcessorEvent {
@@ -69,7 +71,7 @@ namespace ProcessorEvent {
             raise(_) => false,
             interrupt(_) => false,
             speculative(_) => false,
-            evict => false
+            evict => false,
         }
     }
 
@@ -88,7 +90,7 @@ namespace ProcessorEvent {
             receive(_) => false,
             commit(_, _) => false,
             speculative(_) => false,
-            evict => false
+            evict => false,
         }
     }
 }
@@ -100,7 +102,7 @@ namespace Label {
         match (later, earlier) {
             (processor(i, e), processor(j, f)) => e.moves() && (bne(i, j) || (! f.blocks())),
             (processor(_, e), _) => e.moves(),
-            (_, _) => false
+            (_, _) => false,
         }
     }
 }
@@ -108,5 +110,5 @@ namespace Label {
 // The orders reached by moving an element ahead of one that it `passes`.
 inductive Reordered<α>(passes: (later, earlier: α) → Bool, xs: List<α>): List<α> → Sort {
     same: Reordered(passes, xs, xs),
-    swap(before: List<α>, x, y: α, after: List<α>, start: Reordered(passes, xs, before ++ [x, y, ..after]), allowed: passes(y, x)): Reordered(passes, xs, before ++ [y, x, ..after])
+    swap(before: List<α>, x, y: α, after: List<α>, start: Reordered(passes, xs, before ++ [x, y, ..after]), allowed: passes(y, x)): Reordered(passes, xs, before ++ [y, x, ..after]),
 }

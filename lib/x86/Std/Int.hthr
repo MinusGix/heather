@@ -10,7 +10,7 @@ namespace Int {
             (OfNat(m), OfNat(n)) => m.ble(n),
             (OfNat(m), NegSucc(n)) => false,
             (NegSucc(m), OfNat(n)) => true,
-            (NegSucc(m), NegSucc(n)) => n.ble(m)
+            (NegSucc(m), NegSucc(n)) => n.ble(m),
         }
     }
 
@@ -19,23 +19,23 @@ namespace Int {
     fn neg_of_nat(n: ℕ) → Int {
         match n {
             0 => OfNat(0),
-            k + 1 => NegSucc(k)
+            k + 1 => NegSucc(k),
         }
     }
 }
 
 instance Add<Int> {
-    add := iadd
+    add := iadd,
 }
 
 instance Sub<Int> {
-    sub := isub
+    sub := isub,
 }
 
 instance Mul<Int> {
-    mul := imul
+    mul := imul,
 }
 
 instance Mod<Int> {
-    rem := imod
+    rem := imod,
 }

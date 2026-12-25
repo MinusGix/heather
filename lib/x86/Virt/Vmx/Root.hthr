@@ -36,7 +36,7 @@ namespace VmxRoot {
         match i {
             privileged(k) => k.runWith(access),
             confidential(tdcall) => Fault::ud,
-            _ => i.dispatch()
+            _ => i.dispatch(),
         }
     }
 }

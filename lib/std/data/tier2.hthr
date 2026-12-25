@@ -60,9 +60,17 @@ export import self::hash::xor_filter;
 // Closed computations exercise the shared representations across modules.
 fn tier2_values() → List<ℕ> { [1, 2, 4] }
 
-theorem tier2_range_sum(): seg_query(add, 0, seg_from_list(add, 0, tier2_values()), 0, 2) = (FenwickTree::of(tier2_values())).prefix(2) { Refl() }
+theorem tier2_range_sum():
+    seg_query(add, 0, seg_from_list(add, 0, tier2_values()), 0, 2) = FenwickTree::of(tier2_values()).prefix(2)
+{
+    Refl()
+}
 
-theorem tier2_store_reuse(): store_get(store_put(slot_alloc(slot_remove(slot_alloc(slot_empty<ℕ>(), 1).fst, SlotKey::mk(0, 0)), 2).fst, SlotKey::mk(0, 0), 3), SlotKey::mk(0, 1)) = Some(2) { Refl() }
+theorem tier2_store_reuse():
+    store_get(store_put(slot_alloc(slot_remove(slot_alloc(slot_empty<ℕ>(), 1).fst, SlotKey::mk(0, 0)), 2).fst, SlotKey::mk(0, 0), 3), SlotKey::mk(0, 1)) = Some(2)
+{
+    Refl()
+}
 
 theorem tier2_union_chain(): uf_connected(uf_union(uf_union(uf_new(3), 0, 1), 1, 2), 0, 2) { Refl() }
 

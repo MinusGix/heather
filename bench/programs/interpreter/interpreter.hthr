@@ -3,7 +3,13 @@
 import std::word;
 import std::data::list::buffer;
 
-fn interpreter(code: List<u32>, registers: List<u64>, n, steps: u64, fits: n.toNat() <= code.len(), all: 256 <= registers.len()) → List<u64> {
+fn interpreter(
+    code: List<u32>,
+    registers: List<u64>,
+    n, steps: u64,
+    fits: n.toNat() <= code.len(),
+    all: 256 <= registers.len(),
+) → List<u64> {
     let mut r := Buffer::mk(registers, all);
     let mut at: u64 := 0;
     let mut left := steps;

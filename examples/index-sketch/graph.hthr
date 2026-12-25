@@ -8,23 +8,28 @@ import std::data::list::mem;
 import std::tactic::ground;
 
 // # Numbers in the data, places for the reader
+
 // An edge is a number, and the graph knows that each is inside. Who reads an edge gets a place.
 struct Node<A> {
     item: A,
-    next: List<ℕ>
+    next: List<ℕ>,
 }
 
 fn Links<A>(nodes: List<Node<A>>) → Sort { ∀ node ∈ nodes, ∀ k ∈ node.next, k < nodes.len() }
 
 struct Graph<A> {
     nodes: List<Node<A>>,
-    links: ∥Links(nodes)∥
+    links: ∥Links(nodes)∥,
 }
 
 theorem Links::none<A>: Links(Nil<Node<A>>) { λ _ there => match there {} }
 
 // The longer list has room for the edges of before.
-theorem Links::push<A>({ nodes: List<Node<A>> }, { node: Node<A> }, links: Links(nodes), new: ∀ k ∈ node.next, k < nodes.len()): Links(nodes.push(node)) {
+theorem Links::push<A>(
+    { nodes: List<Node<A>> }, { node: Node<A> },
+    links: Links(nodes),
+    new: ∀ k ∈ node.next, k < nodes.len(),
+): Links(nodes.push(node)) {
     λ x there k edge => match Mem::append.mp(there) {
         Inl(old) => {
             have inside := links(x, old, k, edge);
@@ -35,11 +40,15 @@ theorem Links::push<A>({ nodes: List<Node<A>> }, { node: Node<A> }, links: Links
             have inside := new(k, edge);
             by omega
         },
-        Inr(Inr(none)) => match none {}
+        Inr(Inr(none)) => match none {},
     }
 }
 
-theorem Links::set<A>({ nodes: List<Node<A>> }, { node: Node<A> }, { i: Index(nodes) }, links: Links(nodes), new: ∀ k ∈ node.next, k < nodes.len()): Links(nodes.set(i, node)) {
+theorem Links::set<A>(
+    { nodes: List<Node<A>> }, { node: Node<A> }, { i: Index(nodes) },
+    links: Links(nodes),
+    new: ∀ k ∈ node.next, k < nodes.len(),
+): Links(nodes.set(i, node)) {
     λ x there k edge => {
         let ⟨at, _, found⟩ := mem_to_nth(_, _, there);
         have inside: k < nodes.len() := if here: at = i.at {
@@ -47,7 +56,9 @@ theorem Links::set<A>({ nodes: List<Node<A>> }, { node: Node<A> }, { i: Index(no
             have same: x = node := by ground(found, nth_update_here(nodes, i.at, λ _ => node, nodes[i], i.found));
             rw(same) in edge;
             new(k, edge)
-        } else { links(x, nth_mem(_, at, _, (nth_update_other(nodes, i.at, λ _ => node, at, here)).symm.trans(found)), k, edge) };
+        } else {
+            links(x, nth_mem(_, at, _, nth_update_other(nodes, i.at, λ _ => node, at, here).symm.trans(found)), k, edge)
+        };
         by omega
     }
 }
@@ -55,7 +66,8 @@ theorem Links::set<A>({ nodes: List<Node<A>> }, { node: Node<A> }, { i: Index(no
 fn List::places<A>(xs: List<A>, ks: List<ℕ>, inside: ∥∀ k ∈ ks, k < xs.len()∥) → List<Index(xs)> {
     match ks {
         [] => [],
-        [k, ..rest] => [xs.place(k, squash_map(inside, λ all => (List::each_cons.mp(all)).left)), ..xs.places(rest, squash_map(inside, λ all => (List::each_cons.mp(all)).right))]
+        [k, ..rest] =>
+            [xs.place(k, squash_map(inside, λ all => List::each_cons.mp(all).left)), ..xs.places(rest, squash_map(inside, λ all => List::each_cons.mp(all).right))],
     }
 }
 
@@ -63,7 +75,9 @@ namespace Graph<A> {
     fn empty() → Graph<A> { Graph { nodes: [], links: Links::none } }
 
     // Where one can go from `i`
-    fn next(g: Graph<A>, i: Index(g.nodes)) → List<Index(g.nodes)> { g.nodes.places(g.nodes[i].next, squash_map(g.links, λ all => all(_, i.mem))) }
+    fn next(g: Graph<A>, i: Index(g.nodes)) → List<Index(g.nodes)> {
+        g.nodes.places(g.nodes[i].next, squash_map(g.links, λ all => all(_, i.mem)))
+    }
 
     // A new node, with edges to nodes that are there
     fn add(g: Graph<A>, item: A, next: List<Index(g.nodes)>) → Graph<A> {
@@ -91,7 +105,7 @@ fn Graph::walk<A>(g: Graph<A>, from: Index(g.nodes), steps: ℕ) → Index(g.nod
             [to, .._] => {
                 here := to;
             },
-            [] => {}
+            [] => {},
         }
     }
     here
@@ -110,10 +124,11 @@ fn ring → Graph<ℕ> {
 theorem goes_round: ((ring.nodes)[(ring.walk(ring.nodes.place(0), 2))]).item = 20 { Refl() }
 
 // # Edges that know only how many nodes there are
+
 // The number of nodes doesn't depend on the list, so an edge can be a place below it. Then no `links` is needed.
 struct Below(n: ℕ) {
     at: ℕ,
-    inside: ∥at < n∥
+    inside: ∥at < n∥,
 }
 
 theorem Below::below({ n: ℕ }, k: Below(n)): k.at < n { k.inside }
@@ -122,13 +137,13 @@ register omega Below::below;
 
 struct Counted::Node<A>(n: ℕ) {
     item: A,
-    next: List<Below(n)>
+    next: List<Below(n)>,
 }
 
 struct Counted<A> {
     count: ℕ,
     nodes: List<Counted::Node<A>(count)>,
-    whole: ∥nodes.len() = count∥
+    whole: ∥nodes.len() = count∥,
 }
 
 fn Counted::read<A>(g: Counted<A>, k: Below(g.count)) → Counted::Node<A>(g.count) {

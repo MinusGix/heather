@@ -27,7 +27,7 @@ struct CDFrame<T> {
 
 struct CDMark<T> {
     before: CDFrame<T>,
-    decision: ℕ
+    decision: ℕ,
 }
 
 struct CDState<T, E> {
@@ -40,7 +40,9 @@ struct CDState<T, E> {
     jumps: ℕ,
 }
 
-fn cd_insert<T, E>(s: CDState<T, E>, c: List<ℕ>, e: CDEntry<E>) → CDState<T, E> { s with { watch = watch_insert(s.watch, s.next, c), next = Succ(s.next), log = [e, ..s.log] } }
+fn cd_insert<T, E>(s: CDState<T, E>, c: List<ℕ>, e: CDEntry<E>) → CDState<T, E> {
+    s with { watch = watch_insert(s.watch, s.next, c), next = Succ(s.next), log = [e, ..s.log] }
+}
 
 fn set_watch<T, E>(s: CDState<T, E>, w: CDWatch) → CDState<T, E> { s with { watch = w } }
 
@@ -51,7 +53,8 @@ fn cd_load<T, E>(cs: List<List<ℕ>>, i: ℕ, s: CDState<T, E>) → CDState<T, E
         [] => s,
         [c, ..t] with (ih) => {
             let d := cd_unique(c, vacant<Bool>);
-            let next := choose(same(c.len(), d.len()), set_watch(s, watch_insert(s.watch, i, c)), cd_insert(s, d, CDAddition<E>(s.next, d, [i])));
+            let next :=
+                choose(same(c.len(), d.len()), set_watch(s, watch_insert(s.watch, i, c)), cd_insert(s, d, CDAddition<E>(s.next, d, [i])));
             ih(Succ(i), next)
         },
     }
@@ -93,7 +96,7 @@ inductive CDResult<T, E> {
 fn cd_advance<T, E>(next: Option<CDState<T, E>>) → CDResult<T, E> {
     match next {
         None => CDError,
-        Some(t) => CDContinue(t)
+        Some(t) => CDContinue(t),
     }
 }
 
@@ -114,7 +117,7 @@ fn singleton<A>(xs: List<A>) → Bool {
         [] => false,
         [x, ..t] => match t {
             [] => true,
-            [y, ..ys] => false
+            [y, ..ys] => false,
         },
     }
 }
@@ -166,7 +169,7 @@ fn cd_unset(ids: List<ℕ>, a: NatMap<Bool>) → Option<ℕ> {
         [] => None,
         [i, ..t] with (ih) => match a(i) {
             None => Some(i),
-            Some(_) => ih
+            Some(_) => ih,
         },
     }
 }
@@ -208,7 +211,9 @@ fn cd_run<T, E>(fuel: ℕ, s: CDState<T, E>, th: CDTheory<T, E>, vars: List<ℕ>
     }
 }
 
-theorem exhausted<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, vars: List<ℕ>): cd_run(0, s, th, vars) = CDLimit(s) { Refl() }
+theorem exhausted<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, vars: List<ℕ>): cd_run(0, s, th, vars) = CDLimit(s) {
+    Refl()
+}
 
 theorem preserve_log<T, E>(s: CDState<T, E>, w: CDWatch): set_watch(s, w).log = s.log { Refl() }
 

@@ -58,11 +58,12 @@ namespace Processor {
         readApic: Answer(p, cpu, isRam, c, Req::readApic, c.apic, ProcessorEvent::tau, c),
         writeApic(f: Apic → Apic): Answer(p, cpu, isRam, c, Req::writeApic(f), (), ProcessorEvent::tau, c with { apic = f(c.apic) }),
         platform(q: PlatformReq, a: q.Ans()): Answer(p, cpu, isRam, c, Req::platform(q), a, ProcessorEvent::platform(q, a), c),
-        virt(q: VirtReq): Answer(p, cpu, isRam, c, Req::virt(q), Processor::answerVirt(c, isRam, q), ProcessorEvent::tau, c)
+        virt(q: VirtReq): Answer(p, cpu, isRam, c, Req::virt(q), Processor::answerVirt(c, isRam, q), ProcessorEvent::tau, c),
     }
 
     inductive Step(isa: Isa, p: Profile, cpu: CpuModel, isRam: PAddr → Bool, c: Processor): ProcessorEvent → Processor → Sort {
         // ## Executing
+
         // Begin the next instruction.
         start(ready: c.status = Status::ready): Step(isa, p, cpu, isRam, c, ProcessorEvent::tau, Processor::enter(c, isa, cpu, EntryPoint::instruction)),
         // Answer the request it waits for.
@@ -78,6 +79,7 @@ namespace Processor {
         // A wait may end at any time.
         wake(masked: Bool, waiting: c.status = Status::stopped(Stop::waiting(masked))): Step(isa, p, cpu, isRam, c, ProcessorEvent::tau, c with { status = Status::ready }),
         // ## Exceptions and interrupts
+
         // Give up the computation and begin to deliver its exception.
         raise(entry: EntryPoint, e: Exception, raised: c.status = Status::running(entry, Prog::exit(Exit::raise(e)))): Step(isa, p, cpu, isRam, c, ProcessorEvent::raise(e), Processor::enter(c with { readAhead = None }, isa, cpu, EntryPoint::exception(e))),
         // Between computations, accept an interrupt, INIT or a startup signal.
@@ -88,6 +90,7 @@ namespace Processor {
         // for the signal blocks INIT. SDM 3C 28.2.
         lose(page: Bits(8), allowed: p.allows(Choice::startupLost), early: (c.apic.initPending && (! c.regs.virt.inVmxGuest())) = true): Step(isa, p, cpu, isRam, c, ProcessorEvent::receive(ApicSignal::sipi(page)), c),
         // ## Speculation
+
         // Read or mark a page-table entry unasked.
         walk(e: MemEvent, m: Mmu, fill: Mmu::Fill(p, cpu, Regs::paging(c.regs), c.mmu, e, m)): Step(isa, p, cpu, isRam, c, ProcessorEvent::speculative(e), c with { mmu = m }),
         // Mark a page dirty for a write that still waits for its translation. Early reads survive a
@@ -100,7 +103,7 @@ namespace Processor {
         // Copy a byte of code before it is needed.
         prefetch(a: PAddr, allowed: p.allows(Choice::staleCode), code: Mmu::mayHoldCode(p, isRam, Regs::paging(c.regs), c.mmu, a)): Step(isa, p, cpu, isRam, c, ProcessorEvent::speculative(MemEvent::prefetch(a)), c),
         // Touch a control structure of a virtual machine.
-        lease(e: MemEvent, c': Processor, used: Processor::useLease(c, e) = Some(c')): Step(isa, p, cpu, isRam, c, ProcessorEvent::speculative(e), c')
+        lease(e: MemEvent, c': Processor, used: Processor::useLease(c, e) = Some(c')): Step(isa, p, cpu, isRam, c, ProcessorEvent::speculative(e), c'),
     }
 }
 
@@ -115,7 +118,7 @@ namespace Platform {
         portIn(port: Port, v: port.Value()): Serve(_, cfg, s, i, PlatformReq::portIn(port), v, s),
         portOut(port: Port, v: port.Value()): Serve(_, cfg, s, i, PlatformReq::portOut(port, v), (), s),
         random(v: Option<Bits(64)>): Serve(_, cfg, s, i, PlatformReq::random, v, s),
-        clock: Serve(_, cfg, s, i, PlatformReq::clock, s.time.get(i), s)
+        clock: Serve(_, cfg, s, i, PlatformReq::clock, s.time.get(i), s),
     }
 }
 
@@ -125,7 +128,7 @@ namespace Machine {
         alone(e: ProcessorEvent, isLocal: e.isLocal()): Serve(_, cfg, M, s, i, e, s),
         memory(e: ProcessorEvent, x: MemEvent, m: Mem, access: e.access() = Some(x), served: M(s.mem, (Agent::processor(i), Some(x)), m)): Serve(_, cfg, M, s, i, e, s with { mem = m }),
         platform(q: PlatformReq, a: q.Ans(), t: Platform(n), served: Platform::Serve(_, cfg, s.platform, i, q, a, t)): Serve(_, cfg, M, s, i, ProcessorEvent::platform(q, a), s with { platform = t }),
-        receive(before, after: List<Fin(n) × ApicSignal>, m: ApicSignal, sent: s.platform.inFlight = before ++ [(i, m), ..after], inTurn: Platform::mayArrive(cfg, before, i, m)): Serve(_, cfg, M, s, i, ProcessorEvent::receive(m), s with { platform = s.platform with { inFlight = before ++ after } })
+        receive(before, after: List<Fin(n) × ApicSignal>, m: ApicSignal, sent: s.platform.inFlight = before ++ [(i, m), ..after], inTurn: Platform::mayArrive(cfg, before, i, m)): Serve(_, cfg, M, s, i, ProcessorEvent::receive(m), s with { platform = s.platform with { inFlight = before ++ after } }),
     }
 
     inductive Step<Mem>(n: ℕ, isa: Isa, cfg: Config(n), M: MemorySystem(Fin(n), Mem), s: Machine<Mem>(n)): Label(n) → Machine<Mem>(n) → Sort {
@@ -146,11 +149,13 @@ namespace Machine {
         // A processor that the shootdown does not concern goes on undisturbed.
         skipShootdown(before, after: List<PendingShootdown(n)>, x: PendingShootdown(n), sent: s.platform.shootdowns = before ++ [x, ..after], allowed: cfg.profile.allows(Processor::skippedUnder(s.processors.get(x.target), x.request)), bystander: Processor::bystander(s.processors.get(x.target), x), issuer: Machine::ShootdownOrdered<_>(_, cfg, M, s, x, x.issuer)): Step(_, isa, cfg, M, s, Label::shootdown(x), s with { platform = s.platform with { shootdowns = before ++ after } }),
         // The translations expire first, and the rest follows in a second step.
-        splitShootdown(before, after: List<PendingShootdown(n)>, x: PendingShootdown(n), sent: s.platform.shootdowns = before ++ [x, ..after], allowed: cfg.profile.allows(Choice::invlpgbSplits), first: x.expired = false, issuer: Machine::ShootdownOrdered<_>(_, cfg, M, s, x, x.issuer)): Step(_, isa, cfg, M, s, Label::shootdown(x), s.splitShootdown(x, before ++ after))
+        splitShootdown(before, after: List<PendingShootdown(n)>, x: PendingShootdown(n), sent: s.platform.shootdowns = before ++ [x, ..after], allowed: cfg.profile.allows(Choice::invlpgbSplits), first: x.expired = false, issuer: Machine::ShootdownOrdered<_>(_, cfg, M, s, x, x.issuer)): Step(_, isa, cfg, M, s, Label::shootdown(x), s.splitShootdown(x, before ++ after)),
     }
 }
 
 namespace Step {
     // The machine for an instruction set.
-    fn machine({ n: ℕ }, isa: Isa, cfg: Config(n)) → Lts(Label(n), X86Machine(n)) { Machine::Step<_>(_, isa, cfg, Memory::x86Memory(cfg.profile)) }
+    fn machine({ n: ℕ }, isa: Isa, cfg: Config(n)) → Lts(Label(n), X86Machine(n)) {
+        Machine::Step<_>(_, isa, cfg, Memory::x86Memory(cfg.profile))
+    }
 }

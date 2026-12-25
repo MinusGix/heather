@@ -44,11 +44,14 @@ namespace XrstorInfo {
     // Forget the components that are no longer as the restore left them. AMD does not count MXCSR
     // with the SSE registers, as in the standard layout.
     fn unmodified(view: XsaveView, r: Regs, last: XrstorInfo) → XrstorInfo {
-        let format := if view.cpu.hasQuirk(Quirk::mxcsrSavedApart) { XsaveFormat::standard } else { XsaveFormat::ofBits(last.xcompBv) };
+        let format :=
+            if view.cpu.hasQuirk(Quirk::mxcsrSavedApart) { XsaveFormat::standard } else { XsaveFormat::ofBits(last.xcompBv) };
         {
-            let same: Mode → XsaveComponent → Bool := λ mode => XsaveComponent::agrees(view with { format = format, mode = mode }, r, Regs::withXsaveState(r, last.result));
+            let same: Mode → XsaveComponent → Bool :=
+                λ mode => XsaveComponent::agrees(view with { format = format, mode = mode }, r, Regs::withXsaveState(r, last.result));
             {
-                let kept: Mode → Bits(64) → Bits(64) := λ mode set => XsaveComponent::toBits(List::filter(same(mode), XsaveComponent::among(set)));
+                let kept: Mode → Bits(64) → Bits(64) :=
+                    λ mode set => XsaveComponent::toBits(List::filter(same(mode), XsaveComponent::among(set)));
                 {
                     let narrow := kept(Mode::compat32, last.components >> 32);
                     last with { components = kept(view.mode, last.components) | (narrow << 32) }
@@ -59,7 +62,9 @@ namespace XrstorInfo {
 
     // Without CR4.OSFXSR, a later save may miss that FXRSTOR loaded MXCSR with 1F80H.
     // SDM 2A FXRSTOR.
-    fn afterFxrstor(r: Regs, last: XrstorInfo) → XrstorInfo { if r.cr4.osfxsr || bne(r.mxcsr.toBits(), Mxcsr::initial.toBits()) { last } else { last with { result = last.result with { mxcsr = r.mxcsr } } } }
+    fn afterFxrstor(r: Regs, last: XrstorInfo) → XrstorInfo {
+        if r.cr4.osfxsr || bne(r.mxcsr.toBits(), Mxcsr::initial.toBits()) { last } else { last with { result = last.result with { mxcsr = r.mxcsr } } }
+    }
 }
 
 namespace StateInstr {
@@ -72,11 +77,14 @@ namespace StateInstr {
         let fast := r.efer.ffxsr && Regs::in64BitMode(r) && beq(r.cpl, Segment::ring0);
         let wide := (! fast) && (r.cr4.osfxsr || (<- Sem::showsIf(Choice::fxsaveWithoutSseFree, ! r.cr4.osfxsr)));
         let registers := if wide { [XsaveComponent::x87, XsaveComponent::sse] } else { [XsaveComponent::x87] };
-        let controls := if (<- Sem::showsIf(Choice::fxsaveWithoutSseFree, ! r.cr4.osfxsr)) { [] } else { [XsaveComponent::sse] };
+        let controls :=
+            if (<- Sem::showsIf(Choice::fxsaveWithoutSseFree, ! r.cr4.osfxsr)) { [] } else { [XsaveComponent::sse] };
         Sem::pure(List::flatMap(XsaveComponent::fields(view), registers) ++ view.looseFields(controls))
     }
 
-    fn touchLegacy(a: Address, kind: AccessKind) → Sem(Unit) { Area::touchSmallArea(a, kind, XsaveOffsets::headerStart, [(XsaveOffsets::headerStart - 1, 1), (0, 1)]) }
+    fn touchLegacy(a: Address, kind: AccessKind) → Sem(Unit) {
+        Area::touchSmallArea(a, kind, XsaveOffsets::headerStart, [(XsaveOffsets::headerStart - 1, 1), (0, 1)])
+    }
 
     // MXCSR, and perhaps what lies before it, is checked before the rest unless `mxcsrCheckFree`.
     fn execFxrstor(pointers: Size32Up, a: Address) → Sem(Unit) {
@@ -86,7 +94,8 @@ namespace StateInstr {
             // The tags may be read before MXCSR.
             <- ReadWrite::locatePart(a, 4, 4, AccessKind::read).void().maybe();
             let upwards <- Sem::showsIf(Choice::accessesReorder, (<- Sem::quirk(Quirk::areaProbedUpwards)));
-            let early: ℕ → Bool := λ k => beq(k, XsaveOffsets::mxcsrStart) || (upwards && blt(k, XsaveOffsets::mxcsrStart));
+            let early: ℕ → Bool :=
+                λ k => beq(k, XsaveOffsets::mxcsrStart) || (upwards && blt(k, XsaveOffsets::mxcsrStart));
             Sem::unlessShown(Choice::mxcsrCheckFree, Sem::forM(λ c => Sem::when(early(c.offset), XsaveField::load(a, c).void()), fields))
         };
         <- Area::restoreFields(false, probe, Area::loadedFrom(a, fields));
@@ -94,7 +103,9 @@ namespace StateInstr {
     }
 
     // The choice under which an area is checked in any order.
-    fn areaDoubt(supervisor: Bool) → Choice { if supervisor { Choice::supervisorAreaChecksFree } else { Choice::areaChecksFree } }
+    fn areaDoubt(supervisor: Bool) → Choice {
+        if supervisor { Choice::supervisorAreaChecksFree } else { Choice::areaChecksFree }
+    }
 
     // The components the instruction may act on.
     fn enabledComponents(supervisor: Bool, a: Address) → Sem(Bits(64)) {
@@ -119,17 +130,25 @@ namespace StateInstr {
         Area::dropAny(XsaveComponent::agrees(view, r, Regs::xsaveInitial(r)), ks)
     }
 
-    fn areaAddress(a: Address) → Sem(Bits(64)) { Sem::pure(Segmentation::untag((<- Sem::regs), (<- ReadWrite::linearStart(a)))) }
+    fn areaAddress(a: Address) → Sem(Bits(64)) {
+        Sem::pure(Segmentation::untag((<- Sem::regs), (<- ReadWrite::linearStart(a))))
+    }
 
     // A component may be skipped if the last restore was from this area and still lists it.
-    fn modifiedSince(view: XsaveView, a: Address, ks: List<XsaveComponent>, u: Option<XrstorInfo>) → Sem(List<XsaveComponent>) {
+    fn modifiedSince(
+        view: XsaveView,
+        a: Address,
+        ks: List<XsaveComponent>,
+        u: Option<XrstorInfo>,
+    ) → Sem(List<XsaveComponent>) {
         match u {
             None => Sem::pure(ks),
             Some(last) => {
-                let same := beq(last.cpl, (<- Sem::regs).cpl) && beq(last.inGuest, (<- Sem::regs).virt.inGuest()) && beq(last.address, (<- areaAddress(a))) && beq(last.xcompBv, view.format.toBits());
+                let same :=
+                    beq(last.cpl, (<- Sem::regs).cpl) && beq(last.inGuest, (<- Sem::regs).virt.inGuest()) && beq(last.address, (<- areaAddress(a))) && beq(last.xcompBv, view.format.toBits());
                 let listed := if view.mode.is64Bit() { last.components } else { last.components >> 32 };
                 Area::dropAny(λ k => same && k.isIn(listed), ks)
-            }
+            },
         }
     }
 }
@@ -140,16 +159,21 @@ namespace SaveOp {
             xsave => XsaveFormat::standard,
             xsaveopt => XsaveFormat::standard,
             xsavec => XsaveFormat::compacted(requested),
-            xsaves => XsaveFormat::compacted(requested)
+            xsaves => XsaveFormat::compacted(requested),
         }
     }
 
-    fn written(view: XsaveView, a: Address, requested, used: List<XsaveComponent>, v: SaveOp) → Sem(List<XsaveComponent>) {
+    fn written(
+        view: XsaveView,
+        a: Address,
+        requested, used: List<XsaveComponent>,
+        v: SaveOp,
+    ) → Sem(List<XsaveComponent>) {
         match v {
             xsave => Sem::pure(requested),
             xsavec => Sem::pure(used),
             xsaveopt => { StateInstr::modifiedSince(view, a, used, (<- Sem::regs).xrstorInfo) },
-            xsaves => { StateInstr::modifiedSince(view, a, used, (<- Sem::regs).xrstorInfo) }
+            xsaves => { StateInstr::modifiedSince(view, a, used, (<- Sem::regs).xrstorInfo) },
         }
     }
 
@@ -157,10 +181,11 @@ namespace SaveOp {
     // when it skips them.
     fn looseFields(view: XsaveView, requested, skipped: List<XsaveComponent>, u: SaveOp) → List<XsaveField> {
         match u {
-            xsaves => if view.cpu.hasQuirk(Quirk::mxcsrSavedApart) && skipped.contains(XsaveComponent::sse) { [XsaveField::mxcsr(view.cpu)] } else { [] },
+            xsaves =>
+                if view.cpu.hasQuirk(Quirk::mxcsrSavedApart) && skipped.contains(XsaveComponent::sse) { [XsaveField::mxcsr(view.cpu)] } else { [] },
             xsave => view.looseFields(requested),
             xsaveopt => view.looseFields(requested),
-            xsavec => view.looseFields(requested)
+            xsavec => view.looseFields(requested),
         }
     }
 }
@@ -170,14 +195,15 @@ namespace StateInstr {
     fn headerWrites(a: Address, requested, used: Bits(64), u: XsaveFormat) → Sem(List<AreaWrite>) {
         match u {
             standard => Sem::pure([AreaWrite(offset = XsaveOffsets::headerStart, bytes = 0, perform = λ _ => { Sem::when((<- Sem::usually(Choice::areaChecksFree, (<- Sem::quirk(Quirk::areaProbedUpwards)))), Sem::whenShown(Choice::partialStoreOnFault, ReadWrite::locatePart(a, XsaveOffsets::headerStart, 8, AccessKind::read).void())) }), AreaWrite(offset = XsaveOffsets::headerStart, bytes = 8, perform = λ loc => {
-                let again := { Access::loadAs(Atomicity::bytewise, 64, (<- ReadWrite::locatePart(a, XsaveOffsets::headerStart, 8, AccessKind::read))) };
+                let again :=
+                    { Access::loadAs(Atomicity::bytewise, 64, (<- ReadWrite::locatePart(a, XsaveOffsets::headerStart, 8, AccessKind::read))) };
                 let old <- if (<- Sem::shows(Choice::partialStoreOnFault)) { again } else { Access::loadAs(Atomicity::bytewise, 64, loc) };
                 Access::storeAs(Atomicity::bytewise, StoreKind::plain, loc, (old & (requested.complement())) | used)
             })]),
             compacted(present) => {
                 let format := XsaveFormat::compacted(present).toBits();
                 Sem::pure((<- Area::valueWrites(XsaveOffsets::headerStart, 8, Bits::zext(512, used))) ++ (<- Area::valueWrites(XsaveOffsets::headerStart + 8, 8, Bits::zext(512, format))))
-            }
+            },
         }
     }
 }
@@ -187,18 +213,25 @@ namespace XsaveComponent {
     // state is clear, since tracing is off.
     fn anyWrites(view: XsaveView, k: XsaveComponent) → Sem(List<AreaWrite>) {
         let start := XsaveComponent::start(view, k);
-        Area::dropAny(λ x => bne(x.offset, start), List::map(λ i => AreaWrite(offset = start + (8 * i), bytes = 8, perform = λ loc => {
-            let x <- Sem::anyBits(64);
-            Access::storeAs(Atomicity::bytewise, StoreKind::plain, loc, if beq(k, XsaveComponent::pt) && beq(i, 0) { x.setBit(0, false) } else { x })
-        }), List::range(view.cpu.componentSize(k.number()) / 8)))
+        Area::dropAny(λ x => bne(x.offset, start), List::map(
+            λ i => AreaWrite(offset = start + (8 * i), bytes = 8, perform = λ loc => {
+                let x <- Sem::anyBits(64);
+                Access::storeAs(Atomicity::bytewise, StoreKind::plain, loc, if beq(k, XsaveComponent::pt) && beq(i, 0) { x.setBit(0, false) } else { x })
+            }),
+            List::range(view.cpu.componentSize(k.number()) / 8),
+        ))
     }
 }
 
 namespace StateInstr {
-    fn movesMxcsr(compacted: Bool, set: Bits(64)) → Bool { XsaveComponent::sse.isIn(set) || ((! compacted) && XsaveComponent::avx.isIn(set)) }
+    fn movesMxcsr(compacted: Bool, set: Bits(64)) → Bool {
+        XsaveComponent::sse.isIn(set) || ((! compacted) && XsaveComponent::avx.isIn(set))
+    }
 
     // The first byte that these components use, up to the header.
-    fn firstUsed(used: Bits(64), format: XsaveFormat) → ℕ { if XsaveComponent::x87.isIn(used) { 0 } else if movesMxcsr(format.isCompacted(), used) { XsaveOffsets::mxcsrStart } else { XsaveOffsets::headerStart } }
+    fn firstUsed(used: Bits(64), format: XsaveFormat) → ℕ {
+        if XsaveComponent::x87.isIn(used) { 0 } else if movesMxcsr(format.isCompacted(), used) { XsaveOffsets::mxcsrStart } else { XsaveOffsets::headerStart }
+    }
 }
 
 namespace SaveOp {
@@ -206,9 +239,10 @@ namespace SaveOp {
     fn probedEnd(view: XsaveView, requested, live: Bits(64), u: SaveOp) → ℕ {
         match u {
             xsave => view.extent(requested),
-            xsaveopt => if beq(live, requested) { view.extent(live) } else { XsaveComponent::start(view, XsaveComponent::tiledata) },
+            xsaveopt =>
+                if beq(live, requested) { view.extent(live) } else { XsaveComponent::start(view, XsaveComponent::tiledata) },
             xsavec => view.extent(live),
-            xsaves => view.extent(live)
+            xsaves => view.extent(live),
         }
     }
 }
@@ -243,7 +277,9 @@ namespace StateInstr {
     fn namesCompacted(header: Bits(512)) → Bool { header.bit(127) }
 
     // Word `k` of the header, in its place.
-    fn headerWord(a: Address, k: ℕ) → Sem(Bits(512)) { Sem::pure((<- Area::loadPart(a, XsaveOffsets::headerStart + (8 * k), 8)) << (64 * k)) }
+    fn headerWord(a: Address, k: ℕ) → Sem(Bits(512)) {
+        Sem::pure((<- Area::loadPart(a, XsaveOffsets::headerStart + (8 * k), 8)) << (64 * k))
+    }
 
     // The second word, which may be refused at once if it names a component that is not enabled.
     fn formatWord(doubt: Choice, enabled: Bits(64), a: Address) → Sem(Bits(512)) {
@@ -263,7 +299,7 @@ namespace StateInstr {
             compacted(present) => {
                 <- Fault::gpIf((beq(op, RestoreOp::xrstor) && (! (<- Sem::cpu).has(Feature::xsavec))) || (! present.subsetOf(enabled)));
                 Fault::gpIf((! xstateBv(header).subsetOf(present)) || bne(header >> 128, bv(0, 512)))
-            }
+            },
         }
     }
 }
@@ -309,11 +345,15 @@ namespace StateInstr {
         let present := if compacted { xcompBv(header) } else { enabled };
         let read := if compacted { loaded } else { requested };
         <- Area::probeArea(doubt, a, AccessKind::read, size, 1, [], [size - 1, firstUsed(requested & present, view.format)]);
-        let whole := compacted || (<- Sem::shows(Choice::headerTailChecked)) || (<- Sem::usually(doubt, (<- Sem::quirk(Quirk::headerReadWhole))));
-        let check := Sem::parAll(List::map(λ x => {
-            let word <- Order::loadLate((<- Order::orLoad(headerWord(a), x)), headerWord(a, x.fst));
-            checkHeader(op, enabled, header | word, view.format)
-        }, List::take(if whole { 6 } else { 1 }, pair.fst)));
+        let whole :=
+            compacted || (<- Sem::shows(Choice::headerTailChecked)) || (<- Sem::usually(doubt, (<- Sem::quirk(Quirk::headerReadWhole))));
+        let check := Sem::parAll(List::map(
+            λ x => {
+                let word <- Order::loadLate((<- Order::orLoad(headerWord(a), x)), headerWord(a, x.fst));
+                checkHeader(op, enabled, header | word, view.format)
+            },
+            List::take(if whole { 6 } else { 1 }, pair.fst),
+        ));
         let moved := movesMxcsr(compacted, read);
         let load: ℕ → Sem(RegUpdate) := λ _ => XsaveField::load(a, XsaveField::mxcsr(view.cpu));
         let kept <- Sem::parUnder(Choice::loadsReorder, check, Order::loadAhead(Choice::loadsReorder, load, if moved { [0] } else { [] }));
@@ -324,7 +364,8 @@ namespace StateInstr {
         let late := if beq(op, RestoreOp::xrstors) { doubt } else { Choice::mxcsrCheckFree };
         <- Sem::when((<- Sem::usuallyIf(late, early, moved)), mxcsr.void());
         let ks := XsaveComponent::among(requested);
-        let sources := List::flatMap(λ k => List::map(λ c => (c, if moved && beq(c.offset, XsaveOffsets::mxcsrStart) { mxcsr } else { k.source(a, header.bit(k.number()), c) }), XsaveComponent::fields(view, k)), ks);
+        let sources :=
+            List::flatMap(λ k => List::map(λ c => (c, if moved && beq(c.offset, XsaveOffsets::mxcsrStart) { mxcsr } else { k.source(a, header.bit(k.number()), c) }), XsaveComponent::fields(view, k)), ks);
         <- Area::restoreFields(ks.contains(XsaveComponent::tiledata), Sem::pure(()), sources ++ List::map(λ x => (x, mxcsr), view.looseFields(ks)));
         noteRestore(view, a, requested, loaded)
     }
@@ -334,14 +375,18 @@ namespace StateInstr {
         let r <- Sem::regs;
         let c <- Sem::cpu;
         let enabled := r.xcr0.toBits();
-        if beq(index, bv(0, 32)) { Sem::pure(enabled) } else {
+        if beq(index, bv(0, 32)) {
+            Sem::pure(enabled)
+        } else {
             <- Fault::gpIf(bne(index, bv(1, 32)) || (! c.has(Feature::xgetbvInUse)));
             Sem::pure(XsaveComponent::toBits((<- inUse(XsaveView(cpu = c, mode = Regs::mode(r), pointers = Size32Up::b64, format = XsaveFormat::compacted(enabled)), XsaveComponent::among(enabled)))))
         }
     }
 
     // Clear all but the low `n` bits of the registers that VEX can name.
-    fn vzero(n: ℕ) → Sem(Unit) { Sem::forM(VecOperand::keepLowBits(n), List::map(Bits::ofNat(5), List::range(Regs::mode((<- Sem::regs)).lowVectors()))) }
+    fn vzero(n: ℕ) → Sem(Unit) {
+        Sem::forM(VecOperand::keepLowBits(n), List::map(Bits::ofNat(5), List::range(Regs::mode((<- Sem::regs)).lowVectors())))
+    }
 
     // Upper halves that are enabled again may have been cleared meanwhile. APM 4 1.2.2.
     fn setXcr0(x: Xcr0) → Sem(Unit) {
@@ -354,8 +399,10 @@ namespace StateInstr {
         match x {
             ldmxcsr(src) => { Sem::modifyRegs((<- Fields::parseMxcsr((<- ReadWrite::readMem(Size::b32, src))))) },
             vldmxcsr(src) => { Sem::modifyRegs((<- Fields::parseMxcsr((<- ReadWrite::readMem(Size::b32, src))))) },
-            stmxcsr(dst) => { Access::store((<- ReadWrite::locateMem(dst, 4, AccessKind::write)), (<- Sem::regs).mxcsr.toBits()) },
-            vstmxcsr(dst) => { Access::store((<- ReadWrite::locateMem(dst, 4, AccessKind::write)), (<- Sem::regs).mxcsr.toBits()) },
+            stmxcsr(dst) =>
+                { Access::store((<- ReadWrite::locateMem(dst, 4, AccessKind::write)), (<- Sem::regs).mxcsr.toBits()) },
+            vstmxcsr(dst) =>
+                { Access::store((<- ReadWrite::locateMem(dst, 4, AccessKind::write)), (<- Sem::regs).mxcsr.toBits()) },
             vzeroupper => vzero(128),
             vzeroall => vzero(0),
             emms => Sem::modifyRegs(λ r => r with { x87 = r.x87.withShortTags(bv(0, 8)) }),
@@ -376,7 +423,7 @@ namespace StateInstr {
                 let x <- Fault::orStuck(Xcr0::ofBits(v));
                 <- Fault::gpIf(! x.consistent());
                 setXcr0(x)
-            }
+            },
         }
     }
 }

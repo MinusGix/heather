@@ -17,7 +17,9 @@ class Trans<A>(R: A → A → Sort, S: A → A → Sort, T: A → A → Sort) {
     rel_chain: (x, y, z: A) → R(x, y) → S(y, z) → T(x, z),
 }
 
-inst fn transitive_chain<A>(implicit R: A → A → Sort, inst d: RelTransitive<A>(R)) → Trans<A>(R, R, R) { Trans::mk(d.rel_trans) }
+inst fn transitive_chain<A>(implicit R: A → A → Sort, inst d: RelTransitive<A>(R)) → Trans<A>(R, R, R) {
+    Trans::mk(d.rel_trans)
+}
 
 // Propositions are related by `→` and `↔`.
 inst fn imp_imp() → Trans<Sort>(λ p q => p → q, λ p q => p → q, λ p q => p → q) { Trans::mk(λ p q r f g x => g(f(x))) }

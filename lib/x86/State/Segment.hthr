@@ -25,7 +25,7 @@ record Selector {
     // Indexes the local table rather than the global one.
     isLocal: Bool,
     // The requested privilege level.
-    rpl: Bits(2)
+    rpl: Bits(2),
 }
 
 namespace Selector {
@@ -51,7 +51,7 @@ inductive CodeSize {
     code16,
     code32,
     code64,
-    reserved
+    reserved,
 }
 
 namespace CodeSize {
@@ -60,13 +60,13 @@ namespace CodeSize {
             code16 => 0,
             code32 => 1,
             code64 => 2,
-            reserved => 3
+            reserved => 3,
         }
     }
 }
 
 instance DecidableEq<CodeSize> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 inductive SegmentKind {
@@ -75,7 +75,7 @@ inductive SegmentKind {
     // Conforming code runs at its caller's privilege level.
     codeSegment(size: CodeSize, readable, conforming: Bool),
     // `big` selects 32-bit rather than 16-bit stack offsets.
-    dataSegment(big, writable, expandsDown: Bool)
+    dataSegment(big, writable, expandsDown: Bool),
 }
 
 record Segment {
@@ -87,7 +87,7 @@ record Segment {
     dpl: Bits(2),
     // Bits 40 to 55 of the descriptor, less those that the fields above hold. All 16 if a host
     // loaded an unusable or system segment. A host can read them back.
-    spareBits: Bits(16)
+    spareBits: Bits(16),
 }
 
 namespace Segment {
@@ -100,19 +100,29 @@ namespace Segment {
 
     fn granularBit → Bits(16) { bv(0x8000, 16) }
 
-    fn null(rpl: Bits(2)) → Segment { Segment(selector = Selector::null(rpl), base = bv(0, 64), limit = bv(0, 32), kind = SegmentKind::unusable, dpl = rpl, spareBits = bv(0, 16)) }
+    fn null(rpl: Bits(2)) → Segment {
+        Segment(selector = Selector::null(rpl), base = bv(0, 64), limit = bv(0, 32), kind = SegmentKind::unusable, dpl = rpl, spareBits = bv(0, 16))
+    }
 
     // Starts at address 0 and has the largest limit.
-    fn flat(kind: SegmentKind, s: Selector, dpl: Bits(2)) → Segment { Segment(selector = s, base = bv(0, 64), limit = Bits::allOnes(32), kind = kind, dpl = dpl, spareBits = accessedBit | granularBit) }
+    fn flat(kind: SegmentKind, s: Selector, dpl: Bits(2)) → Segment {
+        Segment(selector = s, base = bv(0, 64), limit = Bits::allOnes(32), kind = kind, dpl = dpl, spareBits = accessedBit | granularBit)
+    }
 
-    fn flatCode64(s: Selector, dpl: Bits(2)) → Segment { flat(SegmentKind::codeSegment(CodeSize::code64, true, false), s, dpl) }
+    fn flatCode64(s: Selector, dpl: Bits(2)) → Segment {
+        flat(SegmentKind::codeSegment(CodeSize::code64, true, false), s, dpl)
+    }
 
-    fn flatCode32(s: Selector, dpl: Bits(2)) → Segment { flat(SegmentKind::codeSegment(CodeSize::code32, true, false), s, dpl) }
+    fn flatCode32(s: Selector, dpl: Bits(2)) → Segment {
+        flat(SegmentKind::codeSegment(CodeSize::code32, true, false), s, dpl)
+    }
 
     fn flatData(s: Selector, dpl: Bits(2)) → Segment { flat(SegmentKind::dataSegment(true, true, false), s, dpl) }
 
     // 64 KB of writable data, as after a reset.
-    fn initial(s: Selector, base: Bits(64)) → Segment { Segment(selector = s, base = base, limit = bv(0xFFFF, 32), kind = SegmentKind::dataSegment(false, true, false), dpl = ring0, spareBits = accessedBit) }
+    fn initial(s: Selector, base: Bits(64)) → Segment {
+        Segment(selector = s, base = base, limit = bv(0xFFFF, 32), kind = SegmentKind::dataSegment(false, true, false), dpl = ring0, spareBits = accessedBit)
+    }
 
     // Every segment in virtual-8086 mode.
     fn v86(s: Selector) → Segment { initial(s, Bits::zext(64, s.toBits().append(bv(0, 4)))) with { dpl = ring3 } }
@@ -120,7 +130,7 @@ namespace Segment {
     fn isCode(s: Segment) → Bool {
         match s.kind {
             codeSegment(_, _, _) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -129,14 +139,14 @@ namespace Segment {
         match s.kind {
             codeSegment(size, _, _) => size,
             dataSegment(big, _, _) => if big { CodeSize::code32 } else { CodeSize::code16 },
-            unusable => CodeSize::code16
+            unusable => CodeSize::code16,
         }
     }
 
     fn conforming(s: Segment) → Bool {
         match s.kind {
             codeSegment(_, _, b) => b,
-            _ => false
+            _ => false,
         }
     }
 
@@ -144,14 +154,14 @@ namespace Segment {
         match s.kind {
             unusable => false,
             codeSegment(_, b, _) => b,
-            dataSegment(_, _, _) => true
+            dataSegment(_, _, _) => true,
         }
     }
 
     fn writable(s: Segment) → Bool {
         match s.kind {
             dataSegment(_, b, _) => b,
-            _ => false
+            _ => false,
         }
     }
 
@@ -159,7 +169,7 @@ namespace Segment {
         match s.kind {
             dataSegment(b, _, _) => b,
             codeSegment(size, _, _) => beq(size, CodeSize::code32) || beq(size, CodeSize::reserved),
-            unusable => false
+            unusable => false,
         }
     }
 
@@ -171,8 +181,9 @@ namespace Segment {
     // The offsets from `first` to `last` are inside the segment.
     fn contains(s: Segment, first, last: ℕ) → Bool {
         match s.kind {
-            dataSegment(big, _, true) => blt(s.limit.toNat(), first) && blt(last, if big { pow(2, 32) } else { pow(2, 16) }),
-            _ => ble(last, s.limit.toNat())
+            dataSegment(big, _, true) =>
+                blt(s.limit.toNat(), first) && blt(last, if big { pow(2, 32) } else { pow(2, 16) }),
+            _ => ble(last, s.limit.toNat()),
         }
     }
 }
@@ -180,13 +191,13 @@ namespace Segment {
 // A table in memory that the processor reads for itself; `limit` is its last offset.
 record SystemTable {
     base: Bits(64),
-    limit: Bits(32)
+    limit: Bits(32),
 }
 
 // A system table whose base and limit software loads directly. SDM 3A 2.4, APM 2 4.6.
 record TableRegister {
     base: Bits(64),
-    limit: Bits(16)
+    limit: Bits(16),
 }
 
 namespace TableRegister {
@@ -198,35 +209,41 @@ record SystemSegment {
     selector: Selector,
     table: SystemTable,
     // Bits 40 to 55 of the descriptor as loaded, before LTR marks it busy. A host can read them.
-    accessRights: Bits(16)
+    accessRights: Bits(16),
 }
 
 namespace SystemSegment {
     fn present(s: SystemSegment) → Bool { s.accessRights.bit(7) }
 
     // A host may have left a code or read-only data segment here.
-    fn readOnly(s: SystemSegment) → Bool { s.accessRights.bit(4) && (s.accessRights.bit(3) || (! s.accessRights.bit(1))) }
+    fn readOnly(s: SystemSegment) → Bool {
+        s.accessRights.bit(4) && (s.accessRights.bit(3) || (! s.accessRights.bit(1)))
+    }
 
     // Loaded from a null selector.
-    fn empty(s: Selector) → SystemSegment { SystemSegment(selector = s, table = SystemTable(base = bv(0, 64), limit = bv(0, 32)), accessRights = bv(0, 16)) }
+    fn empty(s: Selector) → SystemSegment {
+        SystemSegment(selector = s, table = SystemTable(base = bv(0, 64), limit = bv(0, 32)), accessRights = bv(0, 16))
+    }
 }
 
 // A task-state segment. Outside long mode its slots have this size.
 record Tss extends SystemSegment as toSystemSegment {
-    size: Size16To32
+    size: Size16To32,
 }
 
 // The selectors SYSCALL and SYSRET start from, and the entry point outside long mode.
 record Star {
     user: Selector,
     kernel: Selector,
-    legacyEntry: Bits(32)
+    legacyEntry: Bits(32),
 }
 
 namespace Star {
     fn toBits(s: Star) → Bits(64) { s.user.toBits().append(s.kernel.toBits()).append(s.legacyEntry) }
 
-    fn ofBits(x: Bits(64)) → Star { Star(user = Selector::ofBits(x.slice(48, 16)), kernel = Selector::ofBits(x.slice(32, 16)), legacyEntry = x.slice(0, 32)) }
+    fn ofBits(x: Bits(64)) → Star {
+        Star(user = Selector::ofBits(x.slice(48, 16)), kernel = Selector::ofBits(x.slice(32, 16)), legacyEntry = x.slice(0, 32))
+    }
 }
 
 // Where SYSENTER enters the kernel.
@@ -235,5 +252,5 @@ record Sysenter {
     rsp: Bits(64),
     rip: Bits(64),
     // Unused bits above the selector.
-    spare: Bits(16)
+    spare: Bits(16),
 }

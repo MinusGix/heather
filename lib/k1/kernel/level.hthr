@@ -6,24 +6,27 @@ import std::data::store::support;
 fn le(n, m: Nat) → Bool {
     match n generalizing (m) {
         Zero => true,
-        Succ(i) with (ih) => both(match m {
-            Zero => false,
-            Succ(_) => true
-        }, ih(Nat::pred(m))),
+        Succ(i) with (ih) => both(
+            match m {
+                Zero => false,
+                Succ(_) => true,
+            },
+            ih(Nat::pred(m)),
+        ),
     }
 }
 
 fn plus(n, m: Nat) → Nat {
     match m {
         Zero => n,
-        Succ(i) => Succ(plus(n, i))
+        Succ(i) => Succ(plus(n, i)),
     }
 }
 
 fn larger(n, m: Nat) → Nat {
     match le(n, m) {
         true => m,
-        false => n
+        false => n,
     }
 }
 
@@ -32,14 +35,14 @@ fn larger(n, m: Nat) → Nat {
 fn subtract(n, m: Nat) → Nat {
     (|x: Nat| match x {
         Zero => n,
-        Succ(k, ih) => Nat::pred(ih)
+        Succ(k, ih) => Nat::pred(ih),
     })(m)
 }
 
 fn at_most(n, m: Nat) → Bool {
     match subtract(n, m) {
         Zero => true,
-        Succ(_) => false
+        Succ(_) => false,
     }
 }
 
@@ -51,14 +54,14 @@ fn fits_byte(n: Nat) → Bool { at_most(n, 255) }
 // comparison and checked successor independent of the numeric magnitude.
 inductive Digits {
     Done,
-    Digit(low: Nat, high: Digits)
+    Digit(low: Nat, high: Digits),
 }
 
 fn wire_digit(b: Nat, h: Digits) → Digits {
     match h {
         Done => match b {
             Zero => Done,
-            Succ(_) => Digit(b, Done)
+            Succ(_) => Digit(b, Done),
         },
         Digit(_, _) => Digit(b, h),
     }
@@ -77,7 +80,7 @@ fn increment_digits(x: Digits) → Digits {
 fn digits(n: Nat) → Digits {
     match n {
         Zero => Done,
-        Succ(i) with (ih) => increment_digits(ih)
+        Succ(i) with (ih) => increment_digits(ih),
     }
 }
 
@@ -85,13 +88,13 @@ fn compare_digits(x, y: Digits, tie: Bool) → Bool {
     match x generalizing (y, tie) {
         Done => match y {
             Done => tie,
-            Digit(_, _) => true
+            Digit(_, _) => true,
         },
         Digit(a, h) with (go) => match y {
             Done => false,
             Digit(b, k) => go(k, match tie {
                 true => at_most(a, b),
-                false => at_most(Succ(a), b)
+                false => at_most(Succ(a), b),
             }),
         },
     }
@@ -102,7 +105,7 @@ fn fits_width(x: Digits, n: Nat) → Bool {
         Done => true,
         Digit(_, _) with (go) => match n {
             Zero => false,
-            Succ(j) => go(j)
+            Succ(j) => go(j),
         },
     }
 }
@@ -112,7 +115,7 @@ fn times256(n: Nat) → Nat {
         Zero => 0,
         Succ(k) with (ih) => match k {
             Zero => 256,
-            Succ(_) => plus(ih, 256)
+            Succ(_) => plus(ih, 256),
         },
     }
 }
@@ -122,7 +125,7 @@ fn as_nat(x: Digits) → Nat {
         Done => 0,
         Digit(b, h) with (v) => match h {
             Done => b,
-            Digit(_, _) => plus(times256(v), b)
+            Digit(_, _) => plus(times256(v), b),
         },
     }
 }
@@ -203,16 +206,24 @@ fn level_le(l, r: LevelExpr) → Bool {
 
 fn level_eq(l, r: LevelExpr) → Bool { both(level_le(l, r), level_le(r, l)) }
 
-theorem level_eval_max(a, b: LevelExpr, v: Nat → Nat): level_eval(Max(a, b), v) = larger(level_eval(a, v), level_eval(b, v)) { Refl() }
+theorem level_eval_max(a, b: LevelExpr, v: Nat → Nat):
+    level_eval(Max(a, b), v) = larger(level_eval(a, v), level_eval(b, v))
+{
+    Refl()
+}
 
 theorem level_le_max(a, b, c: LevelExpr): level_le(Max(a, b), c) = both(level_le(a, c), level_le(b, c)) { Refl() }
 
-theorem subsumed_floor(): level_eq(Max(Lit(2), Max(Atom(0, digits(1)), Atom(0, digits(2)))), Atom(0, digits(2))) = true { Refl() }
+theorem subsumed_floor():
+    level_eq(Max(Lit(2), Max(Atom(0, digits(1)), Atom(0, digits(2)))), Atom(0, digits(2))) = true
+{
+    Refl()
+}
 
 theorem literal_le_refl(n: Nat): level_le(Lit(n), Lit(n)) = true {
     match n {
         Zero => Refl(),
-        Succ(i) with (ih) => ih
+        Succ(i) with (ih) => ih,
     }
 }
 
@@ -224,12 +235,12 @@ fn add_digits(x, y: Digits, carry: Nat) → Digits {
     match x generalizing (y, carry) {
         Done => match carry {
             Zero => y,
-            Succ(_) => increment_digits(y)
+            Succ(_) => increment_digits(y),
         },
         Digit(a, h) with (go) => match y {
             Done => match carry {
                 Zero => Digit(a, h),
-                Succ(_) => increment_digits(Digit(a, h))
+                Succ(_) => increment_digits(Digit(a, h)),
             },
             Digit(b, k) => match fits_byte(plus(plus(a, b), carry)) {
                 true => Digit(plus(plus(a, b), carry), go(k, 0)),
@@ -250,7 +261,7 @@ fn offset(l: LevelExpr, k: Digits) → LevelExpr {
 
 inductive Levels {
     NoneL,
-    MoreL(l: LevelExpr, tail: Levels)
+    MoreL(l: LevelExpr, tail: Levels),
 }
 
 fn argument(ls: Levels, i: Nat) → LevelExpr {
@@ -258,7 +269,7 @@ fn argument(ls: Levels, i: Nat) → LevelExpr {
         NoneL => Lit(0),
         MoreL(l, _) with (go) => match i {
             Zero => l,
-            Succ(j) => go(j)
+            Succ(j) => go(j),
         },
     }
 }
@@ -275,21 +286,21 @@ fn specialize(l: LevelExpr, ls: Levels) → LevelExpr {
 fn map_levels(ls: Levels, f: LevelExpr → LevelExpr) → Levels {
     match ls {
         NoneL => NoneL,
-        MoreL(l, _) with (rest) => MoreL(f(l), rest)
+        MoreL(l, _) with (rest) => MoreL(f(l), rest),
     }
 }
 
 fn levels_ok(ls: Levels, u: Nat) → Bool {
     match ls {
         NoneL => true,
-        MoreL(l, _) with (rest) => both(level_valid(l, u), rest)
+        MoreL(l, _) with (rest) => both(level_valid(l, u), rest),
     }
 }
 
 fn arity(ls: Levels) → Nat {
     match ls {
         NoneL => 0,
-        MoreL(_, _) with (rest) => Succ(rest)
+        MoreL(_, _) with (rest) => Succ(rest),
     }
 }
 
@@ -297,7 +308,7 @@ fn levels_eq(ls, rs: Levels) → Bool {
     match ls generalizing (rs) {
         NoneL => match rs {
             NoneL => true,
-            _ => false
+            _ => false,
         },
         MoreL(l, _) with (go) => match rs {
             NoneL => false,

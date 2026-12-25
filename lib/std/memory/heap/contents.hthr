@@ -14,30 +14,32 @@ theorem offset_back(i: ℕ): ∀ b <= i, b + index_sub(i, b) = i {
     match i {
         0 => λ b => match b {
             0 => λ _ => Refl(),
-            b + 1 => λ low => false_elim(nat_succ_not_le_zero(_, low))
+            b + 1 => λ low => false_elim(nat_succ_not_le_zero(_, low)),
         },
         i + 1 with (ih) => λ b => match b {
             0 => λ _ => Refl(),
-            b + 1 => λ low => cong(λ(n: ℕ) => Succ(n), _, _, ih(b, by omega))
-        }
+            b + 1 => λ low => cong(λ(n: ℕ) => Succ(n), _, _, ih(b, by omega)),
+        },
     }
 }
 
-theorem offset_of({ b, i, m: ℕ }, is: m = b, less: b <= i): b + index_sub(i, m) = i { eq_subst_l(λ(m: ℕ) => b + index_sub(i, m) = i, is, offset_back(i, b, less)) }
+theorem offset_of({ b, i, m: ℕ }, is: m = b, less: b <= i): b + index_sub(i, m) = i {
+    eq_subst_l(λ(m: ℕ) => b + index_sub(i, m) = i, is, offset_back(i, b, less))
+}
 
 theorem offset_far({ b, i, j, n: ℕ }, is: b + j = i, less: b + n <= i): n <= j { by omega }
 
 theorem List::nth_nil<A>(i: ℕ): List::get(Nil<A>, i) = None {
     match i {
         0 => Refl(),
-        _ + 1 => Refl()
+        _ + 1 => Refl(),
     }
 }
 
 theorem List::drop_nil<A>(n: ℕ): List::drop(Nil<A>, n) = [] {
     match n {
         0 => Refl(),
-        _ + 1 => Refl()
+        _ + 1 => Refl(),
     }
 }
 
@@ -47,8 +49,8 @@ namespace List<A> {
             [] => λ b i => cong(λ(xs: List<A>) => xs.get(i), _, _, List::drop_nil(b)).trans(List::nth_nil(b + i)),
             [_, .._] with (ih) => λ b i => match b {
                 0 => Refl(),
-                b + 1 => ih(b, i)
-            }
+                b + 1 => ih(b, i),
+            },
         }
     }
 
@@ -59,8 +61,9 @@ namespace List<A> {
                 ([], []) => Refl(),
                 ([], [_, .._]) => none_or_some(same(0, by omega).symm),
                 ([_, .._], []) => none_or_some(same(0, by omega)),
-                ([x, ..xs], [y, ..ys]) => cong_cons(y, x, _, _, Option::some_inj(_, _, same(0, by omega)), ih(xs, ys, λ i low => same(Succ(i), by omega)))
-            }
+                ([x, ..xs], [y, ..ys]) =>
+                    cong_cons(y, x, _, _, Option::some_inj(_, _, same(0, by omega)), ih(xs, ys, λ i low => same(Succ(i), by omega))),
+            },
         }
     }
 
@@ -72,19 +75,24 @@ namespace List<A> {
         len_take(xs.drop(b), n, by omega)
     }
 
-    theorem same_part(xs, ys: List<A>, b, n: ℕ, same: ∀ i: ℕ, b <= i → i < b + n → ys.get(i) = xs.get(i)): ys.part(b, n) = xs.part(b, n) { same_start(n, _, _, λ i low => nth_from(ys, b, i).trans(same(b + i, by omega, by omega).trans(nth_from(xs, b, i).symm))) }
+    theorem same_part(
+        xs, ys: List<A>, b, n: ℕ,
+        same: ∀ i: ℕ, b <= i → i < b + n → ys.get(i) = xs.get(i),
+    ): ys.part(b, n) = xs.part(b, n) {
+        same_start(n, _, _, λ i low => nth_from(ys, b, i).trans(same(b + i, by omega, by omega).trans(nth_from(xs, b, i).symm)))
+    }
 
     theorem nth_start(xs: List<A>): ∀ n: ℕ, ∀ i < n, xs.take(n).get(i) = xs.get(i) {
         match xs {
             [] => λ n i low => match n {
                 0 => Refl(),
-                _ + 1 => Refl()
+                _ + 1 => Refl(),
             },
             [_, .._] with (ih) => λ n i low => match (n, i) {
                 (0, _) => false_elim(nat_succ_not_le_zero(_, low)),
                 (_ + 1, 0) => Refl(),
-                (n + 1, i + 1) => ih(n, i, by omega)
-            }
+                (n + 1, i + 1) => ih(n, i, by omega),
+            },
         }
     }
 
@@ -94,9 +102,18 @@ namespace List<A> {
         len_put_window(xs, b, ys, by omega)
     }
 
-    theorem written_here(xs, ys: List<A>, b: ℕ, room: b + ys.len() <= xs.len()): xs.put_window(b, ys).part(b, ys.len()) = ys { Eq::trans(cong(xs.put_window(b, ys).drop(b).take(), _, _, window_width(b, ys.len())), window_put_window(xs, b, ys, by omega)) }
+    theorem written_here(
+        xs, ys: List<A>, b: ℕ,
+        room: b + ys.len() <= xs.len(),
+    ): xs.put_window(b, ys).part(b, ys.len()) = ys {
+        Eq::trans(cong(xs.put_window(b, ys).drop(b).take(), _, _, window_width(b, ys.len())), window_put_window(xs, b, ys, by omega))
+    }
 
-    theorem written_other(xs, ys: List<A>, b, i: ℕ, room: b + ys.len() <= xs.len(), out: i < b ∨ b + ys.len() <= i): xs.put_window(b, ys).get(i) = xs.get(i) {
+    theorem written_other(
+        xs, ys: List<A>, b, i: ℕ,
+        room: b + ys.len() <= xs.len(),
+        out: i < b ∨ b + ys.len() <= i,
+    ): xs.put_window(b, ys).get(i) = xs.get(i) {
         have front: xs.take(b).len() = b := len_take(xs, b, by omega);
         let rest := xs.drop(b);
         let after := ys ++ rest.drop(ys.len());
@@ -108,16 +125,17 @@ namespace List<A> {
                 have behind: ys.len() <= j := offset_far(here, past);
                 have there: ys.len() + index_sub(j, ys.len()) = j := offset_back(j, ys.len(), behind);
                 nth_append_ge(xs.take(b), after, i, by omega).trans(nth_append_ge(ys, rest.drop(ys.len()), j, behind).trans(nth_from(rest, ys.len(), _).trans(cong(rest.get(), _, _, there).trans(nth_from(xs, b, j).trans(cong(xs.get(), _, _, here))))))
-            }
+            },
         }
     }
 }
 
 // # What the heap writes
+
 // The words from `end` on are the same.
 struct Kept(count: u64, end: ℕ, s, after: Pages(count)) {
     long: after.words.len() = s.words.len(),
-    words: ∀ i: ℕ, end <= i → after.words.get(i) = s.words.get(i)
+    words: ∀ i: ℕ, end <= i → after.words.get(i) = s.words.get(i),
 }
 
 theorem not_here({ i, at, end: ℕ }, low: at < end, far: end <= i, same: i = at): Empty { by omega }
@@ -128,37 +146,82 @@ namespace Pages({ count: u64 }) {
 
     theorem kept_none(s: Pages(count), end: ℕ): Kept(count, end, s, s) { Kept::mk(Refl(), λ _ _ => Refl()) }
 
-    theorem kept_both({ end: ℕ }, { s, t, u: Pages(count) }, a: Kept(count, end, s, t), b: Kept(count, end, t, u)): Kept(count, end, s, u) { Kept::mk(b.long.trans(a.long), λ i far => b.words(i, far).trans(a.words(i, far))) }
+    theorem kept_both(
+        { end: ℕ }, { s, t, u: Pages(count) },
+        a: Kept(count, end, s, t),
+        b: Kept(count, end, t, u),
+    ): Kept(count, end, s, u) {
+        Kept::mk(b.long.trans(a.long), λ i far => b.words(i, far).trans(a.words(i, far)))
+    }
 
-    theorem kept_less({ end, to: ℕ }, { s, t: Pages(count) }, a: Kept(count, end, s, t), more: end <= to): Kept(count, to, s, t) { Kept::mk(a.long, λ i far => a.words(i, le_trans(_, _, _, more, far))) }
+    theorem kept_less(
+        { end, to: ℕ }, { s, t: Pages(count) },
+        a: Kept(count, end, s, t),
+        more: end <= to,
+    ): Kept(count, to, s, t) {
+        Kept::mk(a.long, λ i far => a.words(i, le_trans(_, _, _, more, far)))
+    }
 
-    theorem put_kept(s: Pages(count), i, b: u64, on: Bool, h: i.toNat() < 512 * count.toNat(), at, end: ℕ, is: i.toNat() = at, low: at < end): Kept(count, end, s, Pages::put(s, i, b, on, h)) { Kept::mk(length_replace(s.words, i.toNat(), _), λ j far => nth_put_at_other(s.words, i.toNat(), _, s.in_words(h), j, λ same => not_here(low, far, same.trans(is)))) }
+    theorem put_kept(
+        s: Pages(count), i, b: u64, on: Bool, h: i.toNat() < 512 * count.toNat(), at, end: ℕ,
+        is: i.toNat() = at,
+        low: at < end,
+    ): Kept(count, end, s, Pages::put(s, i, b, on, h)) {
+        Kept::mk(length_replace(s.words, i.toNat(), _), λ j far => nth_put_at_other(s.words, i.toNat(), _, s.in_words(h), j, λ same => not_here(low, far, same.trans(is))))
+    }
 
-    theorem set_kept(s: Pages(count), i, x: u64, h: i.toNat() < 512 * count.toNat(), at, end: ℕ, is: i.toNat() = at, low: at < end): Kept(count, end, s, Pages::set(s, i, x, h)) { Kept::mk(length_replace(s.words, i.toNat(), _), λ j far => nth_put_at_other(s.words, i.toNat(), _, s.in_words(h), j, λ same => not_here(low, far, same.trans(is)))) }
+    theorem set_kept(
+        s: Pages(count), i, x: u64, h: i.toNat() < 512 * count.toNat(), at, end: ℕ,
+        is: i.toNat() = at,
+        low: at < end,
+    ): Kept(count, end, s, Pages::set(s, i, x, h)) {
+        Kept::mk(length_replace(s.words, i.toNat(), _), λ j far => nth_put_at_other(s.words, i.toNat(), _, s.in_words(h), j, λ same => not_here(low, far, same.trans(is))))
+    }
 
-    theorem put_row_kept(s: Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count): s.KeptBehind(Pages::put_row(s, set, p, now, h, k)) {
-        have row: s.KeptBehind(s.with_row(set, p, now, h, k)) := s.set_kept(_, now, _, _, _, s.page_row(set, p, h, k), set_in(count.toNat(), _, p.toNat(), set.toNat(), s.region.rows_is, s.region.in_rows(p.toNat(), k), h));
-        have r_low: p.toNat() / 64 < 64 * (((count.toNat() + 63) / 64 + 63) / 64) := eq_subst_r(λ(n: ℕ) => p.toNat() / 64 < 64 * n, s.region.tops_is, s.region.top_covers(p.toNat(), s.region.in_rows(p.toNat(), k)));
+    theorem put_row_kept(
+        s: Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count,
+    ): s.KeptBehind(Pages::put_row(s, set, p, now, h, k)) {
+        have row: s.KeptBehind(s.with_row(set, p, now, h, k)) :=
+            s.set_kept(_, now, _, _, _, s.page_row(set, p, h, k), set_in(count.toNat(), _, p.toNat(), set.toNat(), s.region.rows_is, s.region.in_rows(p.toNat(), k), h));
+        have r_low: p.toNat() / 64 < 64 * (((count.toNat() + 63) / 64 + 63) / 64) :=
+            eq_subst_r(λ(n: ℕ) => p.toNat() / 64 < 64 * n, s.region.tops_is, s.region.top_covers(p.toNat(), s.region.in_rows(p.toNat(), k)));
         kept_both(row, Pages::put_kept(_, _, p >> 6, now != 0, _, _, _, s.page_top(set, p, h, k), top_set_in(count.toNat(), p.toNat() / 64, set.toNat(), r_low, h)))
     }
 
-    theorem put_page_kept(s: Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count): s.KeptBehind(Pages::put_page(s, set, p, on, h, k)) { s.put_page_rule(set, p, on, h, k, λ after => s.KeptBehind(after), s.put_row_kept(set, p, _, h, k), λ _ => s.kept_none(_)) }
+    theorem put_page_kept(
+        s: Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count,
+    ): s.KeptBehind(Pages::put_page(s, set, p, on, h, k)) {
+        s.put_page_rule(set, p, on, h, k, λ after => s.KeptBehind(after), s.put_row_kept(set, p, _, h, k), λ _ => s.kept_none(_))
+    }
 
-    theorem put_used_kept(s: Pages(count), b: u64, on: Bool, k: b.toNat() < 512 * count.toNat()): s.KeptBehind(Pages::put_used(s, b, on, k)) { s.put_kept(_, b, on, _, _, _, used_at(b), used_in(count.toNat(), b.toNat(), k)) }
+    theorem put_used_kept(
+        s: Pages(count), b: u64, on: Bool, k: b.toNat() < 512 * count.toNat(),
+    ): s.KeptBehind(Pages::put_used(s, b, on, k)) {
+        s.put_kept(_, b, on, _, _, _, used_at(b), used_in(count.toNat(), b.toNat(), k))
+    }
 
-    theorem settle_kept(s: Pages(count), c, p: u64, h: c.toNat() < 17, k: p < count): s.KeptBehind(Pages::settle(s, c, p, h, k)) { kept_both(s.put_page_kept(0, p, _, _, k), Pages::put_page_kept(_, c + 1, p, _, _, k)) }
+    theorem settle_kept(
+        s: Pages(count), c, p: u64, h: c.toNat() < 17, k: p < count,
+    ): s.KeptBehind(Pages::settle(s, c, p, h, k)) {
+        kept_both(s.put_page_kept(0, p, _, _, k), Pages::put_page_kept(_, c + 1, p, _, _, k))
+    }
 
-    theorem mark_kept(s: Pages(count), c, b: u64, on: Bool, h: c.toNat() < 17, k: b.toNat() < 512 * count.toNat()): s.KeptBehind(Pages::mark(s, c, b, on, h, k)) { kept_both(s.put_used_kept(b, on, k), Pages::settle_kept(_, c, b >> 9, h, _)) }
+    theorem mark_kept(
+        s: Pages(count), c, b: u64, on: Bool, h: c.toNat() < 17, k: b.toNat() < 512 * count.toNat(),
+    ): s.KeptBehind(Pages::mark(s, c, b, on, h, k)) {
+        kept_both(s.put_used_kept(b, on, k), Pages::settle_kept(_, c, b >> 9, h, _))
+    }
 
-    theorem take_at_kept(s: Pages(count), n: u64, place: Option<u64>): s.KeptBehind((s.take_at(n, place)).snd) {
+    theorem take_at_kept(s: Pages(count), n: u64, place: Option<u64>): s.KeptBehind(s.take_at(n, place).snd) {
         match place {
             None => s.kept_none(_),
-            Some(b) => if b >> 9 < count { s.mark_kept(class_of(n), b, true, class_small(n), _) } else { s.kept_none(_) }
+            Some(b) =>
+                if b >> 9 < count { s.mark_kept(class_of(n), b, true, class_small(n), _) } else { s.kept_none(_) },
         }
     }
 
     // Neither of the two writes to a block.
-    theorem take_kept(s: Pages(count), n: u64): s.KeptBehind((Pages::take(s, n)).snd) {
+    theorem take_kept(s: Pages(count), n: u64): s.KeptBehind(Pages::take(s, n).snd) {
         if n <= 512 { s.take_at_kept(n, _) } else { s.kept_none(_) }
     }
 
@@ -168,8 +231,14 @@ namespace Pages({ count: u64 }) {
 }
 
 // What is right about the table stays right if the table stays.
-theorem Right::stays({ count: u64 }, { s: Pages(count) }, { first: ℕ }, { live: Blocks }, r: Right(count, s, first, live), after: Pages(count), same: ∀ i, k: ℕ, i < table_end(count.toNat()) → after.has(i, k) = s.has(i, k)): Right(count, after, first, live) {
-    have sets: (∀ set, p: ℕ, set < 18 → p < 64 * (rows(count)).toNat() → after.in_set(set, p) = s.in_set(set, p)) := λ set p small low => same(_, _, set_in(count.toNat(), _, p, set, s.region.rows_is, low, small));
+theorem Right::stays(
+    { count: u64 }, { s: Pages(count) }, { first: ℕ }, { live: Blocks },
+    r: Right(count, s, first, live),
+    after: Pages(count),
+    same: ∀ i, k: ℕ, i < table_end(count.toNat()) → after.has(i, k) = s.has(i, k),
+): Right(count, after, first, live) {
+    have sets: (∀ set, p: ℕ, set < 18 → p < 64 * rows(count).toNat() → after.in_set(set, p) = s.in_set(set, p)) :=
+        λ set p small low => same(_, _, set_in(count.toNat(), _, p, set, s.region.rows_is, low, small));
     Right {
         used: λ x low => same(_, _, used_in(count.toNat(), x, low)).trans(r.used(x, low)),
         free: λ p low => sets(0, p, by omega, s.region.in_rows(p, low)).trans(r.free(p, low)),

@@ -12,12 +12,21 @@ fn one_by_one(out, key: List<u8>, n: u64, fits: n.toNat() <= out.len(), there: n
 }
 
 // The type says what the loop does with one byte, and the value how it does that with 64.
-fn body(key: List<u8>, m: ℕ, there: m <= key.len(), to: Buffer(u8, m)) → Widened(64, m, λ i to h => Buffer::set(m, to, i, Buffer::get(m, to, i, h) ⊕ key[i], h), to) {
+fn body(
+    key: List<u8>,
+    m: ℕ,
+    there: m <= key.len(),
+    to: Buffer(u8, m),
+) → Widened(64, m, λ i to h => Buffer::set(m, to, i, Buffer::get(m, to, i, h) ⊕ key[i], h), to) {
     Widened::change(λ i h now => now ⊕ key[i], block = λ i on now => Lanes::both(λ a b => a ⊕ b, now, Lanes::load(key, i, 64, by omega)), λ to => Gives::both(λ a b => a ⊕ b, Lanes::present_gives(64, to), Gives::load(64, m, key)), to)
 }
 
-fn xor_into(out, key: List<u8>, n: u64, fits: n.toNat() <= out.len(), there: n.toNat() <= key.len()) → List<u8> { ((body(key, n.toNat(), there, Buffer::mk(out, fits))).run(by omega, by omega)).items }
+fn xor_into(out, key: List<u8>, n: u64, fits: n.toNat() <= out.len(), there: n.toNat() <= key.len()) → List<u8> {
+    body(key, n.toNat(), there, Buffer::mk(out, fits)).run(by omega, by omega).items
+}
 
-theorem xor_into_is_the_loop(out, key: List<u8>, n: u64, fits: n.toNat() <= out.len(), there: n.toNat() <= key.len()): xor_into(out, key, n, fits, there) = one_by_one(out, key, n, fits, there) {
+theorem xor_into_is_the_loop(
+    out, key: List<u8>, n: u64, fits: n.toNat() <= out.len(), there: n.toNat() <= key.len(),
+): xor_into(out, key, n, fits, there) = one_by_one(out, key, n, fits, there) {
     cong_fn(λ(to: Buffer(u8, n.toNat())) => to.items, flip(Loop::count_widened(by omega, by omega, body(key, n.toNat(), there, Buffer::mk(out, fits)))))
 }

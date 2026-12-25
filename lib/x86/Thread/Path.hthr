@@ -24,7 +24,7 @@ import x86::Thread::View;
 // One instruction and its bytes.
 record AsmLine {
     bytes: List<Byte>,
-    instr: Instr
+    instr: Instr,
 }
 
 fn AsmLine::size(l: AsmLine) → ℕ { l.bytes.length() }
@@ -36,7 +36,8 @@ namespace Code {
     fn from(lines: Code, at: ℕ) → Code {
         match lines {
             [] => [],
-            [l, ..rest] => if beq(at, 0) { [l, ..rest] } else { if blt(at, l.size()) { [] } else { from(rest, at - l.size()) } }
+            [l, ..rest] =>
+                if beq(at, 0) { [l, ..rest] } else { if blt(at, l.size()) { [] } else { from(rest, at - l.size()) } },
         }
     }
 }
@@ -50,7 +51,7 @@ inductive Flow {
     when(cond: Cond, by': Bits(64)),
     call(by': Bits(64)),
     // To an address that the code doesn't say.
-    away
+    away,
 }
 
 fn Instr::flow(i: Instr) → Flow {
@@ -59,7 +60,7 @@ fn Instr::flow(i: Instr) → Flow {
         branch(jcc(cond, b64, by')) => Flow::when(cond, by'),
         branch(call(b64, by')) => Flow::call(by'),
         branch(_) => Flow::away,
-        _ => Flow::on
+        _ => Flow::on,
     }
 }
 
@@ -74,8 +75,8 @@ fn Needing(own: Rights, ns: List<Need>, P: Sort) → Sort {
         [] => P,
         [n, ..ns] => match n {
             uses(f) => if own.features.contains(f) { Needing(own, ns, P) } else { Empty },
-            _ => Sigma(λ(met: Need::Met(own, n)) => Needing(own, ns, P))
-        }
+            _ => Sigma(λ(met: Need::Met(own, n)) => Needing(own, ns, P)),
+        },
     }
 }
 
@@ -87,39 +88,77 @@ namespace Path {
     fn landing(la: Linear, rest: Code) → List<Need> {
         match rest {
             [] => [Need::lands(la)],
-            [_, .._] => []
+            [_, .._] => [],
         }
     }
 
     // Go on at the place `to` bytes in, or stop there.
-    fn Onward(stops: List<ℕ>, base: Linear, Q: Views, More: ℕ → Code → View → Sort, to: ℕ, rest: Code, w: View) → Sort { if stops.contains(to) { Q(w.at(base + bv(to, 64))) } else { More(to, rest, w.at(base + bv(to, 64))) } }
+    fn Onward(stops: List<ℕ>, base: Linear, Q: Views, More: ℕ → Code → View → Sort, to: ℕ, rest: Code, w: View) → Sort {
+        if stops.contains(to) { Q(w.at(base + bv(to, 64))) } else { More(to, rest, w.at(base + bv(to, 64))) }
+    }
 
-    fn Jump(own: Rights, code: Code, stops: List<ℕ>, base: Linear, Q: Views, More: ℕ → Code → View → Sort, to: ℕ, w: View) → Sort { Needing(own, landing(base + bv(to, 64), code.from(to)), Onward(stops, base, Q, More, to, code.from(to), w)) }
+    fn Jump(
+        own: Rights,
+        code: Code,
+        stops: List<ℕ>,
+        base: Linear,
+        Q: Views,
+        More: ℕ → Code → View → Sort,
+        to: ℕ,
+        w: View,
+    ) → Sort {
+        Needing(own, landing(base + bv(to, 64), code.from(to)), Onward(stops, base, Q, More, to, code.from(to), w))
+    }
 
     // One instruction that goes where `f` says. It ends `end` bytes in, and `o` is what it does.
-    fn Step(own: Rights, code: Code, stops: List<ℕ>, base: Linear, Q: Views, More: ℕ → Code → View → Sort, f: Flow, o: Outcome<Unit>, end: ℕ, rest: Code, v: View) → Sort {
+    fn Step(
+        own: Rights,
+        code: Code,
+        stops: List<ℕ>,
+        base: Linear,
+        Q: Views,
+        More: ℕ → Code → View → Sort,
+        f: Flow,
+        o: Outcome<Unit>,
+        end: ℕ,
+        rest: Code,
+        v: View,
+    ) → Sort {
         match f {
             on => Needing(own, o.needs, Onward(stops, base, Q, More, end, rest, o.view)),
             to(by') => Jump(own, code, stops, base, Q, More, target(end, by'), v),
-            when(cond, by') => Sigma(λ(taken: Cond::holds(v.flags, cond) → Jump(own, code, stops, base, Q, More, target(end, by'), v)) => Cond::holds(v.flags, cond) = false → Onward(stops, base, Q, More, end, rest, v)),
+            when(cond, by') =>
+                Sigma(λ(taken: Cond::holds(v.flags, cond) → Jump(own, code, stops, base, Q, More, target(end, by'), v)) => Cond::holds(v.flags, cond) = false → Onward(stops, base, Q, More, end, rest, v)),
             call(by') => {
                 let o := Act::push(Size::b64, base + bv(end, 64))(v);
                 Needing(own, o.needs, Jump(own, code, stops, base, Q, More, target(end, by'), o.view))
             },
-            away => Needing(own, o.needs, Q(o.view))
+            away => Needing(own, o.needs, Q(o.view)),
         }
     }
 
     // What to show for `code` at `base` to get from the place `at` bytes in to `Q`: what each instruction
     // on the way needs, and `Q` where the way ends. It ends at a stop, at a jump away, and after `fuel`
     // instructions. `rest` is the code from `at`, and `us` is what each instruction leaves undefined.
-    fn Leads(own: Rights, code: Code, stops: List<ℕ>, base: Linear, Q: Views, fuel: ℕ, us: ℕ → Undefined, at: ℕ, rest: Code, v: View) → Sort {
+    fn Leads(
+        own: Rights,
+        code: Code,
+        stops: List<ℕ>,
+        base: Linear,
+        Q: Views,
+        fuel: ℕ,
+        us: ℕ → Undefined,
+        at: ℕ,
+        rest: Code,
+        v: View,
+    ) → Sort {
         match fuel {
             0 => Q(v),
             fuel + 1 => match rest {
                 [] => Q(v),
-                [l, ..rest] => Step(own, code, stops, base, Q, λ at rest v => Leads(own, code, stops, base, Q, fuel, λ k => us(Succ(k)), at, rest, v), l.instr.flow(), Act::next(us(0), l.instr, l.size())(v), at + l.size(), rest, v)
-            }
+                [l, ..rest] =>
+                    Step(own, code, stops, base, Q, λ at rest v => Leads(own, code, stops, base, Q, fuel, λ k => us(Succ(k)), at, rest, v), l.instr.flow(), Act::next(us(0), l.instr, l.size())(v), at + l.size(), rest, v),
+            },
         }
     }
 }

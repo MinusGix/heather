@@ -2,7 +2,13 @@
 // states for each state. State 0 is the end without a match, and those from `accepts` on are matches.
 import std::word;
 
-fn automaton(table: List<u8>, xs: List<u8>, n, states, accepts: u64, fits: n.toNat() <= xs.len(), full: states.toNat() * 256 <= table.len()) → u64 {
+fn automaton(
+    table: List<u8>,
+    xs: List<u8>,
+    n, states, accepts: u64,
+    fits: n.toNat() <= xs.len(),
+    full: states.toNat() * 256 <= table.len(),
+) → u64 {
     let mut state: u64 := 1;
     let mut i: u64 := 0;
     let mut longest: u64 := 0;

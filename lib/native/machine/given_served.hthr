@@ -73,40 +73,67 @@ namespace Native {
         sums: o.sums(c.routine()) = c.summary(),
         slots: o.slots(c.routine()) = 0,
         asks: c.asking() → o.asks,
-        there: own.Holds(after_bytes(base, o.start(c.routine())), c.bytes())
+        there: own.Holds(after_bytes(base, o.start(c.routine())), c.bytes()),
     }
 
-    theorem given_serves(own: Rights, offers: Target::usual.Offered(own.features), c: Given, start: ℕ, all: List<BitVec(8)>, asks: Bool, may_: c.asking() → asks = true, words: ℕ, base: Linear, there: own.Holds(after_bytes(base, start), c.bytes()), vs: Vals(c.params()), r: Left(c.ways()), does: c.does()(vs) = Some(r)): Serves(own, alone_layout(c, start, all, asks), words, base, after_bytes(base, start), c.routine(), vs, r) {
+    theorem given_serves(
+        own: Rights,
+        offers: Target::usual.Offered(own.features),
+        c: Given, start: ℕ, all: List<BitVec(8)>, asks: Bool,
+        may_: c.asking() → asks = true,
+        words: ℕ, base: Linear,
+        there: own.Holds(after_bytes(base, start), c.bytes()),
+        vs: Vals(c.params()), r: Left(c.ways()),
+        does: c.does()(vs) = Some(r),
+    ): Serves(own, alone_layout(c, start, all, asks), words, base, after_bytes(base, start), c.routine(), vs, r) {
         match c {
-            Given::asks(k) => J(λ(b: Bool) _ => Serves(own, alone_layout(Given::asks(k), start, all, b), words, base, after_bytes(base, start), Given::asks(k).routine(), vs, r), asked_serves(own, offers, k, start, all, words, base, there, vs, r, does), may_(Refl()).symm),
-            Given::copy => J(λ(r: Left(Given::copy.ways())) _ => Serves(own, alone_layout(Given::copy, start, all, asks), words, base, after_bytes(base, start), Given::copy.routine(), vs, r), copy_serves(own, offers, start, all, asks, words, base, there, vs), Option::some_inj(_, _, does))
+            Given::asks(k) =>
+                J(λ(b: Bool) _ => Serves(own, alone_layout(Given::asks(k), start, all, b), words, base, after_bytes(base, start), Given::asks(k).routine(), vs, r), asked_serves(own, offers, k, start, all, words, base, there, vs, r, does), may_(Refl()).symm),
+            Given::copy =>
+                J(λ(r: Left(Given::copy.ways())) _ => Serves(own, alone_layout(Given::copy, start, all, asks), words, base, after_bytes(base, start), Given::copy.routine(), vs, r), copy_serves(own, offers, start, all, asks, words, base, there, vs), Option::some_inj(_, _, does)),
         }
     }
 
-    theorem given_regs(c: Given): of_regs(c.convention()) { Given::each(λ c => of_regs(c.convention()), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
+    theorem given_regs(c: Given): of_regs(c.convention()) {
+        Given::each(λ c => of_regs(c.convention()), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
+    }
 
     // ## Seen from a routine that calls
+
     // A routine that is called with these arguments comes back with `r`, and can be called: it
     // starts below the end of what a program can use, and its convention is one that a caller
     // can keep to.
     struct CanCall(own: Rights, base: Linear, o: Layout, below: ℕ, g: Routine, vs: Vals(g.params), r: Left(g.ways)) {
         serves: Serves(own, o, below, base, after_bytes(base, o.start(g)), g, vs, r),
         low: Rights::Sound(own) → Low(after_bytes(base, o.start(g))),
-        regs: of_regs(o.conv(g))
+        regs: of_regs(o.conv(g)),
     }
 
     // Code can only be in the lower half.
-    theorem given_low(own: Rights, sound: Rights::Sound(own), la: Linear, c: Given, h: own.Holds(la, c.bytes())): Low(la) {
+    theorem given_low(
+        own: Rights,
+        sound: Rights::Sound(own),
+        la: Linear, c: Given,
+        h: own.Holds(la, c.bytes()),
+    ): Low(la) {
         let first := λ(c: Given) => own.Holds(la, c.bytes()) → Low(la);
         Given::each(first, λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), c)(h)
     }
 
-    theorem given_reached(own: Rights, base: Linear, o: Layout, words: ℕ, c: Given, h: GivenThere(own, base, o, c), vs: Vals(c.params()), r: Left(c.ways()), does: c.does()(vs) = Some(r)): CanCall(own, base, o, words, c.routine(), vs, r) {
+    theorem given_reached(
+        own: Rights, base: Linear, o: Layout, words: ℕ, c: Given,
+        h: GivenThere(own, base, o, c),
+        vs: Vals(c.params()), r: Left(c.ways()),
+        does: c.does()(vs) = Some(r),
+    ): CanCall(own, base, o, words, c.routine(), vs, r) {
         let f := c.routine();
         let at_ := after_bytes(base, o.start(f));
-        let Here := λ(v: Convention)(s: Summary)(n: ℕ)(a: Bool) => Serves(own, Layout::mk(λ _ => v, λ _ => s, λ _ => n, λ _ => o.start(f), o.constants, a), words, base, at_, f, vs, r);
-        have there: Here(c.convention(), c.summary(), 0, o.asks) := given_serves(own, h.offers, c, o.start(f), o.constants, o.asks, h.asks, words, base, h.there, vs, r, does);
-        have serves: Here(o.conv(f), o.sums(f), o.slots(f), o.asks) := J(λ(v: Convention) _ => Here(v, o.sums(f), o.slots(f), o.asks), J(λ(s: Summary) _ => Here(c.convention(), s, o.slots(f), o.asks), J(λ(n: ℕ) _ => Here(c.convention(), c.summary(), n, o.asks), there, h.slots.symm), h.sums.symm), h.conv.symm);
+        let Here :=
+            λ(v: Convention) (s: Summary) (n: ℕ) (a: Bool) => Serves(own, Layout::mk(λ _ => v, λ _ => s, λ _ => n, λ _ => o.start(f), o.constants, a), words, base, at_, f, vs, r);
+        have there: Here(c.convention(), c.summary(), 0, o.asks) :=
+            given_serves(own, h.offers, c, o.start(f), o.constants, o.asks, h.asks, words, base, h.there, vs, r, does);
+        have serves: Here(o.conv(f), o.sums(f), o.slots(f), o.asks) :=
+            J(λ(v: Convention) _ => Here(v, o.sums(f), o.slots(f), o.asks), J(λ(s: Summary) _ => Here(c.convention(), s, o.slots(f), o.asks), J(λ(n: ℕ) _ => Here(c.convention(), c.summary(), n, o.asks), there, h.slots.symm), h.sums.symm), h.conv.symm);
         CanCall::mk(serves, λ sound => given_low(own, sound, _, c, h.there), eq_subst_l(λ(v: Convention) => of_regs(v), h.conv, given_regs(c)))
     }
 }

@@ -5,7 +5,15 @@ import std::data::list::buffer;
 
 fn byte_of(x: u32, shift: u32) → u8 { (x >> shift).resize(8) }
 
-fn pass(n: ℕ, to: &mut Buffer(u32, n), from: Buffer(u32, n), places: &mut Buffer(u32, 256), shift: u32, m: u32, fits: m.toNat() <= n) → Unit {
+fn pass(
+    n: ℕ,
+    to: &mut Buffer(u32, n),
+    from: Buffer(u32, n),
+    places: &mut Buffer(u32, 256),
+    shift: u32,
+    m: u32,
+    fits: m.toNat() <= n,
+) → Unit {
     for b in 256 {
         places[b] := 0;
     }
@@ -30,7 +38,13 @@ fn pass(n: ℕ, to: &mut Buffer(u32, n), from: Buffer(u32, n), places: &mut Buff
     }
 }
 
-fn radix_sort(xs, other, counts: List<u32>, n: u32, fits: n.toNat() <= xs.len(), room: n.toNat() <= other.len(), bytes: 256 <= counts.len()) → List<u32> {
+fn radix_sort(
+    xs, other, counts: List<u32>,
+    n: u32,
+    fits: n.toNat() <= xs.len(),
+    room: n.toNat() <= other.len(),
+    bytes: 256 <= counts.len(),
+) → List<u32> {
     let mut a: Buffer(u32, n.toNat()) := Buffer::mk(xs, fits);
     let mut b: Buffer(u32, n.toNat()) := Buffer::mk(other, room);
     let mut places := Buffer::mk(counts, bytes);

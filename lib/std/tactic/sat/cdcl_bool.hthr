@@ -1,6 +1,8 @@
 import self::cdcl;
 
-fn cd_boolean() → CDTheory<Bool, Bool> { CDTheory::mk<Bool, Bool>(λ(b: Bool, l: ℕ) => Some(b), λ(b: Bool) => CDConsistent<Bool>) }
+fn cd_boolean() → CDTheory<Bool, Bool> {
+    CDTheory::mk<Bool, Bool>(λ(b: Bool, l: ℕ) => Some(b), λ(b: Bool) => CDConsistent<Bool>)
+}
 
 fn cd_valuation(s: CDState<Bool, Bool>, i: ℕ) → Bool { unwrap(s.now.values(i), false) }
 
@@ -15,7 +17,9 @@ fn cd_validate_model(cs: List<List<ℕ>>, r: CDResult<Bool, Bool>) → CDResult<
     }
 }
 
-fn cd_search(cs: List<List<ℕ>>, vars, fuel: ℕ) → CDResult<Bool, Bool> { cd_validate_model(cs, cd_run(fuel, cd_start<Bool, Bool>(cs, false), cd_boolean(), tactic_count_from(0, vars))) }
+fn cd_search(cs: List<List<ℕ>>, vars, fuel: ℕ) → CDResult<Bool, Bool> {
+    cd_validate_model(cs, cd_run(fuel, cd_start<Bool, Bool>(cs, false), cd_boolean(), tactic_count_from(0, vars)))
+}
 
 // Reverse the learned log into checker order. A theory entry cannot be
 // justified in this instance, so discard the whole certificate.
@@ -40,4 +44,9 @@ fn cd_refutation(cs: List<List<ℕ>>, vars, fuel: ℕ) → List<Step> {
 }
 
 // Search is untrusted. A caller must supply the checker's acceptance.
-theorem cd_refuted(cs: List<List<ℕ>>, steps: List<Step>, ok: check(formula_of(cs), steps)): (v: ℕ → Bool) → all_true(cs, v) = false { refuted(cs, steps, ok) }
+theorem cd_refuted(
+    cs: List<List<ℕ>>, steps: List<Step>,
+    ok: check(formula_of(cs), steps),
+): (v: ℕ → Bool) → all_true(cs, v) = false {
+    refuted(cs, steps, ok)
+}

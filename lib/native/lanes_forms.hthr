@@ -22,123 +22,238 @@ import self::read;
 namespace Native {
     namespace Form {
         namespace lanes(n: Nat, w: Width) {
-            theorem add(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each_lane(Arith::plus, w)), (x, (y, ())), Lanes::both(BitVec::add, x, y)) { ((), Refl()) }
+            theorem add(x, y: Lanes<BitVec(bits(w)), n>):
+                Computes(Op::lanes(n, LaneOp::each_lane(Arith::plus, w)), (x, (y, ())), Lanes::both(BitVec::add, x, y))
+            {
+                ((), Refl())
+            }
 
-            theorem sub(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each_lane(Arith::minus, w)), (x, (y, ())), Lanes::both(BitVec::sub, x, y)) { ((), Refl()) }
+            theorem sub(x, y: Lanes<BitVec(bits(w)), n>):
+                Computes(Op::lanes(n, LaneOp::each_lane(Arith::minus, w)), (x, (y, ())), Lanes::both(BitVec::sub, x, y))
+            {
+                ((), Refl())
+            }
 
-            theorem mul(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each_lane(Arith::times, w)), (x, (y, ())), Lanes::both(BitVec::mul, x, y)) { ((), Refl()) }
+            theorem mul(x, y: Lanes<BitVec(bits(w)), n>):
+                Computes(Op::lanes(n, LaneOp::each_lane(Arith::times, w)), (x, (y, ())), Lanes::both(BitVec::mul, x, y))
+            {
+                ((), Refl())
+            }
 
-            theorem band(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each_lane(Arith::both, w)), (x, (y, ())), Lanes::both(BitVec::band, x, y)) { ((), Refl()) }
+            theorem band(x, y: Lanes<BitVec(bits(w)), n>):
+                Computes(Op::lanes(n, LaneOp::each_lane(Arith::both, w)), (x, (y, ())), Lanes::both(BitVec::band, x, y))
+            {
+                ((), Refl())
+            }
 
-            theorem bor(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each_lane(Arith::either, w)), (x, (y, ())), Lanes::both(BitVec::bor, x, y)) { ((), Refl()) }
+            theorem bor(x, y: Lanes<BitVec(bits(w)), n>):
+                Computes(Op::lanes(n, LaneOp::each_lane(Arith::either, w)), (x, (y, ())), Lanes::both(BitVec::bor, x, y))
+            {
+                ((), Refl())
+            }
 
-            theorem bxor(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each_lane(Arith::differ, w)), (x, (y, ())), Lanes::both(BitVec::bxor, x, y)) { ((), Refl()) }
+            theorem bxor(x, y: Lanes<BitVec(bits(w)), n>):
+                Computes(Op::lanes(n, LaneOp::each_lane(Arith::differ, w)), (x, (y, ())), Lanes::both(BitVec::bxor, x, y))
+            {
+                ((), Refl())
+            }
 
             // One word in every lane.
-            theorem all(x: BitVec(bits(w))): Computes(Op::lanes(n, LaneOp::every_lane(w)), (x, ()), Lanes::all(n, x)) { ((), Refl()) }
+            theorem all(x: BitVec(bits(w))): Computes(Op::lanes(n, LaneOp::every_lane(w)), (x, ()), Lanes::all(n, x)) {
+                ((), Refl())
+            }
 
             // The words of a buffer from place `k` on.
-            theorem load(xs: List<BitVec(bits(w))>, i: BitVec(64), k: ℕ, there: k + n <= xs.len(), p: i.toNat() = k): Computes(Op::lanes(n, LaneOp::load_lanes(w)), (xs, (i, ())), Lanes::load(xs, k, n, there)) {
+            theorem load(
+                xs: List<BitVec(bits(w))>, i: BitVec(64), k: ℕ, there: k + n <= xs.len(),
+                p: i.toNat() = k,
+            ): Computes(Op::lanes(n, LaneOp::load_lanes(w)), (xs, (i, ())), Lanes::load(xs, k, n, there)) {
                 (along(λ(k: ℕ) => k + n <= xs.len(), p.symm, there), mapped(λ(k: ℕ) => neighbours(n, xs, k), p).trans(neighbours_are(n, xs, k, there)))
             }
 
             // They take the places from `k` on.
-            theorem store(xs: List<BitVec(bits(w))>, i: BitVec(64), x: Lanes<BitVec(bits(w)), n>, k: ℕ, there: k + n <= xs.len(), p: i.toNat() = k): Computes(Op::lanes(n, LaneOp::store_lanes(w)), (xs, (i, (x, ()))), Lanes::put(xs, k, x, there)) {
+            theorem store(
+                xs: List<BitVec(bits(w))>, i: BitVec(64), x: Lanes<BitVec(bits(w)), n>, k: ℕ, there: k + n <= xs.len(),
+                p: i.toNat() = k,
+            ): Computes(Op::lanes(n, LaneOp::store_lanes(w)), (xs, (i, (x, ()))), Lanes::put(xs, k, x, there)) {
                 (along(λ(k: ℕ) => k + n <= xs.len(), p.symm, there), mapped(λ(k: ℕ) => stored(xs, k, x.items), p))
             }
 
             // All lanes together, for the operations that may take them in any order.
-            theorem sum(x: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::plus, w)), (x, ()), Lanes::together(BitVec::add, BitVec::ofNat(0), x)) { ((), Refl()) }
+            theorem sum(x: Lanes<BitVec(bits(w)), n>):
+                Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::plus, w)), (x, ()), Lanes::together(BitVec::add, BitVec::ofNat(0), x))
+            {
+                ((), Refl())
+            }
 
-            theorem every(x: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::both, w)), (x, ()), Lanes::together(BitVec::band, BitVec::all_ones, x)) { ((), Refl()) }
+            theorem every(x: Lanes<BitVec(bits(w)), n>):
+                Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::both, w)), (x, ()), Lanes::together(BitVec::band, BitVec::all_ones, x))
+            {
+                ((), Refl())
+            }
 
-            theorem some(x: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::either, w)), (x, ()), Lanes::together(BitVec::bor, BitVec::ofNat(0), x)) { ((), Refl()) }
+            theorem some(x: Lanes<BitVec(bits(w)), n>):
+                Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::either, w)), (x, ()), Lanes::together(BitVec::bor, BitVec::ofNat(0), x))
+            {
+                ((), Refl())
+            }
 
-            theorem parity(x: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::differ, w)), (x, ()), Lanes::together(BitVec::bxor, BitVec::ofNat(0), x)) { ((), Refl()) }
+            theorem parity(x: Lanes<BitVec(bits(w)), n>):
+                Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::differ, w)), (x, ()), Lanes::together(BitVec::bxor, BitVec::ofNat(0), x))
+            {
+                ((), Refl())
+            }
 
             // ## Comparisons
-            // `==`, and `<` with a sign. The other ones come from these.
-            theorem equal(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::compare_lanes(Compare::equal, w)), (x, (y, ())), Lanes::both(BitVec::eq_bit, x, y)) { ((), Refl()) }
 
-            theorem signed_less(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::compare_lanes(Compare::signed_below, w)), (x, (y, ())), Lanes::both(BitVec::signed_lt_bit, x, y)) { ((), Refl()) }
+            // `==`, and `<` with a sign. The other ones come from these.
+            theorem equal(x, y: Lanes<BitVec(bits(w)), n>):
+                Computes(Op::lanes(n, LaneOp::compare_lanes(Compare::equal, w)), (x, (y, ())), Lanes::both(BitVec::eq_bit, x, y))
+            {
+                ((), Refl())
+            }
+
+            theorem signed_less(x, y: Lanes<BitVec(bits(w)), n>):
+                Computes(Op::lanes(n, LaneOp::compare_lanes(Compare::signed_below, w)), (x, (y, ())), Lanes::both(BitVec::signed_lt_bit, x, y))
+            {
+                ((), Refl())
+            }
 
             // All lanes by the same number of bits. Any other shift is done lane by lane, and so is the last one on 64 bits.
-            theorem shift_left(k: ℕ, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(k), bits(w))): Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::left, k, w)), (x, ()), Lanes::each(shifted_left(k), x)) { ((), Refl()) }
+            theorem shift_left(k: ℕ, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(k), bits(w))):
+                Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::left, k, w)), (x, ()), Lanes::each(shifted_left(k), x))
+            {
+                ((), Refl())
+            }
 
-            theorem shift_right(k: ℕ, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(k), bits(w))): Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::right, k, w)), (x, ()), Lanes::each(shifted_right(k), x)) { ((), Refl()) }
+            theorem shift_right(k: ℕ, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(k), bits(w))):
+                Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::right, k, w)), (x, ()), Lanes::each(shifted_right(k), x))
+            {
+                ((), Refl())
+            }
 
-            theorem signed_shift_right(k: ℕ, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(k), bits(w)), short: leb(bits(w), 32)): Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::signed_right, k, w)), (x, ()), Lanes::each(signed_shifted_right(k), x)) { ((), Refl()) }
+            theorem signed_shift_right(
+                k: ℕ, x: Lanes<BitVec(bits(w)), n>,
+                h: leb(Succ(k), bits(w)), short: leb(bits(w), 32),
+            ):
+                Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::signed_right, k, w)), (x, ()), Lanes::each(signed_shifted_right(k), x))
+            {
+                ((), Refl())
+            }
 
             // Without a sign there is none, and the top bits are turned over first.
-            theorem less(x, y: Lanes<BitVec(bits(w)), n>): Lanes::both(BitVec::unsigned_lt_bit, x, y) = Lanes::both(BitVec::signed_lt_bit, Lanes::both(BitVec::bxor, x, Lanes::all(n, top_bit(w))), Lanes::both(BitVec::bxor, y, Lanes::all(n, top_bit(w)))) {
+            theorem less(x, y: Lanes<BitVec(bits(w)), n>):
+                Lanes::both(BitVec::unsigned_lt_bit, x, y) = Lanes::both(BitVec::signed_lt_bit, Lanes::both(BitVec::bxor, x, Lanes::all(n, top_bit(w))), Lanes::both(BitVec::bxor, y, Lanes::all(n, top_bit(w))))
+            {
                 let turned := λ(a: BitVec(bits(w))) => a.bxor(top_bit(w));
                 Lanes::apart::alike_two(_, λ a b => turned(a).signed_lt_bit(turned(b)), turned_over(w), x, y).trans(Lanes::apart::two_of_two(BitVec::signed_lt_bit, λ a _ => turned(a), λ _ b => turned(b), x, y).trans(cong_args(Lanes::both(BitVec::signed_lt_bit),
                     Lanes::apart::two_of_two(BitVec::bxor, λ a _ => a, λ _ _ => top_bit(w), x, y).trans(cong_args(Lanes::both(BitVec::bxor), Lanes::apart::first_of_two(x, y), Lanes::apart::known_of_two(top_bit(w), x, y))),
                     Lanes::apart::two_of_two(BitVec::bxor, λ _ b => b, λ _ _ => top_bit(w), x, y).trans(cong_args(Lanes::both(BitVec::bxor), Lanes::apart::second_of_two(x, y), Lanes::apart::known_of_two(top_bit(w), x, y))))))
             }
 
-            theorem not_more(x, y: Lanes<BitVec(bits(w)), n>): Lanes::both(BitVec::unsigned_le_bit, x, y) = Lanes::each(Bool::not, Lanes::both(BitVec::unsigned_lt_bit, y, x)) {
+            theorem not_more(x, y: Lanes<BitVec(bits(w)), n>):
+                Lanes::both(BitVec::unsigned_le_bit, x, y) = Lanes::each(Bool::not, Lanes::both(BitVec::unsigned_lt_bit, y, x))
+            {
                 Lanes::apart::alike_two(_, λ a b => ! b.unsigned_lt_bit(a), at_most(w), x, y).trans(Lanes::apart::one_of_two(Bool::not, λ a b => b.unsigned_lt_bit(a), x, y).trans(cong(Lanes::each(Bool::not), _, _, Lanes::apart::swapped(BitVec::unsigned_lt_bit, y, x))))
             }
 
-            theorem complement(x: Lanes<BitVec(bits(w)), n>): Lanes::each(BitVec::complement, x) = Lanes::both(BitVec::bxor, x, Lanes::all(n, BitVec::all_ones)) {
+            theorem complement(x: Lanes<BitVec(bits(w)), n>):
+                Lanes::each(BitVec::complement, x) = Lanes::both(BitVec::bxor, x, Lanes::all(n, BitVec::all_ones))
+            {
                 Lanes::apart::alike_one(_, _, complement_is(w), x).trans(Lanes::apart::with_known(BitVec::bxor, x, BitVec::all_ones))
             }
 
-            theorem neg(x: Lanes<BitVec(bits(w)), n>): Lanes::each(BitVec::neg, x) = Lanes::both(BitVec::sub, Lanes::all(n, BitVec::ofNat(0)), x) {
+            theorem neg(x: Lanes<BitVec(bits(w)), n>):
+                Lanes::each(BitVec::neg, x) = Lanes::both(BitVec::sub, Lanes::all(n, BitVec::ofNat(0)), x)
+            {
                 Lanes::apart::alike_one(_, _, neg_is(w), x).trans(Lanes::apart::known_with(BitVec::sub, BitVec::ofNat(0), x))
             }
         }
 
         // ## A choice
+
         section(n: Nat, w: Width, c: Lanes<Bool, n>) {
             // If there is 0 for a no, it is what the mask leaves.
-            theorem lanes::pick_or_zero(x: Lanes<BitVec(bits(w)), n>): c.pick(x, Lanes::all(n, BitVec::ofNat(0))) = Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), x) {
+            theorem lanes::pick_or_zero(x: Lanes<BitVec(bits(w)), n>):
+                c.pick(x, Lanes::all(n, BitVec::ofNat(0))) = Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), x)
+            {
                 Lanes::apart::same_lanes(_, _, λ j h => Lanes::lane_pick(c, x, _, j, h).trans(cong_fn(c.lane(j, h).select(x.lane(j, h)), Lanes::lane_all(n, BitVec::ofNat(0), j, h)).trans(picked_or_zero(w, _, _).trans(Lanes::lane_both(_, _, x, j, h).trans(cong_fn(λ m => BitVec::band(m, x.lane(j, h)), Lanes::lane_each(_, c, j, h))).symm))))
             }
 
-            theorem lanes::zero_or_pick(y: Lanes<BitVec(bits(w)), n>): c.pick(Lanes::all(n, BitVec::ofNat(0)), y) = Lanes::both(BitVec::bxor, Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), y), y) {
+            theorem lanes::zero_or_pick(y: Lanes<BitVec(bits(w)), n>):
+                c.pick(Lanes::all(n, BitVec::ofNat(0)), y) = Lanes::both(BitVec::bxor, Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), y), y)
+            {
                 Lanes::apart::same_lanes(_, _, λ j h => Lanes::lane_pick(c, _, y, j, h).trans(cong_fn(λ a => c.lane(j, h).select(a, y.lane(j, h)), Lanes::lane_all(n, BitVec::ofNat(0), j, h)).trans(zero_or_picked(w, _, _).trans(Lanes::lane_both(_, _, y, j, h).trans(cong_fn(λ a => a.bxor(y.lane(j, h)), Lanes::lane_both(_, _, y, j, h).trans(cong_fn(λ m => BitVec::band(m, y.lane(j, h)), Lanes::lane_each(_, c, j, h))))).symm))))
             }
 
-            theorem lanes::pick(x, y: Lanes<BitVec(bits(w)), n>): c.pick(x, y) = Lanes::both(BitVec::bxor, Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), Lanes::both(BitVec::bxor, x, y)), y) {
+            theorem lanes::pick(x, y: Lanes<BitVec(bits(w)), n>):
+                c.pick(x, y) = Lanes::both(BitVec::bxor, Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), Lanes::both(BitVec::bxor, x, y)), y)
+            {
                 Lanes::apart::same_lanes(_, _, λ j h => Lanes::lane_pick(c, x, y, j, h).trans(picked_is(w, _, _, _).trans(Lanes::lane_both(_, _, y, j, h).trans(cong_fn(λ a => BitVec::bxor(a, y.lane(j, h)), Lanes::lane_both(_, _, _, j, h).trans(cong_args(BitVec::band, Lanes::lane_each(_, c, j, h), Lanes::lane_both(_, x, y, j, h))))).symm)))
             }
         }
 
-        theorem answers::pick(n: ℕ, c, x, y: Lanes<Bool, n>): c.pick(x, y) = Lanes::both(Bool::or, Lanes::both(Bool::and, c, x), Lanes::both(Bool::and, Lanes::each(Bool::not, c), y)) {
+        theorem answers::pick(n: ℕ, c, x, y: Lanes<Bool, n>):
+            c.pick(x, y) = Lanes::both(Bool::or, Lanes::both(Bool::and, c, x), Lanes::both(Bool::and, Lanes::each(Bool::not, c), y))
+        {
             Lanes::apart::same_lanes(_, _, λ j h => Lanes::lane_pick(c, x, y, j, h).trans(picked_answer(_, _, _).trans(Lanes::lane_both(_, _, _, j, h).trans(cong_args(Bool::or, Lanes::lane_both(_, c, x, j, h), Lanes::lane_both(_, _, y, j, h).trans(cong_fn(λ a => a && y.lane(j, h), Lanes::lane_each(_, c, j, h))))).symm)))
         }
 
         // ## Longer lanes
+
         // The lanes of two values in turn give lanes of twice the width.
-        theorem lanes::pairs(n: ℕ, w: Width, x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::pair_lanes(w)), (x, (y, ())), Lanes::both(pair_of(bits(wider(w))), x, y)) { ((), Refl()) }
+        theorem lanes::pairs(n: ℕ, w: Width, x, y: Lanes<BitVec(bits(w)), n>):
+            Computes(Op::lanes(n, LaneOp::pair_lanes(w)), (x, (y, ())), Lanes::both(pair_of(bits(wider(w))), x, y))
+        {
+            ((), Refl())
+        }
 
-        theorem lanes::as_long(n: ℕ, w: Width, x: Lanes<BitVec(bits(w)), n>): Lanes::each(resized(bits(w)), x) = x { Lanes::apart::alike_one(_, λ a => a, λ a => BitVec::resize_self(bits(w), a), x).trans(Lanes::apart::same_one(x)) }
+        theorem lanes::as_long(n: ℕ, w: Width, x: Lanes<BitVec(bits(w)), n>): Lanes::each(resized(bits(w)), x) = x {
+            Lanes::apart::alike_one(_, λ a => a, λ a => BitVec::resize_self(bits(w), a), x).trans(Lanes::apart::same_one(x))
+        }
 
-        theorem lanes::longer(n: ℕ, w: Width, x: Lanes<BitVec(bits(w)), n>): Lanes::each(resized(bits(wider(w))), x) = Lanes::both(pair_of(bits(wider(w))), x, Lanes::all(n, BitVec::ofNat(0))) {
+        theorem lanes::longer(n: ℕ, w: Width, x: Lanes<BitVec(bits(w)), n>):
+            Lanes::each(resized(bits(wider(w))), x) = Lanes::both(pair_of(bits(wider(w))), x, Lanes::all(n, BitVec::ofNat(0)))
+        {
             Lanes::apart::alike_one(_, _, resized_is(w, bits(wider(w))), x).trans(Lanes::apart::with_known(pair_of(bits(wider(w))), x, BitVec::ofNat(0)))
         }
 
         // One step after the other.
-        theorem lanes::much_longer(n: ℕ, w: Width, m: ℕ, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(bits(wider(w))), m)): Lanes::each(resized(m), x) = Lanes::each(resized(m), Lanes::each(resized(bits(wider(w))), x)) {
+        theorem lanes::much_longer(n: ℕ, w: Width, m: ℕ, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(bits(wider(w))), m)):
+            Lanes::each(resized(m), x) = Lanes::each(resized(m), Lanes::each(resized(bits(wider(w))), x))
+        {
             Lanes::apart::alike_one(_, _, λ a => resized_by(bits(w), bits(wider(w)), m, at_most_twice(w), a), x).trans(Lanes::apart::one_of_one(resized(m), resized(bits(wider(w))), x))
         }
 
         // Only the lower bits are left.
         // The product of two short words in a long one, as `x.resize(64) * y.resize(64)`. PMULUDQ gives all of it at
         // once.
-        theorem lanes::long_products(n: ℕ, x, y: Lanes<BitVec(64), n>): Computes(Op::lanes(n, LaneOp::long_products), (x, (y, ())), Lanes::both(low_times, x, y)) { ((), Refl()) }
+        theorem lanes::long_products(n: ℕ, x, y: Lanes<BitVec(64), n>):
+            Computes(Op::lanes(n, LaneOp::long_products), (x, (y, ())), Lanes::both(low_times, x, y))
+        {
+            ((), Refl())
+        }
 
-        theorem lanes::longer_product(n: ℕ, u, v: Width, x: Lanes<BitVec(bits(u)), n>, y: Lanes<BitVec(bits(v)), n>, h: leb(bits(u), 32), g: leb(bits(v), 32)):
+        theorem lanes::longer_product(
+            n: ℕ, u, v: Width, x: Lanes<BitVec(bits(u)), n>, y: Lanes<BitVec(bits(v)), n>,
+            h: leb(bits(u), 32), g: leb(bits(v), 32),
+        ):
             Lanes::both(long_times(u := u, v := v), x, y) = Lanes::both(low_times, Lanes::each(resized(64), x), Lanes::each(resized(64), y))
         {
             Lanes::apart::same_lanes(_, _, λ j k => Lanes::lane_both(long_times(u := u, v := v), x, y, j, k).trans(long_times_low(u, v, h, g, x.lane(j, k), y.lane(j, k)).trans(Lanes::lane_both(low_times, Lanes::each(resized(64), x), Lanes::each(resized(64), y), j, k).trans(cong_args(low_times, Lanes::lane_each(resized(64), x, j, k), Lanes::lane_each(resized(64), y, j, k))).symm)))
         }
 
-        theorem lanes::shorter(n: ℕ, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(Succ(bits(w)), bits(v))): Computes(Op::lanes(n, LaneOp::shorter_lanes(v, w)), (x, ()), Lanes::each(resized(bits(w)), x)) { ((), Refl()) }
+        theorem lanes::shorter(n: ℕ, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(Succ(bits(w)), bits(v))):
+            Computes(Op::lanes(n, LaneOp::shorter_lanes(v, w)), (x, ()), Lanes::each(resized(bits(w)), x))
+        {
+            ((), Refl())
+        }
 
-        theorem lanes::signed_shorter(n: ℕ, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(bits(w), bits(v))): Lanes::each(signed_resized(bits(w)), x) = Lanes::each(resized(bits(w)), x) { Lanes::apart::alike_one(_, _, signed_the_same(v, w, h), x) }
+        theorem lanes::signed_shorter(n: ℕ, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(bits(w), bits(v))):
+            Lanes::each(signed_resized(bits(w)), x) = Lanes::each(resized(bits(w)), x)
+        {
+            Lanes::apart::alike_one(_, _, signed_the_same(v, w, h), x)
+        }
 
         theorem lanes::signed_longer(n: ℕ, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(Succ(bits(v)), bits(w))):
             Lanes::each(signed_resized(bits(w)), x) = Lanes::both(BitVec::sub, Lanes::both(BitVec::bxor, Lanes::each(resized(bits(w)), x), Lanes::all(n, sign_at(v, bits(w)))), Lanes::all(n, sign_at(v, bits(w))))
@@ -148,57 +263,107 @@ namespace Native {
         }
 
         // ## One by one
+
         // Lanes from as many words, whatever these are. The reader says itself where this applies.
-        theorem lanes::made(n: ℕ, w: Width, v: Vals(List::replicate(n, Ty::word(w))), full: listed_words(w, n)(v).len() = n): Computes(Op::lanes(n, LaneOp::gather_lanes(w)), v, Lanes::mk(listed_words(w, n)(v), full)) {
+        theorem lanes::made(
+            n: ℕ, w: Width, v: Vals(List::replicate(n, Ty::word(w))), full: listed_words(w, n)(v).len() = n,
+        ): Computes(Op::lanes(n, LaneOp::gather_lanes(w)), v, Lanes::mk(listed_words(w, n)(v), full)) {
             ((), Lanes::same_items(Lanes::mk(listed_words(w, n)(v), len_listed_words(w, n)(v)), Refl(), full))
         }
 
         // One lane as a word. Its number has to be known.
-        theorem lanes::lane(n: ℕ, w: Width, x: Lanes<BitVec(bits(w)), n>, i: ℕ, less: i < n, known: leb(Succ(i), n)): Computes(Op::lanes(n, LaneOp::lane_at(i, w)), (x, ()), x.lane(i, less)) { ((), cong_fn(λ a => or_zero(a), at_nth(x.items, i, _))) }
+        theorem lanes::lane(
+            n: ℕ, w: Width, x: Lanes<BitVec(bits(w)), n>, i: ℕ, less: i < n,
+            known: leb(Succ(i), n),
+        ): Computes(Op::lanes(n, LaneOp::lane_at(i, w)), (x, ()), x.lane(i, less)) {
+            ((), cong_fn(λ a => or_zero(a), at_nth(x.items, i, _)))
+        }
 
         // ## Answers
+
         // A value of `Lanes<Bool, n>` comes from a comparison.
         namespace answers(n: Nat) {
-            theorem and(x, y: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::logic_lanes(Logic::and)), (x, (y, ())), Lanes::both(Bool::and, x, y)) { ((), Refl()) }
+            theorem and(x, y: Lanes<Bool, n>):
+                Computes(Op::lanes(n, LaneOp::logic_lanes(Logic::and)), (x, (y, ())), Lanes::both(Bool::and, x, y))
+            {
+                ((), Refl())
+            }
 
-            theorem or(x, y: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::logic_lanes(Logic::or)), (x, (y, ())), Lanes::both(Bool::or, x, y)) { ((), Refl()) }
+            theorem or(x, y: Lanes<Bool, n>):
+                Computes(Op::lanes(n, LaneOp::logic_lanes(Logic::or)), (x, (y, ())), Lanes::both(Bool::or, x, y))
+            {
+                ((), Refl())
+            }
 
-            theorem xor(x, y: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::logic_lanes(Logic::xor)), (x, (y, ())), Lanes::both(Bool::xor, x, y)) { ((), Refl()) }
+            theorem xor(x, y: Lanes<Bool, n>):
+                Computes(Op::lanes(n, LaneOp::logic_lanes(Logic::xor)), (x, (y, ())), Lanes::both(Bool::xor, x, y))
+            {
+                ((), Refl())
+            }
 
-            theorem not(x: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::invert_lanes), (x, ()), Lanes::each(Bool::not, x)) { ((), Refl()) }
+            theorem not(x: Lanes<Bool, n>):
+                Computes(Op::lanes(n, LaneOp::invert_lanes), (x, ()), Lanes::each(Bool::not, x))
+            {
+                ((), Refl())
+            }
 
             theorem any(x: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::any_lane), (x, ()), x.any()) { ((), Refl()) }
 
             // Does one pass, and do all? Put together one by one, that is a question to all lanes at once.
-            theorem one_passes(x: Lanes<Bool, n>): Lanes::together(Bool::or, false, x) = x.any() { one_of_them(x.items) }
+            theorem one_passes(x: Lanes<Bool, n>): Lanes::together(Bool::or, false, x) = x.any() {
+                one_of_them(x.items)
+            }
 
-            theorem all_pass(x: Lanes<Bool, n>): Lanes::together(Bool::and, true, x) = ! Lanes::each(Bool::not, x).any() { all_of_them(x.items) }
+            theorem all_pass(x: Lanes<Bool, n>):
+                Lanes::together(Bool::and, true, x) = ! Lanes::each(Bool::not, x).any()
+            {
+                all_of_them(x.items)
+            }
 
             // The answers as words.
-            theorem masks(w: Width, x: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::mask_lanes(w)), (x, ()), Lanes::each(mask_of(bits(w)), x)) { ((), Refl()) }
+            theorem masks(w: Width, x: Lanes<Bool, n>):
+                Computes(Op::lanes(n, LaneOp::mask_lanes(w)), (x, ()), Lanes::each(mask_of(bits(w)), x))
+            {
+                ((), Refl())
+            }
 
             // Answers from as many tests: a word for each, which is 1 or 0, and then all are compared with 1.
-            theorem made(w: Width, xs: List<Bool>, full: xs.len() = n): Lanes::mk(xs, full) = Lanes::each(is_one(w), Lanes::mk(xs.map(one_or_zero(w)), len_map(xs, one_or_zero(w)).trans(full))) {
+            theorem made(w: Width, xs: List<Bool>, full: xs.len() = n):
+                Lanes::mk(xs, full) = Lanes::each(is_one(w), Lanes::mk(xs.map(one_or_zero(w)), len_map(xs, one_or_zero(w)).trans(full)))
+            {
                 Lanes::same_items(Lanes::mk(xs, full), all_asked(w, xs), _)
             }
 
             // The same answer everywhere.
-            theorem all(w: Width, b: Bool): Lanes::all(n, b) = Lanes::each(is_one(w), Lanes::all(n, one_or_zero(w, b))) {
+            theorem all(w: Width, b: Bool):
+                Lanes::all(n, b) = Lanes::each(is_one(w), Lanes::all(n, one_or_zero(w, b)))
+            {
                 Lanes::apart::same_lanes(_, _, λ j h => Lanes::lane_all(n, b, j, h).trans(Lanes::lane_each(is_one(w), Lanes::all(n, one_or_zero(w, b)), j, h).trans(cong_fn(is_one(w), Lanes::lane_all(n, one_or_zero(w, b), j, h)).trans(asked_word(w, b))).symm))
             }
 
             // One of them.
-            theorem lane(x: Lanes<Bool, n>, i: ℕ, less: i < n, known: leb(Succ(i), n), h: leb(n, 64)): x.lane(i, less) = Lanes::bits(x, m := 64).bit_at(i) {
+            theorem lane(
+                x: Lanes<Bool, n>, i: ℕ, less: i < n,
+                known: leb(Succ(i), n), h: leb(n, 64),
+            ): x.lane(i, less) = Lanes::bits(x, m := 64).bit_at(i) {
                 have inside: Succ(i) <= 64 := le_trans(_, n, _, less, le_of_leb(_, _, h));
                 Lanes::bits_at(x, i, inside).trans(Lanes::passes::of_lane(x, i, less)).symm
             }
 
             // One bit for each lane, the first one lowest.
-            theorem as_word(w: Width, x: Lanes<Bool, n>, h: leb(n, 64)): Computes(Op::lanes(n, LaneOp::lane_bits(w)), (x, ()), Lanes::bits(x, m := bits(w))) { ((), Refl()) }
+            theorem as_word(w: Width, x: Lanes<Bool, n>, h: leb(n, 64)):
+                Computes(Op::lanes(n, LaneOp::lane_bits(w)), (x, ()), Lanes::bits(x, m := bits(w)))
+            {
+                ((), Refl())
+            }
         }
 
         // SSE2 multiplies all lanes together only if they have 16 bits. For others each lane is on its own.
-        theorem lanes::product(n: ℕ, x: Lanes<BitVec(16), n>): Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::times, Width::w16)), (x, ()), Lanes::together(BitVec::mul, BitVec::ofNat(1), x)) { ((), Refl()) }
+        theorem lanes::product(n: ℕ, x: Lanes<BitVec(16), n>):
+            Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::times, Width::w16)), (x, ()), Lanes::together(BitVec::mul, BitVec::ofNat(1), x))
+        {
+            ((), Refl())
+        }
     }
 
     register native Form::lanes::add;

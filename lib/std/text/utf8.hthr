@@ -42,7 +42,9 @@ namespace Utf8 {
         if small: x < 0x80 {
             have same: first(x, 0, 0) = x.resize(8) := by bv_decide;
             cong(λ b => [b], _, _, same)
-        } else { false_elim(small(h)) }
+        } else {
+            false_elim(small(h))
+        }
     }
 
     // Whether `b` is a later byte.
@@ -65,10 +67,14 @@ namespace Utf8 {
 
     theorem read_scalar(b, c, d, e: u8, h: 0 < width(b, c, d, e)): Scalar(read(b, c, d, e)) { by bv_decide }
 
-    theorem item<A>({ x, y: A }, { xs, ys: List<A> }, h: [x, ..xs] = [y, ..ys]): (x = y) × (xs = ys) { cons_inj(x, y, xs, ys, h) }
+    theorem item<A>({ x, y: A }, { xs, ys: List<A> }, h: [x, ..xs] = [y, ..ys]): (x = y) × (xs = ys) {
+        cons_inj(x, y, xs, ys, h)
+    }
 
     // What the table takes is how its value is written,
-    theorem write_read(b, c, d, e: u8, h: 0 < width(b, c, d, e)): write(read(b, c, d, e)) = [b, c, d, e].take(width(b, c, d, e).toNat()) {
+    theorem write_read(b, c, d, e: u8, h: 0 < width(b, c, d, e)):
+        write(read(b, c, d, e)) = [b, c, d, e].take(width(b, c, d, e).toNat())
+    {
         let x := read(b, c, d, e);
         if x < 0x80 {
             have at: (width(b, c, d, e) = 1 ∧ first(x, 0, 0) = b) := by bv_decide;
@@ -80,12 +86,14 @@ namespace Utf8 {
             rw(two, is_b, is_c);
             Refl()
         } else if x < 0x10000 {
-            have at: (width(b, c, d, e) = 3 ∧ first(x, 12, 0xe0) = b ∧ later(x, 6) = c ∧ later(x, 0) = d) := by bv_decide;
+            have at: (width(b, c, d, e) = 3 ∧ first(x, 12, 0xe0) = b ∧ later(x, 6) = c ∧ later(x, 0) = d) :=
+                by bv_decide;
             let ⟨three, is_b, is_c, is_d⟩ := at;
             rw(three, is_b, is_c, is_d);
             Refl()
         } else {
-            have at: (width(b, c, d, e) = 4 ∧ first(x, 18, 0xf0) = b ∧ later(x, 12) = c ∧ later(x, 6) = d ∧ later(x, 0) = e) := by bv_decide;
+            have at: (width(b, c, d, e) = 4 ∧ first(x, 18, 0xf0) = b ∧ later(x, 12) = c ∧ later(x, 6) = d ∧ later(x, 0) = e) :=
+                by bv_decide;
             let ⟨four, is_b, is_c, is_d, is_e⟩ := at;
             rw(four, is_b, is_c, is_d, is_e);
             Refl()
@@ -93,7 +101,9 @@ namespace Utf8 {
     }
 
     // and it takes all that is written, whatever comes after it.
-    fn Reads(bs: List<u8>, x: u32, b, c, d, e: u8) → Sort { bs = [b, c, d, e].take(bs.len()) → width(b, c, d, e).toNat() = bs.len() ∧ read(b, c, d, e) = x }
+    fn Reads(bs: List<u8>, x: u32, b, c, d, e: u8) → Sort {
+        bs = [b, c, d, e].take(bs.len()) → width(b, c, d, e).toNat() = bs.len() ∧ read(b, c, d, e) = x
+    }
 
     theorem read_write(x: u32, h: Scalar(x), b, c, d, e: u8): Reads(write(x), x, b, c, d, e) {
         if x < 0x80 {
@@ -135,10 +145,11 @@ namespace Utf8 {
 }
 
 // # Characters
+
 namespace Utf8 {
     fn word(c: Char) → u32 { BitVec::ofNat(c.code) }
 
-    theorem word_code(c: Char): (word(c)).toNat() = c.code {
+    theorem word_code(c: Char): word(c).toNat() = c.code {
         have top := c.bounds.left;
         BitVec::toNat_ofNat(32, c.code, by omega)
     }
@@ -176,6 +187,7 @@ namespace Utf8 {
 }
 
 // # Texts
+
 namespace Utf8 {
     fn encode_char(c: Char) → List<u8> { write(word(c)) }
 
@@ -201,7 +213,9 @@ namespace Utf8 {
         if 0 < width_at(bs) ∧ width_at(bs).toNat() <= bs.len() { Some((char(read_at(bs)), bs.drop(width_at(bs).toNat()))) } else { None }
     }
 
-    theorem take_at(bs: List<u8>, n: ℕ, few: n <= 4, there: n <= bs.len()): [at(bs, 0), at(bs, 1), at(bs, 2), at(bs, 3)].take(n) = bs.take(n) {
+    theorem take_at(bs: List<u8>, n: ℕ, few: n <= 4, there: n <= bs.len()):
+        [at(bs, 0), at(bs, 1), at(bs, 2), at(bs, 3)].take(n) = bs.take(n)
+    {
         match (n, bs) {
             (0, _) => by rw(take_zero(bs)),
             (1, [_, ..r]) => by ground(at, List::take, List::get, or_pad, take_zero(r)),
@@ -217,7 +231,9 @@ namespace Utf8 {
         by omega
     }
 
-    theorem write_length(x: u32): 0 < write(x).len() ∧ write(x).len() <= 4 { if x < 0x80 { ⟨by omega, by omega⟩ } else if x < 0x800 { ⟨by omega, by omega⟩ } else if x < 0x10000 { ⟨by omega, by omega⟩ } else { ⟨by omega, by omega⟩ } }
+    theorem write_length(x: u32): 0 < write(x).len() ∧ write(x).len() <= 4 {
+        if x < 0x80 { ⟨by omega, by omega⟩ } else if x < 0x800 { ⟨by omega, by omega⟩ } else if x < 0x10000 { ⟨by omega, by omega⟩ } else { ⟨by omega, by omega⟩ }
+    }
 
     // It undoes `encode_char`,
     theorem decode_encode_char(c: Char, rest: List<u8>): decode_char(encode_char(c) ++ rest) = Some((c, rest)) {
@@ -227,8 +243,10 @@ namespace Utf8 {
         let ⟨some, few⟩ := size;
         have room: bs.len() = own.len() + rest.len() := len_append(own, rest);
         have front: bs.take(own.len()) = own := take_append_len(own, rest);
-        have starts: own = [at(bs, 0), at(bs, 1), at(bs, 2), at(bs, 3)].take(own.len()) := Eq::trans(front, take_at(bs, own.len(), few, by omega).symm);
-        have found: (width_at(bs).toNat() = own.len() ∧ read_at(bs) = word(c)) := read_write(word(c), word_scalar(c), at(bs, 0), at(bs, 1), at(bs, 2), at(bs, 3), starts);
+        have starts: own = [at(bs, 0), at(bs, 1), at(bs, 2), at(bs, 3)].take(own.len()) :=
+            Eq::trans(front, take_at(bs, own.len(), few, by omega).symm);
+        have found: (width_at(bs).toNat() = own.len() ∧ read_at(bs) = word(c)) :=
+            read_write(word(c), word_scalar(c), at(bs, 0), at(bs, 1), at(bs, 2), at(bs, 3), starts);
         let ⟨wide, value⟩ := found;
         have good: (0 < width_at(bs) ∧ width_at(bs).toNat() <= bs.len()) := ⟨by omega, by omega⟩;
         Eq::trans(Condition::taken(good), {
@@ -238,21 +256,32 @@ namespace Utf8 {
     }
 
     // and accepts nothing else.
-    theorem encode_decode_char({ bs: List<u8> }, { c: Char }, { rest: List<u8> }, h: decode_char(bs) = Some((c, rest))): encode_char(c) ++ rest = bs {
+    theorem encode_decode_char(
+        { bs: List<u8> }, { c: Char }, { rest: List<u8> },
+        h: decode_char(bs) = Some((c, rest)),
+    ): encode_char(c) ++ rest = bs {
         if good: 0 < width_at(bs) ∧ width_at(bs).toNat() <= bs.len() {
             let n := width_at(bs).toNat();
-            have same: (char(read_at(bs)), bs.drop(n)) = (c, rest) := Option::some_inj(_, _, Condition::taken(good).symm.trans(h));
-            have value: word(char(read_at(bs))) = read_at(bs) := word_char(read_at(bs), read_scalar(_, _, _, _, good.left));
-            have written: encode_char(char(read_at(bs))) = bs.take(n) := cong(write, _, _, value).trans(write_read(_, _, _, _, good.left).trans(take_at(bs, n, width_small(_, _, _, _), good.right)));
+            have same: (char(read_at(bs)), bs.drop(n)) = (c, rest) :=
+                Option::some_inj(_, _, Condition::taken(good).symm.trans(h));
+            have value: word(char(read_at(bs))) = read_at(bs) :=
+                word_char(read_at(bs), read_scalar(_, _, _, _, good.left));
+            have written: encode_char(char(read_at(bs))) = bs.take(n) :=
+                cong(write, _, _, value).trans(write_read(_, _, _, _, good.left).trans(take_at(bs, n, width_small(_, _, _, _), good.right)));
             have is_c: char(read_at(bs)) = c := cong(λ(p: Char × List<u8>) => p.fst, _, _, same);
             have is_rest: bs.drop(n) = rest := cong(λ(p: Char × List<u8>) => p.snd, _, _, same);
             rw(-is_c, -is_rest, written);
             take_append_drop(bs, n)
-        } else { Option::none_ne_some(_, Condition::skipped(good).symm.trans(h), _) }
+        } else {
+            Option::none_ne_some(_, Condition::skipped(good).symm.trans(h), _)
+        }
     }
 
-    theorem rest_shorter({ bs: List<u8> }, { c: Char }, { rest: List<u8> }, h: decode_char(bs) = Some((c, rest))): rest.len() < bs.len() {
-        have size: 0 < encode_char(c).len() := (write_length(word(c))).left;
+    theorem rest_shorter(
+        { bs: List<u8> }, { c: Char }, { rest: List<u8> },
+        h: decode_char(bs) = Some((c, rest)),
+    ): rest.len() < bs.len() {
+        have size: 0 < encode_char(c).len() := write_length(word(c)).left;
         have whole: (encode_char(c) ++ rest).len() = encode_char(c).len() + rest.len() := len_append(_, _);
         rw(encode_decode_char(h)) in whole;
         by omega
@@ -274,7 +303,10 @@ namespace Utf8 {
         }
     }
 
-    theorem decode_next({ bs: List<u8> }, { c: Char }, { rest: List<u8> }, h: decode_char(bs) = Some((c, rest))): decode_chars(bs) = (match decode_chars(rest) {
+    theorem decode_next(
+        { bs: List<u8> }, { c: Char }, { rest: List<u8> },
+        h: decode_char(bs) = Some((c, rest)),
+    ): decode_chars(bs) = (match decode_chars(rest) {
         None => None,
         Some(cs) => Some([c, ..cs]),
     }) {
@@ -292,7 +324,11 @@ namespace Utf8 {
         }
     }
 
-    theorem encode_decode_last({ bs: List<u8> }, { cs: List<Char> }, last: decode_char(bs) = None, h: decode_chars(bs) = Some(cs)): encode_chars(cs) = bs {
+    theorem encode_decode_last(
+        { bs: List<u8> }, { cs: List<Char> },
+        last: decode_char(bs) = None,
+        h: decode_chars(bs) = Some(cs),
+    ): encode_chars(cs) = bs {
         rw(decode_chars_eq(bs), last) in h;
         match bs {
             [] => cong(encode_chars, _, _, Option::some_inj(_, _, h)),
@@ -300,7 +336,11 @@ namespace Utf8 {
         }
     }
 
-    theorem encode_decode_chars(size: ℕ, bs: List<u8>, cs: List<Char>, small: bs.len() <= size, h: decode_chars(bs) = Some(cs)): encode_chars(cs) = bs {
+    theorem encode_decode_chars(
+        size: ℕ, bs: List<u8>, cs: List<Char>,
+        small: bs.len() <= size,
+        h: decode_chars(bs) = Some(cs),
+    ): encode_chars(cs) = bs {
         match size generalizing (bs, cs) {
             0 => match bs {
                 [] => encode_decode_last(Refl(), h),
@@ -336,7 +376,7 @@ namespace Utf8 {
 
     theorem decode_encode(s: String): decode(encode(s)) = Some(s) {
         match s {
-            String::mk(cs) => cong(text, _, _, decode_encode_chars(cs))
+            String::mk(cs) => cong(text, _, _, decode_encode_chars(cs)),
         }
     }
 
@@ -369,11 +409,14 @@ namespace Utf8 {
     theorem encode_chars_append(xs, ys: List<Char>): encode_chars(xs ++ ys) = encode_chars(xs) ++ encode_chars(ys) {
         match xs {
             [] => Refl(),
-            [c, ..r] with (ih) => cong(encode_char(c).append(), _, _, ih).trans(append_assoc(encode_char(c), encode_chars(r), encode_chars(ys)).symm),
+            [c, ..r] with (ih) =>
+                cong(encode_char(c).append(), _, _, ih).trans(append_assoc(encode_char(c), encode_chars(r), encode_chars(ys)).symm),
         }
     }
 
-    theorem encode_append(s, t: String): encode(s ++ t) = encode(s) ++ encode(t) { encode_chars_append(s.chars, t.chars) }
+    theorem encode_append(s, t: String): encode(s ++ t) = encode(s) ++ encode(t) {
+        encode_chars_append(s.chars, t.chars)
+    }
 
     // Whether these bytes are a text.
     fn IsText(bs: List<u8>) → Sort { ∃ cs: List<Char>, encode_chars(cs) = bs }
@@ -392,7 +435,8 @@ namespace Utf8 {
                 match ds {
                     [] => Option::none_ne_some(_, first, _),
                     [d, ..more] => {
-                        have both: Some((d, encode_chars(more))) = Some((c, encode_chars(r) ++ bs)) := Eq::trans(decode_encode_char(d, encode_chars(more)), first);
+                        have both: Some((d, encode_chars(more))) = Some((c, encode_chars(r) ++ bs)) :=
+                            Eq::trans(decode_encode_char(d, encode_chars(more)), first);
                         ih(⟨more, cong(λ(p: Char × List<u8>) => p.snd, _, _, Option::some_inj(_, _, both))⟩)
                     },
                 }
@@ -401,17 +445,21 @@ namespace Utf8 {
     }
 
     theorem is_text_iff(bs: List<u8>): IsText(bs) ↔ ∃ s: String, decode(bs) = Some(s) {
-        ⟨λ h => {
-            let ⟨cs, same⟩ := h;
-            ⟨String::mk(cs), (decode_iff(bs, String::mk(cs))).mpr(same)⟩
-        }, λ h => {
-            let ⟨s, found⟩ := h;
-            ⟨s.chars, encode_decode(found)⟩
-        }⟩
+        ⟨
+            λ h => {
+                let ⟨cs, same⟩ := h;
+                ⟨String::mk(cs), decode_iff(bs, String::mk(cs)).mpr(same)⟩
+            },
+            λ h => {
+                let ⟨s, found⟩ := h;
+                ⟨s.chars, encode_decode(found)⟩
+            },
+        ⟩
     }
 }
 
 // # Examples
+
 theorem utf8_two_bytes(): Utf8::encode("é") = [0xc3, 0xa9] { Refl() }
 
 theorem utf8_four_bytes(): Utf8::encode("😀") = [0xf0, 0x9f, 0x98, 0x80] { Refl() }

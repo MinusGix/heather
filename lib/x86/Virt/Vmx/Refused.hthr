@@ -22,25 +22,26 @@ namespace Prog {
     // place is read by an access of its own, or is not reached after a load was `guessed`.
     fn readsFirst<α>(la: Bits(64), guessed: Bool, z: Prog<α>) → Option<Bool> {
         match z {
-            ask(translate(x, acc), k) => readsFirst(la, guessed, k(Translation::ok(x.toNat() + (if acc.stores() { pow(2, 64) } else { 0 })))),
+            ask(translate(x, acc), k) =>
+                readsFirst(la, guessed, k(Translation::ok(x.toNat() + (if acc.stores() { pow(2, 64) } else { 0 })))),
             ask(load(loc), k) => match loc.any(λ x => beq(x % pow(2, 64), la.toNat())) {
                 true => if loc.contains(la.toNat()) { None } else { Some(true) },
-                false => readsFirst(la, true, k(Bits::ofNat(8 * loc.length(), 0)))
+                false => readsFirst(la, true, k(Bits::ofNat(8 * loc.length(), 0))),
             },
             ask(rmw(_, loc, _), k) => match loc.any(λ x => beq(x % pow(2, 64), la.toNat())) {
                 true => if loc.contains(la.toNat()) { None } else { Some(true) },
-                false => readsFirst(la, true, k(Bits::ofNat(8 * loc.length(), 0)))
+                false => readsFirst(la, true, k(Bits::ofNat(8 * loc.length(), 0))),
             },
             ask(store(_, bytes), k) => match bytes.loc().contains(la.toNat() + pow(2, 64)) {
                 true => Some(false),
-                false => readsFirst(la, guessed, k(()))
+                false => readsFirst(la, guessed, k(())),
             },
             ask(any(_), k) => readsFirst(la, guessed, k(0)),
             ask(choice(_), k) => readsFirst(la, guessed, k(false)),
             ask(fence(_), k) => readsFirst(la, guessed, k(())),
             ask(persist(_), k) => readsFirst(la, guessed, k(())),
             ret(_) => if guessed { None } else { Some(false) },
-            _ => None
+            _ => None,
         }
     }
 }
@@ -59,7 +60,7 @@ namespace Exception {
             x87Error => true,
             alignmentCheck(_) => true,
             simdError => true,
-            _ => false
+            _ => false,
         }
     }
 }
@@ -70,9 +71,11 @@ namespace Prog {
     fn notingReads<α>(whole: Prog<α>, next: Bits(64), t: Prog<α>) → Prog<α> {
         match t {
             ask(q, k) => Prog::ask(q, λ a => notingReads(whole, next, k(a))),
-            exit(raise(pageFault(la, acc, nested(f)))) => Prog::ask(Req::virt(VirtReq::notify(GuestNotice::refused(next, readsFirst(la, false, whole)))), λ _ => Prog::exit(Exit::raise(Exception::pageFault(la, acc, PageFaultCause::nested(f))))),
-            exit(raise(e)) => if e.tellsLength() { Prog::ask(Req::virt(VirtReq::notify(GuestNotice::refused(next, None))), λ _ => Prog::exit(Exit::raise(e))) } else { Prog::exit(Exit::raise(e)) },
-            _ => t
+            exit(raise(pageFault(la, acc, nested(f)))) =>
+                Prog::ask(Req::virt(VirtReq::notify(GuestNotice::refused(next, readsFirst(la, false, whole)))), λ _ => Prog::exit(Exit::raise(Exception::pageFault(la, acc, PageFaultCause::nested(f))))),
+            exit(raise(e)) =>
+                if e.tellsLength() { Prog::ask(Req::virt(VirtReq::notify(GuestNotice::refused(next, None))), λ _ => Prog::exit(Exit::raise(e))) } else { Prog::exit(Exit::raise(e)) },
+            _ => t,
         }
     }
 }

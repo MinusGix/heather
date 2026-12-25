@@ -67,7 +67,9 @@ namespace KernelEntry {
         })
     }
 
-    fn checkFastTarget(rip: Bits(64)) → Sem(Unit) { Sem::when((<- Sem::quirk(Quirk::syscallChecksTarget)), Stack::checkTarget(rip)) }
+    fn checkFastTarget(rip: Bits(64)) → Sem(Unit) {
+        Sem::when((<- Sem::quirk(Quirk::syscallChecksTarget)), Stack::checkTarget(rip))
+    }
 
     fn syscallLongMode → Sem(Unit) {
         let r <- Sem::regs;
@@ -122,7 +124,9 @@ namespace KernelEntry {
         Registers::setGpr(Gpr::rsp, width.wrap(r.sysenter.rsp))
     }
 
-    fn execSysenter → Sem(Unit) { if (<- Sem::regs).cr4.fred { Fred::enter(Interrupt::sysenter) } else { sysenterWithoutFred } }
+    fn execSysenter → Sem(Unit) {
+        if (<- Sem::regs).cr4.fred { Fred::enter(Interrupt::sysenter) } else { sysenterWithoutFred }
+    }
 
     fn returnTarget(size: Size32Up) → Sem(Bits(64)) {
         let rip := size.wrap((<- Registers::gpr(Gpr::rcx)));
@@ -171,9 +175,13 @@ namespace KernelEntry {
     }
 
     // The code segment and stack to return to. 64-bit code always restores a stack.
-    fn iretFrame(size: Size) → Sem(Segment × Option<FarAddress>) { if Regs::in64BitMode((<- Sem::regs)) { BusLock::parLocking({ FarTransfer::returnSegment((<- SegmentInstr::stackSelector(size, size.bytes()))) }, { Sem::pure(Some((<- FarTransfer::farOnStack(Choice::frameFaultsReorder, size, 3 * size.bytes())))) }) } else { FarTransfer::farReturnFrame(FarReturn::iret, size, 3 * size.bytes()) } }
+    fn iretFrame(size: Size) → Sem(Segment × Option<FarAddress>) {
+        if Regs::in64BitMode((<- Sem::regs)) { BusLock::parLocking({ FarTransfer::returnSegment((<- SegmentInstr::stackSelector(size, size.bytes()))) }, { Sem::pure(Some((<- FarTransfer::farOnStack(Choice::frameFaultsReorder, size, 3 * size.bytes())))) }) } else { FarTransfer::farReturnFrame(FarReturn::iret, size, 3 * size.bytes()) }
+    }
 
-    fn interruptedStack(size: Size, cs: Selector) → Sem(Option<FarAddress>) { if Regs::in64BitMode((<- Sem::regs)) { Sem::pure(Some((<- FarTransfer::farOnStack(Choice::frameFaultsReorder, size, 3 * size.bytes())))) } else { FarTransfer::callerStack(FarReturn::iret, size, 3 * size.bytes(), cs) } }
+    fn interruptedStack(size: Size, cs: Selector) → Sem(Option<FarAddress>) {
+        if Regs::in64BitMode((<- Sem::regs)) { Sem::pure(Some((<- FarTransfer::farOnStack(Choice::frameFaultsReorder, size, 3 * size.bytes())))) } else { FarTransfer::callerStack(FarReturn::iret, size, 3 * size.bytes(), cs) }
+    }
 
     fn iretProtected(size: Size) → Sem(Unit) {
         let flagsAndRip := Stack::stackWord(size, 2 * size.bytes()).par(Stack::stackWord(size, 0));
@@ -185,14 +193,16 @@ namespace KernelEntry {
             let rest <- if (<- Sem::quirk(Quirk::iretReadsStackFirst)) {
                 let pair' <- BusLock::inTurnLocking(Choice::frameFaultsReorder, stack, code);
                 Sem::pure((pair'.snd, pair'.fst))
-            } else { BusLock::inTurnLocking(Choice::frameFaultsReorder, code, stack) };
+            } else {
+                BusLock::inTurnLocking(Choice::frameFaultsReorder, code, stack)
+            };
             Sem::pure(((pair.fst, pair.snd.offset), rest))
         };
         let pair <- if (<- Sem::shows(Choice::frameFaultsReorder)) { free } else { Order::faultsInOrder(free, ordered) };
         <- FlagInstr::restoreFlags(size, pair.fst.fst);
         match pair.snd.snd {
             Some(stack) => FarTransfer::returnWithStack(FarReturn::iret, pair.snd.fst, pair.fst.snd, stack),
-            None => FarTransfer::returnOnStack(FarReturn::iret, pair.snd.fst, pair.fst.snd, 3 * size.bytes())
+            None => FarTransfer::returnOnStack(FarReturn::iret, pair.snd.fst, pair.fst.snd, 3 * size.bytes()),
         }
     }
 
@@ -200,7 +210,8 @@ namespace KernelEntry {
     // that mode a CS limit below FFFFH, which only VMRUN loads, is not modelled under CR4.VME.
     fn iret8086(size: Size) → Sem(Unit) {
         let flags := Stack::stackWord(size, 2 * size.bytes());
-        let frame := Order::inTurn(Choice::frameFaultsReorder, flags, FarTransfer::farOnStack(Choice::frameFaultsReorder, size, 0));
+        let frame :=
+            Order::inTurn(Choice::frameFaultsReorder, flags, FarTransfer::farOnStack(Choice::frameFaultsReorder, size, 0));
         let r <- Sem::regs;
         <- Sem::whenShown(Choice::frameFaultsReorder, flags.par(FarTransfer::returnReal(size, 0).scratch()).void());
         <- Virtual8086::checkFlagAccess(size).beforeFault(Sem::whenQuirkIf(Quirk::refusedIretReads, r.cr4.vme, frame.void()));
@@ -224,7 +235,9 @@ namespace KernelEntry {
             <- Sem::raiseIf(e.isNestedPageFault(), e);
             Sem::pure(bv(0, 64))
         });
-        if ! SystemFlags::ofBits(flags).vm { iretProtected(size) } else {
+        if ! SystemFlags::ofBits(flags).vm {
+            iretProtected(size)
+        } else {
             <- Virtual8086::iretToV86(SystemFlags::ofBits(flags));
             Registers::setRflags(flags)
         }
@@ -234,7 +247,8 @@ namespace KernelEntry {
         <- unblockNmi;
         let r <- Sem::regs;
         // A 64-bit frame is read in any order already.
-        let early := FarTransfer::readingFrames(size, if Regs::in64BitMode(r) { [] } else { List::map(λ x => x * size.bytes(), [1, 3, 4]) });
+        let early :=
+            FarTransfer::readingFrames(size, if Regs::in64BitMode(r) { [] } else { List::map(λ x => x * size.bytes(), [1, 3, 4]) });
         <- if Regs::in8086Mode(r) { iret8086(size) } else if r.systemFlags.nt { iretTask } else if beq(r.cpl, Segment::ring0) && (! r.efer.lma) { early(iretFromCpl0(size)) } else { early(iretProtected(size)) };
         Access::serialize
     }

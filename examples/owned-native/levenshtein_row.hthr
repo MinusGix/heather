@@ -18,7 +18,9 @@ owned fn row_distance(pattern, text: List<u8>, fits: pattern.len() <= 64) → u6
     let mut row = List::on_stack(0u64, 65);
     let m = pattern.len_u64();
     let n = text.len_u64();
-    for i in 0..m { row[(i + 1).toNat()] := i + 1; }
+    for i in 0..m {
+        row[(i + 1).toNat()] := i + 1;
+    }
     for j in 0..n {
         let b = text.nth(j.toNat()).unwrap_or(0);
         let mut diagonal = j;

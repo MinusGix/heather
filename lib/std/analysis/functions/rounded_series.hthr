@@ -5,7 +5,12 @@ export import std::float::series;
 import std::num::rat::round;
 import std::num::creal::approx;
 
-theorem Bound::grown<K: OrderedField>({ z, r, b, c, u: K }, hu: 0 <= u, hr: 0 <= r, near: |z| <= c * u, up: c * r <= b): |z * r| <= b * u {
+theorem Bound::grown<K: OrderedField>(
+    { z, r, b, c, u: K },
+    hu: 0 <= u, hr: 0 <= r,
+    near: |z| <= c * u,
+    up: c * r <= b,
+): |z * r| <= b * u {
     have wide: |z * r| <= c * u * r := near.mul(Bound::of_nonneg(hr));
     by linarith(wide, K.mul_le(up, hu))
 }
@@ -19,8 +24,7 @@ theorem Bound::rounded_product<K: OrderedField>(
     up: |c * r| <= b,
     new: |t * r - v| <= 1,
     total: e ≈ b + 1,
-): |a * r - v * u| <= e * u
-{
+): |a * r - v * u| <= e * u {
     have error: |(a - t * u) * r| <= b * u :=
         Bound::of_either(K.zero, r, λ pos => Bound::grown(hu, pos, old, up.right), λ neg => by linarith(Bound::grown(r = -r, b = b, hu, by linarith, old, by linarith)));
     have rounded: |(t * r - v) * u| <= 1 * u := new.mul((by linarith: |u| <= u));
@@ -28,31 +32,41 @@ theorem Bound::rounded_product<K: OrderedField>(
     by linarith(error, rounded, same)
 }
 
-theorem Bound::rounded_start<K: OrderedField>({ a, w, u, v, e: K }, hu: 0 <= u, one: w * u ≈ 1, new: |a * w - v| <= 1, total: e ≈ 1): |a - v * u| <= e * u {
+theorem Bound::rounded_start<K: OrderedField>(
+    { a, w, u, v, e: K },
+    hu: 0 <= u,
+    one: w * u ≈ 1,
+    new: |a * w - v| <= 1,
+    total: e ≈ 1,
+): |a - v * u| <= e * u {
     have scaled: |(a * w - v) * u| <= 1 * u := new.mul((by linarith: |u| <= u));
     by linarith(scaled, (by ring(one): (a * w - v) * u ≈ a - v * u), (by ring(total): e * u ≈ u))
 }
 
 theorem Bound::rounded_empty<K: OrderedField>(
     { a, s, e, u: K },
-    ha: a ≈ 0,
-    hs: s ≈ 0,
-    he: e ≈ 0,
-): |a - s * u| <= e * u
-{ by linarith(ha, (by ring(hs): s * u ≈ 0), (by ring(he): e * u ≈ 0)) }
+    ha: a ≈ 0, hs: s ≈ 0, he: e ≈ 0,
+): |a - s * u| <= e * u {
+    by linarith(ha, (by ring(hs): s * u ≈ 0), (by ring(he): e * u ≈ 0))
+}
 
 theorem Bound::rounded_sum<K: OrderedField>(
     { a, b, s, t, u, c, d, e: K },
     first: |a - s * u| <= c * u,
     second: |b - t * u| <= d * u,
     total: e ≈ c + d,
-): |a + b - (s + t) * u| <= e * u
-{
+): |a + b - (s + t) * u| <= e * u {
     have same: e * u ≈ c * u + d * u := by ring(total);
     by linarith(first, second, same)
 }
 
-theorem Bound::rounded_last<K: OrderedField>({ a, t, u, c, d, e: K }, near: |a - t * u| <= c * u, small: |t| <= d, hu: 0 <= u, total: e ≈ d + c): |a| <= e * u {
+theorem Bound::rounded_last<K: OrderedField>(
+    { a, t, u, c, d, e: K },
+    near: |a - t * u| <= c * u,
+    small: |t| <= d,
+    hu: 0 <= u,
+    total: e ≈ d + c,
+): |a| <= e * u {
     have size: |t * u| <= d * u := small.mul((by linarith: |u| <= u));
     have same: e * u ≈ d * u + c * u := by ring(total);
     by linarith(near, size, same)
@@ -64,8 +78,7 @@ theorem Bound::rounded_ends<K: OrderedField>(
     near: |a - s * u| <= c * u,
     last: t <= d * u,
     total: e ≈ d + d + c,
-): a + (t + t) <= s * u + e * u ∧ s * u - e * u <= a - (t + t)
-{
+): a + (t + t) <= s * u + e * u ∧ s * u - e * u <= a - (t + t) {
     have same: e * u ≈ d * u + d * u + c * u := by ring(total);
     ⟨by linarith(near, last, same), by linarith(near, last, same)⟩
 }
@@ -73,14 +86,21 @@ theorem Bound::rounded_ends<K: OrderedField>(
 theorem Rat::of_nat_add(m, n: ℕ): Rat::of_nat(m + n) ≈ Rat::of_nat(m) + Rat::of_nat(n) { ofInt_add(OfNat(m), OfNat(n)) }
 
 theorem CReal::near_of_between(
-    { x: CReal },
-    { q, e: Rat },
+    { x: CReal }, { q, e: Rat },
     low: ofRat(q - e) <= x,
     high: x <= ofRat(q + e),
-): |x - ofRat(q)| <= ofRat(e)
-{ by linarith(low, high, ofRat::add(q, e), ofRat::sub(q, e)) }
+): |x - ofRat(q)| <= ofRat(e) {
+    by linarith(low, high, ofRat::add(q, e), ofRat::sub(q, e))
+}
 
-theorem CReal::near_wider({ x, y, z: CReal }, { a, e: Rat }, same: x ≈ y, h: |y - z| <= ofRat(a), more: a <= e): |x - z| <= ofRat(e) { by linarith(same, h, ofRat::le(more)) }
+theorem CReal::near_wider(
+    { x, y, z: CReal }, { a, e: Rat },
+    same: x ≈ y,
+    h: |y - z| <= ofRat(a),
+    more: a <= e,
+): |x - z| <= ofRat(e) {
+    by linarith(same, h, ofRat::le(more))
+}
 
 theorem Rat::floor_near(q: Rat): |q - q.round(0)| <= 1 { round_near(q, 0) }
 
@@ -133,7 +153,9 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
         last + last + b.total
     }
 
-    theorem near(b: RoundedSum(s, p), late: s.start <= b.count): |series_real(s) - ofRat(b.sum * inv_pow2(p))| <= ofRat(Rat::of_nat(b.error()) * inv_pow2(p)) {
+    theorem near(b: RoundedSum(s, p), late: s.start <= b.count):
+        |series_real(s) - ofRat(b.sum * inv_pow2(p))| <= ofRat(Rat::of_nat(b.error()) * inv_pow2(p))
+    {
         let last := abs_ceil(b.term) + b.off;
         have term: series_term(s, b.count).abs() <= Rat::of_nat(last) * inv_pow2(p) :=
             Rat::abs_iff(_, _).mp(Bound::rounded_last(e = Rat::of_nat(last), b.near_term, Rat::abs_iff(_, _).mpr(abs_le_abs_ceil(b.term)), inv_pow2_nonneg(p), Rat::of_nat_add(_, _)));
@@ -156,7 +178,14 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
 }
 
 // The sum, if its error is known to be small enough.
-fn RoundedSum::pick({ s: Series }, { p, n: ℕ }, b: RoundedSum(s, p), { x: CReal }, h: x ≈ series_real(s), slow: Digits(x, n)) → Digits(x, n) {
+fn RoundedSum::pick(
+    { s: Series },
+    { p, n: ℕ },
+    b: RoundedSum(s, p),
+    { x: CReal },
+    h: x ≈ series_real(s),
+    slow: Digits(x, n),
+) → Digits(x, n) {
     match nat_le_dec(s.start, b.count) {
         Inl(late) => match rle_dec(Rat::of_nat(b.error()) * inv_pow2(p), inv_pow2(n)) {
             Inl(small) => Digits { value: b.sum * inv_pow2(p), near: CReal::near_wider(h, near(b, late), small) },

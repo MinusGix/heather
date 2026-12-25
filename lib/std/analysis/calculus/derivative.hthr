@@ -13,14 +13,23 @@ fn Deriv<K: OrderedField>(d: K → Sort, f, p: K → K) → Sort {
 }
 
 namespace Deriv<K: OrderedField>({ d: K → Sort }) {
-    theorem on_part({ part: K → Sort }, { f, p: K → K }, hf: Deriv(d, f, p), inside: ∀ x: K, part(x) → d(x)): Deriv(part, f, p) {
+    theorem on_part(
+        { part: K → Sort }, { f, p: K → K },
+        hf: Deriv(d, f, p),
+        inside: ∀ x: K, part(x) → d(x),
+    ): Deriv(part, f, p) {
         λ e he => {
             let ⟨t, ht, near⟩ := hf(e, he);
             ⟨t, ht, λ x y h s small => near(x, y, h, s.widen(inside), small)⟩
         }
     }
 
-    theorem congr({ f, g, p, q: K → K }, hf: Deriv(d, f, p), hfg: ∀ x: K, d(x) → f(x) ≈ g(x), hpq: ∀ x: K, d(x) → p(x) ≈ q(x)): Deriv(d, g, q) {
+    theorem congr(
+        { f, g, p, q: K → K },
+        hf: Deriv(d, f, p),
+        hfg: ∀ x: K, d(x) → f(x) ≈ g(x),
+        hpq: ∀ x: K, d(x) → p(x) ≈ q(x),
+    ): Deriv(d, g, q) {
         λ e he => hf(e, he).map(λ x y h s near => near.congr(by ring(hfg(x, s.dx), hfg(y, s.dy), hpq(x, s.dx)), K.refl))
     }
 
@@ -45,17 +54,30 @@ namespace Deriv<K: OrderedField>({ d: K → Sort }) {
         }
     }
 
-    theorem neg({ f, p: K → K }, hf: Deriv(d, f, p)): Deriv(d, -f, -p) { λ e he => hf(e, he).map(λ x y h _ near => by linarith) }
+    theorem neg({ f, p: K → K }, hf: Deriv(d, f, p)): Deriv(d, -f, -p) {
+        λ e he => hf(e, he).map(λ x y h _ near => by linarith)
+    }
 
-    theorem sub({ f, g, p, q: K → K }, hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Deriv(d, f - g, p - q) { hf.add(hg.neg) }
+    theorem sub({ f, g, p, q: K → K }, hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Deriv(d, f - g, p - q) {
+        hf.add(hg.neg)
+    }
 
     // With a bounded derivative, `f` changes by at most `1 + m` times the
     // distance, and by as little as we like.
-    theorem steep({ f, p: K → K }, { m: K }, hf: Deriv(d, f, p), bp: Bounded(d, p, m)): Nearby(d, λ x y h => |f(y) - f(x)| <= (1 + m) * h) {
+    theorem steep(
+        { f, p: K → K }, { m: K },
+        hf: Deriv(d, f, p),
+        bp: Bounded(d, p, m),
+    ): Nearby(d, λ x y h => |f(y) - f(x)| <= (1 + m) * h) {
         hf(1, by positivity).map(λ x y h s near => by linarith(bp.right(x, s.dx).mul(s.near)))
     }
 
-    theorem close({ f, p: K → K }, { m, u: K }, hf: Deriv(d, f, p), bp: Bounded(d, p, m), hu: 0 < u): Nearby(d, λ x y h => |f(y) - f(x)| <= u) {
+    theorem close(
+        { f, p: K → K }, { m, u: K },
+        hf: Deriv(d, f, p),
+        bp: Bounded(d, p, m),
+        hu: 0 < u,
+    ): Nearby(d, λ x y h => |f(y) - f(x)| <= u) {
         let ⟨v, pv, hv⟩ := K.small_factor(1 + m, u);
         hf.steep(bp).and(Nearby::within(pv)).map(λ x y h _ near => {
             let ⟨steep, small⟩ := near;
@@ -65,16 +87,13 @@ namespace Deriv<K: OrderedField>({ d: K → Sort }) {
 
     // The error of `g` at `f(x)`, and `q(f(x))` times the error of `f`.
     theorem chain(
-        { u: K → Sort },
-        { f, g, p, q: K → K },
-        { m, n: K },
+        { u: K → Sort }, { f, g, p, q: K → K }, { m, n: K },
         hf: Deriv(d, f, p),
         hg: Deriv(u, g, q),
         maps: ∀ x: K, d(x) → u(f(x)),
         bp: Bounded(d, p, m),
         bq: Bounded(u, q, n),
-    ): Deriv(d, g ∘ f, (q ∘ f) * p)
-    {
+    ): Deriv(d, g ∘ f, (q ∘ f) * p) {
         λ e he => {
             have hl: 0 <= 1 + m := by positivity;
             let ⟨a, pa, ha⟩ := K.small_factor(1 + m, e / 2);
@@ -92,16 +111,14 @@ namespace Deriv<K: OrderedField>({ d: K → Sort }) {
     // The error is `f(x)` times the error of `g`, `g(x)` times the error of
     // `f`, and the product of the two changes.
     theorem mul(
-        { f, g, p, q: K → K },
-        { m, n, a, b: K },
+        { f, g, p, q: K → K }, { m, n, a, b: K },
         hf: Deriv(d, f, p),
         hg: Deriv(d, g, q),
         bf: Bounded(d, f, m),
         bg: Bounded(d, g, n),
         bp: Bounded(d, p, a),
         bq: Bounded(d, q, b),
-    ): Deriv(d, f * g, f * q + g * p)
-    {
+    ): Deriv(d, f * g, f * q + g * p) {
         λ e he => {
             let ⟨u, pu, hu⟩ := K.small_factor(m + n, e / 2);
             let ⟨v, pv, hv⟩ := K.small_factor(1 + b, e / 2);
@@ -122,14 +139,12 @@ namespace Deriv<K: OrderedField>({ d: K → Sort }) {
     // The error is `-r(x)²` times the error of `f`, and `-r(x)` times the
     // product of the two changes. Both are small.
     theorem recip(
-        { f, p, r: K → K },
-        { m, n: K },
+        { f, p, r: K → K }, { m, n: K },
         hf: Deriv(d, f, p),
         inv: Reciprocal(d, f, r),
         br: Bounded(d, r, m),
         bp: Bounded(d, p, n),
-    ): Deriv(d, r, -r ^ 2 * p)
-    {
+    ): Deriv(d, r, -r ^ 2 * p) {
         λ e he => {
             have pos: 0 <= m ^ 2 := by positivity;
             let ⟨v, pv, hv⟩ := K.small_factor(m * (1 + n), e / 2);
@@ -150,8 +165,7 @@ namespace Deriv<K: OrderedField>({ d: K → Sort }) {
     // With `r = 1 / g`, the derivative of `f * r` is `f * (-r² * q) + r * p`.
     // `g` itself needs no bound.
     theorem quotient(
-        { f, g, p, q, r: K → K },
-        { m, n, a, b: K },
+        { f, g, p, q, r: K → K }, { m, n, a, b: K },
         hf: Deriv(d, f, p),
         hg: Deriv(d, g, q),
         inv: Reciprocal(d, g, r),
@@ -159,15 +173,13 @@ namespace Deriv<K: OrderedField>({ d: K → Sort }) {
         br: Bounded(d, r, n),
         bp: Bounded(d, p, a),
         bq: Bounded(d, q, b),
-    ): Deriv(d, f * r, f * (-r ^ 2 * q) + r * p)
-    {
+    ): Deriv(d, f * r, f * (-r ^ 2 * q) + r * p) {
         hf.mul(hg.recip(inv), _, _, _, br.pow(2).neg.mul(bq))
     }
 
     // The same where `g` is never zero, also outside of `d`.
     theorem div(
-        { f, g, p, q: K → K },
-        { m, n, a, b: K },
+        { f, g, p, q: K → K }, { m, n, a, b: K },
         hf: Deriv(d, f, p),
         hg: Deriv(d, g, q),
         apart: ∀ x: K, g(x) < 0 ∨ 0 < g(x),
@@ -175,8 +187,7 @@ namespace Deriv<K: OrderedField>({ d: K → Sort }) {
         br: Bounded(d, λ x => 1 / g(x), n),
         bp: Bounded(d, p, a),
         bq: Bounded(d, q, b),
-    ): Deriv(d, λ x => f(x) / g(x), λ x => (p(x) * g(x) - f(x) * q(x)) / g(x) ^ 2)
-    {
+    ): Deriv(d, λ x => f(x) / g(x), λ x => (p(x) * g(x) - f(x) * q(x)) / g(x) ^ 2) {
         hf.quotient(hg, λ x _ => by ring, bf, br, bp, bq).congr(λ x _ => by ring, λ x _ => by ring)
     }
 }
@@ -191,11 +202,13 @@ fn pow_slope<K: OrderedField>(x: K, n: ℕ) → K {
 
 theorem pow_slope_step<K: OrderedField>(x: K, n: ℕ): x ^ n * 1 + x * pow_slope(x, n) ≈ pow_slope(x, Succ(n)) {
     match n {
-        _ => by ring
+        _ => by ring,
     }
 }
 
-theorem Bounded::pow_slope<K: OrderedField>({ d: K → Sort }, { m: K }, small: Bounded(d, λ x => x, m), n: ℕ): Bounded(d, λ x => std::analysis::calculus::derivative::pow_slope(x, n), std::analysis::calculus::derivative::pow_slope(m, n)) {
+theorem Bounded::pow_slope<K: OrderedField>({ d: K → Sort }, { m: K }, small: Bounded(d, λ x => x, m), n: ℕ):
+    Bounded(d, λ x => std::analysis::calculus::derivative::pow_slope(x, n), std::analysis::calculus::derivative::pow_slope(m, n))
+{
     match n {
         0 => ⟨K.le_refl(0), λ _ _ => by linarith⟩,
         i + 1 => {
@@ -209,18 +222,23 @@ namespace Deriv<K: OrderedField>({ d: K → Sort }) {
     theorem pow({ m: K }, small: Bounded(d, λ x => x, m), n: ℕ): Deriv(d, λ x => x ^ n, λ x => pow_slope(x, n)) {
         match n {
             0 => constant(1),
-            i + 1 => pow(small, i).mul(id, small.pow(i), small, small.pow_slope(i), Bounded::constant(1)).congr(λ x _ => K.refl, λ x _ => pow_slope_step(x, i)),
+            i + 1 =>
+                pow(small, i).mul(id, small.pow(i), small, small.pow_slope(i), Bounded::constant(1)).congr(λ x _ => K.refl, λ x _ => pow_slope_step(x, i)),
         }
     }
 
-    theorem sum(f, p: ℕ → K → K, n: ℕ, h: ∀ i: ℕ, Deriv(d, f(i), p(i))): Deriv(d, λ x => ∑ i < n, f(i, x), λ x => ∑ i < n, p(i, x)) {
+    theorem sum(f, p: ℕ → K → K, n: ℕ, h: ∀ i: ℕ, Deriv(d, f(i), p(i))):
+        Deriv(d, λ x => ∑ i < n, f(i, x), λ x => ∑ i < n, p(i, x))
+    {
         match n {
             0 => constant(0),
             m + 1 => sum(f, p, m, h).add(h(m)),
         }
     }
 
-    theorem poly({ m: K }, small: Bounded(d, λ x => x, m), c: ℕ → K, n: ℕ): Deriv(d, λ x => ∑ i < n, c(i) * x ^ i, λ x => ∑ i < n, c(i) * pow_slope(x, i)) {
+    theorem poly({ m: K }, small: Bounded(d, λ x => x, m), c: ℕ → K, n: ℕ):
+        Deriv(d, λ x => ∑ i < n, c(i) * x ^ i, λ x => ∑ i < n, c(i) * pow_slope(x, i))
+    {
         sum(λ i x => c(i) * x ^ i, λ i x => c(i) * pow_slope(x, i), n, λ i => pow(small, i).scale(c(i)))
     }
 }
@@ -235,13 +253,22 @@ theorem Bounded::interval<K: OrderedField>(a, b: K): Bounded(Interval(a, b), λ 
 }
 
 namespace Deriv<K: OrderedField> {
-    theorem on_interval({ a, b, a2, b2: K }, { f, p: K → K }, hf: Deriv(Interval(a, b), f, p), ha: a <= a2, hb: b2 <= b): Deriv(Interval(a2, b2), f, p) {
+    theorem on_interval(
+        { a, b, a2, b2: K }, { f, p: K → K },
+        hf: Deriv(Interval(a, b), f, p),
+        ha: a <= a2,
+        hb: b2 <= b,
+    ): Deriv(Interval(a2, b2), f, p) {
         hf.on_part(λ x hx => by linarith)
     }
 
-    theorem pow_on_interval(a, b: K, n: ℕ): Deriv(Interval(a, b), λ x => x ^ n, λ x => pow_slope(x, n)) { pow(Bounded::interval) }
+    theorem pow_on_interval(a, b: K, n: ℕ): Deriv(Interval(a, b), λ x => x ^ n, λ x => pow_slope(x, n)) {
+        pow(Bounded::interval)
+    }
 
-    theorem poly_on_interval(a, b: K, c: ℕ → K, n: ℕ): Deriv(Interval(a, b), λ x => ∑ i < n, c(i) * x ^ i, λ x => ∑ i < n, c(i) * pow_slope(x, i)) {
+    theorem poly_on_interval(a, b: K, c: ℕ → K, n: ℕ):
+        Deriv(Interval(a, b), λ x => ∑ i < n, c(i) * x ^ i, λ x => ∑ i < n, c(i) * pow_slope(x, i))
+    {
         poly(Bounded::interval)
     }
 }

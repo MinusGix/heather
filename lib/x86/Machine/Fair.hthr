@@ -37,7 +37,7 @@ namespace ProcessorEvent {
             commit(_, _) => true,
             raise(_) => true,
             interrupt(_) => true,
-            early(_) => true
+            early(_) => true,
         }
     }
 }
@@ -48,7 +48,7 @@ namespace Status {
             running(_, exit(stuck(_))) => false,
             stopped(_) => false,
             running(_, _) => true,
-            ready => true
+            ready => true,
         }
     }
 
@@ -60,14 +60,16 @@ namespace Status {
             stopped(_) => true,
             running(_, exit(stuck(_))) => true,
             running(exception(_), exit(raise(_))) => true,
-            running(_, _) => false
+            running(_, _) => false,
         }
     }
 }
 
 namespace Memory {
     // The buffer without its non-temporal stores, which may stay until something waits for them.
-    fn ordered<π>(m: Memory<π>, a: Agent<π>) → List<BufferEntry> { List::filter(λ e => ! BufferEntry::isWrite(StoreKind::nonTemporal, e), m.buffer.get(a)) }
+    fn ordered<π>(m: Memory<π>, a: Agent<π>) → List<BufferEntry> {
+        List::filter(λ e => ! BufferEntry::isWrite(StoreKind::nonTemporal, e), m.buffer.get(a))
+    }
 }
 
 namespace Processor {
@@ -77,14 +79,17 @@ namespace Processor {
             deliver(external(vector)) => c.apic.promises(vector),
             diverted(interrupt) => beq(c.regs.interruptShadow, InterruptShadow::none) && Processor::maskedPending(c),
             diverted(nmi) => beq(c.regs.interruptShadow, InterruptShadow::none),
-            diverted(doorbell) => c.regs.virt.inSvmGuest() || (beq(c.regs.interruptShadow, InterruptShadow::none) && Processor::maskedPending(c)),
+            diverted(doorbell) =>
+                c.regs.virt.inSvmGuest() || (beq(c.regs.interruptShadow, InterruptShadow::none) && Processor::maskedPending(c)),
             diverted(preemption) => ! Regs::waitsDeeply(c.regs),
-            _ => true
+            _ => true,
         }
     }
 
     // A promised interrupt can be taken now, under every profile.
-    fn CanAccept(c: Processor, e: Accepted) → Sort { c.status.accepts(e) × promises(c, e) × Sigma(λ(a: Apic) => Accept(Profile::strict, c.regs, c.apic, e, a)) }
+    fn CanAccept(c: Processor, e: Accepted) → Sort {
+        c.status.accepts(e) × promises(c, e) × Sigma(λ(a: Apic) => Accept(Profile::strict, c.regs, c.apic, e, a))
+    }
 }
 
 namespace Accepted {
@@ -106,20 +111,26 @@ namespace Accepted {
             diverted(owed) => 9,
             diverted(doorbell) => 10,
             user => 11,
-            diverted(user) => 11
+            diverted(user) => 11,
         }
     }
 }
 
 namespace Processor {
     // `e` can be taken now, and nothing more urgent can.
-    fn MostUrgent(c: Processor, e: Accepted) → Sort { CanAccept(c, e) × (other: Accepted) → CanAccept(c, other) → Le(e.rank(), other.rank()) }
+    fn MostUrgent(c: Processor, e: Accepted) → Sort {
+        CanAccept(c, e) × (other: Accepted) → CanAccept(c, other) → Le(e.rank(), other.rank())
+    }
 
     // Some interrupt is most urgent, and all that are so are of this kind.
-    fn MostUrgentIs(c: Processor, kind: Accepted → Bool) → Sort { Sigma(λ(e: Accepted) => MostUrgent(c, e)) × (e: Accepted) → MostUrgent(c, e) → kind(e) }
+    fn MostUrgentIs(c: Processor, kind: Accepted → Bool) → Sort {
+        Sigma(λ(e: Accepted) => MostUrgent(c, e)) × (e: Accepted) → MostUrgent(c, e) → kind(e)
+    }
 
     // Processor `i`, in state `c`, takes an interrupt of this kind in its turn.
-    fn Takes({ n: ℕ }, c: Processor, i: Fin(n), kind: Accepted → Bool, l: Label(n)) → Sort { Sigma(λ(e: Accepted) => kind(e) × CanAccept(c, e) × (l = Label::processor(i, ProcessorEvent::interrupt(e)))) }
+    fn Takes({ n: ℕ }, c: Processor, i: Fin(n), kind: Accepted → Bool, l: Label(n)) → Sort {
+        Sigma(λ(e: Accepted) => kind(e) × CanAccept(c, e) × (l = Label::processor(i, ProcessorEvent::interrupt(e))))
+    }
 }
 
 // `P` holds again and again.
@@ -139,5 +150,5 @@ record Fair(n: ℕ, state: ℕ → X86Machine(n), label: ℕ → Label(n)) {
     wakesOnStore: (t: ℕ, i: Fin(n)) → MonitorTriggered(state, label, i, t) → Sigma(λ(u: ℕ) => Le(t, u) × (state(u).processors.get(i).status.isWaiting() = false)),
     wakesOnInterrupt: (i: Fin(n)) → Often(λ u => Processor::wakeDue(state(u).processors.get(i)) = false),
     // A kind is taken if from some time on it is most urgent whenever the processor rests.
-    interrupts: (i: Fin(n), kind: Accepted → Bool) → Often(λ u => Sum<state(u).processors.get(i).status.atRest() × ¬Processor::MostUrgentIs(state(u).processors.get(i), kind), Processor::Takes(state(u).processors.get(i), i, kind, label(u))>)
+    interrupts: (i: Fin(n), kind: Accepted → Bool) → Often(λ u => Sum<state(u).processors.get(i).status.atRest() × ¬Processor::MostUrgentIs(state(u).processors.get(i), kind), Processor::Takes(state(u).processors.get(i), i, kind, label(u))>),
 }

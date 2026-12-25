@@ -24,11 +24,13 @@ record Uintr {
     // The table of receivers, with bit 0 set to allow sending.
     uittAddr: Bits(64),
     // The last index of that table.
-    uittSize: Bits(32)
+    uittSize: Bits(32),
 }
 
 namespace Uintr {
-    fn initial → Uintr { Uintr(uirr = bv(0, 64), uif = false, handler = bv(0, 64), stackAdjust = bv(0, 64), uinv = bv(0, 8), upidAddr = bv(0, 64), uittAddr = bv(0, 64), uittSize = bv(0, 32)) }
+    fn initial → Uintr {
+        Uintr(uirr = bv(0, 64), uif = false, handler = bv(0, 64), stackAdjust = bv(0, 64), uinv = bv(0, 8), upidAddr = bv(0, 64), uittAddr = bv(0, 64), uittSize = bv(0, 32))
+    }
 
     fn maySend(u: Uintr) → Bool { u.uittAddr.bit(0) }
 

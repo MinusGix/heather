@@ -10,27 +10,28 @@ import self::laid;
 
 namespace Native {
     // ## Lists of numbers
+
     fn nth_place(ps: List<ℕ>) → ℕ → ℕ {
         match ps {
             [] => λ _ => 0,
             [p, .._] with (rest) => λ k => match k {
                 0 => p,
-                k + 1 => rest(k)
-            }
+                k + 1 => rest(k),
+            },
         }
     }
 
     fn within(a: ℕ, xs: List<ℕ>) → Bool {
         match xs {
             [] => false,
-            [x, .._] with (rest) => way(same(x, a), true, rest)
+            [x, .._] with (rest) => way(same(x, a), true, rest),
         }
     }
 
     fn together(xs, ys: List<ℕ>) → List<ℕ> {
         match xs {
             [] => ys,
-            [x, .._] with (rest) => way(within(x, ys), rest, [x, ..rest])
+            [x, .._] with (rest) => way(within(x, ys), rest, [x, ..rest]),
         }
     }
 
@@ -38,18 +39,19 @@ namespace Native {
     fn only_below(k: ℕ, xs: List<ℕ>) → List<ℕ> {
         match xs {
             [] => [],
-            [x, .._] with (rest) => way(leb(k, x), rest, [x, ..rest])
+            [x, .._] with (rest) => way(leb(k, x), rest, [x, ..rest]),
         }
     }
 
     fn moved_up(k: ℕ, xs: List<ℕ>) → List<ℕ> {
         match xs {
             [] => [],
-            [x, .._] with (rest) => [k + x, ..rest]
+            [x, .._] with (rest) => [k + x, ..rest],
         }
     }
 
     // ## Which numbers may mean the same buffer
+
     // For each number, others that were there before it and may mean the same. The numbers
     // of a routine's own parameters aren't here: they mean themselves.
     fn Names → Sort { List<ℕ × List<ℕ>> }
@@ -57,17 +59,19 @@ namespace Native {
     fn near_of(names: Names, i: ℕ) → List<ℕ> {
         match names {
             [] => [],
-            [x, .._] with (rest) => way(same(x.fst, i), x.snd, rest)
+            [x, .._] with (rest) => way(same(x.fst, i), x.snd, rest),
         }
     }
 
     // May `i` and `j` mean the same buffer?
-    fn meets(names: Names, i, j: ℕ) → Bool { way(same(i, j), true, way(within(j, near_of(names, i)), true, within(i, near_of(names, j)))) }
+    fn meets(names: Names, i, j: ℕ) → Bool {
+        way(same(i, j), true, way(within(j, near_of(names, i)), true, within(i, near_of(names, j))))
+    }
 
     fn those_near(names: Names, b: ℕ) → List<ℕ> {
         match names {
             [] => [],
-            [x, .._] with (rest) => way(within(b, x.snd), [x.fst, ..rest], rest)
+            [x, .._] with (rest) => way(within(b, x.snd), [x.fst, ..rest], rest),
         }
     }
 
@@ -76,11 +80,12 @@ namespace Native {
     fn contacts(names: Names, b: ℕ) → List<ℕ> { [b, ..near_of(names, b) ++ those_near(names, b)] }
 
     // ## At a label
+
     // What is known of a buffer that comes to a label: the older numbers that may mean the
     // same, and which of the buffers before it at this label may.
     struct Maybe {
         near: List<ℕ>,
-        twins: List<ℕ>
+        twins: List<ℕ>,
     }
 
     // One for each buffer that goes there.
@@ -89,14 +94,14 @@ namespace Native {
     fn numbers_below(k: ℕ) → List<ℕ> {
         match k {
             0 => [],
-            k + 1 with (rest) => [k, ..rest]
+            k + 1 with (rest) => [k, ..rest],
         }
     }
 
     fn any_from(k, n: ℕ) → ℕ → Homes {
         match n {
             0 => λ _ => [],
-            _ + 1 with (rest) => λ j => [Maybe::mk(numbers_below(k), numbers_below(j)), ..rest(Succ(j))]
+            _ + 1 with (rest) => λ j => [Maybe::mk(numbers_below(k), numbers_below(j)), ..rest(Succ(j))],
         }
     }
 
@@ -108,8 +113,8 @@ namespace Native {
             [] => λ _ => Maybe::mk([], []),
             [x, .._] with (rest) => λ j => match j {
                 0 => x,
-                j + 1 => rest(j)
-            }
+                j + 1 => rest(j),
+            },
         }
     }
 
@@ -119,8 +124,8 @@ namespace Native {
             [] => λ _ _ => [],
             [b, .._] with (rest) => λ j n => match n {
                 0 => [],
-                n + 1 => way(meets(names, b, a), [j, ..rest(Succ(j), n)], rest(Succ(j), n))
-            }
+                n + 1 => way(meets(names, b, a), [j, ..rest(Succ(j), n)], rest(Succ(j), n)),
+            },
         }
     }
 
@@ -128,7 +133,8 @@ namespace Native {
     fn homes_sent(names: Names, all, xs: List<ℕ>) → ℕ → Homes {
         match xs {
             [] => λ _ => [],
-            [x, .._] with (rest) => λ j => [Maybe::mk(contacts(names, x), twins_of(names, x, all)(0, j)), ..rest(Succ(j))]
+            [x, .._] with (rest) =>
+                λ j => [Maybe::mk(contacts(names, x), twins_of(names, x, all)(0, j)), ..rest(Succ(j))],
         }
     }
 
@@ -138,8 +144,8 @@ namespace Native {
             [] => λ b => b,
             [x, ..a] with (rest) => λ b => match b {
                 [] => [x, ..a],
-                [y, ..b] => [Maybe::mk(together(x.near, y.near), together(x.twins, y.twins)), ..rest(b)]
-            }
+                [y, ..b] => [Maybe::mk(together(x.near, y.near), together(x.twins, y.twins)), ..rest(b)],
+            },
         }
     }
 
@@ -147,7 +153,7 @@ namespace Native {
     fn homes_below(k: ℕ, a: Homes) → Homes {
         match a {
             [] => [],
-            [x, .._] with (rest) => [Maybe::mk(only_below(k, x.near), x.twins), ..rest]
+            [x, .._] with (rest) => [Maybe::mk(only_below(k, x.near), x.twins), ..rest],
         }
     }
 
@@ -155,21 +161,24 @@ namespace Native {
     fn named(k: ℕ, a: Homes) → ℕ → Names → Names {
         match a {
             [] => λ _ names => names,
-            [x, .._] with (rest) => λ q names => rest(Succ(q), [(q, x.near ++ moved_up(k, x.twins)), ..names])
+            [x, .._] with (rest) => λ q names => rest(Succ(q), [(q, x.near ++ moved_up(k, x.twins)), ..names]),
         }
     }
 
     fn names_with(names: Names, k: ℕ, a: Homes) → Names { named(k, a)(k, names) }
 
     // ## Going to a label
+
     // What the numbers mean there. Those from `k` on are new, and mean what was sent.
-    fn renamed(who: ℕ → ℕ, k: ℕ, sent: List<ℕ>) → ℕ → ℕ { λ i => way(leb(k, i), who(nth_place(sent)(sub(i, k))), who(i)) }
+    fn renamed(who: ℕ → ℕ, k: ℕ, sent: List<ℕ>) → ℕ → ℕ {
+        λ i => way(leb(k, i), who(nth_place(sent)(sub(i, k))), who(i))
+    }
 
     // Each of `xs` is below `k`, and among `ys`, or doesn't matter there.
     fn all_near(k: ℕ, xs, ys: List<ℕ>) → Bool {
         match xs {
             [] => true,
-            [x, .._] with (rest) => way(way(leb(k, x), true, within(x, ys)), rest, false)
+            [x, .._] with (rest) => way(way(leb(k, x), true, within(x, ys)), rest, false),
         }
     }
 
@@ -179,8 +188,8 @@ namespace Native {
             [] => λ _ _ => true,
             [b, .._] with (rest) => λ p n => match n {
                 0 => true,
-                n + 1 => way(way(meets(to, p, q), true, meets(names, b, x).not()), rest(Succ(p), n), false)
-            }
+                n + 1 => way(way(meets(to, p, q), true, meets(names, b, x).not()), rest(Succ(p), n), false),
+            },
         }
     }
 
@@ -189,16 +198,18 @@ namespace Native {
     fn names_fit(names, to: Names, k: ℕ, all, xs: List<ℕ>) → ℕ → Bool {
         match xs {
             [] => λ _ => true,
-            [x, .._] with (rest) => λ j => way(way(all_near(k, contacts(names, x), near_of(to, k + j)), twins_known(names, to, x, k + j, all)(k, j), false), rest(Succ(j)), false)
+            [x, .._] with (rest) =>
+                λ j => way(way(all_near(k, contacts(names, x), near_of(to, k + j)), twins_known(names, to, x, k + j, all)(k, j), false), rest(Succ(j)), false),
         }
     }
 
     // ## Calls
+
     // The caller's numbers for buffers that the callee knows by the numbers `xs`.
     fn all_contacts(names: Names, areas, xs: List<ℕ>) → List<ℕ> {
         match xs {
             [] => [],
-            [x, .._] with (rest) => contacts(names, nth_place(areas)(x)) ++ rest
+            [x, .._] with (rest) => contacts(names, nth_place(areas)(x)) ++ rest,
         }
     }
 
@@ -206,45 +217,58 @@ namespace Native {
     fn some_meets(names: Names, areas: List<ℕ>, x: ℕ, ys: List<ℕ>) → Bool {
         match ys {
             [] => false,
-            [y, .._] with (rest) => way(way(same(x, y), false, meets(names, nth_place(areas)(x), nth_place(areas)(y))), true, rest)
+            [y, .._] with (rest) =>
+                way(way(same(x, y), false, meets(names, nth_place(areas)(x), nth_place(areas)(y))), true, rest),
         }
     }
 
     fn any_meets(names: Names, areas, xs, ys: List<ℕ>) → Bool {
         match xs {
             [] => false,
-            [x, .._] with (rest) => way(some_meets(names, areas, x, ys), true, rest)
+            [x, .._] with (rest) => way(some_meets(names, areas, x, ys), true, rest),
         }
     }
 
     // Of the first `n` buffers that come back, those that may be the same as the one with
     // the callee's number `q`. `inner` and `few` are the callee's names and its first new number.
-    fn called_twins(names: Names, areas: List<ℕ>, inner: Names, few: ℕ, near: List<ℕ>, q: ℕ, all: Homes) → (j, n: ℕ) → List<ℕ> {
+    fn called_twins(
+        names: Names,
+        areas: List<ℕ>,
+        inner: Names,
+        few: ℕ,
+        near: List<ℕ>,
+        q: ℕ,
+        all: Homes,
+    ) → (j, n: ℕ) → List<ℕ> {
         match all {
             [] => λ _ _ => [],
             [y, .._] with (rest) => λ j n => match n {
                 0 => [],
-                n + 1 => way(way(meets(inner, few + j, q), true, any_meets(names, areas, y.near, near)), [j, ..rest(Succ(j), n)], rest(Succ(j), n))
-            }
+                n + 1 =>
+                    way(way(meets(inner, few + j, q), true, any_meets(names, areas, y.near, near)), [j, ..rest(Succ(j), n)], rest(Succ(j), n)),
+            },
         }
     }
 
     fn homes_back(names: Names, areas: List<ℕ>, inner: Names, few: ℕ, all, xs: Homes) → ℕ → Homes {
         match xs {
             [] => λ _ => [],
-            [x, .._] with (rest) => λ j => [Maybe::mk(all_contacts(names, areas, x.near), called_twins(names, areas, inner, few, x.near, few + j, all)(0, j)), ..rest(Succ(j))]
+            [x, .._] with (rest) =>
+                λ j => [Maybe::mk(all_contacts(names, areas, x.near), called_twins(names, areas, inner, few, x.near, few + j, all)(0, j)), ..rest(Succ(j))],
         }
     }
 
     // What the caller knows of the buffers that come back, if the callee knows `a` of them.
     // `areas` are the caller's numbers for the callee's own ones.
-    fn called_homes(names: Names, areas: List<ℕ>, a: Homes) → Homes { homes_back(names, areas, names_with([], areas.len(), a), areas.len(), a, a)(0) }
+    fn called_homes(names: Names, areas: List<ℕ>, a: Homes) → Homes {
+        homes_back(names, areas, names_with([], areas.len(), a), areas.len(), a, a)(0)
+    }
 
     // The caller's numbers for `n` of them, if the callee's mean `inner`.
     fn those_back(areas: List<ℕ>, inner: ℕ → ℕ, n: ℕ) → ℕ → List<ℕ> {
         match n {
             0 => λ _ => [],
-            _ + 1 with (rest) => λ q => [nth_place(areas)(inner(q)), ..rest(Succ(q))]
+            _ + 1 with (rest) => λ q => [nth_place(areas)(inner(q)), ..rest(Succ(q))],
         }
     }
 }
