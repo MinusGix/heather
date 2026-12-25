@@ -1494,6 +1494,37 @@ fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
 "#;
 
 #[test]
+fn a_program_takes_its_arguments_apart() {
+    let at = Place::new("apart");
+    at.write("copies.hthr", "import std::std;
+import std::world::error;
+import std::world::output;
+import std::world::text;
+
+fn main(args: List<Text>, out: &mut Output) → Result<u8, Error> {
+    match args {
+        [from, to] => {
+            out.write(from)?;
+            out.write(b\" to \")?;
+            out.write(to)?;
+            Ok(0)
+        },
+        [name] => {
+            out.write(name)?;
+            Ok(1)
+        },
+        _ => Ok(2),
+    }
+}
+");
+    at.beside(&["build", "copies.hthr"]);
+    for (args, status, said) in [(&["a", "bc"][..], 0, "a to bc"), (&["", ""], 0, " to "), (&["a"], 1, "a"), (&[], 2, ""), (&["a", "b", "c"], 2, "")] {
+        let out = Command::new(at.0.join("copies")).args(args).output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stdout)), (Some(status), said), "{args:?}");
+    }
+}
+
+#[test]
 fn a_program_gets_its_arguments() {
     let at = Place::new("arguments");
     at.write("says.hthr", SAYS);

@@ -97,6 +97,8 @@ struct Reader<'e, 'a, 'b> {
     placed: Vec<Key>,
     /// Rules by the function whose applications they read.
     rules: HashMap<u32, Vec<Rc<Rule>>>,
+    /// The equations about `f(e)` for any `f`, by the function in `e`. They say how a match on `e` goes on.
+    matches: HashMap<u32, Rc<Rule>>,
     /// The functions with native code, and the declaration that has it.
     natives: HashMap<u32, u32>,
     /// The native functions that were called.
@@ -197,7 +199,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             ("std::world::disk", "LinuxDisk", Lent::Disk)]
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let (thing, space) = (t.el.module.library("std::world::thing", "Thing"), t.el.module.library("std::memory::space", "Space"));
-        let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
+        let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), matches: HashMap::default(), natives: HashMap::default(),
             called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, lent, space, thing, no_case };
         reader.load()?;
         Ok(reader)
