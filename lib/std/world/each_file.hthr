@@ -1,0 +1,284 @@
+// Going through files by their names, as `cat a b c` and `grep word a b c` do.
+//
+//   each_file(b"cat", copy_file, &mut disk, names, &mut out, &mut errors)
+//
+// One that can't be read gets a line on `errors`, `cat: lilies: no such file`, and the others have their turn. The answer says
+// whether all could be read. `Err` is trouble with one of the outputs, and then there is no use in going on.
+import self::blocks;
+import self::copy;
+import self::copy_lines;
+import self::error;
+import self::files;
+import self::read;
+import self::text;
+import self::write;
+import std::core::bool;
+import std::core::option_result;
+import std::core::result;
+import std::data::list::flatten;
+import std::tactic::ground;
+import std::text::search;
+
+// `one` is what the program does with a file, such as `copy_file`: `fn(disk: &mut D, name: Text, out: &mut W)`.
+fn each_file<D: Type, W: Type, E: Write>(
+    program: Text,
+    one: D → Text → W → Result<Unit, CopyError> × D × W,
+    disk: &mut D,
+    names: List<Text>,
+    out: &mut W,
+    errors: &mut E,
+) → Result<Bool, Error> {
+    let mut fine := true;
+    for name in names {
+        let (answer, (disk', out')) := one(disk, name, out);
+        disk := disk';
+        out := out';
+        match answer {
+            Ok(_) => {},
+            Err(CopyError::reading(why)) => {
+                errors.write(f"{program}: {name}: {why}\n")?;
+                fine := false;
+            },
+            Err(CopyError::writing(why)) => {
+                return Err(why);
+            },
+        }
+    }
+    Ok(fine)
+}
+
+// # What it does
+
+// What a program does with one file, and what it shows of it.
+struct EachFile<R: Read, D: Files<R>, W: Write> {
+    run: &mut D → Text → &mut W → Result<Unit, CopyError>,
+    shown: Found → Text,
+    // It says what the reading ended with, and leaves the disk as the reading does.
+    tells: ∀ disk: D, ∀ name: Text, ∀ out: W, {
+        let (file, after) := Files::find(disk, name);
+        let (answer, (disk, now)) := run(disk, name, out);
+        Outcome(file.trouble, shown(file), out, now, answer) ∧ match answer {
+            Err(CopyError::writing(_)) => Unit,
+            _ => disk = after,
+        }
+    },
+}
+
+// What a person is told about it.
+fn Found::complaint(self: Found, program: Text) → Text {
+    match self.trouble {
+        None => b"",
+        Some(why) => f"{program}: {self.name}: {why}\n",
+    }
+}
+
+namespace EachFile {
+    // What both outputs were given. This is about any `Write`, also a buffer, and the parts of a program put together give
+    // the whole. What people ask about follows from it.
+    fn Gives<W: Write, E: Write>(
+        program: Text,
+        shown: Found → Text,
+        fine: Bool,
+        files: List<Found>,
+        was, now: (out: W, errors: E),
+        answer: Result<Bool, Error>,
+    ) → Sort {
+        let all := files.flat_map(shown);
+        let said := files.flat_map(λ file => file.complaint(program));
+        match answer {
+            Ok(whole) =>
+                Given(was.out, all, now.out, Ok(())) ∧ Given(was.errors, said, now.errors, Ok(())) ∧ whole = (fine && files.all(λ file => file.is_whole())),
+            Err(why) =>
+                Given(was.out, all, now.out, Err(why)) ∧ Began(was.errors, said, now.errors) ∨ Began(was.out, all, now.out) ∧ Given(was.errors, said, now.errors, Err(why)),
+        }
+    }
+
+    // One file, and then the others.
+    theorem next<W: Write, E: Write>(
+        { program: Text }, { shown: Found → Text }, { was, mid, now: (out: W, errors: E) }, { fine: Bool },
+        file: Found, { rest: List<Found> }, { answer: Result<Bool, Error> },
+        first: Given(was.out, shown(file), mid.out, Ok(())),
+        said: Given(was.errors, file.complaint(program), mid.errors, Ok(())),
+        later: Gives(program, shown, fine && file.is_whole(), rest, mid, now, answer),
+    ): Gives(program, shown, fine, [file, ..rest], was, now, answer) {
+        match answer {
+            Ok(_) => {
+                let ⟨a, b, c⟩ := later;
+                ⟨Given::then(first, a), Given::then(said, b), by rw(c, Bool::and_assoc)⟩
+            },
+            Err(_) => match later {
+                Inl(both) => Inl(⟨Given::then(first, both.left), Began::then(said, both.right)⟩),
+                Inr(both) => Inr(⟨Began::then(first, both.left), Given::then(said, both.right)⟩),
+            },
+        }
+    }
+
+    // The loop when it is halfway. `fine` says whether all could be read until then.
+    fn from<R: Read, D: Files<R>, W: Write, E: Write>(
+        program: Text,
+        each: EachFile<R, D, W>,
+        fine: Bool,
+        disk: &mut D,
+        names: List<Text>,
+        out: &mut W,
+        errors: &mut E,
+    ) → Result<Bool, Error> {
+        match Loop::run(each_file::loop(program, each.run), (names, (disk, out, errors, fine))) {
+            Stay((disk', out', errors', fine)) => {
+                disk := disk';
+                out := out';
+                errors := errors';
+                Ok(fine)
+            },
+            Leave((answer, disk', out', errors')) => {
+                disk := disk';
+                out := out';
+                errors := errors';
+                answer
+            },
+        }
+    }
+
+    theorem round<R: Read, D: Files<R>, W: Write, E: Write>(
+        program: Text, each: EachFile<R, D, W>, fine: Bool, disk: D, name: Text, rest: List<Text>, out: W, errors: E,
+    ): from(program, each, fine, disk, [name, ..rest], out, errors) = match each.run(disk, name, out) {
+        (Ok(_), (disk, out)) => from(program, each, fine, disk, rest, out, errors),
+        (Err(CopyError::writing(why)), (disk, out)) => (Err(why), (disk, (out, errors))),
+        (Err(CopyError::reading(why)), (disk, out)) => match E.write(errors, f"{program}: {name}: {why}\n") {
+            (Ok(_), errors) => from(program, each, false, disk, rest, out, errors),
+            (Err(why), errors) => (Err(why), (disk, (out, errors))),
+        },
+    } {
+        by ground(from, each_file::loop_eq)
+    }
+
+    theorem gives_from<R: Read, D: Files<R>, W: Write, E: Write>(
+        program: Text, each: EachFile<R, D, W>, fine: Bool, disk: D, names: List<Text>, out: W, errors: E,
+    ): {
+        let was := (out, errors);
+        let files := Files::found(disk, names);
+        let answer := from(program, each, fine, &mut disk, names, &mut out, &mut errors);
+        Gives(program, each.shown, fine, files, was, (out, errors), answer)
+    } {
+        match names {
+            [] => ⟨Given::nothing(out), Given::nothing(errors), by ground⟩,
+            [name, ..rest] => {
+                have tells := each.tells(disk, name, out);
+                rw(round, Files::found);
+                let file := Files::find(disk, name).fst;
+                have named: file.name = name := Files::find_name(disk, name);
+                match each.run(disk, name, out) {
+                    (Err(CopyError::writing(_)), _) =>
+                        Inl(⟨Given::stop(tells.left, _), Began::all(Given::nothing(errors), _)⟩),
+                    (Ok(_), (disk, now)) => {
+                        let ⟨⟨whole, printed⟩, same⟩ := tells;
+                        have said: Given(errors, file.complaint(program), errors, Ok(())) := {
+                            rw(Found::complaint, whole);
+                            Given::nothing(errors)
+                        };
+                        have goes: (fine && file.is_whole()) = fine :=
+                            by ground(whole, Found::is_whole, Option::is_none, Bool::and_true_r(fine));
+                        next(was = (out, errors), answer = from(program, each, fine, disk, rest, now, errors).fst, file, printed, said, {
+                            rw(goes, -same);
+                            gives_from(program, each, fine, disk, rest, now, errors)
+                        })
+                    },
+                    (Err(CopyError::reading(why)), (disk, now)) => {
+                        let ⟨⟨broken, printed⟩, same⟩ := tells;
+                        have said: Given(errors, file.complaint(program), E.write(errors, f"{program}: {name}: {why}\n").snd, E.write(errors, f"{program}: {name}: {why}\n").fst) := {
+                            rw(Found::complaint, broken, named);
+                            Given::one(errors, f"{program}: {name}: {why}\n")
+                        };
+                        match E.write(errors, f"{program}: {name}: {why}\n") {
+                            (Err(_), _) => Inr(⟨Began::all(printed, _), Given::stop(said, _)⟩),
+                            (Ok(_), after) => {
+                                have not_all: (fine && file.is_whole()) = false :=
+                                    by ground(broken, Found::is_whole, Option::is_none, Bool::and_false_r(fine));
+                                next(was = (out, errors), answer = from(program, each, false, disk, rest, now, after).fst, file, printed, said, {
+                                    rw(not_all, -same);
+                                    gives_from(program, each, false, disk, rest, now, after)
+                                })
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    // **What the outputs were given:** what the program shows of each file, in their order, and a line for each that broke off.
+    theorem gives<R: Read, D: Files<R>, W: Write, E: Write>(
+        program: Text, each: EachFile<R, D, W>, disk: D, names: List<Text>, out: W, errors: E,
+    ): {
+        let was := (out, errors);
+        let files := Files::found(disk, names);
+        let answer := each_file(program, each.run, &mut disk, names, &mut out, &mut errors);
+        Gives(program, each.shown, true, files, was, (out, errors), answer)
+    } {
+        gives_from(program, each, true, disk, names, out, errors)
+    }
+}
+
+// # A file as it is
+
+fn copy_file<R: Read, D: Files<R>, W: Write>(disk: &mut D, name: Text, out: &mut W) → Result<Unit, CopyError> {
+    let mut file := disk.open(name).map_err(CopyError::reading)?;
+    let copied := copy(&mut file, &mut out);
+    disk.close(file);
+    copied
+}
+
+theorem copy_file::is<R: Read, D: Files<R>, W: Write>(
+    disk: D, name: Text, out: W,
+): copy_file(disk, name, out) = match D.open(disk, name) {
+    (Err(why), disk) => (Err(CopyError::reading(why)), (disk, out)),
+    (Ok(file), disk) => match copy(file, out) {
+        (copied, (file, out)) => (copied, (D.close(disk, file), out)),
+    },
+} {
+    by ground(copy_file)
+}
+
+theorem copy_file::tells<R: Read, D: Files<R>, W: Write>(disk: D, name: Text, out: W): {
+    let (file, after) := Files::find(disk, name);
+    let (answer, (disk, now)) := copy_file(disk, name, out);
+    Outcome(file.trouble, file.text, out, now, answer) ∧ match answer {
+        Err(CopyError::writing(_)) => Unit,
+        _ => disk = after,
+    }
+} {
+    rw(Files::find, copy_file::is);
+    match D.open(disk, name) {
+        (Err(why), after) => ⟨⟨Refl(), Given::nothing(out)⟩, Refl()⟩,
+        (Ok(file), after) => {
+            have tells := copy_tells(file, out);
+            have drains := copy_drains(file, out);
+            match copy(file, out) {
+                (copied, (file, out)) => ⟨tells, match copied {
+                    Ok(_) => by rw(drains),
+                    Err(CopyError::reading(_)) => by rw(drains),
+                    Err(CopyError::writing(_)) => (),
+                }⟩,
+            }
+        },
+    }
+}
+
+fn copying_files<R: Read, D: Files<R>, W: Write> → EachFile<R, D, W> {
+    EachFile { run: copy_file, shown: λ file => file.text, tells: copy_file::tells }
+}
+
+// # The lines of each file that fit
+// `say` says what stands in front of the lines of a file.
+fn copying_lines<R: WholeLines, D: Files<R>, W: Write>(search: LineSearch, say: Text → Label) → EachFile<R, D, W> {
+    EachFile {
+        run: λ disk name out => copy_lines_of(search, say(name), disk, name, out),
+        shown: λ file => file.lines().filter(search.fits).map(say(file.name).says).flatten(),
+        tells: λ disk name out => {
+            have tells := copy_lines_of::tells(search, say(name), disk, name, out);
+            have named := Files::find_name(disk, name);
+            rw(named);
+            tells
+        },
+    }
+}

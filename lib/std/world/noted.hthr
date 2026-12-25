@@ -17,12 +17,23 @@ struct Noted<W> {
     some: Bool,
 }
 
+// Whether there is anything in a text.
+fn Text::is_some(t: Text) → Bool { 0 < t.len() }
+
+// One can ask that of the parts of a text that nobody has put together.
+theorem Text::some_of(a, b: Text): Text::is_some(a ++ b) = (Text::is_some(a) || Text::is_some(b)) {
+    match a {
+        [] => Refl(),
+        [_, .._] => Refl(),
+    }
+}
+
 namespace Noted {
     fn new<W>(out: W) → Noted<W> { Noted { inner: out, some: false } }
 
     fn write<W: Write>(self: &mut Noted<W>, t: Text) → Result<Unit, Error> {
         let answer := self.inner.write(t);
-        self.some := self.some || 0 < t.len();
+        self.some := self.some || Text::is_some(t);
         answer
     }
 }
