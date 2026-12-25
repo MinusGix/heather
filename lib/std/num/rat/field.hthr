@@ -3,9 +3,9 @@ export import std::num::rat;
 export import std::algebra::field;
 import std::core::relation::props;
 
-fn Rat::of_nat as ↑(n: Nat) → Rat { ofInt(OfNat(n)) }
+fn Rat::of_nat as ↑(n: ℕ) → Rat { ofInt(OfNat(n)) }
 
-theorem Rat::of_nat_succ(n: Nat): rSame(Rat::of_nat(Succ(n)), radd(Rat::of_nat(n), rone())) {
+theorem Rat::of_nat_succ(n: ℕ): rSame(Rat::of_nat(Succ(n)), radd(Rat::of_nat(n), rone())) {
     same_trans(_, _, _, ofInt_add(OfNat(1), OfNat(n)), radd_comm(rone(), Rat::of_nat(n)))
 }
 
@@ -19,7 +19,7 @@ inst fn Rat::field → OrderedField<Rat> {
         same: rSame,
         lt: rLt,
         le: rLe,
-        inv: λ x _ => recip(x),
+        inv: λ x _ => x.recip(),
         refl: same_refl,
         symm: λ x y h => same_sym(x, y, h),
         trans: λ x y z h g => same_trans(x, y, z, h, g),
@@ -50,7 +50,7 @@ inst fn Rat::field → OrderedField<Rat> {
         le_trans: λ x y z h g => rle_trans(x, y, z, h, g),
         le_of_same: λ x y h => rle_of_not_lt(y, x, λ back => rlt_irrefl(y, rlt_respects(y, y, x, y, same_refl(y), h, back))),
         le_antisymm: λ x y h g => le_antisymm(x, y, h, g),
-        zero_lt_one: zero_lt_one(),
+        zero_lt_one: zero_lt_one,
         add_lt: λ x y h z => add_lt_mono_r(x, y, z, h),
         mul_pos: λ x y hx hy => rlt_respects(rmul(x, rzero()), rzero(), rmul(x, y), rmul(x, y), rmul_zero(x), same_refl(rmul(x, y)), rmul_lt_mono_l(rzero(), y, x, hy, hx)),
         pos_of_mul_pos: λ x y hx h => rlt_of_mul_lt_mul_l(rzero(), y, x, hx, rlt_respects(rzero(), rmul(x, rzero()), rmul(x, y), rmul(x, y), same_sym(rmul(x, rzero()), rzero(), rmul_zero(x)), same_refl(rmul(x, y)), h)),

@@ -19,30 +19,30 @@ import std::codata::itree::core;
 // holds its negation.
 inductive ReadResult {
     ReadBytes(bytes: List<BitVec(8)>),
-    ReadFailed(errno: Nat),
+    ReadFailed(errno: ℕ),
 }
 
 inductive WriteResult {
-    Wrote(count: Nat),
-    WriteFailed(errno: Nat),
+    Wrote(count: ℕ),
+    WriteFailed(errno: ℕ),
 }
 
 // An opened descriptor is any below 2^31: the rule doesn't promise the
 // lowest free one. A stat stores the 144 bytes of x86-64's `struct stat`,
 // whatever they are; a stat names a path or a descriptor.
 inductive OpenResult {
-    Opened(fd: Nat),
-    OpenFailed(errno: Nat),
+    Opened(fd: ℕ),
+    OpenFailed(errno: ℕ),
 }
 
 inductive CloseResult {
     Closed,
-    CloseFailed(errno: Nat),
+    CloseFailed(errno: ℕ),
 }
 
 inductive StatResult {
     Stated(st: List<BitVec(8)>),
-    StatFailed(errno: Nat),
+    StatFailed(errno: ℕ),
 }
 
 inductive StatTarget {
@@ -50,9 +50,9 @@ inductive StatTarget {
     StatFd(fd: BitVec(64)),
 }
 
-fn Errno(errno: Nat) → Sort { And<1 <= errno, errno <= 4095> }
+fn Errno(errno: ℕ) → Sort { 1 <= errno ∧ errno <= 4095 }
 
-fn stat_length() → Nat { 144 }
+fn stat_length() → ℕ { 144 }
 
 // A call. A write names the bytes it asks to send; an open or a stat of a
 // path names the path's bytes, without its NUL.
@@ -78,14 +78,14 @@ fn LinuxCmd::Resp<Size>(c: LinuxCmd<Size>) → Sort {
 // What Linux may answer a call with: a read's bytes, as many as it asked for
 // or fewer (none at the end of the input); a prefix of a write's bytes; a
 // descriptor below 2^31; a whole `struct stat`; or an errno.
-fn LinuxCmd::Answers(c: LinuxCmd<Nat>) → LinuxCmd::Resp(c) → Sort {
+fn LinuxCmd::Answers(c: LinuxCmd<ℕ>) → c.Resp() → Sort {
     match c {
         ReadCmd(_, max) => λ(r: ReadResult) => match r {
-            ReadBytes(bytes) => len(bytes) <= max,
+            ReadBytes(bytes) => bytes.len() <= max,
             ReadFailed(errno) => Errno(errno),
         },
         WriteCmd(_, bytes) => λ(r: WriteResult) => match r {
-            Wrote(count) => count <= len(bytes),
+            Wrote(count) => count <= bytes.len(),
             WriteFailed(errno) => Errno(errno),
         },
         OpenCmd(_) => λ(r: OpenResult) => match r {
@@ -97,7 +97,7 @@ fn LinuxCmd::Answers(c: LinuxCmd<Nat>) → LinuxCmd::Resp(c) → Sort {
             CloseFailed(errno) => Errno(errno),
         },
         StatCmd(_) => λ(r: StatResult) => match r {
-            Stated(st) => len(st) = stat_length(),
+            Stated(st) => st.len() = stat_length(),
             StatFailed(errno) => Errno(errno),
         },
     }
@@ -109,53 +109,53 @@ fn LinuxCmd::Answers(c: LinuxCmd<Nat>) → LinuxCmd::Resp(c) → Sort {
 // write to descriptor 1 (issues/linux-descriptor-upper-half.md).
 // Keep a symbolic descriptor folded until its first bit is available.
 fn descriptor(word: BitVec(64)) → BitVec(32) {
-    let tail = BitVec::take_low(31, 32, BitVec::tail_bits(word));
-    match BitVec::head_bit(word) {
+    let tail := BitVec::take_low(31, 32, word.tail_bits());
+    match word.head_bit() {
         true => BCons(31, true, tail),
         false => BCons(31, false, tail)
     }
 }
 
 fn WriteResult::bytes(to, fd: BitVec(64), bytes: List<BitVec(8)>, r: WriteResult) → List<BitVec(8)> {
-    match BitVec::eq_dec(descriptor(to), descriptor(fd)) {
+    match descriptor(to).eq_dec(descriptor(fd)) {
         Inl(_) => match r {
-            Wrote(count) => take(bytes, count),
-            WriteFailed(_) => Nil
+            Wrote(count) => bytes.take(count),
+            WriteFailed(_) => []
         },
-        Inr(_) => Nil,
+        Inr(_) => [],
     }
 }
 
 fn ReadResult::bytes(from, fd: BitVec(64), r: ReadResult) → List<BitVec(8)> {
-    match BitVec::eq_dec(descriptor(from), descriptor(fd)) {
+    match descriptor(from).eq_dec(descriptor(fd)) {
         Inl(_) => match r {
             ReadBytes(bytes) => bytes,
-            ReadFailed(_) => Nil
+            ReadFailed(_) => []
         },
-        Inr(_) => Nil,
+        Inr(_) => [],
     }
 }
 
 // What a call sent to `fd`, and what it read from it: the first `count` of a
 // write's bytes, and a read's bytes. A call is to `fd` when its word names
 // the descriptor `fd` does.
-fn LinuxCmd::sent<Size>(c: LinuxCmd<Size>, fd: BitVec(64)) → LinuxCmd::Resp(c) → List<BitVec(8)> {
+fn LinuxCmd::sent<Size>(c: LinuxCmd<Size>, fd: BitVec(64)) → c.Resp() → List<BitVec(8)> {
     match c {
-        ReadCmd(_, _) => λ _ => Nil,
+        ReadCmd(_, _) => λ _ => [],
         WriteCmd(to, bytes) => λ r => WriteResult::bytes(to, fd, bytes, r),
-        OpenCmd(_) => λ _ => Nil,
-        CloseCmd(_) => λ _ => Nil,
-        StatCmd(_) => λ _ => Nil,
+        OpenCmd(_) => λ _ => [],
+        CloseCmd(_) => λ _ => [],
+        StatCmd(_) => λ _ => [],
     }
 }
 
-fn LinuxCmd::received<Size>(c: LinuxCmd<Size>, fd: BitVec(64)) → LinuxCmd::Resp(c) → List<BitVec(8)> {
+fn LinuxCmd::received<Size>(c: LinuxCmd<Size>, fd: BitVec(64)) → c.Resp() → List<BitVec(8)> {
     match c {
         ReadCmd(from, _) => λ r => ReadResult::bytes(from, fd, r),
-        WriteCmd(_, _) => λ _ => Nil,
-        OpenCmd(_) => λ _ => Nil,
-        CloseCmd(_) => λ _ => Nil,
-        StatCmd(_) => λ _ => Nil,
+        WriteCmd(_, _) => λ _ => [],
+        OpenCmd(_) => λ _ => [],
+        CloseCmd(_) => λ _ => [],
+        StatCmd(_) => λ _ => [],
     }
 }
 
@@ -163,16 +163,16 @@ fn LinuxCmd::received<Size>(c: LinuxCmd<Size>, fd: BitVec(64)) → LinuxCmd::Res
 // status is the full request word, as LinuxExitRequest states it; the parent
 // observes its low eight bits.
 inductive LinuxEvent {
-    CallEvent(c: LinuxCmd<Nat>, a: LinuxCmd::Resp(c)),
+    CallEvent(c: LinuxCmd<ℕ>, a: c.Resp()),
     ExitEvent(status: BitVec(64)),
 }
 
 // What a run sent to `fd`, and read from it, in order.
 fn sent_to(fd: BitVec(64), events: List<LinuxEvent>) → List<BitVec(8)> {
     match events {
-        Nil => Nil,
-        Cons(event, rest) => match event {
-            CallEvent(c, a) => append(LinuxCmd::sent(c, fd, a), sent_to(fd, rest)),
+        [] => [],
+        [event, ..rest] => match event {
+            CallEvent(c, a) => c.sent(fd, a) ++ sent_to(fd, rest),
             ExitEvent(_) => sent_to(fd, rest),
         },
     }
@@ -180,18 +180,18 @@ fn sent_to(fd: BitVec(64), events: List<LinuxEvent>) → List<BitVec(8)> {
 
 fn received_from(fd: BitVec(64), events: List<LinuxEvent>) → List<BitVec(8)> {
     match events {
-        Nil => Nil,
-        Cons(event, rest) => match event {
-            CallEvent(c, a) => append(LinuxCmd::received(c, fd, a), received_from(fd, rest)),
+        [] => [],
+        [event, ..rest] => match event {
+            CallEvent(c, a) => c.received(fd, a) ++ received_from(fd, rest),
             ExitEvent(_) => received_from(fd, rest),
         },
     }
 }
 
-fn Events::linux_sized<Size>() → Events { Events::mk(LinuxCmd<Size>, λ c => LinuxCmd::Resp(c)) }
+fn Events::linux_sized<Size>() → Events { Events::mk(LinuxCmd<Size>, λ c => c.Resp()) }
 
 // Linux's calls, a read naming its size.
-fn Events::linux() → Events { Events::linux_sized<Nat>() }
+fn Events::linux() → Events { Events::linux_sized<ℕ>() }
 
 // Linux's calls as a spec sees them: a read of any size.
 fn Events::linux_spec() → Events { Events::linux_sized<Unit>() }

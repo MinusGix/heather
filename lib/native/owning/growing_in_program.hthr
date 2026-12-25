@@ -13,20 +13,20 @@ namespace Native {
 
             // Some of them work on a part of the memory, and are called through a second entrance. These have names of their own, and no
             // routine of the program may have one. The compiler doesn't make the last one: it asks Linux for more.
-            fn entered → List<Native::Routine> { [Entrance::outside(through(piece_take::native, [w, w])), Entrance::outside(through(piece_new::native, [w])), Entrance::outside(through(piece_give::native, [w, w, w])), Given::routine(asks_more)] }
+            fn entered → List<Native::Routine> { [through(piece_take::native, [w, w]).outside(), through(piece_new::native, [w]).outside(), through(piece_give::native, [w, w, w]).outside(), asks_more.routine()] }
 
             // None of these names is one of a routine in the program.
             fn none_named(parts: List<Part>, fs: List<Native::Routine>) → Bool {
                 match fs {
-                    Nil => true,
-                    Cons(f, _) with (rest) => Bool::and(Bool::not(is_named(parts, f.name)), rest),
+                    [] => true,
+                    [f, .._] with (rest) => is_named(parts, f.name).not().and(rest),
                 }
             }
 
-            theorem not_named(parts: List<Part>, fs: List<Native::Routine>, f: Native::Routine): none_named(parts, fs) = true → ∀ i: ℕ, nth(fs, i) = Some(f) → program_of(parts)(f) = None {
+            theorem not_named(parts: List<Part>, fs: List<Native::Routine>, f: Native::Routine): none_named(parts, fs) → ∀ i: ℕ, fs.get(i) = Some(f) → program_of(parts)(f) = None {
                 match fs {
-                    Nil => λ _ _ no => Option::none_ne_some(_, no, _),
-                    Cons(g, _) with (rest) => λ all i => {
+                    [] => λ _ _ no => Option::none_ne_some(_, no, _),
+                    [g, .._] with (rest) => λ all i => {
                         let b := and_both(_, _, all);
                         match i {
                             Zero => λ is => not_there(parts, f)((mapped(λ(g: Native::Routine) => is_named(parts, g.name), (Option::some_inj(_, _, is)).symm)).trans(not_true(_)(b.fst))),
@@ -38,8 +38,8 @@ namespace Native {
 
             // What is known of a program that has them.
             struct Has_growing(parts: List<Part>) {
-                all: ∀ x: Part, ∀ i: ℕ, nth(growing_parts, i) = Some(x) → program_of(parts)(x.f) = Some(x.code),
-                doors: none_named(parts, entered) = true
+                all: ∀ x: Part, ∀ i: ℕ, growing_parts.get(i) = Some(x) → program_of(parts)(x.f) = Some(x.code),
+                doors: none_named(parts, entered)
             }
 
             fn has_growing_at(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_at::native, program_of(parts)) { Native::link(growing_at::native, program_of(parts), h.all(_, 0, Refl()), ()) }
@@ -110,7 +110,7 @@ namespace Native {
             fn growing_heap(linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts)) → In_code::<Growing>(growing_code, Returns(program_of(parts))) { growing_in_code(Growing::new(linux), program_of(parts), has_growing_block_take(parts, h), has_growing_block_give(parts, h), has_growing_word(parts, h), has_growing_set_word(parts, h)) }
 
             // It has no blocks.
-            theorem growing_is_new(linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts)): (growing_heap(linux, parts, h)).is_.Holds(Growing::new(linux), no_blocks) { ⟨(), HasBlocks::mk(Nil, _, Growing::begins(linux), λ _ => Refl())⟩ }
+            theorem growing_is_new(linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts)): (growing_heap(linux, parts, h)).is_.Holds(Growing::new(linux), no_blocks) { ⟨(), HasBlocks::mk([], _, Growing::begins(linux), λ _ => Refl())⟩ }
         }
     }
 }

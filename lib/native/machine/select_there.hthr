@@ -24,78 +24,78 @@ import self::words;
 
 namespace Native {
     namespace Bytes {
-        theorem words_first(top: Nat, is_: List<WordIns>, rest: WordFlow(), h: Words_there(top, rest)): Words_there(top, run_words(is_, rest)) {
+        theorem words_first(top: ℕ, is_: List<WordIns>, rest: WordFlow, h: Words_there(top, rest)): Words_there(top, run_words(is_, rest)) {
             match is_ {
-                Nil => h,
-                Cons(_, _) with (ih) => ((), ih)
+                [] => h,
+                [_, .._] with (ih) => ((), ih)
             }
         }
 
-        theorem either_code(top: Nat, b: Bool, x, y: Picked, h: Words_there(top, x.code), g: Words_there(top, y.code)): Words_there(top, (way(b, x, y)).code) {
+        theorem either_code(top: ℕ, b: Bool, x, y: Picked, h: Words_there(top, x.code), g: Words_there(top, y.code)): Words_there(top, (way(b, x, y)).code) {
             match b {
                 true => h,
                 false => g
             }
         }
 
-        theorem two_ways_there(top: Nat, d: Desc, x, y: Picked, h: Words_there(top, x.code), g: Words_there(top, y.code)): Words_there(top, (two_ways(d, x, y)).code) {
+        theorem two_ways_there(top: ℕ, d: Desc, x, y: Picked, h: Words_there(top, x.code), g: Words_there(top, y.code)): Words_there(top, (two_ways(d, x, y)).code) {
             match d {
                 Desc::known(c) => either_code(top, c, x, y, h, g),
                 _ => ((), (h, g))
             }
         }
 
-        theorem route_there({ outs: Ways() }, top: Nat, names: Names(), next: Nat, areas: List<Nat>, us: List<Ty>, l: In<List<Ty>>(outs, us), base, n: Nat, ways: Nat → Way, o: Option<Homes()>): Words_there(top, (one_route(names, next, areas, us, l, base, n, ways, o)).code) {
+        theorem route_there({ outs: Ways }, top: ℕ, names: Names, next: ℕ, areas: List<ℕ>, us: List<Ty>, l: In<List<Ty>>(outs, us), base, n: ℕ, ways: ℕ → Way, o: Option<Homes>): Words_there(top, (one_route(names, next, areas, us, l, base, n, ways, o)).code) {
             match o {
                 None => (),
                 Some(_) => words_first(top, _, _, ())
             }
         }
 
-        theorem routes_there({ outs: Ways() }, top: Nat, names: Names(), next: Nat, areas: List<Nat>, os: Ways()): (ls: Routes(outs, os)) → (k: Nat) → (back: Nat → Option<Homes()>) → (tag, base, n: Nat) → (ways: Nat → Way) → Words_there(top, (take_routes(names, next, areas, os)(ls, k, back, tag, base, n, ways)).code) {
+        theorem routes_there({ outs: Ways }, top: ℕ, names: Names, next: ℕ, areas: List<ℕ>, os: Ways): (ls: Routes(outs, os)) → (k: ℕ) → (back: ℕ → Option<Homes>) → (tag, base, n: ℕ) → (ways: ℕ → Way) → Words_there(top, (take_routes(names, next, areas, os)(ls, k, back, tag, base, n, ways)).code) {
             match os {
-                Nil => λ _ _ _ _ _ _ _ => (),
-                Cons(us, rest) with (ih) => λ ls k back tag base n ways => {
+                [] => λ _ _ _ _ _ _ _ => (),
+                [us, ..rest] with (ih) => λ ls k back tag base n ways => {
                     have one: Words_there(top, (one_route(names, next, areas, us, ls.fst, base, n, ways, back(0))).code) := route_there(top, names, next, areas, us, ls.fst, base, n, ways, back(0));
-                    either_code(top, many_ways(Cons(us, rest)), _, _, two_ways_there(top, _, _, _, one, ih(ls.snd, Succ(k), λ j => back(Succ(j)), tag, base, n, ways)), one)
+                    either_code(top, many_ways([us, ..rest]), _, _, two_ways_there(top, _, _, _, one, ih(ls.snd, Succ(k), λ j => back(Succ(j)), tag, base, n, ways)), one)
                 }
             }
         }
 
-        theorem seen_there(top: Nat, x: Option<Exit>, mark: Option<List<Nat>>, y: Picked, h: Words_there(top, y.code)): Words_there(top, (if_seen(x, mark, y)).code) {
+        theorem seen_there(top: ℕ, x: Option<Exit>, mark: Option<List<ℕ>>, y: Picked, h: Words_there(top, y.code)): Words_there(top, (if_seen(x, mark, y)).code) {
             match x {
                 None => (),
                 Some(_) => h
             }
         }
 
-        theorem at_most_first(k, n, m: Nat, h: k + n <= m): k <= m { by omega }
+        theorem at_most_first(k, n, m: ℕ, h: k + n <= m): k <= m { by omega }
 
-        theorem constant_there_(all: List<BitVec(8)>, xs: List<BitVec(8)>, o: Option<Nat>, is_: find_bytes(xs, all) = o, c: Constant, n: Nat, ds: Table<Desc>, now: Versions(), then: Nat → Table<Desc> → Versions() → Picked, h: (n: Nat) → (ds: Table<Desc>) → (now: Versions()) → Words_there(len(all), (then(n, ds, now)).code)): Words_there(len(all), (at_constant(o, c, n, ds, now, then)).code) {
-            match o generalizing (is_) {
+        theorem constant_there_(all: List<BitVec(8)>, xs: List<BitVec(8)>, o: Option<ℕ>, is_: find_bytes(xs, all) = o, c: Constant, n: ℕ, ds: Table<Desc>, now: Versions, then: ℕ → Table<Desc> → Versions → Picked, h: (n: ℕ) → (ds: Table<Desc>) → (now: Versions) → Words_there(all.len(), (then(n, ds, now)).code)): Words_there(all.len(), (at_constant(o, c, n, ds, now, then)).code) {
+            match o {
                 None => (),
                 Some(k) => (at_most_first(k, _, _, (find_right(xs, all, k, is_)).fits), h(_, _, _))
             }
         }
 
-        theorem op_there(all: List<BitVec(8)>, o: Option<Constant>, x: Chosen, n: Nat, ds: Table<Desc>, now: Versions(), then: Nat → Table<Desc> → Versions() → Picked, h: (n: Nat) → (ds: Table<Desc>) → (now: Versions()) → Words_there(len(all), (then(n, ds, now)).code)): Words_there(len(all), (with_op(o, x, all, n, ds, now, then)).code) {
+        theorem op_there(all: List<BitVec(8)>, o: Option<Constant>, x: Chosen, n: ℕ, ds: Table<Desc>, now: Versions, then: ℕ → Table<Desc> → Versions → Picked, h: (n: ℕ) → (ds: Table<Desc>) → (now: Versions) → Words_there(all.len(), (then(n, ds, now)).code)): Words_there(all.len(), (with_op(o, x, all, n, ds, now, then)).code) {
             match o {
-                None => words_first(len(all), x.code, _, h(_, _, _)),
+                None => words_first(all.len(), x.code, _, h(_, _, _)),
                 Some(c) => constant_there_(all, c.bytes, _, Refl(), c, n, ds, now, then, h)
             }
         }
 
-        theorem select_there({ outs: Ways() }, { ts: Scope() }, sums: Routine → Summary, few: Nat, may: Nat → Bool, all: List<BitVec(8)>, c: Native::Code(outs, ts)): (ahead: Ahead) → (n, k: Nat) → (names: Names()) → (ds: Table<Desc>) → (now: Versions()) → (ways: Nat → Way) → Words_there(len(all), (select_code(sums, few, may, all, c)(ahead, n, k, names, ds, now, ways)).code) {
+        theorem select_there({ outs: Ways }, { ts: Scope }, sums: Routine → Summary, few: ℕ, may: ℕ → Bool, all: List<BitVec(8)>, c: Native::Code(outs, ts)): (ahead: Ahead) → (n, k: ℕ) → (names: Names) → (ds: Table<Desc>) → (now: Versions) → (ways: ℕ → Way) → Words_there(all.len(), (select_code(sums, few, may, all, c)(ahead, n, k, names, ds, now, ways)).code) {
             match c {
-                jump(outs, ts, us, l, xs) => λ _ _ _ _ _ _ _ => words_first(len(all), _, _, ()),
+                jump(outs, ts, us, l, xs) => λ _ _ _ _ _ _ _ => words_first(all.len(), _, _, ()),
                 set(outs, ts, o, xs, _) with (rest) => λ ahead n k names ds now ways => op_there(all, constant_of(o), _, n, ds, now, _, λ n ds now => rest(ahead, n, k, names, ds, now, ways)),
-                branch(outs, ts, c, _, _) with (left_, right_) => λ ahead n k names ds now ways => two_ways_there(len(all), desc_at(ds, now, c.n), _, _, left_(ahead, n, k, names, ds, now, ways), right_(ahead, n, k, names, ds, now, ways)),
-                block(outs, ts, us, first, _) with (one, two) => λ ahead n k names ds now ways => (one(_, _, _, _, _, _, _), seen_there(len(all), _, _, _, two(_, _, _, _, _, _, _))),
-                repeat(outs, ts, us, begin_, body) with (round) => λ ahead n k names ds now ways => words_first(len(all), _, _, round(_, _, _, _, _, _, _)),
-                call(outs, ts, f, xs, ls) => λ ahead n k names ds now ways => words_first(len(all), _, _, ((), routes_there(len(all), names, k, _, f.ways)(ls, 0, _, _, _, _, ways)))
+                branch(outs, ts, c, _, _) with (left_, right_) => λ ahead n k names ds now ways => two_ways_there(all.len(), desc_at(ds, now, c.n), _, _, left_(ahead, n, k, names, ds, now, ways), right_(ahead, n, k, names, ds, now, ways)),
+                block(outs, ts, us, first, _) with (one, two) => λ ahead n k names ds now ways => (one(_, _, _, _, _, _, _), seen_there(all.len(), _, _, _, two(_, _, _, _, _, _, _))),
+                repeat(outs, ts, us, begin_, body) with (round) => λ ahead n k names ds now ways => words_first(all.len(), _, _, round(_, _, _, _, _, _, _)),
+                call(outs, ts, f, xs, ls) => λ ahead n k names ds now ways => words_first(all.len(), _, _, ((), routes_there(all.len(), names, k, _, f.ways)(ls, 0, _, _, _, _, ways)))
             }
         }
 
-        theorem select_all_there(sums: Routine → Summary, may: Nat → Bool, told: Nat → Option<Homes()>, all: List<BitVec(8)>, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))): Words_there(len(all), (select_all(sums, may, told, all, x, params, ways, code)).code) { select_there(sums, few_of(params), may, all, code)(_, _, _, _, _, _, _) }
+        theorem select_all_there(sums: Routine → Summary, may: ℕ → Bool, told: ℕ → Option<Homes>, all: List<BitVec(8)>, x: Edges, params: List<Ty>, ways: Ways, code: Native::Code(ways, Table::of_list(params))): Words_there(all.len(), (select_all(sums, may, told, all, x, params, ways, code)).code) { select_there(sums, few_of(params), may, all, code)(_, _, _, _, _, _, _) }
     }
 }

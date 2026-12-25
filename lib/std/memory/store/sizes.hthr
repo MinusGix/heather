@@ -6,39 +6,39 @@ import std::data::bitvec::facts;
 import std::memory::heap::contract;
 
 // `q` doubles when the table is full.
-fn power(level: Nat) → Nat {
+fn power(level: ℕ) → ℕ {
     match level {
-        Zero => 1,
-        Succ(_) with (half) => half + half
+        0 => 1,
+        _ + 1 with (half) => half + half
     }
 }
 
 // And with it the size of the block.
-fn words_at(level: Nat) → Nat {
+fn words_at(level: ℕ) → ℕ {
     match level {
-        Zero => 21,
-        Succ(_) with (half) => half + half
+        0 => 21,
+        _ + 1 with (half) => half + half
     }
 }
 
-theorem words_are_so(level: Nat): 21 * power(level) = words_at(level) {
+theorem words_are_so(level: ℕ): 21 * power(level) = words_at(level) {
     match level {
-        Zero => by omega,
-        Succ(_) with (half) => by omega
+        0 => by omega,
+        _ + 1 with (half) => by omega
     }
 }
 
 // What a table at `level` has asked of its heap so far, newest first. It takes the larger block
 // before it gives the smaller one back.
-fn grown(level: Nat) → List<Ask> {
+fn grown(level: ℕ) → List<Ask> {
     match level {
-        Zero => [Ask::took(21)],
-        Succ(level) with (before) => [Ask::gave(words_at(level)), Ask::took(words_at(Succ(level))), ..before]
+        0 => [Ask::took(21)],
+        level + 1 with (before) => [Ask::gave(words_at(level)), Ask::took(words_at(Succ(level))), ..before]
     }
 }
 
 // What it has asked when it wants to grow once more.
-fn growing(level: Nat) → List<Ask> { Cons(Ask::took(words_at(Succ(level))), grown(level)) }
+fn growing(level: ℕ) → List<Ask> { [Ask::took(words_at(Succ(level))), ..grown(level)] }
 
 // The numbers fit into words if the largest one does.
 fn Fits(q: u64) → Sort { (21 * q).toNat() = 21 * q.toNat() }
@@ -98,11 +98,11 @@ theorem first_fits: Fits(1) {
 // Is there room for one more? A key that is there already needs none.
 fn room_for(count, room: u64, there: Bool) → Bool { count < room || there }
 
-theorem room_or_there({ count, room: u64 }, { there: Bool }, yes: room_for(count, room, there) = true): count < room ∨ there = true {
+theorem room_or_there({ count, room: u64 }, { there: Bool }, yes: room_for(count, room, there)): count < room ∨ there = true {
     if less: count < room { Inl(less) } else { Inr(yes) }
 }
 
-theorem room_if({ count, room: u64 }, there: Bool, less: count.toNat() < room.toNat()): room_for(count, room, there) = true {
+theorem room_if({ count, room: u64 }, there: Bool, less: count.toNat() < room.toNat()): room_for(count, room, there) {
     if low: count < room { Refl() } else { false_elim(low(by omega)) }
 }
 
@@ -112,7 +112,7 @@ theorem no_room({ count, room: u64 }, { there: Bool }, no: room_for(count, room,
     if less: count < room { false_elim(no_true(no)) } else { ⟨by omega, no⟩ }
 }
 
-theorem count_more({ count, room: u64 }, { size: Nat }, there: Bool, counted: count.toNat() = size, fits: count < room ∨ there = true): (if there { count } else { count + 1 }).toNat() = (if there { size } else { size + 1 }) {
+theorem count_more({ count, room: u64 }, { size: ℕ }, there: Bool, counted: count.toNat() = size, fits: count < room ∨ there = true): (if there { count } else { count + 1 }).toNat() = (if there { size } else { size + 1 }) {
     match there {
         true => counted,
         false => match fits {
@@ -125,7 +125,7 @@ theorem count_more({ count, room: u64 }, { size: Nat }, there: Bool, counted: co
     }
 }
 
-theorem count_fewer({ count: u64 }, { size: Nat }, there: Bool, counted: count.toNat() = size, some: there = true → 0 < size): (if there { count - 1 } else { count }).toNat() = (if there { size - 1 } else { size }) {
+theorem count_fewer({ count: u64 }, { size: ℕ }, there: Bool, counted: count.toNat() = size, some: there = true → 0 < size): (if there { count - 1 } else { count }).toNat() = (if there { size - 1 } else { size }) {
     match there {
         false => counted,
         true => {
@@ -136,14 +136,14 @@ theorem count_fewer({ count: u64 }, { size: Nat }, there: Bool, counted: count.t
     }
 }
 
-theorem full_so({ count, room: u64 }, { size: Nat }, counted: count.toNat() = size, full: room <= count, fits: size <= room.toNat()): room.toNat() = size { by omega }
+theorem full_so({ count, room: u64 }, { size: ℕ }, counted: count.toNat() = size, full: room <= count, fits: size <= room.toNat()): room.toNat() = size { by omega }
 
 // # Small tables
-theorem twenty_one: BitVec::toNat(BitVec::ofNat<64>(21)) = 21 { by omega }
+theorem twenty_one: BitVec::ofNat<64>(21).toNat() = 21 { by omega }
 
 theorem large_word: 86017 <= pow(2, 64) { le_of_leb(_, _, Refl()) }
 
-theorem not_so_large({ x, all: Nat }, p: all <= mul(21, x), large: 86017 <= all, small: x <= 4096): Empty { by omega }
+theorem not_so_large({ x, all: ℕ }, p: all <= mul(21, x), large: 86017 <= all, small: x <= 4096): Empty { by omega }
 
 theorem Fits::small({ x: u64 }, small: x.toNat() <= 4096): Fits(x) {
     match Word::mul_known(64, 21, x) {

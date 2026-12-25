@@ -14,79 +14,81 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Virt::ControlMemory;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 // The address of the page. Registers have 32 bits and lie 16 bytes apart.
 fn VirtualApic → Sort { PAddr }
 
 namespace VirtualApic {
-    fn apicId → Nat { 0x20 }
+    fn apicId → ℕ { 0x20 }
 
-    fn version → Nat { 0x30 }
+    fn version → ℕ { 0x30 }
 
-    fn tpr → Nat { 0x80 }
+    fn tpr → ℕ { 0x80 }
 
-    fn apr → Nat { 0x90 }
+    fn apr → ℕ { 0x90 }
 
-    fn ppr → Nat { 0xA0 }
+    fn ppr → ℕ { 0xA0 }
 
-    fn eoi → Nat { 0xB0 }
+    fn eoi → ℕ { 0xB0 }
 
-    fn remoteRead → Nat { 0xC0 }
+    fn remoteRead → ℕ { 0xC0 }
 
-    fn ldr → Nat { 0xD0 }
+    fn ldr → ℕ { 0xD0 }
 
-    fn dfr → Nat { 0xE0 }
+    fn dfr → ℕ { 0xE0 }
 
-    fn svr → Nat { 0xF0 }
+    fn svr → ℕ { 0xF0 }
 
-    fn isr → Nat { 0x100 }
+    fn isr → ℕ { 0x100 }
 
-    fn tmr → Nat { 0x180 }
+    fn tmr → ℕ { 0x180 }
 
-    fn irr → Nat { 0x200 }
+    fn irr → ℕ { 0x200 }
 
-    fn esr → Nat { 0x280 }
+    fn esr → ℕ { 0x280 }
 
-    fn icrLow → Nat { 0x300 }
+    fn icrLow → ℕ { 0x300 }
 
-    fn icrHigh → Nat { 0x310 }
+    fn icrHigh → ℕ { 0x310 }
 
-    fn timer → Nat { 0x320 }
+    fn timer → ℕ { 0x320 }
 
-    fn currentCount → Nat { 0x390 }
+    fn currentCount → ℕ { 0x390 }
 
-    fn divider → Nat { 0x3E0 }
+    fn divider → ℕ { 0x3E0 }
 
-    fn selfIpi → Nat { 0x3F0 }
+    fn selfIpi → ℕ { 0x3F0 }
 
-    fn extended → Nat { 0x400 }
+    fn extended → ℕ { 0x400 }
 
-    fn extendedLvt → Nat { 0x500 }
+    fn extendedLvt → ℕ { 0x500 }
 
     // The register behind an MSR of x2APIC mode.
-    fn ofMsr(index: Bits(32)) → Nat { 16 * Bits::field(index, 0, 8) }
+    fn ofMsr(index: Bits(32)) → ℕ { 16 * index.field(0, 8) }
 
-    fn read(p: VirtualApic, register: Nat) → Sem(Bits(32)) { Virt::loadPhysical(32, p + register) }
+    fn read(p: VirtualApic, register: ℕ) → Sem(Bits(32)) { Virt::loadPhysical(32, p + register) }
 
-    fn write(p: VirtualApic, register: Nat, v: Bits(32)) → Sem(Unit) { Virt::storePhysical(p + register, v) }
+    fn write(p: VirtualApic, register: ℕ, v: Bits(32)) → Sem(Unit) { Virt::storePhysical(p + register, v) }
 
     // The set held in eight registers.
-    fn vectors(p: VirtualApic, first: Nat) → Sem(VectorSet) {
-        let words <- Sem::parAll(List::map(|k| read(p, first + (16 * k)), List::range(8)));
-        Sem::pure(List::foldl(|x, w| Bits::splice(x, 32 * w.snd, w.fst), bv(0, 256), List::zipIdx(words)))
+    fn vectors(p: VirtualApic, first: ℕ) → Sem(VectorSet) {
+        let words <- Sem::parAll(List::map(λ k => p.read(first + (16 * k)), List::range(8)));
+        Sem::pure(List::foldl(λ x w => Bits::splice(x, 32 * w.snd, w.fst), bv(0, 256), words.zipIdx()))
     }
 
     // Change one member of a set atomically.
-    fn assign(p: VirtualApic, first: Nat, vector: Bits(8), on: Bool) → Sem(Unit) { Sem::void(Virt::updatePhysical(p + first + (16 * Bits::field(vector, 5, 3)), |x: Bits(32)| Bits::setBit(x, Bits::field(vector, 0, 5), on))) }
+    fn assign(p: VirtualApic, first: ℕ, vector: Bits(8), on: Bool) → Sem(Unit) { Virt::updatePhysical(p + first + (16 * vector.field(5, 3)), λ(x: Bits(32)) => x.setBit(vector.field(0, 5), on)).void() }
 
     // The same by a load and a store, for registers that the processor owns.
-    fn assignOwned(p: VirtualApic, first: Nat, vector: Bits(8), on: Bool) → Sem(Unit) {
-        let register = first + (16 * Bits::field(vector, 5, 3));
-        write(p, register, Bits::setBit((<- read(p, register)), Bits::field(vector, 0, 5), on))
+    fn assignOwned(p: VirtualApic, first: ℕ, vector: Bits(8), on: Bool) → Sem(Unit) {
+        let register := first + (16 * vector.field(5, 3));
+        p.write(register, (<- p.read(register)).setBit(vector.field(0, 5), on))
     }
 
     // Wait for a write to reach the page, by an update that changes nothing.
-    fn awaitWrite(p: VirtualApic, register: Nat) → Sem(Unit) { Sem::void(Virt::updatePhysical(p + register, |v: Bits(32)| v)) }
+    fn awaitWrite(p: VirtualApic, register: ℕ) → Sem(Unit) { Virt::updatePhysical(p + register, λ(v: Bits(32)) => v).void() }
 }
 
 namespace Virt {
@@ -95,8 +97,8 @@ namespace Virt {
 
     // An access to the page, by offset and size.
     record ApicUse {
-        offset: Nat,
-        size: Nat,
+        offset: ℕ,
+        size: ℕ,
         reads: Bool,
         writes: Bool,
         locks: Bool

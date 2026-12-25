@@ -1,20 +1,20 @@
 import std::data::list::list;
 import self::finite;
 
-fn SameMembers<A>(xs, ys: List<A>) → Sort { Pi(|a: A| Iff<Mem(a, xs), Mem(a, ys)>) }
+fn SameMembers<A>(xs, ys: List<A>) → Sort { ∀ a: A, Mem(a, xs) ↔ Mem(a, ys) }
 
-theorem same_members_refl<A>(xs: List<A>): SameMembers(xs, xs) { |a: A| iff_refl<Mem(a, xs)>() }
+theorem same_members_refl<A>(xs: List<A>): SameMembers(xs, xs) { λ(a: A) => Iff::refl<Mem(a, xs)> }
 
-theorem same_members_sym<A>(xs, ys: List<A>, h: SameMembers(xs, ys)): SameMembers(ys, xs) { |a: A| iff_sym(h(a)) }
+theorem same_members_sym<A>(xs, ys: List<A>, h: SameMembers(xs, ys)): SameMembers(ys, xs) { λ(a: A) => h(a).symm }
 
-theorem same_members_trans<A>(xs, ys, zs: List<A>, h: SameMembers(xs, ys), k: SameMembers(ys, zs)): SameMembers(xs, zs) { |a: A| iff_trans(h(a), k(a)) }
+theorem same_members_trans<A>(xs, ys, zs: List<A>, h: SameMembers(xs, ys), k: SameMembers(ys, zs)): SameMembers(xs, zs) { λ(a: A) => h(a).trans(k(a)) }
 
-theorem same_members_of_eq<A>(xs, ys: List<A>, h: xs == ys): SameMembers(xs, ys) { J(|zs: List<A>, e: xs == zs| SameMembers(xs, zs), same_members_refl(xs), h) }
+theorem same_members_of_eq<A>(xs, ys: List<A>, h: xs = ys): SameMembers(xs, ys) { J(λ(zs: List<A>, e: xs = zs) => SameMembers(xs, zs), same_members_refl(xs), h) }
 
-theorem append_same_members<A>(xs, xs2: List<A>, hx: SameMembers(xs, xs2), ys, ys2: List<A>, hy: SameMembers(ys, ys2)): SameMembers(append(xs, ys), append(xs2, ys2)) { |a: A| iff_trans(mem_append_iff(xs, ys, a), iff_trans(iff_or_congr(hx(a), hy(a)), iff_sym(mem_append_iff(xs2, ys2, a)))) }
+theorem append_same_members<A>(xs, xs2: List<A>, hx: SameMembers(xs, xs2), ys, ys2: List<A>, hy: SameMembers(ys, ys2)): SameMembers(xs ++ ys, xs2 ++ ys2) { λ(a: A) => mem_append_iff(xs, ys, a).trans(iff_or_congr(hx(a), hy(a)).trans(mem_append_iff(xs2, ys2, a).symm)) }
 
-theorem append_assoc_same_members<A>(xs, ys, zs: List<A>): SameMembers(append(append(xs, ys), zs), append(xs, append(ys, zs))) { same_members_of_eq(append(append(xs, ys), zs), append(xs, append(ys, zs)), append_assoc(xs, ys, zs)) }
+theorem append_assoc_same_members<A>(xs, ys, zs: List<A>): SameMembers((xs ++ ys) ++ zs, xs ++ ys ++ zs) { same_members_of_eq((xs ++ ys) ++ zs, xs ++ ys ++ zs, append_assoc(xs, ys, zs)) }
 
-theorem append_comm_same_members<A>(xs, ys: List<A>): SameMembers(append(xs, ys), append(ys, xs)) { |a: A| iff_trans(mem_append_iff(xs, ys, a), iff_trans(set_or_comm<Mem(a, xs), Mem(a, ys)>(), iff_sym(mem_append_iff(ys, xs, a)))) }
+theorem append_comm_same_members<A>(xs, ys: List<A>): SameMembers(xs ++ ys, ys ++ xs) { λ(a: A) => mem_append_iff(xs, ys, a).trans(set_or_comm<Mem(a, xs), Mem(a, ys)>.trans(mem_append_iff(ys, xs, a).symm)) }
 
-theorem append_self_same_members<A>(xs: List<A>): SameMembers(append(xs, xs), xs) { |a: A| iff_trans(mem_append_iff(xs, xs, a), set_or_idem<Mem(a, xs)>()) }
+theorem append_self_same_members<A>(xs: List<A>): SameMembers(xs ++ xs, xs) { λ(a: A) => mem_append_iff(xs, xs, a).trans(set_or_idem<Mem(a, xs)>) }

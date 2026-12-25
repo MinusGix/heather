@@ -641,7 +641,7 @@ import std::word;
 
 fn search(xs: List<u32>, key: u32) → ℕ {
     let mut lo := 0;
-    let mut hi := len(xs);
+    let mut hi := xs.len();
     while lo < hi {
         let m := (lo + hi) / 2;
         if xs[m] < key { lo := m + 1; } else { hi := m; }
@@ -649,7 +649,7 @@ fn search(xs: List<u32>, key: u32) → ℕ {
     lo
 }
 
-theorem search_ends(xs: List<u32>, key: u32): search(xs, key) <= len(xs) {
+theorem search_ends(xs: List<u32>, key: u32): search(xs, key) <= xs.len() {
     rw(search);
     apply Loop::keeps(search::loop(xs, key), λ now => 0 <= now.lo);
     ?round := λ now more so_far => by omega;
@@ -660,19 +660,19 @@ theorem search_ends(xs: List<u32>, key: u32): search(xs, key) <= len(xs) {
     let uri = uri_of(&path);
     let mut client = LspClient::start(&[]);
     client.open(&uri, src);
-    assert_eq!(client.diagnostics(&uri).len(), 1, "`now.lo <= len(xs)` doesn't follow, and all else is right");
+    assert_eq!(client.diagnostics(&uri).len(), 1, "`now.lo <= xs.len()` doesn't follow, and all else is right");
 
     // On `m` in `xs[m]`. Only what the program needs, and none of the other guesses.
     let inside = client.request(2, "heather/goal", at(&uri, 8, 14));
     let shown = inside["rendered"].as_str().unwrap_or_default();
-    assert!(shown.contains("\nthe loop keeps : hi <= len(xs)\n") && shown.contains("\nm : ") && !shown.contains('@'), "{inside:#}");
+    assert!(shown.contains("\nthe loop keeps : hi <= xs.len()\n") && shown.contains("\nm : ") && !shown.contains('@'), "{inside:#}");
     let hover = client.request(3, "textDocument/hover", at(&uri, 6, 10));
     let text = hover["contents"]["value"].as_str().unwrap_or_default();
     assert!(!text.contains('@'), "{hover:#}");
     // On `omega`, in the round of a proof about the loop.
     let proof = client.request(4, "heather/goal", at(&uri, 16, 40));
     let shown = proof["rendered"].as_str().unwrap_or_default();
-    assert!(shown.contains("\nnow : (lo: Nat, hi: Nat), and the loop keeps now.hi <= len(xs)\n"), "{proof:#}");
+    assert!(shown.contains("\nnow : (lo: Nat, hi: Nat), and the loop keeps now.hi <= xs.len()\n"), "{proof:#}");
     client.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

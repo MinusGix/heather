@@ -1,24 +1,24 @@
 // Class relabeling preserves node identifiers and class table length.
 import self::index;
 
-theorem eg_chosen_nodes<Op, R>(g: EGraph<Op, R>, b: Bool, cs: List<Nat>, es: List<EEdge<R>>): choose(b, g, EGraph::mk(g.nodes, cs, es)).nodes == g.nodes {
+theorem eg_chosen_nodes<Op, R>(g: EGraph<Op, R>, b: Bool, cs: List<ℕ>, es: List<EEdge<R>>): choose(b, g, EGraph::mk(g.nodes, cs, es)).nodes = g.nodes {
     match b {
         true => Refl(),
         false => Refl(),
     }
 }
 
-theorem eg_merge_nodes<Op, R>(g: EGraph<Op, R>, u, v: Nat, w: EWhy<R>): eg_merge(g, u, v, w).nodes == g.nodes { eg_chosen_nodes(g, eg_same_class(g, u, v), map(g.cls, eg_relabel(eg_find(g, u), eg_find(g, v))), append(g.edges, [EEdge::mk(u, v, w)])) }
+theorem eg_merge_nodes<Op, R>(g: EGraph<Op, R>, u, v: ℕ, w: EWhy<R>): eg_merge(g, u, v, w).nodes = g.nodes { eg_chosen_nodes(g, eg_same_class(g, u, v), g.cls.map(eg_relabel(eg_find(g, u), eg_find(g, v))), g.edges ++ [EEdge::mk(u, v, w)]) }
 
-theorem eg_chosen_size<Op, R>(g: EGraph<Op, R>, b: Bool, f: Nat → Nat, es: List<EEdge<R>>): len(choose(b, g, EGraph::mk(g.nodes, map(g.cls, f), es)).cls) == len(g.cls) {
+theorem eg_chosen_size<Op, R>(g: EGraph<Op, R>, b: Bool, f: ℕ → ℕ, es: List<EEdge<R>>): choose(b, g, EGraph::mk(g.nodes, g.cls.map(f), es)).cls.len() = g.cls.len() {
     match b {
         true => Refl(),
         false => len_map(g.cls, f),
     }
 }
 
-theorem eg_merge_size<Op, R>(g: EGraph<Op, R>, u, v: Nat, w: EWhy<R>): len(eg_merge(g, u, v, w).cls) == len(g.cls) { eg_chosen_size(g, eg_same_class(g, u, v), eg_relabel(eg_find(g, u), eg_find(g, v)), append(g.edges, [EEdge::mk(u, v, w)])) }
+theorem eg_merge_size<Op, R>(g: EGraph<Op, R>, u, v: ℕ, w: EWhy<R>): eg_merge(g, u, v, w).cls.len() = g.cls.len() { eg_chosen_size(g, eg_same_class(g, u, v), eg_relabel(eg_find(g, u), eg_find(g, v)), g.edges ++ [EEdge::mk(u, v, w)]) }
 
-theorem eg_relabel_loser(cu, cv: Nat): eg_relabel(cu, cv, cv) == cu { cong(|b: Bool| choose(b, cu, cv), same(cv, cv), true, same_self(cv)) }
+theorem eg_relabel_loser(cu, cv: ℕ): eg_relabel(cu, cv, cv) = cu { cong(λ(b: Bool) => choose(b, cu, cv), same(cv, cv), true, same_self(cv)) }
 
-theorem eg_map_loser(cs: List<Nat>, cu, cv, i: Nat, h: nth(cs, i) == Some(cv)): nth(map(cs, eg_relabel(cu, cv)), i) == Some(cu) { nth_map_some(cs, eg_relabel(cu, cv), i, cv, h).trans(cong(|n: Nat| Some(n), eg_relabel(cu, cv, cv), cu, eg_relabel_loser(cu, cv))) }
+theorem eg_map_loser(cs: List<ℕ>, cu, cv, i: ℕ, h: cs.get(i) = Some(cv)): cs.map(eg_relabel(cu, cv)).get(i) = Some(cu) { nth_map_some(cs, eg_relabel(cu, cv), i, cv, h).trans(cong(λ(n: ℕ) => Some(n), eg_relabel(cu, cv, cv), cu, eg_relabel_loser(cu, cv))) }

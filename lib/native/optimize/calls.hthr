@@ -5,7 +5,7 @@ import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::option::{ Option::map };
 import std::num::nat;
-import std::data::list::list::{ map };
+import std::data::list::list::{ List::map };
 import x86::Std::List;
 import native::table;
 import native::value;
@@ -23,23 +23,23 @@ import self::program;
 namespace Native {
     namespace Optimize {
         // ## The test
-        fn as_routine(name: Nat, a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>) → Option<Routine::mk(name, a, u) == Routine::mk(name, b, w)> {
+        fn as_routine(name: ℕ, a, b: List<Ty>, u, w: Ways, p: Option<(a = b)>, q: Option<(u = w)>) → Option<Routine::mk(name, a, u) = Routine::mk(name, b, w)> {
             match p {
                 None => None,
                 Some(p) => match q {
                     None => None,
-                    Some(q) => Some(mapped(|b: List<Ty>| Routine::mk(name, b, u), p).trans(mapped(|w: Ways()| Routine::mk(name, b, w), q)))
+                    Some(q) => Some(mapped(λ(b: List<Ty>) => Routine::mk(name, b, u), p).trans(mapped(λ(w: Ways) => Routine::mk(name, b, w), q)))
                 }
             }
         }
 
-        fn same_routine(f, g: Routine) → Option<f == g> {
+        fn same_routine(f, g: Routine) → Option<(f = g)> {
             match f {
                 Routine::mk(n, a, u) => match g {
                     Routine::mk(m, b, w) => {
-                        let by_name: (z: Bool) → same(n, m) == z → Option<Routine::mk(n, a, u) == Routine::mk(m, b, w)> = |z| match z {
-                            false => |_| None,
-                            true => |yes| Option::map(as_routine(n, a, b, u, w, same_all(same_ty, a)(b), same_all(same_all(same_ty), u)(w)), |r: Routine::mk(n, a, u) == Routine::mk(n, b, w)| r.trans(mapped(|n: Nat| Routine::mk(n, b, w), same_sound(n, m, yes))))
+                        let by_name: (z: Bool) → same(n, m) = z → Option<Routine::mk(n, a, u) = Routine::mk(m, b, w)> := λ z => match z {
+                            false => λ _ => None,
+                            true => λ yes => as_routine(n, a, b, u, w, same_all(same_ty, a)(b), same_all(same_all(same_ty), u)(w)).map(λ(r: Routine::mk(n, a, u) = Routine::mk(n, b, w)) => r.trans(mapped(λ(n: ℕ) => Routine::mk(n, b, w), same_sound(n, m, yes))))
                         };
                         by_name(same(n, m), Refl())
                     }
@@ -49,17 +49,17 @@ namespace Native {
 
         fn is_member(f: Routine, gs: List<Routine>) → Option<Member(f, gs)> {
             match gs {
-                Nil => None,
-                Cons(g, gs) with (rest) => match same_routine(f, g) {
-                    Some(p) => Some(carry(|g: Routine| Member(f, Cons(g, gs)), f, g, p, Member::head(gs))),
-                    None => Option::map(rest, |h: Member(f, gs)| Member::tail(g, gs, h))
+                [] => None,
+                [g, ..gs] with (rest) => match same_routine(f, g) {
+                    Some(p) => Some(carry(λ(g: Routine) => Member(f, [g, ..gs]), f, g, p, Member::head(gs))),
+                    None => rest.map(λ(h: Member(f, gs)) => Member::tail(g, gs, h))
                 }
             }
         }
 
         theorem first_or_later(f: Routine, fs: List<Routine>, h: Member(f, fs)): match fs {
-            Nil => Empty,
-            Cons(g, gs) => Or<f == g, Member(f, gs)>
+            [] => Empty,
+            [g, ..gs] => f = g ∨ Member(f, gs)
         } {
             match h {
                 Member::head(_) => Inl(Refl()),
@@ -70,11 +70,11 @@ namespace Native {
         // `Some` with the proof if all of `fs` are in `gs`.
         fn all_in(fs, gs: List<Routine>) → Option<AllIn(fs, gs)> {
             match fs {
-                Nil => Some(|f, no| false_elim(first_or_later(f, Nil, no))),
-                Cons(g, fs) with (rest) => match is_member(g, gs) {
+                [] => Some(λ f no => false_elim(first_or_later(f, [], no))),
+                [g, ..fs] with (rest) => match is_member(g, gs) {
                     None => None,
-                    Some(first) => Option::map(rest, |rest: AllIn(fs, gs)| |f, h| match first_or_later(f, Cons(g, fs), h) {
-                        Inl(p) => carry(|f: Routine| Member(f, gs), g, f, p, first),
+                    Some(first) => rest.map(λ(rest: AllIn(fs, gs)) => λ f h => match first_or_later(f, [g, ..fs], h) {
+                        Inl(p) => carry(λ(f: Routine) => Member(f, gs), g, f, p, first),
                         Inr(h) => rest(f, h)
                     })
                 }
@@ -88,8 +88,8 @@ namespace Native {
             }
         }
 
-        theorem what_is_there<A: Sort>(x: Option<A>, h: is_there(x) == true): A {
-            match x generalizing (h) {
+        theorem what_is_there<A: Sort>(x: Option<A>, h: is_there(x)): A {
+            match x {
                 None => impossible_ft(h),
                 Some(a) => a
             }
@@ -98,24 +98,24 @@ namespace Native {
         fn calls_no_more(i: Improver, x: Part) → Bool { is_there(all_in(calls_in((improved_part(i, x)).code), calls_in(x.code))) }
 
         // ## The stack
-        theorem most_under(fs: List<Routine>, room: Routine → Nat, n: Nat): ((f: Routine) → Member(f, fs) → room(f) <= n) → most(fs, room) <= n {
+        theorem most_under(fs: List<Routine>, room: Routine → ℕ, n: ℕ): ((f: Routine) → Member(f, fs) → room(f) <= n) → most(fs, room) <= n {
             match fs {
-                Nil => |_| at_least_0(n),
-                Cons(f, fs) with (rest) => |h| way_most(n, _, h(f, Member::head(fs)), rest(|g, there| h(g, Member::tail(f, fs, there))))
+                [] => λ _ => at_least_0(n),
+                [f, ..fs] with (rest) => λ h => way_most(n, _, h(f, Member::head(fs)), rest(λ g there => h(g, Member::tail(f, fs, there))))
             }
         }
 
         // Who calls less needs no more stack.
-        theorem less_room(calls, before: Routine → List<Routine>, slots: Routine → Nat, less: (f: Routine) → AllIn(calls(f), before(f)), depth: Nat): (f: Routine) → room_below(calls, slots, depth)(f) <= room_below(before, slots, depth)(f) {
+        theorem less_room(calls, before: Routine → List<Routine>, slots: Routine → ℕ, less: (f: Routine) → AllIn(calls(f), before(f)), depth: ℕ): (f: Routine) → room_below(calls, slots, depth)(f) <= room_below(before, slots, depth)(f) {
             match depth {
-                Zero => |_| le_refl(0),
-                Succ(depth) with (ih) => |f| most_under(calls(f), _, _, |g, there| le_trans(_, _, _, level_grows(slots(g), _, _, ih(g)), most_right(before(f), |g: Routine| Succ(slots(g)) + room_below(before, slots, depth)(g), g, less(f, g, there))))
+                0 => λ _ => le_refl(0),
+                depth + 1 with (ih) => λ f => most_under(calls(f), _, _, λ g there => le_trans(_, _, _, level_grows(slots(g), _, _, ih(g)), most_right(before(f), λ(g: Routine) => Succ(slots(g)) + room_below(before, slots, depth)(g), g, less(f, g, there))))
             }
         }
 
         fn calls_of(f: Routine, x: Option<Code(f.ways, Table::of_list(f.params))>) → List<Routine> {
             match x {
-                None => Nil,
+                None => [],
                 Some(c) => calls_in(c)
             }
         }
@@ -128,25 +128,25 @@ namespace Native {
         }
 
         // What passed the test calls less, in every routine of the program.
-        theorem callees_improved(i: Improver, parts: List<Part>, tested: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(parts)(f) == Some(c) → calls_no_more(i, Part::mk(f, c)) == true, f: Routine): AllIn(callees(map(parts, improved_part(i)))(f), callees(parts)(f)) {
-            let better = map(parts, improved_part(i));
-            have by_code: (f: Routine) → (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) == x → AllIn(calls_of(f, then_some(improved_code(i, f), x)), calls_of(f, x)) := |f, x| match x {
-                None => |_| |_, h| h,
-                Some(c) => |found| what_is_there(_, tested(f, c, found))
+        theorem callees_improved(i: Improver, parts: List<Part>, tested: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(parts)(f) = Some(c) → calls_no_more(i, Part::mk(f, c)), f: Routine): AllIn(callees(parts.map(improved_part(i)))(f), callees(parts)(f)) {
+            let better := parts.map(improved_part(i));
+            have by_code: (f: Routine) → (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) = x → AllIn(calls_of(f, then_some(improved_code(i, f), x)), calls_of(f, x)) := λ f x => match x {
+                None => λ _ => λ _ h => h,
+                Some(c) => λ found => what_is_there(_, tested(f, c, found))
             };
             // An entrance calls what the routine behind it calls.
-            have behind: (o: Option<Entrance>) → AllIn(calls_behind(better, o), calls_behind(parts, o)) := |o| match o {
-                None => |_, h| h,
+            have behind: (o: Option<Entrance>) → AllIn(calls_behind(better, o), calls_behind(parts, o)) := λ o => match o {
+                None => λ _ h => h,
                 Some(e) => {
-                    let g = Entrance::inside(e);
-                    carry(|x: Option<Code(g.ways, Table::of_list(g.params))>| AllIn(calls_of(g, x), calls_behind(parts, Some(e))), _, _, flip(program_improved(i, g, parts)), by_code(g, program_of(parts)(g), Refl()))
+                    let g := e.inside();
+                    carry(λ(x: Option<Code(g.ways, Table::of_list(g.params))>) => AllIn(calls_of(g, x), calls_behind(parts, Some(e))), _, _, flip(program_improved(i, g, parts)), by_code(g, program_of(parts)(g), Refl()))
                 }
             };
-            have either_way: (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) == x → AllIn(called_by(better, f, then_some(improved_code(i, f), x)), called_by(parts, f, x)) := |x| match x {
-                None => |_| behind(entrance_of(f)),
-                Some(c) => |found| what_is_there(_, tested(f, c, found))
+            have either_way: (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) = x → AllIn(called_by(better, f, then_some(improved_code(i, f), x)), called_by(parts, f, x)) := λ x => match x {
+                None => λ _ => behind(entrance_of(f)),
+                Some(c) => λ found => what_is_there(_, tested(f, c, found))
             };
-            carry(|x: Option<Code(f.ways, Table::of_list(f.params))>| AllIn(called_by(better, f, x), callees(parts)(f)), _, _, flip(program_improved(i, f, parts)), either_way(program_of(parts)(f), Refl()))
+            carry(λ(x: Option<Code(f.ways, Table::of_list(f.params))>) => AllIn(called_by(better, f, x), callees(parts)(f)), _, _, flip(program_improved(i, f, parts)), either_way(program_of(parts)(f), Refl()))
         }
     }
 }

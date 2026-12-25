@@ -2,22 +2,22 @@ import self::hgrind_core;
 import std::data::uf::backtrack;
 
 // The direction of the justification is independent of path traversal.
-fn forest_direction(e: ProofEdge, a, b: Nat, forward: Bool) → Bool {
+fn forest_direction(e: ProofEdge, a, b: ℕ, forward: Bool) → Bool {
     match forward {
         true => both(same(e.u, a), same(e.v, b)),
         false => both(same(e.dir, 1), both(same(e.u, b), same(e.v, a))),
     }
 }
 
-fn forest_oriented(e: ProofEdge, a, b: Nat) → Bool { forest_direction(e, a, b, same(e.dir, 0)) }
+fn forest_oriented(e: ProofEdge, a, b: ℕ) → Bool { forest_direction(e, a, b, same(e.dir, 0)) }
 
-fn forest_field(g: CCGraph, node, skip: Nat) → Option<Nat> {
+fn forest_field(g: CCGraph, node, skip: ℕ) → Option<ℕ> {
     match skip generalizing (node) {
-        Zero => match node_at(g, node) {
+        0 => match node_at(g, node) {
             None => None,
             Some(n) => choose(same(n.kind, 1), Some(n.right), None),
         },
-        Succ(k) with (ih) => match node_at(g, node) {
+        k + 1 with (ih) => match node_at(g, node) {
             None => None,
             Some(n) => match same(n.kind, 1) {
                 false => None,
@@ -27,7 +27,7 @@ fn forest_field(g: CCGraph, node, skip: Nat) → Option<Nat> {
     }
 }
 
-fn forest_projection(g: CCGraph, c1, c2, field: Nat) → Option<Pair<Nat, Nat>> {
+fn forest_projection(g: CCGraph, c1, c2, field: ℕ) → Option<ℕ × ℕ> {
     match node_at(g, c1) {
         None => None,
         Some(a) => match node_at(g, c2) {
@@ -56,18 +56,18 @@ fn forest_given(e: ProofEdge, h: HGEq) → Bool { both(same(e.arg_b, 0), forest_
 
 fn forest_apps(u: UnionFind, e: ProofEdge, a, b: HGNode) → Bool { both(forest_oriented(e, e.arg_a, e.arg_b), both(both(same(a.kind, 1), same(b.kind, 1)), both(uf_connected(u, a.left, b.left), uf_connected(u, a.right, b.right)))) }
 
-fn forest_inject(u: UnionFind, e: ProofEdge, c: Nat, q: Pair<Nat, Nat>) → Bool { both(uf_connected(u, e.arg_a, c), forest_oriented(e, q.fst, q.snd)) }
+fn forest_inject(u: UnionFind, e: ProofEdge, c: ℕ, q: ℕ × ℕ) → Bool { both(uf_connected(u, e.arg_a, c), forest_oriented(e, q.fst, q.snd)) }
 
-fn forest_check_apps(g: CCGraph, u: UnionFind, e: ProofEdge, a: HGNode) → Bool { Option::is_some_and(node_at(g, e.arg_b), forest_apps(u, e, a)) }
+fn forest_check_apps(g: CCGraph, u: UnionFind, e: ProofEdge, a: HGNode) → Bool { node_at(g, e.arg_b).is_some_and(forest_apps(u, e, a)) }
 
 fn forest_check_inject(g: CCGraph, u: UnionFind, e: ProofEdge) → Bool {
     let p := engine_divmod(e.arg_b, 65536);
-    Option::is_some_and(forest_projection(g, e.arg_a, p.fst, p.snd), forest_inject(u, e, p.fst))
+    forest_projection(g, e.arg_a, p.fst, p.snd).is_some_and(forest_inject(u, e, p.fst))
 }
 
 fn forest_ready(g: CCGraph, f: BacktrackUnionFind<ProofEdge>, e: ProofEdge) → Bool {
     let u := f.current.forest;
-    choose(same(e.kind, 1), Option::is_some_and(nth(g.eqs, e.arg_a), forest_given(e)), choose(same(e.kind, 2), Option::is_some_and(node_at(g, e.arg_a), forest_check_apps(g, u, e)), both(same(e.kind, 3), forest_check_inject(g, u, e))))
+    choose(same(e.kind, 1), g.eqs.get(e.arg_a).is_some_and(forest_given(e)), choose(same(e.kind, 2), node_at(g, e.arg_a).is_some_and(forest_check_apps(g, u, e)), both(same(e.kind, 3), forest_check_inject(g, u, e))))
 }
 
 struct ForestPass {
@@ -82,14 +82,14 @@ fn forest_union(f: BacktrackUnionFind<ProofEdge>, e: ProofEdge) → BacktrackUni
 
 fn forest_pass_with(join: ForestJoin, g: CCGraph, es: List<ProofEdge>, p: ForestPass) → Option<ForestPass> {
     match es generalizing (p) {
-        Nil => Some(p),
-        Cons(e, rest) with (ih) => {
+        [] => Some(p),
+        [e, ..rest] with (ih) => {
             let u := p.index.current.forest;
             match both(both(uf_inside(u, e.u), uf_inside(u, e.v)), neg(uf_connected(u, e.u, e.v))) {
                 false => None,
                 true => match forest_ready(g, p.index, e) {
                     true => ih(ForestPass::mk(join(p.index, e), p.pending, true)),
-                    false => ih(p with { pending = Cons(e, p.pending) }),
+                    false => ih(p with { pending = [e, ..p.pending] }),
                 },
             }
         },
@@ -98,15 +98,15 @@ fn forest_pass_with(join: ForestJoin, g: CCGraph, es: List<ProofEdge>, p: Forest
 
 // A productive pass consumes at least one edge. Retry the deferred edges
 // only after their child equalities can have become available.
-fn forest_schedule_with(join: ForestJoin, fuel: Nat, g: CCGraph, es: List<ProofEdge>, f: BacktrackUnionFind<ProofEdge>) → Option<BacktrackUnionFind<ProofEdge>> {
+fn forest_schedule_with(join: ForestJoin, fuel: ℕ, g: CCGraph, es: List<ProofEdge>, f: BacktrackUnionFind<ProofEdge>) → Option<BacktrackUnionFind<ProofEdge>> {
     match fuel generalizing (es, f) {
-        Zero => match es {
-            Nil => Some(f),
-            Cons(_, _) => None,
+        0 => match es {
+            [] => Some(f),
+            [_, .._] => None,
         },
-        Succ(k) with (ih) => match es {
-            Nil => Some(f),
-            Cons(_, _) => match forest_pass_with(join, g, es, ForestPass::mk(f, Nil, false)) {
+        k + 1 with (ih) => match es {
+            [] => Some(f),
+            [_, .._] => match forest_pass_with(join, g, es, ForestPass::mk(f, [], false)) {
                 None => None,
                 Some(p) => match p.progress {
                     false => None,
@@ -117,17 +117,17 @@ fn forest_schedule_with(join: ForestJoin, fuel: Nat, g: CCGraph, es: List<ProofE
     }
 }
 
-fn forest_index_with(join: ForestJoin, g: CCGraph, words: List<Nat>) → Option<BacktrackUnionFind<ProofEdge>> {
-    let es := parse_edges(words, Nil);
-    match same(mul(len(es), 6), len(words)) {
+fn forest_index_with(join: ForestJoin, g: CCGraph, words: List<ℕ>) → Option<BacktrackUnionFind<ProofEdge>> {
+    let es := parse_edges(words, []);
+    match same(mul(es.len(), 6), words.len()) {
         false => None,
-        true => forest_schedule_with(join, len(es), g, es, buf_new<ProofEdge>(len(g.nodes))),
+        true => forest_schedule_with(join, es.len(), g, es, buf_new<ProofEdge>(g.nodes.len())),
     }
 }
 
-fn forest_index(g: CCGraph, words: List<Nat>) → Option<BacktrackUnionFind<ProofEdge>> { forest_index_with(forest_union, g, words) }
+fn forest_index(g: CCGraph, words: List<ℕ>) → Option<BacktrackUnionFind<ProofEdge>> { forest_index_with(forest_union, g, words) }
 
-fn forest_steps(ss: List<UfStep<ProofEdge>>) → List<PathStep> { map(ss, |st: UfStep<ProofEdge>| PathStep::mk(st.edge.reason, st.forward)) }
+fn forest_steps(ss: List<UfStep<ProofEdge>>) → List<PathStep> { ss.map(λ(st: UfStep<ProofEdge>) => PathStep::mk(st.edge.reason, st.forward)) }
 
 fn forest_conflict(f: BacktrackUnionFind<ProofEdge>, neq: HGNeq) → Option<UfConflict<ProofEdge, HGNeq>> {
     match buf_explain(f, neq.lhs, neq.rhs) {
@@ -136,25 +136,25 @@ fn forest_conflict(f: BacktrackUnionFind<ProofEdge>, neq: HGNeq) → Option<UfCo
     }
 }
 
-fn forest_replay(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, a, b, depth: Nat) → Option<HGExpr> {
+fn forest_replay(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, a, b, depth: ℕ) → Option<HGExpr> {
     match depth generalizing (a, b) {
-        Zero => match same(a, b) {
+        0 => match same(a, b) {
             true => replaySelf(r, g, a),
             false => None,
         },
-        Succ(k) with (ih) => match buf_explain(f, a, b) {
+        k + 1 with (ih) => match buf_explain(f, a, b) {
             None => None,
             Some(ss) => match ss {
-                Nil => replaySelf(r, g, a),
-                Cons(_, _) => replay_path(h, r, s, g, ih, forest_steps(ss)),
+                [] => replaySelf(r, g, a),
+                [_, .._] => replay_path(h, r, s, g, ih, forest_steps(ss)),
             },
         },
     }
 }
 
-fn forest_cc(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, words: List<Nat>, a, b: Nat) → Option<HGExpr> {
+fn forest_cc(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, words: List<ℕ>, a, b: ℕ) → Option<HGExpr> {
     match forest_index(g, words) {
         None => None,
-        Some(f) => forest_replay(h, r, s, g, f, a, b, Succ(len(g.nodes))),
+        Some(f) => forest_replay(h, r, s, g, f, a, b, Succ(g.nodes.len())),
     }
 }

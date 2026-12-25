@@ -17,23 +17,23 @@ import std::data::list::buffer;
 namespace EditRow {
     fn smaller(a, b: u32) → u32 { if a < b { a } else { b } }
 
-    fn distance(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row))) → u32 {
-        let mut r: Buffer(u32, Succ(len(ys))) = Buffer::mk(row, room);
-        let mut k: u64 = 0;
-        while k.toNat() < len(ys) {
+    fn distance(row: List<u32>, xs, ys: List<u8>, room: ys.len() < row.len(), small: Fits<u64>(row.len())) → u32 {
+        let mut r: Buffer(u32, Succ(ys.len())) := Buffer::mk(row, room);
+        let mut k: u64 := 0;
+        while k.toNat() < ys.len() {
             r[k] := k.resize(32);
             k := k + 1;
         }
         r[k] := k.resize(32);
-        let mut i: u32 = 0;
+        let mut i: u32 := 0;
         for x in xs {
-            let mut corner = i;
+            let mut corner := i;
             i := i + 1;
-            let mut left = i;
+            let mut left := i;
             r[0] := i;
-            let mut j: u64 = 0;
-            while j.toNat() < len(ys) {
-                let above = r[j + 1];
+            let mut j: u64 := 0;
+            while j.toNat() < ys.len() {
+                let above := r[j + 1];
                 left := smaller(smaller(above, left) + 1, corner + if x == ys[j] { 0 } else { 1 });
                 r[j + 1] := left;
                 corner := above;
@@ -45,10 +45,10 @@ namespace EditRow {
 
     // # One row
     // The number at `j`.
-    fn entry({ n: ℕ }, r: Buffer(u32, n), j: ℕ) → ℕ { (or_pad(nth(r.items, j), 0)).toNat() }
+    fn entry({ n: ℕ }, r: Buffer(u32, n), j: ℕ) → ℕ { (or_pad(r.items.get(j), 0)).toNat() }
 
     theorem entry_get({ n: ℕ }, { r: Buffer(u32, n) }, { j: ℕ }, { h: j < n }): (Buffer::get(n, r, j, h)).toNat() = entry(r, j) {
-        have found: nth(r.items, j) = Some(Buffer::get(n, r, j, h)) := (read_index(r.items, j, _)).found;
+        have found: r.items.get(j) = Some(Buffer::get(n, r, j, h)) := (read_index(r.items, j, _)).found;
         cong(λ o => (or_pad(o, 0)).toNat(), _, _, found).symm
     }
 
@@ -72,7 +72,7 @@ namespace EditRow {
     // `new` is the row `old` with the number `v` at the place `p`.
     fn Put({ n: ℕ }, old, new: Buffer(u32, n), p: ℕ, v: u32) → Sort { entry(new, p) = v.toNat() ∧ ∀ k: ℕ, ¬(k = p) → entry(new, k) = entry(old, k) }
 
-    theorem put_set({ n: ℕ }, { r: Buffer(u32, n) }, { p: ℕ }, { v: u32 }, { h: p < n }): Put(r, Buffer::set(n, r, p, v, h), p, v) { ⟨entry_here(), λ k other => entry_other(k, other)⟩ }
+    theorem put_set({ n: ℕ }, { r: Buffer(u32, n) }, { p: ℕ }, { v: u32 }, { h: p < n }): Put(r, Buffer::set(n, r, p, v, h), p, v) { ⟨entry_here, λ k other => entry_other(k, other)⟩ }
 
-    theorem word_at({ n: ℕ }, r: Buffer(u32, n), k: u64, h: k.toNat() < n): (r[k]).toNat() = entry(r, k.toNat()) { entry_get() }
+    theorem word_at({ n: ℕ }, r: Buffer(u32, n), k: u64, h: k.toNat() < n): (r[k]).toNat() = entry(r, k.toNat()) { entry_get }
 }

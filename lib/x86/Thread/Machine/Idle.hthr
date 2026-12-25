@@ -58,73 +58,74 @@ import x86::State::Virt;
 import x86::State::Control;
 import x86::Machine::Step;
 import x86::Machine::Fair;
+import x86::Init::Basic::{ List::map };
 
 // Processor `j` goes from `c` to `c'` without executing, and still backs the thread's bytes.
-record Idle(n: Nat, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, f: Frames, t: Tables, j: Fin(n), c: Processor, mem: Bytewise, e: ProcessorEvent, c': Processor, m': Memory<Fin(n)>) {
+record Idle(n: ℕ, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, f: Frames, t: Tables, j: Fin(n), c: Processor, mem: Bytewise, e: ProcessorEvent, c': Processor, m': Memory<Fin(n)>) {
     backed: Backed(_, cpu, isRam, own, f, t, j, c', m', mem),
-    regs: c'.regs == c.regs,
-    status: c'.status == c.status,
-    quiet: ProcessorEvent::executes(e) == false
+    regs: c'.regs = c.regs,
+    status: c'.status = c.status,
+    quiet: e.executes() = false
 }
 
 namespace Backed {
     // The parts, for a state `c` that is written out. (A record that is written out takes its parameters
     // from its fields, and they show only some of `c`.)
-    theorem make({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, c: Processor, m: Memory<Fin(n)>, { mem: Bytewise }, placed: Placed(own, f, t), offers: Offers(own.features, cpu, Regs::switches(c.regs)), mapped: Mapped(cpu, isRam, own, Regs::paging(c.regs), f, t), holding: Holding(_, own, f, t, j, m, mem), cached: Cached(cpu, Regs::paging(c.regs), t, c.tlb), early: EarlyRight::All(own, f, mem, c.readAhead)): Backed(_, cpu, isRam, own, f, t, j, c, m, mem) { Backed(placed = placed, offers = offers, mapped = mapped, holding = holding, cached = cached, early = early) }
+    theorem make({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, c: Processor, m: Memory<Fin(n)>, { mem: Bytewise }, placed: Placed(own, f, t), offers: Offers(own.features, cpu, Regs::switches(c.regs)), mapped: Mapped(cpu, isRam, own, Regs::paging(c.regs), f, t), holding: Holding(_, own, f, t, j, m, mem), cached: Cached(cpu, Regs::paging(c.regs), t, c.tlb), early: EarlyRight::All(own, f, mem, c.readAhead)): Backed(_, cpu, isRam, own, f, t, j, c, m, mem) { Backed(placed = placed, offers = offers, mapped = mapped, holding = holding, cached = cached, early = early) }
 }
 
 namespace Idle {
-    theorem make({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, c: Processor, { mem: Bytewise }, e: ProcessorEvent, c': Processor, { m': Memory<Fin(n)> }, backed: Backed(_, cpu, isRam, own, f, t, j, c', m', mem), regs: c'.regs == c.regs, status: c'.status == c.status, quiet: ProcessorEvent::executes(e) == false): Idle(_, cpu, isRam, own, f, t, j, c, mem, e, c', m') { Idle(backed = backed, regs = regs, status = status, quiet = quiet) }
+    theorem make({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, c: Processor, { mem: Bytewise }, e: ProcessorEvent, c': Processor, { m': Memory<Fin(n)> }, backed: Backed(_, cpu, isRam, own, f, t, j, c', m', mem), regs: c'.regs = c.regs, status: c'.status = c.status, quiet: e.executes() = false): Idle(_, cpu, isRam, own, f, t, j, c, mem, e, c', m') { Idle(backed = backed, regs = regs, status = status, quiet = quiet) }
 
     // New cached lookups, and nothing else.
-    theorem looked_up({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), mmu: Mmu, o: Option<ReadAhead>, holding: Holding(_, own, f, t, j, m', mem), cached: Cached(cpu, Regs::paging(c.regs), t, mmu.tlb), early: EarlyRight::All(own, f, mem, o)): Backed(_, cpu, isRam, own, f, t, j, c with { mmu = mmu, readAhead = o }, m', mem) { Backed::make(c with { mmu = mmu, readAhead = o }, m', b.placed, b.offers, b.mapped, holding, cached, early) }
+    theorem looked_up({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), mmu: Mmu, o: Option<ReadAhead>, holding: Holding(_, own, f, t, j, m', mem), cached: Cached(cpu, Regs::paging(c.regs), t, mmu.tlb), early: EarlyRight::All(own, f, mem, o)): Backed(_, cpu, isRam, own, f, t, j, c with { mmu = mmu, readAhead = o }, m', mem) { Backed::make(c with { mmu = mmu, readAhead = o }, m', b.placed, b.offers, b.mapped, holding, cached, early) }
 
-    theorem walks({ n: Nat }, { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), plain: Plain(Regs::paging(c.regs)), e: MemEvent, mmu: Mmu, fill: Mmu::Fill(p, cpu, Regs::paging(c.regs), c.mmu, e, mmu), learned: Learned(_, own, f, t, j, m, mem, e, m')): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::speculative(e), c with { mmu = mmu }, m') {
-        let w = Mmu::fills(b.mapped, plain.on, plain.host, b.cached, fill);
+    theorem walks({ n: ℕ }, { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), plain: Plain(Regs::paging(c.regs)), e: MemEvent, mmu: Mmu, fill: Mmu::Fill(p, cpu, Regs::paging(c.regs), c.mmu, e, mmu), learned: Learned(_, own, f, t, j, m, mem, e, m')): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::speculative(e), c with { mmu = mmu }, m') {
+        let w := Mmu::fills(b.mapped, plain.on, plain.host, b.cached, fill);
         make(c, ProcessorEvent::speculative(e), c with { mmu = mmu }, looked_up(m', b, mmu, c.readAhead, WalkEvent::holds(w.event, learned), w.after(WalkEvent::told(e, learned)), b.early), Refl(), Refl(), Refl())
     }
 
-    theorem marks({ n: Nat }, { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, { x: Lookup }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), plain: Plain(Regs::paging(c.regs)), e: MemEvent, nested: Bool, mmu: Mmu, marked: Mmu::SetDirty(p, cpu, Regs::paging(c.regs), c.mmu, x, nested, e, mmu), learned: Learned(_, own, f, t, j, m, mem, e, m')): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::speculative(e), c with { mmu = mmu, readAhead = if nested { c.readAhead } else { None } }, m') {
-        let w = Mmu::marks(b.mapped, plain.on, plain.host, b.cached, marked);
-        have early: EarlyRight::All(own, f, mem, if nested { c.readAhead } else { None }) = match nested {
+    theorem marks({ n: ℕ }, { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, { x: Lookup }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), plain: Plain(Regs::paging(c.regs)), e: MemEvent, nested: Bool, mmu: Mmu, marked: Mmu::SetDirty(p, cpu, Regs::paging(c.regs), c.mmu, x, nested, e, mmu), learned: Learned(_, own, f, t, j, m, mem, e, m')): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::speculative(e), c with { mmu = mmu, readAhead = if nested { c.readAhead } else { None } }, m') {
+        let w := Mmu::marks(b.mapped, plain.on, plain.host, b.cached, marked);
+        have early: EarlyRight::All(own, f, mem, if nested { c.readAhead } else { None }) := match nested {
             true => b.early,
             false => EarlyRight::none(own, f, mem)
         };
         make(c, ProcessorEvent::speculative(e), c with { mmu = mmu, readAhead = if nested { c.readAhead } else { None } }, looked_up(m', b, mmu, if nested { c.readAhead } else { None }, WalkEvent::holds(w.event, learned), w.after(WalkEvent::told(e, learned)), early), Refl(), Refl(), Refl())
     }
 
-    theorem reads_ahead({ n: Nat }, { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, { la: Linear }, { acc: Access }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), plain: Plain(Regs::paging(c.regs)), e: MemEvent, mmu: Mmu, x: ReadAhead, s: ReadAhead::Step(p, cpu, isRam, Regs::paging(c.regs), la, acc, c.mmu, c.readAhead, e, mmu, x), learned: Learned(_, own, f, t, j, m, mem, e, m')): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::speculative(e), c with { mmu = mmu, readAhead = Some(x) }, m') {
-        let w = Ahead::steps(b.placed, b.mapped, plain.on, plain.host, b.holding, b.cached, b.early, s, learned);
+    theorem reads_ahead({ n: ℕ }, { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, { la: Linear }, { acc: Access }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), plain: Plain(Regs::paging(c.regs)), e: MemEvent, mmu: Mmu, x: ReadAhead, s: ReadAhead::Step(p, cpu, isRam, Regs::paging(c.regs), la, acc, c.mmu, c.readAhead, e, mmu, x), learned: Learned(_, own, f, t, j, m, mem, e, m')): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::speculative(e), c with { mmu = mmu, readAhead = Some(x) }, m') {
+        let w := Ahead::steps(b.placed, b.mapped, plain.on, plain.host, b.holding, b.cached, b.early, s, learned);
         make(c, ProcessorEvent::speculative(e), c with { mmu = mmu, readAhead = Some(x) }, looked_up(m', b, mmu, Some(x), w.holding, w.cached, EarlyRight::some(w.early)), Refl(), Refl(), Refl())
     }
 
-    theorem evicts({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), mmu: Mmu, evicted: Evict(c.mmu, mmu), same: m' == m): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::evict, c with { mmu = mmu }, m') { make(c, ProcessorEvent::evict, c with { mmu = mmu }, looked_up(m', b, mmu, c.readAhead, Holding::still(b.holding, same), Mmu::evicts(cpu, Regs::paging(c.regs), t, c.mmu, mmu, b.cached, evicted), b.early), Refl(), Refl(), Refl()) }
+    theorem evicts({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), mmu: Mmu, evicted: Evict(c.mmu, mmu), same: m' = m): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::evict, c with { mmu = mmu }, m') { make(c, ProcessorEvent::evict, c with { mmu = mmu }, looked_up(m', b, mmu, c.readAhead, Holding::still(b.holding, same), Mmu::evicts(cpu, Regs::paging(c.regs), t, c.mmu, mmu, b.cached, evicted), b.early), Refl(), Refl(), Refl()) }
 
-    theorem copies({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), a: PAddr, holding: Holding(_, own, f, t, j, m', mem)): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::speculative(MemEvent::prefetch(a)), c, m') { make(c, ProcessorEvent::speculative(MemEvent::prefetch(a)), c, Backed::make(c, m', b.placed, b.offers, b.mapped, holding, b.cached, b.early), Refl(), Refl(), Refl()) }
+    theorem copies({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), a: PAddr, holding: Holding(_, own, f, t, j, m', mem)): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::speculative(MemEvent::prefetch(a)), c, m') { make(c, ProcessorEvent::speculative(MemEvent::prefetch(a)), c, Backed::make(c, m', b.placed, b.offers, b.mapped, holding, b.cached, b.early), Refl(), Refl(), Refl()) }
 
     // A message reaches the interrupt controller.
-    theorem hears({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), x: ApicSignal, apic: Apic, same: m' == m): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::receive(x), c with { apic = apic }, m') { make(c, ProcessorEvent::receive(x), c with { apic = apic }, Backed::make(c with { apic = apic }, m', b.placed, b.offers, b.mapped, Holding::still(b.holding, same), b.cached, b.early), Refl(), Refl(), Refl()) }
+    theorem hears({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), x: ApicSignal, apic: Apic, same: m' = m): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::receive(x), c with { apic = apic }, m') { make(c, ProcessorEvent::receive(x), c with { apic = apic }, Backed::make(c with { apic = apic }, m', b.placed, b.offers, b.mapped, Holding::still(b.holding, same), b.cached, b.early), Refl(), Refl(), Refl()) }
 
     // A message is lost.
-    theorem loses({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), x: ApicSignal, same: m' == m): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::receive(x), c, m') { make(c, ProcessorEvent::receive(x), c, Backed::make(c, m', b.placed, b.offers, b.mapped, Holding::still(b.holding, same), b.cached, b.early), Refl(), Refl(), Refl()) }
+    theorem loses({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), x: ApicSignal, same: m' = m): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::receive(x), c, m') { make(c, ProcessorEvent::receive(x), c, Backed::make(c, m', b.placed, b.offers, b.mapped, Holding::still(b.holding, same), b.cached, b.early), Refl(), Refl(), Refl()) }
 }
 
 namespace Processor {
     // Without leases, nothing touches a control structure of a virtual machine.
-    theorem no_lease(c: Processor, e: MemEvent, c': Processor, none: Processor::leases(c) == Nil, used: Processor::useLease(c, e) == Some(c')): Empty {
-        have never: (p: Lease → Bool, x: Processor) → (if List::any(Processor::leases(c), p) { Some(x) } else { None }) == Some(c') → Empty = |p, x, h| {
-            have no: (if List::any(Nil, p) { Some(x) } else { None }) == Some(c') = eq_subst_r(|ls: List<Lease>| (if List::any(ls, p) { Some(x) } else { None }) == Some(c'), none, h);
-            impossible_ft(eq_subst_r(|o: Option<Processor>| false == Option::isSome(o), no, Refl()))
+    theorem no_lease(c: Processor, e: MemEvent, c': Processor, none: Processor::leases(c) = [], used: Processor::useLease(c, e) = Some(c')): Empty {
+        have never: (p: Lease → Bool, x: Processor) → (if Processor::leases(c).any(p) { Some(x) } else { None }) = Some(c') → Empty := λ p x h => {
+            have no: (if List::any([], p) { Some(x) } else { None }) = Some(c') := eq_subst_r(λ(ls: List<Lease>) => (if ls.any(p) { Some(x) } else { None }) = Some(c'), none, h);
+            impossible_ft(eq_subst_r(λ(o: Option<Processor>) => false = o.isSome(), no, Refl()))
         };
-        have nothing: None == Some(c') → Empty = |h| impossible_ft(eq_subst_r(|o: Option<Processor>| false == Option::isSome(o), h, Refl()));
-        match e generalizing (used) {
-            load(bytes) => never(|x| Lease::brokenBy(x, bytes), c with { status = Status::running(EntryPoint::instruction, Prog::exit(Exit::stuck(Unmodelled::controlBlock))) }, used),
-            rmw(who, changes) => match who generalizing (used) {
-                implicit_ => match changes generalizing (used) {
-                    Nil => nothing(used),
-                    Cons(y, rest) => match rest generalizing (used) {
-                        Nil => never(|x| Lease::admits(x, y.addr), c with { regs = c.regs with { virt = c.regs.virt with { leases = List::map(|x| Lease::afterWrite(x, y), Processor::leases(c)) } } }, used),
-                        Cons(_, _) => nothing(used)
+        have nothing: None = Some(c') → Empty := λ h => impossible_ft(eq_subst_r(λ(o: Option<Processor>) => false = o.isSome(), h, Refl()));
+        match e {
+            load(bytes) => never(λ x => x.brokenBy(bytes), c with { status = Status::running(EntryPoint::instruction, Prog::exit(Exit::stuck(Unmodelled::controlBlock))) }, used),
+            rmw(who, changes) => match who {
+                implicit_ => match changes {
+                    [] => nothing(used),
+                    [y, ..rest] => match rest {
+                        [] => never(λ x => x.admits(y.addr), c with { regs = c.regs with { virt = c.regs.virt with { leases = List::map(λ x => x.afterWrite(y), Processor::leases(c)) } } }, used),
+                        [_, .._] => nothing(used)
                     }
                 },
                 _ => nothing(used)
@@ -133,23 +134,23 @@ namespace Processor {
         }
     }
 
-    theorem running_leases(c: Processor, entry: EntryPoint, rest: Prog<Regs>, h: c.status == Status::running(entry, rest)): Processor::leases(c) == Nil {
-        eq_subst_l(|s: Status| (match s {
-            running(_, _) => Nil,
-            _ => if Virt::inGuest(c.regs.virt) || (beq(c.regs.cpl, Segment::ring0) && (! Virt::isBare(c.regs.virt))) { c.regs.virt.leases } else { Nil }
-        }) == Nil, h, Refl())
+    theorem running_leases(c: Processor, entry: EntryPoint, rest: Prog<Regs>, h: c.status = Status::running(entry, rest)): Processor::leases(c) = [] {
+        eq_subst_l(λ(s: Status) => (match s {
+            running(_, _) => [],
+            _ => if c.regs.virt.inGuest() || (beq(c.regs.cpl, Segment::ring0) && (! c.regs.virt.isBare())) { c.regs.virt.leases } else { [] }
+        }) = [], h, Refl())
     }
 
-    theorem user_leases(c: Processor, user: InUser(c.regs), h: c.status == Status::ready): Processor::leases(c) == Nil {
-        have low: c.regs.cpl == Segment::ring3 = same_image(|r: Regs| r.cpl, user.switches);
-        have outside: beq(c.regs.cpl, Segment::ring0) == false = eq_subst_l(|x: Bits(2)| beq(x, Segment::ring0) == false, low, Refl());
-        have no: (Virt::inGuest(c.regs.virt) || (beq(c.regs.cpl, Segment::ring0) && (! Virt::isBare(c.regs.virt)))) == false = or_neither(user.host, and_first(outside));
-        have open: (if Virt::inGuest(c.regs.virt) || (beq(c.regs.cpl, Segment::ring0) && (! Virt::isBare(c.regs.virt))) { c.regs.virt.leases } else { Nil }) == Nil = eq_subst_l(|b: Bool| (if b { c.regs.virt.leases } else { Nil }) == Nil, no, Refl());
-        eq_subst_l(|s: Status| (match s {
-            running(_, _) => Nil,
-            _ => if Virt::inGuest(c.regs.virt) || (beq(c.regs.cpl, Segment::ring0) && (! Virt::isBare(c.regs.virt))) { c.regs.virt.leases } else { Nil }
-        }) == Nil, h, open)
+    theorem user_leases(c: Processor, user: InUser(c.regs), h: c.status = Status::ready): Processor::leases(c) = [] {
+        have low: c.regs.cpl = Segment::ring3 := same_image(λ(r: Regs) => r.cpl, user.switches);
+        have outside: beq(c.regs.cpl, Segment::ring0) = false := eq_subst_l(λ(x: Bits(2)) => beq(x, Segment::ring0) = false, low, Refl());
+        have no: (c.regs.virt.inGuest() || (beq(c.regs.cpl, Segment::ring0) && (! c.regs.virt.isBare()))) = false := or_neither(user.host, and_first(outside));
+        have open: (if c.regs.virt.inGuest() || (beq(c.regs.cpl, Segment::ring0) && (! c.regs.virt.isBare())) { c.regs.virt.leases } else { [] }) = [] := eq_subst_l(λ(b: Bool) => (if b { c.regs.virt.leases } else { [] }) = [], no, Refl());
+        eq_subst_l(λ(s: Status) => (match s {
+            running(_, _) => [],
+            _ => if c.regs.virt.inGuest() || (beq(c.regs.cpl, Segment::ring0) && (! c.regs.virt.isBare())) { c.regs.virt.leases } else { [] }
+        }) = [], h, open)
     }
 }
 
-theorem InUser::plain(r: Regs, user: InUser(r)): Plain(Regs::paging(r)) { Plain(on = same_image(|r: Regs| r.cr0.pg, user.switches), host = user.host) }
+theorem InUser::plain(r: Regs, user: InUser(r)): Plain(Regs::paging(r)) { Plain(on = same_image(λ(r: Regs) => r.cr0.pg, user.switches), host = user.host) }

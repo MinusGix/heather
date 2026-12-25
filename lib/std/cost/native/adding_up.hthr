@@ -43,8 +43,8 @@ import native::scope;
 import native::table;
 import native::value;
 
-fn add_up(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → u32 {
-    let mut sum: u32 = 0;
+fn add_up(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → u32 {
+    let mut sum: u32 := 0;
     for i in n {
         sum := sum + xs[i];
     }
@@ -63,7 +63,7 @@ namespace Native {
         }
     }
 
-    fn touch(last: Option<ℕ>, line: ℕ) → Pair<Option<ℕ>, ℕ> { (Some(line), 4 + 196 * far(last, line)) }
+    fn touch(last: Option<ℕ>, line: ℕ) → Option<ℕ> × ℕ { (Some(line), 4 + 196 * far(last, line)) }
 
     fn line_of(w: Width, from: ℕ → ℕ, i: u64) → ℕ { (from(0) + bytes(w) * i.toNat()) / 64 }
 
@@ -257,7 +257,7 @@ namespace Native {
 
     theorem few_lines(from, n: ℕ, last: Option<ℕ>): to_read(from, n, last, 0) <= 4 * n + 196 * (n / 16 + 2) { in_all(n, _, _, _, far_one(last, _), (by omega: (from + 4 * n) / 64 <= (from + 4 * 0) / 64 + n / 16 + 1)) }
 
-    theorem next_number(i, n: u64, on: i.unsigned_lt_bit(n) = true): (i + 1).toNat() = i.toNat() + 1 {
+    theorem next_number(i, n: u64, on: i.unsigned_lt_bit(n)): (i + 1).toNat() = i.toNat() + 1 {
         let below := is_below(on);
         by omega
     }

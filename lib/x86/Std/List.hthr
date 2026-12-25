@@ -22,112 +22,112 @@ import x86::Std::Fin;
 import x86::Std::Nat;
 
 namespace List {
-    fn range'(start, y: Nat) → List<Nat> {
+    fn range'(start, y: ℕ) → List<ℕ> {
         match y {
-            Zero => Nil,
-            Succ(len) => Cons(start, range'(Succ(start), len))
+            0 => [],
+            len + 1 => [start, ..range'(Succ(start), len)]
         }
     }
 
-    fn range(n: Nat) → List<Nat> { range'(0, n) }
+    fn range(n: ℕ) → List<ℕ> { range'(0, n) }
 
-    fn finRange(n: Nat) → List<Fin(n)> {
+    fn finRange(n: ℕ) → List<Fin(n)> {
         match n {
-            Zero => Nil,
-            Succ(n) => Cons(Fin::first(n), List::map(Fin::succ, finRange(n)))
+            0 => [],
+            n + 1 => [Fin::first(n), ..List::map(Fin::succ, finRange(n))]
         }
     }
 }
 
 inductive Member<A>(a: A): List<A> → Sort {
-    head(xs: List<A>): Member(a, Cons(a, xs)),
-    tail(x: A, xs: List<A>, x': Member(a, xs)): Member(a, Cons(x, xs))
+    head(xs: List<A>): Member(a, [a, ..xs]),
+    tail(x: A, xs: List<A>, x': Member(a, xs)): Member(a, [x, ..xs])
 }
 
 namespace List {
-    fn length<A>(x: List<A>) → Nat {
+    fn length<A>(x: List<A>) → ℕ {
         match x {
-            Nil => 0,
-            Cons(_, xs) => Succ(length(xs))
+            [] => 0,
+            [_, ..xs] => Succ(length(xs))
         }
     }
 
     fn isEmpty<A>(x: List<A>) → Bool {
         match x {
-            Nil => true,
-            Cons(_, _) => false
+            [] => true,
+            [_, .._] => false
         }
     }
 
     fn headD<A>(x: List<A>, d: A) → A {
         match x {
-            Nil => d,
-            Cons(x, _) => x
+            [] => d,
+            [x, .._] => x
         }
     }
 
     fn head_opt<A>(x: List<A>) → Option<A> {
         match x {
-            Nil => None,
-            Cons(x, _) => Some(x)
+            [] => None,
+            [x, .._] => Some(x)
         }
     }
 
     // Lean's `xs[i]?`.
-    fn get_opt<A>(x: List<A>, i: Nat) → Option<A> {
+    fn get_opt<A>(x: List<A>, i: ℕ) → Option<A> {
         match (x, i) {
-            (Nil, _) => None,
-            (Cons(x, xs), Zero) => Some(x),
-            (Cons(x, xs), Succ(i)) => get_opt(xs, i)
+            ([], _) => None,
+            ([x, ..xs], 0) => Some(x),
+            ([x, ..xs], i + 1) => get_opt(xs, i)
         }
     }
 
-    fn getD<A>(xs: List<A>, i: Nat, d: A) → A { Option::getD(get_opt(xs, i), d) }
+    fn getD<A>(xs: List<A>, i: ℕ, d: A) → A { xs.get_opt(i).getD(d) }
 
-    fn take<A>(x: Nat, xs: List<A>) → List<A> {
+    fn take<A>(x: ℕ, xs: List<A>) → List<A> {
         match (x, xs) {
-            (Zero, _) => Nil,
-            (Succ(n), Nil) => Nil,
-            (Succ(n), Cons(x, xs)) => Cons(x, take(n, xs))
+            (0, _) => [],
+            (n + 1, []) => [],
+            (n + 1, [x, ..xs]) => [x, ..take(n, xs)]
         }
     }
 
-    fn drop<A>(x: Nat, xs: List<A>) → List<A> {
+    fn drop<A>(x: ℕ, xs: List<A>) → List<A> {
         match (x, xs) {
-            (Zero, _) => xs,
-            (Succ(n), Nil) => Nil,
-            (Succ(n), Cons(x, xs)) => drop(n, xs)
+            (0, _) => xs,
+            (n + 1, []) => [],
+            (n + 1, [x, ..xs]) => drop(n, xs)
         }
     }
 
-    fn eraseIdx<A>(x: List<A>, i: Nat) → List<A> {
+    fn eraseIdx<A>(x: List<A>, i: ℕ) → List<A> {
         match (x, i) {
-            (Nil, _) => Nil,
-            (Cons(x, xs), Zero) => xs,
-            (Cons(x, xs), Succ(i)) => Cons(x, eraseIdx(xs, i))
+            ([], _) => [],
+            ([x, ..xs], 0) => xs,
+            ([x, ..xs], i + 1) => [x, ..eraseIdx(xs, i)]
         }
     }
 
     fn all<A>(x: List<A>, p: A → Bool) → Bool {
         match x {
-            Nil => true,
-            Cons(x, xs) => p(x) && all(xs, p)
+            [] => true,
+            [x, ..xs] => p(x) && all(xs, p)
         }
     }
 
     fn any<A>(x: List<A>, p: A → Bool) → Bool {
         match x {
-            Nil => false,
-            Cons(x, xs) => p(x) || any(xs, p)
+            [] => false,
+            [x, ..xs] => p(x) || any(xs, p)
         }
     }
 
-    fn contains<A>(inst i: DecidableEq<A>, xs: List<A>, a: A) → Bool { any(xs, |x| beq(a, x)) }
+    fn contains<A>(inst i: DecidableEq<A>, xs: List<A>, a: A) → Bool { xs.any(λ x => beq(a, x)) }
 
-    fn idxOf<A>(inst i: DecidableEq<A>, a: A, y: List<A>) → Nat {
+    fn idxOf<A>(inst i: DecidableEq<A>, a: A, y: List<A>) → ℕ {
         match y {
-            Nil => 0,
-            Cons(x, xs) => match beq(x, a) {
+            [] => 0,
+            [x, ..xs] => match beq(x, a) {
                 true => 0,
                 false => Succ(idxOf(a, xs))
             }
@@ -136,9 +136,9 @@ namespace List {
 
     fn filter<A>(p: A → Bool, y: List<A>) → List<A> {
         match y {
-            Nil => Nil,
-            Cons(x, xs) => match p(x) {
-                true => Cons(x, filter(p, xs)),
+            [] => [],
+            [x, ..xs] => match p(x) {
+                true => [x, ..filter(p, xs)],
                 false => filter(p, xs)
             }
         }
@@ -146,8 +146,8 @@ namespace List {
 
     fn find_opt<A>(p: A → Bool, y: List<A>) → Option<A> {
         match y {
-            Nil => None,
-            Cons(x, xs) => match p(x) {
+            [] => None,
+            [x, ..xs] => match p(x) {
                 true => Some(x),
                 false => find_opt(p, xs)
             }
@@ -156,10 +156,10 @@ namespace List {
 
     fn takeWhile<A>(p: A → Bool, y: List<A>) → List<A> {
         match y {
-            Nil => Nil,
-            Cons(x, xs) => match p(x) {
-                true => Cons(x, takeWhile(p, xs)),
-                false => Nil
+            [] => [],
+            [x, ..xs] => match p(x) {
+                true => [x, ..takeWhile(p, xs)],
+                false => []
             }
         }
     }
@@ -167,89 +167,89 @@ namespace List {
     // Removes the first element equal to `a`.
     fn erase<A>(inst i: DecidableEq<A>, x: List<A>, a: A) → List<A> {
         match x {
-            Nil => Nil,
-            Cons(x, xs) => match beq(x, a) {
+            [] => [],
+            [x, ..xs] => match beq(x, a) {
                 true => xs,
-                false => Cons(x, erase(xs, a))
+                false => [x, ..erase(xs, a)]
             }
         }
     }
 
     fn flatten<A>(x: List<List<A>>) → List<A> {
         match x {
-            Nil => Nil,
-            Cons(xs, xss) => append(xs, flatten(xss))
+            [] => [],
+            [xs, ..xss] => xs ++ flatten(xss)
         }
     }
 
-    fn zipIdxFrom<A>(x: List<A>, i: Nat) → List<Pair<A, Nat>> {
+    fn zipIdxFrom<A>(x: List<A>, i: ℕ) → List<A × ℕ> {
         match x {
-            Nil => Nil,
-            Cons(x, xs) => Cons((x, i), zipIdxFrom(xs, Succ(i)))
+            [] => [],
+            [x, ..xs] => [(x, i), ..zipIdxFrom(xs, Succ(i))]
         }
     }
 
-    fn zipIdx<A>(xs: List<A>) → List<Pair<A, Nat>> { zipIdxFrom(xs, 0) }
+    fn zipIdx<A>(xs: List<A>) → List<A × ℕ> { xs.zipIdxFrom(0) }
 
     // Lean's `Option.toList`.
     fn ofOption<A>(x: Option<A>) → List<A> {
         match x {
-            None => Nil,
+            None => [],
             Some(a) => [a]
         }
     }
 
     fn foldl<A, B>(f: B → A → B, b: B, z: List<A>) → B {
         match z {
-            Nil => b,
-            Cons(x, xs) => foldl(f, f(b, x), xs)
+            [] => b,
+            [x, ..xs] => foldl(f, f(b, x), xs)
         }
     }
 
     fn filterMap<A, B>(f: A → Option<B>, y: List<A>) → List<B> {
         match y {
-            Nil => Nil,
-            Cons(x, xs) => match f(x) {
+            [] => [],
+            [x, ..xs] => match f(x) {
                 None => filterMap(f, xs),
-                Some(y) => Cons(y, filterMap(f, xs))
+                Some(y) => [y, ..filterMap(f, xs)]
             }
         }
     }
 
     fn findSome_opt<A, B>(f: A → Option<B>, y: List<A>) → Option<B> {
         match y {
-            Nil => None,
-            Cons(x, xs) => match f(x) {
+            [] => None,
+            [x, ..xs] => match f(x) {
                 Some(y) => Some(y),
                 None => findSome_opt(f, xs)
             }
         }
     }
 
-    fn flatMap<A, B>(f: A → List<B>, xs: List<A>) → List<B> { flatten(List::map(f, xs)) }
+    fn flatMap<A, B>(f: A → List<B>, xs: List<A>) → List<B> { List::map(f, xs).flatten() }
 
-    fn zip<A, B>(x: List<A>, y: List<B>) → List<Pair<A, B>> {
+    fn zip<A, B>(x: List<A>, y: List<B>) → List<A × B> {
         match (x, y) {
-            (Cons(x, xs), Cons(y, ys)) => Cons((x, y), zip(xs, ys)),
-            (_, _) => Nil
+            ([x, ..xs], [y, ..ys]) => [(x, y), ..zip(xs, ys)],
+            (_, _) => []
         }
     }
 
-    fn lookup<A, B>(inst i: DecidableEq<A>, a: A, y: List<Pair<A, B>>) → Option<B> {
+    fn lookup<A, B>(inst i: DecidableEq<A>, a: A, y: List<A × B>) → Option<B> {
         match y {
-            Nil => None,
-            Cons(x, xs) => match beq(a, x.fst) {
+            [] => None,
+            [x, ..xs] => match beq(a, x.fst) {
                 true => Some(x.snd),
                 false => lookup(a, xs)
             }
         }
     }
 
-    fn set<A>(x: List<A>, i: Nat, a: A) → List<A> {
+    fn set<A>(x: List<A>, i: ℕ, a: A) → List<A> {
         match (x, i) {
-            (Nil, _) => Nil,
-            (Cons(x, xs), Zero) => Cons(a, xs),
-            (Cons(x, xs), Succ(i)) => Cons(x, set(xs, i, a))
+            ([], _) => [],
+            ([x, ..xs], 0) => [a, ..xs],
+            ([x, ..xs], i + 1) => [x, ..set(xs, i, a)]
         }
     }
 }

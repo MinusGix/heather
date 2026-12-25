@@ -50,10 +50,10 @@ namespace Rooted<V: Compare> {
     fn up(g: Rooted<V>, t: FinMap<V, V>, b: V) → V { t.up(g.start, b) }
 
     // All `(b, p)` with an edge from `p` to `b`, in the order of `b`.
-    fn links(g: Rooted<V>) → List<Pair<V, V>> { filter(list_product(g.rest, g.order()), λ e => g.graph.edge(e.snd, e.fst)) }
+    fn links(g: Rooted<V>) → List<V × V> { g.rest.product(g.order()).filter(λ e => g.graph.edge(e.snd, e.fst)) }
 
     // Those where `p` comes before `b`.
-    fn early(g: Rooted<V>) → List<Pair<V, V>> { filter(g.links(), λ e => if g.place(e.snd) < g.place(e.fst) { true } else { false }) }
+    fn early(g: Rooted<V>) → List<V × V> { g.links().filter(λ e => if g.place(e.snd) < g.place(e.fst) { true } else { false }) }
 
     // Where the ways up from `p` and `q` meet: the later one goes up, for less than `n` steps.
     fn meet(g: Rooted<V>, t: FinMap<V, V>, n: ℕ, p, q: V) → V {
@@ -63,13 +63,13 @@ namespace Rooted<V: Compare> {
         }
     }
 
-    fn lift(g: Rooted<V>, t: FinMap<V, V>, link: Pair<V, V>) → FinMap<V, V> {
+    fn lift(g: Rooted<V>, t: FinMap<V, V>, link: V × V) → FinMap<V, V> {
         let old := g.up(t, link.fst);
         let new := g.meet(t, Succ(g.place(link.snd) + g.place(old)), link.snd, old);
         if new = old { t } else { t.insert(link.fst, new) }
     }
 
-    fn round(g: Rooted<V>, t: FinMap<V, V>) → FinMap<V, V> { foldl(g.links(), g.lift, t) }
+    fn round(g: Rooted<V>, t: FinMap<V, V>) → FinMap<V, V> { g.links().foldl(g.lift, t) }
 
     // The places of all parents together. It gets less when a parent moves up.
     fn height(g: Rooted<V>, t: FinMap<V, V>) → ℕ { ∑ b ∈ g.rest, g.place(g.up(t, b)) }
@@ -137,7 +137,7 @@ namespace Rooted<V: Compare> {
     theorem after_start(g: Rooted<V>, { b: V }, later: ¬(b = g.start)): 0 < g.place(b) { by ground(V.eq_bit(b, g.start)) }
 
     theorem has_links(g: Rooted<V>, b, p: V): g.links().has((b, p)) = (g.rest.has(b) && g.order().has(p) && g.graph.edge(p, b)) {
-        rw(List::has_filter(list_product(g.rest, g.order()), λ e => g.graph.edge(e.snd, e.fst), (b, p)), List::has_product(g.rest, g.order(), b, p));
+        rw(List::has_filter(g.rest.product(g.order()), λ e => g.graph.edge(e.snd, e.fst), (b, p)), List::has_product(g.rest, g.order(), b, p));
         Refl()
     }
 
@@ -172,7 +172,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
         match up {
             itself => Inl(Refl()),
             higher(c, _) with (ih) => if first: c = g.start {
-                have top: g.up(t, g.start) = g.start := by ground(h.keys(g.start), h.order.start_once());
+                have top: g.up(t, g.start) = g.start := by ground(h.keys(g.start), h.order.start_once);
                 by ground(ih, first, top)
             } else { by ground(ih, h.parent(c, first).earlier) }
         }
@@ -181,7 +181,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
     theorem above_start({ a: V }, up: Above(g.up(t), a, g.start)): a = g.start {
         match above_place(h, up) {
             Inl(e) => e,
-            Inr(less) => false_elim(by ground(less, g.place_start())),
+            Inr(less) => false_elim(by ground(less, g.place_start)),
         }
     }
 
@@ -192,7 +192,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
             _ + 1 with (ih) => λ low d => if first: b = g.start {
                 rw(first) in d;
                 rw(first);
-                match d.right(Nil, Refl()) {
+                match d.right([], Refl()) {
                     Inl(e) => {
                         rw(e);
                         itself
@@ -216,7 +216,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
     theorem common({ p, q: V }, no: ¬(p = q), le: g.place(p) <= g.place(q)): g.place(g.up(t, q)) < g.place(q) ∧ (∀ a: V, g.Dominates(a, p) → g.Dominates(a, q) → g.Dominates(a, g.up(t, q))) {
         have later: ¬(q = g.start) := λ e => {
             have pos: 0 < g.place(p) := g.after_start(λ s => no(by rw(s, e)));
-            by ground(pos, le, e, g.place_start())
+            by ground(pos, le, e, g.place_start)
         };
         let ⟨earlier, keeps⟩ := h.parent(q, later);
         ⟨earlier, λ a dp dq => match keeps(a, dq) {
@@ -253,7 +253,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
         ParentTable(g, g.lift(t, (b, p))) ∧ ((g.lift(t, (b, p)) = t ∧ Above(g.up(t), g.up(t, b), p)) ∨ g.height(g.lift(t, (b, p))) < g.height(t))
     {
         have mb: g.rest.has(b) := by ground(g.has_links(b, p), link);
-        have later: ¬(b = g.start) := by ground(h.order.start_once(), mb);
+        have later: ¬(b = g.start) := by ground(h.order.start_once, mb);
         let ⟨earlier, keeps⟩ := h.parent(b, later);
         let new := g.meet(t, Succ(g.place(p) + g.place(g.up(t, b))), p, g.up(t, b));
         let ⟨left, right, both⟩ := meets(h, Succ(g.place(p) + g.place(g.up(t, b))), p, g.up(t, b), le_refl(_));
@@ -292,21 +292,21 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
 }
 
 // In the end, the parent of `b` is above each `p` with an edge to `b`.
-fn Settled<V: Compare>(g: Rooted<V>, t: FinMap<V, V>, links: List<Pair<V, V>>) → Sort { ∀ e: Pair<V, V>, e ∈ links → Above(g.up(t), g.up(t, e.fst), e.snd) }
+fn Settled<V: Compare>(g: Rooted<V>, t: FinMap<V, V>, links: List<V × V>) → Sort { ∀ e: V × V, e ∈ links → Above(g.up(t), g.up(t, e.fst), e.snd) }
 
 namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
     // Steps for some of the links. They change nothing, or the table gets lower.
-    theorem steps(links: List<Pair<V, V>>, { t: FinMap<V, V> }): ParentTable(g, t) → (∀ e: Pair<V, V>, e ∈ links → g.links().has(e)) →
-        ParentTable(g, foldl(links, g.lift, t)) ∧ ((foldl(links, g.lift, t) = t ∧ Settled(g, t, links)) ∨ g.height(foldl(links, g.lift, t)) < g.height(t))
+    theorem steps(links: List<V × V>, { t: FinMap<V, V> }): ParentTable(g, t) → (∀ e: V × V, e ∈ links → g.links().has(e)) →
+        ParentTable(g, links.foldl(g.lift, t)) ∧ ((links.foldl(g.lift, t) = t ∧ Settled(g, t, links)) ∨ g.height(links.foldl(g.lift, t)) < g.height(t))
     {
         match links generalizing (t) {
-            Nil => λ h _ => ⟨h, Inl(⟨Refl(), λ _ none => match none {}⟩)⟩,
-            Cons((b, p), more) with (ih) => λ h known => {
+            [] => λ h _ => ⟨h, Inl(⟨Refl(), λ _ none => match none {}⟩)⟩,
+            [(b, p), ..more] with (ih) => λ h known => {
                 let ⟨next, change⟩ := lift(h, known(_, Inl(Refl())));
                 let ⟨last, rest⟩ := ih(g.lift(t, (b, p)), next, λ e m => known(e, Inr(m)));
                 ⟨last, match change {
                     Inl(⟨same, here⟩) => {
-                        have skip: foldl([(b, p), ..more], g.lift, t) = foldl(more, g.lift, t) := cong(λ u => foldl(more, g.lift, u), _, _, same);
+                        have skip: [(b, p), ..more].foldl(g.lift, t) = more.foldl(g.lift, t) := cong(λ u => more.foldl(g.lift, u), _, _, same);
                         rw(same) in rest;
                         match rest {
                             Inl(⟨still, all⟩) => Inl(⟨skip.trans(still), λ e m => match m {
@@ -323,7 +323,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
                         }
                     },
                     Inr(less) => {
-                        have all: g.height(foldl(more, g.lift, g.lift(t, (b, p)))) < g.height(t) := match rest {
+                        have all: g.height(more.foldl(g.lift, g.lift(t, (b, p)))) < g.height(t) := match rest {
                             Inl(⟨still, _⟩) => {
                                 rw(still);
                                 less
@@ -357,7 +357,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
     // An edge from an earlier node gives a parent, and `Led` says that there is one.
     theorem first(order: SearchOrder(g.graph, g.start, g.rest)): ParentTable(g, FinMap::of(g.early())) {
         let t := FinMap::of(g.early());
-        have start: ¬g.rest.has(g.start) := order.start_once();
+        have start: ¬g.rest.has(g.start) := order.start_once;
         have found: (∀ b: V, g.rest.has(b) → t.get(b).is_some()) := λ b m => {
             let ⟨p, edge, there⟩ := Led::earlier(g.graph, [g.start], g.rest, b, order.led, m, by ground(start, m, V.eq_bit(b, g.start)));
             have link: g.early().has((b, p)) := by ground(g.has_early(b, p), g.has_links(b, p), m, edge, there, V.eq_bit(p, g.start), V.eq_bit(b, g.start), start);
@@ -376,7 +376,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
             },
             parent: λ b later => match Option::cases(t.get(b)) {
                 Inl(none) => Parent {
-                    earlier: by ground(none, g.place_start(), g.after_start(later)),
+                    earlier: by ground(none, g.place_start, g.after_start(later)),
                     keeps: λ a d => false_elim(by ground(none, found(b), order.reached(b).mpr(d.left), V.eq_bit(b, g.start), later)),
                 },
                 Inr(⟨p, some⟩) => {
@@ -395,12 +395,12 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
         Path(g.graph, x, via, b) → Reaches(g.graph, g.start, x) → Above(g.up(t), a, x) ∨ a ∈ via
     {
         match via generalizing (x) {
-            Nil => λ p _ => Inl({
+            [] => λ p _ => Inl({
                 have same: x = b := p;
                 rw(same);
                 up
             }),
-            Cons(y, rest) with (ih) => λ p there => {
+            [y, ..rest] with (ih) => λ p there => {
                 have next: Reaches(g.graph, g.start, y) := Reaches::trans(there, Reaches::edge(p.left));
                 match ih(y, p.right, next) {
                     Inr(m) => Inr(Inr(m)),
@@ -463,7 +463,7 @@ namespace SearchOrder<V: Compare>({ g: Rooted<V> }, order: SearchOrder(g.graph, 
             ⟨there, parent(order, there, by ground(start_once(order), m))⟩
         }, λ now => {
             let ⟨there, now⟩ := now;
-            have later: ¬(b = g.start) := λ e => match now.dominates(Nil, e.symm) {
+            have later: ¬(b = g.start) := λ e => match now.dominates([], e.symm) {
                 Inl(first) => now.other(by rw(first, e)),
                 Inr(none) => none,
             };
@@ -475,7 +475,7 @@ namespace SearchOrder<V: Compare>({ g: Rooted<V> }, order: SearchOrder(g.graph, 
 
 namespace Graph<V: Compare> {
     // The immediate dominator of each node that can be reached from `s`, except `s` itself.
-    fn dominator_tree(g: Graph<V>, s: V) → FinMap<V, V> { Rooted::tree(Rooted { graph: g, start: s, rest: g.search([s], g.next(s).elems) }) }
+    fn dominator_tree(g: Graph<V>, s: V) → FinMap<V, V> { Rooted { graph: g, start: s, rest: g.search([s], g.next(s).elems) }.tree() }
 
     theorem search_order(g: Graph<V>, s: V): SearchOrder(g, s, g.search([s], g.next(s).elems)) {
         SearchOrder {

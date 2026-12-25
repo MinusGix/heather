@@ -30,6 +30,8 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::zip };
 
 inductive TaskField {
     root,
@@ -59,38 +61,38 @@ instance DecidableEq<TaskField> {
 }
 
 namespace Tss {
-    fn fieldsAfterRoot(segments: List<Seg>) → List<TaskField> { append(append(append([TaskField::ip, TaskField::flags], List::map(|i| TaskField::general(Gpr::ofNumber(i)), List::range(8))), List::map(TaskField::selector, segments)), [TaskField::localTable]) }
+    fn fieldsAfterRoot(segments: List<Seg>) → List<TaskField> { (([TaskField::ip, TaskField::flags] ++ List::map(λ i => TaskField::general(Gpr::ofNumber(i)), List::range(8))) ++ List::map(TaskField::selector, segments)) ++ [TaskField::localTable] }
 
     // The registers in slot order.
     fn fields(t: Tss) → List<TaskField> {
         match t.size {
             b16 => fieldsAfterRoot([Seg::es, Seg::cs, Seg::ss, Seg::ds]),
-            b32 => Cons(TaskField::root, fieldsAfterRoot(Seg::all))
+            b32 => [TaskField::root, ..fieldsAfterRoot(Seg::all)]
         }
     }
 
     // The registers follow the link and the three stacks.
-    fn firstField → Nat { 7 }
+    fn firstField → ℕ { 7 }
 
-    fn slots(t: Tss) → List<Pair<Nat, TaskField>> { List::zip(List::range'(firstField, List::length(fields(t))), fields(t)) }
+    fn slots(t: Tss) → List<ℕ × TaskField> { List::range'(firstField, fields(t).length()).zip(fields(t)) }
 
-    fn slotOf(t: Tss, f: TaskField) → Nat { firstField + List::length(List::takeWhile(|x| bne(x, f), fields(t))) }
+    fn slotOf(t: Tss, f: TaskField) → ℕ { firstField + List::takeWhile(λ x => bne(x, f), fields(t)).length() }
 
-    fn afterFields(t: Tss) → Nat { firstField + List::length(fields(t)) }
+    fn afterFields(t: Tss) → ℕ { firstField + fields(t).length() }
 
     // All the slots may be checked for writing. A 32-bit task has one more, with the trap bit.
     fn probe(t: Tss) → Sem(Unit) {
-        let count = if beq(t.size, Size16To32::b16) { afterFields(t) } else { afterFields(t) + 1 };
-        Sem::maybe(Sem::void(Tss::locate(t, 0, count * Tss::bits(t), AccessKind::write)))
+        let count := if beq(t.size, Size16To32::b16) { afterFields(t) } else { afterFields(t) + 1 };
+        Tss::locate(t, 0, count * Tss::bits(t), AccessKind::write).void().maybe()
     }
 
     // An effect of a task switch that a manual allows and not every chip has.
     fn whenEffectsFree(m: Sem(Unit)) → Sem(Unit) { Sem::when((<- Sem::showsBare(Choice::taskEffectsFree)), m) }
 
     // CR3 and the local table are saved by APM 2 12.3.1 but not by APM 2 12.2.4.
-    fn save(t: Tss, slot: Nat, z: TaskField) → Sem(Unit) {
+    fn save(t: Tss, slot: ℕ, z: TaskField) → Sem(Unit) {
         match z {
-            root => { whenEffectsFree(Tss::write(t, slot, Cr3::toBits((<- Sem::regs).cr3))) },
+            root => { whenEffectsFree(Tss::write(t, slot, (<- Sem::regs).cr3.toBits())) },
             ip => { Tss::write(t, slot, (<- Sem::regs).rip) },
             flags => { Tss::write(t, slot, Regs::rflags((<- Sem::regs))) },
             localTable => { whenEffectsFree(Tss::writeSelector(t, slot, (<- Sem::regs).ldtr.selector)) },
@@ -102,12 +104,12 @@ namespace Tss {
     // Unused bits may fault as in a move to CR3. Reserved bits in the top entries of PAE paging are
     // not modelled.
     fn setRoot(v: Bits(64)) → Sem(Unit) {
-        let used = Bits::splice(v, 0, Bits::slice(v, 0, 12) & PageRoot::usedRootBits(Regs::paging((<- Sem::regs))));
+        let used := v.splice(0, v.slice(0, 12) & PageRoot::usedRootBits(Regs::paging((<- Sem::regs))));
         <- Sem::when(bne(used, v) && (<- Sem::quirk(Quirk::unusedControlBitsLoose)), whenEffectsFree(Fault::gp));
-        let kept = if (<- Sem::showsBare(Choice::taskEffectsFree)) { used } else { v };
-        <- Sem::persist(|r| r with { cr3 = Cr3::ofBits(kept) });
+        let kept := if (<- Sem::showsBare(Choice::taskEffectsFree)) { used } else { v };
+        <- Sem::persist(λ r => r with { cr3 = Cr3::ofBits(kept) });
         let top <- PageRoot::pdptes(Regs::paging((<- Sem::regs)));
-        <- Fault::stuckUnless(List::isEmpty((<- PageRoot::badPdptes(Regs::paging((<- Sem::regs)), top))));
+        <- Fault::stuckUnless((<- PageRoot::badPdptes(Regs::paging((<- Sem::regs)), top)).isEmpty());
         <- PageRoot::keepPdptes(top);
         <- PageRoot::dropPdptes;
         Sem::ask(Req::changeTlb(TlbOp::invpcidContext(bv(0, 12))))
@@ -117,64 +119,64 @@ namespace Tss {
     fn loadRoot(v: Bits(64)) → Sem(Regs → Regs) {
         Sem::scratch({
             let r <- Sem::regs;
-            <- if ! r.cr0.pg { whenEffectsFree(setRoot(v)) } else if bne(Bits::slice(v, 0, 32), Bits::slice(Cr3::toBits(r.cr3), 0, 32)) { setRoot(v) } else { Sem::maybe(setRoot(v)) };
-            let loaded = (<- Sem::regs).cr3;
-            Sem::pure(|s| s with { cr3 = loaded })
+            <- if ! r.cr0.pg { whenEffectsFree(setRoot(v)) } else if bne(v.slice(0, 32), r.cr3.toBits().slice(0, 32)) { setRoot(v) } else { setRoot(v).maybe() };
+            let loaded := (<- Sem::regs).cr3;
+            Sem::pure(λ s => s with { cr3 = loaded })
         })
     }
 
     // The bits of the register above the slot are any value if `free`, else those of `fill`.
     fn widen(t: Tss, free: Sem(Bool), fill, v: Bits(64)) → Sem(Bits(64)) {
-        let rest = 64 - Tss::bits(t);
-        let high <- if (<- free) { Sem::anyBits(rest) } else { Sem::pure(Bits::slice(fill, Tss::bits(t), rest)) };
-        Sem::pure(Bits::splice(v, Tss::bits(t), high))
+        let rest := 64 - Tss::bits(t);
+        let high <- if (<- free) { Sem::anyBits(rest) } else { Sem::pure(fill.slice(Tss::bits(t), rest)) };
+        Sem::pure(v.splice(Tss::bits(t), high))
     }
 
     fn assign(t: Tss, free: Sem(Bool), v: Bits(64), x: TaskField) → Sem(Regs → Regs) {
         match x {
             root => loadRoot(v),
-            ip => Sem::pure(|r| r with { rip = v }),
+            ip => Sem::pure(λ r => r with { rip = v }),
             flags => {
                 let wide <- widen(t, free, bv(0, 64), v);
-                let system = SystemFlags::ofBits(wide) with { vm = SystemFlags::ofBits(v).vm };
-                Sem::pure(|r| r with { flags = Flags::ofBits(v), systemFlags = system })
+                let system := SystemFlags::ofBits(wide) with { vm = SystemFlags::ofBits(v).vm };
+                Sem::pure(λ r => r with { flags = Flags::ofBits(v), systemFlags = system })
             },
-            localTable => Sem::pure(|r| r with { ldtr = r.ldtr with { selector = Selector::ofBits(Bits::slice(v, 0, 16)) } }),
+            localTable => Sem::pure(λ r => r with { ldtr = r.ldtr with { selector = Selector::ofBits(v.slice(0, 16)) } }),
             general(g) => {
                 let wide <- widen(t, free, bv(0xFFFFFFFF, 64), v);
-                Sem::pure(|r| r with { gpr = Table::set(r.gpr, g, wide) })
+                Sem::pure(λ r => r with { gpr = r.gpr.set(g, wide) })
             },
-            selector(seg) => Sem::pure(|r| Regs::setSegment(r, seg, Regs::segment(r, seg) with { selector = Selector::ofBits(Bits::slice(v, 0, 16)) }))
+            selector(seg) => Sem::pure(λ r => Regs::setSegment(r, seg, Regs::segment(r, seg) with { selector = Selector::ofBits(v.slice(0, 16)) }))
         }
     }
 
-    fn readField(t: Tss, slot: Nat, z: TaskField) → Sem(Bits(64)) {
+    fn readField(t: Tss, slot: ℕ, z: TaskField) → Sem(Bits(64)) {
         match z {
-            localTable => { Sem::pure(Bits::zext(64, Selector::toBits((<- Tss::readSelector(t, slot))))) },
-            selector(_) => { Sem::pure(Bits::zext(64, Selector::toBits((<- Tss::readSelector(t, slot))))) },
+            localTable => { Sem::pure(Bits::zext(64, (<- Tss::readSelector(t, slot)).toBits())) },
+            selector(_) => { Sem::pure(Bits::zext(64, (<- Tss::readSelector(t, slot)).toBits())) },
             _ => Tss::read(t, slot)
         }
     }
 
-    fn restore(t: Tss, slot: Nat, f: TaskField) → Sem(Regs → Regs) { assign(t, Sem::showsBare(Choice::taskEffectsFree), (<- readField(t, slot, f)), f) }
+    fn restore(t: Tss, slot: ℕ, f: TaskField) → Sem(Regs → Regs) { assign(t, Sem::showsBare(Choice::taskEffectsFree), (<- readField(t, slot, f)), f) }
 
     // Reads `n` bits of the slot.
-    fn trapsOnEntry(t: Tss, n: Nat) → Sem(Bool) { if beq(t.size, Size16To32::b16) { Sem::pure(false) } else { Sem::pure(Bits::bit((<- Access::load(n, (<- Tss::locate(t, afterFields(t), n, AccessKind::read)))), 0)) } }
+    fn trapsOnEntry(t: Tss, n: ℕ) → Sem(Bool) { if beq(t.size, Size16To32::b16) { Sem::pure(false) } else { Sem::pure((<- Access::load(n, (<- Tss::locate(t, afterFields(t), n, AccessKind::read)))).bit(0)) } }
 
     // A null selector may have nothing to update. The selector's table bit is ignored.
     fn release(t: Tss) → Sem(Unit) {
-        let clear = Sem::void(SegmentLoad::markBusy(t.selector with { isLocal = false }, false));
-        if Selector::isNull(t.selector) { Sem::maybe(clear) } else { clear }
+        let clear := SegmentLoad::markBusy(t.selector with { isLocal = false }, false).void();
+        if t.selector.isNull() { clear.maybe() } else { clear }
     }
 
     fn loadLocal(present: Descriptor → Bool) → Sem(Unit) {
-        let s = (<- Sem::regs).ldtr.selector;
-        let invalid = Exception::invalidTss(ErrorCode(index = ErrorIndex::segment(s), external = false));
+        let s := (<- Sem::regs).ldtr.selector;
+        let invalid := Exception::invalidTss(ErrorCode(index = ErrorIndex::segment(s), external = false));
         <- Sem::raiseIf(s.isLocal, invalid);
-        if Selector::isNull(s) { Sem::modifyRegs(|r| r with { ldtr = SystemSegment::empty(s) }) } else {
+        if s.isNull() { Sem::modifyRegs(λ r => r with { ldtr = SystemSegment::empty(s) }) } else {
             let d <- SegmentLoad::readDescriptor(s, 0, false);
-            <- Sem::raiseIf(bne(Descriptor::type(d), Descriptor::localTable) || (! present(d)), invalid);
-            Sem::modifyRegs(|r| r with { ldtr = Descriptor::systemSegment(d, s) })
+            <- Sem::raiseIf(bne(d.type(), Descriptor::localTable) || (! present(d)), invalid);
+            Sem::modifyRegs(λ r => r with { ldtr = d.systemSegment(s) })
         }
     }
 
@@ -182,13 +184,13 @@ namespace Tss {
     // check for data.
     fn checkedSegment(s: Selector, seg: Seg) → Sem(Segment) {
         match seg {
-            cs => SegmentLoad::loadSegment(s, false, |d| Segment::isCode(d) && Segment::runsAt(d, s.rpl), Exception::segmentNotPresent),
+            cs => SegmentLoad::loadSegment(s, false, λ d => d.isCode() && d.runsAt(s.rpl), Exception::segmentNotPresent),
             ss => {
-                <- Sem::maybe(Sem::void(SegmentLoad::loadSegment(s, false, Segment::writable, Exception::stackFault)));
+                <- SegmentLoad::loadSegment(s, false, Segment::writable, Exception::stackFault).void().maybe();
                 SegmentLoad::loadStack(s)
             },
             _ => {
-                let strict <- if Selector::isNull(s) { Sem::pure(true) } else { Sem::anyBool };
+                let strict <- if s.isNull() { Sem::pure(true) } else { Sem::anyBool };
                 if strict { SegmentLoad::loadData(seg, s) } else { SegmentLoad::loadSegment(s, false, Segment::readable, Exception::segmentNotPresent) }
             }
         }
@@ -197,53 +199,53 @@ namespace Tss {
     // The new local table may be used before it is found to be absent.
     fn enterSegment(seg: Seg) → Sem(Regs → Regs) {
         let r <- Sem::regs;
-        let s = Regs::segment(r, seg).selector;
+        let s := Regs::segment(r, seg).selector;
         let x <- if Regs::inV86Mode(r) { Sem::pure(Segment::v86(s)) } else {
-            <- Sem::when(s.isLocal, loadLocal(|_| true));
+            <- Sem::when(s.isLocal, loadLocal(λ _ => true));
             checkedSegment(s, seg)
         };
-        Sem::pure(|r| Regs::setSegment(r, seg, x))
+        Sem::pure(λ r => Regs::setSegment(r, seg, x))
     }
 
     // A segment that the task does not hold may be loaded again, kept or made unusable.
     fn enterUnsaved(seg: Seg) → Sem(Regs → Regs) {
-        let x = Regs::segment((<- Sem::regs), seg);
+        let x := Regs::segment((<- Sem::regs), seg);
         if (<- Sem::anyBool) { enterSegment(seg) } else {
             let kind <- Sem::anyOf(x.kind, [SegmentKind::unusable]);
-            Sem::pure(|r| Regs::setSegment(r, seg, x with { kind = kind }))
+            Sem::pure(λ r => Regs::setSegment(r, seg, x with { kind = kind }))
         }
     }
 
     // The order of the checks depends on the processor.
     fn enterSegments(t: Tss) → Sem(Unit) {
-        let table: Sem(Regs → Regs) = Sem::scratch({
+        let table: Sem(Regs → Regs) := Sem::scratch({
             <- loadLocal(Descriptor::present);
-            let x = (<- Sem::regs).ldtr;
-            Sem::pure(|r| r with { ldtr = x })
+            let x := (<- Sem::regs).ldtr;
+            Sem::pure(λ r => r with { ldtr = x })
         });
         {
-            let extra = if beq(t.size, Size16To32::b16) { enterUnsaved } else { enterSegment };
-            BusLock::parModifyLocking(append(Cons(table, List::map(enterSegment, [Seg::es, Seg::cs, Seg::ss, Seg::ds])), List::map(extra, [Seg::fs, Seg::gs])))
+            let extra := if beq(t.size, Size16To32::b16) { enterUnsaved } else { enterSegment };
+            BusLock::parModifyLocking([table, ..List::map(enterSegment, [Seg::es, Seg::cs, Seg::ss, Seg::ds])] ++ List::map(extra, [Seg::fs, Seg::gs]))
         }
     }
 
     fn forgetSegment(seg: Seg) → Sem(Unit) {
-        let old = Regs::segment((<- Sem::regs), seg);
-        let d: Descriptor = Descriptor(bits = (<- Sem::anyBits(64)));
-        let x <- Sem::anyOf(old, [Descriptor::segment(d, old.selector), Descriptor::segment(d, old.selector) with { limit = old.limit }]);
-        SegmentLoad::setSegment(seg, if Descriptor::present(d) { x } else { x with { kind = SegmentKind::unusable } })
+        let old := Regs::segment((<- Sem::regs), seg);
+        let d: Descriptor := Descriptor(bits = (<- Sem::anyBits(64)));
+        let x <- Sem::anyOf(old, [d.segment(old.selector), d.segment(old.selector) with { limit = old.limit }]);
+        SegmentLoad::setSegment(seg, if d.present() { x } else { x with { kind = SegmentKind::unusable } })
     }
 
     // After a late fault only the selectors are known, and the level only in virtual-8086 mode.
     // SDM 3A 7.15 (vector 10) and 3B 23.2.7, APM 2 8.10.1.
     fn forgetSegments → Sem(Unit) {
         <- Sem::forM(forgetSegment, Seg::all);
-        let table: Descriptor = Descriptor(bits = (<- Sem::anyBits(64)));
-        let others: List<Bits(2)> = [(<- Sem::startRegs).cpl, (<- Sem::regs).cpl];
-        let cpl <- Sem::anyOf(Segment::ring3, if Regs::inV86Mode((<- Sem::regs)) { Nil } else { others });
-        Sem::modifyRegs(|r| r with { ldtr = Descriptor::systemSegment(table, r.ldtr.selector), cpl = cpl })
+        let table: Descriptor := Descriptor(bits = (<- Sem::anyBits(64)));
+        let others: List<Bits(2)> := [(<- Sem::startRegs).cpl, (<- Sem::regs).cpl];
+        let cpl <- Sem::anyOf(Segment::ring3, if Regs::inV86Mode((<- Sem::regs)) { [] } else { others });
+        Sem::modifyRegs(λ r => r with { ldtr = table.systemSegment(r.ldtr.selector), cpl = cpl })
     }
 
     // Any value in the registers a 32-bit task holds, other than CR3.
-    fn forgetFields(t: Tss) → Sem(Unit) { Sem::forM(|f| { Sem::modifyRegs((<- assign(t, Sem::pure(true), Bits::zext(64, (<- Sem::anyBits(32))), f))) }, fieldsAfterRoot(Seg::all)) }
+    fn forgetFields(t: Tss) → Sem(Unit) { Sem::forM(λ f => { Sem::modifyRegs((<- assign(t, Sem::pure(true), Bits::zext(64, (<- Sem::anyBits(32))), f))) }, fieldsAfterRoot(Seg::all)) }
 }

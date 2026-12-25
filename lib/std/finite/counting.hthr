@@ -8,10 +8,10 @@ import std::core::condition;
 import std::core::loop;
 import std::tactic::ground;
 
-theorem List::nil_of_len<A>(xs: List<A>): len(xs) = 0 → xs = Nil {
+theorem List::nil_of_len<A>(xs: List<A>): xs.len() = 0 → xs = [] {
     match xs {
-        Nil => λ _ => Refl(),
-        Cons(_, _) => λ h => by ground()
+        [] => λ _ => Refl(),
+        [_, .._] => λ h => by ground()
     }
 }
 
@@ -129,7 +129,7 @@ namespace FinSet<A: Compare, B: Compare> {
         }, s)
     }
 
-    theorem size_image(s: FinSet<A>, f: A → B): InjectiveOn(s, f) → s.image(f).size() = s.size() {
+    theorem size_image(s: FinSet<A>, f: A → B): s.InjectiveOn(f) → s.image(f).size() = s.size() {
         FinSet::induct(λ s => InjectiveOn(s, f) → s.image(f).size() = s.size(), λ _ => Refl(), λ x s new ih inj => {
             have here: x ∈ [x] ∪ s := by ground(FinSet::has_union(FinSet::of([x]), s, x), FinSet::has_single(x, x), A.eq_bit(x, x));
             have there: (∀ a ∈ s, a ∈ [x] ∪ s) := FinSet::le_union_right(FinSet::of([x]), s);
@@ -154,7 +154,7 @@ namespace FinSet<A: Compare, B: Compare> {
             let ⟨b, hb, yes⟩ := FinSet::any_iff(s, clash(a)).mp(h);
             ⟨a, b, ha, hb, ⟨by ground(yes, A.eq_bit(a, b)), by ground(yes, A.eq_bit(a, b), B.eq_bit(f(a), f(b)))⟩⟩
         } else {
-            have inj: InjectiveOn(s, f) := λ a b ha hb e => match A.eq_decide(a, b).dec {
+            have inj: s.InjectiveOn(f) := λ a b ha hb e => match A.eq_decide(a, b).dec {
                 Inl(same) => same,
                 Inr(no) => {
                     have yes: clash(a, b) := by ground(A.eq_bit(a, b), B.eq_bit(f(a), f(b)));
@@ -186,18 +186,18 @@ theorem FinSet::image_image<A: Compare, B: Compare, C: Compare>(s: FinSet<A>, f:
     })
 }
 
-theorem List::len_insert_new<A: Compare>({ x: A }, xs: List<A>): xs.has(x) = false → len(xs.insert_new(x)) = 1 + len(xs) {
+theorem List::len_insert_new<A: Compare>({ x: A }, xs: List<A>): xs.has(x) = false → xs.insert_new(x).len() = 1 + xs.len() {
     match xs {
-        Nil => λ _ => Refl(),
-        Cons(y, t) with (ih) => λ new => by ground(List::insert_new, ih, A.eq_bit(x, y))
+        [] => λ _ => Refl(),
+        [y, ..t] with (ih) => λ new => by ground(List::insert_new, ih, A.eq_bit(x, y))
     }
 }
 
 // A list without repetitions has as many elements as its set.
-theorem FinSet::size_of<A: Compare>(xs: List<A>): NoDup(xs) → FinSet::of(xs).size() = len(xs) {
+theorem FinSet::size_of<A: Compare>(xs: List<A>): NoDup(xs) → FinSet::of(xs).size() = xs.len() {
     match xs {
-        Nil => λ _ => Refl(),
-        Cons(x, t) with (ih) => λ once => {
+        [] => λ _ => Refl(),
+        [x, ..t] with (ih) => λ once => {
             have new: t.distinct().has(x) = false := {
                 rw(List::has_distinct(t, x));
                 Condition::is_false(_, λ again => once.fst(List::has_iff_mem(t, x).mp(again)))

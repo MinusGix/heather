@@ -30,18 +30,18 @@ fn Route::along<A: Route, B: Compare>(f: B → A, inj: ∀ x, y: B, f(x) = f(y) 
 // # Numbers
 namespace Nat {
     // A number has as many bits as it takes to halve it down to 0.
-    fn bits(n: ℕ) → List<Bool> decreases n { if h: n = 0 { Nil } else { Cons(same(n % 2, 1), bits(n / 2)) } }
+    fn bits(n: ℕ) → List<Bool> decreases n { if h: n = 0 { [] } else { [same(n % 2, 1), ..bits(n / 2)] } }
 
     fn of_bits(p: List<Bool>) → ℕ {
         match p {
-            Nil => 0,
-            Cons(b, _) with (high) => high + high + (if b { 1 } else { 0 }),
+            [] => 0,
+            [b, .._] with (high) => high + high + (if b { 1 } else { 0 }),
         }
     }
 
     theorem halves(n: ℕ): n / 2 + n / 2 + (if same(n % 2, 1) { 1 } else { 0 }) = n { by ground(div_mul_add_mod(n, 2), mod_lt(n, 2, by omega)) }
 
-    theorem of_bits_up_to(m, n: ℕ, h: n <= m): of_bits(bits(n)) = n {
+    theorem of_bits_up_to(m, n: ℕ, h: n <= m): of_bits(n.bits()) = n {
         match m generalizing (n, h) {
             0 => {
                 rw(le_zero_eq(n, h));
@@ -51,14 +51,14 @@ namespace Nat {
                 rw(z);
                 Refl()
             } else {
-                have half: of_bits(bits(n / 2)) = n / 2 := ih(n / 2, by omega);
+                have half: of_bits((n / 2).bits()) = n / 2 := ih(n / 2, by omega);
                 rw(bits_eq(n), Condition::skipped(z));
                 cong(λ h => h + h + (if same(n % 2, 1) { 1 } else { 0 }), _, _, half).trans(halves(n))
             },
         }
     }
 
-    theorem of_bits_bits(n: ℕ): of_bits(bits(n)) = n { of_bits_up_to(n, n, le_refl(n)) }
+    theorem of_bits_bits(n: ℕ): of_bits(n.bits()) = n { of_bits_up_to(n, n, le_refl(n)) }
 
     inst fn route → Route<ℕ> { Route { path: bits, path_inj: λ j k h => by ground(of_bits_bits(j), of_bits_bits(k), h) } }
 }
@@ -70,50 +70,50 @@ namespace List {
     // `p`, written so that one sees where it ends, and then `rest`.
     fn part(p, rest: List<Bool>) → List<Bool> {
         match p {
-            Nil => Cons(false, rest),
-            Cons(b, _) with (ih) => Cons(true, Cons(b, ih)),
+            [] => [false, ..rest],
+            [b, .._] with (ih) => [true, b, ..ih],
         }
     }
 
-    theorem part_inj({ p, q, r, s: List<Bool> }, h: part(p, r) = part(q, s)): p = q ∧ r = s {
+    theorem part_inj({ p, q, r, s: List<Bool> }, h: p.part(r) = q.part(s)): p = q ∧ r = s {
         match p generalizing (q, h) {
-            Nil => match q generalizing (h) {
-                Nil => by ground(h),
-                Cons(_, _) => by ground(h),
+            [] => match q {
+                [] => by ground(h),
+                [_, .._] => by ground(h),
             },
-            Cons(b, t) with (ih) => match q generalizing (h) {
-                Nil => by ground(h),
-                Cons(c, u) => {
-                    have rest: part(t, r) = part(u, s) := by ground(h);
+            [b, ..t] with (ih) => match q {
+                [] => by ground(h),
+                [c, ..u] => {
+                    have rest: t.part(r) = u.part(s) := by ground(h);
                     by ground(h, ih(u, rest))
                 },
             },
         }
     }
 
-    theorem part_append(p, r, s: List<Bool>): append(part(p, r), s) = part(p, append(r, s)) {
+    theorem part_append(p, r, s: List<Bool>): p.part(r) ++ s = p.part(r ++ s) {
         match p {
-            Nil => Refl(),
-            Cons(b, _) with (ih) => by ground(ih),
+            [] => Refl(),
+            [b, .._] with (ih) => by ground(ih),
         }
     }
 
     fn path<A: Route>(xs: List<A>) → List<Bool> {
         match xs {
-            Nil => Nil,
-            Cons(x, _) with (rest) => part(A.path(x), rest),
+            [] => [],
+            [x, .._] with (rest) => A.path(x).part(rest),
         }
     }
 
-    theorem path_inj<A: Route>(xs, ys: List<A>, h: path(xs) = path(ys)): xs = ys {
+    theorem path_inj<A: Route>(xs, ys: List<A>, h: xs.path() = ys.path()): xs = ys {
         match xs generalizing (ys, h) {
-            Nil => match ys generalizing (h) {
-                Nil => Refl(),
-                Cons(y, u) => by ground(part, h),
+            [] => match ys {
+                [] => Refl(),
+                [y, ..u] => by ground(part, h),
             },
-            Cons(x, t) with (ih) => match ys generalizing (h) {
-                Nil => by ground(part, h),
-                Cons(y, u) => {
+            [x, ..t] with (ih) => match ys {
+                [] => by ground(part, h),
+                [y, ..u] => {
                     let ⟨first, rest⟩ := part_inj(h);
                     by rw(A.path_inj(x, y, first), ih(u, rest))
                 },
@@ -124,17 +124,17 @@ namespace List {
     inst fn route<A: Route> → Route<List<A>> { Route { path: path, path_inj: path_inj } }
 
     // A list goes on where a list that it starts with ends.
-    theorem path_append<A: Route>(xs, ys: List<A>): path(append(xs, ys)) = append(path(xs), path(ys)) {
+    theorem path_append<A: Route>(xs, ys: List<A>): (xs ++ ys).path() = xs.path() ++ ys.path() {
         match xs {
-            Nil => Refl(),
-            Cons(x, t) with (ih) => by ground(ih, part_append(A.path(x), path(t), path(ys))),
+            [] => Refl(),
+            [x, ..t] with (ih) => by ground(ih, part_append(A.path(x), t.path(), ys.path())),
         }
     }
 }
 
-inst fn Pair::route<A: Route, B: Route> → Route<Pair<A, B>> {
+inst fn Pair::route<A: Route, B: Route> → Route<A × B> {
     Route {
-        path: λ e => List::part(A.path(e.fst), B.path(e.snd)),
+        path: λ e => A.path(e.fst).part(B.path(e.snd)),
         path_inj: λ j k h => {
             let ⟨first, second⟩ := List::part_inj(h);
             by ground(A.path_inj(j.fst, k.fst, first), B.path_inj(j.snd, k.snd, second))
@@ -147,23 +147,23 @@ inst fn Pair::route<A: Route, B: Route> → Route<Pair<A, B>> {
 // A character is its code, and a string is the list of its characters.
 inst fn Char::setoid → Setoid<Char> { Setoid::eq }
 
-inst fn Char::order → Order<Char> { Order::along(λ c => c.code, code_injective, λ _ _ h => h) }
+inst fn Char::order → Order<Char> { Order::along(λ c => c.code, λ _ _ => Char::of_code, λ _ _ h => h) }
 
-inst fn Char::comparable → Compare<Char> { Compare::testing(Compare::along(λ c => c.code, code_injective, λ _ _ h => h), λ x y => char_decide) }
+inst fn Char::comparable → Compare<Char> { Compare::testing(Compare::along(λ c => c.code, λ _ _ => Char::of_code, λ _ _ h => h), λ _ _ => DecEq::decides) }
 
-inst fn Char::route → Route<Char> { Route::along(λ c => c.code, code_injective) }
+inst fn Char::route → Route<Char> { Route::along(λ c => c.code, λ _ _ => Char::of_code) }
 
 inst fn String::setoid → Setoid<String> { Setoid::eq }
 
-inst fn String::order → Order<String> { Order::along(λ s => s.chars, chars_injective, λ _ _ h => h) }
+inst fn String::order → Order<String> { Order::along(λ s => s.chars, λ _ _ => String::of_chars, λ _ _ h => h) }
 
-inst fn String::comparable → Compare<String> { Compare::testing(Compare::along(λ s => s.chars, chars_injective, λ _ _ h => h), λ x y => string_decide) }
+inst fn String::comparable → Compare<String> { Compare::testing(Compare::along(λ s => s.chars, λ _ _ => String::of_chars, λ _ _ h => h), λ _ _ => DecEq::decides) }
 
-inst fn String::route → Route<String> { Route::along(λ s => s.chars, chars_injective) }
+inst fn String::route → Route<String> { Route::along(λ s => s.chars, λ _ _ => String::of_chars) }
 
 // # Examples
 theorem path_of_six: Nat::bits(6) = [false, true, true] { Refl() }
 
-theorem path_of_a_list: List::path([6, 1]) = [true, false, true, true, true, true, false, true, true, false] { Refl() }
+theorem path_of_a_list: [6, 1].path() = [true, false, true, true, true, true, false, true, true, false] { Refl() }
 
-theorem path_of_a_million: len(Nat::bits(1000000)) = 20 { Refl() }
+theorem path_of_a_million: Nat::bits(1000000).len() = 20 { Refl() }

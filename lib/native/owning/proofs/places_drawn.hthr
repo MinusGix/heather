@@ -7,24 +7,24 @@ namespace Native {
         namespace Outline {
             // # What a new place is apart from
             // The value `y` is a reference to `q`.
-            fn Ref_at(g: Values(), y: Nat, q: Place()) → Sort { Exists<Bool>(|r| Exists<Val(ref_ty(r))>(|v| Pair<g(y) == Some(Value::mk(ref_ty(r), v)), at_ref(r)(v) == q>)) }
+            fn Ref_at(g: Values, y: ℕ, q: Place) → Sort { ∃ r: Bool, ∃ v: Val(ref_ty(r)), (g(y) = Some(Value::mk(ref_ty(r), v))) × (at_ref(r)(v) = q) }
 
-            fn Far_all(n: Nat, g: Values(), p: Place(), far: List<Nat>) → Sort {
+            fn Far_all(n: ℕ, g: Values, p: Place, far: List<ℕ>) → Sort {
                 match far {
-                    Nil => Unit,
-                    Cons(y, _) with (ih) => Pair<y < n → Exists<Place()>(|q| Pair<Ref_at(g, y, q), Apart_if_any(p, q)>), ih>
+                    [] => Unit,
+                    [y, .._] with (ih) => (y < n → ∃ q: Place, Ref_at(g, y, q) × Apart_if_any(p, q)) × ih
                 }
             }
 
-            theorem is_low_({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), y: Nat, ok: no_place(a, y) == None<Not>): y < size {
+            theorem is_low_({ a: At }, { size: ℕ }, { g: Values }, { s: Places::State }, sh: Shown(a, size, g, s), y: ℕ, ok: no_place(a, y) = None<Not>): y < size {
                 match below_or_ge(y, size) {
                     Inl(low) => low,
                     Inr(high) => {
-                        have none_: is_at(a, y) == Is::other := Places::mapped(|o: Option<Is>| match o {
+                        have none_: is_at(a, y) = Is::other := Places::mapped(λ(o: Option<Is>) => match o {
                             None => Is::other,
                             Some(x) => x
-                        }, Table::get_above(a.is_, y, eq_subst_l(|m: Nat| m <= y, sh.as_many, high)));
-                        have no := Places::mapped(|i: Is| match i {
+                        }, Table::get_above(a.is_, y, eq_subst_l(λ(m: ℕ) => m <= y, sh.as_many, high)));
+                        have no := Places::mapped(λ(i: Is) => match i {
                             good => None,
                             own(_) => None,
                             named(_, _) => Some(Not::abroad(y)),
@@ -37,30 +37,30 @@ namespace Native {
                 }
             }
 
-            theorem points_ref(q: Place(), z: Places::Path(), h: Places::Points(as_cell(q), z)): q == Some(z) {
-                match q generalizing (h) {
+            theorem points_ref(q: Place, z: Places::Path, h: Places::Points(as_cell(q), z)): q = Some(z) {
+                match q {
                     None => false_elim(h),
-                    Some(c) => Places::mapped(Some::<Places::Path()>, h)
+                    Some(c) => Places::mapped(Some::<Places::Path>, h)
                 }
             }
 
-            theorem apart_any(p: Places::Path(), q: Place(), z: Places::Path(), e: q == Some(z), h: Apart_if_any(Some(p), q)): Places::Apart(p, z) {
+            theorem apart_any(p: Places::Path, q: Place, z: Places::Path, e: q = Some(z), h: Apart_if_any(Some(p), q)): Places::Apart(p, z) {
                 rw(e) in h;
                 h
             }
 
             // `t` has the registers of `s` but for the new one.
-            theorem far_there({ a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), { v: Value }, x: Next(g, h, size, v), t: Places::State, kept: (n: Nat) → n < size → t.regs(n) == s.regs(n), p: Places::Path(), far: List<Nat>): Far_all(size, h, Some(p), far) → Places::Far(t, far_names(a, far), p) {
+            theorem far_there({ a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), { v: Value }, x: Next(g, h, size, v), t: Places::State, kept: ∀ n < size, t.regs(n) = s.regs(n), p: Places::Path, far: List<ℕ>): Far_all(size, h, Some(p), far) → Places::Far(t, far_names(a, far), p) {
                 match far {
-                    Nil => |_| (),
-                    Cons(y, far) with (ih) => |f| {
+                    [] => λ _ => (),
+                    [y, ..far] with (ih) => λ f => {
                         match ok: no_place(a, y) {
                             None => {
-                                let low = is_low_(sh, y, ok);
-                                let ⟨q, two⟩ = f.fst(low);
-                                let ⟨r, ⟨w, at_⟩⟩ = two.fst;
-                                have reg: t.regs(y) == as_cell(q) := kept(y, low).trans(ref_there(sh, r, y, w, Eq::trans(x.older(y, low), at_.fst), ok).trans(Places::mapped(as_cell, at_.snd)));
-                                (|z, holds| apart_any(p, q, z, points_ref(q, z, Places::along(|c: Places::Cell| Places::Points(c, z), reg, holds)), two.snd), ih(f.snd))
+                                let low := is_low_(sh, y, ok);
+                                let ⟨q, two⟩ := f.fst(low);
+                                let ⟨r, ⟨w, at_⟩⟩ := two.fst;
+                                have reg: t.regs(y) = as_cell(q) := kept(y, low).trans(ref_there(sh, r, y, w, Eq::trans(x.older(y, low), at_.fst), ok).trans(Places::mapped(as_cell, at_.snd)));
+                                (λ z holds => apart_any(p, q, z, points_ref(q, z, Places::along(λ(c: Places::Cell) => Places::Points(c, z), reg, holds)), two.snd), ih(f.snd))
                             },
                             Some(_) => ih(f.snd)
                         }
@@ -69,35 +69,35 @@ namespace Native {
             }
 
             // # Operations that give a bit or a place
-            theorem nowhere_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, x: Next(g, h, size, Value::mk(ref_ty(r), as_ref(r)(None)))): Follows(L, a, size, h, s, plain_op(a, Places::Op::word(size, |_| 0, Nil))) { sets_one(S, sh, _, x, _, Places::Cell::num(0), Places::Does::word(size, |_| 0, Nil, Nil, s, Refl()), ref_kept(r, None, _, Refl())) }
+            theorem nowhere_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, x: Next(g, h, size, Value::mk(ref_ty(r), as_ref(r)(None)))): Follows(L, a, size, h, s, plain_op(a, Places::Op::word(size, λ _ => 0, []))) { sets_one(S, sh, _, x, _, Places::Cell::num(0), Places::Does::word(size, λ _ => 0, [], [], s, Refl()), ref_kept(r, None, _, Refl())) }
 
-            theorem apart_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), x: Next(g, h, size, Value::mk(Ty::bit, true))): Follows(L, a, size, h, s, plain_op(a, Places::Op::word(size, |_| 1, Nil))) { sets_one(S, sh, _, x, _, Places::Cell::num(1), Places::Does::word(size, |_| 1, Nil, Nil, s, Refl()), Refl()) }
+            theorem apart_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), x: Next(g, h, size, Value::mk(Ty::bit, true))): Follows(L, a, size, h, s, plain_op(a, Places::Op::word(size, λ _ => 1, []))) { sets_one(S, sh, _, x, _, Places::Cell::num(1), Places::Does::word(size, λ _ => 1, [], [], s, Refl()), Refl()) }
 
-            theorem filled_so(p: Place()): Places::Filled(as_cell(p))(number(Ty::bit)(Option::is_some(p))) {
+            theorem filled_so(p: Place): Places::Filled(as_cell(p))(number(Ty::bit)(p.is_some())) {
                 match p {
                     None => (Refl(), Refl()),
                     Some(_) => Refl()
                 }
             }
 
-            theorem filled_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, p: Nat, v: Val(ref_ty(r)), is_: g(p) == Some(Value::mk(ref_ty(r), v)), ok: no_place(a, p) == None<Not>, x: Next(g, h, size, Value::mk(Ty::bit, Option::is_some(at_ref(r)(v))))): Follows(L, a, size, h, s, plain_op(a, Places::Op::filled(size, p))) {
-                sets_one(S, sh, _, x, _, _, Places::Does::filled(size, p, number(Ty::bit)(Option::is_some(at_ref(r)(v))), s, Places::along(|c: Places::Cell| Places::Filled(c)(number(Ty::bit)(Option::is_some(at_ref(r)(v)))), ref_there(sh, r, p, v, is_, ok), filled_so(_))), Refl())
+            theorem filled_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, p: ℕ, v: Val(ref_ty(r)), is_: g(p) = Some(Value::mk(ref_ty(r), v)), ok: no_place(a, p) = None<Not>, x: Next(g, h, size, Value::mk(Ty::bit, at_ref(r)(v).is_some()))): Follows(L, a, size, h, s, plain_op(a, Places::Op::filled(size, p))) {
+                sets_one(S, sh, _, x, _, _, Places::Does::filled(size, p, number(Ty::bit)(at_ref(r)(v).is_some()), s, Places::along(λ(c: Places::Cell) => Places::Filled(c)(number(Ty::bit)(at_ref(r)(v).is_some())), ref_there(sh, r, p, v, is_, ok), filled_so(_))), Refl())
             }
 
             // A copy of a place, whichever kind it is.
-            theorem same_does(d, x: Nat, reads: Bool, p: Place(), s: Places::State, reg: s.regs(x) == as_cell(p)): Places::Does(Places::Op::same(d, x, reads))(s)(Places::State::mk(Places::set(s.regs, d, as_cell(p)), s.tree)) {
-                match p generalizing (reg) {
+            theorem same_does(d, x: ℕ, reads: Bool, p: Place, s: Places::State, reg: s.regs(x) = as_cell(p)): Places::Does(Places::Op::same(d, x, reads))(s)(Places::State::mk(Places::set(s.regs, d, as_cell(p)), s.tree)) {
+                match p {
                     None => Places::Does::same_none(d, x, reads, s, reg),
                     Some(c) => Places::Does::same(d, x, reads, Places::Cell::ref(c), s, reg, ())
                 }
             }
 
-            theorem share_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), p: Nat, v: Place(), is_: g(p) == Some(Value::mk(ref_ty(false), v)), ok: no_place(a, p) == None<Not>, x: Next(g, h, size, Value::mk(ref_ty(true), v))): Follows(L, a, size, h, s, plain_op(a, Places::Op::same(size, p, true))) { sets_one(S, sh, _, x, _, as_cell(v), same_does(size, p, true, v, s, ref_there(sh, false, p, v, is_, ok)), Refl()) }
+            theorem share_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), p: ℕ, v: Place, is_: g(p) = Some(Value::mk(ref_ty(false), v)), ok: no_place(a, p) = None<Not>, x: Next(g, h, size, Value::mk(ref_ty(true), v))): Follows(L, a, size, h, s, plain_op(a, Places::Op::same(size, p, true))) { sets_one(S, sh, _, x, _, as_cell(v), same_does(size, p, true, v, s, ref_there(sh, false, p, v, is_, ok)), Refl()) }
 
             theorem full_so(t: Thing, h: Pointer(t)): Places::Fullness(cell_of(t))(number(Ty::bit)(is_node(t))) {
-                match t generalizing (h) {
+                match t {
                     empty => (Refl(), Refl()),
-                    node(cells) => match cells generalizing (h) {
+                    node(cells) => match cells {
                         beside(_, _) => Refl(),
                         _ => false_elim(h)
                     },
@@ -105,226 +105,226 @@ namespace Native {
                 }
             }
 
-            theorem full_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, p, o: Nat, vs: Vals(takes(Op::full(r))), args: Args(g, takes(Op::full(r)))([p, o], vs), fine: Fine(Op::full(r))(vs), ok: no_place(a, p) == None<Not>, now: new_owners(a, o) == None<Not>, x: Next(g, h, size, Value::mk(Ty::bit, compute(Op::full(r))(vs)))): Follows(L, a, size, h, s, plain_op(a, Places::Op::full(size, p))) {
-                let at_ = lies_at(s, vs.snd.fst, p, at_ref(r)(vs.fst), Pointer, fine, ref_there(sh, r, p, vs.fst, args.fst, ok), the_tree(sh, o, vs.snd.fst, args.snd.fst, now));
-                have found: there(vs.snd.fst, at_ref(r)(vs.fst)) == at_.thing := Places::mapped(there(vs.snd.fst), at_.is_).trans(Places::mapped(or_gap, at_.there));
-                let b = number(Ty::bit)(is_node(at_.thing));
-                sets_one(S, sh, _, x, _, Places::Cell::num(b), Places::Does::full(size, p, b, at_.c, s, at_.reg, Places::along(|c: Places::Cell| Places::Fullness(c)(b), at_.cell, full_so(at_.thing, at_.holds))), Places::mapped(|t: Thing| Places::Cell::num(number(Ty::bit)(is_node(t))), found))
+            theorem full_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, p, o: ℕ, vs: Vals(takes(Op::full(r))), args: Args(g, takes(Op::full(r)))([p, o], vs), fine: Fine(Op::full(r))(vs), ok: no_place(a, p) = None<Not>, now: new_owners(a, o) = None<Not>, x: Next(g, h, size, Value::mk(Ty::bit, compute(Op::full(r))(vs)))): Follows(L, a, size, h, s, plain_op(a, Places::Op::full(size, p))) {
+                let at_ := lies_at(s, vs.snd.fst, p, at_ref(r)(vs.fst), Pointer, fine, ref_there(sh, r, p, vs.fst, args.fst, ok), the_tree(sh, o, vs.snd.fst, args.snd.fst, now));
+                have found: there(vs.snd.fst, at_ref(r)(vs.fst)) = at_.thing := Places::mapped(there(vs.snd.fst), at_.is_).trans(Places::mapped(or_gap, at_.there));
+                let b := number(Ty::bit)(is_node(at_.thing));
+                sets_one(S, sh, _, x, _, Places::Cell::num(b), Places::Does::full(size, p, b, at_.c, s, at_.reg, Places::along(λ(c: Places::Cell) => Places::Fullness(c)(b), at_.cell, full_so(at_.thing, at_.holds))), Places::mapped(λ(t: Thing) => Places::Cell::num(number(Ty::bit)(is_node(t))), found))
             }
 
             // ## References in memory
-            theorem all_far_none(s: Places::State, far: List<Places::Name>, n: Nat): Places::All_far(s, far, Places::Cell::num(n)) { |_, h| false_elim(h) }
+            theorem all_far_none(s: Places::State, far: List<Places::Name>, n: ℕ): Places::All_far(s, far, Places::Cell::num(n)) { λ _ h => false_elim(h) }
 
-            theorem get_ref_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), r, k: Bool, p, o: Nat, far: List<Nat>, vs: Vals(takes(Op::get(r, Cell::ref(k)))), args: Args(g, takes(Op::get(r, Cell::ref(k))))([p, o], vs), fine: Fine(Op::get(r, Cell::ref(k)))(vs), ok: no_place(a, p) == None<Not>, now: new_owners(a, o) == None<Not>, x: Next(g, h, size, Value::mk(ref_ty(Bool::or(r, k)), compute(Op::get(r, Cell::ref(k)))(vs))), far_: Far_all(size, h, ref_in(there(vs.snd.fst, at_ref(r)(vs.fst))), far)): Follows(L, a, size, h, s, plain_op(a, Places::Op::load_ref(size, p, far_names(a, far)))) {
-                let at_ = lies_at(s, vs.snd.fst, p, at_ref(r)(vs.fst), Holds(Cell::ref(k)), fine, ref_there(sh, r, p, vs.fst, args.fst, ok), the_tree(sh, o, vs.snd.fst, args.snd.fst, now));
-                let ⟨q, is_⟩ = at_.holds;
-                have cell: s.tree(at_.c) == as_cell(q) := at_.cell.trans(Places::mapped(cell_of, is_));
-                have found: ref_in(there(vs.snd.fst, at_ref(r)(vs.fst))) == q := Places::mapped(ref_in, Places::mapped(there(vs.snd.fst), at_.is_).trans(Places::mapped(or_gap, at_.there).trans(is_)));
+            theorem get_ref_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), r, k: Bool, p, o: ℕ, far: List<ℕ>, vs: Vals(takes(Op::get(r, Cell::ref(k)))), args: Args(g, takes(Op::get(r, Cell::ref(k))))([p, o], vs), fine: Fine(Op::get(r, Cell::ref(k)))(vs), ok: no_place(a, p) = None<Not>, now: new_owners(a, o) = None<Not>, x: Next(g, h, size, Value::mk(ref_ty(r || k), compute(Op::get(r, Cell::ref(k)))(vs))), far_: Far_all(size, h, ref_in(there(vs.snd.fst, at_ref(r)(vs.fst))), far)): Follows(L, a, size, h, s, plain_op(a, Places::Op::load_ref(size, p, far_names(a, far)))) {
+                let at_ := lies_at(s, vs.snd.fst, p, at_ref(r)(vs.fst), Holds(Cell::ref(k)), fine, ref_there(sh, r, p, vs.fst, args.fst, ok), the_tree(sh, o, vs.snd.fst, args.snd.fst, now));
+                let ⟨q, is_⟩ := at_.holds;
+                have cell: s.tree(at_.c) = as_cell(q) := at_.cell.trans(Places::mapped(cell_of, is_));
+                have found: ref_in(there(vs.snd.fst, at_ref(r)(vs.fst))) = q := Places::mapped(ref_in, Places::mapped(there(vs.snd.fst), at_.is_).trans(Places::mapped(or_gap, at_.there).trans(is_)));
                 rw(found) in far_;
-                let does_: Places::Does(Places::Op::load_ref(size, p, far_names(a, far)))(s)(Places::State::mk(Places::set(s.regs, size, as_cell(q)), s.tree)) = match q generalizing (cell, far_) {
+                let does_: Places::Does(Places::Op::load_ref(size, p, far_names(a, far)))(s)(Places::State::mk(Places::set(s.regs, size, as_cell(q)), s.tree)) := match q {
                     None => Places::Does::load_none(size, p, at_.c, s, at_.reg, cell, _),
                     Some(c) => {
-                        let t = Places::State::mk(Places::set(s.regs, size, Places::Cell::ref(c)), s.tree);
-                        Places::Does::load_ref(size, p, at_.c, Places::Cell::ref(c), s, at_.reg, cell, (), _, |z, e| Places::along(Places::Far(t, far_names(a, far)), e, far_there(sh, x, t, |n, low| set_above(s.regs, size, _, n, low), c, far, far_)))
+                        let t := Places::State::mk(Places::set(s.regs, size, Places::Cell::ref(c)), s.tree);
+                        Places::Does::load_ref(size, p, at_.c, Places::Cell::ref(c), s, at_.reg, cell, (), _, λ z e => Places::along(Places::Far(t, far_names(a, far)), e, far_there(sh, x, t, λ n low => set_above(s.regs, size, _, n, low), c, far, far_)))
                     }
                 };
-                sets_one(S, sh, _, x, _, as_cell(q), does_, ref_kept(Bool::or(r, k), _, _, Places::mapped(as_cell, found.symm)))
+                sets_one(S, sh, _, x, _, as_cell(q), does_, ref_kept(r || k, _, _, Places::mapped(as_cell, found.symm)))
             }
 
-            theorem ref_thing(k: Bool, v: Val(ref_ty(k))): cell_of(as_thing(Cell::ref(k))(v)) == as_cell(at_ref(k)(v)) { Refl() }
+            theorem ref_thing(k: Bool, v: Val(ref_ty(k))): cell_of(as_thing(Cell::ref(k))(v)) = as_cell(at_ref(k)(v)) { Refl() }
 
-            theorem store_does(p, y: Nat, c: Places::Path(), q: Place(), s: Places::State, at_: s.regs(p) == Places::Cell::ref(c), reg: s.regs(y) == as_cell(q), over_: Places::Plain(s.tree(c))): Places::Does(Places::Op::store_ref(p, y))(s)(Places::State::mk(s.regs, Places::put(s.tree, c, as_cell(q)))) {
-                match q generalizing (reg) {
+            theorem store_does(p, y: ℕ, c: Places::Path, q: Place, s: Places::State, at_: s.regs(p) = Places::Cell::ref(c), reg: s.regs(y) = as_cell(q), over_: Places::Plain(s.tree(c))): Places::Does(Places::Op::store_ref(p, y))(s)(Places::State::mk(s.regs, Places::put(s.tree, c, as_cell(q)))) {
+                match q {
                     None => Places::Does::store_none(p, y, c, s, at_, reg, over_),
                     Some(d) => Places::Does::store_ref(p, y, c, Places::Cell::ref(d), s, at_, reg, (), over_)
                 }
             }
 
-            theorem put_ref_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), k: Bool, p, y, o: Nat, vs: Vals(takes(Op::put(Cell::ref(k)))), args: Args(g, takes(Op::put(Cell::ref(k))))([p, y, o], vs), fine: Fine(Op::put(Cell::ref(k)))(vs), ok: no_place(a, p) == None<Not>, ok2: no_place(a, y) == None<Not>, now: new_owners(a, o) == None<Not>, x: Next(g, h, size, Value::mk(all(), compute(Op::put(Cell::ref(k)))(vs)))): Follows(L, a, size, h, s, Step::mk([does(Places::Op::store_ref(p, y))], Is::good, Now::these([size]))) {
-                let tree = the_tree(sh, o, vs.snd.snd.fst, args.snd.snd.fst, now);
-                let at_ = lies_at(s, vs.snd.snd.fst, p, vs.fst, Takes(Cell::ref(k)), fine, ref_there(sh, false, p, vs.fst, args.fst, ok), tree);
-                let o_ = over(Cell::ref(k), _, at_.holds);
-                let new = as_thing(Cell::ref(k))(vs.snd.fst);
-                have result: compute(Op::put(Cell::ref(k)))(vs) == put(at_.c)(new, vs.snd.snd.fst) := Places::mapped(|p: Place()| with_thing(vs.snd.snd.fst, p, new), at_.is_);
-                writes_one(S, sh, vs.snd.snd.fst, at_.thing, new, at_.c, Places::along(|o: Thing| Next(g, h, size, Value::mk(all(), o)), result, x), tree, at_.some, at_.there, o_.leaf, |_| Refl(), Places::Op::store_ref(p, y), store_does(p, y, at_.c, at_ref(k)(vs.snd.fst), s, at_.reg, ref_there(sh, k, y, vs.snd.fst, args.snd.fst, ok2), Places::along(Places::Plain, at_.cell, o_.plain)))
+            theorem put_ref_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), k: Bool, p, y, o: ℕ, vs: Vals(takes(Op::put(Cell::ref(k)))), args: Args(g, takes(Op::put(Cell::ref(k))))([p, y, o], vs), fine: Fine(Op::put(Cell::ref(k)))(vs), ok: no_place(a, p) = None<Not>, ok2: no_place(a, y) = None<Not>, now: new_owners(a, o) = None<Not>, x: Next(g, h, size, Value::mk(all(), compute(Op::put(Cell::ref(k)))(vs)))): Follows(L, a, size, h, s, Step::mk([does(Places::Op::store_ref(p, y))], Is::good, Now::these([size]))) {
+                let tree := the_tree(sh, o, vs.snd.snd.fst, args.snd.snd.fst, now);
+                let at_ := lies_at(s, vs.snd.snd.fst, p, vs.fst, Takes(Cell::ref(k)), fine, ref_there(sh, false, p, vs.fst, args.fst, ok), tree);
+                let o_ := over(Cell::ref(k), _, at_.holds);
+                let new := as_thing(Cell::ref(k))(vs.snd.fst);
+                have result: compute(Op::put(Cell::ref(k)))(vs) = put(at_.c)(new, vs.snd.snd.fst) := Places::mapped(λ(p: Place) => with_thing(vs.snd.snd.fst, p, new), at_.is_);
+                writes_one(S, sh, vs.snd.snd.fst, at_.thing, new, at_.c, Places::along(λ(o: Thing) => Next(g, h, size, Value::mk(all(), o)), result, x), tree, at_.some, at_.there, o_.leaf, λ _ => Refl(), Places::Op::store_ref(p, y), store_does(p, y, at_.c, at_ref(k)(vs.snd.fst), s, at_.reg, ref_there(sh, k, y, vs.snd.fst, args.snd.fst, ok2), Places::along(Places::Plain, at_.cell, o_.plain)))
             }
 
             // ## A step
-            theorem one_more_low(i, n: Nat, h: i < Succ(n)): i + 1 <= Succ(n) { by omega }
+            theorem one_more_low(i, n: ℕ, h: i < Succ(n)): i + 1 <= Succ(n) { by omega }
 
-            theorem in_block(t: Thing, i, byte: Nat, h: Lands(t, i, byte)): Exists<Nat>(|last| Pair<cell_of(t) == Places::Cell::node(last), i + 1 <= Succ(last)>) {
-                match t generalizing (h) {
+            theorem in_block(t: Thing, i, byte: ℕ, h: Lands(t, i, byte)): ∃ last: ℕ, (cell_of(t) = Places::Cell::node(last)) × (i + 1 <= Succ(last)) {
+                match t {
                     node(cells) => {
                         have low := below_count(cells)(i, h.fst);
-                        match count(cells) generalizing (low) {
-                            Zero => false_elim(no_low(i, low)),
-                            Succ(last) => ⟨last, (Refl(), one_more_low(i, last, low))⟩
+                        match count(cells) {
+                            0 => false_elim(no_low(i, low)),
+                            last + 1 => ⟨last, (Refl(), one_more_low(i, last, low))⟩
                         }
                     },
                     _ => false_elim(h.fst)
                 }
             }
 
-            theorem step_right_({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, cells, cell, bytes, at: Nat, p, i, o: Nat, far: List<Nat>, vs: Vals(takes(Op::step(r, cells, cell, bytes, at))), args: Args(g, takes(Op::step(r, cells, cell, bytes, at)))([p, i, o], vs), fine: Fine(Op::step(r, cells, cell, bytes, at))(vs), ok: no_place(a, p) == None<Not>, ok2: no_place(a, i) == None<Not>, now: new_owners(a, o) == None<Not>, x: Next(g, h, size, Value::mk(ref_ty(r), compute(Op::step(r, cells, cell, bytes, at))(vs))), far_: Far_all(size, h, stepped(at_ref(r)(vs.fst), BitVec::toNat(vs.snd.fst) * cells + cell), far)): Follows(L, a, size, h, s, Step::mk([does(Places::Op::word(size, cell_number(cells, cell), [i])), does(Places::Op::step(size, p, size, Places::one_cell(), far_names(a, far)))], Is::good, a.now)) {
-                let n = BitVec::toNat(vs.snd.fst) * cells + cell;
-                let at_ = lies_at(s, vs.snd.snd.fst, p, at_ref(r)(vs.fst), |t| Lands(t, n, BitVec::toNat(vs.snd.fst) * bytes + at), fine, ref_there(sh, r, p, vs.fst, args.fst, ok), the_tree(sh, o, vs.snd.snd.fst, args.snd.snd.fst, now));
-                let ⟨last, two⟩ = in_block(at_.thing, n, _, at_.holds);
-                have node_: s.tree(at_.c) == Places::Cell::node(last) := at_.cell.trans(two.fst);
-                let s1 = Places::State::mk(Places::set(s.regs, size, Places::Cell::num(n)), s.tree);
-                let new = Places::Cell::ref(Cons(n, at_.c));
-                let t = Places::State::mk(Places::set(s1.regs, size, new), s.tree);
-                let kept = |m: Nat, low: m < size| set_above(s1.regs, size, new, m, low).trans(set_above(s.regs, size, _, m, low));
-                have place: stepped(at_ref(r)(vs.fst), n) == Some(Cons(n, at_.c)) := Places::mapped(|p: Place()| stepped(p, n), at_.is_);
+            theorem step_right_({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, cells, cell, bytes, at: ℕ, p, i, o: ℕ, far: List<ℕ>, vs: Vals(takes(Op::step(r, cells, cell, bytes, at))), args: Args(g, takes(Op::step(r, cells, cell, bytes, at)))([p, i, o], vs), fine: Fine(Op::step(r, cells, cell, bytes, at))(vs), ok: no_place(a, p) = None<Not>, ok2: no_place(a, i) = None<Not>, now: new_owners(a, o) = None<Not>, x: Next(g, h, size, Value::mk(ref_ty(r), compute(Op::step(r, cells, cell, bytes, at))(vs))), far_: Far_all(size, h, stepped(at_ref(r)(vs.fst), vs.snd.fst.toNat() * cells + cell), far)): Follows(L, a, size, h, s, Step::mk([does(Places::Op::word(size, cell_number(cells, cell), [i])), does(Places::Op::step(size, p, size, Places::one_cell(), far_names(a, far)))], Is::good, a.now)) {
+                let n := vs.snd.fst.toNat() * cells + cell;
+                let at_ := lies_at(s, vs.snd.snd.fst, p, at_ref(r)(vs.fst), λ t => Lands(t, n, vs.snd.fst.toNat() * bytes + at), fine, ref_there(sh, r, p, vs.fst, args.fst, ok), the_tree(sh, o, vs.snd.snd.fst, args.snd.snd.fst, now));
+                let ⟨last, two⟩ := in_block(at_.thing, n, _, at_.holds);
+                have node_: s.tree(at_.c) = Places::Cell::node(last) := at_.cell.trans(two.fst);
+                let s1 := Places::State::mk(Places::set(s.regs, size, Places::Cell::num(n)), s.tree);
+                let new := Places::Cell::ref([n, ..at_.c]);
+                let t := Places::State::mk(Places::set(s1.regs, size, new), s.tree);
+                let kept := λ(m: ℕ, low: m < size) => set_above(s1.regs, size, new, m, low).trans(set_above(s.regs, size, _, m, low));
+                have place: stepped(at_ref(r)(vs.fst), n) = Some([n, ..at_.c]) := Places::mapped(λ(p: Place) => stepped(p, n), at_.is_);
                 rw(place) in far_;
-                have reg: s1.regs(p) == Places::Cell::ref(at_.c) := set_above(s.regs, size, _, p, is_low_(sh, p, ok)).trans(at_.reg);
-                let row = Places::along(|v: Places::Cell| Places::Row(s.tree, false, v, at_.c, 0, Succ(last)), reg.symm, Places::Row::node(at_.c, last, node_));
-                let first = Places::Does::word(size, cell_number(cells, cell), [i], [BitVec::toNat(vs.snd.fst)], s, (kept_value(sh, i, _, args.snd.fst, ok2), Refl()));
-                let second = Places::Does::step(size, p, size, n, 0, Succ(last), 1, Places::one_cell(), at_.c, s1, row, set_here(s.regs, size, _), Refl(), two.snd, far_names(a, far), |z, e| Places::along(Places::Far(t, far_names(a, far)), e, far_there(sh, x, t, kept, Cons(n, at_.c), far, far_)));
-                let runs = through_both(L, [does(Places::Op::word(size, cell_number(cells, cell), [i]))], [does(Places::Op::step(size, p, size, Places::one_cell(), far_names(a, far)))])(s, s1, t, one_op(S, _, s, s1, first), one_op(S, _, s1, t, second));
+                have reg: s1.regs(p) = Places::Cell::ref(at_.c) := set_above(s.regs, size, _, p, is_low_(sh, p, ok)).trans(at_.reg);
+                let row := Places::along(λ(v: Places::Cell) => Places::Row(s.tree, false, v, at_.c, 0, Succ(last)), reg.symm, Places::Row::node(at_.c, last, node_));
+                let first := Places::Does::word(size, cell_number(cells, cell), [i], [vs.snd.fst.toNat()], s, (kept_value(sh, i, _, args.snd.fst, ok2), Refl()));
+                let second := Places::Does::step(size, p, size, n, 0, Succ(last), 1, Places::one_cell(), at_.c, s1, row, set_here(s.regs, size, _), Refl(), two.snd, far_names(a, far), λ z e => Places::along(Places::Far(t, far_names(a, far)), e, far_there(sh, x, t, kept, [n, ..at_.c], far, far_)));
+                let runs := through_both(L, [does(Places::Op::word(size, cell_number(cells, cell), [i]))], [does(Places::Op::step(size, p, size, Places::one_cell(), far_names(a, far)))])(s, s1, t, one_op(S, _, s, s1, first), one_op(S, _, s1, t, second));
                 Follows::mk(t, runs, shown_next(sh, _, x, a.now, Is::good, t, kept, ref_kept(r, _, _, Eq::trans(set_here(s1.regs, size, new), Places::mapped(as_cell, place))), more_owned(next_more(sh, x), a.now, s.tree, sh.owners)), kept)
             }
 
             // # Around a call
             // These do nothing. Only what is known of the values changes.
-            theorem silent({ L: Places::Language(Places::State) }, { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), v: Value, x: Next(g, h, size, v), i: Is, now: Now, right: Right(i, v, h, s.regs(size)), owned: Owned(now, h, s.tree)): Follows(L, a, size, h, s, Step::mk(Nil, i, now)) { Follows::mk(s, Refl(), shown_next(sh, v, x, now, i, s, |_, _| Refl(), right, owned), |_, _| Refl()) }
+            theorem silent({ L: Places::Language(Places::State) }, { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), v: Value, x: Next(g, h, size, v), i: Is, now: Now, right: Right(i, v, h, s.regs(size)), owned: Owned(now, h, s.tree)): Follows(L, a, size, h, s, Step::mk([], i, now)) { Follows::mk(s, Refl(), shown_next(sh, v, x, now, i, s, λ _ _ => Refl(), right, owned), λ _ _ => Refl()) }
 
             // The places that are lent.
-            fn places_of(ways: List<How>) → Vals(map(ways, how_ty)) → List<Place()> {
+            fn places_of(ways: List<How>) → Vals(ways.map(how_ty)) → List<Place> {
                 match ways {
-                    Nil => |_| Nil,
-                    Cons(w, _) with (ih) => |vs| Cons(at_ref(is_look(w))(vs.fst), ih(vs.snd))
+                    [] => λ _ => [],
+                    [w, .._] with (ih) => λ vs => [at_ref(is_look(w))(vs.fst), ..ih(vs.snd)]
                 }
             }
 
-            theorem loans_are(ways: List<How>): (vs: Vals(map(ways, how_ty))) → loans(ways)(vs) == loans_of(places_of(ways)(vs))(ways) {
+            theorem loans_are(ways: List<How>): (vs: Vals(ways.map(how_ty))) → loans(ways)(vs) = loans_of(places_of(ways)(vs))(ways) {
                 match ways {
-                    Nil => |_| Refl(),
-                    Cons(w, _) with (ih) => |vs| Places::mapped(|ps: List<Loan>| Cons(Loan::mk(stays(w), at_ref(is_look(w))(vs.fst)), ps), ih(vs.snd))
+                    [] => λ _ => Refl(),
+                    [w, .._] with (ih) => λ vs => Places::mapped(λ(ps: List<Loan>) => [Loan::mk(stays(w), at_ref(is_look(w))(vs.fst)), ..ps], ih(vs.snd))
                 }
             }
 
-            theorem places_there(g: Values(), ways: List<How>): (ns: List<Nat>) → (vs: Vals(map(ways, how_ty))) → Args(g, map(ways, how_ty))(ns, vs) → Places_at(g, ns)(places_of(ways)(vs)) {
+            theorem places_there(g: Values, ways: List<How>): (ns: List<ℕ>) → (vs: Vals(ways.map(how_ty))) → Args(g, ways.map(how_ty))(ns, vs) → Places_at(g, ns)(places_of(ways)(vs)) {
                 match ways {
-                    Nil => |ns, _, e| Places::along(|ns: List<Nat>| Places_at(g, ns)(Nil), Eq::symm(e), Refl()),
-                    Cons(w, _) with (ih) => |ns, vs| match ns {
-                        Nil => |h| false_elim(h),
-                        Cons(n, ns) => |h| (Place_at::mk(_, h.fst, place_in_ref(is_look(w), vs.fst), ⟨is_look(w), Refl()⟩), ih(ns, vs.snd, h.snd))
+                    [] => λ ns _ e => Places::along(λ(ns: List<ℕ>) => Places_at(g, ns)([]), Eq::symm(e), Refl()),
+                    [w, .._] with (ih) => λ ns vs => match ns {
+                        [] => λ h => false_elim(h),
+                        [n, ..ns] => λ h => (Place_at::mk(_, h.fst, place_in_ref(is_look(w), vs.fst), ⟨is_look(w), Refl()⟩), ih(ns, vs.snd, h.snd))
                     }
                 }
             }
 
             // The ways don't matter for the names.
-            theorem same_out(ps: List<Place()>, ways: List<How>, j: Nat): at_lent(nth(loans_of(ps)(ways), j)) == at_lent(nth(loans_of(ps)(Nil), j)) {
+            theorem same_out(ps: List<Place>, ways: List<How>, j: ℕ): at_lent(loans_of(ps)(ways).get(j)) = at_lent(loans_of(ps)([]).get(j)) {
                 match ps generalizing (ways, j) {
-                    Nil => Refl(),
-                    Cons(_, _) with (ih) => match j {
-                        Zero => Refl(),
-                        Succ(j) => ih(Places::Short::tail(ways), j)
+                    [] => Refl(),
+                    [_, .._] with (ih) => match j {
+                        0 => Refl(),
+                        j + 1 => ih(Places::Short::tail(ways), j)
                     }
                 }
             }
 
-            theorem same_outward(ps: List<Place()>, ways: List<How>, c: Places::Path()): outward(loans_of(ps)(ways))(c) == outward(loans_of(ps)(Nil))(c) {
+            theorem same_outward(ps: List<Place>, ways: List<How>, c: Places::Path): outward(loans_of(ps)(ways))(c) = outward(loans_of(ps)([]))(c) {
                 match c {
-                    Nil => Refl(),
-                    Cons(i, c) with (ih) => match c generalizing (ih) {
-                        Nil => same_out(ps, ways, i),
-                        Cons(_, _) => Places::mapped(|p: Place()| Option::map(p, |c| Cons(i, c)), ih)
+                    [] => Refl(),
+                    [i, ..c] with (ih) => match c {
+                        [] => same_out(ps, ways, i),
+                        [_, .._] => Places::mapped(λ(p: Place) => p.map(λ c => [i, ..c]), ih)
                     }
                 }
             }
 
-            theorem lend_right({ L: Places::Language(Places::State) }, { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), ways: List<How>, o: Nat, refs: List<Nat>, vs: Vals(takes(Op::lend(ways))), args: Args(g, takes(Op::lend(ways)))(Cons(o, refs), vs), fine: Fine(Op::lend(ways))(vs), x: Next(g, h, size, Value::mk(all(), compute(Op::lend(ways))(vs)))): Follows(L, a, size, h, s, Step::mk(Nil, Is::seen(refs, ways, o), a.now)) {
-                let ps = places_of(ways)(vs.snd);
+            theorem lend_right({ L: Places::Language(Places::State) }, { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), ways: List<How>, o: ℕ, refs: List<ℕ>, vs: Vals(takes(Op::lend(ways))), args: Args(g, takes(Op::lend(ways)))([o, ..refs], vs), fine: Fine(Op::lend(ways))(vs), x: Next(g, h, size, Value::mk(all(), compute(Op::lend(ways))(vs)))): Follows(L, a, size, h, s, Step::mk([], Is::seen(refs, ways, o), a.now)) {
+                let ps := places_of(ways)(vs.snd);
                 have same_ := loans_are(ways)(vs.snd);
                 have fine2: Lendable(loans(ways)(vs.snd), vs.fst) := fine;
                 rw(same_) in fine2;
-                silent(sh, _, x, Is::seen(refs, ways, o), a.now, more_right(next_more(sh, x), Is::seen(refs, ways, o), _, s.regs(size), ⟨ps, ⟨vs.fst, (places_there(g, ways)(refs, vs.snd, args.snd), (args.fst, (Places::mapped(|ps: List<Loan>| Value::mk(all(), lent(ps, vs.fst)), same_), fine2)))⟩⟩), more_owned(next_more(sh, x), a.now, s.tree, sh.owners))
+                silent(sh, _, x, Is::seen(refs, ways, o), a.now, more_right(next_more(sh, x), Is::seen(refs, ways, o), _, s.regs(size), ⟨ps, ⟨vs.fst, (places_there(g, ways)(refs, vs.snd, args.snd), (args.fst, (Places::mapped(λ(ps: List<Loan>) => Value::mk(all(), lent(ps, vs.fst)), same_), fine2)))⟩⟩), more_owned(next_more(sh, x), a.now, s.tree, sh.owners))
             }
 
-            theorem ref_back_(r: Bool, p: Place()): at_ref(r)(as_ref(r)(p)) == p {
+            theorem ref_back_(r: Bool, p: Place): at_ref(r)(as_ref(r)(p)) = p {
                 match r {
                     _ => Refl()
                 }
             }
 
-            theorem named_right({ L: Places::Language(Places::State) }, { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, j, p: Nat, v: Val(ref_ty(r)), is_: g(p) == Some(Value::mk(ref_ty(r), v)), x: Next(g, h, size, Value::mk(ref_ty(r), as_ref(r)(Option::map(at_ref(r)(v), |_| [j]))))): Follows(L, a, size, h, s, Step::mk(Nil, Is::named(j, p), a.now)) {
-                let new = as_ref(r)(Option::map(at_ref(r)(v), |_| [j]));
+            theorem named_right({ L: Places::Language(Places::State) }, { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, j, p: ℕ, v: Val(ref_ty(r)), is_: g(p) = Some(Value::mk(ref_ty(r), v)), x: Next(g, h, size, Value::mk(ref_ty(r), as_ref(r)(at_ref(r)(v).map(λ _ => [j]))))): Follows(L, a, size, h, s, Step::mk([], Is::named(j, p), a.now)) {
+                let new := as_ref(r)(at_ref(r)(v).map(λ _ => [j]));
                 silent(sh, _, x, Is::named(j, p), a.now, ⟨at_ref(r)(v), (more_place(next_more(sh, x), p, _, Place_at::mk(_, is_, place_in_ref(r, v), ⟨r, Refl()⟩)), place_in_ref(r, new).trans(ref_back_(r, _)))⟩, more_owned(next_more(sh, x), a.now, s.tree, sh.owners))
             }
 
-            theorem same_all_so(xs: List<Nat>): (ys: List<Nat>) → same_all(xs)(ys) == true → xs == ys {
+            theorem same_all_so(xs: List<ℕ>): (ys: List<ℕ>) → same_all(xs)(ys) = true → xs = ys {
                 match xs {
-                    Nil => |ys| match ys {
-                        Nil => |_| Refl(),
-                        Cons(_, _) => |h| impossible_ft(h)
+                    [] => λ ys => match ys {
+                        [] => λ _ => Refl(),
+                        [_, .._] => λ h => impossible_ft(h)
                     },
-                    Cons(x, xs) with (ih) => |ys| match ys {
-                        Nil => |h| impossible_ft(h),
-                        Cons(y, ys) => |h| {
-                            let two = Places::and_parts_(_, _, h);
+                    [x, ..xs] with (ih) => λ ys => match ys {
+                        [] => λ h => impossible_ft(h),
+                        [y, ..ys] => λ h => {
+                            let two := Places::and_parts_(_, _, h);
                             cong_cons(x, y, xs, ys, same_sound(x, y, two.fst), ih(ys, two.snd))
                         }
                     }
                 }
             }
 
-            theorem same_how_so(a, b: How, h: same_how(a, b) == true): a == b {
-                match a generalizing (h) {
-                    _ => match b generalizing (h) {
+            theorem same_how_so(a, b: How, h: same_how(a, b)): a = b {
+                match a {
+                    _ => match b {
                         _ => by ground
                     }
                 }
             }
 
-            theorem same_hows_so(xs: List<How>): (ys: List<How>) → same_hows(xs)(ys) == true → xs == ys {
+            theorem same_hows_so(xs: List<How>): (ys: List<How>) → same_hows(xs)(ys) = true → xs = ys {
                 match xs {
-                    Nil => |ys| match ys {
-                        Nil => |_| Refl(),
-                        Cons(_, _) => |h| impossible_ft(h)
+                    [] => λ ys => match ys {
+                        [] => λ _ => Refl(),
+                        [_, .._] => λ h => impossible_ft(h)
                     },
-                    Cons(x, xs) with (ih) => |ys| match ys {
-                        Nil => |h| impossible_ft(h),
-                        Cons(y, ys) => |h| {
-                            let two = Places::and_parts_(_, _, h);
+                    [x, ..xs] with (ih) => λ ys => match ys {
+                        [] => λ h => impossible_ft(h),
+                        [y, ..ys] => λ h => {
+                            let two := Places::and_parts_(_, _, h);
                             cong_cons(x, y, xs, ys, same_how_so(x, y, two.fst), ih(ys, two.snd))
                         }
                     }
                 }
             }
 
-            theorem take_back_right({ L: Places::Language(Places::State) }, { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), ways: List<How>, w, l: Nat, refs: List<Nat>, was: List<Nat>, away_: a.now == Now::away(refs, ways, was, l), in_: Places::has(was, w) == true, vs: Vals(takes(Op::take_back(ways))), args: Args(g, takes(Op::take_back(ways)))(Cons(w, Cons(l, refs)), vs), fine: Fine(Op::take_back(ways))(vs), x: Next(g, h, size, Value::mk(all(), compute(Op::take_back(ways))(vs)))): Follows(L, a, size, h, s, Step::mk(Nil, Is::good, Now::these([size]))) {
-                let own = sh.owners;
-                let own: Owned(Now::away(refs, ways, was, l), g, s.tree) = Places::along(|n: Now| Owned(n, g, s.tree), away_, sh.owners);
-                let ⟨ps, ⟨left, all_⟩⟩ = own;
-                let ⟨o, one⟩ = all_.snd.snd(w, in_);
-                have ps_: ps == places_of(ways)(vs.snd.snd) := same_places(refs)(_, _, all_.fst, places_there(g, ways)(refs, vs.snd.snd, args.snd.snd));
-                have o_: o == vs.fst := owners_inj(one_value(g, w, one.fst, args.fst));
-                have l_: left == vs.snd.fst := owners_inj(one_value(g, l, all_.snd.fst, args.snd.fst));
-                have loans_: loans_of(ps)(ways) == loans(ways)(vs.snd.snd) := Places::mapped(|ps: List<Place()>| loans_of(ps)(ways), ps_).trans(loans_are(ways)(vs.snd.snd).symm);
+            theorem take_back_right({ L: Places::Language(Places::State) }, { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), ways: List<How>, w, l: ℕ, refs: List<ℕ>, was: List<ℕ>, away_: a.now = Now::away(refs, ways, was, l), in_: Places::has(was, w), vs: Vals(takes(Op::take_back(ways))), args: Args(g, takes(Op::take_back(ways)))([w, l, ..refs], vs), fine: Fine(Op::take_back(ways))(vs), x: Next(g, h, size, Value::mk(all(), compute(Op::take_back(ways))(vs)))): Follows(L, a, size, h, s, Step::mk([], Is::good, Now::these([size]))) {
+                let own := sh.owners;
+                let own: Owned(Now::away(refs, ways, was, l), g, s.tree) := Places::along(λ(n: Now) => Owned(n, g, s.tree), away_, sh.owners);
+                let ⟨ps, ⟨left, all_⟩⟩ := own;
+                let ⟨o, one⟩ := all_.snd.snd(w, in_);
+                have ps_: ps = places_of(ways)(vs.snd.snd) := same_places(refs)(_, _, all_.fst, places_there(g, ways)(refs, vs.snd.snd, args.snd.snd));
+                have o_: o = vs.fst := owners_inj(one_value(g, w, one.fst, args.fst));
+                have l_: left = vs.snd.fst := owners_inj(one_value(g, l, all_.snd.fst, args.snd.fst));
+                have loans_: loans_of(ps)(ways) = loans(ways)(vs.snd.snd) := Places::mapped(λ(ps: List<Place>) => loans_of(ps)(ways), ps_).trans(loans_are(ways)(vs.snd.snd).symm);
                 have tree := one.snd;
                 rw(loans_, o_, l_) in tree;
-                silent(sh, _, x, Is::good, Now::these([size]), (), |n, h2| ⟨_, (Eq::trans(Places::mapped(h, only_one(size, n, h2)), x.newest), tree(fine))⟩)
+                silent(sh, _, x, Is::good, Now::these([size]), (), λ n h2 => ⟨_, (Eq::trans(Places::mapped(h, only_one(size, n, h2)), x.newest), tree(fine))⟩)
             }
 
-            theorem out_of_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, ways: List<How>, p: Nat, refs: List<Nat>, back_: is_at(a, p) == Is::back(refs), vs: Vals(takes(Op::out_of(r, ways))), args: Args(g, takes(Op::out_of(r, ways)))(Cons(p, refs), vs), fine: Fine(Op::out_of(r, ways))(vs), x: Next(g, h, size, Value::mk(ref_ty(r), compute(Op::out_of(r, ways))(vs)))): Follows(L, a, size, h, s, plain_op(a, Places::Op::same(size, p, r))) {
-                let it: Right(Is::back(refs), _, g, s.regs(p)) = Places::along(|i: Is| Right(i, Value::mk(ref_ty(r), vs.fst), g, s.regs(p)), back_, sh.values(p, _, args.fst));
-                let ⟨ps, two⟩ = it;
-                have ps_: ps == places_of(ways)(vs.snd) := same_places(refs)(_, _, two.fst, places_there(g, ways)(refs, vs.snd, args.snd));
-                let here = at_ref(r)(vs.fst);
-                let new = Option::bind(here, outward(loans(ways)(vs.snd)));
-                have names: (c: Places::Path()) → outward(loans(ways)(vs.snd))(c) == outward(loans_of(ps)(Nil))(c) := |c| {
+            theorem out_of_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, ways: List<How>, p: ℕ, refs: List<ℕ>, back_: is_at(a, p) = Is::back(refs), vs: Vals(takes(Op::out_of(r, ways))), args: Args(g, takes(Op::out_of(r, ways)))([p, ..refs], vs), fine: Fine(Op::out_of(r, ways))(vs), x: Next(g, h, size, Value::mk(ref_ty(r), compute(Op::out_of(r, ways))(vs)))): Follows(L, a, size, h, s, plain_op(a, Places::Op::same(size, p, r))) {
+                let it: Right(Is::back(refs), _, g, s.regs(p)) := Places::along(λ(i: Is) => Right(i, Value::mk(ref_ty(r), vs.fst), g, s.regs(p)), back_, sh.values(p, _, args.fst));
+                let ⟨ps, two⟩ := it;
+                have ps_: ps = places_of(ways)(vs.snd) := same_places(refs)(_, _, two.fst, places_there(g, ways)(refs, vs.snd, args.snd));
+                let here := at_ref(r)(vs.fst);
+                let new := here.bind(outward(loans(ways)(vs.snd)));
+                have names: (c: Places::Path) → outward(loans(ways)(vs.snd))(c) = outward(loans_of(ps)([]))(c) := λ c => {
                     rw(ps_);
-                    Places::mapped(|l: List<Loan>| outward(l)(c), loans_are(ways)(vs.snd)).trans(same_outward(_, ways, c))
+                    Places::mapped(λ(l: List<Loan>) => outward(l)(c), loans_are(ways)(vs.snd)).trans(same_outward(_, ways, c))
                 };
-                have place: place_in(Value::mk(ref_ty(r), vs.fst)) == here := place_in_ref(r, vs.fst);
+                have place: place_in(Value::mk(ref_ty(r), vs.fst)) = here := place_in_ref(r, vs.fst);
                 have reg_ := two.snd;
                 rw(place) in reg_;
-                have reg: s.regs(p) == as_cell(new) := {
+                have reg: s.regs(p) = as_cell(new) := {
                     have fine2: Goes(outward(loans(ways)(vs.snd)), here) := fine;
-                    match here generalizing (fine2, reg_) {
+                    match here {
                         None => reg_(()),
-                        Some(c) => Eq::trans(reg_(Places::along(|o: Place()| Option::IsSome(o), names(c), fine2)), Places::mapped(as_cell, names(c)))
+                        Some(c) => Eq::trans(reg_(Places::along(λ(o: Place) => o.IsSome(), names(c), fine2)), Places::mapped(as_cell, names(c)))
                     }
                 };
                 sets_one(S, sh, _, x, _, as_cell(new), same_does(size, p, r, new, s, reg), ref_kept(r, new, _, Refl()))

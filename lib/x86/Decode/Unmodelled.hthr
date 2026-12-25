@@ -19,7 +19,7 @@ namespace Unmodelled {
     fn xeonPhiFeatures → List<Feature> { [Feature::avx512pf, Feature::avx512er, Feature::avx512x4vnniw, Feature::avx512x4fmaps] }
 
     // Retired extensions.
-    fn retiredFeatures → List<Feature> { append([Feature::xop, Feature::lwp, Feature::fma4, Feature::tbm, Feature::amd3dNow], xeonPhiFeatures) }
+    fn retiredFeatures → List<Feature> { [Feature::xop, Feature::lwp, Feature::fma4, Feature::tbm, Feature::amd3dNow] ++ xeonPhiFeatures }
 }
 
 namespace Head {
@@ -27,18 +27,18 @@ namespace Head {
     // map 2 (Xeon Phi).
     fn amongOmitted(h: Head, c: CpuModel) → Bool {
         match h.encoding {
-            legacy => List::contains([0x8F, 0x0F0E, 0x0F0F], Head::opcodeKey(h)),
+            legacy => [0x8F, 0x0F0E, 0x0F0F].contains(h.opcodeKey()),
             vex => beq(h.map, 3),
-            evex => beq(h.map, 2) && List::any(Unmodelled::xeonPhiFeatures, CpuModel::has(c))
+            evex => beq(h.map, 2) && Unmodelled::xeonPhiFeatures.any(c.has())
         }
     }
 
     // The span of AMD's FMA4 opcodes, with the string comparisons that lie inside it.
-    fn amongFma4(h: Head) → Bool { ble(0x0F3A5C, Head::opcodeKey(h)) && ble(Head::opcodeKey(h), 0x0F3A7F) }
+    fn amongFma4(h: Head) → Bool { ble(0x0F3A5C, h.opcodeKey()) && ble(h.opcodeKey(), 0x0F3A7F) }
 
     // Whether the processor may give this opcode a meaning that the model omits. Those without
     // CLFLUSHOPT may ignore prefixes that later select other forms of `0F AE`.
-    fn mayBeOmitted(h: Head, c: CpuModel) → Bool { CpuModel::hasLaterAvx10(c) || (List::any(Unmodelled::retiredFeatures, CpuModel::has(c)) && amongOmitted(h, c)) || (CpuModel::hidesFma4(c) && bne(h.encoding, Encoding::evex) && amongFma4(h)) || ((! CpuModel::has(c, Feature::clflushopt)) && beq(Head::opcodeKey(h), 0x0FAE)) }
+    fn mayBeOmitted(h: Head, c: CpuModel) → Bool { c.hasLaterAvx10() || (Unmodelled::retiredFeatures.any(c.has()) && h.amongOmitted(c)) || (c.hidesFma4() && bne(h.encoding, Encoding::evex) && h.amongFma4()) || ((! c.has(Feature::clflushopt)) && beq(h.opcodeKey(), 0x0FAE)) }
 }
 
 namespace Unmodelled {
@@ -48,7 +48,7 @@ namespace Unmodelled {
             invalid => if omits { Parser::unmodelled } else { Parser::invalid },
             mayReject(d, rest) => Parser::mayReject(d, unlessOmitted(omits, rest)),
             reserved(d, rest) => Parser::reserved(d, unlessOmitted(omits, rest)),
-            next(k) => Parser::next(|b| unlessOmitted(omits, k(b))),
+            next(k) => Parser::next(λ b => unlessOmitted(omits, k(b))),
             _ => p
         }
     }

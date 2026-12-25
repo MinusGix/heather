@@ -31,11 +31,11 @@ namespace MemEvent {
 
 namespace Label {
     // The load, store, update or fence of a step, whether memory or bytes read `early` answer it.
-    fn dataAccess({ n: Nat }, x: Label(n)) → Option<Pair<Agent<Fin(n)>, MemEvent>> {
+    fn dataAccess({ n: ℕ }, x: Label(n)) → Option<Agent<Fin(n)> × MemEvent> {
         match x {
-            processor(i, memory(e)) => if MemEvent::isData(e) { Some((Agent::processor(i), e)) } else { None },
-            processor(i, early(e)) => if MemEvent::isData(e) { Some((Agent::processor(i), e)) } else { None },
-            device(d, e) => Some((Agent::device(d), DeviceAccess::event(e))),
+            processor(i, memory(e)) => if e.isData() { Some((Agent::processor(i), e)) } else { None },
+            processor(i, early(e)) => if e.isData() { Some((Agent::processor(i), e)) } else { None },
+            device(d, e) => Some((Agent::device(d), e.event())),
             processor(_, _) => None,
             memory(_) => None,
             deviceInterrupt(_) => None,
@@ -49,7 +49,7 @@ namespace Label {
 
 namespace ReadAhead {
     // No bytes are held, and a read ahead cannot miss a flag in a shared byte.
-    fn unused(shared: PAddr → Bool, x: ReadAhead) → Bool { List::isEmpty(x.reads) && (! List::any(x.marked, |y| shared(y.addr))) }
+    fn unused(shared: PAddr → Bool, x: ReadAhead) → Bool { x.reads.isEmpty() && (! x.marked.any(λ y => shared(y.addr))) }
 }
 
 namespace ProcessorEvent {
@@ -96,10 +96,10 @@ namespace ProcessorEvent {
 namespace Label {
     // An event that moves passes all but the blocking events of its own processor. So each agent's
     // loads, stores, updates and fences stay in order.
-    fn passes({ n: Nat }, later, earlier: Label(n)) → Bool {
+    fn passes({ n: ℕ }, later, earlier: Label(n)) → Bool {
         match (later, earlier) {
-            (processor(i, e), processor(j, f)) => ProcessorEvent::moves(e) && (bne(i, j) || (! ProcessorEvent::blocks(f))),
-            (processor(_, e), _) => ProcessorEvent::moves(e),
+            (processor(i, e), processor(j, f)) => e.moves() && (bne(i, j) || (! f.blocks())),
+            (processor(_, e), _) => e.moves(),
             (_, _) => false
         }
     }
@@ -108,5 +108,5 @@ namespace Label {
 // The orders reached by moving an element ahead of one that it `passes`.
 inductive Reordered<α>(passes: (later, earlier: α) → Bool, xs: List<α>): List<α> → Sort {
     same: Reordered(passes, xs, xs),
-    swap(before: List<α>, x, y: α, after: List<α>, start: Reordered(passes, xs, append(before, Cons(x, Cons(y, after)))), allowed: passes(y, x) == true): Reordered(passes, xs, append(before, Cons(y, Cons(x, after))))
+    swap(before: List<α>, x, y: α, after: List<α>, start: Reordered(passes, xs, before ++ [x, y, ..after]), allowed: passes(y, x)): Reordered(passes, xs, before ++ [y, x, ..after])
 }

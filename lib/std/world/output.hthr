@@ -24,7 +24,7 @@ struct Errors {
 }
 
 // How many answers are left. Each is given once, so signals can't go on for ever.
-fn Thing::left(self: Thing) → Nat { len(self.answers) }
+fn Thing::left(self: Thing) → ℕ { self.answers.len() }
 
 // The word that Linux answers when it is asked to write.
 fn Thing::write(self: &mut Thing, file: u64, t: Text) → u64 {
@@ -35,12 +35,12 @@ fn Thing::write(self: &mut Thing, file: u64, t: Text) → u64 {
 theorem Thing::fewer(thing: Thing, file: u64, t: Text): Answer::Less(Thing::left, thing, (Answer::of((Thing::write(thing, file, t)).fst), (Thing::write(thing, file, t)).snd)) {
     match thing {
         Thing::mk(answers, asked) => match answers {
-            Nil => (),
-            Cons(answer, rest) => {
-                let before := Thing { answers: Cons(answer, rest), asked: asked };
+            [] => (),
+            [answer, ..rest] => {
+                let before := Thing { answers: [answer, ..rest], asked: asked };
                 let after := (Thing::write(before, file, t)).snd;
                 have any: ∀ a: Answer<u64>, Answer::Less(Thing::left, before, (a, after)) := λ a => match a {
-                    Answer::interrupted => le_refl(Succ(len(rest))),
+                    Answer::interrupted => le_refl(Succ(rest.len())),
                     _ => (),
                 };
                 any(Answer::of(answer.word))
@@ -62,7 +62,7 @@ namespace Errors {
 }
 
 // The same for something that has a thing inside.
-theorem Answer::less_inside<F>({ thing: F → Thing }, { from: F }, answer: Answer<u64>, after: F, less: Answer::Less(Thing::left, thing(from), (answer, thing(after)))): Answer::Less(λ f => (thing(f)).left, from, (answer, after)) {
+theorem Answer::less_inside<F>({ thing: F → Thing }, { from: F }, answer: Answer<u64>, after: F, less: Answer::Less(Thing::left, thing(from), (answer, thing(after)))): Answer::Less(λ f => (thing(f)).left(), from, (answer, after)) {
     match answer {
         Answer::interrupted => less,
         _ => (),
@@ -71,13 +71,13 @@ theorem Answer::less_inside<F>({ thing: F → Thing }, { from: F }, answer: Answ
 
 instance Send<Output> {
     send := Output::send,
-    signals := λ out => out.thing.left,
+    signals := λ out => out.thing.left(),
     less := λ out t => Answer::less_inside(_, _, Thing::fewer(out.thing, 1, t)),
 }
 
 instance Send<Errors> {
     send := Errors::send,
-    signals := λ out => out.thing.left,
+    signals := λ out => out.thing.left(),
     less := λ out t => Answer::less_inside(_, _, Thing::fewer(out.thing, 2, t)),
 }
 

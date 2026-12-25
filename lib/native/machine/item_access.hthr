@@ -54,11 +54,11 @@ namespace Native {
     }
 
     // `k` is the number of the item in its word.
-    fn number_in_word(w: Width, i: Bits(64)) → Nat { (in_its_word(w, i)).toNat() }
+    fn number_in_word(w: Width, i: Bits(64)) → ℕ { (in_its_word(w, i)).toNat() }
 
     theorem in_word_low(w: Width, i: Bits(64)): in_its_word(w, i) <= Owning::InHeap::last_in(w) { eq_subst_r(λ(k: Bits(64)) => k <= Owning::InHeap::last_in(w), (Owning::InHeap::where_item(w, i)).right, (Owning::InHeap::number_is(w, i.toNat(), 0)).left) }
 
-    theorem few_per(w: Width, k: Nat, low: k < Owning::InHeap::per(w)): k < pow(2, 64) {
+    theorem few_per(w: Width, k: ℕ, low: k < Owning::InHeap::per(w)): k < pow(2, 64) {
         have few: Owning::InHeap::per(w) <= pow(2, 64) := match w {
             w8 => le_of_leb(8, pow(2, 64), Refl()),
             w16 => le_of_leb(4, pow(2, 64), Refl()),
@@ -68,37 +68,37 @@ namespace Native {
         lt_of_lt_of_le(_, _, _, low, few)
     }
 
-    theorem split_up(b, n, q, k: Nat): b * (q * n + k) = (b * n) * q + b * k { (mul_add_distr(b, q * n, k)).trans(map_eq(λ(x: Nat) => x + b * k, _, _, (map_eq(λ(x: Nat) => b * x, _, _, mul_comm(q, n))).trans((mul_assoc(b, n, q)).symm))) }
+    theorem split_up(b, n, q, k: ℕ): b * (q * n + k) = (b * n) * q + b * k { (mul_add_distr(b, q * n, k)).trans(map_eq(λ(x: ℕ) => x + b * k, _, _, (map_eq(λ(x: ℕ) => b * x, _, _, mul_comm(q, n))).trans((mul_assoc(b, n, q)).symm))) }
 
     theorem item_offset(w: Width, i: Bits(64)): bytes_of(w) * i.toNat() = 8 * word_of_item(w, i) + bytes_of(w) * number_in_word(w, i) {
         let n := Owning::InHeap::per(w);
         have ⟨word_, rest_⟩ := Owning::InHeap::where_item(w, i);
         have number: number_in_word(w, i) = mod(i.toNat(), n) := (map_eq(λ(x: Bits(64)) => x.toNat(), _, _, rest_)).trans(BitVec::toNat_ofNat(64, _, few_per(w, _, mod_lt(i.toNat(), n, some_per(w)))));
-        have whole: i.toNat() = word_of_item(w, i) * n + number_in_word(w, i) := (div_mul_add_mod(i.toNat(), n)).symm.trans(cong_args(λ(q: Nat)(k: Nat) => q * n + k, word_.symm, number.symm));
-        (map_eq(λ(x: Nat) => bytes_of(w) * x, _, _, whole)).trans((split_up(bytes_of(w), n, word_of_item(w, i), number_in_word(w, i))).trans(map_eq(λ(e: Nat) => e * word_of_item(w, i) + bytes_of(w) * number_in_word(w, i), _, _, per_word(w))))
+        have whole: i.toNat() = word_of_item(w, i) * n + number_in_word(w, i) := (div_mul_add_mod(i.toNat(), n)).symm.trans(cong_args(λ(q: ℕ)(k: ℕ) => q * n + k, word_.symm, number.symm));
+        (map_eq(λ(x: ℕ) => bytes_of(w) * x, _, _, whole)).trans((split_up(bytes_of(w), n, word_of_item(w, i), number_in_word(w, i))).trans(map_eq(λ(e: ℕ) => e * word_of_item(w, i) + bytes_of(w) * number_in_word(w, i), _, _, per_word(w))))
     }
 
-    theorem item_is_at(w: Width, p: Bits(64), i: Bits(64)): (element(w, p, i.toNat())).start = item_place(w, (element(Width::w64, p, word_of_item(w, i))).start, number_in_word(w, i)) { (map_eq(λ(k: Nat) => BitVec::add(p, BitVec::ofNat(k)), _, _, item_offset(w, i))).trans((Linear::plus_plus(p, 8 * word_of_item(w, i), bytes_of(w) * number_in_word(w, i))).symm) }
+    theorem item_is_at(w: Width, p: Bits(64), i: Bits(64)): (element(w, p, i.toNat())).start = item_place(w, (element(Width::w64, p, word_of_item(w, i))).start, number_in_word(w, i)) { (map_eq(λ(k: ℕ) => p.add(BitVec::ofNat(k)), _, _, item_offset(w, i))).trans((Linear::plus_plus(p, 8 * word_of_item(w, i), bytes_of(w) * number_in_word(w, i))).symm) }
 
-    theorem item_inside(w: Width, p: Bits(64), i: Bits(64)): Range::Inside(element(w, p, i.toNat()), element(Width::w64, p, word_of_item(w, i))) { eq_subst_l(λ(a: Linear) => Range::Inside(Range::mk(a, bytes_of(w)), element(Width::w64, p, word_of_item(w, i))), (item_is_at(w, p, i)).symm, Range::part((element(Width::w64, p, word_of_item(w, i))).start, 8, bytes_of(w) * number_in_word(w, i), bytes_of(w), wide_enough(w, in_its_word(w, i), in_word_low(w, i)))) }
+    theorem item_inside(w: Width, p: Bits(64), i: Bits(64)): element(w, p, i.toNat()).Inside(element(Width::w64, p, word_of_item(w, i))) { eq_subst_l(λ(a: Linear) => Range::mk(a, bytes_of(w)).Inside(element(Width::w64, p, word_of_item(w, i))), (item_is_at(w, p, i)).symm, Range::part((element(Width::w64, p, word_of_item(w, i))).start, 8, bytes_of(w) * number_in_word(w, i), bytes_of(w), wide_enough(w, in_its_word(w, i), in_word_low(w, i)))) }
 
     // ## What is there
-    theorem item_there(w: Width, { m: Bytewise }, { r: Range }, { p: Bits(64) }, { ws: List<Bits(64)> }, h: Lies(Width::w64, m, r, p, ws), i: Bits(64), below: has_item(w, ws, i)): Bytewise::word(m, bits(w), bytes_of(w), (element(w, p, i.toNat())).start) = item_at(w, ws, i) { (map_eq(Bytewise::word(m, bits(w), bytes_of(w)), _, _, item_is_at(w, p, i))).trans((item_loaded(w, m, _, in_its_word(w, i), in_word_low(w, i))).trans(map_eq(λ(x: Bits(64)) => Owning::InHeap::item_in(w, x, in_its_word(w, i)), _, _, h.words(word_of_item(w, i), below)))) }
+    theorem item_there(w: Width, { m: Bytewise }, { r: Range }, { p: Bits(64) }, { ws: List<Bits(64)> }, h: Lies(Width::w64, m, r, p, ws), i: Bits(64), below: has_item(w, ws, i)): m.word(bits(w), bytes_of(w), (element(w, p, i.toNat())).start) = item_at(w, ws, i) { (map_eq(m.word(bits(w), bytes_of(w)), _, _, item_is_at(w, p, i))).trans((item_loaded(w, m, _, in_its_word(w, i), in_word_low(w, i))).trans(map_eq(λ(x: Bits(64)) => Owning::InHeap::item_in(w, x, in_its_word(w, i)), _, _, h.words(word_of_item(w, i), below)))) }
 
     // With another item there, the words are `put_item`, and they lie where they did.
-    theorem item_put_there(w: Width, { m: Bytewise }, { r: Range }, { p: Bits(64) }, { ws: List<Bits(64)> }, h: Lies(Width::w64, m, r, p, ws), i: Bits(64), x: BitVec(bits(w)), below: has_item(w, ws, i)): Lies(Width::w64, Bytewise::write(m, bytes_of(w), (element(w, p, i.toNat())).start, x), r, p, put_item(w, ws, i, x)) {
+    theorem item_put_there(w: Width, { m: Bytewise }, { r: Range }, { p: Bits(64) }, { ws: List<Bits(64)> }, h: Lies(Width::w64, m, r, p, ws), i: Bits(64), x: BitVec(bits(w)), below: has_item(w, ws, i)): Lies(Width::w64, m.write(bytes_of(w), (element(w, p, i.toNat())).start, x), r, p, put_item(w, ws, i, x)) {
         let q := word_of_item(w, i);
-        let m' := Bytewise::write(m, bytes_of(w), (element(w, p, i.toNat())).start, x);
+        let m' := m.write(bytes_of(w), (element(w, p, i.toNat())).start, x);
         let y := Owning::InHeap::with_item(w, word_at(ws, q), in_its_word(w, i), x);
-        have long: len(replace(ws, q, y)) = len(ws) := length_replace(ws, q, y);
-        Lies::mk(eq_subst_l(λ(n: Nat) => 8 * n < pow(2, 64), long.symm, h.small), λ j low => h.inside(j, eq_subst_l(λ(n: Nat) => j < n, long, low)), λ j low => {
-            have low: j < len(ws) := eq_subst_l(λ(n: Nat) => j < n, long, low);
+        have long: ws.replace(q, y).len() = ws.len() := length_replace(ws, q, y);
+        Lies::mk(eq_subst_l(λ(n: ℕ) => 8 * n < pow(2, 64), long.symm, h.small), λ j low => h.inside(j, eq_subst_l(λ(n: ℕ) => j < n, long, low)), λ j low => {
+            have low: j < ws.len() := eq_subst_l(λ(n: ℕ) => j < n, long, low);
             match eq_dec(j, q) {
                 Inl(e) => {
-                    have here: Bytewise::word(m', 64, 8, (element(Width::w64, p, q)).start) = y := (map_eq(λ(a: Linear) => Bytewise::word(Bytewise::write(m, bytes_of(w), a, x), 64, 8, (element(Width::w64, p, q)).start), _, _, item_is_at(w, p, i))).trans((item_stored(w, m, _, in_its_word(w, i), x, in_word_low(w, i))).trans(map_eq(λ(z: Bits(64)) => Owning::InHeap::with_item(w, z, in_its_word(w, i), x), _, _, h.words(q, below))));
-                    eq_subst_l(λ(j: Nat) => Bytewise::word(m', 64, 8, (element(Width::w64, p, j)).start) = word_at(replace(ws, q, y), j), e.symm, here.trans((word_at_here(ws, q, y, below)).symm))
+                    have here: m'.word(64, 8, (element(Width::w64, p, q)).start) = y := (map_eq(λ(a: Linear) => m.write(bytes_of(w), a, x).word(64, 8, (element(Width::w64, p, q)).start), _, _, item_is_at(w, p, i))).trans((item_stored(w, m, _, in_its_word(w, i), x, in_word_low(w, i))).trans(map_eq(λ(z: Bits(64)) => Owning::InHeap::with_item(w, z, in_its_word(w, i), x), _, _, h.words(q, below))));
+                    eq_subst_l(λ(j: ℕ) => m'.word(64, 8, (element(Width::w64, p, j)).start) = word_at(ws.replace(q, y), j), e.symm, here.trans((word_at_here(ws, q, y, below)).symm))
                 },
-                Inr(no) => (Bytewise::same_word(m', m, 64, 8, _, Bytewise::write_elsewhere(m, bytes_of(w), _, x, element(Width::w64, p, j), λ a in_i in_j => elements_apart(Width::w64, p, q, j, len(ws), below, low, h.small, λ e => no(e.symm), a, item_inside(w, p, i, a, in_i), in_j)))).trans((h.words(j, low)).trans((word_at_other(ws, q, j, y, λ e => no(e))).symm))
+                Inr(no) => (Bytewise::same_word(m', m, 64, 8, _, Bytewise::write_elsewhere(m, bytes_of(w), _, x, element(Width::w64, p, j), λ a in_i in_j => elements_apart(Width::w64, p, q, j, ws.len(), below, low, h.small, λ e => no(e.symm), a, item_inside(w, p, i, a, in_i), in_j)))).trans((h.words(j, low)).trans((word_at_other(ws, q, j, y, λ e => no(e))).symm))
             }
         })
     }

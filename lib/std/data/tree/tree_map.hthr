@@ -17,12 +17,12 @@ import std::tactic::ground;
 struct SummaryMap<K: Compare, V, M: Summary<K, V>> {
     tree: Tree<K, V, M>,
     ordered: ∥InOrder(tree.entries())∥,
-    balanced: ∥Tree::Balanced(tree)∥,
+    balanced: ∥tree.Balanced()∥,
 }
 
 namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
     // From the smallest key to the largest.
-    fn entries(m: SummaryMap<K, V, M>) → List<Pair<K, V>> { m.tree.entries() }
+    fn entries(m: SummaryMap<K, V, M>) → List<K × V> { m.tree.entries() }
 
     fn to_map(m: SummaryMap<K, V, M>) → FinMap<K, V> { FinMap { entries: m.tree.entries(), ordered: m.ordered } }
 
@@ -40,7 +40,7 @@ namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
     fn insert(m: SummaryMap<K, V, M>, k: K, v: V) → SummaryMap<K, V, M> {
         SummaryMap {
             tree: m.tree.insert(k, v),
-            ordered: Squash::mk(Tree::ordered_insert(m.tree, k, v, m.in_order())),
+            ordered: Squash::mk(Tree::ordered_insert(m.tree, k, v, m.in_order)),
             balanced: squash_map(m.balanced, λ b => (Tree::grown_insert(m.tree, k, v, b)).left),
         }
     }
@@ -48,17 +48,17 @@ namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
     fn remove(m: SummaryMap<K, V, M>, k: K) → SummaryMap<K, V, M> {
         SummaryMap {
             tree: m.tree.remove(k),
-            ordered: Squash::mk(Tree::ordered_remove(m.tree, k, m.in_order())),
+            ordered: Squash::mk(Tree::ordered_remove(m.tree, k, m.in_order)),
             balanced: squash_map(m.balanced, λ b => (Tree::shrunk_remove(m.tree, k, b)).left),
         }
     }
 }
 
 // The first entry for a key counts.
-fn SummaryMap::of<K: Compare, V, M: Summary<K, V>>(xs: List<Pair<K, V>>) → SummaryMap<K, V, M> {
+fn SummaryMap::of<K: Compare, V, M: Summary<K, V>>(xs: List<K × V>) → SummaryMap<K, V, M> {
     match xs {
-        Nil => SummaryMap::empty,
-        Cons(e, _) with (rest) => rest.insert(e.fst, e.snd)
+        [] => SummaryMap::empty,
+        [e, .._] with (rest) => rest.insert(e.fst, e.snd)
     }
 }
 
@@ -67,25 +67,25 @@ fn TreeMap<K: Compare, V> → Type { SummaryMap<K, V, Unit> }
 
 fn TreeMap::empty<K: Compare, V> → TreeMap<K, V> { SummaryMap::empty }
 
-fn TreeMap::of<K: Compare, V>(xs: List<Pair<K, V>>) → TreeMap<K, V> { SummaryMap::of(xs) }
+fn TreeMap::of<K: Compare, V>(xs: List<K × V>) → TreeMap<K, V> { SummaryMap::of(xs) }
 
 // What the operations do to the entries.
 namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
-    theorem lookup_entries(m: SummaryMap<K, V, M>, a: K): m.entries().lookup(a) = m.get(a) { Tree::get_eq(m.tree, a, m.in_order()) }
+    theorem lookup_entries(m: SummaryMap<K, V, M>, a: K): m.entries().lookup(a) = m.get(a) { Tree::get_eq(m.tree, a, m.in_order) }
 
-    theorem entries_insert(m: SummaryMap<K, V, M>, k: K, v: V): m.insert(k, v).entries() = m.entries().put(k, v) { Tree::entries_insert(m.tree, k, v, m.in_order()) }
+    theorem entries_insert(m: SummaryMap<K, V, M>, k: K, v: V): m.insert(k, v).entries() = m.entries().put(k, v) { Tree::entries_insert(m.tree, k, v, m.in_order) }
 
-    theorem entries_remove(m: SummaryMap<K, V, M>, k: K): m.remove(k).entries() = m.entries().without(k) { Tree::entries_remove(m.tree, k, m.in_order()) }
+    theorem entries_remove(m: SummaryMap<K, V, M>, k: K): m.remove(k).entries() = m.entries().without(k) { Tree::entries_remove(m.tree, k, m.in_order) }
 
-    theorem entries_of(xs: List<Pair<K, V>>): (of(xs)).entries() = xs.by_key() {
+    theorem entries_of(xs: List<K × V>): (of(xs)).entries() = xs.by_key() {
         match xs {
-            Nil => Refl(),
-            Cons(e, t) with (ih) => Eq::trans(entries_insert(of(t), e.fst, e.snd), by rw(ih))
+            [] => Refl(),
+            [e, ..t] with (ih) => Eq::trans(entries_insert(of(t), e.fst, e.snd), by rw(ih))
         }
     }
 
-    theorem len_entries(m: SummaryMap<K, V, M>): len(m.entries()) = m.size() {
-        Squash::recover_with(squash_map(m.balanced, λ b => Tree::len_entries(m.tree, b)), eq_dec(len(m.entries()), m.size()))
+    theorem len_entries(m: SummaryMap<K, V, M>): m.entries().len() = m.size() {
+        Squash::recover_with(squash_map(m.balanced, λ b => Tree::len_entries(m.tree, b)), eq_dec(m.entries().len(), m.size()))
     }
 }
 
@@ -93,7 +93,7 @@ namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
 namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
     theorem mem_entries(m: SummaryMap<K, V, M>, k: K, v: V): Mem((k, v), m.entries()) ↔ m.get(k) = Some(v) {
         rw(-lookup_entries(m, k));
-        ⟨InOrder::lookup_mem(m.entries(), k, v, m.in_order()), List::mem_of_lookup(m.entries(), k, v)⟩
+        ⟨InOrder::lookup_mem(m.entries(), k, v, m.in_order), List::mem_of_lookup(m.entries(), k, v)⟩
     }
 
     theorem get_empty(k: K): (empty<K, V, M>).get(k) = None { Refl() }
@@ -125,7 +125,7 @@ namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
         FinMap::ext(λ a => by ground(get_to_map(m.remove(k), a), get_remove(m, k, a), FinMap::get_remove(m.to_map(), k, a), get_to_map(m, a)))
     }
 
-    theorem to_map_of(xs: List<Pair<K, V>>): (of(xs)).to_map() = FinMap::of(xs) { FinMap::eq_of_entries(entries_of(xs)) }
+    theorem to_map_of(xs: List<K × V>): (of(xs)).to_map() = FinMap::of(xs) { FinMap::eq_of_entries(entries_of(xs)) }
 
     // The proofs don't count, and neither does the shape of the tree.
     theorem to_map_eq({ m, n: SummaryMap<K, V, M> }, same: ∀ a: K, m.get(a) = n.get(a)): m.to_map() = n.to_map() {
@@ -147,19 +147,19 @@ namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
 // # The entry with the smallest key
 fn List::first<A>(xs: List<A>) → Option<A> {
     match xs {
-        Nil => None,
-        Cons(x, _) => Some(x),
+        [] => None,
+        [x, .._] => Some(x),
     }
 }
 
-theorem List::first_append<A>(xs: List<A>, x: A, ys: List<A>): (append(xs, [x, ..ys])).first() = xs.first().or(Some(x)) {
+theorem List::first_append<A>(xs: List<A>, x: A, ys: List<A>): (xs ++ [x, ..ys]).first() = xs.first().or(Some(x)) {
     match xs {
-        Nil => Refl(),
-        Cons(_, _) => Refl(),
+        [] => Refl(),
+        [_, .._] => Refl(),
     }
 }
 
-fn Tree::first<K, V, M>(t: Tree<K, V, M>) → Option<Pair<K, V>> {
+fn Tree::first<K, V, M>(t: Tree<K, V, M>) → Option<K × V> {
     match t {
         leaf => None,
         node(_, _, _, k, v, _) with (left, _) => left.or(Some((k, v))),
@@ -176,17 +176,17 @@ theorem Tree::first_eq<K, V, M: Summary<K, V>>(t: Tree<K, V, M>): t.first() = t.
     }
 }
 
-theorem List::first_none<A>({ xs: List<A> }, none: xs.first() = None): xs = Nil {
-    match xs generalizing (none) {
-        Nil => Refl(),
-        Cons(x, _) => Option::none_ne_some(x, none, _),
+theorem List::first_none<A>({ xs: List<A> }, none: xs.first() = None): xs = [] {
+    match xs {
+        [] => Refl(),
+        [x, .._] => Option::none_ne_some(x, none, _),
     }
 }
 
-theorem List::first_entry<K: Compare, V>(xs: List<Pair<K, V>>, { k: K }, { v: V }, h: InOrder(xs), first: xs.first() = Some((k, v))): xs.lookup(k) = Some(v) ∧ (∀ a: K, ∀ w: V, xs.lookup(a) = Some(w) → k <= a) {
-    match xs generalizing (h, first) {
-        Nil => Option::none_ne_some((k, v), first, _),
-        Cons(e, t) => {
+theorem List::first_entry<K: Compare, V>(xs: List<K × V>, { k: K }, { v: V }, h: InOrder(xs), first: xs.first() = Some((k, v))): xs.lookup(k) = Some(v) ∧ (∀ a: K, ∀ w: V, xs.lookup(a) = Some(w) → k <= a) {
+    match xs {
+        [] => Option::none_ne_some((k, v), first, _),
+        [e, ..t] => {
             rw(Option::some_inj(e, (k, v), first)) in h;
             rw(Option::some_inj(e, (k, v), first));
             ⟨by ground(K.eq_bit(k, k)), λ a w found => if same: a = k {
@@ -201,7 +201,7 @@ theorem List::first_entry<K: Compare, V>(xs: List<Pair<K, V>>, { k: K }, { v: V 
 }
 
 namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
-    fn first(m: SummaryMap<K, V, M>) → Option<Pair<K, V>> { m.tree.first() }
+    fn first(m: SummaryMap<K, V, M>) → Option<K × V> { m.tree.first() }
 
     theorem first_entry(m: SummaryMap<K, V, M>): m.first() = m.entries().first() { Tree::first_eq(m.tree) }
 
@@ -214,12 +214,12 @@ namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
     theorem get_first({ m: SummaryMap<K, V, M> }, { k: K }, { v: V }, first: m.first() = Some((k, v))): m.get(k) = Some(v) {
         rw(first_entry(m)) in first;
         rw(-lookup_entries(m, k));
-        (List::first_entry(m.entries(), m.in_order(), first)).left
+        (List::first_entry(m.entries(), m.in_order, first)).left
     }
 
     theorem first_least({ m: SummaryMap<K, V, M> }, { k: K }, { v: V }, first: m.first() = Some((k, v)), { a: K }, { w: V }, found: m.get(a) = Some(w)): k <= a {
         rw(first_entry(m)) in first;
         rw(-lookup_entries(m, a)) in found;
-        (List::first_entry(m.entries(), m.in_order(), first)).right(a, w, found)
+        (List::first_entry(m.entries(), m.in_order, first)).right(a, w, found)
     }
 }

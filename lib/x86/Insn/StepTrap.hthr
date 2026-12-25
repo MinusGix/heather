@@ -25,7 +25,7 @@ namespace Instr {
     // The choice under which a breakpoint on the operands is inexact.
     fn trapChoice(x: Instr) → Choice {
         match x {
-            string(s) => if StringInstr::single(s) { Choice::plainTrapsInexact } else { Choice::debugTrapsInexact },
+            string(s) => if s.single() { Choice::plainTrapsInexact } else { Choice::debugTrapsInexact },
             port(_) => Choice::debugTrapsInexact,
             cache(clzero(_, _)) => Choice::debugTrapsInexact,
             state(fxrstor(_, _)) => Choice::debugTrapsInexact,
@@ -128,12 +128,12 @@ namespace Instr {
     // so. A second load of SS, or a cache flush, that stops to let an interrupt in may or may not trap.
     // One that runs again traps once it is done. SDM 3B 20.3.1.4, APM 2 13.1.4, APX 4.2.8.
     fn singleStepTrap(start: Regs, i: Instr) → Sem(Bool) {
-        let before = start.systemFlags.tf;
-        let after = (<- Sem::regs).systemFlags.tf;
-        let restarts = beq((<- Sem::regs).rip, start.rip);
-        let postponed = before && (! after) && beq(start.interruptShadow, InterruptShadow::movSs) && (! start.cr4.fred);
+        let before := start.systemFlags.tf;
+        let after := (<- Sem::regs).systemFlags.tf;
+        let restarts := beq((<- Sem::regs).rip, start.rip);
+        let postponed := before && (! after) && beq(start.interruptShadow, InterruptShadow::movSs) && (! start.cr4.fred);
         if switchedTask(start, (<- Sem::regs), i) { if (<- Sem::quirk(Quirk::taskSwitchEndsStep)) && bne(start.interruptShadow, InterruptShadow::movSs) { Sem::pure(false) } else { Sem::showsBare(Choice::taskEffectsFree) } } else {
-            match control(i) {
+            match i.control() {
                 int => if postponed { Sem::shows(Choice::heldStepTraps) } else { Sem::pure(after) },
                 syscall => if postponed { Sem::shows(Choice::heldStepTraps) } else { Sem::pure(after) },
                 sysenter => Sem::pure(after),
@@ -155,11 +155,11 @@ namespace Instr {
     // does not, but may if it switches tasks or CR4.VME may redirect it. Entries under FRED never do.
     // SDM 3A 8.3.3, 3B 20.4.3, APM 2 13.1.6.
     fn branchStepTrap(start: Regs, i: Instr) → Sem(Bool) {
-        let fred = start.cr4.fred && start.efer.lma;
-        match control(i) {
+        let fred := start.cr4.fred && start.efer.lma;
+        match i.control() {
             near(f) => {
-                let d = if Regs::trapPending(start) { Choice::untakenBranchTrapsIfHeld } else { Choice::untakenBranchTraps };
-                if (<- Branch::taken(f)) { Sem::pure(true) } else { Sem::showsIf(d, Branch::conditional(f)) }
+                let d := if Regs::trapPending(start) { Choice::untakenBranchTrapsIfHeld } else { Choice::untakenBranchTraps };
+                if (<- f.taken()) { Sem::pure(true) } else { Sem::showsIf(d, f.conditional()) }
             },
             farTransfer => singleStepTrap(start, i),
             int1 => singleStepTrap(start, i),
@@ -189,6 +189,6 @@ namespace Instr {
     // With TF set, an MSR write that flips DEBUGCTL.BTF may trap or not.
     fn stepTrap(start: Regs, i: Instr) → Sem(Bool) {
         let now <- Sem::regs;
-        if (! start.systemFlags.tf) && (! now.systemFlags.tf) { Sem::pure(false) } else if writesMsr(i) && bne(now.debug.debugCtl.btf, start.debug.debugCtl.btf) { Sem::anyBool } else if start.debug.debugCtl.btf { branchStepTrap(start, i) } else { singleStepTrap(start, i) }
+        if (! start.systemFlags.tf) && (! now.systemFlags.tf) { Sem::pure(false) } else if i.writesMsr() && bne(now.debug.debugCtl.btf, start.debug.debugCtl.btf) { Sem::anyBool } else if start.debug.debugCtl.btf { branchStepTrap(start, i) } else { singleStepTrap(start, i) }
     }
 }

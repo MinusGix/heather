@@ -1,34 +1,34 @@
 import k0_5_arena;
 
-fn LBL_LOAD_ARENA → Nat { 10 }
+fn LBL_LOAD_ARENA → ℕ { 10 }
 
-fn LBL_ALLOC_NODE → Nat { 11 }
+fn LBL_ALLOC_NODE → ℕ { 11 }
 
-fn LBL_SUBST_LIFT → Nat { 12 }
+fn LBL_SUBST_LIFT → ℕ { 12 }
 
-fn LBL_SUBST2 → Nat { 13 }
+fn LBL_SUBST2 → ℕ { 13 }
 
-fn LBL_MK_VEC → Nat { 15 }
+fn LBL_MK_VEC → ℕ { 15 }
 
-fn LBL_MK_FIN → Nat { 16 }
+fn LBL_MK_FIN → ℕ { 16 }
 
-fn LBL_MK_NTH → Nat { 17 }
+fn LBL_MK_NTH → ℕ { 17 }
 
-fn LBL_WHNF → Nat { 18 }
+fn LBL_WHNF → ℕ { 18 }
 
-fn LBL_LCTX_LOOKUP → Nat { 20 }
+fn LBL_LCTX_LOOKUP → ℕ { 20 }
 
-fn LBL_IS_DEF_EQ_TY → Nat { 26 }
+fn LBL_IS_DEF_EQ_TY → ℕ { 26 }
 
-fn LBL_INFER_SORT → Nat { 30 }
+fn LBL_INFER_SORT → ℕ { 30 }
 
-fn LBL_CHECK → Nat { 31 }
+fn LBL_CHECK → ℕ { 31 }
 
-fn LBL_INFER → Nat { 32 }
+fn LBL_INFER → ℕ { 32 }
 
-fn LBL_INFER_HI → Nat { 33 }
+fn LBL_INFER_HI → ℕ { 33 }
 
-fn LBL_CHECK_DEPS → Nat { 34 }
+fn LBL_CHECK_DEPS → ℕ { 34 }
 
 fn hc_eq(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(1), h_imm(0)) }
 
@@ -38,39 +38,39 @@ fn hc_and(a, b: HExpr) → HExpr { HSelectEq(a, h_imm(0), h_imm(0), b) }
 
 fn hc_or(a, b: HExpr) → HExpr { HSelectEq(a, h_imm(0), b, h_imm(1)) }
 
-fn hc_ctx_load(field: Nat) → HExpr { HLoad(HBin(OpAdd, HVar(0), h_imm(byteOffset(field)))) }
+fn hc_ctx_load(field: ℕ) → HExpr { HLoad(HBin(OpAdd, HVar(0), h_imm(byteOffset(field)))) }
 
-fn hc_ctx_store(field: Nat, val: HExpr) → HCmd { HStore(HBin(OpAdd, HVar(0), h_imm(byteOffset(field))), val) }
+fn hc_ctx_store(field: ℕ, val: HExpr) → HCmd { HStore(HBin(OpAdd, HVar(0), h_imm(byteOffset(field))), val) }
 
-fn hc_load_arena(dst: Nat, nid: HExpr, field: Nat) → HCmd { HCall3(dst, LBL_LOAD_ARENA, HVar(0), nid, h_imm(field)) }
+fn hc_load_arena(dst: ℕ, nid: HExpr, field: ℕ) → HCmd { HCall3(dst, LBL_LOAD_ARENA, HVar(0), nid, h_imm(field)) }
 
-fn hc_alloc_node(dst: Nat, tag, aux, c0, c1, c2, c3: HExpr) → HCmd { HSeq(hc_ctx_store(20, c0), HSeq(hc_ctx_store(21, c1), HSeq(hc_ctx_store(22, c2), HSeq(hc_ctx_store(23, c3), HCall3(dst, LBL_ALLOC_NODE, HVar(0), tag, aux))))) }
+fn hc_alloc_node(dst: ℕ, tag, aux, c0, c1, c2, c3: HExpr) → HCmd { HSeq(hc_ctx_store(20, c0), HSeq(hc_ctx_store(21, c1), HSeq(hc_ctx_store(22, c2), HSeq(hc_ctx_store(23, c3), HCall3(dst, LBL_ALLOC_NODE, HVar(0), tag, aux))))) }
 
-fn hc_alloc0(dst, tag: Nat, aux: HExpr) → HCmd { hc_alloc_node(dst, h_imm(tag), aux, h_imm(0), h_imm(0), h_imm(0), h_imm(0)) }
+fn hc_alloc0(dst, tag: ℕ, aux: HExpr) → HCmd { hc_alloc_node(dst, h_imm(tag), aux, h_imm(0), h_imm(0), h_imm(0), h_imm(0)) }
 
-fn hc_alloc1(dst, tag: Nat, c0: HExpr) → HCmd { hc_alloc_node(dst, h_imm(tag), h_imm(0), c0, h_imm(0), h_imm(0), h_imm(0)) }
+fn hc_alloc1(dst, tag: ℕ, c0: HExpr) → HCmd { hc_alloc_node(dst, h_imm(tag), h_imm(0), c0, h_imm(0), h_imm(0), h_imm(0)) }
 
-fn hc_alloc2(dst, tag: Nat, c0, c1: HExpr) → HCmd { hc_alloc_node(dst, h_imm(tag), h_imm(0), c0, c1, h_imm(0), h_imm(0)) }
+fn hc_alloc2(dst, tag: ℕ, c0, c1: HExpr) → HCmd { hc_alloc_node(dst, h_imm(tag), h_imm(0), c0, c1, h_imm(0), h_imm(0)) }
 
-fn hc_alloc3(dst, tag: Nat, c0, c1, c2: HExpr) → HCmd { hc_alloc_node(dst, h_imm(tag), h_imm(0), c0, c1, c2, h_imm(0)) }
+fn hc_alloc3(dst, tag: ℕ, c0, c1, c2: HExpr) → HCmd { hc_alloc_node(dst, h_imm(tag), h_imm(0), c0, c1, c2, h_imm(0)) }
 
-fn hc_alloc4(dst, tag: Nat, c0, c1, c2, c3: HExpr) → HCmd { hc_alloc_node(dst, h_imm(tag), h_imm(0), c0, c1, c2, c3) }
+fn hc_alloc4(dst, tag: ℕ, c0, c1, c2, c3: HExpr) → HCmd { hc_alloc_node(dst, h_imm(tag), h_imm(0), c0, c1, c2, c3) }
 
-fn hc_subst_at(dst: Nat, e, depth, val: HExpr) → HCmd { HSeq(hc_ctx_store(24, h_imm(0)), HCall4(dst, LBL_SUBST_LIFT, HVar(0), e, depth, val)) }
+fn hc_subst_at(dst: ℕ, e, depth, val: HExpr) → HCmd { HSeq(hc_ctx_store(24, h_imm(0)), HCall4(dst, LBL_SUBST_LIFT, HVar(0), e, depth, val)) }
 
-fn hc_subst0(dst: Nat, e, val: HExpr) → HCmd { hc_subst_at(dst, e, h_imm(0), val) }
+fn hc_subst0(dst: ℕ, e, val: HExpr) → HCmd { hc_subst_at(dst, e, h_imm(0), val) }
 
-fn hc_lift(dst: Nat, e, cutoff, amt: HExpr) → HCmd { HSeq(hc_ctx_store(24, h_imm(1)), HCall4(dst, LBL_SUBST_LIFT, HVar(0), e, cutoff, amt)) }
+fn hc_lift(dst: ℕ, e, cutoff, amt: HExpr) → HCmd { HSeq(hc_ctx_store(24, h_imm(1)), HCall4(dst, LBL_SUBST_LIFT, HVar(0), e, cutoff, amt)) }
 
-fn hc_mk_nth(dst: Nat, lvl, elem, len, cs, idx: HExpr) → HCmd { HSeq(hc_ctx_store(24, cs), HSeq(hc_ctx_store(25, idx), HCall4(dst, LBL_MK_NTH, HVar(0), lvl, elem, len))) }
+fn hc_mk_nth(dst: ℕ, lvl, elem, len, cs, idx: HExpr) → HCmd { HSeq(hc_ctx_store(24, cs), HSeq(hc_ctx_store(25, idx), HCall4(dst, LBL_MK_NTH, HVar(0), lvl, elem, len))) }
 
 fn hc_all_ones → HExpr { HBin(OpSub, h_imm(0), h_imm(1)) }
 
 fn hc_if_ok(body: HCmd) → HCmd { HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)), body, HNop) }
 
-fn hc_spend_fuel(ok_v: Nat) → HCmd { HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)), HIfNz(hc_lt(h_imm(0), hc_ctx_load(8)), HSeq(hc_ctx_store(8, HBin(OpSub, hc_ctx_load(8), h_imm(1))), HSet(ok_v, h_imm(1))), HSeq(hc_ctx_store(7, h_imm(1)), HSet(ok_v, h_imm(0)))), HSet(ok_v, h_imm(0))) }
+fn hc_spend_fuel(ok_v: ℕ) → HCmd { HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)), HIfNz(hc_lt(h_imm(0), hc_ctx_load(8)), HSeq(hc_ctx_store(8, HBin(OpSub, hc_ctx_load(8), h_imm(1))), HSet(ok_v, h_imm(1))), HSeq(hc_ctx_store(7, h_imm(1)), HSet(ok_v, h_imm(0)))), HSet(ok_v, h_imm(0))) }
 
-fn hc_depth_enter(ok_v: Nat) → HCmd { HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)), HIfNz(hc_lt(hc_ctx_load(9), hc_ctx_load(10)), HSeq(hc_ctx_store(9, HBin(OpAdd, hc_ctx_load(9), h_imm(1))), HSet(ok_v, h_imm(1))), HSeq(hc_ctx_store(7, h_imm(4)), HSet(ok_v, h_imm(0)))), HSet(ok_v, h_imm(0))) }
+fn hc_depth_enter(ok_v: ℕ) → HCmd { HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)), HIfNz(hc_lt(hc_ctx_load(9), hc_ctx_load(10)), HSeq(hc_ctx_store(9, HBin(OpAdd, hc_ctx_load(9), h_imm(1))), HSet(ok_v, h_imm(1))), HSeq(hc_ctx_store(7, h_imm(4)), HSet(ok_v, h_imm(0)))), HSet(ok_v, h_imm(0))) }
 
 fn hc_depth_exit → HCmd { hc_ctx_store(9, HBin(OpSub, hc_ctx_load(9), h_imm(1))) }
 
@@ -78,25 +78,25 @@ fn hc_lctx_push(ty_e: HExpr) → HCmd { HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)), H
 
 fn hc_lctx_pop → HCmd { hc_ctx_store(13, HBin(OpSub, hc_ctx_load(13), h_imm(1))) }
 
-fn hc_whnf(dst: Nat, e: HExpr, unfold_delta: Nat) → HCmd { HCall3(dst, LBL_WHNF, HVar(0), e, h_imm(unfold_delta)) }
+fn hc_whnf(dst: ℕ, e: HExpr, unfold_delta: ℕ) → HCmd { HCall3(dst, LBL_WHNF, HVar(0), e, h_imm(unfold_delta)) }
 
-fn hc_eq_ty(dst: Nat, a, b: HExpr) → HCmd { HCall3(dst, LBL_IS_DEF_EQ_TY, HVar(0), a, b) }
+fn hc_eq_ty(dst: ℕ, a, b: HExpr) → HCmd { HCall3(dst, LBL_IS_DEF_EQ_TY, HVar(0), a, b) }
 
-fn hc_infer(dst: Nat, e: HExpr) → HCmd { HCall2(dst, LBL_INFER, HVar(0), e) }
+fn hc_infer(dst: ℕ, e: HExpr) → HCmd { HCall2(dst, LBL_INFER, HVar(0), e) }
 
-fn k0_5_ep_cap → Nat { ((10 * (10 * 10)) * (10 * (10 * 10))) * ((10 * (10 * 10)) * (10 * (10 * 10))) }
+fn k0_5_ep_cap → ℕ { ((10 * (10 * 10)) * (10 * (10 * 10))) * ((10 * (10 * 10)) * (10 * (10 * 10))) }
 
-fn hc_infer_sort(dst: Nat, e: HExpr) → HCmd { HCall2(dst, LBL_INFER_SORT, HVar(0), e) }
+fn hc_infer_sort(dst: ℕ, e: HExpr) → HCmd { HCall2(dst, LBL_INFER_SORT, HVar(0), e) }
 
-fn hc_check(dst: Nat, e, exp: HExpr) → HCmd { HCall3(dst, LBL_CHECK, HVar(0), e, exp) }
+fn hc_check(dst: ℕ, e, exp: HExpr) → HCmd { HCall3(dst, LBL_CHECK, HVar(0), e, exp) }
 
 fn hc_type_err → HCmd { hc_ctx_store(7, h_imm(5)) }
 
-fn hc_subst2(dst: Nat, e, v1, v0: HExpr) → HCmd { HCall4(dst, LBL_SUBST2, HVar(0), e, v1, v0) }
+fn hc_subst2(dst: ℕ, e, v1, v0: HExpr) → HCmd { HCall4(dst, LBL_SUBST2, HVar(0), e, v1, v0) }
 
-fn hc_mk_vec(dst: Nat, lvl, elem, len: HExpr) → HCmd { HCall4(dst, LBL_MK_VEC, HVar(0), lvl, elem, len) }
+fn hc_mk_vec(dst: ℕ, lvl, elem, len: HExpr) → HCmd { HCall4(dst, LBL_MK_VEC, HVar(0), lvl, elem, len) }
 
-fn hc_mk_fin(dst: Nat, len: HExpr) → HCmd { HCall2(dst, LBL_MK_FIN, HVar(0), len) }
+fn hc_mk_fin(dst: ℕ, len: HExpr) → HCmd { HCall2(dst, LBL_MK_FIN, HVar(0), len) }
 
 fn infer_sort_hbody → HCmd { HSeq(HSet(2, h_imm(0)), HSeq(hc_infer(3, HVar(1)), hc_if_ok(HSeq(hc_whnf(3, HVar(3), 1), hc_if_ok(HSeq(hc_load_arena(2, HVar(3), 0), HIfNz(hc_eq(HVar(2), h_imm(2)), hc_load_arena(2, HVar(3), 1), HSeq(hc_type_err, HSet(2, h_imm(0)))))))))) }
 
@@ -138,15 +138,15 @@ fn infer_hi_hbody_of(b25, b31, b33, b35, b38: HCmd) → HCmd { HSeq(HSet(3, h_im
 
 fn infer_hi_hbody → HCmd { infer_hi_hbody_of(infer_25_30_h, infer_31_32_h, infer_33_34_w_wf_h_of(infer_33_elimw_h, infer_34_elimwf_h), infer_35_37_intro_h, HIfNz(hc_eq(HVar(2), h_imm(38)), infer_38_case_h, infer_39_elimnat_h)) }
 
-fn hc_deps_push_child(child_field: Nat) → HCmd { HSeq(hc_load_arena(7, HVar(4), child_field), HSeq(HSet(8, HLoad(HBin(OpAdd, hc_ctx_load(16), HShiftImm(OpShl, HVar(7), 3)))), HIfNz(hc_eq(HVar(8), HVar(5)), HNop, HSeq(HStore(HBin(OpAdd, hc_ctx_load(16), HShiftImm(OpShl, HVar(7), 3)), HVar(5)), HIfNz(hc_lt(HVar(3), hc_ctx_load(6)), HSeq(HStore(HBin(OpAdd, hc_ctx_load(5), HShiftImm(OpShl, HVar(3), 3)), HVar(7)), HSet(3, HBin(OpAdd, HVar(3), h_imm(1)))), hc_ctx_store(7, h_imm(3))))))) }
+fn hc_deps_push_child(child_field: ℕ) → HCmd { HSeq(hc_load_arena(7, HVar(4), child_field), HSeq(HSet(8, HLoad(HBin(OpAdd, hc_ctx_load(16), HShiftImm(OpShl, HVar(7), 3)))), HIfNz(hc_eq(HVar(8), HVar(5)), HNop, HSeq(HStore(HBin(OpAdd, hc_ctx_load(16), HShiftImm(OpShl, HVar(7), 3)), HVar(5)), HIfNz(hc_lt(HVar(3), hc_ctx_load(6)), HSeq(HStore(HBin(OpAdd, hc_ctx_load(5), HShiftImm(OpShl, HVar(3), 3)), HVar(7)), HSet(3, HBin(OpAdd, HVar(3), h_imm(1)))), hc_ctx_store(7, h_imm(3))))))) }
 
 fn check_deps_step_h → HCmd { HSeq(HSet(3, HBin(OpSub, HVar(3), h_imm(1))), HSeq(HSet(4, HLoad(HBin(OpAdd, hc_ctx_load(5), HShiftImm(OpShl, HVar(3), 3)))), HSeq(hc_load_arena(7, HVar(4), 0), HIfNz(hc_eq(HVar(7), h_imm(1)), HSeq(hc_load_arena(7, HVar(4), 1), HIfNz(hc_lt(HVar(7), HVar(2)), HSeq(HSet(8, HLoad(HBin(OpAdd, hc_ctx_load(11), HShiftImm(OpShl, HVar(7), 3)))), HIfNz(HBin(OpAdd, HVar(8), h_imm(1)), HNop, HSet(6, HSelectEq(HVar(6), h_imm(0), h_imm(1), HVar(6))))), HSeq(HSet(6, h_imm(2)), HSet(3, h_imm(0))))), HIfNz(hc_lt(h_imm(9), HVar(7)), HSeq(hc_deps_push_child(2), HSeq(hc_load_arena(7, HVar(4), 0), HSeq(HIfNz(hc_lt(h_imm(14), HVar(7)), hc_deps_push_child(3), HNop), HSeq(hc_load_arena(7, HVar(4), 0), HSeq(HIfNz(hc_lt(h_imm(26), HVar(7)), hc_deps_push_child(4), HNop), HSeq(hc_load_arena(7, HVar(4), 0), HIfNz(hc_lt(h_imm(34), HVar(7)), hc_deps_push_child(5), HNop))))))), HNop))))) }
 
 fn check_deps_hbody → HCmd { HSeq(HSet(3, h_imm(0)), HSeq(HSet(6, h_imm(0)), HSeq(HSet(5, hc_ctx_load(19)), HIfNz(hc_lt(HVar(1), hc_ctx_load(1)), HSeq(HSet(8, HLoad(HBin(OpAdd, hc_ctx_load(16), HShiftImm(OpShl, HVar(1), 3)))), HSeq(HIfNz(hc_eq(HVar(8), HVar(5)), HNop, HSeq(HStore(HBin(OpAdd, hc_ctx_load(16), HShiftImm(OpShl, HVar(1), 3)), HVar(5)), HIfNz(hc_lt(h_imm(0), hc_ctx_load(6)), HSeq(HStore(hc_ctx_load(5), HVar(1)), HSet(3, h_imm(1))), hc_ctx_store(7, h_imm(3))))), HSeq(HWhileNz(hc_and(HVar(3), hc_eq(hc_ctx_load(7), h_imm(0))), check_deps_step_h), HIfNz(hc_ctx_load(7), HSet(6, HSelectEq(HVar(6), h_imm(0), h_imm(1), HVar(6))), HNop)))), HSet(6, h_imm(2)))))) }
 
-fn hc_inc_summary(idx: Nat) → HCmd { HStore(HBin(OpAdd, hc_ctx_load(17), h_imm(byteOffset(idx))), HBin(OpAdd, HLoad(HBin(OpAdd, hc_ctx_load(17), h_imm(byteOffset(idx)))), h_imm(1))) }
+fn hc_inc_summary(idx: ℕ) → HCmd { HStore(HBin(OpAdd, hc_ctx_load(17), h_imm(byteOffset(idx))), HBin(OpAdd, HLoad(HBin(OpAdd, hc_ctx_load(17), h_imm(byteOffset(idx)))), h_imm(1))) }
 
-fn hc_store_decl_slot(ctx_field: Nat, idx_e, val_e: HExpr) → HCmd { HStore(HBin(OpAdd, hc_ctx_load(ctx_field), HShiftImm(OpShl, idx_e, 3)), val_e) }
+fn hc_store_decl_slot(ctx_field: ℕ, idx_e, val_e: HExpr) → HCmd { HStore(HBin(OpAdd, hc_ctx_load(ctx_field), HShiftImm(OpShl, idx_e, 3)), val_e) }
 
 fn check_env_one_decl_h → HCmd { HSeq(HSet(7, HBin(OpMul, HVar(3), h_imm(3))), HSeq(HSet(5, HLoad(HBin(OpAdd, hc_ctx_load(14), HShiftImm(OpShl, HVar(7), 3)))), HSeq(HSet(6, HLoad(HBin(OpAdd, hc_ctx_load(14), HShiftImm(OpShl, HBin(OpAdd, HVar(7), h_imm(1)), 3)))), HSeq(hc_store_decl_slot(11, HVar(3), hc_all_ones), HSeq(hc_store_decl_slot(3, HVar(3), hc_all_ones), HSeq(hc_ctx_store(19, HBin(OpAdd, hc_ctx_load(19), h_imm(1))), HSeq(hc_ctx_store(7, h_imm(0)), HSeq(HCall3(8, LBL_CHECK_DEPS, HVar(0), HVar(5), HVar(3)), HSeq(HIfNz(HBin(OpAdd, HVar(6), h_imm(1)), HSeq(HCall3(11, LBL_CHECK_DEPS, HVar(0), HVar(6), HVar(3)), HSet(8, HSelectLt(HVar(8), HVar(11), HVar(11), HVar(8)))), HNop), HSeq(HIfNz(hc_eq(HVar(8), h_imm(2)), HSeq(HSet(9, h_imm(4)), hc_inc_summary(4)), HIfNz(hc_eq(HVar(8), h_imm(1)), HSeq(HSet(9, h_imm(3)), hc_inc_summary(3)), HIfNz(hc_and(hc_eq(HBin(OpAdd, HVar(6), h_imm(1)), h_imm(0)), hc_eq(HVar(2), h_imm(0))), HSeq(HSet(9, h_imm(4)), hc_inc_summary(4)), HSeq(hc_ctx_store(7, h_imm(0)), HSeq(hc_ctx_store(1, HVar(10)), HSeq(hc_ctx_store(8, HVar(1)), HSeq(hc_ctx_store(18, HShiftImm(OpShl, HVar(1), 6)), HSeq(hc_ctx_store(9, h_imm(0)), HSeq(hc_ctx_store(13, h_imm(0)), HSeq(HSet(11, hc_lctx_word(h_imm(4097))), HSeq(HIfNz(hc_lt(HVar(11), h_imm(k0_5_ep_cap)), HSeq(HSet(11, HBin(OpAdd, HVar(11), h_imm(1))), HSeq(hc_lctx_store(h_imm(4096), HBin(OpAdd, HVar(3), h_imm(1))), HSeq(hc_lctx_store(h_imm(4097), HVar(11)), HSeq(hc_lctx_store(h_imm(4098), h_imm(0)), hc_lctx_store(h_imm(4355), HVar(11)))))), hc_lctx_store(h_imm(4096), h_imm(0))), HSeq(hc_infer_sort(11, HVar(5)), HSeq(hc_if_ok(HIfNz(HBin(OpAdd, HVar(6), h_imm(1)), hc_check(11, HVar(6), HVar(5)), HNop)), HIfNz(hc_ctx_load(7), HIfNz(hc_lt(hc_ctx_load(7), h_imm(5)), HSeq(HSet(9, h_imm(2)), hc_inc_summary(2)), HSeq(HSet(9, h_imm(4)), hc_inc_summary(4))), HSeq(hc_store_decl_slot(11, HVar(3), HVar(5)), HSeq(hc_store_decl_slot(3, HVar(3), HVar(6)), HIfNz(HBin(OpAdd, HVar(6), h_imm(1)), HSeq(HSet(9, h_imm(0)), hc_inc_summary(0)), HSeq(HSet(9, h_imm(1)), hc_inc_summary(1))))))))))))))))))), HSeq(HStore(HBin(OpAdd, hc_ctx_load(14), HShiftImm(OpShl, HBin(OpAdd, HVar(7), h_imm(2)), 3)), HVar(9)), HSeq(HSet(3, HBin(OpAdd, HVar(3), h_imm(1))), hc_ctx_store(4, HVar(3)))))))))))))) }
 
@@ -166,86 +166,86 @@ fn check_deps_fcmd → FCmd { compile_hfn_body(3, check_deps_hbody, HVar(6)) }
 
 fn check_env_fcmd → FCmd { compile_hfn_body(3, check_env_hbody, HVar(11)) }
 
-theorem checkReturn: compile_hexpr(HVar(3), 0) == FReload(S0, 3) { Refl() }
+theorem checkReturn: compile_hexpr(HVar(3), 0) = FReload(S0, 3) { Refl() }
 
-fn LBL_CHECK_ENV → Nat { 35 }
+fn LBL_CHECK_ENV → ℕ { 35 }
 
-fn checkGroup(a, b, c, d, e, f: FCmd, start: Prog, lo: Nat) → Compiled {
-    let r0 = compile_c0_fn(start, LBL_INFER_SORT, lo, 4, a);
-    let r1 = compile_c0_fn(r0.prog, LBL_CHECK, r0.next_lbl, 5, b);
-    let r2 = compile_c0_fn(r1.prog, LBL_INFER, r1.next_lbl, 12, c);
-    let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d);
-    let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e);
+fn checkGroup(a, b, c, d, e, f: FCmd, start: Prog, lo: ℕ) → Compiled {
+    let r0 := compile_c0_fn(start, LBL_INFER_SORT, lo, 4, a);
+    let r1 := compile_c0_fn(r0.prog, LBL_CHECK, r0.next_lbl, 5, b);
+    let r2 := compile_c0_fn(r1.prog, LBL_INFER, r1.next_lbl, 12, c);
+    let r3 := compile_c0_fn(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d);
+    let r4 := compile_c0_fn(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e);
     compile_c0_fn(r4.prog, LBL_CHECK_ENV, r4.next_lbl, 12, f)
 }
 
-fn compile_k0_5_check(start: Prog, lo: Nat) → Compiled { checkGroup(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, start, lo) }
+fn compile_k0_5_check(start: Prog, lo: ℕ) → Compiled { checkGroup(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, start, lo) }
 
-fn checkSize(a, b, c, d, e, f: FCmd) → Nat { (((((0 + (27 + fcmd_len(a))) + (27 + fcmd_len(b))) + (27 + fcmd_len(c))) + (27 + fcmd_len(d))) + (27 + fcmd_len(e))) + (27 + fcmd_len(f)) }
+fn checkSize(a, b, c, d, e, f: FCmd) → ℕ { (((((0 + (27 + fcmd_len(a))) + (27 + fcmd_len(b))) + (27 + fcmd_len(c))) + (27 + fcmd_len(d))) + (27 + fcmd_len(e))) + (27 + fcmd_len(f)) }
 
-fn k0_5_check_size → Nat { checkSize(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd) }
+fn k0_5_check_size → ℕ { checkSize(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd) }
 
-theorem len_chk_0_le: (27 + fcmd_len(infer_sort_fcmd)) + 1572 == 2048 { Refl() }
+theorem len_chk_0_le: (27 + fcmd_len(infer_sort_fcmd)) + 1572 = 2048 { Refl() }
 
-theorem len_chk_1_le: (27 + fcmd_len(check_fcmd)) + 1681 == 2048 { Refl() }
+theorem len_chk_1_le: (27 + fcmd_len(check_fcmd)) + 1681 = 2048 { Refl() }
 
-theorem len_chk_2_le: (27 + fcmd_len(infer_fcmd)) + 13248 == 32768 { Refl() }
+theorem len_chk_2_le: (27 + fcmd_len(infer_fcmd)) + 13248 = 32768 { Refl() }
 
-theorem len_chk_3_le: (27 + fcmd_len(infer_hi_fcmd)) + 29049 == 65536 { Refl() }
+theorem len_chk_3_le: (27 + fcmd_len(infer_hi_fcmd)) + 29049 = 65536 { Refl() }
 
-theorem len_chk_4_le: (27 + fcmd_len(check_deps_fcmd)) + 4608 == 8192 { Refl() }
+theorem len_chk_4_le: (27 + fcmd_len(check_deps_fcmd)) + 4608 = 8192 { Refl() }
 
-theorem len_chk_5_le: (27 + fcmd_len(check_env_fcmd)) + 3886 == 8192 { Refl() }
+theorem len_chk_5_le: (27 + fcmd_len(check_env_fcmd)) + 3886 = 8192 { Refl() }
 
-struct CheckSizeBound(a, b, c, d, e, f: FCmd, gap, limit: Nat) {
-    bound: limit == checkSize(a, b, c, d, e, f) + gap,
+struct CheckSizeBound(a, b, c, d, e, f: FCmd, gap, limit: ℕ) {
+    bound: limit = checkSize(a, b, c, d, e, f) + gap,
 }
 
 theorem k0_5_check_size_le: CheckSizeBound(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, 66332, 131072) { @CheckSizeBound::mk(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, 66332, 131072, Refl()) }
 
-struct CheckFits(a, b, c, d, e, f: FCmd, start: Prog, lo: Nat) {
+struct CheckFits(a, b, c, d, e, f: FCmd, start: Prog, lo: ℕ) {
     ok: FitsProgram(checkGroup(a, b, c, d, e, f, start, lo).prog)
 }
 
-theorem checkGroup_fits(a, b, c, d, e, f: FCmd, start: Prog, lo: Nat, h: FitsProgram(start)): CheckFits(a, b, c, d, e, f, start, lo) {
-    let r0 = compile_c0_fn(start, LBL_INFER_SORT, lo, 4, a);
-    let r1 = compile_c0_fn(r0.prog, LBL_CHECK, r0.next_lbl, 5, b);
-    let r2 = compile_c0_fn(r1.prog, LBL_INFER, r1.next_lbl, 12, c);
-    let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d);
-    let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e);
+theorem checkGroup_fits(a, b, c, d, e, f: FCmd, start: Prog, lo: ℕ, h: FitsProgram(start)): CheckFits(a, b, c, d, e, f, start, lo) {
+    let r0 := compile_c0_fn(start, LBL_INFER_SORT, lo, 4, a);
+    let r1 := compile_c0_fn(r0.prog, LBL_CHECK, r0.next_lbl, 5, b);
+    let r2 := compile_c0_fn(r1.prog, LBL_INFER, r1.next_lbl, 12, c);
+    let r3 := compile_c0_fn(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d);
+    let r4 := compile_c0_fn(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e);
     CheckFits::mk(compile_c0_fn_fits(r4.prog, LBL_CHECK_ENV, r4.next_lbl, 12, f, compile_c0_fn_fits(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e, compile_c0_fn_fits(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d, compile_c0_fn_fits(r1.prog, LBL_INFER, r1.next_lbl, 12, c, compile_c0_fn_fits(r0.prog, LBL_CHECK, r0.next_lbl, 5, b, compile_c0_fn_fits(start, LBL_INFER_SORT, lo, 4, a, h)))))))
 }
 
-theorem compile_k0_5_check_fits(start: Prog, lo: Nat, h: FitsProgram(start)): CheckFits(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, start, lo) { checkGroup_fits(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, start, lo, h) }
+theorem compile_k0_5_check_fits(start: Prog, lo: ℕ, h: FitsProgram(start)): CheckFits(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, start, lo) { checkGroup_fits(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, start, lo, h) }
 
-theorem c0AddSize(x, y, k, base, prev: Nat, h: x == 1 + (13 + (k + (13 + y))), g: y == base + prev): x == base + (prev + (27 + k)) = omega();
+theorem c0AddSize(x, y, k, base, prev: ℕ, h: x = 1 + (13 + (k + (13 + y))), g: y = base + prev): x = base + (prev + (27 + k)) { omega() }
 
-theorem c0Bytes(p: Prog, l, n, k: Nat, c: FCmd, base, prev: Nat, h: prog_len(p) == base + prev): prog_len(compile_c0_fn(p, l, n, k, c).prog) == base + (prev + (27 + fcmd_len(c))) { c0AddSize(prog_len(compile_c0_fn(p, l, n, k, c).prog), prog_len(p), fcmd_len(c), base, prev, frameBytes(p, l, n, AllocFrame(byteOffset(k)), FreeFrame(byteOffset(k)), c), h) }
+theorem c0Bytes(p: Prog, l, n, k: ℕ, c: FCmd, base, prev: ℕ, h: prog_len(p) = base + prev): prog_len(compile_c0_fn(p, l, n, k, c).prog) = base + (prev + (27 + fcmd_len(c))) { c0AddSize(prog_len(compile_c0_fn(p, l, n, k, c).prog), prog_len(p), fcmd_len(c), base, prev, frameBytes(p, l, n, AllocFrame(byteOffset(k)), FreeFrame(byteOffset(k)), c), h) }
 
-struct CheckBytes(a, b, c, d, e, f: FCmd, start: Prog, lo, base: Nat) {
-    size: prog_len(checkGroup(a, b, c, d, e, f, start, lo).prog) == base + checkSize(a, b, c, d, e, f),
+struct CheckBytes(a, b, c, d, e, f: FCmd, start: Prog, lo, base: ℕ) {
+    size: prog_len(checkGroup(a, b, c, d, e, f, start, lo).prog) = base + checkSize(a, b, c, d, e, f),
 }
 
-theorem checkBase(x, y: Nat, h: x == y): x == y + 0 = omega();
+theorem checkBase(x, y: ℕ, h: x = y): x = y + 0 { omega() }
 
-theorem checkGroupBytes(a, b, c, d, e, f: FCmd, start: Prog, lo, base: Nat, h: prog_len(start) == base): CheckBytes(a, b, c, d, e, f, start, lo, base) {
-    let r0 = compile_c0_fn(start, LBL_INFER_SORT, lo, 4, a);
-    let h0 = c0Bytes(start, LBL_INFER_SORT, lo, 4, a, base, 0, checkBase(prog_len(start), base, h));
-    let s0 = 0 + (27 + fcmd_len(a));
-    let r1 = compile_c0_fn(r0.prog, LBL_CHECK, r0.next_lbl, 5, b);
-    let h1 = c0Bytes(r0.prog, LBL_CHECK, r0.next_lbl, 5, b, base, s0, h0);
-    let s1 = s0 + (27 + fcmd_len(b));
-    let r2 = compile_c0_fn(r1.prog, LBL_INFER, r1.next_lbl, 12, c);
-    let h2 = c0Bytes(r1.prog, LBL_INFER, r1.next_lbl, 12, c, base, s1, h1);
-    let s2 = s1 + (27 + fcmd_len(c));
-    let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d);
-    let h3 = c0Bytes(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d, base, s2, h2);
-    let s3 = s2 + (27 + fcmd_len(d));
-    let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e);
-    let h4 = c0Bytes(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e, base, s3, h3);
-    let s4 = s3 + (27 + fcmd_len(e));
-    let h5 = c0Bytes(r4.prog, LBL_CHECK_ENV, r4.next_lbl, 12, f, base, s4, h4);
+theorem checkGroupBytes(a, b, c, d, e, f: FCmd, start: Prog, lo, base: ℕ, h: prog_len(start) = base): CheckBytes(a, b, c, d, e, f, start, lo, base) {
+    let r0 := compile_c0_fn(start, LBL_INFER_SORT, lo, 4, a);
+    let h0 := c0Bytes(start, LBL_INFER_SORT, lo, 4, a, base, 0, checkBase(prog_len(start), base, h));
+    let s0 := 0 + (27 + fcmd_len(a));
+    let r1 := compile_c0_fn(r0.prog, LBL_CHECK, r0.next_lbl, 5, b);
+    let h1 := c0Bytes(r0.prog, LBL_CHECK, r0.next_lbl, 5, b, base, s0, h0);
+    let s1 := s0 + (27 + fcmd_len(b));
+    let r2 := compile_c0_fn(r1.prog, LBL_INFER, r1.next_lbl, 12, c);
+    let h2 := c0Bytes(r1.prog, LBL_INFER, r1.next_lbl, 12, c, base, s1, h1);
+    let s2 := s1 + (27 + fcmd_len(c));
+    let r3 := compile_c0_fn(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d);
+    let h3 := c0Bytes(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d, base, s2, h2);
+    let s3 := s2 + (27 + fcmd_len(d));
+    let r4 := compile_c0_fn(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e);
+    let h4 := c0Bytes(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e, base, s3, h3);
+    let s4 := s3 + (27 + fcmd_len(e));
+    let h5 := c0Bytes(r4.prog, LBL_CHECK_ENV, r4.next_lbl, 12, f, base, s4, h4);
     CheckBytes::mk(h5)
 }
 
-theorem prog_len_compile_k0_5_check(start: Prog, lo, base: Nat, h: prog_len(start) == base): CheckBytes(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, start, lo, base) { checkGroupBytes(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, start, lo, base, h) }
+theorem prog_len_compile_k0_5_check(start: Prog, lo, base: ℕ, h: prog_len(start) = base): CheckBytes(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, start, lo, base) { checkGroupBytes(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, start, lo, base, h) }

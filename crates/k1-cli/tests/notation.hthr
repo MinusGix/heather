@@ -62,9 +62,9 @@ theorem three_terms<K: CommRing>(f: Nat → K): ∑ i < 3, f(i) ≈ f(0) + f(1) 
 theorem same_sum<K: CommRing>(f: Nat → K, n: Nat): ∑ i < n, f(i) ≈ K.sum(n, λ i _ => f(i)) { K.refl(_) }
 
 // A term knows that its number is below the bound.
-fn all_added<K: Semiring>(xs: List<K>) → K { ∑ i < len(xs), xs[i] }
+fn all_added<K: Semiring>(xs: List<K>) → K { ∑ i < xs.len(), xs[i] }
 
-fn all_multiplied<K: Semiring>(xs: List<K>) → K { ∏ i < len(xs), xs[i] }
+fn all_multiplied<K: Semiring>(xs: List<K>) → K { ∏ i < xs.len(), xs[i] }
 
 theorem three_numbers: (all_added([1, 2, 4]), all_multiplied([1, 2, 4])) = (7, 8) { Refl() }
 
@@ -208,7 +208,7 @@ section<K: CommRing>({ m, n: ℕ }) {
 }
 
 // An element of a list takes the proof, so the term has to say what there is outside.
-fn list_total<K: Semiring>(xs: List<K>) → K { ∑ i < len(xs), if i < len(xs) { xs[i] } else { 0 } }
+fn list_total<K: Semiring>(xs: List<K>) → K { ∑ i < xs.len(), if i < xs.len() { xs[i] } else { 0 } }
 
 theorem list_total_one<K: CommRing>(x: K): list_total([x]) ≈ x {
     rw(list_total);

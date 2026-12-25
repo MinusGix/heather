@@ -34,13 +34,14 @@ import x86::Virt::Vmx::Apic;
 import x86::Virt::Vmx::Exit;
 import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Report;
+import x86::Init::Basic::{ List::map };
 
 namespace ControlReg {
     // SDM 3C 26.8.
     fn checkFixed(cr0Bits, v: Bits(64), z: ControlReg) → Sem(Unit) {
         match z {
-            cr0 => { Fault::gpIf(! AllowedBits::admits(VmxSupport::cr0((<- Sem::cpu).vmx), cr0Bits, v)) },
-            cr4 => { Fault::gpIf(! AllowedBits::admits(VmxSupport::cr4((<- Sem::cpu).vmx), Masks::everyBit, v)) },
+            cr0 => { Fault::gpIf(! (<- Sem::cpu).vmx.cr0().admits(cr0Bits, v)) },
+            cr4 => { Fault::gpIf(! (<- Sem::cpu).vmx.cr4().admits(Masks::everyBit, v)) },
             cr2 => Sem::pure(()),
             cr3 => Sem::pure(()),
             cr8 => Sem::pure(())
@@ -51,8 +52,8 @@ namespace ControlReg {
 namespace VmxGuest {
     fn guestHostMask(g: VmxGuest, y: ControlReg) → Bits(64) {
         match y {
-            cr0 => Vmcs::get(g.vmcs, Vmcs::cr0Mask),
-            cr4 => Vmcs::get(g.vmcs, Vmcs::cr4Mask),
+            cr0 => g.vmcs.get(Vmcs::cr0Mask),
+            cr4 => g.vmcs.get(Vmcs::cr4Mask),
             cr2 => bv(0, 64),
             cr3 => bv(0, 64),
             cr8 => bv(0, 64)
@@ -62,92 +63,92 @@ namespace VmxGuest {
     // What the guest reads in the bits that the host owns.
     fn readShadow(g: VmxGuest, y: ControlReg) → Bits(64) {
         match y {
-            cr0 => Vmcs::get(g.vmcs, Vmcs::cr0Shadow),
-            cr4 => Vmcs::get(g.vmcs, Vmcs::cr4Shadow),
+            cr0 => g.vmcs.get(Vmcs::cr0Shadow),
+            cr4 => g.vmcs.get(Vmcs::cr4Shadow),
             cr2 => bv(0, 64),
             cr3 => bv(0, 64),
             cr8 => bv(0, 64)
         }
     }
 
-    fn seen(g: VmxGuest, cr: ControlReg, real: Bits(64)) → Bits(64) { Words::selectBits(guestHostMask(g, cr), readShadow(g, cr), real) }
+    fn seen(g: VmxGuest, cr: ControlReg, real: Bits(64)) → Bits(64) { Words::selectBits(g.guestHostMask(cr), g.readShadow(cr), real) }
 
-    fn cr3TargetValues(g: VmxGuest) → List<Bits(64)> { List::map(|k| Vmcs::get(g.vmcs, Vmcs::cr3Targets + (2 * k)), List::range(Bits::toNat(Vmcs::get(g.vmcs, Vmcs::cr3TargetCount)))) }
+    fn cr3TargetValues(g: VmxGuest) → List<Bits(64)> { List::map(λ k => g.vmcs.get(Vmcs::cr3Targets + (2 * k)), List::range(g.vmcs.get(Vmcs::cr3TargetCount).toNat())) }
 
     fn writeExits(g: VmxGuest, v: Bits(64), cr: ControlReg) → Bool {
         match cr {
-            cr3 => Vmcs::has(g.vmcs, VmxControl::cr3LoadExiting) && (! List::contains(cr3TargetValues(g), v)),
-            cr8 => Vmcs::has(g.vmcs, VmxControl::cr8LoadExiting),
-            _ => bne(seen(g, cr, v), v)
+            cr3 => g.vmcs.has(VmxControl::cr3LoadExiting) && (! g.cr3TargetValues().contains(v)),
+            cr8 => g.vmcs.has(VmxControl::cr8LoadExiting),
+            _ => bne(g.seen(cr, v), v)
         }
     }
 
     fn readExits(g: VmxGuest, y: ControlReg) → Bool {
         match y {
-            cr3 => Vmcs::has(g.vmcs, VmxControl::cr3StoreExiting),
-            cr8 => Vmcs::has(g.vmcs, VmxControl::cr8StoreExiting),
+            cr3 => g.vmcs.has(VmxControl::cr3StoreExiting),
+            cr8 => g.vmcs.has(VmxControl::cr8StoreExiting),
             cr0 => false,
             cr2 => false,
             cr4 => false
         }
     }
 
-    fn shadowsTpr(g: VmxGuest, cr: ControlReg) → Bool { beq(ControlReg::number(cr), 8) && Vmcs::has(g.vmcs, VmxControl::tprShadow) }
+    fn shadowsTpr(g: VmxGuest, cr: ControlReg) → Bool { beq(cr.number(), 8) && g.vmcs.has(VmxControl::tprShadow) }
 
-    fn updateApic(g: VmxGuest, m: Sem(VmxGuest)) → Sem(Unit) { VmxGuest::setGuest((<- VmxGuest::changingApic(g, m))) }
+    fn updateApic(g: VmxGuest, m: Sem(VmxGuest)) → Sem(Unit) { (<- g.changingApic(m)).setGuest() }
 
     fn writeTpr(g: VmxGuest, v: Bits(64)) → Sem(Unit) {
         <- Fault::gpIf(bne(v >> 4, bv(0, 64)));
-        let bits = if (<- Sem::shows(Choice::virtualTprNarrow)) { 32 } else { 64 };
-        <- updateApic(g, {
-            <- Virt::storePhysical(Vmcs::virtualTpr(g.vmcs), Bits::zext(bits, v << 4));
-            VmxGuest::virtualizeTpr(g)
+        let bits := if (<- Sem::shows(Choice::virtualTprNarrow)) { 32 } else { 64 };
+        <- g.updateApic({
+            <- Virt::storePhysical(g.vmcs.virtualTpr(), Bits::zext(bits, v << 4));
+            g.virtualizeTpr()
         });
         Sem::unlessShown(Choice::cr8WriteKeepsBuffer, Access::serialize)
     }
 
     // The notification of SENDUIPI goes through the virtual APIC. SDM 3C 32.7.
     fn notifyVirtually(g: VmxGuest, d: Upid) → Sem(Unit) {
-        let low = Bits::zext(32, Upid::notificationVector(d));
-        updateApic(g, if Vmcs::has(g.vmcs, VmxControl::apicAccesses) {
-            <- VirtualApic::write(VmxGuest::apic(g), VirtualApic::icrHigh, BitVec::append(Bits::slice(d, 40, 8), bv(0, 24)));
-            <- VirtualApic::write(VmxGuest::apic(g), VirtualApic::icrLow, low);
-            VmxGuest::sendToOther(g, false, low, Bits::field(d, 40, 8))
+        let low := Bits::zext(32, d.notificationVector());
+        g.updateApic(if g.vmcs.has(VmxControl::apicAccesses) {
+            <- g.apic().write(VirtualApic::icrHigh, d.slice(40, 8).append(bv(0, 24)));
+            <- g.apic().write(VirtualApic::icrLow, low);
+            g.sendToOther(false, low, d.field(40, 8))
         } else {
-            <- Virt::storePhysical(VmxGuest::apic(g) + VirtualApic::icrLow, BitVec::append(Bits::slice(d, 32, 32), low));
-            VmxGuest::sendToOther(g, false, low, Bits::field(d, 32, 32))
+            <- Virt::storePhysical(g.apic() + VirtualApic::icrLow, d.slice(32, 32).append(low));
+            g.sendToOther(false, low, d.field(32, 32))
         })
     }
 
     fn readCr(g: VmxGuest, x: ExitReport, cr: ControlReg) → Sem(Bits(64)) {
-        <- Sem::when(readExits(g, cr), VmxGuest::exitWith(VmxExit::controlReg, x));
-        if shadowsTpr(g, cr) { Sem::pure(Bits::zext(64, (<- Virt::loadPhysical(8, Vmcs::virtualTpr(g.vmcs)))) >> 4) } else { Sem::pure(seen(g, cr, ControlReg::read((<- Sem::regs), cr))) }
+        <- Sem::when(g.readExits(cr), VmxGuest::exitWith(VmxExit::controlReg, x));
+        if g.shadowsTpr(cr) { Sem::pure(Bits::zext(64, (<- Virt::loadPhysical(8, g.vmcs.virtualTpr()))) >> 4) } else { Sem::pure(g.seen(cr, ControlReg::read((<- Sem::regs), cr))) }
     }
 
     // The value with the host's bits kept.
     fn allowedValue(g: VmxGuest, cr: ControlReg, v: Bits(64)) → Sem(Bits(64)) {
-        let merged = Words::selectBits(guestHostMask(g, cr), ControlReg::read((<- Sem::regs), cr), v);
-        <- ControlReg::checkFixed(Vmcs::checkedInCr0(g.vmcs), merged, cr);
+        let merged := Words::selectBits(g.guestHostMask(cr), ControlReg::read((<- Sem::regs), cr), v);
+        <- ControlReg::checkFixed(g.vmcs.checkedInCr0(), merged, cr);
         Sem::pure(merged)
     }
 
     fn writeCr(g: VmxGuest, x: ExitReport, cr: ControlReg, v: Bits(64)) → Sem(Unit) {
-        <- Sem::when(writeExits(g, v, cr), VmxGuest::exitWith(VmxExit::controlReg, x));
-        if shadowsTpr(g, cr) { writeTpr(g, v) } else { ControlReg::write((<- allowedValue(g, cr, v)), cr) }
+        <- Sem::when(g.writeExits(v, cr), VmxGuest::exitWith(VmxExit::controlReg, x));
+        if g.shadowsTpr(cr) { g.writeTpr(v) } else { ControlReg::write((<- g.allowedValue(cr, v)), cr) }
     }
 
     // CLTS and LMSW exit if they would change what the host shows.
     fn changeCr0(g: VmxGuest, x: Sem(ExitReport), f: Cr0 → Cr0) → Sem(Unit) {
-        let shown = Cr0::ofBits(readShadow(g, ControlReg::cr0));
-        <- Sem::when(bne((Cr0::toBits(f(shown)) ⊕ Cr0::toBits(shown)) & guestHostMask(g, ControlReg::cr0), bv(0, 64)), { VmxGuest::exitWith(VmxExit::controlReg, (<- x)) });
-        let v <- allowedValue(g, ControlReg::cr0, Cr0::toBits(f((<- Sem::regs).cr0)));
-        Sem::modifyRegs(|r| r with { cr0 = Cr0::ofBits(v) })
+        let shown := Cr0::ofBits(g.readShadow(ControlReg::cr0));
+        <- Sem::when(bne((f(shown).toBits() ⊕ shown.toBits()) & g.guestHostMask(ControlReg::cr0), bv(0, 64)), { VmxGuest::exitWith(VmxExit::controlReg, (<- x)) });
+        let v <- g.allowedValue(ControlReg::cr0, f((<- Sem::regs).cr0).toBits());
+        Sem::modifyRegs(λ r => r with { cr0 = Cr0::ofBits(v) })
     }
 
     fn lmswReport(v: Bits(16), y: RegMem(Size::b16)) → Sem(ExitReport) {
         match y {
-            reg(_) => Sem::pure(ExitReport::value(Bits::zext(64, BitVec::append(v, bv(0x30, 16))))),
-            mem(a) => { Sem::pure(ExitReport(qualification = Bits::zext(64, BitVec::append(v, bv(0x70, 16))), linear = Some((<- ReadWrite::linearPart(a, 0, 2, AccessKind::read))), info = Nil, details = Nil)) }
+            reg(_) => Sem::pure(ExitReport::value(Bits::zext(64, v.append(bv(0x30, 16))))),
+            mem(a) => { Sem::pure(ExitReport(qualification = Bits::zext(64, v.append(bv(0x70, 16))), linear = Some((<- ReadWrite::linearPart(a, 0, 2, AccessKind::read))), info = [], details = [])) }
         }
     }
 }

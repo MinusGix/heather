@@ -24,8 +24,8 @@ class Drafts<D: Type, F: Type> {
 // After `place`, the name holds the new text, or if there was trouble it may hold the old one.
 fn Placed(was, now: List<Text>, text: Text, answer: Result<Unit, Error>) → Sort {
     match answer {
-        Ok(_) => now = Cons(text, was),
-        Err(_) => now = was ∨ now = Cons(text, was),
+        Ok(_) => now = [text, ..was],
+        Err(_) => now = was ∨ now = [text, ..was],
     }
 }
 
@@ -54,18 +54,18 @@ class Safe<D: Drafts<F>, F: Writes> {
 
 // # The small disk
 // A new text goes in front of the old one, so the disk still knows what a name has held.
-fn is_named(name: Text, file: Pair<Text, Text>) → Bool { file.fst == name }
+fn is_named(name: Text, file: Text × Text) → Bool { file.fst == name }
 
 namespace Disk {
-    fn held(disk: Disk, name: Text) → List<Text> { map(filter(disk.files, is_named(name)), λ file => file.snd) }
+    fn held(disk: Disk, name: Text) → List<Text> { disk.files.filter(is_named(name)).map(λ file => file.snd) }
 
     fn place(disk: &mut Disk, draft, name: Text) → Result<Unit, Error> {
-        disk.files := Cons((name, draft), disk.files);
+        disk.files := [(name, draft), ..disk.files];
         Ok(())
     }
 }
 
-theorem named_itself(name, text: Text): is_named(name, (name, text)) = true { (reflects_true_iff(_, same_lists(name, name))).mpr(Refl()) }
+theorem named_itself(name, text: Text): is_named(name, (name, text)) { (reflects_true_iff(_, same_lists(name, name))).mpr(Refl()) }
 
 theorem named_other(name, other, text: Text, h: ¬(other = name)): is_named(other, (name, text)) = false { (reflects_false_iff(_, same_lists(name, other))).mpr(λ is => h(is)) }
 

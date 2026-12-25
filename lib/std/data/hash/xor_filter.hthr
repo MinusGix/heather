@@ -3,15 +3,15 @@ import std::data::set::bitset;
 
 // A fingerprint is the XOR of one bit from each block.
 struct XorFilter {
-    a: Nat → Bool,
-    b: Nat → Bool,
-    c: Nat → Bool,
+    a: ℕ → Bool,
+    b: ℕ → Bool,
+    c: ℕ → Bool,
 }
 
 struct XorEdge {
-    i: Nat,
-    j: Nat,
-    k: Nat,
+    i: ℕ,
+    j: ℕ,
+    k: ℕ,
     fp: Bool,
 }
 
@@ -28,7 +28,7 @@ struct XorPeel {
 }
 
 namespace XorFilter {
-    fn empty() → XorFilter { XorFilter { a: |i: Nat| false, b: |i: Nat| false, c: |i: Nat| false } }
+    fn empty() → XorFilter { XorFilter { a: λ(i: ℕ) => false, b: λ(i: ℕ) => false, c: λ(i: ℕ) => false } }
 
     fn three(x, y, z: Bool) → Bool { x.xor(y.xor(z)) }
 
@@ -46,77 +46,77 @@ namespace XorFilter {
 
     fn backsub(stack: List<XorPeel>) → XorFilter {
         match stack {
-            Nil => empty(),
-            Cons(p, t) with (ih) => assign(ih, p.edge, p.block),
+            [] => empty(),
+            [p, ..t] with (ih) => ih.assign(p.edge, p.block),
         }
     }
 
     fn accepts(t: XorFilter, edges: List<XorEdge>) → Bool {
         match edges {
-            Nil => true,
-            Cons(e, r) with (ih) => t.has(e).and(ih),
+            [] => true,
+            [e, ..r] with (ih) => t.has(e).and(ih),
         }
     }
 
     // Validate all edges independently of the proposed peel order.
-    fn validate(t: XorFilter, edges: List<XorEdge>) → Option<XorFilter> { Bool::select(accepts(t, edges), Some(t), None) }
+    fn validate(t: XorFilter, edges: List<XorEdge>) → Option<XorFilter> { t.accepts(edges).select(Some(t), None) }
 
-    fn build(stack: List<XorPeel>, edges: List<XorEdge>) → Option<XorFilter> { validate(backsub(stack), edges) }
+    fn build(stack: List<XorPeel>, edges: List<XorEdge>) → Option<XorFilter> { backsub(stack).validate(edges) }
 
-    theorem solve_a(f, y, z: Bool): three(three(f, y, z), y, z) == f = by decide;
+    theorem solve_a(f, y, z: Bool): three(three(f, y, z), y, z) = f { by decide }
 
-    theorem solve_b(f, y, z: Bool): three(y, three(f, y, z), z) == f = by decide;
+    theorem solve_b(f, y, z: Bool): three(y, three(f, y, z), z) = f { by decide }
 
-    theorem solve_c(f, y, z: Bool): three(y, z, three(f, y, z)) == f = by decide;
+    theorem solve_c(f, y, z: Bool): three(y, z, three(f, y, z)) = f { by decide }
 
-    theorem read_assign(t: XorFilter, e: XorEdge, d: XorBlock): read(assign(t, e, d), e) == e.fp {
+    theorem read_assign(t: XorFilter, e: XorEdge, d: XorBlock): t.assign(e, d).read(e) = e.fp {
         match d {
             BlockA => {
-                let bit = three(e.fp, t.b(e.j), t.c(e.k));
-                let recover = |x: Bool| three(x, t.b(e.j), t.c(e.k));
+                let bit := three(e.fp, t.b(e.j), t.c(e.k));
+                let recover := λ(x: Bool) => three(x, t.b(e.j), t.c(e.k));
                 cong_fn(recover, override_same(t.a, e.i, bit)).trans(solve_a(e.fp, t.b(e.j), t.c(e.k)))
             },
             BlockB => {
-                let bit = three(e.fp, t.a(e.i), t.c(e.k));
-                let recover = |x: Bool| three(t.a(e.i), x, t.c(e.k));
+                let bit := three(e.fp, t.a(e.i), t.c(e.k));
+                let recover := λ(x: Bool) => three(t.a(e.i), x, t.c(e.k));
                 cong_fn(recover, override_same(t.b, e.j, bit)).trans(solve_b(e.fp, t.a(e.i), t.c(e.k)))
             },
             BlockC => {
-                let bit = three(e.fp, t.a(e.i), t.b(e.j));
-                let recover = |x: Bool| three(t.a(e.i), t.b(e.j), x);
+                let bit := three(e.fp, t.a(e.i), t.b(e.j));
+                let recover := λ(x: Bool) => three(t.a(e.i), t.b(e.j), x);
                 cong_fn(recover, override_same(t.c, e.k, bit)).trans(solve_c(e.fp, t.a(e.i), t.b(e.j)))
             },
         }
     }
 
-    theorem both_parts(x, y: Bool): x.and(y) == true → Pair<x == true, y == true> {
+    theorem both_parts(x, y: Bool): x.and(y) → (x = true) × (y = true) {
         match x {
-            false => |h: false == true| impossible(h),
-            true => |h: y == true| (Refl(), h),
+            false => λ(h: false = true) => impossible(h),
+            true => λ(h: y = true) => (Refl(), h),
         }
     }
 
-    theorem accepts_mem(t: XorFilter, e: XorEdge, edges: List<XorEdge>): accepts(t, edges) == true → Mem(e, edges) → has(t, e) == true {
+    theorem accepts_mem(t: XorFilter, e: XorEdge, edges: List<XorEdge>): t.accepts(edges) → Mem(e, edges) → t.has(e) {
         match edges {
-            Nil => |h: true == true, m: False| false_elim(m),
-            Cons(a, r) with (ih) => |h: t.has(a).and(t.accepts(r)) == true, m: Mem(e, Cons(a, r))| match m {
-                Inl(p) => cong(has(t), e, a, p).trans(both_parts(has(t, a), accepts(t, r), h).fst),
-                Inr(q) => ih(both_parts(has(t, a), accepts(t, r), h).snd, q),
+            [] => λ(h: true = true, m: False) => false_elim(m),
+            [a, ..r] with (ih) => λ(h: t.has(a).and(t.accepts(r)), m: Mem(e, [a, ..r])) => match m {
+                Inl(p) => cong(t.has(), e, a, p).trans(both_parts(t.has(a), t.accepts(r), h).fst),
+                Inr(q) => ih(both_parts(t.has(a), t.accepts(r), h).snd, q),
             },
         }
     }
 
-    theorem success(t, u: XorFilter, b: Bool): Bool::select(b, Some(t), None) == Some(u) → Pair<b == true, t == u> {
+    theorem success(t, u: XorFilter, b: Bool): b.select(Some(t), None) = Some(u) → (b = true) × (t = u) {
         match b {
-            false => |p: None<XorFilter> == Some(u)| false_elim(lookup_none_ne_some(u, p)),
-            true => |p: Some(t) == Some(u)| (Refl(), lookup_some_injective(t, u, p)),
+            false => λ(p: None<XorFilter> = Some(u)) => false_elim(lookup_none_ne_some(u, p)),
+            true => λ(p: Some(t) = Some(u)) => (Refl(), lookup_some_injective(t, u, p)),
         }
     }
 
-    theorem validate_sound(t, u: XorFilter, e: XorEdge, edges: List<XorEdge>, h: validate(t, edges) == Some(u), m: Mem(e, edges)): has(u, e) == true {
-        rw(-success(t, u, accepts(t, edges), h).snd);
-        accepts_mem(t, e, edges, success(t, u, accepts(t, edges), h).fst, m)
+    theorem validate_sound(t, u: XorFilter, e: XorEdge, edges: List<XorEdge>, h: t.validate(edges) = Some(u), m: Mem(e, edges)): u.has(e) {
+        rw(-success(t, u, t.accepts(edges), h).snd);
+        accepts_mem(t, e, edges, success(t, u, t.accepts(edges), h).fst, m)
     }
 
-    theorem no_false_negatives(stack: List<XorPeel>, edges: List<XorEdge>, t: XorFilter, e: XorEdge, h: build(stack, edges) == Some(t), m: Mem(e, edges)): has(t, e) == true { validate_sound(backsub(stack), t, e, edges, h, m) }
+    theorem no_false_negatives(stack: List<XorPeel>, edges: List<XorEdge>, t: XorFilter, e: XorEdge, h: build(stack, edges) = Some(t), m: Mem(e, edges)): t.has(e) { validate_sound(backsub(stack), t, e, edges, h, m) }
 }

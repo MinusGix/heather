@@ -19,19 +19,20 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Std::List::{ List::drop, List::filter, List::take };
 
 namespace MsrList {
-    fn entry(table: Gpr, kind: AccessKind, i: Nat) → Sem(Loc) { Access::locate(Seg::ds, (<- Registers::gpr(table)) + Bits::ofNat(64, 8 * i), 8, kind) }
+    fn entry(table: Gpr, kind: AccessKind, i: ℕ) → Sem(Loc) { Access::locate(Seg::ds, (<- Registers::gpr(table)) + Bits::ofNat(64, 8 * i), 8, kind) }
 }
 
 // Access the table of values, and return what is left to do with the register.
-fn Transfer → Sort { (i: Nat) → Sem((index: Bits(32)) → Sem(Unit)) }
+fn Transfer → Sort { (i: ℕ) → Sem((index: Bits(32)) → Sem(Unit)) }
 
 namespace MsrList {
     fn save(read: Bits(32) → Sem(Bits(64))) → Transfer {
-        |i| {
-            <- Sem::maybe(Sem::void(entry(Gpr::rdi, AccessKind::write, i)));
-            Sem::pure(|index| {
+        λ i => {
+            <- entry(Gpr::rdi, AccessKind::write, i).void().maybe();
+            Sem::pure(λ index => {
                 let v <- read(index);
                 Access::store((<- entry(Gpr::rdi, AccessKind::write, i)), v)
             })
@@ -39,9 +40,9 @@ namespace MsrList {
     }
 
     fn restore(write: Bits(32) → Bits(64) → Sem(Unit)) → Transfer {
-        |i| {
+        λ i => {
             let v <- Access::load(64, (<- entry(Gpr::rdi, AccessKind::read, i)));
-            Sem::pure(|index| write(index, v))
+            Sem::pure(λ index => write(index, v))
         }
     }
 
@@ -50,38 +51,38 @@ namespace MsrList {
         Sem::pure(Bits::zext(32, index))
     }
 
-    fn prepare(t: Transfer, i: Nat) → Sem(Sem(Unit)) {
+    fn prepare(t: Transfer, i: ℕ) → Sem(Sem(Unit)) {
         let index <- Access::load(64, (<- entry(Gpr::rsi, AccessKind::read, i)));
-        <- Sem::maybe(Sem::void(named(index)));
+        <- named(index).void().maybe();
         let finish <- t(i);
         Sem::pure({
             <- finish((<- named(index)));
-            <- Registers::setGpr(Gpr::rcx, Bits::setBit((<- Registers::gpr(Gpr::rcx)), i, false));
+            <- Registers::setGpr(Gpr::rcx, (<- Registers::gpr(Gpr::rcx)).setBit(i, false));
             Progress::commitProgress
         })
     }
 
     // The tables may be read ahead of the registers.
-    fn runAhead(t: Transfer, ready: List<Sem(Unit)>, z: List<Nat>) → Sem(Unit) {
+    fn runAhead(t: Transfer, ready: List<Sem(Unit)>, z: List<ℕ>) → Sem(Unit) {
         match z {
-            Nil => Sem::forM(|x| x, ready),
-            Cons(i, rest) => {
-                let waiting <- Sem::anyUpTo(List::length(ready));
-                <- Sem::forM(|x| x, List::take(List::length(ready) - waiting, ready));
+            [] => Sem::forM(λ x => x, ready),
+            [i, ..rest] => {
+                let waiting <- Sem::anyUpTo(ready.length());
+                <- Sem::forM(λ x => x, List::take(ready.length() - waiting, ready));
                 let next <- prepare(t, i);
-                runAhead(t, append(List::drop(List::length(ready) - waiting, ready), [next]), rest)
+                runAhead(t, List::drop(ready.length() - waiting, ready) ++ [next], rest)
             }
         }
     }
 
     // An interrupt or trap may come after any entry.
     fn run(t: Transfer) → Sem(Unit) {
-        <- Fault::gpIf(bne(Bits::slice((<- Registers::gpr(Gpr::rsi)) | (<- Registers::gpr(Gpr::rdi)), 0, 3), bv(0, 3)));
-        let todo = List::filter(Bits::bit((<- Registers::gpr(Gpr::rcx))), List::range(64));
-        let left <- Sem::anyUpTo(List::length(todo) - 1);
-        <- runAhead(t, Nil, List::take(List::length(todo) - left, todo));
-        Sem::when(bne(left, 0) || ((! List::isEmpty(todo)) && (<- Sem::anyBool)), {
-            <- Sem::maybe(Progress::setResumeFlag);
+        <- Fault::gpIf(bne(((<- Registers::gpr(Gpr::rsi)) | (<- Registers::gpr(Gpr::rdi))).slice(0, 3), bv(0, 3)));
+        let todo := List::filter((<- Registers::gpr(Gpr::rcx)).bit(), List::range(64));
+        let left <- Sem::anyUpTo(todo.length() - 1);
+        <- runAhead(t, [], List::take(todo.length() - left, todo));
+        Sem::when(bne(left, 0) || ((! todo.isEmpty()) && (<- Sem::anyBool)), {
+            <- Progress::setResumeFlag.maybe();
             Progress::restart
         })
     }

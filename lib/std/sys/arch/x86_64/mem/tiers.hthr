@@ -2,49 +2,49 @@ import self::stack;
 import self::contract;
 
 // A call without a writable loan may only store words below its entry.
-fn Stack::Wrote<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, a, b: M) → Sort { Stack::WroteIn(s, i, Spans::none(), a, b) }
+fn Stack::Wrote<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, a, b: M) → Sort { s.WroteIn(i, Spans::none(), a, b) }
 
-theorem Stack::wrote_refl<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, a: M): Stack::Wrote(s, i, a, a) { Stack::wrote_in_refl(s, i, Spans::none(), a) }
+theorem Stack::wrote_refl<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, a: M): s.Wrote(i, a, a) { Stack::wrote_in_refl(s, i, Spans::none(), a) }
 
-theorem Stack::wrote_trans<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, a, b, c: M, ab: Stack::Wrote(s, i, a, b), bc: Stack::Wrote(s, i, b, c)): Stack::Wrote(s, i, a, c) { Stack::wrote_in_trans(s, i, Spans::none(), a, b, c, ab, bc) }
+theorem Stack::wrote_trans<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, a, b, c: M, ab: s.Wrote(i, a, b), bc: s.Wrote(i, b, c)): s.Wrote(i, a, c) { Stack::wrote_in_trans(s, i, Spans::none(), a, b, c, ab, bc) }
 
-theorem Stack::wrote_store<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, m: M, k: Nat, fits: k + 8 <= i, w: BitVec(64)): Stack::Wrote(s, i, m, s.writes.store(m, advance_rip(s.low, k), word_bytes(w))) { Stack::wrote_in_word(s, i, Spans::none(), m, k, fits, w) }
+theorem Stack::wrote_store<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, m: M, k: ℕ, fits: k + 8 <= i, w: BitVec(64)): s.Wrote(i, m, s.writes.store(m, advance_rip(s.low, k), word_bytes(w))) { Stack::wrote_in_word(s, i, Spans::none(), m, k, fits, w) }
 
-fn Stack::Through<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, P: M → Sort, m: M) → Sort { (after: M) → Stack::Wrote(s, i, m, after) → P(after) }
+fn Stack::Through<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, P: M → Sort, m: M) → Sort { (after: M) → s.Wrote(i, m, after) → P(after) }
 
-theorem Stack::through_now<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, P: M → Sort, m: M, through: Stack::Through(s, i, P, m)): P(m) { through(m, Stack::wrote_refl(s, i, m)) }
+theorem Stack::through_now<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, P: M → Sort, m: M, through: s.Through(i, P, m)): P(m) { through(m, Stack::wrote_refl(s, i, m)) }
 
-theorem Stack::through_after<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, P: M → Sort, a, b: M, through: Stack::Through(s, i, P, a), run: Stack::Wrote(s, i, a, b)): Stack::Through(s, i, P, b) { λ c next => through(c, Stack::wrote_trans(s, i, a, b, c, run, next)) }
+theorem Stack::through_after<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, P: M → Sort, a, b: M, through: s.Through(i, P, a), run: s.Wrote(i, a, b)): s.Through(i, P, b) { λ c next => through(c, Stack::wrote_trans(s, i, a, b, c, run, next)) }
 
-theorem Stack::stable_through<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, P: M → Sort, stable: TransitionInvariant<M>(Stack::Stores<M>(s, i, Spans::none()), P), m: M, holds: P(m)): Stack::Through(s, i, P, m) { λ b run => Stack::wrote_in_frame(s, i, Spans::none(), P, stable, m, b, holds, run) }
+theorem Stack::stable_through<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, P: M → Sort, stable: TransitionInvariant<M>(Stack::Stores<M>(s, i, Spans::none()), P), m: M, holds: P(m)): s.Through(i, P, m) { λ b run => Stack::wrote_in_frame(s, i, Spans::none(), P, stable, m, b, holds, run) }
 
-fn Stack::Unchanged<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), start: Nat, a, b: M) → Sort { (k: Nat) → start <= k → k + 8 <= s.size → read_word(data, b, advance_rip(s.low, k)) == read_word(data, a, advance_rip(s.low, k)) }
+fn Stack::Unchanged<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), start: ℕ, a, b: M) → Sort { (k: ℕ) → start <= k → k + 8 <= s.size → read_word(data, b, advance_rip(s.low, k)) = read_word(data, a, advance_rip(s.low, k)) }
 
-theorem Stack::unchanged_refl<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), start: Nat, m: M): Stack::Unchanged(s, start, m, m) { λ k above fits => Refl() }
+theorem Stack::unchanged_refl<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), start: ℕ, m: M): s.Unchanged(start, m, m) { λ k above fits => Refl() }
 
-theorem Stack::unchanged_trans<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), start: Nat, a, b, c: M, ab: Stack::Unchanged(s, start, a, b), bc: Stack::Unchanged(s, start, b, c)): Stack::Unchanged(s, start, a, c) { λ k above fits => bc(k, above, fits).trans(ab(k, above, fits)) }
+theorem Stack::unchanged_trans<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), start: ℕ, a, b, c: M, ab: s.Unchanged(start, a, b), bc: s.Unchanged(start, b, c)): s.Unchanged(start, a, c) { λ k above fits => bc(k, above, fits).trans(ab(k, above, fits)) }
 
-theorem Stack::unchanged_above<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), start, higher: Nat, le: start <= higher, a, b: M, kept: Stack::Unchanged(s, start, a, b)): Stack::Unchanged(s, higher, a, b) { λ k above fits => kept(k, le_trans(start, higher, k, le, above), fits) }
+theorem Stack::unchanged_above<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), start, higher: ℕ, le: start <= higher, a, b: M, kept: s.Unchanged(start, a, b)): s.Unchanged(higher, a, b) { λ k above fits => kept(k, le_trans(start, higher, k, le, above), fits) }
 
 struct Views {
-    of: Nat → Nat,
-    start: Nat → Nat,
-    size: Nat → Nat,
-    written: Nat → Bool
+    of: ℕ → ℕ,
+    start: ℕ → ℕ,
+    size: ℕ → ℕ,
+    written: ℕ → Bool
 }
 
-fn Views::spans(views: Views, spans: Spans) → Spans { Spans::mk(|v: Nat| Spans::byte(spans, views.of(v), views.start(v)), views.size, views.written, None) }
+fn Views::spans(views: Views, spans: Spans) → Spans { Spans::mk(λ(v: ℕ) => spans.byte(views.of(v), views.start(v)), views.size, views.written, None) }
 
-theorem span_plus_succ(k, t: Nat): Succ(k + t) == k + Succ(t) { nat_cong(|i: Nat| Succ(i), k + t, t + k, add_comm(k, t)).trans(add_comm(Succ(t), k)) }
+theorem span_plus_succ(k, t: ℕ): Succ(k + t) = k + Succ(t) { nat_cong(λ(i: ℕ) => Succ(i), k + t, t + k, add_comm(k, t)).trans(add_comm(Succ(t), k)) }
 
-theorem Spans::byte_offset(spans: Spans, b, k, t: Nat): advance_rip(Spans::byte(spans, b, k), t) == Spans::byte(spans, b, k + t) {
+theorem Spans::byte_offset(spans: Spans, b, k, t: ℕ): advance_rip(spans.byte(b, k), t) = spans.byte(b, k + t) {
     match t {
-        Zero => cong(|j: Nat| Spans::byte(spans, b, j), k, k + 0, add_comm(k, 0).trans(add_left_zero(k))),
-        Succ(i) with (ih) => cong(|x: BitVec(64)| BitVec::increment(x), advance_rip(Spans::byte(spans, b, k), i), Spans::byte(spans, b, k + i), ih).trans(cong(|j: Nat| Spans::byte(spans, b, j), Succ(k + i), k + Succ(i), span_plus_succ(k, i))),
+        0 => cong(λ(j: ℕ) => spans.byte(b, j), k, k + 0, add_comm(k, 0).trans(add_left_zero(k))),
+        i + 1 with (ih) => cong(λ(x: BitVec(64)) => x.increment(), advance_rip(spans.byte(b, k), i), spans.byte(b, k + i), ih).trans(cong(λ(j: ℕ) => spans.byte(b, j), Succ(k + i), k + Succ(i), span_plus_succ(k, i))),
     }
 }
 
-theorem span_word_reads<M>(data: ByteReadAccess<M>, before, after: M, a: BitVec(64), at: (t: Nat) → t < 8 → data.read(after, advance_rip(a, t)) == data.read(before, advance_rip(a, t))): read_word(data, after, a) == read_word(data, before, a) {
+theorem span_word_reads<M>(data: ByteReadAccess<M>, before, after: M, a: BitVec(64), at: ∀ t < 8, data.read(after, advance_rip(a, t)) = data.read(before, advance_rip(a, t))): read_word(data, after, a) = read_word(data, before, a) {
     let h7 := le_refl(8);
     let h6 := le_of_lt(7, 8, h7);
     let h5 := le_of_lt(6, 8, h6);
@@ -56,30 +56,30 @@ theorem span_word_reads<M>(data: ByteReadAccess<M>, before, after: M, a: BitVec(
     span_word_cong(data.read(after, advance_rip(a, 0)), data.read(after, advance_rip(a, 1)), data.read(after, advance_rip(a, 2)), data.read(after, advance_rip(a, 3)), data.read(after, advance_rip(a, 4)), data.read(after, advance_rip(a, 5)), data.read(after, advance_rip(a, 6)), data.read(after, advance_rip(a, 7)), data.read(before, advance_rip(a, 0)), data.read(before, advance_rip(a, 1)), data.read(before, advance_rip(a, 2)), data.read(before, advance_rip(a, 3)), data.read(before, advance_rip(a, 4)), data.read(before, advance_rip(a, 5)), data.read(before, advance_rip(a, 6)), data.read(before, advance_rip(a, 7)), at(0, h0), at(1, h1), at(2, h2), at(3, h3), at(4, h4), at(5, h5), at(6, h6), at(7, h7))
 }
 
-theorem span_word_agree<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, same: Spans::agree(data, spans, before, after), b, k: Nat, fits: k + 8 <= spans.size(b)): read_word(data, after, Spans::byte(spans, b, k)) == read_word(data, before, Spans::byte(spans, b, k)) { span_word_reads(data, before, after, Spans::byte(spans, b, k), λ t short => eq_subst_l(|x: BitVec(64)| data.read(after, x) == data.read(before, x), Spans::byte_offset(spans, b, k, t), same(b, k + t, span_offset_bound(k, t, 8, spans.size(b), short, fits)))) }
+theorem span_word_agree<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, same: Spans::agree(data, spans, before, after), b, k: ℕ, fits: k + 8 <= spans.size(b)): read_word(data, after, spans.byte(b, k)) = read_word(data, before, spans.byte(b, k)) { span_word_reads(data, before, after, spans.byte(b, k), λ t short => eq_subst_l(λ(x: BitVec(64)) => data.read(after, x) = data.read(before, x), Spans::byte_offset(spans, b, k, t), same(b, k + t, span_offset_bound(k, t, 8, spans.size(b), short, fits)))) }
 
 theorem Injected::kept<M>(data: ByteReadAccess<M>, spans: Spans, heap: Heap, before, after: M, inj: Injected<M>(data, spans, heap, before), same: Spans::agree(data, spans, before, after)): Injected<M>(data, spans, heap, after) {
-    Injected::mk(inj.sizes, λ b k inside none defined => same(b, k, lt_of_lt_of_le(k, len(Heap::bytes(heap, b)), spans.size(b), inside, inj.sizes(b))).trans(inj.bytes(b, k, inside, none, defined)), λ e member => {
+    Injected::mk(inj.sizes, λ b k inside none defined => same(b, k, lt_of_lt_of_le(k, heap.bytes(b).len(), spans.size(b), inside, inj.sizes(b))).trans(inj.bytes(b, k, inside, none, defined)), λ e member => {
         let held := inj.refs(e, member);
         ⟨held.left, span_word_agree(data, spans, before, after, same, e.block, e.at, held.left).trans(held.right)⟩
     }, ArenaIn::kept(data, spans, spans.arena, heap, before, after, same, inj.arena))
 }
 
-theorem Loan::injected_own<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, { stack: Stack<M>(fetch, data) }, { top: Nat }, { spans: Spans }, loan: Loan<M>(fetch, data, stack, top, spans), heap: Heap, memory: M, inj: Injected<M>(data, spans, heap, memory), k: Nat, below: k + 8 <= top, word: BitVec(64)): Injected<M>(data, spans, heap, stack.writes.store(memory, Stack::at(stack, k), word_bytes(word))) { Injected::kept(data, spans, heap, memory, stack.writes.store(memory, Stack::at(stack, k), word_bytes(word)), inj, loan.under(memory, k, below, word)) }
+theorem Loan::injected_own<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, { stack: Stack<M>(fetch, data) }, { top: ℕ }, { spans: Spans }, loan: Loan<M>(fetch, data, stack, top, spans), heap: Heap, memory: M, inj: Injected<M>(data, spans, heap, memory), k: ℕ, below: k + 8 <= top, word: BitVec(64)): Injected<M>(data, spans, heap, stack.writes.store(memory, stack.at(k), word_bytes(word))) { Injected::kept(data, spans, heap, memory, stack.writes.store(memory, stack.at(k), word_bytes(word)), inj, loan.under(memory, k, below, word)) }
 
-theorem Loan::stable_injected<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, { stack: Stack<M>(fetch, data) }, { top: Nat }, { spans: Spans }, loan: Loan<M>(fetch, data, stack, top, spans), i: Nat, low: i <= top, heap: Heap): Stack::Stable(stack, i, |m: M| Injected<M>(data, spans, heap, m)) { λ m k fits word inj => Loan::injected_own(loan, heap, m, inj, k, le_trans(k + 8, i, top, fits, low), word) }
+theorem Loan::stable_injected<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, { stack: Stack<M>(fetch, data) }, { top: ℕ }, { spans: Spans }, loan: Loan<M>(fetch, data, stack, top, spans), i: ℕ, low: i <= top, heap: Heap): stack.Stable(i, λ(m: M) => Injected<M>(data, spans, heap, m)) { λ m k fits word inj => Loan::injected_own(loan, heap, m, inj, k, le_trans(k + 8, i, top, fits, low), word) }
 
-theorem Stack::stable_target<M>(P: M → Sort, target: Nat → BitVec(64) → M, b: M, i: Nat, stable: (k: Nat) → k + 8 <= i → (w: BitVec(64)) → P(target(k, w)), store: ∃ k: Nat, And<k + 8 <= i, ∃ w: BitVec(64), b == target(k, w)>): P(b) { eq_subst_l(P, store.proof.right.proof, stable(store.witness, store.proof.left, store.proof.right.witness)) }
+theorem Stack::stable_target<M>(P: M → Sort, target: ℕ → BitVec(64) → M, b: M, i: ℕ, stable: (k: ℕ) → k + 8 <= i → (w: BitVec(64)) → P(target(k, w)), store: ∃ k: ℕ, k + 8 <= i ∧ ∃ w: BitVec(64), b = target(k, w)): P(b) { eq_subst_l(P, store.proof.right.proof, stable(store.witness, store.proof.left, store.proof.right.witness)) }
 
 // Without a writable loan, every step is an own stack store.
-theorem Stack::own_invariant<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, P: M → Sort, stable: Stack::Stable(s, i, P)): TransitionInvariant<M>(Stack::Stores<M>(s, i, Spans::none()), P) {
+theorem Stack::own_invariant<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, P: M → Sort, stable: s.Stable(i, P)): TransitionInvariant<M>(Stack::Stores<M>(s, i, Spans::none()), P) {
     λ a b held step => match step {
-        Inl(own) => Stack::stable_target(P, |k: Nat, w: BitVec(64)| s.writes.store(a, Stack::at(s, k), word_bytes(w)), b, i, λ k fits w => stable(a, k, fits, w, held), own),
+        Inl(own) => Stack::stable_target(P, λ(k: ℕ, w: BitVec(64)) => s.writes.store(a, s.at(k), word_bytes(w)), b, i, λ k fits w => stable(a, k, fits, w, held), own),
         Inr(put) => impossible_ft(put.proof.proof.left.left),
     }
 }
 
-theorem Loan::injected_through<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, { stack: Stack<M>(fetch, data) }, { top: Nat }, { spans: Spans }, loan: Loan<M>(fetch, data, stack, top, spans), i: Nat, low: i <= top, heap: Heap, m: M, inj: Injected<M>(data, spans, heap, m)): Stack::Through(stack, i, |mem: M| Injected<M>(data, spans, heap, mem), m) {
-    let P := |mem: M| Injected<M>(data, spans, heap, mem);
+theorem Loan::injected_through<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, { stack: Stack<M>(fetch, data) }, { top: ℕ }, { spans: Spans }, loan: Loan<M>(fetch, data, stack, top, spans), i: ℕ, low: i <= top, heap: Heap, m: M, inj: Injected<M>(data, spans, heap, m)): stack.Through(i, λ(mem: M) => Injected<M>(data, spans, heap, mem), m) {
+    let P := λ(mem: M) => Injected<M>(data, spans, heap, mem);
     Stack::stable_through(stack, i, P, Stack::own_invariant(stack, i, P, Loan::stable_injected(loan, i, low, heap)), m, inj)
 }

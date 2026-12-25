@@ -18,56 +18,56 @@ namespace Native {
     namespace Owning {
         namespace InHeap {
             // # One routine
-            fn got<A>(o: Option<A>, some: Option::is_some(o) = true) → A {
+            fn got<A>(o: Option<A>, some: o.is_some()) → A {
                 match o generalizing (some) {
                     None => impossible_ft(some),
                     Some(a) => a,
                 }
             }
 
-            theorem got_is<A>(o: Option<A>, some: Option::is_some(o) = true): o = Some(got(o, some)) {
-                match o generalizing (some) {
+            theorem got_is<A>(o: Option<A>, some: o.is_some()): o = Some(got(o, some)) {
+                match o {
                     None => impossible_ft(some),
                     Some(_) => Refl(),
                 }
             }
 
             // Whether the step has code for it. If it has no plan, it must not touch a heap.
-            fn can_step(G: Plans(), x: Part, plan: Option<List<Bool>>) → Bool {
+            fn can_step(G: Plans, x: Part, plan: Option<List<Bool>>) → Bool {
                 match plan {
-                    None => Bool::not(changes(G, x.f.ways, Table::of_list(x.f.params), x.code)),
-                    Some(takes) => Option::is_some(in_memory(growing_code, G, x.f, takes, x.code)),
+                    None => changes(G, x.f.ways, Table::of_list(x.f.params), x.code).not(),
+                    Some(takes) => in_memory(growing_code, G, x.f, takes, x.code).is_some(),
                 }
             }
 
             // Its name and its types are there without the code. So a test on names doesn't make the code each time.
-            fn new_part_by(G: Plans(), x: Part, plan: Option<List<Bool>>) → can_step(G, x, plan) = true → Part {
+            fn new_part_by(G: Plans, x: Part, plan: Option<List<Bool>>) → can_step(G, x, plan) → Part {
                 match plan {
                     None => λ _ => x,
                     Some(takes) => λ can => Part::mk(routine_with(growing_code, x.f), got(in_memory(growing_code, G, x.f, takes, x.code), can)),
                 }
             }
 
-            fn new_part_of(G: Plans(), x: Part, can: can_step(G, x, G(x.f.name)) = true) → Part { new_part_by(G, x, G(x.f.name), can) }
+            fn new_part_of(G: Plans, x: Part, can: can_step(G, x, G(x.f.name))) → Part { new_part_by(G, x, G(x.f.name), can) }
 
-            theorem new_part_by_is(G: Plans(), x: Part, plan: Option<List<Bool>>): ∀ can: can_step(G, x, plan) = true, part_by(growing_code, G, x, plan) = Some(new_part_by(G, x, plan, can)) {
+            theorem new_part_by_is(G: Plans, x: Part, plan: Option<List<Bool>>): ∀ can: can_step(G, x, plan), part_by(growing_code, G, x, plan) = Some(new_part_by(G, x, plan, can)) {
                 match plan {
                     None => λ can => mapped(λ(b: Bool) => on_side(b, None, Some(x)), native::owning::parts_in_memory::Native::Owning::InHeap::not_true(_)(can)),
-                    Some(takes) => λ can => mapped(λ(o: Option<Code((routine_with(growing_code, x.f)).ways, Table::of_list((routine_with(growing_code, x.f)).params))>) => Option::bind(o, λ c => Some(Part::mk(routine_with(growing_code, x.f), c))), got_is(in_memory(growing_code, G, x.f, takes, x.code), can)),
+                    Some(takes) => λ can => mapped(λ(o: Option<Code((routine_with(growing_code, x.f)).ways, Table::of_list((routine_with(growing_code, x.f)).params))>) => o.bind(λ c => Some(Part::mk(routine_with(growing_code, x.f), c))), got_is(in_memory(growing_code, G, x.f, takes, x.code), can)),
                 }
             }
 
             // # All of them
             // `x` has become number `i` of the new parts.
-            fn Stepped(G: Plans(), parts: List<Part>, x: Part, i: ℕ) → Sort { ∃ can: can_step(G, x, G(x.f.name)) = true, nth(parts, i) = Some(new_part_of(G, x, can)) }
+            fn Stepped(G: Plans, parts: List<Part>, x: Part, i: ℕ) → Sort { ∃ can: can_step(G, x, G(x.f.name)), parts.get(i) = Some(new_part_of(G, x, can)) }
 
             // The numbers `at_` of the new parts are where the old ones have gone.
-            fn All_stepped(G: Plans(), parts: List<Part>, olds: List<Part>) → List<ℕ> → Sort {
+            fn All_stepped(G: Plans, parts: List<Part>, olds: List<Part>) → List<ℕ> → Sort {
                 match olds {
-                    Nil => λ _ => Unit,
-                    Cons(x, _) with (rest) => λ at_ => match at_ {
-                        Nil => Empty,
-                        Cons(i, at_) => Pair<Stepped(G, parts, x, i), rest(at_)>,
+                    [] => λ _ => Unit,
+                    [x, .._] with (rest) => λ at_ => match at_ {
+                        [] => Empty,
+                        [i, ..at_] => Stepped(G, parts, x, i) × rest(at_),
                     }
                 }
             }
@@ -75,35 +75,35 @@ namespace Native {
             // And there are these.
             fn All_there(parts: List<Part>, xs: List<Part>) → List<ℕ> → Sort {
                 match xs {
-                    Nil => λ _ => Unit,
-                    Cons(x, _) with (rest) => λ at_ => match at_ {
-                        Nil => Empty,
-                        Cons(i, at_) => Pair<nth(parts, i) = Some(x), rest(at_)>,
+                    [] => λ _ => Unit,
+                    [x, .._] with (rest) => λ at_ => match at_ {
+                        [] => Empty,
+                        [i, ..at_] => (parts.get(i) = Some(x)) × rest(at_),
                     }
                 }
             }
 
-            theorem stepped_there(G: Plans(), parts: List<Part>, olds: List<Part>): ∀ at_: List<ℕ>, All_stepped(G, parts, olds)(at_) → ∀ k: ℕ, ∀ x: Part, nth(olds, k) = Some(x) → ∃ i: ℕ, Stepped(G, parts, x, i) {
+            theorem stepped_there(G: Plans, parts: List<Part>, olds: List<Part>): ∀ at_: List<ℕ>, All_stepped(G, parts, olds)(at_) → ∀ k: ℕ, ∀ x: Part, olds.get(k) = Some(x) → ∃ i: ℕ, Stepped(G, parts, x, i) {
                 match olds {
-                    Nil => λ _ _ _ x no => Option::none_ne_some(x, no, _),
-                    Cons(_, _) with (rest) => λ at_ => match at_ {
-                        Nil => λ no => false_elim(no),
-                        Cons(i, at_) => λ all k x => match k {
-                            Zero => λ is => ⟨i, carry(λ(x: Part) => Stepped(G, parts, x, i), _, _, Option::some_inj(_, _, is), all.fst)⟩,
-                            Succ(k) => λ is => rest(at_, all.snd, k, x, is),
+                    [] => λ _ _ _ x no => Option::none_ne_some(x, no, _),
+                    [_, .._] with (rest) => λ at_ => match at_ {
+                        [] => λ no => false_elim(no),
+                        [i, ..at_] => λ all k x => match k {
+                            0 => λ is => ⟨i, carry(λ(x: Part) => Stepped(G, parts, x, i), _, _, Option::some_inj(_, _, is), all.fst)⟩,
+                            k + 1 => λ is => rest(at_, all.snd, k, x, is),
                         }
                     }
                 }
             }
 
-            theorem all_found(parts: List<Part>, own: own_names(parts) = true, xs: List<Part>): ∀ at_: List<ℕ>, All_there(parts, xs)(at_) → ∀ x: Part, ∀ k: ℕ, nth(xs, k) = Some(x) → program_of(parts)(x.f) = Some(x.code) {
+            theorem all_found(parts: List<Part>, own: own_names(parts), xs: List<Part>): ∀ at_: List<ℕ>, All_there(parts, xs)(at_) → ∀ x: Part, ∀ k: ℕ, xs.get(k) = Some(x) → program_of(parts)(x.f) = Some(x.code) {
                 match xs {
-                    Nil => λ _ _ x _ no => Option::none_ne_some(x, no, _),
-                    Cons(_, _) with (rest) => λ at_ => match at_ {
-                        Nil => λ no => false_elim(no),
-                        Cons(i, at_) => λ all x k => match k {
-                            Zero => λ is => found_part(parts, x)(own, i, all.fst.trans(is)),
-                            Succ(k) => λ is => rest(at_, all.snd, x, k, is),
+                    [] => λ _ _ x _ no => Option::none_ne_some(x, no, _),
+                    [_, .._] with (rest) => λ at_ => match at_ {
+                        [] => λ no => false_elim(no),
+                        [i, ..at_] => λ all x k => match k {
+                            0 => λ is => found_part(parts, x)(own, i, all.fst.trans(is)),
+                            k + 1 => λ is => rest(at_, all.snd, x, k, is),
                         }
                     }
                 }
@@ -121,16 +121,16 @@ namespace Native {
             }
 
             // What comes in front of the things: the page, and the arguments of the command line.
-            fn front_of(r: Room) → List<Ty> { main_params(r, Nil) }
+            fn front_of(r: Room) → List<Ty> { main_params(r, []) }
 
             theorem bare_front(r: Room): Bare(front_of(r)) {
                 match r {
                     Room::mk(_, count, args) => match count {
-                        Zero => match args {
+                        0 => match args {
                             true => Bare::mk(Refl(), Refl()),
                             false => Bare::mk(Refl(), Refl())
                         },
-                        Succ(_) => match args {
+                        _ + 1 => match args {
                             true => Bare::mk(Refl(), Refl()),
                             false => Bare::mk(Refl(), Refl())
                         },
@@ -140,36 +140,36 @@ namespace Native {
 
             fn Main_on::front(m: Main_on) → List<Ty> { front_of(m.room) }
 
-            fn Main_on::routine(m: Main_on) → Native::Routine { start_on(m.name, m.front, m.ks) }
+            fn Main_on::routine(m: Main_on) → Native::Routine { start_on(m.name, m.front(), m.ks) }
 
-            fn Main_on::code(m: Main_on) → Option<Code(m.routine.ways, Table::of_list(m.routine.params))> { typed(start_on_raw(m.main, m.front, m.ks, m.at_))(m.routine.ways, Table::of_list(m.routine.params)) }
+            fn Main_on::code(m: Main_on) → Option<Code(m.routine().ways, Table::of_list(m.routine().params))> { typed(start_on_raw(m.main, m.front(), m.ks, m.at_))(m.routine().ways, Table::of_list(m.routine().params)) }
 
-            fn Main_on::part(m: Main_on, can: Option::is_some(m.code) = true) → Part { Part::mk(m.routine, got(m.code, can)) }
+            fn Main_on::part(m: Main_on, can: m.code().is_some()) → Part { Part::mk(m.routine(), got(m.code(), can)) }
 
             // # The tests
             // `olds` is the old program and `parts` the new one. `heap_at`, `at_` and `start_at` say where in it the routines of the heap are,
             // what has become of the old ones, and the start.
-            struct On_linux(m: Main_on, G: Plans(), olds, parts: List<Part>) {
+            struct On_linux(m: Main_on, G: Plans, olds, parts: List<Part>) {
                 heap_at: List<ℕ>,
                 heap: All_there(parts, growing_parts)(heap_at),
                 at_: List<ℕ>,
                 stepped: All_stepped(G, parts, olds)(at_),
-                can_start: Option::is_some(m.code) = true,
+                can_start: m.code().is_some(),
                 start_at: ℕ,
-                start: nth(parts, start_at) = Some(m.part(can_start)),
-                own: own_names(parts) = true,
-                doors: none_named(parts, entered) = true,
-                outside: stay_outside(G, parts, asked_numbers) = true,
-                small: below_doors(olds) = true,
+                start: parts.get(start_at) = Some(m.part(can_start)),
+                own: own_names(parts),
+                doors: none_named(parts, entered),
+                outside: stay_outside(G, parts, asked_numbers),
+                small: below_doors(olds),
                 plans: G = plans_of(olds),
-                errors: nth(m.ks, m.at_) = Some(Lent::errors),
-                plan: G(m.main) = Some(Nil),
+                errors: m.ks.get(m.at_) = Some(Lent::errors),
+                plan: G(m.main) = Some([]),
                 // The old program can say that there is no memory left, and needs none for it.
                 last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)),
                 stays: G(Errors::out_of_memory::native.routine.name) = None
             }
 
-            theorem step_on_linux({ m: Main_on }, { G: Plans() }, { olds, parts: List<Part> }, t: On_linux(m, G, olds, parts)): Step_of(growing_code, program_of(olds), program_of(parts), G) {
+            theorem step_on_linux({ m: Main_on }, { G: Plans }, { olds, parts: List<Part> }, t: On_linux(m, G, olds, parts)): Step_of(growing_code, program_of(olds), program_of(parts), G) {
                 Step_of::mk(λ f c is => {
                     have ⟨i, can, there⟩ := stepped_there(G, parts, olds)(t.at_, t.stepped, _, Part::mk(f, c), part_right(olds, f, c, is));
                     let y := new_part_of(G, Part::mk(f, c), can);
@@ -177,21 +177,21 @@ namespace Native {
                 }, λ f _ some => {
                     let o := outside_there(G, parts, f.name, asked_numbers)(t.outside, asked_outside(f)(some));
                     (o.fst, not_there(parts, f)(o.snd))
-                }, carry(λ(G: Plans()) => Small_names(G), _, _, t.plans.symm, plans_small(olds, t.small)))
+                }, carry(λ(G: Plans) => Small_names(G), _, _, t.plans.symm, plans_small(olds, t.small)))
             }
 
-            theorem has_start({ m: Main_on }, { G: Plans() }, { olds, parts: List<Part> }, t: On_linux(m, G, olds, parts)): Starts_on(parts, m.main, m.name, m.front, m.ks, m.at_) {
-                have last_words: (e: Lent::Val(Lent::errors)) → Returns(program_of(parts))(Errors::out_of_memory::native.routine, (e, ()), Inl((71, (((Errors::out_of_memory(Errors::mk(e))).snd).thing, ())))) := λ e => {
+            theorem has_start({ m: Main_on }, { G: Plans }, { olds, parts: List<Part> }, t: On_linux(m, G, olds, parts)): Starts_on(parts, m.main, m.name, m.front(), m.ks, m.at_) {
+                have last_words: (e: Lent::errors.Val()) → Returns(program_of(parts))(Errors::out_of_memory::native.routine, (e, ()), Inl((71, (((Errors::out_of_memory(Errors::mk(e))).snd).thing, ())))) := λ e => {
                     let old := runs(Errors::out_of_memory::native, program_of(olds), t.last_words)(Errors::mk(e), ((), ()));
                     (same_there(growing_code, program_of(olds), program_of(parts), G, step_on_linux(t), old.witness)).same_(Errors::out_of_memory::native.routine, t.stays, Refl(), _, _, old.proof)
                 };
-                Starts_on::mk(t.errors, Has_growing::mk(all_found(parts, t.own, growing_parts)(t.heap_at, t.heap), t.doors), last_words, got(m.code, t.can_start), got_is(m.code, t.can_start), found_part(parts, m.part(t.can_start))(t.own, t.start_at, t.start))
+                Starts_on::mk(t.errors, Has_growing::mk(all_found(parts, t.own, growing_parts)(t.heap_at, t.heap), t.doors), last_words, got(m.code(), t.can_start), got_is(m.code(), t.can_start), found_part(parts, m.part(t.can_start))(t.own, t.start_at, t.start))
             }
 
             // **What it does, whatever `main` gets.**
-            theorem runs_on_linux({ m: Main_on }, { G: Plans() }, { olds, parts: List<Part> }, t: On_linux(m, G, olds, parts), linux: std::world::thing::Thing, before: Vals(m.front), lent: Vals(lent_types(m.ks)), x: Left([back_types(true, m.ks)]), ran: Returns(program_of(olds))(main_behind(m.main, m.front, m.ks), mine(m.front, m.ks, before, lent), x)):
-                ∃ r: Back_on(m.ks), Returns(program_of(parts))(m.routine, given_on(m.front, m.ks, linux, before, lent), Inl(r)) ∧ Ends_on(m.ks, m.at_, linux, x, r)
-            { start_on_right(program_of(olds), parts, G, step_on_linux(t), m.main, m.name, m.front, m.ks, m.at_, has_start(t), t.plan, bare_front(m.room), linux, before, lent, x, ran) }
+            theorem runs_on_linux({ m: Main_on }, { G: Plans }, { olds, parts: List<Part> }, t: On_linux(m, G, olds, parts), linux: std::world::thing::Thing, before: Vals(m.front()), lent: Vals(lent_types(m.ks)), x: Left([back_types(true, m.ks)]), ran: Returns(program_of(olds))(main_behind(m.main, m.front(), m.ks), mine(m.front(), m.ks, before, lent), x)):
+                ∃ r: Back_on(m.ks), Returns(program_of(parts))(m.routine(), given_on(m.front(), m.ks, linux, before, lent), Inl(r)) ∧ Ends_on(m.ks, m.at_, linux, x, r)
+            { start_on_right(program_of(olds), parts, G, step_on_linux(t), m.main, m.name, m.front(), m.ks, m.at_, has_start(t), t.plan, bare_front(m.room), linux, before, lent, x, ran) }
 
             // # The program that Linux starts
             // The program of the source, as if there were always memory. And the one that Linux starts: `code` is what the compiler made of
@@ -201,19 +201,19 @@ namespace Native {
             fn Main_on::program(m: Main_on, parts: List<Part>, code: Compiled) → Standalone { Standalone { parts: parts, code: code, name: m.name, room: m.room, lent: with_memory(m.ks), status: true } }
 
             // What Linux will answer to requests for memory.
-            fn memory_of(o: World) → std::world::thing::Thing { o.thing(Lent::about(Lent::memory)) }
+            fn memory_of(o: World) → std::world::thing::Thing { o.thing(Lent::memory.about()) }
 
             // `runs_on_linux` for all that a program can find when it starts. For each kind of room both sides are written the same.
-            theorem in_room(p, q: Program(), main, name: ℕ, ks: List<Lent>, at_: ℕ, r: Room, go: ∀ linux: std::world::thing::Thing, ∀ before: Vals(front_of(r)), ∀ lent: Vals(lent_types(ks)), ∀ x: Left([back_types(true, ks)]), Returns(p)(main_behind(main, front_of(r), ks), mine(front_of(r), ks, before, lent), x) → ∃ y: Back_on(ks), Returns(q)(start_on(name, front_of(r), ks), given_on(front_of(r), ks, linux, before, lent), Inl(y)) ∧ Ends_on(ks, at_, linux, x, y), { words: List<Text> }, m: Filled(r, words), o: World, x: Left([back_types(true, ks)]), ran: Returns(p)(main_routine(main, r, ks, true), main_given(r, ks, m, o), x)):
+            theorem in_room(p, q: Program, main, name: ℕ, ks: List<Lent>, at_: ℕ, r: Room, go: ∀ linux: std::world::thing::Thing, ∀ before: Vals(front_of(r)), ∀ lent: Vals(lent_types(ks)), ∀ x: Left([back_types(true, ks)]), Returns(p)(main_behind(main, front_of(r), ks), mine(front_of(r), ks, before, lent), x) → ∃ y: Back_on(ks), Returns(q)(start_on(name, front_of(r), ks), given_on(front_of(r), ks, linux, before, lent), Inl(y)) ∧ Ends_on(ks, at_, linux, x, y), { words: List<Text> }, m: Filled(r, words), o: World, x: Left([back_types(true, ks)]), ran: Returns(p)(main_routine(main, r, ks, true), main_given(r, ks, m, o), x)):
                 ∃ y: Back_on(ks), Returns(q)(main_routine(name, r, with_memory(ks), true), main_given(r, with_memory(ks), m, o), Inl(y)) ∧ Ends_on(ks, at_, memory_of(o), x, y)
             {
-                match r generalizing (go, m, ran) {
-                    Room::mk(_, count, args) => match count generalizing (go, m, ran) {
-                        Zero => match args generalizing (go, m, ran) {
+                match r {
+                    Room::mk(_, count, args) => match count {
+                        0 => match args {
                             false => go(memory_of(o), (), lent_from(o, ks), x, ran),
                             true => go(memory_of(o), (m.from, (m.stack, ())), lent_from(o, ks), x, ran),
                         },
-                        Succ(_) => match args generalizing (go, m, ran) {
+                        _ + 1 => match args {
                             false => go(memory_of(o), (m.xs, ()), lent_from(o, ks), x, ran),
                             true => go(memory_of(o), (m.xs, (m.from, (m.stack, ()))), lent_from(o, ks), x, ran),
                         },
@@ -222,13 +222,13 @@ namespace Native {
             }
 
             theorem same_part(r: Room, name: ℕ, ks: List<Lent>, parts: List<Part>, there: IsPart(parts, start_on(name, front_of(r), ks))): IsPart(parts, main_routine(name, r, with_memory(ks), true)) {
-                match r generalizing (there) {
-                    Room::mk(_, count, args) => match count generalizing (there) {
-                        Zero => match args generalizing (there) {
+                match r {
+                    Room::mk(_, count, args) => match count {
+                        0 => match args {
                             true => there,
                             false => there
                         },
-                        Succ(_) => match args generalizing (there) {
+                        _ + 1 => match args {
                             true => there,
                             false => there
                         },
@@ -238,16 +238,16 @@ namespace Native {
 
             // **The promise: the program does what `main` says, or Linux refused.** `main` is what the source says about the words that the
             // program was started with, and about its things.
-            fn Main_on::promise(m: Main_on, { olds, parts: List<Part> }, code: Compiled, main: (m.old(olds, code)).Main) → (m.program(parts, code)).Promise { λ words o r => Ends_on(m.ks, m.at_, memory_of(o), Inl(main(words, o)), r) }
+            fn Main_on::promise(m: Main_on, { olds, parts: List<Part> }, code: Compiled, main: (m.old(olds, code)).Main()) → (m.program(parts, code)).Promise() { λ words o r => Ends_on(m.ks, m.at_, memory_of(o), Inl(main(words, o)), r) }
 
             // **And it keeps that,** with any arguments and wherever they lie. `Standalone::made_so` says it about the file.
-            theorem keeps_on_linux({ m: Main_on }, { G: Plans() }, { olds, parts: List<Part> }, code: Compiled, t: On_linux(m, G, olds, parts), main: (m.old(olds, code)).Main, does: (m.old(olds, code)).Does(main)): (m.program(parts, code)).Keeps(m.promise(code, main)) {
-                let there: IsPart(parts, m.routine) := ⟨got(m.code, t.can_start), found_part(parts, m.part(t.can_start))(t.own, t.start_at, t.start)⟩;
+            theorem keeps_on_linux({ m: Main_on }, { G: Plans }, { olds, parts: List<Part> }, code: Compiled, t: On_linux(m, G, olds, parts), main: (m.old(olds, code)).Main(), does: (m.old(olds, code)).Does(main)): (m.program(parts, code)).Keeps(m.promise(code, main)) {
+                let there: IsPart(parts, m.routine()) := ⟨got(m.code(), t.can_start), found_part(parts, m.part(t.can_start))(t.own, t.start_at, t.start)⟩;
                 Standalone::Keeps::mk(same_part(m.room, m.name, m.ks, parts, there), λ o words filled => in_room(program_of(olds), program_of(parts), m.main, m.name, m.ks, m.at_, m.room, λ linux before lent x ran => runs_on_linux(t, linux, before, lent, x, ran), filled, o, Inl(main(words, o)), does.returns(o, words, filled)))
             }
 
             // # With an output and errors
-            fn told_on(r: Back_on([Lent::output, Lent::errors])) → Pair<u8, Pair<Output, Errors>> { told(without_memory(r)) }
+            fn told_on(r: Back_on([Lent::output, Lent::errors])) → u8 × Output × Errors { told(without_memory(r)) }
 
             // The promise in the words of `std::world::tell`.
             theorem all_or_refused(x: Vals(back_types(true, [Lent::output, Lent::errors])), linux: std::world::thing::Thing, r: Back_on([Lent::output, Lent::errors]), h: Ends_on([Lent::output, Lent::errors], 1, linux, Inl(x), r)): AllOrOutOfMemory(told(x), told_on(r), ∃ n: u64, Linux_refused(linux, n)) {

@@ -12,12 +12,12 @@ namespace Store {
     // What reading and writing a slot does, by the test on the generation.
     theorem slot_laws<V>(gen: ℕ): PathLaws<SlotEntry<V>, V>(slot_path<V>(gen)) {
         PathLaws::mk(λ e a v h => {
-            match e generalizing (h) {
+            match e {
                 Vacant(g) => path_none_some(h),
                 Occupied(g, x) => by ground(h),
             }
         }, λ e a h => {
-            match e generalizing (h) {
+            match e {
                 Vacant(g) => Refl(),
                 Occupied(g, x) => by ground(h),
             }
@@ -27,7 +27,7 @@ namespace Store {
                 Occupied(g, x) => by ground(),
             }
         }, λ e v h => {
-            match e generalizing (h) {
+            match e {
                 Vacant(g) => Refl(),
                 Occupied(g, x) => by ground(h),
             }
@@ -61,8 +61,8 @@ namespace Store {
     }
 
     theorem entries_apart<V>(k1, k2: Key, ne: k1 ≠ k2): PathApart<List<SlotEntry<V>>, V, V>(entry_path<V>(k1), entry_path<V>(k2)) {
-        match k1 generalizing (ne) {
-            Key::mk(i, g) => match k2 generalizing (ne) {
+        match k1 {
+            Key::mk(i, g) => match k2 {
                 Key::mk(j, h) => if one: i = j {
                     rw(one) in ne;
                     rw(one);
@@ -93,7 +93,7 @@ namespace Store {
 
     // It is what `store_get` reads.
     theorem key_reads<V>(k: Key, s: SlotMap<V>): (key_path<V>(k)).get(s) = store_get(s, SlotKey::mk(k.index, k.gen)) {
-        match nth(s.entries, k.index) {
+        match s.entries.get(k.index) {
             None => Refl(),
             Some(e) => match e {
                 Vacant(g) => Refl(),

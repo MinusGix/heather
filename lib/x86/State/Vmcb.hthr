@@ -12,234 +12,235 @@ import x86::State::SvmState;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Std::List::{ List::foldl };
 
 namespace Vmcb {
-    fn word(v: Vmcb, offset: Nat) → Bits(64) { Bits::slice(v, 8 * offset, 64) }
+    fn word(v: Vmcb, offset: ℕ) → Bits(64) { v.slice(8 * offset, 64) }
 
-    fn frame(v: Vmcb, offset: Nat) → Nat { Bits::toNat(word(v, offset)) / Address::pageBytes }
+    fn frame(v: Vmcb, offset: ℕ) → ℕ { v.word(offset).toNat() / Address::pageBytes }
 
-    fn setWords(v: Vmcb, xs: List<Pair<Nat, Bits(64)>>) → Vmcb { List::foldl(|w, x| Bits::splice(w, 8 * x.fst, x.snd), v, xs) }
+    fn setWords(v: Vmcb, xs: List<ℕ × Bits(64)>) → Vmcb { List::foldl(λ w x => w.splice(8 * x.fst, x.snd), v, xs) }
 
     // The block starts with one bit for each exit code below A7H.
-    fn intercepts(v: Vmcb, code: Nat) → Bool { Bits::bit(v, code) }
+    fn intercepts(v: Vmcb, code: ℕ) → Bool { v.bit(code) }
 
-    fn exceptionIntercepts → Nat { 0x8 }
+    fn exceptionIntercepts → ℕ { 0x8 }
 
-    fn svmIntercepts → Nat { 0x10 }
+    fn svmIntercepts → ℕ { 0x10 }
 
-    fn pauseFilter → Nat { 0x38 }
+    fn pauseFilter → ℕ { 0x38 }
 
-    fn iopmBase → Nat { 0x40 }
+    fn iopmBase → ℕ { 0x40 }
 
-    fn msrpmBase → Nat { 0x48 }
+    fn msrpmBase → ℕ { 0x48 }
 
-    fn tscOffset → Nat { 0x50 }
+    fn tscOffset → ℕ { 0x50 }
 
-    fn asid → Nat { 0x58 }
+    fn asid → ℕ { 0x58 }
 
-    fn tlbControl → Nat { 0x5C }
+    fn tlbControl → ℕ { 0x5C }
 
-    fn intControl → Nat { 0x60 }
+    fn intControl → ℕ { 0x60 }
 
-    fn interruptShadow → Nat { 0x68 }
+    fn interruptShadow → ℕ { 0x68 }
 
-    fn exitCode → Nat { 0x70 }
+    fn exitCode → ℕ { 0x70 }
 
-    fn exitInfo1 → Nat { 0x78 }
+    fn exitInfo1 → ℕ { 0x78 }
 
-    fn exitInfo2 → Nat { 0x80 }
+    fn exitInfo2 → ℕ { 0x80 }
 
-    fn exitIntInfo → Nat { 0x88 }
+    fn exitIntInfo → ℕ { 0x88 }
 
-    fn nestedControl → Nat { 0x90 }
+    fn nestedControl → ℕ { 0x90 }
 
-    fn apicBar → Nat { 0x98 }
+    fn apicBar → ℕ { 0x98 }
 
-    fn eventInj → Nat { 0xA8 }
+    fn eventInj → ℕ { 0xA8 }
 
-    fn nestedCr3 → Nat { 0xB0 }
+    fn nestedCr3 → ℕ { 0xB0 }
 
-    fn virtEnables → Nat { 0xB8 }
+    fn virtEnables → ℕ { 0xB8 }
 
-    fn cleanBits → Nat { 0xC0 }
+    fn cleanBits → ℕ { 0xC0 }
 
-    fn nextRip → Nat { 0xC8 }
+    fn nextRip → ℕ { 0xC8 }
 
-    fn instructionBytes → Nat { 0xD0 }
+    fn instructionBytes → ℕ { 0xD0 }
 
-    fn backingPage → Nat { 0xE0 }
+    fn backingPage → ℕ { 0xE0 }
 
-    fn logicalTable → Nat { 0xF0 }
+    fn logicalTable → ℕ { 0xF0 }
 
-    fn physicalTable → Nat { 0xF8 }
+    fn physicalTable → ℕ { 0xF8 }
 
-    fn vmsaPointer → Nat { 0x108 }
+    fn vmsaPointer → ℕ { 0x108 }
 
-    fn vmgexitRax → Nat { 0x110 }
+    fn vmgexitRax → ℕ { 0x110 }
 
-    fn vmgexitCpl → Nat { 0x118 }
+    fn vmgexitCpl → ℕ { 0x118 }
 
-    fn busLocks → Nat { 0x120 }
+    fn busLocks → ℕ { 0x120 }
 
-    fn updateIrr → Nat { 0x134 }
+    fn updateIrr → ℕ { 0x134 }
 
-    fn allowedSevFeatures → Nat { 0x138 }
+    fn allowedSevFeatures → ℕ { 0x138 }
 
-    fn guestSevFeatures → Nat { 0x140 }
+    fn guestSevFeatures → ℕ { 0x140 }
 
-    fn pmlBase → Nat { 0x1C8 }
+    fn pmlBase → ℕ { 0x1C8 }
 
-    fn pmlIndex → Nat { 0x1D0 }
+    fn pmlIndex → ℕ { 0x1D0 }
 
-    fn hostArea → Nat { 0x3E0 }
+    fn hostArea → ℕ { 0x3E0 }
 }
 
 namespace Save {
     // Table B-2 counts from this offset.
-    fn start → Nat { 0x400 }
+    fn start → ℕ { 0x400 }
 
-    fn es → Nat { 0x400 }
+    fn es → ℕ { 0x400 }
 
-    fn cs → Nat { 0x410 }
+    fn cs → ℕ { 0x410 }
 
-    fn ss → Nat { 0x420 }
+    fn ss → ℕ { 0x420 }
 
-    fn ds → Nat { 0x430 }
+    fn ds → ℕ { 0x430 }
 
-    fn fs → Nat { 0x440 }
+    fn fs → ℕ { 0x440 }
 
-    fn gs → Nat { 0x450 }
+    fn gs → ℕ { 0x450 }
 
-    fn gdtr → Nat { 0x460 }
+    fn gdtr → ℕ { 0x460 }
 
-    fn ldtr → Nat { 0x470 }
+    fn ldtr → ℕ { 0x470 }
 
-    fn idtr → Nat { 0x480 }
+    fn idtr → ℕ { 0x480 }
 
-    fn tr → Nat { 0x490 }
+    fn tr → ℕ { 0x490 }
 
-    fn cpl → Nat { 0x4CB }
+    fn cpl → ℕ { 0x4CB }
 
-    fn efer → Nat { 0x4D0 }
+    fn efer → ℕ { 0x4D0 }
 
-    fn cr4 → Nat { 0x548 }
+    fn cr4 → ℕ { 0x548 }
 
-    fn cr3 → Nat { 0x550 }
+    fn cr3 → ℕ { 0x550 }
 
-    fn cr0 → Nat { 0x558 }
+    fn cr0 → ℕ { 0x558 }
 
-    fn dr7 → Nat { 0x560 }
+    fn dr7 → ℕ { 0x560 }
 
-    fn dr6 → Nat { 0x568 }
+    fn dr6 → ℕ { 0x568 }
 
-    fn rflags → Nat { 0x570 }
+    fn rflags → ℕ { 0x570 }
 
-    fn rip → Nat { 0x578 }
+    fn rip → ℕ { 0x578 }
 
-    fn rsp → Nat { 0x5D8 }
+    fn rsp → ℕ { 0x5D8 }
 
-    fn sCet → Nat { 0x5E0 }
+    fn sCet → ℕ { 0x5E0 }
 
-    fn ssp → Nat { 0x5E8 }
+    fn ssp → ℕ { 0x5E8 }
 
-    fn isstAddr → Nat { 0x5F0 }
+    fn isstAddr → ℕ { 0x5F0 }
 
-    fn rax → Nat { 0x5F8 }
+    fn rax → ℕ { 0x5F8 }
 
-    fn star → Nat { 0x600 }
+    fn star → ℕ { 0x600 }
 
-    fn cr2 → Nat { 0x640 }
+    fn cr2 → ℕ { 0x640 }
 
-    fn pat → Nat { 0x668 }
+    fn pat → ℕ { 0x668 }
 
-    fn debugCtl → Nat { 0x670 }
+    fn debugCtl → ℕ { 0x670 }
 
-    fn brFrom → Nat { 0x678 }
+    fn brFrom → ℕ { 0x678 }
 
-    fn debugExtnCtl → Nat { 0x698 }
+    fn debugExtnCtl → ℕ { 0x698 }
 
-    fn specCtrl → Nat { 0x6E0 }
+    fn specCtrl → ℕ { 0x6E0 }
 
-    fn branchStack → Nat { 0xA70 }
+    fn branchStack → ℕ { 0xA70 }
 }
 
 namespace Vmcb {
     // The parts of a segment, after its selector.
-    fn attrib(segment: Nat) → Nat { segment + 2 }
+    fn attrib(segment: ℕ) → ℕ { segment + 2 }
 
-    fn limit(segment: Nat) → Nat { segment + 4 }
+    fn limit(segment: ℕ) → ℕ { segment + 4 }
 
-    fn base(segment: Nat) → Nat { segment + 8 }
+    fn base(segment: ℕ) → ℕ { segment + 8 }
 
     // Bits of the word at `intControl`.
-    fn vIrq → Nat { 8 }
+    fn vIrq → ℕ { 8 }
 
-    fn vGif → Nat { 9 }
+    fn vGif → ℕ { 9 }
 
-    fn vNmi → Nat { 11 }
+    fn vNmi → ℕ { 11 }
 
-    fn vNmiMask → Nat { 12 }
+    fn vNmiMask → ℕ { 12 }
 
-    fn vIgnTpr → Nat { 20 }
+    fn vIgnTpr → ℕ { 20 }
 
-    fn vIntrMasking → Nat { 24 }
+    fn vIntrMasking → ℕ { 24 }
 
-    fn vGifEnable → Nat { 25 }
+    fn vGifEnable → ℕ { 25 }
 
-    fn vNmiEnable → Nat { 26 }
+    fn vNmiEnable → ℕ { 26 }
 
-    fn x2AvicEnable → Nat { 30 }
+    fn x2AvicEnable → ℕ { 30 }
 
-    fn avicEnable → Nat { 31 }
+    fn avicEnable → ℕ { 31 }
 
-    fn flag(v: Vmcb, bit: Nat) → Bool { Bits::bit(v, (8 * intControl) + bit) }
+    fn flag(v: Vmcb, bit: ℕ) → Bool { v.bit((8 * intControl) + bit) }
 
-    fn setFlag(v: Vmcb, bit: Nat, b: Bool) → Vmcb { Bits::setBit(v, (8 * intControl) + bit, b) }
+    fn setFlag(v: Vmcb, bit: ℕ, b: Bool) → Vmcb { v.setBit((8 * intControl) + bit, b) }
 
     // Bits of the word at `nestedControl`.
-    fn npEnable → Nat { 0 }
+    fn npEnable → ℕ { 0 }
 
-    fn gmetEnable → Nat { 3 }
+    fn gmetEnable → ℕ { 3 }
 
-    fn sssEnable → Nat { 4 }
+    fn sssEnable → ℕ { 4 }
 
-    fn rogptEnable → Nat { 6 }
+    fn rogptEnable → ℕ { 6 }
 
-    fn tlbiEnable → Nat { 7 }
+    fn tlbiEnable → ℕ { 7 }
 
-    fn pmlEnable → Nat { 11 }
+    fn pmlEnable → ℕ { 11 }
 
-    fn control(v: Vmcb, bit: Nat) → Bool { Bits::bit(v, (8 * nestedControl) + bit) }
+    fn control(v: Vmcb, bit: ℕ) → Bool { v.bit((8 * nestedControl) + bit) }
 
-    fn vTpr(v: Vmcb) → Nat { Bits::field(word(v, intControl), 0, 4) }
+    fn vTpr(v: Vmcb) → ℕ { v.word(intControl).field(0, 4) }
 
-    fn setVTpr(v: Vmcb, x: Bits(4)) → Vmcb { Bits::splice(v, 8 * intControl, x) }
+    fn setVTpr(v: Vmcb, x: Bits(4)) → Vmcb { v.splice(8 * intControl, x) }
 
-    fn vIntrPrio(v: Vmcb) → Nat { Bits::field(word(v, intControl), 16, 4) }
+    fn vIntrPrio(v: Vmcb) → ℕ { v.word(intControl).field(16, 4) }
 
-    fn vIntrVector(v: Vmcb) → Bits(8) { Bits::slice(word(v, intControl), 32, 8) }
+    fn vIntrVector(v: Vmcb) → Bits(8) { v.word(intControl).slice(32, 8) }
 
-    fn guestAsid(v: Vmcb) → Bits(32) { Bits::slice(v, 8 * asid, 32) }
+    fn guestAsid(v: Vmcb) → Bits(32) { v.slice(8 * asid, 32) }
 
-    fn tlbCommand(v: Vmcb) → Nat { Bits::field(v, 8 * tlbControl, 8) }
+    fn tlbCommand(v: Vmcb) → ℕ { v.field(8 * tlbControl, 8) }
 
-    fn xAvic(v: Vmcb) → Bool { flag(v, avicEnable) && (! flag(v, x2AvicEnable)) }
+    fn xAvic(v: Vmcb) → Bool { v.flag(avicEnable) && (! v.flag(x2AvicEnable)) }
 
-    fn lastApic(v: Vmcb) → Nat { Bits::field(v, 8 * physicalTable, 12) }
+    fn lastApic(v: Vmcb) → ℕ { v.field(8 * physicalTable, 12) }
 
-    fn nests(v: Vmcb) → Bool { control(v, npEnable) }
+    fn nests(v: Vmcb) → Bool { v.control(npEnable) }
 
-    fn allowsInvlpgb(v: Vmcb) → Bool { control(v, tlbiEnable) }
+    fn allowsInvlpgb(v: Vmcb) → Bool { v.control(tlbiEnable) }
 
-    fn logs(v: Vmcb) → Bool { nests(v) && control(v, pmlEnable) }
+    fn logs(v: Vmcb) → Bool { v.nests() && v.control(pmlEnable) }
 
-    fn logIndex(v: Vmcb) → Bits(64) { word(v, pmlIndex) & bv(0xFFFF, 64) }
+    fn logIndex(v: Vmcb) → Bits(64) { v.word(pmlIndex) & bv(0xFFFF, 64) }
 
-    fn swapsBranches(v: Vmcb) → Bool { Bits::bit(v, 8 * virtEnables) }
+    fn swapsBranches(v: Vmcb) → Bool { v.bit(8 * virtEnables) }
 
-    fn virtualVmsave(v: Vmcb) → Bool { Bits::bit(v, (8 * virtEnables) + 1) }
+    fn virtualVmsave(v: Vmcb) → Bool { v.bit((8 * virtEnables) + 1) }
 
-    fn pauseCount(v: Vmcb) → Nat { Bits::field(word(v, pauseFilter), 48, 16) }
+    fn pauseCount(v: Vmcb) → ℕ { v.word(pauseFilter).field(48, 16) }
 
-    fn pauseThreshold(v: Vmcb) → Nat { Bits::field(word(v, pauseFilter), 32, 16) }
+    fn pauseThreshold(v: Vmcb) → ℕ { v.word(pauseFilter).field(32, 16) }
 }

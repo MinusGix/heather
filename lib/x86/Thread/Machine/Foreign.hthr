@@ -27,8 +27,10 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
-theorem same_key<A>({ n: Nat }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): Table::get(Table::set(t, a, q), a) == q { eq_subst_l(|b: Bool| (if b { q } else { Table::get(t, a) }) == q, Agent::self(a), Refl()) }
+theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q { eq_subst_l(λ(b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl()) }
 
 fn MemEvent::marking(e: MemEvent) → Bool {
     match e {
@@ -39,7 +41,7 @@ fn MemEvent::marking(e: MemEvent) → Bool {
 
 namespace Harmless {
     // An event that isn't a mark has to avoid the thread.
-    theorem avoids({ own: Rights }, { f: Frames }, { t: Tables }, e: MemEvent, h: Harmless(own, f, t, e), plain: MemEvent::marking(e) == false): Avoids(own, f, t, MemEvent::writes(e)) {
+    theorem avoids({ own: Rights }, { f: Frames }, { t: Tables }, e: MemEvent, h: Harmless(own, f, t, e), plain: e.marking() = false): Avoids(own, f, t, e.writes()) {
         match h {
             elsewhere(avoids) => avoids,
             marks(a, holds, old, new, event, flags) => impossible_tf(same_image(MemEvent::marking, event).symm.trans(plain))
@@ -50,57 +52,57 @@ namespace Harmless {
     fn news(e: MemEvent) → Bytes {
         match e {
             walkUpdate(changes) => Address::newBytes(changes),
-            _ => Nil
+            _ => []
         }
     }
 
     fn olds(e: MemEvent) → Bytes {
         match e {
             walkUpdate(changes) => Address::oldBytes(changes),
-            _ => Nil
+            _ => []
         }
     }
 
-    theorem walks({ own: Rights }, { f: Frames }, { t: Tables }, placed: Placed(own, f, t), m: Contents, changes: List<ByteUpdate>, h: Harmless(own, f, t, MemEvent::walkUpdate(changes)), current: Contents::holds(m, Address::oldBytes(changes)) == true): Change(own, f, t, m, Contents::write(m, Address::newBytes(changes))) {
+    theorem walks({ own: Rights }, { f: Frames }, { t: Tables }, placed: Placed(own, f, t), m: Contents, changes: List<ByteUpdate>, h: Harmless(own, f, t, MemEvent::walkUpdate(changes)), current: m.holds(Address::oldBytes(changes))): Change(own, f, t, m, m.write(Address::newBytes(changes))) {
         match h {
             elsewhere(avoids) => Change::elsewhere(m, avoids),
             marks(a, holds, old, new, event, flags) => {
-                have new_run: Address::newBytes(changes) == Bytes::run(a, bytesOf(new)) = same_image(news, event).trans(mark_bytes(a, old, new));
-                have old_run: Address::oldBytes(changes) == Bytes::run(a, bytesOf(old)) = same_image(olds, event).trans(marked_bytes(a, old, new));
-                have found: Contents::holds(m, Bytes::run(a, bytesOf(old))) == true = eq_subst_r(|b: Bytes| Contents::holds(m, b) == true, old_run, current);
-                eq_subst_l(|b: Bytes| Change(own, f, t, m, Contents::write(m, b)), new_run, Change::mark(placed, m, a, holds, old, new, flags, found))
+                have new_run: Address::newBytes(changes) = Bytes::run(a, bytesOf(new)) := same_image(news, event).trans(mark_bytes(a, old, new));
+                have old_run: Address::oldBytes(changes) = Bytes::run(a, bytesOf(old)) := same_image(olds, event).trans(marked_bytes(a, old, new));
+                have found: m.holds(Bytes::run(a, bytesOf(old))) := eq_subst_r(λ(b: Bytes) => m.holds(b), old_run, current);
+                eq_subst_l(λ(b: Bytes) => Change(own, f, t, m, m.write(b)), new_run, Change::mark(placed, m, a, holds, old, new, flags, found))
             }
         }
     }
 }
 
 namespace Holding {
-    theorem avoid_nothing(own: Rights, f: Frames, t: Tables): Avoids(own, f, t, Nil) { |a, b, held, private| Member::none(held) }
+    theorem avoid_nothing(own: Rights, f: Frames, t: Tables): Avoids(own, f, t, []) { λ a b held private => Member::none(held) }
 
     // Memory serves somebody else.
-    theorem served({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, p: Profile, placed: Placed(own, f, t), h: Holding(_, own, f, t, j, m, mem), i: Agent<Fin(n)>, other: beq(i, Agent::processor(j)) == false, e: MemEvent, harmless: Harmless(own, f, t, e), s: Memory::Serve<_>(p, m, i, e, m')): Holding(_, own, f, t, j, m', mem) {
+    theorem served({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, p: Profile, placed: Placed(own, f, t), h: Holding(_, own, f, t, j, m, mem), i: Agent<Fin(n)>, other: beq(i, Agent::processor(j)) = false, e: MemEvent, harmless: Harmless(own, f, t, e), s: Memory::Serve<_>(p, m, i, e, m')): Holding(_, own, f, t, j, m', mem) {
         match s generalizing (harmless) {
             load(_, _, _) => h,
-            store(kind, bytes) => others_copies(others_enqueue(h, i, other, BufferEntry::write(kind, bytes), Harmless::avoids(MemEvent::store(kind, bytes), harmless, Refl())), i, other, List::map(|x| Prefetched::note(x, kind, Bytes::loc(bytes)), Table::get(m.prefetched, i))),
+            store(kind, bytes) => others_copies(others_enqueue(h, i, other, BufferEntry::write(kind, bytes), Harmless::avoids(MemEvent::store(kind, bytes), harmless, Refl())), i, other, List::map(λ x => x.note(kind, bytes.loc()), m.prefetched.get(i))),
             rmw(who, changes, _, _) => {
-                let landed' = Memory::land(m, Agent::isProcessor(i) && beq(who, RmwKind::lock), Address::newBytes(changes));
-                others_copies(landed(h, Agent::isProcessor(i) && beq(who, RmwKind::lock), Address::newBytes(changes), Change::elsewhere(m.contents, Harmless::avoids(MemEvent::rmw(who, changes), harmless, Refl()))), i, other, List::map(|x| Prefetched::note(x, StoreKind::plain, RmwKind::noticed(changes, who)), Table::get(landed'.prefetched, i)))
+                let landed' := m.land(i.isProcessor() && beq(who, RmwKind::lock), Address::newBytes(changes));
+                others_copies(landed(h, i.isProcessor() && beq(who, RmwKind::lock), Address::newBytes(changes), Change::elsewhere(m.contents, Harmless::avoids(MemEvent::rmw(who, changes), harmless, Refl()))), i, other, List::map(λ x => x.note(StoreKind::plain, RmwKind::noticed(changes, who)), landed'.prefetched.get(i)))
             },
             buffered(k) => others_enqueue(h, i, other, BufferEntry::fence(k), avoid_nothing(own, f, t)),
             lfence(_) => h,
             drain(_) => h,
-            discardPrefetch => others_copies(h, i, other, Nil),
-            discardRewritten => others_copies(h, i, other, List::filter(|x| (! x.rewritten) || x.streamed, Table::get(m.prefetched, i))),
-            fetch(_) => others_copies(h, i, other, append(Nil, List::filter(|x| x.rewritten || x.missed, Table::get(m.prefetched, i)))),
-            fetchEarly(newer, x, older, _, _, _, _) => others_copies(h, i, other, append(newer, List::filter(|x| x.rewritten || x.missed, older))),
+            discardPrefetch => others_copies(h, i, other, []),
+            discardRewritten => others_copies(h, i, other, List::filter(λ x => (! x.rewritten) || x.streamed, m.prefetched.get(i))),
+            fetch(_) => others_copies(h, i, other, List::append([], List::filter(λ x => x.rewritten || x.missed, m.prefetched.get(i)))),
+            fetchEarly(newer, x, older, _, _, _, _) => others_copies(h, i, other, newer ++ List::filter(λ x => x.rewritten || x.missed, older)),
             fetchKeeping(_, _) => h,
             fetchPatched(_, _, _) => h,
             fetchRewritten(_, _, _) => h,
             fetchUnsettled(_, _, _) => h,
             prefetch(a) => {
-                let below = List::map(|k| (a - 1 - k, Table::get(Memory::view(m, i), a - 1 - k)), List::range(a % 8));
-                let streamed = Memory::unsettled(m, i, [a]);
-                others_copies(h, i, other, Cons(Prefetched(addr = a, val = Table::get(Memory::codeView(m, i), a), below = below, rewritten = streamed, missed = false, streamed = streamed), Table::get(m.prefetched, i)))
+                let below := List::map(λ k => (a - 1 - k, m.view(i).get(a - 1 - k)), List::range(a % 8));
+                let streamed := m.unsettled(i, [a]);
+                others_copies(h, i, other, [Prefetched(addr = a, val = m.codeView(i).get(a), below = below, rewritten = streamed, missed = false, streamed = streamed), ..m.prefetched.get(i)])
             },
             walkRead(_, _, _) => h,
             walkReadPastBuffer(_, _, _, _) => h,

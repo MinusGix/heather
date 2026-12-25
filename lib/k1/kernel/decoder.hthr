@@ -2,7 +2,7 @@ import self::check;
 
 // K1 v2 uses little-endian words and byte-counted vectors.
 inductive Cursor {
-    Input(bytes: List<Nat>, elements: Nat, offsets_left: Nat)
+    Input(bytes: List<ℕ>, elements: ℕ, offsets_left: ℕ)
 }
 
 inductive Parsed<A> {
@@ -14,24 +14,24 @@ inductive Parsed<A> {
 // continuation on every suffix when it folds the list.
 inductive WireView {
     End,
-    More(byte: Nat, tail: Cursor)
+    More(byte: ℕ, tail: Cursor)
 }
 
 fn uncons(xs: Cursor) → WireView {
     match xs {
         Input(bs, elements, left) => match bs {
-            Nil => End,
-            Cons(b, tail) => More(b, Input(tail, elements, left)),
+            [] => End,
+            [b, ..tail] => More(b, Input(tail, elements, left)),
         },
     }
 }
 
 // Fixed-width fields in K1 v2. Recurse on the remaining width,
 // then prepend the least significant byte, dropping leading zeroes.
-fn word(wire_width: Nat, xs: Cursor) → Parsed<Digits> {
+fn word(wire_width: ℕ, xs: Cursor) → Parsed<Digits> {
     match wire_width generalizing (xs) {
-        Zero => WireRead(Done, xs),
-        Succ(k) with (go) => match uncons(xs) {
+        0 => WireRead(Done, xs),
+        k + 1 with (go) => match uncons(xs) {
             End => Invalid,
             More(b, tail) => match fits_byte(b) {
                 false => Invalid,
@@ -48,7 +48,7 @@ fn word(wire_width: Nat, xs: Cursor) → Parsed<Digits> {
 // defaults allow 1,000,000 nodes and 100,000 declarations.
 fn node_limit() → Digits { Digit(64, Digit(66, Digit(15, Done))) }
 
-fn bounded(limit: Digits, xs: Cursor) → Parsed<Nat> {
+fn bounded(limit: Digits, xs: Cursor) → Parsed<ℕ> {
     match word(4, xs) {
         Invalid => Invalid,
         WireRead(w, rest) => match compare_digits(w, limit, true) {
@@ -61,7 +61,7 @@ fn bounded(limit: Digits, xs: Cursor) → Parsed<Nat> {
 // Every wire Vec spends elements, including the declaration vector.
 // Offset pairs additionally spend the independent per-file offset budget.
 // The node count and references are scalar u32s and use bounded directly.
-fn vector(limit: Digits, pairs: Bool, xs: Cursor) → Parsed<Nat> {
+fn vector(limit: Digits, pairs: Bool, xs: Cursor) → Parsed<ℕ> {
     match bounded(limit, xs) {
         Invalid => Invalid,
         WireRead(n, rest) => match rest {
@@ -79,7 +79,7 @@ fn vector(limit: Digits, pairs: Bool, xs: Cursor) → Parsed<Nat> {
     }
 }
 
-fn short_word(xs: Cursor) → Parsed<Nat> {
+fn short_word(xs: Cursor) → Parsed<ℕ> {
     match word(2, xs) {
         Invalid => Invalid,
         WireRead(w, rest) => WireRead(as_nat(w), rest)
@@ -88,10 +88,10 @@ fn short_word(xs: Cursor) → Parsed<Nat> {
 
 // The native wire format is already a sparse normal form. Reject
 // noncanonical records even in unreachable nodes.
-fn offsets(n: Nat, floor_value, lo: Digits, acc: LevelExpr, xs: Cursor) → Parsed<LevelExpr> {
+fn offsets(n: ℕ, floor_value, lo: Digits, acc: LevelExpr, xs: Cursor) → Parsed<LevelExpr> {
     match n generalizing (lo, acc, xs) {
-        Zero => WireRead(acc, xs),
-        Succ(_) with (go) => match word(2, xs) {
+        0 => WireRead(acc, xs),
+        _ + 1 with (go) => match word(2, xs) {
             Invalid => Invalid,
             WireRead(p, tail) => match word(8, tail) {
                 Invalid => Invalid,
@@ -124,10 +124,10 @@ fn read_level(xs: Cursor) → Parsed<LevelExpr> {
     }
 }
 
-fn levels(n: Nat, xs: Cursor) → Parsed<Levels> {
+fn levels(n: ℕ, xs: Cursor) → Parsed<Levels> {
     match n generalizing (xs) {
-        Zero => WireRead(NoneL, xs),
-        Succ(_) with (go) => match read_level(xs) {
+        0 => WireRead(NoneL, xs),
+        _ + 1 with (go) => match read_level(xs) {
             Invalid => Invalid,
             WireRead(l, tail) => match go(tail) {
                 Invalid => Invalid,
@@ -142,21 +142,21 @@ fn levels(n: Nat, xs: Cursor) → Parsed<Levels> {
 // keeps insertion constant and lookup logarithmic in the node count.
 inductive Tree {
     Leaf,
-    Fork(index: Nat, value: Expr, depth: Nat, split: Nat, left: Tree, right: Tree)
+    Fork(index: ℕ, value: Expr, depth: ℕ, split: ℕ, left: Tree, right: Tree)
 }
 
 inductive Dag {
     NoNodes,
-    Single(index: Nat, value: Expr, depth: Nat, prev: Dag),
-    Stored(low: Nat, height: Nat, tree: Tree, older: Dag)
+    Single(index: ℕ, value: Expr, depth: ℕ, prev: Dag),
+    Stored(low: ℕ, height: ℕ, tree: Tree, older: Dag)
 }
 
 inductive NodeRead {
     BadNode,
-    ReadNode(value: Expr, depth: Nat, rest: Cursor)
+    ReadNode(value: Expr, depth: ℕ, rest: Cursor)
 }
 
-fn store_node(i: Nat, e: Expr, depth: Nat, tab: Dag) → Dag {
+fn store_node(i: ℕ, e: Expr, depth: ℕ, tab: Dag) → Dag {
     match tab {
         Single(_, _, _, _) => Single(i, e, depth, tab),
         NoNodes => Stored(i, 0, Fork(i, e, depth, i, Leaf, Leaf), tab),
@@ -171,7 +171,7 @@ fn store_node(i: Nat, e: Expr, depth: Nat, tab: Dag) → Dag {
     }
 }
 
-fn tree_node(t: Tree, i: Nat, xs: Cursor) → NodeRead {
+fn tree_node(t: Tree, i: ℕ, xs: Cursor) → NodeRead {
     match t {
         Leaf => BadNode,
         Fork(j, e, d, mid, _, _) with (l, r) => match byte_eq(i, j) {
@@ -208,7 +208,7 @@ fn reference(tab: Dag, xs: Cursor) → Parsed<Expr> {
     }
 }
 
-fn compound_tail(tag: Nat, a, b: Expr, ab: Nat, tab: Dag, xs: Cursor) → NodeRead {
+fn compound_tail(tag: ℕ, a, b: Expr, ab: ℕ, tab: Dag, xs: Cursor) → NodeRead {
     match child(tab, xs) {
         BadNode => BadNode,
         ReadNode(c, dc, tail) => match byte_eq(tag, 7) {
@@ -233,7 +233,7 @@ fn compound_tail(tag: Nat, a, b: Expr, ab: Nat, tab: Dag, xs: Cursor) → NodeRe
     }
 }
 
-fn binary_node(tag: Nat, a: Expr, da: Nat, tab: Dag, xs: Cursor) → NodeRead {
+fn binary_node(tag: ℕ, a: Expr, da: ℕ, tab: Dag, xs: Cursor) → NodeRead {
     match child(tab, xs) {
         BadNode => BadNode,
         ReadNode(b, db, rest) => match byte_eq(tag, 3) {
@@ -261,7 +261,7 @@ fn binary_node(tag: Nat, a: Expr, da: Nat, tab: Dag, xs: Cursor) → NodeRead {
     }
 }
 
-fn compound(tag: Nat, tab: Dag, xs: Cursor) → NodeRead {
+fn compound(tag: ℕ, tab: Dag, xs: Cursor) → NodeRead {
     match child(tab, xs) {
         BadNode => BadNode,
         ReadNode(a, da, tail) => match byte_eq(tag, 27) {
@@ -287,22 +287,22 @@ fn compound(tag: Nat, tab: Dag, xs: Cursor) → NodeRead {
 // recursor), so even a full signature fits in three bytes. A local
 // index is bounded by the native depth limit. Unused nodes may still
 // contain any u32, and only fail if reached during checking.
-fn index_expr(tag: Nat, w: Digits, ls: Levels) → Expr {
+fn index_expr(tag: ℕ, w: Digits, ls: Levels) → Expr {
     match fits_width(w, 3) {
         false => Unresolved(tag, w),
         true => match tag {
-            Zero => Var(as_nat(w)),
-            Succ(_) => Const(as_nat(w), ls)
+            0 => Var(as_nat(w)),
+            _ + 1 => Const(as_nat(w), ls)
         },
     }
 }
 
-fn indexed(tag: Nat, xs: Cursor) → NodeRead {
+fn indexed(tag: ℕ, xs: Cursor) → NodeRead {
     match word(4, xs) {
         Invalid => BadNode,
         WireRead(w, rest) => match tag {
-            Zero => ReadNode(index_expr(tag, w, NoneL), 1, rest),
-            Succ(_) => match vector(Digit(128, Digit(132, Digit(30, Done))), false, rest) {
+            0 => ReadNode(index_expr(tag, w, NoneL), 1, rest),
+            _ + 1 => match vector(Digit(128, Digit(132, Digit(30, Done))), false, rest) {
                 Invalid => BadNode,
                 WireRead(n, tail) => match levels(n, tail) {
                     Invalid => BadNode,
@@ -313,7 +313,7 @@ fn indexed(tag: Nat, xs: Cursor) → NodeRead {
     }
 }
 
-fn leveled(tag: Nat, xs: Cursor) → NodeRead {
+fn leveled(tag: ℕ, xs: Cursor) → NodeRead {
     match read_level(xs) {
         Invalid => BadNode,
         WireRead(l, rest) => match byte_eq(tag, 2) {
@@ -366,10 +366,10 @@ fn checked_node(tab: Dag, xs: Cursor) → NodeRead {
     }
 }
 
-fn nodes(n, i: Nat, tab: Dag, xs: Cursor, insert: Nat → Expr → Nat → Dag → Dag) → Parsed<Dag> {
+fn nodes(n, i: ℕ, tab: Dag, xs: Cursor, insert: ℕ → Expr → ℕ → Dag → Dag) → Parsed<Dag> {
     match n generalizing (i, tab, xs) {
-        Zero => WireRead(tab, xs),
-        Succ(k) with (go) => match checked_node(tab, xs) {
+        0 => WireRead(tab, xs),
+        k + 1 with (go) => match checked_node(tab, xs) {
             BadNode => Invalid,
             ReadNode(e, d, tail) => go(Succ(i), insert(i, e, d, tab), tail),
         },
@@ -378,7 +378,7 @@ fn nodes(n, i: Nat, tab: Dag, xs: Cursor, insert: Nat → Expr → Nat → Dag �
 
 inductive Extension {
     Reject,
-    Extend(next: Nat, globals: Table, rest: Cursor)
+    Extend(next: ℕ, globals: Table, rest: Cursor)
 }
 
 fn extend_wire(a: Admission, rest: Cursor) → Extension {
@@ -404,19 +404,19 @@ fn read_def(tab: Dag, xs: Cursor) → Parsed<Decl> {
     }
 }
 
-fn definition(tab: Dag, g: Table, i, u: Nat, xs: Cursor) → Extension {
+fn definition(tab: Dag, g: Table, i, u: ℕ, xs: Cursor) → Extension {
     match read_def(tab, xs) {
         Invalid => Reject,
         WireRead(d, rest) => extend_wire(check_decl(g, i, u, d), rest),
     }
 }
 
-fn wire_width(xs: Cursor) → Parsed<Nat> { vector(Digit(160, Done), false, xs) }
+fn wire_width(xs: Cursor) → Parsed<ℕ> { vector(Digit(160, Done), false, xs) }
 
-fn terms(n: Nat, tab: Dag, c: Ctx, xs: Cursor) → Parsed<Ctx> {
+fn terms(n: ℕ, tab: Dag, c: Ctx, xs: Cursor) → Parsed<Ctx> {
     match n generalizing (c, xs) {
-        Zero => WireRead(c, xs),
-        Succ(_) with (go) => match reference(tab, xs) {
+        0 => WireRead(c, xs),
+        _ + 1 with (go) => match reference(tab, xs) {
             Invalid => Invalid,
             WireRead(t, tail) => go(CBind(t, c), tail),
         },
@@ -443,19 +443,19 @@ fn recursive_field(tab: Dag, fs: Fields, xs: Cursor) → Parsed<Fields> {
     }
 }
 
-fn fields(n: Nat, tab: Dag, fs: Fields, xs: Cursor) → Parsed<Fields> {
+fn fields(n: ℕ, tab: Dag, fs: Fields, xs: Cursor) → Parsed<Fields> {
     match n generalizing (fs, xs) {
-        Zero => WireRead(fs, xs),
-        Succ(_) with (go) => match uncons(xs) {
+        0 => WireRead(fs, xs),
+        _ + 1 with (go) => match uncons(xs) {
             End => Invalid,
             More(tag, tail) => match tag {
-                Zero => match reference(tab, tail) {
+                0 => match reference(tab, tail) {
                     Invalid => Invalid,
                     WireRead(t, rest) => go(Plain(t, fs), rest),
                 },
-                Succ(j) => match j {
-                    Succ(_) => Invalid,
-                    Zero => match recursive_field(tab, fs, tail) {
+                j + 1 => match j {
+                    _ + 1 => Invalid,
+                    0 => match recursive_field(tab, fs, tail) {
                         Invalid => Invalid,
                         WireRead(next, rest) => go(next, rest),
                     },
@@ -465,10 +465,10 @@ fn fields(n: Nat, tab: Dag, fs: Fields, xs: Cursor) → Parsed<Fields> {
     }
 }
 
-fn constructors(n: Nat, tab: Dag, xs: Cursor) → Parsed<Ctors> {
+fn constructors(n: ℕ, tab: Dag, xs: Cursor) → Parsed<Ctors> {
     match n generalizing (xs) {
-        Zero => WireRead(NoCtors, xs),
-        Succ(_) with (go) => match wire_width(xs) {
+        0 => WireRead(NoCtors, xs),
+        _ + 1 with (go) => match wire_width(xs) {
             Invalid => Invalid,
             WireRead(k, tail) => match fields(k, tab, NoFields, tail) {
                 Invalid => Invalid,
@@ -484,10 +484,10 @@ fn constructors(n: Nat, tab: Dag, xs: Cursor) → Parsed<Ctors> {
     }
 }
 
-fn members(n: Nat, tab: Dag, xs: Cursor) → Parsed<Members> {
+fn members(n: ℕ, tab: Dag, xs: Cursor) → Parsed<Members> {
     match n generalizing (xs) {
-        Zero => WireRead(NoMembers, xs),
-        Succ(_) with (go) => match telescope(tab, xs) {
+        0 => WireRead(NoMembers, xs),
+        _ + 1 with (go) => match telescope(tab, xs) {
             Invalid => Invalid,
             WireRead(ix, tail) => match read_level(tail) {
                 Invalid => Invalid,
@@ -506,7 +506,7 @@ fn members(n: Nat, tab: Dag, xs: Cursor) → Parsed<Members> {
     }
 }
 
-fn block(tab: Dag, g: Table, base, u, eta: Nat, xs: Cursor) → Extension {
+fn block(tab: Dag, g: Table, base, u, eta: ℕ, xs: Cursor) → Extension {
     match telescope(tab, xs) {
         Invalid => Reject,
         WireRead(params, tail) => match wire_width(tail) {
@@ -519,7 +519,7 @@ fn block(tab: Dag, g: Table, base, u, eta: Nat, xs: Cursor) → Extension {
     }
 }
 
-fn co_fields(tab: Dag, g: Table, params, ix: Ctx, base, u: Nat, l: LevelExpr, xs: Cursor) → Extension {
+fn co_fields(tab: Dag, g: Table, params, ix: Ctx, base, u: ℕ, l: LevelExpr, xs: Cursor) → Extension {
     match wire_width(xs) {
         Invalid => Reject,
         WireRead(n, rest) => match fields(n, tab, NoFields, rest) {
@@ -529,7 +529,7 @@ fn co_fields(tab: Dag, g: Table, params, ix: Ctx, base, u: Nat, l: LevelExpr, xs
     }
 }
 
-fn co_block(tab: Dag, g: Table, base, u: Nat, xs: Cursor) → Extension {
+fn co_block(tab: Dag, g: Table, base, u: ℕ, xs: Cursor) → Extension {
     match telescope(tab, xs) {
         Invalid => Reject,
         WireRead(params, tail) => match telescope(tab, tail) {
@@ -542,7 +542,7 @@ fn co_block(tab: Dag, g: Table, base, u: Nat, xs: Cursor) → Extension {
     }
 }
 
-fn declaration(tab: Dag, g: Table, i: Nat, xs: Cursor) → Extension {
+fn declaration(tab: Dag, g: Table, i: ℕ, xs: Cursor) → Extension {
     match uncons(xs) {
         End => Reject,
         More(tag, body) => match word(2, body) {
@@ -570,20 +570,20 @@ fn declaration(tab: Dag, g: Table, i: Nat, xs: Cursor) → Extension {
     }
 }
 
-fn declarations(n: Nat, tab: Dag, g: Table, i: Nat, xs: Cursor) → Nat {
+fn declarations(n: ℕ, tab: Dag, g: Table, i: ℕ, xs: Cursor) → ℕ {
     match n generalizing (g, i, xs) {
-        Zero => match uncons(xs) {
+        0 => match uncons(xs) {
             End => 1,
             More(_, _) => 0
         },
-        Succ(k) with (go) => match declaration(tab, g, i, xs) {
+        k + 1 with (go) => match declaration(tab, g, i, xs) {
             Reject => 0,
             Extend(j, h, tail) => go(h, j, tail),
         },
     }
 }
 
-fn header(xs: Cursor) → Parsed<Nat> {
+fn header(xs: Cursor) → Parsed<ℕ> {
     match uncons(xs) {
         End => Invalid,
         More(a, t) => match uncons(t) {
@@ -602,13 +602,13 @@ fn header(xs: Cursor) → Parsed<Nat> {
     }
 }
 
-fn decode_wire(finish: Dag → Nat → Cursor → Nat, xs: Cursor) → Nat {
+fn decode_wire(finish: Dag → ℕ → Cursor → ℕ, xs: Cursor) → ℕ {
     match header(xs) {
         Invalid => 0,
         // On small files a flat spine avoids rebuilding the tree at
         // each reference under the kernel's substitution-based reducer.
         WireRead(n, tail) => match (match at_most(n, 512) {
-            true => nodes(n, 0, NoNodes, tail, |i: Nat, e: Expr, depth: Nat, t: Dag| Single(i, e, depth, t)),
+            true => nodes(n, 0, NoNodes, tail, λ(i: ℕ, e: Expr, depth: ℕ, t: Dag) => Single(i, e, depth, t)),
             false => nodes(n, 0, NoNodes, tail, store_node),
         }) {
             Invalid => 0,
@@ -620,18 +620,18 @@ fn decode_wire(finish: Dag → Nat → Cursor → Nat, xs: Cursor) → Nat {
     }
 }
 
-theorem wire_sort(): node(NoNodes, Input([2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 0)) = ReadNode(ESort(Lit(1)), 1, Input(Nil, 0, 0)) { Refl() }
+theorem wire_sort(): node(NoNodes, Input([2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 0)) = ReadNode(ESort(Lit(1)), 1, Input([], 0, 0)) { Refl() }
 
 theorem wire_short(): node(NoNodes, Input([2, 1], 0, 0)) = BadNode { Refl() }
 
-fn decode_and_check(xs: List<Nat>) → Nat { decode_wire(|tab: Dag, count: Nat, rest: Cursor| declarations(count, tab, Vacant, 0, rest), Input(xs, 2000000, 1000000)) }
+fn decode_and_check(xs: List<ℕ>) → ℕ { decode_wire(λ(tab: Dag, count: ℕ, rest: Cursor) => declarations(count, tab, Vacant, 0, rest), Input(xs, 2000000, 1000000)) }
 
 // Preserve the Nat interface for untrusted input. Callers with typed
 // bytes can skip constructing their own numeric list.
-fn check_bytes(xs: List<BitVec(8)>) → Nat { decode_and_check(map(xs, |b: BitVec(8)| BitVec::toNat(b))) }
+fn check_bytes(xs: List<BitVec(8)>) → ℕ { decode_and_check(xs.map(λ(b: BitVec(8)) => b.toNat())) }
 
 // Small executable profile: one closed Nat definition built from literals, Zero and Succ.
-fn numeral(e: Expr) → Nat {
+fn numeral(e: Expr) → ℕ {
     match e {
         EZero => 1,
         ENatLit(_) => 1,
@@ -640,7 +640,7 @@ fn numeral(e: Expr) → Nat {
     }
 }
 
-fn nat_body(tab: Dag, xs: Cursor) → Nat {
+fn nat_body(tab: Dag, xs: Cursor) → ℕ {
     match read_def(tab, xs) {
         Invalid => 0,
         WireRead(d, rest) => match uncons(rest) {
@@ -656,8 +656,8 @@ fn nat_body(tab: Dag, xs: Cursor) → Nat {
     }
 }
 
-fn check_numeral(xs: List<Nat>) → Nat {
-    decode_wire(|tab: Dag, count: Nat, rest: Cursor| match uncons(rest) {
+fn check_numeral(xs: List<ℕ>) → ℕ {
+    decode_wire(λ(tab: Dag, count: ℕ, rest: Cursor) => match uncons(rest) {
         End => 0,
         More(tag, body) => match short_word(body) {
             Invalid => 0,
@@ -671,8 +671,8 @@ fn check_numeral(xs: List<Nat>) → Nat {
 
 // Two nodes [Nat, Zero] and one transparent definition whose type
 // references node 0. Vary only its body reference.
-fn wire_nat_case(body: Nat) → Nat { decode_and_check([75, 49, 0, 2, 2, 0, 0, 0, 25, 26, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, body, 0, 0, 0, 1]) }
+fn wire_nat_case(body: ℕ) → ℕ { decode_and_check([75, 49, 0, 2, 2, 0, 0, 0, 25, 26, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, body, 0, 0, 0, 1]) }
 
-theorem wire_zero_def(): wire_nat_case(1) == 1 { Refl() }
+theorem wire_zero_def(): wire_nat_case(1) = 1 { Refl() }
 
-theorem wire_type_as_term(): wire_nat_case(0) == 0 { Refl() }
+theorem wire_type_as_term(): wire_nat_case(0) = 0 { Refl() }

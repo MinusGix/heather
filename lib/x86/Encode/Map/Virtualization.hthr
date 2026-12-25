@@ -39,9 +39,9 @@ import x86::Encode::Field::{ Field::regGpr, Field::rm };
 import x86::Encode::SystemField::{ SystemField::modeSize };
 
 namespace Virtualization {
-    fn vmxPointer(p: MandatoryPrefix, n: Nat, a: Address) → List<Form> { Form::op(0x0FC7, [When::mandatory(p), When::memory, When::digit(n), When::has(Feature::vmx)], [Field::mem(a)]) }
+    fn vmxPointer(p: MandatoryPrefix, n: ℕ, a: Address) → List<Form> { Form::op(0x0FC7, [When::mandatory(p), When::memory, When::digit(n), When::has(Feature::vmx)], [Field::mem(a)]) }
 
-    fn invalidation(code, moved: Nat, x: List<Operands>) → List<Form> { append(Form::op(code, [When::mandatory(MandatoryPrefix::p66), When::has(Feature::vmx), When::memory], x), Form::map4(moved, [When::mandatory(MandatoryPrefix::pF3), When::has(Feature::vmx), When::memory], x)) }
+    fn invalidation(code, moved: ℕ, x: List<Operands>) → List<Form> { Form::op(code, [When::mandatory(MandatoryPrefix::p66), When::has(Feature::vmx), When::memory], x) ++ Form::map4(moved, [When::mandatory(MandatoryPrefix::pF3), When::has(Feature::vmx), When::memory], x) }
 
     fn vmxForms(x: VmxOp) → List<Form> {
         match x {
@@ -53,15 +53,15 @@ namespace Virtualization {
             vmwrite(sz, field, src) => Form::op(0x0F79, [When::mandatory(MandatoryPrefix::np), When::has(Feature::vmx)], [SystemField::modeSize(sz), Field::regGpr(field), Field::rm(src)]),
             invept(kind, descriptor) => invalidation(0x0F3880, 0x04F0, [Field::regGpr(kind), Field::mem(descriptor)]),
             invvpid(kind, descriptor) => invalidation(0x0F3881, 0x04F1, [Field::regGpr(kind), Field::mem(descriptor)]),
-            vmxoff => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC4), When::has(Feature::vmx)], Nil),
-            vmlaunch => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC2), When::has(Feature::vmx)], Nil),
-            vmresume => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC3), When::has(Feature::vmx)], Nil),
-            vmcall => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC1), When::has(Feature::vmx)], Nil),
-            vmfunc => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD4), When::has(Feature::vmx)], Nil),
-            enclv => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC0), When::has(Feature::vmx)], Nil),
-            seamcall => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::p66), When::modrm(0xCF), When::has(Feature::vmx)], Nil),
-            seamops => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::p66), When::modrm(0xCE), When::has(Feature::vmx)], Nil),
-            seamret => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::p66), When::modrm(0xCD), When::has(Feature::vmx)], Nil)
+            vmxoff => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC4), When::has(Feature::vmx)], []),
+            vmlaunch => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC2), When::has(Feature::vmx)], []),
+            vmresume => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC3), When::has(Feature::vmx)], []),
+            vmcall => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC1), When::has(Feature::vmx)], []),
+            vmfunc => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD4), When::has(Feature::vmx)], []),
+            enclv => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC0), When::has(Feature::vmx)], []),
+            seamcall => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::p66), When::modrm(0xCF), When::has(Feature::vmx)], []),
+            seamops => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::p66), When::modrm(0xCE), When::has(Feature::vmx)], []),
+            seamret => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::p66), When::modrm(0xCD), When::has(Feature::vmx)], [])
         }
     }
 
@@ -70,10 +70,10 @@ namespace Virtualization {
             vmrun(asz) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD8), When::has(Feature::svm)], [Field::addressSize(asz)]),
             vmload(asz) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDA), When::has(Feature::svm)], [Field::addressSize(asz)]),
             vmsave(asz) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDB), When::has(Feature::svm)], [Field::addressSize(asz)]),
-            vmmcall => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD9), When::has(Feature::svm)], Nil),
-            stgi => append(append(Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDC), When::has(Feature::svm)], Nil), Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDC), When::has(Feature::svmLock)], Nil)), Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDC), When::has(Feature::skinit)], Nil)),
-            clgi => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDD), When::has(Feature::svm)], Nil),
-            skinit => append(Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDE), When::has(Feature::skinit)], Nil), Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDE), When::has(Feature::svm)], [Field::needing(Need::fails(When::has(Feature::svmLock)))]))
+            vmmcall => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD9), When::has(Feature::svm)], []),
+            stgi => (Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDC), When::has(Feature::svm)], []) ++ Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDC), When::has(Feature::svmLock)], [])) ++ Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDC), When::has(Feature::skinit)], []),
+            clgi => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDD), When::has(Feature::svm)], []),
+            skinit => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDE), When::has(Feature::skinit)], []) ++ Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDE), When::has(Feature::svm)], [Field::needing(Need::fails(When::has(Feature::svmLock)))])
         }
     }
 }

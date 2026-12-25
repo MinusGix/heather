@@ -10,45 +10,45 @@ import self::list;
 import self::buffer;
 
 // # Many items at once
-theorem nth_from<A>(xs: List<A>, i, j: Nat): nth(drop(xs, i), j) = nth(xs, i + j) { nth_drop(drop(xs, i), j).trans(cong_fn(λ ys => nth(ys, 0), drop_drop(xs, i, j)).trans(nth_drop(xs, i + j).symm)) }
+theorem nth_from<A>(xs: List<A>, i, j: ℕ): xs.drop(i).get(j) = xs.get(i + j) { nth_drop(xs.drop(i), j).trans(cong_fn(λ ys => ys.get(0), drop_drop(xs, i, j)).trans(nth_drop(xs, i + j).symm)) }
 
-theorem nth_take<A>(xs: List<A>, n, j: Nat, h: j < len(take(xs, n))): nth(take(xs, n), j) = nth(xs, j) { Eq::trans(nth_append_lt(take(xs, n), drop(xs, n), j, h), cong_fn(λ ys => nth(ys, j), take_append_drop(xs, n))) }
+theorem nth_take<A>(xs: List<A>, n, j: ℕ, h: j < xs.take(n).len()): xs.take(n).get(j) = xs.get(j) { Eq::trans(nth_append_lt(xs.take(n), xs.drop(n), j, h), cong_fn(λ ys => ys.get(j), take_append_drop(xs, n))) }
 
-fn stored<A>(xs: List<A>, i: Nat, ys: List<A>) → List<A> { append(take(xs, i), append(ys, drop(xs, i + len(ys)))) }
+fn stored<A>(xs: List<A>, i: ℕ, ys: List<A>) → List<A> { xs.take(i) ++ ys ++ xs.drop(i + ys.len()) }
 
-theorem len_stored<A>(xs: List<A>, i: Nat, ys: List<A>, h: i + len(ys) <= len(xs)): len(stored(xs, i, ys)) = len(xs) {
-    have before: len(take(xs, i)) = i := len_take(xs, i, by omega);
-    have all: len(append(take(xs, i), append(ys, drop(xs, i + len(ys))))) = len(xs) := by omega;
+theorem len_stored<A>(xs: List<A>, i: ℕ, ys: List<A>, h: i + ys.len() <= xs.len()): stored(xs, i, ys).len() = xs.len() {
+    have before: xs.take(i).len() = i := len_take(xs, i, by omega);
+    have all: (xs.take(i) ++ ys ++ xs.drop(i + ys.len())).len() = xs.len() := by omega;
     all
 }
 
-theorem nth_stored<A>(xs: List<A>, i: Nat, ys: List<A>, j: Nat, h: i <= len(xs)): nth(stored(xs, i, ys), i + j) = nth(append(ys, drop(xs, i + len(ys))), j) {
-    cong_fn(λ k => nth(stored(xs, i, ys), k + j), len_take(xs, i, h).symm).trans(nth_append_r(take(xs, i), _, j))
+theorem nth_stored<A>(xs: List<A>, i: ℕ, ys: List<A>, j: ℕ, h: i <= xs.len()): stored(xs, i, ys).get(i + j) = (ys ++ xs.drop(i + ys.len())).get(j) {
+    cong_fn(λ k => stored(xs, i, ys).get(k + j), len_take(xs, i, h).symm).trans(nth_append_r(xs.take(i), _, j))
 }
 
-theorem nth_stored_before<A>(xs: List<A>, i: Nat, ys: List<A>, k: Nat, h: i <= len(xs), less: k < i): nth(stored(xs, i, ys), k) = nth(xs, k) {
-    have in_it: k < len(take(xs, i)) := {
+theorem nth_stored_before<A>(xs: List<A>, i: ℕ, ys: List<A>, k: ℕ, h: i <= xs.len(), less: k < i): stored(xs, i, ys).get(k) = xs.get(k) {
+    have in_it: k < xs.take(i).len() := {
         rw(len_take(xs, i, h));
         less
     };
-    nth_append_lt(take(xs, i), _, k, in_it).trans(nth_take(xs, i, k, in_it))
+    nth_append_lt(xs.take(i), _, k, in_it).trans(nth_take(xs, i, k, in_it))
 }
 
-theorem nth_stored_after<A>(xs: List<A>, i: Nat, ys: List<A>, k: Nat, h: i <= len(xs), more: i + len(ys) <= k): nth(stored(xs, i, ys), k) = nth(xs, k) {
-    let past := k - (i + len(ys));
-    have split: k = i + (len(ys) + past) := by omega;
+theorem nth_stored_after<A>(xs: List<A>, i: ℕ, ys: List<A>, k: ℕ, h: i <= xs.len(), more: i + ys.len() <= k): stored(xs, i, ys).get(k) = xs.get(k) {
+    let past := k - (i + ys.len());
+    have split: k = i + (ys.len() + past) := by omega;
     calc {
-        nth(stored(xs, i, ys), k) = nth(stored(xs, i, ys), i + (len(ys) + past)) := cong_fn(nth(stored(xs, i, ys)), split),
-        = nth(append(ys, drop(xs, i + len(ys))), len(ys) + past) := nth_stored(xs, i, ys, _, h),
-        = nth(drop(xs, i + len(ys)), past) := nth_append_r(ys, _, past),
-        = nth(xs, i + len(ys) + past) := nth_from(xs, _, past),
-        = nth(xs, k) := cong_fn(nth(xs), by omega),
+        stored(xs, i, ys).get(k) = stored(xs, i, ys).get(i + (ys.len() + past)) := cong_fn(stored(xs, i, ys).get(), split),
+        = (ys ++ xs.drop(i + ys.len())).get(ys.len() + past) := nth_stored(xs, i, ys, _, h),
+        = xs.drop(i + ys.len()).get(past) := nth_append_r(ys, _, past),
+        = xs.get(i + ys.len() + past) := nth_from(xs, _, past),
+        = xs.get(k) := cong_fn(xs.get(), by omega),
     }
 }
 
-namespace Buffer<A>({ m: Nat }, b: Buffer(A, m), i: Nat, ys: List<A>, there: i + len(ys) <= m) {
-    theorem fits: i + len(ys) <= len(b.items) {
-        have room: m <= len(b.items) := b.room;
+namespace Buffer<A>({ m: Nat }, b: Buffer(A, m), i: Nat, ys: List<A>, there: i + ys.len() <= m) {
+    theorem fits: i + ys.len() <= b.items.len() {
+        have room: m <= b.items.len() := b.room;
         by omega
     }
 
@@ -63,30 +63,30 @@ namespace Buffer<A>({ m: Nat }, b: Buffer(A, m), i: Nat, ys: List<A>, there: i +
 
 // # What has been written
 namespace Buffer<A>({ m: Nat }, b: Buffer(A, m), i: Nat, v: A, h: i < m) {
-    theorem set_here: nth((Buffer::set(m, b, i, v, h)).items, i) = Some(v) { nth_put_at_same(b.items, i, v, Buffer::within(m, b, i, h)) }
+    theorem set_here: (Buffer::set(m, b, i, v, h)).items.get(i) = Some(v) { nth_put_at_same(b.items, i, v, Buffer::within(m, b, i, h)) }
 
-    theorem set_there(k: Nat, ne: ¬(k = i)): nth((Buffer::set(m, b, i, v, h)).items, k) = nth(b.items, k) { nth_put_at_other(b.items, i, v, Buffer::within(m, b, i, h), k, ne) }
+    theorem set_there(k: ℕ, ne: ¬(k = i)): (Buffer::set(m, b, i, v, h)).items.get(k) = b.items.get(k) { nth_put_at_other(b.items, i, v, Buffer::within(m, b, i, h), k, ne) }
 }
 
-theorem Buffer::same_items<A>({ m: Nat }, b: Buffer(A, m), { ys: List<A> }, e: b.items = ys): ∀ room: m <= len(ys), b = Buffer::mk(ys, room) {
-    J(λ ys _ => ∀ room: m <= len(ys), b = Buffer::mk(ys, room), λ room => cong_fn(λ r => Buffer::mk(b.items, r), le_unique(_, _, b.room, room)), e)
+theorem Buffer::same_items<A>({ m: ℕ }, b: Buffer(A, m), { ys: List<A> }, e: b.items = ys): ∀ room: m <= ys.len(), b = Buffer::mk(ys, room) {
+    J(λ ys _ => ∀ room: m <= ys.len(), b = Buffer::mk(ys, room), λ room => cong_fn(λ r => Buffer::mk(b.items, r), le_unique(_, _, b.room, room)), e)
 }
 
-theorem same_value<A>({ m: Nat }, value: (i: Nat) → i < m → A → A, b: Buffer(A, m), { i, k: Nat }, e: i = k, h, h': i < m, g: k < m): value(i, h, Buffer::get(m, b, i, h')) = value(k, g, Buffer::get(m, b, k, g)) {
+theorem same_value<A>({ m: ℕ }, value: (i: ℕ) → i < m → A → A, b: Buffer(A, m), { i, k: ℕ }, e: i = k, h, h': i < m, g: k < m): value(i, h, Buffer::get(m, b, i, h')) = value(k, g, Buffer::get(m, b, k, g)) {
     J(λ k _ => ∀ g: k < m, value(i, h, Buffer::get(m, b, i, h')) = value(k, g, Buffer::get(m, b, k, g)), λ g => binary(λ h h' => value(i, h, Buffer::get(m, b, i, h')), _, _, _, _, le_unique(_, _, h, g), le_unique(_, _, h', g)), e)(g)
 }
 
 // The places from `lo` up to `hi` have their new value, and the others are as before.
-record Written<A>(m: Nat, value: (i: Nat) → i < m → A → A, lo, hi: Nat, old, new: Buffer(A, m)) {
-    length: len(new.items) = len(old.items),
-    inside: ∀ k: Nat, ∀ h: k < m, lo <= k → k < hi → nth(new.items, k) = Some(value(k, h, Buffer::get(m, old, k, h))),
-    outside: ∀ k: Nat, ¬(lo <= k ∧ k < hi) → nth(new.items, k) = nth(old.items, k)
+record Written<A>(m: ℕ, value: (i: ℕ) → i < m → A → A, lo, hi: ℕ, old, new: Buffer(A, m)) {
+    length: new.items.len() = old.items.len(),
+    inside: ∀ k: ℕ, ∀ h: k < m, lo <= k → k < hi → new.items.get(k) = Some(value(k, h, Buffer::get(m, old, k, h))),
+    outside: ∀ k: ℕ, ¬(lo <= k ∧ k < hi) → new.items.get(k) = old.items.get(k)
 }
 
 // The plain loop. `value` can look into other lists, as in `xs[i] + ys[i]`, and gets what is at
 // the place now.
-fn write_each<A>(m: Nat, value: (i: Nat) → i < m → A → A, out: Buffer(A, m)) → Buffer(A, m) {
-    let mut out = out;
+fn write_each<A>(m: ℕ, value: (i: ℕ) → i < m → A → A, out: Buffer(A, m)) → Buffer(A, m) {
+    let mut out := out;
     for i in m {
         out[i] := value(i, by omega, out[i]);
     }
@@ -94,13 +94,13 @@ fn write_each<A>(m: Nat, value: (i: Nat) → i < m → A → A, out: Buffer(A, m
 }
 
 namespace Written<A>({ m: Nat }, { value: (i: Nat) → i < m → A → A }) {
-    theorem none(i: Nat, b: Buffer(A, m)): Written(m, value, i, i, b, b) { Written(length = Refl(), inside = λ k h from to => false_elim(by omega), outside = λ k _ => Refl()) }
+    theorem none(i: ℕ, b: Buffer(A, m)): Written(m, value, i, i, b, b) { Written(length = Refl(), inside = λ k h from to => false_elim(by omega), outside = λ k _ => Refl()) }
 
-    theorem same_place(a, b: Buffer(A, m), k: Nat, h: k < m, e: nth(a.items, k) = nth(b.items, k)): Buffer::get(m, a, k, h) = Buffer::get(m, b, k, h) { at_of_nth(_, _, _, _, e.trans((read_index(b.items, k, _)).found)) }
+    theorem same_place(a, b: Buffer(A, m), k: ℕ, h: k < m, e: a.items.get(k) = b.items.get(k)): Buffer::get(m, a, k, h) = Buffer::get(m, b, k, h) { at_of_nth(_, _, _, _, e.trans((read_index(b.items, k, _)).found)) }
 
-    theorem up_to({ lo, hi, hi': Nat }, { a, b: Buffer(A, m) }, e: hi = hi', p: Written(m, value, lo, hi, a, b)): Written(m, value, lo, hi', a, b) { eq_subst_r(λ hi => Written(m, value, lo, hi, a, b), e, p) }
+    theorem up_to({ lo, hi, hi': ℕ }, { a, b: Buffer(A, m) }, e: hi = hi', p: Written(m, value, lo, hi, a, b)): Written(m, value, lo, hi', a, b) { eq_subst_r(λ hi => Written(m, value, lo, hi, a, b), e, p) }
 
-    theorem then({ lo, mid, hi: Nat }, { a, b, c: Buffer(A, m) }, up: lo <= mid, on: mid <= hi, p: Written(m, value, lo, mid, a, b), q: Written(m, value, mid, hi, b, c)): Written(m, value, lo, hi, a, c) {
+    theorem then({ lo, mid, hi: ℕ }, { a, b, c: Buffer(A, m) }, up: lo <= mid, on: mid <= hi, p: Written(m, value, lo, mid, a, b), q: Written(m, value, mid, hi, b, c)): Written(m, value, lo, hi, a, c) {
         Written(length = q.length.trans(p.length),
             inside = λ k h from to => if early: k < mid {
                 q.outside(k, λ both => by omega).trans(p.inside(k, h, from, early))
@@ -110,7 +110,7 @@ namespace Written<A>({ m: Nat }, { value: (i: Nat) → i < m → A → A }) {
             outside = λ k not => q.outside(k, λ both => not(⟨by omega, both.right⟩)).trans(p.outside(k, λ both => not(⟨both.left, by omega⟩))))
     }
 
-    theorem unique({ lo, hi: Nat }, { a, b, c: Buffer(A, m) }, within: hi <= m, p: Written(m, value, lo, hi, a, b), q: Written(m, value, lo, hi, a, c)): b = c {
+    theorem unique({ lo, hi: ℕ }, { a, b, c: Buffer(A, m) }, within: hi <= m, p: Written(m, value, lo, hi, a, b), q: Written(m, value, lo, hi, a, c)): b = c {
         have same: b.items = c.items := ext_nth(b.items, c.items, p.length.trans(q.length.symm), λ k _ => if in_it: lo <= k ∧ k < hi {
             p.inside(k, by omega, in_it.left, in_it.right).trans(q.inside(k, by omega, in_it.left, in_it.right).symm)
         } else { p.outside(k, in_it).trans(q.outside(k, in_it).symm) });
@@ -118,27 +118,27 @@ namespace Written<A>({ m: Nat }, { value: (i: Nat) → i < m → A → A }) {
     }
 
     // One round of the loop over single items.
-    theorem one(b: Buffer(A, m), i: Nat, { h, h', g: i < m }): Written(m, value, i, Succ(i), b, Buffer::set(m, b, i, value(i, h, Buffer::get(m, b, i, h')), g)) {
+    theorem one(b: Buffer(A, m), i: ℕ, { h, h', g: i < m }): Written(m, value, i, Succ(i), b, Buffer::set(m, b, i, value(i, h, Buffer::get(m, b, i, h')), g)) {
         let v := value(i, h, Buffer::get(m, b, i, h'));
         Written(length = len_put_at(b.items, i, v, Buffer::within(m, b, i, g)),
             inside = λ k less from to => {
                 have same: k = i := by omega;
-                cong_fn(nth((Buffer::set(m, b, i, v, g)).items), same).trans(Buffer::set_here(b, i, v, g).trans(cong_fn(λ v => Some(v), same_value(value, b, same, h, h', less))))
+                cong_fn((Buffer::set(m, b, i, v, g)).items.get(), same).trans(Buffer::set_here(b, i, v, g).trans(cong_fn(λ v => Some(v), same_value(value, b, same, h, h', less))))
             },
             outside = λ k not => Buffer::set_there(b, i, v, g, k, λ same => not(⟨by omega, by omega⟩)))
     }
 
     // A store of many items is as many rounds, if each has the value for its place.
-    theorem many(b: Buffer(A, m), i: Nat, ys: List<A>, there: i + len(ys) <= m, each: ∀ j: Nat, ∀ h: i + j < m, j < len(ys) → nth(ys, j) = Some(value(i + j, h, Buffer::get(m, b, i + j, h)))): Written(m, value, i, i + len(ys), b, Buffer::set_all(b, i, ys, there)) {
-        have room: m <= len(b.items) := b.room;
+    theorem many(b: Buffer(A, m), i: ℕ, ys: List<A>, there: i + ys.len() <= m, each: ∀ j: ℕ, ∀ h: i + j < m, j < ys.len() → ys.get(j) = Some(value(i + j, h, Buffer::get(m, b, i + j, h)))): Written(m, value, i, i + ys.len(), b, b.set_all(i, ys, there)) {
+        have room: m <= b.items.len() := b.room;
         Written(length = len_stored(_, _, _, Buffer::fits(b, i, ys, there)),
             inside = λ k g from to => {
                 let j := k - i;
                 have split: i + j = k := by omega;
                 calc {
-                    nth(stored(b.items, i, ys), k) = nth(stored(b.items, i, ys), i + j) := cong_fn(nth(stored(b.items, i, ys)), split),
-                    = nth(append(ys, drop(b.items, i + len(ys))), j) := nth_stored(b.items, i, ys, j, by omega),
-                    = nth(ys, j) := nth_append_lt(ys, _, j, by omega),
+                    stored(b.items, i, ys).get(k) = stored(b.items, i, ys).get(i + j) := cong_fn(stored(b.items, i, ys).get(), split),
+                    = (ys ++ b.items.drop(i + ys.len())).get(j) := nth_stored(b.items, i, ys, j, by omega),
+                    = ys.get(j) := nth_append_lt(ys, _, j, by omega),
                     = Some(value(i + j, by omega, Buffer::get(m, b, i + j, by omega))) := each(j, by omega, by omega),
                     = Some(value(k, g, Buffer::get(m, b, k, g))) := cong_fn(λ v => Some(v), same_value(value, b, split, by omega, by omega, g)),
                 }

@@ -7,112 +7,112 @@ import super::list::total;
 import super::list::written;
 
 // # Values side by side
-struct Lanes<A, n: Nat> {
+struct Lanes<A, n: ℕ> {
     items: List<A>,
-    full: len(items) = n
+    full: items.len() = n
 }
 
 namespace Lanes {
-    fn each<A, B>({ n: Nat }, f: A → B, x: Lanes<A, n>) → Lanes<B, n> { Lanes::mk(map(x.items, f), len_map(x.items, f).trans(x.full)) }
+    fn each<A, B>({ n: ℕ }, f: A → B, x: Lanes<A, n>) → Lanes<B, n> { Lanes::mk(x.items.map(f), len_map(x.items, f).trans(x.full)) }
 
-    fn both<A, B, C>({ n: Nat }, f: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>) → Lanes<C, n> { Lanes::mk(pairwise(f, x.items, y.items), len_pairwise(f, x.items, y.items, x.full.trans(y.full.symm)).trans(x.full)) }
+    fn both<A, B, C>({ n: ℕ }, f: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>) → Lanes<C, n> { Lanes::mk(pairwise(f, x.items, y.items), len_pairwise(f, x.items, y.items, x.full.trans(y.full.symm)).trans(x.full)) }
 
     // Lane by lane, the one from `yes` where the answer is yes, and else the one from `no`.
-    fn pick<A>({ n: Nat }, answers: Lanes<Bool, n>, yes, no: Lanes<A, n>) → Lanes<A, n> { both(λ(choose: A → A) b => choose(b), both(λ c a b => Bool::select(c, a, b), answers, yes), no) }
+    fn pick<A>({ n: ℕ }, answers: Lanes<Bool, n>, yes, no: Lanes<A, n>) → Lanes<A, n> { both(λ(choose: A → A) b => choose(b), both(λ c a b => c.select(a, b), answers, yes), no) }
 
-    fn all<A>(n: Nat, x: A) → Lanes<A, n> { Lanes::mk(replicate(n, x), len_replicate(n, x)) }
+    fn all<A>(n: ℕ, x: A) → Lanes<A, n> { Lanes::mk(List::replicate(n, x), len_replicate(n, x)) }
 
     fn four<A>(a, b, c, d: A) → Lanes<A, 4> { Lanes::mk([a, b, c, d], Refl()) }
 
-    theorem inside<A>({ n: Nat }, x: Lanes<A, n>, { j: Nat }, less: j < n): j < len(x.items) {
+    theorem inside<A>({ n: ℕ }, x: Lanes<A, n>, { j: ℕ }, less: j < n): j < x.items.len() {
         rw(x.full);
         less
     }
 
-    fn lane<A>({ n: Nat }, x: Lanes<A, n>, j: Nat, less: j < n := by omega) → A { at(x.items, j, x.inside(less)) }
+    fn lane<A>({ n: ℕ }, x: Lanes<A, n>, j: ℕ, less: j < n := by omega) → A { at(x.items, j, x.inside(less)) }
 
-    fn load<A>(xs: List<A>, i, n: Nat, there: i + n <= len(xs)) → Lanes<A, n> { Lanes::mk(take(drop(xs, i), n), len_take(drop(xs, i), n, by omega)) }
+    fn load<A>(xs: List<A>, i, n: ℕ, there: i + n <= xs.len()) → Lanes<A, n> { Lanes::mk(xs.drop(i).take(n), len_take(xs.drop(i), n, by omega)) }
 
-    fn together<A>({ n: Nat }, op: A → A → A, unit: A, x: Lanes<A, n>) → A { foldr(x.items, op, unit) }
+    fn together<A>({ n: ℕ }, op: A → A → A, unit: A, x: Lanes<A, n>) → A { x.items.foldr(op, unit) }
 
-    fn any({ n: Nat }, x: Lanes<Bool, n>) → Bool { list_any_bit(x.items, λ b => b) }
+    fn any({ n: ℕ }, x: Lanes<Bool, n>) → Bool { list_any_bit(x.items, λ b => b) }
 }
 
-theorem Lanes::nth_load<A>(xs: List<A>, i, n: Nat, there: i + n <= len(xs), j: Nat, less: j < n): nth((Lanes::load(xs, i, n, there)).items, j) = nth(xs, i + j) {
-    have in_it: j < len(take(drop(xs, i), n)) := {
-        rw(len_take(drop(xs, i), n, by omega));
+theorem Lanes::nth_load<A>(xs: List<A>, i, n: ℕ, there: i + n <= xs.len(), j: ℕ, less: j < n): (Lanes::load(xs, i, n, there)).items.get(j) = xs.get(i + j) {
+    have in_it: j < xs.drop(i).take(n).len() := {
+        rw(len_take(xs.drop(i), n, by omega));
         less
     };
-    nth_take(drop(xs, i), n, j, in_it).trans(nth_from(xs, i, j))
+    nth_take(xs.drop(i), n, j, in_it).trans(nth_from(xs, i, j))
 }
 
 // Every `g` neighbours are added up, as PSADBW does with eight bytes.
-fn Lanes::neighbours<A>(n, g: Nat, op: A → A → A, unit: A, x: Lanes<A, n * g>) → Lanes<A, n> { Lanes::mk(group_totals(op, unit, g, n, x.items), len_group_totals(op, unit, g, n, x.items)) }
+fn Lanes::neighbours<A>(n, g: ℕ, op: A → A → A, unit: A, x: Lanes<A, n * g>) → Lanes<A, n> { Lanes::mk(group_totals(op, unit, g, n, x.items), len_group_totals(op, unit, g, n, x.items)) }
 
 // Lane by lane, for the lanes that are read out again.
-theorem Lanes::lane_both<A, B, C>({ n: Nat }, f: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>, j: Nat, less: j < n): (Lanes::both(f, x, y)).lane(j, less) = f(x.lane(j, less), y.lane(j, less)) {
+theorem Lanes::lane_both<A, B, C>({ n: ℕ }, f: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>, j: ℕ, less: j < n): (Lanes::both(f, x, y)).lane(j, less) = f(x.lane(j, less), y.lane(j, less)) {
     at_of_nth(_, j, _, _, nth_pairwise(f, _, _, j, at_nth(x.items, j, _), at_nth(y.items, j, _)))
 }
 
-theorem Lanes::lane_each<A, B>({ n: Nat }, f: A → B, x: Lanes<A, n>, j: Nat, less: j < n): (Lanes::each(f, x)).lane(j, less) = f(x.lane(j, less)) { at_of_nth(_, j, _, _, nth_map_some(x.items, f, j, _, at_nth(x.items, j, _))) }
+theorem Lanes::lane_each<A, B>({ n: ℕ }, f: A → B, x: Lanes<A, n>, j: ℕ, less: j < n): (Lanes::each(f, x)).lane(j, less) = f(x.lane(j, less)) { at_of_nth(_, j, _, _, nth_map_some(x.items, f, j, _, at_nth(x.items, j, _))) }
 
-theorem Lanes::lane_all<A>(n: Nat, x: A, j: Nat, less: j < n): (Lanes::all(n, x)).lane(j, less) = x { at_of_nth(_, j, _, _, nth_replicate(x, n, j, less)) }
+theorem Lanes::lane_all<A>(n: ℕ, x: A, j: ℕ, less: j < n): (Lanes::all(n, x)).lane(j, less) = x { at_of_nth(_, j, _, _, nth_replicate(x, n, j, less)) }
 
-theorem Lanes::lane_pick<A>({ n: Nat }, c: Lanes<Bool, n>, yes, no: Lanes<A, n>, j: Nat, less: j < n): (Lanes::pick(c, yes, no)).lane(j, less) = Bool::select(c.lane(j, less), yes.lane(j, less), no.lane(j, less)) {
+theorem Lanes::lane_pick<A>({ n: ℕ }, c: Lanes<Bool, n>, yes, no: Lanes<A, n>, j: ℕ, less: j < n): (c.pick(yes, no)).lane(j, less) = c.lane(j, less).select(yes.lane(j, less), no.lane(j, less)) {
     Lanes::lane_both(_, _, no, j, less).trans(cong_fn(λ(choose: A → A) => choose(no.lane(j, less)), Lanes::lane_both(_, c, yes, j, less)))
 }
 
 // # Values from a rule
 // `value(0)`, `value(1)` and so on.
-fn list_of<A>(n: Nat, value: (j: Nat) → j < n → A) → List<A> {
+fn list_of<A>(n: ℕ, value: (j: ℕ) → j < n → A) → List<A> {
     match n generalizing (value) {
-        Zero => Nil,
-        Succ(n) with (others) => Cons(value(0, by omega), others(λ j h => value(Succ(j), by omega)))
+        0 => [],
+        n + 1 with (others) => [value(0, by omega), ..others(λ j h => value(Succ(j), by omega))]
     }
 }
 
 // `op(value(0), op(value(1), …))`, with `unit` last.
-fn fold_of<A>(n: Nat, value: (j: Nat) → j < n → A, op: A → A → A, unit: A) → A {
+fn fold_of<A>(n: ℕ, value: (j: ℕ) → j < n → A, op: A → A → A, unit: A) → A {
     match n generalizing (value) {
-        Zero => unit,
-        Succ(n) with (others) => op(value(0, by omega), others(λ j h => value(Succ(j), by omega)))
+        0 => unit,
+        n + 1 with (others) => op(value(0, by omega), others(λ j h => value(Succ(j), by omega)))
     }
 }
 
-theorem foldr_list_of<A>(n: Nat, value: (j: Nat) → j < n → A, op: A → A → A, unit: A): foldr(list_of(n, value), op, unit) = fold_of(n, value, op, unit) {
-    match n generalizing (value) {
-        Zero => Refl(),
-        Succ(n) with (ih) => cong_fn(op(value(0, _)), ih(λ j h => value(Succ(j), _)))
+theorem foldr_list_of<A>(n: ℕ, value: (j: ℕ) → j < n → A, op: A → A → A, unit: A): list_of(n, value).foldr(op, unit) = fold_of(n, value, op, unit) {
+    match n {
+        0 => Refl(),
+        n + 1 with (ih) => cong_fn(op(value(0, _)), ih(λ j h => value(Succ(j), _)))
     }
 }
 
-theorem len_list_of<A>(n: Nat, value: (j: Nat) → j < n → A): len(list_of(n, value)) = n {
-    match n generalizing (value) {
-        Zero => Refl(),
-        Succ(n) with (others) => cong_fn(λ k => Succ(k), others(_))
+theorem len_list_of<A>(n: ℕ, value: (j: ℕ) → j < n → A): list_of(n, value).len() = n {
+    match n {
+        0 => Refl(),
+        n + 1 with (others) => cong_fn(λ k => Succ(k), others(_))
     }
 }
 
-theorem nth_list_of<A>(n: Nat, value: (j: Nat) → j < n → A, j: Nat, h: j < n): nth(list_of(n, value), j) = Some(value(j, h)) {
+theorem nth_list_of<A>(n: ℕ, value: (j: ℕ) → j < n → A, j: ℕ, h: j < n): list_of(n, value).get(j) = Some(value(j, h)) {
     match n generalizing (value, j, h) {
-        Zero => false_elim(by omega),
-        Succ(n) with (others) => match j {
-            Zero => cong_fn(λ g => Some(value(0, g)), le_unique(_, _, _, h)),
-            Succ(j) => others(λ j h => value(Succ(j), by omega), j, by omega).trans(cong_fn(λ g => Some(value(Succ(j), g)), le_unique(_, _, _, h)))
+        0 => false_elim(by omega),
+        n + 1 with (others) => match j {
+            0 => cong_fn(λ g => Some(value(0, g)), le_unique(_, _, _, h)),
+            j + 1 => others(λ j h => value(Succ(j), by omega), j, by omega).trans(cong_fn(λ g => Some(value(Succ(j), g)), le_unique(_, _, _, h)))
         }
     }
 }
 
-fn Lanes::of<A>(n: Nat, value: (j: Nat) → j < n → A) → Lanes<A, n> { Lanes::mk(list_of(n, value), len_list_of(n, value)) }
+fn Lanes::of<A>(n: ℕ, value: (j: ℕ) → j < n → A) → Lanes<A, n> { Lanes::mk(list_of(n, value), len_list_of(n, value)) }
 
 // What the values are made with goes through to the lanes. So a compiler can turn the rule for one
 // value into operations on all of them.
 namespace Lanes({ n: Nat }) {
-    theorem same_items<A>(x: Lanes<A, n>, { ys: List<A> }, e: x.items = ys): ∀ full: len(ys) = n, x = Lanes::mk(ys, full) {
-        J(λ ys _ => ∀ full: len(ys) = n, x = Lanes::mk(ys, full), λ full => cong_fn(λ p => Lanes::mk(x.items, p), Nat::eq_unique(x.full, full)), e)
+    theorem same_items<A>(x: Lanes<A, n>, { ys: List<A> }, e: x.items = ys): ∀ full: ys.len() = n, x = Lanes::mk(ys, full) {
+        J(λ ys _ => ∀ full: ys.len() = n, x = Lanes::mk(ys, full), λ full => cong_fn(λ p => Lanes::mk(x.items, p), Nat::eq_unique(x.full, full)), e)
     }
 
-    theorem of_is<A>(value: (j: Nat) → j < n → A, x: Lanes<A, n>, all: ∀ j: Nat, ∀ h: j < n, nth(x.items, j) = Some(value(j, h))): of(n, value) = x {
+    theorem of_is<A>(value: (j: ℕ) → j < n → A, x: Lanes<A, n>, all: ∀ j: ℕ, ∀ h: j < n, x.items.get(j) = Some(value(j, h))): of(n, value) = x {
         let ys := list_of(n, value);
         same_items(x, ext_nth(ys, x.items, Eq::trans(len_list_of(n, value), x.full), λ j h => {
             have inside: j < n := {
@@ -127,59 +127,59 @@ namespace Lanes({ n: Nat }) {
 
     theorem of_all<A>(x: A): of(n, λ _ _ => x) = all(n, x) { of_is(_, _, λ j h => nth_replicate(x, n, j, h)) }
 
-    theorem of_each<A, B>(f: A → B, x: (j: Nat) → j < n → A): of(n, λ j h => f(x(j, h))) = each(f, of(n, x)) { of_is(_, _, λ j h => nth_map_some(_, f, j, _, nth_list_of(n, x, j, h))) }
+    theorem of_each<A, B>(f: A → B, x: (j: ℕ) → j < n → A): of(n, λ j h => f(x(j, h))) = each(f, of(n, x)) { of_is(_, _, λ j h => nth_map_some(_, f, j, _, nth_list_of(n, x, j, h))) }
 
-    theorem of_both<A, B, C>(f: A → B → C, x: (j: Nat) → j < n → A, y: (j: Nat) → j < n → B): of(n, λ j h => f(x(j, h), y(j, h))) = both(f, of(n, x), of(n, y)) { of_is(_, _, λ j h => nth_pairwise(f, _, _, j, nth_list_of(n, x, j, h), nth_list_of(n, y, j, h))) }
+    theorem of_both<A, B, C>(f: A → B → C, x: (j: ℕ) → j < n → A, y: (j: ℕ) → j < n → B): of(n, λ j h => f(x(j, h), y(j, h))) = both(f, of(n, x), of(n, y)) { of_is(_, _, λ j h => nth_pairwise(f, _, _, j, nth_list_of(n, x, j, h), nth_list_of(n, y, j, h))) }
 
     // Whatever proves that the places are there.
-    theorem of_load<A>(xs: List<A>, i: Nat, there: i + n <= len(xs), { one: ∀ j: Nat, j < n → ∥i + j < len(xs)∥ }): of(n, λ j h => at(xs, i + j, one(j, h))) = load(xs, i, n, there) { of_is(_, _, λ j h => nth_load(xs, i, n, there, j, h).trans(at_nth(xs, i + j, one(j, h)))) }
+    theorem of_load<A>(xs: List<A>, i: ℕ, there: i + n <= xs.len(), { one: ∀ j < n, ∥i + j < xs.len()∥ }): of(n, λ j h => at(xs, i + j, one(j, h))) = load(xs, i, n, there) { of_is(_, _, λ j h => nth_load(xs, i, n, there, j, h).trans(at_nth(xs, i + j, one(j, h)))) }
 }
 
 // # From one place to `n`
 // Place `j` of a block is a place. This fact has a name, since statements contain it.
-theorem Lanes::in_block({ i, j, n, m: Nat }, there: i + n <= m, less: j < n): i + j < m { by omega }
+theorem Lanes::in_block({ i, j, n, m: ℕ }, there: i + n <= m, less: j < n): i + j < m { by omega }
 
 // `block(i)` holds the values for the places from `i` on.
-fn Gives<A>(n, m: Nat, value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes<A, n>) → Sort {
-    ∀ i, j: Nat, ∀ there: i + n <= m, ∀ h: i + j < m, j < n → nth((block(i, there)).items, j) = Some(value(i + j, h))
+fn Gives<A>(n, m: ℕ, value: (i: ℕ) → i < m → A, block: (i: ℕ) → i + n <= m → Lanes<A, n>) → Sort {
+    ∀ i, j: ℕ, ∀ there: i + n <= m, ∀ h: i + j < m, j < n → (block(i, there)).items.get(j) = Some(value(i + j, h))
 }
 
 namespace Gives<A>(n, m: Nat) {
     theorem all(x: A): Gives(n, m, λ _ _ => x, λ _ _ => Lanes::all(n, x)) { λ i j there h less => nth_replicate(x, n, j, less) }
 
-    theorem of(value: (i: Nat) → i < m → A): Gives(n, m, value, λ i there => Lanes::of(n, λ j less => value(i + j, Lanes::in_block(there, less)))) {
+    theorem of(value: (i: ℕ) → i < m → A): Gives(n, m, value, λ i there => Lanes::of(n, λ j less => value(i + j, Lanes::in_block(there, less)))) {
         λ i j there h less => nth_list_of(n, λ j less => value(i + j, Lanes::in_block(there, less)), j, less).trans(cong_fn(λ g => Some(value(i + j, g)), le_unique(_, _, _, h)))
     }
 
     // Whatever proves that the places are there.
-    theorem load(xs: List<A>, { one: ∀ i: Nat, i < m → ∥i < len(xs)∥ }, { many: ∀ i: Nat, i + n <= m → i + n <= len(xs) }): Gives(n, m, λ i h => at(xs, i, one(i, h)), λ i there => Lanes::load(xs, i, n, many(i, there))) {
+    theorem load(xs: List<A>, { one: ∀ i < m, ∥i < xs.len()∥ }, { many: ∀ i: ℕ, i + n <= m → i + n <= xs.len() }): Gives(n, m, λ i h => at(xs, i, one(i, h)), λ i there => Lanes::load(xs, i, n, many(i, there))) {
         λ i j there h less => Lanes::nth_load(xs, i, n, many(i, there), j, less).trans(at_nth(xs, i + j, one(i + j, h)))
     }
 
     // The same, where the plain loop says how it reads and nobody says how a block does.
-    theorem read(xs: List<A>, within: m <= len(xs) := by omega, { one: ∀ i: Nat, i < m → ∥i < len(xs)∥ }): Gives(n, m, λ i h => at(xs, i, one(i, h)), λ i there => Lanes::load(xs, i, n, le_trans(_, _, _, there, within))) { load(n, m, xs) }
+    theorem read(xs: List<A>, within: m <= xs.len() := by omega, { one: ∀ i < m, ∥i < xs.len()∥ }): Gives(n, m, λ i h => at(xs, i, one(i, h)), λ i there => Lanes::load(xs, i, n, le_trans(_, _, _, there, within))) { load(n, m, xs) }
 }
 
 namespace Gives({ n, m: Nat }) {
-    theorem each<A, B>(f: A → B, { x: (i: Nat) → i < m → A }, { xs: (i: Nat) → i + n <= m → Lanes<A, n> }, p: Gives(n, m, x, xs)): Gives(n, m, λ i h => f(x(i, h)), λ i there => Lanes::each(f, xs(i, there))) {
+    theorem each<A, B>(f: A → B, { x: (i: ℕ) → i < m → A }, { xs: (i: ℕ) → i + n <= m → Lanes<A, n> }, p: Gives(n, m, x, xs)): Gives(n, m, λ i h => f(x(i, h)), λ i there => Lanes::each(f, xs(i, there))) {
         λ i j there h less => nth_map_some(_, f, j, _, p(i, j, there, h, less))
     }
 
-    theorem both<A, B, C>(f: A → B → C, { x: (i: Nat) → i < m → A }, { xs: (i: Nat) → i + n <= m → Lanes<A, n> }, { y: (i: Nat) → i < m → B }, { ys: (i: Nat) → i + n <= m → Lanes<B, n> }, p: Gives(n, m, x, xs), q: Gives(n, m, y, ys)): Gives(n, m, λ i h => f(x(i, h), y(i, h)), λ i there => Lanes::both(f, xs(i, there), ys(i, there))) {
+    theorem both<A, B, C>(f: A → B → C, { x: (i: ℕ) → i < m → A }, { xs: (i: ℕ) → i + n <= m → Lanes<A, n> }, { y: (i: ℕ) → i < m → B }, { ys: (i: ℕ) → i + n <= m → Lanes<B, n> }, p: Gives(n, m, x, xs), q: Gives(n, m, y, ys)): Gives(n, m, λ i h => f(x(i, h), y(i, h)), λ i there => Lanes::both(f, xs(i, there), ys(i, there))) {
         λ i j there h less => nth_pairwise(f, _, _, j, p(i, j, there, h, less), q(i, j, there, h, less))
     }
 }
 
 // # The rounds
 // `m / n` rounds of `n` places, and `m % n` places are left.
-theorem round_there(n, m, k: Nat, h: k < m / n): n * k + n <= m {
+theorem round_there(n, m, k: ℕ, h: k < m / n): n * k + n <= m {
     have more: n * Succ(k) <= n * (m / n) := Nat::mul_le(le_refl(n), h);
     have all: n * (m / n) <= m := Nat::mul_div_le(m, n);
     have next: n * Succ(k) = n * k + n := by ring;
     by omega
 }
 
-theorem rest_there(n, m, r: Nat, h: r < m % n): n * (m / n) + r < m {
+theorem rest_there(n, m, r: ℕ, h: r < m % n): n * (m / n) + r < m {
     have parts: n * (m / n) + m % n = m := Nat::div_add_mod(m, n);
     by omega
 }

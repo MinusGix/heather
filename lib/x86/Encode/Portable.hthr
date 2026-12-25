@@ -18,21 +18,23 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Instr;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Dialect {
     // `d` can do all that `base` can, with the same code size. Vendor and segments may differ.
     record Extends(d, base: Dialect) {
-        codeSize: Mode::codeSize(d.mode) == Mode::codeSize(base.mode),
-        vex: Mode::hasVex(base.mode) == true → Mode::hasVex(d.mode) == true,
-        features: (f: Feature) → CpuModel::has(base.cpu, f) == true → CpuModel::has(d.cpu, f) == true,
-        avx10: Le(CpuModel::avx10Version(base.cpu), CpuModel::avx10Version(d.cpu)),
-        apx: base.apxEnabled == true → d.apxEnabled == true
+        codeSize: d.mode.codeSize() = base.mode.codeSize(),
+        vex: base.mode.hasVex() → d.mode.hasVex(),
+        features: (f: Feature) → base.cpu.has(f) → d.cpu.has(f),
+        avx10: Le(base.cpu.avx10Version(), d.cpu.avx10Version()),
+        apx: base.apxEnabled → d.apxEnabled
     }
 }
 
 namespace Portable {
     // A processor with just these features.
-    fn baseline(m: Mode, features: List<Feature>) → Dialect { Dialect(cpu = CpuModel(vendor = Vendor::intel, cpuid = |_, _| CpuidResult(eax = bv(0, 32), ebx = bv(0, 32), ecx = bv(0, 32), edx = bv(0, 32)), result = |_, n, _| bv(0, n), lacksMsr = |_| true, features = List::contains(features), vmx = VmxSupport::absent), mode = m, apxEnabled = false, allSegments = false) }
+    fn baseline(m: Mode, features: List<Feature>) → Dialect { Dialect(cpu = CpuModel(vendor = Vendor::intel, cpuid = λ _ _ => CpuidResult(eax = bv(0, 32), ebx = bv(0, 32), ecx = bv(0, 32), edx = bv(0, 32)), result = λ _ n _ => bv(0, n), lacksMsr = λ _ => true, features = features.contains(), vmx = VmxSupport::absent), mode = m, apxEnabled = false, allSegments = false) }
 }
 
 namespace Need {
@@ -48,14 +50,14 @@ namespace Need {
 
 namespace Portable {
     // The forms whose needs still hold on a processor with more features.
-    fn lastingForms(i: Instr) → List<Form> { List::filter(|x| List::all(x.operands.needs, Need::lasts), Encoder::forms(i)) }
+    fn lastingForms(i: Instr) → List<Form> { List::filter(λ x => x.operands.needs.all(Need::lasts), Encoder::forms(i)) }
 
     // The dialect with each vendor and each treatment of segments.
-    fn variations(base: Dialect) → List<Dialect> { List::flatMap(|v| List::map(|allSegments| base with { cpu = base.cpu with { vendor = v }, allSegments = allSegments }, [false, true]), [Vendor::intel, Vendor::amd]) }
+    fn variations(base: Dialect) → List<Dialect> { List::flatMap(λ v => List::map(λ allSegments => base with { cpu = base.cpu with { vendor = v }, allSegments = allSegments }, [false, true]), [Vendor::intel, Vendor::amd]) }
 
     // The form's bytes, if every variation decodes them to the instruction: it allows the form, or
     // another lasting form with the same bytes.
-    fn portableBytes(base: Dialect, i: Instr, least: Nat, f: Form) → Option<List<Byte>> { Option::filter(|bytes| List::all(variations(base), |d| Form::valid(d, f) || List::contains(List::filterMap(Form::bytes(least, d), lastingForms(i)), bytes)), Form::bytes(least, base, f)) }
+    fn portableBytes(base: Dialect, i: Instr, least: ℕ, f: Form) → Option<List<Byte>> { Option::filter(λ bytes => variations(base).all(λ d => Form::valid(d, f) || List::filterMap(Form::bytes(least, d), lastingForms(i)).contains(bytes)), Form::bytes(least, base, f)) }
 
     // The encodings that decode to the instruction on either vendor and with more features.
     fn portableEncodings(base: Dialect, i: Instr) → List<List<Byte>> { Encoder::everyWidth(portableBytes(base, i), lastingForms(i)) }

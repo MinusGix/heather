@@ -1,59 +1,59 @@
 // Arithmetic for positions in code and turns of a loop. This file is ours.
 import std::num;
 
-theorem turn_below(j, k, n: Nat, h: j < k, g: k < Succ(n)): j < n { by omega }
+theorem turn_below(j, k, n: ℕ, h: j < k, g: k < Succ(n)): j < n { by omega }
 
-theorem within(i, x, y: Nat, h: i <= x, g: x < y): i < y { by omega }
+theorem within(i, x, y: ℕ, h: i <= x, g: x < y): i < y { by omega }
 
 // `i` turns are done and `k` are left, of `n`.
-theorem turns_done(i, k, n: Nat, h: i + k == n): i <= n { by omega }
+theorem turns_done(i, k, n: ℕ, h: i + k = n): i <= n { by omega }
 
-theorem end_here'(i: Nat): i + 0 == i { by omega }
+theorem end_here'(i: ℕ): i + 0 = i { by omega }
 
-theorem some_left(i, k, n: Nat, h: i + Succ(k) == n): i < n { by omega }
+theorem some_left(i, k, n: ℕ, h: i + Succ(k) = n): i < n { by omega }
 
-theorem turns_left(i, k, n: Nat, h: i + k == n, g: i == n → Empty): i < n {
-    match k generalizing (h) {
-        Zero => false_elim(g(Eq::trans(end_here'(i), h))),
-        Succ(k) => some_left(i, k, n, h)
+theorem turns_left(i, k, n: ℕ, h: i + k = n, g: i = n → Empty): i < n {
+    match k {
+        0 => false_elim(g(Eq::trans(end_here'(i), h))),
+        k + 1 => some_left(i, k, n, h)
     }
 }
 
-theorem none_left(i, n: Nat, h: i + 0 == n, g: i < n): Empty { by omega }
+theorem none_left(i, n: ℕ, h: i + 0 = n, g: i < n): Empty { by omega }
 
-theorem turn_down(i, k, n: Nat, h: i + k == n, g: i < n): sub(k, 1) < k {
-    match k generalizing (h) {
-        Zero => false_elim(none_left(i, n, h, g)),
-        Succ(k) => le_refl(Succ(k))
+theorem turn_down(i, k, n: ℕ, h: i + k = n, g: i < n): sub(k, 1) < k {
+    match k {
+        0 => false_elim(none_left(i, n, h, g)),
+        k + 1 => le_refl(Succ(k))
     }
 }
 
 // All are done, so none are left.
-theorem turns_over(i, k, n: Nat, h: i + k == n, g: i == n): k == 0 { by omega }
+theorem turns_over(i, k, n: ℕ, h: i + k = n, g: i = n): k = 0 { by omega }
 
-theorem turn_again(i, k, n: Nat, h: i + k == n, g: i < n): Succ(sub(k, 1)) == k { by omega }
+theorem turn_again(i, k, n: ℕ, h: i + k = n, g: i < n): Succ(sub(k, 1)) = k { by omega }
 
-theorem moved_over(i, k, n: Nat, h: i + Succ(k) == n): Succ(i) + k == n { by omega }
+theorem moved_over(i, k, n: ℕ, h: i + Succ(k) = n): Succ(i) + k = n { by omega }
 
-theorem turn_kept(i, k, n: Nat, h: i + k == n, g: i < n): Succ(i) + sub(k, 1) == n {
-    match k generalizing (h) {
-        Zero => false_elim(none_left(i, n, h, g)),
-        Succ(k) => moved_over(i, k, n, h)
+theorem turn_kept(i, k, n: ℕ, h: i + k = n, g: i < n): Succ(i) + sub(k, 1) = n {
+    match k {
+        0 => false_elim(none_left(i, n, h, g)),
+        k + 1 => moved_over(i, k, n, h)
     }
 }
 
-theorem below_same(j, i: Nat, h: j < Succ(i)): j <= i { by omega }
+theorem below_same(j, i: ℕ, h: j < Succ(i)): j <= i { by omega }
 
-theorem last_or_before(j, i: Nat, h: j < Succ(i), g: j == i → Empty): j < i { lt_of_not_le(j, i, |le| g(le_antisym(j, i, below_same(j, i, h), le))) }
+theorem last_or_before(j, i: ℕ, h: j < Succ(i), g: j = i → Empty): j < i { lt_of_not_le(j, i, λ le => g(le_antisym(j, i, below_same(j, i, h), le))) }
 
-theorem next_at_most(i, n: Nat, h: i < n): i + 1 <= n { by omega }
+theorem next_at_most(i, n: ℕ, h: i < n): i + 1 <= n { by omega }
 
-theorem eight_parts'(i, n, x, y: Nat, hx: x == i + (i + (i + (i + (i + (i + (i + (i + 0))))))), hy: y == n + (n + (n + (n + (n + (n + (n + (n + 0))))))), h: i < n): x + 8 <= y { by omega }
+theorem eight_parts'(i, n, x, y: ℕ, hx: x = i + (i + (i + (i + (i + (i + (i + (i + 0))))))), hy: y = n + (n + (n + (n + (n + (n + (n + (n + 0))))))), h: i < n): x + 8 <= y { by omega }
 
-theorem eight_parts(i, n: Nat, h: i < n): mul(8, i) + 8 <= mul(8, n) { eight_parts'(i, n, mul(8, i), mul(8, n), Refl(), Refl(), h) }
+theorem eight_parts(i, n: ℕ, h: i < n): mul(8, i) + 8 <= mul(8, n) { eight_parts'(i, n, mul(8, i), mul(8, n), Refl(), Refl(), h) }
 
-theorem from_the_end(j, k, n: Nat, h: Succ(j + k) == n): j == sub(n, Succ(k)) { nflip(add_sub_cancel(j, k)).trans(nunder(|n: Nat| sub(n, Succ(k)), h)) }
+theorem from_the_end(j, k, n: ℕ, h: Succ(j + k) = n): j = sub(n, Succ(k)) { nflip(add_sub_cancel(j, k)).trans(nunder(λ(n: ℕ) => sub(n, Succ(k)), h)) }
 
-theorem next_above(i: Nat): i < Succ(i) { by omega }
+theorem next_above(i: ℕ): i < Succ(i) { by omega }
 
-theorem eight_more(i: Nat): mul(8, i) <= mul(8, Succ(i)) { le_trans(mul(8, i), mul(8, i) + 8, mul(8, Succ(i)), le_add_l(mul(8, i), 8), eight_parts(i, Succ(i), next_above(i))) }
+theorem eight_more(i: ℕ): mul(8, i) <= mul(8, Succ(i)) { le_trans(mul(8, i), mul(8, i) + 8, mul(8, Succ(i)), le_add_l(mul(8, i), 8), eight_parts(i, Succ(i), next_above(i))) }

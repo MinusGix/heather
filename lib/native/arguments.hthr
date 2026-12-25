@@ -27,22 +27,22 @@ import self::value;
 
 namespace Arguments {
     // A byte of the buffer, and 0 behind its end.
-    fn byte(stack: Text, i: u64) → u64 { if here: i.toNat() < len(stack) { BitVec::resize(at(stack, i.toNat(), here), 64) } else { 0 } }
+    fn byte(stack: Text, i: u64) → u64 { if here: i.toNat() < stack.len() { BitVec::resize(at(stack, i.toNat(), here), 64) } else { 0 } }
 
     // Eight bytes as one word, the lowest first.
     fn joined(b0, b1, b2, b3, b4, b5, b6, b7: u64) → u64 { b0 | (b1 << 8) | (b2 << 16) | (b3 << 24) | (b4 << 32) | (b5 << 40) | (b6 << 48) | (b7 << 56) }
 
     // Byte `i` as a word.
-    fn wide(stack: Text, i: ℕ, here: i < len(stack)) → u64 { BitVec::resize(at(stack, i, here), 64) }
+    fn wide(stack: Text, i: ℕ, here: i < stack.len()) → u64 { BitVec::resize(at(stack, i, here), 64) }
 
     // The word from byte `i` on, and 0 if there aren't eight bytes any more.
     fn word(stack: Text, i: u64) → u64 {
-        if room: i < BitVec::ofNat(len(stack)) && 8 <= BitVec::ofNat(len(stack)) - i {
+        if room: i < BitVec::ofNat(stack.len()) && 8 <= BitVec::ofNat(stack.len()) - i {
             joined(wide(stack, i.toNat(), by omega), wide(stack, (i + 1).toNat(), by omega), wide(stack, (i + 2).toNat(), by omega), wide(stack, (i + 3).toNat(), by omega), wide(stack, (i + 4).toNat(), by omega), wide(stack, (i + 5).toNat(), by omega), wide(stack, (i + 6).toNat(), by omega), wide(stack, (i + 7).toNat(), by omega))
         } else { 0 }
     }
 
-    theorem wide_is(stack: Text, i: ℕ, here: i < len(stack), b: u8, there: nth(stack, i) = Some(b)): wide(stack, i, here) = BitVec::resize(b, 64) { map_eq(λ(b: u8) => (BitVec::resize(b, 64): u64), _, _, at_of_nth(stack, i, here, b, there)) }
+    theorem wide_is(stack: Text, i: ℕ, here: i < stack.len(), b: u8, there: stack.get(i) = Some(b)): wide(stack, i, here) = b.resize(64) { map_eq(λ(b: u8) => (b.resize(64): u64), _, _, at_of_nth(stack, i, here, b, there)) }
 
     theorem joined_same({ a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7: u64 }, h0: a0 = b0, h1: a1 = b1, h2: a2 = b2, h3: a3 = b3, h4: a4 = b4, h5: a5 = b5, h6: a6 = b6, h7: a7 = b7): joined(a0, a1, a2, a3, a4, a5, a6, a7) = joined(b0, b1, b2, b3, b4, b5, b6, b7) {
         rw(h0, h1, h2, h3, h4, h5, h6, h7);
@@ -50,10 +50,10 @@ namespace Arguments {
     }
 
     // `bytes(j)` is byte `j` of it.
-    theorem word_is(stack: Text, i: u64, bytes: ℕ → u8, inside: i.toNat() + 8 <= len(stack), small: len(stack) < 2 ^ 64, each: ∀ j: ℕ, j < 8 → nth(stack, i.toNat() + j) = Some(bytes(j))): word(stack, i) = joined(BitVec::resize(bytes(0), 64), BitVec::resize(bytes(1), 64), BitVec::resize(bytes(2), 64), BitVec::resize(bytes(3), 64), BitVec::resize(bytes(4), 64), BitVec::resize(bytes(5), 64), BitVec::resize(bytes(6), 64), BitVec::resize(bytes(7), 64)) {
-        have one: ∀ j: ℕ, j < 8 → ∀ k: ℕ, k = i.toNat() + j → ∀ here: k < len(stack), wide(stack, k, here) = BitVec::resize(bytes(j), 64) := λ j low k is here => wide_is(stack, k, here, bytes(j), map_eq(nth(stack), _, _, is).trans(each(j, low)));
+    theorem word_is(stack: Text, i: u64, bytes: ℕ → u8, inside: i.toNat() + 8 <= stack.len(), small: stack.len() < 2 ^ 64, each: ∀ j < 8, stack.get(i.toNat() + j) = Some(bytes(j))): word(stack, i) = joined(bytes(0).resize(64), bytes(1).resize(64), bytes(2).resize(64), bytes(3).resize(64), bytes(4).resize(64), bytes(5).resize(64), bytes(6).resize(64), bytes(7).resize(64)) {
+        have one: ∀ j < 8, ∀ k: ℕ, k = i.toNat() + j → ∀ here: k < stack.len(), wide(stack, k, here) = bytes(j).resize(64) := λ j low k is here => wide_is(stack, k, here, bytes(j), map_eq(stack.get(), _, _, is).trans(each(j, low)));
         rw(word);
-        if room: i < BitVec::ofNat(len(stack)) && 8 <= BitVec::ofNat(len(stack)) - i {
+        if room: i < BitVec::ofNat(stack.len()) && 8 <= BitVec::ofNat(stack.len()) - i {
             joined_same(one(0, by omega, i.toNat(), by omega), one(1, by omega, (i + 1).toNat(), by omega), one(2, by omega, (i + 2).toNat(), by omega), one(3, by omega, (i + 3).toNat(), by omega), one(4, by omega, (i + 4).toNat(), by omega), one(5, by omega, (i + 5).toNat(), by omega), one(6, by omega, (i + 6).toNat(), by omega), one(7, by omega, (i + 7).toNat(), by omega))
         } else { false_elim(room(⟨by omega, by omega⟩)) }
     }
@@ -61,14 +61,14 @@ namespace Arguments {
     // Up to the first zero byte.
     fn marked(t: Text) → Text {
         match t {
-            Nil => b"",
-            Cons(b, rest) => if b = 0 { b"" } else { Cons(b, marked(rest)) },
+            [] => b"",
+            [b, ..rest] => if b = 0 { b"" } else { [b, ..marked(rest)] },
         }
     }
 
     // How many bytes that are. This is what the machine does for it.
     fn size(t: Text) → u64 {
-        let n: u64 := BitVec::ofNat(len(t));
+        let n: u64 := BitVec::ofNat(t.len());
         let mut i := 0;
         while i < n && byte(t, i) != 0 {
             i := i + 1;
@@ -78,55 +78,55 @@ namespace Arguments {
 
     // Those before place `i` are no zeros.
     struct Before(t: Text, i: u64) {
-        inside: i.toNat() <= len(t),
-        same: marked(t) = take(t, i.toNat()) ++ marked(drop(t, i.toNat())),
+        inside: i.toNat() <= t.len(),
+        same: marked(t) = t.take(i.toNat()) ++ marked(t.drop(i.toNat())),
     }
 
-    theorem marked_next(b: u8, rest: Text, other: b = 0 → Empty): marked(Cons(b, rest)) = Cons(b, marked(rest)) { if zero: b = 0 { false_elim(other(zero)) } else { Refl() } }
+    theorem marked_next(b: u8, rest: Text, other: b = 0 → Empty): marked([b, ..rest]) = [b, ..marked(rest)] { if zero: b = 0 { false_elim(other(zero)) } else { Refl() } }
 
-    theorem one_further(t: Text, i: u64, before: Before(t, i), inside: i.toNat() < len(t), other: at(t, i.toNat(), inside) = 0 → Empty, next: (i + 1).toNat() = Succ(i.toNat())): Before(t, i + 1) {
+    theorem one_further(t: Text, i: u64, before: Before(t, i), inside: i.toNat() < t.len(), other: at(t, i.toNat(), inside) = 0 → Empty, next: (i + 1).toNat() = Succ(i.toNat())): Before(t, i + 1) {
         let b := at(t, i.toNat(), inside);
-        let rest := drop(t, Succ(i.toNat()));
+        let rest := t.drop(Succ(i.toNat()));
         Before {
             inside: by omega, same: {
-                have taken: take(t, Succ(i.toNat())) = take(t, i.toNat()) ++ [b] := map_eq(λ(n: ℕ) => take(t, n), _, _, (by omega: Succ(i.toNat()) = i.toNat() + 1)).trans(take_next(t, i.toNat(), (read_index(t, i.toNat(), inside)).found));
+                have taken: t.take(Succ(i.toNat())) = t.take(i.toNat()) ++ [b] := map_eq(λ(n: ℕ) => t.take(n), _, _, (by omega: Succ(i.toNat()) = i.toNat() + 1)).trans(take_next(t, i.toNat(), (read_index(t, i.toNat(), inside)).found));
                 rw(next, taken);
                 calc {
-                    marked(t) = take(t, i.toNat()) ++ marked(drop(t, i.toNat())) := before.same,
-                    = take(t, i.toNat()) ++ marked(Cons(b, rest)) := map_eq(λ(rest: Text) => take(t, i.toNat()) ++ marked(rest), _, _, drop_here(t, i.toNat(), inside)),
-                    = take(t, i.toNat()) ++ Cons(b, marked(rest)) := by rw(marked_next(b, rest, other)),
-                    = (take(t, i.toNat()) ++ [b]) ++ marked(rest) := append_assoc(take(t, i.toNat()), [b], marked(rest)).symm,
+                    marked(t) = t.take(i.toNat()) ++ marked(t.drop(i.toNat())) := before.same,
+                    = t.take(i.toNat()) ++ marked([b, ..rest]) := map_eq(λ(rest: Text) => t.take(i.toNat()) ++ marked(rest), _, _, drop_here(t, i.toNat(), inside)),
+                    = t.take(i.toNat()) ++ [b, ..marked(rest)] := by rw(marked_next(b, rest, other)),
+                    = (t.take(i.toNat()) ++ [b]) ++ marked(rest) := append_assoc(t.take(i.toNat()), [b], marked(rest)).symm,
                 }
             }
         }
     }
 
     // It stops at a zero or behind the last byte.
-    fn Stops(t: Text, i: u64) → Sort { Before(t, i) ∧ marked(drop(t, i.toNat())) = b"" }
+    fn Stops(t: Text, i: u64) → Sort { Before(t, i) ∧ marked(t.drop(i.toNat())) = b"" }
 
-    theorem byte_is(t: Text, i: u64, inside: i.toNat() < len(t)): byte(t, i) = wide(t, i.toNat(), inside) {
+    theorem byte_is(t: Text, i: u64, inside: i.toNat() < t.len()): byte(t, i) = wide(t, i.toNat(), inside) {
         rw(byte);
-        if here: i.toNat() < len(t) {
-            map_eq(λ(b: u8) => (BitVec::resize(b, 64): u64), _, _, at_of_nth(t, i.toNat(), _, at(t, i.toNat(), inside), (read_index(t, i.toNat(), inside)).found))
+        if here: i.toNat() < t.len() {
+            map_eq(λ(b: u8) => (b.resize(64): u64), _, _, at_of_nth(t, i.toNat(), _, at(t, i.toNat(), inside), (read_index(t, i.toNat(), inside)).found))
         } else { false_elim(here(inside)) }
     }
 
-    theorem zero_is(b: u8, h: (BitVec::resize(b, 64): u64) = 0): b = 0 { by bv_decide }
+    theorem zero_is(b: u8, h: (b.resize(64): u64) = 0): b = 0 { by bv_decide }
 
-    theorem zero_too(b: u8, h: b = 0): (BitVec::resize(b, 64): u64) = 0 { by bv_decide }
+    theorem zero_too(b: u8, h: b = 0): (b.resize(64): u64) = 0 { by bv_decide }
 
-    theorem marked_zero(b: u8, rest: Text, zero: b = 0): marked(Cons(b, rest)) = b"" { if z: b = 0 { Refl() } else { false_elim(z(zero)) } }
+    theorem marked_zero(b: u8, rest: Text, zero: b = 0): marked([b, ..rest]) = b"" { if z: b = 0 { Refl() } else { false_elim(z(zero)) } }
 
-    theorem at_end(t: Text, small: len(t) < 2 ^ 64, i: u64, so_far: Before(t, i), over: ¬(i < BitVec::ofNat(len(t)) ∧ byte(t, i) != 0)): Stops(t, i) {
-        ⟨so_far, if inside: i.toNat() < len(t) {
+    theorem at_end(t: Text, small: t.len() < 2 ^ 64, i: u64, so_far: Before(t, i), over: ¬(i < BitVec::ofNat(t.len()) ∧ byte(t, i) != 0)): Stops(t, i) {
+        ⟨so_far, if inside: i.toNat() < t.len() {
             have zero: byte(t, i) = 0 := if z: byte(t, i) = 0 { z } else { false_elim(over(⟨by omega, z⟩)) };
             have here: at(t, i.toNat(), inside) = 0 := zero_is(_, byte_is(t, i, inside).symm.trans(zero));
             map_eq(marked, _, _, drop_here(t, i.toNat(), inside)).trans(marked_zero(_, _, here))
         } else { map_eq(marked, _, _, Native::Form::none_past(t, i.toNat(), by omega)) }⟩
     }
 
-    theorem size_round(t: Text, small: len(t) < 2 ^ 64, i: u64, more: i < BitVec::ofNat(len(t)) ∧ byte(t, i) != 0, so_far: Before(t, i)): Before(t, i + 1) {
-        have inside: i.toNat() < len(t) := by omega;
+    theorem size_round(t: Text, small: t.len() < 2 ^ 64, i: u64, more: i < BitVec::ofNat(t.len()) ∧ byte(t, i) != 0, so_far: Before(t, i)): Before(t, i + 1) {
+        have inside: i.toNat() < t.len() := by omega;
         have next: (i + 1).toNat() = Succ(i.toNat()) := by omega;
         one_further(t, i, so_far, inside, λ zero => more.right(byte_is(t, i, inside).trans(zero_too(_, zero))), next)
     }
@@ -141,13 +141,13 @@ namespace Arguments {
         }
     }
 
-    theorem size_end(t: Text, small: len(t) < 2 ^ 64): Stops(t, size(t)) {
+    theorem size_end(t: Text, small: t.len() < 2 ^ 64): Stops(t, size(t)) {
         Loop::keeps(size::loop(t), λ i => Before(t, i), 0, Q = λ i => Stops(t, i), start = size_start(t), round = size_round(t, small), end = λ i over so_far => at_end(t, small, i, so_far, over))
     }
 
-    theorem marked_is(t: Text, small: Native::small(Native::Ty::buffer(Native::Width::w8))(t)): marked(t) == take(t, (size(t)).toNat()) {
+    theorem marked_is(t: Text, small: Native::small(Native::Ty::buffer(Native::Width::w8))(t)): marked(t) = t.take((size(t)).toNat()) {
         let ⟨before, last⟩ := size_end(t, small);
-        before.same.trans(map_eq(λ(rest: Text) => take(t, (size(t)).toNat()) ++ rest, _, _, last).trans(append_nil(_)))
+        before.same.trans(map_eq(λ(rest: Text) => t.take((size(t)).toNat()) ++ rest, _, _, last).trans(append_nil(_)))
     }
 
     // How many texts there are after the name of the program.
@@ -166,7 +166,7 @@ namespace Arguments {
     }
 
     // The text whose address is at `place`. `from` is the address of the buffer.
-    fn text_at(from: u64, stack: Text, place: u64) → Text { marked(drop(stack, (word(stack, place) - from).toNat())) }
+    fn text_at(from: u64, stack: Text, place: u64) → Text { marked(stack.drop((word(stack, place) - from).toNat())) }
 
     // Number `i` of them.
     fn text(from: u64, stack: Text, i: u64) → Text { text_at(from, stack, 8 * i + 16) }
@@ -176,7 +176,7 @@ namespace Arguments {
 
     theorem taken_off(from, off: u64): (from + off) - from = off { by bv_decide }
 
-    theorem text_is(from: u64, stack: Text, place: u64, off: ℕ, small: off < 2 ^ 64, address: word(stack, place) = BitVec::add(from, BitVec::ofNat(off))): text_at(from, stack, place) = marked(drop(stack, off)) {
+    theorem text_is(from: u64, stack: Text, place: u64, off: ℕ, small: off < 2 ^ 64, address: word(stack, place) = from.add(BitVec::ofNat(off))): text_at(from, stack, place) = marked(stack.drop(off)) {
         rw(text_at, address, taken_off(from, BitVec::ofNat(off)), BitVec::toNat_ofNat(64, off, small));
         Refl()
     }
@@ -186,29 +186,29 @@ fn arguments(from: u64, stack: Text) → List<Text> { List::tabulate((Arguments:
 
 namespace Arguments {
     // All that the program was started with, its name first.
-    fn words(from: u64, stack: Text) → List<Text> { Cons(name(from, stack), arguments(from, stack)) }
+    fn words(from: u64, stack: Text) → List<Text> { [name(from, stack), ..arguments(from, stack)] }
 
     // The two parts of such a list. Linux always gives a name.
     fn first(words: List<Text>) → Text {
         match words {
-            Nil => b"",
-            Cons(name, _) => name,
+            [] => b"",
+            [name, .._] => name,
         }
     }
 
     fn rest(words: List<Text>) → List<Text> {
         match words {
-            Nil => Nil,
-            Cons(_, args) => args,
+            [] => [],
+            [_, ..args] => args,
         }
     }
 
-    theorem counted(from: u64, stack: Text): (count(stack)).toNat() == len(arguments(from, stack)) { List::len_tabulate((count(stack)).toNat(), λ i => text(from, stack, BitVec::ofNat(i))).symm }
+    theorem counted(from: u64, stack: Text): (count(stack)).toNat() = arguments(from, stack).len() { List::len_tabulate((count(stack)).toNat(), λ i => text(from, stack, BitVec::ofNat(i))).symm }
 
     // The same as a word of any size.
-    theorem counted_word(w: Native::Width, from: u64, stack: Text): BitVec::ofNat(len(arguments(from, stack)), n := Native::bits(w)) == BitVec::resize(count(stack), Native::bits(w)) { map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := Native::bits(w)), _, _, counted(from, stack).symm) }
+    theorem counted_word(w: Native::Width, from: u64, stack: Text): BitVec::ofNat(arguments(from, stack).len(), n := Native::bits(w)) = count(stack).resize(Native::bits(w)) { map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := Native::bits(w)), _, _, counted(from, stack).symm) }
 
-    theorem each(from: u64, stack: Text, i: u64, n: ℕ, h: ∥n < len(arguments(from, stack))∥, p: i.toNat() == n): at(arguments(from, stack), n, h) == text(from, stack, i) {
+    theorem each(from: u64, stack: Text, i: u64, n: ℕ, h: ∥n < arguments(from, stack).len()∥, p: i.toNat() = n): at(arguments(from, stack), n, h) = text(from, stack, i) {
         have all := counted(from, stack);
         have inside: n < (count(stack)).toNat() := by omega;
         have number: BitVec::ofNat(n) = i := map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := 64), _, _, p.symm).trans(BitVec::ofNat_toNat(i));
@@ -218,15 +218,15 @@ namespace Arguments {
 
 // # Taking the list apart
 // The arguments from place `k` on.
-fn arguments_from(from: u64, stack: Text, k: u64) → List<Text> { drop(arguments(from, stack), k.toNat()) }
+fn arguments_from(from: u64, stack: Text, k: u64) → List<Text> { arguments(from, stack).drop(k.toNat()) }
 
 // `match args { [word, name] => …, _ => … }` is a row of tests of how many there are. This says so for whatever is done with
 // the list.
-theorem Arguments::taken_apart<R>(f: List<Text> → R, from: u64, stack: Text, k: u64): f(arguments_from(from, stack, k)) == if k < Arguments::count(stack) { f([Arguments::text(from, stack, k), ..arguments_from(from, stack, k + 1)]) } else { f([]) } {
+theorem Arguments::taken_apart<R>(f: List<Text> → R, from: u64, stack: Text, k: u64): f(arguments_from(from, stack, k)) = if k < Arguments::count(stack) { f([Arguments::text(from, stack, k), ..arguments_from(from, stack, k + 1)]) } else { f([]) } {
     let args := arguments(from, stack);
     have all := Arguments::counted(from, stack);
     if more: k < Arguments::count(stack) {
-        have here: k.toNat() < len(args) := by omega;
+        have here: k.toNat() < args.len() := by omega;
         have next: (k + 1).toNat() = Succ(k.toNat()) := by omega;
         have apart: arguments_from(from, stack, k) = [Arguments::text(from, stack, k), ..arguments_from(from, stack, k + 1)] := {
             rw(arguments_from, next, drop_here(args, k.toNat(), here), Arguments::each(from, stack, k, k.toNat(), here, Refl()));
@@ -239,7 +239,7 @@ theorem Arguments::taken_apart<R>(f: List<Text> → R, from: u64, stack: Text, k
     }
 }
 
-theorem Arguments::taken_from_the_first<R>(f: List<Text> → R, from: u64, stack: Text): f(arguments(from, stack)) == if 0 < Arguments::count(stack) { f([Arguments::text(from, stack, 0), ..arguments_from(from, stack, 1)]) } else { f([]) } {
+theorem Arguments::taken_from_the_first<R>(f: List<Text> → R, from: u64, stack: Text): f(arguments(from, stack)) = if 0 < Arguments::count(stack) { f([Arguments::text(from, stack, 0), ..arguments_from(from, stack, 1)]) } else { f([]) } {
     have all: arguments(from, stack) = arguments_from(from, stack, 0) := (drop_zero(_)).symm;
     (cong(f, _, _, all)).trans(Arguments::taken_apart(f, from, stack, 0))
 }

@@ -8,11 +8,11 @@ fn Dne::pure<P>(p: P) → Dne<P> { Dne::mk<P>(λ k => k(p)) }
 
 fn Dne::bind<P, Q>(m: Dne<P>, f: P → Dne<Q>) → Dne<Q> { Dne::mk<Q>(λ k => m.run(λ p => f(p).run(k))) }
 
-inst fn bind_dne() → Bind(λ A => Dne<A>) { Bind::mk(λ A B m f => Dne::bind(m, f)) }
+inst fn bind_dne() → Bind(λ A => Dne<A>) { Bind::mk(λ A B m f => m.bind(f)) }
 
 inst fn pointed_dne() → Pointed(λ A => Dne<A>) { Pointed::mk(λ A a => Dne::pure(a)) }
 
-theorem Dne::em(P: Sort): Dne<Or<P, ¬P>> { Dne::mk<Or<P, ¬P>>(λ k => k(Inr<P, ¬P>(|p: P| k(Inl<P, ¬P>(p))))) }
+theorem Dne::em(P: Sort): Dne<P ∨ ¬P> { Dne::mk<P ∨ ¬P>(λ k => k(Inr<P, ¬P>(λ(p: P) => k(Inl<P, ¬P>(p))))) }
 
 theorem Dne::by_contradiction<P>(f: ¬P → Empty): Dne<P> { Dne::mk<P>(f) }
 
@@ -33,9 +33,9 @@ inst fn stable_void() → Stable<Empty> { Stable::mk<Empty>(λ h => h(λ f => f)
 
 inst fn stable_not<P>() → Stable<¬P> { Stable::mk<¬P>(λ h p => h(λ np => np(p))) }
 
-inst fn stable_and<P, Q>(inst sp: Stable<P>, inst sq: Stable<Q>) → Stable<And<P, Q>> { Stable::mk<And<P, Q>>(λ h => ⟨sp.dne(λ np => h(λ pq => np(pq.left))), sq.dne(λ nq => h(λ pq => nq(pq.right)))⟩) }
+inst fn stable_and<P, Q>(inst sp: Stable<P>, inst sq: Stable<Q>) → Stable<P ∧ Q> { Stable::mk<P ∧ Q>(λ h => ⟨sp.dne(λ np => h(λ pq => np(pq.left))), sq.dne(λ nq => h(λ pq => nq(pq.right)))⟩) }
 
-inst fn stable_iff<P, Q>(inst sp: Stable<P>, inst sq: Stable<Q>) → Stable<Iff<P, Q>> { Stable::mk<Iff<P, Q>>(λ h => Iff::mk<P, Q>(λ p => sq.dne(λ nq => h(λ pq => nq(pq.mp(p)))), λ q => sp.dne(λ np => h(λ pq => np(pq.mpr(q)))))) }
+inst fn stable_iff<P, Q>(inst sp: Stable<P>, inst sq: Stable<Q>) → Stable<P ↔ Q> { Stable::mk<P ↔ Q>(λ h => Iff::mk<P, Q>(λ p => sq.dne(λ nq => h(λ pq => nq(pq.mp(p)))), λ q => sp.dne(λ np => h(λ pq => np(pq.mpr(q)))))) }
 
 fn Dne::exit<P>(m: Dne<P>, s: Stable<P>) → P { s.dne(m.run) }
 
@@ -51,7 +51,7 @@ fn Trunc::pure<A>(a: A) → Trunc<A> { Trunc::mk(Squash::mk(a)) }
 
 fn Trunc::bind<A, B>(q: Trunc<A>, f: A → Trunc<B>) → Trunc<B> { Trunc::mk(squash_bind<A, B>(q.val, λ a => f(a).val)) }
 
-inst fn bind_trunc() → Bind(λ A => Trunc<A>) { Bind::mk(λ A B q f => Trunc::bind(q, f)) }
+inst fn bind_trunc() → Bind(λ A => Trunc<A>) { Bind::mk(λ A B q f => q.bind(f)) }
 
 inst fn pointed_trunc() → Pointed(λ A => Trunc<A>) { Pointed::mk(λ A a => Trunc::pure(a)) }
 
@@ -63,7 +63,7 @@ inst fn out_void() → SquashOut<Empty> { SquashOut::mk<Empty>(λ q => UnsquashE
 
 inst fn out_not<P>() → SquashOut<¬P> { SquashOut::mk<¬P>(λ q p => UnsquashEmpty(squash_map<¬P, Empty>(q, λ f => f(p)))) }
 
-inst fn out_and<P, Q>(inst sp: SquashOut<P>, inst sq: SquashOut<Q>) → SquashOut<And<P, Q>> { SquashOut::mk<And<P, Q>>(λ q => ⟨sp.out(squash_map<And<P, Q>, P>(q, λ h => h.left)), sq.out(squash_map<And<P, Q>, Q>(q, λ h => h.right))⟩) }
+inst fn out_and<P, Q>(inst sp: SquashOut<P>, inst sq: SquashOut<Q>) → SquashOut<P ∧ Q> { SquashOut::mk<P ∧ Q>(λ q => ⟨sp.out(squash_map<P ∧ Q, P>(q, λ h => h.left)), sq.out(squash_map<P ∧ Q, Q>(q, λ h => h.right))⟩) }
 
 inst fn bind_squash() → Bind(λ A => Squash(A)) { Bind::mk(λ A B q f => squash_bind(q, f)) }
 
@@ -75,9 +75,9 @@ fn Trunc::exit<P>(q: Trunc<P>, o: SquashOut<P>) → P { o.out(q.val) }
 
 fn Trunc::exit_dec<P>(q: Trunc<P>, d: Decide<P>) → P { Squash::recover(d, q.val) }
 
-theorem nat_reflexive(n: Nat): n <= n { by omega }
+theorem nat_reflexive(n: ℕ): n <= n { by omega }
 
-fn nat_order(n, m: Nat) → Sort { n <= m }
+fn nat_order(n, m: ℕ) → Sort { n <= m }
 
 class Directed<I>(le: I → I → Sort) {
     base: I,
@@ -96,7 +96,7 @@ struct Eventually<I>(le: I → I → Sort, P: I → Sort) {
 fn Eventually::always<I>({ le: I → I → Sort }, { P: I → Sort }, f: (x: I) → P(x), d: Directed<I>(le)) → Eventually<I>(le, P) { Eventually::mk(d.base, λ x _ => f(x)) }
 
 fn Eventually::use<I>({ le: I → I → Sort }, { P, Q: I → Sort }, e: Eventually<I>(le, P), k: Eventually<I>(le, λ x => P(x) → Q(x)), d: Directed<I>(le)) → Eventually<I>(le, Q) {
-    let s = d.combine(e.since, k.since);
+    let s := d.combine(e.since, k.since);
     Eventually::mk(s, λ x hx => k.holds(x, d.trans(k.since, s, x, d.right(e.since, k.since), hx))(e.holds(x, d.trans(e.since, s, x, d.left(e.since, k.since), hx))))
 }
 
@@ -106,7 +106,7 @@ fn Eventually::extract_with<I, G>({ le: I → I → Sort }, { P: I → Sort }, e
 
 fn Eventually::from<I>(le: I → I → Sort, n: I) → Eventually<I>(le, λ x => le(n, x)) { Eventually::mk(n, λ x hx => hx) }
 
-fn Eventually::at_least(n: Nat) → Eventually<Nat>(nat_order, λ x => n <= x) { Eventually::mk(n, λ x hx => hx) }
+fn Eventually::at_least(n: ℕ) → Eventually<ℕ>(nat_order, λ x => n <= x) { Eventually::mk(n, λ x hx => hx) }
 
 fn Eventually::of<I>({ le: I → I → Sort }, { P: I → Sort }, n: I, h: (x: I) → le(n, x) → P(x)) → Eventually<I>(le, P) { Eventually::mk(n, h) }
 
@@ -116,55 +116,55 @@ class DefaultOrder<I: Sort>: Sort(1) {
     le: I → I → Sort
 }
 
-inst fn default_nat() → DefaultOrder<Nat> { DefaultOrder::mk<Nat>(nat_order) }
+inst fn default_nat() → DefaultOrder<ℕ> { DefaultOrder::mk<ℕ>(nat_order) }
 
 fn Eventually::synth<I: Sort>(P: I → Sort, o: DefaultOrder<I>, e: Eventually<I>(o.le, P)) → Eventually<I>(o.le, P) { e }
 
-theorem Eventually::at_least_ev({ n: Nat }): Eventually<Nat>(nat_order, λ x => n <= x) { Eventually::mk(n, λ x hx => hx) }
+theorem Eventually::at_least_ev({ n: ℕ }): Eventually<ℕ>(nat_order, λ x => n <= x) { Eventually::mk(n, λ x hx => hx) }
 
-fn Eventually::both<I>({ le: I → I → Sort }, { P, Q: I → Sort }, a: Eventually<I>(le, P), b: Eventually<I>(le, Q), d: Directed<I>(le)) → Eventually<I>(le, λ x => And<P(x), Q(x)>) {
-    let s = d.combine(a.since, b.since);
+fn Eventually::both<I>({ le: I → I → Sort }, { P, Q: I → Sort }, a: Eventually<I>(le, P), b: Eventually<I>(le, Q), d: Directed<I>(le)) → Eventually<I>(le, λ x => P(x) ∧ Q(x)) {
+    let s := d.combine(a.since, b.since);
     Eventually::mk(s, λ x hx => ⟨a.holds(x, d.trans(a.since, s, x, d.left(a.since, b.since), hx)), b.holds(x, d.trans(b.since, s, x, d.right(a.since, b.since), hx)),⟩)
 }
 
-theorem nat_nonneg(m: Nat): 0 <= m { by omega }
+theorem nat_nonneg(m: ℕ): 0 <= m { by omega }
 
-theorem succ_not_le_zero(n: Nat, p: Succ(n) <= 0): Empty { by omega }
+theorem succ_not_le_zero(n: ℕ, p: Succ(n) <= 0): Empty { by omega }
 
-theorem lift_le(n, m: Nat, p: n <= m): Succ(n) <= Succ(m) { by omega }
+theorem lift_le(n, m: ℕ, p: n <= m): Succ(n) <= Succ(m) { by omega }
 
-theorem lower_le(n, m: Nat, p: Succ(n) <= Succ(m)): n <= m { by omega }
+theorem lower_le(n, m: ℕ, p: Succ(n) <= Succ(m)): n <= m { by omega }
 
-fn lift_dec(n, m: Nat, d: Or::<n <= m, (n <= m) → Empty>) → Or::<Succ(n) <= Succ(m), (Succ(n) <= Succ(m)) → Empty> {
+fn lift_dec(n, m: ℕ, d: n <= m ∨ ((n <= m) → Empty)) → Succ(n) <= Succ(m) ∨ ((Succ(n) <= Succ(m)) → Empty) {
     match d {
         Inl(p) => Inl(lift_le(n, m, p)),
-        Inr(q) => Inr::<Succ(n) <= Succ(m), (Succ(n) <= Succ(m)) → Empty>(|h: Succ(n) <= Succ(m)| q(lower_le(n, m, h))),
+        Inr(q) => Inr::<Succ(n) <= Succ(m), (Succ(n) <= Succ(m)) → Empty>(λ(h: Succ(n) <= Succ(m)) => q(lower_le(n, m, h))),
     }
 }
 
-fn le_dec(n, m: Nat) → Or::<n <= m, (n <= m) → Empty> {
+fn le_dec(n, m: ℕ) → n <= m ∨ ((n <= m) → Empty) {
     match n generalizing (m) {
-        Zero => Inl(nat_nonneg(m)),
-        Succ(k) with (ih) => match m {
-            Zero => Inr(succ_not_le_zero(k)),
-            Succ(j) => lift_dec(k, j, ih(j)),
+        0 => Inl(nat_nonneg(m)),
+        k + 1 with (ih) => match m {
+            0 => Inr(succ_not_le_zero(k)),
+            j + 1 => lift_dec(k, j, ih(j)),
         },
     }
 }
 
-inst fn stable_le(implicit n: Nat, implicit m: Nat) → Stable::<n <= m> {
+inst fn stable_le(implicit n: ℕ, implicit m: ℕ) → Stable::<n <= m> {
     Stable::mk::<n <= m>(λ h => match le_dec(n, m) {
         Inl(p) => p,
         Inr(q) => false_elim(h(q))
     })
 }
 
-fn nat_total(a, b: Nat) → Or::<a <= b, b <= a> {
+fn nat_total(a, b: ℕ) → a <= b ∨ b <= a {
     match a generalizing (b) {
-        Zero => Inl(nat_nonneg(b)),
-        Succ(i) with (ih) => match b {
-            Zero => Inr(nat_nonneg(Succ(i))),
-            Succ(j) => match ih(j) {
+        0 => Inl(nat_nonneg(b)),
+        i + 1 with (ih) => match b {
+            0 => Inr(nat_nonneg(Succ(i))),
+            j + 1 => match ih(j) {
                 Inl(p) => Inl(lift_le(i, j, p)),
                 Inr(q) => Inr(lift_le(j, i, q))
             },
@@ -172,20 +172,20 @@ fn nat_total(a, b: Nat) → Or::<a <= b, b <= a> {
     }
 }
 
-theorem nat_trans(a, b, c: Nat, p: a <= b, q: b <= c): a <= c { by omega }
+theorem nat_trans(a, b, c: ℕ, p: a <= b, q: b <= c): a <= c { by omega }
 
-theorem upper_left(a, b: Nat, d: Or::<a <= b, b <= a>): a <= or_pick(d, a, b) {
+theorem upper_left(a, b: ℕ, d: a <= b ∨ b <= a): a <= or_pick(d, a, b) {
     match d {
         Inl(p) => p,
         Inr(q) => nat_reflexive(a)
     }
 }
 
-theorem upper_right(a, b: Nat, d: Or::<a <= b, b <= a>): b <= or_pick(d, a, b) {
+theorem upper_right(a, b: ℕ, d: a <= b ∨ b <= a): b <= or_pick(d, a, b) {
     match d {
         Inl(p) => nat_reflexive(b),
         Inr(q) => q
     }
 }
 
-inst fn directed_nat() → Directed<Nat>(nat_order) { Directed::mk(0, nat_reflexive, nat_trans, λ a b => or_pick(nat_total(a, b), a, b), λ a b => upper_left(a, b, nat_total(a, b)), λ a b => upper_right(a, b, nat_total(a, b))) }
+inst fn directed_nat() → Directed<ℕ>(nat_order) { Directed::mk(0, nat_reflexive, nat_trans, λ a b => or_pick(nat_total(a, b), a, b), λ a b => upper_left(a, b, nat_total(a, b)), λ a b => upper_right(a, b, nat_total(a, b))) }

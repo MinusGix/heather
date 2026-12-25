@@ -7,114 +7,114 @@ struct TrigPattern {
     c: Rat
 }
 
-fn trig_pattern(n: Nat) → TrigPattern {
+fn trig_pattern(n: ℕ) → TrigPattern {
     match n {
-        Zero => TrigPattern::mk(rzero(), rone()),
-        Succ(k) with (ih) => TrigPattern::mk(ih.c, rneg(ih.s))
+        0 => TrigPattern::mk(rzero(), rone()),
+        k + 1 with (ih) => TrigPattern::mk(ih.c, rneg(ih.s))
     }
 }
 
-fn trig_sigma(n: Nat) → Rat { trig_pattern(n).s }
+fn trig_sigma(n: ℕ) → Rat { trig_pattern(n).s }
 
-fn trig_gamma(n: Nat) → Rat { trig_pattern(n).c }
+fn trig_gamma(n: ℕ) → Rat { trig_pattern(n).c }
 
-theorem pattern_step(n: Nat): And::<rSame(trig_sigma(Succ(n)), trig_gamma(n)), rSame(trig_gamma(Succ(n)), rneg(trig_sigma(n)))> = ⟨same_refl(trig_gamma(n)), same_refl(rneg(trig_sigma(n)))⟩;
+theorem pattern_step(n: ℕ): rSame(trig_sigma(Succ(n)), trig_gamma(n)) ∧ rSame(trig_gamma(Succ(n)), rneg(trig_sigma(n))) { ⟨same_refl(trig_gamma(n)), same_refl(rneg(trig_sigma(n)))⟩ }
 
-theorem pattern_bound(n: Nat): And::<rLe(rabs(trig_sigma(n)), rone()), rLe(rabs(trig_gamma(n)), rone())> {
+theorem pattern_bound(n: ℕ): rLe(trig_sigma(n).abs(), rone()) ∧ rLe(trig_gamma(n).abs(), rone()) {
     match n {
-        Zero => ⟨ofNat_nonneg(1), rle_refl(rone())⟩,
-        Succ(i) with (ih) => ⟨ih.right, le_of_same_of_le(rabs(rneg(trig_sigma(i))), rabs(trig_sigma(i)), rone(), rabs_neg(trig_sigma(i)), ih.left)⟩,
+        0 => ⟨ofNat_nonneg(1), rle_refl(rone())⟩,
+        i + 1 with (ih) => ⟨ih.right, le_of_same_of_le(rneg(trig_sigma(i)).abs(), trig_sigma(i).abs(), rone(), rabs_neg(trig_sigma(i)), ih.left)⟩,
     }
 }
 
-fn sin_reach(B: Rat) → Rat { rmul(rabs(B), exp_reach(rabs(B))) }
+fn sin_reach(B: Rat) → Rat { rmul(B.abs(), exp_reach(B.abs())) }
 
 fn cos_reach(B: Rat) → Rat { radd(rone(), sin_reach(B)) }
 
 fn trig_lip(B: Rat) → Rat { radd(exp_reach(rone()), exp_reach(rone())) }
 
-theorem trig_neg_mul(x, y: Rat): rSame(rmul(rneg(x), y), rneg(rmul(x, y))) = same_trans(rmul(rneg(x), y), rmul(y, rneg(x)), rneg(rmul(x, y)), rmul_comm(rneg(x), y), same_trans(rmul(y, rneg(x)), rneg(rmul(y, x)), rneg(rmul(x, y)), minus_product(y, x), rneg_respects(rmul(y, x), rmul(x, y), rmul_comm(y, x))));
+theorem trig_neg_mul(x, y: Rat): rSame(rmul(rneg(x), y), rneg(rmul(x, y))) { same_trans(rmul(rneg(x), y), rmul(y, rneg(x)), rneg(rmul(x, y)), rmul_comm(rneg(x), y), same_trans(rmul(y, rneg(x)), rneg(rmul(y, x)), rneg(rmul(x, y)), minus_product(y, x), rneg_respects(rmul(y, x), rmul(x, y), rmul_comm(y, x)))) }
 
-theorem trig_neg_sq(x: Rat): rSame(rmul(rneg(x), rneg(x)), rmul(x, x)) = same_trans(rmul(rneg(x), rneg(x)), rneg(rmul(x, rneg(x))), rmul(x, x), trig_neg_mul(x, rneg(x)), restore_product(x, x));
+theorem trig_neg_sq(x: Rat): rSame(rmul(rneg(x), rneg(x)), rmul(x, x)) { same_trans(rmul(rneg(x), rneg(x)), rneg(rmul(x, rneg(x))), rmul(x, x), trig_neg_mul(x, rneg(x)), restore_product(x, x)) }
 
-theorem trig_ratio_neg(x: Rat, i: Nat): rSame(rmul(rneg(rmul(rneg(x), rneg(x))), inv_succ(i)), rmul(rneg(rmul(x, x)), inv_succ(i))) = mul_same_r(rneg(rmul(rneg(x), rneg(x))), rneg(rmul(x, x)), inv_succ(i), rneg_respects(rmul(rneg(x), rneg(x)), rmul(x, x), trig_neg_sq(x)));
+theorem trig_ratio_neg(x: Rat, i: ℕ): rSame(rmul(rneg(rmul(rneg(x), rneg(x))), inv_succ(i)), rmul(rneg(rmul(x, x)), inv_succ(i))) { mul_same_r(rneg(rmul(rneg(x), rneg(x))), rneg(rmul(x, x)), inv_succ(i), rneg_respects(rmul(rneg(x), rneg(x)), rmul(x, x), trig_neg_sq(x))) }
 
-theorem sin_term_neg(x: Rat, n: Nat): rSame(series_term(sin_series(rneg(x)), n), rneg(series_term(sin_series(x), n))) {
+theorem sin_term_neg(x: Rat, n: ℕ): rSame(series_term(sin_series(rneg(x)), n), rneg(series_term(sin_series(x), n))) {
     match n {
-        Zero => same_refl(rneg(x)),
-        Succ(i) with (ih) => {
-            let u = series_term(sin_series(rneg(x)), i);
-            let v = series_term(sin_series(x), i);
-            let a = sin_ratio(rneg(x), i);
-            let b = sin_ratio(x, i);
+        0 => same_refl(rneg(x)),
+        i + 1 with (ih) => {
+            let u := series_term(sin_series(rneg(x)), i);
+            let v := series_term(sin_series(x), i);
+            let a := sin_ratio(rneg(x), i);
+            let b := sin_ratio(x, i);
             same_trans(rmul(u, a), rmul(rneg(v), b), rneg(rmul(v, b)), rmul_respects(u, rneg(v), a, b, ih, trig_ratio_neg(x, sin_den(i))), trig_neg_mul(v, b))
         },
     }
 }
 
-theorem cos_term_neg(x: Rat, n: Nat): rSame(series_term(cos_series(rneg(x)), n), series_term(cos_series(x), n)) {
+theorem cos_term_neg(x: Rat, n: ℕ): rSame(series_term(cos_series(rneg(x)), n), series_term(cos_series(x), n)) {
     match n {
-        Zero => same_refl(rone()),
-        Succ(i) with (ih) => rmul_respects(series_term(cos_series(rneg(x)), i), series_term(cos_series(x), i), cos_ratio(rneg(x), i), cos_ratio(x, i), ih, trig_ratio_neg(x, cos_den(i))),
+        0 => same_refl(rone()),
+        i + 1 with (ih) => rmul_respects(series_term(cos_series(rneg(x)), i), series_term(cos_series(x), i), cos_ratio(rneg(x), i), cos_ratio(x, i), ih, trig_ratio_neg(x, cos_den(i))),
     }
 }
 
-theorem sin_sum_neg(x: Rat, n: Nat): rSame(series_sum(sin_series(rneg(x)), n), rneg(series_sum(sin_series(x), n))) {
+theorem sin_sum_neg(x: Rat, n: ℕ): rSame(series_sum(sin_series(rneg(x)), n), rneg(series_sum(sin_series(x), n))) {
     match n {
-        Zero => same_refl(rzero()),
-        Succ(i) with (ih) => {
-            let a = series_sum(sin_series(rneg(x)), i);
-            let b = series_sum(sin_series(x), i);
-            let c = series_term(sin_series(rneg(x)), i);
-            let d = series_term(sin_series(x), i);
+        0 => same_refl(rzero()),
+        i + 1 with (ih) => {
+            let a := series_sum(sin_series(rneg(x)), i);
+            let b := series_sum(sin_series(x), i);
+            let c := series_term(sin_series(rneg(x)), i);
+            let d := series_term(sin_series(x), i);
             same_trans(radd(a, c), radd(rneg(b), rneg(d)), rneg(radd(b, d)), radd_respects(a, rneg(b), c, rneg(d), ih, sin_term_neg(x, i)), same_sym(rneg(radd(b, d)), radd(rneg(b), rneg(d)), rneg_add(b, d)))
         },
     }
 }
 
-theorem trig_zero_ratio(i: Nat): rSame(rmul(rneg(rmul(rzero(), rzero())), inv_succ(i)), rzero()) = rzero_mul(inv_succ(i));
+theorem trig_zero_ratio(i: ℕ): rSame(rmul(rneg(rmul(rzero(), rzero())), inv_succ(i)), rzero()) { rzero_mul(inv_succ(i)) }
 
-theorem sin_rat_zero(): RealSame(sin_rat(rzero()), czero()) = csame_of_terms(sin_rat(rzero()), czero(), series_constant(sin_series(rzero()), |k: Nat| trig_zero_ratio(sin_den(k)), le_refl(1)));
+theorem sin_rat_zero(): RealSame(sin_rat(rzero()), czero()) { csame_of_terms(sin_rat(rzero()), czero(), series_constant(sin_series(rzero()), λ(k: ℕ) => trig_zero_ratio(sin_den(k)), le_refl(1))) }
 
-theorem cos_rat_zero(): RealSame(cos_rat(rzero()), cone()) = csame_of_terms(cos_rat(rzero()), cone(), series_constant(cos_series(rzero()), |k: Nat| trig_zero_ratio(cos_den(k)), le_refl(1)));
+theorem cos_rat_zero(): RealSame(cos_rat(rzero()), cone()) { csame_of_terms(cos_rat(rzero()), cone(), series_constant(cos_series(rzero()), λ(k: ℕ) => trig_zero_ratio(cos_den(k)), le_refl(1))) }
 
-theorem trig_ratio_respects(a, b: Rat, h: rSame(a, b), i: Nat): rSame(rmul(rneg(rmul(a, a)), inv_succ(i)), rmul(rneg(rmul(b, b)), inv_succ(i))) = mul_same_r(rneg(rmul(a, a)), rneg(rmul(b, b)), inv_succ(i), rneg_respects(rmul(a, a), rmul(b, b), rmul_respects(a, b, a, b, h, h)));
+theorem trig_ratio_respects(a, b: Rat, h: rSame(a, b), i: ℕ): rSame(rmul(rneg(rmul(a, a)), inv_succ(i)), rmul(rneg(rmul(b, b)), inv_succ(i))) { mul_same_r(rneg(rmul(a, a)), rneg(rmul(b, b)), inv_succ(i), rneg_respects(rmul(a, a), rmul(b, b), rmul_respects(a, b, a, b, h, h))) }
 
-theorem sin_term_respects(a, b: Rat, h: rSame(a, b), n: Nat): rSame(series_term(sin_series(a), n), series_term(sin_series(b), n)) {
+theorem sin_term_respects(a, b: Rat, h: rSame(a, b), n: ℕ): rSame(series_term(sin_series(a), n), series_term(sin_series(b), n)) {
     match n {
-        Zero => h,
-        Succ(i) with (ih) => rmul_respects(series_term(sin_series(a), i), series_term(sin_series(b), i), sin_ratio(a, i), sin_ratio(b, i), ih, trig_ratio_respects(a, b, h, sin_den(i))),
+        0 => h,
+        i + 1 with (ih) => rmul_respects(series_term(sin_series(a), i), series_term(sin_series(b), i), sin_ratio(a, i), sin_ratio(b, i), ih, trig_ratio_respects(a, b, h, sin_den(i))),
     }
 }
 
-theorem cos_term_respects(a, b: Rat, h: rSame(a, b), n: Nat): rSame(series_term(cos_series(a), n), series_term(cos_series(b), n)) {
+theorem cos_term_respects(a, b: Rat, h: rSame(a, b), n: ℕ): rSame(series_term(cos_series(a), n), series_term(cos_series(b), n)) {
     match n {
-        Zero => same_refl(rone()),
-        Succ(i) with (ih) => rmul_respects(series_term(cos_series(a), i), series_term(cos_series(b), i), cos_ratio(a, i), cos_ratio(b, i), ih, trig_ratio_respects(a, b, h, cos_den(i))),
+        0 => same_refl(rone()),
+        i + 1 with (ih) => rmul_respects(series_term(cos_series(a), i), series_term(cos_series(b), i), cos_ratio(a, i), cos_ratio(b, i), ih, trig_ratio_respects(a, b, h, cos_den(i))),
     }
 }
 
-theorem series_neg_samples(s, t: Series, h: Pi(|k: Nat| rSame(series_sum(s, k), rneg(series_sum(t, k)))), m, n: Nat): rLe(rabs(rsub(series_sample(s, m), rneg(series_sample(t, n)))), radd(rzero(), errsum(m, n))) {
-    let i = series_index(s, m);
-    let j = series_index(t, n);
-    let a = series_sample(s, m);
-    let b = series_sample(t, n);
-    let u = series_sum(s, i + j);
-    let v = series_sum(t, i + j);
-    let p = dist_reverse(u, a, inv_pow2(m), series_after(s, m, i + j, le_add_l(i, j)));
-    let q = cdist_respects(u, rneg(b), rneg(v), rneg(b), inv_pow2(n), h(i + j), same_refl(rneg(b)), neg_samples(v, b, inv_pow2(n), series_after(t, n, i + j, le_add_r(i, j))));
-    le_of_same_r(rabs(rsub(a, rneg(b))), errsum(m, n), radd(rzero(), errsum(m, n)), rzero_add(errsum(m, n)), dist_join(a, u, rneg(b), inv_pow2(m), inv_pow2(n), p, q))
+theorem series_neg_samples(s, t: Series, h: ∀ k: ℕ, rSame(series_sum(s, k), rneg(series_sum(t, k))), m, n: ℕ): rLe(rsub(series_sample(s, m), rneg(series_sample(t, n))).abs(), radd(rzero(), errsum(m, n))) {
+    let i := series_index(s, m);
+    let j := series_index(t, n);
+    let a := series_sample(s, m);
+    let b := series_sample(t, n);
+    let u := series_sum(s, i + j);
+    let v := series_sum(t, i + j);
+    let p := dist_reverse(u, a, inv_pow2(m), series_after(s, m, i + j, le_add_l(i, j)));
+    let q := cdist_respects(u, rneg(b), rneg(v), rneg(b), inv_pow2(n), h(i + j), same_refl(rneg(b)), neg_samples(v, b, inv_pow2(n), series_after(t, n, i + j, le_add_r(i, j))));
+    le_of_same_r(rsub(a, rneg(b)).abs(), errsum(m, n), radd(rzero(), errsum(m, n)), rzero_add(errsum(m, n)), dist_join(a, u, rneg(b), inv_pow2(m), inv_pow2(n), p, q))
 }
 
-theorem series_neg_of_sums(s, t: Series, h: Pi(|k: Nat| rSame(series_sum(s, k), rneg(series_sum(t, k))))): RealSame(series_real(s), real_neg(series_real(t))) = real_equal(series_real(s), real_neg(series_real(t)), series_neg_samples(s, t, h));
+theorem series_neg_of_sums(s, t: Series, h: ∀ k: ℕ, rSame(series_sum(s, k), rneg(series_sum(t, k)))): RealSame(series_real(s), real_neg(series_real(t))) { real_equal(series_real(s), real_neg(series_real(t)), series_neg_samples(s, t, h)) }
 
-theorem sin_rat_series(a: Rat): sin_rat(a) == series_real(sin_series(a)) = Refl();
+theorem sin_rat_series(a: Rat): sin_rat(a) = series_real(sin_series(a)) { Refl() }
 
 theorem sin_rat_respects(a, b: Rat, h: rSame(a, b)): RealSame(sin_rat(a), sin_rat(b)) {
     rw(sin_rat_series(a), sin_rat_series(b));
     series_same_terms(sin_series(a), sin_series(b), sin_term_respects(a, b, h))
 }
 
-theorem cos_sum_neg(a: Rat, k: Nat): rSame(series_sum(cos_series(rneg(a)), k), series_sum(cos_series(a), k)) = series_sums_same(cos_series(rneg(a)), cos_series(a), cos_term_neg(a), k);
+theorem cos_sum_neg(a: Rat, k: ℕ): rSame(series_sum(cos_series(rneg(a)), k), series_sum(cos_series(a), k)) { series_sums_same(cos_series(rneg(a)), cos_series(a), cos_term_neg(a), k) }
 
-theorem cos_sum_respects(a, b: Rat, h: rSame(a, b), k: Nat): rSame(series_sum(cos_series(a), k), series_sum(cos_series(b), k)) = series_sums_same(cos_series(a), cos_series(b), cos_term_respects(a, b, h), k);
+theorem cos_sum_respects(a, b: Rat, h: rSame(a, b), k: ℕ): rSame(series_sum(cos_series(a), k), series_sum(cos_series(b), k)) { series_sums_same(cos_series(a), cos_series(b), cos_term_respects(a, b, h), k) }

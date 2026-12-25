@@ -43,11 +43,12 @@ import x86::Thread::InstrRecipe;
 import x86::Thread::VecRecipe;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Std::List::{ List::foldl };
 
 inductive Need {
     // The thread may read, or write, the bytes from `la` on.
-    reads(la: Linear, bytes: Nat),
-    writes(la: Linear, bytes: Nat),
+    reads(la: Linear, bytes: ℕ),
+    writes(la: Linear, bytes: ℕ),
     // A jump goes to the lower half of the addresses.
     lands(la: Linear),
     // The values allow it: a divisor is not zero, a quotient fits.
@@ -60,11 +61,11 @@ inductive Need {
 namespace Need {
     fn Met(own: Rights, n: Need) → Sort {
         match n {
-            reads(la, bytes) => (j: Nat) → Lt(j, bytes) → Rights::Readable(own, la + bv(j, 64)),
-            writes(la, bytes) => (j: Nat) → Lt(j, bytes) → own.writes(la + bv(j, 64)) == true,
-            lands(la) => Lt(Bits::toNat(la), pow(2, 47)),
-            holds(b) => b == true,
-            uses(f) => List::contains(own.features, f) == true,
+            reads(la, bytes) => (j: ℕ) → Lt(j, bytes) → own.Readable(la + bv(j, 64)),
+            writes(la, bytes) => (j: ℕ) → Lt(j, bytes) → own.writes(la + bv(j, 64)),
+            lands(la) => Lt(la.toNat(), pow(2, 47)),
+            holds(b) => b = true,
+            uses(f) => own.features.contains(f),
             never => Empty
         }
     }
@@ -111,55 +112,55 @@ namespace Gprs {
 
 namespace Bytewise {
     // `m`, but the `n` bytes from `to` on are those of `f`, which gives the byte at a distance from `to`.
-    fn spread(m: Bytewise, to: Linear, n: Nat, f: Linear → Byte) → Bytewise { |a| if blt(Bits::toNat(a - to), n) { f(a - to) } else { m(a) } }
+    fn spread(m: Bytewise, to: Linear, n: ℕ, f: Linear → Byte) → Bytewise { λ a => if blt(Bits::toNat(a - to), n) { f(a - to) } else { m(a) } }
 }
 
 namespace Act {
-    fn pure<α>(a: α) → Act(α) { |v| Outcome(value = a, view = v, needs = Nil) }
+    fn pure<α>(a: α) → Act(α) { λ v => Outcome(value = a, view = v, needs = []) }
 
     fn bind<α, β>(x: Act(α), f: α → Act(β)) → Act(β) {
-        |v| {
-            let a = x(v);
-            let b = f(a.value, a.view);
-            Outcome(value = b.value, view = b.view, needs = append(a.needs, b.needs))
+        λ v => {
+            let a := x(v);
+            let b := f(a.value, a.view);
+            Outcome(value = b.value, view = b.view, needs = a.needs ++ b.needs)
         }
     }
 
-    fn need(n: Need) → Act(Unit) { |v| Outcome(value = (), view = v, needs = [n]) }
+    fn need(n: Need) → Act(Unit) { λ v => Outcome(value = (), view = v, needs = [n]) }
 
     // A form that this file does not describe.
-    fn never<α>(a: α) → Act(α) { |v| Outcome(value = a, view = v, needs = [Need::never]) }
+    fn never<α>(a: α) → Act(α) { λ v => Outcome(value = a, view = v, needs = [Need::never]) }
 
-    fn flags → Act(Flags) { |v| Outcome(value = v.flags, view = v, needs = Nil) }
+    fn flags → Act(Flags) { λ v => Outcome(value = v.flags, view = v, needs = []) }
 
-    fn setFlags(f: Flags → Flags) → Act(Unit) { |v| Outcome(value = (), view = v with { flags = f(v.flags) }, needs = Nil) }
+    fn setFlags(f: Flags → Flags) → Act(Unit) { λ v => Outcome(value = (), view = v with { flags = f(v.flags) }, needs = []) }
 
-    fn rip → Act(Linear) { |v| Outcome(value = v.rip, view = v, needs = Nil) }
+    fn rip → Act(Linear) { λ v => Outcome(value = v.rip, view = v, needs = []) }
 
-    fn jump(la: Linear) → Act(Unit) { |v| Outcome(value = (), view = v with { rip = la }, needs = [Need::lands(la)]) }
+    fn jump(la: Linear) → Act(Unit) { λ v => Outcome(value = (), view = v with { rip = la }, needs = [Need::lands(la)]) }
 
     // `x` is what the register holds, if the view has it.
     fn gprOf(x: Option<Bits(64)>, v: View) → Outcome<Bits(64)> {
         match x {
-            Some(x) => Outcome(value = x, view = v, needs = Nil),
+            Some(x) => Outcome(value = x, view = v, needs = []),
             None => Outcome(value = bv(0, 64), view = v, needs = [Need::never])
         }
     }
 
-    fn gpr(g: Gpr) → Act(Bits(64)) { |v| gprOf(Gprs::get(v.gpr, g), v) }
+    fn gpr(g: Gpr) → Act(Bits(64)) { λ v => gprOf(v.gpr.get(g), v) }
 
     fn setGprOf(old: Option<Bits(64)>, g: Gpr, x: Bits(64), v: View) → Outcome<Unit> {
         match old {
-            Some(_) => Outcome(value = (), view = v with { gpr = Gprs::set(v.gpr, g, x) }, needs = Nil),
+            Some(_) => Outcome(value = (), view = v with { gpr = v.gpr.set(g, x) }, needs = []),
             None => Outcome(value = (), view = v, needs = [Need::never])
         }
     }
 
-    fn setGpr(g: Gpr, x: Bits(64)) → Act(Unit) { |v| setGprOf(Gprs::get(v.gpr, g), g, x, v) }
+    fn setGpr(g: Gpr, x: Bits(64)) → Act(Unit) { λ v => setGprOf(v.gpr.get(g), g, x, v) }
 
-    fn load(sz: Size, la: Linear) → Act(Bits(Size::bits(sz))) { |v| Outcome(value = Bytewise::word(v.mem, Size::bits(sz), Size::bytes(sz), la), view = v, needs = [Need::reads(la, Size::bytes(sz))]) }
+    fn load(sz: Size, la: Linear) → Act(Bits(sz.bits())) { λ v => Outcome(value = v.mem.word(sz.bits(), sz.bytes(), la), view = v, needs = [Need::reads(la, sz.bytes())]) }
 
-    fn store(sz: Size, la: Linear, x: Bits(Size::bits(sz))) → Act(Unit) { |v| Outcome(value = (), view = v with { mem = Bytewise::write(v.mem, Size::bytes(sz), la, x) }, needs = [Need::writes(la, Size::bytes(sz))]) }
+    fn store(sz: Size, la: Linear, x: Bits(sz.bits())) → Act(Unit) { λ v => Outcome(value = (), view = v with { mem = v.mem.write(sz.bytes(), la, x) }, needs = [Need::writes(la, sz.bytes())]) }
 
     // ## Operands
     // A segment whose base is zero in 64-bit code.
@@ -175,7 +176,7 @@ namespace Act {
     fn scaled(x: Bits(64), by': Scale) → Bits(64) {
         match by' {
             x1 => x,
-            _ => x << Scale::shift(by')
+            _ => x << by'.shift()
         }
     }
 
@@ -186,15 +187,15 @@ namespace Act {
             rip => rip,
             regs(None, None) => pure(bv(0, 64)),
             regs(Some(b), None) => gpr(b),
-            regs(None, Some(i)) => bind(gpr(i.reg), |x| pure(scaled(x, i.scale))),
-            regs(Some(b), Some(i)) => bind(gpr(b), |x| bind(gpr(i.reg), |y| pure(x + scaled(y, i.scale))))
+            regs(None, Some(i)) => gpr(i.reg).bind(λ x => pure(scaled(x, i.scale))),
+            regs(Some(b), Some(i)) => gpr(b).bind(λ x => gpr(i.reg).bind(λ y => pure(x + scaled(y, i.scale))))
         }
     }
 
     // The offset, for a 64-bit address.
     fn offset(a: Address) → Act(Bits(64)) {
         match a.addressSize {
-            b64 => bind(origin(a.origin), |x| pure(moved(x, a.disp))),
+            b64 => origin(a.origin).bind(λ x => pure(moved(x, a.disp))),
             _ => never(bv(0, 64))
         }
     }
@@ -204,59 +205,59 @@ namespace Act {
     fn address(a: Address) → Act(Linear) { addressOf(flat(a.seg), a) }
 
     // The low part of a register: `Bits::zext`, and just the register where that is the whole of it.
-    fn low(sz: Size, x: Bits(64)) → Bits(Size::bits(sz)) {
+    fn low(sz: Size, x: Bits(64)) → Bits(sz.bits()) {
         match sz {
             b64 => x,
-            _ => Bits::zext(Size::bits(sz), x)
+            _ => Bits::zext(sz.bits(), x)
         }
     }
 
-    fn merged(sz: Size, old: Bits(64), x: Bits(Size::bits(sz))) → Bits(64) {
+    fn merged(sz: Size, old: Bits(64), x: Bits(sz.bits())) → Bits(64) {
         match sz generalizing (x) {
             b64 => x,
             b32 => Bits::zext(64, x),
-            _ => Bits::splice(old, 0, x)
+            _ => old.splice(0, x)
         }
     }
 
-    fn readGpr(sz: Size, g: Gpr) → Act(Bits(Size::bits(sz))) { bind(gpr(g), |x| pure(low(sz, x))) }
+    fn readGpr(sz: Size, g: Gpr) → Act(Bits(sz.bits())) { gpr(g).bind(λ x => pure(low(sz, x))) }
 
     // A 32-bit result clears the upper half; a narrower one keeps the other bits.
-    fn writeGpr(sz: Size, g: Gpr, x: Bits(Size::bits(sz))) → Act(Unit) { bind(gpr(g), |old| setGpr(g, merged(sz, old, x))) }
+    fn writeGpr(sz: Size, g: Gpr, x: Bits(sz.bits())) → Act(Unit) { gpr(g).bind(λ old => setGpr(g, merged(sz, old, x))) }
 
-    fn readReg({ sz: Size }, r: Reg(sz)) → Act(Bits(Size::bits(sz))) {
+    fn readReg({ sz: Size }, r: Reg(sz)) → Act(Bits(sz.bits())) {
         match r {
             low(sz', g) => readGpr(sz', g),
-            high(h) => bind(gpr(HighByte::gpr(h)), |x| pure(Bits::slice(x, 8, 8)))
+            high(h) => gpr(h.gpr()).bind(λ x => pure(x.slice(8, 8)))
         }
     }
 
-    fn writeReg({ sz: Size }, r: Reg(sz), x: Bits(Size::bits(sz))) → Act(Unit) {
+    fn writeReg({ sz: Size }, r: Reg(sz), x: Bits(sz.bits())) → Act(Unit) {
         match r generalizing (x) {
             low(sz', g) => writeGpr(sz', g, x),
-            high(h) => bind(gpr(HighByte::gpr(h)), |old| setGpr(HighByte::gpr(h), Bits::splice(old, 8, x)))
+            high(h) => gpr(h.gpr()).bind(λ old => setGpr(h.gpr(), old.splice(8, x)))
         }
     }
 
-    fn readMem(sz: Size, a: Address) → Act(Bits(Size::bits(sz))) { bind(address(a), load(sz)) }
+    fn readMem(sz: Size, a: Address) → Act(Bits(sz.bits())) { address(a).bind(load(sz)) }
 
-    fn writeMem(sz: Size, a: Address, x: Bits(Size::bits(sz))) → Act(Unit) { bind(address(a), |la| store(sz, la, x)) }
+    fn writeMem(sz: Size, a: Address, x: Bits(sz.bits())) → Act(Unit) { address(a).bind(λ la => store(sz, la, x)) }
 
-    fn readRegMem({ sz: Size }, x: RegMem(sz)) → Act(Bits(Size::bits(sz))) {
+    fn readRegMem({ sz: Size }, x: RegMem(sz)) → Act(Bits(sz.bits())) {
         match x {
             reg(r) => readReg(r),
             mem(a) => readMem(sz, a)
         }
     }
 
-    fn readRegImm({ sz: Size }, x: RegImm(sz)) → Act(Bits(Size::bits(sz))) {
+    fn readRegImm({ sz: Size }, x: RegImm(sz)) → Act(Bits(sz.bits())) {
         match x {
             reg(r) => readReg(r),
             imm(v) => pure(v)
         }
     }
 
-    fn readRegMemImm({ sz: Size }, x: RegMemImm(sz)) → Act(Bits(Size::bits(sz))) {
+    fn readRegMemImm({ sz: Size }, x: RegMemImm(sz)) → Act(Bits(sz.bits())) {
         match x {
             reg(r) => readReg(r),
             mem(a) => readMem(sz, a),
@@ -264,14 +265,14 @@ namespace Act {
         }
     }
 
-    fn readRight({ sz: Size }, x: TwoOperands(sz)) → Act(Bits(Size::bits(sz))) {
+    fn readRight({ sz: Size }, x: TwoOperands(sz)) → Act(Bits(sz.bits())) {
         match x {
             reg(_, s) => readRegMemImm(s),
             mem(_, s) => readRegImm(s)
         }
     }
 
-    fn writeRegMem({ sz: Size }, x: RegMem(sz), v: Bits(Size::bits(sz))) → Act(Unit) {
+    fn writeRegMem({ sz: Size }, x: RegMem(sz), v: Bits(sz.bits())) → Act(Unit) {
         match x {
             reg(r) => writeReg(r, v),
             mem(a) => writeMem(sz, a, v)
@@ -280,10 +281,10 @@ namespace Act {
 
     // Read an operand, write `f` of it back, and return the old value. An operand in memory must be
     // readable and writable.
-    fn update({ sz: Size }, x: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz))) → Act(Bits(Size::bits(sz))) {
+    fn update({ sz: Size }, x: RegMem(sz), f: Bits(sz.bits()) → Bits(sz.bits())) → Act(Bits(sz.bits())) {
         match x {
-            reg(r) => bind(readReg(r), |old| bind(writeReg(r, f(old)), |_| pure(old))),
-            mem(a) => bind(address(a), |la| bind(load(sz, la), |old| bind(store(sz, la, f(old)), |_| pure(old))))
+            reg(r) => readReg(r).bind(λ old => writeReg(r, f(old)).bind(λ _ => pure(old))),
+            mem(a) => address(a).bind(λ la => load(sz, la).bind(λ old => store(sz, la, f(old)).bind(λ _ => pure(old))))
         }
     }
 
@@ -295,7 +296,7 @@ namespace Act {
     }
 
     // ## Flags
-    fn undefined(own: Flags, xs: List<Flag>, f: Flags) → Flags { List::foldl(|f, x| Flags::set(f, Flags::get(own, x), x), f, xs) }
+    fn undefined(own: Flags, xs: List<Flag>, f: Flags) → Flags { List::foldl(λ f x => f.set(own.get(x), x), f, xs) }
 
     // The flags after a change, given the undefined ones.
     fn changed(own: Flags, c: FlagChange, f: Flags) → Flags {
@@ -308,7 +309,7 @@ namespace Act {
     fn effected(own: Flags, c: FlagChange, e: FlagEffect) → Flags → Flags {
         match e {
             set => changed(own, c),
-            keep => |f| f
+            keep => λ f => f
         }
     }
 
@@ -316,33 +317,33 @@ namespace Act {
 
     // ## Vectors
     // The view has no register from XMM16 on, and no bit from 256 on.
-    fn known(b: Bool) → List<Need> { if b { Nil } else { [Need::never] } }
+    fn known(b: Bool) → List<Need> { if b { [] } else { [Need::never] } }
 
     // `x` is the register, if the view has it.
-    fn partOf(x: Option<Xmm>, w: Span, v: View) → Outcome<Bits(Span::bits(w))> {
+    fn partOf(x: Option<Xmm>, w: Span, v: View) → Outcome<Bits(w.bits())> {
         match x {
-            Some(x) => Outcome(value = Ymm::part(w, Vecs::get(v.vec, x)), view = v, needs = known(Span::known(w))),
-            None => Outcome(value = bv(0, Span::bits(w)), view = v, needs = [Need::never])
+            Some(x) => Outcome(value = Ymm::part(w, v.vec.get(x)), view = v, needs = known(w.known())),
+            None => Outcome(value = bv(0, w.bits()), view = v, needs = [Need::never])
         }
     }
 
-    fn part(w: Span, r: VReg) → Act(Bits(Span::bits(w))) { |v| partOf(Xmm::of(r), w, v) }
+    fn part(w: Span, r: VReg) → Act(Bits(w.bits())) { λ v => partOf(Xmm::of(r), w, v) }
 
-    fn setVecOf(x: Option<Xmm>, e: Encoding, l: Length, y: Bits(Length::bits(l)), v: View) → Outcome<Unit> {
+    fn setVecOf(x: Option<Xmm>, e: Encoding, l: Length, y: Bits(l.bits()), v: View) → Outcome<Unit> {
         match x {
-            Some(x) => Outcome(value = (), view = v with { vec = Vecs::set(v.vec, x, Ymm::written(e, l, Vecs::get(v.vec, x), y)) }, needs = known(Length::known(l))),
+            Some(x) => Outcome(value = (), view = v with { vec = v.vec.set(x, Ymm::written(e, l, v.vec.get(x), y)) }, needs = known(l.known())),
             None => Outcome(value = (), view = v, needs = [Need::never])
         }
     }
 
     // SSE keeps what is above its 128 bits, and AVX clears it.
-    fn setVec(e: Encoding, l: Length, r: VReg, y: Bits(Length::bits(l))) → Act(Unit) { |v| setVecOf(Xmm::of(r), e, l, y, v) }
+    fn setVec(e: Encoding, l: Length, r: VReg, y: Bits(l.bits())) → Act(Unit) { λ v => setVecOf(Xmm::of(r), e, l, y, v) }
 
     // The low half of the register stays, and the rest becomes zero.
     fn clearUpper(rs: List<VReg>) → Act(Unit) {
         match rs {
-            Nil => pure(()),
-            Cons(r, rest) => bind(part(Span::vec(Length::v128), r), |x| bind(setVec(Encoding::vex, Length::v128, r, x), |_| clearUpper(rest)))
+            [] => pure(()),
+            [r, ..rest] => part(Span::vec(Length::v128), r).bind(λ x => setVec(Encoding::vex, Length::v128, r, x).bind(λ _ => clearUpper(rest)))
         }
     }
 
@@ -354,58 +355,58 @@ namespace Act {
         }
     }
 
-    fn loadSpan(w: Span, la: Linear) → Act(Bits(Span::bits(w))) { |v| Outcome(value = Bytewise::word(v.mem, Span::bits(w), Span::bits(w) / 8, la), view = v, needs = if Span::loads(w) { [Need::reads(la, Span::bits(w) / 8)] } else { [Need::never] }) }
+    fn loadSpan(w: Span, la: Linear) → Act(Bits(w.bits())) { λ v => Outcome(value = v.mem.word(w.bits(), w.bits() / 8, la), view = v, needs = if w.loads() { [Need::reads(la, w.bits() / 8)] } else { [Need::never] }) }
 
-    fn storeVec(l: Length, la: Linear, x: Bits(Length::bits(l))) → Act(Unit) { |v| Outcome(value = (), view = v with { mem = Bytewise::write(v.mem, Length::bits(l) / 8, la, x) }, needs = [Need::writes(la, Length::bits(l) / 8)]) }
+    fn storeVec(l: Length, la: Linear, x: Bits(l.bits())) → Act(Unit) { λ v => Outcome(value = (), view = v with { mem = v.mem.write(l.bits() / 8, la, x) }, needs = [Need::writes(la, l.bits() / 8)]) }
 
     // The address of an operand must be a multiple of `n`.
-    fn multiple(n: Nat, a: Address) → Act(Unit) { bind(address(a), |la| need(Need::holds(beq(Bits::toNat(la) % n, 0)))) }
+    fn multiple(n: ℕ, a: Address) → Act(Unit) { address(a).bind(λ la => need(Need::holds(beq(la.toNat() % n, 0)))) }
 
     // SSE forms want this of a 128-bit operand in memory.
     fn sseAligned(b: Bool, a: Address) → Act(Unit) { if b { multiple(16, a) } else { pure(()) } }
 
-    fn readSource(s: VecShape::Shape, w: Span, x: VecSource) → Act(Bits(Span::bits(w))) {
+    fn readSource(s: VecShape::Shape, w: Span, x: VecSource) → Act(Bits(w.bits())) {
         match x {
             reg(r) => part(w, r),
-            mem(a) => unmasked(s.masking, bv(0, Span::bits(w)), bind(sseAligned(beq(s.encoding, Encoding::legacy) && beq(Span::bits(w), 128), a), |_| bind(address(a), loadSpan(w)))),
-            broadcast(_) => never(bv(0, Span::bits(w)))
+            mem(a) => unmasked(s.masking, bv(0, w.bits()), sseAligned(beq(s.encoding, Encoding::legacy) && beq(w.bits(), 128), a).bind(λ _ => address(a).bind(loadSpan(w)))),
+            broadcast(_) => never(bv(0, w.bits()))
         }
     }
 
-    fn readPair(s: VecShape::Shape, left: VReg, right: VecSource) → Act(Pair<Bits(Shape::bits(s)), Bits(Shape::bits(s))>) { bind(part(Span::vec(s.length), left), |x| bind(readSource(s, Span::vec(s.length), right), |y| pure((x, y)))) }
+    fn readPair(s: VecShape::Shape, left: VReg, right: VecSource) → Act(Bits(Shape::bits(s)) × Bits(Shape::bits(s))) { part(Span::vec(s.length), left).bind(λ x => readSource(s, Span::vec(s.length), right).bind(λ y => pure((x, y)))) }
 
-    fn moveAligned(x: Alignment, n: Nat, a: Address) → Act(Atomicity) {
+    fn moveAligned(x: Alignment, n: ℕ, a: Address) → Act(Atomicity) {
         match x {
-            aligned => bind(multiple(n, a), |_| pure(Atomicity::alignedMove)),
+            aligned => multiple(n, a).bind(λ _ => pure(Atomicity::alignedMove)),
             unaligned => pure(Atomicity::move)
         }
     }
 
-    fn readScalar(s: VecShape::Shape, x: VecSource) → Act(Bits(Size::bits(s.lane))) {
+    fn readScalar(s: VecShape::Shape, x: VecSource) → Act(Bits(s.lane.bits())) {
         match x {
             reg(r) => part(Span::low(s.lane), r),
-            mem(a) => unmasked(s.masking, bv(0, Size::bits(s.lane)), readMem(s.lane, a)),
-            broadcast(_) => never(bv(0, Size::bits(s.lane)))
+            mem(a) => unmasked(s.masking, bv(0, s.lane.bits()), readMem(s.lane, a)),
+            broadcast(_) => never(bv(0, s.lane.bits()))
         }
     }
 
-    fn readGeneral(sz: Size, x: GprMem) → Act(Bits(Size::bits(sz))) {
+    fn readGeneral(sz: Size, x: GprMem) → Act(Bits(sz.bits())) {
         match x {
             reg(g) => readGpr(sz, g),
             mem(a) => readMem(sz, a),
-            anyRsp => never(bv(0, Size::bits(sz)))
+            anyRsp => never(bv(0, sz.bits()))
         }
     }
 
     // `Bits::zext`, and just the value where it has 64 bits.
-    fn widened(sz: Size, x: Bits(Size::bits(sz))) → Bits(64) {
+    fn widened(sz: Size, x: Bits(sz.bits())) → Bits(64) {
         match sz generalizing (x) {
             b64 => x,
             _ => Bits::zext(64, x)
         }
     }
 
-    fn writeGeneral(sz: Size, x: GprMem, y: Bits(Size::bits(sz))) → Act(Unit) {
+    fn writeGeneral(sz: Size, x: GprMem, y: Bits(sz.bits())) → Act(Unit) {
         match x {
             reg(g) => setGpr(g, widened(sz, y)),
             mem(a) => writeMem(sz, a, y),
@@ -417,9 +418,9 @@ namespace Act {
     // The view has MXCSR without the flags of the exceptions that were raised. No instruction here can see
     // them, but one that raises an exception faults unless MXCSR masks it. So each asks for all to be
     // masked.
-    fn settings → Act(Mxcsr) { |v| Outcome(value = v.kept.mxcsr, view = v, needs = [Need::holds(Mxcsr::masksAll(v.kept.mxcsr))]) }
+    fn settings → Act(Mxcsr) { λ v => Outcome(value = v.kept.mxcsr, view = v, needs = [Need::holds(v.kept.mxcsr.masksAll())]) }
 
-    fn readFloat(r: FloatRead) → Act(Bits(FloatRead::bits(r))) {
+    fn readFloat(r: FloatRead) → Act(Bits(r.bits())) {
         match r {
             nowhere => pure(bv(0, 0)),
             source(s, w, x) => readSource(s, w, x),
@@ -427,35 +428,35 @@ namespace Act {
         }
     }
 
-    fn float(a: FloatAsk, t: Words(a.widths)) → Act(Bits(a.n)) { bind(readFloat(a.from), |y| bind(settings, |c| pure(FloatAsk::value(a, c, y, t)))) }
+    fn float(a: FloatAsk, t: Words(a.widths)) → Act(Bits(a.n)) { readFloat(a.from).bind(λ y => settings.bind(λ c => pure(a.value(c, y, t)))) }
 
     fn order(p: SsePrecision, e: Encoding, left: VReg, right: VecMem) → Act(FloatOrder) {
-        let lane = Precision::lane(SsePrecision::precision(p));
-        bind(settings, |c| bind(part(Span::low(lane), left), |x| bind(readScalar(Shape::whole(e, Length::v128, lane), VecMem::source(right)), |y| pure(FloatOrder::seen(p, c, x, y)))))
+        let lane := p.precision().lane();
+        settings.bind(λ c => part(Span::low(lane), left).bind(λ x => readScalar(Shape::whole(e, Length::v128, lane), right.source()).bind(λ y => pure(FloatOrder::seen(p, c, x, y)))))
     }
 
-    fn vecAsked(a: VecAsk, x: VecAsk::In(a)) → Act(VecAsk::Out(a)) {
+    fn vecAsked(a: VecAsk, x: a.In()) → Act(a.Out()) {
         match a generalizing (x) {
             part(w, r) => part(w, r),
             source(s, w, x) => readSource(s, w, x),
             pair(s, left, right) => readPair(s, left, right),
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, moveAligned(x, Shape::bytes(s), a)),
-            load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), bind(address(a), loadSpan(Span::vec(s.length)))),
+            load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), address(a).bind(loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
-            shaSource(x) => readSource(VecAsk::sha, Span::vec(Length::v128), VecMem::source(x)),
+            shaSource(x) => readSource(VecAsk::sha, Span::vec(Length::v128), x.source()),
             general(sz, x) => readGeneral(sz, x),
             float(a) => float(a, x),
             order(_, p, e, left, right) => order(p, e, left, right)
         }
     }
 
-    fn vecTold(t: VecTell, x: VecTell::In(t)) → Act(Unit) {
+    fn vecTold(t: VecTell, x: t.In()) → Act(Unit) {
         match t generalizing (x) {
             lanes(s, r) => unmasked(s.masking, (), setVec(s.encoding, s.length, r, x)),
             whole(e, l, r) => setVec(e, l, r, x),
             scalar(s, r) => unmasked(s.masking, (), setVec(s.encoding, Length::v128, r, x)),
             half(s, r) => unmasked(s.masking, (), setVec(s.encoding, Length::v128, r, Bits::zext(128, x))),
-            store(s, a) => unmasked(s.masking, (), bind(address(a), |la| storeVec(s.length, la, x.snd))),
+            store(s, a) => unmasked(s.masking, (), address(a).bind(λ la => storeVec(s.length, la, x.snd))),
             general(sz, d) => writeGeneral(sz, d, x),
             gpr(g) => setGpr(g, x),
             clearUpper => clearUpper(VecTell::named)
@@ -485,7 +486,7 @@ namespace Act {
     // was on most processors.
     fn bitTested(own: Flags, bit: Bool, f: Flags) → Flags { own with { cf = bit, df = f.df } }
 
-    fn asked(a: Ask, x: Ask::In(a)) → Act(Ask::Out(a)) {
+    fn asked(a: Ask, x: a.In()) → Act(a.Out()) {
         match a generalizing (x) {
             flags => flags,
             gpr(g) => gpr(g),
@@ -494,23 +495,23 @@ namespace Act {
             regMem(_, x) => readRegMem(x),
             count(c) => count(c),
             update(_, t) => update(t, x),
-            bitAt(sz, a) => bind(readMem(sz, BitString::word(sz, x, a)), |w| pure(Bits::bit(w, BitString::place(sz, x)))),
+            bitAt(sz, a) => readMem(sz, BitString::word(sz, x, a)).bind(λ w => pure(w.bit(BitString::place(sz, x)))),
             made(_, _, f) => pure(Made::by (f, x)),
             vector(a) => vecAsked(a, x)
         }
     }
 
-    fn told(u: Undefined, t: Tell, x: Tell::In(t)) → Act(Unit) {
+    fn told(u: Undefined, t: Tell, x: t.In()) → Act(Unit) {
         match t generalizing (x) {
             reg(_, r) => writeReg(r, x),
             mem(sz, a) => writeMem(sz, a, x),
             flags => effect(u.flags, x.fst, x.snd),
             setFlags => setFlags(x),
             bitTest => setFlags(bitTested(u.flags, x)),
-            bitChange(op, sz, a) => bind(update(sz := sz, RegMem::mem(BitString::word(sz, x, a)), |w| BtOp::apply(w, BitString::place(sz, x), op)), |w| setFlags(bitTested(u.flags, Bits::bit(w, BitString::place(sz, x))))),
+            bitChange(op, sz, a) => update(sz := sz, RegMem::mem(BitString::word(sz, x, a)), λ w => BtOp::apply(w, BitString::place(sz, x), op)).bind(λ w => setFlags(bitTested(u.flags, w.bit(BitString::place(sz, x))))),
             // A count of zero keeps the flags. One above the width, which only 16-bit operands allow,
             // leaves everything undefined, and is not covered.
-            shiftIn(direction, size, d, _, e) => bind(need(Need::holds(ble(x.fst, Size16Up::bits(size)))), |_| bind(update(d, |a| Direction::shiftIn(a, x.snd, x.fst, direction)), |a| if beq(x.fst, 0) { pure(()) } else { effect(u.flags, Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, Direction::shiftIn(a, x.snd, x.fst, direction), x.fst, Direction::lastOut(a, x.fst, direction), false, true), e) })),
+            shiftIn(direction, size, d, _, e) => need(Need::holds(ble(x.fst, size.bits()))).bind(λ _ => update(d, λ a => Direction::shiftIn(a, x.snd, x.fst, direction)).bind(λ a => if beq(x.fst, 0) { pure(()) } else { effect(u.flags, Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, Direction::shiftIn(a, x.snd, x.fst, direction), x.fst, Direction::lastOut(a, x.fst, direction), false, true), e) })),
             vector(t) => vecTold(t, x)
         }
     }
@@ -518,8 +519,8 @@ namespace Act {
     fn recipe({ steps: List<Step> }, u: Undefined, r: Recipe(steps)) → Act(Unit) {
         match r {
             done => pure(()),
-            ask(a, _, x, _) with (rest) => bind(asked(a, x), rest),
-            tell(t, _, x, _, _) with (rest) => bind(told(u, t, x), |_| rest),
+            ask(a, _, x, _) with (rest) => asked(a, x).bind(rest),
+            tell(t, _, x, _, _) with (rest) => told(u, t, x).bind(λ _ => rest),
             last(t, x) => told(u, t, x)
         }
     }
@@ -532,19 +533,19 @@ namespace Act {
     }
 
     // An instruction that needs more than the general registers.
-    fn dispatched(u: Undefined, x: ExecUnit, d: Option<Described>) → Act(Unit) { bind(enter(x), |_| described(u, d)) }
+    fn dispatched(u: Undefined, x: ExecUnit, d: Option<Described>) → Act(Unit) { enter(x).bind(λ _ => described(u, d)) }
 
     // ## Instructions
     fn move(u: Undefined, i: Move) → Act(Unit) {
         match i {
-            mov(_, p) => bind(readRight(p), writeRegMem(TwoOperands::left(p))),
-            extend(sign, size, dst, _, src) => bind(readRegMem(src), |x| writeGpr(Size16Up::size(size), dst, Sign::extend(Size16Up::bits(size), x, sign))),
-            cwd(size) => bind(readGpr(Size16Up::size(size), Gpr::rax), |x| writeGpr(Size16Up::size(size), Gpr::rdx, Bits::sshiftRight(x, Size16Up::bits(size)))),
-            lea(size, dst, src) => bind(offset(src), |x| writeGpr(Size16Up::size(size), dst, low(Size16Up::size(size), x))),
+            mov(_, p) => readRight(p).bind(writeRegMem(p.left())),
+            extend(sign, size, dst, _, src) => readRegMem(src).bind(λ x => writeGpr(size.size(), dst, Sign::extend(size.bits(), x, sign))),
+            cwd(size) => readGpr(size.size(), Gpr::rax).bind(λ x => writeGpr(size.size(), Gpr::rdx, x.sshiftRight(size.bits()))),
+            lea(size, dst, src) => offset(src).bind(λ x => writeGpr(size.size(), dst, low(size.size(), x))),
             // The source is read even if the condition fails.
-            cmovcc(cond, size, inPlace(dst), src) => bind(flags, |f| bind(readGpr(Size16Up::size(size), dst), |old| bind(readRegMem(src), |new| writeGpr(Size16Up::size(size), dst, if Cond::holds(f, cond) { new } else { old })))),
+            cmovcc(cond, size, inPlace(dst), src) => flags.bind(λ f => readGpr(size.size(), dst).bind(λ old => readRegMem(src).bind(λ new => writeGpr(size.size(), dst, if Cond::holds(f, cond) { new } else { old })))),
             nop => pure(()),
-            _ => described(u, Move::recipe(i))
+            _ => described(u, i.recipe())
         }
     }
 
@@ -556,11 +557,11 @@ namespace Act {
         }
     }
 
-    fn source({ sz: Size }, x: RmwOperands(sz)) → Act(Bits(Size::bits(sz))) {
+    fn source({ sz: Size }, x: RmwOperands(sz)) → Act(Bits(sz.bits())) {
         match x {
             reg(_, s) => readRegMemImm(s),
             mem(unlocked, _, s) => readRegImm(s),
-            mem(locked, _, _) => never(bv(0, Size::bits(sz)))
+            mem(locked, _, _) => never(bv(0, sz.bits()))
         }
     }
 
@@ -573,39 +574,39 @@ namespace Act {
     }
 
     // The low half of a signed product.
-    fn lowProduct(u: Undefined, size: Size, dst: Gpr, a, b: Bits(Size::bits(size)), e: FlagEffect) → Act(Unit) {
-        let product = Sign::product(Sign::signed, a, b);
-        bind(effect(u.flags, Arithmetic::productFlags(ChipResult::imul, a, b, Sign::overflows(Sign::signed, Size::bits(size), product)), e), |_| writeGpr(size, dst, Bits::slice(product, 0, Size::bits(size))))
+    fn lowProduct(u: Undefined, size: Size, dst: Gpr, a, b: Bits(size.bits()), e: FlagEffect) → Act(Unit) {
+        let product := Sign::signed.product(a, b);
+        effect(u.flags, Arithmetic::productFlags(ChipResult::imul, a, b, Sign::signed.overflows(size.bits(), product)), e).bind(λ _ => writeGpr(size, dst, product.slice(0, size.bits())))
     }
 
     fn arithmetic(u: Undefined, i: Arithmetic) → Act(Unit) {
         match i {
-            alu(op, _, inPlace(p), e) => bind(source(p), |b| bind(update(target(p), |a| AluOp::apply(a, b, op)), |a| effect(u.flags, AluOp::flags(a, b, AluOp::apply(a, b, op), op), e))),
-            withCarry(op, _, inPlace(p)) => bind(flags, |f| bind(source(p), |b| bind(update(target(p), |a| CarryOp::apply(f.cf, a, b, op)), |a| setFlags(|f'| CarryOp::flags(a, b, CarryOp::apply(f.cf, a, b, op), f', op))))),
-            unary(op, _, inPlace(d), e) => bind(unlocked(d), |d| bind(update(d, |a| UnaryOp::apply(a, op)), |a| effect(u.flags, FlagChange::exact(|f| UnaryOp::flags(a, UnaryOp::apply(a, op), f, op)), e))),
-            not(_, inPlace(d)) => bind(unlocked(d), |d| bind(update(d, |a| BitVec::complement(a)), |_| pure(()))),
-            cmp(_, p) => bind(readRegMem(TwoOperands::left(p)), |a| bind(readRight(p), |b| setFlags(Scalar::compareFlags(a, b)))),
-            test(_, left, right) => bind(readRegMem(left), |a| bind(readRegImm(right), |b| setFlags(changed(u.flags, Arithmetic::logicFlags(a & b))))),
-            mul(sign, size, src, e) => bind(readGpr(size, Gpr::rax), |a| bind(readRegMem(src), |b| {
-                let product = Sign::product(sign, a, b);
-                bind(writeGpr(size, Gpr::rax, Bits::slice(product, 0, Size::bits(size))), |_| bind(writeReg(Arithmetic::upperHalf(size), Bits::slice(product, Size::bits(size), Size::bits(size))), |_| effect(u.flags, Arithmetic::productFlags(Sign::pick(ChipResult::mul, ChipResult::imul, sign), a, b, Sign::overflows(sign, Size::bits(size), product)), e)))
+            alu(op, _, inPlace(p), e) => source(p).bind(λ b => update(target(p), λ a => AluOp::apply(a, b, op)).bind(λ a => effect(u.flags, AluOp::flags(a, b, AluOp::apply(a, b, op), op), e))),
+            withCarry(op, _, inPlace(p)) => flags.bind(λ f => source(p).bind(λ b => update(target(p), λ a => CarryOp::apply(f.cf, a, b, op)).bind(λ a => setFlags(λ f' => CarryOp::flags(a, b, CarryOp::apply(f.cf, a, b, op), f', op))))),
+            unary(op, _, inPlace(d), e) => unlocked(d).bind(λ d => update(d, λ a => UnaryOp::apply(a, op)).bind(λ a => effect(u.flags, FlagChange::exact(λ f => UnaryOp::flags(a, UnaryOp::apply(a, op), f, op)), e))),
+            not(_, inPlace(d)) => unlocked(d).bind(λ d => update(d, λ a => a.complement()).bind(λ _ => pure(()))),
+            cmp(_, p) => readRegMem(p.left()).bind(λ a => readRight(p).bind(λ b => setFlags(Scalar::compareFlags(a, b)))),
+            test(_, left, right) => readRegMem(left).bind(λ a => readRegImm(right).bind(λ b => setFlags(changed(u.flags, Arithmetic::logicFlags(a & b))))),
+            mul(sign, size, src, e) => readGpr(size, Gpr::rax).bind(λ a => readRegMem(src).bind(λ b => {
+                let product := sign.product(a, b);
+                writeGpr(size, Gpr::rax, product.slice(0, size.bits())).bind(λ _ => writeReg(Arithmetic::upperHalf(size), product.slice(size.bits(), size.bits())).bind(λ _ => effect(u.flags, Arithmetic::productFlags(Sign::pick(ChipResult::mul, ChipResult::imul, sign), a, b, sign.overflows(size.bits(), product)), e)))
             })),
-            imul(size, inPlace(dst), src, e) => bind(readGpr(Size16Up::size(size), dst), |a| bind(readRegMem(src), |b| lowProduct(u, Size16Up::size(size), dst, a, b, e))),
-            imulImm(size, dst, src, factor, e) => bind(readRegMem(src), |a| lowProduct(u, Size16Up::size(size), dst, a, factor, e)),
-            div(sign, size, src, e) => bind(readReg(Arithmetic::upperHalf(size)), |high| bind(readGpr(size, Gpr::rax), |low| bind(readRegMem(src), |b| {
-                let a = BitVec::append(high, low);
-                let dividend = Sign::magnitude(sign, (2 * Size::bits(size)) + 1, a);
-                let divisor = Sign::magnitude(sign, (2 * Size::bits(size)) + 1, b);
-                let quotient = Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend / divisor);
-                let remainder = Scalar::negateIf(Sign::negative(a, sign), dividend % divisor);
-                bind(need(Need::holds(! (beq(Bits::toNat(b), 0) || Sign::overflows(sign, Size::bits(size), quotient)))), |_| bind(writeGpr(size, Gpr::rax, Bits::zext(Size::bits(size), quotient)), |_| bind(writeReg(Arithmetic::upperHalf(size), Bits::zext(Size::bits(size), remainder)), |_| effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(Size::bits(size) + Size::bits(size), b)]), e))))
+            imul(size, inPlace(dst), src, e) => readGpr(size.size(), dst).bind(λ a => readRegMem(src).bind(λ b => lowProduct(u, size.size(), dst, a, b, e))),
+            imulImm(size, dst, src, factor, e) => readRegMem(src).bind(λ a => lowProduct(u, size.size(), dst, a, factor, e)),
+            div(sign, size, src, e) => readReg(Arithmetic::upperHalf(size)).bind(λ high => readGpr(size, Gpr::rax).bind(λ low => readRegMem(src).bind(λ b => {
+                let a := high.append(low);
+                let dividend := sign.magnitude((2 * size.bits()) + 1, a);
+                let divisor := sign.magnitude((2 * size.bits()) + 1, b);
+                let quotient := Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend / divisor);
+                let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend % divisor);
+                need(Need::holds(! (beq(b.toNat(), 0) || sign.overflows(size.bits(), quotient)))).bind(λ _ => writeGpr(size, Gpr::rax, Bits::zext(size.bits(), quotient)).bind(λ _ => writeReg(Arithmetic::upperHalf(size), Bits::zext(size.bits(), remainder)).bind(λ _ => effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(size.bits() + size.bits(), b)]), e))))
             }))),
-            _ => described(u, Arithmetic::recipe(i))
+            _ => described(u, i.recipe())
         }
     }
 
     // SAR may leave OF undefined, and a shift of all the bits or more CF.
-    fn loose(u: Undefined, bits, k: Nat, op: ShiftOp) → Bool {
+    fn loose(u: Undefined, bits, k: ℕ, op: ShiftOp) → Bool {
         match op {
             sar => u.free,
             _ => ble(bits, k) && u.free
@@ -615,16 +616,16 @@ namespace Act {
     // A shift by zero keeps the flags. After a longer shift some flags are undefined.
     fn shift(u: Undefined, i: Shift) → Act(Unit) {
         match i {
-            shift(op, size, inPlace(d), c, e) => bind(count(c), |c'| {
-                let k = Bits::field(c', 0, Scalar::countBits(size));
-                bind(update(d, |a| ShiftOp::apply(a, k, op)), |a| if beq(k, 0) { pure(()) } else {
-                    let x = ShiftOp::apply(a, k, op);
-                    effect(u.flags, ShiftOp::flags(a, x, k, ShiftOp::carry(a, x, k, op), ShiftCount::isDirect(c, Ndd::inPlace(d)), loose(u, Size::bits(size), k, op), op), e)
+            shift(op, size, inPlace(d), c, e) => count(c).bind(λ c' => {
+                let k := c'.field(0, Scalar::countBits(size));
+                update(d, λ a => ShiftOp::apply(a, k, op)).bind(λ a => if beq(k, 0) { pure(()) } else {
+                    let x := ShiftOp::apply(a, k, op);
+                    effect(u.flags, ShiftOp::flags(a, x, k, ShiftOp::carry(a, x, k, op), c.isDirect(Ndd::inPlace(d)), loose(u, size.bits(), k, op), op), e)
                 })
             }),
-            shiftx(plain, size, dst, src, c) => bind(gpr(c), |c| bind(readRegMem(src), |x| writeGpr(Size32Up::size(size), dst, ShiftOp::apply(x, Bits::field(c, 0, Scalar::countBits(Size32Up::size(size))), PlainShift::op(plain))))),
-            rorx(size, dst, src, c) => bind(readRegMem(src), |x| writeGpr(Size32Up::size(size), dst, ShiftOp::apply(x, Bits::toNat(c), ShiftOp::ror))),
-            _ => described(u, Shift::recipe(i))
+            shiftx(plain, size, dst, src, c) => gpr(c).bind(λ c => readRegMem(src).bind(λ x => writeGpr(size.size(), dst, ShiftOp::apply(x, c.field(0, Scalar::countBits(size.size())), plain.op())))),
+            rorx(size, dst, src, c) => readRegMem(src).bind(λ x => writeGpr(size.size(), dst, ShiftOp::apply(x, c.toNat(), ShiftOp::ror))),
+            _ => described(u, i.recipe())
         }
     }
 
@@ -632,33 +633,33 @@ namespace Act {
         match i {
             // BSF and BSR. The other flags are undefined. A scan of zero keeps the destination, except
             // that a 32-bit one may clear its upper half.
-            scan(start, size, dst, src) => bind(readRegMem(src), |x| bind(readGpr(Size16Up::size(size), dst), |old| {
-                let empty = beq(Bits::toNat(x), 0);
-                bind(if empty { if u.free && beq(Size16Up::size(size), Size::b32) { writeGpr(Size16Up::size(size), dst, old) } else { pure(()) } } else { writeGpr(Size16Up::size(size), dst, Bits::ofNat(Size::bits(Size16Up::size(size)), Half::firstSet(x, start))) }, |_| setFlags(|f| u.flags with { zf = empty, df = f.df }))
+            scan(start, size, dst, src) => readRegMem(src).bind(λ x => readGpr(size.size(), dst).bind(λ old => {
+                let empty := beq(x.toNat(), 0);
+                bind(if empty { if u.free && beq(size.size(), Size::b32) { writeGpr(size.size(), dst, old) } else { pure(()) } } else { writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), Half::firstSet(x, start))) }, λ _ => setFlags(λ f => u.flags with { zf = empty, df = f.df }))
             })),
-            countZeros(start, size, dst, src, e) => bind(readRegMem(src), |x| bind(writeGpr(Size16Up::size(size), dst, Bits::ofNat(Size::bits(Size16Up::size(size)), Half::zeros(x, start))), |_| effect(u.flags, FlagChange::leaving(|f: Flags| f with { cf = beq(Bits::toNat(x), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), e))),
-            popcnt(size, dst, src, e) => bind(readRegMem(src), |x| bind(writeGpr(Size16Up::size(size), dst, Bits::ofNat(Size::bits(Size16Up::size(size)), List::length(Bits::onePositions(x)))), |_| effect(u.flags, FlagChange::exact(Flags::only(Flag::zf, beq(Bits::toNat(x), 0))), e))),
-            setcc(cond, dst) => bind(flags, |f| writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond)))),
-            _ => described(u, BitOps::recipe(i))
+            countZeros(start, size, dst, src, e) => readRegMem(src).bind(λ x => writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), Half::zeros(x, start))).bind(λ _ => effect(u.flags, FlagChange::leaving(λ(f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), e))),
+            popcnt(size, dst, src, e) => readRegMem(src).bind(λ x => writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), x.onePositions().length())).bind(λ _ => effect(u.flags, FlagChange::exact(Flags::only(Flag::zf, beq(x.toNat(), 0))), e))),
+            setcc(cond, dst) => flags.bind(λ f => writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond)))),
+            _ => described(u, i.recipe())
         }
     }
 
-    fn moveStack(delta: Bits(64)) → Act(Unit) { bind(gpr(Gpr::rsp), |sp| setGpr(Gpr::rsp, sp + delta)) }
+    fn moveStack(delta: Bits(64)) → Act(Unit) { gpr(Gpr::rsp).bind(λ sp => setGpr(Gpr::rsp, sp + delta)) }
 
     // The same, in its shortest form. RET n drops n more bytes.
-    fn dropStack(delta: Bits(64)) → Act(Unit) { bind(gpr(Gpr::rsp), |sp| setGpr(Gpr::rsp, moved(sp, delta))) }
+    fn dropStack(delta: Bits(64)) → Act(Unit) { gpr(Gpr::rsp).bind(λ sp => setGpr(Gpr::rsp, moved(sp, delta))) }
 
-    fn push(sz: Size, x: Bits(Size::bits(sz))) → Act(Unit) {
-        let bytes = BitVec::neg(Bits::ofNat(64, Size::bytes(sz)));
-        bind(gpr(Gpr::rsp), |sp| bind(store(sz, sp + bytes, x), |_| setGpr(Gpr::rsp, sp + bytes)))
+    fn push(sz: Size, x: Bits(sz.bits())) → Act(Unit) {
+        let bytes := Bits::ofNat(64, sz.bytes()).neg();
+        gpr(Gpr::rsp).bind(λ sp => store(sz, sp + bytes, x).bind(λ _ => setGpr(Gpr::rsp, sp + bytes)))
     }
 
-    fn pop(sz: Size) → Act(Bits(Size::bits(sz))) { bind(gpr(Gpr::rsp), |sp| bind(load(sz, sp), |x| bind(setGpr(Gpr::rsp, sp + Bits::ofNat(64, Size::bytes(sz))), |_| pure(x)))) }
+    fn pop(sz: Size) → Act(Bits(sz.bits())) { gpr(Gpr::rsp).bind(λ sp => load(sz, sp).bind(λ x => setGpr(Gpr::rsp, sp + Bits::ofNat(64, sz.bytes())).bind(λ _ => pure(x)))) }
 
     fn stack(i: StackInstr) → Act(Unit) {
         match i {
-            push(size, src) => bind(readRegMemImm(src), push(Size16Up::size(size))),
-            pop(size, reg(r)) => bind(pop(Size16Up::size(size)), writeReg(r)),
+            push(size, src) => readRegMemImm(src).bind(push(size.size())),
+            pop(size, reg(r)) => pop(size.size()).bind(writeReg(r)),
             _ => never(())
         }
     }
@@ -666,22 +667,22 @@ namespace Act {
     // Jumps to a 64-bit address.
     fn branch(i: Branch) → Act(Unit) {
         match i {
-            jcc(cond, b64, by) => bind(flags, |f| if Cond::holds(f, cond) { bind(rip, |pc| jump(pc + by)) } else { pure(()) }),
-            jmp(b64, by) => bind(rip, |pc| jump(pc + by)),
-            jmpIndirect(_, b64, to) => bind(readRegMem(to), jump),
-            call(b64, by) => bind(rip, |pc| bind(push(Size::b64, pc), |_| jump(pc + by))),
-            callIndirect(_, b64, to) => bind(readRegMem(to), |to| bind(rip, |pc| bind(push(Size::b64, pc), |_| jump(to)))),
-            ret(b64, extra) => bind(pop(Size::b64), |to| bind(jump(to), |_| dropStack(Bits::zext(64, extra)))),
+            jcc(cond, b64, by) => flags.bind(λ f => if Cond::holds(f, cond) { rip.bind(λ pc => jump(pc + by)) } else { pure(()) }),
+            jmp(b64, by) => rip.bind(λ pc => jump(pc + by)),
+            jmpIndirect(_, b64, to) => readRegMem(to).bind(jump),
+            call(b64, by) => rip.bind(λ pc => push(Size::b64, pc).bind(λ _ => jump(pc + by))),
+            callIndirect(_, b64, to) => readRegMem(to).bind(λ to => rip.bind(λ pc => push(Size::b64, pc).bind(λ _ => jump(to)))),
+            ret(b64, extra) => pop(Size::b64).bind(λ to => jump(to).bind(λ _ => dropStack(Bits::zext(64, extra)))),
             _ => never(())
         }
     }
 
     // ## String instructions
     // How many elements the instruction handles, and what it leaves in RCX.
-    fn times(t: Times, rcx: Bits(64)) → Nat {
+    fn times(t: Times, rcx: Bits(64)) → ℕ {
         match t {
             once => 1,
-            counted => Bits::toNat(rcx)
+            counted => rcx.toNat()
         }
     }
 
@@ -693,37 +694,37 @@ namespace Act {
     }
 
     // The bytes of `count` elements, in their shortest form.
-    fn span(sz: Size, count: Nat) → Nat {
+    fn span(sz: Size, count: ℕ) → ℕ {
         match sz {
             b8 => count,
-            _ => count * Size::bytes(sz)
+            _ => count * sz.bytes()
         }
     }
 
     // The byte at distance `d`, where `x` is stored again and again.
-    fn tiled(sz: Size, x: Bits(Size::bits(sz)), d: Linear) → Byte {
+    fn tiled(sz: Size, x: Bits(sz.bits()), d: Linear) → Byte {
         match sz generalizing (x) {
             b8 => x,
-            _ => Bits::lane(x, 8, Bits::toNat(d) % Size::bytes(sz))
+            _ => x.lane(8, d.toNat() % sz.bytes())
         }
     }
 
     // MOVS copies from RSI to RDI, once or RCX times. The two operands have no byte in common, as each
     // starts at least their size after the other. The direction flag is clear.
     fn copyString(sz: Size, t: Times) → Act(Unit) {
-        |v| {
-            let g = v.gpr;
-            let n = span(sz, times(t, g.rcx));
-            Outcome(value = (), view = v with { gpr = g with { rcx = timesLeft(t, g.rcx), rsi = g.rsi + bv(n, 64), rdi = g.rdi + bv(n, 64) }, mem = Bytewise::spread(v.mem, g.rdi, n, |d| v.mem(g.rsi + d)) }, needs = [Need::holds(! v.flags.df), Need::writes(g.rdi, n), Need::reads(g.rsi, n), Need::holds(ble(n, Bits::toNat(g.rdi - g.rsi)) && ble(n, Bits::toNat(g.rsi - g.rdi)))])
+        λ v => {
+            let g := v.gpr;
+            let n := span(sz, times(t, g.rcx));
+            Outcome(value = (), view = v with { gpr = g with { rcx = timesLeft(t, g.rcx), rsi = g.rsi + bv(n, 64), rdi = g.rdi + bv(n, 64) }, mem = v.mem.spread(g.rdi, n, λ d => v.mem(g.rsi + d)) }, needs = [Need::holds(! v.flags.df), Need::writes(g.rdi, n), Need::reads(g.rsi, n), Need::holds(ble(n, (g.rdi - g.rsi).toNat()) && ble(n, (g.rsi - g.rdi).toNat()))])
         }
     }
 
     // STOS stores the low part of RAX at RDI, once or RCX times.
     fn fillString(sz: Size, t: Times) → Act(Unit) {
-        |v| {
-            let g = v.gpr;
-            let n = span(sz, times(t, g.rcx));
-            Outcome(value = (), view = v with { gpr = g with { rcx = timesLeft(t, g.rcx), rdi = g.rdi + bv(n, 64) }, mem = Bytewise::spread(v.mem, g.rdi, n, tiled(sz, low(sz, g.rax))) }, needs = [Need::holds(! v.flags.df), Need::writes(g.rdi, n)])
+        λ v => {
+            let g := v.gpr;
+            let n := span(sz, times(t, g.rcx));
+            Outcome(value = (), view = v with { gpr = g with { rcx = timesLeft(t, g.rcx), rdi = g.rdi + bv(n, 64) }, mem = v.mem.spread(g.rdi, n, tiled(sz, low(sz, g.rax))) }, needs = [Need::holds(! v.flags.df), Need::writes(g.rdi, n)])
         }
     }
 
@@ -747,11 +748,11 @@ namespace Act {
             shift(i) => shift(u, i),
             bitOps(i) => bitOps(u, i),
             branch(i) => branch(i),
-            exchange(i) => described(u, Exchange::recipe(i)),
-            flag(i) => described(u, FlagInstr::recipe(i)),
+            exchange(i) => described(u, i.recipe()),
+            flag(i) => described(u, i.recipe()),
             string(i) => string(i),
             // Families that are described by recipes only. One without a recipe is never done.
-            _ => dispatched(u, Instr::unit(i), Instr::recipe(i))
+            _ => dispatched(u, i.unit(), i.recipe())
         }
     }
 }

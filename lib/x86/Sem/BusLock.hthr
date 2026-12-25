@@ -21,18 +21,19 @@ import x86::State::Segment;
 import x86::State::Virt;
 import x86::Std::BitVec;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
 
 namespace BusLock {
-    fn crossesLine(start, size: Nat) → Bool { ! Physical::within(Address::lineBytes, start, size) }
+    fn crossesLine(start, size: ℕ) → Bool { ! Physical::within(Address::lineBytes, start, size) }
 
     fn detectsBusLocks → Sem(Bool) {
         let r <- Sem::regs;
-        Sem::pure(r.debug.debugCtl.bld && bne(r.cpl, Segment::ring0) && CpuModel::has((<- Sem::cpu), Feature::busLockDetect))
+        Sem::pure(r.debug.debugCtl.bld && bne(r.cpl, Segment::ring0) && (<- Sem::cpu).has(Feature::busLockDetect))
     }
 
     // A lock on more than one cache line locks the bus. SDM 3A 11.1.2, APM 2 7.3.3.
-    fn noteBusLock(start, size: Nat) → Sem(Unit) {
-        let note = Sem::modifyRegs(|r| r with { busLockDue = true });
+    fn noteBusLock(start, size: ℕ) → Sem(Unit) {
+        let note := Sem::modifyRegs(λ r => r with { busLockDue = true });
         if crossesLine(start, size) { note } else { Sem::whenShownIf(Choice::misalignedBusLock, ! Physical::aligned(start, size), note) }
     }
 
@@ -41,36 +42,36 @@ namespace BusLock {
 
     // `m` locates a locked access across lines. If it faults, a host may still learn of a bus lock.
     // SDM 3C 30.2.1.
-    fn lockingBus<α>(m: Sem(α)) → Sem(α) { Sem::beforeFault(m, { Sem::when(Virt::inGuest((<- Sem::regs).virt), Sem::maybe(reportBusLock)) }) }
+    fn lockingBus<α>(m: Sem(α)) → Sem(α) { m.beforeFault({ Sem::when((<- Sem::regs).virt.inGuest(), reportBusLock.maybe()) }) }
 
     // The result, and whether a bus lock has been noted.
-    fn withLock<α>(m: Sem(α)) → Sem(Pair<α, Bool>) { Sem::pure(((<- m), (<- Sem::regs).busLockDue)) }
+    fn withLock<α>(m: Sem(α)) → Sem(α × Bool) { Sem::pure(((<- m), (<- Sem::regs).busLockDue)) }
 
-    fn keepLocks<α, β>(both: Sem(Pair<Pair<α, Bool>, Pair<β, Bool>>)) → Sem(Pair<α, β>) {
+    fn keepLocks<α, β>(both: Sem((α × Bool) × β × Bool)) → Sem(α × β) {
         let z <- both;
-        <- Sem::modifyRegs(|r| r with { busLockDue = z.fst.snd || z.snd.snd });
+        <- Sem::modifyRegs(λ r => r with { busLockDue = z.fst.snd || z.snd.snd });
         Sem::pure((z.fst.fst, z.snd.fst))
     }
 
     // As `par`, but a bus lock that either notes is kept.
-    fn parLocking<α, β>(x: Sem(α), y: Sem(β)) → Sem(Pair<α, β>) { keepLocks(Sem::par(withLock(x), withLock(y))) }
+    fn parLocking<α, β>(x: Sem(α), y: Sem(β)) → Sem(α × β) { keepLocks(withLock(x).par(withLock(y))) }
 
     // As `parLocking`, for `inTurn`.
-    fn inTurnLocking<α, β>(d: Choice, x: Sem(α), y: Sem(β)) → Sem(Pair<α, β>) { keepLocks(Order::inTurn(d, withLock(x), withLock(y))) }
+    fn inTurnLocking<α, β>(d: Choice, x: Sem(α), y: Sem(β)) → Sem(α × β) { keepLocks(Order::inTurn(d, withLock(x), withLock(y))) }
 
     // As `parLocking`, for `parModify`.
-    fn parModifyLocking(changes: List<Sem(Regs → Regs)>) → Sem(Unit) { Sem::forM(|x| Sem::modifyRegs(|r| x.fst(r) with { busLockDue = r.busLockDue || x.snd }), (<- Sem::parAll(List::map(withLock, changes)))) }
+    fn parModifyLocking(changes: List<Sem(Regs → Regs)>) → Sem(Unit) { Sem::forM(λ x => Sem::modifyRegs(λ r => x.fst(r) with { busLockDue = r.busLockDue || x.snd }), (<- Sem::parAll(List::map(withLock, changes)))) }
 
     fn memoryControl → Bits(32) { bv(0x33, 32) }
 
-    fn splitLockDisable → Nat { 29 }
+    fn splitLockDisable → ℕ { 29 }
 
     // The kernel can refuse locks on more than one cache line. SDM 3A 11.1.2.3.
     fn checkSplitLock → Sem(Unit) {
         Sem::when((<- Sem::quirk(Quirk::splitLockControl)) && (! (<- Sem::cpu).lacksMsr(memoryControl)), {
             match (<- Sem::askPlatform(PlatformReq::readMsr(memoryControl))) {
-                Some(control) => Sem::when(Bits::bit(control, splitLockDisable), Fault::alignmentFault),
-                None => Sem::maybe(Fault::alignmentFault)
+                Some(control) => Sem::when(control.bit(splitLockDisable), Fault::alignmentFault),
+                None => Fault::alignmentFault.maybe()
             }
         })
     }

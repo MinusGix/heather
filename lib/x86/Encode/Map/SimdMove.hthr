@@ -43,13 +43,13 @@ import x86::Encode::Field::{ Field::encoding, Field::form, Field::gprMem, Field:
 import x86::Encode::SimdField::{ SimdField::imm6, SimdField::neededMask, SimdField::scalarForm };
 
 namespace SimdMove {
-    fn wholeVector(legacy: Feature, w: WBit) → List<Encodings> { [Line::sse([legacy]), Line::vexAvx, Line::evex(Nil, w, TupleType::fullMem)] }
+    fn wholeVector(legacy: Feature, w: WBit) → List<Encodings> { [Line::sse([legacy]), Line::vexAvx, Line::evex([], w, TupleType::fullMem)] }
 
     // A 128-bit instruction whose memory operand has `bytes` bytes. `wide` and `w` are for EVEX
     // only.
-    fn only128(legacy: Feature, wide: List<Feature>, w: WBit, bytes: Nat) → List<Encodings> { [Line::sse([legacy]), Line::vexAvx128, Line::evex128(wide, w, TupleType::bytes(bytes))] }
+    fn only128(legacy: Feature, wide: List<Feature>, w: WBit, bytes: ℕ) → List<Encodings> { [Line::sse([legacy]), Line::vexAvx128, Line::evex128(wide, w, TupleType::bytes(bytes))] }
 
-    fn since10v2(bytes: Nat) → List<Encodings> { [Line::needing(When::avx10v2, Line::evex128(Nil, WBit::w0, TupleType::bytes(bytes)))] }
+    fn since10v2(bytes: ℕ) → List<Encodings> { [Line::needing(When::avx10v2, Line::evex128([], WBit::w0, TupleType::bytes(bytes)))] }
 
     // VMOVDQU8
     // VMOVDQU16
@@ -65,15 +65,15 @@ namespace SimdMove {
         match (y, z) {
             (unaligned, b8) => Form::vector(MandatoryPrefix::pF2, 0x0F6F, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::fullMem)], x),
             (unaligned, b16) => Form::vector(MandatoryPrefix::pF2, 0x0F6F, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
-            (unaligned, b32) => Form::vector(MandatoryPrefix::pF3, 0x0F6F, [Line::evex(Nil, WBit::w0, TupleType::fullMem)], x),
+            (unaligned, b32) => Form::vector(MandatoryPrefix::pF3, 0x0F6F, [Line::evex([], WBit::w0, TupleType::fullMem)], x),
             (unaligned, b64) => Form::vector(MandatoryPrefix::pF3, 0x0F6F, wholeVector(Feature::sse2, WBit::w1), x),
             (unaligned, single) => Form::vector(MandatoryPrefix::np, 0x0F10, wholeVector(Feature::sse, WBit::w0), x),
             (unaligned, double) => Form::vector(MandatoryPrefix::p66, 0x0F10, wholeVector(Feature::sse2, WBit::w1), x),
-            (aligned, b32) => Form::vector(MandatoryPrefix::p66, 0x0F6F, [Line::evex(Nil, WBit::w0, TupleType::fullMem)], x),
+            (aligned, b32) => Form::vector(MandatoryPrefix::p66, 0x0F6F, [Line::evex([], WBit::w0, TupleType::fullMem)], x),
             (aligned, b64) => Form::vector(MandatoryPrefix::p66, 0x0F6F, wholeVector(Feature::sse2, WBit::w1), x),
             (aligned, single) => Form::vector(MandatoryPrefix::np, 0x0F28, wholeVector(Feature::sse, WBit::w0), x),
             (aligned, double) => Form::vector(MandatoryPrefix::p66, 0x0F28, wholeVector(Feature::sse2, WBit::w1), x),
-            (_, _) => Nil
+            (_, _) => []
         }
     }
 
@@ -91,15 +91,15 @@ namespace SimdMove {
         match (z, u) {
             (unaligned, b8) => Form::vectorIf([c], MandatoryPrefix::pF2, 0x0F7F, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::fullMem)], x),
             (unaligned, b16) => Form::vectorIf([c], MandatoryPrefix::pF2, 0x0F7F, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
-            (unaligned, b32) => Form::vectorIf([c], MandatoryPrefix::pF3, 0x0F7F, [Line::evex(Nil, WBit::w0, TupleType::fullMem)], x),
+            (unaligned, b32) => Form::vectorIf([c], MandatoryPrefix::pF3, 0x0F7F, [Line::evex([], WBit::w0, TupleType::fullMem)], x),
             (unaligned, b64) => Form::vectorIf([c], MandatoryPrefix::pF3, 0x0F7F, wholeVector(Feature::sse2, WBit::w1), x),
             (unaligned, single) => Form::vectorIf([c], MandatoryPrefix::np, 0x0F11, wholeVector(Feature::sse, WBit::w0), x),
             (unaligned, double) => Form::vectorIf([c], MandatoryPrefix::p66, 0x0F11, wholeVector(Feature::sse2, WBit::w1), x),
-            (aligned, b32) => Form::vectorIf([c], MandatoryPrefix::p66, 0x0F7F, [Line::evex(Nil, WBit::w0, TupleType::fullMem)], x),
+            (aligned, b32) => Form::vectorIf([c], MandatoryPrefix::p66, 0x0F7F, [Line::evex([], WBit::w0, TupleType::fullMem)], x),
             (aligned, b64) => Form::vectorIf([c], MandatoryPrefix::p66, 0x0F7F, wholeVector(Feature::sse2, WBit::w1), x),
             (aligned, single) => Form::vectorIf([c], MandatoryPrefix::np, 0x0F29, wholeVector(Feature::sse, WBit::w0), x),
             (aligned, double) => Form::vectorIf([c], MandatoryPrefix::p66, 0x0F29, wholeVector(Feature::sse2, WBit::w1), x),
-            (_, _) => Nil
+            (_, _) => []
         }
     }
 
@@ -122,8 +122,8 @@ namespace SimdMove {
     fn fromInt(x: List<Operands>, y: Size16Up) → List<Form> {
         match y {
             b16 => Form::vector(MandatoryPrefix::p66, 0x056E, [Line::evex128([Feature::avx512fp16], WBit::wig, TupleType::bytes(2))], x),
-            b32 => Form::vectorIf([When::w(WBit::size32)], MandatoryPrefix::p66, 0x0F6E, only128(Feature::sse2, Nil, WBit::wig, 4), x),
-            b64 => Form::vectorIf([When::w(WBit::size64)], MandatoryPrefix::p66, 0x0F6E, only128(Feature::sse2, Nil, WBit::wig, 8), x)
+            b32 => Form::vectorIf([When::w(WBit::size32)], MandatoryPrefix::p66, 0x0F6E, only128(Feature::sse2, [], WBit::wig, 4), x),
+            b64 => Form::vectorIf([When::w(WBit::size64)], MandatoryPrefix::p66, 0x0F6E, only128(Feature::sse2, [], WBit::wig, 8), x)
         }
     }
 
@@ -133,8 +133,8 @@ namespace SimdMove {
     fn toInt(x: List<Operands>, y: Size16Up) → List<Form> {
         match y {
             b16 => Form::vector(MandatoryPrefix::p66, 0x057E, [Line::evex128([Feature::avx512fp16], WBit::wig, TupleType::bytes(2))], x),
-            b32 => Form::vectorIf([When::w(WBit::size32)], MandatoryPrefix::p66, 0x0F7E, only128(Feature::sse2, Nil, WBit::wig, 4), x),
-            b64 => Form::vectorIf([When::w(WBit::size64)], MandatoryPrefix::p66, 0x0F7E, only128(Feature::sse2, Nil, WBit::wig, 8), x)
+            b32 => Form::vectorIf([When::w(WBit::size32)], MandatoryPrefix::p66, 0x0F7E, only128(Feature::sse2, [], WBit::wig, 4), x),
+            b64 => Form::vectorIf([When::w(WBit::size64)], MandatoryPrefix::p66, 0x0F7E, only128(Feature::sse2, [], WBit::wig, 8), x)
         }
     }
 
@@ -145,7 +145,7 @@ namespace SimdMove {
         match z {
             b16 => Form::vectorIf([c], MandatoryPrefix::pF3, 0x056E, since10v2(2), x),
             b32 => Form::vectorIf([c], MandatoryPrefix::pF3, 0x0F7E, since10v2(4), x),
-            b64 => Form::vectorIf([c], MandatoryPrefix::pF3, 0x0F7E, only128(Feature::sse2, Nil, WBit::w1, 8), x)
+            b64 => Form::vectorIf([c], MandatoryPrefix::pF3, 0x0F7E, only128(Feature::sse2, [], WBit::w1, 8), x)
         }
     }
 
@@ -156,7 +156,7 @@ namespace SimdMove {
         match z {
             b16 => Form::vectorIf([c], MandatoryPrefix::pF3, 0x057E, since10v2(2), x),
             b32 => Form::vectorIf([c], MandatoryPrefix::p66, 0x0FD6, since10v2(4), x),
-            b64 => Form::vectorIf([c], MandatoryPrefix::p66, 0x0FD6, only128(Feature::sse2, Nil, WBit::w1, 8), x)
+            b64 => Form::vectorIf([c], MandatoryPrefix::p66, 0x0FD6, only128(Feature::sse2, [], WBit::w1, 8), x)
         }
     }
 
@@ -164,7 +164,7 @@ namespace SimdMove {
     // VMOVSH
     // MOVSS
     // MOVSD
-    fn scalarMove(code: Nat, c: When, x: List<Operands>, u: Size16Up) → List<Form> {
+    fn scalarMove(code: ℕ, c: When, x: List<Operands>, u: Size16Up) → List<Form> {
         match u {
             b16 => Form::vectorIf([c], MandatoryPrefix::pF3, 0x0500 + code, [Line::evexScalar16], x),
             b32 => Form::vectorIf([c], MandatoryPrefix::pF3, 0x0F00 + code, [Line::sse([Feature::sse]), Line::vexAvx, Line::evexScalar32], x),
@@ -213,17 +213,17 @@ namespace SimdMove {
     fn widen(x: List<Operands>, y: Sign, z: Widths) → List<Form> {
         match (y, z) {
             (unsigned, bw) => Form::vector(MandatoryPrefix::p66, 0x0F3830, [Line::sinceSse41, Line::evex([Feature::avx512bw], WBit::wig, TupleType::halfMem)], x),
-            (unsigned, bd) => Form::vector(MandatoryPrefix::p66, 0x0F3831, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::quarterMem)], x),
-            (unsigned, bq) => Form::vector(MandatoryPrefix::p66, 0x0F3832, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::eighthMem)], x),
-            (unsigned, wd) => Form::vector(MandatoryPrefix::p66, 0x0F3833, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::halfMem)], x),
-            (unsigned, wq) => Form::vector(MandatoryPrefix::p66, 0x0F3834, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::quarterMem)], x),
-            (unsigned, dq) => Form::vector(MandatoryPrefix::p66, 0x0F3835, [Line::sinceSse41, Line::evex(Nil, WBit::w0, TupleType::halfMem)], x),
+            (unsigned, bd) => Form::vector(MandatoryPrefix::p66, 0x0F3831, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::quarterMem)], x),
+            (unsigned, bq) => Form::vector(MandatoryPrefix::p66, 0x0F3832, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::eighthMem)], x),
+            (unsigned, wd) => Form::vector(MandatoryPrefix::p66, 0x0F3833, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::halfMem)], x),
+            (unsigned, wq) => Form::vector(MandatoryPrefix::p66, 0x0F3834, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::quarterMem)], x),
+            (unsigned, dq) => Form::vector(MandatoryPrefix::p66, 0x0F3835, [Line::sinceSse41, Line::evex([], WBit::w0, TupleType::halfMem)], x),
             (signed, bw) => Form::vector(MandatoryPrefix::p66, 0x0F3820, [Line::sinceSse41, Line::evex([Feature::avx512bw], WBit::wig, TupleType::halfMem)], x),
-            (signed, bd) => Form::vector(MandatoryPrefix::p66, 0x0F3821, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::quarterMem)], x),
-            (signed, bq) => Form::vector(MandatoryPrefix::p66, 0x0F3822, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::eighthMem)], x),
-            (signed, wd) => Form::vector(MandatoryPrefix::p66, 0x0F3823, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::halfMem)], x),
-            (signed, wq) => Form::vector(MandatoryPrefix::p66, 0x0F3824, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::quarterMem)], x),
-            (signed, dq) => Form::vector(MandatoryPrefix::p66, 0x0F3825, [Line::sinceSse41, Line::evex(Nil, WBit::w0, TupleType::halfMem)], x)
+            (signed, bd) => Form::vector(MandatoryPrefix::p66, 0x0F3821, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::quarterMem)], x),
+            (signed, bq) => Form::vector(MandatoryPrefix::p66, 0x0F3822, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::eighthMem)], x),
+            (signed, wd) => Form::vector(MandatoryPrefix::p66, 0x0F3823, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::halfMem)], x),
+            (signed, wq) => Form::vector(MandatoryPrefix::p66, 0x0F3824, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::quarterMem)], x),
+            (signed, dq) => Form::vector(MandatoryPrefix::p66, 0x0F3825, [Line::sinceSse41, Line::evex([], WBit::w0, TupleType::halfMem)], x)
         }
     }
 
@@ -248,23 +248,23 @@ namespace SimdMove {
     fn narrow(x: List<Operands>, y: Narrowing, z: Widths) → List<Form> {
         match (y, z) {
             (truncate, bw) => Form::vector(MandatoryPrefix::pF3, 0x0F3830, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::halfMem)], x),
-            (truncate, bd) => Form::vector(MandatoryPrefix::pF3, 0x0F3831, [Line::evex(Nil, WBit::w0, TupleType::quarterMem)], x),
-            (truncate, bq) => Form::vector(MandatoryPrefix::pF3, 0x0F3832, [Line::evex(Nil, WBit::w0, TupleType::eighthMem)], x),
-            (truncate, wd) => Form::vector(MandatoryPrefix::pF3, 0x0F3833, [Line::evex(Nil, WBit::w0, TupleType::halfMem)], x),
-            (truncate, wq) => Form::vector(MandatoryPrefix::pF3, 0x0F3834, [Line::evex(Nil, WBit::w0, TupleType::quarterMem)], x),
-            (truncate, dq) => Form::vector(MandatoryPrefix::pF3, 0x0F3835, [Line::evex(Nil, WBit::w0, TupleType::halfMem)], x),
+            (truncate, bd) => Form::vector(MandatoryPrefix::pF3, 0x0F3831, [Line::evex([], WBit::w0, TupleType::quarterMem)], x),
+            (truncate, bq) => Form::vector(MandatoryPrefix::pF3, 0x0F3832, [Line::evex([], WBit::w0, TupleType::eighthMem)], x),
+            (truncate, wd) => Form::vector(MandatoryPrefix::pF3, 0x0F3833, [Line::evex([], WBit::w0, TupleType::halfMem)], x),
+            (truncate, wq) => Form::vector(MandatoryPrefix::pF3, 0x0F3834, [Line::evex([], WBit::w0, TupleType::quarterMem)], x),
+            (truncate, dq) => Form::vector(MandatoryPrefix::pF3, 0x0F3835, [Line::evex([], WBit::w0, TupleType::halfMem)], x),
             (saturate(unsigned), bw) => Form::vector(MandatoryPrefix::pF3, 0x0F3810, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::halfMem)], x),
-            (saturate(unsigned), bd) => Form::vector(MandatoryPrefix::pF3, 0x0F3811, [Line::evex(Nil, WBit::w0, TupleType::quarterMem)], x),
-            (saturate(unsigned), bq) => Form::vector(MandatoryPrefix::pF3, 0x0F3812, [Line::evex(Nil, WBit::w0, TupleType::eighthMem)], x),
-            (saturate(unsigned), wd) => Form::vector(MandatoryPrefix::pF3, 0x0F3813, [Line::evex(Nil, WBit::w0, TupleType::halfMem)], x),
-            (saturate(unsigned), wq) => Form::vector(MandatoryPrefix::pF3, 0x0F3814, [Line::evex(Nil, WBit::w0, TupleType::quarterMem)], x),
-            (saturate(unsigned), dq) => Form::vector(MandatoryPrefix::pF3, 0x0F3815, [Line::evex(Nil, WBit::w0, TupleType::halfMem)], x),
+            (saturate(unsigned), bd) => Form::vector(MandatoryPrefix::pF3, 0x0F3811, [Line::evex([], WBit::w0, TupleType::quarterMem)], x),
+            (saturate(unsigned), bq) => Form::vector(MandatoryPrefix::pF3, 0x0F3812, [Line::evex([], WBit::w0, TupleType::eighthMem)], x),
+            (saturate(unsigned), wd) => Form::vector(MandatoryPrefix::pF3, 0x0F3813, [Line::evex([], WBit::w0, TupleType::halfMem)], x),
+            (saturate(unsigned), wq) => Form::vector(MandatoryPrefix::pF3, 0x0F3814, [Line::evex([], WBit::w0, TupleType::quarterMem)], x),
+            (saturate(unsigned), dq) => Form::vector(MandatoryPrefix::pF3, 0x0F3815, [Line::evex([], WBit::w0, TupleType::halfMem)], x),
             (saturate(signed), bw) => Form::vector(MandatoryPrefix::pF3, 0x0F3820, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::halfMem)], x),
-            (saturate(signed), bd) => Form::vector(MandatoryPrefix::pF3, 0x0F3821, [Line::evex(Nil, WBit::w0, TupleType::quarterMem)], x),
-            (saturate(signed), bq) => Form::vector(MandatoryPrefix::pF3, 0x0F3822, [Line::evex(Nil, WBit::w0, TupleType::eighthMem)], x),
-            (saturate(signed), wd) => Form::vector(MandatoryPrefix::pF3, 0x0F3823, [Line::evex(Nil, WBit::w0, TupleType::halfMem)], x),
-            (saturate(signed), wq) => Form::vector(MandatoryPrefix::pF3, 0x0F3824, [Line::evex(Nil, WBit::w0, TupleType::quarterMem)], x),
-            (saturate(signed), dq) => Form::vector(MandatoryPrefix::pF3, 0x0F3825, [Line::evex(Nil, WBit::w0, TupleType::halfMem)], x)
+            (saturate(signed), bd) => Form::vector(MandatoryPrefix::pF3, 0x0F3821, [Line::evex([], WBit::w0, TupleType::quarterMem)], x),
+            (saturate(signed), bq) => Form::vector(MandatoryPrefix::pF3, 0x0F3822, [Line::evex([], WBit::w0, TupleType::eighthMem)], x),
+            (saturate(signed), wd) => Form::vector(MandatoryPrefix::pF3, 0x0F3823, [Line::evex([], WBit::w0, TupleType::halfMem)], x),
+            (saturate(signed), wq) => Form::vector(MandatoryPrefix::pF3, 0x0F3824, [Line::evex([], WBit::w0, TupleType::quarterMem)], x),
+            (saturate(signed), dq) => Form::vector(MandatoryPrefix::pF3, 0x0F3825, [Line::evex([], WBit::w0, TupleType::halfMem)], x)
         }
     }
 
@@ -325,14 +325,14 @@ namespace SimdMove {
     // VGATHERQPD
     fn vgather(x: List<Operands>, y: Lane32Up, z: Size32Up) → List<Form> {
         match (y, z) {
-            (b32, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3890, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
-            (b32, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3891, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
-            (b64, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3890, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], x),
-            (b64, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3891, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], x),
-            (single, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3892, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
-            (single, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3893, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
-            (double, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3892, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], x),
-            (double, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3893, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], x)
+            (b32, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3890, [Line::evex([], WBit::w0, TupleType::bytes(4))], x),
+            (b32, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3891, [Line::evex([], WBit::w0, TupleType::bytes(4))], x),
+            (b64, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3890, [Line::evex([], WBit::w1, TupleType::bytes(8))], x),
+            (b64, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3891, [Line::evex([], WBit::w1, TupleType::bytes(8))], x),
+            (single, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3892, [Line::evex([], WBit::w0, TupleType::bytes(4))], x),
+            (single, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3893, [Line::evex([], WBit::w0, TupleType::bytes(4))], x),
+            (double, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3892, [Line::evex([], WBit::w1, TupleType::bytes(8))], x),
+            (double, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3893, [Line::evex([], WBit::w1, TupleType::bytes(8))], x)
         }
     }
 
@@ -346,14 +346,14 @@ namespace SimdMove {
     // VSCATTERQPD
     fn vscatter(x: List<Operands>, y: Lane32Up, z: Size32Up) → List<Form> {
         match (y, z) {
-            (b32, b32) => Form::vector(MandatoryPrefix::p66, 0x0F38A0, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
-            (b32, b64) => Form::vector(MandatoryPrefix::p66, 0x0F38A1, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
-            (b64, b32) => Form::vector(MandatoryPrefix::p66, 0x0F38A0, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], x),
-            (b64, b64) => Form::vector(MandatoryPrefix::p66, 0x0F38A1, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], x),
-            (single, b32) => Form::vector(MandatoryPrefix::p66, 0x0F38A2, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
-            (single, b64) => Form::vector(MandatoryPrefix::p66, 0x0F38A3, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
-            (double, b32) => Form::vector(MandatoryPrefix::p66, 0x0F38A2, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], x),
-            (double, b64) => Form::vector(MandatoryPrefix::p66, 0x0F38A3, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], x)
+            (b32, b32) => Form::vector(MandatoryPrefix::p66, 0x0F38A0, [Line::evex([], WBit::w0, TupleType::bytes(4))], x),
+            (b32, b64) => Form::vector(MandatoryPrefix::p66, 0x0F38A1, [Line::evex([], WBit::w0, TupleType::bytes(4))], x),
+            (b64, b32) => Form::vector(MandatoryPrefix::p66, 0x0F38A0, [Line::evex([], WBit::w1, TupleType::bytes(8))], x),
+            (b64, b64) => Form::vector(MandatoryPrefix::p66, 0x0F38A1, [Line::evex([], WBit::w1, TupleType::bytes(8))], x),
+            (single, b32) => Form::vector(MandatoryPrefix::p66, 0x0F38A2, [Line::evex([], WBit::w0, TupleType::bytes(4))], x),
+            (single, b64) => Form::vector(MandatoryPrefix::p66, 0x0F38A3, [Line::evex([], WBit::w0, TupleType::bytes(4))], x),
+            (double, b32) => Form::vector(MandatoryPrefix::p66, 0x0F38A2, [Line::evex([], WBit::w1, TupleType::bytes(8))], x),
+            (double, b64) => Form::vector(MandatoryPrefix::p66, 0x0F38A3, [Line::evex([], WBit::w1, TupleType::bytes(8))], x)
         }
     }
 
@@ -367,14 +367,14 @@ namespace SimdMove {
     // VINSERTF64X4
     fn vinsert(x: List<Operands>, y: Lane32Up, z: VexLength) → List<Form> {
         match (y, z) {
-            (b32, v128) => Form::vector(MandatoryPrefix::p66, 0x0F3A38, [Line::evex256Up(Nil, WBit::w0, TupleType::bytes(16))], x),
+            (b32, v128) => Form::vector(MandatoryPrefix::p66, 0x0F3A38, [Line::evex256Up([], WBit::w0, TupleType::bytes(16))], x),
             (b32, v256) => Form::vector(MandatoryPrefix::p66, 0x0F3A3A, [Line::evex512([Feature::avx512dq], WBit::w0, TupleType::bytes(32))], x),
             (b64, v128) => Form::vector(MandatoryPrefix::p66, 0x0F3A38, [Line::vex256([Feature::avx2], WBit::w0), Line::evex256Up([Feature::avx512dq], WBit::w1, TupleType::bytes(16))], x),
-            (b64, v256) => Form::vector(MandatoryPrefix::p66, 0x0F3A3A, [Line::evex512(Nil, WBit::w1, TupleType::bytes(32))], x),
-            (single, v128) => Form::vector(MandatoryPrefix::p66, 0x0F3A18, [Line::evex256Up(Nil, WBit::w0, TupleType::bytes(16))], x),
+            (b64, v256) => Form::vector(MandatoryPrefix::p66, 0x0F3A3A, [Line::evex512([], WBit::w1, TupleType::bytes(32))], x),
+            (single, v128) => Form::vector(MandatoryPrefix::p66, 0x0F3A18, [Line::evex256Up([], WBit::w0, TupleType::bytes(16))], x),
             (single, v256) => Form::vector(MandatoryPrefix::p66, 0x0F3A1A, [Line::evex512([Feature::avx512dq], WBit::w0, TupleType::bytes(32))], x),
             (double, v128) => Form::vector(MandatoryPrefix::p66, 0x0F3A18, [Line::vex256([Feature::avx], WBit::w0), Line::evex256Up([Feature::avx512dq], WBit::w1, TupleType::bytes(16))], x),
-            (double, v256) => Form::vector(MandatoryPrefix::p66, 0x0F3A1A, [Line::evex512(Nil, WBit::w1, TupleType::bytes(32))], x)
+            (double, v256) => Form::vector(MandatoryPrefix::p66, 0x0F3A1A, [Line::evex512([], WBit::w1, TupleType::bytes(32))], x)
         }
     }
 
@@ -388,14 +388,14 @@ namespace SimdMove {
     // VEXTRACTF64X4
     fn vextract(x: List<Operands>, y: Lane32Up, z: VexLength) → List<Form> {
         match (y, z) {
-            (b32, v128) => Form::vector(MandatoryPrefix::p66, 0x0F3A39, [Line::evex256Up(Nil, WBit::w0, TupleType::bytes(16))], x),
+            (b32, v128) => Form::vector(MandatoryPrefix::p66, 0x0F3A39, [Line::evex256Up([], WBit::w0, TupleType::bytes(16))], x),
             (b32, v256) => Form::vector(MandatoryPrefix::p66, 0x0F3A3B, [Line::evex512([Feature::avx512dq], WBit::w0, TupleType::bytes(32))], x),
             (b64, v128) => Form::vector(MandatoryPrefix::p66, 0x0F3A39, [Line::vex256([Feature::avx2], WBit::w0), Line::evex256Up([Feature::avx512dq], WBit::w1, TupleType::bytes(16))], x),
-            (b64, v256) => Form::vector(MandatoryPrefix::p66, 0x0F3A3B, [Line::evex512(Nil, WBit::w1, TupleType::bytes(32))], x),
-            (single, v128) => Form::vector(MandatoryPrefix::p66, 0x0F3A19, [Line::evex256Up(Nil, WBit::w0, TupleType::bytes(16))], x),
+            (b64, v256) => Form::vector(MandatoryPrefix::p66, 0x0F3A3B, [Line::evex512([], WBit::w1, TupleType::bytes(32))], x),
+            (single, v128) => Form::vector(MandatoryPrefix::p66, 0x0F3A19, [Line::evex256Up([], WBit::w0, TupleType::bytes(16))], x),
             (single, v256) => Form::vector(MandatoryPrefix::p66, 0x0F3A1B, [Line::evex512([Feature::avx512dq], WBit::w0, TupleType::bytes(32))], x),
             (double, v128) => Form::vector(MandatoryPrefix::p66, 0x0F3A19, [Line::vex256([Feature::avx], WBit::w0), Line::evex256Up([Feature::avx512dq], WBit::w1, TupleType::bytes(16))], x),
-            (double, v256) => Form::vector(MandatoryPrefix::p66, 0x0F3A1B, [Line::evex512(Nil, WBit::w1, TupleType::bytes(32))], x)
+            (double, v256) => Form::vector(MandatoryPrefix::p66, 0x0F3A1B, [Line::evex512([], WBit::w1, TupleType::bytes(32))], x)
         }
     }
 
@@ -420,7 +420,7 @@ namespace SimdMove {
     // MOVMSKPD
     fn simdMoveForms(x: SimdMove) → List<Form> {
         match x {
-            mov(a, lane, f, dst, reg(src)) => append(vecLoad([Field::form(Field::masking, f), Field::vecReg(dst), Field::vecMem(VecMem::reg(src))], a, lane), vecStore(When::register, [Field::form(Field::masking, f), Field::vecRm(dst), Field::vecReg(src)], a, lane)),
+            mov(a, lane, f, dst, reg(src)) => vecLoad([Field::form(Field::masking, f), Field::vecReg(dst), Field::vecMem(VecMem::reg(src))], a, lane) ++ vecStore(When::register, [Field::form(Field::masking, f), Field::vecRm(dst), Field::vecReg(src)], a, lane),
             mov(a, lane, f, dst, mem(src)) => vecLoad([Field::form(Field::masking, f), Field::vecReg(dst), Field::vecMem(VecMem::mem(src))], a, lane),
             movStore(a, lane, f, dst, src) => vecStore(When::memory, [Field::form(Field::mergeMask, f), Field::mem(dst), Field::vecReg(src)], a, lane),
             lddqu(f, dst, src) => Form::vector(MandatoryPrefix::pF2, 0x0FF0, [Line::sse([Feature::sse3]), Line::vexAvx], [Field::form(Field::invalid, f), Field::vecReg(dst), Field::mem(src)]),
@@ -428,37 +428,37 @@ namespace SimdMove {
             movntdq(f, dst, src) => Form::vector(MandatoryPrefix::p66, 0x0FE7, wholeVector(Feature::sse2, WBit::w0), [Field::form(Field::nothing, f), Field::mem(dst), Field::vecReg(src)]),
             movntp(single, f, dst, src) => Form::vector(MandatoryPrefix::np, 0x0F2B, wholeVector(Feature::sse, WBit::w0), [Field::form(Field::nothing, f), Field::mem(dst), Field::vecReg(src)]),
             movntp(double, f, dst, src) => Form::vector(MandatoryPrefix::p66, 0x0F2B, wholeVector(Feature::sse2, WBit::w1), [Field::form(Field::nothing, f), Field::mem(dst), Field::vecReg(src)]),
-            movntdqa(f, dst, src) => Form::vector(MandatoryPrefix::p66, 0x0F382A, [Line::sinceSse41, Line::evex(Nil, WBit::w0, TupleType::fullMem)], [Field::form(Field::nothing, f), Field::vecReg(dst), Field::mem(src)]),
+            movntdqa(f, dst, src) => Form::vector(MandatoryPrefix::p66, 0x0F382A, [Line::sinceSse41, Line::evex([], WBit::w0, TupleType::fullMem)], [Field::form(Field::nothing, f), Field::vecReg(dst), Field::mem(src)]),
             movntScalar(b32, dst, src) => Form::vector(MandatoryPrefix::pF3, 0x0F2B, [Line::sse([Feature::sse4a])], [Field::mem(dst), Field::vecReg(src)]),
             movntScalar(b64, dst, src) => Form::vector(MandatoryPrefix::pF2, 0x0F2B, [Line::sse([Feature::sse4a])], [Field::mem(dst), Field::vecReg(src)]),
             movFromInt(e, lane, dst, src) => {
-                let parts: List<Operands> = [Field::encoding(e), Field::vecReg(dst), Field::gprMem(src)];
-                append(fromInt(parts, lane), lowestLoad(When::memory, parts, lane))
+                let parts: List<Operands> := [Field::encoding(e), Field::vecReg(dst), Field::gprMem(src)];
+                fromInt(parts, lane) ++ lowestLoad(When::memory, parts, lane)
             },
             movToInt(e, lane, dst, src) => {
-                let parts: List<Operands> = [Field::encoding(e), Field::gprMem(dst), Field::vecReg(src)];
-                append(toInt(parts, lane), lowestStore(When::memory, parts, lane))
+                let parts: List<Operands> := [Field::encoding(e), Field::gprMem(dst), Field::vecReg(src)];
+                toInt(parts, lane) ++ lowestStore(When::memory, parts, lane)
             },
-            movLowest(e, lane, dst, src) => append(lowestLoad(When::register, [Field::encoding(e), Field::vecReg(dst), Field::vecRm(src)], lane), lowestStore(When::register, [Field::encoding(e), Field::vecRm(dst), Field::vecReg(src)], lane)),
-            movScalar(lane, x) => append(scalarMove(0x10, When::register, [Field::merged(Field::masking, Field::vecReg, Field::vecRm, x)], lane), scalarMove(0x11, When::register, [Field::merged(Field::masking, Field::vecRm, Field::vecReg, x)], lane)),
+            movLowest(e, lane, dst, src) => lowestLoad(When::register, [Field::encoding(e), Field::vecReg(dst), Field::vecRm(src)], lane) ++ lowestStore(When::register, [Field::encoding(e), Field::vecRm(dst), Field::vecReg(src)], lane),
+            movScalar(lane, x) => scalarMove(0x10, When::register, [Field::merged(Field::masking, Field::vecReg, Field::vecRm, x)], lane) ++ scalarMove(0x11, When::register, [Field::merged(Field::masking, Field::vecRm, Field::vecReg, x)], lane),
             movScalarLoad(lane, f, dst, src) => scalarMove(0x10, When::memory, [SimdField::scalarForm(Field::masking, f), Field::vecReg(dst), Field::mem(src)], lane),
             movScalarStore(lane, f, dst, src) => scalarMove(0x11, When::memory, [SimdField::scalarForm(Field::mergeMask, f), Field::mem(dst), Field::vecReg(src)], lane),
-            movHalf(single, low, x) => Form::vector(MandatoryPrefix::np, 0x0F12, only128(Feature::sse, Nil, WBit::w0, 8), [Field::mergeInto(Field::vecMem, x)]),
-            movHalf(double, low, x) => Form::vectorIf([When::memory], MandatoryPrefix::p66, 0x0F12, only128(Feature::sse2, Nil, WBit::w1, 8), [Field::mergeInto(Field::vecMem, x)]),
-            movHalf(single, high, x) => Form::vector(MandatoryPrefix::np, 0x0F16, only128(Feature::sse, Nil, WBit::w0, 8), [Field::mergeInto(Field::vecMem, x)]),
-            movHalf(double, high, x) => Form::vectorIf([When::memory], MandatoryPrefix::p66, 0x0F16, only128(Feature::sse2, Nil, WBit::w1, 8), [Field::mergeInto(Field::vecMem, x)]),
-            movHalfStore(single, low, e, dst, src) => Form::vector(MandatoryPrefix::np, 0x0F13, only128(Feature::sse, Nil, WBit::w0, 8), [Field::encoding(e), Field::mem(dst), Field::vecReg(src)]),
-            movHalfStore(double, low, e, dst, src) => Form::vector(MandatoryPrefix::p66, 0x0F13, only128(Feature::sse2, Nil, WBit::w1, 8), [Field::encoding(e), Field::mem(dst), Field::vecReg(src)]),
-            movHalfStore(single, high, e, dst, src) => Form::vector(MandatoryPrefix::np, 0x0F17, only128(Feature::sse, Nil, WBit::w0, 8), [Field::encoding(e), Field::mem(dst), Field::vecReg(src)]),
-            movHalfStore(double, high, e, dst, src) => Form::vector(MandatoryPrefix::p66, 0x0F17, only128(Feature::sse2, Nil, WBit::w1, 8), [Field::encoding(e), Field::mem(dst), Field::vecReg(src)]),
-            movddup(x) => Form::vector(MandatoryPrefix::pF2, 0x0F12, [Line::sse([Feature::sse3]), Line::vexAvx, Line::evex(Nil, WBit::w1, TupleType::movddup)], [Field::unary(Field::vecMem, x)]),
+            movHalf(single, low, x) => Form::vector(MandatoryPrefix::np, 0x0F12, only128(Feature::sse, [], WBit::w0, 8), [Field::mergeInto(Field::vecMem, x)]),
+            movHalf(double, low, x) => Form::vectorIf([When::memory], MandatoryPrefix::p66, 0x0F12, only128(Feature::sse2, [], WBit::w1, 8), [Field::mergeInto(Field::vecMem, x)]),
+            movHalf(single, high, x) => Form::vector(MandatoryPrefix::np, 0x0F16, only128(Feature::sse, [], WBit::w0, 8), [Field::mergeInto(Field::vecMem, x)]),
+            movHalf(double, high, x) => Form::vectorIf([When::memory], MandatoryPrefix::p66, 0x0F16, only128(Feature::sse2, [], WBit::w1, 8), [Field::mergeInto(Field::vecMem, x)]),
+            movHalfStore(single, low, e, dst, src) => Form::vector(MandatoryPrefix::np, 0x0F13, only128(Feature::sse, [], WBit::w0, 8), [Field::encoding(e), Field::mem(dst), Field::vecReg(src)]),
+            movHalfStore(double, low, e, dst, src) => Form::vector(MandatoryPrefix::p66, 0x0F13, only128(Feature::sse2, [], WBit::w1, 8), [Field::encoding(e), Field::mem(dst), Field::vecReg(src)]),
+            movHalfStore(single, high, e, dst, src) => Form::vector(MandatoryPrefix::np, 0x0F17, only128(Feature::sse, [], WBit::w0, 8), [Field::encoding(e), Field::mem(dst), Field::vecReg(src)]),
+            movHalfStore(double, high, e, dst, src) => Form::vector(MandatoryPrefix::p66, 0x0F17, only128(Feature::sse2, [], WBit::w1, 8), [Field::encoding(e), Field::mem(dst), Field::vecReg(src)]),
+            movddup(x) => Form::vector(MandatoryPrefix::pF2, 0x0F12, [Line::sse([Feature::sse3]), Line::vexAvx, Line::evex([], WBit::w1, TupleType::movddup)], [Field::unary(Field::vecMem, x)]),
             duplicateHalf(low, x) => Form::vector(MandatoryPrefix::pF3, 0x0F12, wholeVector(Feature::sse3, WBit::w0), [Field::unary(Field::vecMem, x)]),
             duplicateHalf(high, x) => Form::vector(MandatoryPrefix::pF3, 0x0F16, wholeVector(Feature::sse3, WBit::w0), [Field::unary(Field::vecMem, x)]),
             pinsr(lane, x, index) => pinsr([Field::mergeInto(Field::gprMem, x), Field::imm8(index)], lane),
-            pextr(e, b16, reg(dst), src, index) => append(Form::vector(MandatoryPrefix::p66, 0x0FC5, only128(Feature::sse2, [Feature::avx512bw], WBit::wig, 2), [Field::encoding(e), Field::regGpr(dst), Field::vecRm(src), Field::imm8(index)]), pextr([Field::encoding(e), Field::gprMem(GprMem::reg(dst)), Field::vecReg(src), Field::imm8(index)], Size::b16)),
+            pextr(e, b16, reg(dst), src, index) => Form::vector(MandatoryPrefix::p66, 0x0FC5, only128(Feature::sse2, [Feature::avx512bw], WBit::wig, 2), [Field::encoding(e), Field::regGpr(dst), Field::vecRm(src), Field::imm8(index)]) ++ pextr([Field::encoding(e), Field::gprMem(GprMem::reg(dst)), Field::vecReg(src), Field::imm8(index)], Size::b16),
             pextr(e, lane, dst, src, index) => pextr([Field::encoding(e), Field::gprMem(dst), Field::vecReg(src), Field::imm8(index)], lane),
-            extractps(e, dst, src, index) => Form::vector(MandatoryPrefix::p66, 0x0F3A17, only128(Feature::sse41, Nil, WBit::wig, 4), [Field::encoding(e), Field::gprMem(dst), Field::vecReg(src), Field::imm8(index)]),
-            insertps(x, src, dst, zeroed) => Form::vector(MandatoryPrefix::p66, 0x0F3A21, only128(Feature::sse41, Nil, WBit::w0, 4), [Field::mergeInto(Field::vecMem, x), Field::imm8(BitVec::append(BitVec::append(src, dst), zeroed))]),
+            extractps(e, dst, src, index) => Form::vector(MandatoryPrefix::p66, 0x0F3A17, only128(Feature::sse41, [], WBit::wig, 4), [Field::encoding(e), Field::gprMem(dst), Field::vecReg(src), Field::imm8(index)]),
+            insertps(x, src, dst, zeroed) => Form::vector(MandatoryPrefix::p66, 0x0F3A21, only128(Feature::sse41, [], WBit::w0, 4), [Field::mergeInto(Field::vecMem, x), Field::imm8(src.append(dst).append(zeroed))]),
             vinsert(lane, block, x, index) => vinsert([Field::packed(Field::vecMem, x), Field::imm8(index)], lane, block),
             vextract(lane, block, x, index) => vextract([Field::vecDest(x), Field::imm8(index)], lane, block),
             extrq(dst, control) => Form::vector(MandatoryPrefix::p66, 0x0F79, [Line::sse([Feature::sse4a])], [Field::vecReg(dst), Field::vecRm(control)]),

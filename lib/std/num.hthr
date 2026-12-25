@@ -18,28 +18,28 @@ fn bounded_clamp() → Bool { isame(clamp(id_int, all_int, arithmetic_int(), Neg
 
 fn rational_sum() → Bool { same_bool(radd(inv_succ(1), inv_succ(2)), Rat::mk(OfNat(5), 5)) }
 
-theorem check_product(): mul(2, 3) == 6 = Refl();
+theorem check_product(): mul(2, 3) = 6 { Refl() }
 
 // `by ring` on ℕ.
-theorem ring_square(k: Nat): (k + 5) * (k + 5) = k * k + 10 * k + 25 { by ring }
+theorem ring_square(k: ℕ): (k + 5) * (k + 5) = k * k + 10 * k + 25 { by ring }
 
-theorem ring_powers(a, b, n: Nat): (a + b) ^ (n + 3) = (a + b) ^ n * (a ^ 3 + 3 * a ^ 2 * b + 3 * a * b ^ 2 + b ^ 3) { by ring }
+theorem ring_powers(a, b, n: ℕ): (a + b) ^ (n + 3) = (a + b) ^ n * (a ^ 3 + 3 * a ^ 2 * b + 3 * a * b ^ 2 + b ^ 3) { by ring }
 
-theorem ring_unknowns(f: Nat → Nat, k: Nat): (f(k) + 48) * (k - 1) = 48 * (k - 1) + (k - 1) * f(k) { by ring }
+theorem ring_unknowns(f: ℕ → ℕ, k: ℕ): (f(k) + 48) * (k - 1) = 48 * (k - 1) + (k - 1) * f(k) { by ring }
 
-theorem ring_given(a, b, c: Nat, h: a + b = c): a * a + a * b = a * c { by ring(h) }
+theorem ring_given(a, b, c: ℕ, h: a + b = c): a * a + a * b = a * c { by ring(h) }
 
-theorem ring_products(m, n: Nat): mul(m, n + 1) = m * n + m { by ring }
+theorem ring_products(m, n: ℕ): mul(m, n + 1) = m * n + m { by ring }
 
 // Wrap 3 + 1 in a two-bit ring inside a three-bit carrier.
-theorem fits_three(): 3 < 8 = by omega;
+theorem fits_three(): 3 < 8 { by omega }
 
-theorem fits_four(): 4 < 8 = by omega;
+theorem fits_four(): 4 < 8 { by omega }
 
-theorem fits_one(): 1 < 8 = by omega;
+theorem fits_one(): 1 < 8 { by omega }
 
-fn word_wrap() → Bool { same(wrap_inc(project(below(pow(2, 3))), below(pow(2, 3)), word_ops(3), restrict(below(pow(2, 3)), 3, Squash::mk(fits_three())), 2, Squash::mk(fits_one()), Squash::mk(fits_four())).value, 0) }
+fn word_wrap() → Bool { same(wrap_inc(project(below(pow(2, 3))), below(pow(2, 3)), word_ops(3), restrict(below(pow(2, 3)), 3, Squash::mk(fits_three)), 2, Squash::mk(fits_one), Squash::mk(fits_four)).value, 0) }
 
 fn rational_midpoint() → Bool { same_bool(mid(rzero(), ofInt(OfNat(1))), inv_succ(1)) }
 
-fn rational_recip_zero() → Bool { same_bool(recip(rzero()), rzero()) }
+fn rational_recip_zero() → Bool { same_bool(rzero().recip(), rzero()) }

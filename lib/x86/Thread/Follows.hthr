@@ -35,45 +35,45 @@ record Running {
     frames: Frames,
     again: Views,
     // The thread's addresses are in the lower half.
-    low: (kind: AccessKind, la: Linear) → Rights::Permits(own, kind, la) → Lt(Bits::toNat(la), pow(2, 47)),
+    low: (kind: AccessKind, la: Linear) → own.Permits(kind, la) → Lt(la.toNat(), pow(2, 47)),
     offers: Offers(own.features, env.cpu, Regs::switches(env.start))
 }
 
 // The working registers are the view's.
 record Working(cx: Running, v: View, p: Regs) {
-    switches: Regs::switches(p) == Regs::switches(cx.env.start),
+    switches: Regs::switches(p) = Regs::switches(cx.env.start),
     regs: View::Registers(v, p)
 }
 
-fn SameBytes(m, m': Bytewise) → Sort { (la: Linear) → m(la) == m'(la) }
+fn SameBytes(m, m': Bytewise) → Sort { (la: Linear) → m(la) = m'(la) }
 
 // The saved registers and the memory are those of a view from which the instruction may start again.
 fn Clean(cx: Running, s: Regs, m: Bytewise) → Sort { Ends(cx.again, cx.env.start, s, m) }
 
 // The outcome of model code is `o`. Unless it may have stored something, it is still clean.
-record Good<α>(cx: Running, stored: Bool, o: Outcome<α>, x: Pair<α, Regs>, s: Regs, m: Bytewise) {
-    value: x.fst == o.value,
+record Good<α>(cx: Running, stored: Bool, o: Outcome<α>, x: α × Regs, s: Regs, m: Bytewise) {
+    value: x.fst = o.value,
     regs: Working(cx, o.view, x.snd),
     mem: SameBytes(m, o.view.mem),
-    clean: stored == false → Clean(cx, s, m)
+    clean: stored = false → Clean(cx, s, m)
 }
 
 fn Meets(own: Rights, ns: List<Need>) → Sort { Each(Need::Met(own), ns) }
 
 // Every way to run `t`, from a state like view `v`, has one of the outcomes of `x`.
-fn Attains<α>(cx: Running, stored: Bool, v: View, x: Undefined → Act(α), t: Prog<Pair<α, Regs>>, s: Regs, m: Bytewise) → Sort { ((u: Undefined) → Meets(cx.own, x(u, v).needs)) → Prog::Runs(cx.own, Frames::place(cx.frames), |a, s, m| Sigma(|u: Undefined| Good<_>(cx, stored, x(u, v), a, s, m)), |e, s, m| Refused(cx.own, cx.again, cx.env.start, e, s, m), t, s, m) }
+fn Attains<α>(cx: Running, stored: Bool, v: View, x: Undefined → Act(α), t: Prog<α × Regs>, s: Regs, m: Bytewise) → Sort { ((u: Undefined) → Meets(cx.own, x(u, v).needs)) → Prog::Runs(cx.own, cx.frames.place(), λ a s m => Sigma(λ(u: Undefined) => Good<_>(cx, stored, x(u, v), a, s, m)), λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), t, s, m) }
 
 // From view `v`, `code` does what `x` says. `before` and `after` tell whether it may already have
 // stored something.
-fn From<α>(cx: Running, before, after: Bool, v: View, code: Sem(α), x: Undefined → Act(α)) → Sort { (p, s: Regs, m: Bytewise) → Working(cx, v, p) → SameBytes(m, v.mem) → (before == false → Clean(cx, s, m)) → Attains(cx, after, v, x, code(cx.env, p), s, m) }
+fn From<α>(cx: Running, before, after: Bool, v: View, code: Sem(α), x: Undefined → Act(α)) → Sort { (p, s: Regs, m: Bytewise) → Working(cx, v, p) → SameBytes(m, v.mem) → (before = false → Clean(cx, s, m)) → Attains(cx, after, v, x, code(cx.env, p), s, m) }
 
 fn Follows<α>(cx: Running, before, after: Bool, code: Sem(α), x: Undefined → Act(α)) → Sort { (v: View) → From(cx, before, after, v, code, x) }
 
-theorem each_append<A>({ P: A → Sort }, xs, ys: List<A>, h: Each(P, append(xs, ys))): Pair<Each(P, xs), Each(P, ys)> {
-    match xs generalizing (h) {
-        Nil => ((), h),
-        Cons(x, rest) => {
-            let r = each_append(rest, ys, h.snd);
+theorem each_append<A>({ P: A → Sort }, xs, ys: List<A>, h: Each(P, xs ++ ys)): Each(P, xs) × Each(P, ys) {
+    match xs {
+        [] => ((), h),
+        [x, ..rest] => {
+            let r := each_append(rest, ys, h.snd);
             ((h.fst, r.fst), r.snd)
         }
     }
@@ -84,69 +84,69 @@ fn Undefined::some → Undefined { Undefined(flags = Flags::ofBits(bv(0, 64)), f
 
 // `y` allows what `x` says: the same values, and no fewer needs.
 record Outcome::Covers<α>(own: Rights, x, y: Outcome<α>) {
-    value: x.value == y.value,
-    view: x.view == y.view,
+    value: x.value = y.value,
+    view: x.view = y.view,
     needs: Meets(own, y.needs) → Meets(own, x.needs)
 }
 
 namespace Follows {
-    theorem pure<α>({ cx: Running }, { b: Bool }, a: α): Follows(cx, b, b, Sem::pure(a), |_| Act::pure(a)) { |v, p, s, m, w, same, clean, _| (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean)) }
+    theorem pure<α>({ cx: Running }, { b: Bool }, a: α): Follows(cx, b, b, Sem::pure(a), λ _ => Act::pure(a)) { λ v p s m w same clean _ => (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean)) }
 
-    theorem relabel<α>({ cx: Running }, { c: Bool }, o, o': Outcome<α>, value: o.value == o'.value, view: o.view == o'.view, { z: Pair<α, Regs> }, { s: Regs }, { m: Bytewise }, g: Good<_>(cx, c, o, z, s, m)): Good<_>(cx, c, o', z, s, m) { Good(value = g.value.trans(value), regs = eq_subst_r(|w: View| Working(cx, w, z.snd), view, g.regs), mem = eq_subst_r(|w: View| SameBytes(m, w.mem), view, g.mem), clean = g.clean) }
+    theorem relabel<α>({ cx: Running }, { c: Bool }, o, o': Outcome<α>, value: o.value = o'.value, view: o.view = o'.view, { z: α × Regs }, { s: Regs }, { m: Bytewise }, g: Good<_>(cx, c, o, z, s, m)): Good<_>(cx, c, o', z, s, m) { Good(value = g.value.trans(value), regs = eq_subst_r(λ(w: View) => Working(cx, w, z.snd), view, g.regs), mem = eq_subst_r(λ(w: View) => SameBytes(m, w.mem), view, g.mem), clean = g.clean) }
 
     // The same code follows any function that says no less, where `pick` says which undefined values
     // of the second function give the outcome of the first.
-    theorem picked<α>({ cx: Running }, { a, b: Bool }, v: View, code: Sem(α), x, y: Undefined → Act(α), pick: Undefined → Undefined, covers: (u: Undefined) → Outcome::Covers<_>(cx.own, x(u, v), y(pick(u), v)), h: From(cx, a, b, v, code, x)): From(cx, a, b, v, code, y) { |p, s, m, w, same, clean, met| Prog::runs_mono(own := cx.own, |r, s', m', k| (pick(k.fst), relabel(x(k.fst, v), y(pick(k.fst), v), covers(k.fst).value, covers(k.fst).view, k.snd)), |e, s', m', k| k, code(cx.env, p), s, m, h(p, s, m, w, same, clean, |u| covers(u).needs(met(pick(u))))) }
+    theorem picked<α>({ cx: Running }, { a, b: Bool }, v: View, code: Sem(α), x, y: Undefined → Act(α), pick: Undefined → Undefined, covers: (u: Undefined) → Outcome::Covers<_>(cx.own, x(u, v), y(pick(u), v)), h: From(cx, a, b, v, code, x)): From(cx, a, b, v, code, y) { λ p s m w same clean met => Prog::runs_mono(own := cx.own, λ r s' m' k => (pick(k.fst), relabel(x(k.fst, v), y(pick(k.fst), v), covers(k.fst).value, covers(k.fst).view, k.snd)), λ e s' m' k => k, code(cx.env, p), s, m, h(p, s, m, w, same, clean, λ u => covers(u).needs(met(pick(u))))) }
 
-    theorem covered_from<α>({ cx: Running }, { a, b: Bool }, v: View, code: Sem(α), x, y: Undefined → Act(α), covers: (u: Undefined) → Outcome::Covers<_>(cx.own, x(u, v), y(u, v)), h: From(cx, a, b, v, code, x)): From(cx, a, b, v, code, y) { picked(cx := cx, a := a, b := b, v, code, x, y, |u| u, covers, h) }
+    theorem covered_from<α>({ cx: Running }, { a, b: Bool }, v: View, code: Sem(α), x, y: Undefined → Act(α), covers: (u: Undefined) → Outcome::Covers<_>(cx.own, x(u, v), y(u, v)), h: From(cx, a, b, v, code, x)): From(cx, a, b, v, code, y) { picked(cx := cx, a := a, b := b, v, code, x, y, λ u => u, covers, h) }
 
     // The same code follows any function that says no less.
-    theorem covered<α>({ cx: Running }, { a, b: Bool }, code: Sem(α), x, y: Undefined → Act(α), covers: (u: Undefined, v: View) → Outcome::Covers<_>(cx.own, x(u, v), y(u, v)), h: Follows(cx, a, b, code, x)): Follows(cx, a, b, code, y) { |v| covered_from(cx := cx, a := a, b := b, v, code, x, y, |u| covers(u, v), h(v)) }
+    theorem covered<α>({ cx: Running }, { a, b: Bool }, code: Sem(α), x, y: Undefined → Act(α), covers: (u: Undefined, v: View) → Outcome::Covers<_>(cx.own, x(u, v), y(u, v)), h: Follows(cx, a, b, code, x)): Follows(cx, a, b, code, y) { λ v => covered_from(cx := cx, a := a, b := b, v, code, x, y, λ u => covers(u, v), h(v)) }
 
-    theorem joined<α, β>({ cx: Running }, { c: Bool }, x: Act(α), y: α → Undefined → Act(β), v: View, r: α, e: r == x(v).value, u: Undefined, z: Pair<β, Regs>, s: Regs, m: Bytewise, g: Good<_>(cx, c, y(r, u, x(v).view), z, s, m)): Good<_>(cx, c, Act::bind(x, |r| y(r, u))(v), z, s, m) {
-        have g': Good<_>(cx, c, y(x(v).value, u, x(v).view), z, s, m) = eq_subst_r(|a: α| Good<_>(cx, c, y(a, u, x(v).view), z, s, m), e, g);
-        relabel(y(x(v).value, u, x(v).view), Act::bind(x, |r| y(r, u))(v), Refl(), Refl(), g')
+    theorem joined<α, β>({ cx: Running }, { c: Bool }, x: Act(α), y: α → Undefined → Act(β), v: View, r: α, e: r = x(v).value, u: Undefined, z: β × Regs, s: Regs, m: Bytewise, g: Good<_>(cx, c, y(r, u, x(v).view), z, s, m)): Good<_>(cx, c, x.bind(λ r => y(r, u))(v), z, s, m) {
+        have g': Good<_>(cx, c, y(x(v).value, u, x(v).view), z, s, m) := eq_subst_r(λ(a: α) => Good<_>(cx, c, y(a, u, x(v).view), z, s, m), e, g);
+        relabel(y(x(v).value, u, x(v).view), x.bind(λ r => y(r, u))(v), Refl(), Refl(), g')
     }
 
     // First code whose outcome is known, then code that may leave something undefined. What follows
     // starts from the view that the first code was said to end in, with the value that it was said to
     // give.
-    theorem then_from<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Act(α), y: α → Undefined → Act(β), v: View, first: From(cx, a, b, v, code, |_| x), next: (r: α) → r == x(v).value → From(cx, b, c, x(v).view, f(r), y(r))): From(cx, a, c, v, Sem::bind(code, f), |u| Act::bind(x, |r| y(r, u))) {
-        |p, s, m, w, same, clean, met| Prog::runs_bind(|r| f(r.fst, cx.env, r.snd), code(cx.env, p), s, m, Prog::runs_mono(own := cx.own, |r, s', m', h| {
-            let g = h.snd;
-            have needs: (u: Undefined) → Meets(cx.own, y(r.fst, u, x(v).view).needs) = |u| eq_subst_r(|a: α| Meets(cx.own, y(a, u, x(v).view).needs), g.value, each_append(x(v).needs, _, met(u)).snd);
-            Prog::runs_mono(own := cx.own, |z, s'', m'', k| (k.fst, joined(x, y, v, r.fst, g.value, k.fst, z, s'', m'', k.snd)), |e, s'', m'', k| k, f(r.fst, cx.env, r.snd), s', m', next(r.fst, g.value, r.snd, s', m', g.regs, g.mem, g.clean, needs))
-        }, |e, s', m', h| h, code(cx.env, p), s, m, first(p, s, m, w, same, clean, |u| each_append(x(v).needs, _, met(u)).fst)))
+    theorem then_from<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Act(α), y: α → Undefined → Act(β), v: View, first: From(cx, a, b, v, code, λ _ => x), next: (r: α) → r = x(v).value → From(cx, b, c, x(v).view, f(r), y(r))): From(cx, a, c, v, code.bind(f), λ u => x.bind(λ r => y(r, u))) {
+        λ p s m w same clean met => Prog::runs_bind(λ r => f(r.fst, cx.env, r.snd), code(cx.env, p), s, m, Prog::runs_mono(own := cx.own, λ r s' m' h => {
+            let g := h.snd;
+            have needs: (u: Undefined) → Meets(cx.own, y(r.fst, u, x(v).view).needs) := λ u => eq_subst_r(λ(a: α) => Meets(cx.own, y(a, u, x(v).view).needs), g.value, each_append(x(v).needs, _, met(u)).snd);
+            Prog::runs_mono(own := cx.own, λ z s'' m'' k => (k.fst, joined(x, y, v, r.fst, g.value, k.fst, z, s'', m'', k.snd)), λ e s'' m'' k => k, f(r.fst, cx.env, r.snd), s', m', next(r.fst, g.value, r.snd, s', m', g.regs, g.mem, g.clean, needs))
+        }, λ e s' m' h => h, code(cx.env, p), s, m, first(p, s, m, w, same, clean, λ u => each_append(x(v).needs, _, met(u)).fst)))
     }
 
     // The same, where the value is the one that was said.
-    theorem step<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Act(α), y: α → Undefined → Act(β), v: View, first: From(cx, a, b, v, code, |_| x), next: From(cx, b, c, x(v).view, f(x(v).value), y(x(v).value))): From(cx, a, c, v, Sem::bind(code, f), |u| Act::bind(x, |r| y(r, u))) { then_from(cx := cx, a := a, b := b, c := c, code, f, x, y, v, first, |r, e| eq_subst_r(|r: α| From(cx, b, c, x(v).view, f(r), y(r)), e, next)) }
+    theorem step<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Act(α), y: α → Undefined → Act(β), v: View, first: From(cx, a, b, v, code, λ _ => x), next: From(cx, b, c, x(v).view, f(x(v).value), y(x(v).value))): From(cx, a, c, v, code.bind(f), λ u => x.bind(λ r => y(r, u))) { then_from(cx := cx, a := a, b := b, c := c, code, f, x, y, v, first, λ r e => eq_subst_r(λ(r: α) => From(cx, b, c, x(v).view, f(r), y(r)), e, next)) }
 
-    theorem then_for<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Act(α), y: α → Undefined → Act(β), first: Follows(cx, a, b, code, |_| x), next: (r: α, v: View) → r == x(v).value → Follows(cx, b, c, f(r), y(r))): Follows(cx, a, c, Sem::bind(code, f), |u| Act::bind(x, |r| y(r, u))) { |v| then_from(cx := cx, a := a, b := b, c := c, code, f, x, y, v, first(v), |r, e| next(r, v, e, x(v).view)) }
+    theorem then_for<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Act(α), y: α → Undefined → Act(β), first: Follows(cx, a, b, code, λ _ => x), next: (r: α, v: View) → r = x(v).value → Follows(cx, b, c, f(r), y(r))): Follows(cx, a, c, code.bind(f), λ u => x.bind(λ r => y(r, u))) { λ v => then_from(cx := cx, a := a, b := b, c := c, code, f, x, y, v, first(v), λ r e => next(r, v, e, x(v).view)) }
 
     // A choice of the processor that makes no difference.
-    theorem shown<β>({ cx: Running }, { a, b: Bool }, d: Choice, f: Bool → Sem(β), y: Undefined → Act(β), v: View, each: (c: Bool) → From(cx, a, b, v, f(c), y)): From(cx, a, b, v, Sem::bind(Sem::shows(d), f), y) { |p, s, m, w, same, clean, met| |c| each(c, p, s, m, w, same, clean, met) }
+    theorem shown<β>({ cx: Running }, { a, b: Bool }, d: Choice, f: Bool → Sem(β), y: Undefined → Act(β), v: View, each: (c: Bool) → From(cx, a, b, v, f(c), y)): From(cx, a, b, v, Sem::shows(d).bind(f), y) { λ p s m w same clean met => λ c => each(c, p, s, m, w, same, clean, met) }
 
-    theorem then<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Act(α), y: α → Undefined → Act(β), first: Follows(cx, a, b, code, |_| x), next: (r: α) → Follows(cx, b, c, f(r), y(r))): Follows(cx, a, c, Sem::bind(code, f), |u| Act::bind(x, |r| y(r, u))) { then_for(cx := cx, a := a, b := b, c := c, code, f, x, y, first, |r, _, _| next(r)) }
+    theorem then<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Act(α), y: α → Undefined → Act(β), first: Follows(cx, a, b, code, λ _ => x), next: (r: α) → Follows(cx, b, c, f(r), y(r))): Follows(cx, a, c, code.bind(f), λ u => x.bind(λ r => y(r, u))) { then_for(cx := cx, a := a, b := b, c := c, code, f, x, y, first, λ r _ _ => next(r)) }
 
     // First code that may leave something undefined, then code whose outcome is known.
-    theorem then_known<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Undefined → Act(α), y: α → Act(β), first: Follows(cx, a, b, code, x), next: (r: α) → Follows(cx, b, c, f(r), |_| y(r))): Follows(cx, a, c, Sem::bind(code, f), |u| Act::bind(x(u), y)) {
-        |v, p, s, m, w, same, clean, met| Prog::runs_bind(|r| f(r.fst, cx.env, r.snd), code(cx.env, p), s, m, Prog::runs_mono(own := cx.own, |r, s', m', h| {
-            let g = h.snd;
-            let u = h.fst;
-            have needs: (_: Undefined) → Meets(cx.own, y(r.fst, x(u, v).view).needs) = |_| eq_subst_r(|a: α| Meets(cx.own, y(a, x(u, v).view).needs), g.value, each_append(x(u, v).needs, _, met(u)).snd);
-            Prog::runs_mono(own := cx.own, |z, s'', m'', k| (u, joined(x(u), |r, _| y(r), v, r.fst, g.value, k.fst, z, s'', m'', k.snd)), |e, s'', m'', k| k, f(r.fst, cx.env, r.snd), s', m', next(r.fst, x(u, v).view, r.snd, s', m', g.regs, g.mem, g.clean, needs))
-        }, |e, s', m', h| h, code(cx.env, p), s, m, first(v, p, s, m, w, same, clean, |u| each_append(x(u, v).needs, _, met(u)).fst)))
+    theorem then_known<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Undefined → Act(α), y: α → Act(β), first: Follows(cx, a, b, code, x), next: (r: α) → Follows(cx, b, c, f(r), λ _ => y(r))): Follows(cx, a, c, code.bind(f), λ u => x(u).bind(y)) {
+        λ v p s m w same clean met => Prog::runs_bind(λ r => f(r.fst, cx.env, r.snd), code(cx.env, p), s, m, Prog::runs_mono(own := cx.own, λ r s' m' h => {
+            let g := h.snd;
+            let u := h.fst;
+            have needs: (_: Undefined) → Meets(cx.own, y(r.fst, x(u, v).view).needs) := λ _ => eq_subst_r(λ(a: α) => Meets(cx.own, y(a, x(u, v).view).needs), g.value, each_append(x(u, v).needs, _, met(u)).snd);
+            Prog::runs_mono(own := cx.own, λ z s'' m'' k => (u, joined(x(u), λ r _ => y(r), v, r.fst, g.value, k.fst, z, s'', m'', k.snd)), λ e s'' m'' k => k, f(r.fst, cx.env, r.snd), s', m', next(r.fst, x(u, v).view, r.snd, s', m', g.regs, g.mem, g.clean, needs))
+        }, λ e s' m' h => h, code(cx.env, p), s, m, first(v, p, s, m, w, same, clean, λ u => each_append(x(u, v).needs, _, met(u)).fst)))
     }
 
     // Code that has not stored anything may be followed by code that needs less.
-    theorem later<α>({ cx: Running }, { a: Bool }, { code: Sem(α) }, { x: Undefined → Act(α) }, h: Follows(cx, a, false, code, x)): Follows(cx, a, true, code, x) { |v, p, s, m, w, same, clean, met| Prog::runs_mono(own := cx.own, |r, s', m', k| (k.fst, Good(value = k.snd.value, regs = k.snd.regs, mem = k.snd.mem, clean = |e| impossible_tf(e))), |e, s', m', k| k, code(cx.env, p), s, m, h(v, p, s, m, w, same, clean, met)) }
+    theorem later<α>({ cx: Running }, { a: Bool }, { code: Sem(α) }, { x: Undefined → Act(α) }, h: Follows(cx, a, false, code, x)): Follows(cx, a, true, code, x) { λ v p s m w same clean met => Prog::runs_mono(own := cx.own, λ r s' m' k => (k.fst, Good(value = k.snd.value, regs = k.snd.regs, mem = k.snd.mem, clean = λ e => impossible_tf(e))), λ e s' m' k => k, code(cx.env, p), s, m, h(v, p, s, m, w, same, clean, met)) }
 
     // Code whose tree depends on the registers is looked at for registers that are a user's.
-    theorem at_user<α>({ cx: Running }, { a, b: Bool }, code: Sem(α), x: Undefined → Act(α), h: (v: View, q, s: Regs, m: Bytewise) → Working(cx, v, Regs::asUser(q)) → SameBytes(m, v.mem) → (a == false → Clean(cx, s, m)) → Attains(cx, b, v, x, code(cx.env, Regs::asUser(q)), s, m)): Follows(cx, a, b, code, x) {
-        |v, p, s, m, w, same, clean| {
-            have at: (q: Regs) → p == q → Working(cx, v, q) → Attains(cx, b, v, x, code(cx.env, q), s, m) → Attains(cx, b, v, x, code(cx.env, p), s, m) = |q, e, _, h| eq_subst_r(|q: Regs| Attains(cx, b, v, x, code(cx.env, q), s, m), e, h);
-            have w': Working(cx, v, Regs::asUser(p)) = eq_subst_r(|q: Regs| Working(cx, v, q), w.regs.user.switches, w);
+    theorem at_user<α>({ cx: Running }, { a, b: Bool }, code: Sem(α), x: Undefined → Act(α), h: (v: View, q, s: Regs, m: Bytewise) → Working(cx, v, Regs::asUser(q)) → SameBytes(m, v.mem) → (a = false → Clean(cx, s, m)) → Attains(cx, b, v, x, code(cx.env, Regs::asUser(q)), s, m)): Follows(cx, a, b, code, x) {
+        λ v p s m w same clean => {
+            have at: (q: Regs) → p = q → Working(cx, v, q) → Attains(cx, b, v, x, code(cx.env, q), s, m) → Attains(cx, b, v, x, code(cx.env, p), s, m) := λ q e _ h => eq_subst_r(λ(q: Regs) => Attains(cx, b, v, x, code(cx.env, q), s, m), e, h);
+            have w': Working(cx, v, Regs::asUser(p)) := eq_subst_r(λ(q: Regs) => Working(cx, v, q), w.regs.user.switches, w);
             at(Regs::asUser(p), w.regs.user.switches, w', h(v, p, s, m, w', same, clean))
         }
     }

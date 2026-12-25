@@ -13,9 +13,9 @@ fn xor(a, b: Bool) → Bool { choose(a, neg(b), b) }
 
 fn equal(a, b: Bool) → Bool { choose(a, b, neg(b)) }
 
-fn tactic_same(n, m: Nat) → Bool { same(n, m) }
+fn tactic_same(n, m: ℕ) → Bool { same(n, m) }
 
-fn tactic_leb(n, m: Nat) → Bool { leb(n, m) }
+fn tactic_leb(n, m: ℕ) → Bool { leb(n, m) }
 
 fn unwrap<A>(o: Option<A>, fallback: A) → A {
     match o {
@@ -24,79 +24,79 @@ fn unwrap<A>(o: Option<A>, fallback: A) → A {
     }
 }
 
-fn tactic_len<A>(xs: List<A>) → Nat { len(xs) }
+fn tactic_len<A>(xs: List<A>) → ℕ { xs.len() }
 
 fn tactic_append<A>(xs, ys: List<A>) → List<A> {
     match xs {
-        Nil => ys,
-        Cons(h, t) with (ih) => Cons(h, ih)
+        [] => ys,
+        [h, ..t] with (ih) => [h, ..ih]
     }
 }
 
-fn tactic_nth<A>(xs: List<A>, i: Nat) → Option<A> { nth(xs, i) }
+fn tactic_nth<A>(xs: List<A>, i: ℕ) → Option<A> { xs.get(i) }
 
-fn tactic_drop<A>(xs: List<A>, i: Nat) → List<A> {
+fn tactic_drop<A>(xs: List<A>, i: ℕ) → List<A> {
     match xs generalizing (i) {
-        Nil => Nil,
-        Cons(x, t) with (ih) => match i {
-            Zero => Cons(x, t),
-            Succ(j) => ih(j)
+        [] => [],
+        [x, ..t] with (ih) => match i {
+            0 => [x, ..t],
+            j + 1 => ih(j)
         },
     }
 }
 
 fn tactic_last<A>(xs: List<A>) → Option<A> {
     match xs {
-        Nil => None,
-        Cons(x, t) with (ih) => Some(unwrap(ih, x)),
+        [] => None,
+        [x, ..t] with (ih) => Some(unwrap(ih, x)),
     }
 }
 
-fn tactic_map<A, B>(xs: List<A>, f: A → B) → List<B> { map(xs, f) }
+fn tactic_map<A, B>(xs: List<A>, f: A → B) → List<B> { xs.map(f) }
 
-fn tactic_filter<A>(xs: List<A>, p: A → Bool) → List<A> { filter(xs, p) }
+fn tactic_filter<A>(xs: List<A>, p: A → Bool) → List<A> { xs.filter(p) }
 
-fn tactic_find<A>(xs: List<A>, p: A → Bool) → Option<A> { find(xs, p) }
+fn tactic_find<A>(xs: List<A>, p: A → Bool) → Option<A> { xs.find(p) }
 
-fn tactic_member(xs: List<Nat>, k: Nat) → Bool { member(xs, k) }
+fn tactic_member(xs: List<ℕ>, k: ℕ) → Bool { member(xs, k) }
 
-fn tactic_count_from(i, n: Nat) → List<Nat> {
+fn tactic_count_from(i, n: ℕ) → List<ℕ> {
     match n generalizing (i) {
-        Zero => Nil,
-        Succ(k) with (ih) => Cons(i, ih(Succ(i))),
+        0 => [],
+        k + 1 with (ih) => [i, ..ih(Succ(i))],
     }
 }
 
 // Persistent maps as functions. Updating shadows one key without changing
 // the snapshots stored at lower decision levels.
-fn NatMap<A> → Sort { Nat → Option<A> }
+fn NatMap<A> → Sort { ℕ → Option<A> }
 
-fn vacant<A>(i: Nat) → Option<A> { None }
+fn vacant<A>(i: ℕ) → Option<A> { None }
 
-fn put<A>(m: NatMap<A>, k: Nat, x: A, i: Nat) → Option<A> { choose(same(i, k), Some(x), m(i)) }
+fn put<A>(m: NatMap<A>, k: ℕ, x: A, i: ℕ) → Option<A> { choose(same(i, k), Some(x), m(i)) }
 
-theorem tactic_same_self(n: Nat): same(n, n) == true {
+theorem tactic_same_self(n: ℕ): same(n, n) {
     match n {
-        Zero => Refl(),
-        Succ(k) with (ih) => ih
+        0 => Refl(),
+        k + 1 with (ih) => ih
     }
 }
 
-theorem tactic_cong<A, B>(f: A → B, x, y: A, h: x == y): f(x) == f(y) = map_eq(f, x, y, h);
+theorem tactic_cong<A, B>(f: A → B, x, y: A, h: x = y): f(x) = f(y) { map_eq(f, x, y, h) }
 
-theorem tactic_sym<A>(x, y: A, h: x == y): y == x = by rw(h);
+theorem tactic_sym<A>(x, y: A, h: x = y): y = x { by rw(h) }
 
-theorem tactic_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z {
+theorem tactic_trans<A>(x, y, z: A, h: x = y, g: y = z): x = z {
     rw(-g);
     h
 }
 
-fn minus(n, m: Nat) → Nat {
+fn minus(n, m: ℕ) → ℕ {
     match m generalizing (n) {
-        Zero => n,
-        Succ(k) with (ih) => match n {
-            Zero => 0,
-            Succ(j) => ih(j)
+        0 => n,
+        k + 1 with (ih) => match n {
+            0 => 0,
+            j + 1 => ih(j)
         },
     }
 }
@@ -104,91 +104,91 @@ fn minus(n, m: Nat) → Nat {
 // Eliminate incompatible Boolean constructors by transporting Unit.
 fn TacTruth(b: Bool) → Sort { Truth(b) }
 
-theorem tactic_impossible<A>(h: false == true): A { ElimEmpty(|e: Empty| A, J(|b: Bool, p: false == b| Truth(b) → Empty, |e: Empty| e, h)(Triv)) }
+theorem tactic_impossible<A>(h: false = true): A { ElimEmpty(λ(e: Empty) => A, J(λ(b: Bool, p: false = b) => Truth(b) → Empty, λ(e: Empty) => e, h)(Triv)) }
 
-theorem tactic_force_true(b: Bool): (b == false → Empty) → b == true {
+theorem tactic_force_true(b: Bool): (b = false → Empty) → b = true {
     match b {
-        false => |bad: false == false → Empty| ElimEmpty(|e: Empty| false == true, bad(Refl())),
-        true => |bad: true == false → Empty| Refl(),
+        false => λ(bad: false = false → Empty) => ElimEmpty(λ(e: Empty) => false = true, bad(Refl())),
+        true => λ(bad: true = false → Empty) => Refl(),
     }
 }
 
-theorem tactic_force_false(b: Bool): (b == true → Empty) → b == false {
+theorem tactic_force_false(b: Bool): (b = true → Empty) → b = false {
     match b {
-        false => |bad: false == true → Empty| Refl(),
-        true => |bad: true == true → Empty| ElimEmpty(|e: Empty| true == false, bad(Refl())),
+        false => λ(bad: false = true → Empty) => Refl(),
+        true => λ(bad: true = true → Empty) => ElimEmpty(λ(e: Empty) => true = false, bad(Refl())),
     }
 }
 
-theorem both_left(a, b: Bool): both(a, b) == true → a == true {
+theorem both_left(a, b: Bool): both(a, b) → a = true {
     match a {
-        false => |h: false == true| h,
-        true => |h: b == true| Refl(),
+        false => λ(h: false = true) => h,
+        true => λ(h: b = true) => Refl(),
     }
 }
 
-theorem both_right(a, b: Bool): both(a, b) == true → b == true {
+theorem both_right(a, b: Bool): both(a, b) → b = true {
     match a {
-        false => |h: false == true| impossible(h),
-        true => |h: b == true| h,
+        false => λ(h: false = true) => impossible(h),
+        true => λ(h: b = true) => h,
     }
 }
 
-theorem either_left(a, b: Bool): either(a, b) == false → a == false {
+theorem either_left(a, b: Bool): either(a, b) = false → a = false {
     match a {
-        false => |h: b == false| Refl(),
-        true => |h: true == false| h,
+        false => λ(h: b = false) => Refl(),
+        true => λ(h: true = false) => h,
     }
 }
 
-theorem either_right(a, b: Bool): either(a, b) == false → b == false {
+theorem either_right(a, b: Bool): either(a, b) = false → b = false {
     match a {
-        false => |h: b == false| h,
-        true => |h: true == false| impossible(h),
+        false => λ(h: b = false) => h,
+        true => λ(h: true = false) => impossible(h),
     }
 }
 
-theorem tactic_same_sound(i, k: Nat): same(i, k) == true → i == k {
+theorem tactic_same_sound(i, k: ℕ): same(i, k) → i = k {
     match i generalizing (k) {
-        Zero => match k {
-            Zero => |h: true == true| Refl(),
-            Succ(j) => |h: false == true| impossible(h),
+        0 => match k {
+            0 => λ(h: true = true) => Refl(),
+            j + 1 => λ(h: false = true) => impossible(h),
         },
-        Succ(n) with (ih) => match k {
-            Zero => |h: false == true| impossible(h),
-            Succ(j) => |h: same(n, j) == true| cong(|a: Nat| Succ(a), n, j, ih(j, h)),
+        n + 1 with (ih) => match k {
+            0 => λ(h: false = true) => impossible(h),
+            j + 1 => λ(h: same(n, j)) => cong(λ(a: ℕ) => Succ(a), n, j, ih(j, h)),
         },
     }
 }
 
-theorem equal_sound(a, b: Bool): equal(a, b) == true → a == b {
+theorem equal_sound(a, b: Bool): equal(a, b) → a = b {
     match a {
         false => match b {
-            false => |h: true == true| Refl(),
-            true => |h: false == true| h,
+            false => λ(h: true = true) => Refl(),
+            true => λ(h: false = true) => h,
         },
-        true => |h: b == true| h,
+        true => λ(h: b = true) => h,
     }
 }
 
 // A relation on keys and stored values is preserved by a valid write.
-fn Valid<A>(p: Nat → A → Sort, i: Nat, o: Option<A>) → Sort {
+fn Valid<A>(p: ℕ → A → Sort, i: ℕ, o: Option<A>) → Sort {
     match o {
         None => Unit,
         Some(x) => p(i, x)
     }
 }
 
-fn Invariant<A>(p: Nat → A → Sort, m: NatMap<A>) → Sort { (i: Nat) → Valid(p, i, m(i)) }
+fn Invariant<A>(p: ℕ → A → Sort, m: NatMap<A>) → Sort { (i: ℕ) → Valid(p, i, m(i)) }
 
-theorem put_case<A>(p: Nat → A → Sort, m: NatMap<A>, k: Nat, x: A, old: Invariant(p, m), ok: p(k, x), i: Nat, b: Bool): same(i, k) == b → Valid(p, i, choose(b, Some(x), m(i))) {
+theorem put_case<A>(p: ℕ → A → Sort, m: NatMap<A>, k: ℕ, x: A, old: Invariant(p, m), ok: p(k, x), i: ℕ, b: Bool): same(i, k) = b → Valid(p, i, choose(b, Some(x), m(i))) {
     match b {
-        false => |h: same(i, k) == false| old(i),
-        true => |h: same(i, k) == true| J(|j: Nat, e: k == j| p(j, x), ok, same_sound(i, k, h).symm),
+        false => λ(h: same(i, k) = false) => old(i),
+        true => λ(h: same(i, k)) => J(λ(j: ℕ, e: k = j) => p(j, x), ok, same_sound(i, k, h).symm),
     }
 }
 
-theorem put_ok<A>(p: Nat → A → Sort, m: NatMap<A>, k: Nat, x: A, old: Invariant(p, m), ok: p(k, x)): Invariant(p, put(m, k, x)) { |i: Nat| put_case(p, m, k, x, old, ok, i, same(i, k), Refl()) }
+theorem put_ok<A>(p: ℕ → A → Sort, m: NatMap<A>, k: ℕ, x: A, old: Invariant(p, m), ok: p(k, x)): Invariant(p, put(m, k, x)) { λ(i: ℕ) => put_case(p, m, k, x, old, ok, i, same(i, k), Refl()) }
 
 // Keep the engine API while sharing the implementations used by the tactics.
 fn engine_choose<A>(b: Bool, yes, no: A) → A { choose(b, yes, no) }
@@ -203,101 +203,101 @@ fn engine_xor(a, b: Bool) → Bool { xor(a, b) }
 
 fn engine_equal(a, b: Bool) → Bool { equal(a, b) }
 
-fn engine_same(n, m: Nat) → Bool { same(n, m) }
+fn engine_same(n, m: ℕ) → Bool { same(n, m) }
 
-fn engine_leb(n, m: Nat) → Bool { leb(n, m) }
+fn engine_leb(n, m: ℕ) → Bool { leb(n, m) }
 
 fn engine_unwrap<A>(o: Option<A>, fallback: A) → A { unwrap(o, fallback) }
 
-fn engine_len<A>(xs: List<A>) → Nat { len(xs) }
+fn engine_len<A>(xs: List<A>) → ℕ { xs.len() }
 
 fn engine_append<A>(xs, ys: List<A>) → List<A> { tactic_append(xs, ys) }
 
-fn engine_nth<A>(xs: List<A>, i: Nat) → Option<A> { nth(xs, i) }
+fn engine_nth<A>(xs: List<A>, i: ℕ) → Option<A> { xs.get(i) }
 
-fn engine_drop<A>(xs: List<A>, i: Nat) → List<A> { tactic_drop(xs, i) }
+fn engine_drop<A>(xs: List<A>, i: ℕ) → List<A> { tactic_drop(xs, i) }
 
 fn engine_last<A>(xs: List<A>) → Option<A> { tactic_last(xs) }
 
-fn engine_map<A, B>(xs: List<A>, f: A → B) → List<B> { map(xs, f) }
+fn engine_map<A, B>(xs: List<A>, f: A → B) → List<B> { xs.map(f) }
 
-fn engine_filter<A>(xs: List<A>, p: A → Bool) → List<A> { filter(xs, p) }
+fn engine_filter<A>(xs: List<A>, p: A → Bool) → List<A> { xs.filter(p) }
 
-fn engine_find<A>(xs: List<A>, p: A → Bool) → Option<A> { find(xs, p) }
+fn engine_find<A>(xs: List<A>, p: A → Bool) → Option<A> { xs.find(p) }
 
-fn engine_member(xs: List<Nat>, k: Nat) → Bool { member(xs, k) }
+fn engine_member(xs: List<ℕ>, k: ℕ) → Bool { member(xs, k) }
 
-fn engine_count_from(i, n: Nat) → List<Nat> { tactic_count_from(i, n) }
+fn engine_count_from(i, n: ℕ) → List<ℕ> { tactic_count_from(i, n) }
 
 fn EngineNatMap<A> → Sort { NatMap<A> }
 
-fn engine_vacant<A>(i: Nat) → Option<A> { vacant<A>(i) }
+fn engine_vacant<A>(i: ℕ) → Option<A> { vacant<A>(i) }
 
-fn engine_put<A>(m: NatMap<A>, k: Nat, x: A, i: Nat) → Option<A> { put(m, k, x, i) }
+fn engine_put<A>(m: NatMap<A>, k: ℕ, x: A, i: ℕ) → Option<A> { put(m, k, x, i) }
 
-theorem engine_same_self(n: Nat): same(n, n) == true {
+theorem engine_same_self(n: ℕ): same(n, n) {
     match n {
-        Zero => Refl(),
-        Succ(k) with (ih) => ih
+        0 => Refl(),
+        k + 1 with (ih) => ih
     }
 }
 
-theorem engine_cong<A, B>(f: A → B, x, y: A, h: x == y): f(x) == f(y) = by rw(h);
+theorem engine_cong<A, B>(f: A → B, x, y: A, h: x = y): f(x) = f(y) { by rw(h) }
 
-theorem engine_sym<A>(x, y: A, h: x == y): y == x = by rw(h);
+theorem engine_sym<A>(x, y: A, h: x = y): y = x { by rw(h) }
 
-theorem engine_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z {
+theorem engine_trans<A>(x, y, z: A, h: x = y, g: y = z): x = z {
     rw(-g);
     h
 }
 
-fn engine_minus(n, m: Nat) → Nat { minus(n, m) }
+fn engine_minus(n, m: ℕ) → ℕ { minus(n, m) }
 
 // Eliminate incompatible Boolean constructors by transporting Unit.
 fn EngineTruth(b: Bool) → Sort { Truth(b) }
 
-theorem engine_impossible<A>(h: false == true): A { ElimEmpty(|e: Empty| A, J(|b: Bool, p: false == b| Truth(b) → Empty, |e: Empty| e, h)(Triv)) }
+theorem engine_impossible<A>(h: false = true): A { ElimEmpty(λ(e: Empty) => A, J(λ(b: Bool, p: false = b) => Truth(b) → Empty, λ(e: Empty) => e, h)(Triv)) }
 
-theorem engine_force_true(b: Bool): (b == false → Empty) → b == true {
+theorem engine_force_true(b: Bool): (b = false → Empty) → b = true {
     match b {
-        false => |bad: false == false → Empty| ElimEmpty(|e: Empty| false == true, bad(Refl())),
-        true => |bad: true == false → Empty| Refl(),
+        false => λ(bad: false = false → Empty) => ElimEmpty(λ(e: Empty) => false = true, bad(Refl())),
+        true => λ(bad: true = false → Empty) => Refl(),
     }
 }
 
-theorem engine_force_false(b: Bool): (b == true → Empty) → b == false {
+theorem engine_force_false(b: Bool): (b = true → Empty) → b = false {
     match b {
-        false => |bad: false == true → Empty| Refl(),
-        true => |bad: true == true → Empty| ElimEmpty(|e: Empty| true == false, bad(Refl())),
+        false => λ(bad: false = true → Empty) => Refl(),
+        true => λ(bad: true = true → Empty) => ElimEmpty(λ(e: Empty) => true = false, bad(Refl())),
     }
 }
 
-theorem engine_same_sound(i, k: Nat): same(i, k) == true → i == k {
+theorem engine_same_sound(i, k: ℕ): same(i, k) → i = k {
     match i generalizing (k) {
-        Zero => match k {
-            Zero => |h: true == true| Refl(),
-            Succ(j) => |h: false == true| impossible(h),
+        0 => match k {
+            0 => λ(h: true = true) => Refl(),
+            j + 1 => λ(h: false = true) => impossible(h),
         },
-        Succ(n) with (ih) => match k {
-            Zero => |h: false == true| impossible(h),
-            Succ(j) => |h: same(n, j) == true| cong(|a: Nat| Succ(a), n, j, ih(j, h)),
+        n + 1 with (ih) => match k {
+            0 => λ(h: false = true) => impossible(h),
+            j + 1 => λ(h: same(n, j)) => cong(λ(a: ℕ) => Succ(a), n, j, ih(j, h)),
         },
     }
 }
 
 // A relation on keys and stored values is preserved by a valid write.
-fn EngineValid<A>(p: Nat → A → Sort, i: Nat, o: Option<A>) → Sort { Valid(p, i, o) }
+fn EngineValid<A>(p: ℕ → A → Sort, i: ℕ, o: Option<A>) → Sort { Valid(p, i, o) }
 
-fn EngineInvariant<A>(p: Nat → A → Sort, m: NatMap<A>) → Sort { Invariant(p, m) }
+fn EngineInvariant<A>(p: ℕ → A → Sort, m: NatMap<A>) → Sort { Invariant(p, m) }
 
-theorem engine_put_case<A>(p: Nat → A → Sort, m: NatMap<A>, k: Nat, x: A, old: Invariant(p, m), ok: p(k, x), i: Nat, b: Bool): same(i, k) == b → Valid(p, i, choose(b, Some(x), m(i))) {
+theorem engine_put_case<A>(p: ℕ → A → Sort, m: NatMap<A>, k: ℕ, x: A, old: Invariant(p, m), ok: p(k, x), i: ℕ, b: Bool): same(i, k) = b → Valid(p, i, choose(b, Some(x), m(i))) {
     match b {
-        false => |h: same(i, k) == false| old(i),
-        true => |h: same(i, k) == true| J(|j: Nat, e: k == j| p(j, x), ok, same_sound(i, k, h).symm),
+        false => λ(h: same(i, k) = false) => old(i),
+        true => λ(h: same(i, k)) => J(λ(j: ℕ, e: k = j) => p(j, x), ok, same_sound(i, k, h).symm),
     }
 }
 
-theorem engine_put_ok<A>(p: Nat → A → Sort, m: NatMap<A>, k: Nat, x: A, old: Invariant(p, m), ok: p(k, x)): Invariant(p, put(m, k, x)) { |i: Nat| put_case(p, m, k, x, old, ok, i, same(i, k), Refl()) }
+theorem engine_put_ok<A>(p: ℕ → A → Sort, m: NatMap<A>, k: ℕ, x: A, old: Invariant(p, m), ok: p(k, x)): Invariant(p, put(m, k, x)) { λ(i: ℕ) => put_case(p, m, k, x, old, ok, i, same(i, k), Refl()) }
 
 inductive Choice<P, Q> {
     Left(p: P),

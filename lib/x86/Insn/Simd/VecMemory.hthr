@@ -32,27 +32,29 @@ import x86::Std::Nat;
 import x86::Std::Sum;
 import x86::Syntax::Operand;
 import x86::Syntax::VecShape;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::filter, List::foldl, List::take };
 
 namespace VecMemory {
-    fn readMask(k: KReg) → Sem(Bits(64)) { Sem::pure(Table::get((<- Sem::regs).mask, k)) }
+    fn readMask(k: KReg) → Sem(Bits(64)) { Sem::pure((<- Sem::regs).mask.get(k)) }
 
-    fn writeMask(k: KReg, x: Bits(64)) → Sem(Unit) { Sem::modifyRegs(|r| r with { mask = Table::set(r.mask, k, x) }) }
+    fn writeMask(k: KReg, x: Bits(64)) → Sem(Unit) { Sem::modifyRegs(λ r => r with { mask = r.mask.set(k, x) }) }
 
-    fn activeAmong(lanes: List<Nat>, y: Masking) → Sem(List<Nat>) {
+    fn activeAmong(lanes: List<ℕ>, y: Masking) → Sem(List<ℕ>) {
         match y {
             none => Sem::pure(lanes),
-            merge(k) => { Sem::pure(List::filter(Bits::bit((<- readMask(Writemask::reg(k)))), lanes)) },
-            zero(k) => { Sem::pure(List::filter(Bits::bit((<- readMask(Writemask::reg(k)))), lanes)) }
+            merge(k) => { Sem::pure(List::filter((<- readMask(k.reg())).bit(), lanes)) },
+            zero(k) => { Sem::pure(List::filter((<- readMask(k.reg())).bit(), lanes)) }
         }
     }
 
-    fn activeLanes(s: VecShape::Shape) → Sem(List<Nat>) { activeAmong(Shape::lanes(s), s.masking) }
+    fn activeLanes(s: VecShape::Shape) → Sem(List<ℕ>) { activeAmong(Shape::lanes(s), s.masking) }
 
     // The active lanes of an operand of `n` bits, which may be narrower than the vector.
-    fn activeWithin(s: VecShape::Shape, n: Nat) → Sem(List<Nat>) { activeAmong(List::range(n / Size::bits(s.lane)), s.masking) }
+    fn activeWithin(s: VecShape::Shape, n: ℕ) → Sem(List<ℕ>) { activeAmong(List::range(n / s.lane.bits()), s.masking) }
 
     // Single lanes are exempt from alignment checking.
-    fn locateLane(lane: Size, seg: Seg, offset: Bits(64), kind: AccessKind) → Sem(Loc) { Access::locatePages((<- Access::linearAddress(seg, offset, Size::bytes(lane), kind)), Size::bytes(lane), kind) }
+    fn locateLane(lane: Size, seg: Seg, offset: Bits(64), kind: AccessKind) → Sem(Loc) { Access::locatePages((<- Access::linearAddress(seg, offset, lane.bytes(), kind)), lane.bytes(), kind) }
 
     // The same operand, with no part that wraps.
     fn unwrapped(a: Address) → Sem(Address) { Sem::pure(Address(seg = a.seg, origin = AddrOrigin::regs(None, None), disp = (<- ReadWrite::effectiveAddress(a)), addressSize = Size16Up::b64)) }
@@ -65,22 +67,22 @@ namespace VecMemory {
     // Whether a lane past the end of the address range usually wraps.
     fn laneWraps(a: Address) → Sem(Bool) { Sem::pure((beq(a.addressSize, Size16Up::b32) && (! Regs::in64BitMode((<- Sem::regs)))) || (<- Sem::quirk(Quirk::lanesWrap))) }
 
-    fn lanePiece(lane: Size, a: Address, kind: AccessKind, i: Nat) → Sem(Piece) { Sem::pure(Piece(offset = i * Size::bytes(lane), loc = (<- ReadWrite::locateWrapping((<- laneWraps(a)), a, i * Size::bytes(lane), Size::bytes(lane), kind)))) }
+    fn lanePiece(lane: Size, a: Address, kind: AccessKind, i: ℕ) → Sem(Piece) { Sem::pure(Piece(offset = i * lane.bytes(), loc = (<- ReadWrite::locateWrapping((<- laneWraps(a)), a, i * lane.bytes(), lane.bytes(), kind)))) }
 
     // Check one byte, anywhere in the given lanes.
-    fn probeAnyByte(lane: Size, a: Address, kind: AccessKind, lanes: List<Nat>) → Sem(Unit) {
+    fn probeAnyByte(lane: Size, a: Address, kind: AccessKind, lanes: List<ℕ>) → Sem(Unit) {
         Sem::whenShown(Choice::maskedFaultAnywhere, {
-            let bytes = List::flatMap(|i| List::range'(i * Size::bytes(lane), Size::bytes(lane)), lanes);
-            Sem::void(lanePiece(Size::b8, a, kind, (<- Sem::anyOf(List::headD(bytes, 0), List::drop(1, bytes)))))
+            let bytes := List::flatMap(λ i => List::range'(i * lane.bytes(), lane.bytes()), lanes);
+            lanePiece(Size::b8, a, kind, (<- Sem::anyOf(bytes.headD(0), List::drop(1, bytes)))).void()
         })
     }
 
     // A fault may report any byte that faults, before or after lower lanes are translated.
-    fn lanePieces(lane: Size, a: Address, kind: AccessKind, lanes: List<Nat>) → Sem(List<Piece>) {
-        <- Sem::whenShownIf(Choice::accessesReorder, blt(1, List::length(lanes)), probeAnyByte(lane, a, kind, lanes));
-        match (<- Sem::attempt(Sem::mapM(lanePiece(lane, a, kind), lanes))) {
+    fn lanePieces(lane: Size, a: Address, kind: AccessKind, lanes: List<ℕ>) → Sem(List<Piece>) {
+        <- Sem::whenShownIf(Choice::accessesReorder, blt(1, lanes.length()), probeAnyByte(lane, a, kind, lanes));
+        match (<- Sem::mapM(lanePiece(lane, a, kind), lanes).attempt()) {
             inr(pieces) => {
-                let order = if beq(kind, AccessKind::write) { Choice::storesReorder } else { Choice::loadsReorder };
+                let order := if beq(kind, AccessKind::write) { Choice::storesReorder } else { Choice::loadsReorder };
                 Sem::lift(Physical::unordered((<- Sem::cpu), Atomicity::lane, beq(kind, AccessKind::write), order, pieces))
             },
             inl(e) => {
@@ -91,43 +93,43 @@ namespace VecMemory {
     }
 
     // The two end bytes of the given lanes.
-    fn laneEnds(lane: Size, lanes: List<Nat>) → List<Nat> { append(List::map(|x| x * Size::bytes(lane), List::take(1, lanes)), List::map(|i| ((i + 1) * Size::bytes(lane)) - 1, List::take(1, List::reverse(lanes)))) }
+    fn laneEnds(lane: Size, lanes: List<ℕ>) → List<ℕ> { List::map(λ x => x * lane.bytes(), List::take(1, lanes)) ++ List::map(λ i => ((i + 1) * lane.bytes()) - 1, List::take(1, lanes.reverse())) }
 
     // Check the first and last byte of the lanes against the segment. One past the end of the address
     // range may be left until it is accessed.
-    fn checkLaneRange(lane: Size, a: Address, kind: AccessKind, lanes: List<Nat>) → Sem(Unit) {
-        Sem::whenShown(Choice::maskedRangeFirst, Sem::forM(|k| {
-            let beyond = bne((<- ReadWrite::overhang(a, k + 1)), 0);
-            if (<- Sem::usuallyIf(Choice::wrapFree, (<- laneWraps(a)), beyond)) { Sem::void(ReadWrite::linearPart(Address::plus(a, k), 0, 1, kind)) } else { Sem::unlessShownIf(Choice::wrapFree, beyond, Sem::void(ReadWrite::linearPart(a, k, 1, kind))) }
+    fn checkLaneRange(lane: Size, a: Address, kind: AccessKind, lanes: List<ℕ>) → Sem(Unit) {
+        Sem::whenShown(Choice::maskedRangeFirst, Sem::forM(λ k => {
+            let beyond := bne((<- ReadWrite::overhang(a, k + 1)), 0);
+            if (<- Sem::usuallyIf(Choice::wrapFree, (<- laneWraps(a)), beyond)) { ReadWrite::linearPart(a.plus(k), 0, 1, kind).void() } else { Sem::unlessShownIf(Choice::wrapFree, beyond, ReadWrite::linearPart(a, k, 1, kind).void()) }
         }, laneEnds(lane, lanes)))
     }
 
-    fn probeEnds(lane: Size, a: Address, lanes: List<Nat>) → Sem(Unit) {
+    fn probeEnds(lane: Size, a: Address, lanes: List<ℕ>) → Sem(Unit) {
         <- checkLaneRange(lane, a, AccessKind::write, lanes);
-        Sem::whenShown(Choice::maskedStoreProbesEnds, Sem::forM(|k| Sem::void(lanePiece(Size::b8, a, AccessKind::write, k)), laneEnds(lane, lanes)))
+        Sem::whenShown(Choice::maskedStoreProbesEnds, Sem::forM(λ k => lanePiece(Size::b8, a, AccessKind::write, k).void(), laneEnds(lane, lanes)))
     }
 
-    fn loadChecked(n: Nat, lane: Size, a: Address, lanes: List<Nat>) → Sem(Bits(n)) { Sem::lift(Physical::loadPieces(n, (<- lanePieces(lane, a, AccessKind::read, lanes)))) }
+    fn loadChecked(n: ℕ, lane: Size, a: Address, lanes: List<ℕ>) → Sem(Bits(n)) { Sem::lift(Physical::loadPieces(n, (<- lanePieces(lane, a, AccessKind::read, lanes)))) }
 
     // The given lanes of memory, and zero elsewhere. Each may be translated just before its load.
-    fn loadLanes(n: Nat, lane: Size, a: Address, lanes: List<Nat>) → Sem(Bits(n)) {
+    fn loadLanes(n: ℕ, lane: Size, a: Address, lanes: List<ℕ>) → Sem(Bits(n)) {
         <- checkLaneRange(lane, a, AccessKind::read, lanes);
-        if (<- Sem::showsIf(Choice::accessesReorder, blt(1, List::length(lanes)))) {
-            let values <- Sem::mapM(|i| loadChecked(n, lane, a, [i]), (<- Sem::lift(Prog::shuffle(Choice::maskedFaultAnywhere, lanes))));
-            Sem::pure(List::foldl(|a', b| a' | b, bv(0, n), values))
+        if (<- Sem::showsIf(Choice::accessesReorder, blt(1, lanes.length()))) {
+            let values <- Sem::mapM(λ i => loadChecked(n, lane, a, [i]), (<- Sem::lift(Prog::shuffle(Choice::maskedFaultAnywhere, lanes))));
+            Sem::pure(List::foldl(λ a' b => a' | b, bv(0, n), values))
         } else { loadChecked(n, lane, a, lanes) }
     }
 
-    fn storeChecked({ n: Nat }, kind: StoreKind, lane: Size, a: Address, x: Bits(n), lanes: List<Nat>) → Sem(Unit) { Sem::lift(Physical::storePieces(kind, x, (<- lanePieces(lane, a, AccessKind::write, lanes)))) }
+    fn storeChecked({ n: ℕ }, kind: StoreKind, lane: Size, a: Address, x: Bits(n), lanes: List<ℕ>) → Sem(Unit) { Sem::lift(Physical::storePieces(kind, x, (<- lanePieces(lane, a, AccessKind::write, lanes)))) }
 
     // Past the end of the address range, lanes may be checked and stored one at a time.
-    fn storeLanes({ n: Nat }, lane: Size, a: Address, lanes: List<Nat>, x: Bits(n)) → Sem(Unit) {
+    fn storeLanes({ n: ℕ }, lane: Size, a: Address, lanes: List<ℕ>, x: Bits(n)) → Sem(Unit) {
         <- probeEnds(lane, a, lanes);
         let singly <- if beq((<- ReadWrite::overhang(a, n / 8)), 0) { Sem::pure(false) } else { Sem::anyBool };
-        if singly { Sem::forM(|i| storeChecked(StoreKind::plain, lane, a, x, [i]), lanes) } else {
+        if singly { Sem::forM(λ i => storeChecked(StoreKind::plain, lane, a, x, [i]), lanes) } else {
             if (<- Sem::shows(Choice::partialStoreOnFault)) {
-                <- Sem::unlessShown(Choice::laterFaultFirst, Sem::void(lanePieces(lane, a, AccessKind::write, lanes)));
-                Sem::forM(|i| storeChecked(StoreKind::plain, lane, a, x, [i]), (<- Sem::lift(Prog::shuffle(Choice::storesReorder, lanes))))
+                <- Sem::unlessShown(Choice::laterFaultFirst, lanePieces(lane, a, AccessKind::write, lanes).void());
+                Sem::forM(λ i => storeChecked(StoreKind::plain, lane, a, x, [i]), (<- Sem::lift(Prog::shuffle(Choice::storesReorder, lanes))))
             } else { storeChecked(StoreKind::plain, lane, a, x, lanes) }
         }
     }
@@ -135,20 +137,20 @@ namespace VecMemory {
 
 namespace Address {
     // Half `i` of an operand of `n` bits.
-    fn half(a: Address, n, i: Nat) → Address { Address::plus(a, (n / 16) * i) }
+    fn half(a: Address, n, i: ℕ) → Address { a.plus((n / 16) * i) }
 }
 
 namespace VecMemory {
-    fn checkHalves(n: Nat, a: Address) → Sem(Unit) { Sem::forM(|i| Sem::void(ReadWrite::locateMem(Address::half(a, n, i), n / 16, AccessKind::write)), [0, 1]) }
+    fn checkHalves(n: ℕ, a: Address) → Sem(Unit) { Sem::forM(λ i => ReadWrite::locateMem(a.half(n, i), n / 16, AccessKind::write).void(), [0, 1]) }
 
     // Whether an operand of `n` bits is two accesses, each with its own address and checks.
-    fn inHalves(n: Nat, kind: AccessKind) → Sem(Bool) { Sem::showsIf(if beq(n, 512) && beq(kind, AccessKind::write) { Choice::wideStoreHalvesApart } else { Choice::upperHalfApart }, ble(256, n)) }
+    fn inHalves(n: ℕ, kind: AccessKind) → Sem(Bool) { Sem::showsIf(if beq(n, 512) && beq(kind, AccessKind::write) { Choice::wideStoreHalvesApart } else { Choice::upperHalfApart }, ble(256, n)) }
 
-    fn loadUnmasked(atomicity: Atomicity, n: Nat, a: Address) → Sem(Bits(n)) {
-        let half: Nat → Sem(Bits(n / 2)) = |i| ReadWrite::readWide(atomicity, n / 2, Address::half(a, n, i));
+    fn loadUnmasked(atomicity: Atomicity, n: ℕ, a: Address) → Sem(Bits(n)) {
+        let half: ℕ → Sem(Bits(n / 2)) := λ i => ReadWrite::readWide(atomicity, n / 2, a.half(n, i));
         if (<- inHalves(n, AccessKind::read)) {
             let pair <- Order::loadInTurn(Choice::partOrderFree, half(0), half(1));
-            Sem::pure(Bits::zext(n, BitVec::append(pair.snd, pair.fst)))
+            Sem::pure(Bits::zext(n, pair.snd.append(pair.fst)))
         } else { ReadWrite::readWide(atomicity, n, a) }
     }
 
@@ -160,32 +162,32 @@ namespace VecMemory {
         }
     }
 
-    fn storeUnmasked({ n: Nat }, atomicity: Atomicity, kind: StoreKind, a: Address, x: Bits(n)) → Sem(Unit) {
-        let half: Nat → Sem(Unit) = |i| ReadWrite::writeWide(atomicity, kind, Address::half(a, n, i), Bits::lane(x, n / 2, i));
+    fn storeUnmasked({ n: ℕ }, atomicity: Atomicity, kind: StoreKind, a: Address, x: Bits(n)) → Sem(Unit) {
+        let half: ℕ → Sem(Unit) := λ i => ReadWrite::writeWide(atomicity, kind, a.half(n, i), x.lane(n / 2, i));
         <- Sem::when(beq(n, 512) && mustAlign(atomicity), ReadWrite::checkAlignedWrap(a));
         if (<- inHalves(n, AccessKind::write)) {
             <- Sem::unlessShown(Choice::partOrderFree, checkHalves(n, a));
-            Sem::void(Sem::parUnder(Choice::storesReorder, half(0), half(1)))
+            Sem::parUnder(Choice::storesReorder, half(0), half(1)).void()
         } else { ReadWrite::writeWide(atomicity, kind, a, x) }
     }
 
-    fn succeeds<α>(m: Sem(α)) → Sem(Bool) { Sem::pure(Sum::isRight((<- Sem::attempt(m)))) }
+    fn succeeds<α>(m: Sem(α)) → Sem(Bool) { Sem::pure((<- m.attempt()).isRight()) }
 
     fn withoutAlignmentCheck<α>(m: Sem(α)) → Sem(α) {
-        let am = (<- Sem::regs).cr0.am;
-        <- Sem::modifyRegs(|r| r with { cr0 = r.cr0 with { am = false } });
+        let am := (<- Sem::regs).cr0.am;
+        <- Sem::modifyRegs(λ r => r with { cr0 = r.cr0 with { am = false } });
         let x <- m;
-        <- Sem::modifyRegs(|r| r with { cr0 = r.cr0 with { am = am } });
+        <- Sem::modifyRegs(λ r => r with { cr0 = r.cr0 with { am = am } });
         Sem::pure(x)
     }
 
     // Try the access without its mask, and drop any fault. A hit in the lower half ends the try.
     // Returns whether the operand was found in one piece.
-    fn tryWhole(watched: Sem(Bool), n: Nat, a: Address, kind: AccessKind) → Sem(Bool) {
+    fn tryWhole(watched: Sem(Bool), n: ℕ, a: Address, kind: AccessKind) → Sem(Bool) {
         let start <- ReadWrite::linearStart(a);
         if (<- inHalves(n, kind)) {
             let low <- succeeds(ReadWrite::locateMem(a, n / 16, kind));
-            <- Sem::when(low && beq((<- Breakpoint::rangeHits(start, n / 16, kind)), bv(0, 4)), Sem::void(succeeds(ReadWrite::locateMem(Address::plus(a, n / 16), n / 16, kind))));
+            <- Sem::when(low && beq((<- Breakpoint::rangeHits(start, n / 16, kind)), bv(0, 4)), succeeds(ReadWrite::locateMem(a.plus(n / 16), n / 16, kind)).void());
             Sem::pure(false)
         } else {
             let found <- succeeds(ReadWrite::locateMem(a, n / 8, kind));
@@ -195,15 +197,15 @@ namespace VecMemory {
     }
 
     // Either end of a masked operand, or of its lower half, may be translated, without a fault.
-    fn touchEnds(n: Nat, a: Address, kind: AccessKind) → Sem(Unit) { Sem::whenShown(Choice::unselectedLaneTranslated, Sem::forM(|i| Sem::maybe(Sem::void(Sem::attempt(lanePiece(Size::b8, a, kind, i)))), [0, (n / 16) - 1, (n / 8) - 1])) }
+    fn touchEnds(n: ℕ, a: Address, kind: AccessKind) → Sem(Unit) { Sem::whenShown(Choice::unselectedLaneTranslated, Sem::forM(λ i => lanePiece(Size::b8, a, kind, i).attempt().void().maybe(), [0, (n / 16) - 1, (n / 8) - 1])) }
 
     // A masked operand of `n` bits is also tried whole under `tried`.
-    fn touchUnder(tried: Choice, n: Nat, a: Address, kind: AccessKind) → Sem(Unit) {
-        <- Sem::whenShown(tried, Sem::void(tryWhole(Sem::shows(Choice::maskedMadeWhole), n, a, kind)));
+    fn touchUnder(tried: Choice, n: ℕ, a: Address, kind: AccessKind) → Sem(Unit) {
+        <- Sem::whenShown(tried, tryWhole(Sem::shows(Choice::maskedMadeWhole), n, a, kind).void());
         touchEnds(n, a, kind)
     }
 
-    fn touchMasked(n: Nat, a: Address, kind: AccessKind) → Sem(Unit) { touchUnder(Choice::maskedTriedWhole, n, a, kind) }
+    fn touchMasked(n: ℕ, a: Address, kind: AccessKind) → Sem(Unit) { touchUnder(Choice::maskedTriedWhole, n, a, kind) }
 
     fn checkElementRange(lane: Size, a: Address, z: Masking) → Sem(Unit) {
         match z {
@@ -213,57 +215,57 @@ namespace VecMemory {
     }
 
     // One element of memory copied to the given lanes.
-    fn loadBroadcast(n: Nat, lane: Size, a: Address, masking: Masking, v: List<Nat>) → Sem(Bits(n)) {
+    fn loadBroadcast(n: ℕ, lane: Size, a: Address, masking: Masking, v: List<ℕ>) → Sem(Bits(n)) {
         match v {
-            Nil => {
-                <- touchMasked(Size::bits(lane), a, AccessKind::read);
+            [] => {
+                <- touchMasked(lane.bits(), a, AccessKind::read);
                 Sem::pure(bv(0, n))
             },
-            Cons(i, rest) => {
+            [i, ..rest] => {
                 <- checkElementRange(lane, a, masking);
-                let loc <- ReadWrite::locateMem(a, Size::bytes(lane), AccessKind::read);
+                let loc <- ReadWrite::locateMem(a, lane.bytes(), AccessKind::read);
                 if (<- Sem::shows(Choice::repeatedLoads)) {
-                    let pieces = List::map(|j| Piece(offset = j * Size::bytes(lane), loc = loc), Cons(i, rest));
+                    let pieces := List::map(λ j => Piece(offset = j * lane.bytes(), loc = loc), [i, ..rest]);
                     let shuffled <- Sem::lift(Physical::unordered((<- Sem::cpu), Atomicity::ordinary, false, Choice::repeatedLoads, pieces));
                     Sem::lift(Physical::loadPieces(n, shuffled))
                 } else {
-                    let x <- Access::load(Size::bits(lane), loc);
-                    Sem::pure(Lanes::setLanes(bv(0, n), List::map(|j| (j, x), Cons(i, rest))))
+                    let x <- Access::load(lane.bits(), loc);
+                    Sem::pure(Lanes::setLanes(bv(0, n), List::map(λ j => (j, x), [i, ..rest])))
                 }
             }
         }
     }
 
     // A misaligned masked operand of `n` bits may fault if some lane is accessed.
-    fn checkMaskedAlignment(n: Nat, lane: Size, a: Address, kind: AccessKind, lanes: List<Nat>) → Sem(Unit) {
-        let checked = ble(n, 64) || (<- Sem::quirk(Quirk::maskedOperandAlignment));
-        let start = Bits::toNat((<- ReadWrite::linearStart(a)));
-        Sem::when(checked && Access::checksAlignment((<- Sem::regs)) && bne(start % (n / 8), 0) && (! List::isEmpty(lanes)), {
+    fn checkMaskedAlignment(n: ℕ, lane: Size, a: Address, kind: AccessKind, lanes: List<ℕ>) → Sem(Unit) {
+        let checked := ble(n, 64) || (<- Sem::quirk(Quirk::maskedOperandAlignment));
+        let start := (<- ReadWrite::linearStart(a)).toNat();
+        Sem::when(checked && Access::checksAlignment((<- Sem::regs)) && bne(start % (n / 8), 0) && (! lanes.isEmpty()), {
             <- checkLaneRange(lane, a, kind, lanes);
-            <- Sem::whenShown(Choice::firstLaneBeforeAlignment, Sem::void(ReadWrite::linearPart(a, List::headD(lanes, 0) * Size::bytes(lane), Size::bytes(lane), kind)));
-            Sem::whenShown(if beq(start % Size::bytes(lane), 0) { Choice::maskedWholeAligned } else { Choice::maskedAlignmentChecked }, Fault::alignmentFault)
+            <- Sem::whenShown(Choice::firstLaneBeforeAlignment, ReadWrite::linearPart(a, lanes.headD(0) * lane.bytes(), lane.bytes(), kind).void());
+            Sem::whenShown(if beq(start % lane.bytes(), 0) { Choice::maskedWholeAligned } else { Choice::maskedAlignmentChecked }, Fault::alignmentFault)
         })
     }
 
     // The active lanes of a masked memory operand of `n` bits.
-    fn maskedAccess(s: VecShape::Shape, n: Nat, a: Address, kind: AccessKind) → Sem(List<Nat>) {
+    fn maskedAccess(s: VecShape::Shape, n: ℕ, a: Address, kind: AccessKind) → Sem(List<ℕ>) {
         let lanes <- activeWithin(s, n);
         <- checkMaskedAlignment(n, s.lane, a, kind, lanes);
         Sem::pure(lanes)
     }
 
     // The choice under which a masked operand is tried whole.
-    fn triedUnder(n: Nat, a: Address, z: Atomicity) → Sem(Choice) {
+    fn triedUnder(n: ℕ, a: Address, z: Atomicity) → Sem(Choice) {
         match z {
             alignedMove => {
-                let aligned = beq(Bits::toNat((<- ReadWrite::linearStart(a))) % (n / 8), 0);
+                let aligned := beq((<- ReadWrite::linearStart(a)).toNat() % (n / 8), 0);
                 Sem::pure(if aligned { Choice::maskedTriedWhole } else { Choice::unselectedLaneTranslated })
             },
             _ => Sem::pure(Choice::maskedTriedWhole)
         }
     }
 
-    fn loadVec(s: VecShape::Shape, atomicity: Atomicity, n: Nat, a: Address) → Sem(Bits(n)) {
+    fn loadVec(s: VecShape::Shape, atomicity: Atomicity, n: ℕ, a: Address) → Sem(Bits(n)) {
         match s.masking {
             none => loadUnmasked(atomicity, n, a),
             _ => {
@@ -275,26 +277,26 @@ namespace VecMemory {
     }
 
     // Whether the upper half of a store wraps and both halves can be written.
-    fn halvesFound(tried: Choice, n: Nat, a: Address) → Sem(Bool) { if ! (<- Sem::showsIf(tried, ble(n / 16, (<- ReadWrite::overhang(a, n / 8))))) { Sem::pure(false) } else { if (<- inHalves(n, AccessKind::write)) { succeeds(checkHalves(n, a)) } else { Sem::pure(false) } } }
+    fn halvesFound(tried: Choice, n: ℕ, a: Address) → Sem(Bool) { if ! (<- Sem::showsIf(tried, ble(n / 16, (<- ReadWrite::overhang(a, n / 8))))) { Sem::pure(false) } else { if (<- inHalves(n, AccessKind::write)) { succeeds(checkHalves(n, a)) } else { Sem::pure(false) } } }
 
-    fn storeHalf({ n: Nat }, s: VecShape::Shape, a: Address, x: Bits(n), i: Nat) → Sem(Unit) {
-        let count = n / 2 / Size::bits(s.lane);
+    fn storeHalf({ n: ℕ }, s: VecShape::Shape, a: Address, x: Bits(n), i: ℕ) → Sem(Unit) {
+        let count := n / 2 / s.lane.bits();
         let lanes <- activeAmong(List::range'(count * i, count), s.masking);
-        let half <- unwrapped(Address::half(a, n, i));
-        storeLanes(s.lane, half, List::map(|y| y - (count * i), lanes), Bits::lane(x, n / 2, i))
+        let half <- unwrapped(a.half(n, i));
+        storeLanes(s.lane, half, List::map(λ y => y - (count * i), lanes), x.lane(n / 2, i))
     }
 
     // A 512-bit store of bytes may check its upper half again after it has stored the lower.
-    fn storeActive({ n: Nat }, lane: Size, a: Address, lanes: List<Nat>, x: Bits(n)) → Sem(Unit) {
+    fn storeActive({ n: ℕ }, lane: Size, a: Address, lanes: List<ℕ>, x: Bits(n)) → Sem(Unit) {
         if (<- Sem::showsIf(Choice::partialStoreOnFault, beq(n, 512) && beq(lane, Size::b8))) {
             <- probeEnds(lane, a, lanes);
-            <- Sem::void(lanePieces(lane, a, AccessKind::write, lanes));
-            <- storeChecked(StoreKind::plain, lane, a, x, List::filter(|x'| blt(x', 32), lanes));
-            storeLanes(lane, a, List::filter(|x'| ble(32, x'), lanes), x)
+            <- lanePieces(lane, a, AccessKind::write, lanes).void();
+            <- storeChecked(StoreKind::plain, lane, a, x, List::filter(λ x' => blt(x', 32), lanes));
+            storeLanes(lane, a, List::filter(λ x' => ble(32, x'), lanes), x)
         } else { storeLanes(lane, a, lanes, x) }
     }
 
-    fn storeVec({ n: Nat }, s: VecShape::Shape, atomicity: Atomicity, a: Address, x: Bits(n)) → Sem(Unit) {
+    fn storeVec({ n: ℕ }, s: VecShape::Shape, atomicity: Atomicity, a: Address, x: Bits(n)) → Sem(Unit) {
         match s.masking {
             none => storeUnmasked(atomicity, StoreKind::plain, a, x),
             _ => {

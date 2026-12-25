@@ -44,36 +44,36 @@ namespace Move {
     fn shortMov(sz: Size, y: TwoOperands(sz)) → List<Form> {
         match y {
             reg(low(_, r), mem(a)) => Form::onlyIf(beq(r, Gpr::rax), Form::op(0xA0, [When::noRex2], [Field::opSizeOrByte(sz), Field::moffs(a)])),
-            mem(a, reg(low(_, r))) => Form::onlyIf(beq(r, Gpr::rax), Form::op(0xA2, Nil, [Field::opSizeOrByte(sz), Field::moffs(a)])),
-            reg(r, imm(v)) => append(Form::onlyIf(beq(sz, Size::b8), Form::op(0xB0, Nil, [Field::opcodeReg(r), Field::unsigned(v)])), GeneralField::wide(|s| Form::op(0xB8, Nil, [Field::opSize(s), Field::opcodeReg(r), Field::unsigned(v)]), sz)),
-            _ => Nil
+            mem(a, reg(low(_, r))) => Form::onlyIf(beq(r, Gpr::rax), Form::op(0xA2, [], [Field::opSizeOrByte(sz), Field::moffs(a)])),
+            reg(r, imm(v)) => Form::onlyIf(beq(sz, Size::b8), Form::op(0xB0, [], [Field::opcodeReg(r), Field::unsigned(v)])) ++ GeneralField::wide(λ s => Form::op(0xB8, [], [Field::opSize(s), Field::opcodeReg(r), Field::unsigned(v)]), sz),
+            _ => []
         }
     }
 
     fn load(sz: Size, y: TwoOperands(sz)) → List<Form> {
         match y {
-            reg(dst, src) => Form::op(0x8A, Nil, [Field::opSizeOrByte(sz), Field::reg(dst), Field::rmSource(src)]),
-            mem(_, _) => Nil
+            reg(dst, src) => Form::op(0x8A, [], [Field::opSizeOrByte(sz), Field::reg(dst), Field::rmSource(src)]),
+            mem(_, _) => []
         }
     }
 
-    fn movrs(sz: Size, x: List<Operands>) → List<Form> { append(append(Form::op(0x0F388A, [When::only64, When::noRep, When::has(Feature::movrs)], x), Form::onlyIf(beq(sz, Size::b8), Form::map4(0x048A, [When::only64, When::noRep, When::w(WBit::w0), When::has(Feature::movrs)], x))), GeneralField::wide(|_| Form::map4(0x048A, [When::only64, When::noRep, When::has(Feature::movrs)], x), sz)) }
+    fn movrs(sz: Size, x: List<Operands>) → List<Form> { (Form::op(0x0F388A, [When::only64, When::noRep, When::has(Feature::movrs)], x) ++ Form::onlyIf(beq(sz, Size::b8), Form::map4(0x048A, [When::only64, When::noRep, When::w(WBit::w0), When::has(Feature::movrs)], x))) ++ GeneralField::wide(λ _ => Form::map4(0x048A, [When::only64, When::noRep, When::has(Feature::movrs)], x), sz) }
 
     // CBW, CWDE and CDQE.
     fn extendRax(sz: Size16Up, dst: Gpr, half: Size, u: RegMem(half)) → List<Form> {
         match u {
-            reg(low(_, src)) => Form::onlyIf(beq(half, Size32Down::size(GeneralField::halfOf(sz))) && beq(dst, Gpr::rax) && beq(src, Gpr::rax), Form::op(0x98, Nil, [Field::opSize(sz)])),
-            _ => Nil
+            reg(low(_, src)) => Form::onlyIf(beq(half, GeneralField::halfOf(sz).size()) && beq(dst, Gpr::rax) && beq(src, Gpr::rax), Form::op(0x98, [], [Field::opSize(sz)])),
+            _ => []
         }
     }
 
-    fn movsxd(x: List<Operands>) → List<Form> { append(Form::op(0x63, [When::only64, When::w(WBit::w0), When::register], x), Form::op(0x63, [When::intel, When::only64, When::w(WBit::w0), When::memory], x)) }
+    fn movsxd(x: List<Operands>) → List<Form> { Form::op(0x63, [When::only64, When::w(WBit::w0), When::register], x) ++ Form::op(0x63, [When::intel, When::only64, When::w(WBit::w0), When::memory], x) }
 
     // MOVSXD from 32 bits. From memory AMD reads 32 bits at every operand size.
     fn extendDouble(x: List<Operands>, sz: Size16Up) → List<Form> {
         match sz {
-            b16 => Form::op(0x63, [When::amd, When::only64, When::w(WBit::w0), When::memory], Cons(Field::opSize(Size16Up::b16), x)),
-            _ => append(append(Form::onlyIf(beq(sz, Size16Up::b64), Form::op(0x63, [When::only64, When::w(WBit::w1)], x)), Form::op(0x63, [When::amd, When::only64, When::w(WBit::w0), When::memory], Cons(Field::opSize(sz), x))), movsxd(Cons(Field::opSize(sz), x)))
+            b16 => Form::op(0x63, [When::amd, When::only64, When::w(WBit::w0), When::memory], [Field::opSize(Size16Up::b16), ..x]),
+            _ => (Form::onlyIf(beq(sz, Size16Up::b64), Form::op(0x63, [When::only64, When::w(WBit::w1)], x)) ++ Form::op(0x63, [When::amd, When::only64, When::w(WBit::w0), When::memory], [Field::opSize(sz), ..x])) ++ movsxd([Field::opSize(sz), ..x])
         }
     }
 
@@ -83,11 +83,11 @@ namespace Move {
     // MOVSX MOVSXD
     fn extend(sz: Size16Up, x: List<Operands>, z: Sign, u: Size32Down) → List<Form> {
         match (z, u) {
-            (unsigned, b8) => Form::op(0x0FB6, Nil, Cons(Field::opSize(sz), x)),
-            (unsigned, b16) => Form::op(0x0FB7, Nil, Cons(Field::opSize(sz), x)),
-            (unsigned, b32) => Nil,
-            (signed, b8) => Form::op(0x0FBE, Nil, Cons(Field::opSize(sz), x)),
-            (signed, b16) => append(Form::op(0x0FBF, Nil, Cons(Field::opSize(sz), x)), Form::onlyIf(beq(sz, b16), movsxd(Cons(Field::opSize(sz), x)))),
+            (unsigned, b8) => Form::op(0x0FB6, [], [Field::opSize(sz), ..x]),
+            (unsigned, b16) => Form::op(0x0FB7, [], [Field::opSize(sz), ..x]),
+            (unsigned, b32) => [],
+            (signed, b8) => Form::op(0x0FBE, [], [Field::opSize(sz), ..x]),
+            (signed, b16) => Form::op(0x0FBF, [], [Field::opSize(sz), ..x]) ++ Form::onlyIf(beq(sz, b16), movsxd([Field::opSize(sz), ..x])),
             (signed, b32) => extendDouble(x, sz)
         }
     }
@@ -96,34 +96,34 @@ namespace Move {
     fn ifGpr(forms: Gpr → List<Form>, { sz: Size }, y: RegMem(sz)) → List<Form> {
         match y {
             reg(low(_, r)) => forms(r),
-            _ => Nil
+            _ => []
         }
     }
 
-    fn promotedMove(c: Cond, sz: Size16Up, x: List<Operands>) → List<Form> { Form::promoted(0x0440, Nil, Cons(Field::cond(c), Cons(Field::opSize(sz), x))) }
+    fn promotedMove(c: Cond, sz: Size16Up, x: List<Operands>) → List<Form> { Form::promoted(0x0440, [], [Field::cond(c), Field::opSize(sz), ..x]) }
 
     // With each width of displacement, these pad from 1 to 9 bytes, or to 2 in 16-bit code.
-    fn nops(conditions: List<When>) → List<Form> { append(append(Form::op(0x90, conditions, Nil), Form::op(0x0F1F, conditions, [Field::memoryAt(AddrOrigin::regs(Some(Gpr::rax), None))])), Form::op(0x0F1F, conditions, [Field::memoryAt(AddrOrigin::regs(Some(Gpr::rax), Some(Index(reg = Gpr::rax, scale = Scale::x1))))])) }
+    fn nops(conditions: List<When>) → List<Form> { (Form::op(0x90, conditions, []) ++ Form::op(0x0F1F, conditions, [Field::memoryAt(AddrOrigin::regs(Some(Gpr::rax), None))])) ++ Form::op(0x0F1F, conditions, [Field::memoryAt(AddrOrigin::regs(Some(Gpr::rax), Some(Index(reg = Gpr::rax, scale = Scale::x1))))]) }
 
     // CWD CDQ CQO
     fn moveForms(x: Move) → List<Form> {
         match x {
-            mov(sz, x) => append(append(append(shortMov(sz, x), Form::op(0x88, Nil, [Field::opSizeOrByte(sz), Field::rmOperands(Field::regSource, x)])), load(sz, x)), Form::op(0xC6, [When::digit(0)], [Field::opSizeOrByte(sz), Field::rmOperands(Field::fullImm, x)])),
-            extend(signed, sz, dst, half, src) => append(extendRax(sz, dst, Size32Down::size(half), src), extend(sz, [Field::regGpr(dst), Field::rm(src)], Sign::signed, half)),
+            mov(sz, x) => ((shortMov(sz, x) ++ Form::op(0x88, [], [Field::opSizeOrByte(sz), Field::rmOperands(Field::regSource, x)])) ++ load(sz, x)) ++ Form::op(0xC6, [When::digit(0)], [Field::opSizeOrByte(sz), Field::rmOperands(Field::fullImm, x)]),
+            extend(signed, sz, dst, half, src) => extendRax(sz, dst, half.size(), src) ++ extend(sz, [Field::regGpr(dst), Field::rm(src)], Sign::signed, half),
             extend(unsigned, sz, dst, half, src) => extend(sz, [Field::regGpr(dst), Field::rm(src)], Sign::unsigned, half),
-            cwd(sz) => Form::op(0x99, Nil, [Field::opSize(sz)]),
+            cwd(sz) => Form::op(0x99, [], [Field::opSize(sz)]),
             movrs(sz, dst, src) => movrs(sz, [Field::opSizeOrByte(sz), Field::reg(dst), Field::mem(src)]),
-            movbeLoad(sz, dst, src) => append(append(Form::op(0x0F38F0, [When::noRep, When::has(Feature::movbe), When::memory], [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)]), Form::map4(0x0460, [When::noRep, When::has(Feature::movbe)], [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)])), ifGpr(|r| Form::map4(0x0461, [When::noRep, When::has(Feature::movbe)], [Field::opSize(sz), Field::regGpr(r), Field::rmGpr(dst)]), src)),
+            movbeLoad(sz, dst, src) => (Form::op(0x0F38F0, [When::noRep, When::has(Feature::movbe), When::memory], [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)]) ++ Form::map4(0x0460, [When::noRep, When::has(Feature::movbe)], [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)])) ++ ifGpr(λ r => Form::map4(0x0461, [When::noRep, When::has(Feature::movbe)], [Field::opSize(sz), Field::regGpr(r), Field::rmGpr(dst)]), src),
             movbeStore(sz, dst, src) => {
-                let parts: List<Operands> = [Field::opSize(sz), Field::regGpr(src), Field::mem(dst)];
-                append(Form::op(0x0F38F1, [When::noRep, When::has(Feature::movbe), When::memory], parts), Form::map4(0x0461, [When::noRep, When::has(Feature::movbe)], parts))
+                let parts: List<Operands> := [Field::opSize(sz), Field::regGpr(src), Field::mem(dst)];
+                Form::op(0x0F38F1, [When::noRep, When::has(Feature::movbe), When::memory], parts) ++ Form::map4(0x0461, [When::noRep, When::has(Feature::movbe)], parts)
             },
-            bswap(sz, dst) => Form::op(0x0FC8, Nil, [Field::opSize(sz), Field::opcodeGpr(dst)]),
-            xlat(s, asz) => Form::op(0xD7, Nil, [Field::dataSeg(s), Field::addressSize(asz)]),
-            lea(sz, dst, src) => Form::op(0x8D, Nil, [Field::opSize(sz), Field::regGpr(dst), Field::mem(src)]),
+            bswap(sz, dst) => Form::op(0x0FC8, [], [Field::opSize(sz), Field::opcodeGpr(dst)]),
+            xlat(s, asz) => Form::op(0xD7, [], [Field::dataSeg(s), Field::addressSize(asz)]),
+            lea(sz, dst, src) => Form::op(0x8D, [], [Field::opSize(sz), Field::regGpr(dst), Field::mem(src)]),
             cmovcc(c, sz, inPlace(dst), src) => Form::op(0x0F40, [When::has(Feature::cmov)], [Field::cond(c), Field::opSize(sz), Field::regGpr(dst), Field::rm(src)]),
             cmovcc(c, sz, into(dst, other), src) => promotedMove(c, sz, [Field::regGpr(other), Field::nd, Field::vvvvGpr(dst), Field::rm(src)]),
-            cfcmovcc(c, sz, toReg(dst, src)) => append(promotedMove(c, sz, [Field::regGpr(dst), Field::rm(src)]), ifGpr(|r| promotedMove(c, sz, [Field::regGpr(r), Field::nf, Field::rmGpr(dst)]), src)),
+            cfcmovcc(c, sz, toReg(dst, src)) => promotedMove(c, sz, [Field::regGpr(dst), Field::rm(src)]) ++ ifGpr(λ r => promotedMove(c, sz, [Field::regGpr(r), Field::nf, Field::rmGpr(dst)]), src),
             cfcmovcc(c, sz, toMem(dst, src)) => promotedMove(c, sz, [Field::regGpr(src), Field::nf, Field::mem(dst)]),
             cfcmovcc(c, sz, select(dst, other, src)) => promotedMove(c, sz, [Field::regGpr(other), Field::nd, Field::nf, Field::vvvvGpr(dst), Field::rm(src)]),
             movnti(sz, dst, src) => Form::op(0x0FC3, [When::mandatory(MandatoryPrefix::np), When::has(Feature::sse2)], [Field::opSize32or64(sz), Field::mem(dst), Field::regGpr(src)]),
@@ -131,8 +131,8 @@ namespace Move {
             movdir64b(dst, src) => Form::withApx(0x0F38F8, 0x04F8, [When::mandatory(MandatoryPrefix::p66), When::has(Feature::movdir64b)], [Field::regGpr(dst), Field::mem(src)]),
             enqcmd(enqcmd, dst, src) => Form::withApx(0x0F38F8, 0x04F8, [When::mandatory(MandatoryPrefix::pF2), When::memory, When::has(Feature::enqcmd)], [Field::regGpr(dst), Field::mem(src)]),
             enqcmd(enqcmds, dst, src) => Form::withApx(0x0F38F8, 0x04F8, [When::mandatory(MandatoryPrefix::pF3), When::memory, When::has(Feature::enqcmd)], [Field::regGpr(dst), Field::mem(src)]),
-            nop => append(nops(Nil), nops([When::mandatory(MandatoryPrefix::p66)])),
-            ud2 => Form::op(0x0F0B, Nil, Nil)
+            nop => nops([]) ++ nops([When::mandatory(MandatoryPrefix::p66)]),
+            ud2 => Form::op(0x0F0B, [], [])
         }
     }
 }

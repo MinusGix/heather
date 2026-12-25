@@ -21,49 +21,49 @@ namespace Native {
     namespace Owning {
         namespace InHeap {
             // The label and the values that it leaves with.
-            fn End → Sort(1) { Nat → List<Value> → Sort }
+            fn End → Sort(1) { ℕ → List<Value> → Sort }
 
-            struct Ends(D: Does(), c: Raw, t: Table<Value>, Q: End()) {
-                k: Nat,
+            struct Ends(D: Does, c: Raw, t: Table<Value>, Q: End) {
+                k: ℕ,
                 ys: List<Value>,
                 goes: Raw_goes(D, c)(t, k, ys),
                 is_: Q(k, ys)
             }
 
-            fn ends_as({ D: Does() }, { c: Raw }, { t: Table<Value> }, { P, Q: End() }, h: Ends(D, c, t, P), f: (k: Nat) → (ys: List<Value>) → P(k, ys) → Q(k, ys)) → Ends(D, c, t, Q) { Ends::mk(h.k, h.ys, h.goes, f(h.k, h.ys, h.is_)) }
+            fn ends_as({ D: Does }, { c: Raw }, { t: Table<Value> }, { P, Q: End }, h: Ends(D, c, t, P), f: (k: ℕ) → (ys: List<Value>) → P(k, ys) → Q(k, ys)) → Ends(D, c, t, Q) { Ends::mk(h.k, h.ys, h.goes, f(h.k, h.ys, h.is_)) }
 
-            fn ends_jump(D: Does(), { t: Table<Value> }, { Q: End() }, l: Nat, xs: List<Nat>, ys: List<Value>, there: vals_at(t, xs) == Some(ys), is_: Q(l, ys)) → Ends(D, Raw::jump(l, xs), t, Q) { Ends::mk(l, ys, (Refl(), there), is_) }
+            fn ends_jump(D: Does, { t: Table<Value> }, { Q: End }, l: ℕ, xs: List<ℕ>, ys: List<Value>, there: vals_at(t, xs) = Some(ys), is_: Q(l, ys)) → Ends(D, Raw::jump(l, xs), t, Q) { Ends::mk(l, ys, (Refl(), there), is_) }
 
-            fn ends_set(D: Does(), { t: Table<Value> }, { Q: End() }, o: Native::Op, xs: List<Nat>, { rest: Raw }, v: Vals(native::op::Native::takes(o)), there: vals_at(t, xs) == Some(listed(native::op::Native::takes(o))(v)), fine: native::op::Native::Fine(o)(v), then: Ends(D, rest, Table::push(t, Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(v))), Q)) → Ends(D, Raw::set(o, xs, rest), t, Q) { Ends::mk(then.k, then.ys, ⟨v, ((there, fine), then.goes)⟩, then.is_) }
+            fn ends_set(D: Does, { t: Table<Value> }, { Q: End }, o: Native::Op, xs: List<ℕ>, { rest: Raw }, v: Vals(native::op::Native::takes(o)), there: vals_at(t, xs) = Some(listed(native::op::Native::takes(o))(v)), fine: native::op::Native::Fine(o)(v), then: Ends(D, rest, t.push(Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(v))), Q)) → Ends(D, Raw::set(o, xs, rest), t, Q) { Ends::mk(then.k, then.ys, ⟨v, ((there, fine), then.goes)⟩, then.is_) }
 
             // It sees `true` or `false`, and one of the two is what goes on.
-            fn ends_yes(D: Does(), { t: Table<Value> }, { Q: End() }, c: Nat, { yes, no: Raw }, there: Table::get(t, c) == Some(bit_value(true)), then: Ends(D, yes, t, Q)) → Ends(D, Raw::branch(c, yes, no), t, Q) { Ends::mk(then.k, then.ys, ⟨true, (there, then.goes)⟩, then.is_) }
+            fn ends_yes(D: Does, { t: Table<Value> }, { Q: End }, c: ℕ, { yes, no: Raw }, there: t.get(c) = Some(bit_value(true)), then: Ends(D, yes, t, Q)) → Ends(D, Raw::branch(c, yes, no), t, Q) { Ends::mk(then.k, then.ys, ⟨true, (there, then.goes)⟩, then.is_) }
 
-            fn ends_no(D: Does(), { t: Table<Value> }, { Q: End() }, c: Nat, { yes, no: Raw }, there: Table::get(t, c) == Some(bit_value(false)), then: Ends(D, no, t, Q)) → Ends(D, Raw::branch(c, yes, no), t, Q) { Ends::mk(then.k, then.ys, ⟨false, (there, then.goes)⟩, then.is_) }
+            fn ends_no(D: Does, { t: Table<Value> }, { Q: End }, c: ℕ, { yes, no: Raw }, there: t.get(c) = Some(bit_value(false)), then: Ends(D, no, t, Q)) → Ends(D, Raw::branch(c, yes, no), t, Q) { Ends::mk(then.k, then.ys, ⟨false, (there, then.goes)⟩, then.is_) }
 
             // # One after another
             // Behind the label of a block comes `then`. To any other label it leaves for good.
-            fn Behind(D: Does(), then: Raw, t: Table<Value>, Q: End()) → End() {
-                |j, zs| match j {
-                    Zero => Ends(D, then, Table::push_all(zs)(t), Q),
-                    Succ(j) => Q(j, zs)
+            fn Behind(D: Does, then: Raw, t: Table<Value>, Q: End) → End {
+                λ j zs => match j {
+                    0 => Ends(D, then, Table::push_all(zs)(t), Q),
+                    j + 1 => Q(j, zs)
                 }
             }
 
-            fn joined_block(D: Does(), t: Table<Value>, Q: End(), us: List<Ty>, first, then: Raw, j: Nat, zs: List<Value>, goes: Raw_goes(D, first)(t, j, zs)) → Behind(D, then, t, Q)(j, zs) → Ends(D, Raw::block(us, first, then), t, Q) {
+            fn joined_block(D: Does, t: Table<Value>, Q: End, us: List<Ty>, first, then: Raw, j: ℕ, zs: List<Value>, goes: Raw_goes(D, first)(t, j, zs)) → Behind(D, then, t, Q)(j, zs) → Ends(D, Raw::block(us, first, then), t, Q) {
                 match j generalizing (goes) {
-                    Zero => |on| Ends::mk(on.k, on.ys, ⟨0, ⟨zs, (goes, on.goes)⟩⟩, on.is_),
-                    Succ(j) => |is_| Ends::mk(j, zs, ⟨Succ(j), ⟨zs, (goes, (Refl(), Refl()))⟩⟩, is_)
+                    0 => λ on => Ends::mk(on.k, on.ys, ⟨0, ⟨zs, (goes, on.goes)⟩⟩, on.is_),
+                    j + 1 => λ is_ => Ends::mk(j, zs, ⟨Succ(j), ⟨zs, (goes, (Refl(), Refl()))⟩⟩, is_)
                 }
             }
 
-            fn ends_block(D: Does(), { t: Table<Value> }, { Q: End() }, us: List<Ty>, { first, then: Raw }, h: Ends(D, first, t, Behind(D, then, t, Q))) → Ends(D, Raw::block(us, first, then), t, Q) { joined_block(D, t, Q, us, first, then, h.k, h.ys, h.goes)(h.is_) }
+            fn ends_block(D: Does, { t: Table<Value> }, { Q: End }, us: List<Ty>, { first, then: Raw }, h: Ends(D, first, t, Behind(D, then, t, Q))) → Ends(D, Raw::block(us, first, then), t, Q) { joined_block(D, t, Q, us, first, then, h.k, h.ys, h.goes)(h.is_) }
 
             // # A routine
-            fn ends_call(D: Does(), { t: Table<Value> }, { Q: End() }, f: Native::Routine, xs, to: List<Nat>, vs: List<Value>, there: vals_at(t, xs) == Some(vs), j, k: Nat, ys: List<Value>, does_: Does_so(D, f, vs, j, ys), way: nth(to, j) == Some(k), is_: Q(k, ys)) → Ends(D, Raw::call(f, xs, to), t, Q) { Ends::mk(k, ys, ⟨j, ⟨vs, ((there, way), does_)⟩⟩, is_) }
+            fn ends_call(D: Does, { t: Table<Value> }, { Q: End }, f: Native::Routine, xs, to: List<ℕ>, vs: List<Value>, there: vals_at(t, xs) = Some(vs), j, k: ℕ, ys: List<Value>, does_: Does_so(D, f, vs, j, ys), way: to.get(j) = Some(k), is_: Q(k, ys)) → Ends(D, Raw::call(f, xs, to), t, Q) { Ends::mk(k, ys, ⟨j, ⟨vs, ((there, way), does_)⟩⟩, is_) }
 
             // It returns in one way, and what it returns are the newest values in `then`.
-            fn ends_call_then(D: Does(), { t: Table<Value> }, { Q: End() }, f: Native::Routine, xs: List<Nat>, us: List<Ty>, { then: Raw }, vs, ys: List<Value>, there: vals_at(t, xs) == Some(vs), does_: Does_so(D, f, vs, 0, ys), on: Ends(D, then, Table::push_all(ys)(t), Q)) → Ends(D, call_then(f, xs, us, then), t, Q) { ends_block(D, us, ends_call(D, f, xs, [0], vs, there, 0, 0, ys, does_, Refl(), on)) }
+            fn ends_call_then(D: Does, { t: Table<Value> }, { Q: End }, f: Native::Routine, xs: List<ℕ>, us: List<Ty>, { then: Raw }, vs, ys: List<Value>, there: vals_at(t, xs) = Some(vs), does_: Does_so(D, f, vs, 0, ys), on: Ends(D, then, Table::push_all(ys)(t), Q)) → Ends(D, call_then(f, xs, us, then), t, Q) { ends_block(D, us, ends_call(D, f, xs, [0], vs, there, 0, 0, ys, does_, Refl(), on)) }
 
             // # A loop
             // The old loop, seen from a state: how it goes on from there. `Over(s)` says that this was the last round.
@@ -73,54 +73,54 @@ namespace Native {
             }
 
             // How a round of the new loop ends: there is another one and `on` is true of its values, or the loop is left.
-            fn A_round(on: List<Value> → Sort, Q: End()) → End() {
-                |j, zs| match j {
-                    Zero => on(zs),
-                    Succ(j) => Q(j, zs)
+            fn A_round(on: List<Value> → Sort, Q: End) → End {
+                λ j zs => match j {
+                    0 => on(zs),
+                    j + 1 => Q(j, zs)
                 }
             }
 
-            struct Rounds_end(D: Does(), body: Raw, t: Table<Value>, zs: List<Value>, Q: End()) {
-                r: Pair<Nat, List<Value>>,
-                rounds: Rounds::<List<Value>, Pair<Nat, List<Value>>>(One_round(Raw_goes(D, body), t), zs, r),
+            struct Rounds_end(D: Does, body: Raw, t: Table<Value>, zs: List<Value>, Q: End) {
+                r: ℕ × List<Value>,
+                rounds: Rounds::<List<Value>, ℕ × List<Value>>(One_round(Raw_goes(D, body), t), zs, r),
                 is_: Q(r.fst, r.snd)
             }
 
             // One round, and then the others if there are any.
-            fn one_more(D: Does(), body: Raw, t: Table<Value>, zs: List<Value>, On: List<Value> → Sort, Q: End(), rest: (ys: List<Value>) → On(ys) → Rounds_end(D, body, t, ys, Q), j: Nat, ys: List<Value>, goes: Raw_goes(D, body)(Table::push_all(zs)(t), j, ys)) → A_round(On, Q)(j, ys) → Rounds_end(D, body, t, zs, Q) {
+            fn one_more(D: Does, body: Raw, t: Table<Value>, zs: List<Value>, On: List<Value> → Sort, Q: End, rest: (ys: List<Value>) → On(ys) → Rounds_end(D, body, t, ys, Q), j: ℕ, ys: List<Value>, goes: Raw_goes(D, body)(Table::push_all(zs)(t), j, ys)) → A_round(On, Q)(j, ys) → Rounds_end(D, body, t, zs, Q) {
                 match j generalizing (goes) {
-                    Zero => |on| {
-                        let more = rest(ys, on);
+                    0 => λ on => {
+                        let more := rest(ys, on);
                         Rounds_end::mk(more.r, Rounds::next(zs, ys, more.r, goes, more.rounds), more.is_)
                     },
-                    Succ(j) => |is_| Rounds_end::mk((j, ys), Rounds::last(zs, (j, ys), goes), is_)
+                    j + 1 => λ is_ => Rounds_end::mk((j, ys), Rounds::last(zs, (j, ys), goes), is_)
                 }
             }
 
             // The new loop is in step with the old one: `Same(s, zs)`. Where the old one goes on, so does the new one, or it is left
             // for a reason `Q(s)`. A reason that is good in a later round is good from the start (`back`).
-            fn rounds_end<S>(D: Does(), body: Raw, t: Table<Value>, Next: S → S → Sort, Over: S → Sort, Same: S → List<Value> → Sort, Q: S → End(), back: (s, s2: S) → Next(s, s2) → (j: Nat) → (ys: List<Value>) → Q(s2, j, ys) → Q(s, j, ys),
-                on: (s, s2: S) → Next(s, s2) → (zs: List<Value>) → Same(s, zs) → Ends(D, body, Table::push_all(zs)(t), A_round(Same(s2), Q(s))), over: (s: S) → Over(s) → (zs: List<Value>) → Same(s, zs) → Ends(D, body, Table::push_all(zs)(t), A_round(|_| Empty, Q(s))), s: S, h: Comes_to_end(Next, Over, s)) → (zs: List<Value>) → Same(s, zs) → Rounds_end(D, body, t, zs, Q(s))
+            fn rounds_end<S>(D: Does, body: Raw, t: Table<Value>, Next: S → S → Sort, Over: S → Sort, Same: S → List<Value> → Sort, Q: S → End, back: (s, s2: S) → Next(s, s2) → (j: ℕ) → (ys: List<Value>) → Q(s2, j, ys) → Q(s, j, ys),
+                on: (s, s2: S) → Next(s, s2) → (zs: List<Value>) → Same(s, zs) → Ends(D, body, Table::push_all(zs)(t), A_round(Same(s2), Q(s))), over: (s: S) → Over(s) → (zs: List<Value>) → Same(s, zs) → Ends(D, body, Table::push_all(zs)(t), A_round(λ _ => Empty, Q(s))), s: S, h: Comes_to_end(Next, Over, s)) → (zs: List<Value>) → Same(s, zs) → Rounds_end(D, body, t, zs, Q(s))
             {
                 match h {
-                    last(s, last_) => |zs, same_| {
-                        let one = over(s, last_, zs, same_);
-                        one_more(D, body, t, zs, |_| Empty, Q(s), |_, no| false_elim(no), one.k, one.ys, one.goes)(one.is_)
+                    last(s, last_) => λ zs same_ => {
+                        let one := over(s, last_, zs, same_);
+                        one_more(D, body, t, zs, λ _ => Empty, Q(s), λ _ no => false_elim(no), one.k, one.ys, one.goes)(one.is_)
                     },
-                    next(s, s2, now, _) with (ih) => |zs, same_| {
-                        let one = on(s, s2, now, zs, same_);
-                        one_more(D, body, t, zs, Same(s2), Q(s), |ys, still| {
-                            let more = ih(ys, still);
+                    next(s, s2, now, _) with (ih) => λ zs same_ => {
+                        let one := on(s, s2, now, zs, same_);
+                        one_more(D, body, t, zs, Same(s2), Q(s), λ ys still => {
+                            let more := ih(ys, still);
                             Rounds_end::mk(more.r, more.rounds, back(s, s2, now, more.r.fst, more.r.snd, more.is_))
                         }, one.k, one.ys, one.goes)(one.is_)
                     }
                 }
             }
 
-            fn ends_loop(D: Does(), { t: Table<Value> }, { Q: End() }, us: List<Ty>, start_: List<Nat>, { body: Raw }, zs: List<Value>, there: vals_at(t, start_) == Some(zs), h: Rounds_end(D, body, t, zs, Q)) → Ends(D, Raw::repeat(us, start_, body), t, Q) { Ends::mk(h.r.fst, h.r.snd, ⟨zs, (there, h.rounds)⟩, h.is_) }
+            fn ends_loop(D: Does, { t: Table<Value> }, { Q: End }, us: List<Ty>, start_: List<ℕ>, { body: Raw }, zs: List<Value>, there: vals_at(t, start_) = Some(zs), h: Rounds_end(D, body, t, zs, Q)) → Ends(D, Raw::repeat(us, start_, body), t, Q) { Ends::mk(h.r.fst, h.r.snd, ⟨zs, (there, h.rounds)⟩, h.is_) }
 
             // The rounds of the compiler's language are such a loop, if it is left, and if it only gets to some round.
-            theorem old_rounds<S, R>(round: S → Or<S, R> → Sort, s: S, r: R, h: Rounds::<S, R>(round, s, r)): Comes_to_end::<S>(|s, s2| round(s, Inl(s2)), |s| round(s, Inr(r)), s) {
+            theorem old_rounds<S, R>(round: S → S ∨ R → Sort, s: S, r: R, h: Rounds::<S, R>(round, s, r)): Comes_to_end::<S>(λ s s2 => round(s, Inl(s2)), λ s => round(s, Inr(r)), s) {
                 match h {
                     last(s, r, h) => Comes_to_end::last(s, h),
                     next(s, s2, r, h, _) with (ih) => Comes_to_end::next(s, s2, h, ih)
@@ -129,8 +129,8 @@ namespace Native {
 
             theorem old_some_rounds<S>(Next: S → S → Sort, Over: S → Sort, s, v: S, h: Some_rounds::<S>(Next, s, v)): Over(v) → Comes_to_end::<S>(Next, Over, s) {
                 match h {
-                    none(s) => |over| Comes_to_end::last(s, over),
-                    more(s, s2, v, one, _) with (ih) => |over| Comes_to_end::next(s, s2, one, ih(over))
+                    none(s) => λ over => Comes_to_end::last(s, over),
+                    more(s, s2, v, one, _) with (ih) => λ over => Comes_to_end::next(s, s2, one, ih(over))
                 }
             }
         }

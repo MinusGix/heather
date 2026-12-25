@@ -22,9 +22,9 @@ import std::num;
 import std::num::facts;
 
 namespace Nat {
-    fn log2(n: ℕ) → ℕ { pred(width(n)) }
+    fn log2(n: ℕ) → ℕ { n.width().pred() }
 
-    fn log2_up(n: ℕ) → ℕ { width(pred(n)) }
+    fn log2_up(n: ℕ) → ℕ { n.pred().width() }
 
     // Powers of 2
     // -----------
@@ -59,14 +59,14 @@ namespace Nat {
     // What the logarithms are
     // -----------------------
 
-    theorem width_pos({ n: ℕ }): 0 < width(n) ↔ 0 < n {
+    theorem width_pos({ n: ℕ }): 0 < n.width() ↔ 0 < n {
         match n {
             0 => ⟨λ h => h, λ h => h⟩,
             m + 1 => ⟨λ _ => by omega, λ _ => by omega⟩,
         }
     }
 
-    theorem two_pow_width_le(n: ℕ): 2 ^ width(n) <= 2 * n + 1 {
+    theorem two_pow_width_le(n: ℕ): 2 ^ n.width() <= 2 * n + 1 {
         match n {
             0 => by omega,
             m + 1 => le_trans(_, _, _, pow_width_le(Succ(m), by omega), by omega),
@@ -74,7 +74,7 @@ namespace Nat {
     }
 
     // `n` has at most `k` binary digits if and only if it is below `2 ^ k`.
-    theorem width_le({ n, k: ℕ }): width(n) <= k ↔ n < 2 ^ k {
+    theorem width_le({ n, k: ℕ }): n.width() <= k ↔ n < 2 ^ k {
         ⟨λ few => {
             let below := lt_pow_width(n);
             let grown := two_pow_mono(few);
@@ -90,18 +90,18 @@ namespace Nat {
         }⟩
     }
 
-    theorem width_mono({ m, n: ℕ }, h: m <= n): width(m) <= width(n) {
-        have all: n < 2 ^ width(n) := width_le.mp(le_refl(_));
+    theorem width_mono({ m, n: ℕ }, h: m <= n): m.width() <= n.width() {
+        have all: n < 2 ^ n.width() := width_le.mp(le_refl(_));
         width_le.mpr(by omega)
     }
 
     // A number that is at most half as large has fewer digits.
-    theorem width_lt({ m, n: ℕ }, some: 0 < n, half: 2 * m <= n): width(m) < width(n) {
+    theorem width_lt({ m, n: ℕ }, some: 0 < n, half: 2 * m <= n): m.width() < n.width() {
         let digits := width_pos.mpr(some);
-        have whole: width(n) = Succ(pred(width(n))) := by omega;
+        have whole: n.width() = Succ(n.width().pred()) := by omega;
         let below := lt_pow_width(n);
-        rw(whole, two_pow_succ(pred(width(n)))) in below;
-        let fewer := width_le.mpr((by omega: m < 2 ^ pred(width(n))));
+        rw(whole, two_pow_succ(n.width().pred())) in below;
+        let fewer := width_le.mpr((by omega: m < 2 ^ n.width().pred()));
         by omega
     }
 
@@ -148,7 +148,7 @@ namespace Nat {
     theorem log2_lt({ n: ℕ }, pos: 0 < n): n.log2() < n { lt_of_lt_of_le(_, _, _, lt_two_pow(_), two_pow_log2_le(pos)) }
 
     theorem two_pow_log2_up_le(n: ℕ): 2 ^ n.log2_up() <= 2 * n + 1 {
-        have close: 2 ^ n.log2_up() <= 2 * pred(n) + 1 := two_pow_width_le(pred(n));
+        have close: 2 ^ n.log2_up() <= 2 * n.pred() + 1 := two_pow_width_le(n.pred());
         by omega
     }
 
@@ -196,7 +196,7 @@ namespace Nat {
         let double := two_pow_succ(k);
         let most := (log2_up_le(n := n, k := Succ(k))).mpr(by omega);
         have some: 0 < n.log2_up() := width_pos.mpr(by omega);
-        let j := pred(n.log2_up());
+        let j := n.log2_up().pred();
         let whole := (log2_up_le(n := n, k := Succ(j))).mp(by omega);
         let half := two_pow_succ(j);
         let least := (log2_up_le(n := (n + 1) / 2, k := j)).mpr(by omega);

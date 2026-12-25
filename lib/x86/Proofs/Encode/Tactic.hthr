@@ -22,42 +22,43 @@ import x86::Proofs::Laws;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Instr;
+import x86::Init::Basic::{ List::map };
 
 record Entry(fs: List<Form>, rows: List<Row>, o: Operands) {
-    eq: fs == Complete::entry(rows, o)
+    eq: fs = Complete::entry(rows, o)
 }
 
 namespace Tactic {
-    theorem plain(x: Pair::<Nat, Pair::<List<When>, List<Operands>>>): Entry(Form::op(x.fst, x.snd.fst, x.snd.snd), Sound::opRows(x.fst, x.snd.fst), Operands::join(x.snd.snd)) { Entry(eq = Refl()) }
+    theorem plain(x: ℕ × List<When> × List<Operands>): Entry(Form::op(x.fst, x.snd.fst, x.snd.snd), Sound::opRows(x.fst, x.snd.fst), Operands::join(x.snd.snd)) { Entry(eq = Refl()) }
 
-    theorem inMap4(x: Pair::<Nat, Pair::<List<When>, List<Operands>>>): Entry(Form::map4(x.fst, x.snd.fst, x.snd.snd), Sound::map4Rows(x.fst, x.snd.fst), Operands::join(x.snd.snd)) { Entry(eq = Refl()) }
+    theorem inMap4(x: ℕ × List<When> × List<Operands>): Entry(Form::map4(x.fst, x.snd.fst, x.snd.snd), Sound::map4Rows(x.fst, x.snd.fst), Operands::join(x.snd.snd)) { Entry(eq = Refl()) }
 
-    theorem vector_twice(f: Row → Form, g: Variant → Row, vs: List<Variant>): List::map(|v| f(g(v)), vs) == List::map(f, List::map(g, vs)) {
+    theorem vector_twice(f: Row → Form, g: Variant → Row, vs: List<Variant>): List::map(λ v => f(g(v)), vs) = List::map(f, List::map(g, vs)) {
         match vs {
-            Nil => Refl(),
-            Cons(v, vs) => by ground(vector_twice(f, g, vs), Form::vectorIf, Complete::entry, Sound::vectorRows, List::flatMap, List::flatten)
+            [] => Refl(),
+            [v, ..vs] => by ground(vector_twice(f, g, vs), Form::vectorIf, Complete::entry, Sound::vectorRows, List::flatMap, List::flatten)
         }
     }
 
-    theorem vector(x: Pair::<List<When>, Pair::<MandatoryPrefix, Pair::<Nat, Pair::<List<Encodings>, List<Operands>>>>>): Entry(Form::vectorIf(x.fst, x.snd.fst, x.snd.snd.fst, x.snd.snd.snd.fst, x.snd.snd.snd.snd), Sound::vectorRows(x.fst, x.snd.fst, x.snd.snd.fst, x.snd.snd.snd.fst), Operands::join(x.snd.snd.snd.snd)) { Entry(eq = vector_twice(_, _, List::flatMap(|e| e(x.snd.fst), x.snd.snd.snd.fst))) }
+    theorem vector(x: List<When> × MandatoryPrefix × ℕ × List<Encodings> × List<Operands>): Entry(Form::vectorIf(x.fst, x.snd.fst, x.snd.snd.fst, x.snd.snd.snd.fst, x.snd.snd.snd.snd), Sound::vectorRows(x.fst, x.snd.fst, x.snd.snd.fst, x.snd.snd.snd.fst), Operands::join(x.snd.snd.snd.snd)) { Entry(eq = vector_twice(_, _, List::flatMap(λ e => e(x.snd.fst), x.snd.snd.snd.fst))) }
 }
 
-fn Selected(E: Slots, rows: List<Row>, read: DecodeM(Instr)) → Sort { List::map(|r| List::map(Sound::select(E, |_| Nil, r), Slots::lows(E)), rows) == List::map(|r| List::map(|low| Sound::fill((r.snd.tuple, read), Sound::select(E, |_| Nil, r, low)), Slots::lows(E)), rows) }
+fn Selected(E: Slots, rows: List<Row>, read: DecodeM(Instr)) → Sort { List::map(λ r => List::map(Sound::select(E, λ _ => [], r), E.lows()), rows) = List::map(λ r => List::map(λ low => Sound::fill((r.snd.tuple, read), Sound::select(E, λ _ => [], r, low)), E.lows()), rows) }
 
 namespace Tactic {
-    theorem done({ E: Slots }, { fs: List<Form> }, { rows: List<Row> }, { o: Operands }, e: Entry(fs, rows, o), { w: Seen }, { first, count: Nat }, { us: List<Variant> }, p: Picks(w, first, count, us), k: Complete::covers(E, first, count, us, rows) == true): Done(w, E, fs, o) { by ground(e.eq, then = Done::entry(_, p, k)) }
+    theorem done({ E: Slots }, { fs: List<Form> }, { rows: List<Row> }, { o: Operands }, e: Entry(fs, rows, o), { w: Seen }, { first, count: ℕ }, { us: List<Variant> }, p: Picks(w, first, count, us), k: Complete::covers(E, first, count, us, rows)): Done(w, E, fs, o) { by ground(e.eq, then = Done::entry(_, p, k)) }
 
-    theorem good({ E: Slots }, { fs: List<Form> }, { rows: List<Row> }, { o: Operands }, e: Entry(fs, rows, o), { i: Instr }, { read: DecodeM(Instr) }, h: Puts<_>(E, read, i, o), s: Selected(E, rows, read), k: List::all(rows, Sound::calm(E)) == true, p: List::all(rows, |r| Sound::portable(E, r.snd, i)) == true): Good(i, fs) { by ground(e.eq, List::all, then = Good::entry(h, Selects(eq = s), k, p)) }
+    theorem good({ E: Slots }, { fs: List<Form> }, { rows: List<Row> }, { o: Operands }, e: Entry(fs, rows, o), { i: Instr }, { read: DecodeM(Instr) }, h: Puts<_>(E, read, i, o), s: Selected(E, rows, read), k: rows.all(Sound::calm(E)), p: rows.all(λ r => Sound::portable(E, r.snd, i))): Good(i, fs) { by ground(e.eq, List::all, then = Good::entry(h, Selects(eq = s), k, p)) }
 
-    theorem twin({ E: Slots }, { fs: List<Form> }, { rows: List<Row> }, { o: Operands }, e: Entry(fs, rows, o), { i: Instr }, { read: DecodeM(Instr) }, h: Puts<_>(E, read, i, o), s: Selected(E, rows, read), t: Twin<_>(E, read, o), k: List::all(rows, |r| Sound::calm(E, r) || Sound::relaxes(E, r)) == true, p: List::all(rows, |r| Sound::portable(E, r.snd, i)) == true): Good(i, fs) { by ground(e.eq, List::all, then = Good::twin(h, Selects(eq = s), t, k, p)) }
+    theorem twin({ E: Slots }, { fs: List<Form> }, { rows: List<Row> }, { o: Operands }, e: Entry(fs, rows, o), { i: Instr }, { read: DecodeM(Instr) }, h: Puts<_>(E, read, i, o), s: Selected(E, rows, read), t: Twin<_>(E, read, o), k: rows.all(λ r => Sound::calm(E, r) || Sound::relaxes(E, r)), p: rows.all(λ r => Sound::portable(E, r.snd, i))): Good(i, fs) { by ground(e.eq, List::all, then = Good::twin(h, Selects(eq = s), t, k, p)) }
 
-    theorem when<α>(inst d: DecidableEq<α>, inst d_law: LawfulEq<α>, { i: Instr }, { fs: List<Form> }, a, b: α, h: a == b → Good(i, fs)): Good(i, Form::onlyIf(beq(a, b), fs)) { Good::onlyIf(|e| h(Basics::eq_of_beq(a, b, e))) }
+    theorem when<α>(inst d: DecidableEq<α>, inst d_law: LawfulEq<α>, { i: Instr }, { fs: List<Form> }, a, b: α, h: a = b → Good(i, fs)): Good(i, Form::onlyIf(beq(a, b), fs)) { Good::onlyIf(λ e => h(Basics::eq_of_beq(a, b, e))) }
 
-    theorem added({ P: Line → Sort }, { l: Line }, { ls: List<Line> }, x: P(l), y: Every(P, ls)): Every(P, Cons(l, ls)) { Every::cons(x, y) }
+    theorem added({ P: Line → Sort }, { l: Line }, { ls: List<Line> }, x: P(l), y: Every(P, ls)): Every(P, [l, ..ls]) { Every::cons(x, y) }
 
-    theorem joined({ i: Instr }, { fs, gs: List<Form> }): Good(i, fs) → Good(i, gs) → Good(i, append(fs, gs)) { Good::append }
+    theorem joined({ i: Instr }, { fs, gs: List<Form> }): Good(i, fs) → Good(i, gs) → Good(i, fs ++ gs) { Good::append }
 
-    theorem cases<α, G>(a: α, h: (b: α) → a == b → G): G { h(a, Refl()) }
+    theorem cases<α, G>(a: α, h: (b: α) → a = b → G): G { h(a, Refl()) }
 
     theorem of({ i: Instr }, fs: List<Form>, h: Good(i, fs)): Good(i, fs) { h }
 }
@@ -65,5 +66,5 @@ namespace Tactic {
 fn Decodes(i: Instr) → Sort { Good(i, Encoder::forms(i)) }
 
 namespace Tactic {
-    theorem end<α>({ a: α }): Puts<_>(Nil, DecodeM::pure(a), a, Operands::blank) { Puts::pure(Refl()) }
+    theorem end<α>({ a: α }): Puts<_>([], DecodeM::pure(a), a, Operands::blank) { Puts::pure(Refl()) }
 }

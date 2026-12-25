@@ -6,34 +6,36 @@ import std::tactic::ground;
 import x86::Init::Basic;
 import x86::Proofs::Laws;
 import x86::Std::List;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Members {
     // The entries from `n` on.
-    fn from<A>(xs: List<A>, n: Nat) → List<A> {
+    fn from<A>(xs: List<A>, n: ℕ) → List<A> {
         match n {
-            Zero => xs,
-            Succ(m) => match xs {
-                Nil => Nil,
-                Cons(y, ys) => from(ys, m)
+            0 => xs,
+            m + 1 => match xs {
+                [] => [],
+                [y, ..ys] => from(ys, m)
             }
         }
     }
 
     // What `P` says of the entry at `n`.
-    fn At<A>(P: A → Sort, xs: List<A>, n: Nat) → Sort {
+    fn At<A>(P: A → Sort, xs: List<A>, n: ℕ) → Sort {
         match xs {
-            Nil => Unit,
-            Cons(y, ys) => match n {
-                Zero => P(y),
-                Succ(m) => At(P, ys, m)
+            [] => Unit,
+            [y, ..ys] => match n {
+                0 => P(y),
+                m + 1 => At(P, ys, m)
             }
         }
     }
 
     fn Parts<A>(x: A, xs: List<A>) → Sort {
         match xs {
-            Nil => Bottom,
-            Cons(y, ys) => Sum::<x == y, Member<_>(x, ys)>
+            [] => Bottom,
+            [y, ..ys] => Sum::<(x = y), Member<_>(x, ys)>
         }
     }
 
@@ -44,53 +46,53 @@ namespace Members {
         }
     }
 
-    theorem all<A>(p: A → Bool, { x: A }, { xs: List<A> }, m: Member<_>(x, xs), h: List::all(xs, p) == true): p(x) == true {
-        match xs generalizing (m, h) {
-            Nil => match parts(m) {},
-            Cons(y, ys) with (ih) => match parts(m) {
+    theorem all<A>(p: A → Bool, { x: A }, { xs: List<A> }, m: Member<_>(x, xs), h: xs.all(p)): p(x) {
+        match xs {
+            [] => match parts(m) {},
+            [y, ..ys] with (ih) => match parts(m) {
                 inl(e) => by ground(h, e, List::all),
                 inr(k) => ih(k, by ground(h, List::all))
             }
         }
     }
 
-    theorem any<A>(p: A → Bool, { x: A }, { xs: List<A> }, m: Member<_>(x, xs), h: p(x) == true): List::any(xs, p) == true {
-        match xs generalizing (m) {
-            Nil => match parts(m) {},
-            Cons(y, ys) with (ih) => match parts(m) {
+    theorem any<A>(p: A → Bool, { x: A }, { xs: List<A> }, m: Member<_>(x, xs), h: p(x)): xs.any(p) {
+        match xs {
+            [] => match parts(m) {},
+            [y, ..ys] with (ih) => match parts(m) {
                 inl(e) => by ground(h, e, List::any),
                 inr(k) => {
-                    let later = ih(k);
+                    let later := ih(k);
                     by ground(later, List::any)
                 }
             }
         }
     }
 
-    theorem contains<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, { x: A }, { xs: List<A> }, m: Member<_>(x, xs)): List::contains(xs, x) == true { any(|y| beq(x, y), m, l.same(x)) }
+    theorem contains<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, { x: A }, { xs: List<A> }, m: Member<_>(x, xs)): xs.contains(x) { any(λ y => beq(x, y), m, l.same(x)) }
 
-    theorem left<A>({ x: A }, { xs: List<A> }, ys: List<A>, m: Member<_>(x, xs)): Member<_>(x, append(xs, ys)) {
-        match xs generalizing (m) {
-            Nil => match parts(m) {},
-            Cons(y, zs) with (ih) => match parts(m) {
-                inl(e) => Path::carry(|y| Member<_>(x, Cons(y, append(zs, ys))), e, Member::head(_)),
+    theorem left<A>({ x: A }, { xs: List<A> }, ys: List<A>, m: Member<_>(x, xs)): Member<_>(x, xs ++ ys) {
+        match xs {
+            [] => match parts(m) {},
+            [y, ..zs] with (ih) => match parts(m) {
+                inl(e) => Path::carry(λ y => Member<_>(x, [y, ..zs ++ ys]), e, Member::head(_)),
                 inr(k) => Member::tail(_, _, ih(k))
             }
         }
     }
 
-    theorem right<A>({ x: A }, xs: List<A>, { ys: List<A> }, m: Member<_>(x, ys)): Member<_>(x, append(xs, ys)) {
+    theorem right<A>({ x: A }, xs: List<A>, { ys: List<A> }, m: Member<_>(x, ys)): Member<_>(x, xs ++ ys) {
         match xs {
-            Nil => m,
-            Cons(y, zs) with (ih) => Member::tail(_, _, ih)
+            [] => m,
+            [y, ..zs] with (ih) => Member::tail(_, _, ih)
         }
     }
 
-    theorem apart<A>({ x: A }, xs, ys: List<A>, m: Member<_>(x, append(xs, ys))): Sum::<Member<_>(x, xs), Member<_>(x, ys)> {
-        match xs generalizing (m) {
-            Nil => inr(m),
-            Cons(y, zs) with (ih) => match parts(m) {
-                inl(e) => inl(Path::carry(|y| Member<_>(x, Cons(y, zs)), e, Member::head(_))),
+    theorem apart<A>({ x: A }, xs, ys: List<A>, m: Member<_>(x, xs ++ ys)): Sum::<Member<_>(x, xs), Member<_>(x, ys)> {
+        match xs {
+            [] => inr(m),
+            [y, ..zs] with (ih) => match parts(m) {
+                inl(e) => inl(Path::carry(λ y => Member<_>(x, [y, ..zs]), e, Member::head(_))),
                 inr(k) => match ih(k) {
                     inl(a) => inl(Member::tail(_, _, a)),
                     inr(a) => inr(a)
@@ -100,60 +102,60 @@ namespace Members {
     }
 
     theorem map<A, B>(f: A → B, { x: A }, { xs: List<A> }, m: Member<_>(x, xs)): Member<_>(f(x), List::map(f, xs)) {
-        match xs generalizing (m) {
-            Nil => match parts(m) {},
-            Cons(y, ys) with (ih) => match parts(m) {
-                inl(e) => Path::carry(|y| Member<_>(f(x), Cons(f(y), List::map(f, ys))), e, Member::head(_)),
+        match xs {
+            [] => match parts(m) {},
+            [y, ..ys] with (ih) => match parts(m) {
+                inl(e) => Path::carry(λ y => Member<_>(f(x), [f(y), ..List::map(f, ys)]), e, Member::head(_)),
                 inr(k) => Member::tail(_, _, ih(k))
             }
         }
     }
 
     theorem flat<A, B>(g: A → List<B>, y: B, { x: A }, { xs: List<A> }, z: Member<_>(x, xs), m: Member<_>(y, g(x))): Member<_>(y, List::flatMap(g, xs)) {
-        match xs generalizing (z) {
-            Nil => match parts(z) {},
-            Cons(w, ws) with (ih) => match parts(z) {
-                inl(e) => left(List::flatMap(g, ws), Path::carry(|w| Member<_>(y, g(w)), e, m)),
+        match xs {
+            [] => match parts(z) {},
+            [w, ..ws] with (ih) => match parts(z) {
+                inl(e) => left(List::flatMap(g, ws), Path::carry(λ w => Member<_>(y, g(w)), e, m)),
                 inr(k) => right(g(w), ih(k))
             }
         }
     }
 
-    theorem same_maps<A, B>(f, g: A → B, { x: A }, { xs: List<A> }, m: Member<_>(x, xs), h: List::map(f, xs) == List::map(g, xs)): f(x) == g(x) {
-        match xs generalizing (m, h) {
-            Nil => match parts(m) {},
-            Cons(y, ys) with (ih) => match parts(m) {
+    theorem same_maps<A, B>(f, g: A → B, { x: A }, { xs: List<A> }, m: Member<_>(x, xs), h: List::map(f, xs) = List::map(g, xs)): f(x) = g(x) {
+        match xs {
+            [] => match parts(m) {},
+            [y, ..ys] with (ih) => match parts(m) {
                 inl(e) => by ground(h, e, List::map),
                 inr(k) => ih(k, by ground(h, List::map))
             }
         }
     }
 
-    fn split(b: Bool, { C: Sort }, yes: b == true → C, no: b == false → C) → C {
+    fn split(b: Bool, { C: Sort }, yes: b = true → C, no: b = false → C) → C {
         match b generalizing (yes, no) {
             true => yes(Refl()),
             false => no(Refl())
         }
     }
 
-    theorem filter<A>(p: A → Bool, { x: A }, { xs: List<A> }, m: Member<_>(x, xs), h: p(x) == true): Member<_>(x, List::filter(p, xs)) {
-        match xs generalizing (m) {
-            Nil => match parts(m) {},
-            Cons(y, ys) with (ih) => match parts(m) {
+    theorem filter<A>(p: A → Bool, { x: A }, { xs: List<A> }, m: Member<_>(x, xs), h: p(x)): Member<_>(x, List::filter(p, xs)) {
+        match xs {
+            [] => match parts(m) {},
+            [y, ..ys] with (ih) => match parts(m) {
                 inl(e) => by ground(-e, h, List::filter, then = Member::head(_)),
-                inr(k) => split(p(y), |s| by ground(s, List::filter, then = Member::tail(_, _, ih(k))), |s| by ground(s, List::filter, then = ih(k)))
+                inr(k) => split(p(y), λ s => by ground(s, List::filter, then = Member::tail(_, _, ih(k))), λ s => by ground(s, List::filter, then = ih(k)))
             }
         }
     }
 
     // Where in the list it is.
-    theorem position<A>({ x: A }, { xs: List<A> }, m: Member<_>(x, xs)): Sigma(|k: Nat| List::get_opt(xs, k) == Some(x)) {
-        match xs generalizing (m) {
-            Nil => match parts(m) {},
-            Cons(y, ys) with (ih) => match parts(m) {
+    theorem position<A>({ x: A }, { xs: List<A> }, m: Member<_>(x, xs)): Sigma(λ(k: ℕ) => xs.get_opt(k) = Some(x)) {
+        match xs {
+            [] => match parts(m) {},
+            [y, ..ys] with (ih) => match parts(m) {
                 inl(e) => (0, by ground(e, List::get_opt)),
                 inr(k) => {
-                    let r = ih(k);
+                    let r := ih(k);
                     (Succ(r.fst), r.snd)
                 }
             }

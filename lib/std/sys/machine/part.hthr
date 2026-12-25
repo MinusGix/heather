@@ -3,16 +3,16 @@ import self::path;
 
 // Restriction of a byte window commutes with equality, even when the
 // underlying byte strings are too short to reach its upper bound.
-theorem part_width(a, b: Nat, h: a <= b): a + index_sub(b, a) == b {
+theorem part_width(a, b: ℕ, h: a <= b): a + index_sub(b, a) = b {
     let e := le_add(a, b, h);
-    Eq::trans(cong_fn(|n: Nat| a + index_sub(n, a), e), cong_fn(|n: Nat| a + n, window_width(a, sub(b, a))).trans(e))
+    Eq::trans(cong_fn(λ(n: ℕ) => a + index_sub(n, a), e), cong_fn(λ(n: ℕ) => a + n, window_width(a, sub(b, a))).trans(e))
 }
 
-theorem part_room(a, b, c, d, k, m, n: Nat, x: a + k == c, y: c + m == d, z: a + n == b, h: d <= b): k + m <= n { by omega }
+theorem part_room(a, b, c, d, k, m, n: ℕ, x: a + k = c, y: c + m = d, z: a + n = b, h: d <= b): k + m <= n { by omega }
 
-theorem part_enough(k, m, n, r: Nat, h: k + m <= n, e: k + r == n): m <= r { by omega }
+theorem part_enough(k, m, n, r: ℕ, h: k + m <= n, e: k + r = n): m <= r { by omega }
 
-theorem part_cut<A>(xs: List<A>, a, b, c, d: Nat, lo: a <= c, mid: c <= d, hi: d <= b): take(drop(window(xs, a, b), index_sub(c, a)), index_sub(d, c)) == window(xs, c, d) {
+theorem part_cut<A>(xs: List<A>, a, b, c, d: ℕ, lo: a <= c, mid: c <= d, hi: d <= b): xs.window(a, b).drop(index_sub(c, a)).take(index_sub(d, c)) = xs.window(c, d) {
     let k := index_sub(c, a);
     let n := index_sub(b, a);
     let m := index_sub(d, c);
@@ -22,115 +22,115 @@ theorem part_cut<A>(xs: List<A>, a, b, c, d: Nat, lo: a <= c, mid: c <= d, hi: d
     let bound: k + m <= n := part_room(a, b, c, d, k, m, n, x, y, z, hi);
     let room := part_width(k, n, le_of_add_le(k, m, n, bound));
     let enough: m <= index_sub(n, k) := part_enough(k, m, n, index_sub(n, k), bound, room);
-    let tail := drop(drop(xs, a), k);
-    cong_fn(|ys: List<A>| take(ys, m), drop_take(drop(xs, a), n, k)).trans(take_take(tail, index_sub(n, k), m, enough).trans(cong_fn(|ys: List<A>| take(ys, m), drop_drop(xs, a, k).trans(cong_fn(|i: Nat| drop(xs, i), x)))))
+    let tail := xs.drop(a).drop(k);
+    cong_fn(λ(ys: List<A>) => ys.take(m), drop_take(xs.drop(a), n, k)).trans(take_take(tail, index_sub(n, k), m, enough).trans(cong_fn(λ(ys: List<A>) => ys.take(m), drop_drop(xs, a, k).trans(cong_fn(λ(i: ℕ) => xs.drop(i), x)))))
 }
 
-theorem part_sub<A>(xs, ys: List<A>, a, b, c, d: Nat, e: window(xs, a, b) == window(ys, a, b), lo: a <= c, mid: c <= d, hi: d <= b): window(xs, c, d) == window(ys, c, d) { part_cut(xs, a, b, c, d, lo, mid, hi).symm.trans(cong_fn(|zs: List<A>| take(drop(zs, index_sub(c, a)), index_sub(d, c)), e).trans(part_cut(ys, a, b, c, d, lo, mid, hi))) }
+theorem part_sub<A>(xs, ys: List<A>, a, b, c, d: ℕ, e: xs.window(a, b) = ys.window(a, b), lo: a <= c, mid: c <= d, hi: d <= b): xs.window(c, d) = ys.window(c, d) { part_cut(xs, a, b, c, d, lo, mid, hi).symm.trans(cong_fn(λ(zs: List<A>) => zs.drop(index_sub(c, a)).take(index_sub(d, c)), e).trans(part_cut(ys, a, b, c, d, lo, mid, hi))) }
 
-theorem part_read<A>(s: Stored<A>, xs, ys: List<BitVec(8)>, at: Nat, h: window(xs, at, at + s.layout.size) == window(ys, at, at + s.layout.size)): Stored::get(s, xs, at) == Stored::get(s, ys, at) { eq_subst_r(|i: Nat| s.read(take(drop(xs, at), i)) == s.read(take(drop(ys, at), i)), window_width(at, s.layout.size), cong_fn(s.read, h)) }
+theorem part_read<A>(s: Stored<A>, xs, ys: List<BitVec(8)>, at: ℕ, h: xs.window(at, at + s.layout.size) = ys.window(at, at + s.layout.size)): s.get(xs, at) = s.get(ys, at) { eq_subst_r(λ(i: ℕ) => s.read(xs.drop(at).take(i)) = s.read(ys.drop(at).take(i)), window_width(at, s.layout.size), cong_fn(s.read, h)) }
 
 // A part names a field or array element in a stored whole. Its offset
 // and codec determine the bytes to read. The frame law recovers the
 // updated whole when only those bytes can have changed.
 struct Part<A, B>(whole: Stored<A>) {
-    offset: Nat,
+    offset: ℕ,
     codec: Stored<B>,
     of: A → B,
     with: A → B → A,
     within: offset + codec.layout.size <= whole.layout.size,
-    reads: (bytes: List<BitVec(8)>) → (at: Nat) → Stored::get(codec, bytes, at + offset) == of(Stored::get(whole, bytes, at)),
-    frames: (bytes, changed: List<BitVec(8)>) → (at: Nat) → window(changed, at, at + offset) == window(bytes, at, at + offset) → window(changed, at + offset + codec.layout.size, at + whole.layout.size) == window(bytes, at + offset + codec.layout.size, at + whole.layout.size) → Stored::get(whole, changed, at) == with (Stored::get(whole, bytes, at), Stored::get(codec, changed, at + offset)),
+    reads: (bytes: List<BitVec(8)>) → (at: ℕ) → codec.get(bytes, at + offset) = of(whole.get(bytes, at)),
+    frames: (bytes, changed: List<BitVec(8)>) → (at: ℕ) → changed.window(at, at + offset) = bytes.window(at, at + offset) → changed.window(at + offset + codec.layout.size, at + whole.layout.size) = bytes.window(at + offset + codec.layout.size, at + whole.layout.size) → whole.get(changed, at) = with (whole.get(bytes, at), codec.get(changed, at + offset)),
 }
 
-fn Part::place<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole)) → Nat { p.offset }
+fn Part::place<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole)) → ℕ { p.offset }
 
 fn Part::stores<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole)) → Stored<B> { p.codec }
 
-fn Part::all<A>(s: Stored<A>) → Part<A, A>(s) { Part::mk(0, s, λ a => a, λ _ a => a, le_refl(s.layout.size), λ bytes at => cong_fn(Stored::get(s, bytes), plus_zero_right(at)), λ bytes changed at before after => cong_fn(Stored::get(s, changed), plus_zero_right(at))) }
+fn Part::all<A>(s: Stored<A>) → Part<A, A>(s) { Part::mk(0, s, λ a => a, λ _ a => a, le_refl(s.layout.size), λ bytes at => cong_fn(s.get(bytes), plus_zero_right(at)), λ bytes changed at before after => cong_fn(s.get(changed), plus_zero_right(at))) }
 
-theorem part_advance(at, i, n, j: Nat, h: i + n <= j): at + i + n <= at + j { by omega }
+theorem part_advance(at, i, n, j: ℕ, h: i + n <= j): at + i + n <= at + j { by omega }
 
-theorem part_start(at, n, j: Nat, h: n <= j): at + 0 + n <= at + j { by omega }
+theorem part_start(at, n, j: ℕ, h: n <= j): at + 0 + n <= at + j { by omega }
 
-theorem part_fits(at, i, n, j, k: Nat, h: i + n <= j, f: at + j <= k): at + i + n <= k { by omega }
+theorem part_fits(at, i, n, j, k: ℕ, h: i + n <= j, f: at + j <= k): at + i + n <= k { by omega }
 
-fn Part::fst<A, B>(s: Stored<A>, t: Stored<B>) → Part<Pair<A, B>, A>(Stored::then(s, t)) {
-    Part::mk(0, s, λ p => p.fst, λ p a => (a, p.snd), Layout::extend_first_inside(s.layout, t.layout), λ bytes at => cong_fn(Stored::get(s, bytes), plus_zero_right(at)).trans(Stored::get_then_fst(s, t, bytes, at).symm), λ bytes changed at before after => {
-        let off := Layout::offset_of(s.layout, t.layout);
+fn Part::fst<A, B>(s: Stored<A>, t: Stored<B>) → Part<A × B, A>(s.then(t)) {
+    Part::mk(0, s, λ p => p.fst, λ p a => (a, p.snd), Layout::extend_first_inside(s.layout, t.layout), λ bytes at => cong_fn(s.get(bytes), plus_zero_right(at)).trans(Stored::get_then_fst(s, t, bytes, at).symm), λ bytes changed at before after => {
+        let off := s.layout.offset_of(t.layout);
         let room := Layout::offset_of_ge(s.layout, t.layout);
         let second := part_sub(changed, bytes, at + 0 + s.layout.size, at + (off + t.layout.size), at + off, at + off + t.layout.size, after, part_start(at, s.layout.size, off, room), le_add_l(at + off, t.layout.size), part_advance(at, off, t.layout.size, off + t.layout.size, le_refl(off + t.layout.size)));
-        Stored::get_then(s, t, changed, at).trans(binary(|a: A, b: B| (a, b), Stored::get(s, changed, at), Stored::get(s, changed, at + 0), Stored::get(t, changed, at + off), Stored::get(Stored::then(s, t), bytes, at).snd, cong_fn(Stored::get(s, changed), plus_zero_right(at)), part_read(t, changed, bytes, at + off, second).trans(Stored::get_then_snd(s, t, bytes, at).symm)))
+        Stored::get_then(s, t, changed, at).trans(binary(λ(a: A, b: B) => (a, b), s.get(changed, at), s.get(changed, at + 0), t.get(changed, at + off), s.then(t).get(bytes, at).snd, cong_fn(s.get(changed), plus_zero_right(at)), part_read(t, changed, bytes, at + off, second).trans(Stored::get_then_snd(s, t, bytes, at).symm)))
     })
 }
 
-fn Part::snd<A, B>(s: Stored<A>, t: Stored<B>) → Part<Pair<A, B>, B>(Stored::then(s, t)) {
-    Part::mk(Layout::offset_of(s.layout, t.layout), t, λ p => p.snd, λ p b => (p.fst, b), le_refl(Layout::offset_of(s.layout, t.layout) + t.layout.size), λ bytes at => Stored::get_then_snd(s, t, bytes, at), λ bytes changed at before after => {
-        let off := Layout::offset_of(s.layout, t.layout);
+fn Part::snd<A, B>(s: Stored<A>, t: Stored<B>) → Part<A × B, B>(s.then(t)) {
+    Part::mk(s.layout.offset_of(t.layout), t, λ p => p.snd, λ p b => (p.fst, b), le_refl(s.layout.offset_of(t.layout) + t.layout.size), λ bytes at => Stored::get_then_snd(s, t, bytes, at), λ bytes changed at before after => {
+        let off := s.layout.offset_of(t.layout);
         let first := part_sub(changed, bytes, at, at + off, at, at + s.layout.size, before, le_refl(at), le_add_l(at, s.layout.size), add_le_mono_l(at, s.layout.size, off, Layout::offset_of_ge(s.layout, t.layout)));
-        Stored::get_then(s, t, changed, at).trans(cong_fn(|a: A| (a, Stored::get(t, changed, at + off)), part_read(s, changed, bytes, at, first).trans(Stored::get_then_fst(s, t, bytes, at).symm)))
+        Stored::get_then(s, t, changed, at).trans(cong_fn(λ(a: A) => (a, t.get(changed, at + off)), part_read(s, changed, bytes, at, first).trans(Stored::get_then_fst(s, t, bytes, at).symm)))
     })
 }
 
-fn Part::padded<A>(s: Stored<A>) → Part<A, A>(Stored::padded(s)) { Part::mk(0, s, λ a => a, λ _ a => a, Layout::stride_ge(s.layout), λ bytes at => cong_fn(Stored::get(s, bytes), plus_zero_right(at)).trans(Stored::get_padded(s, bytes, at).symm), λ bytes changed at before after => Eq::trans(Stored::get_padded(s, changed, at), cong_fn(Stored::get(s, changed), plus_zero_right(at)))) }
+fn Part::padded<A>(s: Stored<A>) → Part<A, A>(s.padded()) { Part::mk(0, s, λ a => a, λ _ a => a, Layout::stride_ge(s.layout), λ bytes at => cong_fn(s.get(bytes), plus_zero_right(at)).trans(Stored::get_padded(s, bytes, at).symm), λ bytes changed at before after => Eq::trans(Stored::get_padded(s, changed, at), cong_fn(s.get(changed), plus_zero_right(at)))) }
 
-fn Part::mapped<A, B>(s: Stored<A>, to: A → B, from: B → A, back: (b: B) → to(from(b)) == b, forth: (a: A) → from(to(a)) == a) → Part<B, A>(Stored::map(s, to, from, back)) { Part::mk(0, s, from, λ _ a => to(a), le_refl(s.layout.size), λ bytes at => cong_fn(Stored::get(s, bytes), plus_zero_right(at)).trans(forth(Stored::get(s, bytes, at)).symm), λ bytes changed at before after => cong_fn(|n: Nat| to(Stored::get(s, changed, n)), plus_zero_right(at))) }
+fn Part::mapped<A, B>(s: Stored<A>, to: A → B, from: B → A, back: (b: B) → to(from(b)) = b, forth: (a: A) → from(to(a)) = a) → Part<B, A>(s.map(to, from, back)) { Part::mk(0, s, from, λ _ a => to(a), le_refl(s.layout.size), λ bytes at => cong_fn(s.get(bytes), plus_zero_right(at)).trans(forth(s.get(bytes, at)).symm), λ bytes changed at before after => cong_fn(λ(n: ℕ) => to(s.get(changed, n)), plus_zero_right(at))) }
 
 // Restrict the two unchanged byte windows first to the outer part, then
 // to its inner part. Reassociate the address once at the boundary.
-theorem part_nested(i, j, n, p, w: Nat, h: j + n <= p, k: i + p <= w): i + j + n <= w { by omega }
+theorem part_nested(i, j, n, p, w: ℕ, h: j + n <= p, k: i + p <= w): i + j + n <= w { by omega }
 
-theorem part_frames<A, B, C>({ whole: Stored<A> }, p: Part<A, B>(whole), q: Part<B, C>(p.codec), bytes, changed: List<BitVec(8)>, at, pos: Nat, site: at + p.offset + q.offset == pos): window(changed, at, pos) == window(bytes, at, pos) → window(changed, pos + q.codec.layout.size, at + whole.layout.size) == window(bytes, pos + q.codec.layout.size, at + whole.layout.size) → Stored::get(whole, changed, at) == p.with (Stored::get(whole, bytes, at), q.with (p.of(Stored::get(whole, bytes, at)), Stored::get(q.codec, changed, pos))) {
+theorem part_frames<A, B, C>({ whole: Stored<A> }, p: Part<A, B>(whole), q: Part<B, C>(p.codec), bytes, changed: List<BitVec(8)>, at, pos: ℕ, site: at + p.offset + q.offset = pos): changed.window(at, pos) = bytes.window(at, pos) → changed.window(pos + q.codec.layout.size, at + whole.layout.size) = bytes.window(pos + q.codec.layout.size, at + whole.layout.size) → whole.get(changed, at) = p.with (whole.get(bytes, at), q.with (p.of(whole.get(bytes, at)), q.codec.get(changed, pos))) {
     λ before after => {
         rw(-site) in before;
         rw(-site) in after;
         rw(-site);
-        have part: ∀ c, d: ℕ, at <= c → c <= d → d <= at + p.offset + q.offset → window(changed, c, d) = window(bytes, c, d) := λ c d lo mid hi => part_sub(changed, bytes, _, _, c, d, before, lo, mid, hi);
-        have rest: ∀ c, d: ℕ, at + p.offset + q.offset + q.codec.layout.size <= c → c <= d → d <= at + whole.layout.size → window(changed, c, d) = window(bytes, c, d) := λ c d lo mid hi => part_sub(changed, bytes, _, _, c, d, after, lo, mid, hi);
+        have part: ∀ c, d: ℕ, at <= c → c <= d → d <= at + p.offset + q.offset → changed.window(c, d) = bytes.window(c, d) := λ c d lo mid hi => part_sub(changed, bytes, _, _, c, d, before, lo, mid, hi);
+        have rest: ∀ c, d: ℕ, at + p.offset + q.offset + q.codec.layout.size <= c → c <= d → d <= at + whole.layout.size → changed.window(c, d) = bytes.window(c, d) := λ c d lo mid hi => part_sub(changed, bytes, _, _, c, d, after, lo, mid, hi);
         have ⟨in_p, in_q⟩ := (⟨p.within, q.within⟩: p.offset + p.codec.layout.size <= whole.layout.size ∧ q.offset + q.codec.layout.size <= p.codec.layout.size);
         rw(p.frames(bytes, changed, at, part(_, _, by omega, by omega, by omega), rest(_, _, by omega, by omega, by omega)), q.frames(bytes, changed, at + p.offset, part(_, _, by omega, by omega, by omega), rest(_, _, by omega, by omega, by omega)), p.reads(bytes, at));
         Refl()
     }
 }
 
-fn Part::then<A, B, C>({ whole: Stored<A> }, p: Part<A, B>(whole), q: Part<B, C>(p.codec)) → Part<A, C>(whole) { Part::mk(p.offset + q.offset, q.codec, λ a => q.of(p.of(a)), λ a c => p.with (a, q.with (p.of(a), c)), part_nested(p.offset, q.offset, q.codec.layout.size, p.codec.layout.size, whole.layout.size, q.within, p.within), λ bytes at => Eq::trans(cong_fn(Stored::get(q.codec, bytes), add_assoc(at, p.offset, q.offset)), q.reads(bytes, at + p.offset).trans(cong_fn(q.of, p.reads(bytes, at)))), λ bytes changed at => part_frames(p, q, bytes, changed, at, at + (p.offset + q.offset), add_assoc(at, p.offset, q.offset))) }
+fn Part::then<A, B, C>({ whole: Stored<A> }, p: Part<A, B>(whole), q: Part<B, C>(p.codec)) → Part<A, C>(whole) { Part::mk(p.offset + q.offset, q.codec, λ a => q.of(p.of(a)), λ a c => p.with (a, q.with (p.of(a), c)), part_nested(p.offset, q.offset, q.codec.layout.size, p.codec.layout.size, whole.layout.size, q.within, p.within), λ bytes at => Eq::trans(cong_fn(q.codec.get(bytes), add_assoc(at, p.offset, q.offset)), q.reads(bytes, at + p.offset).trans(cong_fn(q.of, p.reads(bytes, at)))), λ bytes changed at => part_frames(p, q, bytes, changed, at, at + (p.offset + q.offset), add_assoc(at, p.offset, q.offset))) }
 
-fn Part::field<F, R, B>({ fields: Stored<F> }, p: Part<F, B>(fields), to: F → R, from: R → F, back: (r: R) → to(from(r)) == r, forth: (f: F) → from(to(f)) == f) → Part<R, B>(Stored::record(fields, to, from, back)) { Part::then(Part::then(Part::mapped(Stored::padded(fields), to, from, back, forth), Part::padded(fields)), p) }
+fn Part::field<F, R, B>({ fields: Stored<F> }, p: Part<F, B>(fields), to: F → R, from: R → F, back: (r: R) → to(from(r)) = r, forth: (f: F) → from(to(f)) = f) → Part<R, B>(fields.record(to, from, back)) { Part::mapped(fields.padded(), to, from, back, forth).then(Part::padded(fields)).then(p) }
 
-theorem Part::with_of<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), bytes: List<BitVec(8)>, at: Nat): Stored::get(whole, bytes, at) == p.with (Stored::get(whole, bytes, at), p.of(Stored::get(whole, bytes, at))) { p.frames(bytes, bytes, at, Refl(), Refl()).trans(cong_fn(p.with (Stored::get(whole, bytes, at)), p.reads(bytes, at))) }
+theorem Part::with_of<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), bytes: List<BitVec(8)>, at: ℕ): whole.get(bytes, at) = p.with (whole.get(bytes, at), p.of(whole.get(bytes, at))) { p.frames(bytes, bytes, at, Refl(), Refl()).trans(cong_fn(p.with (whole.get(bytes, at)), p.reads(bytes, at))) }
 
-theorem Part::get_put<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), bytes: List<BitVec(8)>, at: Nat, b: B, fits: at + whole.layout.size <= len(bytes)): Stored::get(whole, Stored::put(p.codec, bytes, at + p.offset, b), at) == p.with (Stored::get(whole, bytes, at), b) {
+theorem Part::get_put<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), bytes: List<BitVec(8)>, at: ℕ, b: B, fits: at + whole.layout.size <= bytes.len()): whole.get(p.codec.put(bytes, at + p.offset, b), at) = p.with (whole.get(bytes, at), b) {
     let i := at + p.offset;
     let n := p.codec.layout.size;
     let ys := p.codec.write(b);
-    let changed := Stored::put(p.codec, bytes, i, b);
-    let room := part_fits(at, p.offset, n, whole.layout.size, len(bytes), p.within, fits);
-    let ok := le_of_add_le(i, n, len(bytes), room);
+    let changed := p.codec.put(bytes, i, b);
+    let room := part_fits(at, p.offset, n, whole.layout.size, bytes.len(), p.within, fits);
+    let ok := le_of_add_le(i, n, bytes.len(), room);
     let pre := Stored::prefix(bytes, ys, i, ok);
-    let post := eq_subst_r(|k: Nat| drop(changed, i + k) == drop(bytes, i + k), p.codec.sized(b), Stored::suffix(bytes, ys, i, ok));
-    let before := drop_take(changed, i, at).symm.trans(cong_fn(|zs: List<BitVec(8)>| drop(zs, at), pre).trans(drop_take(bytes, i, at)));
-    let after := cong_fn(|zs: List<BitVec(8)>| take(zs, index_sub(at + whole.layout.size, i + n)), post);
-    p.frames(bytes, changed, at, before, after).trans(cong_fn(p.with (Stored::get(whole, bytes, at)), Stored::get_put(p.codec, bytes, i, b, ok)))
+    let post := eq_subst_r(λ(k: ℕ) => changed.drop(i + k) = bytes.drop(i + k), p.codec.sized(b), Stored::suffix(bytes, ys, i, ok));
+    let before := drop_take(changed, i, at).symm.trans(cong_fn(λ(zs: List<BitVec(8)>) => zs.drop(at), pre).trans(drop_take(bytes, i, at)));
+    let after := cong_fn(λ(zs: List<BitVec(8)>) => zs.take(index_sub(at + whole.layout.size, i + n)), post);
+    p.frames(bytes, changed, at, before, after).trans(cong_fn(p.with (whole.get(bytes, at)), Stored::get_put(p.codec, bytes, i, b, ok)))
 }
 
-theorem Part::window_of<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), exact: Stored::Exact(p.codec), bytes: List<BitVec(8)>, at: Nat, fits: at + whole.layout.size <= len(bytes)): window(bytes, at + p.offset, at + p.offset + p.codec.layout.size) == p.codec.write(p.of(Stored::get(whole, bytes, at))) {
+theorem Part::window_of<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole), exact: p.codec.Exact(), bytes: List<BitVec(8)>, at: ℕ, fits: at + whole.layout.size <= bytes.len()): bytes.window(at + p.offset, at + p.offset + p.codec.layout.size) = p.codec.write(p.of(whole.get(bytes, at))) {
     let i := at + p.offset;
     let n := p.codec.layout.size;
-    let room := part_fits(at, p.offset, n, whole.layout.size, len(bytes), p.within, fits);
-    cong_fn(take(drop(bytes, i)), window_width(i, n)).trans(Stored::window_get(p.codec, exact, bytes, i, room).trans(cong_fn(p.codec.write, p.reads(bytes, at))))
+    let room := part_fits(at, p.offset, n, whole.layout.size, bytes.len(), p.within, fits);
+    cong_fn(bytes.drop(i).take(), window_width(i, n)).trans(Stored::window_get(p.codec, exact, bytes, i, room).trans(cong_fn(p.codec.write, p.reads(bytes, at))))
 }
 
 // Read every element of the new array. The selected element is the new
 // value by definition, while every other element lies in an unchanged window.
-fn Part::element<A>(s: Stored<A>, n, i: Nat, inside: i < n) → Part<[A; n], A>(Stored::array(s, n)) {
-    let stride := Layout::stride(s.layout);
+fn Part::element<A>(s: Stored<A>, n, i: ℕ, inside: i < n) → Part<[A; n], A>(s.array(n)) {
+    let stride := s.layout.stride();
     let size := s.layout.size;
     let off := mul(i, stride);
-    let arr := Stored::array(s, n);
+    let arr := s.array(n);
     Part::mk(off, s, λ v => v[i], λ v a => v.put(i, a), Layout::array_element_inside(s.layout, n, i, inside), λ bytes at => Stored::get_array_index(s, n, bytes, at, i, inside), λ bytes changed at before after => {
-        let new := Stored::get(s, changed, at + off);
-        let old := Stored::get(arr, bytes, at);
-        Stored::get(arr, changed, at).ext(old.put(i, new), λ j here => {
+        let new := s.get(changed, at + off);
+        let old := arr.get(bytes, at);
+        arr.get(changed, at).ext(old.put(i, new), λ j here => {
             let k := mul(j, stride);
             let read := Stored::get_array_index(s, n, changed, at, j, here);
             let last := Layout::array_element_inside(s.layout, n, j, here);
@@ -141,7 +141,7 @@ fn Part::element<A>(s: Stored<A>, n, i: Nat, inside: i < n) → Part<[A; n], A>(
                     read.trans(part_read(s, changed, bytes, at + k, same).trans(Eq::trans(Stored::get_array_index(s, n, bytes, at, j, here), old.at_put_other(i, j, new, here, ne_of_lt(j, i, below)).symm)))
                 },
                 Inr(rest) => match rest {
-                    Inl(eq) => Eq::trans(read, Eq::trans(cong_fn(|m: Nat| Stored::get(s, changed, at + mul(m, stride)), eq), old.at_put_same(i, j, new, here, eq))),
+                    Inl(eq) => Eq::trans(read, Eq::trans(cong_fn(λ(m: ℕ) => s.get(changed, at + mul(m, stride)), eq), old.at_put_same(i, j, new, here, eq))),
                     Inr(above) => {
                         let apart := Layout::array_elements_apart(s.layout, i, j, above);
                         let same := part_sub(changed, bytes, at + off + size, at + mul(n, stride), at + k, at + k + size, after, part_advance(at, off, size, k, apart), le_add_l(at + k, size), part_advance(at, k, size, mul(n, stride), last));
@@ -155,18 +155,18 @@ fn Part::element<A>(s: Stored<A>, n, i: Nat, inside: i < n) → Part<[A; n], A>(
 
 // Transport the element when the surrounding part's codec is known by
 // equality, without assuming that proofs of codec equality are unique.
-fn Part::transport<A, B>(base: Stored<A>, p: Part<A, B>(base), c: Stored<A>, same: base == c) → Part<A, B>(c) { J(|t: Stored<A>, e: base == t| Part<A, B>(t), p, same) }
+fn Part::transport<A, B>(base: Stored<A>, p: Part<A, B>(base), c: Stored<A>, same: base = c) → Part<A, B>(c) { J(λ(t: Stored<A>, e: base = t) => Part<A, B>(t), p, same) }
 
-theorem Part::transport_law<A, B>(base: Stored<A>, p: Part<A, B>(base), P: (c: Stored<A>) → Part<A, B>(c) → Sort, h: P(base, p), c: Stored<A>, same: base == c): P(c, Part::transport(base, p, c, same)) { J(|t: Stored<A>, e: base == t| P(t, Part::transport(base, p, t, e)), h, same) }
+theorem Part::transport_law<A, B>(base: Stored<A>, p: Part<A, B>(base), P: (c: Stored<A>) → Part<A, B>(c) → Sort, h: P(base, p), c: Stored<A>, same: base = c): P(c, Part::transport(base, p, c, same)) { J(λ(t: Stored<A>, e: base = t) => P(t, Part::transport(base, p, t, e)), h, same) }
 
-theorem Part::element_moved<B>(s: Stored<B>, n, i: Nat, inside: i < n, P: (c: Stored<[B; n]>) → Part<[B; n], B>(c) → Sort, at: P(Stored::array(s, n), Part::element(s, n, i, inside)), c: Stored<[B; n]>, same: Stored::array(s, n) == c): P(c, Part::transport(Stored::array(s, n), Part::element(s, n, i, inside), c, same)) { Part::transport_law(Stored::array(s, n), Part::element(s, n, i, inside), P, at, c, same) }
+theorem Part::element_moved<B>(s: Stored<B>, n, i: ℕ, inside: i < n, P: (c: Stored<[B; n]>) → Part<[B; n], B>(c) → Sort, at: P(s.array(n), Part::element(s, n, i, inside)), c: Stored<[B; n]>, same: s.array(n) = c): P(c, Part::transport(s.array(n), Part::element(s, n, i, inside), c, same)) { Part::transport_law(s.array(n), Part::element(s, n, i, inside), P, at, c, same) }
 
-fn Part::element_in<A, B>({ whole: Stored<A> }, n: Nat, p: Part<A, [B; n]>(whole), s: Stored<B>, same: Stored::array(s, n) == p.codec, i: Nat, inside: i < n) → Part<A, B>(whole) { Part::then(p, Part::transport(Stored::array(s, n), Part::element(s, n, i, inside), p.codec, same)) }
+fn Part::element_in<A, B>({ whole: Stored<A> }, n: ℕ, p: Part<A, [B; n]>(whole), s: Stored<B>, same: s.array(n) = p.codec, i: ℕ, inside: i < n) → Part<A, B>(whole) { p.then(Part::transport(s.array(n), Part::element(s, n, i, inside), p.codec, same)) }
 
-theorem Part::element_in_codec<A, B>({ whole: Stored<A> }, n: Nat, p: Part<A, [B; n]>(whole), s: Stored<B>, same: Stored::array(s, n) == p.codec, i: Nat, inside: i < n): Part::element_in(n, p, s, same, i, inside).codec == s { Part::element_moved(s, n, i, inside, |c: Stored<[B; n]>, t: Part<[B; n], B>(c)| t.codec == s, Refl(s), p.codec, same) }
+theorem Part::element_in_codec<A, B>({ whole: Stored<A> }, n: ℕ, p: Part<A, [B; n]>(whole), s: Stored<B>, same: s.array(n) = p.codec, i: ℕ, inside: i < n): Part::element_in(n, p, s, same, i, inside).codec = s { Part::element_moved(s, n, i, inside, λ(c: Stored<[B; n]>, t: Part<[B; n], B>(c)) => t.codec = s, Refl(s), p.codec, same) }
 
-theorem Part::element_in_offset<A, B>({ whole: Stored<A> }, n: Nat, p: Part<A, [B; n]>(whole), s: Stored<B>, same: Stored::array(s, n) == p.codec, i: Nat, inside: i < n): Part::element_in(n, p, s, same, i, inside).offset == p.offset + mul(i, Layout::stride(s.layout)) { cong_fn(|k: Nat| p.offset + k, Part::element_moved(s, n, i, inside, |c: Stored<[B; n]>, t: Part<[B; n], B>(c)| t.offset == mul(i, Layout::stride(s.layout)), Refl(mul(i, Layout::stride(s.layout))), p.codec, same)) }
+theorem Part::element_in_offset<A, B>({ whole: Stored<A> }, n: ℕ, p: Part<A, [B; n]>(whole), s: Stored<B>, same: s.array(n) = p.codec, i: ℕ, inside: i < n): Part::element_in(n, p, s, same, i, inside).offset = p.offset + mul(i, s.layout.stride()) { cong_fn(λ(k: ℕ) => p.offset + k, Part::element_moved(s, n, i, inside, λ(c: Stored<[B; n]>, t: Part<[B; n], B>(c)) => t.offset = mul(i, s.layout.stride()), Refl(mul(i, s.layout.stride())), p.codec, same)) }
 
-theorem Part::element_in_of<A, B>({ whole: Stored<A> }, n: Nat, p: Part<A, [B; n]>(whole), s: Stored<B>, same: Stored::array(s, n) == p.codec, i: Nat, inside: i < n, a: A): Part::element_in(n, p, s, same, i, inside).of(a) == p.of(a)[i] { Part::element_moved(s, n, i, inside, |c: Stored<[B; n]>, t: Part<[B; n], B>(c)| (v: [B; n]) → t.of(v) == v[i], |v: [B; n]| Refl(v[i]), p.codec, same)(p.of(a)) }
+theorem Part::element_in_of<A, B>({ whole: Stored<A> }, n: ℕ, p: Part<A, [B; n]>(whole), s: Stored<B>, same: s.array(n) = p.codec, i: ℕ, inside: i < n, a: A): Part::element_in(n, p, s, same, i, inside).of(a) = p.of(a)[i] { Part::element_moved(s, n, i, inside, λ(c: Stored<[B; n]>, t: Part<[B; n], B>(c)) => (v: [B; n]) → t.of(v) = v[i], λ(v: [B; n]) => Refl(v[i]), p.codec, same)(p.of(a)) }
 
-theorem Part::element_in_with<A, B>({ whole: Stored<A> }, n: Nat, p: Part<A, [B; n]>(whole), s: Stored<B>, same: Stored::array(s, n) == p.codec, i: Nat, inside: i < n, a: A, b: B): Part::element_in(n, p, s, same, i, inside).with (a, b) == p.with (a, p.of(a).put(i, b)) { cong_fn(p.with (a), Part::element_moved(s, n, i, inside, |c: Stored<[B; n]>, t: Part<[B; n], B>(c)| (v: [B; n]) → (x: B) → t.with (v, x) == v.put(i, x), |v: [B; n], x: B| Refl(v.put(i, x)), p.codec, same)(p.of(a), b)) }
+theorem Part::element_in_with<A, B>({ whole: Stored<A> }, n: ℕ, p: Part<A, [B; n]>(whole), s: Stored<B>, same: s.array(n) = p.codec, i: ℕ, inside: i < n, a: A, b: B): Part::element_in(n, p, s, same, i, inside).with (a, b) = p.with (a, p.of(a).put(i, b)) { cong_fn(p.with (a), Part::element_moved(s, n, i, inside, λ(c: Stored<[B; n]>, t: Part<[B; n], B>(c)) => (v: [B; n]) → (x: B) → t.with (v, x) = v.put(i, x), λ(v: [B; n], x: B) => Refl(v.put(i, x)), p.codec, same)(p.of(a), b)) }

@@ -1,126 +1,126 @@
 import self::fintype_card;
 
 // DataFin represents zero by None and successor by Some.
-fn fin_succ(n: Nat, a: DataFin(n)) → DataFin(Succ(n)) { Some(a) }
+fn fin_succ(n: ℕ, a: DataFin(n)) → DataFin(Succ(n)) { Some(a) }
 
-fn fin_pred_or(n: Nat, a: DataFin(Succ(n)), d: DataFin(n)) → DataFin(n) { or_pad(a, d) }
+fn fin_pred_or(n: ℕ, a: DataFin(Succ(n)), d: DataFin(n)) → DataFin(n) { or_pad(a, d) }
 
-fn fin_is_zero(n: Nat, a: DataFin(Succ(n))) → Sort { a == None<DataFin(n)> }
+fn fin_is_zero(n: ℕ, a: DataFin(Succ(n))) → Sort { a = None<DataFin(n)> }
 
-theorem fin_succ_inj(n: Nat, a, b: DataFin(n), h: fin_succ(n, a) == fin_succ(n, b)): a == b { Option::some_inj(a, b, h) }
+theorem fin_succ_inj(n: ℕ, a, b: DataFin(n), h: fin_succ(n, a) = fin_succ(n, b)): a = b { Option::some_inj(a, b, h) }
 
-theorem fin_zero_ne_succ(n: Nat, a: DataFin(n), h: None<DataFin(n)> == fin_succ(n, a)): Empty { Option::none_ne_some(a, h, Empty) }
+theorem fin_zero_ne_succ(n: ℕ, a: DataFin(n), h: None<DataFin(n)> = fin_succ(n, a)): Empty { Option::none_ne_some(a, h, Empty) }
 
-fn fin_all(n: Nat) → List<DataFin(n)> { finite_fin(n).elems }
+fn fin_all(n: ℕ) → List<DataFin(n)> { finite_fin(n).elems }
 
-theorem fin_all_complete(n: Nat, i: DataFin(n)): Mem(i, fin_all(n)) { finite_fin(n).complete(i) }
+theorem fin_all_complete(n: ℕ, i: DataFin(n)): Mem(i, fin_all(n)) { finite_fin(n).complete(i) }
 
-theorem fin_all_nodup(n: Nat): NoDup(fin_all(n)) { finite_fin(n).nodup }
+theorem fin_all_nodup(n: ℕ): NoDup(fin_all(n)) { finite_fin(n).nodup }
 
-theorem fin_len_all(n: Nat): len(fin_all(n)) == n { card_fin(n) }
+theorem fin_len_all(n: ℕ): fin_all(n).len() = n { card_fin(n) }
 
-fn fin_to_nat(n: Nat, i: DataFin(n)) → Nat {
+fn fin_to_nat(n: ℕ, i: DataFin(n)) → ℕ {
     match n generalizing (i) {
-        Zero => false_elim(i),
-        Succ(k) with (ih) => match i {
+        0 => false_elim(i),
+        k + 1 with (ih) => match i {
             None => 0,
             Some(j) => Succ(ih(j))
         },
     }
 }
 
-theorem fin_to_nat_lt(n: Nat, i: DataFin(n)): fin_to_nat(n, i) < n {
-    match n generalizing (i) {
-        Zero => false_elim(i),
-        Succ(k) with (ih) => match i {
+theorem fin_to_nat_lt(n: ℕ, i: DataFin(n)): fin_to_nat(n, i) < n {
+    match n {
+        0 => false_elim(i),
+        k + 1 with (ih) => match i {
             None => list_zero_lt(k),
             Some(j) => list_lt_succ(fin_to_nat(k, j), k, ih(j)),
         },
     }
 }
 
-fn fin_of_nat(n, k: Nat, h: k < n) → DataFin(n) {
+fn fin_of_nat(n, k: ℕ, h: k < n) → DataFin(n) {
     match n generalizing (k, h) {
-        Zero => list_bad_zero(k, h),
-        Succ(m) with (ih) => match k generalizing (h) {
-            Zero => None,
-            Succ(j) => Some(ih(j, list_le_pred(Succ(j), m, h))),
+        0 => list_bad_zero(k, h),
+        m + 1 with (ih) => match k generalizing (h) {
+            0 => None,
+            j + 1 => Some(ih(j, list_le_pred(Succ(j), m, h))),
         },
     }
 }
 
-theorem fin_to_nat_of_nat(n, k: Nat, h: k < n): fin_to_nat(n, fin_of_nat(n, k, h)) == k {
+theorem fin_to_nat_of_nat(n, k: ℕ, h: k < n): fin_to_nat(n, fin_of_nat(n, k, h)) = k {
     match n generalizing (k, h) {
-        Zero => false_elim(list_bad_zero(k, h)),
-        Succ(m) with (ih) => match k generalizing (h) {
-            Zero => Refl(),
-            Succ(j) => next_eq(ih(j, list_le_pred(Succ(j), m, h))),
+        0 => false_elim(list_bad_zero(k, h)),
+        m + 1 with (ih) => match k {
+            0 => Refl(),
+            j + 1 => next_eq(ih(j, list_le_pred(Succ(j), m, h))),
         },
     }
 }
 
-theorem fin_to_nat_inj(n: Nat, a, b: DataFin(n)): fin_to_nat(n, a) == fin_to_nat(n, b) → a == b {
-    match n generalizing (a, b) {
-        Zero => false_elim(a),
-        Succ(k) with (ih) => match a {
+theorem fin_to_nat_inj(n: ℕ, a, b: DataFin(n)): fin_to_nat(n, a) = fin_to_nat(n, b) → a = b {
+    match n {
+        0 => false_elim(a),
+        k + 1 with (ih) => match a {
             None => match b {
-                None => |p: 0 == 0| Refl(),
-                Some(j) => |p: 0 == Succ(fin_to_nat(k, j))| false_elim(impossible_size(fin_to_nat(k, j), p)),
+                None => λ(p: 0 = 0) => Refl(),
+                Some(j) => λ(p: 0 = Succ(fin_to_nat(k, j))) => false_elim(impossible_size(fin_to_nat(k, j), p)),
             },
             Some(i) => match b {
-                None => |p: Succ(fin_to_nat(k, i)) == 0| false_elim(impossible_size(fin_to_nat(k, i), p)),
-                Some(j) => |p: Succ(fin_to_nat(k, i)) == Succ(fin_to_nat(k, j))| cong(fin_succ(k), i, j, ih(i, j, list_succ_inj(fin_to_nat(k, i), fin_to_nat(k, j), p))),
+                None => λ(p: Succ(fin_to_nat(k, i)) = 0) => false_elim(impossible_size(fin_to_nat(k, i), p)),
+                Some(j) => λ(p: Succ(fin_to_nat(k, i)) = Succ(fin_to_nat(k, j))) => cong(fin_succ(k), i, j, ih(i, j, list_succ_inj(fin_to_nat(k, i), fin_to_nat(k, j), p))),
             },
         },
     }
 }
 
-fn fin_eq_bit(n: Nat, a, b: DataFin(n)) → Bool { same(fin_to_nat(n, a), fin_to_nat(n, b)) }
+fn fin_eq_bit(n: ℕ, a, b: DataFin(n)) → Bool { same(fin_to_nat(n, a), fin_to_nat(n, b)) }
 
-theorem fin_eq_bit_reflects(n: Nat, a, b: DataFin(n)): NatReflects<a == b>(fin_eq_bit(n, a, b)) { transport_bit(fin_eq_bit(n, a, b), same_reflects(fin_to_nat(n, a), fin_to_nat(n, b)), fin_to_nat_inj(n, a, b), cong(fin_to_nat(n), a, b)) }
+theorem fin_eq_bit_reflects(n: ℕ, a, b: DataFin(n)): NatReflects<(a = b)>(fin_eq_bit(n, a, b)) { transport_bit(fin_eq_bit(n, a, b), same_reflects(fin_to_nat(n, a), fin_to_nat(n, b)), fin_to_nat_inj(n, a, b), cong(fin_to_nat(n), a, b)) }
 
-fn fin_eq_dec(n: Nat, a, b: DataFin(n)) → Or<a == b, (a == b) → Empty> { nat_decide_bit(fin_eq_bit(n, a, b), fin_eq_bit_reflects(n, a, b)) }
+fn fin_eq_dec(n: ℕ, a, b: DataFin(n)) → a = b ∨ ((a = b) → Empty) { nat_decide_bit(fin_eq_bit(n, a, b), fin_eq_bit_reflects(n, a, b)) }
 
-fn fin_dec_eq(n: Nat) → DataDecEq<DataFin(n)> { DataDecEq::mk(fin_eq_bit(n), |x: DataFin(n), y: DataFin(n)| fin_eq_bit_reflects(n, x, y).yes, |x: DataFin(n), y: DataFin(n)| fin_eq_bit_reflects(n, x, y).no) }
+fn fin_dec_eq(n: ℕ) → DataDecEq<DataFin(n)> { DataDecEq::mk(fin_eq_bit(n), λ(x: DataFin(n), y: DataFin(n)) => fin_eq_bit_reflects(n, x, y).yes, λ(x: DataFin(n), y: DataFin(n)) => fin_eq_bit_reflects(n, x, y).no) }
 
-fn fin_le(n: Nat, a, b: DataFin(n)) → Sort { fin_to_nat(n, a) <= fin_to_nat(n, b) }
+fn fin_le(n: ℕ, a, b: DataFin(n)) → Sort { fin_to_nat(n, a) <= fin_to_nat(n, b) }
 
-fn fin_le_bit(n: Nat, a, b: DataFin(n)) → Bool { leb(fin_to_nat(n, a), fin_to_nat(n, b)) }
+fn fin_le_bit(n: ℕ, a, b: DataFin(n)) → Bool { leb(fin_to_nat(n, a), fin_to_nat(n, b)) }
 
-theorem fin_le_reflects(n: Nat, a, b: DataFin(n)): NatReflects<fin_le(n, a, b)>(fin_le_bit(n, a, b)) { leb_reflects(fin_to_nat(n, a), fin_to_nat(n, b)) }
+theorem fin_le_reflects(n: ℕ, a, b: DataFin(n)): NatReflects<fin_le(n, a, b)>(fin_le_bit(n, a, b)) { leb_reflects(fin_to_nat(n, a), fin_to_nat(n, b)) }
 
-fn fin_le_dec(n: Nat, a, b: DataFin(n)) → Or<fin_le(n, a, b), fin_le(n, a, b) → Empty> { le_decb(fin_to_nat(n, a), fin_to_nat(n, b)) }
+fn fin_le_dec(n: ℕ, a, b: DataFin(n)) → fin_le(n, a, b) ∨ (fin_le(n, a, b) → Empty) { le_decb(fin_to_nat(n, a), fin_to_nat(n, b)) }
 
-theorem fin_too_many(a, b: Nat, p: a == b, q: Succ(a) <= b): Empty { by omega }
+theorem fin_too_many(a, b: ℕ, p: a = b, q: Succ(a) <= b): Empty { by omega }
 
-theorem fin_inj_surj(n: Nat, f: DataFin(n) → DataFin(n), inj: Injective(f), y: DataFin(n)): ∃ x: DataFin(n), f(x) == y {
-    let xs = fin_all(n);
-    match mem_dec(fin_dec_eq(n), y, map(xs, f)) {
+theorem fin_inj_surj(n: ℕ, f: DataFin(n) → DataFin(n), inj: Injective(f), y: DataFin(n)): ∃ x: DataFin(n), f(x) = y {
+    let xs := fin_all(n);
+    match mem_dec(fin_dec_eq(n), y, xs.map(f)) {
         Inl(m) => {
-            let w = mem_map_inv(xs, f, y, m);
+            let w := mem_map_inv(xs, f, y, m);
             ⟨w.witness, w.proof.snd⟩
         },
-        Inr(miss) => false_elim(fin_too_many(len(map(xs, f)), len(xs), len_map(xs, f), nodup_len_le(finite_fin(n), Cons(y, map(xs, f)), (miss, nodup_map(xs, f, inj, fin_all_nodup(n)))))),
+        Inr(miss) => false_elim(fin_too_many(xs.map(f).len(), xs.len(), len_map(xs, f), nodup_len_le(finite_fin(n), [y, ..xs.map(f)], (miss, nodup_map(xs, f, inj, fin_all_nodup(n)))))),
     }
 }
 
-fn fin_lift(n: Nat, f: Nat → Nat, bound: (i: Nat) → i < n → f(i) < n, x: DataFin(n)) → DataFin(n) { fin_of_nat(n, f(fin_to_nat(n, x)), bound(fin_to_nat(n, x), fin_to_nat_lt(n, x))) }
+fn fin_lift(n: ℕ, f: ℕ → ℕ, bound: ∀ i < n, f(i) < n, x: DataFin(n)) → DataFin(n) { fin_of_nat(n, f(fin_to_nat(n, x)), bound(fin_to_nat(n, x), fin_to_nat_lt(n, x))) }
 
-theorem fin_lift_eq(n: Nat, f: Nat → Nat, bound: (i: Nat) → i < n → f(i) < n, x: DataFin(n)): fin_to_nat(n, fin_lift(n, f, bound, x)) == f(fin_to_nat(n, x)) { fin_to_nat_of_nat(n, f(fin_to_nat(n, x)), bound(fin_to_nat(n, x), fin_to_nat_lt(n, x))) }
+theorem fin_lift_eq(n: ℕ, f: ℕ → ℕ, bound: ∀ i < n, f(i) < n, x: DataFin(n)): fin_to_nat(n, fin_lift(n, f, bound, x)) = f(fin_to_nat(n, x)) { fin_to_nat_of_nat(n, f(fin_to_nat(n, x)), bound(fin_to_nat(n, x), fin_to_nat_lt(n, x))) }
 
-theorem fin_nat_inj_surj(n: Nat, f: Nat → Nat, bound: (i: Nat) → i < n → f(i) < n, inj: (i: Nat) → (j: Nat) → i < n → j < n → f(i) == f(j) → i == j, y: Nat, h: y < n): ∃ x: Nat, Pair<x < n, f(x) == y> {
-    let g = fin_lift(n, f, bound);
-    let v = fin_to_nat(n);
-    let eq = fin_lift_eq(n, f, bound);
-    let w = fin_inj_surj(n, g, |a: DataFin(n), b: DataFin(n), e: g(a) == g(b)| fin_to_nat_inj(n, a, b, inj(v(a), v(b), fin_to_nat_lt(n, a), fin_to_nat_lt(n, b), Eq::trans(eq(a), cong(v, g(a), g(b), e).trans(eq(b))))), fin_of_nat(n, y, h));
-    let x = w.witness;
+theorem fin_nat_inj_surj(n: ℕ, f: ℕ → ℕ, bound: ∀ i < n, f(i) < n, inj: (i: ℕ) → (j: ℕ) → i < n → j < n → f(i) = f(j) → i = j, y: ℕ, h: y < n): ∃ x: ℕ, (x < n) × (f(x) = y) {
+    let g := fin_lift(n, f, bound);
+    let v := fin_to_nat(n);
+    let eq := fin_lift_eq(n, f, bound);
+    let w := fin_inj_surj(n, g, λ(a: DataFin(n), b: DataFin(n), e: g(a) = g(b)) => fin_to_nat_inj(n, a, b, inj(v(a), v(b), fin_to_nat_lt(n, a), fin_to_nat_lt(n, b), Eq::trans(eq(a), cong(v, g(a), g(b), e).trans(eq(b))))), fin_of_nat(n, y, h));
+    let x := w.witness;
     ⟨v(x), (fin_to_nat_lt(n, x), Eq::trans(eq(x), cong(v, g(x), fin_of_nat(n, y, h), w.proof).trans(fin_to_nat_of_nat(n, y, h))))⟩
 }
 
-fn fin_value(implicit n: Nat, i: DataFin(n)) → Nat { fin_to_nat(n, i) }
+fn fin_value(implicit n: ℕ, i: DataFin(n)) → ℕ { fin_to_nat(n, i) }
 
-inst fn data_fin_decidable(implicit n: Nat) → DataDecEq<DataFin(n)> { fin_dec_eq(n) }
+inst fn data_fin_decidable(implicit n: ℕ) → DataDecEq<DataFin(n)> { fin_dec_eq(n) }
 
-inst fn data_fin_dec_eq(implicit n: Nat) → DecEq<DataFin(n)> { DecEq::mk(fin_eq_dec(n), fin_eq_bit(n), λ a b => ⟨fin_eq_bit_reflects(n, a, b).yes, fin_eq_bit_reflects(n, a, b).no⟩) }
+inst fn data_fin_dec_eq(implicit n: ℕ) → DecEq<DataFin(n)> { DecEq::mk(fin_eq_dec(n), fin_eq_bit(n), λ a b => ⟨fin_eq_bit_reflects(n, a, b).yes, fin_eq_bit_reflects(n, a, b).no⟩) }
 
-theorem fin_indices_three(): map(fin_all(3), fin_to_nat(3)) == [0, 1, 2] { Refl() }
+theorem fin_indices_three(): fin_all(3).map(fin_to_nat(3)) = [0, 1, 2] { Refl() }

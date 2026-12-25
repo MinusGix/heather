@@ -13,17 +13,17 @@ namespace NamesTests {
 
     fn Address → Type { BitVec(64) }
 
-    theorem rewrite(f: Type → Nat, h: f(Word) == 3): Succ(f(BitVec(64))) == 4 { by rw(h) }
+    theorem rewrite(f: Type → ℕ, h: f(Word) = 3): Succ(f(BitVec(64))) = 4 { by rw(h) }
 
-    theorem rewrite_other_way(f: Type → Nat, h: f(BitVec(64)) == 3): Succ(f(Address)) == 4 { by rw(h) }
+    theorem rewrite_other_way(f: Type → ℕ, h: f(BitVec(64)) = 3): Succ(f(Address)) = 4 { by rw(h) }
 
-    theorem rewrite_two_names(f: Type → Nat, h: f(Word) == 3): Succ(f(Address)) == 4 { by rw(h) }
+    theorem rewrite_two_names(f: Type → ℕ, h: f(Word) = 3): Succ(f(Address)) = 4 { by rw(h) }
 
-    theorem one(x: BitVec(64)): len([x]) == 1 { Refl() }
+    theorem one(x: BitVec(64)): [x].len() = 1 { Refl() }
 
-    theorem hidden(z: Word): Succ(len([z])) == 2 { by rw(one(z)) }
+    theorem hidden(z: Word): Succ([z].len()) = 2 { by rw(one(z)) }
 
-    theorem simplify(z: Word): Succ(len([z])) == 2 { by simp(one(z)) }
+    theorem simplify(z: Word): Succ([z].len()) = 2 { by simp(one(z)) }
 
     theorem linear(f: Type → Rat, x: Rat, h: rLt(f(Word), x)): rLt(f(Address), x) { by linarith }
 }

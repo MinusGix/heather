@@ -6,6 +6,7 @@ import std::world::linux::{ Answer::Less, Send, TakesPart, Took };
 import x86::Base::Bits;
 import x86::Std::BitVec;
 import x86::Std::List;
+import std::data::list::list::{ List::take };
 
 // So `Takes` holds here by definition, whatever the answers are.
 struct Counted<F> {
@@ -16,8 +17,8 @@ struct Counted<F> {
 namespace Counted {
     fn part(answer: Answer<Bits(64)>, t: List<Byte>) → List<Byte> {
         match answer {
-            Answer::did(n) => take(t, n.toNat()),
-            _ => Nil
+            Answer::did(n) => t.take(n.toNat()),
+            _ => []
         }
     }
 
@@ -30,7 +31,7 @@ namespace Counted {
     theorem fewer<F: Send>(c: Counted<F>, t: List<Byte>): Answer::Less(λ c => F.signals(c.raw), c, send(c, t)) {
         have less := F.less(c.raw, t);
         rw(send);
-        match F.send(c.raw, t) generalizing (less) {
+        match F.send(c.raw, t) {
             (Answer::did(_), _) => (),
             (Answer::interrupted, _) => less,
             (Answer::failed(_), _) => ()

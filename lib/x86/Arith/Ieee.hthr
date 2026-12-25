@@ -14,26 +14,28 @@ import x86::Std::BitVec;
 import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 // Widths of the exponent and fraction fields.
 record FloatFormat {
-    exponent: Nat,
-    fraction: Nat
+    exponent: ℕ,
+    fraction: ℕ
 }
 
 namespace FloatFormat {
-    fn width(t: FloatFormat) → Nat { 1 + t.exponent + t.fraction }
+    fn width(t: FloatFormat) → ℕ { 1 + t.exponent + t.fraction }
 }
 
 // A result with the exceptions that computing it raised.
-record FloatResult(n: Nat) {
+record FloatResult(n: ℕ) {
     value: Bits(n),
     raised: List<FloatException>
 }
 
 // A finite magnitude is a number of units; the unit is the smallest subnormal.
 inductive FloatValue {
-    finite(negative: Bool, units: Nat),
+    finite(negative: Bool, units: ℕ),
     infinity(negative: Bool),
     nan(signaling: Bool)
 }
@@ -55,7 +57,7 @@ instance DecidableEq<FloatValue> {
 
 // The exact result of an operation on operands that are not NaN. A ratio counts units.
 inductive ExactResult {
-    ratio(negative: Bool, numerator, denominator: Nat),
+    ratio(negative: Bool, numerator, denominator: ℕ),
     infinite(negative: Bool),
     dividedByZero(negative: Bool),
     invalid
@@ -69,7 +71,7 @@ inductive FloatOrder {
 }
 
 namespace FloatOrder {
-    fn position(x: FloatOrder) → Nat {
+    fn position(x: FloatOrder) → ℕ {
         match x {
             less => 0,
             equal => 1,
@@ -80,7 +82,7 @@ namespace FloatOrder {
 }
 
 instance DecidableEq<FloatOrder> {
-    beq := |a, b| beq(FloatOrder::position(a), FloatOrder::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace Ieee {
@@ -92,30 +94,30 @@ namespace Ieee {
 
     fn double → FloatFormat { FloatFormat(exponent = 11, fraction = 52) }
 
-    fn raisedIf(b: Bool, e: FloatException) → List<FloatException> { if b { [e] } else { Nil } }
+    fn raisedIf(b: Bool, e: FloatException) → List<FloatException> { if b { [e] } else { [] } }
 
     // The number one, in units.
-    fn one(t: FloatFormat) → Nat { pow(2, (pow(2, t.exponent - 1) - 2) + t.fraction) }
+    fn one(t: FloatFormat) → ℕ { pow(2, (pow(2, t.exponent - 1) - 2) + t.fraction) }
 
-    fn smallestNormal(t: FloatFormat) → Nat { pow(2, t.fraction) }
+    fn smallestNormal(t: FloatFormat) → ℕ { pow(2, t.fraction) }
 
     // The encoding of infinity without its sign.
-    fn infinityCode(t: FloatFormat) → Nat { (pow(2, t.exponent) - 1) * pow(2, t.fraction) }
+    fn infinityCode(t: FloatFormat) → ℕ { (pow(2, t.exponent) - 1) * pow(2, t.fraction) }
 
-    fn pack(t: FloatFormat, negative: Bool, code: Nat) → Bits(FloatFormat::width(t)) { Bits::setBit(Bits::ofNat(FloatFormat::width(t), code), FloatFormat::width(t) - 1, negative) }
+    fn pack(t: FloatFormat, negative: Bool, code: ℕ) → Bits(t.width()) { Bits::ofNat(t.width(), code).setBit(t.width() - 1, negative) }
 
-    fn isInfinity(t: FloatFormat, x: Bits(FloatFormat::width(t))) → Bool { beq(Bits::field(x, 0, FloatFormat::width(t) - 1), infinityCode(t)) }
+    fn isInfinity(t: FloatFormat, x: Bits(t.width())) → Bool { beq(x.field(0, t.width() - 1), infinityCode(t)) }
 
-    fn quiet(t: FloatFormat, x: Bits(FloatFormat::width(t))) → Bits(FloatFormat::width(t)) { Bits::setBit(x, t.fraction - 1, true) }
+    fn quiet(t: FloatFormat, x: Bits(t.width())) → Bits(t.width()) { x.setBit(t.fraction - 1, true) }
 
     // The result of a masked invalid operation.
-    fn defaultNan(t: FloatFormat) → Bits(FloatFormat::width(t)) { quiet(t, pack(t, true, infinityCode(t))) }
+    fn defaultNan(t: FloatFormat) → Bits(t.width()) { quiet(t, pack(t, true, infinityCode(t))) }
 
-    fn unpack(t: FloatFormat, c: Mxcsr, x: Bits(FloatFormat::width(t))) → FloatValue {
-        let e = Bits::field(x, t.fraction, t.exponent);
+    fn unpack(t: FloatFormat, c: Mxcsr, x: Bits(t.width())) → FloatValue {
+        let e := x.field(t.fraction, t.exponent);
         {
-            let m = Bits::field(x, 0, t.fraction);
-            if beq(e, 0) { FloatValue::finite(Bits::msb(x), if c.denormalsAreZero { 0 } else { m }) } else if bne(e + 1, pow(2, t.exponent)) { FloatValue::finite(Bits::msb(x), (smallestNormal(t) + m) * pow(2, e - 1)) } else if beq(m, 0) { FloatValue::infinity(Bits::msb(x)) } else { FloatValue::nan(! Bits::bit(x, t.fraction - 1)) }
+            let m := x.field(0, t.fraction);
+            if beq(e, 0) { FloatValue::finite(x.msb(), if c.denormalsAreZero { 0 } else { m }) } else if bne(e + 1, pow(2, t.exponent)) { FloatValue::finite(x.msb(), (smallestNormal(t) + m) * pow(2, e - 1)) } else if beq(m, 0) { FloatValue::infinity(x.msb()) } else { FloatValue::nan(! x.bit(t.fraction - 1)) }
         }
     }
 
@@ -127,7 +129,7 @@ namespace Ieee {
     }
 
     // `x`, or zero if it is a denormal that is read as zero.
-    fn asRead(t: FloatFormat, c: Mxcsr, x: Bits(FloatFormat::width(t))) → Bits(FloatFormat::width(t)) { if c.denormalsAreZero && beq(Bits::field(x, t.fraction, t.exponent), 0) { pack(t, Bits::msb(x), 0) } else { x } }
+    fn asRead(t: FloatFormat, c: Mxcsr, x: Bits(t.width())) → Bits(t.width()) { if c.denormalsAreZero && beq(x.field(t.fraction, t.exponent), 0) { pack(t, x.msb(), 0) } else { x } }
 
     fn isNan(x: FloatValue) → Bool {
         match x {
@@ -153,10 +155,10 @@ namespace Ieee {
     }
 
     // `a / b` rounded to a whole number.
-    fn roundDiv(mode: RoundMode, negative: Bool, a, b: Nat) → Nat {
-        let twice = 2 * (a % b);
+    fn roundDiv(mode: RoundMode, negative: Bool, a, b: ℕ) → ℕ {
+        let twice := 2 * (a % b);
         {
-            let up: Bool = match mode {
+            let up: Bool := match mode {
                 nearest => blt(b, twice) || (beq(b, twice) && beq((a / b) % 2, 1)),
                 _ => away(negative, mode) && bne(twice, 0)
             };
@@ -165,15 +167,15 @@ namespace Ieee {
     }
 
     // How many low bits of `a / b` do not fit in the significand.
-    fn excess(t: FloatFormat, a, b: Nat) → Nat { Nat::log2(a / b) - t.fraction }
+    fn excess(t: FloatFormat, a, b: ℕ) → ℕ { (a / b).log2() - t.fraction }
 
     // `a / b` would be exact if the exponent were unbounded.
-    fn fitsSignificand(t: FloatFormat, a, b: Nat) → Bool {
-        let scaled = a * pow(2, Nat::log2(b) + t.fraction + 1);
+    fn fitsSignificand(t: FloatFormat, a, b: ℕ) → Bool {
+        let scaled := a * pow(2, b.log2() + t.fraction + 1);
         beq(scaled % (b * pow(2, excess(t, scaled, b))), 0)
     }
 
-    fn overflowCode(t: FloatFormat, negative: Bool, mode: RoundMode) → Nat {
+    fn overflowCode(t: FloatFormat, negative: Bool, mode: RoundMode) → ℕ {
         match mode {
             nearest => infinityCode(t),
             _ => if away(negative, mode) { infinityCode(t) } else { infinityCode(t) - 1 }
@@ -181,15 +183,15 @@ namespace Ieee {
     }
 
     // Round `a / b` units. Tininess is detected after rounding.
-    fn round(t: FloatFormat, c: Mxcsr, negative: Bool, a, b: Nat) → FloatResult(FloatFormat::width(t)) {
-        let shift = excess(t, a, b);
+    fn round(t: FloatFormat, c: Mxcsr, negative: Bool, a, b: ℕ) → FloatResult(t.width()) {
+        let shift := excess(t, a, b);
         {
-            let code = (shift * smallestNormal(t)) + roundDiv(c.mode, negative, a, b * pow(2, shift));
+            let code := (shift * smallestNormal(t)) + roundDiv(c.mode, negative, a, b * pow(2, shift));
             {
-                let lost = bne(a % (b * pow(2, shift)), 0);
+                let lost := bne(a % (b * pow(2, shift)), 0);
                 {
-                    let tiny = bne(a, 0) && blt(roundDiv(c.mode, negative, 2 * a, b), 2 * smallestNormal(t));
-                    if ble(infinityCode(t), code) { FloatResult(value = pack(t, negative, overflowCode(t, negative, c.mode)), raised = Cons(FloatException::overflow, raisedIf(lost || Table::get(c.masked, FloatException::overflow), FloatException::inexact))) } else if tiny && (! Table::get(c.masked, FloatException::underflow)) { FloatResult(value = pack(t, negative, code), raised = Cons(FloatException::underflow, raisedIf(! fitsSignificand(t, a, b), FloatException::inexact))) } else if tiny && c.flushToZero { FloatResult(value = pack(t, negative, 0), raised = [FloatException::underflow, FloatException::inexact]) } else { FloatResult(value = pack(t, negative, code), raised = append(raisedIf(tiny && lost, FloatException::underflow), raisedIf(lost, FloatException::inexact))) }
+                    let tiny := bne(a, 0) && blt(roundDiv(c.mode, negative, 2 * a, b), 2 * smallestNormal(t));
+                    if ble(infinityCode(t), code) { FloatResult(value = pack(t, negative, overflowCode(t, negative, c.mode)), raised = [FloatException::overflow, ..raisedIf(lost || c.masked.get(FloatException::overflow), FloatException::inexact)]) } else if tiny && (! c.masked.get(FloatException::underflow)) { FloatResult(value = pack(t, negative, code), raised = [FloatException::underflow, ..raisedIf(! fitsSignificand(t, a, b), FloatException::inexact)]) } else if tiny && c.flushToZero { FloatResult(value = pack(t, negative, 0), raised = [FloatException::underflow, FloatException::inexact]) } else { FloatResult(value = pack(t, negative, code), raised = raisedIf(tiny && lost, FloatException::underflow) ++ raisedIf(lost, FloatException::inexact)) }
                 }
             }
         }
@@ -236,7 +238,7 @@ namespace Ieee {
     }
 
     // Multiply by `a / b`.
-    fn scale(a, b: Nat, e: ExactResult) → ExactResult {
+    fn scale(a, b: ℕ, e: ExactResult) → ExactResult {
         match e {
             ratio(s, u, v) => ExactResult::ratio(s, u * a, v * b),
             _ => e
@@ -270,7 +272,7 @@ namespace Ieee {
     fn sqrt(t: FloatFormat, y: FloatValue) → ExactResult {
         match y {
             finite(s, u) => {
-                let root = Nat::sqrt(4 * u * one(t));
+                let root := (4 * u * one(t)).sqrt();
                 if s && bne(u, 0) { ExactResult::invalid } else { ExactResult::ratio(s, if beq(root * root, 4 * u * one(t)) { 2 * root } else { (2 * root) + 1 }, 4) }
             },
             infinity(false) => ExactResult::infinite(false),
@@ -279,10 +281,10 @@ namespace Ieee {
     }
 
     // The exponent of `u` units, as a number.
-    fn logB(t: FloatFormat, u: Nat) → ExactResult { sub(RoundMode::nearest, FloatValue::finite(false, Nat::log2(u) * one(t)), FloatValue::finite(false, Nat::log2(one(t)) * one(t))) }
+    fn logB(t: FloatFormat, u: ℕ) → ExactResult { sub(RoundMode::nearest, FloatValue::finite(false, u.log2() * one(t)), FloatValue::finite(false, one(t).log2() * one(t))) }
 
     // The multiple of `step` units that the mode rounds to.
-    fn roundToMultiple(mode: RoundMode, step: Nat, v: FloatValue) → FloatValue {
+    fn roundToMultiple(mode: RoundMode, step: ℕ, v: FloatValue) → FloatValue {
         match v {
             finite(s, u) => FloatValue::finite(s, roundDiv(mode, s, u, step) * step),
             _ => v
@@ -301,11 +303,11 @@ namespace Ieee {
     }
 
     // Encode a result. Invalid and zero-divide hide the exceptions of operands. SDM 1 4.9.2.
-    fn finish(t: FloatFormat, c: Mxcsr, operands: List<FloatException>, u: ExactResult) → FloatResult(FloatFormat::width(t)) {
+    fn finish(t: FloatFormat, c: Mxcsr, operands: List<FloatException>, u: ExactResult) → FloatResult(t.width()) {
         match u {
             ratio(s, a, b) => {
-                let r = round(t, c, s, a, b);
-                FloatResult(value = r.value, raised = append(operands, r.raised))
+                let r := round(t, c, s, a, b);
+                FloatResult(value = r.value, raised = operands ++ r.raised)
             },
             infinite(s) => FloatResult(value = pack(t, s, infinityCode(t)), raised = operands),
             dividedByZero(s) => FloatResult(value = pack(t, s, infinityCode(t)), raised = [FloatException::zeroDivide]),
@@ -314,55 +316,55 @@ namespace Ieee {
     }
 
     // An SSE or AVX operation: the first NaN operand wins, and otherwise `result` is rounded.
-    fn operate(t: FloatFormat, c: Mxcsr, operands: List<Bits(FloatFormat::width(t))>, result: ExactResult) → FloatResult(FloatFormat::width(t)) {
-        let values = List::map(unpack(t, c), operands);
-        match List::find_opt(|x| isNan(unpack(t, c, x)), operands) {
-            Some(x) => FloatResult(value = quiet(t, x), raised = raisedIf(List::any(values, isSignaling), FloatException::invalid)),
-            None => finish(t, c, raisedIf(List::any(values, subnormal(t)), FloatException::denormal), result)
+    fn operate(t: FloatFormat, c: Mxcsr, operands: List<Bits(t.width())>, result: ExactResult) → FloatResult(t.width()) {
+        let values := List::map(unpack(t, c), operands);
+        match List::find_opt(λ x => isNan(unpack(t, c, x)), operands) {
+            Some(x) => FloatResult(value = quiet(t, x), raised = raisedIf(values.any(isSignaling), FloatException::invalid)),
+            None => finish(t, c, raisedIf(values.any(subnormal(t)), FloatException::denormal), result)
         }
     }
 
-    fn unary(t: FloatFormat, c: Mxcsr, op: FloatValue → ExactResult, x: Bits(FloatFormat::width(t))) → FloatResult(FloatFormat::width(t)) { operate(t, c, [x], op(unpack(t, c, x))) }
+    fn unary(t: FloatFormat, c: Mxcsr, op: FloatValue → ExactResult, x: Bits(t.width())) → FloatResult(t.width()) { operate(t, c, [x], op(unpack(t, c, x))) }
 
-    fn binary(t: FloatFormat, c: Mxcsr, op: FloatValue → FloatValue → ExactResult, x, y: Bits(FloatFormat::width(t))) → FloatResult(FloatFormat::width(t)) { operate(t, c, [x, y], op(unpack(t, c, x), unpack(t, c, y))) }
+    fn binary(t: FloatFormat, c: Mxcsr, op: FloatValue → FloatValue → ExactResult, x, y: Bits(t.width())) → FloatResult(t.width()) { operate(t, c, [x, y], op(unpack(t, c, x), unpack(t, c, y))) }
 
-    fn ternary(t: FloatFormat, c: Mxcsr, op: FloatValue → FloatValue → FloatValue → ExactResult, x, y, z: Bits(FloatFormat::width(t))) → FloatResult(FloatFormat::width(t)) { operate(t, c, [x, y, z], op(unpack(t, c, x), unpack(t, c, y), unpack(t, c, z))) }
+    fn ternary(t: FloatFormat, c: Mxcsr, op: FloatValue → FloatValue → FloatValue → ExactResult, x, y, z: Bits(t.width())) → FloatResult(t.width()) { operate(t, c, [x, y, z], op(unpack(t, c, x), unpack(t, c, y), unpack(t, c, z))) }
 
     // `x * y + z` in single precision, to nearest, with denormal inputs and results taken as zero.
     fn flushedMulAdd(x, y, z: Bits(32)) → Bits(32) { ternary(single, Mxcsr::flushing, mulAdd(single, RoundMode::nearest), x, y, z).value }
 
     // A NaN keeps its sign and the high bits of its fraction.
-    fn convert(source, target: FloatFormat, c: Mxcsr, x: Bits(FloatFormat::width(source))) → FloatResult(FloatFormat::width(target)) {
-        let v = unpack(source, c, x);
+    fn convert(source, target: FloatFormat, c: Mxcsr, x: Bits(source.width())) → FloatResult(target.width()) {
+        let v := unpack(source, c, x);
         {
-            let payload = (Bits::field(x, 0, source.fraction) * smallestNormal(target)) / smallestNormal(source);
-            if isNan(v) { FloatResult(value = quiet(target, pack(target, Bits::msb(x), infinityCode(target) + payload)), raised = raisedIf(isSignaling(v), FloatException::invalid)) } else { finish(target, c, raisedIf(subnormal(source, v), FloatException::denormal), inUnitsOf(source, target, exactly(v))) }
+            let payload := (x.field(0, source.fraction) * smallestNormal(target)) / smallestNormal(source);
+            if isNan(v) { FloatResult(value = quiet(target, pack(target, x.msb(), infinityCode(target) + payload)), raised = raisedIf(isSignaling(v), FloatException::invalid)) } else { finish(target, c, raisedIf(subnormal(source, v), FloatException::denormal), inUnitsOf(source, target, exactly(v))) }
         }
     }
 
-    fn ofInt(t: FloatFormat, c: Mxcsr, v: Int) → FloatResult(FloatFormat::width(t)) { round(t, c, blt(v, OfNat(0)), natAbs(v) * one(t), 1) }
+    fn ofInt(t: FloatFormat, c: Mxcsr, v: Int) → FloatResult(t.width()) { round(t, c, blt(v, OfNat(0)), v.natAbs() * one(t), 1) }
 
     // Round to a whole number from `-below` to `above`; anything else gives `indefinite`.
-    fn toInteger({ n: Nat }, t: FloatFormat, mode: RoundMode, below, above: Nat, indefinite: Bits(n), w: FloatValue) → FloatResult(n) {
+    fn toInteger({ n: ℕ }, t: FloatFormat, mode: RoundMode, below, above: ℕ, indefinite: Bits(n), w: FloatValue) → FloatResult(n) {
         match w {
             finite(s, u) => {
-                let whole = roundDiv(mode, s, u, one(t));
+                let whole := roundDiv(mode, s, u, one(t));
                 if blt(if s { below } else { above }, whole) { FloatResult(value = indefinite, raised = [FloatException::invalid]) } else { FloatResult(value = if s { bv(0, n) - Bits::ofNat(n, whole) } else { Bits::ofNat(n, whole) }, raised = raisedIf(bne(u % one(t), 0), FloatException::inexact)) }
             },
             _ => FloatResult(value = indefinite, raised = [FloatException::invalid])
         }
     }
 
-    fn toSigned(t: FloatFormat, c: Mxcsr, n: Nat, x: Bits(FloatFormat::width(t))) → FloatResult(n) { toInteger(t, c.mode, pow(2, n - 1), pow(2, n - 1) - 1, Bits::ofNat(n, pow(2, n - 1)), unpack(t, c, x)) }
+    fn toSigned(t: FloatFormat, c: Mxcsr, n: ℕ, x: Bits(t.width())) → FloatResult(n) { toInteger(t, c.mode, pow(2, n - 1), pow(2, n - 1) - 1, Bits::ofNat(n, pow(2, n - 1)), unpack(t, c, x)) }
 
-    fn toUnsigned(t: FloatFormat, c: Mxcsr, n: Nat, x: Bits(FloatFormat::width(t))) → FloatResult(n) { toInteger(t, c.mode, 0, pow(2, n) - 1, Bits::allOnes(n), unpack(t, c, x)) }
+    fn toUnsigned(t: FloatFormat, c: Mxcsr, n: ℕ, x: Bits(t.width())) → FloatResult(n) { toInteger(t, c.mode, 0, pow(2, n) - 1, Bits::allOnes(n), unpack(t, c, x)) }
 }
 
 namespace FloatResult {
     // The result `second`, but with the operand exceptions of `first`.
-    fn after({ w: Nat }, second, first: FloatResult(w)) → FloatResult(w) { FloatResult(value = second.value, raised = append(List::filter(FloatException::isEarly, first.raised), List::filter(|x| ! FloatException::isEarly(x), second.raised))) }
+    fn after({ w: ℕ }, second, first: FloatResult(w)) → FloatResult(w) { FloatResult(value = second.value, raised = List::filter(FloatException::isEarly, first.raised) ++ List::filter(λ x => ! x.isEarly(), second.raised)) }
 
-    fn resize({ n: Nat }, m: Nat, r: FloatResult(n)) → FloatResult(m) { FloatResult(value = Bits::zext(m, r.value), raised = r.raised) }
+    fn resize({ n: ℕ }, m: ℕ, r: FloatResult(n)) → FloatResult(m) { FloatResult(value = Bits::zext(m, r.value), raised = r.raised) }
 
-    fn without({ n: Nat }, r: FloatResult(n), ignored: List<FloatException>) → FloatResult(n) { r with { raised = List::filter(|e| ! List::contains(ignored, e), r.raised) } }
+    fn without({ n: ℕ }, r: FloatResult(n), ignored: List<FloatException>) → FloatResult(n) { r with { raised = List::filter(λ e => ! ignored.contains(e), r.raised) } }
 }

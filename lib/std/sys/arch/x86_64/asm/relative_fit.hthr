@@ -9,68 +9,68 @@ import std::num::nat;
 import std::data::list::list;
 import std::core::loop;
 
-theorem relative_difference(k, end, d: Nat): relative_word(k, end, d + end) == BitVec::ofNat(d, n := Succ(k)) { cong_fn(|x: BitVec(Succ(k))| BitVec::sub(x, BitVec::ofNat(end)), BitVec::ofNat_add(Succ(k), d, end)).trans(BitVec::add_sub_cancel(BitVec::ofNat(d), BitVec::ofNat(end))) }
+theorem relative_difference(k, end, d: ℕ): relative_word(k, end, d + end) = BitVec::ofNat(d, n := Succ(k)) { cong_fn(λ(x: BitVec(Succ(k))) => x.sub(BitVec::ofNat(end)), BitVec::ofNat_add(Succ(k), d, end)).trans(BitVec::add_sub_cancel(BitVec::ofNat(d), BitVec::ofNat(end))) }
 
-theorem relative_forward_fits(k, end, d: Nat, small: d < bv_limit(k), fits: d < bv_limit(Succ(k))): relative_forward(end, relative_word(k, end, d + end), d + end) == true {
-    let word = relative_word(k, end, d + end);
-    let value = cong_fn(|x: BitVec(Succ(k))| BitVec::toNat(x), relative_difference(k, end, d)).trans(BitVec::toNat_ofNat(Succ(k), d, fits));
-    let lt = J(|n: Nat, e: d == n| n < bv_limit(k), small, value.symm);
-    let sign = BitVec::sign_bit_small(k, word, lt);
-    let gap = cong_fn(|n: Nat| end + n, value).trans(add_comm(end, d));
-    Bool::and_true_of(Bool::not(BitVec::sign_bit(word)), asm_same(end + BitVec::toNat(word), d + end), Bool::not_true_iff(BitVec::sign_bit(word)).mpr(sign), cong_fn(|n: Nat| same(n, d + end), gap).trans(same_self(d + end)))
+theorem relative_forward_fits(k, end, d: ℕ, small: d < bv_limit(k), fits: d < bv_limit(Succ(k))): relative_forward(end, relative_word(k, end, d + end), d + end) {
+    let word := relative_word(k, end, d + end);
+    let value := cong_fn(λ(x: BitVec(Succ(k))) => x.toNat(), relative_difference(k, end, d)).trans(BitVec::toNat_ofNat(Succ(k), d, fits));
+    let lt := J(λ(n: ℕ, e: d = n) => n < bv_limit(k), small, value.symm);
+    let sign := BitVec::sign_bit_small(k, word, lt);
+    let gap := cong_fn(λ(n: ℕ) => end + n, value).trans(add_comm(end, d));
+    Bool::and_true_of(! word.sign_bit(), asm_same(end + word.toNat(), d + end), Bool::not_true_iff(word.sign_bit()).mpr(sign), cong_fn(λ(n: ℕ) => same(n, d + end), gap).trans(same_self(d + end)))
 }
 
-theorem relative_wrap(n, to: Nat): BitVec::ofNat(to + bv_limit(n), n := n) == BitVec::ofNat(to, n := n) { BitVec::ofNat_add(n, to, bv_limit(n)).trans(cong_fn(|x: BitVec(n)| BitVec::add(BitVec::ofNat(to), x), BitVec::ofNat_pow_two(n)).trans(Eq::trans(cong_fn(|x: BitVec(n)| BitVec::add(BitVec::ofNat(to), x), BitVec::ofNat_zero(n)), BitVec::add_zero(BitVec::ofNat(to))))) }
+theorem relative_wrap(n, to: ℕ): BitVec::ofNat(to + bv_limit(n), n := n) = BitVec::ofNat(to, n := n) { BitVec::ofNat_add(n, to, bv_limit(n)).trans(cong_fn(λ(x: BitVec(n)) => BitVec::add(BitVec::ofNat(to), x), BitVec::ofNat_pow_two(n)).trans(Eq::trans(cong_fn(λ(x: BitVec(n)) => BitVec::add(BitVec::ofNat(to), x), BitVec::ofNat_zero(n)), BitVec::add_zero(BitVec::ofNat(to))))) }
 
 // For a negative displacement, add one modulus to the destination before
 // subtracting. Only the resulting difference needs to fit in a word.
-theorem relative_wrap_difference(k, end, to, d: Nat, gap: d + end == to + bv_limit(Succ(k))): relative_word(k, end, to) == BitVec::ofNat(d, n := Succ(k)) {
-    let adjust = relative_wrap(Succ(k), to).symm.trans(cong_fn(|x: Nat| BitVec::ofNat(x, n := Succ(k)), gap.symm));
-    cong_fn(|x: BitVec(Succ(k))| BitVec::sub(x, BitVec::ofNat(end)), adjust).trans(relative_difference(k, end, d))
+theorem relative_wrap_difference(k, end, to, d: ℕ, gap: d + end = to + bv_limit(Succ(k))): relative_word(k, end, to) = BitVec::ofNat(d, n := Succ(k)) {
+    let adjust := relative_wrap(Succ(k), to).symm.trans(cong_fn(λ(x: ℕ) => BitVec::ofNat(x, n := Succ(k)), gap.symm));
+    cong_fn(λ(x: BitVec(Succ(k))) => x.sub(BitVec::ofNat(end)), adjust).trans(relative_difference(k, end, d))
 }
 
-theorem relative_negative_range(end, to, d, half, total: Nat, behind: to < end, back: end <= to + half, gap: d + end == to + total, twice: total == half + half): And::<half <= d, d < total> { And::mk::<half <= d, d < total>(by omega, by omega) }
+theorem relative_negative_range(end, to, d, half, total: ℕ, behind: to < end, back: end <= to + half, gap: d + end = to + total, twice: total = half + half): half <= d ∧ d < total { And::mk::<half <= d, d < total>(by omega, by omega) }
 
-theorem relative_negative_gap(end, to, d, c, total: Nat, gap: d + end == to + total, sum: c + (d + 1) == total): end == to + c + 1 { by omega }
+theorem relative_negative_gap(end, to, d, c, total: ℕ, gap: d + end = to + total, sum: c + (d + 1) = total): end = to + c + 1 { by omega }
 
-theorem relative_backward_fits(k, end, to: Nat, behind: to < end, back: end <= to + bv_limit(k)): relative_back(end, relative_word(k, end, to), to) == true {
-    let half = bv_limit(k);
-    let total = bv_limit(Succ(k));
-    let enough = le_trans(end, to + half, to + total, back, add_le_mono(to, to, half, total, le_refl(to), J(|x: Nat, e: half + half == x| half <= x, le_add_l(half, half), bv_limit_step(k).symm)));
-    let d = sub(to + total, end);
-    let gap = sub_add_cancel(end, to + total, enough);
-    let bounds = relative_negative_range(end, to, d, half, total, behind, back, gap, bv_limit_step(k));
-    let w = relative_word(k, end, to);
-    let value = cong_fn(|x: BitVec(Succ(k))| BitVec::toNat(x), relative_wrap_difference(k, end, to, d, gap)).trans(BitVec::toNat_ofNat(Succ(k), d, bounds.right));
-    let sign = BitVec::sign_bit_large(k, w, J(|x: Nat, e: d == x| half <= x, bounds.left, value.symm));
-    let c = BitVec::toNat(BitVec::complement(w));
-    let eq = relative_negative_gap(end, to, BitVec::toNat(w), c, total, cong_fn(|x: Nat| x + end, value).trans(gap), BitVec::complement_toNat_add(Succ(k), w));
-    Bool::and_true_of(BitVec::sign_bit(w), asm_same(end, to + c + 1), sign, Eq::trans(cong_fn(|x: Nat| same(end, x), eq), same_self(end)))
+theorem relative_backward_fits(k, end, to: ℕ, behind: to < end, back: end <= to + bv_limit(k)): relative_back(end, relative_word(k, end, to), to) {
+    let half := bv_limit(k);
+    let total := bv_limit(Succ(k));
+    let enough := le_trans(end, to + half, to + total, back, add_le_mono(to, to, half, total, le_refl(to), J(λ(x: ℕ, e: half + half = x) => half <= x, le_add_l(half, half), bv_limit_step(k).symm)));
+    let d := sub(to + total, end);
+    let gap := sub_add_cancel(end, to + total, enough);
+    let bounds := relative_negative_range(end, to, d, half, total, behind, back, gap, bv_limit_step(k));
+    let w := relative_word(k, end, to);
+    let value := cong_fn(λ(x: BitVec(Succ(k))) => x.toNat(), relative_wrap_difference(k, end, to, d, gap)).trans(BitVec::toNat_ofNat(Succ(k), d, bounds.right));
+    let sign := BitVec::sign_bit_large(k, w, J(λ(x: ℕ, e: d = x) => half <= x, bounds.left, value.symm));
+    let c := w.complement().toNat();
+    let eq := relative_negative_gap(end, to, w.toNat(), c, total, cong_fn(λ(x: ℕ) => x + end, value).trans(gap), BitVec::complement_toNat_add(Succ(k), w));
+    Bool::and_true_of(w.sign_bit(), asm_same(end, to + c + 1), sign, Eq::trans(cong_fn(λ(x: ℕ) => same(end, x), eq), same_self(end)))
 }
 
-theorem relative_positive_range(end, to, d, half, total: Nat, gap: d + end == to, fwd: to < end + half, twice: total == half + half): And::<d < half, d < total> { And::mk::<d < half, d < total>(by omega, by omega) }
+theorem relative_positive_range(end, to, d, half, total: ℕ, gap: d + end = to, fwd: to < end + half, twice: total = half + half): d < half ∧ d < total { And::mk::<d < half, d < total>(by omega, by omega) }
 
-theorem relative_fits(k, end, to: Nat, fwd: to < end + bv_limit(k), back: end <= to + bv_limit(k)): Bool::or(relative_forward(end, relative_word(k, end, to), to), relative_back(end, relative_word(k, end, to), to)) == true {
-    let w = relative_word(k, end, to);
-    let intro = Bool::or_true_iff(relative_forward(end, w, to), relative_back(end, w, to)).mpr;
+theorem relative_fits(k, end, to: ℕ, fwd: to < end + bv_limit(k), back: end <= to + bv_limit(k)): (relative_forward(end, relative_word(k, end, to), to) || relative_back(end, relative_word(k, end, to), to)) = true {
+    let w := relative_word(k, end, to);
+    let intro := Bool::or_true_iff(relative_forward(end, w, to), relative_back(end, w, to)).mpr;
     match lt_or_ge(to, end) {
         Inl(behind) => intro(Inr(relative_backward_fits(k, end, to, behind, back))),
         Inr(ahead) => {
-            let d = sub(to, end);
-            let gap = sub_add_cancel(end, to, ahead);
-            let bounds = relative_positive_range(end, to, d, bv_limit(k), bv_limit(Succ(k)), gap, fwd, bv_limit_step(k));
-            intro(Inl(J(|x: Nat, e: d + end == x| relative_forward(end, relative_word(k, end, x), x) == true, relative_forward_fits(k, end, d, bounds.left, bounds.right), gap)))
+            let d := sub(to, end);
+            let gap := sub_add_cancel(end, to, ahead);
+            let bounds := relative_positive_range(end, to, d, bv_limit(k), bv_limit(Succ(k)), gap, fwd, bv_limit_step(k));
+            intro(Inl(J(λ(x: ℕ, e: d + end = x) => relative_forward(end, relative_word(k, end, x), x), relative_forward_fits(k, end, d, bounds.left, bounds.right), gap)))
         },
     }
 }
 
-theorem relative_next_lt(end, to, n: Nat, fwd: to <= end + n): to < end + Succ(n) { by omega }
+theorem relative_next_lt(end, to, n: ℕ, fwd: to <= end + n): to < end + Succ(n) { by omega }
 
 // Keep the width symbolic during conversion. For rel8, seven_bit_factor()
 // provides the required equality at k = 7.
-theorem short_rel_fits(k, here, to: Nat, half: bv_limit(k) == 128, fwd: to <= here + 2 + 127, back: here + 2 <= to + 128): Bool::or(relative_forward(here + 2, relative_word(k, here + 2, to), to), relative_back(here + 2, relative_word(k, here + 2, to), to)) == true {
-    let end = here + 2;
-    let hi = J(|x: Nat, e: 128 == x| to < end + x, relative_next_lt(end, to, 127, fwd), half.symm);
-    let lo = J(|x: Nat, e: 128 == x| end <= to + x, back, half.symm);
+theorem short_rel_fits(k, here, to: ℕ, half: bv_limit(k) = 128, fwd: to <= here + 2 + 127, back: here + 2 <= to + 128): (relative_forward(here + 2, relative_word(k, here + 2, to), to) || relative_back(here + 2, relative_word(k, here + 2, to), to)) = true {
+    let end := here + 2;
+    let hi := J(λ(x: ℕ, e: 128 = x) => to < end + x, relative_next_lt(end, to, 127, fwd), half.symm);
+    let lo := J(λ(x: ℕ, e: 128 = x) => end <= to + x, back, half.symm);
     relative_fits(k, end, to, hi, lo)
 }

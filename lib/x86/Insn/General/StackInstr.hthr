@@ -25,14 +25,16 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Operand;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::zip };
 
 namespace StackInstr {
     // The stack pointer plus `delta`. On a 16-bit stack the sum carries into the upper bits under
     // `carry`. SDM 3B 25.31.1.
     fn movedStack(carry: Choice, delta: Bits(64)) → Sem(Bits(64)) {
         let old <- Registers::gpr(Gpr::rsp);
-        let wrapped = Bits::splice(old, 0, Bits::zext(16, old + delta));
-        let loose = beq(Stack::stackBits((<- Sem::regs)), 16) && bne(wrapped, old + delta);
+        let wrapped := old.splice(0, Bits::zext(16, old + delta));
+        let loose := beq(Stack::stackBits((<- Sem::regs)), 16) && bne(wrapped, old + delta);
         let carries <- if loose { Sem::shows(carry) } else { Sem::pure(true) };
         Sem::pure(if carries { old + delta } else { wrapped })
     }
@@ -40,21 +42,21 @@ namespace StackInstr {
     // A memory operand is addressed with RSP already incremented.
     fn popInto(size: Size, y: RegMem(size)) → Sem(Unit) {
         match y {
-            reg(r) => { ReadWrite::writeReg(r, (<- Stack::popValue(Size::bits(size)))) },
+            reg(r) => { ReadWrite::writeReg(r, (<- Stack::popValue(size.bits()))) },
             mem(a) => {
-                let base <- movedStack(Choice::narrowPopCarries, Bits::ofNat(64, Size::bytes(size)));
-                let v <- Stack::popValue(Size::bits(size));
+                let base <- movedStack(Choice::narrowPopCarries, Bits::ofNat(64, size.bytes()));
+                let v <- Stack::popValue(size.bits());
                 let r <- Sem::regs;
-                Sem::withRegs(r with { gpr = Table::set(r.gpr, Gpr::rsp, base) }, ReadWrite::writeMem(size, a, v))
+                Sem::withRegs(r with { gpr = r.gpr.set(Gpr::rsp, base) }, ReadWrite::writeMem(size, a, v))
             }
         }
     }
 
     // Two 64-bit slots at `delta` from an aligned stack pointer, the lower one first.
-    fn stackPair(delta: Bits(64), kind: AccessKind) → Sem(Pair<Loc, Loc>) {
-        let a: Address = Address(seg = Seg::ss, origin = AddrOrigin::regs(Some(Gpr::rsp), None), disp = delta, addressSize = Size16Up::b64);
+    fn stackPair(delta: Bits(64), kind: AccessKind) → Sem(Loc × Loc) {
+        let a: Address := Address(seg = Seg::ss, origin = AddrOrigin::regs(Some(Gpr::rsp), None), disp = delta, addressSize = Size16Up::b64);
         <- ReadWrite::requireAligned(a, 16);
-        Sem::par(ReadWrite::locateMem(a, 8, kind), ReadWrite::locateMem(Address::plus(a, 8), 8, kind))
+        ReadWrite::locateMem(a, 8, kind).par(ReadWrite::locateMem(a.plus(8), 8, kind))
     }
 
     // In the order they are pushed.
@@ -66,13 +68,13 @@ namespace StackInstr {
         match g {
             rsp => {
                 let skips <- if beq(Stack::stackBits((<- Sem::regs)), 16) { Sem::anyBool } else { Sem::shows(Choice::popaSkipsSlot) };
-                <- Sem::when(! skips, Sem::void(word));
-                Sem::pure(|x| x)
+                <- Sem::when(! skips, word.void());
+                Sem::pure(λ x => x)
             },
             _ => Sem::scratch({
-                <- ReadWrite::writeGpr(size, g, Bits::zext(Size::bits(size), (<- word)));
+                <- ReadWrite::writeGpr(size, g, Bits::zext(size.bits(), (<- word)));
                 let v <- Registers::gpr(g);
-                let change: Regs → Regs = |r| r with { gpr = Table::set(r.gpr, g, v) };
+                let change: Regs → Regs := λ r => r with { gpr = r.gpr.set(g, v) };
                 <- Sem::persist(change);
                 Sem::pure(change)
             })
@@ -84,10 +86,10 @@ namespace StackInstr {
 
     // The `i`-th frame pointer saved in the caller's frame. It is not loaded early from where
     // ENTER's own pushes, at most 32, may fall.
-    fn outerFrame(size: Size, i: Nat) → Sem(MoveSource(Size::bits(size))) {
-        let below = Bits::ofNat(64, i * Size::bytes(size)) - (<- frameDistance);
-        let loc <- Access::locate(Seg::ss, (<- Stack::stackOffset(BitVec::neg(below))), Size::bytes(size), AccessKind::read);
-        if blt(Bits::field(below - bv(1, 64), 0, Stack::stackBits((<- Sem::regs))), 33 * Size::bytes(size)) { Sem::pure(MoveSource::memory(loc)) } else { Access::copyFrom(Size::bits(size), loc) }
+    fn outerFrame(size: Size, i: ℕ) → Sem(MoveSource(size.bits())) {
+        let below := Bits::ofNat(64, i * size.bytes()) - (<- frameDistance);
+        let loc <- Access::locate(Seg::ss, (<- Stack::stackOffset(below.neg())), size.bytes(), AccessKind::read);
+        if blt(Bits::field(below - bv(1, 64), 0, Stack::stackBits((<- Sem::regs))), 33 * size.bytes()) { Sem::pure(MoveSource::memory(loc)) } else { Access::copyFrom(size.bits(), loc) }
     }
 
     // Push the sources and reserve `space` bytes, whose lowest slot must be writable.
@@ -99,42 +101,42 @@ namespace StackInstr {
 
     fn run(x: StackInstr) → Sem(Unit) {
         match x {
-            push(_, src) => { Stack::pushValue((<- RegMemImm::read(src))) },
-            pop(size, dst) => popInto(Size16Up::size(size), dst),
+            push(_, src) => { Stack::pushValue((<- src.read())) },
+            pop(size, dst) => popInto(size.size(), dst),
             push2(first, second) => {
-                let pair <- stackPair(BitVec::neg(bv(16, 64)), AccessKind::write);
-                <- Sem::void(Sem::par(Access::store(pair.snd, (<- Registers::gpr(first))), Access::store(pair.fst, (<- Registers::gpr(second)))));
-                Stack::moveStack(BitVec::neg(bv(16, 64)))
+                let pair <- stackPair(bv(16, 64).neg(), AccessKind::write);
+                <- Access::store(pair.snd, (<- Registers::gpr(first))).par(Access::store(pair.fst, (<- Registers::gpr(second)))).void();
+                Stack::moveStack(bv(16, 64).neg())
             },
             pop2(first, second) => {
                 let pair <- stackPair(bv(0, 64), AccessKind::read);
-                let pair' <- Sem::par(Access::load(64, pair.fst), Access::load(64, pair.snd));
+                let pair' <- Access::load(64, pair.fst).par(Access::load(64, pair.snd));
                 <- Registers::setGpr(first, pair'.fst);
                 <- Registers::setGpr(second, pair'.snd);
                 Stack::moveStack(bv(16, 64))
             },
-            pusha(size) => Stack::pushWords(List::map(|g| { Sem::pure(MoveSource::value((<- ReadWrite::readGpr(Size16To32::size(size), g)))) }, savedGprs), Sem::pure(())),
+            pusha(size) => Stack::pushWords(List::map(λ g => { Sem::pure(MoveSource::value((<- ReadWrite::readGpr(size.size(), g)))) }, savedGprs), Sem::pure(())),
             popa(size) => {
-                let word: Nat → Sem(Bits(64)) = |i| Stack::stackWord(Size16To32::size(size), i * Size::bytes(Size16To32::size(size)));
-                let early <- Order::loadAhead(Choice::loadsReorder, word, List::range(List::length(savedGprs)));
-                let slots = List::map(|x| popSlot(Size16To32::size(size), Order::orLoad(word, x.fst), x.snd), List::zip(early, List::reverse(savedGprs)));
+                let word: ℕ → Sem(Bits(64)) := λ i => Stack::stackWord(size.size(), i * size.size().bytes());
+                let early <- Order::loadAhead(Choice::loadsReorder, word, List::range(savedGprs.length()));
+                let slots := List::map(λ x => popSlot(size.size(), Order::orLoad(word, x.fst), x.snd), early.zip(savedGprs.reverse()));
                 <- Sem::forM(Sem::modifyRegs, (<- Sem::parAllUnder(Choice::partOrderFree, slots)));
-                Stack::moveStack(Bits::ofNat(64, List::length(savedGprs) * Size::bytes(Size16To32::size(size))))
+                Stack::moveStack(Bits::ofNat(64, savedGprs.length() * size.size().bytes()))
             },
             enter(size, frameSize, level) => {
-                let depth = Bits::field(level, 0, 5);
-                let caller <- ReadWrite::readGpr(Size16Up::size(size), Gpr::rbp);
-                let top <- movedStack(Choice::narrowStackCarries, BitVec::neg(Bits::ofNat(64, Size16Up::bytes(size))));
-                let frame = Bits::zext(Size16Up::bits(size), top);
-                let early <- Order::loadAhead(Choice::loadsReorder, outerFrame(Size16Up::size(size)), List::range'(1, depth - 1));
-                let outer = List::map(Order::orLoad(outerFrame(Size16Up::size(size))), early);
-                let own = if beq(depth, 0) { Nil } else { [Sem::pure(MoveSource::value(frame))] };
-                <- pushFrame(Size16Up::size(size), append(Cons(Sem::pure(MoveSource::value(caller)), outer), own), Bits::zext(64, frameSize));
-                ReadWrite::writeGpr(Size16Up::size(size), Gpr::rbp, frame)
+                let depth := level.field(0, 5);
+                let caller <- ReadWrite::readGpr(size.size(), Gpr::rbp);
+                let top <- movedStack(Choice::narrowStackCarries, Bits::ofNat(64, size.bytes()).neg());
+                let frame := Bits::zext(size.bits(), top);
+                let early <- Order::loadAhead(Choice::loadsReorder, outerFrame(size.size()), List::range'(1, depth - 1));
+                let outer := List::map(Order::orLoad(outerFrame(size.size())), early);
+                let own := if beq(depth, 0) { [] } else { [Sem::pure(MoveSource::value(frame))] };
+                <- pushFrame(size.size(), [Sem::pure(MoveSource::value(caller)), ..outer] ++ own, Bits::zext(64, frameSize));
+                ReadWrite::writeGpr(size.size(), Gpr::rbp, frame)
             },
             leave(size) => {
                 <- Stack::moveStack((<- frameDistance));
-                ReadWrite::writeGpr(Size16Up::size(size), Gpr::rbp, (<- Stack::popValue(Size16Up::bits(size))))
+                ReadWrite::writeGpr(size.size(), Gpr::rbp, (<- Stack::popValue(size.bits())))
             }
         }
     }

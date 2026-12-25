@@ -44,8 +44,8 @@ class Descent<A> {
 
 theorem nat_ends(): WellFounded<ℕ>(λ x y => x < y) {
     let upto: (n, x: ℕ) → x < n → Acc<ℕ>(λ x y => x < y, x) := λ n => match n {
-        Zero => λ x l => false_elim(by omega),
-        Succ(k) with (ih) => λ x l => AccIntro(x, λ y m => ih(y, by omega))
+        0 => λ x l => false_elim(by omega),
+        k + 1 with (ih) => λ x l => AccIntro(x, λ y m => ih(y, by omega))
     };
     λ x => upto(Succ(x), x, by omega)
 }
@@ -54,22 +54,22 @@ theorem nat_ends(): WellFounded<ℕ>(λ x y => x < y) {
 // Pairs
 
 // The first parts count, and the second ones if the first are equal.
-fn Lex<A, B>(first: A → A → Sort, second: B → B → Sort, x, y: Pair<A, B>) → Sort {
+fn Lex<A, B>(first: A → A → Sort, second: B → B → Sort, x, y: A × B) → Sort {
     first(x.fst, y.fst) ∨ x.fst = y.fst ∧ second(x.snd, y.snd)
 }
 
-theorem Lex::first<A, B>({ first: A → A → Sort }, { second: B → B → Sort }, { x, y: Pair<A, B> }, less: first(x.fst, y.fst)): Lex(first, second, x, y) {
+theorem Lex::first<A, B>({ first: A → A → Sort }, { second: B → B → Sort }, { x, y: A × B }, less: first(x.fst, y.fst)): Lex(first, second, x, y) {
     Inl(less)
 }
 
-theorem Lex::second<A, B>({ first: A → A → Sort }, { second: B → B → Sort }, { x, y: Pair<A, B> }, same: x.fst = y.fst, less: second(x.snd, y.snd)):
+theorem Lex::second<A, B>({ first: A → A → Sort }, { second: B → B → Sort }, { x, y: A × B }, same: x.fst = y.fst, less: second(x.snd, y.snd)):
     Lex(first, second, x, y)
 {
     Inr(⟨same, less⟩)
 }
 
 // For numbers it is enough that the first part doesn't grow.
-theorem Lex::at_most<B>({ second: B → B → Sort }, { x, y: Pair<ℕ, B> }, most: x.fst ≤ y.fst, less: second(x.snd, y.snd)): Lex<ℕ, B>(λ x y => x < y, second, x, y) {
+theorem Lex::at_most<B>({ second: B → B → Sort }, { x, y: ℕ × B }, most: x.fst ≤ y.fst, less: second(x.snd, y.snd)): Lex<ℕ, B>(λ x y => x < y, second, x, y) {
     match lt_or_ge(x.fst, y.fst) {
         Inl(l) => Inl(l),
         Inr(_) => Inr(⟨by omega, less⟩)
@@ -109,7 +109,7 @@ theorem WellFounded::lex<A, B>({ first: A → A → Sort }, { second: B → B �
 // One of two types
 
 // Every `Inl(a)` is below every `Inr(b)`, as if a second phase comes first.
-fn InTurn<A, B>(first: A → A → Sort, second: B → B → Sort, x, y: Or<A, B>) → Sort {
+fn InTurn<A, B>(first: A → A → Sort, second: B → B → Sort, x, y: A ∨ B) → Sort {
     match y {
         Inl(b) => match x {
             Inl(a) => first(a, b),
@@ -151,22 +151,22 @@ theorem WellFounded::in_turn<A, B>({ first: A → A → Sort }, { second: B → 
 // it that can. More are never needed.
 fn WellFounded::steps<A>({ less: A → A → Sort }, n: ℕ, all: WellFounded(less)) → WellFounded(less) {
     match n {
-        Zero => all,
-        Succ(k) => λ x => AccIntro(x, λ y _ => WellFounded::steps(k, WellFounded::steps(k, all), y))
+        0 => all,
+        k + 1 => λ x => AccIntro(x, λ y _ => WellFounded::steps(k, WellFounded::steps(k, all), y))
     }
 }
 
 instance Descent<ℕ> {
     less := λ x y => x < y,
-    ends := WellFounded::steps(32, nat_ends())
+    ends := WellFounded::steps(32, nat_ends)
 }
 
-instance<A: Descent, B: Descent> Descent<Pair<A, B>> {
+instance<A: Descent, B: Descent> Descent<A × B> {
     less := Lex(A.less, B.less),
     ends := WellFounded::steps(32, WellFounded::lex(A.ends, B.ends))
 }
 
-instance<A: Descent, B: Descent> Descent<Or<A, B>> {
+instance<A: Descent, B: Descent> Descent<A ∨ B> {
     less := InTurn(A.less, B.less),
     ends := WellFounded::steps(32, WellFounded::in_turn(A.ends, B.ends))
 }

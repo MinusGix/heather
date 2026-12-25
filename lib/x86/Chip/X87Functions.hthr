@@ -22,56 +22,56 @@ import x86::Std::Option;
 
 record Ratio {
     top: Int,
-    bottom: Nat
+    bottom: ℕ
 }
 
 namespace Ratio {
-    fn signed(negative: Bool, a, b: Nat) → Ratio { Ratio(top = if negative { Int::neg_of_nat(a) } else { OfNat(a) }, bottom = b) }
+    fn signed(negative: Bool, a, b: ℕ) → Ratio { Ratio(top = if negative { Int::neg_of_nat(a) } else { OfNat(a) }, bottom = b) }
 
-    fn plus(a, places: Nat) → Ratio { signed(false, a, pow(2, places)) }
+    fn plus(a, places: ℕ) → Ratio { signed(false, a, pow(2, places)) }
 
-    fn minus(a, places: Nat) → Ratio { signed(true, a, pow(2, places)) }
+    fn minus(a, places: ℕ) → Ratio { signed(true, a, pow(2, places)) }
 
-    fn size(x: Ratio) → Nat { natAbs(x.top) }
+    fn size(x: Ratio) → ℕ { x.top.natAbs() }
 
-    fn negative(x: Ratio) → Bool { bne(toNat(x.top), size(x)) }
+    fn negative(x: Ratio) → Bool { bne(x.top.toNat(), x.size()) }
 
-    fn flip(s: Bool, x: Ratio) → Ratio { signed(bne(negative(x), s), size(x), x.bottom) }
+    fn flip(s: Bool, x: Ratio) → Ratio { signed(bne(x.negative(), s), x.size(), x.bottom) }
 
     fn add(x, y: Ratio) → Ratio { Ratio(top = (x.top * OfNat(y.bottom)) + (y.top * OfNat(x.bottom)), bottom = x.bottom * y.bottom) }
 
     fn mul(x, y: Ratio) → Ratio { Ratio(top = x.top * y.top, bottom = x.bottom * y.bottom) }
 
-    fn div(x, y: Ratio) → Ratio { signed(bne(negative(x), negative(y)), size(x) * y.bottom, x.bottom * size(y)) }
+    fn div(x, y: Ratio) → Ratio { signed(bne(x.negative(), y.negative()), x.size() * y.bottom, x.bottom * y.size()) }
 
-    fn sub(x, y: Ratio) → Ratio { add(x, flip(true, y)) }
+    fn sub(x, y: Ratio) → Ratio { x.add(flip(true, y)) }
 
     // Round the magnitude to `bits` bits, over a power of two.
-    fn round(mode: RoundMode, bits: Nat, x: Ratio) → Ratio {
-        let up = Nat::log2(x.bottom) + bits;
+    fn round(mode: RoundMode, bits: ℕ, x: Ratio) → Ratio {
+        let up := x.bottom.log2() + bits;
         {
-            let down = Nat::log2((size(x) * pow(2, up)) / x.bottom) - (bits - 1);
+            let down := ((x.size() * pow(2, up)) / x.bottom).log2() - (bits - 1);
             {
-                let kept = Ieee::roundDiv(mode, false, size(x) * pow(2, up), x.bottom * pow(2, down));
-                signed(negative(x), kept * pow(2, down - up), pow(2, up - down))
+                let kept := Ieee::roundDiv(mode, false, x.size() * pow(2, up), x.bottom * pow(2, down));
+                signed(x.negative(), kept * pow(2, down - up), pow(2, up - down))
             }
         }
     }
 
-    fn exact(x: Ratio) → ExactResult { ExactResult::ratio(negative(x), size(x) * Extended::one, x.bottom) }
+    fn exact(x: Ratio) → ExactResult { ExactResult::ratio(x.negative(), x.size() * Extended::one, x.bottom) }
 
     // Exact for significands of up to 68 bits, which covers every x87 operand.
-    fn ofUnits(s: Bool, u: Nat) → Ratio { round(RoundMode::nearest, 68, signed(s, u, Extended::one)) }
+    fn ofUnits(s: Bool, u: ℕ) → Ratio { round(RoundMode::nearest, 68, signed(s, u, Extended::one)) }
 }
 
 // The values that a chip rounds. Angles are at most half a right angle, and `low ≤ high`.
 record X87Functions {
-    sinCos: Ratio → Pair<Ratio, Ratio>,
+    sinCos: Ratio → Ratio × Ratio,
     // The same for FSINCOS.
-    pairedSinCos: Ratio → Pair<Ratio, Ratio>,
+    pairedSinCos: Ratio → Ratio × Ratio,
     // The tangent is the quotient of the two.
-    tanParts: Ratio → Pair<Ratio, Ratio>,
-    arctan: (low, high: Nat) → Ratio,
+    tanParts: Ratio → Ratio × Ratio,
+    arctan: (low, high: ℕ) → Ratio,
     // The rounding of an arctangent before it is added to right angles.
     roundAngle: Ratio → Ratio,
     f2xm1: Ratio → Ratio,
@@ -84,47 +84,47 @@ record X87Functions {
 namespace X87Functions {
     // The sine of `± u` plus `turns` right angles, from the sine and cosine of what is left after
     // the nearest whole number of right angles.
-    fn sine(parts: Ratio → Pair<Ratio, Ratio>, turns: Nat, s: Bool, u: Nat) → Ratio {
-        let q = Ieee::roundDiv(RoundMode::nearest, false, u, Series::rightAngle);
+    fn sine(parts: Ratio → Ratio × Ratio, turns: ℕ, s: Bool, u: ℕ) → Ratio {
+        let q := Ieee::roundDiv(RoundMode::nearest, false, u, Series::rightAngle);
         {
-            let whole = q * Series::rightAngle;
+            let whole := q * Series::rightAngle;
             {
-                let rest = parts(Ratio::ofUnits(bne(s, blt(u, whole)), Extended::distance(u, whole)));
+                let rest := parts(Ratio::ofUnits(bne(s, blt(u, whole)), Extended::distance(u, whole)));
                 {
-                    let k = (if s { 3 * q } else { q }) + turns;
+                    let k := (if s { 3 * q } else { q }) + turns;
                     Ratio::flip(ble(2, k % 4), if beq(k % 2, 0) { rest.fst } else { rest.snd })
                 }
             }
         }
     }
 
-    fn eighthTurns(k: Nat) → Ratio { Ratio::signed(false, k * Series::rightAngle, 2 * Extended::one) }
+    fn eighthTurns(k: ℕ) → Ratio { Ratio::signed(false, k * Series::rightAngle, 2 * Extended::one) }
 
     // The angle of the point `(± x, y)`.
-    fn angle(m: X87Functions, left: Bool, x, y: Nat) → Ratio { if blt(x, y) { Ratio::add(eighthTurns(2), Ratio::flip(! left, m.roundAngle(m.arctan(x, y)))) } else if left { Ratio::sub(eighthTurns(4), m.roundAngle(m.arctan(y, max(x, 1)))) } else { m.arctan(y, max(x, 1)) } }
+    fn angle(m: X87Functions, left: Bool, x, y: ℕ) → Ratio { if blt(x, y) { eighthTurns(2).add(Ratio::flip(! left, m.roundAngle(m.arctan(x, y)))) } else if left { eighthTurns(4).sub(m.roundAngle(m.arctan(y, max(x, 1)))) } else { m.arctan(y, max(x, 1)) } }
 
     fn fpatan(m: X87Functions, x, y: FloatValue) → Ratio {
         match (x, y) {
-            (finite(s, x), finite(t, y)) => Ratio::flip(t, angle(m, s, x, y)),
-            (infinity(s), finite(t, _)) => Ratio::flip(t, angle(m, s, 1, 0)),
-            (finite(s, _), infinity(t)) => Ratio::flip(t, angle(m, s, 0, 1)),
+            (finite(s, x), finite(t, y)) => Ratio::flip(t, m.angle(s, x, y)),
+            (infinity(s), finite(t, _)) => Ratio::flip(t, m.angle(s, 1, 0)),
+            (finite(s, _), infinity(t)) => Ratio::flip(t, m.angle(s, 0, 1)),
             (infinity(s), infinity(t)) => Ratio::flip(t, eighthTurns(if s { 3 } else { 1 })),
             (_, _) => Ratio::plus(0, 0)
         }
     }
 
     // The true value, and the value that the chip rounds.
-    fn values(m: X87Functions, y': ChipResult, x, y: FloatValue) → Option<Pair<ExactResult, Ratio>> {
+    fn values(m: X87Functions, y': ChipResult, x, y: FloatValue) → Option<ExactResult × Ratio> {
         match (y', x, y) {
             (sin, finite(s, u), _) => Some((Series::sin(FloatValue::finite(s, u)), sine(m.sinCos, 0, s, u))),
             (cos, finite(s, u), _) => Some((Series::cos(FloatValue::finite(s, u)), sine(m.sinCos, 1, s, u))),
             (pairedSin, finite(s, u), _) => Some((Series::sin(FloatValue::finite(s, u)), sine(m.pairedSinCos, 0, s, u))),
             (pairedCos, finite(s, u), _) => Some((Series::cos(FloatValue::finite(s, u)), sine(m.pairedSinCos, 1, s, u))),
-            (tan, finite(s, u), _) => Some((Series::tan(FloatValue::finite(s, u)), Ratio::div(sine(m.tanParts, 0, s, u), sine(m.tanParts, 1, s, u)))),
+            (tan, finite(s, u), _) => Some((Series::tan(FloatValue::finite(s, u)), sine(m.tanParts, 0, s, u).div(sine(m.tanParts, 1, s, u)))),
             (exp2m1, finite(s, u), _) => Some((Series::f2xm1(FloatValue::finite(s, u)), m.f2xm1(Ratio::ofUnits(s, u)))),
-            (atan, _, _) => Some((Series::fpatan(x, y), fpatan(m, x, y))),
-            (log2, finite(s, u), finite(t, v)) => Some((Series::fyl2x(FloatValue::finite(s, u), FloatValue::finite(t, v)), Ratio::mul(m.log2(Ratio::ofUnits(s, u)), Ratio::ofUnits(t, v)))),
-            (log2p1, finite(s, u), finite(t, v)) => Some((Series::fyl2xp1(FloatValue::finite(s, u), FloatValue::finite(t, v)), Ratio::mul(m.log2p1(Ratio::ofUnits(s, u)), Ratio::ofUnits(t, v)))),
+            (atan, _, _) => Some((Series::fpatan(x, y), m.fpatan(x, y))),
+            (log2, finite(s, u), finite(t, v)) => Some((Series::fyl2x(FloatValue::finite(s, u), FloatValue::finite(t, v)), m.log2(Ratio::ofUnits(s, u)).mul(Ratio::ofUnits(t, v)))),
+            (log2p1, finite(s, u), finite(t, v)) => Some((Series::fyl2xp1(FloatValue::finite(s, u), FloatValue::finite(t, v)), m.log2p1(Ratio::ofUnits(s, u)).mul(Ratio::ofUnits(t, v)))),
             (_, _, _) => None
         }
     }
@@ -136,15 +136,15 @@ namespace X87Functions {
         }
     }
 
-    fn underflows(r: Rounded(80)) → Bool { List::contains(r.raised, FloatException::underflow) || beq(Bits::field(r.value, 64, 15), 0) }
+    fn underflows(r: Rounded(80)) → Bool { r.raised.contains(FloatException::underflow) || beq(r.value.field(64, 15), 0) }
 
     // The smallest error, in the sense of `Series.near`, that rounds as `wanted`, or 0 if none
     // does.
     fn step(c: X87Control, exact: ExactResult, wanted: Rounded(80)) → Bits(5) {
-        let fits: Rounded(80) → Bool = |r| beq(r.value, wanted.value) && (r.up || (! wanted.up)) && beq(underflows(r), underflows(wanted)) && beq(List::contains(r.raised, FloatException::overflow), List::contains(wanted.raised, FloatException::overflow));
+        let fits: Rounded(80) → Bool := λ r => beq(r.value, wanted.value) && (r.up || (! wanted.up)) && beq(underflows(r), underflows(wanted)) && beq(r.raised.contains(FloatException::overflow), wanted.raised.contains(FloatException::overflow));
         {
-            let gives: Bits(5) → Bool = |k| Option::any(|e| fits(Extended::round(c, Nil, e)), Series::near(c.mode, 80, None, Bits::toInt(k), exact));
-            Option::getD(List::find_opt(gives, [bv(0, 5), bv(31, 5), bv(1, 5), bv(30, 5), bv(2, 5), bv(29, 5), bv(3, 5), bv(28, 5), bv(4, 5)]), bv(0, 5))
+            let gives: Bits(5) → Bool := λ k => Option::any(λ e => fits(Extended::round(c, [], e)), Series::near(c.mode, 80, None, k.toInt(), exact));
+            List::find_opt(gives, [bv(0, 5), bv(31, 5), bv(1, 5), bv(30, 5), bv(2, 5), bv(29, 5), bv(3, 5), bv(28, 5), bv(4, 5)]).getD(bv(0, 5))
         }
     }
 
@@ -157,15 +157,15 @@ namespace X87Functions {
     }
 
     // The step, plus 32 if C1 is set. The inputs are the control word and the operands.
-    fn answer(m: X87Functions, f: ChipResult, inputs: List<Nat>) → Nat {
-        let c = X87Control::ofBits(Bits::ofNat(16, List::getD(inputs, 0, 0)));
+    fn answer(m: X87Functions, f: ChipResult, inputs: List<ℕ>) → ℕ {
+        let c := X87Control::ofBits(Bits::ofNat(16, inputs.getD(0, 0)));
         {
-            let reg: Nat → FloatValue = |i| operand(Extended::unpack(Bits::ofNat(80, List::getD(inputs, i, 0))));
-            match values(m, f, reg(1), reg(2)) {
+            let reg: ℕ → FloatValue := λ i => operand(Extended::unpack(Bits::ofNat(80, inputs.getD(i, 0))));
+            match m.values(f, reg(1), reg(2)) {
                 None => 0,
                 Some(x) => {
-                    let wanted = Extended::round(c, Nil, Ratio::exact(x.snd));
-                    Bits::toNat(step(c, x.fst, wanted)) + (if wanted.up && setsC1(m, f) { 32 } else { 0 })
+                    let wanted := Extended::round(c, [], x.snd.exact());
+                    step(c, x.fst, wanted).toNat() + (if wanted.up && m.setsC1(f) { 32 } else { 0 })
                 }
             }
         }

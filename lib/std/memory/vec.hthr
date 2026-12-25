@@ -18,17 +18,17 @@ struct Vec<A> {
 }
 
 namespace Vec<A> {
-    fn new() → Vec<A> { Vec { items: Nil } }
+    fn new() → Vec<A> { Vec { items: [] } }
 
     // Takes room for `n` items at once. It is the empty vector, like `new`.
-    fn with_room(n: Nat) → Vec<A> { new }
+    fn with_room(n: ℕ) → Vec<A> { new() }
 
     // Takes room for `n` more, so that the next `n` pushes don't have to.
-    fn reserve(self: &mut Vec<A>, n: Nat) {}
+    fn reserve(self: &mut Vec<A>, n: ℕ) {}
 
-    fn len(self: Vec<A>) → Nat { std::data::store::support::len(self.items) }
+    fn len(self: Vec<A>) → ℕ { self.items.len() }
 
-    fn get(self: Vec<A>, i: Nat) → Option<A> { nth(self.items, i) }
+    fn get(self: Vec<A>, i: ℕ) → Option<A> { self.items.get(i) }
 
     fn push(self: &mut Vec<A>, x: A) {
         self.items := self.items ++ [x];
@@ -36,7 +36,7 @@ namespace Vec<A> {
 
     // Takes the last item away.
     fn pop(self: &mut Vec<A>) → Option<A> {
-        let (rest, last) := List::split_last(self.items);
+        let (rest, last) := self.items.split_last();
         self.items := rest;
         last
     }
@@ -46,12 +46,12 @@ namespace Vec<A> {
     }
 
     // Keeps the first `n` items, and the room.
-    fn truncate(self: &mut Vec<A>, n: Nat) {
-        self.items := take(self.items, n);
+    fn truncate(self: &mut Vec<A>, n: ℕ) {
+        self.items := self.items.take(n);
     }
 
     fn clear(self: &mut Vec<A>) {
-        self.items := Nil;
+        self.items := [];
     }
 }
 
@@ -67,16 +67,16 @@ instance<A, I: Operator::Position> Operator::Store<Vec<A>, I, A> {
 }
 
 // # Room can't be seen
-theorem Vec::with_room_is_new<A>(n: Nat): Vec::with_room(n) = Vec::new<A>() { Refl() }
+theorem Vec::with_room_is_new<A>(n: ℕ): Vec::with_room(n) = Vec::new<A>() { Refl() }
 
-theorem Vec::reserve_keeps<A>(v: Vec<A>, n: Nat): let was := v; v.reserve(n); v = was { Refl() }
+theorem Vec::reserve_keeps<A>(v: Vec<A>, n: ℕ): let was := v; v.reserve(n); v = was { Refl() }
 
 theorem Vec::ext<A>({ v, w: Vec<A> }, same: v.items = w.items): v = w { cong(Vec::mk, v.items, w.items, same) }
 
 // # What each operation does
 theorem Vec::len_push<A>(v: Vec<A>, x: A): let was := v; v.push(x); v.len() = was.len() + 1 { len_append(v.items, [x]) }
 
-theorem Vec::get_push<A>(v: Vec<A>, x: A, i: Nat): let was := v; v.push(x); v.get(i) = if i = was.len() { Some(x) } else { was.get(i) } { List::nth_append_last(v.items, x, i) }
+theorem Vec::get_push<A>(v: Vec<A>, x: A, i: ℕ): let was := v; v.push(x); v.get(i) = if i = was.len() { Some(x) } else { was.get(i) } { List::nth_append_last(v.items, x, i) }
 
 // `pop` gives back what was pushed last, and leaves the vector from before.
 theorem Vec::pop_push<A>(v: Vec<A>, x: A): let was := v; v.push(x); let last := v.pop(); last = Some(x) ∧ v = was {
@@ -86,10 +86,10 @@ theorem Vec::pop_push<A>(v: Vec<A>, x: A): let was := v; v.push(x); let last := 
 
 theorem Vec::pop_new<A>: Vec::pop(Vec::new<A>()) = (None, Vec::new()) { Refl() }
 
-theorem Vec::get_set<A>(v: Vec<A>, i: Nat, x: A, h: i < v.len(), j: Nat): {
+theorem Vec::get_set<A>(v: Vec<A>, i: ℕ, x: A, h: i < v.len(), j: ℕ): {
     let was := v;
     v[i] := x;
     v.get(j) = if j = i { Some(x) } else { was.get(j) }
 } { List::nth_replace(v.items, x, i, j, h) }
 
-theorem Vec::get_at<A>(v: Vec<A>, i: Nat, h: i < v.len()): v.get(i) = Some(v[i]) { read_index(v.items, i, _).found }
+theorem Vec::get_at<A>(v: Vec<A>, i: ℕ, h: i < v.len()): v.get(i) = Some(v[i]) { read_index(v.items, i, _).found }

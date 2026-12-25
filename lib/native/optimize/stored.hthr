@@ -20,22 +20,22 @@ namespace Native {
     namespace Optimize {
         namespace Stored {
             // ## Expressions
-            fn only(vars: List<Ty>, o: Op, args: Terms(vars, takes(o))) → Terms(vars, [gives(o)]) { Terms::op(o, Nil, args, Terms::none) }
+            fn only(vars: List<Ty>, o: Op, args: Terms(vars, takes(o))) → Terms(vars, [gives(o)]) { Terms::op(o, [], args, Terms::none) }
 
             // These variables, one after another.
-            fn one(vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)) → Terms(vars, [t]) { Terms::var (t, Nil, x, Terms::none) }
+            fn one(vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)) → Terms(vars, [t]) { Terms::var (t, [], x, Terms::none) }
 
             fn two(vars: List<Ty>, t, u: Ty, x: In<Ty>(vars, t), y: In<Ty>(vars, u)) → Terms(vars, [t, u]) { Terms::var (t, _, x, one(vars, u, y)) }
 
             fn three(vars: List<Ty>, t, u, r: Ty, x: In<Ty>(vars, t), y: In<Ty>(vars, u), z: In<Ty>(vars, r)) → Terms(vars, [t, u, r]) { Terms::var (t, _, x, two(vars, u, r, y, z)) }
 
-            fn first(t: Ty, us: List<Ty>) → In<Ty>(Cons(t, us), t) { In::here(us, t) }
+            fn first(t: Ty, us: List<Ty>) → In<Ty>([t, ..us], t) { In::here(us, t) }
 
-            fn second(a, t: Ty, us: List<Ty>) → In<Ty>(Cons(a, Cons(t, us)), t) { In::there(_, t, a, first(t, us)) }
+            fn second(a, t: Ty, us: List<Ty>) → In<Ty>([a, t, ..us], t) { In::there(_, t, a, first(t, us)) }
 
-            fn third(a, b, t: Ty, us: List<Ty>) → In<Ty>(Cons(a, Cons(b, Cons(t, us))), t) { In::there(_, t, a, second(b, t, us)) }
+            fn third(a, b, t: Ty, us: List<Ty>) → In<Ty>([a, b, t, ..us], t) { In::there(_, t, a, second(b, t, us)) }
 
-            fn fourth(a, b, c, t: Ty, us: List<Ty>) → In<Ty>(Cons(a, Cons(b, Cons(c, Cons(t, us)))), t) { In::there(_, t, a, third(b, c, t, us)) }
+            fn fourth(a, b, c, t: Ty, us: List<Ty>) → In<Ty>([a, b, c, t, ..us], t) { In::there(_, t, a, third(b, c, t, us)) }
 
             // ## Choosing
             fn choice(w: Width) → List<Ty> { [Ty::bit, Ty::word(w), Ty::word(w)] }
@@ -43,16 +43,16 @@ namespace Native {
             fn chosen(w: Width) → Terms(choice(w), takes(Op::select(w))) { three(choice(w), Ty::bit, Ty::word(w), Ty::word(w), first(Ty::bit, _), second(_, Ty::word(w), _), third(_, _, Ty::word(w), _)) }
 
             // The first word, if the test is known to be true.
-            fn choose_first(w: Width) → Equation { Equation::plain(Nil, choice(w), Op::select(w), chosen(w), 1, one(choice(w), Ty::bit, first(Ty::bit, _)), one(choice(w), Ty::word(w), second(_, Ty::word(w), _)), |v, h, _| ((), mapped(|b: Bool| (Bool::select(b, v.snd.fst, v.snd.snd.fst), ()), h.fst.symm))) }
+            fn choose_first(w: Width) → Equation { Equation::plain([], choice(w), Op::select(w), chosen(w), 1, one(choice(w), Ty::bit, first(Ty::bit, _)), one(choice(w), Ty::word(w), second(_, Ty::word(w), _)), λ v h _ => ((), mapped(λ(b: Bool) => (b.select(v.snd.fst, v.snd.snd.fst), ()), h.fst.symm))) }
 
-            theorem is_false(b: Bool, h: Bool::not(b) == true): b == false {
-                match b generalizing (h) {
+            theorem is_false(b: Bool, h: ! b = true): b = false {
+                match b {
                     true => impossible_ft(h),
                     false => Refl()
                 }
             }
 
-            fn choose_second(w: Width) → Equation { Equation::plain(Nil, choice(w), Op::select(w), chosen(w), 1, only(choice(w), Op::invert, one(choice(w), Ty::bit, first(Ty::bit, _))), one(choice(w), Ty::word(w), third(_, _, Ty::word(w), _)), |v, h, _| ((), mapped(|b: Bool| (Bool::select(b, v.snd.fst, v.snd.snd.fst), ()), is_false(v.fst, h.fst).symm))) }
+            fn choose_second(w: Width) → Equation { Equation::plain([], choice(w), Op::select(w), chosen(w), 1, only(choice(w), Op::invert, one(choice(w), Ty::bit, first(Ty::bit, _))), one(choice(w), Ty::word(w), third(_, _, Ty::word(w), _)), λ v h _ => ((), mapped(λ(b: Bool) => (b.select(v.snd.fst, v.snd.snd.fst), ()), is_false(v.fst, h.fst).symm))) }
 
             // ## Reading after a store
             fn places(w: Width) → List<Ty> { [Ty::buffer(w), Ty::word(Width::w64), Ty::word(w), Ty::word(Width::w64)] }
@@ -60,13 +60,13 @@ namespace Native {
             // The buffer after the store.
             fn after(w: Width) → Terms(places(w), [Ty::buffer(w)]) { only(places(w), Op::store(w), three(places(w), Ty::buffer(w), Ty::word(Width::w64), Ty::word(w), first(Ty::buffer(w), _), second(_, Ty::word(Width::w64), _), third(_, _, Ty::word(w), _))) }
 
-            theorem read_replaced({ n: Nat }, xs: List<BitVec(n)>, i, k: Nat, v: BitVec(n), h: k < len(xs)): word_at(replace(xs, i, v), k) == Bool::select(same(i, k), v, word_at(xs, k)) {
-                let go: (b: Bool) → same(i, k) == b → word_at(replace(xs, i, v), k) == Bool::select(b, v, word_at(xs, k)) = |b| match b {
-                    true => |q| {
-                        let e = same_sound(i, k, q);
-                        J(|k: Nat, _: i == k| k < len(xs) → word_at(replace(xs, i, v), k) == v, |h| mapped(or_zero::<n>, written(xs, i, v, h)), e)(h)
+            theorem read_replaced({ n: ℕ }, xs: List<BitVec(n)>, i, k: ℕ, v: BitVec(n), h: k < xs.len()): word_at(xs.replace(i, v), k) = same(i, k).select(v, word_at(xs, k)) {
+                let go: (b: Bool) → same(i, k) = b → word_at(xs.replace(i, v), k) = b.select(v, word_at(xs, k)) := λ b => match b {
+                    true => λ q => {
+                        let e := same_sound(i, k, q);
+                        J(λ(k: ℕ, _: i = k) => k < xs.len() → word_at(xs.replace(i, v), k) = v, λ h => mapped(or_zero::<n>, written(xs, i, v, h)), e)(h)
                     },
-                    false => |q| mapped(or_zero::<n>, unchanged(xs, i, k, v, |e: k == i| ne_of_same(i, k, q, e.symm)))
+                    false => λ q => mapped(or_zero::<n>, unchanged(xs, i, k, v, λ(e: k = i) => ne_of_same(i, k, q, e.symm)))
                 };
                 go(_, Refl())
             }
@@ -82,24 +82,24 @@ namespace Native {
 
             // `store(b, i, v)` read at `j` is `v` if `i` is `j`, and else what `b` has there.
             fn load_stored(w: Width) → Equation {
-                Equation::plain(Nil, places(w), Op::load(w), old(w), 0, Terms::none, new(w), |v, _, a| {
-                    have inside: BitVec::toNat(v.snd.snd.snd.fst) < len(v.fst) := along(|n: Nat| BitVec::toNat(v.snd.snd.snd.fst) < n, length_replace(v.fst, _, _), a.fst.snd);
-                    ((((((), ()), (((), inside), ())), ()), ()), mapped(|x: Val(Ty::word(w))| (x, ()), read_replaced(v.fst, _, _, _, inside).symm))
+                Equation::plain([], places(w), Op::load(w), old(w), 0, Terms::none, new(w), λ v _ a => {
+                    have inside: v.snd.snd.snd.fst.toNat() < v.fst.len() := along(λ(n: ℕ) => v.snd.snd.snd.fst.toNat() < n, length_replace(v.fst, _, _), a.fst.snd);
+                    ((((((), ()), (((), inside), ())), ()), ()), mapped(λ(x: Val(Ty::word(w))) => (x, ()), read_replaced(v.fst, _, _, _, inside).symm))
                 })
             }
 
             // A store doesn't change the size.
             fn size_stored(w: Width) → Equation {
-                let vars: List<Ty> = [Ty::buffer(w), Ty::word(Width::w64), Ty::word(w)];
-                Equation::plain(Nil, vars, Op::size(w), only(vars, Op::store(w), three(vars, Ty::buffer(w), Ty::word(Width::w64), Ty::word(w), first(Ty::buffer(w), _), second(_, Ty::word(Width::w64), _), third(_, _, Ty::word(w), _))), 0, Terms::none, only(vars, Op::size(w), one(vars, Ty::buffer(w), first(Ty::buffer(w), _))), |v, _, a| {
-                    let same_size = length_replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst);
-                    ((((), along(|n: Nat| n < pow(2, 64), same_size, a.fst.snd)), ()), mapped(|n: Nat| (BitVec::ofNat(n, n := 64), ()), same_size.symm))
+                let vars: List<Ty> := [Ty::buffer(w), Ty::word(Width::w64), Ty::word(w)];
+                Equation::plain([], vars, Op::size(w), only(vars, Op::store(w), three(vars, Ty::buffer(w), Ty::word(Width::w64), Ty::word(w), first(Ty::buffer(w), _), second(_, Ty::word(Width::w64), _), third(_, _, Ty::word(w), _))), 0, Terms::none, only(vars, Op::size(w), one(vars, Ty::buffer(w), first(Ty::buffer(w), _))), λ v _ a => {
+                    let same_size := length_replace(v.fst, v.snd.fst.toNat(), v.snd.snd.fst);
+                    ((((), along(λ(n: ℕ) => n < pow(2, 64), same_size, a.fst.snd)), ()), mapped(λ(n: ℕ) => (BitVec::ofNat(n, n := 64), ()), same_size.symm))
                 })
             }
 
-            fn each_width(rule: Width → Equation) → Rules() { [rule(Width::w8), rule(Width::w16), rule(Width::w32), rule(Width::w64)] }
+            fn each_width(rule: Width → Equation) → Rules { [rule(Width::w8), rule(Width::w16), rule(Width::w32), rule(Width::w64)] }
 
-            fn rules → Rules() { append(each_width(choose_first), append(each_width(choose_second), append(each_width(load_stored), each_width(size_stored)))) }
+            fn rules → Rules { each_width(choose_first) ++ each_width(choose_second) ++ each_width(load_stored) ++ each_width(size_stored) }
 
             register rule rules;
         }

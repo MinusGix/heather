@@ -26,7 +26,7 @@ namespace Native {
         match t {
             word(_) => λ x => x.toNat(),
             bit => λ b => if b { 1 } else { 0 },
-            buffer(_) => λ xs => len(xs),
+            buffer(_) => λ xs => xs.len(),
             _ => λ _ => 0,
         }
     }
@@ -34,8 +34,8 @@ namespace Native {
     // The number of the value in place `n` of several.
     fn numbers(us: List<Ty>) → Vals(us) → ℕ → ℕ {
         match us {
-            Nil => λ _ _ => 0,
-            Cons(t, _) with (rest) => λ v n => match n {
+            [] => λ _ _ => 0,
+            [t, .._] with (rest) => λ v n => match n {
                 0 => as_number(t)(v.fst),
                 m + 1 => rest(v.snd)(m),
             },
@@ -51,11 +51,11 @@ namespace Native {
     }
 
     // A number, and the limit of its type.
-    fn Number → Sort { Pair<ℕ, ℕ> }
+    fn Number → Sort { ℕ × ℕ }
 
-    fn number(t: Ty, x: Val(t)) → Number() { (as_number(t)(x), limit(t)) }
+    fn number(t: Ty, x: Val(t)) → Number { (as_number(t)(x), limit(t)) }
 
-    fn number_held(v: Option<Value>) → Option<Number()> {
+    fn number_held(v: Option<Value>) → Option<Number> {
         match v {
             None => None,
             Some(v) => Some(number(v.ty, v.val)),
@@ -63,12 +63,12 @@ namespace Native {
     }
 
     // What the place with this number holds.
-    fn held({ ts: Scope() }, e: Env(ts), n: ℕ) → Option<Number()> { number_held(Table::get(e.vals, n)) }
+    fn held({ ts: Scope }, e: Env(ts), n: ℕ) → Option<Number> { number_held(e.vals.get(n)) }
 
-    theorem number_carried(v: Value, { t: Ty }, same: Option<v.ty == t>, x: Val(t)): carried(t, v, same) = Some(x) → Some(number(v.ty, v.val)) = Some(number(t, x)) {
+    theorem number_carried(v: Value, { t: Ty }, same: Option<v.ty = t>, x: Val(t)): carried(t, v, same) = Some(x) → Some(number(v.ty, v.val)) = Some(number(t, x)) {
         match same {
             None => λ h => Option::none_ne_some(x, h, _),
-            Some(p) => J(λ(t: Ty) => λ(p: v.ty == t) => ∀ x: Val(t), carried(t, v, Some(p)) = Some(x) → Some(number(v.ty, v.val)) = Some(number(t, x)), λ x h => {
+            Some(p) => J(λ(t: Ty) => λ(p: v.ty = t) => ∀ x: Val(t), carried(t, v, Some(p)) = Some(x) → Some(number(v.ty, v.val)) = Some(number(t, x)), λ x h => {
                 have is: v.val = x := Option::some_inj(_, _, h);
                 rw(is);
                 Refl()
@@ -83,9 +83,9 @@ namespace Native {
         }
     }
 
-    theorem held_look({ ts: Scope() }, { t: Ty }, e: Env(ts), x: Place(ts, t)): held(e, x.n) = Some(number(t, look(e, x))) { held_is(_, _, known_right(_, _)) }
+    theorem held_look({ ts: Scope }, { t: Ty }, e: Env(ts), x: Place(ts, t)): held(e, x.n) = Some(number(t, look(e, x))) { held_is(_, _, known_right(_, _)) }
 
-    theorem held_older({ ts: Scope() }, { t: Ty }, e: Env(ts), v: Val(t), n: ℕ, old: n < ts.size): held(push(e, v), n) = held(e, n) {
+    theorem held_older({ ts: Scope }, { t: Ty }, e: Env(ts), v: Val(t), n: ℕ, old: n < ts.size): held(push(e, v), n) = held(e, n) {
         have old: n < e.vals.size := {
             rw(env_size(e));
             old
@@ -93,9 +93,9 @@ namespace Native {
         mapped(number_held, Table::get_older(e.vals, Value::mk(t, v), n, old))
     }
 
-    theorem held_newest({ ts: Scope() }, { t: Ty }, e: Env(ts), v: Val(t)): held(push(e, v), ts.size) = Some(number(t, v)) { mapped(number_held, get_pushed(e, v)) }
+    theorem held_newest({ ts: Scope }, { t: Ty }, e: Env(ts), v: Val(t)): held(push(e, v), ts.size) = Some(number(t, v)) { mapped(number_held, get_pushed(e, v)) }
 
-    theorem held_below({ ts: Scope() }, e: Env(ts), n: ℕ, a: Number(), h: held(e, n) = Some(a)): n < ts.size {
+    theorem held_below({ ts: Scope }, e: Env(ts), n: ℕ, a: Number, h: held(e, n) = Some(a)): n < ts.size {
         match below_or_ge(n, ts.size) {
             Inl(there) => there,
             Inr(over) => {
@@ -222,7 +222,7 @@ namespace Native {
     struct Links {
         next: Option<Step>,
         // It is the number in this place, whose type has so many bits.
-        same: Option<Pair<ℕ, ℕ>>,
+        same: Option<ℕ × ℕ>,
         minus: Option<Difference>
     }
 
@@ -230,25 +230,25 @@ namespace Native {
 
     struct Note {
         // What follows if it is `true`, and if it is `false`.
-        yes: Facts(),
-        no: Facts(),
+        yes: Facts,
+        no: Facts,
         known: Option<ℕ>,
         most: Option<Top>,
         links: Links
     }
 
-    fn only_most(most: Option<Top>) → Note { Note { yes: no_facts(), no: no_facts(), known: None, most: most, links: no_links() } }
+    fn only_most(most: Option<Top>) → Note { Note { yes: no_facts, no: no_facts, known: None, most: most, links: no_links } }
 
     // What the notes are about: the numbers of the arguments, which places are in scope, and what
     // they hold.
     struct View {
         args: ℕ → ℕ,
         inside: ℕ → Sort,
-        holds: ℕ → Option<Number()>
+        holds: ℕ → Option<Number>
     }
 
     // Both are words of one type, so what is at most the larger one still fits.
-    fn Fact(V: View, x: Apart) → Sort { (V.inside(x.low) ∧ V.inside(x.high)) ∧ (∀ a, b: Number(), V.holds(x.low) = Some(a) → V.holds(x.high) = Some(b) → a.fst + x.gap <= b.fst ∧ b.fst < a.snd) }
+    fn Fact(V: View, x: Apart) → Sort { (V.inside(x.low) ∧ V.inside(x.high)) ∧ (∀ a, b: Number, V.holds(x.low) = Some(a) → V.holds(x.high) = Some(b) → a.fst + x.gap <= b.fst ∧ b.fst < a.snd) }
 
     // `a` is a step away from `p`, up to `end` or down.
     fn Stepped(args: ℕ → ℕ, far, p, a: ℕ, end: Option<Top>) → Sort {
@@ -261,27 +261,27 @@ namespace Native {
     struct Steps_from(V: View, a: ℕ, x: Step) {
         inside: V.inside(x.from),
         some: 0 < x.far,
-        is: ∀ p: Number(), V.holds(x.from) = Some(p) → Stepped(V.args, x.far, p.fst, a, x.end)
+        is: ∀ p: Number, V.holds(x.from) = Some(p) → Stepped(V.args, x.far, p.fst, a, x.end)
     }
 
-    struct Same_as(V: View, a: ℕ, x: Pair<ℕ, ℕ>) {
+    struct Same_as(V: View, a: ℕ, x: ℕ × ℕ) {
         inside: V.inside(x.fst),
         fits: a < 2 ^ x.snd,
-        is: ∀ p: Number(), V.holds(x.fst) = Some(p) → a = p.fst ∧ p.snd = 2 ^ x.snd
+        is: ∀ p: Number, V.holds(x.fst) = Some(p) → a = p.fst ∧ p.snd = 2 ^ x.snd
     }
 
     struct Left_of(V: View, a: ℕ, x: Difference) {
         inside: V.inside(x.whole),
-        is: ∀ p: Number(), V.holds(x.whole) = Some(p) → p.fst < 2 ^ x.bits ∧ (x.less <= p.fst → a + x.less = p.fst)
+        is: ∀ p: Number, V.holds(x.whole) = Some(p) → p.fst < 2 ^ x.bits ∧ (x.less <= p.fst → a + x.less = p.fst)
     }
 
     struct Tied(V: View, l: Links, a: ℕ) {
         next: ∀ x: Step, l.next = Some(x) → Steps_from(V, a, x),
-        same: ∀ x: Pair<ℕ, ℕ>, l.same = Some(x) → Same_as(V, a, x),
+        same: ∀ x: ℕ × ℕ, l.same = Some(x) → Same_as(V, a, x),
         minus: ∀ x: Difference, l.minus = Some(x) → Left_of(V, a, x)
     }
 
-    theorem not_tied({ V: View }, a: ℕ): Tied(V, no_links(), a) { Tied { next: λ x no => Option::none_ne_some(x, no, _), same: λ x no => Option::none_ne_some(x, no, _), minus: λ x no => Option::none_ne_some(x, no, _) } }
+    theorem not_tied({ V: View }, a: ℕ): Tied(V, no_links, a) { Tied { next: λ x no => Option::none_ne_some(x, no, _), same: λ x no => Option::none_ne_some(x, no, _), minus: λ x no => Option::none_ne_some(x, no, _) } }
 
     // The note is right for the number `a`.
     struct Holds(V: View, note: Note, a: ℕ) {
@@ -293,7 +293,7 @@ namespace Native {
     }
 
     theorem only_most_holds({ V: View }, most: Option<Top>, a: ℕ, h: ∀ t: Top, most = Some(t) → a <= t.worth(V.args)): Holds(V, only_most(most), a) {
-        Holds { yes: λ _ => all_none(), no: λ _ => all_none(), known: λ k no => Option::none_ne_some(k, no, _), most: h, links: not_tied(a) }
+        Holds { yes: λ _ => all_none, no: λ _ => all_none, known: λ k no => Option::none_ne_some(k, no, _), most: h, links: not_tied(a) }
     }
 
     theorem nothing_known({ V: View }, a: ℕ): Holds(V, only_most(None), a) { only_most_holds(None, a, λ t no => Option::none_ne_some(t, no, _)) }
@@ -302,7 +302,7 @@ namespace Native {
     struct Into(V, W: View) {
         args: ∀ t: Top, t.worth(V.args) <= t.worth(W.args),
         inside: ∀ n: ℕ, V.inside(n) → W.inside(n),
-        holds: ∀ n: ℕ, V.inside(n) → ∀ p: Number(), W.holds(n) = Some(p) → V.holds(n) = Some(p)
+        holds: ∀ n: ℕ, V.inside(n) → ∀ p: Number, W.holds(n) = Some(p) → V.holds(n) = Some(p)
     }
 
     theorem fact_into({ V, W: View }, i: Into(V, W), x: Apart, h: Fact(V, x)): Fact(W, x) {
@@ -311,7 +311,7 @@ namespace Native {
     }
 
     theorem stepped_into({ V, W: View }, i: Into(V, W), far, p, a: ℕ, end: Option<Top>, h: Stepped(V.args, far, p, a, end)): Stepped(W.args, far, p, a, end) {
-        match end generalizing (h) {
+        match end {
             None => h,
             Some(end) => ⟨h.left, le_trans(_, _, _, h.right, i.args(end))⟩,
         }
@@ -338,9 +338,9 @@ namespace Native {
         Holds { yes: λ is => all_map(fact_into(i), _, h.yes(is)), no: λ is => all_map(fact_into(i), _, h.no(is)), known: h.known, most: λ t is => le_trans(_, _, _, h.most(t, is), i.args(t)), links: tied_into(i, h.links) }
     }
 
-    fn Note::and_also(note: Note, facts: Facts()) → Note { Note { yes: note.yes.together(facts), no: note.no.together(facts), known: note.known, most: note.most, links: note.links } }
+    fn Note::and_also(note: Note, facts: Facts) → Note { Note { yes: note.yes.together(facts), no: note.no.together(facts), known: note.known, most: note.most, links: note.links } }
 
-    theorem holds_and_also({ V: View }, note: Note, a: ℕ, facts: Facts(), h: Holds(V, note, a), g: All(Fact(V), facts)): Holds(V, note.and_also(facts), a) {
+    theorem holds_and_also({ V: View }, note: Note, a: ℕ, facts: Facts, h: Holds(V, note, a), g: All(Fact(V), facts)): Holds(V, note.and_also(facts), a) {
         Holds { yes: λ is => all_together(_, _, _, h.yes(is), g), no: λ is => all_together(_, _, _, h.no(is), g), known: h.known, most: h.most, links: h.links }
     }
 
@@ -395,7 +395,7 @@ namespace Native {
         }
     }
 
-    theorem same_end_is(a, b: Option<Top>): same_end(a, b) = true → a = b {
+    theorem same_end_is(a, b: Option<Top>): same_end(a, b) → a = b {
         match a {
             None => match b {
                 None => λ _ => Refl(),
@@ -410,7 +410,7 @@ namespace Native {
 
     fn same_step(x, y: Step) → Bool { same(x.from, y.from) && same(x.far, y.far) && same_end(x.end, y.end) }
 
-    theorem same_step_is(x, y: Step, h: same_step(x, y) = true): x = y {
+    theorem same_step_is(x, y: Step, h: same_step(x, y)): x = y {
         let ⟨both, end⟩ := Bool::and_true_split(_, _, h);
         let ⟨from, far⟩ := Bool::and_true_split(_, _, both);
         match (x, y) {
@@ -424,16 +424,16 @@ namespace Native {
         }
     }
 
-    fn same_two(x, y: Pair<ℕ, ℕ>) → Bool { same(x.fst, y.fst) && same(x.snd, y.snd) }
+    fn same_two(x, y: ℕ × ℕ) → Bool { same(x.fst, y.fst) && same(x.snd, y.snd) }
 
-    theorem same_two_is(x, y: Pair<ℕ, ℕ>, h: same_two(x, y) = true): x = y {
+    theorem same_two_is(x, y: ℕ × ℕ, h: same_two(x, y)): x = y {
         let both := Bool::and_true_split(_, _, h);
         both_same(same_sound(_, _, both.left), same_sound(_, _, both.right))
     }
 
     fn same_difference(x, y: Difference) → Bool { same(x.whole, y.whole) && same(x.less, y.less) && same(x.bits, y.bits) }
 
-    theorem same_difference_is(x, y: Difference, h: same_difference(x, y) = true): x = y {
+    theorem same_difference_is(x, y: Difference, h: same_difference(x, y)): x = y {
         let ⟨both, bits⟩ := Bool::and_true_split(_, _, h);
         let ⟨whole, less⟩ := Bool::and_true_split(_, _, both);
         match (x, y) {
@@ -480,20 +480,20 @@ namespace Native {
     }
 
     // ## Notes for everything in scope
-    fn seen({ ts: Scope() }, args: ℕ → ℕ, e: Env(ts)) → View { View { args: args, inside: λ n => n < ts.size, holds: held(e) } }
+    fn seen({ ts: Scope }, args: ℕ → ℕ, e: Env(ts)) → View { View { args: args, inside: λ n => n < ts.size, holds: held(e) } }
 
-    struct Noted(ts: Scope(), args: ℕ → ℕ, notes: Table<Note>, facts: Facts(), e: Env(ts)) {
+    struct Noted(ts: Scope, args: ℕ → ℕ, notes: Table<Note>, facts: Facts, e: Env(ts)) {
         size: notes.size = ts.size,
-        each: ∀ n: ℕ, ∀ a: Number(), held(e, n) = Some(a) → ∀ note: Note, Table::get(notes, n) = Some(note) → Holds(seen(args, e), note, a.fst),
+        each: ∀ n: ℕ, ∀ a: Number, held(e, n) = Some(a) → ∀ note: Note, notes.get(n) = Some(note) → Holds(seen(args, e), note, a.fst),
         facts: All(Fact(seen(args, e)), facts)
     }
 
-    theorem pushed({ ts: Scope() }, { t: Ty }, args: ℕ → ℕ, e: Env(ts), v: Val(t)): Into(seen(args, e), seen(args, push(e, v))) { Into { args: λ t => le_refl(_), inside: λ n => new_later(n, _), holds: λ n old p at => held_older(e, v, n, old).symm.trans(at) } }
+    theorem pushed({ ts: Scope }, { t: Ty }, args: ℕ → ℕ, e: Env(ts), v: Val(t)): Into(seen(args, e), seen(args, push(e, v))) { Into { args: λ t => le_refl(_), inside: λ n => new_later(n, _), holds: λ n old p at => held_older(e, v, n, old).symm.trans(at) } }
 
-    theorem noted_push({ ts: Scope() }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), v: Val(t), note: Note, h: Noted(ts, args, notes, facts, e), new: Holds(seen(args, e), note, as_number(t)(v))): Noted(Table::push(ts, t), args, Table::push(notes, note), facts, push(e, v)) {
+    theorem noted_push({ ts: Scope }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), v: Val(t), note: Note, h: Noted(ts, args, notes, facts, e), new: Holds(seen(args, e), note, as_number(t)(v))): Noted(ts.push(t), args, notes.push(note), facts, push(e, v)) {
         Noted {
             size: mapped(λ n => n + 1, h.size),
-            each: λ n a is found g => match split(n, notes.size, Table::get_below(Table::push(notes, note), n, found, g)) {
+            each: λ n a is found g => match split(n, notes.size, Table::get_below(notes.push(note), n, found, g)) {
                 before(old) => {
                     let old_note := Table::get_older(notes, note, n, old).symm.trans(g);
                     rw(h.size) in old;
@@ -512,14 +512,14 @@ namespace Native {
         }
     }
 
-    fn note_at(notes: Table<Note>, n: ℕ) → Note { Option::unwrap_or(Table::get(notes, n), only_most(None)) }
+    fn note_at(notes: Table<Note>, n: ℕ) → Note { notes.get(n).unwrap_or(only_most(None)) }
 
-    theorem note_at_holds({ ts: Scope() }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), n: ℕ, a: Number(), at: held(e, n) = Some(a)): Holds(seen(args, e), note_at(notes, n), a.fst) {
-        match is: Table::get(notes, n) {
+    theorem note_at_holds({ ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), n: ℕ, a: Number, at: held(e, n) = Some(a)): Holds(seen(args, e), note_at(notes, n), a.fst) {
+        match is: notes.get(n) {
             None => nothing_known(_),
             Some(note) => h.each(n, a, at, note, is),
         }
     }
 
-    theorem note_holds({ ts: Scope() }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, t)): Holds(seen(args, e), note_at(notes, x.n), as_number(t)(look(e, x))) { note_at_holds(e, h, x.n, _, held_look(e, x)) }
+    theorem note_holds({ ts: Scope }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, t)): Holds(seen(args, e), note_at(notes, x.n), as_number(t)(look(e, x))) { note_at_holds(e, h, x.n, _, held_look(e, x)) }
 }

@@ -12,6 +12,7 @@ import x86::Thread::Tree;
 import native::object::format;
 import native::object::write;
 import native::object::linked;
+import std::data::list::list::{ List::drop, List::take };
 
 namespace Elf {
     // `one` returns its first argument, and `zero` returns 0.
@@ -26,14 +27,14 @@ namespace Elf {
 
     theorem two_written: object(two_code, inside_two, two_functions) = Some(two_file) { Refl() }
 
-    theorem two_size: len(two_file) = 547 { Refl() }
+    theorem two_size: two_file.len() = 547 { Refl() }
 
-    fn with_byte(file: List<u8>, place, b: Nat) → List<u8> { append(take(file, place), Cons(BitVec::ofNat(b), drop(file, Succ(place)))) }
+    fn with_byte(file: List<u8>, place, b: ℕ) → List<u8> { file.take(place) ++ [BitVec::ofNat(b), ..file.drop(Succ(place))] }
 
     theorem two_read: read(two_file) = Some(object_of(two_code, inside_two, two_functions)) { Refl() }
 
     // ## Refused files
-    theorem cut_short: read(take(two_file, 546)) = None { Refl() }
+    theorem cut_short: read(two_file.take(546)) = None { Refl() }
 
     // The machine is number 62 for x86-64, and 183 for 64-bit ARM.
     theorem other_machine: read(with_byte(two_file, 18, 183)) = None { Refl() }
@@ -58,22 +59,22 @@ namespace Elf {
 
     // ## Refused functions
     // 195 is `ret`. Two names can go to the same place, but one name can't go to two.
-    theorem same_places: Option::is_some(object([195], Nil, [Named::mk(b"one", What::function, 0, 1), Named::mk(b"two", What::function, 0, 1)])) = true { Refl() }
+    theorem same_places: object([195], [], [Named::mk(b"one", What::function, 0, 1), Named::mk(b"two", What::function, 0, 1)]).is_some() { Refl() }
 
-    theorem same_names: object([195, 195], Nil, [Named::mk(b"one", What::function, 0, 1), Named::mk(b"one", What::function, 1, 1)]) = None { Refl() }
+    theorem same_names: object([195, 195], [], [Named::mk(b"one", What::function, 0, 1), Named::mk(b"one", What::function, 1, 1)]) = None { Refl() }
 
     // Only people read the names inside, so these may be the same.
-    theorem same_names_inside: Option::is_some(object([195, 195], [Named::mk(b"one", What::function, 0, 1), Named::mk(b"one", What::data, 1, 1)], [Named::mk(b"one", What::function, 1, 1)])) = true { Refl() }
+    theorem same_names_inside: object([195, 195], [Named::mk(b"one", What::function, 0, 1), Named::mk(b"one", What::data, 1, 1)], [Named::mk(b"one", What::function, 1, 1)]).is_some() { Refl() }
 
-    theorem zero_in_name: object([195], Nil, [Named::mk(b"on\0e", What::function, 0, 1)]) = None { Refl() }
+    theorem zero_in_name: object([195], [], [Named::mk(b"on\0e", What::function, 0, 1)]) = None { Refl() }
 
-    theorem outside: object([195], Nil, [Named::mk(b"one", What::function, 1, 1)]) = None { Refl() }
+    theorem outside: object([195], [], [Named::mk(b"one", What::function, 1, 1)]) = None { Refl() }
 
     // ## A symbol at the wrong place
     // The format allows this file. `zero` is at the start of `one` in it.
     fn crossed_file → List<u8> { with_byte(two_file, 464, 0) }
 
-    fn crossed → Object { Object::mk([Section::mk(b".symtab", Use::none, take(drop(crossed_file, 384), 96)), Section::mk(b".text", Use::code, two_code), Section::mk(b".strtab", Use::none, file_names(inside_two, two_functions)), Section::mk(b".note.GNU-stack", Use::none, Nil)], symbols_of(inside_two), [Symbol::mk(b"one", What::function, 2, 0, 4), Symbol::mk(b"zero", What::function, 2, 0, 3)]) }
+    fn crossed → Object { Object::mk([Section::mk(b".symtab", Use::none, crossed_file.drop(384).take(96)), Section::mk(b".text", Use::code, two_code), Section::mk(b".strtab", Use::none, file_names(inside_two, two_functions)), Section::mk(b".note.GNU-stack", Use::none, [])], symbols_of(inside_two), [Symbol::mk(b"one", What::function, 2, 0, 4), Symbol::mk(b"zero", What::function, 2, 0, 3)]) }
 
     theorem crossed_read: read(crossed_file) = Some(crossed) { Refl() }
 
@@ -81,10 +82,10 @@ namespace Elf {
 
     fn crossed_rights → Rights { rights_at(page, two_code) }
 
-    theorem crossed_symbols(y: Symbol, in_: Mem(y, crossed.symbols)): page = BitVec::add(page, BitVec::ofNat(y.value)) {
+    theorem crossed_symbols(y: Symbol, in_: Mem(y, crossed.symbols)): page = page.add(BitVec::ofNat(y.value)) {
         match in_ {
-            Inl(same_) => eq_subst_l(λ(y: Symbol) => page = BitVec::add(page, BitVec::ofNat(y.value)), same_, Refl()),
-            Inr(Inl(same_)) => eq_subst_l(λ(y: Symbol) => page = BitVec::add(page, BitVec::ofNat(y.value)), same_, Refl()),
+            Inl(same_) => eq_subst_l(λ(y: Symbol) => page = page.add(BitVec::ofNat(y.value)), same_, Refl()),
+            Inr(Inl(same_)) => eq_subst_l(λ(y: Symbol) => page = page.add(BitVec::ofNat(y.value)), same_, Refl()),
             Inr(Inr(no)) => false_elim(no)
         }
     }
@@ -97,7 +98,7 @@ namespace Elf {
             have first: crossed_rights.code(page) = Some(BitVec::ofNat(0x31)) := ((claim(crossed_rights, λ _ => page, crossed_linked)).there).fst;
             have number: 0x48 = 0x31 := map_eq(λ(b: Option<u8>) => match b {
                 None => 0,
-                Some(b) => BitVec::toNat(b)
+                Some(b) => b.toNat()
             }, _, _, first);
             by omega
         }

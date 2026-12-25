@@ -19,11 +19,11 @@ namespace Native {
             // Operations with their comparisons, and the jumps on tests beside them. `cost` is what all of it
             // costs by the prices of the optimizer, where a jump costs 1.
             struct Tally {
-                cost: Nat,
-                operations: Nat,
-                loads: Nat,
-                stores: Nat,
-                tests: Nat
+                cost: ℕ,
+                operations: ℕ,
+                loads: ℕ,
+                stores: ℕ,
+                tests: ℕ
             }
 
             fn no_work → Tally() { Tally::mk(0, 0, 0, 0, 0) }
@@ -42,8 +42,8 @@ namespace Native {
                 }
             }
 
-            fn with_op(price: Op → Nat, o: Op, a: Tally) → Tally() {
-                let b = one_of(is_work(o), a with { cost = price(o) + a.cost, operations = Succ(a.operations) }, a);
+            fn with_op(price: Op → ℕ, o: Op, a: Tally) → Tally() {
+                let b := one_of(is_work(o), a with { cost = price(o) + a.cost, operations = Succ(a.operations) }, a);
                 match o {
                     load(_) => b with { loads = Succ(b.loads) },
                     store(_) => b with { stores = Succ(b.stores) },
@@ -68,120 +68,120 @@ namespace Native {
                 }
             }
 
-            fn dearest(xs: Tallies()) → Tallies() → Tallies() {
+            fn dearest(xs: Tallies) → Tallies → Tallies {
                 match xs {
-                    Nil => |ys| ys,
-                    Cons(x, rest) with (ih) => |ys| match ys {
-                        Nil => Cons(x, rest),
-                        Cons(y, ys) => Cons(dearer(x, y), ih(ys))
+                    [] => λ ys => ys,
+                    [x, ..rest] with (ih) => λ ys => match ys {
+                        [] => [x, ..rest],
+                        [y, ..ys] => [dearer(x, y), ..ih(ys)]
                     }
                 }
             }
 
-            fn next_round(k: Nat) → Tallies() {
+            fn next_round(k: ℕ) → Tallies {
                 match k {
-                    Zero => [Some(no_work())],
-                    Succ(_) with (ih) => Cons(None, ih)
+                    0 => [Some(no_work)],
+                    _ + 1 with (ih) => [None, ..ih]
                 }
             }
 
-            fn tally_of(k: Nat) → Tallies() → Option<Tally> {
+            fn tally_of(k: ℕ) → Tallies → Option<Tally> {
                 match k {
-                    Zero => |xs| match xs {
-                        Nil => None,
-                        Cons(x, _) => x
+                    0 => λ xs => match xs {
+                        [] => None,
+                        [x, .._] => x
                     },
-                    Succ(_) with (ih) => |xs| match xs {
-                        Nil => None,
-                        Cons(_, xs) => ih(xs)
+                    _ + 1 with (ih) => λ xs => match xs {
+                        [] => None,
+                        [_, ..xs] => ih(xs)
                     }
                 }
             }
 
-            fn first_tallies(k: Nat) → Tallies() → Tallies() {
+            fn first_tallies(k: ℕ) → Tallies → Tallies {
                 match k {
-                    Zero => |_| Nil,
-                    Succ(_) with (ih) => |xs| match xs {
-                        Nil => Nil,
-                        Cons(x, xs) => Cons(x, ih(xs))
+                    0 => λ _ => [],
+                    _ + 1 with (ih) => λ xs => match xs {
+                        [] => [],
+                        [x, ..xs] => [x, ..ih(xs)]
                     }
                 }
             }
 
             struct Round {
-                rounds: Rounds(),
+                rounds: Rounds,
                 tally: Tally
             }
 
             // The dearest ways from here to the next rounds of the loops around, and the loops inside.
             struct Work {
-                ways: Tallies(),
+                ways: Tallies,
                 loops: List<Round>
             }
 
-            fn label_ways(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → List<Tallies()> → Tallies() {
+            fn label_ways(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)) → List<Tallies> → Tallies {
                 match l {
-                    here(_, _) => |ls| match ls {
-                        Nil => Nil,
-                        Cons(x, _) => x
+                    here(_, _) => λ ls => match ls {
+                        [] => [],
+                        [x, .._] => x
                     },
-                    there(_, _, _, _) with (ih) => |ls| match ls {
-                        Nil => Nil,
-                        Cons(_, ls) => ih(ls)
+                    there(_, _, _, _) with (ih) => λ ls => match ls {
+                        [] => [],
+                        [_, ..ls] => ih(ls)
                     }
                 }
             }
 
-            fn labels_ways(outs, ws: Ways()) → Routes(outs, ws) → List<Tallies()> → Tallies() {
+            fn labels_ways(outs, ws: Ways) → Routes(outs, ws) → List<Tallies> → Tallies {
                 match ws {
-                    Nil => |_, _| Nil,
-                    Cons(w, _) with (ih) => |xs, ls| dearest(label_ways(outs, w, xs.fst)(ls))(ih(xs.snd, ls))
+                    [] => λ _ _ => [],
+                    [w, .._] with (ih) => λ xs ls => dearest(label_ways(outs, w, xs.fst)(ls))(ih(xs.snd, ls))
                 }
             }
 
-            fn own_round(k: Nat, w: Work) → List<Round> {
+            fn own_round(k: ℕ, w: Work) → List<Round> {
                 match tally_of(k)(w.ways) {
-                    None => Nil,
-                    Some(a) => [Round::mk(map(w.ways, |x: Option<Tally>| is_found(x)), a)]
+                    None => [],
+                    Some(a) => [Round::mk(w.ways.map(λ(x: Option<Tally>) => is_found(x)), a)]
                 }
             }
 
-            fn work_in(price: Op → Nat, outs: Ways(), us: Scope(), c: Code(outs, us)) → (loops: Nat) → List<Tallies()> → Work() {
+            fn work_in(price: Op → ℕ, outs: Ways, us: Scope, c: Code(outs, us)) → (loops: ℕ) → List<Tallies> → Work() {
                 match c {
-                    jump(outs, _, vs, l, _) => |_, ls| Work::mk(label_ways(outs, vs, l)(ls), Nil),
-                    set(_, _, o, _, _) with (rest) => |k, ls| {
-                        let w = rest(k, ls);
-                        w with { ways = map(w.ways, |x: Option<Tally>| Option::map(x, with_op(price, o))) }
+                    jump(outs, _, vs, l, _) => λ _ ls => Work::mk(label_ways(outs, vs, l)(ls), []),
+                    set(_, _, o, _, _) with (rest) => λ k ls => {
+                        let w := rest(k, ls);
+                        w with { ways = w.ways.map(λ(x: Option<Tally>) => x.map(with_op(price, o))) }
                     },
-                    branch(_, _, _, _, _) with (yes, no) => |k, ls| {
-                        let a = yes(k, ls);
-                        let b = no(k, ls);
-                        Work::mk(map(dearest(a.ways)(b.ways), |x: Option<Tally>| Option::map(x, |t: Tally| t with { cost = Succ(t.cost), tests = Succ(t.tests) })), append(a.loops, b.loops))
+                    branch(_, _, _, _, _) with (yes, no) => λ k ls => {
+                        let a := yes(k, ls);
+                        let b := no(k, ls);
+                        Work::mk(dearest(a.ways)(b.ways).map(λ(x: Option<Tally>) => x.map(λ(t: Tally) => t with { cost = Succ(t.cost), tests = Succ(t.tests) })), a.loops ++ b.loops)
                     },
-                    block(_, _, _, _, _) with (first, then) => |k, ls| {
-                        let b = then(k, ls);
-                        let a = first(k, Cons(b.ways, ls));
-                        a with { loops = append(a.loops, b.loops) }
+                    block(_, _, _, _, _) with (first, then) => λ k ls => {
+                        let b := then(k, ls);
+                        let a := first(k, [b.ways, ..ls]);
+                        a with { loops = a.loops ++ b.loops }
                     },
-                    repeat(_, _, _, _, _) with (body) => |k, ls| {
-                        let w = body(Succ(k), Cons(next_round(k), ls));
-                        let later = map(first_tallies(k)(w.ways), |x: Option<Tally>| is_found(x));
-                        Work::mk(first_tallies(k)(w.ways), append(own_round(k, w), map(w.loops, |r: Round| one_of(has_round(k)(r.rounds), r with { rounds = either(r.rounds)(later) }, r))))
+                    repeat(_, _, _, _, _) with (body) => λ k ls => {
+                        let w := body(Succ(k), [next_round(k), ..ls]);
+                        let later := first_tallies(k)(w.ways).map(λ(x: Option<Tally>) => is_found(x));
+                        Work::mk(first_tallies(k)(w.ways), own_round(k, w) ++ w.loops.map(λ(r: Round) => one_of(has_round(k)(r.rounds), r with { rounds = either(r.rounds)(later) }, r)))
                     },
-                    call(outs, _, f, _, xs) => |_, ls| Work::mk(labels_ways(outs, f.ways)(xs, ls), Nil)
+                    call(outs, _, f, _, xs) => λ _ ls => Work::mk(labels_ways(outs, f.ways)(xs, ls), [])
                 }
             }
 
             fn deeper(a, b: Round) → Round() {
-                let m = count(a.rounds);
-                let n = count(b.rounds);
+                let m := count(a.rounds);
+                let n := count(b.rounds);
                 one_of(same(m, n), one_of(leb(a.tally.cost, b.tally.cost), b, a), one_of(leb(m, n), b, a))
             }
 
             fn deepest(rs: List<Round>) → Option<Round> {
                 match rs {
-                    Nil => None,
-                    Cons(r, _) with (ih) => match ih {
+                    [] => None,
+                    [r, .._] with (ih) => match ih {
                         None => Some(r),
                         Some(q) => Some(deeper(r, q))
                     }
@@ -190,12 +190,12 @@ namespace Native {
 
             // How deep the innermost loop is, and its dearest round. Without a loop it is the dearest way through
             // the function, 0 loops deep. For that, the ways out of the function count as one more loop around.
-            fn dearest_round(price: Op → Nat, outs: Ways(), us: Scope(), c: Code(outs, us)) → Pair<Nat, Tally> {
-                let w = work_in(price, outs, us, c)(1, map(outs, |_| next_round(0)));
+            fn dearest_round(price: Op → ℕ, outs: Ways, us: Scope, c: Code(outs, us)) → ℕ × Tally {
+                let w := work_in(price, outs, us, c)(1, outs.map(λ _ => next_round(0)));
                 match deepest(w.loops) {
                     Some(r) => (std::num::nat::sub(count(r.rounds), 1), r.tally),
                     None => (0, match tally_of(0)(w.ways) {
-                        None => no_work(),
+                        None => no_work,
                         Some(a) => a
                     })
                 }

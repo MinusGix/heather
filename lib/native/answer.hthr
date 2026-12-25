@@ -9,16 +9,16 @@ import std::data::list::list;
 import self::machine::encoded;
 
 namespace Native {
-    fn bytes_after(bytes: List<u8>) → Nat → Nat {
+    fn bytes_after(bytes: List<u8>) → ℕ → ℕ {
         match bytes {
-            Nil => λ n => n,
-            Cons(b, _) with (rest) => λ n => rest(n * 256 + BitVec::toNat(b))
+            [] => λ n => n,
+            [b, .._] with (rest) => λ n => rest(n * 256 + b.toNat())
         }
     }
 
     // The kernel gives them as one number, all at once. It starts with a 1, for bytes that
     // begin with zeros. Each byte multiplies it by 256 and is added.
-    fn answer(bytes: List<u8>) → Nat { 1 * bytes_after(bytes)(1) }
+    fn answer(bytes: List<u8>) → ℕ { 1 * bytes_after(bytes)(1) }
 }
 
 namespace Elf {
@@ -26,8 +26,8 @@ namespace Elf {
     // that is nested as deeply as it has items, and there is a limit to that.
     fn lines<A>(each: List<List<A>>) → List<A> {
         match each {
-            Nil => Nil,
-            Cons(line, _) with (more) => append(line, more)
+            [] => [],
+            [line, .._] with (more) => line ++ more
         }
     }
 
@@ -39,8 +39,8 @@ namespace Elf {
     }
 
     // These are the bytes of the program, if the kernel computes a yes.
-    theorem program_is(o: Option<List<u8>>, file: List<u8>, h: is_program(o, file) = true): o = Some(file) {
-        match o generalizing (h) {
+    theorem program_is(o: Option<List<u8>>, file: List<u8>, h: is_program(o, file)): o = Some(file) {
+        match o {
             None => impossible_ft(h),
             Some(made) => map_eq(λ(xs: List<u8>) => Some(xs), _, _, Native::same_line_right(made)(file, h))
         }

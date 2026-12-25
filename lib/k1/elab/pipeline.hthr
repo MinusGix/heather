@@ -4,24 +4,24 @@ import k1::syntax::parser;
 // The final type argument corresponds to the innermost parameter.
 // Only a saturated, uniform occurrence may become a recursive field.
 // Other field types are elaborated without the family in scope.
-fn child_argument(a: STerm, params: List<List<Nat>>, go: List<List<Nat>> → Bool) → Bool {
+fn child_argument(a: STerm, params: List<List<ℕ>>, go: List<List<ℕ>> → Bool) → Bool {
     match params {
-        Nil => false,
-        Cons(n, rest) => match a {
+        [] => false,
+        [n, ..rest] => match a {
             SName(x) => both(textEq(x, n), go(rest)),
             _ => false,
         },
     }
 }
 
-fn direct_child(env: ElabEnv, ty: STerm, family_name: List<Nat>, params: List<List<Nat>>) → Bool {
+fn direct_child(env: ElabEnv, ty: STerm, family_name: List<ℕ>, params: List<List<ℕ>>) → Bool {
     match ty generalizing (params) {
         SName(x) => match params {
-            Nil => match textEq(x, family_name) {
+            [] => match textEq(x, family_name) {
                 true => true,
                 false => match env.prefix {
-                    Nil => false,
-                    Cons(_, _) => textEq(x, qualify(env, family_name)),
+                    [] => false,
+                    [_, .._] => textEq(x, qualify(env, family_name)),
                 },
             },
             _ => false,
@@ -34,7 +34,7 @@ fn direct_child(env: ElabEnv, ty: STerm, family_name: List<Nat>, params: List<Li
 
 // Constructor fields are stored newest first, like the checker's Ctx.
 // The parameter telescope lives outside all preceding fields.
-fn lower_fields(env: ElabEnv, family_name: List<Nat>, fields: STerm, params, s: LocalScope, acc: Fields) → Option<Fields> {
+fn lower_fields(env: ElabEnv, family_name: List<ℕ>, fields: STerm, params, s: LocalScope, acc: Fields) → Option<Fields> {
     match fields generalizing (s, acc) {
         SEnd => Some(acc),
         SField(n, ty, _) with (_, go) => match name_index(s.locals, n) {
@@ -51,7 +51,7 @@ fn lower_fields(env: ElabEnv, family_name: List<Nat>, fields: STerm, params, s: 
     }
 }
 
-fn lower_ctors(env: ElabEnv, n: List<Nat>, params: LocalScope, cs: STerm) → Option<Ctors> {
+fn lower_ctors(env: ElabEnv, n: List<ℕ>, params: LocalScope, cs: STerm) → Option<Ctors> {
     match cs {
         SEnd => Some(NoCtors),
         SField(_, fields, _) with (_, tail) => match lower_fields(env, n, fields, params, params, NoFields) {
@@ -67,13 +67,13 @@ fn lower_ctors(env: ElabEnv, n: List<Nat>, params: LocalScope, cs: STerm) → Op
 
 // Constructors belong to the enclosing namespace. Projections belong to
 // the struct, so two records may share field spellings.
-fn publish_names(xs: STerm, prefix: List<Nat>, names: List<List<Nat>>) → Option<List<List<Nat>>> {
+fn publish_names(xs: STerm, prefix: List<ℕ>, names: List<List<ℕ>>) → Option<List<List<ℕ>>> {
     match xs generalizing (names) {
         SEnd => Some(names),
         SField(n, _, _) with (_, go) => {
-            let key = qualify_name(prefix, n);
+            let key := qualify_name(prefix, n);
             match name_index(names, key) {
-                None => go(Cons(key, names)),
+                None => go([key, ..names]),
                 Some(_) => None,
             }
         },
@@ -83,26 +83,26 @@ fn publish_names(xs: STerm, prefix: List<Nat>, names: List<List<Nat>>) → Optio
 
 // Keep the anonymous recursor slot and parameter counts aligned with
 // the signature. Only publish names and wire declarations on admission.
-fn publish_block(env: ElabEnv, names: List<List<Nat>>, params: Ctx, cs: Ctors, eta: Nat, level: LevelExpr) → Option<ElabEnv> {
-    let ms = Member(Closed, level, cs, NoMembers);
-    let d = BlockDecl(params, ms, eta);
+fn publish_block(env: ElabEnv, names: List<List<ℕ>>, params: Ctx, cs: Ctors, eta: ℕ, level: LevelExpr) → Option<ElabEnv> {
+    let ms := Member(Closed, level, cs, NoMembers);
+    let d := BlockDecl(params, ms, eta);
     match check_decl(env.globals, env.next, 0, d) {
         Denied => None,
         Admitted(i, g) => {
-            let p = size(params);
-            let tail = Cons(0, env.implicits);
-            let counts = match eta {
-                Zero => Cons(0, append(replicate(ctor_count(cs), p), tail)),
-                Succ(_) => append(replicate(subtract(i, Succ(env.next)), p), tail),
+            let p := size(params);
+            let tail := [0, ..env.implicits];
+            let counts := match eta {
+                0 => [0, ..List::replicate(ctor_count(cs), p) ++ tail],
+                _ + 1 => List::replicate(subtract(i, Succ(env.next)), p) ++ tail,
             };
             Some(extend_env(env, g, i, names, counts, d))
         },
     }
 }
 
-fn lower_members(env: ElabEnv, n: List<Nat>, params: LocalScope, members: STerm, record: Bool, level: LevelExpr) → Option<ElabEnv> {
-    let owner = qualify(env, n);
-    let families = Cons(owner, env.names);
+fn lower_members(env: ElabEnv, n: List<ℕ>, params: LocalScope, members: STerm, record: Bool, level: LevelExpr) → Option<ElabEnv> {
+    let owner := qualify(env, n);
+    let families := [owner, ..env.names];
     match name_index(env.names, owner) {
         Some(_) => None,
         None => match record {
@@ -110,14 +110,14 @@ fn lower_members(env: ElabEnv, n: List<Nat>, params: LocalScope, members: STerm,
                 None => None,
                 Some(names) => match lower_ctors(env, n, params, members) {
                     None => None,
-                    Some(ctors) => publish_block(env, Cons(Nil, names), params.ctx, ctors, 0, level),
+                    Some(ctors) => publish_block(env, [[], ..names], params.ctx, ctors, 0, level),
                 },
             },
             true => {
-                let builder = qualify_name(owner, [109, 107]);
+                let builder := qualify_name(owner, [109, 107]);
                 match name_index(families, builder) {
                     Some(_) => None,
-                    None => match publish_names(members, owner, Cons(builder, families)) {
+                    None => match publish_names(members, owner, [builder, ..families]) {
                         None => None,
                         Some(names) => match lower_fields(env, n, members, params, params, NoFields) {
                             None => None,
@@ -130,7 +130,7 @@ fn lower_members(env: ElabEnv, n: List<Nat>, params: LocalScope, members: STerm,
     }
 }
 
-fn lower_family(env: ElabEnv, n: List<Nat>, xs: STerm, params: LocalScope, record: Bool, level: LevelExpr) → Option<ElabEnv> {
+fn lower_family(env: ElabEnv, n: List<ℕ>, xs: STerm, params: LocalScope, record: Bool, level: LevelExpr) → Option<ElabEnv> {
     match xs generalizing (params) {
         SGeneric(x, _) with (go) => match name_index(params.locals, x) {
             Some(_) => None,
@@ -157,13 +157,13 @@ fn lower_family(env: ElabEnv, n: List<Nat>, xs: STerm, params: LocalScope, recor
     }
 }
 
-fn lower_inductive(env: ElabEnv, n: List<Nat>, cs: STerm) → Option<ElabEnv> { lower_family(env, n, cs, empty_scope(), false, Lit(0)) }
+fn lower_inductive(env: ElabEnv, n: List<ℕ>, cs: STerm) → Option<ElabEnv> { lower_family(env, n, cs, empty_scope, false, Lit(0)) }
 
-fn lower_struct(env: ElabEnv, n: List<Nat>, fields: STerm) → Option<ElabEnv> { lower_family(env, n, fields, empty_scope(), true, Lit(0)) }
+fn lower_struct(env: ElabEnv, n: List<ℕ>, fields: STerm) → Option<ElabEnv> { lower_family(env, n, fields, empty_scope, true, Lit(0)) }
 
 // A class declares an eta record. Its result sort can be higher than
 // its generic arguments, e.g. Bind(M: Sort -> Sort): Sort(1).
-fn lower_class(env: ElabEnv, n: List<Nat>, ty, fields: STerm) → Option<ElabEnv> {
+fn lower_class(env: ElabEnv, n: List<ℕ>, ty, fields: STerm) → Option<ElabEnv> {
     match ty {
         SEnd => lower_struct(env, n, fields),
         SName(x) => match textEq(x, spellingSort()) {
@@ -171,7 +171,7 @@ fn lower_class(env: ElabEnv, n: List<Nat>, ty, fields: STerm) → Option<ElabEnv
             false => None,
         },
         SCall(SName(x), SNum(i)) => match textEq(x, spellingSort()) {
-            true => lower_family(env, n, fields, empty_scope(), true, Lit(i)),
+            true => lower_family(env, n, fields, empty_scope, true, Lit(i)),
             false => None,
         },
         _ => None,
@@ -200,8 +200,8 @@ fn elaborate(env: ElabEnv, d: SDecl) → Option<ElabEnv> {
 
 fn elab_program(ds: List<SDecl>, env: ElabEnv) → Option<ElabEnv> {
     match ds generalizing (env) {
-        Nil => Some(env),
-        Cons(d, _) with (go) => match elaborate(env, d) {
+        [] => Some(env),
+        [d, .._] with (go) => match elaborate(env, d) {
             None => None,
             Some(next) => go(next),
         },
@@ -211,131 +211,131 @@ fn elab_program(ds: List<SDecl>, env: ElabEnv) → Option<ElabEnv> {
 fn check_parsed(p: Option<List<SDecl>>) → Option<ElabEnv> {
     match p {
         None => None,
-        Some(ds) => elab_program(ds, empty_env()),
+        Some(ds) => elab_program(ds, empty_env),
     }
 }
 
-fn pipeline(src: List<Nat>) → Option<ElabEnv> { check_parsed(parse_file(src)) }
+fn pipeline(src: List<ℕ>) → Option<ElabEnv> { check_parsed(parse_file(src)) }
 
-fn accepts(src: List<Nat>) → Bool {
+fn accepts(src: List<ℕ>) → Bool {
     match pipeline(src) {
         None => false,
         Some(_) => true
     }
 }
 
-theorem pipeline_parsed(p: Option<List<SDecl>>, ds: List<SDecl>, h: p == Some(ds)): check_parsed(p) == elab_program(ds, empty_env()) { cong(check_parsed, p, Some(ds), h) }
+theorem pipeline_parsed(p: Option<List<SDecl>>, ds: List<SDecl>, h: p = Some(ds)): check_parsed(p) = elab_program(ds, empty_env) { cong(check_parsed, p, Some(ds), h) }
 
 // fn id(x:Nat)->Nat{x}
-theorem pipeline_identity(): accepts([102, 110, 32, 105, 100, 40, 120, 58, 78, 97, 116, 41, 45, 62, 78, 97, 116, 123, 120, 125]) == true { Refl() }
+theorem pipeline_identity(): accepts([102, 110, 32, 105, 100, 40, 120, 58, 78, 97, 116, 41, 45, 62, 78, 97, 116, 123, 120, 125]) { Refl() }
 
 // theorem t(x:Nat):x == x{Refl()}
-theorem pipeline_dependent(): accepts([116, 104, 101, 111, 114, 101, 109, 32, 116, 40, 120, 58, 78, 97, 116, 41, 58, 120, 32, 61, 61, 32, 120, 123, 82, 101, 102, 108, 40, 41, 125]) == true { Refl() }
+theorem pipeline_dependent(): accepts([116, 104, 101, 111, 114, 101, 109, 32, 116, 40, 120, 58, 78, 97, 116, 41, 58, 120, 32, 61, 61, 32, 120, 123, 82, 101, 102, 108, 40, 41, 125]) { Refl() }
 
 // inductive I { A, B(x:Nat) }
-theorem pipeline_inductive(): accepts([105, 110, 100, 117, 99, 116, 105, 118, 101, 32, 73, 32, 123, 32, 65, 44, 32, 66, 40, 120, 58, 78, 97, 116, 41, 32, 125]) == true { Refl() }
+theorem pipeline_inductive(): accepts([105, 110, 100, 117, 99, 116, 105, 118, 101, 32, 73, 32, 123, 32, 65, 44, 32, 66, 40, 120, 58, 78, 97, 116, 41, 32, 125]) { Refl() }
 
 // struct Box { val:Nat }
-theorem pipeline_record(): accepts([115, 116, 114, 117, 99, 116, 32, 66, 111, 120, 32, 123, 32, 118, 97, 108, 58, 78, 97, 116, 32, 125]) == true { Refl() }
+theorem pipeline_record(): accepts([115, 116, 114, 117, 99, 116, 32, 66, 111, 120, 32, 123, 32, 118, 97, 108, 58, 78, 97, 116, 32, 125]) { Refl() }
 
 // fn f()->Nat{Nat}
-theorem pipeline_bad_body(): accepts([102, 110, 32, 102, 40, 41, 45, 62, 78, 97, 116, 123, 78, 97, 116, 125]) == false { Refl() }
+theorem pipeline_bad_body(): accepts([102, 110, 32, 102, 40, 41, 45, 62, 78, 97, 116, 123, 78, 97, 116, 125]) = false { Refl() }
 
 // theorem t():0 == 1{Refl()}
-theorem pipeline_bad_proof(): accepts([116, 104, 101, 111, 114, 101, 109, 32, 116, 40, 41, 58, 48, 32, 61, 61, 32, 49, 123, 82, 101, 102, 108, 40, 41, 125]) == false { Refl() }
+theorem pipeline_bad_proof(): accepts([116, 104, 101, 111, 114, 101, 109, 32, 116, 40, 41, 58, 48, 32, 61, 61, 32, 49, 123, 82, 101, 102, 108, 40, 41, 125]) = false { Refl() }
 
 // inductive I{A}fn f()->I{A}
-theorem pipeline_linked(): accepts([105, 110, 100, 117, 99, 116, 105, 118, 101, 32, 73, 123, 65, 125, 102, 110, 32, 102, 40, 41, 45, 62, 73, 123, 65, 125]) == true { Refl() }
+theorem pipeline_linked(): accepts([105, 110, 100, 117, 99, 116, 105, 118, 101, 32, 73, 123, 65, 125, 102, 110, 32, 102, 40, 41, 45, 62, 73, 123, 65, 125]) { Refl() }
 
 // fn f()->(x:Nat)->Nat{|x:Nat|x}
-theorem pipeline_lambda(): accepts([102, 110, 32, 102, 40, 41, 45, 62, 40, 120, 58, 78, 97, 116, 41, 45, 62, 78, 97, 116, 123, 124, 120, 58, 78, 97, 116, 124, 120, 125]) == true { Refl() }
+theorem pipeline_lambda(): accepts([102, 110, 32, 102, 40, 41, 45, 62, 40, 120, 58, 78, 97, 116, 41, 45, 62, 78, 97, 116, 123, 124, 120, 58, 78, 97, 116, 124, 120, 125]) { Refl() }
 
 // fn d()->Sort{Sigma(|x:Nat|x==x)}
-theorem pipeline_sigma(): accepts([102, 110, 32, 100, 40, 41, 45, 62, 83, 111, 114, 116, 123, 83, 105, 103, 109, 97, 40, 124, 120, 58, 78, 97, 116, 124, 120, 61, 61, 120, 41, 125]) == true { Refl() }
+theorem pipeline_sigma(): accepts([102, 110, 32, 100, 40, 41, 45, 62, 83, 111, 114, 116, 123, 83, 105, 103, 109, 97, 40, 124, 120, 58, 78, 97, 116, 124, 120, 61, 61, 120, 41, 125]) { Refl() }
 
 // inductive I{A,B(i:I)}
-theorem pipeline_recursive(): accepts([105, 110, 100, 117, 99, 116, 105, 118, 101, 32, 73, 123, 65, 44, 66, 40, 105, 58, 73, 41, 125]) == true { Refl() }
+theorem pipeline_recursive(): accepts([105, 110, 100, 117, 99, 116, 105, 118, 101, 32, 73, 123, 65, 44, 66, 40, 105, 58, 73, 41, 125]) { Refl() }
 
 // fn i(A:Sort,x:A)->A{x}
-theorem pipeline_polymorphic(): accepts([102, 110, 32, 105, 40, 65, 58, 83, 111, 114, 116, 44, 120, 58, 65, 41, 45, 62, 65, 123, 120, 125]) == true { Refl() }
+theorem pipeline_polymorphic(): accepts([102, 110, 32, 105, 40, 65, 58, 83, 111, 114, 116, 44, 120, 58, 65, 41, 45, 62, 65, 123, 120, 125]) { Refl() }
 
 // fn m->Nat{match 0{Zero=>1,Succ(k)=>k}}
 // Check both sides of the token boundary separately to bound proof reduction.
-fn matchProgram() → List<Nat> { [102, 110, 32, 109, 45, 62, 78, 97, 116, 123, 109, 97, 116, 99, 104, 32, 48, 123, 90, 101, 114, 111, 61, 62, 49, 44, 83, 117, 99, 99, 40, 107, 41, 61, 62, 107, 125, 125] }
+fn matchProgram() → List<ℕ> { [102, 110, 32, 109, 45, 62, 78, 97, 116, 123, 109, 97, 116, 99, 104, 32, 48, 123, 90, 101, 114, 111, 61, 62, 49, 44, 83, 117, 99, 99, 40, 107, 41, 61, 62, 107, 125, 125] }
 
 fn matchTokens() → List<Token> { [KFn, Word([109]), Arrow, Word(spellingNat()), LBrace, KMatch, NumberToken(0), LBrace, Word(spellingZero()), FatArrow, NumberToken(1), Comma, Word(spellingSucc()), LParen, Word([107]), RParen, FatArrow, Word([107]), RBrace, RBrace] }
 
-theorem matchLexed(): lex(matchProgram()) == matchTokens() { Refl() }
+theorem matchLexed(): lex(matchProgram()) = matchTokens() { Refl() }
 
 fn acceptTokens(ts: List<Token>) → Bool {
-    match check_parsed(parseItems(Succ(len(ts)), ts)) {
+    match check_parsed(parseItems(Succ(ts.len()), ts)) {
         None => false,
         Some(_) => true
     }
 }
 
-theorem matchElaborated(): acceptTokens(matchTokens()) == true { Refl() }
+theorem matchElaborated(): acceptTokens(matchTokens()) { Refl() }
 
 // struct B{n:Nat}fn f()->B{B::mk(0)}
 fn builderTokens() → List<Token> { [KStruct, Word([66]), LBrace, Word([110]), Colon, Word(spellingNat()), RBrace, KFn, Word([102]), LParen, RParen, Arrow, Word([66]), LBrace, Word([66]), ScopeToken, Word([109, 107]), LParen, NumberToken(0), RParen, RBrace] }
 
-theorem builderLexed(): lex([115, 116, 114, 117, 99, 116, 32, 66, 123, 110, 58, 78, 97, 116, 125, 102, 110, 32, 102, 40, 41, 45, 62, 66, 123, 66, 58, 58, 109, 107, 40, 48, 41, 125]) == builderTokens() { Refl() }
+theorem builderLexed(): lex([115, 116, 114, 117, 99, 116, 32, 66, 123, 110, 58, 78, 97, 116, 125, 102, 110, 32, 102, 40, 41, 45, 62, 66, 123, 66, 58, 58, 109, 107, 40, 48, 41, 125]) = builderTokens() { Refl() }
 
-theorem pipeline_builder(): acceptTokens(builderTokens()) == true { Refl() }
+theorem pipeline_builder(): acceptTokens(builderTokens()) { Refl() }
 
 // L<A> { N, C(h: A, t: L<A>) }. Check the parameter telescope and
 // recursive-field encoding directly, before the wire encoder runs.
 fn list_block(arg: STerm) → Option<ElabEnv> {
-    let head = SField([104], SName([65]), SField([116], STypeArg(SName([76]), arg), SEnd));
-    lower_inductive(empty_env(), [76], SGeneric([65], SField([78], SEnd, SField([67], head, SEnd))))
+    let head := SField([104], SName([65]), SField([116], STypeArg(SName([76]), arg), SEnd));
+    lower_inductive(empty_env, [76], SGeneric([65], SField([78], SEnd, SField([67], head, SEnd))))
 }
 
-theorem list_block_checked(): Option::map(list_block(SName([65])), |env: ElabEnv| env.history) == Some([BlockDecl(CBind(ESort(Lit(0)), Closed), Member(Closed, Lit(0), Ctor(NoFields, Closed, Ctor(Recursive(0, Closed, Closed, Plain(Var(0), NoFields)), Closed, NoCtors)), NoMembers), 0)]) { Refl() }
+theorem list_block_checked(): list_block(SName([65])).map(λ(env: ElabEnv) => env.history) = Some([BlockDecl(CBind(ESort(Lit(0)), Closed), Member(Closed, Lit(0), Ctor(NoFields, Closed, Ctor(Recursive(0, Closed, Closed, Plain(Var(0), NoFields)), Closed, NoCtors)), NoMembers), 0)]) { Refl() }
 
-theorem list_block_nonuniform(): Option::is_none(list_block(SName(spellingNat()))) == true { Refl() }
+theorem list_block_nonuniform(): list_block(SName(spellingNat())).is_none() { Refl() }
 
 // P<A, B> { x: A, y: B }. In the context p: P<Nat, Unit>, p.y uses
 // projection slot 3 with the original order of type arguments.
 fn pair_projection() → Option<Expr> {
-    let fields = SField([120], SName([65]), SField([121], SName([66]), SEnd));
-    match lower_struct(empty_env(), [80], SGeneric([65], SGeneric([66], fields))) {
+    let fields := SField([120], SName([65]), SField([121], SName([66]), SEnd));
+    match lower_struct(empty_env, [80], SGeneric([65], SGeneric([66], fields))) {
         None => None,
         Some(env) => {
-            let t = App(App(Const(0, NoneL), ENat), EUnit(Lit(0)));
-            elab_proj(env, extend_scope(empty_scope(), [112], t), Var(0), [121])
+            let t := App(App(Const(0, NoneL), ENat), EUnit(Lit(0)));
+            elab_proj(env, extend_scope(empty_scope, [112], t), Var(0), [121])
         },
     }
 }
 
-theorem pair_projection_checked(): pair_projection() == Some(App(App(App(Const(3, NoneL), ENat), EUnit(Lit(0))), Var(0))) { Refl() }
+theorem pair_projection_checked(): pair_projection() = Some(App(App(App(Const(3, NoneL), ENat), EUnit(Lit(0))), Var(0))) { Refl() }
 
 // The type of Pointed.pure quantifies over Sort, so admission requires
 // the higher result universe declared by the class.
-fn pointed_block(i: Nat) → Bool {
-    let sort = SName(spellingSort());
-    let a = SName([65]);
-    let ty = SPi([65], sort, SPi(Nil, a, SCall(SName([77]), a)));
-    let fields = SPi([77], SPi(Nil, sort, sort), SField([112], ty, SEnd));
-    Option::is_some(lower_class(empty_env(), [80], SCall(sort, SNum(i)), fields))
+fn pointed_block(i: ℕ) → Bool {
+    let sort := SName(spellingSort());
+    let a := SName([65]);
+    let ty := SPi([65], sort, SPi([], a, SCall(SName([77]), a)));
+    let fields := SPi([77], SPi([], sort, sort), SField([112], ty, SEnd));
+    lower_class(empty_env, [80], SCall(sort, SNum(i)), fields).is_some()
 }
 
-theorem pointed_universe(): pointed_block(1) == true { Refl() }
+theorem pointed_universe(): pointed_block(1) { Refl() }
 
-theorem pointed_too_small(): pointed_block(0) == false { Refl() }
+theorem pointed_too_small(): pointed_block(0) = false { Refl() }
 
 // Exists<A>(P: A -> Sort) { witness: A, proof: P(witness) }.
 // In a scope A, P, e, infer the dependent type P(e.witness) of e.proof.
 fn dependent_projection() → Option<Expr> {
-    let a = SName([65]);
-    let fields = SField([119], a, SField([112], SCall(SName([80]), SName([119])), SEnd));
-    let pred_ty = SPi(Nil, a, SName(spellingSort()));
-    match lower_struct(empty_env(), [69], SGeneric([65], SPi([80], pred_ty, fields))) {
+    let a := SName([65]);
+    let fields := SField([119], a, SField([112], SCall(SName([80]), SName([119])), SEnd));
+    let pred_ty := SPi([], a, SName(spellingSort()));
+    match lower_struct(empty_env, [69], SGeneric([65], SPi([80], pred_ty, fields))) {
         None => None,
         Some(env) => {
-            let sort = ESort(Lit(0));
-            let sa = extend_scope(empty_scope(), [65], sort);
-            let sp = extend_scope(sa, [80], Pi(Var(0), sort));
-            let se = extend_scope(sp, [101], App(App(Const(0, NoneL), Var(1)), Var(0)));
+            let sort := ESort(Lit(0));
+            let sa := extend_scope(empty_scope, [65], sort);
+            let sp := extend_scope(sa, [80], Pi(Var(0), sort));
+            let se := extend_scope(sp, [101], App(App(Const(0, NoneL), Var(1)), Var(0)));
             match elab_proj(env, se, Var(0), [112]) {
                 None => None,
                 Some(e) => term_type(env, se, e),
@@ -344,4 +344,4 @@ fn dependent_projection() → Option<Expr> {
     }
 }
 
-theorem dependent_projection_checked(): dependent_projection() == Some(App(Var(1), App(App(App(Const(2, NoneL), Var(2)), Var(1)), Var(0)))) { Refl() }
+theorem dependent_projection_checked(): dependent_projection() = Some(App(Var(1), App(App(App(Const(2, NoneL), Var(2)), Var(1)), Var(0)))) { Refl() }

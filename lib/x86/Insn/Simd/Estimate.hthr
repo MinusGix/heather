@@ -21,6 +21,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
+import x86::Std::List::{ List::zip };
 
 inductive Accuracy {
     coarse,
@@ -36,7 +37,7 @@ namespace Accuracy {
     }
 
     // The bound on the relative error, in multiples of `2 ^ -14`.
-    fn error(x: Accuracy) → Nat {
+    fn error(x: Accuracy) → ℕ {
         match x {
             coarse => 6,
             fine(half) => 9,
@@ -46,7 +47,7 @@ namespace Accuracy {
     }
 
     // The order of the bound: the coarse and half-precision estimates may reach it.
-    fn within(x, y: Nat, z: Accuracy) → Bool {
+    fn within(x, y: ℕ, z: Accuracy) → Bool {
         match z {
             coarse => ble(x, y),
             fine(half) => ble(x, y),
@@ -57,7 +58,7 @@ namespace Accuracy {
 
 namespace EstimateOp {
     // The result `y` solves `y ^ root * x = 1`.
-    fn root(x: EstimateOp) → Nat {
+    fn root(x: EstimateOp) → ℕ {
         match x {
             rcp => 1,
             rsqrt => 2
@@ -78,7 +79,7 @@ namespace EstimateOp {
     // The true result; a root is rounded down to a whole unit.
     fn exact(t: FloatFormat, y: EstimateOp, v: FloatValue) → ExactResult {
         match (y, v) {
-            (rsqrt, finite(false, u)) => if beq(u, 0) { ExactResult::infinite(false) } else { ExactResult::ratio(false, Nat::sqrt(pow(Ieee::one(t), 3) / u), 1) },
+            (rsqrt, finite(false, u)) => if beq(u, 0) { ExactResult::infinite(false) } else { ExactResult::ratio(false, (pow(Ieee::one(t), 3) / u).sqrt(), 1) },
             (rsqrt, finite(true, u)) => if beq(u, 0) { ExactResult::infinite(true) } else { ExactResult::invalid },
             (rsqrt, infinity(true)) => ExactResult::invalid,
             (_, _) => Ieee::div(t, FloatValue::finite(false, Ieee::one(t)), v)
@@ -89,12 +90,12 @@ namespace EstimateOp {
 namespace Estimate {
     // Whether a magnitude is allowed for an operand of `u` units. An estimate below the normal range
     // becomes zero, or a denormal that may be off by one more unit.
-    fn withinError(t: FloatFormat, c: Mxcsr, a: Accuracy, root, u: Nat, result: FloatValue) → Bool {
-        let product: Nat → Nat = |v| pow(pow(2, 14) * v, root) * u;
+    fn withinError(t: FloatFormat, c: Mxcsr, a: Accuracy, root, u: ℕ, result: FloatValue) → Bool {
+        let product: ℕ → ℕ := λ v => pow(pow(2, 14) * v, root) * u;
         {
-            let low = pow(pow(2, 14) - Accuracy::error(a), root) * pow(Ieee::one(t), root + 1);
+            let low := pow(pow(2, 14) - a.error(), root) * pow(Ieee::one(t), root + 1);
             {
-                let high = pow(pow(2, 14) + Accuracy::error(a), root) * pow(Ieee::one(t), root + 1);
+                let high := pow(pow(2, 14) + a.error(), root) * pow(Ieee::one(t), root + 1);
                 match result {
                     finite(_, v) => if ble(Ieee::smallestNormal(t), v) { Accuracy::within(low, product(v), a) && Accuracy::within(product(v), high, a) } else if c.flushToZero { beq(v, 0) && blt(low, product(Ieee::smallestNormal(t))) } else { Accuracy::within(low, product(v + 1), a) && Accuracy::within(product(v - 1), high, a) },
                     _ => false
@@ -106,10 +107,10 @@ namespace Estimate {
 
 namespace Accuracy {
     // A fine estimate is exact when the result is a power of two. SDM 2C VRCP14PD, VRSQRT14PD.
-    fn exactOn(root, u: Nat, z: Accuracy) → Bool {
+    fn exactOn(root, u: ℕ, z: Accuracy) → Bool {
         match z {
             coarse => false,
-            fine(p) => beq(u, pow(2, Nat::log2(u))) && beq((Nat::log2(u) + Nat::log2(Ieee::one(Precision::format(p)))) % root, 0)
+            fine(p) => beq(u, pow(2, u.log2())) && beq((u.log2() + Ieee::one(p.format()).log2()) % root, 0)
         }
     }
 
@@ -125,13 +126,13 @@ namespace Accuracy {
 }
 
 namespace Estimate {
-    fn estimate(op: EstimateOp, a: Accuracy, c: Mxcsr, x: Bits(FloatFormat::width(Precision::format(Accuracy::precision(a))))) → Sem(Bits(FloatFormat::width(Precision::format(Accuracy::precision(a))))) {
-        let t = Precision::format(Accuracy::precision(a));
+    fn estimate(op: EstimateOp, a: Accuracy, c: Mxcsr, x: Bits(a.precision().format().width())) → Sem(Bits(a.precision().format().width())) {
+        let t := a.precision().format();
         {
-            let best = Ieee::unary(t, c, EstimateOp::exact(t, op), x).value;
+            let best := Ieee::unary(t, c, EstimateOp::exact(t, op), x).value;
             match Ieee::unpack(t, c, x) {
                 finite(s, u) => match Ieee::unpack(t, c, best) {
-                    finite(_, _) => { if (<- Sem::usuallyIf(Choice::estimateOnlyBounded, true, Accuracy::exactOn(EstimateOp::root(op), u, a))) { Sem::pure(best) } else { Sem::boundedResult(EstimateOp::result(op, a), [Bits::toNat(x), if c.flushToZero { 1 } else { 0 }], |y| beq(Bits::msb(y), s) && withinError(t, c, a, EstimateOp::root(op), u, Ieee::unpack(t, Mxcsr::initial, y)), best) } },
+                    finite(_, _) => { if (<- Sem::usuallyIf(Choice::estimateOnlyBounded, true, Accuracy::exactOn(op.root(), u, a))) { Sem::pure(best) } else { Sem::boundedResult(op.result(a), [x.toNat(), if c.flushToZero { 1 } else { 0 }], λ y => beq(y.msb(), s) && withinError(t, c, a, op.root(), u, Ieee::unpack(t, Mxcsr::initial, y)), best) } },
                     _ => Sem::pure(best)
                 },
                 _ => Sem::pure(best)
@@ -139,9 +140,9 @@ namespace Estimate {
         }
     }
 
-    fn estimateLanes({ n: Nat }, op: EstimateOp, a: Accuracy, lanes: List<Nat>, x: Bits(n)) → Sem(Bits(n)) {
-        let c <- Accuracy::control(a);
-        let results <- Sem::mapM(|i| estimate(op, a, c, Bits::lane(x, FloatFormat::width(Precision::format(Accuracy::precision(a))), i)), lanes);
-        Sem::pure(Lanes::setLanes(x, List::zip(lanes, results)))
+    fn estimateLanes({ n: ℕ }, op: EstimateOp, a: Accuracy, lanes: List<ℕ>, x: Bits(n)) → Sem(Bits(n)) {
+        let c <- a.control();
+        let results <- Sem::mapM(λ i => estimate(op, a, c, x.lane(a.precision().format().width(), i)), lanes);
+        Sem::pure(Lanes::setLanes(x, lanes.zip(results)))
     }
 }

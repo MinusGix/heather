@@ -10,304 +10,306 @@ import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter, List::foldl };
 
 namespace Vmcs {
-    fn get(v: Vmcs, field: Nat) → Bits(64) { Option::getD(List::lookup(field, v.fields), bv(0, 64)) }
+    fn get(v: Vmcs, field: ℕ) → Bits(64) { Option::getD(List::lookup(field, v.fields), bv(0, 64)) }
 
-    fn set(v: Vmcs, field: Nat, x: Bits(64)) → Vmcs { v with { fields = Cons((field, x), List::filter(|y| bne(y.fst, field), v.fields)) } }
+    fn set(v: Vmcs, field: ℕ, x: Bits(64)) → Vmcs { v with { fields = [(field, x), ..List::filter(λ y => bne(y.fst, field), v.fields)] } }
 
-    fn setAll(v: Vmcs, xs: VmcsFields) → Vmcs { List::foldl(|w, x| set(w, x.fst, x.snd), v, xs) }
+    fn setAll(v: Vmcs, xs: VmcsFields) → Vmcs { List::foldl(λ w x => w.set(x.fst, x.snd), v, xs) }
 
     // The bits that a number may set.
     fn numberBits → Bits(64) { bv(0x6FFF, 64) }
 
-    fn widthCode(field: Nat) → Nat { (field / pow(2, 13)) % 4 }
+    fn widthCode(field: ℕ) → ℕ { (field / pow(2, 13)) % 4 }
 
-    fn typeCode(field: Nat) → Nat { (field / pow(2, 10)) % 4 }
+    fn typeCode(field: ℕ) → ℕ { (field / pow(2, 10)) % 4 }
 
-    fn width(field: Nat) → Nat { List::getD([16, 64, 32, 64], widthCode(field), 0) }
+    fn width(field: ℕ) → ℕ { [16, 64, 32, 64].getD(widthCode(field), 0) }
 
-    fn hasUpperHalf(field: Nat) → Bool { beq(widthCode(field), 1) }
+    fn hasUpperHalf(field: ℕ) → Bool { beq(widthCode(field), 1) }
 
-    fn reportsExit(field: Nat) → Bool { beq(typeCode(field), 1) }
+    fn reportsExit(field: ℕ) → Bool { beq(typeCode(field), 1) }
 
-    fn holdsGuest(field: Nat) → Bool { beq(typeCode(field), 2) }
+    fn holdsGuest(field: ℕ) → Bool { beq(typeCode(field), 2) }
 
-    fn vpid → Nat { 0x0 }
+    fn vpid → ℕ { 0x0 }
 
-    fn notificationVector → Nat { 0x2 }
+    fn notificationVector → ℕ { 0x2 }
 
-    fn eptpIndex → Nat { 0x4 }
+    fn eptpIndex → ℕ { 0x4 }
 
-    fn hlatPrefixSize → Nat { 0x6 }
+    fn hlatPrefixSize → ℕ { 0x6 }
 
-    fn lastPidPointer → Nat { 0x8 }
+    fn lastPidPointer → ℕ { 0x8 }
 
-    fn timerVector → Nat { 0xA }
+    fn timerVector → ℕ { 0xA }
 
-    fn guestInterruptStatus → Nat { 0x810 }
+    fn guestInterruptStatus → ℕ { 0x810 }
 
-    fn pmlIndex → Nat { 0x812 }
+    fn pmlIndex → ℕ { 0x812 }
 
-    fn guestUinv → Nat { 0x814 }
+    fn guestUinv → ℕ { 0x814 }
 
-    fn ioBitmapA → Nat { 0x2000 }
+    fn ioBitmapA → ℕ { 0x2000 }
 
-    fn ioBitmapB → Nat { 0x2002 }
+    fn ioBitmapB → ℕ { 0x2002 }
 
-    fn msrBitmaps → Nat { 0x2004 }
+    fn msrBitmaps → ℕ { 0x2004 }
 
-    fn exitMsrStore → Nat { 0x2006 }
+    fn exitMsrStore → ℕ { 0x2006 }
 
-    fn exitMsrLoad → Nat { 0x2008 }
+    fn exitMsrLoad → ℕ { 0x2008 }
 
-    fn entryMsrLoad → Nat { 0x200A }
+    fn entryMsrLoad → ℕ { 0x200A }
 
-    fn executiveVmcs → Nat { 0x200C }
+    fn executiveVmcs → ℕ { 0x200C }
 
-    fn pmlAddress → Nat { 0x200E }
+    fn pmlAddress → ℕ { 0x200E }
 
-    fn tscOffset → Nat { 0x2010 }
+    fn tscOffset → ℕ { 0x2010 }
 
-    fn virtualApic → Nat { 0x2012 }
+    fn virtualApic → ℕ { 0x2012 }
 
-    fn apicAccess → Nat { 0x2014 }
+    fn apicAccess → ℕ { 0x2014 }
 
-    fn postedDescriptor → Nat { 0x2016 }
+    fn postedDescriptor → ℕ { 0x2016 }
 
-    fn functionControls → Nat { 0x2018 }
+    fn functionControls → ℕ { 0x2018 }
 
-    fn eptPointer → Nat { 0x201A }
+    fn eptPointer → ℕ { 0x201A }
 
-    fn eoiExitBitmaps → Nat { 0x201C }
+    fn eoiExitBitmaps → ℕ { 0x201C }
 
-    fn eptpList → Nat { 0x2024 }
+    fn eptpList → ℕ { 0x2024 }
 
-    fn vmreadBitmap → Nat { 0x2026 }
+    fn vmreadBitmap → ℕ { 0x2026 }
 
-    fn vmwriteBitmap → Nat { 0x2028 }
+    fn vmwriteBitmap → ℕ { 0x2028 }
 
-    fn veInformation → Nat { 0x202A }
+    fn veInformation → ℕ { 0x202A }
 
-    fn xssExiting → Nat { 0x202C }
+    fn xssExiting → ℕ { 0x202C }
 
-    fn enclsExiting → Nat { 0x202E }
+    fn enclsExiting → ℕ { 0x202E }
 
-    fn subPageTable → Nat { 0x2030 }
+    fn subPageTable → ℕ { 0x2030 }
 
-    fn tscMultiplier → Nat { 0x2032 }
+    fn tscMultiplier → ℕ { 0x2032 }
 
-    fn tertiaryControls → Nat { 0x2034 }
+    fn tertiaryControls → ℕ { 0x2034 }
 
-    fn lowPasidDirectory → Nat { 0x2038 }
+    fn lowPasidDirectory → ℕ { 0x2038 }
 
-    fn highPasidDirectory → Nat { 0x203A }
+    fn highPasidDirectory → ℕ { 0x203A }
 
-    fn sharedEptPointer → Nat { 0x203C }
+    fn sharedEptPointer → ℕ { 0x203C }
 
-    fn pconfigExiting → Nat { 0x203E }
+    fn pconfigExiting → ℕ { 0x203E }
 
-    fn hlatPointer → Nat { 0x2040 }
+    fn hlatPointer → ℕ { 0x2040 }
 
-    fn pidPointerTable → Nat { 0x2042 }
+    fn pidPointerTable → ℕ { 0x2042 }
 
-    fn secondaryExitControls → Nat { 0x2044 }
+    fn secondaryExitControls → ℕ { 0x2044 }
 
-    fn specCtrlMask → Nat { 0x204A }
+    fn specCtrlMask → ℕ { 0x204A }
 
-    fn specCtrlShadow → Nat { 0x204C }
+    fn specCtrlShadow → ℕ { 0x204C }
 
-    fn deadlineShadow → Nat { 0x204E }
+    fn deadlineShadow → ℕ { 0x204E }
 
-    fn injectedData → Nat { 0x2052 }
+    fn injectedData → ℕ { 0x2052 }
 
-    fn guestPhysical → Nat { 0x2400 }
+    fn guestPhysical → ℕ { 0x2400 }
 
-    fn msrData → Nat { 0x2402 }
+    fn msrData → ℕ { 0x2402 }
 
-    fn originalData → Nat { 0x2404 }
+    fn originalData → ℕ { 0x2404 }
 
-    fn extendedInfo → Nat { 0x2406 }
+    fn extendedInfo → ℕ { 0x2406 }
 
-    fn linkPointer → Nat { 0x2800 }
+    fn linkPointer → ℕ { 0x2800 }
 
-    fn guestDebugCtl → Nat { 0x2802 }
+    fn guestDebugCtl → ℕ { 0x2802 }
 
-    fn guestPat → Nat { 0x2804 }
+    fn guestPat → ℕ { 0x2804 }
 
-    fn guestEfer → Nat { 0x2806 }
+    fn guestEfer → ℕ { 0x2806 }
 
-    fn guestPerfControl → Nat { 0x2808 }
+    fn guestPerfControl → ℕ { 0x2808 }
 
-    fn guestPdpte0 → Nat { 0x280A }
+    fn guestPdpte0 → ℕ { 0x280A }
 
-    fn guestBndcfgs → Nat { 0x2812 }
+    fn guestBndcfgs → ℕ { 0x2812 }
 
-    fn guestRtitCtl → Nat { 0x2814 }
+    fn guestRtitCtl → ℕ { 0x2814 }
 
-    fn guestLbrCtl → Nat { 0x2816 }
+    fn guestLbrCtl → ℕ { 0x2816 }
 
-    fn guestPkrs → Nat { 0x2818 }
+    fn guestPkrs → ℕ { 0x2818 }
 
-    fn guestSpecCtrl → Nat { 0x282E }
+    fn guestSpecCtrl → ℕ { 0x282E }
 
-    fn guestDeadline → Nat { 0x2830 }
+    fn guestDeadline → ℕ { 0x2830 }
 
-    fn hostPat → Nat { 0x2C00 }
+    fn hostPat → ℕ { 0x2C00 }
 
-    fn hostEfer → Nat { 0x2C02 }
+    fn hostEfer → ℕ { 0x2C02 }
 
-    fn hostPerfControl → Nat { 0x2C04 }
+    fn hostPerfControl → ℕ { 0x2C04 }
 
-    fn hostPkrs → Nat { 0x2C06 }
+    fn hostPkrs → ℕ { 0x2C06 }
 
-    fn hostSpecCtrl → Nat { 0x2C1A }
+    fn hostSpecCtrl → ℕ { 0x2C1A }
 
-    fn pinControls → Nat { 0x4000 }
+    fn pinControls → ℕ { 0x4000 }
 
-    fn primaryControls → Nat { 0x4002 }
+    fn primaryControls → ℕ { 0x4002 }
 
-    fn exceptionBitmap → Nat { 0x4004 }
+    fn exceptionBitmap → ℕ { 0x4004 }
 
-    fn pageFaultMask → Nat { 0x4006 }
+    fn pageFaultMask → ℕ { 0x4006 }
 
-    fn pageFaultMatch → Nat { 0x4008 }
+    fn pageFaultMatch → ℕ { 0x4008 }
 
-    fn cr3TargetCount → Nat { 0x400A }
+    fn cr3TargetCount → ℕ { 0x400A }
 
-    fn exitControls → Nat { 0x400C }
+    fn exitControls → ℕ { 0x400C }
 
-    fn exitMsrStoreCount → Nat { 0x400E }
+    fn exitMsrStoreCount → ℕ { 0x400E }
 
-    fn exitMsrLoadCount → Nat { 0x4010 }
+    fn exitMsrLoadCount → ℕ { 0x4010 }
 
-    fn entryControls → Nat { 0x4012 }
+    fn entryControls → ℕ { 0x4012 }
 
-    fn entryMsrLoadCount → Nat { 0x4014 }
+    fn entryMsrLoadCount → ℕ { 0x4014 }
 
-    fn injectedEvent → Nat { 0x4016 }
+    fn injectedEvent → ℕ { 0x4016 }
 
-    fn injectedErrorCode → Nat { 0x4018 }
+    fn injectedErrorCode → ℕ { 0x4018 }
 
-    fn injectedLength → Nat { 0x401A }
+    fn injectedLength → ℕ { 0x401A }
 
-    fn tprThreshold → Nat { 0x401C }
+    fn tprThreshold → ℕ { 0x401C }
 
-    fn secondaryControls → Nat { 0x401E }
+    fn secondaryControls → ℕ { 0x401E }
 
-    fn pauseGap → Nat { 0x4020 }
+    fn pauseGap → ℕ { 0x4020 }
 
-    fn pauseWindow → Nat { 0x4022 }
+    fn pauseWindow → ℕ { 0x4022 }
 
-    fn timeoutControl → Nat { 0x4024 }
+    fn timeoutControl → ℕ { 0x4024 }
 
-    fn seamKeyId → Nat { 0x4026 }
+    fn seamKeyId → ℕ { 0x4026 }
 
-    fn instructionError → Nat { 0x4400 }
+    fn instructionError → ℕ { 0x4400 }
 
-    fn exitReason → Nat { 0x4402 }
+    fn exitReason → ℕ { 0x4402 }
 
-    fn exitingEvent → Nat { 0x4404 }
+    fn exitingEvent → ℕ { 0x4404 }
 
-    fn originalEvent → Nat { 0x4408 }
+    fn originalEvent → ℕ { 0x4408 }
 
-    fn instructionLength → Nat { 0x440C }
+    fn instructionLength → ℕ { 0x440C }
 
-    fn instructionInfo → Nat { 0x440E }
+    fn instructionInfo → ℕ { 0x440E }
 
-    fn guestGdtrLimit → Nat { 0x4810 }
+    fn guestGdtrLimit → ℕ { 0x4810 }
 
-    fn guestIdtrLimit → Nat { 0x4812 }
+    fn guestIdtrLimit → ℕ { 0x4812 }
 
-    fn interruptibility → Nat { 0x4824 }
+    fn interruptibility → ℕ { 0x4824 }
 
-    fn activityState → Nat { 0x4826 }
+    fn activityState → ℕ { 0x4826 }
 
-    fn guestSmbase → Nat { 0x4828 }
+    fn guestSmbase → ℕ { 0x4828 }
 
-    fn guestSysenterCs → Nat { 0x482A }
+    fn guestSysenterCs → ℕ { 0x482A }
 
-    fn preemptionTimer → Nat { 0x482E }
+    fn preemptionTimer → ℕ { 0x482E }
 
-    fn hostSysenterCs → Nat { 0x4C00 }
+    fn hostSysenterCs → ℕ { 0x4C00 }
 
-    fn cr0Mask → Nat { 0x6000 }
+    fn cr0Mask → ℕ { 0x6000 }
 
-    fn cr4Mask → Nat { 0x6002 }
+    fn cr4Mask → ℕ { 0x6002 }
 
-    fn cr0Shadow → Nat { 0x6004 }
+    fn cr0Shadow → ℕ { 0x6004 }
 
-    fn cr4Shadow → Nat { 0x6006 }
+    fn cr4Shadow → ℕ { 0x6006 }
 
-    fn cr3Targets → Nat { 0x6008 }
+    fn cr3Targets → ℕ { 0x6008 }
 
-    fn exitQualification → Nat { 0x6400 }
+    fn exitQualification → ℕ { 0x6400 }
 
-    fn ioRcx → Nat { 0x6402 }
+    fn ioRcx → ℕ { 0x6402 }
 
-    fn ioRsi → Nat { 0x6404 }
+    fn ioRsi → ℕ { 0x6404 }
 
-    fn ioRdi → Nat { 0x6406 }
+    fn ioRdi → ℕ { 0x6406 }
 
-    fn ioRip → Nat { 0x6408 }
+    fn ioRip → ℕ { 0x6408 }
 
-    fn guestLinear → Nat { 0x640A }
+    fn guestLinear → ℕ { 0x640A }
 
-    fn guestCr0 → Nat { 0x6800 }
+    fn guestCr0 → ℕ { 0x6800 }
 
-    fn guestCr3 → Nat { 0x6802 }
+    fn guestCr3 → ℕ { 0x6802 }
 
-    fn guestCr4 → Nat { 0x6804 }
+    fn guestCr4 → ℕ { 0x6804 }
 
-    fn guestGdtrBase → Nat { 0x6816 }
+    fn guestGdtrBase → ℕ { 0x6816 }
 
-    fn guestIdtrBase → Nat { 0x6818 }
+    fn guestIdtrBase → ℕ { 0x6818 }
 
-    fn guestDr7 → Nat { 0x681A }
+    fn guestDr7 → ℕ { 0x681A }
 
-    fn guestRsp → Nat { 0x681C }
+    fn guestRsp → ℕ { 0x681C }
 
-    fn guestRip → Nat { 0x681E }
+    fn guestRip → ℕ { 0x681E }
 
-    fn guestRflags → Nat { 0x6820 }
+    fn guestRflags → ℕ { 0x6820 }
 
-    fn pendingDebug → Nat { 0x6822 }
+    fn pendingDebug → ℕ { 0x6822 }
 
-    fn guestSysenterEsp → Nat { 0x6824 }
+    fn guestSysenterEsp → ℕ { 0x6824 }
 
-    fn guestSysenterEip → Nat { 0x6826 }
+    fn guestSysenterEip → ℕ { 0x6826 }
 
-    fn guestCet → Nat { 0x6828 }
+    fn guestCet → ℕ { 0x6828 }
 
-    fn guestSsp → Nat { 0x682A }
+    fn guestSsp → ℕ { 0x682A }
 
-    fn hostCr0 → Nat { 0x6C00 }
+    fn hostCr0 → ℕ { 0x6C00 }
 
-    fn hostCr3 → Nat { 0x6C02 }
+    fn hostCr3 → ℕ { 0x6C02 }
 
-    fn hostCr4 → Nat { 0x6C04 }
+    fn hostCr4 → ℕ { 0x6C04 }
 
-    fn hostFsBase → Nat { 0x6C06 }
+    fn hostFsBase → ℕ { 0x6C06 }
 
-    fn hostGsBase → Nat { 0x6C08 }
+    fn hostGsBase → ℕ { 0x6C08 }
 
-    fn hostTrBase → Nat { 0x6C0A }
+    fn hostTrBase → ℕ { 0x6C0A }
 
-    fn hostGdtrBase → Nat { 0x6C0C }
+    fn hostGdtrBase → ℕ { 0x6C0C }
 
-    fn hostIdtrBase → Nat { 0x6C0E }
+    fn hostIdtrBase → ℕ { 0x6C0E }
 
-    fn hostSysenterEsp → Nat { 0x6C10 }
+    fn hostSysenterEsp → ℕ { 0x6C10 }
 
-    fn hostSysenterEip → Nat { 0x6C12 }
+    fn hostSysenterEip → ℕ { 0x6C12 }
 
-    fn hostRsp → Nat { 0x6C14 }
+    fn hostRsp → ℕ { 0x6C14 }
 
-    fn hostRip → Nat { 0x6C16 }
+    fn hostRip → ℕ { 0x6C16 }
 
-    fn hostCet → Nat { 0x6C18 }
+    fn hostCet → ℕ { 0x6C18 }
 
-    fn hostSsp → Nat { 0x6C1A }
+    fn hostSsp → ℕ { 0x6C1A }
 }
 
 // The segment registers, in the order of their fields.
@@ -323,7 +325,7 @@ inductive Slot {
 }
 
 namespace Slot {
-    fn position(x: Slot) → Nat {
+    fn position(x: Slot) → ℕ {
         match x {
             es => 0,
             cs => 1,
@@ -338,48 +340,48 @@ namespace Slot {
 }
 
 instance DecidableEq<Slot> {
-    beq := |a, b| beq(Slot::position(a), Slot::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace Slot {
     fn all → List<Slot> { [Slot::es, Slot::cs, Slot::ss, Slot::ds, Slot::fs, Slot::gs, Slot::ldtr, Slot::tr] }
 
-    fn number(k: Slot) → Nat { List::idxOf(k, all) }
+    fn number(k: Slot) → ℕ { List::idxOf(k, all) }
 }
 
 namespace Vmcs {
-    fn guestSelector(k: Slot) → Nat { 0x800 + (2 * Slot::number(k)) }
+    fn guestSelector(k: Slot) → ℕ { 0x800 + (2 * k.number()) }
 
-    fn guestLimit(k: Slot) → Nat { 0x4800 + (2 * Slot::number(k)) }
+    fn guestLimit(k: Slot) → ℕ { 0x4800 + (2 * k.number()) }
 
-    fn guestRights(k: Slot) → Nat { 0x4814 + (2 * Slot::number(k)) }
+    fn guestRights(k: Slot) → ℕ { 0x4814 + (2 * k.number()) }
 
-    fn guestBase(k: Slot) → Nat { 0x6806 + (2 * Slot::number(k)) }
+    fn guestBase(k: Slot) → ℕ { 0x6806 + (2 * k.number()) }
 
-    fn hostEsSelector → Nat { 0xC00 }
+    fn hostEsSelector → ℕ { 0xC00 }
 
-    fn hostTrSelector → Nat { 0xC0C }
+    fn hostTrSelector → ℕ { 0xC0C }
 
-    fn guestPdptes → List<Nat> { List::map(|x| guestPdpte0 + (2 * x), List::range(4)) }
+    fn guestPdptes → List<ℕ> { List::map(λ x => guestPdpte0 + (2 * x), List::range(4)) }
 
     // The bits of `guestRights` that are not reserved.
     fn definedRights → Bits(64) { bv(0x1F0FF, 64) }
 
     // FRED's MSRs are numbered CONFIG, RSP1 to RSP3, STKLVLS, SSP1 to SSP3.
-    fn guestFred(k: Nat) → Nat { 0x281A + (2 * k) }
+    fn guestFred(k: ℕ) → ℕ { 0x281A + (2 * k) }
 
-    fn hostFred(k: Nat) → Nat { 0x2C08 + (2 * k) }
+    fn hostFred(k: ℕ) → ℕ { 0x2C08 + (2 * k) }
 }
 
 // The root of EPT, with controls in its low bits. SDM 3C 27.6.11.
 fn EptPointer → Sort { Bits(64) }
 
 namespace EptPointer {
-    fn memoryType(p: EptPointer) → Nat { Bits::field(p, 0, 3) }
+    fn memoryType(p: EptPointer) → ℕ { p.field(0, 3) }
 
-    fn levels(p: EptPointer) → Nat { Bits::field(p, 3, 3) + 1 }
+    fn levels(p: EptPointer) → ℕ { p.field(3, 3) + 1 }
 
-    fn setsFlags(p: EptPointer) → Bool { Bits::bit(p, 6) }
+    fn setsFlags(p: EptPointer) → Bool { p.bit(6) }
 
-    fn checksShadowStacks(p: EptPointer) → Bool { Bits::bit(p, 7) }
+    fn checksShadowStacks(p: EptPointer) → Bool { p.bit(7) }
 }

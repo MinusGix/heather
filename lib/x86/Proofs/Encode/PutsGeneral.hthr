@@ -42,6 +42,7 @@ import x86::Decode::GeneralField::{ GeneralField::bitIndex, GeneralField::exchan
 import x86::Decode::SimdField::{ SimdField::rowInImm };
 import x86::Decode::SystemField::{ SystemField::stackPos, SystemField::x87Layout };
 import x86::Encode::Field::{ Field::cond, Field::imm, Field::nd, Field::nf, Field::regGpr, Field::rmGpr, Field::signedImm8, Field::vvvvGpr };
+import x86::Std::List::{ List::filter };
 
 namespace Puts {
     theorem opSize16or32({ s: Size16To32 }): Puts<_>(Slots::sizeSlots, Field::opSize16or32, s, x86::Encode::Field::Field::opSize16or32(s)) {
@@ -67,18 +68,18 @@ namespace Puts {
     }
 
     theorem moffs_go(a: Address, x: AddrOrigin): {
-        let b = a with { origin = x };
-        Puts<_>(Cons(Slots::Slot::addr, Cons(Slots::Slot::seg, Slots::immSlots)), DecodeM::moffs, b, Field::moffs(b))
+        let b := a with { origin = x };
+        Puts<_>([Slots::Slot::addr, Slots::Slot::seg, ..Slots::immSlots], DecodeM::moffs, b, Field::moffs(b))
     } {
         match x {
-            regs(None, None) => Steps::to(Puts::next(_, Puts::addressSize, Puts::next(_, Puts::dataSeg, Puts::next(_, Puts::offset(Size16Up::bits(a.addressSize), by ground(PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, DecodeM::moffs, Field::moffs, Size16Up::bits, Size::bits, Size16Up::size, List::contains, List::all, List::any, Option::any, List::filter)), Steps::done))), Refl()),
+            regs(None, None) => Steps::to(Puts::next(_, Puts::addressSize, Puts::next(_, Puts::dataSeg, Puts::next(_, Puts::offset(a.addressSize.bits(), by ground(PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, DecodeM::moffs, Field::moffs, Size16Up::bits, Size::bits, Size16Up::size, List::contains, List::all, List::any, Option::any, List::filter)), Steps::done))), Refl()),
             _ => Puts::impossible(Refl())
         }
     }
 
-    theorem moffs({ a: Address }): Puts<_>(Cons(Slots::Slot::addr, Cons(Slots::Slot::seg, Slots::immSlots)), DecodeM::moffs, a, Field::moffs(a)) { moffs_go(a, a.origin) }
+    theorem moffs({ a: Address }): Puts<_>([Slots::Slot::addr, Slots::Slot::seg, ..Slots::immSlots], DecodeM::moffs, a, Field::moffs(a)) { moffs_go(a, a.origin) }
 
-    theorem narrowed<α>({ n: Nat }, bits: Nat, v: Bits(n), g: Bits(n) → α, k: (beq(bits % 8, 0) && ble(bits, 0x40)) == true): Puts<_>(Slots::immSlots, DecodeM::bind(Field::unsigned(bits), |x| DecodeM::pure(g(Bits::zext(n, x)))), g(v), Field::narrowed(bits, v)) { Steps::to(Puts::next(_, Puts::unsigned(k), Steps::doneIf(|e| by ground(Basics::eq_of_beq(_, v, e), PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Field::narrowed, List::contains, List::all, List::any, Option::any, List::filter, Slots::immSlots))), Refl()) }
+    theorem narrowed<α>({ n: ℕ }, bits: ℕ, v: Bits(n), g: Bits(n) → α, k: (beq(bits % 8, 0) && ble(bits, 0x40)) = true): Puts<_>(Slots::immSlots, Field::unsigned(bits).bind(λ x => DecodeM::pure(g(Bits::zext(n, x)))), g(v), Field::narrowed(bits, v)) { Steps::to(Puts::next(_, Puts::unsigned(k), Steps::doneIf(λ e => by ground(Basics::eq_of_beq(_, v, e), PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Field::narrowed, List::contains, List::all, List::any, Option::any, List::filter, Slots::immSlots))), Refl()) }
 
     theorem ignoringOperand_register<α>({ x: α }): Puts<_>(Slots::inRmSlots, Field::ignoringOperand(x), x, Field::anyRegister) { Puts::map(_, Puts::skipOperand_register) }
 
@@ -101,7 +102,7 @@ namespace Puts {
         }
     }
 
-    theorem regMem16({ x: RegMem16 }): Puts<_>(Cons(Slots::Slot::size, Cons(Slots::Slot::w, Slots::rmSlots)), Field::regMem16, x, x86::Encode::Field::Field::regMem16(x)) {
+    theorem regMem16({ x: RegMem16 }): Puts<_>([Slots::Slot::size, Slots::Slot::w, ..Slots::rmSlots], Field::regMem16, x, x86::Encode::Field::Field::regMem16(x)) {
         match x {
             reg(size, _) => Steps::ifReg(_, Puts::next(_, Puts::opSize, Puts::next(_, Puts::rmGpr, Steps::done)), Refl()),
             mem(_) => Steps::ifMem(_, Puts::one(Puts::map(RegMem16::mem, Puts::mem)), Refl())
@@ -110,9 +111,9 @@ namespace Puts {
 }
 
 namespace Twin {
-    theorem regMem16(x: RegMem16): Twin<_>(Cons(Slots::Slot::size, Cons(Slots::Slot::w, Slots::rmSlots)), Field::regMem16, x86::Encode::Field::Field::regMem16(x)) {
+    theorem regMem16(x: RegMem16): Twin<_>([Slots::Slot::size, Slots::Slot::w, ..Slots::rmSlots], Field::regMem16, x86::Encode::Field::Field::regMem16(x)) {
         match x {
-            reg(size, _) => Twins::ifReg(_, Twin::next(_, Twin::opSize(size), size, |x1| Puts::still(_, Puts::rmGpr, Refl(), |x2| Twins::done(RegMem16::reg(x1, x2)))), Refl()),
+            reg(size, _) => Twins::ifReg(_, Twin::next(_, Twin::opSize(size), size, λ x1 => Puts::still(_, Puts::rmGpr, Refl(), λ x2 => Twins::done(RegMem16::reg(x1, x2)))), Refl()),
             mem(_) => Twins::ifMem(_, Twin::one(Twin::same(Puts::map(RegMem16::mem, Puts::mem), Refl())), Refl())
         }
     }
@@ -134,29 +135,29 @@ namespace Puts {
         }
     }
 
-    theorem immSource({ sz: Size }, { m: DecodeM(Bits(Size::bits(sz))) }, w: Bits(Size::bits(sz)) → Operands, last: (a: Bits(Size::bits(sz))) → Puts<_>(Slots::immSlots, m, a, w(a)), { x: RegImm(sz) }): Puts<_>(Slots::immSlots, Field::immSource(sz = sz, m), x, x86::Encode::Field::Field::immSource(sz = sz, w, x)) {
+    theorem immSource({ sz: Size }, { m: DecodeM(Bits(sz.bits())) }, w: Bits(sz.bits()) → Operands, last: (a: Bits(sz.bits())) → Puts<_>(Slots::immSlots, m, a, w(a)), { x: RegImm(sz) }): Puts<_>(Slots::immSlots, Field::immSource(sz = sz, m), x, x86::Encode::Field::Field::immSource(sz = sz, w, x)) {
         match x {
             reg(_) => Puts::impossible(Refl()),
             imm(v) => Puts::map(RegImm::imm, last(v))
         }
     }
 
-    theorem fullImm({ sz: Size }, { x: RegImm(sz) }): Puts<_>(Slots::immSlots, Field::fullImm(sz = sz), x, x86::Encode::Field::Field::fullImm(sz = sz, x)) { immSource(Field::imm(sz), |_| Puts::imm(sz)) }
+    theorem fullImm({ sz: Size }, { x: RegImm(sz) }): Puts<_>(Slots::immSlots, Field::fullImm(sz = sz), x, x86::Encode::Field::Field::fullImm(sz = sz, x)) { immSource(Field::imm(sz), λ _ => Puts::imm(sz)) }
 
-    theorem byteImm({ sz: Size }, { x: RegImm(sz) }): Puts<_>(Slots::immSlots, Field::byteImm(sz = sz), x, x86::Encode::Field::Field::byteImm(sz = sz, x)) { immSource(Field::signedImm8(sz), |_| Puts::signedImm8(sz)) }
+    theorem byteImm({ sz: Size }, { x: RegImm(sz) }): Puts<_>(Slots::immSlots, Field::byteImm(sz = sz), x, x86::Encode::Field::Field::byteImm(sz = sz, x)) { immSource(Field::signedImm8(sz), λ _ => Puts::signedImm8(sz)) }
 
-    theorem bitIndex({ sz: Size }, { x: RegImm(sz) }): Puts<_>(Slots::immSlots, GeneralField::bitIndex(sz = sz), x, x86::Encode::GeneralField::GeneralField::bitIndex(sz = sz, x)) { immSource(Field::narrowed(8), |x1| narrowed(8, x1, id(A = Bits(Size::bits(sz))), Refl())) }
+    theorem bitIndex({ sz: Size }, { x: RegImm(sz) }): Puts<_>(Slots::immSlots, GeneralField::bitIndex(sz = sz), x, x86::Encode::GeneralField::GeneralField::bitIndex(sz = sz, x)) { immSource(Field::narrowed(8), λ x1 => narrowed(8, x1, id(A = Bits(sz.bits())), Refl())) }
 
-    theorem rowInImm({ x: RegImm(Size::b32) }): Puts<_>(Slots::immSlots, SimdField::rowInImm, x, x86::Encode::SimdField::SimdField::rowInImm(x)) { immSource(Field::narrowed(8), |x1| narrowed(8, x1, id(A = Bits(Size::bits(Size::b32))), Refl())) }
+    theorem rowInImm({ x: RegImm(Size::b32) }): Puts<_>(Slots::immSlots, SimdField::rowInImm, x, x86::Encode::SimdField::SimdField::rowInImm(x)) { immSource(Field::narrowed(8), λ x1 => narrowed(8, x1, id(A = Bits(Size::b32.bits())), Refl())) }
 
-    theorem rmwDest({ sz: Size }, { x: RmwDest(sz) }): Puts<_>(Cons(Slots::Slot::lock, Slots::rmSlots), Field::rmwDest(sz = sz), x, x86::Encode::Field::Field::rmwDest(sz = sz, x)) {
+    theorem rmwDest({ sz: Size }, { x: RmwDest(sz) }): Puts<_>([Slots::Slot::lock, ..Slots::rmSlots], Field::rmwDest(sz = sz), x, x86::Encode::Field::Field::rmwDest(sz = sz, x)) {
         match x {
             reg(_) => Steps::ifReg(_, Puts::one(Puts::map(RmwDest::reg, Puts::rmReg)), Refl()),
             mem(lock, _) => Steps::ifMem(_, Puts::next(_, Puts::lock, Puts::next(_, Puts::mem, Steps::done)), Refl())
         }
     }
 
-    theorem rmOperands({ sz: Size }, { T: Slots }, { m: DecodeM(RegImm(sz)) }, w: RegImm(sz) → Operands, last: (a: RegImm(sz)) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fitReg([Slots::inRmSlots, T], Slots::seq(Slots::rmSlots, T)) == true, k₂: PutsRule::fitMem([Slots::memSlots, T], Slots::seq(Slots::rmSlots, T)) == true, k₃: Slots::wellFormed(Slots::seq(Slots::rmSlots, T)) == true, { x: TwoOperands(sz) }): Puts<_>(Slots::seq(Slots::rmSlots, T), Field::rmOperands(sz = sz, m), x, x86::Encode::Field::Field::rmOperands(sz = sz, w, x)) {
+    theorem rmOperands({ sz: Size }, { T: Slots }, { m: DecodeM(RegImm(sz)) }, w: RegImm(sz) → Operands, last: (a: RegImm(sz)) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fitReg([Slots::inRmSlots, T], Slots::rmSlots.seq(T)), k₂: PutsRule::fitMem([Slots::memSlots, T], Slots::rmSlots.seq(T)), k₃: Slots::rmSlots.seq(T).wellFormed(), { x: TwoOperands(sz) }): Puts<_>(Slots::rmSlots.seq(T), Field::rmOperands(sz = sz, m), x, x86::Encode::Field::Field::rmOperands(sz = sz, w, x)) {
         match x {
             reg(left, reg(r)) => Steps::ifReg(_, Puts::next(_, Puts::rmReg, Puts::next(_, last(RegImm::reg(r)), Steps::done)), k₁),
             reg(_, mem(_)) => Puts::impossible(k₃),
@@ -172,7 +173,7 @@ namespace Puts {
         }
     }
 
-    theorem rmwOperands({ sz: Size }, { T: Slots }, { m: DecodeM(RegImm(sz)) }, w: RegImm(sz) → Operands, { x: RmwOperands(sz) }, last: (a: RegImm(sz)) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fitReg([Slots::inRmSlots, T], Slots::seq(Slots::rmSlots, T)) == true, k₂: PutsRule::fitMem([Slots::memSlots, T], Slots::seq(Slots::rmSlots, T)) == true, k₃: Slots::wellFormed(Slots::seq(Slots::rmSlots, T)) == true, k₄: Slots::apart(Slots::seq(Slots::rmSlots, T), [Slots::Slot::lock]) == true): Puts<_>(Slots::seq(Slots::seq(Slots::rmSlots, T), [Slots::Slot::lock]), Field::rmwOperands(sz = sz, m), x, x86::Encode::Field::Field::rmwOperands(sz = sz, w, x)) { Puts::bind(_, rmOperands(w, last, k₁, k₂, k₃), Puts::last(inPlace), k₄) }
+    theorem rmwOperands({ sz: Size }, { T: Slots }, { m: DecodeM(RegImm(sz)) }, w: RegImm(sz) → Operands, { x: RmwOperands(sz) }, last: (a: RegImm(sz)) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fitReg([Slots::inRmSlots, T], Slots::rmSlots.seq(T)), k₂: PutsRule::fitMem([Slots::memSlots, T], Slots::rmSlots.seq(T)), k₃: Slots::rmSlots.seq(T).wellFormed(), k₄: Slots::rmSlots.seq(T).apart([Slots::Slot::lock])): Puts<_>(Slots::rmSlots.seq(T).seq([Slots::Slot::lock]), Field::rmwOperands(sz = sz, m), x, x86::Encode::Field::Field::rmwOperands(sz = sz, w, x)) { Puts::bind(_, rmOperands(w, last, k₁, k₂, k₃), Puts::last(inPlace), k₄) }
 
     theorem nddOperands({ sz: Size }, { x: Ndd<RmwOperands(sz), TwoOperands(sz)> }): Puts<_>([Slots::Slot::nd, Slots::Slot::vvvv, Slots::Slot::lock], Field::nddOperands(sz = sz, Field::sources(sz = sz, x)), x, x86::Encode::Field::Field::nddOperands(sz = sz, x)) {
         match x {
@@ -188,60 +189,60 @@ namespace Puts {
         }
     }
 
-    theorem ndd<α>({ sz: Size }, { T: Slots }, { m: DecodeM(α) }, w: α → Operands, last: (a: α) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fit(None, [[Slots::Slot::nd], T], Cons(Slots::Slot::nd, Cons(Slots::Slot::vvvv, T))) == true, k₂: PutsRule::fit(None, [[Slots::Slot::nd], [Slots::Slot::vvvv], Slots::rmSlots], Cons(Slots::Slot::nd, Cons(Slots::Slot::vvvv, T))) == true, { x: Ndd<α, RegMem(sz)> }): Puts<_>(Cons(Slots::Slot::nd, Cons(Slots::Slot::vvvv, T)), Field::ndd(sz = sz, m), x, x86::Encode::Field::Field::ndd(sz = sz, w, x)) {
+    theorem ndd<α>({ sz: Size }, { T: Slots }, { m: DecodeM(α) }, w: α → Operands, last: (a: α) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fit(None, [[Slots::Slot::nd], T], [Slots::Slot::nd, Slots::Slot::vvvv, ..T]), k₂: PutsRule::fit(None, [[Slots::Slot::nd], [Slots::Slot::vvvv], Slots::rmSlots], [Slots::Slot::nd, Slots::Slot::vvvv, ..T]), { x: Ndd<α, RegMem(sz)> }): Puts<_>([Slots::Slot::nd, Slots::Slot::vvvv, ..T], Field::ndd(sz = sz, m), x, x86::Encode::Field::Field::ndd(sz = sz, w, x)) {
         match x {
             inPlace(operands) => Steps::to(Puts::over(_, Puts::nd_off, Puts::one(Puts::map(Ndd::inPlace, last(operands)))), k₁),
             into(dst, _) => Steps::to(Puts::next(_, Puts::nd_on, Puts::next(_, Puts::vvvvGpr, Puts::next(_, rm, Steps::done))), k₂)
         }
     }
 
-    theorem gprDest({ x: Ndd<Gpr, Gpr> }): Puts<_>(Cons(Slots::Slot::nd, Cons(Slots::Slot::vvvv, Slots::regSlots)), Field::gprDest, x, x86::Encode::Field::Field::gprDest(x)) {
+    theorem gprDest({ x: Ndd<Gpr, Gpr> }): Puts<_>([Slots::Slot::nd, Slots::Slot::vvvv, ..Slots::regSlots], Field::gprDest, x, x86::Encode::Field::Field::gprDest(x)) {
         match x {
             inPlace(_) => Steps::to(Puts::over(_, Puts::nd_off, Puts::one(Puts::map(Ndd::inPlace, Puts::regGpr))), Refl()),
             into(dst, _) => Steps::to(Puts::next(_, Puts::nd_on, Puts::next(_, Puts::vvvvGpr, Puts::next(_, Puts::regGpr, Steps::done))), Refl())
         }
     }
 
-    theorem orReg<α>({ o: Operands }, { m: DecodeM(α) }, g: Address → α, { a: α }, h: Puts<_>(Slots::inRmSlots, m, a, o)): Puts<_>(Slots::inRmSlots, DecodeM::regOrMem(m, g), a, o) { Steps::ifReg(_, Puts::one(h), Refl()) }
+    theorem orReg<α>({ o: Operands }, { m: DecodeM(α) }, g: Address → α, { a: α }, h: Puts<_>(Slots::inRmSlots, m, a, o)): Puts<_>(Slots::inRmSlots, m.regOrMem(g), a, o) { Steps::ifReg(_, Puts::one(h), Refl()) }
 
-    theorem orMem<α>(m: DecodeM(α), g: Address → α, a: Address): Puts<_>(Slots::memSlots, DecodeM::regOrMem(m, g), g(a), Field::mem(a)) { Steps::ifMem(m, Puts::one(Puts::map(g, Puts::mem)), Refl()) }
+    theorem orMem<α>(m: DecodeM(α), g: Address → α, a: Address): Puts<_>(Slots::memSlots, m.regOrMem(g), g(a), Field::mem(a)) { Steps::ifMem(m, Puts::one(Puts::map(g, Puts::mem)), Refl()) }
 
-    theorem movbeStore_reg({ s: Size16Up }, { dst, src: Gpr }): Puts<_>(Cons(Slots::Slot::reg, Slots::inRmSlots), GeneralField::movbeStore(s), Move::movbeLoad(s, dst, RegMem::reg(Reg::low(_, src))), Operands::join([Field::regGpr(src), Field::rmGpr(dst)])) { Steps::to(Puts::next(_, Puts::regGpr, Puts::one(Puts::last(orReg(_, Puts::map(_, Puts::rmGpr))))), Refl()) }
+    theorem movbeStore_reg({ s: Size16Up }, { dst, src: Gpr }): Puts<_>([Slots::Slot::reg, ..Slots::inRmSlots], GeneralField::movbeStore(s), Move::movbeLoad(s, dst, RegMem::reg(Reg::low(_, src))), Operands::join([Field::regGpr(src), Field::rmGpr(dst)])) { Steps::to(Puts::next(_, Puts::regGpr, Puts::one(Puts::last(orReg(_, Puts::map(_, Puts::rmGpr))))), Refl()) }
 
-    theorem movbeStore_mem({ s: Size16Up }, { dst: Address }, { src: Gpr }): Puts<_>(Cons(Slots::Slot::reg, Slots::memSlots), GeneralField::movbeStore(s), Move::movbeStore(s, dst, src), Operands::join([Field::regGpr(src), Field::mem(dst)])) { Steps::to(Puts::next(_, Puts::regGpr, Puts::one(Puts::last(orMem(_, _, dst)))), Refl()) }
+    theorem movbeStore_mem({ s: Size16Up }, { dst: Address }, { src: Gpr }): Puts<_>([Slots::Slot::reg, ..Slots::memSlots], GeneralField::movbeStore(s), Move::movbeStore(s, dst, src), Operands::join([Field::regGpr(src), Field::mem(dst)])) { Steps::to(Puts::next(_, Puts::regGpr, Puts::one(Puts::last(orMem(_, _, dst)))), Refl()) }
 
-    theorem promotedMove_load({ c: Cond }, { s: Size16Up }, { dst: Gpr }, { src: RegMem(Size16Up::size(s)) }): Puts<_>(Cons(Slots::Slot::reg, Cons(Slots::Slot::nd, Cons(Slots::Slot::mask, Slots::rmSlots))), GeneralField::promotedMove(c, s), Move::cfcmovcc(c, s, CfcmovOperands::toReg(dst, src)), Operands::join([Field::regGpr(dst), x86::Encode::Field::Field::rm(sz = Size16Up::size(s), src)])) { Steps::to(Puts::next(_, Puts::regGpr, Puts::over(_, Puts::nd_off, Puts::over(_, Puts::nf_off, Puts::next(_, rm, Steps::done)))), Refl()) }
+    theorem promotedMove_load({ c: Cond }, { s: Size16Up }, { dst: Gpr }, { src: RegMem(s.size()) }): Puts<_>([Slots::Slot::reg, Slots::Slot::nd, Slots::Slot::mask, ..Slots::rmSlots], GeneralField::promotedMove(c, s), Move::cfcmovcc(c, s, CfcmovOperands::toReg(dst, src)), Operands::join([Field::regGpr(dst), x86::Encode::Field::Field::rm(sz = s.size(), src)])) { Steps::to(Puts::next(_, Puts::regGpr, Puts::over(_, Puts::nd_off, Puts::over(_, Puts::nf_off, Puts::next(_, rm, Steps::done)))), Refl()) }
 
-    theorem promotedMove_copy({ c: Cond }, { s: Size16Up }, { dst, other: Gpr }): Puts<_>(Cons(Slots::Slot::reg, Cons(Slots::Slot::nd, Cons(Slots::Slot::mask, Slots::inRmSlots))), GeneralField::promotedMove(c, s), Move::cfcmovcc(c, s, CfcmovOperands::toReg(dst, RegMem::reg(Reg::low(_, other)))), Operands::join([Field::regGpr(other), Field::nf, Field::rmGpr(dst)])) { Steps::to(Puts::next(_, Puts::regGpr, Puts::over(_, Puts::nd_off, Puts::next(_, Puts::nf_on, Puts::next(_, orReg(_, Puts::map(_, Puts::rmGpr)), Steps::done)))), Refl()) }
+    theorem promotedMove_copy({ c: Cond }, { s: Size16Up }, { dst, other: Gpr }): Puts<_>([Slots::Slot::reg, Slots::Slot::nd, Slots::Slot::mask, ..Slots::inRmSlots], GeneralField::promotedMove(c, s), Move::cfcmovcc(c, s, CfcmovOperands::toReg(dst, RegMem::reg(Reg::low(_, other)))), Operands::join([Field::regGpr(other), Field::nf, Field::rmGpr(dst)])) { Steps::to(Puts::next(_, Puts::regGpr, Puts::over(_, Puts::nd_off, Puts::next(_, Puts::nf_on, Puts::next(_, orReg(_, Puts::map(_, Puts::rmGpr)), Steps::done)))), Refl()) }
 
-    theorem promotedMove_store({ c: Cond }, { s: Size16Up }, { other: Gpr }, { a: Address }): Puts<_>(Cons(Slots::Slot::reg, Cons(Slots::Slot::nd, Cons(Slots::Slot::mask, Slots::memSlots))), GeneralField::promotedMove(c, s), Move::cfcmovcc(c, s, CfcmovOperands::toMem(a, other)), Operands::join([Field::regGpr(other), Field::nf, Field::mem(a)])) { Steps::to(Puts::next(_, Puts::regGpr, Puts::over(_, Puts::nd_off, Puts::next(_, Puts::nf_on, Puts::next(_, orMem(_, _, a), Steps::done)))), Refl()) }
+    theorem promotedMove_store({ c: Cond }, { s: Size16Up }, { other: Gpr }, { a: Address }): Puts<_>([Slots::Slot::reg, Slots::Slot::nd, Slots::Slot::mask, ..Slots::memSlots], GeneralField::promotedMove(c, s), Move::cfcmovcc(c, s, CfcmovOperands::toMem(a, other)), Operands::join([Field::regGpr(other), Field::nf, Field::mem(a)])) { Steps::to(Puts::next(_, Puts::regGpr, Puts::over(_, Puts::nd_off, Puts::next(_, Puts::nf_on, Puts::next(_, orMem(_, _, a), Steps::done)))), Refl()) }
 
-    theorem promotedMove_into({ c: Cond }, { s: Size16Up }, { dst, other: Gpr }, { src: RegMem(Size16Up::size(s)) }): Puts<_>(Cons(Slots::Slot::reg, Cons(Slots::Slot::nd, Cons(Slots::Slot::mask, Cons(Slots::Slot::vvvv, Slots::rmSlots)))), GeneralField::promotedMove(c, s), Move::cmovcc(c, s, Ndd::into(dst, other), src), Operands::join([
+    theorem promotedMove_into({ c: Cond }, { s: Size16Up }, { dst, other: Gpr }, { src: RegMem(s.size()) }): Puts<_>([Slots::Slot::reg, Slots::Slot::nd, Slots::Slot::mask, Slots::Slot::vvvv, ..Slots::rmSlots], GeneralField::promotedMove(c, s), Move::cmovcc(c, s, Ndd::into(dst, other), src), Operands::join([
         Field::regGpr(other),
         Field::nd,
         Field::vvvvGpr(dst),
-        x86::Encode::Field::Field::rm(sz = Size16Up::size(s), src)
+        x86::Encode::Field::Field::rm(sz = s.size(), src)
     ]))
     { Steps::to(Puts::next(_, Puts::regGpr, Puts::next(_, Puts::nd_on, Puts::over(_, Puts::nf_off, Puts::next(_, Puts::vvvvGpr, Puts::next(_, rm, Steps::done))))), Refl()) }
 
-    theorem promotedMove_select({ c: Cond }, { s: Size16Up }, { dst, other: Gpr }, { src: RegMem(Size16Up::size(s)) }): Puts<_>(Cons(Slots::Slot::reg, Cons(Slots::Slot::nd, Cons(Slots::Slot::mask, Cons(Slots::Slot::vvvv, Slots::rmSlots)))), GeneralField::promotedMove(c, s), Move::cfcmovcc(c, s, CfcmovOperands::select(dst, other, src)), Operands::join([
+    theorem promotedMove_select({ c: Cond }, { s: Size16Up }, { dst, other: Gpr }, { src: RegMem(s.size()) }): Puts<_>([Slots::Slot::reg, Slots::Slot::nd, Slots::Slot::mask, Slots::Slot::vvvv, ..Slots::rmSlots], GeneralField::promotedMove(c, s), Move::cfcmovcc(c, s, CfcmovOperands::select(dst, other, src)), Operands::join([
         Field::regGpr(other),
         Field::nd,
         Field::nf,
         Field::vvvvGpr(dst),
-        x86::Encode::Field::Field::rm(sz = Size16Up::size(s), src)
+        x86::Encode::Field::Field::rm(sz = s.size(), src)
     ]))
     { Steps::to(Puts::next(_, Puts::regGpr, Puts::next(_, Puts::nd_on, Puts::next(_, Puts::nf_on, Puts::next(_, Puts::vvvvGpr, Puts::next(_, rm, Steps::done))))), Refl()) }
 
-    theorem multiplyBy_plain({ o: Operands }, { s: Size16Up }, { dst: Gpr }, m: (sz: Size) → DecodeM(Bits(Size::bits(sz))), { src: RegMem(Size16Up::size(s)) }, { v: Bits(Size16Up::bits(s)) }, { e: FlagEffect }, h: Puts<_>(Slots::immSlots, m(Size16Up::size(s)), v, o)): Puts<_>(Cons(Slots::Slot::nd, Cons(Slots::Slot::reg, Cons(Slots::Slot::imm, Cons(Slots::Slot::mask, Slots::rmSlots)))), GeneralField::multiplyBy(m, s), Arithmetic::imulImm(s, dst, src, v, e), Operands::join([
+    theorem multiplyBy_plain({ o: Operands }, { s: Size16Up }, { dst: Gpr }, m: (sz: Size) → DecodeM(Bits(sz.bits())), { src: RegMem(s.size()) }, { v: Bits(s.bits()) }, { e: FlagEffect }, h: Puts<_>(Slots::immSlots, m(s.size()), v, o)): Puts<_>([Slots::Slot::nd, Slots::Slot::reg, Slots::Slot::imm, Slots::Slot::mask, ..Slots::rmSlots], GeneralField::multiplyBy(m, s), Arithmetic::imulImm(s, dst, src, v, e), Operands::join([
         Field::regGpr(dst),
-        x86::Encode::Field::Field::rm(sz = Size16Up::size(s), src),
+        x86::Encode::Field::Field::rm(sz = s.size(), src),
         o,
         x86::Encode::Field::Field::flagEffect(e)
     ]))
     { Steps::to(Puts::over(_, Puts::nd_off, Puts::next(_, Puts::regGpr, Puts::next(_, rm, Puts::next(_, h, Puts::next(_, flagEffect, Steps::done))))), Refl()) }
 
-    theorem multiplyBy_zu({ o: Operands }, { dst: Gpr }, m: (sz: Size) → DecodeM(Bits(Size::bits(sz))), { src: RegMem(Size::b16) }, { v: Bits(16) }, { e: FlagEffect }, h: Puts<_>(Slots::immSlots, m(Size::b16), v, o)): Puts<_>(Cons(Slots::Slot::nd, Cons(Slots::Slot::reg, Cons(Slots::Slot::imm, Cons(Slots::Slot::mask, Slots::rmSlots)))), GeneralField::multiplyBy(m, Size16Up::b16), Arithmetic::imulzu(dst, src, v, e), Operands::join([
+    theorem multiplyBy_zu({ o: Operands }, { dst: Gpr }, m: (sz: Size) → DecodeM(Bits(sz.bits())), { src: RegMem(Size::b16) }, { v: Bits(16) }, { e: FlagEffect }, h: Puts<_>(Slots::immSlots, m(Size::b16), v, o)): Puts<_>([Slots::Slot::nd, Slots::Slot::reg, Slots::Slot::imm, Slots::Slot::mask, ..Slots::rmSlots], GeneralField::multiplyBy(m, Size16Up::b16), Arithmetic::imulzu(dst, src, v, e), Operands::join([
         Field::nd,
         Field::regGpr(dst),
         x86::Encode::Field::Field::rm(sz = Size::b16, src),
@@ -250,9 +251,9 @@ namespace Puts {
     ]))
     { Steps::to(Puts::next(_, Puts::nd_on, Puts::next(_, Puts::regGpr, Puts::next(_, rm, Puts::next(_, h, Puts::next(_, flagEffect, Steps::done))))), Refl()) }
 
-    theorem setOrSetzu_set({ c: Cond }, { x: RegMem(Size::b8) }): Puts<_>(Cons(Slots::Slot::nd, Cons(Slots::Slot::low, Cons(Slots::Slot::low16, Slots::rmSlots))), GeneralField::setOrSetzu, BitOps::setcc(c, x), Operands::join([Field::cond(c), x86::Encode::Field::Field::rm(sz = Size::b8, x)])) { Steps::to(Puts::over(_, Puts::nd_off, Steps::peek(_, |_| Puts::next(_, Puts::cond, Puts::next(_, rm, Steps::done)))), Refl()) }
+    theorem setOrSetzu_set({ c: Cond }, { x: RegMem(Size::b8) }): Puts<_>([Slots::Slot::nd, Slots::Slot::low, Slots::Slot::low16, ..Slots::rmSlots], GeneralField::setOrSetzu, BitOps::setcc(c, x), Operands::join([Field::cond(c), x86::Encode::Field::Field::rm(sz = Size::b8, x)])) { Steps::to(Puts::over(_, Puts::nd_off, Steps::peek(_, λ _ => Puts::next(_, Puts::cond, Puts::next(_, rm, Steps::done)))), Refl()) }
 
-    theorem setOrSetzu_zu({ c: Cond }, { dst: Gpr }): Puts<_>(Cons(Slots::Slot::nd, Cons(Slots::Slot::low, Cons(Slots::Slot::low16, Slots::inRmSlots))), GeneralField::setOrSetzu, BitOps::setzucc(c, dst), Operands::join([Field::nd, Field::cond(c), Field::rmGpr(dst)])) { Puts::bind(_, Puts::nd_on, Steps::ifReg(_, Puts::next(_, Puts::cond, Puts::next(_, Puts::rmGpr, Steps::done)), Refl()), Refl()) }
+    theorem setOrSetzu_zu({ c: Cond }, { dst: Gpr }): Puts<_>([Slots::Slot::nd, Slots::Slot::low, Slots::Slot::low16, ..Slots::inRmSlots], GeneralField::setOrSetzu, BitOps::setzucc(c, dst), Operands::join([Field::nd, Field::cond(c), Field::rmGpr(dst)])) { Puts::bind(_, Puts::nd_on, Steps::ifReg(_, Puts::next(_, Puts::cond, Puts::next(_, Puts::rmGpr, Steps::done)), Refl()), Refl()) }
 
     theorem exchanged({ sz: Size }, { x: RegMem(sz) }): Puts<_>(Slots::rmSlots, GeneralField::exchanged(sz = sz), x, x86::Encode::GeneralField::GeneralField::exchanged(sz = sz, x)) {
         match x {

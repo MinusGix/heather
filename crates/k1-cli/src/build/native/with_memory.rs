@@ -7,7 +7,7 @@
 use super::{program::{Lent, Program, Shape}, *};
 
 /// What such a program is made with, and what the proof is about.
-pub(super) const MEMORY: [&[&str]; 3] = [&["native", "slots"], &["native", "owning", "program_on_linux"], &["native", "owning", "asked"]];
+pub(super) const MEMORY: [&[&str]; 3] = [&["native", "room_vec"], &["native", "owning", "program_on_linux"], &["native", "owning", "asked"]];
 
 /// The file of the library that a function needs for a block.
 const BLOCK: &[&str] = &["std", "memory", "slots"];
@@ -110,10 +110,11 @@ fn steps(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function
     let last = trial.len() - 1;
     let answer = text(&mut trial, last).map_err(|e| refuse(&e))?;
     let (states, places) = answer.split_at_checked(olds.len()).ok_or_else(|| refuse("the compiler gave no answer about its memory"))?;
-    if let Some(k) = states.iter().position(|&state| state == 2) {
+    if let Some(k) = states.iter().position(|&state| state > 1) {
         // The last one is `main`, which has a name of its own here.
-        let name = if k + 1 == olds.len() { main.name } else { short(&code.called[olds[k]].of) };
-        return Err(refuse(&format!("`{name}` uses a vector again after it was changed, or handed on. Its places in memory have one owner, and after a `push` the old vector isn't there any more.\nUse it before that, or keep what you need of it, such as its length")))
+        let name = if k + 1 == olds.len() { main.name } else { short(&code.called[olds[k]].of).split('<').next().unwrap() };
+        // The reader follows each block, so the second one is a mistake of ours.
+        return Err(refuse(&if states[k] == 3 { format!("it has a vector with items that are smaller than a `u64` (in `{name}`). So far a program gets memory for vectors of `u64` only") } else { format!("`{name}` does something with a vector that the step for the memory doesn't take. That is a gap in Heather, and worth an issue") }))
     }
     // It imports vectors and has none. Then it is built like any other, without what was asked for here.
     if states.iter().all(|&state| state == 0) { code.called.truncate(before); return Ok(None) }

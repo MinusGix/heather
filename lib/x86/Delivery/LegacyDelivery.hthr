@@ -26,49 +26,50 @@ import x86::State::Segment;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
 
 namespace Delivery {
     // Virtual-8086 code is left only for level 0, but the stack of another level may fault first.
     // A refused segment may be treated as present, and as marked accessed already.
     fn handlerCode(e: Interrupt, s: Selector) → Sem(Segment) {
         let r <- Sem::regs;
-        let d <- SegmentLoad::readDescriptor(s, 0, Interrupt::setsExt(e));
-        let refused = Regs::inV86Mode(r) && (Segment::conforming(Descriptor::segment(d, s)) || bne(Descriptor::segment(d, s).dpl, Segment::ring0));
-        <- Sem::when(refused && (! Descriptor::present(d)), Sem::maybe(Sem::raise(Exception::generalProtection(Interrupt::faultCode(e, ErrorIndex::segment(s))))));
+        let d <- SegmentLoad::readDescriptor(s, 0, e.setsExt());
+        let refused := Regs::inV86Mode(r) && (d.segment(s).conforming() || bne(d.segment(s).dpl, Segment::ring0));
+        <- Sem::when(refused && (! d.present()), Sem::raise(Exception::generalProtection(e.faultCode(ErrorIndex::segment(s)))).maybe());
         let premarked <- Sem::quirkIf(Quirk::refusedHandlerUnmarked, refused);
-        let cs <- SegmentLoad::admitSegment(s, Interrupt::setsExt(e), |x| Segment::isCode(x) && Bits::ule(x.dpl, r.cpl), Exception::segmentNotPresent, if premarked { Descriptor::setAccessed(d) } else { d });
+        let cs <- SegmentLoad::admitSegment(s, e.setsExt(), λ x => x.isCode() && x.dpl.ule(r.cpl), Exception::segmentNotPresent, if premarked { d.setAccessed() } else { d });
         <- Sem::when(refused, {
-            <- Sem::modifyRegs(|x| x with { cpl = cs.dpl });
-            <- Sem::whenQuirkIf(Quirk::refusedHandlerTriesStack, (! Segment::conforming(cs)) && bne(cs.dpl, r.cpl), Tss::switchStack(Interrupt::setsExt(e)));
-            Sem::raise(Exception::generalProtection(Interrupt::faultCode(e, ErrorIndex::segment(s))))
+            <- Sem::modifyRegs(λ x => x with { cpl = cs.dpl });
+            <- Sem::whenQuirkIf(Quirk::refusedHandlerTriesStack, (! cs.conforming()) && bne(cs.dpl, r.cpl), Tss::switchStack(e.setsExt()));
+            Sem::raise(Exception::generalProtection(e.faultCode(ErrorIndex::segment(s))))
         });
         Sem::pure(cs)
     }
 
     // The segments saved and dropped, in the order they are pushed.
-    fn leftBehind(r: Regs) → List<Seg> { if Regs::inV86Mode(r) { [Seg::gs, Seg::fs, Seg::ds, Seg::es] } else { Nil } }
+    fn leftBehind(r: Regs) → List<Seg> { if Regs::inV86Mode(r) { [Seg::gs, Seg::fs, Seg::ds, Seg::es] } else { [] } }
 
     // AMD loads a null selector. APM 3 INT.
     fn clearSegment(seg: Seg) → Sem(Unit) {
-        let loads = (<- Sem::quirk(Quirk::nullSelectorBaseLoose)) || (<- Sem::shows(Choice::leavingV86DropsBase));
+        let loads := (<- Sem::quirk(Quirk::nullSelectorBaseLoose)) || (<- Sem::shows(Choice::leavingV86DropsBase));
         if loads { SegmentLoad::setSegment(seg, (<- SegmentLoad::loadData(seg, Selector::null(Segment::ring0)))) } else { SegmentLoad::dropSegment(seg) }
     }
 
-    fn framed(s: Selector) → Sem(Bits(64)) { if (<- Sem::shows(Choice::framePaddingFree)) { SegmentLoad::padded(s) } else { Sem::pure(Bits::zext(64, Selector::toBits(s))) } }
+    fn framed(s: Selector) → Sem(Bits(64)) { if (<- Sem::shows(Choice::framePaddingFree)) { SegmentLoad::padded(s) } else { Sem::pure(Bits::zext(64, s.toBits())) } }
 
     fn enterGate(e: Interrupt, size: Size, gate: Gate) → Sem(Unit) {
         let r <- Sem::regs;
         let cs <- handlerCode(e, gate.selector);
-        let cpl = Segment::handlerLevel(cs, r.cpl);
+        let cpl := cs.handlerLevel(r.cpl);
         let frame <- Delivery::savedFrame(e, r.cs.selector);
-        let data <- Sem::mapM(|seg| framed(Regs::segment(r, seg).selector), leftBehind(r));
-        let outer <- if beq(cpl, r.cpl) { Sem::pure(Nil) } else { Sem::pure([(<- framed(frame.ss)), frame.rsp]) };
-        let inner: List<Bits(64)> = append([frame.rflags, (<- framed(frame.cs)), frame.rip], List::ofOption((<- Delivery::errorCode(e))));
+        let data <- Sem::mapM(λ seg => framed(Regs::segment(r, seg).selector), leftBehind(r));
+        let outer <- if beq(cpl, r.cpl) { Sem::pure([]) } else { Sem::pure([(<- framed(frame.ss)), frame.rsp]) };
+        let inner: List<Bits(64)> := [frame.rflags, (<- framed(frame.cs)), frame.rip] ++ List::ofOption((<- Delivery::errorCode(e)));
         <- SegmentLoad::setCode(cs, cpl);
         <- Delivery::startHandler(gate);
-        <- Sem::when(bne(cpl, r.cpl), Tss::switchStack(Interrupt::setsExt(e)));
-        let stack = (<- Sem::regs).ss.selector;
-        <- Delivery::saveFrames(e, ReturnFrame::interrupted(frame, r), size, Sem::pure(None), Gate::pushGateFrame(Interrupt::faultCode(e, if beq(cpl, r.cpl) { ErrorIndex::none } else { ErrorIndex::segment(stack) }), 0, List::map(|w| Sem::pure(MoveSource::value(Bits::zext(Size::bits(size), w))), append(append(data, outer), inner)), gate.target));
+        <- Sem::when(bne(cpl, r.cpl), Tss::switchStack(e.setsExt()));
+        let stack := (<- Sem::regs).ss.selector;
+        <- Delivery::saveFrames(e, frame.interrupted(r), size, Sem::pure(None), Gate::pushGateFrame(e.faultCode(if beq(cpl, r.cpl) { ErrorIndex::none } else { ErrorIndex::segment(stack) }), 0, List::map(λ w => Sem::pure(MoveSource::value(Bits::zext(size.bits(), w))), (data ++ outer) ++ inner), gate.target));
         Sem::forM(clearSegment, leftBehind(r))
     }
 
@@ -76,31 +77,31 @@ namespace Delivery {
     fn enterTask(e: Interrupt, task: Selector) → Sem(Unit) {
         let frame <- Delivery::savedFrame(e, (<- Sem::regs).cs.selector);
         <- Registers::setRflags(frame.rflags);
-        <- Sem::modifyRegs(ReturnFrame::interrupted(frame));
-        TaskSwitch::run(TaskSwitch::interrupt(e, (<- Delivery::errorCode(e))), task)
+        <- Sem::modifyRegs(frame.interrupted());
+        TaskSwitch::interrupt(e, (<- Delivery::errorCode(e))).run(task)
     }
 
     // Entries take 8 bytes.
     fn enterProtected(e: Interrupt) → Sem(Unit) {
         let r <- Sem::regs;
-        let code = Interrupt::faultCode(e, ErrorIndex::gate(Interrupt::vector(e)));
-        let entry <- SystemTable::read(TableRegister::table(r.idtr), 64, 8 * Bits::toNat(Interrupt::vector(e)), Exception::generalProtection(code));
+        let code := e.faultCode(ErrorIndex::gate(e.vector()));
+        let entry <- r.idtr.table().read(64, 8 * e.vector().toNat(), Exception::generalProtection(code));
         let g <- Delivery::admitGate(e, code, Descriptor(bits = entry));
-        if Descriptor::isTaskGate(g, r) { enterTask(e, Descriptor::gateSelector(g)) } else { enterGate(e, Descriptor::gateSize(g, r), Gate::ofEntry(r, g, Descriptor(bits = bv(0, 64)))) }
+        if g.isTaskGate(r) { enterTask(e, g.gateSelector()) } else { enterGate(e, g.gateSize(r), Gate::ofEntry(r, g, Descriptor(bits = bv(0, 64)))) }
     }
 
     // The `entry` is a far address, read before or after the pushes.
     fn enter8086(frame: ReturnFrame, entry: Sem(Bits(32))) → Sem(Unit) {
-        let words: List<Bits(16)> = [Bits::slice(frame.rflags, 0, 16), Selector::toBits(frame.cs), Bits::slice(frame.rip, 0, 16)];
+        let words: List<Bits(16)> := [frame.rflags.slice(0, 16), frame.cs.toBits(), frame.rip.slice(0, 16)];
         let early <- entry;
-        <- Stack::pushAll(List::map(|w| Sem::pure(MoveSource::value(w)), words), Stack::checkTarget(Bits::zext(64, Bits::slice(early, 0, 16))));
+        <- Stack::pushAll(List::map(λ w => Sem::pure(MoveSource::value(w)), words), Stack::checkTarget(Bits::zext(64, early.slice(0, 16))));
         let handler <- if (<- Sem::shows(Choice::systemChecksReorder)) { entry } else { Sem::pure(early) };
-        SegmentLoad::jumpReal(Selector::ofBits(Bits::slice(handler, 16, 16)), Bits::zext(64, Bits::slice(handler, 0, 16)))
+        SegmentLoad::jumpReal(Selector::ofBits(handler.slice(16, 16)), Bits::zext(64, handler.slice(0, 16)))
     }
 
     fn enterReal(e: Interrupt) → Sem(Unit) {
         let r <- Sem::regs;
-        <- enter8086((<- Delivery::savedFrame(e, r.cs.selector)), SystemTable::read(TableRegister::table(r.idtr), 32, 4 * Bits::toNat(Interrupt::vector(e)), Exception::generalProtection(ErrorCode::zero)));
-        Registers::setSystemFlags(|f| f with { ie = false, tf = false, ac = false, rf = false })
+        <- enter8086((<- Delivery::savedFrame(e, r.cs.selector)), r.idtr.table().read(32, 4 * e.vector().toNat(), Exception::generalProtection(ErrorCode::zero)));
+        Registers::setSystemFlags(λ f => f with { ie = false, tf = false, ac = false, rf = false })
     }
 }

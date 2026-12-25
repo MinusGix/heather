@@ -27,7 +27,7 @@ fn root(k: Nat, parents: &mut Buffer(u32, k), n, x: u64, fits: n.toNat() <= k) �
     at
 }
 
-fn up({ k: ℕ }, parents: Buffer(u32, k), i: ℕ) → ℕ { (nth(parents.items, i)).unwrap_or(0).toNat() }
+fn up({ k: ℕ }, parents: Buffer(u32, k), i: ℕ) → ℕ { (parents.items.get(i)).unwrap_or(0).toNat() }
 
 theorem up_get({ k: ℕ }, { parents: Buffer(u32, k) }, { i: ℕ }, { h: i < k }): Buffer::get(k, parents, i, h).toNat() = up(parents, i) {
     flip(cong(λ o => (o.unwrap_or(0)).toNat(), _, _, (read_index(parents.items, i, _)).found))

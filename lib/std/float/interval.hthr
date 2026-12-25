@@ -9,14 +9,14 @@ inductive DyadicInterval {
 
 fn interval_has(I: DyadicInterval, x: Rat) → Sort {
     match I {
-        Bnd(lo, hi) => And::<rLe(drat(lo), x), rLe(x, drat(hi))>,
+        Bnd(lo, hi) => rLe(drat(lo), x) ∧ rLe(x, drat(hi)),
         Whole => Unit
     }
 }
 
 fn interval_point(d: Dyadic) → DyadicInterval { Bnd(d, d) }
 
-theorem interval_point_has(d: Dyadic): interval_has(interval_point(d), drat(d)) = ⟨rle_refl(drat(d)), rle_refl(drat(d))⟩;
+theorem interval_point_has(d: Dyadic): interval_has(interval_point(d), drat(d)) { ⟨rle_refl(drat(d)), rle_refl(drat(d))⟩ }
 
 fn interval_neg(I: DyadicInterval) → DyadicInterval {
     match I {
@@ -25,7 +25,7 @@ fn interval_neg(I: DyadicInterval) → DyadicInterval {
     }
 }
 
-fn interval_add(I, J: DyadicInterval, p: Nat) → DyadicInterval {
+fn interval_add(I, J: DyadicInterval, p: ℕ) → DyadicInterval {
     match I {
         Bnd(a, b) => match J {
             Bnd(c, d) => Bnd(ddown(dadd(a, c), p), dup(dadd(b, d), p)),
@@ -35,17 +35,17 @@ fn interval_add(I, J: DyadicInterval, p: Nat) → DyadicInterval {
     }
 }
 
-fn interval_sub(I, J: DyadicInterval, p: Nat) → DyadicInterval { interval_add(I, interval_neg(J), p) }
+fn interval_sub(I, J: DyadicInterval, p: ℕ) → DyadicInterval { interval_add(I, interval_neg(J), p) }
 
 fn mul_lo(a, b, c, d: Dyadic) → Dyadic { dmin(dmin(dmul(a, c), dmul(a, d)), dmin(dmul(b, c), dmul(b, d))) }
 
 fn mul_hi(a, b, c, d: Dyadic) → Dyadic { dmax(dmax(dmul(a, c), dmul(a, d)), dmax(dmul(b, c), dmul(b, d))) }
 
-fn interval_box(l, u, v, w: Dyadic, p: Nat) → DyadicInterval { Bnd(ddown(dmin(l, v), p), dup(dmax(u, w), p)) }
+fn interval_box(l, u, v, w: Dyadic, p: ℕ) → DyadicInterval { Bnd(ddown(dmin(l, v), p), dup(dmax(u, w), p)) }
 
 fn corner_row(a, c, d: Dyadic) → DyadicInterval { Bnd(dmin(dmul(a, c), dmul(a, d)), dmax(dmul(a, c), dmul(a, d))) }
 
-fn row_hull(I, J: DyadicInterval, p: Nat) → DyadicInterval {
+fn row_hull(I, J: DyadicInterval, p: ℕ) → DyadicInterval {
     match I {
         Whole => Whole,
         Bnd(l, u) => match J {
@@ -55,11 +55,11 @@ fn row_hull(I, J: DyadicInterval, p: Nat) → DyadicInterval {
     }
 }
 
-fn mul_box_by(row: Dyadic → Dyadic → Dyadic → DyadicInterval, a, b, c, d: Dyadic, p: Nat) → DyadicInterval { row_hull(row(a, c, d), row(b, c, d), p) }
+fn mul_box_by(row: Dyadic → Dyadic → Dyadic → DyadicInterval, a, b, c, d: Dyadic, p: ℕ) → DyadicInterval { row_hull(row(a, c, d), row(b, c, d), p) }
 
-fn mul_box(a, b, c, d: Dyadic, p: Nat) → DyadicInterval { mul_box_by(corner_row, a, b, c, d, p) }
+fn mul_box(a, b, c, d: Dyadic, p: ℕ) → DyadicInterval { mul_box_by(corner_row, a, b, c, d, p) }
 
-fn mul_bnd_pick(fallback: DyadicInterval, a, b, c, d: Dyadic, p: Nat, ha: Or::<dLe(dzero(), a), dLe(dzero(), a) → Empty>, hc: Or::<dLe(dzero(), c), dLe(dzero(), c) → Empty>) → DyadicInterval {
+fn mul_bnd_pick(fallback: DyadicInterval, a, b, c, d: Dyadic, p: ℕ, ha: dLe(dzero(), a) ∨ (dLe(dzero(), a) → Empty), hc: dLe(dzero(), c) ∨ (dLe(dzero(), c) → Empty)) → DyadicInterval {
     match ha {
         Inr(_) => fallback,
         Inl(_) => match hc {
@@ -69,9 +69,9 @@ fn mul_bnd_pick(fallback: DyadicInterval, a, b, c, d: Dyadic, p: Nat, ha: Or::<d
     }
 }
 
-fn mul_bnd_by(row: Dyadic → Dyadic → Dyadic → DyadicInterval, a, b, c, d: Dyadic, p: Nat) → DyadicInterval { mul_bnd_pick(mul_box_by(row, a, b, c, d, p), a, b, c, d, p, dle_dec(dzero(), a), dle_dec(dzero(), c)) }
+fn mul_bnd_by(row: Dyadic → Dyadic → Dyadic → DyadicInterval, a, b, c, d: Dyadic, p: ℕ) → DyadicInterval { mul_bnd_pick(mul_box_by(row, a, b, c, d, p), a, b, c, d, p, dle_dec(dzero(), a), dle_dec(dzero(), c)) }
 
-fn interval_mul_by(row: Dyadic → Dyadic → Dyadic → DyadicInterval, I, J: DyadicInterval, p: Nat) → DyadicInterval {
+fn interval_mul_by(row: Dyadic → Dyadic → Dyadic → DyadicInterval, I, J: DyadicInterval, p: ℕ) → DyadicInterval {
     match I {
         Bnd(a, b) => match J {
             Bnd(c, d) => mul_bnd_by(row, a, b, c, d, p),
@@ -81,7 +81,7 @@ fn interval_mul_by(row: Dyadic → Dyadic → Dyadic → DyadicInterval, I, J: D
     }
 }
 
-fn interval_mul(I, J: DyadicInterval, p: Nat) → DyadicInterval { interval_mul_by(corner_row, I, J, p) }
+fn interval_mul(I, J: DyadicInterval, p: ℕ) → DyadicInterval { interval_mul_by(corner_row, I, J, p) }
 
 fn interval_below(I, J: DyadicInterval) → Bool {
     match I {
@@ -103,19 +103,19 @@ fn interval_below_eq(I, J: DyadicInterval) → Bool {
     }
 }
 
-theorem interval_lt_of_below(I, J: DyadicInterval, x, y: Rat): interval_has(I, x) → interval_has(J, y) → interval_below(I, J) == true → rLt(x, y) {
+theorem interval_lt_of_below(I, J: DyadicInterval, x, y: Rat): interval_has(I, x) → interval_has(J, y) → interval_below(I, J) → rLt(x, y) {
     match I {
-        Whole => |hx: Unit, hy: interval_has(J, y), h: false == true| impossible_ft(h),
+        Whole => λ(hx: Unit, hy: interval_has(J, y), h: false = true) => impossible_ft(h),
         Bnd(a, b) => match J {
-            Whole => |hx: interval_has(Bnd(a, b), x), hy: Unit, h: false == true| impossible_ft(h),
-            Bnd(c, d) => |hx: interval_has(Bnd(a, b), x), hy: interval_has(Bnd(c, d), y), h: lt_bool(drat(b), drat(c)) == true| rlt_of_le_of_lt(x, drat(b), y, hx.right, rlt_of_lt_of_le(drat(b), drat(c), y, lt_of_bool(drat(b), drat(c), h), hy.left)),
+            Whole => λ(hx: interval_has(Bnd(a, b), x), hy: Unit, h: false = true) => impossible_ft(h),
+            Bnd(c, d) => λ(hx: interval_has(Bnd(a, b), x), hy: interval_has(Bnd(c, d), y), h: lt_bool(drat(b), drat(c))) => rlt_of_le_of_lt(x, drat(b), y, hx.right, rlt_of_lt_of_le(drat(b), drat(c), y, lt_of_bool(drat(b), drat(c), h), hy.left)),
         },
     }
 }
 
-fn interval_recip_pos(lo, hi: Dyadic, p: Nat) → DyadicInterval { Bnd(drecip_down(hi, p), drecip_up(lo, p)) }
+fn interval_recip_pos(lo, hi: Dyadic, p: ℕ) → DyadicInterval { Bnd(drecip_down(hi, p), drecip_up(lo, p)) }
 
-fn recip_bnd_pick(a, b: Dyadic, p: Nat, l: Or::<dLe(a, dzero()), dLe(a, dzero()) → Empty>, u: Or::<dLe(dzero(), b), dLe(dzero(), b) → Empty>) → DyadicInterval {
+fn recip_bnd_pick(a, b: Dyadic, p: ℕ, l: dLe(a, dzero()) ∨ (dLe(a, dzero()) → Empty), u: dLe(dzero(), b) ∨ (dLe(dzero(), b) → Empty)) → DyadicInterval {
     match l {
         Inr(_) => interval_recip_pos(a, b, p),
         Inl(_) => match u {
@@ -125,9 +125,9 @@ fn recip_bnd_pick(a, b: Dyadic, p: Nat, l: Or::<dLe(a, dzero()), dLe(a, dzero())
     }
 }
 
-fn interval_recip_bnd(lo, hi: Dyadic, p: Nat) → DyadicInterval { recip_bnd_pick(lo, hi, p, dle_dec(lo, dzero()), dle_dec(dzero(), hi)) }
+fn interval_recip_bnd(lo, hi: Dyadic, p: ℕ) → DyadicInterval { recip_bnd_pick(lo, hi, p, dle_dec(lo, dzero()), dle_dec(dzero(), hi)) }
 
-fn interval_recip(I: DyadicInterval, p: Nat) → DyadicInterval {
+fn interval_recip(I: DyadicInterval, p: ℕ) → DyadicInterval {
     match I {
         Bnd(lo, hi) => interval_recip_bnd(lo, hi, p),
         Whole => Whole
@@ -136,33 +136,33 @@ fn interval_recip(I: DyadicInterval, p: Nat) → DyadicInterval {
 
 fn interval_of_int(n: Int) → DyadicInterval { interval_point(Dyadic::mk(n, OfNat(0))) }
 
-fn interval_of_rat_by(op: DyadicInterval → DyadicInterval → Nat → DyadicInterval, q: Rat, p: Nat) → DyadicInterval { op(interval_of_int(q.num), interval_recip(interval_of_int(OfNat(den(q))), p), p) }
+fn interval_of_rat_by(op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval, q: Rat, p: ℕ) → DyadicInterval { op(interval_of_int(q.num), interval_recip(interval_of_int(OfNat(q.den())), p), p) }
 
-fn interval_of_rat(q: Rat, p: Nat) → DyadicInterval { interval_of_rat_by(interval_mul, q, p) }
+fn interval_of_rat(q: Rat, p: ℕ) → DyadicInterval { interval_of_rat_by(interval_mul, q, p) }
 
-fn interval_npow(I: DyadicInterval, n, p: Nat) → DyadicInterval {
+fn interval_npow(I: DyadicInterval, n, p: ℕ) → DyadicInterval {
     match n {
-        Zero => interval_of_int(OfNat(1)),
-        Succ(k) with (ih) => interval_mul(ih, I, p)
+        0 => interval_of_int(OfNat(1)),
+        k + 1 with (ih) => interval_mul(ih, I, p)
     }
 }
 
-fn interval_pow_step(I: DyadicInterval, n: Nat, H: DyadicInterval, p: Nat) → DyadicInterval {
-    let sq = interval_mul(H, H, p);
-    select(leb(Succ(half(n) + half(n)), n), interval_mul(sq, I, p), sq)
+fn interval_pow_step(I: DyadicInterval, n: ℕ, H: DyadicInterval, p: ℕ) → DyadicInterval {
+    let sq := interval_mul(H, H, p);
+    select(leb(Succ(n.half() + n.half()), n), interval_mul(sq, I, p), sq)
 }
 
-fn interval_pow_sq(I: DyadicInterval, n, fuel, p: Nat) → DyadicInterval {
+fn interval_pow_sq(I: DyadicInterval, n, fuel, p: ℕ) → DyadicInterval {
     match fuel generalizing (n) {
-        Zero => interval_npow(I, n, p),
-        Succ(f) with (ih) => match n {
-            Zero => interval_of_int(OfNat(1)),
-            Succ(k) => interval_pow_step(I, Succ(k), ih(half(Succ(k))), p),
+        0 => interval_npow(I, n, p),
+        f + 1 with (ih) => match n {
+            0 => interval_of_int(OfNat(1)),
+            k + 1 => interval_pow_step(I, Succ(k), ih(Succ(k).half()), p),
         },
     }
 }
 
-fn interval_pow(I: DyadicInterval, n, p: Nat) → DyadicInterval { interval_pow_sq(I, n, n, p) }
+fn interval_pow(I: DyadicInterval, n, p: ℕ) → DyadicInterval { interval_pow_sq(I, n, n, p) }
 
 inductive IntervalExpr {
     ILit(q: Rat),
@@ -171,7 +171,7 @@ inductive IntervalExpr {
     IntervalNeg(a: IntervalExpr),
     IMul(a: IntervalExpr, b: IntervalExpr),
     IRecip(a: IntervalExpr),
-    IPow(a: IntervalExpr, n: Nat),
+    IPow(a: IntervalExpr, n: ℕ),
 }
 
 fn interval_eval(e: IntervalExpr) → Rat {
@@ -181,12 +181,12 @@ fn interval_eval(e: IntervalExpr) → Rat {
         IntervalSub(a, b) with (x, y) => rsub(x, y),
         IntervalNeg(a) with (x) => rneg(x),
         IMul(a, b) with (x, y) => rmul(x, y),
-        IRecip(a) with (x) => recip(x),
+        IRecip(a) with (x) => x.recip(),
         IPow(a, n) with (x) => npow(x, n),
     }
 }
 
-fn interval_enclose_by(lit: Rat → Nat → DyadicInterval, e: IntervalExpr, p: Nat) → DyadicInterval {
+fn interval_enclose_by(lit: Rat → ℕ → DyadicInterval, e: IntervalExpr, p: ℕ) → DyadicInterval {
     match e {
         ILit(q) => lit(q, p),
         IntervalAdd(a, b) with (x, y) => interval_add(x, y, p),
@@ -198,94 +198,94 @@ fn interval_enclose_by(lit: Rat → Nat → DyadicInterval, e: IntervalExpr, p: 
     }
 }
 
-fn interval_enclose(e: IntervalExpr, p: Nat) → DyadicInterval { interval_enclose_by(interval_of_rat, e, p) }
+fn interval_enclose(e: IntervalExpr, p: ℕ) → DyadicInterval { interval_enclose_by(interval_of_rat, e, p) }
 
-fn interval_search_by(box: IntervalExpr → Nat → DyadicInterval, a, b: IntervalExpr, verdict: DyadicInterval → DyadicInterval → Bool, p, tries: Nat) → Bool {
+fn interval_search_by(box: IntervalExpr → ℕ → DyadicInterval, a, b: IntervalExpr, verdict: DyadicInterval → DyadicInterval → Bool, p, tries: ℕ) → Bool {
     match tries generalizing (p) {
-        Zero => false,
-        Succ(t) with (ih) => Bool::or(verdict(box(a, p), box(b, p)), ih(p + p)),
+        0 => false,
+        t + 1 with (ih) => verdict(box(a, p), box(b, p)) || ih(p + p),
     }
 }
 
-fn interval_expr_search(a, b: IntervalExpr, verdict: DyadicInterval → DyadicInterval → Bool, p, tries: Nat) → Bool { interval_search_by(interval_enclose, a, b, verdict, p, tries) }
+fn interval_expr_search(a, b: IntervalExpr, verdict: DyadicInterval → DyadicInterval → Bool, p, tries: ℕ) → Bool { interval_search_by(interval_enclose, a, b, verdict, p, tries) }
 
-fn interval_lt_search(a, b: IntervalExpr, p, tries: Nat) → Bool { interval_expr_search(a, b, interval_below, p, tries) }
+fn interval_lt_search(a, b: IntervalExpr, p, tries: ℕ) → Bool { interval_expr_search(a, b, interval_below, p, tries) }
 
-fn interval_le_search(a, b: IntervalExpr, p, tries: Nat) → Bool { interval_expr_search(a, b, interval_below_eq, p, tries) }
+fn interval_le_search(a, b: IntervalExpr, p, tries: ℕ) → Bool { interval_expr_search(a, b, interval_below_eq, p, tries) }
 
 theorem interval_has_respects(I: DyadicInterval, x, y: Rat, e: rSame(x, y)): interval_has(I, x) → interval_has(I, y) {
     match I {
-        Whole => |h: Unit| Triv,
-        Bnd(a, b) => |h: interval_has(Bnd(a, b), x)| ⟨le_of_le_of_same(drat(a), x, y, h.left, e), le_of_same_of_le(y, x, drat(b), same_sym(x, y, e), h.right)⟩,
+        Whole => λ(h: Unit) => Triv,
+        Bnd(a, b) => λ(h: interval_has(Bnd(a, b), x)) => ⟨le_of_le_of_same(drat(a), x, y, h.left, e), le_of_same_of_le(y, x, drat(b), same_sym(x, y, e), h.right)⟩,
     }
 }
 
 theorem interval_neg_has(I: DyadicInterval, x: Rat): interval_has(I, x) → interval_has(interval_neg(I), rneg(x)) {
     match I {
-        Whole => |h: Unit| Triv,
-        Bnd(a, b) => |h: interval_has(Bnd(a, b), x)| ⟨le_of_same_of_le(drat(dneg(b)), rneg(drat(b)), rneg(x), drat_neg(b), neg_le(x, drat(b), h.right)), le_of_same_r(rneg(x), rneg(drat(a)), drat(dneg(a)), drat_neg(a), neg_le(drat(a), x, h.left))⟩,
+        Whole => λ(h: Unit) => Triv,
+        Bnd(a, b) => λ(h: interval_has(Bnd(a, b), x)) => ⟨le_of_same_of_le(drat(dneg(b)), rneg(drat(b)), rneg(x), drat_neg(b), neg_le(x, drat(b), h.right)), le_of_same_r(rneg(x), rneg(drat(a)), drat(dneg(a)), drat_neg(a), neg_le(drat(a), x, h.left))⟩,
     }
 }
 
-theorem interval_outward(a, b: Dyadic, p: Nat, x: Rat, l: rLe(drat(a), x), h: rLe(x, drat(b))): interval_has(Bnd(ddown(a, p), dup(b, p)), x) = ⟨rle_trans(drat(ddown(a, p)), drat(a), x, ddown_le(a, p), l), rle_trans(x, drat(b), drat(dup(b, p)), h, dle_up(b, p))⟩;
+theorem interval_outward(a, b: Dyadic, p: ℕ, x: Rat, l: rLe(drat(a), x), h: rLe(x, drat(b))): interval_has(Bnd(ddown(a, p), dup(b, p)), x) { ⟨rle_trans(drat(ddown(a, p)), drat(a), x, ddown_le(a, p), l), rle_trans(x, drat(b), drat(dup(b, p)), h, dle_up(b, p))⟩ }
 
-theorem interval_add_has(I, J: DyadicInterval, p: Nat, x, y: Rat): interval_has(I, x) → interval_has(J, y) → interval_has(interval_add(I, J, p), radd(x, y)) {
+theorem interval_add_has(I, J: DyadicInterval, p: ℕ, x, y: Rat): interval_has(I, x) → interval_has(J, y) → interval_has(interval_add(I, J, p), radd(x, y)) {
     match I {
-        Whole => |h: Unit, g: interval_has(J, y)| Triv,
+        Whole => λ(h: Unit, g: interval_has(J, y)) => Triv,
         Bnd(a, b) => match J {
-            Whole => |h: interval_has(Bnd(a, b), x), g: Unit| Triv,
-            Bnd(c, d) => |h: interval_has(Bnd(a, b), x), g: interval_has(Bnd(c, d), y)| interval_outward(dadd(a, c), dadd(b, d), p, radd(x, y), le_of_same_of_le(drat(dadd(a, c)), radd(drat(a), drat(c)), radd(x, y), drat_add(a, c), radd_le_mono(drat(a), x, drat(c), y, h.left, g.left)), le_of_same_r(radd(x, y), radd(drat(b), drat(d)), drat(dadd(b, d)), drat_add(b, d), radd_le_mono(x, drat(b), y, drat(d), h.right, g.right))),
+            Whole => λ(h: interval_has(Bnd(a, b), x), g: Unit) => Triv,
+            Bnd(c, d) => λ(h: interval_has(Bnd(a, b), x), g: interval_has(Bnd(c, d), y)) => interval_outward(dadd(a, c), dadd(b, d), p, radd(x, y), le_of_same_of_le(drat(dadd(a, c)), radd(drat(a), drat(c)), radd(x, y), drat_add(a, c), radd_le_mono(drat(a), x, drat(c), y, h.left, g.left)), le_of_same_r(radd(x, y), radd(drat(b), drat(d)), drat(dadd(b, d)), drat_add(b, d), radd_le_mono(x, drat(b), y, drat(d), h.right, g.right))),
         },
     }
 }
 
-theorem interval_sub_has(I, J: DyadicInterval, p: Nat, x, y: Rat, h: interval_has(I, x), g: interval_has(J, y)): interval_has(interval_sub(I, J, p), rsub(x, y)) = interval_add_has(I, interval_neg(J), p, x, rneg(y), h, interval_neg_has(J, y, g));
+theorem interval_sub_has(I, J: DyadicInterval, p: ℕ, x, y: Rat, h: interval_has(I, x), g: interval_has(J, y)): interval_has(interval_sub(I, J, p), rsub(x, y)) { interval_add_has(I, interval_neg(J), p, x, rneg(y), h, interval_neg_has(J, y, g)) }
 
-theorem interval_le_of_below_eq(I, J: DyadicInterval, x, y: Rat): interval_has(I, x) → interval_has(J, y) → interval_below_eq(I, J) == true → rLe(x, y) {
+theorem interval_le_of_below_eq(I, J: DyadicInterval, x, y: Rat): interval_has(I, x) → interval_has(J, y) → interval_below_eq(I, J) → rLe(x, y) {
     match I {
-        Whole => |hx: Unit, hy: interval_has(J, y), h: false == true| impossible_ft(h),
+        Whole => λ(hx: Unit, hy: interval_has(J, y), h: false = true) => impossible_ft(h),
         Bnd(a, b) => match J {
-            Whole => |hx: interval_has(Bnd(a, b), x), hy: Unit, h: false == true| impossible_ft(h),
-            Bnd(c, d) => |hx: interval_has(Bnd(a, b), x), hy: interval_has(Bnd(c, d), y), h: le_bool(drat(b), drat(c)) == true| rle_trans(x, drat(b), y, hx.right, rle_trans(drat(b), drat(c), y, le_of_bool(drat(b), drat(c), h), hy.left)),
+            Whole => λ(hx: interval_has(Bnd(a, b), x), hy: Unit, h: false = true) => impossible_ft(h),
+            Bnd(c, d) => λ(hx: interval_has(Bnd(a, b), x), hy: interval_has(Bnd(c, d), y), h: le_bool(drat(b), drat(c))) => rle_trans(x, drat(b), y, hx.right, rle_trans(drat(b), drat(c), y, le_of_bool(drat(b), drat(c), h), hy.left)),
         },
     }
 }
 
-theorem interval_of_int_has(n: Int): interval_has(interval_of_int(n), ofInt(n)) = interval_has_respects(interval_of_int(n), drat(dofInt(n)), ofInt(n), drat_int(n), interval_point_has(dofInt(n)));
+theorem interval_of_int_has(n: Int): interval_has(interval_of_int(n), ofInt(n)) { interval_has_respects(interval_of_int(n), drat(dofInt(n)), ofInt(n), drat_int(n), interval_point_has(dofInt(n))) }
 
-theorem interval_recip_pos_has(a, b: Dyadic, p: Nat, x: Rat, pos: dLt(dzero(), a), h: interval_has(Bnd(a, b), x)): interval_has(interval_recip_pos(a, b, p), recip(x)) {
-    let xp = rlt_of_lt_of_le(rzero(), drat(a), x, pos, h.left);
-    let bp = rlt_of_lt_of_le(rzero(), x, drat(b), xp, h.right);
-    ⟨rle_trans(drat(drecip_down(b, p)), recip(drat(b)), recip(x), drecip_bounds(b, p, bp).left, recip_le_recip(x, drat(b), xp, h.right)), rle_trans(recip(x), recip(drat(a)), drat(drecip_up(a, p)), recip_le_recip(drat(a), x, pos, h.left), drecip_bounds(a, p, pos).right)⟩
+theorem interval_recip_pos_has(a, b: Dyadic, p: ℕ, x: Rat, pos: dLt(dzero(), a), h: interval_has(Bnd(a, b), x)): interval_has(interval_recip_pos(a, b, p), x.recip()) {
+    let xp := rlt_of_lt_of_le(rzero(), drat(a), x, pos, h.left);
+    let bp := rlt_of_lt_of_le(rzero(), x, drat(b), xp, h.right);
+    ⟨rle_trans(drat(drecip_down(b, p)), drat(b).recip(), x.recip(), drecip_bounds(b, p, bp).left, recip_le_recip(x, drat(b), xp, h.right)), rle_trans(x.recip(), drat(a).recip(), drat(drecip_up(a, p)), recip_le_recip(drat(a), x, pos, h.left), drecip_bounds(a, p, pos).right)⟩
 }
 
 // For a fixed factor the product is monotone or antitone, according to
 // its sign. Apply this twice to reduce both bounds to four corners.
-fn RowBound(l, u: Dyadic, z: Rat) → Sort { And::<rLe(drat(l), z), rLe(z, drat(u))> }
+fn RowBound(l, u: Dyadic, z: Rat) → Sort { rLe(drat(l), z) ∧ rLe(z, drat(u)) }
 
 theorem mul_row_at(a, c, d, l, u: Dyadic, lc: rSame(drat(l), rmul(drat(a), drat(c))), ud: rSame(drat(u), rmul(drat(a), drat(d))), y: Rat, h: interval_has(Bnd(c, d), y)): RowBound(dmin(l, u), dmax(l, u), rmul(drat(a), y)) {
-    let z = rmul(drat(a), y);
+    let z := rmul(drat(a), y);
     match rle_dec(rzero(), drat(a)) {
         Inl(p) => And::mk::<rLe(drat(dmin(l, u)), z), rLe(z, drat(dmax(l, u)))>(dmin_le_of(l, u, z, Inl(le_of_same_of_le(drat(l), rmul(drat(a), drat(c)), z, lc, rmul_le_mono_l(drat(c), y, drat(a), h.left, p)))), dle_max_of(l, u, z, Inr(le_of_same_r(z, rmul(drat(a), drat(d)), drat(u), ud, rmul_le_mono_l(y, drat(d), drat(a), h.right, p))))),
         Inr(q) => And::mk::<rLe(drat(dmin(l, u)), z), rLe(z, drat(dmax(l, u)))>(dmin_le_of(l, u, z, Inr(le_of_same_of_le(drat(u), rmul(drat(a), drat(d)), z, ud, mul_le_mono_l_nonpos(y, drat(d), drat(a), h.right, rle_of_lt(drat(a), rzero(), rlt_of_not_le(drat(a), rzero(), q)))))), dle_max_of(l, u, z, Inl(le_of_same_r(z, rmul(drat(a), drat(c)), drat(l), lc, mul_le_mono_l_nonpos(drat(c), y, drat(a), h.left, rle_of_lt(drat(a), rzero(), rlt_of_not_le(drat(a), rzero(), q))))))),
     }
 }
 
-theorem mul_box_bounds(a, b, l, u, v, w: Dyadic, p: Nat, x, y: Rat, h: interval_has(Bnd(a, b), x), r: RowBound(l, u, rmul(drat(a), y)), s: RowBound(v, w, rmul(drat(b), y))): interval_has(interval_box(l, u, v, w, p), rmul(x, y)) {
-    let z = rmul(x, y);
+theorem mul_box_bounds(a, b, l, u, v, w: Dyadic, p: ℕ, x, y: Rat, h: interval_has(Bnd(a, b), x), r: RowBound(l, u, rmul(drat(a), y)), s: RowBound(v, w, rmul(drat(b), y))): interval_has(interval_box(l, u, v, w, p), rmul(x, y)) {
+    let z := rmul(x, y);
     match rle_dec(rzero(), y) {
         Inl(t) => interval_outward(dmin(l, v), dmax(u, w), p, z, dmin_le_of(l, v, z, Inl(rle_trans(drat(l), rmul(drat(a), y), z, r.left, rmul_le_mono_r(drat(a), x, y, h.left, t)))), dle_max_of(u, w, z, Inr(rle_trans(z, rmul(drat(b), y), drat(w), rmul_le_mono_r(x, drat(b), y, h.right, t), s.right)))),
         Inr(q) => interval_outward(dmin(l, v), dmax(u, w), p, z, dmin_le_of(l, v, z, Inr(rle_trans(drat(v), rmul(drat(b), y), z, s.left, mul_le_mono_r_nonpos(x, drat(b), y, h.right, rle_of_lt(y, rzero(), rlt_of_not_le(y, rzero(), q)))))), dle_max_of(u, w, z, Inl(rle_trans(z, rmul(drat(a), y), drat(u), mul_le_mono_r_nonpos(drat(a), x, y, h.left, rle_of_lt(y, rzero(), rlt_of_not_le(y, rzero(), q))), r.right)))),
     }
 }
 
-theorem corner_row_has(a, c, d: Dyadic, y: Rat, h: interval_has(Bnd(c, d), y)): interval_has(corner_row(a, c, d), rmul(drat(a), y)) = mul_row_at(a, c, d, dmul(a, c), dmul(a, d), drat_mul(a, c), drat_mul(a, d), y, h);
+theorem corner_row_has(a, c, d: Dyadic, y: Rat, h: interval_has(Bnd(c, d), y)): interval_has(corner_row(a, c, d), rmul(drat(a), y)) { mul_row_at(a, c, d, dmul(a, c), dmul(a, d), drat_mul(a, c), drat_mul(a, d), y, h) }
 
-theorem row_hull_has(a, b: Dyadic, I, J: DyadicInterval, p: Nat, x, y: Rat, h: interval_has(Bnd(a, b), x)): interval_has(I, rmul(drat(a), y)) → interval_has(J, rmul(drat(b), y)) → interval_has(row_hull(I, J, p), rmul(x, y)) {
+theorem row_hull_has(a, b: Dyadic, I, J: DyadicInterval, p: ℕ, x, y: Rat, h: interval_has(Bnd(a, b), x)): interval_has(I, rmul(drat(a), y)) → interval_has(J, rmul(drat(b), y)) → interval_has(row_hull(I, J, p), rmul(x, y)) {
     match I {
-        Whole => |r: Unit, s: interval_has(J, rmul(drat(b), y))| Triv,
+        Whole => λ(r: Unit, s: interval_has(J, rmul(drat(b), y))) => Triv,
         Bnd(l, u) => match J {
-            Whole => |r: RowBound(l, u, rmul(drat(a), y)), s: Unit| Triv,
+            Whole => λ(r: RowBound(l, u, rmul(drat(a), y)), s: Unit) => Triv,
             Bnd(v, w) => mul_box_bounds(a, b, l, u, v, w, p, x, y, h),
         },
     }
@@ -293,11 +293,11 @@ theorem row_hull_has(a, b: Dyadic, I, J: DyadicInterval, p: Nat, x, y: Rat, h: i
 
 fn CornerLaw(row: Dyadic → Dyadic → Dyadic → DyadicInterval) → Sort { (i: Dyadic) → (j: Dyadic) → (k: Dyadic) → (v: Rat) → interval_has(Bnd(j, k), v) → interval_has(row(i, j, k), rmul(drat(i), v)) }
 
-theorem checked_corners(): CornerLaw(corner_row) = corner_row_has;
+theorem checked_corners(): CornerLaw(corner_row) { corner_row_has }
 
-theorem mul_box_by_has(row: Dyadic → Dyadic → Dyadic → DyadicInterval, law: CornerLaw(row), a, b, c, d: Dyadic, p: Nat, x, y: Rat, h: interval_has(Bnd(a, b), x), g: interval_has(Bnd(c, d), y)): interval_has(mul_box_by(row, a, b, c, d, p), rmul(x, y)) = row_hull_has(a, b, row(a, c, d), row(b, c, d), p, x, y, h, law(a, c, d, y, g), law(b, c, d, y, g));
+theorem mul_box_by_has(row: Dyadic → Dyadic → Dyadic → DyadicInterval, law: CornerLaw(row), a, b, c, d: Dyadic, p: ℕ, x, y: Rat, h: interval_has(Bnd(a, b), x), g: interval_has(Bnd(c, d), y)): interval_has(mul_box_by(row, a, b, c, d, p), rmul(x, y)) { row_hull_has(a, b, row(a, c, d), row(b, c, d), p, x, y, h, law(a, c, d, y, g), law(b, c, d, y, g)) }
 
-theorem mul_bnd_has(a, b, c, d: Dyadic, p: Nat, x, y: Rat, fallback: DyadicInterval, fb: interval_has(fallback, rmul(x, y)), h: interval_has(Bnd(a, b), x), g: interval_has(Bnd(c, d), y), ha: Or::<dLe(dzero(), a), dLe(dzero(), a) → Empty>, hc: Or::<dLe(dzero(), c), dLe(dzero(), c) → Empty>): interval_has(mul_bnd_pick(fallback, a, b, c, d, p, ha, hc), rmul(x, y)) {
+theorem mul_bnd_has(a, b, c, d: Dyadic, p: ℕ, x, y: Rat, fallback: DyadicInterval, fb: interval_has(fallback, rmul(x, y)), h: interval_has(Bnd(a, b), x), g: interval_has(Bnd(c, d), y), ha: dLe(dzero(), a) ∨ (dLe(dzero(), a) → Empty), hc: dLe(dzero(), c) ∨ (dLe(dzero(), c) → Empty)): interval_has(mul_bnd_pick(fallback, a, b, c, d, p, ha, hc), rmul(x, y)) {
     match ha {
         Inr(_) => fb,
         Inl(pa) => match hc {
@@ -307,86 +307,86 @@ theorem mul_bnd_has(a, b, c, d: Dyadic, p: Nat, x, y: Rat, fallback: DyadicInter
     }
 }
 
-theorem interval_mul_by_has(row: Dyadic → Dyadic → Dyadic → DyadicInterval, law: CornerLaw(row), I, J: DyadicInterval, p: Nat, x, y: Rat): interval_has(I, x) → interval_has(J, y) → interval_has(interval_mul_by(row, I, J, p), rmul(x, y)) {
+theorem interval_mul_by_has(row: Dyadic → Dyadic → Dyadic → DyadicInterval, law: CornerLaw(row), I, J: DyadicInterval, p: ℕ, x, y: Rat): interval_has(I, x) → interval_has(J, y) → interval_has(interval_mul_by(row, I, J, p), rmul(x, y)) {
     match I {
-        Whole => |h: Unit, g: interval_has(J, y)| Triv,
+        Whole => λ(h: Unit, g: interval_has(J, y)) => Triv,
         Bnd(a, b) => match J {
-            Whole => |h: interval_has(Bnd(a, b), x), g: Unit| Triv,
-            Bnd(c, d) => |h: interval_has(Bnd(a, b), x), g: interval_has(Bnd(c, d), y)| mul_bnd_has(a, b, c, d, p, x, y, mul_box_by(row, a, b, c, d, p), mul_box_by_has(row, law, a, b, c, d, p, x, y, h, g), h, g, dle_dec(dzero(), a), dle_dec(dzero(), c)),
+            Whole => λ(h: interval_has(Bnd(a, b), x), g: Unit) => Triv,
+            Bnd(c, d) => λ(h: interval_has(Bnd(a, b), x), g: interval_has(Bnd(c, d), y)) => mul_bnd_has(a, b, c, d, p, x, y, mul_box_by(row, a, b, c, d, p), mul_box_by_has(row, law, a, b, c, d, p, x, y, h, g), h, g, dle_dec(dzero(), a), dle_dec(dzero(), c)),
         },
     }
 }
 
-theorem interval_mul_has(I, J: DyadicInterval, p: Nat, x, y: Rat): interval_has(I, x) → interval_has(J, y) → interval_has(interval_mul(I, J, p), rmul(x, y)) = interval_mul_by_has(corner_row, checked_corners(), I, J, p, x, y);
+theorem interval_mul_has(I, J: DyadicInterval, p: ℕ, x, y: Rat): interval_has(I, x) → interval_has(J, y) → interval_has(interval_mul(I, J, p), rmul(x, y)) { interval_mul_by_has(corner_row, checked_corners, I, J, p, x, y) }
 
-theorem recip_bnd_pick_has(a, b: Dyadic, p: Nat, x: Rat, h: interval_has(Bnd(a, b), x), l: Or::<dLe(a, dzero()), dLe(a, dzero()) → Empty>, u: Or::<dLe(dzero(), b), dLe(dzero(), b) → Empty>): interval_has(recip_bnd_pick(a, b, p, l, u), recip(x)) {
+theorem recip_bnd_pick_has(a, b: Dyadic, p: ℕ, x: Rat, h: interval_has(Bnd(a, b), x), l: dLe(a, dzero()) ∨ (dLe(a, dzero()) → Empty), u: dLe(dzero(), b) ∨ (dLe(dzero(), b) → Empty)): interval_has(recip_bnd_pick(a, b, p, l, u), x.recip()) {
     match l {
         Inr(no) => interval_recip_pos_has(a, b, p, x, rlt_of_not_le(rzero(), drat(a), no), h),
         Inl(_) => match u {
             Inl(_) => Triv,
-            Inr(no) => interval_has_respects(interval_neg(interval_recip_pos(dneg(b), dneg(a), p)), rneg(recip(rneg(x))), recip(x), same_trans(rneg(recip(rneg(x))), rneg(rneg(recip(x))), recip(x), rneg_respects(recip(rneg(x)), rneg(recip(x)), recip_neg(x)), rneg_neg(recip(x))), interval_neg_has(interval_recip_pos(dneg(b), dneg(a), p), recip(rneg(x)), interval_recip_pos_has(dneg(b), dneg(a), p, rneg(x), dneg_pos(b, rlt_of_not_le(drat(b), rzero(), no)), interval_neg_has(Bnd(a, b), x, h)))),
+            Inr(no) => interval_has_respects(interval_neg(interval_recip_pos(dneg(b), dneg(a), p)), rneg(rneg(x).recip()), x.recip(), same_trans(rneg(rneg(x).recip()), rneg(rneg(x.recip())), x.recip(), rneg_respects(rneg(x).recip(), rneg(x.recip()), recip_neg(x)), rneg_neg(x.recip())), interval_neg_has(interval_recip_pos(dneg(b), dneg(a), p), rneg(x).recip(), interval_recip_pos_has(dneg(b), dneg(a), p, rneg(x), dneg_pos(b, rlt_of_not_le(drat(b), rzero(), no)), interval_neg_has(Bnd(a, b), x, h)))),
         },
     }
 }
 
-theorem interval_recip_has(I: DyadicInterval, p: Nat, x: Rat): interval_has(I, x) → interval_has(interval_recip(I, p), recip(x)) {
+theorem interval_recip_has(I: DyadicInterval, p: ℕ, x: Rat): interval_has(I, x) → interval_has(interval_recip(I, p), x.recip()) {
     match I {
-        Whole => |h: Unit| Triv,
-        Bnd(a, b) => |h: interval_has(Bnd(a, b), x)| recip_bnd_pick_has(a, b, p, x, h, dle_dec(a, dzero()), dle_dec(dzero(), b)),
+        Whole => λ(h: Unit) => Triv,
+        Bnd(a, b) => λ(h: interval_has(Bnd(a, b), x)) => recip_bnd_pick_has(a, b, p, x, h, dle_dec(a, dzero()), dle_dec(dzero(), b)),
     }
 }
 
-theorem interval_fraction(q: Rat): rSame(rmul(ofInt(q.num), recip(ofInt(rd(q)))), q) = same_of_parts(rmul(ofInt(q.num), recip(ofInt(rd(q)))), q, mul_one(q.num), mul_left_one(den(q)));
+theorem interval_fraction(q: Rat): rSame(rmul(ofInt(q.num), ofInt(rd(q)).recip()), q) { same_of_parts(rmul(ofInt(q.num), ofInt(rd(q)).recip()), q, mul_one(q.num), mul_left_one(q.den())) }
 
-fn MulEnclosure(op: DyadicInterval → DyadicInterval → Nat → DyadicInterval) → Sort { (I: DyadicInterval) → (J: DyadicInterval) → (p: Nat) → (x: Rat) → (y: Rat) → interval_has(I, x) → interval_has(J, y) → interval_has(op(I, J, p), rmul(x, y)) }
+fn MulEnclosure(op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval) → Sort { (I: DyadicInterval) → (J: DyadicInterval) → (p: ℕ) → (x: Rat) → (y: Rat) → interval_has(I, x) → interval_has(J, y) → interval_has(op(I, J, p), rmul(x, y)) }
 
-theorem checked_mul(): MulEnclosure(interval_mul) = interval_mul_has;
+theorem checked_mul(): MulEnclosure(interval_mul) { interval_mul_has }
 
-theorem interval_of_rat_by_has(op: DyadicInterval → DyadicInterval → Nat → DyadicInterval, law: MulEnclosure(op), q: Rat, p: Nat): interval_has(interval_of_rat_by(op, q, p), q) = interval_has_respects(interval_of_rat_by(op, q, p), rmul(ofInt(q.num), recip(ofInt(rd(q)))), q, interval_fraction(q), law(interval_of_int(q.num), interval_recip(interval_of_int(rd(q)), p), p, ofInt(q.num), recip(ofInt(rd(q))), interval_of_int_has(q.num), interval_recip_has(interval_of_int(rd(q)), p, ofInt(rd(q)), interval_of_int_has(rd(q)))));
+theorem interval_of_rat_by_has(op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval, law: MulEnclosure(op), q: Rat, p: ℕ): interval_has(interval_of_rat_by(op, q, p), q) { interval_has_respects(interval_of_rat_by(op, q, p), rmul(ofInt(q.num), ofInt(rd(q)).recip()), q, interval_fraction(q), law(interval_of_int(q.num), interval_recip(interval_of_int(rd(q)), p), p, ofInt(q.num), ofInt(rd(q)).recip(), interval_of_int_has(q.num), interval_recip_has(interval_of_int(rd(q)), p, ofInt(rd(q)), interval_of_int_has(rd(q))))) }
 
-theorem interval_npow_has(I: DyadicInterval, n, p: Nat, x: Rat, h: interval_has(I, x)): interval_has(interval_npow(I, n, p), npow(x, n)) {
+theorem interval_npow_has(I: DyadicInterval, n, p: ℕ, x: Rat, h: interval_has(I, x)): interval_has(interval_npow(I, n, p), npow(x, n)) {
     match n {
-        Zero => interval_of_int_has(OfNat(1)),
-        Succ(k) with (ih) => interval_mul_has(interval_npow(I, k, p), I, p, npow(x, k), x, ih, h),
+        0 => interval_of_int_has(OfNat(1)),
+        k + 1 with (ih) => interval_mul_has(interval_npow(I, k, p), I, p, npow(x, k), x, ih, h),
     }
 }
 
 // A doubled half is either n itself or its predecessor. Keep the
 // parity decision separate from the (potentially large) enclosures.
-theorem interval_succ_bound(n, m: Nat, h: n <= m + 1): n <= Succ(m) = by omega;
+theorem interval_succ_bound(n, m: ℕ, h: n <= m + 1): n <= Succ(m) { by omega }
 
-theorem interval_pow_pick(I, S: DyadicInterval, p: Nat, x: Rat, m, n: Nat, h: interval_has(I, x), g: interval_has(S, npow(x, m)), lo: m <= n, hi: n <= m + 1, odd: Bool): leb(Succ(m), n) == odd → interval_has(select(odd, interval_mul(S, I, p), S), npow(x, n)) {
+theorem interval_pow_pick(I, S: DyadicInterval, p: ℕ, x: Rat, m, n: ℕ, h: interval_has(I, x), g: interval_has(S, npow(x, m)), lo: m <= n, hi: n <= m + 1, odd: Bool): leb(Succ(m), n) = odd → interval_has(select(odd, interval_mul(S, I, p), S), npow(x, n)) {
     match odd {
-        true => |e: leb(Succ(m), n) == true| eq_subst_r(|k: Nat| interval_has(interval_mul(S, I, p), npow(x, k)), le_antisym(Succ(m), n, le_of_leb(Succ(m), n, e), interval_succ_bound(n, m, hi)), interval_mul_has(S, I, p, npow(x, m), x, g, h)),
-        false => |e: leb(Succ(m), n) == false| eq_subst_r(|k: Nat| interval_has(S, npow(x, k)), le_antisym(m, n, lo, nat_lower_le(n, m, lt_of_not_le(n, Succ(m), not_le_of_leb(Succ(m), n, e)))), g),
+        true => λ(e: leb(Succ(m), n)) => eq_subst_r(λ(k: ℕ) => interval_has(interval_mul(S, I, p), npow(x, k)), le_antisym(Succ(m), n, le_of_leb(Succ(m), n, e), interval_succ_bound(n, m, hi)), interval_mul_has(S, I, p, npow(x, m), x, g, h)),
+        false => λ(e: leb(Succ(m), n) = false) => eq_subst_r(λ(k: ℕ) => interval_has(S, npow(x, k)), le_antisym(m, n, lo, nat_lower_le(n, m, lt_of_not_le(n, Succ(m), not_le_of_leb(Succ(m), n, e)))), g),
     }
 }
 
-theorem interval_pow_step_has(I: DyadicInterval, n: Nat, H: DyadicInterval, p: Nat, x: Rat, h: interval_has(I, x), g: interval_has(H, npow(x, half(n)))): interval_has(interval_pow_step(I, n, H, p), npow(x, n)) {
-    let k = half(n);
-    let y = npow(x, k);
+theorem interval_pow_step_has(I: DyadicInterval, n: ℕ, H: DyadicInterval, p: ℕ, x: Rat, h: interval_has(I, x), g: interval_has(H, npow(x, n.half()))): interval_has(interval_pow_step(I, n, H, p), npow(x, n)) {
+    let k := n.half();
+    let y := npow(x, k);
     interval_pow_pick(I, interval_mul(H, H, p), p, x, k + k, n, h, interval_has_respects(interval_mul(H, H, p), rmul(y, y), npow(x, k + k), same_sym(npow(x, k + k), rmul(y, y), npow_add(x, k, k)), interval_mul_has(H, H, p, y, y, g, g)), half_add_le(n), le_succ_half_add(n), leb(Succ(k + k), n), Refl())
 }
 
-theorem interval_pow_sq_has(I: DyadicInterval, n, fuel, p: Nat, x: Rat, h: interval_has(I, x)): interval_has(interval_pow_sq(I, n, fuel, p), npow(x, n)) {
+theorem interval_pow_sq_has(I: DyadicInterval, n, fuel, p: ℕ, x: Rat, h: interval_has(I, x)): interval_has(interval_pow_sq(I, n, fuel, p), npow(x, n)) {
     match fuel generalizing (n) {
-        Zero => interval_npow_has(I, n, p, x, h),
-        Succ(f) with (ih) => match n {
-            Zero => interval_of_int_has(OfNat(1)),
-            Succ(k) => interval_pow_step_has(I, Succ(k), interval_pow_sq(I, half(Succ(k)), f, p), p, x, h, ih(half(Succ(k)))),
+        0 => interval_npow_has(I, n, p, x, h),
+        f + 1 with (ih) => match n {
+            0 => interval_of_int_has(OfNat(1)),
+            k + 1 => interval_pow_step_has(I, Succ(k), interval_pow_sq(I, Succ(k).half(), f, p), p, x, h, ih(Succ(k).half())),
         },
     }
 }
 
-theorem interval_pow_has(I: DyadicInterval, n, p: Nat, x: Rat, h: interval_has(I, x)): interval_has(interval_pow(I, n, p), npow(x, n)) = interval_pow_sq_has(I, n, n, p, x, h);
+theorem interval_pow_has(I: DyadicInterval, n, p: ℕ, x: Rat, h: interval_has(I, x)): interval_has(interval_pow(I, n, p), npow(x, n)) { interval_pow_sq_has(I, n, n, p, x, h) }
 
-fn RatEnclosure(lit: Rat → Nat → DyadicInterval) → Sort { (q: Rat) → (p: Nat) → interval_has(lit(q, p), q) }
+fn RatEnclosure(lit: Rat → ℕ → DyadicInterval) → Sort { (q: Rat) → (p: ℕ) → interval_has(lit(q, p), q) }
 
-theorem interval_literal_law(op: DyadicInterval → DyadicInterval → Nat → DyadicInterval, law: MulEnclosure(op)): RatEnclosure(interval_of_rat_by(op)) = interval_of_rat_by_has(op, law);
+theorem interval_literal_law(op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval, law: MulEnclosure(op)): RatEnclosure(interval_of_rat_by(op)) { interval_of_rat_by_has(op, law) }
 
-fn ExprEnclosure(box: IntervalExpr → Nat → DyadicInterval) → Sort { (e: IntervalExpr) → (p: Nat) → interval_has(box(e, p), interval_eval(e)) }
+fn ExprEnclosure(box: IntervalExpr → ℕ → DyadicInterval) → Sort { (e: IntervalExpr) → (p: ℕ) → interval_has(box(e, p), interval_eval(e)) }
 
-theorem interval_enclose_by_has(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit), e: IntervalExpr, p: Nat): interval_has(interval_enclose_by(lit, e, p), interval_eval(e)) {
+theorem interval_enclose_by_has(lit: Rat → ℕ → DyadicInterval, law: RatEnclosure(lit), e: IntervalExpr, p: ℕ): interval_has(interval_enclose_by(lit, e, p), interval_eval(e)) {
     match e {
         ILit(q) => law(q, p),
         IntervalAdd(a, b) with (x, y) => interval_add_has(interval_enclose_by(lit, a, p), interval_enclose_by(lit, b, p), p, interval_eval(a), interval_eval(b), x, y),
@@ -398,25 +398,25 @@ theorem interval_enclose_by_has(lit: Rat → Nat → DyadicInterval, law: RatEnc
     }
 }
 
-theorem interval_expr_law(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit)): ExprEnclosure(interval_enclose_by(lit)) = interval_enclose_by_has(lit, law);
+theorem interval_expr_law(lit: Rat → ℕ → DyadicInterval, law: RatEnclosure(lit)): ExprEnclosure(interval_enclose_by(lit)) { interval_enclose_by_has(lit, law) }
 
-theorem interval_or_true(a, b: Bool): Bool::or(a, b) == true → Or::<a == true, b == true> {
+theorem interval_or_true(a, b: Bool): (a || b) = true → a = true ∨ b = true {
     match a {
-        true => |h: true == true| Inl(Refl(true)),
-        false => |h: b == true| Inr(h),
+        true => λ(h: true = true) => Inl(Refl(true)),
+        false => λ(h: b = true) => Inr(h),
     }
 }
 
-theorem interval_search_sound(box: IntervalExpr → Nat → DyadicInterval, law: ExprEnclosure(box), a, b: IntervalExpr, test: DyadicInterval → DyadicInterval → Bool, P: Sort, sound: Pi(|I, J: DyadicInterval| interval_has(I, interval_eval(a)) → interval_has(J, interval_eval(b)) → test(I, J) == true → P), p, tries: Nat): interval_search_by(box, a, b, test, p, tries) == true → P {
+theorem interval_search_sound(box: IntervalExpr → ℕ → DyadicInterval, law: ExprEnclosure(box), a, b: IntervalExpr, test: DyadicInterval → DyadicInterval → Bool, P: Sort, sound: (I, J: DyadicInterval) → interval_has(I, interval_eval(a)) → interval_has(J, interval_eval(b)) → test(I, J) → P, p, tries: ℕ): interval_search_by(box, a, b, test, p, tries) → P {
     match tries generalizing (p) {
-        Zero => |h: false == true| impossible_ft(h),
-        Succ(i) with (ih) => |h: interval_search_by(box, a, b, test, p, Succ(i)) == true| match interval_or_true(test(box(a, p), box(b, p)), interval_search_by(box, a, b, test, p + p, i), h) {
+        0 => λ(h: false = true) => impossible_ft(h),
+        i + 1 with (ih) => λ(h: interval_search_by(box, a, b, test, p, Succ(i))) => match interval_or_true(test(box(a, p), box(b, p)), interval_search_by(box, a, b, test, p + p, i), h) {
             Inl(q) => sound(box(a, p), box(b, p), law(a, p), law(b, p), q),
             Inr(q) => ih(p + p, q),
         },
     }
 }
 
-theorem interval_lt_of_search_by(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit), a, b: IntervalExpr, p, tries: Nat): interval_search_by(interval_enclose_by(lit), a, b, interval_below, p, tries) == true → rLt(interval_eval(a), interval_eval(b)) = interval_search_sound(interval_enclose_by(lit), interval_expr_law(lit, law), a, b, interval_below, rLt(interval_eval(a), interval_eval(b)), |I, J: DyadicInterval| interval_lt_of_below(I, J, interval_eval(a), interval_eval(b)), p, tries);
+theorem interval_lt_of_search_by(lit: Rat → ℕ → DyadicInterval, law: RatEnclosure(lit), a, b: IntervalExpr, p, tries: ℕ): interval_search_by(interval_enclose_by(lit), a, b, interval_below, p, tries) → rLt(interval_eval(a), interval_eval(b)) { interval_search_sound(interval_enclose_by(lit), interval_expr_law(lit, law), a, b, interval_below, rLt(interval_eval(a), interval_eval(b)), λ(I, J: DyadicInterval) => interval_lt_of_below(I, J, interval_eval(a), interval_eval(b)), p, tries) }
 
-theorem interval_le_of_search_by(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit), a, b: IntervalExpr, p, tries: Nat): interval_search_by(interval_enclose_by(lit), a, b, interval_below_eq, p, tries) == true → rLe(interval_eval(a), interval_eval(b)) = interval_search_sound(interval_enclose_by(lit), interval_expr_law(lit, law), a, b, interval_below_eq, rLe(interval_eval(a), interval_eval(b)), |I, J: DyadicInterval| interval_le_of_below_eq(I, J, interval_eval(a), interval_eval(b)), p, tries);
+theorem interval_le_of_search_by(lit: Rat → ℕ → DyadicInterval, law: RatEnclosure(lit), a, b: IntervalExpr, p, tries: ℕ): interval_search_by(interval_enclose_by(lit), a, b, interval_below_eq, p, tries) → rLe(interval_eval(a), interval_eval(b)) { interval_search_sound(interval_enclose_by(lit), interval_expr_law(lit, law), a, b, interval_below_eq, rLe(interval_eval(a), interval_eval(b)), λ(I, J: DyadicInterval) => interval_le_of_below_eq(I, J, interval_eval(a), interval_eval(b)), p, tries) }

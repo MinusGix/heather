@@ -3,13 +3,13 @@ import self::terms;
 // The receiver selects the family, including its enclosing namespace.
 // A qualified name alone is insufficient: require an actual projection
 // of that family's builder, then reuse the receiver's parameter spine.
-fn project_field(env: ElabEnv, base: Nat, args: Ctx, receiver: Expr, field: List<Nat>) → Option<Expr> {
-    match nth(env.names, subtract(env.next, Succ(base))) {
+fn project_field(env: ElabEnv, base: ℕ, args: Ctx, receiver: Expr, field: List<ℕ>) → Option<Expr> {
+    match env.names.get(subtract(env.next, Succ(base))) {
         None => None,
         Some(owner) => match name_index(env.names, qualify_name(owner, field)) {
             None => None,
             Some(offset) => {
-                let id = subtract(env.next, Succ(offset));
+                let id := subtract(env.next, Succ(offset));
                 match rule_of(env.globals, id) {
                     Projection(builder, arity, _) => match both(same(builder, Succ(base)), same(arity, size(args))) {
                         false => None,
@@ -22,7 +22,7 @@ fn project_field(env: ElabEnv, base: Nat, args: Ctx, receiver: Expr, field: List
     }
 }
 
-fn elab_proj(env: ElabEnv, s: LocalScope, receiver: Expr, field: List<Nat>) → Option<Expr> {
+fn elab_proj(env: ElabEnv, s: LocalScope, receiver: Expr, field: List<ℕ>) → Option<Expr> {
     match term_type(env, s, receiver) {
         None => None,
         Some(t) => match spine(t) {

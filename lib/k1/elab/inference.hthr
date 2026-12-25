@@ -4,24 +4,24 @@ import self::terms;
 // declaration's local scope. Index zero stands for its last type binder.
 // Solutions are kernel expressions in the caller's context. No metavariable
 // can occur in a solution or escape into another declaration.
-fn Solutions → Sort { Nat → Option<Expr> }
+fn Solutions → Sort { ℕ → Option<Expr> }
 
-fn blank_solutions(i: Nat) → Option<Expr> { None }
+fn blank_solutions(i: ℕ) → Option<Expr> { None }
 
 // When matching underneath a Pi, a solution may mention outer locals but
 // must not capture one of the Pi's binders.
-fn outer_term(e: Expr, depth: Nat) → Option<Expr> {
+fn outer_term(e: Expr, depth: ℕ) → Option<Expr> {
     match depth {
-        Zero => Some(e),
-        Succ(_) => {
-            let t = walk(e, |l: LevelExpr| l, |d, i: Nat| match le(d, i) {
+        0 => Some(e),
+        _ + 1 => {
+            let t := walk(e, λ(l: LevelExpr) => l, λ(d, i: ℕ) => match le(d, i) {
                 false => Var(i),
                 true => match le(plus(d, depth), i) {
                     true => Var(subtract(i, depth)),
                     false => Unresolved(0, Done),
                 },
             }, 0);
-            match scoped(t, 0, |i: Nat| true) {
+            match scoped(t, 0, λ(i: ℕ) => true) {
                 true => Some(t),
                 false => None
             }
@@ -29,12 +29,12 @@ fn outer_term(e: Expr, depth: Nat) → Option<Expr> {
     }
 }
 
-fn assign_meta(sol: Solutions, i: Nat, actual: Expr, depth: Nat) → Solutions {
+fn assign_meta(sol: Solutions, i: ℕ, actual: Expr, depth: ℕ) → Solutions {
     match sol(i) {
         Some(_) => sol,
         None => match outer_term(actual, depth) {
             None => sol,
-            Some(t) => |j: Nat| match same(i, j) {
+            Some(t) => λ(j: ℕ) => match same(i, j) {
                 true => Some(t),
                 false => sol(j)
             },
@@ -45,7 +45,7 @@ fn assign_meta(sol: Solutions, i: Nat, actual: Expr, depth: Nat) → Solutions {
 // Only free parameters of the callee's signature are flexible. The kernel
 // checks rigid heads and repeated occurrences up to definitional equality
 // when it checks the instantiated application.
-fn solve_shape(pattern, actual: Expr, skip, depth: Nat, sol: Solutions) → Solutions {
+fn solve_shape(pattern, actual: Expr, skip, depth: ℕ, sol: Solutions) → Solutions {
     match pattern generalizing (actual, depth, sol) {
         Var(i) => match le(plus(skip, depth), i) {
             true => assign_meta(sol, subtract(i, plus(skip, depth)), actual, depth),
@@ -71,20 +71,20 @@ fn solve_shape(pattern, actual: Expr, skip, depth: Nat, sol: Solutions) → Solu
     }
 }
 
-fn drop_domains(n: Nat, t: Expr) → Expr {
+fn drop_domains(n: ℕ, t: Expr) → Expr {
     match n generalizing (t) {
-        Zero => t,
-        Succ(_) with (go) => match t {
+        0 => t,
+        _ + 1 with (go) => match t {
             Pi(_, b) => go(b),
             _ => Unresolved(0, Done)
         },
     }
 }
 
-fn specialize_head(n: Nat, sol: Solutions, f: Expr) → Option<Expr> {
+fn specialize_head(n: ℕ, sol: Solutions, f: Expr) → Option<Expr> {
     match n generalizing (f) {
-        Zero => Some(f),
-        Succ(i) with (go) => match sol(i) {
+        0 => Some(f),
+        i + 1 with (go) => match sol(i) {
             Some(t) => go(App(f, t)),
             None => None,
         },
@@ -108,12 +108,12 @@ fn inference_view(env: ElabEnv, pattern, actual: Expr) → Expr {
 
 // A later argument can solve a missing parameter of an earlier constructor.
 // Defer arguments needing an expected type until after this pass.
-fn solve_inputs(env: ElabEnv, s: LocalScope, args: List<STerm>, go: TermStep, ty: Expr, skip: Nat, sol: Solutions) → Solutions {
+fn solve_inputs(env: ElabEnv, s: LocalScope, args: List<STerm>, go: TermStep, ty: Expr, skip: ℕ, sol: Solutions) → Solutions {
     match args generalizing (ty, skip, sol) {
-        Nil => sol,
-        Cons(a, _) with (tail) => match ty {
+        [] => sol,
+        [a, .._] with (tail) => match ty {
             Pi(t, b) => {
-                let next = match go(s, a, None) {
+                let next := match go(s, a, None) {
                     Some(x) => match infer(env.globals, 0, x, s.ctx) {
                         Ok(u) => solve_shape(t, inference_view(env, t, u), skip, 0, sol),
                         Err(_) => sol,
@@ -129,8 +129,8 @@ fn solve_inputs(env: ElabEnv, s: LocalScope, args: List<STerm>, go: TermStep, ty
 
 fn apply_inputs(env: ElabEnv, s: LocalScope, args: List<STerm>, go: TermStep, f, ty: Expr) → Option<Expr> {
     match args generalizing (f, ty) {
-        Nil => Some(f),
-        Cons(a, _) with (tail) => match whnf(env.globals, 12, ty) {
+        [] => Some(f),
+        [a, .._] with (tail) => match whnf(env.globals, 12, ty) {
             Pi(t, b) => match go(s, a, Some(t)) {
                 Some(x) => tail(App(f, x), subst(b, x)),
                 None => None,
@@ -140,18 +140,18 @@ fn apply_inputs(env: ElabEnv, s: LocalScope, args: List<STerm>, go: TermStep, f,
     }
 }
 
-fn implicit_app(env: ElabEnv, s: LocalScope, f: Expr, n: Nat, args: List<STerm>, goal: Option<Expr>, go: TermStep) → Option<Expr> {
+fn implicit_app(env: ElabEnv, s: LocalScope, f: Expr, n: ℕ, args: List<STerm>, goal: Option<Expr>, go: TermStep) → Option<Expr> {
     match term_type(env, s, f) {
         None => None,
         Some(t) => {
-            let ty = drop_domains(n, t);
-            let count = len(args);
-            let result = drop_domains(count, ty);
-            let initial = match goal {
+            let ty := drop_domains(n, t);
+            let count := args.len();
+            let result := drop_domains(count, ty);
+            let initial := match goal {
                 None => blank_solutions,
                 Some(u) => solve_shape(result, inference_view(env, result, u), count, 0, blank_solutions),
             };
-            let head = match specialize_head(n, initial, f) {
+            let head := match specialize_head(n, initial, f) {
                 Some(h) => Some(h),
                 None => specialize_head(n, solve_inputs(env, s, args, go, ty, 0, initial), f),
             };
@@ -172,7 +172,7 @@ inductive CallSpine {
 
 fn call_spine(e: STerm, args: List<STerm>) → CallSpine {
     match e generalizing (args) {
-        SCall(_, a) with (go, _) => go(Cons(a, args)),
+        SCall(_, a) with (go, _) => go([a, ..args]),
         SName(n) => CallOf(SName(n), args),
         STypeArg(f, a) => CallOf(STypeArg(f, a), args),
         _ => CallOf(SEnd, args),
@@ -181,10 +181,10 @@ fn call_spine(e: STerm, args: List<STerm>) → CallSpine {
 
 // Named record arguments use the actual projection labels. Requiring one
 // argument per distinct field also rejects duplicates and unknown labels.
-fn named_field(args: List<STerm>, owner, key: List<Nat>) → Option<STerm> {
+fn named_field(args: List<STerm>, owner, key: List<ℕ>) → Option<STerm> {
     match args {
-        Nil => None,
-        Cons(a, _) with (rest) => match a {
+        [] => None,
+        [a, .._] with (rest) => match a {
             SNamed(n, v) => match textEq(qualify_name(owner, n), key) {
                 true => Some(v),
                 false => rest,
@@ -194,36 +194,36 @@ fn named_field(args: List<STerm>, owner, key: List<Nat>) → Option<STerm> {
     }
 }
 
-fn order_fields(env: ElabEnv, owner: List<Nat>, first, count: Nat, args: List<STerm>) → Option<List<STerm>> {
+fn order_fields(env: ElabEnv, owner: List<ℕ>, first, count: ℕ, args: List<STerm>) → Option<List<STerm>> {
     match count generalizing (first) {
-        Zero => Some(Nil),
-        Succ(_) with (next) => match nth(env.names, subtract(env.next, Succ(first))) {
+        0 => Some([]),
+        _ + 1 with (next) => match env.names.get(subtract(env.next, Succ(first))) {
             None => None,
             Some(key) => match named_field(args, owner, key) {
                 None => None,
-                Some(a) => Option::map(next(Succ(first)), |xs: List<STerm>| Cons(a, xs)),
+                Some(a) => next(Succ(first)).map(λ(xs: List<STerm>) => [a, ..xs]),
             },
         },
     }
 }
 
 fn named_builder(env: ElabEnv, s: LocalScope, h: STerm, args: List<STerm>, goal: Option<Expr>, go: TermStep) → Option<Expr> {
-    let head = match h {
+    let head := match h {
         SName(n) => resolve_name(env, s, n),
         _ => go(s, h, None)
     };
     match head {
         None => None,
         Some(e) => match spine(e) {
-            SpineOf(Const(Succ(base), NoneL), supplied) => match rule_of(env.globals, base) {
-                Eta(count) => match nth(env.names, subtract(env.next, Succ(base))) {
+            SpineOf(Const(base + 1, NoneL), supplied) => match rule_of(env.globals, base) {
+                Eta(count) => match env.names.get(subtract(env.next, Succ(base))) {
                     None => None,
-                    Some(owner) => match same(len(args), count) {
+                    Some(owner) => match same(args.len(), count) {
                         false => None,
                         true => match order_fields(env, owner, Succ(Succ(base)), count, args) {
                             None => None,
                             Some(xs) => {
-                                let n = subtract(implicit_count(env, Succ(base)), size(supplied));
+                                let n := subtract(implicit_count(env, Succ(base)), size(supplied));
                                 implicit_app(env, s, e, n, xs, goal, go)
                             },
                         },
@@ -245,14 +245,14 @@ fn ordinary_call(env: ElabEnv, s: LocalScope, e: STerm, go: TermStep) → Option
 }
 
 fn elab_application(env: ElabEnv, s: LocalScope, e: STerm, goal: Option<Expr>, go: TermStep) → Option<Expr> {
-    match call_spine(e, Nil) {
+    match call_spine(e, []) {
         CallOf(h, args) => match args {
-            Cons(SNamed(_, _), _) => named_builder(env, s, h, args, goal, go),
+            [SNamed(_, _), .._] => named_builder(env, s, h, args, goal, go),
             _ => match h {
                 SName(n) => match resolve_name(env, s, n) {
                     Some(Const(i, ls)) => match implicit_count(env, i) {
-                        Zero => ordinary_call(env, s, e, go),
-                        Succ(k) => implicit_app(env, s, Const(i, ls), Succ(k), args, goal, go),
+                        0 => ordinary_call(env, s, e, go),
+                        k + 1 => implicit_app(env, s, Const(i, ls), Succ(k), args, goal, go),
                     },
                     _ => ordinary_call(env, s, e, go),
                 },
@@ -264,8 +264,8 @@ fn elab_application(env: ElabEnv, s: LocalScope, e: STerm, goal: Option<Expr>, g
 
 // Inferring A and B from a function argument of type X -> Nat lifts X
 // out of the inner Pi. A dependent codomain cannot escape that Pi.
-theorem solve_arrow_domain(): solve_shape(Pi(Var(1), Var(1)), Pi(Var(0), ENat), 0, 0, blank_solutions)(1) == Some(Var(0)) { Refl() }
+theorem solve_arrow_domain(): solve_shape(Pi(Var(1), Var(1)), Pi(Var(0), ENat), 0, 0, blank_solutions)(1) = Some(Var(0)) { Refl() }
 
-theorem solve_arrow_result(): solve_shape(Pi(Var(1), Var(1)), Pi(Var(0), ENat), 0, 0, blank_solutions)(0) == Some(ENat) { Refl() }
+theorem solve_arrow_result(): solve_shape(Pi(Var(1), Var(1)), Pi(Var(0), ENat), 0, 0, blank_solutions)(0) = Some(ENat) { Refl() }
 
-theorem reject_captured_solution(): solve_shape(Pi(Var(1), Var(1)), Pi(ESort(Lit(0)), Var(0)), 0, 0, blank_solutions)(0) == None { Refl() }
+theorem reject_captured_solution(): solve_shape(Pi(Var(1), Var(1)), Pi(ESort(Lit(0)), Var(0)), 0, 0, blank_solutions)(0) = None { Refl() }

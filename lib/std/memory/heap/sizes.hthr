@@ -10,10 +10,10 @@ import std::memory::lists;
 import self::bits;
 import self::sums;
 
-fn sizes → List<Nat> { [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512] }
+fn sizes → List<ℕ> { [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512] }
 
 // How many words a block of class `c` has.
-fn size(c: Nat) → Nat { (nth(sizes(), c)).unwrap_or(512) }
+fn size(c: ℕ) → ℕ { (sizes.get(c)).unwrap_or(512) }
 
 // The class whose blocks hold `n` words.
 fn class_of(n: u64) → u64 {
@@ -30,7 +30,7 @@ fn class_of(n: u64) → u64 {
 theorem class_small(n: u64): (class_of(n)).toNat() < 17 {
     have last: (∀ c: u64, (if 16 < c { 16 } else { c }
     : u64).toNat() < 17) := λ c => Condition::either(λ(r: u64) => r.toNat() < 17, λ _ => by omega, λ(h: ¬(16 < c)) => by omega);
-    Condition::either(λ(r: u64) => r.toNat() < 17, λ(_: n <= 1) => by omega, λ(_: ¬(n <= 1)) => Condition::either(λ(r: u64) => r.toNat() < 17, λ(_: n == 2) => by omega, λ(_: ¬(n == 2)) => last(_)))
+    Condition::either(λ(r: u64) => r.toNat() < 17, λ(_: n <= 1) => by omega, λ(_: ¬(n <= 1)) => Condition::either(λ(r: u64) => r.toNat() < 17, λ(_: n = 2) => by omega, λ(_: ¬(n = 2)) => last(_)))
 }
 
 // The same as a word: 1, then 2, 3, 4, 6, 8, 12 and so on, and 512 at the end.
@@ -42,17 +42,17 @@ fn size_word(c: u64) → u64 {
     }
 }
 
-fn all_below(n: Nat, test: Nat → Bool) → Bool {
+fn all_below(n: ℕ, test: ℕ → Bool) → Bool {
     match n {
-        Zero => true,
-        Succ(m) with (rest) => test(m) && rest
+        0 => true,
+        m + 1 with (rest) => test(m) && rest
     }
 }
 
-theorem all_below_holds(n: Nat, test: Nat → Bool): all_below(n, test) = true → ∀ i: Nat, i < n → test(i) = true {
+theorem all_below_holds(n: ℕ, test: ℕ → Bool): all_below(n, test) → ∀ i < n, test(i) {
     match n {
-        Zero => λ _ i no => false_elim(below_zero(_, no)),
-        Succ(m) with (ih) => λ all i low => {
+        0 => λ _ i no => false_elim(below_zero(_, no)),
+        m + 1 with (ih) => λ all i low => {
             have ⟨last, rest⟩ := Bool::and_true_split(test(m), all_below(m, test), all);
             match eq_dec(i, m) {
                 Inl(is) => cong(test, _, _, is).trans(last),
@@ -64,30 +64,30 @@ theorem all_below_holds(n: Nat, test: Nat → Bool): all_below(n, test) = true �
 
 // The blocks of a class are large enough. All sizes are tried.
 theorem size_enough(n: u64, small: n.toNat() <= 512): n.toNat() <= size((class_of(n)).toNat()) {
-    let test := λ(n: Nat) => leb(n, size((class_of(BitVec::ofNat(n))).toNat()));
-    have tried: all_below(513, test) = true := Refl();
-    have here: leb(n.toNat(), size((class_of(BitVec::ofNat(n.toNat()))).toNat())) = true := all_below_holds(513, test, tried, n.toNat(), by omega);
+    let test := λ(n: ℕ) => leb(n, size((class_of(BitVec::ofNat(n))).toNat()));
+    have tried: all_below(513, test) := Refl();
+    have here: leb(n.toNat(), size((class_of(BitVec::ofNat(n.toNat()))).toNat())) := all_below_holds(513, test, tried, n.toNat(), by omega);
     le_of_leb(_, _, Eq::trans(cong(λ(m: u64) => leb(n.toNat(), size((class_of(m)).toNat())), _, _, BitVec::ofNat_toNat(n)), here))
 }
 
 // Whether a block of class `c` can begin at word `j` of a page.
-fn begins(c, j: Nat) → Bool { j % size(c) == 0 && j + size(c) <= 512 }
+fn begins(c, j: ℕ) → Bool { j % size(c) == 0 && j + size(c) <= 512 }
 
 // How many blocks of class `c` a page has.
-fn per_page(c: Nat) → Nat { sum(512, λ j => one(begins(c, j))) }
+fn per_page(c: ℕ) → ℕ { sum(512, λ j => one(begins(c, j))) }
 
-theorem per_page_is: map(range(17), per_page) = [512, 256, 170, 128, 85, 64, 42, 32, 21, 16, 10, 8, 5, 4, 2, 2, 1] { Refl() }
+theorem per_page_is: (17.range()).map(per_page) = [512, 256, 170, 128, 85, 64, 42, 32, 21, 16, 10, 8, 5, 4, 2, 2, 1] { Refl() }
 
 theorem size_word_is(c: u64, h: c.toNat() < 17): (size_word(c)).toNat() = size(c.toNat()) {
-    let test := λ(n: Nat) => same((size_word(BitVec::ofNat(n))).toNat(), size(n));
-    have here: same((size_word(BitVec::ofNat(c.toNat()))).toNat(), size(c.toNat())) = true := all_below_holds(17, test, Refl(), c.toNat(), h);
+    let test := λ(n: ℕ) => same((size_word(BitVec::ofNat(n))).toNat(), size(n));
+    have here: same((size_word(BitVec::ofNat(c.toNat()))).toNat(), size(c.toNat())) := all_below_holds(17, test, Refl(), c.toNat(), h);
     Eq::trans(cong(λ(c: u64) => (size_word(c)).toNat(), _, _, BitVec::ofNat_toNat(c)), same_sound(_, _, here))
 }
 
-theorem size_low(c: Nat, h: c < 17): 1 <= size(c) ∧ size(c) <= 512 {
+theorem size_low(c: ℕ, h: c < 17): 1 <= size(c) ∧ size(c) <= 512 {
     have both: (leb(1, size(c)) && leb(size(c), 512)) = true := all_below_holds(17, λ c => leb(1, size(c)) && leb(size(c), 512), Refl(), c, h);
     have ⟨some, small⟩ := Bool::and_true_split(_, _, both);
     ⟨le_of_leb(_, _, some), le_of_leb(_, _, small)⟩
 }
 
-theorem size_word_low(c: u64, h: c.toNat() < 17): 1 <= (size_word(c)).toNat() ∧ (size_word(c)).toNat() <= 512 { eq_subst_l(λ(n: Nat) => 1 <= n ∧ n <= 512, size_word_is(c, h), size_low(c.toNat(), h)) }
+theorem size_word_low(c: u64, h: c.toNat() < 17): 1 <= (size_word(c)).toNat() ∧ (size_word(c)).toNat() <= 512 { eq_subst_l(λ(n: ℕ) => 1 <= n ∧ n <= 512, size_word_is(c, h), size_low(c.toNat(), h)) }

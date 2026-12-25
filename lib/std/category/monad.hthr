@@ -25,12 +25,12 @@ fn AlgebraMap.[u](C: Category.[u], T: Functor(C, C), M: Monad(C, T), X, Y: EMAlg
 
 // A commuting square remains commuting after applying a functor.
 theorem monad_map_square.[u, v](D: Category.[v], C: Category.[u], R: Functor(D, C), x, y, z, w: D.obj, f: D.hom(x, y), g: D.hom(y, w), a: D.hom(x, z), b: D.hom(z, w), p: D.eqv(x, w, D.comp(x, y, w, f, g), D.comp(x, z, w, a, b))): C.eqv(R.fobj(x), R.fobj(w), C.comp(R.fobj(x), R.fobj(y), R.fobj(w), R.fmap(x, y, f), R.fmap(y, w, g)), C.comp(R.fobj(x), R.fobj(z), R.fobj(w), R.fmap(x, z, a), R.fmap(z, w, b))) {
-    let s = R.fobj(x);
-    let t = R.fobj(w);
-    let l = D.comp(x, y, w, f, g);
-    let r = D.comp(x, z, w, a, b);
-    let left = C.comp(s, R.fobj(y), t, R.fmap(x, y, f), R.fmap(y, w, g));
-    let right = C.comp(s, R.fobj(z), t, R.fmap(x, z, a), R.fmap(z, w, b));
+    let s := R.fobj(x);
+    let t := R.fobj(w);
+    let l := D.comp(x, y, w, f, g);
+    let r := D.comp(x, z, w, a, b);
+    let left := C.comp(s, R.fobj(y), t, R.fmap(x, y, f), R.fmap(y, w, g));
+    let right := C.comp(s, R.fobj(z), t, R.fmap(x, z, a), R.fmap(z, w, b));
     C.htrans(s, t, left, R.fmap(x, w, l), right, C.hsym(s, t, R.fmap(x, w, l), left, R.fcomp(x, y, w, f, g)), C.htrans(s, t, R.fmap(x, w, l), R.fmap(x, w, r), right, R.fresp(x, w, l, r, p), R.fcomp(x, z, w, a, b)))
 }
 
@@ -39,13 +39,13 @@ theorem monad_map_square.[u, v](D: Category.[v], C: Category.[u], R: Functor(D, 
 theorem counit_square.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Functor(D, C), A: Adjunction(C, D, L, R), x, y: D.obj, f: D.hom(x, y)): C.eqv(R.fobj(L.fobj(R.fobj(x))), R.fobj(y), C.comp(R.fobj(L.fobj(R.fobj(x))), R.fobj(L.fobj(R.fobj(y))), R.fobj(y), R.fmap(L.fobj(R.fobj(x)), L.fobj(R.fobj(y)), L.fmap(R.fobj(x), R.fobj(y), R.fmap(x, y, f))), R.fmap(L.fobj(R.fobj(y)), y, A.counit.app(y))), C.comp(R.fobj(L.fobj(R.fobj(x))), R.fobj(x), R.fobj(y), R.fmap(L.fobj(R.fobj(x)), x, A.counit.app(x)), R.fmap(x, y, f))) { monad_map_square(D, C, R, L.fobj(R.fobj(x)), L.fobj(R.fobj(y)), x, y, L.fmap(R.fobj(x), R.fobj(y), R.fmap(x, y, f)), A.counit.app(y), A.counit.app(x), f, A.counit.natural(x, y, f)) }
 
 theorem monad_triangle.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Functor(D, C), A: Adjunction(C, D, L, R), x: C.obj): C.eqv(R.fobj(L.fobj(x)), R.fobj(L.fobj(x)), C.comp(R.fobj(L.fobj(x)), R.fobj(L.fobj(R.fobj(L.fobj(x)))), R.fobj(L.fobj(x)), R.fmap(L.fobj(x), L.fobj(R.fobj(L.fobj(x))), L.fmap(x, R.fobj(L.fobj(x)), A.unit.app(x))), R.fmap(L.fobj(R.fobj(L.fobj(x))), L.fobj(x), A.counit.app(L.fobj(x)))), C.ident(R.fobj(L.fobj(x)))) {
-    let y = L.fobj(x);
-    let t = R.fobj(y);
-    let z = L.fobj(t);
-    let a = L.fmap(x, t, A.unit.app(x));
-    let b = A.counit.app(y);
-    let l = D.comp(y, z, y, a, b);
-    let left = C.comp(t, R.fobj(z), t, R.fmap(y, z, a), R.fmap(z, y, b));
+    let y := L.fobj(x);
+    let t := R.fobj(y);
+    let z := L.fobj(t);
+    let a := L.fmap(x, t, A.unit.app(x));
+    let b := A.counit.app(y);
+    let l := D.comp(y, z, y, a, b);
+    let left := C.comp(t, R.fobj(z), t, R.fmap(y, z, a), R.fmap(z, y, b));
     C.htrans(t, t, left, R.fmap(y, y, l), C.ident(t), C.hsym(t, t, R.fmap(y, y, l), left, R.fcomp(y, z, y, a, b)), C.htrans(t, t, R.fmap(y, y, l), R.fmap(y, y, D.ident(y)), C.ident(t), R.fresp(y, y, l, D.ident(y), A.triangle_l(x)), R.fid(y)))
 }
 
@@ -55,59 +55,59 @@ fn adjunction_monad.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R
 fn algebra_extend.[u](C: Category.[u], T: Functor(C, C), M: Monad(C, T), x: C.obj, Y: EMAlgebra(C, T, M), f: C.hom(x, Y.base)) → C.hom(T.fobj(x), Y.base) { C.comp(T.fobj(x), T.fobj(Y.base), Y.base, T.fmap(x, Y.base, f), Y.action) }
 
 theorem extend_algebra_map.[u](C: Category.[u], T: Functor(C, C), M: Monad(C, T), x: C.obj, Y: EMAlgebra(C, T, M), f: C.hom(x, Y.base)): AlgebraMap(C, T, M, free_algebra(C, T, M, x), Y, algebra_extend(C, T, M, x, Y, f)) {
-    let y = Y.base;
-    let a = Y.action;
-    let s = T.fobj(x);
-    let t = T.fobj(y);
-    let p = T.fobj(s);
-    let q = T.fobj(t);
-    let u1 = M.mu.app(x);
-    let u2 = M.mu.app(y);
-    let g = T.fmap(x, y, f);
-    let h = T.fmap(s, t, g);
-    let b = T.fmap(t, y, a);
-    let e = C.comp(s, t, y, g, a);
-    let l = C.comp(p, s, t, u1, g);
-    let r = C.comp(p, q, t, h, u2);
-    let j = C.comp(p, q, t, h, b);
-    let k = T.fmap(s, y, e);
-    let ca = C.comp(q, t, y, u2, a);
-    let cb = C.comp(q, t, y, b, a);
-    let goal = C.comp(p, t, y, k, a);
+    let y := Y.base;
+    let a := Y.action;
+    let s := T.fobj(x);
+    let t := T.fobj(y);
+    let p := T.fobj(s);
+    let q := T.fobj(t);
+    let u1 := M.mu.app(x);
+    let u2 := M.mu.app(y);
+    let g := T.fmap(x, y, f);
+    let h := T.fmap(s, t, g);
+    let b := T.fmap(t, y, a);
+    let e := C.comp(s, t, y, g, a);
+    let l := C.comp(p, s, t, u1, g);
+    let r := C.comp(p, q, t, h, u2);
+    let j := C.comp(p, q, t, h, b);
+    let k := T.fmap(s, y, e);
+    let ca := C.comp(q, t, y, u2, a);
+    let cb := C.comp(q, t, y, b, a);
+    let goal := C.comp(p, t, y, k, a);
     C.htrans(p, y, C.comp(p, s, y, u1, e), C.comp(p, t, y, l, a), goal, C.hsym(p, y, C.comp(p, t, y, l, a), C.comp(p, s, y, u1, e), C.assoc(p, s, t, y, u1, g, a)), C.htrans(p, y, C.comp(p, t, y, l, a), C.comp(p, t, y, r, a), goal, C.resp(p, t, y, l, r, a, a, C.hsym(p, t, r, l, M.mu.natural(x, y, f)), C.hrefl(t, y, a)), C.htrans(p, y, C.comp(p, t, y, r, a), C.comp(p, q, y, h, ca), goal, C.assoc(p, q, t, y, h, u2, a), C.htrans(p, y, C.comp(p, q, y, h, ca), C.comp(p, q, y, h, cb), goal, C.resp(p, q, y, h, h, ca, cb, C.hrefl(p, q, h), C.hsym(q, y, cb, ca, Y.associative)), C.htrans(p, y, C.comp(p, q, y, h, cb), C.comp(p, t, y, j, a), goal, C.hsym(p, y, C.comp(p, t, y, j, a), C.comp(p, q, y, h, cb), C.assoc(p, q, t, y, h, b, a)), C.resp(p, t, y, j, k, a, a, C.hsym(p, t, k, j, T.fcomp(s, t, y, g, a)), C.hrefl(t, y, a)))))))
 }
 
 theorem extend_unit.[u](C: Category.[u], T: Functor(C, C), M: Monad(C, T), x: C.obj, Y: EMAlgebra(C, T, M), f: C.hom(x, Y.base)): C.eqv(x, Y.base, C.comp(x, T.fobj(x), Y.base, M.eta.app(x), algebra_extend(C, T, M, x, Y, f)), f) {
-    let y = Y.base;
-    let a = Y.action;
-    let s = T.fobj(x);
-    let t = T.fobj(y);
-    let g = T.fmap(x, y, f);
-    let e = M.eta.app(x);
-    let i = M.eta.app(y);
-    let l = C.comp(x, s, t, e, g);
-    let r = C.comp(x, y, t, f, i);
-    let start = C.comp(x, s, y, e, C.comp(s, t, y, g, a));
-    let h = C.comp(y, t, y, i, a);
+    let y := Y.base;
+    let a := Y.action;
+    let s := T.fobj(x);
+    let t := T.fobj(y);
+    let g := T.fmap(x, y, f);
+    let e := M.eta.app(x);
+    let i := M.eta.app(y);
+    let l := C.comp(x, s, t, e, g);
+    let r := C.comp(x, y, t, f, i);
+    let start := C.comp(x, s, y, e, C.comp(s, t, y, g, a));
+    let h := C.comp(y, t, y, i, a);
     C.htrans(x, y, start, C.comp(x, t, y, l, a), f, C.hsym(x, y, C.comp(x, t, y, l, a), start, C.assoc(x, s, t, y, e, g, a)), C.htrans(x, y, C.comp(x, t, y, l, a), C.comp(x, t, y, r, a), f, C.resp(x, t, y, l, r, a, a, C.hsym(x, t, r, l, M.eta.natural(x, y, f)), C.hrefl(t, y, a)), C.htrans(x, y, C.comp(x, t, y, r, a), C.comp(x, y, y, f, h), f, C.assoc(x, y, t, y, f, i, a), C.htrans(x, y, C.comp(x, y, y, f, h), C.comp(x, y, y, f, C.ident(y)), f, C.resp(x, y, y, f, f, h, C.ident(y), C.hrefl(x, y, f), Y.unital), C.rid(x, y, f)))))
 }
 
 // Extension commutes with postcomposition by any algebra morphism.
 theorem extend_post.[u](C: Category.[u], T: Functor(C, C), M: Monad(C, T), x: C.obj, Y, Z: EMAlgebra(C, T, M), f: C.hom(x, Y.base), g: C.hom(Y.base, Z.base), p: AlgebraMap(C, T, M, Y, Z, g)): C.eqv(T.fobj(x), Z.base, C.comp(T.fobj(x), Y.base, Z.base, algebra_extend(C, T, M, x, Y, f), g), algebra_extend(C, T, M, x, Z, C.comp(x, Y.base, Z.base, f, g))) {
-    let y = Y.base;
-    let z = Z.base;
-    let a = Y.action;
-    let b = Z.action;
-    let s = T.fobj(x);
-    let t = T.fobj(y);
-    let u1 = T.fobj(z);
-    let h = T.fmap(x, y, f);
-    let k = T.fmap(y, z, g);
-    let l = C.comp(t, y, z, a, g);
-    let r = C.comp(t, u1, z, k, b);
-    let j = C.comp(s, t, u1, h, k);
-    let m = T.fmap(x, z, C.comp(x, y, z, f, g));
-    let goal = C.comp(s, u1, z, m, b);
+    let y := Y.base;
+    let z := Z.base;
+    let a := Y.action;
+    let b := Z.action;
+    let s := T.fobj(x);
+    let t := T.fobj(y);
+    let u1 := T.fobj(z);
+    let h := T.fmap(x, y, f);
+    let k := T.fmap(y, z, g);
+    let l := C.comp(t, y, z, a, g);
+    let r := C.comp(t, u1, z, k, b);
+    let j := C.comp(s, t, u1, h, k);
+    let m := T.fmap(x, z, C.comp(x, y, z, f, g));
+    let goal := C.comp(s, u1, z, m, b);
     C.htrans(s, z, C.comp(s, y, z, C.comp(s, t, y, h, a), g), C.comp(s, t, z, h, l), goal, C.assoc(s, t, y, z, h, a, g), C.htrans(s, z, C.comp(s, t, z, h, l), C.comp(s, t, z, h, r), goal, C.resp(s, t, z, h, h, l, r, C.hrefl(s, t, h), p), C.htrans(s, z, C.comp(s, t, z, h, r), C.comp(s, u1, z, j, b), goal, C.hsym(s, z, C.comp(s, u1, z, j, b), C.comp(s, t, z, h, r), C.assoc(s, t, u1, z, h, k, b)), C.resp(s, u1, z, j, m, b, b, C.hsym(s, u1, m, j, T.fcomp(x, y, z, f, g)), C.hrefl(u1, z, b)))))
 }
 
@@ -115,13 +115,13 @@ theorem extend_post.[u](C: Category.[u], T: Functor(C, C), M: Monad(C, T), x: C.
 // its restriction to the generators. Together with extend_unit this
 // gives both directions of the universal property.
 theorem extend_restrict.[u](C: Category.[u], T: Functor(C, C), M: Monad(C, T), x: C.obj, Y: EMAlgebra(C, T, M), g: C.hom(T.fobj(x), Y.base), p: AlgebraMap(C, T, M, free_algebra(C, T, M, x), Y, g)): C.eqv(T.fobj(x), Y.base, algebra_extend(C, T, M, x, Y, C.comp(x, T.fobj(x), Y.base, M.eta.app(x), g)), g) {
-    let X = free_algebra(C, T, M, x);
-    let s = T.fobj(x);
-    let y = Y.base;
-    let e = M.eta.app(x);
-    let k = algebra_extend(C, T, M, x, X, e);
-    let l = C.comp(s, s, y, k, g);
-    let r = algebra_extend(C, T, M, x, Y, C.comp(x, s, y, e, g));
+    let X := free_algebra(C, T, M, x);
+    let s := T.fobj(x);
+    let y := Y.base;
+    let e := M.eta.app(x);
+    let k := algebra_extend(C, T, M, x, X, e);
+    let l := C.comp(s, s, y, k, g);
+    let r := algebra_extend(C, T, M, x, Y, C.comp(x, s, y, e, g));
     C.htrans(s, y, r, l, g, C.hsym(s, y, l, r, extend_post(C, T, M, x, X, Y, e, g, p)), C.htrans(s, y, l, C.comp(s, s, y, C.ident(s), g), g, C.resp(s, s, y, k, C.ident(s), g, g, M.unit_map(x), C.hrefl(s, y, g)), C.lid(s, y, g)))
 }
 
@@ -130,27 +130,27 @@ theorem extend_restrict.[u](C: Category.[u], T: Functor(C, C), M: Monad(C, T), x
 fn kleisli_extend.[u](C: Category.[u], T: Functor(C, C), M: Monad(C, T), x, y: C.obj, f: C.hom(x, T.fobj(y))) → C.hom(T.fobj(x), T.fobj(y)) { algebra_extend(C, T, M, x, free_algebra(C, T, M, y), f) }
 
 theorem kleisli_resp.[u](C: Category.[u], T: Functor(C, C), M: Monad(C, T), x, y: C.obj, f, g: C.hom(x, T.fobj(y)), p: C.eqv(x, T.fobj(y), f, g)): C.eqv(T.fobj(x), T.fobj(y), kleisli_extend(C, T, M, x, y, f), kleisli_extend(C, T, M, x, y, g)) {
-    let t = T.fobj(y);
-    let a = M.mu.app(y);
+    let t := T.fobj(y);
+    let a := M.mu.app(y);
     C.resp(T.fobj(x), T.fobj(t), t, T.fmap(x, t, f), T.fmap(x, t, g), a, a, T.fresp(x, t, f, g, p), C.hrefl(T.fobj(t), t, a))
 }
 
 theorem kleisli_rid.[u](C: Category.[u], T: Functor(C, C), M: Monad(C, T), x, y: C.obj, f: C.hom(x, T.fobj(y))): C.eqv(x, T.fobj(y), C.comp(x, T.fobj(y), T.fobj(y), f, kleisli_extend(C, T, M, y, y, M.eta.app(y))), f) {
-    let t = T.fobj(y);
-    let i = kleisli_extend(C, T, M, y, y, M.eta.app(y));
+    let t := T.fobj(y);
+    let i := kleisli_extend(C, T, M, y, y, M.eta.app(y));
     C.htrans(x, t, C.comp(x, t, t, f, i), C.comp(x, t, t, f, C.ident(t)), f, C.resp(x, t, t, f, f, i, C.ident(t), C.hrefl(x, t, f), M.unit_map(y)), C.rid(x, t, f))
 }
 
 theorem kleisli_assoc.[u](C: Category.[u], T: Functor(C, C), M: Monad(C, T), w, x, y, z: C.obj, f: C.hom(w, T.fobj(x)), g: C.hom(x, T.fobj(y)), h: C.hom(y, T.fobj(z))): C.eqv(w, T.fobj(z), C.comp(w, T.fobj(y), T.fobj(z), C.comp(w, T.fobj(x), T.fobj(y), f, kleisli_extend(C, T, M, x, y, g)), kleisli_extend(C, T, M, y, z, h)), C.comp(w, T.fobj(x), T.fobj(z), f, kleisli_extend(C, T, M, x, z, C.comp(x, T.fobj(y), T.fobj(z), g, kleisli_extend(C, T, M, y, z, h))))) {
-    let a = T.fobj(x);
-    let b = T.fobj(y);
-    let c = T.fobj(z);
-    let G = kleisli_extend(C, T, M, x, y, g);
-    let H = kleisli_extend(C, T, M, y, z, h);
-    let l = C.comp(a, b, c, G, H);
-    let r = kleisli_extend(C, T, M, x, z, C.comp(x, b, c, g, H));
-    let Y = free_algebra(C, T, M, y);
-    let Z = free_algebra(C, T, M, z);
+    let a := T.fobj(x);
+    let b := T.fobj(y);
+    let c := T.fobj(z);
+    let G := kleisli_extend(C, T, M, x, y, g);
+    let H := kleisli_extend(C, T, M, y, z, h);
+    let l := C.comp(a, b, c, G, H);
+    let r := kleisli_extend(C, T, M, x, z, C.comp(x, b, c, g, H));
+    let Y := free_algebra(C, T, M, y);
+    let Z := free_algebra(C, T, M, z);
     C.htrans(w, c, C.comp(w, b, c, C.comp(w, a, b, f, G), H), C.comp(w, a, c, f, l), C.comp(w, a, c, f, r), C.assoc(w, a, b, c, f, G, H), C.resp(w, a, c, f, f, l, r, C.hrefl(w, a, f), extend_post(C, T, M, x, Y, Z, g, H, extend_algebra_map(C, T, M, y, Z, h))))
 }
 
@@ -164,35 +164,35 @@ fn option_join<A>(v: Option<Option<A>>) → Option<A> {
     }
 }
 
-theorem option_map_id<A>(x: Option<A>): Option::map(x, |a: A| a) == x {
+theorem option_map_id<A>(x: Option<A>): x.map(λ(a: A) => a) = x {
     match x {
         None => Refl(),
         Some(a) => Refl()
     }
 }
 
-theorem option_map_comp<A, B, D>(x: Option<A>, f: A → B, g: B → D): Option::map(x, |a: A| g(f(a))) == Option::map(Option::map(x, f), g) {
+theorem option_map_comp<A, B, D>(x: Option<A>, f: A → B, g: B → D): x.map(λ(a: A) => g(f(a))) = x.map(f).map(g) {
     match x {
         None => Refl(),
         Some(a) => Refl()
     }
 }
 
-theorem option_join_natural<A, B>(x: Option<Option<A>>, f: A → B): option_join(Option::map(x, |a: Option<A>| Option::map(a, f))) == Option::map(option_join(x), f) {
+theorem option_join_natural<A, B>(x: Option<Option<A>>, f: A → B): option_join(x.map(λ(a: Option<A>) => a.map(f))) = option_join(x).map(f) {
     match x {
         None => Refl(),
         Some(a) => Refl()
     }
 }
 
-theorem option_join_assoc<A>(x: Option<Option<Option<A>>>): option_join(Option::map(x, option_join<A>)) == option_join(option_join(x)) {
+theorem option_join_assoc<A>(x: Option<Option<Option<A>>>): option_join(x.map(option_join<A>)) = option_join(option_join(x)) {
     match x {
         None => Refl(),
         Some(a) => Refl()
     }
 }
 
-theorem option_join_map_some<A>(x: Option<A>): option_join(Option::map(x, |a: A| Some(a))) == x {
+theorem option_join_map_some<A>(x: Option<A>): option_join(x.map(λ(a: A) => Some(a))) = x {
     match x {
         None => Refl(),
         Some(a) => Refl()
@@ -201,72 +201,72 @@ theorem option_join_map_some<A>(x: Option<A>): option_join(Option::map(x, |a: A|
 
 fn list_join<A>(xs: List<List<A>>) → List<A> {
     match xs {
-        Nil => Nil,
-        Cons(x, t) with (ih) => append(x, ih)
+        [] => [],
+        [x, ..t] with (ih) => x ++ ih
     }
 }
 
-theorem list_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) == g(x), xs: List<A>): map(xs, f) == map(xs, g) {
+theorem list_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) = g(x), xs: List<A>): xs.map(f) = xs.map(g) {
     match xs {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => cong_cons(f(x), g(x), map(t, f), map(t, g), p(x), ih)
+        [] => Refl(),
+        [x, ..t] with (ih) => cong_cons(f(x), g(x), t.map(f), t.map(g), p(x), ih)
     }
 }
 
-theorem list_join_map_single<A>(xs: List<A>): list_join(map(xs, |x: A| [x])) == xs {
+theorem list_join_map_single<A>(xs: List<A>): list_join(xs.map(λ(x: A) => [x])) = xs {
     match xs {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => cong_cons(x, x, list_join(map(t, |a: A| [a])), t, Refl(), ih)
+        [] => Refl(),
+        [x, ..t] with (ih) => cong_cons(x, x, list_join(t.map(λ(a: A) => [a])), t, Refl(), ih)
     }
 }
 
-theorem list_join_append<A>(xs, ys: List<List<A>>): list_join(append(xs, ys)) == append(list_join(xs), list_join(ys)) {
+theorem list_join_append<A>(xs, ys: List<List<A>>): list_join(xs ++ ys) = list_join(xs) ++ list_join(ys) {
     match xs {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => cong_append_r(x, list_join(append(t, ys)), append(list_join(t), list_join(ys)), ih).trans(append_assoc(x, list_join(t), list_join(ys)).symm)
+        [] => Refl(),
+        [x, ..t] with (ih) => cong_append_r(x, list_join(t ++ ys), list_join(t) ++ list_join(ys), ih).trans(append_assoc(x, list_join(t), list_join(ys)).symm)
     }
 }
 
-theorem list_join_assoc<A>(xs: List<List<List<A>>>): list_join(map(xs, list_join<A>)) == list_join(list_join(xs)) {
+theorem list_join_assoc<A>(xs: List<List<List<A>>>): list_join(xs.map(list_join<A>)) = list_join(list_join(xs)) {
     match xs {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => cong_append_r(list_join(x), list_join(map(t, list_join<A>)), list_join(list_join(t)), ih).trans(list_join_append(x, list_join(t)).symm)
+        [] => Refl(),
+        [x, ..t] with (ih) => cong_append_r(list_join(x), list_join(t.map(list_join<A>)), list_join(list_join(t)), ih).trans(list_join_append(x, list_join(t)).symm)
     }
 }
 
-theorem list_join_natural<A, B>(xs: List<List<A>>, f: A → B): list_join(map(xs, |x: List<A>| map(x, f))) == map(list_join(xs), f) {
+theorem list_join_natural<A, B>(xs: List<List<A>>, f: A → B): list_join(xs.map(λ(x: List<A>) => x.map(f))) = list_join(xs).map(f) {
     match xs {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => cong_append_r(map(x, f), list_join(map(t, |u: List<A>| map(u, f))), map(list_join(t), f), ih).trans(map_append(x, list_join(t), f).symm)
+        [] => Refl(),
+        [x, ..t] with (ih) => cong_append_r(x.map(f), list_join(t.map(λ(u: List<A>) => u.map(f))), list_join(t).map(f), ih).trans(map_append(x, list_join(t), f).symm)
     }
 }
 
 // Small types with pointwise equality on arrows. This is the discrete
 // setoid case, where every function respects the relation by transport.
-fn TypeCat() → Category.[1] { Category::mk(Sort, λ A B => A → B, λ A B f g => (x: A) → f(x) == g(x), λ A x => x, λ A B D f g x => g(f(x)), λ A B f x => Refl(), λ A B f g p x => p(x), λ A B f g h p q x => p(x).trans(q(x)), λ A B D f f2 g g2 p q x => cong(g, f(x), f2(x), p(x)).trans(q(f2(x))), λ A B f x => Refl(), λ A B f x => Refl(), λ A B D E f g h x => Refl()) }
+fn TypeCat() → Category.[1] { Category::mk(Sort, λ A B => A → B, λ A B f g => (x: A) → f(x) = g(x), λ A x => x, λ A B D f g x => g(f(x)), λ A B f x => Refl(), λ A B f g p x => p(x), λ A B f g h p q x => p(x).trans(q(x)), λ A B D f f2 g g2 p q x => cong(g, f(x), f2(x), p(x)).trans(q(f2(x))), λ A B f x => Refl(), λ A B f x => Refl(), λ A B D E f g h x => Refl()) }
 
-theorem option_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) == g(x), x: Option<A>): Option::map(x, f) == Option::map(x, g) {
+theorem option_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) = g(x), x: Option<A>): x.map(f) = x.map(g) {
     match x {
         None => Refl(),
-        Some(a) => cong(|v: B| Some(v), f(a), g(a), p(a))
+        Some(a) => cong(λ(v: B) => Some(v), f(a), g(a), p(a))
     }
 }
 
-fn option_functor() → Functor(TypeCat(), TypeCat()) { Functor::mk(λ A => Option<A>, λ A B f x => Option::map(x, f), λ A B f g p x => option_map_resp(f, g, p, x), λ A x => option_map_id(x), λ A B D f g x => option_map_comp(x, f, g)) }
+fn option_functor() → Functor(TypeCat(), TypeCat()) { Functor::mk(λ A => Option<A>, λ A B f x => x.map(f), λ A B f g p x => option_map_resp(f, g, p, x), λ A x => option_map_id(x), λ A B D f g x => option_map_comp(x, f, g)) }
 
 fn option_monad() → Monad(TypeCat(), option_functor()) { Monad::mk(NatTrans::mk(λ A a => Some(a), λ A B f a => Refl()), NatTrans::mk(λ A x => option_join(x), λ A B f x => option_join_natural(x, f)), λ A x => option_join_map_some(x), λ A x => Refl(), λ A x => option_join_assoc(x)) }
 
-fn list_functor() → Functor(TypeCat(), TypeCat()) { Functor::mk(λ A => List<A>, λ A B f x => map(x, f), λ A B f g p x => list_map_resp(f, g, p, x), λ A x => map_id(x), λ A B D f g x => map_map(x, f, g)) }
+fn list_functor() → Functor(TypeCat(), TypeCat()) { Functor::mk(λ A => List<A>, λ A B f x => x.map(f), λ A B f g p x => list_map_resp(f, g, p, x), λ A x => map_id(x), λ A B D f g x => map_map(x, f, g)) }
 
 fn list_monad() → Monad(TypeCat(), list_functor()) { Monad::mk(NatTrans::mk(λ A a => [a], λ A B f a => Refl()), NatTrans::mk(λ A x => list_join(x), λ A B f x => list_join_natural(x, f)), λ A x => list_join_map_single(x), λ A x => append_nil(x), λ A x => list_join_assoc(x)) }
 
 // The abstract extension operation computes the standard Option bind
 // and performs ordered concatenation for lists.
-theorem option_kleisli_bind<A, B>(f: A → Option<B>, x: Option<A>): kleisli_extend(TypeCat(), option_functor(), option_monad(), A, B, f, x) == Option::bind(x, f) {
+theorem option_kleisli_bind<A, B>(f: A → Option<B>, x: Option<A>): kleisli_extend(TypeCat(), option_functor(), option_monad(), A, B, f, x) = x.bind(f) {
     match x {
         None => Refl(),
         Some(a) => Refl()
     }
 }
 
-theorem list_kleisli_cons<A, B>(f: A → List<B>, a: A, xs: List<A>): kleisli_extend(TypeCat(), list_functor(), list_monad(), A, B, f, Cons(a, xs)) == append(f(a), kleisli_extend(TypeCat(), list_functor(), list_monad(), A, B, f, xs)) { Refl() }
+theorem list_kleisli_cons<A, B>(f: A → List<B>, a: A, xs: List<A>): kleisli_extend(TypeCat(), list_functor(), list_monad(), A, B, f, [a, ..xs]) = f(a) ++ kleisli_extend(TypeCat(), list_functor(), list_monad(), A, B, f, xs) { Refl() }

@@ -33,7 +33,7 @@ import std::tactic::ground;
 // The first place in a sorted list whose element doesn't go before `key`.
 // Each round keeps `hi <= n`, so `xs[m]` is in the list. Heather finds that by itself.
 fn lower_bound<N: Natural, A: Compare>(xs: List<A>, key: A) → N {
-    let n: N := N.of(len(xs));
+    let n: N := N.of(xs.len());
     let mut lo: N := 0;
     let mut hi := n;
     while lo < hi {
@@ -86,31 +86,31 @@ theorem middle<N: Natural>(lo, hi: N, some: lo < hi): {
 // What is known while the places from `from` up to `to` are left. The search is over when the two meet.
 struct Found<A: Compare>(xs: List<A>, key: A, from, to: ℕ) {
     order: from <= to,
-    inside: to <= len(xs),
+    inside: to <= xs.len(),
     left: ∀ i < from, xs[i] < key,
-    right: ∀ i < len(xs), to <= i → key <= xs[i],
+    right: ∀ i < xs.len(), to <= i → key <= xs[i],
 }
 
-theorem Sorted::places<A: Compare>({ xs: List<A> }, h: Sorted(xs), { i, j: ℕ }, first: i < len(xs), last: j < len(xs), le: i <= j): xs[i] <= xs[j] {
+theorem Sorted::places<A: Compare>({ xs: List<A> }, h: Sorted(xs), { i, j: ℕ }, first: i < xs.len(), last: j < xs.len(), le: i <= j): xs[i] <= xs[j] {
     if apart: i < j { pairwise_nth(xs, A.le, i, j, _, _, h, apart, at_nth(xs, i, _), at_nth(xs, j, _)) } else {
         have same: i = j := by omega;
-        have both: Some(xs[i]) = Some(xs[j]) := Eq::trans(at_nth(xs, i, first), cong(λ k => nth(xs, k), _, _, same).trans(at_nth(xs, j, last)));
+        have both: Some(xs[i]) = Some(xs[j]) := Eq::trans(at_nth(xs, i, first), cong(λ k => xs.get(k), _, _, same).trans(at_nth(xs, j, last)));
         A.le_of_same(A.same_of_eq(lookup_some_injective(_, _, both)))
     }
 }
 
 // The element in the middle goes before `key`, and so does all that stands before it.
-theorem Found::above<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, { here: m < len(xs) }, known: Found(xs, key, lo, hi), sorted: Sorted(xs), mid: Middle(lo, hi, m, next), less: xs[m] < key): Found(xs, key, next, hi) {
+theorem Found::above<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, { here: m < xs.len() }, known: Found(xs, key, lo, hi), sorted: Sorted(xs), mid: Middle(lo, hi, m, next), less: xs[m] < key): Found(xs, key, next, hi) {
     let ⟨_, high, next_is, _, _⟩ := mid;
     Found { order: by omega, inside: known.inside, left: λ i early => A.lt_of_le_of_lt(Sorted::places(sorted, _, _, by omega), less), right: known.right }
 }
 
 // It doesn't, and neither does what stands after it.
-theorem Found::below<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, { here: m < len(xs) }, known: Found(xs, key, lo, hi), sorted: Sorted(xs), mid: Middle(lo, hi, m, next), no: ¬(xs[m] < key)): Found(xs, key, lo, m) {
+theorem Found::below<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, { here: m < xs.len() }, known: Found(xs, key, lo, hi), sorted: Sorted(xs), mid: Middle(lo, hi, m, next), no: ¬(xs[m] < key)): Found(xs, key, lo, m) {
     Found { order: mid.low, inside: le_of_lt(_, _, here), left: known.left, right: λ i h late => A.le_trans(A.le_of_not_lt(no), Sorted::places(sorted, _, _, late)) }
 }
 
-theorem lower_bound_finds<N: Natural, A: Compare>(xs: List<A>, key: A, sorted: Sorted(xs), fits: Fits<N>(len(xs))): {
+theorem lower_bound_finds<N: Natural, A: Compare>(xs: List<A>, key: A, sorted: Sorted(xs), fits: Fits<N>(xs.len())): {
     let place := (lower_bound(xs, key): N).toNat();
     Found(xs, key, place, place)
 } {
@@ -134,9 +134,9 @@ theorem lower_bound_finds<N: Natural, A: Compare>(xs: List<A>, key: A, sorted: S
 
 // ## How many rounds it makes
 // What is left has a binary digit less after each round, and the width of `n` is `log₂ n + 1`. A round compares once.
-theorem lower_bound_rounds<N: Natural, A: Compare>(xs: List<A>, key: A): Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(len(xs)))) <= width(len(xs)) {
-    let left := λ(now: (lo: N, hi: N)) => width(now.hi.toNat() - now.lo.toNat());
-    have rounds: Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(len(xs)))) <= left((0, N.of(len(xs)))) := {
+theorem lower_bound_rounds<N: Natural, A: Compare>(xs: List<A>, key: A): lower_bound::loop<N, A>(xs, key).round_count((0, N.of(xs.len()))) <= xs.len().width() {
+    let left := λ(now: (lo: N, hi: N)) => (now.hi.toNat() - now.lo.toNat()).width();
+    have rounds: lower_bound::loop<N, A>(xs, key).round_count((0, N.of(xs.len()))) <= left((0, N.of(xs.len()))) := {
         apply Loop::round_count_le(lower_bound::loop(xs, key), Refl(), left, λ _ => 0 = 0, start = Refl());
         ?round := λ now more _ => {
             let mid := middle(now.lo, now.hi, more);
@@ -144,25 +144,25 @@ theorem lower_bound_rounds<N: Natural, A: Compare>(xs: List<A>, key: A): Loop::r
             if _ { ⟨Refl(), Nat::width_lt(some, mid.above)⟩ } else { ⟨Refl(), Nat::width_lt(some, mid.below)⟩ }
         };
     };
-    have most: (N.of(len(xs))).toNat() - (N.of(0)).toNat() <= len(xs) := by omega;
+    have most: (N.of(xs.len())).toNat() - (N.of(0)).toNat() <= xs.len() := by omega;
     le_trans(_, _, _, rounds, Nat::width_mono(most))
 }
 
 // In ℕ there is a list for every `n`, so one can say how the number of rounds grows.
-fn rounds_grow<K: OrderedRing>() → BigO(λ n => K.of_nat(width(n)), λ n => K.of_nat(n.log2())) {
+fn rounds_grow<K: OrderedRing>() → BigO(λ n => K.of_nat(n.width()), λ n => K.of_nat(n.log2())) {
     BigO {
         factor: K.of_nat(2),
         start: 2,
         nonneg: K.of_nat_nonneg(2),
         bound: λ n le => {
             have some: 1 <= n.log2() := Nat::log2_mono(le);
-            by linarith(K.of_nat_le((by omega: width(n) <= 2 * n.log2())), K.of_nat_mul(2, n.log2()))
+            by linarith(K.of_nat_le((by omega: n.width() <= 2 * n.log2())), K.of_nat_mul(2, n.log2()))
         },
     }
 }
 
 // In `u64` there is a largest list, so nothing grows for ever: 64 rounds are always enough.
-theorem at_most_64_rounds<A: Compare>(xs: List<A>, key: A, fits: Fits<u64>(len(xs))): Loop::round_count(lower_bound::loop<u64, A>(xs, key), (0, BitVec::ofNat(len(xs)))) <= 64 {
+theorem at_most_64_rounds<A: Compare>(xs: List<A>, key: A, fits: Fits<u64>(xs.len())): lower_bound::loop<u64, A>(xs, key).round_count((0, BitVec::ofNat(xs.len()))) <= 64 {
     le_trans(_, _, _, lower_bound_rounds<u64, A>(xs, key), Nat::width_le.mpr(fits))
 }
 

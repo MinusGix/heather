@@ -26,7 +26,7 @@ theorem found_one(b, found, rest: Bool): ((if b { true } else { found }) || rest
     }
 }
 
-theorem any_next<A>(x: A, rest: List<A>, f: A → Bool): list_any_bit(Cons(x, rest), f) = (f(x) || list_any_bit(rest, f)) {
+theorem any_next<A>(x: A, rest: List<A>, f: A → Bool): list_any_bit([x, ..rest], f) = (f(x) || list_any_bit(rest, f)) {
     match is: f(x) {
         true => by ground(is),
         false => by ground(is)
@@ -47,14 +47,14 @@ theorem divided_same(ps: List<u64>, n: u64): divided_in(ps, n) = divided(Vec::mk
 
 // # What is printed
 // `after` was asked for everything that `out` was asked for, and perhaps for more.
-fn Began(out, after: Output) → Sort { ∃ rest: List<Linux::Request>, after.thing.asked = append(out.thing.asked, rest) }
+fn Began(out, after: Output) → Sort { ∃ rest: List<Linux::Request>, after.thing.asked = out.thing.asked ++ rest }
 
-theorem Began::none(out: Output): Began(out, out) { ⟨Nil, append_nil(_).symm⟩ }
+theorem Began::none(out: Output): Began(out, out) { ⟨[], append_nil(_).symm⟩ }
 
 theorem Began::then({ a, b, c: Output }, first: Began(a, b), next: Began(b, c)): Began(a, c) {
     have ⟨xs, one⟩ := first;
     have ⟨ys, two⟩ := next;
-    ⟨append(xs, ys), {
+    ⟨xs ++ ys, {
         rw(two, one);
         append_assoc(_, _, _)
     }⟩
@@ -64,14 +64,14 @@ theorem write_began(out: Output, t: Text): Began(out, (Output::call(out, t)).snd
     match out {
         Output::mk(thing) => match thing {
             Thing::mk(answers, asked) => match answers {
-                Nil => ⟨[Linux::Request::write(1, t)], Refl()⟩,
-                Cons(_, _) => ⟨[Linux::Request::write(1, t)], Refl()⟩
+                [] => ⟨[Linux::Request::write(1, t)], Refl()⟩,
+                [_, .._] => ⟨[Linux::Request::write(1, t)], Refl()⟩
             }
         }
     }
 }
 
-theorem either_began(out: Output, b: Bool, x, y: Pair<u64, Output>, yes: Began(out, x.snd), no: Began(out, y.snd)): Began(out, (if b { x } else { y }).snd) {
+theorem either_began(out: Output, b: Bool, x, y: u64 × Output, yes: Began(out, x.snd), no: Began(out, y.snd)): Began(out, (if b { x } else { y }).snd) {
     match b {
         true => yes,
         false => no
@@ -91,17 +91,17 @@ theorem place_began(out, now: Output, n, unit: u64, so_far: Began(out, now)): Be
     }
 }
 
-theorem digits_began(out: Output, n, unit: u64): Began(out, (Loop::run(Output::number::loop(n), (0, (out, unit)))).self) { Loop::words_keep(Output::number::loop(n), Refl(), λ s => Began(out, s.self), λ i s low so_far => place_began(out, s.self, n, s.unit, so_far), 0, (out, unit), Began::none(out)) }
+theorem digits_began(out: Output, n, unit: u64): Began(out, (Output::number::loop(n).run((0, (out, unit)))).self) { Loop::words_keep(Output::number::loop(n), Refl(), λ s => Began(out, s.self), λ i s low so_far => place_began(out, s.self, n, s.unit, so_far), 0, (out, unit), Began::none(out)) }
 
 theorem number_began(out: Output, n: u64): Began(out, Output::number(out, n)) {
     let unit: u64 := if n < 1000 { 100 } else { 10_000_000_000_000_000_000 };
-    let digits := Loop::run(Output::number::loop(n), (0, (out, unit)));
+    let digits := Output::number::loop(n).run((0, (out, unit)));
     have line: Began(digits.self, Output::number(out, n)) := write_began(digits.self, b"\n");
     Began::then(digits_began(out, n, unit), line)
 }
 
 // The rest of the rounds only prints more.
-theorem rest_began(limit: u64, i: u64, out: Output, primes: Vec<u64>): Began(out, (Loop::run(print_primes::loop(limit), (i, (out, primes)))).fst) {
+theorem rest_began(limit: u64, i: u64, out: Output, primes: Vec<u64>): Began(out, (print_primes::loop(limit).run((i, (out, primes)))).fst) {
     Loop::words_keep(print_primes::loop(limit), Refl(), λ s => Began(out, s.fst), λ n s low so_far => {
         match on: 2 <= n && ! divided(s.snd, n) {
             true => Began::then(so_far, number_began(s.fst, n)),
@@ -112,31 +112,31 @@ theorem rest_began(limit: u64, i: u64, out: Output, primes: Vec<u64>): Began(out
 
 // # The rounds
 // All rounds of `print_primes`: what is printed, and the primes.
-fn all_rounds(limit: u64, out: Output) → Pair<Output, Vec<u64>> { Loop::run(print_primes::loop(limit), (0, (out, Vec::mk(Nil)))) }
+fn all_rounds(limit: u64, out: Output) → Output × Vec<u64> { print_primes::loop(limit).run((0, (out, Vec::mk([])))) }
 
-theorem none_yet: Vec::new<u64> = Vec::mk(Nil) { Refl() }
+theorem none_yet: Vec::new<u64>() = Vec::mk([]) { Refl() }
 
 theorem print_primes_is(limit: u64, out: Output): print_primes(out, limit) = (all_rounds(limit, out)).fst {
     rw(print_primes);
-    cong(λ(v: Vec<u64>) => (Loop::run(print_primes::loop(limit), (0, (out, v)))).fst, _, _, none_yet)
+    cong(λ(v: Vec<u64>) => (print_primes::loop(limit).run((0, (out, v)))).fst, _, _, none_yet)
 }
 
 // What is left to do from round `k` on ends as the whole.
-fn Rest(limit: u64, out0: Output, k: Nat, out: Output, xs: List<u64>) → Sort { ∀ i: u64, i.toNat() = k → Loop::run(print_primes::loop(limit), (i, (out, Vec::mk(xs)))) = all_rounds(limit, out0) }
+fn Rest(limit: u64, out0: Output, k: ℕ, out: Output, xs: List<u64>) → Sort { ∀ i: u64, i.toNat() = k → print_primes::loop(limit).run((i, (out, Vec::mk(xs)))) = all_rounds(limit, out0) }
 
 // The memory was asked for more than it could give when the list had `room_at(step)` primes. What is
 // printed is the beginning of what `print_primes` prints.
-fn Gave_up<M: Remembers>(s: M, limit: u64, out0, out: Output) → Sort { Began(out, print_primes(out0, limit)) ∧ ∃ step: Nat, room_at(step) < limit.toNat() ∧ M.Short(s, next_asked(step)) }
+fn Gave_up<M: Remembers>(s: M, limit: u64, out0, out: Output) → Sort { Began(out, print_primes(out0, limit)) ∧ ∃ step: ℕ, room_at(step) < limit.toNat() ∧ M.Short(s, next_asked(step)) }
 
 // After `k` rounds the list has the same primes, or there was no room for one.
-struct Going<M: Remembers>(s: M, limit: u64, out0: Output, k: Nat, h: M, out: Output, v: VecAt) {
+struct Going<M: Remembers>(s: M, limit: u64, out0: Output, k: ℕ, h: M, out: Output, v: VecAt) {
     xs: List<u64>,
     lies: Lies(s, h, v, xs),
-    few: len(xs) <= k,
+    few: xs.len() <= k,
     rest: Rest(limit, out0, k, out, xs)
 }
 
-fn Along<M: Remembers>(s: M, limit: u64, out0: Output, k: Nat, h: M, out: Output, v: VecAt, fine: Bool) → Type {
+fn Along<M: Remembers>(s: M, limit: u64, out0: Output, k: ℕ, h: M, out: Output, v: VecAt, fine: Bool) → Type {
     match fine {
         true => Going(s, limit, out0, k, h, out, v),
         false => Gave_up(s, limit, out0, out)
@@ -144,7 +144,7 @@ fn Along<M: Remembers>(s: M, limit: u64, out0: Output, k: Nat, h: M, out: Output
 }
 
 // The next round of `print_primes`.
-theorem Rest::next({ limit: u64 }, { out0: Output }, { n: u64 }, { out: Output }, { xs: List<u64> }, r: Rest(limit, out0, n.toNat(), out, xs), low: n < limit): ((2 <= n && ! divided(Vec::mk(xs), n)) = true → Rest(limit, out0, Succ(n.toNat()), Output::number(out, n), append(xs, [n]))) ∧ ((2 <= n && ! divided(Vec::mk(xs), n)) = false → Rest(limit, out0, Succ(n.toNat()), out, xs)) {
+theorem Rest::next({ limit: u64 }, { out0: Output }, { n: u64 }, { out: Output }, { xs: List<u64> }, r: Rest(limit, out0, n.toNat(), out, xs), low: n < limit): ((2 <= n && ! divided(Vec::mk(xs), n)) = true → Rest(limit, out0, Succ(n.toNat()), Output::number(out, n), xs ++ [n])) ∧ ((2 <= n && ! divided(Vec::mk(xs), n)) = false → Rest(limit, out0, Succ(n.toNat()), out, xs)) {
     have now := r(n, Refl());
     rw(Loop::words_next(print_primes::loop(limit), Refl(), n, (out, Vec::mk(xs)), low)) in now;
     have number: (∀ j: u64, j.toNat() = Succ(n.toNat()) → j = n + 1) := λ j is => BitVec::toNat_inj(_, _, by omega);
@@ -161,26 +161,26 @@ theorem Rest::next({ limit: u64 }, { out0: Output }, { n: u64 }, { out: Output }
 
 theorem Rest::began({ limit: u64 }, { out0: Output }, { n: u64 }, { out: Output }, { xs: List<u64> }, r: Rest(limit, out0, n.toNat(), out, xs)): Began(out, print_primes(out0, limit)) {
     rw(print_primes_is);
-    eq_subst_r(λ(all: Pair<Output, Vec<u64>>) => Began(out, all.fst), r(n, Refl()), rest_began(limit, n, out, Vec::mk(xs)))
+    eq_subst_r(λ(all: Output × Vec<u64>) => Began(out, all.fst), r(n, Refl()), rest_began(limit, n, out, Vec::mk(xs)))
 }
 
-theorem next_few({ k, n: Nat }, few: k <= n, { m: Nat }, more: m = k + 1): m <= Succ(n) { by omega }
+theorem next_few({ k, n: ℕ }, few: k <= n, { m: ℕ }, more: m = k + 1): m <= Succ(n) { by omega }
 
-theorem still_few({ k, n: Nat }, few: k <= n): k <= Succ(n) { by omega }
+theorem still_few({ k, n: ℕ }, few: k <= n): k <= Succ(n) { by omega }
 
-theorem full_low({ size, room: Nat }, { n, limit: u64 }, few: size <= n.toNat(), low: n < limit, full: size = room): room < limit.toNat() { by omega }
+theorem full_low({ size, room: ℕ }, { n, limit: u64 }, few: size <= n.toNat(), low: n < limit, full: size = room): room < limit.toNat() { by omega }
 
-theorem Along::start<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, Nil, h, bs), limit: u64, out: Output): Along(s, limit, out, 0, h, out, VecAt::none, true) {
-    Going::mk(Nil, Lies::new(now), le_refl(0), λ i none => {
+theorem Along::start<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, [], h, bs), limit: u64, out: Output): Along(s, limit, out, 0, h, out, VecAt::none, true) {
+    Going::mk([], Lies::new(now), le_refl(0), λ i none => {
         have is: i = 0 := BitVec::toNat_inj(_, _, none);
         rw(is);
         Refl()
     })
 }
 
-theorem rounds_right<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, Nil, h, bs), limit: u64, out: Output): Along(s, limit, out, limit.toNat(), (Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true)))))).fst, (Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true)))))).snd.fst, (Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true)))))).snd.snd.fst, (Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true)))))).snd.snd.snd) {
-    Loop::words_rule(print_primes_on::loop(limit), Refl(), λ k t => Along(s, limit, out, k, t.fst, t.snd.fst, t.snd.snd.fst, t.snd.snd.snd), λ n t low a => match t generalizing (a) {
-        (h, (now, (v, fine))) => match fine generalizing (a) {
+theorem rounds_right<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, [], h, bs), limit: u64, out: Output): Along(s, limit, out, limit.toNat(), (Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true)))))).fst, (Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true)))))).snd.fst, (Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true)))))).snd.snd.fst, (Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true)))))).snd.snd.snd) {
+    Loop::words_rule(print_primes_on::loop(limit), Refl(), λ k t => Along(s, limit, out, k, t.fst, t.snd.fst, t.snd.snd.fst, t.snd.snd.snd), λ n t low a => match t {
+        (h, (now, (v, fine))) => match fine {
             // Nothing is printed any more.
             false => a,
             true => {
@@ -196,8 +196,8 @@ theorem rounds_right<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, 
                     true => {
                         have pushed := a.lies.push(n);
                         match did: (VecAt::push(v, h, n)).fst {
-                            true => Going::mk(append(a.xs, [n]), pushed, next_few(a.few, len_one_more(a.xs, n)), next.left(on)),
-                            false => ⟨a.rest.began(), ⟨a.lies.step, full_low(a.few, low, pushed.full), pushed.why⟩⟩
+                            true => Going::mk(a.xs ++ [n], pushed, next_few(a.few, len_one_more(a.xs, n)), next.left(on)),
+                            false => ⟨a.rest.began, ⟨a.lies.step, full_low(a.few, low, pushed.full), pushed.why⟩⟩
                         }
                     }
                 }
@@ -224,24 +224,24 @@ theorem Going::ends<M: Remembers>({ s, h: M }, { limit: u64 }, { out0, out: Outp
 }
 
 theorem Along::prints<M: Remembers>({ s, h: M }, { limit: u64 }, { out0, out: Output }, { v: VecAt }, fine: Bool, a: Along(s, limit, out0, limit.toNat(), h, out, v, fine)): Prints(s, limit, out0, fine, out) {
-    match fine generalizing (a) {
+    match fine {
         false => a,
         true => {
             let a: Going(s, limit, out0, limit.toNat(), h, out, v) := a;
             rw(print_primes_is);
-            cong(λ(all: Pair<Output, Vec<u64>>) => all.fst, _, _, a.ends)
+            cong(λ(all: Output × Vec<u64>) => all.fst, _, _, a.ends)
         }
     }
 }
 
-theorem print_primes_right<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, Nil, h, bs), limit: u64, out: Output): Prints(s, limit, out, (print_primes_on(h, out, limit)).fst, (print_primes_on(h, out, limit)).snd.snd) {
+theorem print_primes_right<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, [], h, bs), limit: u64, out: Output): Prints(s, limit, out, (print_primes_on(h, out, limit)).fst, (print_primes_on(h, out, limit)).snd.snd) {
     have all := (rounds_right(now, limit, out)).prints(_);
     rw(print_primes_on);
     all
 }
 
 theorem Prints::all<M: Remembers>({ s: M }, { limit: u64 }, { out0: Output }, fine: Bool, out: Output, says: Prints(s, limit, out0, fine, out), never: ¬Gave_up(s, limit, out0, out)): fine = true ∧ out = print_primes(out0, limit) {
-    match fine generalizing (says) {
+    match fine {
         true => ⟨Refl(), says⟩,
         false => false_elim(never(says))
     }

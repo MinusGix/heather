@@ -18,15 +18,15 @@ import self::format;
 namespace Elf {
     fn Segment::start(s: Segment) → Linear { BitVec::ofNat(s.address) }
 
-    fn Segment::range(s: Segment) → Range { Range::mk(s.start, len(s.content)) }
+    fn Segment::range(s: Segment) → Range { Range::mk(s.start(), s.content.len()) }
 
     // The segment is in memory `m`, and the program may do with it what the file says and no more.
     struct Mapped(own: Rights, m: Bytewise, s: Segment) {
-        reads: Rights::Reads(own, s.range),
-        bytes: (i: Nat) → i < len(s.content) → nth(s.content, i) = Some(m(BitVec::add(s.start, BitVec::ofNat(i)))),
-        runs: s.may = May::run → Loaded(own, s.start, s.content),
-        writes: s.may = May::write → Rights::Writes(own, s.range),
-        fixed: (s.may = May::write → Empty) → (a: Linear) → Range::Has(s.range, a) → own.writes(a) = true → Empty
+        reads: own.Reads(s.range()),
+        bytes: ∀ i < s.content.len(), s.content.get(i) = Some(m(s.start().add(BitVec::ofNat(i)))),
+        runs: s.may = May::run → Loaded(own, s.start(), s.content),
+        writes: s.may = May::write → own.Writes(s.range()),
+        fixed: (s.may = May::write → Empty) → (a: Linear) → s.range().Has(a) → own.writes(a) → Empty
     }
 
     // This is an assumption about Linux: it follows the format. `x` is what the first thread has
@@ -35,7 +35,7 @@ namespace Elf {
     //
     // There are `room` words of stack below the stack pointer. Nothing is said of what lies above
     // it, where Linux puts the arguments of the command, or of any other register.
-    struct Started(file: List<u8>, room: Nat, own: Rights, x: View) {
+    struct Started(file: List<u8>, room: ℕ, own: Rights, x: View) {
         program: Program,
         says: read_program(file) = Some(program),
         sound: Rights::Sound(own),
@@ -43,8 +43,8 @@ namespace Elf {
         mapped: (s: Segment) → Mem(s, program.segments) → Mapped(own, x.mem, s),
         // The stack.
         low: Linear,
-        top: x.gpr.rsp = BitVec::add(low, BitVec::ofNat(8 * room)),
-        stack: Rights::Writes(own, Range::mk(low, 8 * room)),
-        apart: (s: Segment) → Mem(s, program.segments) → Range::Apart(Range::mk(low, 8 * room), s.range)
+        top: x.gpr.rsp = low.add(BitVec::ofNat(8 * room)),
+        stack: own.Writes(Range::mk(low, 8 * room)),
+        apart: (s: Segment) → Mem(s, program.segments) → Range::mk(low, 8 * room).Apart(s.range())
     }
 }

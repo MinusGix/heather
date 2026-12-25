@@ -10,7 +10,7 @@ export import std::algebra::ring::naturals;
 theorem rounds_down: (-7: Int) / 2 = -4 ∧ (-7: Int) % 2 = 1 { ⟨Refl(), Refl()⟩ }
 
 theorem Int::parts_of_step(a, b: Int, s: IntDivMod, h: DivModEquation(a, b, s)): b * iquot(s) + irem(s) = a {
-    match s generalizing (h) {
+    match s {
         IntDivMod::mk(q, r) => {
             have parts: q * b + r = a := h;
             by ring(parts)
@@ -18,8 +18,8 @@ theorem Int::parts_of_step(a, b: Int, s: IntDivMod, h: DivModEquation(a, b, s)):
     }
 }
 
-theorem Int::bounds_of_step(b: Int, s: IntDivMod, h: DivModBounds(b, s)): 0 <= irem(s) ∧ irem(s) < abs(b) {
-    match s generalizing (h) {
+theorem Int::bounds_of_step(b: Int, s: IntDivMod, h: DivModBounds(b, s)): 0 <= irem(s) ∧ irem(s) < b.abs() {
+    match s {
         IntDivMod::mk(q, r) => h
     }
 }
@@ -41,8 +41,8 @@ namespace Int {
             rw(none) in pos;
             ilt_irrefl(0, pos)
         };
-        have same: abs(b) = b := abs_of_nonneg(b, by linarith);
-        have bounds: 0 <= a % b ∧ a % b < abs(b) := bounds_of_step(b, idivmod(a, b), divmod_bounds(a, b, some));
+        have same: b.abs() = b := abs_of_nonneg(b, by linarith);
+        have bounds: 0 <= a % b ∧ a % b < b.abs() := bounds_of_step(b, idivmod(a, b), divmod_bounds(a, b, some));
         rw(same) in bounds;
         bounds
     }
@@ -90,7 +90,7 @@ namespace Int {
 
     // Two numbers have the same remainder when they differ by a multiple.
     theorem mod_eq({ a, b: Int }, { n: ℕ }, k: Int, h: a = b + OfNat(n) * k): a % OfNat(n) = b % OfNat(n) {
-        match n generalizing (h) {
+        match n {
             0 => {
                 have same: a = b := by ring(h);
                 by rw(same)

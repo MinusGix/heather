@@ -46,28 +46,29 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Std::List::{ List::filter };
 
 // An access that the hardware makes unasked while the thread runs.
 inductive Unasked(t: Tables, e: MemEvent) {
     walks(walk: WalkEvent(t, e)),
-    loads(bytes: Bytes, is: e == MemEvent::load(bytes)),
-    fetches(loc: Loc, v: Option<List<Byte>>, is: e == MemEvent::fetch(loc, v)),
-    prefetches(a: PAddr, is: e == MemEvent::prefetch(a))
+    loads(bytes: Bytes, is: e = MemEvent::load(bytes)),
+    fetches(loc: Loc, v: Option<List<Byte>>, is: e = MemEvent::fetch(loc, v)),
+    prefetches(a: PAddr, is: e = MemEvent::prefetch(a))
 }
 
 namespace WalkEvent {
     // Memory still holds the thread, and told the walker the truth.
-    theorem holds({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, { e: MemEvent }, h: WalkEvent(t, e), learned: Learned(_, own, f, t, j, m, mem, e, m')): Holding(_, own, f, t, j, m', mem) {
+    theorem holds({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, { e: MemEvent }, h: WalkEvent(t, e), learned: Learned(_, own, f, t, j, m, mem, e, m')): Holding(_, own, f, t, j, m', mem) {
         match h {
-            reads(faults, a, x, entry, here, event) => (eq_subst_r(|e: MemEvent| Learned(_, own, f, t, j, m, mem, e, m'), event, learned)).fst,
-            marks(a, old, new, entry, here, event, flags) => (eq_subst_r(|e: MemEvent| Learned(_, own, f, t, j, m, mem, e, m'), event, learned)(a, old, new, entry, Refl(), here, flags)).fst
+            reads(faults, a, x, entry, here, event) => (eq_subst_r(λ(e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), event, learned)).fst,
+            marks(a, old, new, entry, here, event, flags) => (eq_subst_r(λ(e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), event, learned)(a, old, new, entry, Refl(), here, flags)).fst
         }
     }
 
-    theorem told({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, e: MemEvent, learned: Learned(_, own, f, t, j, m, mem, e, m')): Told(t, e) {
-        match e generalizing (learned) {
+    theorem told({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, e: MemEvent, learned: Learned(_, own, f, t, j, m, mem, e, m')): Told(t, e) {
+        match e {
             walkRead(_, _) => learned.snd,
-            walkUpdate(_) => |a, old, new, e, at, here, flags| (learned(a, old, new, e, at, here, flags)).snd,
+            walkUpdate(_) => λ a old new e at here flags => (learned(a, old, new, e, at, here, flags)).snd,
             load(_) => (),
             store(_, _) => (),
             rmw(_, _) => (),
@@ -79,31 +80,31 @@ namespace WalkEvent {
 }
 
 namespace Unasked {
-    theorem holds({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, { e: MemEvent }, h: Unasked(t, e), learned: Learned(_, own, f, t, j, m, mem, e, m')): Holding(_, own, f, t, j, m', mem) {
+    theorem holds({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, { e: MemEvent }, h: Unasked(t, e), learned: Learned(_, own, f, t, j, m, mem, e, m')): Holding(_, own, f, t, j, m', mem) {
         match h {
             walks(walk) => WalkEvent::holds(walk, learned),
-            loads(bytes, is) => (eq_subst_r(|e: MemEvent| Learned(_, own, f, t, j, m, mem, e, m'), is, learned)).fst,
-            fetches(loc, v, is) => (eq_subst_r(|e: MemEvent| Learned(_, own, f, t, j, m, mem, e, m'), is, learned)).after,
-            prefetches(a, is) => eq_subst_r(|e: MemEvent| Learned(_, own, f, t, j, m, mem, e, m'), is, learned)
+            loads(bytes, is) => (eq_subst_r(λ(e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), is, learned)).fst,
+            fetches(loc, v, is) => (eq_subst_r(λ(e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), is, learned)).after,
+            prefetches(a, is) => eq_subst_r(λ(e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), is, learned)
         }
     }
 }
 
 // The bytes of a read are right, for a load or a fetch.
 record RightRead(own: Rights, f: Frames, mem: Bytewise, code: Bool, bytes: Bytes) {
-    data: code == false → (a: PAddr, b: Byte, la: Linear) → Member<_>((a, b), bytes) → Rights::Readable(own, la) → Frames::place(f, la) == a → b == mem(la),
-    code: code == true → RightCode(own, f, bytes)
+    data: code = false → (a: PAddr, b: Byte, la: Linear) → Member<_>((a, b), bytes) → own.Readable(la) → f.place(la) = a → b = mem(la),
+    code: code = true → RightCode(own, f, bytes)
 }
 
 namespace EarlyRight {
-    theorem read({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), y: EarlyRead, held: Member<_>(y, x.reads)): RightRead(own, f, mem, y.code, y.bytes) { RightRead(data = |data, a, b, la, at, may, here| h.data(y, a, b, la, held, data, at, may, here), code = |code, a, b, la, c, at, is, here| h.code(y, a, b, la, c, held, code, at, is, here)) }
+    theorem read({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), y: EarlyRead, held: Member<_>(y, x.reads)): RightRead(own, f, mem, y.code, y.bytes) { RightRead(data = λ data a b la at may here => h.data(y, a, b, la, held, data, at, may, here), code = λ code a b la c at is here => h.code(y, a, b, la, c, held, code, at, is, here)) }
 
-    theorem of_reads({ own: Rights }, { f: Frames }, { mem: Bytewise }, x: ReadAhead, marks: (z: ByteUpdate, la: Linear) → Member<_>(z, x.marked) → Rights::Owned(own, la) → Frames::place(f, la) == z.addr → Empty, reads: (y: EarlyRead) → Member<_>(y, x.reads) → RightRead(own, f, mem, y.code, y.bytes)): EarlyRight(own, f, mem, x) { EarlyRight(marks = marks, data = |y, a, b, la, held, data, at, may, here| (reads(y, held)).data(data, a, b, la, at, may, here), code = |y, a, b, la, c, held, code, at, is, here| (reads(y, held)).code(code, a, b, la, c, at, is, here)) }
+    theorem of_reads({ own: Rights }, { f: Frames }, { mem: Bytewise }, x: ReadAhead, marks: (z: ByteUpdate, la: Linear) → Member<_>(z, x.marked) → own.Owned(la) → f.place(la) = z.addr → Empty, reads: (y: EarlyRead) → Member<_>(y, x.reads) → RightRead(own, f, mem, y.code, y.bytes)): EarlyRight(own, f, mem, x) { EarlyRight(marks = marks, data = λ y a b la held data at may here => (reads(y, held)).data(data, a, b, la, at, may, here), code = λ y a b la c held code at is here => (reads(y, held)).code(code, a, b, la, c, at, is, here)) }
 
     // Watching an entry reads nothing for the thread.
-    theorem seen({ own: Rights }, { f: Frames }, { mem: Bytewise }, a: PAddr, e: PageEntry, old: Option<ReadAhead>, h: (x: ReadAhead) → old == Some(x) → EarlyRight(own, f, mem, x)): EarlyRight(own, f, mem, ReadAhead::see(a, e, old)) {
-        have fresh: EarlyRight(own, f, mem, ReadAhead(entry = a, first = e, last = e, marked = Nil, reads = Nil)) = of_reads(ReadAhead(entry = a, first = e, last = e, marked = Nil, reads = Nil), |z, la, held| Member::none(held), |y, held| Member::none(held));
-        match old generalizing (h) {
+    theorem seen({ own: Rights }, { f: Frames }, { mem: Bytewise }, a: PAddr, e: PageEntry, old: Option<ReadAhead>, h: (x: ReadAhead) → old = Some(x) → EarlyRight(own, f, mem, x)): EarlyRight(own, f, mem, ReadAhead::see(a, e, old)) {
+        have fresh: EarlyRight(own, f, mem, ReadAhead(entry = a, first = e, last = e, marked = [], reads = [])) := of_reads(ReadAhead(entry = a, first = e, last = e, marked = [], reads = []), λ z la held => Member::none(held), λ y held => Member::none(held));
+        match old {
             None => fresh,
             Some(x) => {
                 have by_test: (b: Bool) → EarlyRight(own, f, mem, match (match b {
@@ -111,9 +112,9 @@ namespace EarlyRight {
                     false => None
                 }) {
                     Some(x) => x with { last = e },
-                    None => ReadAhead(entry = a, first = e, last = e, marked = Nil, reads = Nil)
-                }) = |b| match b {
-                    true => of_reads(x with { last = e }, (h(x, Refl())).marks, |y, held| read(h(x, Refl()), y, held)),
+                    None => ReadAhead(entry = a, first = e, last = e, marked = [], reads = [])
+                }) := λ b => match b {
+                    true => of_reads(x with { last = e }, (h(x, Refl())).marks, λ y held => read(h(x, Refl()), y, held)),
                     false => fresh
                 };
                 by_test(beq(x.entry, a))
@@ -122,27 +123,27 @@ namespace EarlyRight {
     }
 
     // The bytes that a mark changes are in the entry.
-    theorem mark_place(a: PAddr, old, new: PageEntry, z: ByteUpdate, held: Member<_>(z, Loc::change(List::range'(a, 8), old, new))): Pair<Le(a, z.addr), Lt(z.addr, a + 8)> { Bytes::in_run(a, bytesOf(new), eq_subst_r(|bs: Bytes| Member<_>((z.addr, z.new), bs), mark_bytes(a, old, new), Member::map(|c: ByteUpdate| (c.addr, c.new), Loc::change(List::range'(a, 8), old, new), held))) }
+    theorem mark_place(a: PAddr, old, new: PageEntry, z: ByteUpdate, held: Member<_>(z, Loc::change(List::range'(a, 8), old, new))): Le(a, z.addr) × Lt(z.addr, a + 8) { Bytes::in_run(a, bytesOf(new), eq_subst_r(λ(bs: Bytes) => Member<_>((z.addr, z.new), bs), mark_bytes(a, old, new), Member::map(λ(c: ByteUpdate) => (c.addr, c.new), Loc::change(List::range'(a, 8), old, new), held))) }
 
     // Changes away from the thread's bytes may be added to the marks.
-    theorem marked_more({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), changes: List<ByteUpdate>, away: (z: ByteUpdate, la: Linear) → Member<_>(z, changes) → Rights::Owned(own, la) → Frames::place(f, la) == z.addr → Empty): EarlyRight(own, f, mem, x with { marked = append(List::filter(|y| bne(y.new, y.old), changes), x.marked) }) {
-        of_reads(x with { marked = append(List::filter(|y| bne(y.new, y.old), changes), x.marked) }, |z, la, held, owned, at| match Member::split(List::filter(|y: ByteUpdate| bne(y.new, y.old), changes), x.marked, held) {
+    theorem marked_more({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), changes: List<ByteUpdate>, away: (z: ByteUpdate, la: Linear) → Member<_>(z, changes) → own.Owned(la) → f.place(la) = z.addr → Empty): EarlyRight(own, f, mem, x with { marked = List::filter(λ y => bne(y.new, y.old), changes) ++ x.marked }) {
+        of_reads(x with { marked = List::filter(λ y => bne(y.new, y.old), changes) ++ x.marked }, λ z la held owned at => match Member::split(List::filter(λ(y: ByteUpdate) => bne(y.new, y.old), changes), x.marked, held) {
             Inr(was) => h.marks(z, la, was, owned, at),
-            Inl(new') => away(z, la, Member::of_filter(|y: ByteUpdate| bne(y.new, y.old), changes, new').fst, owned, at)
-        }, |y, held| read(h, y, held))
+            Inl(new') => away(z, la, Member::of_filter(λ(y: ByteUpdate) => bne(y.new, y.old), changes, new').fst, owned, at)
+        }, λ y held => read(h, y, held))
     }
 
     // The bytes of an entry of the tables aren't the thread's.
-    theorem mark_away({ own: Rights }, { f: Frames }, { t: Tables }, placed: Placed(own, f, t), a: PAddr, old, new: PageEntry, there: Tables::Holds(t, a), z: ByteUpdate, la: Linear, held: Member<_>(z, Loc::change(List::range'(a, 8), old, new)), owned: Rights::Owned(own, la), at: Frames::place(f, la) == z.addr): Empty {
-        let place = mark_place(a, old, new, z, held);
-        placed.outside(la, a, owned, there, eq_subst_l(|p: PAddr| Le(a, p), at, place.fst), eq_subst_l(|p: PAddr| Lt(p, a + 8), at, place.snd))
+    theorem mark_away({ own: Rights }, { f: Frames }, { t: Tables }, placed: Placed(own, f, t), a: PAddr, old, new: PageEntry, there: t.Holds(a), z: ByteUpdate, la: Linear, held: Member<_>(z, Loc::change(List::range'(a, 8), old, new)), owned: own.Owned(la), at: f.place(la) = z.addr): Empty {
+        let place := mark_place(a, old, new, z, held);
+        placed.outside(la, a, owned, there, eq_subst_l(λ(p: PAddr) => Le(a, p), at, place.fst), eq_subst_l(λ(p: PAddr) => Lt(p, a + 8), at, place.snd))
     }
 
     // Flags that a walk sets aren't in the thread's bytes.
-    theorem noted({ own: Rights }, { f: Frames }, { t: Tables }, { mem: Bytewise }, { x: ReadAhead }, { e: MemEvent }, placed: Placed(own, f, t), h: EarlyRight(own, f, mem, x), walk: WalkEvent(t, e)): EarlyRight(own, f, mem, ReadAhead::note(x, e)) {
+    theorem noted({ own: Rights }, { f: Frames }, { t: Tables }, { mem: Bytewise }, { x: ReadAhead }, { e: MemEvent }, placed: Placed(own, f, t), h: EarlyRight(own, f, mem, x), walk: WalkEvent(t, e)): EarlyRight(own, f, mem, x.note(e)) {
         match walk {
-            reads(faults, a, y, entry, here, event) => eq_subst_l(|e: MemEvent| EarlyRight(own, f, mem, ReadAhead::note(x, e)), event, h),
-            marks(a, old, new, entry, here, event, flags) => eq_subst_l(|e: MemEvent| EarlyRight(own, f, mem, ReadAhead::note(x, e)), event, marked_more(h, Loc::change(List::range'(a, 8), old, new), mark_away(placed, a, old, new, (entry, here))))
+            reads(faults, a, y, entry, here, event) => eq_subst_l(λ(e: MemEvent) => EarlyRight(own, f, mem, x.note(e)), event, h),
+            marks(a, old, new, entry, here, event, flags) => eq_subst_l(λ(e: MemEvent) => EarlyRight(own, f, mem, x.note(e)), event, marked_more(h, Loc::change(List::range'(a, 8), old, new), mark_away(placed, a, old, new, (entry, here))))
         }
     }
 }

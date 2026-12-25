@@ -204,9 +204,9 @@ namespace Map5 {
             DecodeM::pure(Instr::simdConvert(SimdConvert::toGprSaturated(SsePrecision::double, Sign::signed, (<- DecodeM::opSize32or64), (<- Field::regGpr), (<- Field::floatScalar(Field::sae)))))
         }), Line::vector(MandatoryPrefix::p66, 0x056E, [Line::evex128([Feature::avx512fp16], WBit::wig, TupleType::bytes(2))], { // VMOVW
             DecodeM::pure(Instr::simdMove(SimdMove::movFromInt((<- Field::encoding), Size16Up::b16, (<- Field::vecReg), (<- Field::gprMem))))
-        }), Line::given([When::register], Line::vector(MandatoryPrefix::pF3, 0x056E, [Line::needing(When::avx10v2, Line::evex128(Nil, WBit::w0, TupleType::bytes(2)))], { // VMOVW
+        }), Line::given([When::register], Line::vector(MandatoryPrefix::pF3, 0x056E, [Line::needing(When::avx10v2, Line::evex128([], WBit::w0, TupleType::bytes(2)))], { // VMOVW
             DecodeM::pure(Instr::simdMove(SimdMove::movLowest((<- Field::encoding), Size16Up::b16, (<- Field::vecReg), (<- Field::vecRm))))
-        })), Line::given([When::memory], Line::vector(MandatoryPrefix::pF3, 0x056E, [Line::needing(When::avx10v2, Line::evex128(Nil, WBit::w0, TupleType::bytes(2)))], { // VMOVW
+        })), Line::given([When::memory], Line::vector(MandatoryPrefix::pF3, 0x056E, [Line::needing(When::avx10v2, Line::evex128([], WBit::w0, TupleType::bytes(2)))], { // VMOVW
             DecodeM::pure(Instr::simdMove(SimdMove::movFromInt((<- Field::encoding), Size16Up::b16, (<- Field::vecReg), (<- Field::gprMem))))
         })), Line::given([When::only64], Line::vector(MandatoryPrefix::pF3, 0x056F, [Line::evex([Feature::avx10, Feature::movrs], WBit::w0, TupleType::fullMem)], { // VMOVRSD
             DecodeM::pure(Instr::simdMove(SimdMove::vmovrs(Size::b32, (<- DecodeM::length), (<- Field::masking), (<- Field::vecReg), (<- DecodeM::mem))))
@@ -262,9 +262,9 @@ namespace Map5 {
             DecodeM::pure(Instr::simdConvert(SimdConvert::packed(Conversion::fromInt(Sign::unsigned, Size16Up::b16, IeeePrecision::half), (<- Field::unary(Field::floatSource(Field::er))))))
         }), Line::vector(MandatoryPrefix::p66, 0x057E, [Line::evex128([Feature::avx512fp16], WBit::wig, TupleType::bytes(2))], { // VMOVW
             DecodeM::pure(Instr::simdMove(SimdMove::movToInt((<- Field::encoding), Size16Up::b16, (<- Field::gprMem), (<- Field::vecReg))))
-        }), Line::given([When::register], Line::vector(MandatoryPrefix::pF3, 0x057E, [Line::needing(When::avx10v2, Line::evex128(Nil, WBit::w0, TupleType::bytes(2)))], { // VMOVW
+        }), Line::given([When::register], Line::vector(MandatoryPrefix::pF3, 0x057E, [Line::needing(When::avx10v2, Line::evex128([], WBit::w0, TupleType::bytes(2)))], { // VMOVW
             DecodeM::pure(Instr::simdMove(SimdMove::movLowest((<- Field::encoding), Size16Up::b16, (<- Field::vecRm), (<- Field::vecReg))))
-        })), Line::given([When::memory], Line::vector(MandatoryPrefix::pF3, 0x057E, [Line::needing(When::avx10v2, Line::evex128(Nil, WBit::w0, TupleType::bytes(2)))], { // VMOVW
+        })), Line::given([When::memory], Line::vector(MandatoryPrefix::pF3, 0x057E, [Line::needing(When::avx10v2, Line::evex128([], WBit::w0, TupleType::bytes(2)))], { // VMOVW
             DecodeM::pure(Instr::simdMove(SimdMove::movToInt((<- Field::encoding), Size16Up::b16, (<- Field::gprMem), (<- Field::vecReg))))
         }))]
     }
@@ -281,5 +281,5 @@ namespace Map5 {
         }))]
     }
 
-    fn map5Lines → List<Line> { append(row051x, append(row052x, append(row055x, append(row056x, append(row057x, row05Fx))))) }
+    fn map5Lines → List<Line> { row051x ++ row052x ++ row055x ++ row056x ++ row057x ++ row05Fx }
 }

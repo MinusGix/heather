@@ -10,22 +10,23 @@ import x86::Thread::Arith;
 import x86::Thread::Bytes;
 import x86::Thread::Pieces;
 import x86::Thread::Tree;
+import x86::Init::Basic::{ List::map };
 
 namespace Bytewise {
     // Byte `j` of a word is the byte at its place.
-    theorem word_lane(m: Bytewise, w, n: Nat, la: Linear, wide: w == 8 * n, j: Nat, h: Lt(j, n)): Bits::lane(word(m, w, n, la), 8, j) == m(la + bv(j, 64)) {
-        BitVec::ext_bit_at(8, _, _, |b, g| {
-            have fits: Lt(8 * j + b, w) = eq_subst_r(|x: Nat| Lt(8 * j + b, x), wide, byte_before(j, n, b, h, g));
-            Bits::lane_bit(word(m, w, n, la), j, b, g).trans(Bits::ofBytes_bit(w, List::map(m, Linear::span(la, n)), j, b, g, fits).trans(map_eq(|x: Byte| Bits::bit(x, b), _, _, Linear::span_get(m, bv(0, 8), la, n, j, h))))
+    theorem word_lane(m: Bytewise, w, n: ℕ, la: Linear, wide: w = 8 * n, j: ℕ, h: Lt(j, n)): m.word(w, n, la).lane(8, j) = m(la + bv(j, 64)) {
+        BitVec::ext_bit_at(8, _, _, λ b g => {
+            have fits: Lt(8 * j + b, w) := eq_subst_r(λ(x: ℕ) => Lt(8 * j + b, x), wide, byte_before(j, n, b, h, g));
+            Bits::lane_bit(m.word(w, n, la), j, b, g).trans(Bits::ofBytes_bit(w, List::map(m, la.span(n)), j, b, g, fits).trans(map_eq(λ(x: Byte) => x.bit(b), _, _, Linear::span_get(m, bv(0, 8), la, n, j, h))))
         })
     }
 
     // Storing back what was there changes nothing.
-    theorem write_back(m: Bytewise, w, n: Nat, la: Linear, wide: w == 8 * n, a: Linear): write(m, n, la, word(m, w, n, la))(a) == m(a) {
-        let d = Bits::toNat(a - la);
-        have by_place: (b: Bool) → blt(d, n) == b → (if b { Bits::lane(word(m, w, n, la), 8, d) } else { m(a) }) == m(a) = |b| match b {
-            true => |e| word_lane(m, w, n, la, wide, d, le_of_leb(Succ(d), n, e)).trans(map_eq(m, _, _, Linear::reach(la, a))),
-            false => |_| Refl()
+    theorem write_back(m: Bytewise, w, n: ℕ, la: Linear, wide: w = 8 * n, a: Linear): write(m, n, la, word(m, w, n, la))(a) = m(a) {
+        let d := Bits::toNat(a - la);
+        have by_place: (b: Bool) → blt(d, n) = b → (if b { Bits::lane(word(m, w, n, la), 8, d) } else { m(a) }) = m(a) := λ b => match b {
+            true => λ e => word_lane(m, w, n, la, wide, d, le_of_leb(Succ(d), n, e)).trans(map_eq(m, _, _, Linear::reach(la, a))),
+            false => λ _ => Refl()
         };
         by_place(blt(d, n), Refl())
     }

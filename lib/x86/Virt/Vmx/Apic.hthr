@@ -28,139 +28,141 @@ import x86::Std::Nat;
 import x86::Virt::ControlMemory;
 import x86::Virt::VirtualApic;
 import x86::Virt::Vmx::Exit;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 namespace VmxGuest {
     // RVI and SVI: the highest virtual interrupts requested and in service.
-    fn rvi(g: VmxGuest) → Bits(8) { Bits::slice(Vmcs::get(g.vmcs, Vmcs::guestInterruptStatus), 0, 8) }
+    fn rvi(g: VmxGuest) → Bits(8) { g.vmcs.get(Vmcs::guestInterruptStatus).slice(0, 8) }
 
-    fn svi(g: VmxGuest) → Bits(8) { Bits::slice(Vmcs::get(g.vmcs, Vmcs::guestInterruptStatus), 8, 8) }
+    fn svi(g: VmxGuest) → Bits(8) { g.vmcs.get(Vmcs::guestInterruptStatus).slice(8, 8) }
 
-    fn withStatus(g: VmxGuest, rvi, svi: Bits(8)) → VmxGuest { g with { vmcs = Vmcs::set(g.vmcs, Vmcs::guestInterruptStatus, Bits::zext(64, BitVec::append(svi, rvi))) } }
+    fn withStatus(g: VmxGuest, rvi, svi: Bits(8)) → VmxGuest { g with { vmcs = g.vmcs.set(Vmcs::guestInterruptStatus, Bits::zext(64, svi.append(rvi))) } }
 
     // An exit is due after the instruction.
-    fn owing(g: VmxGuest, code, info: Nat) → VmxGuest { g with { trapExit = Some(VmxExit::qualified(code, Bits::ofNat(64, info))) } }
+    fn owing(g: VmxGuest, code, info: ℕ) → VmxGuest { g with { trapExit = Some(VmxExit::qualified(code, Bits::ofNat(64, info))) } }
 
     // Besides TPR and PPR, the registers that software must leave alone while the guest runs.
     // SDM 3C 32.1.1.
-    fn ownedRegisters(g: VmxGuest) → List<Nat> {
-        let sets: List<Nat> = List::flatMap(|first| List::map(|x| first + (16 * x), List::range(8)), [VirtualApic::isr, VirtualApic::irr]);
-        append(if VmxGuest::delivers(g) { Cons(VirtualApic::eoi, sets) } else { Nil }, if VmxGuest::delivers(g) || Vmcs::has(g.vmcs, VmxControl::ipiVirtualization) { [VirtualApic::icrLow, VirtualApic::icrHigh] } else { Nil })
+    fn ownedRegisters(g: VmxGuest) → List<ℕ> {
+        let sets: List<ℕ> := List::flatMap(λ first => List::map(λ x => first + (16 * x), List::range(8)), [VirtualApic::isr, VirtualApic::irr]);
+        (if g.delivers() { [VirtualApic::eoi, ..sets] } else { [] }) ++ (if g.delivers() || g.vmcs.has(VmxControl::ipiVirtualization) { [VirtualApic::icrLow, VirtualApic::icrHigh] } else { [] })
     }
 
     fn leaseApic(g: VmxGuest) → Sem(Unit) {
-        <- Virt::lease(VmxGuest::apic(g) + (<- Sem::anyOf(VirtualApic::tpr, ownedRegisters(g))), 4);
-        Sem::when(VmxGuest::delivers(g), { if (<- Sem::shows(Choice::virtualPprInPage)) { Virt::occupy(VmxGuest::apic(g) + VirtualApic::ppr, 4) } else { Virt::lease(VmxGuest::apic(g) + VirtualApic::ppr, 4) } })
+        <- Virt::lease(g.apic() + (<- Sem::anyOf(VirtualApic::tpr, g.ownedRegisters())), 4);
+        Sem::when(g.delivers(), { if (<- Sem::shows(Choice::virtualPprInPage)) { Virt::occupy(g.apic() + VirtualApic::ppr, 4) } else { Virt::lease(g.apic() + VirtualApic::ppr, 4) } })
     }
 
     // The processor's own change to the page.
     fn changingApic(g: VmxGuest, m: Sem(VmxGuest)) → Sem(VmxGuest) {
         <- Virt::checkLeases;
-        <- Virt::release([VmxGuest::apic(g)]);
+        <- Virt::release([g.apic()]);
         let next <- m;
-        <- leaseApic(g);
+        <- g.leaseApic();
         Sem::pure(next)
     }
 
-    fn highest(g: VmxGuest, first: Nat) → Sem(Bits(8)) { Sem::pure(Option::getD(VectorSet::highest((<- VirtualApic::vectors(VmxGuest::apic(g), first))), bv(0, 8))) }
+    fn highest(g: VmxGuest, first: ℕ) → Sem(Bits(8)) { Sem::pure((<- g.apic().vectors(first)).highest().getD(bv(0, 8))) }
 
     fn virtualizePpr(g: VmxGuest) → Sem(VmxGuest) {
-        let task = Bits::zext(8, (<- VirtualApic::read(VmxGuest::apic(g), VirtualApic::tpr)));
-        Sem::pure(g with { priority = ApicMsr::processorPriority(task, Apic::priorityClass(svi(g))) })
+        let task := Bits::zext(8, (<- g.apic().read(VirtualApic::tpr)));
+        Sem::pure(g with { priority = ApicMsr::processorPriority(task, Apic::priorityClass(g.svi())) })
     }
 
     fn evaluate(g: VmxGuest) → VmxGuest {
-        let above = blt(Bits::field(g.priority, 4, 4), Bits::field(rvi(g), 4, 4));
-        g with { recognized = above && (! Vmcs::has(g.vmcs, VmxControl::interruptWindow)) }
+        let above := blt(g.priority.field(4, 4), g.rvi().field(4, 4));
+        g with { recognized = above && (! g.vmcs.has(VmxControl::interruptWindow)) }
     }
 
-    fn virtualizeTpr(g: VmxGuest) → Sem(VmxGuest) { if VmxGuest::delivers(g) { Sem::pure(evaluate((<- virtualizePpr(g)))) } else { if blt(Bits::field((<- VirtualApic::read(VmxGuest::apic(g), VirtualApic::tpr)), 4, 4), Bits::field(Vmcs::get(g.vmcs, Vmcs::tprThreshold), 0, 4)) { Sem::pure(owing(g, VmxExit::tprThreshold, 0)) } else { Sem::pure(g) } } }
+    fn virtualizeTpr(g: VmxGuest) → Sem(VmxGuest) { if g.delivers() { Sem::pure((<- g.virtualizePpr()).evaluate()) } else { if blt((<- g.apic().read(VirtualApic::tpr)).field(4, 4), g.vmcs.get(Vmcs::tprThreshold).field(0, 4)) { Sem::pure(g.owing(VmxExit::tprThreshold, 0)) } else { Sem::pure(g) } } }
 
     fn endService(g: VmxGuest) → Sem(VmxGuest) {
-        <- VirtualApic::assignOwned(VmxGuest::apic(g), VirtualApic::isr, svi(g), false);
-        virtualizePpr(withStatus(g, rvi(g), (<- highest(g, VirtualApic::isr))))
+        <- g.apic().assignOwned(VirtualApic::isr, g.svi(), false);
+        g.withStatus(g.rvi(), (<- g.highest(VirtualApic::isr))).virtualizePpr()
     }
 
     fn virtualizeEoi(g: VmxGuest) → Sem(VmxGuest) {
-        let vector = Bits::toNat(svi(g));
-        let next <- endService(g);
-        if Bits::bit(Vmcs::get(g.vmcs, Vmcs::eoiExitBitmaps + (2 * (vector / 64))), vector % 64) { Sem::pure(owing(next, VmxExit::virtualizedEoi, vector)) } else { Sem::pure(evaluate(next)) }
+        let vector := g.svi().toNat();
+        let next <- g.endService();
+        if g.vmcs.get(Vmcs::eoiExitBitmaps + (2 * (vector / 64))).bit(vector % 64) { Sem::pure(next.owing(VmxExit::virtualizedEoi, vector)) } else { Sem::pure(next.evaluate()) }
     }
 
-    fn request(g: VmxGuest, vector: Bits(8)) → VmxGuest { if Bits::ult(rvi(g), vector) { withStatus(g, vector, svi(g)) } else { g } }
+    fn request(g: VmxGuest, vector: Bits(8)) → VmxGuest { if g.rvi().ult(vector) { g.withStatus(vector, g.svi()) } else { g } }
 
     fn virtualizeSelfIpi(g: VmxGuest, vector: Bits(8)) → Sem(VmxGuest) {
-        <- VirtualApic::assignOwned(VmxGuest::apic(g), VirtualApic::irr, vector, true);
-        Sem::pure(evaluate(request(g, vector)))
+        <- g.apic().assignOwned(VirtualApic::irr, vector, true);
+        Sem::pure(g.request(vector).evaluate())
     }
 
     // After its 256 requests, a descriptor is laid out like that for user interrupts.
-    fn post(descriptor: PAddr, vector: Nat) → Sem(Unit) {
-        <- Sem::void(Virt::updatePhysical(descriptor + (8 * (vector / 64)), |x: Bits(64)| Bits::setBit(x, vector % 64, true)));
-        let idle: Bits(64) → Bool = |x| Upid::wantsNotification(Bits::zext(128, x));
-        let old <- Virt::updatePhysical(descriptor + 32, |x| x | Bits::ofBool(64, idle(x)));
+    fn post(descriptor: PAddr, vector: ℕ) → Sem(Unit) {
+        <- Virt::updatePhysical(descriptor + (8 * (vector / 64)), λ(x: Bits(64)) => x.setBit(vector % 64, true)).void();
+        let idle: Bits(64) → Bool := λ x => Upid::wantsNotification(Bits::zext(128, x));
+        let old <- Virt::updatePhysical(descriptor + 32, λ x => x | Bits::ofBool(64, idle(x)));
         Sem::when(idle(old), Upid::notify(Bits::zext(128, old)))
     }
 
     // A valid entry that sets any of bits 1 to 5 is not modelled: SDM 3C 32.1.6.2 gives an exit, but
     // chips need not. The request `waits` for older stores or not.
-    fn virtualizeIpi(g: VmxGuest, waits: Bool, vector: Bits(8), target: Nat) → Sem(VmxGuest) {
-        let refused = owing(g, VmxExit::apicWrite, VirtualApic::icrLow);
-        if (! Apic::legalVector(vector)) || blt(Bits::toNat(Vmcs::get(g.vmcs, Vmcs::lastPidPointer)), target) { Sem::pure(refused) } else {
-            let entry <- Virt::loadPhysical(64, Bits::toNat(Vmcs::get(g.vmcs, Vmcs::pidPointerTable)) + (8 * target));
-            <- Virt::misusedIf(Bits::bit(entry, 0) && bne(Bits::field(entry, 1, 5), 0));
-            if ! CpuModel::aligned((<- Sem::cpu), 6, entry ⊕ bv(1, 64)) { Sem::pure(refused) } else {
+    fn virtualizeIpi(g: VmxGuest, waits: Bool, vector: Bits(8), target: ℕ) → Sem(VmxGuest) {
+        let refused := g.owing(VmxExit::apicWrite, VirtualApic::icrLow);
+        if (! Apic::legalVector(vector)) || blt(g.vmcs.get(Vmcs::lastPidPointer).toNat(), target) { Sem::pure(refused) } else {
+            let entry <- Virt::loadPhysical(64, g.vmcs.get(Vmcs::pidPointerTable).toNat() + (8 * target));
+            <- Virt::misusedIf(entry.bit(0) && bne(entry.field(1, 5), 0));
+            if ! (<- Sem::cpu).aligned(6, entry ⊕ bv(1, 64)) { Sem::pure(refused) } else {
                 <- Sem::when(waits, Access::fence(Fence::drain));
-                <- post(Bits::toNat(entry) - 1, Bits::toNat(vector));
+                <- post(entry.toNat() - 1, vector.toNat());
                 Sem::pure(g)
             }
         }
     }
 
     // Only a fixed, edge-triggered command with a physical destination is sent on.
-    fn sendToOther(g: VmxGuest, waits: Bool, low: Bits(32), target: Nat) → Sem(VmxGuest) { if Vmcs::has(g.vmcs, VmxControl::ipiVirtualization) && beq(low & (BitVec::complement(bv(0x40FF, 32))), bv(0, 32)) { virtualizeIpi(g, waits, Bits::slice(low, 0, 8), target) } else { Sem::pure(owing(g, VmxExit::apicWrite, VirtualApic::icrLow)) } }
+    fn sendToOther(g: VmxGuest, waits: Bool, low: Bits(32), target: ℕ) → Sem(VmxGuest) { if g.vmcs.has(VmxControl::ipiVirtualization) && beq(low & (bv(0x40FF, 32).complement()), bv(0, 32)) { g.virtualizeIpi(waits, low.slice(0, 8), target) } else { Sem::pure(g.owing(VmxExit::apicWrite, VirtualApic::icrLow)) } }
 
     // Like a write to the real register, a command to others comes after older stores. The table may
     // be read before non-temporal ones.
     fn sendIcr(g: VmxGuest) → Sem(VmxGuest) {
-        let low <- VirtualApic::read(VmxGuest::apic(g), VirtualApic::icrLow);
-        if VmxGuest::delivers(g) && beq(low & (BitVec::complement(bv(0x48FF, 32))), bv(0x40000, 32)) && bne(Bits::field(low, 4, 4), 0) { virtualizeSelfIpi(g, Bits::slice(low, 0, 8)) } else {
-            <- Sem::when(Vmcs::has(g.vmcs, VmxControl::ipiVirtualization), VirtualApic::awaitWrite(VmxGuest::apic(g), VirtualApic::icrLow));
-            sendToOther(g, true, low, Bits::field((<- VirtualApic::read(VmxGuest::apic(g), VirtualApic::icrHigh)), 24, 8))
+        let low <- g.apic().read(VirtualApic::icrLow);
+        if g.delivers() && beq(low & (bv(0x48FF, 32).complement()), bv(0x40000, 32)) && bne(low.field(4, 4), 0) { g.virtualizeSelfIpi(low.slice(0, 8)) } else {
+            <- Sem::when(g.vmcs.has(VmxControl::ipiVirtualization), g.apic().awaitWrite(VirtualApic::icrLow));
+            g.sendToOther(true, low, (<- g.apic().read(VirtualApic::icrHigh)).field(24, 8))
         }
     }
 
-    fn keepBits(g: VmxGuest, register: Nat, bits: Bits(32)) → Sem(Unit) { VirtualApic::write(VmxGuest::apic(g), register, (<- VirtualApic::read(VmxGuest::apic(g), register)) & bits) }
+    fn keepBits(g: VmxGuest, register: ℕ, bits: Bits(32)) → Sem(Unit) { g.apic().write(register, (<- g.apic().read(register)) & bits) }
 
     // The effect of a write through the APIC-access page.
-    fn emulateWrite(g: VmxGuest, offset: Nat) → Sem(VmxGuest) {
+    fn emulateWrite(g: VmxGuest, offset: ℕ) → Sem(VmxGuest) {
         if beq(offset, VirtualApic::tpr) {
-            <- keepBits(g, VirtualApic::tpr, bv(0xFF, 32));
-            virtualizeTpr(g)
-        } else if beq(offset, VirtualApic::eoi) && VmxGuest::delivers(g) {
-            <- VirtualApic::write(VmxGuest::apic(g), VirtualApic::eoi, bv(0, 32));
-            virtualizeEoi(g)
-        } else if beq(offset, VirtualApic::icrLow) { sendIcr(g) } else if beq(offset / 4, VirtualApic::icrHigh / 4) {
-            <- keepBits(g, VirtualApic::icrHigh, bv(0xFF000000, 32));
+            <- g.keepBits(VirtualApic::tpr, bv(0xFF, 32));
+            g.virtualizeTpr()
+        } else if beq(offset, VirtualApic::eoi) && g.delivers() {
+            <- g.apic().write(VirtualApic::eoi, bv(0, 32));
+            g.virtualizeEoi()
+        } else if beq(offset, VirtualApic::icrLow) { g.sendIcr() } else if beq(offset / 4, VirtualApic::icrHigh / 4) {
+            <- g.keepBits(VirtualApic::icrHigh, bv(0xFF000000, 32));
             Sem::pure(g)
-        } else { Sem::pure(owing(g, VmxExit::apicWrite, offset)) }
+        } else { Sem::pure(g.owing(VmxExit::apicWrite, offset)) }
     }
 
     // The request may be cleared first, though SDM 3C 32.2.2 has it last.
     fn takeRequested(g: VmxGuest) → Sem(VmxGuest) {
-        <- Sem::void(Sem::par(VirtualApic::assignOwned(VmxGuest::apic(g), VirtualApic::irr, rvi(g), false), VirtualApic::assignOwned(VmxGuest::apic(g), VirtualApic::isr, rvi(g), true)));
-        Sem::pure(withStatus(g, (<- highest(g, VirtualApic::irr)), rvi(g)) with { recognized = false, priority = BitVec::append(Apic::priorityClass(rvi(g)), bv(0, 4)) })
+        <- g.apic().assignOwned(VirtualApic::irr, g.rvi(), false).par(g.apic().assignOwned(VirtualApic::isr, g.rvi(), true)).void();
+        Sem::pure(g.withStatus((<- g.highest(VirtualApic::irr)), g.rvi()) with { recognized = false, priority = Apic::priorityClass(g.rvi()).append(bv(0, 4)) })
     }
 
     // Requests are taken in groups of 32.
     fn takePosted(g: VmxGuest) → Sem(VmxGuest) {
-        let descriptor = Bits::toNat(Vmcs::get(g.vmcs, Vmcs::postedDescriptor));
-        <- Sem::void(Virt::updatePhysical(descriptor + 32, |x: Bits(64)| Bits::setBit(x, 0, false)));
+        let descriptor := g.vmcs.get(Vmcs::postedDescriptor).toNat();
+        <- Virt::updatePhysical(descriptor + 32, λ(x: Bits(64)) => x.setBit(0, false)).void();
         <- Registers::writeEoi;
-        let words <- Sem::parAll(List::map(|k| {
-            let x <- Virt::updatePhysical(descriptor + (4 * k), |_| bv(0, 32));
-            <- VirtualApic::write(VmxGuest::apic(g), VirtualApic::irr + (16 * k), (<- VirtualApic::read(VmxGuest::apic(g), VirtualApic::irr + (16 * k))) | x);
+        let words <- Sem::parAll(List::map(λ k => {
+            let x <- Virt::updatePhysical(descriptor + (4 * k), λ _ => bv(0, 32));
+            <- g.apic().write(VirtualApic::irr + (16 * k), (<- g.apic().read(VirtualApic::irr + (16 * k))) | x);
             Sem::pure(Bits::zext(256, x) << (32 * k))
         }, List::range(8)));
-        Sem::pure(evaluate(request(g, Option::getD(VectorSet::highest(List::foldl(|a, b| a | b, bv(0, 256), words)), bv(0, 8)))))
+        Sem::pure(g.request(VectorSet::highest(List::foldl(λ a b => a | b, bv(0, 256), words)).getD(bv(0, 8))).evaluate())
     }
 }

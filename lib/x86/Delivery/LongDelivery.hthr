@@ -27,31 +27,31 @@ import x86::Std::List;
 import x86::Std::Nat;
 
 namespace Delivery {
-    fn gateHalf(e: Interrupt, k: Nat) → Sem(Descriptor) {
-        let outside = Exception::generalProtection(Interrupt::faultCode(e, ErrorIndex::gate(Interrupt::vector(e))));
-        Sem::pure(Descriptor(bits = (<- SystemTable::read(TableRegister::table((<- Sem::regs).idtr), 64, (16 * Bits::toNat(Interrupt::vector(e))) + (8 * k), outside))))
+    fn gateHalf(e: Interrupt, k: ℕ) → Sem(Descriptor) {
+        let outside := Exception::generalProtection(e.faultCode(ErrorIndex::gate(e.vector())));
+        Sem::pure(Descriptor(bits = (<- (<- Sem::regs).idtr.table().read(64, (16 * e.vector().toNat()) + (8 * k), outside))))
     }
 
     // The first half may be checked before the second is read.
-    fn readGate(e: Interrupt) → Sem(Pair<Descriptor, Descriptor>) { Order::inTurn(Choice::systemChecksReorder, { Delivery::admitGate(e, Interrupt::faultCode(e, ErrorIndex::gate(Interrupt::vector(e))), (<- gateHalf(e, 0))) }, gateHalf(e, 1)) }
+    fn readGate(e: Interrupt) → Sem(Descriptor × Descriptor) { Order::inTurn(Choice::systemChecksReorder, { Delivery::admitGate(e, e.faultCode(ErrorIndex::gate(e.vector())), (<- gateHalf(e, 0))) }, gateHalf(e, 1)) }
 
     fn handlerStack(e: Interrupt, gate: Gate, cpl: Bits(2)) → Sem(Bits(64)) {
         let r <- Sem::regs;
-        if bne(gate.stack, bv(0, 3)) { Tss::longModeStack(Tss::dedicatedSlot(gate.stack), Interrupt::setsExt(e)) } else if beq(cpl, r.cpl) { Sem::pure(Table::get(r.gpr, Gpr::rsp)) } else { Tss::longModeStack(Tss::levelSlot(cpl), Interrupt::setsExt(e)) }
+        if bne(gate.stack, bv(0, 3)) { Tss::longModeStack(Tss::dedicatedSlot(gate.stack), e.setsExt()) } else if beq(cpl, r.cpl) { Sem::pure(r.gpr.get(Gpr::rsp)) } else { Tss::longModeStack(Tss::levelSlot(cpl), e.setsExt()) }
     }
 
     // The table has eight 8-byte entries, indexed by the number of the dedicated stack.
     fn handlerShadow(gate: Gate) → Sem(Option<Bits(64)>) {
         let r <- Sem::regs;
-        let entry: SystemTable = SystemTable(base = r.cet.isstAddr + Bits::zext(64, BitVec::append(gate.stack, bv(0, 3))), limit = bv(7, 32));
-        if bne(gate.stack, bv(0, 3)) { Sem::pure(Some((<- SystemTable::read(entry, 64, 0, Exception::generalProtection(ErrorCode::zero))))) } else { Sem::pure(None) }
+        let entry: SystemTable := SystemTable(base = r.cet.isstAddr + Bits::zext(64, gate.stack.append(bv(0, 3))), limit = bv(7, 32));
+        if bne(gate.stack, bv(0, 3)) { Sem::pure(Some((<- entry.read(64, 0, Exception::generalProtection(ErrorCode::zero))))) } else { Sem::pure(None) }
     }
 
     // The manuals give different error codes. SDM 2A INT n, APM 3 INT.
     fn badStack(namesStack: Bool, e: Interrupt) → Sem(Unit) {
-        let ss = (<- Sem::regs).ss.selector;
-        let named = if (<- Sem::usually(Choice::errorCodeFree, namesStack)) { ErrorIndex::segment(ss) } else { ErrorIndex::none };
-        Sem::raise(Exception::stackFault(ErrorCode(index = named, external = Interrupt::setsExt(e) && (! (<- Sem::shows(Choice::badStackInternal))))))
+        let ss := (<- Sem::regs).ss.selector;
+        let named := if (<- Sem::usually(Choice::errorCodeFree, namesStack)) { ErrorIndex::segment(ss) } else { ErrorIndex::none };
+        Sem::raise(Exception::stackFault(ErrorCode(index = named, external = e.setsExt() && (! (<- Sem::shows(Choice::badStackInternal))))))
     }
 
     // The mode changes before the frame is built. A non-canonical target faults before the pushes
@@ -59,21 +59,21 @@ namespace Delivery {
     fn enterLong(e: Interrupt) → Sem(Unit) {
         let r <- Sem::regs;
         let pair <- readGate(e);
-        let cs <- SegmentLoad::loadSegment(Descriptor::gateSelector(pair.fst), Interrupt::setsExt(e), |d| beq(Segment::codeSize(d), CodeSize::code64) && Bits::ule(d.dpl, r.cpl), Exception::segmentNotPresent);
-        let targetFault = Exception::generalProtection(Interrupt::faultCode(e, ErrorIndex::none));
-        let cpl = Segment::handlerLevel(cs, r.cpl);
+        let cs <- SegmentLoad::loadSegment(pair.fst.gateSelector(), e.setsExt(), λ d => beq(d.codeSize(), CodeSize::code64) && d.dpl.ule(r.cpl), Exception::segmentNotPresent);
+        let targetFault := Exception::generalProtection(e.faultCode(ErrorIndex::none));
+        let cpl := cs.handlerLevel(r.cpl);
         <- SegmentLoad::setCode(cs, r.cpl);
         let frame <- Delivery::savedFrame(e, r.cs.selector);
-        let words = append(List::ofOption((<- Delivery::errorCode(e))), ReturnFrame::words(frame));
+        let words := List::ofOption((<- Delivery::errorCode(e))) ++ frame.words();
         let sp <- handlerStack(e, Gate::ofEntry(r, pair.fst, pair.snd), cpl);
-        let gate = Gate::ofEntry(r, pair.fst, (<- Order::loadLate(pair.snd, gateHalf(e, 1))));
-        let badTarget = ! Segmentation::canonical(r, gate.target);
+        let gate := Gate::ofEntry(r, pair.fst, (<- Order::loadLate(pair.snd, gateHalf(e, 1))));
+        let badTarget := ! Segmentation::canonical(r, gate.target);
         // The handler's stack is aligned down to 16 bytes.
-        let top = (sp & (BitVec::complement(bv(15, 64)))) - Bits::ofNat(64, 8 * List::length(words));
-        let refused = badStack(bne(gate.stack, bv(0, 3)) && beq(cpl, r.cpl) && (<- Sem::quirk(Quirk::istFaultNamesSs)), e);
+        let top := (sp & (bv(15, 64).complement())) - Bits::ofNat(64, 8 * words.length());
+        let refused := badStack(bne(gate.stack, bv(0, 3)) && beq(cpl, r.cpl) && (<- Sem::quirk(Quirk::istFaultNamesSs)), e);
         <- Sem::whenShownIf(Choice::stackTopChecked, ! Segmentation::canonical(r, sp), refused);
         <- SegmentLoad::setCode(cs, cpl);
-        <- Delivery::saveFrames(e, ReturnFrame::interrupted(frame, r), Size::b64, handlerShadow(gate), Delivery::writeWords(Gate::framePrivilege(false, cpl), refused, top, words, Sem::raiseIf(badTarget, targetFault)));
+        <- Delivery::saveFrames(e, frame.interrupted(r), Size::b64, handlerShadow(gate), Delivery::writeWords(Gate::framePrivilege(false, cpl), refused, top, words, Sem::raiseIf(badTarget, targetFault)));
         <- Sem::when(bne(cpl, r.cpl), SegmentLoad::setSegment(Seg::ss, Segment::null(cpl)));
         <- Registers::setGpr(Gpr::rsp, top);
         Delivery::startHandler(gate)

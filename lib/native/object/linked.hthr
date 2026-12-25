@@ -20,15 +20,16 @@ import native::machine::place;
 import native::machine::encoded;
 import self::format;
 import self::write;
+import std::data::store::support::{ List::map };
 
 namespace Elf {
     // The bytes are in memory from `la` on, the thread may run them, and they are in the lower
     // half of the addresses, where Linux puts programs. The processor has what the compiler
     // writes code for, and the thread may use it.
     struct Loaded(own: Rights, la: Linear, code: List<u8>) {
-        offers: Native::Target::Offered(Native::Target::usual, own.features),
-        there: Rights::Holds(own, la, code),
-        low: BitVec::toNat(la) + len(code) < pow(2, 47)
+        offers: Native::Target::usual.Offered(own.features),
+        there: own.Holds(la, code),
+        low: BitVec::toNat(la) + code.len() < pow(2, 47)
     }
 
     // This is an assumption about the linker and the loader: they follow the format. Each
@@ -40,30 +41,30 @@ namespace Elf {
         object: Object,
         says: read(file) = Some(object),
         // Where section number `k` is.
-        place: Nat → Linear,
-        loaded: (k: Nat) → (s: Section) → numbered(object.sections, k) = Some(s) → s.use_ = Use::code → Loaded(own, place(k), s.content),
-        symbols: (y: Symbol) → Mem(y, object.symbols) → address(y.name) = BitVec::add(place(y.section), BitVec::ofNat(y.value))
+        place: ℕ → Linear,
+        loaded: (k: ℕ) → (s: Section) → numbered(object.sections, k) = Some(s) → s.use_ = Use::code → Loaded(own, place(k), s.content),
+        symbols: (y: Symbol) → Mem(y, object.symbols) → address(y.name) = place(y.section).add(BitVec::ofNat(y.value))
     }
 
-    theorem length_same(xs: List<u8>): List::length(xs) = len(xs) {
+    theorem length_same(xs: List<u8>): xs.length() = xs.len() {
         match xs {
-            Nil => Refl(),
-            Cons(_, _) with (ih) => map_eq(λ(n: Nat) => Succ(n), _, _, ih)
+            [] => Refl(),
+            [_, .._] with (ih) => map_eq(λ(n: ℕ) => Succ(n), _, _, ih)
         }
     }
 
-    theorem in_reach(a, m, n, k, top: Nat, h: a + k < top, g: k = m + n): a + m < top { by omega }
+    theorem in_reach(a, m, n, k, top: ℕ, h: a + k < top, g: k = m + n): a + m < top { by omega }
 
-    theorem after_reach(a, m, n, k, top: Nat, h: a + k < top, g: k = m + n): (a + m) + n < top { by omega }
+    theorem after_reach(a, m, n, k, top: ℕ, h: a + k < top, g: k = m + n): (a + m) + n < top { by omega }
 
-    theorem second_small(a, n, p, q: Nat, h: a + n < p, g: p <= q): n < q { by omega }
+    theorem second_small(a, n, p, q: ℕ, h: a + n < p, g: p <= q): n < q { by omega }
 
-    theorem place_number(la: Linear, n: Nat, h: BitVec::toNat(la) + n < pow(2, 47)): BitVec::toNat(BitVec::add(la, BitVec::ofNat(n))) = BitVec::toNat(la) + n { BitVec::toNat_add_mod(la, BitVec::ofNat(n)).trans(map_eq(λ(m: Nat) => mod(BitVec::toNat(la) + m, bv_limit(64)), _, _, BitVec::toNat_ofNat(64, n, second_small(_, _, _, _, h, le_of_leb(pow(2, 47), pow(2, 64), Refl())))).trans(mod_of_lt(_, _, lt_of_lt_of_le(_, _, _, h, le_of_leb(pow(2, 47), pow(2, 64), Refl()))))) }
+    theorem place_number(la: Linear, n: ℕ, h: BitVec::toNat(la) + n < pow(2, 47)): la.add(BitVec::ofNat(n)).toNat() = BitVec::toNat(la) + n { BitVec::toNat_add_mod(la, BitVec::ofNat(n)).trans(map_eq(λ(m: ℕ) => mod(BitVec::toNat(la) + m, bv_limit(64)), _, _, BitVec::toNat_ofNat(64, n, second_small(_, _, _, _, h, le_of_leb(pow(2, 47), pow(2, 64), Refl())))).trans(mod_of_lt(_, _, lt_of_lt_of_le(_, _, _, h, le_of_leb(pow(2, 47), pow(2, 64), Refl()))))) }
 
-    theorem loaded_parts(own: Rights, la: Linear, xs, ys: List<u8>, h: Loaded(own, la, append(xs, ys))): Pair<Loaded(own, la, xs), Loaded(own, BitVec::add(la, BitVec::ofNat(len(xs))), ys)> {
+    theorem loaded_parts(own: Rights, la: Linear, xs, ys: List<u8>, h: Loaded(own, la, xs ++ ys)): Loaded(own, la, xs) × Loaded(own, la.add(BitVec::ofNat(xs.len())), ys) {
         let two := Native::held_parts(own, xs, ys)(la, h.there);
-        have reach: BitVec::toNat(la) + len(xs) < pow(2, 47) := in_reach(_, _, _, _, _, h.low, len_append(xs, ys));
-        (Loaded::mk(h.offers, two.fst, reach), Loaded::mk(h.offers, eq_subst_r(λ(n: Nat) => Rights::Holds(own, BitVec::add(la, BitVec::ofNat(n)), ys), length_same(xs), two.snd), eq_subst_l(λ(n: Nat) => n + len(ys) < pow(2, 47), place_number(la, len(xs), reach), after_reach(_, _, _, _, _, h.low, len_append(xs, ys)))))
+        have reach: BitVec::toNat(la) + xs.len() < pow(2, 47) := in_reach(_, _, _, _, _, h.low, len_append(xs, ys));
+        (Loaded::mk(h.offers, two.fst, reach), Loaded::mk(h.offers, eq_subst_r(λ(n: ℕ) => own.Holds(la.add(BitVec::ofNat(n)), ys), length_same(xs), two.snd), eq_subst_l(λ(n: ℕ) => n + ys.len() < pow(2, 47), place_number(la, xs.len(), reach), after_reach(_, _, _, _, _, h.low, len_append(xs, ys)))))
     }
 
     // Where the code of a file that we write starts. Section 2 has it.
@@ -72,12 +73,12 @@ namespace Elf {
     // The code of a file is in memory from `base` on, and each function where the file says.
     struct CodeThere(own: Rights, address: List<u8> → Linear, base: Linear, code: List<u8>, fs: List<Named>) {
         there: Loaded(own, base, code),
-        at_: (f: Named) → Mem(f, fs) → address(f.name) = BitVec::add(base, BitVec::ofNat(f.start))
+        at_: (f: Named) → Mem(f, fs) → address(f.name) = base.add(BitVec::ofNat(f.start))
     }
 
     // **Whoever links and loads a file that we write finds the code in memory, and each
     // function in it at the address of its name.**
-    theorem code_there({ code: List<u8> }, { inside, fs: List<Named> }, { file: List<u8> }, written: object(code, inside, fs) = Some(file), { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address)): CodeThere(own, address, l.code, code, fs) {
+    theorem code_there({ code: List<u8> }, { inside, fs: List<Named> }, { file: List<u8> }, written: object(code, inside, fs) = Some(file), { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address)): CodeThere(own, address, l.code(), code, fs) {
         have is_: l.object = object_of(code, inside, fs) := Option::some_inj(_, _, Eq::trans(l.says, object_reads(code, inside, fs, file, written)));
         have there: Loaded(own, l.place(2), code) := l.loaded(2, Section::mk(b".text", Use::code, code), map_eq(λ(o: Object) => numbered(o.sections, 2), _, _, is_), Refl());
         CodeThere::mk(there, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ(o: Object) => Mem(symbol_of(f), o.symbols), is_, mem_map(f, fs, symbol_of, in_))))
@@ -86,45 +87,45 @@ namespace Elf {
     // ## The assumption can hold
     // Every file that we write can be linked and loaded at any place in the lower half with
     // enough room after it. So `Linked` contradicts nothing.
-    fn rights_at(la: Linear, code: List<u8>) → Rights { Rights::mk(λ _ => false, λ _ => false, λ a => nth(code, sub(BitVec::toNat(a), BitVec::toNat(la))), Native::Target::features(Native::Target::usual)) }
+    fn rights_at(la: Linear, code: List<u8>) → Rights { Rights::mk(λ _ => false, λ _ => false, λ a => code.get(sub(BitVec::toNat(a), BitVec::toNat(la))), Native::Target::usual.features()) }
 
-    theorem one_later(n, i: Nat): n + 1 + i = n + Succ(i) { by omega }
+    theorem one_later(n, i: ℕ): n + 1 + i = n + Succ(i) { by omega }
 
-    theorem plus_none(n: Nat): n + 0 = n { by omega }
+    theorem plus_none(n: ℕ): n + 0 = n { by omega }
 
-    theorem holds_from(own: Rights, la: Linear, ys: List<u8>): (n: Nat) → ((i: Nat) → i < len(ys) → own.code(BitVec::add(la, BitVec::ofNat(n + i))) = nth(ys, i)) → Rights::Holds(own, BitVec::add(la, BitVec::ofNat(n)), ys) {
+    theorem holds_from(own: Rights, la: Linear, ys: List<u8>): (n: ℕ) → (∀ i < ys.len(), own.code(la.add(BitVec::ofNat(n + i))) = ys.get(i)) → own.Holds(la.add(BitVec::ofNat(n)), ys) {
         match ys {
-            Nil => λ _ _ => (),
-            Cons(y, ys) with (ih) => λ n h => (eq_subst_l(λ(k: Nat) => own.code(BitVec::add(la, BitVec::ofNat(k))) = Some(y), plus_none(n), h(0, zero_below(len(ys)))), eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, ys), Linear::plus_plus(la, n, 1), ih(n + 1, λ i below => eq_subst_l(λ(k: Nat) => own.code(BitVec::add(la, BitVec::ofNat(k))) = nth(ys, i), one_later(n, i), h(Succ(i), up_below(i, len(ys), below))))))
+            [] => λ _ _ => (),
+            [y, ..ys] with (ih) => λ n h => (eq_subst_l(λ(k: ℕ) => own.code(la.add(BitVec::ofNat(k))) = Some(y), plus_none(n), h(0, zero_below(ys.len()))), eq_subst_l(λ(a: Linear) => own.Holds(a, ys), Linear::plus_plus(la, n, 1), ih(n + 1, λ i below => eq_subst_l(λ(k: ℕ) => own.code(la.add(BitVec::ofNat(k))) = ys.get(i), one_later(n, i), h(Succ(i), up_below(i, ys.len(), below))))))
         }
     }
 
-    theorem below_top(a, i, n, top: Nat, h: i < n, g: a + n < top): a + i < top { by omega }
+    theorem below_top(a, i, n, top: ℕ, h: i < n, g: a + n < top): a + i < top { by omega }
 
-    theorem only_past(a, i: Nat): sub(a + i, a) = i { map_eq(λ(n: Nat) => sub(n, a), _, _, add_comm(a, i)).trans(add_sub_cancel(i, a)) }
+    theorem only_past(a, i: ℕ): sub(a + i, a) = i { map_eq(λ(n: ℕ) => sub(n, a), _, _, add_comm(a, i)).trans(add_sub_cancel(i, a)) }
 
-    theorem loaded_at(la: Linear, code: List<u8>, room: BitVec::toNat(la) + len(code) < pow(2, 47)): Loaded(rights_at(la, code), la, code) { Loaded::mk(λ _ is_ => is_, eq_subst_r(λ(a: Linear) => Rights::Holds(rights_at(la, code), a, code), Linear::plus_zero(la), holds_from(rights_at(la, code), la, code)(0, λ i below => map_eq(λ(n: Nat) => nth(code, n), _, _, map_eq(λ(n: Nat) => sub(n, BitVec::toNat(la)), _, _, place_number(la, i, below_top(_, _, _, _, below, room))).trans(only_past(_, i))))), room) }
+    theorem loaded_at(la: Linear, code: List<u8>, room: BitVec::toNat(la) + code.len() < pow(2, 47)): Loaded(rights_at(la, code), la, code) { Loaded::mk(λ _ is_ => is_, eq_subst_r(λ(a: Linear) => rights_at(la, code).Holds(a, code), Linear::plus_zero(la), holds_from(rights_at(la, code), la, code)(0, λ i below => map_eq(λ(n: ℕ) => code.get(n), _, _, map_eq(λ(n: ℕ) => sub(n, BitVec::toNat(la)), _, _, place_number(la, i, below_top(_, _, _, _, below, room))).trans(only_past(_, i))))), room) }
 
     fn address_in(la: Linear, symbols: List<Symbol>) → List<u8> → Linear {
         match symbols {
-            Nil => λ _ => la,
-            Cons(y, _) with (rest) => λ name => if same_name(y.name)(name) { BitVec::add(la, BitVec::ofNat(y.value)) } else { rest(name) }
+            [] => λ _ => la,
+            [y, .._] with (rest) => λ name => if same_name(y.name)(name) { la.add(BitVec::ofNat(y.value)) } else { rest(name) }
         }
     }
 
     theorem same_name_self(name: List<u8>): same_name(name)(name) = true {
         match name {
-            Nil => Refl(),
-            Cons(x, _) with (ih) => cong_args(λ p q => p && q, same_self(BitVec::toNat(x)), ih)
+            [] => Refl(),
+            [x, .._] with (ih) => cong_args(λ p q => p && q, same_self(x.toNat()), ih)
         }
     }
 
-    theorem neither(a, b: Bool, h: (a || b) = false): Pair<a = false, b = false> { by ground(h) }
+    theorem neither(a, b: Bool, h: (a || b) = false): (a = false) × (b = false) { by ground(h) }
 
-    theorem not_among(name: List<u8>, ys: List<Symbol>): is_among(name, map(ys, λ y => y.name)) = false → (y: Symbol) → Mem(y, ys) → same_name(name)(y.name) = false {
+    theorem not_among(name: List<u8>, ys: List<Symbol>): is_among(name, ys.map(λ y => y.name)) = false → (y: Symbol) → Mem(y, ys) → same_name(name)(y.name) = false {
         match ys {
-            Nil => λ _ _ no => false_elim(no),
-            Cons(z, ys) with (ih) => λ h y in_ => match in_ {
+            [] => λ _ _ no => false_elim(no),
+            [z, ..ys] with (ih) => λ h y in_ => match in_ {
                 Inl(same_) => eq_subst_l(λ(y: Symbol) => same_name(name)(y.name) = false, same_, (neither(_, _, h)).fst),
                 Inr(later) => ih((neither(_, _, h)).snd, y, later)
             }
@@ -133,14 +134,14 @@ namespace Elf {
 
     theorem not_true(a: Bool, h: (! a) = true): a = false { by ground(h) }
 
-    theorem address_of(la: Linear, ys: List<Symbol>): all_differ(map(ys, λ y => y.name)) = true → (y: Symbol) → Mem(y, ys) → address_in(la, ys)(y.name) = BitVec::add(la, BitVec::ofNat(y.value)) {
+    theorem address_of(la: Linear, ys: List<Symbol>): all_differ(ys.map(λ y => y.name)) → (y: Symbol) → Mem(y, ys) → address_in(la, ys)(y.name) = la.add(BitVec::ofNat(y.value)) {
         match ys {
-            Nil => λ _ _ no => false_elim(no),
-            Cons(z, ys) with (ih) => λ h y in_ => {
+            [] => λ _ _ no => false_elim(no),
+            [z, ..ys] with (ih) => λ h y in_ => {
                 let t := both(_, _, h);
                 match in_ {
-                    Inl(same_) => eq_subst_l(λ(y: Symbol) => address_in(la, Cons(z, ys))(y.name) = BitVec::add(la, BitVec::ofNat(y.value)), same_, map_eq(λ(b: Bool) => if b { BitVec::add(la, BitVec::ofNat(z.value)) } else { address_in(la, ys)(z.name) }, _, _, same_name_self(z.name))),
-                    Inr(later) => map_eq(λ(b: Bool) => if b { BitVec::add(la, BitVec::ofNat(z.value)) } else { address_in(la, ys)(y.name) }, _, _, not_among(z.name, ys)(not_true(_, t.fst), y, later)).trans(ih(t.snd, y, later))
+                    Inl(same_) => eq_subst_l(λ(y: Symbol) => address_in(la, [z, ..ys])(y.name) = la.add(BitVec::ofNat(y.value)), same_, map_eq(λ(b: Bool) => if b { la.add(BitVec::ofNat(z.value)) } else { address_in(la, ys)(z.name) }, _, _, same_name_self(z.name))),
+                    Inr(later) => map_eq(λ(b: Bool) => if b { la.add(BitVec::ofNat(z.value)) } else { address_in(la, ys)(y.name) }, _, _, not_among(z.name, ys)(not_true(_, t.fst), y, later)).trans(ih(t.snd, y, later))
                 }
             }
         }
@@ -153,7 +154,7 @@ namespace Elf {
 
     theorem runs_not(t: Section, code: List<u8>, no: t.use_ = Use::none): RunsOnly(Some(t), code) { λ s is_ use_ => not_code(s.use_, map_eq(λ(s: Section) => s.use_, _, _, Option::some_inj(_, _, is_).symm).trans(no), use_)(_) }
 
-    theorem code_section(code, table, names: List<u8>, k: Nat): RunsOnly(numbered([Section::mk(b".symtab", Use::none, table), Section::mk(b".text", Use::code, code), Section::mk(b".strtab", Use::none, names), Section::mk(b".note.GNU-stack", Use::none, Nil)], k), code) {
+    theorem code_section(code, table, names: List<u8>, k: ℕ): RunsOnly(numbered([Section::mk(b".symtab", Use::none, table), Section::mk(b".text", Use::code, code), Section::mk(b".strtab", Use::none, names), Section::mk(b".note.GNU-stack", Use::none, [])], k), code) {
         match k {
             0 => λ s is_ _ => Option::none_ne_some(s, is_, _),
             1 => runs_not(_, _, Refl()),
@@ -171,5 +172,5 @@ namespace Elf {
         Linked::mk(object_of(code, inside, fs), object_reads(code, inside, fs, file, written), λ _ => la, λ k s is_ use_ => eq_subst_l(λ(b: List<u8>) => Loaded(own, la, b), code_section(code, _, _, k)(s, is_, use_), loaded), λ y in_ => address_of(la, symbols_of(fs))(differ, y, in_))
     }
 
-    theorem can_be_linked({ code: List<u8> }, { inside, fs: List<Named> }, { file: List<u8> }, written: object(code, inside, fs) = Some(file), la: Linear, room: BitVec::toNat(la) + len(code) < pow(2, 47)): Linked(file, rights_at(la, code), address_in(la, symbols_of(fs))) { linked_there(written, la, loaded_at(la, code, room)) }
+    theorem can_be_linked({ code: List<u8> }, { inside, fs: List<Named> }, { file: List<u8> }, written: object(code, inside, fs) = Some(file), la: Linear, room: BitVec::toNat(la) + code.len() < pow(2, 47)): Linked(file, rights_at(la, code), address_in(la, symbols_of(fs))) { linked_there(written, la, loaded_at(la, code, room)) }
 }

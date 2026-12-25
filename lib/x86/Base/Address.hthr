@@ -10,14 +10,16 @@ import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
-fn PAddr → Sort { Nat }
+fn PAddr → Sort { ℕ }
 
 namespace Address {
-    fn pageBytes → Nat { 4096 }
+    fn pageBytes → ℕ { 4096 }
 
     // The size of a cache line.
-    fn lineBytes → Nat { 64 }
+    fn lineBytes → ℕ { 64 }
 }
 
 // The address of each byte of an access. Data accesses list the lowest byte first.
@@ -25,11 +27,11 @@ fn Loc → Sort { List<PAddr> }
 
 namespace Loc {
     // A value as wide as a location.
-    fn Value(loc: Loc) → Sort { Bits(8 * List::length(loc)) }
+    fn Value(loc: Loc) → Sort { Bits(8 * loc.length()) }
 }
 
 // Bytes with their addresses.
-fn Bytes → Sort { List<Pair<PAddr, Byte>> }
+fn Bytes → Sort { List<PAddr × Byte> }
 
 // One byte of a read-modify-write.
 record ByteUpdate {
@@ -41,41 +43,41 @@ record ByteUpdate {
 fn Contents → Sort { Table<PAddr, Byte> }
 
 namespace Address {
-    fn overlap(l, m: Loc) → Bool { List::any(l, List::contains(m)) }
+    fn overlap(l, m: Loc) → Bool { l.any(m.contains()) }
 }
 
 namespace Loc {
-    fn place({ n: Nat }, loc: Loc, v: Bits(n)) → Bytes { List::map(|x| (x.fst, Bits::lane(v, 8, x.snd)), List::zipIdx(loc)) }
+    fn place({ n: ℕ }, loc: Loc, v: Bits(n)) → Bytes { List::map(λ x => (x.fst, v.lane(8, x.snd)), loc.zipIdx()) }
 
-    fn change({ n: Nat }, loc: Loc, old, new: Bits(n)) → List<ByteUpdate> { List::map(|x| ByteUpdate(addr = x.fst, old = Bits::lane(old, 8, x.snd), new = Bits::lane(new, 8, x.snd)), List::zipIdx(loc)) }
+    fn change({ n: ℕ }, loc: Loc, old, new: Bits(n)) → List<ByteUpdate> { List::map(λ x => ByteUpdate(addr = x.fst, old = old.lane(8, x.snd), new = new.lane(8, x.snd)), loc.zipIdx()) }
 }
 
 namespace Bytes {
-    fn loc(bytes: Bytes) → Loc { List::map(|x| x.fst, bytes) }
+    fn loc(bytes: Bytes) → Loc { List::map(λ x => x.fst, bytes) }
 }
 
 namespace Address {
-    fn oldBytes(changes: List<ByteUpdate>) → Bytes { List::map(|c| (c.addr, c.old), changes) }
+    fn oldBytes(changes: List<ByteUpdate>) → Bytes { List::map(λ c => (c.addr, c.old), changes) }
 
-    fn newBytes(changes: List<ByteUpdate>) → Bytes { List::map(|c| (c.addr, c.new), changes) }
+    fn newBytes(changes: List<ByteUpdate>) → Bytes { List::map(λ c => (c.addr, c.new), changes) }
 
     // The byte at `a` after writing `bytes` over `b`.
-    fn byteAfter(a: PAddr, b: Byte, bytes: Bytes) → Byte { List::foldl(|b, x| if beq(a, x.fst) { x.snd } else { b }, b, bytes) }
+    fn byteAfter(a: PAddr, b: Byte, bytes: Bytes) → Byte { List::foldl(λ b x => if beq(a, x.fst) { x.snd } else { b }, b, bytes) }
 }
 
 namespace Contents {
-    fn holds(t: Contents, bytes: Bytes) → Bool { List::all(bytes, |x| beq(Table::get(t, x.fst), x.snd)) }
+    fn holds(t: Contents, bytes: Bytes) → Bool { bytes.all(λ x => beq(t.get(x.fst), x.snd)) }
 
-    fn write(t: Contents, bytes: Bytes) → Contents { List::foldl(|t, x| Table::set(t, x.fst, x.snd), t, bytes) }
+    fn write(t: Contents, bytes: Bytes) → Contents { List::foldl(λ t x => t.set(x.fst, x.snd), t, bytes) }
 
-    fn read(t: Contents, n: Nat, loc: Loc) → Bits(n) { Bits::ofBytes(n, List::map(Table::get(t), loc)) }
+    fn read(t: Contents, n: ℕ, loc: Loc) → Bits(n) { Bits::ofBytes(n, List::map(t.get(), loc)) }
 }
 
 namespace Address {
     // Bits `width - 1` to 63 are all equal, as in a linear address of `width` bits.
-    fn canonicalAt(width: Nat, la: Bits(64)) → Bool { beq(la >>(width - 1), bv(0, 64)) || beq((BitVec::complement(la)) >>(width - 1), bv(0, 64)) }
+    fn canonicalAt(width: ℕ, la: Bits(64)) → Bool { beq(la >>(width - 1), bv(0, 64)) || beq((la.complement()) >>(width - 1), bv(0, 64)) }
 }
 
 namespace Size32Up {
-    fn wrap(width: Size32Up, x: Bits(64)) → Bits(64) { Bits::zext(64, Bits::zext(Size::bits(Size32Up::size(width)), x)) }
+    fn wrap(width: Size32Up, x: Bits(64)) → Bits(64) { Bits::zext(64, Bits::zext(width.size().bits(), x)) }
 }

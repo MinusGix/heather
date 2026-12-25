@@ -45,20 +45,20 @@ import self::bits;
 import self::sizes;
 import self::table;
 
-theorem still_room({ n: Nat }, xs: List<u64>, i: Nat, x: u64, h: i < len(xs), room: n <= len(xs)): n <= len(put_at(xs, i, x, h)) { by omega }
+theorem still_room({ n: ℕ }, xs: List<u64>, i: ℕ, x: u64, h: i < xs.len(), room: n <= xs.len()): n <= put_at(xs, i, x, h).len() { by omega }
 
 theorem in_memory(b, count: u64, low: b >> 9 < count): b.toNat() < 512 * count.toNat() { by omega }
 
 // `count` pages of 512 words, with their table in front.
 struct Pages(count: u64) {
     words: List<u64>,
-    room: 512 * count.toNat() <= len(words),
+    room: 512 * count.toNat() <= words.len(),
     region: Region(count)
 }
 
 namespace Pages({ count: u64 }) {
     // # Words and bits
-    theorem in_words(s: Pages(count), { at: Nat }, h: at < 512 * count.toNat()): at < len(s.words) { lt_of_lt_of_le(_, _, _, h, s.room) }
+    theorem in_words(s: Pages(count), { at: ℕ }, h: at < 512 * count.toNat()): at < s.words.len() { lt_of_lt_of_le(_, _, _, h, s.room) }
 
     fn get(s: Pages(count), i: u64, h: i.toNat() < 512 * count.toNat()) → u64 { at(s.words, i.toNat(), s.in_words(h)) }
 
@@ -117,9 +117,9 @@ namespace Pages({ count: u64 }) {
     }
 
     // A heap in `words`, whatever is in them now. All pages after the table are free.
-    fn new(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)) → Pages(count) {
+    fn new(words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count)) → Pages(count) {
         let mut s := Pages::mk(words, room, region);
-        s.clear(table_words(count), region.words_in());
+        s.clear(table_words(count), region.words_in);
         for c in(17: u64) {
             s.draw(c, by omega);
         }

@@ -12,7 +12,7 @@ import std::tactic::ground;
 namespace Parser<T> {
     // As many as there are, one after the other. It stops where `p` fails or reads nothing, and
     // remembers why.
-    fn many_from<A>(p: Parser<T, A>, { text: List<T> }, begin: Cursor(text)) → Reply(begin, List<A>) decreases len(begin.rest) {
+    fn many_from<A>(p: Parser<T, A>, { text: List<T> }, begin: Cursor(text)) → Reply(begin, List<A>) decreases begin.rest.len() {
         match p.run(begin) {
             Ok(s) => if further: begin.offset < s.end.offset {
                 have before := begin.all;
@@ -26,7 +26,7 @@ namespace Parser<T> {
         }
     }
 
-    fn many<A>(p: Parser<T, A>) → Parser<T, List<A>> { Parser { run: λ _ begin => many_from(p, begin) } }
+    fn many<A>(p: Parser<T, A>) → Parser<T, List<A>> { Parser { run: λ _ begin => p.many_from(begin) } }
 
     // One, and then as many as there are.
     fn some<A>(p: Parser<T, A>) → Parser<T, List<A>> {
@@ -37,7 +37,7 @@ namespace Parser<T> {
 
     // None, or some with a `comma` between any two.
     fn separated<A, B>(p: Parser<T, A>, comma: Parser<T, B>) → Parser<T, List<A>> {
-        let several: Parser<T, List<A>> = {
+        let several: Parser<T, List<A>> := {
             let first <- p;
             let others <- (comma.then(p)).many();
             pure([first, ..others])
@@ -79,7 +79,7 @@ namespace Parser<T> {
         }
     }
 
-    theorem many_from_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), { text: List<T> }, begin: Cursor(text)): Meets(many_from(p, begin), λ before a after => ∃ word: List<T>, before = word ++ after ∧ Each(W, word, a)) decreases len(begin.rest) {
+    theorem many_from_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), { text: List<T> }, begin: Cursor(text)): Meets(p.many_from(begin), λ before a after => ∃ word: List<T>, before = word ++ after ∧ Each(W, word, a)) decreases begin.rest.len() {
         have first := h(text, begin);
         rw(many_from);
         match p.run(begin) {
@@ -88,7 +88,7 @@ namespace Parser<T> {
                 have after := s.end.all;
                 have ⟨u, one, left⟩ := (first: ∃ u: List<T>, begin.rest = u ++ s.end.rest ∧ W(u, s.value));
                 have others := many_from_only(h, s.end);
-                match many_from(p, s.end) {
+                match p.many_from(s.end) {
                     Ok(more) => {
                         have ⟨v, two, right⟩ := (others: ∃ v: List<T>, s.end.rest = v ++ more.end.rest ∧ Each(W, v, more.value));
                         ⟨u ++ v, by ground(one, two, append_assoc), u, v, Refl(), left, right⟩
@@ -126,7 +126,7 @@ namespace Parser<T> {
 
     theorem some_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W)): p.some().Only(First(W, W)) { first_only(h, h) }
 
-    theorem times_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), n: ℕ): (p.times(n)).Only(λ word values => len(values) = n ∧ Each(W, word, values)) {
+    theorem times_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), n: ℕ): (p.times(n)).Only(λ word values => values.len() = n ∧ Each(W, word, values)) {
         match n {
             0 => Only::mono(pure_only([]), λ _ _ ⟨word, values⟩ => {
                 rw(values);
@@ -134,7 +134,7 @@ namespace Parser<T> {
             }),
             k + 1 => Only::mono(bind_only(h, λ a => last_only(λ others => [a, ..others], times_only(h, k))), λ _ _ ⟨a, u, v, same, left, others, value, count, right⟩ => {
                 rw(value);
-                ⟨by ground(count, len), u, v, same, left, right⟩
+                ⟨by ground(count, List::len), u, v, same, left, right⟩
             }),
         }
     }
@@ -147,7 +147,7 @@ namespace Parser<T> {
         }
     }
 
-    theorem many_goes_on<A>({ p: Parser<T, A> }, { text: List<T> }, { begin: Cursor(text) }, { s: Success(text, begin) }, run: p.run(begin) = Ok(s), further: begin.offset < s.end.offset): p.many().run(begin) = from(s.forward, s.stopped, Reply::map(p.many().run(s.end), λ others => [s.value, ..others])) {
+    theorem many_goes_on<A>({ p: Parser<T, A> }, { text: List<T> }, { begin: Cursor(text) }, { s: Success(text, begin) }, run: p.run(begin) = Ok(s), further: begin.offset < s.end.offset): p.many().run(begin) = from(s.forward, s.stopped, p.many().run(s.end).map(λ others => [s.value, ..others])) {
         rw(many, many_from, run);
         if on: _ { Refl() } else { match (by omega: Empty) {} }
     }
@@ -178,7 +178,7 @@ namespace Parser<T> {
             [x, ..others] => {
                 have ⟨u, v, same, one, later⟩ := h;
                 have rest := each_item(v, others, later);
-                ⟨by ground(same, one, rest, append), by ground(one, rest, List::all)⟩
+                ⟨by ground(same, one, rest, List::append), by ground(one, rest, List::all)⟩
             },
         }
     }

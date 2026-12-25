@@ -6,13 +6,13 @@ import native::owning::fixed_code;
 // Each fills `n` items with `x + i`, reads number `k`, and gives the block back.
 fn fill_8(h: &mut Fixed(4), at_, n: u64, x: u8) {
     for i in n {
-        fixed_write_8(4, &mut h, at_, i, x + BitVec::resize(i, 8));
+        fixed_write_8(4, &mut h, at_, i, x + i.resize(8));
     }
 }
 
 fn fill_8::native → Native::NativeCode(_, fill_8) { by read }
 
-fn through_8(mem: List<u64>, long: len(mem) = 2048, n, k: u64, x: u8) → Option<u8> {
+fn through_8(mem: List<u64>, long: mem.len() = 2048, n, k: u64, x: u8) → Option<u8> {
     let mut h := room_4(mem, long);
     match fixed_take_8(4, &mut h, n, 0) {
         None => None,
@@ -29,13 +29,13 @@ fn through_8::native → Native::NativeCode(_, through_8) { by read }
 
 fn fill_16(h: &mut Fixed(4), at_, n: u64, x: u16) {
     for i in n {
-        fixed_write_16(4, &mut h, at_, i, x + BitVec::resize(i, 16));
+        fixed_write_16(4, &mut h, at_, i, x + i.resize(16));
     }
 }
 
 fn fill_16::native → Native::NativeCode(_, fill_16) { by read }
 
-fn through_16(mem: List<u64>, long: len(mem) = 2048, n, k: u64, x: u16) → Option<u16> {
+fn through_16(mem: List<u64>, long: mem.len() = 2048, n, k: u64, x: u16) → Option<u16> {
     let mut h := room_4(mem, long);
     match fixed_take_16(4, &mut h, n, 0) {
         None => None,
@@ -52,13 +52,13 @@ fn through_16::native → Native::NativeCode(_, through_16) { by read }
 
 fn fill_32(h: &mut Fixed(4), at_, n: u64, x: u32) {
     for i in n {
-        fixed_write_32(4, &mut h, at_, i, x + BitVec::resize(i, 32));
+        fixed_write_32(4, &mut h, at_, i, x + i.resize(32));
     }
 }
 
 fn fill_32::native → Native::NativeCode(_, fill_32) { by read }
 
-fn through_32(mem: List<u64>, long: len(mem) = 2048, n, k: u64, x: u32) → Option<u32> {
+fn through_32(mem: List<u64>, long: mem.len() = 2048, n, k: u64, x: u32) → Option<u32> {
     let mut h := room_4(mem, long);
     match fixed_take_32(4, &mut h, n, 0) {
         None => None,

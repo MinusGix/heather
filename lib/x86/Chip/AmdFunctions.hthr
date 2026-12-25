@@ -11,15 +11,16 @@ import x86::Chip::X87Functions;
 import x86::Init::Basic;
 import x86::State::Mxcsr;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::foldr };
 
 namespace Ratio {
     fn fit(x: Ratio) → Ratio { Ratio::round(RoundMode::nearest, 68, x) }
 
-    fn addFit(x, y: Ratio) → Ratio { fit(Ratio::add(x, y)) }
+    fn addFit(x, y: Ratio) → Ratio { x.add(y).fit() }
 
-    fn mulFit(x, y: Ratio) → Ratio { fit(Ratio::mul(x, y)) }
+    fn mulFit(x, y: Ratio) → Ratio { x.mul(y).fit() }
 
-    fn divFit(x, y: Ratio) → Ratio { fit(Ratio::div(x, y)) }
+    fn divFit(x, y: Ratio) → Ratio { x.div(y).fit() }
 }
 
 namespace AmdFunctions {
@@ -43,55 +44,55 @@ namespace AmdFunctions {
 
     fn logBottom → List<Ratio> { [Ratio::plus(0x91D2E11354BED126E, 62), Ratio::minus(0x9BB9DBE5AC1390104, 61), Ratio::plus(0xDC76107462B92F7D5, 62), Ratio::minus(0xE5930247822CDFEB4, 64), Ratio::plus(1, 0)] }
 
-    fn polynomial(terms: List<Ratio>, z: Ratio) → Ratio { List::foldr(|c, p| Ratio::addFit(Ratio::mulFit(p, z), c), Ratio::plus(0, 0), terms) }
+    fn polynomial(terms: List<Ratio>, z: Ratio) → Ratio { List::foldr(λ c p => p.mulFit(z).addFit(c), Ratio::plus(0, 0), terms) }
 
     // `c * z` times a quotient of polynomials in `z = u ^ 2`.
     fn tail(top, bottom: List<Ratio>, c, u: Ratio) → Ratio {
-        let z = Ratio::mulFit(u, u);
-        Ratio::divFit(Ratio::mulFit(Ratio::mulFit(c, z), polynomial(top, z)), polynomial(bottom, z))
+        let z := u.mulFit(u);
+        c.mulFit(z).mulFit(polynomial(top, z)).divFit(polynomial(bottom, z))
     }
 
     fn f2xm1(x: Ratio) → Ratio {
-        let z = Ratio::mulFit(x, x);
+        let z := x.mulFit(x);
         {
-            let a = Ratio::mulFit(polynomial(expTop, z), x);
-            Ratio::div(Ratio::add(a, a), Ratio::addFit(polynomial(expBottom, z), Ratio::flip(true, a)))
+            let a := polynomial(expTop, z).mulFit(x);
+            a.add(a).div(polynomial(expBottom, z).addFit(Ratio::flip(true, a)))
         }
     }
 
-    fn sinCos(x: Ratio) → Pair<Ratio, Ratio> {
-        let z = Ratio::mulFit(x, x);
-        (Ratio::add(x, Ratio::mulFit(Ratio::mulFit(x, z), polynomial(sinTerms, z))), Ratio::add(Ratio::plus(1, 0), Ratio::mulFit(polynomial(cosTerms, z), z)))
+    fn sinCos(x: Ratio) → Ratio × Ratio {
+        let z := x.mulFit(x);
+        (x.add(x.mulFit(z).mulFit(polynomial(sinTerms, z))), Ratio::plus(1, 0).add(polynomial(cosTerms, z).mulFit(z)))
     }
 
-    fn tanParts(x: Ratio) → Pair<Ratio, Ratio> {
-        let z = Ratio::mulFit(x, x);
-        (Ratio::mulFit(polynomial(tanTop, z), x), polynomial(tanBottom, z))
+    fn tanParts(x: Ratio) → Ratio × Ratio {
+        let z := x.mulFit(x);
+        (polynomial(tanTop, z).mulFit(x), polynomial(tanBottom, z))
     }
 
-    fn arctan(low, high: Nat) → Ratio {
-        let u = Ratio::fit(Ratio::signed(false, low, high));
-        Ratio::add(u, tail(arctanTop, arctanBottom, u, u))
+    fn arctan(low, high: ℕ) → Ratio {
+        let u := Ratio::signed(false, low, high).fit();
+        u.add(tail(arctanTop, arctanBottom, u, u))
     }
 
     // `whole + log2 ((1 + u) / (1 - u))`.
     fn logRatio(whole, u: Ratio) → Ratio {
-        let c = Ratio::mulFit(u, Ratio::fit(Ratio::signed(false, 2 * Series::unit, Series::ln2)));
-        Ratio::addFit(Ratio::addFit(whole, c), tail(logTop, logBottom, c, u))
+        let c := u.mulFit(Ratio::signed(false, 2 * Series::unit, Series::ln2).fit());
+        whole.addFit(c).addFit(tail(logTop, logBottom, c, u))
     }
 
     // The operand is first scaled to lie between `√2 / 2` and `√2`.
     fn log2(v: Ratio) → Ratio {
-        let places = (Nat::log2(Ratio::size(v) * Ratio::size(v)) + 1) / 2;
+        let places := ((v.size() * v.size()).log2() + 1) / 2;
         {
-            let x = Ratio::plus(Ratio::size(v), places);
-            logRatio(Ratio::add(Ratio::plus(places, 0), Ratio::minus(Nat::log2(v.bottom), 0)), Ratio::divFit(Ratio::add(x, Ratio::minus(1, 0)), Ratio::addFit(x, Ratio::plus(1, 0))))
+            let x := Ratio::plus(v.size(), places);
+            logRatio(Ratio::plus(places, 0).add(Ratio::minus(v.bottom.log2(), 0)), x.add(Ratio::minus(1, 0)).divFit(x.addFit(Ratio::plus(1, 0))))
         }
     }
 
     fn log2p1(x: Ratio) → Ratio {
-        let u = Ratio::divFit(x, Ratio::addFit(x, Ratio::plus(2, 0)));
-        if blt(4 * Ratio::size(u), u.bottom) { logRatio(Ratio::plus(0, 0), u) } else { log2(Ratio::addFit(x, Ratio::plus(1, 0))) }
+        let u := x.divFit(x.addFit(Ratio::plus(2, 0)));
+        if blt(4 * u.size(), u.bottom) { logRatio(Ratio::plus(0, 0), u) } else { log2(x.addFit(Ratio::plus(1, 0))) }
     }
 
     fn all → X87Functions { X87Functions(sinCos = sinCos, pairedSinCos = sinCos, tanParts = tanParts, arctan = arctan, roundAngle = Ratio::fit, f2xm1 = f2xm1, log2 = log2, log2p1 = log2p1, cosineSetsC1 = false) }

@@ -24,23 +24,23 @@ namespace Native {
     namespace Owning {
         namespace InHeap {
             // # One more value of the old code
-            theorem newest_or_old(vals: Table<Value>, x: Value, v: Nat, y: Value, is: Table::get(Table::push(vals, x), v) == Some(y)): Or<Pair<v == vals.size, x == y>, Pair<v < vals.size, Table::get(vals, v) == Some(y)>> {
-                match split(v, vals.size, Table::get_below(Table::push(vals, x), v, y, is)) {
+            theorem newest_or_old(vals: Table<Value>, x: Value, v: ℕ, y: Value, is: vals.push(x).get(v) = Some(y)): (v = vals.size) × (x = y) ∨ (v < vals.size) × (vals.get(v) = Some(y)) {
+                match split(v, vals.size, Table::get_below(vals.push(x), v, y, is)) {
                     before(low) => Inr((low, (Table::get_older(vals, x, v, low)).symm.trans(is))),
-                    last(here) => Inl((here, Option::some_inj(_, _, (Table::get_newest(vals, x)).symm.trans((mapped(Table::get(Table::push(vals, x)), here)).symm.trans(is)))))
+                    last(here) => Inl((here, Option::some_inj(_, _, (Table::get_newest(vals, x)).symm.trans((mapped(vals.push(x).get(), here)).symm.trans(is)))))
                 }
             }
 
-            theorem older_one(vals: Table<Value>, v: Nat, there: There(Table::get(vals, v)), is: v == vals.size): Empty {
-                match e: Table::get(vals, v) {
+            theorem older_one(vals: Table<Value>, v: ℕ, there: There(vals.get(v)), is: v = vals.size): Empty {
+                match e: vals.get(v) {
                     None => there(e),
-                    Some(x) => lt_irrefl(vals.size, carry(|v: Nat| v < vals.size, _, _, is, Table::get_below(vals, v, x, e)))
+                    Some(x) => lt_irrefl(vals.size, carry(λ(v: ℕ) => v < vals.size, _, _, is, Table::get_below(vals, v, x, e)))
                 }
             }
 
-            theorem place_else(places: Nat → Where, n: Nat, w: Where, v: Nat, other: v == n → Empty): put_at(places, n, w)(v) == places(v) { mapped(|t: Bool| on_side(t, w, places(v)), Places::Short::not_same(v, n, other)) }
+            theorem place_else(places: ℕ → Where, n: ℕ, w: Where, v: ℕ, other: v = n → Empty): put_at(places, n, w)(v) = places(v) { mapped(λ(t: Bool) => on_side(t, w, places(v)), Places::Short::not_same(v, n, other)) }
 
-            theorem place_new(places: Nat → Where, n: Nat, w: Where): put_at(places, n, w)(n) == w { mapped(|t: Bool| on_side(t, w, places(n)), same_self(n)) }
+            theorem place_new(places: ℕ → Where, n: ℕ, w: Where): put_at(places, n, w)(n) = w { mapped(λ(t: Bool) => on_side(t, w, places(n)), same_self(n)) }
 
             // # The things from outside
             fn or_older(o, older: Option<Value>) → Option<Value> {
@@ -50,173 +50,173 @@ namespace Native {
                 }
             }
 
-            theorem below_le(n, m: Nat, low: Succ(n) <= m): n <= m { by omega }
+            theorem below_le(n, m: ℕ, low: Succ(n) <= m): n <= m { by omega }
 
-            theorem newest_below(vals: Table<Value>, x: Value, k: Lent, n: Nat): n <= vals.size → newest_in(Table::push(vals, x), k, n) == newest_in(vals, k, n) {
+            theorem newest_below(vals: Table<Value>, x: Value, k: Lent, n: ℕ): n <= vals.size → newest_in(vals.push(x), k, n) = newest_in(vals, k, n) {
                 match n {
-                    Zero => |_| Refl(),
-                    Succ(n) with (ih) => |low| mapped(|o: Option<Value>| or_older(Option::bind(o, |v| thing_in(v, k)), newest_in(Table::push(vals, x), k, n)), Table::get_older(vals, x, n, low)).trans(mapped(or_older(Option::bind(Table::get(vals, n), |v| thing_in(v, k))), ih(below_le(n, vals.size, low))))
+                    0 => λ _ => Refl(),
+                    n + 1 with (ih) => λ low => mapped(λ(o: Option<Value>) => or_older(o.bind(λ v => thing_in(v, k)), newest_in(vals.push(x), k, n)), Table::get_older(vals, x, n, low)).trans(mapped(or_older(vals.get(n).bind(λ v => thing_in(v, k))), ih(below_le(n, vals.size, low))))
                 }
             }
 
-            theorem newest_on_top(vals: Table<Value>, x: Value, k: Lent): newest_in(Table::push(vals, x), k, vals.size + 1) == or_older(thing_in(x, k), newest_in(vals, k, vals.size)) {
-                have at_: newest_in(Table::push(vals, x), k, Succ(vals.size)) == or_older(thing_in(x, k), newest_in(vals, k, vals.size)) = mapped(|o: Option<Value>| or_older(Option::bind(o, |v| thing_in(v, k)), newest_in(Table::push(vals, x), k, vals.size)), Table::get_newest(vals, x)).trans(mapped(or_older(thing_in(x, k)), newest_below(vals, x, k, vals.size)(le_refl(_))));
-                carry(|n: Nat| newest_in(Table::push(vals, x), k, n) == or_older(thing_in(x, k), newest_in(vals, k, vals.size)), _, _, (next_is(vals.size)).symm, at_)
+            theorem newest_on_top(vals: Table<Value>, x: Value, k: Lent): newest_in(vals.push(x), k, vals.size + 1) = or_older(thing_in(x, k), newest_in(vals, k, vals.size)) {
+                have at_: newest_in(vals.push(x), k, Succ(vals.size)) = or_older(thing_in(x, k), newest_in(vals, k, vals.size)) := mapped(λ(o: Option<Value>) => or_older(o.bind(λ v => thing_in(v, k)), newest_in(vals.push(x), k, vals.size)), Table::get_newest(vals, x)).trans(mapped(or_older(thing_in(x, k)), newest_below(vals, x, k, vals.size)(le_refl(_))));
+                carry(λ(n: ℕ) => newest_in(vals.push(x), k, n) = or_older(thing_in(x, k), newest_in(vals, k, vals.size)), _, _, (next_is(vals.size)).symm, at_)
             }
 
-            theorem things_same(now, next: Now, vals: Table<Value>, x: Value, same_: next.things == now.things, quiet: (k: Lent) → thing_in(x, k) == None, t: Things_right(now, vals)): Things_right(next, Table::push(vals, x)) {
-                |k, n, is| {
-                    let y = t(k, n, (mapped(|ts: List<Pair<Lent, Nat>>| newest(ts, k), same_)).symm.trans(is));
-                    ⟨y.witness, (grows_one(vals, x)(_, _, y.proof.fst), (newest_on_top(vals, x, k)).trans((mapped(|o: Option<Value>| or_older(o, newest_in(vals, k, vals.size)), quiet(k))).trans(y.proof.snd)))⟩
+            theorem things_same(now, next: Now, vals: Table<Value>, x: Value, same_: next.things = now.things, quiet: (k: Lent) → thing_in(x, k) = None, t: Things_right(now, vals)): Things_right(next, vals.push(x)) {
+                λ k n is => {
+                    let y := t(k, n, (mapped(λ(ts: List<Lent × ℕ>) => newest(ts, k), same_)).symm.trans(is));
+                    ⟨y.witness, (grows_one(vals, x)(_, _, y.proof.fst), (newest_on_top(vals, x, k)).trans((mapped(λ(o: Option<Value>) => or_older(o, newest_in(vals, k, vals.size)), quiet(k))).trans(y.proof.snd)))⟩
                 }
             }
 
-            theorem never_newer(vals: Table<Value>, v: Nat, low: v < vals.size): v < vals.size + 1 { by omega }
+            theorem never_newer(vals: Table<Value>, v: ℕ, low: v < vals.size): v < vals.size + 1 { by omega }
 
             // The newest value stands where it was put.
-            theorem new_stands({ next: Now }, { u: Table<Value> }, { was: Contents() }, { given: List<Nat> }, { names: Names() }, { after: Contents() }, { n: Nat }, { x: Value }, { w: Where }, placed: next.places(n) == w, h: Stands_at(next, u, was, given, names, after, n, x, w), { v: Nat }, { y: Value }, here: Pair<v == n, x == y>): Stands(next, u, was, given, names, after, v, y) { carry(|y: Value| Stands(next, u, was, given, names, after, v, y), _, _, here.snd, carry(|v: Nat| Stands(next, u, was, given, names, after, v, x), _, _, here.fst.symm, carry(|w: Where| Stands_at(next, u, was, given, names, after, n, x, w), _, _, placed.symm, h))) }
+            theorem new_stands({ next: Now }, { u: Table<Value> }, { was: Contents }, { given: List<ℕ> }, { names: Names }, { after: Contents }, { n: ℕ }, { x: Value }, { w: Where }, placed: next.places(n) = w, h: Stands_at(next, u, was, given, names, after, n, x, w), { v: ℕ }, { y: Value }, here: (v = n) × (x = y)): Stands(next, u, was, given, names, after, v, y) { carry(λ(y: Value) => Stands(next, u, was, given, names, after, v, y), _, _, here.snd, carry(λ(v: ℕ) => Stands(next, u, was, given, names, after, v, x), _, _, here.fst.symm, carry(λ(w: Where) => Stands_at(next, u, was, given, names, after, n, x, w), _, _, placed.symm, h))) }
 
             // # A value that is no block
             // It has the number `at_` in the new code. Nothing happens to the heap.
-            fn plain_new<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), x: Value, plain: is_block(x.ty) == false, quiet: (k: Lent) → thing_in(x, k) == None, u: Table<Value>, g: Grows(t, u), size2: Nat, size: u.size == size2, at_: Nat, there: Table::get(u, at_) == Some(x)) → In_step(C, H, was, given, now_with(now, size2, now.heap, now.ours, put_at(now.places, vals.size, Where::here(at_))), Table::push(vals, x), u, m) {
-                let next = now_with(now, size2, now.heap, now.ours, put_at(now.places, vals.size, Where::here(at_)));
-                let to = nothing_changed(C, H, vals.size, s.tidy, s.holds);
-                go_on(s, next, Table::push(vals, x), u, m, vals.size, to, g, grows_one(vals, x), size, vals_grow(g, _)(_, s.heap), s.heap_long,
-                    |v, is_there, other| Same_for::mk(place_else(now.places, vals.size, Where::here(at_), v, other), |free| free, Refl(), Refl()),
-                    |v, y, is| match newest_or_old(vals, x, v, y, is) {
-                        Inl(here) => Inr(new_stands(place_new(now.places, vals.size, Where::here(at_)), (plain, |_| there), here)),
-                        Inr(before) => Inl((before.snd, |is| lt_irrefl(vals.size, carry(|v: Nat| v < vals.size, _, _, is, before.fst))))
+            fn plain_new<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), x: Value, plain: is_block(x.ty) = false, quiet: (k: Lent) → thing_in(x, k) = None, u: Table<Value>, g: Grows(t, u), size2: ℕ, size: u.size = size2, at_: ℕ, there: u.get(at_) = Some(x)) → In_step(C, H, was, given, now_with(now, size2, now.heap, now.ours, put_at(now.places, vals.size, Where::here(at_))), vals.push(x), u, m) {
+                let next := now_with(now, size2, now.heap, now.ours, put_at(now.places, vals.size, Where::here(at_)));
+                let to := nothing_changed(C, H, vals.size, s.tidy, s.holds);
+                go_on(s, next, vals.push(x), u, m, vals.size, to, g, grows_one(vals, x), size, vals_grow(g, _)(_, s.heap), s.heap_long,
+                    λ v is_there other => Same_for::mk(place_else(now.places, vals.size, Where::here(at_), v, other), λ free => free, Refl(), Refl()),
+                    λ v y is => match newest_or_old(vals, x, v, y, is) {
+                        Inl(here) => Inr(new_stands(place_new(now.places, vals.size, Where::here(at_)), (plain, λ _ => there), here)),
+                        Inr(before) => Inl((before.snd, λ is => lt_irrefl(vals.size, carry(λ(v: ℕ) => v < vals.size, _, _, is, before.fst))))
                     },
-                    |c, v, has_| Inl((has_, older_one(vals, v, some_there((s.owned(c, v, has_)).value)))),
-                    things_same(now, next, vals, x, Refl(), quiet, s.things), |v, lent_| ((s.lent(v, lent_)).fst, never_newer(vals, v, (s.lent(v, lent_)).snd)), |v, mine| never_newer(vals, v, s.ours_old(v, mine)))
+                    λ c v has_ => Inl((has_, older_one(vals, v, some_there((s.owned(c, v, has_)).value)))),
+                    things_same(now, next, vals, x, Refl(), quiet, s.things), λ v lent_ => ((s.lent(v, lent_)).fst, never_newer(vals, v, (s.lent(v, lent_)).snd)), λ v mine => never_newer(vals, v, s.ours_old(v, mine)))
             }
 
             // # Lists of numbers
-            theorem has_cons_else(x: Nat, xs: List<Nat>, u: Nat, other: u == x → Empty): Places::has(Cons(x, xs), u) == Places::has(xs, u) { mapped(|b: Bool| Bool::or(b, Places::has(xs, u)), Places::Short::not_same(x, u, |is| other(is.symm))) }
+            theorem has_cons_else(x: ℕ, xs: List<ℕ>, u: ℕ, other: u = x → Empty): Places::has([x, ..xs], u) = Places::has(xs, u) { mapped(λ(b: Bool) => b || Places::has(xs, u), Places::Short::not_same(x, u, λ is => other(is.symm))) }
 
-            theorem has_cons_here(x: Nat, xs: List<Nat>): Places::has(Cons(x, xs), x) == true { mapped(|b: Bool| Bool::or(b, Places::has(xs, x)), same_self(x)) }
+            theorem has_cons_here(x: ℕ, xs: List<ℕ>): Places::has([x, ..xs], x) { mapped(λ(b: Bool) => b || Places::has(xs, x), same_self(x)) }
 
-            theorem one_here(v: Nat): Places::has([v], v) == true { mapped(|b: Bool| Bool::or(b, false), same_self(v)) }
+            theorem one_here(v: ℕ): Places::has([v], v) { mapped(λ(b: Bool) => b || false, same_self(v)) }
 
-            theorem one_else(v, x: Nat, other: x == v → Empty): Places::has([v], x) == false { has_cons_else(v, Nil, x, other) }
+            theorem one_else(v, x: ℕ, other: x = v → Empty): Places::has([v], x) = false { has_cons_else(v, [], x, other) }
 
-            fn keep_if(gone: Bool, x: Nat, xs: List<Nat>) → List<Nat> { on_side(gone, xs, Cons(x, xs)) }
+            fn keep_if(gone: Bool, x: ℕ, xs: List<ℕ>) → List<ℕ> { on_side(gone, xs, [x, ..xs]) }
 
-            theorem without_here(xs: List<Nat>, v: Nat): Places::has(without(xs, [v]), v) == false {
+            theorem without_here(xs: List<ℕ>, v: ℕ): Places::has(without(xs, [v]), v) = false {
                 match xs {
-                    Nil => Refl(),
-                    Cons(x, xs) with (ih) => match is_or_not(x, v) {
-                        Inl(is) => mapped(|b: Bool| Places::has(keep_if(b, x, without(xs, [v])), v), (mapped(Places::has([v]), is)).trans(one_here(v))).trans(ih),
-                        Inr(other) => mapped(|b: Bool| Places::has(keep_if(b, x, without(xs, [v])), v), one_else(v, x, other)).trans((has_cons_else(x, without(xs, [v]), v, |is| other(is.symm))).trans(ih))
+                    [] => Refl(),
+                    [x, ..xs] with (ih) => match is_or_not(x, v) {
+                        Inl(is) => mapped(λ(b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), v), (mapped(Places::has([v]), is)).trans(one_here(v))).trans(ih),
+                        Inr(other) => mapped(λ(b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), v), one_else(v, x, other)).trans((has_cons_else(x, without(xs, [v]), v, λ is => other(is.symm))).trans(ih))
                     }
                 }
             }
 
-            theorem without_else(xs: List<Nat>, v, u: Nat, other: u == v → Empty): Places::has(without(xs, [v]), u) == Places::has(xs, u) {
+            theorem without_else(xs: List<ℕ>, v, u: ℕ, other: u = v → Empty): Places::has(without(xs, [v]), u) = Places::has(xs, u) {
                 match xs {
-                    Nil => Refl(),
-                    Cons(x, xs) with (ih) => match is_or_not(x, v) {
-                        Inl(is) => mapped(|b: Bool| Places::has(keep_if(b, x, without(xs, [v])), u), (mapped(Places::has([v]), is)).trans(one_here(v))).trans(ih.trans((has_cons_else(x, xs, u, |has_| other(has_.trans(is)))).symm)),
-                        Inr(no) => mapped(|b: Bool| Places::has(keep_if(b, x, without(xs, [v])), u), one_else(v, x, no)).trans(mapped(|b: Bool| Bool::or(same(x, u), b), ih))
+                    [] => Refl(),
+                    [x, ..xs] with (ih) => match is_or_not(x, v) {
+                        Inl(is) => mapped(λ(b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), u), (mapped(Places::has([v]), is)).trans(one_here(v))).trans(ih.trans((has_cons_else(x, xs, u, λ has_ => other(has_.trans(is)))).symm)),
+                        Inr(no) => mapped(λ(b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), u), one_else(v, x, no)).trans(mapped(λ(b: Bool) => same(x, u) || b, ih))
                     }
                 }
             }
 
-            theorem value_there(vals: Table<Value>, v: Nat, low: v < vals.size): Exists<Value>(|x| Table::get(vals, v) == Some(x)) {
-                match e: Table::get(vals, v) {
-                    None => false_elim(carry(|o: Option<Value>| Has(o), _, _, e, Table::get_has(vals, v, low))),
+            theorem value_there(vals: Table<Value>, v: ℕ, low: v < vals.size): ∃ x: Value, vals.get(v) = Some(x) {
+                match e: vals.get(v) {
+                    None => false_elim(carry(λ(o: Option<Value>) => Has(o), _, _, e, Table::get_has(vals, v, low))),
                     Some(x) => ⟨x, Refl()⟩
                 }
             }
 
             // # A block
             // After it was changed or handed on, nobody may read `v`.
-            struct Lost(mid: Now, v: Nat, y: Value) {
-                start: Nat,
-                size: Nat,
+            struct Lost(mid: Now, v: ℕ, y: Value) {
+                start: ℕ,
+                size: ℕ,
                 wide: Width,
                 slots: List<Option<BitVec(bits(wide))>>,
-                placed: mid.places(v) == Where::block(start, size, wide),
-                was_: y == Value::mk(block_ty(wide), slots),
-                ours: Places::has(mid.ours, v) == false,
-                lent: Places::has(mid.lent, v) == false
+                placed: mid.places(v) = Where::block(start, size, wide),
+                was_: y = Value::mk(block_ty(wide), slots),
+                ours: Places::has(mid.ours, v) = false,
+                lent: Places::has(mid.lent, v) = false
             }
 
-            theorem lost_stands(next: Now, u: Table<Value>, was: Contents(), given: List<Nat>, names: Names(), after: Contents(), v: Nat, y: Value, l: Lost(next, v, y)): Stands(next, u, was, given, names, after, v, y) {
-                have no: readable(next, v) == false = mapped(|b: Bool| Bool::or(b, Places::has(next.lent, v)), l.ours).trans(l.lent);
-                carry(|w: Where| Stands_at(next, u, was, given, names, after, v, y, w), _, _, l.placed.symm, ⟨l.slots, (l.was_, |yes| impossible_tf(yes.symm.trans(no)))⟩)
+            theorem lost_stands(next: Now, u: Table<Value>, was: Contents, given: List<ℕ>, names: Names, after: Contents, v: ℕ, y: Value, l: Lost(next, v, y)): Stands(next, u, was, given, names, after, v, y) {
+                have no: readable(next, v) = false := mapped(λ(b: Bool) => b || Places::has(next.lent, v), l.ours).trans(l.lent);
+                carry(λ(w: Where) => Stands_at(next, u, was, given, names, after, v, y, w), _, _, l.placed.symm, ⟨l.slots, (l.was_, λ yes => impossible_tf(yes.symm.trans(no)))⟩)
             }
 
             // `mid` is what the step knows after `v0` was handed on. `n` is the new value, whose block lies at `at_`. The new code has
             // where it begins and its size as the numbers `start` and `size`.
-            fn block_new<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), mid: Now, v0: Nat, others: (v: Nat) → (v == v0 → Empty) → Same_for(now, mid, v), things_: mid.things == now.things, lent_: mid.lent == now.lent, less: (v: Nat) → Places::has(mid.ours, v) == true → Places::has(now.ours, v) == true, lost: (y: Value) → Table::get(vals, v0) == Some(y) → Lost(mid, v0, y),
+            fn block_new<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), mid: Now, v0: ℕ, others: (v: ℕ) → (v = v0 → Empty) → Same_for(now, mid, v), things_: mid.things = now.things, lent_: mid.lent = now.lent, less: (v: ℕ) → Places::has(mid.ours, v) → Places::has(now.ours, v), lost: (y: Value) → vals.get(v0) = Some(y) → Lost(mid, v0, y),
                 at_, k: u64, wide: Width, slots: List<Option<BitVec(bits(wide))>>, m2: X, to: Changed(C, H, was, given, v0, s.who, s.bs, m2), lies: Lies(wide, to.now, at_, k, slots), named: Has_name(wide, to.names, vals.size, at_, slots), from: Names_from(s.who, to.names, v0, Has_it(wide, vals.size, at_, slots)),
-                u: Table<Value>, g: Grows(t, u), size2: Nat, size_: u.size == size2, heap2: List<Nat>, heap_: vals_at(u, heap2) == Some(H.moving(m2)), heap_long: len(heap2) == len(C.moving), start, size: Nat, begins: Table::get(u, start) == Some(word_value(at_)), places: Table::get(u, size) == Some(word_value(k))) →
-                In_step(C, H, was, given, now_with(mid, size2, heap2, Cons(vals.size, mid.ours), put_at(mid.places, vals.size, Where::block(start, size, wide))), Table::push(vals, Value::mk(block_ty(wide), slots)), u, m2)
+                u: Table<Value>, g: Grows(t, u), size2: ℕ, size_: u.size = size2, heap2: List<ℕ>, heap_: vals_at(u, heap2) = Some(H.moving(m2)), heap_long: heap2.len() = C.moving.len(), start, size: ℕ, begins: u.get(start) = Some(word_value(at_)), places: u.get(size) = Some(word_value(k))) →
+                In_step(C, H, was, given, now_with(mid, size2, heap2, [vals.size, ..mid.ours], put_at(mid.places, vals.size, Where::block(start, size, wide))), vals.push(Value::mk(block_ty(wide), slots)), u, m2)
             {
-                let x = Value::mk(block_ty(wide), slots);
-                let next = now_with(mid, size2, heap2, Cons(vals.size, mid.ours), put_at(mid.places, vals.size, Where::block(start, size, wide)));
-                let here = place_new(mid.places, vals.size, Where::block(start, size, wide));
-                let ours = has_cons_here(vals.size, mid.ours);
-                go_on(s, next, Table::push(vals, x), u, m2, v0, to, g, grows_one(vals, x), size_, heap_, heap_long,
-                    |v, is_there, other| {
-                        let o = others(v, other);
-                        let new_ = older_one(vals, v, is_there);
+                let x := Value::mk(block_ty(wide), slots);
+                let next := now_with(mid, size2, heap2, [vals.size, ..mid.ours], put_at(mid.places, vals.size, Where::block(start, size, wide)));
+                let here := place_new(mid.places, vals.size, Where::block(start, size, wide));
+                let ours := has_cons_here(vals.size, mid.ours);
+                go_on(s, next, vals.push(x), u, m2, v0, to, g, grows_one(vals, x), size_, heap_, heap_long,
+                    λ v is_there other => {
+                        let o := others(v, other);
+                        let new_ := older_one(vals, v, is_there);
                         Same_for::mk((place_else(mid.places, vals.size, Where::block(start, size, wide), v, new_)).trans(o.place), o.spent, (has_cons_else(vals.size, mid.ours, v, new_)).trans(o.ours), o.lent)
                     },
-                    |v, y, is| match newest_or_old(vals, x, v, y, is) {
-                        Inl(new_) => Inr(new_stands(here, ⟨slots, (Refl(), |_| Block_here::mk(at_, k, begins, places, lies, Inl((ours, named))))⟩, new_)),
+                    λ v y is => match newest_or_old(vals, x, v, y, is) {
+                        Inl(new_) => Inr(new_stands(here, ⟨slots, (Refl(), λ _ => Block_here::mk(at_, k, begins, places, lies, Inl((ours, named))))⟩, new_)),
                         Inr(before) => match is_or_not(v, v0) {
                             Inl(is0) => {
-                                let l = lost(y, carry(|v: Nat| Table::get(vals, v) == Some(y), _, _, is0, before.snd));
-                                let new_: v0 == vals.size → Empty = older_one(vals, v0, some_there(carry(|v: Nat| Table::get(vals, v) == Some(y), _, _, is0, before.snd)));
-                                Inr(carry(|v: Nat| Stands(next, u, was, given, to.names, to.now, v, y), _, _, is0.symm, lost_stands(next, u, was, given, to.names, to.now, v0, y, Lost::mk(l.start, l.size, l.wide, l.slots, (place_else(mid.places, vals.size, Where::block(start, size, wide), v0, new_)).trans(l.placed), l.was_, (has_cons_else(vals.size, mid.ours, v0, new_)).trans(l.ours), l.lent))))
+                                let l := lost(y, carry(λ(v: ℕ) => vals.get(v) = Some(y), _, _, is0, before.snd));
+                                let new_: v0 = vals.size → Empty := older_one(vals, v0, some_there(carry(λ(v: ℕ) => vals.get(v) = Some(y), _, _, is0, before.snd)));
+                                Inr(carry(λ(v: ℕ) => Stands(next, u, was, given, to.names, to.now, v, y), _, _, is0.symm, lost_stands(next, u, was, given, to.names, to.now, v0, y, Lost::mk(l.start, l.size, l.wide, l.slots, (place_else(mid.places, vals.size, Where::block(start, size, wide), v0, new_)).trans(l.placed), l.was_, (has_cons_else(vals.size, mid.ours, v0, new_)).trans(l.ours), l.lent))))
                             },
                             Inr(other) => Inl((before.snd, other))
                         }
                     },
-                    |c, v, has_| match from(c, v, has_) {
+                    λ c v has_ => match from(c, v, has_) {
                         Inl(before) => Inl(before),
-                        Inr(new_) => Inr(carry(|v: Nat| Owned(next, Table::push(vals, x), u, c, v), _, _, new_.fst.symm, Owned::mk(start, size, wide, slots, at_, here, ours, Table::get_newest(vals, x), new_.snd.fst, begins, new_.snd.snd)))
+                        Inr(new_) => Inr(carry(λ(v: ℕ) => Owned(next, vals.push(x), u, c, v), _, _, new_.fst.symm, Owned::mk(start, size, wide, slots, at_, here, ours, Table::get_newest(vals, x), new_.snd.fst, begins, new_.snd.snd)))
                     },
-                    things_same(now, next, vals, x, things_, |_| Refl(), s.things), |v, has_| {
-                        let l = s.lent(v, (mapped(|xs: List<Nat>| Places::has(xs, v), lent_)).symm.trans(has_));
-                        let new_: v == vals.size → Empty = |is| lt_irrefl(vals.size, carry(|v: Nat| v < vals.size, _, _, is, l.snd));
+                    things_same(now, next, vals, x, things_, λ _ => Refl(), s.things), λ v has_ => {
+                        let l := s.lent(v, (mapped(λ(xs: List<ℕ>) => Places::has(xs, v), lent_)).symm.trans(has_));
+                        let new_: v = vals.size → Empty := λ is => lt_irrefl(vals.size, carry(λ(v: ℕ) => v < vals.size, _, _, is, l.snd));
                         ((has_cons_else(vals.size, mid.ours, v, new_)).trans(match is_or_not(v, v0) {
                             Inl(is0) => {
-                                let y = value_there(vals, v, l.snd);
-                                impossible_tf(has_.symm.trans((mapped(Places::has(mid.lent), is0)).trans((lost(y.witness, carry(|v: Nat| Table::get(vals, v) == Some(y.witness), _, _, is0, y.proof))).lent)))
+                                let y := value_there(vals, v, l.snd);
+                                impossible_tf(has_.symm.trans((mapped(Places::has(mid.lent), is0)).trans((lost(y.witness, carry(λ(v: ℕ) => vals.get(v) = Some(y.witness), _, _, is0, y.proof))).lent)))
                             },
                             Inr(other) => (others(v, other)).ours.trans(l.fst)
                         }), never_newer(vals, v, l.snd))
-                    }, |v, mine| match is_or_not(v, vals.size) {
-                        Inl(is) => carry(|v: Nat| v < vals.size + 1, _, _, is.symm, by omega),
+                    }, λ v mine => match is_or_not(v, vals.size) {
+                        Inl(is) => carry(λ(v: ℕ) => v < vals.size + 1, _, _, is.symm, by omega),
                         Inr(new_) => never_newer(vals, v, s.ours_old(v, less(v, (has_cons_else(vals.size, mid.ours, v, new_)).symm.trans(mine))))
                     })
             }
 
             // A block of ours goes back to the heap. No value of the old code comes with it, and nobody may read `v` any more.
-            fn block_gone<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v0: Nat, lost: (y: Value) → Table::get(vals, v0) == Some(y) → Lost(now_with(now, now.size, now.heap, without(now.ours, [v0]), now.places), v0, y), m2: X, to: Changed(C, H, was, given, v0, s.who, s.bs, m2), from: Names_from(s.who, to.names, v0, |_, _| Empty), u: Table<Value>, g: Grows(t, u), size2: Nat, size_: u.size == size2, heap2: List<Nat>, heap_: vals_at(u, heap2) == Some(H.moving(m2)), heap_long: len(heap2) == len(C.moving)) → In_step(C, H, was, given, now_with(now, size2, heap2, without(now.ours, [v0]), now.places), vals, u, m2) {
-                let next = now_with(now, size2, heap2, without(now.ours, [v0]), now.places);
-                go_on(s, next, vals, u, m2, v0, to, g, |_, _, is| is, size_, heap_, heap_long, |v, _, other| Same_for::mk(Refl(), |free| free, without_else(now.ours, v0, v, other), Refl()),
-                    |v, y, is| match is_or_not(v, v0) {
+            fn block_gone<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v0: ℕ, lost: (y: Value) → vals.get(v0) = Some(y) → Lost(now_with(now, now.size, now.heap, without(now.ours, [v0]), now.places), v0, y), m2: X, to: Changed(C, H, was, given, v0, s.who, s.bs, m2), from: Names_from(s.who, to.names, v0, λ _ _ => Empty), u: Table<Value>, g: Grows(t, u), size2: ℕ, size_: u.size = size2, heap2: List<ℕ>, heap_: vals_at(u, heap2) = Some(H.moving(m2)), heap_long: heap2.len() = C.moving.len()) → In_step(C, H, was, given, now_with(now, size2, heap2, without(now.ours, [v0]), now.places), vals, u, m2) {
+                let next := now_with(now, size2, heap2, without(now.ours, [v0]), now.places);
+                go_on(s, next, vals, u, m2, v0, to, g, λ _ _ is => is, size_, heap_, heap_long, λ v _ other => Same_for::mk(Refl(), λ free => free, without_else(now.ours, v0, v, other), Refl()),
+                    λ v y is => match is_or_not(v, v0) {
                         Inl(is0) => {
-                            let l = lost(y, carry(|v: Nat| Table::get(vals, v) == Some(y), _, _, is0, is));
-                            Inr(carry(|v: Nat| Stands(next, u, was, given, to.names, to.now, v, y), _, _, is0.symm, lost_stands(next, u, was, given, to.names, to.now, v0, y, Lost::mk(l.start, l.size, l.wide, l.slots, l.placed, l.was_, l.ours, l.lent))))
+                            let l := lost(y, carry(λ(v: ℕ) => vals.get(v) = Some(y), _, _, is0, is));
+                            Inr(carry(λ(v: ℕ) => Stands(next, u, was, given, to.names, to.now, v, y), _, _, is0.symm, lost_stands(next, u, was, given, to.names, to.now, v0, y, Lost::mk(l.start, l.size, l.wide, l.slots, l.placed, l.was_, l.ours, l.lent))))
                         },
                         Inr(other) => Inl((is, other))
                     },
-                    |c, v, has_| match from(c, v, has_) {
+                    λ c v has_ => match from(c, v, has_) {
                         Inl(before) => Inl(before),
                         Inr(no) => false_elim(no)
                     },
-                    s.things, |v, has_| {
-                        let l = s.lent(v, has_);
+                    s.things, λ v has_ => {
+                        let l := s.lent(v, has_);
                         (match is_or_not(v, v0) {
                             Inl(is0) => (mapped(Places::has(without(now.ours, [v0])), is0)).trans(without_here(now.ours, v0)),
                             Inr(other) => (without_else(now.ours, v0, v, other)).trans(l.fst)
                         }, l.snd)
-                    }, |v, mine| match is_or_not(v, v0) {
+                    }, λ v mine => match is_or_not(v, v0) {
                         Inl(is0) => impossible_tf(mine.symm.trans((mapped(Places::has(without(now.ours, [v0])), is0)).trans(without_here(now.ours, v0)))),
                         Inr(other) => s.ours_old(v, (without_else(now.ours, v0, v, other)).symm.trans(mine))
                     })
@@ -224,38 +224,38 @@ namespace Native {
 
             // # What the step knows of one of ours
             // `v` is one of ours, and has the block `slots` in the old code. This is all that one_block.hthr asks for.
-            struct Ours<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents(), given: List<Nat>, now: Now, vals, t: Table<Value>, who: Names(), bs: Contents(), v, start, size: Nat, wide: Width, slots: List<Option<BitVec(bits(wide))>>) {
+            struct Ours<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents, given: List<ℕ>, now: Now, vals, t: Table<Value>, who: Names, bs: Contents, v, start, size: ℕ, wide: Width, slots: List<Option<BitVec(bits(wide))>>) {
                 at_: u64,
                 n: u64,
-                begins: Table::get(t, start) == Some(word_value(at_)),
-                places: Table::get(t, size) == Some(word_value(n)),
+                begins: t.get(start) = Some(word_value(at_)),
+                places: t.get(size) = Some(word_value(n)),
                 lies: Lies(wide, bs, at_, n, slots),
                 named: Has_name(wide, who, v, at_, slots),
                 once: Only_there(wide, who, v, at_, slots)
             }
 
-            theorem block_inj(start, size, start2, size2: Nat, wide, wide2: Width, is: Where::block(start, size, wide) == Where::block(start2, size2, wide2)): Pair<start == start2, size == size2> {
-                (mapped(|w: Where| match w {
+            theorem block_inj(start, size, start2, size2: ℕ, wide, wide2: Width, is: Where::block(start, size, wide) = Where::block(start2, size2, wide2)): (start = start2) × (size = size2) {
+                (mapped(λ(w: Where) => match w {
                     here(m) => m,
                     block(a, _, _) => a
-                }, is), mapped(|w: Where| match w {
+                }, is), mapped(λ(w: Where) => match w {
                     here(m) => m,
                     block(_, b, _) => b
                 }, is))
             }
 
-            theorem slots_inj(wide: Width, a, b: List<Option<BitVec(bits(wide))>>, is: Value::mk(block_ty(wide), a) == Value::mk(block_ty(wide), b)): a == b { Value::inj(block_ty(wide), a, b, is) }
+            theorem slots_inj(wide: Width, a, b: List<Option<BitVec(bits(wide))>>, is: Value::mk(block_ty(wide), a) = Value::mk(block_ty(wide), b)): a = b { Value::inj(block_ty(wide), a, b, is) }
 
             // One block has one width.
-            theorem one_width({ a, b: Width }, { xs: List<Option<BitVec(bits(a))>> }, { ys: List<Option<BitVec(bits(b))>> }, is: Value::mk(block_ty(a), xs) == Value::mk(block_ty(b), ys)): a == b { (width_is(a)).symm.trans(mapped(|v: Value| width_of(v.ty), is)).trans(width_is(b)) }
+            theorem one_width({ a, b: Width }, { xs: List<Option<BitVec(bits(a))>> }, { ys: List<Option<BitVec(bits(b))>> }, is: Value::mk(block_ty(a), xs) = Value::mk(block_ty(b), ys)): a = b { (width_is(a)).symm.trans(mapped(λ(v: Value) => width_of(v.ty), is)).trans(width_is(b)) }
 
             // How many places a value has, if it is a block of words.
-            fn places_in(v: Value) → Nat {
+            fn places_in(v: Value) → ℕ {
                 match v {
                     mk(t, x) => match t generalizing (x) {
                         owning(k) => match k generalizing (x) {
                             block(i) => match i generalizing (x) {
-                                word(_) => len(x),
+                                word(_) => x.len(),
                                 _ => 0
                             },
                             _ => 0
@@ -265,18 +265,18 @@ namespace Native {
                 }
             }
 
-            theorem ours_is<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v: Nat, wide: Width, slots: List<Option<BitVec(bits(wide))>>, is: Table::get(vals, v) == Some(Value::mk(block_ty(wide), slots)), mine: Places::has(now.ours, v) == true, start, size: Nat, there: Width, placed: now.places(v) == Where::block(start, size, there)): Ours(C, H, was, given, now, vals, t, s.who, s.bs, v, start, size, wide, slots) {
-                have h0: Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, there)) = carry(|w: Where| Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), w), _, _, placed, s.values(v, _, is));
-                have h: Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, wide)) = carry(|there: Width| Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, there)), _, _, (one_width(h0.proof.fst)).symm, h0);
-                let b = h.proof.snd(mapped(|b: Bool| Bool::or(b, Places::has(now.lent, v)), mine));
-                let eq = slots_inj(wide, _, _, h.proof.fst);
+            theorem ours_is<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v: ℕ, wide: Width, slots: List<Option<BitVec(bits(wide))>>, is: vals.get(v) = Some(Value::mk(block_ty(wide), slots)), mine: Places::has(now.ours, v), start, size: ℕ, there: Width, placed: now.places(v) = Where::block(start, size, there)): Ours(C, H, was, given, now, vals, t, s.who, s.bs, v, start, size, wide, slots) {
+                have h0: Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, there)) := carry(λ(w: Where) => Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), w), _, _, placed, s.values(v, _, is));
+                have h: Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, wide)) := carry(λ(there: Width) => Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, there)), _, _, (one_width(h0.proof.fst)).symm, h0);
+                let b := h.proof.snd(mapped(λ(b: Bool) => b || Places::has(now.lent, v), mine));
+                let eq := slots_inj(wide, _, _, h.proof.fst);
                 match b.whose {
-                    Inl(ours) => Ours::mk(b.at_, b.n, b.begins, b.places, carry(|slots: List<Option<BitVec(bits(wide))>>| Lies(wide, s.bs, b.at_, b.n, slots), _, _, eq.symm, b.lies), carry(|slots: List<Option<BitVec(bits(wide))>>| Has_name(wide, s.who, v, b.at_, slots), _, _, eq.symm, ours.snd), |c, has_| {
-                        let o = s.owned(c, v, has_);
-                        let where_ = block_inj(_, _, _, _, _, _, placed.symm.trans(o.placed));
-                        have many: len(slots) == len(o.slots) = mapped(places_in, Option::some_inj(_, _, is.symm.trans(o.value)));
-                        have at2: word_value(b.at_) == word_value(o.at_) = Option::some_inj(_, _, b.begins.symm.trans((mapped(Table::get(t), where_.fst)).trans(o.begins)));
-                        (carry(|n: Nat| 0 < n, _, _, many.symm, o.some), o.is_.trans(mapped(|x: u64| BitVec::toNat(x), (Value::inj(w64_, _, _, at2)).symm)))
+                    Inl(ours) => Ours::mk(b.at_, b.n, b.begins, b.places, carry(λ(slots: List<Option<BitVec(bits(wide))>>) => Lies(wide, s.bs, b.at_, b.n, slots), _, _, eq.symm, b.lies), carry(λ(slots: List<Option<BitVec(bits(wide))>>) => Has_name(wide, s.who, v, b.at_, slots), _, _, eq.symm, ours.snd), λ c has_ => {
+                        let o := s.owned(c, v, has_);
+                        let where_ := block_inj(_, _, _, _, _, _, placed.symm.trans(o.placed));
+                        have many: slots.len() = o.slots.len() := mapped(places_in, Option::some_inj(_, _, is.symm.trans(o.value)));
+                        have at2: word_value(b.at_) = word_value(o.at_) := Option::some_inj(_, _, b.begins.symm.trans((mapped(t.get(), where_.fst)).trans(o.begins)));
+                        (carry(λ(n: ℕ) => 0 < n, _, _, many.symm, o.some), o.is_.trans(mapped(λ(x: u64) => x.toNat(), (Value::inj(w64_, _, _, at2)).symm)))
                     }),
                     Inr(no) => impossible_tf(mine.symm.trans(no.fst))
                 }

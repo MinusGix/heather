@@ -12,11 +12,11 @@ import x86::Syntax::Instr;
 
 namespace Encodable {
     // The instruction that exactly these bytes surely encode.
-    fn decodeBytes(d: Dialect, bytes: List<Byte>) → Option<Instr> { Parser::run(Decoder::decode(d), bytes) }
+    fn decodeBytes(d: Dialect, bytes: List<Byte>) → Option<Instr> { Decoder::decode(d).run(bytes) }
 }
 
 namespace Instr {
     // Some bytes encode `i` on every processor with this dialect. A processor may also run instructions
     // whose only encodings depend on a choice.
-    fn Encodable(d: Dialect, i: Instr) → Sort { Sigma(|bytes: List<Byte>| Encodable::decodeBytes(d, bytes) == Some(i)) }
+    fn Encodable(d: Dialect, i: Instr) → Sort { Sigma(λ(bytes: List<Byte>) => Encodable::decodeBytes(d, bytes) = Some(i)) }
 }

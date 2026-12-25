@@ -11,9 +11,9 @@ inductive Color {
 }
 
 struct Dot {
-    at: Nat,
+    at: ℕ,
     color: Color,
-    name: Option<Nat>
+    name: Option<ℕ>
 }
 
 namespace Color {
@@ -27,15 +27,15 @@ namespace Color {
 }
 
 namespace Dot {
-    fn moved(d: Dot, by': Nat) → Dot { d with { at = d.at + by' } }
+    fn moved(d: Dot, by': ℕ) → Dot { d with { at = d.at + by' } }
 }
 
-fn is_small(n: Nat) → Bool { leb(Succ(n), 10) }
+fn is_small(n: ℕ) → Bool { leb(Succ(n), 10) }
 
-fn size<A>(xs: List<A>) → Nat {
+fn size<A>(xs: List<A>) → ℕ {
     match xs {
-        Nil => 0,
-        Cons(_, xs) => Succ(size(xs))
+        [] => 0,
+        [_, ..xs] => Succ(size(xs))
     }
 }
 
@@ -46,118 +46,118 @@ fn is_some<A>(o: Option<A>) → Bool {
     }
 }
 
-fn Small(n: Nat) → Sort { n < 10 }
+fn Small(n: ℕ) → Sort { n < 10 }
 
-fn NotZero(n: Nat) → Sort { n == 0 → Empty }
+fn NotZero(n: ℕ) → Sort { n = 0 → Empty }
 
 // Congruence, and equations that lead to each other.
-theorem same_calls<A>(f: A → A, a, b, c: A, h: a == b, k: b == c): f(f(a)) == f(f(c)) { by ground() }
+theorem same_calls<A>(f: A → A, a, b, c: A, h: a = b, k: b = c): f(f(a)) = f(f(c)) { by ground() }
 
-theorem turns_around<A>(a, b, c: A, h: b == a, k: b == c): a == c { by ground() }
+theorem turns_around<A>(a, b, c: A, h: b = a, k: b = c): a = c { by ground() }
 
-theorem through_a_call<A>(f: A → A, a: A, h: f(a) == a): f(f(f(a))) == a { by ground() }
+theorem through_a_call<A>(f: A → A, a: A, h: f(a) = a): f(f(f(a))) = a { by ground() }
 
 // Constructors.
-theorem fields_agree(a, b: Nat, xs, ys: List<Nat>, h: Cons(a, xs) == Cons(b, ys)): Pair<a == b, xs == ys> { by ground() }
+theorem fields_agree(a, b: ℕ, xs, ys: List<ℕ>, h: [a, ..xs] = [b, ..ys]): (a = b) × (xs = ys) { by ground() }
 
-theorem kinds_differ(h: Color::red == Color::blue): 1 == 2 { by ground() }
+theorem kinds_differ(h: Color::red = Color::blue): 1 = 2 { by ground() }
 
-theorem not_the_same: Color::red == Color::green → Empty { by ground() }
+theorem not_the_same: Color::red = Color::green → Empty { by ground() }
 
-theorem never_itself(n: Nat, h: n == Succ(n)): Empty { by ground() }
+theorem never_itself(n: ℕ, h: n = Succ(n)): Empty { by ground() }
 
 // Case splits on what a computation waits for, in functions that are listed.
-theorem three_steps(c: Color): c.next.next.next == c { by ground(Color::next) }
+theorem three_steps(c: Color): c.next().next().next() = c { by ground(Color::next) }
 
-theorem test_and_test(a, b: Bool, h: Bool::and(a, b) == true): Bool::or(b, false) == true { by ground() }
+theorem test_and_test(a, b: Bool, h: (a && b) = true): (b || false) = true { by ground() }
 
-theorem both_ways(a, b: Bool, h: Bool::or(a, b) == false): Bool::and(a, b) == a { by ground() }
+theorem both_ways(a, b: Bool, h: (a || b) = false): (a && b) = a { by ground() }
 
-theorem opens_what_is_listed(n: Nat, h: is_small(n) == true): n < 11 { by ground(is_small) }
+theorem opens_what_is_listed(n: ℕ, h: is_small(n)): n < 11 { by ground(is_small) }
 
-theorem options(o: Option<Nat>, h: is_some(o) == true): o == None → Empty { by ground(is_some) }
+theorem options(o: Option<ℕ>, h: is_some(o)): o = None → Empty { by ground(is_some) }
 
 // Records.
-theorem record_from_fields(d: Dot, h: d.at == 1, k: d.color == Color::red, m: d.name == None): d == Dot(at = 1, color = Color::red, name = None) { by ground() }
+theorem record_from_fields(d: Dot, h: d.at = 1, k: d.color = Color::red, m: d.name = None): d = Dot(at = 1, color = Color::red, name = None) { by ground() }
 
-theorem unchanged_field(d: Dot, n: Nat): d.moved(n).color == d.color { by ground(Dot::moved) }
+theorem unchanged_field(d: Dot, n: ℕ): d.moved(n).color = d.color { by ground(Dot::moved) }
 
-theorem changed_field(d: Dot, n: Nat, h: d.at == 2): d.moved(3).at == 5 { by ground(Dot::moved) }
+theorem changed_field(d: Dot, n: ℕ, h: d.at = 2): d.moved(3).at = 5 { by ground(Dot::moved) }
 
 // Facts that hold for every value are rules, if they are listed.
-theorem rule(f: Nat → Nat, h: (n: Nat) → f(n) == n + 1): f(f(2)) == 4 { by ground(h) }
+theorem rule(f: ℕ → ℕ, h: (n: ℕ) → f(n) = n + 1): f(f(2)) = 4 { by ground(h) }
 
-theorem rule_with_condition(f: Nat → Nat, h: (n: Nat) → n < 5 → f(n) == 0): f(3) == 0 { by ground(h) }
+theorem rule_with_condition(f: ℕ → ℕ, h: ∀ n < 5, f(n) = 0): f(3) = 0 { by ground(h) }
 
-theorem rule_backwards(f, g: Nat → Nat, a: Nat, h: (n: Nat) → f(n) == g(n)): g(a) == f(a) { by ground(-h) }
+theorem rule_backwards(f, g: ℕ → ℕ, a: ℕ, h: (n: ℕ) → f(n) = g(n)): g(a) = f(a) { by ground(-h) }
 
-theorem recursion(x: Nat, xs: List<Nat>): size(Cons(x, xs)) == size(xs) + 1 { by ground(size) }
+theorem recursion(x: ℕ, xs: List<ℕ>): size([x, ..xs]) = size(xs) + 1 { by ground(size) }
 
-theorem on_a_list<A>(xs, ys: List<A>): size(append(xs, ys)) == size(xs) + size(ys) {
+theorem on_a_list<A>(xs, ys: List<A>): size(xs ++ ys) = size(xs) + size(ys) {
     match xs {
-        Nil => by ground(size, append),
-        Cons(_, xs) => by ground(on_a_list(xs, ys), size, append)
+        [] => by ground(size, List::append),
+        [_, ..xs] => by ground(on_a_list(xs, ys), size, List::append)
     }
 }
 
 // Numbers.
-theorem order(a, b, c: Nat, h: a < b, k: b < c): a + 2 ≤ c { by ground() }
+theorem order(a, b, c: ℕ, h: a < b, k: b < c): a + 2 ≤ c { by ground() }
 
-theorem numbers_and_calls(f: Nat → Nat, a, b: Nat, h: a ≤ b, k: b ≤ a): f(a) == f(b) {
-    let e: a == b = by omega;
+theorem numbers_and_calls(f: ℕ → ℕ, a, b: ℕ, h: a ≤ b, k: b ≤ a): f(a) = f(b) {
+    let e: a = b := by omega;
     by ground()
 }
 
-theorem impossible_numbers(a: Nat, h: a < 2, k: ¬(a == 0), m: ¬(a == 1)): 5 == 6 { by ground() }
+theorem impossible_numbers(a: ℕ, h: a < 2, k: ¬(a = 0), m: ¬(a = 1)): 5 = 6 { by ground() }
 
-theorem large_constants(x: Nat, h: x < 4): std::num::nat::mul(1073741824, x) < 4294967296 { by ground() }
+theorem large_constants(x: ℕ, h: x < 4): std::num::nat::mul(1073741824, x) < 4294967296 { by ground() }
 
-theorem high_bits(x: Nat, h: x < 32, k: div(x, 8) == 3, m: mod(x, 8) == 1): x == 25 { by ground() }
+theorem high_bits(x: ℕ, h: x < 32, k: div(x, 8) = 3, m: mod(x, 8) = 1): x = 25 { by ground() }
 
-theorem bits_of_a_sum(b: Bool, n: Nat, h: n < 8): div(n + 8 * (if b { 1 } else { 0 }), 8) == (if b { 1 } else { 0 }) { by ground() }
+theorem bits_of_a_sum(b: Bool, n: ℕ, h: n < 8): div(n + 8 * (if b { 1 } else { 0 }), 8) = (if b { 1 } else { 0 }) { by ground() }
 
 // What a hypothesis assumes counts once it is known.
-theorem premise_is_a_test(a, b: Nat, h: a < b → b == 7, k: a + 1 == b): b == 7 { by ground() }
+theorem premise_is_a_test(a, b: ℕ, h: a < b → b = 7, k: a + 1 = b): b = 7 { by ground() }
 
-theorem premise_is_a_refusal(n: Nat, c: Color, h: (n == 0 → Empty) → c == Color::red, k: 1 < n): c == Color::red { by ground() }
+theorem premise_is_a_refusal(n: ℕ, c: Color, h: (n = 0 → Empty) → c = Color::red, k: 1 < n): c = Color::red { by ground() }
 
-theorem premise_is_a_difference(c: Color, h: (Color::red == Color::blue → Empty) → c == Color::red): c == Color::red { by ground() }
+theorem premise_is_a_difference(c: Color, h: (Color::red = Color::blue → Empty) → c = Color::red): c = Color::red { by ground() }
 
-theorem premise_is_evident(n: Nat, h: 0 == 0 → n == 4): n == 4 { by ground() }
+theorem premise_is_evident(n: ℕ, h: 0 = 0 → n = 4): n = 4 { by ground() }
 
 // A goal about literals can only follow from a contradiction.
 theorem impossible_goal(h: 1 <= 0): 8 <= 0 { by ground() }
 
-theorem impossible_equation(n, m: Nat, h: n < m, k: m == 0): 1 == 2 { by ground() }
+theorem impossible_equation(n, m: ℕ, h: n < m, k: m = 0): 1 = 2 { by ground() }
 
-theorem impossible_in_a_case(b: Bool, q, x: Nat, h: q <= x, a: x == (if b { 0 } else { 8 }), k: x == 0 → 0 < q): x == 8 { by ground() }
+theorem impossible_in_a_case(b: Bool, q, x: ℕ, h: q <= x, a: x = (if b { 0 } else { 8 }), k: x = 0 → 0 < q): x = 8 { by ground() }
 
 // Statements that have a name.
-theorem named_statement(n: Nat, h: Small(n)): Small(n) { by ground() }
+theorem named_statement(n: ℕ, h: Small(n)): Small(n) { by ground() }
 
-theorem named_premise(p, q: Nat → Sort, n, m: Nat, h: NotZero(n) → NotZero(m), k: n == 3): m == 0 → Empty { by ground() }
+theorem named_premise(p, q: ℕ → Sort, n, m: ℕ, h: NotZero(n) → NotZero(m), k: n = 3): m = 0 → Empty { by ground() }
 
 // The other forms.
-theorem rewrites_the_goal(f: Nat → Nat, a, b: Nat, p: f(b) == 0, h: a == b): f(a) == 0 { by ground(h, then = p) }
+theorem rewrites_the_goal(f: ℕ → ℕ, a, b: ℕ, p: f(b) = 0, h: a = b): f(a) = 0 { by ground(h, then = p) }
 
-theorem rewrites_a_proof(f: Nat → Nat, a, b: Nat, p: f(a) == 0, h: a == b): f(b) == 0 { by ground(h, at = p) }
+theorem rewrites_a_proof(f: ℕ → ℕ, a, b: ℕ, p: f(a) = 0, h: a = b): f(b) = 0 { by ground(h, at = p) }
 
-theorem several_claims(a, b: Nat, h: a == 1, k: b == a): Pair<b == 1, Pair<a < 2, b < 2>> { by ground() }
+theorem several_claims(a, b: ℕ, h: a = 1, k: b = a): (b = 1) × (a < 2) × (b < 2) { by ground() }
 
 // The type of `s` mentions `b`, so `b` stays where a field of `s` is taken.
-theorem field_beside_a_claim(b: Bool, s: Pair<b == true, Bool>, h: (if b { s.snd } else { true }) == true): s.snd == true { by ground(h) }
+theorem field_beside_a_claim(b: Bool, s: (b = true) × Bool, h: (if b { s.snd } else { true }) = true): s.snd { by ground(h) }
 
-theorem field_with_a_claim(b: Bool, s: Pair<b == true, Sigma(|c: Bool| c == b)>): s.snd.fst == true { by ground() }
+theorem field_with_a_claim(b: Bool, s: (b = true) × Sigma(λ(c: Bool) => c = b)): s.snd.fst { by ground() }
 
 // The second part is a claim about the first one, also if a theorem gives both.
 // So the first one stays there when an equation says what it is.
-record Choice(Q: Dot → Sort, P: Nat → Nat → Sort) {
-    choose: (d: Dot) → Q(d) → Sigma(|m: Nat| P(m, d.at))
+record Choice(Q: Dot → Sort, P: ℕ → ℕ → Sort) {
+    choose: (d: Dot) → Q(d) → Sigma(λ(m: ℕ) => P(m, d.at))
 }
 
-theorem same_dot(Q: Dot → Sort, p: Sigma(|d: Dot| Q(d))): Sigma(|d: Dot| Q(d)) { p }
+theorem same_dot(Q: Dot → Sort, p: Sigma(λ(d: Dot) => Q(d))): Sigma(λ(d: Dot) => Q(d)) { p }
 
-theorem claim_about_a_part(P: Nat → Nat → Sort, Q: Dot → Sort, p: Sigma(|d: Dot| Q(d)), a: Nat, c: Color, y: Choice(Q, P), s: same_dot(Q, p).fst == Dot(at = a, color = c, name = None)): P(y.choose(same_dot(Q, p).fst, same_dot(Q, p).snd).fst, a) { by ground(s, y.choose(same_dot(Q, p).fst, same_dot(Q, p).snd).snd) }
+theorem claim_about_a_part(P: ℕ → ℕ → Sort, Q: Dot → Sort, p: Sigma(λ(d: Dot) => Q(d)), a: ℕ, c: Color, y: Choice(Q, P), s: same_dot(Q, p).fst = Dot(at = a, color = c, name = None)): P(y.choose(same_dot(Q, p).fst, same_dot(Q, p).snd).fst, a) { by ground(s, y.choose(same_dot(Q, p).fst, same_dot(Q, p).snd).snd) }
 
 // A call can leave a value to `ground`, if a fact says it inside something else.
 fn after(c: Color) → Option<Color> {
@@ -168,9 +168,9 @@ fn after(c: Color) → Option<Color> {
     }
 }
 
-theorem comes_after(c, next: Color, h: after(c) == Some(next)): Some(next) == after(c) { by ground(h) }
+theorem comes_after(c, next: Color, h: after(c) = Some(next)): Some(next) = after(c) { by ground(h) }
 
-theorem finds_a_value(c: Color, h: c == Color::red): Some(Color::green) == after(c) {
+theorem finds_a_value(c: Color, h: c = Color::red): Some(Color::green) = after(c) {
     let found := comes_after(c, _, by ground(h, after));
     by ground(found)
 }
@@ -178,16 +178,16 @@ theorem finds_a_value(c: Color, h: c == Color::red): Some(Color::green) == after
 // `Shade` is `Color`, also where a rule is about one of them and the goal about the other.
 fn Shade → Sort { Color }
 
-theorem named_type(nothing: (xs: List<Color>) → xs ++ Nil = xs, shades: List<Shade>): shades ++ Nil = shades { by ground(nothing(_)) }
+theorem named_type(nothing: (xs: List<Color>) → xs ++ [] = xs, shades: List<Shade>): shades ++ [] = shades { by ground(nothing(_)) }
 
 // `Unit` is a claim like any other, and easy to prove.
-theorem nothing_to_prove(n: Nat, h: n = 1): n = 1 ∧ Unit { by ground() }
+theorem nothing_to_prove(n: ℕ, h: n = 1): n = 1 ∧ Unit { by ground() }
 
 // `*` doesn't compute, so a product of two numbers takes a law.
-theorem numbers_multiply(n: Nat, h: n < 3): n <= 3 * (0 + 1) ∧ 30 * 20 = 600 ∧ 1000000 * 1000000 = 1000000000000 { by ground() }
+theorem numbers_multiply(n: ℕ, h: n < 3): n <= 3 * (0 + 1) ∧ 30 * 20 = 600 ∧ 1000000 * 1000000 = 1000000000000 { by ground() }
 
 // `x` and `y` are values, though nobody knows what `S` is.
-theorem rule_for_any_type<S>(f: S → S → Nat, rule: ∀ x, y: S, f(x, y) = 3, m, n: S): f(m, n) = 3 { by ground(rule) }
+theorem rule_for_any_type<S>(f: S → S → ℕ, rule: ∀ x, y: S, f(x, y) = 3, m, n: S): f(m, n) = 3 { by ground(rule) }
 
 // A rule for every type of a class. Which type is meant shows where it is used. With an
 // instance for lists of such a type there is no end to what `?` in `Marked<?>` could be.
@@ -197,13 +197,13 @@ class Marked<A: Type> {
 
 instance Marked<Bool> { mark := λ b => b }
 
-instance Marked<Nat> { mark := λ n => true }
+instance Marked<ℕ> { mark := λ n => true }
 
 inst fn List::marked<A: Marked> → Marked<List<A>> {
     Marked {
         mark: λ xs => match xs {
-            Nil => false,
-            Cons(x, _) => A.mark(x)
+            [] => false,
+            [x, .._] => A.mark(x)
         }
     }
 }
@@ -212,17 +212,17 @@ fn keep_marked<A: Marked>(x, other: A) → A { if A.mark(x) = true { x } else { 
 
 theorem keep_marked_twice<A: Marked>(x: A): keep_marked(x, x) = x { by ground(keep_marked) }
 
-theorem rule_for_every_instance(n: Nat, xs: List<Nat>): keep_marked(n, n) = n ∧ keep_marked(xs, xs) = xs { by ground(keep_marked_twice) }
+theorem rule_for_every_instance(n: ℕ, xs: List<ℕ>): keep_marked(n, n) = n ∧ keep_marked(xs, xs) = xs { by ground(keep_marked_twice) }
 
 // What the test on two numbers says about them, with and without an `if`.
 theorem not_one(m: ℕ, h: m < 2, e: same(m, 1) = false): m = 0 { by ground() }
 
-theorem is_one(m, n: ℕ, h: same(m + n, 1) = true): n <= 1 { by ground() }
+theorem is_one(m, n: ℕ, h: same(m + n, 1)): n <= 1 { by ground() }
 
 // Two claims about a call contradict each other, whatever the function says.
-fn count(a, b, c, d: Bool) → Nat { (if a { 1 } else { 0 }) + (if b { 2 } else { 0 }) + (if c { 3 } else { 0 }) + (if d { 4 } else { 0 }) }
+fn count(a, b, c, d: Bool) → ℕ { (if a { 1 } else { 0 }) + (if b { 2 } else { 0 }) + (if c { 3 } else { 0 }) + (if d { 4 } else { 0 }) }
 
-theorem no_need_to_count(a, b, c, d, e: Bool, h: count(a, b, c, d) < 5, k: 5 <= count(a, b, c, d)): e == true { by ground(h, k, count) }
+theorem no_need_to_count(a, b, c, d, e: Bool, h: count(a, b, c, d) < 5, k: 5 <= count(a, b, c, d)): e = true { by ground(h, k, count) }
 
 // A fact may have a condition that is an `∧` or an `∨` of things that are known.
 theorem known_both({ x, y, z, p, q: ℕ }, e: y = z, h: x = x ∧ y = z → p = q): p = q { by ground(h, e) }

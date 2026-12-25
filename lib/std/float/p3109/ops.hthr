@@ -45,7 +45,7 @@ fn xreal_neg(a: XReal) → XReal {
 
 fn xreal_abs(a: XReal) → XReal {
     match a {
-        XFin(x) => XFin(rabs(x)),
+        XFin(x) => XFin(x.abs()),
         XPosInf => XPosInf,
         XNegInf => XPosInf,
         XNaN => XNaN
@@ -82,7 +82,7 @@ fn xreal_inf_times(n: Bool, s: Sign3) → XReal {
     match s {
         Zero3 => XNaN,
         Pos3 => xreal_inf(n),
-        Neg3 => xreal_inf(Bool::not(n))
+        Neg3 => xreal_inf(! n)
     }
 }
 
@@ -131,13 +131,13 @@ fn xreal_div(a, b: XReal) → XReal {
                 XNaN => XNaN,
                 XPosInf => XPosInf,
                 XNegInf => XNegInf,
-                XFin(x) => XFin(rmul(x, recip(y)))
+                XFin(x) => XFin(rmul(x, y.recip()))
             },
             Neg3 => match a {
                 XNaN => XNaN,
                 XPosInf => XNegInf,
                 XNegInf => XPosInf,
-                XFin(x) => XFin(rmul(x, recip(y)))
+                XFin(x) => XFin(rmul(x, y.recip()))
             },
         },
     }
@@ -145,16 +145,16 @@ fn xreal_div(a, b: XReal) → XReal {
 
 fn xreal_fma(a, b, c: XReal) → XReal { xreal_add(xreal_mul(a, b), c) }
 
-theorem xreal_div_zero(a: XReal): xreal_div(a, XFin(rzero())) == XNaN = Refl();
+theorem xreal_div_zero(a: XReal): xreal_div(a, XFin(rzero())) = XNaN { Refl() }
 
-theorem xreal_mul_inf_zero(n: Bool): xreal_mul(xreal_inf(n), XFin(rzero())) == XNaN {
+theorem xreal_mul_inf_zero(n: Bool): xreal_mul(xreal_inf(n), XFin(rzero())) = XNaN {
     match n {
         false => Refl(),
         true => Refl()
     }
 }
 
-theorem xreal_add_opposite(n: Bool): xreal_add(xreal_inf(n), xreal_inf(Bool::not(n))) == XNaN {
+theorem xreal_add_opposite(n: Bool): xreal_add(xreal_inf(n), xreal_inf(! n)) = XNaN {
     match n {
         false => Refl(),
         true => Refl()
@@ -164,9 +164,9 @@ theorem xreal_add_opposite(n: Bool): xreal_add(xreal_inf(n), xreal_inf(Bool::not
 inductive Rnd {
     RMode(m: Mode),
     RToOdd,
-    RStochA(n: Nat, r: Nat),
-    RStochB(n: Nat, r: Nat),
-    RStochC(n: Nat, r: Nat)
+    RStochA(n: ℕ, r: ℕ),
+    RStochB(n: ℕ, r: ℕ),
+    RStochC(n: ℕ, r: ℕ)
 }
 
 fn project_rnd(F: Format, rnd: Rnd, sat: Saturation, x: Rat) → Float(F) {
@@ -189,7 +189,7 @@ fn low_mode(rnd: Rnd) → Mode {
     }
 }
 
-fn sat_inf_pick(F: Format, d: Or::<Truth(has_inf(F.specials)), Truth(has_inf(F.specials)) → Empty>) → Float(F) {
+fn sat_inf_pick(F: Format, d: Truth(has_inf(F.specials)) ∨ (Truth(has_inf(F.specials)) → Empty)) → Float(F) {
     match d {
         Inl(h) => Inf(false, h),
         Inr(_) => FFin(max_finite(F))
@@ -246,13 +246,13 @@ fn op_abs(F: Format, s: Signedness, hn: Truth(has_nan(F.specials)), rnd: Rnd, sa
 
 // For finite operands in an IEEE mode, decoding and extended arithmetic
 // reduce to the exact rational operation before the one projection.
-theorem op_convert_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G: Format, a: Finite(G)): op_convert(F, Signed, hn, RMode(m), sat, G, FFin(a)) == fproject(F, m, sat, fval(G, a)) = Refl();
+theorem op_convert_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G: Format, a: Finite(G)): op_convert(F, Signed, hn, RMode(m), sat, G, FFin(a)) = fproject(F, m, sat, fval(G, a)) { Refl() }
 
-theorem op_add_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H)): op_add(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) == fproject(F, m, sat, radd(fval(G, a), fval(H, b))) = Refl();
+theorem op_add_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H)): op_add(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) = fproject(F, m, sat, radd(fval(G, a), fval(H, b))) { Refl() }
 
-theorem op_mul_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H)): op_mul(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) == fproject(F, m, sat, rmul(fval(G, a), fval(H, b))) = Refl();
+theorem op_mul_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H)): op_mul(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) = fproject(F, m, sat, rmul(fval(G, a), fval(H, b))) { Refl() }
 
-theorem op_fma_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H, K: Format, a: Finite(G), b: Finite(H), c: Finite(K)): op_fma(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b), K, FFin(c)) == fproject(F, m, sat, radd(rmul(fval(G, a), fval(H, b)), fval(K, c))) = Refl();
+theorem op_fma_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H, K: Format, a: Finite(G), b: Finite(H), c: Finite(K)): op_fma(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b), K, FFin(c)) = fproject(F, m, sat, radd(rmul(fval(G, a), fval(H, b)), fval(K, c))) { Refl() }
 
 // Unsigned projection must also handle overflow and both infinite inputs.
 fn DatumOf(F: Format, s: Signedness, a: Float(F)) → Sort {
@@ -262,16 +262,16 @@ fn DatumOf(F: Format, s: Signedness, a: Float(F)) → Sort {
     }
 }
 
-theorem max_finite_nonneg(F: Format): NonNeg(fval(F, max_finite(F))) = rle_of_lt(rzero(), fval(F, max_finite(F)), dpos_of_mant(max_mag(F), fq(F, max_finite(F)), le_trans(1, fhalf(F), max_mag(F), fhalf_pos(F), max_mag_bounds(F).left)));
+theorem max_finite_nonneg(F: Format): NonNeg(fval(F, max_finite(F))) { rle_of_lt(rzero(), fval(F, max_finite(F)), dpos_of_mant(max_mag(F), fq(F, max_finite(F)), le_trans(1, fhalf(F), max_mag(F), fhalf_pos(F), max_mag_bounds(F).left))) }
 
-theorem sat_inf_pick_unsigned(F: Format, d: Or::<Truth(has_inf(F.specials)), Truth(has_inf(F.specials)) → Empty>): float_NonNeg(F, sat_inf_pick(F, d)) {
+theorem sat_inf_pick_unsigned(F: Format, d: Truth(has_inf(F.specials)) ∨ (Truth(has_inf(F.specials)) → Empty)): float_NonNeg(F, sat_inf_pick(F, d)) {
     match d {
         Inl(_) => Refl(),
         Inr(_) => max_finite_nonneg(F)
     }
 }
 
-theorem sat_none_unsigned(F: Format, di: Or::<Truth(has_inf(F.specials)), Truth(has_inf(F.specials)) → Empty>, dn: Or::<Truth(has_nan(F.specials)), Truth(has_nan(F.specials)) → Empty>): float_NonNeg(F, sat_none_at(F, di, dn)) {
+theorem sat_none_unsigned(F: Format, di: Truth(has_inf(F.specials)) ∨ (Truth(has_inf(F.specials)) → Empty), dn: Truth(has_nan(F.specials)) ∨ (Truth(has_nan(F.specials)) → Empty)): float_NonNeg(F, sat_none_at(F, di, dn)) {
     match di {
         Inl(_) => Refl(),
         Inr(_) => match dn {
@@ -305,35 +305,35 @@ theorem project_x_by_datum(F: Format, s: Signedness, hn: Truth(has_nan(F.special
     }
 }
 
-theorem project_x_datum(F: Format, s: Signedness, hn: Truth(has_nan(F.specials)), rnd: Rnd, sat: Saturation, a: XReal): DatumOf(F, s, project_x(F, s, hn, rnd, sat, a)) = project_x_by_datum(F, s, hn, rnd, sat, project_rnd(F, rnd, sat), a);
+theorem project_x_datum(F: Format, s: Signedness, hn: Truth(has_nan(F.specials)), rnd: Rnd, sat: Saturation, a: XReal): DatumOf(F, s, project_x(F, s, hn, rnd, sat, a)) { project_x_by_datum(F, s, hn, rnd, sat, project_rnd(F, rnd, sat), a) }
 
 // Relate the order predicate used by projection to the sign predicate
 // used by the interchange format. A negative sign is allowed only on zero.
-theorem code_unsigned_mant(neg: Bool, m: Nat): iLe(OfNat(0), of_sign(neg, m)) → Or::<neg == false, m == 0> {
+theorem code_unsigned_mant(neg: Bool, m: ℕ): iLe(OfNat(0), of_sign(neg, m)) → neg = false ∨ m = 0 {
     match neg {
-        false => |h: 0 <= m| Inl(code_sign_refl(false)),
+        false => λ(h: 0 <= m) => Inl(code_sign_refl(false)),
         true => match m {
-            Zero => |h: 0 <= 0| Inr(plus_zero_right(0)),
-            Succ(k) => |h: Empty| false_elim(h),
+            0 => λ(h: 0 <= 0) => Inr(plus_zero_right(0)),
+            k + 1 => λ(h: Empty) => false_elim(h),
         },
     }
 }
 
 theorem code_unsigned_of_nonneg(F: Format, r: Float(F)): float_NonNeg(F, r) → float_unsigned(F, r) {
     match r {
-        FFin(f) => |h: NonNeg(fval(F, f))| {
-            let e = fq(F, f);
-            let z = Dyadic::mk(OfNat(0), e);
+        FFin(f) => λ(h: NonNeg(fval(F, f))) => {
+            let e := fq(F, f);
+            let z := Dyadic::mk(OfNat(0), e);
             code_unsigned_mant(f.neg, f.mag, dmant_le_of_le(OfNat(0), fsigned(F, f), e, dle_trans(z, dzero(), fdyadic(F, f), dle_of_same(z, dzero(), dzero_mant(e)), h)))
         },
-        Inf(n, _) => |h: n == false| h,
-        NaN(_) => |h: Unit| h,
+        Inf(n, _) => λ(h: n = false) => h,
+        NaN(_) => λ(h: Unit) => h,
     }
 }
 
 theorem code_datum_of(F: Format, s: Signedness, a: Float(F)): DatumOf(F, s, a) → code_datum_at(F, s, a) {
     match s {
-        Signed => |h: Unit| h,
+        Signed => λ(h: Unit) => h,
         Unsigned => code_unsigned_of_nonneg(F, a)
     }
 }
@@ -343,225 +343,227 @@ struct P3109Projected(F: Format, L: P3109Layout(F), pick: XReal → Float(F), a:
     round_trip: SameDatum(F, p3109_decode(F, L, p3109_encode(F, L, pick(a))), pick(a)),
 }
 
-theorem p3109_projected(F: Format, L: P3109Layout(F), pick: XReal → Float(F), law: Pi(|x: XReal| DatumOf(F, L.s, pick(x))), a: XReal): P3109Projected(F, L, pick, a) {
-    let d = code_datum_of(F, L.s, pick(a), law(a));
+theorem p3109_projected(F: Format, L: P3109Layout(F), pick: XReal → Float(F), law: (x: XReal) → DatumOf(F, L.s, pick(x)), a: XReal): P3109Projected(F, L, pick, a) {
+    let d := code_datum_of(F, L.s, pick(a), law(a));
     P3109Projected::mk(d, p3109_decode_encode(F, L, pick(a), d))
 }
 
-theorem project_x_code_datum(F: Format, L: P3109Layout(F), rnd: Rnd, sat: Saturation, a: XReal): P3109Projected(F, L, project_x(F, L.s, L.hn, rnd, sat), a) = p3109_projected(F, L, project_x(F, L.s, L.hn, rnd, sat), project_x_datum(F, L.s, L.hn, rnd, sat), a);
+theorem project_x_code_datum(F: Format, L: P3109Layout(F), rnd: Rnd, sat: Saturation, a: XReal): P3109Projected(F, L, project_x(F, L.s, L.hn, rnd, sat), a) { p3109_projected(F, L, project_x(F, L.s, L.hn, rnd, sat), project_x_datum(F, L.s, L.hn, rnd, sat), a) }
 
 fn P3109RoundTrip(F: Format, L: P3109Layout(F), x: Float(F)) → Sort { SameDatum(F, p3109_decode(F, L, p3109_encode(F, L, x)), x) }
 
-theorem projected_round_trip(F: Format, L: P3109Layout(F), pick: XReal → Float(F), a: XReal, h: P3109Projected(F, L, pick, a)): P3109RoundTrip(F, L, pick(a)) = h.round_trip;
+theorem projected_round_trip(F: Format, L: P3109Layout(F), pick: XReal → Float(F), a: XReal, h: P3109Projected(F, L, pick, a)): P3109RoundTrip(F, L, pick(a)) { h.round_trip }
 
-theorem project_x_round_trip(F: Format, L: P3109Layout(F), rnd: Rnd, sat: Saturation, a: XReal): P3109RoundTrip(F, L, project_x(F, L.s, L.hn, rnd, sat, a)) = projected_round_trip(F, L, project_x(F, L.s, L.hn, rnd, sat), a, project_x_code_datum(F, L, rnd, sat, a));
+theorem project_x_round_trip(F: Format, L: P3109Layout(F), rnd: Rnd, sat: Saturation, a: XReal): P3109RoundTrip(F, L, project_x(F, L.s, L.hn, rnd, sat, a)) { projected_round_trip(F, L, project_x(F, L.s, L.hn, rnd, sat), a, project_x_code_datum(F, L, rnd, sat, a)) }
 
-theorem op_add_datum(F: Format, L: P3109Layout(F), rnd: Rnd, sat: Saturation, G, H: Format, x: Float(G), y: Float(H)): P3109Projected(F, L, project_x(F, L.s, L.hn, rnd, sat), xreal_add(xval(G, x), xval(H, y))) = project_x_code_datum(F, L, rnd, sat, xreal_add(xval(G, x), xval(H, y)));
+theorem op_add_datum(F: Format, L: P3109Layout(F), rnd: Rnd, sat: Saturation, G, H: Format, x: Float(G), y: Float(H)): P3109Projected(F, L, project_x(F, L.s, L.hn, rnd, sat), xreal_add(xval(G, x), xval(H, y))) { project_x_code_datum(F, L, rnd, sat, xreal_add(xval(G, x), xval(H, y))) }
 
-theorem op_fma_datum(F: Format, L: P3109Layout(F), rnd: Rnd, sat: Saturation, G, H, K: Format, x: Float(G), y: Float(H), z: Float(K)): P3109Projected(F, L, project_x(F, L.s, L.hn, rnd, sat), xreal_fma(xval(G, x), xval(H, y), xval(K, z))) = project_x_code_datum(F, L, rnd, sat, xreal_fma(xval(G, x), xval(H, y), xval(K, z)));
+theorem op_fma_datum(F: Format, L: P3109Layout(F), rnd: Rnd, sat: Saturation, G, H, K: Format, x: Float(G), y: Float(H), z: Float(K)): P3109Projected(F, L, project_x(F, L.s, L.hn, rnd, sat), xreal_fma(xval(G, x), xval(H, y), xval(K, z))) { project_x_code_datum(F, L, rnd, sat, xreal_fma(xval(G, x), xval(H, y), xval(K, z))) }
 
 // The quotient algorithm can fall back to the half-quantum grid or use a
 // short division. In the latter case a nonzero remainder requires at least
 // one extra bit in the quotient. Either choice meets the same round_at
 // precision condition.
-theorem quot_pos_zero(a: Int): iLe(a, OfNat(0)) → pos_part(a) == 0 {
+theorem quot_pos_zero(a: Int): iLe(a, OfNat(0)) → a.pos_part() = 0 {
     match a {
-        OfNat(k) => |h: k <= 0| le_antisym(k, 0, h, nonneg(k)),
-        NegSucc(k) => |h: Unit| Refl(),
+        OfNat(k) => λ(h: k <= 0) => le_antisym(k, 0, h, nonneg(k)),
+        NegSucc(k) => λ(h: Unit) => Refl(),
     }
 }
 
-theorem quot_fine_of_le(a, b: Int, p: iLe(a, b)): pos_part(isub(a, b)) == 0 = quot_pos_zero(isub(a, b), le_respects(isub(a, b), isub(a, b), isub(b, b), OfNat(0), Refl(), isub_self(b), iadd_le_mono_r(a, b, int_neg(b), p)));
+theorem quot_fine_of_le(a, b: Int, p: iLe(a, b)): isub(a, b).pos_part() = 0 { quot_pos_zero(isub(a, b), le_respects(isub(a, b), isub(a, b), isub(b, b), OfNat(0), Refl(), isub_self(b), iadd_le_mono_r(a, b, int_neg(b), p))) }
 
-theorem quot_grid_fine(c: Int, b: Nat): pos_part(isub(c, iadd(c, OfNat(b)))) == 0 = quot_fine_of_le(c, iadd(c, OfNat(b)), le_respects(iadd(c, OfNat(0)), c, iadd(c, OfNat(b)), iadd(c, OfNat(b)), add_zero(c), Refl(), iadd_le_mono_l(OfNat(0), OfNat(b), c, nonneg(b))));
+theorem quot_grid_fine(c: Int, b: ℕ): isub(c, iadd(c, OfNat(b))).pos_part() = 0 { quot_fine_of_le(c, iadd(c, OfNat(b)), le_respects(iadd(c, OfNat(0)), c, iadd(c, OfNat(b)), iadd(c, OfNat(b)), add_zero(c), Refl(), iadd_le_mono_l(OfNat(0), OfNat(b), c, nonneg(b)))) }
 
-theorem quot_pos_bound(a: Int): iLe(a, OfNat(pos_part(a))) {
+theorem quot_pos_bound(a: Int): iLe(a, OfNat(a.pos_part())) {
     match a {
         OfNat(k) => le_refl(k),
         NegSucc(k) => Triv
     }
 }
 
-theorem quot_binade_le(e, g: Int, p, w: Nat, wide: Succ(p) <= w): iLe(e, iadd(isub(g, OfNat(1)), OfNat(pos_part(isub(isub(iadd(e, OfNat(w)), OfNat(p)), g))))) {
-    let a = iadd(e, OfNat(1));
-    let b = iadd(e, OfNat(w));
-    let d = isub(b, OfNat(p));
-    let t = isub(d, g);
-    let u = OfNat(pos_part(t));
-    let h = le_respects(iadd(e, OfNat(Succ(p))), iadd(a, OfNat(p)), b, b, iadd_assoc(e, OfNat(1), OfNat(p)).symm, Refl(), iadd_le_mono_l(OfNat(Succ(p)), OfNat(w), e, wide));
-    let l = le_respects(isub(iadd(a, OfNat(p)), OfNat(p)), a, d, d, add_neg_cancel_r(a, OfNat(p)), Refl(), iadd_le_mono_r(iadd(a, OfNat(p)), b, int_neg(OfNat(p)), h));
-    let r = le_respects(iadd(t, g), d, iadd(u, g), iadd(g, u), add_neg_cancel_l(d, g), iadd_comm(u, g), iadd_le_mono_r(t, u, g, quot_pos_bound(t)));
+theorem quot_binade_le(e, g: Int, p, w: ℕ, wide: Succ(p) <= w): iLe(e, iadd(isub(g, OfNat(1)), OfNat(isub(isub(iadd(e, OfNat(w)), OfNat(p)), g).pos_part()))) {
+    let a := iadd(e, OfNat(1));
+    let b := iadd(e, OfNat(w));
+    let d := isub(b, OfNat(p));
+    let t := isub(d, g);
+    let u := OfNat(t.pos_part());
+    let h := le_respects(iadd(e, OfNat(Succ(p))), iadd(a, OfNat(p)), b, b, iadd_assoc(e, OfNat(1), OfNat(p)).symm, Refl(), iadd_le_mono_l(OfNat(Succ(p)), OfNat(w), e, wide));
+    let l := le_respects(isub(iadd(a, OfNat(p)), OfNat(p)), a, d, d, add_neg_cancel_r(a, OfNat(p)), Refl(), iadd_le_mono_r(iadd(a, OfNat(p)), b, int_neg(OfNat(p)), h));
+    let r := le_respects(iadd(t, g), d, iadd(u, g), iadd(g, u), add_neg_cancel_l(d, g), iadd_comm(u, g), iadd_le_mono_r(t, u, g, quot_pos_bound(t)));
     le_respects(isub(a, OfNat(1)), e, isub(iadd(g, u), OfNat(1)), iadd(isub(g, OfNat(1)), u), add_neg_cancel_r(e, OfNat(1)), dswap(g, u, int_neg(OfNat(1))), iadd_le_mono_r(a, iadd(g, u), int_neg(OfNat(1)), ile_trans(a, d, iadd(g, u), l, r)))
 }
 
-theorem quot_width_lower(p, q: Nat, high: pow_sq(2, p) <= q): Succ(p) <= width(q) {
-    let h = le_cast(pow_sq(2, p), pow(2, p), q, q, pow_sq_eq(2, p), Refl(), high);
-    lt_of_not_le(p, width(q), |bad: width(q) <= p| lt_irrefl(q, le_trans(Succ(q), pow(2, width(q)), q, lt_pow_width(q), le_trans(pow(2, width(q)), pow(2, p), q, pow_le_pow_r(2, width(q), p, two_positive(), bad), h))))
+theorem quot_width_lower(p, q: ℕ, high: pow_sq(2, p) <= q): Succ(p) <= q.width() {
+    let h := le_cast(pow_sq(2, p), pow(2, p), q, q, pow_sq_eq(2, p), Refl(), high);
+    lt_of_not_le(p, q.width(), λ(bad: q.width() <= p) => lt_irrefl(q, le_trans(Succ(q), pow(2, q.width()), q, lt_pow_width(q), le_trans(pow(2, q.width()), pow(2, p), q, pow_le_pow_r(2, q.width(), p, two_positive, bad), h))))
 }
 
-theorem quot_wide_fine(F: Format, q: Nat, e: Int): pow_sq(2, fprec(F)) <= q → pos_part(shift_of(F, q, e)) == 0 {
+theorem quot_wide_fine(F: Format, q: ℕ, e: Int): pow_sq(2, fprec(F)) <= q → shift_of(F, q, e).pos_part() = 0 {
     match q {
-        Zero => |bad: pow_sq(2, fprec(F)) <= 0| false_elim(lt_irrefl(0, le_trans(1, pow(2, fprec(F)), 0, pow_two_pos(fprec(F)), le_cast(pow_sq(2, fprec(F)), pow(2, fprec(F)), 0, 0, pow_sq_eq(2, fprec(F)), Refl(), bad)))),
-        Succ(k) => |h: pow_sq(2, fprec(F)) <= Succ(k)| quot_fine_of_le(e, iadd(isub(qmin(F), OfNat(1)), OfNat(fbinade_of(F, Succ(k), e))), quot_binade_le(e, qmin(F), fprec(F), width(Succ(k)), quot_width_lower(fprec(F), Succ(k), h))),
+        0 => λ(bad: pow_sq(2, fprec(F)) <= 0) => false_elim(lt_irrefl(0, le_trans(1, pow(2, fprec(F)), 0, pow_two_pos(fprec(F)), le_cast(pow_sq(2, fprec(F)), pow(2, fprec(F)), 0, 0, pow_sq_eq(2, fprec(F)), Refl(), bad)))),
+        k + 1 => λ(h: pow_sq(2, fprec(F)) <= Succ(k)) => quot_fine_of_le(e, iadd(isub(qmin(F), OfNat(1)), OfNat(fbinade_of(F, Succ(k), e))), quot_binade_le(e, qmin(F), fprec(F), Succ(k).width(), quot_width_lower(fprec(F), Succ(k), h))),
     }
 }
 
 // Only the chosen branch needs to carry a proof. In particular the
 // speculative bounded division has no postcondition when it overflows.
-fn AtRule(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort) → Sort { Pi(|neg: Bool, m: Nat, e: Int, st: Bool| SignedBrackets(x, neg, m, e, st) → (st == true → pos_part(shift_of(F, m, e)) == 0) → P(round_at(F, mode, neg, m, e, st))) }
+fn AtRule(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort) → Sort { (neg: Bool, m: ℕ, e: Int, st: Bool) → SignedBrackets(x, neg, m, e, st) → (st = true → shift_of(F, m, e).pos_part() = 0) → P(round_at(F, mode, neg, m, e, st)) }
 
-theorem quot_choice(F: Format, P: Float(F) → Sort, t: Bool, a, b: Float(F)): (t == true → P(a)) → (t == false → P(b)) → P(choose_round(F, t, a, b)) {
+theorem quot_choice(F: Format, P: Float(F) → Sort, t: Bool, a, b: Float(F)): (t = true → P(a)) → (t = false → P(b)) → P(choose_round(F, t, a, b)) {
     match t {
-        true => |l: true == true → P(a), r: true == false → P(b)| l(Refl()),
-        false => |l: false == true → P(a), r: false == false → P(b)| r(Refl()),
+        true => λ(l: true = true → P(a), r: true = false → P(b)) => l(Refl()),
+        false => λ(l: false = true → P(a), r: false = false → P(b)) => r(Refl()),
     }
 }
 
-theorem quot_remainder_fine(F: Format, q, r: Nat, e: Int): quot_wide(F, DivMod::mk(q, r)) == true → leb(1, r) == true → pos_part(shift_of(F, q, e)) == 0 {
+theorem quot_remainder_fine(F: Format, q, r: ℕ, e: Int): quot_wide(F, DivMod::mk(q, r)) → leb(1, r) → shift_of(F, q, e).pos_part() = 0 {
     match r {
-        Zero => |h: true == true, bad: false == true| false_elim(impossible_ft(bad)),
-        Succ(j) => |h: leb(pow_sq(2, fprec(F)), q) == true, st: true == true| quot_wide_fine(F, q, e, le_of_leb(pow_sq(2, fprec(F)), q, h)),
+        0 => λ(h: true = true, bad: false = true) => false_elim(impossible_ft(bad)),
+        j + 1 => λ(h: leb(pow_sq(2, fprec(F)), q), st: true = true) => quot_wide_fine(F, q, e, le_of_leb(pow_sq(2, fprec(F)), q, h)),
     }
 }
 
-theorem quot_divmod_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, c: Int, dm: DivMod): SignedBrackets(x, neg, quot(dm), c, leb(1, rem(dm))) → (leb(1, rem(dm)) == true → pos_part(shift_of(F, quot(dm), c)) == 0) → P(round_divmod(F, mode, neg, c, dm)) {
+theorem quot_divmod_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, c: Int, dm: DivMod): SignedBrackets(x, neg, quot(dm), c, leb(1, rem(dm))) → (leb(1, rem(dm)) → shift_of(F, quot(dm), c).pos_part() = 0) → P(round_divmod(F, mode, neg, c, dm)) {
     match dm {
         DivMod::mk(q, r) => law(neg, q, c, leb(1, r))
     }
 }
 
-theorem quot_short_fine(F: Format, dm: DivMod, c: Int): quot_wide(F, dm) == true → leb(1, rem(dm)) == true → pos_part(shift_of(F, quot(dm), c)) == 0 {
+theorem quot_short_fine(F: Format, dm: DivMod, c: Int): quot_wide(F, dm) → leb(1, rem(dm)) → shift_of(F, quot(dm), c).pos_part() = 0 {
     match dm {
         DivMod::mk(q, r) => quot_remainder_fine(F, q, r, c)
     }
 }
 
-theorem quot_grid_ready(F: Format, q: Nat): pos_part(shift_of(F, q, isub(qmin(F), OfNat(1)))) == 0 = quot_grid_fine(isub(qmin(F), OfNat(1)), fbinade_of(F, q, isub(qmin(F), OfNat(1))));
+theorem quot_grid_ready(F: Format, q: ℕ): shift_of(F, q, isub(qmin(F), OfNat(1))).pos_part() = 0 { quot_grid_fine(isub(qmin(F), OfNat(1)), fbinade_of(F, q, isub(qmin(F), OfNat(1)))) }
 
-theorem quot_grid_divmod(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, c: Int, fine: Pi(|m: Nat| pos_part(shift_of(F, m, c)) == 0), dm: DivMod, h: SignedBrackets(x, neg, quot(dm), c, leb(1, rem(dm)))): P(round_divmod(F, mode, neg, c, dm)) = quot_divmod_correct(F, mode, x, P, law, neg, c, dm, h, |st: leb(1, rem(dm)) == true| fine(quot(dm)));
+theorem quot_grid_divmod(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, c: Int, fine: ∀ m: ℕ, shift_of(F, m, c).pos_part() = 0, dm: DivMod, h: SignedBrackets(x, neg, quot(dm), c, leb(1, rem(dm)))): P(round_divmod(F, mode, neg, c, dm)) { quot_divmod_correct(F, mode, x, P, law, neg, c, dm, h, λ(st: leb(1, rem(dm))) => fine(quot(dm))) }
 
-theorem quot_grid_scaled(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: Nat, e, g, c: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g), fine: Pi(|m: Nat| pos_part(shift_of(F, m, c)) == 0)): P(round_divmod(F, mode, neg, c, ldiv(quot_num(n, isub(e, c)), quot_den(d, isub(e, c))))) = quot_grid_divmod(F, mode, x, P, law, neg, c, fine, ldiv(quot_num(n, isub(e, c)), quot_den(d, isub(e, c))), quot_grid_brackets(x, neg, n, d, e, g, c, dp, h));
+theorem quot_grid_scaled(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: ℕ, e, g, c: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g), fine: ∀ m: ℕ, shift_of(F, m, c).pos_part() = 0): P(round_divmod(F, mode, neg, c, ldiv(quot_num(n, isub(e, c)), quot_den(d, isub(e, c))))) { quot_grid_divmod(F, mode, x, P, law, neg, c, fine, ldiv(quot_num(n, isub(e, c)), quot_den(d, isub(e, c))), quot_grid_brackets(x, neg, n, d, e, g, c, dp, h)) }
 
-theorem quot_grid_def(F: Format, mode: Mode, neg: Bool, n, d: Nat, e: Int): round_divmod(F, mode, neg, isub(qmin(F), OfNat(1)), ldiv(quot_num(n, isub(e, isub(qmin(F), OfNat(1)))), quot_den(d, isub(e, isub(qmin(F), OfNat(1)))))) == round_quot_grid(F, mode, neg, n, d, e) = Refl();
+theorem quot_grid_def(F: Format, mode: Mode, neg: Bool, n, d: ℕ, e: Int): round_divmod(F, mode, neg, isub(qmin(F), OfNat(1)), ldiv(quot_num(n, isub(e, isub(qmin(F), OfNat(1)))), quot_den(d, isub(e, isub(qmin(F), OfNat(1)))))) = round_quot_grid(F, mode, neg, n, d, e) { Refl() }
 
-theorem quot_grid_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: Nat, e, g: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)): P(round_quot_grid(F, mode, neg, n, d, e)) {
+theorem quot_grid_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: ℕ, e, g: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)): P(round_quot_grid(F, mode, neg, n, d, e)) {
     rw(-quot_grid_def(F, mode, neg, n, d, e));
     quot_grid_scaled(F, mode, x, P, law, neg, n, d, e, g, isub(qmin(F), OfNat(1)), dp, h, quot_grid_ready(F))
 }
 
-theorem quot_pick_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, slow: Float(F), c: Int, dm: DivMod, grid: P(slow), h: SignedBrackets(x, neg, quot(dm), c, leb(1, rem(dm)))): P(choose_round(F, quot_wide(F, dm), round_divmod(F, mode, neg, c, dm), slow)) = quot_choice(F, P, quot_wide(F, dm), round_divmod(F, mode, neg, c, dm), slow, |w: quot_wide(F, dm) == true| quot_divmod_correct(F, mode, x, P, law, neg, c, dm, h, quot_short_fine(F, dm, c, w)), |short: quot_wide(F, dm) == false| grid);
+theorem quot_pick_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, slow: Float(F), c: Int, dm: DivMod, grid: P(slow), h: SignedBrackets(x, neg, quot(dm), c, leb(1, rem(dm)))): P(choose_round(F, quot_wide(F, dm), round_divmod(F, mode, neg, c, dm), slow)) { quot_choice(F, P, quot_wide(F, dm), round_divmod(F, mode, neg, c, dm), slow, λ(w: quot_wide(F, dm)) => quot_divmod_correct(F, mode, x, P, law, neg, c, dm, h, quot_short_fine(F, dm, c, w)), λ(short: quot_wide(F, dm) = false) => grid) }
 
 fn quot_try(F: Format, mode: Mode, neg: Bool, slow: Float(F), c: Int, over: Bool, dm: DivMod) → Float(F) { choose_round(F, over, slow, choose_round(F, quot_wide(F, dm), round_divmod(F, mode, neg, c, dm), slow)) }
 
-theorem quot_try_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, slow: Float(F), c: Int, over: Bool, dm: DivMod, fast: over == false → SignedBrackets(x, neg, quot(dm), c, leb(1, rem(dm))), grid: P(slow)): P(quot_try(F, mode, neg, slow, c, over, dm)) = quot_choice(F, P, over, slow, choose_round(F, quot_wide(F, dm), round_divmod(F, mode, neg, c, dm), slow), |overflow: over == true| grid, |fits: over == false| quot_pick_correct(F, mode, x, P, law, neg, slow, c, dm, grid, fast(fits)));
+theorem quot_try_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, slow: Float(F), c: Int, over: Bool, dm: DivMod, fast: over = false → SignedBrackets(x, neg, quot(dm), c, leb(1, rem(dm))), grid: P(slow)): P(quot_try(F, mode, neg, slow, c, over, dm)) { quot_choice(F, P, over, slow, choose_round(F, quot_wide(F, dm), round_divmod(F, mode, neg, c, dm), slow), λ(overflow: over = true) => grid, λ(fits: over = false) => quot_pick_correct(F, mode, x, P, law, neg, slow, c, dm, grid, fast(fits))) }
 
-theorem quot_at_def(F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int): round_quot_at(F, mode, neg, n, d, e, s) == quot_try(F, mode, neg, round_quot_grid(F, mode, neg, n, d, e), isub(e, s), quot_over(F, n, d, s), ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F))) = Refl();
+theorem quot_at_def(F: Format, mode: Mode, neg: Bool, n, d: ℕ, e, s: Int): round_quot_at(F, mode, neg, n, d, e, s) = quot_try(F, mode, neg, round_quot_grid(F, mode, neg, n, d, e), isub(e, s), quot_over(F, n, d, s), ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F))) { Refl() }
 
-theorem quot_at_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: Nat, e, g, s: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)): P(round_quot_grid(F, mode, neg, n, d, e)) → P(round_quot_at(F, mode, neg, n, d, e, s)) {
+theorem quot_at_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: ℕ, e, g, s: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)): P(round_quot_grid(F, mode, neg, n, d, e)) → P(round_quot_at(F, mode, neg, n, d, e, s)) {
     rw(quot_at_def(F, mode, neg, n, d, e, s));
     quot_try_correct(F, mode, x, P, law, neg, round_quot_grid(F, mode, neg, n, d, e), isub(e, s), quot_over(F, n, d, s), ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F)), quot_fast_brackets(F, x, neg, n, d, e, g, s, dp, h))
 }
 
-theorem quot_def(F: Format, mode: Mode, neg: Bool, n, d: Nat, e: Int): round_quot(F, mode, neg, n, d, e) == round_quot_at(F, mode, neg, n, d, e, quot_shift(F, n, d)) = Refl();
+theorem quot_def(F: Format, mode: Mode, neg: Bool, n, d: ℕ, e: Int): round_quot(F, mode, neg, n, d, e) = round_quot_at(F, mode, neg, n, d, e, quot_shift(F, n, d)) { Refl() }
 
-struct QuotientEvidence(F: Format, m: Mode, P: Float(F) → Sort, neg: Bool, n, d: Nat, e: Int) {
+struct QuotientEvidence(F: Format, m: Mode, P: Float(F) → Sort, neg: Bool, n, d: ℕ, e: Int) {
     valid: P(round_quot(F, m, neg, n, d, e))
 }
 
-theorem round_quot_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: Nat, e, g: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)): QuotientEvidence(F, mode, P, neg, n, d, e) = QuotientEvidence::mk({
-    rw(quot_def(F, mode, neg, n, d, e));
-    quot_at_correct(F, mode, x, P, law, neg, n, d, e, g, quot_shift(F, n, d), dp, h, {
-        rw(-quot_grid_def(F, mode, neg, n, d, e));
-        quot_grid_scaled(F, mode, x, P, law, neg, n, d, e, g, isub(qmin(F), OfNat(1)), dp, h, quot_grid_ready(F))
+theorem round_quot_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: ℕ, e, g: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)): QuotientEvidence(F, mode, P, neg, n, d, e) {
+    QuotientEvidence::mk({
+        rw(quot_def(F, mode, neg, n, d, e));
+        quot_at_correct(F, mode, x, P, law, neg, n, d, e, g, quot_shift(F, n, d), dp, h, {
+            rw(-quot_grid_def(F, mode, neg, n, d, e));
+            quot_grid_scaled(F, mode, x, P, law, neg, n, d, e, g, isub(qmin(F), OfNat(1)), dp, h, quot_grid_ready(F))
+        })
     })
-});
+}
 
-theorem quot_fraction(n, j: Nat): IsQuot(Rat::mk(OfNat(n), j), n, Succ(j), OfNat(0), OfNat(0)) {
-    let x = Rat::mk(OfNat(n), j);
-    let d = OfNat(Succ(j));
-    let y = ofInt(OfNat(n));
-    let p = rmul(x, ofInt(d));
+theorem quot_fraction(n, j: ℕ): IsQuot(Rat::mk(OfNat(n), j), n, Succ(j), OfNat(0), OfNat(0)) {
+    let x := Rat::mk(OfNat(n), j);
+    let d := OfNat(Succ(j));
+    let y := ofInt(OfNat(n));
+    let p := rmul(x, ofInt(d));
     same_trans(rmul(x, dnat_at(Succ(j), OfNat(0))), p, dnat_at(n, OfNat(0)), rmul_respects(x, x, dnat_at(Succ(j), OfNat(0)), ofInt(d), same_refl(x), drat_int(d)), same_trans(p, y, dnat_at(n, OfNat(0)), same_sym(y, p, same_scaled(y, p, d, Refl(), mul_one(d).trans(one_mul(d).symm))), same_sym(dnat_at(n, OfNat(0)), y, drat_int(OfNat(n)))))
 }
 
-theorem quot_rat_parts(a: Int, j: Nat): SignedQuot(Rat::mk(a, j), ris_neg(Rat::mk(a, j)), natAbs(a), Succ(j), OfNat(0), OfNat(0)) {
+theorem quot_rat_parts(a: Int, j: ℕ): SignedQuot(Rat::mk(a, j), ris_neg(Rat::mk(a, j)), a.natAbs(), Succ(j), OfNat(0), OfNat(0)) {
     match a {
         OfNat(n) => quot_fraction(n, j),
         NegSucc(k) => quot_fraction(Succ(k), j)
     }
 }
 
-theorem quot_rat(x: Rat): SignedQuot(x, ris_neg(x), natAbs(x.num), den(x), OfNat(0), OfNat(0)) {
+theorem quot_rat(x: Rat): SignedQuot(x, ris_neg(x), x.num.natAbs(), x.den(), OfNat(0), OfNat(0)) {
     match x {
         Rat::mk(a, j) => quot_rat_parts(a, j)
     }
 }
 
-theorem round_rat_rule(F: Format, m: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, m, x, P)): QuotientEvidence(F, m, P, ris_neg(x), natAbs(x.num), den(x), OfNat(0)) = round_quot_correct(F, m, x, P, law, ris_neg(x), natAbs(x.num), den(x), OfNat(0), OfNat(0), rd_pos(x), quot_rat(x));
+theorem round_rat_rule(F: Format, m: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, m, x, P)): QuotientEvidence(F, m, P, ris_neg(x), x.num.natAbs(), x.den(), OfNat(0)) { round_quot_correct(F, m, x, P, law, ris_neg(x), x.num.natAbs(), x.den(), OfNat(0), OfNat(0), rd_pos(x), quot_rat(x)) }
 
-theorem round_rat_correct(F: Format, m: Mode, x: Rat): QuotientEvidence(F, m, RoundsTo(F, m, x), ris_neg(x), natAbs(x.num), den(x), OfNat(0)) = round_rat_rule(F, m, x, RoundsTo(F, m, x), round_at_correct(F, m, x));
+theorem round_rat_correct(F: Format, m: Mode, x: Rat): QuotientEvidence(F, m, RoundsTo(F, m, x), ris_neg(x), x.num.natAbs(), x.den(), OfNat(0)) { round_rat_rule(F, m, x, RoundsTo(F, m, x), round_at_correct(F, m, x)) }
 
 fn ProjectedBy(F: Format, m: Mode, sat: Saturation, x: Rat, r: Float(F)) → Sort { Projects(F, m, sat, x, fproject_at(F, sat, over_up_bit(F, m, x), over_down_bit(F, m, x), r)) }
 
-theorem project_at_rule(F: Format, m: Mode, sat: Saturation, x: Rat, neg: Bool, k: Nat, e: Int, st: Bool, h: SignedBrackets(x, neg, k, e, st), fine: st == true → pos_part(shift_of(F, k, e)) == 0): ProjectedBy(F, m, sat, x, round_at(F, m, neg, k, e, st)) = fproject_of_rounds(F, m, sat, x, round_at(F, m, neg, k, e, st), round_at_correct(F, m, x, neg, k, e, st, h, fine));
+theorem project_at_rule(F: Format, m: Mode, sat: Saturation, x: Rat, neg: Bool, k: ℕ, e: Int, st: Bool, h: SignedBrackets(x, neg, k, e, st), fine: st = true → shift_of(F, k, e).pos_part() = 0): ProjectedBy(F, m, sat, x, round_at(F, m, neg, k, e, st)) { fproject_of_rounds(F, m, sat, x, round_at(F, m, neg, k, e, st), round_at_correct(F, m, x, neg, k, e, st, h, fine)) }
 
-fn ProjectedRat(F: Format, m: Mode, sat: Saturation, x: Rat) → Sort { QuotientEvidence(F, m, ProjectedBy(F, m, sat, x), ris_neg(x), natAbs(x.num), den(x), OfNat(0)) }
+fn ProjectedRat(F: Format, m: Mode, sat: Saturation, x: Rat) → Sort { QuotientEvidence(F, m, ProjectedBy(F, m, sat, x), ris_neg(x), x.num.natAbs(), x.den(), OfNat(0)) }
 
 struct ArithmeticResult(F: Format, m: Mode, sat: Saturation, x: Rat) {
     certificate: ProjectedRat(F, m, sat, x)
 }
 
-theorem fproject_correct(F: Format, m: Mode, sat: Saturation, x: Rat): ArithmeticResult(F, m, sat, x) = ArithmeticResult::mk(round_rat_rule(F, m, x, ProjectedBy(F, m, sat, x), project_at_rule(F, m, sat, x)));
+theorem fproject_correct(F: Format, m: Mode, sat: Saturation, x: Rat): ArithmeticResult(F, m, sat, x) { ArithmeticResult::mk(round_rat_rule(F, m, x, ProjectedBy(F, m, sat, x), project_at_rule(F, m, sat, x))) }
 
-theorem op_convert_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G: Format, a: Finite(G)): ArithmeticResult(F, m, sat, fval(G, a)) = fproject_correct(F, m, sat, fval(G, a));
+theorem op_convert_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G: Format, a: Finite(G)): ArithmeticResult(F, m, sat, fval(G, a)) { fproject_correct(F, m, sat, fval(G, a)) }
 
-theorem op_add_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H)): ArithmeticResult(F, m, sat, radd(fval(G, a), fval(H, b))) = fproject_correct(F, m, sat, radd(fval(G, a), fval(H, b)));
+theorem op_add_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H)): ArithmeticResult(F, m, sat, radd(fval(G, a), fval(H, b))) { fproject_correct(F, m, sat, radd(fval(G, a), fval(H, b))) }
 
-theorem op_sub_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H)): op_sub(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) == fproject(F, m, sat, radd(fval(G, a), rneg(fval(H, b)))) = Refl();
+theorem op_sub_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H)): op_sub(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) = fproject(F, m, sat, radd(fval(G, a), rneg(fval(H, b)))) { Refl() }
 
-theorem op_sub_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H)): ArithmeticResult(F, m, sat, radd(fval(G, a), rneg(fval(H, b)))) = fproject_correct(F, m, sat, radd(fval(G, a), rneg(fval(H, b))));
+theorem op_sub_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H)): ArithmeticResult(F, m, sat, radd(fval(G, a), rneg(fval(H, b)))) { fproject_correct(F, m, sat, radd(fval(G, a), rneg(fval(H, b)))) }
 
-theorem op_mul_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H)): ArithmeticResult(F, m, sat, rmul(fval(G, a), fval(H, b))) = fproject_correct(F, m, sat, rmul(fval(G, a), fval(H, b)));
+theorem op_mul_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H)): ArithmeticResult(F, m, sat, rmul(fval(G, a), fval(H, b))) { fproject_correct(F, m, sat, rmul(fval(G, a), fval(H, b))) }
 
-theorem op_fma_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H, K: Format, a: Finite(G), b: Finite(H), c: Finite(K)): ArithmeticResult(F, m, sat, radd(rmul(fval(G, a), fval(H, b)), fval(K, c))) = fproject_correct(F, m, sat, radd(rmul(fval(G, a), fval(H, b)), fval(K, c)));
+theorem op_fma_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H, K: Format, a: Finite(G), b: Finite(H), c: Finite(K)): ArithmeticResult(F, m, sat, radd(rmul(fval(G, a), fval(H, b)), fval(K, c))) { fproject_correct(F, m, sat, radd(rmul(fval(G, a), fval(H, b)), fval(K, c))) }
 
-theorem op_neg_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G: Format, a: Finite(G)): op_neg(F, Signed, hn, RMode(m), sat, G, FFin(a)) == fproject(F, m, sat, rneg(fval(G, a))) = Refl();
+theorem op_neg_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G: Format, a: Finite(G)): op_neg(F, Signed, hn, RMode(m), sat, G, FFin(a)) = fproject(F, m, sat, rneg(fval(G, a))) { Refl() }
 
-theorem op_neg_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G: Format, a: Finite(G)): ArithmeticResult(F, m, sat, rneg(fval(G, a))) = fproject_correct(F, m, sat, rneg(fval(G, a)));
+theorem op_neg_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G: Format, a: Finite(G)): ArithmeticResult(F, m, sat, rneg(fval(G, a))) { fproject_correct(F, m, sat, rneg(fval(G, a))) }
 
-theorem op_abs_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G: Format, a: Finite(G)): op_abs(F, Signed, hn, RMode(m), sat, G, FFin(a)) == fproject(F, m, sat, rabs(fval(G, a))) = Refl();
+theorem op_abs_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G: Format, a: Finite(G)): op_abs(F, Signed, hn, RMode(m), sat, G, FFin(a)) = fproject(F, m, sat, fval(G, a).abs()) { Refl() }
 
-theorem op_abs_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G: Format, a: Finite(G)): ArithmeticResult(F, m, sat, rabs(fval(G, a))) = fproject_correct(F, m, sat, rabs(fval(G, a)));
+theorem op_abs_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G: Format, a: Finite(G)): ArithmeticResult(F, m, sat, fval(G, a).abs()) { fproject_correct(F, m, sat, fval(G, a).abs()) }
 
-theorem xreal_div_neg(x, y: Rat, b: Bool): (b == true → Empty) → (match select(b, Zero3, Neg3) {
+theorem xreal_div_neg(x, y: Rat, b: Bool): (b = true → Empty) → (match select(b, Zero3, Neg3) {
     Zero3 => XNaN,
-    Pos3 => XFin(rmul(x, recip(y))),
-    Neg3 => XFin(rmul(x, recip(y))),
-}) == XFin(rmul(x, recip(y))) {
+    Pos3 => XFin(rmul(x, y.recip())),
+    Neg3 => XFin(rmul(x, y.recip())),
+}) = XFin(rmul(x, y.recip())) {
     match b {
-        false => |h: false == true → Empty| Refl(),
-        true => |h: true == true → Empty| false_elim(h(Refl())),
+        false => λ(h: false = true → Empty) => Refl(),
+        true => λ(h: true = true → Empty) => false_elim(h(Refl())),
     }
 }
 
-theorem xreal_div_nonzero(x, y: Rat, nz: Nonzero(y), b: Bool): (b == true → rLe(y, rzero())) → (match (match b {
+theorem xreal_div_nonzero(x, y: Rat, nz: Nonzero(y), b: Bool): (b = true → rLe(y, rzero())) → (match (match b {
     true => select(le_bool(rzero(), y), Zero3, Neg3),
     false => Pos3
 }) {
     Zero3 => XNaN,
-    Pos3 => XFin(rmul(x, recip(y))),
-    Neg3 => XFin(rmul(x, recip(y))),
-}) == XFin(rmul(x, recip(y))) {
+    Pos3 => XFin(rmul(x, y.recip())),
+    Neg3 => XFin(rmul(x, y.recip())),
+}) = XFin(rmul(x, y.recip())) {
     match b {
-        false => |h: false == true → rLe(y, rzero())| Refl(),
-        true => |h: true == true → rLe(y, rzero())| xreal_div_neg(x, y, le_bool(rzero(), y), |p: le_bool(rzero(), y) == true| nz(le_antisymm(y, rzero(), h(Refl()), le_of_bool(rzero(), y, p)))),
+        false => λ(h: false = true → rLe(y, rzero())) => Refl(),
+        true => λ(h: true = true → rLe(y, rzero())) => xreal_div_neg(x, y, le_bool(rzero(), y), λ(p: le_bool(rzero(), y)) => nz(le_antisymm(y, rzero(), h(Refl()), le_of_bool(rzero(), y, p)))),
     }
 }
 
-theorem xreal_div_finite(x, y: Rat, nz: Nonzero(y)): xreal_div(XFin(x), XFin(y)) == XFin(rmul(x, recip(y))) = xreal_div_nonzero(x, y, nz, le_bool(y, rzero()), le_of_bool(y, rzero()));
+theorem xreal_div_finite(x, y: Rat, nz: Nonzero(y)): xreal_div(XFin(x), XFin(y)) = XFin(rmul(x, y.recip())) { xreal_div_nonzero(x, y, nz, le_bool(y, rzero()), le_of_bool(y, rzero())) }
 
-theorem op_div_expanded(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H)): op_div(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) == project_x(F, Signed, hn, RMode(m), sat, xreal_div(XFin(fval(G, a)), XFin(fval(H, b)))) = Refl();
+theorem op_div_expanded(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H)): op_div(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) = project_x(F, Signed, hn, RMode(m), sat, xreal_div(XFin(fval(G, a)), XFin(fval(H, b)))) { Refl() }
 
-theorem op_div_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H), nz: Nonzero(fval(H, b))): op_div(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) == fproject(F, m, sat, rmul(fval(G, a), recip(fval(H, b)))) = by rw(op_div_expanded(F, hn, m, sat, G, H, a, b), xreal_div_finite(fval(G, a), fval(H, b), nz));
+theorem op_div_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H), nz: Nonzero(fval(H, b))): op_div(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) = fproject(F, m, sat, rmul(fval(G, a), fval(H, b).recip())) { by rw(op_div_expanded(F, hn, m, sat, G, H, a, b), xreal_div_finite(fval(G, a), fval(H, b), nz)) }
 
-theorem op_div_projects(F: Format, m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H), nz: Nonzero(fval(H, b))): ArithmeticResult(F, m, sat, rmul(fval(G, a), recip(fval(H, b)))) = fproject_correct(F, m, sat, rmul(fval(G, a), recip(fval(H, b))));
+theorem op_div_projects(F: Format, m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H), nz: Nonzero(fval(H, b))): ArithmeticResult(F, m, sat, rmul(fval(G, a), fval(H, b).recip())) { fproject_correct(F, m, sat, rmul(fval(G, a), fval(H, b).recip())) }

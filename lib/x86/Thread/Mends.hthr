@@ -35,71 +35,71 @@ import x86::Thread::View::{ View };
 // The views show the same. Their memory is compared byte by byte, because two functions are not
 // equal just because their values are.
 record View::Alike(a, b: View) {
-    gpr: a.gpr == b.gpr,
-    flags: a.flags == b.flags,
-    rip: a.rip == b.rip,
-    vec: a.vec == b.vec,
-    kept: a.kept == b.kept,
-    mem: (la: Linear) → a.mem(la) == b.mem(la)
+    gpr: a.gpr = b.gpr,
+    flags: a.flags = b.flags,
+    rip: a.rip = b.rip,
+    vec: a.vec = b.vec,
+    kept: a.kept = b.kept,
+    mem: (la: Linear) → a.mem(la) = b.mem(la)
 }
 
-theorem View::Alike::same(a: View): View::Alike(a, a) { View::Alike(gpr = Refl(), flags = Refl(), rip = Refl(), vec = Refl(), kept = Refl(), mem = |_| Refl()) }
+theorem View::Alike::same(a: View): View::Alike(a, a) { View::Alike(gpr = Refl(), flags = Refl(), rip = Refl(), vec = Refl(), kept = Refl(), mem = λ _ => Refl()) }
 
-theorem View::Alike::of({ a, b: View }, e: a == b): View::Alike(a, b) { eq_subst_r(|w: View| View::Alike(a, w), e, View::Alike::same(a)) }
+theorem View::Alike::of({ a, b: View }, e: a = b): View::Alike(a, b) { eq_subst_r(λ(w: View) => View::Alike(a, w), e, View::Alike::same(a)) }
 
-theorem View::Alike::then({ a, b, c: View }, h: View::Alike(a, b), k: View::Alike(b, c)): View::Alike(a, c) { View::Alike(gpr = h.gpr.trans(k.gpr), flags = h.flags.trans(k.flags), rip = h.rip.trans(k.rip), vec = h.vec.trans(k.vec), kept = h.kept.trans(k.kept), mem = |la| h.mem(la).trans(k.mem(la))) }
+theorem View::Alike::then({ a, b, c: View }, h: View::Alike(a, b), k: View::Alike(b, c)): View::Alike(a, c) { View::Alike(gpr = h.gpr.trans(k.gpr), flags = h.flags.trans(k.flags), rip = h.rip.trans(k.rip), vec = h.vec.trans(k.vec), kept = h.kept.trans(k.kept), mem = λ la => h.mem(la).trans(k.mem(la))) }
 
-theorem View::Alike::back({ a, b: View }, h: View::Alike(a, b)): View::Alike(b, a) { View::Alike(gpr = h.gpr, flags = h.flags, rip = h.rip, vec = h.vec, kept = h.kept, mem = |la| h.mem(la)) }
+theorem View::Alike::back({ a, b: View }, h: View::Alike(a, b)): View::Alike(b, a) { View::Alike(gpr = h.gpr, flags = h.flags, rip = h.rip, vec = h.vec, kept = h.kept, mem = λ la => h.mem(la)) }
 
 // Each byte of `m` is the one of `a` or the one of `b`.
-fn Bytewise::Between(a, b, m: Bytewise) → Sort { (la: Linear) → Or::<m(la) == a(la), m(la) == b(la)> }
+fn Bytewise::Between(a, b, m: Bytewise) → Sort { (la: Linear) → m(la) = a(la) ∨ m(la) = b(la) }
 
 fn Outcome::withMem<α>(o: Outcome<α>, m: Bytewise) → Outcome<α> { Outcome(value = o.value, view = o.view with { mem = m }, needs = o.needs) }
 
 // `x` neither reads memory nor changes it.
 record Unread<α>(x: Act(α)) {
-    reads: (v: View, m: Bytewise) → x(v with { mem = m }) == Outcome::withMem(x(v), m),
-    writes: (v: View) → (x(v)).view.mem == v.mem
+    reads: (v: View, m: Bytewise) → x(v with { mem = m }) = x(v).withMem(m),
+    writes: (v: View) → (x(v)).view.mem = v.mem
 }
 
 record Outcome::Alike(x, y: Outcome<Unit>) {
     view: View::Alike(x.view, y.view),
-    needs: x.needs == y.needs
+    needs: x.needs = y.needs
 }
 
 // From a view in which some of the store is done, `x` has the same outcome.
-fn Mends(x: Undefined → Act(Unit)) → Sort { (u, u': Undefined, v: View, m: Bytewise) → Bytewise::Between(v.mem, (x(u, v)).view.mem, m) → Outcome::Alike(x(u', v with { mem = m }), x(u', v)) }
+fn Mends(x: Undefined → Act(Unit)) → Sort { (u, u': Undefined, v: View, m: Bytewise) → v.mem.Between((x(u, v)).view.mem, m) → Outcome::Alike(x(u', v with { mem = m }), x(u', v)) }
 
 namespace Unread {
-    theorem pure({ α: Sort }, a: α): Unread<_>(Act::pure(a)) { Unread(reads = |_, _| Refl(), writes = |_| Refl()) }
+    theorem pure({ α: Sort }, a: α): Unread<_>(Act::pure(a)) { Unread(reads = λ _ _ => Refl(), writes = λ _ => Refl()) }
 
-    theorem never({ α: Sort }, a: α): Unread<_>(Act::never(a)) { Unread(reads = |_, _| Refl(), writes = |_| Refl()) }
+    theorem never({ α: Sort }, a: α): Unread<_>(Act::never(a)) { Unread(reads = λ _ _ => Refl(), writes = λ _ => Refl()) }
 
-    theorem need(n: Need): Unread<_>(Act::need(n)) { Unread(reads = |_, _| Refl(), writes = |_| Refl()) }
+    theorem need(n: Need): Unread<_>(Act::need(n)) { Unread(reads = λ _ _ => Refl(), writes = λ _ => Refl()) }
 
-    theorem flags: Unread<_>(Act::flags) { Unread(reads = |_, _| Refl(), writes = |_| Refl()) }
+    theorem flags: Unread<_>(Act::flags) { Unread(reads = λ _ _ => Refl(), writes = λ _ => Refl()) }
 
-    theorem setFlags(f: Flags → Flags): Unread<_>(Act::setFlags(f)) { Unread(reads = |_, _| Refl(), writes = |_| Refl()) }
+    theorem setFlags(f: Flags → Flags): Unread<_>(Act::setFlags(f)) { Unread(reads = λ _ _ => Refl(), writes = λ _ => Refl()) }
 
-    theorem rip: Unread<_>(Act::rip) { Unread(reads = |_, _| Refl(), writes = |_| Refl()) }
+    theorem rip: Unread<_>(Act::rip) { Unread(reads = λ _ _ => Refl(), writes = λ _ => Refl()) }
 
-    theorem bind({ α, β: Sort }, x: Act(α), y: α → Act(β), h: Unread<_>(x), g: (a: α) → Unread<_>(y(a))): Unread<_>(Act::bind(x, y)) {
-        let after = |o: Outcome<α>| {
-            let b = y(o.value, o.view);
-            Outcome(value = b.value, view = b.view, needs = append(o.needs, b.needs))
+    theorem bind({ α, β: Sort }, x: Act(α), y: α → Act(β), h: Unread<_>(x), g: (a: α) → Unread<_>(y(a))): Unread<_>(x.bind(y)) {
+        let after := λ(o: Outcome<α>) => {
+            let b := y(o.value, o.view);
+            Outcome(value = b.value, view = b.view, needs = o.needs ++ b.needs)
         };
-        Unread(reads = |v, m| map_eq(after, _, _, h.reads(v, m)).trans(map_eq(|b: Outcome<β>| Outcome(value = b.value, view = b.view, needs = append((x(v)).needs, b.needs)), _, _, (g((x(v)).value)).reads((x(v)).view, m))), writes = |v| (g((x(v)).value)).writes((x(v)).view).trans(h.writes(v)))
+        Unread(reads = λ v m => map_eq(after, _, _, h.reads(v, m)).trans(map_eq(λ(b: Outcome<β>) => Outcome(value = b.value, view = b.view, needs = (x(v)).needs ++ b.needs), _, _, (g((x(v)).value)).reads((x(v)).view, m))), writes = λ v => (g((x(v)).value)).writes((x(v)).view).trans(h.writes(v)))
     }
 
     theorem gpr(g: Gpr): Unread<_>(Act::gpr(g)) {
         match g {
-            _ => Unread(reads = |_, _| Refl(), writes = |_| Refl())
+            _ => Unread(reads = λ _ _ => Refl(), writes = λ _ => Refl())
         }
     }
 
     theorem setGpr(g: Gpr, x: Bits(64)): Unread<_>(Act::setGpr(g, x)) {
         match g {
-            _ => Unread(reads = |_, _| Refl(), writes = |_| Refl())
+            _ => Unread(reads = λ _ _ => Refl(), writes = λ _ => Refl())
         }
     }
 
@@ -108,19 +108,19 @@ namespace Unread {
             rip => rip,
             regs(None, None) => pure(bv(0, 64)),
             regs(Some(b), None) => gpr(b),
-            regs(None, Some(i)) => bind(Act::gpr(i.reg), |x| Act::pure(Act::scaled(x, i.scale)), gpr(i.reg), |x| pure(Act::scaled(x, i.scale))),
-            regs(Some(b), Some(i)) => bind(Act::gpr(b), |x| Act::bind(Act::gpr(i.reg), |y| Act::pure(x + Act::scaled(y, i.scale))), gpr(b), |x| bind(Act::gpr(i.reg), |y| Act::pure(x + Act::scaled(y, i.scale)), gpr(i.reg), |y| pure(x + Act::scaled(y, i.scale))))
+            regs(None, Some(i)) => bind(Act::gpr(i.reg), λ x => Act::pure(Act::scaled(x, i.scale)), gpr(i.reg), λ x => pure(Act::scaled(x, i.scale))),
+            regs(Some(b), Some(i)) => bind(Act::gpr(b), λ x => Act::gpr(i.reg).bind(λ y => Act::pure(x + Act::scaled(y, i.scale))), gpr(b), λ x => bind(Act::gpr(i.reg), λ y => Act::pure(x + Act::scaled(y, i.scale)), gpr(i.reg), λ y => pure(x + Act::scaled(y, i.scale))))
         }
     }
 
     theorem address(a: Address): Unread<_>(Act::address(a)) {
-        have offset: Unread<_>(Act::offset(a)) = match a {
+        have offset: Unread<_>(Act::offset(a)) := match a {
             Address::mk(seg, o, disp, size) => match size {
-                b64 => bind(Act::origin(o), |x| Act::pure(Act::moved(x, disp)), origin(o), |x| pure(Act::moved(x, disp))),
+                b64 => bind(Act::origin(o), λ x => Act::pure(Act::moved(x, disp)), origin(o), λ x => pure(Act::moved(x, disp))),
                 _ => never(bv(0, 64))
             }
         };
-        have either: (flat: Bool) → Unread<_>(Act::addressOf(flat, a)) = |flat| match flat {
+        have either: (flat: Bool) → Unread<_>(Act::addressOf(flat, a)) := λ flat => match flat {
             true => offset,
             false => never(bv(0, 64))
         };
@@ -129,18 +129,18 @@ namespace Unread {
 
     theorem readReg({ sz: Size }, r: Reg(sz)): Unread<_>(Act::readReg(r)) {
         match r {
-            low(sz', g) => bind(Act::gpr(g), |x| Act::pure(Act::low(sz', x)), gpr(g), |x| pure(Act::low(sz', x))),
-            high(h) => bind(Act::gpr(HighByte::gpr(h)), |x| Act::pure(Bits::slice(x, 8, 8)), gpr(HighByte::gpr(h)), |x| pure(Bits::slice(x, 8, 8)))
+            low(sz', g) => bind(Act::gpr(g), λ x => Act::pure(Act::low(sz', x)), gpr(g), λ x => pure(Act::low(sz', x))),
+            high(h) => bind(Act::gpr(h.gpr()), λ x => Act::pure(x.slice(8, 8)), gpr(h.gpr()), λ x => pure(x.slice(8, 8)))
         }
     }
 
-    theorem writeReg({ sz: Size }, r: Reg(sz), x: Bits(Size::bits(sz))): Unread<_>(Act::writeReg(r, x)) {
+    theorem writeReg({ sz: Size }, r: Reg(sz), x: Bits(sz.bits())): Unread<_>(Act::writeReg(r, x)) {
         match r generalizing (x) {
             low(sz', g) => {
-                let value = |old: Bits(64)| Act::merged(sz', old, x);
-                bind(Act::gpr(g), |old| Act::setGpr(g, value(old)), gpr(g), |old| setGpr(g, value(old)))
+                let value := λ(old: Bits(64)) => Act::merged(sz', old, x);
+                bind(Act::gpr(g), λ old => Act::setGpr(g, value(old)), gpr(g), λ old => setGpr(g, value(old)))
             },
-            high(h) => bind(Act::gpr(HighByte::gpr(h)), |old| Act::setGpr(HighByte::gpr(h), Bits::splice(old, 8, x)), gpr(HighByte::gpr(h)), |old| setGpr(HighByte::gpr(h), Bits::splice(old, 8, x)))
+            high(h) => bind(Act::gpr(h.gpr()), λ old => Act::setGpr(h.gpr(), old.splice(8, x)), gpr(h.gpr()), λ old => setGpr(h.gpr(), old.splice(8, x)))
         }
     }
 
@@ -153,30 +153,30 @@ namespace Unread {
 
     theorem count(c: ShiftCount): Unread<_>(Act::count(c)) {
         match c {
-            cl => bind(Act::gpr(Gpr::rcx), |x| Act::pure(Bits::zext(8, x)), gpr(Gpr::rcx), |x| pure(Bits::zext(8, x))),
+            cl => bind(Act::gpr(Gpr::rcx), λ x => Act::pure(Bits::zext(8, x)), gpr(Gpr::rcx), λ x => pure(Bits::zext(8, x))),
             imm(k) => pure(k)
         }
     }
 
     // ## Vectors
     theorem part(w: Span, r: VReg): Unread<_>(Act::part(w, r)) {
-        have reads: (o: Option<Xmm>, v: View, m: Bytewise) → Act::partOf(o, w, v with { mem = m }) == Outcome::withMem(Act::partOf(o, w, v), m) = |o, v, m| match o {
+        have reads: (o: Option<Xmm>, v: View, m: Bytewise) → Act::partOf(o, w, v with { mem = m }) = Act::partOf(o, w, v).withMem(m) := λ o v m => match o {
             Some(_) => Refl(),
             None => Refl()
         };
-        have writes: (o: Option<Xmm>, v: View) → (Act::partOf(o, w, v)).view.mem == v.mem = |o, v| match o {
+        have writes: (o: Option<Xmm>, v: View) → (Act::partOf(o, w, v)).view.mem = v.mem := λ o v => match o {
             Some(_) => Refl(),
             None => Refl()
         };
         Unread(reads = reads(Xmm::of(r)), writes = writes(Xmm::of(r)))
     }
 
-    theorem setVec(e: Encoding, l: Length, r: VReg, y: Bits(Length::bits(l))): Unread<_>(Act::setVec(e, l, r, y)) {
-        have reads: (o: Option<Xmm>, v: View, m: Bytewise) → Act::setVecOf(o, e, l, y, v with { mem = m }) == Outcome::withMem(Act::setVecOf(o, e, l, y, v), m) = |o, v, m| match o {
+    theorem setVec(e: Encoding, l: Length, r: VReg, y: Bits(l.bits())): Unread<_>(Act::setVec(e, l, r, y)) {
+        have reads: (o: Option<Xmm>, v: View, m: Bytewise) → Act::setVecOf(o, e, l, y, v with { mem = m }) = Act::setVecOf(o, e, l, y, v).withMem(m) := λ o v m => match o {
             Some(_) => Refl(),
             None => Refl()
         };
-        have writes: (o: Option<Xmm>, v: View) → (Act::setVecOf(o, e, l, y, v)).view.mem == v.mem = |o, v| match o {
+        have writes: (o: Option<Xmm>, v: View) → (Act::setVecOf(o, e, l, y, v)).view.mem = v.mem := λ o v => match o {
             Some(_) => Refl(),
             None => Refl()
         };
@@ -185,11 +185,11 @@ namespace Unread {
 
     theorem clearUpper(rs: List<VReg>): Unread<_>(Act::clearUpper(rs)) {
         match rs {
-            Nil => pure(()),
-            Cons(r, rest) => {
-                let w = Span::vec(Length::v128);
-                let set = |x: Bits(128)| Act::setVec(Encoding::vex, Length::v128, r, x);
-                bind(Act::part(w, r), |x| Act::bind(set(x), |_| Act::clearUpper(rest)), part(w, r), |x| bind(set(x), |_| Act::clearUpper(rest), setVec(Encoding::vex, Length::v128, r, x), |_| clearUpper(rest)))
+            [] => pure(()),
+            [r, ..rest] => {
+                let w := Span::vec(Length::v128);
+                let set := λ(x: Bits(128)) => Act::setVec(Encoding::vex, Length::v128, r, x);
+                bind(Act::part(w, r), λ x => set(x).bind(λ _ => Act::clearUpper(rest)), part(w, r), λ x => bind(set(x), λ _ => Act::clearUpper(rest), setVec(Encoding::vex, Length::v128, r, x), λ _ => clearUpper(rest)))
             }
         }
     }
@@ -201,32 +201,32 @@ namespace Unread {
         }
     }
 
-    theorem multiple(n: Nat, a: Address): Unread<_>(Act::multiple(n, a)) { bind(Act::address(a), |la| Act::need(Need::holds(beq(Bits::toNat(la) % n, 0))), address(a), |la| need(Need::holds(beq(Bits::toNat(la) % n, 0)))) }
+    theorem multiple(n: ℕ, a: Address): Unread<_>(Act::multiple(n, a)) { bind(Act::address(a), λ la => Act::need(Need::holds(beq(la.toNat() % n, 0))), address(a), λ la => need(Need::holds(beq(la.toNat() % n, 0)))) }
 
-    theorem moveAligned(x: Alignment, n: Nat, a: Address): Unread<_>(Act::moveAligned(x, n, a)) {
+    theorem moveAligned(x: Alignment, n: ℕ, a: Address): Unread<_>(Act::moveAligned(x, n, a)) {
         match x {
-            aligned => bind(Act::multiple(n, a), |_| Act::pure(Atomicity::alignedMove), multiple(n, a), |_| pure(Atomicity::alignedMove)),
+            aligned => bind(Act::multiple(n, a), λ _ => Act::pure(Atomicity::alignedMove), multiple(n, a), λ _ => pure(Atomicity::alignedMove)),
             unaligned => pure(Atomicity::move)
         }
     }
 
-    theorem settings: Unread<_>(Act::settings) { Unread(reads = |_, _| Refl(), writes = |_| Refl()) }
+    theorem settings: Unread<_>(Act::settings) { Unread(reads = λ _ _ => Refl(), writes = λ _ => Refl()) }
 
-    theorem readFloat(r: FloatRead, h: FloatRead::faults(r) == false): Unread<_>(Act::readFloat(r)) {
-        match r generalizing (h) {
+    theorem readFloat(r: FloatRead, h: r.faults() = false): Unread<_>(Act::readFloat(r)) {
+        match r {
             nowhere => pure(bv(0, 0)),
             _ => impossible_tf(h)
         }
     }
 
-    theorem float(a: FloatAsk, x: Words(a.widths), h: FloatRead::faults(a.from) == false): Unread<_>(Act::float(a, x)) {
-        let last = |y: Bits(FloatRead::bits(a.from)), c: Mxcsr| Act::pure(FloatAsk::value(a, c, y, x));
-        bind(Act::readFloat(a.from), |y| Act::bind(Act::settings, last(y)), readFloat(a.from, h), |y| bind(Act::settings, last(y), settings, |c| pure(FloatAsk::value(a, c, y, x))))
+    theorem float(a: FloatAsk, x: Words(a.widths), h: a.from.faults() = false): Unread<_>(Act::float(a, x)) {
+        let last := λ(y: Bits(a.from.bits()), c: Mxcsr) => Act::pure(a.value(c, y, x));
+        bind(Act::readFloat(a.from), λ y => Act::settings.bind(last(y)), readFloat(a.from, h), λ y => bind(Act::settings, last(y), settings, λ c => pure(a.value(c, y, x))))
     }
 
     // Only the steps that read no memory.
-    theorem vecAsked(a: VecAsk, x: VecAsk::In(a), h: VecAsk::faults(a) == false): Unread<_>(Act::vecAsked(a, x)) {
-        match a generalizing (x, h) {
+    theorem vecAsked(a: VecAsk, x: a.In(), h: a.faults() = false): Unread<_>(Act::vecAsked(a, x)) {
+        match a {
             part(w, r) => part(w, r),
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, Act::moveAligned(x, Shape::bytes(s), a), moveAligned(x, Shape::bytes(s), a)),
             float(a) => float(a, x, h),
@@ -234,8 +234,8 @@ namespace Unread {
         }
     }
 
-    theorem vecTold(t: VecTell, x: VecTell::In(t), h: VecTell::faults(t) == false): Unread<_>(Act::vecTold(t, x)) {
-        match t generalizing (x, h) {
+    theorem vecTold(t: VecTell, x: t.In(), h: t.faults() = false): Unread<_>(Act::vecTold(t, x)) {
+        match t {
             lanes(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, s.length, r, x), setVec(s.encoding, s.length, r, x)),
             whole(e, l, r) => setVec(e, l, r, x),
             scalar(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, x), setVec(s.encoding, Length::v128, r, x)),
@@ -266,8 +266,8 @@ namespace Unread {
         }
     }
 
-    theorem asked(a: Ask, x: Ask::In(a), h: Ask::reads(a) == false): Unread<_>(Act::asked(a, x)) {
-        match a generalizing (x, h) {
+    theorem asked(a: Ask, x: a.In(), h: a.reads() = false): Unread<_>(Act::asked(a, x)) {
+        match a {
             flags => flags,
             gpr(g) => gpr(g),
             reg(_, r) => readReg(r),
@@ -280,125 +280,125 @@ namespace Unread {
     }
 }
 
-theorem Steps::tears_later(t: Tell, rest: List<Step>, h: Tell::tears(t) == false, tears: Steps::tears(Cons(Step::tell(t), rest)) == true): Steps::tears(rest) == true { eq_subst_r(|b: Bool| (b || Steps::tears(rest)) == true, h, tears) }
+theorem Steps::tears_later(t: Tell, rest: List<Step>, h: t.tears() = false, tears: Steps::tears([Step::tell(t), ..rest])): Steps::tears(rest) { eq_subst_r(λ(b: Bool) => (b || Steps::tears(rest)) = true, h, tears) }
 
-theorem Tell::tears_last(t: Tell, h: Tell::leaves(t) == false): Tell::tears(t) == false {
-    match t generalizing (h) {
+theorem Tell::tears_last(t: Tell, h: t.leaves() = false): t.tears() = false {
+    match t {
         vector(_) => h,
         _ => Refl()
     }
 }
 
 namespace Mends {
-    theorem bind({ α: Sort }, x: Act(α), y: α → Undefined → Act(Unit), h: Unread<_>(x), g: (a: α) → Mends(y(a))): Mends(|u| Act::bind(x, |a| y(a, u))) {
-        |u, u', v, m, between| {
-            let o = x(v);
-            let after = |o: Outcome<α>| {
-                let b = y(o.value, u', o.view);
-                Outcome(value = b.value, view = b.view, needs = append(o.needs, b.needs))
+    theorem bind({ α: Sort }, x: Act(α), y: α → Undefined → Act(Unit), h: Unread<_>(x), g: (a: α) → Mends(y(a))): Mends(λ u => x.bind(λ a => y(a, u))) {
+        λ u u' v m between => {
+            let o := x(v);
+            let after := λ(o: Outcome<α>) => {
+                let b := y(o.value, u', o.view);
+                Outcome(value = b.value, view = b.view, needs = o.needs ++ b.needs)
             };
-            have k: Outcome::Alike(y(o.value, u', o.view with { mem = m }), y(o.value, u', o.view)) = g(o.value)(u, u', o.view, m, |la| eq_subst_r(|old: Bytewise| Or::<m(la) == old(la), m(la) == (y(o.value, u, o.view)).view.mem(la)>, h.writes(v).symm, between(la)));
-            eq_subst_r(|z: Outcome<Unit>| Outcome::Alike(z, after(o)), map_eq(after, _, _, h.reads(v, m)).symm, Outcome::Alike(view = k.view, needs = map_eq(append(o.needs), _, _, k.needs)))
+            have k: Outcome::Alike(y(o.value, u', o.view with { mem = m }), y(o.value, u', o.view)) := g(o.value)(u, u', o.view, m, λ la => eq_subst_r(λ(old: Bytewise) => m(la) = old(la) ∨ m(la) = (y(o.value, u, o.view)).view.mem(la), h.writes(v).symm, between(la)));
+            eq_subst_r(λ(z: Outcome<Unit>) => Outcome::Alike(z, after(o)), map_eq(after, _, _, h.reads(v, m)).symm, Outcome::Alike(view = k.view, needs = map_eq(o.needs.append(), _, _, k.needs)))
         }
     }
 
-    theorem never: Mends(|_| Act::never(())) {
-        |u, u', v, m, between| Outcome::Alike(view = View::Alike(gpr = Refl(), flags = Refl(), rip = Refl(), vec = Refl(), kept = Refl(), mem = |la| match between(la) {
+    theorem never: Mends(λ _ => Act::never(())) {
+        λ u u' v m between => Outcome::Alike(view = View::Alike(gpr = Refl(), flags = Refl(), rip = Refl(), vec = Refl(), kept = Refl(), mem = λ la => match between(la) {
             Inl(h) => h,
             Inr(h) => h
         }), needs = Refl())
     }
 
     // Every byte that the store covers is written again, and every other one is still the old one.
-    theorem storeVec(l: Length, la: Linear, x: Bits(Length::bits(l))): Mends(|_| Act::storeVec(l, la, x)) {
-        |u, u', v, m, between| {
-            let n = Length::bits(l) / 8;
-            have byte: (b: Linear, inside: Bool) → Or::<m(b) == v.mem(b), m(b) == (if inside { Bits::lane(x, 8, Bits::toNat(b - la)) } else { v.mem(b) })> → (if inside { Bits::lane(x, 8, Bits::toNat(b - la)) } else { m(b) }) == (if inside { Bits::lane(x, 8, Bits::toNat(b - la)) } else { v.mem(b) }) = |b, inside, either| match inside generalizing (either) {
+    theorem storeVec(l: Length, la: Linear, x: Bits(Length::bits(l))): Mends(λ _ => Act::storeVec(l, la, x)) {
+        λ u u' v m between => {
+            let n := Length::bits(l) / 8;
+            have byte: (b: Linear, inside: Bool) → m(b) = v.mem(b) ∨ m(b) = (if inside { Bits::lane(x, 8, Bits::toNat(b - la)) } else { v.mem(b) }) → (if inside { Bits::lane(x, 8, Bits::toNat(b - la)) } else { m(b) }) = (if inside { Bits::lane(x, 8, Bits::toNat(b - la)) } else { v.mem(b) }) := λ b inside either => match inside {
                 true => Refl(),
                 false => match either {
                     Inl(h) => h,
                     Inr(h) => h
                 }
             };
-            Outcome::Alike(view = View::Alike(gpr = Refl(), flags = Refl(), rip = Refl(), vec = Refl(), kept = Refl(), mem = |b| byte(b, blt(Bits::toNat(b - la), n), between(b))), needs = Refl())
+            Outcome::Alike(view = View::Alike(gpr = Refl(), flags = Refl(), rip = Refl(), vec = Refl(), kept = Refl(), mem = λ b => byte(b, blt(Bits::toNat(b - la), n), between(b))), needs = Refl())
         }
     }
 
-    theorem unmasked(z: Masking, x: Act(Unit), h: Mends(|_| x)): Mends(|_| Act::unmasked(z, (), x)) {
+    theorem unmasked(z: Masking, x: Act(Unit), h: Mends(λ _ => x)): Mends(λ _ => Act::unmasked(z, (), x)) {
         match z {
             none => h,
             _ => never
         }
     }
 
-    theorem vecTold(t: VecTell, x: VecTell::In(t), tears: VecTell::tears(t) == true): Mends(|_| Act::vecTold(t, x)) {
-        match t generalizing (x, tears) {
-            store(s, a) => unmasked(s.masking, Act::bind(Act::address(a), |la| Act::storeVec(s.length, la, x.snd)), bind(Act::address(a), |la, _| Act::storeVec(s.length, la, x.snd), Unread::address(a), |la| storeVec(s.length, la, x.snd))),
+    theorem vecTold(t: VecTell, x: t.In(), tears: t.tears()): Mends(λ _ => Act::vecTold(t, x)) {
+        match t {
+            store(s, a) => unmasked(s.masking, Act::address(a).bind(λ la => Act::storeVec(s.length, la, x.snd)), bind(Act::address(a), λ la _ => Act::storeVec(s.length, la, x.snd), Unread::address(a), λ la => storeVec(s.length, la, x.snd))),
             _ => impossible_ft(tears)
         }
     }
 
-    theorem told(t: Tell, x: Tell::In(t), tears: Tell::tears(t) == true): Mends(|u| Act::told(u, t, x)) {
-        match t generalizing (x, tears) {
+    theorem told(t: Tell, x: t.In(), tears: t.tears()): Mends(λ u => Act::told(u, t, x)) {
+        match t {
             vector(t) => vecTold(t, x, tears),
             _ => impossible_ft(tears)
         }
     }
 
     // A step after which others follow.
-    theorem bind_told(t: Tell, x: Tell::In(t), rest: Undefined → Act(Unit), unread: Tell::faults(t) == false, late: Tell::leaves(t) == false, h: Mends(rest)): Mends(|u| Act::bind(Act::told(u, t, x), |_| rest(u))) {
-        match t generalizing (x, unread, late) {
-            reg(_, r) => bind(Act::writeReg(r, x), |_| rest, Unread::writeReg(r, x), |_| h),
-            setFlags => bind(Act::setFlags(x), |_| rest, Unread::setFlags(x), |_| h),
-            vector(t) => bind(Act::vecTold(t, x), |_| rest, Unread::vecTold(t, x, unread), |_| h),
+    theorem bind_told(t: Tell, x: t.In(), rest: Undefined → Act(Unit), unread: t.faults() = false, late: t.leaves() = false, h: Mends(rest)): Mends(λ u => Act::told(u, t, x).bind(λ _ => rest(u))) {
+        match t {
+            reg(_, r) => bind(Act::writeReg(r, x), λ _ => rest, Unread::writeReg(r, x), λ _ => h),
+            setFlags => bind(Act::setFlags(x), λ _ => rest, Unread::setFlags(x), λ _ => h),
+            vector(t) => bind(Act::vecTold(t, x), λ _ => rest, Unread::vecTold(t, x, unread), λ _ => h),
             mem(_, _) => impossible_tf(unread),
             _ => impossible_tf(late)
         }
     }
 
-    theorem recipe({ steps: List<Step> }, r: Recipe(steps), stored: Bool, fits: Steps::fit(stored, steps) == true, tears: Steps::tears(steps) == true): Mends(|u| Act::recipe(u, r)) {
+    theorem recipe({ steps: List<Step> }, r: Recipe(steps), stored: Bool, fits: Steps::fit(stored, steps), tears: Steps::tears(steps)): Mends(λ u => Act::recipe(u, r)) {
         match r generalizing (stored, fits, tears) {
             done => impossible_ft(tears),
             ask(a, rest, x, next) with (rec) => {
-                let h = Fits::first(fits);
-                bind(Act::asked(a, x), |y, u| Act::recipe(u, next(y)), Unread::asked(a, x, h.unread(tears)), |y| rec(y, _, h.rest, tears))
+                let h := Fits::first(fits);
+                bind(Act::asked(a, x), λ y u => Act::recipe(u, next(y)), Unread::asked(a, x, h.unread(tears)), λ y => rec(y, _, h.rest, tears))
             },
             tell(t, rest, x, next, late) with (rec) => {
-                let h = Fits::first(fits);
-                have later: Steps::tears(rest) == true = Steps::tears_later(t, rest, Tell::tears_last(t, late), tears);
-                bind_told(t, x, |u| Act::recipe(u, next), h.unread(later), late, rec(_, h.rest, later))
+                let h := Fits::first(fits);
+                have later: Steps::tears(rest) := Steps::tears_later(t, rest, Tell::tears_last(t, late), tears);
+                bind_told(t, x, λ u => Act::recipe(u, next), h.unread(later), late, rec(_, h.rest, later))
             },
-            last(t, x) => told(t, x, Eq::trans(Bool::or_false_r(Tell::tears(t)), tears))
+            last(t, x) => told(t, x, Eq::trans(Bool::or_false_r(t.tears()), tears))
         }
     }
 
-    theorem described(d: Option<Described>, fits: Described::fit(d) == true, tears: Described::tears(d) == true): Mends(|u| Act::described(u, d)) {
-        match d generalizing (fits, tears) {
+    theorem described(d: Option<Described>, fits: Described::fit(d), tears: Described::tears(d)): Mends(λ u => Act::described(u, d)) {
+        match d {
             Some(d) => recipe(d.recipe, false, fits, tears),
             None => impossible_ft(tears)
         }
     }
 
-    theorem dispatched(x: ExecUnit, d: Option<Described>, fits: Described::fit(d) == true, tears: Described::tears(d) == true): Mends(|u| Act::dispatched(u, x, d)) { bind(Act::enter(x), |_, u| Act::described(u, d), Unread::enter(x), |_| described(d, fits, tears)) }
+    theorem dispatched(x: ExecUnit, d: Option<Described>, fits: Described::fit(d), tears: Described::tears(d)): Mends(λ u => Act::dispatched(u, x, d)) { bind(Act::enter(x), λ _ u => Act::described(u, d), Unread::enter(x), λ _ => described(d, fits, tears)) }
 }
 
 // Forms whose store may be stopped halfway by a page fault.
-fn Instr::tears(i: Instr) → Bool { Described::tears(Instr::recipe(i)) }
+fn Instr::tears(i: Instr) → Bool { Described::tears(i.recipe()) }
 
 namespace Mends {
-    theorem instr(i: Instr, tears: Instr::tears(i) == true): Mends(|u| Act::run(u, i)) {
-        have fits: Described::fit(Instr::recipe(i)) == true = Instr::recipe_fits(i);
-        match i generalizing (tears, fits) {
-            move(x) => match x generalizing (tears, fits) {
+    theorem instr(i: Instr, tears: i.tears()): Mends(λ u => Act::run(u, i)) {
+        have fits: Described::fit(i.recipe()) := Instr::recipe_fits(i);
+        match i {
+            move(x) => match x {
                 mov(_, _) => impossible_ft(tears),
                 extend(_, _, _, _, _) => impossible_ft(tears),
                 cwd(_) => impossible_ft(tears),
                 lea(_, _, _) => impossible_ft(tears),
                 cmovcc(_, _, _, _) => impossible_ft(tears),
                 nop => impossible_ft(tears),
-                _ => described(Move::recipe(x), fits, tears)
+                _ => described(x.recipe(), fits, tears)
             },
-            arithmetic(x) => match x generalizing (tears, fits) {
+            arithmetic(x) => match x {
                 alu(_, _, _, _) => impossible_ft(tears),
                 unary(_, _, _, _) => impossible_ft(tears),
                 withCarry(_, _, _) => impossible_ft(tears),
@@ -409,27 +409,27 @@ namespace Mends {
                 imul(_, _, _, _) => impossible_ft(tears),
                 imulImm(_, _, _, _, _) => impossible_ft(tears),
                 div(_, _, _, _) => impossible_ft(tears),
-                _ => described(Arithmetic::recipe(x), fits, tears)
+                _ => described(x.recipe(), fits, tears)
             },
-            shift(x) => match x generalizing (tears, fits) {
+            shift(x) => match x {
                 shift(_, _, _, _, _) => impossible_ft(tears),
                 shiftx(_, _, _, _, _) => impossible_ft(tears),
                 rorx(_, _, _, _) => impossible_ft(tears),
-                _ => described(Shift::recipe(x), fits, tears)
+                _ => described(x.recipe(), fits, tears)
             },
-            bitOps(x) => match x generalizing (tears, fits) {
+            bitOps(x) => match x {
                 scan(_, _, _, _) => impossible_ft(tears),
                 countZeros(_, _, _, _, _) => impossible_ft(tears),
                 popcnt(_, _, _, _) => impossible_ft(tears),
                 setcc(_, _) => impossible_ft(tears),
-                _ => described(BitOps::recipe(x), fits, tears)
+                _ => described(x.recipe(), fits, tears)
             },
-            exchange(x) => described(Exchange::recipe(x), fits, tears),
-            flag(x) => described(FlagInstr::recipe(x), fits, tears),
+            exchange(x) => described(x.recipe(), fits, tears),
+            flag(x) => described(x.recipe(), fits, tears),
             stack(_) => impossible_ft(tears),
             branch(_) => impossible_ft(tears),
             string(_) => impossible_ft(tears),
-            _ => dispatched(Instr::unit(i), Instr::recipe(i), fits, tears)
+            _ => dispatched(i.unit(), i.recipe(), fits, tears)
         }
     }
 }

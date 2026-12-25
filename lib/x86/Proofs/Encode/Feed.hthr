@@ -23,77 +23,77 @@ import x86::Std::Nat;
 import x86::Std::Option;
 
 namespace Feed {
-    theorem some_inj<α>({ a, b: α }, h: Some(a) == Some(b)): a == b { by ground() }
+    theorem some_inj<α>({ a, b: α }, h: Some(a) = Some(b)): a = b { by ground() }
 
-    theorem none_ne<α, A>({ a: α }, h: None == Some(a)): A { by ground() }
+    theorem none_ne<α, A>({ a: α }, h: None = Some(a)): A { by ground() }
 
-    theorem length_append<α>(xs, ys: List<α>): List::length(append(xs, ys)) == (List::length(xs) + List::length(ys)) {
+    theorem length_append<α>(xs, ys: List<α>): (xs ++ ys).length() = (xs.length() + ys.length()) {
         match xs {
-            Nil => by ground(List::length),
-            Cons(x, xs) => by ground(length_append(xs, ys), List::length)
+            [] => by ground(List::length),
+            [x, ..xs] => by ground(length_append(xs, ys), List::length)
         }
     }
 }
 
 namespace Parser {
-    fn feed<α>(x: Parser<α>, bs: List<Byte>) → Option<Pair::<α, List<Byte>>> {
+    fn feed<α>(x: Parser<α>, bs: List<Byte>) → Option<α × List<Byte>> {
         match (x, bs) {
             (ret(a), _) => Some((a, bs)),
-            (next(k), Cons(b, bs)) => feed(k(b), bs),
+            (next(k), [b, ..bs]) => feed(k(b), bs),
             (_, _) => None
         }
     }
 
-    theorem feed_bind<α, β>(p: Parser<α>, f: α → Parser<β>, bs: List<Byte>): feed(Parser::bind(p, f), bs) == Option::bind(feed(p, bs), |x| feed(f(x.fst), x.snd)) {
+    theorem feed_bind<α, β>(p: Parser<α>, f: α → Parser<β>, bs: List<Byte>): p.bind(f).feed(bs) = p.feed(bs).bind(λ x => f(x.fst).feed(x.snd)) {
         match (p, bs) {
-            (next(k), Cons(b, bs)) => feed_bind(k(b), f, bs),
+            (next(k), [b, ..bs]) => feed_bind(k(b), f, bs),
             (_, _) => Refl()
         }
     }
 
-    theorem feed_pure<α>(a: α, bs: List<Byte>): feed(Parser::pure(a), bs) == Some((a, bs)) { Refl() }
+    theorem feed_pure<α>(a: α, bs: List<Byte>): Parser::pure(a).feed(bs) = Some((a, bs)) { Refl() }
 
-    theorem feed_ret<α>: (a: α) → (bs: List<Byte>) → feed(Parser::ret(a), bs) == Some((a, bs)) { feed_pure }
+    theorem feed_ret<α>: (a: α) → (bs: List<Byte>) → Parser::ret(a).feed(bs) = Some((a, bs)) { feed_pure }
 
-    theorem feed_byte(b: Byte, bs: List<Byte>): feed(Parser::byte, Cons(b, bs)) == Some((b, bs)) { Refl() }
+    theorem feed_byte(b: Byte, bs: List<Byte>): Parser::byte.feed([b, ..bs]) = Some((b, bs)) { Refl() }
 
-    theorem run_iff<α>(p: Parser<α>, bs: List<Byte>, a: α): Pair::<Parser::run(p, bs) == Some(a) → feed(p, bs) == Some((a, Nil)), feed(p, bs) == Some((a, Nil)) → Parser::run(p, bs) == Some(a)> {
+    theorem run_iff<α>(p: Parser<α>, bs: List<Byte>, a: α): (p.run(bs) = Some(a) → p.feed(bs) = Some((a, []))) × (p.feed(bs) = Some((a, [])) → p.run(bs) = Some(a)) {
         match (p, bs) {
-            (next(k), Cons(b, bs)) => run_iff(k(b), bs, a),
-            (ret(x), Nil) => (|h| by ground(Feed::some_inj(h), feed, Parser::run), |h| by ground(Feed::some_inj(h), feed, Parser::run)),
-            (ret(x), Cons(b, bs)) => (Feed::none_ne, |h| {
-                let e: Cons(b, bs) == Nil = by ground(Feed::some_inj(h), feed, Parser::run);
+            (next(k), [b, ..bs]) => run_iff(k(b), bs, a),
+            (ret(x), []) => (λ h => by ground(Feed::some_inj(h), feed, Parser::run), λ h => by ground(Feed::some_inj(h), feed, Parser::run)),
+            (ret(x), [b, ..bs]) => (Feed::none_ne, λ h => {
+                let e: [b, ..bs] = [] := by ground(Feed::some_inj(h), feed, Parser::run);
                 by ground(feed, Parser::run)
             }),
             (_, _) => (Feed::none_ne, Feed::none_ne)
         }
     }
 
-    theorem feed_unlessOmitted<α>(o: Bool, p: Parser<α>, bs: List<Byte>): feed(Unmodelled::unlessOmitted(o, p), bs) == feed(p, bs) {
+    theorem feed_unlessOmitted<α>(o: Bool, p: Parser<α>, bs: List<Byte>): Unmodelled::unlessOmitted(o, p).feed(bs) = p.feed(bs) {
         match (o, p, bs) {
-            (_, next(k), Cons(b, bs)) => feed_unlessOmitted(o, k(b), bs),
+            (_, next(k), [b, ..bs]) => feed_unlessOmitted(o, k(b), bs),
             (true, invalid, _) => Refl(),
             (_, _, _) => Refl()
         }
     }
 
-    theorem run_upTo<α>(p: Parser<α>, n: Nat, bs: List<Byte>, a: α): Pair::<Parser::run(Parser::upTo(p, n), bs) == Some(a) → Pair::<Parser::run(p, bs) == Some(a), Le(List::length(bs), n)>, Pair::<Parser::run(p, bs) == Some(a), Le(List::length(bs), n)> → Parser::run(Parser::upTo(p, n), bs) == Some(a)> {
+    theorem run_upTo<α>(p: Parser<α>, n: ℕ, bs: List<Byte>, a: α): (p.upTo(n).run(bs) = Some(a) → (p.run(bs) = Some(a)) × Le(bs.length(), n)) × ((p.run(bs) = Some(a)) × Le(bs.length(), n) → p.upTo(n).run(bs) = Some(a)) {
         match (p, n, bs) {
-            (next(k), Succ(n), Cons(b, bs)) => {
-                let ih = run_upTo(k(b), n, bs, a);
-                (|h| (ih.fst(h).fst, by ground(ih.fst(h).snd, Parser::run, Parser::upTo, List::length)), |h| ih.snd((h.fst, by ground(h.snd, Parser::run, Parser::upTo, List::length))))
+            (next(k), n + 1, [b, ..bs]) => {
+                let ih := run_upTo(k(b), n, bs, a);
+                (λ h => (ih.fst(h).fst, by ground(ih.fst(h).snd, Parser::run, Parser::upTo, List::length)), λ h => ih.snd((h.fst, by ground(h.snd, Parser::run, Parser::upTo, List::length))))
             },
-            (next(k), Zero, Cons(b, bs)) => (Feed::none_ne, |h| by ground(h.snd, Parser::run, Parser::upTo, List::length)),
-            (ret(x), _, Nil) => (|h| (h, by ground(Parser::run, Parser::upTo, List::length)), |h| h.fst),
-            (_, _, _) => (Feed::none_ne, |h| Feed::none_ne(h.fst))
+            (next(k), 0, [b, ..bs]) => (Feed::none_ne, λ h => by ground(h.snd, Parser::run, Parser::upTo, List::length)),
+            (ret(x), _, []) => (λ h => (h, by ground(Parser::run, Parser::upTo, List::length)), λ h => h.fst),
+            (_, _, _) => (Feed::none_ne, λ h => Feed::none_ne(h.fst))
         }
     }
 }
 
 namespace Feed {
     fn beside<α>(d: Choice, k: Byte → Parser<α>) → Parser<α> → Parser<α> {
-        |case| match case {
-            next(j) => Parser::next(|b| Parser::orLenient(d, k(b), j(b))),
+        λ case => match case {
+            next(j) => Parser::next(λ b => Parser::orLenient(d, k(b), j(b))),
             invalid => Parser::next(k),
             _ => Parser::unmodelled
         }
@@ -101,35 +101,35 @@ namespace Feed {
 }
 
 namespace Parser {
-    theorem feed_of_orLenient_go<α>(d: Choice, k: Byte → Parser<α>, b: Byte, bs: List<Byte>, x: Pair::<α, List<Byte>>, ih: (j: Parser<α>) → feed(Parser::orLenient(d, k(b), j), bs) == Some(x) → feed(k(b), bs) == Some(x), r: Parser<α>, h: feed(Feed::beside(d, k, r), Cons(b, bs)) == Some(x)): feed(k(b), bs) == Some(x) {
-        match r generalizing (h) {
+    theorem feed_of_orLenient_go<α>(d: Choice, k: Byte → Parser<α>, b: Byte, bs: List<Byte>, x: α × List<Byte>, ih: (j: Parser<α>) → Parser::orLenient(d, k(b), j).feed(bs) = Some(x) → k(b).feed(bs) = Some(x), r: Parser<α>, h: Feed::beside(d, k, r).feed([b, ..bs]) = Some(x)): k(b).feed(bs) = Some(x) {
+        match r {
             next(j) => ih(j(b), h),
             invalid => h,
             _ => Feed::none_ne(h)
         }
     }
 
-    theorem feed_of_orLenient_go'<α>(d: Choice, k: Byte → Parser<α>, x: Pair::<α, List<Byte>>, r: Parser<α>, h: feed(Feed::beside(d, k, r), Nil) == Some(x)): None == Some(x) {
-        match r generalizing (h) {
+    theorem feed_of_orLenient_go'<α>(d: Choice, k: Byte → Parser<α>, x: α × List<Byte>, r: Parser<α>, h: Feed::beside(d, k, r).feed([]) = Some(x)): None = Some(x) {
+        match r {
             invalid => h,
             _ => h
         }
     }
 
-    theorem feed_of_orLenient<α>(d: Choice, p, q: Parser<α>, bs: List<Byte>, x: Pair::<α, List<Byte>>): feed(Parser::orLenient(d, p, q), bs) == Some(x) → feed(p, bs) == Some(x) {
+    theorem feed_of_orLenient<α>(d: Choice, p, q: Parser<α>, bs: List<Byte>, x: α × List<Byte>): Parser::orLenient(d, p, q).feed(bs) = Some(x) → p.feed(bs) = Some(x) {
         match (p, q, bs) {
-            (next(k), _, Cons(b, bs)) => feed_of_orLenient_go(d, k, b, bs, x, |j| feed_of_orLenient(d, k(b), j, bs, x), Parser::accepting(q)),
-            (next(k), _, Nil) => feed_of_orLenient_go'(d, k, x, Parser::accepting(q)),
-            (invalid, invalid, _) => |x| x,
-            (_, _, _) => |x| x
+            (next(k), _, [b, ..bs]) => feed_of_orLenient_go(d, k, b, bs, x, λ j => feed_of_orLenient(d, k(b), j, bs, x), q.accepting()),
+            (next(k), _, []) => feed_of_orLenient_go'(d, k, x, q.accepting()),
+            (invalid, invalid, _) => λ x => x,
+            (_, _, _) => λ x => x
         }
     }
 
     // Parsing does not end before these bytes do, unless it rejects them.
     fn patient<α>(q: Parser<α>, y: List<Byte>) → Bool {
         match y {
-            Nil => true,
-            Cons(b, bs) => match Parser::accepting(q) {
+            [] => true,
+            [b, ..bs] => match q.accepting() {
                 next(j) => patient(j(b), bs),
                 invalid => true,
                 _ => false
@@ -138,40 +138,40 @@ namespace Parser {
     }
 
     fn feed_orLenient_waits<α>(b: Byte, bs: List<Byte>) → Parser<α> → Bool {
-        |case| match case {
-            next(j) => patient(j(b), bs),
+        λ case => match case {
+            next(j) => j(b).patient(bs),
             invalid => true,
             _ => false
         }
     }
 
-    theorem feed_orLenient_go<α>(d: Choice, k: Byte → Parser<α>, b: Byte, bs: List<Byte>, a: α, h: feed(Parser::next(k), Cons(b, bs)) == Some((a, Nil)), ih: (j: Parser<α>) → patient(j, bs) == true → feed(Parser::orLenient(d, k(b), j), bs) == Some((a, Nil)), r: Parser<α>, e: feed_orLenient_waits(b, bs, r) == true): feed(Feed::beside(d, k, r), Cons(b, bs)) == Some((a, Nil)) {
-        match r generalizing (e) {
+    theorem feed_orLenient_go<α>(d: Choice, k: Byte → Parser<α>, b: Byte, bs: List<Byte>, a: α, h: Parser::next(k).feed([b, ..bs]) = Some((a, [])), ih: (j: Parser<α>) → j.patient(bs) → Parser::orLenient(d, k(b), j).feed(bs) = Some((a, [])), r: Parser<α>, e: feed_orLenient_waits(b, bs, r)): Feed::beside(d, k, r).feed([b, ..bs]) = Some((a, [])) {
+        match r {
             next(j) => ih(j(b), e),
             invalid => h,
             _ => by ground(feed, Parser::orLenient, patient)
         }
     }
 
-    theorem feed_orLenient<α>(d: Choice, p, q: Parser<α>, bs: List<Byte>, a: α, h: feed(p, bs) == Some((a, Nil))): patient(q, bs) == true → feed(Parser::orLenient(d, p, q), bs) == Some((a, Nil)) {
+    theorem feed_orLenient<α>(d: Choice, p, q: Parser<α>, bs: List<Byte>, a: α, h: p.feed(bs) = Some((a, []))): q.patient(bs) → Parser::orLenient(d, p, q).feed(bs) = Some((a, [])) {
         match (p, bs) {
-            (next(k), Cons(b, bs)) => feed_orLenient_go(d, k, b, bs, a, h, |j| feed_orLenient(d, k(b), j, bs, a, h), Parser::accepting(q)),
-            (ret(x), _) => |_| h,
+            (next(k), [b, ..bs]) => feed_orLenient_go(d, k, b, bs, a, h, λ j => feed_orLenient(d, k(b), j, bs, a, h), q.accepting()),
+            (ret(x), _) => λ _ => h,
             (_, _) => Feed::none_ne(h)
         }
     }
 
-    theorem feed_bytes(xs, bs: List<Byte>): feed(Parser::bytes(List::length(xs)), append(xs, bs)) == Some((xs, bs)) {
+    theorem feed_bytes(xs, bs: List<Byte>): Parser::bytes(xs.length()).feed(xs ++ bs) = Some((xs, bs)) {
         match xs {
-            Nil => Refl(),
-            Cons(x, xs) => by ground(feed_bind(Parser::bytes(List::length(xs)), |r| Parser::ret(Cons(x, r)), append(xs, bs)), feed_bytes(xs, bs), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
+            [] => Refl(),
+            [x, ..xs] => by ground(feed_bind(Parser::bytes(xs.length()), λ r => Parser::ret([x, ..r]), xs ++ bs), feed_bytes(xs, bs), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
         }
     }
 }
 
 namespace Feed {
-    theorem of_bind<α, β>(o: Option<α>, f: α → Option<β>, { y: β }, h: Option::bind(o, f) == Some(y)): Sigma(|x: α| Pair::<o == Some(x), f(x) == Some(y)>) {
-        match o generalizing (h) {
+    theorem of_bind<α, β>(o: Option<α>, f: α → Option<β>, { y: β }, h: o.bind(f) = Some(y)): Sigma(λ(x: α) => (o = Some(x)) × (f(x) = Some(y))) {
+        match o {
             None => none_ne(h),
             Some(x) => (x, (Refl(), h))
         }
@@ -179,29 +179,29 @@ namespace Feed {
 }
 
 namespace Parser {
-    theorem feed_bytes_eq(n: Nat, bs: List<Byte>, x: Pair::<List<Byte>, List<Byte>>, h: feed(Parser::bytes(n), bs) == Some(x)): List::length(bs) == (n + List::length(x.snd)) {
+    theorem feed_bytes_eq(n: ℕ, bs: List<Byte>, x: List<Byte> × List<Byte>, h: Parser::bytes(n).feed(bs) = Some(x)): bs.length() = (n + x.snd.length()) {
         match (n, bs) {
-            (Zero, _) => {
-                let e: List::length(bs) == List::length(x.snd) = by ground(Feed::some_inj(h), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length);
+            (0, _) => {
+                let e: bs.length() = x.snd.length() := by ground(Feed::some_inj(h), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length);
                 by ground(feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
             },
-            (Succ(n), Nil) => Feed::none_ne(h),
-            (Succ(n), Cons(b, bs)) => {
-                let pair = Feed::of_bind(feed(Parser::bytes(n), bs), |z| Some((Cons(b, z.fst), z.snd)), by ground(feed_bind(Parser::bytes(n), |r| Parser::ret(Cons(b, r)), bs), h, feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length));
+            (n + 1, []) => Feed::none_ne(h),
+            (n + 1, [b, ..bs]) => {
+                let pair := Feed::of_bind(Parser::bytes(n).feed(bs), λ z => Some(([b, ..z.fst], z.snd)), by ground(feed_bind(Parser::bytes(n), λ r => Parser::ret([b, ..r]), bs), h, feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length));
                 {
-                    let e: List::length(pair.fst.snd) == List::length(x.snd) = by ground(Feed::some_inj(pair.snd.snd), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length);
+                    let e: pair.fst.snd.length() = x.snd.length() := by ground(Feed::some_inj(pair.snd.snd), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length);
                     by ground(feed_bytes_eq(n, bs, pair.fst, pair.snd.fst), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
                 }
             }
         }
     }
 
-    theorem feed_bytes_length(n: Nat, bs: List<Byte>, x: Pair::<List<Byte>, List<Byte>>, h: feed(Parser::bytes(n), bs) == Some(x)): List::length(x.fst) == n {
+    theorem feed_bytes_length(n: ℕ, bs: List<Byte>, x: List<Byte> × List<Byte>, h: Parser::bytes(n).feed(bs) = Some(x)): x.fst.length() = n {
         match (n, bs) {
-            (Zero, _) => by ground(Feed::some_inj(h), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length),
-            (Succ(n), Nil) => Feed::none_ne(h),
-            (Succ(n), Cons(b, bs)) => {
-                let pair = Feed::of_bind(feed(Parser::bytes(n), bs), |z| Some((Cons(b, z.fst), z.snd)), by ground(feed_bind(Parser::bytes(n), |r| Parser::ret(Cons(b, r)), bs), h, feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length));
+            (0, _) => by ground(Feed::some_inj(h), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length),
+            (n + 1, []) => Feed::none_ne(h),
+            (n + 1, [b, ..bs]) => {
+                let pair := Feed::of_bind(Parser::bytes(n).feed(bs), λ z => Some(([b, ..z.fst], z.snd)), by ground(feed_bind(Parser::bytes(n), λ r => Parser::ret([b, ..r]), bs), h, feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length));
                 by ground(Feed::some_inj(pair.snd.snd), feed_bytes_length(n, bs, pair.fst, pair.snd.fst), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
             }
         }
@@ -213,20 +213,20 @@ namespace Feed {
     fn bits → Unit { () }
 
     // By hand.
-    theorem shift_eq(n, v, lo: Nat, h: Lt(v, pow(2, n))): ((v / pow(2, min(lo, n))) % pow(2, n)) == (v / pow(2, lo)) {
-        Basics::by_cases(ble(lo, n), |e| {
-            let small: Lt(v / pow(2, lo), pow(2, n)) = by ground(Native::div_le_self(v, pow(2, lo)));
+    theorem shift_eq(n, v, lo: ℕ, h: Lt(v, pow(2, n))): ((v / pow(2, min(lo, n))) % pow(2, n)) = (v / pow(2, lo)) {
+        Basics::by_cases(ble(lo, n), λ e => {
+            let small: Lt(v / pow(2, lo), pow(2, n)) := by ground(Native::div_le_self(v, pow(2, lo)));
             by ground(Native::min_eq_left(Native::leb_iff(lo, n).fst(e)), Native::mod_eq_of_lt(small))
-        }, |e| {
-            let le: Le(n, lo) = by ground();
-            let big: Lt(v, pow(2, lo)) = by ground(Native::pow_le_pow_right(n = 2, by ground(), le));
+        }, λ e => {
+            let le: Le(n, lo) := by ground();
+            let big: Lt(v, pow(2, lo)) := by ground(Native::pow_le_pow_right(n = 2, by ground(), le));
             by ground(Native::min_eq_right(le), Native::div_eq_of_lt(big), Native::div_eq_of_lt(h), then = Native::zero_mod(pow(2, n)))
         })
     }
 
-    theorem field_eq(c: Byte, lo, len: Nat): Bits::field(c, lo, len) == ((Bits::toNat(c) / pow(2, lo)) % pow(2, len)) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, shift_eq(8, Bits::toNat(c), lo, Native::toNat_lt(c)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat) }
+    theorem field_eq(c: Byte, lo, len: ℕ): c.field(lo, len) = ((c.toNat() / pow(2, lo)) % pow(2, len)) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, shift_eq(8, c.toNat(), lo, Native::toNat_lt(c)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat) }
 
-    theorem field_byte(n, lo, len: Nat): Bits::field(Prefixes::byte(n), lo, len) == (((n % 256) / pow(2, lo)) % pow(2, len)) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, field_eq(Prefixes::byte(n), lo, len), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat) }
+    theorem field_byte(n, lo, len: ℕ): Prefixes::byte(n).field(lo, len) = (((n % 256) / pow(2, lo)) % pow(2, len)) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, field_eq(Prefixes::byte(n), lo, len), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat) }
 
-    theorem bit_eq(c: Byte, i: Nat): Bits::bit(c, i) == beq((Bits::toNat(c) / pow(2, i)) % 2, 1) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, shift_eq(8, Bits::toNat(c), i, Native::toNat_lt(c)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat) }
+    theorem bit_eq(c: Byte, i: ℕ): c.bit(i) = beq((c.toNat() / pow(2, i)) % 2, 1) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, shift_eq(8, c.toNat(), i, Native::toNat_lt(c)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat) }
 }

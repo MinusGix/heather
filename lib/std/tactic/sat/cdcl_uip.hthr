@@ -1,43 +1,43 @@
 import self::cdcl_watch;
 
 struct CDPoint {
-    lit: Nat,
-    reason: Nat
+    lit: ℕ,
+    reason: ℕ
 }
 
 struct CDCut {
-    lits: List<Nat>,
-    hints: List<Nat>
+    lits: List<ℕ>,
+    hints: List<ℕ>
 }
 
-fn cd_level(levels: NatMap<Nat>, l: Nat) → Nat { unwrap(levels(lit_var(l)), 0) }
+fn cd_level(levels: NatMap<ℕ>, l: ℕ) → ℕ { unwrap(levels(lit_var(l)), 0) }
 
-fn cd_highest(xs: List<Nat>, levels: NatMap<Nat>, best: Nat) → Nat {
+fn cd_highest(xs: List<ℕ>, levels: NatMap<ℕ>, best: ℕ) → ℕ {
     match xs generalizing (best) {
-        Nil => best,
-        Cons(l, t) with (ih) => ih(choose(leb(cd_level(levels, l), cd_level(levels, best)), best, l)),
+        [] => best,
+        [l, ..t] with (ih) => ih(choose(leb(cd_level(levels, l), cd_level(levels, best)), best, l)),
     }
 }
 
-fn cd_prefer(xs: List<Nat>, levels: NatMap<Nat>) → List<Nat> {
+fn cd_prefer(xs: List<ℕ>, levels: NatMap<ℕ>) → List<ℕ> {
     match xs {
-        Nil => Nil,
-        Cons(l, t) => {
+        [] => [],
+        [l, ..t] => {
             let x := cd_highest(t, levels, l);
-            Cons(x, filter(xs, |a: Nat| neg(same(a, x))))
+            [x, ..xs.filter(λ(a: ℕ) => neg(same(a, x)))]
         },
     }
 }
 
 // Choose the two highest watches, preserving first occurrence on ties.
-fn cd_order(c: List<Nat>, levels: NatMap<Nat>) → List<Nat> {
+fn cd_order(c: List<ℕ>, levels: NatMap<ℕ>) → List<ℕ> {
     match cd_prefer(c, levels) {
-        Nil => Nil,
-        Cons(l, t) => Cons(l, cd_prefer(t, levels)),
+        [] => [],
+        [l, ..t] => [l, ..cd_prefer(t, levels)],
     }
 }
 
-fn cd_width(c: List<Nat>, levels: NatMap<Nat>, level: Nat) → Nat { len(filter(c, |l: Nat| same(cd_level(levels, l), level))) }
+fn cd_width(c: List<ℕ>, levels: NatMap<ℕ>, level: ℕ) → ℕ { c.filter(λ(l: ℕ) => same(cd_level(levels, l), level)).len() }
 
 fn resolve_cut(q: CDCut, point: CDPoint, w: CDWatch) → Option<CDCut> {
     let pivot := cd_flip(point.lit);
@@ -48,9 +48,9 @@ fn resolve_cut(q: CDCut, point: CDPoint, w: CDWatch) → Option<CDCut> {
             Some(r) => match member(r.lits, point.lit) {
                 false => None,
                 true => {
-                    let left := filter(q.lits, |l: Nat| neg(same(l, pivot)));
-                    let right := filter(r.lits, |l: Nat| neg(same(l, point.lit)));
-                    Some(CDCut::mk(cd_unique(tactic_append(left, right), vacant<Bool>), Cons(point.reason, q.hints)))
+                    let left := q.lits.filter(λ(l: ℕ) => neg(same(l, pivot)));
+                    let right := r.lits.filter(λ(l: ℕ) => neg(same(l, point.lit)));
+                    Some(CDCut::mk(cd_unique(tactic_append(left, right), vacant<Bool>), [point.reason, ..q.hints]))
                 },
             },
         },
@@ -59,10 +59,10 @@ fn resolve_cut(q: CDCut, point: CDPoint, w: CDWatch) → Option<CDCut> {
 
 // Walk the trail backwards. Prepending reasons gives forward RUP order.
 // At depth zero continue past width one to derive the empty clause.
-fn cd_cut(trail: List<CDPoint>, w: CDWatch, levels: NatMap<Nat>, depth: Nat, q: CDCut) → Option<CDCut> {
+fn cd_cut(trail: List<CDPoint>, w: CDWatch, levels: NatMap<ℕ>, depth: ℕ, q: CDCut) → Option<CDCut> {
     match trail generalizing (q) {
-        Nil => Some(q),
-        Cons(p, t) with (ih) => match both(neg(same(depth, 0)), same(cd_width(q.lits, levels, depth), 1)) {
+        [] => Some(q),
+        [p, ..t] with (ih) => match both(neg(same(depth, 0)), same(cd_width(q.lits, levels, depth), 1)) {
             true => Some(q),
             false => match resolve_cut(q, p, w) {
                 None => None,
@@ -73,31 +73,31 @@ fn cd_cut(trail: List<CDPoint>, w: CDWatch, levels: NatMap<Nat>, depth: Nat, q: 
 }
 
 struct CDUip {
-    lit: Nat,
-    others: List<Nat>,
-    level: Nat,
-    hints: List<Nat>
+    lit: ℕ,
+    others: List<ℕ>,
+    level: ℕ,
+    hints: List<ℕ>
 }
 
-fn uip_clause(u: CDUip) → List<Nat> { Cons(u.lit, u.others) }
+fn uip_clause(u: CDUip) → List<ℕ> { [u.lit, ..u.others] }
 
 inductive CDAnalysis {
-    CDEmpty(hints: List<Nat>),
+    CDEmpty(hints: List<ℕ>),
     CDAsserting(u: CDUip),
     CDBadCut,
 }
 
-fn cd_target(rest: List<Nat>, levels: NatMap<Nat>) → Nat {
+fn cd_target(rest: List<ℕ>, levels: NatMap<ℕ>) → ℕ {
     match rest {
-        Nil => 0,
-        Cons(k, _) => cd_level(levels, k)
+        [] => 0,
+        [k, .._] => cd_level(levels, k)
     }
 }
 
-fn cd_finish(q: CDCut, levels: NatMap<Nat>, depth: Nat) → CDAnalysis {
+fn cd_finish(q: CDCut, levels: NatMap<ℕ>, depth: ℕ) → CDAnalysis {
     match cd_prefer(q.lits, levels) {
-        Nil => CDEmpty(q.hints),
-        Cons(l, t) => {
+        [] => CDEmpty(q.hints),
+        [l, ..t] => {
             let rest := cd_prefer(t, levels);
             let target := cd_target(rest, levels);
             choose(both(same(cd_level(levels, l), depth), leb(Succ(target), depth)), CDAsserting(CDUip::mk(l, rest, target, q.hints)), CDBadCut)
@@ -105,14 +105,14 @@ fn cd_finish(q: CDCut, levels: NatMap<Nat>, depth: Nat) → CDAnalysis {
     }
 }
 
-fn cd_first_uip(w: CDWatch, levels: NatMap<Nat>, depth: Nat, trail, root: List<CDPoint>, id: Nat) → CDAnalysis {
+fn cd_first_uip(w: CDWatch, levels: NatMap<ℕ>, depth: ℕ, trail, root: List<CDPoint>, id: ℕ) → CDAnalysis {
     match w.rows(id) {
         None => CDBadCut,
         Some(r) => match cd_cut(trail, w, levels, depth, CDCut::mk(r.lits, [id])) {
             None => CDBadCut,
             Some(q) => match depth {
-                Zero => cd_finish(q, levels, depth),
-                Succ(_) => match cd_cut(root, w, levels, 0, q) {
+                0 => cd_finish(q, levels, depth),
+                _ + 1 => match cd_cut(root, w, levels, 0, q) {
                     None => CDBadCut,
                     Some(done) => cd_finish(done, levels, depth),
                 },
@@ -121,6 +121,6 @@ fn cd_first_uip(w: CDWatch, levels: NatMap<Nat>, depth: Nat, trail, root: List<C
     }
 }
 
-theorem cut_empty(w: CDWatch, levels: NatMap<Nat>, d: Nat, q: CDCut): cd_cut(Nil, w, levels, d, q) == Some(q) = Refl();
+theorem cut_empty(w: CDWatch, levels: NatMap<ℕ>, d: ℕ, q: CDCut): cd_cut([], w, levels, d, q) = Some(q) { Refl() }
 
-theorem missing_reason(levels: NatMap<Nat>, d, id: Nat, trail, root: List<CDPoint>): cd_first_uip(empty_watch(), levels, d, trail, root, id) == CDBadCut = Refl();
+theorem missing_reason(levels: NatMap<ℕ>, d, id: ℕ, trail, root: List<CDPoint>): cd_first_uip(empty_watch(), levels, d, trail, root, id) = CDBadCut { Refl() }

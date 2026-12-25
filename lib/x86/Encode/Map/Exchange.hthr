@@ -45,10 +45,10 @@ namespace Exchange {
     fn exchangeWithRax(sz: Size, y: RegMem(sz), z: Reg(sz)) → List<Form> {
         match (y, z) {
             (reg(left), low(sz', right)) => {
-                let conditions = if beq(RegField::number(Field::register(left)) % 8, 0) { [When::noRep, When::rexB] } else { Nil };
-                Form::onlyIf(beq(right, Gpr::rax), GeneralField::wide(|s| Form::op(0x90, conditions, [Field::opSize(s), Field::opcodeReg(left)]), sz'))
+                let conditions := if beq(Field::register(left).number() % 8, 0) { [When::noRep, When::rexB] } else { [] };
+                Form::onlyIf(beq(right, Gpr::rax), GeneralField::wide(λ s => Form::op(0x90, conditions, [Field::opSize(s), Field::opcodeReg(left)]), sz'))
             },
-            (_, _) => Nil
+            (_, _) => []
         }
     }
 
@@ -65,9 +65,9 @@ namespace Exchange {
     // CMPXCHG16B
     fn exchangeForms(x: Exchange) → List<Form> {
         match x {
-            xchg(sz, left, right) => append(exchangeWithRax(sz, left, right), Form::op(0x86, Nil, [Field::opSizeOrByte(sz), GeneralField::exchanged(left), Field::reg(right)])),
-            xadd(sz, dst, src) => Form::op(0x0FC0, Nil, [Field::opSizeOrByte(sz), Field::rmwDest(dst), Field::reg(src)]),
-            cmpxchg(sz, dst, src) => Form::op(0x0FB0, Nil, [Field::opSizeOrByte(sz), Field::rmwDest(dst), Field::reg(src)]),
+            xchg(sz, left, right) => exchangeWithRax(sz, left, right) ++ Form::op(0x86, [], [Field::opSizeOrByte(sz), GeneralField::exchanged(left), Field::reg(right)]),
+            xadd(sz, dst, src) => Form::op(0x0FC0, [], [Field::opSizeOrByte(sz), Field::rmwDest(dst), Field::reg(src)]),
+            cmpxchg(sz, dst, src) => Form::op(0x0FB0, [], [Field::opSizeOrByte(sz), Field::rmwDest(dst), Field::reg(src)]),
             cmpxchg8b16b(b32, l, dst) => Form::op(0x0FC7, [When::w(WBit::size32), When::digit(1)], [Field::lock(l), Field::mem(dst)]),
             cmpxchg8b16b(b64, l, dst) => Form::op(0x0FC7, [When::w(WBit::size64), When::digit(1)], [Field::lock(l), Field::mem(dst)]),
             cmpccxadd(c, sz, dst, compared, addend) => Form::vectorIf([When::only64], MandatoryPrefix::p66, 0x0F38E0, [Line::vexOrApx([Feature::cmpccxadd], WBit::wig)], [Field::cond(c), Field::opSize32or64(sz), Field::mem(dst), Field::regGpr(compared), Field::vvvvGpr(addend)]),

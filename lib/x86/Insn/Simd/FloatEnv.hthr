@@ -28,6 +28,8 @@ import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter, List::zip };
 
 namespace FloatEnv {
     // Record exceptions in MXCSR, and fault if one is unmasked. An unmasked operand exception
@@ -36,13 +38,13 @@ namespace FloatEnv {
         match y {
             sae => Sem::pure(()),
             static(_) => Sem::pure(()),
-            masked => Sem::modifyRegs(|s| s with { mxcsr = Mxcsr::flagging(s.mxcsr, raised) }),
+            masked => Sem::modifyRegs(λ s => s with { mxcsr = s.mxcsr.flagging(raised) }),
             mxcsr => {
                 let r <- Sem::regs;
-                let early = List::filter(FloatException::isEarly, raised);
-                let recorded = if List::all(early, Table::get(r.mxcsr.masked)) { raised } else { early };
-                <- Sem::modifyRegs(|s| s with { mxcsr = Mxcsr::flagging(s.mxcsr, recorded) });
-                Sem::when(! List::all(recorded, Table::get(r.mxcsr.masked)), {
+                let early := List::filter(FloatException::isEarly, raised);
+                let recorded := if early.all(r.mxcsr.masked.get()) { raised } else { early };
+                <- Sem::modifyRegs(λ s => s with { mxcsr = s.mxcsr.flagging(recorded) });
+                Sem::when(! recorded.all(r.mxcsr.masked.get()), {
                     <- Progress::commitProgress;
                     Sem::raise(if r.cr4.osxmmexcpt { Exception::simdError } else { Exception::invalidOpcode })
                 })
@@ -54,23 +56,23 @@ namespace FloatEnv {
     // that faults may also raise what it would if masked. On Intel an underflow does unless
     // `halfFaultFlagsFree`, with `needsDenormal` only for a denormal operand. SDM 2 VCVTPS2PH and
     // VCVTSI2SH.
-    fn computeLanesOn({ n, w: Nat }, needsDenormal: Bool, rounding: Rounding, lanes: List<Nat>, x: Bits(n), f: Mxcsr → Nat → FloatResult(w)) → Sem(Bits(n)) {
-        let c = Rounding::apply((<- Sem::regs).mxcsr, rounding);
-        let results = List::map(f(c), lanes);
-        let raised = List::flatMap(|y| y.raised, results);
-        let asMasked: Nat → Sem(List<Nat>) = |i| {
-            let own = f(c, i).raised;
-            let usual = (<- Sem::quirk(Quirk::halfUnderflowAsMasked)) && (! List::contains(own, FloatException::overflow)) && (List::contains(own, FloatException::denormal) || (! needsDenormal));
-            let outOfRange = List::any(own, List::contains([FloatException::overflow, FloatException::underflow]));
-            Sem::pure(if (<- Sem::usuallyIf(Choice::halfFaultFlagsFree, usual, outOfRange)) { [i] } else { Nil })
+    fn computeLanesOn({ n, w: ℕ }, needsDenormal: Bool, rounding: Rounding, lanes: List<ℕ>, x: Bits(n), f: Mxcsr → ℕ → FloatResult(w)) → Sem(Bits(n)) {
+        let c := Rounding::apply((<- Sem::regs).mxcsr, rounding);
+        let results := List::map(f(c), lanes);
+        let raised := List::flatMap(λ y => y.raised, results);
+        let asMasked: ℕ → Sem(List<ℕ>) := λ i => {
+            let own := f(c, i).raised;
+            let usual := (<- Sem::quirk(Quirk::halfUnderflowAsMasked)) && (! own.contains(FloatException::overflow)) && (own.contains(FloatException::denormal) || (! needsDenormal));
+            let outOfRange := own.any([FloatException::overflow, FloatException::underflow].contains());
+            Sem::pure(if (<- Sem::usuallyIf(Choice::halfFaultFlagsFree, usual, outOfRange)) { [i] } else { [] })
         };
-        let doubtful = if beq(w, 16) && (! List::contains(raised, FloatException::inexact)) { lanes } else { Nil };
-        let more = List::map(f(Mxcsr::allMasked(c)), List::flatten((<- Sem::mapM(asMasked, doubtful))));
-        <- raiseSimdExceptions(append(raised, List::flatMap(|y| y.raised, more)), rounding);
-        Sem::pure(Lanes::setLanes(x, List::zip(lanes, List::map(|y| y.value, results))))
+        let doubtful := if beq(w, 16) && (! raised.contains(FloatException::inexact)) { lanes } else { [] };
+        let more := List::map(f(c.allMasked()), (<- Sem::mapM(asMasked, doubtful)).flatten());
+        <- raiseSimdExceptions(raised ++ List::flatMap(λ y => y.raised, more), rounding);
+        Sem::pure(Lanes::setLanes(x, lanes.zip(List::map(λ y => y.value, results))))
     }
 
-    fn computeLanes({ n, w: Nat }, rounding: Rounding, lanes: List<Nat>, x: Bits(n), f: Mxcsr → Nat → FloatResult(w)) → Sem(Bits(n)) { computeLanesOn(false, rounding, lanes, x, f) }
+    fn computeLanes({ n, w: ℕ }, rounding: Rounding, lanes: List<ℕ>, x: Bits(n), f: Mxcsr → ℕ → FloatResult(w)) → Sem(Bits(n)) { computeLanesOn(false, rounding, lanes, x, f) }
 }
 
 namespace VecSource {
@@ -87,8 +89,8 @@ namespace FloatEnv {
     // Each flag may be set for good, without a fault.
     fn mayFlag(raised: List<FloatException>, y: Rounding) → Sem(Unit) {
         match y {
-            mxcsr => Sem::forM(|e| Sem::maybe(Sem::persist(|r| r with { mxcsr = Mxcsr::flagging(r.mxcsr, [e]) })), raised),
-            masked => Sem::forM(|e| Sem::maybe(Sem::persist(|r| r with { mxcsr = Mxcsr::flagging(r.mxcsr, [e]) })), raised),
+            mxcsr => Sem::forM(λ e => Sem::persist(λ r => r with { mxcsr = r.mxcsr.flagging([e]) }).maybe(), raised),
+            masked => Sem::forM(λ e => Sem::persist(λ r => r with { mxcsr = r.mxcsr.flagging([e]) }).maybe(), raised),
             sae => Sem::pure(()),
             static(_) => Sem::pure(())
         }
@@ -96,77 +98,77 @@ namespace FloatEnv {
 
     // Read `src`, perhaps twice, and compute. The first value decides the operand exceptions, and
     // may leave its flags if the second differs or faults.
-    fn computeFrom({ n, w, k: Nat }, rounding: Rounding, lanes: List<Nat>, x: Bits(n), read: VecSource → Sem(Bits(k)), src: VecSource, f: Bits(k) → Mxcsr → Nat → FloatResult(w)) → Sem(Bits(n)) {
+    fn computeFrom({ n, w, k: ℕ }, rounding: Rounding, lanes: List<ℕ>, x: Bits(n), read: VecSource → Sem(Bits(k)), src: VecSource, f: Bits(k) → Mxcsr → ℕ → FloatResult(w)) → Sem(Bits(n)) {
         let first <- read(src);
-        if (<- VecSource::mayReload(src)) {
-            let masked = Mxcsr::allMasked((<- Sem::regs).mxcsr);
-            let raised = List::flatMap(|i| f(first, masked, i).raised, lanes);
-            let flag = mayFlag(List::filter(List::contains(raised), FloatException::all), rounding);
-            let second <- Sem::beforeFault(read(src), flag);
+        if (<- src.mayReload()) {
+            let masked := (<- Sem::regs).mxcsr.allMasked();
+            let raised := List::flatMap(λ i => f(first, masked, i).raised, lanes);
+            let flag := mayFlag(List::filter(raised.contains(), FloatException::all), rounding);
+            let second <- read(src).beforeFault(flag);
             <- Sem::when(bne(first, second), flag);
-            computeLanes(rounding, lanes, x, |c, i| FloatResult::after(f(second, c, i), f(first, c, i)))
+            computeLanes(rounding, lanes, x, λ c i => f(second, c, i).after(f(first, c, i)))
         } else { computeLanes(rounding, lanes, x, f(first)) }
     }
 }
 
 namespace Operands {
     // Lane `i` is computed by `f i`.
-    fn runEachLane(v: VecShape::Operands, encoded: Rounding, p: Precision, f: Nat → LaneFn(p)) → Sem(Unit) {
-        let w = FloatFormat::width(Precision::format(p));
+    fn runEachLane(v: VecShape::Operands, encoded: Rounding, p: Precision, f: ℕ → LaneFn(p)) → Sem(Unit) {
+        let w := p.format().width();
         let old <- VecOperand::readVec(Shape::bits(v.shape), v.dst);
         let x <- VecOperand::readVec(Shape::bits(v.shape), v.left);
-        VecOperand::writeLanes(v.shape, v.dst, (<- FloatEnv::computeFrom(Precision::rounding(encoded, p), (<- VecMemory::activeLanes(v.shape)), x, VecOperand::readSource(v.shape, Shape::bits(v.shape)), v.right, |y, c, i| f(i, Precision::control(c, p), Bits::lane(old, w, i), Bits::lane(x, w, i), Bits::lane(y, w, i)))))
+        VecOperand::writeLanes(v.shape, v.dst, (<- FloatEnv::computeFrom(Precision::rounding(encoded, p), (<- VecMemory::activeLanes(v.shape)), x, VecOperand::readSource(v.shape, Shape::bits(v.shape)), v.right, λ y c i => f(i, Precision::control(c, p), old.lane(w, i), x.lane(w, i), y.lane(w, i)))))
     }
 }
 
 namespace FloatEnv {
     // Whether the processor does what the manual prints, as bit 0 of its result for `u` records.
-    fn follows(u: ChipResult) → Sem(Bool) { Sem::pure(Bits::bit((<- Sem::cpu).result(u, 1, Nil), 0)) }
+    fn follows(u: ChipResult) → Sem(Bool) { Sem::pure((<- Sem::cpu).result(u, 1, []).bit(0)) }
 }
 
 namespace Operands {
     // The lanes are computed by `printed` if the processor follows `r`.
     fn runBfloat16(v: VecShape::Operands, r: ChipResult, usual, printed: LaneFn(Precision::bfloat16)) → Sem(Unit) {
-        let f = if (<- FloatEnv::follows(r)) { printed } else { usual };
-        runEachLane(v, Rounding::sae, Precision::bfloat16, |_| f)
+        let f := if (<- FloatEnv::follows(r)) { printed } else { usual };
+        runEachLane(v, Rounding::sae, Precision::bfloat16, λ _ => f)
     }
 
     fn runLanes(v: VecShape::Operands, encoded: Rounding, p: Precision, f: LaneFn(p)) → Sem(Unit) {
         match p generalizing (f) {
             bfloat16 => runBfloat16(v, ChipResult::bf16FlushesEarly, f, FloatArith::flushedEarly(f)),
-            _ => runEachLane(v, encoded, p, |_| f)
+            _ => runEachLane(v, encoded, p, λ _ => f)
         }
     }
 
     // The other lanes of the result come from `upper`.
     fn runLowest(v: VecShape::Operands, encoded: Rounding, upper: VecShape::Operands → VReg, p: Precision, f: LaneFn(p)) → Sem(Unit) {
-        let w = FloatFormat::width(Precision::format(p));
+        let w := p.format().width();
         let old <- VecOperand::readVec(w, v.dst);
         let x <- VecOperand::readVec(w, v.left);
         let lanes <- VecMemory::activeAmong([0], v.shape.masking);
-        VecOperand::writeScalar(v.shape, v.dst, (<- FloatEnv::computeFrom(Precision::rounding(encoded, p), lanes, (<- VecOperand::readVec(128, upper(v))), VecOperand::readScalar(v.shape), v.right, |y, c, _| f(Precision::control(c, p), old, x, Bits::zext(w, y)))))
+        VecOperand::writeScalar(v.shape, v.dst, (<- FloatEnv::computeFrom(Precision::rounding(encoded, p), lanes, (<- VecOperand::readVec(128, upper(v))), VecOperand::readScalar(v.shape), v.right, λ y c _ => f(Precision::control(c, p), old, x, Bits::zext(w, y)))))
     }
 }
 
 namespace Scalar {
-    fn run(v: Scalar<FloatScalar>, p: Precision, f: LaneFn(p)) → Sem(Unit) { Operands::runLowest(Scalar::operands(FloatScalar::source, Precision::lane(p), v), Scalar::rounding(v), |x| x.left, p, f) }
+    fn run(v: Scalar<FloatScalar>, p: Precision, f: LaneFn(p)) → Sem(Unit) { Operands::runLowest(Scalar::operands(FloatScalar::source, p.lane(), v), v.rounding(), λ x => x.left, p, f) }
 }
 
 namespace Packed {
-    fn run(v: Packed<FloatSource>, p: Precision, f: LaneFn(p)) → Sem(Unit) { Operands::runLanes(Packed::operands(FloatSource::source, Precision::lane(p), v), Packed::rounding(v), p, f) }
+    fn run(v: Packed<FloatSource>, p: Precision, f: LaneFn(p)) → Sem(Unit) { Operands::runLanes(Packed::operands(FloatSource::source, p.lane(), v), v.rounding(), p, f) }
 }
 
 namespace Unary {
-    fn run(v: Unary<FloatSource>, p: Precision, f: LaneFn(p)) → Sem(Unit) { Operands::runLanes(Unary::operands(FloatSource::source, Precision::lane(p), v), Unary::rounding(FloatSource::rounding, v), p, f) }
+    fn run(v: Unary<FloatSource>, p: Precision, f: LaneFn(p)) → Sem(Unit) { Operands::runLanes(Unary::operands(FloatSource::source, p.lane(), v), Unary::rounding(FloatSource::rounding, v), p, f) }
 }
 
 namespace FloatEnv {
     // Flag the exceptions that `m` raises when all are masked.
-    fn flagAsMasked({ n: Nat }, m: Sem(Bits(n))) → Sem(Unit) {
-        let masked = (<- Sem::regs).mxcsr.masked;
-        <- Sem::modifyRegs(|r| r with { mxcsr = Mxcsr::allMasked(r.mxcsr) });
-        <- Sem::void(m);
-        Sem::modifyRegs(|r| r with { mxcsr = r.mxcsr with { masked = masked } })
+    fn flagAsMasked({ n: ℕ }, m: Sem(Bits(n))) → Sem(Unit) {
+        let masked := (<- Sem::regs).mxcsr.masked;
+        <- Sem::modifyRegs(λ r => r with { mxcsr = r.mxcsr.allMasked() });
+        <- m.void();
+        Sem::modifyRegs(λ r => r with { mxcsr = r.mxcsr with { masked = masked } })
     }
 }
 
@@ -175,8 +177,8 @@ namespace Operands {
     // flag what it would raise if all were masked, and start again.
     fn runWhole(v: VecShape::Operands, f: (left, right: Bits(Shape::bits(v.shape))) → Sem(Bits(Shape::bits(v.shape)))) → Sem(Unit) {
         let right <- VecOperand::readSource(v.shape, Shape::bits(v.shape), v.right);
-        let result = f((<- VecOperand::readVec(Shape::bits(v.shape), v.left)), right);
-        Sem::onFault({ VecOperand::writeOrRestart(v.shape.encoding, VecOperand::writeLanes(v.shape, v.dst, (<- result))) }, |e| {
+        let result := f((<- VecOperand::readVec(Shape::bits(v.shape), v.left)), right);
+        Sem::onFault({ VecOperand::writeOrRestart(v.shape.encoding, VecOperand::writeLanes(v.shape, v.dst, (<- result))) }, λ e => {
             <- Sem::when(beq(v.shape.encoding, Encoding::legacy), FloatEnv::flagAsMasked(result));
             VecOperand::writeOrRestart(v.shape.encoding, Sem::raise(e))
         })

@@ -26,8 +26,8 @@ fn carry(a, b: u64) → u64 { if a + b < a { 1 } else { 0 } }
 fn carry::native → Native(carry) { by read }
 
 // The largest word, or 0.
-fn largest(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → u32 {
-    let mut m = 0;
+fn largest(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → u32 {
+    let mut m := 0;
     for i in n {
         if m < xs[i] {
             m := xs[i];
@@ -40,9 +40,9 @@ fn largest::native → Native(largest) { by read }
 
 // Where the largest word is. A word is loaded from there in the next round, and the processor
 // would have to wait for the choice before it could load. So this stays a jump.
-fn largest_at(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs), some: 0 < n) → u64 {
-    let mut k: u64 = 0;
-    let mut i: u64 = 1;
+fn largest_at(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len(), some: 0 < n) → u64 {
+    let mut k: u64 := 0;
+    let mut i: u64 := 1;
     while i < n {
         if xs[k] < xs[i] {
             k := i;
@@ -60,6 +60,6 @@ fn divided(a, b: u64, use: Bool) → u64 { if use { a / (b | 1) } else { a } }
 fn divided::native → Native(divided) { by read }
 
 // The programmer knows better: `Bool::select` is a choice without a jump, always.
-fn divided_always(a, b: u64, use: Bool) → u64 { Bool::select(use, a / (b | 1), a) }
+fn divided_always(a, b: u64, use: Bool) → u64 { use.select(a / (b | 1), a) }
 
 fn divided_always::native → Native(divided_always) { by read }

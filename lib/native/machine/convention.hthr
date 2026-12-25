@@ -24,26 +24,26 @@ namespace Native {
     // Which registers a routine is called with, and which it returns in. The ways to
     // return are numbered. With more than one, the number comes back in register 0.
     struct Convention {
-        args: List<Nat>,
-        results: List<Nat>,
+        args: List<ℕ>,
+        results: List<ℕ>,
         // These have their old values when the routine returns. They can be words of the caller's, too.
-        kept: List<Nat>,
+        kept: List<ℕ>,
         // How many of the caller's first slots the routine uses, for arguments that don't come
         // in registers, and for results that don't go back in them. It may change all of these.
-        over: Nat
+        over: ℕ
     }
 
     // `n` places, from `p` on.
-    fn places_from(n: Nat) → Nat → List<Nat> {
+    fn places_from(n: ℕ) → ℕ → List<ℕ> {
         match n {
-            Zero => λ _ => Nil,
-            Succ(_) with (rest) => λ p => Cons(p, rest(Succ(p)))
+            0 => λ _ => [],
+            _ + 1 with (rest) => λ p => [p, ..rest(Succ(p))]
         }
     }
 
     // ## How many words
     // A register of 128 bits has this many lanes.
-    fn lanes_in(w: Width) → Nat {
+    fn lanes_in(w: Width) → ℕ {
         match w {
             w8 => 16,
             w16 => 8,
@@ -52,16 +52,16 @@ namespace Native {
         }
     }
 
-    fn registers_for(n: Nat, w: Width) → Nat { div(n, lanes_in(w)) }
+    fn registers_for(n: ℕ, w: Width) → ℕ { div(n, lanes_in(w)) }
 
     // Answers of a comparison take lanes as wide as what was compared. Where two ways meet they are all in
     // lanes of this width, the least one that fills whole registers.
-    fn answer_width(n: Nat) → Width {
+    fn answer_width(n: ℕ) → Width {
         let fills := λ(w: Width) => same(mul(registers_for(n, w), lanes_in(w)), n);
         way(fills(Width::w8), Width::w8, way(fills(Width::w16), Width::w16, way(fills(Width::w32), Width::w32, Width::w64)))
     }
 
-    fn words_in(t: Ty) → Nat {
+    fn words_in(t: Ty) → ℕ {
         match t {
             buffer(_) => 2,
             thing(_) => 0,
@@ -73,84 +73,84 @@ namespace Native {
         }
     }
 
-    fn after_params(us: List<Ty>) → Nat → Nat {
+    fn after_params(us: List<Ty>) → ℕ → ℕ {
         match us {
-            Nil => λ n => n,
-            Cons(u, _) with (rest) => λ n => rest(n + words_in(u))
+            [] => λ n => n,
+            [u, .._] with (rest) => λ n => rest(n + words_in(u))
         }
     }
 
-    fn nth_way(ways: Ways()) → Nat → List<Ty> {
+    fn nth_way(ways: Ways) → ℕ → List<Ty> {
         match ways {
-            Nil => λ _ => Nil,
-            Cons(w, _) with (rest) => λ k => match k {
-                Zero => w,
-                Succ(k) => rest(k)
+            [] => λ _ => [],
+            [w, .._] with (rest) => λ k => match k {
+                0 => w,
+                k + 1 => rest(k)
             }
         }
     }
 
-    fn most_words(ways: Ways()) → Nat {
+    fn most_words(ways: Ways) → ℕ {
         match ways {
-            Nil => 0,
-            Cons(w, _) with (rest) => way(leb(Succ(rest), after_params(w)(0)), after_params(w)(0), rest)
+            [] => 0,
+            [w, .._] with (rest) => way(leb(Succ(rest), after_params(w)(0)), after_params(w)(0), rest)
         }
     }
 
-    fn many_ways(ways: Ways()) → Bool {
+    fn many_ways(ways: Ways) → Bool {
         match ways {
-            Cons(_, Cons(_, _)) => true,
+            [_, _, .._] => true,
             _ => false
         }
     }
 
-    fn larger_of(a, b: Nat) → Nat { way(leb(Succ(b), a), a, b) }
+    fn larger_of(a, b: ℕ) → ℕ { way(leb(Succ(b), a), a, b) }
 
-    fn rax_too(ways: Ways()) → Bool { way(many_ways(ways), false, leb(most_words(ways), 9)) }
+    fn rax_too(ways: Ways) → Bool { way(many_ways(ways), false, leb(most_words(ways), 9)) }
 
     // The registers for results. Register 0 has to be free for the number of the way, if
     // there is more than one, and for bringing words to slots.
-    fn result_regs(ways: Ways()) → List<Nat> { way(rax_too(ways), [0, 2, 1, 3, 4, 5, 6, 7, 8], [2, 1, 3, 4, 5, 6, 7, 8]) }
+    fn result_regs(ways: Ways) → List<ℕ> { way(rax_too(ways), [0, 2, 1, 3, 4, 5, 6, 7, 8], [2, 1, 3, 4, 5, 6, 7, 8]) }
 
     // How many words of results don't go back in registers.
-    fn results_over(ways: Ways()) → Nat { sub(most_words(ways), len(result_regs(ways))) }
+    fn results_over(ways: Ways) → ℕ { sub(most_words(ways), result_regs(ways).len()) }
 
     // The one that C uses on Linux and macOS, for this many words of arguments: rdi, rsi,
     // rdx, rcx, r8, r9, and then the stack. C has results in rax and rdx. Ours go on in other
     // registers, and then in the same slots of the caller as the arguments.
-    fn system_v(words: Nat, ways: Ways()) → Convention { Convention::mk(append([4, 3, 2, 1, 5, 6], places_from(sub(words, 6))(15)), append(result_regs(ways), places_from(results_over(ways))(15)), [9, 10, 11, 12, 13, 14], larger_of(sub(words, 6), results_over(ways))) }
+    fn system_v(words: ℕ, ways: Ways) → Convention { Convention::mk([4, 3, 2, 1, 5, 6].append(places_from(sub(words, 6))(15)), result_regs(ways) ++ places_from(results_over(ways))(15), [9, 10, 11, 12, 13, 14], larger_of(sub(words, 6), results_over(ways))) }
 
     // ## Calls
     // The arguments in words of their own, one after another.
-    fn args_count(f: Routine) → Nat { after_params(f.params)(0) }
+    fn args_count(f: Routine) → ℕ { after_params(f.params)(0) }
 
     // What comes back: first the number of the way, if there is more than one, and then the
     // results. A way with fewer words than others leaves the last ones open.
-    fn results_from(ways: Ways()) → Nat { way(many_ways(ways), 1, 0) }
+    fn results_from(ways: Ways) → ℕ { way(many_ways(ways), 1, 0) }
 
-    fn results_count(f: Routine) → Nat { results_from(f.ways) + most_words(f.ways) }
+    fn results_count(f: Routine) → ℕ { results_from(f.ways) + most_words(f.ways) }
 
     // With several ways to return, the first word says which one it was.
-    fn way_number(k: Nat) → Bits(64) { Bits::zext(64, BitVec::ofNat(k, n := 32)) }
+    fn way_number(k: ℕ) → Bits(64) { Bits::zext(64, BitVec::ofNat(k, n := 32)) }
 
-    fn result_places(v: Convention, ways: Ways()) → List<Nat> { way(many_ways(ways), Cons(0, v.results), v.results) }
+    fn result_places(v: Convention, ways: Ways) → List<ℕ> { way(many_ways(ways), [0, ..v.results], v.results) }
 
     // There are places for all that the routine takes and gives back.
-    fn fits(v: Convention, f: Routine) → Bool { way(leb(args_count(f), len(v.args)), leb(results_count(f), len(result_places(v, f.ways))), false) }
+    fn fits(v: Convention, f: Routine) → Bool { way(leb(args_count(f), v.args.len()), leb(results_count(f), result_places(v, f.ways).len()), false) }
 
     // The same convention seen by the routine itself, with `n` slots of its own: the return
     // address is above these, and then come the words that the caller has in its first slots.
     // The return address is a word that has to be there at the end, as those in the kept registers.
-    fn seen_inside(n: Nat, p: Nat) → Nat { way(leb(15, p), p + Succ(n), p) }
+    fn seen_inside(n: ℕ, p: ℕ) → ℕ { way(leb(15, p), p + Succ(n), p) }
 
-    fn all_inside(n: Nat, ps: List<Nat>) → List<Nat> {
+    fn all_inside(n: ℕ, ps: List<ℕ>) → List<ℕ> {
         match ps {
-            Nil => Nil,
-            Cons(p, _) with (rest) => Cons(seen_inside(n, p), rest)
+            [] => [],
+            [p, .._] with (rest) => [seen_inside(n, p), ..rest]
         }
     }
 
-    fn from_inside(n: Nat, v: Convention) → Convention { Convention::mk(all_inside(n, v.args), all_inside(n, v.results), Cons(15 + n, all_inside(n, v.kept)), v.over) }
+    fn from_inside(n: ℕ, v: Convention) → Convention { Convention::mk(all_inside(n, v.args), all_inside(n, v.results), [15 + n, ..all_inside(n, v.kept)], v.over) }
 
     // What a caller has to know of a routine besides its types: the buffers that it may
     // change, and for each way to return, which ones it may give back. The buffers among its
@@ -158,28 +158,28 @@ namespace Native {
     // the constants of the program and for the things that it is lent. A way that has nothing
     // here is one that it never returns by.
     struct Summary {
-        wrote: List<Nat>,
-        back: Nat → Option<Homes()>
+        wrote: List<ℕ>,
+        back: ℕ → Option<Homes>
     }
 
     // `areas` has the caller's number for each buffer among the arguments. The numbers below
     // `next` mean something there, and `names` says what is known of them.
     struct Call {
         f: Routine,
-        areas: List<Nat>,
-        names: Names(),
-        next: Nat
+        areas: List<ℕ>,
+        names: Names,
+        next: ℕ
     }
 
     // The caller's number for each number that the called routine has.
-    fn numbered(areas: List<Nat>) → List<Nat> { Cons(0, Cons(1, Cons(2, Cons(3, Cons(4, Cons(5, Cons(6, areas))))))) }
+    fn numbered(areas: List<ℕ>) → List<ℕ> { [0, 1, 2, 3, 4, 5, 6, ..areas] }
 
     // An instruction, a call, or the address of a constant: `d` gets the place that is `k`
     // bytes into the program's constants. What the last two do depends on the program.
     inductive Step<I, C> {
         simple(i: I),
         call(c: C),
-        address(d, k: Nat)
+        address(d, k: ℕ)
     }
 
     // What is assumed about the rest of the program. `Runs(c, xs, m)(Q)` says that the call may
@@ -187,10 +187,10 @@ namespace Native {
     // memory that come back. The program's constants start at `home`.
     struct Calls {
         home: Linear,
-        Runs: Call → (Nat → Bits(64)) → Memory → ((Nat → Bits(64)) → Memory → Sort) → Sort,
-        weaken: (c: Call) → (xs: Nat → Bits(64)) → (m: Memory) → (P, Q: (Nat → Bits(64)) → Memory → Sort) → ((ys: Nat → Bits(64)) → (m': Memory) → P(ys)(m') → Q(ys)(m')) → Runs(c, xs, m)(P) → Runs(c, xs, m)(Q)
+        Runs: Call → (ℕ → Bits(64)) → Memory → ((ℕ → Bits(64)) → Memory → Sort) → Sort,
+        weaken: (c: Call) → (xs: ℕ → Bits(64)) → (m: Memory) → (P, Q: (ℕ → Bits(64)) → Memory → Sort) → ((ys: ℕ → Bits(64)) → (m': Memory) → P(ys)(m') → Q(ys)(m')) → Runs(c, xs, m)(P) → Runs(c, xs, m)(Q)
     }
 
     // The constant that is `k` bytes after the first one.
-    fn constant_at(home: Linear, k: Nat) → Linear { BitVec::add(home, BitVec::ofNat(k)) }
+    fn constant_at(home: Linear, k: ℕ) → Linear { home.add(BitVec::ofNat(k)) }
 }

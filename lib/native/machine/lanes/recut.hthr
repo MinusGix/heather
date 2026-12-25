@@ -11,14 +11,14 @@ import self::pairs;
 namespace Native {
     namespace Spread {
         // ## One register
-        theorem half_filled(c: Bool): Pair<Bits::lane(Packed::filled(64, c), 32, 0) = Packed::filled(32, c), Bits::lane(Packed::filled(64, c), 32, 1) = Packed::filled(32, c)> {
+        theorem half_filled(c: Bool): (Packed::filled(64, c).lane(32, 0) = Packed::filled(32, c)) × (Packed::filled(64, c).lane(32, 1) = Packed::filled(32, c)) {
             match c {
                 _ => (Refl(), Refl())
             }
         }
 
-        theorem pair_filled(w: Width, h: has_wider(w) = true, c: Bool): pair_of(bits(wider(w)), Packed::filled(bits(w), c), Packed::filled(bits(w), c)) = Packed::filled(bits(wider(w)), c) {
-            match w generalizing (h) {
+        theorem pair_filled(w: Width, h: has_wider(w), c: Bool): pair_of(bits(wider(w)), Packed::filled(bits(w), c), Packed::filled(bits(w), c)) = Packed::filled(bits(wider(w)), c) {
+            match w {
                 w64 => impossible_ft(h),
                 _ => match c {
                     _ => Refl()
@@ -27,14 +27,14 @@ namespace Native {
         }
 
         // Both halves of a lane of 32 bits.
-        theorem both_filled(r: Bits(128), i: Nat, { c: Bool }, first_: Bits::lane(r, 16, 2 * i + 0) = Packed::filled(16, c), second_: Bits::lane(r, 16, 2 * i + 1) = Packed::filled(16, c)): Bits::lane(r, 32, i) = Packed::filled(32, c) {
-            two_halves_16(Bits::lane(r, 32, i)).trans(cong_args(pair_of(32), Lanes::inner(r, 32, 16, 2, i, 0, Refl(), by omega).trans(first_), Lanes::inner(r, 32, 16, 2, i, 1, Refl(), by omega).trans(second_)).trans(pair_filled(Width::w16, Refl(), c)))
+        theorem both_filled(r: Bits(128), i: ℕ, { c: Bool }, first_: r.lane(16, 2 * i + 0) = Packed::filled(16, c), second_: r.lane(16, 2 * i + 1) = Packed::filled(16, c)): r.lane(32, i) = Packed::filled(32, c) {
+            two_halves_16(r.lane(32, i)).trans(cong_args(pair_of(32), Lanes::inner(r, 32, 16, 2, i, 0, Refl(), by omega).trans(first_), Lanes::inner(r, 32, 16, 2, i, 1, Refl(), by omega).trans(second_)).trans(pair_filled(Width::w16, Refl(), c)))
         }
 
-        theorem half_of_long(a: Bits(128), j: Nat, { c: Bool }, h: Bits::lane(a, 64, j) = Packed::filled(64, c)): Pair<Bits::lane(a, 32, 2 * j + 0) = Packed::filled(32, c), Bits::lane(a, 32, 2 * j + 1) = Packed::filled(32, c)> {
+        theorem half_of_long(a: Bits(128), j: ℕ, { c: Bool }, h: a.lane(64, j) = Packed::filled(64, c)): (a.lane(32, 2 * j + 0) = Packed::filled(32, c)) × (a.lane(32, 2 * j + 1) = Packed::filled(32, c)) {
             (
-                Eq::trans(Lanes::inner(a, 64, 32, 2, j, 0, Refl(), by omega), cong_fn(λ(x: Bits(64)) => Bits::lane(x, 32, 0), h).trans((half_filled(c)).fst)),
-                Lanes::inner(a, 64, 32, 2, j, 1, Refl(), by omega).symm.trans(cong_fn(λ(x: Bits(64)) => Bits::lane(x, 32, 1), h).trans((half_filled(c)).snd))
+                Eq::trans(Lanes::inner(a, 64, 32, 2, j, 0, Refl(), by omega), cong_fn(λ(x: Bits(64)) => x.lane(32, 0), h).trans((half_filled(c)).fst)),
+                Lanes::inner(a, 64, 32, 2, j, 1, Refl(), by omega).symm.trans(cong_fn(λ(x: Bits(64)) => x.lane(32, 1), h).trans((half_filled(c)).snd))
             )
         }
 
@@ -48,7 +48,7 @@ namespace Native {
         }
 
         theorem packs_masks(w: Width, more: 8 < bits(w)): Packs(_, pack_for(w), _, _, Packed::filled(bits(w)), Packed::filled(bits(slimmer(w))), lanes_in(w)) {
-            match w generalizing (more) {
+            match w {
                 w8 => false_elim(by omega),
                 w16 => packs_each(PackSize::wb, _, _, mask_packed(PackSize::wb)),
                 w32 => packs_each(PackSize::dw, _, _, mask_packed(PackSize::dw)),
@@ -66,90 +66,90 @@ namespace Native {
         }
 
         // Each answer next to itself.
-        theorem beside_itself(half: Half, w: Width, h: has_wider(w) = true, a: Bits(128), j: Nat, less: j < lanes_in(wider(w)), { c: Bool }, e: Bits::lane(a, bits(w), start_of(half, lanes_in(wider(w))) + j) = Packed::filled(bits(w), c)): Bits::lane(two_value(VecTwo::two_mixed(half, lane_of(w)), a, a), bits(wider(w)), j) = Packed::filled(bits(wider(w)), c) {
+        theorem beside_itself(half: Half, w: Width, h: has_wider(w), a: Bits(128), j: ℕ, less: j < lanes_in(wider(w)), { c: Bool }, e: a.lane(bits(w), start_of(half, lanes_in(wider(w))) + j) = Packed::filled(bits(w), c)): two_value(VecTwo::two_mixed(half, lane_of(w)), a, a).lane(bits(wider(w)), j) = Packed::filled(bits(wider(w)), c) {
             pair_lane(half, w, h, a, a, j, less).trans(cong_args(pair_of(bits(wider(w))), e, e).trans(pair_filled(w, h, c)))
         }
 
         // ## All registers
-        theorem longer_shows(w: Width, h: has_wider(w) = true, { n: Nat }, { x: Lanes<Bool, n> }, a: Registers, count, d: Nat, s: Mach, low: Low(a, count, d), g: ShowsMasks(n, bits(w), lanes_in(w), count, x, a, s)): ShowsMasks(n, bits(wider(w)), lanes_in(wider(w)), 2 * count, x, from_(d), run_all(pairs_code(w, a, a, d, count))(s)) {
-            let make := λ(q: Nat) => VecOp::vec_two(VecTwo::two_mixed(half_at(q), lane_of(w)), register(a, div(q, 2)), register(a, div(q, 2)));
+        theorem longer_shows(w: Width, h: has_wider(w), { n: ℕ }, { x: Lanes<Bool, n> }, a: Registers, count, d: ℕ, s: Mach, low: Low(a, count, d), g: ShowsMasks(n, bits(w), lanes_in(w), count, x, a, s)): ShowsMasks(n, bits(wider(w)), lanes_in(wider(w)), 2 * count, x, from_(d), run_all(pairs_code(w, a, a, d, count))(s)) {
+            let make := λ(q: ℕ) => VecOp::vec_two(VecTwo::two_mixed(half_at(q), lane_of(w)), register(a, div(q, 2)), register(a, div(q, 2)));
             let r := code_fills(make, d, 2 * count, λ q less s t e => cong_args(two_value(VecTwo::two_mixed(half_at(q), lane_of(w))), same_both(e, low(div(q, 2), half_less(q, count, less))), same_both(e, low(div(q, 2), half_less(q, count, less)))), s);
             λ q less j below there_ => {
                 let k := div(q, 2);
                 let p := lanes_in(wider(w));
                 let i := start_of(half_at(q), p) + j;
-                have inside: i < lanes_in(w) := eq_subst_r(λ(m: Nat) => i < m, two_of_each(w, h), start_in(q, p, j, below));
-                have here: mul(k, lanes_in(w)) + i = mul(q, p) + j := cong_fn(λ(m: Nat) => mul(k, m) + i, two_of_each(w, h)).trans(same_lane(p, q, j));
-                have small: mul(k, lanes_in(w)) + i < n := eq_subst_l(λ(m: Nat) => m < n, here, there_);
-                cong_fn(λ(z: Bits(128)) => Bits::lane(z, bits(wider(w)), j), made_at(r, q, less)).trans(beside_itself(half_at(q), w, h, _, j, below, g(k, half_less(q, count, less))(i, inside, small).trans(cong_fn(Packed::filled(bits(w)), same_place(x, here, small, there_)))))
+                have inside: i < lanes_in(w) := eq_subst_r(λ(m: ℕ) => i < m, two_of_each(w, h), start_in(q, p, j, below));
+                have here: mul(k, lanes_in(w)) + i = mul(q, p) + j := cong_fn(λ(m: ℕ) => mul(k, m) + i, two_of_each(w, h)).trans(same_lane(p, q, j));
+                have small: mul(k, lanes_in(w)) + i < n := eq_subst_l(λ(m: ℕ) => m < n, here, there_);
+                cong_fn(λ(z: Bits(128)) => z.lane(bits(wider(w)), j), made_at(r, q, less)).trans(beside_itself(half_at(q), w, h, _, j, below, g(k, half_less(q, count, less))(i, inside, small).trans(cong_fn(Packed::filled(bits(w)), same_place(x, here, small, there_)))))
             }
         }
 
         // ## Any width
-        struct Recut<A>(own: Rights, f: Frame(own), g: (w: Nat) → A → Bits(w), { n: Nat }, x: Lanes<A, n>, to: Width, d: Nat, c: Cut, s: Mach) {
+        struct Recut<A>(own: Rights, f: Frame(own), g: (w: ℕ) → A → Bits(w), { n: ℕ }, x: Lanes<A, n>, to: Width, d: ℕ, c: Cut, s: Mach) {
             made: Made(own, f, d, c.code, c.next, s),
             shows: Draws(n, bits(to), lanes_in(to), c.count, g(bits(to)), x, c.at_, run_all(c.code)(s)),
             low: Low(c.at_, c.count, c.next),
             all: n <= mul(c.count, lanes_in(to))
         }
 
-        theorem all_in_half(count, p, n: Nat, all: n <= mul(count, p)): n <= mul(half_of(count), p + p) {
+        theorem all_in_half(count, p, n: ℕ, all: n <= mul(count, p)): n <= mul(half_of(count), p + p) {
             have two: count <= 2 * half_of(count) := by omega;
             have more: mul(count, p) <= mul(2 * half_of(count), p) := mul_le_mono_r(p, count, 2 * half_of(count), two);
             have same_: mul(half_of(count), p + p) = mul(2 * half_of(count), p) := by ring;
             by omega
         }
 
-        theorem all_in_twice(count, p, n: Nat, all: n <= mul(count, p + p)): n <= mul(2 * count, p) {
+        theorem all_in_twice(count, p, n: ℕ, all: n <= mul(count, p + p)): n <= mul(2 * count, p) {
             have same_: mul(count, p + p) = mul(2 * count, p) := by ring;
             by omega
         }
 
         // One step, and then the rest.
-        theorem recut_then<A>({ own: Rights }, { f: Frame(own) }, { g: (w: Nat) → A → Bits(w) }, { n: Nat }, { x: Lanes<A, n> }, { to: Width }, { d, e: Nat }, { c: Cut }, { is_: List<WordIns> }, { s: Mach }, first_: Made(own, f, d, is_, e, s), rest: Recut(_, own, f, g, _, x, to, e, c, run_all(is_)(s))): Recut(_, own, f, g, _, x, to, d, Cut::mk(append(is_, c.code), c.at_, c.count, c.next), s) {
+        theorem recut_then<A>({ own: Rights }, { f: Frame(own) }, { g: (w: ℕ) → A → Bits(w) }, { n: ℕ }, { x: Lanes<A, n> }, { to: Width }, { d, e: ℕ }, { c: Cut }, { is_: List<WordIns> }, { s: Mach }, first_: Made(own, f, d, is_, e, s), rest: Recut(_, own, f, g, _, x, to, e, c, run_all(is_)(s))): Recut(_, own, f, g, _, x, to, d, Cut::mk(is_ ++ c.code, c.at_, c.count, c.next), s) {
             Recut::mk(made_then(first_, rest.made), eq_subst_l(λ(t: Mach) => Draws(n, bits(to), lanes_in(to), c.count, g(bits(to)), x, c.at_, t), run_append(is_, c.code)(s), rest.shows), rest.low, rest.all)
         }
 
-        fn slimmed(t: Nat) → Width → Width {
+        fn slimmed(t: ℕ) → Width → Width {
             match t {
-                Zero => λ w => w,
-                Succ(_) with (rest) => λ w => rest(slimmer(w))
+                0 => λ w => w,
+                _ + 1 with (rest) => λ w => rest(slimmer(w))
             }
         }
 
-        theorem slimmer_has(w: Width, more: steps(w) < 4): Pair<lanes_in(slimmer(w)) = lanes_in(w) + lanes_in(w), Pair<Succ(steps(w)) = steps(slimmer(w)), 8 < bits(w)>> {
-            match w generalizing (more) {
+        theorem slimmer_has(w: Width, more: steps(w) < 4): (lanes_in(slimmer(w)) = lanes_in(w) + lanes_in(w)) × (Succ(steps(w)) = steps(slimmer(w))) × (8 < bits(w)) {
+            match w {
                 w8 => false_elim(by omega),
                 _ => (Refl(), (Refl(), le_of_leb(_, _, Refl())))
             }
         }
 
-        fn widened(t: Nat) → Width → Width {
+        fn widened(t: ℕ) → Width → Width {
             match t {
-                Zero => λ w => w,
-                Succ(_) with (rest) => λ w => rest(wider(w))
+                0 => λ w => w,
+                _ + 1 with (rest) => λ w => rest(wider(w))
             }
         }
 
-        theorem wider_has(w: Width, more: 1 < steps(w)): Pair<has_wider(w) = true, steps(w) = Succ(steps(wider(w)))> {
-            match w generalizing (more) {
+        theorem wider_has(w: Width, more: 1 < steps(w)): has_wider(w) × (steps(w) = Succ(steps(wider(w)))) {
+            match w {
                 w64 => false_elim(by omega),
                 _ => (Refl(), Refl())
             }
         }
 
         theorem slimmed_to(w, to: Width, less: steps(w) <= steps(to)): slimmed(sub(steps(to), steps(w)))(w) = to {
-            match w generalizing (less) {
-                w8 => match to generalizing (less) {
+            match w {
+                w8 => match to {
                     w8 => Refl(),
                     _ => false_elim(by omega)
                 },
-                w16 => match to generalizing (less) {
+                w16 => match to {
                     w8 => Refl(),
                     w16 => Refl(),
                     _ => false_elim(by omega)
                 },
-                w32 => match to generalizing (less) {
+                w32 => match to {
                     w64 => false_elim(by omega),
                     _ => Refl()
                 },
@@ -160,28 +160,28 @@ namespace Native {
         }
 
         theorem widened_to(w, to: Width, less: steps(to) < steps(w)): widened(sub(steps(w), steps(to)))(w) = to {
-            match w generalizing (less) {
-                w8 => match to generalizing (less) {
+            match w {
+                w8 => match to {
                     w8 => false_elim(by omega),
                     _ => Refl()
                 },
-                w16 => match to generalizing (less) {
+                w16 => match to {
                     w32 => Refl(),
                     w64 => Refl(),
                     _ => false_elim(by omega)
                 },
-                w32 => match to generalizing (less) {
+                w32 => match to {
                     w64 => Refl(),
                     _ => false_elim(by omega)
                 },
-                w64 => match to generalizing (less) {
+                w64 => match to {
                     _ => false_elim(by omega)
                 }
             }
         }
 
         theorem up_to_four(w, to: Width, less: steps(w) <= steps(to)): sub(steps(to), steps(w)) + steps(w) <= 4 {
-            match to generalizing (less) {
+            match to {
                 _ => by omega
             }
         }
@@ -196,37 +196,37 @@ namespace Native {
 
         // PACK keeps what `g` makes, from lanes with `first` steps on, until there are `last`.
         section<A>({ own: Rights }, f: Frame(own), { g: (w: Nat) → A → Bits(w) }, { first, last: Nat }, short: last <= 4, keep: ∀ w: Width, first <= steps(w) → steps(w) < last → Packs(_, pack_for(w), _, _, g(bits(w)), g(bits(slimmer(w))), lanes_in(w)), { n: Nat }, { x: Lanes<A, n> }) {
-            theorem cut_down_right(t: Nat): (w: Width) → (a: Registers) → (count, d: Nat) → (s: Mach) → first <= steps(w) → t + steps(w) <= last → Low(a, count, d) → n <= mul(count, lanes_in(w)) → Draws(n, bits(w), lanes_in(w), count, g(bits(w)), x, a, s) → Recut(_, own, f, g, _, x, slimmed(t)(w), d, cut_down(t)(w)(a)(count)(d), s) {
+            theorem cut_down_right(t: ℕ): (w: Width) → (a: Registers) → (count, d: ℕ) → (s: Mach) → first <= steps(w) → t + steps(w) <= last → Low(a, count, d) → n <= mul(count, lanes_in(w)) → Draws(n, bits(w), lanes_in(w), count, g(bits(w)), x, a, s) → Recut(_, own, f, g, _, x, slimmed(t)(w), d, cut_down(t)(w)(a)(count)(d), s) {
                 match t {
-                    Zero => λ w a count d s _ _ low all h => Recut::mk(made_nothing(f, d, s), h, low, all),
-                    Succ(t) with (ih) => λ w a count d s from_here few low all h => {
+                    0 => λ w a count d s _ _ low all h => Recut::mk(made_nothing(f, d, s), h, low, all),
+                    t + 1 with (ih) => λ w a count d s from_here few low all h => {
                         let c := half_of(count);
                         let t1 := run_all(narrow_code(pack_for(w), a, count, d))(s);
                         let has_ := slimmer_has(w, by omega);
                         have twice: lanes_in(slimmer(w)) = lanes_in(w) + lanes_in(w) := has_.fst;
                         have up: Succ(steps(w)) = steps(slimmer(w)) := has_.snd.fst;
-                        have here: Draws(n, bits(slimmer(w)), lanes_in(slimmer(w)), c, g(bits(slimmer(w))), x, from_(d), t1) := eq_subst_l(λ(p: Nat) => Draws(n, bits(slimmer(w)), p, c, g(bits(slimmer(w))), x, from_(d), t1), twice, narrow_shows(pack_for(w), keep(w, from_here, by omega), x, a, count, d, s, low, all, h));
-                        recut_then(narrow_made(f, pack_for(w), a, count, d, s, low), ih(slimmer(w), from_(d), c, d + 2 * c, t1, by omega, by omega, low_from(d, c, _, le_refl(_)), eq_subst_l(λ(p: Nat) => n <= mul(c, p), twice, all_in_half(count, lanes_in(w), n, all)), here))
+                        have here: Draws(n, bits(slimmer(w)), lanes_in(slimmer(w)), c, g(bits(slimmer(w))), x, from_(d), t1) := eq_subst_l(λ(p: ℕ) => Draws(n, bits(slimmer(w)), p, c, g(bits(slimmer(w))), x, from_(d), t1), twice, narrow_shows(pack_for(w), keep(w, from_here, by omega), x, a, count, d, s, low, all, h));
+                        recut_then(narrow_made(f, pack_for(w), a, count, d, s, low), ih(slimmer(w), from_(d), c, d + 2 * c, t1, by omega, by omega, low_from(d, c, _, le_refl(_)), eq_subst_l(λ(p: ℕ) => n <= mul(c, p), twice, all_in_half(count, lanes_in(w), n, all)), here))
                     }
                 }
             }
         }
 
         section({ own: Rights }, f: Frame(own), { n: Nat }, { x: Lanes<Bool, n> }) {
-            theorem cut_up_right(t: Nat): (w: Width) → (a: Registers) → (count, d: Nat) → (s: Mach) → t < steps(w) → Low(a, count, d) → n <= mul(count, lanes_in(w)) → ShowsMasks(n, bits(w), lanes_in(w), count, x, a, s) → Recut(_, own, f, Packed::filled, _, x, widened(t)(w), d, cut_up(t)(w)(a)(count)(d), s) {
+            theorem cut_up_right(t: ℕ): (w: Width) → (a: Registers) → (count, d: ℕ) → (s: Mach) → t < steps(w) → Low(a, count, d) → n <= mul(count, lanes_in(w)) → ShowsMasks(n, bits(w), lanes_in(w), count, x, a, s) → Recut(_, own, f, Packed::filled, _, x, widened(t)(w), d, cut_up(t)(w)(a)(count)(d), s) {
                 match t {
-                    Zero => λ w a count d s _ low all h => Recut::mk(made_nothing(f, d, s), h, low, all),
-                    Succ(t) with (ih) => λ w a count d s few low all h => {
+                    0 => λ w a count d s _ low all h => Recut::mk(made_nothing(f, d, s), h, low, all),
+                    t + 1 with (ih) => λ w a count d s few low all h => {
                         let t1 := run_all(pairs_code(w, a, a, d, count))(s);
                         let has_ := wider_has(w, by omega);
                         have down: steps(w) = Succ(steps(wider(w))) := has_.snd;
-                        recut_then(pairs_code_made(f, w, a, a, d, count, s, low, low), ih(wider(w), from_(d), 2 * count, d + 2 * (2 * count), t1, by omega, low_from(d, 2 * count, _, le_refl(_)), all_in_twice(count, lanes_in(wider(w)), n, eq_subst_r(λ(p: Nat) => n <= mul(count, p), two_of_each(w, has_.fst), all)), longer_shows(w, has_.fst, a, count, d, s, low, h)))
+                        recut_then(pairs_code_made(f, w, a, a, d, count, s, low, low), ih(wider(w), from_(d), 2 * count, d + 2 * (2 * count), t1, by omega, low_from(d, 2 * count, _, le_refl(_)), all_in_twice(count, lanes_in(wider(w)), n, eq_subst_r(λ(p: ℕ) => n <= mul(count, p), two_of_each(w, has_.fst), all)), longer_shows(w, has_.fst, a, count, d, s, low, h)))
                     }
                 }
             }
 
             // **The same answers in lanes of any other width.**
-            theorem recut_right(w, to: Width, a: Registers, count, d: Nat, s: Mach, low: Low(a, count, d), all: n <= mul(count, lanes_in(w)), h: ShowsMasks(n, bits(w), lanes_in(w), count, x, a, s)): Recut(_, own, f, Packed::filled, _, x, to, d, recut(w, to, a, count, d), s) {
+            theorem recut_right(w, to: Width, a: Registers, count, d: ℕ, s: Mach, low: Low(a, count, d), all: n <= mul(count, lanes_in(w)), h: ShowsMasks(n, bits(w), lanes_in(w), count, x, a, s)): Recut(_, own, f, Packed::filled, _, x, to, d, recut(w, to, a, count, d), s) {
                 let down_ := cut_down(sub(steps(to), steps(w)))(w)(a)(count)(d);
                 let up_ := cut_up(sub(steps(w), steps(to)))(w)(a)(count)(d);
                 match e: leb(steps(w), steps(to)) {
@@ -256,7 +256,7 @@ namespace Native {
             }
         }
 
-        theorem as_few(m, count: Nat, to: Width, whole_: mul(registers_for(m, to), lanes_in(to)) = m, all: m <= mul(count, lanes_in(to))): registers_for(m, to) <= count {
+        theorem as_few(m, count: ℕ, to: Width, whole_: mul(registers_for(m, to), lanes_in(to)) = m, all: m <= mul(count, lanes_in(to))): registers_for(m, to) <= count {
             match lt_or_ge(count, registers_for(m, to)) {
                 Inl(lower) => {
                     have more: mul(Succ(count), lanes_in(to)) <= mul(registers_for(m, to), lanes_in(to)) := mul_le_mono_r(lanes_in(to), Succ(count), registers_for(m, to), lower);
@@ -270,13 +270,13 @@ namespace Native {
             }
         }
 
-        struct Fitted(own: Rights, f: Frame(own), m: Nat, x: Lanes<Bool, m>, to: Width, d: Nat, c: Cut, s: Mach) {
+        struct Fitted(own: Rights, f: Frame(own), m: ℕ, x: Lanes<Bool, m>, to: Width, d: ℕ, c: Cut, s: Mach) {
             made: Made(own, f, d, c.code, c.next, s),
             shows: ShowsMasks(m, bits(to), lanes_in(to), registers_for(m, to), x, c.at_, run_all(c.code)(s)),
             low: Low(c.at_, registers_for(m, to), c.next)
         }
 
-        theorem fitted({ own: Rights }, f: Frame(own), { m: Nat }, { x: Lanes<Bool, m> }, w, to: Width, a: Registers, d: Nat, s: Mach, low: Low(a, registers_for(m, w), d), from_: mul(registers_for(m, w), lanes_in(w)) = m, into: mul(registers_for(m, to), lanes_in(to)) = m, h: ShowsMasks(m, bits(w), lanes_in(w), registers_for(m, w), x, a, s)): Fitted(own, f, m, x, to, d, recut(w, to, a, registers_for(m, w), d), s) {
+        theorem fitted({ own: Rights }, f: Frame(own), { m: ℕ }, { x: Lanes<Bool, m> }, w, to: Width, a: Registers, d: ℕ, s: Mach, low: Low(a, registers_for(m, w), d), from_: mul(registers_for(m, w), lanes_in(w)) = m, into: mul(registers_for(m, to), lanes_in(to)) = m, h: ShowsMasks(m, bits(w), lanes_in(w), registers_for(m, w), x, a, s)): Fitted(own, f, m, x, to, d, recut(w, to, a, registers_for(m, w), d), s) {
             let r := recut_right(f, w, to, a, registers_for(m, w), d, s, low, le_of_eq_nat(_, _, from_.symm), h);
             have few: registers_for(m, to) <= (recut(w, to, a, registers_for(m, w), d)).count := as_few(m, _, to, into, r.all);
             Fitted::mk(r.made, λ q less => r.shows(q, lt_of_lt_of_le(_, _, _, less, few)), λ q less => r.low(q, lt_of_lt_of_le(_, _, _, less, few)))
@@ -292,7 +292,7 @@ namespace Native {
             }
         }
 
-        theorem masks_as_words({ m: Nat }, { x: Lanes<Bool, m> }, { w: Width }, { r: Registers }, { s: Mach }, whole_: mul(registers_for(m, w), lanes_in(w)) = m, h: ShowsMasks(m, bits(w), lanes_in(w), registers_for(m, w), x, r, s)): Shows(m, bits(w), lanes_in(w), registers_for(m, w), Lanes::each(mask_of(bits(w)), x), r, s) {
+        theorem masks_as_words({ m: ℕ }, { x: Lanes<Bool, m> }, { w: Width }, { r: Registers }, { s: Mach }, whole_: mul(registers_for(m, w), lanes_in(w)) = m, h: ShowsMasks(m, bits(w), lanes_in(w), registers_for(m, w), x, r, s)): Shows(m, bits(w), lanes_in(w), registers_for(m, w), Lanes::each(mask_of(bits(w)), x), r, s) {
             λ q less j small => {
                 have up: mul(Succ(q), lanes_in(w)) <= mul(registers_for(m, w), lanes_in(w)) := mul_le_mono_r(lanes_in(w), Succ(q), registers_for(m, w), less);
                 have next_: mul(Succ(q), lanes_in(w)) = lanes_in(w) + mul(q, lanes_in(w)) := Refl();

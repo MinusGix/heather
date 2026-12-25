@@ -29,36 +29,36 @@ import x86::Syntax::Operand;
 namespace FlagInstr {
     // Only privileged enough code can change these.
     fn keepGuardedFlags(r: Regs, popped: SystemFlags) → SystemFlags {
-        let guarded = if beq(r.cpl, Segment::ring0) { popped } else { r.systemFlags };
+        let guarded := if beq(r.cpl, Segment::ring0) { popped } else { r.systemFlags };
         popped with { vm = r.systemFlags.vm, iopl = guarded.iopl, vif = guarded.vif, vip = guarded.vip, ie = if Regs::ioPrivileged(r) { popped.ie } else { r.systemFlags.ie } }
     }
 
     // Load the low `size` bits of RFLAGS.
     fn restoreFlags(size: Size, popped: Bits(64)) → Sem(Unit) {
         let r <- Sem::regs;
-        <- Registers::setRflags(Bits::splice(Regs::rflags(r), 0, Bits::zext(Size::bits(size), popped)));
+        <- Registers::setRflags(Regs::rflags(r).splice(0, Bits::zext(size.bits(), popped)));
         Registers::setSystemFlags(keepGuardedFlags(r))
     }
 
     // POPF, and IRET in the 8086 modes, ignore the popped VIF and VIP.
     fn popFlags(keepsTf: Choice, size: Size, popped: Bits(64)) → Sem(Unit) {
-        let old = (<- Sem::regs).systemFlags;
+        let old := (<- Sem::regs).systemFlags;
         <- restoreFlags(size, popped);
-        <- Registers::setSystemFlags(|f| f with { vif = old.vif, vip = old.vip });
+        <- Registers::setSystemFlags(λ f => f with { vif = old.vif, vip = old.vip });
         Virtual8086::restoreVirtualFlag(keepsTf, SystemFlags::ofBits(popped))
     }
 
     fn delayAfterSti → Sem(Unit) {
         let r <- Sem::regs;
-        let unblocked = (! r.nmiBlocked) && r.virt.gif && (! r.cr4.fred) && (! Virt::inGuest(r.virt));
+        let unblocked := (! r.nmiBlocked) && r.virt.gif && (! r.cr4.fred) && (! r.virt.inGuest());
         let passed <- if (<- Sem::showsIf(Choice::nmiAfterSti, unblocked)) { Sem::pure((<- Sem::ask(Req::readApic)).nmiPending) } else { Sem::pure(false) };
-        Sem::when(! passed, Sem::modifyRegs(|s| s with { interruptShadow = InterruptShadow::sti }))
+        Sem::when(! passed, Sem::modifyRegs(λ s => s with { interruptShadow = InterruptShadow::sti }))
     }
 
     fn setInterruptFlag(on: Bool) → Sem(Unit) {
         let r <- Sem::regs;
         if Regs::ioPrivileged(r) {
-            <- Registers::setSystemFlags(|f| f with { ie = on });
+            <- Registers::setSystemFlags(λ f => f with { ie = on });
             Sem::when(on && (! r.systemFlags.ie), delayAfterSti)
         } else {
             <- Fault::gpIf(! Regs::virtualInterrupts(r));
@@ -70,24 +70,24 @@ namespace FlagInstr {
         match x {
             clc => Registers::setFlag(Flag::cf, false),
             stc => Registers::setFlag(Flag::cf, true),
-            cmc => Registers::setFlags(|f| f with { cf = ! f.cf }),
-            cld => Registers::setFlags(|f| f with { df = false }),
-            std => Registers::setFlags(|f| f with { df = true }),
+            cmc => Registers::setFlags(λ f => f with { cf = ! f.cf }),
+            cld => Registers::setFlags(λ f => f with { df = false }),
+            std => Registers::setFlags(λ f => f with { df = true }),
             cli => setInterruptFlag(false),
             sti => setInterruptFlag(true),
             lahf => { ReadWrite::writeReg(Reg::high(HighByte::ah), Bits::zext(8, Regs::rflags((<- Sem::regs)))) },
             sahf => {
-                let loaded = Flags::ofBits(Bits::zext(64, (<- ReadWrite::readReg(Reg::high(HighByte::ah)))));
-                Registers::setFlags(|f| loaded with { of = f.of, df = f.df })
+                let loaded := Flags::ofBits(Bits::zext(64, (<- ReadWrite::readReg(Reg::high(HighByte::ah)))));
+                Registers::setFlags(λ f => loaded with { of = f.of, df = f.df })
             },
-            salc => { ReadWrite::writeGpr(Size::b8, Gpr::rax, BitVec::neg(Bits::ofBool(8, (<- Sem::regs).flags.cf))) },
+            salc => { ReadWrite::writeGpr(Size::b8, Gpr::rax, Bits::ofBool(8, (<- Sem::regs).flags.cf).neg()) },
             pushf(size) => {
-                <- Virtual8086::checkFlagAccess(Size16Up::size(size));
-                Stack::pushValue(Bits::zext(Size16Up::bits(size), Regs::pushfImage((<- Sem::regs))))
+                <- Virtual8086::checkFlagAccess(size.size());
+                Stack::pushValue(Bits::zext(size.bits(), Regs::pushfImage((<- Sem::regs))))
             },
             popf(size) => {
-                <- Sem::beforeFault(Virtual8086::checkFlagAccess(Size16Up::size(size)), Sem::whenQuirk(Quirk::refusedPopfReads, Sem::void(Stack::stackWord(Size16Up::size(size), 0))));
-                <- popFlags(Choice::vifPopfKeepsTf, Size16Up::size(size), Bits::zext(64, (<- Stack::popValue(Size16Up::bits(size)))));
+                <- Virtual8086::checkFlagAccess(size.size()).beforeFault(Sem::whenQuirk(Quirk::refusedPopfReads, Stack::stackWord(size.size(), 0).void()));
+                <- popFlags(Choice::vifPopfKeepsTf, size.size(), Bits::zext(64, (<- Stack::popValue(size.bits()))));
                 Progress::clearResumeFlag
             }
         }

@@ -5,32 +5,32 @@ import std::num::nat;
 import std::num::facts;
 
 namespace List {
-    theorem replaced_known<A>(xs: List<A>, i: Nat, v: A, h: ∥i < len(xs)∥): len(put_at(xs, i, v, h)) == len(xs) { len_put_at(xs, i, v, h) }
+    theorem replaced_known<A>(xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥): put_at(xs, i, v, h).len() = xs.len() { len_put_at(xs, i, v, h) }
 
-    theorem take_known<A>(xs: List<A>, n: Nat): len(take(xs, n)) == min(n, len(xs)) {
+    theorem take_known<A>(xs: List<A>, n: ℕ): xs.take(n).len() = min(n, xs.len()) {
         match xs generalizing (n) {
-            Nil => match n {
+            [] => match n {
                 0 => Refl(),
                 _ + 1 => Refl(),
             },
-            Cons(x, rest) with (ih) => match n {
+            [x, ..rest] with (ih) => match n {
                 0 => Refl(),
                 i + 1 => calc {
-                    Succ(len(take(rest, i))) == Succ(min(i, len(rest))) := by rw(ih(i)),
-                    == min(Succ(i), Succ(len(rest))) := by omega,
+                    Succ(rest.take(i).len()) == Succ(min(i, rest.len())) := by rw(ih(i)),
+                    == min(Succ(i), Succ(rest.len())) := by omega,
                 },
             },
         }
     }
 
-    theorem drop_known<A>(xs: List<A>, n: Nat): len(drop(xs, n)) == len(xs) - n {
+    theorem drop_known<A>(xs: List<A>, n: ℕ): xs.drop(n).len() = xs.len() - n {
         match xs generalizing (n) {
-            Nil => by omega,
-            Cons(x, rest) with (ih) => match n {
+            [] => by omega,
+            [x, ..rest] with (ih) => match n {
                 0 => Refl(),
                 i + 1 => calc {
-                    len(drop(rest, i)) == len(rest) - i := ih(i),
-                    == Succ(len(rest)) - Succ(i) := by omega,
+                    rest.drop(i).len() == rest.len() - i := ih(i),
+                    == Succ(rest.len()) - Succ(i) := by omega,
                 },
             },
         }

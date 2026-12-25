@@ -13,15 +13,16 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
+import x86::Init::Basic::{ List::map };
 
 namespace Rounding {
     // MXCSR as one instruction sees it.
     fn apply(m: Mxcsr, y: Rounding) → Mxcsr {
         match y {
             mxcsr => m,
-            sae => Mxcsr::allMasked(m),
-            masked => Mxcsr::allMasked(m),
-            static(mode) => Mxcsr::allMasked(m) with { mode = mode }
+            sae => m.allMasked(),
+            masked => m.allMasked(),
+            static(mode) => m.allMasked() with { mode = mode }
         }
     }
 
@@ -55,14 +56,14 @@ namespace Precision {
 }
 
 // One lane of the result from the same lane of the old destination and the two sources.
-fn LaneFn(p: Precision) → Sort { Mxcsr → (old, left, right: Bits(FloatFormat::width(Precision::format(p)))) → FloatResult(FloatFormat::width(Precision::format(p))) }
+fn LaneFn(p: Precision) → Sort { Mxcsr → (old, left, right: Bits(p.format().width())) → FloatResult(p.format().width()) }
 
 namespace FloatArith {
     // Flush a result that is tiny before rounding.
     fn flushedEarly(f: LaneFn(Precision::bfloat16)) → LaneFn(Precision::bfloat16) {
-        |c, old, x, y| {
-            let truncated = f(c with { mode = RoundMode::towardZero }, old, x, y);
-            if List::contains(truncated.raised, FloatException::underflow) { truncated } else { f(c, old, x, y) }
+        λ c old x y => {
+            let truncated := f(c with { mode = RoundMode::towardZero }, old, x, y);
+            if truncated.raised.contains(FloatException::underflow) { truncated } else { f(c, old, x, y) }
         }
     }
 }
@@ -70,18 +71,18 @@ namespace FloatArith {
 namespace FloatOp {
     fn apply(p: Precision, y: FloatOp) → LaneFn(p) {
         match y {
-            add => |c, _| Ieee::binary(Precision::format(p), c, Ieee::add(c.mode)),
-            sub => |c, _| Ieee::binary(Precision::format(p), c, Ieee::sub(c.mode)),
-            mul => |c, _| Ieee::binary(Precision::format(p), c, Ieee::mul(Precision::format(p))),
-            div => |c, _| Ieee::binary(Precision::format(p), c, Ieee::div(Precision::format(p))),
-            min => |c, _| FloatCompare::pickFloat(FloatOrder::less, Precision::format(p), c),
-            max => |c, _| FloatCompare::pickFloat(FloatOrder::greater, Precision::format(p), c)
+            add => λ c _ => Ieee::binary(p.format(), c, Ieee::add(c.mode)),
+            sub => λ c _ => Ieee::binary(p.format(), c, Ieee::sub(c.mode)),
+            mul => λ c _ => Ieee::binary(p.format(), c, Ieee::mul(p.format())),
+            div => λ c _ => Ieee::binary(p.format(), c, Ieee::div(p.format())),
+            min => λ c _ => FloatCompare::pickFloat(FloatOrder::less, p.format(), c),
+            max => λ c _ => FloatCompare::pickFloat(FloatOrder::greater, p.format(), c)
         }
     }
 }
 
 namespace FloatArith {
-    fn squareRoot(p: Precision) → LaneFn(p) { |c, _, _| Ieee::unary(Precision::format(p), c, Ieee::sqrt(Precision::format(p))) }
+    fn squareRoot(p: Precision) → LaneFn(p) { λ c _ _ => Ieee::unary(p.format(), c, Ieee::sqrt(p.format())) }
 }
 
 namespace HorizontalOp {
@@ -94,7 +95,7 @@ namespace HorizontalOp {
 }
 
 namespace AlternatingOp {
-    fn inLane(i: Nat, y: AlternatingOp) → FmaOp {
+    fn inLane(i: ℕ, y: AlternatingOp) → FmaOp {
         match y {
             fmaddsub => if beq(i % 2, 0) { FmaOp::fmsub } else { FmaOp::fmadd },
             fmsubadd => if beq(i % 2, 0) { FmaOp::fmadd } else { FmaOp::fmsub }
@@ -113,15 +114,15 @@ namespace FmaOp {
     }
 
     // The order of the operands decides which NaN wins. SDM 1 14.5.2.
-    fn apply(op: FmaOp, t: FloatFormat, c: Mxcsr, x, y, term: Bits(FloatFormat::width(t))) → FloatResult(FloatFormat::width(t)) { Ieee::ternary(t, c, |a, b, z| exact(t, c.mode, a, b, z, op), x, y, term) }
+    fn apply(op: FmaOp, t: FloatFormat, c: Mxcsr, x, y, term: Bits(t.width())) → FloatResult(t.width()) { Ieee::ternary(t, c, λ a b z => exact(t, c.mode, a, b, z, op), x, y, term) }
 }
 
 namespace FmaOrder {
     fn apply(op: FmaOp, p: Precision, z: FmaOrder) → LaneFn(p) {
         match z {
-            o132 => |c, dst, left, right| FmaOp::apply(op, Precision::format(p), c, dst, right, left),
-            o213 => |c, dst, left, right| FmaOp::apply(op, Precision::format(p), c, left, dst, right),
-            o231 => |c, dst, left, right| FmaOp::apply(op, Precision::format(p), c, left, right, dst)
+            o132 => λ c dst left right => op.apply(p.format(), c, dst, right, left),
+            o213 => λ c dst left right => op.apply(p.format(), c, left, dst, right),
+            o231 => λ c dst left right => op.apply(p.format(), c, left, right, dst)
         }
     }
 }
@@ -132,13 +133,13 @@ namespace ComplexOp {
         match v {
             vfmulc => FloatOp::apply(Precision::half, FloatOp::mul, c, old, x, y),
             vfcmulc => FloatOp::apply(Precision::half, FloatOp::mul, c, old, x, y),
-            vfmaddc => FmaOp::apply(FmaOp::fmadd, Ieee::half, c, x, y, old),
-            vfcmaddc => FmaOp::apply(FmaOp::fmadd, Ieee::half, c, x, y, old)
+            vfmaddc => FmaOp::fmadd.apply(Ieee::half, c, x, y, old),
+            vfcmaddc => FmaOp::fmadd.apply(Ieee::half, c, x, y, old)
         }
     }
 
     // The part of the result from which the second step subtracts.
-    fn subtractingPart(x: ComplexOp) → Nat {
+    fn subtractingPart(x: ComplexOp) → ℕ {
         match x {
             vfmulc => 0,
             vfmaddc => 0,
@@ -147,31 +148,31 @@ namespace ComplexOp {
         }
     }
 
-    fn part(op: ComplexOp, c: Mxcsr, old, x, y: Bits(32), i: Nat) → FloatResult(16) {
-        let first = byReal(c, Bits::lane(old, 16, i), Bits::lane(x, 16, i), Bits::lane(y, 16, 0), op);
+    fn part(op: ComplexOp, c: Mxcsr, old, x, y: Bits(32), i: ℕ) → FloatResult(16) {
+        let first := byReal(c, old.lane(16, i), x.lane(16, i), y.lane(16, 0), op);
         {
-            let step = if beq(i, subtractingPart(op)) { FmaOp::fnmadd } else { FmaOp::fmadd };
+            let step := if beq(i, op.subtractingPart()) { FmaOp::fnmadd } else { FmaOp::fmadd };
             {
-                let second = FmaOp::apply(step, Ieee::half, c, Bits::lane(x, 16, 1 - i), Bits::lane(y, 16, 1), first.value);
-                FloatResult(value = second.value, raised = append(first.raised, second.raised))
+                let second := step.apply(Ieee::half, c, x.lane(16, 1 - i), y.lane(16, 1), first.value);
+                FloatResult(value = second.value, raised = first.raised ++ second.raised)
             }
         }
     }
 
     // A complex number is two 16-bit floats in a 32-bit lane.
     fn apply(op: ComplexOp) → LaneFn(Precision::single) {
-        |c, old, x, y| {
-            let parts: List<FloatResult(16)> = List::map(part(op, Precision::control(c, Precision::half), old, x, y), [0, 1]);
-            FloatResult(value = Bits::ofList(32, List::map(|z| z.value, parts)), raised = List::flatMap(|z| z.raised, parts))
+        λ c old x y => {
+            let parts: List<FloatResult(16)> := List::map(op.part(Precision::control(c, Precision::half), old, x, y), [0, 1]);
+            FloatResult(value = Bits::ofList(32, List::map(λ z => z.value, parts)), raised = List::flatMap(λ z => z.raised, parts))
         }
     }
 }
 
 namespace FloatPredicate {
     fn apply(q: FloatPredicate, p: Precision) → LaneFn(p) {
-        |c, _, x, y| {
-            let r = FloatPredicate::bit(q, Precision::format(p), c, x, y);
-            FloatResult(value = Bits::sext(FloatFormat::width(Precision::format(p)), r.value), raised = r.raised)
+        λ c _ x y => {
+            let r := q.bit(p.format(), c, x, y);
+            FloatResult(value = Bits::sext(p.format().width(), r.value), raised = r.raised)
         }
     }
 }

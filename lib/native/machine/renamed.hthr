@@ -19,33 +19,33 @@ namespace Native {
         }
     }
 
-    theorem not_is(b: Bool, h: Bool::not(b) = true): b = false {
-        match b generalizing (h) {
+    theorem not_is(b: Bool, h: b.not() = true): b = false {
+        match b {
             true => impossible_ft(h),
             false => Refl()
         }
     }
 
     // Two tests of which neither holds.
-    theorem neither(a, b: Bool, h: way(a, true, b) = false): Pair<a = false, b = false> {
-        match a generalizing (h) {
+    theorem neither(a, b: Bool, h: way(a, true, b) = false): (a = false) × (b = false) {
+        match a {
             true => impossible_tf(h),
             false => (Refl(), h)
         }
     }
 
     // One of two tests holds, and it isn't the first.
-    theorem neither_or(a, b: Bool, no: a = false, h: way(a, true, b) = true): b = true { map_eq(λ(a: Bool) => way(a, true, b), _, _, no).symm.trans(h) }
+    theorem neither_or(a, b: Bool, no: a = false, h: way(a, true, b)): b = true { map_eq(λ(a: Bool) => way(a, true, b), _, _, no).symm.trans(h) }
 
     // Two tests that both hold.
-    theorem both_sides(a, b: Bool, h: way(a, b, false) = true): Pair<a = true, b = true> {
-        match a generalizing (h) {
+    theorem both_sides(a, b: Bool, h: way(a, b, false)): (a = true) × (b = true) {
+        match a {
             true => (Refl(), h),
             false => impossible_ft(h)
         }
     }
 
-    theorem differ_back(a, b: Nat, h: same(a, b) = false): same(b, a) = false { not_true(_, λ e => impossible_tf(Eq::trans(Eq::symm(Eq::trans(map_eq(λ(k: Nat) => same(k, b), _, _, same_sound(b, a, e)), same_self(b))), h))) }
+    theorem differ_back(a, b: ℕ, h: same(a, b) = false): same(b, a) = false { not_true(_, λ e => impossible_tf(Eq::trans(Eq::symm(Eq::trans(map_eq(λ(k: ℕ) => same(k, b), _, _, same_sound(b, a, e)), same_self(b))), h))) }
 
     theorem way_way(a, b, c: Bool): way(a, true, way(b, true, c)) = way(way(a, true, b), true, c) {
         match a {
@@ -54,25 +54,25 @@ namespace Native {
         }
     }
 
-    theorem within_append(i: Nat, xs, ys: List<Nat>): within(i, append(xs, ys)) = way(within(i, xs), true, within(i, ys)) {
+    theorem within_append(i: ℕ, xs, ys: List<ℕ>): within(i, xs ++ ys) = way(within(i, xs), true, within(i, ys)) {
         match xs {
-            Nil => Refl(),
-            Cons(x, rest) with (ih) => map_eq(λ(b: Bool) => way(same(x, i), true, b), _, _, ih).trans(way_way(same(x, i), within(i, rest), within(i, ys)))
+            [] => Refl(),
+            [x, ..rest] with (ih) => map_eq(λ(b: Bool) => way(same(x, i), true, b), _, _, ih).trans(way_way(same(x, i), within(i, rest), within(i, ys)))
         }
     }
 
-    theorem in_left(i: Nat, xs, ys: List<Nat>, h: within(i, xs) = true): within(i, append(xs, ys)) = true { within_append(i, xs, ys).trans(map_eq(λ(b: Bool) => way(b, true, within(i, ys)), _, _, h)) }
+    theorem in_left(i: ℕ, xs, ys: List<ℕ>, h: within(i, xs)): within(i, xs ++ ys) { within_append(i, xs, ys).trans(map_eq(λ(b: Bool) => way(b, true, within(i, ys)), _, _, h)) }
 
-    theorem either_way(b: Bool): way(b, true, true) = true {
+    theorem either_way(b: Bool): way(b, true, true) {
         match b {
             true => Refl(),
             false => Refl()
         }
     }
 
-    theorem in_right(i: Nat, xs, ys: List<Nat>, h: within(i, ys) = true): within(i, append(xs, ys)) = true { within_append(i, xs, ys).trans(map_eq(λ(b: Bool) => way(within(i, xs), true, b), _, _, h).trans(either_way(within(i, xs)))) }
+    theorem in_right(i: ℕ, xs, ys: List<ℕ>, h: within(i, ys)): within(i, xs ++ ys) { within_append(i, xs, ys).trans(map_eq(λ(b: Bool) => way(within(i, xs), true, b), _, _, h).trans(either_way(within(i, xs)))) }
 
-    theorem in_one(i: Nat, xs, ys: List<Nat>, h: within(i, append(xs, ys)) = true): Or<within(i, xs) = true, within(i, ys) = true> {
+    theorem in_one(i: ℕ, xs, ys: List<ℕ>, h: within(i, xs ++ ys)): within(i, xs) ∨ within(i, ys) {
         match bool_dec(within(i, xs)) {
             Inl(yes) => Inl(yes),
             Inr(no) => Inr(neither_or(_, _, no, Eq::trans(within_append(i, xs, ys), h)))
@@ -80,14 +80,14 @@ namespace Native {
     }
 
     // Not in a list of two parts, so not in either.
-    theorem in_none(i: Nat, xs, ys: List<Nat>, h: within(i, append(xs, ys)) = false): Pair<within(i, xs) = false, within(i, ys) = false> { neither(_, _, Eq::trans(within_append(i, xs, ys), h)) }
+    theorem in_none(i: ℕ, xs, ys: List<ℕ>, h: within(i, xs ++ ys) = false): (within(i, xs) = false) × (within(i, ys) = false) { neither(_, _, Eq::trans(within_append(i, xs, ys), h)) }
 
     // ## Which numbers may mean the same
-    theorem not_near(names: Names(), b, j: Nat, h: within(j, those_near(names, b)) = false): within(b, near_of(names, j)) = false {
-        match names generalizing (h) {
-            Nil => Refl(),
-            Cons(x, rest) with (ih) => {
-                have by_: ((c, d: Bool) → within(b, x.snd) = c → same(x.fst, j) = d → within(j, way(c, Cons(x.fst, those_near(rest, b)), those_near(rest, b))) = false → within(b, way(d, x.snd, near_of(rest, j))) = false) := λ c d => match c {
+    theorem not_near(names: Names, b, j: ℕ, h: within(j, those_near(names, b)) = false): within(b, near_of(names, j)) = false {
+        match names {
+            [] => Refl(),
+            [x, ..rest] with (ih) => {
+                have by_: ((c, d: Bool) → within(b, x.snd) = c → same(x.fst, j) = d → within(j, way(c, [x.fst, ..those_near(rest, b)], those_near(rest, b))) = false → within(b, way(d, x.snd, near_of(rest, j))) = false) := λ c d => match c {
                     true => match d {
                         true => λ _ e h => impossible_tf(map_eq(λ(d: Bool) => way(d, true, within(j, those_near(rest, b))), _, _, e).symm.trans(h)),
                         false => λ _ _ h => ih((neither(_, _, h)).snd)
@@ -102,29 +102,29 @@ namespace Native {
         }
     }
 
-    theorem contacts_meet(names: Names(), b, j: Nat, h: within(j, contacts(names, b)) = false): meets(names, b, j) = false {
+    theorem contacts_meet(names: Names, b, j: ℕ, h: within(j, contacts(names, b)) = false): meets(names, b, j) = false {
         let a := neither(_, _, h);
         let two := in_none(j, near_of(names, b), those_near(names, b), a.snd);
         map_eq(λ(c: Bool) => way(c, true, way(within(j, near_of(names, b)), true, within(b, near_of(names, j)))), _, _, a.fst).trans(map_eq(λ(c: Bool) => way(c, true, within(b, near_of(names, j))), _, _, two.fst).trans(not_near(names, b, j, two.snd)))
     }
 
-    theorem in_contacts(names: Names(), b, i: Nat, h: within(i, Cons(b, near_of(names, b))) = true): within(i, contacts(names, b)) = true { in_left(i, Cons(b, near_of(names, b)), those_near(names, b), h) }
+    theorem in_contacts(names: Names, b, i: ℕ, h: within(i, [b, ..near_of(names, b)])): within(i, contacts(names, b)) { in_left(i, [b, ..near_of(names, b)], those_near(names, b), h) }
 
-    theorem meets_none(names: Names(), i, j: Nat, a: same(i, j) = false, b: within(j, near_of(names, i)) = false, c: within(i, near_of(names, j)) = false): meets(names, i, j) = false { map_eq(λ(d: Bool) => way(d, true, way(within(j, near_of(names, i)), true, within(i, near_of(names, j)))), _, _, a).trans(map_eq(λ(d: Bool) => way(d, true, within(i, near_of(names, j))), _, _, b).trans(c)) }
+    theorem meets_none(names: Names, i, j: ℕ, a: same(i, j) = false, b: within(j, near_of(names, i)) = false, c: within(i, near_of(names, j)) = false): meets(names, i, j) = false { map_eq(λ(d: Bool) => way(d, true, way(within(j, near_of(names, i)), true, within(i, near_of(names, j)))), _, _, a).trans(map_eq(λ(d: Bool) => way(d, true, within(i, near_of(names, j))), _, _, b).trans(c)) }
 
-    struct Apart(names: Names(), i, j: Nat) {
+    struct Apart(names: Names, i, j: ℕ) {
         differ: same(i, j) = false,
         first: within(j, near_of(names, i)) = false,
         second: within(i, near_of(names, j)) = false
     }
 
-    theorem meets_apart(names: Names(), i, j: Nat, h: meets(names, i, j) = false): Apart(names, i, j) {
+    theorem meets_apart(names: Names, i, j: ℕ, h: meets(names, i, j) = false): Apart(names, i, j) {
         let a := neither(_, _, h);
         let b := neither(_, _, a.snd);
         Apart::mk(a.fst, b.fst, b.snd)
     }
 
-    theorem meets_back(names: Names(), i, j: Nat, h: meets(names, i, j) = false): meets(names, j, i) = false {
+    theorem meets_back(names: Names, i, j: ℕ, h: meets(names, i, j) = false): meets(names, j, i) = false {
         let a := meets_apart(names, i, j, h);
         meets_none(names, j, i, differ_back(i, j, a.differ), a.second, a.first)
     }
@@ -133,39 +133,39 @@ namespace Native {
     // `who` says for each number below `next` which buffer it means at run time: one of the
     // routine's own parameters, or the constants. Those are the numbers below `few`. It is
     // one that the names allow, and two numbers that the names keep apart mean two buffers.
-    struct Means(few: Nat, names: Names(), next: Nat, who: Nat → Nat) {
+    struct Means(few: ℕ, names: Names, next: ℕ, who: ℕ → ℕ) {
         // The numbers that all routines have in common mean themselves.
         all: first_own <= few,
-        own_: (i: Nat) → i < few → who(i) = i,
-        low: (i: Nat) → i < next → who(i) < few,
-        among: (i: Nat) → i < next → within(who(i), Cons(i, near_of(names, i))) = true,
-        differ: (i, j: Nat) → i < next → j < next → meets(names, i, j) = false → same(who(i), who(j)) = false
+        own_: ∀ i < few, who(i) = i,
+        low: ∀ i < next, who(i) < few,
+        among: ∀ i < next, within(who(i), [i, ..near_of(names, i)]),
+        differ: (i, j: ℕ) → i < next → j < next → meets(names, i, j) = false → same(who(i), who(j)) = false
     }
 
     // At the start each parameter means itself.
-    theorem means_first(few: Nat, all: first_own <= few): Means(few, Nil, few, λ i => i) { Means::mk(all, λ _ _ => Refl(), λ _ h => h, λ i _ => map_eq(λ(b: Bool) => way(b, true, false), _, _, same_self(i)), λ i j _ _ h => (neither(_, _, h)).fst) }
+    theorem means_first(few: ℕ, all: first_own <= few): Means(few, [], few, λ i => i) { Means::mk(all, λ _ _ => Refl(), λ _ h => h, λ i _ => map_eq(λ(b: Bool) => way(b, true, false), _, _, same_self(i)), λ i j _ _ h => (neither(_, _, h)).fst) }
 
     // Of the numbers below `k`, both say the same.
-    fn Agree_below(k: Nat, names, to: Names()) → Sort { (i: Nat) → i < k → near_of(to, i) = near_of(names, i) }
+    fn Agree_below(k: ℕ, names, to: Names) → Sort { ∀ i < k, near_of(to, i) = near_of(names, i) }
 
     // ## New names at a label
-    theorem not_past(k, j: Nat): k <= k + j { by omega }
+    theorem not_past(k, j: ℕ): k <= k + j { by omega }
 
-    theorem past_by(k, j: Nat): sub(k + j, k) = j { by omega }
+    theorem past_by(k, j: ℕ): sub(k + j, k) = j { by omega }
 
-    theorem renamed_old(who: Nat → Nat, k: Nat, sent: List<Nat>, i: Nat, h: i < k): renamed(who, k, sent)(i) = who(i) { map_eq(λ(b: Bool) => way(b, who(nth_place(sent)(sub(i, k))), who(i)), _, _, leb_false(k, i, h)) }
+    theorem renamed_old(who: ℕ → ℕ, k: ℕ, sent: List<ℕ>, i: ℕ, h: i < k): renamed(who, k, sent)(i) = who(i) { map_eq(λ(b: Bool) => way(b, who(nth_place(sent)(sub(i, k))), who(i)), _, _, leb_false(k, i, h)) }
 
-    theorem renamed_new(who: Nat → Nat, k: Nat, sent: List<Nat>, j: Nat): renamed(who, k, sent)(k + j) = who(nth_place(sent)(j)) { map_eq(λ(b: Bool) => way(b, who(nth_place(sent)(sub(k + j, k))), who(k + j)), _, _, leb_true(k, k + j, not_past(k, j))).trans(map_eq(λ(i: Nat) => who(nth_place(sent)(i)), _, _, past_by(k, j))) }
+    theorem renamed_new(who: ℕ → ℕ, k: ℕ, sent: List<ℕ>, j: ℕ): renamed(who, k, sent)(k + j) = who(nth_place(sent)(j)) { map_eq(λ(b: Bool) => way(b, who(nth_place(sent)(sub(k + j, k))), who(k + j)), _, _, leb_true(k, k + j, not_past(k, j))).trans(map_eq(λ(i: ℕ) => who(nth_place(sent)(i)), _, _, past_by(k, j))) }
 
-    theorem all_near_right(k: Nat, xs, ys: List<Nat>, h: all_near(k, xs, ys) = true): (i: Nat) → within(i, xs) = true → i < k → within(i, ys) = true {
-        match xs generalizing (h) {
-            Nil => λ _ bad _ => impossible_ft(bad),
-            Cons(x, rest) with (ih) => {
+    theorem all_near_right(k: ℕ, xs, ys: List<ℕ>, h: all_near(k, xs, ys)): (i: ℕ) → within(i, xs) → i < k → within(i, ys) {
+        match xs {
+            [] => λ _ bad _ => impossible_ft(bad),
+            [x, ..rest] with (ih) => {
                 let b := both_sides(_, _, h);
                 λ i on small => match bool_dec(same(x, i)) {
                     Inl(yes) => {
                         let e := same_sound(x, i, yes);
-                        eq_subst_r(λ(i: Nat) => within(i, ys) = true, e, neither_or(_, _, leb_false(k, x, eq_subst_l(λ(i: Nat) => i < k, e, small)), b.fst))
+                        eq_subst_r(λ(i: ℕ) => within(i, ys), e, neither_or(_, _, leb_false(k, x, eq_subst_l(λ(i: ℕ) => i < k, e, small)), b.fst))
                     },
                     Inr(no) => ih(b.snd)(i, neither_or(_, _, no, on), small)
                 }
@@ -173,22 +173,22 @@ namespace Native {
         }
     }
 
-    theorem nothing_added(p: Nat): p + 0 = p { by omega }
+    theorem nothing_added(p: ℕ): p + 0 = p { by omega }
 
-    theorem nothing_before(a: Nat): 0 + a = a { by omega }
+    theorem nothing_before(a: ℕ): 0 + a = a { by omega }
 
-    theorem place_after(p, b: Nat): Succ(p) + b = p + Succ(b) { by omega }
+    theorem place_after(p, b: ℕ): Succ(p) + b = p + Succ(b) { by omega }
 
-    theorem twins_known_right(names, to: Names(), x, q: Nat, all: List<Nat>): (p, n: Nat) → twins_known(names, to, x, q, all)(p, n) = true → (b: Nat) → b < n → b < len(all) → meets(to, p + b, q) = false → meets(names, nth_place(all)(b), x) = false {
+    theorem twins_known_right(names, to: Names, x, q: ℕ, all: List<ℕ>): (p, n: ℕ) → twins_known(names, to, x, q, all)(p, n) = true → ∀ b < n, b < all.len() → meets(to, p + b, q) = false → meets(names, nth_place(all)(b), x) = false {
         match all {
-            Nil => λ _ _ _ b _ small => false_elim(below_zero(b, small)),
-            Cons(a, all) with (ih) => λ p n h b low small no => match n generalizing (h, low) {
-                Zero => false_elim(below_zero(b, low)),
-                Succ(n) => {
+            [] => λ _ _ _ b _ small => false_elim(below_zero(b, small)),
+            [a, ..all] with (ih) => λ p n h b low small no => match n {
+                0 => false_elim(below_zero(b, low)),
+                n + 1 => {
                     let two := both_sides(_, _, h);
-                    match b generalizing (low, small, no) {
-                        Zero => not_is(_, neither_or(_, _, eq_subst_r(λ(p: Nat) => meets(to, p, q) = false, nothing_added(p), no), two.fst)),
-                        Succ(b) => ih(Succ(p), n, two.snd, b, below_pred(b, n, low), below_pred(b, len(all), small), eq_subst_l(λ(p: Nat) => meets(to, p, q) = false, place_after(p, b), no))
+                    match b {
+                        0 => not_is(_, neither_or(_, _, eq_subst_r(λ(p: ℕ) => meets(to, p, q) = false, nothing_added(p), no), two.fst)),
+                        b + 1 => ih(Succ(p), n, two.snd, b, below_pred(b, n, low), below_pred(b, all.len(), small), eq_subst_l(λ(p: ℕ) => meets(to, p, q) = false, place_after(p, b), no))
                     }
                 }
             }
@@ -196,38 +196,38 @@ namespace Native {
     }
 
     // What the test says about the buffer with the number `a` among those that are sent.
-    struct Fit(names, to: Names(), k: Nat, all: List<Nat>, x, j: Nat) {
-        known: all_near(k, contacts(names, x), near_of(to, k + j)) = true,
+    struct Fit(names, to: Names, k: ℕ, all: List<ℕ>, x, j: ℕ) {
+        known: all_near(k, contacts(names, x), near_of(to, k + j)),
         twins: twins_known(names, to, x, k + j, all)(k, j) = true
     }
 
-    theorem fits_right(names, to: Names(), k: Nat, all, xs: List<Nat>): (j: Nat) → names_fit(names, to, k, all, xs)(j) = true → (a: Nat) → a < len(xs) → Fit(names, to, k, all, nth_place(xs)(a), j + a) {
+    theorem fits_right(names, to: Names, k: ℕ, all, xs: List<ℕ>): (j: ℕ) → names_fit(names, to, k, all, xs)(j) = true → ∀ a < xs.len(), Fit(names, to, k, all, nth_place(xs)(a), j + a) {
         match xs {
-            Nil => λ _ _ a small => false_elim(below_zero(a, small)),
-            Cons(x, xs) with (ih) => λ j h a small => {
+            [] => λ _ _ a small => false_elim(below_zero(a, small)),
+            [x, ..xs] with (ih) => λ j h a small => {
                 let two := both_sides(_, _, h);
                 let one := both_sides(_, _, two.fst);
-                match a generalizing (small) {
-                    Zero => eq_subst_l(λ(j: Nat) => Fit(names, to, k, all, x, j), nothing_added(j), Fit::mk(one.fst, one.snd)),
-                    Succ(a) => eq_subst_r(λ(i: Nat) => Fit(names, to, k, all, nth_place(xs)(a), i), place_after(j, a), ih(Succ(j), two.snd, a, below_pred(a, len(xs), small)))
+                match a {
+                    0 => eq_subst_l(λ(j: ℕ) => Fit(names, to, k, all, x, j), nothing_added(j), Fit::mk(one.fst, one.snd)),
+                    a + 1 => eq_subst_r(λ(i: ℕ) => Fit(names, to, k, all, nth_place(xs)(a), i), place_after(j, a), ih(Succ(j), two.snd, a, below_pred(a, xs.len(), small)))
                 }
             }
         }
     }
 
     // What the names at a label have to say of the buffers that are sent there.
-    struct Fitting(names, to: Names(), k: Nat, sent: List<Nat>) {
-        known: (a: Nat) → a < len(sent) → (i: Nat) → within(i, contacts(names, nth_place(sent)(a))) = true → i < k → within(i, near_of(to, k + a)) = true,
-        twins: (a, b: Nat) → a < len(sent) → b < a → meets(to, k + b, k + a) = false → meets(names, nth_place(sent)(b), nth_place(sent)(a)) = false
+    struct Fitting(names, to: Names, k: ℕ, sent: List<ℕ>) {
+        known: ∀ a < sent.len(), (i: ℕ) → within(i, contacts(names, nth_place(sent)(a))) → i < k → within(i, near_of(to, k + a)),
+        twins: (a, b: ℕ) → a < sent.len() → b < a → meets(to, k + b, k + a) = false → meets(names, nth_place(sent)(b), nth_place(sent)(a)) = false
     }
 
-    theorem fits_fitting(names, to: Names(), k: Nat, sent: List<Nat>, ok: names_fit(names, to, k, sent, sent)(0) = true): Fitting(names, to, k, sent) {
-        have each: ((a: Nat) → a < len(sent) → Fit(names, to, k, sent, nth_place(sent)(a), a)) := λ a small => eq_subst_l(λ(j: Nat) => Fit(names, to, k, sent, nth_place(sent)(a), j), nothing_before(a), fits_right(names, to, k, sent, sent)(0, ok, a, small));
-        Fitting::mk(λ a small => all_near_right(k, _, _, (each(a, small)).known), λ a b small less no => twins_known_right(names, to, nth_place(sent)(a), k + a, sent)(k, a, (each(a, small)).twins, b, less, lt_trans(b, a, len(sent), less, small), no))
+    theorem fits_fitting(names, to: Names, k: ℕ, sent: List<ℕ>, ok: names_fit(names, to, k, sent, sent)(0) = true): Fitting(names, to, k, sent) {
+        have each: (∀ a < sent.len(), Fit(names, to, k, sent, nth_place(sent)(a), a)) := λ a small => eq_subst_l(λ(j: ℕ) => Fit(names, to, k, sent, nth_place(sent)(a), j), nothing_before(a), fits_right(names, to, k, sent, sent)(0, ok, a, small));
+        Fitting::mk(λ a small => all_near_right(k, _, _, (each(a, small)).known), λ a b small less no => twins_known_right(names, to, nth_place(sent)(a), k + a, sent)(k, a, (each(a, small)).twins, b, less, lt_trans(b, a, sent.len(), less, small), no))
     }
 
     // An older number, or one of the new ones.
-    theorem old_or_new(k, n, i: Nat, h: i < k + n): Or<i < k, Pair<k + sub(i, k) = i, sub(i, k) < n>> {
+    theorem old_or_new(k, n, i: ℕ, h: i < k + n): i < k ∨ (k + sub(i, k) = i) × (sub(i, k) < n) {
         match bool_dec(leb(k, i)) {
             Inl(yes) => {
                 let le := le_of_leb(k, i, yes);
@@ -237,9 +237,9 @@ namespace Native {
         }
     }
 
-    theorem less_if_not(b, a: Nat, le: b <= a, no: b = a → Empty): b < a { by omega }
+    theorem less_if_not(b, a: ℕ, le: b <= a, no: b = a → Empty): b < a { by omega }
 
-    theorem which_first(a, b: Nat, no: same(a, b) = false): Or<a < b, b < a> {
+    theorem which_first(a, b: ℕ, no: same(a, b) = false): a < b ∨ b < a {
         match bool_dec(leb(b, a)) {
             Inl(yes) => Inr(less_if_not(b, a, le_of_leb(b, a, yes), λ e => impossible_tf(Eq::trans(map_eq(same(a), _, _, e).trans(same_self(a)), no)))),
             Inr(no) => Inl(lt_of_not_le(a, b, λ le => impossible_tf(Eq::trans(leb_true(b, a, le), no))))
@@ -247,62 +247,62 @@ namespace Native {
     }
 
     // The new number `k + a` and an older one.
-    theorem new_and_old(few: Nat, names: Names(), next: Nat, who: Nat → Nat, h: Means(few, names, next, who), to: Names(), k: Nat, sent: List<Nat>, le: k <= next, below: (a: Nat) → a < len(sent) → nth_place(sent)(a) < next, fit: Fitting(names, to, k, sent), a, i: Nat, small: a < len(sent), old: i < k, no: within(i, near_of(to, k + a)) = false): same(who(nth_place(sent)(a)), who(i)) = false {
+    theorem new_and_old(few: ℕ, names: Names, next: ℕ, who: ℕ → ℕ, h: Means(few, names, next, who), to: Names, k: ℕ, sent: List<ℕ>, le: k <= next, below: ∀ a < sent.len(), nth_place(sent)(a) < next, fit: Fitting(names, to, k, sent), a, i: ℕ, small: a < sent.len(), old: i < k, no: within(i, near_of(to, k + a)) = false): same(who(nth_place(sent)(a)), who(i)) = false {
         let x := nth_place(sent)(a);
         have out: within(i, contacts(names, x)) = false := not_true(_, λ on => impossible_tf(Eq::trans(fit.known(a, small, i, on, old), no)));
         h.differ(x, i, below(a, small), lt_of_lt_of_le(i, k, next, old, le), contacts_meet(names, x, i, out))
     }
 
     // Two new ones, `k + b` and `k + a`.
-    theorem new_and_new(few: Nat, names: Names(), next: Nat, who: Nat → Nat, h: Means(few, names, next, who), to: Names(), k: Nat, sent: List<Nat>, below: (a: Nat) → a < len(sent) → nth_place(sent)(a) < next, fit: Fitting(names, to, k, sent), a, b: Nat, small: a < len(sent), less: b < a, no: meets(to, k + b, k + a) = false): same(who(nth_place(sent)(b)), who(nth_place(sent)(a))) = false {
+    theorem new_and_new(few: ℕ, names: Names, next: ℕ, who: ℕ → ℕ, h: Means(few, names, next, who), to: Names, k: ℕ, sent: List<ℕ>, below: ∀ a < sent.len(), nth_place(sent)(a) < next, fit: Fitting(names, to, k, sent), a, b: ℕ, small: a < sent.len(), less: b < a, no: meets(to, k + b, k + a) = false): same(who(nth_place(sent)(b)), who(nth_place(sent)(a))) = false {
         let x := nth_place(sent)(a);
-        let small_b := lt_trans(b, a, len(sent), less, small);
+        let small_b := lt_trans(b, a, sent.len(), less, small);
         h.differ(_, x, below(b, small_b), below(a, small), fit.twins(a, b, small, less, no))
     }
 
     // **A jump may rename**: what was sent gets the numbers from `k` on. The names at the label
     // are right about them, if they fit.
-    theorem renamed_means(few: Nat, names: Names(), next: Nat, who: Nat → Nat, h: Means(few, names, next, who), to: Names(), k: Nat, sent: List<Nat>, first: few <= k, le: k <= next, agree: Agree_below(k, names, to), below: (a: Nat) → a < len(sent) → nth_place(sent)(a) < next, fit: Fitting(names, to, k, sent)): Means(few, to, k + len(sent), renamed(who, k, sent)) {
+    theorem renamed_means(few: ℕ, names: Names, next: ℕ, who: ℕ → ℕ, h: Means(few, names, next, who), to: Names, k: ℕ, sent: List<ℕ>, first: few <= k, le: k <= next, agree: Agree_below(k, names, to), below: ∀ a < sent.len(), nth_place(sent)(a) < next, fit: Fitting(names, to, k, sent)): Means(few, to, k + sent.len(), renamed(who, k, sent)) {
         let new := renamed(who, k, sent);
-        have old_is: ((i: Nat) → i < k → new(i) = who(i)) := λ i old => renamed_old(who, k, sent, i, old);
-        have new_is: ((i: Nat) → k + sub(i, k) = i → new(i) = who(nth_place(sent)(sub(i, k)))) := λ i e => Eq::trans(map_eq(new, _, _, e), renamed_new(who, k, sent, sub(i, k)));
-        have here: ((i: Nat) → i < k → i < next) := λ i old => lt_of_lt_of_le(i, k, next, old, le);
+        have old_is: (∀ i < k, new(i) = who(i)) := λ i old => renamed_old(who, k, sent, i, old);
+        have new_is: ((i: ℕ) → k + sub(i, k) = i → new(i) = who(nth_place(sent)(sub(i, k)))) := λ i e => Eq::trans(map_eq(new, _, _, e), renamed_new(who, k, sent, sub(i, k)));
+        have here: (∀ i < k, i < next) := λ i old => lt_of_lt_of_le(i, k, next, old, le);
         // An older number and a new one, in either order.
-        have mixed: ((i, j: Nat) → i < k → k + sub(j, k) = j → sub(j, k) < len(sent) → meets(to, i, j) = false → same(new(j), new(i)) = false) := λ i j old e small no => {
+        have mixed: ((i, j: ℕ) → i < k → k + sub(j, k) = j → sub(j, k) < sent.len() → meets(to, i, j) = false → same(new(j), new(i)) = false) := λ i j old e small no => {
             let a := sub(j, k);
-            have out: within(i, near_of(to, k + a)) = false := eq_subst_l(λ(j: Nat) => within(i, near_of(to, j)) = false, e, (meets_apart(to, i, j, no)).second);
-            cong_args(λ(x: Nat)(y: Nat) => same(x, y), new_is(j, e), old_is(i, old)).trans(new_and_old(few, names, next, who, h, to, k, sent, le, below, fit, a, i, small, old, out))
+            have out: within(i, near_of(to, k + a)) = false := eq_subst_l(λ(j: ℕ) => within(i, near_of(to, j)) = false, e, (meets_apart(to, i, j, no)).second);
+            cong_args(λ(x: ℕ)(y: ℕ) => same(x, y), new_is(j, e), old_is(i, old)).trans(new_and_old(few, names, next, who, h, to, k, sent, le, below, fit, a, i, small, old, out))
         };
         // Two new ones, the first before the second.
-        have ordered: ((i, j: Nat) → k + sub(i, k) = i → k + sub(j, k) = j → sub(j, k) < len(sent) → sub(i, k) < sub(j, k) → meets(to, i, j) = false → same(new(i), new(j)) = false) := λ i j e g small less no => {
-            have no': meets(to, k + sub(i, k), k + sub(j, k)) = false := cong_args(λ(x: Nat)(y: Nat) => meets(to, x, y), e, g).trans(no);
-            cong_args(λ(x: Nat)(y: Nat) => same(x, y), new_is(i, e), new_is(j, g)).trans(new_and_new(few, names, next, who, h, to, k, sent, below, fit, sub(j, k), sub(i, k), small, less, no'))
+        have ordered: ((i, j: ℕ) → k + sub(i, k) = i → k + sub(j, k) = j → sub(j, k) < sent.len() → sub(i, k) < sub(j, k) → meets(to, i, j) = false → same(new(i), new(j)) = false) := λ i j e g small less no => {
+            have no': meets(to, k + sub(i, k), k + sub(j, k)) = false := cong_args(λ(x: ℕ)(y: ℕ) => meets(to, x, y), e, g).trans(no);
+            cong_args(λ(x: ℕ)(y: ℕ) => same(x, y), new_is(i, e), new_is(j, g)).trans(new_and_new(few, names, next, who, h, to, k, sent, below, fit, sub(j, k), sub(i, k), small, less, no'))
         };
         Means::mk(h.all, λ i small => {
             let old := lt_of_lt_of_le(i, few, k, small, first);
             old_is(i, old).trans(h.own_(i, small))
-        }, λ i small => match old_or_new(k, len(sent), i, small) {
-            Inl(old) => eq_subst_l(λ(x: Nat) => x < few, old_is(i, old), h.low(i, here(i, old))),
-            Inr(p) => eq_subst_l(λ(x: Nat) => x < few, new_is(i, p.fst), h.low(_, below(_, p.snd)))
-        }, λ i small => match old_or_new(k, len(sent), i, small) {
-            Inl(old) => eq_subst_l(λ(x: Nat) => within(x, Cons(i, near_of(to, i))) = true, old_is(i, old), eq_subst_l(λ(xs: List<Nat>) => within(who(i), Cons(i, xs)) = true, agree(i, old), h.among(i, here(i, old)))),
+        }, λ i small => match old_or_new(k, sent.len(), i, small) {
+            Inl(old) => eq_subst_l(λ(x: ℕ) => x < few, old_is(i, old), h.low(i, here(i, old))),
+            Inr(p) => eq_subst_l(λ(x: ℕ) => x < few, new_is(i, p.fst), h.low(_, below(_, p.snd)))
+        }, λ i small => match old_or_new(k, sent.len(), i, small) {
+            Inl(old) => eq_subst_l(λ(x: ℕ) => within(x, [i, ..near_of(to, i)]), old_is(i, old), eq_subst_l(λ(xs: List<ℕ>) => within(who(i), [i, ..xs]), agree(i, old), h.among(i, here(i, old)))),
             Inr(p) => {
                 let a := sub(i, k);
                 let x := nth_place(sent)(a);
-                have near: within(who(x), near_of(to, k + a)) = true := fit.known(a, p.snd, who(x), in_contacts(names, x, _, h.among(x, below(a, p.snd))), lt_of_lt_of_le(_, few, k, h.low(x, below(a, p.snd)), first));
-                eq_subst_l(λ(y: Nat) => within(y, Cons(i, near_of(to, i))) = true, new_is(i, p.fst), in_right(who(x), [i], near_of(to, i), eq_subst_r(λ(j: Nat) => within(who(x), near_of(to, j)) = true, p.fst, near)))
+                have near: within(who(x), near_of(to, k + a)) := fit.known(a, p.snd, who(x), in_contacts(names, x, _, h.among(x, below(a, p.snd))), lt_of_lt_of_le(_, few, k, h.low(x, below(a, p.snd)), first));
+                eq_subst_l(λ(y: ℕ) => within(y, [i, ..near_of(to, i)]), new_is(i, p.fst), in_right(who(x), [i], near_of(to, i), eq_subst_r(λ(j: ℕ) => within(who(x), near_of(to, j)), p.fst, near)))
             }
-        }, λ i j x y no => match old_or_new(k, len(sent), i, x) {
-            Inl(old_i) => match old_or_new(k, len(sent), j, y) {
+        }, λ i j x y no => match old_or_new(k, sent.len(), i, x) {
+            Inl(old_i) => match old_or_new(k, sent.len(), j, y) {
                 Inl(old_j) => {
                     let a := meets_apart(to, i, j, no);
-                    cong_args(λ(x: Nat)(y: Nat) => same(x, y), old_is(i, old_i), old_is(j, old_j)).trans(h.differ(i, j, here(i, old_i), here(j, old_j), meets_none(names, i, j, a.differ, eq_subst_r(λ(xs: List<Nat>) => within(j, xs) = false, agree(i, old_i), a.first), eq_subst_r(λ(xs: List<Nat>) => within(i, xs) = false, agree(j, old_j), a.second))))
+                    cong_args(λ(x: ℕ)(y: ℕ) => same(x, y), old_is(i, old_i), old_is(j, old_j)).trans(h.differ(i, j, here(i, old_i), here(j, old_j), meets_none(names, i, j, a.differ, eq_subst_r(λ(xs: List<ℕ>) => within(j, xs) = false, agree(i, old_i), a.first), eq_subst_r(λ(xs: List<ℕ>) => within(i, xs) = false, agree(j, old_j), a.second))))
                 },
                 Inr(p) => differ_back(_, _, mixed(i, j, old_i, p.fst, p.snd, no))
             },
-            Inr(q) => match old_or_new(k, len(sent), j, y) {
+            Inr(q) => match old_or_new(k, sent.len(), j, y) {
                 Inl(old_j) => mixed(j, i, old_j, q.fst, q.snd, meets_back(to, i, j, no)),
-                Inr(p) => match which_first(sub(i, k), sub(j, k), not_true(_, λ e => impossible_tf(Eq::trans(map_eq(λ(x: Nat) => same(x, j), _, _, q.fst.symm.trans(map_eq(λ(a: Nat) => k + a, _, _, same_sound(_, _, e)).trans(p.fst))).trans(same_self(j)), (meets_apart(to, i, j, no)).differ)))) {
+                Inr(p) => match which_first(sub(i, k), sub(j, k), not_true(_, λ e => impossible_tf(Eq::trans(map_eq(λ(x: ℕ) => same(x, j), _, _, q.fst.symm.trans(map_eq(λ(a: ℕ) => k + a, _, _, same_sound(_, _, e)).trans(p.fst))).trans(same_self(j)), (meets_apart(to, i, j, no)).differ)))) {
                     Inl(lower) => ordered(i, j, q.fst, p.fst, p.snd, lower, no),
                     Inr(lower) => differ_back(_, _, ordered(j, i, p.fst, q.fst, q.snd, lower, meets_back(to, i, j, no)))
                 }
@@ -311,69 +311,69 @@ namespace Native {
     }
 
     // ## The names after a label
-    theorem not_later(q, i: Nat, h: i < q): same(q, i) = false { not_true(_, λ e => lt_irrefl(i, eq_subst_l(λ(q: Nat) => i < q, same_sound(q, i, e), h))) }
+    theorem not_later(q, i: ℕ, h: i < q): same(q, i) = false { not_true(_, λ e => lt_irrefl(i, eq_subst_l(λ(q: ℕ) => i < q, same_sound(q, i, e), h))) }
 
     // Older numbers keep what is known of them.
-    theorem named_old(k: Nat, a: Homes()): (q: Nat) → (names: Names()) → (i: Nat) → i < q → near_of(named(k, a)(q, names), i) = near_of(names, i) {
+    theorem named_old(k: ℕ, a: Homes): (q: ℕ) → (names: Names) → ∀ i < q, near_of(named(k, a)(q, names), i) = near_of(names, i) {
         match a {
-            Nil => λ _ _ _ _ => Refl(),
-            Cons(x, _) with (ih) => λ q names i h => ih(Succ(q), Cons((q, append(x.near, moved_up(k, x.twins))), names), i, le_succ_r(Succ(i), q, h)).trans(map_eq(λ(b: Bool) => way(b, append(x.near, moved_up(k, x.twins)), near_of(names, i)), _, _, not_later(q, i, h)))
+            [] => λ _ _ _ _ => Refl(),
+            [x, .._] with (ih) => λ q names i h => ih(Succ(q), [(q, x.near ++ moved_up(k, x.twins)), ..names], i, le_succ_r(Succ(i), q, h)).trans(map_eq(λ(b: Bool) => way(b, x.near ++ moved_up(k, x.twins), near_of(names, i)), _, _, not_later(q, i, h)))
         }
     }
 
-    theorem agree_with(k: Nat, names: Names(), a: Homes()): Agree_below(k, names, names_with(names, k, a)) { λ i h => named_old(k, a)(k, names, i, h) }
+    theorem agree_with(k: ℕ, names: Names, a: Homes): Agree_below(k, names, names_with(names, k, a)) { λ i h => named_old(k, a)(k, names, i, h) }
 
-    theorem one_after(q: Nat): q < Succ(q) { by omega }
+    theorem one_after(q: ℕ): q < Succ(q) { by omega }
 
-    theorem named_new(k: Nat, a: Homes()): (q: Nat) → (names: Names()) → (j: Nat) → j < len(a) → near_of(named(k, a)(q, names), q + j) = append((nth_maybe(a)(j)).near, moved_up(k, (nth_maybe(a)(j)).twins)) {
+    theorem named_new(k: ℕ, a: Homes): (q: ℕ) → (names: Names) → ∀ j < a.len(), near_of(named(k, a)(q, names), q + j) = (nth_maybe(a)(j)).near ++ moved_up(k, (nth_maybe(a)(j)).twins) {
         match a {
-            Nil => λ _ _ j small => false_elim(below_zero(j, small)),
-            Cons(x, a) with (ih) => λ q names j small => match j generalizing (small) {
-                Zero => map_eq(near_of(named(k, Cons(x, a))(q, names)), _, _, nothing_added(q)).trans(named_old(k, a)(Succ(q), _, q, one_after(q)).trans(map_eq(λ(b: Bool) => way(b, append(x.near, moved_up(k, x.twins)), near_of(names, q)), _, _, same_self(q)))),
-                Succ(j) => Eq::trans(map_eq(near_of(named(k, Cons(x, a))(q, names)), _, _, place_after(q, j)), ih(Succ(q), Cons((q, append(x.near, moved_up(k, x.twins))), names), j, below_pred(j, len(a), small)))
+            [] => λ _ _ j small => false_elim(below_zero(j, small)),
+            [x, ..a] with (ih) => λ q names j small => match j {
+                0 => map_eq(near_of(named(k, [x, ..a])(q, names)), _, _, nothing_added(q)).trans(named_old(k, a)(Succ(q), _, q, one_after(q)).trans(map_eq(λ(b: Bool) => way(b, x.near ++ moved_up(k, x.twins), near_of(names, q)), _, _, same_self(q)))),
+                j + 1 => Eq::trans(map_eq(near_of(named(k, [x, ..a])(q, names)), _, _, place_after(q, j)), ih(Succ(q), [(q, x.near ++ moved_up(k, x.twins)), ..names], j, below_pred(j, a.len(), small)))
             }
         }
     }
 
-    theorem far(k, x, i: Nat, h: i < k): i < k + x { by omega }
+    theorem far(k, x, i: ℕ, h: i < k): i < k + x { by omega }
 
-    theorem not_shifted(k, i: Nat, xs: List<Nat>, h: i < k): within(i, moved_up(k, xs)) = false {
+    theorem not_shifted(k, i: ℕ, xs: List<ℕ>, h: i < k): within(i, moved_up(k, xs)) = false {
         match xs {
-            Nil => Refl(),
-            Cons(x, rest) with (ih) => map_eq(λ(b: Bool) => way(b, true, within(i, moved_up(k, rest))), _, _, not_later(k + x, i, far(k, x, i, h))).trans(ih)
+            [] => Refl(),
+            [x, ..rest] with (ih) => map_eq(λ(b: Bool) => way(b, true, within(i, moved_up(k, rest))), _, _, not_later(k + x, i, far(k, x, i, h))).trans(ih)
         }
     }
 
-    theorem in_shifted(k, b: Nat, xs: List<Nat>, h: within(b, xs) = true): within(k + b, moved_up(k, xs)) = true {
-        match xs generalizing (h) {
-            Nil => impossible_ft(h),
-            Cons(x, rest) with (ih) => match bool_dec(same(x, b)) {
-                Inl(yes) => map_eq(λ(c: Bool) => way(c, true, within(k + b, moved_up(k, rest))), _, _, map_eq(λ(x: Nat) => same(k + x, k + b), _, _, same_sound(x, b, yes)).trans(same_self(k + b))),
+    theorem in_shifted(k, b: ℕ, xs: List<ℕ>, h: within(b, xs)): within(k + b, moved_up(k, xs)) {
+        match xs {
+            [] => impossible_ft(h),
+            [x, ..rest] with (ih) => match bool_dec(same(x, b)) {
+                Inl(yes) => map_eq(λ(c: Bool) => way(c, true, within(k + b, moved_up(k, rest))), _, _, map_eq(λ(x: ℕ) => same(k + x, k + b), _, _, same_sound(x, b, yes)).trans(same_self(k + b))),
                 Inr(no) => in_right(k + b, [k + x], moved_up(k, rest), ih(neither_or(_, _, no, h)))
             }
         }
     }
 
     // ## Coming back from a call
-    theorem in_all_contacts(names: Names(), areas: List<Nat>, r, i: Nat, on: within(i, contacts(names, nth_place(areas)(r))) = true, xs: List<Nat>): within(r, xs) = true → within(i, all_contacts(names, areas, xs)) = true {
+    theorem in_all_contacts(names: Names, areas: List<ℕ>, r, i: ℕ, on: within(i, contacts(names, nth_place(areas)(r))), xs: List<ℕ>): within(r, xs) → within(i, all_contacts(names, areas, xs)) {
         match xs {
-            Nil => λ bad => impossible_ft(bad),
-            Cons(x, rest) with (ih) => λ h => match bool_dec(same(x, r)) {
-                Inl(yes) => in_left(i, contacts(names, nth_place(areas)(x)), all_contacts(names, areas, rest), eq_subst_l(λ(x: Nat) => within(i, contacts(names, nth_place(areas)(x))) = true, same_sound(x, r, yes), on)),
+            [] => λ bad => impossible_ft(bad),
+            [x, ..rest] with (ih) => λ h => match bool_dec(same(x, r)) {
+                Inl(yes) => in_left(i, contacts(names, nth_place(areas)(x)), all_contacts(names, areas, rest), eq_subst_l(λ(x: ℕ) => within(i, contacts(names, nth_place(areas)(x))), same_sound(x, r, yes), on)),
                 Inr(no) => in_right(i, contacts(names, nth_place(areas)(x)), all_contacts(names, areas, rest), ih(neither_or(_, _, no, h)))
             }
         }
     }
 
-    theorem some_meets_right(names: Names(), areas: List<Nat>, x, y: Nat, no: same(x, y) = false, ys: List<Nat>): some_meets(names, areas, x, ys) = false → within(y, ys) = true → meets(names, nth_place(areas)(x), nth_place(areas)(y)) = false {
+    theorem some_meets_right(names: Names, areas: List<ℕ>, x, y: ℕ, no: same(x, y) = false, ys: List<ℕ>): some_meets(names, areas, x, ys) = false → within(y, ys) → meets(names, nth_place(areas)(x), nth_place(areas)(y)) = false {
         match ys {
-            Nil => λ _ bad => impossible_ft(bad),
-            Cons(z, rest) with (ih) => λ h on => {
+            [] => λ _ bad => impossible_ft(bad),
+            [z, ..rest] with (ih) => λ h on => {
                 let two := neither(_, _, h);
                 match bool_dec(same(z, y)) {
                     Inl(yes) => {
                         let e := same_sound(z, y, yes);
-                        let g := eq_subst_r(λ(z: Nat) => way(same(x, z), false, meets(names, nth_place(areas)(x), nth_place(areas)(z))) = false, e, two.fst);
+                        let g := eq_subst_r(λ(z: ℕ) => way(same(x, z), false, meets(names, nth_place(areas)(x), nth_place(areas)(z))) = false, e, two.fst);
                         map_eq(λ(b: Bool) => way(b, false, meets(names, nth_place(areas)(x), nth_place(areas)(y))), _, _, no).symm.trans(g)
                     },
                     Inr(other) => ih(two.snd, neither_or(_, _, other, on))
@@ -382,125 +382,125 @@ namespace Native {
         }
     }
 
-    theorem any_meets_right(names: Names(), areas: List<Nat>, x, y: Nat, no: same(x, y) = false, ys: List<Nat>, there: within(y, ys) = true, xs: List<Nat>): any_meets(names, areas, xs, ys) = false → within(x, xs) = true → meets(names, nth_place(areas)(x), nth_place(areas)(y)) = false {
+    theorem any_meets_right(names: Names, areas: List<ℕ>, x, y: ℕ, no: same(x, y) = false, ys: List<ℕ>, there: within(y, ys), xs: List<ℕ>): any_meets(names, areas, xs, ys) = false → within(x, xs) → meets(names, nth_place(areas)(x), nth_place(areas)(y)) = false {
         match xs {
-            Nil => λ _ bad => impossible_ft(bad),
-            Cons(z, rest) with (ih) => λ h on => {
+            [] => λ _ bad => impossible_ft(bad),
+            [z, ..rest] with (ih) => λ h on => {
                 let two := neither(_, _, h);
                 match bool_dec(same(z, x)) {
-                    Inl(yes) => some_meets_right(names, areas, x, y, no, ys)(eq_subst_r(λ(z: Nat) => some_meets(names, areas, z, ys) = false, same_sound(z, x, yes), two.fst), there),
+                    Inl(yes) => some_meets_right(names, areas, x, y, no, ys)(eq_subst_r(λ(z: ℕ) => some_meets(names, areas, z, ys) = false, same_sound(z, x, yes), two.fst), there),
                     Inr(other) => ih(two.snd, neither_or(_, _, other, on))
                 }
             }
         }
     }
 
-    theorem twin_out(c: Bool, j: Nat, xs: List<Nat>, h: within(j, way(c, Cons(j, xs), xs)) = false): c = false {
-        match c generalizing (h) {
+    theorem twin_out(c: Bool, j: ℕ, xs: List<ℕ>, h: within(j, way(c, [j, ..xs], xs)) = false): c = false {
+        match c {
             true => impossible_tf(map_eq(λ(b: Bool) => way(b, true, within(j, xs)), _, _, same_self(j)).symm.trans(h)),
             false => Refl()
         }
     }
 
-    theorem rest_out(c: Bool, i, j: Nat, xs: List<Nat>, h: within(i, way(c, Cons(j, xs), xs)) = false): within(i, xs) = false {
-        match c generalizing (h) {
+    theorem rest_out(c: Bool, i, j: ℕ, xs: List<ℕ>, h: within(i, way(c, [j, ..xs], xs)) = false): within(i, xs) = false {
+        match c {
             true => (neither(_, _, h)).snd,
             false => h
         }
     }
 
-    theorem called_twins_right(names: Names(), areas: List<Nat>, inner: Names(), few: Nat, near: List<Nat>, q: Nat, all: Homes()): (j, n, b: Nat) → b < n → b < len(all) → within(j + b, called_twins(names, areas, inner, few, near, q, all)(j, n)) = false → Pair<meets(inner, few + (j + b), q) = false, any_meets(names, areas, (nth_maybe(all)(b)).near, near) = false> {
+    theorem called_twins_right(names: Names, areas: List<ℕ>, inner: Names, few: ℕ, near: List<ℕ>, q: ℕ, all: Homes): (j, n, b: ℕ) → b < n → b < all.len() → within(j + b, called_twins(names, areas, inner, few, near, q, all)(j, n)) = false → (meets(inner, few + (j + b), q) = false) × (any_meets(names, areas, (nth_maybe(all)(b)).near, near) = false) {
         match all {
-            Nil => λ _ _ b _ small _ => false_elim(below_zero(b, small)),
-            Cons(y, all) with (ih) => λ j n b low small out => match n generalizing (low, out) {
-                Zero => false_elim(below_zero(b, low)),
-                Succ(n) => match b generalizing (low, small, out) {
-                    Zero => {
-                        let out' := eq_subst_r(λ(i: Nat) => within(i, called_twins(names, areas, inner, few, near, q, Cons(y, all))(j, Succ(n))) = false, nothing_added(j), out);
+            [] => λ _ _ b _ small _ => false_elim(below_zero(b, small)),
+            [y, ..all] with (ih) => λ j n b low small out => match n {
+                0 => false_elim(below_zero(b, low)),
+                n + 1 => match b {
+                    0 => {
+                        let out' := eq_subst_r(λ(i: ℕ) => within(i, called_twins(names, areas, inner, few, near, q, [y, ..all])(j, Succ(n))) = false, nothing_added(j), out);
                         let two := neither(_, _, twin_out(_, j, _, out'));
-                        (eq_subst_l(λ(i: Nat) => meets(inner, few + i, q) = false, nothing_added(j), two.fst), two.snd)
+                        (eq_subst_l(λ(i: ℕ) => meets(inner, few + i, q) = false, nothing_added(j), two.fst), two.snd)
                     },
-                    Succ(b) => {
+                    b + 1 => {
                         let e := place_after(j, b);
-                        let out' := eq_subst_l(λ(i: Nat) => within(i, called_twins(names, areas, inner, few, near, q, Cons(y, all))(j, Succ(n))) = false, e, out);
-                        eq_subst_r(λ(i: Nat) => Pair<meets(inner, few + i, q) = false, any_meets(names, areas, (nth_maybe(all)(b)).near, near) = false>, e, ih(Succ(j), n, b, below_pred(b, n, low), below_pred(b, len(all), small), rest_out(_, _, _, _, out')))
+                        let out' := eq_subst_l(λ(i: ℕ) => within(i, called_twins(names, areas, inner, few, near, q, [y, ..all])(j, Succ(n))) = false, e, out);
+                        eq_subst_r(λ(i: ℕ) => (meets(inner, few + i, q) = false) × (any_meets(names, areas, (nth_maybe(all)(b)).near, near) = false), e, ih(Succ(j), n, b, below_pred(b, n, low), below_pred(b, all.len(), small), rest_out(_, _, _, _, out')))
                     }
                 }
             }
         }
     }
 
-    theorem homes_back_nth(names: Names(), areas: List<Nat>, inner: Names(), few: Nat, all, xs: Homes()): (j, a: Nat) → a < len(xs) → nth_maybe(homes_back(names, areas, inner, few, all, xs)(j))(a) = Maybe::mk(all_contacts(names, areas, (nth_maybe(xs)(a)).near), called_twins(names, areas, inner, few, (nth_maybe(xs)(a)).near, few + (j + a), all)(0, j + a)) {
+    theorem homes_back_nth(names: Names, areas: List<ℕ>, inner: Names, few: ℕ, all, xs: Homes): (j, a: ℕ) → a < xs.len() → nth_maybe(homes_back(names, areas, inner, few, all, xs)(j))(a) = Maybe::mk(all_contacts(names, areas, (nth_maybe(xs)(a)).near), called_twins(names, areas, inner, few, (nth_maybe(xs)(a)).near, few + (j + a), all)(0, j + a)) {
         match xs {
-            Nil => λ _ a small => false_elim(below_zero(a, small)),
-            Cons(x, xs) with (ih) => λ j a small => match a generalizing (small) {
-                Zero => map_eq(λ(i: Nat) => Maybe::mk(all_contacts(names, areas, x.near), called_twins(names, areas, inner, few, x.near, few + i, all)(0, i)), _, _, nothing_added(j)),
-                Succ(a) => ih(Succ(j), a, below_pred(a, len(xs), small)).trans(map_eq(λ(i: Nat) => Maybe::mk(all_contacts(names, areas, (nth_maybe(xs)(a)).near), called_twins(names, areas, inner, few, (nth_maybe(xs)(a)).near, few + i, all)(0, i)), _, _, place_after(j, a)))
+            [] => λ _ a small => false_elim(below_zero(a, small)),
+            [x, ..xs] with (ih) => λ j a small => match a {
+                0 => map_eq(λ(i: ℕ) => Maybe::mk(all_contacts(names, areas, x.near), called_twins(names, areas, inner, few, x.near, few + i, all)(0, i)), _, _, nothing_added(j)),
+                a + 1 => ih(Succ(j), a, below_pred(a, xs.len(), small)).trans(map_eq(λ(i: ℕ) => Maybe::mk(all_contacts(names, areas, (nth_maybe(xs)(a)).near), called_twins(names, areas, inner, few, (nth_maybe(xs)(a)).near, few + i, all)(0, i)), _, _, place_after(j, a)))
             }
         }
     }
 
-    theorem homes_back_len(names: Names(), areas: List<Nat>, inner: Names(), few: Nat, all, xs: Homes()): (j: Nat) → len(homes_back(names, areas, inner, few, all, xs)(j)) = len(xs) {
+    theorem homes_back_len(names: Names, areas: List<ℕ>, inner: Names, few: ℕ, all, xs: Homes): (j: ℕ) → homes_back(names, areas, inner, few, all, xs)(j).len() = xs.len() {
         match xs {
-            Nil => λ _ => Refl(),
-            Cons(_, _) with (ih) => λ j => map_eq(λ(n: Nat) => Succ(n), _, _, ih(Succ(j)))
+            [] => λ _ => Refl(),
+            [_, .._] with (ih) => λ j => map_eq(λ(n: ℕ) => Succ(n), _, _, ih(Succ(j)))
         }
     }
 
-    theorem those_back_nth(areas: List<Nat>, inner: Nat → Nat, n: Nat): (q, j: Nat) → j < n → nth_place(those_back(areas, inner, n)(q))(j) = nth_place(areas)(inner(q + j)) {
+    theorem those_back_nth(areas: List<ℕ>, inner: ℕ → ℕ, n: ℕ): (q, j: ℕ) → j < n → nth_place(those_back(areas, inner, n)(q))(j) = nth_place(areas)(inner(q + j)) {
         match n {
-            Zero => λ _ j small => false_elim(below_zero(j, small)),
-            Succ(n) with (ih) => λ q j small => match j generalizing (small) {
-                Zero => map_eq(λ(i: Nat) => nth_place(areas)(inner(i)), _, _, nothing_added(q)),
-                Succ(j) => ih(Succ(q), j, below_pred(j, n, small)).trans(map_eq(λ(i: Nat) => nth_place(areas)(inner(i)), _, _, place_after(q, j)))
+            0 => λ _ j small => false_elim(below_zero(j, small)),
+            n + 1 with (ih) => λ q j small => match j {
+                0 => map_eq(λ(i: ℕ) => nth_place(areas)(inner(i)), _, _, nothing_added(q)),
+                j + 1 => ih(Succ(q), j, below_pred(j, n, small)).trans(map_eq(λ(i: ℕ) => nth_place(areas)(inner(i)), _, _, place_after(q, j)))
             }
         }
     }
 
-    theorem those_back_len(areas: List<Nat>, inner: Nat → Nat, n: Nat): (q: Nat) → len(those_back(areas, inner, n)(q)) = n {
+    theorem those_back_len(areas: List<ℕ>, inner: ℕ → ℕ, n: ℕ): (q: ℕ) → those_back(areas, inner, n)(q).len() = n {
         match n {
-            Zero => λ _ => Refl(),
-            Succ(_) with (ih) => λ q => map_eq(λ(n: Nat) => Succ(n), _, _, ih(Succ(q)))
+            0 => λ _ => Refl(),
+            _ + 1 with (ih) => λ q => map_eq(λ(n: ℕ) => Succ(n), _, _, ih(Succ(q)))
         }
     }
 
-    theorem added_below(k, j, n: Nat, h: j < n): k + j < k + n { by omega }
+    theorem added_below(k, j, n: ℕ, h: j < n): k + j < k + n { by omega }
 
-    theorem not_new(few, i, j: Nat, h: i < few): same(few + j, i) = false { not_later(few + j, i, far(few, j, i, h)) }
+    theorem not_new(few, i, j: ℕ, h: i < few): same(few + j, i) = false { not_later(few + j, i, far(few, j, i, h)) }
 
-    theorem one_passed(q, n, i: Nat, h: q + Succ(n) <= i): Pair<q < i, Succ(q) + n <= i> { (by omega, by omega) }
+    theorem one_passed(q, n, i: ℕ, h: q + Succ(n) <= i): (q < i) × (Succ(q) + n <= i) { (by omega, by omega) }
 
-    theorem all_past(k, n, j: Nat, h: n <= j): k + n <= k + j { by omega }
+    theorem all_past(k, n, j: ℕ, h: n <= j): k + n <= k + j { by omega }
 
     // Nothing is said of a number after the last one.
-    theorem named_after(k: Nat, a: Homes()): (q: Nat) → (names: Names()) → (i: Nat) → q + len(a) <= i → near_of(named(k, a)(q, names), i) = near_of(names, i) {
+    theorem named_after(k: ℕ, a: Homes): (q: ℕ) → (names: Names) → (i: ℕ) → q + a.len() <= i → near_of(named(k, a)(q, names), i) = near_of(names, i) {
         match a {
-            Nil => λ _ _ _ _ => Refl(),
-            Cons(x, a) with (ih) => λ q names i h => {
-                let g := one_passed(q, len(a), i, h);
-                ih(Succ(q), Cons((q, append(x.near, moved_up(k, x.twins))), names), i, g.snd).trans(map_eq(λ(b: Bool) => way(b, append(x.near, moved_up(k, x.twins)), near_of(names, i)), _, _, differ_back(i, q, not_later(i, q, g.fst))))
+            [] => λ _ _ _ _ => Refl(),
+            [x, ..a] with (ih) => λ q names i h => {
+                let g := one_passed(q, a.len(), i, h);
+                ih(Succ(q), [(q, x.near ++ moved_up(k, x.twins)), ..names], i, g.snd).trans(map_eq(λ(b: Bool) => way(b, x.near ++ moved_up(k, x.twins), near_of(names, i)), _, _, differ_back(i, q, not_later(i, q, g.fst))))
             }
         }
     }
 
     // Then such a number means nothing.
-    theorem all_have_homes(few: Nat, a: Homes(), n: Nat, who: Nat → Nat, h: Means(few, names_with(Nil, few, a), few + n, who), j: Nat, small: j < n): j < len(a) {
-        match lt_or_ge(j, len(a)) {
+    theorem all_have_homes(few: ℕ, a: Homes, n: ℕ, who: ℕ → ℕ, h: Means(few, names_with([], few, a), few + n, who), j: ℕ, small: j < n): j < a.len() {
+        match lt_or_ge(j, a.len()) {
             Inl(yes) => yes,
             Inr(past) => {
                 let r := who(few + j);
                 let on := h.among(few + j, added_below(few, j, n, small));
-                false_elim(impossible_tf(eq_subst_r(λ(xs: List<Nat>) => within(r, xs) = true, named_after(few, a)(few, Nil, few + j, all_past(few, _, j, past)), neither_or(_, _, not_new(few, r, j, h.low(few + j, added_below(few, j, n, small))), on)).trans(Refl())))
+                false_elim(impossible_tf(eq_subst_r(λ(xs: List<ℕ>) => within(r, xs), named_after(few, a)(few, [], few + j, all_past(few, _, j, past)), neither_or(_, _, not_new(few, r, j, h.low(few + j, added_below(few, j, n, small))), on)).trans(Refl())))
             }
         }
     }
 
     // A buffer that comes back is one that the callee says it may be.
-    theorem back_is_near(few: Nat, a: Homes(), n: Nat, who: Nat → Nat, h: Means(few, names_with(Nil, few, a), few + n, who), j: Nat, small: j < n): within(who(few + j), (nth_maybe(a)(j)).near) = true {
+    theorem back_is_near(few: ℕ, a: Homes, n: ℕ, who: ℕ → ℕ, h: Means(few, names_with([], few, a), few + n, who), j: ℕ, small: j < n): within(who(few + j), (nth_maybe(a)(j)).near) {
         let r := who(few + j);
         let low := h.low(few + j, added_below(few, j, n, small));
         let on := h.among(few + j, added_below(few, j, n, small));
-        have on': within(r, append((nth_maybe(a)(j)).near, moved_up(few, (nth_maybe(a)(j)).twins))) = true := eq_subst_r(λ(xs: List<Nat>) => within(r, xs) = true, named_new(few, a)(few, Nil, j, all_have_homes(few, a, n, who, h, j, small)), neither_or(_, _, not_new(few, r, j, low), on));
+        have on': within(r, (nth_maybe(a)(j)).near ++ moved_up(few, (nth_maybe(a)(j)).twins)) := eq_subst_r(λ(xs: List<ℕ>) => within(r, xs), named_new(few, a)(few, [], j, all_have_homes(few, a, n, who, h, j, small)), neither_or(_, _, not_new(few, r, j, low), on));
         match in_one(r, _, _, on') {
             Inl(yes) => yes,
             Inr(bad) => impossible_tf(bad.symm.trans(not_shifted(few, r, _, low)))
@@ -509,56 +509,56 @@ namespace Native {
 
     // **A call renames, too**: the `n` buffers that come back get the caller's numbers from
     // `k` on.
-    theorem called_means(few: Nat, names: Names(), k: Nat, who: Nat → Nat, h: Means(few, names, k, who), first: few <= k, areas: List<Nat>, below: (a: Nat) → a < len(areas) → nth_place(areas)(a) < k, a: Homes(), n: Nat, inner: Nat → Nat, g: Means(len(areas), names_with(Nil, len(areas), a), len(areas) + n, inner)): Means(few, names_with(names, k, called_homes(names, areas, a)), k + n, renamed(who, k, those_back(areas, inner, n)(len(areas)))) {
-        let c := len(areas);
-        let in_ := names_with(Nil, c, a);
+    theorem called_means(few: ℕ, names: Names, k: ℕ, who: ℕ → ℕ, h: Means(few, names, k, who), first: few <= k, areas: List<ℕ>, below: ∀ a < areas.len(), nth_place(areas)(a) < k, a: Homes, n: ℕ, inner: ℕ → ℕ, g: Means(areas.len(), names_with([], areas.len(), a), areas.len() + n, inner)): Means(few, names_with(names, k, called_homes(names, areas, a)), k + n, renamed(who, k, those_back(areas, inner, n)(areas.len()))) {
+        let c := areas.len();
+        let in_ := names_with([], c, a);
         let homes := called_homes(names, areas, a);
         let to := names_with(names, k, homes);
         let sent := those_back(areas, inner, n)(c);
-        have size: len(sent) = n := those_back_len(areas, inner, n)(c);
-        have known: ((j: Nat) → j < n → j < len(a)) := λ j small => all_have_homes(c, a, n, inner, g, j, small);
-        have size_h: len(homes) = len(a) := homes_back_len(names, areas, in_, c, a, a)(0);
-        have is_: ((j: Nat) → j < n → nth_place(sent)(j) = nth_place(areas)(inner(c + j))) := λ j small => those_back_nth(areas, inner, n)(c, j, small);
-        have near_: ((j: Nat) → j < n → near_of(to, k + j) = append(all_contacts(names, areas, (nth_maybe(a)(j)).near), moved_up(k, called_twins(names, areas, in_, c, (nth_maybe(a)(j)).near, c + j, a)(0, j)))) := λ j small => named_new(k, homes)(k, names, j, eq_subst_l(λ(m: Nat) => j < m, size_h, known(j, small))).trans(map_eq(λ(m: Maybe) => append(m.near, moved_up(k, m.twins)), _, _, homes_back_nth(names, areas, in_, c, a, a)(0, j, known(j, small))).trans(map_eq(λ(i: Nat) => append(all_contacts(names, areas, (nth_maybe(a)(j)).near), moved_up(k, called_twins(names, areas, in_, c, (nth_maybe(a)(j)).near, c + i, a)(0, i))), _, _, nothing_before(j))));
-        eq_subst_r(λ(m: Nat) => Means(few, to, k + m, renamed(who, k, sent)), size, renamed_means(few, names, k, who, h, to, k, sent, first, le_refl(k), agree_with(k, names, homes), λ j small => {
-            let small' := eq_subst_r(λ(m: Nat) => j < m, size, small);
-            eq_subst_l(λ(x: Nat) => x < k, is_(j, small'), below(_, g.low(c + j, added_below(c, j, n, small'))))
+        have size: sent.len() = n := those_back_len(areas, inner, n)(c);
+        have known: (∀ j < n, j < a.len()) := λ j small => all_have_homes(c, a, n, inner, g, j, small);
+        have size_h: homes.len() = a.len() := homes_back_len(names, areas, in_, c, a, a)(0);
+        have is_: (∀ j < n, nth_place(sent)(j) = nth_place(areas)(inner(c + j))) := λ j small => those_back_nth(areas, inner, n)(c, j, small);
+        have near_: (∀ j < n, near_of(to, k + j) = all_contacts(names, areas, (nth_maybe(a)(j)).near) ++ moved_up(k, called_twins(names, areas, in_, c, (nth_maybe(a)(j)).near, c + j, a)(0, j))) := λ j small => named_new(k, homes)(k, names, j, eq_subst_l(λ(m: ℕ) => j < m, size_h, known(j, small))).trans(map_eq(λ(m: Maybe) => m.near ++ moved_up(k, m.twins), _, _, homes_back_nth(names, areas, in_, c, a, a)(0, j, known(j, small))).trans(map_eq(λ(i: ℕ) => all_contacts(names, areas, (nth_maybe(a)(j)).near) ++ moved_up(k, called_twins(names, areas, in_, c, (nth_maybe(a)(j)).near, c + i, a)(0, i)), _, _, nothing_before(j))));
+        eq_subst_r(λ(m: ℕ) => Means(few, to, k + m, renamed(who, k, sent)), size, renamed_means(few, names, k, who, h, to, k, sent, first, le_refl(k), agree_with(k, names, homes), λ j small => {
+            let small' := eq_subst_r(λ(m: ℕ) => j < m, size, small);
+            eq_subst_l(λ(x: ℕ) => x < k, is_(j, small'), below(_, g.low(c + j, added_below(c, j, n, small'))))
         }, Fitting::mk(λ j small i on _ => {
-            let small' := eq_subst_r(λ(m: Nat) => j < m, size, small);
-            have on': within(i, contacts(names, nth_place(areas)(inner(c + j)))) = true := eq_subst_r(λ(x: Nat) => within(i, contacts(names, x)) = true, is_(j, small'), on);
-            eq_subst_l(λ(xs: List<Nat>) => within(i, xs) = true, near_(j, small'), in_left(i, _, _, in_all_contacts(names, areas, inner(c + j), i, on', (nth_maybe(a)(j)).near)(back_is_near(c, a, n, inner, g, j, small'))))
+            let small' := eq_subst_r(λ(m: ℕ) => j < m, size, small);
+            have on': within(i, contacts(names, nth_place(areas)(inner(c + j)))) := eq_subst_r(λ(x: ℕ) => within(i, contacts(names, x)), is_(j, small'), on);
+            eq_subst_l(λ(xs: List<ℕ>) => within(i, xs), near_(j, small'), in_left(i, _, _, in_all_contacts(names, areas, inner(c + j), i, on', (nth_maybe(a)(j)).near)(back_is_near(c, a, n, inner, g, j, small'))))
         }, λ j b small less no => {
-            let small_j := eq_subst_r(λ(m: Nat) => j < m, size, small);
+            let small_j := eq_subst_r(λ(m: ℕ) => j < m, size, small);
             let small_b := lt_trans(b, j, n, less, small_j);
             have out: within(k + b, near_of(to, k + j)) = false := (meets_apart(to, k + b, k + j, no)).second;
             let twins := called_twins(names, areas, in_, c, (nth_maybe(a)(j)).near, c + j, a)(0, j);
-            have not_twin: within(b, twins) = false := not_true(_, λ on => impossible_tf(eq_subst_l(λ(xs: List<Nat>) => within(k + b, xs) = true, near_(j, small_j), in_right(k + b, all_contacts(names, areas, (nth_maybe(a)(j)).near), moved_up(k, twins), in_shifted(k, b, twins, on))).symm.trans(out)));
-            let two := called_twins_right(names, areas, in_, c, (nth_maybe(a)(j)).near, c + j, a)(0, j, b, less, known(b, small_b), eq_subst_l(λ(i: Nat) => within(i, twins) = false, nothing_before(b), not_twin));
-            have others: same(inner(c + b), inner(c + j)) = false := g.differ(c + b, c + j, added_below(c, b, n, small_b), added_below(c, j, n, small_j), eq_subst_r(λ(i: Nat) => meets(in_, c + i, c + j) = false, nothing_before(b), two.fst));
+            have not_twin: within(b, twins) = false := not_true(_, λ on => impossible_tf(eq_subst_l(λ(xs: List<ℕ>) => within(k + b, xs), near_(j, small_j), in_right(k + b, all_contacts(names, areas, (nth_maybe(a)(j)).near), moved_up(k, twins), in_shifted(k, b, twins, on))).symm.trans(out)));
+            let two := called_twins_right(names, areas, in_, c, (nth_maybe(a)(j)).near, c + j, a)(0, j, b, less, known(b, small_b), eq_subst_l(λ(i: ℕ) => within(i, twins) = false, nothing_before(b), not_twin));
+            have others: same(inner(c + b), inner(c + j)) = false := g.differ(c + b, c + j, added_below(c, b, n, small_b), added_below(c, j, n, small_j), eq_subst_r(λ(i: ℕ) => meets(in_, c + i, c + j) = false, nothing_before(b), two.fst));
             let apart := any_meets_right(names, areas, inner(c + b), inner(c + j), others, (nth_maybe(a)(j)).near, back_is_near(c, a, n, inner, g, j, small_j), (nth_maybe(a)(b)).near)(two.snd, back_is_near(c, a, n, inner, g, b, small_b));
-            cong_args(λ(x: Nat)(y: Nat) => meets(names, x, y), is_(b, small_b), is_(j, small_j)).trans(apart)
+            cong_args(λ(x: ℕ)(y: ℕ) => meets(names, x, y), is_(b, small_b), is_(j, small_j)).trans(apart)
         })))
     }
 
-    theorem kept_below(k, j, x: Nat, xs, ys: List<Nat>, ih: within(j, xs) = within(j, ys), low_: x < k): within(j, way(leb(k, x), xs, Cons(x, xs))) = within(j, Cons(x, ys)) {
-        map_eq(λ(b: Bool) => within(j, way(b, xs, Cons(x, xs))), _, _, leb_false(k, x, low_)).trans(map_eq(λ(b: Bool) => way(same(x, j), true, b), _, _, ih))
+    theorem kept_below(k, j, x: ℕ, xs, ys: List<ℕ>, ih: within(j, xs) = within(j, ys), low_: x < k): within(j, way(leb(k, x), xs, [x, ..xs])) = within(j, [x, ..ys]) {
+        map_eq(λ(b: Bool) => within(j, way(b, xs, [x, ..xs])), _, _, leb_false(k, x, low_)).trans(map_eq(λ(b: Bool) => way(same(x, j), true, b), _, _, ih))
     }
 
-    theorem left_above(k, j, x: Nat, xs, ys: List<Nat>, ih: within(j, xs) = within(j, ys), h: j < k, up: k <= x): within(j, way(leb(k, x), xs, Cons(x, xs))) = within(j, Cons(x, ys)) {
-        map_eq(λ(b: Bool) => within(j, way(b, xs, Cons(x, xs))), _, _, leb_true(k, x, up)).trans(ih.trans(map_eq(λ(b: Bool) => way(b, true, within(j, ys)), _, _, not_later(x, j, lt_of_lt_of_le(j, k, x, h, up))).symm))
+    theorem left_above(k, j, x: ℕ, xs, ys: List<ℕ>, ih: within(j, xs) = within(j, ys), h: j < k, up: k <= x): within(j, way(leb(k, x), xs, [x, ..xs])) = within(j, [x, ..ys]) {
+        map_eq(λ(b: Bool) => within(j, way(b, xs, [x, ..xs])), _, _, leb_true(k, x, up)).trans(ih.trans(map_eq(λ(b: Bool) => way(b, true, within(j, ys)), _, _, not_later(x, j, lt_of_lt_of_le(j, k, x, h, up))).symm))
     }
 
-    theorem one_below(k, j, x: Nat, xs, ys: List<Nat>, ih: within(j, xs) = within(j, ys), h: j < k): within(j, way(leb(k, x), xs, Cons(x, xs))) = within(j, Cons(x, ys)) {
+    theorem one_below(k, j, x: ℕ, xs, ys: List<ℕ>, ih: within(j, xs) = within(j, ys), h: j < k): within(j, way(leb(k, x), xs, [x, ..xs])) = within(j, [x, ..ys]) {
         match lt_or_ge(x, k) {
             Inl(p) => kept_below(k, j, x, xs, ys, ih, p),
             Inr(q) => left_above(k, j, x, xs, ys, ih, h, q)
         }
     }
 
-    theorem below_out(k, j: Nat, xs: List<Nat>, h: j < k): within(j, only_below(k, xs)) = within(j, xs) {
+    theorem below_out(k, j: ℕ, xs: List<ℕ>, h: j < k): within(j, only_below(k, xs)) = within(j, xs) {
         match xs {
-            Nil => Refl(),
-            Cons(x, rest) with (ih) => one_below(k, j, x, only_below(k, rest), rest, ih, h)
+            [] => Refl(),
+            [x, ..rest] with (ih) => one_below(k, j, x, only_below(k, rest), rest, ih, h)
         }
     }
 }

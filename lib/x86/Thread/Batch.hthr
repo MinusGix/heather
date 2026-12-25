@@ -22,62 +22,64 @@ import x86::Thread::Arith;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Thread::Turns;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::take };
 
-theorem index_past(i, n, k: Nat, h: Succ(i) + n == k): i + Succ(n) == k { by omega }
+theorem index_past(i, n, k: ℕ, h: Succ(i) + n = k): i + Succ(n) = k { by omega }
 
-theorem index_below(i, n, k: Nat, h: i + Succ(n) == k): i < k { by omega }
+theorem index_below(i, n, k: ℕ, h: i + Succ(n) = k): i < k { by omega }
 
-theorem index_step(i, n, k: Nat, h: i + Succ(n) == k): Succ(i) + n == k { by omega }
+theorem index_step(i, n, k: ℕ, h: i + Succ(n) = k): Succ(i) + n = k { by omega }
 
-theorem nat_comm_one(n: Nat): 1 + n == Succ(n) { by omega }
+theorem nat_comm_one(n: ℕ): 1 + n = Succ(n) { by omega }
 
-theorem zero_at_most(n: Nat): 0 <= n { by omega }
+theorem zero_at_most(n: ℕ): 0 <= n { by omega }
 
-theorem no_zero(n: Nat, h: 0 == Succ(n)): Empty { by omega }
+theorem no_zero(n: ℕ, h: 0 = Succ(n)): Empty { by omega }
 
 // `xs` are results for the elements from number `i` on.
-fn Indexed<α>(D: Nat → α → Sort, i: Nat, xs: List<α>) → Sort {
+fn Indexed<α>(D: ℕ → α → Sort, i: ℕ, xs: List<α>) → Sort {
     match xs generalizing (i) {
-        Nil => Unit,
-        Cons(x, rest) => Pair<D(i, x), Indexed(D, Succ(i), rest)>
+        [] => Unit,
+        [x, ..rest] => D(i, x) × Indexed(D, Succ(i), rest)
     }
 }
 
 namespace Indexed {
-    theorem mono<α>({ D, E: Nat → α → Sort }, f: (i: Nat, x: α) → D(i, x) → E(i, x), i: Nat, xs: List<α>, h: Indexed(D, i, xs)): Indexed(E, i, xs) {
-        match xs generalizing (i, h) {
-            Nil => (),
-            Cons(x, rest) => (f(i, x, h.fst), mono(f, Succ(i), rest, h.snd))
+    theorem mono<α>({ D, E: ℕ → α → Sort }, f: (i: ℕ, x: α) → D(i, x) → E(i, x), i: ℕ, xs: List<α>, h: Indexed(D, i, xs)): Indexed(E, i, xs) {
+        match xs {
+            [] => (),
+            [x, ..rest] => (f(i, x, h.fst), mono(f, Succ(i), rest, h.snd))
         }
     }
 
-    theorem later<α>({ D, E: Nat → α → Sort }, f: (i: Nat, x: α) → D(Succ(i), x) → E(Succ(i), x), i: Nat, xs: List<α>, h: Indexed(D, Succ(i), xs)): Indexed(E, Succ(i), xs) {
-        match xs generalizing (i, h) {
-            Nil => (),
-            Cons(x, rest) => (f(i, x, h.fst), later(f, Succ(i), rest, h.snd))
+    theorem later<α>({ D, E: ℕ → α → Sort }, f: (i: ℕ, x: α) → D(Succ(i), x) → E(Succ(i), x), i: ℕ, xs: List<α>, h: Indexed(D, Succ(i), xs)): Indexed(E, Succ(i), xs) {
+        match xs {
+            [] => (),
+            [x, ..rest] => (f(i, x, h.fst), later(f, Succ(i), rest, h.snd))
         }
     }
 
-    theorem take<α>({ D: Nat → α → Sort }, n, i: Nat, xs: List<α>, h: Indexed(D, i, xs)): Indexed(D, i, List::take(n, xs)) {
-        match n generalizing (i, xs, h) {
-            Zero => (),
-            Succ(n) => match xs generalizing (h) {
-                Nil => (),
-                Cons(x, rest) => (h.fst, take(n, Succ(i), rest, h.snd))
+    theorem take<α>({ D: ℕ → α → Sort }, n, i: ℕ, xs: List<α>, h: Indexed(D, i, xs)): Indexed(D, i, List::take(n, xs)) {
+        match n {
+            0 => (),
+            n + 1 => match xs {
+                [] => (),
+                [x, ..rest] => (h.fst, take(n, Succ(i), rest, h.snd))
             }
         }
     }
 }
 
 // What a batch gives: results for its first elements, at least one, and at most `ahead` more.
-record Batched<α>(D: Nat → α → Sort, ahead: Nat, xs: List<α>) {
+record Batched<α>(D: ℕ → α → Sort, ahead: ℕ, xs: List<α>) {
     each: Indexed(D, 0, xs),
-    some: Le(1, List::length(xs)),
-    most: Le(List::length(xs), Succ(ahead))
+    some: Le(1, xs.length()),
+    most: Le(xs.length(), Succ(ahead))
 }
 
 namespace Batched {
-    fn Maybe<α>(D: Nat → α → Sort, i: Nat, o: Option<α>) → Sort {
+    fn Maybe<α>(D: ℕ → α → Sort, i: ℕ, o: Option<α>) → Sort {
         match o {
             Some(a) => D(i, a),
             None => Unit
@@ -85,13 +87,13 @@ namespace Batched {
     }
 
     // The results up to the first element that failed.
-    theorem kept<α>({ D: Nat → α → Sort }, i: Nat, os: List<Option<α>>, h: Indexed(Maybe(D), i, os)): Pair<Indexed(D, i, List::filterMap(|x| x, List::takeWhile(Option::isSome, os))), Le(List::length(List::filterMap(|x| x, List::takeWhile(Option::isSome, os))), List::length(os))> {
-        match os generalizing (i, h) {
-            Nil => ((), le_refl(0)),
-            Cons(o, rest) => match o generalizing (h) {
+    theorem kept<α>({ D: ℕ → α → Sort }, i: ℕ, os: List<Option<α>>, h: Indexed(Maybe(D), i, os)): Indexed(D, i, List::filterMap(λ x => x, List::takeWhile(Option::isSome, os))) × Le(List::filterMap(λ x => x, List::takeWhile(Option::isSome, os)).length(), os.length()) {
+        match os {
+            [] => ((), le_refl(0)),
+            [o, ..rest] => match o {
                 None => ((), zero_at_most(_)),
                 Some(a) => {
-                    let r = kept(Succ(i), rest, h.snd);
+                    let r := kept(Succ(i), rest, h.snd);
                     ((h.fst, r.fst), nat_lift_le(_, _, r.snd))
                 }
             }
@@ -99,36 +101,36 @@ namespace Batched {
     }
 
     // The results of the elements in turn, the first of which didn't fail.
-    record Tries<α>(D: Nat → α → Sort, ahead: Nat, os: List<Option<α>>) {
-        first: Sigma(|a: α| Sigma(|rest: List<Option<α>>| Pair<os == Cons(Some(a), rest), Pair<D(0, a), Indexed(Maybe(D), 1, rest)>>)),
-        long: List::length(os) == Succ(ahead)
+    record Tries<α>(D: ℕ → α → Sort, ahead: ℕ, os: List<Option<α>>) {
+        first: Sigma(λ(a: α) => Sigma(λ(rest: List<Option<α>>) => (os = [Some(a), ..rest]) × D(0, a) × Indexed(Maybe(D), 1, rest))),
+        long: os.length() = Succ(ahead)
     }
 
-    theorem of_tries<α>({ D: Nat → α → Sort }, ahead: Nat, os: List<Option<α>>, h: Tries(D, ahead, os)): Batched(D, ahead, List::filterMap(|x| x, List::takeWhile(Option::isSome, os))) {
-        let a = h.first.fst;
-        let rest = h.first.snd.fst;
-        let r = kept(1, rest, h.first.snd.snd.snd.snd);
-        have long: Succ(List::length(rest)) == Succ(ahead) = map_eq(|os: List<Option<α>>| List::length(os), _, _, h.first.snd.snd.fst.symm).trans(h.long);
-        have done: Batched(D, ahead, Cons(a, List::filterMap(|x| x, List::takeWhile(Option::isSome, rest)))) = Batched(each = (h.first.snd.snd.snd.fst, r.fst), some = zero_below(_), most = eq_subst_r(|n: Nat| Le(Succ(List::length(List::filterMap(|x| x, List::takeWhile(Option::isSome, rest)))), n), long, nat_lift_le(_, _, r.snd)));
-        eq_subst_r(|os: List<Option<α>>| Batched(D, ahead, List::filterMap(|x| x, List::takeWhile(Option::isSome, os))), h.first.snd.snd.fst.symm, done)
+    theorem of_tries<α>({ D: ℕ → α → Sort }, ahead: ℕ, os: List<Option<α>>, h: Tries(D, ahead, os)): Batched(D, ahead, List::filterMap(λ x => x, List::takeWhile(Option::isSome, os))) {
+        let a := h.first.fst;
+        let rest := h.first.snd.fst;
+        let r := kept(1, rest, h.first.snd.snd.snd.snd);
+        have long: Succ(rest.length()) = Succ(ahead) := map_eq(λ(os: List<Option<α>>) => os.length(), _, _, h.first.snd.snd.fst.symm).trans(h.long);
+        have done: Batched(D, ahead, [a, ..List::filterMap(λ x => x, List::takeWhile(Option::isSome, rest))]) := Batched(each = (h.first.snd.snd.snd.fst, r.fst), some = zero_below(_), most = eq_subst_r(λ(n: ℕ) => Le(Succ(List::filterMap(λ x => x, List::takeWhile(Option::isSome, rest)).length()), n), long, nat_lift_le(_, _, r.snd)));
+        eq_subst_r(λ(os: List<Option<α>>) => Batched(D, ahead, List::filterMap(λ x => x, List::takeWhile(Option::isSome, os))), h.first.snd.snd.fst.symm, done)
     }
 }
 
 namespace Prog {
-    theorem looks_toOption<α>({ own: Rights }, { place: Placement }, { see: Seen }, { fault, fault': Exception → Sort }, { done: α → Sort }, t: Prog<α>, h: Looks(own, place, see, fault, done, t)): Looks(own, place, see, fault', |o| match o {
+    theorem looks_toOption<α>({ own: Rights }, { place: Placement }, { see: Seen }, { fault, fault': Exception → Sort }, { done: α → Sort }, t: Prog<α>, h: Looks(own, place, see, fault, done, t)): Looks(own, place, see, fault', λ o => match o {
         Some(a) => done(a),
         None => Unit
-    }, toOption(t)) {
-        match t generalizing (h) {
+    }, t.toOption()) {
+        match t {
             ret(a) => h,
-            exit(x) => match x generalizing (h) {
+            exit(x) => match x {
                 raise(e) => (),
                 _ => false_elim(h)
             },
-            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
-                any(bound) => |n, le| rec(n, h(n, le)),
-                choice(_) => |b| rec(b, h(b)),
-                translate(la, acc) => (h.fst, (rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
+            ask(q, k) with (rec) => match q {
+                any(bound) => λ n le => rec(n, h(n, le)),
+                choice(_) => λ b => rec(b, h(b)),
+                translate(la, acc) => (h.fst, (rec(_, h.snd.fst), λ c => rec(_, h.snd.snd(c)))),
                 load(loc) => (h.fst, (h.snd.fst, rec(_, h.snd.snd))),
                 _ => false_elim(h)
             }
@@ -136,73 +138,73 @@ namespace Prog {
     }
 
     // Trees that give results for the elements from number `i` on.
-    fn Trees<β>(own: Rights, place: Placement, see: Seen, fault: Exception → Sort, D: Nat → β → Sort, i: Nat, ts: List<Prog<β>>) → Sort { Indexed(|i, t| Looks(own, place, see, fault, D(i), t), i, ts) }
+    fn Trees<β>(own: Rights, place: Placement, see: Seen, fault: Exception → Sort, D: ℕ → β → Sort, i: ℕ, ts: List<Prog<β>>) → Sort { Indexed(λ i t => Looks(own, place, see, fault, D(i), t), i, ts) }
 
-    theorem looks_inTurn<β>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { D: Nat → β → Sort }, env: Env, r: Regs, i: Nat, ts: List<Prog<β>>, h: Trees(own, place, see, fault, D, i, ts)): Looks(own, place, see, fault, |p| Pair<Pair<Indexed(D, i, p.fst), List::length(p.fst) == List::length(ts)>, p.snd == r>, Sem::mapM(Sem::lift, ts)(env, r)) {
-        match ts generalizing (i, h) {
-            Nil => (((), Refl()), Refl()),
-            Cons(t, rest) => looks_bind(|p: Pair<β, Regs>| Sem::bind(Sem::mapM(Sem::lift, rest), |bs| Sem::pure(Cons(p.fst, bs)))(env, p.snd), bind(t, |a| Prog::ret((a, r))), looks_then(|a| Prog::ret((a, r)), t, h.fst, |a, da| looks_then(|p: Pair<List<β>, Regs>| Prog::ret((Cons(a, p.fst), p.snd)), Sem::mapM(Sem::lift, rest)(env, r), looks_inTurn(env, r, Succ(i), rest, h.snd), |p, k| (((da, k.fst.fst), map_eq(|n: Nat| Succ(n), _, _, k.fst.snd)), k.snd))))
+    theorem looks_inTurn<β>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { D: ℕ → β → Sort }, env: Env, r: Regs, i: ℕ, ts: List<Prog<β>>, h: Trees(own, place, see, fault, D, i, ts)): Looks(own, place, see, fault, λ p => (Indexed(D, i, p.fst) × (p.fst.length() = ts.length())) × (p.snd = r), Sem::mapM(Sem::lift, ts)(env, r)) {
+        match ts {
+            [] => (((), Refl()), Refl()),
+            [t, ..rest] => looks_bind(λ(p: β × Regs) => Sem::mapM(Sem::lift, rest).bind(λ bs => Sem::pure([p.fst, ..bs]))(env, p.snd), t.bind(λ a => Prog::ret((a, r))), looks_then(λ a => Prog::ret((a, r)), t, h.fst, λ a da => looks_then(λ(p: List<β> × Regs) => Prog::ret(([a, ..p.fst], p.snd)), Sem::mapM(Sem::lift, rest)(env, r), looks_inTurn(env, r, Succ(i), rest, h.snd), λ p k => (((da, k.fst.fst), map_eq(λ(n: ℕ) => Succ(n), _, _, k.fst.snd)), k.snd))))
         }
     }
 
-    theorem looks_mixed<β>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { D: Nat → β → Sort }, i: Nat, ts: List<Prog<β>>, h: Trees(own, place, see, fault, D, i, ts)): Looks(own, place, see, fault, |xs| Pair<Indexed(D, i, xs), List::length(xs) == List::length(ts)>, interleaveAll(ts)) {
-        match ts generalizing (i, h) {
-            Nil => ((), Refl()),
-            Cons(t, rest) => looks_then(|x: Pair<β, List<β>>| Prog::pure(Cons(x.fst, x.snd)), interleave(t, interleaveAll(rest)), looks_interleave(t, interleaveAll(rest), h.fst, looks_mixed(Succ(i), rest, h.snd)), |x, k| ((k.fst, k.snd.fst), map_eq(|n: Nat| Succ(n), _, _, k.snd.snd)))
+    theorem looks_mixed<β>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { D: ℕ → β → Sort }, i: ℕ, ts: List<Prog<β>>, h: Trees(own, place, see, fault, D, i, ts)): Looks(own, place, see, fault, λ xs => Indexed(D, i, xs) × (xs.length() = ts.length()), interleaveAll(ts)) {
+        match ts {
+            [] => ((), Refl()),
+            [t, ..rest] => looks_then(λ(x: β × List<β>) => Prog::pure([x.fst, ..x.snd]), t.interleave(interleaveAll(rest)), looks_interleave(t, interleaveAll(rest), h.fst, looks_mixed(Succ(i), rest, h.snd)), λ x k => ((k.fst, k.snd.fst), map_eq(λ(n: ℕ) => Succ(n), _, _, k.snd.snd)))
         }
     }
 
     // The trees of the elements from number `i` on.
-    fn detached<α>(element: Nat → Sem(α), env: Env, r: Regs, k: Nat) → Prog<α> { bind(element(k, env, r), |x| Prog::ret(x.fst)) }
+    fn detached<α>(element: ℕ → Sem(α), env: Env, r: Regs, k: ℕ) → Prog<α> { element(k, env, r).bind(λ x => Prog::ret(x.fst)) }
 
-    theorem detaches<α>(element: Nat → Sem(α), env: Env, r: Regs, ks: List<Nat>): Sem::mapM(|k| Sem::detach(element(k)), ks)(env, r) == Prog::ret((List::map(detached(element, env, r), ks), r)) {
+    theorem detaches<α>(element: ℕ → Sem(α), env: Env, r: Regs, ks: List<ℕ>): Sem::mapM(λ k => element(k).detach(), ks)(env, r) = Prog::ret((List::map(detached(element, env, r), ks), r)) {
         match ks {
-            Nil => Refl(),
-            Cons(k, rest) => map_eq(|t: Prog<Pair<List<Prog<α>>, Regs>>| bind(t, |p| Prog::ret((Cons(detached(element, env, r, k), p.fst), p.snd))), _, _, detaches(element, env, r, rest))
+            [] => Refl(),
+            [k, ..rest] => map_eq(λ(t: Prog<List<Prog<α>> × Regs>) => t.bind(λ p => Prog::ret(([detached(element, env, r, k), ..p.fst], p.snd))), _, _, detaches(element, env, r, rest))
         }
     }
 
-    theorem later_trees<α>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { D: Nat → α → Sort }, element: Nat → Sem(α), env: Env, r: Regs, last, i, n: Nat, at: i + n == last, each: (k: Nat) → Lt(k, last) → Looks(own, place, see, fault, |p| D(k, p.fst), element(k, env, r))): Pair<Trees(own, place, see, fault, Batched::Maybe(D), i, List::map(toOption, List::map(detached(element, env, r), List::range'(i, n)))), List::length(List::map(toOption, List::map(detached(element, env, r), List::range'(i, n)))) == n> {
-        match n generalizing (i, at) {
-            Zero => ((), Refl()),
-            Succ(n) => {
-                let rest = later_trees(own := own, place := place, see := see, fault := fault, D := D, element, env, r, last, Succ(i), n, index_step(i, n, last, at), each);
-                ((looks_mono(|o, h| match o generalizing (h) {
+    theorem later_trees<α>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { D: ℕ → α → Sort }, element: ℕ → Sem(α), env: Env, r: Regs, last, i, n: ℕ, at: i + n = last, each: (k: ℕ) → Lt(k, last) → Looks(own, place, see, fault, λ p => D(k, p.fst), element(k, env, r))): Trees(own, place, see, fault, Batched::Maybe(D), i, List::map(toOption, List::map(detached(element, env, r), List::range'(i, n)))) × (List::map(toOption, List::map(detached(element, env, r), List::range'(i, n))).length() = n) {
+        match n {
+            0 => ((), Refl()),
+            n + 1 => {
+                let rest := later_trees(own := own, place := place, see := see, fault := fault, D := D, element, env, r, last, Succ(i), n, index_step(i, n, last, at), each);
+                ((looks_mono(λ o h => match o {
                     Some(a) => h,
                     None => ()
-                }, _, looks_toOption(fault := fault, detached(element, env, r, i), looks_detached(done := D(i), element(i), env, r, each(i, index_below(i, n, last, at))))), rest.fst), map_eq(|n: Nat| Succ(n), _, _, rest.snd))
+                }, _, looks_toOption(fault := fault, detached(element, env, r, i), looks_detached(done := D(i), element(i), env, r, each(i, index_below(i, n, last, at))))), rest.fst), map_eq(λ(n: ℕ) => Succ(n), _, _, rest.snd))
             }
         }
     }
 
     // A batch whose elements only look.
-    theorem looks_batch<α>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, D: Nat → α → Sort, plan: StringBatch, element: Nat → Sem(α), env: Env, r: Regs, each: (k: Nat) → Lt(k, Succ(plan.ahead)) → Looks(own, place, see, fault, |p| D(k, p.fst), element(k, env, r))): Looks(own, place, see, fault, |p| Pair<Batched(D, plan.ahead, p.fst), p.snd == r>, StringInstr::batch(plan, element)(env, r)) {
-        let first: Prog<Option<α>> = bind(detached(element, env, r, 0), |a| Prog::ret(Some(a)));
-        let later = List::map(toOption, List::map(detached(element, env, r), List::range'(1, plan.ahead)));
-        let First = |o: Option<α>| Sigma(|a: α| Pair<o == Some(a), D(0, a)>);
+    theorem looks_batch<α>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, D: ℕ → α → Sort, plan: StringBatch, element: ℕ → Sem(α), env: Env, r: Regs, each: (k: ℕ) → Lt(k, Succ(plan.ahead)) → Looks(own, place, see, fault, λ p => D(k, p.fst), element(k, env, r))): Looks(own, place, see, fault, λ p => Batched(D, plan.ahead, p.fst) × (p.snd = r), StringInstr::batch(plan, element)(env, r)) {
+        let first: Prog<Option<α>> := detached(element, env, r, 0).bind(λ a => Prog::ret(Some(a)));
+        let later := List::map(toOption, List::map(detached(element, env, r), List::range'(1, plan.ahead)));
+        let First := λ(o: Option<α>) => Sigma(λ(a: α) => (o = Some(a)) × D(0, a));
         // Results where the first has not failed.
-        let E: Nat → Option<α> → Sort = |i, o| match i {
-            Zero => First(o),
-            Succ(i) => Batched::Maybe(D, Succ(i), o)
+        let E: ℕ → Option<α> → Sort := λ i o => match i {
+            0 => First(o),
+            i + 1 => Batched::Maybe(D, Succ(i), o)
         };
-        have one: Looks(own, place, see, fault, First, first) = looks_then(|a| Prog::ret(Some(a)), detached(element, env, r, 0), looks_detached(done := D(0), element(0), env, r, each(0, zero_below(plan.ahead))), |a, d| (a, (Refl(), d)));
-        let more = later_trees(own := own, place := place, see := see, fault := fault, D := D, element, env, r, Succ(plan.ahead), 1, plan.ahead, nat_comm_one(plan.ahead), each);
-        have trees: Trees(own, place, see, fault, E, 0, Cons(first, later)) = (one, Indexed::later(|_, _, h| h, 0, later, more.fst));
-        have tries: (os: List<Option<α>>) → Indexed(E, 0, os) → List::length(os) == List::length(Cons(first, later)) → Batched::Tries(D, plan.ahead, os) = |os, h, long| {
-            have long': List::length(os) == Succ(plan.ahead) = long.trans(map_eq(|n: Nat| Succ(n), _, _, more.snd));
-            match os generalizing (h, long, long') {
-                Nil => false_elim(no_zero(_, long')),
-                Cons(o, rest) => Batched::Tries(first = (h.fst.fst, (rest, (map_eq(|o: Option<α>| Cons(o, rest), _, _, h.fst.snd.fst), (h.fst.snd.snd, Indexed::later(|_, _, h| h, 0, rest, h.snd))))), long = long')
+        have one: Looks(own, place, see, fault, First, first) := looks_then(λ a => Prog::ret(Some(a)), detached(element, env, r, 0), looks_detached(done := D(0), element(0), env, r, each(0, zero_below(plan.ahead))), λ a d => (a, (Refl(), d)));
+        let more := later_trees(own := own, place := place, see := see, fault := fault, D := D, element, env, r, Succ(plan.ahead), 1, plan.ahead, nat_comm_one(plan.ahead), each);
+        have trees: Trees(own, place, see, fault, E, 0, [first, ..later]) := (one, Indexed::later(λ _ _ h => h, 0, later, more.fst));
+        have tries: (os: List<Option<α>>) → Indexed(E, 0, os) → os.length() = [first, ..later].length() → Batched::Tries(D, plan.ahead, os) := λ os h long => {
+            have long': os.length() = Succ(plan.ahead) := long.trans(map_eq(λ(n: ℕ) => Succ(n), _, _, more.snd));
+            match os {
+                [] => false_elim(no_zero(_, long')),
+                [o, ..rest] => Batched::Tries(first = (h.fst.fst, (rest, (map_eq(λ(o: Option<α>) => [o, ..rest], _, _, h.fst.snd.fst), (h.fst.snd.snd, Indexed::later(λ _ _ h => h, 0, rest, h.snd))))), long = long')
             }
         };
-        have run: (b: Bool) → Looks(own, place, see, fault, |p: Pair<List<α>, Regs>| Pair<Batched(D, plan.ahead, p.fst), p.snd == r>, bind((if b { Sem::mapM(Sem::lift, Cons(first, later)) } else { Sem::lift(interleaveAll(Cons(first, later))) })(env, r), |p| Prog::ret((List::filterMap(|x| x, List::takeWhile(Option::isSome, p.fst)), p.snd)))) = |b| match b {
-            true => looks_then(_, Sem::mapM(Sem::lift, Cons(first, later))(env, r), looks_inTurn(env, r, 0, Cons(first, later), trees), |p, k| (Batched::of_tries(plan.ahead, p.fst, tries(p.fst, k.fst.fst, k.fst.snd)), k.snd)),
-            false => looks_bind(_, bind(interleaveAll(Cons(first, later)), |a| Prog::ret((a, r))), looks_then(|a| Prog::ret((a, r)), interleaveAll(Cons(first, later)), looks_mixed(0, Cons(first, later), trees), |os, k| (Batched::of_tries(plan.ahead, os, tries(os, k.fst, k.snd)), Refl())))
+        have run: (b: Bool) → Looks(own, place, see, fault, λ(p: List<α> × Regs) => Batched(D, plan.ahead, p.fst) × (p.snd = r), (if b { Sem::mapM(Sem::lift, [first, ..later]) } else { Sem::lift(interleaveAll([first, ..later])) })(env, r).bind(λ p => Prog::ret((List::filterMap(λ x => x, List::takeWhile(Option::isSome, p.fst)), p.snd)))) := λ b => match b {
+            true => looks_then(_, Sem::mapM(Sem::lift, [first, ..later])(env, r), looks_inTurn(env, r, 0, [first, ..later], trees), λ p k => (Batched::of_tries(plan.ahead, p.fst, tries(p.fst, k.fst.fst, k.fst.snd)), k.snd)),
+            false => looks_bind(_, interleaveAll([first, ..later]).bind(λ a => Prog::ret((a, r))), looks_then(λ a => Prog::ret((a, r)), interleaveAll([first, ..later]), looks_mixed(0, [first, ..later], trees), λ os k => (Batched::of_tries(plan.ahead, os, tries(os, k.fst, k.snd)), Refl())))
         };
-        let rest = |x: Pair<List<Prog<α>>, Regs>| Sem::bind(if beq(plan.order, MoveOrder::inOrder) { Sem::mapM(Sem::lift, Cons(first, List::map(toOption, x.fst))) } else { Sem::lift(interleaveAll(Cons(first, List::map(toOption, x.fst)))) }, |results| Sem::pure(List::filterMap(|x| x, List::takeWhile(Option::isSome, results))))(env, x.snd);
-        let ks = List::range'(1, plan.ahead);
-        have ran: Looks(own, place, see, fault, |p| Pair<Batched(D, plan.ahead, p.fst), p.snd == r>, bind(Prog::ret((List::map(detached(element, env, r), ks), r)), rest)) = run(beq(plan.order, MoveOrder::inOrder));
-        have all: Looks(own, place, see, fault, |p| Pair<Batched(D, plan.ahead, p.fst), p.snd == r>, bind(Sem::mapM(|k| Sem::detach(element(k)), ks)(env, r), rest)) = eq_subst_r(|t: Prog<Pair<List<Prog<α>>, Regs>>| Looks(own, place, see, fault, |p| Pair<Batched(D, plan.ahead, p.fst), p.snd == r>, bind(t, rest)), detaches(element, env, r, ks), ran);
+        let rest := λ(x: List<Prog<α>> × Regs) => Sem::bind(if beq(plan.order, MoveOrder::inOrder) { Sem::mapM(Sem::lift, [first, ..List::map(toOption, x.fst)]) } else { Sem::lift(interleaveAll([first, ..List::map(toOption, x.fst)])) }, λ results => Sem::pure(List::filterMap(λ x => x, List::takeWhile(Option::isSome, results))))(env, x.snd);
+        let ks := List::range'(1, plan.ahead);
+        have ran: Looks(own, place, see, fault, λ p => Batched(D, plan.ahead, p.fst) × (p.snd = r), bind(Prog::ret((List::map(detached(element, env, r), ks), r)), rest)) := run(beq(plan.order, MoveOrder::inOrder));
+        have all: Looks(own, place, see, fault, λ p => Batched(D, plan.ahead, p.fst) × (p.snd = r), Sem::mapM(λ k => element(k).detach(), ks)(env, r).bind(rest)) := eq_subst_r(λ(t: Prog<List<Prog<α>> × Regs>) => Looks(own, place, see, fault, λ p => Batched(D, plan.ahead, p.fst) × (p.snd = r), t.bind(rest)), detaches(element, env, r, ks), ran);
         all
     }
 }

@@ -54,16 +54,16 @@ theorem Linux::sent_by_one(thing: Thing, r: Linux::Request): {
 
 // # The beginning of a line moves to the front
 struct Moves(page: Text, from, to: u64, now: (page: Text, i: u64, j: u64)) {
-    length: len(now.page) = len(page),
+    length: now.page.len() = page.len(),
     place: now.j.toNat() = from.toNat() + now.i.toNat(),
     inside: now.j.toNat() <= to.toNat(),
-    moved: ∀ k: Nat, k < now.i.toNat() → nth(now.page, k) = nth(page, from.toNat() + k),
-    rest: ∀ k: Nat, now.j.toNat() <= k → nth(now.page, k) = nth(page, k),
+    moved: ∀ k < now.i.toNat(), now.page.get(k) = page.get(from.toNat() + k),
+    rest: ∀ k: ℕ, now.j.toNat() <= k → now.page.get(k) = page.get(k),
 }
 
-theorem to_front_is(page: Text, from, to: u64, low: from.toNat() <= to.toNat(), high: to.toNat() <= len(page)): {
+theorem to_front_is(page: Text, from, to: u64, low: from.toNat() <= to.toNat(), high: to.toNat() <= page.len()): {
     let after := to_front(page, from, to);
-    len(after) = len(page) ∧ take(after, (to - from).toNat()) = window(page, from.toNat(), to.toNat())
+    after.len() = page.len() ∧ after.take((to - from).toNat()) = page.window(from.toNat(), to.toNat())
 } {
     rw(to_front);
     apply Loop::keeps(to_front::loop(to), λ now => Moves(page, from, to, now));
@@ -78,10 +78,10 @@ theorem to_front_is(page: Text, from, to: u64, low: from.toNat() <= to.toNat(), 
         let (page', i, j) := now;
         have places := so_far.place;
         have length := so_far.length;
-        have here: i.toNat() < len(page') ∧ j.toNat() < len(page') := ⟨by omega, by omega⟩;
+        have here: i.toNat() < page'.len() ∧ j.toNat() < page'.len() := ⟨by omega, by omega⟩;
         have next_i: (i + 1).toNat() = i.toNat() + 1 := by omega;
         have next_j: (j + 1).toNat() = j.toNat() + 1 := by omega;
-        if there: i.toNat() < len(page') && j.toNat() < len(page') {
+        if there: i.toNat() < page'.len() && j.toNat() < page'.len() {
             Moves {
                 length: (len_put_at(_, _, _, _)).trans(length),
                 place: by omega,
@@ -104,23 +104,23 @@ theorem to_front_is(page: Text, from, to: u64, low: from.toNat() <= to.toNat(), 
         have moved: now.i.toNat() = to.toNat() - from.toNat() := by omega;
         let count := to.toNat() - from.toNat();
         have length := so_far.length;
-        have behind: len(drop(page, from.toNat())) = len(page) - from.toNat() := (len_drop(page, from.toNat())).trans(std::data::list::window::index_sub_is(_, _));
-        have taken := take_same(now.page, drop(page, from.toNat()), count, by omega, by omega, λ k low => (so_far.moved(k, by omega)).trans((nth_from(page, from.toNat(), k)).symm));
-        rw(all, window, std::data::list::window::index_sub_is(to.toNat(), from.toNat()));
+        have behind: page.drop(from.toNat()).len() = page.len() - from.toNat() := (len_drop(page, from.toNat())).trans(std::data::list::window::index_sub_is(_, _));
+        have taken := take_same(now.page, page.drop(from.toNat()), count, by omega, by omega, λ k low => (so_far.moved(k, by omega)).trans((nth_from(page, from.toNat(), k)).symm));
+        rw(all, List::window, std::data::list::window::index_sub_is(to.toNat(), from.toNat()));
         ⟨length, taken⟩
     };
 }
 
 // # One call of Linux
-theorem in_buffer_begins(bytes: List<u8>, m, n: Nat, fits: n <= m): take(Linux::in_buffer(bytes, m), n) = Linux::in_buffer(bytes, n) {
+theorem in_buffer_begins(bytes: List<u8>, m, n: ℕ, fits: n <= m): Linux::in_buffer(bytes, m).take(n) = Linux::in_buffer(bytes, n) {
     match m generalizing (bytes, n, fits) {
-        Zero => match n generalizing (fits) {
-            Zero => Refl(),
-            Succ(k) => false_elim(below_zero(k, fits)),
+        0 => match n {
+            0 => Refl(),
+            k + 1 => false_elim(below_zero(k, fits)),
         },
-        Succ(m) with (ih) => match n generalizing (fits) {
-            Zero => take_zero(_),
-            Succ(n) => match bytes {
+        m + 1 with (ih) => match n {
+            0 => take_zero(_),
+            n + 1 => match bytes {
                 [] => cong(λ(t: List<u8>) => [0, ..t], _, _, ih([], n, by omega)),
                 [b, ..bytes] => cong(λ(t: List<u8>) => [b, ..t], _, _, ih(bytes, n, by omega)),
             },
@@ -129,31 +129,31 @@ theorem in_buffer_begins(bytes: List<u8>, m, n: Nat, fits: n <= m): take(Linux::
 }
 
 // What is there already stays as it is.
-theorem in_part_keeps(page: Text, used, most: Nat, bytes: List<u8>, room: used + most <= len(page)): take(Linux::in_part(page, used, most, bytes), used) = take(page, used) {
+theorem in_part_keeps(page: Text, used, most: ℕ, bytes: List<u8>, room: used + most <= page.len()): Linux::in_part(page, used, most, bytes).take(used) = page.take(used) {
     let came := Linux::in_buffer(bytes, most);
-    have length: len(Linux::in_part(page, used, most, bytes)) = len(page) := Linux::in_part_length(page, used, most, bytes, room);
+    have length: Linux::in_part(page, used, most, bytes).len() = page.len() := Linux::in_part_length(page, used, most, bytes, room);
     take_same(_, page, used, by omega, by omega, λ k low => nth_put_window_before(page, used, came, k, by omega, low))
 }
 
 // Of the page there is what was there before, and then what came.
-theorem in_part_begins(page: Text, used, most, n: Nat, bytes: List<u8>, room: used + most <= len(page), fits: n <= most): take(Linux::in_part(page, used, most, bytes), used + n) = take(page, used) ++ Linux::in_buffer(bytes, n) {
+theorem in_part_begins(page: Text, used, most, n: ℕ, bytes: List<u8>, room: used + most <= page.len(), fits: n <= most): Linux::in_part(page, used, most, bytes).take(used + n) = page.take(used) ++ Linux::in_buffer(bytes, n) {
     let came := Linux::in_buffer(bytes, most);
-    let after := put_window(page, used, came);
-    have length: len(came) = most := Linux::in_buffer_length(bytes, most);
-    have before: take(after, used) = take(page, used) := in_part_keeps(page, used, most, bytes, room);
-    have new: window(after, used, used + n) = Linux::in_buffer(bytes, n) := {
-        have all: window(after, used, used + len(came)) = came := window_put_window(page, used, came, by omega);
-        rw(-take_of_window(after, start = used, end = used + len(came), n = n, by omega), all);
+    let after := page.put_window(used, came);
+    have length: came.len() = most := Linux::in_buffer_length(bytes, most);
+    have before: after.take(used) = page.take(used) := in_part_keeps(page, used, most, bytes, room);
+    have new: after.window(used, used + n) = Linux::in_buffer(bytes, n) := {
+        have all: after.window(used, used + came.len()) = came := window_put_window(page, used, came, by omega);
+        rw(-take_of_window(after, start = used, end = used + came.len(), n = n, by omega), all);
         in_buffer_begins(bytes, most, n, fits)
     };
     calc {
-        take(after, used + n) = take(after, used) ++ window(after, used, used + n) := (take_window(after, used, used + n, by omega)).symm,
-        = take(page, used) ++ Linux::in_buffer(bytes, n) := by rw(before, new),
+        after.take(used + n) = after.take(used) ++ after.window(used, used + n) := (take_window(after, used, used + n, by omega)).symm,
+        = page.take(used) ++ Linux::in_buffer(bytes, n) := by rw(before, new),
     }
 }
 
 // The page has room for what it says that it has.
-fn Filling::Inside(file: Filling) → Sort { file.used.toNat() <= len(file.page) }
+fn Filling::Inside(file: Filling) → Sort { file.used.toNat() <= file.page.len() }
 
 // All that comes from here on, with what is in the page already.
 fn Filling::total(file: Filling) → Text { file.text() ++ Linux::sent(file.raw.thing.answers) }
@@ -166,14 +166,14 @@ fn Filling::Came(t: Text, after: Filling, total: Text) → Sort {
     }
 }
 
-theorem Filling::some_came({ t: Text }, { after: Filling }, { total: Text }, some: 0 < len(t), text: t = after.text(), rest: after.total() = total): Filling::Came(t, after, total) {
-    match t generalizing (some, text) {
+theorem Filling::some_came({ t: Text }, { after: Filling }, { total: Text }, some: 0 < t.len(), text: t = after.text(), rest: after.total() = total): Filling::Came(t, after, total) {
+    match t {
         [] => false_elim(below_zero(0, some)),
         [_, .._] => ⟨text, rest⟩,
     }
 }
 
-fn Filling::Loses(from: Filling, got: Pair<Result<Text, Error>, Filling>) → Sort {
+fn Filling::Loses(from: Filling, got: Result<Text, Error> × Filling) → Sort {
     from.Inside() → match got {
         (Ok(t), after) => after.Inside() ∧ Filling::Came(t, after, from.total()),
         (Err(_), _) => Unit,
@@ -183,23 +183,23 @@ fn Filling::Loses(from: Filling, got: Pair<Result<Text, Error>, Filling>) → So
 theorem Filling::adds(all, used, n: u64, room: used < all, fits: n <= all - used): (used + n).toNat() = used.toNat() + n.toNat() { by omega }
 
 // `a` is what Linux answers this time.
-theorem Filling::one_call(raw, later: LinuxDisk, number: u64, page: Text, used, most: u64, a: Linux::Reply, sent: Linux::sent(raw.thing.answers) = Linux::sends(a, Linux::sent(later.thing.answers)), room: used.toNat() + most.toNat() <= len(page), sum: ∀ n: u64, n <= most → (used + n).toNat() = used.toNat() + n.toNat()): {
+theorem Filling::one_call(raw, later: LinuxDisk, number: u64, page: Text, used, most: u64, a: Linux::Reply, sent: Linux::sent(raw.thing.answers) = Linux::sends(a, Linux::sent(later.thing.answers)), room: used.toNat() + most.toNat() <= page.len(), sum: ∀ n: u64, n <= most → (used + n).toNat() = used.toNat() + n.toNat()): {
     let from := Filling { raw: raw, number: number, page: page, used: used };
     let after := Filling { raw: later, number: number, page: Linux::in_part(page, used.toNat(), most.toNat(), a.bytes), used: used };
     Insist(Filling::Loses, from, Filling::came(after, most, Answer::of(a.word)))
 } {
     let page' := Linux::in_part(page, used.toNat(), most.toNat(), a.bytes);
-    have length: len(page') = len(page) := Linux::in_part_length(page, used.toNat(), most.toNat(), a.bytes, room);
-    have before: take(page', used.toNat()) = take(page, used.toNat()) := in_part_keeps(page, used.toNat(), most.toNat(), a.bytes, room);
+    have length: page'.len() = page.len() := Linux::in_part_length(page, used.toNat(), most.toNat(), a.bytes, room);
+    have before: page'.take(used.toNat()) = page.take(used.toNat()) := in_part_keeps(page, used.toNat(), most.toNat(), a.bytes, room);
     rw(Linux::sends) in sent;
     rw(Filling::came);
-    match Answer::of(a.word) generalizing (sent) {
+    match Answer::of(a.word) {
         Answer::did(n) => if zero: n = 0 {
             λ inside => {
-                have inside: used.toNat() <= len(page) := inside;
-                have inside': used.toNat() <= len(page') := by omega;
+                have inside: used.toNat() <= page.len() := inside;
+                have inside': used.toNat() <= page'.len() := by omega;
                 have none: Linux::sent(raw.thing.answers) = b"" := by ground(sent, zero);
-                have all: take(page', used.toNat()) = take(page, used.toNat()) ++ Linux::sent(raw.thing.answers) := {
+                have all: page'.take(used.toNat()) = page.take(used.toNat()) ++ Linux::sent(raw.thing.answers) := {
                     rw(before, none);
                     (append_nil(_)).symm
                 };
@@ -210,26 +210,26 @@ theorem Filling::one_call(raw, later: LinuxDisk, number: u64, page: Text, used, 
                 λ inside => {
                     have adds := sum(n, fits);
                     have some: Linux::sent(raw.thing.answers) = Linux::in_buffer(a.bytes, n.toNat()) ++ Linux::sent(later.thing.answers) := by ground(sent, zero);
-                    have inside': (used + n).toNat() <= len(page') := by omega;
-                    have text: take(page', (used + n).toNat()) = take(page, used.toNat()) ++ Linux::in_buffer(a.bytes, n.toNat()) := {
+                    have inside': (used + n).toNat() <= page'.len() := by omega;
+                    have text: page'.take((used + n).toNat()) = page.take(used.toNat()) ++ Linux::in_buffer(a.bytes, n.toNat()) := {
                         rw(adds);
                         in_part_begins(page, used.toNat(), most.toNat(), n.toNat(), a.bytes, room, by omega)
                     };
-                    have total: take(page', (used + n).toNat()) ++ Linux::sent(later.thing.answers) = take(page, used.toNat()) ++ Linux::sent(raw.thing.answers) := {
+                    have total: page'.take((used + n).toNat()) ++ Linux::sent(later.thing.answers) = page.take(used.toNat()) ++ Linux::sent(raw.thing.answers) := {
                         rw(text, some);
                         append_assoc(_, _, _)
                     };
                     have some: 0 < n.toNat() := by omega;
-                    have long: 0 < len(take(page', (used + n).toNat())) := by omega;
+                    have long: 0 < page'.take((used + n).toNat()).len() := by omega;
                     ⟨inside', Filling::some_came(long, Refl(), total)⟩
                 }
             } else { λ _ => () }
         },
         Answer::interrupted => λ last more inside => {
-            have inside': used.toNat() <= len(page') := by omega;
+            have inside': used.toNat() <= page'.len() := by omega;
             have same: Linux::sent(raw.thing.answers) = Linux::sent(later.thing.answers) := sent;
-            have total: take(page', used.toNat()) ++ Linux::sent(later.thing.answers) = take(page, used.toNat()) ++ Linux::sent(raw.thing.answers) := by rw(before, same);
-            have total: Filling::total(Filling::mk(later, number, page', used)) = Filling::total(Filling::mk(raw, number, page, used)) := total;
+            have total: page'.take(used.toNat()) ++ Linux::sent(later.thing.answers) = page.take(used.toNat()) ++ Linux::sent(raw.thing.answers) := by rw(before, same);
+            have total: Filling::mk(later, number, page', used).total() = Filling::mk(raw, number, page, used).total() := total;
             have more := more(inside');
             rw(total) in more;
             more
@@ -239,7 +239,7 @@ theorem Filling::one_call(raw, later: LinuxDisk, number: u64, page: Text, used, 
 }
 
 theorem Filling::keeps(file: Filling): Insist(Filling::Loses, file, Filling::receive(file)) {
-    let all: u64 := BitVec::ofNat(len(file.page));
+    let all: u64 := BitVec::ofNat(file.page.len());
     rw(Filling::receive);
     if room: file.used < all {
         rw(LinuxDisk::read_into);
@@ -256,7 +256,7 @@ theorem Filling::keeps(file: Filling): Insist(Filling::Loses, file, Filling::rec
 theorem next_loses(file: Input<File<Filling>>, on: file.stopped = false, inside: file.inner.raw.Inside()): {
     let before := file.inner.raw.total();
     match Input::next(file) {
-        (None, after) => after.stopped = true ∧ after.inner.raw.Inside() ∧ after.inner.raw.text() = before,
+        (None, after) => after.stopped ∧ after.inner.raw.Inside() ∧ after.inner.raw.text() = before,
         (Some(text), after) => match text {
             Ok(t) => after.stopped = false ∧ after.inner.raw.Inside() ∧ t = after.inner.raw.text() ∧ after.inner.raw.total() = before,
             Err(_) => Unit,
@@ -270,8 +270,8 @@ theorem next_loses(file: Input<File<Filling>>, on: file.stopped = false, inside:
     rw(Input::next);
     if stopped: file.stopped { by ground(on, stopped) } else {
         rw(fetched);
-        match insist(Filling::left, Filling::receive, signals, file.inner.raw) generalizing (keeps) {
-            (Ok(t), _) => match t generalizing (keeps) {
+        match insist(Filling::left, Filling::receive, signals, file.inner.raw) {
+            (Ok(t), _) => match t {
                 [] => ⟨Refl(), keeps.left, keeps.right⟩,
                 [_, .._] => ⟨by ground(on), keeps.left, keeps.right.left, keeps.right.right⟩,
             },
@@ -282,10 +282,10 @@ theorem next_loses(file: Input<File<Filling>>, on: file.stopped = false, inside:
 
 // # Until a line ends
 // `end` is where the last line in the page ends then, and 0 means that this is all there is.
-fn NothingLost(before: Text, got: Pair<Result<u64, Error>, Input<File<Filling>>>) → Sort {
+fn NothingLost(before: Text, got: Result<u64, Error> × Input<File<Filling>>) → Sort {
     match got {
         (Ok(end), after) => after.inner.raw.Inside() ∧ end.toNat() <= after.inner.raw.used.toNat() ∧
-            (end = 0 → after.stopped = true ∧ after.inner.raw.text() = before) ∧ (end != 0 → after.stopped = false ∧ after.inner.raw.total() = before),
+            (end = 0 → after.stopped ∧ after.inner.raw.text() = before) ∧ (end != 0 → after.stopped = false ∧ after.inner.raw.total() = before),
         (Err(_), _) => Unit,
     }
 }
@@ -294,16 +294,16 @@ theorem next_end_loses(file: Input<File<Filling>>): file.stopped = false → fil
     Read::induct(λ(file: Input<File<Filling>>) => file.stopped = false → file.inner.raw.Inside() → NothingLost(file.inner.raw.total(), next_end(file)), λ file later on inside => {
         have next := next_loses(file, on, inside);
         rw(next_end_next(file));
-        match Input::next(file) generalizing (later, next) {
+        match Input::next(file) {
             (None, after) => ⟨next.right.left, by omega, λ _ => ⟨next.left, next.right.right⟩, λ no => false_elim(no(Refl()))⟩,
-            (Some(text), after) => match text generalizing (later, next) {
+            (Some(text), after) => match text {
                 Err(_) => (),
                 Ok(text) => {
                     let ⟨on, inside, shows, total⟩ := next;
                     if some: lines_end(text) != 0 {
                         have low: (lines_end(text)).toNat() <= after.inner.raw.used.toNat() := {
                             have inside := lines_end_inside(text);
-                            have short: len(text) <= after.inner.raw.used.toNat() := {
+                            have short: text.len() <= after.inner.raw.used.toNat() := {
                                 rw(shows, Filling::text);
                                 by omega
                             };
@@ -327,11 +327,11 @@ fn LineFile::Good(file: LineFile) → Sort { file.file.inner.raw.Inside() ∧ fi
 // What is still to come: the beginning of a line, and what Linux sends.
 fn LineFile::rest(file: LineFile) → Text {
     let filling := file.file.inner.raw;
-    if file.file.stopped { b"" } else { window(filling.page, file.given.toNat(), filling.used.toNat()) ++ Linux::sent(filling.raw.thing.answers) }
+    if file.file.stopped { b"" } else { filling.page.window(file.given.toNat(), filling.used.toNat()) ++ Linux::sent(filling.raw.thing.answers) }
 }
 
 // `total` was to come, and this is the next piece of it.
-fn LineFile::Comes(total: Text, got: Pair<Option<Result<Text, Error>>, LineFile>) → Sort {
+fn LineFile::Comes(total: Text, got: Option<Result<Text, Error>> × LineFile) → Sort {
     match got {
         (None, _) => total = b"",
         (Some(piece), after) => match piece {
@@ -367,8 +367,8 @@ theorem LineFile::piece_comes(file: LineFile, fresh: file.given = 0, end: u64, t
     } else {
         let ⟨on, total⟩ := some(last);
         let after := file with { given = end };
-        have is: LineFile::piece(file, end) = (Some(Ok(take(filling.page, end.toNat()))), after) := by ground(LineFile::piece, last);
-        have rest: after.rest() = window(filling.page, end.toNat(), filling.used.toNat()) ++ Linux::sent(filling.raw.thing.answers) := by ground(LineFile::rest, on);
+        have is: LineFile::piece(file, end) = (Some(Ok(filling.page.take(end.toNat()))), after) := by ground(LineFile::piece, last);
+        have rest: after.rest() = filling.page.window(end.toNat(), filling.used.toNat()) ++ Linux::sent(filling.raw.thing.answers) := by ground(LineFile::rest, on);
         rw(is, -total);
         ⟨⟨inside, low⟩, {
             rw(rest, Filling::total, Filling::text, -take_window(filling.page, end.toNat(), filling.used.toNat(), low));
@@ -385,11 +385,11 @@ theorem LineFile::more_comes(file: LineFile, good: file.Good(), on: file.file.st
     have inside: kept.file.inner.raw.Inside() := {
         have small: (filling.used - file.given).toNat() <= filling.used.toNat() := by omega;
         have length := moved.left;
-        have fits: (filling.used - file.given).toNat() <= len(to_front(filling.page, file.given, filling.used)) := by omega;
+        have fits: (filling.used - file.given).toNat() <= to_front(filling.page, file.given, filling.used).len() := by omega;
         fits
     };
     have rest: file.rest() = kept.file.inner.raw.total() := {
-        have behind: file.rest() = window(filling.page, file.given.toNat(), filling.used.toNat()) ++ Linux::sent(filling.raw.thing.answers) := by ground(LineFile::rest, on);
+        have behind: file.rest() = filling.page.window(file.given.toNat(), filling.used.toNat()) ++ Linux::sent(filling.raw.thing.answers) := by ground(LineFile::rest, on);
         behind.trans(cong(λ(t: Text) => t ++ Linux::sent(filling.raw.thing.answers), _, _, moved.right.symm))
     };
     have next: LineFile::next(file) = match next_end(kept.file) {
@@ -398,7 +398,7 @@ theorem LineFile::more_comes(file: LineFile, good: file.Good(), on: file.file.st
     } := by ground(LineFile::next, on);
     have finds := next_end_loses(kept.file, on, inside);
     rw(rest, next);
-    match next_end(kept.file) generalizing (finds) {
+    match next_end(kept.file) {
         (Ok(end), after) => LineFile::piece_comes(kept with { file = after }, Refl(), end, _, finds),
         (Err(_), _) => (),
     }
@@ -417,12 +417,12 @@ theorem LineFile::reads(file: LineFile): file.Good() → (Read::all(file)).fst.O
     Read::induct(λ(file: LineFile) => file.Good() → (Read::all(file)).fst.Of(file.rest()), λ file later good => {
         have comes := LineFile::comes(file, good);
         rw(Read::all_next(file));
-        match LineFile::next(file) generalizing (later, comes) {
+        match LineFile::next(file) {
             (None, _) => {
                 have none: file.rest() = b"" := comes;
                 none.symm
             },
-            (Some(piece), after) => match piece generalizing (later, comes) {
+            (Some(piece), after) => match piece {
                 Err(_) => ⟨file.rest(), Refl()⟩,
                 Ok(t) => {
                     rw(comes.right);
@@ -442,8 +442,8 @@ theorem LineDisk::reads(disk: LineDisk, name: Text): match LineDisk::open(disk, 
     match StandardDisk::number_of(disk.inner, name) {
         (Ok(number), after) => {
             let file := LineFile { file: Input::new(File { raw: Filling { raw: after.raw, number: number, page: after.page, used: 0 } }), given: 0 };
-            have good: file.Good() := ⟨(by omega: 0 <= len(after.page)), le_refl(0)⟩;
-            have rest: file.rest() = Linux::sent(after.raw.thing.answers) := cong(λ(t: Text) => t ++ Linux::sent(after.raw.thing.answers), _, _, take_zero(drop(after.page, 0)));
+            have good: file.Good() := ⟨(by omega: 0 <= after.page.len()), le_refl(0)⟩;
+            have rest: file.rest() = Linux::sent(after.raw.thing.answers) := cong(λ(t: Text) => t ++ Linux::sent(after.raw.thing.answers), _, _, take_zero(after.page.drop(0)));
             have reads := LineFile::reads(file, good);
             rw(rest) in reads;
             reads

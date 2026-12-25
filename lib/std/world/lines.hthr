@@ -48,7 +48,7 @@ fn Reading::lines(self: Reading) → List<Text> {
 theorem Reading::lines_split(read: Reading): read.lines() = match read.text.cut() {
     None => match read.trouble {
         None => read.text.last_line(),
-        Some(_) => Nil,
+        Some(_) => [],
     },
     Some((line, rest)) => [line, ..(Reading { text: rest, trouble: read.trouble }).lines()],
 } {
@@ -70,8 +70,8 @@ struct Lines<R> {
 
 fn unless_empty(t: Text) → Option<Result<Text, Error>> {
     match t {
-        Nil => None,
-        Cons(_, _) => Some(Ok(t)),
+        [] => None,
+        [_, .._] => Some(Ok(t)),
     }
 }
 
@@ -79,7 +79,7 @@ namespace Lines {
     fn new<R>(from: R) → Lines<R> { Lines { inner: from, held: b"", ended: false } }
 
     // `line` is what there is of it so far, and `held` is what comes next.
-    fn gather<R: Read>(from: R, line, held: Text) → Pair<Option<Result<Text, Error>>, Lines<R>> decreases R.left(from) {
+    fn gather<R: Read>(from: R, line, held: Text) → Option<Result<Text, Error>> × Lines<R> decreases R.left(from) {
         match held.cut() {
             Some((end, rest)) => (Some(Ok(line ++ end)), Lines { inner: from, held: rest, ended: false }),
             None => match pull(from) {
@@ -122,12 +122,12 @@ namespace Lines {
     }
 
     // What a line says about all that was to come: it is the first one, and the others are still to come.
-    fn First<R: Read>(all: Reading, got: Pair<Option<Result<Text, Error>>, Lines<R>>) → Sort {
+    fn First<R: Read>(all: Reading, got: Option<Result<Text, Error>> × Lines<R>) → Sort {
         match got {
             (None, _) => all.lines() = [] ∧ all.trouble = None,
             (Some(piece), after) => match piece {
-                Ok(line) => all.lines() = [line, ..after.rest.lines()] ∧ all.trouble = after.rest.trouble ∧ all.text = line ++ after.rest.text ∧ 0 < len(line),
-                Err(why) => all.lines() = [] ∧ all.trouble = Some(why) ∧ after.ended = true,
+                Ok(line) => all.lines() = [line, ..after.rest().lines()] ∧ all.trouble = after.rest().trouble ∧ all.text = line ++ after.rest().text ∧ 0 < line.len(),
+                Err(why) => all.lines() = [] ∧ all.trouble = Some(why) ∧ after.ended,
             },
         }
     }
@@ -137,9 +137,9 @@ namespace Lines {
             rw(Reading::lines_split, whole);
             Refl()
         };
-        match t generalizing (last) {
-            Nil => ⟨last, Refl()⟩,
-            Cons(c, rest) => ⟨last, Refl(), append_nil(Cons(c, rest)), by ground(len)⟩,
+        match t {
+            [] => ⟨last, Refl()⟩,
+            [c, ..rest] => ⟨last, Refl(), append_nil([c, ..rest]), by ground(List::len)⟩,
         }
     }
 
@@ -165,7 +165,7 @@ namespace Lines {
                 }
             };
             rw(gather_next(from, line, held));
-            match is: held.cut() generalizing (found) {
+            match is: held.cut() {
                 Some((end, rest)) => {
                     have parts := held.cut_some;
                     rw(is) in parts;
@@ -177,7 +177,7 @@ namespace Lines {
                 },
                 None => {
                     rw(Read::all_next(from));
-                    match R.next(from) generalizing (later) {
+                    match R.next(from) {
                         (None, after) => {
                             rw(Reading::after, append_nil(line ++ held));
                             last_first(line ++ held, after, together)
@@ -203,26 +203,26 @@ namespace Lines {
         }, from)
     }
 
-    theorem next_first<R: Read>(from: Lines<R>): First(from.rest, next(from)) {
+    theorem next_first<R: Read>(from: Lines<R>): First(from.rest(), next(from)) {
         match from {
             Lines::mk(_, _, true) => ⟨Refl(), Refl()⟩,
             Lines::mk(inner, held, false) => gathers(inner, b"", held, Refl()),
         }
     }
 
-    fn left<R: Read>(self: Lines<R>) → Nat { if self.ended { 0 } else { 1 + len(self.rest.text) } }
+    fn left<R: Read>(self: Lines<R>) → ℕ { if self.ended { 0 } else { 1 + self.rest().text.len() } }
 
     theorem less<R: Read>(from: Lines<R>): Source::Less(left, from, next(from)) {
         match from {
             Lines::mk(_, _, true) => (),
             Lines::mk(inner, held, false) => {
                 have h := next_first(Lines { inner: inner, held: held, ended: false });
-                match next(Lines { inner: inner, held: held, ended: false }) generalizing (h) {
+                match next(Lines { inner: inner, held: held, ended: false }) {
                     (None, _) => (),
-                    (Some(piece), after) => match piece generalizing (h) {
+                    (Some(piece), after) => match piece {
                         Ok(line) => {
                             let ⟨_, _, parts, long⟩ := h;
-                            by ground(left, rest, parts, long, len_append(line, after.rest.text))
+                            by ground(left, rest, parts, long, len_append(line, after.rest().text))
                         },
                         Err(_) => by ground(left, h),
                     },
@@ -240,13 +240,13 @@ instance<R: Read> Read<Lines<R>> {
 
 // **However the pieces are cut, the lines are those of the whole text,** and then comes the trouble, if
 // there was some.
-theorem Lines::come<R: Read>(from: Lines<R>): texts_of(coming(from)) = from.rest.lines() ∧ first_error(coming(from)) = from.rest.trouble {
-    Read::induct(λ(from: Lines<R>) => texts_of(coming(from)) = from.rest.lines() ∧ first_error(coming(from)) = from.rest.trouble, λ from later => {
+theorem Lines::come<R: Read>(from: Lines<R>): texts_of(coming(from)) = from.rest().lines() ∧ first_error(coming(from)) = from.rest().trouble {
+    Read::induct(λ(from: Lines<R>) => texts_of(coming(from)) = from.rest().lines() ∧ first_error(coming(from)) = from.rest().trouble, λ from later => {
         have h := Lines::next_first(from);
         rw(coming_next(from));
-        match Lines::next(from) generalizing (h, later) {
+        match Lines::next(from) {
             (None, _) => ⟨h.left, h.right⟩,
-            (Some(piece), after) => match piece generalizing (h) {
+            (Some(piece), after) => match piece {
                 Ok(line) => by ground(texts_of, first_error, later, h),
                 Err(why) => by ground(texts_of, first_error, h),
             },

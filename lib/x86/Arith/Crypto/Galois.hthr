@@ -17,15 +17,15 @@ import x86::Syntax::Simd;
 namespace Galois {
     // One update of CRC-32C, RFC 3720 12.1, with no first or last complement. The lowest bit of each
     // operand is its leading coefficient.
-    fn crc32c({ n: Nat }, crc: Bits(32), input: Bits(n)) → Bits(32) {
-        let message = Lanes::reverseLanes(1, Bits::zext(n + 32, crc) ⊕ Bits::zext(n + 32, input));
+    fn crc32c({ n: ℕ }, crc: Bits(32), input: Bits(n)) → Bits(32) {
+        let message := Lanes::reverseLanes(1, Bits::zext(n + 32, crc) ⊕ Bits::zext(n + 32, input));
         Lanes::reverseLanes(1, Polynomial::reduce(bv(0x1EDC6F41, 32), message))
     }
 
-    fn parityBit(x: Byte) → Bits(1) { Bits::ofNat(1, List::length(Bits::onePositions(x)) % 2) }
+    fn parityBit(x: Byte) → Bits(1) { Bits::ofNat(1, x.onePositions().length() % 2) }
 
     // A bit matrix times a bit vector. Row `i` is byte `7 - i`.
-    fn matrixTimes(matrix: Bits(64), x: Byte) → Byte { Bits::ofLanes(8, 1, |i| parityBit(Bits::lane(matrix, 8, 7 - i) & x)) }
+    fn matrixTimes(matrix: Bits(64), x: Byte) → Byte { Bits::ofLanes(8, 1, λ i => parityBit(matrix.lane(8, 7 - i) & x)) }
 }
 
 namespace AffineInput {
@@ -36,5 +36,5 @@ namespace AffineInput {
         }
     }
 
-    fn transform(input: AffineInput, constant: Byte, xs, matrix: Bits(64)) → Bits(64) { Lanes::mapLanes(8, |x| Galois::matrixTimes(matrix, apply(x, input)) ⊕ constant, xs) }
+    fn transform(input: AffineInput, constant: Byte, xs, matrix: Bits(64)) → Bits(64) { Lanes::mapLanes(8, λ x => Galois::matrixTimes(matrix, apply(x, input)) ⊕ constant, xs) }
 }

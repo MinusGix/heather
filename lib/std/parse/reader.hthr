@@ -351,7 +351,7 @@ namespace Reader<T> {
 
     // `p`, and then `q` without its value.
     inst fn before<A, B>({ p: Parser<T, A> }, { q: Parser<T, B> }, { f, f', g, g': T → Bool }, { d, e: Bool }, inst r: Reader(p, f, f', d), inst s: Reader(q, g, g', e)) → Reader(p.before(q), either_of(f, only_if(d, g)), either_of(g', only_if(e, f')), d && e) {
-        reworded(bind(r := r, q := λ a => last(h := λ _ => a, r := s)), λ w a => ∃ u, v: List<T>, w = u ++ v ∧ r.Word(u, a) ∧ ∃ b: B, s.Word(v, b), λ _ a => ⟨λ ⟨_, u, v, same, left, b, value, right⟩ => {
+        bind(r := r, q := λ a => last(h := λ _ => a, r := s)).reworded(λ w a => ∃ u, v: List<T>, w = u ++ v ∧ r.Word(u, a) ∧ ∃ b: B, s.Word(v, b), λ _ a => ⟨λ ⟨_, u, v, same, left, b, value, right⟩ => {
             rw(value);
             ⟨u, v, same, left, b, right⟩
         }, λ ⟨u, v, same, left, b, right⟩ => ⟨a, u, v, same, left, b, Refl(), right⟩⟩)
@@ -359,7 +359,7 @@ namespace Reader<T> {
 
     // `q` after `p`, whose value isn't used.
     inst fn then<A, B>({ p: Parser<T, A> }, { q: Parser<T, B> }, { f, f', g, g': T → Bool }, { d, e: Bool }, inst r: Reader(p, f, f', d), inst s: Reader(q, g, g', e)) → Reader(p.then(q), either_of(f, only_if(d, g)), either_of(g', only_if(e, f')), d && e) {
-        reworded(bind(r := r, q := λ _ => s), λ w b => ∃ u, v: List<T>, w = u ++ v ∧ (∃ a: A, r.Word(u, a)) ∧ s.Word(v, b), λ _ _ => ⟨λ ⟨a, u, v, same, left, right⟩ => ⟨u, v, same, ⟨a, left⟩, right⟩, λ ⟨u, v, same, ⟨a, left⟩, right⟩ => ⟨a, u, v, same, left, right⟩⟩)
+        bind(r := r, q := λ _ => s).reworded(λ w b => ∃ u, v: List<T>, w = u ++ v ∧ (∃ a: A, r.Word(u, a)) ∧ s.Word(v, b), λ _ _ => ⟨λ ⟨a, u, v, same, left, right⟩ => ⟨u, v, same, ⟨a, left⟩, right⟩, λ ⟨u, v, same, ⟨a, left⟩, right⟩ => ⟨a, u, v, same, left, right⟩⟩)
     }
 
     // Two parsers that read the same, though they say different things when they fail.
@@ -418,7 +418,7 @@ namespace Reader<T> {
     }
 
     inst fn attempt<A>({ p: Parser<T, A> }, { f, g: T → Bool }, { e: Bool }, inst r: Reader(p, f, g, e)) → Reader(p.attempt(), f, g, e) {
-        alike(r, λ _ begin => {
+        r.alike(λ _ begin => {
             rw(Parser::attempt);
             match p.run(begin) {
                 Ok(s) => ⟨s, Refl(), Refl(), Refl()⟩,
@@ -428,7 +428,7 @@ namespace Reader<T> {
     }
 
     inst fn quiet<A>({ p: Parser<T, A> }, { f, g: T → Bool }, { e: Bool }, inst r: Reader(p, f, g, e)) → Reader(p.quiet(), f, g, e) {
-        alike(r, λ _ begin => {
+        r.alike(λ _ begin => {
             rw(Parser::quiet);
             match p.run(begin) {
                 Ok(s) => ⟨s with { stopped = None }, Refl(), Refl(), Refl()⟩,
@@ -438,7 +438,7 @@ namespace Reader<T> {
     }
 
     inst fn called<A>({ p: Parser<T, A> }, { name: String }, { f, g: T → Bool }, { e: Bool }, inst r: Reader(p, f, g, e)) → Reader(p.called(name), f, g, e) {
-        alike(r, λ _ begin => {
+        r.alike(λ _ begin => {
             rw(Parser::called);
             match p.run(begin) {
                 Ok(s) => ⟨s, Refl(), Refl(), Refl()⟩,
@@ -526,9 +526,9 @@ namespace Parser<T> {
 fn step<T, A>(W: List<T> → A → Type) → List<T> → List<T> → Type { λ before after => ∃ u: List<T>, ∃ a: A, before = u ++ after ∧ W(u, a) }
 
 // As many steps as there are values.
-theorem each_steps<T, A>({ W: List<T> → A → Type }, word: List<T>, values: List<A>, after: List<T>, h: Parser::Each(W, word, values)): StarN(step(W), len(values))(word ++ after, after) {
+theorem each_steps<T, A>({ W: List<T> → A → Type }, word: List<T>, values: List<A>, after: List<T>, h: Parser::Each(W, word, values)): StarN(step(W), values.len())(word ++ after, after) {
     match values {
-        [] => by ground(h, append),
+        [] => by ground(h, List::append),
         [a, ..others] => {
             have ⟨u, v, same, one, later⟩ := h;
             ⟨v ++ after, ⟨u, a, by ground(same, append_assoc), one⟩, each_steps(v, others, after, later)⟩
@@ -551,6 +551,6 @@ theorem steps_each<T, A>({ W: List<T> → A → Type }, n: ℕ, before, after: L
 theorem star_iff<T, A>({ W: List<T> → A → Type }, { before, after: List<T> }): Star(step(W))(before, after) ↔ ∃ word: List<T>, ∃ values: List<A>, before = word ++ after ∧ Parser::Each(W, word, values) {
     ⟨λ ⟨n, h⟩ => steps_each(n, before, after, h), λ ⟨word, values, same, h⟩ => {
         rw(same);
-        ⟨len(values), each_steps(word, values, after, h)⟩
+        ⟨values.len(), each_steps(word, values, after, h)⟩
     }⟩
 }

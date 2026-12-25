@@ -41,9 +41,9 @@ namespace Branch {
     // On AMD, F3 turns LOOPNE into LOOPE and F2 does the reverse.
     fn loops(x: List<Operands>, y: LoopOp) → List<Form> {
         match y {
-            loop => Form::op(0xE2, Nil, x),
-            loope => append(Form::op(0xE1, Nil, x), Form::op(0xE0, [When::amd, When::mandatory(MandatoryPrefix::pF3)], x)),
-            loopne => append(Form::op(0xE0, Nil, x), Form::op(0xE1, [When::amd, When::mandatory(MandatoryPrefix::pF2)], x))
+            loop => Form::op(0xE2, [], x),
+            loope => Form::op(0xE1, [], x) ++ Form::op(0xE0, [When::amd, When::mandatory(MandatoryPrefix::pF3)], x),
+            loopne => Form::op(0xE0, [], x) ++ Form::op(0xE1, [When::amd, When::mandatory(MandatoryPrefix::pF2)], x)
         }
     }
 
@@ -52,15 +52,15 @@ namespace Branch {
     // CALL
     fn branchForms(x: Branch) → List<Form> {
         match x {
-            jcc(c, sz, offset) => append(Form::op(0x70, Nil, [Field::cond(c), Field::branchOpSize(sz), Field::signedFor(Size::b8, offset)]), Form::op(0x0F80, Nil, [Field::branchOpSize(sz), Field::cond(c), Field::signedFor(Size16Up::size(sz), offset)])),
-            jrcxz(asz, sz, offset) => Form::op(0xE3, Nil, [Field::addressSize(asz), Field::branchOpSize(sz), Field::signedFor(Size::b8, offset)]),
+            jcc(c, sz, offset) => Form::op(0x70, [], [Field::cond(c), Field::branchOpSize(sz), Field::signedFor(Size::b8, offset)]) ++ Form::op(0x0F80, [], [Field::branchOpSize(sz), Field::cond(c), Field::signedFor(sz.size(), offset)]),
+            jrcxz(asz, sz, offset) => Form::op(0xE3, [], [Field::addressSize(asz), Field::branchOpSize(sz), Field::signedFor(Size::b8, offset)]),
             loop(o, asz, sz, offset) => loops([Field::addressSize(asz), Field::branchOpSize(sz), Field::signedFor(Size::b8, offset)], o),
-            jmp(sz, offset) => append(Form::op(0xEB, Nil, [Field::branchOpSize(sz), Field::signedFor(Size::b8, offset)]), Form::op(0xE9, Nil, [Field::branchOpSize(sz), Field::signedFor(Size16Up::size(sz), offset)])),
+            jmp(sz, offset) => Form::op(0xEB, [], [Field::branchOpSize(sz), Field::signedFor(Size::b8, offset)]) ++ Form::op(0xE9, [], [Field::branchOpSize(sz), Field::signedFor(sz.size(), offset)]),
             jmpabs(target) => Form::op(0xA1, [When::mandatory(MandatoryPrefix::np), When::rex2, When::w(WBit::w0)], [Field::unsigned(target)]),
             jmpIndirect(t, sz, target) => Form::op(0xFF, [When::digit(4)], [GeneralField::tracking(t), Field::branchOpSize(sz), Field::rm(target)]),
-            call(sz, offset) => Form::op(0xE8, Nil, [Field::branchOpSize(sz), Field::signedFor(Size16Up::size(sz), offset)]),
+            call(sz, offset) => Form::op(0xE8, [], [Field::branchOpSize(sz), Field::signedFor(sz.size(), offset)]),
             callIndirect(t, sz, target) => Form::op(0xFF, [When::digit(2)], [GeneralField::tracking(t), Field::branchOpSize(sz), Field::rm(target)]),
-            ret(sz, popBytes) => append(Form::onlyIf(beq(popBytes, bv(0, 16)), Form::op(0xC3, Nil, [Field::branchOpSize(sz)])), Form::op(0xC2, Nil, [Field::branchOpSize(sz), Field::unsigned(popBytes)]))
+            ret(sz, popBytes) => Form::onlyIf(beq(popBytes, bv(0, 16)), Form::op(0xC3, [], [Field::branchOpSize(sz)])) ++ Form::op(0xC2, [], [Field::branchOpSize(sz), Field::unsigned(popBytes)])
         }
     }
 }

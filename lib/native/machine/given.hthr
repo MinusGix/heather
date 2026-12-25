@@ -29,6 +29,7 @@ import self::names;
 import self::direction;
 import self::encoded;
 import self::x86;
+import std::data::store::support::{ List::map };
 
 namespace Native {
     namespace LinuxCall {
@@ -54,21 +55,21 @@ namespace Native {
 
         // A call changes nothing but the thing that it asks, and one that reads changes its buffer.
         fn summary(k: LinuxCall) → Summary {
-            let plain := λ(l: Nat) => match l {
-                Zero => Some(Nil),
-                Succ(_) => None
+            let plain := λ(l: ℕ) => match l {
+                0 => Some([]),
+                _ + 1 => None
             };
-            let filled := λ(l: Nat) => match l {
-                Zero => Some([Maybe::mk([first_own], Nil)]),
-                Succ(_) => None
+            let filled := λ(l: ℕ) => match l {
+                0 => Some([Maybe::mk([first_own], [])]),
+                _ + 1 => None
             };
             match k {
-                write(to) => Summary::mk([Lent::area(Sink::lent(to))], plain),
-                receive => Summary::mk([Lent::area(Lent::input), first_own], filled),
-                open => Summary::mk([Lent::area(Lent::disk)], plain),
-                fetch => Summary::mk([Lent::area(Lent::disk), first_own], filled),
-                close => Summary::mk([Lent::area(Lent::disk)], plain),
-                more => Summary::mk([Lent::area(Lent::memory)], plain)
+                write(to) => Summary::mk([to.lent().area()], plain),
+                receive => Summary::mk([Lent::input.area(), first_own], filled),
+                open => Summary::mk([Lent::disk.area()], plain),
+                fetch => Summary::mk([Lent::disk.area(), first_own], filled),
+                close => Summary::mk([Lent::disk.area()], plain),
+                more => Summary::mk([Lent::memory.area()], plain)
             }
         }
 
@@ -77,9 +78,9 @@ namespace Native {
         // where the program is, and that the file is only read. For `more` it is how the memory can be
         // used (read and written), that it is new and only for this process, that it is no file, and
         // where in that file.
-        fn numbers(k: LinuxCall) → List<Pair<Gpr, Nat>> {
+        fn numbers(k: LinuxCall) → List<Gpr × ℕ> {
             match k {
-                write(to) => [(Gpr::rdi, Sink::file(to)), (Gpr::rax, 1)],
+                write(to) => [(Gpr::rdi, to.file()), (Gpr::rax, 1)],
                 receive => [(Gpr::rdi, 0), (Gpr::rax, 0)],
                 open => [(Gpr::rdi, 0xFFFF_FF9C), (Gpr::rdx, 0x80000), (Gpr::rax, 257)],
                 fetch => [(Gpr::rax, 0)],
@@ -93,9 +94,9 @@ namespace Native {
 
         // The instructions in front of the SYSCALL.
         fn before(k: LinuxCall) → List<Instr> {
-            let set := map(numbers(k), λ n => Asm::movImm(Size::b32, n.fst, n.snd));
+            let set := k.numbers().map(λ n => Asm::movImm(Size::b32, n.fst, n.snd));
             match k {
-                fetch => Cons(to_part, set),
+                fetch => [to_part, ..set],
                 _ => set
             }
         }
@@ -103,10 +104,10 @@ namespace Native {
         // Behind the SYSCALL. Nothing is known of the flags there, so DF has to be cleared again.
         fn after → List<Instr> { [clear_up, Asm::ret] }
 
-        fn asking(k: LinuxCall) → List<Byte> { append(bytes_of_lines(lines_of(before(k))), append(SysCall::bytes, bytes_of_lines(lines_of(after)))) }
+        fn asking(k: LinuxCall) → List<Byte> { bytes_of_lines(lines_of(k.before())) ++ SysCall::bytes ++ bytes_of_lines(lines_of(after)) }
 
         // `allowed` as an instruction: this register is at least so large.
-        fn guard(k: LinuxCall) → Option<Pair<Gpr, Nat>> {
+        fn guard(k: LinuxCall) → Option<Gpr × ℕ> {
             match k {
                 write(_) => None,
                 receive => None,
@@ -118,17 +119,17 @@ namespace Native {
         }
 
         // Where a call goes that isn't allowed.
-        fn refusing → List<Instr> { Cons(Asm::movImm(Size::b64, Gpr::rax, Bits::toNat(wrong)), after) }
+        fn refusing → List<Instr> { [Asm::movImm(Size::b64, Gpr::rax, Bits::toNat(wrong)), ..after] }
 
-        fn comparing(g: Pair<Gpr, Nat>) → List<Instr> { [Asm::cmpImm(Size::b64, g.fst, g.snd)] }
+        fn comparing(g: Gpr × ℕ) → List<Instr> { [Asm::cmpImm(Size::b64, g.fst, g.snd)] }
 
         // Over the call, if the register is too small.
-        fn skipping(k: LinuxCall) → List<Instr> { [Asm::jcc(Cond::below, BitVec::ofNat(List::length(asking(k))))] }
+        fn skipping(k: LinuxCall) → List<Instr> { [Asm::jcc(Cond::below, BitVec::ofNat(k.asking().length()))] }
 
         fn bytes(k: LinuxCall) → List<Byte> {
-            match guard(k) {
-                None => asking(k),
-                Some(g) => append(bytes_of_lines(lines_of(comparing(g))), append(bytes_of_lines(lines_of(skipping(k))), append(asking(k), bytes_of_lines(lines_of(refusing)))))
+            match k.guard() {
+                None => k.asking(),
+                Some(g) => bytes_of_lines(lines_of(comparing(g))) ++ bytes_of_lines(lines_of(k.skipping())) ++ k.asking() ++ bytes_of_lines(lines_of(refusing))
             }
         }
     }
@@ -138,7 +139,7 @@ namespace Native {
         // that of `from` in rcx. `to` comes back in rax and rdx.
         fn convention(c: Given) → Convention {
             match c {
-                asks(k) => LinuxCall::convention(k),
+                asks(k) => k.convention(),
                 copy => Convention::mk([4, 2, 3, 1], [0, 2], [5, 6, 7, 8, 9, 10, 11, 12, 13, 14], 0)
             }
         }
@@ -146,22 +147,22 @@ namespace Native {
         // `copy` changes its first buffer, and gives it back.
         fn summary(c: Given) → Summary {
             match c {
-                asks(k) => LinuxCall::summary(k),
+                asks(k) => k.summary(),
                 copy => Summary::mk([first_own], λ l => match l {
-                    Zero => Some([Maybe::mk([first_own], Nil)]),
-                    Succ(_) => None
+                    0 => Some([Maybe::mk([first_own], [])]),
+                    _ + 1 => None
                 })
             }
         }
 
         fn bytes(c: Given) → List<Byte> {
             match c {
-                asks(k) => LinuxCall::bytes(k),
+                asks(k) => k.bytes(),
                 copy => bytes_of_lines(CopyOver::code)
             }
         }
 
-        theorem named_self(c: Given): named(name(c)) = Some(c) { each(λ c => named(name(c)) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
+        theorem named_self(c: Given): named(c.name()) = Some(c) { each(λ c => named(c.name()) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
     }
 
     // Which of these routines `f` is. Both the name and the types have to be right.
@@ -173,7 +174,7 @@ namespace Native {
     }
 
     // Two with the same name are the same.
-    theorem same_given(c, d: Given, h: same(Given::name(c), Given::name(d)) = true): c = d { Option::some_inj(_, _, Eq::trans(Given::named_self(c), map_eq(Given::named, _, _, same_sound(_, _, h)).trans(Given::named_self(d)))) }
+    theorem same_given(c, d: Given, h: same(c.name(), d.name())): c = d { Option::some_inj(_, _, Eq::trans(Given::named_self(c), map_eq(Given::named, _, _, same_sound(_, _, h)).trans(Given::named_self(d)))) }
 
-    theorem given_of_self(c: Given): given_of(Given::routine(c)) = Some(c) { Given::each(λ c => given_of(Given::routine(c)) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
+    theorem given_of_self(c: Given): given_of(c.routine()) = Some(c) { Given::each(λ c => given_of(c.routine()) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
 }

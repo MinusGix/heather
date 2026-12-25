@@ -50,7 +50,7 @@ namespace UnionFind {
         match budget generalizing (i) {
             0 => 0,
             _ + 1 with (more) => {
-                let up = uf_read(parents, i);
+                let up := uf_read(parents, i);
                 if i = up { 0 } else { Succ(more(up)) }
             },
         }
@@ -72,7 +72,7 @@ namespace UnionFind {
     // Before it has made its steps, a walk is at an element that isn't a root, and
     // with one more in the budget it gets to that element's parent.
     theorem walk_next({ parents: List<ℕ> }, k, j, i: ℕ, before: j < walk_steps(k, parents, i)): {
-        let here = uf_walk(j, parents, i);
+        let here := uf_walk(j, parents, i);
         ¬(here = uf_read(parents, here)) ∧ uf_walk(Succ(j), parents, i) = uf_read(parents, here)
     } {
         match k generalizing (j, i, before) {
@@ -82,7 +82,7 @@ namespace UnionFind {
                     rw(steps_at_root(k := Succ(m), stays)) in before;
                     match nat_succ_not_le_zero(_, before) {}
                 },
-                Inr(moves) => match j generalizing (before) {
+                Inr(moves) => match j {
                     0 => ⟨moves, walk_up(0, moves)⟩,
                     l + 1 => {
                         rw(steps_up(m, moves)) in before;
@@ -106,7 +106,7 @@ namespace UnionFind {
                 Inr(moves) => {
                     rw(walk_up(m, moves)) in root;
                     rw(steps_up(m, moves)) in enough;
-                    match j generalizing (enough) {
+                    match j {
                         0 => match nat_succ_not_le_zero(_, enough) {},
                         l + 1 => {
                             rw(walk_up(l, moves), walk_up(m, moves));
@@ -147,7 +147,7 @@ namespace UnionFind {
     }
 
     theorem members_pos(root: ℕ → ℕ, { r, i, n: ℕ }, inside: i < n, h: root(i) = r): 1 <= members(root, r, n) {
-        match n generalizing (inside) {
+        match n {
             0 => match nat_succ_not_le_zero(_, inside) {},
             m + 1 with (ih) => match eq_dec(root(m), r) {
                 Inl(yes) => {
@@ -237,8 +237,8 @@ namespace UnionFind {
     struct Forest(s: UnionFind, root: ℕ → ℕ) {
         // A step goes to a higher rank.
         ranked: UFRanked(s),
-        parents: len(s.parent) = s.n,
-        ranks: len(s.rank) = s.n,
+        parents: s.parent.len() = s.n,
+        ranks: s.rank.len() = s.n,
         // An element and its parent are in one tree.
         up: ∀ i: ℕ, root(i) = root(uf_read(s.parent, i)),
         top: ∀ i: ℕ, UFRoot(s, i) → root(i) = i,
@@ -286,9 +286,9 @@ namespace UnionFind {
     // Shortening the path from `i` makes no new roots, and no root ends.
     theorem compress_top({ s: UnionFind }, { root: ℕ → ℕ }, forest: Forest(s, root), { i: ℕ }, inside: i < s.n, j: ℕ): UFRoot(uf_find_compress(s, i).fst, j) ↔ UFRoot(s, j) {
         // `uf_compress_roots` asks for the right number of trees, and says nothing of it.
-        let counted = s with { comps = uf_count_roots(s.parent, s.n) };
+        let counted := s with { comps = uf_count_roots(s.parent, s.n) };
         let same_bit := uf_compress_roots(s.n, counted, (forest.ranked, (forest.parents, (forest.ranks, Refl()))), i, inside, j);
-        have bit: ∀ parents: List<ℕ>, (j = uf_read(parents, j)) → (UFRootBit(parents, j) = true) := λ parents h => {
+        have bit: ∀ parents: List<ℕ>, (j = uf_read(parents, j)) → (UFRootBit(parents, j)) := λ parents h => {
             rw(-h);
             same_self(j)
         };
@@ -324,7 +324,7 @@ namespace UnionFind {
         apart: ¬(a = b),
         { ranks: List<ℕ> },
         { comps: ℕ },
-        size: len(ranks) = s.n,
+        size: ranks.len() = s.n,
         others: ∀ i: ℕ, ¬(i = b) → uf_read(ranks, i) = uf_read(s.rank, i),
         grows: uf_read(s.rank, b) <= uf_read(ranks, b),
         above: uf_read(s.rank, a) < uf_read(ranks, b),
@@ -413,7 +413,7 @@ namespace UnionFind {
     }
 
     theorem link_keeps({ s: UnionFind }, { root: ℕ → ℕ }, forest: Forest(s, root), { a, b: ℕ }, top_a: UFRoot(s, a), top_b: UFRoot(s, b)): ∃ root: ℕ → ℕ, Forest(uf_link(s, a, b), root) {
-        let good = λ(t: UnionFind) => ∃ root: ℕ → ℕ, Forest(t, root);
+        let good := λ(t: UnionFind) => ∃ root: ℕ → ℕ, Forest(t, root);
         match eq_dec(a, b) {
             Inl(same) => along(good, Condition::taken(same), ⟨root, forest⟩),
             Inr(apart) => {
@@ -423,7 +423,7 @@ namespace UnionFind {
                     Inr(not_lower) => {
                         let no_lower: ¬(uf_read(s.rank, a) < uf_read(s.rank, b)) := by omega;
                         apply along(good, Condition::skipped(no_lower));
-                        let above = λ(ranks: List<ℕ>) => ∃ root: ℕ → ℕ, Forest(UnionFind::mk(s.n, uf_set(s.parent, b, a), ranks, Nat::pred(s.comps)), root);
+                        let above := λ(ranks: List<ℕ>) => ∃ root: ℕ → ℕ, Forest(UnionFind::mk(s.n, uf_set(s.parent, b, a), ranks, s.comps.pred()), root);
                         let flipped: ¬(b = a) := λ e => apart(e);
                         match eq_dec(uf_read(s.rank, a), uf_read(s.rank, b)) {
                             Inl(tie) => {
@@ -486,7 +486,7 @@ namespace UnionFind {
     }
 
     theorem union_size(s: UnionFind, a, b: ℕ): uf_union(s, a, b).n = s.n {
-        let good = λ(t: UnionFind) => t.n = s.n;
+        let good := λ(t: UnionFind) => t.n = s.n;
         either_branch(_, good, λ _ => either_branch(_, good, λ _ => Refl(), λ _ => either_branch(_, good, λ _ => Refl(), λ _ => Refl())), λ _ => Refl())
     }
 
@@ -503,14 +503,14 @@ namespace UnionFind {
 
     theorem grown_outside(root: ℕ → ℕ, { n, i: ℕ }, outside: n < i): grown(root, n, i) = grown(root, n, 0) { by ground(grown, outside) }
 
-    theorem members_agree({ root, other: ℕ → ℕ }, r, m: ℕ, same: ∀ i: ℕ, i < m → root(i) = other(i)): members(root, r, m) = members(other, r, m) {
+    theorem members_agree({ root, other: ℕ → ℕ }, r, m: ℕ, same: ∀ i < m, root(i) = other(i)): members(root, r, m) = members(other, r, m) {
         match m {
             0 => Refl(),
             k + 1 with (ih) => by ground(members, ih(λ i inside => same(i, by omega)), same(k, by omega)),
         }
     }
 
-    theorem push_parent({ s: UnionFind }, parents: len(s.parent) = s.n, i: ℕ): uf_read(uf_push(s).fst.parent, i) = if i < s.n { uf_read(s.parent, i) } else if i = s.n { s.n } else { 0 } {
+    theorem push_parent({ s: UnionFind }, parents: s.parent.len() = s.n, i: ℕ): uf_read(uf_push(s).fst.parent, i) = if i < s.n { uf_read(s.parent, i) } else if i = s.n { s.n } else { 0 } {
         if inside: i < s.n {
             uf_snoc_old(s.parent, s.n, s.n, i, parents, inside)
         } else if new: i = s.n {
@@ -629,10 +629,10 @@ namespace UnionFind {
         walk_enough(s.n, n.log2(), i, top.snd, find_steps(made, inside))
     }
 
-    fn unions(s: UnionFind, joins: List<Pair<ℕ, ℕ>>) → UnionFind {
+    fn unions(s: UnionFind, joins: List<ℕ × ℕ>) → UnionFind {
         match joins generalizing (s) {
-            Nil => s,
-            Cons(join, more) with (rest) => rest(uf_union(s, join.fst, join.snd)),
+            [] => s,
+            [join, ..more] with (rest) => rest(uf_union(s, join.fst, join.snd)),
         }
     }
 
@@ -640,7 +640,7 @@ namespace UnionFind {
     // element that isn't there it does nothing.
     fn union_steps(s: UnionFind, a, b: ℕ) → ℕ { if both(uf_inside(s, a), uf_inside(s, b)) { s.steps(a) + uf_find_compress(s, a).fst.steps(b) } else { 0 } }
 
-    theorem union_steps_le({ n: ℕ }, { s: UnionFind }, made: Made(n, s), a, b: ℕ): union_steps(s, a, b) <= 2 * n.log2() {
+    theorem union_steps_le({ n: ℕ }, { s: UnionFind }, made: Made(n, s), a, b: ℕ): s.union_steps(a, b) <= 2 * n.log2() {
         let ⟨size, _⟩ := made_forest(made);
         either_branch(both(uf_inside(s, a), uf_inside(s, b)), λ k => k <= 2 * n.log2(), λ yes => {
             have in_a: a < n := {
@@ -657,22 +657,22 @@ namespace UnionFind {
         }, λ no => nonneg(_))
     }
 
-    fn unions_steps(s: UnionFind, joins: List<Pair<ℕ, ℕ>>) → ℕ {
+    fn unions_steps(s: UnionFind, joins: List<ℕ × ℕ>) → ℕ {
         match joins generalizing (s) {
-            Nil => 0,
-            Cons(join, more) with (rest) => union_steps(s, join.fst, join.snd) + rest(uf_union(s, join.fst, join.snd)),
+            [] => 0,
+            [join, ..more] with (rest) => s.union_steps(join.fst, join.snd) + rest(uf_union(s, join.fst, join.snd)),
         }
     }
 
     // `m` unions climb at most `2 * m * log₂ n` steps in all.
-    theorem unions_steps_le({ n: ℕ }, { s: UnionFind }, made: Made(n, s), joins: List<Pair<ℕ, ℕ>>): unions_steps(s, joins) <= len(joins) * (2 * n.log2()) {
+    theorem unions_steps_le({ n: ℕ }, { s: UnionFind }, made: Made(n, s), joins: List<ℕ × ℕ>): s.unions_steps(joins) <= joins.len() * (2 * n.log2()) {
         match joins generalizing (s, made) {
-            Nil => nonneg(_),
-            Cons(join, more) with (ih) => {
+            [] => nonneg(_),
+            [join, ..more] with (ih) => {
                 let first := union_steps_le(made, join.fst, join.snd);
                 let rest := ih(_, Union(_, s, made, join.fst, join.snd));
                 have one_more: ∀ m, c: ℕ, Succ(m) * c = c + m * c := λ m c => by ring;
-                rw(one_more(len(more), 2 * n.log2()));
+                rw(one_more(more.len(), 2 * n.log2()));
                 add_le_mono(_, _, _, _, first, rest)
             },
         }
@@ -682,5 +682,5 @@ namespace UnionFind {
 
     // The tree at the top of this file. `find` climbs from 7 to 0 in three steps,
     // and `log₂ 8` is 3. When it also shortens the path, one step is left.
-    theorem eight_elements: eight().parent = [0, 0, 0, 2, 0, 4, 4, 6] ∧ eight().rank = [3, 0, 1, 0, 2, 0, 1, 0] ∧ uf_find(eight(), 7) = 0 ∧ eight().steps(7) = 3 ∧ uf_find_compress(eight(), 7).fst.steps(7) = 1 { ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩ }
+    theorem eight_elements: eight.parent = [0, 0, 0, 2, 0, 4, 4, 6] ∧ eight.rank = [3, 0, 1, 0, 2, 0, 1, 0] ∧ uf_find(eight, 7) = 0 ∧ eight.steps(7) = 3 ∧ uf_find_compress(eight, 7).fst.steps(7) = 1 { ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩ }
 }

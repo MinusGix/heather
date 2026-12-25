@@ -11,7 +11,7 @@ fn Trie::onto<A>(t: Trie<A>, rest: List<A>) → List<A> {
         leaf => rest,
         node(o, _, _) with (left, right) => match o {
             None => left(right(rest)),
-            Some(v) => Cons(v, left(right(rest))),
+            Some(v) => [v, ..left(right(rest))],
         },
     }
 }
@@ -21,35 +21,35 @@ fn Option::step(way: Option<List<Bool>>, b: Bool) → Option<List<Bool>> {
     match way {
         None => None,
         Some(p) => match p {
-            Nil => None,
-            Cons(c, q) => if c = b { Some(q) } else { None },
+            [] => None,
+            [c, ..q] => if c = b { Some(q) } else { None },
         },
     }
 }
 
-theorem Option::of_step({ way: Option<List<Bool>> }, { b: Bool }, { p: List<Bool> }, h: way.step(b) = Some(p)): way = Some(Cons(b, p)) { by ground(Option::step, h) }
+theorem Option::of_step({ way: Option<List<Bool>> }, { b: Bool }, { p: List<Bool> }, h: way.step(b) = Some(p)): way = Some([b, ..p]) { by ground(Option::step, h) }
 
 // `way(k)` is the path that is left for the key `k` at some place in a trie, or `None`
 // for a key that belongs elsewhere. It leads to the entries, and no two keys have the
 // same way.
-struct Leads<K: Compare, V>(way: K → Option<List<Bool>>, t: Trie<Pair<K, V>>) {
-    there: (p: List<Bool>) → (e: Pair<K, V>) → t.get(p) = Some(e) → way(e.fst) = Some(p),
+struct Leads<K: Compare, V>(way: K → Option<List<Bool>>, t: Trie<K × V>) {
+    there: (p: List<Bool>) → (e: K × V) → t.get(p) = Some(e) → way(e.fst) = Some(p),
     apart: (j: K) → (k: K) → (p: List<Bool>) → way(j) = Some(p) → way(k) = Some(p) → j = k,
 }
 
 namespace Trie<K: Compare, V: Type> {
     // What is at the end of a way, if it leads here.
-    fn along(t: Trie<Pair<K, V>>, way: Option<List<Bool>>) → Option<V> { way.bind(λ p => t.get(p).map(λ e => e.snd)) }
+    fn along(t: Trie<K × V>, way: Option<List<Bool>>) → Option<V> { way.bind(λ p => t.get(p).map(λ e => e.snd)) }
 
     // Unless a way ends at the node, it goes on in one of the branches.
-    theorem along_node(o: Option<Pair<K, V>>, l, r: Trie<Pair<K, V>>, way: Option<List<Bool>>, other: Option<V>, on: way = Some(Nil) → o = None):
-        along(l, way.step(false)).or(along(r, way.step(true)).or(other)) = along(node(o, l, r), way).or(other)
+    theorem along_node(o: Option<K × V>, l, r: Trie<K × V>, way: Option<List<Bool>>, other: Option<V>, on: way = Some([]) → o = None):
+        l.along(way.step(false)).or(r.along(way.step(true)).or(other)) = node(o, l, r).along(way).or(other)
     {
-        match way generalizing (on) {
+        match way {
             None => Refl(),
-            Some(p) => match p generalizing (on) {
-                Nil => by rw(on(Refl())),
-                Cons(b, _) => match b {
+            Some(p) => match p {
+                [] => by rw(on(Refl())),
+                [b, .._] => match b {
                     false => Refl(),
                     true => Refl(),
                 },
@@ -57,36 +57,36 @@ namespace Trie<K: Compare, V: Type> {
         }
     }
 
-    theorem leads_left({ way: K → Option<List<Bool>> }, { o: Option<Pair<K, V>> }, { l, r: Trie<Pair<K, V>> }, h: Leads(way, node(o, l, r))): Leads(λ k => way(k).step(false), l) {
+    theorem leads_left({ way: K → Option<List<Bool>> }, { o: Option<K × V> }, { l, r: Trie<K × V> }, h: Leads(way, node(o, l, r))): Leads(λ k => way(k).step(false), l) {
         Leads {
-            there: λ p e found => by ground(Option::step, h.there(Cons(false, p), e, found)),
-            apart: λ j k p hj hk => h.apart(j, k, Cons(false, p), Option::of_step(hj), Option::of_step(hk)),
+            there: λ p e found => by ground(Option::step, h.there([false, ..p], e, found)),
+            apart: λ j k p hj hk => h.apart(j, k, [false, ..p], Option::of_step(hj), Option::of_step(hk)),
         }
     }
 
-    theorem leads_right({ way: K → Option<List<Bool>> }, { o: Option<Pair<K, V>> }, { l, r: Trie<Pair<K, V>> }, h: Leads(way, node(o, l, r))): Leads(λ k => way(k).step(true), r) {
+    theorem leads_right({ way: K → Option<List<Bool>> }, { o: Option<K × V> }, { l, r: Trie<K × V> }, h: Leads(way, node(o, l, r))): Leads(λ k => way(k).step(true), r) {
         Leads {
-            there: λ p e found => by ground(Option::step, h.there(Cons(true, p), e, found)),
-            apart: λ j k p hj hk => h.apart(j, k, Cons(true, p), Option::of_step(hj), Option::of_step(hk)),
+            there: λ p e found => by ground(Option::step, h.there([true, ..p], e, found)),
+            apart: λ j k p hj hk => h.apart(j, k, [true, ..p], Option::of_step(hj), Option::of_step(hk)),
         }
     }
 
-    theorem lookup_onto(t: Trie<Pair<K, V>>, rest: List<Pair<K, V>>, way: K → Option<List<Bool>>, h: Leads(way, t), a: K): (t.onto(rest)).lookup(a) = along(t, way(a)).or(rest.lookup(a)) {
+    theorem lookup_onto(t: Trie<K × V>, rest: List<K × V>, way: K → Option<List<Bool>>, h: Leads(way, t), a: K): (t.onto(rest)).lookup(a) = t.along(way(a)).or(rest.lookup(a)) {
         match t generalizing (rest, way, h) {
-            leaf => by ground(along, Trie::get_leaf<Pair<K, V>>),
+            leaf => by ground(along, Trie::get_leaf<K × V>),
             node(o, l, r) with (left, right) => {
-                have below: (l.onto(r.onto(rest))).lookup(a) = along(l, way(a).step(false)).or(along(r, way(a).step(true)).or(rest.lookup(a))) := by rw(
+                have below: (l.onto(r.onto(rest))).lookup(a) = l.along(way(a).step(false)).or(r.along(way(a).step(true)).or(rest.lookup(a))) := by rw(
                     left(r.onto(rest), λ k => way(k).step(false), leads_left(h)), right(rest, λ k => way(k).step(true), leads_right(h))
                 );
-                match o generalizing (h) {
+                match o {
                     None => below.trans(along_node(None, l, r, way(a), _, λ _ => Refl())),
                     Some(e) => {
-                        have here: way(e.fst) = Some(Nil) := h.there(Nil, e, Refl());
+                        have here: way(e.fst) = Some([]) := h.there([], e, Refl());
                         if same: a = e.fst {
                             rw(same);
                             by ground(along, here)
                         } else {
-                            have away: (way(a) = Some(Nil) → Some(e) = None) := λ g => match same(h.apart(a, e.fst, Nil, g, here)) {};
+                            have away: (way(a) = Some([]) → Some(e) = None) := λ g => match same(h.apart(a, e.fst, [], g, here)) {};
                             below.trans(along_node(Some(e), l, r, way(a), _, away))
                         }
                     },
@@ -97,38 +97,38 @@ namespace Trie<K: Compare, V: Type> {
 }
 
 // # How many entries there are
-theorem List::len_put_new<K: Compare, V>(xs: List<Pair<K, V>>, k: K, v: V, new: xs.lookup(k) = None): len(xs.put(k, v)) = len(xs) + 1 {
-    match xs generalizing (new) {
-        Nil => Refl(),
-        Cons(e, t) with (ih) => by ground(List::put, List::lookup, new, ih),
+theorem List::len_put_new<K: Compare, V>(xs: List<K × V>, k: K, v: V, new: xs.lookup(k) = None): xs.put(k, v).len() = xs.len() + 1 {
+    match xs {
+        [] => Refl(),
+        [e, ..t] with (ih) => by ground(List::put, List::lookup, new, ih),
     }
 }
 
 namespace Trie<K: Compare, V: Type> {
     // No key is in the list twice, so putting it in order loses nothing.
-    theorem len_onto(t: Trie<Pair<K, V>>, rest: List<Pair<K, V>>, way: K → Option<List<Bool>>, h: Leads(way, t), free: ∀ k: K, ∀ p: List<Bool>, way(k) = Some(p) → rest.lookup(k) = None):
-        len((t.onto(rest)).by_key()) = t.size() + len(rest.by_key())
+    theorem len_onto(t: Trie<K × V>, rest: List<K × V>, way: K → Option<List<Bool>>, h: Leads(way, t), free: ∀ k: K, ∀ p: List<Bool>, way(k) = Some(p) → rest.lookup(k) = None):
+        (t.onto(rest)).by_key().len() = t.size() + rest.by_key().len()
     {
         match t generalizing (rest, way, h, free) {
             leaf => Refl(),
             node(o, l, r) with (left, right) => {
                 have after: (∀ k: K, ∀ p: List<Bool>, way(k).step(false) = Some(p) → (r.onto(rest)).lookup(k) = None) := λ k p g => {
-                    have there: way(k) = Some(Cons(false, p)) := Option::of_step(g);
+                    have there: way(k) = Some([false, ..p]) := Option::of_step(g);
                     rw(lookup_onto(r, rest, λ k => way(k).step(true), leads_right(h), k), free(k, _, there));
                     by ground(there, along, Option::step)
                 };
-                have parts: len((l.onto(r.onto(rest))).by_key()) = l.size() + (r.size() + len(rest.by_key())) := by rw(
+                have parts: (l.onto(r.onto(rest))).by_key().len() = l.size() + (r.size() + rest.by_key().len()) := by rw(
                     left(r.onto(rest), λ k => way(k).step(false), leads_left(h), after), right(rest, λ k => way(k).step(true), leads_right(h), λ k p g => free(k, _, Option::of_step(g)))
                 );
-                match o generalizing (h) {
+                match o {
                     None => by ground(parts, size),
                     Some(e) => {
-                        have here: way(e.fst) = Some(Nil) := h.there(Nil, e, Refl());
+                        have here: way(e.fst) = Some([]) := h.there([], e, Refl());
                         have new: (l.onto(r.onto(rest))).lookup(e.fst) = None := {
-                            rw(lookup_onto(l, r.onto(rest), λ k => way(k).step(false), leads_left(h), e.fst), lookup_onto(r, rest, λ k => way(k).step(true), leads_right(h), e.fst), free(e.fst, Nil, here));
+                            rw(lookup_onto(l, r.onto(rest), λ k => way(k).step(false), leads_left(h), e.fst), lookup_onto(r, rest, λ k => way(k).step(true), leads_right(h), e.fst), free(e.fst, [], here));
                             by ground(here, along, Option::step)
                         };
-                        have more: len((Cons(e, l.onto(r.onto(rest)))).by_key()) = len((l.onto(r.onto(rest))).by_key()) + 1 := List::len_put_new(
+                        have more: ([e, ..l.onto(r.onto(rest))]).by_key().len() = (l.onto(r.onto(rest))).by_key().len() + 1 := List::len_put_new(
                             _, e.fst, e.snd, List::lookup_by_key(_, e.fst).trans(new)
                         );
                         by ground(parts, more, size)

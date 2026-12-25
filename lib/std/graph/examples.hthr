@@ -15,7 +15,7 @@ import self::component;
 import self::dominator_tree;
 import self::ways;
 
-fn edges → FinSet<Pair<ℕ, ℕ>> { [(0, 1), (1, 2), (2, 3), (3, 3), (3, 4), (4, 1), (1, 5)] }
+fn edges → FinSet<ℕ × ℕ> { [(0, 1), (1, 2), (2, 3), (3, 3), (3, 4), (4, 1), (1, 5)] }
 
 fn graph → Graph<ℕ> { Graph::of(FinSet::of([0, 1, 2, 3, 4, 5]), λ a b => (a, b) ∈ edges) }
 
@@ -47,7 +47,7 @@ theorem outer: graph.loop(0, 1) = [1, 2, 3, 4] { Refl() }
 
 theorem inner: graph.loop(0, 3) = [3] { Refl() }
 
-theorem depths: map([0, 1, 2, 3, 4, 5], graph.depth(0)) = [0, 1, 1, 2, 1, 0] { Refl() }
+theorem depths: [0, 1, 2, 3, 4, 5].map(graph.depth(0)) = [0, 1, 1, 2, 1, 0] { Refl() }
 
 // The variables of the program, by numbers.
 fn i → ℕ { 0 }
@@ -91,7 +91,7 @@ theorem at_the_end: code.live().at(5) = [s] { Refl() }
 
 // Tasks that wait for others: 4 has to be done before 0 and 1, and so on.
 fn tasks → Graph<ℕ> {
-    let before: FinSet<Pair<ℕ, ℕ>> := [(4, 0), (4, 1), (0, 2), (1, 2), (3, 1)];
+    let before: FinSet<ℕ × ℕ> := [(4, 0), (4, 1), (0, 2), (1, 2), (3, 1)];
     Graph::of(FinSet::of([0, 1, 2, 3, 4]), λ a b => (a, b) ∈ before)
 }
 
@@ -101,7 +101,7 @@ theorem one_after_the_other: tasks.topological_order() = [4, 3, 1, 0, 2] { Refl(
 // and Kennedy, with 2 and 3 exchanged. Only node 6 dominates others. The first round of the
 // algorithm leaves 2 below 4, and the second one moves it up.
 fn entries → Graph<ℕ> {
-    let edges: FinSet<Pair<ℕ, ℕ>> := [(6, 5), (6, 4), (5, 1), (4, 3), (4, 2), (1, 3), (3, 1), (3, 2), (2, 3)];
+    let edges: FinSet<ℕ × ℕ> := [(6, 5), (6, 4), (5, 1), (4, 3), (4, 2), (1, 3), (3, 1), (3, 2), (2, 3)];
     Graph::of(FinSet::of([1, 2, 3, 4, 5, 6]), λ a b => (a, b) ∈ edges)
 }
 
@@ -129,4 +129,4 @@ theorem roads_cost: roads.total(roads.spanning_forest()) = 6 { Refl() }
 theorem no_cheaper({ t: Graph<ℕ> }, turn: Undirected(t), spans: Spanning(t, roads.graph)): 6 <= roads.total(t) { roads.spanning_forest_least(roads_both_ways, turn, spans) }
 
 // The way from 1 to 3: the road (0, 1) backwards, then (0, 3).
-theorem way_from_1_to_3: map(Option::unwrap_or(buf_explain(roads.chosen().ways(4), 1, 3), Nil), λ s => (s.start(), s.stop())) = [(1, 0), (0, 3)] { Refl() }
+theorem way_from_1_to_3: buf_explain(roads.chosen().ways(4), 1, 3).unwrap_or([]).map(λ s => (s.start(), s.stop())) = [(1, 0), (0, 3)] { Refl() }

@@ -12,48 +12,48 @@ namespace Native {
     namespace Spread {
         inductive Input {
             // Both are counted from 0.
-            given(i: Nat),
-            from_step(i: Nat)
+            given(i: ℕ),
+            from_step(i: ℕ)
         }
 
         inductive Step {
             step_two(o: VecTwo, x, y: Input),
             // PSHUFD puts the four words of 32 bits in another order.
-            step_turn(which: Nat, x: Input)
+            step_turn(which: ℕ, x: Input)
         }
 
         // ## The code
         // Where step `i` puts its registers.
-        fn step_base(d, count, i: Nat) → Nat { d + mul(i, 2 * count) }
+        fn step_base(d, count, i: ℕ) → ℕ { d + mul(i, 2 * count) }
 
-        fn input_in(have_: Nat → Registers, d, count: Nat, x: Input) → Registers {
+        fn input_in(have_: ℕ → Registers, d, count: ℕ, x: Input) → Registers {
             match x {
                 given(i) => have_(i),
                 from_step(i) => from_(step_base(d, count, i))
             }
         }
 
-        fn step_op(t: Step, at_: Input → Nat) → VecOp {
+        fn step_op(t: Step, at_: Input → ℕ) → VecOp {
             match t {
                 step_two(o, x, y) => VecOp::vec_two(o, at_(x), at_(y)),
                 step_turn(which, x) => VecOp::vec_shuffle(at_(x), which)
             }
         }
 
-        fn step_makes(have_: Nat → Registers, d, count: Nat, t: Step, q: Nat) → VecOp { step_op(t, λ x => register(input_in(have_, d, count, x), q)) }
+        fn step_makes(have_: ℕ → Registers, d, count: ℕ, t: Step, q: ℕ) → VecOp { step_op(t, λ x => register(input_in(have_, d, count, x), q)) }
 
-        fn recipe_code(have_: Nat → Registers, d, count: Nat, ts: List<Step>) → Nat → List<WordIns> {
+        fn recipe_code(have_: ℕ → Registers, d, count: ℕ, ts: List<Step>) → ℕ → List<WordIns> {
             match ts {
-                Nil => λ _ => Nil,
-                Cons(t, _) with (rest) => λ i => append(code_for(step_makes(have_, d, count, t), step_base(d, count, i), count), rest(Succ(i)))
+                [] => λ _ => [],
+                [t, .._] with (rest) => λ i => code_for(step_makes(have_, d, count, t), step_base(d, count, i), count) ++ rest(Succ(i))
             }
         }
 
         // The last step has the result.
-        fn recipe_place(d, count: Nat, ts: List<Step>) → Registers { from_(step_base(d, count, std::num::nat::sub(len(ts), 1))) }
+        fn recipe_place(d, count: ℕ, ts: List<Step>) → Registers { from_(step_base(d, count, std::num::nat::sub(ts.len(), 1))) }
 
         // ## The recipes
-        fn shift_by(k: Shift, l: Size16Up, by_: Nat, x: Input) → Step { Step::step_two(shifts(k, l, by_), x, x) }
+        fn shift_by(k: Shift, l: Size16Up, by_: ℕ, x: Input) → Step { Step::step_two(shifts(k, l, by_), x, x) }
 
         fn with_two(op: PackedOp, l: Size, x, y: Input) → Step { Step::step_two(VecTwo::two_lanes(op, l), x, y) }
 
@@ -67,11 +67,11 @@ namespace Native {
         fn compare_recipe(k: Compare, w: Width) → Option<List<Step>> {
             match k {
                 equal => Some(match w {
-                    w64 => equal_long(),
+                    w64 => equal_long,
                     _ => [Step::step_two(VecTwo::two_equal(size_of(w)), Input::given(0), Input::given(1))]
                 }),
                 signed_below => Some(match w {
-                    w64 => below_long(),
+                    w64 => below_long,
                     _ => [Step::step_two(VecTwo::two_greater(size_of(w)), Input::given(1), Input::given(0))]
                 }),
                 _ => None
@@ -80,7 +80,7 @@ namespace Native {
 
         // Every second lane is multiplied in place, and the others after they came down. Then what is above
         // the first ones goes away, and the others go up again.
-        fn times_halves(op: PackedOp, l: Size, by_: Size16Up, half: Nat) → List<Step> { [with_two(op, l, Input::given(0), Input::given(1)), shift_by(Shift::right, by_, half, Input::given(0)), shift_by(Shift::right, by_, half, Input::given(1)), with_two(op, l, Input::from_step(1), Input::from_step(2)), shift_by(Shift::left, by_, half, Input::from_step(0)), shift_by(Shift::right, by_, half, Input::from_step(4)), shift_by(Shift::left, by_, half, Input::from_step(3)), with_two(PackedOp::por, Size::b64, Input::from_step(5), Input::from_step(6))] }
+        fn times_halves(op: PackedOp, l: Size, by_: Size16Up, half: ℕ) → List<Step> { [with_two(op, l, Input::given(0), Input::given(1)), shift_by(Shift::right, by_, half, Input::given(0)), shift_by(Shift::right, by_, half, Input::given(1)), with_two(op, l, Input::from_step(1), Input::from_step(2)), shift_by(Shift::left, by_, half, Input::from_step(0)), shift_by(Shift::right, by_, half, Input::from_step(4)), shift_by(Shift::left, by_, half, Input::from_step(3)), with_two(PackedOp::por, Size::b64, Input::from_step(5), Input::from_step(6))] }
 
         // `(a + 2 ^ 32 * b) * (c + 2 ^ 32 * d)` without `b * d`, which is too high to matter.
         fn times_long → List<Step> { [with_two(PackedOp::pmuldq(Sign::unsigned), Size::b64, Input::given(0), Input::given(1)), shift_by(Shift::right, Size16Up::b64, 32, Input::given(0)), with_two(PackedOp::pmuldq(Sign::unsigned), Size::b64, Input::from_step(1), Input::given(1)), shift_by(Shift::right, Size16Up::b64, 32, Input::given(1)), with_two(PackedOp::pmuldq(Sign::unsigned), Size::b64, Input::given(0), Input::from_step(3)), with_two(PackedOp::padd, Size::b64, Input::from_step(2), Input::from_step(4)), shift_by(Shift::left, Size16Up::b64, 32, Input::from_step(5)), with_two(PackedOp::padd, Size::b64, Input::from_step(0), Input::from_step(6))] }
@@ -93,7 +93,7 @@ namespace Native {
                 w8 => times_halves(PackedOp::pmull, Size::b16, Size16Up::b16, 8),
                 w16 => [with_two(PackedOp::pmull, Size::b16, Input::given(0), Input::given(1))],
                 w32 => times_halves(PackedOp::pmuldq(Sign::unsigned), Size::b64, Size16Up::b64, 32),
-                w64 => times_long()
+                w64 => times_long
             }
         }
 
@@ -106,8 +106,8 @@ namespace Native {
 
         // SSE2 shifts lanes of 16, 32 and 64 bits. Of two bytes each comes to where there is room, and then back.
         // There is no shift of 64 bits that looks at the sign.
-        fn shift_bytes(k: Shift, c: Nat) → List<Step> {
-            let by_ := λ(k: Shift)(c: Nat) => shift_by(k, Size16Up::b16, c);
+        fn shift_bytes(k: Shift, c: ℕ) → List<Step> {
+            let by_ := λ(k: Shift)(c: ℕ) => shift_by(k, Size16Up::b16, c);
             match k {
                 left => [by_(Shift::left)(8 + c)(Input::given(0)), by_(Shift::right)(8)(Input::from_step(0)), by_(Shift::right)(8)(Input::given(0)), by_(Shift::left)(8 + c)(Input::from_step(2)), with_two(PackedOp::por, Size::b64, Input::from_step(1), Input::from_step(3))],
                 _ => [by_(Shift::left)(8)(Input::given(0)), by_(k)(c)(Input::from_step(0)), by_(Shift::right)(8)(Input::from_step(1)), by_(k)(8 + c)(Input::given(0)), by_(Shift::left)(8)(Input::from_step(3)), with_two(PackedOp::por, Size::b64, Input::from_step(2), Input::from_step(4))]
@@ -122,7 +122,7 @@ namespace Native {
             }
         }
 
-        fn shift_recipe(k: Shift, c: Nat, w: Width) → Option<List<Step>> {
+        fn shift_recipe(k: Shift, c: ℕ, w: Width) → Option<List<Step>> {
             way(and_then(shift_there(k, w), leb(Succ(c), bits(w))), Some(match w {
                 w8 => shift_bytes(k, c),
                 w16 => [shift_by(k, Size16Up::b16, c, Input::given(0))],
@@ -133,7 +133,7 @@ namespace Native {
 
         // ## Shorter lanes
         // PACK doesn't change a value that fits. So each lane gets copies of the highest bit that stays.
-        fn fit_recipe(from: Width, k: Nat) → List<Step> {
+        fn fit_recipe(from: Width, k: ℕ) → List<Step> {
             let l := match from {
                 w32 => Size16Up::b32,
                 _ => Size16Up::b16
@@ -145,24 +145,24 @@ namespace Native {
         fn lower_halves → List<Step> { [Step::step_turn(8, Input::given(0)), Step::step_turn(8, Input::given(1)), Step::step_two(VecTwo::two_mixed(Half::low, Lane::b64), Input::from_step(0), Input::from_step(1))] }
 
         // Registers 0, 2, 4 and so on, or 1, 3, 5 and so on.
-        fn every_other(a: Registers, i: Nat) → Registers { Registers::mk(register(a, i), 2 * a.step) }
+        fn every_other(a: Registers, i: ℕ) → Registers { Registers::mk(register(a, i), 2 * a.step) }
 
-        fn shorter_code(from, to: Width, a: Registers, count, d: Nat) → Cut {
+        fn shorter_code(from, to: Width, a: Registers, count, d: ℕ) → Cut {
             let ts := fit_recipe(from, sub(bits(from), bits(to)));
-            let r := cut_down(sub(steps(to), steps(from)))(from)(recipe_place(d, count, ts))(count)(step_base(d, count, len(ts)));
-            Cut::mk(append(recipe_code(λ _ => a, d, count, ts)(0), r.code), r.at_, r.count, r.next)
+            let r := cut_down(sub(steps(to), steps(from)))(from)(recipe_place(d, count, ts))(count)(step_base(d, count, ts.len()));
+            Cut::mk(recipe_code(λ _ => a, d, count, ts)(0) ++ r.code, r.at_, r.count, r.next)
         }
 
         // From lanes of any width to shorter ones.
-        fn shorter_cut(m: Nat, from, to: Width, a: Registers, d: Nat) → Cut {
+        fn shorter_cut(m: ℕ, from, to: Width, a: Registers, d: ℕ) → Cut {
             match from {
                 w64 => {
                     let count := registers_for(m, Width::w32);
-                    let first_ := recipe_code(every_other(a), d, count, lower_halves())(0);
-                    let place := recipe_place(d, count, lower_halves());
+                    let first_ := recipe_code(every_other(a), d, count, lower_halves)(0);
+                    let place := recipe_place(d, count, lower_halves);
                     let next_ := step_base(d, count, 3);
                     let r := shorter_code(Width::w32, to, place, count, next_);
-                    let then := Cut::mk(append(first_, r.code), r.at_, r.count, r.next);
+                    let then := Cut::mk(first_ ++ r.code, r.at_, r.count, r.next);
                     match to {
                         w8 => then,
                         w16 => then,
@@ -176,24 +176,24 @@ namespace Native {
         // ## When it is right
         // SSE2 has the instructions, and a step only takes what is there: one of `takes` values, or what an
         // earlier step made.
-        fn input_ok(takes, i: Nat, x: Input) → Bool {
+        fn input_ok(takes, i: ℕ, x: Input) → Bool {
             match x {
                 given(j) => leb(Succ(j), takes),
                 from_step(j) => leb(Succ(j), i)
             }
         }
 
-        fn step_ok(takes, i: Nat, t: Step) → Bool {
+        fn step_ok(takes, i: ℕ, t: Step) → Bool {
             match t {
                 step_two(o, x, y) => and_then(two_real(o), and_then(input_ok(takes, i, x), input_ok(takes, i, y))),
                 step_turn(_, x) => input_ok(takes, i, x)
             }
         }
 
-        fn recipe_ok(takes: Nat, ts: List<Step>) → Nat → Bool {
+        fn recipe_ok(takes: ℕ, ts: List<Step>) → ℕ → Bool {
             match ts {
-                Nil => λ _ => true,
-                Cons(t, _) with (rest) => λ i => and_then(step_ok(takes, i, t), rest(Succ(i)))
+                [] => λ _ => true,
+                [t, .._] with (rest) => λ i => and_then(step_ok(takes, i, t), rest(Succ(i)))
             }
         }
     }

@@ -19,21 +19,22 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::X87Instr;
+import x86::Std::List::{ List::filter };
 
 namespace Stack {
     fn x87 → Sem(X87) { Sem::pure((<- Sem::regs).x87) }
 
-    fn setX87(f: X87 → X87) → Sem(Unit) { Sem::modifyRegs(|r| r with { x87 = f(r.x87) }) }
+    fn setX87(f: X87 → X87) → Sem(Unit) { Sem::modifyRegs(λ r => r with { x87 = f(r.x87) }) }
 
-    fn setX87Status(f: X87Status → X87Status) → Sem(Unit) { setX87(|s| s with { status = f(s.status) }) }
+    fn setX87Status(f: X87Status → X87Status) → Sem(Unit) { setX87(λ s => s with { status = f(s.status) }) }
 
-    fn setC1(b: Bool) → Sem(Unit) { setX87Status(|s| s with { c1 = b }) }
+    fn setC1(b: Bool) → Sem(Unit) { setX87Status(λ s => s with { c1 = b }) }
 
-    fn setC2(b: Bool) → Sem(Unit) { setX87Status(|s| s with { c2 = b }) }
+    fn setC2(b: Bool) → Sem(Unit) { setX87Status(λ s => s with { c2 = b }) }
 
     fn undefineC3C0 → Sem(Unit) {
         let x <- Sem::anyBits(2);
-        setX87Status(|s| s with { c3 = Bits::bit(x, 1), c0 = Bits::bit(x, 0) })
+        setX87Status(λ s => s with { c3 = x.bit(1), c0 = x.bit(0) })
     }
 
     fn undefineC3C2C0 → Sem(Unit) {
@@ -46,11 +47,11 @@ namespace Stack {
         setC1((<- Sem::anyBool))
     }
 
-    fn recordX87Exceptions(es: List<FloatException>) → Sem(Unit) { setX87Status(|s| s with { raised = FloatExceptions::adding(s.raised, es) }) }
+    fn recordX87Exceptions(es: List<FloatException>) → Sem(Unit) { setX87Status(λ s => s with { raised = s.raised.adding(es) }) }
 }
 
 namespace Rounded {
-    fn report({ n: Nat }, r: Rounded(n)) → Sem(Bits(n)) {
+    fn report({ n: ℕ }, r: Rounded(n)) → Sem(Bits(n)) {
         <- Stack::recordX87Exceptions(r.raised);
         <- Sem::when(r.up, Stack::setC1(true));
         Sem::pure(r.value)
@@ -60,25 +61,25 @@ namespace Rounded {
 namespace Stack {
     fn recordStackFault(overflow: Bool) → Sem(Unit) {
         <- recordX87Exceptions([FloatException::invalid]);
-        setX87Status(|s| s with { stackFault = true, c1 = overflow })
+        setX87Status(λ s => s with { stackFault = true, c1 = overflow })
     }
 
     // `none` after a stack underflow.
     fn readSt(i: StackPos) → Sem(Option<Bits(80)>) {
         let f <- x87;
-        <- Sem::when(! X87::holds(f, i), recordStackFault(false));
-        Sem::pure(if X87::holds(f, i) { Some(X87::st(f, i)) } else { None })
+        <- Sem::when(! f.holds(i), recordStackFault(false));
+        Sem::pure(if f.holds(i) { Some(f.st(i)) } else { None })
     }
 
-    fn copySt(i: StackPos) → Sem(Bits(80)) { Sem::pure(Option::getD((<- readSt(i)), Extended::indefinite)) }
+    fn copySt(i: StackPos) → Sem(Bits(80)) { Sem::pure((<- readSt(i)).getD(Extended::indefinite)) }
 
-    fn valueSt(i: StackPos) → Sem(X87Value) { Sem::pure(Option::getD(Option::map(Extended::unpack, (<- readSt(i))), X87Value::unsupported)) }
+    fn valueSt(i: StackPos) → Sem(X87Value) { Sem::pure(Option::map(Extended::unpack, (<- readSt(i))).getD(X87Value::unsupported)) }
 
-    fn writeSt(i: StackPos, x: Bits(80)) → Sem(Unit) { setX87(|f| f with { reg = Table::set(f.reg, X87::physical(f, i), x), inUse = Table::set(f.inUse, X87::physical(f, i), true) }) }
+    fn writeSt(i: StackPos, x: Bits(80)) → Sem(Unit) { setX87(λ f => f with { reg = f.reg.set(f.physical(i), x), inUse = f.inUse.set(f.physical(i), true) }) }
 
-    fn freeSt(i: StackPos) → Sem(Unit) { setX87(|f| f with { inUse = Table::set(f.inUse, X87::physical(f, i), false) }) }
+    fn freeSt(i: StackPos) → Sem(Unit) { setX87(λ f => f with { inUse = f.inUse.set(f.physical(i), false) }) }
 
-    fn moveTop(delta: Bits(3)) → Sem(Unit) { setX87Status(|s| s with { top = s.top + delta }) }
+    fn moveTop(delta: Bits(3)) → Sem(Unit) { setX87Status(λ s => s with { top = s.top + delta }) }
 
     fn popSt → Sem(Unit) {
         <- freeSt(X87::st0);
@@ -97,13 +98,13 @@ namespace Pop {
 
 namespace Stack {
     fn pushSt(x: Bits(80)) → Sem(Unit) {
-        <- moveTop(BitVec::neg(bv(1, 3)));
+        <- moveTop(bv(1, 3).neg());
         writeSt(X87::st0, x)
     }
 
     // The operand of an instruction that pushes, or `missing` after a stack overflow.
     fn beforePush<α>(missing: α, operand: Sem(α)) → Sem(α) {
-        let full = X87::holds((<- x87), X87::st7);
+        let full := (<- x87).holds(X87::st7);
         <- Sem::when(full, recordStackFault(true));
         let x <- operand;
         Sem::pure(if full { missing } else { x })
@@ -114,7 +115,7 @@ namespace Stack {
 
     // The control word as seen by instructions that obey precision control.
     fn chosenPrecision → Sem(X87Control) {
-        let c = (<- x87).control;
+        let c := (<- x87).control;
         if (<- Sem::showsIf(Choice::reservedPrecision, beq(c.precision, bv(1, 2)))) { Sem::pure(c with { precision = (<- Sem::anyBits(2)) }) } else { Sem::pure(c) }
     }
 
@@ -126,27 +127,27 @@ namespace Stack {
         }
     }
 
-    fn computeOne(op: FloatValue → ExactResult, x: X87Value) → Sem(Bits(80)) { Rounded::report((<- compute((<- fullPrecision), |a, _| Sem::pure(op(a)), x, x))) }
+    fn computeOne(op: FloatValue → ExactResult, x: X87Value) → Sem(Bits(80)) { (<- compute((<- fullPrecision), λ a _ => Sem::pure(op(a)), x, x)).report() }
 
     // If one of `stops` is unmasked and raised, only those exceptions and a stack fault remain.
     fn stoppable<α>(stops: List<FloatException>, m: Sem(α)) → Sem(α) {
         let old <- x87;
         let result <- m;
         let f <- x87;
-        <- Sem::when(X87::stopped(f, stops), {
-            <- setX87(|_| old);
-            <- recordX87Exceptions(List::filter(Table::get(f.status.raised), stops));
-            Sem::when(X87::stopped(f, [FloatException::invalid]), setX87Status(|s| s with { stackFault = f.status.stackFault, c1 = f.status.c1 }))
+        <- Sem::when(f.stopped(stops), {
+            <- setX87(λ _ => old);
+            <- recordX87Exceptions(List::filter(f.status.raised.get(), stops));
+            Sem::when(f.stopped([FloatException::invalid]), setX87Status(λ s => s with { stackFault = f.status.stackFault, c1 = f.status.c1 }))
         });
         Sem::pure(result)
     }
 
     // `m` sees only the exceptions it raises, so one that is being ignored does not stop it.
     fn withOwnExceptions(m: Sem(Unit)) → Sem(Unit) {
-        let earlier = (<- x87).status.raised;
-        <- setX87Status(|s| s with { raised = Table::const_(false) });
+        let earlier := (<- x87).status.raised;
+        <- setX87Status(λ s => s with { raised = Table::const_(false) });
         <- m;
-        recordX87Exceptions(List::filter(Table::get(earlier), FloatException::all))
+        recordX87Exceptions(List::filter(earlier.get(), FloatException::all))
     }
 
     fn operandStops → List<FloatException> { [FloatException::invalid, FloatException::denormal, FloatException::zeroDivide] }

@@ -50,13 +50,13 @@ theorem calls_give(count: u64, h: Pages(count), b, n: u64): Pages::give(h, b, n)
 
 register native calls_give;
 
-fn new_heap(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count)) → Pages(count) { Pages::new(mem, room, region) }
+fn new_heap(count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count)) → Pages(count) { Pages::new(mem, room, region) }
 
 fn new_heap::native → Native(new_heap) { by read }
 
 register native new_heap::native;
 
-theorem calls_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count)): Pages::new(mem, room, region) = new_heap(count, mem, room, region) { Refl() }
+theorem calls_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count)): Pages::new(mem, room, region) = new_heap(count, mem, room, region) { Refl() }
 
 register native calls_new;
 
@@ -67,7 +67,7 @@ fn heap_run::native → Native(heap_run) { by read }
 
 register native heap_run::native;
 
-theorem calls_run(count: u64, h: Pages(count), k: u64): Pages::run(h, k) = heap_run(count, h, k) { Refl() }
+theorem calls_run(count: u64, h: Pages(count), k: u64): h.run(k) = heap_run(count, h, k) { Refl() }
 
 register native calls_run;
 
@@ -178,12 +178,12 @@ theorem calls_push(count: u64, v: VecAt, h: Fixed(count), x: u64): VecAt::push(v
 
 register native calls_push;
 
-fn fixed_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count), small: count.toNat() <= pow(2, 53)) → Fixed(count) { Fixed::new(mem, room, region, small) }
+fn fixed_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count), small: count.toNat() <= pow(2, 52)) → Fixed(count) { Fixed::new(mem, room, region, small) }
 
 fn fixed_new::native → Native(fixed_new) { by read }
 
 register native fixed_new::native;
 
-theorem calls_fixed_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count), small: count.toNat() <= pow(2, 53)): Fixed::new(mem, room, region, small) = fixed_new(count, mem, room, region, small) { Refl() }
+theorem calls_fixed_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count), small: count.toNat() <= pow(2, 52)): Fixed::new(mem, room, region, small) = fixed_new(count, mem, room, region, small) { Refl() }
 
 register native calls_fixed_new;

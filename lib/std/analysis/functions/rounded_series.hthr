@@ -82,7 +82,7 @@ theorem CReal::near_of_between(
 
 theorem CReal::near_wider({ x, y, z: CReal }, { a, e: Rat }, same: x ≈ y, h: |y - z| <= ofRat(a), more: a <= e): |x - z| <= ofRat(e) { by linarith(same, h, ofRat::le(more)) }
 
-theorem Rat::floor_near(q: Rat): |q - Rat::round(q, 0)| <= 1 { round_near(q, 0) }
+theorem Rat::floor_near(q: Rat): |q - q.round(0)| <= 1 { round_near(q, 0) }
 
 // workaround: [[instance-chosen-before-its-type]]. The proofs below name `e`, so that the
 // numbers are known to be rational.
@@ -103,7 +103,7 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
     fn first → RoundedSum(s, p) {
         RoundedSum {
             count: 0,
-            term: Rat::round(s.first * Rat::of_nat(pow(2, p)), 0),
+            term: (s.first * Rat::of_nat(pow(2, p))).round(0),
             sum: 0,
             off: 1,
             total: 0,
@@ -117,7 +117,7 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
         let grown := abs_ceil(Rat::of_nat(b.off) * r);
         RoundedSum {
             count: Succ(b.count),
-            term: Rat::round(b.term * r, 0),
+            term: (b.term * r).round(0),
             sum: b.sum + b.term,
             off: Succ(grown),
             total: b.total + b.off,
@@ -133,13 +133,13 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
         last + last + b.total
     }
 
-    theorem near(b: RoundedSum(s, p), late: s.start <= b.count): |series_real(s) - ofRat(b.sum * inv_pow2(p))| <= ofRat(Rat::of_nat(error(b)) * inv_pow2(p)) {
+    theorem near(b: RoundedSum(s, p), late: s.start <= b.count): |series_real(s) - ofRat(b.sum * inv_pow2(p))| <= ofRat(Rat::of_nat(b.error()) * inv_pow2(p)) {
         let last := abs_ceil(b.term) + b.off;
-        have term: rabs(series_term(s, b.count)) <= Rat::of_nat(last) * inv_pow2(p) :=
+        have term: series_term(s, b.count).abs() <= Rat::of_nat(last) * inv_pow2(p) :=
             Rat::abs_iff(_, _).mp(Bound::rounded_last(e = Rat::of_nat(last), b.near_term, Rat::abs_iff(_, _).mpr(abs_le_abs_ceil(b.term)), inv_pow2_nonneg(p), Rat::of_nat_add(_, _)));
         have count: Rat::of_nat(last + last + b.total) ≈ Rat::of_nat(last) + Rat::of_nat(last) + Rat::of_nat(b.total) :=
             by ring(Rat::of_nat_add(last + last, b.total), Rat::of_nat_add(last, last));
-        have ⟨high, low⟩ := Bound::rounded_ends(e = Rat::of_nat(error(b)), b.near_sum, term, count);
+        have ⟨high, low⟩ := Bound::rounded_ends(e = Rat::of_nat(b.error()), b.near_sum, term, count);
         CReal::near_of_between(CReal.le_trans(ofRat::le(low), CReal::le_iff(_, _).mpr(series_below(s, b.count, late))), CReal.le_trans(CReal::le_iff(_, _).mpr(series_above(s, b.count, late)), ofRat::le(high)))
     }
 
@@ -147,8 +147,8 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
     fn run(tries: ℕ) → RoundedSum(s, p) → RoundedSum(s, p) {
         match tries {
             0 => λ b => b,
-            j + 1 with (go) => λ b => match lt_bool(1, rabs(b.term)) {
-                true => go(next(b)),
+            j + 1 with (go) => λ b => match lt_bool(1, b.term.abs()) {
+                true => go(b.next()),
                 false => b,
             },
         }
@@ -158,7 +158,7 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
 // The sum, if its error is known to be small enough.
 fn RoundedSum::pick({ s: Series }, { p, n: ℕ }, b: RoundedSum(s, p), { x: CReal }, h: x ≈ series_real(s), slow: Digits(x, n)) → Digits(x, n) {
     match nat_le_dec(s.start, b.count) {
-        Inl(late) => match rle_dec(Rat::of_nat(b.error) * inv_pow2(p), inv_pow2(n)) {
+        Inl(late) => match rle_dec(Rat::of_nat(b.error()) * inv_pow2(p), inv_pow2(n)) {
             Inl(small) => Digits { value: b.sum * inv_pow2(p), near: CReal::near_wider(h, near(b, late), small) },
             Inr(_) => slow,
         },

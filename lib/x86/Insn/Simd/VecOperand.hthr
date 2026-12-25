@@ -28,20 +28,21 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Syntax::VecShape;
+import x86::Init::Basic::{ List::map };
 
 namespace VecOperand {
     // The operating system must have enabled the register state. SDM 2A 2.5, 2.8.
     fn requireSimd(encoding: Encoding) → Sem(Unit) {
         let r <- Sem::regs;
-        let sse = r.cr4.osfxsr && (! r.cr0.em);
-        let avx = r.cr4.osxsave && r.xcr0.sse && r.xcr0.avx;
-        let enabled: Bool = match encoding {
+        let sse := r.cr4.osfxsr && (! r.cr0.em);
+        let avx := r.cr4.osxsave && r.xcr0.sse && r.xcr0.avx;
+        let enabled: Bool := match encoding {
             legacy => sse,
             vex => avx,
             evex => avx && r.xcr0.opmask && r.xcr0.zmmHi256 && r.xcr0.hi16Zmm
         };
         <- Fault::udIf(! enabled);
-        let doubt: Choice = match encoding {
+        let doubt: Choice := match encoding {
             legacy => Choice::vexNeedsSse,
             vex => Choice::vexNeedsSse,
             evex => Choice::evexNeedsSse
@@ -50,35 +51,35 @@ namespace VecOperand {
         Fault::nmIf(r.cr0.ts)
     }
 
-    fn readVec(n: Nat, v: VReg) → Sem(Bits(n)) { Sem::pure(Bits::zext(n, Table::get((<- Sem::regs).vec, v))) }
+    fn readVec(n: ℕ, v: VReg) → Sem(Bits(n)) { Sem::pure(Bits::zext(n, (<- Sem::regs).vec.get(v))) }
 
     // The upper half is untouched while XCR0 disables it (SDM 1 13.3); see `setXcr0` for AMD.
     fn setVec(v: VReg, x: Bits(512)) → Sem(Unit) {
-        Sem::modifyRegs(|r| {
-            let enabled = if r.xcr0.zmmHi256 { 512 } else { 256 };
-            r with { vec = Table::set(r.vec, v, Bits::splice(Table::get(r.vec, v), 0, Bits::zext(enabled, x))) }
+        Sem::modifyRegs(λ r => {
+            let enabled := if r.xcr0.zmmHi256 { 512 } else { 256 };
+            r with { vec = r.vec.set(v, r.vec.get(v).splice(0, Bits::zext(enabled, x))) }
         })
     }
 
     // Legacy encodings keep the upper bits of the register; the others clear them.
-    fn writeVec({ n: Nat }, encoding: Encoding, v: VReg, x: Bits(n)) → Sem(Unit) {
+    fn writeVec({ n: ℕ }, encoding: Encoding, v: VReg, x: Bits(n)) → Sem(Unit) {
         let upper <- if beq(encoding, Encoding::legacy) { readVec(512, v) } else { Sem::pure(bv(0, 512)) };
         setVec(v, Bits::splice(upper, 0, x))
     }
 
     // Clear all but the low `n` bits.
-    fn keepLowBits(n: Nat, v: VReg) → Sem(Unit) { writeVec(Encoding::vex, v, (<- readVec(n, v))) }
+    fn keepLowBits(n: ℕ, v: VReg) → Sem(Unit) { writeVec(Encoding::vex, v, (<- readVec(n, v))) }
 
     // A legacy form may start again before `finish` writes its result. It keeps the flags and some of
     // the MXCSR exceptions it has set, so this shows only if it has set any.
     fn writeOrRestart(encoding: Encoding, finish: Sem(Unit)) → Sem(Unit) {
         let start <- Sem::startRegs;
         let r <- Sem::regs;
-        let changed = bne(Flags::toBits(r.flags), Flags::toBits(start.flags)) || bne(Mxcsr::toBits(r.mxcsr), Mxcsr::toBits(start.mxcsr));
+        let changed := bne(r.flags.toBits(), start.flags.toBits()) || bne(r.mxcsr.toBits(), start.mxcsr.toBits());
         if (<- Sem::showsIf(Choice::legacyFormRestarts, beq(encoding, Encoding::legacy) && changed)) {
-            let kept = Mxcsr::toBits(start.mxcsr) | (Mxcsr::toBits(r.mxcsr) & Bits::zext(32, (<- Sem::anyBits(6))));
+            let kept := start.mxcsr.toBits() | (r.mxcsr.toBits() & Bits::zext(32, (<- Sem::anyBits(6))));
             // If `kept` has no new exception, all are kept, so MXCSR soon stops changing.
-            <- Sem::when(bne(kept, Mxcsr::toBits(start.mxcsr)), Sem::modifyRegs(|s| s with { mxcsr = Mxcsr::ofBits(kept) }));
+            <- Sem::when(bne(kept, start.mxcsr.toBits()), Sem::modifyRegs(λ s => s with { mxcsr = Mxcsr::ofBits(kept) }));
             <- Sem::when(start.systemFlags.rf, Progress::setResumeFlag);
             Progress::restart
         } else { finish }
@@ -101,7 +102,7 @@ namespace VecOperand {
     fn requireSseAligned(a: Address) → Sem(Unit) { Sem::when(! (<- Sem::regs).mxcsr.allowsMisaligned, ReadWrite::requireAligned(a, 16)) }
 
     // `n` bits in lanes of `s.lane`.
-    fn readSource(s: VecShape::Shape, n: Nat, z: VecSource) → Sem(Bits(n)) {
+    fn readSource(s: VecShape::Shape, n: ℕ, z: VecSource) → Sem(Bits(n)) {
         match z {
             reg(v) => readVec(n, v),
             broadcast(a) => { VecMemory::loadBroadcast(n, s.lane, a, s.masking, (<- VecMemory::activeWithin(s, n))) },
@@ -112,33 +113,33 @@ namespace VecOperand {
         }
     }
 
-    fn readUnaligned(n: Nat, y: VecMem) → Sem(Bits(n)) {
+    fn readUnaligned(n: ℕ, y: VecMem) → Sem(Bits(n)) {
         match y {
             reg(v) => readVec(n, v),
             mem(a) => VecMemory::loadUnmasked(Atomicity::ordinary, n, a)
         }
     }
 
-    fn loadScalar(s: VecShape::Shape, a: Address) → Sem(Bits(Size::bits(s.lane))) {
-        if List::contains((<- VecMemory::activeLanes(s)), 0) {
+    fn loadScalar(s: VecShape::Shape, a: Address) → Sem(Bits(s.lane.bits())) {
+        if (<- VecMemory::activeLanes(s)).contains(0) {
             <- VecMemory::checkElementRange(s.lane, a, s.masking);
             ReadWrite::readMem(s.lane, a)
         } else {
-            <- VecMemory::touchMasked(Size::bits(s.lane), a, AccessKind::read);
-            Sem::pure(bv(0, Size::bits(s.lane)))
+            <- VecMemory::touchMasked(s.lane.bits(), a, AccessKind::read);
+            Sem::pure(bv(0, s.lane.bits()))
         }
     }
 
-    fn readScalar(s: VecShape::Shape, y: VecSource) → Sem(Bits(Size::bits(s.lane))) {
+    fn readScalar(s: VecShape::Shape, y: VecSource) → Sem(Bits(s.lane.bits())) {
         match y {
-            reg(v) => readVec(Size::bits(s.lane), v),
+            reg(v) => readVec(s.lane.bits(), v),
             mem(a) => loadScalar(s, a),
             broadcast(a) => loadScalar(s, a)
         }
     }
 
     // What inactive lanes of a destination register hold afterwards.
-    fn inactiveLanes(n: Nat, dst: VReg, z: Masking) → Sem(Bits(n)) {
+    fn inactiveLanes(n: ℕ, dst: VReg, z: Masking) → Sem(Bits(n)) {
         match z {
             zero(_) => Sem::pure(bv(0, n)),
             none => readVec(n, dst),
@@ -147,23 +148,23 @@ namespace VecOperand {
     }
 
     // A result narrower than 128 bits is padded with zeros.
-    fn writeLanes({ n: Nat }, s: VecShape::Shape, dst: VReg, x: Bits(n)) → Sem(Unit) {
+    fn writeLanes({ n: ℕ }, s: VecShape::Shape, dst: VReg, x: Bits(n)) → Sem(Unit) {
         let rest <- inactiveLanes(n, dst, s.masking);
         let lanes <- VecMemory::activeWithin(s, n);
-        let merged = Lanes::setLanes(rest, List::map(|i| (i, Bits::lane(x, Size::bits(s.lane), i)), lanes));
+        let merged := Lanes::setLanes(rest, List::map(λ i => (i, x.lane(s.lane.bits(), i)), lanes));
         writeVec(s.encoding, dst, Bits::zext(max(n, 128), merged))
     }
 
     // Only the lowest lane is masked.
     fn writeScalar(s: VecShape::Shape, dst: VReg, x: Bits(128)) → Sem(Unit) {
-        let rest <- inactiveLanes(Size::bits(s.lane), dst, s.masking);
-        let active = List::contains((<- VecMemory::activeLanes(s)), 0);
-        writeVec(s.encoding, dst, if active { x } else { Bits::splice(x, 0, rest) })
+        let rest <- inactiveLanes(s.lane.bits(), dst, s.masking);
+        let active := (<- VecMemory::activeLanes(s)).contains(0);
+        writeVec(s.encoding, dst, if active { x } else { x.splice(0, rest) })
     }
 }
 
 namespace VecDest {
-    fn write({ n: Nat }, s: VecShape::Shape, x: Bits(n), z: VecDest) → Sem(Unit) {
+    fn write({ n: ℕ }, s: VecShape::Shape, x: Bits(n), z: VecDest) → Sem(Unit) {
         match z {
             reg(_, dst, _) => VecOperand::writeLanes(s, dst, x),
             mem(_, dst, _) => VecMemory::storeVec(s, Atomicity::ordinary, dst, x)
@@ -172,39 +173,39 @@ namespace VecDest {
 }
 
 namespace VecOperand {
-    fn writeBits(s: VecShape::Shape, dst: KReg, bit: Nat → Bool) → Sem(Unit) { VecMemory::writeMask(dst, Bits::ofFlags(64, List::map(|i| (i, bit(i)), (<- VecMemory::activeLanes(s))))) }
+    fn writeBits(s: VecShape::Shape, dst: KReg, bit: ℕ → Bool) → Sem(Unit) { VecMemory::writeMask(dst, Bits::ofFlags(64, List::map(λ i => (i, bit(i)), (<- VecMemory::activeLanes(s))))) }
 }
 
 // A function of the old destination and the two sources, at any vector width.
-fn VecFn → Sort { (n: Nat, old, left, right: Bits(n)) → Bits(n) }
+fn VecFn → Sort { (n: ℕ, old, left, right: Bits(n)) → Bits(n) }
 
 namespace Operands {
     // `source` gives the shape of the right source, such as `Shape.faultSuppression` or
     // `Shape.noFaultSuppression`.
     fn run(v: VecShape::Operands, source: VecShape::Shape → VecShape::Shape, f: VecFn) → Sem(Unit) {
         let right <- VecOperand::readSource(source(v.shape), Shape::bits(source(v.shape)), v.right);
-        let n = Shape::bits(v.shape);
+        let n := Shape::bits(v.shape);
         VecOperand::writeLanes(v.shape, v.dst, f(n, (<- VecOperand::readVec(n, v.dst)), (<- VecOperand::readVec(n, v.left)), Bits::zext(n, right)))
     }
 }
 
 namespace VecOperand {
-    fn readPair(s: VecShape::Shape, left: VReg, right: VecSource) → Sem(Pair<Bits(Shape::bits(s)), Bits(Shape::bits(s))>) { Sem::pure(((<- readVec(Shape::bits(s), left)), (<- readSource(s, Shape::bits(s), right)))) }
+    fn readPair(s: VecShape::Shape, left: VReg, right: VecSource) → Sem(Bits(Shape::bits(s)) × Bits(Shape::bits(s))) { Sem::pure(((<- readVec(Shape::bits(s), left)), (<- readSource(s, Shape::bits(s), right)))) }
 
     // An SSE instruction that uses only the low half of its memory operand may read no more, yet
     // check the range of the whole.
     fn runOnLowHalf(dst: VReg, a: Address, f: (left, right: Bits(128)) → Bits(128)) → Sem(Unit) {
         <- requireSseAligned(a);
-        let whole = Sem::void(ReadWrite::linearPart(a, 0, 16, AccessKind::read));
-        <- if Regs::in64BitMode((<- Sem::regs)) { Sem::maybe(whole) } else { Sem::whenShown(Choice::halfReadChecksWhole, whole) };
+        let whole := ReadWrite::linearPart(a, 0, 16, AccessKind::read).void();
+        <- if Regs::in64BitMode((<- Sem::regs)) { whole.maybe() } else { Sem::whenShown(Choice::halfReadChecksWhole, whole) };
         <- Access::checkAlignment((<- ReadWrite::linearPart(a, 0, 8, AccessKind::read)), 16);
         let right <- readUnaligned(if (<- Sem::shows(Choice::unpackReadsHalf)) { 64 } else { 128 }, VecMem::mem(a));
         writeVec(Encoding::legacy, dst, f((<- readVec(128, dst)), Bits::zext(128, right)))
     }
 
     // An instruction with one vector length.
-    fn runAt(encoding: Encoding, length: Length, dst, left: VReg, right: VecMem, f: (old, left, right: Bits(Length::bits(length))) → Bits(Length::bits(length))) → Sem(Unit) {
-        let y <- readSource(Shape::whole(encoding, length, Size::b64), Length::bits(length), VecMem::source(right));
-        writeVec(encoding, dst, f((<- readVec(Length::bits(length), dst)), (<- readVec(Length::bits(length), left)), y))
+    fn runAt(encoding: Encoding, length: Length, dst, left: VReg, right: VecMem, f: (old, left, right: Bits(length.bits())) → Bits(length.bits())) → Sem(Unit) {
+        let y <- readSource(Shape::whole(encoding, length, Size::b64), length.bits(), right.source());
+        writeVec(encoding, dst, f((<- readVec(length.bits(), dst)), (<- readVec(length.bits(), left)), y))
     }
 }

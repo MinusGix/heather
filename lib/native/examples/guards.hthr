@@ -7,16 +7,16 @@ import native::forms;
 import native::guard;
 
 namespace Guards {
-    fn first_items(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs), some: c != 0) → u8 { c }
+    fn first_items(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len(), some: c != 0) → u8 { c }
 
     fn first_items::native → Native(first_items) { by read }
 
     fn first_items::guard → Guard(first_items::native) { by read }
 
     // The guard takes the values that a call passes. Both preconditions can be decided.
-    theorem first_items_asks(xs: List<u8>, n: u64, c: u8): first_items::guard.asks((xs, (n, (c, ())))) == Bool::and(leb(n.toNat(), len(xs)), ! (c == 0)) { Refl() }
+    theorem first_items_asks(xs: List<u8>, n: u64, c: u8): first_items::guard.asks((xs, (n, (c, ())))) = (leb(n.toNat(), xs.len()) && ! (c == 0)) { Refl() }
 
-    theorem first_items_tested: first_items::guard.tested == [false, false, false, true, true] { Refl() }
+    theorem first_items_tested: first_items::guard.tested = [false, false, false, true, true] { Refl() }
 
     // The arguments of a struct are put together again.
     struct Span {
@@ -24,16 +24,16 @@ namespace Guards {
         to: u64
     }
 
-    fn inside(xs: List<u8>, s: Span, order: s.from <= s.to, high: s.to.toNat() < len(xs), low: s.from.toNat() < len(xs), more: xs[s.from] != 0) → u8 { xs[s.to] }
+    fn inside(xs: List<u8>, s: Span, order: s.from <= s.to, high: s.to.toNat() < xs.len(), low: s.from.toNat() < xs.len(), more: xs[s.from] != 0) → u8 { xs[s.to] }
 
     fn inside::native → Native(inside) { by read }
 
     fn inside::guard → Guard(inside::native) { by read }
 
     // The last one needs the proof of the one before it, and isn't tested.
-    theorem inside_tested: inside::guard.tested == [false, false, true, true, true, false] { Refl() }
+    theorem inside_tested: inside::guard.tested = [false, false, true, true, true, false] { Refl() }
 
-    theorem inside_open: inside::guard.open == [true, true] { Refl() }
+    theorem inside_open: inside::guard.open = [true, true] { Refl() }
 
     // A struct with a proof in it. Not every word is one of these, so that is tested, and
     // after it what speaks of the struct.
@@ -48,40 +48,40 @@ namespace Guards {
 
     fn times::guard → Guard(times::native) { by read }
 
-    theorem times_open: times::guard.open == [false, true] { Refl() }
+    theorem times_open: times::guard.open = [false, true] { Refl() }
 
-    theorem times_tested: times::guard.tested == [true, false, true] { Refl() }
+    theorem times_tested: times::guard.tested = [true, false, true] { Refl() }
 
-    theorem times_asks(d, x: u64): times::guard.asks((d, (x, ()))) == Bool::and(d < 10, x < d) { Refl() }
+    theorem times_asks(d, x: u64): times::guard.asks((d, (x, ()))) = (d < 10 && x < d) { Refl() }
 
     // The size of a matrix belongs to its type, so a list that is too short is no matrix.
-    struct Rows<m: Nat, n: Nat, K> {
+    struct Rows<m: ℕ, n: ℕ, K> {
         items: List<K>,
-        full: len(items) == m * n
+        full: items.len() = m * n
     }
 
-    fn entry(R: Rows<32, 32, u32>, i: u64, inside: i.toNat() < len(R.items)) → u32 { R.items[i] }
+    fn entry(R: Rows<32, 32, u32>, i: u64, inside: i.toNat() < R.items.len()) → u32 { R.items[i] }
 
     fn entry::native → Native(entry) { by read }
 
     fn entry::guard → Guard(entry::native) { by read }
 
-    theorem entry_tested: entry::guard.tested == [true, false, true] { Refl() }
+    theorem entry_tested: entry::guard.tested = [true, false, true] { Refl() }
 
     // The size can be another argument.
-    fn in_row(n: u64, R: Rows<1, n.toNat(), u32>, i: u64, inside: i.toNat() < len(R.items)) → u32 { R.items[i] }
+    fn in_row(n: u64, R: Rows<1, n.toNat(), u32>, i: u64, inside: i.toNat() < R.items.len()) → u32 { R.items[i] }
 
     fn in_row::native → Native(in_row) { by read }
 
     fn in_row::guard → Guard(in_row::native) { by read }
 
-    theorem in_row_tested: in_row::guard.tested == [false, true, false, true] { Refl() }
+    theorem in_row_tested: in_row::guard.tested = [false, true, false, true] { Refl() }
 
     // A struct in a struct.
     struct Pick {
         digit: Digit,
         xs: List<u8>,
-        long: digit.value.toNat() < len(xs)
+        long: digit.value.toNat() < xs.len()
     }
 
     // The second proof needs the first one. It takes all proofs to make an argument, so
@@ -89,7 +89,7 @@ namespace Guards {
     struct Chosen {
         xs: List<u8>,
         i: u64,
-        inside: i.toNat() < len(xs),
+        inside: i.toNat() < xs.len(),
         some: xs[i] != 0
     }
 
@@ -99,18 +99,18 @@ namespace Guards {
 
     fn picked::guard → Guard(picked::native) { by read }
 
-    theorem picked_tested: picked::guard.tested == [true, false, true] { Refl() }
+    theorem picked_tested: picked::guard.tested = [true, false, true] { Refl() }
 
-    theorem picked_open: picked::guard.open == [false, false] { Refl() }
+    theorem picked_open: picked::guard.open = [false, false] { Refl() }
 
     // Two lists can be compared, but the compiler has no code for that.
-    fn known(xs: List<u8>, same: xs == [1, 2]) → u8 { 1 }
+    fn known(xs: List<u8>, same: xs = [1, 2]) → u8 { 1 }
 
     fn known::native → Native(known) { by read }
 
     fn known::guard → Guard(known::native) { by read }
 
-    theorem known_tested: known::guard.tested == [false, false] { Refl() }
+    theorem known_tested: known::guard.tested = [false, false] { Refl() }
 
     // Nothing to test.
     fn sum_of(x, y: u8) → u8 { x + y }
@@ -119,7 +119,7 @@ namespace Guards {
 
     fn sum_of::guard → Guard(sum_of::native) { by read }
 
-    theorem sum_of_tested: sum_of::guard.tested == [false, false] { Refl() }
+    theorem sum_of_tested: sum_of::guard.tested = [false, false] { Refl() }
 
-    theorem sum_of_always(x, y: u8): sum_of::guard.asks((x, (y, ()))) == true { Refl() }
+    theorem sum_of_always(x, y: u8): sum_of::guard.asks((x, (y, ()))) { Refl() }
 }

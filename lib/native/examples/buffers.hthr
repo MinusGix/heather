@@ -5,7 +5,7 @@ import native::native;
 import native::forms;
 
 fn sum(xs: List<u8>) → u8 {
-    let mut total = 0;
+    let mut total := 0;
     for x in xs {
         total := total + x;
     }
@@ -15,8 +15,8 @@ fn sum(xs: List<u8>) → u8 {
 fn sum::native → Native(sum) { by read }
 
 // The first place of a byte.
-fn memchr(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)) → Option<u64> {
-    let mut i = 0;
+fn memchr(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → Option<u64> {
+    let mut i := 0;
     while i < n && xs[i] != c {
         i := i + 1;
     }
@@ -27,11 +27,11 @@ fn memchr::native → Native(memchr) { by read }
 
 // The first place in a sorted table that isn't below `c`. Without `hi <= n` in the test this checks
 // too: Heather finds that each round keeps it. Here it shows that the optimizer drops such a test.
-fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
-    let mut lo = 0;
-    let mut hi = n;
+fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → u64 {
+    let mut lo := 0;
+    let mut hi := n;
     while lo < hi && hi <= n {
-        let m = lo + (hi - lo) / 2;
+        let m := lo + (hi - lo) / 2;
         if xs[m] < c {
             lo := m + 1;
         } else {
@@ -51,8 +51,8 @@ inductive Order {
 
 fn compare(a, b: u8) → Order { if a < b { Order::less } else { if b < a { Order::more } else { Order::same } } }
 
-fn memcmp(xs, ys: List<u8>, n: u64, p: n.toNat() <= len(xs), q: n.toNat() <= len(ys)) → Order {
-    let mut i = 0;
+fn memcmp(xs, ys: List<u8>, n: u64, p: n.toNat() <= xs.len(), q: n.toNat() <= ys.len()) → Order {
+    let mut i := 0;
     while i < n && xs[i] == ys[i] {
         i := i + 1;
     }
@@ -61,8 +61,8 @@ fn memcmp(xs, ys: List<u8>, n: u64, p: n.toNat() <= len(xs), q: n.toNat() <= len
 
 fn memcmp::native → Native(memcmp) { by read }
 
-fn memcpy(to, from: List<u8>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u8> {
-    let mut out = Buffer::mk(to, room);
+fn memcpy(to, from: List<u8>, n: u64, room: n.toNat() <= to.len(), fits: n.toNat() <= from.len()) → List<u8> {
+    let mut out := Buffer::mk(to, room);
     for i in n {
         out[i] := from[i];
     }

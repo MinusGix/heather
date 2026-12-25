@@ -29,25 +29,25 @@ namespace Tty {
     fn input(tty: Tty) → In { In { number: tty.number, thing: tty.thing } }
 
     fn send(self: &mut Tty, t: List<Byte>) → Answer<Bits(64)> {
-        let mut out := output(self);
+        let mut out := self.output();
         let answer := out.send(t);
         self.thing := out.thing;
         answer
     }
 
     fn receive(self: &mut Tty) → Answer<List<Byte>> {
-        let mut input := input(self);
+        let mut input := self.input();
         let answer := input.receive();
         self.thing := input.thing;
         answer
     }
 
-    fn left(tty: Tty) → Nat { List::length(tty.thing.answers) }
+    fn left(tty: Tty) → ℕ { tty.thing.answers.length() }
 
     theorem fewer(tty: Tty, t: List<Byte>): Answer::Less(left, tty, send(tty, t)) {
-        have fewer := Out::fewer(output(tty), t);
+        have fewer := Out::fewer(tty.output(), t);
         rw(send);
-        match Out::send(output(tty), t) generalizing (fewer) {
+        match Out::send(tty.output(), t) {
             (Answer::did(_), _) => (),
             (Answer::interrupted, _) => fewer,
             (Answer::failed(_), _) => (),
@@ -55,11 +55,11 @@ namespace Tty {
     }
 
     theorem fewer_read(tty: Tty): Received::Less(left, tty, receive(tty)) {
-        have fewer := In::fewer(input(tty));
+        have fewer := In::fewer(tty.input());
         rw(receive);
-        match In::receive(input(tty)) generalizing (fewer) {
-            (Answer::did(Nil), _) => (),
-            (Answer::did(Cons(_, _)), _) => fewer,
+        match In::receive(tty.input()) {
+            (Answer::did([]), _) => (),
+            (Answer::did([_, .._]), _) => fewer,
             (Answer::interrupted, _) => fewer,
             (Answer::failed(_), _) => (),
         }
@@ -81,13 +81,13 @@ instance Receive<Tty> {
 // # What comes from it
 // One reads at most a buffer for each answer. So this is more than what still comes.
 namespace Tty {
-    fn size(tty: Tty) → Nat { left(tty) * Succ(In::room) }
+    fn size(tty: Tty) → ℕ { tty.left() * Succ(In::room) }
 
-    theorem le_of_same({ m, n: Nat }, h: m = n): m <= n { by omega }
+    theorem le_of_same({ m, n: ℕ }, h: m = n): m <= n { by omega }
 
     fn Fits(answer: Answer<List<Byte>>) → Sort {
         match answer {
-            Answer::did(t) => len(t) <= In::room,
+            Answer::did(t) => t.len() <= In::room,
             _ => Unit
         }
     }
@@ -96,7 +96,7 @@ namespace Tty {
         match answer {
             Answer::did(n) => {
                 let n := n.toNat();
-                have length: len(a.text(n)) = n := SendAll::len_is(a.text(n)).trans(Linux::firsts_length(a.bytes, n));
+                have length: a.text(n).len() = n := SendAll::len_is(a.text(n)).trans(Linux::firsts_length(a.bytes, n));
                 rw(In::given);
                 if few: n <= In::room { le_trans(_, _, _, le_of_same(length), few) } else { () }
             },
@@ -105,23 +105,23 @@ namespace Tty {
         }
     }
 
-    theorem one_less({ n: Nat }, left: Nat, h: n <= 4096): n + left * 4097 < Succ(left) * 4097 { by omega }
+    theorem one_less({ n: ℕ }, left: ℕ, h: n <= 4096): n + left * 4097 < Succ(left) * 4097 { by omega }
 
-    theorem fewer_answers(left: Nat): left * 4097 <= Succ(left) * 4097 { by omega }
+    theorem fewer_answers(left: ℕ): left * 4097 <= Succ(left) * 4097 { by omega }
 
     theorem reads_smaller(tty: Tty): Received::Smaller(size, tty, receive(tty)) {
         match tty {
             Tty::mk(number, thing) => match thing {
                 Thing::mk(answers, asked) => match answers {
-                    Nil => le_refl(0),
-                    Cons(a, rest) => {
-                        let from := Tty { number: number, thing: Thing { answers: Cons(a, rest), asked: asked } };
+                    [] => le_refl(0),
+                    [a, ..rest] => {
+                        let from := Tty { number: number, thing: Thing { answers: [a, ..rest], asked: asked } };
                         let after := (receive(from)).snd;
-                        let left := List::length(rest);
-                        have any: (answer: Answer<List<Byte>>) → Fits(answer) → Received::Smaller(size, from, (answer, after)) := λ answer fits => match answer generalizing (fits) {
-                            Answer::did(t) => match t generalizing (fits) {
-                                Nil => fewer_answers(left),
-                                Cons(_, _) => one_less(left, fits)
+                        let left := rest.length();
+                        have any: (answer: Answer<List<Byte>>) → Fits(answer) → Received::Smaller(size, from, (answer, after)) := λ answer fits => match answer {
+                            Answer::did(t) => match t {
+                                [] => fewer_answers(left),
+                                [_, .._] => one_less(left, fits)
                             },
                             Answer::interrupted => fewer_answers(left),
                             Answer::failed(_) => fewer_answers(left)
@@ -133,12 +133,12 @@ namespace Tty {
         }
     }
 
-    theorem write_quiet(tty: Tty, t: List<Byte>): size((send(tty, t)).snd) <= size(tty) {
+    theorem write_quiet(tty: Tty, t: List<Byte>): (send(tty, t)).snd.size() <= tty.size() {
         match tty {
             Tty::mk(_, thing) => match thing {
                 Thing::mk(answers, _) => match answers {
-                    Nil => le_refl(0),
-                    Cons(_, rest) => fewer_answers(List::length(rest))
+                    [] => le_refl(0),
+                    [_, ..rest] => fewer_answers(rest.length())
                 }
             }
         }
@@ -155,8 +155,8 @@ instance<F: Receive> Receive<Counted<F>> {
     less := λ c => {
         have less := F.less(c.raw);
         match F.receive(c.raw) generalizing (less) {
-            (Answer::did(Nil), _) => (),
-            (Answer::did(Cons(_, _)), _) => less,
+            (Answer::did([]), _) => (),
+            (Answer::did([_, .._]), _) => less,
             (Answer::interrupted, _) => less,
             (Answer::failed(_), _) => ()
         }
@@ -165,12 +165,12 @@ instance<F: Receive> Receive<Counted<F>> {
 
 instance Talk<Counted<Tty>> {
     apart := λ _ => Refl(),
-    size := λ c => Tty::size(c.raw),
+    size := λ c => c.raw.size(),
     smaller := λ c => {
         have smaller := Tty::reads_smaller(c.raw);
         match Tty::receive(c.raw) generalizing (smaller) {
-            (Answer::did(Nil), _) => smaller,
-            (Answer::did(Cons(_, _)), _) => smaller,
+            (Answer::did([]), _) => smaller,
+            (Answer::did([_, .._]), _) => smaller,
             (Answer::interrupted, _) => smaller,
             (Answer::failed(_), _) => smaller
         }
@@ -180,7 +180,7 @@ instance Talk<Counted<Tty>> {
 
 // # An example
 namespace Tty {
-    fn opened(number: Bits(64), answers: List<Linux::Reply>) → File<Counted<Tty>> { File { raw: Counted { raw: Tty { number: number, thing: Thing { answers: answers, asked: Nil } }, sent: Nil } } }
+    fn opened(number: Bits(64), answers: List<Linux::Reply>) → File<Counted<Tty>> { File { raw: Counted { raw: Tty { number: number, thing: Thing { answers: answers, asked: [] } }, sent: [] } } }
 
     fn greet<T: Terminal, E, X>(terminal: &mut T, errors: &mut E, others: &mut X) → Result<u8, Error> {
         let name := ask(&mut terminal, b"Who is there? ")?;
@@ -197,8 +197,8 @@ namespace Tty {
     // The terminal takes half of the question first, and a signal comes while the program waits. The greeting is
     // in one call.
     fn answers → List<Linux::Reply> {
-        let took := λ(n: Nat) => Linux::Reply { word: bv(n, 64), bytes: Nil };
-        [took(7), took(7), Linux::Reply { word: Asm::back(4), bytes: Nil }, Linux::Reply { word: 4, bytes: b"Ada\n" }, took(11)]
+        let took := λ(n: ℕ) => Linux::Reply { word: bv(n, 64), bytes: [] };
+        [took(7), took(7), Linux::Reply { word: Asm::back(4), bytes: [] }, Linux::Reply { word: 4, bytes: b"Ada\n" }, took(11)]
     }
 
     theorem in_turn: {

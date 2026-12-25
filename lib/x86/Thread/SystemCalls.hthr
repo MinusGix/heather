@@ -13,19 +13,20 @@ import x86::Thread::Ranges;
 import x86::Thread::SysCall;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Init::Basic::{ List::map };
 
 namespace Linux {
     fn Service::write → Service { Service(number = 1, looks = [Look::counted(Gpr::rsi, Gpr::rdx)], fills = Fills::nothing, returns = true) }
 
-    fn Service::exit → Service { Service(number = 231, looks = Nil, fills = Fills::nothing, returns = false) }
+    fn Service::exit → Service { Service(number = 231, looks = [], fills = Fills::nothing, returns = false) }
 
     // A text that the thread can read, byte by byte or as a range.
-    theorem text_at({ own: Rights }, { mem: Bytewise }, t: List<Byte>, start: Linear, k: Nat, text: Text(own, mem, start, t), small: k < List::length(t)): Rights::Readable(own, start + bv(k, 64)) {
+    theorem text_at({ own: Rights }, { mem: Bytewise }, t: List<Byte>, start: Linear, k: ℕ, text: Text(own, mem, start, t), small: k < t.length()): own.Readable(start + bv(k, 64)) {
         match t generalizing (start, k, text, small) {
-            Nil => false_elim(by omega),
-            Cons(_, t) with (later) => match k generalizing (small) {
-                Zero => eq_subst_l(λ(a: Linear) => Rights::Readable(own, a), Linear::plus_zero(start), text.fst.fst),
-                Succ(k) => eq_subst_r(λ(a: Linear) => Rights::Readable(own, a), Linear::plus_plus(start, 1, k), later(start + bv(1, 64), k, text.snd, by omega))
+            [] => false_elim(by omega),
+            [_, ..t] with (later) => match k {
+                0 => eq_subst_l(λ(a: Linear) => own.Readable(a), Linear::plus_zero(start), text.fst.fst),
+                k + 1 => eq_subst_r(λ(a: Linear) => own.Readable(a), Linear::plus_plus(start, 1, k), later(start + bv(1, 64), k, text.snd, by omega))
             }
         }
     }
@@ -43,79 +44,79 @@ namespace Linux {
 
     fn Writing::asks({ own: Rights }, { v: View }, { file: Bits(64) }, { t: List<Byte> }, w: Writing(own, v, file, t)) → Asks(own, v) {
         have listed: service(v.gpr.rax) = Some(Service::write) := eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::write), w.number, Refl());
-        have text: Rights::Reads(own, Range(start = v.gpr.rsi, size = Bits::toNat(v.gpr.rdx))) := eq_subst_l(λ(size: Nat) => Rights::Reads(own, Range(start = v.gpr.rsi, size = size)), w.size, text_reads(t, v.gpr.rsi, w.text));
+        have text: own.Reads(Range(start = v.gpr.rsi, size = v.gpr.rdx.toNat())) := eq_subst_l(λ(size: ℕ) => own.Reads(Range(start = v.gpr.rsi, size = size)), w.size, text_reads(t, v.gpr.rsi, w.text));
         Asks(here = w.here, known = Known(call = Service::write, listed = listed, room = λ _ none => impossible_ft(none), meant = ()), texts = (text, ()))
     }
 
     theorem Writing::is({ own: Rights }, { v: View }, { file: Bits(64) }, { t: List<Byte> }, w: Writing(own, v, file, t)): request(v) = Request::write(file, t) {
-        have bytes: bytes(v.mem, v.gpr.rsi, List::length(t)) = t := text_bytes(λ _ _ => Refl(), v.gpr.rsi, t, w.text);
-        map_eq(λ(x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, w.number).trans(map_eq(λ(x: Bits(64)) => Request::write(x, Linux::bytes(v.mem, v.gpr.rsi, Bits::toNat(v.gpr.rdx))), _, _, w.file).trans(map_eq(λ(n: Nat) => Request::write(file, Linux::bytes(v.mem, v.gpr.rsi, n)), _, _, w.size).trans(map_eq(Request::write(file), _, _, bytes))))
+        have bytes: bytes(v.mem, v.gpr.rsi, t.length()) = t := text_bytes(λ _ _ => Refl(), v.gpr.rsi, t, w.text);
+        map_eq(λ(x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, w.number).trans(map_eq(λ(x: Bits(64)) => Request::write(x, Linux::bytes(v.mem, v.gpr.rsi, v.gpr.rdx.toNat())), _, _, w.file).trans(map_eq(λ(n: ℕ) => Request::write(file, Linux::bytes(v.mem, v.gpr.rsi, n)), _, _, w.size).trans(map_eq(Request::write(file), _, _, bytes))))
     }
 
     // A thread at a SYSCALL that reads from a file, up to `room` bytes, into bytes that it may write.
-    record Reading(own: Rights, v: View, file: Bits(64), room: Nat) {
+    record Reading(own: Rights, v: View, file: Bits(64), room: ℕ) {
         here: SysCall::Here(own, v),
         number: v.gpr.rax = bv(0, 64),
         file: v.gpr.rdi = file,
-        size: Bits::toNat(v.gpr.rdx) = room,
-        mine: Rights::Writes(own, Range(start = v.gpr.rsi, size = room)),
+        size: v.gpr.rdx.toNat() = room,
+        mine: own.Writes(Range(start = v.gpr.rsi, size = room)),
     }
 
-    fn Service::read → Service { Service(number = 0, looks = Nil, fills = Fills::counted(Gpr::rsi, Gpr::rdx), returns = true) }
+    fn Service::read → Service { Service(number = 0, looks = [], fills = Fills::counted(Gpr::rsi, Gpr::rdx), returns = true) }
 
-    fn Reading::asks({ own: Rights }, { v: View }, { file: Bits(64) }, { room: Nat }, r: Reading(own, v, file, room)) → Asks(own, v) {
+    fn Reading::asks({ own: Rights }, { v: View }, { file: Bits(64) }, { room: ℕ }, r: Reading(own, v, file, room)) → Asks(own, v) {
         have listed: service(v.gpr.rax) = Some(Service::read) := eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::read), r.number, Refl());
-        have mine: Rights::Writes(own, Range(start = v.gpr.rsi, size = Bits::toNat(v.gpr.rdx))) := eq_subst_l(λ(size: Nat) => Rights::Writes(own, Range(start = v.gpr.rsi, size = size)), r.size, r.mine);
+        have mine: own.Writes(Range(start = v.gpr.rsi, size = v.gpr.rdx.toNat())) := eq_subst_l(λ(size: ℕ) => own.Writes(Range(start = v.gpr.rsi, size = size)), r.size, r.mine);
         Asks(here = r.here, known = Known(call = Service::read, listed = listed, room = λ la covers => mine(la, le_of_leb(_, _, covers)), meant = ()), texts = ())
     }
 
-    theorem Reading::is({ own: Rights }, { v: View }, { file: Bits(64) }, { room: Nat }, r: Reading(own, v, file, room)): request(v) = Request::read(file, room) { map_eq(λ(x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, r.number).trans(map_eq(λ(x: Bits(64)) => Request::read(x, Bits::toNat(v.gpr.rdx)), _, _, r.file).trans(map_eq(Request::read(file), _, _, r.size))) }
+    theorem Reading::is({ own: Rights }, { v: View }, { file: Bits(64) }, { room: ℕ }, r: Reading(own, v, file, room)): request(v) = Request::read(file, room) { map_eq(λ(x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, r.number).trans(map_eq(λ(x: Bits(64)) => Request::read(x, v.gpr.rdx.toNat()), _, _, r.file).trans(map_eq(Request::read(file), _, _, r.size))) }
 
-    fn firsts(bytes: List<Byte>, n: Nat) → List<Byte> {
+    fn firsts(bytes: List<Byte>, n: ℕ) → List<Byte> {
         match n generalizing (bytes) {
-            Zero => Nil,
-            Succ(_) with (rest) => match bytes {
-                Nil => Cons(bv(0, 8), rest(Nil)),
-                Cons(b, bytes) => Cons(b, rest(bytes))
+            0 => [],
+            _ + 1 with (rest) => match bytes {
+                [] => [bv(0, 8), ..rest([])],
+                [b, ..bytes] => [b, ..rest(bytes)]
             }
         }
     }
 
     // The first `n` bytes of a buffer that Linux filled.
-    fn Reply::text(a: Reply, n: Nat) → List<Byte> { firsts(a.bytes, n) }
+    fn Reply::text(a: Reply, n: ℕ) → List<Byte> { firsts(a.bytes, n) }
 
-    theorem firsts_length(bytes: List<Byte>, n: Nat): List::length(firsts(bytes, n)) = n {
+    theorem firsts_length(bytes: List<Byte>, n: ℕ): firsts(bytes, n).length() = n {
         match n generalizing (bytes) {
-            Zero => Refl(),
-            Succ(_) with (same) => match bytes {
-                Nil => map_eq(λ(n: Nat) => Succ(n), _, _, same(Nil)),
-                Cons(_, bytes) => map_eq(λ(n: Nat) => Succ(n), _, _, same(bytes))
+            0 => Refl(),
+            _ + 1 with (same) => match bytes {
+                [] => map_eq(λ(n: ℕ) => Succ(n), _, _, same([])),
+                [_, ..bytes] => map_eq(λ(n: ℕ) => Succ(n), _, _, same(bytes))
             }
         }
     }
 
-    theorem firsts_at(bytes: List<Byte>, n, k: Nat, h: k < n): List::getD(firsts(bytes, n), k, bv(0, 8)) = List::getD(bytes, k, bv(0, 8)) {
+    theorem firsts_at(bytes: List<Byte>, n, k: ℕ, h: k < n): firsts(bytes, n).getD(k, bv(0, 8)) = bytes.getD(k, bv(0, 8)) {
         match n generalizing (bytes, k, h) {
-            Zero => false_elim(by omega),
-            Succ(n) with (same) => match bytes {
-                Nil => match k generalizing (h) {
-                    Zero => Refl(),
-                    Succ(k) => same(Nil, k, by omega)
+            0 => false_elim(by omega),
+            n + 1 with (same) => match bytes {
+                [] => match k {
+                    0 => Refl(),
+                    k + 1 => same([], k, by omega)
                 },
-                Cons(_, bytes) => match k generalizing (h) {
-                    Zero => Refl(),
-                    Succ(k) => same(bytes, k, by omega)
+                [_, ..bytes] => match k {
+                    0 => Refl(),
+                    k + 1 => same(bytes, k, by omega)
                 }
             }
         }
     }
 
-    theorem text_of({ own: Rights }, mem: Bytewise, start: Linear, t: List<Byte>, each: (k: Nat) → k < List::length(t) → Pair<Rights::Readable(own, start + bv(k, 64)), mem(start + bv(k, 64)) = List::getD(t, k, bv(0, 8))>): Text(own, mem, start, t) {
+    theorem text_of({ own: Rights }, mem: Bytewise, start: Linear, t: List<Byte>, each: (k: ℕ) → k < t.length() → own.Readable(start + bv(k, 64)) × (mem(start + bv(k, 64)) = t.getD(k, bv(0, 8)))): Text(own, mem, start, t) {
         match t generalizing (start, each) {
-            Nil => (),
-            Cons(b, t) with (rest) => {
-                let P := λ(b: Byte)(a: Linear) => Pair<Rights::Readable(own, a), mem(a) = b>;
-                (eq_subst_r(P(b), Linear::plus_zero(start), each(0, by omega)), rest(start + bv(1, 64), λ k small => eq_subst_l(P(List::getD(t, k, bv(0, 8))), Linear::plus_plus(start, 1, k), each(Succ(k), by omega))))
+            [] => (),
+            [b, ..t] with (rest) => {
+                let P := λ(b: Byte)(a: Linear) => own.Readable(a) × (mem(a) = b);
+                (eq_subst_r(P(b), Linear::plus_zero(start), each(0, by omega)), rest(start + bv(1, 64), λ k small => eq_subst_l(P(t.getD(k, bv(0, 8))), Linear::plus_plus(start, 1, k), each(Succ(k), by omega))))
             }
         }
     }
@@ -123,14 +124,14 @@ namespace Linux {
     theorem offset(a, x: Bits(64)): (a + x) - a = x { map_eq(λ(y: Bits(64)) => y - a, _, _, BitVec::add_comm(a, x)).trans(BitVec::add_sub_cancel(x, a)) }
 
     // They are in memory then, for the thread to read.
-    theorem has_read({ own: Rights }, mem: Bytewise, start: Linear, room, n: Nat, a: Reply, few: n <= room, fits: room < pow(2, 64), mine: Rights::Writes(own, Range(start = start, size = room))): Text(own, overlay(mem, start, room, a.bytes), start, a.text(n)) {
+    theorem has_read({ own: Rights }, mem: Bytewise, start: Linear, room, n: ℕ, a: Reply, few: n <= room, fits: room < pow(2, 64), mine: own.Writes(Range(start = start, size = room))): Text(own, overlay(mem, start, room, a.bytes), start, a.text(n)) {
         text_of(overlay(mem, start, room, a.bytes), start, a.text(n), λ k small => {
-            have small: k < n := eq_subst_r(λ(n: Nat) => k < n, firsts_length(a.bytes, n), small);
-            have inside: Range::Has(Range(start = start, size = room), start + bv(k, 64)) := Range::at(start, room, k, by omega);
-            have within: Fills::within(start, room, start + bv(k, 64)) = true := leb_true(_, _, inside);
-            have place: Bits::toNat((start + bv(k, 64)) - start) = k := map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, offset(start, bv(k, 64))).trans(BitVec::toNat_ofNat(64, k, by omega));
-            have here: overlay(mem, start, room, a.bytes)(start + bv(k, 64)) = List::getD(a.bytes, Bits::toNat((start + bv(k, 64)) - start), bv(0, 8)) := map_eq(λ(b: Bool) => if b { List::getD(a.bytes, Bits::toNat((start + bv(k, 64)) - start), bv(0, 8)) } else { mem(start + bv(k, 64)) }, _, _, within);
-            (Inr(mine(_, inside)), here.trans(map_eq(λ(k: Nat) => List::getD(a.bytes, k, bv(0, 8)), _, _, place).trans(firsts_at(a.bytes, n, k, small).symm)))
+            have small: k < n := eq_subst_r(λ(n: ℕ) => k < n, firsts_length(a.bytes, n), small);
+            have inside: Range(start = start, size = room).Has(start + bv(k, 64)) := Range::at(start, room, k, by omega);
+            have within: Fills::within(start, room, start + bv(k, 64)) := leb_true(_, _, inside);
+            have place: Bits::toNat((start + bv(k, 64)) - start) = k := map_eq(λ(x: Bits(64)) => x.toNat(), _, _, offset(start, bv(k, 64))).trans(BitVec::toNat_ofNat(64, k, by omega));
+            have here: overlay(mem, start, room, a.bytes)(start + bv(k, 64)) = a.bytes.getD(Bits::toNat((start + bv(k, 64)) - start), bv(0, 8)) := map_eq(λ(b: Bool) => if b { a.bytes.getD(Bits::toNat((start + bv(k, 64)) - start), bv(0, 8)) } else { mem(start + bv(k, 64)) }, _, _, within);
+            (Inr(mine(_, inside)), here.trans(map_eq(λ(k: ℕ) => a.bytes.getD(k, bv(0, 8)), _, _, place).trans(firsts_at(a.bytes, n, k, small).symm)))
         })
     }
 
@@ -151,14 +152,14 @@ namespace Linux {
     // # Files by name
     fn Service::open → Service { Service(number = 257, looks = [Look::name(Gpr::rsi)], fills = Fills::nothing, returns = true) }
 
-    fn Service::close → Service { Service(number = 3, looks = Nil, fills = Fills::nothing, returns = true) }
+    fn Service::close → Service { Service(number = 3, looks = [], fills = Fills::nothing, returns = true) }
 
-    fn firsts_of(t: List<Byte>, n: Nat) → List<Byte> {
+    fn firsts_of(t: List<Byte>, n: ℕ) → List<Byte> {
         match n generalizing (t) {
-            Zero => Nil,
-            Succ(_) with (rest) => match t {
-                Nil => Nil,
-                Cons(b, t) => Cons(b, rest(t))
+            0 => [],
+            _ + 1 with (rest) => match t {
+                [] => [],
+                [b, ..t] => [b, ..rest(t)]
             }
         }
     }
@@ -167,41 +168,41 @@ namespace Linux {
     fn seen(name: List<Byte>) → List<Byte> { firsts_of(name, longest) }
 
     // The name is in memory with a zero at its end, and there is no other in it.
-    theorem name_is({ own: Rights }, { mem: Bytewise }, t: List<Byte>, start: Linear, most: Nat, there: Text(own, mem, start, t ++ [bv(0, 8)]), whole: List::any(t, λ b => beq(b, bv(0, 8))) = false): name(mem, start, most) = firsts_of(t, most) {
+    theorem name_is({ own: Rights }, { mem: Bytewise }, t: List<Byte>, start: Linear, most: ℕ, there: Text(own, mem, start, t ++ [bv(0, 8)]), whole: t.any(λ b => beq(b, bv(0, 8))) = false): name(mem, start, most) = firsts_of(t, most) {
         match most generalizing (t, start, there, whole) {
-            Zero => Refl(),
-            Succ(most) with (later) => match t generalizing (there, whole) {
-                Nil => {
+            0 => Refl(),
+            most + 1 with (later) => match t {
+                [] => {
                     rw(name, there.fst.snd);
                     Refl()
                 },
-                Cons(b, t) => {
+                [b, ..t] => {
                     let ⟨first, more⟩ := Bool::or_false_split(_, _, whole);
                     have more: name(mem, start + bv(1, 64), most) = firsts_of(t, most) := later(t, start + bv(1, 64), there.snd, more);
                     rw(name, there.fst.snd);
-                    Eq::trans(map_eq(λ(ends: Bool) => if ends { Nil } else { Cons(b, name(mem, start + bv(1, 64), most)) }, _, _, first), map_eq(Cons(b), _, _, more))
+                    Eq::trans(map_eq(λ(ends: Bool) => if ends { [] } else { [b, ..name(mem, start + bv(1, 64), most)] }, _, _, first), map_eq(Cons(b), _, _, more))
                 }
             }
         }
     }
 
-    theorem one_longer(t: List<Byte>, b: Byte): List::length(t ++ [b]) = List::length(t) + 1 {
+    theorem one_longer(t: List<Byte>, b: Byte): (t ++ [b]).length() = t.length() + 1 {
         match t {
-            Nil => Refl(),
-            Cons(_, _) with (same) => map_eq(λ(n: Nat) => Succ(n), _, _, same)
+            [] => Refl(),
+            [_, .._] with (same) => map_eq(λ(n: ℕ) => Succ(n), _, _, same)
         }
     }
 
-    theorem one_up({ m, n: Nat }, h: m <= n): Succ(m) <= Succ(n) { by omega }
+    theorem one_up({ m, n: ℕ }, h: m <= n): Succ(m) <= Succ(n) { by omega }
 
-    theorem below_all({ i, some, all, more: Nat }, h: i < 1 + some, few: some <= all, is: more = all + 1): i < more { by omega }
+    theorem below_all({ i, some, all, more: ℕ }, h: i < 1 + some, few: some <= all, is: more = all + 1): i < more { by omega }
 
-    theorem firsts_few(t: List<Byte>, n: Nat): List::length(firsts_of(t, n)) <= List::length(t) {
+    theorem firsts_few(t: List<Byte>, n: ℕ): firsts_of(t, n).length() <= t.length() {
         match n generalizing (t) {
-            Zero => by omega,
-            Succ(n) with (few) => match t {
-                Nil => le_refl(_),
-                Cons(_, t) => one_up(few(t))
+            0 => by omega,
+            n + 1 with (few) => match t {
+                [] => le_refl(_),
+                [_, ..t] => one_up(few(t))
             }
         }
     }
@@ -213,18 +214,18 @@ namespace Linux {
         folder: v.gpr.rdi = Linux::here,
         how: v.gpr.rdx = to_read,
         there: Text(own, v.mem, v.gpr.rsi, name ++ [bv(0, 8)]),
-        whole: List::any(name, λ b => beq(b, bv(0, 8))) = false,
+        whole: name.any(λ b => beq(b, bv(0, 8))) = false,
     }
 
     theorem Opening::shows({ own: Rights }, { v: View }, { name: List<Byte> }, h: Opening(own, v, name)): Linux::name(v.mem, v.gpr.rsi, longest) = seen(name) { name_is(name, v.gpr.rsi, longest, h.there, h.whole) }
 
     fn Opening::asks({ own: Rights }, { v: View }, { name: List<Byte> }, h: Opening(own, v, name)) → Asks(own, v) {
         have listed: service(v.gpr.rax) = Some(Service::open) := eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::open), h.number, Refl());
-        have may: Rights::Reads(own, Range(start = v.gpr.rsi, size = few(longest, List::length(Linux::name(v.mem, v.gpr.rsi, longest))))) := λ a at => {
+        have may: own.Reads(Range(start = v.gpr.rsi, size = few(longest, Linux::name(v.mem, v.gpr.rsi, longest).length()))) := λ a at => {
             have few := firsts_few(name, longest);
-            have size: List::length(Linux::name(v.mem, v.gpr.rsi, longest)) = List::length(seen(name)) := map_eq(λ(t: List<Byte>) => List::length(t), _, _, Opening::shows(h));
-            have all: List::length(name ++ [bv(0, 8)]) = List::length(name) + 1 := one_longer(name, _);
-            have at: Bits::toNat(a - v.gpr.rsi) < 1 + List::length(Linux::name(v.mem, v.gpr.rsi, longest)) := (few_within(longest, _, _, at)).left;
+            have size: Linux::name(v.mem, v.gpr.rsi, longest).length() = seen(name).length() := map_eq(λ(t: List<Byte>) => t.length(), _, _, Opening::shows(h));
+            have all: (name ++ [bv(0, 8)]).length() = name.length() + 1 := one_longer(name, _);
+            have at: (a - v.gpr.rsi).toNat() < 1 + Linux::name(v.mem, v.gpr.rsi, longest).length() := (few_within(longest, _, _, at)).left;
             rw(size) in at;
             text_reads(_, _, h.there, a, below_all(at, few, all))
         };
@@ -252,10 +253,10 @@ namespace Linux {
         folder: v.gpr.rdi = Linux::here,
         how: v.gpr.rdx = to_read,
         there: Text(own, v.mem, v.gpr.rsi, page),
-        long: longest <= List::length(page),
+        long: longest <= page.length(),
     }
 
-    theorem zero_or_not(b: Byte, rest: List<Byte>): (if beq(b, bv(0, 8)) { Nil } else { Cons(b, rest) }) = (if BitVec::toNat(b) = 0 { Nil } else { Cons(b, rest) }) {
+    theorem zero_or_not(b: Byte, rest: List<Byte>): (if beq(b, bv(0, 8)) { [] } else { [b, ..rest] }) = (if BitVec::toNat(b) = 0 { [] } else { [b, ..rest] }) {
         match is: beq(b, bv(0, 8)) {
             true => {
                 have zero: BitVec::toNat(b) = 0 := same_sound(_, _, is);
@@ -264,18 +265,18 @@ namespace Linux {
             },
             false => if zero: BitVec::toNat(b) = 0 {
                 have it: b = bv(0, 8) := BitVec::toNat_inj(b, bv(0, 8), zero);
-                have yes: beq(b, bv(0, 8)) = true := eq_subst_r(λ(b: Byte) => beq(b, bv(0, 8)) = true, it.symm, Refl());
+                have yes: beq(b, bv(0, 8)) := eq_subst_r(λ(b: Byte) => beq(b, bv(0, 8)), it.symm, Refl());
                 impossible_ft(is.trans(yes))
             } else { Refl() }
         }
     }
 
-    theorem page_name({ own: Rights }, { mem: Bytewise }, page: List<Byte>, start: Linear, most: Nat, there: Text(own, mem, start, page), long: most <= List::length(page)): name(mem, start, most) = before_zero(page, most) {
+    theorem page_name({ own: Rights }, { mem: Bytewise }, page: List<Byte>, start: Linear, most: ℕ, there: Text(own, mem, start, page), long: most <= page.length()): name(mem, start, most) = before_zero(page, most) {
         match most generalizing (page, start, there, long) {
-            Zero => Refl(),
-            Succ(most) with (later) => match page generalizing (there, long) {
-                Nil => false_elim(by omega),
-                Cons(b, page) => {
+            0 => Refl(),
+            most + 1 with (later) => match page {
+                [] => false_elim(by omega),
+                [b, ..page] => {
                     have more: name(mem, start + bv(1, 64), most) = before_zero(page, most) := later(page, start + bv(1, 64), there.snd, by omega);
                     rw(name, there.fst.snd, more);
                     zero_or_not(b, before_zero(page, most))
@@ -286,7 +287,7 @@ namespace Linux {
 
     fn OpeningPage::asks({ own: Rights }, { v: View }, { page: List<Byte> }, h: OpeningPage(own, v, page)) → Asks(own, v) {
         have listed: service(v.gpr.rax) = Some(Service::open) := eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::open), h.number, Refl());
-        have may: Rights::Reads(own, Range(start = v.gpr.rsi, size = few(longest, List::length(Linux::name(v.mem, v.gpr.rsi, longest))))) := λ a at => text_reads(_, _, h.there, a, lt_of_lt_of_le(_, _, _, (few_within(longest, _, _, at)).right, h.long));
+        have may: own.Reads(Range(start = v.gpr.rsi, size = few(longest, Linux::name(v.mem, v.gpr.rsi, longest).length()))) := λ a at => text_reads(_, _, h.there, a, lt_of_lt_of_le(_, _, _, (few_within(longest, _, _, at)).right, h.long));
         Asks(here = h.here, known = Known(call = Service::open, listed = listed, room = λ _ none => impossible_ft(none), meant = ()), texts = (may, ()))
     }
 
@@ -314,14 +315,14 @@ namespace Linux {
     theorem Closing::is({ own: Rights }, { v: View }, { file: Bits(64) }, h: Closing(own, v, file)): request(v) = Request::close(file) { map_eq(λ(x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, h.number).trans(map_eq(Request::close, _, _, h.file)) }
 
     // # The time
-    fn Service::time → Service { Service(number = 228, looks = Nil, fills = Fills::some(Gpr::rsi, 16), returns = true) }
+    fn Service::time → Service { Service(number = 228, looks = [], fills = Fills::some(Gpr::rsi, 16), returns = true) }
 
     // A thread at a SYSCALL that asks a clock, with room for 16 bytes that it may write.
     record Timing(own: Rights, v: View, clock: Bits(64)) {
         here: SysCall::Here(own, v),
         number: v.gpr.rax = bv(228, 64),
         clock: v.gpr.rdi = clock,
-        mine: Rights::Writes(own, Range(start = v.gpr.rsi, size = 16)),
+        mine: own.Writes(Range(start = v.gpr.rsi, size = 16)),
     }
 
     fn Timing::asks({ own: Rights }, { v: View }, { clock: Bits(64) }, h: Timing(own, v, clock)) → Asks(own, v) {
@@ -340,45 +341,45 @@ namespace Linux {
 
 namespace Linux {
     // # More memory
-    fn Service::more → Service { Service(number = 9, looks = Nil, fills = Fills::fresh(Gpr::rdi, Gpr::rsi), returns = true) }
+    fn Service::more → Service { Service(number = 9, looks = [], fills = Fills::fresh(Gpr::rdi, Gpr::rsi), returns = true) }
 
     // A thread at a SYSCALL that asks for `size` bytes more, from `start` on.
-    record Growing(own: Rights, v: View, start: Bits(64), size: Nat) {
+    record Growing(own: Rights, v: View, start: Bits(64), size: ℕ) {
         here: SysCall::Here(own, v),
         number: v.gpr.rax = bv(9, 64),
         start: v.gpr.rdi = start,
-        size: Bits::toNat(v.gpr.rsi) = size,
-        meant: Fills::Meant(Fills::fresh(Gpr::rdi, Gpr::rsi), v.gpr),
+        size: v.gpr.rsi.toNat() = size,
+        meant: Fills::fresh(Gpr::rdi, Gpr::rsi).Meant(v.gpr),
     }
 
-    fn Growing::asks({ own: Rights }, { v: View }, { start: Bits(64) }, { size: Nat }, h: Growing(own, v, start, size)) → Asks(own, v) {
+    fn Growing::asks({ own: Rights }, { v: View }, { start: Bits(64) }, { size: ℕ }, h: Growing(own, v, start, size)) → Asks(own, v) {
         have listed: service(v.gpr.rax) = Some(Service::more) := eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::more), h.number, Refl());
         Asks(here = h.here, known = Known(call = Service::more, listed = listed, room = λ _ none => impossible_ft(none), meant = h.meant), texts = ())
     }
 
-    theorem Growing::is({ own: Rights }, { v: View }, { start: Bits(64) }, { size: Nat }, h: Growing(own, v, start, size)): request(v) = Request::memory(start, size) { asks_memory(v.gpr, v.mem, h.number, h.meant).trans(cong_args(Request::memory, h.start, h.size)) }
+    theorem Growing::is({ own: Rights }, { v: View }, { start: Bits(64) }, { size: ℕ }, h: Growing(own, v, start, size)): request(v) = Request::memory(start, size) { asks_memory(v.gpr, v.mem, h.number, h.meant).trans(cong_args(Request::memory, h.start, h.size)) }
 }
 
 namespace Proceeds {
     // The thread asks for `r`, which is about the thing `i`. That is `asks`, with the request in its plain form.
-    theorem call({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, asks: Linux::Asks(own, v), r: Linux::Request, is: Linux::request(v) = r, { i: About }, about: o.numbers.about(r) = i, waits: (o.thing(i)).answers = Nil → Stopped(World::ask(o, i, r)), next: asks.known.call.returns = true → (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(i)).answers = Cons(a, rest) → o.numbers.Free(r, a) → (u: Spoilt) → Proceeds(own, Q, Stopped, World::ask(o, i, r), Linux::behind(v, asks.known.call, a, u))): Proceeds(own, Q, Stopped, o, v) {
+    theorem call({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, asks: Linux::Asks(own, v), r: Linux::Request, is: Linux::request(v) = r, { i: About }, about: o.numbers.about(r) = i, waits: (o.thing(i)).answers = [] → Stopped(o.ask(i, r)), next: asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(i)).answers = [a, ..rest] → o.numbers.Free(r, a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, r), Linux::behind(v, asks.known.call, a, u))): Proceeds(own, Q, Stopped, o, v) {
         let About := λ(r: Linux::Request) => o.numbers.about(r) = i;
-        let Waits := λ(r: Linux::Request) => (o.thing(i)).answers = Nil → Stopped(World::ask(o, i, r));
-        let Next := λ(r: Linux::Request) => asks.known.call.returns = true → (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(i)).answers = Cons(a, rest) → o.numbers.Free(r, a) → (u: Spoilt) → Proceeds(own, Q, Stopped, World::ask(o, i, r), Linux::behind(v, asks.known.call, a, u));
+        let Waits := λ(r: Linux::Request) => (o.thing(i)).answers = [] → Stopped(o.ask(i, r));
+        let Next := λ(r: Linux::Request) => asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(i)).answers = [a, ..rest] → o.numbers.Free(r, a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, r), Linux::behind(v, asks.known.call, a, u));
         J(λ(r: Linux::Request) _ => About(r) → Waits(r) → Next(r) → Proceeds(own, Q, Stopped, o, v), λ about waits next => Proceeds::asks(o, v, i, asks, about, waits, next), is)(about, waits, next)
     }
 
-    theorem writes({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { file: Bits(64) }, { t: List<Byte> }, w: Linux::Writing(own, v, file, t), { i: About }, about: o.numbers.about(Linux::Request::write(file, t)) = i, waits: (o.thing(i)).answers = Nil → Stopped(World::ask(o, i, Linux::Request::write(file, t))), next: (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(i)).answers = Cons(a, rest) → (u: Spoilt) → Proceeds(own, Q, Stopped, World::ask(o, i, Linux::Request::write(file, t)), Linux::behind(v, Linux::Service::write, a, u))): Proceeds(own, Q, Stopped, o, v) { call(Linux::Writing::asks(w), Linux::Request::write(file, t), Linux::Writing::is(w), about, waits, λ _ a rest is _ => next(a, rest, is)) }
+    theorem writes({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { file: Bits(64) }, { t: List<Byte> }, w: Linux::Writing(own, v, file, t), { i: About }, about: o.numbers.about(Linux::Request::write(file, t)) = i, waits: (o.thing(i)).answers = [] → Stopped(o.ask(i, Linux::Request::write(file, t))), next: (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(i)).answers = [a, ..rest] → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::Request::write(file, t)), Linux::behind(v, Linux::Service::write, a, u))): Proceeds(own, Q, Stopped, o, v) { call(w.asks(), Linux::Request::write(file, t), Linux::Writing::is(w), about, waits, λ _ a rest is _ => next(a, rest, is)) }
 
-    theorem reads({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { file: Bits(64) }, { room: Nat }, r: Linux::Reading(own, v, file, room), { i: About }, about: o.numbers.about(Linux::Request::read(file, room)) = i, waits: (o.thing(i)).answers = Nil → Stopped(World::ask(o, i, Linux::Request::read(file, room))), next: (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(i)).answers = Cons(a, rest) → (u: Spoilt) → Proceeds(own, Q, Stopped, World::ask(o, i, Linux::Request::read(file, room)), Linux::behind(v, Linux::Service::read, a, u))): Proceeds(own, Q, Stopped, o, v) { call(Linux::Reading::asks(r), Linux::Request::read(file, room), Linux::Reading::is(r), about, waits, λ _ a rest is _ => next(a, rest, is)) }
+    theorem reads({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { file: Bits(64) }, { room: ℕ }, r: Linux::Reading(own, v, file, room), { i: About }, about: o.numbers.about(Linux::Request::read(file, room)) = i, waits: (o.thing(i)).answers = [] → Stopped(o.ask(i, Linux::Request::read(file, room))), next: (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(i)).answers = [a, ..rest] → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::Request::read(file, room)), Linux::behind(v, Linux::Service::read, a, u))): Proceeds(own, Q, Stopped, o, v) { call(r.asks(), Linux::Request::read(file, room), Linux::Reading::is(r), about, waits, λ _ a rest is _ => next(a, rest, is)) }
 
     // The last call. Nothing comes after it.
-    theorem exits({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { status: Bits(64) }, e: Linux::Exiting(own, v, status), waits: (o.thing(About::process)).answers = Nil → Stopped(World::ask(o, About::process, Linux::Request::exit(status)))): Proceeds(own, Q, Stopped, o, v) { call(Linux::Exiting::asks(e), Linux::Request::exit(status), Linux::Exiting::is(e), Refl(), waits, λ returns => impossible_ft(returns)) }
+    theorem exits({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { status: Bits(64) }, e: Linux::Exiting(own, v, status), waits: (o.thing(About::process)).answers = [] → Stopped(o.ask(About::process, Linux::Request::exit(status)))): Proceeds(own, Q, Stopped, o, v) { call(e.asks(), Linux::Request::exit(status), Linux::Exiting::is(e), Refl(), waits, λ returns => impossible_ft(returns)) }
 
     // Opening is about the disk. The number that comes back is free, if a file came back.
-    theorem opens({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { name: List<Byte> }, h: Linux::Opening(own, v, name), waits: (o.thing(About::disk)).answers = Nil → Stopped(World::ask(o, About::disk, Linux::Request::open(Linux::seen(name)))), next: (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(About::disk)).answers = Cons(a, rest) → o.numbers.Free(Linux::Request::open(Linux::seen(name)), a) → (u: Spoilt) → Proceeds(own, Q, Stopped, World::ask(o, About::disk, Linux::Request::open(Linux::seen(name))), Linux::behind(v, Linux::Service::open, a, u))): Proceeds(own, Q, Stopped, o, v) { call(Linux::Opening::asks(h), Linux::Request::open(Linux::seen(name)), Linux::Opening::is(h), Refl(), waits, λ _ => next) }
+    theorem opens({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { name: List<Byte> }, h: Linux::Opening(own, v, name), waits: (o.thing(About::disk)).answers = [] → Stopped(o.ask(About::disk, Linux::Request::open(Linux::seen(name)))), next: (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(About::disk)).answers = [a, ..rest] → o.numbers.Free(Linux::Request::open(Linux::seen(name)), a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(About::disk, Linux::Request::open(Linux::seen(name))), Linux::behind(v, Linux::Service::open, a, u))): Proceeds(own, Q, Stopped, o, v) { call(h.asks(), Linux::Request::open(Linux::seen(name)), Linux::Opening::is(h), Refl(), waits, λ _ => next) }
 
-    theorem closes({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { file: Bits(64) }, h: Linux::Closing(own, v, file), { i: About }, about: o.numbers.about(Linux::Request::close(file)) = i, waits: (o.thing(i)).answers = Nil → Stopped(World::ask(o, i, Linux::Request::close(file))), next: (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(i)).answers = Cons(a, rest) → (u: Spoilt) → Proceeds(own, Q, Stopped, World::ask(o, i, Linux::Request::close(file)), Linux::behind(v, Linux::Service::close, a, u))): Proceeds(own, Q, Stopped, o, v) { call(Linux::Closing::asks(h), Linux::Request::close(file), Linux::Closing::is(h), about, waits, λ _ a rest is _ => next(a, rest, is)) }
+    theorem closes({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { file: Bits(64) }, h: Linux::Closing(own, v, file), { i: About }, about: o.numbers.about(Linux::Request::close(file)) = i, waits: (o.thing(i)).answers = [] → Stopped(o.ask(i, Linux::Request::close(file))), next: (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(i)).answers = [a, ..rest] → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::Request::close(file)), Linux::behind(v, Linux::Service::close, a, u))): Proceeds(own, Q, Stopped, o, v) { call(h.asks(), Linux::Request::close(file), Linux::Closing::is(h), about, waits, λ _ a rest is _ => next(a, rest, is)) }
 
-    theorem tells({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { clock: Bits(64) }, h: Linux::Timing(own, v, clock), waits: (o.thing(About::clock)).answers = Nil → Stopped(World::ask(o, About::clock, Linux::Request::time(clock))), next: (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(About::clock)).answers = Cons(a, rest) → (u: Spoilt) → Proceeds(own, Q, Stopped, World::ask(o, About::clock, Linux::Request::time(clock)), Linux::behind(v, Linux::Service::time, a, u))): Proceeds(own, Q, Stopped, o, v) { call(Linux::Timing::asks(h), Linux::Request::time(clock), Linux::Timing::is(h), Refl(), waits, λ _ a rest is _ => next(a, rest, is)) }
+    theorem tells({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { clock: Bits(64) }, h: Linux::Timing(own, v, clock), waits: (o.thing(About::clock)).answers = [] → Stopped(o.ask(About::clock, Linux::Request::time(clock))), next: (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(About::clock)).answers = [a, ..rest] → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(About::clock, Linux::Request::time(clock)), Linux::behind(v, Linux::Service::time, a, u))): Proceeds(own, Q, Stopped, o, v) { call(h.asks(), Linux::Request::time(clock), Linux::Timing::is(h), Refl(), waits, λ _ a rest is _ => next(a, rest, is)) }
 }

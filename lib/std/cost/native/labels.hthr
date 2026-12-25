@@ -21,48 +21,48 @@ namespace Native {
     // A note for each value that is passed.
     fn Notes(us: List<Ty>) → Sort {
         match us {
-            Nil => Unit,
-            Cons(_, _) with (rest) => Pair<Note, rest>,
+            [] => Unit,
+            [_, .._] with (rest) => Note × rest,
         }
     }
 
     fn blank(us: List<Ty>) → Notes(us) {
         match us {
-            Nil => (),
-            Cons(_, _) with (rest) => (only_most(None), rest),
+            [] => (),
+            [_, .._] with (rest) => (only_most(None), rest),
         }
     }
 
     // On the way to here `facts` hold, whether the value is `true` or not.
-    fn notes_of(notes: Table<Note>, facts: Facts(), { ts: Scope() }, us: List<Ty>) → Places(ts, us) → Notes(us) {
+    fn notes_of(notes: Table<Note>, facts: Facts, { ts: Scope }, us: List<Ty>) → Places(ts, us) → Notes(us) {
         match us {
-            Nil => λ _ => (),
-            Cons(_, _) with (rest) => λ xs => ((note_at(notes, xs.fst.n)).and_also(facts), rest(xs.snd)),
+            [] => λ _ => (),
+            [_, .._] with (rest) => λ xs => ((note_at(notes, xs.fst.n)).and_also(facts), rest(xs.snd)),
         }
     }
 
     fn push_notes(us: List<Ty>) → Table<Note> → Notes(us) → Table<Note> {
         match us {
-            Nil => λ notes _ => notes,
-            Cons(_, _) with (rest) => λ notes new => rest(Table::push(notes, new.fst), new.snd),
+            [] => λ notes _ => notes,
+            [_, .._] with (rest) => λ notes new => rest(notes.push(new.fst), new.snd),
         }
     }
 
     fn common_notes(us: List<Ty>) → Notes(us) → Notes(us) → Notes(us) {
         match us {
-            Nil => λ _ _ => (),
-            Cons(_, _) with (rest) => λ a b => (a.fst.common(b.fst), rest(a.snd, b.snd)),
+            [] => λ _ _ => (),
+            [_, .._] with (rest) => λ a b => (a.fst.common(b.fst), rest(a.snd, b.snd)),
         }
     }
 
     // What is known when control comes to a label.
     struct Arrival(us: List<Ty>) {
-        facts: Facts(),
+        facts: Facts,
         notes: Notes(us)
     }
 
     // `None` where everything is known: control never gets here.
-    fn arrival({ us: List<Ty> }, facts: Facts(), notes: Notes(us)) → Option<Arrival(us)> {
+    fn arrival({ us: List<Ty> }, facts: Facts, notes: Notes(us)) → Option<Arrival(us)> {
         match facts {
             None => None,
             Some(xs) => Some(Arrival { facts: Some(xs), notes: notes }),
@@ -70,29 +70,29 @@ namespace Native {
     }
 
     // `None` for a label that is never reached.
-    fn Exits(outs: Ways()) → Sort {
+    fn Exits(outs: Ways) → Sort {
         match outs {
-            Nil => Unit,
-            Cons(us, _) with (rest) => Pair<Option<Arrival(us)>, rest>,
+            [] => Unit,
+            [us, .._] with (rest) => Option<Arrival(us)> × rest,
         }
     }
 
-    fn never(outs: Ways()) → Exits(outs) {
+    fn never(outs: Ways) → Exits(outs) {
         match outs {
-            Nil => (),
-            Cons(_, _) with (rest) => (None, rest),
+            [] => (),
+            [_, .._] with (rest) => (None, rest),
         }
     }
 
     // Each label may be reached, and nothing is known there.
-    fn anywhere(outs: Ways()) → Exits(outs) {
+    fn anywhere(outs: Ways) → Exits(outs) {
         match outs {
-            Nil => (),
-            Cons(us, _) with (rest) => (Some(Arrival { facts: no_facts(), notes: blank(us) }), rest),
+            [] => (),
+            [us, .._] with (rest) => (Some(Arrival { facts: no_facts, notes: blank(us) }), rest),
         }
     }
 
-    fn only(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → Option<Arrival(us)> → Exits(outs) {
+    fn only(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)) → Option<Arrival(us)> → Exits(outs) {
         match l {
             here(outs, _) => λ a => (a, never(outs)),
             there(_, _, _, _) with (l) => λ a => (None, l(a)),
@@ -109,18 +109,18 @@ namespace Native {
         }
     }
 
-    fn either_exit(outs: Ways()) → Exits(outs) → Exits(outs) → Exits(outs) {
+    fn either_exit(outs: Ways) → Exits(outs) → Exits(outs) → Exits(outs) {
         match outs {
-            Nil => λ _ _ => (),
-            Cons(_, _) with (rest) => λ x y => (either_arrival(x.fst, y.fst), rest(x.snd, y.snd)),
+            [] => λ _ _ => (),
+            [_, .._] with (rest) => λ x y => (either_arrival(x.fst, y.fst), rest(x.snd, y.snd)),
         }
     }
 
     // ## That it is so
     fn Fit(V: View, us: List<Ty>) → Notes(us) → Vals(us) → Sort {
         match us {
-            Nil => λ _ _ => Unit,
-            Cons(t, _) with (rest) => λ notes v => Holds(V, notes.fst, as_number(t)(v.fst)) ∧ rest(notes.snd, v.snd),
+            [] => λ _ _ => Unit,
+            [t, .._] with (rest) => λ notes v => Holds(V, notes.fst, as_number(t)(v.fst)) ∧ rest(notes.snd, v.snd),
         }
     }
 
@@ -131,24 +131,24 @@ namespace Native {
         }
     }
 
-    theorem arrival_is(V: View, { us: List<Ty> }, facts: Facts(), notes: Notes(us), v: Vals(us), h: All(Fact(V), facts), g: Fit(V, us)(notes, v)): Arrives(V, arrival(facts, notes), v) {
-        match facts generalizing (h) {
+    theorem arrival_is(V: View, { us: List<Ty> }, facts: Facts, notes: Notes(us), v: Vals(us), h: All(Fact(V), facts), g: Fit(V, us)(notes, v)): Arrives(V, arrival(facts, notes), v) {
+        match facts {
             None => match h {},
             Some(_) => ⟨h, g⟩,
         }
     }
 
-    fn Reached(V: View, outs: Ways()) → Exits(outs) → Left(outs) → Sort {
+    fn Reached(V: View, outs: Ways) → Exits(outs) → Left(outs) → Sort {
         match outs {
-            Nil => λ _ _ => Empty,
-            Cons(us, outs) with (rest) => λ(x: Exits(Cons(us, outs))) => λ(r: Or<Vals(us), Left(outs)>) => match r {
+            [] => λ _ _ => Empty,
+            [us, ..outs] with (rest) => λ(x: Exits([us, ..outs])) => λ(r: Vals(us) ∨ Left(outs)) => match r {
                 Inl(v) => Arrives(V, x.fst, v),
                 Inr(y) => rest(x.snd, y),
             },
         }
     }
 
-    theorem only_reached(V: View, outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)): ∀ a: Option<Arrival(us)>, ∀ v: Vals(us), Arrives(V, a, v) → Reached(V, outs)(only(outs, us, l)(a), leave(outs, us, l)(v)) {
+    theorem only_reached(V: View, outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)): ∀ a: Option<Arrival(us)>, ∀ v: Vals(us), Arrives(V, a, v) → Reached(V, outs)(only(outs, us, l)(a), leave(outs, us, l)(v)) {
         match l {
             here(_, _) => λ a v h => h,
             there(_, _, _, _) with (ih) => ih,
@@ -157,27 +157,27 @@ namespace Native {
 
     theorem fit_into({ V, W: View }, i: Into(V, W), us: List<Ty>): ∀ notes: Notes(us), ∀ v: Vals(us), Fit(V, us)(notes, v) → Fit(W, us)(notes, v) {
         match us {
-            Nil => λ _ _ h => h,
-            Cons(_, _) with (ih) => λ notes v h => ⟨holds_into(i, h.left), ih(_, _, h.right)⟩,
+            [] => λ _ _ h => h,
+            [_, .._] with (ih) => λ notes v h => ⟨holds_into(i, h.left), ih(_, _, h.right)⟩,
         }
     }
 
     theorem fit_left(V: View, us: List<Ty>): ∀ a, b: Notes(us), ∀ v: Vals(us), Fit(V, us)(a, v) → Fit(V, us)(common_notes(us)(a, b), v) {
         match us {
-            Nil => λ _ _ _ h => h,
-            Cons(_, _) with (ih) => λ a b v h => ⟨holds_common_left(_, _, _, h.left), ih(_, _, _, h.right)⟩,
+            [] => λ _ _ _ h => h,
+            [_, .._] with (ih) => λ a b v h => ⟨holds_common_left(_, _, _, h.left), ih(_, _, _, h.right)⟩,
         }
     }
 
     theorem fit_right(V: View, us: List<Ty>): ∀ a, b: Notes(us), ∀ v: Vals(us), Fit(V, us)(b, v) → Fit(V, us)(common_notes(us)(a, b), v) {
         match us {
-            Nil => λ _ _ _ h => h,
-            Cons(_, _) with (ih) => λ a b v h => ⟨holds_common_right(_, _, _, h.left), ih(_, _, _, h.right)⟩,
+            [] => λ _ _ _ h => h,
+            [_, .._] with (ih) => λ a b v h => ⟨holds_common_right(_, _, _, h.left), ih(_, _, _, h.right)⟩,
         }
     }
 
     theorem arrives_left(V: View, { us: List<Ty> }, a, b: Option<Arrival(us)>, v: Vals(us), h: Arrives(V, a, v)): Arrives(V, either_arrival(a, b), v) {
-        match a generalizing (h) {
+        match a {
             None => match h {},
             Some(_) => match b {
                 None => h,
@@ -189,27 +189,27 @@ namespace Native {
     theorem arrives_right(V: View, { us: List<Ty> }, a, b: Option<Arrival(us)>, v: Vals(us), h: Arrives(V, b, v)): Arrives(V, either_arrival(a, b), v) {
         match a {
             None => h,
-            Some(_) => match b generalizing (h) {
+            Some(_) => match b {
                 None => match h {},
                 Some(_) => ⟨common_right(_, _, _, h.left), fit_right(_, us)(_, _, _, h.right)⟩,
             },
         }
     }
 
-    theorem reached_left(V: View, outs: Ways()): ∀ x, y: Exits(outs), ∀ r: Left(outs), Reached(V, outs)(x, r) → Reached(V, outs)(either_exit(outs)(x, y), r) {
+    theorem reached_left(V: View, outs: Ways): ∀ x, y: Exits(outs), ∀ r: Left(outs), Reached(V, outs)(x, r) → Reached(V, outs)(either_exit(outs)(x, y), r) {
         match outs {
-            Nil => λ _ _ _ h => h,
-            Cons(us, outs) with (ih) => λ x y r => match r {
+            [] => λ _ _ _ h => h,
+            [us, ..outs] with (ih) => λ x y r => match r {
                 Inl(v) => arrives_left(V, _, _, v),
                 Inr(z) => ih(_, _, z),
             },
         }
     }
 
-    theorem reached_right(V: View, outs: Ways()): ∀ x, y: Exits(outs), ∀ r: Left(outs), Reached(V, outs)(y, r) → Reached(V, outs)(either_exit(outs)(x, y), r) {
+    theorem reached_right(V: View, outs: Ways): ∀ x, y: Exits(outs), ∀ r: Left(outs), Reached(V, outs)(y, r) → Reached(V, outs)(either_exit(outs)(x, y), r) {
         match outs {
-            Nil => λ _ _ _ h => h,
-            Cons(us, outs) with (ih) => λ x y r => match r {
+            [] => λ _ _ _ h => h,
+            [us, ..outs] with (ih) => λ x y r => match r {
                 Inl(v) => arrives_right(V, _, _, v),
                 Inr(z) => ih(_, _, z),
             },
@@ -218,38 +218,38 @@ namespace Native {
 
     // ## Out of a scope, and into one
     // On the way out it doesn't matter which places are still in scope.
-    fn leaving({ ts: Scope() }, args: ℕ → ℕ, e: Env(ts)) → View { View { args: args, inside: λ _ => Unit, holds: held(e) } }
+    fn leaving({ ts: Scope }, args: ℕ → ℕ, e: Env(ts)) → View { View { args: args, inside: λ _ => Unit, holds: held(e) } }
 
-    theorem to_leaving({ ts: Scope() }, args: ℕ → ℕ, e: Env(ts)): Into(seen(args, e), leaving(args, e)) { Into { args: λ t => le_refl(_), inside: λ _ _ => (), holds: λ _ _ p at => at } }
+    theorem to_leaving({ ts: Scope }, args: ℕ → ℕ, e: Env(ts)): Into(seen(args, e), leaving(args, e)) { Into { args: λ t => le_refl(_), inside: λ _ _ => (), holds: λ _ _ p at => at } }
 
     // `e` holds the same as `d`, and perhaps more.
-    fn More({ ss, ts: Scope() }, d: Env(ss), e: Env(ts)) → Sort { ∀ n: ℕ, ∀ a: Number(), held(d, n) = Some(a) → held(e, n) = Some(a) }
+    fn More({ ss, ts: Scope }, d: Env(ss), e: Env(ts)) → Sort { ∀ n: ℕ, ∀ a: Number, held(d, n) = Some(a) → held(e, n) = Some(a) }
 
-    theorem out({ ss, ts: Scope() }, args: ℕ → ℕ, d: Env(ss), e: Env(ts), more: More(d, e)): Into(leaving(args, e), leaving(args, d)) { Into { args: λ t => le_refl(_), inside: λ _ _ => (), holds: λ n _ => more(n) } }
+    theorem out({ ss, ts: Scope }, args: ℕ → ℕ, d: Env(ss), e: Env(ts), more: More(d, e)): Into(leaving(args, e), leaving(args, d)) { Into { args: λ t => le_refl(_), inside: λ _ _ => (), holds: λ n _ => more(n) } }
 
     theorem arrives_into({ V, W: View }, i: Into(V, W), { us: List<Ty> }, a: Option<Arrival(us)>, v: Vals(us), h: Arrives(V, a, v)): Arrives(W, a, v) {
-        match a generalizing (h) {
+        match a {
             None => match h {},
             Some(_) => ⟨all_map(fact_into(i), _, h.left), fit_into(i, us)(_, _, h.right)⟩,
         }
     }
 
-    theorem reached_into({ V, W: View }, i: Into(V, W), outs: Ways()): ∀ x: Exits(outs), ∀ r: Left(outs), Reached(V, outs)(x, r) → Reached(W, outs)(x, r) {
+    theorem reached_into({ V, W: View }, i: Into(V, W), outs: Ways): ∀ x: Exits(outs), ∀ r: Left(outs), Reached(V, outs)(x, r) → Reached(W, outs)(x, r) {
         match outs {
-            Nil => λ _ _ h => h,
-            Cons(us, outs) with (ih) => λ x r => match r {
+            [] => λ _ _ h => h,
+            [us, ..outs] with (ih) => λ x r => match r {
                 Inl(v) => arrives_into(i, _, v),
                 Inr(z) => ih(_, z),
             },
         }
     }
 
-    theorem more_pushed({ ts: Scope() }, { t: Ty }, e: Env(ts), v: Val(t)): More(e, push(e, v)) { λ n a h => held_older(e, v, n, held_below(e, n, a, h)).trans(h) }
+    theorem more_pushed({ ts: Scope }, { t: Ty }, e: Env(ts), v: Val(t)): More(e, push(e, v)) { λ n a h => held_older(e, v, n, held_below(e, n, a, h)).trans(h) }
 
-    theorem more_pushed_all(us: List<Ty>): ∀ ts: Scope(), ∀ e: Env(ts), ∀ v: Vals(us), More(e, push_vals(us)(ts, e, v)) {
+    theorem more_pushed_all(us: List<Ty>): ∀ ts: Scope, ∀ e: Env(ts), ∀ v: Vals(us), More(e, push_vals(us)(ts, e, v)) {
         match us {
-            Nil => λ ts e v n a h => h,
-            Cons(u, _) with (ih) => λ ts e v n a h => ih(Table::push(ts, u), push(e, v.fst), v.snd, n, a, more_pushed(e, v.fst, n, a, h)),
+            [] => λ ts e v n a h => h,
+            [u, .._] with (ih) => λ ts e v n a h => ih(ts.push(u), push(e, v.fst), v.snd, n, a, more_pushed(e, v.fst, n, a, h)),
         }
     }
 
@@ -264,7 +264,7 @@ namespace Native {
         }
     }
 
-    theorem if_within_is<A>(inside: A → Bool, a: Option<A>, x: A): if_within(inside, a) = Some(x) → a = Some(x) ∧ inside(x) = true {
+    theorem if_within_is<A>(inside: A → Bool, a: Option<A>, x: A): if_within(inside, a) = Some(x) → a = Some(x) ∧ inside(x) {
         match a {
             None => λ no => Option::none_ne_some(x, no, _),
             Some(y) => λ h => {
@@ -277,7 +277,7 @@ namespace Native {
 
     fn step_within(size: ℕ, x: Step) → Bool { leb(Succ(x.from), size) }
 
-    fn same_within(size: ℕ, x: Pair<ℕ, ℕ>) → Bool { leb(Succ(x.fst), size) }
+    fn same_within(size: ℕ, x: ℕ × ℕ) → Bool { leb(Succ(x.fst), size) }
 
     fn difference_within(size: ℕ, x: Difference) → Bool { leb(Succ(x.whole), size) }
 
@@ -287,8 +287,8 @@ namespace Native {
 
     fn within_all(size: ℕ, us: List<Ty>) → Notes(us) → Notes(us) {
         match us {
-            Nil => λ _ => (),
-            Cons(_, _) with (rest) => λ notes => (notes.fst.within(size), rest(notes.snd)),
+            [] => λ _ => (),
+            [_, .._] with (rest) => λ notes => (notes.fst.within(size), rest(notes.snd)),
         }
     }
 
@@ -300,12 +300,12 @@ namespace Native {
         }
     }
 
-    theorem fact_within({ ts: Scope() }, args: ℕ → ℕ, e: Env(ts), x: Apart, h: Fact(leaving(args, e), x), is: in_scope(ts.size, x) = true): Fact(seen(args, e), x) {
+    theorem fact_within({ ts: Scope }, args: ℕ → ℕ, e: Env(ts), x: Apart, h: Fact(leaving(args, e), x), is: in_scope(ts.size, x)): Fact(seen(args, e), x) {
         let both := Bool::and_true_split(_, _, is);
         ⟨⟨le_of_leb(_, _, both.left), le_of_leb(_, _, both.right)⟩, h.right⟩
     }
 
-    theorem tied_within({ ts: Scope() }, args: ℕ → ℕ, e: Env(ts), l: Links, a: ℕ, h: Tied(leaving(args, e), l, a)): Tied(seen(args, e), l.within(ts.size), a) {
+    theorem tied_within({ ts: Scope }, args: ℕ → ℕ, e: Env(ts), l: Links, a: ℕ, h: Tied(leaving(args, e), l, a)): Tied(seen(args, e), l.within(ts.size), a) {
         Tied {
             next: λ x is => {
                 let ⟨old, inside⟩ := if_within_is(_, _, x, is);
@@ -324,42 +324,42 @@ namespace Native {
         }
     }
 
-    theorem holds_within({ ts: Scope() }, args: ℕ → ℕ, e: Env(ts), note: Note, a: ℕ, h: Holds(leaving(args, e), note, a)): Holds(seen(args, e), note.within(ts.size), a) {
+    theorem holds_within({ ts: Scope }, args: ℕ → ℕ, e: Env(ts), note: Note, a: ℕ, h: Holds(leaving(args, e), note, a)): Holds(seen(args, e), note.within(ts.size), a) {
         Holds { yes: λ is => all_filter(_, fact_within(args, e), _, h.yes(is)), no: λ is => all_filter(_, fact_within(args, e), _, h.no(is)), known: h.known, most: h.most, links: tied_within(args, e, _, _, h.links) }
     }
 
-    theorem fit_within({ ts: Scope() }, args: ℕ → ℕ, e: Env(ts), us: List<Ty>): ∀ notes: Notes(us), ∀ v: Vals(us), Fit(leaving(args, e), us)(notes, v) → Fit(seen(args, e), us)(within_all(ts.size, us)(notes), v) {
+    theorem fit_within({ ts: Scope }, args: ℕ → ℕ, e: Env(ts), us: List<Ty>): ∀ notes: Notes(us), ∀ v: Vals(us), Fit(leaving(args, e), us)(notes, v) → Fit(seen(args, e), us)(within_all(ts.size, us)(notes), v) {
         match us {
-            Nil => λ _ _ h => h,
-            Cons(_, _) with (ih) => λ notes v h => ⟨holds_within(args, e, _, _, h.left), ih(_, _, h.right)⟩,
+            [] => λ _ _ h => h,
+            [_, .._] with (ih) => λ notes v h => ⟨holds_within(args, e, _, _, h.left), ih(_, _, h.right)⟩,
         }
     }
 
     theorem noted_push_all(us: List<Ty>, args: ℕ → ℕ):
-        ∀ ts: Scope(), ∀ notes: Table<Note>, ∀ facts: Facts(), ∀ e: Env(ts), ∀ new: Notes(us), ∀ v: Vals(us),
+        ∀ ts: Scope, ∀ notes: Table<Note>, ∀ facts: Facts, ∀ e: Env(ts), ∀ new: Notes(us), ∀ v: Vals(us),
         Noted(ts, args, notes, facts, e) → Fit(seen(args, e), us)(new, v) → Noted(Table::push_all(us)(ts), args, push_notes(us)(notes, new), facts, push_vals(us)(ts, e, v))
     {
         match us {
-            Nil => λ ts notes facts e new v h fit => h,
-            Cons(t, us) with (ih) => λ ts notes facts e new v h fit => ih(Table::push(ts, t), _, _, push(e, v.fst), new.snd, v.snd, noted_push(e, v.fst, new.fst, h, fit.left), fit_into(pushed(args, e, v.fst), us)(_, _, fit.right)),
+            [] => λ ts notes facts e new v h fit => h,
+            [t, ..us] with (ih) => λ ts notes facts e new v h fit => ih(ts.push(t), _, _, push(e, v.fst), new.snd, v.snd, noted_push(e, v.fst, new.fst, h, fit.left), fit_into(pushed(args, e, v.fst), us)(_, _, fit.right)),
         }
     }
 
     theorem blank_fits(V: View, us: List<Ty>): ∀ v: Vals(us), Fit(V, us)(blank(us), v) {
         match us {
-            Nil => λ _ => (),
-            Cons(_, _) with (ih) => λ v => ⟨nothing_known(_), ih(v.snd)⟩,
+            [] => λ _ => (),
+            [_, .._] with (ih) => λ v => ⟨nothing_known(_), ih(v.snd)⟩,
         }
     }
 
-    theorem noted_facts({ ts: Scope() }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, { e: Env(ts) }, h: Noted(ts, args, notes, facts, e), more: Facts(), g: All(Fact(seen(args, e)), more)): Noted(ts, args, notes, facts.together(more), e) {
+    theorem noted_facts({ ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, { e: Env(ts) }, h: Noted(ts, args, notes, facts, e), more: Facts, g: All(Fact(seen(args, e)), more)): Noted(ts, args, notes, facts.together(more), e) {
         Noted { size: h.size, each: h.each, facts: all_together(_, _, _, h.facts, g) }
     }
 
-    theorem noted_entry({ ts: Scope() }, { us: List<Ty> }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, { e: Env(ts) }, h: Noted(ts, args, notes, facts, e), a: Option<Arrival(us)>, v: Vals(us), g: Arrives(leaving(args, e), a, v)):
+    theorem noted_entry({ ts: Scope }, { us: List<Ty> }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, { e: Env(ts) }, h: Noted(ts, args, notes, facts, e), a: Option<Arrival(us)>, v: Vals(us), g: Arrives(leaving(args, e), a, v)):
         Noted(Table::push_all(us)(ts), args, push_notes(us)(notes, (entry(ts.size, a)).notes), facts.together((entry(ts.size, a)).facts), push_vals(us)(ts, e, v))
     {
-        match a generalizing (g) {
+        match a {
             None => match g {},
             Some(a) => noted_push_all(us, args)(ts, _, _, e, _, v, noted_facts(h, _, all_filter(_, fact_within(args, e), _, g.left)), fit_within(args, e, us)(_, _, g.right)),
         }

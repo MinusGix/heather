@@ -21,15 +21,15 @@ import std::tactic::ground;
 
 // The places below `i` in a tree with `n` items, from left to right.
 fn places(n, i: ℕ) → List<ℕ> decreases n - i {
-    if inside: i < n { append(places(n, i + i + 1), [i, ..places(n, i + i + 2)]) } else { Nil }
+    if inside: i < n { places(n, i + i + 1) ++ [i, ..places(n, i + i + 2)] } else { [] }
 }
 
 namespace List<A: Type> {
     // The items at these places.
     fn pick(xs: List<A>, ps: List<ℕ>) → List<A> {
         match ps {
-            Nil => Nil,
-            Cons(p, _) with (rest) => match nth(xs, p) {
+            [] => [],
+            [p, .._] with (rest) => match xs.get(p) {
                 None => rest,
                 Some(x) => [x, ..rest],
             },
@@ -39,10 +39,10 @@ namespace List<A: Type> {
     // Writes the items of `ys` to the places `ps`.
     fn scatter(xs: List<A>, ps: List<ℕ>, ys: List<A>) → List<A> {
         match ps generalizing (xs, ys) {
-            Nil => xs,
-            Cons(p, _) with (rest) => match ys {
-                Nil => xs,
-                Cons(y, ys) => rest(replace(xs, p, y), ys),
+            [] => xs,
+            [p, .._] with (rest) => match ys {
+                [] => xs,
+                [y, ..ys] => rest(xs.replace(p, y), ys),
             },
         }
     }
@@ -50,15 +50,15 @@ namespace List<A: Type> {
 
 struct Eytzinger<A: Compare> {
     items: List<A>,
-    sorted: ∥Sorted(items.pick(places(len(items), 0)))∥,
+    sorted: ∥Sorted(items.pick(places(items.len(), 0)))∥,
 }
 
 namespace Eytzinger<A: Compare> {
-    fn in_order(t: Eytzinger<A>) → List<A> { t.items.pick(places(len(t.items), 0)) }
+    fn in_order(t: Eytzinger<A>) → List<A> { t.items.pick(places(t.items.len(), 0)) }
 
     // The smallest item below place `i` that isn't below `x`, or else `best`.
-    fn search(xs: List<A>, x: A, i: ℕ, best: Option<A>) → Option<A> decreases len(xs) - i {
-        if inside: i < len(xs) {
+    fn search(xs: List<A>, x: A, i: ℕ, best: Option<A>) → Option<A> decreases xs.len() - i {
+        if inside: i < xs.len() {
             let y := at(xs, i, inside);
             if x <= y { search(xs, x, i + i + 1, Some(y)) } else { search(xs, x, i + i + 2, best) }
         } else {
@@ -78,7 +78,7 @@ namespace Eytzinger<A: Compare> {
 }
 
 // To prove something about the places below `i`, one may assume it for both children.
-theorem places_induction(n: ℕ, P: ℕ → List<ℕ> → Sort, none: ∀ i: ℕ, n <= i → P(i, Nil), node: ∀ i: ℕ, i < n → P(i + i + 1, places(n, i + i + 1)) → P(i + i + 2, places(n, i + i + 2)) → P(i, append(places(n, i + i + 1), [i, ..places(n, i + i + 2)])), i: ℕ): P(i, places(n, i)) {
+theorem places_induction(n: ℕ, P: ℕ → List<ℕ> → Sort, none: ∀ i: ℕ, n <= i → P(i, []), node: ∀ i < n, P(i + i + 1, places(n, i + i + 1)) → P(i + i + 2, places(n, i + i + 2)) → P(i, places(n, i + i + 1) ++ [i, ..places(n, i + i + 2)]), i: ℕ): P(i, places(n, i)) {
     measure_induction(λ i => n - i, λ i => P(i, places(n, i)), λ i below => {
         rw(places_eq(n, i));
         if inside: i < n { node(i, inside, below(i + i + 1, by omega), below(i + i + 2, by omega)) } else { none(i, by omega) }
@@ -205,51 +205,51 @@ namespace Places {
         }, p)
     }
 
-    theorem len_places(n: ℕ): len(places(n, 0)) = n {
-        have inside: Included(places(n, 0), range(n)) := λ p there => (List::mem_range(n, p)).mpr((parent(n, 0, p, there)).left);
-        have whole: Included(range(n), places(n, 0)) := λ p there => all(n, p, (List::mem_range(n, p)).mp(there));
-        perm_len(_, _, nodup_perm(places(n, 0), range(n), once(n, 0), List::nodup_range(n), inside, whole)).trans(len_range(n))
+    theorem len_places(n: ℕ): places(n, 0).len() = n {
+        have inside: Included(places(n, 0), n.range()) := λ p there => (List::mem_range(n, p)).mpr((parent(n, 0, p, there)).left);
+        have whole: Included(n.range(), places(n, 0)) := λ p there => all(n, p, (List::mem_range(n, p)).mp(there));
+        perm_len(_, _, nodup_perm(places(n, 0), n.range(), once(n, 0), List::nodup_range(n), inside, whole)).trans(len_range(n))
     }
 }
 
 // Writing a list to the places in order, and reading it back.
 namespace List<A: Type> {
-    theorem len_scatter(ps: List<ℕ>, xs, ys: List<A>): len(xs.scatter(ps, ys)) = len(xs) {
+    theorem len_scatter(ps: List<ℕ>, xs, ys: List<A>): xs.scatter(ps, ys).len() = xs.len() {
         match ps generalizing (xs, ys) {
-            Nil => Refl(),
-            Cons(p, _) with (ih) => match ys {
-                Nil => Refl(),
-                Cons(y, ys) => ih(replace(xs, p, y), ys).trans(length_replace(xs, p, y)),
+            [] => Refl(),
+            [p, .._] with (ih) => match ys {
+                [] => Refl(),
+                [y, ..ys] => ih(xs.replace(p, y), ys).trans(length_replace(xs, p, y)),
             },
         }
     }
 
-    theorem nth_scatter(ps: List<ℕ>, xs, ys: List<A>, p: ℕ, other: ¬Mem(p, ps)): nth(xs.scatter(ps, ys), p) = nth(xs, p) {
+    theorem nth_scatter(ps: List<ℕ>, xs, ys: List<A>, p: ℕ, other: ¬Mem(p, ps)): xs.scatter(ps, ys).get(p) = xs.get(p) {
         match ps generalizing (xs, ys, other) {
-            Nil => Refl(),
-            Cons(q, _) with (ih) => match ys {
-                Nil => Refl(),
-                Cons(y, ys) => ih(replace(xs, q, y), ys, λ m => other(Inr(m))).trans(unchanged(xs, q, p, y, λ e => other(Inl(e)))),
+            [] => Refl(),
+            [q, .._] with (ih) => match ys {
+                [] => Refl(),
+                [y, ..ys] => ih(xs.replace(q, y), ys, λ m => other(Inr(m))).trans(unchanged(xs, q, p, y, λ e => other(Inl(e)))),
             },
         }
     }
 
-    theorem pick_scatter(ps: List<ℕ>, xs, ys: List<A>, once: NoDup(ps), inside: ∀ p: ℕ, Mem(p, ps) → p < len(xs), long: len(ps) = len(ys)): (xs.scatter(ps, ys)).pick(ps) = ys {
+    theorem pick_scatter(ps: List<ℕ>, xs, ys: List<A>, once: NoDup(ps), inside: ∀ p: ℕ, Mem(p, ps) → p < xs.len(), long: ps.len() = ys.len()): (xs.scatter(ps, ys)).pick(ps) = ys {
         match ps generalizing (xs, ys, once, inside, long) {
-            Nil => match ys {
-                Nil => Refl(),
-                Cons(_, _) => by ground(long)
+            [] => match ys {
+                [] => Refl(),
+                [_, .._] => by ground(long)
             },
-            Cons(p, ps) with (ih) => match ys {
-                Nil => by ground(long),
-                Cons(y, ys) => {
-                    let zs := (replace(xs, p, y)).scatter(ps, ys);
-                    have here: nth(zs, p) = Some(y) := nth_scatter(ps, replace(xs, p, y), ys, p, once.fst).trans(written(xs, p, y, inside(p, Inl(Refl()))));
-                    have rest: zs.pick(ps) = ys := ih(replace(xs, p, y), ys, once.snd, λ q there => {
+            [p, ..ps] with (ih) => match ys {
+                [] => by ground(long),
+                [y, ..ys] => {
+                    let zs := (xs.replace(p, y)).scatter(ps, ys);
+                    have here: zs.get(p) = Some(y) := nth_scatter(ps, xs.replace(p, y), ys, p, once.fst).trans(written(xs, p, y, inside(p, Inl(Refl()))));
+                    have rest: zs.pick(ps) = ys := ih(xs.replace(p, y), ys, once.snd, λ q there => {
                         rw(length_replace(xs, p, y));
                         inside(q, Inr(there))
                     }, by ground(long));
-                    have step: (zs.pick([p, ..ps]) = match nth(zs, p) {
+                    have step: (zs.pick([p, ..ps]) = match zs.get(p) {
                         None => zs.pick(ps),
                         Some(x) => [x, ..zs.pick(ps)]
                     }) := Refl();
@@ -260,10 +260,10 @@ namespace List<A: Type> {
         }
     }
 
-    theorem pick_append(xs: List<A>, ps, qs: List<ℕ>): xs.pick(append(ps, qs)) = append(xs.pick(ps), xs.pick(qs)) {
+    theorem pick_append(xs: List<A>, ps, qs: List<ℕ>): xs.pick(ps ++ qs) = xs.pick(ps) ++ xs.pick(qs) {
         match ps {
-            Nil => Refl(),
-            Cons(p, _) with (ih) => match nth(xs, p) {
+            [] => Refl(),
+            [p, .._] with (ih) => match xs.get(p) {
                 None => ih,
                 Some(x) => map_eq(λ rest => [x, ..rest], _, _, ih)
             },
@@ -274,16 +274,16 @@ namespace List<A: Type> {
 // The first item that isn't below `x`.
 fn List::first_at_least<A: Compare>(xs: List<A>, x: A) → Option<A> {
     match xs {
-        Nil => None,
-        Cons(y, _) with (rest) => if x <= y { Some(y) } else { rest },
+        [] => None,
+        [y, .._] with (rest) => if x <= y { Some(y) } else { rest },
     }
 }
 
 namespace List<A: Compare> {
     theorem first_at_least_some({ xs: List<A> }, { x, y: A }, sorted: Sorted(xs), found: xs.first_at_least(x) = Some(y)): Mem(y, xs) ∧ x <= y ∧ (∀ z: A, Mem(z, xs) → x <= z → y <= z) {
         match xs {
-            Nil => Option::none_ne_some(y, found, _),
-            Cons(a, t) with (ih) => if first: x <= a {
+            [] => Option::none_ne_some(y, found, _),
+            [a, ..t] with (ih) => if first: x <= a {
                 have same: a = y := Option::some_inj(a, y, Condition::taken(first).symm.trans(found));
                 rw(-same);
                 ⟨Inl(Refl()), first, λ z there _ => Sorted::head_le(sorted, there)⟩
@@ -302,8 +302,8 @@ namespace List<A: Compare> {
 
     theorem first_at_least_none({ xs: List<A> }, { x: A }, none: xs.first_at_least(x) = None, z: A, there: Mem(z, xs)): z < x {
         match xs {
-            Nil => match there {},
-            Cons(a, t) with (ih) => if first: x <= a {
+            [] => match there {},
+            [a, ..t] with (ih) => if first: x <= a {
                 Option::none_ne_some(a, none.symm.trans(Condition::taken(first)), _)
             } else {
                 match there {
@@ -319,10 +319,10 @@ namespace List<A: Compare> {
 
     // If the item in the middle isn't below `x`, then nothing after it matters, and else
     // nothing before it.
-    theorem first_at_least_split(xs: List<A>, y: A, ys: List<A>, x: A, sorted: Sorted(append(xs, [y, ..ys]))): (append(xs, [y, ..ys])).first_at_least(x) = (if x <= y { xs.first_at_least(x).or(Some(y)) } else { ys.first_at_least(x) }) {
+    theorem first_at_least_split(xs: List<A>, y: A, ys: List<A>, x: A, sorted: Sorted(xs ++ [y, ..ys])): (xs ++ [y, ..ys]).first_at_least(x) = (if x <= y { xs.first_at_least(x).or(Some(y)) } else { ys.first_at_least(x) }) {
         match xs {
-            Nil => Refl(),
-            Cons(a, t) with (ih) => if first: x <= a {
+            [] => Refl(),
+            [a, ..t] with (ih) => if first: x <= a {
                 have later: x <= y := A.le_trans(first, sorted.fst(y, mem_append_r(y, t, _, Inl(Refl()))));
                 Condition::taken(later)
             } else { ih(sorted.snd) },
@@ -331,15 +331,15 @@ namespace List<A: Compare> {
 }
 
 namespace Eytzinger<A: Compare> {
-    theorem laid_out(ys: List<A>): (ys.scatter(places(len(ys), 0), ys)).pick(places(len(ys.scatter(places(len(ys), 0), ys)), 0)) = ys {
-        rw(List::len_scatter(places(len(ys), 0), ys, ys));
-        List::pick_scatter(places(len(ys), 0), ys, ys, Places::once(_, 0), λ p there => (Places::parent(_, 0, p, there)).left, Places::len_places(_))
+    theorem laid_out(ys: List<A>): (ys.scatter(places(ys.len(), 0), ys)).pick(places(ys.scatter(places(ys.len(), 0), ys).len(), 0)) = ys {
+        rw(List::len_scatter(places(ys.len(), 0), ys, ys));
+        List::pick_scatter(places(ys.len(), 0), ys, ys, Places::once(_, 0), λ p there => (Places::parent(_, 0, p, there)).left, Places::len_places(_))
     }
 
     // Any list, in any order.
     fn of(xs: List<A>) → Eytzinger<A> {
         Eytzinger {
-            items: (xs.sort()).scatter(places(len(xs.sort()), 0), xs.sort()), sorted: Squash::mk({
+            items: (xs.sort()).scatter(places(xs.sort().len(), 0), xs.sort()), sorted: Squash::mk({
                 rw(laid_out(xs.sort()));
                 List::sorted_sort(xs)
             })
@@ -352,32 +352,32 @@ namespace Eytzinger<A: Compare> {
 }
 
 namespace Eytzinger<A: Compare> {
-    theorem sorted_parts(xs, ys: List<A>): Sorted(append(xs, ys)) → Sorted(xs) ∧ Sorted(ys) {
+    theorem sorted_parts(xs, ys: List<A>): Sorted(xs ++ ys) → Sorted(xs) ∧ Sorted(ys) {
         match xs {
-            Nil => λ h => ⟨Triv, h⟩,
-            Cons(x, t) with (ih) => λ h => ⟨⟨λ y there => h.fst(y, mem_append_l(y, t, ys, there)), (ih(h.snd)).left⟩, (ih(h.snd)).right⟩,
+            [] => λ h => ⟨Triv, h⟩,
+            [x, ..t] with (ih) => λ h => ⟨⟨λ y there => h.fst(y, mem_append_l(y, t, ys, there)), (ih(h.snd)).left⟩, (ih(h.snd)).right⟩,
         }
     }
 
-    theorem search_first(xs: List<A>, x: A, i: ℕ): ∀ best: Option<A>, Sorted(xs.pick(places(len(xs), i))) → search(xs, x, i, best) = (xs.pick(places(len(xs), i))).first_at_least(x).or(best) {
-        places_induction(len(xs), λ i ps => ∀ best: Option<A>, Sorted(xs.pick(ps)) → search(xs, x, i, best) = (xs.pick(ps)).first_at_least(x).or(best), λ i past best _ => {
+    theorem search_first(xs: List<A>, x: A, i: ℕ): ∀ best: Option<A>, Sorted(xs.pick(places(xs.len(), i))) → search(xs, x, i, best) = (xs.pick(places(xs.len(), i))).first_at_least(x).or(best) {
+        places_induction(xs.len(), λ i ps => ∀ best: Option<A>, Sorted(xs.pick(ps)) → search(xs, x, i, best) = (xs.pick(ps)).first_at_least(x).or(best), λ i past best _ => {
             rw(search_eq(xs, x, i, best));
-            if inside: i < len(xs) { match (by omega: Empty) {} } else { Refl() }
+            if inside: i < xs.len() { match (by omega: Empty) {} } else { Refl() }
         }, λ i inside left right best => {
-            let low := xs.pick(places(len(xs), i + i + 1));
-            let high := xs.pick(places(len(xs), i + i + 2));
+            let low := xs.pick(places(xs.len(), i + i + 1));
+            let high := xs.pick(places(xs.len(), i + i + 2));
             let ⟨item, here⟩ := read_index(xs, i, inside);
-            have middle: (xs.pick([i, ..places(len(xs), i + i + 2)]) = match nth(xs, i) {
+            have middle: (xs.pick([i, ..places(xs.len(), i + i + 2)]) = match xs.get(i) {
                 None => high,
                 Some(y) => [y, ..high]
             }) := Refl();
             rw(here) in middle;
-            rw(List::pick_append(xs, places(len(xs), i + i + 1), _), middle);
+            rw(List::pick_append(xs, places(xs.len(), i + i + 1), _), middle);
             λ sorted => {
                 let ⟨below, ⟨_, above⟩⟩ := sorted_parts(low, _)(sorted);
                 have step: (search(xs, x, i, best) = if x <= item { search(xs, x, i + i + 1, Some(item)) } else { search(xs, x, i + i + 2, best) }) := {
                     rw(search_eq(xs, x, i, best));
-                    if yes: i < len(xs) {
+                    if yes: i < xs.len() {
                         rw(at_of_nth(xs, i, _, item, here));
                         Refl()
                     } else { match yes(inside) {} }
@@ -385,7 +385,7 @@ namespace Eytzinger<A: Compare> {
                 have split := List::first_at_least_split(low, item, high, x, sorted);
                 if le: x <= item {
                     have goes: search(xs, x, i, best) = low.first_at_least(x).or(Some(item)) := step.trans(Condition::taken(le).trans(left(Some(item), below)));
-                    have all: (append(low, [item, ..high])).first_at_least(x) = low.first_at_least(x).or(Some(item)) := split.trans(Condition::taken(le));
+                    have all: (low ++ [item, ..high]).first_at_least(x) = low.first_at_least(x).or(Some(item)) := split.trans(Condition::taken(le));
                     rw(goes, all);
                     match low.first_at_least(x) {
                         None => Refl(),
@@ -393,7 +393,7 @@ namespace Eytzinger<A: Compare> {
                     }
                 } else {
                     have goes: search(xs, x, i, best) = high.first_at_least(x).or(best) := step.trans(Condition::skipped(le).trans(right(best, above)));
-                    have all: (append(low, [item, ..high])).first_at_least(x) = high.first_at_least(x) := split.trans(Condition::skipped(le));
+                    have all: (low ++ [item, ..high]).first_at_least(x) = high.first_at_least(x) := split.trans(Condition::skipped(le));
                     goes.trans(map_eq(λ found => found.or(best), _, _, all).symm)
                 }
             }
@@ -421,7 +421,7 @@ namespace Eytzinger<A: Compare> {
         List::first_at_least_none(Eq::trans(at_least_eq(t, x), none), z, there)
     }
 
-    theorem has_iff(t: Eytzinger<A>, x: A): t.has(x) = true ↔ Mem(x, t.in_order()) {
+    theorem has_iff(t: Eytzinger<A>, x: A): t.has(x) ↔ Mem(x, t.in_order()) {
         match found: t.at_least(x) {
             None => ⟨λ yes => impossible_ft(yes), λ there => match A.not_lt_of_le(A.le_refl(x), at_least_none(found, x, there)) {}⟩,
             Some(y) => {
@@ -438,7 +438,7 @@ namespace Eytzinger<A: Compare> {
         }
     }
 
-    theorem has_of(xs: List<A>, x: A): (of(xs)).has(x) = true ↔ Mem(x, xs) {
+    theorem has_of(xs: List<A>, x: A): (of(xs)).has(x) ↔ Mem(x, xs) {
         have there := has_iff(of(xs), x);
         rw(in_order_of(xs)) in there;
         ⟨λ yes => perm_mem(x, xs.sort(), xs, perm_sym(_, _, List::perm_sort(xs)), there.mp(yes)), λ here => there.mpr(perm_mem(x, xs, xs.sort(), List::perm_sort(xs), here))⟩

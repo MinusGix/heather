@@ -15,16 +15,16 @@ fn UfEdge::as_link(e: UfEdge<ℕ>) → Link<ℕ> { Link { cost: e.reason, a: e.a
 
 fn List::ways(f: List<Link<ℕ>>, n: ℕ) → BacktrackUnionFind<ℕ> {
     match f {
-        Nil => buf_new<ℕ>(n),
-        Cons(e, _) with (before) => buf_union(before, e.a, e.b, e.cost),
+        [] => buf_new<ℕ>(n),
+        [e, .._] with (before) => buf_union(before, e.a, e.b, e.cost),
     }
 }
 
 namespace Link {
-    theorem ways_right({ n: ℕ }, { f: List<Link<ℕ>> }): Within(f, FinSet::below(n)) → UfImage::Right(n, f.ways(n).current, map(f, Link::as_reason)) {
+    theorem ways_right({ n: ℕ }, { f: List<Link<ℕ>> }): Within(f, FinSet::below(n)) → UfImage::Right(n, f.ways(n).current, f.map(Link::as_reason)) {
         match f {
-            Nil => λ _ => buf_right_new(n),
-            Cons(e, t) with (ih) => λ within => {
+            [] => λ _ => buf_right_new(n),
+            [e, ..t] with (ih) => λ within => {
                 let ⟨in_a, in_b⟩ := within(e, Inl(Refl()));
                 buf_right_union(n, t.ways(n), ih(λ d m => within(d, Inr(m))), e.a, e.b, e.cost, by ground(FinSet::has_below(n, e.a), in_a), by ground(FinSet::has_below(n, e.b), in_b))
             },
@@ -71,7 +71,7 @@ theorem Weighted::way_iff({ n: ℕ }, g: Weighted<ℕ>, both: Weighted::Symmetri
 {
     have within: Link::Within(g.chosen(), FinSet::below(n)) := {
         rw(-nodes);
-        g.chosen_within()
+        g.chosen_within
     };
-    iff_trans(Link::way_iff(within, in_x, y), iff_sym(iff_trans(g.spanning_forest_spans(both).connects(x, y), Link::reaches_graph(g.chosen_within(), x, y))))
+    Link::way_iff(within, in_x, y).trans(g.spanning_forest_spans(both).connects(x, y).trans(Link::reaches_graph(g.chosen_within, x, y)).symm)
 }

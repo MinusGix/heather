@@ -1,11 +1,11 @@
 import self::cdcl;
 
-fn cd_boolean() → CDTheory<Bool, Bool> { CDTheory::mk<Bool, Bool>(|b: Bool, l: Nat| Some(b), |b: Bool| CDConsistent<Bool>) }
+fn cd_boolean() → CDTheory<Bool, Bool> { CDTheory::mk<Bool, Bool>(λ(b: Bool, l: ℕ) => Some(b), λ(b: Bool) => CDConsistent<Bool>) }
 
-fn cd_valuation(s: CDState<Bool, Bool>, i: Nat) → Bool { unwrap(s.now.values(i), false) }
+fn cd_valuation(s: CDState<Bool, Bool>, i: ℕ) → Bool { unwrap(s.now.values(i), false) }
 
 // The caller supplies the variable count. Validate even if it was too small.
-fn cd_validate_model(cs: List<List<Nat>>, r: CDResult<Bool, Bool>) → CDResult<Bool, Bool> {
+fn cd_validate_model(cs: List<List<ℕ>>, r: CDResult<Bool, Bool>) → CDResult<Bool, Bool> {
     match r {
         CDModel(s) => choose(all_true(cs, cd_valuation(s)), r, CDError<Bool, Bool>),
         CDContinue(_) => r,
@@ -15,29 +15,29 @@ fn cd_validate_model(cs: List<List<Nat>>, r: CDResult<Bool, Bool>) → CDResult<
     }
 }
 
-fn cd_search(cs: List<List<Nat>>, vars, fuel: Nat) → CDResult<Bool, Bool> { cd_validate_model(cs, cd_run(fuel, cd_start<Bool, Bool>(cs, false), cd_boolean(), tactic_count_from(0, vars))) }
+fn cd_search(cs: List<List<ℕ>>, vars, fuel: ℕ) → CDResult<Bool, Bool> { cd_validate_model(cs, cd_run(fuel, cd_start<Bool, Bool>(cs, false), cd_boolean(), tactic_count_from(0, vars))) }
 
 // Reverse the learned log into checker order. A theory entry cannot be
 // justified in this instance, so discard the whole certificate.
 fn cd_steps(log: List<CDEntry<Bool>>, steps: List<Step>) → List<Step> {
     match log generalizing (steps) {
-        Nil => steps,
-        Cons(e, t) with (ih) => match e {
-            CDTheoryEntry(_) => Nil,
-            CDAddition(id, c, hs) => ih(Cons(Step::mk(id, c, hs), steps)),
+        [] => steps,
+        [e, ..t] with (ih) => match e {
+            CDTheoryEntry(_) => [],
+            CDAddition(id, c, hs) => ih([Step::mk(id, c, hs), ..steps]),
         },
     }
 }
 
-fn cd_refutation(cs: List<List<Nat>>, vars, fuel: Nat) → List<Step> {
+fn cd_refutation(cs: List<List<ℕ>>, vars, fuel: ℕ) → List<Step> {
     match cd_search(cs, vars, fuel) {
-        CDUnsat(log) => cd_steps(log, Nil),
-        CDModel(_) => Nil,
-        CDContinue(_) => Nil,
-        CDLimit(_) => Nil,
-        CDError => Nil,
+        CDUnsat(log) => cd_steps(log, []),
+        CDModel(_) => [],
+        CDContinue(_) => [],
+        CDLimit(_) => [],
+        CDError => [],
     }
 }
 
 // Search is untrusted. A caller must supply the checker's acceptance.
-theorem cd_refuted(cs: List<List<Nat>>, steps: List<Step>, ok: check(formula_of(cs), steps) == true): (v: Nat → Bool) → all_true(cs, v) == false { refuted(cs, steps, ok) }
+theorem cd_refuted(cs: List<List<ℕ>>, steps: List<Step>, ok: check(formula_of(cs), steps)): (v: ℕ → Bool) → all_true(cs, v) = false { refuted(cs, steps, ok) }

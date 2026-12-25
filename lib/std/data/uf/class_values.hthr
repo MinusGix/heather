@@ -15,22 +15,22 @@ struct ClassValues<R, V> {
     classes: Equalities<R>,
     // The value of a class stands at its root. The others are left over.
     values: List<V>,
-    sized: len(values) = classes.size(),
+    sized: values.len() = classes.size(),
 }
 
 namespace ClassValues<R, V> {
     // Every number is alone and has its value from the list.
-    fn of(values: List<V>) → ClassValues<R, V> { ClassValues { classes: Equalities::new(len(values)), values: values, sized: Refl() } }
+    fn of(values: List<V>) → ClassValues<R, V> { ClassValues { classes: Equalities::new(values.len()), values: values, sized: Refl() } }
 
     fn size(s: ClassValues<R, V>) → ℕ { s.classes.size() }
 
-    fn get(s: ClassValues<R, V>, i: ℕ) → Option<V> { if i < s.size() { nth(s.values, s.classes.root(i)) } else { None } }
+    fn get(s: ClassValues<R, V>, i: ℕ) → Option<V> { if i < s.size() { s.values.get(s.classes.root(i)) } else { None } }
 
     // Another value for the whole class of `i`.
     fn set(s: ClassValues<R, V>, i: ℕ, v: V) → ClassValues<R, V> {
         ClassValues {
             classes: s.classes,
-            values: update(s.values, s.classes.root(i), λ _ => v),
+            values: s.values.update(s.classes.root(i), λ _ => v),
             sized: len_update(s.values, _, _).trans(s.sized),
         }
     }
@@ -71,7 +71,7 @@ namespace ClassValues<R, V> {
 }
 
 namespace ClassValues<R, V> {
-    theorem get_inside(s: ClassValues<R, V>, { i: ℕ }, inside: i < s.size()): s.get(i) = nth(s.values, s.classes.root(i)) { Condition::taken(inside) }
+    theorem get_inside(s: ClassValues<R, V>, { i: ℕ }, inside: i < s.size()): s.get(i) = s.values.get(s.classes.root(i)) { Condition::taken(inside) }
 
     theorem get_outside(s: ClassValues<R, V>, { i: ℕ }, outside: s.size() <= i): s.get(i) = None {
         have no: ¬(i < s.size()) := by omega;
@@ -79,7 +79,7 @@ namespace ClassValues<R, V> {
     }
 
     theorem get_some(s: ClassValues<R, V>, { i: ℕ }, inside: i < s.size()): ∃ v: V, s.get(i) = Some(v) {
-        have low: s.classes.root(i) < len(s.values) := {
+        have low: s.classes.root(i) < s.values.len() := {
             rw(s.sized);
             s.classes.root_below(inside)
         };
@@ -87,25 +87,25 @@ namespace ClassValues<R, V> {
     }
 
     // Equal numbers have one value.
-    theorem get_equal(s: ClassValues<R, V>, { i, j: ℕ }, same: s.classes.equal(i, j) = true): s.get(i) = s.get(j) {
+    theorem get_equal(s: ClassValues<R, V>, { i, j: ℕ }, same: s.classes.equal(i, j)): s.get(i) = s.get(j) {
         let ⟨in_i, in_j⟩ := s.classes.equal_inside(same);
         rw(s.get_inside(in_i), s.get_inside(in_j), (s.classes.equal_iff(in_i, in_j)).mp(same));
         Refl()
     }
 
-    theorem get_of(values: List<V>, i: ℕ): (of<R, V>(values)).get(i) = nth(values, i) {
-        if inside: i < len(values) {
-            (of<R, V>(values)).get_inside(inside).trans(cong(nth(values), _, _, uf_new_find(_, i, inside)))
+    theorem get_of(values: List<V>, i: ℕ): (of<R, V>(values)).get(i) = values.get(i) {
+        if inside: i < values.len() {
+            (of<R, V>(values)).get_inside(inside).trans(cong(values.get(), _, _, uf_new_find(_, i, inside)))
         } else {
-            have outside: len(values) <= i := by omega;
+            have outside: values.len() <= i := by omega;
             (of<R, V>(values)).get_outside(outside).trans(nth_past_end(values, i, outside).symm)
         }
     }
 
     // `set` changes one class,
-    theorem get_set_same(s: ClassValues<R, V>, { i, j: ℕ }, v: V, same: s.classes.equal(i, j) = true): s.set(i, v).get(j) = Some(v) {
+    theorem get_set_same(s: ClassValues<R, V>, { i, j: ℕ }, v: V, same: s.classes.equal(i, j)): s.set(i, v).get(j) = Some(v) {
         let ⟨in_i, in_j⟩ := s.classes.equal_inside(same);
-        have low: s.classes.root(i) < len(s.values) := {
+        have low: s.classes.root(i) < s.values.len() := {
             rw(s.sized);
             s.classes.root_below(in_i)
         };
@@ -124,7 +124,7 @@ namespace ClassValues<R, V> {
     }
 
     theorem get_push_old(s: ClassValues<R, V>, { i: ℕ }, v: V, inside: i < s.size()): s.push(v).get(i) = s.get(i) {
-        have low: s.classes.root(i) < len(s.values) := {
+        have low: s.classes.root(i) < s.values.len() := {
             rw(s.sized);
             s.classes.root_below(inside)
         };
@@ -133,7 +133,7 @@ namespace ClassValues<R, V> {
     }
 
     theorem get_push_new(s: ClassValues<R, V>, v: V): s.push(v).get(s.size()) = Some(v) {
-        rw(s.push(v).get_inside(le_refl(Succ(s.size()))), s.classes.push_alone(), -(s.sized));
+        rw(s.push(v).get_inside(le_refl(Succ(s.size()))), s.classes.push_alone, -(s.sized));
         list_nth_snoc_here(s.values, v)
     }
 
@@ -158,7 +158,7 @@ namespace ClassValues<R, V> {
                         rw(s.classes.size_add(a, b, reason));
                         in_i
                     };
-                    joined.get_inside(new_i).trans(cong(nth(s.values), _, _, s.classes.add_other(reason, in_a, in_b, in_i, one)))
+                    joined.get_inside(new_i).trans(cong(s.values.get(), _, _, s.classes.add_other(reason, in_a, in_b, in_i, one)))
                 } else {
                     have outside: t.size() <= i := {
                         rw(s.classes.size_add(a, b, reason));

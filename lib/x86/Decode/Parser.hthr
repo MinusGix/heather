@@ -31,7 +31,7 @@ namespace Parser {
             unmodelled => Parser::unmodelled,
             mayReject(d, rest) => Parser::mayReject(d, bind(rest, f)),
             reserved(d, rest) => Parser::reserved(d, bind(rest, f)),
-            next(k) => Parser::next(|b| bind(k(b), f))
+            next(k) => Parser::next(λ b => bind(k(b), f))
         }
     }
 
@@ -39,27 +39,27 @@ namespace Parser {
 
     fn byte → Parser<Byte> { Parser::next(Parser::ret) }
 
-    fn bytes(x: Nat) → Parser<List<Byte>> {
+    fn bytes(x: ℕ) → Parser<List<Byte>> {
         match x {
-            Zero => pure(Nil),
-            Succ(n) => {
+            0 => pure([]),
+            n + 1 => {
                 let b <- byte;
-                pure(Cons(b, (<- bytes(n))))
+                pure([b, ..(<- bytes(n))])
             }
         }
     }
 
-    fn unsigned(bits: Nat) → Parser<Bits(64)> { pure(Bits::ofBytes(64, (<- bytes(bits / 8)))) }
+    fn unsigned(bits: ℕ) → Parser<Bits(64)> { pure(Bits::ofBytes(64, (<- bytes(bits / 8)))) }
 
-    fn signed(bits: Nat) → Parser<Bits(64)> { pure(Bits::sext(64, Bits::ofBytes(bits, (<- bytes(bits / 8))))) }
+    fn signed(bits: ℕ) → Parser<Bits(64)> { pure(Bits::sext(64, Bits::ofBytes(bits, (<- bytes(bits / 8))))) }
 
     fn require(ok: Bool) → Parser<Unit> { if ok { pure(()) } else { Parser::invalid } }
 
     // Stop the parser when it asks for more than `left` bytes.
-    fn upTo<α>(p: Parser<α>, left: Nat) → Parser<α> {
+    fn upTo<α>(p: Parser<α>, left: ℕ) → Parser<α> {
         match (p, left) {
-            (next(_), Zero) => Parser::tooLong,
-            (next(k), Succ(left)) => Parser::next(|b| upTo(k(b), left)),
+            (next(_), 0) => Parser::tooLong,
+            (next(k), left + 1) => Parser::next(λ b => upTo(k(b), left)),
             (mayReject(d, rest), _) => Parser::mayReject(d, upTo(rest, left)),
             (reserved(d, rest), _) => Parser::reserved(d, upTo(rest, left)),
             (_, _) => p
@@ -83,8 +83,8 @@ namespace Parser {
             (invalid, _) => Parser::mayReject(d, lenient),
             (mayReject(other, rest), _) => Parser::mayReject(other, orLenient(d, rest, lenient)),
             (reserved(other, rest), _) => Parser::reserved(other, orLenient(d, rest, lenient)),
-            (next(k), _) => match accepting(lenient) {
-                next(j) => Parser::next(|b| orLenient(d, k(b), j(b))),
+            (next(k), _) => match lenient.accepting() {
+                next(j) => Parser::next(λ b => orLenient(d, k(b), j(b))),
                 invalid => Parser::next(k),
                 _ => Parser::unmodelled
             },
@@ -95,8 +95,8 @@ namespace Parser {
     // The result of a parser that takes exactly these bytes and meets no choice, or `none`.
     fn run<α>(x: Parser<α>, y: List<Byte>) → Option<α> {
         match (x, y) {
-            (ret(a), Nil) => Some(a),
-            (next(k), Cons(b, rest)) => run(k(b), rest),
+            (ret(a), []) => Some(a),
+            (next(k), [b, ..rest]) => run(k(b), rest),
             (_, _) => None
         }
     }

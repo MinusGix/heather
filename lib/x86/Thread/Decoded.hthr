@@ -27,6 +27,7 @@ import x86::Config::Config;
 import x86::Decode::Encodable;
 import x86::State::Mode;
 import x86::Thread::Placed;
+import x86::Init::Basic::{ List::map };
 
 namespace AsmLine {
     // What a processor from `v` reads in the bytes of the line.
@@ -34,37 +35,37 @@ namespace AsmLine {
 
     fn meant(l: AsmLine) → Option<Instr> { Some(l.instr) }
 
-    fn someBytes(l: AsmLine) → Bool { blt(0, size(l)) }
+    fn someBytes(l: AsmLine) → Bool { blt(0, l.size()) }
 }
 
 namespace Code {
     fn headOr<A>(a: A, xs: List<A>) → A {
         match xs {
-            Nil => a,
-            Cons(x, _) => x
+            [] => a,
+            [x, .._] => x
         }
     }
 
     fn others<A>(xs: List<A>) → List<A> {
         match xs {
-            Nil => Nil,
-            Cons(_, rest) => rest
+            [] => [],
+            [_, ..rest] => rest
         }
     }
 
     // Every processor reads the lines as they are meant. For a given program each part is `Refl`.
-    theorem decoded(lines: List<AsmLine>, some: List::map(AsmLine::someBytes, lines) == List::map(|_| true, lines), intel: (cpu: CpuModel, apx: Bool) → List::map(AsmLine::read(Vendor::intel, cpu, apx), lines) == List::map(AsmLine::meant, lines), amd: (cpu: CpuModel, apx: Bool) → List::map(AsmLine::read(Vendor::amd, cpu, apx), lines) == List::map(AsmLine::meant, lines)): AllRight(lines) {
-        match lines generalizing (some, intel, amd) {
-            Nil => (),
-            Cons(l, rest) => {
-                have here: (v: Vendor, cpu: CpuModel, apx: Bool) → AsmLine::read(v, cpu, apx, l) == Some(l.instr) = |v, cpu, apx| match v {
+    theorem decoded(lines: List<AsmLine>, some: List::map(AsmLine::someBytes, lines) = List::map(λ _ => true, lines), intel: (cpu: CpuModel, apx: Bool) → List::map(AsmLine::read(Vendor::intel, cpu, apx), lines) = List::map(AsmLine::meant, lines), amd: (cpu: CpuModel, apx: Bool) → List::map(AsmLine::read(Vendor::amd, cpu, apx), lines) = List::map(AsmLine::meant, lines)): AllRight(lines) {
+        match lines {
+            [] => (),
+            [l, ..rest] => {
+                have here: (v: Vendor, cpu: CpuModel, apx: Bool) → AsmLine::read(v, cpu, apx, l) = Some(l.instr) := λ v cpu apx => match v {
                     intel => map_eq(headOr(None), _, _, intel(cpu, apx)),
                     amd => map_eq(headOr(None), _, _, amd(cpu, apx))
                 };
-                have decodes: Decodes(l.bytes, l.instr) = |cpu, apx| match cpu {
+                have decodes: Decodes(l.bytes, l.instr) := λ cpu apx => match cpu {
                     CpuModel::mk(v, cpuid, result, lacksMsr, features, vmx) => here(v, CpuModel::mk(v, cpuid, result, lacksMsr, features, vmx), apx)
                 };
-                (AsmLine::Right::mk(le_of_leb(1, AsmLine::size(l), map_eq(headOr(false), _, _, some)), decodes), decoded(rest, map_eq(others, _, _, some), |cpu, apx| map_eq(others, _, _, intel(cpu, apx)), |cpu, apx| map_eq(others, _, _, amd(cpu, apx))))
+                (AsmLine::Right::mk(le_of_leb(1, l.size(), map_eq(headOr(false), _, _, some)), decodes), decoded(rest, map_eq(others, _, _, some), λ cpu apx => map_eq(others, _, _, intel(cpu, apx)), λ cpu apx => map_eq(others, _, _, amd(cpu, apx))))
             }
         }
     }

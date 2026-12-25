@@ -9,47 +9,47 @@ export import std::algebra::ring::naturals;
 
 fn List::sum<A, B: AddCommMonoid>(xs: List<A>, f: A → B) → B {
     match xs {
-        Nil => 0,
-        Cons(x, t) with (ih) => f(x) + ih
+        [] => 0,
+        [x, ..t] with (ih) => f(x) + ih
     }
 }
 
 namespace List<A, B: AddCommMonoid> {
     theorem sum_append(xs, ys: List<A>, f: A → B): (xs ++ ys).sum(f) ≈ xs.sum(f) + ys.sum(f) {
         match xs {
-            Nil => B.symm(B.zero_add(_)),
-            Cons(x, t) with (ih) => calc {
+            [] => B.symm(B.zero_add(_)),
+            [x, ..t] with (ih) => calc {
                 f(x) + (t ++ ys).sum(f) ≈ f(x) + (t.sum(f) + ys.sum(f)) := B.add_congr(B.refl(_), ih),
                 ≈ (f(x) + t.sum(f)) + ys.sum(f) := B.symm(B.add_assoc(_, _, _)),
             }
         }
     }
 
-    theorem sum_map<C>(xs: List<C>, g: C → A, f: A → B): map(xs, g).sum(f) ≈ ∑ x ∈ xs, f(g(x)) {
+    theorem sum_map<C>(xs: List<C>, g: C → A, f: A → B): xs.map(g).sum(f) ≈ ∑ x ∈ xs, f(g(x)) {
         match xs {
-            Nil => B.refl(0),
-            Cons(x, _) with (ih) => B.add_congr(B.refl(f(g(x))), ih)
+            [] => B.refl(0),
+            [x, .._] with (ih) => B.add_congr(B.refl(f(g(x))), ih)
         }
     }
 
     theorem sum_congr(xs: List<A>, { f, g: A → B }): (∀ x ∈ xs, f(x) ≈ g(x)) → xs.sum(f) ≈ xs.sum(g) {
         match xs {
-            Nil => λ h => B.refl(0),
-            Cons(x, t) with (ih) => λ h => B.add_congr(h(x, Inl(Refl())), ih(λ y m => h(y, Inr(m))))
+            [] => λ h => B.refl(0),
+            [x, ..t] with (ih) => λ h => B.add_congr(h(x, Inl(Refl())), ih(λ y m => h(y, Inr(m))))
         }
     }
 
     theorem sum_add(xs: List<A>, f, g: A → B): ∑ x ∈ xs, f(x) + g(x) ≈ xs.sum(f) + xs.sum(g) {
         match xs {
-            Nil => B.symm(B.zero_add(0)),
-            Cons(x, t) with (ih) => B.trans(B.add_congr(B.refl(_), ih), B.add_add_comm(f(x), g(x), t.sum(f), t.sum(g)))
+            [] => B.symm(B.zero_add(0)),
+            [x, ..t] with (ih) => B.trans(B.add_congr(B.refl(_), ih), B.add_add_comm(f(x), g(x), t.sum(f), t.sum(g)))
         }
     }
 
     theorem sum_zero(xs: List<A>, { f: A → B }): (∀ x ∈ xs, f(x) ≈ 0) → xs.sum(f) ≈ 0 {
         match xs {
-            Nil => λ h => B.refl(0),
-            Cons(x, t) with (ih) => λ h => B.trans(B.add_congr(h(x, Inl(Refl())), ih(λ y m => h(y, Inr(m)))), B.zero_add(0))
+            [] => λ h => B.refl(0),
+            [x, ..t] with (ih) => λ h => B.trans(B.add_congr(h(x, Inl(Refl())), ih(λ y m => h(y, Inr(m)))), B.zero_add(0))
         }
     }
 }
@@ -57,16 +57,16 @@ namespace List<A, B: AddCommMonoid> {
 // A sum of sums, in the other order.
 theorem List::sum_swap<A, C, B: AddCommMonoid>(xs: List<A>, ys: List<C>, f: A → C → B): ∑ x ∈ xs, ∑ y ∈ ys, f(x, y) ≈ ∑ y ∈ ys, ∑ x ∈ xs, f(x, y) {
     match xs {
-        Nil => B.symm(List::sum_zero(ys, λ y _ => B.refl(0))),
-        Cons(x, t) with (ih) => B.trans(B.add_congr(B.refl(ys.sum(f(x))), ih), B.symm(List::sum_add(ys, f(x), λ y => ∑ x ∈ t, f(x, y))))
+        [] => B.symm(List::sum_zero(ys, λ y _ => B.refl(0))),
+        [x, ..t] with (ih) => B.trans(B.add_congr(B.refl(ys.sum(f(x))), ih), B.symm(List::sum_add(ys, f(x), λ y => ∑ x ∈ t, f(x, y))))
     }
 }
 
 // Changing one item takes its part out of the sum and puts the new one in.
-theorem List::sum_update<A, B: AddCommMonoid>(xs: List<A>, f: A → B, i: ℕ, g: A → A, { x: A }, h: nth(xs, i) = Some(x)): update(xs, i, g).sum(f) + f(x) ≈ xs.sum(f) + f(g(x)) {
+theorem List::sum_update<A, B: AddCommMonoid>(xs: List<A>, f: A → B, i: ℕ, g: A → A, { x: A }, h: xs.get(i) = Some(x)): xs.update(i, g).sum(f) + f(x) ≈ xs.sum(f) + f(g(x)) {
     match xs generalizing (i, h) {
-        Nil => Option::none_ne_some(_, h, _),
-        Cons(a, t) with (ih) => match i {
+        [] => Option::none_ne_some(_, h, _),
+        [a, ..t] with (ih) => match i {
             0 => {
                 have same: a = x := Option::some_inj(_, _, h);
                 rw(same);
@@ -74,7 +74,7 @@ theorem List::sum_update<A, B: AddCommMonoid>(xs: List<A>, f: A → B, i: ℕ, g
                 swapped
             },
             j + 1 => calc {
-                (f(a) + update(t, j, g).sum(f)) + f(x) ≈ f(a) + (update(t, j, g).sum(f) + f(x)) := by abel,
+                (f(a) + t.update(j, g).sum(f)) + f(x) ≈ f(a) + (t.update(j, g).sum(f) + f(x)) := by abel,
                 _ ≈ f(a) + (t.sum(f) + f(g(x))) := B.add_congr(B.refl(_), ih(j, h)),
                 _ ≈ (f(a) + t.sum(f)) + f(g(x)) := by abel,
             },
@@ -86,8 +86,8 @@ theorem List::sum_update<A, B: AddCommMonoid>(xs: List<A>, f: A → B, i: ℕ, g
 namespace List<A> {
     theorem sum_le(xs: List<A>, f, g: A → ℕ): (∀ a ∈ xs, f(a) <= g(a)) → xs.sum(f) <= xs.sum(g) {
         match xs {
-            Nil => λ _ => by omega,
-            Cons(x, t) with (ih) => λ h => {
+            [] => λ _ => by omega,
+            [x, ..t] with (ih) => λ h => {
                 have first: f(x) <= g(x) := h(x, Inl(Refl()));
                 have rest: t.sum(f) <= t.sum(g) := ih(λ a m => h(a, Inr(m)));
                 have both: f(x) + t.sum(f) <= g(x) + t.sum(g) := by omega;
@@ -98,8 +98,8 @@ namespace List<A> {
 
     theorem sum_lt(xs: List<A>, f, g: A → ℕ, a: A, less: f(a) < g(a)): (∀ a ∈ xs, f(a) <= g(a)) → a ∈ xs → xs.sum(f) < xs.sum(g) {
         match xs {
-            Nil => λ _ none => match none {},
-            Cons(x, t) with (ih) => λ h m => {
+            [] => λ _ none => match none {},
+            [x, ..t] with (ih) => λ h m => {
                 have first: f(x) <= g(x) := h(x, Inl(Refl()));
                 have rest: t.sum(f) <= t.sum(g) := sum_le(t, f, g, λ a m => h(a, Inr(m)));
                 have more: f(x) < g(x) ∨ t.sum(f) < t.sum(g) := match m {
@@ -115,17 +115,17 @@ namespace List<A> {
         }
     }
 
-    theorem sum_const(xs: List<A>, n: ℕ): ∑ _ ∈ xs, n = len(xs) * n {
+    theorem sum_const(xs: List<A>, n: ℕ): ∑ _ ∈ xs, n = xs.len() * n {
         match xs {
-            Nil => {
+            [] => {
                 have zero: 0 = 0 * n := by ring;
                 zero
             },
-            Cons(_, t) with (ih) => {
+            [_, ..t] with (ih) => {
                 have step: (∀ k: ℕ, n + k * n = Succ(k) * n) := λ k => by ring;
-                have both: n + ∑ _ ∈ t, n = Succ(len(t)) * n := {
+                have both: n + ∑ _ ∈ t, n = Succ(t.len()) * n := {
                     rw(ih);
-                    step(len(t))
+                    step(t.len())
                 };
                 both
             }

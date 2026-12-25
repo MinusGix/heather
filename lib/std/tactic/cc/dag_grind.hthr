@@ -2,28 +2,28 @@ import self::incremental_grind;
 
 // Proofs are stored in the direction in which they were derived. Demand
 // and use counts are symmetric. Reflexive pairs never need a line.
-fn DagTable<A> → Sort { Nat → Nat → Option<A> }
+fn DagTable<A> → Sort { ℕ → ℕ → Option<A> }
 
-fn dag_empty<A>(a, b: Nat) → Option<A> { None }
+fn dag_empty<A>(a, b: ℕ) → Option<A> { None }
 
-fn dag_put<A>(t: DagTable<A>, a, b: Nat, value: A, i, j: Nat) → Option<A> {
+fn dag_put<A>(t: DagTable<A>, a, b: ℕ, value: A, i, j: ℕ) → Option<A> {
     match both(same(a, i), same(b, j)) {
         true => Some(value),
         false => t(i, j)
     }
 }
 
-fn dag_known<A>(t: DagTable<A>, a, b: Nat) → Bool { either(same(a, b), either(Option::is_some(t(a, b)), Option::is_some(t(b, a)))) }
+fn dag_known<A>(t: DagTable<A>, a, b: ℕ) → Bool { either(same(a, b), either(t(a, b).is_some(), t(b, a).is_some())) }
 
 inductive DagRule {
-    DagGiven(index: Nat),
-    DagTrans(mid: Nat),
+    DagGiven(index: ℕ),
+    DagTrans(mid: ℕ),
     DagApp
 }
 
 struct DagLine {
-    a: Nat,
-    b: Nat,
+    a: ℕ,
+    b: ℕ,
     rule: DagRule
 }
 
@@ -32,14 +32,14 @@ struct DagBuild {
     seen: DagTable<Bool>
 }
 
-fn dag_add(d: DagBuild, a, b: Nat, rule: DagRule) → DagBuild {
+fn dag_add(d: DagBuild, a, b: ℕ, rule: DagRule) → DagBuild {
     match dag_known(d.seen, a, b) {
         true => d,
-        false => DagBuild::mk(Cons(DagLine::mk(a, b, rule), d.rev), dag_put(d.seen, a, b, true)),
+        false => DagBuild::mk([DagLine::mk(a, b, rule), ..d.rev], dag_put(d.seen, a, b, true)),
     }
 }
 
-fn dag_apps(g: CCGraph, a, b: Nat) → Option<Pair<HGNode, HGNode>> {
+fn dag_apps(g: CCGraph, a, b: ℕ) → Option<HGNode × HGNode> {
     match node_at(g, a) {
         None => None,
         Some(x) => match node_at(g, b) {
@@ -51,7 +51,7 @@ fn dag_apps(g: CCGraph, a, b: Nat) → Option<Pair<HGNode, HGNode>> {
 
 // Visit child pairs before emitting an application. The right child inherits
 // the memo table built for the left, including any reverse-oriented proofs.
-fn dag_edge(g: CCGraph, d: DagBuild, e: ProofEdge, visit: DagBuild → Nat → Nat → Option<DagBuild>) → Option<DagBuild> {
+fn dag_edge(g: CCGraph, d: DagBuild, e: ProofEdge, visit: DagBuild → ℕ → ℕ → Option<DagBuild>) → Option<DagBuild> {
     match dag_known(d.seen, e.u, e.v) {
         true => Some(d),
         false => match same(e.kind, 1) {
@@ -73,24 +73,24 @@ fn dag_edge(g: CCGraph, d: DagBuild, e: ProofEdge, visit: DagBuild → Nat → N
     }
 }
 
-fn dag_walk(ss: List<UfStep<ProofEdge>>, g: CCGraph, src: Nat, d: DagBuild, visit: DagBuild → Nat → Nat → Option<DagBuild>) → Option<DagBuild> {
+fn dag_walk(ss: List<UfStep<ProofEdge>>, g: CCGraph, src: ℕ, d: DagBuild, visit: DagBuild → ℕ → ℕ → Option<DagBuild>) → Option<DagBuild> {
     match ss generalizing (d) {
-        Nil => Some(d),
-        Cons(st, rest) with (ih) => match dag_edge(g, d, st.edge.reason, visit) {
+        [] => Some(d),
+        [st, ..rest] with (ih) => match dag_edge(g, d, st.edge.reason, visit) {
             None => None,
             Some(next) => {
-                let mid = choose(st.forward, st.edge.a, st.edge.b);
-                let dst = choose(st.forward, st.edge.b, st.edge.a);
+                let mid := choose(st.forward, st.edge.a, st.edge.b);
+                let dst := choose(st.forward, st.edge.b, st.edge.a);
                 ih(dag_add(next, src, dst, DagTrans(mid)))
             },
         },
     }
 }
 
-fn dag_build(depth: Nat, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, d: DagBuild, a, b: Nat) → Option<DagBuild> {
+fn dag_build(depth: ℕ, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, d: DagBuild, a, b: ℕ) → Option<DagBuild> {
     match depth generalizing (d, a, b) {
-        Zero => choose(dag_known(d.seen, a, b), Some(d), None),
-        Succ(k) with (ih) => match dag_known(d.seen, a, b) {
+        0 => choose(dag_known(d.seen, a, b), Some(d), None),
+        k + 1 with (ih) => match dag_known(d.seen, a, b) {
             true => Some(d),
             false => match buf_explain(f, a, b) {
                 None => None,
@@ -100,8 +100,8 @@ fn dag_build(depth: Nat, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, d: DagBui
     }
 }
 
-fn dag_from_path(g: CCGraph, f: BacktrackUnionFind<ProofEdge>, a, b: Nat) → Option<List<DagLine>> {
-    match dag_build(Succ(len(g.nodes)), g, f, DagBuild::mk(Nil, dag_empty<Bool>), a, b) {
+fn dag_from_path(g: CCGraph, f: BacktrackUnionFind<ProofEdge>, a, b: ℕ) → Option<List<DagLine>> {
+    match dag_build(Succ(g.nodes.len()), g, f, DagBuild::mk([], dag_empty<Bool>), a, b) {
         None => None,
         Some(d) => Some(hg_rev(d.rev)),
     }
@@ -109,23 +109,23 @@ fn dag_from_path(g: CCGraph, f: BacktrackUnionFind<ProofEdge>, a, b: Nat) → Op
 
 // Rebuild the closure on a subset of premises, keeping original proof
 // indices even when a trial skips a premise. Every trial starts at seed.
-fn dag_support(ps: List<DagLine>) → List<Nat> {
+fn dag_support(ps: List<DagLine>) → List<ℕ> {
     match ps {
-        Nil => Nil,
-        Cons(p, t) with (ih) => match p.rule {
-            DagGiven(i) => Cons(i, ih),
+        [] => [],
+        [p, ..t] with (ih) => match p.rule {
+            DagGiven(i) => [i, ..ih],
             DagTrans(_) => ih,
             DagApp => ih,
         },
     }
 }
 
-fn dag_trial(ids: List<Nat>, skip: Nat, g: CCGraph, u: IncrementalCC<ProofEdge>) → Option<IncrementalCC<ProofEdge>> {
+fn dag_trial(ids: List<ℕ>, skip: ℕ, g: CCGraph, u: IncrementalCC<ProofEdge>) → Option<IncrementalCC<ProofEdge>> {
     match ids generalizing (u) {
-        Nil => Some(cc_close(u, inc_cong)),
-        Cons(i, t) with (ih) => match same(i, skip) {
+        [] => Some(cc_close(u, inc_cong)),
+        [i, ..t] with (ih) => match same(i, skip) {
             true => ih(u),
-            false => match nth(g.eqs, i) {
+            false => match g.eqs.get(i) {
                 None => None,
                 Some(e) => match inc_given(u, e, i) {
                     None => None,
@@ -142,10 +142,10 @@ inductive DagPass {
     DagSmaller(lines: List<DagLine>)
 }
 
-fn dag_try(ids, all: List<Nat>, seed: IncrementalCC<ProofEdge>, g: CCGraph, a, b: Nat) → DagPass {
+fn dag_try(ids, all: List<ℕ>, seed: IncrementalCC<ProofEdge>, g: CCGraph, a, b: ℕ) → DagPass {
     match ids {
-        Nil => DagMinimal,
-        Cons(i, t) with (ih) => match dag_trial(all, i, g, seed) {
+        [] => DagMinimal,
+        [i, ..t] with (ih) => match dag_trial(all, i, g, seed) {
             None => DagBad,
             Some(u) => match uf_connected(u.forest.current.forest, a, b) {
                 false => ih,
@@ -158,15 +158,15 @@ fn dag_try(ids, all: List<Nat>, seed: IncrementalCC<ProofEdge>, g: CCGraph, a, b
     }
 }
 
-fn dag_shrink(fuel: Nat, seed: IncrementalCC<ProofEdge>, g: CCGraph, ps: List<DagLine>, a, b: Nat) → Option<List<DagLine>> {
+fn dag_shrink(fuel: ℕ, seed: IncrementalCC<ProofEdge>, g: CCGraph, ps: List<DagLine>, a, b: ℕ) → Option<List<DagLine>> {
     match fuel generalizing (ps) {
-        Zero => None,
-        Succ(k) with (ih) => {
-            let ids = dag_support(ps);
+        0 => None,
+        k + 1 with (ih) => {
+            let ids := dag_support(ps);
             match dag_try(ids, ids, seed, g, a, b) {
                 DagBad => None,
                 DagMinimal => Some(ps),
-                DagSmaller(qs) => match leb(Succ(len(dag_support(qs))), len(ids)) {
+                DagSmaller(qs) => match leb(Succ(dag_support(qs).len()), ids.len()) {
                     true => ih(qs),
                     false => None,
                 },
@@ -176,11 +176,11 @@ fn dag_shrink(fuel: Nat, seed: IncrementalCC<ProofEdge>, g: CCGraph, ps: List<Da
 }
 
 // Mark a pair for binding on its second use, even if that use is reversed.
-fn dag_use(t: DagTable<Bool>, a, b: Nat) → DagTable<Bool> {
+fn dag_use(t: DagTable<Bool>, a, b: ℕ) → DagTable<Bool> {
     match same(a, b) {
         true => t,
         false => {
-            let again = Option::is_some(t(a, b));
+            let again := t(a, b).is_some();
             dag_put(dag_put(t, a, b, again), b, a, again)
         },
     }
@@ -188,8 +188,8 @@ fn dag_use(t: DagTable<Bool>, a, b: Nat) → DagTable<Bool> {
 
 fn dag_uses(ps: List<DagLine>, g: CCGraph) → DagTable<Bool> {
     match ps {
-        Nil => dag_empty<Bool>,
-        Cons(p, t) with (ih) => match p.rule {
+        [] => dag_empty<Bool>,
+        [p, ..t] with (ih) => match p.rule {
             DagGiven(_) => ih,
             DagTrans(m) => dag_use(dag_use(ih, p.a, m), m, p.b),
             DagApp => match dag_apps(g, p.a, p.b) {
@@ -200,9 +200,9 @@ fn dag_uses(ps: List<DagLine>, g: CCGraph) → DagTable<Bool> {
     }
 }
 
-fn dag_endpoints(g: CCGraph, a, b: Nat) → Bool { both(Option::is_some(node_at(g, a)), Option::is_some(node_at(g, b))) }
+fn dag_endpoints(g: CCGraph, a, b: ℕ) → Bool { both(node_at(g, a).is_some(), node_at(g, b).is_some()) }
 
-fn dag_read(r: HGRefs, g: CCGraph, t: DagTable<HGExpr>, a, b: Nat) → Option<HGExpr> {
+fn dag_read(r: HGRefs, g: CCGraph, t: DagTable<HGExpr>, a, b: ℕ) → Option<HGExpr> {
     match dag_endpoints(g, a, b) {
         false => None,
         true => match same(a, b) {
@@ -218,7 +218,7 @@ fn dag_read(r: HGRefs, g: CCGraph, t: DagTable<HGExpr>, a, b: Nat) → Option<HG
     }
 }
 
-fn dag_premise(g: CCGraph, t: DagTable<HGExpr>, a, b: Nat) → Bool { both(dag_endpoints(g, a, b), dag_known(t, a, b)) }
+fn dag_premise(g: CCGraph, t: DagTable<HGExpr>, a, b: ℕ) → Bool { both(dag_endpoints(g, a, b), dag_known(t, a, b)) }
 
 // Check the serialized line independently of forest labels. In particular,
 // a defeq shortcut in replay_cong cannot mask a missing child premise.
@@ -226,7 +226,7 @@ fn dag_line(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, t: DagTa
     match both(dag_endpoints(g, p.a, p.b), neg(dag_known(t, p.a, p.b))) {
         false => None,
         true => match p.rule {
-            DagGiven(i) => match nth(g.eqs, i) {
+            DagGiven(i) => match g.eqs.get(i) {
                 None => None,
                 Some(e) => match both(same(e.lhs, p.a), same(e.rhs, p.b)) {
                     false => None,
@@ -264,10 +264,10 @@ fn dag_shared(uses: DagTable<Bool>, p: DagLine) → Bool {
 
 // Infer the equality from the derived proof. The host represents the
 // binder by a fresh local handle and abstracts it while unwinding replay.
-fn dag_replay(ps: List<DagLine>, h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, uses: DagTable<Bool>, t: DagTable<HGExpr>, a, b: Nat) → Option<HGExpr> {
+fn dag_replay(ps: List<DagLine>, h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, uses: DagTable<Bool>, t: DagTable<HGExpr>, a, b: ℕ) → Option<HGExpr> {
     match ps generalizing (r, t) {
-        Nil => dag_read(r, g, t, a, b),
-        Cons(p, rest) with (ih) => match dag_line(h, r, s, g, t, p) {
+        [] => dag_read(r, g, t, a, b),
+        [p, ..rest] with (ih) => match dag_line(h, r, s, g, t, p) {
             None => None,
             Some(pf) => match dag_shared(uses, p) {
                 false => ih(r, dag_put(t, p.a, p.b, pf)),
@@ -286,12 +286,12 @@ fn dag_replay(ps: List<DagLine>, h: ReplayHost, r: HGRefs, s: List<EngineSNode>,
     }
 }
 
-fn dag_prove(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, a, b: Nat) → Option<HGExpr> {
+fn dag_prove(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, a, b: ℕ) → Option<HGExpr> {
     match dag_from_path(g, f, a, b) {
         None => None,
         Some(ps) => match inc_nodes(g.nodes, cc_new<ProofEdge>(0)) {
             None => None,
-            Some(seed) => match dag_shrink(Succ(len(dag_support(ps))), seed, g, ps, a, b) {
+            Some(seed) => match dag_shrink(Succ(dag_support(ps).len()), seed, g, ps, a, b) {
                 None => None,
                 Some(qs) => dag_replay(qs, h, r, s, g, dag_uses(qs, g), dag_empty<HGExpr>, a, b),
             },
@@ -299,22 +299,22 @@ fn dag_prove(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, f: Back
     }
 }
 
-fn dag_cc(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, goal: HGExpr, a, b: Nat) → Option<HGExpr> {
+fn dag_cc(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, goal: HGExpr, a, b: ℕ) → Option<HGExpr> {
     match incremental(g) {
         None => None,
         Some(u) => inc_goal_with(r, g, u.forest, goal, a, b, dag_prove(h, r, s, g, u.forest)),
     }
 }
 
-theorem dag_reverse_known(): dag_known(dag_put(dag_empty<Bool>, 0, 1, true), 1, 0) == true = Refl();
+theorem dag_reverse_known(): dag_known(dag_put(dag_empty<Bool>, 0, 1, true), 1, 0) { Refl() }
 
-theorem dag_reverse_shared(): dag_use(dag_use(dag_empty<Bool>, 0, 1), 1, 0)(0, 1) == Some(true) = Refl();
+theorem dag_reverse_shared(): dag_use(dag_use(dag_empty<Bool>, 0, 1), 1, 0)(0, 1) = Some(true) { Refl() }
 
-theorem dag_missing_endpoint(r: HGRefs): dag_read(r, CCGraph::mk(Nil, Nil, Nil, Nil, Nil, Nil, Nil), dag_empty<HGExpr>, 0, 0) == None<HGExpr> = Refl();
+theorem dag_missing_endpoint(r: HGRefs): dag_read(r, CCGraph::mk([], [], [], [], [], [], []), dag_empty<HGExpr>, 0, 0) = None<HGExpr> { Refl() }
 
 // The premise has a fixed orientation. Only the read step may reverse it.
-fn dag_example_graph(x, y: HGNode) → CCGraph { CCGraph::mk([x, y], Nil, [HGEq::mk(0, 1, Some(2))], Nil, Nil, Nil, Nil) }
+fn dag_example_graph(x, y: HGNode) → CCGraph { CCGraph::mk([x, y], [], [HGEq::mk(0, 1, Some(2))], [], [], [], []) }
 
-theorem dag_reject_wrong_given(h: ReplayHost, r: HGRefs, x, y: HGNode): dag_line(h, r, Nil, dag_example_graph(x, y), dag_empty<HGExpr>, DagLine::mk(1, 0, DagGiven(0))) == None<HGExpr> = Refl();
+theorem dag_reject_wrong_given(h: ReplayHost, r: HGRefs, x, y: HGNode): dag_line(h, r, [], dag_example_graph(x, y), dag_empty<HGExpr>, DagLine::mk(1, 0, DagGiven(0))) = None<HGExpr> { Refl() }
 
-theorem dag_reverse_replay(h: ReplayHost, r: HGRefs, x, y: HGNode): dag_replay([DagLine::mk(0, 1, DagGiven(0))], h, r, Nil, dag_example_graph(x, y), dag_empty<Bool>, dag_empty<HGExpr>, 1, 0) == Some(mk_hg_sym(r, HandleRef(2))) = Refl();
+theorem dag_reverse_replay(h: ReplayHost, r: HGRefs, x, y: HGNode): dag_replay([DagLine::mk(0, 1, DagGiven(0))], h, r, [], dag_example_graph(x, y), dag_empty<Bool>, dag_empty<HGExpr>, 1, 0) = Some(mk_hg_sym(r, HandleRef(2))) { Refl() }

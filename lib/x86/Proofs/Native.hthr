@@ -11,98 +11,98 @@ import x86::Std::Fin;
 import x86::Std::Nat;
 
 namespace Native {
-    theorem unique(n, d, q, r: Nat, parts: mul(q, d) + r == n, bound: r < d): mod(n, d) == r { div_mod_unique(n, d, q, r, parts, bound).right }
+    theorem unique(n, d, q, r: ℕ, parts: mul(q, d) + r = n, bound: r < d): mod(n, d) = r { div_mod_unique(n, d, q, r, parts, bound).right }
 
-    theorem mod_add_div(m, k: Nat): m % k + k * (m / k) == m { by ground(div_mul_add_mod(m, k), mul_comm(k, m / k)) }
+    theorem mod_add_div(m, k: ℕ): m % k + k * (m / k) = m { by ground(div_mul_add_mod(m, k), mul_comm(k, m / k)) }
 
-    theorem add_mul_mod_self_left(a, b, c: Nat): (a + b * c) % b == a % b {
+    theorem add_mul_mod_self_left(a, b, c: ℕ): (a + b * c) % b = a % b {
         match b {
-            Zero => by ground(plus_zero_right(a), mul_left_zero(c)),
-            Succ(k) => unique(a + Succ(k) * c, Succ(k), a / Succ(k) + c, a % Succ(k), by ground(mod_add_div(a, Succ(k)), mul_comm(a / Succ(k) + c, Succ(k)), mul_add_distr(Succ(k), a / Succ(k), c)), std::num::nat::mod_lt(a, Succ(k), by ground()))
+            0 => by ground(plus_zero_right(a), mul_left_zero(c)),
+            k + 1 => unique(a + Succ(k) * c, Succ(k), a / Succ(k) + c, a % Succ(k), by ground(mod_add_div(a, Succ(k)), mul_comm(a / Succ(k) + c, Succ(k)), mul_add_distr(Succ(k), a / Succ(k), c)), std::num::nat::mod_lt(a, Succ(k), by ground()))
         }
     }
 
-    theorem add_assoc(a, b, c: Nat): a + b + c == a + (b + c) { by ground() }
+    theorem add_assoc(a, b, c: ℕ): a + b + c = a + (b + c) { by ground() }
 
-    theorem zero_div(k: Nat): 0 / k == 0 {
+    theorem zero_div(k: ℕ): 0 / k = 0 {
         match k {
-            Zero => Refl(),
-            Succ(q) => div_of_lt(0, Succ(q), by ground())
+            0 => Refl(),
+            q + 1 => div_of_lt(0, Succ(q), by ground())
         }
     }
 
-    theorem mul_one(b: Nat): b * 1 == b { by ground(mul_comm(b, 1), mul_left_one(b)) }
+    theorem mul_one(b: ℕ): b * 1 = b { by ground(mul_comm(b, 1), mul_left_one(b)) }
 
-    theorem add_mod_right(a, b: Nat): (a + b) % b == a % b { J(|x: Nat, e: b * 1 == x| (a + x) % b == a % b, add_mul_mod_self_left(a, b, 1), Native::mul_one(b)) }
+    theorem add_mod_right(a, b: ℕ): (a + b) % b = a % b { J(λ(x: ℕ, e: b * 1 = x) => (a + x) % b = a % b, add_mul_mod_self_left(a, b, 1), Native::mul_one(b)) }
 
-    theorem div_div_eq_div_mul(m, n, k: Nat): m / n / k == m / (n * k) {
+    theorem div_div_eq_div_mul(m, n, k: ℕ): m / n / k = m / (n * k) {
         match n {
-            Zero => by ground(div_zero(m), zero_div(k), mul_left_zero(k)),
-            Succ(p) => match k {
-                Zero => by ground(mul_zero(Succ(p)), div_zero(m), div_zero(m / Succ(p))),
-                Succ(q) => by ground(div_mul_parts(m, Succ(p), Succ(q), by ground(), by ground()).left)
+            0 => by ground(div_zero(m), zero_div(k), mul_left_zero(k)),
+            p + 1 => match k {
+                0 => by ground(mul_zero(Succ(p)), div_zero(m), div_zero(m / Succ(p))),
+                q + 1 => by ground(div_mul_parts(m, Succ(p), Succ(q), by ground(), by ground()).left)
             }
         }
     }
 
-    theorem div_eq_of_lt({ a, b: Nat }, h: Lt(a, b)): a / b == 0 { div_of_lt(a, b, h) }
+    theorem div_eq_of_lt({ a, b: ℕ }, h: Lt(a, b)): a / b = 0 { div_of_lt(a, b, h) }
 
-    theorem div_le_self(n, k: Nat): Le(n / k, n) { div_le(n, k) }
+    theorem div_le_self(n, k: ℕ): Le(n / k, n) { div_le(n, k) }
 
-    theorem min_eq_left({ a, b: Nat }, h: Le(a, b)): min(a, b) == a { min_eq_l(a, b, h) }
+    theorem min_eq_left({ a, b: ℕ }, h: Le(a, b)): min(a, b) = a { min_eq_l(a, b, h) }
 
-    theorem min_eq_right({ a, b: Nat }, h: Le(b, a)): min(a, b) == b { min_eq_r(a, b, h) }
+    theorem min_eq_right({ a, b: ℕ }, h: Le(b, a)): min(a, b) = b { min_eq_r(a, b, h) }
 
-    theorem mod_eq_of_lt({ a, b: Nat }, h: Lt(a, b)): a % b == a { mod_of_lt(a, b, h) }
+    theorem mod_eq_of_lt({ a, b: ℕ }, h: Lt(a, b)): a % b = a { mod_of_lt(a, b, h) }
 
-    theorem mod_lt(a: Nat, { b: Nat }, h: Lt(0, b)): Lt(a % b, b) { std::num::nat::mod_lt(a, b, h) }
+    theorem mod_lt(a: ℕ, { b: ℕ }, h: Lt(0, b)): Lt(a % b, b) { std::num::nat::mod_lt(a, b, h) }
 
-    theorem one_le_pow(n, m: Nat, h: Lt(0, m)): Le(1, pow(m, n)) { std::num::nat::one_le_pow(m, n, h) }
+    theorem one_le_pow(n, m: ℕ, h: Lt(0, m)): Le(1, pow(m, n)) { std::num::nat::one_le_pow(m, n, h) }
 
-    theorem pow_le_pow_right({ n, m, k: Nat }, h: Lt(0, n), le: Le(m, k)): Le(pow(n, m), pow(n, k)) { pow_le_pow_r(n, m, k, h, le) }
+    theorem pow_le_pow_right({ n, m, k: ℕ }, h: Lt(0, n), le: Le(m, k)): Le(pow(n, m), pow(n, k)) { pow_le_pow_r(n, m, k, h, le) }
 
-    theorem zero_mod(b: Nat): 0 % b == 0 {
+    theorem zero_mod(b: ℕ): 0 % b = 0 {
         match b {
-            Zero => Refl(),
-            Succ(k) => mod_of_lt(0, Succ(k), by ground())
+            0 => Refl(),
+            k + 1 => mod_of_lt(0, Succ(k), by ground())
         }
     }
 
-    theorem and_false(b: Bool): (b && false) == false { by ground() }
+    theorem and_false(b: Bool): (b && false) = false { by ground() }
 
-    theorem append_nil<A>(xs: List<A>): append(xs, Nil) == xs { std::data::list::list::append_nil(xs) }
+    theorem append_nil<A>(xs: List<A>): xs ++ [] = xs { std::data::list::list::append_nil(xs) }
 
-    theorem append_assoc<A>(xs, ys, zs: List<A>): append(append(xs, ys), zs) == append(xs, append(ys, zs)) { std::data::list::list::append_assoc(xs, ys, zs) }
+    theorem append_assoc<A>(xs, ys, zs: List<A>): (xs ++ ys) ++ zs = xs ++ ys ++ zs { std::data::list::list::append_assoc(xs, ys, zs) }
 
-    theorem leb_iff(a, b: Nat): Pair<ble(a, b) == true → Le(a, b), Le(a, b) → ble(a, b) == true> { (|h| le_of_leb(a, b, h), |h| by ground()) }
+    theorem leb_iff(a, b: ℕ): (ble(a, b) → Le(a, b)) × (Le(a, b) → ble(a, b)) { (λ h => le_of_leb(a, b, h), λ h => by ground()) }
 
-    theorem ltb_iff(a, b: Nat): Pair<blt(a, b) == true → Lt(a, b), Lt(a, b) → blt(a, b) == true> { (|h| le_of_leb(Succ(a), b, h), |h| by ground()) }
+    theorem ltb_iff(a, b: ℕ): (blt(a, b) → Lt(a, b)) × (Lt(a, b) → blt(a, b)) { (λ h => le_of_leb(Succ(a), b, h), λ h => by ground()) }
 
-    theorem ne_of_beq_false<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a, b: A, h: beq(a, b) == false): ¬(a == b) { by ground() }
+    theorem ne_of_beq_false<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a, b: A, h: beq(a, b) = false): ¬(a = b) { by ground() }
 
-    theorem word_ext({ n: Nat }, x, y: BitVec(n), h: BitVec::toNat(x) == BitVec::toNat(y)): x == y { BitVec::toNat_inj(x, y, h) }
+    theorem word_ext({ n: ℕ }, x, y: BitVec(n), h: x.toNat() = y.toNat()): x = y { BitVec::toNat_inj(x, y, h) }
 
-    theorem toNat_lt({ n: Nat }, x: BitVec(n)): Lt(BitVec::toNat(x), pow(2, n)) { BitVec::toNat_lt_pow(x) }
+    theorem toNat_lt({ n: ℕ }, x: BitVec(n)): Lt(x.toNat(), pow(2, n)) { BitVec::toNat_lt_pow(x) }
 
-    theorem toNat_ofNat(n, x: Nat): BitVec::toNat(bv(x, n)) == x % pow(2, n) { BitVec::toNat_ofNat_mod(n, x) }
+    theorem toNat_ofNat(n, x: ℕ): bv(x, n).toNat() = x % pow(2, n) { BitVec::toNat_ofNat_mod(n, x) }
 
-    theorem fin_ext({ n: Nat }, i, j: Fin(n), h: i.val == j.val): i == j { x86::Proofs::Laws::fin_ext(i, j, h) }
+    theorem fin_ext({ n: ℕ }, i, j: Fin(n), h: i.val = j.val): i = j { x86::Proofs::Laws::fin_ext(i, j, h) }
 
     // What `ground` reads words with: each operation as one on numbers.
-    theorem shift_number({ n: Nat }, x: BitVec(n), k: Nat): BitVec::toNat(BitVec::shift_right(x, k)) == BitVec::toNat(x) / pow(2, k) { BitVec::toNat_shift_right(n, x, k) }
+    theorem shift_number({ n: ℕ }, x: BitVec(n), k: ℕ): x.shift_right(k).toNat() = x.toNat() / pow(2, k) { BitVec::toNat_shift_right(n, x, k) }
 
     // The shift of `x86::Std::BitVec` stops at the width, where nothing is left.
-    theorem shr_number({ n: Nat }, x: BitVec(n), k: Nat): BitVec::toNat(BitVec::shr(x, k)) == BitVec::toNat(x) / pow(2, k) {
+    theorem shr_number({ n: ℕ }, x: BitVec(n), k: ℕ): x.shr(k).toNat() = x.toNat() / pow(2, k) {
         match std::num::nat::le_total(k, n) {
             Inl(h) => by ground(shift_number(x, min(k, n)), min_eq_left(h)),
             Inr(h) => {
-                let small: BitVec::toNat(x) < pow(2, k) = by ground(toNat_lt(x), pow_le_pow_right(n = 2, by ground(), h));
+                let small: x.toNat() < pow(2, k) := by ground(toNat_lt(x), pow_le_pow_right(n = 2, by ground(), h));
                 by ground(shift_number(x, min(k, n)), min_eq_right(h), div_eq_of_lt(small), div_eq_of_lt(toNat_lt(x)))
             }
         }
     }
 
-    theorem first_bit({ n: Nat }, x: BitVec(n)): BitVec::bit_at(x, 0) == beq(BitVec::toNat(x) % 2, 1) {
+    theorem first_bit({ n: ℕ }, x: BitVec(n)): x.bit_at(0) = beq(x.toNat() % 2, 1) {
         match x {
             BNil => Refl(),
             BCons(k, b, y) => match b {
@@ -112,13 +112,13 @@ namespace Native {
         }
     }
 
-    theorem bit_number({ n: Nat }, x: BitVec(n), i: Nat): BitVec::bit_at(x, i) == beq((BitVec::toNat(x) / pow(2, i)) % 2, 1) { by ground(BitVec::low_bit_shift_right(n, x, i), first_bit(BitVec::shift_right(x, i)), shift_number(x, i)) }
+    theorem bit_number({ n: ℕ }, x: BitVec(n), i: ℕ): x.bit_at(i) = beq((x.toNat() / pow(2, i)) % 2, 1) { by ground(BitVec::low_bit_shift_right(n, x, i), first_bit(x.shift_right(i)), shift_number(x, i)) }
 
-    theorem rest_after(a, b, n: Nat, h: a + b == n): a == std::num::nat::sub(n, b) { by ground(std::num::nat::add_sub_cancel(a, b), -h) }
+    theorem rest_after(a, b, n: ℕ, h: a + b = n): a = std::num::nat::sub(n, b) { by ground(std::num::nat::add_sub_cancel(a, b), -h) }
 
-    theorem not_number({ n: Nat }, x: BitVec(n)): BitVec::toNat(BitVec::complement(x)) == std::num::nat::sub(pow(2, n), BitVec::toNat(x) + 1) { rest_after(_, _, _, BitVec::complement_toNat_add(n, x)) }
+    theorem not_number({ n: ℕ }, x: BitVec(n)): x.complement().toNat() = std::num::nat::sub(pow(2, n), x.toNat() + 1) { rest_after(_, _, _, BitVec::complement_toNat_add(n, x)) }
 }
 
 namespace Ground {
-    theorem word_apart({ n: Nat }, x, y: BitVec(n), h: beq(x, y) == false): BitVec::toNat(x) == BitVec::toNat(y) → Empty { |e| by ground(h, BitVec::toNat_inj(x, y, e)) }
+    theorem word_apart({ n: ℕ }, x, y: BitVec(n), h: beq(x, y) = false): x.toNat() = y.toNat() → Empty { λ e => by ground(h, BitVec::toNat_inj(x, y, e)) }
 }

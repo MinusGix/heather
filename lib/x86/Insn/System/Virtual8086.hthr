@@ -34,15 +34,16 @@ import x86::State::Segment;
 import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
 
 namespace Tss {
     // A map of 256 bits ends where the port map starts. A clear bit keeps INT n in this mode.
     // The offset wraps at 4 GB.
     fn redirects(task: Tss, vector: Bits(8)) → Sem(Bool) {
-        let ports <- SystemTable::ioMapBase(task.table);
-        let offset = Bits::ofNat(32, Bits::toNat(ports) + (Bits::toNat(vector) / 8)) - bv(32, 32);
-        let byte <- SystemTable::read(task.table, 8, Bits::toNat(offset), Exception::generalProtection(ErrorCode::zero));
-        Sem::pure(! Bits::bit(byte, Bits::toNat(vector) % 8))
+        let ports <- task.table.ioMapBase();
+        let offset := Bits::ofNat(32, ports.toNat() + (vector.toNat() / 8)) - bv(32, 32);
+        let byte <- task.table.read(8, Bits::toNat(offset), Exception::generalProtection(ErrorCode::zero));
+        Sem::pure(! byte.bit(vector.toNat() % 8))
     }
 }
 
@@ -54,14 +55,14 @@ namespace Virtual8086 {
 
     fn setVirtualFlag(on: Bool) → Sem(Unit) {
         <- Fault::gpIf(on && (<- Sem::regs).systemFlags.vip);
-        Registers::setSystemFlags(|f| f with { vif = on })
+        Registers::setSystemFlags(λ f => f with { vif = on })
     }
 
     fn restoreVirtualFlag(keepsTf: Choice, popped: SystemFlags) → Sem(Unit) {
         Sem::when(Regs::ioplSensitive((<- Sem::regs)), {
             <- Fault::gpIf(popped.tf);
             <- setVirtualFlag(popped.ie);
-            Sem::whenShownIf(keepsTf, (<- Sem::startRegs).systemFlags.tf, Registers::setSystemFlags(|f| f with { tf = true }))
+            Sem::whenShownIf(keepsTf, (<- Sem::startRegs).systemFlags.tf, Registers::setSystemFlags(λ f => f with { tf = true }))
         })
     }
 }
@@ -72,7 +73,7 @@ namespace Vme {
         let task <- Tss::current;
         if beq(task.size, Size16To32::b32) { Tss::redirects(task, vector) } else {
             if (<- Sem::shows(Choice::narrowTaskMapFree)) {
-                <- Sem::maybe(Fault::gp);
+                <- Fault::gp.maybe();
                 Sem::pure(false)
             } else { Sem::quirkIf(Quirk::narrowTaskRedirects, (<- Tss::redirects(task, vector))) }
         }
@@ -85,9 +86,9 @@ namespace Vme {
 
     // The program's vector table is at linear 0. Neither manual gives the privilege of the read.
     fn entry(vector: Bits(8)) → Sem(Bits(32)) {
-        let ac = (<- Sem::regs).systemFlags.ac;
+        let ac := (<- Sem::regs).systemFlags.ac;
         let privilege <- if (<- Sem::shows(Choice::v86VectorReadFree)) { Sem::anyOf(Privilege::user, [Privilege::supervisor(ac)]) } else { Sem::pure(Privilege::implicit_) };
-        Access::load(32, (<- Sem::lift(Physical::locate(Bits::zext(64, BitVec::append(vector, bv(0, 2))), 4, Access(kind = AccessKind::read, privilege = privilege, width = Size32Up::b32)))))
+        Access::load(32, (<- Sem::lift(Physical::locate(Bits::zext(64, vector.append(bv(0, 2))), 4, Access(kind = AccessKind::read, privilege = privilege, width = Size32Up::b32)))))
     }
 
     // Stay in the program and enter the handler that its vector table names.
@@ -96,7 +97,7 @@ namespace Vme {
         <- Sem::notifyHost(GuestNotice::delivering(Interrupt::software(SoftwareKind::interrupt, vector), r.rip));
         let frame <- Delivery::savedFrame(Interrupt::software(SoftwareKind::interrupt, vector), r.cs.selector);
         <- Delivery::enter8086(frame with { rflags = Regs::pushfImage(r) }, entry(vector));
-        <- Registers::setSystemFlags(|f| f with { tf = false, ie = f.ie && Regs::ioplSensitive(r), vif = f.vif && (! Regs::ioplSensitive(r)) });
+        <- Registers::setSystemFlags(λ f => f with { tf = false, ie = f.ie && Regs::ioplSensitive(r), vif = f.vif && (! Regs::ioplSensitive(r)) });
         Sem::notifyHost(GuestNotice::delivered)
     }
 }
@@ -106,29 +107,29 @@ namespace Virtual8086 {
     fn virtualTarget → Sem(Regs → Regs) {
         let v <- Stack::stackWord(Size::b32, 0);
         <- Fault::gpIf((<- Sem::showsIf(Choice::wideV86TargetRefused, bne(v >> 16, bv(0, 64)))));
-        Sem::pure(|r| r with { rip = v & bv(0xFFFF, 64) })
+        Sem::pure(λ r => r with { rip = v & bv(0xFFFF, 64) })
     }
 
-    fn virtualSegment(seg: Seg, slot: Nat) → Sem(Regs → Regs) {
+    fn virtualSegment(seg: Seg, slot: ℕ) → Sem(Regs → Regs) {
         let s <- if (<- Sem::quirkIf(Quirk::v86SegmentsWide, blt(4, slot))) { Sem::pure(Selector::ofBits(Bits::zext(16, (<- Stack::stackWord(Size::b32, 4 * slot))))) } else { SegmentInstr::stackSelector(Size::b32, 4 * slot) };
-        Sem::pure(|r| Regs::setSegment(r, seg, Segment::v86(s)))
+        Sem::pure(λ r => Regs::setSegment(r, seg, Segment::v86(s)))
     }
 
     // The frame of IRET continues with ESP and five selectors. SDM 2A IRET loads the `flags` before
     // it reads them, and APM 3 IRET after. Only the SDM refuses user CET.
     fn iretToV86(flags: SystemFlags) → Sem(Unit) {
         let old <- Sem::regs;
-        let allowed = { Sem::when(Regs::userCetEnabled(old), if (<- Sem::quirk(Quirk::narrowCetDiffers)) { Sem::maybe(Fault::gp) } else { Fault::gp }) };
-        let stack: Sem(Regs → Regs) = {
+        let allowed := { Sem::when(Regs::userCetEnabled(old), if (<- Sem::quirk(Quirk::narrowCetDiffers)) { Fault::gp.maybe() } else { Fault::gp }) };
+        let stack: Sem(Regs → Regs) := {
             let v <- Stack::stackWord(Size::b32, 12);
-            Sem::pure(|r| r with { gpr = Table::set(r.gpr, Gpr::rsp, v) })
+            Sem::pure(λ r => r with { gpr = r.gpr.set(Gpr::rsp, v) })
         };
-        let segments: List<Pair<Seg, Nat>> = [(Seg::ss, 4), (Seg::es, 5), (Seg::ds, 6), (Seg::fs, 7), (Seg::gs, 8)];
-        let reader = if (<- Sem::anyBool) { old with { systemFlags = flags with { vm = false } } } else { old };
-        let frame = Order::allInTurn(Choice::frameFaultsReorder, append([virtualSegment(Seg::cs, 1), virtualTarget], List::map(Sem::withRegs(reader), Cons(stack, List::map(|x| virtualSegment(x.fst, x.snd), segments)))));
-        <- Sem::forM(Sem::modifyRegs, (<- Sem::par(allowed, frame)).snd);
-        <- Sem::raiseIf(Regs::shadowActive(old) && bne(Bits::toNat(old.ssp) % 8, 0), Exception::controlProtection(ControlFault::farReturn));
+        let segments: List<Seg × ℕ> := [(Seg::ss, 4), (Seg::es, 5), (Seg::ds, 6), (Seg::fs, 7), (Seg::gs, 8)];
+        let reader := if (<- Sem::anyBool) { old with { systemFlags = flags with { vm = false } } } else { old };
+        let frame := Order::allInTurn(Choice::frameFaultsReorder, [virtualSegment(Seg::cs, 1), virtualTarget] ++ List::map(Sem::withRegs(reader), [stack, ..List::map(λ x => virtualSegment(x.fst, x.snd), segments)]));
+        <- Sem::forM(Sem::modifyRegs, (<- allowed.par(frame)).snd);
+        <- Sem::raiseIf(Regs::shadowActive(old) && bne(old.ssp.toNat() % 8, 0), Exception::controlProtection(ControlFault::farReturn));
         <- Sem::when(Regs::shadowActive(old), ShadowFrame::freeToken(old, old.ssp));
-        Sem::modifyRegs(|r| r with { cpl = Segment::ring3 })
+        Sem::modifyRegs(λ r => r with { cpl = Segment::ring3 })
     }
 }

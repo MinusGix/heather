@@ -54,9 +54,9 @@ namespace Native {
     // `f` with `new` from `n` on.
     fn from<A>(n: Nat, f, new: Nat → A) → Nat → A { |k| on_side(leb(n, k), new(sub(k, n)), f(k)) }
 
-    fn contents({ n: Nat }, xs: List<BitVec(n)>) → List<Nat> { map(xs, |x: BitVec(n)| BitVec::toNat(x)) }
+    fn contents({ n: Nat }, xs: List<BitVec(n)>) → List<Nat> { xs.map(|x: BitVec(n)| BitVec::toNat(x)) }
 
-    fn words(n: Nat, xs: List<Nat>) → List<BitVec(n)> { map(xs, |x: Nat| BitVec::ofNat::<n>(x)) }
+    fn words(n: Nat, xs: List<Nat>) → List<BitVec(n)> { xs.map(|x: Nat| BitVec::ofNat::<n>(x)) }
 
     fn or_nil(o: Option<List<Nat>>) → List<Nat> {
         match o {
@@ -272,7 +272,7 @@ namespace Native {
         }
     }
 
-    fn of_places(holds: Nat → Held, ks: List<Nat>) → Nat → Held { held_at(map(ks, holds)) }
+    fn of_places(holds: Nat → Held, ks: List<Nat>) → Nat → Held { held_at(ks.map(holds)) }
 
     fn within(a: Nat, xs: List<Nat>) → Bool {
         match xs {
@@ -374,7 +374,7 @@ namespace Native {
 
     // Going to a label with these values.
     fn pass(may: Nat → Bool, to: Label, held: Nat → Held, number: Nat → Nat) → Checked {
-        let n := len(to.names);
+        let n := to.names.len();
         let own := |i: Nat| is_own(to.base, held_at(to.names)(i));
         Checked::mk(first_of(each_below(n, |i| hand_one(may, to.base, held_at(to.names)(i), held(i), number(i))), hand_pairs(n, own, held, number)), handed(n, own, held))
     }
@@ -406,7 +406,7 @@ namespace Native {
         }
     }
 
-    fn names_fit(m: Nat, names: List<Held>) → Option<Refused> { each_below(len(names), |i| refuse_if(Bool::not(name_fits(m, i, held_at(names)(i))), Refused::no_plan)) }
+    fn names_fit(m: Nat, names: List<Held>) → Option<Refused> { each_below(names.len(), |i| refuse_if(Bool::not(name_fits(m, i, held_at(names)(i))), Refused::no_plan)) }
 
     // ## Guesses
     // What a label's parameters should be called, and what a loop changes, has to be known
@@ -534,34 +534,34 @@ namespace Native {
     // A quick look ahead, without refusing anything.
     fn look_ahead(deal: Routine → Deal, { outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → (Nat → Held) → Nat → Seen {
         match c {
-            jump(outs, ts, us, l, xs) => |holds, _| Seen::mk(Nil, [(label_number(l), map(numbers(us)(xs), holds))]),
+            jump(outs, ts, us, l, xs) => |holds, _| Seen::mk(Nil, [(label_number(l), numbers(us)(xs).map(holds))]),
             set(outs, ts, o, xs, _) with (rest) => |holds, m| {
-                let hs := map(numbers(takes(o))(xs), holds);
+                let hs := numbers(takes(o))(xs).map(holds);
                 let r := rest(from(ts.size, holds, held_at(on_side(is_store(o), hs, Nil))), m + 1);
-                Seen::mk(append(on_side(is_store(o), first_area(hs), Nil), r.wrote), r.sent)
+                Seen::mk(on_side(is_store(o), first_area(hs), Nil) ++ r.wrote, r.sent)
             },
             branch(outs, ts, c, _, _) with (yes, no) => |holds, m| {
                 let a := yes(holds, m);
                 let b := no(holds, m);
-                Seen::mk(append(a.wrote, b.wrote), append(a.sent, b.sent))
+                Seen::mk(a.wrote ++ b.wrote, a.sent ++ b.sent)
             },
             block(outs, ts, us, _, _) with (first, then) => |holds, m| {
                 let a := first(holds, m);
                 let names := names_or(arriving(m, a.sent));
-                let b := then(from(ts.size, holds, held_at(names)), m + len(names));
-                Seen::mk(append(a.wrote, b.wrote), append(passing_on(a.sent), b.sent))
+                let b := then(from(ts.size, holds, held_at(names)), m + names.len());
+                Seen::mk(a.wrote ++ b.wrote, passing_on(a.sent) ++ b.sent)
             },
             repeat(outs, ts, us, begin_, _) with (body) => |holds, m| {
-                let hs := map(numbers(us)(begin_), holds);
+                let hs := numbers(us)(begin_).map(holds);
                 let one := settled(m, hs)(0);
-                let a := body(from(ts.size, holds, held_at(one)), m + len(one));
+                let a := body(from(ts.size, holds, held_at(one)), m + one.len());
                 let names := names_or(arriving(m, Cons((0, hs), a.sent)));
-                let b := body(from(ts.size, holds, held_at(names)), m + len(names));
-                Seen::mk(append(areas_in(hs), b.wrote), passing_on(b.sent))
+                let b := body(from(ts.size, holds, held_at(names)), m + names.len());
+                Seen::mk(areas_in(hs) ++ b.wrote, passing_on(b.sent))
             },
             call(outs, ts, f, xs, ls) => |holds, m| {
                 let args := of_places(holds, numbers(f.params)(xs));
-                Seen::mk(handed(len(f.params), |i| within(i, deal(f).taken), args), sent_by_ways(len(f.ways), route_number(f.ways)(ls), |w| result_names(len(f.params), m, args, deal(f).back(w))(0)))
+                Seen::mk(handed(f.params.len(), |i| within(i, deal(f).taken), args), sent_by_ways(f.ways.len(), route_number(f.ways)(ls), |w| result_names(f.params.len(), m, args, deal(f).back(w))(0)))
             }
         }
     }
@@ -629,13 +629,13 @@ namespace Native {
     fn all_wrote(count: Nat, wrote: Nat → List<Nat>) → List<Nat> {
         match count {
             Zero => Nil,
-            Succ(w) with (ih) => append(ih, wrote(w))
+            Succ(w) with (ih) => ih ++ wrote(w)
         }
     }
 
     // A call: the arguments, and then a jump for each way to return.
     fn call_check(may: Nat → Bool, us: List<Ty>, n, m: Nat, d: Deal, holds: Nat → Held, ks: List<Nat>, count: Nat, to: Nat → Label) → Checked {
-        let k := len(us);
+        let k := us.len();
         let args := of_places(holds, ks);
         let taken := |i: Nat| within(i, d.taken);
         let took := handed(k, taken, args);
@@ -644,7 +644,7 @@ namespace Native {
             pass(may, to(w), of_places(known_at(n, holds, took, names), next_numbers(names)(n)), reg_at(|i| i, next_numbers(names)(n)))
         };
         let number := reg_at(|i| i, ks);
-        Checked::mk(first_of(first_of(read_check(us)(holds, ks), first_of(each_below(k, |i| refuse_if(Bool::and(taken(i), Bool::not(may_change(may, args(i)))), Refused::only_read(number(i)))), hand_pairs(k, taken, args, number))), each_below(count, |w| first_of(names_fit(k, d.back(w)), way_(w).why))), append(took, all_wrote(count, |w| way_(w).wrote)))
+        Checked::mk(first_of(first_of(read_check(us)(holds, ks), first_of(each_below(k, |i| refuse_if(Bool::and(taken(i), Bool::not(may_change(may, args(i)))), Refused::only_read(number(i)))), hand_pairs(k, taken, args, number))), each_below(count, |w| first_of(names_fit(k, d.back(w)), way_(w).why))), took ++ all_wrote(count, |w| way_(w).wrote))
     }
 
     // `may` says which areas may be changed at all. `m` areas are in use.
@@ -654,34 +654,34 @@ namespace Native {
             set(outs, ts, o, xs, _) with (rest) => |holds, m, labels| {
                 let ks := numbers(takes(o))(xs);
                 let x := effect(may, o, of_places(holds, ks)(0), head_or(ks));
-                let r := rest(known_at(ts.size, holds, x.wrote, x.names), m + len(x.names), labels);
-                Checked::mk(first_of(read_check(takes(o))(holds, ks), first_of(x.why, r.why)), append(x.wrote, r.wrote))
+                let r := rest(known_at(ts.size, holds, x.wrote, x.names), m + x.names.len(), labels);
+                Checked::mk(first_of(read_check(takes(o))(holds, ks), first_of(x.why, r.why)), x.wrote ++ r.wrote)
             },
             branch(outs, ts, c, _, _) with (yes, no) => |holds, m, labels| {
                 let a := yes(holds, m, labels);
                 let b := no(holds, m, labels);
-                Checked::mk(first_of(a.why, b.why), append(a.wrote, b.wrote))
+                Checked::mk(first_of(a.why, b.why), a.wrote ++ b.wrote)
             },
             block(outs, ts, us, first, _) with (one, two) => |holds, m, labels| {
                 let names := names_or(arriving(m, look_ahead(deal, first)(holds, m).sent));
                 let a := one(holds, m, with_label(Label::mk(m, names), labels));
-                let b := two(known_at(ts.size, holds, a.wrote, names), m + len(names), labels);
-                Checked::mk(first_of(first_of(names_fit(m, names), a.why), first_of(refuse_if(Bool::not(all_may(may, a.wrote)), Refused::no_plan), b.why)), append(a.wrote, b.wrote))
+                let b := two(known_at(ts.size, holds, a.wrote, names), m + names.len(), labels);
+                Checked::mk(first_of(first_of(names_fit(m, names), a.why), first_of(refuse_if(Bool::not(all_may(may, a.wrote)), Refused::no_plan), b.why)), a.wrote ++ b.wrote)
             },
             repeat(outs, ts, us, begin_, body) with (round) => |holds, m, labels| {
                 let ks := numbers(us)(begin_);
-                let hs := map(ks, holds);
+                let hs := ks.map(holds);
                 let one := settled(m, hs)(0);
-                let a := look_ahead(deal, body)(from(ts.size, holds, held_at(one)), m + len(one));
+                let a := look_ahead(deal, body)(from(ts.size, holds, held_at(one)), m + one.len());
                 let names := names_or(arriving(m, Cons((0, hs), a.sent)));
                 let to := Label::mk(m, names);
                 let start_ := pass(may, to, of_places(holds, ks), reg_at(|i| i, ks));
-                let first := append(start_.wrote, look_ahead(deal, body)(from(ts.size, holds, held_at(names)), m + len(names)).wrote);
-                let wrote := append(first, round(known_at(ts.size, holds, first, names), m + len(names), with_label(to, labels)).wrote);
-                let b := round(known_at(ts.size, holds, wrote, names), m + len(names), with_label(to, labels));
+                let first := start_.wrote ++ look_ahead(deal, body)(from(ts.size, holds, held_at(names)), m + names.len()).wrote;
+                let wrote := first ++ round(known_at(ts.size, holds, first, names), m + names.len(), with_label(to, labels)).wrote;
+                let b := round(known_at(ts.size, holds, wrote, names), m + names.len(), with_label(to, labels));
                 Checked::mk(first_of(first_of(names_fit(m, names), start_.why), first_of(b.why, refuse_if(Bool::not(Bool::and(all_may(may, wrote), all_within(b.wrote, wrote))), Refused::no_plan))), wrote)
             },
-            call(outs, ts, f, xs, ls) => |holds, m, labels| call_check(may, f.params, ts.size, m, deal(f), holds, numbers(f.params)(xs), len(f.ways), |w| labels(route_number(f.ways)(ls, w)))
+            call(outs, ts, f, xs, ls) => |holds, m, labels| call_check(may, f.params, ts.size, m, deal(f), holds, numbers(f.params)(xs), f.ways.len(), |w| labels(route_number(f.ways)(ls, w)))
         }
     }
 }
@@ -702,7 +702,7 @@ namespace Native {
     fn may_in(k: Nat, d: Deal) → Nat → Bool { |a| Bool::or(leb(k, a), within(a, d.taken)) }
 
     fn check_routine(deal: Routine → Deal, f: Routine, c: Code(f.ways, Table::of_list(f.params))) → Option<Refused> {
-        let k := len(f.params);
+        let k := f.params.len();
         let d := deal(f);
         let r := check(may_in(k, d), deal, c)(held_at(param_names(f.params)(0)), k, |w| Label::mk(k, d.back(w)));
         first_of(r.why, refuse_if(Bool::not(all_may(may_in(k, d), r.wrote)), Refused::no_plan))
@@ -905,19 +905,19 @@ namespace Native {
 
     theorem succ_above(n: Nat): 0 < Succ(n) { by omega }
 
-    theorem held_below(names: List<Held>, a: Nat): (i: Nat) → held_at(names)(i) == Held::is_(a) → i < len(names) {
+    theorem held_below(names: List<Held>, a: Nat): (i: Nat) → held_at(names)(i) == Held::is_(a) → i < names.len() {
         match names {
             Nil => |_, p| false_elim(not_area(Held::other, a, |no| no, p)),
             Cons(x, xs) with (ih) => |i| match i {
-                Zero => |_| succ_above(len(xs)),
-                Succ(i) => |p| succ_mono(i, len(xs), ih(i, p))
+                Zero => |_| succ_above(xs.len()),
+                Succ(i) => |p| succ_mono(i, xs.len(), ih(i, p))
             }
         }
     }
 
     theorem add_low(a, m, i, n: Nat, p: a == m + i, h: i < n): a < m + n { by omega }
 
-    theorem enter_world({ may: Nat → Bool }, { holds: Nat → Held }, { at_: Areas() }, { m: Nat }, { regs: Regs() }, { mem: Memory() }, w: World(may, holds, at_, m, regs, mem), n: Nat, wrote: List<Nat>, can: MayAll(may, wrote), names: List<Held>, fit: NamesFit(m, names), vals: Regs(), now: Memory(), came: Came(may, holds, at_, m, wrote, mem, held_at(names), vals, now)): World(may, known_at(n, holds, wrote, names), from(m, at_, vals), m + len(names), from(n, regs, vals), now) {
+    theorem enter_world({ may: Nat → Bool }, { holds: Nat → Held }, { at_: Areas() }, { m: Nat }, { regs: Regs() }, { mem: Memory() }, w: World(may, holds, at_, m, regs, mem), n: Nat, wrote: List<Nat>, can: MayAll(may, wrote), names: List<Held>, fit: NamesFit(m, names), vals: Regs(), now: Memory(), came: Came(may, holds, at_, m, wrote, mem, held_at(names), vals, now)): World(may, known_at(n, holds, wrote, names), from(m, at_, vals), m + names.len(), from(n, regs, vals), now) {
         let old_at = |a: Nat, low: a < m| from_below(m, at_, vals, a, low);
         let new_at = place_of(may, holds, at_, m, wrote, mem, names, vals, now, came, fit);
         World::mk(|k, a, h| match known_is_(n, holds, wrote, names, k, a, h) {
@@ -1279,7 +1279,7 @@ namespace Native {
 
     // Going to a label, if the check allows it.
     theorem pass_right({ may: Nat → Bool }, { holds: Nat → Held }, { at_: Areas() }, { m: Nat }, { regs: Regs() }, { mem: Memory() }, w: World(may, holds, at_, m, regs, mem), to: Label, held: Nat → Held, vals: Regs(), link: Linked_to(holds, regs, held, vals), number: Nat → Nat, ok: pass(may, to, held, number).why == None): Came(may, holds, at_, to.base, pass(may, to, held, number).wrote, mem, held_at(to.names), vals, mem) {
-        let n = len(to.names);
+        let n = to.names.len();
         let own = |i: Nat| is_own(to.base, held_at(to.names)(i));
         let two = first_none(each_below(n, |i| hand_one(may, to.base, held_at(to.names)(i), held(i), number(i))), hand_pairs(n, own, held, number), ok);
         let one = |i, a: Nat, p: held_at(to.names)(i) == Held::is_(a)| hand_right(may, to.base, held_at(to.names)(i), held(i), number(i), a, p, each_right(n, |i| hand_one(may, to.base, held_at(to.names)(i), held(i), number(i)), two.fst, i, held_below(to.names, a)(i, p)));
@@ -1324,7 +1324,7 @@ namespace Native {
 
     // Only what is there can be known at the label.
     theorem pass_known(may: Nat → Bool, to: Label, held: Nat → Held, number: Nat → Nat, ok: pass(may, to, held, number).why == None, i, a: Nat, p: held_at(to.names)(i) == Held::is_(a)): Exists<Nat>(|x| held(i) == Held::is_(x)) {
-        let n = len(to.names);
+        let n = to.names.len();
         let x = hand_right(may, to.base, held_at(to.names)(i), held(i), number(i), a, p, each_right(n, |i| hand_one(may, to.base, held_at(to.names)(i), held(i), number(i)), first_none(_, _, ok).fst, i, held_below(to.names, a)(i, p)));
         ⟨x.witness, x.proof.fst⟩
     }
@@ -1349,20 +1349,20 @@ namespace Native {
         }
     }
 
-    theorem in_left(a: Nat, xs, ys: List<Nat>): within(a, xs) == true → within(a, append(xs, ys)) == true {
+    theorem in_left(a: Nat, xs, ys: List<Nat>): within(a, xs) == true → within(a, xs ++ ys) == true {
         match xs {
             Nil => |h| impossible_ft(h),
-            Cons(x, xs) with (ih) => |h| side_in(same(a, x), within(a, append(xs, ys)), match side_out(same(a, x), within(a, xs), h) {
+            Cons(x, xs) with (ih) => |h| side_in(same(a, x), within(a, xs ++ ys), match side_out(same(a, x), within(a, xs), h) {
                 Inl(p) => Inl(p),
                 Inr(p) => Inr(ih(p))
             })
         }
     }
 
-    theorem in_right(a: Nat, xs, ys: List<Nat>, h: within(a, ys) == true): within(a, append(xs, ys)) == true {
+    theorem in_right(a: Nat, xs, ys: List<Nat>, h: within(a, ys) == true): within(a, xs ++ ys) == true {
         match xs {
             Nil => h,
-            Cons(x, xs) with (ih) => side_in(same(a, x), within(a, append(xs, ys)), Inr(ih))
+            Cons(x, xs) with (ih) => side_in(same(a, x), within(a, xs ++ ys), Inr(ih))
         }
     }
 
@@ -1397,7 +1397,7 @@ namespace Native {
 
     theorem fits_right(m: Nat, names: List<Held>, h: names_fit(m, names) == None): NamesFit(m, names) {
         |i, a, p| {
-            let one = not_false(_, refused_not(_, Refused::no_plan, each_right(len(names), |i| refuse_if(Bool::not(name_fits(m, i, held_at(names)(i))), Refused::no_plan), h, i, held_below(names, a)(i, p))));
+            let one = not_false(_, refused_not(_, Refused::no_plan, each_right(names.len(), |i| refuse_if(Bool::not(name_fits(m, i, held_at(names)(i))), Refused::no_plan), h, i, held_below(names, a)(i, p))));
             match either_is(leb(Succ(a), m), same(a, m + i), carry(|h: Held| name_fits(m, i, h) == true, held_at(names)(i), Held::is_(a), p, one)) {
                 Inl(q) => Inl(leb_is(Succ(a), m, q)),
                 Inr(q) => Inr(same_sound(a, m + i, q))
@@ -1600,7 +1600,7 @@ namespace Native {
 
     // ## The cases
     // Going on from inside a scope, seen from outside.
-    theorem inner_came({ may: Nat → Bool }, { holds: Nat → Held }, { at_: Areas() }, { m: Nat }, { regs: Regs() }, { mem: Memory() }, w: World(may, holds, at_, m, regs, mem), n: Nat, one, two: List<Nat>, names: List<Held>, fit: NamesFit(m, names), vals: Regs(), now: Memory(), came: Came(may, holds, at_, m, one, mem, held_at(names), vals, now), base: Nat, outer: base <= m, to: Nat → Held, vals2: Regs(), end: Memory(), more: Came(may, known_at(n, holds, one, names), from(m, at_, vals), base, two, now, to, vals2, end)): Came(may, holds, at_, base, append(one, two), mem, to, vals2, end) { look_back(w, n, one, two, append(one, two), |a, h| in_left(a, one, two, h), |a, h| in_right(a, one, two, h), names, fit, vals, now, came, base, outer, to, vals2, end, more) }
+    theorem inner_came({ may: Nat → Bool }, { holds: Nat → Held }, { at_: Areas() }, { m: Nat }, { regs: Regs() }, { mem: Memory() }, w: World(may, holds, at_, m, regs, mem), n: Nat, one, two: List<Nat>, names: List<Held>, fit: NamesFit(m, names), vals: Regs(), now: Memory(), came: Came(may, holds, at_, m, one, mem, held_at(names), vals, now), base: Nat, outer: base <= m, to: Nat → Held, vals2: Regs(), end: Memory(), more: Came(may, known_at(n, holds, one, names), from(m, at_, vals), base, two, now, to, vals2, end)): Came(may, holds, at_, base, one ++ two, mem, to, vals2, end) { look_back(w, n, one, two, one ++ two, |a, h| in_left(a, one, two, h), |a, h| in_right(a, one, two, h), names, fit, vals, now, came, base, outer, to, vals2, end, more) }
 
     theorem jump_right({ may: Nat → Bool }, { holds: Nat → Held }, { at_: Areas() }, { m: Nat }, { regs: Regs() }, { mem: Memory() }, D: DoesInPlace(), w: World(may, holds, at_, m, regs, mem), outs: Ways(), ts: Scope(), us: List<Ty>, l: In<List<Ty>>(outs, us), xs: Places(ts, us), labels: Nat → Label, e: Env(ts), h: Shows(ts, e, holds, regs, mem), r: Left(outs), goes: leave(outs, us, l)(read(us, e)(xs)) == r, ok: (pass(may, labels(label_number(l)), of_places(holds, numbers(us)(xs)), reg_at(|i| i, numbers(us)(xs)))).why == None): Leaves(D, may, outs, ts, Code::jump(outs, ts, us, l, xs), (pass(may, labels(label_number(l)), of_places(holds, numbers(us)(xs)), reg_at(|i| i, numbers(us)(xs)))).wrote, holds, labels, at_, State::mk(regs, mem), r) {
         let ks = numbers(us)(xs);
@@ -1640,7 +1640,7 @@ namespace Native {
             let vals: Regs() = |_| p.fst;
             let w2 = enter_world(w, ts.size, x.wrote, st.snd.can, x.names, st.snd.fit, vals, p.snd, st.snd.came);
             let h2 = enter_shown(w, e, h, x.wrote, st.snd.can, x.names, vals, p.snd, st.snd.came, [gives(o)], (v, ()), (st.snd.shown, ()));
-            let more = rest(known_at(ts.size, holds, x.wrote, x.names), m + len(x.names), labels, from(m, at_, vals), from(ts.size, regs, vals), p.snd, w2, push(e, v), h2, lower_more(labels, m, len(x.names), lower), r, ok2.snd, goes.snd);
+            let more = rest(known_at(ts.size, holds, x.wrote, x.names), m + x.names.len(), labels, from(m, at_, vals), from(ts.size, regs, vals), p.snd, w2, push(e, v), h2, lower_more(labels, m, x.names.len(), lower), r, ok2.snd, goes.snd);
             Leaves::mk(more.out, ((st.fst, (all_present(us)(vs, of_places(holds, ks), cs, mem, there, args), carry(Fine(o), vs, _, flip(same_), goes.fst))), carry(|vs: Vals(takes(o))| Acts(M, outs, Table::push(ts, gives(o)), c)(enter(ts.size, regs, Sent::mk(|_| (placed(gives(o))(compute(o)(vs), cs(0), mem)).fst, (placed(gives(o))(compute(o)(vs), cs(0), mem)).snd)), more.out), vs, _, flip(same_), more.acts)), more.arrives, inner_came(w, ts.size, x.wrote, _, x.names, st.snd.fit, vals, p.snd, st.snd.came, (labels(more.out.label)).base, lower(more.out.label), held_at((labels(more.out.label)).names), more.out.vals, more.out.mem, more.came))
         }
     }
@@ -1653,8 +1653,8 @@ namespace Native {
             let shown: regs(c.n) == of_bit(look(e, c)) = h(c.n, Value::mk(Ty::bit, look(e, c)), held_there(Table::get(e.vals, c.n), Ty::bit, look(e, c), known_right(_, _)));
             let same_: seen(Ty::bit, regs(c.n), mem) == look(e, c) = chain(mapped(|c: Nat| same(c, 1), shown), bit_back(look(e, c)));
             match same_or(look(e, c)) {
-                Inl(p) => more_leaves(M, may, outs, ts, a, Code::branch(outs, ts, c, a, b), one.wrote, append(one.wrote, other_.wrote), |i, h| in_left(i, one.wrote, other_.wrote, h), holds, labels, at_, State::mk(regs, mem), r, |x, h| taken_true(_, _, _, chain(same_, p), h), yes(holds, m, labels, at_, regs, mem, w, e, h, lower, r, two.fst, carry(|b_: Bool| Taken(b_, Goes(D, outs, ts, a)(e, r), Goes(D, outs, ts, b)(e, r)), look(e, c), true, p, goes))),
-                Inr(p) => more_leaves(M, may, outs, ts, b, Code::branch(outs, ts, c, a, b), other_.wrote, append(one.wrote, other_.wrote), |i, h| in_right(i, one.wrote, other_.wrote, h), holds, labels, at_, State::mk(regs, mem), r, |x, h| taken_false(_, _, _, chain(same_, p), h), no(holds, m, labels, at_, regs, mem, w, e, h, lower, r, two.snd, carry(|b_: Bool| Taken(b_, Goes(D, outs, ts, a)(e, r), Goes(D, outs, ts, b)(e, r)), look(e, c), false, p, goes)))
+                Inl(p) => more_leaves(M, may, outs, ts, a, Code::branch(outs, ts, c, a, b), one.wrote, one.wrote ++ other_.wrote, |i, h| in_left(i, one.wrote, other_.wrote, h), holds, labels, at_, State::mk(regs, mem), r, |x, h| taken_true(_, _, _, chain(same_, p), h), yes(holds, m, labels, at_, regs, mem, w, e, h, lower, r, two.fst, carry(|b_: Bool| Taken(b_, Goes(D, outs, ts, a)(e, r), Goes(D, outs, ts, b)(e, r)), look(e, c), true, p, goes))),
+                Inr(p) => more_leaves(M, may, outs, ts, b, Code::branch(outs, ts, c, a, b), other_.wrote, one.wrote ++ other_.wrote, |i, h| in_right(i, one.wrote, other_.wrote, h), holds, labels, at_, State::mk(regs, mem), r, |x, h| taken_false(_, _, _, chain(same_, p), h), no(holds, m, labels, at_, regs, mem, w, e, h, lower, r, two.snd, carry(|b_: Bool| Taken(b_, Goes(D, outs, ts, a)(e, r), Goes(D, outs, ts, b)(e, r)), look(e, c), false, p, goes)))
             }
         }
     }
@@ -1663,11 +1663,11 @@ namespace Native {
 namespace Native {
     // ## Blocks
     // The first part arrived at the block's own label, or left further out.
-    theorem block_on(D: Does(), M: DoesInPlace(), deal: Routine → Deal, may: Nat → Bool, outs: Ways(), ts: Scope(), us: List<Ty>, a: Code(Cons(us, outs), ts), b: Code(outs, Table::push_all(us)(ts)), then: Carried(D, M, deal, may, outs, Table::push_all(us)(ts), b), holds: Nat → Held, m: Nat, labels: Nat → Label, at_: Areas(), regs: Regs(), mem: Memory(), w: World(may, holds, at_, m, regs, mem), e: Env(ts), h: Shows(ts, e, holds, regs, mem), lower: Lower(labels, m), r: Left(outs), names: List<Held>, fit: NamesFit(m, names), wrote: List<Nat>, can: MayAll(may, wrote), ok: (check(may, deal, b)(known_at(ts.size, holds, wrote, names), m + len(names), labels)).why == None, l: Nat, vals: Regs(), now: Memory(), acts: Acts(M, Cons(us, outs), ts, a)(State::mk(regs, mem), Out::mk(l, vals, now)), x: Or::<Vals(us), Left(outs)>, arrives: AtLabel(Cons(us, outs))(x)(with_label(Label::mk(m, names), labels))(l)(vals)(now), came: Came(may, holds, at_, (with_label(Label::mk(m, names), labels)(l)).base, wrote, mem, held_at((with_label(Label::mk(m, names), labels)(l)).names), vals, now), goes: After(x, |v| Goes(D, outs, Table::push_all(us)(ts), b)(push_vals(us)(ts, e, v), r), r)): Leaves(M, may, outs, ts, Code::block(outs, ts, us, a, b), append(wrote, (check(may, deal, b)(known_at(ts.size, holds, wrote, names), m + len(names), labels)).wrote), holds, labels, at_, State::mk(regs, mem), r) {
+    theorem block_on(D: Does(), M: DoesInPlace(), deal: Routine → Deal, may: Nat → Bool, outs: Ways(), ts: Scope(), us: List<Ty>, a: Code(Cons(us, outs), ts), b: Code(outs, Table::push_all(us)(ts)), then: Carried(D, M, deal, may, outs, Table::push_all(us)(ts), b), holds: Nat → Held, m: Nat, labels: Nat → Label, at_: Areas(), regs: Regs(), mem: Memory(), w: World(may, holds, at_, m, regs, mem), e: Env(ts), h: Shows(ts, e, holds, regs, mem), lower: Lower(labels, m), r: Left(outs), names: List<Held>, fit: NamesFit(m, names), wrote: List<Nat>, can: MayAll(may, wrote), ok: (check(may, deal, b)(known_at(ts.size, holds, wrote, names), m + names.len(), labels)).why == None, l: Nat, vals: Regs(), now: Memory(), acts: Acts(M, Cons(us, outs), ts, a)(State::mk(regs, mem), Out::mk(l, vals, now)), x: Or::<Vals(us), Left(outs)>, arrives: AtLabel(Cons(us, outs))(x)(with_label(Label::mk(m, names), labels))(l)(vals)(now), came: Came(may, holds, at_, (with_label(Label::mk(m, names), labels)(l)).base, wrote, mem, held_at((with_label(Label::mk(m, names), labels)(l)).names), vals, now), goes: After(x, |v| Goes(D, outs, Table::push_all(us)(ts), b)(push_vals(us)(ts, e, v), r), r)): Leaves(M, may, outs, ts, Code::block(outs, ts, us, a, b), wrote ++ (check(may, deal, b)(known_at(ts.size, holds, wrote, names), m + names.len(), labels)).wrote, holds, labels, at_, State::mk(regs, mem), r) {
         match l generalizing (acts, x, arrives, came, goes) {
             Zero => match x generalizing (arrives, goes) {
                 Inl(v) => {
-                    let more = then(known_at(ts.size, holds, wrote, names), m + len(names), labels, from(m, at_, vals), from(ts.size, regs, vals), now, enter_world(w, ts.size, wrote, can, names, fit, vals, now, came), push_vals(us)(ts, e, v), enter_shown(w, e, h, wrote, can, names, vals, now, came, us, v, arrives), lower_more(labels, m, len(names), lower), r, ok, goes);
+                    let more = then(known_at(ts.size, holds, wrote, names), m + names.len(), labels, from(m, at_, vals), from(ts.size, regs, vals), now, enter_world(w, ts.size, wrote, can, names, fit, vals, now, came), push_vals(us)(ts, e, v), enter_shown(w, e, h, wrote, can, names, vals, now, came, us, v, arrives), lower_more(labels, m, names.len(), lower), r, ok, goes);
                     Leaves::mk(more.out, ⟨Out::mk(0, vals, now), (acts, more.acts)⟩, more.arrives, inner_came(w, ts.size, wrote, _, names, fit, vals, now, came, (labels(more.out.label)).base, lower(more.out.label), held_at((labels(more.out.label)).names), more.out.vals, more.out.mem, more.came))
                 },
                 Inr(_) => false_elim(arrives)
@@ -1752,15 +1752,15 @@ namespace Native {
     theorem repeat_right(D: Does(), M: DoesInPlace(), deal: Routine → Deal, may: Nat → Bool, outs: Ways(), ts: Scope(), us: List<Ty>, begin_: Places(ts, us), c: Code(Cons(us, outs), Table::push_all(us)(ts)), body: Carried(D, M, deal, may, Cons(us, outs), Table::push_all(us)(ts), c)): Carried(D, M, deal, may, outs, ts, Code::repeat(outs, ts, us, begin_, c)) {
         |holds, m, labels, at_, regs, mem, w, e, h, lower, r, ok, goes| {
             let ks = numbers(us)(begin_);
-            let hs = map(ks, holds);
+            let hs = ks.map(holds);
             let one = settled(m, hs)(0);
-            let a = look_ahead(deal, c)(from(ts.size, holds, held_at(one)), m + len(one));
+            let a = look_ahead(deal, c)(from(ts.size, holds, held_at(one)), m + one.len());
             let names = names_or(arriving(m, Cons((0, hs), a.sent)));
             let to = Label::mk(m, names);
             let start_ = pass(may, to, of_places(holds, ks), reg_at(|i| i, ks));
-            let guess = append(start_.wrote, (look_ahead(deal, c)(from(ts.size, holds, held_at(names)), m + len(names))).wrote);
-            let wrote = append(guess, (check(may, deal, c)(known_at(ts.size, holds, guess, names), m + len(names), with_label(to, labels))).wrote);
-            let b = check(may, deal, c)(known_at(ts.size, holds, wrote, names), m + len(names), with_label(to, labels));
+            let guess = start_.wrote ++ (look_ahead(deal, c)(from(ts.size, holds, held_at(names)), m + names.len())).wrote;
+            let wrote = guess ++ (check(may, deal, c)(known_at(ts.size, holds, guess, names), m + names.len(), with_label(to, labels))).wrote;
+            let b = check(may, deal, c)(known_at(ts.size, holds, wrote, names), m + names.len(), with_label(to, labels));
             let ok1 = first_none(_, _, ok);
             let ok2 = first_none(_, _, ok1.fst);
             let ok3 = first_none(_, _, ok1.snd);
@@ -1772,7 +1772,7 @@ namespace Native {
                 ⟨x.witness, (x.proof, Refl())⟩
             }, args_shown(e, holds, regs, mem, h, us)(begin_)));
             let all = turns_right(M, may, outs, ts, us, c, wrote, holds, labels, at_, m, names, regs, mem, |v, x| Goes(D, Cons(us, outs), Table::push_all(us)(ts), c)(push_vals(us)(ts, e, v), x), |v, x, vals, now, ready, goes| {
-                let more = body(known_at(ts.size, holds, wrote, names), m + len(names), with_label(to, labels), from(m, at_, vals), from(ts.size, regs, vals), now, enter_world(w, ts.size, wrote, can, names, fit, vals, now, ready.came), push_vals(us)(ts, e, v), enter_shown(w, e, h, wrote, can, names, vals, now, ready.came, us, v, ready.shown), lower_more(with_label(to, labels), m, len(names), lower_with(labels, m, names, lower)), x, ok3.fst, goes);
+                let more = body(known_at(ts.size, holds, wrote, names), m + names.len(), with_label(to, labels), from(m, at_, vals), from(ts.size, regs, vals), now, enter_world(w, ts.size, wrote, can, names, fit, vals, now, ready.came), push_vals(us)(ts, e, v), enter_shown(w, e, h, wrote, can, names, vals, now, ready.came, us, v, ready.shown), lower_more(with_label(to, labels), m, names.len(), lower_with(labels, m, names, lower)), x, ok3.fst, goes);
                 Round::mk(more.out, more.acts, more.arrives, look_back(w, ts.size, wrote, b.wrote, wrote, |_, h| h, all_within_right(b.wrote, wrote, two.snd), names, fit, vals, now, ready.came, (with_label(to, labels)(more.out.label)).base, lower_with(labels, m, names, lower)(more.out.label), held_at((with_label(to, labels)(more.out.label)).names), more.out.vals, more.out.mem, more.came))
             }, read(us, e)(begin_), r, goes)(reg_at(regs, ks), mem, ready);
             Leaves::mk(all.out, all.acts, all.arrives, all.came)
@@ -1808,14 +1808,14 @@ namespace Native {
 
     theorem param_self(us: List<Ty>, i, a: Nat, p: param_holds(us)(i) == Held::is_(a)): a == i { chain(param_is(us)(0, i, a, p), from_zero(i)) }
 
-    theorem count_names(us: List<Ty>): (j: Nat) → len(param_names(us)(j)) == len(us) {
+    theorem count_names(us: List<Ty>): (j: Nat) → param_names(us)(j).len() == us.len() {
         match us {
             Nil => |_| Refl(),
             Cons(_, _) with (ih) => |j| mapped(|n: Nat| Succ(n), ih(Succ(j)))
         }
     }
 
-    theorem param_low(us: List<Ty>, i, a: Nat, p: param_holds(us)(i) == Held::is_(a)): i < len(us) { carry(|n: Nat| i < n, len(param_names(us)(0)), len(us), count_names(us)(0), held_below(param_names(us)(0), a)(i, p)) }
+    theorem param_low(us: List<Ty>, i, a: Nat, p: param_holds(us)(i) == Held::is_(a)): i < us.len() { carry(|n: Nat| i < n, param_names(us)(0).len(), us.len(), count_names(us)(0), held_below(param_names(us)(0), a)(i, p)) }
 
     // Each parameter that has an area is a buffer, so its argument is there.
     theorem param_there(us: List<Ty>): (hs: Nat → Held) → AllThere(us)(hs) → (j, i, a: Nat) → held_at(param_names(us)(j))(i) == Held::is_(a) → Exists<Nat>(|x| hs(i) == Held::is_(x)) {
@@ -1837,16 +1837,16 @@ namespace Native {
 
     // How a routine starts: each buffer among its parameters lies in the block that the
     // caller says, and one that it may change shares it with no other parameter.
-    fn Begins(f: Routine, d: Deal, cs: Regs(), mem: Memory()) → Sort { World(may_in(len(f.params), d), param_holds(f.params), cs, len(f.params), cs, mem) }
+    fn Begins(f: Routine, d: Deal, cs: Regs(), mem: Memory()) → Sort { World(may_in(f.params.len(), d), param_holds(f.params), cs, f.params.len(), cs, mem) }
 
-    fn ways_of(f: Routine, d: Deal) → Nat → Label { |w| Label::mk(len(f.params), d.back(w)) }
+    fn ways_of(f: Routine, d: Deal) → Nat → Label { |w| Label::mk(f.params.len(), d.back(w)) }
 
     // What a routine promises to its callers.
     struct Kept(M: DoesInPlace(), f: Routine, d: Deal, cs: Regs(), mem: Memory(), x: Left(f.ways)) {
         out: Out,
         runs: M(f, cs, mem, out),
         arrives: AtLabel(f.ways)(x)(ways_of(f, d))(out.label)(out.vals)(out.mem),
-        came: Came(may_in(len(f.params), d), param_holds(f.params), cs, len(f.params), d.taken, mem, held_at(d.back(out.label)), out.vals, out.mem)
+        came: Came(may_in(f.params.len(), d), param_holds(f.params), cs, f.params.len(), d.taken, mem, held_at(d.back(out.label)), out.vals, out.mem)
     }
 
     fn Good(D: Does(), M: DoesInPlace(), deal: Routine → Deal) → Sort { (f: Routine) → (vs: Vals(f.params)) → (x: Left(f.ways)) → (cs: Regs()) → (mem: Memory()) → Begins(f, deal(f), cs, mem) → AllShown(f.params)(vs)(param_holds(f.params))(cs)(mem) → D(f, vs, x) → Kept(M, f, deal(f), cs, mem, x) }
@@ -1854,8 +1854,8 @@ namespace Native {
     // What the check found out about the arguments.
     struct Args(may: Nat → Bool, us: List<Ty>, d: Deal, args: Nat → Held, number: Nat → Nat) {
         there: (i, a: Nat) → param_holds(us)(i) == Held::is_(a) → Exists<Nat>(|x| args(i) == Held::is_(x)),
-        can: (i, x: Nat) → i < len(us) → within(i, d.taken) == true → args(i) == Held::is_(x) → may(x) == true,
-        single: hand_pairs(len(us), |i| within(i, d.taken), args, number) == None
+        can: (i, x: Nat) → i < us.len() → within(i, d.taken) == true → args(i) == Held::is_(x) → may(x) == true,
+        single: hand_pairs(us.len(), |i| within(i, d.taken), args, number) == None
     }
 
     theorem not_both(a, b: Bool, p: Bool::and(a, Bool::not(b)) == false, q: a == true): b == true { not_false(b, chain(flip(mapped(|a: Bool| Bool::and(a, Bool::not(b)), q)), p)) }
@@ -1868,7 +1868,7 @@ namespace Native {
     }
 
     theorem begins_right({ may: Nat → Bool }, { holds: Nat → Held }, { at_: Areas() }, { m: Nat }, { regs: Regs() }, { mem: Memory() }, w: World(may, holds, at_, m, regs, mem), f: Routine, d: Deal, args: Nat → Held, number: Nat → Nat, ok: Args(may, f.params, d, args, number), cs: Regs(), link: Linked_to(holds, regs, args, cs)): Begins(f, d, cs, mem) {
-        let k = len(f.params);
+        let k = f.params.len();
         let block = |i, x: Nat, p: args(i) == Held::is_(x)| chain(link(i, x, p).proof.snd, w.lies(link(i, x, p).witness, x, link(i, x, p).proof.fst));
         World::mk(|i, a, p| mapped(cs, flip(param_self(f.params, i, a, p))), |i, a, p| carry(|i: Nat| i < k, i, a, flip(param_self(f.params, i, a, p)), param_low(f.params, i, a, p)), |i, a, p| {
             let x = ok.there(i, a, p);
@@ -1886,12 +1886,12 @@ namespace Native {
     }
 
     // A block that the caller wants left alone is one that the routine leaves alone.
-    theorem theirs_in_call({ may: Nat → Bool }, { holds: Nat → Held }, { at_: Areas() }, { m: Nat }, { regs: Regs() }, { mem: Memory() }, w: World(may, holds, at_, m, regs, mem), us: List<Ty>, d: Deal, args: Nat → Held, there: (i, a: Nat) → param_holds(us)(i) == Held::is_(a) → Exists<Nat>(|x| args(i) == Held::is_(x)), cs: Regs(), link: Linked_to(holds, regs, args, cs), b: Nat, h: Theirs(holds, at_, handed(len(us), |i| within(i, d.taken), args), mem, b)): Theirs(param_holds(us), cs, d.taken, mem, b) {
+    theorem theirs_in_call({ may: Nat → Bool }, { holds: Nat → Held }, { at_: Areas() }, { m: Nat }, { regs: Regs() }, { mem: Memory() }, w: World(may, holds, at_, m, regs, mem), us: List<Ty>, d: Deal, args: Nat → Held, there: (i, a: Nat) → param_holds(us)(i) == Held::is_(a) → Exists<Nat>(|x| args(i) == Held::is_(x)), cs: Regs(), link: Linked_to(holds, regs, args, cs), b: Nat, h: Theirs(holds, at_, handed(us.len(), |i| within(i, d.taken), args), mem, b)): Theirs(param_holds(us), cs, d.taken, mem, b) {
         Theirs::mk(h.filled, |i, a, p, in_, e| {
             let x = there(i, a, p);
             let k = link(i, x.witness, x.proof);
             let ai = param_self(us, i, a, p);
-            h.other_(k.witness, x.witness, k.proof.fst, handed_in(len(us), |i| within(i, d.taken), args, i, x.witness, carry(|a: Nat| within(a, d.taken) == true, a, i, ai, in_), x.proof, param_low(us, i, a, p)), chain(flip(w.lies(k.witness, x.witness, k.proof.fst)), chain(flip(k.proof.snd), chain(mapped(cs, flip(ai)), e))))
+            h.other_(k.witness, x.witness, k.proof.fst, handed_in(us.len(), |i| within(i, d.taken), args, i, x.witness, carry(|a: Nat| within(a, d.taken) == true, a, i, ai, in_), x.proof, param_low(us, i, a, p)), chain(flip(w.lies(k.witness, x.witness, k.proof.fst)), chain(flip(k.proof.snd), chain(mapped(cs, flip(ai)), e))))
         })
     }
 
@@ -1939,8 +1939,8 @@ namespace Native {
     theorem own_may(k: Nat, d: Deal, c: Nat, h: leb(k, c) == true): may_in(k, d)(c) == true { mapped(|b: Bool| Bool::or(b, within(c, d.taken)), h) }
 
     // What a routine promises, said about the caller's areas.
-    theorem call_came({ may: Nat → Bool }, { holds: Nat → Held }, { at_: Areas() }, { m: Nat }, { regs: Regs() }, { mem: Memory() }, w: World(may, holds, at_, m, regs, mem), us: List<Ty>, d: Deal, args: Nat → Held, there: (i, a: Nat) → param_holds(us)(i) == Held::is_(a) → Exists<Nat>(|x| args(i) == Held::is_(x)), cs: Regs(), link: Linked_to(holds, regs, args, cs), names: List<Held>, fit: NamesFit(len(us), names), vals: Regs(), now: Memory(), came: Came(may_in(len(us), d), param_holds(us), cs, len(us), d.taken, mem, held_at(names), vals, now)): Came(may, holds, at_, m, handed(len(us), |i| within(i, d.taken), args), mem, held_at(result_names(len(us), m, args, names)(0)), vals, now) {
-        let k = len(us);
+    theorem call_came({ may: Nat → Bool }, { holds: Nat → Held }, { at_: Areas() }, { m: Nat }, { regs: Regs() }, { mem: Memory() }, w: World(may, holds, at_, m, regs, mem), us: List<Ty>, d: Deal, args: Nat → Held, there: (i, a: Nat) → param_holds(us)(i) == Held::is_(a) → Exists<Nat>(|x| args(i) == Held::is_(x)), cs: Regs(), link: Linked_to(holds, regs, args, cs), names: List<Held>, fit: NamesFit(us.len(), names), vals: Regs(), now: Memory(), came: Came(may_in(us.len(), d), param_holds(us), cs, us.len(), d.taken, mem, held_at(names), vals, now)): Came(may, holds, at_, m, handed(us.len(), |i| within(i, d.taken), args), mem, held_at(result_names(us.len(), m, args, names)(0)), vals, now) {
+        let k = us.len();
         let is_ = |i, a: Nat, p: held_at(result_names(k, m, args, names)(0))(i) == Held::is_(a)| result_is(k, m, args, names, i, a, p);
         let block = |i, c, a: Nat, low: c < k, name: held_at(names)(i) == Held::is_(c), arg: args(c) == Held::is_(a)| chain(match came.origin(i, c, name) {
             kept(_, p, _, _) => p,
@@ -2016,14 +2016,14 @@ namespace Native {
         }
     }
 
-    theorem label_low(outs: Ways()): (r: Left(outs)) → (labels: Nat → Label) → (l: Nat) → (vals: Regs()) → (mem: Memory()) → AtLabel(outs)(r)(labels)(l)(vals)(mem) → l < len(outs) {
+    theorem label_low(outs: Ways()): (r: Left(outs)) → (labels: Nat → Label) → (l: Nat) → (vals: Regs()) → (mem: Memory()) → AtLabel(outs)(r)(labels)(l)(vals)(mem) → l < outs.len() {
         match outs {
             Nil => |_, _, _, _, _, h| false_elim(h),
             Cons(_, os) with (ih) => |r, labels, l, vals, mem| match l {
-                Zero => |_| succ_above(len(os)),
+                Zero => |_| succ_above(os.len()),
                 Succ(l) => match r {
                     Inl(_) => |h| false_elim(h),
-                    Inr(r) => |h| succ_mono(l, len(os), ih(r, |i| labels(Succ(i)), l, vals, mem, h))
+                    Inr(r) => |h| succ_mono(l, os.len(), ih(r, |i| labels(Succ(i)), l, vals, mem, h))
                 }
             }
         }
@@ -2059,7 +2059,7 @@ namespace Native {
     theorem call_right(D: Does(), M: DoesInPlace(), deal: Routine → Deal, good: Good(D, M, deal), may: Nat → Bool, outs: Ways(), ts: Scope(), f: Routine, xs: Places(ts, f.params), ls: Routes(outs, f.ways)): Carried(D, M, deal, may, outs, ts, Code::call(outs, ts, f, xs, ls)) {
         |holds, m, labels, at_, regs, mem, w, e, h, lower, r, ok, goes| {
             let us = f.params;
-            let k = len(us);
+            let k = us.len();
             let d = deal(f);
             let ks = numbers(us)(xs);
             let args = of_places(holds, ks);
@@ -2069,7 +2069,7 @@ namespace Native {
             let cs = reg_at(regs, ks);
             let vs = read(us, e)(xs);
             let link = place_known(holds, regs, ks);
-            let count = len(f.ways);
+            let count = f.ways.len();
             let to = |v: Nat| labels(route_number(f.ways)(ls, v));
             let ok1 = first_none(_, _, ok);
             let ok2 = first_none(_, _, ok1.fst);
@@ -2103,7 +2103,7 @@ namespace Native {
                     lent(c, _, name, _) => ⟨c, name⟩,
                     fresh(c, _, name, _) => ⟨c, name⟩
                 }
-            })), look_back(w, ts.size, took, (way_(l)).wrote, append(took, all_wrote(count, |v| (way_(v)).wrote)), |a, h| in_left(a, took, _, h), |a, h| in_right(a, took, _, in_all(count, |v| (way_(v)).wrote, l, a, h)(low)), names, fit, vals, now, came, (to(l)).base, lower(route_number(f.ways)(ls, l)), held_at((to(l)).names), vals, now, end))
+            })), look_back(w, ts.size, took, (way_(l)).wrote, took ++ all_wrote(count, |v| (way_(v)).wrote), |a, h| in_left(a, took, _, h), |a, h| in_right(a, took, _, in_all(count, |v| (way_(v)).wrote, l, a, h)(low)), names, fit, vals, now, came, (to(l)).base, lower(route_number(f.ways)(ls, l)), held_at((to(l)).names), vals, now, end))
         }
     }
 }
@@ -2144,7 +2144,7 @@ namespace Native {
     theorem start_shown(us: List<Ty>, vs: Vals(us), hs: Nat → Held, cs: Regs(), mem: Memory(), h: AllShown(us)(vs)(hs)(cs)(mem)): Shows(Table::of_list(us), start(us, vs), hs, cs, mem) { push_all_shown(us)(Table::empty(), no_values(), vs, hs, cs, mem, |k, v, p| false_elim(below_zero(k, Table::get_below(Table::empty(), k, v, p))), all_later(us)(vs, hs, |i| hs(0 + i), cs, |i| cs(0 + i), mem, mem, |i| mapped(cs, flip(from_zero(i))), |i, a, p| ⟨a, (chain(mapped(hs, flip(from_zero(i))), p), Refl())⟩, h)) }
 
     theorem routine_right(D: Does(), M: DoesInPlace(), deal: Routine → Deal, good: Good(D, M, deal), f: Routine, c: Code(f.ways, Table::of_list(f.params)), ok: check_routine(deal, f, c) == None, vs: Vals(f.params), x: Left(f.ways), cs: Regs(), mem: Memory(), w: Begins(f, deal(f), cs, mem), h: AllShown(f.params)(vs)(param_holds(f.params))(cs)(mem), goes: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), x)): Kept(|_, _, _, x| Acts(M, f.ways, Table::of_list(f.params), c)(State::mk(cs, mem), x), f, deal(f), cs, mem, x) {
-        let k = len(f.params);
+        let k = f.params.len();
         let d = deal(f);
         let r = check(may_in(k, d), deal, c)(param_holds(f.params), k, ways_of(f, d));
         let ok1 = first_none(_, _, ok);
@@ -2342,9 +2342,9 @@ namespace Native {
     }
 
     // So whatever a run does, it is what `in_place_right` says.
-    theorem each_run_right(p: Program(), deal: Routine → Deal, ok: AllChecked(p, deal), f: Routine, vs: Vals(f.params), x: Left(f.ways), cs: Regs(), mem: Memory(), begins: Begins(f, deal(f), cs, mem), shown: AllShown(f.params)(vs)(param_holds(f.params))(cs)(mem), goes: ReturnsAlone(p)(f, vs, x), out: Out, runs: ReturnsInPlace(p)(f, cs, mem, out)): Pair<AtLabel(f.ways)(x)(ways_of(f, deal(f)))(out.label)(out.vals)(out.mem), Came(may_in(len(f.params), deal(f)), param_holds(f.params), cs, len(f.params), (deal(f)).taken, mem, held_at((deal(f)).back(out.label)), out.vals, out.mem)> {
+    theorem each_run_right(p: Program(), deal: Routine → Deal, ok: AllChecked(p, deal), f: Routine, vs: Vals(f.params), x: Left(f.ways), cs: Regs(), mem: Memory(), begins: Begins(f, deal(f), cs, mem), shown: AllShown(f.params)(vs)(param_holds(f.params))(cs)(mem), goes: ReturnsAlone(p)(f, vs, x), out: Out, runs: ReturnsInPlace(p)(f, cs, mem, out)): Pair<AtLabel(f.ways)(x)(ways_of(f, deal(f)))(out.label)(out.vals)(out.mem), Came(may_in(f.params.len(), deal(f)), param_holds(f.params), cs, f.params.len(), (deal(f)).taken, mem, held_at((deal(f)).back(out.label)), out.vals, out.mem)> {
         let k = in_place_right(p, deal, ok, f, vs, x, cs, mem, begins, shown, goes);
-        carry(|o: Out| Pair<AtLabel(f.ways)(x)(ways_of(f, deal(f)))(o.label)(o.vals)(o.mem), Came(may_in(len(f.params), deal(f)), param_holds(f.params), cs, len(f.params), (deal(f)).taken, mem, held_at((deal(f)).back(o.label)), o.vals, o.mem)>, k.out, out, in_place_one(p)(f, cs, mem, k.out, out, k.runs, runs), (k.arrives, k.came))
+        carry(|o: Out| Pair<AtLabel(f.ways)(x)(ways_of(f, deal(f)))(o.label)(o.vals)(o.mem), Came(may_in(f.params.len(), deal(f)), param_holds(f.params), cs, f.params.len(), (deal(f)).taken, mem, held_at((deal(f)).back(o.label)), o.vals, o.mem)>, k.out, out, in_place_one(p)(f, cs, mem, k.out, out, k.runs, runs), (k.arrives, k.came))
     }
 }
 
@@ -2417,19 +2417,19 @@ namespace Native {
     theorem lent_back(p: Program(), ok: AllChecked(p, |_| lends_first()), name: Nat, w: Width, us: List<Ty>, plain: (i, a: Nat) → held_at(param_names(us)(1))(i) == Held::is_(a) → Empty, xs, ys: List<BitVec(bits(w))>, vs: Vals(us), goes: ReturnsAlone(p)(Routine::mk(name, Cons(Ty::buffer(w), us), [[Ty::buffer(w)]]), (xs, vs), Inl((ys, ()))), cs: Regs(), mem: Memory(), here: mem(cs(0)) == Some(contents(xs)), others: AllShown(us)(vs)(held_at(param_names(us)(1)))(|i| cs(Succ(i)))(mem), out: Out, runs: ReturnsInPlace(p)(Routine::mk(name, Cons(Ty::buffer(w), us), [[Ty::buffer(w)]]), cs, mem, out)): Pair<out.mem(cs(0)) == Some(contents(ys)), (c: Nat) → (cs(0) == c → Empty) → Filled(mem(c)) → out.mem(c) == mem(c)> {
         let f = Routine::mk(name, Cons(Ty::buffer(w), us), [[Ty::buffer(w)]]);
         let first = only_first(param_names(us)(1), plain);
-        let begins: Begins(f, lends_first(), cs, mem) = World::mk(|i, a, p| mapped(cs, chain((first(i, a, p)).fst, flip((first(i, a, p)).snd))), |i, a, p| carry(|a: Nat| a < Succ(len(us)), 0, a, flip((first(i, a, p)).snd), succ_above(len(us))), |i, a, p| carry(|a: Nat| Filled(mem(cs(a))), 0, a, flip((first(i, a, p)).snd), ⟨contents(xs), here⟩), |i, j, a, b, p, q, _, no, _| no(chain((first(i, a, p)).snd, flip((first(j, b, q)).snd))));
+        let begins: Begins(f, lends_first(), cs, mem) = World::mk(|i, a, p| mapped(cs, chain((first(i, a, p)).fst, flip((first(i, a, p)).snd))), |i, a, p| carry(|a: Nat| a < Succ(us.len()), 0, a, flip((first(i, a, p)).snd), succ_above(us.len())), |i, a, p| carry(|a: Nat| Filled(mem(cs(a))), 0, a, flip((first(i, a, p)).snd), ⟨contents(xs), here⟩), |i, j, a, b, p, q, _, no, _| no(chain((first(i, a, p)).snd, flip((first(j, b, q)).snd))));
         let all = each_run_right(p, |_| lends_first(), ok, f, (xs, vs), Inl((ys, ())), cs, mem, begins, (here, others), goes, out, runs);
         let end = back_at(w, ys, ways_of(f, lends_first()), out.label, out.vals, out.mem, all.fst);
         let place: out.vals(0) == cs(0) = match all.snd.origin(0, 0, Refl()) {
             kept(_, q, _, _) => q,
-            own(q, _) => q(succ_above(len(us)))
+            own(q, _) => q(succ_above(us.len()))
         };
         (chain(mapped(out.mem, flip(place)), end.snd.fst), |c, no, h| all.snd.frame(c, Theirs::mk(h, |i, a, p, _, e| no(chain(mapped(cs, flip((first(i, a, p)).snd)), e)))))
     }
 }
 
 // # Programs
-fn fill(xs: List<u8>, n: u64, v: u8, room: n.toNat() <= len(xs)) → List<u8> {
+fn fill(xs: List<u8>, n: u64, v: u8, room: n.toNat() <= xs.len()) → List<u8> {
     let mut to = Buffer::mk(xs, room);
     for i in n {
         to[i] := v;
@@ -2451,14 +2451,14 @@ theorem no_more(i, a: Nat): Native::held_at([Native::Held::other, Native::Held::
 }
 
 // `fill` in place: the block that held `xs` holds `fill(xs, n, v)` after any run.
-theorem fill_in_place(xs: List<u8>, n: u64, v: u8, room: n.toNat() <= len(xs), size: len(xs) < pow(2, 64), b: Nat, mem: Native::Memory(), here: mem(b) == Some(Native::contents(xs)), out: Native::Out, runs: Native::ReturnsInPlace(program())(fill::native().routine, Native::reg_at(|x| x, [b, n.toNat(), v.toNat()]), mem, out)): Pair<out.mem(b) == Some(Native::contents(fill(xs, n, v, room))), (c: Nat) → (b == c → Empty) → Native::Filled(mem(c)) → out.mem(c) == mem(c)> { Native::lent_back(program(), fill_checked, _, _, _, no_more, xs, fill(xs, n, v, room), (n, (v, ())), Native::alone_by_itself(program(), fill::native().routine, fill::native().code, Refl(), Refl(), (xs, (n, (v, ()))), Inl((fill(xs, n, v, room), ())), Native::runs(fill::native(), program(), Native::link(fill::native(), program(), Refl(), ()))(xs, (size, ()))(n, ((), ()))(v, ((), ()))(room)), Native::reg_at(|x| x, [b, n.toNat(), v.toNat()]), mem, here, (Refl(), (Refl(), ())), out, runs) }
+theorem fill_in_place(xs: List<u8>, n: u64, v: u8, room: n.toNat() <= xs.len(), size: xs.len() < pow(2, 64), b: Nat, mem: Native::Memory(), here: mem(b) == Some(Native::contents(xs)), out: Native::Out, runs: Native::ReturnsInPlace(program())(fill::native().routine, Native::reg_at(|x| x, [b, n.toNat(), v.toNat()]), mem, out)): Pair<out.mem(b) == Some(Native::contents(fill(xs, n, v, room))), (c: Nat) → (b == c → Empty) → Native::Filled(mem(c)) → out.mem(c) == mem(c)> { Native::lent_back(program(), fill_checked, _, _, _, no_more, xs, fill(xs, n, v, room), (n, (v, ())), Native::alone_by_itself(program(), fill::native().routine, fill::native().code, Refl(), Refl(), (xs, (n, (v, ()))), Inl((fill(xs, n, v, room), ())), Native::runs(fill::native(), program(), Native::link(fill::native(), program(), Refl(), ()))(xs, (size, ()))(n, ((), ()))(v, ((), ()))(room)), Native::reg_at(|x| x, [b, n.toNat(), v.toNat()]), mem, here, (Refl(), (Refl(), ())), out, runs) }
 
 fn owns({ A: Sort }, { f: A }, n: Native(f), d: Native::Deal) → Option<Native::Refused> { Native::check_routine(|_| d, n.routine, n.code) }
 
 // ## One round of a sort
 // Carries the largest of the first `i + 1` bytes up to place `i`.
-fn carry_up(xs: List<u8>, i: u64, h: i.toNat() < len(xs)) → List<u8> {
-    let mut to = Buffer::mk(xs, (by omega: i.toNat() + 1 <= len(xs)));
+fn carry_up(xs: List<u8>, i: u64, h: i.toNat() < xs.len()) → List<u8> {
+    let mut to = Buffer::mk(xs, (by omega: i.toNat() + 1 <= xs.len()));
     for k in i {
         let x = to[k];
         let y = to[k + 1];
@@ -2473,8 +2473,8 @@ fn carry_up::native → Native(carry_up) { by read }
 theorem carry_up_checked: owns(carry_up::native(), Native::lends_first()) == None { Refl() }
 
 // ## Lent with `&mut`
-fn swap(xs: &mut List<u8>, i, j: u64, h: i.toNat() < len(xs), g: j.toNat() < len(xs)) {
-    let mut to = Buffer::mk(xs, (by omega: len(xs) <= len(xs)));
+fn swap(xs: &mut List<u8>, i, j: u64, h: i.toNat() < xs.len(), g: j.toNat() < xs.len()) {
+    let mut to = Buffer::mk(xs, (by omega: xs.len() <= xs.len()));
     let x = to[i];
     let y = to[j];
     to[i] := y;
@@ -2487,7 +2487,7 @@ fn swap::native → Native(swap) { by read }
 theorem swap_checked: owns(swap::native(), Native::lends_first()) == None { Refl() }
 
 // Where `k` is in a table of `n` slots, looking from slot `start` on.
-fn lookup(keys, vals: List<u64>, n, start, k, missing: u64, room: n.toNat() <= len(keys), also: n.toNat() <= len(vals)) → u64 {
+fn lookup(keys, vals: List<u64>, n, start, k, missing: u64, room: n.toNat() <= keys.len(), also: n.toNat() <= vals.len()) → u64 {
     let mut i = 0;
     while i < n && keys[i] != k {
         i := i + 1;
@@ -2499,7 +2499,7 @@ fn lookup::native → Native(lookup) { by read }
 
 theorem lookup_checked: owns(lookup::native(), Native::Deal::mk([], |_| [Native::Held::other])) == None { Refl() }
 
-fn put_in(keys, vals: &mut List<u64>, slot, k, v: u64, h: slot.toNat() < len(keys), g: slot.toNat() < len(vals)) {
+fn put_in(keys, vals: &mut List<u64>, slot, k, v: u64, h: slot.toNat() < keys.len(), g: slot.toNat() < vals.len()) {
     keys[slot] := k;
     vals[slot] := v;
 }
@@ -2530,7 +2530,7 @@ namespace Native {
 
     fn deals(f: Routine) → Deal { on_side(same(f.name, 1), grow_deal(), push_deal()) }
 
-    // for i in n { let b = if i < len(b) { b } else { grow(b) }; b[i] := 7; }
+    // for i in n { let b = if i < b.len() { b } else { grow(b) }; b[i] := 7; }
     fn push_many_code → Code([[bytes()]], Table::of_list([bytes(), count()])) {
         Code::set(_, _, Op::word(Width::w64, 0), (), Code::repeat(_, _, [count(), bytes()], (at_place(2, Refl()), (at_place(0, Refl()), ())),
             Code::set(_, _, Op::compare(Compare::below, Width::w64), (at_place(3, Refl()), (at_place(1, Refl()), ())), Code::branch(_, _, at_place(5, Refl()),
@@ -2609,7 +2609,7 @@ namespace Native {
 // # Refused
 // ## By name, for functions that the reader reads
 // Reads `xs` after its place in memory was changed.
-fn first_then(xs: List<u8>, h: 0 < len(xs)) → Pair<u8, List<u8>> {
+fn first_then(xs: List<u8>, h: 0 < xs.len()) → Pair<u8, List<u8>> {
     let mut to = Buffer::mk(xs, h);
     to[(0: u64)] := 7;
     (xs[(0: u64)], to.items)
@@ -2621,7 +2621,7 @@ fn first_then::native → Native(first_then) { by read }
 theorem read_too_late: owns(first_then::native(), Native::lends_first()) == Some(Native::Refused::used_up(0, 3)) { Refl() }
 
 // `old` is the list before the store.
-fn first_lent(xs: &mut List<u8>, h: 0 < len(xs)) → u8 {
+fn first_lent(xs: &mut List<u8>, h: 0 < xs.len()) → u8 {
     let old = xs;
     xs[(0: u64)] := 7;
     old[(0: u64)]
@@ -2658,7 +2658,7 @@ theorem given_twice: owns(twice::native(), Native::Deal::mk([0], |_| [Native::He
 theorem read_twice: owns(twice::native(), Native::Deal::mk([], |_| [Native::Held::is_(0), Native::Held::is_(0)])) == None { Refl() }
 
 // Marks the slot as taken, and then asks the old table what was there.
-fn replace(keys, vals: &mut List<u64>, slot, k, v: u64, h: slot.toNat() < len(keys), g: slot.toNat() < len(vals)) → u64 {
+fn replace(keys, vals: &mut List<u64>, slot, k, v: u64, h: slot.toNat() < keys.len(), g: slot.toNat() < vals.len()) → u64 {
     let before = keys;
     keys[slot] := k;
     vals[slot] := v;

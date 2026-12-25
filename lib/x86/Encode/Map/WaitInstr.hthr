@@ -39,8 +39,8 @@ namespace WaitInstr {
             monitor(s, asz) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC8), When::has(Feature::monitor)], [Field::dataSeg(s), Field::addressSize(asz)]),
             monitorx(s, asz) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xFA), When::has(Feature::monitorx)], [Field::dataSeg(s), Field::addressSize(asz)]),
             umonitor(s, asz, address) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::pF3), When::register, When::digit(6), When::has(Feature::waitpkg)], [Field::dataSeg(s), Field::addressSize(asz), Field::rmGpr(address)]),
-            mwait => append(Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC9), When::has(Feature::monitor)], Nil), Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC9), When::has(Feature::mwait)], Nil)),
-            mwaitx => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xFB), When::has(Feature::monitorx)], Nil),
+            mwait => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC9), When::has(Feature::monitor)], []) ++ Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC9), When::has(Feature::mwait)], []),
+            mwaitx => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xFB), When::has(Feature::monitorx)], []),
             tpause(control) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::p66), When::register, When::digit(6), When::has(Feature::waitpkg)], [Field::rmGpr(control)]),
             umwait(control) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::pF2), When::register, When::digit(6), When::has(Feature::waitpkg)], [Field::rmGpr(control)])
         }

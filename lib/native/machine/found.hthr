@@ -48,17 +48,17 @@ namespace Native {
         // ## Operands
         fn address_of(a: Where_at, c: Bits(32)) → Address { Address::mk(Does::seg_by(first_of(a)), origin_of(a), signed_far(c), Size16Up::b64) }
 
-        theorem at_place(size: Size, x: RegMem(size), found: Place_there(size, x), P: RegMem(size) → Sort, f: (l: Nat) → P(RegMem::reg(at_reg(size, l))), g: (a: Where_at) → (c: Bits(32)) → Origin_there(a) → P(RegMem::mem(address_of(a, c)))): P(x) {
+        theorem at_place(size: Size, x: RegMem(size), found: Place_there(size, x), P: RegMem(size) → Sort, f: (l: ℕ) → P(RegMem::reg(at_reg(size, l))), g: (a: Where_at) → (c: Bits(32)) → Origin_there(a) → P(RegMem::mem(address_of(a, c)))): P(x) {
             match found {
                 Place_there::in_register(l, same_) => eq_subst_l(P, same_, f(l)),
                 Place_there::in_memory(a, c, old_, same_) => eq_subst_l(P, same_, g(a, c, old_))
             }
         }
 
-        theorem gpr_field(l: Nat): Register_there(Field::gpr(reg(l))) { gpr_there(reg(l), reg_old(l)) }
+        theorem gpr_field(l: ℕ): Register_there(Field::gpr(reg(l))) { gpr_there(reg(l), reg_old(l)) }
 
         // ## One operand
-        theorem found_not(size: Size, d: Nat): Found(Instr::arithmetic(Arithmetic::not(size, Ndd::inPlace(RmwDest::reg(at_reg(size, d)))))) {
+        theorem found_not(size: Size, d: ℕ): Found(Instr::arithmetic(Arithmetic::not(size, Ndd::inPlace(RmwDest::reg(at_reg(size, d)))))) {
             match size {
                 b8 => Or::Inl(register_form(_, _, Refl(), Refl(), plain_there(2, Refl()), register_there(Size::b8, d))),
                 b16 => Or::Inl(register_form(_, _, Refl(), Refl(), plain_there(2, Refl()), register_there(Size::b16, d))),
@@ -67,7 +67,7 @@ namespace Native {
             }
         }
 
-        theorem found_negate(size: Size, d: Nat): Found(Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))), FlagEffect::set))) {
+        theorem found_negate(size: Size, d: ℕ): Found(Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))), FlagEffect::set))) {
             match size {
                 b8 => Or::Inl(register_form(_, _, Refl(), Refl(), plain_there(3, Refl()), register_there(Size::b8, d))),
                 b16 => Or::Inl(register_form(_, _, Refl(), Refl(), plain_there(3, Refl()), register_there(Size::b16, d))),
@@ -76,15 +76,15 @@ namespace Native {
             }
         }
 
-        theorem found_times(size: Size16Up, d: Nat, x: RegMem(Size16Up::size(size)), h: Place_there(Size16Up::size(size), x)): Found(Instr::arithmetic(Arithmetic::imul(size, Ndd::inPlace(reg(d)), x, FlagEffect::set))) {
-            match size generalizing (x, h) {
+        theorem found_times(size: Size16Up, d: ℕ, x: RegMem(size.size()), h: Place_there(size.size(), x)): Found(Instr::arithmetic(Arithmetic::imul(size, Ndd::inPlace(reg(d)), x, FlagEffect::set))) {
+            match size {
                 b16 => at_place(Size::b16, x, h, λ(x: RegMem(Size::b16)) => Found(Instr::arithmetic(Arithmetic::imul(Size16Up::b16, Ndd::inPlace(reg(d)), x, FlagEffect::set))), λ l => Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b16, l))), λ a c known => Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known))),
                 b32 => at_place(Size::b32, x, h, λ(x: RegMem(Size::b32)) => Found(Instr::arithmetic(Arithmetic::imul(Size16Up::b32, Ndd::inPlace(reg(d)), x, FlagEffect::set))), λ l => Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b32, l))), λ a c known => Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known))),
                 b64 => at_place(Size::b64, x, h, λ(x: RegMem(Size::b64)) => Found(Instr::arithmetic(Arithmetic::imul(Size16Up::b64, Ndd::inPlace(reg(d)), x, FlagEffect::set))), λ l => Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b64, l))), λ a c known => Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known)))
             }
         }
 
-        theorem found_scan(from: Half, d: Nat, x: RegMem(Size::b64), h: Place_there(Size::b64, x)): Found(Instr::bitOps(BitOps::scan(from, Size16Up::b64, reg(d), x))) {
+        theorem found_scan(from: Half, d: ℕ, x: RegMem(Size::b64), h: Place_there(Size::b64, x)): Found(Instr::bitOps(BitOps::scan(from, Size16Up::b64, reg(d), x))) {
             match from {
                 low => at_place(Size::b64, x, h, λ(x: RegMem(Size::b64)) => Found(Instr::bitOps(BitOps::scan(Half::low, Size16Up::b64, reg(d), x))), λ l => Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b64, l))), λ a c known => Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known))),
                 high => at_place(Size::b64, x, h, λ(x: RegMem(Size::b64)) => Found(Instr::bitOps(BitOps::scan(Half::high, Size16Up::b64, reg(d), x))), λ l => Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b64, l))), λ a c known => Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known)))
@@ -92,22 +92,22 @@ namespace Native {
         }
 
         // ## Widening
-        fn widened(sign: Sign, to: Size16Up, d: Nat, from: Size32Down, x: RegMem(Size32Down::size(from))) → Instr { Instr::move(x86::Syntax::General::Move::extend(sign, to, reg(d), from, x)) }
+        fn widened(sign: Sign, to: Size16Up, d: ℕ, from: Size32Down, x: RegMem(from.size())) → Instr { Instr::move(x86::Syntax::General::Move::extend(sign, to, reg(d), from, x)) }
 
-        theorem found_unsigned_b8(d: Nat, x: RegMem(Size::b8), h: Place_there(Size::b8, x)): Found(widened(Sign::unsigned, Size16Up::b32, d, Size32Down::b8, x)) { at_place(Size::b8, x, h, λ(x: RegMem(Size::b8)) => Found(widened(Sign::unsigned, Size16Up::b32, d, Size32Down::b8, x)), λ l => Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b8, l))), λ a c known => Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known))) }
+        theorem found_unsigned_b8(d: ℕ, x: RegMem(Size::b8), h: Place_there(Size::b8, x)): Found(widened(Sign::unsigned, Size16Up::b32, d, Size32Down::b8, x)) { at_place(Size::b8, x, h, λ(x: RegMem(Size::b8)) => Found(widened(Sign::unsigned, Size16Up::b32, d, Size32Down::b8, x)), λ l => Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b8, l))), λ a c known => Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known))) }
 
-        theorem found_unsigned_b16(d: Nat, x: RegMem(Size::b16), h: Place_there(Size::b16, x)): Found(widened(Sign::unsigned, Size16Up::b32, d, Size32Down::b16, x)) { at_place(Size::b16, x, h, λ(x: RegMem(Size::b16)) => Found(widened(Sign::unsigned, Size16Up::b32, d, Size32Down::b16, x)), λ l => Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b16, l))), λ a c known => Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known))) }
+        theorem found_unsigned_b16(d: ℕ, x: RegMem(Size::b16), h: Place_there(Size::b16, x)): Found(widened(Sign::unsigned, Size16Up::b32, d, Size32Down::b16, x)) { at_place(Size::b16, x, h, λ(x: RegMem(Size::b16)) => Found(widened(Sign::unsigned, Size16Up::b32, d, Size32Down::b16, x)), λ l => Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b16, l))), λ a c known => Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known))) }
 
-        theorem found_signed_b8(d: Nat, x: RegMem(Size::b8), h: Place_there(Size::b8, x)): Found(widened(Sign::signed, Size16Up::b64, d, Size32Down::b8, x)) { at_place(Size::b8, x, h, λ(x: RegMem(Size::b8)) => Found(widened(Sign::signed, Size16Up::b64, d, Size32Down::b8, x)), λ l => works_later(_, _, Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b8, l)))), λ a c known => works_later(_, _, Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known)))) }
+        theorem found_signed_b8(d: ℕ, x: RegMem(Size::b8), h: Place_there(Size::b8, x)): Found(widened(Sign::signed, Size16Up::b64, d, Size32Down::b8, x)) { at_place(Size::b8, x, h, λ(x: RegMem(Size::b8)) => Found(widened(Sign::signed, Size16Up::b64, d, Size32Down::b8, x)), λ l => works_later(_, _, Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b8, l)))), λ a c known => works_later(_, _, Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known)))) }
 
-        theorem found_signed_b16(d: Nat, x: RegMem(Size::b16), h: Place_there(Size::b16, x)): Found(widened(Sign::signed, Size16Up::b64, d, Size32Down::b16, x)) { at_place(Size::b16, x, h, λ(x: RegMem(Size::b16)) => Found(widened(Sign::signed, Size16Up::b64, d, Size32Down::b16, x)), λ l => works_later(_, _, Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b16, l)))), λ a c known => works_later(_, _, Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known)))) }
+        theorem found_signed_b16(d: ℕ, x: RegMem(Size::b16), h: Place_there(Size::b16, x)): Found(widened(Sign::signed, Size16Up::b64, d, Size32Down::b16, x)) { at_place(Size::b16, x, h, λ(x: RegMem(Size::b16)) => Found(widened(Sign::signed, Size16Up::b64, d, Size32Down::b16, x)), λ l => works_later(_, _, Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b16, l)))), λ a c known => works_later(_, _, Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known)))) }
 
-        theorem found_signed_b32(d: Nat, x: RegMem(Size::b32), h: Place_there(Size::b32, x)): Found(widened(Sign::signed, Size16Up::b64, d, Size32Down::b32, x)) { at_place(Size::b32, x, h, λ(x: RegMem(Size::b32)) => Found(widened(Sign::signed, Size16Up::b64, d, Size32Down::b32, x)), λ l => works_later(_, _, Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b32, l)))), λ a c known => works_later(_, _, Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known)))) }
+        theorem found_signed_b32(d: ℕ, x: RegMem(Size::b32), h: Place_there(Size::b32, x)): Found(widened(Sign::signed, Size16Up::b64, d, Size32Down::b32, x)) { at_place(Size::b32, x, h, λ(x: RegMem(Size::b32)) => Found(widened(Sign::signed, Size16Up::b64, d, Size32Down::b32, x)), λ l => works_later(_, _, Or::Inl(register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(Size::b32, l)))), λ a c known => works_later(_, _, Or::Inl(memory_form(_, a, c, Refl(), Refl(), gpr_field(d), known)))) }
 
         // ## Shifts and rotations
-        fn shifted(o: ShiftOp, size: Size, d: Nat, k: ShiftCount) → Instr { Instr::shift(x86::Syntax::General::Shift::shift(o, size, Ndd::inPlace(RegMem::reg(at_reg(size, d))), k, FlagEffect::set)) }
+        fn shifted(o: ShiftOp, size: Size, d: ℕ, k: ShiftCount) → Instr { Instr::shift(x86::Syntax::General::Shift::shift(o, size, Ndd::inPlace(RegMem::reg(at_reg(size, d))), k, FlagEffect::set)) }
 
-        theorem found_shift_by_cl(o: ShiftOp, size: Size, d: Nat): Found(shifted(o, size, d, ShiftCount::cl)) {
+        theorem found_shift_by_cl(o: ShiftOp, size: Size, d: ℕ): Found(shifted(o, size, d, ShiftCount::cl)) {
             match size {
                 _ => match o {
                     _ => Or::Inl(register_form(_, _, Refl(), Refl(), plain_there(_, Refl()), register_there(_, d)))
@@ -116,9 +116,9 @@ namespace Native {
         }
 
         // The one with a constant. Shifts by one have a shorter one too.
-        fn shift_form(o: ShiftOp, size: Size, d: Nat, k: Bits(8)) → Form { Form::mk(0xC0, Variant::mk(Encoding::legacy, [When::digit(x86::Encode::Map::Shift::Shift::shiftPlace(o))], TupleType::unscaled), Operands::join([Field::opSizeOrByte(size), Field::rmReg(at_reg(size, d)), x86::Encode::Field::Field::imm8(k)])) }
+        fn shift_form(o: ShiftOp, size: Size, d: ℕ, k: Bits(8)) → Form { Form::mk(0xC0, Variant::mk(Encoding::legacy, [When::digit(x86::Encode::Map::Shift::Shift::shiftPlace(o))], TupleType::unscaled), Operands::join([Field::opSizeOrByte(size), Field::rmReg(at_reg(size, d)), x86::Encode::Field::Field::imm8(k)])) }
 
-        theorem shift_works(o: ShiftOp, size: Size, d: Nat, k: Bits(8)): Works(shift_form(o, size, d, k)) {
+        theorem shift_works(o: ShiftOp, size: Size, d: ℕ, k: Bits(8)): Works(shift_form(o, size, d, k)) {
             match size {
                 _ => match o {
                     _ => register_form(_, _, Refl(), Refl(), plain_there(_, Refl()), register_there(_, d))
@@ -126,63 +126,63 @@ namespace Native {
             }
         }
 
-        theorem found_shift_by(o: ShiftOp, size: Size, d: Nat, k: Bits(8)): Found(shifted(o, size, d, ShiftCount::imm(k))) { works_first(_, _, works_later(_, _, Or::Inl(shift_works(o, size, d, k)))) }
+        theorem found_shift_by(o: ShiftOp, size: Size, d: ℕ, k: Bits(8)): Found(shifted(o, size, d, ShiftCount::imm(k))) { works_first(_, _, works_later(_, _, Or::Inl(shift_works(o, size, d, k)))) }
 
         // ## Conditions
-        fn set_form(c: Cond, d: Nat) → Form { Form::mk(0x0F90, Variant::mk(Encoding::legacy, Nil, TupleType::unscaled), Operands::join([Field::cond(c), Field::rmReg(at_reg(Size::b8, d))])) }
+        fn set_form(c: Cond, d: ℕ) → Form { Form::mk(0x0F90, Variant::mk(Encoding::legacy, [], TupleType::unscaled), Operands::join([Field::cond(c), Field::rmReg(at_reg(Size::b8, d))])) }
 
-        theorem set_closed(c: Cond, d: Nat): closed(set_form(c, d), 1) = true {
+        theorem set_closed(c: Cond, d: ℕ): closed(set_form(c, d), 1) {
             match c {
                 _ => Refl()
             }
         }
 
-        theorem found_set(c: Cond, d: Nat): Found(Instr::bitOps(BitOps::setcc(c, RegMem::reg(at_reg(Size::b8, d))))) { Or::Inl(register_form(set_form(c, d), _, Refl(), set_closed(c, d), plain_there(0, Refl()), register_there(Size::b8, d))) }
+        theorem found_set(c: Cond, d: ℕ): Found(Instr::bitOps(BitOps::setcc(c, RegMem::reg(at_reg(Size::b8, d))))) { Or::Inl(register_form(set_form(c, d), _, Refl(), set_closed(c, d), plain_there(0, Refl()), register_there(Size::b8, d))) }
 
-        fn choose_form(c: Cond, d: Nat, x: RegMem(Size::b64)) → Form { Form::mk(0x0F40, Variant::mk(Encoding::legacy, [When::has(x86::Config::Feature::Feature::cmov)], TupleType::unscaled), Operands::join([Field::cond(c), Field::opSize(Size16Up::b64), Field::regGpr(reg(d)), Field::rm(x)])) }
+        fn choose_form(c: Cond, d: ℕ, x: RegMem(Size::b64)) → Form { Form::mk(0x0F40, Variant::mk(Encoding::legacy, [When::has(x86::Config::Feature::Feature::cmov)], TupleType::unscaled), Operands::join([Field::cond(c), Field::opSize(Size16Up::b64), Field::regGpr(reg(d)), Field::rm(x)])) }
 
-        theorem choose_closed(c: Cond, d, l: Nat): closed(choose_form(c, d, RegMem::reg(at_reg(Size::b64, l))), 1) = true {
+        theorem choose_closed(c: Cond, d, l: ℕ): closed(choose_form(c, d, RegMem::reg(at_reg(Size::b64, l))), 1) {
             match c {
                 _ => Refl()
             }
         }
 
-        theorem choose_closed_far(c: Cond, d: Nat, a: Where_at, k: Bits(32)): closed(choose_form(c, d, RegMem::mem(address_of(a, k))), 6) = true {
+        theorem choose_closed_far(c: Cond, d: ℕ, a: Where_at, k: Bits(32)): closed(choose_form(c, d, RegMem::mem(address_of(a, k))), 6) {
             match c {
                 _ => Refl()
             }
         }
 
-        theorem found_choose(c: Cond, d: Nat, x: RegMem(Size::b64), h: Place_there(Size::b64, x)): Found(Instr::move(Move::cmovcc(c, Size16Up::b64, Ndd::inPlace(reg(d)), x))) {
+        theorem found_choose(c: Cond, d: ℕ, x: RegMem(Size::b64), h: Place_there(Size::b64, x)): Found(Instr::move(Move::cmovcc(c, Size16Up::b64, Ndd::inPlace(reg(d)), x))) {
             at_place(Size::b64, x, h, λ(x: RegMem(Size::b64)) => Found(Instr::move(Move::cmovcc(c, Size16Up::b64, Ndd::inPlace(reg(d)), x))), λ l => Or::Inl(register_form(choose_form(c, d, RegMem::reg(at_reg(Size::b64, l))), _, Refl(), choose_closed(c, d, l), gpr_field(d), register_there(Size::b64, l))), λ a k known => Or::Inl(memory_form(choose_form(c, d, RegMem::mem(address_of(a, k))), a, k, Refl(), choose_closed_far(c, d, a, k), gpr_field(d), known)))
         }
 
         // ## Two operands
         // The second one is read, wherever it is.
-        fn read_form(code: Nat, size: Size, d: Nat, x: RegMem(size)) → Form { Form::mk(code, Variant::mk(Encoding::legacy, Nil, TupleType::unscaled), Operands::join([Field::opSizeOrByte(size), Field::reg(at_reg(size, d)), Field::rm(x)])) }
+        fn read_form(code: ℕ, size: Size, d: ℕ, x: RegMem(size)) → Form { Form::mk(code, Variant::mk(Encoding::legacy, [], TupleType::unscaled), Operands::join([Field::opSizeOrByte(size), Field::reg(at_reg(size, d)), Field::rm(x)])) }
 
         // What evaluation says of the opcode, for each size.
-        struct Reads(code: Nat) {
-            here: (size: Size) → (d, l: Nat) → closed(read_form(code, size, d, RegMem::reg(at_reg(size, l))), 1) = true,
-            there_: (size: Size) → (d: Nat) → (a: Where_at) → (k: Bits(32)) → closed(read_form(code, size, d, RegMem::mem(address_of(a, k))), 6) = true
+        struct Reads(code: ℕ) {
+            here: (size: Size) → (d, l: ℕ) → closed(read_form(code, size, d, RegMem::reg(at_reg(size, l))), 1),
+            there_: (size: Size) → (d: ℕ) → (a: Where_at) → (k: Bits(32)) → closed(read_form(code, size, d, RegMem::mem(address_of(a, k))), 6)
         }
 
-        theorem read_here(code: Nat, size: Size, d, l: Nat, r: Reads(code)): Works(read_form(code, size, d, RegMem::reg(at_reg(size, l)))) {
-            have c: closed(read_form(code, size, d, RegMem::reg(at_reg(size, l))), 1) = true := r.here(size, d, l);
-            match size generalizing (c) {
+        theorem read_here(code: ℕ, size: Size, d, l: ℕ, r: Reads(code)): Works(read_form(code, size, d, RegMem::reg(at_reg(size, l)))) {
+            have c: closed(read_form(code, size, d, RegMem::reg(at_reg(size, l))), 1) := r.here(size, d, l);
+            match size {
                 _ => register_form(_, _, Refl(), c, register_there(_, d), register_there(_, l))
             }
         }
 
-        theorem read_far(code: Nat, size: Size, d: Nat, a: Where_at, k: Bits(32), known: Origin_there(a), r: Reads(code)): Works(read_form(code, size, d, RegMem::mem(address_of(a, k)))) {
-            have c: closed(read_form(code, size, d, RegMem::mem(address_of(a, k))), 6) = true := r.there_(size, d, a, k);
-            match size generalizing (c) {
+        theorem read_far(code: ℕ, size: Size, d: ℕ, a: Where_at, k: Bits(32), known: Origin_there(a), r: Reads(code)): Works(read_form(code, size, d, RegMem::mem(address_of(a, k)))) {
+            have c: closed(read_form(code, size, d, RegMem::mem(address_of(a, k))), 6) := r.there_(size, d, a, k);
+            match size {
                 _ => memory_form(_, a, k, Refl(), c, register_there(_, d), known)
             }
         }
 
         // Or it's a constant in the instruction, of at most 32 bits.
-        fn Constant_there(size: Size, v: Bits(Size::bits(size))) → Sort { Address::signedBytes(min(Size::bits(size), 32), v) = Some(Bits::toBytes(Bits::zext(min(Size::bits(size), 32), v))) }
+        fn Constant_there(size: Size, v: Bits(size.bits())) → Sort { Address::signedBytes(min(size.bits(), 32), v) = Some(Bits::zext(min(size.bits(), 32), v).toBytes()) }
 
         fn constant_part(o: Option<List<Byte>>) → Operands {
             match o {
@@ -191,30 +191,30 @@ namespace Native {
             }
         }
 
-        fn constant_form(code, n: Nat, size: Size, x: Operands, o: Option<List<Byte>>) → Form { Form::mk(code, Variant::mk(Encoding::legacy, [When::digit(n)], TupleType::unscaled), Operands::join([Field::opSizeOrByte(size), Operands::join([x, constant_part(o)])])) }
+        fn constant_form(code, n: ℕ, size: Size, x: Operands, o: Option<List<Byte>>) → Form { Form::mk(code, Variant::mk(Encoding::legacy, [When::digit(n)], TupleType::unscaled), Operands::join([Field::opSizeOrByte(size), Operands::join([x, constant_part(o)])])) }
 
-        fn constant_bytes(size: Size, v: Bits(Size::bits(size))) → Option<List<Byte>> { Some(Bits::toBytes(Bits::zext(min(Size::bits(size), 32), v))) }
+        fn constant_bytes(size: Size, v: Bits(size.bits())) → Option<List<Byte>> { Some(Bits::zext(min(size.bits(), 32), v).toBytes()) }
 
-        struct Takes(code, n: Nat) {
-            here: (size: Size) → (d: Nat) → (v: Bits(Size::bits(size))) → closed(constant_form(code, n, size, Field::rmReg(at_reg(size, d)), constant_bytes(size, v)), 1) = true,
-            there_: (size: Size) → (a: Where_at) → (k: Bits(32)) → (v: Bits(Size::bits(size))) → closed(constant_form(code, n, size, x86::Encode::Field::Field::mem(address_of(a, k)), constant_bytes(size, v)), 6) = true,
+        struct Takes(code, n: ℕ) {
+            here: (size: Size) → (d: ℕ) → (v: Bits(size.bits())) → closed(constant_form(code, n, size, Field::rmReg(at_reg(size, d)), constant_bytes(size, v)), 1),
+            there_: (size: Size) → (a: Where_at) → (k: Bits(32)) → (v: Bits(size.bits())) → closed(constant_form(code, n, size, x86::Encode::Field::Field::mem(address_of(a, k)), constant_bytes(size, v)), 6),
             small: leb(16, n) = false
         }
 
-        theorem constant_written(code, n: Nat, size: Size, d: Nat, v: Bits(Size::bits(size)), t: Takes(code, n)): Works(constant_form(code, n, size, Field::rmReg(at_reg(size, d)), constant_bytes(size, v))) {
-            have c: closed(constant_form(code, n, size, Field::rmReg(at_reg(size, d)), constant_bytes(size, v)), 1) = true := t.here(size, d, v);
-            match size generalizing (v, c) {
+        theorem constant_written(code, n: ℕ, size: Size, d: ℕ, v: Bits(size.bits()), t: Takes(code, n)): Works(constant_form(code, n, size, Field::rmReg(at_reg(size, d)), constant_bytes(size, v))) {
+            have c: closed(constant_form(code, n, size, Field::rmReg(at_reg(size, d)), constant_bytes(size, v)), 1) := t.here(size, d, v);
+            match size {
                 _ => register_form(_, _, Refl(), c, plain_there(n, t.small), register_there(_, d))
             }
         }
 
-        theorem constant_here(code, n: Nat, size: Size, d: Nat, v: Bits(Size::bits(size)), h: Constant_there(size, v), t: Takes(code, n)): Works(constant_form(code, n, size, Field::rmReg(at_reg(size, d)), Address::signedBytes(min(Size::bits(size), 32), v))) {
+        theorem constant_here(code, n: ℕ, size: Size, d: ℕ, v: Bits(size.bits()), h: Constant_there(size, v), t: Takes(code, n)): Works(constant_form(code, n, size, Field::rmReg(at_reg(size, d)), Address::signedBytes(min(size.bits(), 32), v))) {
             eq_subst_l(λ(o: Option<List<Byte>>) => Works(constant_form(code, n, size, Field::rmReg(at_reg(size, d)), o)), h, constant_written(code, n, size, d, v, t))
         }
 
-        theorem constant_far(code, n: Nat, size: Size, a: Where_at, k: Bits(32), v: Bits(Size::bits(size)), known: Origin_there(a), h: Constant_there(size, v), t: Takes(code, n)): Works(constant_form(code, n, size, x86::Encode::Field::Field::mem(address_of(a, k)), Address::signedBytes(min(Size::bits(size), 32), v))) {
-            have c: closed(constant_form(code, n, size, x86::Encode::Field::Field::mem(address_of(a, k)), constant_bytes(size, v)), 6) = true := t.there_(size, a, k, v);
-            have there_: Works(constant_form(code, n, size, x86::Encode::Field::Field::mem(address_of(a, k)), constant_bytes(size, v))) := match size generalizing (v, c) {
+        theorem constant_far(code, n: ℕ, size: Size, a: Where_at, k: Bits(32), v: Bits(size.bits()), known: Origin_there(a), h: Constant_there(size, v), t: Takes(code, n)): Works(constant_form(code, n, size, x86::Encode::Field::Field::mem(address_of(a, k)), Address::signedBytes(min(size.bits(), 32), v))) {
+            have c: closed(constant_form(code, n, size, x86::Encode::Field::Field::mem(address_of(a, k)), constant_bytes(size, v)), 6) := t.there_(size, a, k, v);
+            have there_: Works(constant_form(code, n, size, x86::Encode::Field::Field::mem(address_of(a, k)), constant_bytes(size, v))) := match size {
                 _ => memory_form(_, a, k, Refl(), c, plain_there(n, t.small), known)
             };
             eq_subst_l(λ(o: Option<List<Byte>>) => Works(constant_form(code, n, size, x86::Encode::Field::Field::mem(address_of(a, k)), o)), h, there_)
@@ -274,18 +274,18 @@ namespace Native {
         }
 
         // ### Where they stand in the list
-        theorem second_there(a, b, c, d, e, f: List<Form>, h: One_works(b)): One_works(append(append(append(append(append(a, b), c), d), e), f)) { works_first(_, f, works_first(_, e, works_first(_, d, works_first(_, c, works_later(a, _, h))))) }
+        theorem second_there(a, b, c, d, e, f: List<Form>, h: One_works(b)): One_works(((((a ++ b) ++ c) ++ d) ++ e) ++ f) { works_first(_, f, works_first(_, e, works_first(_, d, works_first(_, c, works_later(a, _, h))))) }
 
-        theorem fifth_there(a, b, c, d, e, f: List<Form>, h: One_works(e)): One_works(append(append(append(append(append(a, b), c), d), e), f)) { works_first(_, f, works_later(_, _, h)) }
+        theorem fifth_there(a, b, c, d, e, f: List<Form>, h: One_works(e)): One_works(((((a ++ b) ++ c) ++ d) ++ e) ++ f) { works_first(_, f, works_later(_, _, h)) }
 
         // What the second operand can be: a register, a place in memory or a constant.
         inductive Source_there(size: Size, x: RegMemImm(size)) {
-            from_register(l: Nat, is_: x = RegMemImm::reg(at_reg(size, l))),
+            from_register(l: ℕ, is_: x = RegMemImm::reg(at_reg(size, l))),
             from_memory(a: Where_at, c: Bits(32), known_: Origin_there(a), is_: x = RegMemImm::mem(address_of(a, c))),
-            from_constant(v: Bits(Size::bits(size)), short_: Constant_there(size, v), is_: x = RegMemImm::imm(v))
+            from_constant(v: Bits(size.bits()), short_: Constant_there(size, v), is_: x = RegMemImm::imm(v))
         }
 
-        theorem at_source(size: Size, x: RegMemImm(size), h: Source_there(size, x), P: RegMemImm(size) → Sort, f: (l: Nat) → P(RegMemImm::reg(at_reg(size, l))), g: (a: Where_at) → (c: Bits(32)) → Origin_there(a) → P(RegMemImm::mem(address_of(a, c))), k: (v: Bits(Size::bits(size))) → Constant_there(size, v) → P(RegMemImm::imm(v))): P(x) {
+        theorem at_source(size: Size, x: RegMemImm(size), h: Source_there(size, x), P: RegMemImm(size) → Sort, f: (l: ℕ) → P(RegMemImm::reg(at_reg(size, l))), g: (a: Where_at) → (c: Bits(32)) → Origin_there(a) → P(RegMemImm::mem(address_of(a, c))), k: (v: Bits(size.bits())) → Constant_there(size, v) → P(RegMemImm::imm(v))): P(x) {
             match h {
                 from_register(l, same_) => eq_subst_l(P, same_, f(l)),
                 from_memory(a, c, old_, same_) => eq_subst_l(P, same_, g(a, c, old_)),
@@ -293,52 +293,52 @@ namespace Native {
             }
         }
 
-        fn times_form(size: Size16Up, d, l: Nat, o: Option<List<Byte>>) → Form { Form::mk(0x69, Variant::mk(Encoding::legacy, Nil, TupleType::unscaled), Operands::join([Field::opSize(size), Field::regGpr(reg(d)), Field::rm(RegMem::reg(at_reg(Size16Up::size(size), l))), constant_part(o)])) }
+        fn times_form(size: Size16Up, d, l: ℕ, o: Option<List<Byte>>) → Form { Form::mk(0x69, Variant::mk(Encoding::legacy, [], TupleType::unscaled), Operands::join([Field::opSize(size), Field::regGpr(reg(d)), Field::rm(RegMem::reg(at_reg(size.size(), l))), constant_part(o)])) }
 
-        theorem found_times_by(size: Size16Up, d, l: Nat, v: Bits(Size::bits(Size16Up::size(size))), h: Constant_there(Size16Up::size(size), v)): Found(Instr::arithmetic(Arithmetic::imulImm(size, reg(d), RegMem::reg(at_reg(Size16Up::size(size), l)), v, FlagEffect::set))) {
-            have there_: Works(times_form(size, d, l, constant_bytes(Size16Up::size(size), v))) := match size generalizing (v) {
+        theorem found_times_by(size: Size16Up, d, l: ℕ, v: Bits(size.size().bits()), h: Constant_there(size.size(), v)): Found(Instr::arithmetic(Arithmetic::imulImm(size, reg(d), RegMem::reg(at_reg(size.size(), l)), v, FlagEffect::set))) {
+            have there_: Works(times_form(size, d, l, constant_bytes(size.size(), v))) := match size {
                 _ => register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(_, l))
             };
-            have it: Works(times_form(size, d, l, Address::signedBytes(min(Size::bits(Size16Up::size(size)), 32), v))) := eq_subst_l(λ(o: Option<List<Byte>>) => Works(times_form(size, d, l, o)), h, there_);
-            match size generalizing (v, h, there_, it) {
+            have it: Works(times_form(size, d, l, Address::signedBytes(min(size.size().bits(), 32), v))) := eq_subst_l(λ(o: Option<List<Byte>>) => Works(times_form(size, d, l, o)), h, there_);
+            match size {
                 _ => Or::Inr(Or::Inl(it))
             }
         }
 
         // These have a place for `lock` too.
-        fn alu_form(n: Nat, size: Size, d: Nat, o: Option<List<Byte>>) → Form { Form::mk(0x80, Variant::mk(Encoding::legacy, [When::digit(n)], TupleType::unscaled), Operands::join([Field::opSizeOrByte(size), Operands::join([Operands::join([Field::rmReg(at_reg(size, d)), constant_part(o)]), Operands::blank])])) }
+        fn alu_form(n: ℕ, size: Size, d: ℕ, o: Option<List<Byte>>) → Form { Form::mk(0x80, Variant::mk(Encoding::legacy, [When::digit(n)], TupleType::unscaled), Operands::join([Field::opSizeOrByte(size), Operands::join([Operands::join([Field::rmReg(at_reg(size, d)), constant_part(o)]), Operands::blank])])) }
 
-        theorem alu_constant(o: AluOp, size: Size, d: Nat, v: Bits(Size::bits(size)), h: Constant_there(size, v)): Found(Instr::arithmetic(Arithmetic::alu(o, size, Ndd::inPlace(RmwOperands::reg(at_reg(size, d), RegMemImm::imm(v))), FlagEffect::set))) {
+        theorem alu_constant(o: AluOp, size: Size, d: ℕ, v: Bits(size.bits()), h: Constant_there(size, v)): Found(Instr::arithmetic(Arithmetic::alu(o, size, Ndd::inPlace(RmwOperands::reg(at_reg(size, d), RegMemImm::imm(v))), FlagEffect::set))) {
             let n := x86::Encode::Map::Arithmetic::Arithmetic::aluPlace(o);
             have there_: Works(constant_form(0x80, n, size, Field::rmReg(at_reg(size, d)), constant_bytes(size, v))) := constant_written(0x80, n, size, d, v, takes_alu(o));
-            have same_: Works(alu_form(n, size, d, constant_bytes(size, v))) := match size generalizing (v, there_) {
+            have same_: Works(alu_form(n, size, d, constant_bytes(size, v))) := match size {
                 _ => there_
             };
-            have it: Works(alu_form(n, size, d, Address::signedBytes(min(Size::bits(size), 32), v))) := eq_subst_l(λ(o: Option<List<Byte>>) => Works(alu_form(n, size, d, o)), h, same_);
+            have it: Works(alu_form(n, size, d, Address::signedBytes(min(size.bits(), 32), v))) := eq_subst_l(λ(o: Option<List<Byte>>) => Works(alu_form(n, size, d, o)), h, same_);
             works_first(_, _, fifth_there(_, _, _, _, _, _, Or::Inl(it)))
         }
 
-        theorem found_alu(o: AluOp, size: Size, d: Nat, x: RegMemImm(size), h: Source_there(size, x)): Found(Instr::arithmetic(Arithmetic::alu(o, size, Ndd::inPlace(RmwOperands::reg(at_reg(size, d), x)), FlagEffect::set))) {
+        theorem found_alu(o: AluOp, size: Size, d: ℕ, x: RegMemImm(size), h: Source_there(size, x)): Found(Instr::arithmetic(Arithmetic::alu(o, size, Ndd::inPlace(RmwOperands::reg(at_reg(size, d), x)), FlagEffect::set))) {
             at_source(size, x, h, λ(x: RegMemImm(size)) => Found(Instr::arithmetic(Arithmetic::alu(o, size, Ndd::inPlace(RmwOperands::reg(at_reg(size, d), x)), FlagEffect::set))), λ l => works_first(_, _, second_there(_, _, _, _, _, _, Or::Inl(read_here(_, size, d, l, reads_alu(o))))), λ a k known => works_first(_, _, second_there(_, _, _, _, _, _, Or::Inl(read_far(_, size, d, a, k, known, reads_alu(o))))), λ v short_ => alu_constant(o, size, d, v, short_))
         }
 
-        theorem found_compare(size: Size, d: Nat, x: RegMemImm(size), h: Source_there(size, x)): Found(Instr::arithmetic(Arithmetic::cmp(size, TwoOperands::reg(at_reg(size, d), x)))) {
+        theorem found_compare(size: Size, d: ℕ, x: RegMemImm(size), h: Source_there(size, x)): Found(Instr::arithmetic(Arithmetic::cmp(size, TwoOperands::reg(at_reg(size, d), x)))) {
             at_source(size, x, h, λ(x: RegMemImm(size)) => Found(Instr::arithmetic(Arithmetic::cmp(size, TwoOperands::reg(at_reg(size, d), x)))), λ l => works_first(_, _, second_there(_, _, _, _, _, _, Or::Inl(read_here(_, size, d, l, reads_cmp)))), λ a k known => works_first(_, _, second_there(_, _, _, _, _, _, Or::Inl(read_far(_, size, d, a, k, known, reads_cmp)))), λ v short_ => works_first(_, _, fifth_there(_, _, _, _, _, _, Or::Inl(constant_here(0x80, _, size, d, v, short_, takes_cmp)))))
         }
 
         // ### Moves
-        theorem third_there(a, b, c, d: List<Form>, h: One_works(c)): One_works(append(append(append(a, b), c), d)) { works_first(_, d, works_later(_, _, h)) }
+        theorem third_there(a, b, c, d: List<Form>, h: One_works(c)): One_works(((a ++ b) ++ c) ++ d) { works_first(_, d, works_later(_, _, h)) }
 
-        theorem found_copy(size: Size, d, l: Nat): Found(Instr::move(Move::mov(size, TwoOperands::reg(at_reg(size, d), RegMemImm::reg(at_reg(size, l)))))) { third_there(_, _, _, _, Or::Inl(read_here(_, size, d, l, reads_mov))) }
+        theorem found_copy(size: Size, d, l: ℕ): Found(Instr::move(Move::mov(size, TwoOperands::reg(at_reg(size, d), RegMemImm::reg(at_reg(size, l)))))) { third_there(_, _, _, _, Or::Inl(read_here(_, size, d, l, reads_mov))) }
 
-        theorem found_load(size: Size, d: Nat, a: Where_at, k: Bits(32), known: Origin_there(a)): Found(Instr::move(Move::mov(size, TwoOperands::reg(at_reg(size, d), RegMemImm::mem(address_of(a, k)))))) { third_there(_, _, _, _, Or::Inl(read_far(_, size, d, a, k, known, reads_mov))) }
+        theorem found_load(size: Size, d: ℕ, a: Where_at, k: Bits(32), known: Origin_there(a)): Found(Instr::move(Move::mov(size, TwoOperands::reg(at_reg(size, d), RegMemImm::mem(address_of(a, k)))))) { third_there(_, _, _, _, Or::Inl(read_far(_, size, d, a, k, known, reads_mov))) }
 
-        theorem found_store_constant(size: Size, a: Where_at, k: Bits(32), v: Bits(Size::bits(size)), known: Origin_there(a), h: Constant_there(size, v)): Found(Instr::move(Move::mov(size, TwoOperands::mem(address_of(a, k), RegImm::imm(v))))) { works_later(_, _, Or::Inl(constant_far(0xC6, 0, size, a, k, v, known, h, takes_mov))) }
+        theorem found_store_constant(size: Size, a: Where_at, k: Bits(32), v: Bits(size.bits()), known: Origin_there(a), h: Constant_there(size, v)): Found(Instr::move(Move::mov(size, TwoOperands::mem(address_of(a, k), RegImm::imm(v))))) { works_later(_, _, Or::Inl(constant_far(0xC6, 0, size, a, k, v, known, h, takes_mov))) }
 
         // A store of a register.
-        fn write_form(size: Size, l: Nat, a: Where_at, k: Bits(32)) → Form { Form::mk(0x88, Variant::mk(Encoding::legacy, Nil, TupleType::unscaled), Operands::join([Field::opSizeOrByte(size), Operands::join([x86::Encode::Field::Field::mem(address_of(a, k)), Field::reg(at_reg(size, l))])])) }
+        fn write_form(size: Size, l: ℕ, a: Where_at, k: Bits(32)) → Form { Form::mk(0x88, Variant::mk(Encoding::legacy, [], TupleType::unscaled), Operands::join([Field::opSizeOrByte(size), Operands::join([x86::Encode::Field::Field::mem(address_of(a, k)), Field::reg(at_reg(size, l))])])) }
 
-        theorem found_store(size: Size, l: Nat, a: Where_at, k: Bits(32), known: Origin_there(a)): Found(Instr::move(Move::mov(size, TwoOperands::mem(address_of(a, k), RegImm::reg(at_reg(size, l)))))) {
+        theorem found_store(size: Size, l: ℕ, a: Where_at, k: Bits(32), known: Origin_there(a)): Found(Instr::move(Move::mov(size, TwoOperands::mem(address_of(a, k), RegImm::reg(at_reg(size, l)))))) {
             have it: Works(write_form(size, l, a, k)) := match size {
                 _ => memory_form(_, a, k, Refl(), Refl(), register_there(_, l), known)
             };
@@ -346,9 +346,9 @@ namespace Native {
         }
 
         // A constant of any size. The register is in the opcode.
-        fn const_form(size: Size16Up, d: Nat, v: Bits(Size::bits(Size16Up::size(size)))) → Form { Form::mk(0xB8, Variant::mk(Encoding::legacy, Nil, TupleType::unscaled), Operands::join([Field::opSize(size), Field::opcodeReg(at_reg(Size16Up::size(size), d)), x86::Encode::Field::Field::unsigned(v)])) }
+        fn const_form(size: Size16Up, d: ℕ, v: Bits(size.size().bits())) → Form { Form::mk(0xB8, Variant::mk(Encoding::legacy, [], TupleType::unscaled), Operands::join([Field::opSize(size), Field::opcodeReg(at_reg(size.size(), d)), x86::Encode::Field::Field::unsigned(v)])) }
 
-        theorem const_closed32(d: Nat, v: Bits(32)): closed(const_form(Size16Up::b32, d, v), 0) = true {
+        theorem const_closed32(d: ℕ, v: Bits(32)): closed(const_form(Size16Up::b32, d, v), 0) {
             match d {
                 0 => Refl(),
                 1 => Refl(),
@@ -369,7 +369,7 @@ namespace Native {
             }
         }
 
-        theorem const_closed64(d: Nat, v: Bits(64)): closed(const_form(Size16Up::b64, d, v), 0) = true {
+        theorem const_closed64(d: ℕ, v: Bits(64)): closed(const_form(Size16Up::b64, d, v), 0) {
             match d {
                 0 => Refl(),
                 1 => Refl(),
@@ -390,20 +390,20 @@ namespace Native {
             }
         }
 
-        theorem found_constant32(d: Nat, v: Bits(32)): Found(Instr::move(Move::mov(Size::b32, TwoOperands::reg(at_reg(Size::b32, d), RegMemImm::imm(v))))) { Or::Inl(opcode_form(const_form(Size16Up::b32, d, v), Field::register(at_reg(Size::b32, d)), Refl(), const_closed32(d, v), plain_there(0, Refl()), register_there(Size::b32, d))) }
+        theorem found_constant32(d: ℕ, v: Bits(32)): Found(Instr::move(Move::mov(Size::b32, TwoOperands::reg(at_reg(Size::b32, d), RegMemImm::imm(v))))) { Or::Inl(opcode_form(const_form(Size16Up::b32, d, v), Field::register(at_reg(Size::b32, d)), Refl(), const_closed32(d, v), plain_there(0, Refl()), register_there(Size::b32, d))) }
 
-        theorem found_constant64(d: Nat, v: Bits(64)): Found(Instr::move(Move::mov(Size::b64, TwoOperands::reg(at_reg(Size::b64, d), RegMemImm::imm(v))))) { Or::Inl(opcode_form(const_form(Size16Up::b64, d, v), Field::register(at_reg(Size::b64, d)), Refl(), const_closed64(d, v), plain_there(0, Refl()), register_there(Size::b64, d))) }
+        theorem found_constant64(d: ℕ, v: Bits(64)): Found(Instr::move(Move::mov(Size::b64, TwoOperands::reg(at_reg(Size::b64, d), RegMemImm::imm(v))))) { Or::Inl(opcode_form(const_form(Size16Up::b64, d, v), Field::register(at_reg(Size::b64, d)), Refl(), const_closed64(d, v), plain_there(0, Refl()), register_there(Size::b64, d))) }
 
-        theorem found_address(d: Nat, a: Where_at, k: Bits(32), known: Origin_there(a)): Found(Instr::move(Move::lea(Size16Up::b64, reg(d), address_of(a, k)))) { Or::Inl(memory_form(_, a, k, Refl(), Refl(), gpr_field(d), known)) }
+        theorem found_address(d: ℕ, a: Where_at, k: Bits(32), known: Origin_there(a)): Found(Instr::move(Move::lea(Size16Up::b64, reg(d), address_of(a, k)))) { Or::Inl(memory_form(_, a, k, Refl(), Refl(), gpr_field(d), known)) }
 
         // ## Division and the long product
         theorem found_divide(sign: Sign, wide: Bool, x: RegMem(long(wide)), h: Place_there(long(wide), x)): Found(Instr::arithmetic(Arithmetic::div(sign, long(wide), x, FlagEffect::set))) {
             match sign {
-                unsigned => match wide generalizing (x, h) {
+                unsigned => match wide {
                     true => at_place(Size::b64, x, h, λ(x: RegMem(Size::b64)) => Found(Instr::arithmetic(Arithmetic::div(Sign::unsigned, Size::b64, x, FlagEffect::set))), λ l => Or::Inl(register_form(_, _, Refl(), Refl(), plain_there(_, Refl()), register_there(Size::b64, l))), λ a c known => Or::Inl(memory_form(_, a, c, Refl(), Refl(), plain_there(_, Refl()), known))),
                     false => at_place(Size::b32, x, h, λ(x: RegMem(Size::b32)) => Found(Instr::arithmetic(Arithmetic::div(Sign::unsigned, Size::b32, x, FlagEffect::set))), λ l => Or::Inl(register_form(_, _, Refl(), Refl(), plain_there(_, Refl()), register_there(Size::b32, l))), λ a c known => Or::Inl(memory_form(_, a, c, Refl(), Refl(), plain_there(_, Refl()), known)))
                 },
-                signed => match wide generalizing (x, h) {
+                signed => match wide {
                     true => at_place(Size::b64, x, h, λ(x: RegMem(Size::b64)) => Found(Instr::arithmetic(Arithmetic::div(Sign::signed, Size::b64, x, FlagEffect::set))), λ l => Or::Inl(register_form(_, _, Refl(), Refl(), plain_there(_, Refl()), register_there(Size::b64, l))), λ a c known => Or::Inl(memory_form(_, a, c, Refl(), Refl(), plain_there(_, Refl()), known))),
                     false => at_place(Size::b32, x, h, λ(x: RegMem(Size::b32)) => Found(Instr::arithmetic(Arithmetic::div(Sign::signed, Size::b32, x, FlagEffect::set))), λ l => Or::Inl(register_form(_, _, Refl(), Refl(), plain_there(_, Refl()), register_there(Size::b32, l))), λ a c known => Or::Inl(memory_form(_, a, c, Refl(), Refl(), plain_there(_, Refl()), known)))
                 }

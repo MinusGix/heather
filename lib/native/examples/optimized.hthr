@@ -7,6 +7,8 @@ import native::compile;
 import native::growing;
 import native::optimize::rounds;
 import native::optimize::tools;
+import native::owning::fixed_code::{ fixed_read_8, fixed_read_8::native, fixed_write_8, fixed_write_8::native };
+import native::owning::growing_code::{ growing_read_8, growing_read_8::native, growing_write_8, growing_write_8::native };
 import self::again;
 import self::arms;
 import self::buffers;
@@ -38,7 +40,7 @@ namespace Native {
         fn added(a, b: Pair<Nat, Nat>) → Pair<Nat, Nat> { (a.fst + b.fst, a.snd + b.snd) }
 
         // The operations of one kind, outside loops and inside. In both arms of a test.
-        fn operations(which: Op → Bool, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Bool → Pair<Nat, Nat> {
+        fn operations(which: Op → Bool, outs: Ways, ts: Scope, c: Code(outs, ts)) → Bool → Pair<Nat, Nat> {
             match c {
                 jump(_, _, _, _, _) => |_| (0, 0),
                 set(_, _, o, _, _) with (rest) => |inside| added(one(which(o), inside), rest(inside)),
@@ -52,7 +54,7 @@ namespace Native {
         fn less(a, b: Nat) → Nat { if leb(a, b) { a } else { b } }
 
         // The operations of one kind that every run of code without loops makes.
-        fn fewest(which: Op → Bool, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+        fn fewest(which: Op → Bool, outs: Ways, ts: Scope, c: Code(outs, ts)) → Nat {
             match c {
                 set(_, _, o, _, _) with (rest) => (if which(o) { 1 } else { 0 }) + rest,
                 branch(_, _, _, _, _) with (yes, no) => less(yes, no),
@@ -70,7 +72,7 @@ namespace Native {
         fn after({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Pair<Nat, Nat> { operations(which, _, _, Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code))(false) }
 
         // The tests of a program that are jumps. Each loop has at least one.
-        fn jumps(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+        fn jumps(outs: Ways, ts: Scope, c: Code(outs, ts)) → Nat {
             match c {
                 set(_, _, _, _, _) with (rest) => rest,
                 branch(_, _, _, _, _) with (yes, no) => yes + no + 1,
@@ -84,7 +86,7 @@ namespace Native {
 
         fn jumps_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { jumps(_, _, Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code)) }
 
-        fn calls_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { len(calls_in(Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code))) }
+        fn calls_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { calls_in(Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code)).len() }
 
         // A last call of the function itself is the next round of a loop.
         theorem common_is_a_loop: calls_after(common::native) = 0 { Refl() }
@@ -100,11 +102,40 @@ namespace Native {
         theorem mix_stands_in_twice: calls_in((Optimize::improved_part(Optimize::in_program(usual_rules, [part(twice::native), part(mix::native)]), part(twice::native))).code) = Nil { Refl() }
 
         // A word of the memory from Linux is read and written in place: the memory's own routines for it are tiny.
-        fn calls_with_memory({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { len(calls_in((Optimize::improved_part(Optimize::in_program(usual_rules, [part(n), part(growing_at::native), part(growing_put::native)]), part(n))).code)) }
+        fn calls_with_memory({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { calls_in((Optimize::improved_part(Optimize::in_program(usual_rules, [part(n), part(growing_at::native), part(growing_put::native)]), part(n))).code).len() }
 
         theorem sum_block_calls_nothing: calls_with_memory(sum_block::native) = 0 { Refl() }
 
         theorem fill_block_calls_nothing: calls_with_memory(fill_block::native) = 0 { Refl() }
+
+        fn is_load(o: Op) → Bool {
+            match o {
+                load(_) => true,
+                load_item(_) => true,
+                peek(_) => true,
+                _ => false
+            }
+        }
+
+        fn is_store(o: Op) → Bool {
+            match o {
+                store(_) => true,
+                store_item(_) => true,
+                poke(_) => true,
+                _ => false
+            }
+        }
+
+        // Loads and stores of a routine, whatever they are of.
+        fn touched({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Pair<Nat, Nat> {
+            let c := (Optimize::improved_part(Optimize::by_rules(usual_rules), part(n))).code;
+            ((operations(is_load, _, _, c)(false)).fst, (operations(is_store, _, _, c)(false)).fst)
+        }
+
+        // Writing a byte of a packed block is one store. The word around it isn't loaded.
+        theorem write_a_byte: touched(fixed_write_8::native) = (0, 1) ∧ touched(growing_write_8::native) = (0, 1) { ⟨Refl(), Refl()⟩ }
+
+        theorem read_a_byte: touched(fixed_read_8::native) = (1, 0) ∧ touched(growing_read_8::native) = (1, 0) { ⟨Refl(), Refl()⟩ }
 
         fn is_choice(o: Op) → Bool {
             match o {
@@ -160,7 +191,7 @@ namespace Native {
 
         // Before and after, outside loops and inside. What a loop does once when it ends counts
         // as inside, where the optimizer has put it there. The numbers before count what the
-        // source proves too, such as `i < len(xs)`. Nothing of that is left afterwards.
+        // source proves too, such as `i < xs.len()`. Nothing of that is left afterwards.
         theorem sum_less: (before(work, sum::native), after(work, sum::native)) == ((1, 4), (1, 4)) { Refl() }
 
         theorem memchr_less: (before(work, memchr::native), after(work, memchr::native)) == ((1, 5), (0, 4)) { Refl() }
@@ -353,7 +384,7 @@ namespace Native {
         fn larger(a, b: Nat) → Nat { if leb(a, b) { b } else { a } }
 
         // The jumps on tests that one way through the code can meet.
-        fn most_tests(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+        fn most_tests(outs: Ways, ts: Scope, c: Code(outs, ts)) → Nat {
             match c {
                 set(_, _, _, _, _) with (rest) => rest,
                 branch(_, _, _, _, _) with (yes, no) => larger(yes, no) + 1,
@@ -382,7 +413,7 @@ namespace Native {
         }
 
         // The `==` that one way through the code can meet.
-        fn most_equal(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+        fn most_equal(outs: Ways, ts: Scope, c: Code(outs, ts)) → Nat {
             match c {
                 set(_, _, o, _, _) with (rest) => if is_equal(o) { rest + 1 } else { rest },
                 branch(_, _, _, _, _) with (yes, no) => larger(yes, no),

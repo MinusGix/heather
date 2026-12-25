@@ -14,41 +14,42 @@ import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Init::Basic::{ List::foldr };
 
 namespace Series {
     // The number one, in fixed point.
-    fn unit → Nat { pow(2, 160) }
+    fn unit → ℕ { pow(2, 160) }
 
     // The series that starts at one and whose term `k + 1` is term `k` times `± x * p k / q k`.
-    fn sum(negative: Bool, x: Nat, p, q: Nat → Nat) → Nat {
-        let step: Nat → Nat → Nat = |k, rest| {
-            let term = (x * rest * p(k)) / (unit * q(k));
+    fn sum(negative: Bool, x: ℕ, p, q: ℕ → ℕ) → ℕ {
+        let step: ℕ → ℕ → ℕ := λ k rest => {
+            let term := (x * rest * p(k)) / (unit * q(k));
             if negative { unit - term } else { unit + term }
         };
         List::foldr(step, unit, List::range(128))
     }
 
     // `artanh z / z`, for `z = a / b` up to a third.
-    fn artanhOver(a, b: Nat) → Nat { sum(false, (a * a * unit) / (b * b), |k| (2 * k) + 1, |k| (2 * k) + 3) }
+    fn artanhOver(a, b: ℕ) → ℕ { sum(false, (a * a * unit) / (b * b), λ k => (2 * k) + 1, λ k => (2 * k) + 3) }
 
     // `arctan z * (1 + z ^ 2) / z`, for `z = a / b` up to one.
-    fn arctanOver(a, b: Nat) → Nat { sum(false, (a * a * unit) / ((a * a) + (b * b)), |k| (2 * k) + 2, |k| (2 * k) + 3) }
+    fn arctanOver(a, b: ℕ) → ℕ { sum(false, (a * a * unit) / ((a * a) + (b * b)), λ k => (2 * k) + 2, λ k => (2 * k) + 3) }
 
-    fn ln2 → Nat { (2 * artanhOver(1, 3)) / 3 }
+    fn ln2 → ℕ { (2 * artanhOver(1, 3)) / 3 }
 
-    fn ln10 → Nat { (3 * ln2) + ((2 * artanhOver(1, 9)) / 9) }
+    fn ln10 → ℕ { (3 * ln2) + ((2 * artanhOver(1, 9)) / 9) }
 
-    fn pi → Nat { 2 * arctanOver(1, 1) }
+    fn pi → ℕ { 2 * arctanOver(1, 1) }
 
     // `y * log2 (a / b)`.
-    fn timesLog2(y: FloatValue, a, b: Nat) → ExactResult {
-        let high = max(a, b);
+    fn timesLog2(y: FloatValue, a, b: ℕ) → ExactResult {
+        let high := max(a, b);
         {
-            let whole = Nat::log2(high / min(a, b));
+            let whole := (high / min(a, b)).log2();
             {
-                let low = min(a, b) * pow(2, whole);
+                let low := min(a, b) * pow(2, whole);
                 {
-                    let top = (whole * ln2 * (high + low)) + (2 * (high - low) * artanhOver(high - low, high + low));
+                    let top := (whole * ln2 * (high + low)) + (2 * (high - low) * artanhOver(high - low, high + low));
                     Ieee::scale(Extended::one, ln2 * (high + low), Ieee::mul(Extended::format, y, FloatValue::finite(blt(a, b), top)))
                 }
             }
@@ -72,18 +73,18 @@ namespace Series {
 
     fn f2xm1(x: FloatValue) → ExactResult {
         match x {
-            finite(s, u) => if beq(u, Extended::one) { ExactResult::ratio(s, Extended::one, 1 + Bool::toNat(s)) } else { ExactResult::ratio(s, u * ln2 * sum(s, (u * ln2) / Extended::one, |_| 1, |k| k + 2), unit * unit) },
+            finite(s, u) => if beq(u, Extended::one) { ExactResult::ratio(s, Extended::one, 1 + s.toNat()) } else { ExactResult::ratio(s, u * ln2 * sum(s, (u * ln2) / Extended::one, λ _ => 1, λ k => k + 2), unit * unit) },
             _ => ExactResult::invalid
         }
     }
 
     // The angle of the point with coordinates `± x` and `± y`.
-    fn angle(left, below: Bool, x, y: Nat) → ExactResult {
-        let norm = max(1, (x * x) + (y * y));
+    fn angle(left, below: Bool, x, y: ℕ) → ExactResult {
+        let norm := max(1, (x * x) + (y * y));
         {
-            let small = x * y * arctanOver(min(x, y), max(x, y));
+            let small := x * y * arctanOver(min(x, y), max(x, y));
             {
-                let acute = if ble(y, x) { small } else { ((pi * norm) / 2) - small };
+                let acute := if ble(y, x) { small } else { ((pi * norm) / 2) - small };
                 ExactResult::ratio(below, (if left { (pi * norm) - acute } else { acute }) * Extended::one, norm * unit)
             }
         }
@@ -100,19 +101,19 @@ namespace Series {
     }
 
     // A right angle as argument reduction has it: π is cut to 66 bits. SDM 1 8.3.8.
-    fn rightAngle → Nat { (((pi * pow(2, 64)) / unit) * Extended::one) / pow(2, 65) }
+    fn rightAngle → ℕ { (((pi * pow(2, 64)) / unit) * Extended::one) / pow(2, 65) }
 
     // The sine of `x / one` plus `turns` right angles, multiplied by `unit`. A tiny square is kept
     // above zero, so that the result falls on the right side of `x` or of one.
-    fn sine(turns, x: Nat) → FloatValue {
-        let q = Ieee::roundDiv(RoundMode::nearest, false, x, rightAngle);
+    fn sine(turns, x: ℕ) → FloatValue {
+        let q := Ieee::roundDiv(RoundMode::nearest, false, x, rightAngle);
         {
-            let r = Extended::distance(x, q * rightAngle);
+            let r := Extended::distance(x, q * rightAngle);
             {
-                let square = ((r * r * unit) / (Extended::one * Extended::one)) + (24 * min(r, 1));
+                let square := ((r * r * unit) / (Extended::one * Extended::one)) + (24 * min(r, 1));
                 {
-                    let flipped = ble(2, (q + turns) % 4);
-                    if beq((q + turns) % 2, 1) { FloatValue::finite(flipped, Extended::one * sum(true, square, |_| 1, |k| ((2 * k) + 1) * ((2 * k) + 2))) } else { FloatValue::finite(bne(flipped, blt(x, q * rightAngle)), r * sum(true, square, |_| 1, |k| ((2 * k) + 2) * ((2 * k) + 3))) }
+                    let flipped := ble(2, (q + turns) % 4);
+                    if beq((q + turns) % 2, 1) { FloatValue::finite(flipped, Extended::one * sum(true, square, λ _ => 1, λ k => ((2 * k) + 1) * ((2 * k) + 2))) } else { FloatValue::finite(bne(flipped, blt(x, q * rightAngle)), r * sum(true, square, λ _ => 1, λ k => ((2 * k) + 2) * ((2 * k) + 3))) }
                 }
             }
         }
@@ -143,37 +144,37 @@ namespace Series {
 
     // Rounded to a full significand, `n` eighths are within `bound / 20` units of `x`, except where a
     // small error crosses a power of two.
-    fn bounded(mode: RoundMode, negative: Bool, bound, x, eighth, n: Nat) → Bool {
-        let grid = pow(2, Ieee::excess(Extended::format, n, 1));
+    fn bounded(mode: RoundMode, negative: Bool, bound, x, eighth, n: ℕ) → Bool {
+        let grid := pow(2, Ieee::excess(Extended::format, n, 1));
         {
-            let rounded = Extended::distance(Ieee::roundDiv(mode, negative, n, grid) * grid * eighth, x);
+            let rounded := Extended::distance(Ieee::roundDiv(mode, negative, n, grid) * grid * eighth, x);
             blt(20 * min(rounded, Extended::distance(n * eighth, x) + (7 * eighth)), bound * 8 * eighth)
         }
     }
 
     // The quarter around `n` eighths is within `slack / 2 ^ 68` of `x`, relatively. If `x` fits a
     // significand, the quarter touches it and is not above the `best` one.
-    fn close(x, eighth, best, n, slack: Nat) → Bool {
-        let gap = Extended::distance(n * eighth, x) - eighth;
+    fn close(x, eighth, best, n, slack: ℕ) → Bool {
+        let gap := Extended::distance(n * eighth, x) - eighth;
         if beq(x % (8 * eighth), 0) { beq(gap, 0) && ble(n, best) } else { blt(pow(2, 68) * gap, slack * x) }
     }
 
     // What a processor may compute in place of a number other than zero, before it rounds: the middle
     // of a quarter of a unit in the last place, `step` quarters away.
-    fn near(mode: RoundMode, bound: Nat, slack: Option<Nat>, step: Int, v: ExactResult) → Option<ExactResult> {
+    fn near(mode: RoundMode, bound: ℕ, slack: Option<ℕ>, step: Int, v: ExactResult) → Option<ExactResult> {
         match v {
             ratio(s, a, b) => {
-                let shift = pow(2, Nat::log2(b) + 64);
+                let shift := pow(2, b.log2() + 64);
                 {
-                    let place = pow(2, Ieee::excess(Extended::format, a * shift, b));
+                    let place := pow(2, Ieee::excess(Extended::format, a * shift, b));
                     {
-                        let quarter = ((4 * a * shift) - Bool::toNat(Ieee::away(s, mode))) / (b * place);
+                        let quarter := ((4 * a * shift) - Ieee::away(s, mode).toNat()) / (b * place);
                         {
-                            let n = (2 * toNat(OfNat(quarter) + step)) + 1;
+                            let n := (2 * (OfNat(quarter) + step).toNat()) + 1;
                             {
-                                let x = 8 * a * shift;
+                                let x := 8 * a * shift;
                                 {
-                                    let tight = Option::all(close(x, b * place, (2 * quarter) + 1, n), slack);
+                                    let tight := Option::all(close(x, b * place, (2 * quarter) + 1, n), slack);
                                     if bne(a, 0) && bounded(mode, s, bound, x, b * place, n) && tight { Some(ExactResult::ratio(s, n * place, 8 * shift)) } else { None }
                                 }
                             }

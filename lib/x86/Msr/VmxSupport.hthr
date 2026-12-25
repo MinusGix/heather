@@ -17,6 +17,7 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Init::Basic::{ List::map };
 
 // The bits that must be set, and those that may be.
 record AllowedBits {
@@ -25,17 +26,17 @@ record AllowedBits {
 }
 
 namespace AllowedBits {
-    fn ofHalves(x: Bits(64)) → AllowedBits { AllowedBits(required = x & (BitVec::complement(Masks::high32)), allowed = x >> 32) }
+    fn ofHalves(x: Bits(64)) → AllowedBits { AllowedBits(required = x & (Masks::high32.complement()), allowed = x >> 32) }
 
-    fn admits(s: AllowedBits, checked, v: Bits(64)) → Bool { beq(((s.required & (BitVec::complement(v))) | (v & (BitVec::complement(s.allowed)))) & checked, bv(0, 64)) }
+    fn admits(s: AllowedBits, checked, v: Bits(64)) → Bool { beq(((s.required & (v.complement())) | (v & (s.allowed.complement()))) & checked, bv(0, 64)) }
 }
 
 // A field with default1 controls. `msr` reports them all as required, and `trueMsr` only those
 // that are. A.2.
 record Default1Field {
-    field: Nat,
-    msr: Nat,
-    trueMsr: Nat,
+    field: ℕ,
+    msr: ℕ,
+    trueMsr: ℕ,
     default1: Bits(64)
 }
 
@@ -44,30 +45,30 @@ namespace Default1Field {
 }
 
 namespace VmxMsr {
-    fn basic → Nat { 0x480 }
+    fn basic → ℕ { 0x480 }
 
-    fn misc → Nat { 0x485 }
+    fn misc → ℕ { 0x485 }
 
-    fn cr0Fixed0 → Nat { 0x486 }
+    fn cr0Fixed0 → ℕ { 0x486 }
 
-    fn cr0Fixed1 → Nat { 0x487 }
+    fn cr0Fixed1 → ℕ { 0x487 }
 
-    fn cr4Fixed0 → Nat { 0x488 }
+    fn cr4Fixed0 → ℕ { 0x488 }
 
-    fn cr4Fixed1 → Nat { 0x489 }
+    fn cr4Fixed1 → ℕ { 0x489 }
 
-    fn secondary → Nat { 0x48B }
+    fn secondary → ℕ { 0x48B }
 
-    fn eptVpid → Nat { 0x48C }
+    fn eptVpid → ℕ { 0x48C }
 
-    fn functions → Nat { 0x491 }
+    fn functions → ℕ { 0x491 }
 
-    fn tertiary → Nat { 0x492 }
+    fn tertiary → ℕ { 0x492 }
 
-    fn secondaryExit → Nat { 0x493 }
+    fn secondaryExit → ℕ { 0x493 }
 
     // Each exists if the processor allows one of the controls.
-    fn optional → List<Pair<Nat, List<VmxControl>>> { [(secondary, [VmxControl::secondary]), (eptVpid, [VmxControl::ept, VmxControl::enableVpid]), (functions, [VmxControl::functions]), (tertiary, [VmxControl::tertiary]), (secondaryExit, [VmxControl::secondaryExit])] }
+    fn optional → List<ℕ × List<VmxControl>> { [(secondary, [VmxControl::secondary]), (eptVpid, [VmxControl::ept, VmxControl::enableVpid]), (functions, [VmxControl::functions]), (tertiary, [VmxControl::tertiary]), (secondaryExit, [VmxControl::secondaryExit])] }
 }
 
 namespace VmxSupport {
@@ -81,96 +82,96 @@ namespace VmxSupport {
 
     fn eptVpid(x: VmxSupport) → Bits(64) { x.capability(VmxMsr::eptVpid) }
 
-    fn revision(x: VmxSupport) → Bits(31) { Bits::slice(basic(x), 0, 31) }
+    fn revision(x: VmxSupport) → Bits(31) { x.basic().slice(0, 31) }
 
-    fn regionBytes(x: VmxSupport) → Nat { Bits::field(basic(x), 32, 13) }
+    fn regionBytes(x: VmxSupport) → ℕ { x.basic().field(32, 13) }
 
-    fn narrowAddresses(x: VmxSupport) → Bool { Bits::bit(basic(x), 48) }
+    fn narrowAddresses(x: VmxSupport) → Bool { x.basic().bit(48) }
 
-    fn dualMonitor(x: VmxSupport) → Bool { Bits::bit(basic(x), 49) }
+    fn dualMonitor(x: VmxSupport) → Bool { x.basic().bit(49) }
 
-    fn memoryType(x: VmxSupport) → Nat { Bits::field(basic(x), 50, 4) }
+    fn memoryType(x: VmxSupport) → ℕ { x.basic().field(50, 4) }
 
-    fn reportsStringPorts(x: VmxSupport) → Bool { Bits::bit(basic(x), 54) }
+    fn reportsStringPorts(x: VmxSupport) → Bool { x.basic().bit(54) }
 
-    fn hasTrueMsrs(x: VmxSupport) → Bool { Bits::bit(basic(x), 55) }
+    fn hasTrueMsrs(x: VmxSupport) → Bool { x.basic().bit(55) }
 
-    fn freeErrorCodes(x: VmxSupport) → Bool { Bits::bit(basic(x), 56) }
+    fn freeErrorCodes(x: VmxSupport) → Bool { x.basic().bit(56) }
 
-    fn nestedExceptions(x: VmxSupport) → Bool { Bits::bit(basic(x), 58) }
+    fn nestedExceptions(x: VmxSupport) → Bool { x.basic().bit(58) }
 
-    fn timerRate(x: VmxSupport) → Nat { Bits::field(misc(x), 0, 5) }
+    fn timerRate(x: VmxSupport) → ℕ { x.misc().field(0, 5) }
 
-    fn savesLongMode(x: VmxSupport) → Bool { Bits::bit(misc(x), 5) }
+    fn savesLongMode(x: VmxSupport) → Bool { x.misc().bit(5) }
 
-    fn hasActivity(x: VmxSupport, state: Nat) → Bool { beq(state, 0) || (ble(state, 3) && Bits::bit(misc(x), 5 + state)) }
+    fn hasActivity(x: VmxSupport, state: ℕ) → Bool { beq(state, 0) || (ble(state, 3) && x.misc().bit(5 + state)) }
 
-    fn tracesInVmx(x: VmxSupport) → Bool { Bits::bit(misc(x), 14) }
+    fn tracesInVmx(x: VmxSupport) → Bool { x.misc().bit(14) }
 
-    fn cr3TargetLimit(x: VmxSupport) → Nat { Bits::field(misc(x), 16, 9) }
+    fn cr3TargetLimit(x: VmxSupport) → ℕ { x.misc().field(16, 9) }
 
-    fn msrListLimit(x: VmxSupport) → Nat { 512 * (Bits::field(misc(x), 25, 3) + 1) }
+    fn msrListLimit(x: VmxSupport) → ℕ { 512 * (x.misc().field(25, 3) + 1) }
 
-    fn writesExitFields(x: VmxSupport) → Bool { Bits::bit(misc(x), 29) }
+    fn writesExitFields(x: VmxSupport) → Bool { x.misc().bit(29) }
 
-    fn emptyInstructions(x: VmxSupport) → Bool { Bits::bit(misc(x), 30) }
+    fn emptyInstructions(x: VmxSupport) → Bool { x.misc().bit(30) }
 
     // Each field of controls.
-    fn controls(x: VmxSupport) → List<Pair<Nat, AllowedBits>> { append(List::map(|f| (f.field, AllowedBits::ofHalves(x.capability(if hasTrueMsrs(x) { f.trueMsr } else { f.msr }))), Default1Field::all), [(Vmcs::secondaryControls, AllowedBits::ofHalves(x.capability(VmxMsr::secondary))), (Vmcs::functionControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::functions))), (Vmcs::tertiaryControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::tertiary))), (Vmcs::secondaryExitControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::secondaryExit)))]) }
+    fn controls(x: VmxSupport) → List<ℕ × AllowedBits> { List::map(λ f => (f.field, AllowedBits::ofHalves(x.capability(if x.hasTrueMsrs() { f.trueMsr } else { f.msr }))), Default1Field::all) ++ [(Vmcs::secondaryControls, AllowedBits::ofHalves(x.capability(VmxMsr::secondary))), (Vmcs::functionControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::functions))), (Vmcs::tertiaryControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::tertiary))), (Vmcs::secondaryExitControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::secondaryExit)))] }
 
-    fn allows(x: VmxSupport, c: VmxControl) → Bool { List::all(Cons(c, Option::getD(List::lookup(c.field, VmxControl::activators), Nil)), |d| Option::any(|y| Bits::bit(y.allowed, d.bit), List::lookup(d.field, controls(x)))) }
+    fn allows(x: VmxSupport, c: VmxControl) → Bool { [c, ..List::lookup(c.field, VmxControl::activators).getD([])].all(λ d => Option::any(λ y => y.allowed.bit(d.bit), List::lookup(d.field, x.controls()))) }
 
-    fn hasCapability(x: VmxSupport, index: Nat) → Bool { if List::any(Default1Field::all, |y| beq(y.trueMsr, index)) { hasTrueMsrs(x) } else { Option::all(|y| List::any(y, allows(x)), List::lookup(index, VmxMsr::optional)) } }
+    fn hasCapability(x: VmxSupport, index: ℕ) → Bool { if Default1Field::all.any(λ y => beq(y.trueMsr, index)) { x.hasTrueMsrs() } else { Option::all(λ y => y.any(x.allows()), List::lookup(index, VmxMsr::optional)) } }
 
-    fn hasField(x: VmxSupport, field: Nat) → Bool { bne(x.kept(field), bv(0, 64)) }
+    fn hasField(x: VmxSupport, field: ℕ) → Bool { bne(x.kept(field), bv(0, 64)) }
 
     // The part of an image that lies in the region.
-    fn inRegion(x: VmxSupport, image: VmcsImage) → VmcsImage { Bits::zext(32704, Bits::slice(image, 0, 8 * (regionBytes(x) - 8))) }
+    fn inRegion(x: VmxSupport, image: VmcsImage) → VmcsImage { Bits::zext(32704, image.slice(0, 8 * (x.regionBytes() - 8))) }
 }
 
 namespace Vmcs {
     // An unrestricted guest may clear PE and PG.
-    fn checkedInCr0(v: Vmcs) → Bits(64) { if Vmcs::has(v, VmxControl::unrestricted) { BitVec::complement(Masks::bitsAt([0, 31])) } else { Masks::everyBit } }
+    fn checkedInCr0(v: Vmcs) → Bits(64) { if v.has(VmxControl::unrestricted) { Masks::bitsAt([0, 31]).complement() } else { Masks::everyBit } }
 }
 
 namespace CpuModel {
-    fn describesVmx(c: CpuModel, index: Bits(32)) → Bool { (! CpuModel::hasQuirk(c, Quirk::amdRegisters)) && ble(VmxMsr::basic, Bits::toNat(index)) && ble(Bits::toNat(index), VmxMsr::secondaryExit) }
+    fn describesVmx(c: CpuModel, index: Bits(32)) → Bool { (! c.hasQuirk(Quirk::amdRegisters)) && ble(VmxMsr::basic, index.toNat()) && ble(index.toNat(), VmxMsr::secondaryExit) }
 }
 
 namespace EptCapability {
-    fn executeOnly → Nat { 0 }
+    fn executeOnly → ℕ { 0 }
 
-    fn fourLevels → Nat { 6 }
+    fn fourLevels → ℕ { 6 }
 
-    fn fiveLevels → Nat { 7 }
+    fn fiveLevels → ℕ { 7 }
 
-    fn uncached → Nat { 8 }
+    fn uncached → ℕ { 8 }
 
-    fn writeBack → Nat { 14 }
+    fn writeBack → ℕ { 14 }
 
-    fn pages2m → Nat { 16 }
+    fn pages2m → ℕ { 16 }
 
-    fn pages1g → Nat { 17 }
+    fn pages1g → ℕ { 17 }
 
-    fn invept → Nat { 20 }
+    fn invept → ℕ { 20 }
 
-    fn flags → Nat { 21 }
+    fn flags → ℕ { 21 }
 
-    fn advancedReports → Nat { 22 }
+    fn advancedReports → ℕ { 22 }
 
-    fn shadowStacks → Nat { 23 }
+    fn shadowStacks → ℕ { 23 }
 
-    fn inveptKinds → Nat { 24 }
+    fn inveptKinds → ℕ { 24 }
 
-    fn invvpid → Nat { 32 }
+    fn invvpid → ℕ { 32 }
 
-    fn invvpidKinds → Nat { 40 }
+    fn invvpidKinds → ℕ { 40 }
 }
 
 namespace CpuModel {
     // SDM 3C 29.2.1.1.
     fn acceptsEptPointer(c: CpuModel, p: EptPointer) → Bool {
-        let offers = Bits::bit(VmxSupport::eptVpid(c.vmx));
-        Option::any(offers, List::lookup(EptPointer::memoryType(p), [(0, EptCapability::uncached), (6, EptCapability::writeBack)])) && Option::any(offers, List::lookup(EptPointer::levels(p), [(4, EptCapability::fourLevels), (5, EptCapability::fiveLevels)])) && ((! EptPointer::setsFlags(p)) || offers(EptCapability::flags)) && ((! EptPointer::checksShadowStacks(p)) || offers(EptCapability::shadowStacks)) && CpuModel::aligned(c, 12, p & (BitVec::complement(Masks::bitsBelow(8))))
+        let offers := c.vmx.eptVpid().bit();
+        Option::any(offers, List::lookup(p.memoryType(), [(0, EptCapability::uncached), (6, EptCapability::writeBack)])) && Option::any(offers, List::lookup(p.levels(), [(4, EptCapability::fourLevels), (5, EptCapability::fiveLevels)])) && ((! p.setsFlags()) || offers(EptCapability::flags)) && ((! p.checksShadowStacks()) || offers(EptCapability::shadowStacks)) && c.aligned(12, p & (Masks::bitsBelow(8).complement()))
     }
 }

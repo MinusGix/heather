@@ -23,6 +23,8 @@ import x86::Std::List;
 import x86::Config::Feature;
 import x86::Thread::Features;
 import std::num;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 fn Linear → Sort { Bits(64) }
 
@@ -37,27 +39,27 @@ record Rights {
     // The program, which never changes.
     code: Linear → Option<Byte>,
     // None, unless it is said.
-    features: List<Feature> := Nil
+    features: List<Feature> := []
 }
 
 // The same rights with these features, which a theorem about a program can name.
 fn Rights::using(own: Rights, features: List<Feature>) → Rights { own with { features = features } }
 
 namespace Rights {
-    fn Readable(own: Rights, la: Linear) → Sort { Or::<own.reads(la) == true, own.writes(la) == true> }
+    fn Readable(own: Rights, la: Linear) → Sort { own.reads(la) ∨ own.writes(la) }
 
     // The thread may make an access of this kind to the byte.
     fn Permits(own: Rights, acc: AccessKind, la: Linear) → Sort {
         match acc {
-            read => Readable(own, la),
-            write => own.writes(la) == true,
-            execute => Sigma(|b: Byte| own.code(la) == Some(b)),
+            read => own.Readable(la),
+            write => own.writes(la),
+            execute => Sigma(λ(b: Byte) => own.code(la) = Some(b)),
             _ => Empty
         }
     }
 
     // The byte belongs to the thread.
-    fn Owned(own: Rights, la: Linear) → Sort { Or::<Readable(own, la), Sigma(|b: Byte| own.code(la) == Some(b))> }
+    fn Owned(own: Rights, la: Linear) → Sort { own.Readable(la) ∨ Sigma(λ(b: Byte) => own.code(la) = Some(b)) }
 }
 
 // Where each byte of the thread is in physical memory.
@@ -65,30 +67,30 @@ fn Placement → Sort { Linear → PAddr }
 
 // The frame of physical memory that holds each page. It may change whenever the kernel runs.
 record Frames {
-    base: Nat → PAddr
+    base: ℕ → PAddr
 }
 
 namespace Frames {
-    fn place(f: Frames, la: Linear) → PAddr { f.base(Bits::toNat(la) / Address::pageBytes) + Bits::toNat(la) % Address::pageBytes }
+    fn place(f: Frames, la: Linear) → PAddr { f.base(la.toNat() / Address::pageBytes) + la.toNat() % Address::pageBytes }
 
     // Different bytes of the thread are in different places.
-    fn Apart(own: Rights, f: Frames) → Sort { (la, lb: Linear) → Rights::Owned(own, la) → Rights::Owned(own, lb) → place(f, la) == place(f, lb) → la == lb }
+    fn Apart(own: Rights, f: Frames) → Sort { (la, lb: Linear) → own.Owned(la) → own.Owned(lb) → f.place(la) = f.place(lb) → la = lb }
 }
 
 // A byte to store, by linear address.
-fn Stored → Sort { List<Pair<Linear, Byte>> }
+fn Stored → Sort { List<Linear × Byte> }
 
 namespace Stored {
-    fn at(place: Placement, s: Stored) → Bytes { List::map(|x| (place(x.fst), x.snd), s) }
+    fn at(place: Placement, s: Stored) → Bytes { List::map(λ x => (place(x.fst), x.snd), s) }
 
     // The memory after the store.
-    fn after(s: Stored, m: Bytewise) → Bytewise { |a| List::foldl(|b, x| if beq(a, x.fst) { x.snd } else { b }, m(a), s) }
+    fn after(s: Stored, m: Bytewise) → Bytewise { λ a => List::foldl(λ b x => if beq(a, x.fst) { x.snd } else { b }, m(a), s) }
 }
 
 fn Each<A>(P: A → Sort, xs: List<A>) → Sort {
     match xs {
-        Nil => Unit,
-        Cons(x, rest) => Pair<P(x), Each(P, rest)>
+        [] => Unit,
+        [x, ..rest] => P(x) × Each(P, rest)
     }
 }
 
@@ -103,14 +105,14 @@ namespace Prog {
                 _ => Empty
             },
             ask(q, k) with (rec) => match q generalizing (k, rec) {
-                any(bound) => (n: Nat) → Le(n, bound) → rec(n, r, m),
+                any(bound) => (n: ℕ) → Le(n, bound) → rec(n, r, m),
                 choice(_) => (b: Bool) → rec(b, r, m),
-                translate(la, acc) => Pair<Pair<acc == Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64), Rights::Permits(own, acc.kind, la)>, Pair<rec(Translation::ok(place(la)), r, m), (c: PageFaultCause) → rec(Translation::pageFault(c), r, m)>>,
-                fetch(loc) => Sigma(|bytes: Stored| Pair<Pair<loc == Bytes::loc(Stored::at(place, bytes)), Each(|x| own.code(x.fst) == Some(x.snd), bytes)>, rec(Some(List::map(|x| x.snd, bytes)), r, m)>),
-                load(loc) => Sigma(|las: List<Linear>| Pair<Pair<loc == List::map(place, las), Each(Rights::Readable(own), las)>, rec(Bits::ofBytes(8 * List::length(loc), List::map(m, las)), r, m)>),
+                translate(la, acc) => ((acc = Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64)) × own.Permits(acc.kind, la)) × rec(Translation::ok(place(la)), r, m) × (c: PageFaultCause) → rec(Translation::pageFault(c), r, m),
+                fetch(loc) => Sigma(λ(bytes: Stored) => ((loc = Stored::at(place, bytes).loc()) × Each(λ x => own.code(x.fst) = Some(x.snd), bytes)) × rec(Some(List::map(λ x => x.snd, bytes)), r, m)),
+                load(loc) => Sigma(λ(las: List<Linear>) => ((loc = List::map(place, las)) × Each(own.Readable(), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(m, las)), r, m)),
                 // The thread sees its own stores in the order in which it made them, whatever their kind.
-                store(kind, bytes) => Sigma(|s: Stored| Pair<Pair<bytes == Stored::at(place, s), Each(|x| own.writes(x.fst) == true, s)>, rec((), r, Stored::after(s, m))>),
-                persist(f) => Pair<Regs::switches(f(r)) == Regs::switches(r), rec((), f(r), m)>,
+                store(kind, bytes) => Sigma(λ(s: Stored) => ((bytes = Stored::at(place, s)) × Each(λ x => own.writes(x.fst), s)) × rec((), r, s.after(m))),
+                persist(f) => (Regs::switches(f(r)) = Regs::switches(r)) × rec((), f(r), m),
                 // A fence orders what other processors see. The thread sees no difference.
                 fence(f) => rec((), r, m),
                 _ => Empty
@@ -122,14 +124,14 @@ namespace Prog {
     theorem runs_mono<α>({ own: Rights }, { place: Placement }, { done, done': α → Regs → Bytewise → Sort }, { fault, fault': Exception → Regs → Bytewise → Sort }, onDone: (a: α, r: Regs, m: Bytewise) → done(a, r, m) → done'(a, r, m), onFault: (e: Exception, r: Regs, m: Bytewise) → fault(e, r, m) → fault'(e, r, m), t: Prog<α>, r: Regs, m: Bytewise, h: Runs(own, place, done, fault, t, r, m)): Runs(own, place, done', fault', t, r, m) {
         match t generalizing (r, m, h) {
             ret(a) => onDone(a, r, m, h),
-            exit(x) => match x generalizing (h) {
+            exit(x) => match x {
                 raise(e) => onFault(e, r, m, h),
                 _ => h
             },
-            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
-                any(bound) => |n, le| rec(n, r, m, h(n, le)),
-                choice(_) => |b| rec(b, r, m, h(b)),
-                translate(la, acc) => (h.fst, (rec(_, r, m, h.snd.fst), |c| rec(_, r, m, h.snd.snd(c)))),
+            ask(q, k) with (rec) => match q {
+                any(bound) => λ n le => rec(n, r, m, h(n, le)),
+                choice(_) => λ b => rec(b, r, m, h(b)),
+                translate(la, acc) => (h.fst, (rec(_, r, m, h.snd.fst), λ c => rec(_, r, m, h.snd.snd(c)))),
                 fetch(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
                 load(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
                 store(kind, bytes) => (h.fst, (h.snd.fst, rec(_, r, _, h.snd.snd))),
@@ -140,17 +142,17 @@ namespace Prog {
         }
     }
 
-    theorem runs_bind<α, β>({ own: Rights }, { place: Placement }, { done: β → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, f: α → Prog<β>, t: Prog<α>, r: Regs, m: Bytewise, h: Runs(own, place, |a, r, m| Runs(own, place, done, fault, f(a), r, m), fault, t, r, m)): Runs(own, place, done, fault, bind(t, f), r, m) {
+    theorem runs_bind<α, β>({ own: Rights }, { place: Placement }, { done: β → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, f: α → Prog<β>, t: Prog<α>, r: Regs, m: Bytewise, h: Runs(own, place, λ a r m => Runs(own, place, done, fault, f(a), r, m), fault, t, r, m)): Runs(own, place, done, fault, t.bind(f), r, m) {
         match t generalizing (r, m, h) {
             ret(a) => h,
-            exit(x) => match x generalizing (h) {
+            exit(x) => match x {
                 raise(e) => h,
                 _ => h
             },
-            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
-                any(bound) => |n, le| rec(n, r, m, h(n, le)),
-                choice(_) => |b| rec(b, r, m, h(b)),
-                translate(la, acc) => (h.fst, (rec(_, r, m, h.snd.fst), |c| rec(_, r, m, h.snd.snd(c)))),
+            ask(q, k) with (rec) => match q {
+                any(bound) => λ n le => rec(n, r, m, h(n, le)),
+                choice(_) => λ b => rec(b, r, m, h(b)),
+                translate(la, acc) => (h.fst, (rec(_, r, m, h.snd.fst), λ c => rec(_, r, m, h.snd.snd(c)))),
                 fetch(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
                 load(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
                 store(kind, bytes) => (h.fst, (h.snd.fst, rec(_, r, _, h.snd.snd))),
@@ -162,17 +164,17 @@ namespace Prog {
     }
 
     // A fault that is caught is a result.
-    theorem runs_attempt<α>({ own: Rights }, { place: Placement }, { done: Sum<Exception, α> → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, t: Prog<α>, r: Regs, m: Bytewise, h: Runs(own, place, |a| done(Sum::inr(a)), |e| done(Sum::inl(e)), t, r, m)): Runs(own, place, done, fault, attempt(t), r, m) {
+    theorem runs_attempt<α>({ own: Rights }, { place: Placement }, { done: Sum<Exception, α> → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, t: Prog<α>, r: Regs, m: Bytewise, h: Runs(own, place, λ a => done(Sum::inr(a)), λ e => done(Sum::inl(e)), t, r, m)): Runs(own, place, done, fault, t.attempt(), r, m) {
         match t generalizing (r, m, h) {
             ret(a) => h,
-            exit(x) => match x generalizing (h) {
+            exit(x) => match x {
                 raise(e) => h,
                 _ => h
             },
-            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
-                any(bound) => |n, le| rec(n, r, m, h(n, le)),
-                choice(_) => |b| rec(b, r, m, h(b)),
-                translate(la, acc) => (h.fst, (rec(_, r, m, h.snd.fst), |c| rec(_, r, m, h.snd.snd(c)))),
+            ask(q, k) with (rec) => match q {
+                any(bound) => λ n le => rec(n, r, m, h(n, le)),
+                choice(_) => λ b => rec(b, r, m, h(b)),
+                translate(la, acc) => (h.fst, (rec(_, r, m, h.snd.fst), λ c => rec(_, r, m, h.snd.snd(c)))),
                 fetch(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
                 load(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
                 store(kind, bytes) => (h.fst, (h.snd.fst, rec(_, r, _, h.snd.snd))),

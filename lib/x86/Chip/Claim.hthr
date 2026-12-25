@@ -90,60 +90,60 @@ namespace CpuModel {
     fn fits(c: CpuModel, y: Evidence) → Bool {
         match y {
             manual => true,
-            measured(family) => List::contains(Vendor::chips(c.vendor), family) && List::all(Vendor::chipFeatures(c.vendor), CpuModel::has(c)) && (CpuModel::has(c, Feature::hypervisor) || Chip::includes(family, CpuModel::modelLeaf(c).eax))
+            measured(family) => c.vendor.chips().contains(family) && c.vendor.chipFeatures().all(c.has()) && (c.has(Feature::hypervisor) || family.includes(c.modelLeaf().eax))
         }
     }
 
     // What a valid profile must admit for the processor.
     fn profile(c: CpuModel, y: Evidence) → Profile {
         match y {
-            manual => Vendor::profile(c.vendor),
-            measured(family) => Profile::seenOn(Vendor::profile(c.vendor), family)
+            manual => c.vendor.profile(),
+            measured(family) => c.vendor.profile().seenOn(family)
         }
     }
 }
 
 namespace Evidence {
     // The value a result must have, if the evidence fixes one.
-    fn knownResult(f: ChipResult, width: Nat, inputs: List<Nat>, u: Evidence) → Option<Bits(width)> {
+    fn knownResult(f: ChipResult, width: ℕ, inputs: List<ℕ>, u: Evidence) → Option<Bits(width)> {
         match u {
             manual => None,
-            measured(family) => Chip::knownResult(family, f, width, inputs)
+            measured(family) => family.knownResult(f, width, inputs)
         }
     }
 }
 
 namespace Config {
     // The configuration could describe a real system.
-    record Valid(n: Nat, cfg: Config(n), e: Evidence) {
-        profileCovers: (i: Fin(n)) → Profile::Le(CpuModel::profile(cfg.cpu(i), e), cfg.profile),
-        resultFixed: (i: Fin(n), f: ChipResult, width: Nat, inputs: List<Nat>, y: Bits(width)) → Evidence::knownResult(f, width, inputs, e) == Some(y) → cfg.cpu(i).result(f, width, inputs) == y,
-        fits: (i: Fin(n)) → CpuModel::fits(cfg.cpu(i), e) == true,
-        covered: (i: Fin(n)) → CpuModel::covered(cfg.cpu(i)) == true,
-        reportedWorks: (i: Fin(n), f: Feature) → CpuModel::reports(cfg.cpu(i), f) == true → CpuModel::has(cfg.cpu(i), f) == true,
+    record Valid(n: ℕ, cfg: Config(n), e: Evidence) {
+        profileCovers: (i: Fin(n)) → cfg.cpu(i).profile(e).Le(cfg.profile),
+        resultFixed: (i: Fin(n), f: ChipResult, width: ℕ, inputs: List<ℕ>, y: Bits(width)) → Evidence::knownResult(f, width, inputs, e) = Some(y) → cfg.cpu(i).result(f, width, inputs) = y,
+        fits: (i: Fin(n)) → cfg.cpu(i).fits(e),
+        covered: (i: Fin(n)) → cfg.cpu(i).covered(),
+        reportedWorks: (i: Fin(n), f: Feature) → cfg.cpu(i).reports(f) → cfg.cpu(i).has(f),
         // Processors that report a feature alike have it alike.
-        unreportedAgree: (i, j: Fin(n), f: Feature) → CpuModel::reports(cfg.cpu(i), f) == CpuModel::reports(cfg.cpu(j), f) → CpuModel::has(cfg.cpu(i), f) == CpuModel::has(cfg.cpu(j), f),
-        oneVendor: (i, j: Fin(n)) → cfg.cpu(i).vendor == cfg.cpu(j).vendor,
+        unreportedAgree: (i, j: Fin(n), f: Feature) → cfg.cpu(i).reports(f) = cfg.cpu(j).reports(f) → cfg.cpu(i).has(f) = cfg.cpu(j).has(f),
+        oneVendor: (i, j: Fin(n)) → cfg.cpu(i).vendor = cfg.cpu(j).vendor,
         // Above the last leaf CPUID may return any value, so the table has zeros there.
-        nothingBeyondLastLeaf: (i: Fin(n), leaf, subleaf: Nat, reg: CpuidReg) → Lt(CpuModel::lastLeaf(cfg.cpu(i), leaf), leaf) → CpuidResult::get(cfg.cpu(i).cpuid(leaf, subleaf), reg) == bv(0, 32),
+        nothingBeyondLastLeaf: (i: Fin(n), leaf, subleaf: ℕ, reg: CpuidReg) → Lt(cfg.cpu(i).lastLeaf(leaf), leaf) → cfg.cpu(i).cpuid(leaf, subleaf).get(reg) = bv(0, 32),
         // The parts of a save area have room for their state, lie apart and stay below 64 KiB.
-        saveAreaFits: (i: Fin(n)) → CpuModel::has(cfg.cpu(i), Feature::xsave) == true → CpuModel::saveAreaFits(cfg.cpu(i)) == true,
-        apicIdsDistinct: (i, j: Fin(n)) → CpuModel::apicId(cfg.cpu(i)) == CpuModel::apicId(cfg.cpu(j)) → i == j,
-        physBitsBound: (i: Fin(n)) → Le(CpuModel::physBits(cfg.cpu(i)), 52),
-        ramAddressable: (i: Fin(n), a: PAddr) → Config::isRam(cfg, a) == true → Lt(a, pow(2, CpuModel::physBits(cfg.cpu(i))))
+        saveAreaFits: (i: Fin(n)) → cfg.cpu(i).has(Feature::xsave) → cfg.cpu(i).saveAreaFits(),
+        apicIdsDistinct: (i, j: Fin(n)) → cfg.cpu(i).apicId() = cfg.cpu(j).apicId() → i = j,
+        physBitsBound: (i: Fin(n)) → Le(cfg.cpu(i).physBits(), 52),
+        ramAddressable: (i: Fin(n), a: PAddr) → cfg.isRam(a) → Lt(a, pow(2, cfg.cpu(i).physBits()))
     }
 
     // A theorem about a kernel that runs VMX instructions assumes this too.
-    record ValidVmx(n: Nat, cfg: Config(n)) {
+    record ValidVmx(n: ℕ, cfg: Config(n)) {
         each: (i: Fin(n)) → CpuModel::ValidVmx(cfg.cpu(i)),
         // Processors of one revision read each other's VMCS.
-        oneLayout: (i, j: Fin(n)) → VmxSupport::revision(cfg.cpu(i).vmx) == VmxSupport::revision(cfg.cpu(j).vmx) → VmxSupport::Reads(cfg.cpu(i).vmx, cfg.cpu(j).vmx)
+        oneLayout: (i, j: Fin(n)) → cfg.cpu(i).vmx.revision() = cfg.cpu(j).vmx.revision() → VmxSupport::Reads(cfg.cpu(i).vmx, cfg.cpu(j).vmx)
     }
 
     // Valid, with only what some processor may show. A theorem about a vendor or a measured family
     // assumes this, since a valid profile may be larger.
-    record Exact(n: Nat, cfg: Config(n), e: Evidence) {
+    record Exact(n: ℕ, cfg: Config(n), e: Evidence) {
         valid: Valid(_, cfg, e),
-        least: (d: Choice, shown: Bool) → Policy::admits(cfg.profile(d), shown) == true → Sigma(|i: Fin(n)| Policy::admits(CpuModel::profile(cfg.cpu(i), e, d), shown) == true)
+        least: (d: Choice, shown: Bool) → cfg.profile(d).admits(shown) → Sigma(λ(i: Fin(n)) => cfg.cpu(i).profile(e, d).admits(shown))
     }
 }

@@ -38,10 +38,12 @@ import x86::Std::Option;
 import x86::Std::Sum;
 import x86::Syntax::General;
 import x86::Syntax::Operand;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::take, List::zip };
 
 // How one batch runs: its extra elements, the order of its accesses, and whether stores repeat.
 record StringBatch {
-    ahead: Nat,
+    ahead: ℕ,
     order: MoveOrder,
     redo: Bool
 }
@@ -62,73 +64,73 @@ namespace StringOp {
 }
 
 namespace StringInstr {
-    fn single(s: StringInstr) → Bool { beq(StringOp::rep(s.op), Rep::none) }
+    fn single(s: StringInstr) → Bool { beq(s.op.rep(), Rep::none) }
 
-    fn repeats(s: StringInstr) → Bool { bne(StringOp::rep(s.op), Rep::none) }
+    fn repeats(s: StringInstr) → Bool { bne(s.op.rep(), Rep::none) }
 
-    fn storeKind(s: StringInstr) → StoreKind { if single(s) { StoreKind::plain } else { StoreKind::string } }
+    fn storeKind(s: StringInstr) → StoreKind { if s.single() { StoreKind::plain } else { StoreKind::string } }
 
     // Pointer register `g` after `k` elements.
-    fn pointer(s: StringInstr, g: Gpr, k: Nat) → Sem(Bits(Size16Up::bits(s.addressSize))) {
-        let distance = Bits::ofNat(Size16Up::bits(s.addressSize), k * Size::bytes(s.size));
-        Sem::pure((<- ReadWrite::readGpr(Size16Up::size(s.addressSize), g)) + Scalar::negateIf((<- Sem::regs).flags.df, distance))
+    fn pointer(s: StringInstr, g: Gpr, k: ℕ) → Sem(Bits(s.addressSize.bits())) {
+        let distance := Bits::ofNat(s.addressSize.bits(), k * s.size.bytes());
+        Sem::pure((<- ReadWrite::readGpr(s.addressSize.size(), g)) + Scalar::negateIf((<- Sem::regs).flags.df, distance))
     }
 
-    fn step(s: StringInstr, g: Gpr, k: Nat) → Sem(Unit) { ReadWrite::writeGpr(Size16Up::size(s.addressSize), g, (<- pointer(s, g, k))) }
+    fn step(s: StringInstr, g: Gpr, k: ℕ) → Sem(Unit) { ReadWrite::writeGpr(s.addressSize.size(), g, (<- s.pointer(g, k))) }
 
-    fn source(s: StringInstr, seg: Seg, k: Nat) → Sem(Loc) { Access::locate(seg, Bits::zext(64, (<- pointer(s, Gpr::rsi, k))), Size::bytes(s.size), AccessKind::read) }
+    fn source(s: StringInstr, seg: Seg, k: ℕ) → Sem(Loc) { Access::locate(seg, Bits::zext(64, (<- s.pointer(Gpr::rsi, k))), s.size.bytes(), AccessKind::read) }
 
-    fn target(s: StringInstr, kind: AccessKind, k: Nat) → Sem(Loc) { Access::locate(Seg::es, Bits::zext(64, (<- pointer(s, Gpr::rdi, k))), Size::bytes(s.size), kind) }
+    fn target(s: StringInstr, kind: AccessKind, k: ℕ) → Sem(Loc) { Access::locate(Seg::es, Bits::zext(64, (<- s.pointer(Gpr::rdi, k))), s.size.bytes(), kind) }
 
     // Element 0, and those of the extra elements that precede any failure.
-    fn batch<α>(plan: StringBatch, element: Nat → Sem(α)) → Sem(List<α>) {
-        let first = Prog::bind((<- Sem::detach(element(0))), |a| Prog::ret(Some(a)));
-        let later <- Sem::mapM(|k| Sem::detach(element(k)), List::range'(1, plan.ahead));
-        let trees = Cons(first, List::map(Prog::toOption, later));
+    fn batch<α>(plan: StringBatch, element: ℕ → Sem(α)) → Sem(List<α>) {
+        let first := (<- element(0).detach()).bind(λ a => Prog::ret(Some(a)));
+        let later <- Sem::mapM(λ k => element(k).detach(), List::range'(1, plan.ahead));
+        let trees := [first, ..List::map(Prog::toOption, later)];
         let results <- if beq(plan.order, MoveOrder::inOrder) { Sem::mapM(Sem::lift, trees) } else { Sem::lift(Prog::interleaveAll(trees)) };
-        Sem::pure(List::filterMap(|x| x, List::takeWhile(Option::isSome, results)))
+        Sem::pure(List::filterMap(λ x => x, List::takeWhile(Option::isSome, results)))
     }
 
     // Whether a write to `la` would reach `loc`. Finding out may mark the page of `la` dirty.
     fn writesInto(loc: Loc, la: Bits(64)) → Sem(Bool) {
-        let a <- Sem::lift(Prog::toOption(Physical::translate(la, (<- Access::programAccess(AccessKind::write)))));
+        let a <- Sem::lift(Physical::translate(la, (<- Access::programAccess(AccessKind::write))).toOption());
         Sem::pure(Address::overlap(List::ofOption(a), loc))
     }
 
-    fn remaining(s: StringInstr) → Sem(Nat) { Sem::pure(Bits::toNat((<- ReadWrite::readGpr(Size16Up::size(s.addressSize), Gpr::rcx)))) }
+    fn remaining(s: StringInstr) → Sem(ℕ) { Sem::pure((<- ReadWrite::readGpr(s.addressSize.size(), Gpr::rcx)).toNat()) }
 
     // Whether the byte at a short `distance` from target `k` is among those that the instruction
     // writes, counting from when it was fetched.
-    fn isTarget(s: StringInstr, k: Nat, distance: Bits(64)) → Sem(Bool) {
-        let all = Bits::toNat(Bits::zext(Size16Up::bits(s.addressSize), Table::get((<- Sem::startRegs).gpr, Gpr::rcx)));
-        let left = (<- remaining(s)) - k;
-        let below = if (<- Sem::regs).flags.df { left - 1 } else { all - left };
-        let bytes: Nat → Bits(64) = |count| Bits::ofNat(64, min(128, count * Size::bytes(s.size)));
-        Sem::pure(Bits::ult(distance + bytes(below), bytes(below) + bytes(all - below)))
+    fn isTarget(s: StringInstr, k: ℕ, distance: Bits(64)) → Sem(Bool) {
+        let all := Bits::zext(s.addressSize.bits(), (<- Sem::startRegs).gpr.get(Gpr::rcx)).toNat();
+        let left := (<- s.remaining()) - k;
+        let below := if (<- Sem::regs).flags.df { left - 1 } else { all - left };
+        let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, min(128, count * s.size.bytes()));
+        Sem::pure((distance + bytes(below)).ult(bytes(below) + bytes(all - below)))
     }
 
     // Whether a repeated copy may store any value, because it also writes one of the source bytes
     // `loc` through another address or tag, at `twin`, 1 to 63 bytes from the target.
-    fn aliased(s: StringInstr, seg: Seg, k: Nat, loc: Loc) → Sem(Bool) {
-        let src <- Access::linearAddress(seg, Bits::zext(64, (<- pointer(s, Gpr::rsi, k))), 1, AccessKind::read);
-        let dst <- Access::linearAddress(Seg::es, Bits::zext(64, (<- pointer(s, Gpr::rdi, k))), 1, AccessKind::write);
-        let distance = Bits::sext(64, Bits::slice(dst - src, 0, 12));
-        let twin = dst - distance;
-        let apart = Bits::zext(64, (<- pointer(s, Gpr::rsi, k)) ⊕ (<- pointer(s, Gpr::rdi, k)));
-        let other = bne(twin, src) || (Regs::ignoresTags((<- Sem::regs)) && bne(apart >> 48, bv(0, 64)));
-        let near = repeats(s) && other && bne(twin, dst) && Bits::ult(distance + bv(63, 64), bv(127, 64));
+    fn aliased(s: StringInstr, seg: Seg, k: ℕ, loc: Loc) → Sem(Bool) {
+        let src <- Access::linearAddress(seg, Bits::zext(64, (<- s.pointer(Gpr::rsi, k))), 1, AccessKind::read);
+        let dst <- Access::linearAddress(Seg::es, Bits::zext(64, (<- s.pointer(Gpr::rdi, k))), 1, AccessKind::write);
+        let distance := Bits::sext(64, (dst - src).slice(0, 12));
+        let twin := dst - distance;
+        let apart := Bits::zext(64, (<- s.pointer(Gpr::rsi, k)) ⊕ (<- s.pointer(Gpr::rdi, k)));
+        let other := bne(twin, src) || (Regs::ignoresTags((<- Sem::regs)) && bne(apart >> 48, bv(0, 64)));
+        let near := s.repeats() && other && bne(twin, dst) && Bits::ult(distance + bv(63, 64), bv(127, 64));
         if (<- Sem::showsIf(Choice::aliasedCopyUndefined, near)) {
-            let la = twin + Bits::ofNat(64, (<- Sem::anyUpTo(List::length(loc) - 1)));
-            let written = Segmentation::canonical((<- Sem::regs), la) && (<- isTarget(s, k, la - dst));
+            let la := twin + Bits::ofNat(64, (<- Sem::anyUpTo(loc.length() - 1)));
+            let written := Segmentation::canonical((<- Sem::regs), la) && (<- s.isTarget(k, la - dst));
             if written { writesInto(loc, la) } else { Sem::pure(false) }
         } else { Sem::pure(false) }
     }
 
-    fn copySource(s: StringInstr, seg: Seg, k: Nat) → Sem(Loc) {
-        match (<- Sem::attempt(source(s, seg, k))) {
+    fn copySource(s: StringInstr, seg: Seg, k: ℕ) → Sem(Loc) {
+        match (<- s.source(seg, k).attempt()) {
             inr(loc) => Sem::pure(loc),
             inl(stackFault(code)) => {
-                <- Sem::whenShownIf(Choice::repMovsRaisesGp, repeats(s), Sem::raise(Exception::generalProtection(code)));
+                <- Sem::whenShownIf(Choice::repMovsRaisesGp, s.repeats(), Sem::raise(Exception::generalProtection(code)));
                 Sem::raise(Exception::stackFault(code))
             },
             inl(e) => Sem::raise(e)
@@ -136,51 +138,51 @@ namespace StringInstr {
     }
 
     // Without `repTargetFaultsFirst`, a fault of the target gives way to one of the source.
-    fn copyTarget(s: StringInstr, seg: Seg, k: Nat) → Sem(Loc) { Sem::beforeFault(target(s, AccessKind::write, k), Sem::unlessShown(Choice::repTargetFaultsFirst, Sem::void(copySource(s, seg, k)))) }
+    fn copyTarget(s: StringInstr, seg: Seg, k: ℕ) → Sem(Loc) { s.target(AccessKind::write, k).beforeFault(Sem::unlessShown(Choice::repTargetFaultsFirst, s.copySource(seg, k).void())) }
 
-    fn copy(s: StringInstr, seg: Seg, k: Nat) → Sem(DataMove(Size::bits(s.size))) {
-        let locs <- if single(s) { ReadWrite::locateBoth(copySource(s, seg, k), target(s, AccessKind::write, k)) } else { Sem::par(copySource(s, seg, k), copyTarget(s, seg, k)) };
-        if (<- aliased(s, seg, k, locs.fst)) { Sem::pure(DataMove(src = MoveSource::value((<- Sem::anyBits(Size::bits(s.size)))), dst = locs.snd)) } else { Sem::pure(DataMove(src = MoveSource::memory(locs.fst), dst = locs.snd)) }
+    fn copy(s: StringInstr, seg: Seg, k: ℕ) → Sem(DataMove(s.size.bits())) {
+        let locs <- if s.single() { ReadWrite::locateBoth(s.copySource(seg, k), s.target(AccessKind::write, k)) } else { s.copySource(seg, k).par(s.copyTarget(seg, k)) };
+        if (<- s.aliased(seg, k, locs.fst)) { Sem::pure(DataMove(src = MoveSource::value((<- Sem::anyBits(s.size.bits()))), dst = locs.snd)) } else { Sem::pure(DataMove(src = MoveSource::memory(locs.fst), dst = locs.snd)) }
     }
 
-    fn fill(s: StringInstr, k: Nat) → Sem(DataMove(Size::bits(s.size))) { Sem::pure(DataMove(src = MoveSource::value((<- ReadWrite::readGpr(s.size, Gpr::rax))), dst = (<- target(s, AccessKind::write, k)))) }
+    fn fill(s: StringInstr, k: ℕ) → Sem(DataMove(s.size.bits())) { Sem::pure(DataMove(src = MoveSource::value((<- ReadWrite::readGpr(s.size, Gpr::rax))), dst = (<- s.target(AccessKind::write, k)))) }
 
-    fn atomicity(s: StringInstr) → Sem(Atomicity) { if single(s) || beq(s.size, Size::b8) { Sem::pure(Atomicity::ordinary) } else { Access::atomicUnless(Choice::stringElementTears) } }
+    fn atomicity(s: StringInstr) → Sem(Atomicity) { if s.single() || beq(s.size, Size::b8) { Sem::pure(Atomicity::ordinary) } else { Access::atomicUnless(Choice::stringElementTears) } }
 
-    fn loadSource(s: StringInstr, seg: Seg, k: Nat) → Sem(Bits(Size::bits(s.size))) { Access::loadAs((<- atomicity(s)), Size::bits(s.size), (<- source(s, seg, k))) }
+    fn loadSource(s: StringInstr, seg: Seg, k: ℕ) → Sem(Bits(s.size.bits())) { Access::loadAs((<- s.atomicity()), s.size.bits(), (<- s.source(seg, k))) }
 
-    fn loadCopied(s: StringInstr, seg: Seg, k: Nat) → Sem(Pair<Loc, Bits(Size::bits(s.size))>) {
-        let loc <- copySource(s, seg, k);
-        Sem::pure((loc, (<- Access::loadAs((<- atomicity(s)), Size::bits(s.size), loc))))
+    fn loadCopied(s: StringInstr, seg: Seg, k: ℕ) → Sem(Loc × Bits(s.size.bits())) {
+        let loc <- s.copySource(seg, k);
+        Sem::pure((loc, (<- Access::loadAs((<- s.atomicity()), s.size.bits(), loc))))
     }
 
     // Load the sources before the targets are translated, and again in turn if the two overlap. The
     // first source is not loaded again unless the batch may be redone.
-    fn copyLoaded(s: StringInstr, plan: StringBatch, seg: Seg) → Sem(List<DataMove(Size::bits(s.size))>) {
-        let loaded <- batch(plan, loadCopied(s, seg));
-        let targets <- batch(plan, target(s, AccessKind::write));
-        let again = Address::overlap(List::flatMap(|x| x.fst, loaded), List::flatten(targets));
-        let sources = List::map(|x| if again && (plan.redo || bne(x.snd, 0)) { MoveSource::memory(x.fst.fst) } else { MoveSource::value(x.fst.snd) }, List::zipIdx(loaded));
-        Sem::pure(List::map(|x| DataMove(src = x.fst, dst = x.snd), List::zip(sources, targets)))
+    fn copyLoaded(s: StringInstr, plan: StringBatch, seg: Seg) → Sem(List<DataMove(s.size.bits())>) {
+        let loaded <- batch(plan, s.loadCopied(seg));
+        let targets <- batch(plan, s.target(AccessKind::write));
+        let again := Address::overlap(List::flatMap(λ x => x.fst, loaded), targets.flatten());
+        let sources := List::map(λ x => if again && (plan.redo || bne(x.snd, 0)) { MoveSource::memory(x.fst.fst) } else { MoveSource::value(x.fst.snd) }, loaded.zipIdx());
+        Sem::pure(List::map(λ x => DataMove(src = x.fst, dst = x.snd), sources.zip(targets)))
     }
 
-    fn loadTarget(s: StringInstr, k: Nat) → Sem(Bits(Size::bits(s.size))) { Access::loadAs((<- atomicity(s)), Size::bits(s.size), (<- target(s, AccessKind::read, k))) }
+    fn loadTarget(s: StringInstr, k: ℕ) → Sem(Bits(s.size.bits())) { Access::loadAs((<- s.atomicity()), s.size.bits(), (<- s.target(AccessKind::read, k))) }
 
-    fn compare(s: StringInstr, left: Sem(Bits(Size::bits(s.size))), k: Nat) → Sem(Flags) {
-        let bytes = beq(StringOp::rep(s.op), Rep::rep) && beq(s.size, Size::b8);
-        let fast = repeats(s) && beq(s.size, Size::b8);
-        let order = if fast { Choice::accessesReorder } else { Choice::loadsReorder };
+    fn compare(s: StringInstr, left: Sem(Bits(s.size.bits())), k: ℕ) → Sem(Flags) {
+        let bytes := beq(s.op.rep(), Rep::rep) && beq(s.size, Size::b8);
+        let fast := s.repeats() && beq(s.size, Size::b8);
+        let order := if fast { Choice::accessesReorder } else { Choice::loadsReorder };
         let pair <- if (<- Sem::shows(if bytes { Choice::repeCmpsbChecksRdiFirst } else { Choice::cmpsChecksRdiFirst })) {
-            <- Sem::void(target(s, AccessKind::read, k));
-            let pair <- Order::inTurnUnder(order, Choice::laterFaultFirst, loadTarget(s, k), left);
+            <- s.target(AccessKind::read, k).void();
+            let pair <- Order::inTurnUnder(order, Choice::laterFaultFirst, s.loadTarget(k), left);
             Sem::pure((pair.snd, pair.fst))
-        } else { Order::inTurnUnder(order, Choice::laterFaultFirst, left, loadTarget(s, k)) };
+        } else { Order::inTurnUnder(order, Choice::laterFaultFirst, left, s.loadTarget(k)) };
         Sem::pure(Scalar::compareFlags(pair.fst, pair.snd, (<- Sem::regs).flags))
     }
 
-    fn sourceBytes({ n: Nat }, x: MoveSource(n)) → Loc {
+    fn sourceBytes({ n: ℕ }, x: MoveSource(n)) → Loc {
         match x {
-            value(_) => Nil,
+            value(_) => [],
             memory(loc) => loc
         }
     }
@@ -190,46 +192,46 @@ namespace StringInstr {
 
     // How many trailing moves are done again: none if the batch overwrites its sources, and not
     // all once the instruction is resumed.
-    fn uncounted({ n: Nat }, moves: List<DataMove(n)>) → Sem(Nat) { if Address::overlap(List::flatMap(|m| sourceBytes(m.src), moves), List::flatMap(|x| x.dst, moves)) { Sem::pure(0) } else { Sem::anyUpTo(if (<- resumed) { List::length(moves) - 1 } else { List::length(moves) }) } }
+    fn uncounted({ n: ℕ }, moves: List<DataMove(n)>) → Sem(ℕ) { if Address::overlap(List::flatMap(λ m => sourceBytes(m.src), moves), List::flatMap(λ x => x.dst, moves)) { Sem::pure(0) } else { Sem::anyUpTo(if (<- resumed) { moves.length() - 1 } else { moves.length() }) } }
 
     // How many trailing moves a reordered batch gives up after a failure: up to a line's worth.
-    fn abandoned(s: StringInstr, plan: StringBatch, found: Nat) → Sem(Nat) { if beq(plan.order, MoveOrder::inOrder) || blt(plan.ahead, found) { Sem::pure(0) } else { Sem::anyUpTo(min(found - 1, Address::lineBytes / Size::bytes(s.size))) } }
+    fn abandoned(s: StringInstr, plan: StringBatch, found: ℕ) → Sem(ℕ) { if beq(plan.order, MoveOrder::inOrder) || blt(plan.ahead, found) { Sem::pure(0) } else { Sem::anyUpTo(min(found - 1, Address::lineBytes / s.size.bytes())) } }
 
-    fn storeAll(s: StringInstr, plan: StringBatch, found: List<DataMove(Size::bits(s.size))>) → Sem(Nat) {
-        let moves = List::take(List::length(found) - (<- abandoned(s, plan, List::length(found))), found);
-        <- Access::transfer((<- atomicity(s)), storeKind(s), plan.order, moves);
+    fn storeAll(s: StringInstr, plan: StringBatch, found: List<DataMove(s.size.bits())>) → Sem(ℕ) {
+        let moves := List::take(found.length() - (<- s.abandoned(plan, found.length())), found);
+        <- Access::transfer((<- s.atomicity()), s.storeKind(), plan.order, moves);
         let redone <- if plan.redo { uncounted(moves) } else { Sem::pure(0) };
-        Sem::pure(List::length(moves) - redone)
+        Sem::pure(moves.length() - redone)
     }
 
-    fn continues(s: StringInstr, f: Flags) → Bool { beq(f.zf, beq(StringOp::rep(s.op), Rep::rep)) }
+    fn continues(s: StringInstr, f: Flags) → Bool { beq(f.zf, beq(s.op.rep(), Rep::rep)) }
 
     // Use the comparisons up to the first that ends the loop.
-    fn settle(s: StringInstr, results: List<Flags>) → Sem(Nat) {
-        let used = List::take(List::length(List::takeWhile(continues(s), results)) + 1, results);
-        <- Sem::forM(|f| Registers::setFlags(|_| f), used);
-        Sem::pure(List::length(used))
+    fn settle(s: StringInstr, results: List<Flags>) → Sem(ℕ) {
+        let used := List::take(List::takeWhile(s.continues(), results).length() + 1, results);
+        <- Sem::forM(λ f => Registers::setFlags(λ _ => f), used);
+        Sem::pure(used.length())
     }
 
     // Process a batch; returns how many elements were done.
-    fn elements(s: StringInstr, plan: StringBatch) → Sem(Nat) {
+    fn elements(s: StringInstr, plan: StringBatch) → Sem(ℕ) {
         match s.op {
             movs(seg, _) => {
-                let moves <- if (<- Sem::shows(Choice::accessesReorder)) { copyLoaded(s, plan, seg) } else { batch(plan, copy(s, seg)) };
-                storeAll(s, plan, moves)
+                let moves <- if (<- Sem::shows(Choice::accessesReorder)) { s.copyLoaded(plan, seg) } else { batch(plan, s.copy(seg)) };
+                s.storeAll(plan, moves)
             },
-            stos(_) => { storeAll(s, plan, (<- batch(plan, fill(s)))) },
+            stos(_) => { s.storeAll(plan, (<- batch(plan, s.fill()))) },
             lods(seg, _) => {
-                let xs <- batch(plan, loadSource(s, seg));
+                let xs <- batch(plan, s.loadSource(seg));
                 <- Sem::forM(ReadWrite::writeGpr(s.size, Gpr::rax), xs);
-                Sem::pure(List::length(xs))
+                Sem::pure(xs.length())
             },
             cmps(seg, _) => {
-                let block = if beq(plan.ahead, 0) { Nil } else { List::range(plan.ahead + 1) };
-                let early <- Order::loadAhead(Choice::accessesReorder, loadSource(s, seg), block);
-                settle(s, (<- batch(plan, |k| compare(s, Order::orLoad(loadSource(s, seg), List::getD(early, k, (k, None))), k))))
+                let block := if beq(plan.ahead, 0) { [] } else { List::range(plan.ahead + 1) };
+                let early <- Order::loadAhead(Choice::accessesReorder, s.loadSource(seg), block);
+                s.settle((<- batch(plan, λ k => s.compare(Order::orLoad(s.loadSource(seg), early.getD(k, (k, None))), k))))
             },
-            scas(_) => { settle(s, (<- batch(plan, compare(s, ReadWrite::readGpr(s.size, Gpr::rax))))) }
+            scas(_) => { s.settle((<- batch(plan, s.compare(ReadWrite::readGpr(s.size, Gpr::rax))))) }
         }
     }
 
@@ -243,7 +245,7 @@ namespace StringInstr {
         }
     }
 
-    fn advance(s: StringInstr, k: Nat) → Sem(Unit) { Sem::forM(|g| step(s, g, k), pointers(s)) }
+    fn advance(s: StringInstr, k: ℕ) → Sem(Unit) { Sem::forM(λ g => s.step(g, k), s.pointers()) }
 
     fn compares(s: StringInstr) → Bool {
         match s.op {
@@ -257,19 +259,19 @@ namespace StringInstr {
 
     // No element has been counted since the instruction was fetched.
     fn stalled(s: StringInstr) → Sem(Bool) {
-        let count: Regs → Bits(Size16Up::bits(s.addressSize)) = |r| Bits::zext(Size16Up::bits(s.addressSize), Table::get(r.gpr, Gpr::rcx));
+        let count: Regs → Bits(s.addressSize.bits()) := λ r => Bits::zext(s.addressSize.bits(), r.gpr.get(Gpr::rcx));
         Sem::pure(beq(count((<- Sem::regs)), count((<- Sem::startRegs))))
     }
 
     // An interrupt or fault may see the flags from before a comparison. SDM 2B REPE.
     fn mayShowOldFlags(s: StringInstr, before: Flags) → Sem(Unit) {
-        let d = if Regs::stepsInstructions((<- Sem::regs)) { Choice::stepShowsOldFlags } else { Choice::suspendShowsOldFlags };
-        Sem::whenShownIf(d, compares(s), Registers::setFlags(|_| before))
+        let d := if Regs::stepsInstructions((<- Sem::regs)) { Choice::stepShowsOldFlags } else { Choice::suspendShowsOldFlags };
+        Sem::whenShownIf(d, s.compares(), Registers::setFlags(λ _ => before))
     }
 
     fn suspend(s: StringInstr, before: Flags) → Sem(Unit) {
-        <- mayShowOldFlags(s, before);
-        <- Sem::when((<- stalled(s)), Progress::setResumeFlag);
+        <- s.mayShowOldFlags(before);
+        <- Sem::when((<- s.stalled()), Progress::setResumeFlag);
         Progress::suspendInstruction
     }
 
@@ -286,7 +288,7 @@ namespace StringInstr {
     fn chooseOrder → Sem(MoveOrder) { if (<- Sem::shows(Choice::stringLoadsReorder)) { Sem::pure(if (<- Sem::shows(Choice::stringStoresReorder)) { MoveOrder::free } else { MoveOrder::loadsFree }) } else { Sem::pure(MoveOrder::inOrder) } }
 
     // CMPSB may load a line's worth of its source before its target.
-    fn blockSize(s: StringInstr) → Sem(Nat) {
+    fn blockSize(s: StringInstr) → Sem(ℕ) {
         match s.op {
             cmps(_, _) => { Sem::pure(if (<- Sem::showsIf(Choice::accessesReorder, beq(s.size, Size::b8))) { Address::lineBytes } else { 1 }) },
             _ => Sem::pure(1)
@@ -294,38 +296,38 @@ namespace StringInstr {
     }
 
     // A single step does one element.
-    fn choosePlan(s: StringInstr, count: Nat) → Sem(StringBatch) {
-        let stepping = Regs::stepsInstructions((<- Sem::regs));
+    fn choosePlan(s: StringInstr, count: ℕ) → Sem(StringBatch) {
+        let stepping := Regs::stepsInstructions((<- Sem::regs));
         let order <- if stepping { Sem::pure(MoveOrder::inOrder) } else { chooseOrder };
-        let redo <- if stepping { Sem::pure(false) } else { showsIfStoring(s, Choice::repeatedStores) };
-        let block <- if stepping { Sem::pure(1) } else { blockSize(s) };
-        let most = if bne(order, MoveOrder::inOrder) || redo { count } else { min(count, block) };
+        let redo <- if stepping { Sem::pure(false) } else { s.showsIfStoring(Choice::repeatedStores) };
+        let block <- if stepping { Sem::pure(1) } else { s.blockSize() };
+        let most := if bne(order, MoveOrder::inOrder) || redo { count } else { min(count, block) };
         Sem::pure(StringBatch(ahead = (<- Sem::anyUpTo(most - 1)), order = order, redo = redo))
     }
 
-    fn writable(s: StringInstr) → Sem(Bool) { Sem::pure(Option::isSome(Sum::getRight_opt((<- Sem::attempt(target(s, AccessKind::write, 0)))))) }
+    fn writable(s: StringInstr) → Sem(Bool) { Sem::pure((<- s.target(AccessKind::write, 0).attempt()).getRight_opt().isSome()) }
 
     // Faults only if the page is writable just before or after.
     fn probeNext(s: StringInstr) → Sem(Unit) {
-        Sem::when((<- showsIfStoring(s, Choice::repProbesTarget)), {
-            let before <- writable(s);
-            match (<- Sem::attempt(target(s, AccessKind::read, 0))) {
+        Sem::when((<- s.showsIfStoring(Choice::repProbesTarget)), {
+            let before <- s.writable();
+            match (<- s.target(AccessKind::read, 0).attempt()) {
                 inr(_) => Sem::pure(()),
-                inl(e) => { Sem::raiseIf(before || (<- writable(s)), e) }
+                inl(e) => { Sem::raiseIf(before || (<- s.writable()), e) }
             }
         })
     }
 
-    fn recheck(s: StringInstr, k: Nat) → Sem(Unit) {
+    fn recheck(s: StringInstr, k: ℕ) → Sem(Unit) {
         match s.op {
-            movs(seg, _) => Sem::void(Sem::par(source(s, seg, k), target(s, AccessKind::write, k))),
-            _ => Sem::void(target(s, AccessKind::write, k))
+            movs(seg, _) => s.source(seg, k).par(s.target(AccessKind::write, k)).void(),
+            _ => s.target(AccessKind::write, k).void()
         }
     }
 
     // A fault here finds the element already counted.
     fn probeLast(s: StringInstr, last: Prog<Unit>) → Sem(Unit) {
-        Sem::when((<- showsIfStoring(s, Choice::repProbesTarget)), {
+        Sem::when((<- s.showsIfStoring(Choice::repProbesTarget)), {
             <- Progress::commitProgress;
             Sem::lift(last)
         })
@@ -333,28 +335,28 @@ namespace StringInstr {
 
     // One batch, then `next` if the repetition is not over.
     fn runBatch(s: StringInstr, next: (before: Flags) → Sem(Unit)) → Sem(Unit) {
-        let before = (<- Sem::regs).flags;
-        let count <- remaining(s);
-        <- probeNext(s);
-        let done <- elements(s, (<- choosePlan(s, count)));
-        let last <- Sem::detach(recheck(s, done - 1));
-        <- advance(s, done);
-        <- ReadWrite::writeGpr(Size16Up::size(s.addressSize), Gpr::rcx, Bits::ofNat(Size16Up::bits(s.addressSize), count - done));
-        let stopped = compares(s) && (! continues(s, (<- Sem::regs).flags));
-        let over = beq(done, count) || stopped;
+        let before := (<- Sem::regs).flags;
+        let count <- s.remaining();
+        <- s.probeNext();
+        let done <- s.elements((<- s.choosePlan(count)));
+        let last <- s.recheck(done - 1).detach();
+        <- s.advance(done);
+        <- ReadWrite::writeGpr(s.addressSize.size(), Gpr::rcx, Bits::ofNat(s.addressSize.bits(), count - done));
+        let stopped := s.compares() && (! s.continues((<- Sem::regs).flags));
+        let over := beq(done, count) || stopped;
         <- Sem::when(over, Access::fence(Fence::buffered(BufferedFence::endString)));
         Sem::when(! over, {
-            <- probeLast(s, last);
+            <- s.probeLast(last);
             next(before)
         })
     }
 
     // One batch, and up to `more` others before the instruction is fetched again.
-    fn iterate(s: StringInstr, more: Nat) → Sem(Unit) {
+    fn iterate(s: StringInstr, more: ℕ) → Sem(Unit) {
         match more {
-            Zero => runBatch(s, suspend(s)),
-            Succ(more) => runBatch(s, |before| {
-                <- mayShowOldFlags(s, before);
+            0 => s.runBatch(s.suspend()),
+            more + 1 => s.runBatch(λ before => {
+                <- s.mayShowOldFlags(before);
                 <- Progress::commitProgress;
                 iterate(s, more)
             })
@@ -363,8 +365,8 @@ namespace StringInstr {
 
     // The upper half may be cleared even if no element completes.
     fn mayClearUpper(d: Choice, g: Gpr) → Sem(Unit) {
-        let low = Bits::zext(64, (<- ReadWrite::readGpr(Size::b32, g)));
-        Sem::whenShownIf(d, bne(low, (<- Registers::gpr(g))), Sem::persist(|r| r with { gpr = Table::set(r.gpr, g, low) }))
+        let low := Bits::zext(64, (<- ReadWrite::readGpr(Size::b32, g)));
+        Sem::whenShownIf(d, bne(low, (<- Registers::gpr(g))), Sem::persist(λ r => r with { gpr = r.gpr.set(g, low) }))
     }
 
     fn pointerChoice(s: StringInstr) → Choice {
@@ -381,15 +383,15 @@ namespace StringInstr {
     fn repeated(s: StringInstr) → Sem(Unit) {
         <- Sem::when(beq(s.addressSize, Size16Up::b32), {
             <- mayClearUpper(Choice::repClearsUpper, Gpr::rcx);
-            Sem::forM(mayClearUpper(pointerChoice(s)), pointers(s))
+            Sem::forM(mayClearUpper(s.pointerChoice()), s.pointers())
         });
-        let count <- remaining(s);
+        let count <- s.remaining();
         Sem::when(bne(count, 0), {
-            let goesOn = (<- Sem::shows(Choice::repOutlivesCode)) && (! Regs::stepsInstructions((<- Sem::regs)));
-            <- iterate(s, (<- Sem::anyUpTo(if goesOn { count - 1 } else { 0 })));
-            Sem::when(Regs::stepsInstructions((<- Sem::regs)), Sem::modifyRegs(|r| r with { interruptShadow = InterruptShadow::none }))
+            let goesOn := (<- Sem::shows(Choice::repOutlivesCode)) && (! Regs::stepsInstructions((<- Sem::regs)));
+            <- s.iterate((<- Sem::anyUpTo(if goesOn { count - 1 } else { 0 })));
+            Sem::when(Regs::stepsInstructions((<- Sem::regs)), Sem::modifyRegs(λ r => r with { interruptShadow = InterruptShadow::none }))
         })
     }
 
-    fn run(s: StringInstr) → Sem(Unit) { if single(s) { advance(s, (<- elements(s, StringBatch(ahead = 0, order = MoveOrder::inOrder, redo = false)))) } else { repeated(s) } }
+    fn run(s: StringInstr) → Sem(Unit) { if s.single() { s.advance((<- s.elements(StringBatch(ahead = 0, order = MoveOrder::inOrder, redo = false)))) } else { s.repeated() } }
 }

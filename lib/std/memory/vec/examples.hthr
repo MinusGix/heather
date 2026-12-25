@@ -6,12 +6,12 @@ import std::memory::memory::fixed;
 import std::memory::heap::table;
 import self::at;
 
-fn three_pages(old: u64) → Fixed(3) { Fixed::new(replicate(1536, old), by omega, Region::mk(by omega, by omega), by omega) }
+fn three_pages(old: u64) → Fixed(3) { Fixed::new(List::replicate(1536, old), by omega, Region::mk(by omega, by omega), by omega) }
 
 fn items → List<u64> { [7, 1, 8, 2, 9, 3] }
 
 // Six items, and what one can see of them: where they lie, how much room there is, and all of them again.
-fn six(old: u64) → Pair<VecAt, List<u64>> {
+fn six(old: u64) → VecAt × List<u64> {
     let mut h := three_pages(old);
     let mut v := VecAt::none;
     for x in items {
@@ -26,7 +26,7 @@ theorem six_are: six(99) = (VecAt::mk(1024, 6, 8), items) { Refl() }
 // # Where it goes
 // The block that the list has after `n` items. The two free pages take turns: while the items move, both
 // blocks are there, and then the page of the old one is free again.
-fn after(n: u64) → Pair<u64, u64> {
+fn after(n: u64) → u64 × u64 {
     let mut h := three_pages(99);
     let mut v := VecAt::none;
     for i in n {

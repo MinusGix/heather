@@ -5,8 +5,8 @@ import self::table;
 // `o` is the length of the longest beginning of `w` with `P`, or there is none.
 fn IsLongest(P: List<ℕ> → Sort, w: List<ℕ>, o: Option<ℕ>) → Sort {
     match o {
-        None => ∀ n: ℕ, ¬P(take(w, n)),
-        Some(n) => n <= len(w) ∧ P(take(w, n)) ∧ ∀ k: ℕ, k <= len(w) → P(take(w, k)) → k <= n,
+        None => ∀ n: ℕ, ¬P(w.take(n)),
+        Some(n) => n <= w.len() ∧ P(w.take(n)) ∧ ∀ k <= w.len(), P(w.take(k)) → k <= n,
     }
 }
 
@@ -45,7 +45,7 @@ namespace Dfa {
                         let ⟨fits, is, most⟩ := later;
                         ⟨by omega, is, λ k short h => match k {
                             0 => by omega,
-                            Succ(k) => {
+                            k + 1 => {
                                 have before := most(k, by omega, h);
                                 by omega
                             },
@@ -54,12 +54,12 @@ namespace Dfa {
                     None => if ends: d.accept(s) {
                         ⟨by omega, ends, λ k _ h => match k {
                             0 => le_refl(0),
-                            Succ(k) => match later(k, h) {},
+                            k + 1 => match later(k, h) {},
                         }⟩
                     } else {
                         λ n h => match n {
                             0 => by ground(h, ends),
-                            Succ(n) => later(n, h),
+                            n + 1 => later(n, h),
                         }
                     },
                 }

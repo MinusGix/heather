@@ -14,11 +14,11 @@ struct X86FetchAccess<M> {
 // need evidence that the address increment does not wrap.
 fn X86ReadableBytes<M>(access: X86FetchAccess<M>, memory: M, bytes: List<BitVec(8)>, start: BitVec(64)) → Sort {
     match bytes generalizing (start) {
-        Nil => Unit,
-        Cons(b, rest) with (ih) => And::<access.executable(memory, start) == true, And::<access.read_byte(memory, start) == Some(b), match rest {
-            Nil => Unit,
-            Cons(_, _) => And::<BitVec::carry_add_bit(start, BitVec::ofNat(1)) == false, ih(advance_rip(start, 1))>,
-        }>>,
+        [] => Unit,
+        [b, ..rest] with (ih) => access.executable(memory, start) ∧ And::<access.read_byte(memory, start) = Some(b), match rest {
+            [] => Unit,
+            [_, .._] => start.carry_add_bit(BitVec::ofNat(1)) = false ∧ ih(advance_rip(start, 1)),
+        }>,
     }
 }
 
@@ -35,7 +35,7 @@ inductive InstructionFetch {
 
 fn prepend_fetched(byte: BitVec(8), rest: InstructionFetch) → InstructionFetch {
     match rest {
-        FetchedBytes(bytes) => FetchedBytes(Cons(byte, bytes)),
+        FetchedBytes(bytes) => FetchedBytes([byte, ..bytes]),
         FetchDenied(address) => FetchDenied(address),
         FetchMissing(address) => FetchMissing(address),
         FetchAddressWrap => FetchAddressWrap,
@@ -52,57 +52,57 @@ fn fetch_with_byte(start: BitVec(64), allowed: Bool, read: Option<BitVec(8)>, co
     }
 }
 
-theorem fetch_with_byte_success(start: BitVec(64), allowed: Bool, read: Option<BitVec(8)>, continuation: BitVec(8) → InstructionFetch, byte: BitVec(8), permission: allowed == true, present: read == Some(byte)): fetch_with_byte(start, allowed, read, continuation) == continuation(byte) { by rw(permission, present) }
+theorem fetch_with_byte_success(start: BitVec(64), allowed: Bool, read: Option<BitVec(8)>, continuation: BitVec(8) → InstructionFetch, byte: BitVec(8), permission: allowed = true, present: read = Some(byte)): fetch_with_byte(start, allowed, read, continuation) = continuation(byte) { by rw(permission, present) }
 
-fn continue_fetch(start: BitVec(64), count: Nat, more: BitVec(64) → InstructionFetch, byte: BitVec(8)) → InstructionFetch {
+fn continue_fetch(start: BitVec(64), count: ℕ, more: BitVec(64) → InstructionFetch, byte: BitVec(8)) → InstructionFetch {
     match count {
-        Zero => FetchedBytes([byte]),
-        Succ(_) => match BitVec::carry_add_bit(start, BitVec::ofNat(1)) {
+        0 => FetchedBytes([byte]),
+        _ + 1 => match start.carry_add_bit(BitVec::ofNat(1)) {
             true => FetchAddressWrap,
             false => prepend_fetched(byte, more(advance_rip(start, 1))),
         },
     }
 }
 
-fn fetch_instruction_bytes<M>(access: X86FetchAccess<M>, memory: M, count: Nat) → BitVec(64) → InstructionFetch {
+fn fetch_instruction_bytes<M>(access: X86FetchAccess<M>, memory: M, count: ℕ) → BitVec(64) → InstructionFetch {
     match count {
-        Zero => λ start => FetchedBytes(Nil),
-        Succ(rest) with (ih) => λ start => fetch_with_byte(start, access.executable(memory, start), access.read_byte(memory, start), continue_fetch(start, rest, ih)),
+        0 => λ start => FetchedBytes([]),
+        rest + 1 with (ih) => λ start => fetch_with_byte(start, access.executable(memory, start), access.read_byte(memory, start), continue_fetch(start, rest, ih)),
     }
 }
 
-theorem fetch_one_byte<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), byte: BitVec(8), permission: access.executable(memory, start) == true, present: access.read_byte(memory, start) == Some(byte)): fetch_instruction_bytes(access, memory, 1, start) == FetchedBytes([byte]) { fetch_with_byte_success(start, access.executable(memory, start), access.read_byte(memory, start), |b: BitVec(8)| FetchedBytes([b]), byte, permission, present) }
+theorem fetch_one_byte<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), byte: BitVec(8), permission: access.executable(memory, start), present: access.read_byte(memory, start) = Some(byte)): fetch_instruction_bytes(access, memory, 1, start) = FetchedBytes([byte]) { fetch_with_byte_success(start, access.executable(memory, start), access.read_byte(memory, start), λ(b: BitVec(8)) => FetchedBytes([b]), byte, permission, present) }
 
-theorem fetch_more_success(start: BitVec(64), allowed: Bool, read: Option<BitVec(8)>, carry: Bool, more: InstructionFetch, byte: BitVec(8), rest: List<BitVec(8)>, permission: allowed == true, present: read == Some(byte), no_wrap: carry == false, tail: more == FetchedBytes(rest)): fetch_with_byte(start, allowed, read, |found: BitVec(8)| match carry {
+theorem fetch_more_success(start: BitVec(64), allowed: Bool, read: Option<BitVec(8)>, carry: Bool, more: InstructionFetch, byte: BitVec(8), rest: List<BitVec(8)>, permission: allowed = true, present: read = Some(byte), no_wrap: carry = false, tail: more = FetchedBytes(rest)): fetch_with_byte(start, allowed, read, λ(found: BitVec(8)) => match carry {
     true => FetchAddressWrap,
     false => prepend_fetched(found, more),
-}) == FetchedBytes(Cons(byte, rest)) { by rw(permission, present, no_wrap, tail) }
+}) = FetchedBytes([byte, ..rest]) { by rw(permission, present, no_wrap, tail) }
 
-theorem fetch_more_bytes<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), byte: BitVec(8), count: Nat, rest: List<BitVec(8)>, permission: access.executable(memory, start) == true, present: access.read_byte(memory, start) == Some(byte), no_wrap: BitVec::carry_add_bit(start, BitVec::ofNat(1)) == false, tail: fetch_instruction_bytes(access, memory, Succ(count), advance_rip(start, 1)) == FetchedBytes(rest)): fetch_instruction_bytes(access, memory, Succ(Succ(count)), start) == FetchedBytes(Cons(byte, rest)) { fetch_more_success(start, access.executable(memory, start), access.read_byte(memory, start), BitVec::carry_add_bit(start, BitVec::ofNat(1)), fetch_instruction_bytes(access, memory, Succ(count), advance_rip(start, 1)), byte, rest, permission, present, no_wrap, tail) }
+theorem fetch_more_bytes<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), byte: BitVec(8), count: ℕ, rest: List<BitVec(8)>, permission: access.executable(memory, start), present: access.read_byte(memory, start) = Some(byte), no_wrap: start.carry_add_bit(BitVec::ofNat(1)) = false, tail: fetch_instruction_bytes(access, memory, Succ(count), advance_rip(start, 1)) = FetchedBytes(rest)): fetch_instruction_bytes(access, memory, Succ(Succ(count)), start) = FetchedBytes([byte, ..rest]) { fetch_more_success(start, access.executable(memory, start), access.read_byte(memory, start), start.carry_add_bit(BitVec::ofNat(1)), fetch_instruction_bytes(access, memory, Succ(count), advance_rip(start, 1)), byte, rest, permission, present, no_wrap, tail) }
 
-theorem readable_cons_fetch<M>(access: X86FetchAccess<M>, memory: M, byte: BitVec(8), rest: List<BitVec(8)>): ((start: BitVec(64)) → X86ReadableBytes(access, memory, rest, start) → fetch_instruction_bytes(access, memory, len(rest), start) == FetchedBytes(rest)) → (start: BitVec(64)) → X86ReadableBytes(access, memory, Cons(byte, rest), start) → fetch_instruction_bytes(access, memory, Succ(len(rest)), start) == FetchedBytes(Cons(byte, rest)) {
+theorem readable_cons_fetch<M>(access: X86FetchAccess<M>, memory: M, byte: BitVec(8), rest: List<BitVec(8)>): ((start: BitVec(64)) → X86ReadableBytes(access, memory, rest, start) → fetch_instruction_bytes(access, memory, rest.len(), start) = FetchedBytes(rest)) → (start: BitVec(64)) → X86ReadableBytes(access, memory, [byte, ..rest], start) → fetch_instruction_bytes(access, memory, Succ(rest.len()), start) = FetchedBytes([byte, ..rest]) {
     match rest {
-        Nil => λ ih start h => fetch_one_byte(access, memory, start, byte, h.left, h.right.left),
-        Cons(next, remaining) => λ ih start h => match h.right.right {
-            ⟨clear, reads⟩ => fetch_more_bytes(access, memory, start, byte, len(remaining), Cons(next, remaining), h.left, h.right.left, clear, ih(advance_rip(start, 1), reads)),
+        [] => λ ih start h => fetch_one_byte(access, memory, start, byte, h.left, h.right.left),
+        [next, ..remaining] => λ ih start h => match h.right.right {
+            ⟨clear, reads⟩ => fetch_more_bytes(access, memory, start, byte, remaining.len(), [next, ..remaining], h.left, h.right.left, clear, ih(advance_rip(start, 1), reads)),
         },
     }
 }
 
-theorem readable_bytes_fetch<M>(access: X86FetchAccess<M>, memory: M, bytes: List<BitVec(8)>): (start: BitVec(64)) → X86ReadableBytes(access, memory, bytes, start) → fetch_instruction_bytes(access, memory, len(bytes), start) == FetchedBytes(bytes) {
+theorem readable_bytes_fetch<M>(access: X86FetchAccess<M>, memory: M, bytes: List<BitVec(8)>): (start: BitVec(64)) → X86ReadableBytes(access, memory, bytes, start) → fetch_instruction_bytes(access, memory, bytes.len(), start) = FetchedBytes(bytes) {
     match bytes {
-        Nil => λ start h => Refl(),
-        Cons(byte, rest) with (ih) => readable_cons_fetch(access, memory, byte, rest, ih),
+        [] => λ start h => Refl(),
+        [byte, ..rest] with (ih) => readable_cons_fetch(access, memory, byte, rest, ih),
     }
 }
 
-theorem fetched_result<M>(access: X86FetchAccess<M>, memory: M, span: X86InstructionBytes, certificate: X86FetchedFrom<M>(access, memory, span)): fetch_instruction_bytes(access, memory, len(span.bytes), span.start) == FetchedBytes(span.bytes) { readable_bytes_fetch(access, memory, span.bytes, span.start, certificate.reads) }
+theorem fetched_result<M>(access: X86FetchAccess<M>, memory: M, span: X86InstructionBytes, certificate: X86FetchedFrom<M>(access, memory, span)): fetch_instruction_bytes(access, memory, span.bytes.len(), span.start) = FetchedBytes(span.bytes) { readable_bytes_fetch(access, memory, span.bytes, span.start, certificate.reads) }
 
-theorem fetched_bytes_same_length<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), left, right: List<BitVec(8)>, left_read: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, left)), right_read: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, right)), length: len(left) == len(right)): left == right {
+theorem fetched_bytes_same_length<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), left, right: List<BitVec(8)>, left_read: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, left)), right_read: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, right)), length: left.len() = right.len()): left = right {
     let first := fetched_result(access, memory, X86InstructionBytes::mk(start, left), left_read);
     let second := fetched_result(access, memory, X86InstructionBytes::mk(start, right), right_read);
-    let same := first.symm.trans(cong_fn(|n: Nat| fetch_instruction_bytes(access, memory, n, start), length).trans(second));
-    Option::some_inj(left, right, cong_fn(|result: InstructionFetch| match result {
+    let same := first.symm.trans(cong_fn(λ(n: ℕ) => fetch_instruction_bytes(access, memory, n, start), length).trans(second));
+    Option::some_inj(left, right, cong_fn(λ(result: InstructionFetch) => match result {
         FetchedBytes(bytes) => Some(bytes),
         FetchDenied(_) => None<List<BitVec(8)>>,
         FetchMissing(_) => None<List<BitVec(8)>>,
@@ -110,26 +110,26 @@ theorem fetched_bytes_same_length<M>(access: X86FetchAccess<M>, memory: M, start
     }, same))
 }
 
-theorem keep_defined_true(d, v, other: Bool, h: d == true): keep_defined(d, v, other) == v { cong_fn(|x: Bool| keep_defined(x, v, other), h) }
+theorem keep_defined_true(d, v, other: Bool, h: d = true): keep_defined(d, v, other) = v { cong_fn(λ(x: Bool) => keep_defined(x, v, other), h) }
 
 // A condition observes only the bits selected by cc_reads.
-theorem cc_holds_fill(cc: ConditionCode, f, other: Flags): cc_reads(cc, f.defined) == true → condition_holds(cc, Flags::fill(f, other)) == condition_holds(cc, f) {
+theorem cc_holds_fill(cc: ConditionCode, f, other: Flags): cc_reads(cc, f.defined) → condition_holds(cc, f.fill(other)) = condition_holds(cc, f) {
     let d := f.defined;
     let of_ok := keep_defined_true(d.of, f.of, other.of);
     let cf_ok := keep_defined_true(d.cf, f.cf, other.cf);
     let zf_ok := keep_defined_true(d.zf, f.zf, other.zf);
     let sf_ok := keep_defined_true(d.sf, f.sf, other.sf);
     let pf_ok := keep_defined_true(d.pf, f.pf, other.pf);
-    let below := |h: Bool::and(d.cf, d.zf) == true| {
+    let below := λ(h: (d.cf && d.zf) = true) => {
         let p := Bool::and_true_split(d.cf, d.zf, h);
         Bool::or_cong(cf_ok(p.left), zf_ok(p.right))
     };
-    let less := |h: Bool::and(d.sf, d.of) == true| {
+    let less := λ(h: (d.sf && d.of) = true) => {
         let p := Bool::and_true_split(d.sf, d.of, h);
         Bool::apply_cong(Bool::xor, sf_ok(p.left), of_ok(p.right))
     };
-    let le := |h: Bool::and(d.zf, Bool::and(d.sf, d.of)) == true| {
-        let p := Bool::and_true_split(d.zf, Bool::and(d.sf, d.of), h);
+    let le := λ(h: (d.zf && (d.sf && d.of)) = true) => {
+        let p := Bool::and_true_split(d.zf, d.sf && d.of, h);
         Bool::or_cong(zf_ok(p.left), less(p.right))
     };
     match cc {
@@ -152,4 +152,4 @@ theorem cc_holds_fill(cc: ConditionCode, f, other: Flags): cc_reads(cc, f.define
     }
 }
 
-theorem cc_holds_erase(cc: ConditionCode, f: Flags, ok: cc_reads(cc, f.defined) == true): condition_holds(cc, Flags::erase(f)) == condition_holds(cc, f) { cc_holds_fill(cc, f, clear_flags(), ok) }
+theorem cc_holds_erase(cc: ConditionCode, f: Flags, ok: cc_reads(cc, f.defined)): condition_holds(cc, f.erase()) = condition_holds(cc, f) { cc_holds_fill(cc, f, clear_flags(), ok) }

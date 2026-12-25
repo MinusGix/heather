@@ -18,26 +18,26 @@ import x86::Thread::Asm;
 import self::laid;
 
 namespace Native {
-    fn line_size → Nat { 64 }
+    fn line_size → ℕ { 64 }
 
     // From the start of a loop to the end of the jump back, counted from the start of the routine.
     struct Span_ {
-        from: Nat,
-        to: Nat
+        from: ℕ,
+        to: ℕ
     }
 
     // `end` is where the jump ends. One that goes back has a distance below zero.
-    fn round_of(by_: Bits(64), end: Nat, rest: List<Span_>) → List<Span_> {
+    fn round_of(by_: Bits(64), end: ℕ, rest: List<Span_>) → List<Span_> {
         let back := pow(2, 64) - BitVec::toNat(by_);
-        way(leb(back, end), Cons(Span_::mk(end - back, end), rest), rest)
+        way(leb(back, end), [Span_::mk(end - back, end), ..rest], rest)
     }
 
     // One for each jump back. So a loop with two of them, at the ends of two arms, has two.
-    fn rounds(lines: List<AsmLine>) → Nat → List<Span_> {
+    fn rounds(lines: List<AsmLine>) → ℕ → List<Span_> {
         match lines {
-            Nil => λ _ => Nil,
-            Cons(l, _) with (rest) => λ at_ => {
-                let end := at_ + len(l.bytes);
+            [] => λ _ => [],
+            [l, .._] with (rest) => λ at_ => {
+                let end := at_ + l.bytes.len();
                 match l.instr {
                     branch(b) => match b {
                         jmp(_, by_) => round_of(by_, end, rest(end)),
@@ -53,52 +53,52 @@ namespace Native {
     // A longer one is in several lines anyway.
     fn short_ones(rs: List<Span_>) → List<Span_> {
         match rs {
-            Nil => Nil,
-            Cons(r, _) with (rest) => way(leb(r.to, r.from + line_size()), Cons(r, rest), rest)
+            [] => [],
+            [r, .._] with (rest) => way(leb(r.to, r.from + line_size), [r, ..rest], rest)
         }
     }
 
     // How many of them are in two lines, if the routine starts at `n`.
-    fn cut_by(rs: List<Span_>, n: Nat) → Nat {
+    fn cut_by(rs: List<Span_>, n: ℕ) → ℕ {
         match rs {
-            Nil => 0,
-            Cons(r, _) with (rest) => way(leb(mod(n + r.from, line_size()) + (r.to - r.from), line_size()), rest, Succ(rest))
+            [] => 0,
+            [r, .._] with (rest) => way(leb(mod(n + r.from, line_size) + (r.to - r.from), line_size), rest, Succ(rest))
         }
     }
 
     // The places in a line that are as good as the best one so far, from the last to the first.
-    fn best_places(rs: List<Span_>) → Nat → Nat → List<Nat> → List<Nat> {
+    fn best_places(rs: List<Span_>) → ℕ → ℕ → List<ℕ> → List<ℕ> {
         λ left => match left {
-            Zero => λ _ best => best,
-            Succ(n) with (more) => λ least best => {
+            0 => λ _ best => best,
+            n + 1 with (more) => λ least best => {
                 let cut := cut_by(rs, n);
-                way(same(cut, least), more(least, Cons(n, best)), way(leb(cut, least), more(cut, [n]), more(least, best)))
+                way(same(cut, least), more(least, [n, ..best]), way(leb(cut, least), more(cut, [n]), more(least, best)))
             }
         }
     }
 
     // Where in a line the routine should start. Nothing, if it doesn't matter.
-    fn best_starts(lines: List<AsmLine>) → List<Nat> {
+    fn best_starts(lines: List<AsmLine>) → List<ℕ> {
         match short_ones(rounds(lines)(0)) {
-            Nil => Nil,
-            Cons(r, rs) => best_places(Cons(r, rs))(line_size())(Succ(Succ(len(rs))))(Nil)
+            [] => [],
+            [r, ..rs] => best_places([r, ..rs])(line_size)(Succ(Succ(rs.len())))([])
         }
     }
 
-    fn nearest(goods: List<Nat>, at_: Nat) → Nat {
+    fn nearest(goods: List<ℕ>, at_: ℕ) → ℕ {
         match goods {
-            Nil => line_size(),
-            Cons(n, _) with (rest) => {
-                let here := mod(n + (line_size() - mod(at_, line_size())), line_size());
+            [] => line_size,
+            [n, .._] with (rest) => {
+                let here := mod(n + (line_size - mod(at_, line_size)), line_size);
                 way(leb(here, rest), here, rest)
             }
         }
     }
 
     // How many bytes to leave out at `at_`, so that the routine starts at one of these places.
-    fn bytes_until(goods: List<Nat>, at_: Nat) → Nat { mod(nearest(goods, at_), line_size()) }
+    fn bytes_until(goods: List<ℕ>, at_: ℕ) → ℕ { mod(nearest(goods, at_), line_size) }
 
     // *Example:* the loop of `sum` goes from 19 to 38. After 30 other bytes it would be in two lines, and 15 more
     // bring it to the start of the next one.
-    theorem moved_to_a_line: bytes_until(best_places([Span_::mk(19, 38)])(line_size())(2)(Nil), 30) = 15 { Refl() }
+    theorem moved_to_a_line: bytes_until(best_places([Span_::mk(19, 38)])(line_size)(2)([]), 30) = 15 { Refl() }
 }

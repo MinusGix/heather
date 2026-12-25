@@ -5,7 +5,7 @@ import self::vec;
 import self::hash_map;
 import std::finite::sorted;
 
-fn squares(n: Nat) → Vec<Nat> {
+fn squares(n: ℕ) → Vec<ℕ> {
     let mut v := Vec::with_room(n);
     for i in n {
         v.push(i * i);
@@ -14,19 +14,19 @@ fn squares(n: Nat) → Vec<Nat> {
 }
 
 // What it should be, without a vector and without a loop.
-fn first_squares(n: Nat) → List<Nat> {
+fn first_squares(n: ℕ) → List<ℕ> {
     match n {
-        0 => Nil,
-        i + 1 with (before) => append(before, [i * i])
+        0 => [],
+        i + 1 with (before) => before ++ [i * i]
     }
 }
 
-theorem squares_right(n: Nat): squares(n).items = first_squares(n) {
+theorem squares_right(n: ℕ): squares(n).items = first_squares(n) {
     Loop::count_rule(squares::loop(n), Refl(), λ i v => v.items = first_squares(i), λ i v _ same => by rw(same), Vec::new(), Refl())
 }
 
 // # Counting words
-fn or_zero(n: Option<Nat>) → Nat {
+fn or_zero(n: Option<ℕ>) → ℕ {
     match n {
         None => 0,
         Some(n) => n
@@ -34,12 +34,12 @@ fn or_zero(n: Option<Nat>) → Nat {
 }
 
 // One more than there was.
-fn HashMap::count_in<K: Hash + Compare>(self: &mut HashMap<K, Nat>, word: K) {
+fn HashMap::count_in<K: Hash + Compare>(self: &mut HashMap<K, ℕ>, word: K) {
     let _ := self.insert(word, or_zero(self.get(word)) + 1);
 }
 
 // How often each word occurs.
-fn count_words<K: Hash + Compare>(words: List<K>) → HashMap<K, Nat> {
+fn count_words<K: Hash + Compare>(words: List<K>) → HashMap<K, ℕ> {
     let mut m := HashMap::new;
     for word in words {
         m.count_in(word);
@@ -48,7 +48,7 @@ fn count_words<K: Hash + Compare>(words: List<K>) → HashMap<K, Nat> {
 }
 
 // What `count_words` should say about a word that occurs `n` times.
-fn times(n: Nat) → Option<Nat> {
+fn times(n: ℕ) → Option<ℕ> {
     match n {
         0 => None,
         _ + 1 => Some(n)
@@ -56,7 +56,7 @@ fn times(n: Nat) → Option<Nat> {
 }
 
 // The same if there were some before.
-fn more(before: Option<Nat>, n: Nat) → Option<Nat> {
+fn more(before: Option<ℕ>, n: ℕ) → Option<ℕ> {
     match n {
         0 => before,
         _ + 1 => match before {
@@ -66,7 +66,7 @@ fn more(before: Option<Nat>, n: Nat) → Option<Nat> {
     }
 }
 
-theorem more_same(before: Option<Nat>, n: Nat): more(Some(or_zero(before) + 1), n) = more(before, 1 + n) {
+theorem more_same(before: Option<ℕ>, n: ℕ): more(Some(or_zero(before) + 1), n) = more(before, 1 + n) {
     match n {
         0 => match before {
             None => Refl(),
@@ -80,7 +80,7 @@ theorem more_same(before: Option<Nat>, n: Nat): more(Some(or_zero(before) + 1), 
 }
 
 // Counting one word in is right for what was there and what is still to come.
-theorem more_after<K: Hash + Compare>(m: HashMap<K, Nat>, w: K, rest: List<K>, k: K): more((HashMap::count_in(m, w)).get(k), rest.count(k)) = more(m.get(k), [w, ..rest].count(k)) {
+theorem more_after<K: Hash + Compare>(m: HashMap<K, ℕ>, w: K, rest: List<K>, k: K): more((HashMap::count_in(m, w)).get(k), rest.count(k)) = more(m.get(k), [w, ..rest].count(k)) {
     have count: ([w, ..rest].count(k) = (if k = w { 1 } else { 0 }) + rest.count(k)) := Refl();
     rw(count, HashMap::get_insert(m, w, _, k));
     if h: k = w {
@@ -92,7 +92,7 @@ theorem more_after<K: Hash + Compare>(m: HashMap<K, Nat>, w: K, rest: List<K>, k
 }
 
 theorem count_words_right<K: Hash + Compare>(words: List<K>, k: K): count_words(words).get(k) = times(words.count(k)) {
-    have start: more((HashMap::new<K, Nat>).get(k), words.count(k)) = times(words.count(k)) := {
+    have start: more((HashMap::new<K, ℕ>).get(k), words.count(k)) = times(words.count(k)) := {
         rw(HashMap::get_new(k));
         match words.count(k) {
             0 => Refl(),
@@ -111,7 +111,7 @@ theorem any_order<K: Hash + Compare>({ words, others: List<K> }, same: Perm(K, w
 }
 
 // The table grows with its entries, and is small again when they are gone.
-fn filled(n: Nat) → HashMap<Nat, Nat> {
+fn filled(n: ℕ) → HashMap<ℕ, ℕ> {
     let mut m := HashMap::new;
     for i in n {
         let _ := m.insert(i, i + 100);
@@ -119,11 +119,11 @@ fn filled(n: Nat) → HashMap<Nat, Nat> {
     m
 }
 
-theorem grows: map([0, 3, 4, 6, 7, 12, 13], λ n => (filled(n)).level) = [0, 0, 1, 1, 2, 2, 3] { Refl() }
+theorem grows: [0, 3, 4, 6, 7, 12, 13].map(λ n => (filled(n)).level) = [0, 0, 1, 1, 2, 2, 3] { Refl() }
 
-theorem finds: map([0, 5, 12, 13], (filled(13)).get) = [Some(100), Some(105), Some(112), None] { Refl() }
+theorem finds: [0, 5, 12, 13].map((filled(13)).get) = [Some(100), Some(105), Some(112), None] { Refl() }
 
-fn emptied → HashMap<Nat, Nat> {
+fn emptied → HashMap<ℕ, ℕ> {
     let mut m := filled(7);
     for i in 6 {
         let _ := m.remove(i);

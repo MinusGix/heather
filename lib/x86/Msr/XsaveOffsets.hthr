@@ -13,30 +13,32 @@ import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter, List::foldl };
 
 namespace XsaveOffsets {
-    fn saveLeaf → Nat { 0xD }
+    fn saveLeaf → ℕ { 0xD }
 
-    fn mxcsrStart → Nat { 24 }
+    fn mxcsrStart → ℕ { 24 }
 
-    fn headerStart → Nat { 512 }
+    fn headerStart → ℕ { 512 }
 
-    fn headerEnd → Nat { 576 }
+    fn headerEnd → ℕ { 576 }
 }
 
 namespace CpuModel {
-    fn componentSize(c: CpuModel, i: Nat) → Nat { Bits::toNat(c.cpuid(XsaveOffsets::saveLeaf, i).eax) }
+    fn componentSize(c: CpuModel, i: ℕ) → ℕ { c.cpuid(XsaveOffsets::saveLeaf, i).eax.toNat() }
 
     // The bits of XCR0 that may be set.
-    fn reportedComponents(c: CpuModel) → Bits(64) { BitVec::append(c.cpuid(XsaveOffsets::saveLeaf, 0).edx, c.cpuid(XsaveOffsets::saveLeaf, 0).eax) }
+    fn reportedComponents(c: CpuModel) → Bits(64) { c.cpuid(XsaveOffsets::saveLeaf, 0).edx.append(c.cpuid(XsaveOffsets::saveLeaf, 0).eax) }
 
     // Leaves out any that a hypervisor lists but gives no size.
-    fn userComponents(c: CpuModel) → Bits(64) { reportedComponents(c) & Bits::ofFlags(64, List::map(|i| (i, blt(i, 2) || bne(componentSize(c, i), 0)), List::range(63))) }
+    fn userComponents(c: CpuModel) → Bits(64) { c.reportedComponents() & Bits::ofFlags(64, List::map(λ i => (i, blt(i, 2) || bne(c.componentSize(i), 0)), List::range(63))) }
 
-    fn supervisorComponents(c: CpuModel) → Bits(64) { BitVec::append(c.cpuid(XsaveOffsets::saveLeaf, 1).edx, c.cpuid(XsaveOffsets::saveLeaf, 1).ecx) }
+    fn supervisorComponents(c: CpuModel) → Bits(64) { c.cpuid(XsaveOffsets::saveLeaf, 1).edx.append(c.cpuid(XsaveOffsets::saveLeaf, 1).ecx) }
 
     // Those that XFD can disable.
-    fn disableable(c: CpuModel) → Bits(64) { Bits::ofFlags(64, List::map(|i| (i, Bits::bit(c.cpuid(XsaveOffsets::saveLeaf, i).ecx, 2)), List::range'(2, 61))) }
+    fn disableable(c: CpuModel) → Bits(64) { Bits::ofFlags(64, List::map(λ i => (i, c.cpuid(XsaveOffsets::saveLeaf, i).ecx.bit(2)), List::range'(2, 61))) }
 }
 
 namespace XsaveOffsets {
@@ -46,7 +48,7 @@ namespace XsaveOffsets {
 
 namespace CpuModel {
     // Where component `i` starts if packed at or after `free`.
-    fn packAt(c: CpuModel, i, free: Nat) → Nat { if Bits::bit(c.cpuid(XsaveOffsets::saveLeaf, i).ecx, 1) { ((free + 63) / 64) * 64 } else { free } }
+    fn packAt(c: CpuModel, i, free: ℕ) → ℕ { if c.cpuid(XsaveOffsets::saveLeaf, i).ecx.bit(1) { ((free + 63) / 64) * 64 } else { free } }
 }
 
 inductive XsaveFormat {
@@ -67,34 +69,34 @@ namespace XsaveFormat {
     fn toBits(x: XsaveFormat) → Bits(64) {
         match x {
             standard => bv(0, 64),
-            compacted(present) => Bits::setBit(present, 63, true)
+            compacted(present) => present.setBit(63, true)
         }
     }
 
-    fn ofBits(x: Bits(64)) → XsaveFormat { if Bits::msb(x) { XsaveFormat::compacted(Bits::setBit(x, 63, false)) } else { XsaveFormat::standard } }
+    fn ofBits(x: Bits(64)) → XsaveFormat { if x.msb() { XsaveFormat::compacted(x.setBit(63, false)) } else { XsaveFormat::standard } }
 
     // The members of `set` below `bound` that lie after the header.
-    fn extended(set: Bits(64), bound: Nat) → List<Nat> { List::filter(Bits::bit(set), List::range'(2, bound - 2)) }
+    fn extended(set: Bits(64), bound: ℕ) → List<ℕ> { List::filter(set.bit(), List::range'(2, bound - 2)) }
 
-    fn extendedOffset(c: CpuModel, i: Nat, z: XsaveFormat) → Nat {
+    fn extendedOffset(c: CpuModel, i: ℕ, z: XsaveFormat) → ℕ {
         match z {
-            standard => Bits::toNat(c.cpuid(XsaveOffsets::saveLeaf, i).ebx),
-            compacted(present) => CpuModel::packAt(c, i, List::foldl(|free, j| CpuModel::packAt(c, j, free) + CpuModel::componentSize(c, j), XsaveOffsets::headerEnd, extended(present, i)))
+            standard => c.cpuid(XsaveOffsets::saveLeaf, i).ebx.toNat(),
+            compacted(present) => c.packAt(i, List::foldl(λ free j => c.packAt(j, free) + c.componentSize(j), XsaveOffsets::headerEnd, extended(present, i)))
         }
     }
 
-    fn offset(l: XsaveFormat, c: CpuModel, i: Nat) → Nat { if blt(i, 2) { 0 } else { extendedOffset(c, i, l) } }
+    fn offset(l: XsaveFormat, c: CpuModel, i: ℕ) → ℕ { if blt(i, 2) { 0 } else { extendedOffset(c, i, l) } }
 
-    fn holds(i: Nat, y: XsaveFormat) → Bool {
+    fn holds(i: ℕ, y: XsaveFormat) → Bool {
         match y {
             standard => true,
-            compacted(present) => Bits::bit(present, i)
+            compacted(present) => present.bit(i)
         }
     }
 
     // The length of the area up to the last of `set` that it holds.
-    fn extent(l: XsaveFormat, c: CpuModel, set: Bits(64)) → Nat {
-        let held = List::filter(|i| holds(i, l), extended(set, 63));
-        List::foldl(max, XsaveOffsets::headerEnd, List::map(|i| offset(l, c, i) + CpuModel::componentSize(c, i), held))
+    fn extent(l: XsaveFormat, c: CpuModel, set: Bits(64)) → ℕ {
+        let held := List::filter(λ i => holds(i, l), extended(set, 63));
+        List::foldl(max, XsaveOffsets::headerEnd, List::map(λ i => l.offset(c, i) + c.componentSize(i), held))
     }
 }

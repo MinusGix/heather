@@ -1,5 +1,5 @@
 // Tests and places with sums. The sum of an index and 2 may not fit in a word, so the code
-// never makes it: `i + 2 < len(xs)` is `3 <= len(xs) && i <= len(xs) - 3`. Nor may `2 * i`
+// never makes it: `i + 2 < xs.len()` is `3 <= xs.len() && i <= xs.len() - 3`. Nor may `2 * i`
 // fit, so that only counts if `i` is at most half of the largest word. Most of them have no
 // branch, and the optimizer makes one where that is better.
 import std::word;
@@ -9,28 +9,28 @@ import native::native;
 import native::forms;
 import native::examples::once;
 
-fn has_two(xs: List<u32>, i: u64) → Bool { i.toNat() + 2 < len(xs) }
+fn has_two(xs: List<u32>, i: u64) → Bool { i.toNat() + 2 < xs.len() }
 
 fn has_two::native → Native(has_two) { by read }
 
-fn up_to_end(xs: List<u32>, i: u64) → Bool { i.toNat() < len(xs) + 1 }
+fn up_to_end(xs: List<u32>, i: u64) → Bool { i.toNat() < xs.len() + 1 }
 
 fn up_to_end::native → Native(up_to_end) { by read }
 
-fn all_together(xs, ys: List<u32>, i: u64, j: u32) → Bool { i.toNat() + j.toNat() + 5 <= len(xs) + 1 + len(ys) }
+fn all_together(xs, ys: List<u32>, i: u64, j: u32) → Bool { i.toNat() + j.toNat() + 5 <= xs.len() + 1 + ys.len() }
 
 fn all_together::native → Native(all_together) { by read }
 
-fn is_last(xs: List<u32>, i: u64) → Bool { i.toNat() + 1 = len(xs) }
+fn is_last(xs: List<u32>, i: u64) → Bool { i.toNat() + 1 = xs.len() }
 
 fn is_last::native → Native(is_last) { by read }
 
-fn before_last(xs: List<u32>, i: u64) → Bool { i.toNat() < len(xs) - 1 }
+fn before_last(xs: List<u32>, i: u64) → Bool { i.toNat() < xs.len() - 1 }
 
 fn before_last::native → Native(before_last) { by read }
 
 // The places below `i` in a heap.
-fn has_child(xs: List<u32>, i: u64) → Bool { 2 * i.toNat() + 1 < len(xs) }
+fn has_child(xs: List<u32>, i: u64) → Bool { 2 * i.toNat() + 1 < xs.len() }
 
 fn has_child::native → Native(has_child) { by read }
 
@@ -38,25 +38,25 @@ fn in_rows(xs: List<u32>, n, row, column: u64) → Bool { row.toNat() * 8 + colu
 
 fn in_rows::native → Native(in_rows) { by read }
 
-fn below_bytes(xs: List<u32>, i: u64) → Bool { i.toNat() < 4 * len(xs) }
+fn below_bytes(xs: List<u32>, i: u64) → Bool { i.toNat() < 4 * xs.len() }
 
 fn below_bytes::native → Native(below_bytes) { by read }
 
-fn in_bytes(xs: List<u32>, i: u64) → Bool { i.toNat() + 3 < 4 * len(xs) }
+fn in_bytes(xs: List<u32>, i: u64) → Bool { i.toNat() + 3 < 4 * xs.len() }
 
 fn in_bytes::native → Native(in_bytes) { by read }
 
 // Factors on both sides, and more than one word on each. Then no order of the tests keeps
 // all sums small, and the code compares the upper halves first, and then the lower ones.
-fn in_either(xs, ys: List<u32>, i, j: u64) → Bool { 3 * i.toNat() + 5 * j.toNat() + 1 < 2 * (len(xs) + 7) + len(ys) }
+fn in_either(xs, ys: List<u32>, i, j: u64) → Bool { 3 * i.toNat() + 5 * j.toNat() + 1 < 2 * (xs.len() + 7) + ys.len() }
 
 fn in_either::native → Native(in_either) { by read }
 
 // ## Places
 // Here the code does add. A place in a buffer is less than its length, and so less than
 // 2 ^ 64, and then the sum of the words is the word of the sum.
-fn later(m: u64, xs: List<u8>, p: m.toNat() + 1 <= len(xs)) → u8 {
-    let mut t = 0;
+fn later(m: u64, xs: List<u8>, p: m.toNat() + 1 <= xs.len()) → u8 {
+    let mut t := 0;
     for i in m.toNat() {
         t := t + xs[i + 1];
     }
@@ -65,8 +65,8 @@ fn later(m: u64, xs: List<u8>, p: m.toNat() + 1 <= len(xs)) → u8 {
 
 fn later::native → Native(later) { by read }
 
-fn every_second(m: u64, xs: List<u32>, p: 2 * m.toNat() + 1 <= len(xs)) → u32 {
-    let mut t = 0;
+fn every_second(m: u64, xs: List<u32>, p: 2 * m.toNat() + 1 <= xs.len()) → u32 {
+    let mut t := 0;
     for i in m.toNat() {
         t := t + xs[2 * i + 1];
     }
@@ -76,7 +76,7 @@ fn every_second(m: u64, xs: List<u32>, p: 2 * m.toNat() + 1 <= len(xs)) → u32 
 fn every_second::native → Native(every_second) { by read }
 
 fn shifted(m: u64, xs, out: Buffer(u16, m.toNat() + 1)) → Buffer(u16, m.toNat() + 1) {
-    let mut out = out;
+    let mut out := out;
     for i in m.toNat() {
         out[i + 1] := xs[i];
     }
@@ -85,17 +85,17 @@ fn shifted(m: u64, xs, out: Buffer(u16, m.toNat() + 1)) → Buffer(u16, m.toNat(
 
 fn shifted::native → Native(shifted) { by read }
 
-theorem in_table(i, j, w, h, n: Nat, row: i < h, column: j < w, all: h * w <= n): i * w + j < n {
+theorem in_table(i, j, w, h, n: ℕ, row: i < h, column: j < w, all: h * w <= n): i * w + j < n {
     have rows: Succ(i) * w <= h * w := std::num::nat::mul_le_mono_r(w, Succ(i), h, row);
     have last: Succ(i) * w = i * w + w := by ring;
     by omega
 }
 
 // One column of a table with rows of `w`. A product of two words is no problem for a place.
-fn column(w, h, j: u64, xs: List<u32>, one: j.toNat() < w.toNat(), all: h.toNat() * w.toNat() <= len(xs)) → u32 {
-    let mut t = 0;
+fn column(w, h, j: u64, xs: List<u32>, one: j.toNat() < w.toNat(), all: h.toNat() * w.toNat() <= xs.len()) → u32 {
+    let mut t := 0;
     for i in h.toNat() {
-        have here: i * w.toNat() + j.toNat() < len(xs) := in_table(i, _, _, h.toNat(), _, _, one, all);
+        have here: i * w.toNat() + j.toNat() < xs.len() := in_table(i, _, _, h.toNat(), _, _, one, all);
         t := t + xs[i * w.toNat() + j.toNat()];
     }
     t
@@ -103,14 +103,14 @@ fn column(w, h, j: u64, xs: List<u32>, one: j.toNat() < w.toNat(), all: h.toNat(
 
 fn column::native → Native(column) { by read }
 
-fn without_head(k: u32, xs: List<u8>) → u64 { BitVec::ofNat(len(drop(xs, 2 * k.toNat() + 4))) }
+fn without_head(k: u32, xs: List<u8>) → u64 { BitVec::ofNat(xs.drop(2 * k.toNat() + 4).len()) }
 
 fn without_head::native → Native(without_head) { by read }
 
 // Four lanes from `i` on, and four from `i + 4` on.
-fn eight(xs: List<u32>, i: u64, h: i.toNat() + 8 <= len(xs)) → u32 {
-    let low = Lanes::load(xs, i.toNat(), 4, by omega);
-    let high = Lanes::load(xs, i.toNat() + 4, 4, by omega);
+fn eight(xs: List<u32>, i: u64, h: i.toNat() + 8 <= xs.len()) → u32 {
+    let low := Lanes::load(xs, i.toNat(), 4, by omega);
+    let high := Lanes::load(xs, i.toNat() + 4, 4, by omega);
     Lanes::together(λ x y => x + y, 0, Lanes::both(λ x y => x + y, low, high))
 }
 
@@ -121,37 +121,37 @@ fn next_byte(x: u64) → u8 { BitVec::ofNat(x.toNat() + 1) }
 
 fn next_byte::native → Native(next_byte) { by read }
 
-theorem has_two_once: Native::counts(has_two::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+theorem has_two_once: Native::counts(has_two::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
-theorem up_to_end_once: Native::counts(up_to_end::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+theorem up_to_end_once: Native::counts(up_to_end::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
-theorem all_together_once: Native::counts(all_together::native()) = Native::Counts::mk(0, 0, 3, 0) { Refl() }
+theorem all_together_once: Native::counts(all_together::native) = Native::Counts::mk(0, 0, 3, 0) { Refl() }
 
-theorem is_last_once: Native::counts(is_last::native()) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
+theorem is_last_once: Native::counts(is_last::native) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
 
-theorem before_last_once: Native::counts(before_last::native()) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
+theorem before_last_once: Native::counts(before_last::native) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
 
-theorem has_child_once: Native::counts(has_child::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+theorem has_child_once: Native::counts(has_child::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
-theorem in_rows_once: Native::counts(in_rows::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+theorem in_rows_once: Native::counts(in_rows::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
-theorem below_bytes_once: Native::counts(below_bytes::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+theorem below_bytes_once: Native::counts(below_bytes::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
-theorem in_bytes_once: Native::counts(in_bytes::native()) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
+theorem in_bytes_once: Native::counts(in_bytes::native) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
 
-theorem in_either_once: Native::counts(in_either::native()) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
+theorem in_either_once: Native::counts(in_either::native) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
 
-theorem next_byte_once: Native::counts(next_byte::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+theorem next_byte_once: Native::counts(next_byte::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
 // One loop, and its test. No test is there for the place, as in `sum`.
-theorem later_once: Native::counts(later::native()) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
+theorem later_once: Native::counts(later::native) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
 
-theorem every_second_once: Native::counts(every_second::native()) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
+theorem every_second_once: Native::counts(every_second::native) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
 
-theorem shifted_once: Native::counts(shifted::native()) = Native::Counts::mk(1, 0, 1, 1) { Refl() }
+theorem shifted_once: Native::counts(shifted::native) = Native::Counts::mk(1, 0, 1, 1) { Refl() }
 
-theorem column_once: Native::counts(column::native()) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
+theorem column_once: Native::counts(column::native) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
 
-theorem eight_once: Native::counts(eight::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+theorem eight_once: Native::counts(eight::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
-theorem without_head_once: Native::counts(without_head::native()) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
+theorem without_head_once: Native::counts(without_head::native) = Native::Counts::mk(0, 0, 1, 0) { Refl() }

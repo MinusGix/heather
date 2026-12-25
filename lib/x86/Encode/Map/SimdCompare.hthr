@@ -100,7 +100,7 @@ namespace SimdCompare {
             (disjoint, b16) => Form::vector(MandatoryPrefix::pF3, 0x0F3826, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
             (disjoint, b32) => Form::vector(MandatoryPrefix::pF3, 0x0F3827, [Line::evex32], x),
             (disjoint, b64) => Form::vector(MandatoryPrefix::pF3, 0x0F3827, [Line::evex64], x),
-            (_, _) => Nil
+            (_, _) => []
         }
     }
 
@@ -130,7 +130,7 @@ namespace SimdCompare {
         }
     }
 
-    fn indexBit(x: StrOutput) → Nat {
+    fn indexBit(x: StrOutput) → ℕ {
         match x {
             // PCMPESTRM PCMPISTRM
             bitMask => 0,
@@ -143,8 +143,8 @@ namespace SimdCompare {
 
     fn pcmpstr(x: List<Operands>, c: StrCompare, z: StrLength) → List<Form> {
         match z {
-            explicit(sz) => Form::vector(MandatoryPrefix::p66, 0x0F3A60 + indexBit(c.output), [Line::sse([Feature::sse42]), Line::vexAvx128], append(x, [Field::opSize32or64(sz), SimdField::strControl(c)])),
-            implicit_ => Form::vector(MandatoryPrefix::p66, 0x0F3A62 + indexBit(c.output), [Line::sse([Feature::sse42]), Line::vexAvx128], append(x, [SimdField::strControl(c)]))
+            explicit(sz) => Form::vector(MandatoryPrefix::p66, 0x0F3A60 + indexBit(c.output), [Line::sse([Feature::sse42]), Line::vexAvx128], x ++ [Field::opSize32or64(sz), SimdField::strControl(c)]),
+            implicit_ => Form::vector(MandatoryPrefix::p66, 0x0F3A62 + indexBit(c.output), [Line::sse([Feature::sse42]), Line::vexAvx128], x ++ [SimdField::strControl(c)])
         }
     }
 
@@ -158,7 +158,7 @@ namespace SimdCompare {
         match x {
             pcmpeq(lane, x) => pcmpeq([Field::orMmx(Field::packed(Field::invalid), x)], lane),
             pcmpgt(lane, x) => pcmpgt([Field::orMmx(Field::packed(Field::invalid), x)], lane),
-            vpcmp(q, lane, x) => append(append(fixedTest([Field::maskOperands(Field::vecSource, x)], q, lane), vpcmp([Field::maskOperands(Field::vecSource, x), SimdField::signedPredicate(q)], lane)), vpcmpu([Field::maskOperands(Field::vecSource, x), SimdField::unsignedPredicate(q)], lane)),
+            vpcmp(q, lane, x) => (fixedTest([Field::maskOperands(Field::vecSource, x)], q, lane) ++ vpcmp([Field::maskOperands(Field::vecSource, x), SimdField::signedPredicate(q)], lane)) ++ vpcmpu([Field::maskOperands(Field::vecSource, x), SimdField::unsignedPredicate(q)], lane),
             ptest(f, left, right) => Form::vector(MandatoryPrefix::p66, 0x0F3817, [Line::sse([Feature::sse41]), Line::vexAvx], [Field::form(Field::invalid, f), Field::vecReg(left), Field::vecMem(right)]),
             vtest(b32, l, left, right) => Form::vector(MandatoryPrefix::p66, 0x0F380E, [Line::vex([Feature::avx], WBit::w0)], [Field::vexLength(l), Field::vecReg(left), Field::vecMem(right)]),
             vtest(b64, l, left, right) => Form::vector(MandatoryPrefix::p66, 0x0F380F, [Line::vex([Feature::avx], WBit::w0)], [Field::vexLength(l), Field::vecReg(left), Field::vecMem(right)]),

@@ -8,74 +8,74 @@
 import self::facts;
 import self::list;
 
-fn window<A>(xs: List<A>, start, end: ℕ) → List<A> { take(drop(xs, start), index_sub(end, start)) }
+fn List::window<A>(xs: List<A>, start, end: ℕ) → List<A> { xs.drop(start).take(index_sub(end, start)) }
 
-fn put_window<A>(xs: List<A>, start: ℕ, ys: List<A>) → List<A> { append(take(xs, start), append(ys, drop(drop(xs, start), len(ys)))) }
+fn List::put_window<A>(xs: List<A>, start: ℕ, ys: List<A>) → List<A> { xs.take(start) ++ ys ++ xs.drop(start).drop(ys.len()) }
 
-theorem window_example: window([5, 6, 7, 8], 1, 3) = [6, 7] ∧ put_window([5, 6, 7, 8], 1, [0, 1]) = [5, 0, 1, 8] { ⟨Refl(), Refl()⟩ }
+theorem window_example: [5, 6, 7, 8].window(1, 3) = [6, 7] ∧ [5, 6, 7, 8].put_window(1, [0, 1]) = [5, 0, 1, 8] { ⟨Refl(), Refl()⟩ }
 
-theorem window_drop_prefix<A>(xs, ys: List<A>): drop(append(xs, ys), len(xs)) = ys {
+theorem window_drop_prefix<A>(xs, ys: List<A>): (xs ++ ys).drop(xs.len()) = ys {
     match xs {
-        Nil => drop_zero(ys),
-        Cons(_, _) with (ih) => ih,
+        [] => drop_zero(ys),
+        [_, .._] with (ih) => ih,
     }
 }
 
 theorem window_width(start, n: ℕ): index_sub(start + n, start) = n {
     match start {
-        Zero => index_sub_zero(n),
-        Succ(_) with (ih) => ih,
+        0 => index_sub_zero(n),
+        _ + 1 with (ih) => ih,
     }
 }
 
-theorem take_append_rest<A>(xs: List<A>, n: ℕ): append(take(xs, n), drop(xs, len(take(xs, n)))) = xs {
+theorem take_append_rest<A>(xs: List<A>, n: ℕ): xs.take(n) ++ xs.drop(xs.take(n).len()) = xs {
     match xs generalizing (n) {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => match n {
-            Zero => Refl(),
-            Succ(k) => cong(Cons(x), _, _, ih(k)),
+        [] => Refl(),
+        [x, ..t] with (ih) => match n {
+            0 => Refl(),
+            k + 1 => cong(Cons(x), _, _, ih(k)),
         },
     }
 }
 
-theorem drop_len_take<A>(xs: List<A>, n: ℕ, zs: List<A>, h: n <= len(xs)): drop(append(take(xs, n), zs), n) = zs {
-    have same: drop(append(take(xs, n), zs), len(take(xs, n))) = zs := window_drop_prefix(take(xs, n), zs);
+theorem drop_len_take<A>(xs: List<A>, n: ℕ, zs: List<A>, h: n <= xs.len()): (xs.take(n) ++ zs).drop(n) = zs {
+    have same: (xs.take(n) ++ zs).drop(xs.take(n).len()) = zs := window_drop_prefix(xs.take(n), zs);
     rw(len_take(xs, n, h)) in same;
     same
 }
 
 // What was written is there,
-theorem window_put_window<A>(xs: List<A>, start: ℕ, ys: List<A>, h: start <= len(xs)): window(put_window(xs, start, ys), start, start + len(ys)) = ys {
-    let after := drop(drop(xs, start), len(ys));
-    have found: take(drop(put_window(xs, start, ys), start), len(ys)) = ys := {
-        rw(drop_len_take(xs, start, append(ys, after), h));
+theorem window_put_window<A>(xs: List<A>, start: ℕ, ys: List<A>, h: start <= xs.len()): xs.put_window(start, ys).window(start, start + ys.len()) = ys {
+    let after := xs.drop(start).drop(ys.len());
+    have found: xs.put_window(start, ys).drop(start).take(ys.len()) = ys := {
+        rw(drop_len_take(xs, start, ys ++ after, h));
         take_append_len(ys, after)
     };
-    rw(-window_width(start, len(ys))) in found;
+    rw(-window_width(start, ys.len())) in found;
     found
 }
 
 // and writing what is there already changes nothing.
-theorem put_window_window<A>(xs: List<A>, start, end: ℕ): put_window(xs, start, window(xs, start, end)) = xs {
-    cong(append(take(xs, start)), _, _, take_append_rest(drop(xs, start), index_sub(end, start))).trans(take_append_drop(xs, start))
+theorem put_window_window<A>(xs: List<A>, start, end: ℕ): xs.put_window(start, xs.window(start, end)) = xs {
+    cong(xs.take(start).append(), _, _, take_append_rest(xs.drop(start), index_sub(end, start))).trans(take_append_drop(xs, start))
 }
 
 // If there is room, the length stays.
-theorem len_put_window<A>(xs: List<A>, start: ℕ, ys: List<A>, h: len(ys) <= len(drop(xs, start))): len(put_window(xs, start, ys)) = len(xs) {
-    have parts: len(append(take(xs, start), append(ys, drop(drop(xs, start), len(ys))))) = len(xs) := by omega;
+theorem len_put_window<A>(xs: List<A>, start: ℕ, ys: List<A>, h: ys.len() <= xs.drop(start).len()): xs.put_window(start, ys).len() = xs.len() {
+    have parts: (xs.take(start) ++ ys ++ xs.drop(start).drop(ys.len())).len() = xs.len() := by omega;
     parts
 }
 
 // # Item by item
-theorem nth_from<A>(xs: List<A>, start, i: ℕ): nth(drop(xs, start), i) = nth(xs, start + i) {
+theorem nth_from<A>(xs: List<A>, start, i: ℕ): xs.drop(start).get(i) = xs.get(start + i) {
     match xs generalizing (start) {
-        Nil => match start {
-            Zero => Refl(),
-            Succ(_) => Refl(),
+        [] => match start {
+            0 => Refl(),
+            _ + 1 => Refl(),
         },
-        Cons(_, _) with (ih) => match start {
-            Zero => by rw(add_left_zero(i)),
-            Succ(s) => {
+        [_, .._] with (ih) => match start {
+            0 => by rw(add_left_zero(i)),
+            s + 1 => {
                 have next: Succ(s) + i = Succ(s + i) := by omega;
                 rw(next);
                 ih(s)
@@ -84,44 +84,44 @@ theorem nth_from<A>(xs: List<A>, start, i: ℕ): nth(drop(xs, start), i) = nth(x
     }
 }
 
-theorem nth_of_take<A>(xs: List<A>, n, i: ℕ, h: i < n): nth(take(xs, n), i) = nth(xs, i) {
+theorem nth_of_take<A>(xs: List<A>, n, i: ℕ, h: i < n): xs.take(n).get(i) = xs.get(i) {
     match xs generalizing (n, i, h) {
-        Nil => Refl(),
-        Cons(_, _) with (ih) => match (n, i) {
-            (Zero, _) => match (by omega: Empty) {},
-            (Succ(_), Zero) => Refl(),
-            (Succ(m), Succ(j)) => ih(m, j, by omega),
+        [] => Refl(),
+        [_, .._] with (ih) => match (n, i) {
+            (0, _) => match (by omega: Empty) {},
+            (_ + 1, 0) => Refl(),
+            (m + 1, j + 1) => ih(m, j, by omega),
         },
     }
 }
 
 theorem index_sub_is(n, k: ℕ): index_sub(n, k) = n - k {
     match n generalizing (k) {
-        Zero => by omega,
-        Succ(_) with (ih) => match k {
-            Zero => by omega,
-            Succ(j) => Eq::trans(ih(j), by omega),
+        0 => by omega,
+        _ + 1 with (ih) => match k {
+            0 => by omega,
+            j + 1 => Eq::trans(ih(j), by omega),
         },
     }
 }
 
-theorem window_empty<A>(xs: List<A>, i: ℕ): window(xs, i, i) = [] { cong_fn(λ k => take(drop(xs, i), k), (index_sub_is(i, i)).trans(sub_self(i))).trans(take_zero(drop(xs, i))) }
+theorem window_empty<A>(xs: List<A>, i: ℕ): xs.window(i, i) = [] { cong_fn(λ k => xs.drop(i).take(k), (index_sub_is(i, i)).trans(sub_self(i))).trans(take_zero(xs.drop(i))) }
 
-theorem window_from_start<A>(xs: List<A>, n: ℕ): window(xs, 0, n) = take(xs, n) { cong_args(λ(ys: List<A>, k: ℕ) => take(ys, k), drop_zero(xs), index_sub_zero(n)) }
+theorem window_from_start<A>(xs: List<A>, n: ℕ): xs.window(0, n) = xs.take(n) { cong_args(λ(ys: List<A>, k: ℕ) => ys.take(k), drop_zero(xs), index_sub_zero(n)) }
 
-theorem nth_window<A>(xs: List<A>, { start, end, i: ℕ }, h: start + i < end): nth(window(xs, start, end), i) = nth(xs, start + i) {
+theorem nth_window<A>(xs: List<A>, { start, end, i: ℕ }, h: start + i < end): xs.window(start, end).get(i) = xs.get(start + i) {
     let size := index_sub_is(end, start);
-    nth_of_take(drop(xs, start), index_sub(end, start), i, by omega).trans(nth_from(xs, start, i))
+    nth_of_take(xs.drop(start), index_sub(end, start), i, by omega).trans(nth_from(xs, start, i))
 }
 
 // Two lists begin alike if they have the same items there.
-theorem take_same<A>(xs, ys: List<A>, n: ℕ, in_xs: n <= len(xs), in_ys: n <= len(ys), same: ∀ k: ℕ, k < n → nth(xs, k) = nth(ys, k)): take(xs, n) = take(ys, n) {
+theorem take_same<A>(xs, ys: List<A>, n: ℕ, in_xs: n <= xs.len(), in_ys: n <= ys.len(), same: ∀ k < n, xs.get(k) = ys.get(k)): xs.take(n) = ys.take(n) {
     match n generalizing (xs, ys, in_xs, in_ys, same) {
-        Zero => take_zero(xs).trans(take_zero(ys).symm),
-        Succ(m) with (ih) => match (xs, ys) {
-            (Nil, _) => match (by omega: Empty) {},
-            (Cons(_, _), Nil) => match (by omega: Empty) {},
-            (Cons(x, s), Cons(y, t)) => {
+        0 => take_zero(xs).trans(take_zero(ys).symm),
+        m + 1 with (ih) => match (xs, ys) {
+            ([], _) => match (by omega: Empty) {},
+            ([_, .._], []) => match (by omega: Empty) {},
+            ([x, ..s], [y, ..t]) => {
                 have first: x = y := Option::some_inj(_, _, same(0, by omega));
                 rw(first);
                 cong(Cons(y), _, _, ih(s, t, by omega, by omega, λ k h => same(Succ(k), by omega)))
@@ -130,86 +130,86 @@ theorem take_same<A>(xs, ys: List<A>, n: ℕ, in_xs: n <= len(xs), in_ys: n <= l
     }
 }
 
-theorem take_next<A>(xs: List<A>, n: ℕ, { a: A }, h: nth(xs, n) = Some(a)): take(xs, n + 1) = append(take(xs, n), [a]) {
+theorem take_next<A>(xs: List<A>, n: ℕ, { a: A }, h: xs.get(n) = Some(a)): xs.take(n + 1) = xs.take(n) ++ [a] {
     match xs generalizing (n, h) {
-        Nil => Option::none_ne_some(_, h, _),
-        Cons(x, t) with (ih) => match n {
-            Zero => {
+        [] => Option::none_ne_some(_, h, _),
+        [x, ..t] with (ih) => match n {
+            0 => {
                 have same: x = a := Option::some_inj(_, _, h);
                 rw(same);
                 cong(Cons(a), _, _, take_zero(t))
             },
-            Succ(m) => cong(Cons(x), _, _, ih(m, h)),
+            m + 1 => cong(Cons(x), _, _, ih(m, h)),
         },
     }
 }
 
-theorem len_window<A>(xs: List<A>, start, end: ℕ, h: end <= len(xs)): len(window(xs, start, end)) = end - start {
+theorem len_window<A>(xs: List<A>, start, end: ℕ, h: end <= xs.len()): xs.window(start, end).len() = end - start {
     let size := index_sub_is(end, start);
-    let whole := index_sub_is(len(xs), start);
-    have rest: len(drop(xs, start)) = index_sub(len(xs), start) := len_drop(xs, start);
-    len_take(drop(xs, start), index_sub(end, start), by omega).trans(size)
+    let whole := index_sub_is(xs.len(), start);
+    have rest: xs.drop(start).len() = index_sub(xs.len(), start) := len_drop(xs, start);
+    len_take(xs.drop(start), index_sub(end, start), by omega).trans(size)
 }
 
 // After a write, the new items are where they were put, and all others are as before.
-theorem nth_put_window<A>(xs: List<A>, start: ℕ, ys: List<A>, i: ℕ, h: start <= len(xs), inside: i < len(ys)): nth(put_window(xs, start, ys), start + i) = nth(ys, i) {
-    let rest := append(ys, drop(drop(xs, start), len(ys)));
-    have at: len(take(xs, start)) = start := len_take(xs, start, h);
-    have right: nth(append(take(xs, start), rest), len(take(xs, start)) + i) = nth(rest, i) := nth_append_r(take(xs, start), rest, i);
+theorem nth_put_window<A>(xs: List<A>, start: ℕ, ys: List<A>, i: ℕ, h: start <= xs.len(), inside: i < ys.len()): xs.put_window(start, ys).get(start + i) = ys.get(i) {
+    let rest := ys ++ xs.drop(start).drop(ys.len());
+    have at: xs.take(start).len() = start := len_take(xs, start, h);
+    have right: (xs.take(start) ++ rest).get(xs.take(start).len() + i) = rest.get(i) := nth_append_r(xs.take(start), rest, i);
     rw(at) in right;
     right.trans(nth_append_lt(ys, _, i, inside))
 }
 
-theorem nth_put_window_before<A>(xs: List<A>, start: ℕ, ys: List<A>, i: ℕ, h: start <= len(xs), before: i < start): nth(put_window(xs, start, ys), i) = nth(xs, i) {
-    have at: len(take(xs, start)) = start := len_take(xs, start, h);
-    nth_append_lt(take(xs, start), _, i, by omega).trans(nth_of_take(xs, start, i, before))
+theorem nth_put_window_before<A>(xs: List<A>, start: ℕ, ys: List<A>, i: ℕ, h: start <= xs.len(), before: i < start): xs.put_window(start, ys).get(i) = xs.get(i) {
+    have at: xs.take(start).len() = start := len_take(xs, start, h);
+    nth_append_lt(xs.take(start), _, i, by omega).trans(nth_of_take(xs, start, i, before))
 }
 
-theorem nth_put_window_after<A>(xs: List<A>, start: ℕ, ys: List<A>, i: ℕ, h: start <= len(xs), after: start + len(ys) <= i): nth(put_window(xs, start, ys), i) = nth(xs, i) {
-    let rest := drop(drop(xs, start), len(ys));
-    have at: len(take(xs, start)) = start := len_take(xs, start, h);
-    let k := i - start - len(ys);
-    have split: i = start + (len(ys) + k) := by omega;
-    have right: nth(append(take(xs, start), append(ys, rest)), len(take(xs, start)) + (len(ys) + k)) = nth(append(ys, rest), len(ys) + k) := nth_append_r(take(xs, start), append(ys, rest), len(ys) + k);
+theorem nth_put_window_after<A>(xs: List<A>, start: ℕ, ys: List<A>, i: ℕ, h: start <= xs.len(), after: start + ys.len() <= i): xs.put_window(start, ys).get(i) = xs.get(i) {
+    let rest := xs.drop(start).drop(ys.len());
+    have at: xs.take(start).len() = start := len_take(xs, start, h);
+    let k := i - start - ys.len();
+    have split: i = start + (ys.len() + k) := by omega;
+    have right: (xs.take(start) ++ ys ++ rest).get(xs.take(start).len() + (ys.len() + k)) = (ys ++ rest).get(ys.len() + k) := nth_append_r(xs.take(start), ys ++ rest, ys.len() + k);
     rw(at) in right;
     rw(split);
     calc {
-        nth(put_window(xs, start, ys), start + (len(ys) + k)) = nth(append(ys, rest), len(ys) + k) := right,
-        = nth(rest, k) := nth_append_r(ys, rest, k),
-        = nth(drop(xs, start), len(ys) + k) := nth_from(drop(xs, start), len(ys), k),
-        = nth(xs, start + (len(ys) + k)) := nth_from(xs, start, len(ys) + k),
+        xs.put_window(start, ys).get(start + (ys.len() + k)) = (ys ++ rest).get(ys.len() + k) := right,
+        = rest.get(k) := nth_append_r(ys, rest, k),
+        = xs.drop(start).get(ys.len() + k) := nth_from(xs.drop(start), ys.len(), k),
+        = xs.get(start + (ys.len() + k)) := nth_from(xs, start, ys.len() + k),
     }
 }
 
 // # Windows and windows
 // What is before `high` is what is before `low`, and then the window between them.
-theorem take_window<A>(xs: List<A>, low, high: ℕ, h: low <= high): append(take(xs, low), window(xs, low, high)) = take(xs, high) {
+theorem take_window<A>(xs: List<A>, low, high: ℕ, h: low <= high): xs.take(low) ++ xs.window(low, high) = xs.take(high) {
     match xs generalizing (low, high, h) {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => match (low, high) {
-            (Zero, Zero) => Refl(),
-            (Zero, Succ(_)) => Refl(),
-            (Succ(_), Zero) => match (by omega: Empty) {},
-            (Succ(l), Succ(k)) => cong(Cons(x), _, _, ih(l, k, by omega)),
+        [] => Refl(),
+        [x, ..t] with (ih) => match (low, high) {
+            (0, 0) => Refl(),
+            (0, _ + 1) => Refl(),
+            (_ + 1, 0) => match (by omega: Empty) {},
+            (l + 1, k + 1) => cong(Cons(x), _, _, ih(l, k, by omega)),
         },
     }
 }
 
-theorem take_of_window<A>(xs: List<A>, { start, end, n: ℕ }, h: start + n <= end): take(window(xs, start, end), n) = window(xs, start, start + n) {
+theorem take_of_window<A>(xs: List<A>, { start, end, n: ℕ }, h: start + n <= end): xs.window(start, end).take(n) = xs.window(start, start + n) {
     let size := index_sub_is(end, start);
-    Eq::trans(take_take(drop(xs, start), index_sub(end, start), n, by omega), cong(take(drop(xs, start)), _, _, window_width(start, n)))
+    Eq::trans(take_take(xs.drop(start), index_sub(end, start), n, by omega), cong(xs.drop(start).take(), _, _, window_width(start, n)))
 }
 
-theorem window_window<A>(xs: List<A>, start, end, low, high: ℕ, h: start + high <= end): window(window(xs, start, end), low, high) = window(xs, start + low, start + high) {
+theorem window_window<A>(xs: List<A>, start, end, low, high: ℕ, h: start + high <= end): xs.window(start, end).window(low, high) = xs.window(start + low, start + high) {
     let whole := index_sub_is(end, start);
     let part := index_sub_is(high, low);
     let rest := index_sub_is(index_sub(end, start), low);
     let shifted := index_sub_is(start + high, start + low);
     have same: index_sub(start + high, start + low) = index_sub(high, low) := by omega;
     calc {
-        window(window(xs, start, end), low, high) = take(take(drop(drop(xs, start), low), index_sub(index_sub(end, start), low)), index_sub(high, low)) := cong(λ ys => take(ys, index_sub(high, low)), _, _, drop_take(drop(xs, start), index_sub(end, start), low)),
-        = take(drop(drop(xs, start), low), index_sub(high, low)) := take_take(drop(drop(xs, start), low), _, _, by omega),
-        = take(drop(xs, start + low), index_sub(high, low)) := by rw(drop_drop(xs, start, low)),
-        = window(xs, start + low, start + high) := cong(take(drop(xs, start + low)), _, _, same),
+        xs.window(start, end).window(low, high) = xs.drop(start).drop(low).take(index_sub(index_sub(end, start), low)).take(index_sub(high, low)) := cong(λ ys => ys.take(index_sub(high, low)), _, _, drop_take(xs.drop(start), index_sub(end, start), low)),
+        = xs.drop(start).drop(low).take(index_sub(high, low)) := take_take(xs.drop(start).drop(low), _, _, by omega),
+        = xs.drop(start + low).take(index_sub(high, low)) := by rw(drop_drop(xs, start, low)),
+        = xs.window(start + low, start + high) := cong(xs.drop(start + low).take(), _, _, same),
     }
 }

@@ -48,6 +48,7 @@ import native::machine::does::{ Native::Does };
 import self::ins;
 import self::encoded;
 import self::target;
+import x86::Std::List::{ List::filter };
 
 namespace Native {
     namespace Bytes {
@@ -55,20 +56,20 @@ namespace Native {
         // Whatever is there has bytes.
         fn All_bytes(xs: List<List<Byte>>) → Sort {
             match xs {
-                Nil => Unit,
-                Cons(x, _) with (rest) => Pair<has_bytes(x) = true, rest>
+                [] => Unit,
+                [x, .._] with (rest) => has_bytes(x) × rest
             }
         }
 
         fn If_bytes(o: Option<List<Byte>>) → Sort {
             match o {
                 None => Unit,
-                Some(x) => has_bytes(x) = true
+                Some(x) => has_bytes(x)
             }
         }
 
-        theorem shorter_bytes(p: List<Byte> → Bool, o: Option<List<Byte>>, x: List<Byte>, h: If_bytes(o), g: has_bytes(x) = true): has_bytes(Option::getD(Option::filter(p, o), x)) = true {
-            match o generalizing (h) {
+        theorem shorter_bytes(p: List<Byte> → Bool, o: Option<List<Byte>>, x: List<Byte>, h: If_bytes(o), g: has_bytes(x)): has_bytes(Option::filter(p, o).getD(x)) {
+            match o {
                 None => g,
                 Some(y) => match p(y) {
                     true => h,
@@ -78,26 +79,26 @@ namespace Native {
         }
 
         theorem least_bytes(xs: List<List<Byte>>, h: All_bytes(xs)): If_bytes(Encoder::leastBytes(xs)) {
-            match xs generalizing (h) {
-                Nil => (),
-                Cons(x, xs) with (ih) => shorter_bytes(_, _, x, ih(h.snd), h.fst)
+            match xs {
+                [] => (),
+                [x, ..xs] with (ih) => shorter_bytes(_, _, x, ih(h.snd), h.fst)
             }
         }
 
         // One of the forms can be written.
         fn One_writes(w: Form → Option<List<Byte>>, fs: List<Form>) → Sort {
             match fs {
-                Nil => Empty,
-                Cons(f, _) with (rest) => Or<Option::isSome(w(f)) = true, rest>
+                [] => Empty,
+                [f, .._] with (rest) => w(f).isSome() ∨ rest
             }
         }
 
         theorem all_written(w: Form → Option<List<Byte>>, h: (f: Form) → If_bytes(w(f)), fs: List<Form>): All_bytes(List::filterMap(w, fs)) {
             match fs {
-                Nil => (),
-                Cons(f, fs) with (ih) => {
+                [] => (),
+                [f, ..fs] with (ih) => {
                     have g: If_bytes(w(f)) := h(f);
-                    match w(f) generalizing (g) {
+                    match w(f) {
                         None => ih,
                         Some(y) => (g, ih)
                     }
@@ -105,10 +106,10 @@ namespace Native {
             }
         }
 
-        theorem one_written(w: Form → Option<List<Byte>>, fs: List<Form>, h: One_writes(w, fs)): Option::isSome(Encoder::leastBytes(List::filterMap(w, fs))) = true {
-            match fs generalizing (h) {
-                Nil => false_elim(h),
-                Cons(f, fs) with (ih) => match w(f) generalizing (h) {
+        theorem one_written(w: Form → Option<List<Byte>>, fs: List<Form>, h: One_writes(w, fs)): Encoder::leastBytes(List::filterMap(w, fs)).isSome() {
+            match fs {
+                [] => false_elim(h),
+                [f, ..fs] with (ih) => match w(f) generalizing (h) {
                     None => match h {
                         Inl(no) => impossible_ft(no),
                         Inr(h) => ih(h)
@@ -118,42 +119,42 @@ namespace Native {
             }
         }
 
-        theorem either_bytes(a, b: Option<List<Byte>>, f: If_bytes(a), g: If_bytes(b), h: Option::isSome(b) = true): has_bytes(or_none(Option::or(a, b))) = true {
-            match a generalizing (f) {
+        theorem either_bytes(a, b: Option<List<Byte>>, f: If_bytes(a), g: If_bytes(b), h: b.isSome()): has_bytes(or_none(a.or(b))) {
+            match a {
                 Some(_) => f,
-                None => match b generalizing (g, h) {
+                None => match b {
                     Some(_) => g,
                     None => impossible_ft(h)
                 }
             }
         }
 
-        theorem best_bytes(w: Form → Option<List<Byte>>, h: (f: Form) → If_bytes(w(f)), fs: List<Form>, one: One_writes(w, fs)): has_bytes(or_none(Encoder::best(w, fs))) = true { either_bytes(_, _, least_bytes(_, all_written(w, h, _)), least_bytes(_, all_written(w, h, fs)), one_written(w, fs, one)) }
+        theorem best_bytes(w: Form → Option<List<Byte>>, h: (f: Form) → If_bytes(w(f)), fs: List<Form>, one: One_writes(w, fs)): has_bytes(or_none(Encoder::best(w, fs))) { either_bytes(_, _, least_bytes(_, all_written(w, h, _)), least_bytes(_, all_written(w, h, fs)), one_written(w, fs, one)) }
 
         // ## What a form writes isn't empty
         // The opcode is always there.
-        theorem last_there(xs, ys: List<Byte>, h: has_bytes(ys) = true): has_bytes(append(xs, ys)) = true {
+        theorem last_there(xs, ys: List<Byte>, h: has_bytes(ys)): has_bytes(xs ++ ys) {
             match xs {
-                Nil => h,
-                Cons(_, _) => Refl()
+                [] => h,
+                [_, .._] => Refl()
             }
         }
 
-        theorem first_there(xs, ys: List<Byte>, h: has_bytes(xs) = true): has_bytes(append(xs, ys)) = true {
-            match xs generalizing (h) {
-                Nil => impossible_ft(h),
-                Cons(_, _) => Refl()
+        theorem first_there(xs, ys: List<Byte>, h: has_bytes(xs)): has_bytes(xs ++ ys) {
+            match xs {
+                [] => impossible_ft(h),
+                [_, .._] => Refl()
             }
         }
 
-        theorem if_good(b: Bool, x: List<Byte>, h: has_bytes(x) = true): If_bytes(if b { Some(x) } else { None }) {
+        theorem if_good(b: Bool, x: List<Byte>, h: has_bytes(x)): If_bytes(if b { Some(x) } else { None }) {
             match b {
                 true => h,
                 false => ()
             }
         }
 
-        theorem form_bytes(least: Nat, d: Dialect, f: Form): If_bytes(Form::bytes(least, d, f)) {
+        theorem form_bytes(least: ℕ, d: Dialect, f: Form): If_bytes(Form::bytes(least, d, f)) {
             match Form::operandBytes(least, d, f) {
                 None => (),
                 Some(o) => if_good(_, _, first_there(_, _, first_there(_, _, last_there(_, _, Refl()))))
@@ -161,7 +162,7 @@ namespace Native {
         }
 
         theorem filtered_bytes(p: List<Byte> → Bool, o: Option<List<Byte>>, h: If_bytes(o)): If_bytes(Option::filter(p, o)) {
-            match o generalizing (h) {
+            match o {
                 None => (),
                 Some(y) => match p(y) {
                     true => h,
@@ -173,42 +174,42 @@ namespace Native {
         // ## One form for all processors
         // The least processor of the target, from either vendor. Some obey every segment prefix.
         fn least_of(v: Vendor, all: Bool) → Dialect {
-            let d := Target::least(Target::usual);
+            let d := Target::usual.least();
             d with { cpu = d.cpu with { vendor = v }, allSegments = all }
         }
 
         struct Works(f: Form) {
-            lasts: List::all(f.operands.needs, Need::lasts) = true,
-            there: Option::isSome(Form::bytes(0, Target::least(Target::usual), f)) = true,
-            valid: (v: Vendor) → (all: Bool) → Form::valid(least_of(v, all), f) = true
+            lasts: f.operands.needs.all(Need::lasts),
+            there: Form::bytes(0, Target::usual.least(), f).isSome(),
+            valid: (v: Vendor) → (all: Bool) → Form::valid(least_of(v, all), f)
         }
 
         fn One_works(fs: List<Form>) → Sort {
             match fs {
-                Nil => Empty,
-                Cons(f, _) with (rest) => Or<Works(f), rest>
+                [] => Empty,
+                [f, .._] with (rest) => Works(f) ∨ rest
             }
         }
 
-        theorem works_first(fs, gs: List<Form>, h: One_works(fs)): One_works(append(fs, gs)) {
-            match fs generalizing (h) {
-                Nil => false_elim(h),
-                Cons(f, fs) with (ih) => match h {
+        theorem works_first(fs, gs: List<Form>, h: One_works(fs)): One_works(fs ++ gs) {
+            match fs {
+                [] => false_elim(h),
+                [f, ..fs] with (ih) => match h {
                     Inl(h) => Or::Inl(h),
                     Inr(h) => Or::Inr(ih(h))
                 }
             }
         }
 
-        theorem works_later(fs, gs: List<Form>, h: One_works(gs)): One_works(append(fs, gs)) {
+        theorem works_later(fs, gs: List<Form>, h: One_works(gs)): One_works(fs ++ gs) {
             match fs {
-                Nil => h,
-                Cons(_, _) with (ih) => Or::Inr(ih)
+                [] => h,
+                [_, .._] with (ih) => Or::Inr(ih)
             }
         }
 
         theorem not_true(b: Bool, h: (! b) = true): b = false {
-            match b generalizing (h) {
+            match b {
                 true => impossible_ft(h),
                 false => Refl()
             }
@@ -218,12 +219,12 @@ namespace Native {
 
         theorem and_also(a, b: Bool, h: a = true, g: b = true): (a && b) = true { eq_subst_l(λ(a: Bool) => (a && b) = true, h, g) }
 
-        theorem filtered_there(p: List<Byte> → Bool, o: Option<List<Byte>>, h: (y: List<Byte>) → p(y) = true, g: Option::isSome(o) = true): Option::isSome(Option::filter(p, o)) = true {
-            match o generalizing (g) {
+        theorem filtered_there(p: List<Byte> → Bool, o: Option<List<Byte>>, h: (y: List<Byte>) → p(y), g: o.isSome()): Option::filter(p, o).isSome() {
+            match o {
                 None => impossible_ft(g),
                 Some(y) => {
-                    have q: p(y) = true := h(y);
-                    match p(y) generalizing (q) {
+                    have q: p(y) := h(y);
+                    match p(y) {
                         true => Refl(),
                         false => impossible_ft(q)
                     }
@@ -231,22 +232,22 @@ namespace Native {
             }
         }
 
-        theorem works_written(i: Instr, f: Form, h: Works(f)): Option::isSome(Portable::portableBytes(Target::least(Target::usual), i, 0, f)) = true {
+        theorem works_written(i: Instr, f: Form, h: Works(f)): Portable::portableBytes(Target::usual.least(), i, 0, f).isSome() {
             filtered_there(_, _, λ _ => and_also(_, _, first_or(_, _, h.valid(Vendor::intel, false)), and_also(_, _, first_or(_, _, h.valid(Vendor::intel, true)), and_also(_, _, first_or(_, _, h.valid(Vendor::amd, false)), and_also(_, _, first_or(_, _, h.valid(Vendor::amd, true)), Refl())))), h.there)
         }
 
-        theorem one_lasts(i: Instr, fs: List<Form>, h: One_works(fs)): One_writes(Portable::portableBytes(Target::least(Target::usual), i, 0), List::filter(λ(x: Form) => List::all(x.operands.needs, Need::lasts), fs)) {
-            match fs generalizing (h) {
-                Nil => h,
-                Cons(f, fs) with (ih) => match h {
+        theorem one_lasts(i: Instr, fs: List<Form>, h: One_works(fs)): One_writes(Portable::portableBytes(Target::usual.least(), i, 0), List::filter(λ(x: Form) => x.operands.needs.all(Need::lasts), fs)) {
+            match fs {
+                [] => h,
+                [f, ..fs] with (ih) => match h {
                     Inl(h) => {
-                        have q: List::all(f.operands.needs, Need::lasts) = true := h.lasts;
-                        match List::all(f.operands.needs, Need::lasts) generalizing (q) {
+                        have q: f.operands.needs.all(Need::lasts) := h.lasts;
+                        match f.operands.needs.all(Need::lasts) {
                             true => Or::Inl(works_written(i, f, h)),
                             false => impossible_ft(q)
                         }
                     },
-                    Inr(h) => match List::all(f.operands.needs, Need::lasts) {
+                    Inr(h) => match f.operands.needs.all(Need::lasts) {
                         true => Or::Inr(ih(h)),
                         false => ih(h)
                     }
@@ -254,7 +255,7 @@ namespace Native {
             }
         }
 
-        theorem line_there(i: Instr, h: One_works(Encoder::forms(i))): has_bytes((line_of(i)).bytes) = true { best_bytes(_, λ f => filtered_bytes(_, _, form_bytes(0, _, f)), _, one_lasts(i, _, h)) }
+        theorem line_there(i: Instr, h: One_works(Encoder::forms(i))): has_bytes((line_of(i)).bytes) { best_bytes(_, λ f => filtered_bytes(_, _, form_bytes(0, _, f)), _, one_lasts(i, _, h)) }
 
         // ## When a form is valid
         theorem or_second(a, b: Bool, h: b = true): (a || b) = true {
@@ -267,9 +268,9 @@ namespace Native {
         // No form here has a field of the newer prefixes, a register above 15 or a segment of its own.
         struct Head_plain(h: Head) {
             old: h.encoding = Encoding::legacy,
-            fields: Prefixes::noEvexFields(h) = true,
-            two: beq(h.vvvv, 0) = true,
-            short_: beq(h.ll, bv(0, 2)) = true,
+            fields: Prefixes::noEvexFields(h),
+            two: beq(h.vvvv, 0),
+            short_: beq(h.ll, bv(0, 2)),
             few: h.rex2 = false,
             usual_seg: h.seg = None
         }
@@ -281,30 +282,30 @@ namespace Native {
             }
         }
 
-        theorem escape_valid(v: Vendor, all: Bool, h: Head, p: Head_plain(h)): Prefixes::escapeValid(least_of(v, all), h) = true {
+        theorem escape_valid(v: Vendor, all: Bool, h: Head, p: Head_plain(h)): Prefixes::escapeValid(least_of(v, all), h) {
             have old: h.encoding = Encoding::legacy := p.old;
-            match h.encoding generalizing (old) {
+            match h.encoding {
                 legacy => and_also(_, _, and_also(_, _, and_also(_, _, and_also(_, _, p.fields, p.two), p.short_), or_second(_, _, Refl())), first_or(_, _, eq_subst_l(λ(b: Bool) => (! b) = true, p.few, Refl()))),
                 vex => impossible_ft(map_eq(is_old, _, _, old)),
                 evex => impossible_ft(map_eq(is_old, _, _, old))
             }
         }
 
-        theorem head_valid(v: Vendor, all: Bool, h: Head, p: Head_plain(h)): Prefixes::headValid(least_of(v, all), h) = true {
-            and_also(_, _, escape_valid(v, all, h, p), first_or(_, _, first_or(_, _, or_second(_, _, eq_subst_l(λ(s: Option<Seg>) => beq(s, None) = true, p.usual_seg, Refl())))))
+        theorem head_valid(v: Vendor, all: Bool, h: Head, p: Head_plain(h)): Prefixes::headValid(least_of(v, all), h) {
+            and_also(_, _, escape_valid(v, all, h, p), first_or(_, _, first_or(_, _, or_second(_, _, eq_subst_l(λ(s: Option<Seg>) => beq(s, None), p.usual_seg, Refl())))))
         }
 
         // The highest number of a register in the form.
-        fn top_of(f: Form) → Nat { max(RegField::number(Form::reg(f)), max(RmField::baseNumber(Form::rm(f)), RmField::indexNumber(Form::rm(f)))) }
+        fn top_of(f: Form) → ℕ { max(f.reg().number(), max(f.rm().baseNumber(), f.rm().indexNumber())) }
 
         // What our forms say. They leave the other fields alone.
         struct Parts_of {
-            code: Nat,
+            code: ℕ,
             cs: List<When>,
             size: Option<Size16To32>,
             asz: Option<Size16Up>,
             seg: Option<Seg>,
-            low: Nat,
+            low: ℕ,
             r: Option<RegField>,
             m: RmField,
             w: Bool,
@@ -317,32 +318,32 @@ namespace Native {
         }
 
         struct Fits(v: Vendor, all: Bool, f: Form) {
-            short_: Form::lengthBits(f) = bv(0, 2),
-            old: List::contains(f.variant.conditions, When::rex2) = false,
+            short_: f.lengthBits() = bv(0, 2),
+            old: f.variant.conditions.contains(When::rex2) = false,
             few: ble(16, top_of(f)) = false,
-            usual_seg: Form::segOverride(f) = None,
-            no_vector: RmField::vectorIndex(Form::rm(f)) = None,
-            conditions: List::all(f.variant.conditions, Form::meets(least_of(v, all), f)) = true,
-            needs: List::all(f.operands.needs, Form::grants(least_of(v, all), f)) = true,
-            reg: RegField::fits(least_of(v, all), Form::head(least_of(v, all), f), Form::reg(f)) = true,
-            rm: RegField::fits(least_of(v, all), Form::head(least_of(v, all), f), RmField::register(Form::rm(f))) = true
+            usual_seg: f.segOverride() = None,
+            no_vector: f.rm().vectorIndex() = None,
+            conditions: f.variant.conditions.all(Form::meets(least_of(v, all), f)),
+            needs: f.operands.needs.all(Form::grants(least_of(v, all), f)),
+            reg: RegField::fits(least_of(v, all), Form::head(least_of(v, all), f), f.reg()),
+            rm: RegField::fits(least_of(v, all), Form::head(least_of(v, all), f), f.rm().register())
         }
 
-        theorem no_vvvv(o: Option<RegField>, h: o = None): Option::getD(Option::or(None, o), RegField::plain(0)) = RegField::plain(0) { eq_subst_l(λ(o: Option<RegField>) => Option::getD(Option::or(None, o), RegField::plain(0)) = RegField::plain(0), h, Refl()) }
+        theorem no_vvvv(o: Option<RegField>, h: o = None): Option::or(None, o).getD(RegField::plain(0)) = RegField::plain(0) { eq_subst_l(λ(o: Option<RegField>) => Option::or(None, o).getD(RegField::plain(0)) = RegField::plain(0), h, Refl()) }
 
-        theorem plain_valid(v: Vendor, all: Bool, p: Parts_of, h: Fits(v, all, plain(p))): Form::valid(least_of(v, all), plain(p)) = true {
+        theorem plain_valid(v: Vendor, all: Bool, p: Parts_of, h: Fits(v, all, plain(p))): Form::valid(least_of(v, all), plain(p)) {
             let d := least_of(v, all);
             let f := plain(p);
-            have vv: Form::vvvv(f) = RegField::plain(0) := no_vvvv(_, h.no_vector);
-            have two: (Form::head(d, f)).rex2 = false := eq_subst_l(λ(b: Bool) => (b || List::contains(p.cs, When::rex2)) = false, h.few, h.old);
-            have good: Head_plain(Form::head(d, f)) := Head_plain::mk(Refl(), eq_subst_l(λ(x: RegField) => (beq(16 * Prefixes::bit4(RegField::number(x)), 0) && beq(bv(0, 3), bv(0, 3)) && true && true && true) = true, vv, Refl()), eq_subst_l(λ(x: RegField) => beq(RegField::number(x) % 16, 0) = true, vv, Refl()), eq_subst_l(λ(x: Bits(2)) => beq(x, bv(0, 2)) = true, h.short_, Refl()), two, h.usual_seg);
-            have three: List::all([Form::reg(f), RmField::register(Form::rm(f)), Form::vvvv(f)], RegField::fits(d, Form::head(d, f))) = true := and_also(_, _, h.reg, and_also(_, _, h.rm, and_also(_, _, eq_subst_l(λ(x: RegField) => RegField::fits(d, Form::head(d, f), x) = true, vv, Refl()), Refl())));
-            have none: Option::all(RegField::fits(d, Form::head(d, f)), RmField::vectorIndex(Form::rm(f))) = true := eq_subst_l(λ(o: Option<RegField>) => Option::all(RegField::fits(d, Form::head(d, f)), o) = true, h.no_vector, Refl());
+            have vv: f.vvvv() = RegField::plain(0) := no_vvvv(_, h.no_vector);
+            have two: (Form::head(d, f)).rex2 = false := eq_subst_l(λ(b: Bool) => (b || p.cs.contains(When::rex2)) = false, h.few, h.old);
+            have good: Head_plain(Form::head(d, f)) := Head_plain::mk(Refl(), eq_subst_l(λ(x: RegField) => (beq(16 * Prefixes::bit4(x.number()), 0) && beq(bv(0, 3), bv(0, 3)) && true && true && true) = true, vv, Refl()), eq_subst_l(λ(x: RegField) => beq(x.number() % 16, 0), vv, Refl()), eq_subst_l(λ(x: Bits(2)) => beq(x, bv(0, 2)), h.short_, Refl()), two, h.usual_seg);
+            have three: [f.reg(), f.rm().register(), f.vvvv()].all(RegField::fits(d, Form::head(d, f))) := and_also(_, _, h.reg, and_also(_, _, h.rm, and_also(_, _, eq_subst_l(λ(x: RegField) => RegField::fits(d, Form::head(d, f), x), vv, Refl()), Refl())));
+            have none: Option::all(RegField::fits(d, Form::head(d, f)), f.rm().vectorIndex()) := eq_subst_l(λ(o: Option<RegField>) => Option::all(RegField::fits(d, Form::head(d, f)), o), h.no_vector, Refl());
             and_also(_, _, and_also(_, _, and_also(_, _, and_also(_, _, and_also(_, _, and_also(_, _, and_also(_, _, head_valid(v, all, _, good), h.conditions), h.needs), three), none), Refl()), Refl()), Refl())
         }
 
         // ## No instruction is longer than 15 bytes
-        theorem byte_or_none(b: Bool, x: Byte): List::length(Prefixes::byteIf(b, x)) <= 1 {
+        theorem byte_or_none(b: Bool, x: Byte): Prefixes::byteIf(b, x).length() <= 1 {
             match b {
                 true => by omega,
                 false => by omega
@@ -350,74 +351,74 @@ namespace Native {
         }
 
         // The bytes 0F, 0F 38 and 0F 3A that are in front of some opcodes.
-        fn escapes(h: Head) → List<Byte> { List::getD([Nil, [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]], h.map, [bv(0x0F, 8), bv(0x3A, 8)]) }
+        fn escapes(h: Head) → List<Byte> { [Nil, [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]].getD(h.map, [bv(0x0F, 8), bv(0x3A, 8)]) }
 
-        fn fixed_size(h: Head) → Nat { List::length(Prefixes::legacyPrefixes(h)) + List::length(escapes(h)) }
+        fn fixed_size(h: Head) → ℕ { Prefixes::legacyPrefixes(h).length() + escapes(h).length() }
 
-        theorem one_and(x, c: Nat, h: x <= 1): x + c <= 1 + c { by omega }
+        theorem one_and(x, c: ℕ, h: x <= 1): x + c <= 1 + c { by omega }
 
-        theorem escape_size(h: Head, few: h.rex2 = false): List::length(Prefixes::legacyEscape(h)) <= 1 + List::length(escapes(h)) {
+        theorem escape_size(h: Head, few: h.rex2 = false): Prefixes::legacyEscape(h).length() <= 1 + escapes(h).length() {
             let small := byte_or_none(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h)));
-            have two: List::length(append(Prefixes::byteIf(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h))), escapes(h))) <= 1 + List::length(escapes(h)) := eq_subst_l(λ(n: Nat) => n <= 1 + List::length(escapes(h)), Feed::length_append(_, _), one_and(_, _, small));
-            eq_subst_l(λ(b: Bool) => List::length(if b { [bv(0xD5, 8), Prefixes::byte((128 * h.map) + (64 * Prefixes::bit4(h.r)) + (32 * Prefixes::bit4(h.x4)) + (16 * Prefixes::bit4(h.b)) + Prefixes::wrxb(h))] } else { append(Prefixes::byteIf(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h))), escapes(h)) }) <= 1 + List::length(escapes(h)), few, two)
+            have two: (Prefixes::byteIf(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h))) ++ escapes(h)).length() <= 1 + escapes(h).length() := eq_subst_l(λ(n: ℕ) => n <= 1 + escapes(h).length(), Feed::length_append(_, _), one_and(_, _, small));
+            eq_subst_l(λ(b: Bool) => List::length(if b { [bv(0xD5, 8), Prefixes::byte((128 * h.map) + (64 * Prefixes::bit4(h.r)) + (32 * Prefixes::bit4(h.x4)) + (16 * Prefixes::bit4(h.b)) + Prefixes::wrxb(h))] } else { Prefixes::byteIf(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h))) ++ escapes(h) }) <= 1 + escapes(h).length(), few, two)
         }
 
-        theorem in_all(a, p, e, c, o, i, k: Nat, no: a = 0, few: e <= 1 + c, room: p + c + i + k <= 13, small: o <= k): a + (p + e) + 1 + o + i <= 15 { by omega }
+        theorem in_all(a, p, e, c, o, i, k: ℕ, no: a = 0, few: e <= 1 + c, room: p + c + i + k <= 13, small: o <= k): a + (p + e) + 1 + o + i <= 15 { by omega }
 
         // The bytes of the operands: at most the one that says where they are, one for a scaled
         // register, and a distance.
-        struct Short_operands(d: Dialect, f: Form, k: Nat) {
+        struct Short_operands(d: Dialect, f: Form, k: ℕ) {
             bytes: List<Byte>,
             is_: Form::operandBytes(0, d, f) = Some(bytes),
-            small: List::length(bytes) <= k
+            small: bytes.length() <= k
         }
 
-        fn whole(d: Dialect, f: Form, o: List<Byte>) → List<Byte> { append(append(Prefixes::headBytes(Form::head(d, f)), o), f.operands.imm) }
+        fn whole(d: Dialect, f: Form, o: List<Byte>) → List<Byte> { (Prefixes::headBytes(Form::head(d, f)) ++ o) ++ f.operands.imm }
 
-        theorem whole_size(d: Dialect, f: Form, o: List<Byte>, old: f.variant.encoding = Encoding::legacy, near: Prefixes::addressPrefixes(Form::head(d, f)) = Nil, few: (Form::head(d, f)).rex2 = false, k: Nat, room: fixed_size(Form::head(d, f)) + List::length(f.operands.imm) + k <= 13, small: List::length(o) <= k): List::length(whole(d, f, o)) <= 15 {
+        theorem whole_size(d: Dialect, f: Form, o: List<Byte>, old: f.variant.encoding = Encoding::legacy, near: Prefixes::addressPrefixes(Form::head(d, f)) = [], few: (Form::head(d, f)).rex2 = false, k: ℕ, room: fixed_size(Form::head(d, f)) + f.operands.imm.length() + k <= 13, small: o.length() <= k): whole(d, f, o).length() <= 15 {
             let h := Form::head(d, f);
-            have escape: List::length(Prefixes::escape(h)) = List::length(Prefixes::legacyPrefixes(h)) + List::length(Prefixes::legacyEscape(h)) := eq_subst_l(λ(e: Encoding) => List::length(match e {
-                legacy => append(Prefixes::legacyPrefixes(h), Prefixes::legacyEscape(h)),
+            have escape: Prefixes::escape(h).length() = Prefixes::legacyPrefixes(h).length() + Prefixes::legacyEscape(h).length() := eq_subst_l(λ(e: Encoding) => List::length(match e {
+                legacy => Prefixes::legacyPrefixes(h) ++ Prefixes::legacyEscape(h),
                 vex => Prefixes::vexEscape(h),
                 evex => Prefixes::evexEscape(h)
-            }) = List::length(Prefixes::legacyPrefixes(h)) + List::length(Prefixes::legacyEscape(h)), old, Feed::length_append(_, _));
-            have head: List::length(Prefixes::headBytes(h)) = List::length(Prefixes::addressPrefixes(h)) + (List::length(Prefixes::legacyPrefixes(h)) + List::length(Prefixes::legacyEscape(h))) + 1 := Feed::length_append(_, _).trans(map_eq(λ(n: Nat) => n + 1, _, _, Feed::length_append(_, _).trans(map_eq(λ(n: Nat) => List::length(Prefixes::addressPrefixes(h)) + n, _, _, escape))));
-            have all: List::length(whole(d, f, o)) = List::length(Prefixes::addressPrefixes(h)) + (List::length(Prefixes::legacyPrefixes(h)) + List::length(Prefixes::legacyEscape(h))) + 1 + List::length(o) + List::length(f.operands.imm) := Feed::length_append(_, _).trans(map_eq(λ(n: Nat) => n + List::length(f.operands.imm), _, _, Feed::length_append(_, _).trans(map_eq(λ(n: Nat) => n + List::length(o), _, _, head))));
-            eq_subst_l(λ(n: Nat) => n <= 15, all, in_all(_, _, _, _, _, _, k, map_eq(λ(xs: List<Byte>) => List::length(xs), _, _, near), escape_size(h, few), room, small))
+            }) = Prefixes::legacyPrefixes(h).length() + Prefixes::legacyEscape(h).length(), old, Feed::length_append(_, _));
+            have head: Prefixes::headBytes(h).length() = Prefixes::addressPrefixes(h).length() + (Prefixes::legacyPrefixes(h).length() + Prefixes::legacyEscape(h).length()) + 1 := Feed::length_append(_, _).trans(map_eq(λ(n: ℕ) => n + 1, _, _, Feed::length_append(_, _).trans(map_eq(λ(n: ℕ) => Prefixes::addressPrefixes(h).length() + n, _, _, escape))));
+            have all: whole(d, f, o).length() = Prefixes::addressPrefixes(h).length() + (Prefixes::legacyPrefixes(h).length() + Prefixes::legacyEscape(h).length()) + 1 + o.length() + f.operands.imm.length() := Feed::length_append(_, _).trans(map_eq(λ(n: ℕ) => n + f.operands.imm.length(), _, _, Feed::length_append(_, _).trans(map_eq(λ(n: ℕ) => n + o.length(), _, _, head))));
+            eq_subst_l(λ(n: ℕ) => n <= 15, all, in_all(_, _, _, _, _, _, k, map_eq(λ(xs: List<Byte>) => xs.length(), _, _, near), escape_size(h, few), room, small))
         }
 
         // ## The form works
-        theorem no_prefix(d: Dialect, p: Parts_of, h: Form::segOverride(plain(p)) = None, g: Option::any(λ(x: Size16Up) => bne(x, Mode::codeSize(d.mode)), p.asz) = false): Prefixes::addressPrefixes(Form::head(d, plain(p))) = Nil {
-            eq_subst_l(λ(s: Option<Seg>) => append(if beq(s, Some(Seg::ds)) { [bv(0x3E, 8)] } else { List::ofOption(Option::map(Prefixes::segPrefix, s)) }, Prefixes::byteIf(Option::any(λ(x: Size16Up) => bne(x, Mode::codeSize(d.mode)), p.asz), bv(0x67, 8))) = Nil, h, eq_subst_l(λ(b: Bool) => Prefixes::byteIf(b, bv(0x67, 8)) = Nil, g, Refl()))
+        theorem no_prefix(d: Dialect, p: Parts_of, h: plain(p).segOverride() = None, g: Option::any(λ(x: Size16Up) => bne(x, d.mode.codeSize()), p.asz) = false): Prefixes::addressPrefixes(Form::head(d, plain(p))) = [] {
+            eq_subst_l(λ(s: Option<Seg>) => (if beq(s, Some(Seg::ds)) { [bv(0x3E, 8)] } else { List::ofOption(Option::map(Prefixes::segPrefix, s)) }) ++ Prefixes::byteIf(Option::any(λ(x: Size16Up) => bne(x, d.mode.codeSize()), p.asz), bv(0x67, 8)) = [], h, eq_subst_l(λ(b: Bool) => Prefixes::byteIf(b, bv(0x67, 8)) = [], g, Refl()))
         }
 
-        theorem if_written(b: Bool, x: List<Byte>, h: b = true): Option::isSome(if b { Some(x) } else { None }) = true { eq_subst_l(λ(b: Bool) => Option::isSome(if b { Some(x) } else { None }) = true, h, Refl()) }
+        theorem if_written(b: Bool, x: List<Byte>, h: b = true): Option::isSome(if b { Some(x) } else { None }) { eq_subst_l(λ(b: Bool) => Option::isSome(if b { Some(x) } else { None }), h, Refl()) }
 
-        struct Usual(p: Parts_of, k: Nat) {
-            lasts: List::all(p.needs, Need::lasts) = true,
+        struct Usual(p: Parts_of, k: ℕ) {
+            lasts: p.needs.all(Need::lasts),
             fits: (v: Vendor) → (all: Bool) → Fits(v, all, plain(p)),
             long_: Option::any(λ(x: Size16Up) => bne(x, Size16Up::b64), p.asz) = false,
-            room: leb(fixed_size(Form::head(least_of(Vendor::intel, false), plain(p))) + List::length(p.imm) + k, 13) = true,
+            room: leb(fixed_size(Form::head(least_of(Vendor::intel, false), plain(p))) + p.imm.length() + k, 13),
             operands: Short_operands(least_of(Vendor::intel, false), plain(p), k)
         }
 
-        theorem usual_works(p: Parts_of, k: Nat, h: Usual(p, k)): Works(plain(p)) {
+        theorem usual_works(p: Parts_of, k: ℕ, h: Usual(p, k)): Works(plain(p)) {
             let d := least_of(Vendor::intel, false);
             let f := plain(p);
-            have valid: ((v: Vendor) → (all: Bool) → Form::valid(least_of(v, all), f) = true) := λ v all => plain_valid(v, all, p, h.fits(v, all));
+            have valid: ((v: Vendor) → (all: Bool) → Form::valid(least_of(v, all), f)) := λ v all => plain_valid(v, all, p, h.fits(v, all));
             let it := h.fits(Vendor::intel, false);
-            have two: (Form::head(d, f)).rex2 = false := eq_subst_l(λ(b: Bool) => (b || List::contains(p.cs, When::rex2)) = false, it.few, it.old);
+            have two: (Form::head(d, f)).rex2 = false := eq_subst_l(λ(b: Bool) => (b || p.cs.contains(When::rex2)) = false, it.few, it.old);
             let o := h.operands.bytes;
-            have size: List::length(whole(d, f, o)) <= 15 := whole_size(d, f, o, Refl(), no_prefix(d, p, it.usual_seg, h.long_), two, k, le_of_leb(_, _, h.room), h.operands.small);
-            have there: Option::isSome(Form::bytes(0, d, f)) = true := eq_subst_l(λ(x: Option<List<Byte>>) => Option::isSome(Option::bind(x, λ(o: List<Byte>) => if Form::valid(d, f) && true && ble(List::length(whole(d, f, o)), 15) { Some(whole(d, f, o)) } else { None })) = true, h.operands.is_, if_written(_, _, and_also(_, _, and_also(_, _, valid(Vendor::intel, false), Refl()), leb_true(_, _, size))));
+            have size: whole(d, f, o).length() <= 15 := whole_size(d, f, o, Refl(), no_prefix(d, p, it.usual_seg, h.long_), two, k, le_of_leb(_, _, h.room), h.operands.small);
+            have there: Form::bytes(0, d, f).isSome() := eq_subst_l(λ(x: Option<List<Byte>>) => x.bind(λ(o: List<Byte>) => if Form::valid(d, f) && true && ble(whole(d, f, o).length(), 15) { Some(whole(d, f, o)) } else { None }).isSome(), h.operands.is_, if_written(_, _, and_also(_, _, and_also(_, _, valid(Vendor::intel, false), Refl()), leb_true(_, _, size))));
             Works::mk(h.lasts, there, valid)
         }
 
         // ## Registers
         // One of the 16 registers that need no newer prefix.
-        fn is_old_gpr(g: Gpr) → Bool { blt(Gpr::number(g), 16) }
+        fn is_old_gpr(g: Gpr) → Bool { blt(g.number(), 16) }
 
-        theorem reg_old(l: Nat): is_old_gpr(reg(l)) = true {
+        theorem reg_old(l: ℕ): is_old_gpr(reg(l)) {
             match l {
                 0 => Refl(),
                 1 => Refl(),
@@ -438,39 +439,39 @@ namespace Native {
             }
         }
 
-        theorem below_16(n: Nat, h: leb(Succ(n), 16) = true): leb(16, n) = false { leb_false(_, _, le_of_leb(_, _, h)) }
+        theorem below_16(n: ℕ, h: leb(Succ(n), 16)): leb(16, n) = false { leb_false(_, _, le_of_leb(_, _, h)) }
 
-        theorem number_small(g: Gpr, old: is_old_gpr(g) = true): leb(16, Gpr::number(g)) = false { below_16(_, old) }
+        theorem number_small(g: Gpr, old: is_old_gpr(g)): leb(16, g.number()) = false { below_16(_, old) }
 
-        theorem larger_small(x, y: Nat, f: leb(16, x) = false, g: leb(16, y) = false): leb(16, max(x, y)) = false {
+        theorem larger_small(x, y: ℕ, f: leb(16, x) = false, g: leb(16, y) = false): leb(16, max(x, y)) = false {
             match leb(x, y) {
                 true => g,
                 false => f
             }
         }
 
-        theorem top_small(a, b, c: Nat, f: leb(16, a) = false, g: leb(16, b) = false, h: leb(16, c) = false): leb(16, max(a, max(b, c))) = false { larger_small(_, _, f, larger_small(_, _, g, h)) }
+        theorem top_small(a, b, c: ℕ, f: leb(16, a) = false, g: leb(16, b) = false, h: leb(16, c) = false): leb(16, max(a, max(b, c))) = false { larger_small(_, _, f, larger_small(_, _, g, h)) }
 
         // A register that every form can name. Four of the byte registers need a prefix.
         struct Register_there(x: RegField) {
-            small: leb(16, RegField::number(x)) = false,
-            base: leb(16, RmField::baseNumber(RmField::reg(x))) = false,
-            index: leb(16, RmField::indexNumber(RmField::reg(x))) = false,
-            fits: (d: Dialect) → (h: Head) → (RegField::needsRex(x) = true → h.rex = true) → RegField::fits(d, h, x) = true
+            small: leb(16, x.number()) = false,
+            base: leb(16, RmField::reg(x).baseNumber()) = false,
+            index: leb(16, RmField::reg(x).indexNumber()) = false,
+            fits: (d: Dialect) → (h: Head) → (x.needsRex() → h.rex) → RegField::fits(d, h, x)
         }
 
-        theorem gpr_there(g: Gpr, old: is_old_gpr(g) = true): Register_there(Field::gpr(g)) { Register_there::mk(number_small(g, old), number_small(g, old), Refl(), λ d h _ => first_or(_, _, old)) }
+        theorem gpr_there(g: Gpr, old: is_old_gpr(g)): Register_there(Field::gpr(g)) { Register_there::mk(number_small(g, old), number_small(g, old), Refl(), λ d h _ => first_or(_, _, old)) }
 
-        theorem byte_there(g: Gpr, old: is_old_gpr(g) = true): Register_there(Field::register(Reg::low(Size::b8, g))) {
-            let G := λ(b: Bool) => Register_there(if b { RegField::withRex(Gpr::number(g)) } else { RegField::plain(Gpr::number(g)) });
+        theorem byte_there(g: Gpr, old: is_old_gpr(g)): Register_there(Field::register(Reg::low(Size::b8, g))) {
+            let G := λ(b: Bool) => Register_there(if b { RegField::withRex(g.number()) } else { RegField::plain(g.number()) });
             have each: ((b: Bool) → G(b)) := λ b => match b {
                 true => Register_there::mk(number_small(g, old), number_small(g, old), Refl(), λ d h needs => needs(Refl())),
                 false => Register_there::mk(number_small(g, old), number_small(g, old), Refl(), λ d h _ => Refl())
             };
-            each(beq(Gpr::number(g) / 4, 1))
+            each(beq(g.number() / 4, 1))
         }
 
-        theorem register_there(size: Size, l: Nat): Register_there(Field::register(at_reg(size, l))) {
+        theorem register_there(size: Size, l: ℕ): Register_there(Field::register(at_reg(size, l))) {
             match size {
                 b8 => byte_there(reg(l), reg_old(l)),
                 b16 => gpr_there(reg(l), reg_old(l)),
@@ -479,7 +480,7 @@ namespace Native {
             }
         }
 
-        theorem plain_there(n: Nat, small: leb(16, n) = false): Register_there(RegField::plain(n)) { Register_there::mk(small, small, Refl(), λ d h _ => Refl()) }
+        theorem plain_there(n: ℕ, small: leb(16, n) = false): Register_there(RegField::plain(n)) { Register_there::mk(small, small, Refl(), λ d h _ => Refl()) }
 
         // ## Addresses
         theorem signed_fits(c: Bits(32)): Bits::zext(64, Bits::sext(64, Bits::zext(32, signed_far(c)))) = signed_far(c) { by bv_decide }
@@ -487,80 +488,80 @@ namespace Native {
         struct Four_bytes(o: Option<List<Byte>>) {
             bytes: List<Byte>,
             is_: o = Some(bytes),
-            four: List::length(bytes) = 4
+            four: bytes.length() = 4
         }
 
         theorem far_bytes(c: Bits(32)): Four_bytes(Address::signedBytes(32, signed_far(c))) {
-            Four_bytes::mk(Bits::toBytes(Bits::zext(32, signed_far(c))), eq_subst_l(λ(b: Bool) => (if b { Some(Bits::toBytes(Bits::zext(32, signed_far(c)))) } else { None }) = Some(Bits::toBytes(Bits::zext(32, signed_far(c)))), eq_subst_l(λ(x: Bits(64)) => beq(x, signed_far(c)) = true, signed_fits(c), Basics::beq_self(signed_far(c))), Refl()), Refl())
+            Four_bytes::mk(Bits::zext(32, signed_far(c)).toBytes(), eq_subst_l(λ(b: Bool) => (if b { Some(Bits::zext(32, signed_far(c)).toBytes()) } else { None }) = Some(Bits::zext(32, signed_far(c)).toBytes()), eq_subst_l(λ(x: Bits(64)) => beq(x, signed_far(c)), signed_fits(c), Basics::beq_self(signed_far(c))), Refl()), Refl())
         }
 
         // An address is written, with at most five bytes after the first.
         fn Small_rm(o: Option<RmBytes>) → Sort {
             match o {
                 None => Empty,
-                Some(r) => List::length(r.rest) <= 5
+                Some(r) => r.rest.length() <= 5
             }
         }
 
-        theorem small_if(b: Bool, x: RmBytes, o: Option<RmBytes>, f: List::length(x.rest) <= 5, g: Small_rm(o)): Small_rm(if b { Some(x) } else { o }) {
+        theorem small_if(b: Bool, x: RmBytes, o: Option<RmBytes>, f: x.rest.length() <= 5, g: Small_rm(o)): Small_rm(if b { Some(x) } else { o }) {
             match b {
                 true => f,
                 false => g
             }
         }
 
-        theorem one_more(n, k: Nat, h: n <= 1, g: k = 4): n + k <= 5 { by omega }
+        theorem one_more(n, k: ℕ, h: n <= 1, g: k = 4): n + k <= 5 { by omega }
 
-        theorem and_one(n: Nat, h: n <= 1): n + 1 <= 5 { by omega }
+        theorem and_one(n: ℕ, h: n <= 1): n + 1 <= 5 { by omega }
 
-        theorem at_most_five(n: Nat, h: n <= 1): n <= 5 { by omega }
+        theorem at_most_five(n: ℕ, h: n <= 1): n <= 5 { by omega }
 
-        theorem displaced_small(rm: Nat, sib: List<Byte>, least, unit: Nat, c: Bits(32), h: List::length(sib) <= 1): Small_rm(Address::displaced(rm, sib, least, unit, 32, signed_far(c))) {
+        theorem displaced_small(rm: ℕ, sib: List<Byte>, least, unit: ℕ, c: Bits(32), h: sib.length() <= 1): Small_rm(Address::displaced(rm, sib, least, unit, 32, signed_far(c))) {
             let o := far_bytes(c);
-            have last: Small_rm(Option::map(λ(bytes: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = append(sib, bytes)), Address::signedBytes(32, signed_far(c)))) := eq_subst_l(λ(o: Option<List<Byte>>) => Small_rm(Option::map(λ(bytes: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = append(sib, bytes)), o)), o.is_, eq_subst_l(λ(n: Nat) => n <= 5, Feed::length_append(sib, o.bytes), one_more(_, _, h, o.four)));
-            small_if(_, _, _, at_most_five(_, h), small_if(_, _, _, eq_subst_l(λ(n: Nat) => n <= 5, Feed::length_append(sib, _), and_one(_, h)), last))
+            have last: Small_rm(Option::map(λ(bytes: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = sib ++ bytes), Address::signedBytes(32, signed_far(c)))) := eq_subst_l(λ(o: Option<List<Byte>>) => Small_rm(Option::map(λ(bytes: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = sib ++ bytes), o)), o.is_, eq_subst_l(λ(n: ℕ) => n <= 5, Feed::length_append(sib, o.bytes), one_more(_, _, h, o.four)));
+            small_if(_, _, _, at_most_five(_, h), small_if(_, _, _, eq_subst_l(λ(n: ℕ) => n <= 5, Feed::length_append(sib, _), and_one(_, h)), last))
         }
 
-        theorem with_sib(how: Writing, scale: Scale, index: Nat, c: Bits(32), g: Gpr): Small_rm(Address::withSib(how, scale, index, signed_far(c), Some(g))) { displaced_small(_, _, _, _, c, le_refl(1)) }
+        theorem with_sib(how: Writing, scale: Scale, index: ℕ, c: Bits(32), g: Gpr): Small_rm(Address::withSib(how, scale, index, signed_far(c), Some(g))) { displaced_small(_, _, _, _, c, le_refl(1)) }
 
         theorem at_base(how: Writing, c: Bits(32), g: Gpr): Small_rm(Address::address32(true, how, signed_far(c), AddrOrigin::regs(Some(g), None))) {
-            match beq(Gpr::number(g) % 8, 4) || how.sib {
+            match beq(g.number() % 8, 4) || how.sib {
                 true => with_sib(how, Scale::x1, 4, c, g),
                 false => displaced_small(_, _, _, _, c, by omega)
             }
         }
 
         theorem at_scaled(how: Writing, c: Bits(32), g, i: Gpr, scale: Scale, h: beq(i, Gpr::rsp) = false): Small_rm(Address::address32(true, how, signed_far(c), AddrOrigin::regs(Some(g), Some(Index::mk(i, scale))))) {
-            eq_subst_l(λ(b: Bool) => Small_rm(if b { None } else { Address::withSib(how, scale, Gpr::number(i), signed_far(c), Some(g)) }), h, with_sib(how, scale, _, c, g))
+            eq_subst_l(λ(b: Bool) => Small_rm(if b { None } else { Address::withSib(how, scale, i.number(), signed_far(c), Some(g)) }), h, with_sib(how, scale, _, c, g))
         }
 
         // ## The two kinds of form
         // What evaluation finds out about a form: it doesn't depend on the registers.
-        struct Closed(p: Parts_of, k: Nat) {
-            lasts: List::all(p.needs, Need::lasts) = true,
-            short_: Form::lengthBits(plain(p)) = bv(0, 2),
-            old: List::contains(p.cs, When::rex2) = false,
-            conditions: (v: Vendor) → (all: Bool) → List::all(p.cs, Form::meets(least_of(v, all), plain(p))) = true,
-            needs: (v: Vendor) → (all: Bool) → List::all(p.needs, Form::grants(least_of(v, all), plain(p))) = true,
-            room: leb(fixed_size(Form::head(least_of(Vendor::intel, false), plain(p))) + List::length(p.imm) + k, 13) = true
+        struct Closed(p: Parts_of, k: ℕ) {
+            lasts: p.needs.all(Need::lasts),
+            short_: plain(p).lengthBits() = bv(0, 2),
+            old: p.cs.contains(When::rex2) = false,
+            conditions: (v: Vendor) → (all: Bool) → p.cs.all(Form::meets(least_of(v, all), plain(p))),
+            needs: (v: Vendor) → (all: Bool) → p.needs.all(Form::grants(least_of(v, all), plain(p))),
+            room: leb(fixed_size(Form::head(least_of(Vendor::intel, false), plain(p))) + p.imm.length() + k, 13)
         }
 
         // The operand is a register.
-        fn on_register(code: Nat, cs: List<When>, size: Option<Size16To32>, low: Nat, r: Option<RegField>, x: RegField, w: Bool, imm: List<Byte>, needs: List<Need>) → Parts_of {
+        fn on_register(code: ℕ, cs: List<When>, size: Option<Size16To32>, low: ℕ, r: Option<RegField>, x: RegField, w: Bool, imm: List<Byte>, needs: List<Need>) → Parts_of {
             Parts_of::mk(code, cs, size, None, None, low, r, RmField::reg(x), w, imm, needs)
         }
 
-        theorem register_works(code: Nat, cs: List<When>, size: Option<Size16To32>, low: Nat, r: Option<RegField>, x: RegField, w: Bool, imm: List<Byte>, needs: List<Need>, c: Closed(on_register(code, cs, size, low, r, x, w, imm, needs), 1), f: Register_there(Form::reg(plain(on_register(code, cs, size, low, r, x, w, imm, needs)))), g: Register_there(x)): Works(plain(on_register(code, cs, size, low, r, x, w, imm, needs))) {
+        theorem register_works(code: ℕ, cs: List<When>, size: Option<Size16To32>, low: ℕ, r: Option<RegField>, x: RegField, w: Bool, imm: List<Byte>, needs: List<Need>, c: Closed(on_register(code, cs, size, low, r, x, w, imm, needs), 1), f: Register_there(plain(on_register(code, cs, size, low, r, x, w, imm, needs)).reg()), g: Register_there(x)): Works(plain(on_register(code, cs, size, low, r, x, w, imm, needs))) {
             let p := on_register(code, cs, size, low, r, x, w, imm, needs);
             have fits: ((v: Vendor) → (all: Bool) → Fits(v, all, plain(p))) := λ v all => {
                 let d := least_of(v, all);
                 let h := Form::head(d, plain(p));
                 have few: leb(16, top_of(plain(p))) = false := top_small(_, _, _, f.small, g.base, g.index);
-                have first: RegField::fits(d, h, Form::reg(plain(p))) = true := f.fits(d, h, λ n => or_second(_, _, first_or(_, _, or_second(_, _, n))));
-                have second: RegField::fits(d, h, x) = true := g.fits(d, h, λ n => or_second(_, _, or_second(_, _, n)));
+                have first: RegField::fits(d, h, plain(p).reg()) := f.fits(d, h, λ n => or_second(_, _, first_or(_, _, or_second(_, _, n))));
+                have second: RegField::fits(d, h, x) := g.fits(d, h, λ n => or_second(_, _, or_second(_, _, n)));
                 Fits::mk(c.short_, c.old, few, Refl(), Refl(), c.conditions(v, all), c.needs(v, all), first, second)
             };
-            have bytes: Short_operands(least_of(Vendor::intel, false), plain(p), 1) := Short_operands::mk(Address::modrmBytes(RegField::number(Form::reg(plain(p))), RmBytes(modBits = 3, rm = RegField::number(x) % 8, rest = Nil)), Refl(), by omega);
+            have bytes: Short_operands(least_of(Vendor::intel, false), plain(p), 1) := Short_operands::mk(Address::modrmBytes(plain(p).reg().number(), RmBytes(modBits = 3, rm = x.number() % 8, rest = [])), Refl(), by omega);
             usual_works(p, 1, Usual::mk(c.lasts, fits, Refl(), c.room, bytes))
         }
 
@@ -586,12 +587,12 @@ namespace Native {
 
         fn Origin_there(a: Where_at) → Sort {
             match a {
-                base(g) => is_old_gpr(g) = true,
-                both(g, i, _) => Pair<is_old_gpr(g) = true, Pair<is_old_gpr(i) = true, beq(i, Gpr::rsp) = false>>
+                base(g) => is_old_gpr(g),
+                both(g, i, _) => is_old_gpr(g) × is_old_gpr(i) × (beq(i, Gpr::rsp) = false)
             }
         }
 
-        fn on_memory(code: Nat, cs: List<When>, size: Option<Size16To32>, low: Nat, r: Option<RegField>, a: Where_at, c: Bits(32), w: Bool, imm: List<Byte>, needs: List<Need>) → Parts_of {
+        fn on_memory(code: ℕ, cs: List<When>, size: Option<Size16To32>, low: ℕ, r: Option<RegField>, a: Where_at, c: Bits(32), w: Bool, imm: List<Byte>, needs: List<Need>) → Parts_of {
             Parts_of::mk(code, cs, size, Some(Size16Up::b64), Some(Does::seg_by(first_of(a))), low, r, RmField::mem(origin_of(a), signed_far(c), false), w, imm, needs)
         }
 
@@ -608,67 +609,67 @@ namespace Native {
             }
         }
 
-        theorem base_there(a: Where_at, h: Origin_there(a), c: Bits(32)): leb(16, RmField::baseNumber(RmField::mem(origin_of(a), signed_far(c), false))) = false {
-            match a generalizing (h) {
+        theorem base_there(a: Where_at, h: Origin_there(a), c: Bits(32)): leb(16, RmField::mem(origin_of(a), signed_far(c), false).baseNumber()) = false {
+            match a {
                 base(g) => number_small(g, h),
                 both(g, _, _) => number_small(g, h.fst)
             }
         }
 
-        theorem index_there(a: Where_at, h: Origin_there(a), c: Bits(32)): leb(16, RmField::indexNumber(RmField::mem(origin_of(a), signed_far(c), false))) = false {
-            match a generalizing (h) {
+        theorem index_there(a: Where_at, h: Origin_there(a), c: Bits(32)): leb(16, RmField::mem(origin_of(a), signed_far(c), false).indexNumber()) = false {
+            match a {
                 base(g) => Refl(),
                 both(_, i, _) => number_small(i, h.snd.fst)
             }
         }
 
         theorem address_there(how: Writing, a: Where_at, h: Origin_there(a), c: Bits(32)): Small_rm(Address::address32(true, how, signed_far(c), origin_of(a))) {
-            match a generalizing (h) {
+            match a {
                 base(g) => at_base(how, c, g),
                 both(g, i, scale) => at_scaled(how, c, g, i, scale, h.snd.snd)
             }
         }
 
-        theorem one_and_five(n: Nat, h: n <= 5): Succ(n) <= 6 { by omega }
+        theorem one_and_five(n: ℕ, h: n <= 5): Succ(n) <= 6 { by omega }
 
-        theorem with_first(d: Dialect, f: Form, n: Nat, o: Option<RmBytes>, is_: Form::operandBytes(0, d, f) = Option::map(Address::modrmBytes(n), o), h: Small_rm(o)): Short_operands(d, f, 6) {
-            match o generalizing (is_, h) {
+        theorem with_first(d: Dialect, f: Form, n: ℕ, o: Option<RmBytes>, is_: Form::operandBytes(0, d, f) = Option::map(Address::modrmBytes(n), o), h: Small_rm(o)): Short_operands(d, f, 6) {
+            match o {
                 None => false_elim(h),
                 Some(r) => Short_operands::mk(Address::modrmBytes(n, r), is_, one_and_five(_, h))
             }
         }
 
-        theorem memory_works(code: Nat, cs: List<When>, size: Option<Size16To32>, low: Nat, r: Option<RegField>, a: Where_at, c: Bits(32), w: Bool, imm: List<Byte>, needs: List<Need>, k: Closed(on_memory(code, cs, size, low, r, a, c, w, imm, needs), 6), f: Register_there(Form::reg(plain(on_memory(code, cs, size, low, r, a, c, w, imm, needs)))), there: Origin_there(a)): Works(plain(on_memory(code, cs, size, low, r, a, c, w, imm, needs))) {
+        theorem memory_works(code: ℕ, cs: List<When>, size: Option<Size16To32>, low: ℕ, r: Option<RegField>, a: Where_at, c: Bits(32), w: Bool, imm: List<Byte>, needs: List<Need>, k: Closed(on_memory(code, cs, size, low, r, a, c, w, imm, needs), 6), f: Register_there(plain(on_memory(code, cs, size, low, r, a, c, w, imm, needs)).reg()), there: Origin_there(a)): Works(plain(on_memory(code, cs, size, low, r, a, c, w, imm, needs))) {
             let p := on_memory(code, cs, size, low, r, a, c, w, imm, needs);
             have fits: ((v: Vendor) → (all: Bool) → Fits(v, all, plain(p))) := λ v all => {
                 let d := least_of(v, all);
                 let h := Form::head(d, plain(p));
                 have few: leb(16, top_of(plain(p))) = false := top_small(_, _, _, f.small, base_there(a, there, c), index_there(a, there, c));
-                have first: RegField::fits(d, h, Form::reg(plain(p))) = true := f.fits(d, h, λ n => or_second(_, _, first_or(_, _, or_second(_, _, n))));
-                have usual: Form::segOverride(plain(p)) = None := eq_subst_l(λ(b: Bool) => (match b {
+                have first: RegField::fits(d, h, plain(p).reg()) := f.fits(d, h, λ n => or_second(_, _, first_or(_, _, or_second(_, _, n))));
+                have usual: plain(p).segOverride() = None := eq_subst_l(λ(b: Bool) => (match b {
                     true => Some(Does::seg_by(first_of(a))),
                     false => None
                 }) = None, segment_there(a), Refl());
                 Fits::mk(k.short_, k.old, few, usual, Refl(), k.conditions(v, all), k.needs(v, all), first, Refl())
             };
             let d := least_of(Vendor::intel, false);
-            have bytes: Short_operands(d, plain(p), 6) := with_first(d, plain(p), RegField::number(Form::reg(plain(p))), _, Refl(), address_there(Form::writing(0, d, plain(p), false), a, there, c));
+            have bytes: Short_operands(d, plain(p), 6) := with_first(d, plain(p), plain(p).reg().number(), _, Refl(), address_there(Form::writing(0, d, plain(p), false), a, there, c));
             usual_works(p, 6, Usual::mk(k.lasts, fits, Refl(), k.room, bytes))
         }
 
         // The register is in the opcode, so nothing follows it but a constant.
-        fn in_opcode(code: Nat, cs: List<When>, size: Option<Size16To32>, low: Nat, x: RegField, w: Bool, imm: List<Byte>, needs: List<Need>) → Parts_of {
+        fn in_opcode(code: ℕ, cs: List<When>, size: Option<Size16To32>, low: ℕ, x: RegField, w: Bool, imm: List<Byte>, needs: List<Need>) → Parts_of {
             Parts_of::mk(code, cs, size, None, None, low, None, RmField::inOpcode(x), w, imm, needs)
         }
 
         // All of `Closed` as one test, which evaluation answers.
-        fn on_each(d: Dialect, f: Form) → Bool { List::all(f.variant.conditions, Form::meets(d, f)) && List::all(f.operands.needs, Form::grants(d, f)) }
+        fn on_each(d: Dialect, f: Form) → Bool { f.variant.conditions.all(Form::meets(d, f)) && f.operands.needs.all(Form::grants(d, f)) }
 
-        fn closed(f: Form, k: Nat) → Bool {
-            List::all(f.operands.needs, Need::lasts) && (beq(Form::lengthBits(f), bv(0, 2)) && ((! List::contains(f.variant.conditions, When::rex2)) && (leb(fixed_size(Form::head(least_of(Vendor::intel, false), f)) + List::length(f.operands.imm) + k, 13) && (on_each(least_of(Vendor::intel, false), f) && (on_each(least_of(Vendor::intel, true), f) && (on_each(least_of(Vendor::amd, false), f) && on_each(least_of(Vendor::amd, true), f)))))))
+        fn closed(f: Form, k: ℕ) → Bool {
+            f.operands.needs.all(Need::lasts) && (beq(f.lengthBits(), bv(0, 2)) && ((! f.variant.conditions.contains(When::rex2)) && (leb(fixed_size(Form::head(least_of(Vendor::intel, false), f)) + f.operands.imm.length() + k, 13) && (on_each(least_of(Vendor::intel, false), f) && (on_each(least_of(Vendor::intel, true), f) && (on_each(least_of(Vendor::amd, false), f) && on_each(least_of(Vendor::amd, true), f)))))))
         }
 
-        theorem closed_right(p: Parts_of, k: Nat, h: closed(plain(p), k) = true): Closed(p, k) {
+        theorem closed_right(p: Parts_of, k: ℕ, h: closed(plain(p), k)): Closed(p, k) {
             let f := plain(p);
             let one := Basics::and_right(_, _, h);
             let two := Basics::and_right(_, _, one);
@@ -676,7 +677,7 @@ namespace Native {
             let a := Basics::and_right(_, _, three);
             let b := Basics::and_right(_, _, a);
             let c := Basics::and_right(_, _, b);
-            have each: ((v: Vendor) → (all: Bool) → on_each(least_of(v, all), f) = true) := λ v all => match v {
+            have each: ((v: Vendor) → (all: Bool) → on_each(least_of(v, all), f)) := λ v all => match v {
                 intel => match all {
                     false => Basics::and_left(_, _, a),
                     true => Basics::and_left(_, _, b)
@@ -691,40 +692,40 @@ namespace Native {
 
         fn with_register(f: Form, x: RegField) → Parts_of { on_register(f.opcode, f.variant.conditions, f.operands.size, f.operands.low, f.operands.reg, x, f.operands.w, f.operands.imm, f.operands.needs) }
 
-        theorem register_form(f: Form, x: RegField, same_: f = plain(with_register(f, x)), c: closed(f, 1) = true, r: Register_there(Form::reg(f)), g: Register_there(x)): Works(f) {
-            eq_subst_l(λ(f: Form) => Works(f), same_, register_works(_, _, _, _, _, x, _, _, _, closed_right(with_register(f, x), 1, eq_subst_r(λ(f: Form) => closed(f, 1) = true, same_, c)), eq_subst_r(λ(f: Form) => Register_there(Form::reg(f)), same_, r), g))
+        theorem register_form(f: Form, x: RegField, same_: f = plain(with_register(f, x)), c: closed(f, 1), r: Register_there(f.reg()), g: Register_there(x)): Works(f) {
+            eq_subst_l(λ(f: Form) => Works(f), same_, register_works(_, _, _, _, _, x, _, _, _, closed_right(with_register(f, x), 1, eq_subst_r(λ(f: Form) => closed(f, 1), same_, c)), eq_subst_r(λ(f: Form) => Register_there(f.reg()), same_, r), g))
         }
 
         fn with_memory(f: Form, a: Where_at, c: Bits(32)) → Parts_of { on_memory(f.opcode, f.variant.conditions, f.operands.size, f.operands.low, f.operands.reg, a, c, f.operands.w, f.operands.imm, f.operands.needs) }
 
-        theorem memory_form(f: Form, a: Where_at, c: Bits(32), same_: f = plain(with_memory(f, a, c)), k: closed(f, 6) = true, r: Register_there(Form::reg(f)), there: Origin_there(a)): Works(f) {
-            eq_subst_l(λ(f: Form) => Works(f), same_, memory_works(_, _, _, _, _, a, c, _, _, _, closed_right(with_memory(f, a, c), 6, eq_subst_r(λ(f: Form) => closed(f, 6) = true, same_, k)), eq_subst_r(λ(f: Form) => Register_there(Form::reg(f)), same_, r), there))
+        theorem memory_form(f: Form, a: Where_at, c: Bits(32), same_: f = plain(with_memory(f, a, c)), k: closed(f, 6), r: Register_there(f.reg()), there: Origin_there(a)): Works(f) {
+            eq_subst_l(λ(f: Form) => Works(f), same_, memory_works(_, _, _, _, _, a, c, _, _, _, closed_right(with_memory(f, a, c), 6, eq_subst_r(λ(f: Form) => closed(f, 6), same_, k)), eq_subst_r(λ(f: Form) => Register_there(f.reg()), same_, r), there))
         }
 
-        theorem opcode_works(code: Nat, cs: List<When>, size: Option<Size16To32>, low: Nat, x: RegField, w: Bool, imm: List<Byte>, needs: List<Need>, c: Closed(in_opcode(code, cs, size, low, x, w, imm, needs), 0), f: Register_there(Form::reg(plain(in_opcode(code, cs, size, low, x, w, imm, needs)))), g: Register_there(x)): Works(plain(in_opcode(code, cs, size, low, x, w, imm, needs))) {
+        theorem opcode_works(code: ℕ, cs: List<When>, size: Option<Size16To32>, low: ℕ, x: RegField, w: Bool, imm: List<Byte>, needs: List<Need>, c: Closed(in_opcode(code, cs, size, low, x, w, imm, needs), 0), f: Register_there(plain(in_opcode(code, cs, size, low, x, w, imm, needs)).reg()), g: Register_there(x)): Works(plain(in_opcode(code, cs, size, low, x, w, imm, needs))) {
             let p := in_opcode(code, cs, size, low, x, w, imm, needs);
             have fits: ((v: Vendor) → (all: Bool) → Fits(v, all, plain(p))) := λ v all => {
                 let d := least_of(v, all);
                 let h := Form::head(d, plain(p));
                 have few: leb(16, top_of(plain(p))) = false := top_small(_, _, _, f.small, g.small, Refl());
-                have first: RegField::fits(d, h, Form::reg(plain(p))) = true := f.fits(d, h, λ n => or_second(_, _, first_or(_, _, or_second(_, _, n))));
-                have second: RegField::fits(d, h, x) = true := g.fits(d, h, λ n => or_second(_, _, or_second(_, _, n)));
+                have first: RegField::fits(d, h, plain(p).reg()) := f.fits(d, h, λ n => or_second(_, _, first_or(_, _, or_second(_, _, n))));
+                have second: RegField::fits(d, h, x) := g.fits(d, h, λ n => or_second(_, _, or_second(_, _, n)));
                 Fits::mk(c.short_, c.old, few, Refl(), Refl(), c.conditions(v, all), c.needs(v, all), first, second)
             };
-            have bytes: Short_operands(least_of(Vendor::intel, false), plain(p), 0) := Short_operands::mk(Nil, Refl(), le_refl(0));
+            have bytes: Short_operands(least_of(Vendor::intel, false), plain(p), 0) := Short_operands::mk([], Refl(), le_refl(0));
             usual_works(p, 0, Usual::mk(c.lasts, fits, Refl(), c.room, bytes))
         }
 
         fn with_opcode(f: Form, x: RegField) → Parts_of { in_opcode(f.opcode, f.variant.conditions, f.operands.size, f.operands.low, x, f.operands.w, f.operands.imm, f.operands.needs) }
 
-        theorem opcode_form(f: Form, x: RegField, same_: f = plain(with_opcode(f, x)), c: closed(f, 0) = true, r: Register_there(Form::reg(f)), g: Register_there(x)): Works(f) {
-            eq_subst_l(λ(f: Form) => Works(f), same_, opcode_works(_, _, _, _, x, _, _, _, closed_right(with_opcode(f, x), 0, eq_subst_r(λ(f: Form) => closed(f, 0) = true, same_, c)), eq_subst_r(λ(f: Form) => Register_there(Form::reg(f)), same_, r), g))
+        theorem opcode_form(f: Form, x: RegField, same_: f = plain(with_opcode(f, x)), c: closed(f, 0), r: Register_there(f.reg()), g: Register_there(x)): Works(f) {
+            eq_subst_l(λ(f: Form) => Works(f), same_, opcode_works(_, _, _, _, x, _, _, _, closed_right(with_opcode(f, x), 0, eq_subst_r(λ(f: Form) => closed(f, 0), same_, c)), eq_subst_r(λ(f: Form) => Register_there(f.reg()), same_, r), g))
         }
 
         // ## Each instruction
         // A place in memory that an instruction can name, or a register.
         inductive Place_there(size: Size, x: RegMem(size)) {
-            in_register(l: Nat, is_: x = RegMem::reg(at_reg(size, l))),
+            in_register(l: ℕ, is_: x = RegMem::reg(at_reg(size, l))),
             in_memory(a: Where_at, c: Bits(32), there: Origin_there(a), is_: x = RegMem::mem(Address::mk(Does::seg_by(first_of(a)), origin_of(a), signed_far(c), Size16Up::b64)))
         }
     }

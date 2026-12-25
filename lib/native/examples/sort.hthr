@@ -4,13 +4,13 @@ import std::data::list::buffer;
 import native::native;
 import native::forms;
 
-fn sort(xs: List<u8>, n: u64, room: n.toNat() <= len(xs)) → List<u8> {
-    let mut to = Buffer::mk(xs, room);
+fn sort(xs: List<u8>, n: u64, room: n.toNat() <= xs.len()) → List<u8> {
+    let mut to := Buffer::mk(xs, room);
     for i in n {
         // Move the byte at `i` down to its place, `k` steps.
-        let mut k = 0;
+        let mut k := 0;
         while k < i && to[i - k] < to[i - k - 1] {
-            let x = to[i - k];
+            let x := to[i - k];
             to[i - k] := to[i - k - 1];
             to[i - k - 1] := x;
             k := k + 1;

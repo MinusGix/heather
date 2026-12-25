@@ -27,18 +27,18 @@ inductive Reply {
 
 // The block at `block` has `21 * q` words, which are a table with `count` entries. `s0` is the
 // heap as it was at the start, and `log` what the table has asked of it since then.
-struct Good<S>(H: Heap<S>, s0, heap: S, block: Nat, q, count: u64) {
-    level: Nat,
+struct Good<S>(H: Heap<S>, s0, heap: S, block: ℕ, q, count: u64) {
+    level: ℕ,
     words: List<u64>,
     map: FinMap<u64, u64>,
     here: H.block(heap, block) = Some(words),
     // Its block was free at the start, and all the others are as they were.
     free: H.block(s0, block) = None,
-    others: ∀ c: Nat, same(c, block) = false → H.block(heap, c) = H.block(s0, c),
+    others: ∀ c: ℕ, same(c, block) = false → H.block(heap, c) = H.block(s0, c),
     size: q.toNat() = power(level),
     some: 0 < q.toNat(),
     fits: Fits(q),
-    long: len(words) = (21 * q).toNat(),
+    long: words.len() = (21 * q).toNat(),
     holds: ∀ r: Rows(7 * q), r.words = words → Holds(7 * q, 4 * q, (3 * q).toNat(), r, map),
     counted: count.toNat() = map.size(),
     heard: Heard(H, s0, grown(level), heap)
@@ -46,23 +46,23 @@ struct Good<S>(H: Heap<S>, s0, heap: S, block: Nat, q, count: u64) {
 
 struct Store<S>(H: Heap<S>, s0: S) {
     heap: S,
-    block: Nat,
+    block: ℕ,
     q: u64,
     count: u64,
     good: Good(H, s0, heap, block, q, count)
 }
 
-theorem Option::is_there<A>({ o: Option<A> }, { x: A }, is: o = Some(x)): Bool::IsTrue(o.is_some()) {
+theorem Option::is_there<A>({ o: Option<A> }, { x: A }, is: o = Some(x)): o.is_some().IsTrue() {
     rw(is);
     ()
 }
 
-theorem Option::get_is<A>(o: Option<A>, h: Bool::IsTrue(o.is_some()), { x: A }, is: o = Some(x)): Option::get(o, h) = x { Option::some_inj(_, _, Eq::trans(Option::some_get(o, h), is)) }
+theorem Option::get_is<A>(o: Option<A>, h: o.is_some().IsTrue(), { x: A }, is: o = Some(x)): o.get(h) = x { Option::some_inj(_, _, Eq::trans(Option::some_get(o, h), is)) }
 
 // The slots in a block that has `words`.
-fn block_rows<S>(H: Heap<S>, heap: S, b: Nat, { q: u64 }, { words: List<u64> }, here: H.block(heap, b) = Some(words), long: len(words) = (21 * q).toNat(), fits: Fits(q)) → Rows(7 * q) { Rows::mk(Option::get(H.block(heap, b), Option::is_there(here)), cong(len, _, _, Option::get_is(_, _, here)).trans(long.trans(fits.slots().right)), fits.slots().left) }
+fn block_rows<S>(H: Heap<S>, heap: S, b: ℕ, { q: u64 }, { words: List<u64> }, here: H.block(heap, b) = Some(words), long: words.len() = (21 * q).toNat(), fits: Fits(q)) → Rows(7 * q) { Rows::mk(H.block(heap, b).get(Option::is_there(here)), cong(List::len, _, _, Option::get_is(_, _, here)).trans(long.trans(fits.slots.right)), fits.slots.left) }
 
-theorem rows_are<S>(H: Heap<S>, heap: S, b: Nat, { q: u64 }, { words: List<u64> }, here: H.block(heap, b) = Some(words), long: len(words) = (21 * q).toNat(), fits: Fits(q)): (block_rows(H, heap, b, here, long, fits)).words = words { Option::get_is(_, _, here) }
+theorem rows_are<S>(H: Heap<S>, heap: S, b: ℕ, { q: u64 }, { words: List<u64> }, here: H.block(heap, b) = Some(words), long: words.len() = (21 * q).toNat(), fits: Fits(q)): (block_rows(H, heap, b, here, long, fits)).words = words { Option::get_is(_, _, here) }
 
 namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     // What the table means.
@@ -73,7 +73,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     theorem holds(s: Store(H, s0)): Holds(7 * s.q, 4 * s.q, (3 * s.q).toNat(), s.rows(), s.map()) { s.good.holds(s.rows(), rows_are(H, s.heap, s.block, s.good.here, s.good.long, s.good.fits)) }
 
     // # After a change of the slots
-    theorem as_long(s: Store(H, s0), r: Rows(7 * s.q)): len(r.words) = len(s.good.words) { r.long.trans(s.good.long.trans(s.good.fits.slots().right).symm) }
+    theorem as_long(s: Store(H, s0), r: Rows(7 * s.q)): r.words.len() = s.good.words.len() { r.long.trans(s.good.long.trans(s.good.fits.slots.right).symm) }
 
     fn stays_good(s: Store(H, s0), r: Rows(7 * s.q), count: u64, map: FinMap<u64, u64>, holds: Holds(7 * s.q, 4 * s.q, (3 * s.q).toNat(), r, map), counted: count.toNat() = map.size()) → Good(H, s0, H.store(s.heap, s.block, r.words), s.block, s.q, count) {
         Good {
@@ -86,7 +86,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
             size: s.good.size,
             some: s.good.some,
             fits: s.good.fits,
-            long: r.long.trans(s.good.fits.slots().right.symm),
+            long: r.long.trans(s.good.fits.slots.right.symm),
             holds: λ r2 same => holds.of_words(r2, same),
             counted: counted,
             heard: Heard::wrote(_, _, _, _, _, s.good.heard, s.good.here, s.as_long(r))
@@ -99,37 +99,37 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     // Is there room for `k`? If it has a value already, it needs none.
     fn has_room(self: Store(H, s0), k: u64) → Bool { room_for(self.count, 3 * self.q, self.get(k).is_some()) }
 
-    theorem get_right(s: Store(H, s0), k: u64): s.get(k) = s.map().get(k) { s.holds().get(k) }
+    theorem get_right(s: Store(H, s0), k: u64): s.get(k) = s.map().get(k) { s.holds.get(k) }
 
-    theorem room_says(s: Store(H, s0), k: u64, yes: s.has_room(k) = true): s.map().size() < (3 * s.q).toNat() ∨ s.map().get(k).is_some() = true {
+    theorem room_says(s: Store(H, s0), k: u64, yes: s.has_room(k)): s.map().size() < (3 * s.q).toNat() ∨ s.map().get(k).is_some() {
         match room_or_there(yes) {
-            Inl(less) => Inl(eq_subst_l(λ(c: Nat) => c < (3 * s.q).toNat(), s.good.counted, less)),
+            Inl(less) => Inl(eq_subst_l(λ(c: ℕ) => c < (3 * s.q).toNat(), s.good.counted, less)),
             Inr(there) => Inr(cong(λ(o: Option<u64>) => o.is_some(), _, _, s.get_right(k).symm).trans(there))
         }
     }
 
     // `old` is what is found, and the count says how many entries there are then.
-    theorem counts_put(s: Store(H, s0), k, v: u64, room: s.has_room(k) = true): (if (Rows::set(s.rows(), 4 * s.q, k, v)).fst.is_some() { s.count } else { s.count + 1 }).toNat() = (s.map().insert(k, v)).size() {
+    theorem counts_put(s: Store(H, s0), k, v: u64, room: s.has_room(k)): (if (Rows::set(s.rows(), 4 * s.q, k, v)).fst.is_some() { s.count } else { s.count + 1 }).toNat() = (s.map().insert(k, v)).size() {
         have old: (Rows::set(s.rows(), 4 * s.q, k, v)).fst = s.map().get(k) := s.get_right(k);
-        rw(old, s.holds().size_set(k, v, s.room_says(k, room)));
+        rw(old, s.holds.size_set(k, v, s.room_says(k, room)));
         count_more(_, s.good.counted, match s.room_says(k, room) {
-            Inl(less) => Inl(eq_subst_l(λ(c: Nat) => c < (3 * s.q).toNat(), s.good.counted, less)),
+            Inl(less) => Inl(eq_subst_l(λ(c: ℕ) => c < (3 * s.q).toNat(), s.good.counted, less)),
             Inr(there) => Inr(there)
         })
     }
 
     theorem counts_removed(s: Store(H, s0), k: u64): (if (Rows::remove(s.rows(), 4 * s.q, k)).fst.is_some() { s.count - 1 } else { s.count }).toNat() = (s.map().remove(k)).size() {
         have old: (Rows::remove(s.rows(), 4 * s.q, k)).fst = s.map().get(k) := s.get_right(k);
-        rw(old, s.holds().size_removed(k));
-        count_fewer(_, s.good.counted, s.holds().some_there(k))
+        rw(old, s.holds.size_removed(k));
+        count_fewer(_, s.good.counted, s.holds.some_there(k))
     }
 
     // Gives `k` the value `v` where there is room.
-    fn put(self: &mut Store(H, s0), k, v: u64, room: self.has_room(k) = true) → Option<u64> {
+    fn put(self: &mut Store(H, s0), k, v: u64, room: self.has_room(k)) → Option<u64> {
         let mut rows := self.rows();
         let old := rows.set(4 * self.q, k, v);
         let count := if old.is_some() { self.count } else { self.count + 1 };
-        self := Store { heap: H.store(self.heap, self.block, rows.words), block: self.block, q: self.q, count: count, good: self.stays_good(rows, count, self.map().insert(k, v), (self.holds().set(k, v, self.room_says(k, room))).right, self.counts_put(k, v, room)) };
+        self := Store { heap: H.store(self.heap, self.block, rows.words), block: self.block, q: self.q, count: count, good: self.stays_good(rows, count, self.map().insert(k, v), (self.holds.set(k, v, self.room_says(k, room))).right, self.counts_put(k, v, room)) };
         old
     }
 
@@ -137,7 +137,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
         let mut rows := self.rows();
         let old := rows.remove(4 * self.q, k);
         let count := if old.is_some() { self.count - 1 } else { self.count };
-        self := Store { heap: H.store(self.heap, self.block, rows.words), block: self.block, q: self.q, count: count, good: self.stays_good(rows, count, self.map().remove(k), (self.holds().remove(k)).right, self.counts_removed(k)) };
+        self := Store { heap: H.store(self.heap, self.block, rows.words), block: self.block, q: self.q, count: count, good: self.stays_good(rows, count, self.map().remove(k), (self.holds.remove(k)).right, self.counts_removed(k)) };
         old
     }
 }

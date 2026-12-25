@@ -22,6 +22,8 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 // Which atomicity promise covers an access. SDM 3A 11.1.1, APM 2 7.3.2.
 inductive Atomicity {
@@ -67,17 +69,17 @@ namespace Atomicity {
 
 // The bytes at `loc` are those of an operand from byte `offset` on.
 record Piece {
-    offset: Nat,
+    offset: ℕ,
     loc: Loc
 }
 
-inductive MoveSource(n: Nat) {
+inductive MoveSource(n: ℕ) {
     value(v: Bits(n)),
     memory(loc: Loc)
 }
 
 // One element of an instruction that stores several values.
-record DataMove(n: Nat) {
+record DataMove(n: ℕ) {
     src: MoveSource(n),
     dst: Loc
 }
@@ -93,7 +95,7 @@ inductive MoveOrder {
 }
 
 namespace MoveOrder {
-    fn position(x: MoveOrder) → Nat {
+    fn position(x: MoveOrder) → ℕ {
         match x {
             inOrder => 0,
             loadsFree => 1,
@@ -103,19 +105,19 @@ namespace MoveOrder {
 }
 
 instance DecidableEq<MoveOrder> {
-    beq := |a, b| beq(MoveOrder::position(a), MoveOrder::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 // One atomic access of the move numbered `move`.
 record MovePart {
-    move: Nat,
+    move: ℕ,
     isStore: Bool,
     piece: Piece
 }
 
 namespace Physical {
     fn translate(address: Bits(64), acc: Access) → Prog<PAddr> {
-        let la = Size32Up::wrap(acc.width, address);
+        let la := acc.width.wrap(address);
         match (<- Prog::request(Req::translate(la, acc))) {
             ok(a) => Prog::pure(a),
             pageFault(cause) => Prog::exit(Exit::raise(Exception::pageFault(la, acc, cause))),
@@ -131,15 +133,15 @@ namespace Physical {
         }
     }
 
-    fn locateInPage(la: Bits(64), size: Nat, acc: Access) → Prog<Loc> { Prog::pure(List::range'((<- translate(la, acc)), size)) }
+    fn locateInPage(la: Bits(64), size: ℕ, acc: Access) → Prog<Loc> { Prog::pure(List::range'((<- translate(la, acc)), size)) }
 
     // An access in one page. The bytes after its first cache line may be translated on their own.
-    fn locateLines(la: Bits(64), size: Nat, acc: Access) → Prog<Loc> {
-        let first = Address::lineBytes - (Bits::toNat(la) % Address::lineBytes);
+    fn locateLines(la: Bits(64), size: ℕ, acc: Access) → Prog<Loc> {
+        let first := Address::lineBytes - (la.toNat() % Address::lineBytes);
         if ble(size, first) { locateInPage(la, size, acc) } else {
             if (<- Prog::shows(Choice::linesTranslatedApart)) {
                 let head <- locateInPage(la, first, acc);
-                Prog::pure(append(head, (<- locateInPage(la + Bits::ofNat(64, first), size - first, acc))))
+                Prog::pure(head ++ (<- locateInPage(la + Bits::ofNat(64, first), size - first, acc)))
             } else { locateInPage(la, size, acc) }
         }
     }
@@ -152,25 +154,25 @@ namespace Physical {
 
     // Translate each page of an access, lowest first, except under `laterFaultFirst`, or under
     // `accessesReorder` for implicit and shadow-stack accesses.
-    fn locate(la: Bits(64), size: Nat, acc: Access) → Prog<Loc> {
-        let first = min(size, Address::pageBytes - (Bits::toNat(la) % Address::pageBytes));
+    fn locate(la: Bits(64), size: ℕ, acc: Access) → Prog<Loc> {
+        let first := min(size, Address::pageBytes - (la.toNat() % Address::pageBytes));
         if beq(first, size) { locateLines(la, size, acc) } else {
-            let starts = List::map(|x| first + (Address::pageBytes * x), List::range(((size - first - 1) / Address::pageBytes) + 1));
-            let later = |k: Nat| locateInPage(la + Bits::ofNat(64, k), min(Address::pageBytes, size - k), acc);
-            let system = beq(acc.privilege, Privilege::implicit_) || Access::isShadow(acc);
-            let d = if system { Choice::accessesReorder } else { Choice::laterFaultFirst };
-            Prog::pure(List::flatten((<- retried(Prog::parAll(d, Cons(locateInPage(la, first, acc), List::map(later, starts)))))))
+            let starts := List::map(λ x => first + (Address::pageBytes * x), List::range(((size - first - 1) / Address::pageBytes) + 1));
+            let later := λ(k: ℕ) => locateInPage(la + Bits::ofNat(64, k), min(Address::pageBytes, size - k), acc);
+            let system := beq(acc.privilege, Privilege::implicit_) || acc.isShadow();
+            let d := if system { Choice::accessesReorder } else { Choice::laterFaultFirst };
+            Prog::pure((<- retried(Prog::parAll(d, [locateInPage(la, first, acc), ..List::map(later, starts)]))).flatten())
         }
     }
 
-    fn within(block, start, size: Nat) → Bool { ble((start % block) + size, block) }
+    fn within(block, start, size: ℕ) → Bool { ble((start % block) + size, block) }
 
     // Whether `start` is a multiple of `size`, which divides 64.
-    fn aligned(start, size: Nat) → Bool { beq(start % 64 % size, 0) }
+    fn aligned(start, size: ℕ) → Bool { beq(start % 64 % size, 0) }
 
     // The choice under which an access tears, if any.
-    fn tearing(cpu: CpuModel, atomicity: Atomicity, start, size: Nat) → Option<Choice> {
-        let aligned16 = beq(size, 16) && within(16, start, size) && CpuModel::has(cpu, Feature::avx);
+    fn tearing(cpu: CpuModel, atomicity: Atomicity, start, size: ℕ) → Option<Choice> {
+        let aligned16 := beq(size, 16) && within(16, start, size) && cpu.has(Feature::avx);
         match atomicity {
             ordinary => if within(8, start, size) { None } else if ble(size, 8) && within(Address::lineBytes, start, size) { Some(Choice::tearInLine) } else if aligned16 { Some(Choice::tearAligned16) } else { Some(Choice::tearUnpromised) },
             move => if aligned16 { Some(Choice::tearAligned16) } else { Some(Choice::tearUnpromised) },
@@ -182,175 +184,175 @@ namespace Physical {
         }
     }
 
-    fn tears(cpu: CpuModel, atomicity: Atomicity, start, size: Nat) → Prog<Bool> {
+    fn tears(cpu: CpuModel, atomicity: Atomicity, start, size: ℕ) → Prog<Bool> {
         match tearing(cpu, atomicity, start, size) {
             None => Prog::pure(false),
             Some(d) => Prog::shows(d)
         }
     }
 
-    fn lineOffset(start: Nat) → Nat { start % Address::lineBytes }
+    fn lineOffset(start: ℕ) → ℕ { start % Address::lineBytes }
 
     // Cut at addresses that are multiples of 8, or under `d` everywhere.
-    fn words(d: Choice, skew: Nat) → Prog<Nat → Bool> {
+    fn words(d: Choice, skew: ℕ) → Prog<ℕ → Bool> {
         let bytes <- Prog::shows(d);
-        Prog::pure(|k| bytes || beq((skew + k) % 8, 0))
+        Prog::pure(λ k => bytes || beq((skew + k) % 8, 0))
     }
 
     // The finest cuts of an access that begins `skew` bytes into a line. An operand may be accessed
     // in halves.
-    fn fineGrain(atomicity: Atomicity, skew, size: Nat) → Prog<Nat → Bool> {
+    fn fineGrain(atomicity: Atomicity, skew, size: ℕ) → Prog<ℕ → Bool> {
         match atomicity {
-            bytewise => Prog::pure(|_| true),
+            bytewise => Prog::pure(λ _ => true),
             direct => {
                 let last <- Prog::anyUpTo(size - 2);
-                Prog::pure(|k| beq(k, last + 1))
+                Prog::pure(λ k => beq(k, last + 1))
             },
             lane => words(Choice::tearIntoBytes, skew),
             _ => {
-                let wordMove = Atomicity::isMove(atomicity) && beq(skew % 8, 0);
+                let wordMove := atomicity.isMove() && beq(skew % 8, 0);
                 let starts <- words(if wordMove { Choice::tearInsideWord } else { Choice::tearIntoBytes }, skew);
-                Prog::pure(|k| starts(k) || beq(2 * k, size))
+                Prog::pure(λ k => starts(k) || beq(2 * k, size))
             }
         }
     }
 
     // The bytes that start a piece of a torn access.
-    fn grain(atomicity: Atomicity, isStore: Bool, skew, size: Nat) → Prog<Nat → Bool> {
-        let fine <- if Atomicity::isSingle(atomicity) { Prog::shows(Choice::tearInsideLine) } else { Prog::pure(true) };
+    fn grain(atomicity: Atomicity, isStore: Bool, skew, size: ℕ) → Prog<ℕ → Bool> {
+        let fine <- if atomicity.isSingle() { Prog::shows(Choice::tearInsideLine) } else { Prog::pure(true) };
         if fine { fineGrain(atomicity, skew, size) } else {
             let middle <- Prog::showsIf(Choice::storeTearsMidLine, isStore);
-            Prog::pure(|k| beq((skew + k) % (if middle { Address::lineBytes / 2 } else { Address::lineBytes }), 0))
+            Prog::pure(λ k => beq((skew + k) % (if middle { Address::lineBytes / 2 } else { Address::lineBytes }), 0))
         }
     }
 
     // The order of the pieces of a torn access.
-    fn arrange<α>(atomicity: Atomicity, isStore: Bool, ps: List<α>) → Prog<List<α>> { if Atomicity::isSingle(atomicity) { Prog::shuffle(if isStore { Choice::storesReorder } else { Choice::loadsReorder }, ps) } else { Prog::permute(ps) } }
+    fn arrange<α>(atomicity: Atomicity, isStore: Bool, ps: List<α>) → Prog<List<α>> { if atomicity.isSingle() { Prog::shuffle(if isStore { Choice::storesReorder } else { Choice::loadsReorder }, ps) } else { Prog::permute(ps) } }
 
     // Put `x`, numbered `k`, in a group of its own or in the first of the groups after it.
-    fn join<α>(alone: Bool, k: Nat, x: α, u: List<Pair<Nat, List<α>>>) → List<Pair<Nat, List<α>>> {
+    fn join<α>(alone: Bool, k: ℕ, x: α, u: List<ℕ × List<α>>) → List<ℕ × List<α>> {
         match u {
-            Nil => [(k, [x])],
-            Cons(next, rest) => if alone { Cons((k, [x]), Cons(next, rest)) } else { Cons((k, Cons(x, next.snd)), rest) }
+            [] => [(k, [x])],
+            [next, ..rest] => if alone { [(k, [x]), next, ..rest] } else { [(k, [x, ..next.snd]), ..rest] }
         }
     }
 
     // Elements numbered from `k`, in groups that end before each number that `starts` one. Each
     // group comes with the number of its first element.
-    fn groups<α>(starts: Nat → Bool, k: Nat, z: List<α>) → List<Pair<Nat, List<α>>> {
+    fn groups<α>(starts: ℕ → Bool, k: ℕ, z: List<α>) → List<ℕ × List<α>> {
         match z {
-            Nil => Nil,
-            Cons(x, rest) => join(starts(k + 1), k, x, groups(starts, k + 1, rest))
+            [] => [],
+            [x, ..rest] => join(starts(k + 1), k, x, groups(starts, k + 1, rest))
         }
     }
 
-    fn cut(starts: Nat → Bool, p: Piece) → List<Piece> { List::map(|g| Piece(offset = g.fst, loc = g.snd), groups(|k| starts(k - p.offset), p.offset, p.loc)) }
+    fn cut(starts: ℕ → Bool, p: Piece) → List<Piece> { List::map(λ g => Piece(offset = g.fst, loc = g.snd), groups(λ k => starts(k - p.offset), p.offset, p.loc)) }
 
     fn split(cpu: CpuModel, atomicity: Atomicity, isStore: Bool, p: Piece) → Prog<List<Piece>> {
-        let start = List::headD(p.loc, 0);
-        if (<- tears(cpu, atomicity, start, List::length(p.loc))) { arrange(atomicity, isStore, cut((<- grain(atomicity, isStore, lineOffset(start), List::length(p.loc))), p)) } else { Prog::pure([p]) }
+        let start := p.loc.headD(0);
+        if (<- tears(cpu, atomicity, start, p.loc.length())) { arrange(atomicity, isStore, cut((<- grain(atomicity, isStore, lineOffset(start), p.loc.length())), p)) } else { Prog::pure([p]) }
     }
 
     // The pieces of several accesses, mixed under `d`.
-    fn unordered(cpu: CpuModel, atomicity: Atomicity, isStore: Bool, d: Choice, ps: List<Piece>) → Prog<List<Piece>> { Prog::shuffle(d, List::flatten((<- Prog::mapM(split(cpu, atomicity, isStore), ps)))) }
+    fn unordered(cpu: CpuModel, atomicity: Atomicity, isStore: Bool, d: Choice, ps: List<Piece>) → Prog<List<Piece>> { Prog::shuffle(d, (<- Prog::mapM(split(cpu, atomicity, isStore), ps)).flatten()) }
 
-    fn loadPiece(n: Nat, p: Piece) → Prog<Bits(n)> { Prog::pure(Bits::zext(n, (<- Prog::request(Req::load(p.loc)))) << (8 * p.offset)) }
+    fn loadPiece(n: ℕ, p: Piece) → Prog<Bits(n)> { Prog::pure(Bits::zext(n, (<- Prog::request(Req::load(p.loc)))) << (8 * p.offset)) }
 
-    fn loadPieces(n: Nat, ps: List<Piece>) → Prog<Bits(n)> { Prog::pure(List::foldl(|a, b| a | b, bv(0, n), (<- Prog::mapM(loadPiece(n), ps)))) }
+    fn loadPieces(n: ℕ, ps: List<Piece>) → Prog<Bits(n)> { Prog::pure(List::foldl(λ a b => a | b, bv(0, n), (<- Prog::mapM(loadPiece(n), ps)))) }
 
-    fn storePiece({ n: Nat }, kind: StoreKind, v: Bits(n), p: Piece) → Prog<Unit> { Prog::request(Req::store(kind, Loc::place(p.loc, v >>(8 * p.offset)))) }
+    fn storePiece({ n: ℕ }, kind: StoreKind, v: Bits(n), p: Piece) → Prog<Unit> { Prog::request(Req::store(kind, p.loc.place(v >>(8 * p.offset)))) }
 
     // The pieces of a store, once or twice. `n` is the width of the value given, even if fewer bytes
     // are written.
-    fn mayRepeat<α>(n: Nat, ps: List<α>) → Prog<List<α>> {
-        let twice <- Prog::showsIf(Choice::wideStoresRepeat, blt(64, n) && blt(1, List::length(ps)));
-        Prog::pure(if twice { append(ps, ps) } else { ps })
+    fn mayRepeat<α>(n: ℕ, ps: List<α>) → Prog<List<α>> {
+        let twice <- Prog::showsIf(Choice::wideStoresRepeat, blt(64, n) && blt(1, ps.length()));
+        Prog::pure(if twice { ps ++ ps } else { ps })
     }
 
-    fn storePieces({ n: Nat }, kind: StoreKind, v: Bits(n), ps: List<Piece>) → Prog<Unit> { Prog::forM(storePiece(kind, v), (<- mayRepeat(n, ps))) }
+    fn storePieces({ n: ℕ }, kind: StoreKind, v: Bits(n), ps: List<Piece>) → Prog<Unit> { Prog::forM(storePiece(kind, v), (<- mayRepeat(n, ps))) }
 
-    fn load(cpu: CpuModel, atomicity: Atomicity, n: Nat, loc: Loc) → Prog<Bits(n)> { loadPieces(n, (<- split(cpu, atomicity, false, Piece(offset = 0, loc = loc)))) }
+    fn load(cpu: CpuModel, atomicity: Atomicity, n: ℕ, loc: Loc) → Prog<Bits(n)> { loadPieces(n, (<- split(cpu, atomicity, false, Piece(offset = 0, loc = loc)))) }
 
-    fn store({ n: Nat }, cpu: CpuModel, atomicity: Atomicity, kind: StoreKind, loc: Loc, v: Bits(n)) → Prog<Unit> { storePieces(kind, v, (<- split(cpu, atomicity, true, Piece(offset = 0, loc = loc)))) }
+    fn store({ n: ℕ }, cpu: CpuModel, atomicity: Atomicity, kind: StoreKind, loc: Loc, v: Bits(n)) → Prog<Unit> { storePieces(kind, v, (<- split(cpu, atomicity, true, Piece(offset = 0, loc = loc)))) }
 
     // Never torn. Returns the old value.
-    fn rmw({ n: Nat }, who: RmwKind, loc: Loc, f: Bits(n) → Bits(n)) → Prog<Bits(n)> { Prog::pure(Bits::zext(n, (<- Prog::request(Req::rmw(who, loc, |old| Bits::zext(_, f(Bits::zext(n, old)))))))) }
+    fn rmw({ n: ℕ }, who: RmwKind, loc: Loc, f: Bits(n) → Bits(n)) → Prog<Bits(n)> { Prog::pure(Bits::zext(n, (<- Prog::request(Req::rmw(who, loc, λ old => Bits::zext(_, f(Bits::zext(n, old)))))))) }
 
-    fn locateGroup(acc: Access, la: Bits(64), g: Pair<Nat, List<Nat>>) → Prog<Piece> { Prog::pure(Piece(offset = g.fst, loc = (<- locate(la + Bits::ofNat(64, g.fst), List::length(g.snd), acc)))) }
+    fn locateGroup(acc: Access, la: Bits(64), g: ℕ × List<ℕ>) → Prog<Piece> { Prog::pure(Piece(offset = g.fst, loc = (<- locate(la + Bits::ofNat(64, g.fst), g.snd.length(), acc)))) }
 
     // The pieces of an access. All bytes are translated before any is accessed. Under `d` a torn access
     // wider than 8 bytes may translate each just before its piece, again or, under `laterFaultFirst`,
     // for the first time.
-    fn linearPieces(cpu: CpuModel, atomicity: Atomicity, isStore: Bool, d: Choice, acc: Access, la: Bits(64), size: Nat) → Prog<List<Prog<Piece>>> {
-        let whole: Prog<Piece> = { Prog::pure(Piece(offset = 0, loc = (<- locate(la, size, acc)))) };
-        if (<- tears(cpu, atomicity, Bits::toNat(la), size)) {
+    fn linearPieces(cpu: CpuModel, atomicity: Atomicity, isStore: Bool, d: Choice, acc: Access, la: Bits(64), size: ℕ) → Prog<List<Prog<Piece>>> {
+        let whole: Prog<Piece> := { Prog::pure(Piece(offset = 0, loc = (<- locate(la, size, acc)))) };
+        if (<- tears(cpu, atomicity, la.toNat(), size)) {
             let late <- Prog::showsIf(d, blt(8, size));
-            let each <- grain(atomicity, isStore, lineOffset(Bits::toNat(la)), size);
+            let each <- grain(atomicity, isStore, lineOffset(la.toNat()), size);
             if late {
-                let _ <- if (<- Prog::shows(Choice::laterFaultFirst)) { Prog::pure(Nil) } else { locate(la, size, acc) };
+                let _ <- if (<- Prog::shows(Choice::laterFaultFirst)) { Prog::pure([]) } else { locate(la, size, acc) };
                 arrange(atomicity, isStore, List::map(locateGroup(acc, la), groups(each, 0, List::range(size))))
             } else { arrange(atomicity, isStore, List::map(Prog::ret, cut(each, (<- whole)))) }
         } else { Prog::pure([whole]) }
     }
 
-    fn loadLinear(cpu: CpuModel, atomicity: Atomicity, acc: Access, la: Bits(64), n: Nat) → Prog<Bits(n)> {
+    fn loadLinear(cpu: CpuModel, atomicity: Atomicity, acc: Access, la: Bits(64), n: ℕ) → Prog<Bits(n)> {
         let ps <- linearPieces(cpu, atomicity, false, Choice::tornLoadTranslatesLate, acc, la, n / 8);
-        Prog::pure(List::foldl(|a, b| a | b, bv(0, n), (<- Prog::mapM(|p| { loadPiece(n, (<- p)) }, ps))))
+        Prog::pure(List::foldl(λ a b => a | b, bv(0, n), (<- Prog::mapM(λ p => { loadPiece(n, (<- p)) }, ps))))
     }
 
-    fn storeLinear({ n: Nat }, cpu: CpuModel, atomicity: Atomicity, kind: StoreKind, acc: Access, la: Bits(64), v: Bits(n)) → Prog<Unit> {
-        let late = if Atomicity::isMove(atomicity) { Choice::tornMoveTranslatesLate } else { Choice::partialStoreOnFault };
+    fn storeLinear({ n: ℕ }, cpu: CpuModel, atomicity: Atomicity, kind: StoreKind, acc: Access, la: Bits(64), v: Bits(n)) → Prog<Unit> {
+        let late := if atomicity.isMove() { Choice::tornMoveTranslatesLate } else { Choice::partialStoreOnFault };
         let ps <- linearPieces(cpu, atomicity, true, late, acc, la, n / 8);
-        Prog::forM(|p| { storePiece(kind, v, (<- p)) }, (<- mayRepeat(n, ps)))
+        Prog::forM(λ p => { storePiece(kind, v, (<- p)) }, (<- mayRepeat(n, ps)))
     }
 
-    fn sourcePieces({ n: Nat }, cpu: CpuModel, atomicity: Atomicity, z: MoveSource(n)) → Prog<List<Piece>> {
+    fn sourcePieces({ n: ℕ }, cpu: CpuModel, atomicity: Atomicity, z: MoveSource(n)) → Prog<List<Piece>> {
         match z {
-            value(_) => Prog::pure(Nil),
+            value(_) => Prog::pure([]),
             memory(loc) => split(cpu, atomicity, false, Piece(offset = 0, loc = loc))
         }
     }
 
-    fn known({ n: Nat }, x: MoveSource(n)) → Bits(n) {
+    fn known({ n: ℕ }, x: MoveSource(n)) → Bits(n) {
         match x {
             value(v) => v,
             memory(_) => bv(0, n)
         }
     }
 
-    fn parts({ n: Nat }, cpu: CpuModel, atomicity: Atomicity, m: DataMove(n), number: Nat) → Prog<List<MovePart>> {
+    fn parts({ n: ℕ }, cpu: CpuModel, atomicity: Atomicity, m: DataMove(n), number: ℕ) → Prog<List<MovePart>> {
         let loads <- sourcePieces(cpu, atomicity, m.src);
         let stores <- split(cpu, atomicity, true, Piece(offset = 0, loc = m.dst));
-        Prog::pure(append(List::map(|x| MovePart(move = number, isStore = false, piece = x), loads), List::map(|x| MovePart(move = number, isStore = true, piece = x), stores)))
+        Prog::pure(List::map(λ x => MovePart(move = number, isStore = false, piece = x), loads) ++ List::map(λ x => MovePart(move = number, isStore = true, piece = x), stores))
     }
 
     fn passes(order: MoveOrder, later, earlier: MovePart) → Bool {
-        let conflict = (later.isStore || earlier.isStore) && Address::overlap(later.piece.loc, earlier.piece.loc);
+        let conflict := (later.isStore || earlier.isStore) && Address::overlap(later.piece.loc, earlier.piece.loc);
         {
-            let free = if later.isStore { beq(order, MoveOrder::free) } else { bne(order, MoveOrder::inOrder) };
+            let free := if later.isStore { beq(order, MoveOrder::free) } else { bne(order, MoveOrder::inOrder) };
             bne(later.move, earlier.move) && free && (! conflict)
         }
     }
 
     // The accesses of the moves in some order. Conflicting accesses keep their order.
-    fn schedule({ n: Nat }, cpu: CpuModel, atomicity: Atomicity, order: MoveOrder, ms: List<DataMove(n)>) → Prog<List<MovePart>> { Prog::reorder(passes(order), List::flatten((<- Prog::mapM(|x| parts(cpu, atomicity, x.fst, x.snd), List::zipIdx(ms))))) }
+    fn schedule({ n: ℕ }, cpu: CpuModel, atomicity: Atomicity, order: MoveOrder, ms: List<DataMove(n)>) → Prog<List<MovePart>> { Prog::reorder(passes(order), (<- Prog::mapM(λ x => parts(cpu, atomicity, x.fst, x.snd), ms.zipIdx())).flatten()) }
 
     // `values` holds what each move has loaded so far.
-    fn perform({ n: Nat }, kind: StoreKind, values: List<Bits(n)>, z: List<MovePart>) → Prog<Unit> {
+    fn perform({ n: ℕ }, kind: StoreKind, values: List<Bits(n)>, z: List<MovePart>) → Prog<Unit> {
         match z {
-            Nil => Prog::pure(()),
-            Cons(part, rest) => match part.isStore {
+            [] => Prog::pure(()),
+            [part, ..rest] => match part.isStore {
                 true => {
-                    <- storePiece(kind, List::getD(values, part.move, bv(0, n)), part.piece);
+                    <- storePiece(kind, values.getD(part.move, bv(0, n)), part.piece);
                     perform(kind, values, rest)
                 },
                 false => {
                     let v <- loadPiece(n, part.piece);
-                    perform(kind, List::set(values, part.move, List::getD(values, part.move, bv(0, n)) | v), rest)
+                    perform(kind, values.set(part.move, values.getD(part.move, bv(0, n)) | v), rest)
                 }
             }
         }
     }
 
-    fn transfer({ n: Nat }, cpu: CpuModel, atomicity: Atomicity, kind: StoreKind, order: MoveOrder, ms: List<DataMove(n)>) → Prog<Unit> { perform(kind, List::map(|m| known(m.src), ms), (<- schedule(cpu, atomicity, order, ms))) }
+    fn transfer({ n: ℕ }, cpu: CpuModel, atomicity: Atomicity, kind: StoreKind, order: MoveOrder, ms: List<DataMove(n)>) → Prog<Unit> { perform(kind, List::map(λ m => known(m.src), ms), (<- schedule(cpu, atomicity, order, ms))) }
 }

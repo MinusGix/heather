@@ -14,7 +14,7 @@ import self::rows;
 import self::steps;
 
 // The home of a key, counted from 1.
-fn home_of(homes, k: u64) → u64 { u64::mix(k) % homes + 1 }
+fn home_of(homes, k: u64) → u64 { k.mix() % homes + 1 }
 
 // Is the entry with the first word `there` and the key `key` before `k`, which has home `h`?
 fn is_before(there, key, h, k: u64) → Bool { there != 0 && (there < h || there == h && key < k) }
@@ -123,7 +123,7 @@ theorem same_home({ there, h: u64 }, some: ¬(there = 0), home: ¬(h = 0), less:
 
 theorem later_home({ there, h: u64 }, some: ¬(there = 0), not: ¬(there < h)): ¬(there.toNat() - 1 < h.toNat() - 1) { by omega }
 
-theorem before_says(there, key, h, k: u64, some: ¬(there = 0), home: ¬(h = 0)): (is_before(there, key, h, k) = true ∧ Earlier(there, key, h, k)) ∨ (is_before(there, key, h, k) = false ∧ ¬Earlier(there, key, h, k)) {
+theorem before_says(there, key, h, k: u64, some: ¬(there = 0), home: ¬(h = 0)): (is_before(there, key, h, k) ∧ Earlier(there, key, h, k)) ∨ (is_before(there, key, h, k) = false ∧ ¬Earlier(there, key, h, k)) {
     if here: there != 0 {
         if less: there < h { Inl(⟨Refl(), Inl(earlier_home(some, less))⟩) } else {
             if same: there == h {
@@ -159,9 +159,9 @@ theorem one_back(h: u64, some: ¬(h = 0)): (h - 1).toNat() = h.toNat() - 1 { by 
 
 theorem one_on({ i, n: u64 }, low: i < n): (i + 1).toNat() = i.toNat() + 1 { by omega }
 
-theorem still_going({ i, next, to_go, rest, all: Nat }, step: next = i + 1, goes: to_go = Succ(rest), same: i + to_go = all): next + rest = all { by omega }
+theorem still_going({ i, next, to_go, rest, all: ℕ }, step: next = i + 1, goes: to_go = Succ(rest), same: i + to_go = all): next + rest = all { by omega }
 
-theorem at_the_end({ i, to_go, all: Nat }, none: to_go = 0, same: i + to_go = all): i = all { by omega }
+theorem at_the_end({ i, to_go, all: ℕ }, none: to_go = 0, same: i + to_go = all): i = all { by omega }
 
 theorem remainder_next(x, y: u64, some: 0 < y.toNat()): (x % y + 1).toNat() = x.toNat() % y.toNat() + 1 {
     have same: x.toNat() % y.toNat() = (x % y).toNat() := (BitVec::div_values(x, y, some)).right;
@@ -169,21 +169,21 @@ theorem remainder_next(x, y: u64, some: 0 < y.toNat()): (x % y + 1).toNat() = x.
     by omega
 }
 
-theorem home_of_is(homes, k: u64, some: 0 < homes.toNat()): (home_of(homes, k)).toNat() = u64::mix(k).toNat() % homes.toNat() + 1 { remainder_next(u64::mix(k), homes, some) }
+theorem home_of_is(homes, k: u64, some: 0 < homes.toNat()): (home_of(homes, k)).toNat() = k.mix().toNat() % homes.toNat() + 1 { remainder_next(k.mix(), homes, some) }
 
-theorem not_zero({ h: u64 }, { x: Nat }, is: h.toNat() = x + 1): ¬(h = 0) { λ no => by omega }
+theorem not_zero({ h: u64 }, { x: ℕ }, is: h.toNat() = x + 1): ¬(h = 0) { λ no => by omega }
 
 theorem home_of_some(homes, k: u64, some: 0 < homes.toNat()): ¬(home_of(homes, k) = 0) { not_zero(home_of_is(homes, k, some)) }
 
 theorem not_below({ i, n: u64 }, past: ¬(i < n)): n.toNat() <= i.toNat() { by omega }
 
-theorem not_inside({ i, n: Nat }, past: n <= i): ¬(i < n) { by omega }
+theorem not_inside({ i, n: ℕ }, past: n <= i): ¬(i < n) { by omega }
 
 theorem below_or_not(i, n: u64): i < n ∨ ¬(i < n) { if h: i < n { Inl(h) } else { Inr(h) } }
 
 // # What the changes do to the slots
 namespace Rows({ n: u64 }) {
-    theorem write_there(r: Rows(n), i, w, h, k, v: u64, low: i < n): (Rows::write(r, i, Some(w), h, k, v)).slots() = replace(r.slots(), i.toNat(), entry(h, k, v)) { Condition::if_rule(λ(after: Rows(n)) => after.slots() = replace(r.slots(), i.toNat(), entry(h, k, v)), λ low => r.slots_put(i, h, k, v, low), λ no => false_elim(no(low))) }
+    theorem write_there(r: Rows(n), i, w, h, k, v: u64, low: i < n): (Rows::write(r, i, Some(w), h, k, v)).slots() = r.slots().replace(i.toNat(), entry(h, k, v)) { Condition::if_rule(λ(after: Rows(n)) => after.slots() = r.slots().replace(i.toNat(), entry(h, k, v)), λ low => r.slots_put(i, h, k, v, low), λ no => false_elim(no(low))) }
 
     theorem write_past(r: Rows(n), i, w, h, k, v: u64, past: ¬(i < n)): Rows::write(r, i, Some(w), h, k, v) = r { if low: i < n { false_elim(past(low)) } else { Refl() } }
 

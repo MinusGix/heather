@@ -26,8 +26,8 @@ register omega List::cost_cons;
 // Takes the edges in this order, and leaves out each one whose ends are connected already.
 fn List::take_new<V: Compare>(es, f: List<Link<V>>) → List<Link<V>> {
     match es generalizing (f) {
-        Nil => f,
-        Cons(e, _) with (rest) => if f.label(e.a) = f.label(e.b) { rest(f) } else { rest([e, ..f]) },
+        [] => f,
+        [e, .._] with (rest) => if f.label(e.a) = f.label(e.b) { rest(f) } else { rest([e, ..f]) },
     }
 }
 
@@ -39,15 +39,15 @@ fn List::ByCost<V>(es: List<Link<V>>) → Sort { Pairwise(es, Link::Cheaper) }
 namespace Link<V: Compare> {
     theorem take_free(es: List<Link<V>>): ∀ f: List<Link<V>>, f.Free() → es.take_new(f).Free() {
         match es {
-            Nil => λ _ free => free,
-            Cons(e, t) with (ih) => λ f free => if old: f.label(e.a) = f.label(e.b) { ih(f, free) } else { ih([e, ..f], ⟨old, free⟩) },
+            [] => λ _ free => free,
+            [e, ..t] with (ih) => λ f free => if old: f.label(e.a) = f.label(e.b) { ih(f, free) } else { ih([e, ..f], ⟨old, free⟩) },
         }
     }
 
     theorem take_mem(es: List<Link<V>>): ∀ f: List<Link<V>>, ∀ d ∈ es.take_new(f), d ∈ es ∨ d ∈ f {
         match es {
-            Nil => λ _ _ m => Inr(m),
-            Cons(e, t) with (ih) => λ f d => if old: f.label(e.a) = f.label(e.b) {
+            [] => λ _ _ m => Inr(m),
+            [e, ..t] with (ih) => λ f d => if old: f.label(e.a) = f.label(e.b) {
                 λ m => match ih(f, d, m) {
                     Inl(m) => Inl(Inr(m)),
                     Inr(m) => Inr(m),
@@ -64,15 +64,15 @@ namespace Link<V: Compare> {
 
     theorem take_keeps(es: List<Link<V>>): ∀ f: List<Link<V>>, Keeps(f, es.take_new(f)) {
         match es {
-            Nil => λ _ _ _ h => h,
-            Cons(e, t) with (ih) => λ f => if old: f.label(e.a) = f.label(e.b) { ih(f) } else { λ x y h => ih([e, ..f], x, y, keeps_more(e, f)(x, y, h)) },
+            [] => λ _ _ _ h => h,
+            [e, ..t] with (ih) => λ f => if old: f.label(e.a) = f.label(e.b) { ih(f) } else { λ x y h => ih([e, ..f], x, y, keeps_more(e, f)(x, y, h)) },
         }
     }
 
     theorem take_covers(es: List<Link<V>>): ∀ f: List<Link<V>>, Covers(es.take_new(f), es) {
         match es {
-            Nil => λ _ _ none => match none {},
-            Cons(e, t) with (ih) => λ f d m => match m {
+            [] => λ _ _ none => match none {},
+            [e, ..t] with (ih) => λ f d m => match m {
                 Inl(same) => {
                     rw(same);
                     if old: f.label(e.a) = f.label(e.b) { take_keeps(t, f)(_, _, old) } else { take_keeps(t, [e, ..f])(_, _, joins_self(e, f)) }
@@ -109,8 +109,8 @@ namespace Link<V: Compare> {
 
     theorem swap(e: Link<V>, f, r: List<Link<V>>, new: ¬(f.label(e.a) = f.label(e.b))): (r ++ f).label(e.a) = (r ++ f).label(e.b) → Swap(e, r, f) {
         match r {
-            Nil => λ h => match new(h) {},
-            Cons(d, t) with (ih) => λ h => if old: (t ++ f).label(e.a) = (t ++ f).label(e.b) {
+            [] => λ h => match new(h) {},
+            [d, ..t] with (ih) => λ h => if old: (t ++ f).label(e.a) = (t ++ f).label(e.b) {
                 let s := ih(old);
                 Swap {
                     out: s.out,
@@ -149,8 +149,8 @@ namespace Link<V: Compare> {
         (∀ d ∈ r, f.label(d.a) = f.label(d.b) ∨ d ∈ es) → Covers(r ++ f, es) → es.take_new(f).cost() <= f.cost() + r.cost()
     {
         match es {
-            Nil => λ _ f r _ _ => by omega,
-            Cons(e, t) with (ih) => λ order f r inside covers => if old: f.label(e.a) = f.label(e.b) {
+            [] => λ _ f r _ _ => by omega,
+            [e, ..t] with (ih) => λ order f r inside covers => if old: f.label(e.a) = f.label(e.b) {
                 ih(order.snd, f, r, λ d m => match inside(d, m) {
                     Inl(joined) => Inl(joined),
                     Inr(Inl(same)) => Inl({
@@ -186,7 +186,7 @@ namespace Link<V: Compare> {
 
 namespace Graph<V: Compare> {
     // The edges from a smaller node to a larger one, or to itself. An edge that goes both ways is there once.
-    fn one_way(g: Graph<V>) → FinSet<Pair<V, V>> { g.edges.filter(λ p => V.is_le(p.fst, p.snd)) }
+    fn one_way(g: Graph<V>) → FinSet<V × V> { g.edges.filter(λ p => V.is_le(p.fst, p.snd)) }
 
     theorem has_one_way(g: Graph<V>, a, b: V): (a, b) ∈ g.one_way() ↔ g.edge(a, b) ∧ a <= b {
         rw(FinSet::has_filter(g.edges, λ p => V.is_le(p.fst, p.snd), (a, b)));
@@ -207,15 +207,15 @@ struct Weighted::Symmetric<V: Compare>(g: Weighted<V>) {
 }
 
 // The ends of an edge, the smaller one first.
-fn Link::upward<V: Compare>(e: Link<V>) → Pair<V, V> { if e.a <= e.b { (e.a, e.b) } else { (e.b, e.a) } }
+fn Link::upward<V: Compare>(e: Link<V>) → V × V { if e.a <= e.b { (e.a, e.b) } else { (e.b, e.a) } }
 
 namespace Weighted<V: Compare> {
-    fn link(g: Weighted<V>, p: Pair<V, V>) → Link<V> { Link { cost: g.weight(p.fst, p.snd), a: p.fst, b: p.snd } }
+    fn link(g: Weighted<V>, p: V × V) → Link<V> { Link { cost: g.weight(p.fst, p.snd), a: p.fst, b: p.snd } }
 
     // The edges, the cheapest first.
-    fn links(g: Weighted<V>) → List<Link<V>> { merge_sort(λ e => e.cost, map(g.graph.edges.elems, g.link)) }
+    fn links(g: Weighted<V>) → List<Link<V>> { merge_sort(λ e => e.cost, g.graph.edges.elems.map(g.link)) }
 
-    fn chosen(g: Weighted<V>) → List<Link<V>> { g.links().take_new(Nil) }
+    fn chosen(g: Weighted<V>) → List<Link<V>> { g.links().take_new([]) }
 
     // Kruskal's algorithm.
     fn spanning_forest(g: Weighted<V>) → Graph<V> { g.chosen().graph(g.graph.nodes) }
@@ -223,25 +223,25 @@ namespace Weighted<V: Compare> {
     // What the edges of `h` cost in `g`. An edge that goes both ways counts once.
     fn total(g: Weighted<V>, h: Graph<V>) → ℕ { ∑ p ∈ h.one_way(), g.weight(p.fst, p.snd) }
 
-    theorem perm_links(g: Weighted<V>): Perm(Link<V>, map(g.graph.edges.elems, g.link), g.links()) { perm_merge_sort(_, _) }
+    theorem perm_links(g: Weighted<V>): Perm(Link<V>, g.graph.edges.elems.map(g.link), g.links()) { perm_merge_sort(_, _) }
 
     theorem links_by_cost(g: Weighted<V>): g.links().ByCost() { sorted_merge_sort(λ e => e.cost, _) }
 
     theorem mem_links(g: Weighted<V>, e: Link<V>): e ∈ g.links() ↔ g.graph.edge(e.a, e.b) ∧ e.cost = g.weight(e.a, e.b) {
         let edges := g.graph.edges.elems;
         ⟨λ m => {
-            let ⟨p, there, is_e⟩ := mem_map_inv(edges, g.link, e, perm_mem(e, _, _, perm_sym(_, _, g.perm_links()), m));
+            let ⟨p, there, is_e⟩ := mem_map_inv(edges, g.link, e, perm_mem(e, _, _, perm_sym(_, _, g.perm_links), m));
             rw(-is_e);
             ⟨List::has_iff_mem(edges, p).mpr(there), Refl()⟩
         }, λ h => {
             have is_e: g.link((e.a, e.b)) = e := by ground(link, h.right);
             rw(-is_e);
-            perm_mem(_, _, _, g.perm_links(), mem_map((e.a, e.b), edges, g.link, List::has_iff_mem(edges, _).mp(h.left)))
+            perm_mem(_, _, _, g.perm_links, mem_map((e.a, e.b), edges, g.link, List::has_iff_mem(edges, _).mp(h.left)))
         }⟩
     }
 
     theorem mem_chosen(g: Weighted<V>, { e: Link<V> }, m: e ∈ g.chosen()): g.graph.edge(e.a, e.b) ∧ e.cost = g.weight(e.a, e.b) {
-        match Link::take_mem(g.links(), Nil, e, m) {
+        match Link::take_mem(g.links(), [], e, m) {
             Inl(m) => g.mem_links(e).mp(m),
             Inr(none) => match none {},
         }
@@ -251,15 +251,15 @@ namespace Weighted<V: Compare> {
 
     // The chosen edges connect the ends of every edge.
     theorem chosen_joins(g: Weighted<V>, { a, b: V }, h: g.graph.edge(a, b)): g.chosen().label(a) = g.chosen().label(b) {
-        Link::take_covers(g.links(), Nil, Link { cost: g.weight(a, b), a: a, b: b }, g.mem_links(_).mpr(⟨h, Refl()⟩))
+        Link::take_covers(g.links(), [], Link { cost: g.weight(a, b), a: a, b: b }, g.mem_links(_).mpr(⟨h, Refl()⟩))
     }
 
     theorem spanning_forest_spans(g: Weighted<V>, both: Symmetric(g)): Spanning(g.spanning_forest(), g.graph) {
-        let reaches := Link::reaches_graph(g.chosen_within());
+        let reaches := Link::reaches_graph(g.chosen_within);
         Spanning {
             nodes: Refl(),
             edges: λ a b h => {
-                let ⟨e, m, ends⟩ := Link::edge_graph(g.chosen_within(), a, b).mp(h);
+                let ⟨e, m, ends⟩ := Link::edge_graph(g.chosen_within, a, b).mp(h);
                 by ground(g.mem_chosen(m).left, ends, Undirected::turn(both.graph, a, b))
             },
             connects: λ a b => ⟨λ way => reaches(a, b).mpr(Reaches::keeps(λ z => g.chosen().label(a) = g.chosen().label(z), λ x y same step => same.trans(g.chosen_joins(step)), Refl(), way)), λ way => {
@@ -271,18 +271,18 @@ namespace Weighted<V: Compare> {
         }
     }
 
-    theorem spanning_forest_no_circles(g: Weighted<V>): Forest(g.spanning_forest()) { Link::forest_graph(g.chosen_within(), Link::take_free(g.links(), Nil, Triv)) }
+    theorem spanning_forest_no_circles(g: Weighted<V>): Forest(g.spanning_forest()) { Link::forest_graph(g.chosen_within, Link::take_free(g.links(), [], Triv)) }
 
     theorem total_forest(g: Weighted<V>, both: Symmetric(g)): g.total(g.spanning_forest()) <= g.chosen().cost() {
-        let cost: Pair<V, V> → ℕ := λ p => g.weight(p.fst, p.snd);
+        let cost: V × V → ℕ := λ p => g.weight(p.fst, p.snd);
         have each: (∀ e ∈ g.chosen(), cost(e.upward()) = e.cost) := λ e m => {
             let ⟨_, price⟩ := g.mem_chosen(m);
             if up: e.a <= e.b { price.symm } else { both.weight(e.b, e.a).trans(price.symm) }
         };
-        have some: (∀ p: Pair<V, V>, p ∈ g.spanning_forest().one_way() → p ∈ map(g.chosen(), Link::upward)) := λ p m => {
+        have some: (∀ p: V × V, p ∈ g.spanning_forest().one_way() → p ∈ g.chosen().map(Link::upward)) := λ p m => {
             let ⟨x, y⟩ := p;
             let ⟨edge, low⟩ := g.spanning_forest().has_one_way(x, y).mp(m);
-            let ⟨e, there, ends⟩ := Link::edge_graph(g.chosen_within(), x, y).mp(edge);
+            let ⟨e, there, ends⟩ := Link::edge_graph(g.chosen_within, x, y).mp(edge);
             have is_p: e.upward() = (x, y) := match ends {
                 Inl(⟨from, to⟩) => {
                     rw(from, to);
@@ -299,18 +299,18 @@ namespace Weighted<V: Compare> {
             rw(-is_p);
             mem_map(e, g.chosen(), Link::upward, there)
         };
-        have less := FinSet::sum_le_list(map(g.chosen(), Link::upward), cost, _, some);
-        have same: map(g.chosen(), Link::upward).sum(cost) = g.chosen().cost() := List::sum_map(g.chosen(), Link::upward, cost).trans(List::sum_congr(g.chosen(), f := λ e => cost(e.upward()), g := λ e => e.cost)(each));
+        have less := FinSet::sum_le_list(g.chosen().map(Link::upward), cost, _, some);
+        have same: g.chosen().map(Link::upward).sum(cost) = g.chosen().cost() := List::sum_map(g.chosen(), Link::upward, cost).trans(List::sum_congr(g.chosen(), f := λ e => cost(e.upward()), g := λ e => e.cost)(each));
         rw(same) in less;
         less
     }
 
     // No undirected graph that connects as much costs less.
     theorem spanning_forest_least(g: Weighted<V>, both: Symmetric(g), { t: Graph<V> }, turn: Undirected(t), spans: Spanning(t, g.graph)): g.total(g.spanning_forest()) <= g.total(t) {
-        let cost: Pair<V, V> → ℕ := λ p => g.weight(p.fst, p.snd);
+        let cost: V × V → ℕ := λ p => g.weight(p.fst, p.snd);
         // The edges of `t`, each one once.
         let once := t.one_way();
-        let other := map(once.elems, g.link);
+        let other := once.elems.map(g.link);
         have mem_other: (∀ a, b: V, t.edge(a, b) → a <= b → g.link((a, b)) ∈ other) := λ a b h le =>
             mem_map((a, b), once.elems, g.link, List::has_iff_mem(_, _).mp(t.has_one_way(a, b).mpr(⟨h, le⟩)));
         have other_joins: (∀ a, b: V, t.edge(a, b) → other.label(a) = other.label(b)) := λ a b h => if le: a <= b { Link::label_mem(mem_other(a, b, h, le)) } else {
@@ -322,21 +322,21 @@ namespace Weighted<V: Compare> {
             let ⟨edge, _⟩ := t.has_one_way(p.fst, p.snd).mp(List::has_iff_mem(_, p).mpr(there));
             g.mem_links(_).mpr(⟨spans.edges(_, _, edge), Refl()⟩)
         };
-        have covers: Link::Covers(other ++ Nil, g.links()) := λ d m => {
+        have covers: Link::Covers(other ++ [], g.links()) := λ d m => {
             rw(append_nil(other));
             have way := spans.connects(d.a, d.b).mp(Reaches::edge(g.mem_links(d).mp(m).left));
             Reaches::keeps(λ z => other.label(d.a) = other.label(z), λ x y same step => same.trans(other_joins(x, y, step)), Refl(), way)
         };
-        have least := Link::take_least(g.links(), g.links_by_cost(), Nil, other, λ d m => Inr(inside(d, m)), covers);
+        have least := Link::take_least(g.links(), g.links_by_cost, [], other, λ d m => Inr(inside(d, m)), covers);
         have price: other.cost() = g.total(t) := List::sum_map(once.elems, g.link, λ e => e.cost);
-        have start: (Nil: List<Link<V>>).cost() = 0 := Refl();
+        have start: ([]: List<Link<V>>).cost() = 0 := Refl();
         have forest := g.total_forest(both);
-        have same: g.links().take_new(Nil).cost() = g.chosen().cost() := Refl();
+        have same: g.links().take_new([]).cost() = g.chosen().cost() := Refl();
         by omega
     }
 
     // One edge fewer than nodes for each part of the graph.
-    theorem spanning_forest_size(g: Weighted<V>, both: Symmetric(g)): len(g.chosen()) + g.graph.condensed().nodes.size() = g.graph.nodes.size() {
+    theorem spanning_forest_size(g: Weighted<V>, both: Symmetric(g)): g.chosen().len() + g.graph.condensed().nodes.size() = g.graph.nodes.size() {
         let s := g.graph.nodes;
         let label := g.chosen().label;
         let root := g.graph.root;
@@ -344,7 +344,7 @@ namespace Weighted<V: Compare> {
             have way := Link::to_label(both.graph, g.chosen(), λ e m => g.mem_chosen(m).left, x);
             ⟨way, Undirected::back(both.graph, way)⟩
         };
-        have joined: (∀ x, y: V, Connected(g.graph, x, y) → label(x) = label(y)) := λ x y way => Link::reaches_graph(g.chosen_within(), x, y).mp(g.spanning_forest_spans(both).connects(x, y).mp(way.left));
+        have joined: (∀ x, y: V, Connected(g.graph, x, y) → label(x) = label(y)) := λ x y way => Link::reaches_graph(g.chosen_within, x, y).mp(g.spanning_forest_spans(both).connects(x, y).mp(way.left));
         // Each part has one label and one root.
         have same: s.image(label).image(root) = s.image(root) := FinSet::image_image(s, label, root).trans(FinSet::image_congr(s, λ x _ => g.graph.root_eq(label(x), x).mpr(Connected::sym(to_label(x)))));
         have apart: FinSet::InjectiveOn(s.image(label), root) := λ a b in_a in_b h => {
@@ -357,7 +357,7 @@ namespace Weighted<V: Compare> {
         };
         have parts := FinSet::size_image(s.image(label), root, apart);
         rw(same) in parts;
-        have all := Link::count_parts(g.chosen(), s, Link::take_free(g.links(), Nil, Triv), g.chosen_within());
+        have all := Link::count_parts(g.chosen(), s, Link::take_free(g.links(), [], Triv), g.chosen_within);
         have nodes: g.graph.condensed().nodes = s.image(root) := Refl();
         rw(nodes);
         by omega

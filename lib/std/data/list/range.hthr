@@ -1,27 +1,27 @@
-// `range(n)` has the numbers below `n`, each one once.
+// `n.range()` has the numbers below `n`, each one once.
 import std::data::list::list;
 import std::num::facts;
 import std::finite::compare;
 
 namespace List {
-    theorem mem_range(n, p: ℕ): Mem(p, range(n)) ↔ p < n {
+    theorem mem_range(n, p: ℕ): Mem(p, n.range()) ↔ p < n {
         match n {
             0 => ⟨λ nowhere => match nowhere {}, λ h => match (by omega: Empty) {}⟩,
-            Succ(k) with (ih) => ⟨λ there => match mem_append(range(k), [0 + k], p, there) {
+            k + 1 with (ih) => ⟨λ there => match mem_append(k.range(), [0 + k], p, there) {
                 Inl(there) => {
                     have small := ih.mp(there);
                     by omega
                 },
                 Inr(Inl(last)) => by omega,
                 Inr(Inr(nowhere)) => match nowhere {},
-            }, λ small => if last: p = k { mem_append_r(p, range(k), _, Inl(by omega)) } else { mem_append_l(p, range(k), _, ih.mpr(by omega)) }⟩,
+            }, λ small => if last: p = k { mem_append_r(p, k.range(), _, Inl(by omega)) } else { mem_append_l(p, k.range(), _, ih.mpr(by omega)) }⟩,
         }
     }
 
-    theorem nodup_range(n: ℕ): NoDup(range(n)) {
+    theorem nodup_range(n: ℕ): NoDup(n.range()) {
         match n {
             0 => Triv,
-            Succ(k) with (ih) => nodup_append(range(k), [0 + k], λ p there last => match last {
+            k + 1 with (ih) => nodup_append(k.range(), [0 + k], λ p there last => match last {
                 Inl(last) => {
                     have small := (mem_range(k, p)).mp(there);
                     by omega

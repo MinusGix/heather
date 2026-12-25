@@ -23,22 +23,22 @@ namespace Policy {
     }
 
     // The `wish`, if the policy admits it, and otherwise its opposite.
-    fn pick(x: Policy, wish: Bool) → Bool { if admits(x, wish) { wish } else { ! wish } }
+    fn pick(x: Policy, wish: Bool) → Bool { if x.admits(wish) { wish } else { ! wish } }
 }
 
 // When a machine shows each choice. Rules that ask `allows` treat `always` as `may`.
 fn Profile → Sort { Choice → Policy }
 
 namespace Profile {
-    fn allows(p: Profile, d: Choice) → Bool { Policy::admits(p(d), true) }
+    fn allows(p: Profile, d: Choice) → Bool { p(d).admits(true) }
 
     // No `Choice` is shown, but as `AccessLog.trapFirst` says. Chips always show a few, so this is no
     // real processor.
-    fn strict → Profile { |_| Policy::never }
+    fn strict → Profile { λ _ => Policy::never }
 
     // Every `Choice` may show. Most `Quirk`s follow each processor's vendor, so this is not the union
     // of the two vendors' machines.
-    fn all → Profile { |_| Policy::may }
+    fn all → Profile { λ _ => Policy::may }
 
     // Assumes debug traps are exact, which neither vendor promises.
     fn withExactTraps(p: Profile, d: Choice) → Policy {
@@ -88,5 +88,5 @@ namespace Profile {
         }
     }
 
-    fn Le(p, q: Profile) → Sort { (d: Choice, shown: Bool) → Policy::admits(p(d), shown) == true → Policy::admits(q(d), shown) == true }
+    fn Le(p, q: Profile) → Sort { (d: Choice, shown: Bool) → p(d).admits(shown) → q(d).admits(shown) }
 }

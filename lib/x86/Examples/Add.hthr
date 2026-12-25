@@ -15,42 +15,43 @@ import x86::Std::BitVec;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
+import x86::Init::Basic::{ List::map };
 
 // `add rax, rcx`
 fn operation → Arithmetic { Arithmetic::alu(AluOp::add, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(_, Gpr::rax), RegMemImm::reg(Reg::low(_, Gpr::rcx)))), FlagEffect::set) }
 
-fn decoded(bytes: List<Nat>) → Option<Instr> { Encodable::decodeBytes(Portable::baseline(Mode::long64, Nil), List::map(|x| bv(x, 8), bytes)) }
+fn decoded(bytes: List<ℕ>) → Option<Instr> { Encodable::decodeBytes(Portable::baseline(Mode::long64, []), List::map(λ x => bv(x, 8), bytes)) }
 
-theorem decodes: decoded([0x48, 0x01, 0xC8]) == Some(Instr::arithmetic(operation)) { Refl() }
+theorem decodes: decoded([0x48, 0x01, 0xC8]) = Some(Instr::arithmetic(operation)) { Refl() }
 
 // The other encoding of the same instruction.
-theorem decodes_too: decoded([0x48, 0x03, 0xC1]) == Some(Instr::arithmetic(operation)) { Refl() }
+theorem decodes_too: decoded([0x48, 0x03, 0xC1]) = Some(Instr::arithmetic(operation)) { Refl() }
 
-theorem needs_operand_byte: decoded([0x48, 0x01]) == None { Refl() }
+theorem needs_operand_byte: decoded([0x48, 0x01]) = None { Refl() }
 
-theorem takes_no_more_bytes: decoded([0x48, 0x01, 0xC8, 0x90]) == None { Refl() }
+theorem takes_no_more_bytes: decoded([0x48, 0x01, 0xC8, 0x90]) = None { Refl() }
 
-fn after(c: CpuModel, r: Regs) → Prog<Pair<Unit, Regs>> { Arithmetic::run(operation, Env(cpu = c, start = r), r) }
+fn after(c: CpuModel, r: Regs) → Prog<Unit × Regs> { operation.run(Env(cpu = c, start = r), r) }
 
-fn rax(p: Prog<Pair<Unit, Regs>>) → Option<Bits(64)> {
+fn rax(p: Prog<Unit × Regs>) → Option<Bits(64)> {
     match p {
-        ret(x) => Some(Table::get(x.snd.gpr, Gpr::rax)),
+        ret(x) => Some(x.snd.gpr.get(Gpr::rax)),
         exit(_) => None,
         ask(_, _) => None
     }
 }
 
 // Reads and writes of all 64 bits go through a zero-extension to 64 bits.
-fn widened({ n: Nat }, x: Bits(n)) → Bits(n) { BitVec::setWidth(n, x) }
+fn widened({ n: ℕ }, x: Bits(n)) → Bits(n) { BitVec::setWidth(n, x) }
 
-theorem widened_self({ n: Nat }, x: Bits(n)): widened(x) == x { BitVec::ofNat_toNat(x) }
+theorem widened_self({ n: ℕ }, x: Bits(n)): widened(x) = x { BitVec::ofNat_toNat(x) }
 
-theorem widened_sum({ n: Nat }, a, b: Bits(n)): Some(widened(widened(a) + widened(b))) == Some(a + b) { by rw(widened_self(widened(a) + widened(b)), widened_self(a), widened_self(b)) }
+theorem widened_sum({ n: ℕ }, a, b: Bits(n)): Some(widened(widened(a) + widened(b))) = Some(a + b) { by rw(widened_self(widened(a) + widened(b)), widened_self(a), widened_self(b)) }
 
 // On any processor and from any registers, it leaves the sum in rax.
-theorem adds(c: CpuModel, r: Regs): rax(after(c, r)) == Some(Table::get(r.gpr, Gpr::rax) + Table::get(r.gpr, Gpr::rcx)) {
-    let a = Table::get(r.gpr, Gpr::rax);
-    let b = Table::get(r.gpr, Gpr::rcx);
-    let runs: rax(after(c, r)) == Some(widened(widened(a) + widened(b))) = Refl();
+theorem adds(c: CpuModel, r: Regs): rax(after(c, r)) = Some(r.gpr.get(Gpr::rax) + r.gpr.get(Gpr::rcx)) {
+    let a := r.gpr.get(Gpr::rax);
+    let b := r.gpr.get(Gpr::rcx);
+    let runs: rax(after(c, r)) = Some(widened(widened(a) + widened(b))) := Refl();
     runs.trans(widened_sum(a, b))
 }

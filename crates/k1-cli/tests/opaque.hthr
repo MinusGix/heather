@@ -24,7 +24,7 @@ fn both_named<R: Read, W: Write>(input: &mut R, out: &mut W) → Result<Unit, Er
 theorem the_same<R: Read, W: Write>: both<R, W> = both_named { Refl() }
 
 // Inside of a type, inside of another `impl`, and after a type with a name.
-fn how_many(xs: List<impl Order>) → ℕ { len(xs) }
+fn how_many(xs: List<impl Order>) → ℕ { xs.len() }
 
 fn can_open(disk: &mut impl Files<impl Read>, name: Text) → Bool {
     match disk.open(name) {

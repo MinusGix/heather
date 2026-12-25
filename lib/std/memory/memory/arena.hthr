@@ -25,7 +25,7 @@ struct Arena(all: u64) {
     words: List<u64>,
     // The first word that nobody has had yet.
     next: u64,
-    room: all.toNat() <= len(words),
+    room: all.toNat() <= words.len(),
     low: next <= all,
     // More than any machine has. So a size in words can be doubled.
     small: all.toNat() < pow(2, 63)
@@ -36,10 +36,10 @@ fn one_at_least(n: u64) → u64 { if n = 0 { 1 } else { n } }
 
 theorem still_low({ next, n, all: u64 }, low: next <= all, fits: n <= all - next): next + n <= all { by omega }
 
-theorem in_arena({ k, all: u64 }, { n: Nat }, low: k < all, room: all.toNat() <= n): k.toNat() < n { by omega }
+theorem in_arena({ k, all: u64 }, { n: ℕ }, low: k < all, room: all.toNat() <= n): k.toNat() < n { by omega }
 
 namespace Arena({ all: u64 }) {
-    fn new(words: List<u64>, room: all.toNat() <= len(words), small: all.toNat() < pow(2, 63)) → Arena(all) { Arena::mk(words, 0, room, by omega, small) }
+    fn new(words: List<u64>, room: all.toNat() <= words.len(), small: all.toNat() < pow(2, 63)) → Arena(all) { Arena::mk(words, 0, room, by omega, small) }
 
     // All of it is free again. Nobody may use a block from before.
     fn reset(self: &mut Arena(all)) {
@@ -62,12 +62,12 @@ namespace Arena({ all: u64 }) {
     fn set_word(self: &mut Arena(all), b, i, x: u64) {
         if low: b + i < all {
             let there := in_arena(low, self.room);
-            self := Arena::mk(put_at(self.words, (b + i).toNat(), x, there), self.next, eq_subst_l(λ(n: Nat) => all.toNat() <= n, length_replace(_, _, _), self.room), self.low, self.small);
+            self := Arena::mk(put_at(self.words, (b + i).toNat(), x, there), self.next, eq_subst_l(λ(n: ℕ) => all.toNat() <= n, length_replace(_, _, _), self.room), self.low, self.small);
         }
     }
 
     fn see<R>(h: Arena(all), b, n: u64, f: List<u64> → R) → R {
-        if inside(b, n, all) { f(List::part(h.words, b.toNat(), n.toNat())) } else { f(Nil) }
+        if inside(b, n, all) { f(h.words.part(b.toNat(), n.toNat())) } else { f([]) }
     }
 }
 
@@ -76,11 +76,11 @@ instance({ all: u64 }) Memory<Arena(all)> {
     give := λ h _ _ => h,
     word := Arena::word,
     set_word := Arena::set_word,
-    see := λ R h b n f => Arena::see(h, b, n, f)
+    see := λ R h b n f => h.see(b, n, f)
 }
 
 // # It keeps what it is given
-fn one_or(n: Nat) → Nat { if n = 0 { 1 } else { n } }
+fn one_or(n: ℕ) → ℕ { if n = 0 { 1 } else { n } }
 
 theorem one_at_least_is(n: u64): (one_at_least(n)).toNat() = one_or(n.toNat()) {
     rw(one_at_least, one_or);
@@ -95,16 +95,16 @@ theorem one_at_least_is(n: u64): (one_at_least(n)).toNat() = one_or(n.toNat()) {
     }
 }
 
-theorem one_or_more(n: Nat): n <= one_or(n) ∧ 1 <= one_or(n) {
+theorem one_or_more(n: ℕ): n <= one_or(n) ∧ 1 <= one_or(n) {
     rw(one_or);
     if none: n = 0 { ⟨by omega, by omega⟩ } else { ⟨by omega, by omega⟩ }
 }
 
 // How many words were taken in all.
-fn taken_in_all(log: List<Ask>) → Nat {
+fn taken_in_all(log: List<Ask>) → ℕ {
     match log {
-        Nil => 0,
-        Cons(a, _) with (before) => match a {
+        [] => 0,
+        [a, .._] with (before) => match a {
             Ask::took(n) => before + one_or(n),
             Ask::gave(_) => before
         }
@@ -112,9 +112,9 @@ fn taken_in_all(log: List<Ask>) → Nat {
 }
 
 // The blocks lie one behind the other, up to `next`.
-struct Rows(words: List<u64>, next: Nat, bs: Contents) {
-    held: ∀ b: Nat, ∀ ws: List<u64>, bs(b) = Some(ws) → b + one_or(len(ws)) <= next ∧ ws = List::part(words, b, len(ws)),
-    apart: ∀ b, c: Nat, ∀ ws, vs: List<u64>, bs(b) = Some(ws) → bs(c) = Some(vs) → b < c → b + len(ws) <= c
+struct Rows(words: List<u64>, next: ℕ, bs: Contents) {
+    held: ∀ b: ℕ, ∀ ws: List<u64>, bs(b) = Some(ws) → b + one_or(ws.len()) <= next ∧ ws = words.part(b, ws.len()),
+    apart: ∀ b, c: ℕ, ∀ ws, vs: List<u64>, bs(b) = Some(ws) → bs(c) = Some(vs) → b < c → b + ws.len() <= c
 }
 
 struct Arena::Now(all: u64, s: Arena(all), log: List<Ask>, h: Arena(all), bs: Contents) {
@@ -122,25 +122,25 @@ struct Arena::Now(all: u64, s: Arena(all), log: List<Ask>, h: Arena(all), bs: Co
     rows: Rows(h.words, h.next.toNat(), bs)
 }
 
-theorem Contents::some_with({ bs: Contents }, { b, c: Nat }, { now: Option<List<u64>> }, { ws: List<u64> }, had: (bs.with (b, now))(c) = Some(ws)): (c = b ∧ now = Some(ws)) ∨ (¬(c = b) ∧ bs(c) = Some(ws)) {
+theorem Contents::some_with({ bs: Contents }, { b, c: ℕ }, { now: Option<List<u64>> }, { ws: List<u64> }, had: (bs.with (b, now))(c) = Some(ws)): (c = b ∧ now = Some(ws)) ∨ (¬(c = b) ∧ bs(c) = Some(ws)) {
     match eq_dec(c, b) {
         Inl(is) => Inl(⟨is, Eq::trans(cong(bs.with (b, now), _, _, is).trans(bs.here(b, now)), had)⟩),
         Inr(not) => Inr(⟨not, Eq::trans(bs.other(b, now, not), had)⟩)
     }
 }
 
-theorem not_before_itself({ b, c, n, m: Nat }, up: b + n <= m, some: 1 <= n, less: m <= b): Empty { by omega }
+theorem not_before_itself({ b, c, n, m: ℕ }, up: b + n <= m, some: 1 <= n, less: m <= b): Empty { by omega }
 
-theorem less_place({ b, c, n, m, k: Nat }, up: b + m <= c, less: n <= m): b + n <= c { by omega }
+theorem less_place({ b, c, n, m, k: ℕ }, up: b + m <= c, less: n <= m): b + n <= c { by omega }
 
 // A new block behind all others.
-theorem Rows::more({ words: List<u64> }, { next: Nat }, { bs: Contents }, r: Rows(words, next, bs), n, end: Nat, up: next + one_or(n) = end, room: end <= len(words)): Rows(words, end, bs.with (next, Some(List::part(words, next, n)))) {
+theorem Rows::more({ words: List<u64> }, { next: ℕ }, { bs: Contents }, r: Rows(words, next, bs), n, end: ℕ, up: next + one_or(n) = end, room: end <= words.len()): Rows(words, end, bs.with (next, Some(words.part(next, n)))) {
     have ⟨least, some⟩ := one_or_more(n);
-    have long: len(List::part(words, next, n)) = n := List::len_part(words, next, n, by omega);
+    have long: words.part(next, n).len() = n := List::len_part(words, next, n, by omega);
     Rows {
         held: λ b ws had => match Contents::some_with(had) {
             Inl(new) => {
-                have is: ws = List::part(words, next, n) := Option::some_inj(_, _, new.right);
+                have is: ws = words.part(next, n) := Option::some_inj(_, _, new.right);
                 rw(new.left, is, long);
                 ⟨by omega, Refl()⟩
             },
@@ -154,14 +154,14 @@ theorem Rows::more({ words: List<u64> }, { next: Nat }, { bs: Contents }, r: Row
                 Inl(too) => false_elim(by omega),
                 Inr(old) => {
                     have ⟨low, _⟩ := r.held(c, vs, old.right);
-                    have ⟨_, one⟩ := one_or_more(len(vs));
+                    have ⟨_, one⟩ := one_or_more(vs.len());
                     false_elim(by omega)
                 }
             },
             Inr(old) => match Contents::some_with(here) {
                 Inl(new) => {
                     have ⟨low, _⟩ := r.held(b, ws, old.right);
-                    have ⟨fits, _⟩ := one_or_more(len(ws));
+                    have ⟨fits, _⟩ := one_or_more(ws.len());
                     by omega
                 },
                 Inr(too) => r.apart(b, c, ws, vs, old.right, too.right, less)
@@ -170,7 +170,7 @@ theorem Rows::more({ words: List<u64> }, { next: Nat }, { bs: Contents }, r: Row
     }
 }
 
-theorem Rows::without({ words: List<u64> }, { next: Nat }, { bs: Contents }, r: Rows(words, next, bs), b: Nat): Rows(words, next, bs.with (b, None)) {
+theorem Rows::without({ words: List<u64> }, { next: ℕ }, { bs: Contents }, r: Rows(words, next, bs), b: ℕ): Rows(words, next, bs.with (b, None)) {
     Rows {
         held: λ c ws had => match Contents::some_with(had) {
             Inl(new) => none_or_some(new.right),
@@ -187,22 +187,22 @@ theorem Rows::without({ words: List<u64> }, { next: Nat }, { bs: Contents }, r: 
 }
 
 // One word of the block at `b` is another one.
-theorem Rows::changed({ words: List<u64> }, { next: Nat }, { bs: Contents }, r: Rows(words, next, bs), b, i, k: Nat, x: u64, ws: List<u64>, here: bs(b) = Some(ws), low: i < len(ws), at: k = b + i, there: k < len(words), room: next <= len(words)): Rows(put_at(words, k, x, there), next, bs.with (b, Some(put_at(ws, i, x, low)))) {
+theorem Rows::changed({ words: List<u64> }, { next: ℕ }, { bs: Contents }, r: Rows(words, next, bs), b, i, k: ℕ, x: u64, ws: List<u64>, here: bs(b) = Some(ws), low: i < ws.len(), at: k = b + i, there: k < words.len(), room: next <= words.len()): Rows(put_at(words, k, x, there), next, bs.with (b, Some(put_at(ws, i, x, low)))) {
     have ⟨up, is⟩ := r.held(b, ws, here);
-    have ⟨least, _⟩ := one_or_more(len(ws));
-    have same_len: len(put_at(ws, i, x, low)) = len(ws) := length_replace(_, _, _);
+    have ⟨least, _⟩ := one_or_more(ws.len());
+    have same_len: put_at(ws, i, x, low).len() = ws.len() := length_replace(_, _, _);
     Rows {
         held: λ c vs had => match Contents::some_with(had) {
             Inl(new) => {
                 have now: vs = put_at(ws, i, x, low) := Option::some_inj(_, _, new.right);
                 rw(new.left, now, same_len);
-                have inside: i < len(List::part(words, b, len(ws))) := eq_subst_r(λ(ws: List<u64>) => i < len(ws), is, low);
-                ⟨up, Eq::trans(List::part_put(words, b, len(ws), i, k, x, by omega, inside, at, there), cong(λ(ys: List<u64>) => replace(ys, i, x), _, _, is))⟩
+                have inside: i < words.part(b, ws.len()).len() := eq_subst_r(λ(ws: List<u64>) => i < ws.len(), is, low);
+                ⟨up, Eq::trans(List::part_put(words, b, ws.len(), i, k, x, by omega, inside, at, there), cong(λ(ys: List<u64>) => ys.replace(i, x), _, _, is))⟩
             },
             Inr(old) => {
                 have ⟨low2, is2⟩ := r.held(c, vs, old.right);
-                have ⟨least2, _⟩ := one_or_more(len(vs));
-                ⟨low2, is2.trans(List::part_put_other(words, c, len(vs), k, x, there, match lt_or_ge(c, b) {
+                have ⟨least2, _⟩ := one_or_more(vs.len());
+                ⟨low2, is2.trans(List::part_put_other(words, c, vs.len(), k, x, there, match lt_or_ge(c, b) {
                     Inl(before) => {
                         have far := r.apart(c, b, vs, ws, old.right, here, before);
                         Inr(by omega)
@@ -238,7 +238,7 @@ theorem Rows::changed({ words: List<u64> }, { next: Nat }, { bs: Contents }, r: 
     }
 }
 
-theorem Rows::in_words({ all: u64 }, h: Arena(all)): h.next.toNat() <= len(h.words) {
+theorem Rows::in_words({ all: u64 }, h: Arena(all)): h.next.toNat() <= h.words.len() {
     have low := h.low;
     have room := h.room;
     by omega
@@ -247,7 +247,7 @@ theorem Rows::in_words({ all: u64 }, h: Arena(all)): h.next.toNat() <= len(h.wor
 // All that was ever taken is more than what was free at first.
 fn Arena::Short({ all: u64 }, s: Arena(all), log: List<Ask>) → Sort { all.toNat() < s.next.toNat() + taken_in_all(log) }
 
-theorem Arena::taken({ all: u64 }, s: Arena(all), log: List<Ask>, h: Arena(all), bs: Contents, t: Arena::Now(all, s, log, h, bs), n: u64): Takes(λ log h bs => Arena::Now(all, s, log, h, bs), Arena::Short(s), log, bs, n.toNat(), (Arena::take(h, n)).fst, (Arena::take(h, n)).snd) {
+theorem Arena::taken({ all: u64 }, s: Arena(all), log: List<Ask>, h: Arena(all), bs: Contents, t: Arena::Now(all, s, log, h, bs), n: u64): Takes(λ log h bs => Arena::Now(all, s, log, h, bs), s.Short(), log, bs, n.toNat(), (Arena::take(h, n)).fst, (Arena::take(h, n)).snd) {
     have size := one_at_least_is(n);
     have next := t.next;
     have low := h.low;
@@ -259,20 +259,20 @@ theorem Arena::taken({ all: u64 }, s: Arena(all), log: List<Ask>, h: Arena(all),
             by omega
         };
         have room := h.room;
-        have end: (h.next + one_at_least(n)).toNat() <= len(h.words) := {
+        have end: (h.next + one_at_least(n)).toNat() <= h.words.len() := {
             have still := still_low(low, fits);
             by omega
         };
         have ⟨least, _⟩ := one_or_more(n.toNat());
         NewBlock {
-            found: List::part(h.words, h.next.toNat(), n.toNat()),
+            found: h.words.part(h.next.toNat(), n.toNat()),
             long: List::len_part(_, _, _, by omega),
             free: {
                 have at: (∀ o: Option<List<u64>>, bs(h.next.toNat()) = o → o = None) := λ o => match o {
                     None => λ _ => Refl(),
                     Some(ws) => λ had => {
                         have ⟨end, _⟩ := t.rows.held(_, ws, had);
-                        have ⟨_, some⟩ := one_or_more(len(ws));
+                        have ⟨_, some⟩ := one_or_more(ws.len());
                         false_elim(by omega)
                     }
                 };
@@ -291,7 +291,7 @@ theorem Arena::taken({ all: u64 }, s: Arena(all), log: List<Ask>, h: Arena(all),
     }
 }
 
-theorem Arena::place({ all: u64 }, h: Arena(all), { b, i: u64 }, { n: Nat }, up: b.toNat() + one_or(n) <= h.next.toNat(), low: i.toNat() < n): b + i < all ∧ (b + i).toNat() = b.toNat() + i.toNat() {
+theorem Arena::place({ all: u64 }, h: Arena(all), { b, i: u64 }, { n: ℕ }, up: b.toNat() + one_or(n) <= h.next.toNat(), low: i.toNat() < n): b + i < all ∧ (b + i).toNat() = b.toNat() + i.toNat() {
     have ⟨least, _⟩ := one_or_more(n);
     have next := h.low;
     have small := h.small;
@@ -306,7 +306,7 @@ instance({ all: u64 }) Remembers<Arena(all)> {
     read := λ s log h bs t b i ws had low => {
         have ⟨up, is⟩ := t.rows.held(b.toNat(), ws, had);
         have ⟨inside, sum⟩ := h.place(up, low);
-        have here: nth(ws, i.toNat()) = nth(h.words, (b + i).toNat()) := Eq::trans(cong(λ(ys: List<u64>) => nth(ys, i.toNat()), _, _, is), Eq::trans(List::nth_start(_, _, _, low), Eq::trans(List::nth_from(_, _, _), cong(λ(k: Nat) => nth(h.words, k), _, _, sum))));
+        have here: ws.get(i.toNat()) = h.words.get((b + i).toNat()) := Eq::trans(cong(λ(ys: List<u64>) => ys.get(i.toNat()), _, _, is), Eq::trans(List::nth_start(_, _, _, low), Eq::trans(List::nth_from(_, _, _), cong(λ(k: ℕ) => h.words.get(k), _, _, sum))));
         rw(here, Arena::word);
         if on: b + i < all { at_nth(h.words, (b + i).toNat(), _) } else { false_elim(on(inside)) }
     },
@@ -318,11 +318,11 @@ instance({ all: u64 }) Remembers<Arena(all)> {
     },
     seen := λ s log h bs t b n ws had less R f => {
         have ⟨up, is⟩ := t.rows.held(b.toNat(), ws, had);
-        have ⟨least, _⟩ := one_or_more(len(ws));
+        have ⟨least, _⟩ := one_or_more(ws.len());
         have next := h.low;
-        have fits: inside(b, n, all) = true := inside_yes(by omega);
+        have fits: inside(b, n, all) := inside_yes(by omega);
         rw(Arena::see, fits);
-        cong(f, _, _, Eq::trans(List::part_part(h.words, b.toNat(), n.toNat(), len(ws), less), cong(λ(ys: List<u64>) => take(ys, n.toNat()), _, _, is)))
+        cong(f, _, _, Eq::trans(List::part_part(h.words, b.toNat(), n.toNat(), ws.len(), less), cong(λ(ys: List<u64>) => ys.take(n.toNat()), _, _, is)))
     },
     nothing := λ h b R f => {
         rw(Arena::see);
@@ -330,7 +330,7 @@ instance({ all: u64 }) Remembers<Arena(all)> {
     },
     bound := λ s log h bs t b ws had => {
         have ⟨up, _⟩ := t.rows.held(b, ws, had);
-        have ⟨least, _⟩ := one_or_more(len(ws));
+        have ⟨least, _⟩ := one_or_more(ws.len());
         have next := h.low;
         have small := h.small;
         by omega
@@ -338,4 +338,4 @@ instance({ all: u64 }) Remembers<Arena(all)> {
 }
 
 // A new one has no blocks, whatever is in the words.
-fn Arena::begins({ all: u64 }, words: List<u64>, room: all.toNat() <= len(words), small: all.toNat() < pow(2, 63)) → Arena::Now(all, Arena::new(words, room, small), Nil, Arena::new(words, room, small), λ _ => None) { Arena::Now::mk(Refl(), Rows::mk(λ _ _ no => none_or_some(no), λ _ _ _ _ no => none_or_some(no))) }
+fn Arena::begins({ all: u64 }, words: List<u64>, room: all.toNat() <= words.len(), small: all.toNat() < pow(2, 63)) → Arena::Now(all, Arena::new(words, room, small), [], Arena::new(words, room, small), λ _ => None) { Arena::Now::mk(Refl(), Rows::mk(λ _ _ no => none_or_some(no), λ _ _ _ _ no => none_or_some(no))) }

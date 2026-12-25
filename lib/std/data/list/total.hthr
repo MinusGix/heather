@@ -11,59 +11,59 @@ import self::list;
 // `f(x, y)` for the two first items, for the two second ones and so on.
 fn pairwise<A, B, C>(f: A → B → C, xs: List<A>, ys: List<B>) → List<C> {
     match xs generalizing (ys) {
-        Nil => Nil,
-        Cons(x, _) with (rest) => match ys {
-            Nil => Nil,
-            Cons(y, ys) => Cons(f(x, y), rest(ys))
+        [] => [],
+        [x, .._] with (rest) => match ys {
+            [] => [],
+            [y, ..ys] => [f(x, y), ..rest(ys)]
         }
     }
 }
 
-theorem len_pairwise<A, B, C>(f: A → B → C, xs: List<A>, ys: List<B>, h: len(xs) = len(ys)): len(pairwise(f, xs, ys)) = len(xs) {
+theorem len_pairwise<A, B, C>(f: A → B → C, xs: List<A>, ys: List<B>, h: xs.len() = ys.len()): pairwise(f, xs, ys).len() = xs.len() {
     match xs generalizing (ys, h) {
-        Nil => Refl(),
-        Cons(x, xs) with (rest) => match ys generalizing (h) {
-            Nil => by omega,
-            Cons(y, ys) => next_eq(rest(ys, by omega))
+        [] => Refl(),
+        [x, ..xs] with (rest) => match ys {
+            [] => by omega,
+            [y, ..ys] => next_eq(rest(ys, by omega))
         }
     }
 }
 
-theorem nth_pairwise<A, B, C>(f: A → B → C, xs: List<A>, ys: List<B>, i: Nat, { x: A }, { y: B }): nth(xs, i) = Some(x) → nth(ys, i) = Some(y) → nth(pairwise(f, xs, ys), i) = Some(f(x, y)) {
+theorem nth_pairwise<A, B, C>(f: A → B → C, xs: List<A>, ys: List<B>, i: ℕ, { x: A }, { y: B }): xs.get(i) = Some(x) → ys.get(i) = Some(y) → pairwise(f, xs, ys).get(i) = Some(f(x, y)) {
     match xs generalizing (ys, i) {
-        Nil => λ p _ => Option::none_ne_some(_, p, _),
-        Cons(a, xs) with (rest) => match ys {
-            Nil => λ _ q => Option::none_ne_some(_, q, _),
-            Cons(b, ys) => match i {
-                Zero => λ p q => cong_fn(λ v => Some(v), binary(f, _, _, _, _, Option::some_inj(_, _, p), Option::some_inj(_, _, q))),
-                Succ(i) => λ p q => rest(ys, i, p, q)
+        [] => λ p _ => Option::none_ne_some(_, p, _),
+        [a, ..xs] with (rest) => match ys {
+            [] => λ _ q => Option::none_ne_some(_, q, _),
+            [b, ..ys] => match i {
+                0 => λ p q => cong_fn(λ v => Some(v), binary(f, _, _, _, _, Option::some_inj(_, _, p), Option::some_inj(_, _, q))),
+                i + 1 => λ p q => rest(ys, i, p, q)
             }
         }
     }
 }
 
 // The totals of `n` groups of `g` items.
-fn group_totals<A>(op: A → A → A, unit: A, g, n: Nat, xs: List<A>) → List<A> {
+fn group_totals<A>(op: A → A → A, unit: A, g, n: ℕ, xs: List<A>) → List<A> {
     match n generalizing (xs) {
-        Zero => Nil,
-        Succ(n) with (rest) => Cons(foldr(take(xs, g), op, unit), rest(drop(xs, g)))
+        0 => [],
+        n + 1 with (rest) => [xs.take(g).foldr(op, unit), ..rest(xs.drop(g))]
     }
 }
 
-theorem len_group_totals<A>(op: A → A → A, unit: A, g, n: Nat, xs: List<A>): len(group_totals(op, unit, g, n, xs)) = n {
+theorem len_group_totals<A>(op: A → A → A, unit: A, g, n: ℕ, xs: List<A>): group_totals(op, unit, g, n, xs).len() = n {
     match n generalizing (xs) {
-        Zero => Refl(),
-        Succ(n) with (rest) => cong_fn(λ k => Succ(k), rest(drop(xs, g)))
+        0 => Refl(),
+        n + 1 with (rest) => cong_fn(λ k => Succ(k), rest(xs.drop(g)))
     }
 }
 
 // `mul` and not `*`, since lib/x86 has a `*` of its own.
-theorem nth_group_totals<A>(op: A → A → A, unit: A, g, n: Nat, xs: List<A>, j: Nat, h: j < n): nth(group_totals(op, unit, g, n, xs), j) = Some(foldr(take(drop(xs, mul(g, j)), g), op, unit)) {
+theorem nth_group_totals<A>(op: A → A → A, unit: A, g, n: ℕ, xs: List<A>, j: ℕ, h: j < n): group_totals(op, unit, g, n, xs).get(j) = Some(xs.drop(mul(g, j)).take(g).foldr(op, unit)) {
     match n generalizing (xs, j, h) {
-        Zero => false_elim(by omega),
-        Succ(n) with (rest) => match j generalizing (h) {
-            Zero => cong_fn(λ ys => Some(foldr(take(ys, g), op, unit)), x = xs, Eq::trans(drop_zero(xs).symm, cong_fn(drop(xs), by omega))),
-            Succ(j) => rest(drop(xs, g), j, by omega).trans(cong_fn(λ ys => Some(foldr(take(ys, g), op, unit)), drop_drop(xs, g, mul(g, j))).trans(cong_fn(λ from => Some(foldr(take(drop(xs, from), g), op, unit)), mul_succ(g, j).symm)))
+        0 => false_elim(by omega),
+        n + 1 with (rest) => match j {
+            0 => cong_fn(λ ys => Some(ys.take(g).foldr(op, unit)), x = xs, Eq::trans(drop_zero(xs).symm, cong_fn(xs.drop(), by omega))),
+            j + 1 => rest(xs.drop(g), j, by omega).trans(cong_fn(λ ys => Some(ys.take(g).foldr(op, unit)), drop_drop(xs, g, mul(g, j))).trans(cong_fn(λ from => Some(xs.drop(from).take(g).foldr(op, unit)), mul_succ(g, j).symm)))
         }
     }
 }
@@ -71,7 +71,7 @@ theorem nth_group_totals<A>(op: A → A → A, unit: A, g, n: Nat, xs: List<A>, 
 namespace CommMonoid<A>({ op as ⋄: A → A → A }, laws: CommMonoid<A>(op)) {
     fn unit → A { laws.laws.monoid.unit }
 
-    fn total(xs: List<A>) → A { foldr(xs, op, laws.laws.monoid.unit) }
+    fn total(xs: List<A>) → A { xs.foldr(op, laws.laws.monoid.unit) }
 
     theorem swap(a, b, c, d: A): a ⋄ b ⋄ (c ⋄ d) = a ⋄ c ⋄ (b ⋄ d) {
         let m := laws.laws.monoid;
@@ -84,47 +84,47 @@ namespace CommMonoid<A>({ op as ⋄: A → A → A }, laws: CommMonoid<A>(op)) {
         }
     }
 
-    theorem of_append(xs, ys: List<A>): total(laws, append(xs, ys)) = total(laws, xs) ⋄ total(laws, ys) {
+    theorem of_append(xs, ys: List<A>): laws.total(xs ++ ys) = laws.total(xs) ⋄ laws.total(ys) {
         match xs {
-            Nil => laws.laws.monoid.unit_l(_),
-            Cons(x, xs) with (rest) => cong_fn(op(x), rest).trans(laws.laws.monoid.assoc(x, _, _).symm)
+            [] => laws.laws.monoid.unit_l(_),
+            [x, ..xs] with (rest) => cong_fn(op(x), rest).trans(laws.laws.monoid.assoc(x, _, _).symm)
         }
     }
 
-    theorem of_units(n: Nat): total(laws, replicate(n, laws.laws.monoid.unit)) = laws.laws.monoid.unit {
+    theorem of_units(n: ℕ): laws.total(List::replicate(n, laws.laws.monoid.unit)) = laws.laws.monoid.unit {
         match n {
-            Zero => Refl(),
-            Succ(_) with (rest) => laws.laws.monoid.unit_l(_).trans(rest)
+            0 => Refl(),
+            _ + 1 with (rest) => laws.laws.monoid.unit_l(_).trans(rest)
         }
     }
 
     // Two lists added item by item have the total of both.
-    theorem of_pairwise(xs, ys: List<A>, h: len(xs) = len(ys)): total(laws, pairwise(op, xs, ys)) = total(laws, xs) ⋄ total(laws, ys) {
+    theorem of_pairwise(xs, ys: List<A>, h: xs.len() = ys.len()): laws.total(pairwise(op, xs, ys)) = laws.total(xs) ⋄ laws.total(ys) {
         match xs generalizing (ys, h) {
-            Nil => match ys generalizing (h) {
-                Nil => laws.laws.monoid.unit_l(_),
-                Cons(_, _) => false_elim(by omega)
+            [] => match ys {
+                [] => laws.laws.monoid.unit_l(_),
+                [_, .._] => false_elim(by omega)
             },
-            Cons(x, xs) with (rest) => match ys generalizing (h) {
-                Nil => false_elim(by omega),
-                Cons(y, ys) => cong_fn(op(x ⋄ y), rest(ys, by omega)).trans(swap(laws, x, y, _, _))
+            [x, ..xs] with (rest) => match ys {
+                [] => false_elim(by omega),
+                [y, ..ys] => cong_fn(op(x ⋄ y), rest(ys, by omega)).trans(swap(laws, x, y, _, _))
             }
         }
     }
 
     // So have groups of neighbours.
-    theorem of_groups(g, n: Nat, xs: List<A>, full: len(xs) = n * g): total(laws, group_totals(op, laws.laws.monoid.unit, g, n, xs)) = total(laws, xs) {
+    theorem of_groups(g, n: ℕ, xs: List<A>, full: xs.len() = n * g): laws.total(group_totals(op, laws.laws.monoid.unit, g, n, xs)) = laws.total(xs) {
         match n generalizing (xs, full) {
-            Zero => {
-                have none: len(xs) = 0 := Eq::trans(full, by ring);
-                match xs generalizing (none) {
-                    Nil => Refl(),
-                    Cons(_, _) => false_elim(by omega)
+            0 => {
+                have none: xs.len() = 0 := Eq::trans(full, by ring);
+                match xs {
+                    [] => Refl(),
+                    [_, .._] => false_elim(by omega)
                 }
             },
-            Succ(n) with (rest) => {
+            n + 1 with (rest) => {
                 have more: Succ(n) * g = g + n * g := by ring;
-                cong_fn(op(total(laws, take(xs, g))), rest(drop(xs, g), by omega)).trans(of_append(laws, take(xs, g), drop(xs, g)).symm.trans(cong_fn(total(laws), take_append_drop(xs, g))))
+                cong_fn(op(laws.total(xs.take(g))), rest(xs.drop(g), by omega)).trans(of_append(laws, xs.take(g), xs.drop(g)).symm.trans(cong_fn(laws.total(), take_append_drop(xs, g))))
             }
         }
     }

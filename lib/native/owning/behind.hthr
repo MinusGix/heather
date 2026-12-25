@@ -16,82 +16,82 @@ namespace Places {
     namespace Short {
         // The owners in which something may be stored that is, or lies over or under, the place with
         // the row `xs`. If it is the row of the owner `i`, that place is `i` itself.
-        fn holders(k: Nat, xs: List<Near>) → List<Nat> {
+        fn holders(k: ℕ, xs: List<Near>) → List<ℕ> {
             match xs {
-                Nil => Nil,
-                Cons(e, _) with (ih) => on_side(Bool::or(leb(k, e.who), is_apart(e.says.back)), ih, put_number(e.who, ih))
+                [] => [],
+                [e, .._] with (ih) => on_side(leb(k, e.who) || is_apart(e.says.back), ih, put_number(e.who, ih))
             }
         }
 
-        fn all_numbers(xs: List<Nat>) → List<Nat> → List<Nat> {
+        fn all_numbers(xs: List<ℕ>) → List<ℕ> → List<ℕ> {
             match xs {
-                Nil => |ys| ys,
-                Cons(x, _) with (ih) => |ys| on_side(has(ys, x), ih(ys), ih(Cons(x, ys)))
+                [] => λ ys => ys,
+                [x, .._] with (ih) => λ ys => on_side(has(ys, x), ih(ys), ih([x, ..ys]))
             }
         }
 
-        fn holders_all(k: Nat, t: Rows(), js: List<Nat>) → List<Nat> {
+        fn holders_all(k: ℕ, t: Rows, js: List<ℕ>) → List<ℕ> {
             match js {
-                Nil => Nil,
-                Cons(j, _) with (ih) => all_numbers(holders(k, near_of(row_at(t, j))))(ih)
+                [] => [],
+                [j, .._] with (ih) => all_numbers(holders(k, near_of(row_at(t, j))))(ih)
             }
         }
 
-        fn not_yet(js, xs: List<Nat>) → List<Nat> {
+        fn not_yet(js, xs: List<ℕ>) → List<ℕ> {
             match xs {
-                Nil => Nil,
-                Cons(x, _) with (ih) => on_side(has(js, x), ih, Cons(x, ih))
+                [] => [],
+                [x, .._] with (ih) => on_side(has(js, x), ih, [x, ..ih])
             }
         }
 
-        fn below_all(k: Nat) → List<Nat> {
+        fn below_all(k: ℕ) → List<ℕ> {
             match k {
-                Zero => Nil,
-                Succ(j) with (ih) => Cons(j, ih)
+                0 => [],
+                j + 1 with (ih) => [j, ..ih]
             }
         }
 
         // `js`, the owners that hold something in `js`, and so on. Each round finds a new one, so `k`
         // rounds are enough. If they weren't, it would be all owners.
-        fn reaching(k: Nat, t: Rows(), rounds: Nat) → List<Nat> → List<Nat> {
+        fn reaching(k: ℕ, t: Rows, rounds: ℕ) → List<ℕ> → List<ℕ> {
             match rounds {
-                Zero => |_| below_all(k),
-                Succ(_) with (ih) => |js| match not_yet(js, holders_all(k, t, js)) {
-                    Nil => js,
-                    Cons(x, xs) => ih(append(Cons(x, xs), js))
+                0 => λ _ => below_all(k),
+                _ + 1 with (ih) => λ js => match not_yet(js, holders_all(k, t, js)) {
+                    [] => js,
+                    [x, ..xs] => ih([x, ..xs] ++ js)
                 }
             }
         }
 
         // The turn of an `&` is over, and so is what an owner holds, if it holds one. The places are where
         // they were.
-        fn blind(t: Rows(), n: Nat, r: Row) → Rows() {
+        fn blind(t: Rows, n: ℕ, r: Row) → Rows {
             match r {
                 gone(_) => t,
-                here(u, m, a, near, from) => on_side(Bool::and(m, only_reads(a)), Native::Table::put(t, n, Row::here(u, false, a, near, from)), t)
+                here(u, m, a, near, from) => on_side(m && only_reads(a), t.put(n, Row::here(u, false, a, near, from)), t)
             }
         }
 
         // `xs` is the row of an owner. Whatever may lie in it looks into it.
-        fn blind_each(t: Rows(), xs: List<Near>) → Rows() {
+        fn blind_each(t: Rows, xs: List<Near>) → Rows {
             match xs {
-                Nil => t,
-                Cons(e, _) with (ih) => on_side(is_apart(e.says.back), ih, blind(ih, e.who, row_at(ih, e.who)))
+                [] => t,
+                [e, .._] with (ih) => on_side(is_apart(e.says.back), ih, blind(ih, e.who, row_at(ih, e.who)))
             }
         }
 
-        fn blind_all(t: Rows(), js: List<Nat>) → Rows() {
+        fn blind_all(t: Rows, js: List<ℕ>) → Rows {
             match js {
-                Nil => t,
-                Cons(j, _) with (ih) => blind_each(ih, near_of(row_at(t, j)))
+                [] => t,
+                [j, .._] with (ih) => blind_each(ih, near_of(row_at(t, j)))
             }
         }
 
         // Before a write to the places in the rows `zs`. Mostly nobody holds anything there.
-        fn end_looks(k: Nat, t: Rows(), zs: List<Nat>) → Rows() {
+        fn end_looks(k: ℕ, t: Rows, zs: List<ℕ>) → Rows {
             match holders_all(k, t, zs) {
-                Nil => t,
-                Cons(j, js) => blind_all(t, reaching(k, t, Succ(k))(Cons(j, js)))
+                [] => t,
+                [j, ..js] => blind_all(t, reaching(k, t, Succ(k))([j, ..js]))
             }
         }
     }

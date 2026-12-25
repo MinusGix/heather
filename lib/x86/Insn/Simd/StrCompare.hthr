@@ -26,43 +26,45 @@ import x86::Syntax::General;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::filter, List::take };
 
 namespace StrCompare {
-    fn width(c: StrCompare) → Nat { Size::bits(Size16Down::size(c.char)) }
+    fn width(c: StrCompare) → ℕ { c.char.size().bits() }
 
-    fn capacity(c: StrCompare) → Nat { 128 / width(c) }
+    fn capacity(c: StrCompare) → ℕ { 128 / c.width() }
 
     // An odd last element is dropped.
-    fn inPairs<α>(x: List<α>) → List<Pair<α, α>> {
+    fn inPairs<α>(x: List<α>) → List<α × α> {
         match x {
-            Cons(a, Cons(b, rest)) => Cons((a, b), inPairs(rest)),
-            _ => Nil
+            [a, b, ..rest] => [(a, b), ..inPairs(rest)],
+            _ => []
         }
     }
 }
 
 namespace Sign {
-    fn between({ w: Nat }, sign: Sign, x: Bits(w), range: Pair<Bits(w), Bits(w)>) → Bool { ble(Sign::toInt(range.fst, sign), Sign::toInt(x, sign)) && ble(Sign::toInt(x, sign), Sign::toInt(range.snd, sign)) }
+    fn between({ w: ℕ }, sign: Sign, x: Bits(w), range: Bits(w) × Bits(w)) → Bool { ble(Sign::toInt(range.fst, sign), Sign::toInt(x, sign)) && ble(Sign::toInt(x, sign), Sign::toInt(range.snd, sign)) }
 }
 
 namespace Aggregation {
     // The test at position `i`. Positions past both strings are equal, and a substring may run past
     // the last position.
-    fn holds({ w: Nat }, capacity: Nat, left, right: List<Bits(w)>, i: Nat, v: Aggregation) → Bool {
+    fn holds({ w: ℕ }, capacity: ℕ, left, right: List<Bits(w)>, i: ℕ, v: Aggregation) → Bool {
         match v {
-            equalAny => Option::any(List::contains(left), List::get_opt(right, i)),
-            ranges(sign) => Option::any(|x| List::any(StrCompare::inPairs(left), Sign::between(sign, x)), List::get_opt(right, i)),
-            equalEach => beq(List::get_opt(left, i), List::get_opt(right, i)),
+            equalAny => Option::any(left.contains(), right.get_opt(i)),
+            ranges(sign) => Option::any(λ x => StrCompare::inPairs(left).any(sign.between(x)), right.get_opt(i)),
+            equalEach => beq(left.get_opt(i), right.get_opt(i)),
             equalOrdered => {
-                let visible = List::take(capacity - i, left);
-                beq(List::take(List::length(visible), List::drop(i, right)), visible)
+                let visible := List::take(capacity - i, left);
+                beq(List::take(visible.length(), List::drop(i, right)), visible)
             }
         }
     }
 }
 
 namespace Polarity {
-    fn negates(rightLength, i: Nat, z: Polarity) → Bool {
+    fn negates(rightLength, i: ℕ, z: Polarity) → Bool {
         match z {
             positive => false,
             negative => true,
@@ -72,14 +74,14 @@ namespace Polarity {
 }
 
 namespace StrCompare {
-    fn hits(c: StrCompare, left, right: List<Bits(width(c))>) → List<Nat> { List::filter(|i| bne(Aggregation::holds(capacity(c), left, right, i, c.aggregation), Polarity::negates(List::length(right), i, c.polarity)), List::range(capacity(c))) }
+    fn hits(c: StrCompare, left, right: List<Bits(c.width())>) → List<ℕ> { List::filter(λ i => bne(Aggregation::holds(c.capacity(), left, right, i, c.aggregation), Polarity::negates(right.length(), i, c.polarity)), List::range(c.capacity())) }
 }
 
 namespace StrLength {
-    fn cut({ w: Nat }, chars: List<Bits(w)>, lengthReg: Gpr, z: StrLength) → Sem(List<Bits(w)>) {
+    fn cut({ w: ℕ }, chars: List<Bits(w)>, lengthReg: Gpr, z: StrLength) → Sem(List<Bits(w)>) {
         match z {
-            implicit_ => Sem::pure(List::takeWhile(|x| bne(x, bv(0, w)), chars)),
-            explicit(size) => { Sem::pure(List::take(natAbs(Bits::toInt((<- ReadWrite::readGpr(Size32Up::size(size), lengthReg)))), chars)) }
+            implicit_ => Sem::pure(List::takeWhile(λ x => bne(x, bv(0, w)), chars)),
+            explicit(size) => { Sem::pure(List::take((<- ReadWrite::readGpr(size.size(), lengthReg)).toInt().natAbs(), chars)) }
         }
     }
 
@@ -96,16 +98,16 @@ namespace StrLength {
 }
 
 namespace StrCompare {
-    fn string(c: StrCompare, length: StrLength, x: Bits(128), lengthReg: Gpr) → Sem(List<Bits(width(c))>) { StrLength::cut(List::map(Bits::lane(x, width(c)), List::range(capacity(c))), lengthReg, length) }
+    fn string(c: StrCompare, length: StrLength, x: Bits(128), lengthReg: Gpr) → Sem(List<Bits(c.width())>) { StrLength::cut(List::map(x.lane(c.width()), List::range(c.capacity())), lengthReg, length) }
 
-    fn onesAt(w: Nat, lanes: List<Nat>) → Bits(128) { Lanes::setLanes(bv(0, 128), List::map(|i| (i, Bits::allOnes(w)), lanes)) }
+    fn onesAt(w: ℕ, lanes: List<ℕ>) → Bits(128) { Lanes::setLanes(bv(0, 128), List::map(λ i => (i, Bits::allOnes(w)), lanes)) }
 
-    fn write(c: StrCompare, encoding: Encoding, hits: List<Nat>) → Sem(Unit) {
+    fn write(c: StrCompare, encoding: Encoding, hits: List<ℕ>) → Sem(Unit) {
         match c.output {
-            firstIndex => ReadWrite::writeGpr(Size::b32, Gpr::rcx, Bits::ofNat(32, List::headD(hits, capacity(c)))),
-            lastIndex => ReadWrite::writeGpr(Size::b32, Gpr::rcx, Bits::ofNat(32, List::headD(List::reverse(hits), capacity(c)))),
+            firstIndex => ReadWrite::writeGpr(Size::b32, Gpr::rcx, Bits::ofNat(32, hits.headD(c.capacity()))),
+            lastIndex => ReadWrite::writeGpr(Size::b32, Gpr::rcx, Bits::ofNat(32, hits.reverse().headD(c.capacity()))),
             bitMask => VecOperand::writeVec(encoding, VecShape::xmm0, onesAt(1, hits)),
-            charMask => VecOperand::writeVec(encoding, VecShape::xmm0, onesAt(width(c), hits))
+            charMask => VecOperand::writeVec(encoding, VecShape::xmm0, onesAt(c.width(), hits))
         }
     }
 }
@@ -126,12 +128,12 @@ namespace VecMem {
 namespace StrCompare {
     fn run(c: StrCompare, encoding: Encoding, first: VReg, second: VecMem) → Sem(Unit) {
         let length <- StrLength::under(encoding, c.length);
-        let left <- string(c, length, (<- VecOperand::readVec(128, first)), Gpr::rax);
-        let right <- string(c, length, (<- VecOperand::readUnaligned(128, second)), Gpr::rdx);
-        let hits = hits(c, left, right);
-        let flags = Registers::setFlags(|f| f with { cf = ! List::isEmpty(hits), of = List::contains(hits, 0), af = false, pf = false, sf = blt(List::length(left), capacity(c)), zf = blt(List::length(right), capacity(c)) });
+        let left <- c.string(length, (<- VecOperand::readVec(128, first)), Gpr::rax);
+        let right <- c.string(length, (<- VecOperand::readUnaligned(128, second)), Gpr::rdx);
+        let hits := c.hits(left, right);
+        let flags := Registers::setFlags(λ f => f with { cf = ! hits.isEmpty(), of = hits.contains(0), af = false, pf = false, sf = blt(left.length(), c.capacity()), zf = blt(right.length(), c.capacity()) });
         <- VecMem::flagsFirst(flags, second);
         <- flags;
-        VecOperand::writeOrRestart(encoding, write(c, encoding, hits))
+        VecOperand::writeOrRestart(encoding, c.write(encoding, hits))
     }
 }

@@ -3,7 +3,7 @@
 // `register native name;`.
 //
 // A theorem that ends in `Computes(o, …, e)` reads `e` as one operation. One that
-// ends in `toNat(x) == e` says which word holds the number `e`. Any other
+// ends in `x.toNat() == e` says which word holds the number `e`. Any other
 // equation `e == f` says to read `f` in place of `e`. An equation `(e, other) == f` says so too,
 // and that `other` is known after that. In one of these, `total(s)`
 // stands for any sum of numbers that words hold.
@@ -40,7 +40,7 @@ import self::read;
 import self::sums;
 
 namespace Native {
-    fn proved_bit(b: Bool, _h: b == true) → Bool { b }
+    fn proved_bit(b: Bool, _h: b = true) → Bool { b }
 
     // A test that the source proves. It is `true` and costs nothing, but the optimizer hears of
     // it: with `h: x < 256`, nothing is left of `if proved(h) { x & 255 } else { 0 }` but `x`.
@@ -64,285 +64,285 @@ namespace Native {
         theorem flag(b: Bool): Computes(Op::flag(b), (), b) { ((), Refl()) }
 
         // A buffer that is written out in the source.
-        theorem data(w: Width, xs: List<BitVec(bits(w))>, h: leb(Succ(len(xs)), pow(2, 64)) == true): Computes(Op::data(w, xs), (), xs) { (le_of_leb(Succ(len(xs)), pow(2, 64), h), Refl()) }
+        theorem data(w: Width, xs: List<BitVec(bits(w))>, h: leb(Succ(xs.len()), pow(2, 64))): Computes(Op::data(w, xs), (), xs) { (le_of_leb(Succ(xs.len()), pow(2, 64), h), Refl()) }
 
         // ## Words
-        theorem add(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::plus, w), (x, (y, ())), BitVec::add(x, y)) { ((), Refl()) }
+        theorem add(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::plus, w), (x, (y, ())), x.add(y)) { ((), Refl()) }
 
-        theorem sub(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::minus, w), (x, (y, ())), BitVec::sub(x, y)) { ((), Refl()) }
+        theorem sub(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::minus, w), (x, (y, ())), x.sub(y)) { ((), Refl()) }
 
-        theorem mul(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::times, w), (x, (y, ())), BitVec::mul(x, y)) { ((), Refl()) }
+        theorem mul(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::times, w), (x, (y, ())), x.mul(y)) { ((), Refl()) }
 
-        theorem band(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::both, w), (x, (y, ())), BitVec::band(x, y)) { ((), Refl()) }
+        theorem band(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::both, w), (x, (y, ())), x.band(y)) { ((), Refl()) }
 
-        theorem bor(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::either, w), (x, (y, ())), BitVec::bor(x, y)) { ((), Refl()) }
+        theorem bor(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::either, w), (x, (y, ())), x.bor(y)) { ((), Refl()) }
 
-        theorem bxor(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::differ, w), (x, (y, ())), BitVec::bxor(x, y)) { ((), Refl()) }
+        theorem bxor(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::differ, w), (x, (y, ())), x.bxor(y)) { ((), Refl()) }
 
-        theorem complement(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::flip_bits, w), (x, ()), BitVec::complement(x)) { ((), Refl()) }
+        theorem complement(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::flip_bits, w), (x, ()), x.complement()) { ((), Refl()) }
 
-        theorem neg(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::negate, w), (x, ()), BitVec::neg(x)) { ((), Refl()) }
+        theorem neg(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::negate, w), (x, ()), x.neg()) { ((), Refl()) }
 
-        theorem popcount(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::count_ones, w), (x, ()), BitVec::popcount(x)) { ((), Refl()) }
+        theorem popcount(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::count_ones, w), (x, ()), x.popcount()) { ((), Refl()) }
 
-        theorem clz(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::leading_zeros, w), (x, ()), BitVec::clz(x)) { ((), Refl()) }
+        theorem clz(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::leading_zeros, w), (x, ()), x.clz()) { ((), Refl()) }
 
-        theorem ctz(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::trailing_zeros, w), (x, ()), BitVec::ctz(x)) { ((), Refl()) }
+        theorem ctz(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::trailing_zeros, w), (x, ()), x.ctz()) { ((), Refl()) }
 
-        theorem resize(v, w: Width, x: BitVec(bits(v))): Computes(Op::resize(v, w), (x, ()), BitVec::resize(x, bits(w))) { ((), Refl()) }
+        theorem resize(v, w: Width, x: BitVec(bits(v))): Computes(Op::resize(v, w), (x, ()), x.resize(bits(w))) { ((), Refl()) }
 
-        theorem sresize(v, w: Width, x: BitVec(bits(v))): Computes(Op::signed_resize(v, w), (x, ()), BitVec::sresize(x, bits(w))) { ((), Refl()) }
+        theorem sresize(v, w: Width, x: BitVec(bits(v))): Computes(Op::signed_resize(v, w), (x, ()), x.sresize(bits(w))) { ((), Refl()) }
 
         // ## Tests
-        theorem eq_bit(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::equal, w), (x, (y, ())), BitVec::eq_bit(x, y)) { ((), Refl()) }
+        theorem eq_bit(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::equal, w), (x, (y, ())), x.eq_bit(y)) { ((), Refl()) }
 
-        theorem unsigned_lt(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::below, w), (x, (y, ())), BitVec::unsigned_lt_bit(x, y)) { ((), Refl()) }
+        theorem unsigned_lt(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::below, w), (x, (y, ())), x.unsigned_lt_bit(y)) { ((), Refl()) }
 
-        theorem unsigned_le(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::at_most, w), (x, (y, ())), BitVec::unsigned_le_bit(x, y)) { ((), Refl()) }
+        theorem unsigned_le(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::at_most, w), (x, (y, ())), x.unsigned_le_bit(y)) { ((), Refl()) }
 
-        theorem signed_lt(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::signed_below, w), (x, (y, ())), BitVec::signed_lt_bit(x, y)) { ((), Refl()) }
+        theorem signed_lt(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::signed_below, w), (x, (y, ())), x.signed_lt_bit(y)) { ((), Refl()) }
 
         // Tests on numbers that words hold.
         // The length of a list in memory is below 2 ^ 64, so there is nothing to ask at run time. This stands
         // before `number_lt`, since the reader takes the first that is about the expression.
-        theorem list_fits(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: small(Ty::buffer(w))(xs), enough: leb(pow(2, 64), n) == true): Computes(Op::flag(true), (), leb(Succ(len(xs)), n)) { ((), leb_true(_, _, le_trans(_, _, _, h, le_of_leb(_, _, enough))).symm) }
+        theorem list_fits(w: Width, xs: List<BitVec(bits(w))>, n: ℕ, h: small(Ty::buffer(w))(xs), enough: leb(pow(2, 64), n)): Computes(Op::flag(true), (), leb(Succ(xs.len()), n)) { ((), leb_true(_, _, le_trans(_, _, _, h, le_of_leb(_, _, enough))).symm) }
 
-        theorem number_lt(w: Width, x, y: BitVec(bits(w)), m, n: Nat, p: BitVec::toNat(x) == m, q: BitVec::toNat(y) == n): Computes(Op::compare(Compare::below, w), (x, (y, ())), leb(Succ(m), n)) { ((), cong_args(leb, mapped(|n: Nat| Succ(n), p), q)) }
+        theorem number_lt(w: Width, x, y: BitVec(bits(w)), m, n: ℕ, p: x.toNat() = m, q: y.toNat() = n): Computes(Op::compare(Compare::below, w), (x, (y, ())), leb(Succ(m), n)) { ((), cong_args(leb, mapped(λ(n: ℕ) => Succ(n), p), q)) }
 
-        theorem number_le(w: Width, x, y: BitVec(bits(w)), m, n: Nat, p: BitVec::toNat(x) == m, q: BitVec::toNat(y) == n): Computes(Op::compare(Compare::at_most, w), (x, (y, ())), leb(m, n)) { ((), cong_args(leb, p, q)) }
+        theorem number_le(w: Width, x, y: BitVec(bits(w)), m, n: ℕ, p: x.toNat() = m, q: y.toNat() = n): Computes(Op::compare(Compare::at_most, w), (x, (y, ())), leb(m, n)) { ((), cong_args(leb, p, q)) }
 
-        theorem number_eq(w: Width, x, y: BitVec(bits(w)), m, n: Nat, p: BitVec::toNat(x) == m, q: BitVec::toNat(y) == n): Computes(Op::compare(Compare::equal, w), (x, (y, ())), same(m, n)) { ((), cong_args(same, p, q)) }
+        theorem number_eq(w: Width, x, y: BitVec(bits(w)), m, n: ℕ, p: x.toNat() = m, q: y.toNat() = n): Computes(Op::compare(Compare::equal, w), (x, (y, ())), same(m, n)) { ((), cong_args(same, p, q)) }
 
         // ## Bits
-        theorem not(a: Bool): Computes(Op::invert, (a, ()), Bool::not(a)) { ((), Refl()) }
+        theorem not(a: Bool): Computes(Op::invert, (a, ()), ! a) { ((), Refl()) }
 
-        theorem proved(b: Bool, h: b == true): Computes(Op::known, (b, ()), Native::proved_bit(b, h)) { (h, h.symm) }
+        theorem proved(b: Bool, h: b = true): Computes(Op::known, (b, ()), Native::proved_bit(b, h)) { (h, h.symm) }
 
         theorem unguessable(b: Bool): Computes(Op::random, (b, ()), Native::unguessable_bit(b)) { ((), Refl()) }
 
-        theorem and(a, b: Bool): Computes(Op::logic(Logic::and), (a, (b, ())), Bool::and(a, b)) { ((), Refl()) }
+        theorem and(a, b: Bool): Computes(Op::logic(Logic::and), (a, (b, ())), a && b) { ((), Refl()) }
 
-        theorem or(a, b: Bool): Computes(Op::logic(Logic::or), (a, (b, ())), Bool::or(a, b)) { ((), Refl()) }
+        theorem or(a, b: Bool): Computes(Op::logic(Logic::or), (a, (b, ())), a || b) { ((), Refl()) }
 
-        theorem xor(a, b: Bool): Computes(Op::logic(Logic::xor), (a, (b, ())), Bool::xor(a, b)) { ((), Refl()) }
+        theorem xor(a, b: Bool): Computes(Op::logic(Logic::xor), (a, (b, ())), a.xor(b)) { ((), Refl()) }
 
         // Both words are computed, and one is taken without a jump.
-        theorem select(w: Width, c: Bool, x, y: BitVec(bits(w))): Computes(Op::select(w), (c, (x, (y, ()))), Bool::select(c, x, y)) { ((), Refl()) }
+        theorem select(w: Width, c: Bool, x, y: BitVec(bits(w))): Computes(Op::select(w), (c, (x, (y, ()))), c.select(x, y)) { ((), Refl()) }
 
         // 1 for a true test, else 0.
         theorem word_of(w: Width, c: Bool): Computes(Op::word_of_bit(w), (c, ()), Native::word_of::<bits(w)>(c)) { ((), Refl()) }
 
         // ## Numbers that words hold
-        theorem limit(w: Width, n: Nat, h: leb(Succ(n), pow(2, bits(w))) == true): BitVec::toNat(BitVec::ofNat(n, n := bits(w))) == n { BitVec::toNat_ofNat(bits(w), n, le_of_leb(Succ(n), pow(2, bits(w)), h)) }
+        theorem limit(w: Width, n: ℕ, h: leb(Succ(n), pow(2, bits(w)))): BitVec::ofNat(n, n := bits(w)).toNat() = n { BitVec::toNat_ofNat(bits(w), n, le_of_leb(Succ(n), pow(2, bits(w)), h)) }
 
-        theorem length(w: Width, xs: List<BitVec(bits(w))>, h: small(Ty::buffer(w))(xs)): BitVec::toNat(BitVec::ofNat(len(xs), n := 64)) == len(xs) { BitVec::toNat_ofNat(64, len(xs), h) }
+        theorem length(w: Width, xs: List<BitVec(bits(w))>, h: small(Ty::buffer(w))(xs)): BitVec::ofNat(xs.len(), n := 64).toNat() = xs.len() { BitVec::toNat_ofNat(64, xs.len(), h) }
 
         // The word for a number that another word holds.
-        theorem word_for(v, w: Width, x: BitVec(bits(v)), n: Nat, p: BitVec::toNat(x) == n): BitVec::ofNat(n, n := bits(w)) == BitVec::resize(x, bits(w)) { cong_fn(λ n => BitVec::ofNat(n, n := bits(w)), p.symm) }
+        theorem word_for(v, w: Width, x: BitVec(bits(v)), n: ℕ, p: x.toNat() = n): BitVec::ofNat(n, n := bits(w)) = x.resize(bits(w)) { cong_fn(λ n => BitVec::ofNat(n, n := bits(w)), p.symm) }
 
         // The word for a sum or a product comes from the words for its parts, also if it
         // doesn't fit. No word needs to hold the number itself for that.
-        theorem word_for_sum(w: Width, a, b: Nat): BitVec::ofNat(a + b, n := bits(w)) == BitVec::add(BitVec::ofNat(a, n := bits(w)), BitVec::ofNat(b, n := bits(w))) { BitVec::ofNat_add(bits(w), a, b) }
+        theorem word_for_sum(w: Width, a, b: ℕ): BitVec::ofNat(a + b, n := bits(w)) = BitVec::ofNat(a, n := bits(w)).add(BitVec::ofNat(b, n := bits(w))) { BitVec::ofNat_add(bits(w), a, b) }
 
-        theorem word_for_next(w: Width, a: Nat): BitVec::ofNat(Succ(a), n := bits(w)) == BitVec::add(BitVec::ofNat(a, n := bits(w)), BitVec::ofNat(1, n := bits(w))) { BitVec::ofNat_succ(bits(w), a) }
+        theorem word_for_next(w: Width, a: ℕ): BitVec::ofNat(Succ(a), n := bits(w)) = BitVec::ofNat(a, n := bits(w)).add(BitVec::ofNat(1, n := bits(w))) { BitVec::ofNat_succ(bits(w), a) }
 
-        theorem word_for_product(w: Width, a, b: Nat): BitVec::ofNat(a * b, n := bits(w)) == BitVec::mul(BitVec::ofNat(a, n := bits(w)), BitVec::ofNat(b, n := bits(w))) { BitVec::ofNat_mul(bits(w), a, b) }
+        theorem word_for_product(w: Width, a, b: ℕ): BitVec::ofNat(a * b, n := bits(w)) = BitVec::ofNat(a, n := bits(w)).mul(BitVec::ofNat(b, n := bits(w))) { BitVec::ofNat_mul(bits(w), a, b) }
 
-        theorem widened(v, w: Width, x: BitVec(bits(v)), n: Nat, p: BitVec::toNat(x) == n, h: leb(bits(v), bits(w)) == true): BitVec::toNat(BitVec::resize(x, bits(w))) == n { BitVec::resize_toNat(bits(v), bits(w), le_of_leb(bits(v), bits(w), h), x).trans(p) }
+        theorem widened(v, w: Width, x: BitVec(bits(v)), n: ℕ, p: x.toNat() = n, h: leb(bits(v), bits(w))): x.resize(bits(w)).toNat() = n { BitVec::resize_toNat(bits(v), bits(w), le_of_leb(bits(v), bits(w), h), x).trans(p) }
 
         // ## Buffers
-        theorem size(w: Width, xs: List<BitVec(bits(w))>, h: small(Ty::buffer(w))(xs)): Computes(Op::size(w), (xs, ()), BitVec::ofNat(len(xs), n := 64)) { (h, Refl()) }
+        theorem size(w: Width, xs: List<BitVec(bits(w))>, h: small(Ty::buffer(w))(xs)): Computes(Op::size(w), (xs, ()), BitVec::ofNat(xs.len(), n := 64)) { (h, Refl()) }
 
-        theorem at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), n: Nat, h: ∥n < len(xs)∥, p: BitVec::toNat(i) == n): Computes(Op::load(w), (xs, (i, ())), std::data::list::words::at(xs, n, h)) {
-            have here: BitVec::toNat(i) < len(xs) := by omega;
+        theorem at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), n: ℕ, h: ∥n < xs.len()∥, p: i.toNat() = n): Computes(Op::load(w), (xs, (i, ())), std::data::list::words::at(xs, n, h)) {
+            have here: i.toNat() < xs.len() := by omega;
             (here, mapped(word_at(xs), p).trans(word_at_right(xs, n, by omega)))
         }
 
-        theorem put_at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), v: BitVec(bits(w)), n: Nat, h: ∥n < len(xs)∥, p: BitVec::toNat(i) == n): Computes(Op::store(w), (xs, (i, (v, ()))), std::data::list::words::put_at(xs, n, v, h)) {
-            have here: BitVec::toNat(i) < len(xs) := by omega;
-            (here, mapped(|n: Nat| replace(xs, n, v), p))
+        theorem put_at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), v: BitVec(bits(w)), n: ℕ, h: ∥n < xs.len()∥, p: i.toNat() = n): Computes(Op::store(w), (xs, (i, (v, ()))), std::data::list::words::put_at(xs, n, v, h)) {
+            have here: i.toNat() < xs.len() := by omega;
+            (here, mapped(λ(n: ℕ) => xs.replace(n, v), p))
         }
 
-        theorem within<A>(xs: List<A>, k: BitVec(64), n: Nat, p: BitVec::toNat(k) == n, h: leb(n, len(xs)) == true): BitVec::toNat(k) <= len(xs) { along(|n: Nat| n <= len(xs), p.symm, le_of_leb(n, len(xs), h)) }
+        theorem within<A>(xs: List<A>, k: BitVec(64), n: ℕ, p: k.toNat() = n, h: leb(n, xs.len())): k.toNat() <= xs.len() { along(λ(n: ℕ) => n <= xs.len(), p.symm, le_of_leb(n, xs.len(), h)) }
 
         // Nothing is compared to see that a buffer is empty.
-        theorem is_empty<A>(d: DataDecEq<A>, xs: List<A>): list_eq_bit(d, xs, Nil) == same(len(xs), 0) {
+        theorem is_empty<A>(d: DataDecEq<A>, xs: List<A>): list_eq_bit(d, xs, []) = same(xs.len(), 0) {
             match xs {
-                Nil => Refl(),
-                Cons(_, _) => Refl()
+                [] => Refl(),
+                [_, .._] => Refl()
             }
         }
 
         // A part of a buffer: it is the same memory, and nothing is copied.
-        theorem prefix(w: Width, xs: List<BitVec(bits(w))>, k: BitVec(64), n: Nat, p: BitVec::toNat(k) == n, h: leb(n, len(xs)) == true): Computes(Op::prefix(w), (xs, (k, ())), take(xs, n)) { (within(xs, k, n, p, h), mapped(take(xs), p)) }
+        theorem prefix(w: Width, xs: List<BitVec(bits(w))>, k: BitVec(64), n: ℕ, p: k.toNat() = n, h: leb(n, xs.len())): Computes(Op::prefix(w), (xs, (k, ())), xs.take(n)) { (within(xs, k, n, p, h), mapped(xs.take(), p)) }
 
-        theorem suffix(w: Width, xs: List<BitVec(bits(w))>, k: BitVec(64), n: Nat, p: BitVec::toNat(k) == n, h: leb(n, len(xs)) == true): Computes(Op::suffix(w), (xs, (k, ())), drop(xs, n)) { (within(xs, k, n, p, h), mapped(drop(xs), p)) }
+        theorem suffix(w: Width, xs: List<BitVec(bits(w))>, k: BitVec(64), n: ℕ, p: k.toNat() = n, h: leb(n, xs.len())): Computes(Op::suffix(w), (xs, (k, ())), xs.drop(n)) { (within(xs, k, n, p, h), mapped(xs.drop(), p)) }
 
         // ## Operations that need a test first
         // `x << n` is defined for every `n`, but a processor only shifts by less than
         // the width. A shift by a constant is known to be right. Any other tests.
-        fn on_test<A>(b: Bool, yes: b == true → A, no: b == false → A, c: Bool) → b == c → A {
+        fn on_test<A>(b: Bool, yes: b = true → A, no: b = false → A, c: Bool) → b = c → A {
             match c {
                 true => yes,
                 false => no
             }
         }
 
-        fn by_test<A>(b: Bool, yes: b == true → A, no: b == false → A) → A { on_test(b, yes, no, b, Refl()) }
+        fn by_test<A>(b: Bool, yes: b = true → A, no: b = false → A) → A { on_test(b, yes, no, b, Refl()) }
 
-        theorem on_test_is<A>(b: Bool, yes: b == true → A, no: b == false → A, x: A, y: (h: b == true) → x == yes(h), n: (h: b == false) → x == no(h), c: Bool): (h: b == c) → x == on_test(b, yes, no, c, h) {
+        theorem on_test_is<A>(b: Bool, yes: b = true → A, no: b = false → A, x: A, y: (h: b = true) → x = yes(h), n: (h: b = false) → x = no(h), c: Bool): (h: b = c) → x = on_test(b, yes, no, c, h) {
             match c {
                 true => y,
                 false => n
             }
         }
 
-        theorem by_test_is<A>(b: Bool, yes: b == true → A, no: b == false → A, x: A, y: (h: b == true) → x == yes(h), n: (h: b == false) → x == no(h)): x == by_test(b, yes, no) { on_test_is(b, yes, no, x, y, n, b, Refl()) }
+        theorem by_test_is<A>(b: Bool, yes: b = true → A, no: b = false → A, x: A, y: (h: b = true) → x = yes(h), n: (h: b = false) → x = no(h)): x = by_test(b, yes, no) { on_test_is(b, yes, no, x, y, n, b, Refl()) }
 
         // A count below the width, held by a word of that width.
-        theorem count_fits(w: Width, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): in_word(c) { cong_args(leb, mapped(|n: Nat| Succ(n), p), BitVec::toNat_ofNat(bits(w), bits(w), lt_two_pow(bits(w)))).trans(h) }
+        theorem count_fits(w: Width, c: BitVec(bits(w)), n: ℕ, p: c.toNat() = n, h: leb(Succ(n), bits(w))): in_word(c) { cong_args(leb, mapped(λ(n: ℕ) => Succ(n), p), BitVec::toNat_ofNat(bits(w), bits(w), lt_two_pow(bits(w)))).trans(h) }
 
-        fn shl({ n: Nat }, x: BitVec(n), k: Nat, h: leb(Succ(k), n) == true) → BitVec(n) { BitVec::shift_left(x, k) }
+        fn shl({ n: ℕ }, x: BitVec(n), k: ℕ, h: leb(Succ(k), n)) → BitVec(n) { x.shift_left(k) }
 
-        fn shr({ n: Nat }, x: BitVec(n), k: Nat, h: leb(Succ(k), n) == true) → BitVec(n) { BitVec::shift_right(x, k) }
+        fn shr({ n: ℕ }, x: BitVec(n), k: ℕ, h: leb(Succ(k), n)) → BitVec(n) { x.shift_right(k) }
 
-        fn ror({ n: Nat }, x: BitVec(n), k: Nat, h: leb(Succ(k), n) == true) → BitVec(n) { BitVec::rotr(x, k) }
+        fn ror({ n: ℕ }, x: BitVec(n), k: ℕ, h: leb(Succ(k), n)) → BitVec(n) { x.rotr(k) }
 
-        fn sar({ n: Nat }, x: BitVec(n), k: Nat, h: leb(Succ(k), n) == true) → BitVec(n) { BitVec::arithmetic_shift_right(x, k) }
+        fn sar({ n: ℕ }, x: BitVec(n), k: ℕ, h: leb(Succ(k), n)) → BitVec(n) { x.arithmetic_shift_right(k) }
 
-        theorem shift_left(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::left, w), (x, (c, ())), BitVec::shift_left(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::shift_left(x), p)) }
+        theorem shift_left(w: Width, x, c: BitVec(bits(w)), n: ℕ, p: c.toNat() = n, h: leb(Succ(n), bits(w))): Computes(Op::shift(Shift::left, w), (x, (c, ())), x.shift_left(n)) { (count_fits(w, c, n, p, h), mapped(x.shift_left(), p)) }
 
-        theorem shift_right(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::right, w), (x, (c, ())), BitVec::shift_right(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::shift_right(x), p)) }
+        theorem shift_right(w: Width, x, c: BitVec(bits(w)), n: ℕ, p: c.toNat() = n, h: leb(Succ(n), bits(w))): Computes(Op::shift(Shift::right, w), (x, (c, ())), x.shift_right(n)) { (count_fits(w, c, n, p, h), mapped(x.shift_right(), p)) }
 
-        theorem signed_shift_right(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::signed_right, w), (x, (c, ())), BitVec::arithmetic_shift_right(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::arithmetic_shift_right(x), p)) }
+        theorem signed_shift_right(w: Width, x, c: BitVec(bits(w)), n: ℕ, p: c.toNat() = n, h: leb(Succ(n), bits(w))): Computes(Op::shift(Shift::signed_right, w), (x, (c, ())), x.arithmetic_shift_right(n)) { (count_fits(w, c, n, p, h), mapped(x.arithmetic_shift_right(), p)) }
 
-        theorem rotate_right(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::rotate_right, w), (x, (c, ())), BitVec::rotr(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::rotr(x), p)) }
+        theorem rotate_right(w: Width, x, c: BitVec(bits(w)), n: ℕ, p: c.toNat() = n, h: leb(Succ(n), bits(w))): Computes(Op::shift(Shift::rotate_right, w), (x, (c, ())), x.rotr(n)) { (count_fits(w, c, n, p, h), mapped(x.rotr(), p)) }
 
-        theorem bit_at(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::bit_of_word(w), (x, (c, ())), BitVec::bit_at(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::bit_at(x), p)) }
+        theorem bit_at(w: Width, x, c: BitVec(bits(w)), n: ℕ, p: c.toNat() = n, h: leb(Succ(n), bits(w))): Computes(Op::bit_of_word(w), (x, (c, ())), x.bit_at(n)) { (count_fits(w, c, n, p, h), mapped(x.bit_at(), p)) }
 
-        fn udiv_by({ n: Nat }, x, y: BitVec(n), h: BitVec::eq_bit(y, BitVec::zero()) == false) → BitVec(n) { BitVec::udiv(x, y) }
+        fn udiv_by({ n: ℕ }, x, y: BitVec(n), h: y.eq_bit(BitVec::zero) = false) → BitVec(n) { x.udiv(y) }
 
-        fn urem_by({ n: Nat }, x, y: BitVec(n), h: BitVec::eq_bit(y, BitVec::zero()) == false) → BitVec(n) { BitVec::urem(x, y) }
+        fn urem_by({ n: ℕ }, x, y: BitVec(n), h: y.eq_bit(BitVec::zero) = false) → BitVec(n) { x.urem(y) }
 
-        theorem divide(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::quotient, w), (x, (y, ())), udiv_by(x, y, h)) { (h, Refl()) }
+        theorem divide(w: Width, x, y: BitVec(bits(w)), h: y.eq_bit(BitVec::zero) = false): Computes(Op::divide(Divide::quotient, w), (x, (y, ())), udiv_by(x, y, h)) { (h, Refl()) }
 
-        theorem remainder(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::remainder, w), (x, (y, ())), urem_by(x, y, h)) { (h, Refl()) }
+        theorem remainder(w: Width, x, y: BitVec(bits(w)), h: y.eq_bit(BitVec::zero) = false): Computes(Op::divide(Divide::remainder, w), (x, (y, ())), urem_by(x, y, h)) { (h, Refl()) }
 
         // The high half of a product, for programs that ask for it.
         theorem high_product(x, y: BitVec(64)): Computes(Op::high_product, (x, (y, ())), high_half(x, y)) { ((), Refl()) }
 
         // Without a test, for a word that is seen not to be zero, such as the one of `x / 2`.
-        theorem divide_known(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::quotient, w), (x, (y, ())), BitVec::udiv(x, y)) { (h, Refl()) }
+        theorem divide_known(w: Width, x, y: BitVec(bits(w)), h: y.eq_bit(BitVec::zero) = false): Computes(Op::divide(Divide::quotient, w), (x, (y, ())), x.udiv(y)) { (h, Refl()) }
 
-        theorem remainder_known(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::remainder, w), (x, (y, ())), BitVec::urem(x, y)) { (h, Refl()) }
+        theorem remainder_known(w: Width, x, y: BitVec(bits(w)), h: y.eq_bit(BitVec::zero) = false): Computes(Op::divide(Divide::remainder, w), (x, (y, ())), x.urem(y)) { (h, Refl()) }
 
         // What the library's division gives for zero.
-        theorem udiv({ n: Nat }, x, y: BitVec(n)): BitVec::udiv(x, y) == by_test(BitVec::eq_bit(y, BitVec::zero()), |_| BitVec::all_ones(), |h| udiv_by(x, y, h)) { by_test_is(_, _, _, _, |h| mapped(BitVec::udiv(x), BitVec::eq_of_eq_bit(n, y, BitVec::zero(), h)).trans(BitVec::udiv_zero(x)), |_| Refl()) }
+        theorem udiv({ n: ℕ }, x, y: BitVec(n)): x.udiv(y) = by_test(y.eq_bit(BitVec::zero), λ _ => BitVec::all_ones, λ h => udiv_by(x, y, h)) { by_test_is(_, _, _, _, λ h => mapped(x.udiv(), BitVec::eq_of_eq_bit(n, y, BitVec::zero, h)).trans(BitVec::udiv_zero(x)), λ _ => Refl()) }
 
-        theorem urem({ n: Nat }, x, y: BitVec(n)): BitVec::urem(x, y) == by_test(BitVec::eq_bit(y, BitVec::zero()), |_| x, |h| urem_by(x, y, h)) { by_test_is(_, _, _, _, |h| mapped(BitVec::urem(x), BitVec::eq_of_eq_bit(n, y, BitVec::zero(), h)).trans(BitVec::urem_zero(x)), |_| Refl()) }
+        theorem urem({ n: ℕ }, x, y: BitVec(n)): x.urem(y) = by_test(y.eq_bit(BitVec::zero), λ _ => x, λ h => urem_by(x, y, h)) { by_test_is(_, _, _, _, λ h => mapped(x.urem(), BitVec::eq_of_eq_bit(n, y, BitVec::zero, h)).trans(BitVec::urem_zero(x)), λ _ => Refl()) }
 
         // A shift by the width or more leaves nothing.
-        theorem not_below(n, k: Nat, h: leb(Succ(k), n) == false): n <= k {
+        theorem not_below(n, k: ℕ, h: leb(Succ(k), n) = false): n <= k {
             match below_or_ge(k, n) {
                 Inl(low) => false_elim(not_le_of_leb(Succ(k), n, h)(low)),
                 Inr(g) => g
             }
         }
 
-        theorem under_shift(i, n, k: Nat, low: i < n, h: n <= k): i < k { by omega }
+        theorem under_shift(i, n, k: ℕ, low: i < n, h: n <= k): i < k { by omega }
 
-        theorem over_shift(i, n, k: Nat, h: n <= k): n <= k + i { by omega }
+        theorem over_shift(i, n, k: ℕ, h: n <= k): n <= k + i { by omega }
 
-        theorem shl_past({ n: Nat }, x: BitVec(n), k: Nat, h: n <= k): BitVec::shift_left(x, k) == BitVec::zero() { BitVec::eq_zero_of_bits_false(n, _, |i, low| BitVec::bit_at_shift_left_lt(n, x, k, i, low, under_shift(i, n, k, low, h))) }
+        theorem shl_past({ n: ℕ }, x: BitVec(n), k: ℕ, h: n <= k): x.shift_left(k) = BitVec::zero { BitVec::eq_zero_of_bits_false(n, _, λ i low => BitVec::bit_at_shift_left_lt(n, x, k, i, low, under_shift(i, n, k, low, h))) }
 
-        theorem shr_past({ n: Nat }, x: BitVec(n), k: Nat, h: n <= k): BitVec::shift_right(x, k) == BitVec::zero() { BitVec::eq_zero_of_bits_false(n, _, |i, low| BitVec::bit_at_shift_right(n, x, k, i).trans(BitVec::bit_at_ge(n, x, k + i, over_shift(i, n, k, h)))) }
+        theorem shr_past({ n: ℕ }, x: BitVec(n), k: ℕ, h: n <= k): x.shift_right(k) = BitVec::zero { BitVec::eq_zero_of_bits_false(n, _, λ i low => BitVec::bit_at_shift_right(n, x, k, i).trans(BitVec::bit_at_ge(n, x, k + i, over_shift(i, n, k, h)))) }
 
-        theorem shl_tested({ n: Nat }, x: BitVec(n), k: Nat): BitVec::shift_left(x, k) == by_test(leb(Succ(k), n), |h| shl(x, k, h), |_| BitVec::zero()) { by_test_is(_, _, _, _, |_| Refl(), |h| shl_past(x, k, not_below(n, k, h))) }
+        theorem shl_tested({ n: ℕ }, x: BitVec(n), k: ℕ): x.shift_left(k) = by_test(leb(Succ(k), n), λ h => shl(x, k, h), λ _ => BitVec::zero) { by_test_is(_, _, _, _, λ _ => Refl(), λ h => shl_past(x, k, not_below(n, k, h))) }
 
-        theorem shr_tested({ n: Nat }, x: BitVec(n), k: Nat): BitVec::shift_right(x, k) == by_test(leb(Succ(k), n), |h| shr(x, k, h), |_| BitVec::zero()) { by_test_is(_, _, _, _, |_| Refl(), |h| shr_past(x, k, not_below(n, k, h))) }
+        theorem shr_tested({ n: ℕ }, x: BitVec(n), k: ℕ): x.shift_right(k) = by_test(leb(Succ(k), n), λ h => shr(x, k, h), λ _ => BitVec::zero) { by_test_is(_, _, _, _, λ _ => Refl(), λ h => shr_past(x, k, not_below(n, k, h))) }
 
-        theorem nothing_left(n, k: Nat, h: n <= k): rotation_rest(n, k) == 0 { by omega }
+        theorem nothing_left(n, k: ℕ, h: n <= k): rotation_rest(n, k) = 0 { by omega }
 
         // A turn by the width or more leaves the word as it is.
-        theorem ror_past({ n: Nat }, x: BitVec(n), k: Nat, h: n <= k): BitVec::rotr(x, k) == x { cong_args(BitVec::bor, shr_past(x, k, h), mapped(BitVec::shift_left(x), nothing_left(n, k, h)).trans(Refl())).trans(BitVec::bor_zero_l(n, x)) }
+        theorem ror_past({ n: ℕ }, x: BitVec(n), k: ℕ, h: n <= k): x.rotr(k) = x { cong_args(BitVec::bor, shr_past(x, k, h), mapped(x.shift_left(), nothing_left(n, k, h)).trans(Refl())).trans(BitVec::bor_zero_l(n, x)) }
 
-        theorem ror_tested({ n: Nat }, x: BitVec(n), k: Nat): BitVec::rotr(x, k) == by_test(leb(Succ(k), n), |h| ror(x, k, h), |_| x) { by_test_is(_, _, _, _, |_| Refl(), |h| ror_past(x, k, not_below(n, k, h))) }
+        theorem ror_tested({ n: ℕ }, x: BitVec(n), k: ℕ): x.rotr(k) = by_test(leb(Succ(k), n), λ h => ror(x, k, h), λ _ => x) { by_test_is(_, _, _, _, λ _ => Refl(), λ h => ror_past(x, k, not_below(n, k, h))) }
 
         // The first `n` items of fewer than `n` are all of them, and after that there is nothing.
-        fn first<A>(xs: List<A>, n: Nat, h: leb(n, len(xs)) == true) → List<A> { take(xs, n) }
+        fn first<A>(xs: List<A>, n: ℕ, h: leb(n, xs.len())) → List<A> { xs.take(n) }
 
-        fn after<A>(xs: List<A>, n: Nat, h: leb(n, len(xs)) == true) → List<A> { drop(xs, n) }
+        fn after<A>(xs: List<A>, n: ℕ, h: leb(n, xs.len())) → List<A> { xs.drop(n) }
 
-        theorem past(n, k: Nat, h: leb(n, k) == false): k <= n {
+        theorem past(n, k: ℕ, h: leb(n, k) = false): k <= n {
             have no := not_le_of_leb(n, k, h);
             by omega
         }
 
-        theorem none_past<A>(xs: List<A>, n: Nat, h: len(xs) <= n): drop(xs, n) == Nil { drop_all(xs, n, |low| by omega) }
+        theorem none_past<A>(xs: List<A>, n: ℕ, h: xs.len() <= n): xs.drop(n) = [] { drop_all(xs, n, λ low => by omega) }
 
-        theorem all_before<A>(xs: List<A>, n: Nat, h: len(xs) <= n): take(xs, n) == xs { append_nil(take(xs, n)).symm.trans(mapped(|ys: List<A>| append(take(xs, n), ys), none_past(xs, n, h).symm)).trans(take_append_drop(xs, n)) }
+        theorem all_before<A>(xs: List<A>, n: ℕ, h: xs.len() <= n): xs.take(n) = xs { append_nil(xs.take(n)).symm.trans(mapped(λ(ys: List<A>) => xs.take(n) ++ ys, none_past(xs, n, h).symm)).trans(take_append_drop(xs, n)) }
 
         // ## Places that are sums
         // `i + 1` is the number in the word `i + 1` only if that doesn't wrap. A place in a
         // buffer never does: it is at most the length, and that is less than 2 ^ 64.
-        theorem place_fits(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: n <= len(xs), s: small(Ty::buffer(w))(xs)): n == BitVec::toNat(BitVec::ofNat(n, n := 64)) {
-            have fits: len(xs) < pow(2, 64) := s;
+        theorem place_fits(w: Width, xs: List<BitVec(bits(w))>, n: ℕ, h: n <= xs.len(), s: small(Ty::buffer(w))(xs)): n = BitVec::ofNat(n, n := 64).toNat() {
+            have fits: xs.len() < pow(2, 64) := s;
             BitVec::toNat_ofNat(64, n, by omega).symm
         }
 
-        theorem word_inside(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: ∥n < len(xs)∥, s: small(Ty::buffer(w))(xs)): ∥BitVec::toNat(BitVec::ofNat(n, n := 64)) < len(xs)∥ {
+        theorem word_inside(w: Width, xs: List<BitVec(bits(w))>, n: ℕ, h: ∥n < xs.len()∥, s: small(Ty::buffer(w))(xs)): ∥BitVec::ofNat(n, n := 64).toNat() < xs.len()∥ {
             have is := place_fits(w, xs, n, by omega, s);
             by omega
         }
 
-        theorem at_sum(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: ∥n < len(xs)∥, s: small(Ty::buffer(w))(xs)): std::data::list::words::at(xs, n, h) == std::data::list::words::at(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), word_inside(w, xs, n, h, s)) {
-            at_of_nth_eq(xs, xs, n, _, h, _, mapped(|k: Nat| nth(xs, k), place_fits(w, xs, n, by omega, s)))
+        theorem at_sum(w: Width, xs: List<BitVec(bits(w))>, n: ℕ, h: ∥n < xs.len()∥, s: small(Ty::buffer(w))(xs)): std::data::list::words::at(xs, n, h) = std::data::list::words::at(xs, BitVec::ofNat(n, n := 64).toNat(), word_inside(w, xs, n, h, s)) {
+            at_of_nth_eq(xs, xs, n, _, h, _, mapped(λ(k: ℕ) => xs.get(k), place_fits(w, xs, n, by omega, s)))
         }
 
-        theorem put_at_sum(w: Width, xs: List<BitVec(bits(w))>, n: Nat, v: BitVec(bits(w)), h: ∥n < len(xs)∥, s: small(Ty::buffer(w))(xs)): std::data::list::words::put_at(xs, n, v, h) == std::data::list::words::put_at(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), v, word_inside(w, xs, n, h, s)) {
-            mapped(|k: Nat| replace(xs, k, v), place_fits(w, xs, n, by omega, s))
+        theorem put_at_sum(w: Width, xs: List<BitVec(bits(w))>, n: ℕ, v: BitVec(bits(w)), h: ∥n < xs.len()∥, s: small(Ty::buffer(w))(xs)): std::data::list::words::put_at(xs, n, v, h) = std::data::list::words::put_at(xs, BitVec::ofNat(n, n := 64).toNat(), v, word_inside(w, xs, n, h, s)) {
+            mapped(λ(k: ℕ) => xs.replace(k, v), place_fits(w, xs, n, by omega, s))
         }
 
-        theorem first_sum(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: leb(n, len(xs)) == true, s: small(Ty::buffer(w))(xs)): first(xs, n, h) == first(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), along(|k: Nat| leb(k, len(xs)) == true, place_fits(w, xs, n, le_of_leb(n, len(xs), h), s), h)) {
-            mapped(|k: Nat| take(xs, k), place_fits(w, xs, n, le_of_leb(n, len(xs), h), s))
+        theorem first_sum(w: Width, xs: List<BitVec(bits(w))>, n: ℕ, h: leb(n, xs.len()), s: small(Ty::buffer(w))(xs)): first(xs, n, h) = first(xs, BitVec::ofNat(n, n := 64).toNat(), along(λ(k: ℕ) => leb(k, xs.len()), place_fits(w, xs, n, le_of_leb(n, xs.len(), h), s), h)) {
+            mapped(λ(k: ℕ) => xs.take(k), place_fits(w, xs, n, le_of_leb(n, xs.len(), h), s))
         }
 
-        theorem after_sum(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: leb(n, len(xs)) == true, s: small(Ty::buffer(w))(xs)): after(xs, n, h) == after(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), along(|k: Nat| leb(k, len(xs)) == true, place_fits(w, xs, n, le_of_leb(n, len(xs), h), s), h)) {
-            mapped(|k: Nat| drop(xs, k), place_fits(w, xs, n, le_of_leb(n, len(xs), h), s))
+        theorem after_sum(w: Width, xs: List<BitVec(bits(w))>, n: ℕ, h: leb(n, xs.len()), s: small(Ty::buffer(w))(xs)): after(xs, n, h) = after(xs, BitVec::ofNat(n, n := 64).toNat(), along(λ(k: ℕ) => leb(k, xs.len()), place_fits(w, xs, n, le_of_leb(n, xs.len(), h), s), h)) {
+            mapped(λ(k: ℕ) => xs.drop(k), place_fits(w, xs, n, le_of_leb(n, xs.len(), h), s))
         }
 
         // A place can be written in two ways, each with its own proof that it is one.
-        theorem place_written<B>(P: Nat → Sort, f: (i: Nat) → P(i) → B, one: ∀ i: Nat, ∀ g: P(i), ∀ h: P(i), f(i, g) == f(i, h), i, k: Nat, e: i == k, h: P(i)): f(i, h) == f(k, along(P, e, h)) {
-            have all: (∀ g: P(k), f(i, h) == f(k, g)) := along(λ k => ∀ g: P(k), f(i, h) == f(k, g), e, λ g => one(i, h, g));
+        theorem place_written<B>(P: ℕ → Sort, f: (i: ℕ) → P(i) → B, one: ∀ i: ℕ, ∀ g: P(i), ∀ h: P(i), f(i, g) = f(i, h), i, k: ℕ, e: i = k, h: P(i)): f(i, h) = f(k, along(P, e, h)) {
+            have all: (∀ g: P(k), f(i, h) = f(k, g)) := along(λ k => ∀ g: P(k), f(i, h) = f(k, g), e, λ g => one(i, h, g));
             all(_)
         }
 
         // Several places from `k` on, in the lanes of a register.
-        theorem first_of(k, n, m: Nat, h: k + n <= m): k <= m { by omega }
+        theorem first_of(k, n, m: ℕ, h: k + n <= m): k <= m { by omega }
 
-        theorem load_sum(w: Width, xs: List<BitVec(bits(w))>, k, n: Nat, h: k + n <= len(xs), s: small(Ty::buffer(w))(xs)): Lanes::load(xs, k, n, h) == Lanes::load(xs, BitVec::toNat(BitVec::ofNat(k, n := 64)), n, along(|k: Nat| k + n <= len(xs), place_fits(w, xs, k, first_of(k, n, _, h), s), h)) {
-            place_written(|k: Nat| k + n <= len(xs), |k, h| Lanes::load(xs, k, n, h), |k, g, h| cong_fn(|h: k + n <= len(xs)| Lanes::load(xs, k, n, h), le_unique(_, _, g, h)), k, _, place_fits(w, xs, k, first_of(k, n, _, h), s), h)
+        theorem load_sum(w: Width, xs: List<BitVec(bits(w))>, k, n: ℕ, h: k + n <= xs.len(), s: small(Ty::buffer(w))(xs)): Lanes::load(xs, k, n, h) = Lanes::load(xs, BitVec::ofNat(k, n := 64).toNat(), n, along(λ(k: ℕ) => k + n <= xs.len(), place_fits(w, xs, k, first_of(k, n, _, h), s), h)) {
+            place_written(λ(k: ℕ) => k + n <= xs.len(), λ k h => Lanes::load(xs, k, n, h), λ k g h => cong_fn(λ(h: k + n <= xs.len()) => Lanes::load(xs, k, n, h), le_unique(_, _, g, h)), k, _, place_fits(w, xs, k, first_of(k, n, _, h), s), h)
         }
 
-        theorem store_sum(n: Nat, w: Width, xs: List<BitVec(bits(w))>, k: Nat, x: Lanes<BitVec(bits(w)), n>, h: k + n <= len(xs), s: small(Ty::buffer(w))(xs)): Lanes::put(xs, k, x, h) == Lanes::put(xs, BitVec::toNat(BitVec::ofNat(k, n := 64)), x, along(|k: Nat| k + n <= len(xs), place_fits(w, xs, k, first_of(k, n, _, h), s), h)) {
-            place_written(|k: Nat| k + n <= len(xs), |k, h| Lanes::put(xs, k, x, h), |k, g, h| cong_fn(|h: k + n <= len(xs)| Lanes::put(xs, k, x, h), le_unique(_, _, g, h)), k, _, place_fits(w, xs, k, first_of(k, n, _, h), s), h)
+        theorem store_sum(n: ℕ, w: Width, xs: List<BitVec(bits(w))>, k: ℕ, x: Lanes<BitVec(bits(w)), n>, h: k + n <= xs.len(), s: small(Ty::buffer(w))(xs)): Lanes::put(xs, k, x, h) = Lanes::put(xs, BitVec::ofNat(k, n := 64).toNat(), x, along(λ(k: ℕ) => k + n <= xs.len(), place_fits(w, xs, k, first_of(k, n, _, h), s), h)) {
+            place_written(λ(k: ℕ) => k + n <= xs.len(), λ k h => Lanes::put(xs, k, x, h), λ k g h => cong_fn(λ(h: k + n <= xs.len()) => Lanes::put(xs, k, x, h), le_unique(_, _, g, h)), k, _, place_fits(w, xs, k, first_of(k, n, _, h), s), h)
         }
 
-        theorem prefix_tested<A>(xs: List<A>, n: Nat): take(xs, n) == by_test(leb(n, len(xs)), |h| first(xs, n, h), |_| xs) { by_test_is(_, _, _, _, |_| Refl(), |h| all_before(xs, n, past(_, _, h))) }
+        theorem prefix_tested<A>(xs: List<A>, n: ℕ): xs.take(n) = by_test(leb(n, xs.len()), λ h => first(xs, n, h), λ _ => xs) { by_test_is(_, _, _, _, λ _ => Refl(), λ h => all_before(xs, n, past(_, _, h))) }
 
-        theorem suffix_tested<A>(xs: List<A>, n: Nat): drop(xs, n) == by_test(leb(n, len(xs)), |h| after(xs, n, h), |_| Nil) { by_test_is(_, _, _, _, |_| Refl(), |h| none_past(xs, n, past(_, _, h))) }
+        theorem suffix_tested<A>(xs: List<A>, n: ℕ): xs.drop(n) = by_test(leb(n, xs.len()), λ h => after(xs, n, h), λ _ => []) { by_test_is(_, _, _, _, λ _ => Refl(), λ h => none_past(xs, n, past(_, _, h))) }
 
-        theorem first_by(w: Width, xs: List<BitVec(bits(w))>, k: BitVec(64), n: Nat, h: leb(n, len(xs)) == true, p: BitVec::toNat(k) == n): Computes(Op::prefix(w), (xs, (k, ())), first(xs, n, h)) { prefix(w, xs, k, n, p, h) }
+        theorem first_by(w: Width, xs: List<BitVec(bits(w))>, k: BitVec(64), n: ℕ, h: leb(n, xs.len()), p: k.toNat() = n): Computes(Op::prefix(w), (xs, (k, ())), first(xs, n, h)) { prefix(w, xs, k, n, p, h) }
 
-        theorem after_by(w: Width, xs: List<BitVec(bits(w))>, k: BitVec(64), n: Nat, h: leb(n, len(xs)) == true, p: BitVec::toNat(k) == n): Computes(Op::suffix(w), (xs, (k, ())), after(xs, n, h)) { suffix(w, xs, k, n, p, h) }
+        theorem after_by(w: Width, xs: List<BitVec(bits(w))>, k: BitVec(64), n: ℕ, h: leb(n, xs.len()), p: k.toNat() = n): Computes(Op::suffix(w), (xs, (k, ())), after(xs, n, h)) { suffix(w, xs, k, n, p, h) }
 
-        theorem shl_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::left, w), (x, (c, ())), shl(x, n, h)) { shift_left(w, x, c, n, p, h) }
+        theorem shl_by(w: Width, x, c: BitVec(bits(w)), n: ℕ, h: leb(Succ(n), bits(w)), p: c.toNat() = n): Computes(Op::shift(Shift::left, w), (x, (c, ())), shl(x, n, h)) { shift_left(w, x, c, n, p, h) }
 
-        theorem shr_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::right, w), (x, (c, ())), shr(x, n, h)) { shift_right(w, x, c, n, p, h) }
+        theorem shr_by(w: Width, x, c: BitVec(bits(w)), n: ℕ, h: leb(Succ(n), bits(w)), p: c.toNat() = n): Computes(Op::shift(Shift::right, w), (x, (c, ())), shr(x, n, h)) { shift_right(w, x, c, n, p, h) }
 
-        theorem ror_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::rotate_right, w), (x, (c, ())), ror(x, n, h)) { rotate_right(w, x, c, n, p, h) }
+        theorem ror_by(w: Width, x, c: BitVec(bits(w)), n: ℕ, h: leb(Succ(n), bits(w)), p: c.toNat() = n): Computes(Op::shift(Shift::rotate_right, w), (x, (c, ())), ror(x, n, h)) { rotate_right(w, x, c, n, p, h) }
 
-        theorem sar_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::signed_right, w), (x, (c, ())), sar(x, n, h)) { signed_shift_right(w, x, c, n, p, h) }
+        theorem sar_by(w: Width, x, c: BitVec(bits(w)), n: ℕ, h: leb(Succ(n), bits(w)), p: c.toNat() = n): Computes(Op::shift(Shift::signed_right, w), (x, (c, ())), sar(x, n, h)) { signed_shift_right(w, x, c, n, p, h) }
     }
 
     // ## Going over what comes from an input
@@ -350,25 +350,25 @@ namespace Native {
     // made. This is the same loop, and it asks for one after the other.
     //
     // The round that the answer `got` leads to. `less` is about `now`, which is the same.
-    fn one_turn<R, A, S>({ left: R → Nat }, body: A → S → S, p: Pair<R, S>, { now: Option<A> }, after: R, less: Source::Less(left, p.fst, (now, after)), got: Option<A>, is: now = got) → Pass<Pair<R, S>, Pair<S, R>>(λ p => left(p.fst), p) {
+    fn one_turn<R, A, S>({ left: R → ℕ }, body: A → S → S, p: R × S, { now: Option<A> }, after: R, less: Source::Less(left, p.fst, (now, after)), got: Option<A>, is: now = got) → Pass<R × S, S × R>(λ p => left(p.fst), p) {
         match got generalizing (is) {
             None => Done((p.snd, after)),
             Some(a) => Again(Lower { next: (after, body(a, p.snd)), less: Squash::mk(eq_subst_r(λ now => Source::Less(left, p.fst, (now, after)), is, less)) }),
         }
     }
 
-    fn in_turns<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S) → Loop<Pair<R, S>, Pair<S, R>> {
+    fn in_turns<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S) → Loop<R × S, S × R> {
         Loop {
             measure: λ p => source.left(p.fst),
             step: λ p => one_turn(body, p, (source.next(p.fst)).snd, source.less(p.fst), (source.next(p.fst)).fst, Refl())
         }
     }
 
-    theorem one_turn_is<R, A, S>({ left: R → Nat }, body: A → S → S, p: Pair<R, S>, run: Pair<R, S> → Pair<S, R>, { now: Option<A> }, after: R, less: Source::Less(left, p.fst, (now, after)), got: Option<A>, is: now = got): Pass::fold(λ p => left(p.fst), p, one_turn(body, p, after, less, got, is), λ t _ => run(t)) = match got {
+    theorem one_turn_is<R, A, S>({ left: R → ℕ }, body: A → S → S, p: R × S, run: R × S → S × R, { now: Option<A> }, after: R, less: Source::Less(left, p.fst, (now, after)), got: Option<A>, is: now = got): Pass::fold(λ p => left(p.fst), p, one_turn(body, p, after, less, got, is), λ t _ => run(t)) = match got {
         None => (p.snd, after),
         Some(a) => run((after, body(a, p.snd))),
     } {
-        match got generalizing (is) {
+        match got {
             None => Refl(),
             Some(_) => Refl(),
         }
@@ -378,7 +378,7 @@ namespace Native {
         Source::induct(λ from => ∀ s: S, Loop::run(in_turns(body), (from, s)) = (rounds(body, coming(from), s), ended(from)), λ from later s => {
             Eq::trans(Loop::run_unfold(in_turns(body), (from, s)), Eq::trans(one_turn_is(body, (from, s), Loop::run(in_turns(body)), (source.next(from)).snd, source.less(from), (source.next(from)).fst, Refl()), {
                 rw(coming_next(from), ended_next(from));
-                match source.next(from) generalizing (later) {
+                match source.next(from) {
                     (None, _) => Refl(),
                     (Some(a), after) => later(body(a, s)),
                 }
@@ -386,7 +386,7 @@ namespace Native {
         }, from)
     }
 
-    theorem source_in_turns<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R, s: S): (Loop::run(Loop::each(body), (coming(from), s)), ended(from)) = Loop::run(in_turns(body), (from, s)) {
+    theorem source_in_turns<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R, s: S): (Loop::each(body).run((coming(from), s)), ended(from)) = Loop::run(in_turns(body), (from, s)) {
         rw(rounds_run(body, coming(from), s), in_turns_is(body, from, s));
         Refl()
     }
@@ -394,15 +394,15 @@ namespace Native {
     // ## Loops with `for`
     // Going over a list is counting over its places, and counting to a number that
     // a word holds is counting with a word.
-    theorem each_counts<A, S>(body: A → S → S, xs: List<A>, s: S): Loop::run(Loop::each(body), (xs, s)) == Loop::run(Loop::count(len(xs), λ i s h => body(at(xs, i, h), s)), (0, s)) { Loop::each_is_count(body, xs, s) }
+    theorem each_counts<A, S>(body: A → S → S, xs: List<A>, s: S): Loop::each(body).run((xs, s)) = Loop::count(xs.len(), λ i s h => body(at(xs, i, h), s)).run((0, s)) { Loop::each_is_count(body, xs, s) }
 
-    theorem counts_by_word<S>(w: Width, m: Nat, body: (i: Nat) → S → i < m → S, s: S, x: BitVec(bits(w)), p: BitVec::toNat(x) == m): Loop::run(Loop::count(m, body), (0, s)) == Loop::run(Loop::count_by(BitVec::op_count(), x, λ i s h => body(BitVec::toNat(i), s, J(λ m e => BitVec::toNat(i) < m, h, p))), (BitVec::ofNat(0), s)) { J(λ m p => (body: (i: Nat) → S → i < m → S) → Loop::run(Loop::count(m, body), (0, s)) == Loop::run(Loop::count_by(BitVec::op_count(), x, λ i s h => body(BitVec::toNat(i), s, J(λ m e => BitVec::toNat(i) < m, h, p))), (BitVec::ofNat(0), s)), λ body => Loop::count_is_by(BitVec::op_count(), x, body, s), p)(body) }
+    theorem counts_by_word<S>(w: Width, m: ℕ, body: (i: ℕ) → S → i < m → S, s: S, x: BitVec(bits(w)), p: x.toNat() = m): Loop::count(m, body).run((0, s)) = Loop::count_by(BitVec::op_count, x, λ i s h => body(i.toNat(), s, J(λ m e => i.toNat() < m, h, p))).run((BitVec::ofNat(0), s)) { J(λ m p => (body: (i: ℕ) → S → i < m → S) → Loop::count(m, body).run((0, s)) = Loop::count_by(BitVec::op_count, x, λ i s h => body(i.toNat(), s, J(λ m e => i.toNat() < m, h, p))).run((BitVec::ofNat(0), s)), λ body => Loop::count_is_by(BitVec::op_count, x, body, s), p)(body) }
 
     // The same for loops that `return`, `e?` or `break` can end early.
-    theorem each_until_counts<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, xs: List<A>, s: S): Loop::run(Loop::each_until(body, result), (xs, s)) = Loop::run(Loop::count_until(len(xs), λ i s h => body(at(xs, i, h), s), result), (0, s)) { Loop::each_until_is_count(body, result, xs, s) }
+    theorem each_until_counts<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, xs: List<A>, s: S): Loop::each_until(body, result).run((xs, s)) = Loop::count_until(xs.len(), λ i s h => body(at(xs, i, h), s), result).run((0, s)) { Loop::each_until_is_count(body, result, xs, s) }
 
-    theorem counts_until_by_word<S, R>(w: Width, m: ℕ, body: (i: ℕ) → S → i < m → Leaving<S, R>, result: S → R, s: S, x: BitVec(bits(w)), p: BitVec::toNat(x) = m): Loop::run(Loop::count_until(m, body, result), (0, s)) = Loop::run(Loop::count_by_until(BitVec::op_count(), x, λ i s h => body(BitVec::toNat(i), s, J(λ m e => BitVec::toNat(i) < m, h, p)), result), (BitVec::ofNat(0), s)) {
-        J(λ m p => ∀ body: (i: ℕ) → S → i < m → Leaving<S, R>, Loop::run(Loop::count_until(m, body, result), (0, s)) = Loop::run(Loop::count_by_until(BitVec::op_count(), x, λ i s h => body(BitVec::toNat(i), s, J(λ m e => BitVec::toNat(i) < m, h, p)), result), (BitVec::ofNat(0), s)), λ body => Loop::count_until_is_by(BitVec::op_count(), x, body, result, s), p)(body)
+    theorem counts_until_by_word<S, R>(w: Width, m: ℕ, body: (i: ℕ) → S → i < m → Leaving<S, R>, result: S → R, s: S, x: BitVec(bits(w)), p: x.toNat() = m): Loop::count_until(m, body, result).run((0, s)) = Loop::count_by_until(BitVec::op_count, x, λ i s h => body(i.toNat(), s, J(λ m e => i.toNat() < m, h, p)), result).run((BitVec::ofNat(0), s)) {
+        J(λ m p => ∀ body: (i: ℕ) → S → i < m → Leaving<S, R>, Loop::count_until(m, body, result).run((0, s)) = Loop::count_by_until(BitVec::op_count, x, λ i s h => body(i.toNat(), s, J(λ m e => i.toNat() < m, h, p)), result).run((BitVec::ofNat(0), s)), λ body => Loop::count_until_is_by(BitVec::op_count, x, body, result, s), p)(body)
     }
 
     register native Form::add;

@@ -43,79 +43,79 @@ import self::one_way_back;
 namespace Native {
     namespace Owning {
         namespace InHeap {
-            theorem next_one(n, i: Nat): Succ(n) + i == n + Succ(i) { by omega }
+            theorem next_one(n, i: ℕ): Succ(n) + i = n + Succ(i) { by omega }
 
-            theorem nth_from(k: Nat): (n, i: Nat) → i < k → nth(Outline::from_on(n, k), i) == Some(n + i) {
+            theorem nth_from(k: ℕ): (n, i: ℕ) → i < k → Outline::from_on(n, k).get(i) = Some(n + i) {
                 match k {
-                    Zero => |n, i, no| false_elim(below_empty(i, no)),
-                    Succ(k) with (ih) => |n, i| match i {
-                        Zero => |_| mapped(|n: Nat| Some(n), none_more(n)),
-                        Succ(i) => |low| (ih(Succ(n), i, below_pred(i, k, low))).trans(mapped(|n: Nat| Some(n), next_one(n, i)))
+                    0 => λ n i no => false_elim(below_empty(i, no)),
+                    k + 1 with (ih) => λ n i => match i {
+                        0 => λ _ => mapped(λ(n: ℕ) => Some(n), none_more(n)),
+                        i + 1 => λ low => (ih(Succ(n), i, below_pred(i, k, low))).trans(mapped(λ(n: ℕ) => Some(n), next_one(n, i)))
                     }
                 }
             }
 
             // # The things of a routine that ran out
-            struct Thing_back(u: Table<Value>, ks: List<Lent>, w: Outside(), k: Lent, m: Nat) {
+            struct Thing_back(u: Table<Value>, ks: List<Lent>, w: Outside, k: Lent, m: ℕ) {
                 x: Value,
-                there: Table::get(u, m) == Some(x),
-                then: w(k) == Some(x),
-                kind: is_kind(k, ks) == true
+                there: u.get(m) = Some(x),
+                then: w(k) = Some(x),
+                kind: is_kind(k, ks)
             }
 
-            theorem same_kind(l, k: Lent, yes: Option::is_some(Lent::same_(l, k)) == true): l == k {
-                match e: Lent::same_(l, k) {
-                    None => impossible_tf((mapped(|o: Option<l == k>| Option::is_some(o), e)).symm.trans(yes).symm),
+            theorem same_kind(l, k: Lent, yes: l.same_(k).is_some()): l = k {
+                match e: l.same_(k) {
+                    None => impossible_tf((mapped(λ(o: Option<(l = k)>) => o.is_some(), e)).symm.trans(yes).symm),
                     Some(p) => p
                 }
             }
 
-            theorem own_kind(k: Lent): Option::is_some(Lent::same_(k, k)) == true { mapped(|o: Option<k == k>| Option::is_some(o), Lent::same_self(k)) }
+            theorem own_kind(k: Lent): k.same_(k).is_some() { mapped(λ(o: Option<(k = k)>) => o.is_some(), Lent::same_self(k)) }
 
-            theorem thing_back(u: Table<Value>, w: Outside(), k: Lent, m: Nat, ks: List<Lent>): (n: Nat) → (things: List<Value>) → things_then(ks, w) == Some(things) → vals_at(u, Outline::from_on(n, len(things))) == Some(things) → newest(numbered(ks)(n), k) == Some(m) → Thing_back(u, ks, w, k, m) {
+            theorem thing_back(u: Table<Value>, w: Outside, k: Lent, m: ℕ, ks: List<Lent>): (n: ℕ) → (things: List<Value>) → things_then(ks, w) = Some(things) → vals_at(u, Outline::from_on(n, things.len())) = Some(things) → newest(numbered(ks)(n), k) = Some(m) → Thing_back(u, ks, w, k, m) {
                 match ks {
-                    Nil => |_, _, _, _, no| Option::none_ne_some(m, no, _),
-                    Cons(l, ks) with (ih) => |n, things, then, there, is| {
-                        let a = Option::bind_split(_, _, _, then);
-                        let b = Option::map_split(_, _, _, a.proof.right);
-                        let there2 = carry(|xs: List<Value>| vals_at(u, Outline::from_on(n, len(xs))) == Some(xs), _, _, b.proof.right.symm, there);
-                        let v = vals_split(there2);
-                        let eq = cons_inj(_, _, _, _, v.is_);
-                        have by_side: (b2: Bool) → Option::is_some(Lent::same_(l, k)) == b2 → on_side(b2, Some(n), newest(numbered(ks)(Succ(n)), k)) == Some(m) → Thing_back(u, Cons(l, ks), w, k, m) = |b2| match b2 {
-                            true => |yes, is| {
-                                let same_ = same_kind(l, k, yes);
-                                Thing_back::mk(a.witness, (mapped(Table::get(u), Option::some_inj(_, _, is))).symm.trans(v.one.trans(mapped(|x: Value| Some(x), eq.fst))), (mapped(w, same_)).symm.trans(a.proof.left), (mapped(|l: Lent| Bool::or(Option::is_some(Lent::same_(k, l)), is_kind(k, ks)), same_)).trans(mapped(|b: Bool| Bool::or(b, is_kind(k, ks)), own_kind(k))))
+                    [] => λ _ _ _ _ no => Option::none_ne_some(m, no, _),
+                    [l, ..ks] with (ih) => λ n things then there is => {
+                        let a := Option::bind_split(_, _, _, then);
+                        let b := Option::map_split(_, _, _, a.proof.right);
+                        let there2 := carry(λ(xs: List<Value>) => vals_at(u, Outline::from_on(n, xs.len())) = Some(xs), _, _, b.proof.right.symm, there);
+                        let v := vals_split(there2);
+                        let eq := cons_inj(_, _, _, _, v.is_);
+                        have by_side: (b2: Bool) → l.same_(k).is_some() = b2 → on_side(b2, Some(n), newest(numbered(ks)(Succ(n)), k)) = Some(m) → Thing_back(u, [l, ..ks], w, k, m) := λ b2 => match b2 {
+                            true => λ yes is => {
+                                let same_ := same_kind(l, k, yes);
+                                Thing_back::mk(a.witness, (mapped(u.get(), Option::some_inj(_, _, is))).symm.trans(v.one.trans(mapped(λ(x: Value) => Some(x), eq.fst))), (mapped(w, same_)).symm.trans(a.proof.left), (mapped(λ(l: Lent) => k.same_(l).is_some() || is_kind(k, ks), same_)).trans(mapped(λ(b: Bool) => b || is_kind(k, ks), own_kind(k))))
                             },
-                            false => |_, is| {
-                                let more = ih(Succ(n), b.witness, b.proof.left, v.more.trans(mapped(|xs: List<Value>| Some(xs), eq.snd)), is);
-                                Thing_back::mk(more.x, more.there, more.then, (mapped(|b: Bool| Bool::or(Option::is_some(Lent::same_(k, l)), b), more.kind)).trans(or_true_(_)))
+                            false => λ _ is => {
+                                let more := ih(Succ(n), b.witness, b.proof.left, v.more.trans(mapped(λ(xs: List<Value>) => Some(xs), eq.snd)), is);
+                                Thing_back::mk(more.x, more.there, more.then, (mapped(λ(b: Bool) => k.same_(l).is_some() || b, more.kind)).trans(or_true_(_)))
                             }
                         };
-                        by_side(Option::is_some(Lent::same_(l, k)), Refl(), is)
+                        by_side(l.same_(k).is_some(), Refl(), is)
                     }
                 }
             }
 
-            theorem none_of(k: Lent, ks: List<Lent>): (n: Nat) → newest(numbered(ks)(n), k) == None → is_kind(k, ks) == false {
+            theorem none_of(k: Lent, ks: List<Lent>): (n: ℕ) → newest(numbered(ks)(n), k) = None → is_kind(k, ks) = false {
                 match ks {
-                    Nil => |_, _| Refl(),
-                    Cons(l, ks) with (ih) => |n, is| {
-                        have by_side: (b: Bool) → Option::is_some(Lent::same_(l, k)) == b → on_side(b, Some(n), newest(numbered(ks)(Succ(n)), k)) == None → Bool::or(Option::is_some(Lent::same_(k, l)), is_kind(k, ks)) == false = |b| match b {
-                            true => |_, no| Option::none_ne_some(n, no.symm, _),
-                            false => |other, is| {
-                                have no: Option::is_some(Lent::same_(k, l)) == false = not_so(_, |yes| impossible_tf((own_kind(k)).symm.trans((mapped(|l: Lent| Option::is_some(Lent::same_(l, k)), same_kind(k, l, yes))).trans(other))));
-                                (mapped(|b: Bool| Bool::or(b, is_kind(k, ks)), no)).trans(ih(Succ(n), is))
+                    [] => λ _ _ => Refl(),
+                    [l, ..ks] with (ih) => λ n is => {
+                        have by_side: (b: Bool) → l.same_(k).is_some() = b → on_side(b, Some(n), newest(numbered(ks)(Succ(n)), k)) = None → (k.same_(l).is_some() || is_kind(k, ks)) = false := λ b => match b {
+                            true => λ _ no => Option::none_ne_some(n, no.symm, _),
+                            false => λ other is => {
+                                have no: k.same_(l).is_some() = false := not_so(_, λ yes => impossible_tf((own_kind(k)).symm.trans((mapped(λ(l: Lent) => l.same_(k).is_some(), same_kind(k, l, yes))).trans(other))));
+                                (mapped(λ(b: Bool) => b || is_kind(k, ks), no)).trans(ih(Succ(n), is))
                             }
                         };
-                        by_side(Option::is_some(Lent::same_(l, k)), Refl(), is)
+                        by_side(l.same_(k).is_some(), Refl(), is)
                     }
                 }
             }
 
             // # What all calls have in common
-            fn Call_gets(f: Native::Routine, D: Does(), C: Comes(), v: Vals(f.params)) → Sort { Or<Exists<Left(f.ways)>(|x| D(f, v, x)), Exists<Wanted>(|n| Exists<Outside()>(|w| Pair<Beyond(n), C(f, v, n, w)>))> }
+            fn Call_gets(f: Native::Routine, D: Does, C: Comes, v: Vals(f.params)) → Sort { (∃ x: Left(f.ways), D(f, v, x)) ∨ ∃ n: Wanted, ∃ w: Outside, Beyond(n) × C(f, v, n, w) }
 
-            theorem call_gets(D: Does(), C: Comes(), outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways), e: Env(ts), gets: Gets_there(outs, Native::Goes(D, outs, ts, Code::call(outs, ts, f, xs, to))(e), Asks(D, C, outs, ts, Code::call(outs, ts, f, xs, to))(e))): Call_gets(f, D, C, Native::read(f.params, e)(xs)) {
+            theorem call_gets(D: Does, C: Comes, outs: Ways, ts: Scope, f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways), e: Env(ts), gets: Gets_there(outs, Native::Goes(D, outs, ts, Code::call(outs, ts, f, xs, to))(e), Asks(D, C, outs, ts, Code::call(outs, ts, f, xs, to))(e))): Call_gets(f, D, C, Native::read(f.params, e)(xs)) {
                 match gets {
                     Inl(left) => Inl(⟨left.proof.witness, left.proof.proof.fst⟩),
                     Inr(out) => Inr(⟨out.witness, ⟨out.proof.proof.snd.witness, (out.proof.proof.fst, out.proof.proof.snd.proof.fst)⟩⟩)
@@ -123,27 +123,27 @@ namespace Native {
             }
 
             // It came back in the way `j`, and that is what is due there.
-            fn This_way(j: Nat, ys: List<Value>) → Nat → List<Value> → Sort { |i, xs| Pair<i == j, xs == ys> }
+            fn This_way(j: ℕ, ys: List<Value>) → ℕ → List<Value> → Sort { λ i xs => (i = j) × (xs = ys) }
 
-            theorem comes_as<X>(C: Heap_code, H: Heap_is::<X>(C), t: Table<Value>, heap: Option<List<Nat>>, m: X, new, ys, zs: List<Value>, eq: zs == ys, h: Heap_comes(C, H, t, heap, m, new, ys)): Heap_comes(C, H, t, heap, m, new, zs) { carry(|ys: List<Value>| Heap_comes(C, H, t, heap, m, new, ys), _, _, eq.symm, h) }
+            theorem comes_as<X>(C: Heap_code, H: Heap_is::<X>(C), t: Table<Value>, heap: Option<List<ℕ>>, m: X, new, ys, zs: List<Value>, eq: zs = ys, h: Heap_comes(C, H, t, heap, m, new, ys)): Heap_comes(C, H, t, heap, m, new, zs) { carry(λ(ys: List<Value>) => Heap_comes(C, H, t, heap, m, new, ys), _, _, eq.symm, h) }
 
             // **The routine came back,** and `c` is the call. `Q` is what is due after all the ways, with `g` blocks around them.
-            theorem back_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways), e: Env(ts), now, h: Now, t: Table<Value>, m: X, s: In_step(C, A.K.is_, A.was, A.given, now, e.vals, t, m), ls: List<Label>, fits: Labels_fit(ls, e.vals, t), vs, sent: List<Nat>, after: Contents(), blocks: List<Option<Nat>>, w: Went(C, A.K.is_, A.was, A.given, now, h, e.vals, t, m, s, vs, sent, there_are(blocks), after),
-                given: Bool, m2: X, holds: A.K.is_.Holds(m2, after), x: Left(f.ways), did: A.does_(f, Native::read(f.params, e)(xs), x), values, ys: List<Value>, kept: Kept(after, (returned(f.ways)(x)).snd, values, blocks), apart: NoDup(there_are(blocks)), comes: Heap_comes(C, A.K.is_, t, heap_back_(given, h), m2, values, ys), g, up: Nat, long: 0 < len(f.ways) → up + 1 == len(f.ways) + g, Q: End(),
-                due: (l: Nat) → (ys: List<Value>) → Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, Code::call(outs, ts, f, xs, to))(e), Asks(A.does_, A.asks, outs, ts, Code::call(outs, ts, f, xs, to))(e))(l, ys) → Q(g + l, ys), c, d: Raw, is: ways_back(C, ls, given, f.ways)(Outline::routes(outs, f.ways)(to), up, h, Out::ok(c)) == Out::ok(d),
-                call_: (R: End()) → R((returned(f.ways)(x)).fst, ys) → Ends(D, c, t, R)): Ends(D, d, t, Q)
+            theorem back_right<X>({ C: Heap_code }, { D: Does }, A: Around::<X>(C, D), outs: Ways, ts: Scope, f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways), e: Env(ts), now, h: Now, t: Table<Value>, m: X, s: In_step(C, A.K.is_, A.was, A.given, now, e.vals, t, m), ls: List<Label>, fits: Labels_fit(ls, e.vals, t), vs, sent: List<ℕ>, after: Contents, blocks: List<Option<ℕ>>, w: Went(C, A.K.is_, A.was, A.given, now, h, e.vals, t, m, s, vs, sent, there_are(blocks), after),
+                given: Bool, m2: X, holds: A.K.is_.Holds(m2, after), x: Left(f.ways), did: A.does_(f, Native::read(f.params, e)(xs), x), values, ys: List<Value>, kept: Kept(after, (returned(f.ways)(x)).snd, values, blocks), apart: NoDup(there_are(blocks)), comes: Heap_comes(C, A.K.is_, t, heap_back_(given, h), m2, values, ys), g, up: ℕ, long: 0 < f.ways.len() → up + 1 = f.ways.len() + g, Q: End,
+                due: (l: ℕ) → (ys: List<Value>) → Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, Code::call(outs, ts, f, xs, to))(e), Asks(A.does_, A.asks, outs, ts, Code::call(outs, ts, f, xs, to))(e))(l, ys) → Q(g + l, ys), c, d: Raw, is: ways_back(C, ls, given, f.ways)(Outline::routes(outs, f.ways)(to), up, h, Out::ok(c)) = Out::ok(d),
+                call_: (R: End) → R((returned(f.ways)(x)).fst, ys) → Ends(D, c, t, R)): Ends(D, d, t, Q)
             {
-                let j = (returned(f.ways)(x)).fst;
-                let zs = (returned(f.ways)(x)).snd;
-                let W = This_way(j, ys);
-                let tos = Outline::routes(outs, f.ways)(to);
-                let ty = way_types(f.ways)(x, j, zs, Refl());
-                let inner = call_(Ways_due(f.ways)(W, Q), due_here(f.ways)(W, Q, j, ys, ty.snd, (Refl(), Refl())));
-                ways_end(C, D, ls, given, h, t, g, f.ways)(W, Q, tos, up, c, d, long, is, |i, us, at_, ys2, this, up2, a, went, R, land| {
-                    have types_: types(zs) == us = Option::some_inj(_, _, ty.fst.symm.trans((mapped(|i: Nat| nth(f.ways, i), this.fst)).symm.trans(at_)));
-                    let l = Places::at_or(tos, 0)(i);
-                    have way: returned(outs)(route(outs, f.ways)(to, x)) == (l, zs) = (routes_say(outs, f.ways)(to, x, j, zs, Refl())).trans(mapped(|i: Nat| (Places::at_or(tos, 0)(i), zs), this.fst.symm));
-                    way_right(A, now, h, e.vals, t, m, s, vs, sent, after, blocks, w, given, m2, holds, us, zs, values, ys2, types_, kept, apart, comes_as(C, A.K.is_, t, heap_back_(given, h), m2, values, ys, ys2, this.snd, comes), ls, fits, up2, l, a, went, R, |ys3, handed| land(ys3, due(l, ys3, Inl(⟨route(outs, f.ways)(to, x), (⟨x, (did, Refl())⟩, ⟨zs, (way, handed)⟩)⟩))))
+                let j := (returned(f.ways)(x)).fst;
+                let zs := (returned(f.ways)(x)).snd;
+                let W := This_way(j, ys);
+                let tos := Outline::routes(outs, f.ways)(to);
+                let ty := way_types(f.ways)(x, j, zs, Refl());
+                let inner := call_(Ways_due(f.ways)(W, Q), due_here(f.ways)(W, Q, j, ys, ty.snd, (Refl(), Refl())));
+                ways_end(C, D, ls, given, h, t, g, f.ways)(W, Q, tos, up, c, d, long, is, λ i us at_ ys2 this up2 a went R land => {
+                    have types_: types(zs) = us := Option::some_inj(_, _, ty.fst.symm.trans((mapped(λ(i: ℕ) => f.ways.get(i), this.fst)).symm.trans(at_)));
+                    let l := Places::at_or(tos, 0)(i);
+                    have way: returned(outs)(route(outs, f.ways)(to, x)) = (l, zs) := (routes_say(outs, f.ways)(to, x, j, zs, Refl())).trans(mapped(λ(i: ℕ) => (Places::at_or(tos, 0)(i), zs), this.fst.symm));
+                    way_right(A, now, h, e.vals, t, m, s, vs, sent, after, blocks, w, given, m2, holds, us, zs, values, ys2, types_, kept, apart, comes_as(C, A.K.is_, t, heap_back_(given, h), m2, values, ys, ys2, this.snd, comes), ls, fits, up2, l, a, went, R, λ ys3 handed => land(ys3, due(l, ys3, Inl(⟨route(outs, f.ways)(to, x), (⟨x, (did, Refl())⟩, ⟨zs, (way, handed)⟩)⟩))))
                 }, inner)
             }
         }

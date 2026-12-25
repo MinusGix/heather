@@ -38,7 +38,7 @@ import x86::Syntax::Operand;
 import x86::Encode::Field::{ Field::flagEffect, Field::imm8, Field::ndd, Field::regGpr, Field::rm, Field::vvvvGpr };
 
 namespace Shift {
-    fn shiftPlace(x: ShiftOp) → Nat {
+    fn shiftPlace(x: ShiftOp) → ℕ {
         match x {
             rol => 0,
             ror => 1,
@@ -50,7 +50,7 @@ namespace Shift {
 
     // RCL
     // RCR
-    fn carryRotatePlace(x: Direction) → Nat {
+    fn carryRotatePlace(x: Direction) → ℕ {
         match x {
             left => 2,
             right => 3
@@ -58,16 +58,16 @@ namespace Shift {
     }
 
     // By one, by a constant and by CL. `forms` takes the last opcode byte and the count.
-    fn counted(forms: Nat → List<Operands> → List<Form>, y: ShiftCount) → List<Form> {
+    fn counted(forms: ℕ → List<Operands> → List<Form>, y: ShiftCount) → List<Form> {
         match y {
-            imm(k) => append(Form::onlyIf(beq(k, bv(1, 8)), forms(0xD0, Nil)), forms(0xC0, [Field::imm8(k)])),
-            cl => forms(0xD2, Nil)
+            imm(k) => Form::onlyIf(beq(k, bv(1, 8)), forms(0xD0, [])) ++ forms(0xC0, [Field::imm8(k)]),
+            cl => forms(0xD2, [])
         }
     }
 
     // SHLD
     // SHRD
-    fn doubleShiftPlace(x: Direction) → Nat {
+    fn doubleShiftPlace(x: Direction) → ℕ {
         match x {
             left => 0,
             right => 8
@@ -87,25 +87,25 @@ namespace Shift {
 
     fn legacyShift(x: Shift) → List<Form> {
         match x {
-            shift(o, sz, inPlace(dst), count, set) => counted(|code, k| Form::op(code, [When::digit(shiftPlace(o))], Cons(Field::opSizeOrByte(sz), Cons(Field::rm(dst), k))), count),
-            doubleShift(o, sz, inPlace(dst), fill, imm(k), set) => Form::op(0x0FA4 + doubleShiftPlace(o), Nil, [Field::opSize(sz), Field::rm(dst), Field::regGpr(fill), Field::imm8(k)]),
-            doubleShift(o, sz, inPlace(dst), fill, cl, set) => Form::op(0x0FA5 + doubleShiftPlace(o), Nil, [Field::opSize(sz), Field::rm(dst), Field::regGpr(fill)]),
-            carryRotate(o, sz, inPlace(dst), count) => counted(|code, k| Form::op(code, [When::digit(carryRotatePlace(o))], Cons(Field::opSizeOrByte(sz), Cons(Field::rm(dst), k))), count),
+            shift(o, sz, inPlace(dst), count, set) => counted(λ code k => Form::op(code, [When::digit(shiftPlace(o))], [Field::opSizeOrByte(sz), Field::rm(dst), ..k]), count),
+            doubleShift(o, sz, inPlace(dst), fill, imm(k), set) => Form::op(0x0FA4 + doubleShiftPlace(o), [], [Field::opSize(sz), Field::rm(dst), Field::regGpr(fill), Field::imm8(k)]),
+            doubleShift(o, sz, inPlace(dst), fill, cl, set) => Form::op(0x0FA5 + doubleShiftPlace(o), [], [Field::opSize(sz), Field::rm(dst), Field::regGpr(fill)]),
+            carryRotate(o, sz, inPlace(dst), count) => counted(λ code k => Form::op(code, [When::digit(carryRotatePlace(o))], [Field::opSizeOrByte(sz), Field::rm(dst), ..k]), count),
             shiftx(o, sz, dst, src, count) => Form::vector(shiftxPrefix(o), 0x0F38F7, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src), Field::vvvvGpr(count)]),
             rorx(sz, dst, src, count) => Form::vector(MandatoryPrefix::pF2, 0x0F3AF0, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src), Field::imm8(count)]),
-            _ => Nil
+            _ => []
         }
     }
 
     fn promotedShift(x: Shift) → List<Form> {
         match x {
-            shift(o, sz, x, count, e) => counted(|code, k| Form::promoted(0x0400 + code, [When::digit(shiftPlace(o))], append(Cons(Field::opSizeOrByte(sz), Cons(Field::ndd(Field::rm, x), k)), [Field::flagEffect(e)])), count),
-            doubleShift(o, sz, x, fill, imm(k), e) => Form::promoted(0x0424 + doubleShiftPlace(o), Nil, [Field::opSize(sz), Field::ndd(Field::rm, x), Field::regGpr(fill), Field::imm8(k), Field::flagEffect(e)]),
-            doubleShift(o, sz, x, fill, cl, e) => Form::promoted(0x04A5 + doubleShiftPlace(o), Nil, [Field::opSize(sz), Field::ndd(Field::rm, x), Field::regGpr(fill), Field::flagEffect(e)]),
-            carryRotate(o, sz, x, count) => counted(|code, k| Form::promoted(0x0400 + code, [When::digit(carryRotatePlace(o))], Cons(Field::opSizeOrByte(sz), Cons(Field::ndd(Field::rm, x), k))), count),
-            _ => Nil
+            shift(o, sz, x, count, e) => counted(λ code k => Form::promoted(0x0400 + code, [When::digit(shiftPlace(o))], [Field::opSizeOrByte(sz), Field::ndd(Field::rm, x), ..k] ++ [Field::flagEffect(e)]), count),
+            doubleShift(o, sz, x, fill, imm(k), e) => Form::promoted(0x0424 + doubleShiftPlace(o), [], [Field::opSize(sz), Field::ndd(Field::rm, x), Field::regGpr(fill), Field::imm8(k), Field::flagEffect(e)]),
+            doubleShift(o, sz, x, fill, cl, e) => Form::promoted(0x04A5 + doubleShiftPlace(o), [], [Field::opSize(sz), Field::ndd(Field::rm, x), Field::regGpr(fill), Field::flagEffect(e)]),
+            carryRotate(o, sz, x, count) => counted(λ code k => Form::promoted(0x0400 + code, [When::digit(carryRotatePlace(o))], [Field::opSizeOrByte(sz), Field::ndd(Field::rm, x), ..k]), count),
+            _ => []
         }
     }
 
-    fn shiftForms(i: Shift) → List<Form> { append(legacyShift(i), promotedShift(i)) }
+    fn shiftForms(i: Shift) → List<Form> { i.legacyShift() ++ i.promotedShift() }
 }

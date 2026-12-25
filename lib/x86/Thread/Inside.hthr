@@ -24,28 +24,29 @@ import x86::Thread::Steps::{ Eventually, Steps };
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::View::{ View };
+import x86::Std::List::{ List::foldl };
 
 // All that `own` may do, `all` may do too.
 record Rights::Within(own, all: Rights) {
-    reads: (a: Linear) → own.reads(a) == true → all.reads(a) == true,
-    writes: (a: Linear) → own.writes(a) == true → all.writes(a) == true,
-    code: (a: Linear, b: Byte) → own.code(a) == Some(b) → all.code(a) == Some(b),
-    features: (f: Feature) → List::contains(own.features, f) == true → List::contains(all.features, f) == true
+    reads: (a: Linear) → own.reads(a) → all.reads(a),
+    writes: (a: Linear) → own.writes(a) → all.writes(a),
+    code: (a: Linear, b: Byte) → own.code(a) = Some(b) → all.code(a) = Some(b),
+    features: (f: Feature) → own.features.contains(f) → all.features.contains(f)
 }
 
 // `m` is `start`, but for bytes that `own` may write.
-fn Rights::Untouched(own: Rights, start, m: Bytewise) → Sort { (a: Linear) → own.writes(a) == false → m(a) == start(a) }
+fn Rights::Untouched(own: Rights, start, m: Bytewise) → Sort { (a: Linear) → own.writes(a) = false → m(a) = start(a) }
 
 namespace Within {
-    theorem readable({ own, all: Rights }, sub: Rights::Within(own, all), a: Linear, h: Rights::Readable(own, a)): Rights::Readable(all, a) {
+    theorem readable({ own, all: Rights }, sub: Rights::Within(own, all), a: Linear, h: own.Readable(a)): all.Readable(a) {
         match h {
             Inl(x) => Inl(sub.reads(a, x)),
             Inr(x) => Inr(sub.writes(a, x))
         }
     }
 
-    theorem permits({ own, all: Rights }, sub: Rights::Within(own, all), k: AccessKind, a: Linear, h: Rights::Permits(own, k, a)): Rights::Permits(all, k, a) {
-        match k generalizing (h) {
+    theorem permits({ own, all: Rights }, sub: Rights::Within(own, all), k: AccessKind, a: Linear, h: own.Permits(k, a)): all.Permits(k, a) {
+        match k {
             read => readable(sub, a, h),
             write => sub.writes(a, h),
             execute => (h.fst, sub.code(a, h.fst, h.snd)),
@@ -53,7 +54,7 @@ namespace Within {
         }
     }
 
-    theorem owned({ own, all: Rights }, sub: Rights::Within(own, all), a: Linear, h: Rights::Owned(own, a)): Rights::Owned(all, a) {
+    theorem owned({ own, all: Rights }, sub: Rights::Within(own, all), a: Linear, h: own.Owned(a)): all.Owned(a) {
         match h {
             Inl(h) => Inl(readable(sub, a, h)),
             Inr(h) => Inr((h.fst, sub.code(a, h.fst, h.snd)))
@@ -61,19 +62,19 @@ namespace Within {
     }
 
     theorem each<A>(P, P': A → Sort, f: (x: A) → P(x) → P'(x), xs: List<A>, h: Each(P, xs)): Each(P', xs) {
-        match xs generalizing (h) {
-            Nil => (),
-            Cons(x, rest) => (f(x, h.fst), each(P, P', f, rest, h.snd))
+        match xs {
+            [] => (),
+            [x, ..rest] => (f(x, h.fst), each(P, P', f, rest, h.snd))
         }
     }
 
-    theorem others(own: Rights, a: Linear, closed: own.writes(a) == false, s: Stored, b: Byte, h: Each(|x: Pair<Linear, Byte>| own.writes(x.fst) == true, s)): List::foldl(|b: Byte, x: Pair<Linear, Byte>| if beq(a, x.fst) { x.snd } else { b }, b, s) == b {
-        match s generalizing (b, h) {
-            Nil => Refl(),
-            Cons(x, rest) => {
-                have either: (c: Bool) → beq(a, x.fst) == c → (if c { x.snd } else { b }) == b = |c| match c {
-                    true => |e| impossible_ft(Eq::trans(closed, map_eq(own.writes, _, _, same_word(e)).trans(h.fst))),
-                    false => |_| Refl()
+    theorem others(own: Rights, a: Linear, closed: own.writes(a) = false, s: Stored, b: Byte, h: Each(λ(x: Linear × Byte) => own.writes(x.fst), s)): List::foldl(λ(b: Byte, x: Linear × Byte) => if beq(a, x.fst) { x.snd } else { b }, b, s) = b {
+        match s {
+            [] => Refl(),
+            [x, ..rest] => {
+                have either: (c: Bool) → beq(a, x.fst) = c → (if c { x.snd } else { b }) = b := λ c => match c {
+                    true => λ e => impossible_ft(Eq::trans(closed, map_eq(own.writes, _, _, same_word(e)).trans(h.fst))),
+                    false => λ _ => Refl()
                 };
                 others(own, a, closed, rest, if beq(a, x.fst) { x.snd } else { b }, h.snd).trans(either(beq(a, x.fst), Refl()))
             }
@@ -81,24 +82,24 @@ namespace Within {
     }
 
     // A store of bytes that may be written leaves the others.
-    theorem stored(own: Rights, start: Bytewise, s: Stored, m: Bytewise, h: Each(|x: Pair<Linear, Byte>| own.writes(x.fst) == true, s), kept: Rights::Untouched(own, start, m)): Rights::Untouched(own, start, Stored::after(s, m)) { |a, closed| others(own, a, closed, s, m(a), h).trans(kept(a, closed)) }
+    theorem stored(own: Rights, start: Bytewise, s: Stored, m: Bytewise, h: Each(λ(x: Linear × Byte) => own.writes(x.fst), s), kept: own.Untouched(start, m)): own.Untouched(start, s.after(m)) { λ a closed => others(own, a, closed, s, m(a), h).trans(kept(a, closed)) }
 }
 
 namespace Prog {
-    theorem runs_inside<α>({ own, all: Rights }, sub: Rights::Within(own, all), { place: Placement }, start: Bytewise, { done, done': α → Regs → Bytewise → Sort }, { fault, fault': Exception → Regs → Bytewise → Sort }, onDone: (a: α, r: Regs, m: Bytewise) → Rights::Untouched(own, start, m) → done(a, r, m) → done'(a, r, m), onFault: (e: Exception, r: Regs, m: Bytewise) → Rights::Untouched(own, start, m) → fault(e, r, m) → fault'(e, r, m), t: Prog<α>, r: Regs, m: Bytewise, kept: Rights::Untouched(own, start, m), h: Runs(own, place, done, fault, t, r, m)): Runs(all, place, done', fault', t, r, m) {
+    theorem runs_inside<α>({ own, all: Rights }, sub: Rights::Within(own, all), { place: Placement }, start: Bytewise, { done, done': α → Regs → Bytewise → Sort }, { fault, fault': Exception → Regs → Bytewise → Sort }, onDone: (a: α, r: Regs, m: Bytewise) → own.Untouched(start, m) → done(a, r, m) → done'(a, r, m), onFault: (e: Exception, r: Regs, m: Bytewise) → own.Untouched(start, m) → fault(e, r, m) → fault'(e, r, m), t: Prog<α>, r: Regs, m: Bytewise, kept: own.Untouched(start, m), h: Runs(own, place, done, fault, t, r, m)): Runs(all, place, done', fault', t, r, m) {
         match t generalizing (r, m, kept, h) {
             ret(a) => onDone(a, r, m, kept, h),
-            exit(x) => match x generalizing (h) {
+            exit(x) => match x {
                 raise(e) => onFault(e, r, m, kept, h),
                 _ => h
             },
-            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
-                any(bound) => |n, le| rec(n, r, m, kept, h(n, le)),
-                choice(_) => |b| rec(b, r, m, kept, h(b)),
-                translate(la, acc) => ((h.fst.fst, Within::permits(sub, acc.kind, la, h.fst.snd)), (rec(_, r, m, kept, h.snd.fst), |c| rec(_, r, m, kept, h.snd.snd(c)))),
-                fetch(loc) => (h.fst, ((h.snd.fst.fst, Within::each(|x: Pair<Linear, Byte>| own.code(x.fst) == Some(x.snd), |x: Pair<Linear, Byte>| all.code(x.fst) == Some(x.snd), |x, c| sub.code(x.fst, x.snd, c), h.fst, h.snd.fst.snd)), rec(_, r, m, kept, h.snd.snd))),
-                load(loc) => (h.fst, ((h.snd.fst.fst, Within::each(Rights::Readable(own), Rights::Readable(all), Within::readable(sub), h.fst, h.snd.fst.snd)), rec(_, r, m, kept, h.snd.snd))),
-                store(kind, bytes) => (h.fst, ((h.snd.fst.fst, Within::each(|x: Pair<Linear, Byte>| own.writes(x.fst) == true, |x: Pair<Linear, Byte>| all.writes(x.fst) == true, |x, w| sub.writes(x.fst, w), h.fst, h.snd.fst.snd)), rec(_, r, _, Within::stored(own, start, h.fst, m, h.snd.fst.snd, kept), h.snd.snd))),
+            ask(q, k) with (rec) => match q {
+                any(bound) => λ n le => rec(n, r, m, kept, h(n, le)),
+                choice(_) => λ b => rec(b, r, m, kept, h(b)),
+                translate(la, acc) => ((h.fst.fst, Within::permits(sub, acc.kind, la, h.fst.snd)), (rec(_, r, m, kept, h.snd.fst), λ c => rec(_, r, m, kept, h.snd.snd(c)))),
+                fetch(loc) => (h.fst, ((h.snd.fst.fst, Within::each(λ(x: Linear × Byte) => own.code(x.fst) = Some(x.snd), λ(x: Linear × Byte) => all.code(x.fst) = Some(x.snd), λ x c => sub.code(x.fst, x.snd, c), h.fst, h.snd.fst.snd)), rec(_, r, m, kept, h.snd.snd))),
+                load(loc) => (h.fst, ((h.snd.fst.fst, Within::each(own.Readable(), all.Readable(), Within::readable(sub), h.fst, h.snd.fst.snd)), rec(_, r, m, kept, h.snd.snd))),
+                store(kind, bytes) => (h.fst, ((h.snd.fst.fst, Within::each(λ(x: Linear × Byte) => own.writes(x.fst), λ(x: Linear × Byte) => all.writes(x.fst), λ x w => sub.writes(x.fst, w), h.fst, h.snd.fst.snd)), rec(_, r, _, Within::stored(own, start, h.fst, m, h.snd.fst.snd, kept), h.snd.snd))),
                 persist(f) => (h.fst, rec(_, f(r), m, kept, h.snd)),
                 fence(f) => rec(_, r, m, kept, h),
                 _ => h
@@ -108,12 +109,12 @@ namespace Prog {
 }
 
 namespace Ends {
-    theorem also(K, L: Views, start, r: Regs, m: Bytewise, h: Ends(K, start, r, m), l: L(h.view)): Ends(|w| Pair<K(w), L(w)>, start, r, m) { Ends::mk(view = h.view, switches = h.switches, regs = h.regs, mem = h.mem, post = (h.post, l)) }
+    theorem also(K, L: Views, start, r: Regs, m: Bytewise, h: Ends(K, start, r, m), l: L(h.view)): Ends(λ w => K(w) × L(w), start, r, m) { Ends::mk(view = h.view, switches = h.switches, regs = h.regs, mem = h.mem, post = (h.post, l)) }
 }
 
 namespace Stops {
     // What holds of every view with the memory `m` holds of the view here.
-    theorem also(I, K, L: Views, start, r: Regs, m: Bytewise, h: Stops(I, K, start, r, m), l: (w: View) → ((a: Linear) → m(a) == w.mem(a)) → L(w)): Stops(|w| Pair<I(w), L(w)>, |w| Pair<K(w), L(w)>, start, r, m) {
+    theorem also(I, K, L: Views, start, r: Regs, m: Bytewise, h: Stops(I, K, start, r, m), l: (w: View) → ((a: Linear) → m(a) = w.mem(a)) → L(w)): Stops(λ w => I(w) × L(w), λ w => K(w) × L(w), start, r, m) {
         match h {
             ends(e) => Stops::ends(Ends::also(K, L, start, r, m, e, l(e.view, e.mem))),
             stalls(fresh, resumes, e) => Stops::stalls(fresh, resumes, Ends::also(I, L, start, r, m, e, l(e.view, e.mem)))
@@ -123,19 +124,19 @@ namespace Stops {
 
 namespace Eventually {
     // The view `w`, and the bytes that weren't given are as they were.
-    fn Keeping(own: Rights, start: Bytewise, Q: Views) → Views { |w| Pair<Q(w), Rights::Untouched(own, start, w.mem)> }
+    fn Keeping(own: Rights, start: Bytewise, Q: Views) → Views { λ w => Q(w) × own.Untouched(start, w.mem) }
 
-    theorem inside'({ own, all: Rights }, sub: Rights::Within(own, all), { Q: Views }, start: Bytewise, { v: View }, h: Eventually(own, Q, v), kept: Rights::Untouched(own, start, v.mem)): Eventually(all, Keeping(own, start, Q), v) {
+    theorem inside'({ own, all: Rights }, sub: Rights::Within(own, all), { Q: Views }, start: Bytewise, { v: View }, h: Eventually(own, Q, v), kept: own.Untouched(start, v.mem)): Eventually(all, Keeping(own, start, Q), v) {
         match h generalizing (kept) {
             now(v, holds) => Eventually::now(v, (holds, kept)),
             step(v, I, K, here, steps, _) with (rec) => {
-                let L = |w: View| Rights::Untouched(own, start, w.mem);
-                Eventually::step(v, Keeping(own, start, I), Keeping(own, start, K), (here, kept), |w, h| |cpu, f, r, regs, offers, apart| Prog::runs_inside(own := own, all := all, sub, start, |r', _, m, kept, e| { Stops::also(I, K, L, r, r', m, e, |w, same| |a, closed| Eq::trans(same(a), kept(a, closed))) }, |e, r', m, kept, x| Refused::mk(la = x.la, kind = x.kind, cause = x.cause, what = x.what, may = Within::permits(sub, x.kind, x.la, x.may), again = Ends::also(I, L, r, r', m, x.again, |a, closed| Eq::trans(x.again.mem(a), kept(a, closed)))), _, r, w.mem, h.snd, steps(w, h.fst, cpu, f, r, regs, Offers::fewer(own.features, all.features, cpu, Regs::switches(r), sub.features, offers), |la, lb, a, b| apart(la, lb, Within::owned(sub, la, a), Within::owned(sub, lb, b)))), |w, h| rec(w, h.fst, h.snd))
+                let L := λ(w: View) => own.Untouched(start, w.mem);
+                Eventually::step(v, Keeping(own, start, I), Keeping(own, start, K), (here, kept), λ w h => λ cpu f r regs offers apart => Prog::runs_inside(own := own, all := all, sub, start, λ r' _ m kept e => { Stops::also(I, K, L, r, r', m, e, λ w same => λ a closed => Eq::trans(same(a), kept(a, closed))) }, λ e r' m kept x => Refused::mk(la = x.la, kind = x.kind, cause = x.cause, what = x.what, may = Within::permits(sub, x.kind, x.la, x.may), again = Ends::also(I, L, r, r', m, x.again, λ a closed => Eq::trans(x.again.mem(a), kept(a, closed)))), _, r, w.mem, h.snd, steps(w, h.fst, cpu, f, r, regs, Offers::fewer(own.features, all.features, cpu, Regs::switches(r), sub.features, offers), λ la lb a b => apart(la, lb, Within::owned(sub, la, a), Within::owned(sub, lb, b)))), λ w h => rec(w, h.fst, h.snd))
             }
         }
     }
 
     // Code that was proved with only the bytes of `own` does the same inside `all`, and changes
     // nothing that `own` may not write.
-    theorem inside({ own, all: Rights }, sub: Rights::Within(own, all), { Q: Views }, { v: View }, h: Eventually(own, Q, v)): Eventually(all, Keeping(own, v.mem, Q), v) { inside'(own := own, all := all, sub, Q := Q, v.mem, v := v, h, |_, _| Refl()) }
+    theorem inside({ own, all: Rights }, sub: Rights::Within(own, all), { Q: Views }, { v: View }, h: Eventually(own, Q, v)): Eventually(all, Keeping(own, v.mem, Q), v) { inside'(own := own, all := all, sub, Q := Q, v.mem, v := v, h, λ _ _ => Refl()) }
 }

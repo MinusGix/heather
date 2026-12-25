@@ -32,21 +32,23 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace CpuModel {
     fn asidCount(c: CpuModel) → Bits(32) { c.cpuid(0x8000000A, 0).ebx }
 }
 
 namespace Invalidate {
-    fn invalidate(v: TlbOp) → Sem(Unit) { PageRoot::changeTlbAfter(|r| r, v) }
+    fn invalidate(v: TlbOp) → Sem(Unit) { PageRoot::changeTlbAfter(λ r => r, v) }
 
     // A non-canonical address does nothing, so it may not serialize. With EFER.UAIE, an address in DS
     // or ES first loses its tag. SDM 2 and APM 3 INVLPG, APM 2 5.10.2.
     fn execInvlpg(a: Address) → Sem(Unit) {
         let r <- Sem::regs;
         let whole <- ReadWrite::linearStart(a);
-        let drops = r.efer.uaie && (beq(a.seg, Seg::ds) || beq(a.seg, Seg::es));
-        let la = if drops { Segmentation::untag(r, whole) } else { whole };
+        let drops := r.efer.uaie && (beq(a.seg, Seg::ds) || beq(a.seg, Seg::es));
+        let la := if drops { Segmentation::untag(r, whole) } else { whole };
         Sem::when(Segmentation::canonical(r, la), invalidate(TlbOp::invlpg(la)))
     }
 
@@ -57,7 +59,7 @@ namespace Invalidate {
     fn execInvpcid_match(la: Bits(64), pcid: Bits(12), y, z: Bool) → Sem(Unit) {
         match (y, z) {
             (false, false) => {
-                <- Fault::gpIf(! CpuModel::canonical((<- Sem::cpu), la));
+                <- Fault::gpIf(! (<- Sem::cpu).canonical(la));
                 invalidatePageIn(pcid, la)
             },
             (false, true) => invalidate(TlbOp::invpcidContext(pcid)),
@@ -67,17 +69,17 @@ namespace Invalidate {
     }
 
     fn execInvpcid(kind, context, la: Bits(64)) → Sem(Unit) {
-        let pcid = Bits::slice(context, 0, 12);
+        let pcid := context.slice(0, 12);
         <- Fault::gpIf(bne(context >> 12, bv(0, 64)));
-        <- Fault::gpIf((! Bits::bit(kind, 1)) && (! (<- Sem::regs).cr4.pcide) && bne(pcid, bv(0, 12)));
-        execInvpcid_match(la, pcid, Bits::bit(kind, 1), Bits::bit(kind, 0))
+        <- Fault::gpIf((! kind.bit(1)) && (! (<- Sem::regs).cr4.pcide) && bne(pcid, bv(0, 12)));
+        execInvpcid_match(la, pcid, kind.bit(1), kind.bit(0))
     }
 
     // Guest 0 is the host. In the running space, other contexts may keep the page.
     // APM 2 5.5.3, 15.16.2 and 15.25.1.
     fn execInvlpga(guest: Bits(32), la: Bits(64)) → Sem(Unit) {
-        let r = Regs::paging((<- Sem::regs));
-        if beq(guest, Paging::asid(r)) { invalidate(TlbOp::flush(TlbFlush::invlpga(guest, la, NestedReach::guestTables) with { pcid = Some(Paging::pcid(r)) })) } else {
+        let r := Regs::paging((<- Sem::regs));
+        if beq(guest, r.asid()) { invalidate(TlbOp::flush(TlbFlush::invlpga(guest, la, NestedReach::guestTables) with { pcid = Some(r.pcid()) })) } else {
             let spares <- Sem::shows(Choice::invlpgaSparesNested);
             invalidate(TlbOp::flush(TlbFlush::invlpga(guest, la, if spares { NestedReach::nothing } else { NestedReach::guestTables })))
         }
@@ -92,35 +94,35 @@ record Invlpgb {
 }
 
 namespace Invlpgb {
-    fn validVa(x: Invlpgb) → Bool { Bits::bit(x.rax, 0) }
+    fn validVa(x: Invlpgb) → Bool { x.rax.bit(0) }
 
-    fn validPcid(x: Invlpgb) → Bool { Bits::bit(x.rax, 1) }
+    fn validPcid(x: Invlpgb) → Bool { x.rax.bit(1) }
 
-    fn validAsid(x: Invlpgb) → Bool { Bits::bit(x.rax, 2) }
+    fn validAsid(x: Invlpgb) → Bool { x.rax.bit(2) }
 
-    fn includeGlobal(x: Invlpgb) → Bool { Bits::bit(x.rax, 3) }
+    fn includeGlobal(x: Invlpgb) → Bool { x.rax.bit(3) }
 
-    fn finalOnly(x: Invlpgb) → Bool { Bits::bit(x.rax, 4) }
+    fn finalOnly(x: Invlpgb) → Bool { x.rax.bit(4) }
 
     // Nested translations, an option that needs EFER bit 24, then reserved bits.
-    fn options(x: Invlpgb) → Bits(7) { Bits::slice(x.rax, 5, 7) }
+    fn options(x: Invlpgb) → Bits(7) { x.rax.slice(5, 7) }
 
-    fn extraPages(x: Invlpgb) → Nat { Bits::field(x.ecx, 0, 16) }
+    fn extraPages(x: Invlpgb) → ℕ { x.ecx.field(0, 16) }
 
-    fn largeStride(x: Invlpgb) → Bool { Bits::bit(x.ecx, 31) }
+    fn largeStride(x: Invlpgb) → Bool { x.ecx.bit(31) }
 
-    fn asid(x: Invlpgb) → Nat { Bits::field(x.edx, 0, 16) }
+    fn asid(x: Invlpgb) → ℕ { x.edx.field(0, 16) }
 
-    fn pcid(x: Invlpgb) → Bits(12) { Bits::slice(x.edx, 16, 12) }
+    fn pcid(x: Invlpgb) → Bits(12) { x.edx.slice(16, 12) }
 
     // The addresses named, until they wrap; only the first if it is not aligned to the stride.
     fn addresses(x: Invlpgb, size: Size) → List<Bits(64)> {
-        let stride = if largeStride(x) { 512 * Address::pageBytes } else { Address::pageBytes };
+        let stride := if x.largeStride() { 512 * Address::pageBytes } else { Address::pageBytes };
         {
-            let more = if blt(Bits::toNat(x.rax) % stride, Address::pageBytes) { extraPages(x) } else { 0 };
+            let more := if blt(x.rax.toNat() % stride, Address::pageBytes) { x.extraPages() } else { 0 };
             {
-                let all = List::map(|k| Bits::toNat(x.rax) + (k * stride), List::range(more + 1));
-                List::map(Bits::ofNat(64), List::filter(|y| blt(y, pow(2, Size::bits(size))), all))
+                let all := List::map(λ k => x.rax.toNat() + (k * stride), List::range(more + 1));
+                List::map(Bits::ofNat(64), List::filter(λ y => blt(y, pow(2, size.bits())), all))
             }
         }
     }
@@ -128,8 +130,8 @@ namespace Invlpgb {
     // Global pages may stay if a context is named (AMD erratum 1455), and 4 MiB pages if an address
     // is. A guest reaches only itself.
     fn flush(x: Invlpgb, r: Regs, size: Size) → TlbFlush {
-        let pages = if validVa(x) { Some(addresses(x, size)) } else { None };
-        TlbFlush(pages = pages, tables = if finalOnly(x) { Some(Nil) } else if r.efer.tce { pages } else { None }, pcid = if validPcid(x) { Some(pcid(x)) } else { None }, globals = includeGlobal(x) && (! validPcid(x)), widePages = ! validVa(x), asids = if Virt::inGuest(r.virt) { Asids::only(Paging::asid(Regs::paging(r))) } else if validAsid(x) { Asids::only(Bits::ofNat(32, asid(x))) } else { Asids::all }, nested = if Bits::bit(options(x), 0) { NestedReach::bothTables } else { NestedReach::guestTables })
+        let pages := if x.validVa() { Some(x.addresses(size)) } else { None };
+        TlbFlush(pages = pages, tables = if x.finalOnly() { Some([]) } else if r.efer.tce { pages } else { None }, pcid = if x.validPcid() { Some(x.pcid()) } else { None }, globals = x.includeGlobal() && (! x.validPcid()), widePages = ! x.validVa(), asids = if r.virt.inGuest() { Asids::only(Regs::paging(r).asid()) } else if x.validAsid() { Asids::only(Bits::ofNat(32, x.asid())) } else { Asids::all }, nested = if x.options().bit(0) { NestedReach::bothTables } else { NestedReach::guestTables })
     }
 
     // Every processor drops the translations by the end of the issuer's next TLBSYNC. Nothing is
@@ -137,15 +139,15 @@ namespace Invlpgb {
     fn run(x: Invlpgb, size: Size) → Sem(Unit) {
         let c <- Sem::cpu;
         let r <- Sem::regs;
-        let known = Bits::ofFlags(7, [(0, CpuModel::has(c, Feature::invlpgbNested)), (1, r.efer.enhancedTlbi)]);
-        let asids = if r.efer.svme { Bits::toNat(CpuModel::asidCount(c)) } else { 0 };
-        <- Fault::gpIf(bne(options(x) & (BitVec::complement(known)), bv(0, 7)) || blt(Bits::field(CpuModel::addressLeaf(c).edx, 0, 16), extraPages(x)));
-        <- Sem::when(bne(asid(x), 0), Fault::checkHiddenSvm);
-        <- Fault::gpIf(bne(x.edx >>(if r.cr4.pcide { 28 } else { 16 }), bv(0, 32)) || blt(asids, asid(x)));
+        let known := Bits::ofFlags(7, [(0, c.has(Feature::invlpgbNested)), (1, r.efer.enhancedTlbi)]);
+        let asids := if r.efer.svme { c.asidCount().toNat() } else { 0 };
+        <- Fault::gpIf(bne(x.options() & (known.complement()), bv(0, 7)) || blt(c.addressLeaf().edx.field(0, 16), x.extraPages()));
+        <- Sem::when(bne(x.asid(), 0), Fault::checkHiddenSvm);
+        <- Fault::gpIf(bne(x.edx >>(if r.cr4.pcide { 28 } else { 16 }), bv(0, 32)) || blt(asids, x.asid()));
         <- Fault::gpIf(r.cr0.pg && r.cr4.pse && (! r.cr4.pae));
-        <- Fault::mayGpIf(Bits::bit(options(x), 1) || (! Segmentation::canonical(r, x.rax)) || bne(Bits::field(x.ecx, 16, 15), 0));
-        <- Fault::mayGpIf((! r.cr4.pae) || (bne(asid(x), 0) && beq(asid(x), asids)));
-        let stray <- Sem::showsIf(Choice::invlpgbSeesHighBits, bne(Bits::field(Table::get(r.gpr, Gpr::rax), 52, 5), Bits::field(x.rax, 52, 5)));
-        Sem::when((! validVa(x)) || (Segmentation::canonical(r, x.rax) && (! stray)), Sem::askPlatform(PlatformReq::invlpgb(flush(x, r, size))))
+        <- Fault::mayGpIf(x.options().bit(1) || (! Segmentation::canonical(r, x.rax)) || bne(x.ecx.field(16, 15), 0));
+        <- Fault::mayGpIf((! r.cr4.pae) || (bne(x.asid(), 0) && beq(x.asid(), asids)));
+        let stray <- Sem::showsIf(Choice::invlpgbSeesHighBits, bne(r.gpr.get(Gpr::rax).field(52, 5), x.rax.field(52, 5)));
+        Sem::when((! x.validVa()) || (Segmentation::canonical(r, x.rax) && (! stray)), Sem::askPlatform(PlatformReq::invlpgb(x.flush(r, size))))
     }
 }

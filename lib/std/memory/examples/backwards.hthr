@@ -27,7 +27,7 @@ struct Lines_read {
     now: u64
 }
 
-fn with_digit(n: u64, b: u8) → u64 { n * 10 + BitVec::resize(b - 48, 64) }
+fn with_digit(n: u64, b: u8) → u64 { n * 10 + (b - 48).resize(64) }
 
 fn read_byte(r: Lines_read, b: u8) → Lines_read { if b = 10 { Lines_read::mk(r.numbers ++ [r.now], 0) } else { Lines_read::mk(r.numbers, with_digit(r.now, b)) } }
 
@@ -53,7 +53,7 @@ fn backwards<R: Read>(from: R, out: &mut Output) → Result<Unit, Error> {
     match all.trouble {
         Some(why) => Err(why),
         None => {
-            print_all(&mut out, rev(numbers(all.text)));
+            print_all(&mut out, numbers(all.text).rev());
             Ok(())
         },
     }

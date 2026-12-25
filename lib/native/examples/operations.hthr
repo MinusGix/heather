@@ -67,7 +67,7 @@ fn unsigned_le_bit_32(x, y: u32) → Bool { x <= y }
 
 fn unsigned_le_bit_32::native → Native(unsigned_le_bit_32) { by read }
 
-fn signed_lt_bit_64(x, y: u64) → Bool { BitVec::signed_lt_bit(x, y) }
+fn signed_lt_bit_64(x, y: u64) → Bool { x.signed_lt_bit(y) }
 
 fn signed_lt_bit_64::native → Native(signed_lt_bit_64) { by read }
 
@@ -95,7 +95,7 @@ fn number_same(x: u8, y: u8) → Bool { x.toNat() == y.toNat() }
 
 fn number_same::native → Native(number_same) { by read }
 
-fn bits_of(a, b, c: Bool) → Bool { Bool::xor(Bool::and(a, b), Bool::or(Bool::not(b), c)) }
+fn bits_of(a, b, c: Bool) → Bool { (a && b).xor(! b || c) }
 
 fn bits_of::native → Native(bits_of) { by read }
 
@@ -111,11 +111,11 @@ fn shift_left_by_word(x, k: u64) → u64 { x << k }
 
 fn shift_left_by_word::native → Native(shift_left_by_word) { by read }
 
-fn shift_signed(x: u32) → u32 { BitVec::arithmetic_shift_right(x, 31) }
+fn shift_signed(x: u32) → u32 { x.arithmetic_shift_right(31) }
 
 fn shift_signed::native → Native(shift_signed) { by read }
 
-fn top_bit(x: u64) → Bool { BitVec::bit_at(x, 63) }
+fn top_bit(x: u64) → Bool { x.bit_at(63) }
 
 fn top_bit::native → Native(top_bit) { by read }
 
@@ -123,28 +123,28 @@ fn words(x: u8) → u8 { 200 + (x + 200) }
 
 fn words::native → Native(words) { by read }
 
-fn size(xs: List<u16>) → u64 { BitVec::ofNat(len(xs)) }
+fn size(xs: List<u16>) → u64 { BitVec::ofNat(xs.len()) }
 
 fn size::native → Native(size) { by read }
 
-fn load(xs: List<u32>, i: u64, h: i.toNat() < len(xs)) → u32 { xs[i] }
+fn load(xs: List<u32>, i: u64, h: i.toNat() < xs.len()) → u32 { xs[i] }
 
 fn load::native → Native(load) { by read }
 
-fn load_narrow(xs: List<u8>, i: u16, h: i.toNat() < len(xs)) → u8 { xs[i] }
+fn load_narrow(xs: List<u8>, i: u16, h: i.toNat() < xs.len()) → u8 { xs[i] }
 
 fn load_narrow::native → Native(load_narrow) { by read }
 
-fn store(xs: List<u64>, i, v: u64, h: i.toNat() < len(xs)) → List<u64> {
-    let mut ys = xs;
+fn store(xs: List<u64>, i, v: u64, h: i.toNat() < xs.len()) → List<u64> {
+    let mut ys := xs;
     ys[i] := v;
     ys
 }
 
 fn store::native → Native(store) { by read }
 
-fn store_first(xs: List<u16>, v: u16, h: 0 < len(xs)) → List<u16> {
-    let mut ys = xs;
+fn store_first(xs: List<u16>, v: u16, h: 0 < xs.len()) → List<u16> {
+    let mut ys := xs;
     ys[0] := v;
     ys
 }
@@ -153,6 +153,6 @@ fn store_first::native → Native(store_first) { by read }
 
 fn small_table → List<u16> { [5, 6, 65535] }
 
-fn table(i: u64, h: i.toNat() < 3) → u16 { small_table()[i] }
+fn table(i: u64, h: i.toNat() < 3) → u16 { small_table[i] }
 
 fn table::native → Native(table) { by read }

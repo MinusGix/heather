@@ -31,56 +31,58 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::General;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Port {
-    fn numbered(number: Option<Bits(8)>) → Sem(Bits(16)) { Sem::pure(Option::getD(Option::map(Bits::zext(16), number), (<- ReadWrite::readGpr(Size::b16, Gpr::rdx)))) }
+    fn numbered(number: Option<Bits(8)>) → Sem(Bits(16)) { Sem::pure(Option::map(Bits::zext(16), number).getD((<- ReadWrite::readGpr(Size::b16, Gpr::rdx)))) }
 
-    fn bytes(p: Port) → Nat { Size::bytes(Size32Down::size(p.width)) }
+    fn bytes(p: Port) → ℕ { p.width.size().bytes() }
 
     // Two bytes of the map are read. A map that starts in the last 8 KB of 64 KB may be refused;
     // APM 2 12.2.4 and SDM 3B 25.28.5 differ. A 16-bit task may be refused after the reads.
     fn checkMap(p: Port) → Sem(Unit) {
-        let tss = (<- Sem::regs).tr.table;
-        let size = (<- Tss::current).size;
-        let long = (<- Sem::regs).efer.lma;
-        let checkTask = if long { Sem::void(Tss::longModeTask(false)) } else { Fault::gpIf(beq(size, Size16To32::b16)) };
+        let tss := (<- Sem::regs).tr.table;
+        let size := (<- Tss::current).size;
+        let long := (<- Sem::regs).efer.lma;
+        let checkTask := if long { Tss::longModeTask(false).void() } else { Fault::gpIf(beq(size, Size16To32::b16)) };
         <- Sem::unlessShownIf(Choice::systemChecksReorder, (! long) && beq(size, Size16To32::b16), checkTask);
-        let map <- SystemTable::ioMapBase(tss);
-        let offset = Bits::toNat(map) + (Bits::toNat(p.number) / 8);
-        <- Fault::gpIf((<- Sem::showsIf(Choice::highPortMapRefused, ble(0xE000, Bits::toNat(map)))));
-        let denied <- SystemTable::read(tss, 16, offset, Exception::generalProtection(ErrorCode::zero));
+        let map <- tss.ioMapBase();
+        let offset := map.toNat() + (p.number.toNat() / 8);
+        <- Fault::gpIf((<- Sem::showsIf(Choice::highPortMapRefused, ble(0xE000, map.toNat()))));
+        let denied <- tss.read(16, offset, Exception::generalProtection(ErrorCode::zero));
         <- checkTask;
-        Fault::gpIf(bne(Bits::field(denied, Bits::toNat(p.number) % 8, bytes(p)), 0))
+        Fault::gpIf(bne(denied.field(p.number.toNat() % 8, p.bytes()), 0))
     }
 
     fn authorize(p: Port) → Sem(Unit) {
         let r <- Sem::regs;
-        Sem::when((! Regs::ioPrivileged(r)) || Regs::inV86Mode(r), checkMap(p))
+        Sem::when((! Regs::ioPrivileged(r)) || Regs::inV86Mode(r), p.checkMap())
     }
 
-    fn aligned(p: Port) → Bool { beq(Bits::toNat(p.number) % bytes(p), 0) }
+    fn aligned(p: Port) → Bool { beq(p.number.toNat() % p.bytes(), 0) }
 
     // The offset and width of the largest aligned parts of a misaligned access.
-    fn alignedParts(p: Port) → List<Pair<Nat, Size32Down>> { if beq(bytes(p), 2) { [(0, Size32Down::b8), (1, Size32Down::b8)] } else if Bits::bit(p.number, 0) { [(0, Size32Down::b8), (1, b16), (3, Size32Down::b8)] } else { [(0, b16), (2, b16)] } }
+    fn alignedParts(p: Port) → List<ℕ × Size32Down> { if beq(p.bytes(), 2) { [(0, Size32Down::b8), (1, Size32Down::b8)] } else if p.number.bit(0) { [(0, Size32Down::b8), (1, b16), (3, Size32Down::b8)] } else { [(0, b16), (2, b16)] } }
 
     // A misaligned access may be split, in any order. Parts past the last port wrap around or reach
     // no device. SDM 1 20.3, APM 1 3.8.2.1.
-    fn parts(p: Port) → Sem(List<Pair<Nat, Port>>) {
-        let split <- Sem::anyOf([(0, p.width)], [alignedParts(p), List::map(|x| (x, Size32Down::b8), List::range(bytes(p)))]);
-        let made <- Sem::anyOf(split, [List::filter(|x| blt(Bits::toNat(p.number) + x.fst, pow(2, 16)), split)]);
-        Sem::lift(Prog::permute(List::map(|x| (x.fst, Port(number = p.number + Bits::ofNat(16, x.fst), width = x.snd)), made)))
+    fn parts(p: Port) → Sem(List<ℕ × Port>) {
+        let split <- Sem::anyOf([(0, p.width)], [p.alignedParts(), List::map(λ x => (x, Size32Down::b8), List::range(p.bytes()))]);
+        let made <- Sem::anyOf(split, [List::filter(λ x => blt(p.number.toNat() + x.fst, pow(2, 16)), split)]);
+        Sem::lift(Prog::permute(List::map(λ x => (x.fst, Port(number = p.number + Bits::ofNat(16, x.fst), width = x.snd)), made)))
     }
 
-    fn readParts({ n: Nat }, v: Bits(n), y: List<Pair<Nat, Port>>) → Sem(Bits(n)) {
+    fn readParts({ n: ℕ }, v: Bits(n), y: List<ℕ × Port>) → Sem(Bits(n)) {
         match y {
-            Nil => Sem::pure(v),
-            Cons(x, rest) => { readParts(Bits::splice(v, 8 * x.fst, (<- Sem::askPlatform(PlatformReq::portIn(x.snd)))), rest) }
+            [] => Sem::pure(v),
+            [x, ..rest] => { readParts(v.splice(8 * x.fst, (<- Sem::askPlatform(PlatformReq::portIn(x.snd)))), rest) }
         }
     }
 
-    fn read(p: Port) → Sem(Port::Value(p)) { if aligned(p) { Sem::askPlatform(PlatformReq::portIn(p)) } else { readParts((<- Sem::anyBits(Size::bits(Size32Down::size(p.width)))), (<- parts(p))) } }
+    fn read(p: Port) → Sem(p.Value()) { if p.aligned() { Sem::askPlatform(PlatformReq::portIn(p)) } else { readParts((<- Sem::anyBits(p.width.size().bits())), (<- p.parts())) } }
 
-    fn write(p: Port, v: Port::Value(p)) → Sem(Unit) { if aligned(p) { Sem::askPlatform(PlatformReq::portOut(p, v)) } else { Sem::forM(|x| Sem::askPlatform(PlatformReq::portOut(x.snd, Bits::slice(v, 8 * x.fst, Size::bits(Size32Down::size(x.snd.width))))), (<- parts(p))) } }
+    fn write(p: Port, v: p.Value()) → Sem(Unit) { if p.aligned() { Sem::askPlatform(PlatformReq::portOut(p, v)) } else { Sem::forM(λ x => Sem::askPlatform(PlatformReq::portOut(x.snd, v.slice(8 * x.fst, x.snd.width.size().bits()))), (<- p.parts())) } }
 
     // Input waits for older stores.
     fn reading(permit, body: Sem(Unit)) → Sem(Unit) {
@@ -99,14 +101,14 @@ namespace Port {
     }
 
     // Transfer this many elements, keeping the progress made if one faults.
-    fn transferSome(s: StringInstr, element: Sem(Unit), z: Nat) → Sem(Unit) {
+    fn transferSome(s: StringInstr, element: Sem(Unit), z: ℕ) → Sem(Unit) {
         match z {
-            Zero => Sem::pure(()),
-            Succ(left) => {
+            0 => Sem::pure(()),
+            left + 1 => {
                 <- element;
-                <- StringInstr::advance(s, 1);
-                let count <- ReadWrite::readGpr(Size16Up::size(s.addressSize), Gpr::rcx);
-                <- ReadWrite::writeGpr(Size16Up::size(s.addressSize), Gpr::rcx, count - bv(1, Size16Up::bits(s.addressSize)));
+                <- s.advance(1);
+                let count <- ReadWrite::readGpr(s.addressSize.size(), Gpr::rcx);
+                <- ReadWrite::writeGpr(s.addressSize.size(), Gpr::rcx, count - bv(1, s.addressSize.bits()));
                 <- Progress::commitProgress;
                 transferSome(s, element, left)
             }
@@ -114,35 +116,35 @@ namespace Port {
     }
 
     // One element when single-stepping, otherwise from one to all.
-    fn transferBatch(s: StringInstr, element: Sem(Unit), count: Nat) → Sem(Unit) {
+    fn transferBatch(s: StringInstr, element: Sem(Unit), count: ℕ) → Sem(Unit) {
         let r <- Sem::regs;
         let extra <- Sem::anyUpTo(if Regs::stepsInstructions(r) { 0 } else { count - 1 });
         <- transferSome(s, element, extra + 1);
         if beq(extra + 1, count) { Access::fence(Fence::buffered(BufferedFence::endString)) } else {
             <- Sem::whenShown(Choice::portSuspendSetsRf, Progress::setResumeFlag);
-            StringInstr::suspend(s, r.flags)
+            s.suspend(r.flags)
         }
     }
 
     fn transferRepeated(s: StringInstr, element: Sem(Unit)) → Sem(Unit) {
-        <- Sem::when(beq(s.addressSize, Size16Up::b32), Sem::forM(StringInstr::mayClearUpper(Choice::repPortClearsUpper), Cons(Gpr::rcx, StringInstr::pointers(s))));
-        let count <- StringInstr::remaining(s);
+        <- Sem::when(beq(s.addressSize, Size16Up::b32), Sem::forM(StringInstr::mayClearUpper(Choice::repPortClearsUpper), [Gpr::rcx, ..s.pointers()]));
+        let count <- s.remaining();
         Sem::when(bne(count, 0), transferBatch(s, element, count))
     }
 
     // Step the registers as `s` does, with `element` in place of its memory access.
     fn transfer(s: StringInstr, element: Sem(Unit)) → Sem(Unit) {
-        if StringInstr::single(s) {
+        if s.single() {
             <- element;
-            StringInstr::advance(s, 1)
+            s.advance(1)
         } else { transferRepeated(s, element) }
     }
 
     // Permission is checked first, even with a zero count, except under `portOperandFirst` and
     // `emptyPortRepIdle`. A zero count need not wait for stores.
     fn permittedFirst(permit: Sem(Unit), s: StringInstr, operand: Sem(Loc), body: Sem(Unit)) → Sem(Unit) {
-        let empty = StringInstr::repeats(s) && beq((<- StringInstr::remaining(s)), 0);
-        <- Sem::whenShownIf(Choice::portOperandFirst, ! empty, Sem::void(operand));
+        let empty := s.repeats() && beq((<- s.remaining()), 0);
+        <- Sem::whenShownIf(Choice::portOperandFirst, ! empty, operand.void());
         if ! empty { body } else {
             Sem::unlessShown(Choice::emptyPortRepIdle, {
                 <- permit;
@@ -153,16 +155,16 @@ namespace Port {
 
     // The port may be read even if the store faults. SDM 2 INS.
     fn readString(p: Port, permit: Sem(Unit), addressSize: Size16Up, times: Times) → Sem(Unit) {
-        let s: StringInstr = StringInstr(op = StringOp::stos(times), size = Size32Down::size(p.width), addressSize = addressSize);
-        permittedFirst(permit, s, StringInstr::target(s, AccessKind::write, 0), reading(permit, transfer(s, {
-            let pair <- Sem::par(StringInstr::target(s, AccessKind::write, 0), read(p));
-            Access::storeAs((<- StringInstr::atomicity(s)), StringInstr::storeKind(s), pair.fst, pair.snd)
+        let s: StringInstr := StringInstr(op = StringOp::stos(times), size = p.width.size(), addressSize = addressSize);
+        permittedFirst(permit, s, s.target(AccessKind::write, 0), reading(permit, transfer(s, {
+            let pair <- s.target(AccessKind::write, 0).par(p.read());
+            Access::storeAs((<- s.atomicity()), s.storeKind(), pair.fst, pair.snd)
         })))
     }
 
     fn writeString(p: Port, permit: Sem(Unit), seg: Seg, addressSize: Size16Up, times: Times) → Sem(Unit) {
-        let s: StringInstr = StringInstr(op = StringOp::lods(seg, times), size = Size32Down::size(p.width), addressSize = addressSize);
-        permittedFirst(permit, s, StringInstr::source(s, seg, 0), writing(permit, transfer(s, { write(p, (<- StringInstr::loadSource(s, seg, 0))) })))
+        let s: StringInstr := StringInstr(op = StringOp::lods(seg, times), size = p.width.size(), addressSize = addressSize);
+        permittedFirst(permit, s, s.source(seg, 0), writing(permit, transfer(s, { p.write((<- s.loadSource(seg, 0))) })))
     }
 }
 
@@ -171,20 +173,20 @@ namespace PortInstr {
     fn runAfter(granted: Bool, y: PortInstr) → Sem(Unit) {
         match y {
             inPort(size, number) => {
-                let port: Port = Port(number = (<- Port::numbered(number)), width = size);
-                Port::reading(Sem::when(! granted, Port::authorize(port)), { ReadWrite::writeGpr(Size32Down::size(size), Gpr::rax, (<- Port::read(port))) })
+                let port: Port := Port(number = (<- Port::numbered(number)), width = size);
+                Port::reading(Sem::when(! granted, port.authorize()), { ReadWrite::writeGpr(size.size(), Gpr::rax, (<- port.read())) })
             },
             outPort(size, number) => {
-                let port: Port = Port(number = (<- Port::numbered(number)), width = size);
-                Port::writing(Sem::when(! granted, Port::authorize(port)), { Port::write(port, (<- ReadWrite::readGpr(Size32Down::size(size), Gpr::rax))) })
+                let port: Port := Port(number = (<- Port::numbered(number)), width = size);
+                Port::writing(Sem::when(! granted, port.authorize()), { port.write((<- ReadWrite::readGpr(size.size(), Gpr::rax))) })
             },
             ins(size, addressSize, times) => {
-                let port: Port = Port(number = (<- ReadWrite::readGpr(Size::b16, Gpr::rdx)), width = size);
-                Port::readString(port, Sem::when(! granted, Port::authorize(port)), addressSize, times)
+                let port: Port := Port(number = (<- ReadWrite::readGpr(Size::b16, Gpr::rdx)), width = size);
+                port.readString(Sem::when(! granted, port.authorize()), addressSize, times)
             },
             outs(size, seg, addressSize, times) => {
-                let port: Port = Port(number = (<- ReadWrite::readGpr(Size::b16, Gpr::rdx)), width = size);
-                Port::writeString(port, Sem::when(! granted, Port::authorize(port)), seg, addressSize, times)
+                let port: Port := Port(number = (<- ReadWrite::readGpr(Size::b16, Gpr::rdx)), width = size);
+                port.writeString(Sem::when(! granted, port.authorize()), seg, addressSize, times)
             }
         }
     }

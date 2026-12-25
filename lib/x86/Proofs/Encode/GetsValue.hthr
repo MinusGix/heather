@@ -44,223 +44,224 @@ import x86::Decode::Field::{ Field::imm8 };
 import x86::Encode::Field::{ Field::gpr, Field::mergeMask, Field::nd, Field::nf, Field::register };
 import x86::Init::Basic::{ Option::map };
 import x86::Proofs::Encode::Address::{ Written };
+import x86::Std::List::{ List::filter };
 
 namespace Yields {
-    theorem amd({ w: Seen }, { p: Spot }, { Q: Bool → Spot → Sort }, k: Q(CpuModel::hasQuirk(w.d.cpu, Quirk::amdEncodings), p)): Yields<_>(w, DecodeM::amd, p, Q) { Yields::map(_, Yields::dialect(k)) }
+    theorem amd({ w: Seen }, { p: Spot }, { Q: Bool → Spot → Sort }, k: Q(w.d.cpu.hasQuirk(Quirk::amdEncodings), p)): Yields<_>(w, DecodeM::amd, p, Q) { Yields::map(_, Yields::dialect(k)) }
 
-    theorem has({ w: Seen }, { p: Spot }, f: Feature, { Q: Bool → Spot → Sort }, k: Q(CpuModel::has(w.d.cpu, f), p)): Yields<_>(w, DecodeM::has(f), p, Q) { Yields::map(_, Yields::dialect(k)) }
+    theorem has({ w: Seen }, { p: Spot }, f: Feature, { Q: Bool → Spot → Sort }, k: Q(w.d.cpu.has(f), p)): Yields<_>(w, DecodeM::has(f), p, Q) { Yields::map(_, Yields::dialect(k)) }
 
-    theorem mayReject({ w: Seen }, { p: Spot }, d: Choice, { Q: Unit → Spot → Sort }): Yields<_>(w, DecodeM::mayReject(d), p, Q) { Yields::none(|s, bs| Address::run_mayReject(s, bs, d)) }
+    theorem mayReject({ w: Seen }, { p: Spot }, d: Choice, { Q: Unit → Spot → Sort }): Yields<_>(w, DecodeM::mayReject(d), p, Q) { Yields::none(λ s bs => Address::run_mayReject(s, bs, d)) }
 
-    theorem mayRejectUnless({ w: Seen }, { p: Spot }, d: Choice, { b: Bool }, { Q: Unit → Spot → Sort }, k: b == true → Q((), p)): Yields<_>(w, DecodeM::mayRejectUnless(d, b), p, Q) { Yields::ite(|e| Yields::pure((), k(e)), |_| mayReject(d)) }
+    theorem mayRejectUnless({ w: Seen }, { p: Spot }, d: Choice, { b: Bool }, { Q: Unit → Spot → Sort }, k: b = true → Q((), p)): Yields<_>(w, DecodeM::mayRejectUnless(d, b), p, Q) { Yields::ite(λ e => Yields::pure((), k(e)), λ _ => mayReject(d)) }
 
     theorem reservedIf({ w: Seen }, { p: Spot }, d: Choice, b: Bool, { Q: Unit → Spot → Sort }, k: Q((), p)): Yields<_>(w, DecodeM::reservedIf(d, b), p, Q) {
         match b {
-            true => Yields::none(|_, _| Refl()),
+            true => Yields::none(λ _ _ => Refl()),
             false => Yields::pure((), k)
         }
     }
 
-    theorem amdMayIgnore({ w: Seen }, { p: Spot }, d: Choice, f: PrefixField, { Q: Unit → Spot → Sort }): Yields<_>(w, DecodeM::amdMayIgnore(d, f), p, Q) { Yields::bind(_, amd(Yields::bind(_, Yields::require(|_| Yields::bind(_, mayReject(d)))))) }
+    theorem amdMayIgnore({ w: Seen }, { p: Spot }, d: Choice, f: PrefixField, { Q: Unit → Spot → Sort }): Yields<_>(w, DecodeM::amdMayIgnore(d, f), p, Q) { Yields::bind(_, amd(Yields::bind(_, Yields::require(λ _ => Yields::bind(_, mayReject(d)))))) }
 
-    theorem orInvalid<α>({ w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { o: Option<α> }, a: (a1: α) → o == Some(a1) → Q(a1, p)): Yields<_>(w, DecodeM::orInvalid(o), p, Q) {
-        match o generalizing (a) {
+    theorem orInvalid<α>({ w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { o: Option<α> }, a: (a1: α) → o = Some(a1) → Q(a1, p)): Yields<_>(w, DecodeM::orInvalid(o), p, Q) {
+        match o {
             None => Yields::invalid,
             Some(val) => Yields::pure(val, a(val, Refl()))
         }
     }
 
     // Reading ModRM may leave the spot as it was.
-    theorem peek({ w: Seen }, { p: Spot }, { Q: Byte → Spot → Sort }, n: ¬(p.stage == Stage::bare), k: Q(w.m, p)): Yields<_>(w, DecodeM::modrm, p, Q) {
-        Yields(out = |_, _, _, _, _, t, e| {
-            let pair = At::read(t, n, e);
+    theorem peek({ w: Seen }, { p: Spot }, { Q: Byte → Spot → Sort }, n: ¬(p.stage = Stage::bare), k: Q(w.m, p)): Yields<_>(w, DecodeM::modrm, p, Q) {
+        Yields(out = λ _ _ _ _ _ t e => {
+            let pair := At::read(t, n, e);
             (p, (At(
                 dialect = pair.snd.dialect,
                 head = pair.snd.head,
                 tuple = pair.snd.tuple,
-                fresh = |c| pair.snd.fresh(by ground(Spot::sawModrm, Spot::hasModrm)),
+                fresh = λ c => pair.snd.fresh(by ground(Spot::sawModrm, Spot::hasModrm)),
                 modrm = Sum::inl(by ground(pair.snd.modrm, Spot::sawModrm, Spot::hasModrm)),
                 room = pair.snd.room
             ), by ground(pair.fst, k, Spot::sawModrm, Spot::hasModrm)))
         })
     }
 
-    theorem hasEmbeddedRounding({ w: Seen }, { p: Spot }, { Q: Bool → Spot → Sort }, n: w.h.evexB == true → ¬(p.stage == Stage::bare), k: Q(w.h.evexB && beq(Bits::field(w.m, 6, 2), 3), p)): Yields<_>(w, DecodeM::hasEmbeddedRounding, p, Q) { Yields::bind(_, Yields::head(|_| Yields::ite(|b| Yields::map(_, peek(n(b), by ground(b, k, DecodeM::hasEmbeddedRounding, DecodeM::isRegister, Head::modOf))), |b| Yields::pure(false, by ground(b, k, DecodeM::hasEmbeddedRounding, DecodeM::isRegister, Head::modOf))))) }
+    theorem hasEmbeddedRounding({ w: Seen }, { p: Spot }, { Q: Bool → Spot → Sort }, n: w.h.evexB → ¬(p.stage = Stage::bare), k: Q(w.h.evexB && beq(w.m.field(6, 2), 3), p)): Yields<_>(w, DecodeM::hasEmbeddedRounding, p, Q) { Yields::bind(_, Yields::head(λ _ => Yields::ite(λ b => Yields::map(_, peek(n(b), by ground(b, k, DecodeM::hasEmbeddedRounding, DecodeM::isRegister, Head::modOf))), λ b => Yields::pure(false, by ground(b, k, DecodeM::hasEmbeddedRounding, DecodeM::isRegister, Head::modOf))))) }
 
-    theorem lengthCode({ w: Seen }, { p: Spot }, { Q: Nat → Spot → Sort }, n: w.h.evexB == true → ¬(p.stage == Stage::bare), k: Q(Select::lengthOf(w.h, w.m), p)): Yields<_>(w, DecodeM::lengthCode, p, Q) { Yields::bind(_, hasEmbeddedRounding(n, Yields::ite(b = w.h.evexB && beq(Bits::field(w.m, 6, 2), 3), |e| Yields::pure(2, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, k, DecodeM::lengthCode, Select::lengthOf, Bits::toNat)), |e| Yields::map(_, Yields::head(|_| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, k, DecodeM::lengthCode, Select::lengthOf, Bits::toNat)))))) }
+    theorem lengthCode({ w: Seen }, { p: Spot }, { Q: ℕ → Spot → Sort }, n: w.h.evexB → ¬(p.stage = Stage::bare), k: Q(Select::lengthOf(w.h, w.m), p)): Yields<_>(w, DecodeM::lengthCode, p, Q) { Yields::bind(_, hasEmbeddedRounding(n, Yields::ite(b = w.h.evexB && beq(w.m.field(6, 2), 3), λ e => Yields::pure(2, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, k, DecodeM::lengthCode, Select::lengthOf, Bits::toNat)), λ e => Yields::map(_, Yields::head(λ _ => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, k, DecodeM::lengthCode, Select::lengthOf, Bits::toNat)))))) }
 
-    theorem embedded({ w: Seen }, { p: Spot }, meaning: RoundMode → Rounding, { Q: Rounding → Spot → Sort }, n: ¬(p.stage == Stage::bare), yes': Rounds(w) → (x: RoundMode) → Q(meaning(x), p), no': Q(Rounding::mxcsr, p)): Yields<_>(w, Field::embedded(meaning), p, Q) { Yields::bind(_, hasEmbeddedRounding(|_| n, Yields::ite(b = w.h.evexB && beq(Bits::field(w.m, 6, 2), 3), |e| Yields::bind(_, Yields::consume(_, Yields::map(_, Yields::head(|_| yes'(by ground(Field::embedded), _))))), |_| Yields::pure(_, no')))) }
+    theorem embedded({ w: Seen }, { p: Spot }, meaning: RoundMode → Rounding, { Q: Rounding → Spot → Sort }, n: ¬(p.stage = Stage::bare), yes': Rounds(w) → (x: RoundMode) → Q(meaning(x), p), no': Q(Rounding::mxcsr, p)): Yields<_>(w, Field::embedded(meaning), p, Q) { Yields::bind(_, hasEmbeddedRounding(λ _ => n, Yields::ite(b = w.h.evexB && beq(w.m.field(6, 2), 3), λ e => Yields::bind(_, Yields::consume(_, Yields::map(_, Yields::head(λ _ => yes'(by ground(Field::embedded), _))))), λ _ => Yields::pure(_, no')))) }
 
-    theorem operand64({ w: Seen }, { p: Spot }, { Q: Bool → Spot → Sort }, k: Q(Dialect::is64Bit(w.d) && w.h.w, p)): Yields<_>(w, DecodeM::operand64, p, Q) { Yields::bind(_, Yields::long(Yields::map(_, Yields::head(|_| k)))) }
+    theorem operand64({ w: Seen }, { p: Spot }, { Q: Bool → Spot → Sort }, k: Q(w.d.is64Bit() && w.h.w, p)): Yields<_>(w, DecodeM::operand64, p, Q) { Yields::bind(_, Yields::long(Yields::map(_, Yields::head(λ _ => k)))) }
 
     // By hand.
-    theorem opSize_narrow(x, y: Bool, n: bne(x, y) == true): bne(beq(Size16To32::b16, Size16To32::b16), x) == true → y == true {
-        match x generalizing (n) {
-            true => |h| false_elim(Ground::differ(h)),
-            false => match y generalizing (n) {
-                true => |_| Refl(),
-                false => |_| n
+    theorem opSize_narrow(x, y: Bool, n: bne(x, y)): bne(beq(Size16To32::b16, Size16To32::b16), x) → y = true {
+        match x {
+            true => λ h => false_elim(Ground::differ(h)),
+            false => match y {
+                true => λ _ => Refl(),
+                false => λ _ => n
             }
         }
     }
 
-    theorem opSize_plain(x, y: Bool, n: bne(x, y) == false): bne(beq(Size16To32::b32, Size16To32::b16), x) == true → y == true {
-        match x generalizing (n) {
-            true => match y generalizing (n) {
-                true => |_| Refl(),
-                false => |_| Path::back(n)
+    theorem opSize_plain(x, y: Bool, n: bne(x, y) = false): bne(beq(Size16To32::b32, Size16To32::b16), x) → y = true {
+        match x {
+            true => match y {
+                true => λ _ => Refl(),
+                false => λ _ => Path::back(n)
             },
-            false => |h| false_elim(Ground::differ(h))
+            false => λ h => false_elim(Ground::differ(h))
         }
     }
 
-    theorem opSize({ w: Seen }, { p: Spot }, { Q: Size16Up → Spot → Sort }, a: Gives(w, Slots::sizeSlots, Field::opSize(Size16Up::b16), 0) → Q(Size16Up::b16, p), b: Gives(w, Slots::sizeSlots, Field::opSize(Size16Up::b32), 0) → Q(Size16Up::b32, p), c: Dialect::is64Bit(w.d) == true → w.h.w == true → Q(Size16Up::b64, p)): Yields<_>(w, DecodeM::opSize, p, Q) {
-        let wide: Bool = Dialect::is64Bit(w.d) && w.h.w;
-        let narrow: Bool = bne(beq(Mode::codeSize(w.d.mode), Size16Up::b16), w.h.prefix66);
-        let claim: Bool → Bool → Sort = |x, y| Q(if x { Size16Up::b64 } else if y { Size16Up::b16 } else { Size16Up::b32 }, p);
-        let found: claim(wide, narrow) = Basics::by_cases(wide,
-            |e| Path::carry(|x: Bool| claim(x, narrow), Path::back(e), c(Basics::and_left(_, _, e), Basics::and_right(_, _, e))),
-            |e| Path::carry(|x: Bool| claim(x, narrow), Path::back(e), Basics::by_cases(narrow,
-                |n| Path::carry(|y: Bool| claim(false, y), Path::back(n), a(Gives::size(Size16To32::b16, opSize_narrow(_, _, n)))),
-                |n| Path::carry(|y: Bool| claim(false, y), Path::back(n), b(Gives::size(Size16To32::b32, opSize_plain(_, _, n)))))));
-        Yields::bind(_, Yields::dialect(Yields::bind(_, Yields::head(|_| Yields::map(_, operand64(found))))))
+    theorem opSize({ w: Seen }, { p: Spot }, { Q: Size16Up → Spot → Sort }, a: Gives(w, Slots::sizeSlots, Field::opSize(Size16Up::b16), 0) → Q(Size16Up::b16, p), b: Gives(w, Slots::sizeSlots, Field::opSize(Size16Up::b32), 0) → Q(Size16Up::b32, p), c: w.d.is64Bit() → w.h.w → Q(Size16Up::b64, p)): Yields<_>(w, DecodeM::opSize, p, Q) {
+        let wide: Bool := w.d.is64Bit() && w.h.w;
+        let narrow: Bool := bne(beq(w.d.mode.codeSize(), Size16Up::b16), w.h.prefix66);
+        let claim: Bool → Bool → Sort := λ x y => Q(if x { Size16Up::b64 } else if y { Size16Up::b16 } else { Size16Up::b32 }, p);
+        let found: claim(wide, narrow) := Basics::by_cases(wide,
+            λ e => Path::carry(λ(x: Bool) => claim(x, narrow), Path::back(e), c(Basics::and_left(_, _, e), Basics::and_right(_, _, e))),
+            λ e => Path::carry(λ(x: Bool) => claim(x, narrow), Path::back(e), Basics::by_cases(narrow,
+                λ n => Path::carry(λ(y: Bool) => claim(false, y), Path::back(n), a(Gives::size(Size16To32::b16, opSize_narrow(_, _, n)))),
+                λ n => Path::carry(λ(y: Bool) => claim(false, y), Path::back(n), b(Gives::size(Size16To32::b32, opSize_plain(_, _, n)))))));
+        Yields::bind(_, Yields::dialect(Yields::bind(_, Yields::head(λ _ => Yields::map(_, operand64(found))))))
     }
 
-    theorem addressSize({ w: Seen }, { p: Spot }, { Q: Size16Up → Spot → Sort }, k: Q(Address::addressSizeOf(w.d, w.h.prefix67), p)): Yields<_>(w, DecodeM::addressSize, p, Q) { Yields::of(_, Address::run_addressSize, |s, _, t| (t, by ground(t.dialect, t.head, k))) }
+    theorem addressSize({ w: Seen }, { p: Spot }, { Q: Size16Up → Spot → Sort }, k: Q(Address::addressSizeOf(w.d, w.h.prefix67), p)): Yields<_>(w, DecodeM::addressSize, p, Q) { Yields::of(_, Address::run_addressSize, λ s _ t => (t, by ground(t.dialect, t.head, k))) }
 
-    theorem segFor({ w: Seen }, { p: Spot }, base: Option<Gpr>, { Q: Seg → Spot → Sort }, k: Q(Option::getD(w.h.seg, DecodeM::usualSeg(base)), p)): Yields<_>(w, DecodeM::segFor(base), p, Q) { Yields::map(_, Yields::head(|_| k)) }
+    theorem segFor({ w: Seen }, { p: Spot }, base: Option<Gpr>, { Q: Seg → Spot → Sort }, k: Q(w.h.seg.getD(DecodeM::usualSeg(base)), p)): Yields<_>(w, DecodeM::segFor(base), p, Q) { Yields::map(_, Yields::head(λ _ => k)) }
 
-    theorem regNumber({ w: Seen }, { p: Spot }, { Q: Nat → Spot → Sort }, n: ¬(p.stage == Stage::bare), k: (x: Nat) → Within(x, w.h.r) → Q(x, p)): Yields<_>(w, Field::regNumber, p, Q) { Yields::bind(_, peek(n, Yields::map(_, Yields::head(|_| k(_, GetsParts::joined(w.m, 3, w.h.r, w.parsed.tidy.r)))))) }
+    theorem regNumber({ w: Seen }, { p: Spot }, { Q: ℕ → Spot → Sort }, n: ¬(p.stage = Stage::bare), k: (x: ℕ) → Within(x, w.h.r) → Q(x, p)): Yields<_>(w, Field::regNumber, p, Q) { Yields::bind(_, peek(n, Yields::map(_, Yields::head(λ _ => k(_, GetsParts::joined(w.m, 3, w.h.r, w.parsed.tidy.r)))))) }
 
-    theorem rmNumber({ w: Seen }, { p: Spot }, { Q: Nat → Spot → Sort }, n: ¬(p.stage == Stage::bare), k: Q(Bits::field(w.m, 0, 3) + w.h.b, Spot::sawModrm(p))): Yields<_>(w, Field::rmNumber, p, Q) { Yields::bind(_, Yields::modrm(n, Yields::map(_, Yields::head(|_| k)))) }
+    theorem rmNumber({ w: Seen }, { p: Spot }, { Q: ℕ → Spot → Sort }, n: ¬(p.stage = Stage::bare), k: Q(w.m.field(0, 3) + w.h.b, p.sawModrm())): Yields<_>(w, Field::rmNumber, p, Q) { Yields::bind(_, Yields::modrm(n, Yields::map(_, Yields::head(λ _ => k)))) }
 
-    theorem opcodeNumber({ w: Seen }, { p: Spot }, { Q: Nat → Spot → Sort }, k: Q(Bits::field(w.h.opcode, 0, 3) + w.h.b, p)): Yields<_>(w, Field::opcodeNumber, p, Q) { Yields::bind(_, Yields::head(|_| Yields::map(_, Yields::head(|_| k)))) }
+    theorem opcodeNumber({ w: Seen }, { p: Spot }, { Q: ℕ → Spot → Sort }, k: Q(w.h.opcode.field(0, 3) + w.h.b, p)): Yields<_>(w, Field::opcodeNumber, p, Q) { Yields::bind(_, Yields::head(λ _ => Yields::map(_, Yields::head(λ _ => k)))) }
 
-    theorem vvvvNumber({ w: Seen }, { p: Spot }, { Q: Nat → Spot → Sort }, k: (n: Nat) → Lt(n, 32) → VvvvOk(w, RegField::vec(n)) → Q(n, p)): Yields<_>(w, Field::vvvvNumber, p, Q) { Yields::bind(_, Yields::consume(_, Yields::bind(_, Yields::consume(_, Yields::bind(_, Yields::head(|_| Yields::bind(_, Yields::head(|_| Yields::map(_, Yields::long(k(_, VvvvOk::read(w).fst, VvvvOk::read(w).snd))))))))))) }
+    theorem vvvvNumber({ w: Seen }, { p: Spot }, { Q: ℕ → Spot → Sort }, k: (n: ℕ) → Lt(n, 32) → VvvvOk(w, RegField::vec(n)) → Q(n, p)): Yields<_>(w, Field::vvvvNumber, p, Q) { Yields::bind(_, Yields::consume(_, Yields::bind(_, Yields::consume(_, Yields::bind(_, Yields::head(λ _ => Yields::bind(_, Yields::head(λ _ => Yields::map(_, Yields::long(k(_, VvvvOk::read(w).fst, VvvvOk::read(w).snd))))))))))) }
 
-    theorem registerOnly({ w: Seen }, { p: Spot }, { m: DecodeM(Nat) }, { Q: Nat → Spot → Sort }, n: ¬(p.stage == Stage::bare), k: OnRegister(w) → Yields<_>(w, m, p, Q)): Yields<_>(w, Field::registerOnly(m), p, Q) { Yields::bind(_, Yields::map(_, peek(n, Yields::bind(_, Yields::require(|e| k(Basics::eq_of_beq(_, _, e))))))) }
+    theorem registerOnly({ w: Seen }, { p: Spot }, { m: DecodeM(ℕ) }, { Q: ℕ → Spot → Sort }, n: ¬(p.stage = Stage::bare), k: OnRegister(w) → Yields<_>(w, m, p, Q)): Yields<_>(w, Field::registerOnly(m), p, Q) { Yields::bind(_, Yields::map(_, peek(n, Yields::bind(_, Yields::require(λ e => k(Basics::eq_of_beq(_, _, e))))))) }
 
-    theorem gpr({ w: Seen }, { p: Spot }, { m: DecodeM(Nat) }, { Q: Gpr → Spot → Sort }, x: Yields<_>(w, m, p, |n, q| Pair::<Lt(n, 32), (g: Gpr) → Gpr::number(g) == n → RegField::fits(w.d, w.h, Field::gpr(g)) == true → Q(g, q)>)): Yields<_>(w, x86::Decode::Field::Field::gpr(m), p, Q) {
-        Yields::bind(_, Yields::mono(x, |n, _, tuple1| {
-            let pair = tuple1;
-            Yields::bind(_, Yields::dialect(Yields::bind(_, Yields::require(|e| Yields::pure(_, pair.snd(_, Address::number_ofNumber(n, pair.fst), by ground(Address::number_ofNumber(n, pair.fst), e, RegField::fits, x86::Decode::Field::Field::gpr, Field::gpr)))))))
+    theorem gpr({ w: Seen }, { p: Spot }, { m: DecodeM(ℕ) }, { Q: Gpr → Spot → Sort }, x: Yields<_>(w, m, p, λ n q => Lt(n, 32) × (g: Gpr) → g.number() = n → RegField::fits(w.d, w.h, Field::gpr(g)) → Q(g, q))): Yields<_>(w, x86::Decode::Field::Field::gpr(m), p, Q) {
+        Yields::bind(_, Yields::mono(x, λ n _ tuple1 => {
+            let pair := tuple1;
+            Yields::bind(_, Yields::dialect(Yields::bind(_, Yields::require(λ e => Yields::pure(_, pair.snd(_, Address::number_ofNumber(n, pair.fst), by ground(Address::number_ofNumber(n, pair.fst), e, RegField::fits, x86::Decode::Field::Field::gpr, Field::gpr)))))))
         }))
     }
 
     // By hand.
-    theorem byteRegs_some(n: Nat, x: HighByte, e: List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) == Some(x)): Field::highNumber(x) == n { by ground(e, List::lookup, Field::highNumber) }
+    theorem byteRegs_some(n: ℕ, x: HighByte, e: List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) = Some(x)): Field::highNumber(x) = n { by ground(e, List::lookup, Field::highNumber) }
 
-    theorem byteRegs_none(n: Nat, e: List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) == None): beq(n / 4, 1) == false { by ground(e, List::lookup) }
+    theorem byteRegs_none(n: ℕ, e: List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) = None): beq(n / 4, 1) = false { by ground(e, List::lookup) }
 
-    theorem byteRegs_low(d: Dialect, h: Head, g: Gpr, n: Nat, q: Gpr::number(g) == n, ok: beq(n / 4, 1) == true → h.rex == true): {
-        let r = Field::register(sz = Size::b8, Reg::low(_, g));
-        Pair::<RegField::number(r) == n, RegField::fits(d, h, r) == true>
+    theorem byteRegs_low(d: Dialect, h: Head, g: Gpr, n: ℕ, q: g.number() = n, ok: beq(n / 4, 1) → h.rex): {
+        let r := Field::register(sz = Size::b8, Reg::low(_, g));
+        (r.number() = n) × RegField::fits(d, h, r)
     } {
-        let m: Nat = Gpr::number(g);
-        let claim: Bool → Sort = |b| {
-            let r = if b { RegField::withRex(m) } else { RegField::plain(m) };
-            Pair::<RegField::number(r) == n, RegField::fits(d, h, r) == true>
+        let m: ℕ := g.number();
+        let claim: Bool → Sort := λ b => {
+            let r := if b { RegField::withRex(m) } else { RegField::plain(m) };
+            (r.number() = n) × RegField::fits(d, h, r)
         };
-        let found: claim(beq(m / 4, 1)) = Basics::by_cases(beq(m / 4, 1),
-            |c| Path::carry(claim, Path::back(c), (q, ok(Path::then(Path::along(|z: Nat| beq(z / 4, 1), Path::back(q)), c)))),
-            |c| Path::carry(claim, Path::back(c), (q, Refl())));
+        let found: claim(beq(m / 4, 1)) := Basics::by_cases(beq(m / 4, 1),
+            λ c => Path::carry(claim, Path::back(c), (q, ok(Path::then(Path::along(λ(z: ℕ) => beq(z / 4, 1), Path::back(q)), c)))),
+            λ c => Path::carry(claim, Path::back(c), (q, Refl())));
         found
     }
 
-    theorem byteRegs(d: Dialect, h: Head, n: Nat, a: Lt(n, 32)): Pair::<RegField::number(Field::register(sz = Size::b8, Option::getD(Option::map(Reg::high, if h.rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }), Reg::low(_, Gpr::ofNumber(n))))) == n, RegField::fits(d, h, Field::register(sz = Size::b8, Option::getD(Option::map(Reg::high, if h.rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }), Reg::low(_, Gpr::ofNumber(n))))) == true> {
-        let list: List<Pair::<Nat, HighByte>> = [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)];
-        let claim: Option<HighByte> → Sort = |o| {
-            let r = Field::register(sz = Size::b8, Option::getD(Option::map(Reg::high, o), Reg::low(_, Gpr::ofNumber(n))));
-            Pair::<RegField::number(r) == n, RegField::fits(d, h, r) == true>
+    theorem byteRegs(d: Dialect, h: Head, n: ℕ, a: Lt(n, 32)): (Field::register(sz = Size::b8, Option::map(Reg::high, if h.rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }).getD(Reg::low(_, Gpr::ofNumber(n)))).number() = n) × RegField::fits(d, h, Field::register(sz = Size::b8, Option::map(Reg::high, if h.rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }).getD(Reg::low(_, Gpr::ofNumber(n))))) {
+        let list: List<ℕ × HighByte> := [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)];
+        let claim: Option<HighByte> → Sort := λ o => {
+            let r := Field::register(sz = Size::b8, Option::map(Reg::high, o).getD(Reg::low(_, Gpr::ofNumber(n))));
+            (r.number() = n) × RegField::fits(d, h, r)
         };
-        let g: Gpr = Gpr::ofNumber(n);
-        let q: Gpr::number(g) == n = Address::number_ofNumber(n, a);
-        let choose: Bool → Option<HighByte> = |b| if b { None } else { List::lookup(n, list) };
-        let some: (x: HighByte) → List::lookup(n, list) == Some(x) → h.rex == false → claim(Some(x)) = |x, e, c| (byteRegs_some(n, x, e), Path::along(|b: Bool| ! b, c));
-        let none: List::lookup(n, list) == None → claim(None) = |e| byteRegs_low(d, h, g, n, q, |k| false_elim(Ground::differ(Path::then(Path::back(byteRegs_none(n, e)), k))));
-        let looked: h.rex == false → claim(List::lookup(n, list)) = |c| Basics::by_option(List::lookup(n, list), |e| Path::carry(claim, Path::back(e), none(e)), |x, e| Path::carry(claim, Path::back(e), some(x, e, c)));
-        let rexed: h.rex == true → claim(None) = |c| byteRegs_low(d, h, g, n, q, |_| c);
-        let found: claim(choose(h.rex)) = Basics::by_cases(h.rex, |c| Path::carry(|b: Bool| claim(choose(b)), Path::back(c), rexed(c)), |c| Path::carry(|b: Bool| claim(choose(b)), Path::back(c), looked(c)));
+        let g: Gpr := Gpr::ofNumber(n);
+        let q: g.number() = n := Address::number_ofNumber(n, a);
+        let choose: Bool → Option<HighByte> := λ b => if b { None } else { List::lookup(n, list) };
+        let some: (x: HighByte) → List::lookup(n, list) = Some(x) → h.rex = false → claim(Some(x)) := λ x e c => (byteRegs_some(n, x, e), Path::along(λ(b: Bool) => ! b, c));
+        let none: List::lookup(n, list) = None → claim(None) := λ e => byteRegs_low(d, h, g, n, q, λ k => false_elim(Ground::differ(Path::then(Path::back(byteRegs_none(n, e)), k))));
+        let looked: h.rex = false → claim(List::lookup(n, list)) := λ c => Basics::by_option(List::lookup(n, list), λ e => Path::carry(claim, Path::back(e), none(e)), λ x e => Path::carry(claim, Path::back(e), some(x, e, c)));
+        let rexed: h.rex → claim(None) := λ c => byteRegs_low(d, h, g, n, q, λ _ => c);
+        let found: claim(choose(h.rex)) := Basics::by_cases(h.rex, λ c => Path::carry(λ(b: Bool) => claim(choose(b)), Path::back(c), rexed(c)), λ c => Path::carry(λ(b: Bool) => claim(choose(b)), Path::back(c), looked(c)));
         found
     }
 
     // By hand.
-    theorem register({ sz: Size }, { w: Seen }, { p: Spot }, { m: DecodeM(Nat) }, { Q: Reg(sz) → Spot → Sort }, x: Yields<_>(w, m, p, |n, q| Pair::<Lt(n, 32), (g: Reg(sz)) → RegField::number(Field::register(sz = sz, g)) == n → RegField::fits(w.d, w.h, Field::register(sz = sz, g)) == true → Q(g, q)>)): Yields<_>(w, x86::Decode::Field::Field::register(sz, m), p, Q) {
-        match sz generalizing (Q, x) {
-            b8 => Yields::bind(_, Yields::mono(x, |n, q, k| Yields::bind(_, Yields::head(|_| Yields::pure(_, k.snd(_, (byteRegs(w.d, w.h, n, k.fst)).fst, (byteRegs(w.d, w.h, n, k.fst)).snd)))))),
-            _ => Yields::map(Reg::low(_), gpr(Yields::mono(x, |n, q, k| (k.fst, |g| k.snd(Reg::low(_, g))))))
+    theorem register({ sz: Size }, { w: Seen }, { p: Spot }, { m: DecodeM(ℕ) }, { Q: Reg(sz) → Spot → Sort }, x: Yields<_>(w, m, p, λ n q => Lt(n, 32) × (g: Reg(sz)) → Field::register(sz = sz, g).number() = n → RegField::fits(w.d, w.h, Field::register(sz = sz, g)) → Q(g, q))): Yields<_>(w, x86::Decode::Field::Field::register(sz, m), p, Q) {
+        match sz {
+            b8 => Yields::bind(_, Yields::mono(x, λ n q k => Yields::bind(_, Yields::head(λ _ => Yields::pure(_, k.snd(_, (byteRegs(w.d, w.h, n, k.fst)).fst, (byteRegs(w.d, w.h, n, k.fst)).snd)))))),
+            _ => Yields::map(Reg::low(_), gpr(Yields::mono(x, λ n q k => (k.fst, λ g => k.snd(Reg::low(_, g))))))
         }
     }
 
-    theorem belowEight({ w: Seen }, { p: Spot }, { m: DecodeM(Nat) }, { Q: Bits(3) → Spot → Sort }, x: Yields<_>(w, m, p, |n| Q(Bits::ofNat(3, n)))): Yields<_>(w, Field::belowEight(m), p, Q) { Yields::bind(_, Yields::mono(x, |_, _, k| Yields::bind(_, Yields::head(|_| Yields::bind(_, amd(Yields::bind(_, Yields::require(|_| Yields::bind(_, mayRejectUnless(_, |_| Yields::pure(_, k))))))))))) }
+    theorem belowEight({ w: Seen }, { p: Spot }, { m: DecodeM(ℕ) }, { Q: Bits(3) → Spot → Sort }, x: Yields<_>(w, m, p, λ n => Q(Bits::ofNat(3, n)))): Yields<_>(w, Field::belowEight(m), p, Q) { Yields::bind(_, Yields::mono(x, λ _ _ k => Yields::bind(_, Yields::head(λ _ => Yields::bind(_, amd(Yields::bind(_, Yields::require(λ _ => Yields::bind(_, mayRejectUnless(_, λ _ => Yields::pure(_, k))))))))))) }
 
-    theorem maskOrTileReg({ w: Seen }, { p: Spot }, { Q: Bits(3) → Spot → Sort }, n: ¬(p.stage == Stage::bare), k: (x: Bits(3)) → Q(x, p)): Yields<_>(w, Field::maskOrTileReg, p, Q) { Yields::bind(_, regNumber(n, |_, _| Yields::bind(_, Yields::dialect(Yields::bind(_, belowEight(Yields::pure(_, Yields::bind(_, mayRejectUnless(_, |_| Yields::pure(_, k(_))))))))))) }
+    theorem maskOrTileReg({ w: Seen }, { p: Spot }, { Q: Bits(3) → Spot → Sort }, n: ¬(p.stage = Stage::bare), k: (x: Bits(3)) → Q(x, p)): Yields<_>(w, Field::maskOrTileReg, p, Q) { Yields::bind(_, regNumber(n, λ _ _ => Yields::bind(_, Yields::dialect(Yields::bind(_, belowEight(Yields::pure(_, Yields::bind(_, mayRejectUnless(_, λ _ => Yields::pure(_, k(_))))))))))) }
 }
 
 namespace GetsValue {
-    theorem mask({ w: Seen }, x: Option<Writemask>, k: Bits::toNat(w.h.aaa) == 0 → x == None): Gives(w, [Slots::Slot::mask], Field::mergeMask(x), 0) {
-        match x generalizing (k) {
-            None => Gives::maskBits(|e, _| e(Refl())),
-            Some(_) => Gives::maskBits(|_, c| Feed::none_ne(Path::back(k(Path::along(Bits::toNat, c)))))
+    theorem mask({ w: Seen }, x: Option<Writemask>, k: w.h.aaa.toNat() = 0 → x = None): Gives(w, [Slots::Slot::mask], Field::mergeMask(x), 0) {
+        match x {
+            None => Gives::maskBits(λ e _ => e(Refl())),
+            Some(_) => Gives::maskBits(λ _ c => Feed::none_ne(Path::back(k(Path::along(Bits::toNat, c)))))
         }
     }
 }
 
 namespace Yields {
     // By hand.
-    theorem maskField_none(x: Bits(3), c: Bits::toNat(x) == 0): List::lookup(Bits::toNat(x), [(1, Writemask::k1), (2, Writemask::k2), (3, Writemask::k3), (4, Writemask::k4), (5, Writemask::k5), (6, Writemask::k6), (7, Writemask::k7)]) == None {
-        Path::along(|n: Nat| List::lookup(n, [(1, Writemask::k1), (2, Writemask::k2), (3, Writemask::k3), (4, Writemask::k4), (5, Writemask::k5), (6, Writemask::k6), (7, Writemask::k7)]), c)
+    theorem maskField_none(x: Bits(3), c: x.toNat() = 0): List::lookup(x.toNat(), [(1, Writemask::k1), (2, Writemask::k2), (3, Writemask::k3), (4, Writemask::k4), (5, Writemask::k5), (6, Writemask::k6), (7, Writemask::k7)]) = None {
+        Path::along(λ(n: ℕ) => List::lookup(n, [(1, Writemask::k1), (2, Writemask::k2), (3, Writemask::k3), (4, Writemask::k4), (5, Writemask::k5), (6, Writemask::k6), (7, Writemask::k7)]), c)
     }
 
     theorem maskField({ w: Seen }, { p: Spot }, { Q: Option<Writemask> → Spot → Sort }, k: (x: Option<Writemask>) → Gives(w, [Slots::Slot::mask], Field::mergeMask(x), 0) → Q(x, p)): Yields<_>(w, Field::maskField, p, Q) {
-        Yields::bind(_, Yields::consume(_, Yields::map(_, Yields::head(|_| k(_, GetsValue::mask(_, maskField_none(w.h.aaa)))))))
+        Yields::bind(_, Yields::consume(_, Yields::map(_, Yields::head(λ _ => k(_, GetsValue::mask(_, maskField_none(w.h.aaa)))))))
     }
 
-    theorem apxBit({ w: Seen }, { p: Spot }, g: PrefixField, { on: Bool }, { Q: Bool → Spot → Sort }, yes': on == true → CpuModel::has(w.d.cpu, Feature::apxNciNddNf) == true → Q(true, p), no': Q(false, p)): Yields<_>(w, Field::apxBit(g, on), p, Q) { Yields::ite(|e| Yields::bind(_, has(_, Yields::bind(_, Yields::require(|a| Yields::bind(_, Yields::consume(g, Yields::pure(true, yes'(e, a)))))))), |_| Yields::pure(false, no')) }
+    theorem apxBit({ w: Seen }, { p: Spot }, g: PrefixField, { on: Bool }, { Q: Bool → Spot → Sort }, yes': on = true → w.d.cpu.has(Feature::apxNciNddNf) → Q(true, p), no': Q(false, p)): Yields<_>(w, Field::apxBit(g, on), p, Q) { Yields::ite(λ e => Yields::bind(_, has(_, Yields::bind(_, Yields::require(λ a => Yields::bind(_, Yields::consume(g, Yields::pure(true, yes'(e, a)))))))), λ _ => Yields::pure(false, no')) }
 
-    theorem nd({ w: Seen }, { p: Spot }, { Q: Bool → Spot → Sort }, yes': Gives(w, [Slots::Slot::nd], Field::nd, 0) → Q(true, p), no': Q(false, p)): Yields<_>(w, x86::Decode::Field::Field::nd, p, Q) { Yields::bind(_, Yields::head(|_| apxBit(_, |e, a| yes'(Gives::needing(Need::holds(When::has(Feature::apxNciNddNf)), Gives::ndBit(e), (Refl(), a), Refl())), no'))) }
+    theorem nd({ w: Seen }, { p: Spot }, { Q: Bool → Spot → Sort }, yes': Gives(w, [Slots::Slot::nd], Field::nd, 0) → Q(true, p), no': Q(false, p)): Yields<_>(w, x86::Decode::Field::Field::nd, p, Q) { Yields::bind(_, Yields::head(λ _ => apxBit(_, λ e a => yes'(Gives::needing(Need::holds(When::has(Feature::apxNciNddNf)), Gives::ndBit(e), (Refl(), a), Refl())), no'))) }
 
-    theorem nf({ w: Seen }, { p: Spot }, { Q: Bool → Spot → Sort }, yes': Gives(w, [Slots::Slot::mask], Field::nf, 0) → Q(true, p), no': Q(false, p)): Yields<_>(w, x86::Decode::Field::Field::nf, p, Q) { Yields::bind(_, Yields::head(|_| apxBit(_, |e, a| yes'(Gives::needing(Need::holds(When::has(Feature::apxNciNddNf)), Gives::maskBits(x = Some(bv(4, 3)), |n, c| n(by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Basics::eq_of_beq(w.h.aaa, _, e), c, Field::nf, x86::Decode::Field::Field::nf, Field::needing, Operands::merge, Operands::blank, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', Option::or))), (Refl(), a), Refl())), no'))) }
+    theorem nf({ w: Seen }, { p: Spot }, { Q: Bool → Spot → Sort }, yes': Gives(w, [Slots::Slot::mask], Field::nf, 0) → Q(true, p), no': Q(false, p)): Yields<_>(w, x86::Decode::Field::Field::nf, p, Q) { Yields::bind(_, Yields::head(λ _ => apxBit(_, λ e a => yes'(Gives::needing(Need::holds(When::has(Feature::apxNciNddNf)), Gives::maskBits(x = Some(bv(4, 3)), λ n c => n(by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Basics::eq_of_beq(w.h.aaa, _, e), c, Field::nf, x86::Decode::Field::Field::nf, Field::needing, Operands::merge, Operands::blank, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', Option::or))), (Refl(), a), Refl())), no'))) }
 }
 
 namespace GetsValue {
-    theorem constant<α>({ w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, m: Parser<α>, k: (bs: List<Byte>, x: Pair::<α, List<Byte>>) → Parser::feed(m, bs) == Some(x) → Sigma(|n: Nat| Pair::<List::length(bs) == (n + List::length(x.snd)), Q(x.fst, Spot::sawImm(p, n))>)): Yields<_>(w, DecodeM::parse(m), p, Q) {
-        Yields(out = |s, bs, a, s', bs', t, e| Basics::by_option(Parser::feed(m, bs), |c| Feed::none_ne(Path::then(Path::back(by ground(c, Address::run_parse(s, bs, m), List::length)), e)), |x, c| {
-            let pair = k(bs, x, c);
-            (_, Path::carry(|z| Pair::<At(w.d, w.h, w.m, w.v.tuple, Spot::sawImm(p, pair.fst), z.fst.snd, z.snd), Q(z.fst.fst, Spot::sawImm(p, pair.fst))>, Feed::some_inj(Path::then(Path::back(by ground(c, Address::run_parse(s, bs, m), List::length)), e)), (Yields::At_take(pair.fst, t, pair.snd.fst), pair.snd.snd)))
+    theorem constant<α>({ w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, m: Parser<α>, k: (bs: List<Byte>, x: α × List<Byte>) → m.feed(bs) = Some(x) → Sigma(λ(n: ℕ) => (bs.length() = (n + x.snd.length())) × Q(x.fst, p.sawImm(n)))): Yields<_>(w, DecodeM::parse(m), p, Q) {
+        Yields(out = λ s bs a s' bs' t e => Basics::by_option(m.feed(bs), λ c => Feed::none_ne(Path::then(Path::back(by ground(c, Address::run_parse(s, bs, m), List::length)), e)), λ x c => {
+            let pair := k(bs, x, c);
+            (_, Path::carry(λ z => At(w.d, w.h, w.m, w.v.tuple, p.sawImm(pair.fst), z.fst.snd, z.snd) × Q(z.fst.fst, p.sawImm(pair.fst)), Feed::some_inj(Path::then(Path::back(by ground(c, Address::run_parse(s, bs, m), List::length)), e)), (Yields::At_take(pair.fst, t, pair.snd.fst), pair.snd.snd)))
         }))
     }
 }
 
 namespace Yields {
-    theorem unsigned({ w: Seen }, { p: Spot }, n: Nat, { Q: Bits(64) → Spot → Sort }, k: (v: Bits(64)) → Bits::zext(64, Bits::zext(n, v)) == v → Q(v, Spot::sawImm(p, n / 8))): Yields<_>(w, DecodeM::parse(Parser::unsigned(n)), p, Q) {
-        GetsValue::constant(_, |bs, x, e| {
-            let pair = Address::unsigned_complete(bs, n, x, e);
+    theorem unsigned({ w: Seen }, { p: Spot }, n: ℕ, { Q: Bits(64) → Spot → Sort }, k: (v: Bits(64)) → Bits::zext(64, Bits::zext(n, v)) = v → Q(v, p.sawImm(n / 8))): Yields<_>(w, DecodeM::parse(Parser::unsigned(n)), p, Q) {
+        GetsValue::constant(_, λ bs x e => {
+            let pair := Address::unsigned_complete(bs, n, x, e);
             (n / 8, (by ground(Address::length_toBytes(n), pair.snd), k(_, pair.fst)))
         })
     }
 
     // By hand.
-    theorem signed_gives(w: Seen, o: Option<List<Byte>>, xs: List<Byte>, e: o == Some(xs)): Gives(w, Slots::immSlots, match o {
+    theorem signed_gives(w: Seen, o: Option<List<Byte>>, xs: List<Byte>, e: o = Some(xs)): Gives(w, Slots::immSlots, match o {
         Some(bytes) => Operands::blank with { imm = bytes },
         None => Field::impossible
-    }, List::length(xs)) {
-        Path::carry(|o: Option<List<Byte>>| Gives(w, Slots::immSlots, match o {
+    }, xs.length()) {
+        Path::carry(λ(o: Option<List<Byte>>) => Gives(w, Slots::immSlots, match o {
             Some(bytes) => Operands::blank with { imm = bytes },
             None => Field::impossible
-        }, List::length(xs)), Path::back(e), Gives::bytes(xs = xs, std::num::nat::le_refl(_)))
+        }, xs.length()), Path::back(e), Gives::bytes(xs = xs, std::num::nat::le_refl(_)))
     }
 
-    theorem signed({ w: Seen }, { p: Spot }, n, bits: Nat, { Q: Bits(64) → Spot → Sort }, le: Le(bits, n), le': Le(n, 64), k: (v: Bits(64), j: Nat) → Gives(w, Slots::immSlots, Field::signed(bits, Bits::zext(n, v)), j) → Q(v, Spot::sawImm(p, j))): Yields<_>(w, DecodeM::parse(Parser::signed(bits)), p, Q) {
-        GetsValue::constant(_, |bs, x, e| {
-            let pair = Address::signed_complete(bs, n, bits, x, le, le', e);
-            (List::length(pair.fst), (pair.snd.snd, k(x.fst, List::length(pair.fst), signed_gives(w, _, pair.fst, pair.snd.fst))))
+    theorem signed({ w: Seen }, { p: Spot }, n, bits: ℕ, { Q: Bits(64) → Spot → Sort }, le: Le(bits, n), le': Le(n, 64), k: (v: Bits(64), j: ℕ) → Gives(w, Slots::immSlots, Field::signed(bits, Bits::zext(n, v)), j) → Q(v, p.sawImm(j))): Yields<_>(w, DecodeM::parse(Parser::signed(bits)), p, Q) {
+        GetsValue::constant(_, λ bs x e => {
+            let pair := Address::signed_complete(bs, n, bits, x, le, le', e);
+            (pair.fst.length(), (pair.snd.snd, k(x.fst, pair.fst.length(), signed_gives(w, _, pair.fst, pair.snd.fst))))
         })
     }
 
-    theorem imm8({ w: Seen }, { p: Spot }, { Q: Bits(8) → Spot → Sort }, k: (b: Bits(8)) → Q(b, Spot::sawImm(p, 1))): Yields<_>(w, Field::imm8, p, Q) { Yields::map(_, unsigned(8, |_, _| k(_))) }
+    theorem imm8({ w: Seen }, { p: Spot }, { Q: Bits(8) → Spot → Sort }, k: (b: Bits(8)) → Q(b, p.sawImm(1))): Yields<_>(w, Field::imm8, p, Q) { Yields::map(_, unsigned(8, λ _ _ => k(_))) }
 
-    theorem controlByte({ w: Seen }, { p: Spot }, d: Choice, n: Nat, { Q: Byte → Spot → Sort }, k: (b: Byte) → Q(b, Spot::sawImm(p, 1))): Yields<_>(w, Field::controlByte(d, n), p, Q) { Yields::bind(_, imm8(|x| Yields::bind(_, reservedIf(d, _, Yields::pure(x, k(x)))))) }
+    theorem controlByte({ w: Seen }, { p: Spot }, d: Choice, n: ℕ, { Q: Byte → Spot → Sort }, k: (b: Byte) → Q(b, p.sawImm(1))): Yields<_>(w, Field::controlByte(d, n), p, Q) { Yields::bind(_, imm8(λ x => Yields::bind(_, reservedIf(d, _, Yields::pure(x, k(x)))))) }
 }
 
 namespace Seen {
@@ -276,70 +277,70 @@ namespace Seen {
         )
     }
 
-    theorem tidy(w: Seen, u: List<PrefixField>): Tidy(state(w, u).head) { by ground(w.parsed.tidy, state) }
+    theorem tidy(w: Seen, u: List<PrefixField>): Tidy(w.state(u).head) { by ground(w.parsed.tidy, state) }
 }
 
 namespace GetsValue {
     // The address was read from `n` bytes.
-    fn Found(w: Seen, A: ModrmAddress, n: Nat) → Sort { Pair::<¬OnRegister(w), Sigma(|u: List<PrefixField>| Sigma(|s: DecodeState| Sigma(|bs: List<Byte>| Sigma(|rest: List<Byte>| Pair::<Address::run(Address::addressParser(Seen::size(w)), Seen::state(w, u), bs) == Some(((A, s), rest)), n == (List::length(bs) - List::length(rest))>))))> }
+    fn Found(w: Seen, A: ModrmAddress, n: ℕ) → Sort { (¬OnRegister(w)) × Sigma(λ(u: List<PrefixField>) => Sigma(λ(s: DecodeState) => Sigma(λ(bs: List<Byte>) => Sigma(λ(rest: List<Byte>) => (Address::run(Address::addressParser(w.size()), w.state(u), bs) = Some(((A, s), rest))) × (n = (bs.length() - rest.length())))))) }
 }
 
 namespace Written {
-    theorem short<e>({ o: Option<RmBytes> }, bs, rest: List<Byte>, { a, b: Nat }, x: Written(o, bs, rest, e, a, b)): Sigma(|rb: RmBytes| Pair::<o == Some(rb), Le(List::length(rb.rest), List::length(bs) - List::length(rest))>) {
-        let pair = x;
+    theorem short<e>({ o: Option<RmBytes> }, bs, rest: List<Byte>, { a, b: ℕ }, x: Written(o, bs, rest, e, a, b)): Sigma(λ(rb: RmBytes) => (o = Some(rb)) × Le(rb.rest.length(), bs.length() - rest.length())) {
+        let pair := x;
         (pair.fst, (pair.snd.fst, by ground(List::length)))
     }
 
-    theorem exact<e>({ o: Option<RmBytes> }, bs, rest: List<Byte>, { a, b: Nat }, x: Written(o, bs, rest, e, a, b), k: e): Sigma(|rb: RmBytes| Pair::<o == Some(rb), Pair::<Le(List::length(rb.rest), List::length(bs) - List::length(rest)), Pair::<rb.modBits == a, rb.rm == b>>>) {
-        let pair = x;
+    theorem exact<e>({ o: Option<RmBytes> }, bs, rest: List<Byte>, { a, b: ℕ }, x: Written(o, bs, rest, e, a, b), k: e): Sigma(λ(rb: RmBytes) => (o = Some(rb)) × Le(rb.rest.length(), bs.length() - rest.length()) × (rb.modBits = a) × (rb.rm = b)) {
+        let pair := x;
         (pair.fst, (pair.snd.fst, (by ground(List::length), pair.snd.snd.snd(k))))
     }
 }
 
 namespace Found {
     // By hand.
-    theorem mem_zero(n: Nat): 0 <= n { by omega }
+    theorem mem_zero(n: ℕ): 0 <= n { by omega }
 
-    theorem mem_sib(sib: Bool, v: Nat, k: sib == true → v == 4): (sib || beq(v, 4)) == beq(v, 4) {
-        match sib generalizing (k) {
-            true => Path::back(Path::along(|z: Nat| beq(z, 4), k(Refl()))),
+    theorem mem_sib(sib: Bool, v: ℕ, k: sib = true → v = 4): (sib || beq(v, 4)) = beq(v, 4) {
+        match sib {
+            true => Path::back(Path::along(λ(z: ℕ) => beq(z, 4), k(Refl()))),
             false => Refl()
         }
     }
 
-    theorem mem({ w: Seen }, { A: ModrmAddress }, { n: Nat }, { sib: Bool }, f: GetsValue::Found(w, A, n), k: sib == true → Bits::field(w.m, 0, 3) == 4): Pair::<Address::baseOf(Address::originOf(w.h.x4, A)) == A.base, RmOk(w, false, Seen::size(w), RmField::mem(Address::originOf(w.h.x4, A), A.disp, sib), n)> {
-        let u = f.snd.fst;
-        let s = f.snd.snd.fst;
-        let bs: List<Byte> = f.snd.snd.snd.fst;
-        let rest: List<Byte> = f.snd.snd.snd.snd.fst;
-        let x: RmField = RmField::mem(Address::originOf(w.h.x4, A), A.disp, sib);
-        let found = Address::address_complete(Seen::state(w, u), bs, w.m, s, rest, A, Refl(), f.fst, w.scale, Seen::size(w), Seen::tidy(w, u), |c| Yields::narrow(w, Address::short_of_b16(_, _, c)), f.snd.snd.snd.snd.snd.fst, sib);
-        let how: Writing = Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = sib);
-        let same: Writing = Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = Bits::field(w.m, 6, 2), sib = sib || beq(Bits::field(w.m, 0, 3), 4));
-        let modest: Modest(Seen::state(w, u), w.m, how) = Modest(scale = Refl(), form = mem_zero(_), sib = k);
-        let modest': Modest(Seen::state(w, u), w.m, same) = Modest(scale = Refl(), form = std::num::nat::le_refl(_), sib = Yields::both(k, Basics::eq_of_beq(_, _)));
-        let exact: Exact(w.m, same) = (Refl(), mem_sib(sib, Bits::field(w.m, 0, 3), k));
-        let ok: RmOk(w, false, Seen::size(w), x, List::length(bs) - List::length(rest)) = RmOk(
+    theorem mem({ w: Seen }, { A: ModrmAddress }, { n: ℕ }, { sib: Bool }, f: GetsValue::Found(w, A, n), k: sib = true → w.m.field(0, 3) = 4): (Address::baseOf(Address::originOf(w.h.x4, A)) = A.base) × RmOk(w, false, w.size(), RmField::mem(Address::originOf(w.h.x4, A), A.disp, sib), n) {
+        let u := f.snd.fst;
+        let s := f.snd.snd.fst;
+        let bs: List<Byte> := f.snd.snd.snd.fst;
+        let rest: List<Byte> := f.snd.snd.snd.snd.fst;
+        let x: RmField := RmField::mem(Address::originOf(w.h.x4, A), A.disp, sib);
+        let found := Address::address_complete(w.state(u), bs, w.m, s, rest, A, Refl(), f.fst, w.scale, w.size(), Seen::tidy(w, u), λ c => Yields::narrow(w, Address::short_of_b16(_, _, c)), f.snd.snd.snd.snd.snd.fst, sib);
+        let how: Writing := Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = sib);
+        let same: Writing := Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = w.m.field(6, 2), sib = sib || beq(w.m.field(0, 3), 4));
+        let modest: Modest(w.state(u), w.m, how) := Modest(scale = Refl(), form = mem_zero(_), sib = k);
+        let modest': Modest(w.state(u), w.m, same) := Modest(scale = Refl(), form = std::num::nat::le_refl(_), sib = Yields::both(k, Basics::eq_of_beq(_, _)));
+        let exact: Exact(w.m, same) := (Refl(), mem_sib(sib, w.m.field(0, 3), k));
+        let ok: RmOk(w, false, w.size(), x, bs.length() - rest.length()) := RmOk(
             fits = Refl(),
             base = found.snd.snd.fst,
             index = found.snd.snd.snd.fst,
-            vector = |_| Feed::none_ne,
+            vector = λ _ => Feed::none_ne,
             short = Written::short(bs, rest, found.snd.snd.snd.snd(how, modest)),
-            kind = |_, _| Basics::beq_false_of_ne(_, _, f.fst),
-            exact = |_, _| Written::exact(bs, rest, found.snd.snd.snd.snd(same, modest'), exact)
+            kind = λ _ _ => Basics::beq_false_of_ne(_, _, f.fst),
+            exact = λ _ _ => Written::exact(bs, rest, found.snd.snd.snd.snd(same, modest'), exact)
         );
-        (found.snd.fst, Path::carry(RmOk(w, false, Seen::size(w), x), Path::back(f.snd.snd.snd.snd.snd.snd), ok))
+        (found.snd.fst, Path::carry(RmOk(w, false, w.size(), x), Path::back(f.snd.snd.snd.snd.snd.snd), ok))
     }
 
     // By hand.
-    theorem vsib_low(a, v: Nat, l: a < 16, h: Sum::<v == 0, v == 16>): (a + v) % 32 % 16 == a {
+    theorem vsib_low(a, v: ℕ, l: a < 16, h: Sum::<(v = 0), (v = 16)>): (a + v) % 32 % 16 = a {
         match h {
             inl(e) => by ground(e, l),
             inr(e) => by ground(e, l)
         }
     }
 
-    theorem vsib_bit3(x, y: Nat, h: Sum::<x == 0, x == 8>, k: Sum::<y == 0, y == 16>): Prefixes::bit3(x + y) == Prefixes::bit3(x) {
+    theorem vsib_bit3(x, y: ℕ, h: Sum::<(x = 0), (x = 8)>, k: Sum::<(y = 0), (y = 16)>): Prefixes::bit3(x + y) = Prefixes::bit3(x) {
         match h {
             inl(e) => match k {
                 inl(f) => by ground(e, f),
@@ -352,161 +353,161 @@ namespace Found {
         }
     }
 
-    theorem vsib_bit4(a, z: Nat, l: a < 16): Prefixes::bit4(a) <= z { by ground(l, Prefixes::bit4) }
+    theorem vsib_bit4(a, z: ℕ, l: a < 16): Prefixes::bit4(a) <= z { by ground(l, Prefixes::bit4) }
 
-    theorem vsib_wide(a: Nat, l: a < 16): a < 32 { by ground(l) }
+    theorem vsib_wide(a: ℕ, l: a < 16): a < 32 { by ground(l) }
 
-    theorem vsib_index(a, v, x, y: Nat, l: a < 16, b: Within(a, x), hv: Sum::<v == 0, v == 16>, h: Sum::<x == 0, x == 8>, k: Sum::<y == 0, y == 16>): Within(Bits::toNat(Bits::ofNat(5, a + v)) % 16, x + y) {
-        let own: Within(a, x + y) = (vsib_wide(a, l), (Path::carry(|z: Nat| Prefixes::bit3(a) <= z, Path::back(vsib_bit3(x, y, h, k)), b.snd.fst), vsib_bit4(a, _, l)));
-        let same: Bits::toNat(Bits::ofNat(5, a + v)) % 16 == a = Path::then(Path::along(|z: Nat| z % 16, Native::toNat_ofNat(5, a + v)), vsib_low(a, v, l, hv));
-        Path::carry(|z: Nat| Within(z, x + y), Path::back(same), own)
+    theorem vsib_index(a, v, x, y: ℕ, l: a < 16, b: Within(a, x), hv: Sum::<(v = 0), (v = 16)>, h: Sum::<(x = 0), (x = 8)>, k: Sum::<(y = 0), (y = 16)>): Within(Bits::ofNat(5, a + v).toNat() % 16, x + y) {
+        let own: Within(a, x + y) := (vsib_wide(a, l), (Path::carry(λ(z: ℕ) => Prefixes::bit3(a) <= z, Path::back(vsib_bit3(x, y, h, k)), b.snd.fst), vsib_bit4(a, _, l)));
+        let same: Bits::ofNat(5, a + v).toNat() % 16 = a := Path::then(Path::along(λ(z: ℕ) => z % 16, Native::toNat_ofNat(5, a + v)), vsib_low(a, v, l, hv));
+        Path::carry(λ(z: ℕ) => Within(z, x + y), Path::back(same), own)
     }
 
-    theorem vsib({ w: Seen }, { A: ModrmAddress }, { n: Nat }, f: GetsValue::Found(w, A, n), wide: ¬(Seen::size(w) == Size16Up::b16), k: Bits::field(w.m, 0, 3) == 4): RmOk(w, false, Seen::size(w), RmField::vsib(A.base, Bits::toNat(Bits::ofNat(5, Option::getD(A.index, 0) + w.h.v4)), A.scale, A.disp), n) {
-        let u = f.snd.fst;
-        let s = f.snd.snd.fst;
-        let bs: List<Byte> = f.snd.snd.snd.fst;
-        let rest: List<Byte> = f.snd.snd.snd.snd.fst;
-        let a: Nat = Option::getD(A.index, 0);
-        let i: Nat = Bits::toNat(Bits::ofNat(5, a + w.h.v4));
-        let x: RmField = RmField::vsib(A.base, i, A.scale, A.disp);
-        let found = Address::vsib_complete(Seen::state(w, u), bs, w.m, s, rest, A, Refl(), f.fst, w.scale, Seen::size(w), Seen::tidy(w, u), wide, k, f.snd.snd.snd.snd.snd.fst, A.scale, i);
-        let t = w.parsed.tidy;
-        let how: Writing = Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = true);
-        let same: Writing = Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = Bits::field(w.m, 6, 2), sib = true);
-        let modest: Modest(Seen::state(w, u), w.m, how) = Modest(scale = Refl(), form = Found::mem_zero(_), sib = |_| k);
-        let modest': Modest(Seen::state(w, u), w.m, same) = Modest(scale = Refl(), form = std::num::nat::le_refl(_), sib = |_| k);
-        let ok: RmOk(w, false, Seen::size(w), x, List::length(bs) - List::length(rest)) = RmOk(
+    theorem vsib({ w: Seen }, { A: ModrmAddress }, { n: ℕ }, f: GetsValue::Found(w, A, n), wide: ¬(w.size() = Size16Up::b16), k: w.m.field(0, 3) = 4): RmOk(w, false, w.size(), RmField::vsib(A.base, Bits::ofNat(5, A.index.getD(0) + w.h.v4).toNat(), A.scale, A.disp), n) {
+        let u := f.snd.fst;
+        let s := f.snd.snd.fst;
+        let bs: List<Byte> := f.snd.snd.snd.fst;
+        let rest: List<Byte> := f.snd.snd.snd.snd.fst;
+        let a: ℕ := A.index.getD(0);
+        let i: ℕ := Bits::ofNat(5, a + w.h.v4).toNat();
+        let x: RmField := RmField::vsib(A.base, i, A.scale, A.disp);
+        let found := Address::vsib_complete(w.state(u), bs, w.m, s, rest, A, Refl(), f.fst, w.scale, w.size(), Seen::tidy(w, u), wide, k, f.snd.snd.snd.snd.snd.fst, A.scale, i);
+        let t := w.parsed.tidy;
+        let how: Writing := Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = true);
+        let same: Writing := Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = w.m.field(6, 2), sib = true);
+        let modest: Modest(w.state(u), w.m, how) := Modest(scale = Refl(), form = Found::mem_zero(_), sib = λ _ => k);
+        let modest': Modest(w.state(u), w.m, same) := Modest(scale = Refl(), form = std::num::nat::le_refl(_), sib = λ _ => k);
+        let ok: RmOk(w, false, w.size(), x, bs.length() - rest.length()) := RmOk(
             fits = Refl(),
             base = found.snd.fst,
             index = vsib_index(a, w.h.v4, w.h.x, w.h.x4, found.snd.snd.fst, found.snd.snd.snd.fst, t.v4, t.x, t.x4),
-            vector = GetsParts::the(|r: RegField| VvvvOk(w, r), VvvvOk::index(w, a, found.snd.snd.fst)),
+            vector = GetsParts::the(λ(r: RegField) => VvvvOk(w, r), VvvvOk::index(w, a, found.snd.snd.fst)),
             short = Written::short(bs, rest, found.snd.snd.snd.snd(how, modest)),
-            kind = |_, _| Basics::beq_false_of_ne(_, _, f.fst),
-            exact = |_, _| Written::exact(bs, rest, found.snd.snd.snd.snd(same, modest'), Refl())
+            kind = λ _ _ => Basics::beq_false_of_ne(_, _, f.fst),
+            exact = λ _ _ => Written::exact(bs, rest, found.snd.snd.snd.snd(same, modest'), Refl())
         );
-        Path::carry(RmOk(w, false, Seen::size(w), x), Path::back(f.snd.snd.snd.snd.snd.snd), ok)
+        Path::carry(RmOk(w, false, w.size(), x), Path::back(f.snd.snd.snd.snd.snd.snd), ok)
     }
 }
 
 namespace Yields {
     // By hand.
-    theorem parseAddress_modrm({ o: Option<Byte> }, { m: Byte }, { P: Sort }, h: Sum::<o == Some(m), Pair::<o == None, Pair::<Spot::hasModrm(Spot(stage = Stage::modrm, spent = 0)) == false, P>>>): o == Some(m) {
+    theorem parseAddress_modrm({ o: Option<Byte> }, { m: Byte }, { P: Sort }, h: Sum::<(o = Some(m)), (o = None) × (Spot(stage = Stage::modrm, spent = 0).hasModrm() = false) × P>): o = Some(m) {
         match h {
             inl(x) => x,
             inr(x) => false_elim(Ground::differ(Path::back(x.snd.fst)))
         }
     }
 
-    theorem parseAddress_state(w: Seen, z: DecodeState, d: z.dialect == w.d, h: z.head == (w.h with { modrm = Some(w.m) }), t: z.tuple == w.v.tuple, a: z.address == None): z == Seen::state(w, z.unused) {
-        Path::then(Path::along(|x: Dialect| z with { dialect = x }, d),
-            Path::then(Path::along(|x: Head| DecodeState(dialect = w.d, head = x, tuple = z.tuple, address = z.address, unused = z.unused), h),
-                Path::then(Path::along(|x: TupleType| DecodeState(dialect = w.d, head = w.h with { modrm = Some(w.m) }, tuple = x, address = z.address, unused = z.unused), t),
-                    Path::along(|x: Option<ModrmAddress>| DecodeState(dialect = w.d, head = w.h with { modrm = Some(w.m) }, tuple = w.v.tuple, address = x, unused = z.unused), a))))
+    theorem parseAddress_state(w: Seen, z: DecodeState, d: z.dialect = w.d, h: z.head = (w.h with { modrm = Some(w.m) }), t: z.tuple = w.v.tuple, a: z.address = None): z = w.state(z.unused) {
+        Path::then(Path::along(λ(x: Dialect) => z with { dialect = x }, d),
+            Path::then(Path::along(λ(x: Head) => DecodeState(dialect = w.d, head = x, tuple = z.tuple, address = z.address, unused = z.unused), h),
+                Path::then(Path::along(λ(x: TupleType) => DecodeState(dialect = w.d, head = w.h with { modrm = Some(w.m) }, tuple = x, address = z.address, unused = z.unused), t),
+                    Path::along(λ(x: Option<ModrmAddress>) => DecodeState(dialect = w.d, head = w.h with { modrm = Some(w.m) }, tuple = w.v.tuple, address = x, unused = z.unused), a))))
     }
 
-    theorem parseAddress_room(a, n, b, c, x, top: Nat, r: a + 1 + n + b <= top, l: x + c <= b): a + 1 + (n + (b - c)) + c <= top { by ground() }
+    theorem parseAddress_room(a, n, b, c, x, top: ℕ, r: a + 1 + n + b <= top, l: x + c <= b): a + 1 + (n + (b - c)) + c <= top { by ground() }
 
-    theorem parseAddress_stage(n: Nat): ¬(Spot(stage = Stage::modrm, spent = n).stage == Stage::address) { |c| Ground::differ(Path::along(|s: Stage| beq(s, Stage::address), c)) }
+    theorem parseAddress_stage(n: ℕ): ¬(Spot(stage = Stage::modrm, spent = n).stage = Stage::address) { λ c => Ground::differ(Path::along(λ(s: Stage) => beq(s, Stage::address), c)) }
 
-    theorem parseAddress({ w: Seen }, { n: Nat }, { Q: ModrmAddress → Spot → Sort }, r: ¬OnRegister(w), k: (A: ModrmAddress, j: Nat) → GetsValue::Found(w, A, j) → Q(A, Spot(stage = Stage::modrm, spent = n + j))): Yields<_>(w, Address::addressParser(Seen::size(w)), Spot(stage = Stage::modrm, spent = n), Q) {
-        Yields(out = |z, bs, A, s, rest, t, e'| {
-            let u: List<PrefixField> = z.unused;
-            let m: z.head.modrm == Some(w.m) = parseAddress_modrm(t.modrm);
-            let h: z.head == (w.h with { modrm = Some(w.m) }) = Path::then(t.head, Path::along(|o: Option<Byte>| w.h with { modrm = o }, m));
-            let same: z == Seen::state(w, u) = parseAddress_state(w, z, t.dialect, h, t.tuple, t.fresh(parseAddress_stage(n)));
-            let e: Address::run(Address::addressParser(Seen::size(w)), Seen::state(w, u), bs) == Some(((A, s), rest)) = Path::carry(|y: DecodeState| Address::run(Address::addressParser(Seen::size(w)), y, bs) == Some(((A, s), rest)), same, e');
-            let pair = Address::address_complete(Seen::state(w, u), bs, w.m, s, rest, A, Refl(), r, w.scale, Seen::size(w), Seen::tidy(w, u), |c| Yields::narrow(w, Address::short_of_b16(_, _, c)), e, false);
-            let q: s == Seen::state(w, u) = pair.fst;
-            let how: Writing = Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = false);
-            let modest: Modest(Seen::state(w, u), w.m, how) = Modest(scale = Refl(), form = Found::mem_zero(_), sib = |c| false_elim(Ground::differ(c)));
-            let wrote = pair.snd.snd.snd.snd(how, modest);
-            let before: Parsed::headLength(w.h) + 1 + n + List::length(bs) <= Head::maxLength = Path::carry(|o: Option<Byte>| Parsed::headLength(w.h) + Prefixes::flag(Option::isSome(o)) + n + List::length(bs) <= Head::maxLength, m, t.room);
-            let q': Spot = Spot(stage = Stage::modrm, spent = n + (List::length(bs) - List::length(rest)));
-            let own: At(w.d, w.h, w.m, w.v.tuple, q', Seen::state(w, u), rest) = At(
+    theorem parseAddress({ w: Seen }, { n: ℕ }, { Q: ModrmAddress → Spot → Sort }, r: ¬OnRegister(w), k: (A: ModrmAddress, j: ℕ) → GetsValue::Found(w, A, j) → Q(A, Spot(stage = Stage::modrm, spent = n + j))): Yields<_>(w, Address::addressParser(w.size()), Spot(stage = Stage::modrm, spent = n), Q) {
+        Yields(out = λ z bs A s rest t e' => {
+            let u: List<PrefixField> := z.unused;
+            let m: z.head.modrm = Some(w.m) := parseAddress_modrm(t.modrm);
+            let h: z.head = (w.h with { modrm = Some(w.m) }) := Path::then(t.head, Path::along(λ(o: Option<Byte>) => w.h with { modrm = o }, m));
+            let same: z = w.state(u) := parseAddress_state(w, z, t.dialect, h, t.tuple, t.fresh(parseAddress_stage(n)));
+            let e: Address::run(Address::addressParser(w.size()), w.state(u), bs) = Some(((A, s), rest)) := Path::carry(λ(y: DecodeState) => Address::run(Address::addressParser(w.size()), y, bs) = Some(((A, s), rest)), same, e');
+            let pair := Address::address_complete(w.state(u), bs, w.m, s, rest, A, Refl(), r, w.scale, w.size(), Seen::tidy(w, u), λ c => Yields::narrow(w, Address::short_of_b16(_, _, c)), e, false);
+            let q: s = w.state(u) := pair.fst;
+            let how: Writing := Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = false);
+            let modest: Modest(w.state(u), w.m, how) := Modest(scale = Refl(), form = Found::mem_zero(_), sib = λ c => false_elim(Ground::differ(c)));
+            let wrote := pair.snd.snd.snd.snd(how, modest);
+            let before: Parsed::headLength(w.h) + 1 + n + bs.length() <= Head::maxLength := Path::carry(λ(o: Option<Byte>) => Parsed::headLength(w.h) + Prefixes::flag(o.isSome()) + n + bs.length() <= Head::maxLength, m, t.room);
+            let q': Spot := Spot(stage = Stage::modrm, spent = n + (bs.length() - rest.length()));
+            let own: At(w.d, w.h, w.m, w.v.tuple, q', w.state(u), rest) := At(
                 dialect = Refl(),
                 head = Refl(),
                 tuple = Refl(),
-                fresh = |_| Refl(),
+                fresh = λ _ => Refl(),
                 modrm = Sum::inl(Refl()),
                 room = parseAddress_room(_, _, _, _, _, _, before, wrote.snd.snd.fst)
             );
-            (q', (Path::carry(|y: DecodeState| At(w.d, w.h, w.m, w.v.tuple, q', y, rest), Path::back(q), own), k(A, _, (r, (u, (s, (bs, (rest, (e, Refl())))))))))
+            (q', (Path::carry(λ(y: DecodeState) => At(w.d, w.h, w.m, w.v.tuple, q', y, rest), Path::back(q), own), k(A, _, (r, (u, (s, (bs, (rest, (e, Refl())))))))))
         })
     }
 
     // By hand.
-    theorem keepAddress_modrm({ o: Option<Byte> }, { m: Byte }, { P: Sort }, h: Sum::<o == Some(m), Pair::<o == None, Pair::<Spot::hasModrm(Spot(stage = Stage::modrm, spent = 0)) == false, P>>>): o == Some(m) {
+    theorem keepAddress_modrm({ o: Option<Byte> }, { m: Byte }, { P: Sort }, h: Sum::<(o = Some(m)), (o = None) × (Spot(stage = Stage::modrm, spent = 0).hasModrm() = false) × P>): o = Some(m) {
         match h {
             inl(x) => x,
             inr(x) => false_elim(Ground::differ(Path::back(x.snd.fst)))
         }
     }
 
-    theorem keepAddress({ w: Seen }, A: ModrmAddress, { n: Nat }, { Q: Unit → Spot → Sort }, k: Q((), Spot(stage = Stage::address, spent = n))): Yields<_>(w, DecodeM::change(|d| d with { address = Some(A) }), Spot(stage = Stage::modrm, spent = n), Q) {
-        Yields(out = |s, bs, a, s', bs', t, e| {
-            let q: Spot = Spot(stage = Stage::address, spent = n);
-            let f: DecodeState → DecodeState = |d| d with { address = Some(A) };
-            let same = Feed::some_inj(Path::then(Path::back(Address::run_change(s, bs, f)), e));
-            let own: At(w.d, w.h, w.m, w.v.tuple, q, f(s), bs) = At(
+    theorem keepAddress({ w: Seen }, A: ModrmAddress, { n: ℕ }, { Q: Unit → Spot → Sort }, k: Q((), Spot(stage = Stage::address, spent = n))): Yields<_>(w, DecodeM::change(λ d => d with { address = Some(A) }), Spot(stage = Stage::modrm, spent = n), Q) {
+        Yields(out = λ s bs a s' bs' t e => {
+            let q: Spot := Spot(stage = Stage::address, spent = n);
+            let f: DecodeState → DecodeState := λ d => d with { address = Some(A) };
+            let same := Feed::some_inj(Path::then(Path::back(Address::run_change(s, bs, f)), e));
+            let own: At(w.d, w.h, w.m, w.v.tuple, q, f(s), bs) := At(
                 dialect = t.dialect,
                 head = t.head,
                 tuple = t.tuple,
-                fresh = |c| false_elim(c(Refl())),
+                fresh = λ c => false_elim(c(Refl())),
                 modrm = Sum::inl(keepAddress_modrm(t.modrm)),
                 room = t.room
             );
-            (q, Path::carry(|z: Pair::<Pair::<Unit, DecodeState>, List<Byte>>| Pair::<At(w.d, w.h, w.m, w.v.tuple, q, z.fst.snd, z.snd), Q(z.fst.fst, q)>, same, (own, k)))
+            (q, Path::carry(λ(z: (Unit × DecodeState) × List<Byte>) => At(w.d, w.h, w.m, w.v.tuple, q, z.fst.snd, z.snd) × Q(z.fst.fst, q), same, (own, k)))
         })
     }
 
-    theorem fresh({ w: Seen }, { p: Spot }, { Q: DecodeState → Spot → Sort }, c: ¬(p.stage == Stage::address), k: (s: DecodeState) → s.address == None → Q(s, p)): Yields<_>(w, DecodeM::state, p, Q) { Yields::of(|s| (s, s), Address::run_state, |s, _, t| (t, k(s, t.fresh(c)))) }
+    theorem fresh({ w: Seen }, { p: Spot }, { Q: DecodeState → Spot → Sort }, c: ¬(p.stage = Stage::address), k: (s: DecodeState) → s.address = None → Q(s, p)): Yields<_>(w, DecodeM::state, p, Q) { Yields::of(λ s => (s, s), Address::run_state, λ s _ t => (t, k(s, t.fresh(c)))) }
 
     // By hand.
-    theorem modrmAddress_not(n: Nat, r: (! beq(n, 3)) == true): ¬(n == 3) { |c| Ground::differ(Path::then(Path::back(Path::along(|z: Nat| ! beq(z, 3), c)), r)) }
+    theorem modrmAddress_not(n: ℕ, r: (! beq(n, 3)) = true): ¬(n = 3) { λ c => Ground::differ(Path::then(Path::back(Path::along(λ(z: ℕ) => ! beq(z, 3), c)), r)) }
 
-    theorem modrmAddress_read({ w: Seen }, { n: Nat }, { Q: ModrmAddress → Spot → Sort }, k: (A: ModrmAddress, j: Nat) → GetsValue::Found(w, A, j) → Q(A, Spot(stage = Stage::address, spent = n + j))): Yields<_>(w, DecodeM::bind(DecodeM::require(! beq(Head::modOf(w.m), 3)), |_| DecodeM::bind(DecodeM::consume(PrefixField::x4), |_| DecodeM::bind(DecodeM::addressSize, |z| DecodeM::bind(if beq(z, Size16Up::b16) { DecodeM::modrmAddress16 } else { DecodeM::modrmAddress32 }, |m| DecodeM::bind(DecodeM::change(|d| d with { address = Some(m) }), |_| DecodeM::pure(m)))))), Spot(stage = Stage::modrm, spent = n), Q) {
-        Yields::bind(_, Yields::require(|r| Yields::bind(_, Yields::consume(PrefixField::x4, Yields::bind(_, addressSize(Yields::bind(_, parseAddress(
+    theorem modrmAddress_read({ w: Seen }, { n: ℕ }, { Q: ModrmAddress → Spot → Sort }, k: (A: ModrmAddress, j: ℕ) → GetsValue::Found(w, A, j) → Q(A, Spot(stage = Stage::address, spent = n + j))): Yields<_>(w, DecodeM::require(! beq(Head::modOf(w.m), 3)).bind(λ _ => DecodeM::consume(PrefixField::x4).bind(λ _ => DecodeM::addressSize.bind(λ z => DecodeM::bind(if beq(z, Size16Up::b16) { DecodeM::modrmAddress16 } else { DecodeM::modrmAddress32 }, λ m => DecodeM::change(λ d => d with { address = Some(m) }).bind(λ _ => DecodeM::pure(m)))))), Spot(stage = Stage::modrm, spent = n), Q) {
+        Yields::bind(_, Yields::require(λ r => Yields::bind(_, Yields::consume(PrefixField::x4, Yields::bind(_, addressSize(Yields::bind(_, parseAddress(
             modrmAddress_not(_, r),
-            |A, j, x| Yields::bind(_, keepAddress(A, Yields::pure(A, k(A, j, x))))
+            λ A j x => Yields::bind(_, keepAddress(A, Yields::pure(A, k(A, j, x))))
         ))))))))
     }
 
-    theorem modrmAddress_stage(x: Stage, f: (beq(x, Stage::start) || beq(x, Stage::modrm)) == true): (if beq(x, Stage::address) { Stage::address } else { Stage::modrm }) == Stage::modrm {
-        match x generalizing (f) {
+    theorem modrmAddress_stage(x: Stage, f: (beq(x, Stage::start) || beq(x, Stage::modrm)) = true): (if beq(x, Stage::address) { Stage::address } else { Stage::modrm }) = Stage::modrm {
+        match x {
             start => Refl(),
             modrm => Refl(),
             _ => false_elim(Ground::differ(f))
         }
     }
 
-    theorem modrmAddress_early(x: Stage, f: (beq(x, Stage::start) || beq(x, Stage::modrm)) == true): ¬(x == Stage::address) {
-        |c| Ground::differ(Path::then(Path::back(Path::along(|x: Stage| beq(x, Stage::start) || beq(x, Stage::modrm), c)), f))
+    theorem modrmAddress_early(x: Stage, f: (beq(x, Stage::start) || beq(x, Stage::modrm)) = true): ¬(x = Stage::address) {
+        λ c => Ground::differ(Path::then(Path::back(Path::along(λ(x: Stage) => beq(x, Stage::start) || beq(x, Stage::modrm), c)), f))
     }
 
-    theorem modrmAddress({ w: Seen }, { p: Spot }, { Q: ModrmAddress → Spot → Sort }, f: Yields::Early(p), k: (A: ModrmAddress, n: Nat) → GetsValue::Found(w, A, n) → Q(A, Spot::sawRm(p, n))): Yields<_>(w, DecodeM::modrmAddress, p, Q) {
-        let rest: Bool → DecodeM(ModrmAddress) = |b| DecodeM::bind(DecodeM::require(! b), |_| DecodeM::bind(DecodeM::consume(PrefixField::x4), |_| DecodeM::bind(DecodeM::addressSize, |z| DecodeM::bind(if beq(z, Size16Up::b16) { DecodeM::modrmAddress16 } else { DecodeM::modrmAddress32 }, |m| DecodeM::bind(DecodeM::change(|d| d with { address = Some(m) }), |_| DecodeM::pure(m))))));
-        let body: Option<ModrmAddress> → DecodeM(ModrmAddress) = |o| match o {
+    theorem modrmAddress({ w: Seen }, { p: Spot }, { Q: ModrmAddress → Spot → Sort }, f: Yields::Early(p), k: (A: ModrmAddress, n: ℕ) → GetsValue::Found(w, A, n) → Q(A, p.sawRm(n))): Yields<_>(w, DecodeM::modrmAddress, p, Q) {
+        let rest: Bool → DecodeM(ModrmAddress) := λ b => DecodeM::require(! b).bind(λ _ => DecodeM::consume(PrefixField::x4).bind(λ _ => DecodeM::addressSize.bind(λ z => DecodeM::bind(if beq(z, Size16Up::b16) { DecodeM::modrmAddress16 } else { DecodeM::modrmAddress32 }, λ m => DecodeM::change(λ d => d with { address = Some(m) }).bind(λ _ => DecodeM::pure(m))))));
+        let body: Option<ModrmAddress> → DecodeM(ModrmAddress) := λ o => match o {
             Some(m) => DecodeM::pure(m),
-            None => DecodeM::bind(DecodeM::isRegister, rest)
+            None => DecodeM::isRegister.bind(rest)
         };
-        let read: Yields<_>(w, rest(beq(Head::modOf(w.m), 3)), Spot(stage = Stage::modrm, spent = p.spent), Q) = modrmAddress_read(k);
-        let open: Yields<_>(w, DecodeM::bind(DecodeM::isRegister, rest), p, Q) = Yields::bind(rest, Yields::map(_, Yields::modrm(Yields::Early_open(p, f),
-            Path::carry(|s: Stage| Yields<_>(w, rest(beq(Head::modOf(w.m), 3)), Spot(stage = s, spent = p.spent), Q), Path::back(modrmAddress_stage(p.stage, f)), read))));
-        Yields::bind(|s: DecodeState| body(s.address), fresh(modrmAddress_early(p.stage, f), |s, e| Path::carry(|o: Option<ModrmAddress>| Yields<_>(w, body(o), p, Q), Path::back(e), open)))
+        let read: Yields<_>(w, rest(beq(Head::modOf(w.m), 3)), Spot(stage = Stage::modrm, spent = p.spent), Q) := modrmAddress_read(k);
+        let open: Yields<_>(w, DecodeM::isRegister.bind(rest), p, Q) := Yields::bind(rest, Yields::map(_, Yields::modrm(Yields::Early_open(p, f),
+            Path::carry(λ(s: Stage) => Yields<_>(w, rest(beq(Head::modOf(w.m), 3)), Spot(stage = s, spent = p.spent), Q), Path::back(modrmAddress_stage(p.stage, f)), read))));
+        Yields::bind(λ(s: DecodeState) => body(s.address), fresh(modrmAddress_early(p.stage, f), λ s e => Path::carry(λ(o: Option<ModrmAddress>) => Yields<_>(w, body(o), p, Q), Path::back(e), open)))
     }
 
     // By hand.
-    theorem mem({ w: Seen }, { p: Spot }, { Q: Address → Spot → Sort }, f: Yields::Early(p), k: (x: AddrOrigin, d: Bits(64), n: Nat) → ((sib: Bool) → (sib == true → Bits::field(w.m, 0, 3) == 4) → RmOk(w, false, Seen::size(w), RmField::mem(x, d, sib), n)) → Q(Address(
-        seg = Option::getD(w.h.seg, DecodeM::usualSeg(Address::baseOf(x))),
+    theorem mem({ w: Seen }, { p: Spot }, { Q: Address → Spot → Sort }, f: Yields::Early(p), k: (x: AddrOrigin, d: Bits(64), n: ℕ) → ((sib: Bool) → (sib = true → w.m.field(0, 3) = 4) → RmOk(w, false, w.size(), RmField::mem(x, d, sib), n)) → Q(Address(
+        seg = w.h.seg.getD(DecodeM::usualSeg(Address::baseOf(x))),
         origin = x,
         disp = d,
-        addressSize = Seen::size(w)
-    ), Spot::sawRm(p, n))): Yields<_>(w, DecodeM::mem, p, Q)
+        addressSize = w.size()
+    ), p.sawRm(n))): Yields<_>(w, DecodeM::mem, p, Q)
     {
-        Yields::bind(_, modrmAddress(f, |A, n, x| Yields::bind(_, Yields::head(|_| Yields::bind(_, segFor(A.base, Yields::map(_, addressSize(
-            Path::carry(|b: Option<Gpr>| Q(Address(seg = Option::getD(w.h.seg, DecodeM::usualSeg(b)), origin = Address::originOf(w.h.x4, A), disp = A.disp, addressSize = Seen::size(w)), Spot::sawRm(p, n)),
-                (Found::mem(w = w, sib = false, x, |c| false_elim(Ground::differ(c)))).fst, k(_, _, n, |_, c| (Found::mem(x, c)).snd))
+        Yields::bind(_, modrmAddress(f, λ A n x => Yields::bind(_, Yields::head(λ _ => Yields::bind(_, segFor(A.base, Yields::map(_, addressSize(
+            Path::carry(λ(b: Option<Gpr>) => Q(Address(seg = w.h.seg.getD(DecodeM::usualSeg(b)), origin = Address::originOf(w.h.x4, A), disp = A.disp, addressSize = w.size()), p.sawRm(n)),
+                (Found::mem(w = w, sib = false, x, λ c => false_elim(Ground::differ(c)))).fst, k(_, _, n, λ _ c => (Found::mem(x, c)).snd))
         ))))))))
     }
 }

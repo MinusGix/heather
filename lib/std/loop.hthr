@@ -1,6 +1,6 @@
 // What a loop keeps: a claim that is true before each round is true at the end.
 //
-//     Loop::keeps(length::loop, λ done out => out = len(done), (xs, 0), Q = λ out => out = len(xs), round = …)
+//     Loop::keeps(length::loop, λ done out => out = done.len(), (xs, 0), Q = λ out => out = xs.len(), round = …)
 //
 // The loop, the claim, the state before the first round, and what one wants of the result. `Loop::keeps` is for every
 // loop. What the claim is about depends on it:
@@ -32,16 +32,16 @@ class Loop::Kind<S, R>(l: Loop<S, R>) {
     Start: Claim → S → Sort,
     Round: Claim → Sort,
     End: Claim → S → (R → Sort) → Sort,
-    holds: ∀ Keeps: Claim, ∀ s: S, ∀ Q: R → Sort, Enters(s) → Start(Keeps, s) → Round(Keeps) → End(Keeps, s, Q) → Q(Loop::run(l, s)),
+    holds: ∀ Keeps: Claim, ∀ s: S, ∀ Q: R → Sort, Enters(s) → Start(Keeps, s) → Round(Keeps) → End(Keeps, s, Q) → Q(l.run(s)),
 }
 
-theorem Loop::keeps<S, R>(l: Loop<S, R>, inst kind: Loop::Kind(l), Keeps: kind.Claim, s: S, { Q: R → Sort }, enters: kind.Enters(s) := by ground, start: kind.Start(Keeps, s) := by ground, round: kind.Round(Keeps), end: kind.End(Keeps, s, Q) := by ground): Q(Loop::run(l, s)) {
+theorem Loop::keeps<S, R>(l: Loop<S, R>, inst kind: Loop::Kind(l), Keeps: kind.Claim, s: S, { Q: R → Sort }, enters: kind.Enters(s) := by ground, start: kind.Start(Keeps, s) := by ground, round: kind.Round(Keeps), end: kind.End(Keeps, s, Q) := by ground): Q(l.run(s)) {
     kind.holds(Keeps, s, Q, enters, start, round, end)
 }
 
 // # `for x in xs`
-theorem Loop::each_keeps<A, S>({ body: A → S → S }, Keeps: List<A> → S → Sort, xs: List<A>, s: S, start: Keeps([], s), round: ∀ done: List<A>, ∀ x: A, ∀ now: S, Keeps(done, now) → Keeps(done ++ [x], body(x, now))): Keeps(xs, Loop::run(Loop::each(body), (xs, s))) {
-    have all: ∃ done: List<A>, done ++ [] = xs ∧ Keeps(done, Loop::run(Loop::each(body), (xs, s))) := Loop::each_rule(Loop::each(body), Refl(),
+theorem Loop::each_keeps<A, S>({ body: A → S → S }, Keeps: List<A> → S → Sort, xs: List<A>, s: S, start: Keeps([], s), round: ∀ done: List<A>, ∀ x: A, ∀ now: S, Keeps(done, now) → Keeps(done ++ [x], body(x, now))): Keeps(xs, Loop::each(body).run((xs, s))) {
+    have all: ∃ done: List<A>, done ++ [] = xs ∧ Keeps(done, Loop::each(body).run((xs, s))) := Loop::each_rule(Loop::each(body), Refl(),
         λ rest now => ∃ done: List<A>, done ++ rest = xs ∧ Keeps(done, now),
         λ x rest now before => {
             let ⟨done, whole, so_far⟩ := before;
@@ -53,7 +53,7 @@ theorem Loop::each_keeps<A, S>({ body: A → S → S }, Keeps: List<A> → S →
     end
 }
 
-instance<A, S>({ body: A → S → S }) Loop::Kind<Pair<List<A>, S>, S>(Loop::each(body)) {
+instance<A, S>({ body: A → S → S }) Loop::Kind<List<A> × S, S>(Loop::each(body)) {
     Claim := List<A> → S → Sort,
     Enters := λ s => 0 = 0,
     Start := λ Keeps s => Keeps([], s.snd),
@@ -65,7 +65,7 @@ instance<A, S>({ body: A → S → S }) Loop::Kind<Pair<List<A>, S>, S>(Loop::ea
 }
 
 // # `for i in n`
-instance<S>({ n: ℕ }, { body: (i: ℕ) → S → i < n → S }) Loop::Kind<Pair<ℕ, S>, S>(Loop::count(n, body)) {
+instance<S>({ n: ℕ }, { body: (i: ℕ) → S → i < n → S }) Loop::Kind<ℕ × S, S>(Loop::count(n, body)) {
     Claim := ℕ → S → Sort,
     Enters := λ s => s.fst = 0,
     Start := λ Keeps s => Keeps(0, s.snd),
@@ -93,7 +93,7 @@ instance<S, R>({ m: S → ℕ }, { P: S → Sort }, { test: (s: S) → Decide<P(
 // # `for i in w`, for a word `w`, or another type that one can count with
 // The instance for words says `i.toNat()`, which `omega` knows. It has to be in this file: a loop that counts is also a
 // `while`, and only beside that one does the more special instance win.
-theorem Loop::count_by_keeps<I, S>(c: Operator::Count<I>, n: I, body: (i: I) → S → c.number(i) < c.number(n) → S, Keeps: ℕ → S → Sort, i: I, s: S, zero: c.number(i) = 0, start: Keeps(0, s), round: ∀ i: I, ∀ now: S, ∀ h: c.number(i) < c.number(n), Keeps(c.number(i), now) → Keeps(Succ(c.number(i)), body(i, now, h))): Keeps(c.number(n), Loop::run(Loop::count_by(c, n, body), (i, s))) {
+theorem Loop::count_by_keeps<I, S>(c: Operator::Count<I>, n: I, body: (i: I) → S → c.number(i) < c.number(n) → S, Keeps: ℕ → S → Sort, i: I, s: S, zero: c.number(i) = 0, start: Keeps(0, s), round: ∀ i: I, ∀ now: S, ∀ h: c.number(i) < c.number(n), Keeps(c.number(i), now) → Keeps(Succ(c.number(i)), body(i, now, h))): Keeps(c.number(n), Loop::count_by(c, n, body).run((i, s))) {
     apply Loop::repeat_rule(Loop::count_by(c, n, body), Refl(), λ now => c.number(now.fst) <= c.number(n) ∧ Keeps(c.number(now.fst), now.snd), Keeps(c.number(n)), s = (i, s));
     ?keeps := λ now h so_far => {
         have step := c.steps(now.fst, n, h);
@@ -113,7 +113,7 @@ theorem Loop::count_by_keeps<I, S>(c: Operator::Count<I>, n: I, body: (i: I) →
     };
 }
 
-instance<I, S>({ c: Operator::Count<I> }, { n: I }, { body: (i: I) → S → c.number(i) < c.number(n) → S }) Loop::Kind<Pair<I, S>, S>(Loop::count_by(c, n, body)) {
+instance<I, S>({ c: Operator::Count<I> }, { n: I }, { body: (i: I) → S → c.number(i) < c.number(n) → S }) Loop::Kind<I × S, S>(Loop::count_by(c, n, body)) {
     Claim := ℕ → S → Sort,
     Enters := λ s => c.number(s.fst) = 0,
     Start := λ Keeps s => Keeps(0, s.snd),
@@ -124,7 +124,7 @@ instance<I, S>({ c: Operator::Count<I> }, { n: I }, { body: (i: I) → S → c.n
     },
 }
 
-instance<S>({ w: ℕ }, { n: BitVec(w) }, { body: (i: BitVec(w)) → S → i.toNat() < n.toNat() → S }) Loop::Kind<Pair<BitVec(w), S>, S>(Loop::count_by(BitVec::op_count<w>, n, body)) {
+instance<S>({ w: ℕ }, { n: BitVec(w) }, { body: (i: BitVec(w)) → S → i.toNat() < n.toNat() → S }) Loop::Kind<BitVec(w) × S, S>(Loop::count_by(BitVec::op_count<w>, n, body)) {
     Claim := ℕ → S → Sort,
     Enters := λ s => s.fst.toNat() = 0,
     Start := λ Keeps s => Keeps(0, s.snd),
@@ -138,19 +138,19 @@ instance<S>({ w: ℕ }, { n: BitVec(w) }, { body: (i: BitVec(w)) → S → i.toN
 // # A list whose elements stand for something that changes on the way
 // Goes through the list. `step` gives something for each element, and may change the world. So with files
 // for the names, each is read from the disk that the ones before it left.
-fn List::through<A, B, D>(xs: List<A>, world: D, step: D → A → Pair<B, D>) → Pair<List<B>, D> {
+fn List::through<A, B, D>(xs: List<A>, world: D, step: D → A → B × D) → List<B> × D {
     match xs {
-        Nil => (Nil, world),
-        Cons(x, rest) => {
+        [] => ([], world),
+        [x, ..rest] => {
             let (b, world) := step(world, x);
             let (bs, world) := through(rest, world, step);
-            (Cons(b, bs), world)
+            ([b, ..bs], world)
         },
     }
 }
 
 // `body` is what a round of `l` does.
-class Loop::Each<A, S>(l: Loop<Pair<List<A>, S>, S>, body: A → S → S) {
+class Loop::Each<A, S>(l: Loop<List<A> × S, S>, body: A → S → S) {
     same: l = Loop::each(body)
 }
 
@@ -158,7 +158,7 @@ instance<A, S>({ body: A → S → S }) Loop::Each<A, S>(Loop::each(body), body)
 
 // A claim about what was read, and no longer about the elements. `world` is what changes on the way, as one finds it in
 // the variables, and `step` what a round reads from it.
-theorem Loop::reads<A, B, D, S>(l: Loop<Pair<List<A>, S>, S>, { body: A → S → S }, inst each: Loop::Each(l, body), world: S → D, step: D → A → Pair<B, D>, Keeps: List<B> → S → Sort, xs: List<A>, s: S, { Q: S → Sort },
+theorem Loop::reads<A, B, D, S>(l: Loop<List<A> × S, S>, { body: A → S → S }, inst each: Loop::Each(l, body), world: S → D, step: D → A → B × D, Keeps: List<B> → S → Sort, xs: List<A>, s: S, { Q: S → Sort },
     start: Keeps([], s) := by ground,
     round: ∀ read: List<B>, ∀ x: A, ∀ now: S, Keeps(read, now) → {
         let (b, after) := step(world(now), x);
@@ -168,9 +168,9 @@ theorem Loop::reads<A, B, D, S>(l: Loop<Pair<List<A>, S>, S>, { body: A → S �
     end: ∀ now: S, {
         let (read, after) := xs.through(world(s), step);
         world(now) = after → Keeps(read, now) → Q(now)
-    } := by ground): Q(Loop::run(l, (xs, s))) {
+    } := by ground): Q(l.run((xs, s))) {
     let whole := xs.through(world(s), step);
-    have all: (∃ read: List<B>, read ++ [] = whole.fst ∧ world(Loop::run(l, (xs, s))) = whole.snd ∧ Keeps(read, Loop::run(l, (xs, s)))) := Loop::each_rule(l, each.same,
+    have all: (∃ read: List<B>, read ++ [] = whole.fst ∧ world(l.run((xs, s))) = whole.snd ∧ Keeps(read, l.run((xs, s)))) := Loop::each_rule(l, each.same,
         λ rest now => ∃ read: List<B>, read ++ (rest.through(world(now), step)).fst = whole.fst ∧ (rest.through(world(now), step)).snd = whole.snd ∧ Keeps(read, now),
         λ x rest now before => {
             let ⟨read, all, last, so_far⟩ := before;

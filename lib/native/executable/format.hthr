@@ -26,7 +26,7 @@ namespace Elf {
 
     struct Segment {
         // Of its first byte in memory.
-        address: Nat,
+        address: ℕ,
         may: May,
         // What is in memory when the program starts.
         content: List<u8>
@@ -35,27 +35,27 @@ namespace Elf {
     // A segment in a file. In memory, so many zeros come after its bytes. They take no room in
     // the file.
     struct Stored {
-        address: Nat,
+        address: ℕ,
         may: May,
         bytes: List<u8>,
-        zeros: Nat
+        zeros: ℕ
     }
 
-    fn with_zeros(bytes: List<u8>, zeros: Nat) → List<u8> {
+    fn with_zeros(bytes: List<u8>, zeros: ℕ) → List<u8> {
         match zeros {
-            Zero => bytes,
-            Succ(_) => append(bytes, replicate(zeros, 0))
+            0 => bytes,
+            _ + 1 => bytes ++ List::replicate(zeros, 0)
         }
     }
 
-    theorem with_zeros_length(bytes: List<u8>, zeros: Nat): len(with_zeros(bytes, zeros)) = len(bytes) + zeros {
+    theorem with_zeros_length(bytes: List<u8>, zeros: ℕ): with_zeros(bytes, zeros).len() = bytes.len() + zeros {
         match zeros {
-            Zero => by omega,
-            Succ(zeros) => len_append(bytes, _).trans(map_eq(λ(n: Nat) => len(bytes) + n, _, _, len_replicate(Succ(zeros), (0: u8))))
+            0 => by omega,
+            zeros + 1 => len_append(bytes, _).trans(map_eq(λ(n: ℕ) => bytes.len() + n, _, _, len_replicate(Succ(zeros), (0: u8))))
         }
     }
 
-    fn Stored::size(s: Stored) → Nat { len(s.bytes) + s.zeros }
+    fn Stored::size(s: Stored) → ℕ { s.bytes.len() + s.zeros }
 
     fn Stored::segment(s: Stored) → Segment { Segment::mk(s.address, s.may, with_zeros(s.bytes, s.zeros)) }
 
@@ -64,25 +64,25 @@ namespace Elf {
 
     struct Program {
         // The address of the first instruction.
-        entry: Nat,
+        entry: ℕ,
         segments: List<Segment>
     }
 
-    theorem stored_size(s: Segment): (s.stored).size = len(s.content) { by omega }
+    theorem stored_size(s: Segment): (s.stored()).size() = s.content.len() { by omega }
 
     // ## Reading
     // kind, flags, place in the file, address, physical address, size in the file, size in
     // memory, alignment
-    fn segment_widths → List<Nat> { [4, 4, 8, 8, 8, 8, 8, 8] }
+    fn segment_widths → List<ℕ> { [4, 4, 8, 8, 8, 8, 8, 8] }
 
     // Linux gives memory in pages of this size.
-    fn page → Nat { 4096 }
+    fn page → ℕ { 4096 }
 
     // The first page that starts at or after `n`.
-    fn next_page(n: Nat) → Nat { div(n + 4095, page) }
+    fn next_page(n: ℕ) → ℕ { div(n + 4095, page) }
 
     // 1 is "may be run", 2 is "may be written" and 4 "may be read".
-    fn may_of(flags: Nat) → Option<May> {
+    fn may_of(flags: ℕ) → Option<May> {
         match flags {
             4 => Some(May::read),
             5 => Some(May::run),
@@ -93,7 +93,7 @@ namespace Elf {
 
     // The entry, and how many segments there are. Their table is right after the header. A
     // program needs no sections, so it says that there are none.
-    fn program_header(row: Row(header_widths)) → Option<Pair<Nat, Nat>> {
+    fn program_header(row: Row(header_widths)) → Option<ℕ × ℕ> {
         let (magic, class, order, version, system, kind, machine, version', entry, segments, sections, flags, size, segment_size, segment_count, section_size, count, names, _) := row;
         <- check(same(magic, 0x464c457f) && same(class, 2) && same(order, 1) && same(version, 1) && same(system, 0));
         <- check(same(kind, 2) && same(machine, 62) && same(version', 1) && same(segments, 64) && same(sections, 0) && same(flags, 0));
@@ -104,8 +104,8 @@ namespace Elf {
     // The first row says that the stack can be read and written, and not run.
     fn after_stack(rows: List<Row(segment_widths)>) → Option<List<Row(segment_widths)>> {
         match rows {
-            Nil => None,
-            Cons(row, more) => {
+            [] => None,
+            [row, ..more] => {
                 <- check(same(row.fst, 0x6474e551) && same(row.snd.fst, 6));
                 Some(more)
             }
@@ -115,10 +115,10 @@ namespace Elf {
     // Linux maps whole pages, so a place in the file and its address have to agree about where
     // in a page they are. A page belongs to one segment. The lowest addresses are never given
     // to a program, and it ends below the upper half.
-    fn well_placed(at_, address, size, end: Nat) → Bool { same(mod(at_, page), mod(address, page)) && leb(next_page(end), div(address, page)) && leb(65536, address) && leb(address + size + page, pow(2, 47)) }
+    fn well_placed(at_, address, size, end: ℕ) → Bool { same(mod(at_, page), mod(address, page)) && leb(next_page(end), div(address, page)) && leb(65536, address) && leb(address + size + page, pow(2, 47)) }
 
     // `end` is where the segment before this one ends in memory.
-    fn read_segment(file: List<u8>, end: Nat, row: Row(segment_widths)) → Option<Segment> {
+    fn read_segment(file: List<u8>, end: ℕ, row: Row(segment_widths)) → Option<Segment> {
         let (kind, flags, at_, address, _, size, room, align, _) := row;
         <- check(same(kind, 1) && leb(size, room) && same(align, page));
         <- check(well_placed(at_, address, room, end));
@@ -127,13 +127,13 @@ namespace Elf {
         Some(Segment::mk(address, may, with_zeros(bytes, room - size)))
     }
 
-    fn read_segments(file: List<u8>, rows: List<Row(segment_widths)>) → Nat → Option<List<Segment>> {
+    fn read_segments(file: List<u8>, rows: List<Row(segment_widths)>) → ℕ → Option<List<Segment>> {
         match rows {
-            Nil => λ _ => Some(Nil),
-            Cons(row, _) with (more) => λ end => {
+            [] => λ _ => Some([]),
+            [row, .._] with (more) => λ end => {
                 let segment <- read_segment(file, end, row);
-                let segments <- more(segment.address + len(segment.content));
-                Some(Cons(segment, segments))
+                let segments <- more(segment.address + segment.content.len());
+                Some([segment, ..segments])
             }
         }
     }
@@ -149,7 +149,7 @@ namespace Elf {
     }
 
     // ## Writing
-    fn may_number(m: May) → Nat {
+    fn may_number(m: May) → ℕ {
         match m {
             read => 4,
             run => 5,
@@ -165,165 +165,165 @@ namespace Elf {
         }
     }
 
-    fn program_header_row(entry, count: Nat) → Row(header_widths) { (0x464c457f, (2, (1, (1, (0, (2, (62, (1, (entry, (64, (0, (0, (64, (56, (count, (0, (0, (0, ())))))))))))))))))) }
+    fn program_header_row(entry, count: ℕ) → Row(header_widths) { (0x464c457f, (2, (1, (1, (0, (2, (62, (1, (entry, (64, (0, (0, (64, (56, (count, (0, (0, (0, ())))))))))))))))))) }
 
     fn stack_row → Row(segment_widths) { (0x6474e551, (6, (0, (0, (0, (0, (0, (0, ())))))))) }
 
     // Where its bytes are in the file, if the next free place is `next`. One without bytes isn't
     // there, but its row has to name a place that fits the address.
-    fn Stored::place_of(s: Stored, next: Nat) → Nat {
+    fn Stored::place_of(s: Stored, next: ℕ) → ℕ {
         match s.bytes {
-            Nil => 0,
-            Cons(_, _) => next
+            [] => 0,
+            [_, .._] => next
         }
     }
 
-    fn segment_row(s: Stored, at_: Nat) → Row(segment_widths) { (1, (may_number(s.may), (at_, (s.address, (s.address, (len(s.bytes), (s.size, (page, ())))))))) }
+    fn segment_row(s: Stored, at_: ℕ) → Row(segment_widths) { (1, (may_number(s.may), (at_, (s.address, (s.address, (s.bytes.len(), (s.size(), (page, ())))))))) }
 
     // The bytes lie one after another, from `at_` on.
-    fn segment_rows(ss: List<Stored>) → Nat → List<Row(segment_widths)> {
+    fn segment_rows(ss: List<Stored>) → ℕ → List<Row(segment_widths)> {
         match ss {
-            Nil => λ _ => Nil,
-            Cons(s, _) with (more) => λ at_ => Cons(segment_row(s, s.place_of(at_)), more(at_ + len(s.bytes)))
+            [] => λ _ => [],
+            [s, .._] with (more) => λ at_ => [segment_row(s, s.place_of(at_)), ..more(at_ + s.bytes.len())]
         }
     }
 
     fn segment_bytes(ss: List<Stored>) → List<u8> {
         match ss {
-            Nil => Nil,
-            Cons(s, _) with (more) => append(s.bytes, more)
+            [] => [],
+            [s, .._] with (more) => s.bytes ++ more
         }
     }
 
-    fn all_placed(ss: List<Stored>) → (at_, end: Nat) → Bool {
+    fn all_placed(ss: List<Stored>) → (at_, end: ℕ) → Bool {
         match ss {
-            Nil => λ _ _ => true,
-            Cons(s, _) with (more) => λ at_ end => well_placed(s.place_of(at_), s.address, s.size, end) && more(at_ + len(s.bytes), s.address + s.size)
+            [] => λ _ _ => true,
+            [s, .._] with (more) => λ at_ end => well_placed(s.place_of(at_), s.address, s.size(), end) && more(at_ + s.bytes.len(), s.address + s.size())
         }
     }
 
     // How many bytes come before the segments: the header, and a row for the stack and for
     // each segment.
-    fn before_segments(count: Nat) → Nat { 64 + mul(Succ(count), 56) }
+    fn before_segments(count: ℕ) → ℕ { 64 + mul(Succ(count), 56) }
 
-    fn table_of(ss: List<Stored>) → List<Row(segment_widths)> { Cons(stack_row, segment_rows(ss)(before_segments(len(ss)))) }
+    fn table_of(ss: List<Stored>) → List<Row(segment_widths)> { [stack_row, ..segment_rows(ss)(before_segments(ss.len()))] }
 
     // A program as a file has it.
     struct Written {
-        entry: Nat,
+        entry: ℕ,
         parts: List<Stored>
     }
 
     // What it puts in memory.
-    fn Written::program(w: Written) → Program { Program::mk(w.entry, map(w.parts, Stored::segment)) }
+    fn Written::program(w: Written) → Program { Program::mk(w.entry, w.parts.map(Stored::segment)) }
 
-    fn Program::written(p: Program) → Written { Written::mk(p.entry, map(p.segments, Segment::stored)) }
+    fn Program::written(p: Program) → Written { Written::mk(p.entry, p.segments.map(Segment::stored)) }
 
-    fn written_bytes(w: Written) → List<u8> { append(row_bytes(header_widths)(program_header_row(w.entry, Succ(len(w.parts)))), append(rows_bytes(segment_widths, table_of(w.parts)), segment_bytes(w.parts))) }
+    fn written_bytes(w: Written) → List<u8> { row_bytes(header_widths)(program_header_row(w.entry, Succ(w.parts.len()))) ++ rows_bytes(segment_widths, table_of(w.parts)) ++ segment_bytes(w.parts) }
 
-    fn can_store(w: Written) → Bool { leb(len(w.parts), 999) && row_fits(header_widths)(program_header_row(w.entry, Succ(len(w.parts)))) && rows_fit(segment_widths, table_of(w.parts)) && all_placed(w.parts)(before_segments(len(w.parts)), 0) }
+    fn can_store(w: Written) → Bool { leb(w.parts.len(), 999) && row_fits(header_widths)(program_header_row(w.entry, Succ(w.parts.len()))) && rows_fit(segment_widths, table_of(w.parts)) && all_placed(w.parts)(before_segments(w.parts.len()), 0) }
 
     // The file of a program, if it can be written.
     fn written_file(w: Written) → Option<List<u8>> { if can_store(w) { Some(written_bytes(w)) } else { None } }
 
     // The same for a program that has nothing but the bytes of its file.
-    fn program_bytes(p: Program) → List<u8> { written_bytes(p.written) }
+    fn program_bytes(p: Program) → List<u8> { written_bytes(p.written()) }
 
-    fn can_start(p: Program) → Bool { can_store(p.written) }
+    fn can_start(p: Program) → Bool { can_store(p.written()) }
 
-    fn program_file(p: Program) → Option<List<u8>> { written_file(p.written) }
+    fn program_file(p: Program) → Option<List<u8>> { written_file(p.written()) }
 
     // ## What the format says about it
-    theorem header_starts(entry, n: Nat, few: leb(n, 999) = true): program_header(program_header_row(entry, Succ(n))) = Some((entry, Succ(n))) { passed(_, _, map_eq(λ(b: Bool) => b && true && true && true, _, _, few)) }
+    theorem header_starts(entry, n: ℕ, few: leb(n, 999)): program_header(program_header_row(entry, Succ(n))) = Some((entry, Succ(n))) { passed(_, _, map_eq(λ(b: Bool) => b && true && true && true, _, _, few)) }
 
-    theorem zeros_left(n, m: Nat): (n + m) - n = m { by omega }
+    theorem zeros_left(n, m: ℕ): (n + m) - n = m { by omega }
 
-    theorem enough_room(n, m: Nat): n <= n + m { by omega }
+    theorem enough_room(n, m: ℕ): n <= n + m { by omega }
 
-    theorem nothing_there(file: List<u8>): slice(file, 0, 0) = Some(Nil) { passed(leb(0 + 0, len(file)), _, leb_true(_, _, enough_room(0, len(file)))).trans(map_eq(λ(xs: List<u8>) => Some(xs), _, _, take_zero(drop(file, 0)))) }
+    theorem nothing_there(file: List<u8>): slice(file, 0, 0) = Some([]) { passed(leb(0 + 0, file.len()), _, leb_true(_, _, enough_room(0, file.len()))).trans(map_eq(λ(xs: List<u8>) => Some(xs), _, _, take_zero(file.drop(0)))) }
 
     // Its bytes are in the file where its row says.
-    theorem bytes_there(bytes, front, rest: List<u8>, address: Nat, may: May, zeros: Nat): slice(append(front, append(bytes, rest)), (Stored::mk(address, may, bytes, zeros)).place_of(len(front)), len(bytes)) = Some(bytes) {
+    theorem bytes_there(bytes, front, rest: List<u8>, address: ℕ, may: May, zeros: ℕ): slice(front ++ bytes ++ rest, (Stored::mk(address, may, bytes, zeros)).place_of(front.len()), bytes.len()) = Some(bytes) {
         match bytes {
-            Nil => nothing_there(append(front, rest)),
-            Cons(b, bytes) => slice_there(front, Cons(b, bytes), rest)
+            [] => nothing_there(front ++ rest),
+            [b, ..bytes] => slice_there(front, [b, ..bytes], rest)
         }
     }
 
-    theorem segment_read(s: Stored, end: Nat, front, rest: List<u8>, placed: well_placed(s.place_of(len(front)), s.address, s.size, end) = true): read_segment(append(front, append(s.bytes, rest)), end, segment_row(s, s.place_of(len(front)))) = Some(s.segment) {
-        have sizes: (leb(len(s.bytes), s.size) && true) = true := map_eq(λ(b: Bool) => b && true, _, _, leb_true(_, _, enough_room(len(s.bytes), s.zeros)));
-        passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(s.may)).trans(found(_, _, _, bytes_there(s.bytes, front, rest, s.address, s.may, s.zeros)).trans(map_eq(λ(z: Nat) => Some(Segment::mk(s.address, s.may, with_zeros(s.bytes, z))), _, _, zeros_left(len(s.bytes), s.zeros))))))
+    theorem segment_read(s: Stored, end: ℕ, front, rest: List<u8>, placed: well_placed(s.place_of(front.len()), s.address, s.size(), end)): read_segment(front ++ s.bytes ++ rest, end, segment_row(s, s.place_of(front.len()))) = Some(s.segment()) {
+        have sizes: (leb(s.bytes.len(), s.size()) && true) = true := map_eq(λ(b: Bool) => b && true, _, _, leb_true(_, _, enough_room(s.bytes.len(), s.zeros)));
+        passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(s.may)).trans(found(_, _, _, bytes_there(s.bytes, front, rest, s.address, s.may, s.zeros)).trans(map_eq(λ(z: ℕ) => Some(Segment::mk(s.address, s.may, with_zeros(s.bytes, z))), _, _, zeros_left(s.bytes.len(), s.zeros))))))
     }
 
-    theorem segments_read(ss: List<Stored>): (front: List<u8>) → (at_, end: Nat) → len(front) = at_ → all_placed(ss)(at_, end) = true → read_segments(append(front, segment_bytes(ss)), segment_rows(ss)(at_))(end) = Some(map(ss, Stored::segment)) {
+    theorem segments_read(ss: List<Stored>): (front: List<u8>) → (at_, end: ℕ) → front.len() = at_ → all_placed(ss)(at_, end) = true → read_segments(front ++ segment_bytes(ss), segment_rows(ss)(at_))(end) = Some(ss.map(Stored::segment)) {
         match ss {
-            Nil => λ _ _ _ _ _ => Refl(),
-            Cons(s, ss) with (ih) => λ front at_ end there placed => {
+            [] => λ _ _ _ _ _ => Refl(),
+            [s, ..ss] with (ih) => λ front at_ end there placed => {
                 let t := both(_, _, placed);
-                let file := append(front, append(s.bytes, segment_bytes(ss)));
-                have first: read_segment(file, end, segment_row(s, s.place_of(at_))) = Some(s.segment) := eq_subst_r(λ(k: Nat) => read_segment(file, end, segment_row(s, s.place_of(k))) = Some(s.segment), there, segment_read(s, end, front, segment_bytes(ss), eq_subst_l(λ(k: Nat) => well_placed(s.place_of(k), s.address, s.size, end) = true, there, t.fst)));
-                have next: len(append(front, s.bytes)) = at_ + len(s.bytes) := by rw(len_append(front, s.bytes), there);
-                have others: read_segments(file, segment_rows(ss)(at_ + len(s.bytes)))(s.address + s.size) = Some(map(ss, Stored::segment)) := eq_subst_r(λ(f: List<u8>) => read_segments(f, segment_rows(ss)(at_ + len(s.bytes)))(s.address + s.size) = Some(map(ss, Stored::segment)), append_assoc(front, s.bytes, segment_bytes(ss)), ih(append(front, s.bytes), _, _, next, t.snd));
-                have others: read_segments(file, segment_rows(ss)(at_ + len(s.bytes)))(s.address + len((s.segment).content)) = Some(map(ss, Stored::segment)) := eq_subst_l(λ(n: Nat) => read_segments(file, segment_rows(ss)(at_ + len(s.bytes)))(s.address + n) = Some(map(ss, Stored::segment)), with_zeros_length(s.bytes, s.zeros), others);
+                let file := front ++ s.bytes ++ segment_bytes(ss);
+                have first: read_segment(file, end, segment_row(s, s.place_of(at_))) = Some(s.segment()) := eq_subst_r(λ(k: ℕ) => read_segment(file, end, segment_row(s, s.place_of(k))) = Some(s.segment()), there, segment_read(s, end, front, segment_bytes(ss), eq_subst_l(λ(k: ℕ) => well_placed(s.place_of(k), s.address, s.size(), end), there, t.fst)));
+                have next: (front ++ s.bytes).len() = at_ + s.bytes.len() := by rw(len_append(front, s.bytes), there);
+                have others: read_segments(file, segment_rows(ss)(at_ + s.bytes.len()))(s.address + s.size()) = Some(ss.map(Stored::segment)) := eq_subst_r(λ(f: List<u8>) => read_segments(f, segment_rows(ss)(at_ + s.bytes.len()))(s.address + s.size()) = Some(ss.map(Stored::segment)), append_assoc(front, s.bytes, segment_bytes(ss)), ih(front ++ s.bytes, _, _, next, t.snd));
+                have others: read_segments(file, segment_rows(ss)(at_ + s.bytes.len()))(s.address + (s.segment()).content.len()) = Some(ss.map(Stored::segment)) := eq_subst_l(λ(n: ℕ) => read_segments(file, segment_rows(ss)(at_ + s.bytes.len()))(s.address + n) = Some(ss.map(Stored::segment)), with_zeros_length(s.bytes, s.zeros), others);
                 found(_, _, _, first).trans(found(_, _, _, others))
             }
         }
     }
 
-    theorem segment_rows_count(ss: List<Stored>): (at_: Nat) → len(segment_rows(ss)(at_)) = len(ss) {
+    theorem segment_rows_count(ss: List<Stored>): (at_: ℕ) → segment_rows(ss)(at_).len() = ss.len() {
         match ss {
-            Nil => λ _ => Refl(),
-            Cons(s, _) with (ih) => λ at_ => map_eq(λ(k: Nat) => Succ(k), _, _, ih(at_ + len(s.bytes)))
+            [] => λ _ => Refl(),
+            [s, .._] with (ih) => λ at_ => map_eq(λ(k: ℕ) => Succ(k), _, _, ih(at_ + s.bytes.len()))
         }
     }
 
     // The steps of `read_program`, one after another.
-    theorem program_steps(file, rest: List<u8>, row: Row(header_widths), entry, count: Nat, all, rows: List<Row(segment_widths)>, segments: List<Segment>, h: read_row(header_widths)(file) = Some((row, rest)), h': program_header(row) = Some((entry, count)), g: read_rows(segment_widths, count)(rest) = Some(all), g': after_stack(all) = Some(rows), k: read_segments(file, rows)(0) = Some(segments)): read_program(file) = Some(Program::mk(entry, segments)) { found(_, _, _, h).trans(found(_, _, _, h').trans(found(_, _, _, g).trans(found(_, _, _, g').trans(found(_, _, _, k))))) }
+    theorem program_steps(file, rest: List<u8>, row: Row(header_widths), entry, count: ℕ, all, rows: List<Row(segment_widths)>, segments: List<Segment>, h: read_row(header_widths)(file) = Some((row, rest)), h': program_header(row) = Some((entry, count)), g: read_rows(segment_widths, count)(rest) = Some(all), g': after_stack(all) = Some(rows), k: read_segments(file, rows)(0) = Some(segments)): read_program(file) = Some(Program::mk(entry, segments)) { found(_, _, _, h).trans(found(_, _, _, h').trans(found(_, _, _, g).trans(found(_, _, _, g').trans(found(_, _, _, k))))) }
 
-    theorem table_count(ss: List<Stored>): len(table_of(ss)) = Succ(len(ss)) { map_eq(λ(k: Nat) => Succ(k), _, _, segment_rows_count(ss)(_)) }
+    theorem table_count(ss: List<Stored>): table_of(ss).len() = Succ(ss.len()) { map_eq(λ(k: ℕ) => Succ(k), _, _, segment_rows_count(ss)(_)) }
 
-    theorem table_size(ss: List<Stored>): len(rows_bytes(segment_widths, table_of(ss))) = mul(Succ(len(ss)), 56) { rows_size(segment_widths, table_of(ss)).trans(map_eq(λ(k: Nat) => mul(k, 56), _, _, table_count(ss))) }
+    theorem table_size(ss: List<Stored>): rows_bytes(segment_widths, table_of(ss)).len() = mul(Succ(ss.len()), 56) { rows_size(segment_widths, table_of(ss)).trans(map_eq(λ(k: ℕ) => mul(k, 56), _, _, table_count(ss))) }
 
-    theorem table_there(ss: List<Stored>, fits: rows_fit(segment_widths, table_of(ss)) = true): read_rows(segment_widths, Succ(len(ss)))(append(rows_bytes(segment_widths, table_of(ss)), segment_bytes(ss))) = Some(table_of(ss)) { eq_subst_r(λ(k: Nat) => read_rows(segment_widths, k)(append(rows_bytes(segment_widths, table_of(ss)), segment_bytes(ss))) = Some(table_of(ss)), table_count(ss), rows_read(segment_widths, table_of(ss), segment_bytes(ss))(fits)) }
+    theorem table_there(ss: List<Stored>, fits: rows_fit(segment_widths, table_of(ss))): read_rows(segment_widths, Succ(ss.len()))(rows_bytes(segment_widths, table_of(ss)) ++ segment_bytes(ss)) = Some(table_of(ss)) { eq_subst_r(λ(k: ℕ) => read_rows(segment_widths, k)(rows_bytes(segment_widths, table_of(ss)) ++ segment_bytes(ss)) = Some(table_of(ss)), table_count(ss), rows_read(segment_widths, table_of(ss), segment_bytes(ss))(fits)) }
 
-    theorem segments_there(header, table: List<u8>, ss: List<Stored>, at_: Nat, h: len(append(header, table)) = at_, placed: all_placed(ss)(at_, 0) = true): read_segments(append(header, append(table, segment_bytes(ss))), segment_rows(ss)(at_))(0) = Some(map(ss, Stored::segment)) { eq_subst_r(λ(f: List<u8>) => read_segments(f, segment_rows(ss)(at_))(0) = Some(map(ss, Stored::segment)), append_assoc(header, table, segment_bytes(ss)), segments_read(ss)(append(header, table), _, 0, h, placed)) }
+    theorem segments_there(header, table: List<u8>, ss: List<Stored>, at_: ℕ, h: (header ++ table).len() = at_, placed: all_placed(ss)(at_, 0) = true): read_segments(header ++ table ++ segment_bytes(ss), segment_rows(ss)(at_))(0) = Some(ss.map(Stored::segment)) { eq_subst_r(λ(f: List<u8>) => read_segments(f, segment_rows(ss)(at_))(0) = Some(ss.map(Stored::segment)), append_assoc(header, table, segment_bytes(ss)), segments_read(ss)(header ++ table, _, 0, h, placed)) }
 
-    theorem stack_first(ss: List<Stored>): after_stack(table_of(ss)) = Some(segment_rows(ss)(before_segments(len(ss)))) { Refl() }
+    theorem stack_first(ss: List<Stored>): after_stack(table_of(ss)) = Some(segment_rows(ss)(before_segments(ss.len()))) { Refl() }
 
     // What `can_store` tests, one by one.
     struct CanStore(w: Written) {
-        few: leb(len(w.parts), 999) = true,
-        header: row_fits(header_widths)(program_header_row(w.entry, Succ(len(w.parts)))) = true,
-        table: rows_fit(segment_widths, table_of(w.parts)) = true,
-        placed: all_placed(w.parts)(before_segments(len(w.parts)), 0) = true
+        few: leb(w.parts.len(), 999),
+        header: row_fits(header_widths)(program_header_row(w.entry, Succ(w.parts.len()))) = true,
+        table: rows_fit(segment_widths, table_of(w.parts)),
+        placed: all_placed(w.parts)(before_segments(w.parts.len()), 0) = true
     }
 
-    theorem can_store_parts(w: Written, h: can_store(w) = true): CanStore(w) {
+    theorem can_store_parts(w: Written, h: can_store(w)): CanStore(w) {
         let a := both(_, _, h);
         let b := both(_, _, a.fst);
         let c := both(_, _, b.fst);
         CanStore::mk(c.fst, c.snd, b.snd, a.snd)
     }
 
-    theorem written_there(w: Written, ok: CanStore(w)): read_program(written_bytes(w)) = Some(w.program) {
-        let n := len(w.parts);
+    theorem written_there(w: Written, ok: CanStore(w)): read_program(written_bytes(w)) = Some(w.program()) {
+        let n := w.parts.len();
         let row := program_header_row(w.entry, Succ(n));
         let table := rows_bytes(segment_widths, table_of(w.parts));
-        program_steps(written_bytes(w), append(table, segment_bytes(w.parts)), row, w.entry, Succ(n), table_of(w.parts), segment_rows(w.parts)(before_segments(n)), map(w.parts, Stored::segment), row_read(header_widths)(row, _, ok.header), header_starts(w.entry, n, ok.few), table_there(w.parts, ok.table), stack_first(w.parts), segments_there(row_bytes(header_widths)(row), table, w.parts, _, table_end(_, _, _, _, row_size(header_widths)(row), table_size(w.parts)), ok.placed))
+        program_steps(written_bytes(w), table ++ segment_bytes(w.parts), row, w.entry, Succ(n), table_of(w.parts), segment_rows(w.parts)(before_segments(n)), w.parts.map(Stored::segment), row_read(header_widths)(row, _, ok.header), header_starts(w.entry, n, ok.few), table_there(w.parts, ok.table), stack_first(w.parts), segments_there(row_bytes(header_widths)(row), table, w.parts, _, table_end(_, _, _, _, row_size(header_widths)(row), table_size(w.parts)), ok.placed))
     }
 
     // The format says of a file that it is the program that was written.
-    theorem written_reads(w: Written, file: List<u8>, written: written_file(w) = Some(file)): read_program(file) = Some(w.program) {
+    theorem written_reads(w: Written, file: List<u8>, written: written_file(w) = Some(file)): read_program(file) = Some(w.program()) {
         let made := when_written(_, _, _, written);
         Eq::trans(map_eq(read_program, _, _, made.snd), written_there(w, can_store_parts(w, made.fst)))
     }
 
-    theorem same_segments(ss: List<Segment>): map(map(ss, Segment::stored), Stored::segment) = ss {
+    theorem same_segments(ss: List<Segment>): ss.map(Segment::stored).map(Stored::segment) = ss {
         match ss {
-            Nil => Refl(),
-            Cons(s, _) with (ih) => map_eq(λ(ss: List<Segment>) => Cons(s, ss), _, _, ih)
+            [] => Refl(),
+            [s, .._] with (ih) => map_eq(λ(ss: List<Segment>) => [s, ..ss], _, _, ih)
         }
     }
 
-    theorem program_reads(p: Program, file: List<u8>, written: program_file(p) = Some(file)): read_program(file) = Some(p) { written_reads(p.written, file, written).trans(map_eq(λ(ss: List<Segment>) => Some(Program::mk(p.entry, ss)), _, _, same_segments(p.segments))) }
+    theorem program_reads(p: Program, file: List<u8>, written: program_file(p) = Some(file)): read_program(file) = Some(p) { written_reads(p.written(), file, written).trans(map_eq(λ(ss: List<Segment>) => Some(Program::mk(p.entry, ss)), _, _, same_segments(p.segments))) }
 }

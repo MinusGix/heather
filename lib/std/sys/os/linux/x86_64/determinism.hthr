@@ -2,7 +2,7 @@ import self::sim;
 
 // Two calls got the same answer: the same kind of call, answered alike.
 // Requests are not compared; they are what is proved equal.
-fn SameAnswer(c: LinuxCmd<Nat>) → LinuxCmd::Resp(c) → (d: LinuxCmd<Nat>) → LinuxCmd::Resp(d) → Sort {
+fn SameAnswer(c: LinuxCmd<ℕ>) → c.Resp() → (d: LinuxCmd<ℕ>) → d.Resp() → Sort {
     match c {
         ReadCmd(_, _) => λ(result: ReadResult) d => match d {
             ReadCmd(_, _) => λ(other: ReadResult) => result = other,
@@ -44,15 +44,15 @@ fn SameResponse(claim, run: LinuxEvent) → Sort {
 
 fn SameResponses(claim: List<LinuxEvent>) → List<LinuxEvent> → Sort {
     match claim {
-        Nil => λ run => run = Nil,
-        Cons(event, rest) => λ run => match run {
-            Nil => Empty,
-            Cons(other, more) => And<SameResponse(event, other), SameResponses(rest, more)>,
+        [] => λ run => run = [],
+        [event, ..rest] => λ run => match run {
+            [] => Empty,
+            [other, ..more] => SameResponse(event, other) ∧ SameResponses(rest, more),
         },
     }
 }
 
-theorem same_answer_refl(c: LinuxCmd<Nat>): (a: LinuxCmd::Resp(c)) → SameAnswer(c, a, c, a) {
+theorem same_answer_refl(c: LinuxCmd<ℕ>): (a: c.Resp()) → SameAnswer(c, a, c, a) {
     match c {
         ReadCmd(_, _) => λ _ => Refl(),
         WriteCmd(_, _) => λ _ => Refl(),
@@ -71,20 +71,20 @@ theorem same_response_refl(event: LinuxEvent): SameResponse(event, event) {
 
 theorem same_responses_refl(events: List<LinuxEvent>): SameResponses(events, events) {
     match events {
-        Nil => Refl(),
-        Cons(event, rest) => ⟨same_response_refl(event), same_responses_refl(rest)⟩,
+        [] => Refl(),
+        [event, ..rest] => ⟨same_response_refl(event), same_responses_refl(rest)⟩,
     }
 }
 
 // A concrete run chooses one allowed resumption, unlike a claim, which
 // must work for all values of the destroyed registers and buffer.
-struct LinuxResumed<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a: LinuxCmd::Resp(c), next: MachineState<M> → Sort) {
+struct LinuxResumed<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>, a: c.Resp(), next: MachineState<M> → Sort) {
     state: MachineState<M>,
     resumed: LinuxResumedState<M>(io, at, c, a, state),
     holds: next(state)
 }
 
-fn CallSystem::linux_runs<M>(io: LinuxIo<M>) → CallSystem<MachineState<M>, BitVec(64)>(Events::linux()) { @CallSystem::mk(MachineState<M>, BitVec(64), Events::linux(), λ s t => LinuxStep<M>(io, s, t), λ at => LinuxSyscallAt(io, at), λ at status => LinuxExits(at, status), λ at c => LinuxAsks(io, at, c), λ at c a next => And<LinuxAsks(io, at, c), LinuxResumed<M>(io, at, c, a, next)>) }
+fn CallSystem::linux_runs<M>(io: LinuxIo<M>) → CallSystem<MachineState<M>, BitVec(64)>(Events::linux()) { @CallSystem::mk(MachineState<M>, BitVec(64), Events::linux(), λ s t => LinuxStep<M>(io, s, t), λ at => LinuxSyscallAt(io, at), λ at status => LinuxExits(at, status), λ at c => LinuxAsks(io, at, c), λ at c a next => LinuxAsks(io, at, c) ∧ LinuxResumed<M>(io, at, c, a, next)) }
 
 fn RunsAlong<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linux())) → MachineState<M> → Sort { CallSystem::Holds(Events::linux(), CallSystem::linux_runs(io), tr) }
 
@@ -92,74 +92,74 @@ fn RunsAlong<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linux())) → Mach
 // stopped states. The trace theorem needs no bound on the number of calls.
 theorem runs_as_determined<M>(io: LinuxIo<M>, same_state: MachineState<M> → MachineState<M> → Sort, meets: Meets<MachineState<M>, BitVec(64)>(Events::linux(), CallSystem::linux_claims(io), CallSystem::linux_runs(io), same_state, SameAnswer), tr, other: Trace<BitVec(64)>(Events::linux()), s, u: MachineState<M>, related: same_state(s, u), claim: RunsAs<M>(io, tr, s), run: RunsAlong(io, other, u), agree: CallSystem::Agree(Events::linux(), SameAnswer, tr, other)): tr = other { CallSystem::determined(Events::linux(), CallSystem::linux_claims(io), CallSystem::linux_runs(io), same_state, SameAnswer, meets, tr, other, s, u, related, claim.holds, run, agree) }
 
-theorem linux_steps_meet<M>(io: LinuxIo<M>, same_state: MachineState<M> → MachineState<M> → Sort, meets: Meets<MachineState<M>, BitVec(64)>(Events::linux(), CallSystem::linux_claims(io), CallSystem::linux_runs(io), same_state, SameAnswer), n, m: Nat, left, right, x, y: MachineState<M>, related: same_state(left, right), first: LinuxStepsN(io, n, left, x), second: LinuxStepsN(io, m, right, y), sx: LinuxSyscallAt(io, x), sy: LinuxSyscallAt(io, y)): same_state(x, y) { Meets::meet(Events::linux(), CallSystem::linux_claims(io), CallSystem::linux_runs(io), same_state, SameAnswer, meets, n, m, left, right, x, y, related, first, second, sx, sy) }
+theorem linux_steps_meet<M>(io: LinuxIo<M>, same_state: MachineState<M> → MachineState<M> → Sort, meets: Meets<MachineState<M>, BitVec(64)>(Events::linux(), CallSystem::linux_claims(io), CallSystem::linux_runs(io), same_state, SameAnswer), n, m: ℕ, left, right, x, y: MachineState<M>, related: same_state(left, right), first: LinuxStepsN(io, n, left, x), second: LinuxStepsN(io, m, right, y), sx: LinuxSyscallAt(io, x), sy: LinuxSyscallAt(io, y)): same_state(x, y) { Meets::meet(Events::linux(), CallSystem::linux_claims(io), CallSystem::linux_runs(io), same_state, SameAnswer, meets, n, m, left, right, x, y, related, first, second, sx, sy) }
 
 // A complete trace produces exactly its Linux events. Pending calls and
 // prefixes cannot supply a completed run.
-theorem runs_as_linux_runs<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linux())): (s: MachineState<M>) → Trace::Returns(Events::linux(), tr) → RunsAs<M>(io, tr, s) → LinuxRuns(io, Trace::linux_events(tr), s) {
+theorem runs_as_linux_runs<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linux())): (s: MachineState<M>) → Trace::Returns(Events::linux(), tr) → RunsAs<M>(io, tr, s) → LinuxRuns(io, tr.linux_events(), s) {
     match tr {
         TEnd => λ s never h => false_elim(never),
         TCall(_) => λ s never h => false_elim(never),
         TRet(status) => λ s done h => match h.holds {
-            ⟨at, p⟩ => LinuxReached::mk(at, p.left, p.right.left, ⟨p.right.right, call_refl<List<LinuxEvent>>(Nil)⟩)
+            ⟨at, p⟩ => LinuxReached::mk(at, p.left, p.right.left, ⟨p.right.right, call_refl<List<LinuxEvent>>([])⟩)
         },
         TAns(c, a, rest) with (ih) => λ s done h => match h.holds {
             ⟨at, p⟩ => {
-                let answer = p.right.right;
-                let next = linux_resumes_mono(io, at, c, a, CallSystem::Holds(Events::linux(), CallSystem::linux_claims(io), rest), LinuxRuns(io, Trace::linux_events(rest)), λ u run => ih(u, done, RunsAs::mk(run)), answer.resumes);
+                let answer := p.right.right;
+                let next := linux_resumes_mono(io, at, c, a, CallSystem::Holds(Events::linux(), CallSystem::linux_claims(io), rest), LinuxRuns(io, rest.linux_events()), λ u run => ih(u, done, RunsAs::mk(run)), answer.resumes);
                 LinuxReached::mk(at, p.left, p.right.left, LinuxAnswered::mk(answer.requests, answer.answer, next))
             }
         }
     }
 }
 
-theorem sim_linux_runs<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), state: MachineState<M>, sim: Sim(io, t, state), tr: Trace<BitVec(64)>(Events::linux()), it: IsTrace(Events::linux(), t, tr), valid: Trace::LinuxValid(tr), done: Trace::Returns(Events::linux(), tr)): LinuxRuns(io, Trace::linux_events(tr), state) { runs_as_linux_runs(io, tr, state, done, sim(tr, it, valid)) }
+theorem sim_linux_runs<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), state: MachineState<M>, sim: Sim(io, t, state), tr: Trace<BitVec(64)>(Events::linux()), it: IsTrace(Events::linux(), t, tr), valid: tr.LinuxValid(), done: Trace::Returns(Events::linux(), tr)): LinuxRuns(io, tr.linux_events(), state) { runs_as_linux_runs(io, tr, state, done, sim(tr, it, valid)) }
 
-theorem linux_runs_runs_as<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linux())): (s: MachineState<M>) → LinuxRuns(io, Trace::linux_events(tr), s) → RunsAs<M>(io, tr, s) {
+theorem linux_runs_runs_as<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linux())): (s: MachineState<M>) → LinuxRuns(io, tr.linux_events(), s) → RunsAs<M>(io, tr, s) {
     match tr {
         TEnd => λ s never => false_elim(never),
         TCall(_) => λ s never => false_elim(never),
         TRet(status) => λ s h => RunsAs::mk(linux_call_ret(Events::linux(), CallSystem::linux_claims(io), status, s, h.at, h.steps, h.syscall, h.tail.left)),
         TAns(c, a, rest) with (ih) => λ s h => {
-            let next = linux_resumes_mono(io, h.at, c, a, LinuxRuns(io, Trace::linux_events(rest)), CallSystem::Holds(Events::linux(), CallSystem::linux_claims(io), rest), λ u run => ih(u, run).holds, h.tail.resumes);
+            let next := linux_resumes_mono(io, h.at, c, a, LinuxRuns(io, rest.linux_events()), CallSystem::Holds(Events::linux(), CallSystem::linux_claims(io), rest), λ u run => ih(u, run).holds, h.tail.resumes);
             RunsAs::mk(call_answer(Events::linux(), CallSystem::linux_claims(io), c, a, rest, s, h.at, h.steps, h.syscall, LinuxAnswered::mk(h.tail.requests, h.tail.answer, next)))
         }
     }
 }
 
-theorem lists_read_alike(left: List<BitVec(8)>): (source: Nat → Option<BitVec(8)>) → (right: List<BitVec(8)>) → len(left) = len(right) → ((i: Nat) → (byte: BitVec(8)) → nth(left, i) = Some(byte) → source(i) = Some(byte)) → ((i: Nat) → (byte: BitVec(8)) → nth(right, i) = Some(byte) → source(i) = Some(byte)) → left = right {
+theorem lists_read_alike(left: List<BitVec(8)>): (source: ℕ → Option<BitVec(8)>) → (right: List<BitVec(8)>) → left.len() = right.len() → ((i: ℕ) → (byte: BitVec(8)) → left.get(i) = Some(byte) → source(i) = Some(byte)) → ((i: ℕ) → (byte: BitVec(8)) → right.get(i) = Some(byte) → source(i) = Some(byte)) → left = right {
     match left {
-        Nil => λ source right => match right {
-            Nil => λ length first second => Refl(),
-            Cons(_, ys) => λ length first second => false_elim(zero_ne_succ(len(ys), length)),
+        [] => λ source right => match right {
+            [] => λ length first second => Refl(),
+            [_, ..ys] => λ length first second => false_elim(zero_ne_succ(ys.len(), length)),
         },
-        Cons(x, xs) => λ source right => match right {
-            Nil => λ length first second => false_elim(succ_ne_zero(len(xs), length)),
-            Cons(y, ys) => λ length first second => cons_eq(xs, ys, x, y, Option::some_inj(x, y, tree_trans(tree_flip(first(Zero, x, Refl())), second(Zero, y, Refl()))), lists_read_alike(xs, λ i => source(Succ(i)), ys, succ_inj(len(xs), len(ys), length), λ i byte found => first(Succ(i), byte, found), λ i byte found => second(Succ(i), byte, found))),
+        [x, ..xs] => λ source right => match right {
+            [] => λ length first second => false_elim(succ_ne_zero(xs.len(), length)),
+            [y, ..ys] => λ length first second => cons_eq(xs, ys, x, y, Option::some_inj(x, y, tree_trans(tree_flip(first(Zero, x, Refl())), second(Zero, y, Refl()))), lists_read_alike(xs, λ i => source(Succ(i)), ys, succ_inj(xs.len(), ys.len(), length), λ i byte found => first(Succ(i), byte, found), λ i byte found => second(Succ(i), byte, found))),
         },
     }
 }
 
 // A C string is where its NUL is: two read from one source are one.
-theorem c_strings_alike(left: List<BitVec(8)>): (right: List<BitVec(8)>) → (source: Nat → Option<BitVec(8)>) → CStringFrom(left, source) → CStringFrom(right, source) → left = right {
+theorem c_strings_alike(left: List<BitVec(8)>): (right: List<BitVec(8)>) → (source: ℕ → Option<BitVec(8)>) → CStringFrom(left, source) → CStringFrom(right, source) → left = right {
     match left {
-        Nil => λ right => match right {
-            Nil => λ source here there => Refl(),
-            Cons(y, ys) => λ source here there => false_elim(there.right.left(Option::some_inj(y, BitVec::ofNat(0), tree_trans(tree_flip(there.left), here)))),
+        [] => λ right => match right {
+            [] => λ source here there => Refl(),
+            [y, ..ys] => λ source here there => false_elim(there.right.left(Option::some_inj(y, BitVec::ofNat(0), tree_trans(tree_flip(there.left), here)))),
         },
-        Cons(x, xs) => λ right => match right {
-            Nil => λ source here there => false_elim(here.right.left(Option::some_inj(x, BitVec::ofNat(0), tree_trans(tree_flip(here.left), there)))),
-            Cons(y, ys) => λ source here there => cons_eq(xs, ys, x, y, Option::some_inj(x, y, tree_trans(tree_flip(here.left), there.left)), c_strings_alike(xs, ys, λ i => source(i + 1), here.right.right, there.right.right)),
+        [x, ..xs] => λ right => match right {
+            [] => λ source here there => false_elim(here.right.left(Option::some_inj(x, BitVec::ofNat(0), tree_trans(tree_flip(here.left), there)))),
+            [y, ..ys] => λ source here there => cons_eq(xs, ys, x, y, Option::some_inj(x, y, tree_trans(tree_flip(here.left), there.left)), c_strings_alike(xs, ys, λ i => source(i + 1), here.right.right, there.right.right)),
         },
     }
 }
 
 // Choose a legal concrete resumption of a universal answer.
-theorem claim_is_run_at<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a: LinuxCmd::Resp(c), next: MachineState<M> → Sort, answer: LinuxAnswered<M>(io, at, c, a, next)): LinuxResumed<M>(io, at, c, a, next) {
-    let zero: BitVec(64) = BitVec::ofNat(0);
-    let u = linux_answered(io, at, c, a, Nil, zero, zero);
-    let resumed: LinuxResumedState<M>(io, at, c, a, u) = LinuxResumedState::mk(Nil, linux_leaves_nil(c, a), zero, zero, Refl());
+theorem claim_is_run_at<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>, a: c.Resp(), next: MachineState<M> → Sort, answer: LinuxAnswered<M>(io, at, c, a, next)): LinuxResumed<M>(io, at, c, a, next) {
+    let zero: BitVec(64) := BitVec::ofNat(0);
+    let u := linux_answered(io, at, c, a, [], zero, zero);
+    let resumed: LinuxResumedState<M>(io, at, c, a, u) := LinuxResumedState::mk([], linux_leaves_nil(c, a), zero, zero, Refl());
     LinuxResumed::mk(u, resumed, answer.resumes(u, resumed))
 }
 
-theorem sim_every_run<M>(io: LinuxIo<M>, same_state: MachineState<M> → MachineState<M> → Sort, meets: Meets<MachineState<M>, BitVec(64)>(Events::linux(), CallSystem::linux_claims(io), CallSystem::linux_runs(io), same_state, SameAnswer), t: ITree<BitVec(64)>(Events::linux()), tr, other: Trace<BitVec(64)>(Events::linux()), s, u: MachineState<M>, related: same_state(s, u), sim: Sim(io, t, s), it: IsTrace(Events::linux(), t, tr), valid: Trace::LinuxValid(tr), run: RunsAlong(io, other, u), agree: CallSystem::Agree(Events::linux(), SameAnswer, tr, other)): tr = other { runs_as_determined(io, same_state, meets, tr, other, s, u, related, sim(tr, it, valid), run, agree) }
+theorem sim_every_run<M>(io: LinuxIo<M>, same_state: MachineState<M> → MachineState<M> → Sort, meets: Meets<MachineState<M>, BitVec(64)>(Events::linux(), CallSystem::linux_claims(io), CallSystem::linux_runs(io), same_state, SameAnswer), t: ITree<BitVec(64)>(Events::linux()), tr, other: Trace<BitVec(64)>(Events::linux()), s, u: MachineState<M>, related: same_state(s, u), sim: Sim(io, t, s), it: IsTrace(Events::linux(), t, tr), valid: tr.LinuxValid(), run: RunsAlong(io, other, u), agree: CallSystem::Agree(Events::linux(), SameAnswer, tr, other)): tr = other { runs_as_determined(io, same_state, meets, tr, other, s, u, related, sim(tr, it, valid), run, agree) }

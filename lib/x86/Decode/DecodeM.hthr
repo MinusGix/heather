@@ -20,6 +20,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
+import x86::Std::List::{ List::filter };
 
 inductive PrefixField {
     lock,
@@ -33,7 +34,7 @@ inductive PrefixField {
 }
 
 namespace PrefixField {
-    fn position(x: PrefixField) → Nat {
+    fn position(x: PrefixField) → ℕ {
         match x {
             lock => 0,
             x4 => 1,
@@ -48,21 +49,21 @@ namespace PrefixField {
 }
 
 instance DecidableEq<PrefixField> {
-    beq := |a, b| beq(PrefixField::position(a), PrefixField::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 // The size of an EVEX memory operand, which scales a one-byte displacement. SDM 2A 2.7.5.
 inductive TupleType {
     // All, half or a quarter of the vector, or one broadcast lane.
-    full(laneBytes: Nat),
-    half(laneBytes: Nat),
-    quarter(laneBytes: Nat),
+    full(laneBytes: ℕ),
+    half(laneBytes: ℕ),
+    quarter(laneBytes: ℕ),
     // A part of the vector, with no broadcast.
     fullMem,
     halfMem,
     quarterMem,
     eighthMem,
-    bytes(n: Nat),
+    bytes(n: ℕ),
     // The whole vector, but 8 bytes at 128 bits.
     movddup
 }
@@ -97,7 +98,7 @@ namespace TupleType {
 record ModrmAddress {
     ripRelative: Bool,
     base: Option<Gpr>,
-    index: Option<Nat>,
+    index: Option<ℕ>,
     scale: Scale,
     disp: Bits(64)
 }
@@ -110,18 +111,18 @@ record DecodeState {
     unused: List<PrefixField>
 }
 
-fn DecodeM(α: Sort) → Sort { DecodeState → Parser<Pair<α, DecodeState>> }
+fn DecodeM(α: Sort) → Sort { DecodeState → Parser<α × DecodeState> }
 
 namespace DecodeM {
-    fn pure<α>(a: α) → DecodeM(α) { |d| Parser::ret((a, d)) }
+    fn pure<α>(a: α) → DecodeM(α) { λ d => Parser::ret((a, d)) }
 
-    fn bind<α, β>(m: DecodeM(α), f: α → DecodeM(β)) → DecodeM(β) { |d| Parser::bind(m(d), |x| f(x.fst, x.snd)) }
+    fn bind<α, β>(m: DecodeM(α), f: α → DecodeM(β)) → DecodeM(β) { λ d => m(d).bind(λ x => f(x.fst, x.snd)) }
 
-    fn state → DecodeM(DecodeState) { |d| Parser::ret((d, d)) }
+    fn state → DecodeM(DecodeState) { λ d => Parser::ret((d, d)) }
 
-    fn change(f: DecodeState → DecodeState) → DecodeM(Unit) { |d| Parser::ret(((), f(d))) }
+    fn change(f: DecodeState → DecodeState) → DecodeM(Unit) { λ d => Parser::ret(((), f(d))) }
 
-    fn parse<α>(p: Parser<α>) → DecodeM(α) { |d| Parser::bind(p, |a| Parser::ret((a, d))) }
+    fn parse<α>(p: Parser<α>) → DecodeM(α) { λ d => p.bind(λ a => Parser::ret((a, d))) }
 
     fn invalid<α> → DecodeM(α) { parse(Parser::invalid) }
 
@@ -129,28 +130,28 @@ namespace DecodeM {
 
     fn mayReject(d: Choice) → DecodeM(Unit) { parse(Parser::mayReject(d, Parser::ret(()))) }
 
-    fn orLenient<α>(d: Choice, strict, lenient: DecodeM(α)) → DecodeM(α) { |s| Parser::orLenient(d, strict(s), lenient(s)) }
+    fn orLenient<α>(d: Choice, strict, lenient: DecodeM(α)) → DecodeM(α) { λ s => Parser::orLenient(d, strict(s), lenient(s)) }
 
     fn head → DecodeM(Head) { pure((<- state).head) }
 
     fn dialect → DecodeM(Dialect) { pure((<- state).dialect) }
 
-    fn in64BitMode → DecodeM(Bool) { pure(Dialect::is64Bit((<- dialect))) }
+    fn in64BitMode → DecodeM(Bool) { pure((<- dialect).is64Bit()) }
 
-    fn amd → DecodeM(Bool) { pure(CpuModel::hasQuirk((<- dialect).cpu, Quirk::amdEncodings)) }
+    fn amd → DecodeM(Bool) { pure((<- dialect).cpu.hasQuirk(Quirk::amdEncodings)) }
 
-    fn has(f: Feature) → DecodeM(Bool) { pure(CpuModel::has((<- dialect).cpu, f)) }
+    fn has(f: Feature) → DecodeM(Bool) { pure((<- dialect).cpu.has(f)) }
 
-    fn consume(f: PrefixField) → DecodeM(Unit) { change(|d| d with { unused = List::filter(|x| bne(x, f), d.unused) }) }
+    fn consume(f: PrefixField) → DecodeM(Unit) { change(λ d => d with { unused = List::filter(λ x => bne(x, f), d.unused) }) }
 
-    fn changeHead(f: Head → Head) → DecodeM(Unit) { change(|d| d with { head = f(d.head) }) }
+    fn changeHead(f: Head → Head) → DecodeM(Unit) { change(λ d => d with { head = f(d.head) }) }
 
     fn modrm → DecodeM(Byte) {
         match (<- head).modrm {
             Some(m) => pure(m),
             None => {
                 let m <- parse(Parser::byte);
-                <- changeHead(|h| h with { modrm = Some(m) });
+                <- changeHead(λ h => h with { modrm = Some(m) });
                 pure(m)
             }
         }
@@ -183,7 +184,7 @@ namespace DecodeM {
     }
 
     // `a`, `b`, `c` or `d`, chosen by the two bits of `x` that start at bit `lo`.
-    fn byTwoBits<α>(x: Byte, lo: Nat, a, b, c, d: α) → α { List::getD([a, b, c], Bits::field(x, lo, 2), d) }
+    fn byTwoBits<α>(x: Byte, lo: ℕ, a, b, c, d: α) → α { [a, b, c].getD(x.field(lo, 2), d) }
 
     fn addressSize_match(x: Bool, sz: Size16Up) → DecodeM(Size16Up) {
         match (x, sz) {
@@ -193,19 +194,19 @@ namespace DecodeM {
         }
     }
 
-    fn addressSize → DecodeM(Size16Up) { addressSize_match((<- head).prefix67, Mode::codeSize((<- dialect).mode)) }
+    fn addressSize → DecodeM(Size16Up) { addressSize_match((<- head).prefix67, (<- dialect).mode.codeSize()) }
 
     fn operand64 → DecodeM(Bool) { pure((<- in64BitMode) && (<- head).w) }
 
     fn opSize → DecodeM(Size16Up) {
-        let narrow = bne(beq(Mode::codeSize((<- dialect).mode), Size16Up::b16), (<- head).prefix66);
+        let narrow := bne(beq((<- dialect).mode.codeSize(), Size16Up::b16), (<- head).prefix66);
         pure(if (<- operand64) { Size16Up::b64 } else if narrow { Size16Up::b16 } else { Size16Up::b32 })
     }
 
     // The low opcode bit picks between a byte and `opSize`. EVEX has no size prefix for a byte.
     fn opSizeOrByte → DecodeM(Size) {
         let h <- head;
-        if Bits::bit(h.opcode, 0) { pure(Size16Up::size((<- opSize))) } else {
+        if h.opcode.bit(0) { pure((<- opSize).size()) } else {
             <- require(beq(h.encoding, Encoding::legacy) || (! h.prefix66));
             pure(Size::b8)
         }
@@ -223,13 +224,13 @@ namespace DecodeM {
     // Only AMD obeys the 66 prefix on near branches in 64-bit mode. APM 3 1.2.2.
     fn branchOpSize → DecodeM(Size16Up) { if (<- in64BitMode) && (! (<- amd)) { pure(Size16Up::b64) } else { stackOpSize } }
 
-    fn lengthCode → DecodeM(Nat) { if (<- hasEmbeddedRounding) { pure(2) } else { pure(Bits::toNat((<- head).ll)) } }
+    fn lengthCode → DecodeM(ℕ) { if (<- hasEmbeddedRounding) { pure(2) } else { pure((<- head).ll.toNat()) } }
 
-    fn length → DecodeM(Length) { pure(List::getD([Length::v128, Length::v256], (<- lengthCode), Length::v512)) }
+    fn length → DecodeM(Length) { pure([Length::v128, Length::v256].getD((<- lengthCode), Length::v512)) }
 
     fn vexLength → DecodeM(VexLength) { pure(if beq((<- lengthCode), 0) { VexLength::v128 } else { VexLength::v256 }) }
 
-    fn broadcastBytes(x: TupleType) → Option<Nat> {
+    fn broadcastBytes(x: TupleType) → Option<ℕ> {
         match x {
             full(lane) => Some(lane),
             half(lane) => Some(lane),
@@ -238,7 +239,7 @@ namespace DecodeM {
         }
     }
 
-    fn operandBytes(vector: Nat, y: TupleType) → Nat {
+    fn operandBytes(vector: ℕ, y: TupleType) → ℕ {
         match y {
             full(_) => vector,
             fullMem => vector,
@@ -253,32 +254,32 @@ namespace DecodeM {
     }
 
     // What a one-byte displacement is multiplied by.
-    fn dispScale(h: Head, t: TupleType) → Nat {
-        let whole = operandBytes(16 * pow(2, Bits::toNat(h.ll)), t);
-        if h.evexB { Option::getD(broadcastBytes(t), whole) } else { whole }
+    fn dispScale(h: Head, t: TupleType) → ℕ {
+        let whole := operandBytes(16 * pow(2, h.ll.toNat()), t);
+        if h.evexB { broadcastBytes(t).getD(whole) } else { whole }
     }
 
-    fn displacement(noBase: Bool, bits: Nat) → DecodeM(Bits(64)) {
+    fn displacement(noBase: Bool, bits: ℕ) → DecodeM(Bits(64)) {
         let d <- state;
-        let scale = dispScale(d.head, d.tuple);
-        let form = Head::modOf((<- modrm));
+        let scale := dispScale(d.head, d.tuple);
+        let form := Head::modOf((<- modrm));
         if beq(form, 1) { pure((<- parse(Parser::signed(8))) * Bits::ofNat(64, scale)) } else { parse(Parser::signed(if noBase || beq(form, 2) { bits } else { 0 })) }
     }
 
     fn modrmAddress16 → DecodeM(ModrmAddress) {
-        let rm = Head::rmOf((<- modrm));
-        let noBase = beq(Head::modOf((<- modrm)), 0) && beq(rm, 6);
-        let base = List::get_opt([Gpr::rbx, Gpr::rbx, Gpr::rbp, Gpr::rbp, Gpr::rsi, Gpr::rdi, Gpr::rbp, Gpr::rbx], rm);
-        let siOrDi: Option<Nat> = List::get_opt([6, 7, 6, 7], rm);
+        let rm := Head::rmOf((<- modrm));
+        let noBase := beq(Head::modOf((<- modrm)), 0) && beq(rm, 6);
+        let base := [Gpr::rbx, Gpr::rbx, Gpr::rbp, Gpr::rbp, Gpr::rsi, Gpr::rdi, Gpr::rbp, Gpr::rbx].get_opt(rm);
+        let siOrDi: Option<ℕ> := [6, 7, 6, 7].get_opt(rm);
         pure(ModrmAddress(ripRelative = false, base = if noBase { None } else { base }, index = siOrDi, scale = Scale::x1, disp = (<- displacement(noBase, 16))))
     }
 
     fn modrmAddress32 → DecodeM(ModrmAddress) {
         let h <- head;
-        let hasSib = beq(Head::rmOf((<- modrm)), 4);
+        let hasSib := beq(Head::rmOf((<- modrm)), 4);
         let sib <- if hasSib { parse(Parser::byte) } else { modrm };
-        let noBase = beq(Head::modOf((<- modrm)), 0) && beq(Bits::field(sib, 0, 3), 5);
-        pure(ModrmAddress(ripRelative = noBase && (<- in64BitMode) && (! hasSib), base = if noBase { None } else { Some(Gpr::ofNumber(Bits::field(sib, 0, 3) + h.b)) }, index = if hasSib { Some(Bits::field(sib, 3, 3) + h.x) } else { None }, scale = byTwoBits(sib, 6, Scale::x1, Scale::x2, Scale::x4, Scale::x8), disp = (<- displacement(noBase, 32))))
+        let noBase := beq(Head::modOf((<- modrm)), 0) && beq(sib.field(0, 3), 5);
+        pure(ModrmAddress(ripRelative = noBase && (<- in64BitMode) && (! hasSib), base = if noBase { None } else { Some(Gpr::ofNumber(sib.field(0, 3) + h.b)) }, index = if hasSib { Some(sib.field(3, 3) + h.x) } else { None }, scale = byTwoBits(sib, 6, Scale::x1, Scale::x2, Scale::x4, Scale::x8), disp = (<- displacement(noBase, 32))))
     }
 
     fn modrmAddress → DecodeM(ModrmAddress) {
@@ -288,7 +289,7 @@ namespace DecodeM {
                 <- require(! (<- isRegister));
                 <- consume(PrefixField::x4);
                 let m <- if beq((<- addressSize), Size16Up::b16) { modrmAddress16 } else { modrmAddress32 };
-                <- change(|d| d with { address = Some(m) });
+                <- change(λ d => d with { address = Some(m) });
                 pure(m)
             }
         }
@@ -296,15 +297,15 @@ namespace DecodeM {
 
     fn usualSeg(base: Option<Gpr>) → Seg { if beq(base, Some(Gpr::rsp)) || beq(base, Some(Gpr::rbp)) { Seg::ss } else { Seg::ds } }
 
-    fn segFor(base: Option<Gpr>) → DecodeM(Seg) { pure(Option::getD((<- head).seg, usualSeg(base))) }
+    fn segFor(base: Option<Gpr>) → DecodeM(Seg) { pure((<- head).seg.getD(usualSeg(base))) }
 
     fn dataSeg → DecodeM(Seg) { segFor(None) }
 
     // The number of the stack pointer means no index.
     fn mem → DecodeM(Address) {
         let m <- modrmAddress;
-        let high = (<- head).x4;
-        let index = Option::bind(m.index, |n| if beq(Gpr::ofNumber(n + high), Gpr::rsp) { None } else { Some(Index(reg = Gpr::ofNumber(n + high), scale = m.scale)) });
+        let high := (<- head).x4;
+        let index := m.index.bind(λ n => if beq(Gpr::ofNumber(n + high), Gpr::rsp) { None } else { Some(Index(reg = Gpr::ofNumber(n + high), scale = m.scale)) });
         pure(Address(seg = (<- segFor(m.base)), origin = if m.ripRelative { AddrOrigin::rip } else { AddrOrigin::regs(m.base, index) }, disp = m.disp, addressSize = (<- addressSize)))
     }
 
@@ -312,17 +313,17 @@ namespace DecodeM {
         <- require(bne((<- addressSize), Size16Up::b16) && beq(Head::rmOf((<- modrm)), 4));
         let m <- modrmAddress;
         <- consume(PrefixField::v4);
-        let index = Bits::ofNat(5, Option::getD(m.index, 0) + (<- head).v4);
+        let index := Bits::ofNat(5, m.index.getD(0) + (<- head).v4);
         pure(Vsib(seg = (<- segFor(m.base)), base = m.base, index = index, scale = m.scale, disp = m.disp, addressSize = (<- addressSize)))
     }
 
     // An address given as a bare constant.
     fn moffs → DecodeM(Address) {
         let sz <- addressSize;
-        pure(Address(seg = (<- dataSeg), origin = AddrOrigin::regs(None, None), disp = (<- parse(Parser::signed(Size16Up::bits(sz)))), addressSize = sz))
+        pure(Address(seg = (<- dataSeg), origin = AddrOrigin::regs(None, None), disp = (<- parse(Parser::signed(sz.bits()))), addressSize = sz))
     }
 
     fn regOrMem<α>(register: DecodeM(α), memory: Address → α) → DecodeM(α) { if (<- isRegister) { register } else { pure(memory((<- mem))) } }
 
-    fn skipOperand → DecodeM(Unit) { regOrMem(pure(()), |_| ()) }
+    fn skipOperand → DecodeM(Unit) { pure(()).regOrMem(λ _ => ()) }
 }

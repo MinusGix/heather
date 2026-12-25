@@ -5,11 +5,11 @@ import self::squares;
 namespace Native {
     namespace Owning {
         namespace Bytes {
-            fn word_(w: Width, n: Nat) → Pair<Native::Op, List<Nat>> { (Native::Op::word(w, BitVec::ofNat(n)), Nil) }
+            fn word_(w: Width, n: ℕ) → Native::Op × List<ℕ> { (Native::Op::word(w, BitVec::ofNat(n)), []) }
 
             // Ten items, and `x` and `y` stand side by side in them. Then number 4 is still `x`. `n` is the number of the first value here,
             // and `n + 10` says whether it is so.
-            fn side_by_side(w: Width, n, x, y: Nat) → List<Pair<Native::Op, List<Nat>>> {
+            fn side_by_side(w: Width, n, x, y: ℕ) → List<Native::Op × List<ℕ>> {
                 [
                     Blocks::let_(10),
                     Blocks::let_(0),
@@ -27,8 +27,8 @@ namespace Native {
 
             // 0: the output, 1: the errors. The status is 0 if all three are right.
             fn main_raw → Raw {
-                let ends = |status: Nat| steps([word_(Width::w8, status)], Raw::jump(0, [35, 0, 1]));
-                steps(append(side_by_side(Width::w8, 2, 200, 100), append(side_by_side(Width::w16, 13, 40000, 50000), side_by_side(Width::w32, 24, 3000000000, 4000000000))),
+                let ends := λ(status: ℕ) => steps([word_(Width::w8, status)], Raw::jump(0, [35, 0, 1]));
+                steps(side_by_side(Width::w8, 2, 200, 100) ++ side_by_side(Width::w16, 13, 40000, 50000) ++ side_by_side(Width::w32, 24, 3000000000, 4000000000),
                     Raw::branch(12, Raw::branch(23, Raw::branch(34, ends(0), ends(1)), ends(1)), ends(1)))
             }
 
@@ -38,9 +38,9 @@ namespace Native {
 
             theorem last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)) { link(Errors::out_of_memory::native, program_of(olds), Refl(), (link(Errors::write::native, program_of(olds), Refl(), (link(write_errors::native, program_of(olds), Refl(), Refl()), ())), ())) }
 
-            fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
+            fn plans → InHeap::Plans { InHeap::plans_of(olds) }
 
-            theorem all_three: InHeap::uses_of(olds) == InHeap::Uses::mk(true, true, true) { Refl() }
+            theorem all_three: InHeap::uses_of(olds) = InHeap::Uses::mk(true, true, true) { Refl() }
 
             // Two pages: one for the blocks, and one that the heap needs itself.
             fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 2, InHeap::uses_of(olds)) }

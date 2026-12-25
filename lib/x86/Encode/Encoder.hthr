@@ -50,55 +50,56 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Instr;
+import x86::Std::List::{ List::filter };
 
 namespace Encoder {
     // The ways to write an instruction: one form for each decoder line that reads it, except a few
     // aliases that the encoder never writes. Among forms of equal length `encode` takes the first.
     fn forms(x: Instr) → List<Form> {
         match x {
-            move(i) => Move::moveForms(i),
-            exchange(i) => Exchange::exchangeForms(i),
-            stack(i) => StackInstr::stackForms(i),
-            arithmetic(i) => Arithmetic::arithmeticForms(i),
-            shift(i) => Shift::shiftForms(i),
-            bitOps(i) => BitOps::bitOpsForms(i),
-            branch(i) => Branch::branchForms(i),
-            far(i) => FarInstr::farForms(i),
-            string(i) => StringInstr::stringForms(i),
-            port(i) => PortInstr::portForms(i),
-            flag(i) => FlagInstr::flagForms(i),
-            segment(i) => SegmentInstr::segmentForms(i),
-            cache(i) => CacheInstr::cacheForms(i),
-            x87(i) => X87Instr::x87Forms(i),
-            mmxMove(i) => MmxMove::mmxMoveForms(i),
-            simdMove(i) => SimdMove::simdMoveForms(i),
-            simdInt(i) => SimdInt::simdIntForms(i),
-            simdCompare(i) => SimdCompare::simdCompareForms(i),
-            simdShuffle(i) => SimdShuffle::simdShuffleForms(i),
-            opmask(i) => Opmask::opmaskForms(i),
-            simdFloat(i) => SimdFloat::simdFloatForms(i),
-            simdMath(i) => SimdMath::simdMathForms(i),
-            simdConvert(i) => SimdConvert::simdConvertForms(i),
-            crypto(i) => Crypto::cryptoForms(i),
-            amx(i) => Amx::amxForms(i),
-            state(i) => StateInstr::stateForms(i),
-            system(i) => SystemInstr::systemForms(i),
-            privileged(i) => Privileged::privilegedForms(i),
-            wait(i) => WaitInstr::waitForms(i),
-            tsx(i) => TsxInstr::tsxForms(i),
-            cet(i) => CetInstr::cetForms(i),
-            uintr(i) => UintrInstr::uintrForms(i),
+            move(i) => i.moveForms(),
+            exchange(i) => i.exchangeForms(),
+            stack(i) => i.stackForms(),
+            arithmetic(i) => i.arithmeticForms(),
+            shift(i) => i.shiftForms(),
+            bitOps(i) => i.bitOpsForms(),
+            branch(i) => i.branchForms(),
+            far(i) => i.farForms(),
+            string(i) => i.stringForms(),
+            port(i) => i.portForms(),
+            flag(i) => i.flagForms(),
+            segment(i) => i.segmentForms(),
+            cache(i) => i.cacheForms(),
+            x87(i) => i.x87Forms(),
+            mmxMove(i) => i.mmxMoveForms(),
+            simdMove(i) => i.simdMoveForms(),
+            simdInt(i) => i.simdIntForms(),
+            simdCompare(i) => i.simdCompareForms(),
+            simdShuffle(i) => i.simdShuffleForms(),
+            opmask(i) => i.opmaskForms(),
+            simdFloat(i) => i.simdFloatForms(),
+            simdMath(i) => i.simdMathForms(),
+            simdConvert(i) => i.simdConvertForms(),
+            crypto(i) => i.cryptoForms(),
+            amx(i) => i.amxForms(),
+            state(i) => i.stateForms(),
+            system(i) => i.systemForms(),
+            privileged(i) => i.privilegedForms(),
+            wait(i) => i.waitForms(),
+            tsx(i) => i.tsxForms(),
+            cet(i) => i.cetForms(),
+            uintr(i) => i.uintrForms(),
             vmx(i) => Virtualization::vmxForms(i),
             svm(i) => Virtualization::svmForms(i),
-            confidential(i) => Confidential::confidentialForms(i)
+            confidential(i) => i.confidentialForms()
         }
     }
 
     // The first of the shortest.
     fn leastBytes(x: List<List<Byte>>) → Option<List<Byte>> {
         match x {
-            Nil => None,
-            Cons(bytes, rest) => Some(Option::getD(Option::filter(|other| blt(List::length(other), List::length(bytes)), leastBytes(rest)), bytes))
+            [] => None,
+            [bytes, ..rest] => Some(Option::filter(λ other => blt(other.length(), bytes.length()), leastBytes(rest)).getD(bytes))
         }
     }
 }
@@ -106,19 +107,19 @@ namespace Encoder {
 namespace Form {
     // Forms that assemblers avoid outside 16-bit code: 16-bit MOVSXD and XBEGIN, and MOVQ with memory
     // through REX.W.
-    fn unusual(f: Form) → Bool { (beq(f.operands.size, Some(Size16To32::b16)) && (beq(f.opcode, 0x63) || List::contains(f.variant.conditions, When::modrm(0xF8)))) || (RmField::isMemory(Form::rm(f)) && List::contains(f.variant.conditions, When::w(WBit::size64)) && List::contains([0x0F6E, 0x0F7E], f.opcode)) }
+    fn unusual(f: Form) → Bool { (beq(f.operands.size, Some(Size16To32::b16)) && (beq(f.opcode, 0x63) || f.variant.conditions.contains(When::modrm(0xF8)))) || (f.rm().isMemory() && f.variant.conditions.contains(When::w(WBit::size64)) && [0x0F6E, 0x0F7E].contains(f.opcode)) }
 }
 
 namespace Encoder {
     // The shortest bytes, of a usual form if there is one.
-    fn best(write: Form → Option<List<Byte>>, fs: List<Form>) → Option<List<Byte>> { Option::or(leastBytes(List::filterMap(write, List::filter(|x| ! Form::unusual(x), fs))), leastBytes(List::filterMap(write, fs))) }
+    fn best(write: Form → Option<List<Byte>>, fs: List<Form>) → Option<List<Byte>> { leastBytes(List::filterMap(write, List::filter(λ x => ! x.unusual(), fs))).or(leastBytes(List::filterMap(write, fs))) }
 
     // Each form with each width of displacement. Bytes may repeat.
-    fn everyWidth(write: Nat → Form → Option<List<Byte>>, fs: List<Form>) → List<List<Byte>> { List::flatMap(|least| List::filterMap(write(least), fs), [0, 1, 2]) }
+    fn everyWidth(write: ℕ → Form → Option<List<Byte>>, fs: List<Form>) → List<List<Byte>> { List::flatMap(λ least => List::filterMap(write(least), fs), [0, 1, 2]) }
 
     // The bytes of each form that the dialect allows, with each width of displacement. The list may
     // repeat bytes. Another dialect may decode them differently.
-    fn encodings(d: Dialect, i: Instr) → List<List<Byte>> { everyWidth(|x| Form::bytes(x, d), forms(i)) }
+    fn encodings(d: Dialect, i: Instr) → List<List<Byte>> { everyWidth(λ x => Form::bytes(x, d), forms(i)) }
 
     // The shortest of the encodings without a forced displacement, preferring forms that assemblers
     // use, or `none` if the dialect has none. Offsets, as of a jump or a RIP-relative address, count

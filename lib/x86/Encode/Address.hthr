@@ -17,39 +17,39 @@ import x86::Syntax::Operand;
 
 namespace Address {
     // The low bits of v, if extending their sign gives it back.
-    fn signedBytes({ n: Nat }, bits: Nat, v: Bits(n)) → Option<List<Byte>> { if beq(Bits::zext(n, Bits::sext(64, Bits::zext(bits, v))), v) { Some(Bits::toBytes(Bits::zext(bits, v))) } else { None } }
+    fn signedBytes({ n: ℕ }, bits: ℕ, v: Bits(n)) → Option<List<Byte>> { if beq(Bits::zext(n, Bits::sext(64, Bits::zext(bits, v))), v) { Some(Bits::zext(bits, v).toBytes()) } else { None } }
 }
 
 // The `mod` and `rm` fields of ModRM, and the bytes after it.
 record RmBytes {
-    modBits: Nat,
-    rm: Nat,
+    modBits: ℕ,
+    rm: ℕ,
     rest: List<Byte>
 }
 
 namespace Address {
-    fn modrmBytes(reg: Nat, rm: RmBytes) → List<Byte> { Cons(Prefixes::byte((64 * rm.modBits) + (8 * (reg % 8)) + rm.rm), rm.rest) }
+    fn modrmBytes(reg: ℕ, rm: RmBytes) → List<Byte> { [Prefixes::byte((64 * rm.modBits) + (8 * (reg % 8)) + rm.rm), ..rm.rest] }
 }
 
 // How to write an address.
 record Writing {
     // The unit of a one-byte displacement.
-    dispUnit: Nat,
+    dispUnit: ℕ,
     // The least value of `mod`.
-    least: Nat,
+    least: ℕ,
     sib: Bool
 }
 
 namespace Address {
     // The shortest displacement from a base.
-    fn displaced(rm: Nat, sib: List<Byte>, least, unit, bits: Nat, disp: Bits(64)) → Option<RmBytes> {
-        let short = Prefixes::byte(Bits::toNat(disp) / unit);
-        if beq(least, 0) && beq(disp, bv(0, 64)) { Some(RmBytes(modBits = 0, rm = rm, rest = sib)) } else if blt(least, 2) && beq(Bits::sext(64, short) * Bits::ofNat(64, unit), disp) { Some(RmBytes(modBits = 1, rm = rm, rest = append(sib, [short]))) } else { Option::map(|bytes| RmBytes(modBits = 2, rm = rm, rest = append(sib, bytes)), signedBytes(bits, disp)) }
+    fn displaced(rm: ℕ, sib: List<Byte>, least, unit, bits: ℕ, disp: Bits(64)) → Option<RmBytes> {
+        let short := Prefixes::byte(disp.toNat() / unit);
+        if beq(least, 0) && beq(disp, bv(0, 64)) { Some(RmBytes(modBits = 0, rm = rm, rest = sib)) } else if blt(least, 2) && beq(Bits::sext(64, short) * Bits::ofNat(64, unit), disp) { Some(RmBytes(modBits = 1, rm = rm, rest = sib ++ [short])) } else { Option::map(λ bytes => RmBytes(modBits = 2, rm = rm, rest = sib ++ bytes), signedBytes(bits, disp)) }
     }
 
-    fn baseless(rm: Nat, sib: List<Byte>, bits: Nat, disp: Bits(64)) → Option<RmBytes> { Option::map(|bytes| RmBytes(modBits = 0, rm = rm, rest = append(sib, bytes)), signedBytes(bits, disp)) }
+    fn baseless(rm: ℕ, sib: List<Byte>, bits: ℕ, disp: Bits(64)) → Option<RmBytes> { Option::map(λ bytes => RmBytes(modBits = 0, rm = rm, rest = sib ++ bytes), signedBytes(bits, disp)) }
 
-    fn rm16(x: Gpr, y: Option<Gpr>) → Option<Nat> {
+    fn rm16(x: Gpr, y: Option<Gpr>) → Option<ℕ> {
         match (x, y) {
             (rbx, Some(rsi)) => Some(0),
             (rbx, Some(rdi)) => Some(1),
@@ -65,19 +65,19 @@ namespace Address {
 
     fn address16(how: Writing, disp: Bits(64), z: AddrOrigin) → Option<RmBytes> {
         match z {
-            regs(None, None) => baseless(6, Nil, 16, disp),
-            regs(Some(base), index) => if Option::any(|i| bne(Scale::shift(i.scale), 0), index) { None } else { Option::bind(rm16(base, Option::map(|x| x.reg, index)), |rm| displaced(rm, Nil, max(how.least, Prefixes::flag(beq(rm, 6))), how.dispUnit, 16, disp)) },
+            regs(None, None) => baseless(6, [], 16, disp),
+            regs(Some(base), index) => if Option::any(λ i => bne(i.scale.shift(), 0), index) { None } else { rm16(base, Option::map(λ x => x.reg, index)).bind(λ rm => displaced(rm, [], max(how.least, Prefixes::flag(beq(rm, 6))), how.dispUnit, 16, disp)) },
             _ => None
         }
     }
 
     // With `mod` 0, a SIB base of 5 means no base, so RBP and R13 take a displacement.
-    fn withSib(how: Writing, scale: Scale, index: Nat, disp: Bits(64), v: Option<Gpr>) → Option<RmBytes> {
+    fn withSib(how: Writing, scale: Scale, index: ℕ, disp: Bits(64), v: Option<Gpr>) → Option<RmBytes> {
         match v {
-            None => baseless(4, [Prefixes::byte((64 * Scale::shift(scale)) + (8 * (index % 8)) + 5)], 32, disp),
+            None => baseless(4, [Prefixes::byte((64 * scale.shift()) + (8 * (index % 8)) + 5)], 32, disp),
             Some(base) => {
-                let low = Gpr::number(base) % 8;
-                displaced(4, [Prefixes::byte((64 * Scale::shift(scale)) + (8 * (index % 8)) + low)], max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp)
+                let low := base.number() % 8;
+                displaced(4, [Prefixes::byte((64 * scale.shift()) + (8 * (index % 8)) + low)], max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp)
             }
         }
     }
@@ -85,12 +85,12 @@ namespace Address {
     // A SIB index of 4 means no index, so RSP cannot be one.
     fn address32(long: Bool, how: Writing, disp: Bits(64), u: AddrOrigin) → Option<RmBytes> {
         match u {
-            rip => if long && (! how.sib) { baseless(5, Nil, 32, disp) } else { None },
-            regs(base, Some(i)) => if beq(i.reg, Gpr::rsp) { None } else { withSib(how, i.scale, Gpr::number(i.reg), disp, base) },
-            regs(None, None) => if long || how.sib { withSib(how, Scale::x1, 4, disp, None) } else { baseless(5, Nil, 32, disp) },
+            rip => if long && (! how.sib) { baseless(5, [], 32, disp) } else { None },
+            regs(base, Some(i)) => if beq(i.reg, Gpr::rsp) { None } else { withSib(how, i.scale, i.reg.number(), disp, base) },
+            regs(None, None) => if long || how.sib { withSib(how, Scale::x1, 4, disp, None) } else { baseless(5, [], 32, disp) },
             regs(Some(base), None) => {
-                let low = Gpr::number(base) % 8;
-                if beq(low, 4) || how.sib { withSib(how, Scale::x1, 4, disp, Some(base)) } else { displaced(low, Nil, max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp) }
+                let low := base.number() % 8;
+                if beq(low, 4) || how.sib { withSib(how, Scale::x1, 4, disp, Some(base)) } else { displaced(low, [], max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp) }
             }
         }
     }
@@ -107,7 +107,7 @@ namespace Address {
     fn indexOf(x: AddrOrigin) → Option<Gpr> {
         match x {
             rip => None,
-            regs(_, index) => Option::map(|x| x.reg, index)
+            regs(_, index) => Option::map(λ x => x.reg, index)
         }
     }
 }

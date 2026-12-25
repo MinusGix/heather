@@ -17,23 +17,23 @@ import self::right;
 import self::contract;
 
 // The class for `n` words.
-fn class_for(n: Nat) → Nat { kind_of(as_word(n)) }
+fn class_for(n: ℕ) → ℕ { kind_of(as_word(n)) }
 
 // # Counting requests
-fn took_of(log: List<Ask>, c: Nat) → Nat {
+fn took_of(log: List<Ask>, c: ℕ) → ℕ {
     match log {
-        Nil => 0,
-        Cons(a, _) with (before) => match a {
+        [] => 0,
+        [a, .._] with (before) => match a {
             took(n) => before + one(same(c, class_for(n))),
             gave(_) => before
         }
     }
 }
 
-fn gave_of(log: List<Ask>, c: Nat) → Nat {
+fn gave_of(log: List<Ask>, c: ℕ) → ℕ {
     match log {
-        Nil => 0,
-        Cons(a, _) with (before) => match a {
+        [] => 0,
+        [a, .._] with (before) => match a {
             took(_) => before,
             gave(n) => before + one(same(c, class_for(n)))
         }
@@ -41,10 +41,10 @@ fn gave_of(log: List<Ask>, c: Nat) → Nat {
 }
 
 // The most blocks of class `c` that were held at one time.
-fn most(log: List<Ask>, c: Nat) → Nat {
+fn most(log: List<Ask>, c: ℕ) → ℕ {
     match log {
-        Nil => 0,
-        Cons(a, before) with (so_far) => match a {
+        [] => 0,
+        [a, ..before] with (so_far) => match a {
             took(n) => if same(c, class_for(n)) { max(so_far, took_of(before, c) + 1 - gave_of(before, c)) } else { so_far },
             gave(_) => so_far
         }
@@ -52,21 +52,21 @@ fn most(log: List<Ask>, c: Nat) → Nat {
 }
 
 // The pages that `n` blocks of class `c` need.
-fn pages_for(c, n: Nat) → Nat { (n + (per_page(c) - 1)) / per_page(c) }
+fn pages_for(c, n: ℕ) → ℕ { (n + (per_page(c) - 1)) / per_page(c) }
 
 // What the requests need, if `free(c)` blocks of class `c` can be had without a new page.
-fn new_pages(free: Nat → Nat, log: List<Ask>) → Nat { sum(17, λ c => pages_for(c, most(log, c) - free(c))) }
+fn new_pages(free: ℕ → ℕ, log: List<Ask>) → ℕ { sum(17, λ c => pages_for(c, most(log, c) - free(c))) }
 
 // Six blocks of 4 words, held at one time, need a page. So do 128 of them, and 129 need two.
 theorem some_needs: [pages_for(class_for(4), 6), pages_for(class_for(4), 128), pages_for(class_for(4), 129)] = [1, 1, 2] { Refl() }
 
 // # What is easy to say about it
-theorem per_page_some(c: Nat, h: c < 17): 1 <= per_page(c) { le_of_leb(_, _, some_places(c, h)) }
+theorem per_page_some(c: ℕ, h: c < 17): 1 <= per_page(c) { le_of_leb(_, _, some_places(c, h)) }
 
-theorem full_pages(x, r, up, n, per, y: Nat, parts: x + r = up, is: up = n + (per - 1), rest: r < per, { z: Nat }, most: x <= z, turned: z = y, more: y < n): Empty { by omega }
+theorem full_pages(x, r, up, n, per, y: ℕ, parts: x + r = up, is: up = n + (per - 1), rest: r < per, { z: ℕ }, most: x <= z, turned: z = y, more: y < n): Empty { by omega }
 
 // `a` full pages and one more block need more than `a` pages.
-theorem one_more_page(c, a, n: Nat, h: c < 17, more: mul(per_page(c), a) < n): a < pages_for(c, n) {
+theorem one_more_page(c, a, n: ℕ, h: c < 17, more: mul(per_page(c), a) < n): a < pages_for(c, n) {
     let per := per_page(c);
     let up := n + (per - 1);
     have some: 1 <= per := per_page_some(c, h);
@@ -82,11 +82,11 @@ theorem one_more_page(c, a, n: Nat, h: c < 17, more: mul(per_page(c), a) < n): a
     }
 }
 
-theorem parts_below({ x, r, up, y, m: Nat }, parts: x + r = up, turned: y = x, less: up <= m): y <= m { by omega }
+theorem parts_below({ x, r, up, y, m: ℕ }, parts: x + r = up, turned: y = x, less: up <= m): y <= m { by omega }
 
-theorem both_more({ n, m: Nat }, k: Nat, more: n <= m): n + k <= m + k { by omega }
+theorem both_more({ n, m: ℕ }, k: ℕ, more: n <= m): n + k <= m + k { by omega }
 
-theorem more_pages(c: Nat, h: c < 17, { n, m: Nat }, more: n <= m): pages_for(c, n) <= pages_for(c, m) {
+theorem more_pages(c: ℕ, h: c < 17, { n, m: ℕ }, more: n <= m): pages_for(c, n) <= pages_for(c, m) {
     let per := per_page(c);
     let up := n + (per - 1);
     have parts: mul(up / per, per) + up % per = up := div_mul_add_mod(up, per);
@@ -94,64 +94,64 @@ theorem more_pages(c: Nat, h: c < 17, { n, m: Nat }, more: n <= m): pages_for(c,
 }
 
 // # Longer lists need more
-theorem most_same({ c, n: Nat }, log: List<Ask>, is: c = class_for(n)): most(Cons(Ask::took(n), log), c) = max(most(log, c), took_of(log, c) + 1 - gave_of(log, c)) { cong(λ(b: Bool) => if b { max(most(log, c), took_of(log, c) + 1 - gave_of(log, c)) } else { most(log, c) }, _, _, Eq::trans(cong(λ(k: Nat) => same(c, k), _, _, is), same_self(c))) }
+theorem most_same({ c, n: ℕ }, log: List<Ask>, is: c = class_for(n)): most([Ask::took(n), ..log], c) = max(most(log, c), took_of(log, c) + 1 - gave_of(log, c)) { cong(λ(b: Bool) => if b { max(most(log, c), took_of(log, c) + 1 - gave_of(log, c)) } else { most(log, c) }, _, _, Eq::trans(cong(λ(k: ℕ) => same(c, k), _, _, is), same_self(c))) }
 
-theorem most_more(a: Ask, log: List<Ask>, c: Nat): most(log, c) <= most(Cons(a, log), c) {
+theorem most_more(a: Ask, log: List<Ask>, c: ℕ): most(log, c) <= most([a, ..log], c) {
     match a {
         gave(_) => le_refl(_),
         took(n) => match eq_dec(c, class_for(n)) {
-            Inl(is) => eq_subst_l(λ(m: Nat) => most(log, c) <= m, most_same(log, is), le_max_l(_, _)),
+            Inl(is) => eq_subst_l(λ(m: ℕ) => most(log, c) <= m, most_same(log, is), le_max_l(_, _)),
             Inr(not) => eq_subst_l(λ(b: Bool) => most(log, c) <= (if b { max(most(log, c), took_of(log, c) + 1 - gave_of(log, c)) } else { most(log, c) }), not_true(_, λ e => not(same_sound(c, _, e))), le_refl(_))
         }
     }
 }
 
-theorem less_left({ n, m, k: Nat }, more: n <= m): n - k <= m - k { by omega }
+theorem less_left({ n, m, k: ℕ }, more: n <= m): n - k <= m - k { by omega }
 
-theorem new_pages_more(free: Nat → Nat, a: Ask, log: List<Ask>): new_pages(free, log) <= new_pages(free, Cons(a, log)) { sum_least(17, _, _, λ c h => more_pages(c, h, less_left(most_more(a, log, c)))) }
+theorem new_pages_more(free: ℕ → ℕ, a: Ask, log: List<Ask>): new_pages(free, log) <= new_pages(free, [a, ..log]) { sum_least(17, _, _, λ c h => more_pages(c, h, less_left(most_more(a, log, c)))) }
 
-theorem new_pages_longer(free: Nat → Nat, log, more: List<Ask>): new_pages(free, log) <= new_pages(free, append(more, log)) {
+theorem new_pages_longer(free: ℕ → ℕ, log, more: List<Ask>): new_pages(free, log) <= new_pages(free, more ++ log) {
     match more {
-        Nil => le_refl(_),
-        Cons(a, more) with (ih) => le_trans(_, _, _, ih, new_pages_more(free, a, append(more, log)))
+        [] => le_refl(_),
+        [a, ..more] with (ih) => le_trans(_, _, _, ih, new_pages_more(free, a, more ++ log))
     }
 }
 
 // # What one more block changes
-theorem mul_next(p, n, m: Nat, is: m = n + 1): mul(p, m) = mul(p, n) + p {
+theorem mul_next(p, n, m: ℕ, is: m = n + 1): mul(p, m) = mul(p, n) + p {
     rw(is);
     have step: mul(p, n + 1) = mul(p, n) + mul(p, 1) := mul_add_distr(p, n, 1);
     have once: mul(p, 1) = p := mul_comm(p, 1).trans(mul_left_one(p));
-    step.trans(cong(λ(k: Nat) => mul(p, n) + k, _, _, once))
+    step.trans(cong(λ(k: ℕ) => mul(p, n) + k, _, _, once))
 }
 
-theorem moves_again({ x, x2, f, f2, i: Nat }, pages: x2 = x, free: f = f2 + 1, here: i = 1): x2 + f = x + f2 + i { by omega }
+theorem moves_again({ x, x2, f, f2, i: ℕ }, pages: x2 = x, free: f = f2 + 1, here: i = 1): x2 + f = x + f2 + i { by omega }
 
-theorem moves_fresh({ x, x2, f, f2, i, p: Nat }, pages: x2 = x + p, free: f2 + 1 = f + p, here: i = 1): x2 + f = x + f2 + i { by omega }
+theorem moves_fresh({ x, x2, f, f2, i, p: ℕ }, pages: x2 = x + p, free: f2 + 1 = f + p, here: i = 1): x2 + f = x + f2 + i { by omega }
 
-theorem moves_other({ x, x2, f, f2, i: Nat }, pages: x2 = x, free: f2 = f, not: i = 0): x2 + f = x + f2 + i { by omega }
+theorem moves_other({ x, x2, f, f2, i: ℕ }, pages: x2 = x, free: f2 = f, not: i = 0): x2 + f = x + f2 + i { by omega }
 
-theorem total_moves({ r, r2, s, s2, u, v: Nat }, room: r = r2 + 1, change: s + v = s2 + u, up: v = u + 1): r2 + s2 = r + s { by omega }
+theorem total_moves({ r, r2, s, s2, u, v: ℕ }, room: r = r2 + 1, change: s + v = s2 + u, up: v = u + 1): r2 + s2 = r + s { by omega }
 
-theorem both_same({ r, r2, s, s2: Nat }, room: r2 = r, sum: s2 = s): r2 + s2 = r + s { by omega }
+theorem both_same({ r, r2, s, s2: ℕ }, room: r2 = r, sum: s2 = s): r2 + s2 = r + s { by omega }
 
-theorem one_here({ c, k: Nat }, is: c = k): one(same(c, k)) = 1 {
+theorem one_here({ c, k: ℕ }, is: c = k): one(same(c, k)) = 1 {
     rw(is);
     cong(one, _, _, same_self(k))
 }
 
-theorem one_other({ c, k: Nat }, not: ¬(c = k)): one(same(c, k)) = 0 { cong(one, _, _, not_true(_, λ e => not(same_sound(c, k, e)))) }
+theorem one_other({ c, k: ℕ }, not: ¬(c = k)): one(same(c, k)) = 0 { cong(one, _, _, not_true(_, λ e => not(same_sound(c, k, e)))) }
 
 // Whether the new block is the first in its page.
-struct FirstInPage(count: Nat, live, after: Blocks(), b, c, k: Nat) {
+struct FirstInPage(count: ℕ, live, after: Blocks, b, c, k: ℕ) {
     class: c = k,
     none: kind(live, b / 512) = None,
     pages: pages_of(count, after, c) = pages_of(count, live, c) + 1
 }
 
-namespace Added({ count, first: Nat }, { live, after: Blocks() }, { b: Nat }, { n: u64 }) {
-    theorem moves(a: Added(count, first, live, after, b, n), c: Nat): mul(per_page(c), pages_of(count, after, c)) + free_of(count, live, c) = mul(per_page(c), pages_of(count, live, c)) + free_of(count, after, c) + one(same(c, kind_of(n))) {
-        match (a.kind_before(), eq_dec(c, kind_of(n))) {
+namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n: u64 }) {
+    theorem moves(a: Added(count, first, live, after, b, n), c: ℕ): mul(per_page(c), pages_of(count, after, c)) + free_of(count, live, c) = mul(per_page(c), pages_of(count, live, c)) + free_of(count, after, c) + one(same(c, kind_of(n))) {
+        match (a.kind_before, eq_dec(c, kind_of(n))) {
             (Inl(none), Inl(is)) => {
                 have f: Opened(count, first, live, after, kind_of(n)) := a.opened(none);
                 rw(is);
@@ -174,13 +174,13 @@ namespace Added({ count, first: Nat }, { live, after: Blocks() }, { b: Nat }, { 
         }
     }
 
-    theorem pages_move(a: Added(count, first, live, after, b, n), c: Nat): pages_of(count, after, c) = pages_of(count, live, c) ∨ FirstInPage(count, live, after, b, c, kind_of(n)) {
-        match a.kind_before() {
+    theorem pages_move(a: Added(count, first, live, after, b, n), c: ℕ): pages_of(count, after, c) = pages_of(count, live, c) ∨ FirstInPage(count, live, after, b, c, kind_of(n)) {
+        match a.kind_before {
             Inr(had) => Inl((a.joined(had)).pages(c)),
             Inl(none) => {
                 have f: Opened(count, first, live, after, kind_of(n)) := a.opened(none);
                 match eq_dec(c, kind_of(n)) {
-                    Inl(is) => Inr(FirstInPage::mk(is, none, eq_subst_l(λ(c: Nat) => pages_of(count, after, c) = pages_of(count, live, c) + 1, is, f.pages))),
+                    Inl(is) => Inr(FirstInPage::mk(is, none, eq_subst_l(λ(c: ℕ) => pages_of(count, after, c) = pages_of(count, live, c) + 1, is, f.pages))),
                     Inr(not) => Inl((f.others(c, not)).left)
                 }
             }
@@ -189,7 +189,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks() }, { b: Nat }, { 
 
     // A page is free, or it is of one class.
     theorem all_move(a: Added(count, first, live, after, b, n)): free_pages(count, first, after) + sum(17, pages_of(count, after)) = free_pages(count, first, live) + sum(17, pages_of(count, live)) {
-        match a.kind_before() {
+        match a.kind_before {
             Inr(had) => {
                 have g: Joined(count, first, live, after, kind_of(n)) := a.joined(had);
                 both_same(g.room, sum_same(17, _, _, λ c _ => g.pages(c)))
@@ -203,23 +203,23 @@ namespace Added({ count, first: Nat }, { live, after: Blocks() }, { b: Nat }, { 
 }
 
 // # What stays true from request to request
-struct Tally(count, first: Nat, start: Blocks(), log: List<Ask>, live: Blocks()) {
-    blocks: ∀ c: Nat, mul(per_page(c), pages_of(count, live, c)) + free_of(count, start, c) + gave_of(log, c) = mul(per_page(c), pages_of(count, start, c)) + free_of(count, live, c) + took_of(log, c),
-    most: ∀ c: Nat, c < 17 → pages_of(count, live, c) <= pages_of(count, start, c) + pages_for(c, most(log, c) - free_of(count, start, c)),
+struct Tally(count, first: ℕ, start: Blocks, log: List<Ask>, live: Blocks) {
+    blocks: ∀ c: ℕ, mul(per_page(c), pages_of(count, live, c)) + free_of(count, start, c) + gave_of(log, c) = mul(per_page(c), pages_of(count, start, c)) + free_of(count, live, c) + took_of(log, c),
+    most: ∀ c < 17, pages_of(count, live, c) <= pages_of(count, start, c) + pages_for(c, most(log, c) - free_of(count, start, c)),
     all: free_pages(count, first, live) + sum(17, pages_of(count, live)) = free_pages(count, first, start) + sum(17, pages_of(count, start))
 }
 
-theorem page_or_more({ p, p0, m: Nat }, more: p < p0): p + 1 <= p0 + m { by omega }
+theorem page_or_more({ p, p0, m: ℕ }, more: p < p0): p + 1 <= p0 + m { by omega }
 
-theorem held_more({ x0, y, f0, gave, took, z, most: Nat }, all: x0 + y + f0 + gave = x0 + z + took, none: z = 0, here: took + 1 - gave <= most): y < most - f0 { by omega }
+theorem held_more({ x0, y, f0, gave, took, z, most: ℕ }, all: x0 + y + f0 + gave = x0 + z + took, none: z = 0, here: took + 1 - gave <= most): y < most - f0 { by omega }
 
-theorem split_pages({ p, p0: Nat }, more: p0 <= p): p = p0 + (p - p0) { by omega }
+theorem split_pages({ p, p0: ℕ }, more: p0 <= p): p = p0 + (p - p0) { by omega }
 
-theorem page_up_to({ p, p0, a, m: Nat }, is: p = p0 + a, less: a < m): p + 1 <= p0 + m { by omega }
+theorem page_up_to({ p, p0, a, m: ℕ }, is: p = p0 + a, less: a < m): p + 1 <= p0 + m { by omega }
 
-namespace Tally({ count, first: Nat }, { start: Blocks() }, { log: List<Ask> }, { live: Blocks() }) {
+namespace Tally({ count, first: Nat }, { start: Blocks }, { log: List<Ask> }, { live: Blocks }) {
     // If all blocks of the class are in use, one more needs a page, and so the list does.
-    theorem page_needed(t: Tally(count, first, start, log, live), c, n: Nat, h: c < 17, is: c = class_for(n), none: free_of(count, live, c) = 0): pages_of(count, live, c) + 1 <= pages_of(count, start, c) + pages_for(c, most(Cons(Ask::took(n), log), c) - free_of(count, start, c)) {
+    theorem page_needed(t: Tally(count, first, start, log, live), c, n: ℕ, h: c < 17, is: c = class_for(n), none: free_of(count, live, c) = 0): pages_of(count, live, c) + 1 <= pages_of(count, start, c) + pages_for(c, most([Ask::took(n), ..log], c) - free_of(count, start, c)) {
         let P := pages_of(count, live, c);
         let P0 := pages_of(count, start, c);
         match lt_or_ge(P, P0) {
@@ -228,55 +228,55 @@ namespace Tally({ count, first: Nat }, { start: Blocks() }, { log: List<Ask> }, 
                 let a := P - P0;
                 have parts: P = P0 + a := split_pages(more);
                 have both: mul(per_page(c), P) = mul(per_page(c), P0) + mul(per_page(c), a) := cong(mul(per_page(c)), _, _, parts).trans(mul_add_distr(per_page(c), P0, a));
-                have here: took_of(log, c) + 1 - gave_of(log, c) <= most(Cons(Ask::took(n), log), c) := eq_subst_l(λ(m: Nat) => took_of(log, c) + 1 - gave_of(log, c) <= m, most_same(log, is), le_max_r(_, _));
-                page_up_to(parts, one_more_page(c, a, _, h, held_more(eq_subst_r(λ(x: Nat) => x + free_of(count, start, c) + gave_of(log, c) = mul(per_page(c), P0) + free_of(count, live, c) + took_of(log, c), both, t.blocks(c)), none, here)))
+                have here: took_of(log, c) + 1 - gave_of(log, c) <= most([Ask::took(n), ..log], c) := eq_subst_l(λ(m: ℕ) => took_of(log, c) + 1 - gave_of(log, c) <= m, most_same(log, is), le_max_r(_, _));
+                page_up_to(parts, one_more_page(c, a, _, h, held_more(eq_subst_r(λ(x: ℕ) => x + free_of(count, start, c) + gave_of(log, c) = mul(per_page(c), P0) + free_of(count, live, c) + took_of(log, c), both, t.blocks(c)), none, here)))
             }
         }
     }
 }
 
 // # One request
-theorem or_more(n, m: Nat): n <= n + m { by omega }
+theorem or_more(n, m: ℕ): n <= n + m { by omega }
 
-theorem Tally::begins(count, first: Nat, start: Blocks()): Tally(count, first, start, Nil, start) { Tally::mk(λ c => Refl(), λ c _ => or_more(_, _), Refl()) }
+theorem Tally::begins(count, first: ℕ, start: Blocks): Tally(count, first, start, [], start) { Tally::mk(λ c => Refl(), λ c _ => or_more(_, _), Refl()) }
 
-theorem blocks_took({ x, x2, x0, f, f2, f0, g, t, i: Nat }, all: x + f0 + g = x0 + f + t, moves: x2 + f = x + f2 + i): x2 + f0 + g = x0 + f2 + (t + i) { by omega }
+theorem blocks_took({ x, x2, x0, f, f2, f0, g, t, i: ℕ }, all: x + f0 + g = x0 + f + t, moves: x2 + f = x + f2 + i): x2 + f0 + g = x0 + f2 + (t + i) { by omega }
 
-theorem blocks_gave({ x, x2, x0, f, f2, f0, g, t, i: Nat }, all: x + f0 + g = x0 + f + t, moves: x + f2 = x2 + f + i): x2 + f0 + (g + i) = x0 + f2 + t { by omega }
+theorem blocks_gave({ x, x2, x0, f, f2, f0, g, t, i: ℕ }, all: x + f0 + g = x0 + f + t, moves: x + f2 = x2 + f + i): x2 + f0 + (g + i) = x0 + f2 + t { by omega }
 
-theorem still_most({ p, p2, p0, m, m2: Nat }, same: p2 = p, less: p <= p0 + m, more: m <= m2): p2 <= p0 + m2 { by omega }
+theorem still_most({ p, p2, p0, m, m2: ℕ }, same: p2 = p, less: p <= p0 + m, more: m <= m2): p2 <= p0 + m2 { by omega }
 
-theorem fewer({ p, p2, q: Nat }, one: p = p2 + 1, less: p <= q): p2 <= q { by omega }
+theorem fewer({ p, p2, q: ℕ }, one: p = p2 + 1, less: p <= q): p2 <= q { by omega }
 
-namespace Tally({ count, first: Nat }, { start: Blocks() }, { log: List<Ask> }, { live: Blocks() }) {
-    theorem took(t: Tally(count, first, start, log, live), { after: Blocks() }, { b: Nat }, n: Nat, a: Added(count, first, live, after, b, as_word(n)), last: kind(live, b / 512) = None → free_of(count, live, class_for(n)) = 0): Tally(count, first, start, Cons(Ask::took(n), log), after) {
+namespace Tally({ count, first: Nat }, { start: Blocks }, { log: List<Ask> }, { live: Blocks }) {
+    theorem took(t: Tally(count, first, start, log, live), { after: Blocks }, { b: ℕ }, n: ℕ, a: Added(count, first, live, after, b, as_word(n)), last: kind(live, b / 512) = None → free_of(count, live, class_for(n)) = 0): Tally(count, first, start, [Ask::took(n), ..log], after) {
         Tally {
             blocks: λ c => blocks_took(t.blocks(c), a.moves(c)),
             most: λ c h => match a.pages_move(c) {
                 Inl(same) => still_most(same, t.most(c, h), more_pages(c, h, less_left(most_more(Ask::took(n), log, c)))),
                 Inr(f) => {
                     rw(f.pages);
-                    t.page_needed(c, n, h, f.class, eq_subst_l(λ(c: Nat) => free_of(count, live, c) = 0, f.class, last(f.none)))
+                    t.page_needed(c, n, h, f.class, eq_subst_l(λ(c: ℕ) => free_of(count, live, c) = 0, f.class, last(f.none)))
                 }
             },
-            all: a.all_move().trans(t.all)
+            all: a.all_move.trans(t.all)
         }
     }
 
-    theorem gave(t: Tally(count, first, start, log, live), { after: Blocks() }, { b: Nat }, n: Nat, a: Added(count, first, after, live, b, as_word(n))): Tally(count, first, start, Cons(Ask::gave(n), log), after) {
+    theorem gave(t: Tally(count, first, start, log, live), { after: Blocks }, { b: ℕ }, n: ℕ, a: Added(count, first, after, live, b, as_word(n))): Tally(count, first, start, [Ask::gave(n), ..log], after) {
         Tally {
             blocks: λ c => blocks_gave(t.blocks(c), a.moves(c)),
             most: λ c h => match a.pages_move(c) {
                 Inl(same) => still_most(same, t.most(c, h), le_refl(_)),
                 Inr(f) => fewer(f.pages, t.most(c, h))
             },
-            all: Eq::trans(a.all_move(), t.all)
+            all: Eq::trans(a.all_move, t.all)
         }
     }
 }
 
 // # When it refuses
-theorem nothing_open({ count: Nat }, { live: Blocks() }, { c: Nat }, no: NoOpen(count, live, c)): free_of(count, live, c) = 0 {
+theorem nothing_open({ count: ℕ }, { live: Blocks }, { c: ℕ }, no: NoOpen(count, live, c)): free_of(count, live, c) = 0 {
     sum_none(count, _, λ p low => {
         have at: (∀ b: Bool, (b && leb(1, places(live, c, p))) = false → (if b { places(live, c, p) } else { 0 }) = 0) := λ b => match b {
             false => λ _ => Refl(),
@@ -289,38 +289,38 @@ theorem nothing_open({ count: Nat }, { live: Blocks() }, { c: Nat }, no: NoOpen(
     })
 }
 
-theorem nothing_free({ count, first: Nat }, { live: Blocks() }, no: NoFree(count, first, live)): free_pages(count, first, live) = 0 { sum_none(count, _, λ p low => cong(one, _, _, no(p, low))) }
+theorem nothing_free({ count, first: ℕ }, { live: Blocks }, no: NoFree(count, first, live)): free_pages(count, first, live) = 0 { sum_none(count, _, λ p low => cong(one, _, _, no(p, low))) }
 
-theorem plus_none(n: Nat): n + 0 = n { by omega }
+theorem plus_none(n: ℕ): n + 0 = n { by omega }
 
-theorem add_up({ x, y, s, t, u: Nat }, rest: s = t + u): (x + y) + s = (x + t) + (y + u) { by omega }
+theorem add_up({ x, y, s, t, u: ℕ }, rest: s = t + u): (x + y) + s = (x + t) + (y + u) { by omega }
 
-theorem sum_both(n: Nat, f, g: Nat → Nat): sum(n, λ i => f(i) + g(i)) = sum(n, f) + sum(n, g) {
+theorem sum_both(n: ℕ, f, g: ℕ → ℕ): sum(n, λ i => f(i) + g(i)) = sum(n, f) + sum(n, g) {
     match n {
-        Zero => Refl(),
-        Succ(m) with (ih) => add_up(ih)
+        0 => Refl(),
+        m + 1 with (ih) => add_up(ih)
     }
 }
 
-theorem one_missing({ r, r0, s, s0, s1, a, m, u, v: Nat }, none: r = 0, all: r + s = r0 + s0, change: s + v = s1 + u, up: v = u + 1, least: s1 <= a, parts: a = s0 + m): r0 < m { by omega }
+theorem one_missing({ r, r0, s, s0, s1, a, m, u, v: ℕ }, none: r = 0, all: r + s = r0 + s0, change: s + v = s1 + u, up: v = u + 1, least: s1 <= a, parts: a = s0 + m): r0 < m { by omega }
 
-namespace Tally({ count, first: Nat }, { start: Blocks() }, { log: List<Ask> }, { live: Blocks() }) {
+namespace Tally({ count, first: Nat }, { start: Blocks }, { log: List<Ask> }, { live: Blocks }) {
     // Then there were fewer free pages at the start than the list needs.
-    theorem refused(t: Tally(count, first, start, log, live), n: Nat, full: Full(count, first, live, as_word(n))): free_pages(count, first, start) < new_pages(free_of(count, start), Cons(Ask::took(n), log)) {
+    theorem refused(t: Tally(count, first, start, log, live), n: ℕ, full: Full(count, first, live, as_word(n))): free_pages(count, first, start) < new_pages(free_of(count, start), [Ask::took(n), ..log]) {
         let k := class_for(n);
         let P := pages_of(count, live);
-        let more := λ(c: Nat) => P(c) + one(same(c, k));
-        let extra := λ(c: Nat) => pages_for(c, most(Cons(Ask::took(n), log), c) - free_of(count, start, c));
+        let more := λ(c: ℕ) => P(c) + one(same(c, k));
+        let extra := λ(c: ℕ) => pages_for(c, most([Ask::took(n), ..log], c) - free_of(count, start, c));
         have least: sum(17, more) <= sum(17, λ c => pages_of(count, start, c) + extra(c)) := sum_least(17, _, _, λ c h => match eq_dec(c, k) {
             Inl(is) => {
-                have one: more(c) = P(c) + 1 := cong(λ(n: Nat) => P(c) + n, _, _, one_here(is));
-                eq_subst_l(λ(m: Nat) => m <= pages_of(count, start, c) + extra(c), one, t.page_needed(c, n, h, is, eq_subst_l(λ(c: Nat) => free_of(count, live, c) = 0, is, nothing_open(full.places))))
+                have one: more(c) = P(c) + 1 := cong(λ(n: ℕ) => P(c) + n, _, _, one_here(is));
+                eq_subst_l(λ(m: ℕ) => m <= pages_of(count, start, c) + extra(c), one, t.page_needed(c, n, h, is, eq_subst_l(λ(c: ℕ) => free_of(count, live, c) = 0, is, nothing_open(full.places))))
             },
             Inr(not) => {
-                have none: more(c) = P(c) := cong(λ(n: Nat) => P(c) + n, _, _, one_other(not)).trans(plus_none(_));
+                have none: more(c) = P(c) := cong(λ(n: ℕ) => P(c) + n, _, _, one_other(not)).trans(plus_none(_));
                 still_most(none, t.most(c, h), more_pages(c, h, less_left(most_more(Ask::took(n), log, c))))
             }
         });
-        one_missing(nothing_free(full.pages), t.all, sum_change(17, P, more, k, class_small(as_word(n)), λ c _ not => cong(λ(n: Nat) => P(c) + n, _, _, one_other(not)).trans(plus_none(_))), cong(λ(n: Nat) => P(k) + n, _, _, one_here(Refl())), least, sum_both(17, pages_of(count, start), extra))
+        one_missing(nothing_free(full.pages), t.all, sum_change(17, P, more, k, class_small(as_word(n)), λ c _ not => cong(λ(n: ℕ) => P(c) + n, _, _, one_other(not)).trans(plus_none(_))), cong(λ(n: ℕ) => P(k) + n, _, _, one_here(Refl())), least, sum_both(17, pages_of(count, start), extra))
     }
 }
