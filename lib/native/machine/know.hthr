@@ -618,9 +618,9 @@ namespace Native {
         }
     }
 
-    theorem same_mem({ own: Rights }, f: Frame(own), o: WordOp, at_: Nat → Arg, w, s: Mach, h: Agree(op_args(o), at_, w, s), mem: OpMem(f, o, w)): OpMem(f, op_with(o, at_), s) {
+    theorem same_mem({ own: Rights }, f: Frame(own), o: WordOp, at_: Nat → Arg, w, s: Mach, h: Agree(op_args(o), at_, w, s), same_: s.mem = w.mem, mem: OpMem(f, o, w)): OpMem(f, op_with(o, at_), s) {
         match o generalizing (h, mem) {
-            load(size, r) => eq_subst_l(λ(a: Linear) => CanRead(f, Range::mk(a, Size::bytes(size))), same_at_address(r, at_(0), λ j => at_(Succ(j)), w, s, h.fst, h.snd), mem),
+            load(size, r) => eq_subst_l(λ(a: Linear) => MayRead(f, s.mem.world, Range::mk(a, Size::bytes(size))), same_at_address(r, at_(0), λ j => at_(Succ(j)), w, s, h.fst, h.snd), eq_subst_l(λ(m: Memory) => MayRead(f, m.world, Range::mk(at_address(w, r), Size::bytes(size))), same_, mem)),
             alu(_, _, _, _) => (),
             times(_, _, _) => (),
             scan(_, _, _) => (),
@@ -682,7 +682,7 @@ namespace Native {
                 let b := both_true(_, _, ok);
                 let at_ := nth_arg(xs);
                 have a: Agree(op_args(o), at_, w, s) := agree_right(hs, _, at_, w, s, k, b.fst);
-                let e := emit_right(f, op_with(o, at_), d, s, b.snd, same_mem(f, o, at_, w, s, a, fine));
+                let e := emit_right(f, op_with(o, at_), d, s, b.snd, same_mem(f, o, at_, w, s, a, mem, fine));
                 have got: Got(s, after_all(emit(op_with(o, at_), d))(s), d, op_value(o, w)) := Got::mk(e.snd.there.trans(op_same(o, at_, w, s, mem, a)), e.snd.others, e.snd.mem);
                 (e.fst, ((Eq::trans(got.there, put_same(w.at, j, op_value(o, w))), renewed_known(hs, j, d, _, w, s, _, k, got)), got.mem.trans(mem)))
             },
@@ -693,7 +693,7 @@ namespace Native {
                 have a: Agree(Cons(x, at_args(r)), at_, w, s) := agree_right(hs, _, at_, w, s, k, b.fst);
                 have to: ref_address(s, ref_for(at_with(r, at_(1), at_(2)))) = at_address(w, r) := ref_same(at_with(r, at_(1), at_(2)), s, b.snd).trans(same_at_address(r, at_(1), λ j => at_(Succ(Succ(j))), w, s, a.snd.fst, a.snd.snd));
                 have val: arg_value(s, at_(0)) = arg_value(w, x) := a.fst;
-                ((eq_subst_l(λ(a: Linear) => CanWrite(f, Range::mk(a, Size::bytes(size))), to, fine), ()), (known_mem(hs, w, _, _, known_here(hs, w, s, _, k)), cong_args(λ(a: Linear)(v: Bits(64)) => Memory::write(s.mem, Size::bytes(size), a, Act::low(size, v)), to, val).trans(map_eq(λ(m: Memory) => Memory::write(m, Size::bytes(size), at_address(w, r), Act::low(size, arg_value(w, x))), _, _, mem))))
+                ((eq_subst_l(λ(a: Linear) => MayWrite(f, s.mem.world, Range::mk(a, Size::bytes(size))), to, eq_subst_l(λ(m: Memory) => MayWrite(f, m.world, Range::mk(at_address(w, r), Size::bytes(size))), mem, fine)), ()), (known_mem(hs, w, _, _, known_here(hs, w, s, _, k)), cong_args(λ(a: Linear)(v: Bits(64)) => Memory::write(s.mem, Size::bytes(size), a, Act::low(size, v)), to, val).trans(map_eq(λ(m: Memory) => Memory::write(m, Size::bytes(size), at_address(w, r), Act::low(size, arg_value(w, x))), _, _, mem))))
             },
             pair(p, rest, j, x, y) => {
                 let b := both_true(_, _, ok);

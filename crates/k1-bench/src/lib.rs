@@ -119,7 +119,14 @@ theorem t: below(from(0, {n})) == true {{ Refl() }}")) },
     Case { import: "std/data/list/list.hthr", ..case("list literal", 50, |n| format!("fn xs → List<Nat> {{ [{}] }}", join(n, ", ", |i| i.to_string()))) },
     // Each reads the variable that the one before may have changed.
     Case { import: "std/core/bool.hthr", ..case("ifs that change it", 10, |n| format!("fn f(b: Bool, x: Nat) → Nat {{ let mut t = x; {} t }}", join(n, " ", |_| "if b { t := Succ(t); }".into()))) },
-    Case { import: "std/core/bool.hthr", issue: Some(("block-values-under-binders", &[0, 2])), ..case("lets in ifs", 3, |n| format!("fn f(b: Bool, x: Nat) → Nat {{ let mut t = x; {} t }}",
+    Case { import: "std/core/bool.hthr", ..case("lets in ifs", 10, |n| format!("fn f(b: Bool, x: Nat) → Nat {{ let mut t = x; {} t }}",
         join(n, " ", |_| "if b { let u = Succ(t); t := Succ(u); }".into()))) },
+    Case { import: "std/core.hthr", ..case("ifs that change two", 10, |n| format!("fn f(b: Bool, x: Nat) → Nat {{ let mut t = x; let mut s = x; {} s }}",
+        join(n, " ", |_| "if b { t := Succ(t); s := t; }".into()))) },
+    Case { import: "std/word.hthr", ..case("ifs that ask it", 10, |n| format!("fn f(x: u64) → u64 {{ let mut t = x; {} t }}",
+        join(n, " ", |i| format!("if t < {} {{ t := t * 3; }}", i + 1)))) },
+    // `v` puts an arm one level deeper than the value before it.
+    Case { import: "std/core/option.hthr", ..case("matches that change it", 10, |n| format!("fn f(o: Option<Nat>, x: Nat) → Nat {{ let mut t = x; {} t }}",
+        join(n, " ", |_| "match o { Some(v) => { t := Succ(t); }, None => {} }".into()))) },
     Case { import: "std/core/loop.hthr", ..case("statements in a loop", 10, |n| format!("fn sum(xs: List<Nat>) → Nat {{ let mut s := 0; for x in xs {{ {} }} s }}", join(n, " ", |_| "s := Succ(s);".into()))) },
 ];

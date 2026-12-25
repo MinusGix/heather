@@ -362,6 +362,30 @@ fn the_report_has_three_forms() {
     assert!(!at.ok(&build).contains("by the rule"));
 }
 
+/// With `native::vectors`, a loop that a round of lanes can't do stays as it is, and the report says why.
+#[test]
+fn the_report_says_why_a_loop_stays_plain() {
+    let at = Place::new("one-by-one");
+    at.write("sums.hthr", "import std::word;
+import std::data::lanes;
+import native::vectors;
+fn total(xs: List<u32>) → u32 { let mut sum = 0; for x in xs { sum := sum + x; } sum }
+fn thirds(xs: List<u32>) → u32 { let mut sum = 0; for x in xs { sum := sum + x / 3; } sum }
+fn hash(xs: List<u32>) → u32 { let mut h = 0; for x in xs { h := (h ⊕ x) * 16777619; } h }
+");
+    let build = ["build", "sums.hthr", "--export", "total", "--export", "thirds", "--export", "hash", "--obj", "sums.o"];
+    let why = |name: &str| at.answer(&[&build[..], &[&format!("--report={name}")]].concat()).split_once("  stays one by one\n").map(|said| said.1.to_owned());
+    assert_eq!(why("total"), None);
+    // Lanes that somebody wrote would be divided one by one. That is no gain for a loop that is plain in the source.
+    let thirds = why("thirds").unwrap();
+    assert!(thirds.starts_with("    `Native::count_in_lanes` could read `Loop::run(") && thirds.contains("`read` can't make code for `BitVec::udiv<32>`: no instruction does this with all lanes at once"), "{thirds}");
+    let hash = why("hash").unwrap();
+    assert!(hash.contains("but there is no instance of `Lanes::Round<u32>(8, len(arg1), |n, x, h| (x ⊕ arg1[n]) * 16777619, 0)`"), "{hash}");
+    let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
+    let counts: Vec<_> = json.as_array().unwrap().iter().map(|f| f["one_by_one"].as_array().unwrap().len()).collect();
+    assert_eq!(counts, [0, 1, 1]);
+}
+
 #[test]
 fn the_header_fits_the_code() {
     let at = Place::new("shapes");
@@ -562,7 +586,7 @@ fn below(n: u64, h: 1 <= rank(n < 5)) → u64 { n }
 
     // Here nothing else decides it, and the output names what is missing.
     let said = more.beside(&["build", "tested.hthr", "--obj", "below.o", "--export", "below", "--header", "below.h"]);
-    for part in ["Assumed about the caller:\n  below: h: 1 <= rank(n < 5) (not tested: `read` can't make code for `", "`: no word holds this number", "(in `rank`"] { assert!(said.contains(part), "{part}\n{said}") }
+    for part in ["Assumed about the caller:\n  below: h: 1 <= rank(n < 5) (not tested: `read` can't make code for `rank(n < 5)`: no word holds this number", "(in `rank`))\n"] { assert!(said.contains(part), "{part}\n{said}") }
     assert!(fs::read_to_string(more.0.join("below.h")).unwrap().contains(" *   - h: 1 <= rank(n < 5)\n"));
 }
 
@@ -626,6 +650,33 @@ fn a_file_has_each_function_once() {
     assert!(header.contains("Uses 40 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "calls.o", "-o", "caller"]);
     at.run("./caller", &[]);
+}
+
+/// A build notes which functions it made routines. The next one takes that, and a note that is wrong
+/// or can't be read does no harm.
+#[test]
+fn what_the_last_build_found_out_can_be_wrong() {
+    let at = Place::new("noted");
+    at.write("noted.hthr", &format!("{IMPORTS}
+fn halvings_of_noted(n: u64) → u64 decreases n.toNat() {{ if n < 2 {{ 0 }} else {{ halvings_of_noted(n / 2) + 1 }} }}
+fn noted(n: u64) → u64 {{ halvings_of_noted(n) + n }}
+"));
+    let build = || {
+        let said = at.ok(&["build", "noted.hthr", "--export", "noted", "--obj", "noted.o", "--report"]);
+        assert!(said.contains("halvings_of_noted is a routine of its own, since it calls itself"), "{said}");
+        fs::read(at.0.join("noted.o")).unwrap()
+    };
+    let first = build();
+    let note = fs::read_dir(format!("{ROOT}/target/k1-cache/routines")).unwrap().map(|e| e.unwrap().path())
+        .find(|path| fs::read_to_string(path).is_ok_and(|text| text.contains("halvings_of_noted"))).unwrap();
+    let text = fs::read_to_string(&note).unwrap();
+    let key = text.lines().next().unwrap();
+    for wrong in [text.clone(), format!("{key}\n"), text.replace("halvings_of_noted", "nobody"), "?".into()] {
+        fs::write(&note, wrong).unwrap();
+        assert!(build() == first);
+        assert_eq!(fs::read_to_string(&note).unwrap(), text);
+    }
+    fs::remove_file(note).unwrap();
 }
 
 /// The instructions on vector registers, against the same functions one word at a time. The buffers
@@ -1359,6 +1410,7 @@ import std::world::disk;
 import std::world::files;
 import std::world::output;
 import std::world::read;
+import std::world::copy;
 
 fn print_file<R: Read, D: Files<R>>(disk: &mut D, name: Text, out: &mut Output) → Result<Unit, CopyError> {
     let mut file := disk.open(name).map_err(CopyError::reading)?;
@@ -1467,6 +1519,7 @@ fn a_program_gets_its_arguments() {
     let imports = SAYS.split("fn main").next().unwrap().trim_end();
     at.write("all.hthr", &format!("{imports}
 import std::world::read;
+import std::world::copy;
 import std::world::write;
 
 fn main<R: Read, O: Write, E: Write>(errors: &mut E, input: &mut R, args: List<Text>, out: &mut O) → u8 {{
@@ -1514,6 +1567,7 @@ import std::world::error;
 import std::world::files;
 import std::world::output;
 import std::world::read;
+import std::world::copy;
 import std::world::tell;
 import std::world::text;
 import std::world::write;

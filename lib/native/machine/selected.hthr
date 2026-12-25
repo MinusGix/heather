@@ -91,7 +91,7 @@ namespace Native {
             None => {
                 let b := both_true(_, _, ok.ok);
                 let x := choose_op(ahead, may_through(few, may, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n);
-                let k := choose_right(A, who, next, n, now, o, ahead, read(takes(o), e)(xs), place_descs(takes(o), ds, now)(xs), s, args_shown(h, takes(o))(xs), all_known(h, takes(o))(xs), may_through(few, may, names), contacts(names), stores_fit(few, may, names, next, who, means), fine, b.fst);
+                let k := choose_right(A, who, next, n, now, o, ahead, read(takes(o), e)(xs), place_descs(takes(o), ds, now)(xs), s, args_shown(h, takes(o))(xs), all_known(h, takes(o))(xs), may_through(few, may, names), contacts(names), stores_fit(few, may, names, next, who, first, means), fine, b.fst);
                 let h' := rel_push(rel_later(h, bump_all(now, x.wrote), x.wrote, bump_all_newer(now, x.wrote), x.next, k.ran.le, _, k.ran.at_, k.ran.mem), gives(o), _, x.desc, k.shows, k.old);
                 leaves_after(K, A, few, who, next, x.code, _, x.wrote, _, outs, r, ways, n, names, reach, s, k.ran.fine, k.ran.at_, k.ran.mem, rest(x.next, _, _, _, k.ran.le, Good::mk(b.snd, ok.fits), h'))
             },
@@ -103,6 +103,7 @@ namespace Native {
     theorem no_store(o: Op, c: Constant, h: constant_of(o) = Some(c)): is_store(o) = false {
         match o generalizing (h) {
             store(_) => Option::none_ne_some(c, h, _),
+            poke => Option::none_ne_some(c, h, _),
             lanes(_, _) => Option::none_ne_some(c, h, _),
             _ => Refl()
         }
@@ -111,6 +112,7 @@ namespace Native {
     theorem store_plain(o: Op, yes: is_store(o) = true): constant_of(o) = None {
         match o generalizing (yes) {
             store(_) => Refl(),
+            poke => Refl(),
             lanes(_, _) => Refl(),
             _ => impossible_ft(yes)
         }
@@ -130,9 +132,10 @@ namespace Native {
         (to.fst, (both_true(_, _, to.snd)).fst)
     }
 
-    theorem store_can(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, o: Op, at_: Nat → Desc, now: Versions(), n: Nat, ok: (choose_op(ahead, can, touch, o, at_, now, n)).ok = true): way(is_store(o), can((buf_of(at_(0))).area), true) = true {
+    theorem store_can(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, o: Op, at_: Nat → Desc, now: Versions(), n: Nat, ok: (choose_op(ahead, can, touch, o, at_, now, n)).ok = true): way(is_store(o), can(store_area(o, at_(0))), true) = true {
         match o generalizing (ok) {
             store(w) => (store_parts(ahead, can, touch, w, at_, now, n, ok)).snd,
+            poke => (both_true(_, _, (both_true(_, _, ok)).fst)).snd,
             lanes(m, o) => match o generalizing (ok) {
                 store_lanes(w) => (lanes_parts(can, touch, m, w, at_, now, n, ok)).snd,
                 _ => Refl()
@@ -142,7 +145,7 @@ namespace Native {
     }
 
     // A choice asks `can` only for the buffer of a store.
-    theorem same_choice(ahead: Bool, can, can': Nat → Bool, touch: Nat → List<Nat>, o: Op, at_: Nat → Desc, now: Versions(), n: Nat, h: way(is_store(o), can((buf_of(at_(0))).area), true) = way(is_store(o), can'((buf_of(at_(0))).area), true)): choose_op(ahead, can, touch, o, at_, now, n) = choose_op(ahead, can', touch, o, at_, now, n) {
+    theorem same_choice(ahead: Bool, can, can': Nat → Bool, touch: Nat → List<Nat>, o: Op, at_: Nat → Desc, now: Versions(), n: Nat, h: way(is_store(o), can(store_area(o, at_(0))), true) = way(is_store(o), can'(store_area(o, at_(0))), true)): choose_op(ahead, can, touch, o, at_, now, n) = choose_op(ahead, can', touch, o, at_, now, n) {
         match o generalizing (h) {
             store(w) => {
                 let b := buf_of(at_(0));
@@ -153,6 +156,7 @@ namespace Native {
                     way(ahead, there_first(r, n, store_to(ok, w, at_word(n), word_arg(at_(2)), d, n + 1, touch(b.area))), store_to(ok, w, r, word_arg(at_(2)), d, n, touch(b.area)))
                 }, _, _, h)
             },
+            poke => map_eq(λ(c: Bool) => store_to(and_then(and_then(is_thing(at_(0)), c), and_then(is_word(at_(1)), is_word(at_(2)))), Width::w64, space_at(word_arg(at_(1))), word_arg(at_(2)), memory_after(now, touch), n, touch(six)), _, _, h),
             lanes(m, o) => match o generalizing (h) {
                 store_lanes(w) => {
                     let count := registers_for(m, w);
@@ -168,10 +172,10 @@ namespace Native {
         }
     }
 
-    theorem no_table_there(ahead: Bool, few: Nat, names: Names(), o: Op, at_: Nat → Desc, now: Versions(), n: Nat, all: List<BitVec(8)>, ds: Table<Desc>, then: Nat → Table<Desc> → Versions() → Picked, c: Option<Constant>, is_: constant_of(o) = c, ok: (with_op(c, choose_op(ahead, may_through(few, not_table, names), contacts(names), o, at_, now, n), all, n, ds, now, then)).ok = true): way(is_store(o), may_through(few, not_table, names, (buf_of(at_(0))).area), true) = true {
+    theorem no_table_there(ahead: Bool, few: Nat, names: Names(), o: Op, at_: Nat → Desc, now: Versions(), n: Nat, all: List<BitVec(8)>, ds: Table<Desc>, then: Nat → Table<Desc> → Versions() → Picked, c: Option<Constant>, is_: constant_of(o) = c, ok: (with_op(c, choose_op(ahead, may_through(few, not_table, names), contacts(names), o, at_, now, n), all, n, ds, now, then)).ok = true): way(is_store(o), may_through(few, not_table, names, store_area(o, at_(0))), true) = true {
         match c generalizing (is_, ok) {
             None => store_can(ahead, may_through(few, not_table, names), contacts(names), o, at_, now, n, (both_true(_, _, ok)).fst),
-            Some(c) => map_eq(λ(b: Bool) => way(b, may_through(few, not_table, names, (buf_of(at_(0))).area), true), _, _, no_store(o, c, is_))
+            Some(c) => map_eq(λ(b: Bool) => way(b, may_through(few, not_table, names, store_area(o, at_(0))), true), _, _, no_store(o, c, is_))
         }
     }
 

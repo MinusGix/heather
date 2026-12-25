@@ -398,7 +398,7 @@ impl<'a> Elab<'a, '_> {
         };
         self.ran.truncate(ran);
         self.put_back(before);
-        let x = self.closed_block(start, x)?;
+        let x = self.closed_block(start, x, goal)?;
         self.lets.truncate(start);
         Ok(x)
     }
@@ -473,7 +473,7 @@ impl<'a> Elab<'a, '_> {
             }
         };
         self.put_back(before);
-        let x = self.closed_block(start, x)?;
+        let x = self.closed_block(start, x, goal)?;
         self.lets.truncate(start);
         self.guessed.truncate(guesses);
         Ok(x)
@@ -534,7 +534,7 @@ impl<'a> Elab<'a, '_> {
         self.statements(&[id], &mut slots, None, d)?;
         let x = self.sequence_of(rest.after, rest.tail, rest.then.as_ref(), goal, &Ending { slots, ..end.clone() }, d + 1)?;
         self.put_back(before);
-        let x = self.closed_block(start, x)?;
+        let x = self.closed_block(start, x, goal)?;
         self.lets.truncate(start);
         Ok(x)
     }
@@ -598,7 +598,7 @@ impl<'a> Elab<'a, '_> {
             let value = if matches!(ast[rest.stmt].kind, Stmt::Eval(_)) { el.effect(i, slots, true, d)?; None } else { Some(el.right_side(i, expected, slots, d)?) };
             let x = el.go_on(rest, value, goal, &within(slots), d)?;
             el.put_back(before);
-            let x = el.closed_block(start, x)?;
+            let x = el.closed_block(start, x, goal)?;
             el.lets.truncate(start);
             Ok(x)
         })
@@ -633,7 +633,7 @@ impl<'a> Elab<'a, '_> {
         }
         let x = self.sequence_of(rest.after, rest.tail, rest.then.as_ref(), goal, &Ending { slots, ..end.clone() }, d + 1)?;
         self.put_back(before);
-        let x = self.closed_block(start, x)?;
+        let x = self.closed_block(start, x, goal)?;
         self.lets.truncate(start);
         self.guessed.truncate(guesses);
         for (id, name) in lets { self.lets[id].0 = Some(name) }
@@ -708,7 +708,7 @@ impl<'a> Elab<'a, '_> {
         self.unpack(now, inner, &mut slots)?;
         let inside = self.a.shift(goal, 1)?;
         let y = self.go_on(rest, value, inside, &Ending { slots, ..end.clone() }, d + 1)?;
-        let y = self.closed_block(start, y)?;
+        let y = self.closed_block(start, y, inside)?;
         self.lets.truncate(start);
         self.ctx.pop();
         self.put_back(before);
@@ -751,7 +751,7 @@ impl<'a> Elab<'a, '_> {
         let x = self.library_loop(id, head, body, &inner, Some([ty, stay, leave]), d + 1).map_err(|e| e.at(span))?;
         let y = self.if_stayed(x, [ty, state, goal], &inner, false, &rest, &Ending { slots, ..end.clone() }, d)?;
         self.put_back(before);
-        let y = self.closed_block(start, y)?;
+        let y = self.closed_block(start, y, goal)?;
         self.lets.truncate(start);
         Ok(y)
     }

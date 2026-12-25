@@ -49,8 +49,8 @@ enum About<'t> {
 impl Elab<'_, '_> {
     /// A term of type `GuardCode(a, f, n)`. A parameter is tested if there is a way to
     /// decide each claim about it that can be read as code. With `wanted`, the parameter
-    /// with this number has to be one of those.
-    pub(super) fn guard(&mut self, [a, f, n]: [Local; 3], wanted: Option<usize>, d: usize) -> Result<Local> {
+    /// with this number has to be one of those. Messages use the `names` of the parameters.
+    pub(super) fn guard(&mut self, [a, f, n]: [Local; 3], wanted: Option<usize>, names: &[String], d: usize) -> Result<Local> {
         let claims = Reader::new(self, d)?.claims(a)?;
         let class = self.library("std::core::bool", "Decide")?;
         let ways = RefCell::new(Ways::new(class));
@@ -58,7 +58,7 @@ impl Elab<'_, '_> {
             if claims.of(wanted).next().is_none() { return Err(err("`read`: this parameter has no proof to test")) }
             for at in 0..claims.all.len() {
                 if claims.all[at].param != wanted { continue }
-                self.way([a, f], &claims, at, &ways, d)?.map_err(|why| match &claims.all[at].field {
+                self.way([a, f], &claims, at, &ways, names, d)?.map_err(|why| match &claims.all[at].field {
                     Some(field) => err(format!("the field `{field}`: {}", why.message)),
                     None => err(why.message),
                 })?;
@@ -67,38 +67,38 @@ impl Elab<'_, '_> {
         // Mostly the first way to decide each of them has code.
         let first = self.tried(|el| {
             let tests = (0..claims.all.len()).map(|at| el.test(&claims, at, &ways, d)).collect::<Result<Vec<_>>>()?;
-            Ok((el.asking([a, f], &tests, d)?, tests))
+            Ok((el.asking([a, f], &tests, names, d)?, tests))
         })?;
         let (made, tests) = match first {
             Ok(found) => found,
             Err(_) => {
                 let mut tests: Vec<Test> = vec![];
-                for at in 0..claims.all.len() { if let Ok(test) = self.way([a, f], &claims, at, &ways, d)? { tests.push(test); } }
+                for at in 0..claims.all.len() { if let Ok(test) = self.way([a, f], &claims, at, &ways, names, d)? { tests.push(test); } }
                 // Half of the proofs in an argument don't make it one.
                 let found: Vec<_> = tests.iter().map(|t| t.param).collect();
                 tests.retain(|t| claims.of(t.param).count() == found.iter().filter(|&&p| p == t.param).count());
-                (self.asking([a, f], &tests, d)?, tests)
+                (self.asking([a, f], &tests, names, d)?, tests)
             }
         };
         Reader::new(self, d)?.guarded([a, f, n], &tests, &claims, made)
     }
 
-    fn asking(&mut self, [a, f]: [Local; 2], tests: &[Test], d: usize) -> Result<Made> { self.reading(d, |reader| reader.asking(a, f, tests)) }
+    fn asking(&mut self, [a, f]: [Local; 2], tests: &[Test], names: &[String], d: usize) -> Result<Made> { self.reading(d, |reader| reader.asking(a, f, tests, names)) }
 
     /// The first way to decide a claim that has code, or else what is wrong with the
     /// very first one.
-    fn way(&mut self, on: [Local; 2], claims: &Claims, at: usize, ways: &RefCell<Ways>, d: usize) -> Result<std::result::Result<Test, Box<Error>>> {
+    fn way(&mut self, on: [Local; 2], claims: &Claims, at: usize, ways: &RefCell<Ways>, names: &[String], d: usize) -> Result<std::result::Result<Test, Box<Error>>> {
         let mut first = None;
         loop {
             let mut more = false;
             let found = self.tried(|el| {
                 let test = el.test(claims, at, ways, d)?;
-                let why = match el.tried(|el| el.asking(on, &[test], d))? { Ok(_) => return Ok(test), Err(why) => why };
+                let why = match el.tried(|el| el.asking(on, &[test], names, d))? { Ok(_) => return Ok(test), Err(why) => why };
                 // One of the decisions that it uses is to blame.
                 let made = ways.borrow().untested();
                 for one in made {
                     let part = el.test_of(claims, at, &one, d)?;
-                    let good = el.tried(|el| el.asking(on, &[part], d))?.is_ok();
+                    let good = el.tried(|el| el.asking(on, &[part], names, d))?.is_ok();
                     ways.borrow_mut().tested(one, good);
                     if !good { more = true; break }
                 }
@@ -235,24 +235,29 @@ impl Reader<'_, '_, '_> {
         Ok(Some(claim))
     }
 
-    /// `x` with `value` in place of `Digit::mk(value, small).value`.
-    fn taken_out(&mut self, x: Local) -> Result<Local> {
-        if self.t.el.a.is_closed(x) { return Ok(x) }
-        let node = self.t.el.a.get(x).map(|y, _| self.taken_out(y))?;
-        let x = self.t.put(node)?;
+    /// `x` with `value` in place of `Digit::mk(value, small).value`. What is closed can be
+    /// large, so only the whole of it is looked at.
+    pub(super) fn taken_out(&mut self, x: Local) -> Result<Local> {
+        let x = if self.t.el.a.is_closed(x) { x } else {
+            let node = self.t.el.a.get(x).map(|y, _| self.taken_out(y))?;
+            self.t.put(node)?
+        };
         let (N::Global(id, _), args) = self.t.el.a.head_args(x) else { return Ok(x) };
-        let Some(&(family, _)) = self.t.el.module.observations.get(&id) else { return Ok(x) };
+        let Some((family, field)) = self.t.el.module.projection(id) else { return Ok(x) };
         let family_params = self.t.el.module.families[&family].params.len();
         let [.., value] = args[..] else { return Ok(x) };
         if args.len() != family_params + 1 || !self.t.el.module.families[&family].eta { return Ok(x) }
+        let value = self.t.el.a.beta(value)?;
         let (N::Global(mk, _), fields) = self.t.el.a.head_args(value) else { return Ok(x) };
-        Ok(if mk == family + 1 { fields[family_params + (id - family - 2) as usize] } else { x })
+        Ok(if mk == family + 1 { fields[family_params + field] } else { x })
     }
 
     /// The code of the tests, as a function of one value after another.
-    fn asking(&mut self, a: Local, f: Local, tests: &[Test]) -> Result<Made> {
+    fn asking(&mut self, a: Local, f: Local, tests: &[Test], names: &[String]) -> Result<Made> {
         let (a, f) = (self.t.copy(a)?, self.t.copy(f)?);
-        let us = self.shape(a)?.us;
+        let native::Shape { us, uses, .. } = self.shape(a)?;
+        // One name for each value. A record has several.
+        self.t.names = names.iter().zip(&uses).flat_map(|(name, us)| (1..=us.len()).map(move |i| if us.len() == 1 { name.clone() } else { format!("{name}.{i}") })).collect();
         self.t.ctx = us.iter().map(|&u| self.t.val(u)).collect::<Result<_>>()?;
         let given = (0..us.len()).rev().map(|i| self.t.var(i)).collect::<Result<Vec<_>>>()?;
         let mut asks = self.joined(tests, &given)?;
