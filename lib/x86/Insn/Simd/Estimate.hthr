@@ -21,6 +21,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
+import x86::Std::List::{ List::zip };
 
 inductive Accuracy {
     coarse,

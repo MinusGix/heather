@@ -37,6 +37,8 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Syntax::System;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter, List::take };
 
 namespace XrstorInfo {
     // Forget the components that are no longer as the restore left them. AMD does not count MXCSR
@@ -71,7 +73,7 @@ namespace StateInstr {
         let wide = (! fast) && (r.cr4.osfxsr || (<- Sem::showsIf(Choice::fxsaveWithoutSseFree, ! r.cr4.osfxsr)));
         let registers = if wide { [XsaveComponent::x87, XsaveComponent::sse] } else { [XsaveComponent::x87] };
         let controls = if (<- Sem::showsIf(Choice::fxsaveWithoutSseFree, ! r.cr4.osfxsr)) { Nil } else { [XsaveComponent::sse] };
-        Sem::pure(append(List::flatMap(XsaveComponent::fields(view), registers), XsaveView::looseFields(view, controls)))
+        Sem::pure(List::flatMap(XsaveComponent::fields(view), registers) ++ XsaveView::looseFields(view, controls))
     }
 
     fn touchLegacy(a: Address, kind: AccessKind) → Sem(Unit) { Area::touchSmallArea(a, kind, XsaveOffsets::headerStart, [(XsaveOffsets::headerStart - 1, 1), (0, 1)]) }
@@ -174,7 +176,7 @@ namespace StateInstr {
             })]),
             compacted(present) => {
                 let format = XsaveFormat::toBits(XsaveFormat::compacted(present));
-                Sem::pure(append((<- Area::valueWrites(XsaveOffsets::headerStart, 8, Bits::zext(512, used))), (<- Area::valueWrites(XsaveOffsets::headerStart + 8, 8, Bits::zext(512, format)))))
+                Sem::pure((<- Area::valueWrites(XsaveOffsets::headerStart, 8, Bits::zext(512, used))) ++ (<- Area::valueWrites(XsaveOffsets::headerStart + 8, 8, Bits::zext(512, format))))
             }
         }
     }
@@ -229,7 +231,7 @@ namespace StateInstr {
         let unknown <- Sem::mapM(XsaveComponent::anyWrites(view), List::filter(|x| ! XsaveComponent::tracked(x), written));
         let saved <- Area::savedRegs;
         <- Sem::when(List::contains(used, XsaveComponent::uintr), Sem::maybe(Area::stopNotifications));
-        <- Area::writeArea(Choice::accessesReorder, a, append(append((<- Area::fieldWrites(saved, append(fields, loose))), List::flatten(unknown)), (<- headerWrites(a, requested, XsaveComponent::toBits(used), view.format))));
+        <- Area::writeArea(Choice::accessesReorder, a, ((<- Area::fieldWrites(saved, fields ++ loose)) ++ List::flatten(unknown)) ++ (<- headerWrites(a, requested, XsaveComponent::toBits(used), view.format)));
         Sem::when(List::contains(written, XsaveComponent::uintr), Area::stopNotifications)
     }
 
@@ -323,7 +325,7 @@ namespace StateInstr {
         <- Sem::when((<- Sem::usuallyIf(late, early, moved)), Sem::void(mxcsr));
         let ks = XsaveComponent::among(requested);
         let sources = List::flatMap(|k| List::map(|c| (c, if moved && beq(c.offset, XsaveOffsets::mxcsrStart) { mxcsr } else { XsaveComponent::source(k, a, Bits::bit(header, XsaveComponent::number(k)), c) }), XsaveComponent::fields(view, k)), ks);
-        <- Area::restoreFields(List::contains(ks, XsaveComponent::tiledata), Sem::pure(()), append(sources, List::map(|x| (x, mxcsr), XsaveView::looseFields(view, ks))));
+        <- Area::restoreFields(List::contains(ks, XsaveComponent::tiledata), Sem::pure(()), sources ++ List::map(|x| (x, mxcsr), XsaveView::looseFields(view, ks)));
         noteRestore(view, a, requested, loaded)
     }
 

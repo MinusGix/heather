@@ -9,7 +9,7 @@ theorem card_fin(n: Nat): card(finite_fin(n)) == n {
     }
 }
 
-theorem prepend_length<A, B>(xs: List<A>, f: A → B, ys: List<B>): len(prepend(xs, f, ys)) == len(xs) + len(ys) {
+theorem prepend_length<A, B>(xs: List<A>, f: A → B, ys: List<B>): prepend(xs, f, ys).len() == xs.len() + ys.len() {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => next_eq(ih)
@@ -18,7 +18,7 @@ theorem prepend_length<A, B>(xs: List<A>, f: A → B, ys: List<B>): len(prepend(
 
 theorem sum_lengths(a, b, c, d: Nat, p: a == b + c, q: c == d + 0): a == b + d { by omega }
 
-theorem card_or<A, B>(d: Fintype<A>, e: Fintype<B>): card(finite_or(d, e)) == card(d) + card(e) { sum_lengths(card(finite_or(d, e)), card(d), len(rights<A, B>(e.elems)), card(e), prepend_length(d.elems, left_tag<A, B>, rights<A, B>(e.elems)), prepend_length(e.elems, right_tag<A, B>, Nil)) }
+theorem card_or<A, B>(d: Fintype<A>, e: Fintype<B>): card(finite_or(d, e)) == card(d) + card(e) { sum_lengths(card(finite_or(d, e)), card(d), rights<A, B>(e.elems).len(), card(e), prepend_length(d.elems, left_tag<A, B>, rights<A, B>(e.elems)), prepend_length(e.elems, right_tag<A, B>, Nil)) }
 
 fn product_size(n, m: Nat) → Nat {
     match n {
@@ -27,10 +27,10 @@ fn product_size(n, m: Nat) → Nat {
     }
 }
 
-theorem product_length<A, B>(xs: List<A>, ys: List<B>): len(product(xs, ys)) == product_size(len(xs), len(ys)) {
+theorem product_length<A, B>(xs: List<A>, ys: List<B>): product(xs, ys).len() == product_size(xs.len(), ys.len()) {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => prepend_length(ys, pair_with<A, B>(x), product(t, ys)).trans(cong(|n: Nat| len(ys) + n, len(product(t, ys)), product_size(len(t), len(ys)), ih)),
+        Cons(x, t) with (ih) => prepend_length(ys, pair_with<A, B>(x), product(t, ys)).trans(cong(|n: Nat| ys.len() + n, product(t, ys).len(), product_size(t.len(), ys.len()), ih)),
     }
 }
 
@@ -46,9 +46,9 @@ struct Removal<A>(x: A, ys: List<A>) {
     rest: List<A>,
     pre: List<A>,
     post: List<A>,
-    before: ys == append(pre, Cons(x, post)),
-    after: rest == append(pre, post),
-    size: len(ys) == Succ(len(rest)),
+    before: ys == pre ++ Cons(x, post),
+    after: rest == pre ++ post,
+    size: ys.len() == Succ(rest.len()),
     keep: (a: A) → Mem(a, ys) → ((a == x) → Empty) → Mem(a, rest),
 }
 
@@ -60,7 +60,7 @@ theorem keep_tail<A>(x, y: A, t: List<A>, e: x == y, a: A, m: Mem(a, Cons(y, t))
 }
 
 theorem skip_removal<A>(x, y: A, t: List<A>, w: Removal<A>(x, t)): Removal<A>(x, Cons(y, t)) {
-    Removal::mk(Cons(y, w.rest), Cons(y, w.pre), w.post, cong(Cons<A>(y), t, append(w.pre, Cons(x, w.post)), w.before), cong(Cons<A>(y), w.rest, append(w.pre, w.post), w.after), next_eq(w.size), |a: A, m: Mem(a, Cons(y, t)), ne: (a == x) → Empty| match m {
+    Removal::mk(Cons(y, w.rest), Cons(y, w.pre), w.post, cong(Cons<A>(y), t, w.pre ++ Cons(x, w.post), w.before), cong(Cons<A>(y), w.rest, w.pre ++ w.post, w.after), next_eq(w.size), |a: A, m: Mem(a, Cons(y, t)), ne: (a == x) → Empty| match m {
         Inl(p) => Inl<a == y, Mem(a, w.rest)>(p),
         Inr(k) => mem_cons(a, y, w.rest, w.keep(a, k, ne)),
     })
@@ -91,39 +91,39 @@ theorem size_step(a, b, c: Nat, e: b == Succ(c), h: a <= c): Succ(a) <= b { by o
 
 theorem size_start(a: Nat): 0 <= a { by omega }
 
-theorem nodup_sub_len<A>(xs, ys: List<A>): NoDup(xs) → Included(xs, ys) → len(xs) <= len(ys) {
+theorem nodup_sub_len<A>(xs, ys: List<A>): NoDup(xs) → Included(xs, ys) → xs.len() <= ys.len() {
     match xs generalizing (ys) {
-        Nil => |d: Unit, s: Included(Nil, ys)| size_start(len(ys)),
+        Nil => |d: Unit, s: Included(Nil, ys)| size_start(ys.len()),
         Cons(x, t) with (ih) => |d: NoDup(Cons(x, t)), s: Included(Cons(x, t), ys)| {
             let w = remove_member(x, ys, s(x, mem_head(x, t)));
-            size_step(len(t), len(ys), len(w.rest), w.size, ih(w.rest, d.snd, tail_included(x, t, ys, d.fst, s, w)))
+            size_step(t.len(), ys.len(), w.rest.len(), w.size, ih(w.rest, d.snd, tail_included(x, t, ys, d.fst, s, w)))
         },
     }
 }
 
 theorem equal_size(a, b: Nat, p: a <= b, q: b <= a): a == b { by omega }
 
-theorem nodup_len_le<A>(a: Fintype<A>, xs: List<A>, d: NoDup(xs)): len(xs) <= card(a) { nodup_sub_len(xs, a.elems, d, |x: A, m: Mem(x, xs)| a.complete(x)) }
+theorem nodup_len_le<A>(a: Fintype<A>, xs: List<A>, d: NoDup(xs)): xs.len() <= card(a) { nodup_sub_len(xs, a.elems, d, |x: A, m: Mem(x, xs)| a.complete(x)) }
 
-theorem card_unique<A>(a: Fintype<A>, xs: List<A>, d: NoDup(xs), all_x: (x: A) → Mem(x, xs)): len(xs) == card(a) { equal_size(len(xs), card(a), nodup_len_le(a, xs, d), nodup_sub_len(a.elems, xs, a.nodup, |x: A, m: Mem(x, a.elems)| all_x(x))) }
+theorem card_unique<A>(a: Fintype<A>, xs: List<A>, d: NoDup(xs), all_x: (x: A) → Mem(x, xs)): xs.len() == card(a) { equal_size(xs.len(), card(a), nodup_len_le(a, xs, d), nodup_sub_len(a.elems, xs, a.nodup, |x: A, m: Mem(x, a.elems)| all_x(x))) }
 
 theorem size_drop(a, b, c: Nat, h: Succ(a) == b, e: b == Succ(c)): a == c { by omega }
 
 theorem impossible_size(n: Nat, h: 0 == Succ(n)): Empty { by omega }
 
-theorem empty_size<A>(ys: List<A>): 0 == len(ys) → ys == Nil<A> {
+theorem empty_size<A>(ys: List<A>): 0 == ys.len() → ys == Nil<A> {
     match ys {
         Nil => |e: 0 == 0| Refl(),
-        Cons(y, t) => |e: 0 == Succ(len(t))| false_elim(impossible_size(len(t), e))
+        Cons(y, t) => |e: 0 == Succ(t.len())| false_elim(impossible_size(t.len(), e))
     }
 }
 
-theorem perm_of_size<A>(xs, ys: List<A>): NoDup(xs) → Included(xs, ys) → len(xs) == len(ys) → Rearrange(xs, ys) {
+theorem perm_of_size<A>(xs, ys: List<A>): NoDup(xs) → Included(xs, ys) → xs.len() == ys.len() → Rearrange(xs, ys) {
     match xs generalizing (ys) {
         Nil => |d: Unit, s: Included(Nil, ys)| empty_size(ys),
-        Cons(x, t) with (ih) => |d: NoDup(Cons(x, t)), s: Included(Cons(x, t), ys), e: Succ(len(t)) == len(ys)| {
+        Cons(x, t) with (ih) => |d: NoDup(Cons(x, t)), s: Included(Cons(x, t), ys), e: Succ(t.len()) == ys.len()| {
             let w = remove_member(x, ys, s(x, mem_head(x, t)));
-            ⟨w, ih(w.rest, d.snd, tail_included(x, t, ys, d.fst, s, w), size_drop(len(t), len(ys), len(w.rest), e, w.size))⟩
+            ⟨w, ih(w.rest, d.snd, tail_included(x, t, ys, d.fst, s, w), size_drop(t.len(), ys.len(), w.rest.len(), e, w.size))⟩
         },
     }
 }
@@ -134,16 +134,16 @@ fn Injective<A, B>(f: A → B) → Sort { (x: A) → (y: A) → f(x) == f(y) →
 
 fn Surjective<A, B>(f: A → B) → Sort { (y: B) → ∃ x: A, f(x) == y }
 
-theorem image_bound<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, d: NoDup(map(a.elems, f))): card(a) <= card(b) {
+theorem image_bound<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, d: NoDup(a.elems.map(f))): card(a) <= card(b) {
     rw(-len_map(a.elems, f));
-    nodup_len_le(b, map(a.elems, f), d)
+    nodup_len_le(b, a.elems.map(f), d)
 }
 
 theorem card_le_of_injective<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, inj: Injective(f)): card(a) <= card(b) { image_bound(a, b, f, nodup_map(a.elems, f, inj, a.nodup)) }
 
 theorem card_le_of_surjective<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, sur: Surjective(f)): card(b) <= card(a) {
     rw(-len_map(a.elems, f));
-    nodup_sub_len(b.elems, map(a.elems, f), b.nodup, |y: B, m: Mem(y, b.elems)| mem_move(f(sur(y).witness), y, map(a.elems, f), sur(y).proof, mem_map(sur(y).witness, a.elems, f, a.complete(sur(y).witness))))
+    nodup_sub_len(b.elems, a.elems.map(f), b.nodup, |y: B, m: Mem(y, b.elems)| mem_move(f(sur(y).witness), y, a.elems.map(f), sur(y).proof, mem_map(sur(y).witness, a.elems, f, a.complete(sur(y).witness))))
 }
 
 theorem card_eq_of_bijective<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, inj: Injective(f), sur: Surjective(f)): card(a) == card(b) { equal_size(card(a), card(b), card_le_of_injective(a, b, f, inj), card_le_of_surjective(a, b, f, sur)) }
@@ -151,7 +151,7 @@ theorem card_eq_of_bijective<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, inj
 theorem size_conflict(a, b: Nat, h: b < a, g: a <= b): Empty { by omega }
 
 theorem pigeonhole<A, B>(a: Fintype<A>, b: Fintype<B>, d: DataDecEq<B>, f: A → B, small: card(b) < card(a)): Exists<Pair<A, A>>(Collision<A, B>(f)) {
-    match nodup_dec(d, map(a.elems, f)) {
+    match nodup_dec(d, a.elems.map(f)) {
         Inl(p) => false_elim(size_conflict(card(a), card(b), small, image_bound(a, b, f, p))),
         Inr(u) => dup_map(a.elems, f, a.nodup, u),
     }
@@ -190,4 +190,4 @@ theorem chain_pairs<A>(xs: List<A>, r: A → A → Sort, tr: Transitive(r)): Cha
     }
 }
 
-theorem chain_len_le<A>(a: Fintype<A>, r: A → A → Sort, irr: (x: A) → r(x, x) → Empty, tr: Transitive(r), xs: List<A>, s: Chain(xs, r)): len(xs) <= card(a) { nodup_len_le(a, xs, pairwise_nodup(xs, r, irr, chain_pairs(xs, r, tr, s))) }
+theorem chain_len_le<A>(a: Fintype<A>, r: A → A → Sort, irr: (x: A) → r(x, x) → Empty, tr: Transitive(r), xs: List<A>, s: Chain(xs, r)): xs.len() <= card(a) { nodup_len_le(a, xs, pairwise_nodup(xs, r, irr, chain_pairs(xs, r, tr, s))) }

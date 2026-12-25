@@ -20,6 +20,8 @@ import x86::Thread::BitIndex;
 import x86::Thread::Bytes;
 import x86::Thread::Machine::Lists::{ self_nat };
 import x86::Thread::Splice;
+import x86::Init::Basic::{ List::foldr, List::map };
+import x86::Std::List::{ List::filter, List::foldl };
 
 namespace Lanes {
     theorem next_index(w, b, m, m': Nat, e: m' == w + m): m' + b == w + (m + b) { by omega }

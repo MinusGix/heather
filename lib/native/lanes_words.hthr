@@ -207,7 +207,7 @@ namespace Native {
             }
         }
 
-        theorem one_of_them(xs: List<Bool>): foldr(xs, Bool::or, false) == list_any_bit(xs, |b| b) {
+        theorem one_of_them(xs: List<Bool>): xs.foldr(Bool::or, false) == list_any_bit(xs, |b| b) {
             match xs {
                 Nil => Refl(),
                 Cons(b, _) with (ih) => match b {
@@ -217,7 +217,7 @@ namespace Native {
             }
         }
 
-        theorem all_of_them(xs: List<Bool>): foldr(xs, Bool::and, true) == Bool::not(list_any_bit(map(xs, Bool::not), |b| b)) {
+        theorem all_of_them(xs: List<Bool>): xs.foldr(Bool::and, true) == Bool::not(list_any_bit(xs.map(Bool::not), |b| b)) {
             match xs {
                 Nil => Refl(),
                 Cons(b, _) with (ih) => match b {
@@ -227,7 +227,7 @@ namespace Native {
             }
         }
 
-        theorem all_asked(w: Width, xs: List<Bool>): xs == map(map(xs, one_or_zero(w)), is_one(w)) {
+        theorem all_asked(w: Width, xs: List<Bool>): xs == xs.map(one_or_zero(w)).map(is_one(w)) {
             match xs {
                 Nil => Refl(),
                 Cons(b, _) with (ih) => cong_args(|a: Bool, ys: List<Bool>| Cons(a, ys), asked_word(w, b), ih)

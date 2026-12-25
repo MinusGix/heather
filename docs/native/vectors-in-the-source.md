@@ -681,9 +681,29 @@ That is two registers. It was measured on `Lanes::each_by` with `+`, as compiled
 
 - *With words,* 8 lanes lose at most 3 cycles where the list is shorter than a block, and nothing from there on.
 - *With bytes,* 32 lanes lose 5 cycles for mixed lengths up to 16, and up to 13 for a length that is always the same and just below the block. From 64 on they win. 16 lanes would be the better choice for short texts and half as fast for long ones.
-- *What costs on short lists* is probably a jump that is guessed wrong, where the lengths differ, and surely the plain loop at the end, which takes up to a block's items one by one. So a smaller block after the large one helps more than another number here. Measured with bytes, 32 and then one block of 16 is as good as 16 up to 64 bytes, as good as 32 above, and nowhere worse than today. [It isn't in the library yet](../../issues/lanes-a-smaller-block-after-the-large-one.md).
+- *What costs on short lists* is probably a jump that is guessed wrong, where the lengths differ, and surely the plain loop at the end, which takes up to a block's items one by one. So a smaller block after the large one helps more than another number here. A plain loop has one now ([below](#one-smaller-block)).
 
 *Not measured:* `u16` and `u64`, loops that write, and how these numbers of lanes compare outside of the first cache. [The race](../../bench/results/checksum.md) has 16 lanes of `u32` there: twice as fast as the plain loop with 16 MB.
+
+#### One smaller block
+
+*Built (25 December 2026)* for the loops that `native::vectors` finds: after the blocks of 32 bytes comes one of 16, if there are so many more, and then the rest one by one. And a list without a large block doesn't put its total into lanes any more. Cycles for a call, before and after:
+
+| Items | `u8` | `u16` | `u32`, without a smaller block |
+| --- | --: | --: | --: |
+| 0 | 4 → 3 | 4 → 3 | 4 → 3 |
+| 8 | 11 → 11 | 11 → 5 | 4 → 4 |
+| 15 | 18 → 18 | 19 → 8 | 12 → 10 |
+| 16 | 21 → 5 | 5 → 5 | 5 → 5 |
+| 31 | 24 → 18 | 18 → 12 | 13 → 13 |
+| 48 | 20 → 8 | 6 → 7 | 10 → 11 |
+| 1,000 | 44 → 44 | 69 → 57 | 104 → 96 |
+| mixed, up to 16 | 23 → 21 | 20 → 17 | 21 → 19 |
+| mixed, up to 32 | 29 → 26 | 23 → 24 | 27 → 24 |
+| mixed, up to 256 | 44 → 40 | 35 → 36 | 37 → 36 |
+
+`Lanes::Count` has the second number, `then`: 16 for `u8`, 8 for `u16`, and 0 for the others. With four words of `u32` it was slower for mixed lengths, by 2 to 7 cycles, since that is one more jump to guess. The theorem is `Loop::count_widened_twice`: the one about blocks holds from any place on, so it is used again for the smaller one, and nothing had to be proved about any operation.
+Whoever writes `Lanes::each_by(32, …)` gets just that, without a smaller block.
 
 *What the optimizer does with such a loop.* `Lanes::each_by` compiles to the same code now as a loop over lanes written by hand. The library's loop asks in each round whether a block fits, `16 <= len(xs) && i <= len(xs) - 16`. That is one comparison before the loop, and a list below it goes straight to the plain rest.
 `heather build --report` says `the loop takes 16 words in a round`.

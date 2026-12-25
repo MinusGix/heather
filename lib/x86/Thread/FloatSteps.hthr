@@ -22,6 +22,8 @@ import x86::Syntax::VecShape;
 import x86::Thread::Made;
 import x86::Thread::Spans;
 import x86::Thread::View;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::zip };
 
 // Where the operand comes from that the step reads itself.
 inductive FloatRead {

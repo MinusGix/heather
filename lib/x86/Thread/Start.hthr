@@ -32,6 +32,7 @@ import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::View::{ View };
 import x86::Thread::WholeRun;
+import x86::Init::Basic::{ List::map };
 
 // What is started: what the file says, the features of the processor that the program uses, and how many bytes
 // of stack it needs.

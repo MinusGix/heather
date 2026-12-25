@@ -27,7 +27,7 @@ theorem inside_yes({ b, n, all: u64 }, fits: b.toNat() + n.toNat() <= all.toNat(
 }
 
 // The beginning of a part.
-theorem List::part_part<A>(xs: List<A>, b, n, m: Nat, less: n <= m): List::part(xs, b, n) = take(List::part(xs, b, m), n) { take_take(drop(xs, b), m, n, less) }
+theorem List::part_part<A>(xs: List<A>, b, n, m: Nat, less: n <= m): List::part(xs, b, n) = List::part(xs, b, m).take(n) { take_take(xs.drop(b), m, n, less) }
 
 theorem in_all({ b, n, m, k, all: Nat }, room: b + m <= all, less: n <= k, size: k = m): b + n <= all { by omega }
 

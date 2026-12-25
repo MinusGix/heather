@@ -5,7 +5,7 @@ import std::finite::compare;
 import std::cost::merge_sort;
 
 // `merge` with a second look at each pair.
-fn merge_twice<A, K: Compare>(key: A → K, xs, ys: List<A>) → List<A> decreases len(xs) + len(ys) {
+fn merge_twice<A, K: Compare>(key: A → K, xs, ys: List<A>) → List<A> decreases xs.len() + ys.len() {
     match (xs, ys) {
         (Nil, _) => ys,
         (_, Nil) => xs,

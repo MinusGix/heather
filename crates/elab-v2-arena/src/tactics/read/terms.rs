@@ -24,7 +24,7 @@ const PLACES: Listed = &[
     ("native::native", &["NativeCode", "NativeCode::mk", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),
     ("native::sums", &["Sum", "Sum::word", "Sum::number", "Sum::plus", "Sum::times", "Sum::timed", "Sum::can_test", "Sum::direct", "Sum::total"]),
     ("std::num::nat", &["add", "sub"]),
-    ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened", "Form::match_from", "Form::match_first", "Form::rest_of_match", "proved"]),
+    ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened", "Form::match_from", "Form::match_first", "proved"]),
     ("std::core::pair", &["Pair", "Pair::mk", "Pair::fst", "Pair::snd"]),
     ("std::data::lanes::core", &["Lanes", "Lanes::all", "Lanes::each", "Lanes::both", "Lanes::together"]),
     ("std::data::lanes::apart", &["Lanes::apart::same_one", "Lanes::apart::first_of_two", "Lanes::apart::second_of_two", "Lanes::apart::known_of_one", "Lanes::apart::known_of_two",
@@ -42,7 +42,7 @@ const GUARD: Listed = &[
 ];
 
 /// What the reader uses of the standard library.
-const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "BitVec::ofNat", "BitVec::eq_bit", "false_elim", "impossible_tf", "impossible_ft", "Or", "Option", "Some", "len", "drop"];
+const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "BitVec::ofNat", "BitVec::eq_bit", "false_elim", "impossible_tf", "impossible_ft", "Or", "Option", "Some", "List::len", "List::drop"];
 
 /// The full name of one of them. The compiler's own library has its names in
 /// `Native`, where they aren't in the way of a file that imports it.

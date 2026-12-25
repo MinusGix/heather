@@ -55,6 +55,8 @@ import x86::Machine::Request;
 import x86::Syntax::Instr;
 import x86::Thread::Insn::Branches;
 import x86::Thread::Memory;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop };
 
 // The program has these bytes from `la` on, in the lower half of the addresses.
 fn Rights::Holds(own: Rights, la: Linear, bytes: List<Byte>) → Sort {
@@ -191,11 +193,11 @@ namespace Follows {
                     let w = v with { rip = v.rip + bv(1, 64) };
                     let f = |o: Option<Pair<Byte, Bytes>>| match o {
                         None => Sem::pure(None),
-                        Some(x) => Fetch::fetch(|_, _| true, append(seen, [x.fst]), x.snd, k(x.fst))
+                        Some(x) => Fetch::fetch(|_, _| true, seen ++ [x.fst], x.snd, k(x.fst))
                     };
                     let one = Act::bind(setRip(v.rip + bv(1, 64)), |_| Act::pure(answer(place, v.rip, b, held(place, v.rip, hs))));
                     let long = Act::bind(one, |_| fetched(i, List::length(rest)));
-                    have more: From(cx, false, false, w, Fetch::fetch(|_, _| true, append(seen, [b]), Stored::at(place, hs'), k(b)), |_| fetched(i, List::length(rest))) = fetch_all(cx, i, rest, k(b), parse, w, code.snd, append(seen, [b]), hs', (code.fst, held_coded(cx.own, place, v.rip, hs, coded)));
+                    have more: From(cx, false, false, w, Fetch::fetch(|_, _| true, seen ++ [b], Stored::at(place, hs'), k(b)), |_| fetched(i, List::length(rest))) = fetch_all(cx, i, rest, k(b), parse, w, code.snd, seen ++ [b], hs', (code.fst, held_coded(cx.own, place, v.rip, hs, coded)));
                     have there: long(v).view == fetched(i, Succ(List::length(rest)))(v).view = map_eq(|la: Linear| v with { rip = la }, _, _, Linear::plus_plus(v.rip, 1, List::length(rest)));
                     covered_from(cx := cx, a := false, b := false, v, Fetch::fetch(|_, _| true, seen, Stored::at(place, hs), Parser::next(k)), |_| long, |_| fetched(i, Succ(List::length(rest))), |_| covers(long(v), fetched(i, Succ(List::length(rest)))(v), Refl(), there, |met| met), step(cx := cx, a := false, b := false, c := false, Fetch::nextByte(Stored::at(place, hs)), f, one, |_, _| fetched(i, List::length(rest)), v, next_byte(cx, v, b, code.fst, hs, coded), more))
                 },

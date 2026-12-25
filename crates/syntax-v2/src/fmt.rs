@@ -24,10 +24,12 @@ struct Annotations<'a> {
     worlds: HashSet<ExprId>,
     qualifiers: HashMap<u32, &'a Path>,
     aliases: HashMap<u32, Name>,
+    opaque: HashMap<SymId, ExprId>,
     signatures: HashSet<u32>,
     outputs: HashSet<u32>,
     methods: HashMap<u32, &'a Surface>,
     specs: HashSet<u32>,
+    brackets: HashSet<u32>,
 }
 
 impl<'a> From<&'a [Surface]> for Annotations<'a> {
@@ -46,6 +48,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Action(id, value) => { a.actions.insert(id, value); }
                 RunFirst(id, alone) => { a.first.insert(id, alone); }
                 Alias(n, op) => { a.aliases.insert(n.span.start, op); }
+                Opaque(n, ty) => { a.opaque.insert(n.kind, ty); }
                 Signature(n) => { a.signatures.insert(n.span.start); }
                 Output(n) => { a.outputs.insert(n.span.start); }
                 Method(n, _, _) => { a.methods.insert(n.span.start, entry); }
@@ -60,6 +63,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Require(id, _) | Invert(id, _) => { a.statements.insert(id, entry); }
                 Character(_) => {} // Literal symbols include their quotes.
                 Arguments(..) => {} // Only made after the text is read.
+                Brackets(n) => { a.brackets.insert(n.span.start); }
                 DotHole(id) | BorrowMut(id) | PrefixCapture(id) | WithinFor(id, _, _) |
                 Goal(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
                 CodeMatch(id) | Injection(id, _) | RestUpdate(id) | HaveParts(id) | WithinUntyped(id, _) |
@@ -202,20 +206,23 @@ impl<'a> Printer<'a> {
             self.text("]");
         }
         self.parameters(&h.params);
+        if h.params.iter().all(|p| p.kind.generic) && self.notes.brackets.contains(&h.name.span.start) { self.text("()"); }
     }
 
     fn parameters(&mut self, params: &[Node<Param>]) {
         let n = params.partition_point(|p| p.kind.generic);
         if n > 0 {
-            self.text("<");
-            self.list(&params[..n], ", ", |p, a| {
+            // What stands for an `impl` is written where it is used.
+            let named: Vec<_> = params[..n].iter().filter(|p| !self.notes.opaque.contains_key(&p.kind.name.kind)).collect();
+            if !named.is_empty() { self.text("<"); }
+            self.list(&named, ", ", |p, a| {
                 if p.notes.outputs.contains(&a.kind.name.span.start) { p.text("out "); }
                 p.name(a.kind.name);
                 if !matches!(p.ast[a.kind.ty].kind, Expr::InferredSort) {
                     p.annotation(Some(a.kind.ty));
                 }
             });
-            self.text(">");
+            if !named.is_empty() { self.text(">"); }
         }
         let rest = &params[n..];
         let count = rest.iter().take_while(|p| p.kind.mode == Mode::Inst).count();
@@ -638,6 +645,7 @@ impl<'a> Printer<'a> {
                 Path(_) if let Some(&value) = self.notes.actions.get(&id) => todo.extend([S("<- "), E(value)]),
                 Path(path) if let [end] = path.as_slice() && self.ast[end.kind] == ":end" => self.text("_"),
                 _ if let Some(Surface::Goal(_, name)) = self.notes.extra.get(&id) => { self.text("?"); self.name(*name); }
+                Path(path) if let [name] = path.as_slice() && let Some(&ty) = self.notes.opaque.get(&name.kind) => { self.text("impl "); todo.push(E(ty)); }
                 Path(path) => self.path(path),
                 Nat(s) | Str(s) => self.text(self.ast[*s]),
                 Format(values, end) => {

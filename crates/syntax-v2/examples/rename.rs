@@ -10,7 +10,11 @@
 //! - `H=fH_` replaces the prefix, giving `fH_name`,
 //! - `Old_name=New::name` renames one declaration,
 //! - `map==List::map` renames the declaration `map` that stands in no namespace, and not `map_id`.
-//!   The word can be anything in a comment, so comments stay as they are.
+//!   The word can be anything in a comment, so comments stay as they are. If it was renamed before,
+//!   calls that a merge brought from another branch follow.
+//!
+//! With `--choose`, a file that had one `List::map` and now sees two gets the line
+//! `import x86::Init::Basic::{ List::map };` for the one that it meant.
 //!
 //! `@path` after a rule limits it to the declarations of modules whose name
 //! contains `path`. `--also` adds a file outside the root whose uses should
@@ -45,11 +49,12 @@ struct Import {
 struct Region {
     span: Span,
     scope: Vec<String>,
-    binders: HashSet<String>,
 }
 
 struct Use {
     segments: Vec<(Span, String)>,
+    /// A pattern means a constructor, and never a function.
+    pattern: bool,
     region: usize,
 }
 
@@ -63,6 +68,8 @@ struct Source {
     regions: Vec<Region>,
     uses: Vec<Use>,
     idents: Vec<Span>,
+    /// Where a name is a local one, from and to.
+    locals: HashMap<String, Vec<(u32, u32)>>,
 }
 
 struct Rule {
@@ -91,9 +98,12 @@ impl Source {
     fn read(path: &Path, module: &str) -> Self {
         let text = std::fs::read_to_string(path).unwrap();
         let ast = parse_file(&text);
-        if let Some(e) = ast.errors.first() { panic!("{}: {}", path.display(), e.describe(&text)) }
-        let mut out = Source { path: path.into(), module: module.into(), text: String::new(), imports: vec![],
-            selections: vec![], declared: vec![], regions: vec![], uses: vec![], idents: vec![] };
+        if let Some(e) = ast.errors.first() {
+            // Some examples are for the previous toolchain, and some tests are wrong on purpose.
+            if module.starts_with(".::") { eprintln!("{}: left out, since it can't be read", path.display()); return Source::nothing(path, module) }
+            panic!("{}: {}", path.display(), e.describe(&text))
+        }
+        let mut out = Source::nothing(path, module);
         for &root in &ast.roots { out.declare(&ast, root, &[]) }
         out.regions.sort_by_key(|r| r.span.start);
         out.binders(&ast);
@@ -102,6 +112,11 @@ impl Source {
         drop(ast);
         out.text = text;
         out
+    }
+
+    fn nothing(path: &Path, module: &str) -> Self {
+        Source { path: path.into(), module: module.into(), text: std::fs::read_to_string(path).unwrap(), imports: vec![],
+            selections: vec![], declared: vec![], regions: vec![], uses: vec![], idents: vec![], locals: HashMap::new() }
     }
 
     fn declare(&mut self, ast: &Ast<'_>, id: DeclId, scope: &[String]) {
@@ -135,6 +150,8 @@ impl Source {
             // A section's parameters are bound in all of its declarations.
             Item::Namespace(n, items) => {
                 if ast[n.kind] != "section" { inner.push(ast[n.kind].to_owned()) }
+                // The parameters in its header.
+                self.regions.push(Region { span: decl.span, scope: inner.clone() });
                 for &i in items { self.declare(ast, i, &inner) }
                 return
             }
@@ -174,7 +191,7 @@ impl Source {
                 add(name, Some(h.name.span), None);
             }
         }
-        self.regions.push(Region { span: decl.span, scope: inner, binders: HashSet::new() });
+        self.regions.push(Region { span: decl.span, scope: inner });
     }
 
     /// A module with `export` lines passes on only those. Any other module
@@ -189,51 +206,74 @@ impl Source {
         within(self.regions[i].span, span).then_some(i)
     }
 
+    /// Where each local name is in scope. The type of `len: len(xs) = n` is not.
     fn binders(&mut self, ast: &Ast<'_>) {
-        let mut names: Vec<Name> = vec![];
+        let mut names: Vec<(Name, u32, u32)> = vec![];
+        let params = |names: &mut Vec<(Name, u32, u32)>, ps: &[heather_syntax_v2::Node<heather_syntax_v2::Param>], end: u32|
+            names.extend(ps.iter().map(|p| (p.kind.name, ast[p.kind.ty].span.end.max(p.kind.name.span.end), end)));
         for d in &ast.decls {
+            let end = d.span.end;
             if let Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..) | Item::Struct(h, ..)
-                | Item::Inductive(h, ..) | Item::Coinductive(h, ..) = &d.kind.item {
-                names.extend(h.params.iter().map(|p| p.kind.name));
-            }
+                | Item::Inductive(h, ..) | Item::Coinductive(h, ..) = &d.kind.item { params(&mut names, &h.params, end) }
             // A later parameter or field type can mention an earlier one.
             if let Item::Struct(_, _, fields) | Item::Coinductive(_, _, fields) = &d.kind.item {
-                names.extend(fields.iter().map(|f| f.kind.name));
+                names.extend(fields.iter().map(|f| (f.kind.name, ast[f.kind.value].span.end, end)));
             }
             if let Item::Inductive(_, _, ctors) = &d.kind.item {
-                names.extend(ctors.iter().flat_map(|c| c.kind.params.iter().map(|p| p.kind.name)));
+                for c in ctors { params(&mut names, &c.kind.params, c.span.end) }
             }
         }
+        let arms = |names: &mut Vec<(Name, u32, u32)>, pat: heather_syntax_v2::PatId, end: u32| {
+            let (from, mut todo) = (ast[pat].span.start, vec![pat]);
+            while let Some(p) = todo.pop() {
+                match &ast[p].kind {
+                    Pattern::Path(path, None) if let [n] = path.as_slice() => names.push((*n, from, end)),
+                    Pattern::Path(_, Some(ps)) | Pattern::Tuple(ps) => todo.extend(ps),
+                    Pattern::Field(_, p) => todo.push(*p),
+                    _ => {}
+                }
+            }
+        };
         for e in &ast.exprs {
             match &e.kind {
-                Expr::Lambda(params, _) => names.extend(params.iter().map(|p| p.kind.name)),
-                Expr::If { capture: Some(n), .. } => names.push(*n),
+                Expr::Lambda(ps, body) => params(&mut names, ps, ast[*body].span.end),
+                Expr::If { capture: Some(n), .. } => names.push((*n, n.span.end, e.span.end)),
+                Expr::Match(_, _, _, all) => for arm in all {
+                    let end = ast[arm.kind.body].span.end;
+                    arms(&mut names, arm.kind.pat, end);
+                    for &h in arm.kind.ih.iter().flatten() { arms(&mut names, h, end) }
+                },
+                Expr::Block(stmts, tail) => {
+                    let end = tail.map_or(e.span.end, |t| ast[t].span.end).max(e.span.end);
+                    for &s in stmts {
+                        match &ast[s].kind {
+                            Stmt::Bind { name, value, .. } => names.push((*name, ast[*value].span.end, end)),
+                            Stmt::For { capture, body, .. } => names.push((*capture, capture.span.end, ast[*body].span.end)),
+                            _ => {}
+                        }
+                    }
+                }
                 _ => {}
             }
         }
-        for s in &ast.stmts {
-            if let Stmt::Bind { name, .. } | Stmt::For { capture: name, .. } = &s.kind { names.push(*name) }
-        }
-        for p in &ast.patterns {
-            match &p.kind {
-                Pattern::Path(path, None) if let [n] = path.as_slice() => names.push(*n),
-                Pattern::Field(n, _) => names.push(*n),
-                _ => {}
-            }
-        }
+        for &(id, name) in &ast.equations { names.push((name, name.span.end, ast[id].span.end)) }
         for s in &ast.syntax {
             match s {
-                Surface::WithinFor(_, n, _)
-                    | Surface::WithinUntyped(_, n) => names.push(*n),
-                Surface::Invert(_, ns) => names.extend(ns),
-                Surface::Section(_, params) | Surface::NamedTuple(_, params) | Surface::Method(_, params, _) =>
-                    names.extend(params.iter().map(|p| p.kind.name)),
+                Surface::WithinFor(id, n, _) | Surface::WithinUntyped(id, n) => names.push((*n, n.span.end, ast[*id].span.end)),
+                Surface::Section(id, ps) => params(&mut names, ps, ast[*id].span.end),
+                Surface::NamedTuple(id, ps) => params(&mut names, ps, ast[*id].span.end),
+                Surface::Method(_, ps, body) => params(&mut names, ps, ast[*body].span.end),
+                Surface::Invert(_, ns) => for n in ns {
+                    if let Some(i) = self.region(n.span) { names.push((*n, n.span.end, self.regions[i].span.end)) }
+                },
                 _ => {}
             }
         }
-        for n in names {
-            if let Some(i) = self.region(n.span) { self.regions[i].binders.insert(ast[n.kind].to_owned()); }
-        }
+        for (n, from, to) in names { self.locals.entry(ast[n.kind].to_owned()).or_default().push((from, to)); }
+    }
+
+    fn is_local(&self, name: &str, at: Span) -> bool {
+        self.locals.get(name).is_some_and(|all| all.iter().any(|&(from, to)| from <= at.start && at.end <= to))
     }
 
     fn collect(&mut self, ast: &Ast<'_>, text: &str) {
@@ -247,6 +287,7 @@ impl Source {
         for p in &ast.patterns {
             if let Pattern::Path(path, args) = &p.kind && (args.is_some() || path.len() > 1) { paths.push(path) }
         }
+        let patterns: HashSet<u32> = ast.patterns.iter().filter_map(|p| if let Pattern::Path(path, _) = &p.kind { Some(path[0].span.start) } else { None }).collect();
         for s in &ast.syntax {
             if let Surface::Unfolding(_, p) = s { paths.push(p) }
         }
@@ -255,7 +296,7 @@ impl Source {
             // Skip the heads that notation stands for.
             if p.iter().any(|n| &text[n.span] != ast[n.kind]) || !seen.insert(p[0].span.start) { continue }
             let Some(region) = self.region(p[0].span) else { continue };
-            self.uses.push(Use { segments: p.iter().map(|n| (n.span, ast[n.kind].to_owned())).collect(), region });
+            self.uses.push(Use { pattern: patterns.contains(&p[0].span.start), segments: p.iter().map(|n| (n.span, ast[n.kind].to_owned())).collect(), region });
         }
     }
 }
@@ -397,13 +438,14 @@ fn module_files(root: &Path) -> Vec<PathBuf> {
 
 fn main() {
     let mut root = PathBuf::from("lib");
-    let (mut also, mut rules, mut list) = (vec![], vec![], false);
+    let (mut also, mut rules, mut list, mut choose) = (vec![], vec![], false, false);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--root" => root = args.next().expect("--root DIR").into(),
             "--also" => also.push(PathBuf::from(args.next().expect("--also FILE"))),
             "--list" => list = true,
+            "--choose" => choose = true,
             _ => {
                 let (rule, within) = a.split_once('@').unwrap_or((&a, ""));
                 let alone = rule.contains("==");
@@ -424,7 +466,12 @@ fn main() {
         let module = name.iter().map(|s| s.to_str().unwrap()).collect::<Vec<_>>().join("::");
         files.push(Source::read(&p, &module));
     }
-    for p in &also { files.push(Source::read(p, &format!("({})", p.display()))) }
+    // `import self::parse` in one of these means the file beside it.
+    for p in &also {
+        let path = p.with_extension("");
+        let steps = path.iter().map(|s| s.to_str().unwrap()).filter(|s| *s != ".");
+        files.push(Source::read(p, &std::iter::once(".").chain(steps).collect::<Vec<_>>().join("::")));
+    }
     for f in &mut files {
         let module = f.module.clone();
         let fix = |m: &str| -> String {
@@ -478,6 +525,8 @@ fn main() {
         return
     }
 
+    let declared = |module: &str, name: &str| p.files.iter().any(|f| f.module.contains(module) && f.declared.iter().any(|d| d.name == name));
+    let moved: Vec<_> = rules.iter().filter(|r| r.alone && declared(&r.within, &r.new) && !declared(&r.within, &r.old)).collect();
     let before = p.view(false);
     let after = p.view(true);
     // Comments can only follow names that mean one thing.
@@ -490,6 +539,8 @@ fn main() {
     let (mut changed, mut longer) = (0, 0);
     for (i, f) in p.files.iter().enumerate() {
         let mut edits: BTreeMap<u32, (u32, String)> = BTreeMap::new();
+        let mut chosen: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        let mut unsure = vec![];
         for (j, d) in f.declared.iter().enumerate() {
             let (Some(new), Some(span)) = (p.renamed.get(&(i, j)), d.header) else { continue };
             let scope = d.name.rsplit_once("::").map_or(String::new(), |(s, _)| format!("{s}::"));
@@ -505,29 +556,51 @@ fn main() {
         for u in &f.uses {
             let r = &f.regions[u.region];
             let name = u.segments.iter().map(|s| s.1.as_str()).collect::<Vec<_>>().join("::");
-            let Found::One(id) = before.resolve(i, &r.scope, &name) else {
+            if u.pattern && rules.iter().any(|r| r.alone && r.old == name) { continue }
+            let mut found = before.resolve(i, &r.scope, &name);
+            // Above `Array::rev`, `rev` in its namespace is still the one from outside. And a field
+            // `len` isn't meant by `len` alone.
+            if let Found::One(id) = found && u.segments.len() == 1 && match p.files[ids[id].0].declared[ids[id].1].header {
+                Some(h) => ids[id].0 == i && h.start > u.segments[0].0.start && !within(r.span, h),
+                None => true,
+            } {
+                for n in (0..r.scope.len()).rev() {
+                    let next = before.resolve(i, &r.scope[..n], &name);
+                    if let Found::One(id) = next && p.renamed.contains_key(&ids[id]) { found = next; break }
+                }
+            }
+            let Found::One(id) = found else {
+                let (at, end) = (u.segments[0].0, u.segments.last().unwrap().0.end);
+                if let Some(rule) = moved.iter().find(|r| r.old == name) && !f.is_local(&name, at) && f.text[end as usize..].starts_with('(')
+                    && after.resolve(i, &r.scope, &rule.new) != Found::Absent {
+                    edits.insert(at.start, (end, rule.new.clone()));
+                    continue
+                }
                 if words.contains_key(name.as_str()) { eprintln!("{}: `{name}` does not resolve", f.path.display()) }
                 continue
             };
-            let local = u.segments.len() == 1 && r.binders.contains(&name);
+            let local = u.segments.len() == 1 && f.is_local(&name, u.segments[0].0);
             let new_scope = scope_after(&p, i, u.region);
             let same = |n: &str| after.resolve(i, &new_scope, n) == Found::One(id);
             let renamed = p.renamed.get(&ids[id]);
             let old = &before.names[id];
             if local {
-                if renamed.is_some() { eprintln!("{}: `{name}` is also a local name in this declaration", f.path.display()) }
                 continue
             }
             // The elaborator knows a recursive call by the bare name.
             let itself = ids[id].0 == i && f.declared[ids[id].1].header.is_some_and(|h| within(r.span, h));
             if itself && let Some(full) = renamed {
                 let bare = full.rsplit("::").next().unwrap().to_owned();
-                if r.binders.contains(&bare) { eprintln!("{}: `{full}` calls itself but also binds `{bare}`", f.path.display()) }
+                if f.is_local(&bare, u.segments[0].0) { eprintln!("{}: `{full}` calls itself but also binds `{bare}`", f.path.display()) }
                 edits.insert(u.segments[0].0.start, (u.segments.last().unwrap().0.end, bare));
                 continue
             }
             let new = match renamed {
                 None if same(&name) => continue,
+                None if choose && old.contains("::") && old.ends_with(&name) => {
+                    chosen.entry(old).or_default().insert(&p.files[ids[id].0].module);
+                    continue
+                }
                 Some(full) => {
                     // Keep a shorter spelling that the source already used.
                     let cut = old.len() - name.len().min(old.len());
@@ -536,12 +609,25 @@ fn main() {
                 }
                 None => Some(old.clone()).filter(|n| same(n)),
             }.unwrap_or_else(|| {
+                let new = &after.names[id];
+                if choose && let Found::Many = after.resolve(i, &new_scope, new) {
+                    unsure.push((u.segments[0].0.start, new.as_str(), p.files[ids[id].0].module.as_str()));
+                    return new.clone()
+                }
                 longer += 1;
                 let n = format!("{}::{}", p.files[ids[id].0].module, after.names[id]);
                 eprintln!("{}: `{name}` in `{}` needs `{n}`{}", f.path.display(), new_scope.join("::"), if same(&n) { "" } else { " (does not resolve)" });
                 n
             });
             edits.insert(u.segments[0].0.start, (u.segments.last().unwrap().0.end, new));
+        }
+        // Of two with one name, the file can choose the one that it uses. If it uses both, the
+        // one that was renamed has the longer path.
+        for (start, new, module) in unsure {
+            let other = chosen.get(new).is_some_and(|m| m.iter().any(|m| *m != module));
+            if !other { chosen.entry(new).or_default().insert(module); continue }
+            longer += 1;
+            edits.get_mut(&start).unwrap().1 = format!("{module}::{new}");
         }
         for &span in &f.idents {
             let word = &f.text.as_str()[span];
@@ -558,13 +644,30 @@ fn main() {
             at = end as usize;
         }
         out.push_str(&f.text[at..]);
-        let out = comments(&out, &spoken);
+        let mut out = comments(&out, &spoken);
+        let mut lines: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for (name, modules) in &chosen { for module in modules { lines.entry(module).or_default().insert(name); } }
+        if !lines.is_empty() {
+            let at = after_imports(&out);
+            out.insert_str(at, &lines.into_iter().map(|(module, names)| format!("import {module}::{{ {} }};\n", names.into_iter().collect::<Vec<_>>().join(", "))).collect::<String>());
+        }
         if out != f.text {
             changed += 1;
             std::fs::write(&f.path, out).unwrap();
         }
     }
     println!("{} names, {changed} files, {longer} uses need a module path", p.renamed.len());
+}
+
+/// Where the line after the last import begins.
+fn after_imports(text: &str) -> usize {
+    let (mut at, mut end, mut open) = (0, 0, false);
+    for line in text.split_inclusive('\n') {
+        at += line.len();
+        open |= line.starts_with("import ") || line.starts_with("export import ");
+        if open { end = at; open = !line.contains(';'); }
+    }
+    end
 }
 
 fn reaches(p: &Project, module: &str, file: usize) -> bool {

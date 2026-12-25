@@ -628,7 +628,7 @@ fn decode_and_check(xs: List<Nat>) → Nat { decode_wire(|tab: Dag, count: Nat, 
 
 // Preserve the Nat interface for untrusted input. Callers with typed
 // bytes can skip constructing their own numeric list.
-fn check_bytes(xs: List<BitVec(8)>) → Nat { decode_and_check(map(xs, |b: BitVec(8)| BitVec::toNat(b))) }
+fn check_bytes(xs: List<BitVec(8)>) → Nat { decode_and_check(xs.map(|b: BitVec(8)| BitVec::toNat(b))) }
 
 // Small executable profile: one closed Nat definition built from literals, Zero and Succ.
 fn numeral(e: Expr) → Nat {

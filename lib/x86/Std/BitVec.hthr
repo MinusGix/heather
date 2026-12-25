@@ -33,7 +33,7 @@ namespace BitVec {
     fn of_nat(n, x: Nat) → BitVec(n) { bv(x, n) }
 
     // The low bits of a negative number are those of its two's complement.
-    fn of_int(n: Nat, x: Int) → BitVec(n) { bv(natAbs(x % OfNat(std::num::nat::pow(2, n))), n) }
+    fn of_int(n: Nat, x: Int) → BitVec(n) { bv(Int::natAbs(x % OfNat(std::num::nat::pow(2, n))), n) }
 
     fn allOnes(n: Nat) → BitVec(n) { bv(std::num::nat::pow(2, n) - 1, n) }
 

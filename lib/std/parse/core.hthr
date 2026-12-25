@@ -31,8 +31,8 @@ import std::text::string;
 struct Cursor<T>(text: List<T>) {
     offset: ℕ,
     rest: List<T>,
-    left: ∥drop(text, offset) = rest∥,
-    all: ∥len(rest) + offset = len(text)∥,
+    left: ∥text.drop(offset) = rest∥,
+    all: ∥rest.len() + offset = text.len()∥,
 }
 
 fn Cursor::start<T>(text: List<T>) → Cursor(text) { Cursor { offset: 0, rest: text, left: Squash::mk(drop_zero(text)), all: by omega } }
@@ -53,8 +53,8 @@ namespace Cursor<T>({ text: List<T> }) {
         match here: c.rest {
             [] => c,
             [_, ..more] => {
-                have one: len(c.rest) = len(more) + 1 := by ground(here, len);
-                Cursor { offset: c.offset + 1, rest: more, left: squash_map(left, λ h => by ground(h, here, drop_succ(text, c.offset), drop_zero(more), drop)), all: by omega }
+                have one: c.rest.len() = more.len() + 1 := by ground(here, List::len);
+                Cursor { offset: c.offset + 1, rest: more, left: squash_map(left, λ h => by ground(h, here, drop_succ(text, c.offset), drop_zero(more), List::drop)), all: by omega }
             },
         }
     }
@@ -69,7 +69,7 @@ namespace Cursor<T>({ text: List<T> }) {
     }
 
     // Whoever has less left is further on.
-    theorem further({ a, b: Cursor(text) }, less: len(b.rest) < len(a.rest)): a.offset < b.offset {
+    theorem further({ a, b: Cursor(text) }, less: b.rest.len() < a.rest.len()): a.offset < b.offset {
         have before := a.all;
         have after := b.all;
         by omega

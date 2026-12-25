@@ -21,6 +21,8 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Virt::Common;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Virt {
     fn misusedIf(b: Bool) → Sem(Unit) { Sem::when(b, Sem::stuck(Unmodelled::controlBlock)) }

@@ -75,6 +75,7 @@ import self::hand_lines;
 import self::all_lines;
 import self::slots_there;
 import self::select_there;
+import x86::Std::List::{ List::filter };
 
 namespace Native {
     namespace Bytes {
@@ -89,7 +90,7 @@ namespace Native {
             have tops: Pair<x.out + most_words(ways) <= n, flow_top(c) <= n> := larger_right(_, _, n, le_refl(n));
             have few: up + n <= m := fits_first(up, n, _, _, room);
             have out_few: x.out <= n := le_trans(_, _, _, at_most_sum(x.out, most_words(ways)), tops.fst);
-            run_there(m, top, _, _, slots_there(up, m, conv, n, top, c)(words, tops.snd, room, b.snd, λ l => native::machine::slots::Native::bring(up, known_last(v, x, ways)(l)), λ l => bring_there(up, m, n, few, known_last(v, x, ways)(l))(ends_apart(up, n, m, v.kept, v.results)(x.first, 0, after_params(nth_way(ways)(l))(0), x.out, b.fst), top_both(n, _, _, from_word_top(n, v.kept)(x.first, 0, native::machine::finished::Native::none_first(_, _, le_trans(_, _, _, after_least(params)(x.first), out_few))), from_word_top(n, v.results)(after_params(nth_way(ways)(l))(0), x.out, within_all(x.out, _, _, n, way_words(ways)(l), tops.fst))))), take_there(up, m, n, few, append(v.kept, v.args))(x.out, 0, a.fst, native::machine::finished::Native::none_first(_, _, out_few)))
+            run_there(m, top, _, _, slots_there(up, m, conv, n, top, c)(words, tops.snd, room, b.snd, λ l => native::machine::slots::Native::bring(up, known_last(v, x, ways)(l)), λ l => bring_there(up, m, n, few, known_last(v, x, ways)(l))(ends_apart(up, n, m, v.kept, v.results)(x.first, 0, after_params(nth_way(ways)(l))(0), x.out, b.fst), top_both(n, _, _, from_word_top(n, v.kept)(x.first, 0, native::machine::finished::Native::none_first(_, _, le_trans(_, _, _, after_least(params)(x.first), out_few))), from_word_top(n, v.results)(after_params(nth_way(ways)(l))(0), x.out, within_all(x.out, _, _, n, way_words(ways)(l), tops.fst))))), take_there(up, m, n, few, v.kept ++ v.args)(x.out, 0, a.fst, native::machine::finished::Native::none_first(_, _, out_few)))
         }
 
         theorem finish_there(conv: Routine → Convention, plan: Planned, v: Convention, params: List<Ty>, ways: Ways(), picked: Picked, top: Nat, words: Words_there(top, picked.code), ok: (finish_with(conv, plan, v, params, ways, picked)).ok = true): Flow_there(all_slots((finish_with(conv, plan, v, params, ways, picked)).slots, v), top, (finish_with(conv, plan, v, params, ways, picked)).flow) {
@@ -192,7 +193,7 @@ namespace Native {
             either_in(_, _, _, first, least_in(_))
         }
 
-        theorem in_first(o: Option<List<Byte>>, xs, ys: List<List<Byte>>, h: Chosen_in(o, xs), some: has_bytes(or_none(o)) = true): native::machine::encoded::Native::one_of(or_none(o), append(xs, ys)) = true {
+        theorem in_first(o: Option<List<Byte>>, xs, ys: List<List<Byte>>, h: Chosen_in(o, xs), some: has_bytes(or_none(o)) = true): native::machine::encoded::Native::one_of(or_none(o), xs ++ ys) = true {
             match o generalizing (h, some) {
                 None => impossible_ft(some),
                 Some(x) => one_later(x, xs, ys, h)
@@ -251,10 +252,10 @@ namespace Native {
             })))
         }
 
-        theorem both_good(xs, ys: List<Instr>, h: Lines_good(lines_of(xs)), g: Lines_good(lines_of(ys))): Lines_good(lines_of(append(xs, ys))) { eq_subst_l(Lines_good, lines_of_append(xs, ys), good_append(_, _, h, g)) }
+        theorem both_good(xs, ys: List<Instr>, h: Lines_good(lines_of(xs)), g: Lines_good(lines_of(ys))): Lines_good(lines_of(xs ++ ys)) { eq_subst_l(Lines_good, lines_of_append(xs, ys), good_append(_, _, h, g)) }
 
         theorem return_good(n: Nat, many: Bool, k: Nat, room: 8 * n < 2147483648): Lines_good(lines_of(return_code(n, many, k))) {
-            have last: Lines_good(lines_of(append(stack_by(AluOp::add, n), [Asm::ret]))) := both_good(_, _, stack_good(AluOp::add, n, room), ret_good());
+            have last: Lines_good(lines_of(stack_by(AluOp::add, n) ++ [Asm::ret])) := both_good(_, _, stack_good(AluOp::add, n, room), ret_good());
             match many {
                 true => good_append([line_of(Instr::move(Move::mov(Size::b32, TwoOperands::reg(Reg::low(Size::b32, Gpr::rax), RegMemImm::imm(BitVec::ofNat(k))))))], _, line_good(_, found_constant32(0, BitVec::ofNat(k))), last),
                 false => last
@@ -299,7 +300,7 @@ namespace Native {
         // **The lines of a routine that the compiler finished.**
         theorem routine_good(conv: Routine → Convention, plan: Planned, v: Convention, params: List<Ty>, ways: Ways(), picked: Picked, end: Nat, words: Words_there(end, picked.code), ok: (finish_with(conv, plan, v, params, ways, picked)).ok = true, room: leb(Succ(8 * all_slots((finish_with(conv, plan, v, params, ways, picked)).slots, v)), 2147483648) = true, at_: Site, near_: Site_near(at_, routine_size(finish_with(conv, plan, v, params, ways, picked), ways), end)): Lines_good(routine_lines(at_, finish_with(conv, plan, v, params, ways, picked), ways)) {
             let f := finish_with(conv, plan, v, params, ways, picked);
-            lines_good_whole(at_, f.slots, all_slots(f.slots, v), end, f.flow, many_ways(ways), len(ways), near_, room, own_first(f.slots, v.over), finish_there(conv, plan, v, params, ways, picked, end, words, ok))
+            lines_good_whole(at_, f.slots, all_slots(f.slots, v), end, f.flow, many_ways(ways), List::len(ways), near_, room, own_first(f.slots, v.over), finish_there(conv, plan, v, params, ways, picked, end, words, ok))
         }
     }
 }

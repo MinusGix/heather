@@ -11,14 +11,14 @@ namespace List<A> {
         }
     }
 
-    theorem len_tabulate(n: ℕ, f: ℕ → A): len(tabulate(n, f)) = n {
+    theorem len_tabulate(n: ℕ, f: ℕ → A): tabulate(n, f).len() = n {
         match n generalizing (f) {
             0 => Refl(),
             k + 1 => cong_fn(λ n => Succ(n), len_tabulate(k, λ i => f(Succ(i)))),
         }
     }
 
-    theorem nth_tabulate(n: ℕ, f: ℕ → A, i: ℕ, inside: i < n): nth(tabulate(n, f), i) = Some(f(i)) {
+    theorem nth_tabulate(n: ℕ, f: ℕ → A, i: ℕ, inside: i < n): tabulate(n, f).get(i) = Some(f(i)) {
         match n generalizing (f, i) {
             0 => false_elim(by omega),
             k + 1 => match i {

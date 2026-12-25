@@ -63,7 +63,7 @@ namespace BitVec {
         }
     }
 
-    theorem toNat_shift_right_one(n: Nat, x: BitVec(n)): toNat(shift_right_one(x)) == half(toNat(x)) {
+    theorem toNat_shift_right_one(n: Nat, x: BitVec(n)): toNat(shift_right_one(x)) == toNat(x).half() {
         match x {
             BNil => nflip(high_bits_eq_half(0)),
             BCons(k, b, t) => nchain(shift_pad(k, t), nchain(nflip(high_bits_cons(toNat(t), b)), high_bits_eq_half(toNat(BCons(k, b, t))))),
@@ -73,7 +73,7 @@ namespace BitVec {
     theorem toNat_shift_right_shr(n: Nat, x: BitVec(n), k: Nat): toNat(shift_right(x, k)) == shr(toNat(x), k) {
         match k {
             Zero => Refl(),
-            Succ(j) with (ih) => nchain(toNat_shift_right_one(n, shift_right(x, j)), nunder(half, ih)),
+            Succ(j) with (ih) => nchain(toNat_shift_right_one(n, shift_right(x, j)), nunder(Nat::half, ih)),
         }
     }
 }

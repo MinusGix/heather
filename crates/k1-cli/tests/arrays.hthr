@@ -47,4 +47,4 @@ theorem swap_swap<A, n: ℕ>(v: [A; n], i, j: ℕ, h: i < n, g: j < n): swap(v, 
 // Where nothing says how long it is, the list does.
 fn size<A, n: ℕ>(v: [A; n]) → ℕ { n }
 
-theorem size_of(xs: List<u8>): size(Array::of(xs)) = len(xs) { Refl() }
+theorem size_of(xs: List<u8>): size(Array::of(xs)) = xs.len() { Refl() }

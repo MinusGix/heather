@@ -33,7 +33,7 @@ fn euclid(a, b: ℕ) → ℕ {
 
 theorem euclid_computes: euclid(1071, 462) = 21 ∧ Loop::round_count(euclid::loop, (1071, 462)) = 3 { ⟨Refl(), Refl()⟩ }
 
-theorem width_mod_lt(a, b: ℕ, some: 0 < b, h: b <= a): width(a % b) < width(a) {
+theorem width_mod_lt(a, b: ℕ, some: 0 < b, h: b <= a): (a % b).width() < a.width() {
     have less: a % b <= a - b := {
         have again: a = a - b + 1 * b := by omega;
         calc {
@@ -46,14 +46,14 @@ theorem width_mod_lt(a, b: ℕ, some: 0 < b, h: b <= a): width(a % b) < width(a)
     Nat::width_lt(by omega, by omega)
 }
 
-theorem euclid_rounds(a, b: ℕ, h: b <= a): Loop::round_count(euclid::loop, (a, b)) <= width(a) + width(b) {
+theorem euclid_rounds(a, b: ℕ, h: b <= a): Loop::round_count(euclid::loop, (a, b)) <= a.width() + b.width() {
     Loop::round_count_le(
-        euclid::loop, Refl(), λ now => width(now.a) + width(now.b), λ now => now.b <= now.a,
+        euclid::loop, Refl(), λ now => now.a.width() + now.b.width(), λ now => now.b <= now.a,
         λ now some h => {
             let (a, b) := now;
             let shorter := width_mod_lt(a, b, some, h);
             let rest := mod_lt(a, b, some);
-            ⟨(by omega: a % b <= b), (by omega: width(b) + width(a % b) < width(a) + width(b))⟩
+            ⟨(by omega: a % b <= b), (by omega: b.width() + (a % b).width() < a.width() + b.width())⟩
         },
         (a, b), h
     )

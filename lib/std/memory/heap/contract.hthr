@@ -8,7 +8,7 @@ import std::memory::lists;
 inductive Answer<S>(block: S → Nat → Option<List<u64>>, Took: S → Nat → S → Sort, Refused: S → Nat → Sort, s: S, n: Nat) {
     no(why: Refused(s, n)),
     yes(b: Nat, found: List<u64>, after: S,
-        size: len(found) = n,
+        size: found.len() = n,
         free: block(s, b) = None,
         now: ∀ c: Nat, block(after, c) = (if same(c, b) { Some(found) } else { block(s, c) }),
         took: Took(s, n, after))
@@ -28,8 +28,8 @@ record Heap<S> {
     take: (s: S) → (n: Nat) → Answer(block, Took, Refused, s, n),
     give: S → Nat → Nat → S,
     store: S → Nat → List<u64> → S,
-    gave: ∀ s: S, ∀ b: Nat, ∀ old: List<u64>, block(s, b) = Some(old) → ∀ c: Nat, block(give(s, b, len(old)), c) = (if same(c, b) { None } else { block(s, c) }),
-    stored: ∀ s: S, ∀ b: Nat, ∀ old, xs: List<u64>, block(s, b) = Some(old) → len(xs) = len(old) → ∀ c: Nat, block(store(s, b, xs), c) = (if same(c, b) { Some(xs) } else { block(s, c) })
+    gave: ∀ s: S, ∀ b: Nat, ∀ old: List<u64>, block(s, b) = Some(old) → ∀ c: Nat, block(give(s, b, old.len()), c) = (if same(c, b) { None } else { block(s, c) }),
+    stored: ∀ s: S, ∀ b: Nat, ∀ old, xs: List<u64>, block(s, b) = Some(old) → xs.len() = old.len() → ∀ c: Nat, block(store(s, b, xs), c) = (if same(c, b) { Some(xs) } else { block(s, c) })
 }
 
 // What a program asks its heap for.
@@ -42,8 +42,8 @@ inductive Ask {
 inductive Heard<S>(h: Heap<S>, s0: S): List<Ask> → S → Sort {
     begins: Heard(h, s0, Nil, s0),
     took(log: List<Ask>, s: S, n: Nat, after: S, before: Heard(h, s0, log, s), t: h.Took(s, n, after)): Heard(h, s0, Cons(Ask::took(n), log), after),
-    gave(log: List<Ask>, s: S, b: Nat, old: List<u64>, before: Heard(h, s0, log, s), had: h.block(s, b) = Some(old)): Heard(h, s0, Cons(Ask::gave(len(old)), log), h.give(s, b, len(old))),
-    wrote(log: List<Ask>, s: S, b: Nat, old, xs: List<u64>, before: Heard(h, s0, log, s), had: h.block(s, b) = Some(old), long: len(xs) = len(old)): Heard(h, s0, log, h.store(s, b, xs))
+    gave(log: List<Ask>, s: S, b: Nat, old: List<u64>, before: Heard(h, s0, log, s), had: h.block(s, b) = Some(old)): Heard(h, s0, Cons(Ask::gave(old.len()), log), h.give(s, b, old.len())),
+    wrote(log: List<Ask>, s: S, b: Nat, old, xs: List<u64>, before: Heard(h, s0, log, s), had: h.block(s, b) = Some(old), long: xs.len() = old.len()): Heard(h, s0, log, h.store(s, b, xs))
 }
 
 // When a heap refuses. `Little(s, log)` says that from `s` on there is too little for all that
@@ -51,7 +51,7 @@ inductive Heard<S>(h: Heap<S>, s0: S): List<Ask> → S → Sort {
 record Limit<S>(h: Heap<S>) {
     Little: S → List<Ask> → Sort,
     refused: ∀ s0: S, ∀ log: List<Ask>, ∀ s: S, Heard(h, s0, log, s) → ∀ n: Nat, h.Refused(s, n) → Little(s0, Cons(Ask::took(n), log)),
-    longer: ∀ s: S, ∀ log, more: List<Ask>, Little(s, log) → Little(s, append(more, log)),
+    longer: ∀ s: S, ∀ log, more: List<Ask>, Little(s, log) → Little(s, more ++ log),
     // What is enough depends only on what the blocks hold now. So when all blocks are as
     // before, as much is left as before.
     same: ∀ s, after: S, (∀ b: Nat, h.block(after, b) = h.block(s, b)) → ∀ log: List<Ask>, Little(after, log) → Little(s, log)

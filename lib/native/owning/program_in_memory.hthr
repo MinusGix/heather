@@ -15,10 +15,10 @@ namespace Native {
 
             fn parts_32 → List<Part> { [part(fixed_take_32::native), part(fixed_give_32::native), part(fixed_read_32::native), part(fixed_write_32::native)] }
 
-            fn item_parts(u: Uses) → List<Part> { append(on_side(u.use8, parts_8, Nil), append(on_side(u.use16, parts_16, Nil), on_side(u.use32, parts_32, Nil))) }
+            fn item_parts(u: Uses) → List<Part> { on_side(u.use8, parts_8, Nil) ++ on_side(u.use16, parts_16, Nil) ++ on_side(u.use32, parts_32, Nil) }
 
             // The heap for blocks of these widths.
-            fn heap_for(u: Uses) → List<Part> { append(heap_parts, item_parts(u)) }
+            fn heap_for(u: Uses) → List<Part> { heap_parts ++ item_parts(u) }
 
             // # Which widths its blocks have
             fn same_width(a, b: Width) → Bool { same(bits(a), bits(b)) }
@@ -143,7 +143,7 @@ namespace Native {
             struct Passes(m: Main_there, G: Plans(), olds: List<Part>) {
                 parts: fits(fixed_code_of(m.uses), G, with_it(start_part(m), heap_for(m.uses)), olds) == true,
                 start: Option::is_some(start_code(m)) == true,
-                errors: nth(m.ks, m.at_) == Some(Lent::errors),
+                errors: m.ks.get(m.at_) == Some(Lent::errors),
                 plan: G(m.main) == Some(Nil),
                 // The old program can say that there is no memory left, and needs none for it.
                 last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)),
@@ -167,7 +167,7 @@ namespace Native {
                 code_found(memory_parts(m, G, olds), x, own, in_first(more, new_parts(fixed_code_of(m.uses), G, olds), x, in_))
             }
 
-            theorem heap_part(m: Main_there, G: Plans(), olds: List<Part>, own: own_names(memory_parts(m, G, olds)) == true, x: Part, i: Nat, there: nth(heap_parts, i) == Some(x)): program_of(memory_parts(m, G, olds))(x.f) == Some(x.code) { part_there(m, G, olds, own, x, in_first(heap_parts, item_parts(m.uses), x, ⟨i, there⟩)) }
+            theorem heap_part(m: Main_there, G: Plans(), olds: List<Part>, own: own_names(memory_parts(m, G, olds)) == true, x: Part, i: Nat, there: heap_parts.get(i) == Some(x)): program_of(memory_parts(m, G, olds))(x.f) == Some(x.code) { part_there(m, G, olds, own, x, in_first(heap_parts, item_parts(m.uses), x, ⟨i, there⟩)) }
 
             // And those for each width that is used.
             fn items_are_there(m: Main_there, G: Plans(), olds: List<Part>, own: own_names(memory_parts(m, G, olds)) == true) → Has_items(m.uses, program_of(memory_parts(m, G, olds))) {
@@ -180,21 +180,21 @@ namespace Native {
                 have has8: (b: Bool) → u.use8 == b → If_used(b, Has_items_8(q)) = |used| match used {
                     false => |_| (),
                     true => |is| {
-                        let one = |x: Part, i: Nat, h: nth(parts_8, i) == Some(x)| there(x, in_first(a, append(b, c), x, carry(|used: Bool| Is_in(on_side(used, parts_8, Nil), x), _, _, is.symm, ⟨i, h⟩)));
+                        let one = |x: Part, i: Nat, h: parts_8.get(i) == Some(x)| there(x, in_first(a, b ++ c, x, carry(|used: Bool| Is_in(on_side(used, parts_8, Nil), x), _, _, is.symm, ⟨i, h⟩)));
                         Has_items_8::mk(one(part(fixed_take_8::native), 0, Refl()), one(part(fixed_give_8::native), 1, Refl()), one(part(fixed_read_8::native), 2, Refl()), one(part(fixed_write_8::native), 3, Refl()))
                     }
                 };
                 have has16: (b: Bool) → u.use16 == b → If_used(b, Has_items_16(q)) = |used| match used {
                     false => |_| (),
                     true => |is| {
-                        let one = |x: Part, i: Nat, h: nth(parts_16, i) == Some(x)| there(x, in_second(a, append(b, c), x, in_first(b, c, x, carry(|used: Bool| Is_in(on_side(used, parts_16, Nil), x), _, _, is.symm, ⟨i, h⟩))));
+                        let one = |x: Part, i: Nat, h: parts_16.get(i) == Some(x)| there(x, in_second(a, b ++ c, x, in_first(b, c, x, carry(|used: Bool| Is_in(on_side(used, parts_16, Nil), x), _, _, is.symm, ⟨i, h⟩))));
                         Has_items_16::mk(one(part(fixed_take_16::native), 0, Refl()), one(part(fixed_give_16::native), 1, Refl()), one(part(fixed_read_16::native), 2, Refl()), one(part(fixed_write_16::native), 3, Refl()))
                     }
                 };
                 have has32: (b: Bool) → u.use32 == b → If_used(b, Has_items_32(q)) = |used| match used {
                     false => |_| (),
                     true => |is| {
-                        let one = |x: Part, i: Nat, h: nth(parts_32, i) == Some(x)| there(x, in_second(a, append(b, c), x, in_second(b, c, x, carry(|used: Bool| Is_in(on_side(used, parts_32, Nil), x), _, _, is.symm, ⟨i, h⟩))));
+                        let one = |x: Part, i: Nat, h: parts_32.get(i) == Some(x)| there(x, in_second(a, b ++ c, x, in_second(b, c, x, carry(|used: Bool| Is_in(on_side(used, parts_32, Nil), x), _, _, is.symm, ⟨i, h⟩))));
                         Has_items_32::mk(one(part(fixed_take_32::native), 0, Refl()), one(part(fixed_give_32::native), 1, Refl()), one(part(fixed_read_32::native), 2, Refl()), one(part(fixed_write_32::native), 3, Refl()))
                     }
                 };
@@ -214,9 +214,9 @@ namespace Native {
                 code_found(memory_parts(m, G, olds), x, own, in_first(more, new_parts(fixed_code_of(m.uses), G, olds), x, in_))
             }
 
-            theorem pages_fit(count: u64, mem: List<u64>, long: len(mem) == 512 * BitVec::toNat(count), some: 1 <= BitVec::toNat(count), few: BitVec::toNat(count) <= pow(2, 32)): Region(count) ∧ BitVec::toNat(count) <= pow(2, 53) ∧ len(mem) < pow(2, 64) ∧ 512 * BitVec::toNat(count) <= len(mem) { ⟨Region::mk(some, by omega), by omega, by omega, by omega⟩ }
+            theorem pages_fit(count: u64, mem: List<u64>, long: mem.len() == 512 * BitVec::toNat(count), some: 1 <= BitVec::toNat(count), few: BitVec::toNat(count) <= pow(2, 32)): Region(count) ∧ BitVec::toNat(count) <= pow(2, 52) ∧ mem.len() < pow(2, 64) ∧ 512 * BitVec::toNat(count) <= mem.len() { ⟨Region::mk(some, by omega), by omega, by omega, by omega⟩ }
 
-            theorem runs_in_memory(m: Main_there, G: Plans(), olds: List<Part>, t: Passes(m, G, olds), mem: List<u64>, long: len(mem) == 512 * BitVec::toNat(m.pages), some: 1 <= BitVec::toNat(m.pages), few: BitVec::toNat(m.pages) <= pow(2, 32), v: Vals(args_types(m.args, m.ks)), x: Left([back_types(true, m.ks)]), ran: Returns(program_of(olds))(main_is(m.main, m.args, m.ks), v, x)): Exists<Vals(back_types(true, m.ks))>(|r| Pair<Returns(program_of(memory_parts(m, G, olds)))(start_is(m.name, m.args, m.ks), (mem, v), Inl(r)), Ends_so(m, x, r, Room_short(m, olds, v))>) {
+            theorem runs_in_memory(m: Main_there, G: Plans(), olds: List<Part>, t: Passes(m, G, olds), mem: List<u64>, long: mem.len() == 512 * BitVec::toNat(m.pages), some: 1 <= BitVec::toNat(m.pages), few: BitVec::toNat(m.pages) <= pow(2, 32), v: Vals(args_types(m.args, m.ks)), x: Left([back_types(true, m.ks)]), ran: Returns(program_of(olds))(main_is(m.main, m.args, m.ks), v, x)): Exists<Vals(back_types(true, m.ks))>(|r| Pair<Returns(program_of(memory_parts(m, G, olds)))(start_is(m.name, m.args, m.ks), (mem, v), Inl(r)), Ends_so(m, x, r, Room_short(m, olds, v))>) {
                 let q = program_of(memory_parts(m, G, olds));
                 let step_ = step_of_parts(fixed_code_of(m.uses), G, with_it(start_part(m), heap_for(m.uses)), olds, t.parts, t.names);
                 let own = (and_both(own_names(memory_parts(m, G, olds)), _, (and_both(all_new(fixed_code_of(m.uses), G, olds), _, t.parts)).snd)).fst;
@@ -247,13 +247,13 @@ namespace Native {
                 some: 1 <= BitVec::toNat(m.pages),
                 few: BitVec::toNat(m.pages) <= pow(2, 32),
                 main: List<Text> → World → Vals(back_types(true, m.ks)),
-                ran: (texts: List<Text>) → (o: World) → (from: u64) → (stack: List<u8>) → len(stack) < pow(2, 64) → (m.args == true → Arguments::words(from, stack) == texts) → Returns(program_of(olds))(main_is(m.main, m.args, m.ks), args_given(m.args, m.ks, from, stack, o), Inl(main(texts, o)))
+                ran: (texts: List<Text>) → (o: World) → (from: u64) → (stack: List<u8>) → stack.len() < pow(2, 64) → (m.args == true → Arguments::words(from, stack) == texts) → Returns(program_of(olds))(main_is(m.main, m.args, m.ks), args_given(m.args, m.ks, from, stack, o), Inl(main(texts, o)))
             }
 
             // What the new program returns for this stack.
-            fn New_returns(m: Main_there, G: Plans(), olds: List<Part>, k: Nat, x: Vals(back_types(true, m.ks)), o: World, from: u64, stack: List<u8>, r: Vals(back_types(true, m.ks))) → Sort { Pair<Returns(program_of(memory_parts(m, G, olds)))(start_is(m.name, m.args, m.ks), (replicate(Succ(k), 0), args_given(m.args, m.ks, from, stack, o)), Inl(r)), Ends_so(m, Inl(x), r, Room_short(m, olds, args_given(m.args, m.ks, from, stack, o)))> }
+            fn New_returns(m: Main_there, G: Plans(), olds: List<Part>, k: Nat, x: Vals(back_types(true, m.ks)), o: World, from: u64, stack: List<u8>, r: Vals(back_types(true, m.ks))) → Sort { Pair<Returns(program_of(memory_parts(m, G, olds)))(start_is(m.name, m.args, m.ks), (List::replicate(Succ(k), 0), args_given(m.args, m.ks, from, stack, o)), Inl(r)), Ends_so(m, Inl(x), r, Room_short(m, olds, args_given(m.args, m.ks, from, stack, o)))> }
 
-            theorem runs_with_zeros({ m: Main_there }, { G: Plans() }, { olds: List<Part> }, { k: Nat }, h: Old_main(m, G, olds, k), texts: List<Text>, o: World, from: u64, stack: List<u8>, low: len(stack) < pow(2, 64), has_: m.args == true → Arguments::words(from, stack) == texts): Exists<Vals(back_types(true, m.ks))>(New_returns(m, G, olds, k, h.main(texts, o), o, from, stack)) { runs_in_memory(m, G, olds, h.passes, replicate(Succ(k), 0), (len_replicate(Succ(k), (0: u64))).trans(h.room), h.some, h.few, args_given(m.args, m.ks, from, stack, o), Inl(h.main(texts, o)), h.ran(texts, o, from, stack, low, has_)) }
+            theorem runs_with_zeros({ m: Main_there }, { G: Plans() }, { olds: List<Part> }, { k: Nat }, h: Old_main(m, G, olds, k), texts: List<Text>, o: World, from: u64, stack: List<u8>, low: stack.len() < pow(2, 64), has_: m.args == true → Arguments::words(from, stack) == texts): Exists<Vals(back_types(true, m.ks))>(New_returns(m, G, olds, k, h.main(texts, o), o, from, stack)) { runs_in_memory(m, G, olds, h.passes, List::replicate(Succ(k), 0), (len_replicate(Succ(k), (0: u64))).trans(h.room), h.some, h.few, args_given(m.args, m.ks, from, stack, o), Inl(h.main(texts, o)), h.ran(texts, o, from, stack, low, has_)) }
 
             // **Whatever Linux puts into memory, the program returns what `main` does, or it ends early.** With `args`, whether it runs out may
             // depend on more of the stack than the texts, as far as anybody has proved. So this says only that there is such a result.
@@ -283,7 +283,7 @@ namespace Native {
                 }
             }
 
-            theorem empty_stack: len(Nil::<u8>) < pow(2, 64) { le_of_leb(1, pow(2, 64), Refl()) }
+            theorem empty_stack: (Nil::<u8>).len() < pow(2, 64) { le_of_leb(1, pow(2, 64), Refl()) }
 
             // What the new program does. It is a function of the things of the program, since the room is zeros.
             fn new_main({ m: Main_there }, { G: Plans() }, { olds: List<Part> }, { k: Nat }, code: Compiled, h: Old_main(m, G, olds, k), none: m.args == false) → (program_with(m, G, olds, k, code)).Main { |texts, o| (runs_with_zeros(h, texts, o, 0, Nil, empty_stack, |yes| not_both_args(m.args, none, yes))).witness }
@@ -296,7 +296,7 @@ namespace Native {
                 let returns = |o: World, texts: List<Text>, filled: Filled(Room::mk(Width::w64, Succ(k), m.args), texts)| {
                     let r = runs_with_zeros(h, texts, o, 0, Nil, empty_stack, |yes| not_both_args(m.args, none, yes));
                     let R = |xs: List<u64>, v: Vals(args_types(m.args, m.ks))| Returns(program_of(memory_parts(m, G, olds)))(start_is(m.name, m.args, m.ks), (xs, v), Inl(r.witness));
-                    carry(|xs: List<u64>| R(xs, args_given(m.args, m.ks, filled.from, filled.stack, o)), _, _, filled.zeros.symm, carry(R(replicate(Succ(k), 0)), _, _, no_args_given(m.args, none, m.ks, 0, filled.from, Nil, filled.stack, o), r.proof.fst))
+                    carry(|xs: List<u64>| R(xs, args_given(m.args, m.ks, filled.from, filled.stack, o)), _, _, filled.zeros.symm, carry(R(List::replicate(Succ(k), 0)), _, _, no_args_given(m.args, none, m.ks, 0, filled.from, Nil, filled.stack, o), r.proof.fst))
                 };
                 Standalone::Does::mk(start_there(m, G, olds, h.passes), returns)
             }
@@ -311,12 +311,12 @@ namespace Native {
 
             // Two things, of which the second one is another one now.
             struct Two_there(ts: List<Value>, o, e, new, now: std::world::thing::Thing) {
-                first: nth(ts, 0) == Some(out_value(o)),
-                second: nth(ts, 1) == Some(err_value(e)),
+                first: ts.get(0) == Some(out_value(o)),
+                second: ts.get(1) == Some(err_value(e)),
                 same_: now == new
             }
 
-            theorem two_there(ts: List<Value>, o, e, new, now: std::world::thing::Thing, there: nth(ts, 1) == Some(err_value(e)), is: [out_value(o), err_value(now)] == replace(ts, 1, err_value(new))): Two_there(ts, o, e, new, now) {
+            theorem two_there(ts: List<Value>, o, e, new, now: std::world::thing::Thing, there: ts.get(1) == Some(err_value(e)), is: [out_value(o), err_value(now)] == ts.replace(1, err_value(new))): Two_there(ts, o, e, new, now) {
                 match ts generalizing (there, is) {
                     Nil => Option::none_ne_some(_, there, _),
                     Cons(a, rest) => match rest generalizing (there, is) {

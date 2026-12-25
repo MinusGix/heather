@@ -25,6 +25,8 @@ import x86::Std::List;
 import x86::Std::Option;
 import x86::Syntax::Operand;
 import x86::Encode::Field::{ Field::encoding };
+import x86::Init::Basic::{ List::foldr };
+import x86::Std::List::{ List::filter };
 
 namespace PutsRule {
     fn seqs(Ts: List<Slots>) → Slots { List::foldr(Slots::seq, Nil, Ts) }
@@ -71,7 +73,7 @@ namespace PutsRule {
 }
 
 namespace Finds {
-    theorem of<α>({ T: Slots }, { m: DecodeM(α) }, { o: Operands }, P: α → Sort, gs: List<PrefixField>, k: PutsRule::setsOnly(o, gs) == true, h: (f: Form, c: Ctx(f), p: Pos) → Carries(_, c, T, o) → Sigma(|a: α| Sigma(|ph: Phase| Pair::<P(a), Pair::<Reads<_>(_, c, m, p, a, Pos(phase = ph, used = append(gs, p.used), imm = p.imm)), (beq(p.phase, Phase::address) || List::contains(T, Slots::Slot::operand)) == true → ph == Phase::address>>)), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), u: List::contains(T, Slots::Slot::immFirst) == true → Ready(f, p), i: p.imm == append(o.imm, rest)): Sigma(|a: α| Sigma(|q: Pos| Pair::<P(a), Pair::<Reads<_>(_, c, m, p, a, q), Passes(T, o, p, q, rest)>>)) {
+    theorem of<α>({ T: Slots }, { m: DecodeM(α) }, { o: Operands }, P: α → Sort, gs: List<PrefixField>, k: PutsRule::setsOnly(o, gs) == true, h: (f: Form, c: Ctx(f), p: Pos) → Carries(_, c, T, o) → Sigma(|a: α| Sigma(|ph: Phase| Pair::<P(a), Pair::<Reads<_>(_, c, m, p, a, Pos(phase = ph, used = gs ++ p.used, imm = p.imm)), (beq(p.phase, Phase::address) || List::contains(T, Slots::Slot::operand)) == true → ph == Phase::address>>)), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), u: List::contains(T, Slots::Slot::immFirst) == true → Ready(f, p), i: p.imm == o.imm ++ rest): Sigma(|a: α| Sigma(|q: Pos| Pair::<P(a), Pair::<Reads<_>(_, c, m, p, a, q), Passes(T, o, p, q, rest)>>)) {
         let pair = h(f, c, p, x);
         (pair.fst, (_, (pair.snd.snd.fst, (pair.snd.snd.snd.fst, Passes(imm = by ground(Pos::uses, List::contains, List::any, PutsRule::setsOnly, List::isEmpty, List::all), uses = |g| by ground(pair.snd.snd.snd.snd, PutsRule::sets(o, gs, g, k), Slots::any_append(gs, p.used, |x'| beq(g, x')), Pos::uses, List::contains, List::any), phase = pair.snd.snd.snd.snd)))))
     }
@@ -91,7 +93,7 @@ namespace Puts {
         }
     }
 
-    theorem of<α>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, ph: Phase → Phase, gs: List<PrefixField>, l: Only(T, o), k: (PutsRule::setsOnly(o, gs) && beq(ph(Phase::address), Phase::address) && ((! List::contains(T, Slots::Slot::operand)) || (beq(ph(Phase::start), Phase::address) && beq(ph(Phase::modrm), Phase::address)))) == true, h: (f: Form, c: Ctx(f), p: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, m, p, a, Pos(phase = ph(p.phase), used = append(gs, p.used), imm = p.imm))): Puts<_>(T, m, a, o) {
+    theorem of<α>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, ph: Phase → Phase, gs: List<PrefixField>, l: Only(T, o), k: (PutsRule::setsOnly(o, gs) && beq(ph(Phase::address), Phase::address) && ((! List::contains(T, Slots::Slot::operand)) || (beq(ph(Phase::start), Phase::address) && beq(ph(Phase::modrm), Phase::address)))) == true, h: (f: Form, c: Ctx(f), p: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, m, p, a, Pos(phase = ph(p.phase), used = gs ++ p.used, imm = p.imm))): Puts<_>(T, m, a, o) {
         let j = Basics::and_left(PutsRule::setsOnly(o, gs) && beq(ph(Phase::address), Phase::address), _, k);
         let r = Basics::and_right(PutsRule::setsOnly(o, gs) && beq(ph(Phase::address), Phase::address), _, k);
         Puts(only = l, finds = Finds::of(_, gs, Basics::and_left(PutsRule::setsOnly(o, gs), _, j), |f, c, p, x| (a, (ph(p.phase), (Refl(), (h(f, c, p, x), |u| of_phase(ph, List::contains(T, Slots::Slot::operand), p.phase, Basics::and_right(PutsRule::setsOnly(o, gs), _, j), r, u)))))))
@@ -105,7 +107,7 @@ namespace PutsRule {
 }
 
 namespace Finds {
-    theorem test<α>({ T: Slots }, { o: Operands }, k: Bool → DecodeM(α), P: α → Sort, l: Only(T, o), e: List::contains(T, Slots::Slot::modrm) == true, h: (b: Bool) → Slots::marked(T, o) == true → (List::contains(T, Slots::Slot::operand) == true → b == (! Option::any(RmField::isMemory, o.rm))) → Finds(T, k(b), P, o), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), ready: List::contains(T, Slots::Slot::immFirst) == true → Ready(f, p), i: p.imm == append(o.imm, rest)): Sigma(|a: α| Sigma(|q: Pos| Pair::<P(a), Pair::<Reads<_>(_, c, DecodeM::bind(DecodeM::isRegister, k), p, a, q), Passes(T, o, p, q, rest)>>)) {
+    theorem test<α>({ T: Slots }, { o: Operands }, k: Bool → DecodeM(α), P: α → Sort, l: Only(T, o), e: List::contains(T, Slots::Slot::modrm) == true, h: (b: Bool) → Slots::marked(T, o) == true → (List::contains(T, Slots::Slot::operand) == true → b == (! Option::any(RmField::isMemory, o.rm))) → Finds(T, k(b), P, o), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), ready: List::contains(T, Slots::Slot::immFirst) == true → Ready(f, p), i: p.imm == o.imm ++ rest): Sigma(|a: α| Sigma(|q: Pos| Pair::<P(a), Pair::<Reads<_>(_, c, DecodeM::bind(DecodeM::isRegister, k), p, a, q), Passes(T, o, p, q, rest)>>)) {
         let n: Slots::marked(T, o) == true = by ground(Reads::granted(c.d, f, _, x.needs), l.marked, Pos::sawModrm, Pos::uses, Form::rm, Slots::fields, Slots::keep, List::contains, List::any, Option::or, List::findSome_opt, Option::any);
         {
             let rm = |y: List::contains(T, Slots::Slot::operand) == true| Path::along(|v| v.rm, Carries::at(x, Slots::Slot::rm, PutsRule::operand_at(T, l.formed).fst(y).fst));
@@ -306,7 +308,7 @@ namespace Twins {
 namespace Puts {
     // What follows reads no byte and uses no field.
     // By hand.
-    theorem then_finds<α, β>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { b: β }, { o: Operands }, k: α → DecodeM(β), h: Puts<_>(T, m, a, o), g: (f: Form, c: Ctx(f), q: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, k(a), q, b, q), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), u: List::contains(T, Slots::Slot::immFirst) == true → Ready(f, p), i: p.imm == append(o.imm, rest)): Sigma(|y: β| Sigma(|q: Pos| Pair::<y == b, Pair::<Reads<_>(_, c, DecodeM::bind(m, k), p, y, q), Passes(T, o, p, q, rest)>>)) {
+    theorem then_finds<α, β>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { b: β }, { o: Operands }, k: α → DecodeM(β), h: Puts<_>(T, m, a, o), g: (f: Form, c: Ctx(f), q: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, k(a), q, b, q), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), u: List::contains(T, Slots::Slot::immFirst) == true → Ready(f, p), i: p.imm == o.imm ++ rest): Sigma(|y: β| Sigma(|q: Pos| Pair::<y == b, Pair::<Reads<_>(_, c, DecodeM::bind(m, k), p, y, q), Passes(T, o, p, q, rest)>>)) {
         let r = h.finds(f, c, p, rest, x, u, i);
         (b, (r.snd.fst, (Refl(), (Reads::bind(k, Reads::to(r.snd.snd.snd.fst, r.snd.snd.fst), g(f, c, r.snd.fst, x)), r.snd.snd.snd.snd))))
     }

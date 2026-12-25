@@ -43,6 +43,7 @@ import x86::State::Segment;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
 
 namespace KernelEntry {
     // A fault on the way to the handler is a fault of the instruction itself.

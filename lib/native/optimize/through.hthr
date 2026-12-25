@@ -5,7 +5,7 @@ import std::core::option::{ Option::map };
 import std::num::nat;
 import std::word;
 import std::data::bitvec::core;
-import std::data::list::list::{ map };
+import std::data::list::list::{ List::map };
 import native::table;
 import native::value;
 import native::scope;
@@ -140,10 +140,10 @@ namespace Native {
                 }
             }
 
-            fn in_these(rounds: Rounds(), hs: List<Hint>) → List<Hint> { map(hs, |h: Hint| h with { rounds = rounds }) }
+            fn in_these(rounds: Rounds(), hs: List<Hint>) → List<Hint> { hs.map(|h: Hint| h with { rounds = rounds }) }
 
             // What goes on with loop `k` goes on with `later` too, once that loop ends.
-            fn and_later(k: Nat, later: Rounds(), hs: List<Hint>) → List<Hint> { map(hs, |h: Hint| one_of(has_round(k)(h.rounds), h with { rounds = either(h.rounds)(later) }, h)) }
+            fn and_later(k: Nat, later: Rounds(), hs: List<Hint>) → List<Hint> { hs.map(|h: Hint| one_of(has_round(k)(h.rounds), h with { rounds = either(h.rounds)(later) }, h)) }
 
             fn those(hs: List<Hint>, f: Hint → Bool) → List<Hint> { for_all(hs, |h| one_of(f(h), [h], Nil)) }
 
@@ -191,7 +191,7 @@ namespace Native {
             fn ending(loops: Nat, y, z: Rounds(), hs: List<Hint>) → List<Hint> {
                 match loops {
                     Zero => hs,
-                    Succ(k) => one_of(same(one_of(has_round(k)(y), 1, 0), one_of(has_round(k)(z), 1, 0)), hs, map(hs, |h: Hint| h with { ends = Some(k) }))
+                    Succ(k) => one_of(same(one_of(has_round(k)(y), 1, 0), one_of(has_round(k)(z), 1, 0)), hs, hs.map(|h: Hint| h with { ends = Some(k) }))
                 }
             }
 
@@ -377,12 +377,12 @@ namespace Native {
             }
 
             fn jumps(say: Say, asks: List<Hint>, G: Graph(facts()), s: Stretch, l: Label, ns: List<Nat>) → Seen() {
-                let here = append(say.stretch(G, s with { last = ns }), asks);
+                let here = say.stretch(G, s with { last = ns }) ++ asks;
                 match l.goes {
                     None => seen(l.rounds, here),
                     Some(f) => {
                         let x = f(ns, G);
-                        Seen::mk(append(in_these(x.rounds, here), x.hints), x.rounds)
+                        Seen::mk(in_these(x.rounds, here) ++ x.hints, x.rounds)
                     }
                 }
             }
@@ -429,8 +429,8 @@ namespace Native {
                         let side: Bool → Graph(facts()) = |b| Graph::tell(facts(), t, w.again, deep())(n, Ty::bit, (facts()).exactly(Ty::bit, b))(G);
                         let y = one_of(is_answer(G, n, false), Seen::mk(Nil, Nil), yes(first_part(here), Plan::first(plan), to, side(true), no_stretch()));
                         let z = one_of(is_answer(G, n, true), Seen::mk(Nil, Nil), no(second_part(here), Plan::second(plan), to, side(false), no_stretch()));
-                        let both = seen(either(y.rounds)(z.rounds), append(append(say.stretch(G, s with { last = [n] }), say.asks(G, plan, to)), ending(here.loops, y.rounds, z.rounds, say.turn(G, here.marks, plan, outs, us, c.n, n, a, b))));
-                        Seen::mk(append(both.hints, append(y.hints, z.hints)), both.rounds)
+                        let both = seen(either(y.rounds)(z.rounds), (say.stretch(G, s with { last = [n] }) ++ say.asks(G, plan, to)) ++ ending(here.loops, y.rounds, z.rounds, say.turn(G, here.marks, plan, outs, us, c.n, n, a, b)));
+                        Seen::mk(both.hints ++ y.hints ++ z.hints, both.rounds)
                     },
                     block(_, _, vs, _, _) with (first, then) => |here, plan, to, G, s| match Plan::is_inline(plan) {
                         true => first(first_part(here) with { labels = Cons(Label::mk(Nil, Some(|ns, G| then(second_part(here), Plan::second(plan), Table::push_all(ns)(to), G, no_stretch()))), here.labels) }, Plan::first(plan), to, G, s),
@@ -438,7 +438,7 @@ namespace Native {
                             let inner = comes_in(here.path, vs, to, G);
                             let z = then(second_part(here), Plan::second(plan), inner.fst, inner.snd, no_stretch());
                             let y = first(first_part(here) with { labels = Cons(Label::mk(z.rounds, None), here.labels) }, Plan::first(plan), to, G, s);
-                            Seen::mk(append(y.hints, z.hints), y.rounds)
+                            Seen::mk(y.hints ++ z.hints, y.rounds)
                         }
                     },
                     repeat(outs, us, vs, start, body) with (rest) => |here, plan, to, G, s| {
@@ -454,7 +454,7 @@ namespace Native {
                         let a = say.around(us, vs, (same_each_round(_, us, vs, body)).found, plan, to, G, B.ns, inner);
                         let y = rest(second_part(here) with { loops = Succ(k), labels = Cons(Label::mk(only(k), None), here.labels) }, Plan::first(plan), inner.fst, a.graph, no_stretch());
                         let later = outside(k)(y.rounds);
-                        Seen::mk(append(in_these(later, append(say.stretch(G, s with { last = ns }), a.once)), and_later(k, later, append(in_these(y.rounds, a.inside), without_only_end(k, y.hints)))), later)
+                        Seen::mk(in_these(later, say.stretch(G, s with { last = ns }) ++ a.once) ++ and_later(k, later, in_these(y.rounds, a.inside) ++ without_only_end(k, y.hints)), later)
                     },
                     call(outs, us, f, xs, ls) => |here, _, to, G, s| seen(at_labels(outs, f.ways)(ls, here.labels), say.stretch(G, s with { last = args(f.params, us, to)(xs) }))
                 }

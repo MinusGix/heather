@@ -1,0 +1,128 @@
+// Cutting a file into tokens.
+//
+//   pieces(text)    everything in it, in order: the tokens, and the spaces and comments between them
+//   tokens(text)    the tokens, each with its place
+import std::text::utf8;
+import self::token;
+
+// The kind of a piece, and its text.
+struct Piece {
+    kind: Kind,
+    text: List<Char>
+}
+
+// # Values in a text
+//
+// In `f"a{x}b"`, the first `}` ends the value `x`, and the text goes on. In `f"{P { a: 1 }}"` that is the second `}`.
+// So for each value around a place we count its open braces, the innermost value first. A value ends with its
+// line at the latest: a `}` that somebody forgot doesn't change how the next line reads.
+fn Values() → Type { List<ℕ> }
+
+// Whether a `}` would end a value here.
+fn Values::may_end(values: Values()) → Bool {
+    match values {
+        [0, .._] => true,
+        _ => false,
+    }
+}
+
+// The values around what comes after a piece.
+fn Kind::then_in(kind: Kind, values: Values()) → Values() {
+    match (kind, values) {
+        (FormatStart, _) => [0, ..values],
+        (FormatEnd, [_, ..outside]) => outside,
+        (LBrace, [open, ..outside]) => [open + 1, ..outside],
+        (RBrace, [open, ..outside]) => [open - 1, ..outside],
+        (NewLine, _) => [],
+        _ => values,
+    }
+}
+
+// # The pieces
+// The kind of the longest piece that begins with `c`, and how much of `rest` belongs to it. If no kind has a text that
+// begins here, `c` is a piece by itself.
+fn first_piece(values: Values(), c: Char, rest: List<Char>) → (kind: Kind, len: ℕ) {
+    let begun := Rules::after(Kind::table(values.may_end()), c.stands_for());
+    (Rules::longest(rest.map(Char::stands_for))(begun)).unwrap_or((Other, 0))
+}
+
+fn pieces(text: List<Char>, values: Values()) → List<Piece> decreases text.len() {
+    match text {
+        [] => [],
+        [c, ..rest] => {
+            let (kind, more) := first_piece(values, c, rest);
+            [Piece { kind: kind, text: [c, ..rest.take(more)] }, ..pieces(rest.drop(more), kind.then_in(values))]
+        },
+    }
+}
+
+// # The tokens
+// The places count bytes, as the file has them in UTF-8.
+struct Token {
+    kind: Kind,
+    start: ℕ,
+    end: ℕ
+}
+
+fn Kind::is_blank(kind: Kind) → Bool {
+    match kind {
+        Space => true,
+        NewLine => true,
+        Comment => true,
+        _ => false,
+    }
+}
+
+// The tokens among these pieces, of which the first starts at `at`.
+fn placed(at: ℕ, pieces: List<Piece>) → List<Token> {
+    match pieces {
+        [] => [],
+        [piece, ..rest] => {
+            let end := at + Utf8::encode_chars(piece.text).len();
+            if piece.kind.is_blank() { placed(end, rest) } else { [Token { kind: piece.kind, start: at, end }, ..placed(end, rest)] }
+        },
+    }
+}
+
+fn tokens(text: String) → List<Token> { placed(0, pieces(text.chars, [])) }
+
+// # Examples
+// The kinds and the texts of the tokens.
+fn read(text: String) → List<Kind × String> { pieces(text.chars, []).filter(λ piece => ! piece.kind.is_blank()).map(λ piece => (piece.kind, String { chars: piece.text })) }
+
+namespace read {
+    theorem places: tokens("let é := 1; // one") = [
+        Token { kind: Let, start: 0, end: 3 },
+        Token { kind: Name, start: 4, end: 6 },
+        Token { kind: Define, start: 7, end: 9 },
+        Token { kind: Number, start: 10, end: 11 },
+        Token { kind: Semi, start: 11, end: 12 },
+    ]
+    { Refl() }
+
+    theorem longest: read("fn fns 1e5x 0..n a->b") = [
+        (Fn, "fn"), (Name, "fns"), (Number, "1e5"), (Name, "x"), (Number, "0"), (Dot, "."), (Dot, "."), (Name, "n"), (Name, "a"), (Arrow, "->"), (Name, "b"),
+    ]
+    { Refl() }
+
+    // The `}` of `P { a: 1 }` is a sign. The next one ends the value.
+    theorem value: read("f\"{{{P { a: 1 }}!\"") = [
+        (FormatStart, "f\"{{{"), (Name, "P"), (LBrace, "{"), (Name, "a"), (Colon, ":"), (Number, "1"), (RBrace, "}"), (FormatEnd, "}!\""),
+    ]
+    { Refl() }
+
+    // One without an end goes up to the end of the line, and the next line is read as always.
+    theorem no_end: read("f\"{\"oops }\n}") = [(FormatStart, "f\"{"), (Broken, "\"oops }"), (RBrace, "}")] { Refl() }
+
+    theorem no_number: read("1__2 0b12 0x1.8p3") = [(Broken, "1__2"), (Broken, "0b12"), (Number, "0x1.8p3")] { Refl() }
+
+    theorem characters: read("'\\u{e9}' '\\u{d800}' b'a' b'") = [
+        (Text, "'\\u{e9}'"), (Other, "'"), (Other, "\\"), (Name, "u"), (LBrace, "{"), (Name, "d800"), (RBrace, "}"), (Other, "'"), (Text, "b'a'"), (Name, "b'"),
+    ]
+    { Refl() }
+
+    theorem outside_ascii: read("λ x₁² ⟨Aᵀ∀⟩") = [
+        (Name, "λ"), (Name, "x₁²"), (LAngle, "⟨"), (Name, "A"), (Other, "ᵀ"), (Other, "∀"), (RAngle, "⟩"),
+    ]
+    { Refl() }
+}

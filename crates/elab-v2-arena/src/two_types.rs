@@ -24,6 +24,7 @@ pub(super) const TIMES: &str = "*";
 enum About { Anything, Nat, Named(u32) }
 
 /// A function that is written with a sign, and what its two values are about.
+#[derive(Clone, Copy)]
 pub(super) struct Times { pub(super) id: u32, about: [About; 2] }
 
 impl Times {

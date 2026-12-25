@@ -6,7 +6,7 @@ import std::memory::memory::fixed;
 import std::memory::heap::table;
 import self::at;
 
-fn three_pages(old: u64) → Fixed(3) { Fixed::new(replicate(1536, old), by omega, Region::mk(by omega, by omega), by omega) }
+fn three_pages(old: u64) → Fixed(3) { Fixed::new(List::replicate(1536, old), by omega, Region::mk(by omega, by omega), by omega) }
 
 fn items → List<u64> { [7, 1, 8, 2, 9, 3] }
 

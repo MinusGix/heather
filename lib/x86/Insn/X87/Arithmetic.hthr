@@ -25,6 +25,7 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Simd;
 import x86::Syntax::X87Instr;
+import x86::Init::Basic::{ List::map };
 
 namespace X87Op {
     fn exact(mode: RoundMode, a, b: FloatValue, x: X87Op) → ExactResult {

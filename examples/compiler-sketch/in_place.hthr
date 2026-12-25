@@ -21,7 +21,7 @@ fn means(code: List<Line>) → (Nat → Text()) → Nat → Text() {
     match code {
         Nil => |vars| vars,
         Cons(line, _) with (ih) => match line {
-            write(to, from, text) => |vars| ih(set(vars, to, append(vars(from), text)))
+            write(to, from, text) => |vars| ih(set(vars, to, vars(from) ++ text))
         }
     }
 }
@@ -36,7 +36,7 @@ fn change(files: List<Text()>, text: Text()) → Nat → List<Text()> {
     match files {
         Nil => |_| Nil,
         Cons(f, files) with (ih) => |n| match n {
-            Zero => Cons(append(f, text), files),
+            Zero => Cons(f ++ text, files),
             Succ(n) => Cons(f, ih(n))
         }
     }
@@ -60,12 +60,12 @@ inductive Refused {
 }
 
 // Setting `v` changes none of these.
-fn Untouched(holds: List<Nat>, v: Nat) → Sort { (vars: Nat → Text()) → (x: Text()) → map(holds, set(vars, v, x)) == map(holds, vars) }
+fn Untouched(holds: List<Nat>, v: Nat) → Sort { (vars: Nat → Text()) → (x: Text()) → holds.map(set(vars, v, x)) == holds.map(vars) }
 
 fn untouched_by(v, w: Nat, holds: List<Nat>, rest: Untouched(holds, v), b: Bool) → std::num::nat::same(w, v) == b → Result<Untouched(Cons(w, holds), v), Refused> {
     match b {
         true => |_| Err(Refused::not_new(v)),
-        false => |p| Ok(|vars, x| chain(map_eq(|b: Bool| Cons(if b { x } else { vars(w) }, map(holds, set(vars, v, x))), _, _, p), map_eq(|xs: List<Text()>| Cons(vars(w), xs), _, _, rest(vars, x))))
+        false => |p| Ok(|vars, x| chain(map_eq(|b: Bool| Cons(if b { x } else { vars(w) }, holds.map(set(vars, v, x))), _, _, p), map_eq(|xs: List<Text()>| Cons(vars(w), xs), _, _, rest(vars, x))))
     }
 }
 
@@ -83,7 +83,7 @@ fn untouched(v: Nat, holds: List<Nat>) → Result<Untouched(holds, v), Refused> 
 record HandedOver(holds: List<Nat>, from: Nat, to: Nat) {
     file: Nat,
     after: List<Nat>,
-    right: (vars: Nat → Text()) → (text: Text()) → change(map(holds, vars), text, file) == map(after, set(vars, to, append(vars(from), text)))
+    right: (vars: Nat → Text()) → (text: Text()) → change(holds.map(vars), text, file) == after.map(set(vars, to, vars(from) ++ text))
 }
 
 theorem set_there(vars: Nat → Text(), v: Nat, x: Text()): set(vars, v, x)(v) == x { map_eq(|b: Bool| if b { x } else { vars(v) }, _, _, std::num::nat::same_self(v)) }
@@ -110,10 +110,10 @@ theorem tail_same({ x, y: Text() }, { xs, ys: List<Text()> }, p: Cons(x, xs) == 
 
 fn hand_on(v, from, to: Nat, holds: List<Nat>, new: Untouched(Cons(v, holds), to), rest_new: Untouched(holds, to), later: Result<HandedOver(holds, from, to), Refused>, b: Bool) → std::num::nat::same(v, from) == b → Result<HandedOver(Cons(v, holds), from, to), Refused> {
     match b {
-        true => |p| Ok(HandedOver(file = 0, after = Cons(to, holds), right = |vars, text| both(chain(map_eq(|w: Nat| append(vars(w), text), _, _, std::num::nat::same_sound(v, from, p)), flip(set_there(vars, to, append(vars(from), text)))), flip(rest_new(vars, append(vars(from), text)))))),
+        true => |p| Ok(HandedOver(file = 0, after = Cons(to, holds), right = |vars, text| both(chain(map_eq(|w: Nat| vars(w) ++ text, _, _, std::num::nat::same_sound(v, from, p)), flip(set_there(vars, to, vars(from) ++ text))), flip(rest_new(vars, vars(from) ++ text))))),
         false => |_| match later {
             Err(e) => Err(e),
-            Ok(h) => Ok(HandedOver(file = Succ(h.file), after = Cons(v, h.after), right = |vars, text| both(flip(head_same(new(vars, append(vars(from), text)))), h.right(vars, text))))
+            Ok(h) => Ok(HandedOver(file = Succ(h.file), after = Cons(v, h.after), right = |vars, text| both(flip(head_same(new(vars, vars(from) ++ text))), h.right(vars, text))))
         }
     }
 }
@@ -130,13 +130,13 @@ fn hand_over(from, to: Nat, holds: List<Nat>) → Untouched(holds, to) → Resul
 record Compiled(code: List<Line>, holds: List<Nat>) {
     orders: List<Order>,
     after: List<Nat>,
-    right: (vars: Nat → Text()) → run(orders, map(holds, vars)) == map(after, means(code, vars))
+    right: (vars: Nat → Text()) → run(orders, holds.map(vars)) == after.map(means(code, vars))
 }
 
 fn then(to, from: Nat, text: Text(), code: List<Line>, holds: List<Nat>, one: HandedOver(holds, from, to), rest: Result<Compiled(code, one.after), Refused>) → Result<Compiled(Cons(Line::write(to, from, text), code), holds), Refused> {
     match rest {
         Err(e) => Err(e),
-        Ok(rest) => Ok(Compiled(orders = Cons(Order::append_to(one.file, text), rest.orders), after = rest.after, right = |vars| chain(map_eq(run(rest.orders), _, _, one.right(vars, text)), rest.right(set(vars, to, append(vars(from), text))))))
+        Ok(rest) => Ok(Compiled(orders = Cons(Order::append_to(one.file, text), rest.orders), after = rest.after, right = |vars| chain(map_eq(run(rest.orders), _, _, one.right(vars, text)), rest.right(set(vars, to, vars(from) ++ text)))))
     }
 }
 
@@ -187,13 +187,13 @@ fn all_returned(holds: List<Nat>) → (returned: List<Nat>) → Result<holds == 
 // The files that were lent are the first variables. When the machine is done, they hold what the function returns.
 record InPlace(code: List<Line>, lent: List<Nat>, returned: List<Nat>) {
     orders: List<Order>,
-    right: (vars: Nat → Text()) → run(orders, map(lent, vars)) == map(returned, means(code, vars))
+    right: (vars: Nat → Text()) → run(orders, lent.map(vars)) == returned.map(means(code, vars))
 }
 
 fn complete(code: List<Line>, lent, returned: List<Nat>, c: Compiled(code, lent), all: Result<c.after == returned, Refused>) → Result<InPlace(code, lent, returned), Refused> {
     match all {
         Err(e) => Err(e),
-        Ok(p) => Ok(InPlace(orders = c.orders, right = |vars| chain(c.right(vars), map_eq(|vs: List<Nat>| map(vs, means(code, vars)), _, _, p))))
+        Ok(p) => Ok(InPlace(orders = c.orders, right = |vars| chain(c.right(vars), map_eq(|vs: List<Nat>| vs.map(means(code, vars)), _, _, p))))
     }
 }
 

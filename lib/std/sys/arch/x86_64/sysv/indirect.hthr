@@ -18,11 +18,11 @@ fn scatter_plan(outputs: Nat) → Scatter { Bool::select(Bool::or(same(outputs, 
 fn Scatter::registers(plan: Scatter) → List<Gpr> {
     match plan {
         Compact(four) => Bool::select(four, [Rdx, Rcx, Rsi], [Rdx, Rcx]),
-        Extended(n) => take(answer_registers(), n),
+        Extended(n) => answer_registers().take(n),
     }
 }
 
-fn Scatter::count(plan: Scatter) → Nat { Succ(len(Scatter::registers(plan))) }
+fn Scatter::count(plan: Scatter) → Nat { Succ(Scatter::registers(plan).len()) }
 
 fn Scatter::capacity(plan: Scatter) → Nat { mul(8, Scatter::count(plan)) }
 
@@ -30,19 +30,19 @@ fn Scatter::words(plan: Scatter, g: Gprs) → List<BitVec(64)> { Cons(g.rax, sca
 
 fn Scatter::bytes(plan: Scatter) → List<BitVec(8)> {
     match plan {
-        Compact(four) => append(sret_scatter_bytes(), wide_fourth(four)),
-        Extended(n) => scatter_bytes(take(answer_registers(), n)),
+        Compact(four) => sret_scatter_bytes() ++ wide_fourth(four),
+        Extended(n) => scatter_bytes(answer_registers().take(n)),
     }
 }
 
-theorem Scatter::words_len(plan: Scatter, g: Gprs): len(Scatter::words(plan, g)) == Scatter::count(plan) { next_eq(scalar_len(Scatter::registers(plan), g)) }
+theorem Scatter::words_len(plan: Scatter, g: Gprs): Scatter::words(plan, g).len() == Scatter::count(plan) { next_eq(scalar_len(Scatter::registers(plan), g)) }
 
-theorem scatter_taken(rs: List<Gpr>): (n: Nat) → len(take(rs, n)) <= len(rs) {
+theorem scatter_taken(rs: List<Gpr>): (n: Nat) → rs.take(n).len() <= rs.len() {
     match rs {
         Nil => λ n => le_refl(0),
         Cons(r, t) with (ih) => λ n => match n {
-            Zero => nonneg(Succ(len(t))),
-            Succ(k) => nat_lift_le(len(take(t, k)), len(t), ih(k)),
+            Zero => nonneg(Succ(t.len())),
+            Succ(k) => nat_lift_le(t.take(k).len(), t.len(), ih(k)),
         },
     }
 }
@@ -53,6 +53,6 @@ theorem Scatter::max(plan: Scatter): Scatter::count(plan) <= 9 {
             false => nat_lift_le(2, 8, nat_lift_le(1, 7, nat_lift_le(0, 6, nonneg(6)))),
             true => nat_lift_le(3, 8, nat_lift_le(2, 7, nat_lift_le(1, 6, nat_lift_le(0, 5, nonneg(5)))))
         },
-        Extended(n) => nat_lift_le(len(take(answer_registers(), n)), 8, scatter_taken(answer_registers(), n)),
+        Extended(n) => nat_lift_le(answer_registers().take(n).len(), 8, scatter_taken(answer_registers(), n)),
     }
 }

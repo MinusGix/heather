@@ -1,10 +1,14 @@
-// A search looks at each byte at most once.
+// A search stops where it finds something, and looks at each byte at most once.
+//
+// The first theorem has the answer in it. If the byte is at place 3, the search takes at most 19 operations, however long
+// the list is. The answer is `n` if the byte isn't there.
 import self::find_byte;
 import native::forms;
 import native::native;
 import std::cost::native::adding_up;
 import std::cost::native::function;
 import std::cost::native::model;
+import std::cost::native::paying::answer;
 import std::cost::native::time;
 import std::cost::native::visits;
 import std::num;
@@ -12,7 +16,7 @@ import std::word;
 
 fn find_byte::native → Native(find_byte) { by read }
 
-theorem find_byte_time: find_byte::native.time_le(Native::operations, λ xs n c _ => 5 * n.toNat() + 4) { find_byte::native.time_counted(Refl()) }
+theorem find_byte_time: find_byte::native.time_le(Native::operations, λ xs n c fits => 5 * (find_byte(xs, n, c, fits)).toNat() + 4) { find_byte::native.time_by_answer((), Refl()) }
 
 theorem looks_at_each_byte_once(k: ℕ): find_byte::native.cost_le(Native::visits(k), λ xs n c _ => 1) {
     find_byte::native.cost_by(λ xs _ n _ c _ _ D calls clock under from s => {

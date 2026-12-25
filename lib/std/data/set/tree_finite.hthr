@@ -20,7 +20,7 @@ fn enumerate_tree<A>(xs: SetTree<A>) → List<A> {
     match xs {
         SetVacant => Nil,
         SetItem(a) => [a],
-        SetJoin(l, r) with (il, ir) => append(il, ir),
+        SetJoin(l, r) with (il, ir) => il ++ ir,
     }
 }
 
@@ -42,15 +42,15 @@ theorem tree_union_comm<A>(xs, ys: SetTree<A>): TreeSame(tree_union(xs, ys), tre
 
 theorem tree_union_idem<A>(xs: SetTree<A>): TreeSame(tree_union(xs, xs), xs) { append_self_same_members(enumerate_tree(xs)) }
 
-theorem enumerate_image_eq<A, B>(xs: SetTree<A>, f: A → B): enumerate_tree(tree_image(f, xs)) == map(enumerate_tree(xs), f) {
+theorem enumerate_image_eq<A, B>(xs: SetTree<A>, f: A → B): enumerate_tree(tree_image(f, xs)) == enumerate_tree(xs).map(f) {
     match xs {
         SetVacant => Refl(),
         SetItem(x) => Refl(),
-        SetJoin(l, r) with (il, ir) => binary(append<B>, enumerate_tree(tree_image(f, l)), map(enumerate_tree(l), f), enumerate_tree(tree_image(f, r)), map(enumerate_tree(r), f), il, ir).trans(map_append(enumerate_tree(l), enumerate_tree(r), f).symm),
+        SetJoin(l, r) with (il, ir) => binary(List::append<B>, enumerate_tree(tree_image(f, l)), enumerate_tree(l).map(f), enumerate_tree(tree_image(f, r)), enumerate_tree(r).map(f), il, ir).trans(map_append(enumerate_tree(l), enumerate_tree(r), f).symm),
     }
 }
 
-theorem enumerate_image<A, B>(xs: SetTree<A>, f: A → B): SameMembers(enumerate_tree(tree_image(f, xs)), map(enumerate_tree(xs), f)) { same_members_of_eq(enumerate_tree(tree_image(f, xs)), map(enumerate_tree(xs), f), enumerate_image_eq(xs, f)) }
+theorem enumerate_image<A, B>(xs: SetTree<A>, f: A → B): SameMembers(enumerate_tree(tree_image(f, xs)), enumerate_tree(xs).map(f)) { same_members_of_eq(enumerate_tree(tree_image(f, xs)), enumerate_tree(xs).map(f), enumerate_image_eq(xs, f)) }
 
 theorem tree_image_source<A, B>(xs: SetTree<A>, f: A → B, b: B): Iff<tree_member(b, tree_image(f, xs)), ImageWitness(enumerate_tree(xs), f, b)> { iff_trans(enumerate_image(xs, f, b), mem_image_source(enumerate_tree(xs), f, b)) }
 
@@ -74,5 +74,5 @@ theorem tree_image_identity<A>(xs: SetTree<A>): TreeSame(tree_image(|a: A| a, xs
 theorem tree_image_composition<A, B, C>(f: A → B, g: B → C, xs: SetTree<A>): TreeSame(tree_image(g, tree_image(f, xs)), tree_image(|a: A| g(f(a)), xs)) {
     let l := enumerate_tree(xs);
     let gf := |a: A| g(f(a));
-    |c: C| iff_trans(enumerate_image(tree_image(f, xs), g, c), iff_trans(image_same_members(enumerate_tree(tree_image(f, xs)), map(l, f), enumerate_image(xs, f), g, c), iff_trans(same_members_of_eq(map(map(l, f), g), map(l, gf), map_map(l, f, g), c), iff_sym(enumerate_image(xs, gf, c)))))
+    |c: C| iff_trans(enumerate_image(tree_image(f, xs), g, c), iff_trans(image_same_members(enumerate_tree(tree_image(f, xs)), l.map(f), enumerate_image(xs, f), g, c), iff_trans(same_members_of_eq(l.map(f).map(g), l.map(gf), map_map(l, f, g), c), iff_sym(enumerate_image(xs, gf, c)))))
 }

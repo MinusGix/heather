@@ -71,13 +71,13 @@ impl Ast<'_> {
         let (span, why) = match *note {
             // The elaborator and the module loader look these up.
             Class(..) | Extends(..) | Instance(_) | Decreases(..) | LoopMeasure(..) | CompoundAssign(..)
-            | Generate(_) | GeneratorCall(_) | Index(_) | Range(..) | Arguments(..) | Over(..) | Each(..) | NotIn(_) | Sign(_) => return None,
+            | Generate(_) | GeneratorCall(_) | Index(_) | Range(..) | Arguments(..) | Over(..) | Each(..) | NotIn(_) | Brackets(_) | Sign(_) => return None,
             // `splice_sections` writes these out.
             Section(..) => return None,
             // The tree already means the same. Only the formatter needs these.
             Character(_) | BorrowMut(_) | ImplicitUnit(_) | Record(_) | Definition(_) | Induction(_) | PrefixCapture(_)
             | QuestionHole(_) | Goal(..) | Fills(..) | HaveParts(_) | BindingMatch(_) | Action(..) | RunFirst(..) | Calculation(_) | Signature(_)
-            | BracedPattern(_) | ListPattern(..) | NamedTuple(..) => return None,
+            | BracedPattern(_) | ListPattern(..) | NamedTuple(..) | Opaque(..) => return None,
 
             Modifier(_, word) => match self[word.kind] {
                 "priv" | "interface" => return None,

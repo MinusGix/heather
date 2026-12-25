@@ -29,7 +29,7 @@ namespace Native {
     }
 
     fn goes_to<I, C>(ps: List<Piece<I, C>>, id: Nat) → List<Goto> {
-        match nth(ps, id) {
+        match ps.get(id) {
             None => Nil,
             Some(p) => match p.last {
                 on(to) => [to],
@@ -81,7 +81,7 @@ namespace Native {
 
     // One way of this test stays in the loop, and the other one leaves it.
     fn parts_ways<I, C>(ps: List<Piece<I, C>>, stay: List<Nat>, id: Nat) → Bool {
-        match nth(ps, id) {
+        match ps.get(id) {
             None => false,
             Some(p) => match p.last {
                 on(_) => false,
@@ -103,7 +103,7 @@ namespace Native {
 
     // This piece only goes back to the start.
     fn goes_back<I, C>(ps: List<Piece<I, C>>, head: Nat, id: Nat) → Bool {
-        match nth(ps, id) {
+        match ps.get(id) {
             None => false,
             Some(p) => match p.last {
                 on(to) => same_spot(to, Goto::piece(head)),
@@ -127,9 +127,9 @@ namespace Native {
     fn weight<I, C>(ps: List<Piece<I, C>>, items: List<Item>) → Nat {
         match items {
             Nil => 0,
-            Cons(x, _) with (rest) => match nth(ps, x.id) {
+            Cons(x, _) with (rest) => match ps.get(x.id) {
                 None => rest,
-                Some(p) => Succ(len(p.ins) + rest)
+                Some(p) => Succ(p.ins.len() + rest)
             }
         }
     }
@@ -146,7 +146,7 @@ namespace Native {
             Nil => Nil,
             Cons(x, more) with (rest) => match more {
                 Nil => Cons(x, Nil),
-                Cons(_, _) => Cons(x, way(goes_back(ps, head, x.id), append(test, rest), rest))
+                Cons(_, _) => Cons(x, way(goes_back(ps, head, x.id), test ++ rest, rest))
             }
         }
     }
@@ -157,7 +157,7 @@ namespace Native {
         let stay := lead_to(ps, items)(once);
         let round := only(true, stay, items);
         let after := only(false, stay, items);
-        let as_is := append(round, after);
+        let as_is := round ++ after;
         way(ends_with_jump(ps, head, round), match split_off(ps, stay, round) {
             None => as_is,
             Some(p) => match p.snd {
@@ -165,8 +165,8 @@ namespace Native {
                 Cons(_, _) => {
                     let long := weight(ps, p.fst);
                     let arms := way(leb(long, repeated_weight), with_tests(ps, head, p.fst, p.snd), p.snd);
-                    let turned := append(arms, append(p.fst, after));
-                    way(leb(long, copied_weight), append(p.fst, turned), turned)
+                    let turned := arms ++ p.fst ++ after;
+                    way(leb(long, copied_weight), p.fst ++ turned, turned)
                 }
             }
         }, as_is)
@@ -193,11 +193,11 @@ namespace Native {
             run(_, _) with (rest) => rest,
             branch(_, a, b) with (yes, no) => λ n => {
                 let j := n + count_there(leaves(a), more_pieces(a));
-                append(items_there(leaves(a), n, yes(Succ(n))), items_there(leaves(b), j, no(Succ(j))))
+                items_there(leaves(a), n, yes(Succ(n))) ++ items_there(leaves(b), j, no(Succ(j)))
             },
             block(a, b) with (first, then) => λ n => {
                 let j := n + more_pieces(a);
-                append(first(n), items_there(leaves(b), j, then(Succ(j))))
+                first(n) ++ items_there(leaves(b), j, then(Succ(j)))
             },
             repeat(_) with (body) => λ n => inside(loop_order(ps, n, Cons(Item::mk(n, true), body(Succ(n)))))
         }

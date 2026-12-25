@@ -40,7 +40,7 @@ fn trig_reduced(x: CReal, e, m, n, p: Nat) → TrigBox {
     }
 }
 
-fn trig_steps(x: CReal) → Nat { width(real_bound(x)) }
+fn trig_steps(x: CReal) → Nat { real_bound(x).width() }
 
 fn trig_at(x: CReal, n, p: Nat) → TrigBox {
     let k = trig_steps(x);

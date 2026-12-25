@@ -1,0 +1,121 @@
+// One `Index(xs)` for everything that has places: a list, an array, a matrix, a map.
+//
+// `Indexed` says what a place is called there (a number, a row and a column, a key), and which there are.
+import std::std;
+import std::data::map::trie_map;
+import std::data::vec::array;
+import std::linear::matrix;
+import std::tactic::ground;
+
+class Indexed<C: Sort>: Sort(1) {
+    Name: Sort,
+    Item: Sort,
+    within: C → Name → Sort,
+    get: (xs: C) → (i: Name) → ∥within(xs, i)∥ → Item,
+}
+
+struct Index<C: Indexed>(xs: C) {
+    at: C.Name,
+    inside: ∥C.within(xs, at)∥
+}
+
+fn Index::item<C: Indexed>({ xs: C }, i: Index(xs)) → C.Item { C.get(xs, i.at, i.inside) }
+
+// # Four containers
+instance<A> Indexed<List<A>> {
+    Name := ℕ,
+    Item := A,
+    within := λ xs i => i < xs.len(),
+    get := λ xs i h => at(xs, i, h)
+}
+
+instance<A, n: ℕ> Indexed<[A; n]> {
+    Name := ℕ,
+    Item := A,
+    within := λ v i => i < n,
+    get := λ v i h => v.at(i, h)
+}
+
+instance<K, m: ℕ, n: ℕ> Indexed<Matrix<K, m, n>> {
+    Name := ℕ × ℕ,
+    Item := K,
+    within := λ A at => at.fst < m ∧ at.snd < n,
+    get := λ A at h => A.entry(at.fst, at.snd, squash_map(h, λ h => h.left), squash_map(h, λ h => h.right))
+}
+
+theorem nothing_there<V>(h: ∃ v: V, None<V> = Some(v)): Empty {
+    let ⟨v, same⟩ := h;
+    by ground
+}
+
+// What is there, if something is.
+fn Option::here<V>(o: Option<V>, h: ∥∃ v: V, o = Some(v)∥) → V {
+    match o generalizing (h) {
+        Some(v) => v,
+        None => false_elim(UnsquashEmpty(squash_map(h, λ h => nothing_there(h)))),
+    }
+}
+
+instance<K: Route, V> Indexed<TrieMap<K, V>> {
+    Name := K,
+    Item := V,
+    within := λ m k => ∃ v: V, m.get(k) = Some(v),
+    get := λ m k h => (m.get(k)).here(h)
+}
+
+fn in_list(xs: List<ℕ>, i: Index(xs)) → ℕ { i.item() + 1 }
+
+fn in_array(xs: [ℕ; 4], i: Index(xs)) → ℕ { i.item() + 1 }
+
+fn in_matrix(A: Matrix<ℕ, 3, 4>, i: Index(A)) → ℕ { i.item() + 1 }
+
+fn in_map(m: TrieMap<ℕ, ℕ>, i: Index(m)) → ℕ { i.item() + 1 }
+
+fn twice<C: Indexed>(xs: C, i: Index(xs)) → C.Item × C.Item { (i.item(), i.item()) }
+
+// # When the container changes
+// The same class as `Step` in index.hthr, for all of them. The name of a place can change, as a number in a list does. The key of
+// a map stays what it is.
+class Step<C: Indexed>(xs, ys: C) {
+    kept: C.Name → Sort,
+    to: C.Name → C.Name,
+    inside: ∀ i: C.Name, kept(i) → C.within(xs, i) → C.within(ys, to(i)),
+}
+
+fn Index::follow<C: Indexed>({ xs, ys: C }, i: Index(xs), inst step: Step(xs, ys), kept: ∥step.kept(i.at)∥ := by ground) → Index(ys) {
+    Index { at: step.to(i.at), inside: squash_bind(kept, λ k => squash_map(i.inside, λ there => step.inside(i.at, k, there))) }
+}
+
+inst fn append_step<A>({ xs, new: List<A> }) → Step(xs, xs ++ new) {
+    Step {
+        kept: λ i => Unit, to: λ i => i, inside: λ i _ there => {
+            have here: i < xs.len() := there;
+            rw(len_append);
+            by omega
+        }
+    }
+}
+
+inst fn insert_step<K: Route, V>({ m: TrieMap<K, V> }, { k: K }, { v: V }) → Step(m, m.insert(k, v)) {
+    Step {
+        kept: λ a => Unit, to: λ a => a, inside: λ a _ there => {
+            let ⟨old, here⟩ := there;
+            if same: a = k { ⟨v, by ground(m.get_insert(k, v, a))⟩ } else { ⟨old, by ground(m.get_insert(k, v, a))⟩ }
+        }
+    }
+}
+
+// The place in a map is a key that is there, so it has a second name.
+fn Key<K: Route, V>(m: TrieMap<K, V>) → Sort { Index(m) }
+
+fn still_there(m: TrieMap<ℕ, ℕ>, k: Key(m)) → ℕ {
+    let now := m.insert(3, 4);
+    let j: Key(now) := k.follow();
+    j.item()
+}
+
+fn list_still(xs: List<ℕ>, i: Index(xs)) → ℕ {
+    let now := xs ++ [3];
+    let j: Index(now) := i.follow();
+    j.item()
+}

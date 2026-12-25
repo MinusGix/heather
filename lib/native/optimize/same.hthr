@@ -441,12 +441,20 @@ namespace Native {
                     random => Some(Refl()),
                     _ => None
                 },
-                peek => match b {
-                    peek => Some(Refl()),
+                load_item(v) => match b {
+                    load_item(w) => same_one(Op::load_item, widths(v, w)),
                     _ => None
                 },
-                poke => match b {
-                    poke => Some(Refl()),
+                store_item(v) => match b {
+                    store_item(w) => same_one(Op::store_item, widths(v, w)),
+                    _ => None
+                },
+                peek(v) => match b {
+                    peek(w) => same_one(Op::peek, widths(v, w)),
+                    _ => None
+                },
+                poke(v) => match b {
+                    poke(w) => same_one(Op::poke, widths(v, w)),
                     _ => None
                 },
                 lanes(n, o) => match b {
@@ -505,8 +513,10 @@ namespace Native {
                 suffix(w) => 690 + width_number(w),
                 known => 611,
                 random => 613,
-                peek => 615,
-                poke => 616,
+                load_item(w) => 900 + width_number(w),
+                store_item(w) => 910 + width_number(w),
+                peek(w) => 920 + width_number(w),
+                poke(w) => 930 + width_number(w),
                 lanes(n, o) => 1000 + mul(200, n) + lane_op_number(o)
             }
         }

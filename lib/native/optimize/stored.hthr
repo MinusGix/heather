@@ -60,11 +60,11 @@ namespace Native {
             // The buffer after the store.
             fn after(w: Width) → Terms(places(w), [Ty::buffer(w)]) { only(places(w), Op::store(w), three(places(w), Ty::buffer(w), Ty::word(Width::w64), Ty::word(w), first(Ty::buffer(w), _), second(_, Ty::word(Width::w64), _), third(_, _, Ty::word(w), _))) }
 
-            theorem read_replaced({ n: Nat }, xs: List<BitVec(n)>, i, k: Nat, v: BitVec(n), h: k < len(xs)): word_at(replace(xs, i, v), k) == Bool::select(same(i, k), v, word_at(xs, k)) {
-                let go: (b: Bool) → same(i, k) == b → word_at(replace(xs, i, v), k) == Bool::select(b, v, word_at(xs, k)) = |b| match b {
+            theorem read_replaced({ n: Nat }, xs: List<BitVec(n)>, i, k: Nat, v: BitVec(n), h: k < xs.len()): word_at(xs.replace(i, v), k) == Bool::select(same(i, k), v, word_at(xs, k)) {
+                let go: (b: Bool) → same(i, k) == b → word_at(xs.replace(i, v), k) == Bool::select(b, v, word_at(xs, k)) = |b| match b {
                     true => |q| {
                         let e = same_sound(i, k, q);
-                        J(|k: Nat, _: i == k| k < len(xs) → word_at(replace(xs, i, v), k) == v, |h| mapped(or_zero::<n>, written(xs, i, v, h)), e)(h)
+                        J(|k: Nat, _: i == k| k < xs.len() → word_at(xs.replace(i, v), k) == v, |h| mapped(or_zero::<n>, written(xs, i, v, h)), e)(h)
                     },
                     false => |q| mapped(or_zero::<n>, unchanged(xs, i, k, v, |e: k == i| ne_of_same(i, k, q, e.symm)))
                 };
@@ -83,7 +83,7 @@ namespace Native {
             // `store(b, i, v)` read at `j` is `v` if `i` is `j`, and else what `b` has there.
             fn load_stored(w: Width) → Equation {
                 Equation::plain(Nil, places(w), Op::load(w), old(w), 0, Terms::none, new(w), |v, _, a| {
-                    have inside: BitVec::toNat(v.snd.snd.snd.fst) < len(v.fst) := along(|n: Nat| BitVec::toNat(v.snd.snd.snd.fst) < n, length_replace(v.fst, _, _), a.fst.snd);
+                    have inside: BitVec::toNat(v.snd.snd.snd.fst) < v.fst.len() := along(|n: Nat| BitVec::toNat(v.snd.snd.snd.fst) < n, length_replace(v.fst, _, _), a.fst.snd);
                     ((((((), ()), (((), inside), ())), ()), ()), mapped(|x: Val(Ty::word(w))| (x, ()), read_replaced(v.fst, _, _, _, inside).symm))
                 })
             }
@@ -99,7 +99,7 @@ namespace Native {
 
             fn each_width(rule: Width → Equation) → Rules() { [rule(Width::w8), rule(Width::w16), rule(Width::w32), rule(Width::w64)] }
 
-            fn rules → Rules() { append(each_width(choose_first), append(each_width(choose_second), append(each_width(load_stored), each_width(size_stored)))) }
+            fn rules → Rules() { each_width(choose_first) ++ each_width(choose_second) ++ each_width(load_stored) ++ each_width(size_stored) }
 
             register rule rules;
         }

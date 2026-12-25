@@ -25,6 +25,7 @@ import self::program::{ Native::settle };
 import self::program;
 import self::agrees;
 import self::agrees::{ Native::in_rest };
+import std::data::store::support::{ List::map };
 
 namespace Native {
     // ## One routine
@@ -42,8 +43,8 @@ namespace Native {
     // `s` allows for everything that `x` does, if `sums` is right for the routines that it
     // calls: what comes back, and what changes.
     struct Heard(conv: Routine → Convention, sums: Routine → Summary, x: Part, s: Summary) {
-        back: (l: Nat) → l < len(x.f.ways) → Backed(few_of(x.f.params), buffers_in(nth_way(x.f.ways)(l)), exit_to(seen_of(conv, sums, x))(l), s.back(l)),
-        wrote: All_known_of(few_of(x.f.params), changing(s.wrote), len(x.f.ways), seen_of(conv, sums, x))
+        back: (l: Nat) → l < x.f.ways.len() → Backed(few_of(x.f.params), buffers_in(nth_way(x.f.ways)(l)), exit_to(seen_of(conv, sums, x))(l), s.back(l)),
+        wrote: All_known_of(few_of(x.f.params), changing(s.wrote), x.f.ways.len(), seen_of(conv, sums, x))
     }
 
     theorem backed_welcome(out, few, m: Nat, x: Option<Exit>, o: Option<Homes()>, h: Backed(few, m, x, o)): Welcome(Way::mk(out, few, names_with(Nil, few, homes_told(o))), m, x) {
@@ -56,12 +57,12 @@ namespace Native {
         }
     }
 
-    theorem no_way(ways: Ways()): (l: Nat) → len(ways) <= l → nth_way(ways)(l) = Nil {
+    theorem no_way(ways: Ways()): (l: Nat) → ways.len() <= l → nth_way(ways)(l) = Nil {
         match ways {
             Nil => λ _ _ => Refl(),
             Cons(w, ways) with (ih) => λ l => match l {
-                Zero => λ le => false_elim(below_zero(len(ways), le)),
-                Succ(l) => λ le => ih(l, le_pred(len(ways), l, le))
+                Zero => λ le => false_elim(below_zero(ways.len(), le)),
+                Succ(l) => λ le => ih(l, le_pred(ways.len(), l, le))
             }
         }
     }
@@ -109,12 +110,12 @@ namespace Native {
         let e := edges_for(conv(x.f), params);
         let told := (sums(x.f)).back;
         let back := ways_back(e.out, few, told);
-        have room: All_welcome(ways, back, seen_of(conv, sums, x)) := λ l => match below_or_ge(l, len(ways)) {
+        have room: All_welcome(ways, back, seen_of(conv, sums, x)) := λ l => match below_or_ge(l, ways.len()) {
             Inl(small) => backed_welcome(e.out, few, _, _, told(l), h.back(l, small)),
             Inr(over) => eq_subst_l(λ(us: List<Ty>) => Welcome(back(l), buffers_in(us), exit_to(seen_of(conv, sums, x))(l)), no_way(ways)(l, over), none_welcome(back(l), _))
         };
         let it := agrees(sums, few, changing((sums(x.f)).wrote), all, x.code)(no_access, e.out + most_words(ways), few, Nil, param_descs(e, params), Nil, back, first_size(params, Nil, e.first, own_areas(params)(first_own)), λ _ => le_refl(few), le_refl(few), ok, room, h.wrote);
-        both_hold(_, _, it.fst, told_as(len(ways))(told, _, λ l small is_ => unmarked(few, _, few, _, told(l), h.back(l, small), _, it.snd(l), is_)))
+        both_hold(_, _, it.fst, told_as(ways.len())(told, _, λ l small is_ => unmarked(few, _, few, _, told(l), h.back(l, small), _, it.snd(l), is_)))
     }
 
     // ## What is found is enough
@@ -190,7 +191,7 @@ namespace Native {
         }
     }
 
-    theorem found_heard(conv: Routine → Convention, sums: Routine → Summary, x: Part): Heard(conv, sums, x, summary_of(conv, sums, x)) { Heard::mk(λ l small => eq_subst_l(λ(o: Option<Homes()>) => Backed(few_of(x.f.params), buffers_in(nth_way(x.f.ways)(l)), exit_to(seen_of(conv, sums, x))(l), o), listed_nth(len(x.f.ways))(λ l => back_of(few_of(x.f.params), exit_to(seen_of(conv, sums, x))(l)), l, small), found_backed(few_of(x.f.params), _, _)), λ i small no on => in_numbers_in(i, all_seen(seen_of(conv, sums, x)), in_all_seen(i, _, len(x.f.ways), on), 6 + buffers_in(x.f.params), 1, not_nothing(i, no), small)) }
+    theorem found_heard(conv: Routine → Convention, sums: Routine → Summary, x: Part): Heard(conv, sums, x, summary_of(conv, sums, x)) { Heard::mk(λ l small => eq_subst_l(λ(o: Option<Homes()>) => Backed(few_of(x.f.params), buffers_in(nth_way(x.f.ways)(l)), exit_to(seen_of(conv, sums, x))(l), o), listed_nth(x.f.ways.len())(λ l => back_of(few_of(x.f.params), exit_to(seen_of(conv, sums, x))(l)), l, small), found_backed(few_of(x.f.params), _, _)), λ i small no on => in_numbers_in(i, all_seen(seen_of(conv, sums, x)), in_all_seen(i, _, x.f.ways.len(), on), 6 + buffers_in(x.f.params), 1, not_nothing(i, no), small)) }
 
     theorem own_there(us: List<Ty>): (k, i: Nat) → k <= i → i < k + buffers_in(us) → within(i, own_areas(us)(k)) = true {
         match us {
@@ -265,9 +266,9 @@ namespace Native {
 
     // ## Several routines
     // `known` has a summary for each of `parts`, and it is enough.
-    fn All_heard(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>, known: List<Summary>) → Sort { (i: Nat) → (x: Part) → nth(parts, i) = Some(x) → Heard(conv, sums, x, if_there(nth(known, i), nothing_known)) }
+    fn All_heard(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>, known: List<Summary>) → Sort { (i: Nat) → (x: Part) → parts.get(i) = Some(x) → Heard(conv, sums, x, if_there(known.get(i), nothing_known)) }
 
-    theorem map_heard(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>, f: Part → Summary, h: (i: Nat) → (x: Part) → nth(parts, i) = Some(x) → Heard(conv, sums, x, f(x))): All_heard(conv, sums, parts, map(parts, f)) { λ i x is_ => eq_subst_l(λ(o: Option<Summary>) => Heard(conv, sums, x, if_there(o, nothing_known)), nth_map_some(parts, f, i, x, is_), h(i, x, is_)) }
+    theorem map_heard(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>, f: Part → Summary, h: (i: Nat) → (x: Part) → parts.get(i) = Some(x) → Heard(conv, sums, x, f(x))): All_heard(conv, sums, parts, parts.map(f)) { λ i x is_ => eq_subst_l(λ(o: Option<Summary>) => Heard(conv, sums, x, if_there(o, nothing_known)), nth_map_some(parts, f, i, x, is_), h(i, x, is_)) }
 
     theorem same_heard(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>): (known, next: List<Summary>) → same_summaries(parts)(known, next) = true → All_heard(conv, sums, parts, next) → All_heard(conv, sums, parts, known) {
         match parts {
@@ -282,7 +283,7 @@ namespace Native {
                             Zero => λ x is_ => {
                                 let first := h(0, y, Refl());
                                 let b' := both_true(_, _, b.fst);
-                                have at_y: Heard(conv, sums, y, s) := Heard::mk(λ l small => eq_subst_l(λ(o: Option<Homes()>) => Backed(few_of(y.f.params), buffers_in(nth_way(y.f.ways)(l)), exit_to(seen_of(conv, sums, y))(l), o), same_backs_right(len(y.f.ways))(s.back, t.back, b'.snd, l, small), first.back(l, small)), eq_subst_l(λ(ws: List<Nat>) => All_known_of(few_of(y.f.params), changing(ws), len(y.f.ways), seen_of(conv, sums, y)), same_nats_right(s.wrote)(t.wrote, b'.fst), first.wrote));
+                                have at_y: Heard(conv, sums, y, s) := Heard::mk(λ l small => eq_subst_l(λ(o: Option<Homes()>) => Backed(few_of(y.f.params), buffers_in(nth_way(y.f.ways)(l)), exit_to(seen_of(conv, sums, y))(l), o), same_backs_right(y.f.ways.len())(s.back, t.back, b'.snd, l, small), first.back(l, small)), eq_subst_l(λ(ws: List<Nat>) => All_known_of(few_of(y.f.params), changing(ws), y.f.ways.len(), seen_of(conv, sums, y)), same_nats_right(s.wrote)(t.wrote, b'.fst), first.wrote));
                                 eq_subst_r(λ(x: Part) => Heard(conv, sums, x, s), some_same(y, x, is_), at_y)
                             },
                             Succ(i) => ih(known, next, b.snd, λ i => h(Succ(i)))(i)
@@ -298,7 +299,7 @@ namespace Native {
             Zero => λ _ => map_heard(conv, _, parts, any_summary, λ _ x _ => any_heard(conv, _, x)),
             Succ(rounds) with (ih) => λ known => {
                 let sums := sums_from(parts, known);
-                let next := map(parts, summary_of(conv, sums));
+                let next := parts.map(summary_of(conv, sums));
                 let out := λ(r: List<Summary>) => All_heard(conv, sums_from(parts, r), parts, r);
                 match bool_dec(same_summaries(parts)(known, next)) {
                     Inl(yes) => eq_subst_l(λ(b: Bool) => out(way(b, known, settle(conv, parts, rounds)(next))), yes, same_heard(conv, sums, parts)(known, next, yes, map_heard(conv, sums, parts, summary_of(conv, sums), λ _ x _ => found_heard(conv, sums, x)))),
@@ -309,7 +310,7 @@ namespace Native {
     }
 
     // ## Without calls
-    theorem no_calls(parts: List<Part>, h: any_calls(parts) = false): (i: Nat) → (x: Part) → nth(parts, i) = Some(x) → calls_in(x.code) = Nil {
+    theorem no_calls(parts: List<Part>, h: any_calls(parts) = false): (i: Nat) → (x: Part) → parts.get(i) = Some(x) → calls_in(x.code) = Nil {
         match parts generalizing (h) {
             Nil => λ i x no => false_elim(none_is_some(_, no)),
             Cons(y, parts) with (ih) => {
@@ -346,11 +347,11 @@ namespace Native {
         let ds := param_descs(edges_for(conv(x.f), x.f.params), x.f.params);
         have same_: seen_of(conv, sums', x) = seen_of(conv, sums, x) := see_alike(sums', sums, x.code)(λ f on => false_elim(not_called(f, _, on, none)), ds, ds, same_table(_, ds, first_size(x.f.params, Nil, _, _)), Nil, few);
         let own := found_heard(conv, sums', x);
-        Heard::mk(λ l small => eq_subst_r(λ(xs: Seen()) => Backed(few, buffers_in(nth_way(x.f.ways)(l)), exit_to(xs)(l), (summary_of(conv, sums', x)).back(l)), same_, own.back(l, small)), eq_subst_r(λ(xs: Seen()) => All_known_of(few, changing((summary_of(conv, sums', x)).wrote), len(x.f.ways), xs), same_, own.wrote))
+        Heard::mk(λ l small => eq_subst_r(λ(xs: Seen()) => Backed(few, buffers_in(nth_way(x.f.ways)(l)), exit_to(xs)(l), (summary_of(conv, sums', x)).back(l)), same_, own.back(l, small)), eq_subst_r(λ(xs: Seen()) => All_known_of(few, changing((summary_of(conv, sums', x)).wrote), x.f.ways.len(), xs), same_, own.wrote))
     }
 
     theorem all_settled(conv: Routine → Convention, parts: List<Part>): All_heard(conv, sums_from(parts, summaries(conv, parts)), parts, summaries(conv, parts)) {
-        let first := map(parts, summary_of(conv, λ _ => nothing_known));
+        let first := parts.map(summary_of(conv, λ _ => nothing_known));
         let out := λ(b: Bool) => {
             let r := way(b, settle(conv, parts, all_rounds(parts))(first), first);
             All_heard(conv, sums_from(parts, r), parts, r)
@@ -363,5 +364,5 @@ namespace Native {
 
     // **The code of each routine fits what its callers were told.** So no program is refused
     // because the compiler lost track of its buffers.
-    theorem always_fits(conv: Routine → Convention, all: List<BitVec(8)>, parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c), ok: (pick_code(conv, sums_from(parts, summaries(conv, parts)), all, Part::mk(f, c))).ok = true): (pick_code(conv, sums_from(parts, summaries(conv, parts)), all, Part::mk(f, c))).fits = true { heard_fits(conv, _, all, Part::mk(f, c), eq_subst_l(λ(s: Summary) => Heard(conv, sums_from(parts, summaries(conv, parts)), Part::mk(f, c), s), by_part_found(parts, f, λ i => if_there(nth(summaries(conv, parts), i), nothing_known), of_stranger(f), c, found), all_settled(conv, parts)(part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found))), ok) }
+    theorem always_fits(conv: Routine → Convention, all: List<BitVec(8)>, parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c), ok: (pick_code(conv, sums_from(parts, summaries(conv, parts)), all, Part::mk(f, c))).ok = true): (pick_code(conv, sums_from(parts, summaries(conv, parts)), all, Part::mk(f, c))).fits = true { heard_fits(conv, _, all, Part::mk(f, c), eq_subst_l(λ(s: Summary) => Heard(conv, sums_from(parts, summaries(conv, parts)), Part::mk(f, c), s), by_part_found(parts, f, λ i => if_there(summaries(conv, parts).get(i), nothing_known), of_stranger(f), c, found), all_settled(conv, parts)(part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found))), ok) }
 }

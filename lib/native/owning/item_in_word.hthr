@@ -1,0 +1,55 @@
+// Items that lie packed in a word of 64 bits, the first one lowest. `packed` proves how they behave. This file imports little, since
+// `op` does so, and everything else imports that.
+import std::core;
+import std::core::loop;
+import std::data::bitvec::core;
+import std::data::bitvec::resize;
+import native::value;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // Item `i` lies in word `i >> word_shift(w)`, and it is number `i & last_in(w)` there.
+            fn word_shift(w: Width) → u64 {
+                match w {
+                    w8 => 3,
+                    w16 => 2,
+                    w32 => 1,
+                    w64 => 0
+                }
+            }
+
+            fn last_in(w: Width) → u64 {
+                match w {
+                    w8 => 7,
+                    w16 => 3,
+                    w32 => 1,
+                    w64 => 0
+                }
+            }
+
+            // How many bits lie below item `k` of a word.
+            fn below(w: Width, k: u64) → u64 {
+                match w {
+                    w8 => k << 3,
+                    w16 => k << 4,
+                    w32 => k << 5,
+                    w64 => 0
+                }
+            }
+
+            fn all_ones(w: Width) → u64 {
+                match w {
+                    w8 => 0xff,
+                    w16 => 0xffff,
+                    w32 => 0xffff_ffff,
+                    w64 => 0xffff_ffff_ffff_ffff
+                }
+            }
+
+            fn item_in(w: Width, word, k: u64) → BitVec(bits(w)) { BitVec::resize(word >> below(w, k), bits(w)) }
+
+            fn with_item(w: Width, word, k: u64, x: BitVec(bits(w))) → u64 { (word & BitVec::complement(all_ones(w) << below(w, k))) | (BitVec::resize(x, 64) << below(w, k)) }
+        }
+    }
+}
