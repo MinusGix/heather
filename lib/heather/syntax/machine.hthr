@@ -41,24 +41,25 @@ namespace Automaton {
         [0xac, 0x2190, 0x2192, 0x2194, 0x2203, 0x2218, 0x2223, 0x2225, 0x2227, 0x2228, 0x2248, 0x2260, 0x2264, 0x2265, 0x226b, 0x22a2, 0x22a5, 0x27e8, 0x27e9]
     }
 
-    fn sign_table → Buffer(u32, 19) { Buffer { items: signs(), room: is_long(signs(), 19, Refl()) } }
-
     // Whether an odd number of these are at or before `x`.
     fn among(changes: List<u32>, x: u32) → Bool {
         let before: u64 := lower_bound(changes, x + 1);
         before & 1 = 1
     }
 
-    // Which letter of the automaton a character outside of ASCII stands for.
-    fn letter_of(x: u32) → u8 {
+    // The first place with an `x`, or `n`.
+    fn place_of(xs: List<u32>, n: u64, x: u32, fits: n.toNat() <= len(xs)) → u64 {
         let mut i: u64 := 0;
-        while i < 19 {
-            if sign_table()[i] = x {
-                return 130 + i.resize(8);
-            }
+        while i < n && xs[i] != x {
             i := i + 1;
         }
-        if x = 0x1d40 { 35 } else if among(Char::letters(), x) { 129 } else if among(Char::numerals(), x) { 128 } else if among(Char::spaces(), x) { 32 } else { 35 }
+        i
+    }
+
+    // Which letter of the automaton a character outside of ASCII stands for.
+    fn letter_of(x: u32) → u8 {
+        let sign := place_of(signs(), 19, x, is_long(signs(), 19, Refl()));
+        if sign < 19 { 130 + sign.resize(8) } else if x = 0x1d40 { 35 } else if among(Char::letters(), x) { 129 } else if among(Char::numerals(), x) { 128 } else if among(Char::spaces(), x) { 32 } else { 35 }
     }
 
     // The letter at a place whose byte isn't ASCII, and how many bytes it has. A byte that isn't UTF-8 stands for `#`.
