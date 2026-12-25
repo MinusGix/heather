@@ -1039,10 +1039,21 @@ Cycles for a step of `interpreter` in the race, and for a byte of `json_scan`, w
 
 ### Which functions are routines
 
-A function that another one calls is written into it. That is the fastest, and the graph then knows what the caller knows. Two kinds of functions need a routine of their own, and `heather build` finds them itself ([routines.rs](../../crates/k1-cli/src/build/native/routines.rs)):
+A function that another one calls is written into it. That is the fastest, and the graph then knows what the caller knows. But the kernel runs the compiler for the proof about each routine, which takes time, and one proof may take 100 million steps. So some functions need a routine of their own, and `heather build` finds them itself ([routines.rs](../../crates/k1-cli/src/build/native/routines.rs)):
 
-- **One that calls itself.** It can't be written into anything.
-- **One that is too much.** The kernel runs the compiler for the proof about each routine, and one proof may take 100 million steps. If all in one takes more, the function that is called in the fewest loops becomes a routine, and of several the largest. Then it is tried again.
+1. **One that calls itself.** It can't be written into anything.
+2. **One that is too much.** If all in one takes more than 100 million steps, the function that is called in the fewest loops becomes a routine, and of several the largest. Then it is tried again.
+3. **One that makes the proof much smaller.** If a routine takes more than half of that, the build tries the same with one function cut out, or two if the first didn't help. It stays out if the largest proof then takes at most two thirds.
+   What is called in a loop is only tried if it has a loop itself.
+
+The third rule is about time, and about room: a proof just below the limit is too much after the next small change. It never asks how fast the code is, but it has two reasons to think that a call costs little: what takes a third of the steps is large, and what has a loop runs for a while. This is what it did in the race, when it was built. (The steps are fewer by now.)
+
+| | Largest proof, in million steps | Cycles for an item | |
+| --- | --- | --- | --- |
+| `json_scan` without `word_end` | 95 → 58 | 4.6 → 4.7 | cut out |
+| `heapsort` without `sink` | 55 → 11 | the same | cut out |
+| `lz4` without `part` | 56 → 49 | 3.1 → 3.7 | not worth it |
+| `utf8_valid` without `width` | 51 → 18 | 1.7 → 8.0 | `width` has no loop, and there would be a call for each byte |
 
 What was chosen goes into a module, as if somebody had written it: `fn f::native → Native(f) { by read }` and `register native f::native` for each. So there is nothing new in any proof, and a bad choice makes slow code, or none. A file from `--proof` has these lines in it. `--report` names the routines with the reason:
 
@@ -1050,11 +1061,33 @@ What was chosen goes into a module, as if somebody had written it: `fn f::native
 sort is a routine of its own, since `kruskal_lists` with it would be too much for one proof
 ```
 
-In the race seven programs had such lines, and none has them now. Three of them, `lz4`, `json_scan` and `heapsort`, are one routine each. In `quicksort` and `queens` the function that calls itself is one. `radix_sort` and `kruskal` have one because of their size.
+**The next build takes what this one has found out.** It is in the cache, in one small file for each program. It holds for the same text of all functions that the exported ones reach, without comments and spaces, and for the same compiler. So a change in a theorem or in another function keeps it. If a choice doesn't work any more, the build starts from nothing. So the file can be wrong or missing without harm.
 
-*What it costs:* a build that finds out that a function is too much has run the compiler up to the limit, some seconds for each choice, and does so again in each build.
+*What it costs:* a first build tries, and each try costs about as much as the kernel's part of a build. `json_scan` takes twice as long the first time as after that. The same after each change of its code.
 
 *Not done:* the report doesn't say what a call saves and fetches. A function of the library that calls itself has a routine if its module isn't one that the compiler is made of. For the others the lines are needed.
+
+### Where the steps go
+
+An experiment on 25 December 2026, about the question: would it help to try the rules with the largest gain first, and to stop when little is left? The numbers are million steps for the three programs, each as one routine:
+
+| | `json_scan` | `lz4` | `interpreter` |
+| --- | --: | --: | --: |
+| Registers, layout and bytes | 38 | 34 | 24 |
+| The graph and the walk, without any rule | 25 | 12 | 11 |
+| The rules | 11 | 5 | 3 |
+| *The whole* | 74 | 51 | 38 |
+| Cycles for an item with all rules | 4.5 | 3.0 | 7.2 |
+| without any | 4.7 | 2.8 | 7.4 |
+
+**So an order among the rules wouldn't bring much here.** Without any rule at all the proof would take 7 to 11% fewer steps. In these programs the rules bring next to nothing either: what counts are the trees of tests, the tests at the end of a round and the calls that are gone, and none of that is a rule.
+In others they are worth a lot ([gains](../../bench/results/gains.md)).
+
+**A rule that doesn't fit is nearly free.** Of 340 rules 5 to 9 are used in each of these programs. To leave one of the others out saves nothing that can be measured, since the shelf only hands out those whose operation is there.
+
+**What was dear is a rule that fits and says what is known.** `below_differs` says that `x == 7` is false if `x < 7`. In `json_scan` it was tried for hundreds of tests of which the graph knew that already, and each time it had to ask for `x < 7`. That was 16 of 95 million steps. Now a class that has only one value left tries no rules. The code is the same.
+
+*What is left to look at:* half of all steps are for registers and bytes. And subtracting small numbers, mostly to find a place in a `Table`, takes a third of the optimizer's steps. In `json_scan` that is 31,000 lookups with about seven subtractions of 25 steps each, and half of the lookups are `Graph::root`, which asks what class a number belongs to by now. Mostly that is the number itself.
 
 ### Labels
 
@@ -2007,19 +2040,19 @@ RSP       +8           +16           +24
 
 - **All of this is one ordinary buffer for the program,** with the address where it begins. [`arguments(from, stack)`](../../lib/native/arguments.hthr) is a function in Heather that says which list of texts these bytes are. The reader has equations for how many there are and for number `i`, so a loop over `args` counts, and `args[i]` is a part of the buffer. There is no new type and no new operation in the compiler, and nothing is copied.
 - **Linux doesn't say how long the buffer is.** So 36 bytes of machine code in front of `main` look for the end of each text and keep the furthest one ([`last_text`](../../lib/native/machine/last_text.hthr)). They go over the arguments once.
-- **The theorem speaks of the arguments that the program was started with:** `started.Next(World::Planned(whole.plan(main, command.args)), …)`. `main` is a function of any list of texts, and the program does what `main` says of `command.args`.
-- **That no argument has a zero byte in it is not told to `main`.** It is so for `command.args`, and `Linux::Begins` says it ([`Marked`](../../lib/x86/Thread/Start.hthr)). It also says that all texts end below address 2 ^ 47. Whoever needs one of these for a proof about a program has it there. In `main` it would be a proof as one more parameter, for something that hardly any program uses.
+- **The theorem speaks of what the program was started with:** `started.Next(World::Planned(whole.plan(main, command.words)), …)`. `command.words` has the name of the program first, and then its arguments. `main` is given the arguments, and its name stands in the line about an error.
+- **That no argument has a zero byte in it is not told to `main`.** It is so for `command.words`, and `Linux::Begins` says it ([`Marked`](../../lib/x86/Thread/Start.hthr)). It also says that all texts end below address 2 ^ 47. Whoever needs one of these for a proof about a program has it there. In `main` it would be a proof as one more parameter, for something that hardly any program uses.
 
 *A program that may fail.* `main` can return `Result<Unit, Error>`, or `Result<u8, Error>` with a status. Then what Linux starts is `main` with one call after it:
 
 ```heather
 let answer := main(&mut out);
-let status := errors.status_of(answer);      // 0, or a line on the errors and 1
+let status := errors.status_of(name, answer);      // 0, or a line on the errors and 1
 ```
 
 - **`errors` is lent for this line,** also if `main` doesn't take it.
-- **The line is `why.text` and a newline,** as in every other program: `no space left`, or `error 104`. A program without memory of its own can't put such a text together, so [`tell`](../../lib/std/world/tell.hthr) sends it in pieces, and a number digit by digit. [`writes_error`](../../lib/std/world/tells.hthr) proves that the output is given `why.text`, for any `W: Write`.
-- **It doesn't have the name of the program in front yet,** as in `cat: no space left` (question 158). For that a program without `args` has to look at the stack too.
+- **The line is the name, `why.text` and a newline,** as in every other program: `cat: no space left`, or `cat: error 104`. A program without memory of its own can't put such a text together, so [`tell`](../../lib/std/world/tell.hthr) sends it in pieces, and a number digit by digit. [`writes_error`](../../lib/std/world/tells.hthr) proves that the output is given `why.text`, for any `W: Write`.
+- **The name is the one that the program was called by,** `cat` or `./cat`. It is on the stack in front of the arguments. So a program that can fail looks at the stack too, also if `main` doesn't take `args`.
 
 **What is left.** An output with a buffer, texts that are joined, and room for more than one page ([in this order](../../issues/executables-without-a-linker.md)). A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
 
