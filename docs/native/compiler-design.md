@@ -727,7 +727,38 @@ What the reader does with `push(v, x)`, in the arm where the vector is full:
 [read_or.hthr](../../lib/native/read_or.hthr) has the theorems. They are those of read.hthr once more, for code that may stop: if a part may stop, so may the whole, and if it goes on, everything is as before. For a loop this is an induction over its rounds, and for a
 call it is what the routine says itself. No other program pays for this. `Native(f)` says what it always said, and a function with such a `take` is refused there, with a hint to `Asking`.
 
-So far a function can't do both, ask for memory and print. If it stops, what it had printed has to be a beginning of what it prints in the source. [What is missing for that](../../issues/native-asks-and-prints.md).
+**If the function prints as well,** what it had printed when it stops is a beginning of what it prints in the source. `Asking(f)` says that too ([an example](../../lib/native/examples/asks_and_prints.hthr)). Take this program with 100 numbers, on a machine where the third `push` can't go on:
+
+```heather
+fn note(n: u64, out: &mut Output) {
+    let mut all := RawVec::new<u64>();
+    for i in n {
+        all.push(i);
+        let _ := out.send(b".");
+    }
+}
+```
+
+By then it has printed `..`, and in the source it prints 100 dots. That the two are a beginning of the 100 is no accident: all that anybody can do with an output is to ask it for one thing more (`Thing::ask`), so the rest of a function only adds. The reader proves this for each function, wherever code may stop:
+
+| The reader is at | What was printed at that point | What it proves of the rest of the source |
+| --- | --- | --- |
+| `all.push(i)`, in round `i` | `out`, as it is at the start of the round | after this round there is one dot more: `out` is a beginning of `out.send(b".")` |
+| the loop | what the round that stops had printed | from any state on, the rounds that are left only add. This is an induction in the source, `Loop::rule` |
+| the end | | nothing follows the loop, so the two together are the claim for `note` |
+
+This is a walk through *the source*, and no code is read for it ([later.rs](../../crates/elab-v2-arena/src/tactics/read/later.rs)). It can't be, since it is about a list with more than 2^64 items, which no word counts. It has few cases:
+
+- A `match` has both arms. So has an `if`.
+- A loop keeps it from round to round.
+- A function that calls itself, such as the one that sends a long text piece by piece, is equal to a loop by a `register native` theorem, and that one is used.
+- For what a call inside gives, such as `write_number(&mut out, x)`, it is proved once. Then it is known wherever this call stands, and nobody opens it again. So the proof is as long as the program, and not longer.
+
+Code that can't stop keeps its old theorems, and one step in the proof says that the claim holds for it. So the dots in the loop cost what they cost in a function without a vector.
+
+*It is refused* if the rest doesn't only add, such as `let x := b; b := a; x` with two outputs after a `push`, and if a function that calls itself has all three: it prints, it asks for memory, and it isn't a loop.
+
+**A choice with a vector in it,** such as `Result<RawVec<u64>, Error>`, is taken apart where it is made, as every choice. If that can't be done, since a loop gives it back, it is held in registers: which constructor it is, the block and its two words, and the error. For an error there is an empty block in that place.
 
 *We decided against:*
 

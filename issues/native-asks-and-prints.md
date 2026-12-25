@@ -1,6 +1,6 @@
 ---
 title: The reader takes a function that asks for memory and prints
-status: open
+status: closed
 labels: [native,reader]
 area: heather-in-heather
 milestone: [native-compiler]
@@ -27,3 +27,11 @@ fn f(v: &mut RawVec<u64>, out: &mut Output) → u64 { v.push(1); out.send(b"x") 
 3. Code that can't stop keeps the theorems of read.hthr. Then only the few places after a `take` need 2.
 
 **Done when** `last_first` with `RawVec` in the place of `RoomVec` is read as `Asking(main)`.
+
+## Log
+
+### 2026-12-25
+
+Built as described: [stops.rs](../crates/elab-v2-arena/src/tactics/read/stops.rs) has the claims (1 and 3) and [later.rs](../crates/elab-v2-arena/src/tactics/read/later.rs) the walk through the source (2). `last_first` with `RawVec` is read, and so are nine of the fourteen programs of [through.hthr](../crates/k1-cli/tests/through.hthr) ([test](../crates/k1-cli/tests/through.rs)). The other five have a number in ℕ in a loop or a pair, or the arguments of the program as a list, which has nothing to do with this.
+
+Two things were different from the plan. A call can stand in the source twice, once opened and once by its name, so what is known of its things is known of the call and isn't a new variable. The first version had one there, and the proof in a retry loop ("a signal came, so there is one signal less") didn't fit any more. And `Result<RawVec, Error>` beside an output had to be held in registers, with an empty block for an error.
