@@ -37,6 +37,8 @@ warning: `Scope` is a value and takes nothing: write `Scope`
 
 `lib/` has 8,561 places: 799 calls without `()`, 411 theorems with one, and 7,351 values with one, most of them types in `lib/native` such as `Path()`. `scripts/respell` changes them ([the pass](../docs/library/spelling-pass.md)).
 
+The warnings are through the full check of 2026-12-25. What waits is the moment for the pass, and [question 434](../docs/questions.md): whether the 7,351 values are right.
+
 ## Done when
 
 The pass is through, and the warning is an error. `Wrong` in `crates/elab-v2-arena/src/brackets.rs` has the four cases.
