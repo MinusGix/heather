@@ -4,7 +4,7 @@ Minus, 25 December: "Many of the long calls are due to questionable design, lack
 
 After [the layout](layout-design.md), 10,892 lines are still longer than 200 characters. 4,296 are in `lib/x86`, translated from Rattle, and 722 in `lib/c0`. This page is about the other 5,874, the ones written in Heather. Below is what makes them long, the most frequent first.
 
-**How it was counted.** A small script reads the calls and brackets of each line. A reason counts for a line if it covers a good part of it, mostly 40%. A line can have several. 622 have none of these, so they are only deep. The numbers are good for an order, and not to the last digit. Where it says *tried*, the shorter form checks.
+**How it was counted.** A small script reads the calls and brackets of each line. A reason counts for a line if it covers a good part of it, mostly 40%. A line can have several. 622 have none of these. Most of them are calls in calls. The numbers are good for an order, and not to the last digit. Where it says *tried*, the shorter form checks.
 
 ## What to do first
 
@@ -14,7 +14,7 @@ These three need no thought about any single proof, so a script can do them, and
 2. **Braces for parameters that nobody fills in.** 76 parameters get `_` in nine of ten calls, 4,987 times together. `both_true(_, _, h)` alone stands there 443 times.
 3. **`(a, b, c)` for `(a, (b, c))`.** It is the same term, 2,103 times in 234 files.
 
-Then the proofs with `trans`, `along` and `mapped` (1, 2 and 9). They are the largest group, and five of the seven that I tried became one `by rw(…)` or `by ground(…)`.
+Then the proofs with `trans`, `along` and `mapped` (1, 2 and 8). They are the largest group, and five of the seven that I tried became one `by rw(…)` or `by ground(…)`.
 
 ## The twenty reasons
 
@@ -54,7 +54,7 @@ As `λ(n: ℕ) =>` above. What stands around the lambda nearly always says the t
 made_allowed_is(p, t, w, new.vals, works(new.vals), o, ns, vs, g, G2, holds_later(p, g, e2.vals, new.vals, grows_with(e2, gives(o), compute(o)(vs)), G2, h2), held, old.fst);
 ```
 
-IMPLICIT So this is a question of design: what always goes together (`p, g, G2, held` here) is one structure with a name, or the parameters of a namespace.
+*Tried* on 15 long lines: the checker finds 47 of their 201 arguments by itself, and with `_` for those the lines are 15% shorter. So a part of it is missing braces, and most is design: what always goes together, such as `p`, `g`, `G2` and `held` here, can be a structure with a name, or the parameters of a namespace.
 
 ### 5. A constructor with many fields and no names: 693
 
