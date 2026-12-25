@@ -116,7 +116,7 @@ variants!(Expr, Path(p), Nat(n), Str(s), Hole(n), InferredSort, Ranged(e), Withi
 variants!(Stmt, Bind {binding, name, ty, value}, Assign(l, r), Return(e), While(c, b),
     For {iter, capture, body}, Eval(e));
 variants!(Pattern, Wild, Nat(n), Path(p, args), Tuple(ps), Field(n, p), Rest);
-variants!(Surface, GeneratorCall(d), Cases(s, p), LoopInvariant(s, e), CompoundAssign(s, n),
+variants!(Surface, Test(d), GeneratorCall(d), Cases(s, p), LoopInvariant(s, e), CompoundAssign(s, n),
     OpenRange(e, b), ListPattern(p, t), BracedPattern(p),
     Suffices(s, n, e), Injection(e, b),
     RestUpdate(e), HaveParts(e), WithinUntyped(e, n), QuestionHole(e), Method(n, ps, e), MetaTarget(d, e),
