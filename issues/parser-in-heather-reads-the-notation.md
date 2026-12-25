@@ -9,7 +9,7 @@ updated: 2026-12-24
 ---
 
 `lib/k1` has a parser and an elaborator written in Heather, and `core_in_order` (`crates/k1-corpus/tests/k1_in_k1.rs`) gives it `lib/std/core/logic`, `bool`, `option`, `pair` and `result`.
-It reads the older spelling. So these five files, the first that a reader opens, can't get the new one, and `scripts/respell` leaves them out.
+It reads the older spelling. So these files, the first that a reader opens, can't get the new one, and neither can `std/data/list/core`, `list`, `std/data/store/support` and `k1/kernel/level` and `expr`, which `real_modules_elaborate_alike` reads. `scripts/respell` leaves the ten out.
 
 One rule of `scripts/respell` at a time, on 2026-12-24:
 
@@ -21,4 +21,4 @@ One rule of `scripts/respell` at a time, on 2026-12-24:
 
 ## Done when
 
-It reads these forms, and `SECOND_READER` in `scripts/respell` is empty, or, after the pass, the five files are in the new spelling.
+It reads these forms, and `SECOND_READER` in `scripts/respell` is empty, or, after the pass, the ten files are in the new spelling.

@@ -39,6 +39,9 @@ Everything checks afterwards, and no declaration of any file is another term. Th
 - **`= true`** between two values of a type that computes to `Bool`. Without it the term says `Bool`, and before it said the longer name of the type.
 - `x86/Thread/SendAll.hthr` came out unchanged, because the proof that breaks isn't the one with the `&&`. With `--without bool` it works.
 
+**The full test suite ran on that copy**, with the converted library in place of `lib/`: 1343 passed, 1 failed, 12 ignored. The one was `real_modules_elaborate_alike`, which reads five files with the parser in Heather that
+the script had not left out. With these as they were, it passes, and all of `std` and `k1` check. The suite was not run again. So nothing else reads the text of `lib/`.
+
 **The `()` of calls** came last, and was tried alone, with `--only-calls`, on `lib/` of 747776e17 with `std/text`: 471 files, 11 minutes on 2 cores, nothing left out, and no other term.
 It works by itself, before or after the others.
 
@@ -50,8 +53,8 @@ It works by itself, before or after the others.
 
 The checker says which is which ([[parentheses-of-a-call]]). `values` is a rule of its own, since one could also want `fn zero()` in the declaration. Most of its places are types in `lib/native`.
 
-**Five files have a second reader.** The parser written in Heather (`lib/k1`) reads `std/core/logic`, `bool`, `option`, `pair` and `result`, and `core_in_order` in `crates/k1-corpus` compares what it finds. Each rule was tried
-alone on them. The parser reads `=`, and none of the others that apply there. So the script leaves these files out, until that parser knows the forms ([[parser-in-heather-reads-the-notation]]).
+**Ten files have a second reader.** The parser written in Heather (`lib/k1`) reads `std/core/logic`, `bool`, `option`, `pair` and `result`, `std/data/list/core` and `list`, `std/data/store/support`, and `k1/kernel/level` and `expr`, and
+`crates/k1-corpus/tests/k1_in_k1.rs` compares what it finds. Each rule was tried alone on the five of `std/core`. The parser reads `=`, and none of the others that apply there. So the script leaves these files out, until that parser knows the forms ([[parser-in-heather-reads-the-notation]]).
 
 ## Which rewrites
 

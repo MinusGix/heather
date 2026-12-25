@@ -48,6 +48,9 @@ pub struct Library {
 #[derive(Default, Clone)]
 struct Edit { before: String, text: Option<String>, after: String }
 
+/// Whether it is a `∀`, the type if it is written, the λ's parameters and its body.
+type Binder<'a> = (bool, Option<ExprId>, &'a [Node<Param>], ExprId);
+
 struct Respell<'a> {
     ast: &'a Ast<'a>,
     source: &'a str,
@@ -215,7 +218,7 @@ impl<'a> Respell<'a> {
     /// `h.symm` and `h.trans(k)` for `iff_sym(h)` and `iff_trans(h, k)`.
     fn iff(&mut self, id: ExprId) -> bool {
         let Expr::Call(f, _) = self.ast[id].kind else {
-            if self.word(id) != "" && let Some(new) = iff(self.word(id)) && self.may("iff") { self.put(self.first(id), new); return true }
+            if !self.word(id).is_empty() && let Some(new) = iff(self.word(id)) && self.may("iff") { self.put(self.first(id), new); return true }
             return false
         };
         // It has no arguments, so no `()` either.
@@ -284,7 +287,7 @@ impl<'a> Respell<'a> {
     }
 
     /// The function in `Pi(λ x => P)`, `∀ x: A, P`, `(x: A) → P`, `Exists<A>(λ x => P)` or `∃ x: A, P`.
-    fn binder(&self, id: ExprId) -> Option<(bool, Option<ExprId>, &'a [Node<Param>], ExprId)> {
+    fn binder(&self, id: ExprId) -> Option<Binder<'a>> {
         if self.each.contains(&id) { return None }
         let Expr::Call(f, args) = &self.ast[id].kind else { return None };
         let [arg] = args.as_slice() else { return None };

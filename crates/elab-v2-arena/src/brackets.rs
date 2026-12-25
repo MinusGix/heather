@@ -72,7 +72,7 @@ impl Elab<'_, '_> {
     /// Look at a call without arguments, `x.f`, `x.f()`, `f` or `f()`.
     pub(super) fn look_at_brackets(&mut self, head: Index, name: s::Span, id: u32, after_dot: bool, call: bool) {
         let called = self.module.called.get(&id).copied();
-        let m = &*self.module;
+        let m = &self.module;
         let theorem = called.is_none() && !m.observations.contains_key(&id) && !m.families.contains_key(&id) && m.built_by(id).is_none()
             && !matches!(m.definitions.get(id as usize), Some(Some(_)));
         if called.is_none() && !theorem { return }

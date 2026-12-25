@@ -39,7 +39,7 @@ has to be left out. A proof that gets much slower without
 `generalizing` keeps it. What was left out is listed at the end, and a file that can't be mended
 like this stays as it was.
 
-The first files of `lib/std/core` stay as they are, because the parser written in Heather reads them too.
+Ten files stay as they are but for the `()`, because the parser written in Heather reads them too.
 `lib/c0` has a root of its own, and an `And` of its own: `scripts/respell --root lib/c0 --without logic lib/c0`.
 
 A second run changes nothing. It works before `scripts/equations` or after it, on `lib/` or on the
@@ -54,7 +54,8 @@ RULES = ["generalizing", "truth", "list", "pair", "range", "equal", "logic", "ex
 
 
 # Heather's parser in lib/k1 reads these too, and it knows the older spelling (crates/k1-corpus/tests/k1_in_k1.rs).
-SECOND_READER = [f"std/core/{name}.hthr" for name in ("logic", "bool", "option", "pair", "result")]
+SECOND_READER = [f"{name}.hthr" for name in ("std/core/logic", "std/core/bool", "std/core/option", "std/core/pair", "std/core/result",
+                                             "std/data/list/core", "std/data/list/list", "std/data/store/support", "k1/kernel/level", "k1/kernel/expr")]
 
 
 def search(now):
