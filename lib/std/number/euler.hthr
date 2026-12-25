@@ -166,6 +166,14 @@ namespace Prime {
         euler(h.invertible(g))
     }
 
+    // So a power is the inverse. That is how programs compute it for a large prime.
+    theorem mul_pow({ p: ℕ }, h: Prime(p), { x: Mod(p) }, g: ¬(x = 0)): x * x ^ (p - 2) = 1 {
+        have large: 2 <= p := h.large;
+        have one_less: p - 1 - 1 = p - 2 := by omega;
+        rw(-one_less, -Mod::pow_split(x, (by omega: 0 < p - 1)));
+        h.pow_pred(g)
+    }
+
     theorem fermat({ p: ℕ }, h: Prime(p), x: Mod(p)): x ^ p = x {
         have split: x ^ p = x * x ^ (p - 1) := Mod::pow_split(x, h.pos);
         if zero: x = 0 { by ring(split, zero) } else { by ring(split, h.pow_pred(zero)) }
