@@ -1,6 +1,6 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 65 modules
+Run these commands here with Lean 4.19.0 and Bash. All 67 modules
 use only Lean and Std. The audit lists all 1,745 explicitly named public theorems.
 
 ```sh
@@ -29,7 +29,7 @@ lake clean && lake build
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); n=ns $2; sub(/.*_root_\./, "", n); print "#print axioms " n}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,Declare,Generated,Telescope,Family,Block,Values,Recursor,Admit,Structures,Records,Corec,Signatures,Natural,Once,Finite,Rename,Thin,Count,Word,Checker,Accept,Read,Write,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,Declare,Generated,Telescope,Family,Block,Values,Recursor,Admit,Structures,Records,Corec,Signatures,Natural,Once,Finite,Rename,Thin,Count,Word,Machine,Grow,Checker,Accept,Read,Write,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
 } | lake env lean --stdin
 ```
 
@@ -3839,6 +3839,17 @@ Large files need a large stack: `ulimit -s 1000000`.
 a question needs, and a definition unfolds when nothing else is left. When two calls have the same head, their arguments are compared first.
 Each term on the way is typed again, because nobody has proved for these rules that computation keeps
 types. That is most of the work. `Memo` keeps the types and comparisons that are known already.
+
+**A machine that doesn't type each term again** (`Machine.lean`). Compute `f (2 + 3)` with `f = λ x. x * x + x`. The checker used to write `(2+3) * (2+3) + (2+3)` and type
+all of it anew, at every step, and for tables of thousands of entries that never ended. The machine keeps the body `x * x + x`, which was typed once with an unknown `x`, together
+with a note that `x` stands for `2 + 3`, and computes `2 + 3` at most once. The typing of the filled-in term follows from the two by a theorem (`Good.typed`), and each step of the
+machine is a theorem as well (`enter` for a call, `graft_app` for a recursor, `plus` for an addition that is written out). One thing isn't known in general: that the function that comes out of a computation
+takes the type that the argument has. So the machine compares these two types when it runs. Mostly they are the same text.
+
+* **When it is used.** First the checker without it gets the number of steps that you give, since that is quicker for most declarations. What isn't finished then goes to the machine, with 20 times as many of its short steps.
+* **What is kept for later declarations** (`Grow.lean`). What was found out about the inside of a definition holds after more declarations, too. So the decoder of x86 is typed once for a whole run, not once for each test.
+* **Large terms that are equal** (`Expr.same`). Two terms can be equal, with parts that are used many times, and be built apart. Comparing them part by part takes a time that doubles with each level. For terms with 256 parts or more, the
+  checker remembers by their addresses which pairs were equal. The result can't depend on an address, by a proof.
 
 **Short contexts** (`Rename.lean`, `Thin.lean`). The same comparison often comes up at many places inside a proof, each with other
 variables around it. For `x + 0 = x` under `λ (A: Type) (x: Nat) (h: P(A)) => …`, only `x` matters. So the checker first drops the variables

@@ -45,6 +45,8 @@ structure Memo (D : Signature) where
   same : DHashMap (Ctx × Expr × Expr × Expr) fun k => PLift (Conv D k.1 k.2.1 k.2.2.1 k.2.2.2) := {}
   /-- Comparisons that failed. -/
   apart : HashSet (Ctx × Expr × Expr × Expr) := {}
+  /-- Those that `limited` has to take back. -/
+  recent : List (Ctx × Expr × Expr × Expr) := []
   /-- Questions that wait for others, each with how many it waits below. Coming back to one of them is a no for now. -/
   asking : HashMap (Ctx × Expr × Expr × Expr) Nat := {}
   /-- The outermost of these that a no since then rests on. Such a no isn't remembered, since it can turn out to be a yes. -/
@@ -95,18 +97,22 @@ def attempt {α : Type} (x : M D α) : M D (Option α) :=
 
 /-- Nothing if this fails or takes more than `n` steps. -/
 def limited {α : Type} (n : Nat) (x : M D α) : M D (Option α) := do
-  let before ← get
-  modify fun m => { m with steps := min n m.steps }
+  -- To hold on to the whole state would copy every table at its next change.
+  let steps := (← get).steps
+  let recent := (← get).recent
+  let rests := (← get).rests
+  modify fun m => { m with steps := min n m.steps, recent := [] }
   let r ← tryCatch (some <$> x) fun _ => return none
-  modify fun m => { m with steps := before.steps - (min n before.steps - m.steps), apart := before.apart, asking := before.asking, rests := before.rests }
+  modify fun m => { m with steps := steps - (min n steps - m.steps), apart := m.recent.foldl .erase m.apart, recent, rests }
   return r
 
 /-- What recognizes a function goes by how a term looks after some steps. The machine would write it in another way. -/
 def plainly {α : Type} (x : M D α) : M D (Option α) := do
-  let before ← get
+  let plain := (← get).plain
+  let heads := (← get).heads
   modify fun m => { m with plain := true, heads := {} }
   let r ← limited 10000 x
-  modify fun m => { m with plain := before.plain, heads := before.heads }
+  modify fun m => { m with plain, heads }
   return r
 
 /-- Try `x` for a while, then `y`, and then `x` to the end. -/
@@ -535,7 +541,7 @@ partial def infer (G : Ctx) (e : Expr) : M D { A // Direct D G e A } := do
     else do
       tick
       -- Very large terms take long. The machine is the better one for those.
-      if e.size ≥ 65536 && (← get).plain then modify fun m => { m with steps := m.steps - e.size / 65536 }
+      if e.size ≥ 65536 then modify fun m => { m with steps := m.steps - e.size / 65536 }
       synthesize G e
   modify fun m => { m with types := m.types.insert (G, e) r }
   return r
@@ -1580,9 +1586,11 @@ partial def same (G : Ctx) (T a b : Expr) (ha : HasType D G a T) (hb : HasType D
   let p ← tryCatch work fun e => do
     modify fun m =>
       let final := m.rests.all (depth ≤ ·)
+      let no := final && e matches .refused _
       { m with
         asking := m.asking.erase question
-        apart := if final && e matches .refused _ then m.apart.insert question else m.apart
+        apart := if no then m.apart.insert question else m.apart
+        recent := if no then question :: m.recent else m.recent
         rests := if final then earlier else some (min (m.rests.getD depth) (earlier.getD depth)) }
     throw e
   modify fun m => { m with asking := m.asking.erase question, same := m.same.insert question p, rests := earlier }
