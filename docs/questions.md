@@ -129,7 +129,7 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 
 ### How much work a program does
 
-A theorem can say how long a compiled program takes at most, such as `(17 * n + 10) * n + 1` operations for insertion sort. For loops that count up, Heather finds the number by itself. The number belongs to the compiled code, so it changes with the compiler.
+A theorem can say how long a compiled program takes at most, such as `17 * n * n + 10 * n + 1` operations for insertion sort. For loops that count up, Heather finds the number by itself. The number belongs to the compiled code, so it changes with the compiler.
 [The reasons for each](library/cost-design.md#a-guard-and-the-complexity-of-a-method), with an example and what a textbook does.
 
 | | Question | Recommended | Waits |

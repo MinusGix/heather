@@ -1,0 +1,15 @@
+// How long insertion sort takes: at most `12 * n * n + 12 * n + 1` operations for `n` words.
+//
+// The inner loop goes down, from the word that is put in its place to the start of the list. Heather sees that its
+// counter is below `n` when it starts, and loses 1 in each round.
+import self::insertion_sort;
+import native::forms;
+import native::native;
+import std::cost::native::function;
+import std::cost::native::time;
+import std::num;
+import std::word;
+
+fn insertion_sort::native → native::native::Native(insertion_sort) { by read }
+
+theorem insertion_sort_time: insertion_sort::native.time_le(Native::operations, λ xs n _ => 12 * n.toNat() * n.toNat() + 12 * n.toNat() + 1) { insertion_sort::native.time_counted(Refl()) }
