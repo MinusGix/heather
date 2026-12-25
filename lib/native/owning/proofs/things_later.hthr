@@ -360,22 +360,33 @@ namespace Native {
 
             // # The second entrance of a routine
 
+            // Writing there asks Linux for nothing.
+            theorem since_run(
+                k: Lent, a: Value, s: Space, start: BitVec(64),
+                held: Since(k, a)(Value::mk(the_memory, s)),
+                item: Width,
+            ):
+                (xs: List<BitVec(Native::bits(item))>) → Since(k, a)(Value::mk(the_memory, s.with_run(item, start)(xs)))
+            {
+                match item {
+                    w64 => λ _ => held,
+                    w8 => λ _ => held,
+                    w16 => λ _ => held,
+                    w32 => λ _ => held,
+                }
+            }
+
             // What comes back are words, and the memory. Nobody was asked for more there.
             theorem since_out(
                 k: Lent, a: Value, s: Space, start: BitVec(64),
                 held: Since(k, a)(Value::mk(the_memory, s)),
-                us: List<Ty>,
-                ok: words_then(us),
+                item: Width, us: List<Ty>,
+                ok: words_then(item, us),
             ): (v: Vals(us)) → All_since(k, a, listed(way_out(us))(values_out(s, start, us)(v))) {
                 match us {
                     [] => λ _ => (),
                     [u, .._] with (ih) => match u {
-                        buffer(w) => match w {
-                            w64 => λ _ => (held, ()),
-                            w8 => impossible_ft(ok),
-                            w16 => impossible_ft(ok),
-                            w32 => impossible_ft(ok),
-                        },
+                        buffer(w) => λ v => (since_run(k, a, s, start, held, w)(v.fst), ()),
                         word(_) => λ v => (since_other(k, a, _, Refl()), ih(ok)(v.snd)),
                         bit => λ v => (since_other(k, a, _, Refl()), ih(ok)(v.snd)),
                         thing(_) => impossible_ft(ok),
@@ -388,8 +399,8 @@ namespace Native {
             theorem since_ways_out(
                 k: Lent, a: Value, s: Space, start: BitVec(64),
                 held: Since(k, a)(Value::mk(the_memory, s)),
-                ways: Ways,
-                ok: all_ways(ways),
+                item: Width, ways: Ways,
+                ok: all_ways(item, ways),
             ):
                 (r: Left(ways))
                     → All_since(k, a, returned(native::entrance::Native::ways_out(ways))(outcome_out(s, start, ways)(r)).snd)
@@ -399,7 +410,7 @@ namespace Native {
                     [us, ..rest] with (ih) => λ(r: Vals(us) ∨ Left(rest)) => {
                         let both := Bool::and_true_split(_, _, ok);
                         match r {
-                            Inl(v) => since_out(k, a, s, start, held, us, both.left)(v),
+                            Inl(v) => since_out(k, a, s, start, held, item, us, both.left)(v),
                             Inr(y) => ih(both.right)(y),
                         }
                     },
@@ -415,7 +426,7 @@ namespace Native {
                     λ f v x => All_since(k, a, listed(f.params)(v)) → All_since(k, a, returned(f.ways)(x).snd),
                     λ e name is_ v x h all => {
                         let t := entrance_types(name, e.params(), native::entrance::Native::ways_out(e.ways), e, is_);
-                        carry(λ(x: Left(native::entrance::Native::ways_out(e.ways))) => All_since(k, a, returned(native::entrance::Native::ways_out(e.ways))(x).snd), _, _, h.proof.is_, since_ways_out(k, a, v.fst, v.snd.fst, all.fst, e.ways, Bool::and_true_split(_, _, t.fine).right)(h.witness))
+                        carry(λ(x: Left(native::entrance::Native::ways_out(e.ways))) => All_since(k, a, returned(native::entrance::Native::ways_out(e.ways))(x).snd), _, _, h.proof.is_, since_ways_out(k, a, v.fst, v.snd.fst, all.fst, e.item, e.ways, Bool::and_true_split(_, _, t.fine).right)(h.witness))
                     },
                     f,
                 )(v, x, h)

@@ -8,7 +8,6 @@ import native::forms;
 import native::native;
 import std::cost::native::function;
 import std::cost::native::optimized;
-import std::cost::native::paying::function;
 import std::cost::native::time;
 import std::num;
 import std::word;
@@ -16,12 +15,12 @@ import std::word;
 fn merge::native → native::native::Native(merge) { by read }
 
 theorem merge_time: merge::native.time_le(Native::operations, λ to xs ys _ _ => 11 * xs.len() + 11 * ys.len() + 15) {
-    merge::native.time_paid(Refl())
+    merge::native.time_counted(Refl())
 }
 
 // After the optimizer, from which the machine code is made.
 theorem merge_better_time:
     merge::native.code_time_le(Native::operations, merge::native.better(), λ to xs ys _ _ => 8 * xs.len() + 8 * ys.len() + 11)
 {
-    merge::native.code_time_paid(Refl())
+    merge::native.code_time_counted(Refl())
 }

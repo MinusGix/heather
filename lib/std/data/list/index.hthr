@@ -1,0 +1,316 @@
+// A position that is inside of a list, as a value: `Index(xs)`.
+//
+//     fn List::index_of(xs: List<A>, x: A) → Option<Index(xs)>
+//     xs[i]                         // needs no proof, for `i: Index(xs)`
+//
+// `Index(xs)` counts in ℕ, and `Index(xs, u64)` in a word, which machine code can hold. `Gap(xs)` is a
+// place between two items or at an end, so there is one more of them.
+//
+// A position is for its own list. When a program changes the list,
+//
+//     let j: Index(ys) := i.follow();
+//
+// is what became of `i` by all that happened between `xs` and `ys`. Each operation says once what it does
+// (`Index::Step`), and the search for instances puts that together.
+//
+// In a loop, plain numbers are simpler, since Heather finds that they stay inside. This type is for what
+// a function takes and gives back. docs/library/index-design.md has the reasons.
+import self::facts;
+import self::list;
+import self::loop;
+import self::words;
+import self::written;
+import std::finite::compare;
+import std::num::facts;
+import std::num::natural;
+import std::tactic::ground;
+
+struct Index<A>(xs: List<A>, N: Type := ℕ, inst number: Natural<N>) {
+    at: N,
+    inside: ∥at.toNat() < xs.len()∥,
+}
+
+struct Gap<A>(xs: List<A>, N: Type := ℕ, inst number: Natural<N>) {
+    at: N,
+    inside: ∥at.toNat() <= xs.len()∥,
+}
+
+theorem Index::below<A, N: Natural>({ xs: List<A> }, i: Index(xs, N)): i.at.toNat() < xs.len() { i.inside }
+
+theorem Gap::below<A, N: Natural>({ xs: List<A> }, g: Gap(xs, N)): g.at.toNat() <= xs.len() { g.inside }
+
+// The same where the number is seen as itself, and not through its class.
+theorem Index::below_nat<A>({ xs: List<A> }, i: Index(xs)): i.at < xs.len() { i.inside }
+
+theorem Index::below_word<A>({ xs: List<A> }, i: Index(xs, u64)): i.at.toNat() < xs.len() { i.inside }
+
+theorem Gap::below_nat<A>({ xs: List<A> }, g: Gap(xs)): g.at <= xs.len() { g.inside }
+
+theorem Gap::below_word<A>({ xs: List<A> }, g: Gap(xs, u64)): g.at.toNat() <= xs.len() { g.inside }
+
+register omega Index::below;
+
+register omega Index::below_nat;
+
+register omega Index::below_word;
+
+register omega Gap::below;
+
+register omega Gap::below_nat;
+
+register omega Gap::below_word;
+
+// `xs[i]`, for this list and no other. After an insertion in front the number can still be inside, but another item is there.
+instance<A, N: Natural, xs: List<A>> Operator::Index<List<A>, Index(xs, N), A> {
+    within := λ ys i => ys = xs,
+    get := λ ys i h => at(xs, i.at.toNat(), i.inside),
+}
+
+// `xs[i] := x`
+instance<A, N: Natural, xs: List<A>> Operator::Store<List<A>, Index(xs, N), A> {
+    room := λ ys i => ys = xs,
+    put := λ ys i x h => put_at(xs, i.at.toNat(), x, i.inside),
+}
+
+fn Index::of<A>(xs: List<A>, i: ℕ, h: ∥i < xs.len()∥ := by omega) → Index(xs) { Index { at: i, inside: h } }
+
+theorem Index::of_at<A>(xs: List<A>, i: ℕ, h: ∥i < xs.len()∥): Index::of(xs, i, h).at = i { Refl() }
+
+register omega Index::of_at;
+
+// `Gap::of(xs, 0)` is in front of all, and `Gap::of(xs, xs.len())` behind them.
+fn Gap::of<A>(xs: List<A>, i: ℕ, h: ∥i <= xs.len()∥ := by omega) → Gap(xs) { Gap { at: i, inside: h } }
+
+theorem Gap::of_at<A>(xs: List<A>, i: ℕ, h: ∥i <= xs.len()∥): Gap::of(xs, i, h).at = i { Refl() }
+
+register omega Gap::of_at;
+
+// Two that count the same are the same.
+theorem Index::ext<A>({ xs: List<A> }, { i, j: Index(xs) }, same: i.at = j.at): i = j {
+    let ⟨a, inside⟩ := i;
+    let ⟨b, inside⟩ := j;
+    by ground
+}
+
+namespace Index<A>({ xs: List<A> }) {
+    // The places beside it.
+    fn before(i: Index(xs)) → Gap(xs) { Gap { at: i.at, inside: by omega } }
+
+    fn after(i: Index(xs)) → Gap(xs) { Gap { at: i.at + 1, inside: by omega } }
+
+    theorem before_at(i: Index(xs)): i.before().at = i.at { Refl() }
+
+    theorem after_at(i: Index(xs)): i.after().at = i.at + 1 { Refl() }
+
+    theorem found(i: Index(xs)): xs.get(i.at) = Some(xs[i]) { at_nth(xs, i.at, by omega) }
+
+    theorem mem(i: Index(xs)): xs[i] ∈ xs { nth_mem(xs, i.at, _, i.found) }
+}
+
+// Whatever is in a list has a position in it.
+theorem Index::of_mem<A>({ xs: List<A> }, { a: A }, m: a ∈ xs): ∃ i: Index(xs), xs[i] = a {
+    let ⟨n, inside, there⟩ := mem_to_nth(xs, a, m);
+    ⟨Index::of(xs, n, inside), at_of_nth(xs, n, inside, a, there)⟩
+}
+
+theorem Index::of_mem_take<A>(
+    { xs: List<A> }, { n: ℕ }, { a: A },
+    m: a ∈ xs.take(n),
+): ∃ i: Index(xs), i.at < n ∧ xs[i] = a {
+    let ⟨i, inside, there⟩ := mem_to_nth(xs.take(n), a, m);
+    have here: xs.get(i) = Some(a) := nth_take(xs, n, i, inside).symm.trans(there);
+    have low: i < xs.len() := by omega;
+    ⟨Index::of(xs, i), by omega, at_of_nth(xs, i, low, a, here)⟩
+}
+
+theorem Index::of_mem_drop<A>(
+    { xs: List<A> }, { n: ℕ }, { a: A },
+    m: a ∈ xs.drop(n),
+): ∃ i: Index(xs), n <= i.at ∧ xs[i] = a {
+    let ⟨i, inside, there⟩ := mem_to_nth(xs.drop(n), a, m);
+    have here: xs.get(n + i) = Some(a) := nth_from(xs, n, i).symm.trans(there);
+    have low: n + i < xs.len() := by omega;
+    ⟨Index::of(xs, n + i), by omega, at_of_nth(xs, n + i, low, a, here)⟩
+}
+
+register omega Index::before_at;
+
+register omega Index::after_at;
+
+// # Where positions go
+
+// What one operation does to the positions of `xs`, if it makes `ys`.
+class Index::Step<A>(xs, ys: List<A>) {
+    // Whether the item there is still in the list.
+    kept: ℕ → Sort,
+    to: ℕ → ℕ,
+    // What is there now, if it was `x`.
+    item: ℕ → A → A,
+    same: ∀ i: ℕ, ∀ x: A, kept(i) → xs.get(i) = Some(x) → ys.get(to(i)) = Some(item(i, x)),
+}
+
+// The same for any number of operations.
+class Index::Follows<A>(xs, ys: List<A>) {
+    way: Index::Step(xs, ys),
+}
+
+inst fn Index::Follows::here<A>({ xs: List<A> }) → Index::Follows(xs, xs) {
+    Index::Follows { way: Index::Step { kept: λ i => Unit, to: λ i => i, item: λ i x => x, same: λ i x k h => h } }
+}
+
+inst fn Index::Follows::then<A>(
+    { xs, ys, zs: List<A> },
+    inst last: Index::Step(ys, zs),
+    inst before: Index::Follows(xs, ys),
+) → Index::Follows(xs, zs) {
+    let p := before.way;
+    Index::Follows {
+        way: Index::Step {
+            kept: λ i => p.kept(i) ∧ last.kept(p.to(i)),
+            to: λ i => last.to(p.to(i)),
+            item: λ i x => last.item(p.to(i), p.item(i, x)),
+            same: λ i x k h => last.same(p.to(i), p.item(i, x), k.right, p.same(i, x, k.left, h)),
+        },
+    }
+}
+
+namespace Index<A>({ xs, ys: List<A> }) {
+    // The same item in `ys`. If it can be gone, say why it isn't, or test it before.
+    fn follow(i: Index(xs), inst f: Index::Follows(xs, ys), kept: ∥f.way.kept(i.at)∥ := by ground) → Index(ys) {
+        Index { at: f.way.to(i.at), inside: squash_map(kept, λ k => nth_some_below(ys, _, _, f.way.same(i.at, xs[i], k, i.found))) }
+    }
+
+    // What is there now.
+    theorem followed(
+        i: Index(xs), inst f: Index::Follows(xs, ys),
+        kept: f.way.kept(i.at) := by ground,
+    ): ys[(i.follow(): Index(ys))] = f.way.item(i.at, xs[i]) {
+        at_of_nth(ys, _, _, _, f.way.same(i.at, xs[i], kept, i.found))
+    }
+}
+
+// # The operations
+
+namespace List<A> {
+    fn insert_at(xs: List<A>, g: Gap(xs), x: A) → List<A> { xs.take(g.at) ++ [x, ..xs.drop(g.at)] }
+
+    fn remove_at(xs: List<A>, i: Index(xs)) → List<A> { xs.take(i.at) ++ xs.drop(i.at + 1) }
+
+    theorem len_insert_at(xs: List<A>, g: Gap(xs), x: A): xs.insert_at(g, x).len() = xs.len() + 1 {
+        rw(insert_at, len_append, len_cons);
+        by omega
+    }
+
+    theorem len_remove_at(xs: List<A>, i: Index(xs)): xs.remove_at(i).len() + 1 = xs.len() {
+        rw(remove_at, len_append);
+        by omega
+    }
+
+    theorem nth_insert_at_here(xs: List<A>, g: Gap(xs), x: A): xs.insert_at(g, x).get(g.at) = Some(x) {
+        have there: g.at = xs.take(g.at).len() + 0 := by omega;
+        calc {
+            xs.insert_at(g, x).get(g.at) = xs.insert_at(g, x).get(xs.take(g.at).len() + 0) := cong_fn(xs.insert_at(g, x).get(), there),
+            _ = Some(x) := nth_append_r(_, _, 0),
+        }
+    }
+
+    theorem nth_insert_at(xs: List<A>, g: Gap(xs), x: A, i: ℕ):
+        xs.insert_at(g, x).get(if i < g.at { i } else { i + 1 }) = xs.get(i)
+    {
+        have left: xs.take(g.at).len() = g.at := by omega;
+        if less: i < g.at {
+            calc {
+                (xs.take(g.at) ++ [x, ..xs.drop(g.at)]).get(i) = xs.take(g.at).get(i) := nth_append_lt(_, _, i, by omega),
+                _ = xs.get(i) := nth_take(xs, g.at, i, by omega),
+            }
+        } else {
+            have there: i + 1 = xs.take(g.at).len() + Succ(i - g.at) := by omega;
+            rw(there);
+            calc {
+                (xs.take(g.at) ++ [x, ..xs.drop(g.at)]).get(xs.take(g.at).len() + Succ(i - g.at)) = xs.drop(g.at).get(i - g.at) := nth_append_r(_, _, _),
+                _ = xs.get(g.at + (i - g.at)) := nth_from(xs, _, _),
+                _ = xs.get(i) := cong_fn(xs.get(), by omega),
+            }
+        }
+    }
+
+    theorem nth_remove_at(xs: List<A>, at: Index(xs), i: ℕ, other: ¬(i = at.at)):
+        xs.remove_at(at).get(if i < at.at { i } else { i - 1 }) = xs.get(i)
+    {
+        have left: xs.take(at.at).len() = at.at := by omega;
+        if less: i < at.at {
+            calc {
+                (xs.take(at.at) ++ xs.drop(at.at + 1)).get(i) = xs.take(at.at).get(i) := nth_append_lt(_, _, i, by omega),
+                _ = xs.get(i) := nth_take(xs, at.at, i, by omega),
+            }
+        } else {
+            have there: i - 1 = xs.take(at.at).len() + (i - (at.at + 1)) := by omega;
+            rw(there);
+            calc {
+                (xs.take(at.at) ++ xs.drop(at.at + 1)).get(xs.take(at.at).len() + (i - (at.at + 1))) = xs.drop(at.at + 1).get(i - (at.at + 1)) := nth_append_r(_, _, _),
+                _ = xs.get(at.at + 1 + (i - (at.at + 1))) := nth_from(xs, _, _),
+                _ = xs.get(i) := cong_fn(xs.get(), by omega),
+            }
+        }
+    }
+
+    // There is one step for each function. For the other list of `++`, or for `[x, ..xs]`, which many lists compute to,
+    // the search would take the wrong one and not come back.
+    inst fn append_step({ xs, ys: List<A> }) → Index::Step(xs, xs ++ ys) {
+        Index::Step { kept: λ i => Unit, to: λ i => i, item: λ i y => y, same: λ i y k h => nth_append_l(xs, ys, i, y, h) }
+    }
+
+    inst fn replace_step({ xs: List<A> }, { k: ℕ }, { x: A }) → Index::Step(xs, xs.replace(k, x)) {
+        Index::Step {
+            kept: λ i => Unit,
+            to: λ i => i,
+            item: λ i y => if i = k { x } else { y },
+            same: λ i y none h => if e: i = k { by ground(nth_update_here(xs, k, λ _ => x, y)) } else { by ground(nth_update_other(xs, k, λ _ => x, i)) },
+        }
+    }
+
+    // `xs[k] := x`
+    inst fn put_step(
+        { xs: List<A> },
+        { k: ℕ },
+        { x: A },
+        { h: ∥k < xs.len()∥ },
+    ) → Index::Step(xs, put_at(xs, k, x, h)) {
+        replace_step
+    }
+
+    inst fn insert_at_step({ xs: List<A> }, { g: Gap(xs) }, { x: A }) → Index::Step(xs, xs.insert_at(g, x)) {
+        Index::Step {
+            kept: λ i => Unit,
+            to: λ i => if i < g.at { i } else { i + 1 },
+            item: λ i y => y,
+            same: λ i y k h => nth_insert_at(xs, g, x, i).trans(h),
+        }
+    }
+
+    inst fn remove_at_step({ xs: List<A> }, { at: Index(xs) }) → Index::Step(xs, xs.remove_at(at)) {
+        Index::Step {
+            kept: λ i => ¬(i = at.at),
+            to: λ i => if i < at.at { i } else { i - 1 },
+            item: λ i y => y,
+            same: λ i y k h => nth_remove_at(xs, at, i, k).trans(h),
+        }
+    }
+}
+
+register omega List::len_insert_at;
+
+register omega List::len_remove_at;
+
+// The item at `i`, and what stands on both sides of it.
+theorem Index::split<A>({ xs: List<A> }, i: Index(xs)): xs = xs.take(i.at) ++ [xs[i], ..xs.drop(i.at + 1)] {
+    rw((by omega: i.at + 1 = Succ(i.at)), -drop_here(xs, i.at, by omega));
+    take_append_drop(xs, i.at).symm
+}
+
+theorem List::mem_insert_at<A>(xs: List<A>, g: Gap(xs), x, a: A): a ∈ xs.insert_at(g, x) ↔ a = x ∨ a ∈ xs {
+    have parts := mem_append_iff(xs.take(g.at), xs.drop(g.at), a);
+    rw(take_append_drop(xs, g.at)) in parts;
+    have all := mem_append_iff(xs.take(g.at), [x, ..xs.drop(g.at)], a);
+    by ground(parts, all, List::insert_at)
+}

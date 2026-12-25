@@ -2536,7 +2536,23 @@ These are the functions with which [`packed.hthr`](../../lib/native/owning/packe
 
 *Where they come in:* [`item_places.hthr`](../../lib/native/owning/item_places.hthr) proves for both memories that `item_read` and `item_write` do the same as one of these, and registers that for the reader. Nobody writes anything for it. `write_a_byte` in [`optimized`](../../lib/native/examples/optimized.hthr) says that there is one store and no load. For it, a room of fixed size has at most 2^52 pages and not 2^53, so that the number of a byte fits in a word.
 
-*What is still missing:* a part of the words seen as a **buffer** of bytes. A loop with vector registers, or a call of a routine for `List<u8>` on a packed block, needs that. An operation for one item doesn't give it.
+**A whole run of them is a buffer.** *Built (2026-12-25).* A routine that is written for a list of bytes works on a packed block in the memory from Linux, through its [second entrance](#more-memory-while-the-program-runs). *Example:* [`checked`](../../lib/native/examples/packed_run.hthr) goes over a `List<u8>`, 32 bytes a round in vector registers. Over 4,000 bytes of a packed block it takes 0.02 ns a byte, where a loop with `item_read` takes 0.63.
+
+```text
+checked, second entrance:      rdi has the number of the first byte, rsi how many there are
+        movabs r11, 0x1000000000
+        lea    rdi, [r11 + rdi]
+        jmp    checked
+```
+
+| | |
+| --- | --- |
+| **`Entrance` has a width** | an entrance for each width that is called. The routine behind it is the same |
+| **What the routine gets** | `items_of(w, words, start, n)`, the items from number `start` on ([`item_parts`](../../lib/native/item_parts.hthr)) |
+| **What it leaves** | `put_items(w, words, start, xs)`: one item written after another. So every law about one store holds for all of it |
+| **On the machine** | [`item_runs`](../../lib/native/machine/item_runs.hthr): the bytes of the run are a buffer with these items, and what is left there makes these words. A word of 64 bits is an item too, so there is one proof for all widths |
+
+*What is still missing:* the call is written by hand, ten lines each ([the reader could write it](../../issues/reader-calls-a-part-of-the-memory.md)), and the step from blocks to a heap doesn't make one yet (`part_of_block`). In a room of fixed size, which is a buffer of words itself, a run needs an operation of its own.
 
 ### One word of the memory from Linux
 
