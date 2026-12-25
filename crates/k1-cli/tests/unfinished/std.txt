@@ -957,8 +957,8 @@ std::world::blocks::Blocks::gather_eq
 std::world::blocks::Blocks::gathers
 std::world::blocks::Blocks::next_first
 std::world::blocks::Text::half_a_rose
-std::world::blocks::Text::some_line
-std::world::blocks::Text::split_then
+std::world::blocks::Text::split_is
+std::world::blocks::Text::whole_lines_append
 std::world::console::Screen::gathers
 std::world::console::Screen::write_true
 std::world::console::cut_parts
@@ -984,6 +984,7 @@ std::world::input::StandardInput::fewer
 std::world::line_disk::$instance
 std::world::line_disk::Filling::asks_once
 std::world::line_disk::Filling::at_once_fits
+std::world::line_disk::Filling::came_less
 std::world::line_disk::Filling::has_room
 std::world::line_disk::Filling::less
 std::world::line_disk::Filling::receive
@@ -992,11 +993,9 @@ std::world::line_disk::InSmallPages::no_room
 std::world::line_disk::InSmallPages::whole_lines
 std::world::line_disk::LineFile::ends
 std::world::line_disk::LineFile::next_fine
-std::world::line_disk::Text::full_newline
 std::world::line_disk::lines_end::loop
 std::world::line_disk::lines_end::loop_eq
-std::world::line_disk::lines_end_full
-std::world::line_disk::lines_end_inside
+std::world::line_disk::lines_end_finds
 std::world::line_disk::next_end_finds
 std::world::line_disk::next_end_next
 std::world::line_disk::next_shows
@@ -1078,6 +1077,7 @@ std::world::tells::Digits::value
 std::world::tells::Error::words_are
 std::world::tells::digit_sent
 std::world::tells::writes_number
+std::world::terminal::ask_until#agrees
 std::world::terminal::ask_until_eq
 std::world::terminal::says_hello
 std::world::text::Text::cut_append
