@@ -15,6 +15,7 @@ import std::memory::heap;
 import std::memory::heap::table;
 import std::memory::memory;
 import std::memory::memory::growing;
+import std::memory::memory::inside;
 import std::memory::memory::growing::{ first_word };
 import std::memory::memory::growing::pieces;
 import std::memory::vec::at;
@@ -25,6 +26,8 @@ import self::native::{ Native };
 import self::native;
 import self::forms;
 import self::item_forms;
+import self::owning::item_in_word;
+import self::item_parts::{ Native::items_long };
 import self::heap;
 import self::table;
 import self::value;
@@ -181,9 +184,14 @@ fn space_give_types(
 fn space_give_types::native → Native(space_give_types) { by read }
 
 namespace Native {
+    // The same for a routine that takes a list of `item`s, which lie packed in the memory.
+    fn through_items({ A: Sort }, { f: A }, item: Width, n: NativeCode(A, f), rest: List<Ty>) → Entrance {
+        Entrance::mk(item, n.routine.name, rest, n.routine.ways)
+    }
+
     // The entrance of the routine behind this code.
     fn through({ A: Sort }, { f: A }, n: NativeCode(A, f), rest: List<Ty>) → Entrance {
-        Entrance::mk(Width::w64, n.routine.name, rest, n.routine.ways)
+        through_items(Width::w64, n, rest)
     }
 
     fn w → Ty { Ty::word(Width::w64) }
@@ -207,6 +215,27 @@ namespace Native {
     // What a program has to have for that: the routine, and no other routine with the name of its entrance.
     fn Entered({ A: Sort }, { f: A }, n: NativeCode(A, f), rest: List<Ty>, p: Program) → Sort {
         (p(through(n, rest).outside()) = None) × LinkedCode(_, _, n, p)
+    }
+
+    // `heather build` finds the routine by this name, and by the one above.
+    fn Entered_items({ A: Sort }, { f: A }, n: NativeCode(A, f), rest: List<Ty>, item: Width, p: Program) → Sort {
+        (p(through_items(item, n, rest).outside()) = None) × LinkedCode(_, _, n, p)
+    }
+
+    theorem run_long(
+        s: Space, item: Width, start, n: u64,
+        there: s.has_run(item, start, n),
+    ): s.run(item, start, n).len() = n.toNat() {
+        cong(λ(xs: List<BitVec(bits(item))>) => xs.len(), _, _, run_is(s, item, start, n)(there)).trans(items_long(item, s.words, start.toNat(), n.toNat()))
+    }
+
+    // It is as long as a word can count.
+    theorem run_small(
+        s: Space, item: Width, start, n: u64,
+        there: s.has_run(item, start, n),
+    ): s.run(item, start, n).len() < pow(2, 64) {
+        have long := run_long(s, item, start, n, there);
+        by omega
     }
 
     fn is_there(r: Option<u64>) → Bool {
@@ -819,4 +848,40 @@ fn begun(memory: Space, none: memory.words = []) → Growing { Growing::mk(memor
 // So it is the one of `Growing::new`.
 theorem begun_is(linux: Thing): begun(Space { words: [], linux: linux }, Refl()) = Growing::new(linux) {
     same_growing(Space { words: [], linux: linux }, Space { words: [], linux: linux }, Refl(), 0, no_words(Refl()), none_is_few, Growing::new(linux).known, Growing::new(linux).small)
+}
+
+// # A run of items, for a whole loop
+
+// Items `start` to `start + n` are there. They are counted from the first byte of the memory, and lie packed in its words.
+fn Growing::holds(h: Growing, item: Native::Width, start, n: u64) → Bool {
+    inside(start, n, h.long << Native::Owning::InHeap::word_shift(item))
+}
+
+theorem Growing::holds_is(h: Growing, item: Native::Width, start, n: u64):
+    h.holds(item, start, n) → Native::Space::has_run(h.space, item, start, n)
+{
+    have known := h.known;
+    have small := h.small;
+    match item {
+        w8 => λ yes => {
+            have all := inside_is(yes);
+            have fits: start.toNat() + n.toNat() <= 8 * h.space.words.len() := by omega;
+            fits
+        },
+        w16 => λ yes => {
+            have all := inside_is(yes);
+            have fits: start.toNat() + n.toNat() <= 4 * h.space.words.len() := by omega;
+            fits
+        },
+        w32 => λ yes => {
+            have all := inside_is(yes);
+            have fits: start.toNat() + n.toNat() <= 2 * h.space.words.len() := by omega;
+            fits
+        },
+        w64 => λ yes => {
+            have all := inside_is(yes);
+            have fits: start.toNat() + n.toNat() <= h.space.words.len() := by omega;
+            fits
+        },
+    }
 }

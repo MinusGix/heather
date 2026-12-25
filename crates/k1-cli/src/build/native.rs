@@ -1024,12 +1024,12 @@ fn needs(trial: &Elaborated<'_>, code: &Expr, field: usize) -> Option<Vec<Need>>
 }
 
 /// What native code says of the routine that it calls through its second entrance, if it is such a
-/// call: its type, the function, and its code (`Entered` in lib/native/growing.hthr).
+/// call: its type, the function, and its code (`Entered` and `Entered_items` in lib/native/growing.hthr).
 fn enters(trial: &Elaborated<'_>, code: &Expr) -> Option<Vec<Expr>> {
     let needs = code.spine().1.get(NEEDS)?.clone();
     let (head, args) = needs.spine();
     let Node::Const(id, _) = &**head else { return None };
-    (trial.import(*id)?.name == "Native::Entered").then_some(args)
+    matches!(trial.import(*id)?.name.as_str(), "Native::Entered" | "Native::Entered_items").then_some(args)
 }
 
 /// Whether native code only asks that the program has no routine of its own in the place of one that
