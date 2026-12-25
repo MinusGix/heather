@@ -1,7 +1,7 @@
 # find_in_lanes: do the vector registers help with two ways out?
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 `find_byte` again, 64 bytes in a round, with a theorem that it is the plain loop. It is 10 to 14 times as fast as gcc and rustc, who have the plain loop: they make no vectors where a loop may stop early. It is also as fast as the `memchr` with AVX2 that is proved from its bytes (`lib/x86/Thread/Programs/MemchrAvx.hthr`), although it uses only what every processor has. That of the C library is about twice as fast while everything is in the cache. **This was written for older machine code, with 0.50 instructions.**
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.05 (0.05–0.05) | 0.97 (0.95–1.01) | 0.99 (0.97–1.01) | 1.01 (0.98–1.01) |
-| 524,288 | 0.05 (0.05–0.05) | 0.99 (0.99–1.00) | 1.00 (1.00–1.00) | 1.00 (1.00–1.00) |
-| 16,777,216 | 0.13 (0.13–0.13) | 2.08 (1.99–2.15) | 2.21 (1.88–2.41) | 2.07 (1.71–2.17) |
+| 16,384 | 0.05 (0.05–0.05) | 0.99 (0.98–1.01) | 1.00 (0.98–1.01) | 0.99 (0.98–1.01) |
+| 524,288 | 0.05 (0.05–0.05) | 0.99 (0.96–1.00) | 0.99 (0.97–1.00) | 0.99 (0.96–1.00) |
+| 16,777,216 | 0.13 (0.12–0.15) | 2.09 (1.27–2.26) | 1.83 (1.04–2.18) | 1.76 (1.08–2.14) |
 | instructions | 0.47 | 5.01 | 5.01 | 5.01 |
 | bytes of code | 375 | 34 | 33 | 33 |
 
@@ -24,8 +24,8 @@ import std::word;
 import std::data::lanes;
 
 // What it stands for.
-fn one_by_one(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)) → u64 {
-    let mut i = 0;
+fn one_by_one(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → u64 {
+    let mut i := 0;
     while i < n && xs[i] != c {
         i := i + 1;
     }
@@ -33,22 +33,24 @@ fn one_by_one(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)) → u64 {
 }
 
 // Which of the 64 bytes from place `i` on are `c`.
-fn matches(xs: List<u8>, c: u8, i: Nat, there: i + 64 <= len(xs)) → Lanes<Bool, 64> { Lanes::each(λ x => x == c, Lanes::load(xs, i, 64, there)) }
+fn matches(xs: List<u8>, c: u8, i: ℕ, there: i + 64 <= xs.len()) → Lanes<Bool, 64> {
+    Lanes::each(λ x => x = c, Lanes::load(xs, i, 64, there))
+}
 
 // Goes over the blocks without `c`.
-fn skip(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)) → u64 {
-    let mut i: u64 = 0;
-    while i.toNat() + 64 <= n.toNat() && ! Lanes::any(matches(xs, c, i.toNat(), by omega)) decreases n.toNat() - i.toNat() {
+fn skip(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → u64 {
+    let mut i: u64 := 0;
+    while i.toNat() + 64 <= n.toNat() && ! matches(xs, c, i.toNat(), by omega).any() decreases n.toNat() - i.toNat() {
         i := i + 64;
     }
     i
 }
 
 // Then either the block at `i` has it, or fewer than 64 bytes are left.
-fn find_in_lanes(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)) → u64 {
-    let mut i = skip(xs, n, c, fits);
+fn find_in_lanes(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → u64 {
+    let mut i := skip(xs, n, c, fits);
     if there: i.toNat() + 64 <= n.toNat() {
-        let found: u64 = Lanes::bits(matches(xs, c, i.toNat(), by omega));
+        let found: u64 := matches(xs, c, i.toNat(), by omega).bits();
         i + found.ctz()
     } else {
         while i < n && xs[i] != c {
@@ -59,56 +61,78 @@ fn find_in_lanes(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)) → u6
 }
 
 // # It is the plain loop
+
 // Both stop at the first `c`, and there is only one.
-fn is(xs: List<u8>, m: Nat, c: u8, fits: m <= len(xs)) → (i: Nat) → i < m → Bool { λ i h => xs[i] == c }
+fn is(xs: List<u8>, m: ℕ, c: u8, fits: m <= xs.len()) → (i: ℕ) → i < m → Bool { λ i h => xs[i] == c }
 
-fn Found(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs), i: u64) → Type { First(n.toNat(), is(xs, n.toNat(), c, fits), 0, i.toNat()) }
+fn Found(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len(), i: u64) → Type {
+    First(n.toNat(), is(xs, n.toNat(), c, fits), 0, i.toNat())
+}
 
-fn NotYet(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs), i: u64) → Type { NoneBefore(n.toNat(), is(xs, n.toNat(), c, fits), i.toNat()) }
+fn NotYet(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len(), i: u64) → Type {
+    NoneBefore(n.toNat(), is(xs, n.toNat(), c, fits), i.toNat())
+}
 
-theorem one_by_one_finds(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)): Found(xs, n, c, fits, one_by_one(xs, n, c, fits)) {
+theorem one_by_one_finds(
+    xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len(),
+): Found(xs, n, c, fits, one_by_one(xs, n, c, fits)) {
     Loop::search_finds(by omega, is(xs, n.toNat(), c, fits), λ _ _ _ => Refl(), Found(xs, n, c, fits), λ _ found => found, 0, NoneBefore::start)
 }
 
-theorem rest_finds(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs), i: u64, so_far: NotYet(xs, n, c, fits, i)): Found(xs, n, c, fits, Loop::run(find_in_lanes::loop(xs, n, c, fits), i)) {
+theorem rest_finds(
+    xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len(), i: u64,
+    so_far: NotYet(xs, n, c, fits, i),
+): Found(xs, n, c, fits, find_in_lanes::loop(xs, n, c, fits).run(i)) {
     Loop::search_finds(by omega, is(xs, n.toNat(), c, fits), λ _ _ _ => Refl(), Found(xs, n, c, fits), λ _ found => found, i, so_far)
 }
 
-theorem gives(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)): Gives(64, n.toNat(), is(xs, n.toNat(), c, fits), λ i there => matches(xs, c, i, le_trans(_, _, _, there, fits))) { Gives::each(λ x => x == c, Gives::read(64, n.toNat(), xs)) }
-
-theorem skips(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)):
-    NotYet(xs, n, c, fits, skip(xs, n, c, fits)) ∧ (∀ there: (skip(xs, n, c, fits)).toNat() + 64 <= len(xs), (skip(xs, n, c, fits)).toNat() + 64 <= n.toNat() → Lanes::any(matches(xs, c, (skip(xs, n, c, fits)).toNat(), there)) = true)
+theorem gives(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()):
+    Gives(64, n.toNat(), is(xs, n.toNat(), c, fits), λ i there => matches(xs, c, i, le_trans(_, _, _, there, fits)))
 {
-    apply Loop::repeat_rule(skip::loop(xs, n, c, fits), Refl(), NotYet(xs, n, c, fits), λ i => NotYet(xs, n, c, fits, i) ∧ (∀ there: i.toNat() + 64 <= len(xs), i.toNat() + 64 <= n.toNat() → Lanes::any(matches(xs, c, i.toNat(), there)) = true), start = NoneBefore::start);
+    Gives::each(λ x => x = c, Gives::read(64, n.toNat(), xs))
+}
+
+theorem skips(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()):
+    NotYet(xs, n, c, fits, skip(xs, n, c, fits))
+        ∧ (∀ there: skip(xs, n, c, fits).toNat() + 64 <= xs.len(), skip(xs, n, c, fits).toNat() + 64 <= n.toNat() → matches(xs, c, skip(xs, n, c, fits).toNat(), there).any())
+{
+    apply Loop::repeat_rule(skip::loop(xs, n, c, fits), Refl(), NotYet(xs, n, c, fits), λ i => NotYet(xs, n, c, fits, i) ∧ (∀ there: i.toNat() + 64 <= xs.len(), i.toNat() + 64 <= n.toNat() → matches(xs, c, i.toNat(), there).any()), start = NoneBefore::start);
     ?keeps := λ i more so_far => {
-        have there: i.toNat() + 64 <= n.toNat() := Condition::yes(Nat::le_decide(), Condition::also_left(_, _, more));
+        have there: i.toNat() + 64 <= n.toNat() := Condition::yes(Nat::le_decide, Condition::also_left(_, _, more));
         have next: (i + 64).toNat() = i.toNat() + 64 := by omega;
         rw(next);
         NoneBefore::lanes(gives(xs, n, c, fits), so_far, there, data_flip_yes(_, Condition::also_right(_, _, more)))
     };
     ?done := λ i stop so_far => ⟨so_far, λ there inside => {
-        have ⟨_, no⟩ := Condition::also_fails(_, _, stop, decide_bit_of(Nat::le_decide(), inside));
+        have ⟨_, no⟩ := Condition::also_fails(_, _, stop, decide_bit_of(Nat::le_decide, inside));
         data_flip_no(_, no)
     }⟩;
 }
 
-theorem find_in_lanes_finds(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)): Found(xs, n, c, fits, find_in_lanes(xs, n, c, fits)) {
+theorem find_in_lanes_finds(
+    xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len(),
+): Found(xs, n, c, fits, find_in_lanes(xs, n, c, fits)) {
     have ⟨so_far, some⟩ := skips(xs, n, c, fits);
     let i := skip(xs, n, c, fits);
     if there: i.toNat() + 64 <= n.toNat() {
         let block := matches(xs, c, i.toNat(), by omega);
         let lane := Lanes::first_lane(block, by omega, some(_, there), m := 64);
-        have small: BitVec::trailing_zeros((Lanes::bits(block): u64)) < 64 := lane.there;
-        have place: (i + BitVec::ctz((Lanes::bits(block): u64))).toNat() = i.toNat() + BitVec::trailing_zeros((Lanes::bits(block): u64)) := {
-            have low: (BitVec::ctz((Lanes::bits(block): u64))).toNat() = BitVec::trailing_zeros((Lanes::bits(block): u64)) := BitVec::ctz_toNat(_);
+        have small: BitVec::trailing_zeros((block.bits(): u64)) < 64 := lane.there;
+        have place: (i + BitVec::ctz((block.bits(): u64))).toNat() = i.toNat() + BitVec::trailing_zeros((block.bits(): u64)) := {
+            have low: BitVec::ctz((block.bits(): u64)).toNat() = BitVec::trailing_zeros((block.bits(): u64)) :=
+                BitVec::ctz_toNat(_);
             by omega
         };
         rw(place);
         NoneBefore::in_lanes(gives(xs, n, c, fits), so_far, there, lane)
-    } else { rest_finds(xs, n, c, fits, i, so_far) }
+    } else {
+        rest_finds(xs, n, c, fits, i, so_far)
+    }
 }
 
-theorem find_in_lanes_is_the_loop(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)): find_in_lanes(xs, n, c, fits) == one_by_one(xs, n, c, fits) {
+theorem find_in_lanes_is_the_loop(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()):
+    find_in_lanes(xs, n, c, fits) = one_by_one(xs, n, c, fits)
+{
     BitVec::toNat_inj(_, _, First::unique(_, _, find_in_lanes_finds(xs, n, c, fits), one_by_one_finds(xs, n, c, fits)))
 }
 ```

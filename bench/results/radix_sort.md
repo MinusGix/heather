@@ -1,7 +1,7 @@
 # radix_sort: counting, places that come from the data, and two buffers that change roles
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Faster than gcc -O2 with more instructions. The counter of the last loop is a `u32`, and each round copies it to look at it as a `u64`.
@@ -10,10 +10,10 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 16.13 (16.00–16.74) | 17.28 (16.33–17.64) | 14.34 (13.81–15.96) | 12.11 (12.10–13.14) |
-| 131,072 | 18.55 (18.47–18.87) | 19.72 (19.29–19.90) | 17.77 (17.45–18.25) | 15.41 (15.27–15.88) |
-| 1,048,576 | 23.63 (22.74–23.94) | 23.18 (22.60–24.86) | 23.14 (22.65–24.28) | 20.32 (19.68–20.88) |
-| instructions | 106.31 | 90.64 | 74.32 | 66.75 |
+| 4,096 | 16.29 (15.93–16.70) | 18.09 (17.48–19.93) | 14.37 (13.68–15.36) | 13.31 (12.63–13.79) |
+| 131,072 | 18.63 (18.47–18.76) | 19.89 (19.82–20.08) | 17.68 (17.50–17.90) | 15.62 (15.47–16.01) |
+| 1,048,576 | 29.64 (27.53–31.74) | 29.98 (29.28–33.68) | 29.58 (28.33–31.65) | 25.47 (23.63–27.42) |
+| instructions | 106.31 | 90.64 | 74.18 | 66.75 |
 | bytes of code | 1430 | 90 | 114 | 977 |
 
 ## Heather
@@ -26,24 +26,32 @@ import std::data::list::buffer;
 
 fn byte_of(x: u32, shift: u32) → u8 { (x >> shift).resize(8) }
 
-fn pass(n: Nat, to: &mut Buffer(u32, n), from: Buffer(u32, n), places: &mut Buffer(u32, 256), shift: u32, m: u32, fits: m.toNat() <= n) → Unit {
+fn pass(
+    n: ℕ,
+    to: &mut Buffer(u32, n),
+    from: Buffer(u32, n),
+    places: &mut Buffer(u32, 256),
+    shift: u32,
+    m: u32,
+    fits: m.toNat() <= n,
+) → Unit {
     for b in 256 {
         places[b] := 0;
     }
     for i in m {
-        let b = byte_of(from[i], shift);
+        let b := byte_of(from[i], shift);
         places[b] := places[b] + 1;
     }
-    let mut sum: u32 = 0;
+    let mut sum: u32 := 0;
     for b in 256 {
-        let count = places[b];
+        let count := places[b];
         places[b] := sum;
         sum := sum + count;
     }
     for i in m {
-        let x = from[i];
-        let b = byte_of(x, shift);
-        let at = places[b];
+        let x := from[i];
+        let b := byte_of(x, shift);
+        let at := places[b];
         if at < m {
             to[at] := x;
         }
@@ -51,12 +59,16 @@ fn pass(n: Nat, to: &mut Buffer(u32, n), from: Buffer(u32, n), places: &mut Buff
     }
 }
 
-
-
-fn radix_sort(xs, other, counts: List<u32>, n: u32, fits: n.toNat() <= len(xs), room: n.toNat() <= len(other), bytes: 256 <= len(counts)) → List<u32> {
-    let mut a: Buffer(u32, n.toNat()) = Buffer::mk(xs, fits);
-    let mut b: Buffer(u32, n.toNat()) = Buffer::mk(other, room);
-    let mut places = Buffer::mk(counts, bytes);
+fn radix_sort(
+    xs, other, counts: List<u32>,
+    n: u32,
+    fits: n.toNat() <= xs.len(),
+    room: n.toNat() <= other.len(),
+    bytes: 256 <= counts.len(),
+) → List<u32> {
+    let mut a: Buffer(u32, n.toNat()) := Buffer::mk(xs, fits);
+    let mut b: Buffer(u32, n.toNat()) := Buffer::mk(other, room);
+    let mut places := Buffer::mk(counts, bytes);
     pass(n.toNat(), &mut b, a, &mut places, 0, n, by omega);
     pass(n.toNat(), &mut a, b, &mut places, 8, n, by omega);
     pass(n.toNat(), &mut b, a, &mut places, 16, n, by omega);
@@ -299,21 +311,6 @@ L19:
        ·  add rsp,0x18
        ·  ret
 L20:
-       ·  mov eax,DWORD PTR [rsp+0x10]
-       ·  mov r10d,0x0
-       ·  cmp rax,rcx
-       ·  setbe r10b
-       ·  mov r11d,0x0
-       ·  cmp r9,0xff
-       ·  seta r11b
-       ·  and r10d,r11d
-       ·  mov r11d,0x0
-       ·  cmp rax,rsi
-       ·  setbe r11b
-       ·  and r11d,r10d
-       ·  mov rax,r11
-       ·  ret
-L21:
        ·  sub rsp,0x20
        ·  mov eax,0x0
        ·  mov QWORD PTR [rsp],rax
@@ -368,6 +365,21 @@ L21:
        ·  mov rdi,rax
        ·  call L1
        ·  add rsp,0x20
+       ·  ret
+L21:
+       ·  mov eax,DWORD PTR [rsp+0x10]
+       ·  mov r10d,0x0
+       ·  cmp rax,rcx
+       ·  setbe r10b
+       ·  mov r11d,0x0
+       ·  cmp r9,0xff
+       ·  seta r11b
+       ·  and r10d,r11d
+       ·  mov r11d,0x0
+       ·  cmp rax,rsi
+       ·  setbe r11b
+       ·  and r11d,r10d
+       ·  mov rax,r11
        ·  ret
 L22:
        ·  sub rsp,0x28
@@ -505,9 +517,9 @@ a call starts here:
        ·  jne L35
           ud2
 L35:
-       ·  call L20
+       ·  call L21
        ·  cmp eax,0x0
-       ·  jne L21
+       ·  jne L20
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
 ```
