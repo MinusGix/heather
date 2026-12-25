@@ -1,7 +1,7 @@
 # queens: a function that calls itself in a loop
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The second call is a loop with a sum in our code, as in gcc's. Before the first call, the words that it gets are moved into the registers for its arguments one by one, where gcc computes them there. **This was written for older machine code, with 57.98 instructions.**
@@ -10,9 +10,9 @@ Cycles for one queen: the middle of four places for the code, and from the best 
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 8 | 9.01 (8.93–9.02) | 7.50 (7.37–7.54) | 4.47 (4.44–4.49) | 7.81 (7.68–7.93) |
-| 10 | 22.17 (21.94–22.35) | 21.08 (20.82–22.52) | 16.46 (16.03–16.77) | 21.29 (20.72–22.12) |
-| 12 | 24.76 (24.68–25.22) | 24.17 (24.05–24.26) | 19.85 (19.65–20.18) | 24.92 (24.89–25.35) |
+| 8 | 8.95 (8.79–9.03) | 7.49 (6.58–7.53) | 4.44 (4.26–4.49) | 7.58 (7.34–7.66) |
+| 10 | 22.00 (21.30–22.39) | 21.01 (20.92–21.19) | 16.06 (15.60–16.73) | 21.08 (19.93–21.67) |
+| 12 | 24.64 (23.23–25.20) | 23.95 (23.58–24.15) | 19.95 (19.56–20.20) | 24.80 (24.53–25.43) |
 | instructions | 57.01 | 48.57 | 28.93 | 48.82 |
 | bytes of code | 283 | 27 | 114 | 26 |
 
@@ -28,11 +28,11 @@ import std::word;
 // `free` are those of this row that are still to be tried.
 fn place(all, down, left, right, free, rows: u32) → u64 decreases rows.toNat() * 2 ^ 32 + free.toNat() {
     if some: free != 0 {
-        let queen = free & (0 - free);
-        let here: u64 = if more: 1 < rows {
-            let down = down | queen;
-            let left = (left | queen) << 1;
-            let right = (right | queen) >> 1;
+        let queen := free & (0 - free);
+        let here: u64 := if more: 1 < rows {
+            let down := down | queen;
+            let left := (left | queen) << 1;
+            let right := (right | queen) >> 1;
             place(all, down, left, right, all & (down | left | right).complement(), rows - 1)
         } else {
             1
@@ -43,10 +43,8 @@ fn place(all, down, left, right, free, rows: u32) → u64 decreases rows.toNat()
     }
 }
 
-
-
 fn queens(n: u32) → u64 {
-    let all: u32 = (1 << n) - 1;
+    let all: u32 := (1 << n) - 1;
     place(all, 0, 0, 0, all, n)
 }
 ```

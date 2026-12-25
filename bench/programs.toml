@@ -230,8 +230,8 @@ instructions = 12.91
 asks = "Stores with a stride, in a loop inside a loop"
 item = "byte"
 forms = ["sieve"]
-why = """The inner loop is as short as gcc's, but for the number to store, which goes [through a register](../../issues/native-store-a-constant.md) in each round. The source tests the step in two parts, `n - i` and then `p < n - i`, since `i + p` could wrap. The optimizer computes `n - i` once, before the loop. The loops for 2 and 3 are there a second time, where the optimizer wrote out known rounds."""
-instructions = 7.48
+why = """The same inner loop as gcc's, with four instructions. The source tests `i < n - j`, since `j + i` could wrap, and the optimizer computes `n - i` once, before the loop. It took 1.4 cycles when the loops for 2 and 3 were written out, [since `x + 2` is free here and `x + y` isn't](../../issues/optimizer-infers-from-a-processor-model.md#findings-from-the-race-for-the-optimizer)."""
+instructions = 5.98
 
 [matmul]
 asks = "Three loops, and places that are computed from two counters"

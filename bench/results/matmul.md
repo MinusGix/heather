@@ -1,7 +1,7 @@
 # matmul: three loops, and places that are computed from two counters
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 All three loops are ours. The place in the column is stepped, and the place in the row is added up again in each round, since the loop keeps its counter: ten instructions for a product. gcc and Rust use vectors here even with -O2 and -O, since they know that there are 32 rounds. **This was written for older machine code, with 10.35 instructions.**
@@ -10,7 +10,7 @@ Cycles for one product: the middle of four places for the code, and from the bes
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 1.75 (1.41–2.12) | 0.80 (0.79–0.85) | 0.23 (0.19–0.32) | 0.68 (0.68–0.69) |
+| 1,024 | 1.73 (1.40–2.07) | 0.79 (0.78–0.83) | 0.23 (0.21–0.30) | 0.68 (0.67–0.69) |
 | instructions | 9.35 | 4.08 | 0.92 | 2.53 |
 | bytes of code | 573 | 151 | 131 | 2189 |
 
@@ -23,14 +23,16 @@ import std::word;
 import std::data::bitvec::ring;
 import std::linear::program;
 
-fn matmul_32(to, a, b: Matrix<u32, 32, 32>) → Matrix<u32, 32, 32> { Matrix::mul_into(to, a, b) }
+fn matmul_32(to, a, b: Matrix<u32, 32, 32>) → Matrix<u32, 32, 32> { to.mul_into(a, b) }
 
 // The words with `+` and `*` are a ring, and `=` there is the `≈` of matrices.
-theorem matmul_32::right(to, a, b: Matrix<u32, 32, 32>): matmul_32(to, a, b) = a * b { Matrix::eq_of_same(Matrix::mul_into_right(to, a, b, by ground)) }
+theorem matmul_32::right(to, a, b: Matrix<u32, 32, 32>): matmul_32(to, a, b) = a * b {
+    Matrix::eq_of_same(Matrix::mul_into_right(to, a, b, by ground))
+}
 
 // One entry of the product.
 fn row_by_column(a, b: Matrix<u32, 32, 32>, i, j: u64, low: i < 32, left: j < 32) → u32 {
-    let mut total = 0;
+    let mut total := 0;
     for k in (32: u64) {
         total := total + a[i, k] * b[k, j];
     }
