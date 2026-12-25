@@ -74,7 +74,7 @@ namespace Native {
 
         namespace Graph {
             // These are all true.
-            fn tell_true(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), ns: List<Nat>) → Graph(p) → Graph(p) {
+            fn tell_true(p: Property, t: Tools(p), again: Nat → Nat → Graph(p) → Graph(p), ns: List<Nat>) → Graph(p) → Graph(p) {
                 match ns {
                     Nil => |G| G,
                     Cons(n, _) with (ih) => |G| ih(tell(p, t, again, deep())(n, Ty::bit, p.exactly(Ty::bit, true))(G))
@@ -82,7 +82,7 @@ namespace Native {
             }
         }
 
-        theorem tell_true_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), n: Nat): (ns: List<Nat>) → (v: Vals(tests(n))) → (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → HeldAll(g, tests(n))(ns, v) → AllTrue(n)(v) → Later(p, g, vals, Graph::tell_true(p, t, again, ns)(G)) {
+        theorem tell_true_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Nat → Graph(p) → Graph(p), k: (m, n: Nat) → Keeps(p, vals, again(m)(n)), n: Nat): (ns: List<Nat>) → (v: Vals(tests(n))) → (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → HeldAll(g, tests(n))(ns, v) → AllTrue(n)(v) → Later(p, g, vals, Graph::tell_true(p, t, again, ns)(G)) {
             match n {
                 Zero => |ns, _, g, G, h| match ns {
                     Nil => |_, _| later_self(p, g, vals, G, h),
