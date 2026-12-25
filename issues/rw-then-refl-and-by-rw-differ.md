@@ -4,7 +4,7 @@ status: open
 labels: [tactics,diagnostics]
 area: tactics
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 Both in `recognize_sound` in [primitives.hthr](../lib/std/parse/primitives.hthr), where the goal is `∃ x: T, before = [x, ..after] ∧ pick(x) = Some(a)`, and `Cursor::next_rest(here): c.next.rest = more`:
@@ -21,3 +21,7 @@ Some(_) => { rw(Cursor::next_rest(here)); ⟨x, Refl(), picked⟩ }      // type
 ## Done when
 
 The second line checks, and the third one checks or says which two types differ.
+
+## Log
+
+- 2026-12-25: The first part is repaired for a rule whose arguments only the goal says (20e99e69a, `all_three` in `crates/k1-cli/tests/goals.hthr`). Such a `by rw(h)` ended with "tactic needs a fully resolved goal and rules" as in the second line here. The place in `primitives.hthr` is gone since the parser library was rewritten, so I couldn't try these three lines themselves. A model of them, with a structure and an `∃`, checks in all three forms.

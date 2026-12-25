@@ -169,3 +169,23 @@ namespace Divides {
         ⟨k, more, hk⟩
     }
 }
+
+// From one number to the next, the quotient grows by 1 where `d` divides the next one, and otherwise it stays.
+theorem Nat::succ_div({ d: ℕ }, pos: 0 < d, n: ℕ): (n + 1) / d = n / d + if d ∣ n + 1 { 1 } else { 0 } {
+    have parts := Nat::div_add_mod(n, d);
+    have small: n % d < d := mod_lt(n, d, pos);
+    if last: n % d + 1 = d {
+        have one_more: d * (n / d + 1) = d * (n / d) + d := by ring;
+        have found := Nat::div_mod_unique(q := n / d + 1, r := 0, (by omega: n + 1 = d * (n / d + 1) + 0), pos);
+        rw(found.left, Condition::taken(found.right));
+        Refl()
+    } else {
+        have found := Nat::div_mod_unique(q := n / d, r := n % d + 1, (by omega: n + 1 = d * (n / d) + (n % d + 1)), by omega);
+        have rest: ¬(d ∣ n + 1) := λ h => {
+            have none: (n + 1) % d = 0 := h;
+            by omega
+        };
+        rw(found.left, Condition::skipped(rest));
+        by omega
+    }
+}

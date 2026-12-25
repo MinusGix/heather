@@ -228,6 +228,39 @@ theorem in_a_sum_of_matrices<K: Ring>({ m, n: ℕ }, f: ℕ → Matrix<K, n, n>,
     p
 }
 
+// `rw` goes where the rule is written. `added(a)` is a sum too, once it is opened, and it comes first.
+fn added(n: ℕ) → ℕ { n + n }
+
+theorem written_place(a, b: ℕ, f: ℕ → ℕ, same: ∀ n: ℕ, f(n + n) = 0): f(added(a)) + f(b + b) = f(added(a)) + 0 {
+    rw(same);
+    Refl()
+}
+
+// If it is written nowhere, a place that is the same when it is opened does.
+theorem opened_place(a: ℕ, f: ℕ → ℕ, same: ∀ n: ℕ, f(n + n) = 0): f(added(a)) = 0 {
+    rw(same);
+    Refl()
+}
+
+// `by rw(h)` is `rw(h); Refl()`, also for a theorem whose arguments only the goal says.
+struct Pile(n: ℕ) {
+    value: ℕ
+}
+
+fn Pile::plus({ n: ℕ }, x, y: Pile(n)) → Pile(n) { Pile { value: x.value + y.value } }
+
+theorem Pile::value_plus({ n: ℕ }, x, y: Pile(n)): (x.plus(y)).value = x.value + y.value { Refl() }
+
+theorem all_three(x, y, z: Pile(5)): (x.plus(y).plus(z)).value = x.value + y.value + z.value { by rw(Pile::value_plus, Pile::value_plus) }
+
+// `n - 1` is a match on a number, and no recursion.
+fn one_less(n: ℕ) → ℕ { 3 * n - 1 }
+
+theorem opened_with_minus(n: ℕ, some: 0 < n): one_less(n) + 1 = 3 * n {
+    rw(one_less);
+    by omega
+}
+
 theorem in_a_power<K: Ring>(a, b, c: K, h: a ≈ b, p: -(b ^ 3) - b ≈ c): -(a ^ 3) - a ≈ c {
     rw(h);
     p

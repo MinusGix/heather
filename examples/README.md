@@ -39,6 +39,9 @@ its user would want. They use [`std::world`](../lib/std/world), which is explain
 [`mathematics/matrices.hthr`](mathematics/matrices.hthr) computes with matrices: the prices behind two bills, a parabola through three points,
 the weather in the long run, flights, and a puzzle with nine lights. [What the library has](../lib/std/linear/README.md) is listed there.
 
+[`mathematics/numbers.hthr`](mathematics/numbers.hthr) computes with whole numbers: the day of the week and why the 13th is most often a Friday, that a mistyped digit of an ISBN is always noticed,
+a secret that any three of five people can read, and the curve of Bitcoin mod a prime of 256 bits.
+
 [`language_tour.hthr`](../book/src/examples/language_tour.hthr) and the
 [propositions world](../web/worlds/propositions.hthr) also check.
 
@@ -54,6 +57,9 @@ all cases of a type. [The design](../docs/metaprogramming/tactics-in-heather-des
 
 [`loops-sketch`](loops-sketch/loops.hthr) has theorems that carry a fact through a loop, and four programs that are proved with them: `cat`, a sum with
 vector registers, binary search and the walk of union-find. The folder [`counting`](loops-sketch/counting/written.hthr) has four ways to say how often a program compares or divides, for merge sort and `gcd` ([the design](../docs/library/counting-design.md)). [The design](../docs/tactics/proofs-that-follow-the-program-design.md) says how such proofs could read.
+
+[`index-sketch`](index-sketch/index.hthr) has `Index(xs)`, a number that is known to be inside `xs`: [find and change](index-sketch/find.hthr), [a binary search and an insertion](index-sketch/insert.hthr), [a graph](index-sketch/graph.hthr), and
+[one type for lists, arrays, matrices and maps](index-sketch/every_container.hthr). [The design](../docs/library/index-design.md) says what happens to a place when the list changes.
 
 ## Needing the previous toolchain
 

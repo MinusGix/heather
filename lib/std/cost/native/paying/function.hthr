@@ -1,0 +1,58 @@
+// The time of a function whose loops share a way.
+//
+//     theorem json_scan_time: json_scan::native.time_le(operations, λ xs n _ => 68 * n.toNat() + 3) { json_scan::native.time_paid(Refl()) }
+//
+// `json_scan` has a loop over the text, and in it one that looks for the end of a string and one for the end of a number.
+// Each of the three can take `n` rounds. Counted one by one (counting.hthr), that is `n²`. But where an inner loop
+// stops, the outer one goes on, so all of them share one way of `n` bytes. Here each byte pays for the
+// rounds that go past it, and no byte pays twice.
+//
+// It is the method of amortized costs, with the places in the text as what is saved. Heather finds who pays (find.hthr),
+// and checks it (walk.hthr). That the check is right is proved (right.hthr).
+import self::find;
+import self::plan;
+import std::core;
+import std::core::loop;
+import std::cost::native::formula;
+import std::cost::native::function;
+import std::cost::native::time;
+import std::num;
+import std::num::facts;
+import std::tactic::say;
+import std::data::list::list;
+import native::table;
+import native::program;
+import native::read;
+import native::native;
+
+namespace Native {
+    fn paid_by(p: Prices, f: Routine, c: Body(f), plan: Option<Plan>, v: Vals(f.params)) → Option<ℕ> {
+        match plan {
+            None => None,
+            Some(plan) => planned(p, f, c, plan, v),
+        }
+    }
+
+    // The bound of `n` for all arguments, or `None`.
+    fn NativeCode::paid({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, c: Body(n.routine)) → For(n.how, Option<ℕ>) { for_all(n.how)(paid_by(p, n.routine, c, plan_for(p, n.routine, c))) }
+
+    fn NativeCode::paid_with({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, c: Body(n.routine)) → List<Part<ℕ>> {
+        match plan_for(p, n.routine, c) {
+            None => [Part::text("nobody pays for a loop in this function: no variable moves on by the same way in each round, or the code doesn't show where it ends. Say how many rounds are left of each loop, with time_by")],
+            Some(plan) => [Part::text("the bound that the code gives is ")] ++ say_sum(plan.bound) ++ [Part::text(", where #0 is the first argument")],
+        }
+    }
+
+    theorem paid_right(p: Prices, f: Routine, c: Body(f), plan: Option<Plan>, v: Vals(f.params), most: ℕ, is: paid_by(p, f, c, plan, v) = Some(most)): Takes(p, f, c, v, most) {
+        λ D clock r h => match plan generalizing (is) {
+            None => Option::none_ne_some(most, is, _),
+            Some(plan) => planned_right(p, f, c, plan, v, most, is)(D, clock, r, h),
+        }
+    }
+
+    theorem NativeCode::code_time_paid({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { c: Body(n.routine) }, { most: Bound(n.how) }, is: OrSay(n.paid(p, c) = some_for(n.how)(most), n.paid_with(p, c))): n.code_time_le(p, c, most) {
+        each_from(n.how)(most, _, _, λ v b is => paid_right(p, n.routine, c, _, v, b, is), each_is(n.how)(_, most, is))
+    }
+
+    theorem NativeCode::time_paid({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) }, is: OrSay(n.paid(p, n.code) = some_for(n.how)(most), n.paid_with(p, n.code))): n.time_le(p, most) { n.code_time_paid(is) }
+}

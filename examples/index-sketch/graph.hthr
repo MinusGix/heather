@@ -1,0 +1,153 @@
+// The third program: a graph whose edges are places in its own list of nodes.
+//
+// The type of an edge can't be `Index(nodes)`, since the edges are in `nodes`: the type of the list would depend on the list.
+// Two ways lead out of this, and both are here.
+import index;
+import std::std;
+import std::data::list::mem;
+import std::tactic::ground;
+
+// # Numbers in the data, places for the reader
+// An edge is a number, and the graph knows that each is inside. Who reads an edge gets a place.
+struct Node<A> {
+    item: A,
+    next: List<ℕ>
+}
+
+fn Links<A>(nodes: List<Node<A>>) → Sort { ∀ node ∈ nodes, ∀ k ∈ node.next, k < len(nodes) }
+
+struct Graph<A> {
+    nodes: List<Node<A>>,
+    links: ∥Links(nodes)∥
+}
+
+theorem Links::none<A>: Links(Nil<Node<A>>) { λ _ there => match there {} }
+
+// The longer list has room for the edges of before.
+theorem Links::push<A>({ nodes: List<Node<A>> }, { node: Node<A> }, links: Links(nodes), new: ∀ k ∈ node.next, k < len(nodes)): Links(nodes.push(node)) {
+    λ x there k edge => match Mem::append.mp(there) {
+        Inl(old) => {
+            have inside := links(x, old, k, edge);
+            by omega
+        },
+        Inr(Inl(same)) => {
+            rw(same) in edge;
+            have inside := new(k, edge);
+            by omega
+        },
+        Inr(Inr(none)) => match none {}
+    }
+}
+
+theorem Links::set<A>({ nodes: List<Node<A>> }, { node: Node<A> }, { i: Index(nodes) }, links: Links(nodes), new: ∀ k ∈ node.next, k < len(nodes)): Links(nodes.set(i, node)) {
+    λ x there k edge => {
+        let ⟨at, _, found⟩ := mem_to_nth(_, _, there);
+        have inside: k < len(nodes) := if here: at = i.at {
+            rw(here) in found;
+            have same: x = node := by ground(found, nth_update_here(nodes, i.at, λ _ => node, nodes[i], i.found()));
+            rw(same) in edge;
+            new(k, edge)
+        } else { links(x, nth_mem(_, at, _, (nth_update_other(nodes, i.at, λ _ => node, at, here)).symm.trans(found)), k, edge) };
+        by omega
+    }
+}
+
+fn List::places<A>(xs: List<A>, ks: List<ℕ>, inside: ∥∀ k ∈ ks, k < len(xs)∥) → List<Index(xs)> {
+    match ks {
+        [] => [],
+        [k, ..rest] => [xs.place(k, squash_map(inside, λ all => (List::each_cons.mp(all)).left)), ..xs.places(rest, squash_map(inside, λ all => (List::each_cons.mp(all)).right))]
+    }
+}
+
+namespace Graph<A> {
+    fn empty() → Graph<A> { Graph { nodes: [], links: Links::none } }
+
+    // Where one can go from `i`
+    fn next(g: Graph<A>, i: Index(g.nodes)) → List<Index(g.nodes)> { g.nodes.places(g.nodes[i].next, squash_map(g.links, λ all => all(_, i.mem()))) }
+
+    // A new node, with edges to nodes that are there
+    fn add(g: Graph<A>, item: A, next: List<Index(g.nodes)>) → Graph<A> {
+        Graph {
+            nodes: g.nodes.push(Node { item: item, next: map(next, λ i => i.at) }),
+            links: squash_map(g.links, λ all => Links::push(all, List::each_map.mpr(λ i _ => i.below())))
+        }
+    }
+
+    // One more edge
+    fn link(g: Graph<A>, i, to: Index(g.nodes)) → Graph<A> {
+        let node := g.nodes[i];
+        Graph {
+            nodes: g.nodes.set(i, Node { item: node.item, next: [to.at, ..node.next] }),
+            links: squash_map(g.links, λ all => Links::set(all, List::each_cons.mpr(⟨to.below(), all(_, i.mem())⟩)))
+        }
+    }
+}
+
+// The first edge out of each node, `steps` times. No test in here: each edge leads to a node.
+fn Graph::walk<A>(g: Graph<A>, from: Index(g.nodes), steps: ℕ) → Index(g.nodes) {
+    let mut here := from;
+    for _ in steps {
+        match g.next(here) {
+            [to, .._] => {
+                here := to;
+            },
+            [] => {}
+        }
+    }
+    here
+}
+
+// A loop of three nodes. `a` is a place in the first graph, and `follow` says where it is in the later ones.
+fn ring → Graph<ℕ> {
+    let one := Graph::empty.add(10, []);
+    let a: Index(one.nodes) := one.nodes.place(0);
+    let two := one.add(20, [a]);
+    let b: Index(two.nodes) := two.nodes.place(1);
+    let three := two.add(30, [b]);
+    three.link(a.follow(), three.nodes.place(2))
+}
+
+theorem goes_round: ((ring.nodes)[(ring.walk(ring.nodes.place(0), 2))]).item = 20 { Refl() }
+
+// # Edges that know only how many nodes there are
+// The number of nodes doesn't depend on the list, so an edge can be a place below it. Then no `links` is needed.
+struct Below(n: ℕ) {
+    at: ℕ,
+    inside: ∥at < n∥
+}
+
+theorem Below::below({ n: ℕ }, k: Below(n)): k.at < n { k.inside }
+
+register omega Below::below;
+
+struct Counted::Node<A>(n: ℕ) {
+    item: A,
+    next: List<Below(n)>
+}
+
+struct Counted<A> {
+    count: ℕ,
+    nodes: List<Counted::Node<A>(count)>,
+    whole: ∥len(nodes) = count∥
+}
+
+fn Counted::read<A>(g: Counted<A>, k: Below(g.count)) → Counted::Node<A>(g.count) {
+    have whole := g.whole;
+    g.nodes[k.at]
+}
+
+// Its price: with one node more, each edge has another type, and the program goes through all of them to say so.
+fn Counted::Node::wider<A>({ n: ℕ }, node: Counted::Node<A>(n)) → Counted::Node<A>(n + 1) {
+    Counted::Node { item: node.item, next: map(node.next, λ k => Below { at: k.at, inside: by omega }) }
+}
+
+fn Counted::add<A>(g: Counted<A>, item: A, next: List<Below(g.count)>) → Counted<A> {
+    let node: Counted::Node<A>(g.count) := Counted::Node { item: item, next: next };
+    have whole := g.whole;
+    Counted {
+        count: g.count + 1, nodes: map(g.nodes ++ [node], λ node => node.wider()), whole: {
+            rw(len_map, len_append);
+            by omega
+        }
+    }
+}

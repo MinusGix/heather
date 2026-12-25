@@ -1269,6 +1269,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(xs, ys: List<u8>, n: u64) → u8 {\n    let mut zs := if n == 0 { ys } else { xs };\n    if h: 0 < len(zs) { zs[0] := 7; }\n    let a := if h: 0 < len(xs) { xs[0] } else { 0 };\n    if h: 0 < len(zs) { a + zs[0] } else { a }\n}", "it needs a buffer as it was before it changed"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
+    ("import std::memory::slots;\nimport native::slots;\nfn f(x: u64) → u64 {\n    let mut s := Slots::new<u64, 4>();\n    s[0] := x;\n    s.get(0, by ground())\n}", "it takes blocks of memory, as `Slots::new` does, and what `heather build` makes has no heap for them yet"),
     ("fn f(x, y: u64) → u64 { LONG }", "more than the 100 million steps that one proof may take"),
 ];
 const IMPORTS: &str = "import std::word;\nimport native::native;\nimport native::forms;\n";
@@ -1730,7 +1731,7 @@ fn a_program_finds_the_lines_with_a_word() {
 }
 
 /// `cat a b c`, with nothing in it about machine code, and for any disk and outputs. It is too much for one proof, so
-/// `heather build` makes a routine of `complain`, for the output that the program has.
+/// `heather build` makes a routine of one of its functions, for the disk and the outputs that the program has.
 const CAT: &str = r#"import std::std;
 import std::world::disk;
 import std::world::error;
@@ -1781,7 +1782,8 @@ fn a_program_gets_arguments_and_opens_the_files_with_these_names() {
     at.write("cat.hthr", CAT);
     at.beside(&["build", "cat.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr", "--deny-axioms"]);
-    assert!(at.read("proof.hthr").contains("fn cat::complain::for_1::native → Native(cat::complain<std::world::output::Errors>)"));
+    // Which function that is depends on what the proofs cost. Each is generic, so the routine is for certain types.
+    assert!(at.read("proof.hthr").contains("::for_1::native → Native(cat::"));
     let roses: String = (0..2000).map(|i| format!("rose {i}\n")).collect();
     at.write("roses", &roses);
     at.write("violets", "Violets are blue.\n");

@@ -11,9 +11,10 @@ import std::tactic::bv_decide;
 import std::tactic::ground;
 import std::text::find;
 import std::text::search;
+import std::text::word_lines;
 
 // # The program
-// The search is a value. A faster one can take the place of this one, or one for a pattern, and all else stays.
+// The search is a value. One for a pattern can take the place of this one, and all else stays.
 fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
     args: List<Text>,
     out: &mut O,

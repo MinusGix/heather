@@ -88,7 +88,7 @@ impl Elab<'_, '_> {
         let expected = self.a.beta(expected)?;
         let Some((relation, left, right)) = self.sides(expected)? else { return Ok(None) };
         // Another argument or the goal may still fill in the rest.
-        if self.a.unsolved(expected)? > 0 { return Err(err("tactic needs a fully resolved goal and rules")) }
+        if self.a.unsolved(expected)? > 0 { return Err(err(crate::solve::OPEN)) }
         let Some(mut r) = self.reader(relation)? else { return Ok(None) };
         let failed = match self.ring_proof(&mut r, left, right, args, d)? {
             Ok(proof) => return Ok(Some(proof)),

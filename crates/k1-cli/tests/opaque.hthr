@@ -1,0 +1,57 @@
+import std::std;
+import std::algebra::order;
+import std::finite::compare;
+import std::world;
+import std::world::pretend;
+
+// Two types, and the same as `<R: Read, W: Write>`.
+fn both(input: &mut impl Read, out: &mut impl Write) → Result<Unit, Error> {
+    match input.next() {
+        Some(Ok(t)) => out.write(t),
+        Some(Err(e)) => Err(e),
+        None => Ok(()),
+    }
+}
+
+fn both_named<R: Read, W: Write>(input: &mut R, out: &mut W) → Result<Unit, Error> {
+    match input.next() {
+        Some(Ok(t)) => out.write(t),
+        Some(Err(e)) => Err(e),
+        None => Ok(()),
+    }
+}
+
+theorem the_same<R: Read, W: Write>: both<R, W> = both_named { Refl() }
+
+// Inside of a type, inside of another `impl`, and after a type with a name.
+fn how_many(xs: List<impl Order>) → ℕ { len(xs) }
+
+fn can_open(disk: &mut impl Files<impl Read>, name: Text) → Bool {
+    match disk.open(name) {
+        Ok(file) => { disk.close(file); true },
+        Err(_) => false,
+    }
+}
+
+fn can_open_named<R: Read, D: Files<R>>(disk: &mut D, name: Text) → Bool {
+    match disk.open(name) {
+        Ok(file) => { disk.close(file); true },
+        Err(_) => false,
+    }
+}
+
+theorem the_same_inside<R: Read, D: Files<R>>: can_open<R, D> = can_open_named { Refl() }
+
+fn given<A>(x: A, f: A → impl Type) → A { x }
+
+// `impl Order` ends before the arrow.
+fn counted(n: ℕ, f: impl Order → ℕ) → ℕ { n }
+theorem counts: counted(2, λ (x: ℕ) => x) = 2 { Refl() }
+
+// `x` and `y` are of one type, and more than one thing is known of it.
+fn alike(x, y: impl Order + Decidable(=)) → ℕ { if x = y { 1 } else { 0 } }
+theorem two_alike: alike(3, 3) = 1 { Refl() }
+
+// A theorem has them too, and others use it.
+theorem le_self(x: impl Order): x <= x { by linarith }
+theorem uses_it(n: ℕ): n <= n { le_self(n) }
