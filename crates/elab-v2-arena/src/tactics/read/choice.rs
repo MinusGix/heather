@@ -8,6 +8,8 @@
 //! share the places for their fields. A constructor that has nothing for a place
 //! puts a constant there. So for `inductive Shape { dot, square(u64), box(u64, u64) }`
 //! there is a number below 3 and two words, and `square(5)` is held as 1, 5, 0.
+//! Where it has no block of memory, that is an empty one. So a choice with a block is
+//! better taken apart where it is made, if it can be.
 use super::*;
 
 /// How values of a type are held. The terms belong to the present context.
@@ -19,6 +21,8 @@ pub(super) struct Kept {
     tagged: bool,
     /// The slots with the parts of each constructor.
     of: Vec<Vec<usize>>,
+    /// Whether a constructor has to hold an empty block.
+    dear: bool,
 }
 
 impl Kept {
@@ -36,12 +40,12 @@ impl Kept {
 struct Asked<'x> { at: &'x [(usize, Ty)], dest: &'x Dest, labels: &'x [usize] }
 
 impl Reader<'_, '_, '_> {
-    /// Whether a field of these constructors is a choice that nothing can hold.
-    fn has_no_place(&mut self, ctors: &[Way]) -> Result<bool> {
+    /// Whether a field of these constructors is a choice that nothing can hold, or with `dear`, one that had better not be.
+    fn has_no_place(&mut self, ctors: &[Way], dear: bool) -> Result<bool> {
         for (_, domains, _) in ctors {
             let mut lost = false;
             for &a in domains {
-                lost = lost || self.is_nowhere(a)?;
+                lost = lost || self.is_nowhere(a, dear)?;
                 self.t.ctx.push(a);
             }
             for _ in domains { self.t.ctx.pop(); }
@@ -51,12 +55,12 @@ impl Reader<'_, '_, '_> {
     }
 
     /// Whether this is a choice that nothing can hold, since it has a thing in it such as the output of a
-    /// program, or a struct with such a choice.
-    pub(super) fn is_nowhere(&mut self, ty: Local) -> Result<bool> {
+    /// program, or a struct with such a choice. With `dear`, a choice that needs an empty block counts, too.
+    pub(super) fn is_nowhere(&mut self, ty: Local, dear: bool) -> Result<bool> {
         if self.machine(ty)?.is_some() || self.lent(ty)?.is_some() { return Ok(false) }
-        if let Some((id, ..)) = self.choices(ty)? { return Ok(id != self.t.known("Or")? && self.kept(ty)?.is_none()) }
+        if let Some((id, ..)) = self.choices(ty)? { return Ok(id != self.t.known("Or")? && self.kept(ty)?.is_none_or(|kept| dear && kept.dear)) }
         let x = self.t.put(N::Triv(0))?;
-        for (_, ty) in self.fields(ty, x)?.unwrap_or_default() { if self.is_nowhere(ty)? { return Ok(true) } }
+        for (_, ty) in self.fields(ty, x)?.unwrap_or_default() { if self.is_nowhere(ty, dear)? { return Ok(true) } }
         Ok(false)
     }
 
@@ -64,7 +68,7 @@ impl Reader<'_, '_, '_> {
     pub(super) fn taken_apart(&mut self, family: u32, ls: u32, params: &[Local], field: u32) -> Result<Option<(Local, Local)>> {
         let ty = self.t.put(N::Global(family, ls))?;
         let ty = self.t.apply(ty, params)?;
-        if !self.is_nowhere(ty)? { return Ok(None) }
+        if !self.is_nowhere(ty, true)? { return Ok(None) }
         let head = self.t.put(N::Global(field, ls))?;
         let head = self.t.apply(head, params)?;
         self.t.ctx.push(ty);
@@ -85,7 +89,7 @@ impl Reader<'_, '_, '_> {
         let motive = self.t.whnf(cases.motive)?;
         let N::Lam(whole, result) = self.t.el.a.get(motive) else { return Ok(None) };
         if self.t.el.a.depends_on(result, 0, 0)? { return Ok(None) }
-        let nowhere = match self.choice(whole)? { Some((_, ctors)) => self.has_no_place(&ctors)?, None => self.is_nowhere(whole)? };
+        let nowhere = match self.choice(whole)? { Some((_, ctors)) => self.has_no_place(&ctors, true)?, None => self.is_nowhere(whole, true)? };
         if !nowhere { return Ok(None) }
         let from = self.scrutinee(on.motive)?;
         let (from, ways) = if on.family == self.boolean {
@@ -154,7 +158,7 @@ impl Reader<'_, '_, '_> {
         let Some((id, _, _, ctors)) = self.choices(ty)? else { return Ok(None) };
         if ctors.is_empty() || ctors.len() > 256 || id == self.t.known("Or")? || id == self.t.id("Pass") { return Ok(None) }
         let (ty, ctors) = self.choice(ty)?.unwrap();
-        if self.has_no_place(&ctors)? { return Ok(None) }
+        if self.has_no_place(&ctors, false)? { return Ok(None) }
         let tagged = ctors.len() > 1;
         let mut slots = match ctors.len() { 1 => vec![], 2 => vec![Ty::Bit], _ => vec![Ty::Word(Width::W8)] };
         let mut of = vec![];
@@ -167,9 +171,11 @@ impl Reader<'_, '_, '_> {
             of.push(mine);
         }
         // A constructor without the thing would have to have one all the same. So each has it, as when
-        // a loop goes on with an output or is left with one. And a block would have to be taken for it.
-        if (0..slots.len()).any(|j| matches!(slots[j], Ty::Thing(_) | Ty::Block(_)) && !of.iter().all(|mine| mine.contains(&j))) { return Ok(None) }
-        Ok(Some(Kept { ty, ctors, slots, tagged, of }))
+        // a loop goes on with an output or is left with one. Of memory there is always an empty block.
+        let missing = |is: fn(&Ty) -> bool| (0..slots.len()).any(|j| is(&slots[j]) && !of.iter().all(|mine: &Vec<usize>| mine.contains(&j)));
+        if missing(|t| matches!(t, Ty::Thing(_))) { return Ok(None) }
+        let dear = missing(|t| t.is_block());
+        Ok(Some(Kept { ty, ctors, slots, tagged, of, dear }))
     }
 
     /// What is in each place for the choice `x`.
@@ -219,7 +225,14 @@ impl Reader<'_, '_, '_> {
                 let elem = self.t.val(Ty::Word(w))?;
                 self.t.list_of(elem, &[])
             }
-            Ty::Thing(_) | Ty::Block(_) => unreachable!("each constructor has it"),
+            // `List::replicate(0, None)`
+            Ty::Block(w) => {
+                let word = self.t.val(Ty::Word(w))?;
+                let item = self.known_call("Option", &[word])?;
+                let (none, no) = (self.known_call("None", &[word])?, self.t.number(0)?);
+                self.known_call("List::replicate", &[item, no, none])
+            }
+            Ty::Thing(_) => unreachable!("each constructor has it"),
             Ty::Lanes(n, w) => {
                 let (word, n, zero) = (self.t.val(Ty::Word(w))?, self.t.number(n as usize)?, self.word_of(w, 0)?);
                 self.t.call("Lanes::all", &[word, n, zero])
