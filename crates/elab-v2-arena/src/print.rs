@@ -943,6 +943,8 @@ impl<'a> Printer<'a> {
         // A statement that is read again has to mean the same whatever is imported.
         if self.full || self.statement || self.m.built_by(id).is_some() || self.m.observations.contains_key(&id) { return None }
         let (&(first, _), rest) = shown.split_first()?;
+        // `v.push(x)` would change `v`.
+        if self.m.lends.get(&id).is_some_and(|l| l.lent(first)) { return None }
         let name = self.name(id)?;
         let (owner, method) = name.rsplit_once("::")?;
         let signature = self.signature(id)?;
