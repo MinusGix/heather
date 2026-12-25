@@ -128,8 +128,8 @@ fn list_patterns_say_what_they_take() {
     assert!(text.contains("main.hthr:3:40: error: `[…]` takes a list apart, and this is a `Option<Nat>`\n"), "{text}");
     let text = refused("fn f(xs: List<Nat>) → Nat { match xs { [..t] => 0 } }");
     assert!(text.contains("main.hthr:3:41: error: expected an item before `..`, as in `[x, ..rest]`, found `.`\n"), "{text}");
-    let text = refused("theorem t(xs: List<Nat>): len(xs) = 3 { match xs { [] => ?none, [x, ..rest] => ?some } }");
-    assert!(text.contains("goal: len([x, ..rest]) == 3\n"), "{text}");
+    let text = refused("theorem t(xs: List<Nat>): xs.len() = 3 { match xs { [] => ?none, [x, ..rest] => ?some } }");
+    assert!(text.contains("goal: [x, ..rest].len() == 3\n"), "{text}");
 }
 
 /// `(a, b)` is the library's `Pair` with or without an expected type, and
@@ -775,7 +775,7 @@ fn goals_print_as_source() {
         ("a, b: u8", "a + 1 == b * 2 - 3"),
         ("a, b: u64", "a & 255 == b >> 8"),
         ("n: u64", "n.toNat() < 9 -> n < 9"),
-        ("xs: List<u8>, i: u64, h: i.toNat() < len(xs), b: u8", "(if xs[i] < b { 1 } else { 2 }) == 1"),
+        ("xs: List<u8>, i: u64, h: i.toNat() < xs.len(), b: u8", "(if xs[i] < b { 1 } else { 2 }) == 1"),
     ] { shows(params, statement, statement) }
     shows("xs: List<Nat>", "(match xs { [] => 0, [x, ..r] => x }) == 0", "(match xs { [] => 0, [x, .._] => x }) == 0");
     shows("n: Nat", "(|x: Nat| x + 1) == (|x: Nat| 1 + x)", "(|x: Nat| x + 1) == (|x| 1 + x)");

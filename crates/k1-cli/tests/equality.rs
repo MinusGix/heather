@@ -26,7 +26,7 @@ fn other_arguments_still_differ() {
         // A term is shown without the proof, unless that has a name.
         ("fn f(k, n: ℕ, h: ∥k < n∥) → ℕ { k + n } theorem t(k, n: ℕ, h: k + 1 < n): f(k, n, by omega) = 1 { by omega }", "counterexample to f(k, n, _) == 1"),
         ("fn f(k, n: ℕ, h: ∥k < n∥) → ℕ { k + n } theorem t(k, n: ℕ, h: ∥k < n∥): f(k, n, h) = 1 { by omega }", "counterexample to f(k, n, h) == 1"),
-        ("import std::data; theorem t(xs: List<ℕ>, i: ℕ, h: i + 1 < len(xs)): xs[i] < 2 { by omega }", "counterexample to xs[i] < 2"),
+        ("import std::data; theorem t(xs: List<ℕ>, i: ℕ, h: i + 1 < xs.len()): xs[i] < 2 { by omega }", "counterexample to xs[i] < 2"),
         // Only what can be tested gets out of its bars.
         ("theorem t(P: Sort, h: ∥P∥): P { h }", "error: type mismatch\n"),
         ("theorem t(P, Q: Sort, h: ∥P ∧ Q∥): P { h.left }", "expected: P\n   found: Squash(P)\n"),

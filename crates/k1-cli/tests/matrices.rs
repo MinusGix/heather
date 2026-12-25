@@ -46,7 +46,7 @@ struct Grid<K, m: ℕ, n: ℕ> { rows: List<List<K>> }
 
 fn Line(K: Sort, n: ℕ) → Sort { Grid<K, n, 1> }
 
-fn Line::of<K: Semiring>({ n: ℕ }, xs: List<K>) → Line(K, n) { Grid { rows: map(xs, λ x => [x + 0]) } }
+fn Line::of<K: Semiring>({ n: ℕ }, xs: List<K>) → Line(K, n) { Grid { rows: xs.map(λ x => [x + 0]) } }
 
 instance<K: Semiring, n: ℕ> Operator::FromList<Line(K, n), K> { from_list := λ xs _ => Line::of(xs) }
 
