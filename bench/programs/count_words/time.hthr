@@ -1,0 +1,23 @@
+// How long it takes to count words with a hash table whose places are `0` to `mask`: at most
+// `(10 * mask + 21) * n + 1` operations for `n` words.
+//
+// So `find` may have to go past every place of the table, for every word. That is the worst case, when all words are
+// different and go to the same place. A bound for the usual case would have to say something about the words.
+//
+// The program is the one of the race. Heather finds both loops by itself: the one over the words, and inside of it the one
+// that counts `tried` up to `mask`.
+import self::count_words;
+import native::forms;
+import native::native;
+import std::cost::native::function;
+import std::cost::native::optimized;
+import std::cost::native::time;
+import std::num;
+import std::word;
+
+fn count_words::native → native::native::Native(count_words) { by read }
+
+theorem count_words_time: count_words::native.time_le(Native::operations, λ xs room n mask _ _ => (15 * mask.toNat() + 26) * n.toNat() + 1) { count_words::native.time_counted(Refl()) }
+
+// After the optimizer.
+theorem count_words_better_time: count_words::native.code_time_le(Native::operations, count_words::native.better(), λ xs room n mask _ _ => (10 * mask.toNat() + 21) * n.toNat() + 1) { count_words::native.code_time_counted(Refl()) }

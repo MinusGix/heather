@@ -2,8 +2,6 @@
 // there, turns the counts into places, and moves the words to the other list.
 import std::word;
 import std::data::list::buffer;
-import native::native;
-import native::forms;
 
 fn byte_of(x: u32, shift: u32) → u8 { (x >> shift).resize(8) }
 
@@ -32,10 +30,7 @@ fn pass(n: Nat, to: &mut Buffer(u32, n), from: Buffer(u32, n), places: &mut Buff
     }
 }
 
-// workaround: [[optimizer-chooses-what-is-a-routine]]. With all in one, the proof takes more steps than it may.
-fn pass::native → Native(pass) { by read }
 
-register native pass::native;
 
 fn radix_sort(xs, other, counts: List<u32>, n: u32, fits: n.toNat() <= len(xs), room: n.toNat() <= len(other), bytes: 256 <= len(counts)) → List<u32> {
     let mut a: Buffer(u32, n.toNat()) = Buffer::mk(xs, fits);

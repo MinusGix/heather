@@ -106,6 +106,7 @@ std::data::bitvec::bounds::U32::MOD_pow
 std::data::bitvec::bounds::U64::MAX_succ
 std::data::bitvec::bounds::U64::MOD_modulus
 std::data::bitvec::bounds::U64::MOD_pow
+std::data::bitvec::byte::BitVec::is_digit_iff
 std::data::bitvec::polynomial::Poly2::example_57_13
 std::data::hash::robin_hood::rh_backshift
 std::data::hash::robin_hood::rh_full
@@ -736,6 +737,8 @@ std::tactic::ext::ext_defer
 std::tactic::ground::tests::large_constants
 std::tactic::ground::tests::numbers_multiply
 # std::text: UTF-8, literals and the edit distance: sums of words are counted in unary (issues/small-kernel-opens-structures-first.md)
+std::text::decimal::decimal_digits_are
+std::text::decimal::digit_is
 std::text::edit_distance::List::distance_after
 std::text::edit_row::EditRow::distance
 std::text::edit_row::EditRow::distance::loop2_eq
@@ -755,9 +758,10 @@ std::text::edit_row_is::EditRow::outer_round
 std::text::edit_row_is::kitten
 std::text::literal_escapes
 std::text::literal_escapes_len
+std::text::regex::core::Regex::parse_digits
 std::text::regex::utf8::Regex::spelled_small
-std::text::regex::utf8::Regex::spelling_iff
-std::text::regex::utf8::Regex::utf8_range_iff
+std::text::regex::utf8::Regex::spelling_same
+std::text::regex::utf8::Regex::utf8_range_same
 std::text::show::shown_in_hex
 std::text::utf8::Utf8::char
 std::text::utf8::Utf8::char_is
@@ -829,11 +833,10 @@ std::world::linux::File::send_all_eq
 std::world::linux::drop_shorter
 std::world::main::ends_zero
 std::world::number::before_newline_digits
-std::world::number::decimal_is_digits
-std::world::number::digit_is
 std::world::number::number_empty
 std::world::number::number_maybe
 std::world::number::number_of_decimal
+std::world::number::number_of_digits
 std::world::number::number_seven
 std::world::output::$instance
 std::world::output::Thing::fewer
@@ -856,15 +859,14 @@ std::world::read::Read::all_eq
 std::world::read::copy_drains
 std::world::read::copy_next
 std::world::read::copy_tells
-std::world::tell::File::send_number::loop
-std::world::tell::File::send_number::loop_eq
+std::world::tell::write_number::loop
+std::world::tell::write_number::loop_eq
+std::world::tells::Digits::given
+std::world::tells::Digits::left_is
 std::world::tells::Digits::value
-std::world::tells::File::sends_digit
-std::world::tells::File::sends_error
-std::world::tells::File::sends_from
-std::world::tells::File::sends_number
-std::world::tells::File::words_are
+std::world::tells::Error::words_are
 std::world::tells::digit_sent
+std::world::tells::writes_number
 std::world::terminal::ask_until_eq
 std::world::terminal::says_hello
 std::world::text::Text::cut_append

@@ -143,7 +143,7 @@ namespace Native {
     // best, and its code. Or a zero and the reason why there is none. The code is for the first of these places
     // that comes after `after`.
     fn outcome(rules: Optimize::Rules(), tables: List<u8>, given: List<Given>, before: List<Placed>, guard: Bool, after: Nat, x: Part) → Nat {
-        let better := Optimize::improved_part(Optimize::usual_tools(rules), x);
+        let better := Optimize::improved_part(Optimize::in_program(rules, append(map(before, λ y => y.part), [x])), x);
         let trial_at := λ(start: Nat)(facts: Facts) => file_layout(Contents::mk(tables, given, append(before, [Placed::mk(Nil, x, guard, 0, start, facts, Nil)])));
         let trial := trial_at(after);
         let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(Contents::mk(tables, given, before))).sums, better);

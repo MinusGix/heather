@@ -1,0 +1,160 @@
+// A call of a tiny routine becomes the code of that routine.
+//
+//   x = call word(heap, b, i)          x = load(heap, b + i)
+//
+// So a small function can be a routine of its own and costs nothing: whoever calls it doesn't have to save registers,
+// and what the caller knows is used in its code, too. A block on the heap is read and written by two such routines.
+//
+// A tiny routine has no loop and calls nothing. So the caller needs no more stack than before, and nobody has to look
+// further than one call. The theorem is `placed_runs`: with calls that go as deep as before, each routine still returns
+// what it did.
+// docs/native/compiler-design.md, section 9, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::code::{ Native::Does };
+import native::move;
+import native::program;
+import self::again;
+
+namespace Native {
+    namespace Optimize {
+        // ## In the code
+        fn placed_in(b: Program(), os: Ways(), us: Scope(), c: Code(os, us)) → Code(os, us) {
+            match c {
+                jump(os, us, vs, l, xs) => Code::jump(os, us, vs, l, xs),
+                set(os, us, o, xs, _) with (rest) => Code::set(os, us, o, xs, rest),
+                branch(os, us, c, _, _) with (yes, no) => Code::branch(os, us, c, yes, no),
+                block(os, us, vs, _, _) with (first, then) => Code::block(os, us, vs, first, then),
+                repeat(os, us, vs, begin_, _) with (body) => Code::repeat(os, us, vs, begin_, body),
+                call(os, us, f, xs, ls) => match b(f) {
+                    None => Code::call(os, us, f, xs, ls),
+                    Some(c) => Native::placed(f, c, os, us, xs, ls)
+                }
+            }
+        }
+
+        // What a routine returns, its code does.
+        fn Bodies_right(D, E: Does(), b: Program()) → Sort { (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → b(f) == Some(c) → (v: Vals(f.params)) → (x: Left(f.ways)) → D(f, v, x) → Goes(E, f.ways, Table::of_list(f.params), c)(start(f.params, v), x) }
+
+        theorem placed_in_goes(D, E: Does(), w: Native::Within(D, E), b: Program(), right: Bodies_right(D, E, b), os: Ways(), us: Scope(), c: Code(os, us)): (e: Env(us)) → (r: Left(os)) → Goes(D, os, us, c)(e, r) → Goes(E, os, us, placed_in(b, os, us, c))(e, r) {
+            match c {
+                jump(_, _, _, _, _) => λ _ _ h => h,
+                set(_, _, _, _, _) with (rest) => λ _ r h => (h.fst, rest(_, r, h.snd)),
+                branch(_, _, _, _, _) with (yes, no) => λ e r => taken_maps(_, _, _, _, _, _, Refl(), yes(e, r), no(e, r)),
+                block(_, us, vs, _, _) with (first, then) => λ e r h => ⟨h.witness, (first(e, h.witness, h.proof.fst), after_same(h.witness, _, _, r, λ v => then(push_vals(vs)(us, e, v), r))(h.proof.snd))⟩,
+                repeat(_, us, vs, _, _) with (body) => λ e r h => rounds_same(_, _, λ s x => body(push_vals(vs)(us, e, s), x), _, r, h),
+                call(os, us, f, xs, ls) => λ e r h => {
+                    let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → b(f) == o → Goes(E, os, us, match o {
+                        None => Code::call(os, us, f, xs, ls),
+                        Some(c) => Native::placed(f, c, os, us, xs, ls)
+                    })(e, r) := λ o => match o {
+                        None => λ _ => ⟨h.witness, (w(f, _, h.witness, h.proof.fst), h.proof.snd)⟩,
+                        Some(c) => λ found => along(Goes(E, os, us, Native::placed(f, c, os, us, xs, ls))(e), h.proof.snd, move_goes(E, f.ways, Table::of_list(f.params), c)(os, us, ls, onto(f.params, xs), e, _, same_onto(f.params, e, xs), h.witness, right(f, c, found, _, h.witness, h.proof.fst)))
+                    };
+                    go(_, Refl())
+                }
+            }
+        }
+
+        // ## Which ones
+        // How many more operations there may be after this code. None if there are too many, or a loop, or a call.
+        fn room_after(os: Ways(), us: Scope(), c: Code(os, us)) → Nat → Option<Nat> {
+            match c {
+                jump(_, _, _, _, _) => λ n => Some(n),
+                set(_, _, _, _, _) with (rest) => λ n => match n {
+                    Zero => None,
+                    Succ(n) => rest(n)
+                },
+                branch(_, _, _, _, _) with (yes, no) => λ n => match n {
+                    Zero => None,
+                    Succ(n) => match yes(n) {
+                        None => None,
+                        Some(n) => no(n)
+                    }
+                },
+                block(_, _, _, _, _) with (first, then) => λ n => match first(n) {
+                    None => None,
+                    Some(n) => then(n)
+                },
+                repeat(_, _, _, _, _) => λ _ => None,
+                call(_, _, _, _, _) => λ _ => None
+            }
+        }
+
+        // A call with its moves, and what is saved around it, takes about as many instructions.
+        fn most_placed → Nat { 12 }
+
+        fn if_tiny(os: Ways(), us: Scope(), c: Code(os, us)) → Option<Code(os, us)> {
+            match room_after(os, us, c)(most_placed) {
+                None => None,
+                Some(_) => Some(c)
+            }
+        }
+
+        // The tiny routines of a program.
+        fn tiny(p: Program()) → Program() {
+            λ f => match p(f) {
+                None => None,
+                Some(c) => if_tiny(f.ways, _, c)
+            }
+        }
+
+        fn Ours(b, p: Program()) → Sort { (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → b(f) == Some(c) → p(f) == Some(c) }
+
+        theorem if_tiny_is(os: Ways(), us: Scope(), c, d: Code(os, us)): if_tiny(os, us, c) == Some(d) → c == d {
+            let go: (o: Option<Nat>) → (match o {
+                None => None,
+                Some(_) => Some(c)
+            }) == Some(d) → c == d := λ o => match o {
+                None => λ no => Option::none_ne_some(d, no, _),
+                Some(_) => λ h => Option::some_inj(c, d, h)
+            };
+            go(_)
+        }
+
+        theorem tiny_ours(p: Program()): Ours(tiny(p), p) {
+            λ f c => {
+                let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → (match o {
+                    None => None,
+                    Some(c) => if_tiny(f.ways, _, c)
+                }) == Some(c) → o == Some(c) := λ o => match o {
+                    None => λ no => Option::none_ne_some(c, no, _),
+                    Some(d) => λ h => mapped(λ(d: Code(f.ways, Table::of_list(f.params))) => Some(d), if_tiny_is(f.ways, _, d, c, h))
+                };
+                go(p(f))
+            }
+        }
+
+        // ## The program
+        fn placed_all(b, p: Program()) → Program() { λ f => then_some(placed_in(b, f.ways, Table::of_list(f.params)), p(f)) }
+
+        theorem bodies_right(b, p, q: Program(), ours: Ours(b, p), depth: Nat, w: Native::Within(RunsTo(p, depth), RunsTo(q, depth))): Bodies_right(RunsTo(p, depth), RunsTo(q, depth), b) {
+            λ f c found v x => match depth generalizing (w) {
+                Zero => λ no => false_elim(no),
+                Succ(depth) => λ did => goes_within(RunsTo(p, depth), RunsTo(q, Succ(depth)), λ g u y h => w(g, u, y, runs_next(p, depth)(g, u, y, h)), f.ways, Table::of_list(f.params), c)(start(f.params, v), x, along(λ(o: Option<Code(f.ways, Table::of_list(f.params))>) => RunsOnce(RunsTo(p, depth), f, o, v, x), ours(f, c, found), did))
+            }
+        }
+
+        // With calls that go as deep as before, each routine returns what it did.
+        theorem placed_runs(b, p: Program(), ours: Ours(b, p), depth: Nat): Native::Within(RunsTo(p, depth), RunsTo(placed_all(b, p), depth)) {
+            match depth {
+                Zero => λ _ _ _ h => h,
+                Succ(depth) with (ih) => λ f v x => {
+                    let D := RunsTo(p, depth);
+                    let E := RunsTo(placed_all(b, p), depth);
+                    let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, then_some(placed_in(b, f.ways, Table::of_list(f.params)), o), v, x) := λ o => match o {
+                        None => λ h => h,
+                        Some(c) => placed_in_goes(D, E, ih, b, bodies_right(b, p, placed_all(b, p), ours, depth, ih), f.ways, Table::of_list(f.params), c)(start(f.params, v), x)
+                    };
+                    go(_)
+                }
+            }
+        }
+    }
+}

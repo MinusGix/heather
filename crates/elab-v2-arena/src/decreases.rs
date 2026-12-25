@@ -435,10 +435,9 @@ impl Definition<'_> {
     }
 }
 
-/// How to call a declaration, and the names of its parameters. A plain function
-/// has none. A theorem always does, since its goals are named after them.
-pub(super) fn modes(ast: &s::Ast<'_>, h: &s::Header, theorem: bool) -> Vec<Parameter> {
-    if !theorem && h.params.iter().all(|p| p.kind.mode == Mode::Explicit) { return vec![] }
+/// How to call a declaration, and the names of its parameters. What `apply`
+/// leaves of a call is named after them.
+pub(super) fn modes(ast: &s::Ast<'_>, h: &s::Header) -> Vec<Parameter> {
     h.params.iter().map(|p| Parameter::named(p.kind.mode.calling(), ast[p.kind.name.kind])).collect()
 }
 
@@ -479,7 +478,7 @@ impl Module {
         let Batch { first, universes, loops, .. } = self.publish_measured(accept, true, |module, means| {
             module.elaborate_decreases(ast, h, theorem, ret_expr, body_expr, measure_expr, means.unwrap(), scratch)
         })?;
-        let modes = modes(ast, h, theorem);
+        let modes = modes(ast, h);
         if theorem {
             self.record_params(first..first + 1, universes);
             let ty = self.db.borrow().decl_type(first).map_err(|_| "missing theorem")?;

@@ -265,3 +265,4 @@ used by `rw`, or as `h.left` for a step that is frequent. A proof that has to wr
 
 **Much taking apart is a sign.** A `λ` may take a pattern, `λ ⟨u, v, joined, left, right⟩ => …`. But Minus, 2026-12-24: "sometimes that much tearing apart is a sign of weirdness / lack of compositionality / inelegance". So where a proof takes five
 parts out of one fact and puts them together again as another, ask first whether a theorem is missing that goes from the one to the other in a step. It is often an `↔` for `rw`. In the regex files, that a word `u ++ v` begins with `c` is such a fact (`List::append_starts`).
+Then look once more: what does the fact speak of? There it was any two sets of words, and with a few operations on these ([language.hthr](../../lib/std/data/list/language.hthr)) the case `Seq` of the derivative went from 20 lines to `by rw(deriv_seq, Denotes, Language::after_then, f, g)`.

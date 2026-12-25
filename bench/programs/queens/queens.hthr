@@ -1,8 +1,6 @@
 // In how many ways can `n` queens stand on a board of `n` rows, so that none attacks another?
 // Each row is a word with a bit for each place.
 import std::word;
-import native::native;
-import native::forms;
 
 // workaround: [[loop-around-a-call-of-the-function-itself]]. The second call is the loop over the free places.
 // All ways to fill the rows from here on. `down`, `left` and `right` are the places that the queens above attack, and
@@ -24,9 +22,7 @@ fn place(all, down, left, right, free, rows: u32) → u64 decreases rows.toNat()
     }
 }
 
-fn place::native → Native(place) { by read }
 
-register native place::native;
 
 fn queens(n: u32) → u64 {
     let all: u32 = (1 << n) - 1;

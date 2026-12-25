@@ -3,12 +3,15 @@
 //! writes a Heather module that says what the file is, and the kernel checks
 //! it. The C header is the one output that no proof is about.
 pub(crate) mod program;
+mod routines;
 
 use super::{*, report::Report};
 use heather_k1::{Decl, Fuel};
 use heather_k1_modules::{Client, Elaborated};
 use heather_syntax_v2::{Ast, DeclId, Item, parse_file};
 use heather_trace as trace;
+use routines::{Chosen, Stuck};
+use std::cell::{Cell, RefCell};
 
 /// What the compiler assumes about the processor.
 const TARGET: &str = "Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run.";
@@ -227,13 +230,21 @@ struct Questions {
     head: String,
     /// The rules that the optimizer may use.
     rules: String,
+    /// What the compiler is made of, with what these import.
+    compiler: Vec<String>,
+    /// The functions that this build made routines, in the module that says so.
+    chosen: Vec<Chosen>,
+    /// Whether all files are right.
+    opened: Cell<bool>,
+    /// Why there is no code, if another routine could help.
+    stuck: RefCell<Option<Stuck>>,
 }
 
 /// Whether a module can be named in an `import`. A file called `by` or `a b` can't.
 fn importable(name: &str) -> bool { name.split("::").all(valid) && parse_file(&format!("import {name};")).errors.is_empty() }
 
 impl Questions {
-    fn new(roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>) -> Result<Self, String> {
+    fn new(roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>, chosen: &[Chosen]) -> Result<Self, String> {
         let library = || LIBRARY.iter().chain(more);
         let modules = library()
             .map(|module| roots.locate(module).ok_or_else(|| format!("there is no module `{}`{}", module.join("::"), roots.no_module(module))))
@@ -264,16 +275,24 @@ impl Questions {
             Ok(own_names.iter().find(|f| f.0 == path).ok_or("expected entry file")?.1.clone())
         };
         let modules = exports.iter().map(|e| module(&e.entry)).collect::<Result<Vec<_>, _>>()?;
-        let mut imports: Vec<_> = library().map(|m| m.join("::")).collect();
+        let compiler: Vec<_> = library().map(|m| m.join("::")).collect();
+        let mut imports = compiler.clone();
         for (_, name) in own_names { if !imports.contains(&name) { imports.push(name) } }
         // A file with `register native` can have code that these functions call, and
         // the optimizer uses each `rule theorem`.
         for f in &files { if ["register native", "rule theorem"].iter().any(|s| f.text.contains(s)) && importable(&f.name) && !imports.contains(&f.name) { imports.push(f.name.clone()) } }
+        if !chosen.is_empty() {
+            let mut own = imports.clone();
+            own.insert(0, "native::native".into());
+            let text = format!("import native::native::{{ Native }};\n{}\n{}", imports.iter().map(|m| format!("import {m};\n")).collect::<String>(), routines::declarations(chosen));
+            files.push(files::Source { path: routines::MODULE.into(), text, name: routines::MODULE.into(), imports: own, library: false, refused: vec![] });
+            imports.push(routines::MODULE.into());
+        }
         let guards = more.contains(&OBJECT[0]);
         let head = format!("import native::native::{{ Native }};\n{}{}", if guards { "import native::guard::{ Guard };\n" } else { "" }, imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
         imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
         files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, refused: vec![] });
-        Ok(Self { files, modules, unnamed, head, rules: rules(without) })
+        Ok(Self { files, modules, unnamed, head, rules: rules(without), compiler, chosen: chosen.to_vec(), opened: Cell::new(false), stuck: RefCell::new(None) })
     }
 
     /// The name of a declaration as someone knows it who wrote its file.
@@ -292,6 +311,7 @@ impl Questions {
         let opening = trace::phase("open the library");
         let built = std::mem::ManuallyDrop::new(workspace.open(&self.files, QUESTIONS)?);
         drop(opening);
+        self.opened.set(true);
         // The proof would be worth as much as the axiom.
         for file in &self.files {
             if let Some(name) = built.declared.get(&file.name).and_then(|d| d.axioms.first()) {
@@ -299,6 +319,26 @@ impl Questions {
             }
         }
         built.with_client(QUESTIONS, answer).map_err(|e| e.to_string())
+    }
+
+    /// A proof that needs no module of this build: what was chosen is in it.
+    fn alone(&self, proof: String) -> String {
+        if self.chosen.is_empty() { return proof }
+        let chosen = format!("\n// These functions have routines of their own, since all in one would be too much for a proof.\nnamespace {} {{\n{}}}\n", routines::MODULE, routines::declarations(&self.chosen));
+        proof.replacen(&routines::import(), &chosen, 1)
+    }
+
+    /// What the reader says if there is no code. If a function calls itself, a routine helps.
+    fn unread(&self, module: &str, why: String) -> String {
+        let name = why.split_once("can't make code for `").and_then(|(_, rest)| rest.split_once("`: this function calls itself"));
+        if let Some((name, _)) = name { *self.stuck.borrow_mut() = Some(Stuck::CallsItself(name.to_owned(), module.to_owned())) }
+        why
+    }
+
+    /// A routine of this export is too much for one proof.
+    fn too_large(&self, code: &Code, routine: &Routine, export: &Export<'_>) {
+        let path = code.called.iter().find(|c| c.part() == routine.part).map_or_else(|| format!("{}::{}", self.modules[routine.of], export.name), |c| c.of.clone());
+        *self.stuck.borrow_mut() = Some(Stuck::TooLarge(path));
     }
 
     /// The signature and the parameters of a function, as its file has them.
@@ -326,7 +366,7 @@ impl Questions {
         let advice = if mentions_nat { "\nA `Nat` can be larger than any register. Use a word, such as `u64`" } else { "" };
         // The module can have a name that nobody wrote.
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = ask(client, "read the function", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read }}\n"))).map_err(|e| refuse(&(said(e) + advice)))?;
+        let mut trial = ask(client, "read the function", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read }}\n"))).map_err(|e| refuse(&(self.unread(module, said(e)) + advice)))?;
         // issues/native-reader-long-functions.md
         if trial.body(0).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
             return Err(refuse("it is too long: what the reader makes of it is nested more deeply than a proof may be.\nSplit the function into shorter ones"))
@@ -367,14 +407,17 @@ impl Questions {
             self.report(client, code, &natives(f, code), About { path: &f.path, part: &f.part(), names: &f.value_names(), params: &params })
         }).collect();
         // Nobody asked for the names of these parameters. The source has them where a place is found.
-        for c in &code.called { if !functions.iter().any(|f| f.path == c.of) { all.push(self.report(client, code, "", About { path: &c.of, part: &c.part(), names: "[]", params: &[] })) } }
+        for c in &code.called { if !functions.iter().any(|f| f.path == c.of) { all.push(self.report(client, code, "", About { path: &c.of, part: &c.part(), names: "[]", params: &[] }).map(|mut r| {
+            r.routine = self.chosen.iter().find(|f| f.path == c.of).map(|f| f.why.clone());
+            r
+        })) } }
         all
     }
 
     fn report(&self, client: &Client<'_>, code: &Code, own: &str, about: About<'_>) -> Result<Report, String> {
         let About { path, part, names, params } = about;
         let question = format!("{own}{rules}    fn report → Nat {{ Native::answer(Native::Optimize::Report::everything(rules, {names}, {part})) }}\n", rules = self.rules);
-        let said = ask(client, "say what the optimizer did", &self.question(&question)).map_err(|e| e.to_string()).and_then(|mut trial| { let last = trial.len() - 1; text(&mut trial, last) });
+        let said = ask(client, "say what the optimizer did", &self.question(&question)).map_err(|e| e.to_string()).and_then(|mut trial| { let last = trial.len() - 1; Ok(text_within(&mut trial, last, 4 * STEPS)?.0) });
         let source = self.files.iter().find_map(|file| Some((file, path.strip_prefix(&file.name)?.strip_prefix("::")?)));
         let source = source.and_then(|(file, name)| {
             let ast = parse_file(&file.text);
@@ -413,7 +456,10 @@ impl Questions {
         let first = trial.len() - routines.len();
         for (i, mut routine) in routines.into_iter().enumerate() {
             let refuse = |why: &str| refusal(&exports[routine.of], &format!("{}{why}", routine.trouble));
-            let (answer, steps) = text_and_steps(&mut trial, first + i).map_err(|e| refuse(&e))?;
+            let (answer, steps) = text_within(&mut trial, first + i, STEPS).map_err(|e| {
+                if e == too_long(THIS) { self.too_large(code, &routine, &exports[routine.of]) }
+                refuse(&e)
+            })?;
             routine.steps = steps;
             match &answer[..] {
                 [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
@@ -566,10 +612,13 @@ impl Code {
     }
 
     /// Why there is no proof for the bytes that the compiler has made.
-    fn unproved(&self, exports: &[Export<'_>], e: &io::Error) -> io::Error {
+    fn unproved(&self, questions: &Questions, exports: &[Export<'_>], e: &io::Error) -> io::Error {
         let e = e.to_string();
         match self.routines.iter().max_by_key(|r| r.code.len()) {
-            Some(r) if e.contains("ran out of steps") => refusal(&exports[r.of], &too_long(&format!("`{}` with {} bytes of code", r.name, r.code.len()))),
+            Some(r) if e.contains("ran out of steps") => {
+                questions.too_large(self, r, &exports[r.of]);
+                refusal(&exports[r.of], &too_long(&format!("`{}` with {} bytes of code", r.name, r.code.len())))
+            }
             _ => io::Error::other(format!("the kernel doesn't accept the proof about this code, which is a mistake in Heather:\n{e}")),
         }
     }
@@ -603,8 +652,8 @@ fn ask<'c>(client: &'c Client<'_>, about: &str, source: &str) -> io::Result<Elab
 /// check the proof about it.
 pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'a>], wishes: Wishes<'_>, call: Option<Call<'_>>) -> Result<Made<'a>, String> {
     let library: Vec<_> = OBJECT.iter().chain(wishes.report.then_some(&REPORT)).copied().collect();
-    let questions = Questions::new(roots, exports, wishes.keep_proof, &library, wishes.without)?;
-    questions.ask(workspace, |client| {
+    let questions = |chosen: &[Chosen]| Questions::new(roots, exports, wishes.keep_proof, &library, wishes.without, chosen);
+    routines::choosing(questions, |questions| questions.ask(workspace, |client| {
         if let Some(name) = wishes.without {
             let mut trial = ask(client, "find the rule", &questions.question(&format!("{}    fn fewer → Nat {{ 1 * (len(rules) + 1) }}\n    fn all → Nat {{ 1 * (len((by rules: Native::Optimize::Rules())) + 1) }}\n", questions.rules)))?;
             let last = trial.len() - 1;
@@ -639,10 +688,10 @@ pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[E
         for f in &mut functions { f.answer.read(&mut stacks).ok_or_else(|| io::Error::other("the compiler gave no answer"))? }
 
         // Then have it check that they are, and what follows from that.
-        let proof = proof(&questions, &definitions, &functions, &code, &object, program.as_deref());
-        ask(client, "check the proof", &proof).map_err(|e| code.unproved(exports, &e))?;
-        Ok(Made { functions, object, program, proof, reports })
-    })
+        let proof = proof(questions, &definitions, &functions, &code, &object, program.as_deref());
+        ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
+        Ok(Made { functions, object, program, proof: questions.alone(proof), reports })
+    }))
 }
 
 /// Functions in an object file, which the kernel has checked. `program` calls the first one.
@@ -749,18 +798,20 @@ fn leaves(trial: &Elaborated<'_>, code: &Expr) -> bool {
     matches!(&**asked.spine().0, Node::Const(id, _) if trial.import(*id).is_some_and(|s| s.name == "Native::Leaves"))
 }
 
+const THIS: &str = "this one";
+
 fn too_long(what: &str) -> String {
     format!("the kernel has to run the compiler for the proof, and {what} takes more than the {} million steps that one proof may take.\nSplit the function into shorter ones", STEPS / 1_000_000)
 }
 
 /// The bytes that a number stands for. It starts with a 1 for those that begin with zeros.
-fn text(trial: &mut Elaborated<'_>, i: usize) -> Result<Vec<u8>, String> { Ok(text_and_steps(trial, i)?.0) }
+fn text(trial: &mut Elaborated<'_>, i: usize) -> Result<Vec<u8>, String> { Ok(text_within(trial, i, STEPS)?.0) }
 
-/// The same, with the steps that the kernel needed for it.
-fn text_and_steps(trial: &mut Elaborated<'_>, i: usize) -> Result<(Vec<u8>, u64), String> {
-    let mut fuel = Fuel::new(STEPS);
+/// The same with another limit, which is for what no proof is about, and with the steps that the kernel needed.
+fn text_within(trial: &mut Elaborated<'_>, i: usize, most: u64) -> Result<(Vec<u8>, u64), String> {
+    let mut fuel = Fuel::new(most);
     let value = trial.value(i, &mut fuel).map_err(|e| match e {
-        heather_k1::Error::Fuel => too_long("this one"),
+        heather_k1::Error::Fuel => too_long(THIS),
         e => format!("the kernel can't run the compiler on it ({e:?})"),
     })?;
     let words = match &*value {
@@ -773,7 +824,7 @@ fn text_and_steps(trial: &mut Elaborated<'_>, i: usize) -> Result<(Vec<u8>, u64)
     while bytes.last() == Some(&0) { bytes.pop(); }
     bytes.pop();
     bytes.reverse();
-    Ok((bytes, STEPS - fuel.remaining()))
+    Ok((bytes, most - fuel.remaining()))
 }
 
 // ## What a call passes
@@ -894,7 +945,7 @@ fn definitions(functions: &[Compiled<'_>], code: &Code) -> String {
 /// routines make none of these longer. `asks`: whether they may ask the system.
 fn made(code: &Code, asks: bool) -> (String, String) {
     let count = code.routines.len();
-    let each = (0..count).map(|k| format!("    theorem made_{k}: Native::made(rules, others, Native::layout_in({asks}, all), routine_{k}) = true {{ chain(Refl(), Refl()) }}\n\n")).collect();
+    let each = (0..count).map(|k| format!("    theorem made_{k}: Native::made(Native::Optimize::in_program(rules, Native::routines(all)), others, Native::layout_in({asks}, all), routine_{k}) = true {{ chain(Refl(), Refl()) }}\n\n")).collect();
     (each, format!("{}(){}", (0..count).map(|k| format!("(made_{k}, ")).collect::<String>(), ")".repeat(count)))
 }
 

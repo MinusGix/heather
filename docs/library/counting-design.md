@@ -290,7 +290,7 @@ It needs programs that change large tables in place, with memory that grows, so 
 2. **Don't build the second.** Where a proof wants a recurrence, [recurrence.hthr](../../lib/std/cost/recurrence.hthr) has the theorems, and `merge_sort::comparisons` fits into them.
 3. **Keep the fourth** for "nothing better exists".
 
-**How it fits with the rest:** the complexity of a method is counted in the program as it is written, by this. What a compiled program costs is counted in its machine code, by `time_le`. Neither is derived from the other.
+**How it fits with the rest:** the complexity of a method is counted in the program as it is written, by this. What a compiled program costs is counted in the code that the compiler has for it, by `time_le`. ([Not yet in the bytes](../../issues/time-of-the-bytes.md).) Neither is derived from the other.
 
 ## 8. How others do it
 

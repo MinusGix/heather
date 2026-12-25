@@ -1,6 +1,6 @@
 # A race against C and Rust
 
-How fast is the code from Heather's compiler, and what makes the difference? Thirty-nine small programs are written in Heather, C and Rust, and each
+How fast is the code from Heather's compiler, and what makes the difference? The same programs are written in Heather, C and Rust, and each
 asks a compiler one question. `scripts/race` compiles them, checks that all versions give the same answers, and measures them.
 
 - [The last full run](results/README.md): a table, and a page for each program with its source, our machine code next to gcc's, and the reason for the difference
@@ -14,7 +14,7 @@ asks a compiler one question. `scripts/race` compiles them, checks that all vers
 scripts/race
 ```
 
-This takes one to two minutes, about two more after a change of the compiler or the library, and up to eight in a clean checkout, where it builds `heather` and checks the compiler's proofs first. It needs `gcc`, `rustc` and `python3`, on Linux and x86-64.
+This takes about 15 minutes, since each program is timed at four places in memory. It takes two more after a change of the compiler or the library, and up to eight in a clean checkout, where it builds `heather` and checks the compiler's proofs first. It needs `gcc`, `rustc` and `python3`, on Linux and x86-64.
 
 | | |
 | --- | --- |
@@ -24,6 +24,8 @@ This takes one to two minutes, about two more after a change of the compiler or 
 | `scripts/race --report` | what the optimizer says of each program: operations in a round, what saved most, what is left |
 | `scripts/race --gains` | what each rule of the optimizer promises, and what it brings, with the rule off and on. Written to [gains.md](results/gains.md), in about ten minutes |
 | `scripts/race --rounds 9 --ms 100 sum` | more patience |
+
+Some programs have a `time.hthr` beside them, with a theorem about how long they take at most, or how often they look at a byte: [find_byte](programs/find_byte/time.hthr), [automaton](programs/automaton/time.hthr), [count_words](programs/count_words/time.hthr). `scripts/test` checks them, and the race doesn't need them.
 
 It uses the compiler in [lib/native](../lib/native) and nothing else. C is here only to compare with.
 

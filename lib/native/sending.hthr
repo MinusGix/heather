@@ -11,13 +11,6 @@ import self::native;
 import self::lent;
 import self::forms;
 
-// # One routine for each output
-// A program often sends more than one text. Its code calls these, and they are there once. The reader takes
-// the first equation that fits, so these two come before the one for any file.
-theorem Output::sends(out: Output, t: Text): File::send_all(out, t) = Output::write(out, t) { Refl() }
-
-theorem Errors::sends(out: Errors, t: Text): File::send_all(out, t) = Errors::write(out, t) { Refl() }
-
 // # A call that is made again after a signal
 // What comes after the answer `got`. An arm may be told what `got` is equal to, but the compiler
 // reads none that is given something else about it. So `less` is about `now`, which is the same.
@@ -124,6 +117,7 @@ register native File::send_all_loops;
 register native Got::tests;
 
 // # The code of the two outputs
+// A program often writes more than one text. Its code calls these, and they are there once.
 fn Output::write::native → Native(Output::write) { by read }
 
 fn Errors::write::native → Native(Errors::write) { by read }
@@ -131,7 +125,3 @@ fn Errors::write::native → Native(Errors::write) { by read }
 register native Output::write::native;
 
 register native Errors::write::native;
-
-register native Output::sends;
-
-register native Errors::sends;
