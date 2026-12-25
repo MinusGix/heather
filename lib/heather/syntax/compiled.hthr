@@ -1,6 +1,7 @@
 // The lexer for a caller in C, and which of its functions become routines of their own: all in one is too much for one proof.
 import native::forms;
 import native::native;
+import self::count;
 import self::machine;
 
 namespace Automaton {
@@ -15,6 +16,10 @@ namespace Automaton {
     fn piece::native → Native(piece) { by read }
 
     register native piece::native;
+
+    fn count::native → Native(count) { by read }
+
+    register native count::native;
 }
 
 // `out[n]` is one more than the number of pieces, or 0 if there is no answer.
