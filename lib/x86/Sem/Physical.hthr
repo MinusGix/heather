@@ -22,6 +22,8 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 // Which atomicity promise covers an access. SDM 3A 11.1.1, APM 2 7.3.2.
 inductive Atomicity {
@@ -139,7 +141,7 @@ namespace Physical {
         if ble(size, first) { locateInPage(la, size, acc) } else {
             if (<- Prog::shows(Choice::linesTranslatedApart)) {
                 let head <- locateInPage(la, first, acc);
-                Prog::pure(append(head, (<- locateInPage(la + Bits::ofNat(64, first), size - first, acc))))
+                Prog::pure(head ++ (<- locateInPage(la + Bits::ofNat(64, first), size - first, acc)))
             } else { locateInPage(la, size, acc) }
         }
     }
@@ -264,7 +266,7 @@ namespace Physical {
     // are written.
     fn mayRepeat<α>(n: Nat, ps: List<α>) → Prog<List<α>> {
         let twice <- Prog::showsIf(Choice::wideStoresRepeat, blt(64, n) && blt(1, List::length(ps)));
-        Prog::pure(if twice { append(ps, ps) } else { ps })
+        Prog::pure(if twice { ps ++ ps } else { ps })
     }
 
     fn storePieces({ n: Nat }, kind: StoreKind, v: Bits(n), ps: List<Piece>) → Prog<Unit> { Prog::forM(storePiece(kind, v), (<- mayRepeat(n, ps))) }
@@ -321,7 +323,7 @@ namespace Physical {
     fn parts({ n: Nat }, cpu: CpuModel, atomicity: Atomicity, m: DataMove(n), number: Nat) → Prog<List<MovePart>> {
         let loads <- sourcePieces(cpu, atomicity, m.src);
         let stores <- split(cpu, atomicity, true, Piece(offset = 0, loc = m.dst));
-        Prog::pure(append(List::map(|x| MovePart(move = number, isStore = false, piece = x), loads), List::map(|x| MovePart(move = number, isStore = true, piece = x), stores)))
+        Prog::pure(List::map(|x| MovePart(move = number, isStore = false, piece = x), loads) ++ List::map(|x| MovePart(move = number, isStore = true, piece = x), stores))
     }
 
     fn passes(order: MoveOrder, later, earlier: MovePart) → Bool {

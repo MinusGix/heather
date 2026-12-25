@@ -41,7 +41,7 @@ fn case_generalizing(s: LocalScope, x, ns: STerm) → Option<List<List<Nat>>> {
                 SName(n) => Option::is_none(name_index(ordered, n)),
                 _ => true
             };
-            match both(valid, same(len(ordered), len(requested))) {
+            match both(valid, same(ordered.len(), requested.len())) {
                 true => Some(ordered),
                 false => None,
             }
@@ -103,16 +103,16 @@ struct CaseArm {
 fn case_fields(p: CasePattern, ih: STerm, fields, count: Nat, nat_step: Bool) → Option<List<List<Nat>>> {
     match case_names(ih) {
         None => None,
-        Some(ns) => match same(len(p.fields), fields) {
+        Some(ns) => match same(p.fields.len(), fields) {
             true => match ns {
-                Nil => Some(append(p.fields, replicate(subtract(count, fields), Nil<Nat>))),
-                Cons(_, _) => match same(plus(fields, len(ns)), count) {
-                    true => Some(append(p.fields, ns)),
+                Nil => Some(p.fields ++ List::replicate(subtract(count, fields), Nil<Nat>)),
+                Cons(_, _) => match same(plus(fields, ns.len()), count) {
+                    true => Some(p.fields ++ ns),
                     false => None,
                 },
             },
             // The primitive Succ pattern also permits Succ(k, ih).
-            false => match both(nat_step, both(same(len(p.fields), 2), is_nil(ns))) {
+            false => match both(nat_step, both(same(p.fields.len(), 2), ns.is_nil())) {
                 true => Some(p.fields),
                 false => None,
             },
@@ -137,7 +137,7 @@ fn take_case(arms: STerm, accepts_name: List<Nat> → Bool, fields, count: Nat, 
                 None => None,
                 Some(q) => match textEq(q.head, [95]) {
                     true => match SArm(p, body, rest) {
-                        SArm(SName(_), _, SEnd) => Some(CaseArm::mk(replicate(count, Nil<Nat>), body, SArm(p, body, rest))),
+                        SArm(SName(_), _, SEnd) => Some(CaseArm::mk(List::replicate(count, Nil<Nat>), body, SArm(p, body, rest))),
                         _ => None,
                     },
                     false => match accepts_name(q.head) {
@@ -188,7 +188,7 @@ fn nat_cases(s: LocalScope, major, motive: Expr, arms: STerm, gens: List<List<Na
                 false => None,
                 true => match case_body(s, gens, App(motive, EZero), base.body, go) {
                     None => None,
-                    Some(b) => Option::map(case_body(s, append(step.names, gens), step_type(motive), step.body, go), |r: Expr| ElimNat(motive, b, r, major)),
+                    Some(b) => Option::map(case_body(s, step.names ++ gens, step_type(motive), step.body, go), |r: Expr| ElimNat(motive, b, r, major)),
                 },
             },
         },

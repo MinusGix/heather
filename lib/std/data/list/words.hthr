@@ -56,45 +56,45 @@ theorem wrap_exact(m, n: Nat): n < m → wrap(m, n) == n {
 
 fn modulus() → Nat { Succ(max_word(64)) }
 
-fn len_u64<A>(xs: List<A>) → Nat { wrap(modulus(), len(xs)) }
+fn len_u64<A>(xs: List<A>) → Nat { wrap(modulus(), xs.len()) }
 
-theorem len_u64_le<A>(xs: List<A>): len_u64(xs) <= len(xs) { wrap_le(modulus(), len(xs)) }
+theorem len_u64_le<A>(xs: List<A>): len_u64(xs) <= xs.len() { wrap_le(modulus(), xs.len()) }
 
-theorem len_u64_toNat<A>(xs: List<A>, h: len(xs) < modulus()): len_u64(xs) == len(xs) { wrap_exact(modulus(), len(xs), h) }
+theorem len_u64_toNat<A>(xs: List<A>, h: xs.len() < modulus()): len_u64(xs) == xs.len() { wrap_exact(modulus(), xs.len(), h) }
 
-fn replace<A>(xs: List<A>, i: Nat, v: A) → List<A> { update(xs, i, |x: A| v) }
+fn List::replace<A>(xs: List<A>, i: Nat, v: A) → List<A> { xs.update(i, |x: A| v) }
 
-fn put_at<A>(xs: List<A>, i: Nat, v: A, h: ∥i < len(xs)∥) → List<A> { replace(xs, i, v) }
+fn put_at<A>(xs: List<A>, i: Nat, v: A, h: ∥i < xs.len()∥) → List<A> { xs.replace(i, v) }
 
-theorem put_at_eq_update<A>(xs: List<A>, i: Nat, v: A, h: ∥i < len(xs)∥): put_at(xs, i, v, h) == update(xs, i, |x: A| v) { Refl() }
+theorem put_at_eq_update<A>(xs: List<A>, i: Nat, v: A, h: ∥i < xs.len()∥): put_at(xs, i, v, h) == xs.update(i, |x: A| v) { Refl() }
 
-theorem length_replace<A>(xs: List<A>, i: Nat, v: A): len(replace(xs, i, v)) == len(xs) {
+theorem length_replace<A>(xs: List<A>, i: Nat, v: A): xs.replace(i, v).len() == xs.len() {
     match xs generalizing (i) {
         Nil => Refl(),
         Cons(x, t) with (ih) => match i {
             Zero => Refl(),
-            Succ(j) => cong(|n: Nat| Succ(n), len(replace(t, j, v)), len(t), ih(j)),
+            Succ(j) => cong(|n: Nat| Succ(n), t.replace(j, v).len(), t.len(), ih(j)),
         },
     }
 }
 
-theorem len_put_at<A>(xs: List<A>, i: Nat, v: A, h: ∥i < len(xs)∥): len(put_at(xs, i, v, h)) == len(xs) { length_replace(xs, i, v) }
+theorem len_put_at<A>(xs: List<A>, i: Nat, v: A, h: ∥i < xs.len()∥): put_at(xs, i, v, h).len() == xs.len() { length_replace(xs, i, v) }
 
-theorem len_eq_put_at<A>(ys, xs: List<A>, i: Nat, v: A, h: ∥i < len(xs)∥, e: ys == put_at(xs, i, v, h)): len(ys) == len(xs) { cong(len<A>, ys, put_at(xs, i, v, h), e).trans(len_put_at(xs, i, v, h)) }
+theorem len_eq_put_at<A>(ys, xs: List<A>, i: Nat, v: A, h: ∥i < xs.len()∥, e: ys == put_at(xs, i, v, h)): ys.len() == xs.len() { cong(List::len<A>, ys, put_at(xs, i, v, h), e).trans(len_put_at(xs, i, v, h)) }
 
-theorem written<A>(xs: List<A>, i: Nat, v: A, h: ∥i < len(xs)∥): nth(replace(xs, i, v), i) == Some(v) {
+theorem written<A>(xs: List<A>, i: Nat, v: A, h: ∥i < xs.len()∥): xs.replace(i, v).get(i) == Some(v) {
     match xs generalizing (i, h) {
         Nil => false_elim(UnsquashEmpty(squash_map(h, below_empty(i)))),
         Cons(x, t) with (ih) => match i {
             Zero => Refl(),
-            Succ(j) => ih(j, squash_map(h, below_tail(j, len(t)))),
+            Succ(j) => ih(j, squash_map(h, below_tail(j, t.len()))),
         },
     }
 }
 
-theorem nth_put_at_same<A>(xs: List<A>, i: Nat, v: A, h: ∥i < len(xs)∥): nth(put_at(xs, i, v, h), i) == Some(v) { written(xs, i, v, h) }
+theorem nth_put_at_same<A>(xs: List<A>, i: Nat, v: A, h: ∥i < xs.len()∥): put_at(xs, i, v, h).get(i) == Some(v) { written(xs, i, v, h) }
 
-theorem unchanged<A>(xs: List<A>, i, k: Nat, v: A): ((k == i) → Empty) → nth(replace(xs, i, v), k) == nth(xs, k) {
+theorem unchanged<A>(xs: List<A>, i, k: Nat, v: A): ((k == i) → Empty) → xs.replace(i, v).get(k) == xs.get(k) {
     match xs generalizing (i, k) {
         Nil => |ne: (k == i) → Empty| Refl(),
         Cons(x, t) with (ih) => match i {
@@ -110,35 +110,35 @@ theorem unchanged<A>(xs: List<A>, i, k: Nat, v: A): ((k == i) → Empty) → nth
     }
 }
 
-theorem nth_put_at_other<A>(xs: List<A>, i: Nat, v: A, h: ∥i < len(xs)∥, k: Nat, ne: (k == i) → Empty): nth(put_at(xs, i, v, h), k) == nth(xs, k) { unchanged(xs, i, k, v, ne) }
+theorem nth_put_at_other<A>(xs: List<A>, i: Nat, v: A, h: ∥i < xs.len()∥, k: Nat, ne: (k == i) → Empty): put_at(xs, i, v, h).get(k) == xs.get(k) { unchanged(xs, i, k, v, ne) }
 
 struct Element<A>(xs: List<A>, i: Nat) {
     val: A,
-    found: nth(xs, i) == Some(val)
+    found: xs.get(i) == Some(val)
 }
 
-fn read_index<A>(xs: List<A>, i: Nat, h: ∥i < len(xs)∥) → Element<A>(xs, i) {
+fn read_index<A>(xs: List<A>, i: Nat, h: ∥i < xs.len()∥) → Element<A>(xs, i) {
     match xs generalizing (i, h) {
         Nil => false_elim(UnsquashEmpty(squash_map(h, below_empty(i)))),
         Cons(x, t) with (ih) => match i {
             Zero => Element::mk(x, Refl()),
             Succ(j) => {
-                have low: ∥j < len(t)∥ := squash_map(h, below_tail(j, len(t)));
+                have low: ∥j < t.len()∥ := squash_map(h, below_tail(j, t.len()));
                 Element::mk(ih(j, low).val, ih(j, low).found)
             },
         },
     }
 }
 
-fn at<A>(xs: List<A>, i: Nat, h: ∥i < len(xs)∥) → A { read_index(xs, i, h).val }
+fn at<A>(xs: List<A>, i: Nat, h: ∥i < xs.len()∥) → A { read_index(xs, i, h).val }
 
 // `xs[i]` and `xs[i] := v`, for a number or a word `i`.
-inst fn List::index<A: Sort, I: Sort>(inst p: Operator::Position<I>) → Operator::Index<List<A>, I, A> { Operator::Index::mk(λ xs i => p.position(i) < len(xs), λ xs i h => at(xs, p.position(i), h)) }
+inst fn List::index<A: Sort, I: Sort>(inst p: Operator::Position<I>) → Operator::Index<List<A>, I, A> { Operator::Index::mk(λ xs i => p.position(i) < xs.len(), λ xs i h => at(xs, p.position(i), h)) }
 
-inst fn List::store<A: Sort, I: Sort>(inst p: Operator::Position<I>) → Operator::Store<List<A>, I, A> { Operator::Store::mk(λ xs i => p.position(i) < len(xs), λ xs i v h => put_at(xs, p.position(i), v, h)) }
+inst fn List::store<A: Sort, I: Sort>(inst p: Operator::Position<I>) → Operator::Store<List<A>, I, A> { Operator::Store::mk(λ xs i => p.position(i) < xs.len(), λ xs i v h => put_at(xs, p.position(i), v, h)) }
 
-theorem at_of_nth<A>(xs: List<A>, i: Nat, h: ∥i < len(xs)∥, v: A, e: nth(xs, i) == Some(v)): at(xs, i, h) == v { lookup_some_injective(at(xs, i, h), v, Eq::trans(read_index(xs, i, h).found, e)) }
+theorem at_of_nth<A>(xs: List<A>, i: Nat, h: ∥i < xs.len()∥, v: A, e: xs.get(i) == Some(v)): at(xs, i, h) == v { lookup_some_injective(at(xs, i, h), v, Eq::trans(read_index(xs, i, h).found, e)) }
 
-theorem at_put_at_same<A>(xs: List<A>, i: Nat, v: A, h: ∥i < len(xs)∥, hu: ∥i < len(put_at(xs, i, v, h))∥): at(put_at(xs, i, v, h), i, hu) == v { at_of_nth(put_at(xs, i, v, h), i, hu, v, nth_put_at_same(xs, i, v, h)) }
+theorem at_put_at_same<A>(xs: List<A>, i: Nat, v: A, h: ∥i < xs.len()∥, hu: ∥i < put_at(xs, i, v, h).len()∥): at(put_at(xs, i, v, h), i, hu) == v { at_of_nth(put_at(xs, i, v, h), i, hu, v, nth_put_at_same(xs, i, v, h)) }
 
-theorem at_put_at_other<A>(xs: List<A>, i: Nat, v: A, h: ∥i < len(xs)∥, k: Nat, hu: ∥k < len(put_at(xs, i, v, h))∥, hk: ∥k < len(xs)∥, ne: (k == i) → Empty): at(put_at(xs, i, v, h), k, hu) == at(xs, k, hk) { at_of_nth(put_at(xs, i, v, h), k, hu, at(xs, k, hk), nth_put_at_other(xs, i, v, h, k, ne).trans(read_index(xs, k, hk).found)) }
+theorem at_put_at_other<A>(xs: List<A>, i: Nat, v: A, h: ∥i < xs.len()∥, k: Nat, hu: ∥k < put_at(xs, i, v, h).len()∥, hk: ∥k < xs.len()∥, ne: (k == i) → Empty): at(put_at(xs, i, v, h), k, hu) == at(xs, k, hk) { at_of_nth(put_at(xs, i, v, h), k, hu, at(xs, k, hk), nth_put_at_other(xs, i, v, h, k, ne).trans(read_index(xs, k, hk).found)) }

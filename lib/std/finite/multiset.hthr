@@ -97,9 +97,9 @@ namespace Multiset<A: Compare> {
         le := le
     }
 
-    fn size(m: Multiset<A>) → Nat { len(m.elems) }
+    fn size(m: Multiset<A>) → Nat { m.elems.len() }
 
-    theorem size_of(xs: List<A>): of(xs).size() = len(xs) { perm_len(xs, xs.sort(), List::perm_sort(xs)).symm }
+    theorem size_of(xs: List<A>): of(xs).size() = xs.len() { perm_len(xs, xs.sort(), List::perm_sort(xs)).symm }
 
     theorem size_add(m, n: Multiset<A>): (m + n).size() = m.size() + n.size() {
         rw(size_of(m.elems ++ n.elems));
@@ -107,16 +107,16 @@ namespace Multiset<A: Compare> {
     }
 }
 
-fn Multiset::filter<A: Compare>(m: Multiset<A>, p: A → Bool) → Multiset<A> { Multiset::of(std::data::store::support::filter(m.elems, p)) }
+fn Multiset::filter<A: Compare>(m: Multiset<A>, p: A → Bool) → Multiset<A> { Multiset::of(m.elems.filter(p)) }
 
 theorem Multiset::count_filter<A: Compare>(m: Multiset<A>, p: A → Bool, a: A): m.filter(p).count(a) = (if p(a) { m.count(a) } else { 0 }) {
     rw(Multiset::count_of(_, a));
     List::count_filter(m.elems, p, a)
 }
 
-fn Multiset::image<A: Compare, B: Compare>(m: Multiset<A>, f: A → B) → Multiset<B> { Multiset::of(map(m.elems, f)) }
+fn Multiset::image<A: Compare, B: Compare>(m: Multiset<A>, f: A → B) → Multiset<B> { Multiset::of(m.elems.map(f)) }
 
-theorem Multiset::image_of<A: Compare, B: Compare>(xs: List<A>, f: A → B): Multiset::of(xs).image(f) = Multiset::of(map(xs, f)) {
+theorem Multiset::image_of<A: Compare, B: Compare>(xs: List<A>, f: A → B): Multiset::of(xs).image(f) = Multiset::of(xs.map(f)) {
     Multiset::of_perm(perm_map(xs.sort(), f, xs, perm_sym(xs, xs.sort(), List::perm_sort(xs))))
 }
 

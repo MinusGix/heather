@@ -12,7 +12,7 @@ import std::tactic::ground;
 namespace Parser<T> {
     // As many as there are, one after the other. It stops where `p` fails or reads nothing, and
     // remembers why.
-    fn many_from<A>(p: Parser<T, A>, { text: List<T> }, begin: Cursor(text)) → Reply(begin, List<A>) decreases len(begin.rest) {
+    fn many_from<A>(p: Parser<T, A>, { text: List<T> }, begin: Cursor(text)) → Reply(begin, List<A>) decreases begin.rest.len() {
         match p.run(begin) {
             Ok(s) => if further: begin.offset < s.end.offset {
                 have before := begin.all;
@@ -79,7 +79,7 @@ namespace Parser<T> {
         }
     }
 
-    theorem many_from_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), { text: List<T> }, begin: Cursor(text)): Meets(many_from(p, begin), λ before a after => ∃ word: List<T>, before = word ++ after ∧ Each(W, word, a)) decreases len(begin.rest) {
+    theorem many_from_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), { text: List<T> }, begin: Cursor(text)): Meets(many_from(p, begin), λ before a after => ∃ word: List<T>, before = word ++ after ∧ Each(W, word, a)) decreases begin.rest.len() {
         have first := h(text, begin);
         rw(many_from);
         match p.run(begin) {
@@ -126,7 +126,7 @@ namespace Parser<T> {
 
     theorem some_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W)): p.some().Only(First(W, W)) { first_only(h, h) }
 
-    theorem times_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), n: ℕ): (p.times(n)).Only(λ word values => len(values) = n ∧ Each(W, word, values)) {
+    theorem times_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), n: ℕ): (p.times(n)).Only(λ word values => values.len() = n ∧ Each(W, word, values)) {
         match n {
             0 => Only::mono(pure_only([]), λ _ _ ⟨word, values⟩ => {
                 rw(values);
@@ -134,7 +134,7 @@ namespace Parser<T> {
             }),
             k + 1 => Only::mono(bind_only(h, λ a => last_only(λ others => [a, ..others], times_only(h, k))), λ _ _ ⟨a, u, v, same, left, others, value, count, right⟩ => {
                 rw(value);
-                ⟨by ground(count, len), u, v, same, left, right⟩
+                ⟨by ground(count, List::len), u, v, same, left, right⟩
             }),
         }
     }
@@ -178,7 +178,7 @@ namespace Parser<T> {
             [x, ..others] => {
                 have ⟨u, v, same, one, later⟩ := h;
                 have rest := each_item(v, others, later);
-                ⟨by ground(same, one, rest, append), by ground(one, rest, List::all)⟩
+                ⟨by ground(same, one, rest, List::append), by ground(one, rest, List::all)⟩
             },
         }
     }

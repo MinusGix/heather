@@ -19,7 +19,7 @@ inst fn Rat::field → OrderedField<Rat> {
         same: rSame,
         lt: rLt,
         le: rLe,
-        inv: λ x _ => recip(x),
+        inv: λ x _ => x.recip(),
         refl: same_refl,
         symm: λ x y h => same_sym(x, y, h),
         trans: λ x y z h g => same_trans(x, y, z, h, g),

@@ -3,13 +3,13 @@ export import std::analysis::functions::approx;
 import std::analysis::real::field;
 
 // If one approximation is far enough from zero, the later ones are as well.
-fn CReal::far(x: CReal, k, s: ℕ, h: inv_succ(k) + (inv_pow2(s) + inv_pow2(s)) <= rabs(x.at(s))) → CAway(x) {
+fn CReal::far(x: CReal, k, s: ℕ, h: inv_succ(k) + (inv_pow2(s) + inv_pow2(s)) <= x.at(s).abs()) → CAway(x) {
     CAway {
         k: k,
         start: s,
         lower: λ j later => {
-            have near: rabs(x.at(s) - x.at(j)) <= inv_pow2(s) + inv_pow2(j) := x.regular(s, j);
-            have sizes: |rabs(x.at(s)) - rabs(x.at(j))| <= rabs(x.at(s) - x.at(j)) := Rat::abs_iff(_, _).mpr(abs_sub_abs_le(x.at(s), x.at(j)));
+            have near: (x.at(s) - x.at(j)).abs() <= inv_pow2(s) + inv_pow2(j) := x.regular(s, j);
+            have sizes: |x.at(s).abs() - x.at(j).abs()| <= (x.at(s) - x.at(j)).abs() := Rat::abs_iff(_, _).mpr(abs_sub_abs_le(x.at(s), x.at(j)));
             by linarith(h, near, sizes, inv_pow2_antitone(s, j, later))
         },
     }
@@ -19,7 +19,7 @@ fn CReal::far(x: CReal, k, s: ℕ, h: inv_succ(k) + (inv_pow2(s) + inv_pow2(s)) 
 fn CReal::away(x: CReal, slow: CAway(x), tries: ℕ) → ℕ → CAway(x) {
     match tries {
         0 => λ _ => slow,
-        t + 1 with (later) => λ m => match rle_dec(inv_succ(pow(2, m)) + (inv_pow2(m + 2) + inv_pow2(m + 2)), rabs(x.at(m + 2))) {
+        t + 1 with (later) => λ m => match rle_dec(inv_succ(pow(2, m)) + (inv_pow2(m + 2) + inv_pow2(m + 2)), x.at(m + 2).abs()) {
             Inl(h) => far(x, pow(2, m), m + 2, h),
             Inr(_) => later(m + 1),
         },

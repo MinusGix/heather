@@ -88,9 +88,9 @@ fn Exchange::sent(e: Exchange, fd: BitVec(64)) → List<BitVec(8)> { LinuxCmd::s
 fn Exchange::received(e: Exchange, fd: BitVec(64)) → List<BitVec(8)> { LinuxCmd::received(e.cmd, fd, e.answer) }
 
 // The bytes the program has written to `fd`, and read from it, in order.
-fn Io::sent(io: Io, fd: BitVec(64)) → List<BitVec(8)> { foldl(io.past, λ acc e => append(Exchange::sent(e, fd), acc), Nil) }
+fn Io::sent(io: Io, fd: BitVec(64)) → List<BitVec(8)> { io.past.foldl(λ acc e => Exchange::sent(e, fd) ++ acc, Nil) }
 
-fn Io::received(io: Io, fd: BitVec(64)) → List<BitVec(8)> { foldl(io.past, λ acc e => append(Exchange::received(e, fd), acc), Nil) }
+fn Io::received(io: Io, fd: BitVec(64)) → List<BitVec(8)> { io.past.foldl(λ acc e => Exchange::received(e, fd) ++ acc, Nil) }
 
 // ---------------------------------------------------------------------------
 // Scripted worlds
@@ -115,8 +115,8 @@ fn Exchange::reads(past: List<Exchange>) → Nat {
 // terminal that takes everything.
 fn World::piped(chunks: List<List<BitVec(8)>>) → World() {
     λ past c => match c {
-        ReadCmd(_, max) => ReadBytes(take(Option::unwrap_or(nth(chunks, Exchange::reads(past)), Nil), max)),
-        WriteCmd(_, bytes) => Wrote(len(bytes)),
+        ReadCmd(_, max) => ReadBytes(Option::unwrap_or(chunks.get(Exchange::reads(past)), Nil).take(max)),
+        WriteCmd(_, bytes) => Wrote(bytes.len()),
         OpenCmd(_) => OpenFailed(2),
         CloseCmd(_) => Closed,
         StatCmd(_) => StatFailed(2),

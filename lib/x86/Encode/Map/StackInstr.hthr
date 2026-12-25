@@ -40,10 +40,10 @@ import x86::Encode::GeneralField::{ GeneralField::registerPair };
 namespace StackInstr {
     fn stackForms(x: StackInstr) → List<Form> {
         match x {
-            push(sz, reg(src)) => append(Form::op(0x50, Nil, [Field::stackOpSize(sz), Field::opcodeReg(src)]), Form::op(0xFF, [When::digit(6)], [Field::stackOpSize(sz), Field::rmSource(RegMemImm::reg(src))])),
-            push(sz, imm(src)) => append(Form::op(0x6A, Nil, [Field::stackOpSize(sz), Field::signedImm8(Size16Up::size(sz), src)]), Form::op(0x68, Nil, [Field::stackOpSize(sz), Field::imm(Size16Up::size(sz), src)])),
+            push(sz, reg(src)) => Form::op(0x50, Nil, [Field::stackOpSize(sz), Field::opcodeReg(src)]) ++ Form::op(0xFF, [When::digit(6)], [Field::stackOpSize(sz), Field::rmSource(RegMemImm::reg(src))]),
+            push(sz, imm(src)) => Form::op(0x6A, Nil, [Field::stackOpSize(sz), Field::signedImm8(Size16Up::size(sz), src)]) ++ Form::op(0x68, Nil, [Field::stackOpSize(sz), Field::imm(Size16Up::size(sz), src)]),
             push(sz, src) => Form::op(0xFF, [When::digit(6)], [Field::stackOpSize(sz), Field::rmSource(src)]),
-            pop(sz, reg(dst)) => append(Form::op(0x58, Nil, [Field::stackOpSize(sz), Field::opcodeReg(dst)]), Form::op(0x8F, [When::digit(0)], [Field::stackOpSize(sz), Field::rm(RegMem::reg(dst))])),
+            pop(sz, reg(dst)) => Form::op(0x58, Nil, [Field::stackOpSize(sz), Field::opcodeReg(dst)]) ++ Form::op(0x8F, [When::digit(0)], [Field::stackOpSize(sz), Field::rm(RegMem::reg(dst))]),
             pop(sz, dst) => Form::op(0x8F, [When::digit(0)], [Field::stackOpSize(sz), Field::rm(dst)]),
             push2(first, second) => Form::map4(0x04FF, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(6)], [GeneralField::registerPair(first, second)]),
             pop2(first, second) => Form::map4(0x048F, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(0)], [GeneralField::registerPair(first, second), Field::require(bne(first, second))]),

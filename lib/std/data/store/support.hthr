@@ -18,28 +18,28 @@ fn either(a, b: Bool) → Bool { choose(a, true, b) }
 
 fn data_same(n, m: Nat) → Bool { same(n, m) }
 
-fn len<A>(xs: List<A>) → Nat {
+fn List::len<A>(xs: List<A>) → Nat {
     match xs {
         Nil => 0,
         Cons(_, t) with (ih) => Succ(ih)
     }
 }
 
-fn map<A, B>(xs: List<A>, f: A → B) → List<B> {
+fn List::map<A, B>(xs: List<A>, f: A → B) → List<B> {
     match xs {
         Nil => Nil,
         Cons(x, t) with (ih) => Cons(f(x), ih)
     }
 }
 
-fn filter<A>(xs: List<A>, p: A → Bool) → List<A> {
+fn List::filter<A>(xs: List<A>, p: A → Bool) → List<A> {
     match xs {
         Nil => Nil,
         Cons(x, t) with (ih) => choose(p(x), Cons(x, ih), ih),
     }
 }
 
-fn find<A>(xs: List<A>, p: A → Bool) → Option<A> {
+fn List::find<A>(xs: List<A>, p: A → Bool) → Option<A> {
     match xs {
         Nil => None,
         Cons(x, t) with (ih) => choose(p(x), Some(x), ih),
@@ -75,7 +75,7 @@ fn DataOr<A, B> → Sort { Or<A, B> }
 
 theorem data_false_elim<P>(h: Empty): P { ElimEmpty(|e: Empty| P, h) }
 
-fn nth<A>(xs: List<A>, i: Nat) → Option<A> {
+fn List::get<A>(xs: List<A>, i: Nat) → Option<A> {
     match xs generalizing (i) {
         Nil => None,
         Cons(x, t) with (ih) => match i {

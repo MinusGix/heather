@@ -47,14 +47,14 @@ theorem divided_same(ps: List<u64>, n: u64): divided_in(ps, n) = divided(Vec::mk
 
 // # What is printed
 // `after` was asked for everything that `out` was asked for, and perhaps for more.
-fn Began(out, after: Output) → Sort { ∃ rest: List<Linux::Request>, after.thing.asked = append(out.thing.asked, rest) }
+fn Began(out, after: Output) → Sort { ∃ rest: List<Linux::Request>, after.thing.asked = out.thing.asked ++ rest }
 
 theorem Began::none(out: Output): Began(out, out) { ⟨Nil, append_nil(_).symm⟩ }
 
 theorem Began::then({ a, b, c: Output }, first: Began(a, b), next: Began(b, c)): Began(a, c) {
     have ⟨xs, one⟩ := first;
     have ⟨ys, two⟩ := next;
-    ⟨append(xs, ys), {
+    ⟨xs ++ ys, {
         rw(two, one);
         append_assoc(_, _, _)
     }⟩
@@ -132,7 +132,7 @@ fn Gave_up<M: Remembers>(s: M, limit: u64, out0, out: Output) → Sort { Began(o
 struct Going<M: Remembers>(s: M, limit: u64, out0: Output, k: Nat, h: M, out: Output, v: VecAt) {
     xs: List<u64>,
     lies: Lies(s, h, v, xs),
-    few: len(xs) <= k,
+    few: xs.len() <= k,
     rest: Rest(limit, out0, k, out, xs)
 }
 
@@ -144,7 +144,7 @@ fn Along<M: Remembers>(s: M, limit: u64, out0: Output, k: Nat, h: M, out: Output
 }
 
 // The next round of `print_primes`.
-theorem Rest::next({ limit: u64 }, { out0: Output }, { n: u64 }, { out: Output }, { xs: List<u64> }, r: Rest(limit, out0, n.toNat(), out, xs), low: n < limit): ((2 <= n && ! divided(Vec::mk(xs), n)) = true → Rest(limit, out0, Succ(n.toNat()), Output::number(out, n), append(xs, [n]))) ∧ ((2 <= n && ! divided(Vec::mk(xs), n)) = false → Rest(limit, out0, Succ(n.toNat()), out, xs)) {
+theorem Rest::next({ limit: u64 }, { out0: Output }, { n: u64 }, { out: Output }, { xs: List<u64> }, r: Rest(limit, out0, n.toNat(), out, xs), low: n < limit): ((2 <= n && ! divided(Vec::mk(xs), n)) = true → Rest(limit, out0, Succ(n.toNat()), Output::number(out, n), xs ++ [n])) ∧ ((2 <= n && ! divided(Vec::mk(xs), n)) = false → Rest(limit, out0, Succ(n.toNat()), out, xs)) {
     have now := r(n, Refl());
     rw(Loop::words_next(print_primes::loop(limit), Refl(), n, (out, Vec::mk(xs)), low)) in now;
     have number: (∀ j: u64, j.toNat() = Succ(n.toNat()) → j = n + 1) := λ j is => BitVec::toNat_inj(_, _, by omega);
@@ -196,7 +196,7 @@ theorem rounds_right<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, 
                     true => {
                         have pushed := a.lies.push(n);
                         match did: (VecAt::push(v, h, n)).fst {
-                            true => Going::mk(append(a.xs, [n]), pushed, next_few(a.few, len_one_more(a.xs, n)), next.left(on)),
+                            true => Going::mk(a.xs ++ [n], pushed, next_few(a.few, len_one_more(a.xs, n)), next.left(on)),
                             false => ⟨a.rest.began(), ⟨a.lies.step, full_low(a.few, low, pushed.full), pushed.why⟩⟩
                         }
                     }

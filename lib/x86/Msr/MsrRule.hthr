@@ -17,6 +17,7 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Init::Basic::{ List::map };
 
 inductive MsrAccess {
     readWrite,

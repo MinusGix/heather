@@ -54,16 +54,16 @@ theorem square_same(n, k: u64): square_in_room(n, k) = square_of(n, k) {
     let v := squares_in_room(n, 0);
     have same := squares_same(n, 0);
     have items: v.items() = (squares(n)).items := cong(λ(w: Vec<u64>) => w.items, _, _, same.view);
-    have answer: square_in_room(n, k) = nth(v.items(), k.toNat()) := {
+    have answer: square_in_room(n, k) = v.items().get(k.toNat()) := {
         rw(square_in_room);
-        have long: v.len.toNat() = len(v.items()) := len_is(v);
+        have long: v.len.toNat() = v.items().len() := len_is(v);
         if low: k < v.len { (at_is(v, k, low)).symm } else {
             have past: v.len.toNat() <= k.toNat() := not_below(low);
-            have past: len(v.items()) <= k.toNat() := by omega;
+            have past: v.items().len() <= k.toNat() := by omega;
             (list_nth_past_none(v.items(), k.toNat(), past)).symm
         }
     };
-    answer.trans(cong(λ(xs: List<u64>) => nth(xs, k.toNat()), _, _, items))
+    answer.trans(cong(λ(xs: List<u64>) => xs.get(k.toNat()), _, _, items))
 }
 
 // # Only here one can speak of the room

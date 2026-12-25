@@ -60,7 +60,7 @@ namespace Shift {
     // By one, by a constant and by CL. `forms` takes the last opcode byte and the count.
     fn counted(forms: Nat → List<Operands> → List<Form>, y: ShiftCount) → List<Form> {
         match y {
-            imm(k) => append(Form::onlyIf(beq(k, bv(1, 8)), forms(0xD0, Nil)), forms(0xC0, [Field::imm8(k)])),
+            imm(k) => Form::onlyIf(beq(k, bv(1, 8)), forms(0xD0, Nil)) ++ forms(0xC0, [Field::imm8(k)]),
             cl => forms(0xD2, Nil)
         }
     }
@@ -99,7 +99,7 @@ namespace Shift {
 
     fn promotedShift(x: Shift) → List<Form> {
         match x {
-            shift(o, sz, x, count, e) => counted(|code, k| Form::promoted(0x0400 + code, [When::digit(shiftPlace(o))], append(Cons(Field::opSizeOrByte(sz), Cons(Field::ndd(Field::rm, x), k)), [Field::flagEffect(e)])), count),
+            shift(o, sz, x, count, e) => counted(|code, k| Form::promoted(0x0400 + code, [When::digit(shiftPlace(o))], Cons(Field::opSizeOrByte(sz), Cons(Field::ndd(Field::rm, x), k)) ++ [Field::flagEffect(e)]), count),
             doubleShift(o, sz, x, fill, imm(k), e) => Form::promoted(0x0424 + doubleShiftPlace(o), Nil, [Field::opSize(sz), Field::ndd(Field::rm, x), Field::regGpr(fill), Field::imm8(k), Field::flagEffect(e)]),
             doubleShift(o, sz, x, fill, cl, e) => Form::promoted(0x04A5 + doubleShiftPlace(o), Nil, [Field::opSize(sz), Field::ndd(Field::rm, x), Field::regGpr(fill), Field::flagEffect(e)]),
             carryRotate(o, sz, x, count) => counted(|code, k| Form::promoted(0x0400 + code, [When::digit(carryRotatePlace(o))], Cons(Field::opSizeOrByte(sz), Cons(Field::ndd(Field::rm, x), k))), count),
@@ -107,5 +107,5 @@ namespace Shift {
         }
     }
 
-    fn shiftForms(i: Shift) → List<Form> { append(legacyShift(i), promotedShift(i)) }
+    fn shiftForms(i: Shift) → List<Form> { legacyShift(i) ++ promotedShift(i) }
 }

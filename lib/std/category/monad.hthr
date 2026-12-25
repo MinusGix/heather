@@ -202,42 +202,42 @@ theorem option_join_map_some<A>(x: Option<A>): option_join(Option::map(x, |a: A|
 fn list_join<A>(xs: List<List<A>>) → List<A> {
     match xs {
         Nil => Nil,
-        Cons(x, t) with (ih) => append(x, ih)
+        Cons(x, t) with (ih) => x ++ ih
     }
 }
 
-theorem list_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) == g(x), xs: List<A>): map(xs, f) == map(xs, g) {
+theorem list_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) == g(x), xs: List<A>): xs.map(f) == xs.map(g) {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => cong_cons(f(x), g(x), map(t, f), map(t, g), p(x), ih)
+        Cons(x, t) with (ih) => cong_cons(f(x), g(x), t.map(f), t.map(g), p(x), ih)
     }
 }
 
-theorem list_join_map_single<A>(xs: List<A>): list_join(map(xs, |x: A| [x])) == xs {
+theorem list_join_map_single<A>(xs: List<A>): list_join(xs.map(|x: A| [x])) == xs {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => cong_cons(x, x, list_join(map(t, |a: A| [a])), t, Refl(), ih)
+        Cons(x, t) with (ih) => cong_cons(x, x, list_join(t.map(|a: A| [a])), t, Refl(), ih)
     }
 }
 
-theorem list_join_append<A>(xs, ys: List<List<A>>): list_join(append(xs, ys)) == append(list_join(xs), list_join(ys)) {
+theorem list_join_append<A>(xs, ys: List<List<A>>): list_join(xs ++ ys) == list_join(xs) ++ list_join(ys) {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => cong_append_r(x, list_join(append(t, ys)), append(list_join(t), list_join(ys)), ih).trans(append_assoc(x, list_join(t), list_join(ys)).symm)
+        Cons(x, t) with (ih) => cong_append_r(x, list_join(t ++ ys), list_join(t) ++ list_join(ys), ih).trans(append_assoc(x, list_join(t), list_join(ys)).symm)
     }
 }
 
-theorem list_join_assoc<A>(xs: List<List<List<A>>>): list_join(map(xs, list_join<A>)) == list_join(list_join(xs)) {
+theorem list_join_assoc<A>(xs: List<List<List<A>>>): list_join(xs.map(list_join<A>)) == list_join(list_join(xs)) {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => cong_append_r(list_join(x), list_join(map(t, list_join<A>)), list_join(list_join(t)), ih).trans(list_join_append(x, list_join(t)).symm)
+        Cons(x, t) with (ih) => cong_append_r(list_join(x), list_join(t.map(list_join<A>)), list_join(list_join(t)), ih).trans(list_join_append(x, list_join(t)).symm)
     }
 }
 
-theorem list_join_natural<A, B>(xs: List<List<A>>, f: A → B): list_join(map(xs, |x: List<A>| map(x, f))) == map(list_join(xs), f) {
+theorem list_join_natural<A, B>(xs: List<List<A>>, f: A → B): list_join(xs.map(|x: List<A>| x.map(f))) == list_join(xs).map(f) {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => cong_append_r(map(x, f), list_join(map(t, |u: List<A>| map(u, f))), map(list_join(t), f), ih).trans(map_append(x, list_join(t), f).symm)
+        Cons(x, t) with (ih) => cong_append_r(x.map(f), list_join(t.map(|u: List<A>| u.map(f))), list_join(t).map(f), ih).trans(map_append(x, list_join(t), f).symm)
     }
 }
 
@@ -256,7 +256,7 @@ fn option_functor() → Functor(TypeCat(), TypeCat()) { Functor::mk(λ A => Opti
 
 fn option_monad() → Monad(TypeCat(), option_functor()) { Monad::mk(NatTrans::mk(λ A a => Some(a), λ A B f a => Refl()), NatTrans::mk(λ A x => option_join(x), λ A B f x => option_join_natural(x, f)), λ A x => option_join_map_some(x), λ A x => Refl(), λ A x => option_join_assoc(x)) }
 
-fn list_functor() → Functor(TypeCat(), TypeCat()) { Functor::mk(λ A => List<A>, λ A B f x => map(x, f), λ A B f g p x => list_map_resp(f, g, p, x), λ A x => map_id(x), λ A B D f g x => map_map(x, f, g)) }
+fn list_functor() → Functor(TypeCat(), TypeCat()) { Functor::mk(λ A => List<A>, λ A B f x => x.map(f), λ A B f g p x => list_map_resp(f, g, p, x), λ A x => map_id(x), λ A B D f g x => map_map(x, f, g)) }
 
 fn list_monad() → Monad(TypeCat(), list_functor()) { Monad::mk(NatTrans::mk(λ A a => [a], λ A B f a => Refl()), NatTrans::mk(λ A x => list_join(x), λ A B f x => list_join_natural(x, f)), λ A x => list_join_map_single(x), λ A x => append_nil(x), λ A x => list_join_assoc(x)) }
 
@@ -269,4 +269,4 @@ theorem option_kleisli_bind<A, B>(f: A → Option<B>, x: Option<A>): kleisli_ext
     }
 }
 
-theorem list_kleisli_cons<A, B>(f: A → List<B>, a: A, xs: List<A>): kleisli_extend(TypeCat(), list_functor(), list_monad(), A, B, f, Cons(a, xs)) == append(f(a), kleisli_extend(TypeCat(), list_functor(), list_monad(), A, B, f, xs)) { Refl() }
+theorem list_kleisli_cons<A, B>(f: A → List<B>, a: A, xs: List<A>): kleisli_extend(TypeCat(), list_functor(), list_monad(), A, B, f, Cons(a, xs)) == f(a) ++ kleisli_extend(TypeCat(), list_functor(), list_monad(), A, B, f, xs) { Refl() }

@@ -5,8 +5,8 @@ import self::table;
 // `o` is the length of the longest beginning of `w` with `P`, or there is none.
 fn IsLongest(P: List<ℕ> → Sort, w: List<ℕ>, o: Option<ℕ>) → Sort {
     match o {
-        None => ∀ n: ℕ, ¬P(take(w, n)),
-        Some(n) => n <= len(w) ∧ P(take(w, n)) ∧ ∀ k: ℕ, k <= len(w) → P(take(w, k)) → k <= n,
+        None => ∀ n: ℕ, ¬P(w.take(n)),
+        Some(n) => n <= w.len() ∧ P(w.take(n)) ∧ ∀ k: ℕ, k <= w.len() → P(w.take(k)) → k <= n,
     }
 }
 

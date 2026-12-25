@@ -50,10 +50,10 @@ namespace Rooted<V: Compare> {
     fn up(g: Rooted<V>, t: FinMap<V, V>, b: V) → V { t.up(g.start, b) }
 
     // All `(b, p)` with an edge from `p` to `b`, in the order of `b`.
-    fn links(g: Rooted<V>) → List<Pair<V, V>> { filter(list_product(g.rest, g.order()), λ e => g.graph.edge(e.snd, e.fst)) }
+    fn links(g: Rooted<V>) → List<Pair<V, V>> { g.rest.product(g.order()).filter(λ e => g.graph.edge(e.snd, e.fst)) }
 
     // Those where `p` comes before `b`.
-    fn early(g: Rooted<V>) → List<Pair<V, V>> { filter(g.links(), λ e => if g.place(e.snd) < g.place(e.fst) { true } else { false }) }
+    fn early(g: Rooted<V>) → List<Pair<V, V>> { g.links().filter(λ e => if g.place(e.snd) < g.place(e.fst) { true } else { false }) }
 
     // Where the ways up from `p` and `q` meet: the later one goes up, for less than `n` steps.
     fn meet(g: Rooted<V>, t: FinMap<V, V>, n: ℕ, p, q: V) → V {
@@ -69,7 +69,7 @@ namespace Rooted<V: Compare> {
         if new = old { t } else { t.insert(link.fst, new) }
     }
 
-    fn round(g: Rooted<V>, t: FinMap<V, V>) → FinMap<V, V> { foldl(g.links(), g.lift, t) }
+    fn round(g: Rooted<V>, t: FinMap<V, V>) → FinMap<V, V> { g.links().foldl(g.lift, t) }
 
     // The places of all parents together. It gets less when a parent moves up.
     fn height(g: Rooted<V>, t: FinMap<V, V>) → ℕ { ∑ b ∈ g.rest, g.place(g.up(t, b)) }
@@ -137,7 +137,7 @@ namespace Rooted<V: Compare> {
     theorem after_start(g: Rooted<V>, { b: V }, later: ¬(b = g.start)): 0 < g.place(b) { by ground(V.eq_bit(b, g.start)) }
 
     theorem has_links(g: Rooted<V>, b, p: V): g.links().has((b, p)) = (g.rest.has(b) && g.order().has(p) && g.graph.edge(p, b)) {
-        rw(List::has_filter(list_product(g.rest, g.order()), λ e => g.graph.edge(e.snd, e.fst), (b, p)), List::has_product(g.rest, g.order(), b, p));
+        rw(List::has_filter(g.rest.product(g.order()), λ e => g.graph.edge(e.snd, e.fst), (b, p)), List::has_product(g.rest, g.order(), b, p));
         Refl()
     }
 
@@ -297,7 +297,7 @@ fn Settled<V: Compare>(g: Rooted<V>, t: FinMap<V, V>, links: List<Pair<V, V>>) �
 namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
     // Steps for some of the links. They change nothing, or the table gets lower.
     theorem steps(links: List<Pair<V, V>>, { t: FinMap<V, V> }): ParentTable(g, t) → (∀ e: Pair<V, V>, e ∈ links → g.links().has(e)) →
-        ParentTable(g, foldl(links, g.lift, t)) ∧ ((foldl(links, g.lift, t) = t ∧ Settled(g, t, links)) ∨ g.height(foldl(links, g.lift, t)) < g.height(t))
+        ParentTable(g, links.foldl(g.lift, t)) ∧ ((links.foldl(g.lift, t) = t ∧ Settled(g, t, links)) ∨ g.height(links.foldl(g.lift, t)) < g.height(t))
     {
         match links generalizing (t) {
             Nil => λ h _ => ⟨h, Inl(⟨Refl(), λ _ none => match none {}⟩)⟩,
@@ -306,7 +306,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
                 let ⟨last, rest⟩ := ih(g.lift(t, (b, p)), next, λ e m => known(e, Inr(m)));
                 ⟨last, match change {
                     Inl(⟨same, here⟩) => {
-                        have skip: foldl([(b, p), ..more], g.lift, t) = foldl(more, g.lift, t) := cong(λ u => foldl(more, g.lift, u), _, _, same);
+                        have skip: [(b, p), ..more].foldl(g.lift, t) = more.foldl(g.lift, t) := cong(λ u => more.foldl(g.lift, u), _, _, same);
                         rw(same) in rest;
                         match rest {
                             Inl(⟨still, all⟩) => Inl(⟨skip.trans(still), λ e m => match m {
@@ -323,7 +323,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
                         }
                     },
                     Inr(less) => {
-                        have all: g.height(foldl(more, g.lift, g.lift(t, (b, p)))) < g.height(t) := match rest {
+                        have all: g.height(more.foldl(g.lift, g.lift(t, (b, p)))) < g.height(t) := match rest {
                             Inl(⟨still, _⟩) => {
                                 rw(still);
                                 less

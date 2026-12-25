@@ -5,7 +5,7 @@ import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
-import std::data::list::list::{ map };
+import std::data::list::list::{ List::map };
 import native::table;
 import native::value;
 import native::scope;
@@ -288,7 +288,7 @@ namespace Native {
             }
         }
 
-        fn sides_of(xs: List<Checked>) → List<Sides> { map(xs, |x| x.sides) }
+        fn sides_of(xs: List<Checked>) → List<Sides> { xs.map(|x| x.sides) }
 
         theorem checked_right(xs: List<Checked>): AllRight(sides_of(xs)) {
             match xs {

@@ -9,7 +9,7 @@ fn fibonacci(n: u64) → u64 decreases n.toNat() { if n < 2 { n } else { fibonac
 fn fibonacci::native → Native(fibonacci) { by read }
 
 // Another argument, a proof, and a call that comes last.
-fn add_up(xs: List<u8>, n: u64, total: u8, room: n.toNat() <= len(xs)) → u8 decreases n.toNat() { if n == 0 { total } else { add_up(xs, n - 1, total + xs[n - 1], by omega) } }
+fn add_up(xs: List<u8>, n: u64, total: u8, room: n.toNat() <= xs.len()) → u8 decreases n.toNat() { if n == 0 { total } else { add_up(xs, n - 1, total + xs[n - 1], by omega) } }
 
 fn add_up::native → Native(add_up) { by read }
 

@@ -53,7 +53,7 @@ namespace FinMap<K: Compare, V> {
 
     theorem get_insert(m: FinMap<K, V>, k: K, v: V, a: K): m.insert(k, v).get(a) = (if a = k { Some(v) } else { m.get(a) }) { get_of(_, a) }
 
-    fn keep(m: FinMap<K, V>, p: K → Bool) → FinMap<K, V> { of(filter(m.entries, λ e => p(e.fst))) }
+    fn keep(m: FinMap<K, V>, p: K → Bool) → FinMap<K, V> { of(m.entries.filter(λ e => p(e.fst))) }
 
     theorem get_keep(m: FinMap<K, V>, p: K → Bool, a: K): m.keep(p).get(a) = (if p(a) { m.get(a) } else { None }) {
         get_of(_, a).trans(List::lookup_filter(m.entries, p, a))
@@ -79,21 +79,21 @@ namespace FinMap<K: Compare, V> {
     }
 
     // Each value, changed by `f`, which may look at the key.
-    fn map_values<W>(m: FinMap<K, V>, f: K → V → W) → FinMap<K, W> { FinMap::of(map(m.entries, λ e => (e.fst, f(e.fst, e.snd)))) }
+    fn map_values<W>(m: FinMap<K, V>, f: K → V → W) → FinMap<K, W> { FinMap::of(m.entries.map(λ e => (e.fst, f(e.fst, e.snd)))) }
 
     theorem get_map_values<W>(m: FinMap<K, V>, f: K → V → W, a: K): m.map_values(f).get(a) = m.get(a).map(f(a)) {
         FinMap::get_of(_, a).trans(List::lookup_map(m.entries, f, a))
     }
 
     // The map with `f(k)` at every key `k` in `s`.
-    fn tabulate(s: FinSet<K>, f: K → V) → FinMap<K, V> { of(map(s.elems, λ k => (k, f(k)))) }
+    fn tabulate(s: FinSet<K>, f: K → V) → FinMap<K, V> { of(s.elems.map(λ k => (k, f(k)))) }
 
     theorem get_tabulate(s: FinSet<K>, f: K → V, a: K): tabulate(s, f).get(a) = (if a ∈ s { Some(f(a)) } else { None }) {
-        rw(get_of(map(s.elems, λ k => (k, f(k))), a));
+        rw(get_of(s.elems.map(λ k => (k, f(k))), a));
         List::lookup_tabulate(s.elems, f, a)
     }
 
-    fn size(m: FinMap<K, V>) → Nat { len(m.entries) }
+    fn size(m: FinMap<K, V>) → Nat { m.entries.len() }
 }
 
 // The laws, each one checked at every key.

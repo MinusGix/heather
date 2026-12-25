@@ -11,7 +11,7 @@ theorem Regex::grep_iff(r: Regex, text, line: Text): line ∈ r.grep(text) ↔ l
 
 // # How many there are
 // `grep -c`, with a table for the pattern.
-fn count_lines(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+fn count_lines(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
     let mut from: u64 = 0;
     let mut count: u64 = 0;
     while from < n {
@@ -26,21 +26,21 @@ fn count_lines(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n: u6
     count
 }
 
-theorem count_lines_is<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), start: u64, first: start.toNat() = t.width, xs: Text, n: u64, fits: n.toNat() <= len(xs)):
-    (count_lines(t.class, t.next, start, xs, n, fits)).toNat() = len(d.wanted(take(xs, n.toNat())))
+theorem count_lines_is<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), start: u64, first: start.toNat() = t.width, xs: Text, n: u64, fits: n.toNat() <= xs.len()):
+    (count_lines(t.class, t.next, start, xs, n, fits)).toNat() = d.wanted(xs.take(n.toNat())).len()
 {
     rw(count_lines);
     apply Loop::repeat_rule(count_lines::loop(t.class, t.next, start, xs, n, fits), Refl(),
-        λ(p: (from: u64, count: u64)) => p.from.toNat() <= n.toNat() ∧ p.count.toNat() <= p.from.toNat() ∧ p.count.toNat() + len(d.wanted(window(xs, p.from.toNat(), n.toNat()))) = len(d.wanted(take(xs, n.toNat()))),
-        λ(p: (from: u64, count: u64)) => p.count.toNat() = len(d.wanted(take(xs, n.toNat()))));
-    ?start := ⟨by omega, by omega, cong_fn(λ text => len(d.wanted(text)), window_from_start(xs, n.toNat()))⟩;
+        λ(p: (from: u64, count: u64)) => p.from.toNat() <= n.toNat() ∧ p.count.toNat() <= p.from.toNat() ∧ p.count.toNat() + d.wanted(xs.window(p.from.toNat(), n.toNat())).len() = d.wanted(xs.take(n.toNat())).len(),
+        λ(p: (from: u64, count: u64)) => p.count.toNat() = d.wanted(xs.take(n.toNat())).len());
+    ?start := ⟨by omega, by omega, cong_fn(λ text => d.wanted(text).len(), window_from_start(xs, n.toNat()))⟩;
     ?keeps := λ p more so_far => {
         have ⟨inside, few, total⟩ := so_far;
         have ⟨after, within⟩ := find_line_inside(right, start, first, xs, n, p.from, fits, inside);
         have next := next_line(right, start, first, xs, n, p.from, fits, inside, by omega);
         rw(next) in total;
         if found: _ {
-            have one: p.count.toNat() + (len(d.wanted(window(xs, (find_line(t.class, t.next, start, xs, n, p.from, fits)).toNat(), n.toNat()))) + 1) = len(d.wanted(take(xs, n.toNat()))) := {
+            have one: p.count.toNat() + (d.wanted(xs.window((find_line(t.class, t.next, start, xs, n, p.from, fits)).toNat(), n.toNat())).len() + 1) = d.wanted(xs.take(n.toNat())).len() := {
                 rw(-total);
                 if same: _ { false_elim(by omega) } else { by omega }
             };
@@ -55,7 +55,7 @@ theorem count_lines_is<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d),
         have ⟨inside, _, total⟩ := so_far;
         have ends: p.from.toNat() = n.toNat() := by omega;
         rw(ends, window_empty(xs, n.toNat())) in total;
-        have none: len(d.wanted([])) = 0 := Refl();
+        have none: d.wanted([]).len() = 0 := Refl();
         by omega
     };
 }
@@ -65,7 +65,7 @@ namespace Regex {
     // Whether a search for `r` has to tell two letters apart. A newline is like no other letter.
     fn line_alike(r: Regex, c, e: ℕ) → Bool { (Alt(Range(10, 10), r)).alike(c, e) }
 
-    fn first_letters(r: Regex) → List<ℕ> { filter([0, ..(Alt(Range(10, 10), r)).cuts()], λ c => c < 256) }
+    fn first_letters(r: Regex) → List<ℕ> { [0, ..(Alt(Range(10, 10), r)).cuts()].filter(λ c => c < 256) }
 
     // The table for a search. `None` if it doesn't fit into numbers of 16 bits.
     fn found_table(r: Regex) → Option<ByteTable> { r.in_line().search().table([None, Some(r.in_line().start)], r.line_alike, r.first_letters()) }
@@ -135,7 +135,7 @@ namespace Regex {
                 None => Refl(),
                 Some(open) => {
                     have ⟨_, like⟩ := Bool::and_true_iff(_, _).mp(like);
-                    have moved: map(open, λ q => q.deriv_simp(c)) = map(open, λ q => q.deriv_simp(e)) := map_cong_mem(open, _, _, λ q m => q.deriv_alike(fine(q, m, c, e, like)));
+                    have moved: open.map(λ q => q.deriv_simp(c)) = open.map(λ q => q.deriv_simp(e)) := map_cong_mem(open, _, _, λ q m => q.deriv_alike(fine(q, m, c, e, like)));
                     rw(in_line, moved);
                     Refl()
                 },
@@ -177,7 +177,7 @@ namespace Regex {
     }
 
     // For a program that counts the lines with `r` in them.
-    theorem count_is(r: Regex, has: r.has_table(), start: u64, first: start.toNat() = r.table().width, xs: Text, n: u64, fits: n.toNat() <= len(xs)):
-        (count_lines(r.table().class, r.table().next, start, xs, n, fits)).toNat() = len(r.grep(take(xs, n.toNat())))
+    theorem count_is(r: Regex, has: r.has_table(), start: u64, first: start.toNat() = r.table().width, xs: Text, n: u64, fits: n.toNat() <= xs.len()):
+        (count_lines(r.table().class, r.table().next, start, xs, n, fits)).toNat() = r.grep(xs.take(n.toNat())).len()
     { count_lines_is(r.table_searches(has), start, first, xs, n, fits) }
 }

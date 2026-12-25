@@ -486,7 +486,7 @@ namespace Native {
                     op(o, _, _, _) with (inside, rest) => |ns| {
                         let a = inside(ns);
                         let r = rest(ns);
-                        one_of(a.snd, r, (Cons(o, append(a.fst, r.fst)), false))
+                        one_of(a.snd, r, (Cons(o, a.fst ++ r.fst), false))
                     }
                 }
             }

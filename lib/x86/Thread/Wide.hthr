@@ -34,6 +34,8 @@ import x86::Thread::Pieces;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Thread::WideArith;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::foldl, List::take };
 
 // ## Lists
 namespace List {
@@ -109,14 +111,14 @@ namespace Prog {
         }⟩
     }
 
-    theorem insert_map<A, B>(f: A → B, i: Nat, a: A, zs: List<A>): append(List::take(i, List::map(f, zs)), Cons(f(a), List::drop(i, List::map(f, zs)))) == List::map(f, append(List::take(i, zs), Cons(a, List::drop(i, zs)))) { map_eq(|xs: List<B>| append(xs, Cons(f(a), List::drop(i, List::map(f, zs)))), _, _, List::take_map(f, i, zs)).trans(map_eq(|xs: List<B>| append(List::map(f, List::take(i, zs)), Cons(f(a), xs)), _, _, List::drop_map(f, i, zs)).trans(List::map_append(f, List::take(i, zs), Cons(a, List::drop(i, zs))).symm)) }
+    theorem insert_map<A, B>(f: A → B, i: Nat, a: A, zs: List<A>): List::take(i, List::map(f, zs)) ++ Cons(f(a), List::drop(i, List::map(f, zs))) == List::map(f, List::take(i, zs) ++ Cons(a, List::drop(i, zs))) { map_eq(|xs: List<B>| xs ++ Cons(f(a), List::drop(i, List::map(f, zs))), _, _, List::take_map(f, i, zs)).trans(map_eq(|xs: List<B>| List::map(f, List::take(i, zs)) ++ Cons(f(a), xs), _, _, List::drop_map(f, i, zs)).trans(List::map_append(f, List::take(i, zs), Cons(a, List::drop(i, zs))).symm)) }
 
     theorem looks_reorder_map<A, B>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, passes: (later, earlier: B) → Bool, f: A → B, xs: List<A>): Looks(own, place, see, fault, |ys| Moved(f, xs, ys), reorder(passes, List::map(f, xs))) {
         match xs {
             Nil => (Nil, (Refl(), same_members_refl(Nil))),
             Cons(a, rest) => looks_then(_, reorder(passes, List::map(f, rest)), looks_reorder_map(passes, f, rest), |later, h| looks_then(_, anyUpTo(List::length(List::takeWhile(|x| passes(x, f(a)), later))), looks_anyUpTo(done := |_| Unit, _, |_, _| ()), |i, _| {
                 let zs = h.fst;
-                (append(List::take(i, zs), Cons(a, List::drop(i, zs))), (eq_subst_r(|ys: List<B>| append(List::take(i, ys), Cons(f(a), List::drop(i, ys))) == List::map(f, append(List::take(i, zs), Cons(a, List::drop(i, zs)))), h.snd.fst, insert_map(f, i, a, zs)), |x| ⟨λ g => same_members_cons(a, h.snd.snd)(x).mp(member_insert(x, a, i, zs).mp(g)), λ g => member_insert(x, a, i, zs).mpr(same_members_cons(a, h.snd.snd)(x).mpr(g))⟩))
+                (List::take(i, zs) ++ Cons(a, List::drop(i, zs)), (eq_subst_r(|ys: List<B>| List::take(i, ys) ++ Cons(f(a), List::drop(i, ys)) == List::map(f, List::take(i, zs) ++ Cons(a, List::drop(i, zs))), h.snd.fst, insert_map(f, i, a, zs)), |x| ⟨λ g => same_members_cons(a, h.snd.snd)(x).mp(member_insert(x, a, i, zs).mp(g)), λ g => member_insert(x, a, i, zs).mpr(same_members_cons(a, h.snd.snd)(x).mpr(g))⟩))
             }))
         }
     }
@@ -153,7 +155,7 @@ namespace Prog {
 
     theorem looks_repeat_map<A, B>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, w: Nat, f: A → B, xs: List<A>): Looks(own, place, see, fault, |ys| Moved(f, xs, ys), Physical::mayRepeat(w, List::map(f, xs))) {
         looks_then(_, showsIf(Choice::wideStoresRepeat, blt(64, w) && blt(1, List::length(List::map(f, xs)))), looks_showsIf(_, _), |twice, _| match twice {
-            true => (append(xs, xs), (List::map_append(f, xs, xs), same_members_twice(xs))),
+            true => (xs ++ xs, (List::map_append(f, xs, xs), same_members_twice(xs))),
             false => (xs, (Refl(), same_members_refl(xs)))
         })
     }

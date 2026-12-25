@@ -19,7 +19,7 @@ theorem CReal::above_both(x: CReal, p, q: Rat, hp: cLt(x, ofRat(p)), hq: cLt(x, 
     }
 }
 
-theorem CReal::rat_above(x: CReal): Exists<Rat>(λ p => cLt(x, ofRat(p))) { ⟨radd(bound_rat(x), rone()), cgap(x, ofRat(radd(bound_rat(x), rone())), 0, 0, λ n p => radd_le_mono_r(x.at(n), bound_rat(x), rone(), rle_trans(x.at(n), rabs(x.at(n)), bound_rat(x), rle_abs(x.at(n)), sample_bound(x, n))))⟩ }
+theorem CReal::rat_above(x: CReal): Exists<Rat>(λ p => cLt(x, ofRat(p))) { ⟨radd(bound_rat(x), rone()), cgap(x, ofRat(radd(bound_rat(x), rone())), 0, 0, λ n p => radd_le_mono_r(x.at(n), bound_rat(x), rone(), rle_trans(x.at(n), x.at(n).abs(), bound_rat(x), rle_abs(x.at(n)), sample_bound(x, n))))⟩ }
 
 theorem CReal::rat_below(x: CReal): Exists<Rat>(λ p => cLt(ofRat(p), x)) {
     let b = CReal::rat_above(real_neg(x));

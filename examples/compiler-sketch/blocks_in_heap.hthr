@@ -36,7 +36,7 @@ theorem itself<A>(b: ℕ, { x, y: A }): (if same(b, b) { x } else { y }) = x { b
 theorem no_block({ ws: List<u64> }, e: None = Some(ws)): Empty { by ground(e) }
 
 // # Take
-theorem taken<S>(h: Heap<S>, s, after: S, b: ℕ, found: List<u64>, free: h.block(s, b) = None, now: ∀ c: ℕ, h.block(after, c) = (if same(c, b) { Some(found) } else { h.block(s, c) })): Has(h, after, b, nothing(len(found))) ∧ ∀ c: ℕ, Stays(h, s, after, c) {
+theorem taken<S>(h: Heap<S>, s, after: S, b: ℕ, found: List<u64>, free: h.block(s, b) = None, now: ∀ c: ℕ, h.block(after, c) = (if same(c, b) { Some(found) } else { h.block(s, c) })): Has(h, after, b, nothing(found.len())) ∧ ∀ c: ℕ, Stays(h, s, after, c) {
     ⟨Has::mk(found, trans(_, _, _, now(b), itself(b)), new_holds(found)), λ c slots has => {
         have other: ¬(c = b) := λ e => {
             rw(e) in has;
@@ -56,7 +56,7 @@ theorem wrote<S>(h: Heap<S>, s: S, b: ℕ, { slots: List<Option<u64>> }, has: Ha
 theorem reads<S>(h: Heap<S>, s: S, b: ℕ, { slots: List<Option<u64>> }, has: Has(h, s, b, slots), i: ℕ, x: u64, there: slot_at(slots)(i) = Some(x)): load(has.words)(i) = x { load_right(slots, x)(has.words, i, has.holds, there) }
 
 // # Give back
-theorem gave<S>(h: Heap<S>, s: S, b: ℕ, { slots: List<Option<u64>> }, has: Has(h, s, b, slots)): ∀ c: ℕ, ¬(c = b) → Stays(h, s, h.give(s, b, len(has.words)), c) {
+theorem gave<S>(h: Heap<S>, s: S, b: ℕ, { slots: List<Option<u64>> }, has: Has(h, s, b, slots)): ∀ c: ℕ, ¬(c = b) → Stays(h, s, h.give(s, b, has.words.len()), c) {
     λ c other => stays(h, s, _, c, trans(_, _, _, h.gave(s, b, has.words, has.here, c), another(other)))
 }
 

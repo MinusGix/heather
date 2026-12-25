@@ -32,7 +32,7 @@ namespace Shift {
         let cf = if freeCarry { [Flag::cf] } else { Nil };
         {
             let of = if freeOverflow && bne(k, 1) { [Flag::of] } else { Nil };
-            FlagChange::leaving(|f| Scalar::resultFlags(x, movedFlags(a, x, carry, f)), append(Cons(Flag::af, cf), of), u, _, [a, x, Bits::ofNat(n, k)])
+            FlagChange::leaving(|f| Scalar::resultFlags(x, movedFlags(a, x, carry, f)), Cons(Flag::af, cf) ++ of, u, _, [a, x, Bits::ofNat(n, k)])
         }
     }
 }

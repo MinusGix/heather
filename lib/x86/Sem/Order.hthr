@@ -18,6 +18,8 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Std::Sum;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 // Bytes loaded early, newest first: `none` until memory that is not plain user memory is met.
 fn Early → Sort { Option<List<Bytes>> }

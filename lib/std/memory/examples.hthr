@@ -17,7 +17,7 @@ fn squares(n: Nat) → Vec<Nat> {
 fn first_squares(n: Nat) → List<Nat> {
     match n {
         0 => Nil,
-        i + 1 with (before) => append(before, [i * i])
+        i + 1 with (before) => before ++ [i * i]
     }
 }
 
@@ -119,9 +119,9 @@ fn filled(n: Nat) → HashMap<Nat, Nat> {
     m
 }
 
-theorem grows: map([0, 3, 4, 6, 7, 12, 13], λ n => (filled(n)).level) = [0, 0, 1, 1, 2, 2, 3] { Refl() }
+theorem grows: List::map([0, 3, 4, 6, 7, 12, 13], λ n => (filled(n)).level) = [0, 0, 1, 1, 2, 2, 3] { Refl() }
 
-theorem finds: map([0, 5, 12, 13], (filled(13)).get) = [Some(100), Some(105), Some(112), None] { Refl() }
+theorem finds: List::map([0, 5, 12, 13], (filled(13)).get) = [Some(100), Some(105), Some(112), None] { Refl() }
 
 fn emptied → HashMap<Nat, Nat> {
     let mut m := filled(7);

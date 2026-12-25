@@ -14,6 +14,8 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Theory::Ex86;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 inductive TsoEvent {
     read(a, v: Nat),
@@ -36,7 +38,7 @@ namespace Tso {
     inductive Step<π>(inst eqπ: DecidableEq<π>, s: Tso<π>, i: Agent<π>): Option<TsoEvent> → Tso<π> → Sort {
         readMemory(a: Nat, free: unblocked(s, i) == true, unbuffered: List::lookup(a, Table::get(s.buffer, i)) == None): Step(s, i, Some(TsoEvent::read(a, s.mem(a))), s),
         readBuffer(a, v: Nat, free: unblocked(s, i) == true, newest: List::lookup(a, List::reverse(Table::get(s.buffer, i))) == Some(v)): Step(s, i, Some(TsoEvent::read(a, v)), s),
-        write(a, v: Nat): Step(s, i, Some(TsoEvent::write(a, v)), s with { buffer = Table::set(s.buffer, i, append(Table::get(s.buffer, i), [(a, v)])) }),
+        write(a, v: Nat): Step(s, i, Some(TsoEvent::write(a, v)), s with { buffer = Table::set(s.buffer, i, Table::get(s.buffer, i) ++ [(a, v)]) }),
         propagate(a, v: Nat, rest: List<Pair<Nat, Nat>>, free: unblocked(s, i) == true, oldest: Table::get(s.buffer, i) == Cons((a, v), rest)): Step(s, i, None, s with { mem = |x| if beq(x, a) { v } else { s.mem(x) }, buffer = Table::set(s.buffer, i, rest) }),
         fence(empty: Table::get(s.buffer, i) == Nil): Step(s, i, Some(TsoEvent::fence), s),
         lock(free: s.owner == None): Step(s, i, Some(TsoEvent::lock), s with { owner = Some(i) }),

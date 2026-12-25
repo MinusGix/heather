@@ -10,7 +10,7 @@ fn lower_minors(env: ElabEnv, s: LocalScope, gens: List<List<Nat>>, go: TermStep
             Pi(t, rest) => match rule_of(env.globals, i) {
                 Constructor(_, k, _) => match take_case(arms, constructor_name(env, i), k, minor_size(t), false) {
                     None => None,
-                    Some(a) => match case_body(s, append(a.names, gens), t, a.body, go) {
+                    Some(a) => match case_body(s, a.names ++ gens, t, a.body, go) {
                         None => None,
                         Some(v) => next(Succ(i), a.others, App(f, v), subst(rest, v)),
                     },

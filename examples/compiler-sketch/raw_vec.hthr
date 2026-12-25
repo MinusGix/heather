@@ -26,7 +26,7 @@ namespace RawVec<A> {
         let more := self.room + 4;
         RawVec {
             room: self.room + more,
-            slots: Slots { slots: self.slots.slots ++ replicate(more, None), size: Squash::mk(by ground(len_append, len_replicate, self.slots.has_size)) },
+            slots: Slots { slots: self.slots.slots ++ List::replicate(more, None), size: Squash::mk(by ground(len_append, len_replicate, self.slots.has_size)) },
             len: self.len,
             fits: by omega,
         }

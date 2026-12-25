@@ -23,10 +23,10 @@ struct BitTree {
 namespace BitLevels {
     // For the numbers below `n`, at least.
     fn empty(n: ℕ) → BitLevels decreases n {
-        if small: n <= 64 { top(0) } else { level(replicate((n + 63) / 64, 0), empty((n + 63) / 64)) }
+        if small: n <= 64 { top(0) } else { level(List::replicate((n + 63) / 64, 0), empty((n + 63) / 64)) }
     }
 
-    theorem word_empty(n, i: ℕ): word(replicate(n, 0), i) = 0 {
+    theorem word_empty(n, i: ℕ): word(List::replicate(n, 0), i) = 0 {
         if inside: i < n {
             map_eq(λ found => or_pad(found, 0), _, _, nth_replicate((0: u64), n, i, inside))
         } else {
@@ -41,8 +41,8 @@ namespace BitLevels {
         rw(empty_eq(n));
         if small: n <= 64 { small } else {
             let words := (n + 63) / 64;
-            have long: len(replicate(words, (0: u64))) = words := len_replicate(_, _);
-            have room: (level(replicate(words, 0), empty(words))).room() = 64 * words := map_eq(λ k => 64 * k, _, _, long);
+            have long: List::replicate(words, (0: u64)).len() = words := len_replicate(_, _);
+            have room: (level(List::replicate(words, 0), empty(words))).room() = 64 * words := map_eq(λ k => 64 * k, _, _, long);
             rw(room);
             by omega
         }
@@ -83,7 +83,7 @@ namespace BitLevels {
         match l {
             top(w) => BitVec::bit_at_lt_of_true(64, w, x, there),
             level(ws, above) => {
-                if inside: x < 64 * len(ws) { inside } else {
+                if inside: x < 64 * ws.len() { inside } else {
                     have none: (level(ws, above)).has(x) = false := {
                         have gone: word(ws, x / 64) = 0 := word_past(ws, x / 64, by omega);
                         map_eq(λ w => BitVec::bit_at(w, x % 64), _, _, gone).trans(BitVec::bit_at_zero(64, _))
@@ -121,7 +121,7 @@ namespace BitTree {
     fn add(t: BitTree, x: ℕ) → BitTree { if inside: x < t.room() { t.insert(x, inside) } else { t } }
 
     // The numbers of a list that are below the room of `empty(n)`.
-    fn of(n: ℕ, xs: List<ℕ>) → BitTree { foldl(xs, add, empty(n)) }
+    fn of(n: ℕ, xs: List<ℕ>) → BitTree { xs.foldl(add, empty(n)) }
 }
 
 // What is in the set.
@@ -231,14 +231,14 @@ namespace BitTree {
             ⟩
     }
 
-    theorem room_foldl(xs: List<ℕ>, t: BitTree): (foldl(xs, add, t)).room() = t.room() {
+    theorem room_foldl(xs: List<ℕ>, t: BitTree): (xs.foldl(add, t)).room() = t.room() {
         match xs generalizing (t) {
             Nil => Refl(),
             Cons(x, _) with (ih) => ih(t.add(x)).trans(room_add(t, x)),
         }
     }
 
-    theorem has_foldl(xs: List<ℕ>, t: BitTree, y: ℕ): (foldl(xs, add, t)).has(y) = true ↔ t.has(y) = true ∨ Mem(y, xs) ∧ y < t.room() {
+    theorem has_foldl(xs: List<ℕ>, t: BitTree, y: ℕ): (xs.foldl(add, t)).has(y) = true ↔ t.has(y) = true ∨ Mem(y, xs) ∧ y < t.room() {
         match xs generalizing (t) {
             Nil => ⟨λ h => Inl(h), λ h => match h {
                 Inl(h) => h,

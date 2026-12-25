@@ -30,6 +30,8 @@ import x86::State::X87;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter, List::foldl };
 
 namespace CpuModel {
     // The bits of MXCSR that may be set.
@@ -254,8 +256,8 @@ namespace XsaveComponent {
     // The retired MPX registers stay zero and tracing stays off.
     fn contents(a: XsaveView, y: XsaveComponent) → List<XsaveField> {
         match y {
-            x87 => append(Cons(XsaveField::x87Words, XsaveField::x87Last(a)), List::map(XsaveField::stack, List::range(8))),
-            sse => append(if XsaveFormat::isCompacted(a.format) { [XsaveField::mxcsr(a.cpu)] } else { Nil }, XsaveField::vectors(160, 0, Mode::lowVectors(a.mode), 0, 128)),
+            x87 => Cons(XsaveField::x87Words, XsaveField::x87Last(a)) ++ List::map(XsaveField::stack, List::range(8)),
+            sse => (if XsaveFormat::isCompacted(a.format) { [XsaveField::mxcsr(a.cpu)] } else { Nil }) ++ XsaveField::vectors(160, 0, Mode::lowVectors(a.mode), 0, 128),
             avx => XsaveField::vectors(0, 0, Mode::lowVectors(a.mode), 128, 128),
             bndregs => [XsaveField::absent(64, |x| beq(x, bv(0, 512)))],
             bndcsr => [XsaveField::absent(16, |x| beq(x, bv(0, 512)))],
@@ -281,7 +283,7 @@ namespace XsaveComponent {
 
     fn fields(a: XsaveView, k: XsaveComponent) → List<XsaveField> { List::map(|c: XsaveField| c with { offset = start(a, k) + c.offset }, contents(a, k)) }
 
-    fn agrees(a: XsaveView, r, s: Regs, k: XsaveComponent) → Bool { List::all(append(contents(a with { pointers = Size32Up::b32 }, k), contents(a with { pointers = Size32Up::b64 }, k)), |c| beq(c.get(r), c.get(s))) }
+    fn agrees(a: XsaveView, r, s: Regs, k: XsaveComponent) → Bool { List::all(contents(a with { pointers = Size32Up::b32 }, k) ++ contents(a with { pointers = Size32Up::b64 }, k), |c| beq(c.get(r), c.get(s))) }
 }
 
 namespace XsaveView {

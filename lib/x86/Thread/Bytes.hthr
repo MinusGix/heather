@@ -11,6 +11,8 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Thread::Arith;
 import x86::Thread::Machine::Lists;
+import x86::Init::Basic::{ List::foldr };
+import x86::Std::List::{ List::foldl };
 
 namespace Nat {
     // Bit `i` of a number.

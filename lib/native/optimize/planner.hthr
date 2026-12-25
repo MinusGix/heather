@@ -4,7 +4,7 @@
 import std::core;
 import std::core::loop;
 import std::num::nat;
-import std::data::list::list::{ rev_acc, map };
+import std::data::list::list::{ rev_acc, List::map };
 import native::table;
 import native::value;
 import native::scope;
@@ -28,14 +28,14 @@ namespace Native {
                 Nil => |ys| ys,
                 Cons(x, xs) with (ih) => |ys| match ys {
                     Nil => Cons(x, xs),
-                    Cons(y, ys) => Cons(append(x, y), ih(ys))
+                    Cons(y, ys) => Cons(x ++ y, ih(ys))
                 }
             }
         }
 
         fn times(n: Nat, xs: List<List<Arrival>>) → List<List<Arrival>> {
             match n {
-                Zero => map(xs, |_| Nil),
+                Zero => xs.map(|_| Nil),
                 Succ(n) with (ih) => one_of(same(n, 0), xs, added(xs)(ih))
             }
         }
@@ -64,7 +64,7 @@ namespace Native {
         fn call_jumps(outs, ws: Ways()) → Routes(outs, ws) → List<List<Arrival>> {
             match ws {
                 Nil => |_| Nil,
-                Cons(w, _) with (ih) => |ls| added(one_jump(outs, w, ls.fst, Arrival::mk(map(w, |_| Coming::anything))))(ih(ls.snd))
+                Cons(w, _) with (ih) => |ls| added(one_jump(outs, w, ls.fst, Arrival::mk(w.map(|_| Coming::anything))))(ih(ls.snd))
             }
         }
 
@@ -219,7 +219,7 @@ namespace Native {
                         }
                     }
                 },
-                logic(_) => s with { tests = append(those_before(xs), s.tests) },
+                logic(_) => s with { tests = those_before(xs) ++ s.tests },
                 _ => s
             }
         }
@@ -234,7 +234,7 @@ namespace Native {
         fn same_test(c: Option<List<Nat>>, s: Same) → Same {
             match c {
                 None => s,
-                Some(cs) => s with { tests = append(cs, s.tests) }
+                Some(cs) => s with { tests = cs ++ s.tests }
             }
         }
 
@@ -243,7 +243,7 @@ namespace Native {
                 jump(_, _, _, _, _) => |_, _, s| s,
                 set(_, us, o, xs, _) with (rest) => |base, inside, s| {
                     let xs = numbers(us, takes(o))(xs);
-                    same_set(o, all_before(base, inside, xs), map(xs, holding_at(base, inside)), rest(base), inside, s)
+                    same_set(o, all_before(base, inside, xs), xs.map(holding_at(base, inside)), rest(base), inside, s)
                 },
                 branch(_, _, c, _, _) with (yes, no) => |base, inside, s| no(base, inside, yes(base, inside, after_test(same_test(all_before(base, inside, [c.n]), s)))),
                 block(_, _, vs, _, _) with (first, then) => |base, inside, s| then(base, changing(vs)(inside), after_test(first(base, inside, s))),
@@ -490,14 +490,14 @@ namespace Native {
 
         // What the operation gives, and how it is computed.
         fn made_here(o: Op, known: Table<Made>, xs: List<Nat>) → Made {
-            let m = made_by(o, map(xs, made_at(known)));
+            let m = made_by(o, xs.map(made_at(known)));
             Made::mk(m.value, m.ands, m.ors, match m.halves {
                 one => halves_of(o, known, xs),
                 h => h
-            }, xs, usual_price(o), asks_of(o, map(xs, made_at(known)), xs))
+            }, xs, usual_price(o), asks_of(o, xs.map(made_at(known)), xs))
         }
 
-        fn push_made(known: Table<Made>, o: Op, xs: List<Nat>) → Table<Made> { Table::push(known, made_by(o, map(xs, made_at(known)))) }
+        fn push_made(known: Table<Made>, o: Op, xs: List<Nat>) → Table<Made> { Table::push(known, made_by(o, xs.map(made_at(known)))) }
 
         fn all_made(xs: List<Made>) → Table<Made> → Table<Made> {
             match xs {
@@ -506,7 +506,7 @@ namespace Native {
             }
         }
 
-        fn unknown_as(vs: List<Ty>) → List<Made> { map(vs, |_| unknown_made) }
+        fn unknown_as(vs: List<Ty>) → List<Made> { vs.map(|_| unknown_made) }
 
         // ## Notes about a part of a program
         // A chain of tests that all ask which number a word is. `size` and `jumps` are those of what can
@@ -553,7 +553,7 @@ namespace Native {
                         xor => Price::mk(xs, 1),
                         _ => {
                             let ns = not_known(known, xs);
-                            Price::mk(ns, one_of(same(len(ns), 1), 0, 1))
+                            Price::mk(ns, one_of(same(ns.len(), 1), 0, 1))
                         }
                     },
                     _ => Price::mk(xs, 1)
@@ -577,7 +577,7 @@ namespace Native {
         fn used_by(known: Table<Made>, run: Nat, steps: Nat) → Nat → List<Nat> {
             match steps {
                 Zero => |_| Nil,
-                Succ(_) with (ih) => |n| one_of(leb(run, n), Places::merge([n])(all_merged(map((made_at(known, n)).args, ih))), Nil)
+                Succ(_) with (ih) => |n| one_of(leb(run, n), Places::merge([n])(all_merged((made_at(known, n)).args.map(ih))), Nil)
             }
         }
 
@@ -677,7 +677,7 @@ namespace Native {
             }
         }
 
-        fn some_fourths(ps: List<Nat>) → List<Nat> { one_of(leb(numbers_enough, len(ps)), fourths(ps)(4), Nil) }
+        fn some_fourths(ps: List<Nat>) → List<Nat> { one_of(leb(numbers_enough, ps.len()), fourths(ps)(4), Nil) }
 
         fn taken(ps: List<Nat>) → Nat → Pair<List<Nat>, List<Nat>> {
             match ps {
@@ -694,10 +694,10 @@ namespace Native {
             match steps {
                 Zero => |ps| ps,
                 Succ(_) with (ih) => |ps| {
-                    let halves = taken(ps)(len(ps) / 2);
+                    let halves = taken(ps)(ps.len() / 2);
                     match halves.snd {
                         Nil => Nil,
-                        Cons(m, high) => Cons(m, append(ih(halves.fst), ih(high)))
+                        Cons(m, high) => Cons(m, ih(halves.fst) ++ ih(high))
                     }
                 }
             }
@@ -751,9 +751,9 @@ namespace Native {
         fn as_tree(k: Nat, n: Notes, c: Cases, or_else: Notes) → Notes {
             let each = leb(tree_enough, c.tests);
             let ps = one_of(each, without_first(c.points), some_fourths(c.points));
-            let more = one_of(Bool::and(each, c.exact), sub(open_leaves(c.points)(0), 1), len(ps));
+            let more = one_of(Bool::and(each, c.exact), sub(open_leaves(c.points)(0), 1), ps.len());
             let asked = middle_first(tree_most)(ps);
-            one_of(Bool::and(Bool::and(leb(1, len(ps)), leb(len(ps), tree_most)), leb(std::num::nat::mul(more, c.size), small_enough(true, false))), Notes::mk(Places::merge([c.word])(n.live), added(n.jumps)(times(more, c.jumps)), n.size + std::num::nat::mul(more, c.size) + len(ps), true, |after| asking(questions(c.width, c.word, asked)(k), answers(asked)(k), None, n.plan(after)), n.cases), or_else)
+            one_of(Bool::and(Bool::and(leb(1, ps.len()), leb(ps.len(), tree_most)), leb(std::num::nat::mul(more, c.size), small_enough(true, false))), Notes::mk(Places::merge([c.word])(n.live), added(n.jumps)(times(more, c.jumps)), n.size + std::num::nat::mul(more, c.size) + ps.len(), true, |after| asking(questions(c.width, c.word, asked)(k), answers(asked)(k), None, n.plan(after)), n.cases), or_else)
         }
 
         // The first of these places with a test of one word.
@@ -815,7 +815,7 @@ namespace Native {
                     let shared = leb(no.size, yes.size);
                     let other = one_of(shared, no, yes);
                     let ps = some_fourths(a.points);
-                    let more = len(ps);
+                    let more = ps.len();
                     let asked = middle_first(tree_most)(ps);
                     one_of(Bool::and(Bool::and(leb(1, more), leb(more, tree_most)), Bool::and(leb(std::num::nat::mul(more, other.size), 2), same(one_of(shared, test.ors, test.ands), 1))), n with { live = Places::merge([a.word])(n.live), size = n.size + std::num::nat::mul(more, other.size) + more, jumps = added(n.jumps)(times(more, other.jumps)), plan = |after| asking(questions(a.width, a.word, asked)(k), answers(asked)(k), Some(shared), n.plan(after)) }, n)
                 }
@@ -891,7 +891,7 @@ namespace Native {
             }
         }
 
-        fn copies_of(twice: Bool, then: Table<Made> → Notes, known: Table<Made>, usual: Notes, xs: List<Arrival>) → List<Copy> { map(xs, |a| Copy::mk(a, one_of(Bool::and(twice, some_known(a.values)), then(all_made(map(a.values, made_of))(known)), usual))) }
+        fn copies_of(twice: Bool, then: Table<Made> → Notes, known: Table<Made>, usual: Notes, xs: List<Arrival>) → List<Copy> { xs.map(|a| Copy::mk(a, one_of(Bool::and(twice, some_known(a.values)), then(all_made(a.values.map(made_of))(known)), usual))) }
 
         fn all_shorter(size: Nat, xs: List<Copy>) → Bool {
             match xs {
@@ -992,7 +992,7 @@ namespace Native {
         // The second part of a block belongs to every way that leads there.
         fn cases_in_block(c: Option<Cases>, then: Notes, inline_: Bool) → Option<Cases> {
             Option::map(c, |c: Cases| {
-                let n = one_of(inline_, len(to_first(c.jumps)), 1);
+                let n = one_of(inline_, to_first(c.jumps).len(), 1);
                 c with { size = c.size + std::num::nat::mul(n, then.size), jumps = added(to_others(c.jumps))(times(n, then.jumps)), exact = Bool::and(c.exact, Bool::or(inline_, same(then.size, 0))) }
             })
         }
@@ -1006,7 +1006,7 @@ namespace Native {
             let jumps = to_others(first.jumps);
             match leb(sizes(after_first(parts.snd)), small_enough(usual.tests, all_shorter(usual.size, parts.snd))) {
                 true => Notes::mk(all, added(jumps)(jumps_after(copies)), first.size + sizes(copies), Bool::or(first.tests, usual.tests), |after| Plan::inline(first.plan(Places::merge(after)(live)), usual.plan(after)), cases_in_block(first.cases, usual, true)),
-                false => Notes::mk(all, added(jumps)(added(jumps_after(parts.fst))(usual.jumps)), first.size + sizes(parts.fst) + usual.size, Bool::or(first.tests, usual.tests), |after| Plan::label(Places::shared(first.live)(live), map(parts.fst, |c| c.from), first.plan(Places::merge(after)(live)), usual.plan(after)), cases_in_block(first.cases, usual, false))
+                false => Notes::mk(all, added(jumps)(added(jumps_after(parts.fst))(usual.jumps)), first.size + sizes(parts.fst) + usual.size, Bool::or(first.tests, usual.tests), |after| Plan::label(Places::shared(first.live)(live), parts.fst.map(|c| c.from), first.plan(Places::merge(after)(live)), usual.plan(after)), cases_in_block(first.cases, usual, false))
             }
         }
 
@@ -1031,7 +1031,7 @@ namespace Native {
         // How far it is to the end, in the first test `i < n` of a round for which both are known.
         fn rounds_left(outs: Ways(), us: Scope(), c: Code(outs, us)) → Table<Made> → Option<Nat> {
             match c {
-                set(_, us, o, xs, _) with (rest) => |known| match one_of(below_test(o), steps_between(map(numbers(us, takes(o))(xs), |x| (made_at(known, x)).value)), None) {
+                set(_, us, o, xs, _) with (rest) => |known| match one_of(below_test(o), steps_between(numbers(us, takes(o))(xs).map(|x| (made_at(known, x)).value)), None) {
                     None => rest(push_made(known, o, numbers(us, takes(o))(xs))),
                     Some(n) => Some(n)
                 },
@@ -1089,12 +1089,12 @@ namespace Native {
             let outer = Places::below(k, body.live);
             let live = Places::merge(Places::all_of(starts))(outer);
             let jumps = to_others(body.jumps);
-            let again = len(to_first(body.jumps));
+            let again = to_first(body.jumps).len();
             match rounds_written(again, body.size, n) {
                 Some(n) => Notes::mk(live, times(n + 1, jumps), std::num::nat::mul(n, body.size), body.tests, |after| Plan::loop(us, outer, s.found, Nil, no_more(us), Nil, n + 1, 0, body.plan(after)), None),
                 None => {
                     let splits = chosen(s.tests)(body.size);
-                    let copies = pow(2, len(splits));
+                    let copies = pow(2, splits.len());
                     Notes::mk(live, times(copies, jumps), std::num::nat::mul(copies, body.size), false, |after| {
                         let around = Places::merge(after)(outer);
                         Plan::loop(us, outer, s.found, splits, more(around, s.found), guesses, one_of(same(again, 0), 1, 0), 0, body.plan(around))
@@ -1108,7 +1108,7 @@ namespace Native {
             match c {
                 jump(outs, us, vs, l, xs) => |look, known| {
                     let xs = numbers(us, vs)(xs);
-                    jump_tree(us.size, known, xs, Notes::mk(Places::all_of(xs), one_jump(outs, vs, l, Arrival::mk(map(xs, coming(known, look.run, Places::all_of(xs))))), 0, false, |_| Plan::simple, None))
+                    jump_tree(us.size, known, xs, Notes::mk(Places::all_of(xs), one_jump(outs, vs, l, Arrival::mk(xs.map(coming(known, look.run, Places::all_of(xs))))), 0, false, |_| Plan::simple, None))
                 },
                 set(_, us, o, xs, _) with (rest) => |look, known| {
                     let xs = numbers(us, takes(o))(xs);
@@ -1124,7 +1124,7 @@ namespace Native {
                 block(_, us, vs, _, _) with (first, then) => |look, known| noted_block(us.size, look.twice, known, first(look, known), then, vs),
                 repeat(outs, us, vs, start, c) with (body) => |look, known| {
                     let starts = numbers(us, vs)(start);
-                    noted_loop(us.size, vs, starts, same_each_round(_, us, vs, c), rounds_left(_, _, c)(all_made(map(starts, made_at(known)))(known)), |around, found| steps_of(before_loop(known), places_kept(known, around) + words_kept(found), outs, us, vs, c), guesses_for(_, us, vs, c), body(Look::mk(look.twice, us.size, None), all_made(unknown_as(vs))(known)))
+                    noted_loop(us.size, vs, starts, same_each_round(_, us, vs, c), rounds_left(_, _, c)(all_made(starts.map(made_at(known)))(known)), |around, found| steps_of(before_loop(known), places_kept(known, around) + words_kept(found), outs, us, vs, c), guesses_for(_, us, vs, c), body(Look::mk(look.twice, us.size, None), all_made(unknown_as(vs))(known)))
                 },
                 call(outs, us, f, xs, ls) => |_, _| Notes::mk(Places::all_of(numbers(us, f.params)(xs)), call_jumps(outs, f.ways)(ls), 1, false, |_| Plan::simple, None)
             }

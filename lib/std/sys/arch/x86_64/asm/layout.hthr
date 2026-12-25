@@ -5,7 +5,7 @@ import std::num::nat;
 fn layout_code(pieces: List<List<BitVec(8)>>, last: List<BitVec(8)>) → List<BitVec(8)> {
     match pieces {
         Nil => last,
-        Cons(piece, rest) with (ih) => append(piece, ih)
+        Cons(piece, rest) with (ih) => piece ++ ih
     }
 }
 
@@ -39,7 +39,7 @@ fn layout_end(at: Nat, lens: List<Nat>) → Nat {
     }
 }
 
-theorem layout_end_at(at: Nat, lens: List<Nat>): layout_at(at, lens, len(lens)) == layout_end(at, lens) {
+theorem layout_end_at(at: Nat, lens: List<Nat>): layout_at(at, lens, lens.len()) == layout_end(at, lens) {
     match lens generalizing (at) {
         Nil => Refl(),
         Cons(size, rest) with (ih) => ih(at + size)

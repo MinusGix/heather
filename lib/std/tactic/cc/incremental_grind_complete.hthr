@@ -33,7 +33,7 @@ theorem inc_map_miss<A, B>(o: Option<A>, f: A → B): Option::map(o, f) == None<
 
 theorem inc_missed_all(g: CCGraph, u: IncrementalCC<ProofEdge>, q: IncClosed(g, u), miss: inc_clash(g.neqs, u.forest) == None<UfConflict<ProofEdge, HGNeq>>): IncApart(g, uf_find(u.forest.current.forest)) {
     let f := u.forest.current.forest;
-    let no := inc_map_miss(find(g.neqs, inc_violated(f)), |d: HGNeq| UfConflict::mk(UfEdge::mk(d.lhs, d.rhs, d), uf_path(buf_proof(u.forest.current, d.lhs), d.lhs, d.rhs, Nil)), miss);
+    let no := inc_map_miss(g.neqs.find(inc_violated(f)), |d: HGNeq| UfConflict::mk(UfEdge::mk(d.lhs, d.rhs, d), uf_path(buf_proof(u.forest.current, d.lhs), d.lhs, d.rhs, Nil)), miss);
     |d: HGNeq, m: Mem(d, g.neqs), eq: uf_find(f, d.lhs) == uf_find(f, d.rhs)| impossible(Eq::trans(list_find_none(g.neqs, inc_violated(f), no, d, m), inc_connected(f, d.lhs, d.rhs, q.live(d, m), eq)))
 }
 

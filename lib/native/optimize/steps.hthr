@@ -7,7 +7,7 @@ import std::core;
 import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
-import std::data::list::list::{ map };
+import std::data::list::list::{ List::map };
 import native::table;
 import native::value;
 import native::scope;
@@ -203,9 +203,9 @@ namespace Native {
         // The label of the next round is number `next`.
         fn seen_in(outer: Nat → Shape, base: Nat, outs: Ways(), us: Scope(), c: Code(outs, us)) → Nat → Table<Shape> → Seen → Seen {
             match c {
-                jump(outs, us, vs, l, xs) => |next, inside, seen| one_of(is_label(outs, vs, l)(next), seen with { steady = stays_steady(map(numbers(us, vs)(xs), shape_at(outer, base, inside)))(0, seen.steady) }, seen),
+                jump(outs, us, vs, l, xs) => |next, inside, seen| one_of(is_label(outs, vs, l)(next), seen with { steady = stays_steady(numbers(us, vs)(xs).map(shape_at(outer, base, inside)))(0, seen.steady) }, seen),
                 set(_, us, o, xs, _) with (rest) => |next, inside, seen| {
-                    let s = shape_of(o, map(numbers(us, takes(o))(xs), shape_at(outer, base, inside)));
+                    let s = shape_of(o, numbers(us, takes(o))(xs).map(shape_at(outer, base, inside)));
                     rest(next, Table::push(inside, s), seen_shape(s, seen))
                 },
                 branch(_, _, _, _, _) with (yes, no) => |next, inside, seen| no(next, inside, yes(next, inside, seen)),
@@ -355,16 +355,16 @@ namespace Native {
 
         fn more_of(us: List<Ty>, ls: List<Line>) → More(us) {
             let cs = base_types(ls);
-            let W = worths_of(append(us, cs), ls)(len(us));
+            let W = worths_of(us ++ cs, ls)(us.len());
             More::mk(cs, base_places(ls), W.ts, W.news, W.fine)
         }
 
         // The values that this loop had better step along. While it runs, `used`
         // values from before it are kept.
         fn steps_of(outer: Nat → Shape, used: Nat, outs: Ways(), us: Scope(), vs: List<Ty>, body: Code(Cons(vs, outs), Table::push_all(vs)(us))) → More(vs) {
-            let seen = seen_in(outer, us.size, _, _, body)(0, all_moved(vs)(0, Table::empty()), Seen::mk(Nil, map(vs, |_| true), true));
+            let seen = seen_in(outer, us.size, _, _, body)(0, all_moved(vs)(0, Table::empty()), Seen::mk(Nil, vs.map(|_| true), true));
             match seen.plain {
-                true => more_of(vs, chosen_lines(seen, seen.lines)(sub(values_enough, used + len(vs)))),
+                true => more_of(vs, chosen_lines(seen, seen.lines)(sub(values_enough, used + vs.len()))),
                 false => no_more(vs)
             }
         }

@@ -256,7 +256,7 @@ namespace Native {
                     None => c,
                     Some(q) => {
                         let best = cheaper(Cheap::mk(c.cheap, c.cost), Cheap::mk(d.cheap, d.cost));
-                        Class::mk(c.ty, p.both(c.ty, c.known, carry(p.About, d.ty, c.ty, q, d.known)), c.first, append(c.forms, d.forms), best.form, best.cost, append(d.users, c.users), c.head, or_else(c.held, d.held))
+                        Class::mk(c.ty, p.both(c.ty, c.known, carry(p.About, d.ty, c.ty, q, d.known)), c.first, c.forms ++ d.forms, best.form, best.cost, d.users ++ c.users, c.head, or_else(c.held, d.held))
                     }
                 }
             }
@@ -281,7 +281,7 @@ namespace Native {
 
         theorem known_moved(p: Property, t: Ty, k: p.About(t), v: Val(t), i: p.Is(t, k, v), u: Ty, q: t == u): (w: Val(u)) → Value::mk(t, v) == Value::mk(u, w) → p.Is(u, carry(p.About, t, u, q, k), w) { J(|u: Ty, q: t == u| (w: Val(u)) → Value::mk(t, v) == Value::mk(u, w) → p.Is(u, carry(p.About, t, u, q, k), w), |w, e| carry(p.Is(t, k), v, w, Value::inj(t, v, w, e), i), q) }
 
-        theorem nodes_append(g: Table<Value>, w: Value, es, fs: List<Node>): NodesAre(g, es, w) → NodesAre(g, fs, w) → NodesAre(g, append(es, fs), w) {
+        theorem nodes_append(g: Table<Value>, w: Value, es, fs: List<Node>): NodesAre(g, es, w) → NodesAre(g, fs, w) → NodesAre(g, es ++ fs, w) {
             match es {
                 Nil => |_, b| b,
                 Cons(_, _) with (ih) => |a, b| (a.fst, ih(a.snd, b))

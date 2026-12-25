@@ -213,7 +213,7 @@ theorem bit_at_single_bit_same(n, b: Nat, h: b < n): bit_at(n, single_bit(n, b),
 
 theorem bit_at_single_bit_other(n, b, k: Nat, ne: (k == b) → Empty): bit_at(n, single_bit(n, b), k) == false { cong(|v: Bool| both(v, in_word(k, n)), same(k, b), false, force_false(same(k, b), |e: same(k, b) == true| ne(same_sound(k, b, e)))) }
 
-fn word_at(ws: List<BitWord(64)>, i: Nat) → BitWord(64) { or_pad(nth(ws, i), zero_bv(64)) }
+fn word_at(ws: List<BitWord(64)>, i: Nat) → BitWord(64) { or_pad(ws.get(i), zero_bv(64)) }
 
 fn words_or_at(ws: List<BitWord(64)>, i: Nat, mask: BitWord(64)) → List<BitWord(64)> {
     match i generalizing (ws) {
@@ -257,7 +257,7 @@ fn word_minus(a, b: BitWord(64)) → BitWord(64) { word_and(64, a, complement_wo
 
 theorem bit_at_and_not(a, b: BitWord(64), k: Nat, h: k < 64): bit_at(64, word_minus(a, b), k) == both(bit_at(64, a, k), neg(bit_at(64, b, k))) { bit_at_band(64, a, complement_word(64, b), k).trans(cong_fn(both(bit_at(64, a, k)), bit_at_complement(64, b, k, h))) }
 
-fn words_clear_at(ws: List<BitWord(64)>, i: Nat, mask: BitWord(64)) → List<BitWord(64)> { update(ws, i, |w: BitWord(64)| word_minus(w, mask)) }
+fn words_clear_at(ws: List<BitWord(64)>, i: Nat, mask: BitWord(64)) → List<BitWord(64)> { ws.update(i, |w: BitWord(64)| word_minus(w, mask)) }
 
 theorem word_at_clear_at_same_bit(ws: List<BitWord(64)>, i: Nat, mask: BitWord(64), b: Nat, h: b < 64): bit_at(64, word_at(words_clear_at(ws, i, mask), i), b) == both(bit_at(64, word_at(ws, i), b), neg(bit_at(64, mask, b))) {
     match ws generalizing (i) {

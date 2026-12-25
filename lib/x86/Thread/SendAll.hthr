@@ -20,6 +20,7 @@ import x86::Thread::Linux;
 import x86::Thread::Outside;
 import x86::Thread::Proceeds;
 import x86::Thread::Tree;
+import std::data::list::list::{ List::drop };
 
 namespace SendAll {
     // What is still to be written after Linux answered this to writing `t`. Nothing is left after an error, or
@@ -28,7 +29,7 @@ namespace SendAll {
         match answer {
             Answer::interrupted => t,
             Answer::failed(_) => Nil,
-            Answer::did(n) => if 0 < n { if n.toNat() <= len(t) { drop(t, n.toNat()) } else { Nil } } else { Nil }
+            Answer::did(n) => if 0 < n { if n.toNat() <= List::len(t) { t.drop(n.toNat()) } else { Nil } } else { Nil }
         }
     }
 
@@ -58,7 +59,7 @@ namespace SendAll {
     // How it goes on after a call.
     fn goes_on<F: Send>(t: List<Byte>, got: Pair<Result<Bits(64), Error>, F>) → Pair<Result<Unit, Error>, F> {
         match got {
-            (Ok(n), after) => if 0 < n { if n.toNat() <= len(t) { File::send_all(after, drop(t, n.toNat())) } else { (Err(Error::impossible), after) } } else { (Err(Error::impossible), after) },
+            (Ok(n), after) => if 0 < n { if n.toNat() <= List::len(t) { File::send_all(after, t.drop(n.toNat())) } else { (Err(Error::impossible), after) } } else { (Err(Error::impossible), after) },
             (Err(why), after) => (Err(why), after)
         }
     }
@@ -79,7 +80,7 @@ namespace SendAll {
     theorem all_once<F: Send>(out: F, b: Byte, t: List<Byte>): File::send_all(out, Cons(b, t)) = goes_on(Cons(b, t), File::send_some(out, Cons(b, t))) {
         rw(File::send_all);
         match File::send_some(out, Cons(b, t)) {
-            (Ok(n), after) => in_turn(_, leb(n.toNat(), len(Cons(b, t))), _, _),
+            (Ok(n), after) => in_turn(_, leb(n.toNat(), List::len(Cons(b, t))), _, _),
             (Err(_), _) => Refl()
         }
     }
@@ -110,7 +111,7 @@ namespace SendAll {
                     have each: (answer: Answer<Bits(64)>) → ((goes_on(Cons(b, t), settled((answer, after), λ after => File::send_some(after, Cons(b, t))))).snd).thing.asked = asked ++ Cons(write, calls(number, rest, SendAll::rest(answer, Cons(b, t)))) := λ answer => match answer {
                         Answer::interrupted => map_eq(λ(r: Pair<Result<Unit, Error>, Out>) => (r.snd).thing.asked, _, _, all_once(after, b, t).symm).trans(goes(Cons(b, t))),
                         Answer::failed(_) => stops,
-                        Answer::did(n) => if 0 < n { if n.toNat() <= len(Cons(b, t)) { goes(drop(Cons(b, t), n.toNat())) } else { stops } } else { stops }
+                        Answer::did(n) => if 0 < n { if n.toNat() <= List::len(Cons(b, t)) { goes(Cons(b, t).drop(n.toNat())) } else { stops } } else { stops }
                     };
                     rw(all_once, some_once);
                     each(Answer::of(a.word))
@@ -120,28 +121,28 @@ namespace SendAll {
     }
 
     // # What the answers mean, as numbers
-    theorem len_is(t: List<Byte>): len(t) = List::length(t) {
+    theorem len_is(t: List<Byte>): List::len(t) = List::length(t) {
         match t {
             Nil => Refl(),
             Cons(_, t) with (same) => map_eq(λ(n: Nat) => Succ(n), _, _, same)
         }
     }
 
-    theorem len_left(t: List<Byte>, n: Nat, h: n <= len(t)): len(drop(t, n)) + n = len(t) { by ground(len_drop(t, n), index_sub_is(len(t), n), h) }
+    theorem len_left(t: List<Byte>, n: Nat, h: n <= List::len(t)): List::len(t.drop(n)) + n = List::len(t) { by ground(len_drop(t, n), index_sub_is(List::len(t), n), h) }
 
     // The rest of a text that is in memory is there too.
-    theorem rest_there({ own: Rights }, { mem: Bytewise }, t: List<Byte>, start: Linear, n: Nat, h: Linux::Text(own, mem, start, t)): Linux::Text(own, mem, start + bv(n, 64), drop(t, n)) {
+    theorem rest_there({ own: Rights }, { mem: Bytewise }, t: List<Byte>, start: Linear, n: Nat, h: Linux::Text(own, mem, start, t)): Linux::Text(own, mem, start + bv(n, 64), t.drop(n)) {
         match t generalizing (start, n, h) {
             Nil => (),
             Cons(b, t) with (later) => match n {
                 Zero => eq_subst_l(λ(a: Linear) => Linux::Text(own, mem, a, Cons(b, t)), Linear::plus_zero(start), h),
-                Succ(n) => eq_subst_r(λ(a: Linear) => Linux::Text(own, mem, a, drop(t, n)), Linear::plus_plus(start, 1, n), later(start + bv(1, 64), n, h.snd))
+                Succ(n) => eq_subst_r(λ(a: Linear) => Linux::Text(own, mem, a, t.drop(n)), Linear::plus_plus(start, 1, n), later(start + bv(1, 64), n, h.snd))
             }
         }
     }
 
     // What Linux says it took is taken from the count.
-    theorem count_left(size, x: Bits(64), t: List<Byte>, is: Bits::toNat(size) = len(t), h: Bits::toNat(x) <= len(t)): Bits::toNat(size - x) = len(drop(t, Bits::toNat(x))) {
+    theorem count_left(size, x: Bits(64), t: List<Byte>, is: Bits::toNat(size) = List::len(t), h: Bits::toNat(x) <= List::len(t)): Bits::toNat(size - x) = List::len(t.drop(Bits::toNat(x))) {
         have less := len_left(t, Bits::toNat(x), h);
         match Word::sub_known(64, size, x) {
             Inl(small) => {
@@ -171,7 +172,7 @@ namespace SendAll {
         Refl()
     }
 
-    theorem drop_all(t: List<Byte>, n: Nat, h: len(t) <= n): drop(t, n) = Nil {
+    theorem drop_all(t: List<Byte>, n: Nat, h: List::len(t) <= n): t.drop(n) = Nil {
         match t generalizing (n, h) {
             Nil => Refl(),
             Cons(_, _) with (later) => match n generalizing (h) {
@@ -181,13 +182,13 @@ namespace SendAll {
         }
     }
 
-    theorem fits(n: Bits(64), t: List<Byte>, some: 0 < n, whole: n.toNat() <= len(t)): rest(Answer::did(n), t) = drop(t, n.toNat()) {
-        if a: 0 < n { if b: n.toNat() <= len(t) { Refl() } else { false_elim(b(whole)) } } else { false_elim(a(some)) }
+    theorem fits(n: Bits(64), t: List<Byte>, some: 0 < n, whole: n.toNat() <= List::len(t)): rest(Answer::did(n), t) = t.drop(n.toNat()) {
+        if a: 0 < n { if b: n.toNat() <= List::len(t) { Refl() } else { false_elim(b(whole)) } } else { false_elim(a(some)) }
     }
 
-    theorem fits_not(n: Bits(64), t: List<Byte>, h: (n.toNat() = 0) ∨ (len(t) <= n.toNat())): rest(Answer::did(n), t) = Nil {
+    theorem fits_not(n: Bits(64), t: List<Byte>, h: (n.toNat() = 0) ∨ (List::len(t) <= n.toNat())): rest(Answer::did(n), t) = Nil {
         if a: 0 < n {
-            if b: n.toNat() <= len(t) {
+            if b: n.toNat() <= List::len(t) {
                 drop_all(t, n.toNat(), match h {
                     Inl(zero) => false_elim(by omega),
                     Inr(h) => h
@@ -196,16 +197,16 @@ namespace SendAll {
         } else { Refl() }
     }
 
-    theorem took(x: Bits(64), t: List<Byte>, some: 0 < Bits::toNat(x), part: Bits::toNat(x) < len(t), small: len(t) < 140737488355329): left(x, t) = drop(t, Bits::toNat(x)) {
-        have whole: Bits::toNat(x) <= len(t) := by omega;
-        rw(left, not_an_error(x, len(t), part, small));
+    theorem took(x: Bits(64), t: List<Byte>, some: 0 < Bits::toNat(x), part: Bits::toNat(x) < List::len(t), small: List::len(t) < 140737488355329): left(x, t) = t.drop(Bits::toNat(x)) {
+        have whole: Bits::toNat(x) <= List::len(t) := by omega;
+        rw(left, not_an_error(x, List::len(t), part, small));
         fits(x, t, some, whole)
     }
 
     theorem is_four(x: Bits(64), four: BitVec::neg(x) = bv(4, 64)): x = BitVec::neg(bv(4, 64)) { Eq::trans(BitVec::neg_neg(x), map_eq(λ(y: Bits(64)) => BitVec::neg(y), _, _, four)) }
 
     // After an answer that is as large as the text, or is 0, there is nothing left to do.
-    theorem gives_up(x: Bits(64), t: List<Byte>, real: ¬(x = BitVec::neg(bv(4, 64))), h: (Bits::toNat(x) = 0) ∨ (len(t) <= Bits::toNat(x))): left(x, t) = Nil {
+    theorem gives_up(x: Bits(64), t: List<Byte>, real: ¬(x = BitVec::neg(bv(4, 64))), h: (Bits::toNat(x) = 0) ∨ (List::len(t) <= Bits::toNat(x))): left(x, t) = Nil {
         let k := BitVec::neg(x);
         have each: (error: Bool) → rest(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(x) }, t) = Nil := λ error => match error {
             true => if four: k = 4 {

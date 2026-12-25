@@ -4,7 +4,7 @@ import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
-import std::data::list::list::{ map, nth_map_some };
+import std::data::list::list::{ List::map, nth_map_some };
 import x86::Std::List;
 import native::table;
 import native::value;
@@ -101,11 +101,11 @@ namespace Native {
         }
     }
 
-    theorem part_right(parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), h: program_of(parts)(f) = Some(c)): nth(parts, part_number(parts)(f)) = Some(Part::mk(f, c)) {
+    theorem part_right(parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), h: program_of(parts)(f) = Some(c)): parts.get(part_number(parts)(f)) = Some(Part::mk(f, c)) {
         match parts generalizing (h) {
             Nil => false_elim(none_is_some(_, h)),
             Cons(x, parts) with (ih) => {
-                have by_code: ((o: Option<Native::Code(f.ways, Table::of_list(f.params))>) → the_code(x, f) = o → or_later(o, program_of(parts)(f)) = Some(c) → nth(Cons(x, parts), match o {
+                have by_code: ((o: Option<Native::Code(f.ways, Table::of_list(f.params))>) → the_code(x, f) = o → or_later(o, program_of(parts)(f)) = Some(c) → Cons(x, parts).get(match o {
                     None => Succ(part_number(parts)(f)),
                     Some(_) => 0
                 }) = Some(Part::mk(f, c))) := λ o => match o {
@@ -122,8 +122,8 @@ namespace Native {
         match c {
             jump(_, _, _, _, _) => Nil,
             set(_, _, _, _, _) with (rest) => rest,
-            branch(_, _, _, _, _) with (yes, no) => append(yes, no),
-            block(_, _, _, _, _) with (first, then) => append(first, then),
+            branch(_, _, _, _, _) with (yes, no) => yes ++ no,
+            block(_, _, _, _, _) with (first, then) => first ++ then,
             repeat(_, _, _, _, _) with (body) => body,
             call(_, _, f, _, _) => [f]
         }
@@ -169,17 +169,17 @@ namespace Native {
 
     fn AllIn(xs, ys: List<Routine>) → Sort { (f: Routine) → Member(f, xs) → Member(f, ys) }
 
-    theorem member_first(f: Routine, xs, ys: List<Routine>, h: Member(f, xs)): Member(f, append(xs, ys)) {
+    theorem member_first(f: Routine, xs, ys: List<Routine>, h: Member(f, xs)): Member(f, xs ++ ys) {
         match h {
-            Member::head(xs) => Member::head(append(xs, ys)),
-            Member::tail(x, xs, _) with (ih) => Member::tail(x, append(xs, ys), ih)
+            Member::head(xs) => Member::head(xs ++ ys),
+            Member::tail(x, xs, _) with (ih) => Member::tail(x, xs ++ ys, ih)
         }
     }
 
-    theorem member_second(f: Routine, xs, ys: List<Routine>, h: Member(f, ys)): Member(f, append(xs, ys)) {
+    theorem member_second(f: Routine, xs, ys: List<Routine>, h: Member(f, ys)): Member(f, xs ++ ys) {
         match xs {
             Nil => h,
-            Cons(x, xs) with (ih) => Member::tail(x, append(xs, ys), ih)
+            Cons(x, xs) with (ih) => Member::tail(x, xs ++ ys, ih)
         }
     }
 

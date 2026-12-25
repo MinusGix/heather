@@ -48,7 +48,7 @@ theorem Digits::last(k, n: ℕ, big: 10 <= n): Digits::from(Succ(k), n) = Digits
     }
 }
 
-theorem Digits::whole(k, n: ℕ, small: n < 10 ^ Succ(k)): Digits::from(k, n) = decimal(n) {
+theorem Digits::whole(k, n: ℕ, small: n < 10 ^ Succ(k)): Digits::from(k, n) = n.decimal() {
     match k generalizing (n) {
         0 => {
             have small: n < 10 := small;
@@ -68,7 +68,7 @@ theorem Digits::whole(k, n: ℕ, small: n < 10 ^ Succ(k)): Digits::from(k, n) = 
 }
 
 // # A number
-theorem digit_sent(d: ℕ, small: d < 10): take(drop(b"0123456789", d), 1) = [digit(d)] {
+theorem digit_sent(d: ℕ, small: d < 10): b"0123456789".drop(d).take(1) = [digit(d)] {
     match d {
         0 => Refl(),
         1 => Refl(),
@@ -122,7 +122,7 @@ theorem Digits::tenth({ place: u64 }, j: ℕ, there: place.toNat() = 10 ^ Succ(j
     by omega
 }
 
-theorem Digits::written(n, place: u64, k: ℕ, there: place.toNat() = 10 ^ k, h: place <= n ∨ place = 1): take(drop(b"0123456789", (n / place % 10).toNat()), 1) = Digits::at(k, n.toNat()) {
+theorem Digits::written(n, place: u64, k: ℕ, there: place.toNat() = 10 ^ k, h: place <= n ∨ place = 1): b"0123456789".drop((n / place % 10).toNat()).take(1) = Digits::at(k, n.toNat()) {
     rw(Digits::value(n, place, k, there), digit_sent(n.toNat() / 10 ^ k % 10, by omega));
     match k generalizing (there) {
         0 => cong(λ m => [digit(m % 10)], _, _, div_one(n.toNat())),

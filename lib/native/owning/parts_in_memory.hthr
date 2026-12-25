@@ -8,7 +8,7 @@ namespace Native {
     namespace Owning {
         namespace InHeap {
             // # Lists of routines
-            fn Is_in(parts: List<Part>, x: Part) → Sort { Exists<Nat>(|i| nth(parts, i) == Some(x)) }
+            fn Is_in(parts: List<Part>, x: Part) → Sort { Exists<Nat>(|i| parts.get(i) == Some(x)) }
 
             fn is_named(parts: List<Part>, n: Nat) → Bool {
                 match parts {
@@ -32,7 +32,7 @@ namespace Native {
                 }
             }
 
-            theorem named(parts: List<Part>, x: Part): (i: Nat) → nth(parts, i) == Some(x) → is_named(parts, x.f.name) == true {
+            theorem named(parts: List<Part>, x: Part): (i: Nat) → parts.get(i) == Some(x) → is_named(parts, x.f.name) == true {
                 match parts {
                     Nil => |_, no| Option::none_ne_some(x, no, _),
                     Cons(y, rest) with (ih) => |i| match i {
@@ -73,7 +73,7 @@ namespace Native {
                 name.trans((mapped(|p: Option<us == us>| moved(us, us, ws, ws, p, same_all(same_all(same_ty), ws)(ws), x.code), one)).trans(mapped(|q: Option<ws == ws>| moved(us, us, ws, ws, Some(Refl()), q, x.code), two)))
             }
 
-            theorem found_part(parts: List<Part>, x: Part): own_names(parts) == true → (i: Nat) → nth(parts, i) == Some(x) → program_of(parts)(x.f) == Some(x.code) {
+            theorem found_part(parts: List<Part>, x: Part): own_names(parts) == true → (i: Nat) → parts.get(i) == Some(x) → program_of(parts)(x.f) == Some(x.code) {
                 match parts {
                     Nil => |_, _, no| Option::none_ne_some(x, no, _),
                     Cons(y, rest) with (ih) => |own, i| {
@@ -91,9 +91,9 @@ namespace Native {
 
             theorem code_found(parts: List<Part>, x: Part, own: own_names(parts) == true, there: Is_in(parts, x)): program_of(parts)(x.f) == Some(x.code) { found_part(parts, x)(own, there.witness, there.proof) }
 
-            theorem in_first(xs, ys: List<Part>, x: Part, h: Is_in(xs, x)): Is_in(append(xs, ys), x) { ⟨h.witness, nth_append_l(xs, ys, h.witness, x, h.proof)⟩ }
+            theorem in_first(xs, ys: List<Part>, x: Part, h: Is_in(xs, x)): Is_in(xs ++ ys, x) { ⟨h.witness, nth_append_l(xs, ys, h.witness, x, h.proof)⟩ }
 
-            theorem in_second(xs, ys: List<Part>, x: Part, h: Is_in(ys, x)): Is_in(append(xs, ys), x) { ⟨len(xs) + h.witness, (nth_append_r(xs, ys, h.witness)).trans(h.proof)⟩ }
+            theorem in_second(xs, ys: List<Part>, x: Part, h: Is_in(ys, x)): Is_in(xs ++ ys, x) { ⟨xs.len() + h.witness, (nth_append_r(xs, ys, h.witness)).trans(h.proof)⟩ }
 
             // # The step for a list
             // The routine with a heap, or as it was if it has no plan. Then it must not change a heap.
@@ -140,7 +140,7 @@ namespace Native {
             }
 
             // `more` is what the new program has besides: the heap's routines, and where it starts.
-            fn with_heap_parts(C: Heap_code, G: Plans(), more, olds: List<Part>) → List<Part> { append(more, new_parts(C, G, olds)) }
+            fn with_heap_parts(C: Heap_code, G: Plans(), more, olds: List<Part>) → List<Part> { more ++ new_parts(C, G, olds) }
 
             // **The test.**
             fn fits(C: Heap_code, G: Plans(), more, olds: List<Part>) → Bool {
@@ -155,12 +155,12 @@ namespace Native {
                 there: Is_in(news, y)
             }
 
-            theorem new_there(C: Heap_code, G: Plans(), olds: List<Part>, x: Part): all_new(C, G, olds) == true → (i: Nat) → nth(olds, i) == Some(x) → New_there(C, G, x, new_parts(C, G, olds)) {
+            theorem new_there(C: Heap_code, G: Plans(), olds: List<Part>, x: Part): all_new(C, G, olds) == true → (i: Nat) → olds.get(i) == Some(x) → New_there(C, G, x, new_parts(C, G, olds)) {
                 match olds {
                     Nil => |_, _, no| Option::none_ne_some(x, no, _),
                     Cons(z, rest) with (ih) => |all, i| {
                         let b = and_both(Option::is_some(new_part(C, G, z)), all_new(C, G, rest), all);
-                        have by_side: (o: Option<Part>) → new_part(C, G, z) == o → nth(Cons(z, rest), i) == Some(x) → New_there(C, G, x, with_it(o, new_parts(C, G, rest))) = |o| match o {
+                        have by_side: (o: Option<Part>) → new_part(C, G, z) == o → Cons(z, rest).get(i) == Some(x) → New_there(C, G, x, with_it(o, new_parts(C, G, rest))) = |o| match o {
                             None => |e, _| impossible_tf((mapped(|o: Option<Part>| Option::is_some(o), e)).symm.trans(b.fst)),
                             Some(y) => |e| match i {
                                 Zero => |is| New_there::mk(y, (mapped(new_part(C, G), Option::some_inj(_, _, is))).symm.trans(e), ⟨0, Refl()⟩),
