@@ -61,7 +61,7 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("fn f(x: u8, h: x == 0 ∨ x == 1) → u8 {\n    match h {\n        Inl(_) => 5,\n        Inr(_) => 6\n    }\n}", "h", "h {", "a disjunction is a proof"),
     ("fn f(x: Option<Nat>, y: u8) → u8 {\n    match x {\n        None => y,\n        Some(n) => if n == 0 { 0 } else { y }\n    }\n}", "v4", "if n == 0", "no word holds this number"),
     // A form that needs an instance, and none is there.
-    ("import native::totals;\n\nfn mixed(x, h: u64) → u64 { (h ⊕ x) * 1099511628211 }\n\nfn f(xs: List<u64>) → u64 { xs.foldr(mixed, 7) }", "xs", "xs", "`Native::foldr_loops` could read `xs.foldr(mixed, 7)`, but there is no instance of `CommMonoid<u64>(mixed)`"),
+    ("import native::totals;\n\nfn mixed(x, h: u64) → u64 { (h ⊕ x) * 1099511628211 }\n\nfn f(xs: List<u64>) → u64 { xs.foldr(mixed, 7) }", "xs", "xs.foldr", "`Native::foldr_loops` could read `xs.foldr(mixed, 7)`, but there is no instance of `CommMonoid<u64>(mixed)`"),
     ("fn f(g: BitVec(8) → BitVec(8), x: BitVec(8)) → BitVec(8) { g(x) }", "g(x)", "g(x)", "the function that is called here isn't known"),
     // Buffers and words are read whole.
     ("fn f(xs: List<BitVec(8)>) → BitVec(8) {\n    match xs {\n        Nil => BitVec::zero(),\n        Cons(x, _) with (rest) => BitVec::add(x, rest)\n    }\n}", "xs", "xs {", "Use a loop over its places"),
