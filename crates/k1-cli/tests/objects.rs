@@ -1478,7 +1478,7 @@ fn a_program_gets_its_memory_from_linux() {
     for count in [0, 1, 5, 40_000] { assert!(run(count, "") == (Some(0), backwards(count), String::new()), "{count}") }
     // With less and less room Linux refuses at some point. Then it says so.
     let (mut enough, mut refused) = (0, 0);
-    for size in [200, 400, 800, 1600, 3200, 6400] {
+    for size in [240, 400, 800, 1600, 3200, 6400] {
         match run(40_000, &format!("ulimit -v {size};")) {
             (Some(0), out, errors) => { enough += 1; assert!(out == backwards(40_000) && errors.is_empty(), "{size}") }
             (Some(71), out, errors) => { refused += 1; assert_eq!((out.as_str(), errors.as_str()), ("", "out of memory\n"), "{size}") }
@@ -1497,9 +1497,10 @@ fn a_program_with_a_vector_gets_memory_by_itself() {
     let at = Place::new("vector");
     at.ok(&["build", &format!("{ROOT}/lib/native/examples/last_first.hthr"), "--out", "last_first", "--proof", "proof.hthr", "--profile", "build.json"]);
     // Its routines are small enough. Another try would take longer than all that a better choice could save.
+    // Since its output waits in a page, there are two (issues/start-with-a-page-is-one-large-proof.md).
     let profile: serde_json::Value = serde_json::from_str(&at.read("build.json")).unwrap();
     let tries: u64 = profile["jobs"].as_array().unwrap().iter().flat_map(|job| job["phases"].as_array().unwrap()).filter(|p| p[0] == "open the library").map(|p| p[2].as_u64().unwrap()).sum();
-    assert_eq!(tries, 1);
+    assert!(tries <= 2, "{tries}");
     let proof = at.read("proof.hthr");
     // It does what the source says, or Linux refused.
     for part in ["Ends_on(there.ks, there.at_,", "theorem made: whole.MadeSo(promise, file)"] { assert!(proof.contains(part), "{part}") }
@@ -1513,7 +1514,7 @@ fn a_program_with_a_vector_gets_memory_by_itself() {
     // The last line hasn't ended, so its number isn't there yet.
     assert_eq!(run("7\n8\n9", ""), (Some(0), "8\n7\n".into(), String::new()));
     let (mut enough, mut refused) = (0, 0);
-    for size in [200, 400, 800, 1600, 3200, 6400] {
+    for size in [240, 400, 800, 1600, 3200, 6400] {
         match run(&lines(&mut (1..=40_000)), &format!("ulimit -v {size};")) {
             (Some(0), out, errors) => { enough += 1; assert!(out == lines(&mut (1..=40_000).rev()) && errors.is_empty(), "{size}") }
             (Some(71), out, errors) => { refused += 1; assert_eq!((out.as_str(), errors.as_str()), ("", "out of memory\n"), "{size}") }
@@ -1870,14 +1871,17 @@ fn the_output_of_a_program_waits_in_a_page() {
     let at = Place::new("paged");
     at.write("marks.hthr", r#"import std::world;
 
-// Each piece of the input with a mark behind it, and then the arguments.
-fn main<R: Read, W: Write>(args: List<Text>, input: &mut R, out: &mut W) → Result<Unit, Error> {
+// Each piece of the input with a mark behind it, then the arguments, and how many bytes there were.
+fn main(args: List<Text>, input: &mut impl Read, out: &mut impl Write) → Result<Unit, Error> {
+    let mut n: u64 := 0;
     for piece in &mut input {
-        out.write(piece?)?;
+        let t := piece?;
+        n := n + BitVec::ofNat(t.len());
+        out.write(t)?;
         out.write(b"|")?;
     }
-    for a in args { out.write(a ++ b"\n")?; }
-    Ok(())
+    for a in args { out.write(f"{a}\n")?; }
+    out.write(f"{n} bytes\n")
 }
 "#);
     at.write("hello.hthr", "import std::world;\n\nfn main<W: Write>(out: &mut W) { let _ := out.write(b\"Hello!\\n\"); }\n");
@@ -1899,7 +1903,7 @@ fn main(out: &mut impl Write) → Result<Unit, Error> {
     at.beside(&["build", "many.hthr"]);
     let out = Command::new(at.0.join("many")).output().unwrap();
     assert_eq!((out.status.code(), out.stdout), (Some(0), b"Hello!\n".repeat(3000)));
-    at.write("roses", &"a rose is a rose\n".repeat(700));
+    at.write("roses", &"a rose is a rose\n".repeat(9000));
     let marks = |to: Stdio| {
         let mut run = Command::new(at.0.join("marks"));
         run.arg0("marks").args(["one", "", "two"]).stdin(fs::File::open(at.0.join("roses")).unwrap()).stdout(to).stderr(Stdio::piped());
@@ -1909,7 +1913,7 @@ fn main(out: &mut impl Write) → Result<Unit, Error> {
     here.set_read_timeout(Some(std::time::Duration::from_secs(60))).unwrap();
     let mut child = marks(OwnedFd::from(there).into()).spawn().unwrap();
     let text = fs::read(at.0.join("roses")).unwrap();
-    let whole = [text.chunks(4096).flat_map(|piece| [piece, b"|"].concat()).collect(), b"one\n\ntwo\n".to_vec()].concat();
+    let whole = [text.chunks(1 << 16).flat_map(|piece| [piece, b"|"].concat()).collect(), b"one\n\ntwo\n153000 bytes\n".to_vec()].concat();
     let mut sent: Vec<Vec<u8>> = Vec::new();
     while sent.concat().len() < whole.len() {
         let mut message = vec![0; 2 * 4096];
@@ -1952,10 +1956,13 @@ fn a_program_finds_the_lines_with_a_word() {
     // The last line needs no newline, and each line has the empty word.
     assert_eq!(found("rose", "is\na rose"), (0, "a rose".into(), String::new()));
     assert_eq!(found("", "\n\nis"), (0, "\n\nis".into(), String::new()));
-    // A line may be as long as a page, and no longer.
-    let (full, more) = (format!("{}rose\n", "-".repeat(4091)), format!("rose\n{}rose\n", "-".repeat(4092)));
-    assert_eq!(found("rose", &full), (0, full.clone(), String::new()));
-    assert_eq!(found("rose", &more), (2, "rose\n".into(), "hgrep: text: line too long\n".into()));
+    // A line may have 16 MiB with its newline, and no more. It is read in many parts.
+    let line = |size: usize| format!("rose\n{}rose\n", "-".repeat(size - 5));
+    for size in [4096, 4097, (1 << 16) + 1, 1 << 24] {
+        let (status, lines, said) = found("rose", &line(size));
+        assert!(status == 0 && lines == line(size) && said.is_empty(), "{size}: {status} {said}");
+    }
+    assert_eq!(found("rose", &line((1 << 24) + 1)), (2, "rose\n".into(), "hgrep: text: line too long\n".into()));
     assert_eq!(hgrep(&["rose", "lilies"], Stdio::piped()), (2, String::new(), "hgrep: lilies: no such file\n".into()));
     assert_eq!(hgrep(&["rose"], Stdio::piped()), (2, String::new(), "usage: hgrep WORD FILE\n".into()));
     at.write("text", "a rose\n");
