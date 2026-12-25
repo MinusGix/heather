@@ -4,7 +4,7 @@ status: open
 labels: [tactics, omega, ergonomics, proofs, lost-in-cutover]
 area: tactics
 created: 2026-12-08
-updated: 2026-12-24
+updated: 2026-12-25
 milestone: [tac-arith]
 ---
 
@@ -71,3 +71,4 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/omega-clos
   | `⊢ (BitVec::ofNat(n): u64).toNat() <= n` | "counterexample", though it proves `… < 2^64` | yes |
 
   The fourth row is what every loop with a counter needs: `omega` knows subtraction, `ground` knows the test, and neither knows both. `is_below` in `lib/std/cost/native/function.hthr` is the step between them.
+- 2026-12-25: The first row of the table passes: any goal, if the facts contradict each other.
