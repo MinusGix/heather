@@ -20,7 +20,7 @@ import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::foldl };
 
 namespace Sign {
-    fn saturate(n: Nat, v: Int, z: Sign) → Bits(n) {
+    fn saturate(n: ℕ, v: Int, z: Sign) → Bits(n) {
         match z {
             unsigned => Lanes::saturateUnsigned(n, v),
             signed => Lanes::saturateSigned(n, v)
@@ -29,7 +29,7 @@ namespace Sign {
 }
 
 namespace Narrowing {
-    fn apply({ n: Nat }, w: Nat, x: Bits(n), z: Narrowing) → Bits(w) {
+    fn apply({ n: ℕ }, w: ℕ, x: Bits(n), z: Narrowing) → Bits(w) {
         match z {
             truncate => Bits::zext(w, x),
             saturate(signed) => Lanes::saturateSigned(w, Bits::toInt(x)),
@@ -39,7 +39,7 @@ namespace Narrowing {
 }
 
 namespace PackedOp {
-    fn apply({ n: Nat }, a, b: Bits(n), z: PackedOp) → Bits(n) {
+    fn apply({ n: ℕ }, a, b: Bits(n), z: PackedOp) → Bits(n) {
         match z {
             padd => a + b,
             psub => a - b,
@@ -74,7 +74,7 @@ namespace LogicOp {
 }
 
 namespace PackedUnaryOp {
-    fn apply({ n: Nat }, a: Bits(n), y: PackedUnaryOp) → Bits(n) {
+    fn apply({ n: ℕ }, a: Bits(n), y: PackedUnaryOp) → Bits(n) {
         match y {
             pabs => Scalar::negateIf(Bits::msb(a), a),
             vplzcnt => Bits::ofNat(n, Lanes::leadingZeros(a)),
@@ -99,18 +99,18 @@ namespace PairwiseOp {
 
 namespace Packed {
     // `f` on each pair of neighbouring lanes of `a`, then of `b`.
-    fn pairwise({ n: Nat }, w: Nat, f: Bits(w) → Bits(w) → Bits(w), a, b: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, |i| f(Bits::lane(BitVec::append(b, a), w, 2 * i), Bits::lane(BitVec::append(b, a), w, (2 * i) + 1))) }
+    fn pairwise({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Bits(w), a, b: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => f(Bits::lane(BitVec::append(b, a), w, 2 * i), Bits::lane(BitVec::append(b, a), w, (2 * i) + 1))) }
 
-    fn sumLanes({ n: Nat }, w: Nat, f: Bits(w) → Bits(w) → Int, a, b: Bits(n)) → Int { List::foldl(|total, i| total + f(Bits::lane(a, w, i), Bits::lane(b, w, i)), OfNat(0), List::range(n / w)) }
+    fn sumLanes({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Int, a, b: Bits(n)) → Int { List::foldl(λ total i => total + f(Bits::lane(a, w, i), Bits::lane(b, w, i)), OfNat(0), List::range(n / w)) }
 
-    fn dotProduct({ n: Nat }, w: Nat, left, right: Sign, a, b: Bits(n)) → Int { sumLanes(w, |x, y| Sign::toInt(x, left) * Sign::toInt(y, right), a, b) }
+    fn dotProduct({ n: ℕ }, w: ℕ, left, right: Sign, a, b: Bits(n)) → Int { sumLanes(w, λ x y => Sign::toInt(x, left) * Sign::toInt(y, right), a, b) }
 
     // The sum of the absolute differences of unsigned bytes.
-    fn byteDistance({ n: Nat }, w: Nat, a, b: Bits(n)) → Bits(w) { Bits::ofInt(w, sumLanes(8, |x, y| OfNat(max(Bits::toNat(x), Bits::toNat(y)) - min(Bits::toNat(x), Bits::toNat(y))), a, b)) }
+    fn byteDistance({ n: ℕ }, w: ℕ, a, b: Bits(n)) → Bits(w) { Bits::ofInt(w, sumLanes(8, λ x y => OfNat(max(Bits::toNat(x), Bits::toNat(y)) - min(Bits::toNat(x), Bits::toNat(y))), a, b)) }
 }
 
 namespace PmaddOp {
-    fn apply({ n: Nat }, a, b: Bits(n), z: PmaddOp) → Bits(n) {
+    fn apply({ n: ℕ }, a, b: Bits(n), z: PmaddOp) → Bits(n) {
         match z {
             pmaddwd => Bits::ofInt(n, Packed::dotProduct(16, Sign::signed, Sign::signed, a, b)),
             pmaddubsw => Lanes::saturateSigned(n, Packed::dotProduct(8, Sign::unsigned, Sign::signed, a, b))
@@ -121,18 +121,18 @@ namespace PmaddOp {
 namespace SlidingSumOp {
     // The 128-bit block numbered `block`. MPSADBW has three control bits for even blocks and three
     // for odd ones.
-    fn apply(control: Bits(8), block: Nat, a, b: Bits(128), v: SlidingSumOp) → Bits(128) {
+    fn apply(control: Bits(8), block: ℕ, a, b: Bits(128), v: SlidingSumOp) → Bits(128) {
         match v {
             mpsadbw => {
-                let select = Bits::slice(control, 3 * (block % 2), 3);
+                let select := Bits::slice(control, 3 * (block % 2), 3);
                 {
-                    let fixed = Bits::lane(b, 32, Bits::field(select, 0, 2));
-                    Bits::ofLanes(128, 16, |i| Packed::byteDistance(16, Bits::slice(a, (32 * Bits::field(select, 2, 1)) + (8 * i), 32), fixed))
+                    let fixed := Bits::lane(b, 32, Bits::field(select, 0, 2));
+                    Bits::ofLanes(128, 16, λ i => Packed::byteDistance(16, Bits::slice(a, (32 * Bits::field(select, 2, 1)) + (8 * i), 32), fixed))
                 }
             },
             vdbpsadbw => {
-                let shuffled = Bits::ofLanes(128, 32, |i| Bits::lane(b, 32, Bits::field(control, 2 * i, 2)));
-                Bits::ofLanes(128, 16, |i| Packed::byteDistance(16, Bits::lane(a, 32, i / 2), Bits::slice(shuffled, (64 * (i / 4)) + (8 * (i % 4)), 32)))
+                let shuffled := Bits::ofLanes(128, 32, λ i => Bits::lane(b, 32, Bits::field(control, 2 * i, 2)));
+                Bits::ofLanes(128, 16, λ i => Packed::byteDistance(16, Bits::lane(a, 32, i / 2), Bits::slice(shuffled, (64 * (i / 4)) + (8 * (i % 4)), 32)))
             }
         }
     }
@@ -149,7 +149,7 @@ namespace Sign {
 }
 
 namespace Overflow {
-    fn add({ n: Nat }, sign: Sign, a: Bits(n), v: Int, u: Overflow) → Bits(n) {
+    fn add({ n: ℕ }, sign: Sign, a: Bits(n), v: Int, u: Overflow) → Bits(n) {
         match u {
             wrap => a + Bits::ofInt(n, v),
             saturate => Sign::saturate(n, Sign::toInt(a, sign) + v, sign)
@@ -162,7 +162,7 @@ namespace Packed {
 }
 
 namespace BitSum {
-    fn apply({ n: Nat }, a, b: Bits(n), z: BitSum) → Bits(n) {
+    fn apply({ n: ℕ }, a, b: Bits(n), z: BitSum) → Bits(n) {
         match z {
             or => a | b,
             xor => a ⊕ b
@@ -170,24 +170,24 @@ namespace BitSum {
     }
 
     // Rows are 16-bit lanes. The set bits of a left row pick the right rows to add.
-    fn multiplyAdd(sum: BitSum, old, left, right: Bits(256)) → Bits(256) { Lanes::zipLanes(16, |row, picks| List::foldl(|total, k| apply(total, Bits::lane(right, 16, k), sum), row, Bits::onePositions(picks)), old, left) }
+    fn multiplyAdd(sum: BitSum, old, left, right: Bits(256)) → Bits(256) { Lanes::zipLanes(16, λ row picks => List::foldl(λ total k => apply(total, Bits::lane(right, 16, k), sum), row, Bits::onePositions(picks)), old, left) }
 }
 
 namespace Packed {
     // The smallest unsigned word, then the first position that holds it.
     fn minimumWord(x: Bits(128)) → Bits(128) {
-        let better: Nat → Nat → Nat = |best, i| if Bits::ult(Bits::lane(x, 16, i), Bits::lane(x, 16, best)) { i } else { best };
+        let better: ℕ → ℕ → ℕ := λ best i => if Bits::ult(Bits::lane(x, 16, i), Bits::lane(x, 16, best)) { i } else { best };
         {
-            let best = List::foldl(better, 0, List::range(8));
+            let best := List::foldl(better, 0, List::range(8));
             Bits::ofList(128, [Bits::lane(x, 16, best), Bits::ofNat(16, best)])
         }
     }
 
-    fn shiftLanes({ n: Nat }, shift: PlainShift, lane: Size, x, count: Bits(n)) → Bits(n) { Lanes::mapLanes(Size::bits(lane), |a| ShiftOp::apply(a, Bits::field(count, 0, 64), PlainShift::op(shift)), x) }
+    fn shiftLanes({ n: ℕ }, shift: PlainShift, lane: Size, x, count: Bits(n)) → Bits(n) { Lanes::mapLanes(Size::bits(lane), λ a => ShiftOp::apply(a, Bits::field(count, 0, 64), PlainShift::op(shift)), x) }
 }
 
 namespace MaskOp {
-    fn apply({ n: Nat }, a, b: Bits(n), z: MaskOp) → Bits(n) {
+    fn apply({ n: ℕ }, a, b: Bits(n), z: MaskOp) → Bits(n) {
         match z {
             kadd => a + b,
             kand => a & b,
@@ -200,7 +200,7 @@ namespace MaskOp {
 }
 
 namespace IntPredicate {
-    fn holds({ n: Nat }, a, b: Bits(n), z: IntPredicate) → Bool {
+    fn holds({ n: ℕ }, a, b: Bits(n), z: IntPredicate) → Bool {
         match z {
             equal => beq(a, b),
             notEqual => bne(a, b),
@@ -221,17 +221,17 @@ namespace IntPredicate {
 }
 
 namespace Packed {
-    fn filled(w: Nat, b: Bool) → Bits(w) { if b { Bits::allOnes(w) } else { bv(0, w) } }
+    fn filled(w: ℕ, b: Bool) → Bits(w) { if b { Bits::allOnes(w) } else { bv(0, w) } }
 
     // Bit `i` is `bit i` for `i` below `count`, and zero above.
-    fn gatherBits(m, count: Nat, bit: Nat → Bool) → Bits(m) { Bits::ofFlags(m, List::map(|i| (i, bit(i)), List::range(count))) }
+    fn gatherBits(m, count: ℕ, bit: ℕ → Bool) → Bits(m) { Bits::ofFlags(m, List::map(λ i => (i, bit(i)), List::range(count))) }
 
     // The top bit of each lane.
-    fn signBits({ n: Nat }, w: Nat, x: Bits(n)) → Bits(64) { gatherBits(64, n / w, |i| Bits::msb(Bits::lane(x, w, i))) }
+    fn signBits({ n: ℕ }, w: ℕ, x: Bits(n)) → Bits(64) { gatherBits(64, n / w, λ i => Bits::msb(Bits::lane(x, w, i))) }
 
     // Each lane lists the lower lanes equal to it.
-    fn conflicts({ n: Nat }, w: Nat, x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, |i| gatherBits(w, i, |j| beq(Bits::lane(x, w, j), Bits::lane(x, w, i)))) }
+    fn conflicts({ n: ℕ }, w: ℕ, x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => gatherBits(w, i, λ j => beq(Bits::lane(x, w, j), Bits::lane(x, w, i)))) }
 
     // The lanes of `x` that equal some lane of `y`.
-    fn occursIn({ n: Nat }, w: Nat, x, y: Bits(n)) → Bits(64) { gatherBits(64, n / w, |i| List::any(List::range(n / w), |j| beq(Bits::lane(x, w, i), Bits::lane(y, w, j)))) }
+    fn occursIn({ n: ℕ }, w: ℕ, x, y: Bits(n)) → Bits(64) { gatherBits(64, n / w, λ i => List::any(List::range(n / w), λ j => beq(Bits::lane(x, w, i), Bits::lane(y, w, j)))) }
 }

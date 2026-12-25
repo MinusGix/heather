@@ -16,18 +16,18 @@ namespace Native {
         namespace InHeap {
             // ## Bit by bit
             // `n` bits of `word` from bit `s` on are now those of `x`.
-            theorem bit_there(n: ℕ, word, ones: u64, s: ℕ, x: BitVec(n), mask: ∀ t: ℕ, t < n → BitVec::bit_at(ones, t) = true, t: ℕ, low: t < n, fits: s + n <= 64): BitVec::bit_at((word & BitVec::complement(BitVec::shift_left(ones, s))) | BitVec::shift_left(BitVec::resize(x, 64), s), s + t) = BitVec::bit_at(x, t) {
+            theorem bit_there(n: ℕ, word, ones: u64, s: ℕ, x: BitVec(n), mask: ∀ t < n, ones.bit_at(t), t: ℕ, low: t < n, fits: s + n <= 64): ((word & ones.shift_left(s).complement()) | x.resize(64).shift_left(s)).bit_at(s + t) = x.bit_at(t) {
                 rw(BitVec::bit_at_bor, BitVec::bit_at_band);
-                rw(BitVec::bit_at_complement(64, BitVec::shift_left(ones, s), s + t, by omega));
-                rw(BitVec::bit_at_shift_left_add(64, ones, s, t, by omega), BitVec::bit_at_shift_left_add(64, BitVec::resize(x, 64), s, t, by omega));
+                rw(BitVec::bit_at_complement(64, ones.shift_left(s), s + t, by omega));
+                rw(BitVec::bit_at_shift_left_add(64, ones, s, t, by omega), BitVec::bit_at_shift_left_add(64, x.resize(64), s, t, by omega));
                 rw(mask(t, low), BitVec::bit_at_resize(x, 64, t, by omega));
-                match BitVec::bit_at(word, s + t) {
+                match word.bit_at(s + t) {
                     true => Refl(),
                     false => Refl()
                 }
             }
 
-            theorem shifts_are(word, k: u64): word >> k = BitVec::shift_right(word, k.toNat()) ∧ word << k = BitVec::shift_left(word, k.toNat()) { ⟨Refl(), Refl()⟩ }
+            theorem shifts_are(word, k: u64): word >> k = word.shift_right(k.toNat()) ∧ word << k = word.shift_left(k.toNat()) { ⟨Refl(), Refl()⟩ }
 
             theorem below_8(k: u64, low: k <= 7): (k << 3).toNat() = k.toNat() * 8 ∧ k.toNat() * 8 + 8 <= 64 { ⟨by omega, by omega⟩ }
 
@@ -47,29 +47,29 @@ namespace Native {
             }
 
             // A bit outside of them is as it was.
-            theorem bit_before(n: ℕ, word, ones: u64, s: ℕ, x: BitVec(n), i: ℕ, low: i < s, fits: s < 64): BitVec::bit_at((word & BitVec::complement(BitVec::shift_left(ones, s))) | BitVec::shift_left(BitVec::resize(x, 64), s), i) = BitVec::bit_at(word, i) {
+            theorem bit_before(n: ℕ, word, ones: u64, s: ℕ, x: BitVec(n), i: ℕ, low: i < s, fits: s < 64): ((word & ones.shift_left(s).complement()) | x.resize(64).shift_left(s)).bit_at(i) = word.bit_at(i) {
                 rw(BitVec::bit_at_bor, BitVec::bit_at_band);
-                rw(BitVec::bit_at_complement(64, BitVec::shift_left(ones, s), i, by omega));
-                rw(BitVec::bit_at_shift_left_lt(64, ones, s, i, by omega, low), BitVec::bit_at_shift_left_lt(64, BitVec::resize(x, 64), s, i, by omega, low));
-                match BitVec::bit_at(word, i) {
+                rw(BitVec::bit_at_complement(64, ones.shift_left(s), i, by omega));
+                rw(BitVec::bit_at_shift_left_lt(64, ones, s, i, by omega, low), BitVec::bit_at_shift_left_lt(64, x.resize(64), s, i, by omega, low));
+                match word.bit_at(i) {
                     true => Refl(),
                     false => Refl()
                 }
             }
 
-            theorem bit_after(n: ℕ, word, ones: u64, s: ℕ, x: BitVec(n), mask: ∀ t: ℕ, n <= t → BitVec::bit_at(ones, t) = false, t: ℕ, high: n <= t, fits: s + t < 64): BitVec::bit_at((word & BitVec::complement(BitVec::shift_left(ones, s))) | BitVec::shift_left(BitVec::resize(x, 64), s), s + t) = BitVec::bit_at(word, s + t) {
+            theorem bit_after(n: ℕ, word, ones: u64, s: ℕ, x: BitVec(n), mask: ∀ t: ℕ, n <= t → ones.bit_at(t) = false, t: ℕ, high: n <= t, fits: s + t < 64): ((word & ones.shift_left(s).complement()) | x.resize(64).shift_left(s)).bit_at(s + t) = word.bit_at(s + t) {
                 rw(BitVec::bit_at_bor, BitVec::bit_at_band);
-                rw(BitVec::bit_at_complement(64, BitVec::shift_left(ones, s), s + t, by omega));
-                rw(BitVec::bit_at_shift_left_add(64, ones, s, t, by omega), BitVec::bit_at_shift_left_add(64, BitVec::resize(x, 64), s, t, by omega));
+                rw(BitVec::bit_at_complement(64, ones.shift_left(s), s + t, by omega));
+                rw(BitVec::bit_at_shift_left_add(64, ones, s, t, by omega), BitVec::bit_at_shift_left_add(64, x.resize(64), s, t, by omega));
                 rw(mask(t, high), BitVec::bit_at_resize(x, 64, t, by omega), BitVec::bit_at_ge(n, x, t, high));
-                match BitVec::bit_at(word, s + t) {
+                match word.bit_at(s + t) {
                     true => Refl(),
                     false => Refl()
                 }
             }
 
             // The mask has ones where an item is.
-            theorem ones_low(w: Width): ∀ t: ℕ, t < bits(w) → BitVec::bit_at(all_ones(w), t) = true {
+            theorem ones_low(w: Width): ∀ t < bits(w), all_ones(w).bit_at(t) {
                 match w {
                     w8 => λ t low => BitVec::bit_at_low_mask(64, 8, t, by omega).trans(leb_true(Succ(t), 8, by omega)),
                     w16 => λ t low => BitVec::bit_at_low_mask(64, 16, t, by omega).trans(leb_true(Succ(t), 16, by omega)),
@@ -80,9 +80,9 @@ namespace Native {
 
             theorem not_below({ t, n: ℕ }, low: Succ(t) <= n, high: n <= t): Empty { by omega }
 
-            theorem ones_high(w: Width): ∀ t: ℕ, bits(w) <= t → BitVec::bit_at(all_ones(w), t) = false {
-                have later: ∀ n, t: ℕ, n <= t → t < 64 → BitVec::bit_at(BitVec::low_mask(n, n := 64), t) = false := λ n t high low => BitVec::bit_at_low_mask(64, n, t, low).trans(not_true(_, λ e => not_below(le_of_leb(Succ(t), n, e), high)));
-                have beyond: ∀ x: u64, ∀ t: ℕ, 64 <= t → BitVec::bit_at(x, t) = false := λ x t high => BitVec::bit_at_ge(64, x, t, high);
+            theorem ones_high(w: Width): ∀ t: ℕ, bits(w) <= t → all_ones(w).bit_at(t) = false {
+                have later: ∀ n, t: ℕ, n <= t → t < 64 → BitVec::low_mask(n, n := 64).bit_at(t) = false := λ n t high low => BitVec::bit_at_low_mask(64, n, t, low).trans(not_true(_, λ e => not_below(le_of_leb(Succ(t), n, e), high)));
+                have beyond: ∀ x: u64, ∀ t: ℕ, 64 <= t → x.bit_at(t) = false := λ x t high => BitVec::bit_at_ge(64, x, t, high);
                 match w {
                     w8 => λ t high => if low: t < 64 { later(8, t, high, low) } else { beyond(_, t, by omega) },
                     w16 => λ t high => if low: t < 64 { later(16, t, high, low) } else { beyond(_, t, by omega) },
@@ -92,7 +92,7 @@ namespace Native {
             }
 
             // ## Item by item
-            theorem item_bit(w: Width, word, k: u64, t: ℕ, low: t < bits(w)): BitVec::bit_at(item_in(w, word, k), t) = BitVec::bit_at(word, (below(w, k)).toNat() + t) { BitVec::bit_at_resize(word >> below(w, k), bits(w), t, low).trans(BitVec::bit_at_shift_right(64, word, (below(w, k)).toNat(), t)) }
+            theorem item_bit(w: Width, word, k: u64, t: ℕ, low: t < bits(w)): item_in(w, word, k).bit_at(t) = word.bit_at((below(w, k)).toNat() + t) { BitVec::bit_at_resize(word >> below(w, k), bits(w), t, low).trans(BitVec::bit_at_shift_right(64, word, (below(w, k)).toNat(), t)) }
 
             // **What was put there is there.**
             theorem item_put(w: Width, word, k: u64, x: BitVec(bits(w)), low: k <= last_in(w)): item_in(w, with_item(w, word, k, x), k) = x {
@@ -117,11 +117,11 @@ namespace Native {
                 BitVec::ext_bit_at(bits(w), _, _, λ t low_t => {
                     let s := (below(w, k)).toNat();
                     let i := (below(w, j)).toNat() + t;
-                    have same_: BitVec::bit_at(with_item(w, word, k, x), i) = BitVec::bit_at(word, i) := if before: i < s {
+                    have same_: with_item(w, word, k, x).bit_at(i) = word.bit_at(i) := if before: i < s {
                         bit_before(bits(w), word, all_ones(w), s, x, i, before, by omega)
                     } else {
                         have is: i = s + (i - s) := by omega;
-                        eq_subst_r(λ(i: ℕ) => BitVec::bit_at(with_item(w, word, k, x), i) = BitVec::bit_at(word, i), is, bit_after(bits(w), word, all_ones(w), s, x, ones_high(w), i - s, {
+                        eq_subst_r(λ(i: ℕ) => with_item(w, word, k, x).bit_at(i) = word.bit_at(i), is, bit_after(bits(w), word, all_ones(w), s, x, ones_high(w), i - s, {
                             match ways {
                                 Inl(_) => by omega,
                                 Inr(_) => by omega

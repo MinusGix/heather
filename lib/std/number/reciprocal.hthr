@@ -60,7 +60,7 @@ theorem Reciprocal::of_large({ d, limit, k: ℕ }, pos: 0 < d, large: limit * d 
 }
 
 // Halve `m` and the power of two for as long as the result is still good.
-fn Reciprocal::shrink(d, limit, m, k: ℕ) → Pair<ℕ, ℕ> {
+fn Reciprocal::shrink(d, limit, m, k: ℕ) → ℕ × ℕ {
     match k {
         0 => (m, 0),
         j + 1 => if Reciprocal(d, limit, m / 2, j) { shrink(d, limit, m / 2, j) } else { (m, k) },
@@ -68,13 +68,13 @@ fn Reciprocal::shrink(d, limit, m, k: ℕ) → Pair<ℕ, ℕ> {
 }
 
 // The multiplier and the shift for dividing words of `w` bits by `d`.
-fn reciprocal(d, w: ℕ) → Pair<ℕ, ℕ> {
+fn reciprocal(d, w: ℕ) → ℕ × ℕ {
     let k: ℕ := w + d.width();
     Reciprocal::shrink(d, 2 ^ w, 2 ^ k / d + 1, k)
 }
 
 theorem Reciprocal::shrink_good(d, limit, m, k: ℕ, h: Reciprocal(d, limit, m, k)): Reciprocal(d, limit, shrink(d, limit, m, k).fst, shrink(d, limit, m, k).snd) {
-    match k generalizing (h) {
+    match k {
         0 => h,
         j + 1 => if good: Reciprocal(d, limit, m / 2, j) { shrink_good(d, limit, m / 2, j, good) } else { h },
     }

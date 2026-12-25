@@ -12,16 +12,16 @@ import self::code;
 namespace Native {
     namespace Spread {
         // Register `q` of the value has `p` lanes of `w` bits.
-        fn Shows(n, w, p, count: Nat, x: Lanes<Bits(w), n>, r: Registers, s: Mach) → Sort { ∀ q: Nat, q < count → InLanes(x, mul(q, p), p, both_at(s.at, register(r, q))) }
+        fn Shows(n, w, p, count: ℕ, x: Lanes<Bits(w), n>, r: Registers, s: Mach) → Sort { ∀ q < count, InLanes(x, mul(q, p), p, both_at(s.at, register(r, q))) }
 
         // The same for lanes that `f` makes words of `w` bits. The last register may have more lanes than there are.
-        fn Drawn<A>(w: Nat, f: A → Bits(w), { n: Nat }, x: Lanes<A, n>, from, p: Nat, a: Bits(128)) → Sort { ∀ j: Nat, j < p → ∀ inside: from + j < n, Bits::lane(a, w, j) = f(x.lane(from + j, inside)) }
+        fn Drawn<A>(w: ℕ, f: A → Bits(w), { n: ℕ }, x: Lanes<A, n>, from, p: ℕ, a: Bits(128)) → Sort { ∀ j < p, ∀ inside: from + j < n, a.lane(w, j) = f(x.lane(from + j, inside)) }
 
-        fn Draws<A>(n, w, p, count: Nat, f: A → Bits(w), x: Lanes<A, n>, r: Registers, s: Mach) → Sort { ∀ q: Nat, q < count → Drawn(w, f, x, mul(q, p), p, both_at(s.at, register(r, q))) }
+        fn Draws<A>(n, w, p, count: ℕ, f: A → Bits(w), x: Lanes<A, n>, r: Registers, s: Mach) → Sort { ∀ q < count, Drawn(w, f, x, mul(q, p), p, both_at(s.at, register(r, q))) }
 
         // An answer is all ones or all zeros.
-        fn Masks(w: Nat, { n: Nat }, x: Lanes<Bool, n>, from, p: Nat, a: Bits(128)) → Sort { Drawn(w, Packed::filled(w), x, from, p, a) }
+        fn Masks(w: ℕ, { n: ℕ }, x: Lanes<Bool, n>, from, p: ℕ, a: Bits(128)) → Sort { Drawn(w, Packed::filled(w), x, from, p, a) }
 
-        fn ShowsMasks(n, w, p, count: Nat, x: Lanes<Bool, n>, r: Registers, s: Mach) → Sort { Draws(n, w, p, count, Packed::filled(w), x, r, s) }
+        fn ShowsMasks(n, w, p, count: ℕ, x: Lanes<Bool, n>, r: Registers, s: Mach) → Sort { Draws(n, w, p, count, Packed::filled(w), x, r, s) }
     }
 }

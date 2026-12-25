@@ -38,7 +38,7 @@ fn Events::state<S>() → Events { Events::mk(StateCmd<S>, λ c => StateResp(c))
 // One command of `State + E`, answered with the state `s` and handed to the
 // continuation `kr` (an answer and the state after it). The answer type
 // depends on the command, so the split returns a function to refine it.
-fn ITree::state_vis<S, R>(E: Events, c: Or<StateCmd<S>, E.Cmd>) → (Events::sum(Events::state<S>(), E).Resp(c) → S → ITree<Pair<S, R>>(E)) → S → ITree<Pair<S, R>>(E) {
+fn ITree::state_vis<S, R>(E: Events, c: StateCmd<S> ∨ E.Cmd) → (Events::state<S>().sum(E).Resp(c) → S → ITree<S × R>(E)) → S → ITree<S × R>(E) {
     match c {
         Inl(sc) => match sc {
             Get => λ kr s => kr(s, s),
@@ -49,7 +49,7 @@ fn ITree::state_vis<S, R>(E: Events, c: Or<StateCmd<S>, E.Cmd>) → (Events::sum
 }
 
 // Thread the state through the tree, from `s`.
-fn ITree::run_state<S, R>(E: Events, t: ITree<R>(Events::sum(Events::state<S>(), E)), s: S) → ITree<Pair<S, R>>(E) {
+fn ITree::run_state<S, R>(E: Events, t: ITree<R>(Events::state<S>().sum(E)), s: S) → ITree<S × R>(E) {
     match t generalizing (s) {
         Ret(r) => Ret((s, r)),
         Tau(u) with (rec) => Tau(rec(s)),
@@ -60,7 +60,7 @@ fn ITree::run_state<S, R>(E: Events, t: ITree<R>(Events::sum(Events::state<S>(),
 
 // `state_vis` commutes with continuing every outcome by `g`, given that the
 // two continuations agree up to it.
-theorem ITree::state_vis_bind<S, A, B>(E: Events, c: Or<StateCmd<S>, E.Cmd>, g: Pair<S, A> → ITree<Pair<S, B>>(E)): (kr1: Events::sum(Events::state<S>(), E).Resp(c) → S → ITree<Pair<S, B>>(E)) → (kr2: Events::sum(Events::state<S>(), E).Resp(c) → S → ITree<Pair<S, A>>(E)) → ((a: Events::sum(Events::state<S>(), E).Resp(c)) → (s2: S) → ITree::Same(E, kr1(a, s2), ITree::bind(E, kr2(a, s2), g))) → (s: S) → ITree::Same(E, ITree::state_vis(E, c, kr1, s), ITree::bind(E, ITree::state_vis(E, c, kr2, s), g)) {
+theorem ITree::state_vis_bind<S, A, B>(E: Events, c: StateCmd<S> ∨ E.Cmd, g: S × A → ITree<S × B>(E)): (kr1: Events::state<S>().sum(E).Resp(c) → S → ITree<S × B>(E)) → (kr2: Events::state<S>().sum(E).Resp(c) → S → ITree<S × A>(E)) → ((a: Events::state<S>().sum(E).Resp(c)) → (s2: S) → ITree::Same(E, kr1(a, s2), ITree::bind(E, kr2(a, s2), g))) → (s: S) → ITree::Same(E, ITree::state_vis(E, c, kr1, s), ITree::bind(E, ITree::state_vis(E, c, kr2, s), g)) {
     match c {
         Inl(sc) => match sc {
             Get => λ kr1 kr2 h s => h(s, s),
@@ -72,13 +72,13 @@ theorem ITree::state_vis_bind<S, A, B>(E: Events, c: Or<StateCmd<S>, E.Cmd>, g: 
 
 // Threading a sequence is sequencing the threadings, with the state passed
 // along: the handler is a monad morphism into state-passing trees.
-theorem ITree::run_state_bind<S, A, B>(E: Events, t: ITree<A>(Events::sum(Events::state<S>(), E)), h: A → ITree<B>(Events::sum(Events::state<S>(), E)), s: S): ITree::Same(E, ITree::run_state(E, ITree::bind(Events::sum(Events::state<S>(), E), t, h), s), ITree::bind(E, ITree::run_state(E, t, s), λ p => ITree::run_state(E, h(p.snd), p.fst))) {
+theorem ITree::run_state_bind<S, A, B>(E: Events, t: ITree<A>(Events::state<S>().sum(E)), h: A → ITree<B>(Events::state<S>().sum(E)), s: S): ITree::Same(E, ITree::run_state(E, ITree::bind(Events::state<S>().sum(E), t, h), s), ITree::bind(E, ITree::run_state(E, t, s), λ p => ITree::run_state(E, h(p.snd), p.fst))) {
     match t generalizing (s) {
         Ret(r) => ITree::same_refl(E, ITree::run_state(E, h(r), s)),
         Tau(u) with (rec) => SameTau::mk(ITree::bind(E, ITree::run_state(E, u, s), λ p => ITree::run_state(E, h(p.snd), p.fst)), Refl(), rec(s)),
         Vis(c, k) with (rec) => {
-            let ih: (a: Events::sum(Events::state<S>(), E).Resp(c)) → (s2: S) → ITree::Same(E, ITree::run_state(E, ITree::bind(Events::sum(Events::state<S>(), E), k(a), h), s2), ITree::bind(E, ITree::run_state(E, k(a), s2), λ p => ITree::run_state(E, h(p.snd), p.fst))) = λ a s2 => rec(a, s2);
-            ITree::state_vis_bind<S, A, B>(E, c, λ p => ITree::run_state(E, h(p.snd), p.fst), λ a s2 => ITree::run_state(E, ITree::bind(Events::sum(Events::state<S>(), E), k(a), h), s2), λ a s2 => ITree::run_state(E, k(a), s2), ih, s)
+            let ih: (a: Events::state<S>().sum(E).Resp(c)) → (s2: S) → ITree::Same(E, ITree::run_state(E, ITree::bind(Events::state<S>().sum(E), k(a), h), s2), ITree::bind(E, ITree::run_state(E, k(a), s2), λ p => ITree::run_state(E, h(p.snd), p.fst))) := λ a s2 => rec(a, s2);
+            ITree::state_vis_bind<S, A, B>(E, c, λ p => ITree::run_state(E, h(p.snd), p.fst), λ a s2 => ITree::run_state(E, ITree::bind(Events::state<S>().sum(E), k(a), h), s2), λ a s2 => ITree::run_state(E, k(a), s2), ih, s)
         },
         Cut => Refl(),
     }
@@ -98,10 +98,10 @@ fn ITree::returned<R>(t: ITree<R>(Events::none())) → Option<R> {
 
 // A program over state alone, run from `s`: the final state and result, or
 // `None` when it runs out of fuel.
-fn ITree::thread<S, R>(t: ITree<R>(Events::sum(Events::state<S>(), Events::none())), s: S) → Option<Pair<S, R>> { ITree::returned(ITree::run_state(Events::none(), t, s)) }
+fn ITree::thread<S, R>(t: ITree<R>(Events::state<S>().sum(Events::none())), s: S) → Option<S × R> { ITree::run_state(Events::none(), t, s).returned() }
 
 // `returned` is what the traces say.
-theorem ITree::returned_of_trace<R>(t: ITree<R>(Events::none()), r: R): IsTrace(Events::none(), t, TRet(r)) → ITree::returned(t) = Some(r) {
+theorem ITree::returned_of_trace<R>(t: ITree<R>(Events::none()), r: R): IsTrace(Events::none(), t, TRet(r)) → t.returned() = Some(r) {
     match t {
         Ret(x) => λ w => tree_cong<R, Option<R>>(λ z => Some(z), x, r, RetTrace::returns(Events::none(), x, r, w)),
         Tau(u) with (rec) => λ h => rec(h),

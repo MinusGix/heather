@@ -40,7 +40,7 @@ import x86::Encode::Field::{ Field::regGpr, Field::regMem16, Field::rm, Field::r
 import x86::Encode::GeneralField::{ GeneralField::loadableSeg, GeneralField::segReg };
 
 namespace SegmentInstr {
-    fn baseOp(n: Nat, sz: Size32Up, r: Gpr) → List<Form> { Form::op(0x0FAE, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::register, When::digit(n), When::has(Feature::fsgsbase)], [Field::opSize32or64(sz), Field::rmGpr(r)]) }
+    fn baseOp(n: ℕ, sz: Size32Up, r: Gpr) → List<Form> { Form::op(0x0FAE, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::register, When::digit(n), When::has(Feature::fsgsbase)], [Field::opSize32or64(sz), Field::rmGpr(r)]) }
 
     // MOV
     // MOV
@@ -66,30 +66,30 @@ namespace SegmentInstr {
     // WRGSBASE
     fn segmentForms(x: SegmentInstr) → List<Form> {
         match x {
-            movToSeg(dst, src) => Form::op(0x8E, Nil, [GeneralField::loadableSeg(dst), Field::rm(src)]),
-            movFromSeg(dst, src) => Form::op(0x8C, Nil, [Field::regMem16(dst), GeneralField::segReg(src)]),
+            movToSeg(dst, src) => Form::op(0x8E, [], [GeneralField::loadableSeg(dst), Field::rm(src)]),
+            movFromSeg(dst, src) => Form::op(0x8C, [], [Field::regMem16(dst), GeneralField::segReg(src)]),
             pushSeg(sz, es) => Form::op(0x06, [When::not64], [Field::stackOpSize(sz)]),
             pushSeg(sz, cs) => Form::op(0x0E, [When::not64], [Field::stackOpSize(sz)]),
             pushSeg(sz, ss) => Form::op(0x16, [When::not64], [Field::stackOpSize(sz)]),
             pushSeg(sz, ds) => Form::op(0x1E, [When::not64], [Field::stackOpSize(sz)]),
-            pushSeg(sz, fs) => Form::op(0x0FA0, Nil, [Field::stackOpSize(sz)]),
-            pushSeg(sz, gs) => Form::op(0x0FA8, Nil, [Field::stackOpSize(sz)]),
+            pushSeg(sz, fs) => Form::op(0x0FA0, [], [Field::stackOpSize(sz)]),
+            pushSeg(sz, gs) => Form::op(0x0FA8, [], [Field::stackOpSize(sz)]),
             popSeg(sz, es) => Form::op(0x07, [When::not64], [Field::stackOpSize(sz)]),
             popSeg(sz, ss) => Form::op(0x17, [When::not64], [Field::stackOpSize(sz)]),
             popSeg(sz, ds) => Form::op(0x1F, [When::not64], [Field::stackOpSize(sz)]),
-            popSeg(sz, fs) => Form::op(0x0FA1, Nil, [Field::stackOpSize(sz)]),
-            popSeg(sz, gs) => Form::op(0x0FA9, Nil, [Field::stackOpSize(sz)]),
+            popSeg(sz, fs) => Form::op(0x0FA1, [], [Field::stackOpSize(sz)]),
+            popSeg(sz, gs) => Form::op(0x0FA9, [], [Field::stackOpSize(sz)]),
             loadFar(sz, es, dst, src) => Form::op(0xC4, [When::not64], [Field::opSize(sz), Field::regGpr(dst), Field::mem(src)]),
-            loadFar(sz, ss, dst, src) => Form::op(0x0FB2, Nil, [Field::opSize(sz), Field::regGpr(dst), Field::mem(src)]),
+            loadFar(sz, ss, dst, src) => Form::op(0x0FB2, [], [Field::opSize(sz), Field::regGpr(dst), Field::mem(src)]),
             loadFar(sz, ds, dst, src) => Form::op(0xC5, [When::not64], [Field::opSize(sz), Field::regGpr(dst), Field::mem(src)]),
-            loadFar(sz, fs, dst, src) => Form::op(0x0FB4, Nil, [Field::opSize(sz), Field::regGpr(dst), Field::mem(src)]),
-            loadFar(sz, gs, dst, src) => Form::op(0x0FB5, Nil, [Field::opSize(sz), Field::regGpr(dst), Field::mem(src)]),
+            loadFar(sz, fs, dst, src) => Form::op(0x0FB4, [], [Field::opSize(sz), Field::regGpr(dst), Field::mem(src)]),
+            loadFar(sz, gs, dst, src) => Form::op(0x0FB5, [], [Field::opSize(sz), Field::regGpr(dst), Field::mem(src)]),
             readBase(sz, dst, fs) => baseOp(0, sz, dst),
             readBase(sz, dst, gs) => baseOp(1, sz, dst),
             writeBase(sz, fs, src) => baseOp(2, sz, src),
             writeBase(sz, gs, src) => baseOp(3, sz, src),
-            lar(sz, dst, selector) => Form::op(0x0F02, Nil, [Field::opSize(sz), Field::regGpr(dst), Field::rm(selector)]),
-            lsl(sz, dst, selector) => Form::op(0x0F03, Nil, [Field::opSize(sz), Field::regGpr(dst), Field::rm(selector)]),
+            lar(sz, dst, selector) => Form::op(0x0F02, [], [Field::opSize(sz), Field::regGpr(dst), Field::rm(selector)]),
+            lsl(sz, dst, selector) => Form::op(0x0F03, [], [Field::opSize(sz), Field::regGpr(dst), Field::rm(selector)]),
             verr(selector) => Form::op(0x0F00, [When::digit(4)], [Field::rm(selector)]),
             verw(selector) => Form::op(0x0F00, [When::digit(5)], [Field::rm(selector)]),
             arpl(dst, src) => Form::op(0x63, [When::not64], [Field::rm(dst), Field::regGpr(src)])

@@ -55,78 +55,78 @@ theorem tree_pass_sound<A>(R: Tree<A> → Tree<A> → Sort, pass: CertifiedTreeP
     }
 }
 
-theorem tree_elim_leaf<A>(P: Tree<A> → Sort, alg: TreeElim<A>(P), value: A): tree_elim(P, alg, Leaf(value)) == alg.leaf(value) { Refl() }
+theorem tree_elim_leaf<A>(P: Tree<A> → Sort, alg: TreeElim<A>(P), value: A): tree_elim(P, alg, Leaf(value)) = alg.leaf(value) { Refl() }
 
-theorem tree_elim_node<A>(P: Tree<A> → Sort, alg: TreeElim<A>(P), left, right: Tree<A>): tree_elim(P, alg, Node(left, right)) == alg.node(left, right, tree_elim(P, alg, left), tree_elim(P, alg, right)) { Refl() }
+theorem tree_elim_node<A>(P: Tree<A> → Sort, alg: TreeElim<A>(P), left, right: Tree<A>): tree_elim(P, alg, Node(left, right)) = alg.node(left, right, tree_elim(P, alg, left), tree_elim(P, alg, right)) { Refl() }
 
-theorem tree_fold_leaf<A, B>(alg: TreeAlg<A, B>, value: A): tree_fold(alg, Leaf(value)) == alg.leaf(value) { Refl() }
+theorem tree_fold_leaf<A, B>(alg: TreeAlg<A, B>, value: A): tree_fold(alg, Leaf(value)) = alg.leaf(value) { Refl() }
 
-theorem tree_fold_node<A, B>(alg: TreeAlg<A, B>, left, right: Tree<A>): tree_fold(alg, Node(left, right)) == alg.node(tree_fold(alg, left), tree_fold(alg, right)) { Refl() }
+theorem tree_fold_node<A, B>(alg: TreeAlg<A, B>, left, right: Tree<A>): tree_fold(alg, Node(left, right)) = alg.node(tree_fold(alg, left), tree_fold(alg, right)) { Refl() }
 
-theorem tree_fold_fusion<A, B, C>(src: TreeAlg<A, B>, dst: TreeAlg<A, C>, hom: B → C, leaf_comm: (a: A) → hom(src.leaf(a)) == dst.leaf(a), node_comm: (left, right: B) → hom(src.node(left, right)) == dst.node(hom(left), hom(right)), tree: Tree<A>): hom(tree_fold(src, tree)) == tree_fold(dst, tree) {
+theorem tree_fold_fusion<A, B, C>(src: TreeAlg<A, B>, dst: TreeAlg<A, C>, hom: B → C, leaf_comm: (a: A) → hom(src.leaf(a)) = dst.leaf(a), node_comm: (left, right: B) → hom(src.node(left, right)) = dst.node(hom(left), hom(right)), tree: Tree<A>): hom(tree_fold(src, tree)) = tree_fold(dst, tree) {
     match tree {
         Leaf(value) => leaf_comm(value),
         Node(left, right) with (il, ir) => node_comm(tree_fold(src, left), tree_fold(src, right)).trans(binary(dst.node, hom(tree_fold(src, left)), tree_fold(dst, left), hom(tree_fold(src, right)), tree_fold(dst, right), il, ir)),
     }
 }
 
-fn total(x, y: Nat) → Nat {
+fn total(x, y: ℕ) → ℕ {
     match x {
-        Zero => y,
-        Succ(n) with (ih) => Succ(ih)
+        0 => y,
+        n + 1 with (ih) => Succ(ih)
     }
 }
 
-fn combine_size(x, y: Nat) → Nat { Succ(total(x, y)) }
+fn combine_size(x, y: ℕ) → ℕ { Succ(total(x, y)) }
 
-theorem total_zero(x: Nat): total(x, 0) == x {
+theorem total_zero(x: ℕ): total(x, 0) = x {
     match x {
-        Zero => Refl(),
-        Succ(n) with (ih) => cong(|v: Nat| Succ(v), total(n, 0), n, ih)
+        0 => Refl(),
+        n + 1 with (ih) => cong(λ(v: ℕ) => Succ(v), total(n, 0), n, ih)
     }
 }
 
-theorem total_succ(x, y: Nat): total(x, Succ(y)) == Succ(total(x, y)) {
+theorem total_succ(x, y: ℕ): total(x, Succ(y)) = Succ(total(x, y)) {
     match x {
-        Zero => Refl(),
-        Succ(n) with (ih) => cong(|v: Nat| Succ(v), total(n, Succ(y)), Succ(total(n, y)), ih),
+        0 => Refl(),
+        n + 1 with (ih) => cong(λ(v: ℕ) => Succ(v), total(n, Succ(y)), Succ(total(n, y)), ih),
     }
 }
 
-theorem total_comm(x, y: Nat): total(x, y) == total(y, x) {
+theorem total_comm(x, y: ℕ): total(x, y) = total(y, x) {
     match x {
-        Zero => total_zero(y),
-        Succ(n) with (ih) => cong(|v: Nat| Succ(v), total(n, y), total(y, n), ih).trans(total_succ(y, n).symm),
+        0 => total_zero(y),
+        n + 1 with (ih) => cong(λ(v: ℕ) => Succ(v), total(n, y), total(y, n), ih).trans(total_succ(y, n).symm),
     }
 }
 
-fn tree_size<A>(tree: Tree<A>) → Nat {
+fn tree_size<A>(tree: Tree<A>) → ℕ {
     match tree {
         Leaf(a) => 1,
         Node(l, r) with (x, y) => combine_size(x, y)
     }
 }
 
-fn TreeSameSize<A>(source, result: Tree<A>) → Sort { tree_size(result) == tree_size(source) }
+fn TreeSameSize<A>(source, result: Tree<A>) → Sort { tree_size(result) = tree_size(source) }
 
-fn mirror_alg<A>() → TreeAlg<A, Tree<A>> { TreeAlg::mk(|a: A| Leaf(a), |l: Tree<A>, r: Tree<A>| Node(r, l)) }
+fn mirror_alg<A>() → TreeAlg<A, Tree<A>> { TreeAlg::mk(λ(a: A) => Leaf(a), λ(l: Tree<A>, r: Tree<A>) => Node(r, l)) }
 
-theorem combine_swap(a, b, c, d: Nat, h: a == b, k: c == d): combine_size(c, a) == combine_size(b, d) { binary(combine_size, c, d, a, b, k, h).trans(cong(|v: Nat| Succ(v), total(d, b), total(b, d), total_comm(d, b))) }
+theorem combine_swap(a, b, c, d: ℕ, h: a = b, k: c = d): combine_size(c, a) = combine_size(b, d) { binary(combine_size, c, d, a, b, k, h).trans(cong(λ(v: ℕ) => Succ(v), total(d, b), total(b, d), total_comm(d, b))) }
 
 theorem mirror_node<A>(l, u: Tree<A>, h: TreeSameSize(l, u), r, v: Tree<A>, k: TreeSameSize(r, v)): TreeSameSize(Node(l, r), mirror_alg<A>().node(u, v)) { combine_swap(tree_size(u), tree_size(l), tree_size(v), tree_size(r), h, k) }
 
-fn mirror_size_laws<A>() → TreePassLaws<A>(TreeSameSize<A>, mirror_alg<A>()) { TreePassLaws::mk(|a: A| Refl(), mirror_node<A>) }
+fn mirror_size_laws<A>() → TreePassLaws<A>(TreeSameSize<A>, mirror_alg<A>()) { TreePassLaws::mk(λ(a: A) => Refl(), mirror_node<A>) }
 
 fn mirror_pass<A>() → CertifiedTreePass<A>(TreeSameSize<A>) { CertifiedTreePass::mk(mirror_alg<A>(), mirror_size_laws<A>()) }
 
 fn tree_mirror<A>(tree: Tree<A>) → Tree<A> { run_tree_pass(TreeSameSize<A>, mirror_pass<A>(), tree) }
 
-theorem tree_mirror_size<A>(tree: Tree<A>): tree_size(tree_mirror(tree)) == tree_size(tree) { tree_pass_sound(TreeSameSize<A>, mirror_pass<A>(), tree) }
+theorem tree_mirror_size<A>(tree: Tree<A>): tree_size(tree_mirror(tree)) = tree_size(tree) { tree_pass_sound(TreeSameSize<A>, mirror_pass<A>(), tree) }
 
-fn tree_rebuild_alg<A>() → TreeAlg<A, Tree<A>> { TreeAlg::mk(|a: A| Leaf(a), |l: Tree<A>, r: Tree<A>| Node(l, r)) }
+fn tree_rebuild_alg<A>() → TreeAlg<A, Tree<A>> { TreeAlg::mk(λ(a: A) => Leaf(a), λ(l: Tree<A>, r: Tree<A>) => Node(l, r)) }
 
-fn rebuilt<A>(t: Tree<A>) → Sort { tree_fold(tree_rebuild_alg<A>(), t) == t }
+fn rebuilt<A>(t: Tree<A>) → Sort { tree_fold(tree_rebuild_alg<A>(), t) = t }
 
-fn tree_rebuild_elim<A>() → TreeElim<A>(rebuilt<A>) { TreeElim::mk(|a: A| Refl(), |l: Tree<A>, r: Tree<A>, h: rebuilt(l), k: rebuilt(r)| binary(|x: Tree<A>, y: Tree<A>| Node(x, y), tree_fold(tree_rebuild_alg<A>(), l), l, tree_fold(tree_rebuild_alg<A>(), r), r, h, k)) }
+fn tree_rebuild_elim<A>() → TreeElim<A>(rebuilt<A>) { TreeElim::mk(λ(a: A) => Refl(), λ(l: Tree<A>, r: Tree<A>, h: rebuilt(l), k: rebuilt(r)) => binary(λ(x: Tree<A>, y: Tree<A>) => Node(x, y), tree_fold(tree_rebuild_alg<A>(), l), l, tree_fold(tree_rebuild_alg<A>(), r), r, h, k)) }
 
-theorem tree_rebuild_id<A>(tree: Tree<A>): tree_fold(tree_rebuild_alg<A>(), tree) == tree { tree_elim(rebuilt<A>, tree_rebuild_elim<A>(), tree) }
+theorem tree_rebuild_id<A>(tree: Tree<A>): tree_fold(tree_rebuild_alg<A>(), tree) = tree { tree_elim(rebuilt<A>, tree_rebuild_elim<A>(), tree) }

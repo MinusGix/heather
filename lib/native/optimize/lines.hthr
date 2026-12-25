@@ -24,31 +24,31 @@ namespace Native {
     namespace Optimize {
         // The word that place `base` holds and `step`. Without a base, it is `step`.
         struct Line {
-            base: Option<Nat>,
+            base: Option<ℕ>,
             step: BitVec(64)
         }
 
         fn index → Ty { Ty::word(Width::w64) }
 
         // Place `n` holds `v`.
-        fn HoldsIndex(g: Table<Value>, n: Nat, v: BitVec(64)) → Sort { Table::get(g, n) == Some(Value::mk(index, v)) }
+        fn HoldsIndex(g: Table<Value>, n: ℕ, v: BitVec(64)) → Sort { g.get(n) = Some(Value::mk(index, v)) }
 
         fn Line::Gives(g: Table<Value>, l: Line, v: BitVec(64)) → Sort {
             match l.base {
-                None => v == l.step,
-                Some(b) => Exists<BitVec(64)>(|u| Pair<HoldsIndex(g, b, u), v == u + l.step>)
+                None => v = l.step,
+                Some(b) => ∃ u: BitVec(64), HoldsIndex(g, b, u) × (v = u + l.step)
             }
         }
 
         struct LinesAre(cs: Table<Line>, g: Table<Value>) {
-            size: cs.size == g.size,
-            each: (n: Nat) → (l: Line) → Table::get(cs, n) == Some(l) → (v: BitVec(64)) → HoldsIndex(g, n, v) → Line::Gives(g, l, v)
+            size: cs.size = g.size,
+            each: (n: ℕ) → (l: Line) → cs.get(n) = Some(l) → (v: BitVec(64)) → HoldsIndex(g, n, v) → Line::Gives(g, l, v)
         }
 
-        theorem index_is(g: Table<Value>, n: Nat, v, w: BitVec(64), a: HoldsIndex(g, n, v), b: HoldsIndex(g, n, w)): v == w { Option::some_inj(v, w, mapped(|o: Option<Value>| val_of(o, index), Eq::symm(a).trans(b))) }
+        theorem index_is(g: Table<Value>, n: ℕ, v, w: BitVec(64), a: HoldsIndex(g, n, v), b: HoldsIndex(g, n, w)): v = w { Option::some_inj(v, w, mapped(λ(o: Option<Value>) => val_of(o, index), Eq::symm(a).trans(b))) }
 
         // ## Two of them
-        fn same_base(a, b: Option<Nat>) → Bool {
+        fn same_base(a, b: Option<ℕ>) → Bool {
             match a {
                 None => match b {
                     None => true,
@@ -62,89 +62,89 @@ namespace Native {
         }
 
         // They give different words, whatever the base holds.
-        fn Line::apart(l, m: Line) → Bool { Bool::and(same_base(l.base, m.base), Bool::not(BitVec::eq_bit(l.step, m.step))) }
+        fn Line::apart(l, m: Line) → Bool { same_base(l.base, m.base) && ! l.step.eq_bit(m.step) }
 
-        theorem same_word_bit(x: BitVec(64)): BitVec::eq_bit(x, x) == true { by bv_decide }
+        theorem same_word_bit(x: BitVec(64)): x.eq_bit(x) { by bv_decide }
 
-        theorem same_step(u, s, t: BitVec(64), e: u + s == u + t): s == t { by bv_decide }
+        theorem same_step(u, s, t: BitVec(64), e: u + s = u + t): s = t { by bv_decide }
 
-        theorem line_apart_right(g: Table<Value>, l, m: Line, v: BitVec(64), a: Line::Gives(g, l, v), b: Line::Gives(g, m, v), h: Line::apart(l, m) == true): Empty {
-            let s = Bool::and_true_split(_, _, h);
-            let no: l.step == m.step → Empty = |e| impossible_ft(Eq::trans(Eq::symm(mapped(Bool::not, Eq::trans(mapped(BitVec::eq_bit(l.step), e), same_word_bit(l.step)))), s.right));
-            let go: (x, y: Option<Nat>) → l.base == x → m.base == y → same_base(x, y) == true → Empty = |x, y| match x {
+        theorem line_apart_right(g: Table<Value>, l, m: Line, v: BitVec(64), a: Line::Gives(g, l, v), b: Line::Gives(g, m, v), h: l.apart(m)): Empty {
+            let s := Bool::and_true_split(_, _, h);
+            let no: l.step = m.step → Empty := λ e => impossible_ft(Eq::trans(Eq::symm(mapped(Bool::not, Eq::trans(mapped(l.step.eq_bit(), e), same_word_bit(l.step)))), s.right));
+            let go: (x, y: Option<ℕ>) → l.base = x → m.base = y → same_base(x, y) → Empty := λ x y => match x {
                 None => match y {
-                    None => |p, q, _| {
-                        let one = carry(|o: Option<Nat>| Line::Gives(g, Line::mk(o, l.step), v), _, _, p, a);
-                        let two = carry(|o: Option<Nat>| Line::Gives(g, Line::mk(o, m.step), v), _, _, q, b);
+                    None => λ p q _ => {
+                        let one := carry(λ(o: Option<ℕ>) => Line::Gives(g, Line::mk(o, l.step), v), _, _, p, a);
+                        let two := carry(λ(o: Option<ℕ>) => Line::Gives(g, Line::mk(o, m.step), v), _, _, q, b);
                         no(Eq::trans(one, two))
                     },
-                    Some(_) => |_, _, z| impossible_ft(z)
+                    Some(_) => λ _ _ z => impossible_ft(z)
                 },
                 Some(i) => match y {
-                    None => |_, _, z| impossible_ft(z),
-                    Some(j) => |p, q, z| {
-                        let one = carry(|o: Option<Nat>| Line::Gives(g, Line::mk(o, l.step), v), _, _, p, a);
-                        let two = carry(|o: Option<Nat>| Line::Gives(g, Line::mk(o, m.step), v), _, _, q.trans(mapped(Some::<Nat>, same_sound(i, j, z).symm)), b);
-                        let u = index_is(g, i, one.witness, two.witness, one.proof.fst, two.proof.fst);
-                        no(same_step(one.witness, _, _, Eq::trans(one.proof.snd, Eq::trans(two.proof.snd, mapped(|u: BitVec(64)| u + m.step, u)))))
+                    None => λ _ _ z => impossible_ft(z),
+                    Some(j) => λ p q z => {
+                        let one := carry(λ(o: Option<ℕ>) => Line::Gives(g, Line::mk(o, l.step), v), _, _, p, a);
+                        let two := carry(λ(o: Option<ℕ>) => Line::Gives(g, Line::mk(o, m.step), v), _, _, q.trans(mapped(Some::<ℕ>, same_sound(i, j, z).symm)), b);
+                        let u := index_is(g, i, one.witness, two.witness, one.proof.fst, two.proof.fst);
+                        no(same_step(one.witness, _, _, Eq::trans(one.proof.snd, Eq::trans(two.proof.snd, mapped(λ(u: BitVec(64)) => u + m.step, u)))))
                     }
                 }
             };
             go(_, _, Refl(), Refl(), s.left)
         }
 
-        fn Line::same(l, m: Line) → Bool { Bool::and(same_base(l.base, m.base), BitVec::eq_bit(l.step, m.step)) }
+        fn Line::same(l, m: Line) → Bool { same_base(l.base, m.base) && l.step.eq_bit(m.step) }
 
-        theorem same_base_right(a, b: Option<Nat>): same_base(a, b) == true → a == b {
+        theorem same_base_right(a, b: Option<ℕ>): same_base(a, b) → a = b {
             match a {
                 None => match b {
-                    None => |_| Refl(),
-                    Some(_) => |h| impossible_ft(h)
+                    None => λ _ => Refl(),
+                    Some(_) => λ h => impossible_ft(h)
                 },
                 Some(m) => match b {
-                    None => |h| impossible_ft(h),
-                    Some(n) => |h| mapped(Some::<Nat>, same_sound(m, n, h))
+                    None => λ h => impossible_ft(h),
+                    Some(n) => λ h => mapped(Some::<ℕ>, same_sound(m, n, h))
                 }
             }
         }
 
-        theorem line_same_right(l, m: Line, h: Line::same(l, m) == true): l == m {
-            let s = Bool::and_true_split(_, _, h);
+        theorem line_same_right(l, m: Line, h: l.same(m)): l = m {
+            let s := Bool::and_true_split(_, _, h);
             cong_args(Line::mk, same_base_right(_, _, s.left), BitVec::eq_of_eq_bit(64, _, _, s.right))
         }
 
         // A line gives one word.
-        theorem line_is(g: Table<Value>, l: Line, v, w: BitVec(64)): Line::Gives(g, l, v) → Line::Gives(g, l, w) → v == w {
+        theorem line_is(g: Table<Value>, l: Line, v, w: BitVec(64)): Line::Gives(g, l, v) → Line::Gives(g, l, w) → v = w {
             match l {
                 mk(base, step) => match base {
-                    None => |a, b| Eq::trans(a, b),
-                    Some(n) => |a, b| a.proof.snd.trans(mapped(|u: BitVec(64)| u + step, index_is(g, n, a.witness, b.witness, a.proof.fst, b.proof.fst)).trans(b.proof.snd.symm))
+                    None => λ a b => Eq::trans(a, b),
+                    Some(n) => λ a b => a.proof.snd.trans(mapped(λ(u: BitVec(64)) => u + step, index_is(g, n, a.witness, b.witness, a.proof.fst, b.proof.fst)).trans(b.proof.snd.symm))
                 }
             }
         }
 
         // It can be said with the places before number `k`.
-        fn Line::early(k: Nat, l: Line) → Bool {
+        fn Line::early(k: ℕ, l: Line) → Bool {
             match l.base {
                 None => true,
                 Some(n) => leb(Succ(n), k)
             }
         }
 
-        theorem line_earlier(g: Table<Value>, w: Value, l: Line, v: BitVec(64)): Line::early(g.size, l) == true → Line::Gives(Table::push(g, w), l, v) → Line::Gives(g, l, v) {
+        theorem line_earlier(g: Table<Value>, w: Value, l: Line, v: BitVec(64)): Line::early(g.size, l) → Line::Gives(g.push(w), l, v) → Line::Gives(g, l, v) {
             match l {
                 mk(base, step) => match base {
-                    None => |_, a| a,
-                    Some(n) => |h, a| ⟨a.witness, (Table::get_older(g, w, n, le_of_leb(_, _, h)).symm.trans(a.proof.fst), a.proof.snd)⟩
+                    None => λ _ a => a,
+                    Some(n) => λ h a => ⟨a.witness, (Table::get_older(g, w, n, le_of_leb(_, _, h)).symm.trans(a.proof.fst), a.proof.snd)⟩
                 }
             }
         }
 
         // ## As the code goes on
-        fn own_line(n: Nat) → Line { Line::mk(Some(n), 0) }
+        fn own_line(n: ℕ) → Line { Line::mk(Some(n), 0) }
 
-        fn line_at(cs: Table<Line>, n: Nat) → Line {
-            match Table::get(cs, n) {
+        fn line_at(cs: Table<Line>, n: ℕ) → Line {
+            match cs.get(n) {
                 None => own_line(n),
                 Some(l) => l
             }
@@ -163,7 +163,7 @@ namespace Native {
         }
 
         // What an operation gives at place `n`, from these places.
-        fn line_of(cs: Table<Line>, n: Nat, o: Op, ns: List<Nat>) → Line {
+        fn line_of(cs: Table<Line>, n: ℕ, o: Op, ns: List<ℕ>) → Line {
             match o {
                 word(w, v) => match w {
                     w64 => Line::mk(None, v),
@@ -171,7 +171,7 @@ namespace Native {
                 },
                 arith(k, w) => match w {
                     w64 => match ns {
-                        Cons(a, Cons(b, Nil)) => line_plus(k, own_line(n), line_at(cs, a), line_at(cs, b)),
+                        [a, b] => line_plus(k, own_line(n), line_at(cs, a), line_at(cs, b)),
                         _ => own_line(n)
                     },
                     _ => own_line(n)
@@ -180,17 +180,17 @@ namespace Native {
             }
         }
 
-        theorem plus_nothing(x: BitVec(64)): x == x + 0 { by bv_decide }
+        theorem plus_nothing(x: BitVec(64)): x = x + 0 { by bv_decide }
 
-        theorem own_line_right(g: Table<Value>, n: Nat, v: BitVec(64), h: HoldsIndex(g, n, v)): Line::Gives(g, own_line(n), v) { ⟨v, (h, plus_nothing(v))⟩ }
+        theorem own_line_right(g: Table<Value>, n: ℕ, v: BitVec(64), h: HoldsIndex(g, n, v)): Line::Gives(g, own_line(n), v) { ⟨v, (h, plus_nothing(v))⟩ }
 
-        theorem line_at_right(cs: Table<Line>, g: Table<Value>, are: LinesAre(cs, g), n: Nat, v: BitVec(64), h: HoldsIndex(g, n, v)): Line::Gives(g, line_at(cs, n), v) {
-            let go: (x: Option<Line>) → Table::get(cs, n) == x → Line::Gives(g, match x {
+        theorem line_at_right(cs: Table<Line>, g: Table<Value>, are: LinesAre(cs, g), n: ℕ, v: BitVec(64), h: HoldsIndex(g, n, v)): Line::Gives(g, line_at(cs, n), v) {
+            let go: (x: Option<Line>) → cs.get(n) = x → Line::Gives(g, match x {
                 None => own_line(n),
                 Some(l) => l
-            }, v) = |x| match x {
-                None => |_| own_line_right(g, n, v, h),
-                Some(l) => |p| are.each(n, l, p, v, h)
+            }, v) := λ x => match x {
+                None => λ _ => own_line_right(g, n, v, h),
+                Some(l) => λ p => are.each(n, l, p, v, h)
             };
             go(_, Refl())
         }
@@ -198,15 +198,15 @@ namespace Native {
         theorem line_later(g, h: Table<Value>, more: Grows(g, h), l: Line, v: BitVec(64)): Line::Gives(g, l, v) → Line::Gives(h, l, v) {
             match l {
                 mk(base, step) => match base {
-                    None => |a| a,
-                    Some(b) => |a| ⟨a.witness, (more(b, _, a.proof.fst), a.proof.snd)⟩
+                    None => λ a => a,
+                    Some(b) => λ a => ⟨a.witness, (more(b, _, a.proof.fst), a.proof.snd)⟩
                 }
             }
         }
 
-        theorem sum_moves(u, s, t: BitVec(64)): (u + s) + t == u + (s + t) { by bv_decide }
+        theorem sum_moves(u, s, t: BitVec(64)): (u + s) + t = u + (s + t) { by bv_decide }
 
-        theorem difference_moves(u, s, t: BitVec(64)): (u + s) - t == u + (s - t) { by bv_decide }
+        theorem difference_moves(u, s, t: BitVec(64)): (u + s) - t = u + (s - t) { by bv_decide }
 
         theorem line_plus_right(g: Table<Value>, k: Arith, own, a, b: Line, x, y: BitVec(64), p: Line::Gives(g, a, x), q: Line::Gives(g, b, y), o: Line::Gives(g, own, arith_of(k, x, y))): Line::Gives(g, line_plus(k, own, a, b), arith_of(k, x, y)) {
             match b {
@@ -229,16 +229,16 @@ namespace Native {
             }
         }
 
-        theorem line_of_right(cs: Table<Line>, g, h: Table<Value>, more: Grows(g, h), are: LinesAre(cs, g), n: Nat, o: Op, ns: List<Nat>, vs: Vals(takes(o)), held: HeldAll(g, takes(o))(ns, vs), v: BitVec(64), is: Value::mk(gives(o), compute(o)(vs)) == Value::mk(index, v), own: Line::Gives(h, own_line(n), v)): Line::Gives(h, line_of(cs, n, o, ns), v) {
+        theorem line_of_right(cs: Table<Line>, g, h: Table<Value>, more: Grows(g, h), are: LinesAre(cs, g), n: ℕ, o: Op, ns: List<ℕ>, vs: Vals(takes(o)), held: HeldAll(g, takes(o))(ns, vs), v: BitVec(64), is: Value::mk(gives(o), compute(o)(vs)) = Value::mk(index, v), own: Line::Gives(h, own_line(n), v)): Line::Gives(h, line_of(cs, n, o, ns), v) {
             match o {
                 word(w, _) => match w {
-                    w64 => Option::some_inj(_, _, mapped(|x: Value| Value::as_ty(x, index), is)).symm,
+                    w64 => Option::some_inj(_, _, mapped(λ(x: Value) => x.as_ty(index), is)).symm,
                     _ => own
                 },
                 arith(k, w) => match w {
                     w64 => match ns {
-                        Cons(a, Cons(b, Nil)) => {
-                            let e = Option::some_inj(_, _, mapped(|x: Value| Value::as_ty(x, index), is));
+                        [a, b] => {
+                            let e := Option::some_inj(_, _, mapped(λ(x: Value) => x.as_ty(index), is));
                             carry(Line::Gives(h, line_plus(k, own_line(n), line_at(cs, a), line_at(cs, b))), _, _, e, line_plus_right(h, k, own_line(n), line_at(cs, a), line_at(cs, b), vs.fst, vs.snd.fst, line_later(g, h, more, _, _)(line_at_right(cs, g, are, a, vs.fst, held.fst)), line_later(g, h, more, _, _)(line_at_right(cs, g, are, b, vs.snd.fst, held.snd.fst)), carry(Line::Gives(h, own_line(n)), _, _, e, own)))
                         },
                         _ => own
@@ -249,13 +249,13 @@ namespace Native {
             }
         }
 
-        theorem lines_push(cs: Table<Line>, g: Table<Value>, are: LinesAre(cs, g), l: Line, w: Value, new: (v: BitVec(64)) → w == Value::mk(index, v) → Line::Gives(Table::push(g, w), l, v)): LinesAre(Table::push(cs, l), Table::push(g, w)) {
-            LinesAre::mk(mapped(|n: Nat| n + 1, are.size), |n, m, q, v, h| match split(n, cs.size, Table::get_below(Table::push(cs, l), n, m, q)) {
-                before(low) => line_later(g, _, grows_push(g, w), m, v)(are.each(n, m, Table::get_older(cs, l, n, low).symm.trans(q), v, Table::get_older(g, w, n, carry(|k: Nat| n < k, _, _, are.size, low)).symm.trans(h))),
+        theorem lines_push(cs: Table<Line>, g: Table<Value>, are: LinesAre(cs, g), l: Line, w: Value, new: (v: BitVec(64)) → w = Value::mk(index, v) → Line::Gives(g.push(w), l, v)): LinesAre(cs.push(l), g.push(w)) {
+            LinesAre::mk(mapped(λ(n: ℕ) => n + 1, are.size), λ n m q v h => match split(n, cs.size, Table::get_below(cs.push(l), n, m, q)) {
+                before(low) => line_later(g, _, grows_push(g, w), m, v)(are.each(n, m, Table::get_older(cs, l, n, low).symm.trans(q), v, Table::get_older(g, w, n, carry(λ(k: ℕ) => n < k, _, _, are.size, low)).symm.trans(h))),
                 last(e) => {
-                    let one: l == m = Option::some_inj(l, m, Eq::trans(Table::get_newest(cs, l), mapped(Table::get(Table::push(cs, l)), e.symm).trans(q)));
-                    let two: w == Value::mk(index, v) = Option::some_inj(w, _, Eq::trans(Table::get_newest(g, w), mapped(Table::get(Table::push(g, w)), e.trans(are.size).symm).trans(h)));
-                    carry(|l: Line| Line::Gives(Table::push(g, w), l, v), _, _, one, new(v, two))
+                    let one: l = m := Option::some_inj(l, m, Eq::trans(Table::get_newest(cs, l), mapped(cs.push(l).get(), e.symm).trans(q)));
+                    let two: w = Value::mk(index, v) := Option::some_inj(w, _, Eq::trans(Table::get_newest(g, w), mapped(g.push(w).get(), e.trans(are.size).symm).trans(h)));
+                    carry(λ(l: Line) => Line::Gives(g.push(w), l, v), _, _, one, new(v, two))
                 }
             })
         }
@@ -263,52 +263,52 @@ namespace Native {
         // Values that come in at a label or a loop.
         fn lines_in(us: List<Ty>) → Table<Line> → Table<Line> {
             match us {
-                Nil => |cs| cs,
-                Cons(_, _) with (ih) => |cs| ih(Table::push(cs, own_line(cs.size)))
+                [] => λ cs => cs,
+                [_, .._] with (ih) => λ cs => ih(cs.push(own_line(cs.size)))
             }
         }
 
-        theorem lines_in_right(us: List<Ty>): (cs: Table<Line>) → (ts: Scope()) → (d: Env(ts)) → (v: Vals(us)) → LinesAre(cs, d.vals) → LinesAre(lines_in(us)(cs), push_vals(us)(ts, d, v).vals) {
+        theorem lines_in_right(us: List<Ty>): (cs: Table<Line>) → (ts: Scope) → (d: Env(ts)) → (v: Vals(us)) → LinesAre(cs, d.vals) → LinesAre(lines_in(us)(cs), push_vals(us)(ts, d, v).vals) {
             match us {
-                Nil => |_, _, _, _, a| a,
-                Cons(u, _) with (ih) => |cs, ts, d, v, a| ih(_, _, push(d, v.fst), v.snd, lines_push(cs, d.vals, a, _, Value::mk(u, v.fst), |x, e| own_line_right(_, cs.size, x, mapped(Table::get(Table::push(d.vals, Value::mk(u, v.fst))), a.size).trans(Table::get_newest(d.vals, _).trans(mapped(Some::<Value>, e))))))
+                [] => λ _ _ _ _ a => a,
+                [u, .._] with (ih) => λ cs ts d v a => ih(_, _, push(d, v.fst), v.snd, lines_push(cs, d.vals, a, _, Value::mk(u, v.fst), λ x e => own_line_right(_, cs.size, x, mapped(d.vals.push(Value::mk(u, v.fst)).get(), a.size).trans(Table::get_newest(d.vals, _).trans(mapped(Some::<Value>, e))))))
             }
         }
 
         // One more operation.
-        fn lines_after(cs: Table<Line>, o: Op, ns: List<Nat>) → Table<Line> { Table::push(cs, line_of(cs, cs.size, o, ns)) }
+        fn lines_after(cs: Table<Line>, o: Op, ns: List<ℕ>) → Table<Line> { cs.push(line_of(cs, cs.size, o, ns)) }
 
-        theorem lines_after_right(cs: Table<Line>, g: Table<Value>, are: LinesAre(cs, g), o: Op, ns: List<Nat>, vs: Vals(takes(o)), held: HeldAll(g, takes(o))(ns, vs)): LinesAre(lines_after(cs, o, ns), Table::push(g, Value::mk(gives(o), compute(o)(vs)))) {
-            let w = Value::mk(gives(o), compute(o)(vs));
-            let h = Table::push(g, w);
-            let more = grows_push(g, w);
-            lines_push(cs, g, are, _, w, |v, e| line_of_right(cs, g, h, more, are, cs.size, o, ns, vs, held, v, e, own_line_right(h, cs.size, v, mapped(Table::get(h), are.size).trans(Table::get_newest(g, w).trans(mapped(Some::<Value>, e))))))
+        theorem lines_after_right(cs: Table<Line>, g: Table<Value>, are: LinesAre(cs, g), o: Op, ns: List<ℕ>, vs: Vals(takes(o)), held: HeldAll(g, takes(o))(ns, vs)): LinesAre(lines_after(cs, o, ns), g.push(Value::mk(gives(o), compute(o)(vs)))) {
+            let w := Value::mk(gives(o), compute(o)(vs));
+            let h := g.push(w);
+            let more := grows_push(g, w);
+            lines_push(cs, g, are, _, w, λ v e => line_of_right(cs, g, h, more, are, cs.size, o, ns, vs, held, v, e, own_line_right(h, cs.size, v, mapped(h.get(), are.size).trans(Table::get_newest(g, w).trans(mapped(Some::<Value>, e))))))
         }
 
         // Each place by itself.
-        fn own_lines(n: Nat) → Table<Line> {
+        fn own_lines(n: ℕ) → Table<Line> {
             match n {
-                Zero => Table::empty(),
-                Succ(n) with (ih) => Table::push(ih, own_line(n))
+                0 => Table::empty,
+                n + 1 with (ih) => ih.push(own_line(n))
             }
         }
 
-        theorem own_lines_are(n: Nat): Pair<(own_lines(n)).size == n, (m: Nat) → (l: Line) → Table::get(own_lines(n), m) == Some(l) → l == own_line(m)> {
+        theorem own_lines_are(n: ℕ): ((own_lines(n)).size = n) × (m: ℕ) → (l: Line) → own_lines(n).get(m) = Some(l) → l = own_line(m) {
             match n {
-                Zero => (Refl(), |m, l, q| false_elim(below_zero(m, Table::get_below(Table::empty::<Line>(), m, l, q)))),
-                Succ(n) with (ih) => {
-                    let cs = own_lines(n);
-                    (mapped(|n: Nat| n + 1, ih.fst).trans(one_more(n)), |m, l, q| match split(m, cs.size, Table::get_below(Table::push(cs, own_line(n)), m, l, q)) {
+                0 => (Refl(), λ m l q => false_elim(below_zero(m, Table::get_below(Table::empty::<Line>, m, l, q)))),
+                n + 1 with (ih) => {
+                    let cs := own_lines(n);
+                    (mapped(λ(n: ℕ) => n + 1, ih.fst).trans(one_more(n)), λ m l q => match split(m, cs.size, Table::get_below(cs.push(own_line(n)), m, l, q)) {
                         before(low) => ih.snd(m, l, Table::get_older(cs, _, m, low).symm.trans(q)),
-                        last(e) => Eq::trans(Option::some_inj(_, _, Eq::trans(q, mapped(Table::get(Table::push(cs, own_line(n))), e).trans(Table::get_newest(cs, _)))), mapped(own_line, e.trans(ih.fst)))
+                        last(e) => Eq::trans(Option::some_inj(_, _, Eq::trans(q, mapped(cs.push(own_line(n)).get(), e).trans(Table::get_newest(cs, _)))), mapped(own_line, e.trans(ih.fst)))
                     })
                 }
             }
         }
 
-        theorem own_lines_right(ts: Scope(), d: Env(ts)): LinesAre(own_lines(ts.size), d.vals) {
-            let r = own_lines_are(ts.size);
-            LinesAre::mk(r.fst.trans(env_size(d).symm), |n, l, q, v, h| carry(|l: Line| Line::Gives(d.vals, l, v), _, _, r.snd(n, l, q), own_line_right(d.vals, n, v, h)))
+        theorem own_lines_right(ts: Scope, d: Env(ts)): LinesAre(own_lines(ts.size), d.vals) {
+            let r := own_lines_are(ts.size);
+            LinesAre::mk(r.fst.trans(env_size(d).symm), λ n l q v h => carry(λ(l: Line) => Line::Gives(d.vals, l, v), _, _, r.snd(n, l, q), own_line_right(d.vals, n, v, h)))
         }
     }
 }

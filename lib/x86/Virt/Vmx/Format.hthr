@@ -33,67 +33,67 @@ record SegmentFields {
 }
 
 namespace SegmentFields {
-    fn rpl(s: SegmentFields) → Nat { Bits::field(s.selector, 0, 2) }
+    fn rpl(s: SegmentFields) → ℕ { s.selector.field(0, 2) }
 
-    fn isLocal(s: SegmentFields) → Bool { Bits::bit(s.selector, 2) }
+    fn isLocal(s: SegmentFields) → Bool { s.selector.bit(2) }
 
-    fn type(s: SegmentFields) → Nat { Bits::field(s.rights, 0, 4) }
+    fn type(s: SegmentFields) → ℕ { s.rights.field(0, 4) }
 
-    fn accessed(s: SegmentFields) → Bool { Bits::bit(s.rights, 0) }
+    fn accessed(s: SegmentFields) → Bool { s.rights.bit(0) }
 
-    fn readable(s: SegmentFields) → Bool { (! Bits::bit(s.rights, 3)) || Bits::bit(s.rights, 1) }
+    fn readable(s: SegmentFields) → Bool { (! s.rights.bit(3)) || s.rights.bit(1) }
 
-    fn isSystem(s: SegmentFields) → Bool { ! Bits::bit(s.rights, 4) }
+    fn isSystem(s: SegmentFields) → Bool { ! s.rights.bit(4) }
 
-    fn dpl(s: SegmentFields) → Nat { Bits::field(s.rights, 5, 2) }
+    fn dpl(s: SegmentFields) → ℕ { s.rights.field(5, 2) }
 
-    fn present(s: SegmentFields) → Bool { Bits::bit(s.rights, 7) }
+    fn present(s: SegmentFields) → Bool { s.rights.bit(7) }
 
-    fn long(s: SegmentFields) → Bool { Bits::bit(s.rights, 13) }
+    fn long(s: SegmentFields) → Bool { s.rights.bit(13) }
 
-    fn big(s: SegmentFields) → Bool { Bits::bit(s.rights, 14) }
+    fn big(s: SegmentFields) → Bool { s.rights.bit(14) }
 
-    fn granular(s: SegmentFields) → Bool { Bits::bit(s.rights, 15) }
+    fn granular(s: SegmentFields) → Bool { s.rights.bit(15) }
 
-    fn usable(s: SegmentFields) → Bool { ! Bits::bit(s.rights, 16) }
+    fn usable(s: SegmentFields) → Bool { ! s.rights.bit(16) }
 
-    fn isLocalTable(s: SegmentFields) → Bool { beq(type(s), 2) }
+    fn isLocalTable(s: SegmentFields) → Bool { beq(s.type(), 2) }
 
-    fn isBusyTask16(s: SegmentFields) → Bool { beq(type(s), 3) }
+    fn isBusyTask16(s: SegmentFields) → Bool { beq(s.type(), 3) }
 
-    fn isBusyTask32(s: SegmentFields) → Bool { beq(type(s), 11) }
+    fn isBusyTask32(s: SegmentFields) → Bool { beq(s.type(), 11) }
 
-    fn isWritableData(s: SegmentFields) → Bool { beq(type(s), 3) }
+    fn isWritableData(s: SegmentFields) → Bool { beq(s.type(), 3) }
 
-    fn isWritableDown(s: SegmentFields) → Bool { beq(type(s), 7) }
+    fn isWritableDown(s: SegmentFields) → Bool { beq(s.type(), 7) }
 
-    fn isNonconformingCode(s: SegmentFields) → Bool { beq(type(s), 9) || beq(type(s), 11) }
+    fn isNonconformingCode(s: SegmentFields) → Bool { beq(s.type(), 9) || beq(s.type(), 11) }
 
-    fn isConformingCode(s: SegmentFields) → Bool { beq(type(s), 13) || beq(type(s), 15) }
+    fn isConformingCode(s: SegmentFields) → Bool { beq(s.type(), 13) || beq(s.type(), 15) }
 
-    fn taskSize(s: SegmentFields) → Size16To32 { if Bits::bit(s.rights, 3) { Size16To32::b32 } else { Size16To32::b16 } }
+    fn taskSize(s: SegmentFields) → Size16To32 { if s.rights.bit(3) { Size16To32::b32 } else { Size16To32::b16 } }
 }
 
 namespace PendingDebug {
     fn hits → Bits(64) { bv(0xF, 64) }
 
-    fn busLock → Nat { 11 }
+    fn busLock → ℕ { 11 }
 
-    fn enabled → Nat { 12 }
+    fn enabled → ℕ { 12 }
 
-    fn singleStep → Nat { 14 }
+    fn singleStep → ℕ { 14 }
 
-    fn transaction → Nat { 16 }
+    fn transaction → ℕ { 16 }
 }
 
 namespace ExitReason {
-    fn busLock → Nat { 26 }
+    fn busLock → ℕ { 26 }
 
-    fn entryFailed → Nat { 31 }
+    fn entryFailed → ℕ { 31 }
 }
 
 namespace Format {
-    fn withResumeFlag(rflags: Bits(64), rf: Bool) → Bits(64) { Bits::setBit(rflags, 16, rf) }
+    fn withResumeFlag(rflags: Bits(64), rf: Bool) → Bits(64) { rflags.setBit(16, rf) }
 }
 
 namespace ActivityState {
@@ -118,48 +118,48 @@ namespace Vmcs {
         }
     }
 
-    fn hostSelector(s: Seg) → Nat { Vmcs::hostEsSelector + (2 * Seg::number(s)) }
+    fn hostSelector(s: Seg) → ℕ { Vmcs::hostEsSelector + (2 * s.number()) }
 
-    fn segmentFields(v: Vmcs, k: Slot) → SegmentFields { SegmentFields(selector = Vmcs::get(v, Vmcs::guestSelector(k)), base = Vmcs::get(v, Vmcs::guestBase(k)), limit = Vmcs::get(v, Vmcs::guestLimit(k)), rights = Vmcs::get(v, Vmcs::guestRights(k))) }
+    fn segmentFields(v: Vmcs, k: Slot) → SegmentFields { SegmentFields(selector = v.get(Vmcs::guestSelector(k)), base = v.get(Vmcs::guestBase(k)), limit = v.get(Vmcs::guestLimit(k)), rights = v.get(Vmcs::guestRights(k))) }
 
-    fn cs(v: Vmcs) → SegmentFields { segmentFields(v, Slot::cs) }
+    fn cs(v: Vmcs) → SegmentFields { v.segmentFields(Slot::cs) }
 
-    fn ss(v: Vmcs) → SegmentFields { segmentFields(v, Slot::ss) }
+    fn ss(v: Vmcs) → SegmentFields { v.segmentFields(Slot::ss) }
 
-    fn cr0(v: Vmcs) → Cr0 { Cr0::ofBits(Vmcs::get(v, Vmcs::guestCr0)) }
+    fn cr0(v: Vmcs) → Cr0 { Cr0::ofBits(v.get(Vmcs::guestCr0)) }
 
-    fn cr4(v: Vmcs) → Cr4 { Cr4::ofBits(Vmcs::get(v, Vmcs::guestCr4)) }
+    fn cr4(v: Vmcs) → Cr4 { Cr4::ofBits(v.get(Vmcs::guestCr4)) }
 
-    fn flags(v: Vmcs) → SystemFlags { SystemFlags::ofBits(Vmcs::get(v, Vmcs::guestRflags)) }
+    fn flags(v: Vmcs) → SystemFlags { SystemFlags::ofBits(v.get(Vmcs::guestRflags)) }
 
-    fn blockedBySti(v: Vmcs) → Bool { Bits::bit(Vmcs::get(v, Vmcs::interruptibility), 0) }
+    fn blockedBySti(v: Vmcs) → Bool { v.get(Vmcs::interruptibility).bit(0) }
 
-    fn blockedByMovSs(v: Vmcs) → Bool { Bits::bit(Vmcs::get(v, Vmcs::interruptibility), 1) }
+    fn blockedByMovSs(v: Vmcs) → Bool { v.get(Vmcs::interruptibility).bit(1) }
 
-    fn blockedBySmi(v: Vmcs) → Bool { Bits::bit(Vmcs::get(v, Vmcs::interruptibility), 2) }
+    fn blockedBySmi(v: Vmcs) → Bool { v.get(Vmcs::interruptibility).bit(2) }
 
-    fn blockedByNmi(v: Vmcs) → Bool { Bits::bit(Vmcs::get(v, Vmcs::interruptibility), 3) }
+    fn blockedByNmi(v: Vmcs) → Bool { v.get(Vmcs::interruptibility).bit(3) }
 
-    fn leftEnclave(v: Vmcs) → Bool { Bits::bit(Vmcs::get(v, Vmcs::interruptibility), 4) }
+    fn leftEnclave(v: Vmcs) → Bool { v.get(Vmcs::interruptibility).bit(4) }
 
-    fn inState(v: Vmcs, a: ActivityState) → Bool { beq(Vmcs::get(v, Vmcs::activityState), ActivityState::number(a)) }
+    fn inState(v: Vmcs, a: ActivityState) → Bool { beq(v.get(Vmcs::activityState), a.number()) }
 
-    fn pends(v: Vmcs, bit: Nat) → Bool { Bits::bit(Vmcs::get(v, Vmcs::pendingDebug), bit) }
+    fn pends(v: Vmcs, bit: ℕ) → Bool { v.get(Vmcs::pendingDebug).bit(bit) }
 
-    fn injected(v: Vmcs) → EventWord { Bits::splice(Vmcs::get(v, Vmcs::injectedEvent), 32, Bits::zext(32, Vmcs::get(v, Vmcs::injectedErrorCode))) }
+    fn injected(v: Vmcs) → EventWord { v.get(Vmcs::injectedEvent).splice(32, Bits::zext(32, v.get(Vmcs::injectedErrorCode))) }
 
-    fn injects(v: Vmcs, kinds: List<EventKind>) → Bool { EventWord::isOneOf(injected(v), kinds) }
+    fn injects(v: Vmcs, kinds: List<EventKind>) → Bool { v.injected().isOneOf(kinds) }
 
-    fn injectsException(v: Vmcs, vector: Bits(8)) → Bool { injects(v, [EventKind::hardwareException]) && beq(EventWord::vector(injected(v)), vector) }
+    fn injectsException(v: Vmcs, vector: Bits(8)) → Bool { v.injects([EventKind::hardwareException]) && beq(v.injected().vector(), vector) }
 
-    fn injectsMonitorTrap(v: Vmcs) → Bool { injects(v, [EventKind::other]) && beq(EventWord::vector(injected(v)), bv(0, 8)) }
+    fn injectsMonitorTrap(v: Vmcs) → Bool { v.injects([EventKind::other]) && beq(v.injected().vector(), bv(0, 8)) }
 
     // A return from a handler does not unblock NMIs. SDM 3C 28.3.
-    fn iretKeepsBlocking(v: Vmcs) → Bool { Vmcs::has(v, VmxControl::nmiExiting) && (! Vmcs::has(v, VmxControl::virtualNmis)) }
+    fn iretKeepsBlocking(v: Vmcs) → Bool { v.has(VmxControl::nmiExiting) && (! v.has(VmxControl::virtualNmis)) }
 
-    fn shadowVmcs(v: Vmcs) → Option<PAddr> { if Vmcs::has(v, VmxControl::shadowing) && bne(Vmcs::get(v, Vmcs::linkPointer), Masks::everyBit) { Some(Bits::toNat(Vmcs::get(v, Vmcs::linkPointer))) } else { None } }
+    fn shadowVmcs(v: Vmcs) → Option<PAddr> { if v.has(VmxControl::shadowing) && bne(v.get(Vmcs::linkPointer), Masks::everyBit) { Some(v.get(Vmcs::linkPointer).toNat()) } else { None } }
 
-    fn virtualTpr(v: Vmcs) → PAddr { Bits::toNat(Vmcs::get(v, Vmcs::virtualApic)) + VirtualApic::tpr }
+    fn virtualTpr(v: Vmcs) → PAddr { v.get(Vmcs::virtualApic).toNat() + VirtualApic::tpr }
 }
 
 namespace VmxGuest {
@@ -169,45 +169,45 @@ namespace VmxGuest {
 }
 
 namespace VmxError {
-    fn callInRoot → Nat { 1 }
+    fn callInRoot → ℕ { 1 }
 
-    fn clearBadAddress → Nat { 2 }
+    fn clearBadAddress → ℕ { 2 }
 
-    fn clearOwnRegion → Nat { 3 }
+    fn clearOwnRegion → ℕ { 3 }
 
-    fn notClear → Nat { 4 }
+    fn notClear → ℕ { 4 }
 
-    fn notLaunched → Nat { 5 }
+    fn notLaunched → ℕ { 5 }
 
-    fn invalidControls → Nat { 7 }
+    fn invalidControls → ℕ { 7 }
 
-    fn invalidHost → Nat { 8 }
+    fn invalidHost → ℕ { 8 }
 
-    fn loadBadAddress → Nat { 9 }
+    fn loadBadAddress → ℕ { 9 }
 
-    fn loadOwnRegion → Nat { 10 }
+    fn loadOwnRegion → ℕ { 10 }
 
-    fn wrongRevision → Nat { 11 }
+    fn wrongRevision → ℕ { 11 }
 
-    fn noSuchField → Nat { 12 }
+    fn noSuchField → ℕ { 12 }
 
-    fn readOnlyField → Nat { 13 }
+    fn readOnlyField → ℕ { 13 }
 
-    fn alreadyOn → Nat { 15 }
+    fn alreadyOn → ℕ { 15 }
 
-    fn afterMovSs → Nat { 26 }
+    fn afterMovSs → ℕ { 26 }
 
-    fn badInvalidation → Nat { 28 }
+    fn badInvalidation → ℕ { 28 }
 }
 
 namespace EntryFailure {
-    fn general → Nat { 0 }
+    fn general → ℕ { 0 }
 
-    fn pdptes → Nat { 2 }
+    fn pdptes → ℕ { 2 }
 
-    fn nmiAfterSti → Nat { 3 }
+    fn nmiAfterSti → ℕ { 3 }
 
-    fn link → Nat { 4 }
+    fn link → ℕ { 4 }
 }
 
 namespace VmxAbort {

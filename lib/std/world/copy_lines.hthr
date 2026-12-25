@@ -69,11 +69,11 @@ theorem Finds::prints<W: Write>({ search: LineSearch }, found: Finds(search), ou
     };
     (Source::induct(Prints, λ found later out => {
         rw(Finds::print_next(found, out), Finds::coming_is(found));
-        match Finds::next(found) generalizing (later) {
+        match Finds::next(found) {
             (None, _) => Given::nothing(out),
             (Some(line), _) => {
                 have first := Given::one(out, line);
-                match W.write(out, line) generalizing (first) {
+                match W.write(out, line) {
                     (Err(_), _) => Given::stop(first, _),
                     (Ok(_), out) => Given::then(first, later(out)),
                 }
@@ -150,7 +150,7 @@ namespace copy_lines_of {
             (Err(_), _) => ⟨Refl(), Given::nothing(out)⟩,
             (Ok(file), disk) => {
                 have tells := copy_lines::tells(search, file, out);
-                match copy_lines(search, file, out) generalizing (tells) {
+                match copy_lines(search, file, out) {
                     (_, _) => tells,
                 }
             },

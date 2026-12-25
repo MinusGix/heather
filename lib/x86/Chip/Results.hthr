@@ -26,27 +26,27 @@ namespace Results {
     fn cleared(f: Flags) → Flags { Flags::ofBits(bv(0, 64)) with { df = f.df } }
 
     // Bit `i` counted from the top.
-    fn top({ n: Nat }, x: Bits(n), i: Nat) → Bool { Bits::bit(x, n - 1 - i) }
+    fn top({ n: ℕ }, x: Bits(n), i: ℕ) → Bool { x.bit(n - 1 - i) }
 
     // A 16-bit shift by more than 16 goes on from the fill into `next`.
-    fn longShift({ n: Nat }, direction: Direction, fill, next: Bits(n), k: Nat) → Bits(n) { Direction::shiftIn(fill, next, k - n, direction) }
+    fn longShift({ n: ℕ }, direction: Direction, fill, next: Bits(n), k: ℕ) → Bits(n) { Direction::shiftIn(fill, next, k - n, direction) }
 
-    fn scanFlags({ n: Nat }, start: Half, x: Bits(n), f: Flags) → Flags {
-        let index = Bits::ofNat(8, if beq(Bits::toNat(x), 0) { 0 } else { Half::firstSet(x, start) });
+    fn scanFlags({ n: ℕ }, start: Half, x: Bits(n), f: Flags) → Flags {
+        let index := Bits::ofNat(8, if beq(x.toNat(), 0) { 0 } else { Half::firstSet(x, start) });
         cleared(f) with { pf = Scalar::resultFlags(index, f).pf }
     }
 
-    fn lowDigitStep({ n: Nat }, step: Nat, a: Bits(n), f: Flags) → Nat { if blt(9, Bits::field(a, 0, 4)) || f.af { step } else { 0 } }
+    fn lowDigitStep({ n: ℕ }, step: ℕ, a: Bits(n), f: Flags) → ℕ { if blt(9, a.field(0, 4)) || f.af { step } else { 0 } }
 
-    fn digitsStep({ n: Nat }, a: Bits(n), f: Flags) → Nat { lowDigitStep(6, a, f) + (if blt(0x99, Bits::toNat(a)) || f.cf { 0x60 } else { 0 }) }
+    fn digitsStep({ n: ℕ }, a: Bits(n), f: Flags) → ℕ { lowDigitStep(6, a, f) + (if blt(0x99, a.toNat()) || f.cf { 0x60 } else { 0 }) }
 
-    fn plus({ n: Nat }, a: Bits(n), k: Nat) → Flags → Flags { Scalar::addFlags(a, Bits::ofNat(n, k), a + Bits::ofNat(n, k)) }
+    fn plus({ n: ℕ }, a: Bits(n), k: ℕ) → Flags → Flags { Scalar::addFlags(a, Bits::ofNat(n, k), a + Bits::ofNat(n, k)) }
 
-    fn minus({ n: Nat }, a: Bits(n), k: Nat) → Flags → Flags { Scalar::subFlags(a, Bits::ofNat(n, k), a - Bits::ofNat(n, k)) }
+    fn minus({ n: ℕ }, a: Bits(n), k: ℕ) → Flags → Flags { Scalar::subFlags(a, Bits::ofNat(n, k), a - Bits::ofNat(n, k)) }
 
-    fn lowDigitFlags({ n: Nat }, x: Bits(n), f: Flags) → Flags { Scalar::resultFlags(x & bv(15, n), cleared(f)) }
+    fn lowDigitFlags({ n: ℕ }, x: Bits(n), f: Flags) → Flags { Scalar::resultFlags(x & bv(15, n), cleared(f)) }
 
-    fn intelFlags({ n: Nat }, f: Flags, a, b: Bits(n), k: Nat, x: ChipResult) → Flags {
+    fn intelFlags({ n: ℕ }, f: Flags, a, b: Bits(n), k: ℕ, x: ChipResult) → Flags {
         match x {
             mul => Scalar::resultFlags(a * b, f) with { zf = false, af = false },
             imul => Scalar::resultFlags(a * b, f) with { zf = false, af = false },
@@ -57,24 +57,24 @@ namespace Results {
             rorImm => f,
             controlMove => f,
             modeChange => f,
-            shl => f with { cf = beq(k, n) && Bits::bit(a, 0), af = false, of = bne(top(a, 0), top(a, 1)) },
+            shl => f with { cf = beq(k, n) && a.bit(0), af = false, of = bne(top(a, 0), top(a, 1)) },
             shr => f with { cf = beq(k, n) && top(a, 0), af = false, of = top(a, 0) },
             rol => f with { of = bne(top(a, 0), top(a, 1)) },
-            ror => f with { of = bne(top(a, 0), Bits::bit(a, 0)) },
+            ror => f with { of = bne(top(a, 0), a.bit(0)) },
             rcl => if beq(k % (n + 1), 0) { f } else { f with { of = bne(top(a, 0), top(a, 1)) } },
             rcr => if beq(k % (n + 1), 0) { f } else { f with { of = bne(top(a, 0), f.cf) } },
-            shld => Scalar::resultFlags(longShift(Direction::left, b, a, k), f) with { cf = Bits::bit(b, (2 * n) - k), af = false, of = bne(top(a, 0), top(a, 1)) },
-            shrd => Scalar::resultFlags(longShift(Direction::right, b, a, k), f) with { cf = Bits::bit(b, k - n - 1), af = false, of = bne(top(a, 0), Bits::bit(b, n - k)) },
+            shld => Scalar::resultFlags(longShift(Direction::left, b, a, k), f) with { cf = b.bit((2 * n) - k), af = false, of = bne(top(a, 0), top(a, 1)) },
+            shrd => Scalar::resultFlags(longShift(Direction::right, b, a, k), f) with { cf = b.bit(k - n - 1), af = false, of = bne(top(a, 0), b.bit(n - k)) },
             bsf => scanFlags(Half::low, a, f),
             bsr => scanFlags(Half::high, a, f),
             aaa => lowDigitFlags(a + Bits::ofNat(n, lowDigitStep(6, a, f)), f),
             aas => lowDigitFlags(a - Bits::ofNat(n, lowDigitStep(6, a, f)), f),
-            aad => plus(Bits::slice(a, 0, 8), Bits::field(a, 8, 8) * Bits::toNat(b), f),
+            aad => plus(a.slice(0, 8), a.field(8, 8) * b.toNat(), f),
             _ => cleared(f)
         }
     }
 
-    fn amdFlags({ n: Nat }, scanKeeps: Bool, f: Flags, a, b: Bits(n), k: Nat, x: ChipResult) → Flags {
+    fn amdFlags({ n: ℕ }, scanKeeps: Bool, f: Flags, a, b: Bits(n), k: ℕ, x: ChipResult) → Flags {
         match x {
             mul => f,
             imul => f,
@@ -89,12 +89,12 @@ namespace Results {
             rorImm => f with { af = true, of = bne(top(b, 0), top(b, 1)) },
             rcr => f with { af = true, of = bne(top(b, 0), top(b, 1)) },
             shrd => {
-                let x = longShift(Direction::right, b, b, k);
+                let x := longShift(Direction::right, b, b, k);
                 Scalar::resultFlags(x, f) with { cf = false, af = true, of = bne(top(x, 0), top(x, 1)) }
             },
-            rol => f with { of = bne(top(b, 0), Bits::bit(b, 0)) },
-            rolImm => f with { of = bne(top(b, 0), Bits::bit(b, 0)) },
-            rcl => f with { of = bne(top(b, 0), Bits::msb(Direction::rotateWithCarry(f.cf, a, k, Direction::left))) },
+            rol => f with { of = bne(top(b, 0), b.bit(0)) },
+            rolImm => f with { of = bne(top(b, 0), b.bit(0)) },
+            rcl => f with { of = bne(top(b, 0), Direction::rotateWithCarry(f.cf, a, k, Direction::left).msb()) },
             bsf => if scanKeeps { f } else { scanFlags(Half::low, a, f) },
             bsr => if scanKeeps { f } else { scanFlags(Half::high, a, f) },
             tzcnt => cleared(f) with { of = f.of },
@@ -109,45 +109,45 @@ namespace Results {
             aas => minus(a, lowDigitStep(0x106, a, f), f),
             daa => plus(a, digitsStep(a, f), f),
             das => minus(a, digitsStep(a, f), f),
-            aad => plus(Bits::slice(a, 0, 8), Bits::field(a, 8, 8) * Bits::toNat(b), f),
+            aad => plus(a.slice(0, 8), a.field(8, 8) * b.toNat(), f),
             _ => cleared(f)
         }
     }
 
     // The inputs are the old flags, the width, two operands and a count.
-    fn flags(chip: Chip, x: Nat → Nat, u: ChipResult) → Flags {
-        let f = Flags::ofBits(Bits::ofNat(64, x(0)));
+    fn flags(chip: Chip, x: ℕ → ℕ, u: ChipResult) → Flags {
+        let f := Flags::ofBits(Bits::ofNat(64, x(0)));
         {
-            let a = Bits::ofNat(x(1), x(2));
+            let a := Bits::ofNat(x(1), x(2));
             {
-                let b = Bits::ofNat(x(1), x(3));
-                if Chip::isIntel(chip) { intelFlags(f, a, b, x(4), u) } else { amdFlags(List::contains([Chip::zen1, Chip::zen2, Chip::zen3], chip), f, a, b, x(4), u) }
+                let b := Bits::ofNat(x(1), x(3));
+                if chip.isIntel() { intelFlags(f, a, b, x(4), u) } else { amdFlags([Chip::zen1, Chip::zen2, Chip::zen3].contains(chip), f, a, b, x(4), u) }
             }
         }
     }
 
     // Intel continues with the destination, AMD with the fill.
-    fn longShiftOn(chip: Chip, direction: Direction, a, fill, k: Nat) → Nat {
-        let next = if Chip::isIntel(chip) { a } else { fill };
-        Bits::toNat(longShift(direction, Bits::ofNat(16, fill), Bits::ofNat(16, next), k))
+    fn longShiftOn(chip: Chip, direction: Direction, a, fill, k: ℕ) → ℕ {
+        let next := if chip.isIntel() { a } else { fill };
+        longShift(direction, Bits::ofNat(16, fill), Bits::ofNat(16, next), k).toNat()
     }
 
     // The first NaN in the order Intel adds. Of four lanes: the partner, the lane, their sum, then
     // the same in the other pair. Of two: the lane, the partner, their sum.
-    fn dotNan(width, lane: Nat, term: Nat → Nat) → Option<Nat> {
-        let t = if beq(width, 32) { Ieee::single } else { Ieee::double };
+    fn dotNan(width, lane: ℕ, term: ℕ → ℕ) → Option<ℕ> {
+        let t := if beq(width, 32) { Ieee::single } else { Ieee::double };
         {
-            let order = if beq(width, 64) { [lane, Nat::xor(lane, 1), 2 + lane] } else { [Nat::xor(lane, 1), lane, 4 + lane, Nat::xor(lane, 3), Nat::xor(lane, 2), 4 + Nat::xor(lane, 2)] };
-            List::find_opt(|x| Ieee::isNan(Ieee::unpack(t, Mxcsr::initial, Bits::ofNat(FloatFormat::width(t), x))), List::map(term, order))
+            let order := if beq(width, 64) { [lane, lane.xor(1), 2 + lane] } else { [lane.xor(1), lane, 4 + lane, lane.xor(3), lane.xor(2), 4 + lane.xor(2)] };
+            List::find_opt(λ x => Ieee::isNan(Ieee::unpack(t, Mxcsr::initial, Bits::ofNat(t.width(), x))), List::map(term, order))
         }
     }
 
-    fn fieldWidth(length: Nat) → Nat { if beq(length, 0) { 64 } else { length } }
+    fn fieldWidth(length: ℕ) → ℕ { if beq(length, 0) { 64 } else { length } }
 
     // The number as FBLD loads it. A bad digit counts with its binary value.
-    fn rounded(x: X87Value) → Option<Nat> {
+    fn rounded(x: X87Value) → Option<ℕ> {
         match x {
-            number(v, _) => Some(Bits::toNat(Extended::round(X87::initial.control, Nil, Ieee::exactly(v)).value)),
+            number(v, _) => Some(Extended::round(X87::initial.control, [], Ieee::exactly(v)).value.toNat()),
             _ => None
         }
     }
@@ -155,17 +155,17 @@ namespace Results {
 
 namespace Chip {
     // The result, given input number `i` as `x i`, in the order that the instruction lists them.
-    fn undefinedResult(chip: Chip, width: Nat, x: Nat → Nat, u: ChipResult) → Option<Nat> {
+    fn undefinedResult(chip: Chip, width: ℕ, x: ℕ → ℕ, u: ChipResult) → Option<ℕ> {
         match u {
             longShld => Some(Results::longShiftOn(chip, Direction::left, x(0), x(1), x(2))),
             longShrd => Some(Results::longShiftOn(chip, Direction::right, x(0), x(1), x(2))),
             bswap16 => Some(0),
-            extrq => Some(Bits::field(Bits::ofNat(64, x(0)), x(3), Results::fieldWidth(x(2)))),
-            insertq => Some(Bits::toNat(Bits::splice(Bits::ofNat(64, x(0)), x(3), Bits::ofNat(Results::fieldWidth(x(2)), x(1))))),
+            extrq => Some(Bits::ofNat(64, x(0)).field(x(3), Results::fieldWidth(x(2)))),
+            insertq => Some(Bits::ofNat(64, x(0)).splice(x(3), Bits::ofNat(Results::fieldWidth(x(2)), x(1))).toNat()),
             badDecimal => Results::rounded(Extended::ofDecimal(Bits::ofNat(80, x(0)))),
             remainderStep => Some(x(0) % 32),
-            dotNan => Results::dotNan(width, x(0), |i| x(i + 1)),
-            leafBeyond => if beq(x(0), 0) { None } else { Some(if Chip::isIntel(chip) { x(1) } else { 0 }) },
+            dotNan => Results::dotNan(width, x(0), λ i => x(i + 1)),
+            leafBeyond => if beq(x(0), 0) { None } else { Some(if chip.isIntel() { x(1) } else { 0 }) },
             failedRandom => None,
             realVerw => None,
             rcp => None,
@@ -193,41 +193,41 @@ namespace Chip {
             biasesAdjacent => None,
             biasSkipsDenormal => None,
             looseFunctions => Some(0),
-            logic => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            mul => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            imul => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            div => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            idiv => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            shl => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            shr => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            sar => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            rol => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            ror => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            rcl => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            rcr => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            shld => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            shrd => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            bitTest => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            bsf => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            bsr => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            tzcnt => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            lzcnt => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            blsi => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            blsmsk => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            blsr => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            andn => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            bextr => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            bzhi => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            aaa => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            aas => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            daa => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            das => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            aam => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            aad => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            controlMove => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            modeChange => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            rolImm => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u)))),
-            rorImm => Some(Bits::toNat(Flags::toBits(Results::flags(chip, x, u))))
+            logic => Some(Results::flags(chip, x, u).toBits().toNat()),
+            mul => Some(Results::flags(chip, x, u).toBits().toNat()),
+            imul => Some(Results::flags(chip, x, u).toBits().toNat()),
+            div => Some(Results::flags(chip, x, u).toBits().toNat()),
+            idiv => Some(Results::flags(chip, x, u).toBits().toNat()),
+            shl => Some(Results::flags(chip, x, u).toBits().toNat()),
+            shr => Some(Results::flags(chip, x, u).toBits().toNat()),
+            sar => Some(Results::flags(chip, x, u).toBits().toNat()),
+            rol => Some(Results::flags(chip, x, u).toBits().toNat()),
+            ror => Some(Results::flags(chip, x, u).toBits().toNat()),
+            rcl => Some(Results::flags(chip, x, u).toBits().toNat()),
+            rcr => Some(Results::flags(chip, x, u).toBits().toNat()),
+            shld => Some(Results::flags(chip, x, u).toBits().toNat()),
+            shrd => Some(Results::flags(chip, x, u).toBits().toNat()),
+            bitTest => Some(Results::flags(chip, x, u).toBits().toNat()),
+            bsf => Some(Results::flags(chip, x, u).toBits().toNat()),
+            bsr => Some(Results::flags(chip, x, u).toBits().toNat()),
+            tzcnt => Some(Results::flags(chip, x, u).toBits().toNat()),
+            lzcnt => Some(Results::flags(chip, x, u).toBits().toNat()),
+            blsi => Some(Results::flags(chip, x, u).toBits().toNat()),
+            blsmsk => Some(Results::flags(chip, x, u).toBits().toNat()),
+            blsr => Some(Results::flags(chip, x, u).toBits().toNat()),
+            andn => Some(Results::flags(chip, x, u).toBits().toNat()),
+            bextr => Some(Results::flags(chip, x, u).toBits().toNat()),
+            bzhi => Some(Results::flags(chip, x, u).toBits().toNat()),
+            aaa => Some(Results::flags(chip, x, u).toBits().toNat()),
+            aas => Some(Results::flags(chip, x, u).toBits().toNat()),
+            daa => Some(Results::flags(chip, x, u).toBits().toNat()),
+            das => Some(Results::flags(chip, x, u).toBits().toNat()),
+            aam => Some(Results::flags(chip, x, u).toBits().toNat()),
+            aad => Some(Results::flags(chip, x, u).toBits().toNat()),
+            controlMove => Some(Results::flags(chip, x, u).toBits().toNat()),
+            modeChange => Some(Results::flags(chip, x, u).toBits().toNat()),
+            rolImm => Some(Results::flags(chip, x, u).toBits().toNat()),
+            rorImm => Some(Results::flags(chip, x, u).toBits().toNat())
         }
     }
 }

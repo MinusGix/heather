@@ -6,51 +6,51 @@ import std::num::nat;
 import std::core::bool;
 
 struct LabelTable {
-    index_of: Nat → Nat,
-    offset_of: Nat → Nat,
-    name_at: Nat → Nat,
-    depth: Nat
+    index_of: ℕ → ℕ,
+    offset_of: ℕ → ℕ,
+    name_at: ℕ → ℕ,
+    depth: ℕ
 }
 
-fn LabelTable::labels(t: LabelTable) → Nat → Nat { λ n => t.offset_of(n) }
+fn LabelTable::labels(t: LabelTable) → ℕ → ℕ { λ n => t.offset_of(n) }
 
-fn LabelTable::has(t: LabelTable, n: Nat) → Bool { Bool::and(leb(Succ(t.index_of(n)), t.depth), asm_same(t.name_at(t.index_of(n)), n)) }
+fn LabelTable::has(t: LabelTable, n: ℕ) → Bool { leb(Succ(t.index_of(n)), t.depth) && asm_same(t.name_at(t.index_of(n)), n) }
 
-fn LabelTable::target_ok(t: LabelTable, target: Nat) → Bool {
+fn LabelTable::target_ok(t: LabelTable, target: ℕ) → Bool {
     match target {
-        Zero => false,
-        Succ(_) => LabelTable::has(t, target)
+        0 => false,
+        _ + 1 => t.has(target)
     }
 }
 
 fn LabelTable::targets_ok(t: LabelTable, item: Asm) → Bool {
     match item {
-        Jcc(_, target) => LabelTable::target_ok(t, target),
-        Jmp(target) => LabelTable::target_ok(t, target),
-        JccShort(_, target) => LabelTable::target_ok(t, target),
-        JmpShort(target) => LabelTable::target_ok(t, target),
-        CallTo(target) => LabelTable::target_ok(t, target),
+        Jcc(_, target) => t.target_ok(target),
+        Jmp(target) => t.target_ok(target),
+        JccShort(_, target) => t.target_ok(target),
+        JmpShort(target) => t.target_ok(target),
+        CallTo(target) => t.target_ok(target),
         _ => true,
     }
 }
 
-fn LabelTable::item_ok(t: LabelTable, i, here, name: Nat, item: Asm) → Bool {
-    Bool::and(asm_same(t.name_at(i), name), Bool::and(match name {
-        Zero => true,
-        Succ(_) => Bool::and(asm_same(t.index_of(name), i), asm_same(t.offset_of(name), here))
-    }, Bool::and(item_lands(LabelTable::labels(t), here, item), LabelTable::targets_ok(t, item))))
+fn LabelTable::item_ok(t: LabelTable, i, here, name: ℕ, item: Asm) → Bool {
+    asm_same(t.name_at(i), name) && (match name {
+        0 => true,
+        _ + 1 => asm_same(t.index_of(name), i) && asm_same(t.offset_of(name), here)
+    } && (item_lands(t.labels(), here, item) && t.targets_ok(item)))
 }
 
-fn LabelTable::checked(t: LabelTable, p: Prog, depth, end: Nat) → Bool {
+fn LabelTable::checked(t: LabelTable, p: Prog, depth, end: ℕ) → Bool {
     match p generalizing (depth, end) {
-        Start => Bool::and(asm_same(depth, 0), asm_same(end, 0)),
+        Start => asm_same(depth, 0) && asm_same(end, 0),
         At(q, name, item) with (ih) => match depth {
-            Zero => false,
-            Succ(i) => Bool::and(leb(asm_len(item), end), Bool::and(LabelTable::item_ok(t, i, sub(end, asm_len(item)), name, item), ih(i, sub(end, asm_len(item))))),
+            0 => false,
+            i + 1 => leb(asm_len(item), end) && (t.item_ok(i, sub(end, asm_len(item)), name, item) && ih(i, sub(end, asm_len(item)))),
         },
     }
 }
 
-theorem LabelTable::has_named(t: LabelTable, n: Nat, h: LabelTable::has(t, n) == true): t.name_at(t.index_of(n)) == n { asm_same_eq(t.name_at(t.index_of(n)), n, Bool::and_true_split(leb(Succ(t.index_of(n)), t.depth), asm_same(t.name_at(t.index_of(n)), n), h).right) }
+theorem LabelTable::has_named(t: LabelTable, n: ℕ, h: t.has(n)): t.name_at(t.index_of(n)) = n { asm_same_eq(t.name_at(t.index_of(n)), n, Bool::and_true_split(leb(Succ(t.index_of(n)), t.depth), asm_same(t.name_at(t.index_of(n)), n), h).right) }
 
-theorem LabelTable::has_index(t: LabelTable, n: Nat, h: LabelTable::has(t, n) == true): t.index_of(n) < t.depth { le_of_leb(Succ(t.index_of(n)), t.depth, Bool::and_true_split(leb(Succ(t.index_of(n)), t.depth), asm_same(t.name_at(t.index_of(n)), n), h).left) }
+theorem LabelTable::has_index(t: LabelTable, n: ℕ, h: t.has(n)): t.index_of(n) < t.depth { le_of_leb(Succ(t.index_of(n)), t.depth, Bool::and_true_split(leb(Succ(t.index_of(n)), t.depth), asm_same(t.name_at(t.index_of(n)), n), h).left) }

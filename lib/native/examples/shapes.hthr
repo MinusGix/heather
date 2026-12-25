@@ -12,17 +12,17 @@ fn choose::native → Native(choose) { by read }
 
 // What comes after a match is there once.
 fn larger(x, y: u64) → u64 {
-    let m = if x < y { y } else { x };
+    let m := if x < y { y } else { x };
     m + m * m
 }
 
 fn larger::native → Native(larger) { by read }
 
-fn both(x, y: u64) → Pair<u64, Bool> { (x + y, x == y) }
+fn both(x, y: u64) → u64 × Bool { (x + y, x == y) }
 
 fn both::native → Native(both) { by read }
 
-fn swap(p: Pair<Pair<u64, Bool>, u8>) → Pair<u8, Pair<Bool, u64>> {
+fn swap(p: (u64 × Bool) × u8) → u8 × Bool × u64 {
     match p {
         (q, c) => (c, (q.snd, q.fst))
     }
@@ -53,7 +53,7 @@ fn plan(n, k: u64, v: u8) → Move(n) { if h: k < n { if v == 0 { Move::ahead(k,
 fn plan::native → Native(plan) { by read }
 
 fn carry_out(n: u64, m: Move(n), xs: List<u8>, room: n.toNat() <= xs.len()) → List<u8> {
-    let mut to = xs;
+    let mut to := xs;
     match m {
         stop => {},
         ahead(k, low) => {
@@ -75,7 +75,7 @@ fn planned::native → Native(planned) { by read }
 fn tested_twice(xs: List<u8>, i, n: u64, room: n.toNat() <= xs.len()) → u8 {
     if i < n {
         if i < n { xs[i] } else {
-            let no: Empty = by omega;
+            let no: Empty := by omega;
             false_elim(no)
         }
     } else { 0 }
@@ -86,13 +86,13 @@ fn tested_twice::native → Native(tested_twice) { by read }
 // ## Functions as arguments
 fn twice_over({ A: Sort }, f: A → A, x: A) → A { f(f(x)) }
 
-fn add_four_times(x, y: u32) → u32 { twice_over(|a: u32| twice_over(|b: u32| b + y, a), x) }
+fn add_four_times(x, y: u32) → u32 { twice_over(λ(a: u32) => twice_over(λ(b: u32) => b + y, a), x) }
 
 fn add_four_times::native → Native(add_four_times) { by read }
 
 // ## Loops
 fn total(n: u64) → u64 {
-    let mut sum = 0;
+    let mut sum := 0;
     for i in n {
         sum := sum + i;
     }
@@ -101,8 +101,8 @@ fn total(n: u64) → u64 {
 
 // A loop as a value, twice, and in one arm of a match.
 fn totals(n, m: u64) → u64 {
-    let a = total(n);
-    let b = if n == m { a } else { total(m + a) };
+    let a := total(n);
+    let b := if n == m { a } else { total(m + a) };
     a ⊕ b
 }
 
@@ -115,11 +115,11 @@ struct Pairs {
     j: u64
 }
 
-fn left(n, i: u64) → Nat { n.toNat() - i.toNat() }
+fn left(n, i: u64) → ℕ { n.toNat() - i.toNat() }
 
 fn partner_from(xs: List<u8>, n, i: u64, room: n.toNat() <= xs.len(), low: i < n, j: u64) → Pass<u64, Option<u64>>(left(n), j) { if j < n { if xs[i] == xs[j] && i != j { Done(Some(j)) } else { Again(Lower::mk(j + 1, Squash::mk(by omega))) } } else { Done(None) } }
 
-fn partner(xs: List<u8>, n, i: u64, room: n.toNat() <= xs.len(), low: i < n) → Option<u64> { Loop::run(Loop::mk(left(n), |j| partner_from(xs, n, i, room, low, j)), 0) }
+fn partner(xs: List<u8>, n, i: u64, room: n.toNat() <= xs.len(), low: i < n) → Option<u64> { Loop::mk(left(n), λ j => partner_from(xs, n, i, room, low, j)).run(0) }
 
 fn repeated_from(xs: List<u8>, n: u64, room: n.toNat() <= xs.len(), i: u64) → Pass<u64, Option<Pairs>>(left(n), i) {
     if h: i < n {
@@ -130,7 +130,7 @@ fn repeated_from(xs: List<u8>, n: u64, room: n.toNat() <= xs.len(), i: u64) → 
     } else { Done(None) }
 }
 
-fn repeated(xs: List<u8>, n: u64, room: n.toNat() <= xs.len()) → Option<Pairs> { Loop::run(Loop::mk(left(n), |i| repeated_from(xs, n, room, i)), 0) }
+fn repeated(xs: List<u8>, n: u64, room: n.toNat() <= xs.len()) → Option<Pairs> { Loop::mk(left(n), λ i => repeated_from(xs, n, room, i)).run(0) }
 
 fn repeated::native → Native(repeated) { by read }
 
@@ -145,7 +145,7 @@ fn pick(b: Bool, x, y: u16) → u16 {
 
 fn greatest(x, y: u16) → u16 { pick(leb(y.toNat(), x.toNat()), x, y) }
 
-theorem greatest_is(x, y: u16): greatest(x, y) == Native::Form::by_test(leb(y.toNat(), x.toNat()), |_| x, |_| y) { Native::Form::by_test_is(_, _, _, _, |h| Native::mapped(|b| pick(b, x, y), h).trans(BitVec::ofNat_toNat(x)), |h| Native::mapped(|b| pick(b, x, y), h).trans(BitVec::ofNat_toNat(y))) }
+theorem greatest_is(x, y: u16): greatest(x, y) = Native::Form::by_test(leb(y.toNat(), x.toNat()), λ _ => x, λ _ => y) { Native::Form::by_test_is(_, _, _, _, λ h => Native::mapped(λ b => pick(b, x, y), h).trans(BitVec::ofNat_toNat(x)), λ h => Native::mapped(λ b => pick(b, x, y), h).trans(BitVec::ofNat_toNat(y))) }
 
 register native greatest_is;
 

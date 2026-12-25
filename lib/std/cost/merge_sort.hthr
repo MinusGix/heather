@@ -35,9 +35,9 @@ import std::tactic::ground;
 
 fn merge<A, K: Compare>(key: A → K, xs, ys: List<A>) → List<A> decreases xs.len() + ys.len() {
     match (xs, ys) {
-        (Nil, _) => ys,
-        (_, Nil) => xs,
-        (Cons(x, more), Cons(y, rest)) => if key(x) <= key(y) { [x, ..merge(key, more, ys)] } else { [y, ..merge(key, xs, rest)] },
+        ([], _) => ys,
+        (_, []) => xs,
+        ([x, ..more], [y, ..rest]) => if key(x) <= key(y) { [x, ..merge(key, more, ys)] } else { [y, ..merge(key, xs, rest)] },
     }
 }
 
@@ -53,9 +53,9 @@ fn merge_sort<A, K: Compare>(key: A → K, xs: List<A>) → List<A> decreases xs
 // changes `merge` has to change them too, and nothing here notices if not (issues/count-a-program-from-its-text.md).
 fn merge::comparisons<A, K: Compare>(key: A → K, xs, ys: List<A>) → ℕ decreases xs.len() + ys.len() {
     match (xs, ys) {
-        (Nil, _) => 0,
-        (_, Nil) => 0,
-        (Cons(x, more), Cons(y, rest)) => 1 + if key(x) <= key(y) { merge::comparisons(key, more, ys) } else { merge::comparisons(key, xs, rest) },
+        ([], _) => 0,
+        (_, []) => 0,
+        ([x, ..more], [y, ..rest]) => 1 + if key(x) <= key(y) { merge::comparisons(key, more, ys) } else { merge::comparisons(key, xs, rest) },
     }
 }
 
@@ -70,9 +70,9 @@ fn merge_sort::comparisons<A, K: Compare>(key: A → K, xs: List<A>) → ℕ dec
 theorem len_merge<A, K: Compare>(key: A → K, xs, ys: List<A>): merge(key, xs, ys).len() = xs.len() + ys.len() decreases xs.len() + ys.len() {
     rw(merge);
     match (xs, ys) {
-        (Nil, _) => Refl(),
-        (Cons(x, more), Nil) => by omega,
-        (Cons(x, more), Cons(y, rest)) => if first: key(x) <= key(y) {
+        ([], _) => Refl(),
+        ([x, ..more], []) => by omega,
+        ([x, ..more], [y, ..rest]) => if first: key(x) <= key(y) {
             have ih := len_merge(key, more, [y, ..rest]);
             by omega
         } else {
@@ -85,9 +85,9 @@ theorem len_merge<A, K: Compare>(key: A → K, xs, ys: List<A>): merge(key, xs, 
 theorem merge_comparisons<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::comparisons(key, xs, ys) <= xs.len() + ys.len() decreases xs.len() + ys.len() {
     rw(merge::comparisons);
     match (xs, ys) {
-        (Nil, _) => by omega,
-        (Cons(x, more), Nil) => by omega,
-        (Cons(x, more), Cons(y, rest)) => if first: key(x) <= key(y) {
+        ([], _) => by omega,
+        ([x, ..more], []) => by omega,
+        ([x, ..more], [y, ..rest]) => if first: key(x) <= key(y) {
             have ih := merge_comparisons(key, more, [y, ..rest]);
             by omega
         } else {
@@ -125,9 +125,9 @@ theorem merge_sort_comparisons<A, K: Compare>(key: A → K, xs: List<A>): merge_
 theorem perm_merge<A, K: Compare>(key: A → K, xs, ys: List<A>): Perm(A, xs ++ ys, merge(key, xs, ys)) decreases xs.len() + ys.len() {
     rw(merge);
     match (xs, ys) {
-        (Nil, _) => perm_refl(ys),
-        (Cons(x, more), Nil) => perm_eq(_, _, append_nil([x, ..more])),
-        (Cons(x, more), Cons(y, rest)) => if first: key(x) <= key(y) { perm_cons(x, _, _, perm_merge(key, more, [y, ..rest])) } else {
+        ([], _) => perm_refl(ys),
+        ([x, ..more], []) => perm_eq(_, _, append_nil([x, ..more])),
+        ([x, ..more], [y, ..rest]) => if first: key(x) <= key(y) { perm_cons(x, _, _, perm_merge(key, more, [y, ..rest])) } else {
             perm_trans(_, _, _, perm_sym(_, _, perm_middle(y, [x, ..more], rest)), perm_cons(y, _, _, perm_merge(key, [x, ..more], rest)))
         },
     }
@@ -164,9 +164,9 @@ theorem InOrder::first<A, K: Compare>({ key: A → K }, { x, y: A }, { more: Lis
 theorem sorted_merge<A, K: Compare>(key: A → K, xs, ys: List<A>, hx: InOrder(key, xs), hy: InOrder(key, ys)): InOrder(key, merge(key, xs, ys)) decreases xs.len() + ys.len() {
     rw(merge);
     match (xs, ys) {
-        (Nil, _) => hy,
-        (Cons(x, more), Nil) => hx,
-        (Cons(x, more), Cons(y, rest)) => if first: key(x) <= key(y) {
+        ([], _) => hy,
+        ([x, ..more], []) => hx,
+        ([x, ..more], [y, ..rest]) => if first: key(x) <= key(y) {
             ⟨λ z here => match mem_merge(key, more, [y, ..rest], z, here) {
                 Inl(left) => hx.fst(z, left),
                 Inr(right) => K.le_trans(first, InOrder::first(hy, right)),
@@ -182,10 +182,10 @@ theorem sorted_merge<A, K: Compare>(key: A → K, xs, ys: List<A>, hx: InOrder(k
 
 theorem InOrder::short<A, K: Compare>(key: A → K, xs: List<A>, few: xs.len() < 2): InOrder(key, xs) {
     match xs {
-        Nil => Triv,
-        Cons(x, more) => match more {
-            Nil => (λ z none => match none {}, Triv),
-            Cons(_, _) => match (by omega: Empty) {},
+        [] => Triv,
+        [x, ..more] => match more {
+            [] => (λ z none => match none {}, Triv),
+            [_, .._] => match (by omega: Empty) {},
         },
     }
 }
@@ -206,14 +206,14 @@ fn with_key<A, K: Compare>(key: A → K, k: K, xs: List<A>) → List<A> { xs.fil
 theorem stable_merge<A, K: Compare>(key: A → K, k: K, xs, ys: List<A>, hx: InOrder(key, xs)): with_key(key, k, merge(key, xs, ys)) = with_key(key, k, xs) ++ with_key(key, k, ys) decreases xs.len() + ys.len() {
     rw(merge);
     match (xs, ys) {
-        (Nil, _) => Refl(),
-        (Cons(x, more), Nil) => append_nil(_),
-        (Cons(x, more), Cons(y, rest)) => if first: key(x) <= key(y) {
+        ([], _) => Refl(),
+        ([x, ..more], []) => append_nil(_),
+        ([x, ..more], [y, ..rest]) => if first: key(x) <= key(y) {
             have ih := stable_merge(key, k, more, [y, ..rest], hx.snd);
             append_filtered(x, _, _, _, K.is_eq(key(x), k), ih)
         } else {
             have ih := stable_merge(key, k, [x, ..more], rest, hx);
-            have none: K.is_eq(key(y), k) = true → with_key(key, k, [x, ..more]) = Nil := λ mine => filter_none(_, _, λ z here => by ground(K.eq_bit(key(y), k), K.eq_bit(key(z), k), InOrder::first(hx, here), first, mine));
+            have none: K.is_eq(key(y), k) → with_key(key, k, [x, ..more]) = [] := λ mine => filter_none(_, _, λ z here => by ground(K.eq_bit(key(y), k), K.eq_bit(key(z), k), InOrder::first(hx, here), first, mine));
             append_filtered_right(y, _, _, _, K.is_eq(key(y), k), none, ih)
         },
     }

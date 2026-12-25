@@ -50,15 +50,15 @@ namespace MiscMsr {
 
     fn admit(c: CpuModel, v: Bits(64), z: MiscMsr) → Sem(Unit) {
         match z {
-            userMsrCtl => Fault::gpIf((! CpuModel::canonical(c, v)) || bne(Bits::slice(v, 1, 11), bv(0, 11))),
-            pasid => Fault::gpIf(! Bits::subsetOf(v, pasidBits))
+            userMsrCtl => Fault::gpIf((! c.canonical(v)) || bne(v.slice(1, 11), bv(0, 11))),
+            pasid => Fault::gpIf(! v.subsetOf(pasidBits))
         }
     }
 
     fn write(reg: MiscMsr, v: Bits(64)) → Sem(Unit) {
         <- admit((<- Sem::cpu), v, reg);
-        Sem::modifyRegs(|r| assign(r, v, reg))
+        Sem::modifyRegs(λ r => assign(r, v, reg))
     }
 
-    fn spec(reg: MiscMsr) → MsrSpec { MsrSpec::serializing(|x| CpuModel::has(x, feature(reg)), |r| Sem::pure(read(r, reg)), write(reg)) }
+    fn spec(reg: MiscMsr) → MsrSpec { MsrSpec::serializing(λ x => x.has(reg.feature()), λ r => Sem::pure(read(r, reg)), reg.write()) }
 }

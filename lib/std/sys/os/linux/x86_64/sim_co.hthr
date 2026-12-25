@@ -5,33 +5,33 @@ import self::sim_paid;
 import std::codata::coitree::eutt;
 
 struct LinuxSimCo<M>(io: LinuxIo<M>, t: CoTree<BitVec(64)>(Events::linux()), state: MachineState<M>) {
-    drop: Nat,
+    drop: ℕ,
     paid: SimPaidProgram(io, CoTree::program(Events::linux(), CoTree::after(Events::linux(), drop, t)), state)
 }
 
 theorem LinuxSimCo::back<M>(io: LinuxIo<M>, t: CoTree<BitVec(64)>(Events::linux()), before, after: MachineState<M>, steps: LinuxSteps(io, before, after), sim: LinuxSimCo<M>(io, t, after)): LinuxSimCo<M>(io, t, before) { LinuxSimCo::mk(sim.drop, λ n => paid_back(io, CoTree::approx(Events::linux(), n, CoTree::after(Events::linux(), sim.drop, t)), before, after, steps, sim.paid(n))) }
 
 theorem LinuxSimCo::sim_program<M>(io: LinuxIo<M>, t: CoTree<BitVec(64)>(Events::linux()), s: MachineState<M>, sim: LinuxSimCo<M>(io, t, s)): SimProgram(io, CoTree::program(Events::linux(), t), s) {
-    let u = CoTree::after(Events::linux(), sim.drop, t);
+    let u := CoTree::after(Events::linux(), sim.drop, t);
     Program::sim_refines(io, CoTree::program(Events::linux(), t), CoTree::program(Events::linux(), u), Eutt::after(Events::linux(), sim.drop, t).forward, s, SimProgram::of_paid(io, CoTree::program(Events::linux(), u), s, sim.paid))
 }
 
-theorem LinuxSimCo::sim_at<M>(io: LinuxIo<M>, t: CoTree<BitVec(64)>(Events::linux()), s: MachineState<M>, sim: LinuxSimCo<M>(io, t, s), n: Nat): Sim(io, CoTree::approx(Events::linux(), n, t), s) { LinuxSimCo::sim_program(io, t, s, sim, n) }
+theorem LinuxSimCo::sim_at<M>(io: LinuxIo<M>, t: CoTree<BitVec(64)>(Events::linux()), s: MachineState<M>, sim: LinuxSimCo<M>(io, t, s), n: ℕ): Sim(io, CoTree::approx(Events::linux(), n, t), s) { LinuxSimCo::sim_program(io, t, s, sim, n) }
 
-theorem LinuxSimCo::produced<M, S>(io: LinuxIo<M>, clock: CoITree(S, BitVec(64), Events::linux()), root: S, s: MachineState<M>, sim: LinuxSimCo<M>(io, @CoTree::mk(BitVec(64), Events::linux(), S, root, clock), s), tr: Trace<BitVec(64)>(Events::linux()), produced: Program::Produces(Events::linux(), CoTree::program(Events::linux(), @CoTree::mk(BitVec(64), Events::linux(), S, root, clock)), tr), valid: Trace::LinuxValid(tr)): RunsAs<M>(io, tr, s) {
-    let t = @CoTree::mk(BitVec(64), Events::linux(), S, root, clock);
+theorem LinuxSimCo::produced<M, S>(io: LinuxIo<M>, clock: CoITree(S, BitVec(64), Events::linux()), root: S, s: MachineState<M>, sim: LinuxSimCo<M>(io, @CoTree::mk(BitVec(64), Events::linux(), S, root, clock), s), tr: Trace<BitVec(64)>(Events::linux()), produced: Program::Produces(Events::linux(), CoTree::program(Events::linux(), @CoTree::mk(BitVec(64), Events::linux(), S, root, clock)), tr), valid: tr.LinuxValid()): RunsAs<M>(io, tr, s) {
+    let t := @CoTree::mk(BitVec(64), Events::linux(), S, root, clock);
     Program::sim_produces(io, CoTree::program(Events::linux(), t), s, LinuxSimCo::sim_program(io, t, s, sim), tr, produced, valid)
 }
 
 // A forever-running process pays for each observation of spin.
-theorem linux_spin_paid<M>(io: LinuxIo<M>, inv: MachineState<M> → Sort, advance: (s: MachineState<M>) → inv(s) → Exists<MachineState<M>>(λ u => And<LinuxPlus(io, s, u), inv(u)>), n: Nat): (state: MachineState<M>) → inv(state) → SimPaid(io, CoTree::approx(Events::linux(), n, CoTree::spin<BitVec(64)>(Events::linux())), state) {
+theorem linux_spin_paid<M>(io: LinuxIo<M>, inv: MachineState<M> → Sort, advance: (s: MachineState<M>) → inv(s) → ∃ u: MachineState<M>, LinuxPlus(io, s, u) ∧ inv(u), n: ℕ): (state: MachineState<M>) → inv(state) → SimPaid(io, CoTree::approx(Events::linux(), n, CoTree::spin<BitVec(64)>(Events::linux())), state) {
     match n {
-        Zero => λ state start => paid_cut(io, state),
-        Succ(k) with (ih) => λ state start => {
-            let move = advance(state, start);
+        0 => λ state start => paid_cut(io, state),
+        k + 1 with (ih) => λ state start => {
+            let move := advance(state, start);
             paid_tau(io, CoTree::approx(Events::linux(), k, CoTree::spin<BitVec(64)>(Events::linux())), state, move.witness, move.proof.left, ih(move.witness, move.proof.right))
         }
     }
 }
 
-theorem LinuxSimCo::forever<M>(io: LinuxIo<M>, inv: MachineState<M> → Sort, advance: (s: MachineState<M>) → inv(s) → Exists<MachineState<M>>(λ u => And<LinuxPlus(io, s, u), inv(u)>), state: MachineState<M>, start: inv(state)): LinuxSimCo<M>(io, CoTree::spin<BitVec(64)>(Events::linux()), state) { LinuxSimCo::mk(0, λ n => linux_spin_paid(io, inv, advance, n, state, start)) }
+theorem LinuxSimCo::forever<M>(io: LinuxIo<M>, inv: MachineState<M> → Sort, advance: (s: MachineState<M>) → inv(s) → ∃ u: MachineState<M>, LinuxPlus(io, s, u) ∧ inv(u), state: MachineState<M>, start: inv(state)): LinuxSimCo<M>(io, CoTree::spin<BitVec(64)>(Events::linux()), state) { LinuxSimCo::mk(0, λ n => linux_spin_paid(io, inv, advance, n, state, start)) }

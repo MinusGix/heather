@@ -17,18 +17,18 @@ record Descriptor {
 }
 
 namespace Descriptor {
-    fn accessed(d: Descriptor) → Bool { Bits::bit(d.bits, 40) }
+    fn accessed(d: Descriptor) → Bool { d.bits.bit(40) }
 
-    fn setAccessed(d: Descriptor) → Descriptor { Descriptor(bits = Bits::setBit(d.bits, 40, true)) }
+    fn setAccessed(d: Descriptor) → Descriptor { Descriptor(bits = d.bits.setBit(40, true)) }
 
-    fn isSystem(d: Descriptor) → Bool { ! Bits::bit(d.bits, 44) }
+    fn isSystem(d: Descriptor) → Bool { ! d.bits.bit(44) }
 
-    fn present(d: Descriptor) → Bool { Bits::bit(d.bits, 47) }
+    fn present(d: Descriptor) → Bool { d.bits.bit(47) }
 
-    fn dpl(d: Descriptor) → Bits(2) { Bits::slice(d.bits, 45, 2) }
+    fn dpl(d: Descriptor) → Bits(2) { d.bits.slice(45, 2) }
 
     // The type field with the bit above it, so tables and gates are below 16.
-    fn type(d: Descriptor) → Bits(5) { Bits::slice(d.bits, 40, 5) }
+    fn type(d: Descriptor) → Bits(5) { d.bits.slice(40, 5) }
 
     fn localTable → Bits(5) { bv(2, 5) }
 
@@ -45,23 +45,23 @@ namespace Descriptor {
     fn trapGate → Bits(5) { bv(15, 5) }
 
     // `wanted` is a 32-bit type. Outside long mode its 16-bit form, which is 8 lower, also matches.
-    fn hasType(d: Descriptor, r: Regs, wanted: Bits(5)) → Bool { beq(type(d), wanted) || ((! r.efer.lma) && beq(type(d) | bv(8, 5), wanted)) }
+    fn hasType(d: Descriptor, r: Regs, wanted: Bits(5)) → Bool { beq(d.type(), wanted) || ((! r.efer.lma) && beq(d.type() | bv(8, 5), wanted)) }
 
-    fn systemSize(d: Descriptor) → Size16To32 { if Bits::bit(d.bits, 43) { Size16To32::b32 } else { Size16To32::b16 } }
+    fn systemSize(d: Descriptor) → Size16To32 { if d.bits.bit(43) { Size16To32::b32 } else { Size16To32::b16 } }
 
-    fn isTable(d: Descriptor, r: Regs) → Bool { List::any([localTable, availableTask, busyTask], hasType(d, r)) }
+    fn isTable(d: Descriptor, r: Regs) → Bool { [localTable, availableTask, busyTask].any(d.hasType(r)) }
 
-    fn isTaskGate(d: Descriptor, r: Regs) → Bool { (! r.efer.lma) && beq(type(d), taskGate) }
+    fn isTaskGate(d: Descriptor, r: Regs) → Bool { (! r.efer.lma) && beq(d.type(), taskGate) }
 
     // The segment a gate leads to.
-    fn gateSelector(d: Descriptor) → Selector { Selector::ofBits(Bits::slice(d.bits, 16, 16)) }
+    fn gateSelector(d: Descriptor) → Selector { Selector::ofBits(d.bits.slice(16, 16)) }
 
-    fn gateSize(d: Descriptor, r: Regs) → Size { if r.efer.lma { Size::b64 } else { Size16To32::size(systemSize(d)) } }
+    fn gateSize(d: Descriptor, r: Regs) → Size { if r.efer.lma { Size::b64 } else { d.systemSize().size() } }
 
     // The offset a gate leads to. A gate has an `upper` 8 bytes only in long mode.
     fn gateTarget(d: Descriptor, r: Regs, upper: Descriptor) → Bits(64) {
-        let offset = BitVec::append(BitVec::append(Bits::slice(upper.bits, 0, 32), Bits::slice(d.bits, 48, 16)), Bits::slice(d.bits, 0, 16));
-        Bits::zext(64, Bits::zext(Size::bits(gateSize(d, r)), offset))
+        let offset := upper.bits.slice(0, 32).append(d.bits.slice(48, 16)).append(d.bits.slice(0, 16));
+        Bits::zext(64, Bits::zext(d.gateSize(r).bits(), offset))
     }
 
     fn codeSize_match(x, y: Bool) → CodeSize {
@@ -73,26 +73,26 @@ namespace Descriptor {
         }
     }
 
-    fn codeSize(d: Descriptor) → CodeSize { codeSize_match(Bits::bit(d.bits, 53), Bits::bit(d.bits, 54)) }
+    fn codeSize(d: Descriptor) → CodeSize { codeSize_match(d.bits.bit(53), d.bits.bit(54)) }
 
-    fn kind(d: Descriptor) → SegmentKind { if Bits::bit(d.bits, 43) { SegmentKind::codeSegment(codeSize(d), Bits::bit(d.bits, 41), Bits::bit(d.bits, 42)) } else { SegmentKind::dataSegment(Bits::bit(d.bits, 54), Bits::bit(d.bits, 41), Bits::bit(d.bits, 42)) } }
+    fn kind(d: Descriptor) → SegmentKind { if d.bits.bit(43) { SegmentKind::codeSegment(d.codeSize(), d.bits.bit(41), d.bits.bit(42)) } else { SegmentKind::dataSegment(d.bits.bit(54), d.bits.bit(41), d.bits.bit(42)) } }
 
     fn limit(d: Descriptor) → Bits(32) {
-        let units = BitVec::append(Bits::slice(d.bits, 48, 4), Bits::slice(d.bits, 0, 16));
-        if Bits::bit(d.bits, 55) { BitVec::append(units, Bits::allOnes(12)) } else { Bits::zext(32, units) }
+        let units := d.bits.slice(48, 4).append(d.bits.slice(0, 16));
+        if d.bits.bit(55) { units.append(Bits::allOnes(12)) } else { Bits::zext(32, units) }
     }
 
     // A, AVL and G, and L for data. For code, L is part of `kind`.
     fn spareBits(d: Descriptor) → Bits(16) {
-        let always = Segment::accessedBit | Segment::availableBit | Segment::granularBit;
-        Bits::slice(d.bits, 40, 16) & (if Bits::bit(d.bits, 43) { always } else { always | Segment::longBit })
+        let always := Segment::accessedBit | Segment::availableBit | Segment::granularBit;
+        d.bits.slice(40, 16) & (if d.bits.bit(43) { always } else { always | Segment::longBit })
     }
 
-    fn segment(d: Descriptor, s: Selector) → Segment { Segment(selector = s, base = Bits::zext(64, BitVec::append(Bits::slice(d.bits, 56, 8), Bits::slice(d.bits, 16, 24))), limit = limit(d), kind = kind(d), dpl = dpl(d), spareBits = spareBits(d) | Segment::accessedBit) }
+    fn segment(d: Descriptor, s: Selector) → Segment { Segment(selector = s, base = Bits::zext(64, d.bits.slice(56, 8).append(d.bits.slice(16, 24))), limit = d.limit(), kind = d.kind(), dpl = d.dpl(), spareBits = d.spareBits() | Segment::accessedBit) }
 
-    fn systemSegment(d: Descriptor, s: Selector) → SystemSegment { SystemSegment(selector = s, table = SystemTable(base = segment(d, s).base, limit = limit(d)), accessRights = Bits::slice(d.bits, 40, 16)) }
+    fn systemSegment(d: Descriptor, s: Selector) → SystemSegment { SystemSegment(selector = s, table = SystemTable(base = d.segment(s).base, limit = d.limit()), accessRights = d.bits.slice(40, 16)) }
 }
 
 namespace Selector {
-    fn table(s: Selector, r: Regs) → SystemTable { if s.isLocal { r.ldtr.table } else { TableRegister::table(r.gdtr) } }
+    fn table(s: Selector, r: Regs) → SystemTable { if s.isLocal { r.ldtr.table } else { r.gdtr.table() } }
 }

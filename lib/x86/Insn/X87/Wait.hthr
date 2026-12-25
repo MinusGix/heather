@@ -17,7 +17,7 @@ namespace Wait {
     // End the delay after STI or a load of SS. A trap that it held back may be taken.
     fn endDelayForX87 → Sem(Unit) {
         let start <- Sem::startRegs;
-        <- Sem::persist(|r| r with { interruptShadow = InterruptShadow::none });
+        <- Sem::persist(λ r => r with { interruptShadow = InterruptShadow::none });
         <- Sem::whenShownIf(Choice::errorSignalFree, start.systemFlags.tf && beq(start.interruptShadow, InterruptShadow::movSs), Sem::raise(Exception::debug(DebugCause::singleStep)));
         Breakpoint::memoryBreakpoint
     }
@@ -40,6 +40,6 @@ namespace Wait {
     // outside decides whether it is ignored. SDM 1 8.7.2, APM 1 6.8.6.3.
     fn x87Wait → Sem(Unit) {
         let r <- Sem::regs;
-        Sem::when(X87::pending(r.x87), if r.cr0.ne { raiseX87Error } else { Sem::maybe(ferrFreeze) })
+        Sem::when(r.x87.pending(), if r.cr0.ne { raiseX87Error } else { ferrFreeze.maybe() })
     }
 }

@@ -31,43 +31,43 @@ import x86::Machine::Fair;
 import x86::Machine::Step;
 
 // At time `t` of a run, some processor is between two instructions of the thread, whose view is `v`.
-record Stands(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), t: Nat, v: View) {
+record Stands(n: ℕ, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), t: ℕ, v: View) {
     home: Home(n),
-    runs: calm.runs(t) == Some(home),
-    ready: Table::get((run.state(t)).processors, home.processor).status == Status::ready,
+    runs: calm.runs(t) = Some(home),
+    ready: (run.state(t)).processors.get(home.processor).status = Status::ready,
     shows: Shows(_, cfg, own, run.state(t), home, v)
 }
 
 // At time `t` or later, the thread is between two instructions and shows a view in `Q`.
-record Arrives(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), Q: Views, t: Nat) {
-    time: Nat,
+record Arrives(n: ℕ, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), Q: Views, t: ℕ) {
+    time: ℕ,
     later: Le(t, time),
     home: Home(n),
-    runs: calm.runs(time) == Some(home),
-    ready: Table::get((run.state(time)).processors, home.processor).status == Status::ready,
+    runs: calm.runs(time) = Some(home),
+    ready: (run.state(time)).processors.get(home.processor).status = Status::ready,
     view: View,
     shows: Shows(_, cfg, own, run.state(time), home, view),
     reached: Q(view),
     // On the way, no processor that runs the thread is ever stuck or stopped.
-    going: (x: Nat, k: Home(n)) → Le(t, x) → Lt(x, time) → calm.runs(x) == Some(k) → Status::runnable(Table::get((run.state(x)).processors, k.processor).status) == true
+    going: (x: ℕ, k: Home(n)) → Le(t, x) → Lt(x, time) → calm.runs(x) = Some(k) → (run.state(x)).processors.get(k.processor).status.runnable()
 }
 
 namespace Undisturbed {
     // Without a system call it gets to the view.
-    theorem settled({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, { calm: Undisturbed(_, isa, cfg, own, run) }, { K: Views }, { t: Nat }, h: Gets(_, isa, cfg, own, run, calm, K, |_| Empty, t)): Reached(_, isa, cfg, own, run, calm, K, t) {
+    theorem settled({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, { calm: Undisturbed(_, isa, cfg, own, run) }, { K: Views }, { t: ℕ }, h: Gets(_, isa, cfg, own, run, calm, K, λ _ => Empty, t)): Reached(_, isa, cfg, own, run, calm, K, t) {
         match h {
             Inl(h) => h,
             Inr(h) => false_elim(h.asks.asks.holds)
         }
     }
 
-    theorem gets_to({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), Q: Views, v: View, eventually: Eventually(own, Q, v), t: Nat, j: Home(n), runs: calm.runs(t) == Some(j), ready': statusAt(run.state(t), j.processor) == Status::ready, shows: Shows(_, cfg, own, run.state(t), j, v)): Reached(_, Isa::x86Isa, cfg, own, run, calm, Q, t) {
+    theorem gets_to({ n: ℕ }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), Q: Views, v: View, eventually: Eventually(own, Q, v), t: ℕ, j: Home(n), runs: calm.runs(t) = Some(j), ready': statusAt(run.state(t), j.processor) = Status::ready, shows: Shows(_, cfg, own, run.state(t), j, v)): Reached(_, Isa::x86Isa, cfg, own, run, calm, Q, t) {
         match eventually generalizing (t, j, runs, ready', shows) {
-            now(v, holds) => Reached(until = t, from = le_refl(t), safe = |x, k, from, before, runs| false_elim(no_time(from, before)), back = Back(home = j, runs = runs, at = At(view = v, backed = shows.backed, regs = shows.regs, holds = holds), ready = ready')),
+            now(v, holds) => Reached(until = t, from = le_refl(t), safe = λ x k from before runs => false_elim(no_time(from, before)), back = Back(home = j, runs = runs, at = At(view = v, backed = shows.backed, regs = shows.regs, holds = holds), ready = ready')),
             step(v, I, K, here, steps, _) with (rec) => {
-                let start = Back(home = j, runs = runs, at = At(view = v, backed = shows.backed, regs = shows.regs, holds = here), ready = ready');
-                let r = settled(instruction(calm, I, K, |_| Empty, |j, v, f, r, holds, regs, offers, apart| Prog::runs_mono(own := own, |_, _, _, h| SysCall::Comes::stops(h), |_, _, _, h| h, Isa::x86Isa(cfg.cpu(j.processor), r, EntryPoint::instruction), r, v.mem, steps(v, holds)(cfg.cpu(j.processor), f, r, regs, offers, apart)), t, start));
-                let w = r.back.at;
+                let start := Back(home = j, runs = runs, at = At(view = v, backed = shows.backed, regs = shows.regs, holds = here), ready = ready');
+                let r := settled(instruction(calm, I, K, λ _ => Empty, λ j v f r holds regs offers apart => Prog::runs_mono(own := own, λ _ _ _ h => SysCall::Comes::stops(h), λ _ _ _ h => h, Isa::x86Isa(cfg.cpu(j.processor), r, EntryPoint::instruction), r, v.mem, steps(v, holds)(cfg.cpu(j.processor), f, r, regs, offers, apart)), t, start));
+                let w := r.back.at;
                 in_turn(calm, r, rec(w.view, w.holds, r.until, r.back.home, r.back.runs, r.back.ready, Shows(backed = w.backed, regs = w.regs)))
             }
         }
@@ -76,8 +76,8 @@ namespace Undisturbed {
 
 // If a thread runs undisturbed, and at time `t` it is at `h`, between two instructions, and shows its view
 // `v`, from which its instructions lead to `Q`, then the machine gets the thread to `Q`.
-theorem one_thread({ n: Nat }, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), Q: Views, t: Nat, h: Home(n), v: View, runs: calm.runs(t) == Some(h), ready': Table::get((run.state(t)).processors, h.processor).status == Status::ready, shows: Shows(_, cfg, own, run.state(t), h, v), eventually: Eventually(own, Q, v)): Arrives(_, cfg, own, run, calm, Q, t) {
-    let r = Undisturbed::gets_to(calm, Q, v, eventually, t, h, runs, ready', shows);
-    let w = r.back.at;
-    Arrives(time = r.until, later = r.from, home = r.back.home, runs = r.back.runs, ready = r.back.ready, view = w.view, shows = Shows(backed = w.backed, regs = w.regs), reached = w.holds, going = |x, k, from, before, runs| (r.safe(x, k, from, before, runs)).fst)
+theorem one_thread({ n: ℕ }, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), Q: Views, t: ℕ, h: Home(n), v: View, runs: calm.runs(t) = Some(h), ready': (run.state(t)).processors.get(h.processor).status = Status::ready, shows: Shows(_, cfg, own, run.state(t), h, v), eventually: Eventually(own, Q, v)): Arrives(_, cfg, own, run, calm, Q, t) {
+    let r := Undisturbed::gets_to(calm, Q, v, eventually, t, h, runs, ready', shows);
+    let w := r.back.at;
+    Arrives(time = r.until, later = r.from, home = r.back.home, runs = r.back.runs, ready = r.back.ready, view = w.view, shows = Shows(backed = w.backed, regs = w.regs), reached = w.holds, going = λ x k from before runs => (r.safe(x, k, from, before, runs)).fst)
 }

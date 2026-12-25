@@ -20,7 +20,7 @@ inductive TaskSource {
 }
 
 namespace TaskSource {
-    fn position(x: TaskSource) → Nat {
+    fn position(x: TaskSource) → ℕ {
         match x {
             call => 0,
             iret => 1,
@@ -31,7 +31,7 @@ namespace TaskSource {
 }
 
 instance DecidableEq<TaskSource> {
-    beq := |a, b| beq(TaskSource::position(a), TaskSource::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 record TaskRequest {
@@ -52,7 +52,7 @@ inductive GuestNotice {
     // host's tables refuse it to write.
     refused(next: Bits(64), readsFirst: Option<Bool>),
     // A register of the virtual interrupt controller is about to be written.
-    writesApic(offset: Nat),
+    writesApic(offset: ℕ),
     lockedBus,
     taskSwitch(x: TaskRequest),
     exit(x: VmExit)

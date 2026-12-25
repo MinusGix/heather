@@ -40,37 +40,37 @@ record Tiles {
 namespace Tiles {
     fn initial → Tiles { Tiles(palette = bv(0, 8), startRow = bv(0, 8), tile = Table::const_(Tile(rowCount = bv(0, 8), rowBytes = bv(0, 16), row = Table::const_(bv(0, 512))))) }
 
-    fn withRows(s: Tiles, t: TReg, rows: Table<Bits(4), Bits(512)>) → Tiles { s with { tile = Table::set(s.tile, t, Table::get(s.tile, t) with { row = rows }) } }
+    fn withRows(s: Tiles, t: TReg, rows: Table<Bits(4), Bits(512)>) → Tiles { s with { tile = s.tile.set(t, s.tile.get(t) with { row = rows }) } }
 
     // The configuration as it is laid out in memory. SDM 2A LDTILECFG.
     fn config(s: Tiles) → Bits(512) {
-        let widths = Bits::ofLanes(128, 16, |t| Table::get(s.tile, TReg(number = Bits::ofNat(3, t))).rowBytes);
+        let widths := Bits::ofLanes(128, 16, λ t => s.tile.get(TReg(number = Bits::ofNat(3, t))).rowBytes);
         {
-            let heights = Bits::ofLanes(64, 8, |t| Table::get(s.tile, TReg(number = Bits::ofNat(3, t))).rowCount);
-            Bits::splice(Bits::splice(Bits::zext(512, BitVec::append(s.startRow, s.palette)), 128, widths), 384, heights)
+            let heights := Bits::ofLanes(64, 8, λ t => s.tile.get(TReg(number = Bits::ofNat(3, t))).rowCount);
+            Bits::zext(512, s.startRow.append(s.palette)).splice(128, widths).splice(384, heights)
         }
     }
 
-    fn withConfig(s: Tiles, x: Bits(512)) → Tiles { Tiles(palette = Bits::lane(x, 8, 0), startRow = Bits::lane(x, 8, 1), tile = Table::ofFn(|t| Tile(rowCount = Bits::lane(x, 8, 48 + Bits::toNat(t.number)), rowBytes = Bits::lane(x, 16, 8 + Bits::toNat(t.number)), row = Table::get(s.tile, t).row))) }
+    fn withConfig(s: Tiles, x: Bits(512)) → Tiles { Tiles(palette = x.lane(8, 0), startRow = x.lane(8, 1), tile = Table::ofFn(λ t => Tile(rowCount = x.lane(8, 48 + t.number.toNat()), rowBytes = x.lane(16, 8 + t.number.toNat()), row = s.tile.get(t).row))) }
 }
 
 namespace Tile {
-    fn fits(t: Tile) → Bool { Bits::ule(t.rowCount, bv(16, 8)) && Bits::ule(t.rowBytes, bv(64, 16)) && beq(beq(t.rowCount, bv(0, 8)), beq(t.rowBytes, bv(0, 16))) }
+    fn fits(t: Tile) → Bool { t.rowCount.ule(bv(16, 8)) && t.rowBytes.ule(bv(64, 16)) && beq(beq(t.rowCount, bv(0, 8)), beq(t.rowBytes, bv(0, 16))) }
 }
 
 namespace Tiles {
     // Whether `x` is a valid configuration for palette 1, the only one with tiles.
     fn configures(x: Bits(512)) → Bool {
-        let s = withConfig(initial, x);
-        beq(s.palette, bv(1, 8)) && beq(config(s), x) && List::all(List::range(8), |t| Tile::fits(Table::get(s.tile, TReg(number = Bits::ofNat(3, t)))))
+        let s := initial.withConfig(x);
+        beq(s.palette, bv(1, 8)) && beq(s.config(), x) && List::range(8).all(λ t => s.tile.get(TReg(number = Bits::ofNat(3, t))).fits())
     }
 }
 
 namespace Tile {
-    fn element(t: Tile, row, column: Nat) → Bits(32) { Bits::lane(Table::get(t.row, Bits::ofNat(4, row)), 32, column) }
+    fn element(t: Tile, row, column: ℕ) → Bits(32) { t.row.get(Bits::ofNat(4, row)).lane(32, column) }
 
-    fn columns(t: Tile) → Nat { Bits::toNat(t.rowBytes) / 4 }
+    fn columns(t: Tile) → ℕ { t.rowBytes.toNat() / 4 }
 
     // Configured, with rows of whole 32-bit elements.
-    fn usable(t: Tile) → Bool { bne(t.rowCount, bv(0, 8)) && beq(Bits::toNat(t.rowBytes) % 4, 0) }
+    fn usable(t: Tile) → Bool { bne(t.rowCount, bv(0, 8)) && beq(t.rowBytes.toNat() % 4, 0) }
 }

@@ -5,15 +5,15 @@ import self::bits;
 import self::nat;
 
 namespace BitVec {
-    fn word_xor(n: Nat, a, b: BitVec(n)) → BitVec(n) { bxor(a, b) }
+    fn word_xor(n: ℕ, a, b: BitVec(n)) → BitVec(n) { a.bxor(b) }
 
-    inst fn xor_monoid(implicit n: Nat) → CommMonoid<BitVec(n)>(word_xor(n)) { identity_comm_monoid(word_xor(n), ofNat(0), bxor_assoc(n), λ a => by rw(ofNat_zero(n), bxor_zero_l(n, a)), bxor_comm(n)) }
+    inst fn xor_monoid(implicit n: ℕ) → CommMonoid<BitVec(n)>(word_xor(n)) { identity_comm_monoid(word_xor(n), ofNat(0), bxor_assoc(n), λ a => by rw(ofNat_zero(n), bxor_zero_l(n, a)), bxor_comm(n)) }
 
-    fn word_or(n: Nat, a, b: BitVec(n)) → BitVec(n) { bor(a, b) }
+    fn word_or(n: ℕ, a, b: BitVec(n)) → BitVec(n) { a.bor(b) }
 
-    inst fn or_monoid(implicit n: Nat) → CommMonoid<BitVec(n)>(word_or(n)) { identity_comm_monoid(word_or(n), ofNat(0), bor_assoc(n), λ a => by rw(ofNat_zero(n), bor_zero_l(n, a)), λ a b => bor_comm(a, b)) }
+    inst fn or_monoid(implicit n: ℕ) → CommMonoid<BitVec(n)>(word_or(n)) { identity_comm_monoid(word_or(n), ofNat(0), bor_assoc(n), λ a => by rw(ofNat_zero(n), bor_zero_l(n, a)), λ a b => bor_comm(a, b)) }
 
-    fn word_and(n: Nat, a, b: BitVec(n)) → BitVec(n) { band(a, b) }
+    fn word_and(n: ℕ, a, b: BitVec(n)) → BitVec(n) { a.band(b) }
 
-    inst fn and_monoid(implicit n: Nat) → CommMonoid<BitVec(n)>(word_and(n)) { identity_comm_monoid(word_and(n), all_ones(), band_assoc(n), band_all_ones_l(n), band_comm(n)) }
+    inst fn and_monoid(implicit n: ℕ) → CommMonoid<BitVec(n)>(word_and(n)) { identity_comm_monoid(word_and(n), all_ones, band_assoc(n), band_all_ones_l(n), band_comm(n)) }
 }

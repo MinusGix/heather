@@ -19,7 +19,7 @@ inductive Tracker {
 }
 
 namespace Tracker {
-    fn position(x: Tracker) → Nat {
+    fn position(x: Tracker) → ℕ {
         match x {
             idle => 0,
             waiting => 1,
@@ -29,7 +29,7 @@ namespace Tracker {
 }
 
 instance DecidableEq<Tracker> {
-    beq := |a, b| beq(Tracker::position(a), Tracker::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 record CetControl {
@@ -51,9 +51,9 @@ record CetControl {
 }
 
 namespace CetControl {
-    fn toBits(e: CetControl) → Bits(64) { BitVec::append(e.legacyMap, Bits::ofFlags(12, [(0, e.shStkEn), (1, e.wrShStkEn), (2, e.endbrEn), (3, e.legIwEn), (4, e.noTrackEn), (5, e.suppressDis), (10, beq(e.tracker, Tracker::suppressed)), (11, beq(e.tracker, Tracker::waiting))])) }
+    fn toBits(e: CetControl) → Bits(64) { e.legacyMap.append(Bits::ofFlags(12, [(0, e.shStkEn), (1, e.wrShStkEn), (2, e.endbrEn), (3, e.legIwEn), (4, e.noTrackEn), (5, e.suppressDis), (10, beq(e.tracker, Tracker::suppressed)), (11, beq(e.tracker, Tracker::waiting))])) }
 
-    fn ofBits(x: Bits(64)) → CetControl { CetControl(shStkEn = Bits::bit(x, 0), wrShStkEn = Bits::bit(x, 1), endbrEn = Bits::bit(x, 2), legIwEn = Bits::bit(x, 3), noTrackEn = Bits::bit(x, 4), suppressDis = Bits::bit(x, 5), tracker = if Bits::bit(x, 11) { Tracker::waiting } else if Bits::bit(x, 10) { Tracker::suppressed } else { Tracker::idle }, legacyMap = Bits::slice(x, 12, 52)) }
+    fn ofBits(x: Bits(64)) → CetControl { CetControl(shStkEn = x.bit(0), wrShStkEn = x.bit(1), endbrEn = x.bit(2), legIwEn = x.bit(3), noTrackEn = x.bit(4), suppressDis = x.bit(5), tracker = if x.bit(11) { Tracker::waiting } else if x.bit(10) { Tracker::suppressed } else { Tracker::idle }, legacyMap = x.slice(12, 52)) }
 }
 
 record Cet {
@@ -68,5 +68,5 @@ record Cet {
 namespace Cet {
     fn initial → Cet { Cet(user = CetControl::ofBits(bv(0, 64)), kernel = CetControl::ofBits(bv(0, 64)), plSsp = Table::const_(bv(0, 64)), isstAddr = bv(0, 64)) }
 
-    fn save(c: Cet, level: Bits(2), ssp: Bits(64)) → Cet { c with { plSsp = Table::set(c.plSsp, level, ssp) } }
+    fn save(c: Cet, level: Bits(2), ssp: Bits(64)) → Cet { c with { plSsp = c.plSsp.set(level, ssp) } }
 }

@@ -5,8 +5,8 @@ import std::data::uf::constraints;
 
 fn eg_replay_diseqs<R, D>(es: List<EEdge<R>>, u: Constraints<EWhy<R>, D>) → Result<Result<Constraints<EWhy<R>, D>, UfConflict<EWhy<R>, D>>, EEdge<R>> {
     match es generalizing (u) {
-        Nil => Ok(Ok(u)),
-        Cons(e, rest) with (ih) => match eg_edge_inside(u.classes().state.forest, e) {
+        [] => Ok(Ok(u)),
+        [e, ..rest] with (ih) => match eg_edge_inside(u.classes().state.forest, e) {
             false => Err(e),
             true => match u.join(e.u, e.v, e.why) {
                 Err(c) => Ok(Err(c)),

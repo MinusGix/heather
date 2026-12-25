@@ -34,20 +34,20 @@ namespace Fetch {
     // Move RIP past the next byte. The answer has it, and the bytes fetched so far from its aligned 8
     // bytes, latest first. They are read at once, and the answer is `none` if those in `held` have
     // changed. APM 2 7.6.1.
-    fn nextByte(held: Bytes) → Sem(Option<Pair<Byte, Bytes>>) {
+    fn nextByte(held: Bytes) → Sem(Option<Byte × Bytes>) {
         let a <- Access::locateCode((<- Sem::regs).rip);
-        let block: Bytes = if Physical::aligned(a, 8) { Nil } else { held };
-        let bytes <- Access::fetchCode(Cons(a, Bytes::loc(block)));
-        <- Sem::modifyRegs(|r| r with { rip = r.rip + bv(1, 64) });
-        let b = List::headD(bytes, bv(0, 8));
-        Sem::pure(if beq(List::drop(1, bytes), List::map(|x| x.snd, block)) { Some((b, Cons((a, b), block))) } else { None })
+        let block: Bytes := if Physical::aligned(a, 8) { [] } else { held };
+        let bytes <- Access::fetchCode([a, ..block.loc()]);
+        <- Sem::modifyRegs(λ r => r with { rip = r.rip + bv(1, 64) });
+        let b := bytes.headD(bv(0, 8));
+        Sem::pure(if beq(List::drop(1, bytes), List::map(λ x => x.snd, block)) { Some((b, [(a, b), ..block])) } else { None })
     }
 
     // #UD, after the fault for a missing ENDBR. #NM has the same priority. SDM 3A 7.9, Intel erratum
     // GNR83.
     fn rejectOpcode<α> → Sem(α) {
         <- ControlFlow::checkEndbranch;
-        <- Sem::when((<- Sem::regs).cr0.ts || (<- Sem::regs).cr0.em, Sem::maybe(Sem::raise(Exception::deviceNotAvailable)));
+        <- Sem::when((<- Sem::regs).cr0.ts || (<- Sem::regs).cr0.em, Sem::raise(Exception::deviceNotAvailable).maybe());
         Fault::ud
     }
 
@@ -57,11 +57,11 @@ namespace Fetch {
         Fault::ud
     }
 
-    fn fetchAhead(left: Nat) → Sem(Unit) {
+    fn fetchAhead(left: ℕ) → Sem(Unit) {
         match left {
-            Zero => Sem::pure(()),
-            Succ(left) => Sem::maybe({
-                <- Sem::void(nextByte(Nil));
+            0 => Sem::pure(()),
+            left + 1 => Sem::maybe({
+                <- nextByte([]).void();
                 fetchAhead(left)
             })
         }
@@ -69,34 +69,34 @@ namespace Fetch {
 
     // Up to 32 bytes in all may be fetched, and fault first. SDM 3A 7.9; Intel erratum SPR60.
     fn tooLong<α> → Sem(α) {
-        <- if (<- Sem::shows(Choice::overlongFetchesOn)) { fetchAhead(32 - Head::maxLength) } else { Sem::whenShown(Choice::overlongFetchesNext, Sem::void(nextByte(Nil))) };
+        <- if (<- Sem::shows(Choice::overlongFetchesOn)) { fetchAhead(32 - Head::maxLength) } else { Sem::whenShown(Choice::overlongFetchesNext, nextByte([]).void()) };
         <- Sem::whenShown(Choice::endbranchBeforeLength, ControlFlow::checkEndbranch);
         Fault::gp
     }
 
-    fn mayBePrefix(b: Byte) → Bool { beq(Bits::field(b, 4, 4), 4) || List::contains([0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x66, 0x67, 0xF0, 0xF2, 0xF3], Bits::toNat(b)) }
+    fn mayBePrefix(b: Byte) → Bool { beq(b.field(4, 4), 4) || [0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x66, 0x67, 0xF0, 0xF2, 0xF3].contains(b.toNat()) }
 
     // No instruction that starts this way is longer: prefixes, 3 bytes of escape and opcode (5 with
     // VEX, EVEX or XOP), ModRM, SIB and two 4-byte constants. SDM 2A 2.1, APM 3 1.1, APX 3.1.2.
-    fn longestLength(seen: List<Byte>) → Nat {
-        let prefixes = List::length(List::takeWhile(mayBePrefix, seen));
+    fn longestLength(seen: List<Byte>) → ℕ {
+        let prefixes := List::takeWhile(mayBePrefix, seen).length();
         {
-            let vector = List::contains([0x62, 0x8F, 0xC4], Bits::toNat(List::getD(seen, prefixes, bv(0, 8))));
+            let vector := [0x62, 0x8F, 0xC4].contains(Bits::toNat(seen.getD(prefixes, bv(0, 8))));
             prefixes + (if vector { 5 } else { 3 }) + 10
         }
     }
 
-    fn rejectWithin<α>(mayOverrun: Bool, left: Nat) → Sem(α) {
+    fn rejectWithin<α>(mayOverrun: Bool, left: ℕ) → Sem(α) {
         match left {
-            Zero => {
-                <- Sem::when(mayOverrun, Sem::maybe(tooLong));
+            0 => {
+                <- Sem::when(mayOverrun, tooLong.maybe());
                 rejectOpcode
             },
-            Succ(left) => {
+            left + 1 => {
                 match (<- Sem::anyBool) {
                     false => rejectOpcode,
                     true => {
-                        <- Sem::void(nextByte(Nil));
+                        <- nextByte([]).void();
                         rejectWithin(mayOverrun, left)
                     }
                 }
@@ -106,8 +106,8 @@ namespace Fetch {
 
     // The length of invalid bytes is not defined, so fetching may go on and fault first.
     fn rejectAny<α>(seen: List<Byte>) → Sem(α) {
-        let longest = longestLength(seen);
-        rejectWithin(blt(Head::maxLength, longest), min(longest, Head::maxLength) - List::length(seen))
+        let longest := longestLength(seen);
+        rejectWithin(blt(Head::maxLength, longest), min(longest, Head::maxLength) - seen.length())
     }
 
     // Fetch what the parser wants, where it knows the length.
@@ -116,7 +116,7 @@ namespace Fetch {
             ret(_) => rejectOpcode,
             tooLong => tooLong,
             next(k) => {
-                match (<- nextByte(Nil)) {
+                match (<- nextByte([])) {
                     None => rejectOpcode,
                     Some(x) => rejectAfter(seen ++ [x.fst], k(x.fst))
                 }
@@ -129,7 +129,7 @@ namespace Fetch {
     }
 
     fn reject<α>(seen: List<Byte>) → Sem(α) {
-        let d: Dialect = Dialect(cpu = (<- Sem::cpu), mode = Regs::mode((<- Sem::regs)), apxEnabled = false, allSegments = false);
+        let d: Dialect := Dialect(cpu = (<- Sem::cpu), mode = Regs::mode((<- Sem::regs)), apxEnabled = false, allSegments = false);
         if (<- Sem::shows(Choice::invalidLengthFree)) { rejectAny(seen) } else {
             let asBound <- Sem::showsIf(Choice::evexReadAsBound, ! CpuModel::has(d.cpu, Feature::avx512f));
             rejectAfter(seen, List::foldl(Parser::step, Extent::invalidLength(d, asBound), seen))

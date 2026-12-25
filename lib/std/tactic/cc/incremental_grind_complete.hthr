@@ -3,13 +3,13 @@ import std::data::uf::cc::complete;
 
 // The quotient model requires the shared index invariant, coverage of
 // the snapshot applications, and live endpoints for every disequality.
-fn IncEquations(g: CCGraph, den: Nat → Nat) → Sort { Pi(|e: HGEq| Mem(e, g.eqs) → den(e.lhs) == den(e.rhs)) }
+fn IncEquations(g: CCGraph, den: ℕ → ℕ) → Sort { ∀ e: HGEq, Mem(e, g.eqs) → den(e.lhs) = den(e.rhs) }
 
-fn IncApart(g: CCGraph, den: Nat → Nat) → Sort { Pi(|d: HGNeq| Mem(d, g.neqs) → den(d.lhs) == den(d.rhs) → Empty) }
+fn IncApart(g: CCGraph, den: ℕ → ℕ) → Sort { (d: HGNeq) → Mem(d, g.neqs) → den(d.lhs) = den(d.rhs) → Empty }
 
-fn IncApps(g: CCGraph, den: Nat → Nat, op: Nat → Nat → Nat) → Sort { Pi(|i: Nat| Pi(|n: HGNode| node_at(g, i) == Some(n) → n.kind == 1 → den(i) == op(den(n.left), den(n.right)))) }
+fn IncApps(g: CCGraph, den: ℕ → ℕ, op: ℕ → ℕ → ℕ) → Sort { ∀ i: ℕ, ∀ n: HGNode, node_at(g, i) = Some(n) → n.kind = 1 → den(i) = op(den(n.left), den(n.right)) }
 
-struct IncModel(g: CCGraph, den: Nat → Nat, op: Nat → Nat → Nat) {
+struct IncModel(g: CCGraph, den: ℕ → ℕ, op: ℕ → ℕ → ℕ) {
     given: IncEquations(g, den),
     apps: IncApps(g, den, op),
     apart: IncApart(g, den),
@@ -17,41 +17,41 @@ struct IncModel(g: CCGraph, den: Nat → Nat, op: Nat → Nat → Nat) {
 
 struct IncClosed(g: CCGraph, u: IncrementalCC<ProofEdge>) {
     indexed: CCIndexed(u.tables, u.forest.current.forest),
-    nodes: Pi(|i: Nat| Pi(|n: HGNode| node_at(g, i) == Some(n) → n.kind == 1 → nat_map_get(u.tables.apps, i) == Some(CCApp::mk(n.left, n.right)))),
+    nodes: ∀ i: ℕ, ∀ n: HGNode, node_at(g, i) = Some(n) → n.kind = 1 → nat_map_get(u.tables.apps, i) = Some(CCApp::mk(n.left, n.right)),
     given: IncEquations(g, uf_find(u.forest.current.forest)),
-    live: Pi(|d: HGNeq| Mem(d, g.neqs) → both(uf_inside(u.forest.current.forest, d.lhs), uf_inside(u.forest.current.forest, d.rhs)) == true),
+    live: ∀ d: HGNeq, Mem(d, g.neqs) → both(uf_inside(u.forest.current.forest, d.lhs), uf_inside(u.forest.current.forest, d.rhs)),
 }
 
-theorem inc_connected(f: UnionFind, a, b: Nat, live: both(uf_inside(f, a), uf_inside(f, b)) == true, eq: uf_find(f, a) == uf_find(f, b)): uf_connected(f, a, b) == true { binary(both, both(uf_inside(f, a), uf_inside(f, b)), true, same(uf_find(f, a), uf_find(f, b)), true, live, hg_same_true(uf_find(f, a), uf_find(f, b), eq)) }
+theorem inc_connected(f: UnionFind, a, b: ℕ, live: both(uf_inside(f, a), uf_inside(f, b)), eq: uf_find(f, a) = uf_find(f, b)): uf_connected(f, a, b) { binary(both, both(uf_inside(f, a), uf_inside(f, b)), true, same(uf_find(f, a), uf_find(f, b)), true, live, hg_same_true(uf_find(f, a), uf_find(f, b), eq)) }
 
-theorem inc_map_miss<A, B>(o: Option<A>, f: A → B): Option::map(o, f) == None<B> → o == None<A> {
+theorem inc_map_miss<A, B>(o: Option<A>, f: A → B): o.map(f) = None<B> → o = None<A> {
     match o {
-        None => |h: _| Refl(),
-        Some(x) => |h: _| Option::none_ne_some(f(x), h, Some(x) == None<A>),
+        None => λ h => Refl(),
+        Some(x) => λ h => Option::none_ne_some(f(x), h, Some(x) = None<A>),
     }
 }
 
-theorem inc_missed_all(g: CCGraph, u: IncrementalCC<ProofEdge>, q: IncClosed(g, u), miss: inc_clash(g.neqs, u.forest) == None<UfConflict<ProofEdge, HGNeq>>): IncApart(g, uf_find(u.forest.current.forest)) {
+theorem inc_missed_all(g: CCGraph, u: IncrementalCC<ProofEdge>, q: IncClosed(g, u), miss: inc_clash(g.neqs, u.forest) = None<UfConflict<ProofEdge, HGNeq>>): IncApart(g, uf_find(u.forest.current.forest)) {
     let f := u.forest.current.forest;
-    let no := inc_map_miss(g.neqs.find(inc_violated(f)), |d: HGNeq| UfConflict::mk(UfEdge::mk(d.lhs, d.rhs, d), uf_path(buf_proof(u.forest.current, d.lhs), d.lhs, d.rhs, Nil)), miss);
-    |d: HGNeq, m: Mem(d, g.neqs), eq: uf_find(f, d.lhs) == uf_find(f, d.rhs)| impossible(Eq::trans(list_find_none(g.neqs, inc_violated(f), no, d, m), inc_connected(f, d.lhs, d.rhs, q.live(d, m), eq)))
+    let no := inc_map_miss(g.neqs.find(inc_violated(f)), λ(d: HGNeq) => UfConflict::mk(UfEdge::mk(d.lhs, d.rhs, d), uf_path(buf_proof(u.forest.current, d.lhs), d.lhs, d.rhs, [])), miss);
+    λ(d: HGNeq, m: Mem(d, g.neqs), eq: uf_find(f, d.lhs) = uf_find(f, d.rhs)) => impossible(Eq::trans(list_find_none(g.neqs, inc_violated(f), no, d, m), inc_connected(f, d.lhs, d.rhs, q.live(d, m), eq)))
 }
 
-theorem incremental_model(g: CCGraph, u: IncrementalCC<ProofEdge>, q: IncClosed(g, u), miss: inc_clash(g.neqs, u.forest) == None<UfConflict<ProofEdge, HGNeq>>): IncModel(g, uf_find(u.forest.current.forest), cc_operation(u.tables, u.forest.current.forest)) { IncModel::mk(q.given, |i: Nat, n: HGNode, at: node_at(g, i) == Some(n), app: n.kind == 1| q.indexed(i, CCApp::mk(n.left, n.right), q.nodes(i, n, at, app)), inc_missed_all(g, u, q, miss)) }
+theorem incremental_model(g: CCGraph, u: IncrementalCC<ProofEdge>, q: IncClosed(g, u), miss: inc_clash(g.neqs, u.forest) = None<UfConflict<ProofEdge, HGNeq>>): IncModel(g, uf_find(u.forest.current.forest), cc_operation(u.tables, u.forest.current.forest)) { IncModel::mk(q.given, λ(i: ℕ, n: HGNode, at: node_at(g, i) = Some(n), app: n.kind = 1) => q.indexed(i, CCApp::mk(n.left, n.right), q.nodes(i, n, at, app)), inc_missed_all(g, u, q, miss)) }
 
 // If the conflict scan misses, the class representatives themselves
 // witness satisfiability, and any entailed live pair must be connected.
-theorem incremental_complete(g: CCGraph, u: IncrementalCC<ProofEdge>, q: IncClosed(g, u), a, b: Nat, live: both(uf_inside(u.forest.current.forest, a), uf_inside(u.forest.current.forest, b)) == true, miss: inc_clash(g.neqs, u.forest) == None<UfConflict<ProofEdge, HGNeq>>, implied: Pi(|den: Nat → Nat| Pi(|op: Nat → Nat → Nat| IncModel(g, den, op) → den(a) == den(b)))): uf_connected(u.forest.current.forest, a, b) == true {
+theorem incremental_complete(g: CCGraph, u: IncrementalCC<ProofEdge>, q: IncClosed(g, u), a, b: ℕ, live: both(uf_inside(u.forest.current.forest, a), uf_inside(u.forest.current.forest, b)), miss: inc_clash(g.neqs, u.forest) = None<UfConflict<ProofEdge, HGNeq>>, implied: ∀ den: ℕ → ℕ, ∀ op: ℕ → ℕ → ℕ, IncModel(g, den, op) → den(a) = den(b)): uf_connected(u.forest.current.forest, a, b) {
     let f := u.forest.current.forest;
     inc_connected(f, a, b, live, implied(uf_find(f), cc_operation(u.tables, f), incremental_model(g, u, q, miss)))
 }
 
-theorem incremental_conflict_complete(g: CCGraph, u: IncrementalCC<ProofEdge>, q: IncClosed(g, u), unsat: Pi(|den: Nat → Nat| Pi(|op: Nat → Nat → Nat| IncModel(g, den, op) → Empty))): inc_clash(g.neqs, u.forest) == None<UfConflict<ProofEdge, HGNeq>> → Empty {
+theorem incremental_conflict_complete(g: CCGraph, u: IncrementalCC<ProofEdge>, q: IncClosed(g, u), unsat: (den: ℕ → ℕ) → (op: ℕ → ℕ → ℕ) → IncModel(g, den, op) → Empty): inc_clash(g.neqs, u.forest) = None<UfConflict<ProofEdge, HGNeq>> → Empty {
     let f := u.forest.current.forest;
-    |miss: _| unsat(uf_find(f), cc_operation(u.tables, f), incremental_model(g, u, q, miss))
+    λ miss => unsat(uf_find(f), cc_operation(u.tables, f), incremental_model(g, u, q, miss))
 }
 
-theorem incremental_apart_complete(g: CCGraph, u: IncrementalCC<ProofEdge>, q: IncClosed(g, u), a, b: Nat, assumed: uf_find(u.forest.current.forest, a) == uf_find(u.forest.current.forest, b), implied: Pi(|den: Nat → Nat| Pi(|op: Nat → Nat → Nat| IncModel(g, den, op) → den(a) == den(b) → Empty))): inc_clash(g.neqs, u.forest) == None<UfConflict<ProofEdge, HGNeq>> → Empty {
+theorem incremental_apart_complete(g: CCGraph, u: IncrementalCC<ProofEdge>, q: IncClosed(g, u), a, b: ℕ, assumed: uf_find(u.forest.current.forest, a) = uf_find(u.forest.current.forest, b), implied: (den: ℕ → ℕ) → (op: ℕ → ℕ → ℕ) → IncModel(g, den, op) → den(a) = den(b) → Empty): inc_clash(g.neqs, u.forest) = None<UfConflict<ProofEdge, HGNeq>> → Empty {
     let f := u.forest.current.forest;
-    |miss: _| implied(uf_find(f), cc_operation(u.tables, f), incremental_model(g, u, q, miss), assumed)
+    λ miss => implied(uf_find(f), cc_operation(u.tables, f), incremental_model(g, u, q, miss), assumed)
 }

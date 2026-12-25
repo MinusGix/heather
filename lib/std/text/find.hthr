@@ -44,7 +44,7 @@ namespace Text {
             [] => ⟨λ h => {
                 let ⟨after, is⟩ := starts_with_iff.mp(h);
                 ⟨[], after, is⟩
-            }, λ ⟨before, after, is⟩ => match before generalizing (is) {
+            }, λ ⟨before, after, is⟩ => match before {
                 [] => starts_with_iff.mpr(⟨after, is⟩),
                 [_, .._] => by ground(is),
             }⟩,
@@ -57,7 +57,7 @@ namespace Text {
                     let ⟨before, after, is⟩ := ih.mp(later);
                     ⟨[c, ..before], after, by rw(is)⟩
                 },
-            }, λ ⟨before, after, is⟩ => match before generalizing (is) {
+            }, λ ⟨before, after, is⟩ => match before {
                 [] => Bool::or_true_iff(_, _).mpr(Inl(starts_with_iff.mpr(⟨after, is⟩))),
                 [_, ..more] => Bool::or_true_iff(_, _).mpr(Inr(ih.mpr(⟨more, after, by ground(is)⟩))),
             }⟩,
@@ -65,4 +65,4 @@ namespace Text {
     }
 }
 
-theorem in_a_rose: Text::contains(b"a rose", b"ros") = true ∧ Text::contains(b"a rose", b"rise") = false ∧ Text::starts_with(b"a rose", b"a ") = true { ⟨Refl(), Refl(), Refl()⟩ }
+theorem in_a_rose: Text::contains(b"a rose", b"ros") ∧ Text::contains(b"a rose", b"rise") = false ∧ Text::starts_with(b"a rose", b"a ") { ⟨Refl(), Refl(), Refl()⟩ }

@@ -1,46 +1,46 @@
 import self::core;
 
-theorem cc_both(a, b: Bool): both(a, b) == true → Pair<a == true, b == true> {
+theorem cc_both(a, b: Bool): both(a, b) → (a = true) × (b = true) {
     match a {
-        false => |h: false == true| impossible(h),
-        true => |h: b == true| (Refl(), h),
+        false => λ(h: false = true) => impossible(h),
+        true => λ(h: b = true) => (Refl(), h),
     }
 }
 
-theorem uf_connected_sound(f: UnionFind, a, b: Nat, h: uf_connected(f, a, b) == true): uf_find(f, a) == uf_find(f, b) { data_same_sound(uf_find(f, a), uf_find(f, b), cc_both(both(uf_inside(f, a), uf_inside(f, b)), same(uf_find(f, a), uf_find(f, b)), h).snd) }
+theorem uf_connected_sound(f: UnionFind, a, b: ℕ, h: uf_connected(f, a, b)): uf_find(f, a) = uf_find(f, b) { data_same_sound(uf_find(f, a), uf_find(f, b), cc_both(both(uf_inside(f, a), uf_inside(f, b)), same(uf_find(f, a), uf_find(f, b)), h).snd) }
 
-fn CCRespects<A>(f: UnionFind, den: Nat → A) → Sort { Pi(|a: Nat| Pi(|b: Nat| uf_connected(f, a, b) == true → den(a) == den(b))) }
+fn CCRespects<A>(f: UnionFind, den: ℕ → A) → Sort { ∀ a: ℕ, ∀ b: ℕ, uf_connected(f, a, b) → den(a) = den(b) }
 
-fn cc_eval<A>(op: A → A → A, den: Nat → A, x: CCApp) → A { op(den(x.fn_id), den(x.arg)) }
+fn cc_eval<A>(op: A → A → A, den: ℕ → A, x: CCApp) → A { op(den(x.fn_id), den(x.arg)) }
 
-theorem cc_match_sound<A>(f: UnionFind, x, y: CCApp, h: cc_matches(f, x, y) == true, den: Nat → A, ok: CCRespects<A>(f, den), op: A → A → A): cc_eval(op, den, x) == cc_eval(op, den, y) {
+theorem cc_match_sound<A>(f: UnionFind, x, y: CCApp, h: cc_matches(f, x, y), den: ℕ → A, ok: CCRespects<A>(f, den), op: A → A → A): cc_eval(op, den, x) = cc_eval(op, den, y) {
     let p := cc_both(uf_connected(f, x.fn_id, y.fn_id), uf_connected(f, x.arg, y.arg), h);
     binary(op, den(x.fn_id), den(y.fn_id), den(x.arg), den(y.arg), ok(x.fn_id, y.fn_id, p.fst), ok(x.arg, y.arg, p.snd))
 }
 
-theorem cc_congruence_sound<A>(f: UnionFind, c: CCCong, h: cc_matches(f, c.lhs, c.rhs) == true, den: Nat → A, ok: CCRespects<A>(f, den), op: A → A → A, l: den(c.a) == cc_eval(op, den, c.lhs), r: den(c.b) == cc_eval(op, den, c.rhs)): den(c.a) == den(c.b) { l.trans(cc_match_sound(f, c.lhs, c.rhs, h, den, ok, op).trans(r.symm)) }
+theorem cc_congruence_sound<A>(f: UnionFind, c: CCCong, h: cc_matches(f, c.lhs, c.rhs), den: ℕ → A, ok: CCRespects<A>(f, den), op: A → A → A, l: den(c.a) = cc_eval(op, den, c.lhs), r: den(c.b) = cc_eval(op, den, c.rhs)): den(c.a) = den(c.b) { l.trans(cc_match_sound(f, c.lhs, c.rhs, h, den, ok, op).trans(r.symm)) }
 
 // Parent labels agree on every edge, including reads that default to 0.
 // Every registered application is interpreted by the same binary operation.
-fn CCSemantics<R, A>(s: IncrementalCC<R>, den: Nat → A, op: A → A → A) → Sort { Pair<UFParents<A>(s.forest.current.forest.parent, den), (i: Nat) → (x: CCApp) → nat_map_get(s.tables.apps, i) == Some(x) → den(i) == cc_eval(op, den, x)> }
+fn CCSemantics<R, A>(s: IncrementalCC<R>, den: ℕ → A, op: A → A → A) → Sort { UFParents<A>(s.forest.current.forest.parent, den) × (i: ℕ) → (x: CCApp) → nat_map_get(s.tables.apps, i) = Some(x) → den(i) = cc_eval(op, den, x) }
 
-theorem cc_connected_sound<A>(f: UnionFind, den: Nat → A, ok: UFParents<A>(f.parent, den)): CCRespects<A>(f, den) { |a, b: Nat, h: uf_connected(f, a, b) == true| uf_find_den<A>(f, a, den, ok).trans(cong(den, uf_find(f, a), uf_find(f, b), uf_connected_sound(f, a, b, h)).trans(uf_find_den<A>(f, b, den, ok).symm)) }
+theorem cc_connected_sound<A>(f: UnionFind, den: ℕ → A, ok: UFParents<A>(f.parent, den)): CCRespects<A>(f, den) { λ(a, b: ℕ, h: uf_connected(f, a, b)) => uf_find_den<A>(f, a, den, ok).trans(cong(den, uf_find(f, a), uf_find(f, b), uf_connected_sound(f, a, b, h)).trans(uf_find_den<A>(f, b, den, ok).symm)) }
 
 // A run preserves history unconditionally and preserves any input model.
-struct CCEffect<R, A>(s, t: IncrementalCC<R>, den: Nat → A, op: A → A → A) {
+struct CCEffect<R, A>(s, t: IncrementalCC<R>, den: ℕ → A, op: A → A → A) {
     undo: CCUndo(s, t),
     preserves: CCSemantics<R, A>(s, den, op) → CCSemantics<R, A>(t, den, op),
 }
 
-theorem cc_undo_self<R>(s: IncrementalCC<R>): CCUndo(s, s) = Refl();
+theorem cc_undo_self<R>(s: IncrementalCC<R>): CCUndo(s, s) { Refl() }
 
-theorem cc_unchanged<R, A>(s: IncrementalCC<R>, den: Nat → A, op: A → A → A): CCEffect<R, A>(s, s, den, op) { CCEffect::mk(cc_undo_self(s), |p: CCSemantics<R, A>(s, den, op)| p) }
+theorem cc_unchanged<R, A>(s: IncrementalCC<R>, den: ℕ → A, op: A → A → A): CCEffect<R, A>(s, s, den, op) { CCEffect::mk(cc_undo_self(s), λ(p: CCSemantics<R, A>(s, den, op)) => p) }
 
-theorem cc_effect_compose<R, A>(s, t, u: IncrementalCC<R>, den: Nat → A, op: A → A → A, p: CCEffect<R, A>(s, t, den, op), q: CCEffect<R, A>(t, u, den, op)): CCEffect<R, A>(s, u, den, op) { CCEffect::mk(cc_undo_compose(s, t, u, p.undo, q.undo), |ok: CCSemantics<R, A>(s, den, op)| q.preserves(p.preserves(ok))) }
+theorem cc_effect_compose<R, A>(s, t, u: IncrementalCC<R>, den: ℕ → A, op: A → A → A, p: CCEffect<R, A>(s, t, den, op), q: CCEffect<R, A>(t, u, den, op)): CCEffect<R, A>(s, u, den, op) { CCEffect::mk(cc_undo_compose(s, t, u, p.undo, q.undo), λ(ok: CCSemantics<R, A>(s, den, op)) => q.preserves(p.preserves(ok))) }
 
-theorem cc_link_effect<R, A>(s: IncrementalCC<R>, a, b: Nat, reason: R, den: Nat → A, op: A → A → A, eq: CCSemantics<R, A>(s, den, op) → den(a) == den(b)): CCEffect<R, A>(s, cc_join(s, a, b, reason), den, op) { CCEffect::mk(cc_undo_self(s), |ok: CCSemantics<R, A>(s, den, op)| (uf_union_parents<A>(s.forest.current.forest, a, b, den, ok.fst, eq(ok)), ok.snd)) }
+theorem cc_link_effect<R, A>(s: IncrementalCC<R>, a, b: ℕ, reason: R, den: ℕ → A, op: A → A → A, eq: CCSemantics<R, A>(s, den, op) → den(a) = den(b)): CCEffect<R, A>(s, cc_join(s, a, b, reason), den, op) { CCEffect::mk(cc_undo_self(s), λ(ok: CCSemantics<R, A>(s, den, op)) => (uf_union_parents<A>(s.forest.current.forest, a, b, den, ok.fst, eq(ok)), ok.snd)) }
 
-theorem cc_union_when<R, A>(s, joined: IncrementalCC<R>, den: Nat → A, op: A → A → A, h: CCEffect<R, A>(s, joined, den, op), link: Bool): CCEffect<R, A>(s, match link {
+theorem cc_union_when<R, A>(s, joined: IncrementalCC<R>, den: ℕ → A, op: A → A → A, h: CCEffect<R, A>(s, joined, den, op), link: Bool): CCEffect<R, A>(s, match link {
     true => joined,
     false => s
 }, den, op) {
@@ -52,41 +52,41 @@ theorem cc_union_when<R, A>(s, joined: IncrementalCC<R>, den: Nat → A, op: A �
 
 // A stale signature alone cannot authorize a link. Recheck both children
 // and both application entries in the current state.
-theorem cc_matched_labels<R, A>(s: IncrementalCC<R>, c: CCCong, den: Nat → A, op: A → A → A, left: nat_map_get(s.tables.apps, c.a) == Some(c.lhs), right: nat_map_get(s.tables.apps, c.b) == Some(c.rhs), hit: cc_matches(s.forest.current.forest, c.lhs, c.rhs) == true, ok: CCSemantics<R, A>(s, den, op)): den(c.a) == den(c.b) { cc_congruence_sound<A>(s.forest.current.forest, c, hit, den, cc_connected_sound<A>(s.forest.current.forest, den, ok.fst), op, ok.snd(c.a, c.lhs, left), ok.snd(c.b, c.rhs, right)) }
+theorem cc_matched_labels<R, A>(s: IncrementalCC<R>, c: CCCong, den: ℕ → A, op: A → A → A, left: nat_map_get(s.tables.apps, c.a) = Some(c.lhs), right: nat_map_get(s.tables.apps, c.b) = Some(c.rhs), hit: cc_matches(s.forest.current.forest, c.lhs, c.rhs), ok: CCSemantics<R, A>(s, den, op)): den(c.a) = den(c.b) { cc_congruence_sound<A>(s.forest.current.forest, c, hit, den, cc_connected_sound<A>(s.forest.current.forest, den, ok.fst), op, ok.snd(c.a, c.lhs, left), ok.snd(c.b, c.rhs, right)) }
 
-fn CCVisitSound<R, A>(step: IncrementalCC<R> → Nat → IncrementalCC<R>, den: Nat → A, op: A → A → A) → Sort { (s: IncrementalCC<R>) → (id: Nat) → CCEffect<R, A>(s, step(s, id), den, op) }
+fn CCVisitSound<R, A>(step: IncrementalCC<R> → ℕ → IncrementalCC<R>, den: ℕ → A, op: A → A → A) → Sort { (s: IncrementalCC<R>) → (id: ℕ) → CCEffect<R, A>(s, step(s, id), den, op) }
 
-theorem cc_batch_effect<R, A>(ids: List<Nat>, step: IncrementalCC<R> → Nat → IncrementalCC<R>, s: IncrementalCC<R>, den: Nat → A, op: A → A → A, visit: CCVisitSound<R, A>(step, den, op)): CCEffect<R, A>(s, cc_batch_by(ids, step, s), den, op) {
+theorem cc_batch_effect<R, A>(ids: List<ℕ>, step: IncrementalCC<R> → ℕ → IncrementalCC<R>, s: IncrementalCC<R>, den: ℕ → A, op: A → A → A, visit: CCVisitSound<R, A>(step, den, op)): CCEffect<R, A>(s, cc_batch_by(ids, step, s), den, op) {
     match ids generalizing (s) {
-        Nil => cc_unchanged<R, A>(s, den, op),
-        Cons(i, rest) with (ih) => {
+        [] => cc_unchanged<R, A>(s, den, op),
+        [i, ..rest] with (ih) => {
             let t := step(s, i);
             cc_effect_compose<R, A>(s, t, cc_batch_by(rest, step, t), den, op, visit(s, i), ih(t))
         },
     }
 }
 
-theorem cc_round_effect<R, A>(s: IncrementalCC<R>, step: IncrementalCC<R> → Nat → IncrementalCC<R>, den: Nat → A, op: A → A → A, visit: CCVisitSound<R, A>(step, den, op)): CCEffect<R, A>(s, cc_round_by(s, step), den, op) {
+theorem cc_round_effect<R, A>(s: IncrementalCC<R>, step: IncrementalCC<R> → ℕ → IncrementalCC<R>, den: ℕ → A, op: A → A → A, visit: CCVisitSound<R, A>(step, den, op)): CCEffect<R, A>(s, cc_round_by(s, step), den, op) {
     let t := s.tables;
-    let fresh := t with { pending = Nil };
+    let fresh := t with { pending = [] };
     let start := s with { tables = fresh };
-    cc_effect_compose<R, A>(s, start, cc_batch_by(t.pending, step, start), den, op, CCEffect::mk(cc_undo_self(s), |ok: CCSemantics<R, A>(s, den, op)| ok), cc_batch_effect<R, A>(t.pending, step, start, den, op, visit))
+    cc_effect_compose<R, A>(s, start, cc_batch_by(t.pending, step, start), den, op, CCEffect::mk(cc_undo_self(s), λ(ok: CCSemantics<R, A>(s, den, op)) => ok), cc_batch_effect<R, A>(t.pending, step, start, den, op, visit))
 }
 
-theorem cc_pending_effect<R, A>(s, t: IncrementalCC<R>, ids: List<Nat>, den: Nat → A, op: A → A → A, h: CCEffect<R, A>(s, t, den, op)): CCEffect<R, A>(s, match ids {
-    Nil => s,
-    Cons(i, rest) => t
+theorem cc_pending_effect<R, A>(s, t: IncrementalCC<R>, ids: List<ℕ>, den: ℕ → A, op: A → A → A, h: CCEffect<R, A>(s, t, den, op)): CCEffect<R, A>(s, match ids {
+    [] => s,
+    [i, ..rest] => t
 }, den, op) {
     match ids {
-        Nil => cc_unchanged<R, A>(s, den, op),
-        Cons(i, rest) => h
+        [] => cc_unchanged<R, A>(s, den, op),
+        [i, ..rest] => h
     }
 }
 
-theorem cc_rounds_effect<R, A>(fuel: Nat, step: IncrementalCC<R> → Nat → IncrementalCC<R>, s: IncrementalCC<R>, den: Nat → A, op: A → A → A, visit: CCVisitSound<R, A>(step, den, op)): CCEffect<R, A>(s, cc_rounds_by(fuel, step, s), den, op) {
+theorem cc_rounds_effect<R, A>(fuel: ℕ, step: IncrementalCC<R> → ℕ → IncrementalCC<R>, s: IncrementalCC<R>, den: ℕ → A, op: A → A → A, visit: CCVisitSound<R, A>(step, den, op)): CCEffect<R, A>(s, cc_rounds_by(fuel, step, s), den, op) {
     match fuel generalizing (s) {
-        Zero => cc_unchanged<R, A>(s, den, op),
-        Succ(i) with (ih) => {
+        0 => cc_unchanged<R, A>(s, den, op),
+        i + 1 with (ih) => {
             let t := cc_round_by(s, step);
             let u := cc_rounds_by(i, step, t);
             cc_pending_effect<R, A>(s, u, s.tables.pending, den, op, cc_effect_compose<R, A>(s, t, u, den, op, cc_round_effect<R, A>(s, step, den, op, visit), ih(t)))
@@ -94,11 +94,11 @@ theorem cc_rounds_effect<R, A>(fuel: Nat, step: IncrementalCC<R> → Nat → Inc
     }
 }
 
-theorem cc_close_effect<R, A>(s: IncrementalCC<R>, step: IncrementalCC<R> → Nat → IncrementalCC<R>, den: Nat → A, op: A → A → A, visit: CCVisitSound<R, A>(step, den, op)): CCEffect<R, A>(s, cc_close_by(s, step), den, op) { cc_rounds_effect<R, A>(Succ(s.forest.current.forest.n), step, s, den, op, visit) }
+theorem cc_close_effect<R, A>(s: IncrementalCC<R>, step: IncrementalCC<R> → ℕ → IncrementalCC<R>, den: ℕ → A, op: A → A → A, visit: CCVisitSound<R, A>(step, den, op)): CCEffect<R, A>(s, cc_close_by(s, step), den, op) { cc_rounds_effect<R, A>(Succ(s.forest.current.forest.n), step, s, den, op, visit) }
 
-theorem cc_close_connected_sound<R, A>(s: IncrementalCC<R>, step: IncrementalCC<R> → Nat → IncrementalCC<R>, den: Nat → A, op: A → A → A, visit: CCVisitSound<R, A>(step, den, op), ok: CCSemantics<R, A>(s, den, op), a, b: Nat, h: uf_connected(cc_close_by(s, step).forest.current.forest, a, b) == true): den(a) == den(b) {
+theorem cc_close_connected_sound<R, A>(s: IncrementalCC<R>, step: IncrementalCC<R> → ℕ → IncrementalCC<R>, den: ℕ → A, op: A → A → A, visit: CCVisitSound<R, A>(step, den, op), ok: CCSemantics<R, A>(s, den, op), a, b: ℕ, h: uf_connected(cc_close_by(s, step).forest.current.forest, a, b)): den(a) = den(b) {
     let model := cc_close_effect<R, A>(s, step, den, op, visit).preserves(ok);
     cc_connected_sound<A>(cc_close_by(s, step).forest.current.forest, den, model.fst, a, b, h)
 }
 
-theorem cc_rollback_close<R, A>(s: IncrementalCC<R>, step: IncrementalCC<R> → Nat → IncrementalCC<R>, den: Nat → A, op: A → A → A, visit: CCVisitSound<R, A>(step, den, op)): cc_rollback(cc_close_by(cc_checkpoint(s), step)) == s { cc_undo_restore(s, cc_close_by(cc_checkpoint(s), step), cc_close_effect<R, A>(cc_checkpoint(s), step, den, op, visit).undo) }
+theorem cc_rollback_close<R, A>(s: IncrementalCC<R>, step: IncrementalCC<R> → ℕ → IncrementalCC<R>, den: ℕ → A, op: A → A → A, visit: CCVisitSound<R, A>(step, den, op)): cc_rollback(cc_close_by(cc_checkpoint(s), step)) = s { cc_undo_restore(s, cc_close_by(cc_checkpoint(s), step), cc_close_effect<R, A>(cc_checkpoint(s), step, den, op, visit).undo) }

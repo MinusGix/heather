@@ -46,60 +46,60 @@ namespace Native {
     namespace Wide {
         // Facts about any number `w`, used with 2^32.
         // workaround: [[omega-large-power-with-x86-imported]]. `omega` doesn't come back on `pow(2, 32) + x`.
-        theorem up(w, i: Nat): w <= w + 2 * i { by omega }
+        theorem up(w, i: ℕ): w <= w + 2 * i { by omega }
 
-        theorem same_half(w, i, k: Nat, e: w + 2 * i = w + 2 * k): k = i { by omega }
+        theorem same_half(w, i, k: ℕ, e: w + 2 * i = w + 2 * k): k = i { by omega }
 
-        theorem next_half(w, i, k: Nat, e: Succ(w + 2 * i) = Succ(w + 2 * k)): k = i { by omega }
+        theorem next_half(w, i, k: ℕ, e: Succ(w + 2 * i) = Succ(w + 2 * k)): k = i { by omega }
 
-        theorem odd_even(w, i, k: Nat, e: Succ(w + 2 * i) = w + 2 * k): Empty { by omega }
+        theorem odd_even(w, i, k: ℕ, e: Succ(w + 2 * i) = w + 2 * k): Empty { by omega }
 
-        theorem not_next(p: Nat, e: Succ(p) = p): Empty { by omega }
+        theorem not_next(p: ℕ, e: Succ(p) = p): Empty { by omega }
 
-        theorem not_there(p, q, w: Nat, above: w <= p, below_: q < w, e: p = q): Empty { by omega }
+        theorem not_there(p, q, w: ℕ, above: w <= p, below_: q < w, e: p = q): Empty { by omega }
 
-        theorem place_up(x: Xmm): first_wide() <= wide_place(x) { up(first_wide(), Xmm::number(x)) }
+        theorem place_up(x: Xmm): first_wide <= wide_place(x) { up(first_wide, x.number()) }
 
         // No slot has such a number, since a frame has less than 2^31 bytes.
-        theorem slot_below({ own: Rights }, f: Frame(own), j: Nat, h: j < f.slots): 15 + j < first_wide() { slot_not_wide(j, f.slots, f.under, h, f.small) }
+        theorem slot_below({ own: Rights }, f: Frame(own), j: ℕ, h: j < f.slots): 15 + j < first_wide { slot_not_wide(j, f.slots, f.under, h, f.small) }
 
         // ## A new value in the second row
-        theorem one_more(p, w: Nat, above: w <= p): w <= Succ(p) { by omega }
+        theorem one_more(p, w: ℕ, above: w <= p): w <= Succ(p) { by omega }
 
         // Two places that aren't `l`.
-        theorem both_other(s: Mach, p, l: Nat, x: Bits(128), first: p = l → Empty, second: Succ(p) = l → Empty): (put_both(s, p, x)).at(l) = s.at(l) { put_other((Mach::set(s, p, TwoWords::lower(x))).at, Succ(p), l, TwoWords::upper(x), second).trans(put_other(s.at, p, l, TwoWords::lower(x), first)) }
+        theorem both_other(s: Mach, p, l: ℕ, x: Bits(128), first: p = l → Empty, second: Succ(p) = l → Empty): (put_both(s, p, x)).at(l) = s.at(l) { put_other((s.set(p, TwoWords::lower(x))).at, Succ(p), l, TwoWords::upper(x), second).trans(put_other(s.at, p, l, TwoWords::lower(x), first)) }
 
-        theorem below_both(s: Mach, p, w, l: Nat, x: Bits(128), above: w <= p, below_: l < w): (put_both(s, p, x)).at(l) = s.at(l) { both_other(s, p, l, x, λ e => not_there(p, l, w, above, below_, e), λ e => not_there(Succ(p), l, w, one_more(p, w, above), below_, e)) }
+        theorem below_both(s: Mach, p, w, l: ℕ, x: Bits(128), above: w <= p, below_: l < w): (put_both(s, p, x)).at(l) = s.at(l) { both_other(s, p, l, x, λ e => not_there(p, l, w, above, below_, e), λ e => not_there(Succ(p), l, w, one_more(p, w, above), below_, e)) }
 
         // These places mean nothing to the registers and the slots.
-        theorem holds_above({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), p: Nat, above: first_wide() <= p, x: Bits(128), vec': Vecs, row: Second((put_both(s, p, x)).at, v with { vec = vec' })): Holds(own, f, put_both(s, p, x), v with { vec = vec' }) {
-            Holds::mk(λ l small => h.regs(l, small).trans(cong_fn(λ x => Some(x), below_both(s, p, first_wide(), l, x, above, reg_not_wide(l, small)).symm)), h.sp, λ j small => Eq::trans(h.slots(j, small), below_both(s, p, first_wide(), 15 + j, x, above, slot_below(f, j, small))), h.mem, h.kept, row, h.up)
+        theorem holds_above({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), p: ℕ, above: first_wide <= p, x: Bits(128), vec': Vecs, row: Second((put_both(s, p, x)).at, v with { vec = vec' })): Holds(own, f, put_both(s, p, x), v with { vec = vec' }) {
+            Holds::mk(λ l small => h.regs(l, small).trans(cong_fn(λ x => Some(x), below_both(s, p, first_wide, l, x, above, reg_not_wide(l, small)).symm)), h.sp, λ j small => Eq::trans(h.slots(j, small), below_both(s, p, first_wide, 15 + j, x, above, slot_below(f, j, small))), h.mem, h.kept, row, h.up)
         }
 
         // The register that was written, and another one.
-        theorem both_there(s: Mach, p: Nat, x: Bits(128)): both_at((put_both(s, p, x)).at, p) = x {
-            let s1 := Mach::set(s, p, TwoWords::lower(x));
+        theorem both_there(s: Mach, p: ℕ, x: Bits(128)): both_at((put_both(s, p, x)).at, p) = x {
+            let s1 := s.set(p, TwoWords::lower(x));
             have a: put(s1.at, Succ(p), TwoWords::upper(x))(p) = TwoWords::lower(x) := put_other(s1.at, Succ(p), p, TwoWords::upper(x), λ e => not_next(p, e)).trans(put_same(s.at, p, TwoWords::lower(x)));
             have b: put(s1.at, Succ(p), TwoWords::upper(x))(Succ(p)) = TwoWords::upper(x) := put_same(s1.at, Succ(p), TwoWords::upper(x));
             eq_congr(cong_fn(TwoWords::joined, a), b).trans(TwoWords::again(x))
         }
 
-        theorem wide_there(s: Mach, r, k: Xmm, x: Bits(128), e: Xmm::number(k) = Xmm::number(r)): wide_at(put_both(s, wide_place(r), x), k) = x { cong_fn(both_at((put_both(s, wide_place(r), x)).at), cong_fn(λ i => first_wide() + 2 * i, e)).trans(both_there(s, wide_place(r), x)) }
+        theorem wide_there(s: Mach, r, k: Xmm, x: Bits(128), e: k.number() = r.number()): wide_at(put_both(s, wide_place(r), x), k) = x { cong_fn(both_at((put_both(s, wide_place(r), x)).at), cong_fn(λ i => first_wide + 2 * i, e)).trans(both_there(s, wide_place(r), x)) }
 
-        theorem wide_other(s: Mach, r, k: Xmm, x: Bits(128), apart: Xmm::number(k) = Xmm::number(r) → Empty): wide_at(put_both(s, wide_place(r), x), k) = wide_at(s, k) {
-            let i := Xmm::number(r);
-            let j := Xmm::number(k);
-            let keep := λ(l: Nat) => both_other(s, wide_place(r), l, x);
-            have a: (put_both(s, wide_place(r), x)).at(wide_place(k)) = s.at(wide_place(k)) := keep(wide_place(k), λ e => apart(same_half(first_wide(), i, j, e)), λ e => odd_even(first_wide(), i, j, e));
-            have b: (put_both(s, wide_place(r), x)).at(Succ(wide_place(k))) = s.at(Succ(wide_place(k))) := keep(Succ(wide_place(k)), λ e => odd_even(first_wide(), j, i, e), λ e => apart(next_half(first_wide(), i, j, e)));
+        theorem wide_other(s: Mach, r, k: Xmm, x: Bits(128), apart: k.number() = r.number() → Empty): wide_at(put_both(s, wide_place(r), x), k) = wide_at(s, k) {
+            let i := r.number();
+            let j := k.number();
+            let keep := λ(l: ℕ) => both_other(s, wide_place(r), l, x);
+            have a: (put_both(s, wide_place(r), x)).at(wide_place(k)) = s.at(wide_place(k)) := keep(wide_place(k), λ e => apart(same_half(first_wide, i, j, e)), λ e => odd_even(first_wide, i, j, e));
+            have b: (put_both(s, wide_place(r), x)).at(Succ(wide_place(k))) = s.at(Succ(wide_place(k))) := keep(Succ(wide_place(k)), λ e => odd_even(first_wide, j, i, e), λ e => apart(next_half(first_wide, i, j, e)));
             eq_congr(cong_fn(TwoWords::joined, a), b)
         }
 
-        theorem set_row({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), r: Xmm, x: Bits(128), y: Ymm, low: Ymm::low(y) = x): Holds(own, f, put_both(s, wide_place(r), x), v with { vec = Vecs::set(v.vec, r, y) }) {
-            holds_above(h, wide_place(r), place_up(r), x, Vecs::set(v.vec, r, y), λ k => {
-                let found := λ(b: Bool) => if b { y } else { Vecs::get(v.vec, k) };
-                have now: Vecs::get(Vecs::set(v.vec, r, y), k) = found(beq(Xmm::number(k), Xmm::number(r))) := Vecs::get_set(v.vec, r, y, k);
-                match bool_dec(beq(Xmm::number(k), Xmm::number(r))) {
+        theorem set_row({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), r: Xmm, x: Bits(128), y: Ymm, low: y.low() = x): Holds(own, f, put_both(s, wide_place(r), x), v with { vec = v.vec.set(r, y) }) {
+            holds_above(h, wide_place(r), place_up(r), x, v.vec.set(r, y), λ k => {
+                let found := λ(b: Bool) => if b { y } else { v.vec.get(k) };
+                have now: v.vec.set(r, y).get(k) = found(beq(k.number(), r.number())) := Vecs::get_set(v.vec, r, y, k);
+                match bool_dec(beq(k.number(), r.number())) {
                     Inl(yes) => wide_there(s, r, k, x, same_sound(_, _, yes)).trans(Eq::trans(low, cong_fn(Ymm::low, now.trans(cong_fn(found, yes)).symm))),
                     Inr(no) => Eq::trans(wide_other(s, r, k, x, ne_of_same(_, _, no)), Eq::trans(h.row(k), cong_fn(Ymm::low, now.trans(cong_fn(found, no)))))
                 }
@@ -109,7 +109,7 @@ namespace Native {
         // ## Instructions
         // For any two registers, and for any function of two operands. So PADDD, PXOR, PCMPEQB, PSHUFB, PADDQ
         // and the rest of the family are one theorem.
-        theorem named(x: Xmm): Xmm::of(Xmm::reg(x)) = Some(x) {
+        theorem named(x: Xmm): Xmm::of(x.reg()) = Some(x) {
             match x {
                 x0 => Refl(),
                 x1 => Refl(),
@@ -132,19 +132,19 @@ namespace Native {
 
         fn whole_part → Span { Span::vec(Length::v128) }
 
-        theorem reads_row({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), r: Xmm, Q: Bits(128) → View → Sort, then: Q(both_at(s.at, wide_place(r)), v)): Does(own, Act::part(whole_part(), Xmm::reg(r)), v, Q) {
-            eq_subst_l(λ(o: Option<Xmm>) => Pair<Meets(own, (Act::partOf(o, whole_part(), v)).needs), Q((Act::partOf(o, whole_part(), v)).value, (Act::partOf(o, whole_part(), v)).view)>, named(r), ((), eq_subst_r(λ x => Q(x, v), h.row(r), then)))
+        theorem reads_row({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), r: Xmm, Q: Bits(128) → View → Sort, then: Q(both_at(s.at, wide_place(r)), v)): Does(own, Act::part(whole_part, r.reg()), v, Q) {
+            eq_subst_l(λ(o: Option<Xmm>) => Meets(own, (Act::partOf(o, whole_part, v)).needs) × Q((Act::partOf(o, whole_part, v)).value, (Act::partOf(o, whole_part, v)).view), named(r), ((), eq_subst_r(λ x => Q(x, v), h.row(r), then)))
         }
 
-        theorem writes_row({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), r: Xmm, x: Bits(128), Q: Unit → View → Sort, then: ∀ w: View, Holds(own, f, put_both(s, wide_place(r), x), w) → Q((), w)): Does(own, Act::setVec(Encoding::legacy, Length::v128, Xmm::reg(r), x), v, Q) {
-            eq_subst_l(λ(o: Option<Xmm>) => Pair<Meets(own, (Act::setVecOf(o, Encoding::legacy, Length::v128, x, v)).needs), Q((Act::setVecOf(o, Encoding::legacy, Length::v128, x, v)).value, (Act::setVecOf(o, Encoding::legacy, Length::v128, x, v)).view)>, named(r), ((), then(_, set_row(h, r, x, _, Refl()))))
+        theorem writes_row({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), r: Xmm, x: Bits(128), Q: Unit → View → Sort, then: ∀ w: View, Holds(own, f, put_both(s, wide_place(r), x), w) → Q((), w)): Does(own, Act::setVec(Encoding::legacy, Length::v128, r.reg(), x), v, Q) {
+            eq_subst_l(λ(o: Option<Xmm>) => Meets(own, (Act::setVecOf(o, Encoding::legacy, Length::v128, x, v)).needs) × Q((Act::setVecOf(o, Encoding::legacy, Length::v128, x, v)).value, (Act::setVecOf(o, Encoding::legacy, Length::v128, x, v)).view), named(r), ((), then(_, set_row(h, r, x, _, Refl()))))
         }
 
         // What an instruction with the function `F` makes.
-        fn made(F: VecFn, s: Mach, p, q: Nat) → Bits(128) { F(128, both_at(s.at, p), both_at(s.at, p), both_at(s.at, q)) }
+        fn made(F: VecFn, s: Mach, p, q: ℕ) → Bits(128) { F(128, both_at(s.at, p), both_at(s.at, p), both_at(s.at, q)) }
 
-        theorem two_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: List::contains(own.features, Feature::sse2) = true, u: Undefined, d, l: Xmm, lane: Size, F: VecFn):
-            Does(own, Act::dispatched(u, ExecUnit::simd(Encoding::legacy), Operands::recipe(Packed::operands(|x| x, lane, Packed::legacy(Xmm::reg(d), VecMem::reg(Xmm::reg(l)))), Shape::faultSuppression, F)), v, λ _ w => Holds(own, f, put_both(s, wide_place(d), made(F, s, wide_place(d), wide_place(l))), w))
+        theorem two_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: own.features.contains(Feature::sse2), u: Undefined, d, l: Xmm, lane: Size, F: VecFn):
+            Does(own, Act::dispatched(u, ExecUnit::simd(Encoding::legacy), Operands::recipe(Packed::operands(λ x => x, lane, Packed::legacy(d.reg(), VecMem::reg(l.reg()))), Shape::faultSuppression, F)), v, λ _ w => Holds(own, f, put_both(s, wide_place(d), made(F, s, wide_place(d), wide_place(l))), w))
         {
             have same_: ∀ D, L: Bits(128), Made::by (Operands::applied(F, 128, 128), (D, (D, (L, ())))) = F(128, D, D, L) := λ D L => Operands::applied_is(F, D, D, L);
             Does::bind(_, _, v, _, ((sse, ()), Does::bind(_, _, v, _, reads_row(h, l, _, Does::bind(_, _, v, _, reads_row(h, d, _, Does::bind(_, _, v, _, reads_row(h, d, _, Does::bind(_, _, v, _, ((), writes_row(h, d, _, _, λ w g => eq_subst_r(λ x => Holds(own, f, put_both(s, wide_place(d), x), w), same_(_, _), g))))))))))))
@@ -153,16 +153,16 @@ namespace Native {
         // ## To the stack and back
         // Two slots next to each other hold a register, with the same two words. So where a value of 128 bits
         // is, is said in the same way for a register and for the stack.
-        theorem eight_more(j: Nat): 8 * Succ(j) = 8 * j + 8 { by omega }
+        theorem eight_more(j: ℕ): 8 * Succ(j) = 8 * j + 8 { by omega }
 
-        theorem slots_there({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), j: Nat, room: Succ(j) < f.slots): Bytewise::word(v.mem, 128, 16, slot_at(f, j)) = both_at(s.at, 15 + j) {
+        theorem slots_there({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), j: ℕ, room: Succ(j) < f.slots): v.mem.word(128, 16, slot_at(f, j)) = both_at(s.at, 15 + j) {
             have next: slot_at(f, Succ(j)) = slot_at(f, j) + bv(8, 64) := cong_fn(λ d => f.sp + bv(d, 64), eight_more(j)).trans(Linear::plus_plus(f.sp, 8 * j, 8).symm);
-            Eq::trans(TwoWords::read(v.mem, slot_at(f, j)), eq_congr(cong_fn(TwoWords::joined, h.slots(j, by omega)), cong_fn(Bytewise::word(v.mem, 64, 8), next.symm).trans(h.slots(Succ(j), room))))
+            Eq::trans(TwoWords::read(v.mem, slot_at(f, j)), eq_congr(cong_fn(TwoWords::joined, h.slots(j, by omega)), cong_fn(v.mem.word(64, 8), next.symm).trans(h.slots(Succ(j), room))))
         }
 
-        theorem slots_inside({ own: Rights }, f: Frame(own), j: Nat, room: Succ(j) < f.slots): Rights::Writes(own, Range::mk(slot_at(f, j), 16)) {
+        theorem slots_inside({ own: Rights }, f: Frame(own), j: ℕ, room: Succ(j) < f.slots): own.Writes(Range::mk(slot_at(f, j), 16)) {
             have starts: slot_at(f, j) = f.low + bv(8 * f.under + 8 * j, 64) := cong_fn(λ a => a + bv(8 * j, 64), f.starts).trans(Linear::plus_plus(f.low, 8 * f.under, 8 * j));
-            λ a there => f.writes(a, Range::part(f.low, 8 * (f.under + f.slots), 8 * f.under + 8 * j, 16, by omega, a, eq_subst_r(λ p => Range::Has(Range::mk(p, 16), a), starts, there)))
+            λ a there => f.writes(a, Range::part(f.low, 8 * (f.under + f.slots), 8 * f.under + 8 * j, 16, by omega, a, eq_subst_r(λ p => Range::mk(p, 16).Has(a), starts, there)))
         }
 
         // The same view with its memory said in another way.
@@ -171,43 +171,43 @@ namespace Native {
         }
 
         // MOVDQU from a register to its two slots.
-        theorem save_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: List::contains(own.features, Feature::sse2) = true, u: Undefined, j: Nat, room: Succ(j) < f.slots, r: Xmm):
+        theorem save_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: own.features.contains(Feature::sse2), u: Undefined, j: ℕ, room: Succ(j) < f.slots, r: Xmm):
             Does(own, Act::run(u, Asm::movdquStore(slot_address(15 + j), r)), v, λ _ w => Holds(own, f, put_both(s, 15 + j, both_at(s.at, wide_place(r))), w))
         {
             let x := both_at(s.at, wide_place(r));
             have next: slot_at(f, Succ(j)) = slot_at(f, j) + bv(8, 64) := cong_fn(λ d => f.sp + bv(d, 64), eight_more(j)).trans(Linear::plus_plus(f.sp, 8 * j, 8).symm);
             let one := holds_slot(h, j, by omega, TwoWords::lower(x));
             let two := holds_slot(one, Succ(j), room, TwoWords::upper(x));
-            let whole := Bytewise::write(v.mem, 16, slot_at(f, j), x);
-            have old: Holds(own, f, put_both(s, 15 + j, x), v with { mem = whole }) := holds_bytes(two, whole, λ a => TwoWords::write(v.mem, slot_at(f, j), x, a).trans(cong_fn(λ p => Bytewise::write(Bytewise::write(v.mem, 8, slot_at(f, j), TwoWords::lower(x)), 8, p, TwoWords::upper(x))(a), next.symm)));
+            let whole := v.mem.write(16, slot_at(f, j), x);
+            have old: Holds(own, f, put_both(s, 15 + j, x), v with { mem = whole }) := holds_bytes(two, whole, λ a => TwoWords::write(v.mem, slot_at(f, j), x, a).trans(cong_fn(λ p => v.mem.write(8, slot_at(f, j), TwoWords::lower(x)).write(8, p, TwoWords::upper(x))(a), next.symm)));
             Does::bind(_, _, v, _, ((sse, ()), Does::bind(_, _, v, _, ((), Does::bind(_, _, v, _, reads_row(h, r, _, Does::bind(_, _, v, _, Does::near_address(Gpr::rsp, _, f.sp, v, _, cong_fn(λ x => Some(x), h.sp), ((Rights::writing(slot_at(f, j), 16, slots_inside(f, j, room)), ()), old)))))))))
         }
 
         // MOVDQU from any address that somebody finds.
-        theorem load_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: List::contains(own.features, Feature::sse2) = true, u: Undefined, r: Xmm, a: Address, la: Linear, x: Bits(128), finds: ∀ Q: Linear → View → Sort, Q(la, v) → Does(own, Act::address(a), v, Q), may: Rights::Reads(own, Range::mk(la, 16)), value: Bytewise::word(v.mem, 128, 16, la) = x):
+        theorem load_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: own.features.contains(Feature::sse2), u: Undefined, r: Xmm, a: Address, la: Linear, x: Bits(128), finds: ∀ Q: Linear → View → Sort, Q(la, v) → Does(own, Act::address(a), v, Q), may: own.Reads(Range::mk(la, 16)), value: v.mem.word(128, 16, la) = x):
             Does(own, Act::run(u, Asm::movdqu(r, a)), v, λ _ w => Holds(own, f, put_both(s, wide_place(r), x), w))
         {
             let done := λ(_: Unit)(w: View) => Holds(own, f, put_both(s, wide_place(r), x), w);
-            have written: Does(own, Act::setVec(Encoding::legacy, Length::v128, Xmm::reg(r), Bytewise::word(v.mem, 128, 16, la)), v, done) := writes_row(h, r, _, _, λ w g => eq_subst_r(λ x => Holds(own, f, put_both(s, wide_place(r), x), w), value, g));
-            have loaded: Does(own, Act::loadSpan(whole_part(), la), v, λ y w => Does(own, Act::setVec(Encoding::legacy, Length::v128, Xmm::reg(r), y), w, done)) := ((Rights::reading(la, 16, may), ()), written);
+            have written: Does(own, Act::setVec(Encoding::legacy, Length::v128, r.reg(), v.mem.word(128, 16, la)), v, done) := writes_row(h, r, _, _, λ w g => eq_subst_r(λ x => Holds(own, f, put_both(s, wide_place(r), x), w), value, g));
+            have loaded: Does(own, Act::loadSpan(whole_part, la), v, λ y w => Does(own, Act::setVec(Encoding::legacy, Length::v128, r.reg(), y), w, done)) := ((Rights::reading(la, 16, may), ()), written);
             Does::bind(_, _, v, _, ((sse, ()), Does::bind(_, _, v, _, ((), Does::bind(_, _, v, _, Does::bind(_, _, v, _, finds(_, loaded)))))))
         }
 
         // Back from its two slots.
-        theorem back_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: List::contains(own.features, Feature::sse2) = true, u: Undefined, j: Nat, room: Succ(j) < f.slots, r: Xmm):
+        theorem back_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: own.features.contains(Feature::sse2), u: Undefined, j: ℕ, room: Succ(j) < f.slots, r: Xmm):
             Does(own, Act::run(u, Asm::movdqu(r, slot_address(15 + j))), v, λ _ w => Holds(own, f, put_both(s, wide_place(r), both_at(s.at, 15 + j)), w))
         { load_does(h, sse, u, r, slot_address(15 + j), slot_at(f, j), _, λ Q then => Does::near_address(Gpr::rsp, _, f.sp, v, Q, cong_fn(λ x => Some(x), h.sp), then), λ a there => Inr(slots_inside(f, j, room, a, there)), slots_there(h, j, room)) }
 
         // ## Between registers
         // The thread may use the instructions of SSE2.
-        fn Sse2(own: Rights) → Sort { List::contains(own.features, Feature::sse2) = true }
+        fn Sse2(own: Rights) → Sort { own.features.contains(Feature::sse2) }
 
         theorem copy_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), d, l: Xmm): InsDoes(f, v, wide_code(Wide::wide_copy(d, l)), wide_after(Wide::wide_copy(d, l), s)) {
             λ u => Does::bind(_, _, v, _, ((sse, ()), Does::bind(_, _, v, _, reads_row(h, l, _, writes_row(h, d, _, _, λ _ g => g)))))
         }
 
         // An instruction with one operand has the old value of `d` in place of the first one.
-        theorem shuffle_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), d, l: Xmm, which: Nat): InsDoes(f, v, wide_code(Wide::wide_shuffle(d, l, which)), wide_after(Wide::wide_shuffle(d, l, which), s)) { λ u => two_does(h, sse, u, d, l, Size::b32, λ _ _ _ x => ShuffleOp::apply(BitVec::ofNat(which), x, ShuffleOp::pshufd)) }
+        theorem shuffle_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), d, l: Xmm, which: ℕ): InsDoes(f, v, wide_code(Wide::wide_shuffle(d, l, which)), wide_after(Wide::wide_shuffle(d, l, which), s)) { λ u => two_does(h, sse, u, d, l, Size::b32, λ _ _ _ x => ShuffleOp::apply(BitVec::ofNat(which), x, ShuffleOp::pshufd)) }
 
         // Every operation on two values.
         theorem two_code_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), o: VecTwo, d, l: Xmm): InsDoes(f, v, two_code(o, d, l), wide_after(Wide::wide_two(o, d, l), s)) {
@@ -215,33 +215,33 @@ namespace Native {
                 two_lanes(op, lane) => λ u => two_does(h, sse, u, d, l, lane, two_fn(VecTwo::two_lanes(op, lane))),
                 two_equal(lane) => λ u => two_does(h, sse, u, d, l, lane, two_fn(VecTwo::two_equal(lane))),
                 two_greater(lane) => λ u => two_does(h, sse, u, d, l, lane, two_fn(VecTwo::two_greater(lane))),
-                two_mixed(half, lane) => λ u => two_does(h, sse, u, d, l, Lane::size(lane), two_fn(VecTwo::two_mixed(half, lane))),
-                two_packed(sign, size) => λ u => two_does(h, sse, u, d, l, PackSize::narrow(size), two_fn(VecTwo::two_packed(sign, size))),
+                two_mixed(half, lane) => λ u => two_does(h, sse, u, d, l, lane.size(), two_fn(VecTwo::two_mixed(half, lane))),
+                two_packed(sign, size) => λ u => two_does(h, sse, u, d, l, size.narrow(), two_fn(VecTwo::two_packed(sign, size))),
                 two_distance => λ u => two_does(h, sse, u, d, l, Size::b64, two_fn(VecTwo::two_distance)),
-                two_shifted(op, lane, count) => λ u => two_does(h, sse, u, d, d, Size16Up::size(lane), λ _ _ _ x => Lanes::mapLanes(Size16Up::bits(lane), |a| ShiftOp::apply(a, Bits::toNat(count), op), x))
+                two_shifted(op, lane, count) => λ u => two_does(h, sse, u, d, d, lane.size(), λ _ _ _ x => Lanes::mapLanes(lane.bits(), λ a => ShiftOp::apply(a, count.toNat(), op), x))
             }
         }
 
-        theorem from_word_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), d: Xmm, l: Nat, below_: l < 15): InsDoes(f, v, wide_code(Wide::wide_from(d, l)), wide_after(Wide::wide_from(d, l), s)) {
+        theorem from_word_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), d: Xmm, l: ℕ, below_: l < 15): InsDoes(f, v, wide_code(Wide::wide_from(d, l)), wide_after(Wide::wide_from(d, l), s)) {
             λ u => Does::bind(_, _, v, _, ((sse, ()), Does::bind(_, _, v, _, read_reg(h, Size::b64, l, below_, _, Does::bind(_, _, v, _, ((), writes_row(h, d, _, _, λ w g => eq_subst_r(λ x => Holds(own, f, put_both(s, wide_place(d), x), w), Made::is(widths := [64], λ x => Bits::zext(128, x.fst), (s.at(l), ())), g))))))))
         }
 
         theorem low_lower(x: Bits(128)): TwoWords::lower(x) = Bits::zext(64, x) { by bv_decide }
 
         // The low part of a register, which is the first of its two words.
-        theorem reads_low({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), r: Xmm, Q: Bits(64) → View → Sort, then: Q(TwoWords::lower(wide_at(s, r)), v)): Does(own, Act::part(Span::low(Size::b64), Xmm::reg(r)), v, Q) {
-            eq_subst_l(λ(o: Option<Xmm>) => Pair<Meets(own, (Act::partOf(o, Span::low(Size::b64), v)).needs), Q((Act::partOf(o, Span::low(Size::b64), v)).value, (Act::partOf(o, Span::low(Size::b64), v)).view)>, named(r), ((), eq_subst_r(λ x => Q(x, v), low_lower(_).trans(cong_fn(λ(x: Bits(128)) => Bits::zext(64, x), h.row(r))), then)))
+        theorem reads_low({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), r: Xmm, Q: Bits(64) → View → Sort, then: Q(TwoWords::lower(wide_at(s, r)), v)): Does(own, Act::part(Span::low(Size::b64), r.reg()), v, Q) {
+            eq_subst_l(λ(o: Option<Xmm>) => Meets(own, (Act::partOf(o, Span::low(Size::b64), v)).needs) × Q((Act::partOf(o, Span::low(Size::b64), v)).value, (Act::partOf(o, Span::low(Size::b64), v)).view), named(r), ((), eq_subst_r(λ x => Q(x, v), low_lower(_).trans(cong_fn(λ(x: Bits(128)) => Bits::zext(64, x), h.row(r))), then)))
         }
 
         // A whole word, without a look at the old one.
-        theorem sets_reg({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), d: Nat, below_: d < 15, x: Bits(64)): Does(own, Act::setGpr(reg(d), x), v, λ _ w => Holds(own, f, Mach::set(s, d, x), w)) { Does::set_gpr(reg(d), x, s.at(d), v, _, holds_reg(h, d, below_), holds_set(h, d, below_, x)) }
+        theorem sets_reg({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), d: ℕ, below_: d < 15, x: Bits(64)): Does(own, Act::setGpr(reg(d), x), v, λ _ w => Holds(own, f, s.set(d, x), w)) { Does::set_gpr(reg(d), x, s.at(d), v, _, holds_reg(h, d, below_), holds_set(h, d, below_, x)) }
 
-        theorem to_word_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), d: Nat, l: Xmm, below_: d < 15): InsDoes(f, v, wide_code(Wide::wide_to(d, l)), wide_after(Wide::wide_to(d, l), s)) {
+        theorem to_word_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), d: ℕ, l: Xmm, below_: d < 15): InsDoes(f, v, wide_code(Wide::wide_to(d, l)), wide_after(Wide::wide_to(d, l), s)) {
             λ u => Does::bind(_, _, v, _, ((sse, ()), Does::bind(_, _, v, _, reads_low(h, l, _, sets_reg(h, d, below_, _)))))
         }
 
-        theorem signs_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), d: Nat, l: Xmm, below_: d < 15): InsDoes(f, v, wide_code(Wide::wide_signs(d, l)), wide_after(Wide::wide_signs(d, l), s)) {
-            λ u => Does::bind(_, _, v, _, ((sse, ()), Does::bind(_, _, v, _, reads_row(h, l, _, Does::bind(_, _, v, _, ((), eq_subst_r(λ x => Does(own, Act::setGpr(reg(d), Made::by (widths := [128], λ x => Packed::signBits(8, x.fst), (wide_at(s, l), ()))), v, λ _ w => Holds(own, f, Mach::set(s, d, x), w)), Made::is(widths := [128], λ x => Packed::signBits(8, x.fst), (wide_at(s, l), ())), sets_reg(h, d, below_, _))))))))
+        theorem signs_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), d: ℕ, l: Xmm, below_: d < 15): InsDoes(f, v, wide_code(Wide::wide_signs(d, l)), wide_after(Wide::wide_signs(d, l), s)) {
+            λ u => Does::bind(_, _, v, _, ((sse, ()), Does::bind(_, _, v, _, reads_row(h, l, _, Does::bind(_, _, v, _, ((), eq_subst_r(λ x => Does(own, Act::setGpr(reg(d), Made::by (widths := [128], λ x => Packed::signBits(8, x.fst), (wide_at(s, l), ()))), v, λ _ w => Holds(own, f, s.set(d, x), w)), Made::is(widths := [128], λ x => Packed::signBits(8, x.fst), (wide_at(s, l), ())), sets_reg(h, d, below_, _))))))))
         }
 
         // ## The program's memory
@@ -254,10 +254,10 @@ namespace Native {
         }
 
         // ## All of them
-        theorem slot_pair(j, n: Nat, h: leb(2 + j, n) = true): Succ(j) < n { le_of_leb(2 + j, n, h) }
+        theorem slot_pair(j, n: ℕ, h: leb(2 + j, n)): Succ(j) < n { le_of_leb(2 + j, n, h) }
 
-        theorem wide_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), w: Wide, ok: wide_ok(f.slots, w) = true, can: WideMem(f, w, s)): InsDoes(f, v, wide_code(w), wide_after(w, s)) {
-            match w generalizing (ok, can) {
+        theorem wide_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sse: Sse2(own), w: Wide, ok: wide_ok(f.slots, w), can: WideMem(f, w, s)): InsDoes(f, v, wide_code(w), wide_after(w, s)) {
+            match w {
                 wide_two(o, d, l) => two_code_does(h, sse, o, d, l),
                 wide_copy(d, l) => copy_does(h, sse, d, l),
                 wide_shuffle(d, l, which) => shuffle_does(h, sse, d, l, which),
@@ -287,7 +287,7 @@ namespace Native {
             }
         }
 
-        theorem two_plain(o: VecTwo, d, l: Xmm): Instr::branches(two_code(o, d, l)) = false {
+        theorem two_plain(o: VecTwo, d, l: Xmm): two_code(o, d, l).branches() = false {
             match o {
                 two_lanes(_, _) => Refl(),
                 two_equal(_) => Refl(),
@@ -299,7 +299,7 @@ namespace Native {
             }
         }
 
-        theorem wide_plain(w: Wide): Instr::branches(wide_code(w)) = false {
+        theorem wide_plain(w: Wide): wide_code(w).branches() = false {
             match w {
                 wide_two(o, d, l) => two_plain(o, d, l),
                 wide_copy(_, _) => Refl(),

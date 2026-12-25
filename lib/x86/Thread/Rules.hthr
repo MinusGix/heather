@@ -35,45 +35,45 @@ namespace Eventually {
         }
     }
 
-    theorem weaken({ own: Rights }, { P, Q: Views }, { v: View }, first: Eventually(own, P, v), implies: (w: View) → P(w) → Q(w)): Eventually(own, Q, v) { then(own := own, P := P, Q := Q, v := v, first, |w, h| Eventually::now(w, implies(w, h))) }
+    theorem weaken({ own: Rights }, { P, Q: Views }, { v: View }, first: Eventually(own, P, v), implies: (w: View) → P(w) → Q(w)): Eventually(own, Q, v) { then(own := own, P := P, Q := Q, v := v, first, λ w h => Eventually::now(w, implies(w, h))) }
 
     // One instruction that runs as a whole.
-    theorem whole_instr({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, i: Instr, whole: Instr::resumes(i) == false, decodes: DecodesWith(own.features, bytes, i), here: Rights::Holds(own, v.rip, bytes), met: (u: Undefined) → Meets(own, (Act::next(u, i, List::length(bytes))(v)).needs), then: (u: Undefined) → Eventually(own, Q, (Act::next(u, i, List::length(bytes))(v)).view)): Eventually(own, Q, v) {
-        let n = List::length(bytes);
-        Eventually::step(v, |w| View::Restarts(own, v, i, n, w), View::Next(v, i, n), View::restarts_here(own, v, i, n), |w, again| InstrAt::steps(own, sound, v, i, whole, bytes, decodes, here, met, w, again), |w, k| along(own := own, Q := Q, k.snd, then(k.fst)))
+    theorem whole_instr({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, i: Instr, whole: i.resumes() = false, decodes: DecodesWith(own.features, bytes, i), here: own.Holds(v.rip, bytes), met: (u: Undefined) → Meets(own, (Act::next(u, i, bytes.length())(v)).needs), then: (u: Undefined) → Eventually(own, Q, (Act::next(u, i, bytes.length())(v)).view)): Eventually(own, Q, v) {
+        let n := bytes.length();
+        Eventually::step(v, λ w => View::Restarts(own, v, i, n, w), v.Next(i, n), View::restarts_here(own, v, i, n), λ w again => InstrAt::steps(own, sound, v, i, whole, bytes, decodes, here, met, w, again), λ w k => along(own := own, Q := Q, k.snd, then(k.fst)))
     }
 
     // One instruction. What follows has to work for every choice of what it leaves undefined.
-    theorem instr_with({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, i: Instr, decodes: DecodesWith(own.features, bytes, i), here: Rights::Holds(own, v.rip, bytes), met: (u: Undefined) → Meets(own, (Act::next(u, i, List::length(bytes))(v)).needs), then: (u: Undefined) → Eventually(own, Q, (Act::next(u, i, List::length(bytes))(v)).view)): Eventually(own, Q, v) {
-        match i generalizing (decodes, met, then) {
+    theorem instr_with({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, i: Instr, decodes: DecodesWith(own.features, bytes, i), here: own.Holds(v.rip, bytes), met: (u: Undefined) → Meets(own, (Act::next(u, i, bytes.length())(v)).needs), then: (u: Undefined) → Eventually(own, Q, (Act::next(u, i, bytes.length())(v)).view)): Eventually(own, Q, v) {
+        match i {
             string(s) => Strings::instr(own := own, sound, Q := Q, v, bytes, s, decodes, here, met(Undefined::some), then(Undefined::some)),
             _ => whole_instr(own := own, sound, Q := Q, v, bytes, i, Refl(), decodes, here, met, then)
         }
     }
 
     // One that every processor has.
-    theorem instr({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, i: Instr, decodes: Decodes(bytes, i), here: Rights::Holds(own, v.rip, bytes), met: (u: Undefined) → Meets(own, (Act::next(u, i, List::length(bytes))(v)).needs), then: (u: Undefined) → Eventually(own, Q, (Act::next(u, i, List::length(bytes))(v)).view)): Eventually(own, Q, v) { instr_with(own := own, sound, Q := Q, v, bytes, i, Decodes::with_features(own.features, bytes, i, decodes), here, met, then) }
+    theorem instr({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, i: Instr, decodes: Decodes(bytes, i), here: own.Holds(v.rip, bytes), met: (u: Undefined) → Meets(own, (Act::next(u, i, bytes.length())(v)).needs), then: (u: Undefined) → Eventually(own, Q, (Act::next(u, i, bytes.length())(v)).view)): Eventually(own, Q, v) { instr_with(own := own, sound, Q := Q, v, bytes, i, Decodes::with_features(own.features, bytes, i, decodes), here, met, then) }
 
     // Done, or at the head of the loop again with a smaller measure.
-    inductive Around(Inv: Nat → Views, Q: Views, k: Nat, w: View) {
+    inductive Around(Inv: ℕ → Views, Q: Views, k: ℕ, w: View) {
         left(got: Q(w)),
-        turned(j: Nat, down: Lt(j, k), there: Inv(j)(w))
+        turned(j: ℕ, down: Lt(j, k), there: Inv(j)(w))
     }
 
-    theorem around({ own: Rights }, Inv: Nat → Views, { Q: Views }, k: Nat, w: View, a: Around(Inv, Q, k, w), rest: (j: Nat) → Lt(j, k) → Inv(j)(w) → Eventually(own, Q, w)): Eventually(own, Q, w) {
+    theorem around({ own: Rights }, Inv: ℕ → Views, { Q: Views }, k: ℕ, w: View, a: Around(Inv, Q, k, w), rest: (j: ℕ) → Lt(j, k) → Inv(j)(w) → Eventually(own, Q, w)): Eventually(own, Q, w) {
         match a {
             left(x) => Eventually::now(w, x),
             turned(j, x, y) => rest(j, x, y)
         }
     }
 
-    theorem loop_below({ own: Rights }, Inv: Nat → Views, { Q: Views }, turn: (k: Nat, v: View) → Inv(k)(v) → Eventually(own, Around(Inv, Q, k), v), n, k: Nat, v: View, above: Lt(k, n), start: Inv(k)(v)): Eventually(own, Q, v) {
-        match n generalizing (k, v, above, start) {
-            Zero => false_elim(no_index(k, above)),
-            Succ(n) => then(own := own, P := Around(Inv, Q, k), Q := Q, v := v, turn(k, v, start), |w, a| around(own := own, Inv, Q := Q, k, w, a, |j, down, there| loop_below(own := own, Inv, Q := Q, turn, n, j, w, turn_below(j, k, n, down, above), there)))
+    theorem loop_below({ own: Rights }, Inv: ℕ → Views, { Q: Views }, turn: (k: ℕ, v: View) → Inv(k)(v) → Eventually(own, Around(Inv, Q, k), v), n, k: ℕ, v: View, above: Lt(k, n), start: Inv(k)(v)): Eventually(own, Q, v) {
+        match n {
+            0 => false_elim(no_index(k, above)),
+            n + 1 => then(own := own, P := Around(Inv, Q, k), Q := Q, v := v, turn(k, v, start), λ w a => around(own := own, Inv, Q := Q, k, w, a, λ j down there => loop_below(own := own, Inv, Q := Q, turn, n, j, w, turn_below(j, k, n, down, above), there)))
         }
     }
 
     // A loop. `Inv(k)` holds at its head when it has at most `k` turns left.
-    theorem loop({ own: Rights }, Inv: Nat → Views, { Q: Views }, turn: (k: Nat, v: View) → Inv(k)(v) → Eventually(own, Around(Inv, Q, k), v), k: Nat, v: View, start: Inv(k)(v)): Eventually(own, Q, v) { loop_below(own := own, Inv, Q := Q, turn, Succ(k), k, v, below_next(k), start) }
+    theorem loop({ own: Rights }, Inv: ℕ → Views, { Q: Views }, turn: (k: ℕ, v: View) → Inv(k)(v) → Eventually(own, Around(Inv, Q, k), v), k: ℕ, v: View, start: Inv(k)(v)): Eventually(own, Q, v) { loop_below(own := own, Inv, Q := Q, turn, Succ(k), k, v, below_next(k), start) }
 }

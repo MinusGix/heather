@@ -3,7 +3,7 @@ export import std::analysis::nearby;
 import std::num::nat::{ sub };
 
 // `P(n)` holds from some `n` on.
-fn Eventually(P: Nat → Sort) → Sort { ∃ j: Nat, ∀ n: Nat, j <= n → P(n) }
+fn Eventually(P: ℕ → Sort) → Sort { ∃ j: ℕ, ∀ n: ℕ, j <= n → P(n) }
 
 namespace Eventually({ P, Q: Nat → Sort }) {
     theorem and(hp: Eventually(P), hq: Eventually(Q)): Eventually(λ n => P(n) ∧ Q(n)) {
@@ -12,14 +12,14 @@ namespace Eventually({ P, Q: Nat → Sort }) {
         ⟨i + j, λ n hn => ⟨p(n, by omega), q(n, by omega)⟩⟩
     }
 
-    theorem map(hp: Eventually(P), f: ∀ n: Nat, P(n) → Q(n)): Eventually(Q) {
+    theorem map(hp: Eventually(P), f: ∀ n: ℕ, P(n) → Q(n)): Eventually(Q) {
         let ⟨j, p⟩ := hp;
         ⟨j, λ n hn => f(n, p(n, hn))⟩
     }
 }
 
 // A number from `j` on is `j + k`.
-theorem Eventually::at(P: Nat → Sort, { j, n: Nat }, hn: j <= n, p: ∀ k: Nat, P(j + k)): P(n) {
+theorem Eventually::at(P: ℕ → Sort, { j, n: ℕ }, hn: j <= n, p: ∀ k: ℕ, P(j + k)): P(n) {
     have split: n = j + sub(n, j) := by omega;
     {
         rw(split);
@@ -28,8 +28,8 @@ theorem Eventually::at(P: Nat → Sort, { j, n: Nat }, hn: j <= n, p: ∀ k: Nat
 }
 
 // Induction that starts at `j`.
-theorem Eventually::by_steps(P: Nat → Sort, { j, n: Nat }, hn: j <= n, start: P(j), step: ∀ m: Nat, j <= m → P(m) → P(Succ(m))): P(n) {
-    have all: ∀ k: Nat, P(k + j) := λ k => match k {
+theorem Eventually::by_steps(P: ℕ → Sort, { j, n: ℕ }, hn: j <= n, start: P(j), step: ∀ m: ℕ, j <= m → P(m) → P(Succ(m))): P(n) {
+    have all: ∀ k: ℕ, P(k + j) := λ k => match k {
         0 => start,
         i + 1 with (ih) => step(i + j, by omega, ih),
     };
@@ -42,38 +42,38 @@ theorem Eventually::by_steps(P: Nat → Sort, { j, n: Nat }, hn: j <= n, start: 
 
 // `xs` comes and stays within `e` of `l`, for any `e`. From which place on is
 // data, so a proof also tells how fast `xs` gets there.
-fn SeqConverges<K: OrderedField>(xs: Nat → K, l: K) → Sort {
+fn SeqConverges<K: OrderedField>(xs: ℕ → K, l: K) → Sort {
     ∀ e: K, 0 < e → Eventually(λ n => |xs(n) - l| <= e)
 }
 
 // From some place on, the members of `xs` stay within `e` of each other.
-fn CauchySeq<K: OrderedField>(xs: Nat → K) → Sort {
-    ∀ e: K, 0 < e → ∃ j: Nat, ∀ m, n: Nat, j <= m → j <= n → |xs(m) - xs(n)| <= e
+fn CauchySeq<K: OrderedField>(xs: ℕ → K) → Sort {
+    ∀ e: K, 0 < e → ∃ j: ℕ, ∀ m, n: ℕ, j <= m → j <= n → |xs(m) - xs(n)| <= e
 }
 
 class CauchyComplete<A: OrderedField> {
-    cauchy_limit: ∀ { xs: Nat → A }, CauchySeq(xs) → ∃ x: A, SeqConverges(xs, x),
+    cauchy_limit: ∀ { xs: ℕ → A }, CauchySeq(xs) → ∃ x: A, SeqConverges(xs, x),
 }
 
 namespace SeqConverges<K: OrderedField> {
     theorem constant(x: K): SeqConverges(λ _ => x, x) { λ e he => ⟨0, λ n _ => by linarith⟩ }
 
-    theorem cauchy({ xs: Nat → K }, { x: K }, h: SeqConverges(xs, x)): CauchySeq(xs) {
+    theorem cauchy({ xs: ℕ → K }, { x: K }, h: SeqConverges(xs, x)): CauchySeq(xs) {
         λ e he => {
             let ⟨j, near⟩ := h(e / 2, by positivity);
             ⟨j, λ m n hm hn => by linarith(near(m, hm), near(n, hn))⟩
         }
     }
 
-    theorem congr({ xs, ys: Nat → K }, { x, y: K }, hx: SeqConverges(xs, x), same: ∀ n: Nat, xs(n) ≈ ys(n), h: x ≈ y): SeqConverges(ys, y) {
+    theorem congr({ xs, ys: ℕ → K }, { x, y: K }, hx: SeqConverges(xs, x), same: ∀ n: ℕ, xs(n) ≈ ys(n), h: x ≈ y): SeqConverges(ys, y) {
         λ e he => hx(e, he).map(λ n near => by linarith(same(n)))
     }
 
-    theorem add({ xs, ys: Nat → K }, { x, y: K }, hx: SeqConverges(xs, x), hy: SeqConverges(ys, y)): SeqConverges(xs + ys, x + y) {
+    theorem add({ xs, ys: ℕ → K }, { x, y: K }, hx: SeqConverges(xs, x), hy: SeqConverges(ys, y)): SeqConverges(xs + ys, x + y) {
         λ e he => hx(e / 2, by positivity).and(hy(e / 2, by positivity)).map(λ n near => by linarith)
     }
 
-    theorem scale({ xs: Nat → K }, { x: K }, c: K, hx: SeqConverges(xs, x)): SeqConverges(c * xs, c * x) {
+    theorem scale({ xs: ℕ → K }, { x: K }, c: K, hx: SeqConverges(xs, x)): SeqConverges(c * xs, c * x) {
         λ e he => {
             have hc: |c| <= c ^ 2 + 1 := Bound::square_add_one(c);
             let ⟨v, pv, hv⟩ := K.small_factor(c ^ 2 + 1, e);
@@ -81,26 +81,26 @@ namespace SeqConverges<K: OrderedField> {
         }
     }
 
-    theorem neg({ xs: Nat → K }, { x: K }, hx: SeqConverges(xs, x)): SeqConverges(-xs, -x) {
+    theorem neg({ xs: ℕ → K }, { x: K }, hx: SeqConverges(xs, x)): SeqConverges(-xs, -x) {
         λ e he => hx(e, he).map(λ n near => by linarith)
     }
 
-    theorem sub({ xs, ys: Nat → K }, { x, y: K }, hx: SeqConverges(xs, x), hy: SeqConverges(ys, y)): SeqConverges(xs - ys, x - y) {
+    theorem sub({ xs, ys: ℕ → K }, { x, y: K }, hx: SeqConverges(xs, x), hy: SeqConverges(ys, y)): SeqConverges(xs - ys, x - y) {
         hx.add(hy.neg)
     }
 
-    theorem le({ xs, ys: Nat → K }, { x, y: K }, hx: SeqConverges(xs, x), hy: SeqConverges(ys, y), h: ∀ n: Nat, xs(n) <= ys(n)): x <= y {
+    theorem le({ xs, ys: ℕ → K }, { x, y: K }, hx: SeqConverges(xs, x), hy: SeqConverges(ys, y), h: ∀ n: ℕ, xs(n) <= ys(n)): x <= y {
         K.le_of_close(λ e he => {
             let ⟨j, near⟩ := hx(e / 2, by positivity).and(hy(e / 2, by positivity));
             by linarith(near(j, by omega), h(j))
         })
     }
 
-    theorem inside({ xs: Nat → K }, { x, a, b: K }, hx: SeqConverges(xs, x), h: ∀ n: Nat, a <= xs(n) ∧ xs(n) <= b): a <= x ∧ x <= b {
+    theorem inside({ xs: ℕ → K }, { x, a, b: K }, hx: SeqConverges(xs, x), h: ∀ n: ℕ, a <= xs(n) ∧ xs(n) <= b): a <= x ∧ x <= b {
         ⟨constant(a).le(hx, λ n => h(n).left), hx.le(constant(b), λ n => h(n).right)⟩
     }
 
-    theorem unique({ xs: Nat → K }, { x, y: K }, hx: SeqConverges(xs, x), hy: SeqConverges(xs, y)): x ≈ y {
+    theorem unique({ xs: ℕ → K }, { x, y: K }, hx: SeqConverges(xs, x), hy: SeqConverges(xs, y)): x ≈ y {
         K.le_antisymm(hx.le(hy, λ n => K.le_refl(_)), hy.le(hx, λ n => K.le_refl(_)))
     }
 }
@@ -114,7 +114,7 @@ struct Contraction<K: OrderedField>(f: K → K, c: K) {
     closer: ∀ { x, y, h: K }, |y - x| <= h → |f(y) - f(x)| <= c * h,
 }
 
-fn Contraction::orbit<K: OrderedField>(f: K → K, x: K, n: Nat) → K {
+fn Contraction::orbit<K: OrderedField>(f: K → K, x: K, n: ℕ) → K {
     match n {
         0 => x,
         _ + 1 with (ih) => f(ih),
@@ -123,7 +123,7 @@ fn Contraction::orbit<K: OrderedField>(f: K → K, x: K, n: Nat) → K {
 
 // Each step takes `c` times what is left, so a budget of `n` times `e - c * e`
 // lasts for `n` steps.
-theorem OrderedField::pow_mul_le<K: OrderedField>({ c, e, w: K }, hc: 0 <= c, h1: c < 1, he: 0 < e, n: Nat, hw: w <= K.of_nat(n) * (e - c * e) + e): c ^ n * w <= e {
+theorem OrderedField::pow_mul_le<K: OrderedField>({ c, e, w: K }, hc: 0 <= c, h1: c < 1, he: 0 < e, n: ℕ, hw: w <= K.of_nat(n) * (e - c * e) + e): c ^ n * w <= e {
     match n generalizing (w, hw) {
         0 => by linarith,
         m + 1 with (ih) => {
@@ -138,7 +138,7 @@ theorem OrderedField::pow_mul_le<K: OrderedField>({ c, e, w: K }, hc: 0 <= c, h1
     }
 }
 
-theorem OrderedField::small_power<K: OrderedField + Archimedean>(c, e, w: K, hc: 0 <= c, h1: c < 1, he: 0 < e := by positivity): ∃ n: Nat, c ^ n * w <= e {
+theorem OrderedField::small_power<K: OrderedField + Archimedean>(c, e, w: K, hc: 0 <= c, h1: c < 1, he: 0 < e := by positivity): ∃ n: ℕ, c ^ n * w <= e {
     have hd: 0 < e - c * e := by linarith(K.mul_pos(K.sub_pos(h1), he));
     let ⟨n, hn⟩ := K.below_nat(w / (e - c * e));
     have all: w / (e - c * e) * (e - c * e) ≈ w := by ring;
@@ -156,7 +156,7 @@ namespace Contraction<K: OrderedField>({ f: K → K }, { c: K }) {
 
     theorem fixed_unique({ x, y: K }, hf: Contraction(f, c), hx: f(x) ≈ x, hy: f(y) ≈ y): x ≈ y { K.le_antisymm(hf.fixed_le(hy, hx), hf.fixed_le(hx, hy)) }
 
-    theorem converges({ xs: Nat → K }, { x: K }, hf: Contraction(f, c), hx: SeqConverges(xs, x)): SeqConverges(f ∘ xs, f(x)) {
+    theorem converges({ xs: ℕ → K }, { x: K }, hf: Contraction(f, c), hx: SeqConverges(xs, x)): SeqConverges(f ∘ xs, f(x)) {
         λ e he => {
             let ⟨v, pv, hv⟩ := K.small_factor(c, e, hf.nonneg);
             hx(v, pv).map(λ n near => by linarith(hf.closer(near)))
@@ -172,14 +172,14 @@ namespace Contraction<K: OrderedField>({ f: K → K }, { c: K }) {
 
     // If the first step is at most `d`, all of them together are at most
     // `w = d / (1 - c)`.
-    theorem ball({ x, d, w: K }, hf: Contraction(f, c), first: |f(x) - x| <= d, hw: 0 <= w, total: c * w + d ≈ w, n: Nat): |orbit(f, x, n) - x| <= w {
+    theorem ball({ x, d, w: K }, hf: Contraction(f, c), first: |f(x) - x| <= d, hw: 0 <= w, total: c * w + d ≈ w, n: ℕ): |orbit(f, x, n) - x| <= w {
         match n {
             0 => by linarith,
             m + 1 with (ih) => by linarith(hf.closer(ih), first),
         }
     }
 
-    theorem tail({ x, w: K }, hf: Contraction(f, c), near: ∀ n: Nat, |orbit(f, x, n) - x| <= w, n, k: Nat): |orbit(f, x, n + k) - orbit(f, x, n)| <= c ^ n * w {
+    theorem tail({ x, w: K }, hf: Contraction(f, c), near: ∀ n: ℕ, |orbit(f, x, n) - x| <= w, n, k: ℕ): |orbit(f, x, n + k) - orbit(f, x, n)| <= c ^ n * w {
         match n {
             0 => by linarith(near(k)),
             _ + 1 with (ih) => by linarith(hf.closer(ih)),
@@ -198,7 +198,7 @@ theorem Contraction::cauchy<K: OrderedField + Archimedean>({ f: K → K }, { c: 
     λ e he => {
         let ⟨j, small⟩ := K.small_power(c, e / 2, w, hf.nonneg, hf.lt_one);
         let inside := hf.tail(hf.ball(first, hw, total), j);
-        have near: ∀ n: Nat, j <= n → |xs(n) - xs(j)| <= e / 2 :=
+        have near: ∀ n: ℕ, j <= n → |xs(n) - xs(j)| <= e / 2 :=
             λ n hn => Eventually::at(λ n => |xs(n) - xs(j)| <= e / 2, hn, λ k => by linarith(inside(k)));
         ⟨j, λ m n hm hn => by linarith(near(m, hm), near(n, hn))⟩
     }

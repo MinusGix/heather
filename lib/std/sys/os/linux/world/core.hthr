@@ -39,13 +39,13 @@ import std::sys::os::linux::calls;
 // Worlds and capabilities
 // One call and its answer.
 struct Exchange {
-    cmd: LinuxCmd<Nat>,
-    answer: LinuxCmd::Resp(cmd)
+    cmd: LinuxCmd<ℕ>,
+    answer: cmd.Resp()
 }
 
 // The environment: how it answers a call, given every exchange before it
 // (newest first).
-fn World() → Sort { List<Exchange> → (c: LinuxCmd<Nat>) → LinuxCmd::Resp(c) }
+fn World() → Sort { List<Exchange> → (c: LinuxCmd<ℕ>) → c.Resp() }
 
 // The capability: a world and the exchanges so far, newest first.
 struct Io {
@@ -54,12 +54,12 @@ struct Io {
 }
 
 // A world before any call.
-fn Io::of(world: World()) → Io { Io::mk(world, Nil) }
+fn Io::of(world: World()) → Io { Io::mk(world, []) }
 
 // Put a call to the world: its answer, and the world after it.
-fn Io::call(io: Io, c: LinuxCmd<Nat>) → Mutated<Io, LinuxCmd::Resp(c)> {
-    let a = io.world(io.past, c);
-    Mutated::mk(Io::mk(io.world, Cons(Exchange::mk(c, a), io.past)), a)
+fn Io::call(io: Io, c: LinuxCmd<ℕ>) → Mutated<Io, c.Resp()> {
+    let a := io.world(io.past, c);
+    Mutated::mk(Io::mk(io.world, [Exchange::mk(c, a), ..io.past]), a)
 }
 
 fn Io::stdin() → BitVec(64) { BitVec::ofNat(0) }
@@ -69,36 +69,36 @@ fn Io::stdout() → BitVec(64) { BitVec::ofNat(1) }
 fn Io::stderr() → BitVec(64) { BitVec::ofNat(2) }
 
 // Linux's calls (`linux_calls`), each one call of the world.
-fn Io::read(io: Io, fd: BitVec(64), max: Nat) → Mutated<Io, ReadResult> { Io::call(io, ReadCmd(fd, max)) }
+fn Io::read(io: Io, fd: BitVec(64), max: ℕ) → Mutated<Io, ReadResult> { io.call(ReadCmd(fd, max)) }
 
-fn Io::write(io: Io, fd: BitVec(64), bytes: List<BitVec(8)>) → Mutated<Io, WriteResult> { Io::call(io, WriteCmd(fd, bytes)) }
+fn Io::write(io: Io, fd: BitVec(64), bytes: List<BitVec(8)>) → Mutated<Io, WriteResult> { io.call(WriteCmd(fd, bytes)) }
 
-fn Io::open(io: Io, path: List<BitVec(8)>) → Mutated<Io, OpenResult> { Io::call(io, OpenCmd(path)) }
+fn Io::open(io: Io, path: List<BitVec(8)>) → Mutated<Io, OpenResult> { io.call(OpenCmd(path)) }
 
-fn Io::close(io: Io, fd: BitVec(64)) → Mutated<Io, CloseResult> { Io::call(io, CloseCmd(fd)) }
+fn Io::close(io: Io, fd: BitVec(64)) → Mutated<Io, CloseResult> { io.call(CloseCmd(fd)) }
 
-fn Io::stat(io: Io, target: StatTarget) → Mutated<Io, StatResult> { Io::call(io, StatCmd(target)) }
+fn Io::stat(io: Io, target: StatTarget) → Mutated<Io, StatResult> { io.call(StatCmd(target)) }
 
 // `Io::write_all`, which goes round until every byte is sent, is in
 // `linux_world_co`: a loop with no bound means a computation in `Partial`.
 // ---------------------------------------------------------------------------
 // What a program did: its history, oldest first
-fn Exchange::sent(e: Exchange, fd: BitVec(64)) → List<BitVec(8)> { LinuxCmd::sent(e.cmd, fd, e.answer) }
+fn Exchange::sent(e: Exchange, fd: BitVec(64)) → List<BitVec(8)> { e.cmd.sent(fd, e.answer) }
 
-fn Exchange::received(e: Exchange, fd: BitVec(64)) → List<BitVec(8)> { LinuxCmd::received(e.cmd, fd, e.answer) }
+fn Exchange::received(e: Exchange, fd: BitVec(64)) → List<BitVec(8)> { e.cmd.received(fd, e.answer) }
 
 // The bytes the program has written to `fd`, and read from it, in order.
-fn Io::sent(io: Io, fd: BitVec(64)) → List<BitVec(8)> { io.past.foldl(λ acc e => Exchange::sent(e, fd) ++ acc, Nil) }
+fn Io::sent(io: Io, fd: BitVec(64)) → List<BitVec(8)> { io.past.foldl(λ acc e => e.sent(fd) ++ acc, []) }
 
-fn Io::received(io: Io, fd: BitVec(64)) → List<BitVec(8)> { io.past.foldl(λ acc e => Exchange::received(e, fd) ++ acc, Nil) }
+fn Io::received(io: Io, fd: BitVec(64)) → List<BitVec(8)> { io.past.foldl(λ acc e => e.received(fd) ++ acc, []) }
 
 // ---------------------------------------------------------------------------
 // Scripted worlds
 // How many reads the history holds.
-fn Exchange::reads(past: List<Exchange>) → Nat {
+fn Exchange::reads(past: List<Exchange>) → ℕ {
     match past {
-        Nil => 0,
-        Cons(e, rest) => match e.cmd {
+        [] => 0,
+        [e, ..rest] => match e.cmd {
             ReadCmd(_, _) => reads(rest) + 1,
             WriteCmd(_, _) => reads(rest),
             OpenCmd(_) => reads(rest),
@@ -115,7 +115,7 @@ fn Exchange::reads(past: List<Exchange>) → Nat {
 // terminal that takes everything.
 fn World::piped(chunks: List<List<BitVec(8)>>) → World() {
     λ past c => match c {
-        ReadCmd(_, max) => ReadBytes(Option::unwrap_or(chunks.get(Exchange::reads(past)), Nil).take(max)),
+        ReadCmd(_, max) => ReadBytes(chunks.get(Exchange::reads(past)).unwrap_or([]).take(max)),
         WriteCmd(_, bytes) => Wrote(bytes.len()),
         OpenCmd(_) => OpenFailed(2),
         CloseCmd(_) => Closed,
@@ -131,7 +131,7 @@ fn Io::against<R>(t: ITree<R>(Events::linux()), io: Io) → Option<Mutated<Io, R
     match t generalizing (io) {
         Ret(r) => Some(Mutated::mk(io, r)),
         Tau(u) with (rec) => rec(io),
-        Vis(c, k) with (rec) => rec(Io::call(io, c).value)(Io::call(io, c).after),
+        Vis(c, k) with (rec) => rec(io.call(c).value)(io.call(c).after),
         Cut => None,
     }
 }
@@ -139,15 +139,15 @@ fn Io::against<R>(t: ITree<R>(Events::linux()), io: Io) → Option<Mutated<Io, R
 theorem Io::against_ret<R>(r: R, io: Io): Io::against<R>(Ret(r), io) = Some(Mutated::mk(io, r)) { Refl() }
 
 // A call issued is the call put to the world.
-theorem Io::against_trigger(c: LinuxCmd<Nat>, io: Io): Io::against(ITree::trigger(Events::linux(), c), io) = Some(Io::call(io, c)) { Refl() }
+theorem Io::against_trigger(c: LinuxCmd<ℕ>, io: Io): Io::against(ITree::trigger(Events::linux(), c), io) = Some(io.call(c)) { Refl() }
 
 // Sequencing is reading one tree after the other, from the world the first
 // leaves.
-theorem Io::against_bind<A, B>(t: ITree<A>(Events::linux()), h: A → ITree<B>(Events::linux())): (io: Io) → Io::against(ITree::bind(Events::linux(), t, h), io) = Option::bind(Io::against(t, io), λ m => Io::against(h(m.value), m.after)) {
+theorem Io::against_bind<A, B>(t: ITree<A>(Events::linux()), h: A → ITree<B>(Events::linux())): (io: Io) → Io::against(ITree::bind(Events::linux(), t, h), io) = Io::against(t, io).bind(λ m => Io::against(h(m.value), m.after)) {
     match t {
         Ret(_) => λ io => Refl(),
         Tau(u) with (rec) => rec,
-        Vis(c, k) with (rec) => λ io => rec(Io::call(io, c).value)(Io::call(io, c).after),
+        Vis(c, k) with (rec) => λ io => rec(io.call(c).value)(io.call(c).after),
         Cut => λ io => Refl(),
     }
 }

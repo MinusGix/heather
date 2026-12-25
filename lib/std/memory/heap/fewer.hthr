@@ -14,22 +14,22 @@ import self::needs;
 import self::many;
 
 // After `less`, no more blocks of any class are held than after `log`.
-fn HoldsLess(log, less: List<Ask>) → Type { ∀ c: Nat, took_of(less, c) + gave_of(log, c) <= took_of(log, c) + gave_of(less, c) }
+fn HoldsLess(log, less: List<Ask>) → Type { ∀ c: ℕ, took_of(less, c) + gave_of(log, c) <= took_of(log, c) + gave_of(less, c) }
 
 // Two programs that run side by side, and what they asked so far. Either may make a step
 // without the other one, if the second then still holds no more than the first.
 inductive Fewer: List<Ask> → List<Ask> → Sort {
-    begins: Fewer(Nil, Nil),
-    both(log, less: List<Ask>, a: Ask, before: Fewer(log, less)): Fewer(Cons(a, log), Cons(a, less)),
-    first(log, less: List<Ask>, a: Ask, before: Fewer(log, less), fits: HoldsLess(Cons(a, log), less)): Fewer(Cons(a, log), less),
-    second(log, less: List<Ask>, a: Ask, before: Fewer(log, less), fits: HoldsLess(log, Cons(a, less))): Fewer(log, Cons(a, less))
+    begins: Fewer([], []),
+    both(log, less: List<Ask>, a: Ask, before: Fewer(log, less)): Fewer([a, ..log], [a, ..less]),
+    first(log, less: List<Ask>, a: Ask, before: Fewer(log, less), fits: HoldsLess([a, ..log], less)): Fewer([a, ..log], less),
+    second(log, less: List<Ask>, a: Ask, before: Fewer(log, less), fits: HoldsLess(log, [a, ..less])): Fewer(log, [a, ..less])
 }
 
-theorem both_took({ t, g, t2, g2: Nat }, i: Nat, fits: t2 + g <= t + g2): (t2 + i) + g <= (t + i) + g2 { by omega }
+theorem both_took({ t, g, t2, g2: ℕ }, i: ℕ, fits: t2 + g <= t + g2): (t2 + i) + g <= (t + i) + g2 { by omega }
 
-theorem both_gave({ t, g, t2, g2: Nat }, i: Nat, fits: t2 + g <= t + g2): t2 + (g + i) <= t + (g2 + i) { by omega }
+theorem both_gave({ t, g, t2, g2: ℕ }, i: ℕ, fits: t2 + g <= t + g2): t2 + (g + i) <= t + (g2 + i) { by omega }
 
-theorem held_less({ t, g, t2, g2: Nat }, fits: t2 + g <= t + g2): t2 + 1 - g2 <= t + 1 - g { by omega }
+theorem held_less({ t, g, t2, g2: ℕ }, fits: t2 + g <= t + g2): t2 + 1 - g2 <= t + 1 - g { by omega }
 
 theorem holds_less({ log, less: List<Ask> }, f: Fewer(log, less)): HoldsLess(log, less) {
     match f {
@@ -44,16 +44,16 @@ theorem holds_less({ log, less: List<Ask> }, f: Fewer(log, less)): HoldsLess(log
 }
 
 // # So the most that it holds is less, for each class
-theorem gave_less(t, g, i: Nat): t - (g + i) <= t - g { by omega }
+theorem gave_less(t, g, i: ℕ): t - (g + i) <= t - g { by omega }
 
-theorem held_none({ t, g, i, m: Nat }, none: i = 0, less: t - g <= m): t + i - g <= m { by omega }
+theorem held_none({ t, g, i, m: ℕ }, none: i = 0, less: t - g <= m): t + i - g <= m { by omega }
 
-theorem held_most(log: List<Ask>, c: Nat): took_of(log, c) - gave_of(log, c) <= most(log, c) {
+theorem held_most(log: List<Ask>, c: ℕ): took_of(log, c) - gave_of(log, c) <= most(log, c) {
     match log {
-        Nil => by omega,
-        Cons(a, log) with (ih) => match a {
+        [] => by omega,
+        [a, ..log] with (ih) => match a {
             took(n) => match eq_dec(c, class_for(n)) {
-                Inl(is) => eq_subst_l(λ(m: Nat) => took_of(log, c) + one(same(c, class_for(n))) - gave_of(log, c) <= m, most_same(log, is), eq_subst_l(λ(i: Nat) => took_of(log, c) + i - gave_of(log, c) <= max(most(log, c), took_of(log, c) + 1 - gave_of(log, c)), one_here(is), le_max_r(_, _))),
+                Inl(is) => eq_subst_l(λ(m: ℕ) => took_of(log, c) + one(same(c, class_for(n))) - gave_of(log, c) <= m, most_same(log, is), eq_subst_l(λ(i: ℕ) => took_of(log, c) + i - gave_of(log, c) <= max(most(log, c), took_of(log, c) + 1 - gave_of(log, c)), one_here(is), le_max_r(_, _))),
                 Inr(not) => held_none(one_other(not), le_trans(_, _, _, ih, most_more(Ask::took(n), log, c)))
             },
             gave(n) => le_trans(_, _, _, gave_less(took_of(log, c), gave_of(log, c), one(same(c, class_for(n)))), ih)
@@ -62,24 +62,24 @@ theorem held_most(log: List<Ask>, c: Nat): took_of(log, c) - gave_of(log, c) <= 
 }
 
 // What the next block of a class brings it to.
-theorem next_most(log: List<Ask>, n, c, m: Nat, before: most(log, c) <= m, here: c = class_for(n) → took_of(log, c) + 1 - gave_of(log, c) <= m): most(Cons(Ask::took(n), log), c) <= m {
+theorem next_most(log: List<Ask>, n, c, m: ℕ, before: most(log, c) <= m, here: c = class_for(n) → took_of(log, c) + 1 - gave_of(log, c) <= m): most([Ask::took(n), ..log], c) <= m {
     match eq_dec(c, class_for(n)) {
-        Inl(is) => eq_subst_l(λ(k: Nat) => k <= m, most_same(log, is), max_le(_, _, _, before, here(is))),
+        Inl(is) => eq_subst_l(λ(k: ℕ) => k <= m, most_same(log, is), max_le(_, _, _, before, here(is))),
         Inr(not) => eq_subst_l(λ(b: Bool) => (if b { max(most(log, c), took_of(log, c) + 1 - gave_of(log, c)) } else { most(log, c) }) <= m, not_true(_, λ e => not(same_sound(c, _, e))), before)
     }
 }
 
-theorem least_most({ t, g, t2, g2, i, m: Nat }, fits: (t2 + i) + g <= t + g2, one: i = 1, most: t - g <= m): t2 + 1 - g2 <= m { by omega }
+theorem least_most({ t, g, t2, g2, i, m: ℕ }, fits: (t2 + i) + g <= t + g2, one: i = 1, most: t - g <= m): t2 + 1 - g2 <= m { by omega }
 
-theorem most_less({ log, less: List<Ask> }, f: Fewer(log, less), c: Nat): most(less, c) <= most(log, c) {
+theorem most_less({ log, less: List<Ask> }, f: Fewer(log, less), c: ℕ): most(less, c) <= most(log, c) {
     match f {
         begins => by omega,
         both(log, less, a, before) with (ih) => match a {
-            took(n) => next_most(less, n, c, _, le_trans(_, _, _, ih, most_more(Ask::took(n), log, c)), λ is => eq_subst_l(λ(m: Nat) => took_of(less, c) + 1 - gave_of(less, c) <= m, most_same(log, is), le_trans(_, _, _, held_less(holds_less(before, c)), le_max_r(_, _)))),
+            took(n) => next_most(less, n, c, _, le_trans(_, _, _, ih, most_more(Ask::took(n), log, c)), λ is => eq_subst_l(λ(m: ℕ) => took_of(less, c) + 1 - gave_of(less, c) <= m, most_same(log, is), le_trans(_, _, _, held_less(holds_less(before, c)), le_max_r(_, _)))),
             gave(_) => ih
         },
         first(log, _, a, _, _) with (ih) => le_trans(_, _, _, ih, most_more(a, log, c)),
-        second(log, less, a, _, fits) with (ih) => match a generalizing (fits) {
+        second(log, less, a, _, fits) with (ih) => match a {
             took(n) => {
                 have here: (took_of(less, c) + one(same(c, class_for(n)))) + gave_of(log, c) <= took_of(log, c) + gave_of(less, c) := fits(c);
                 next_most(less, n, c, _, ih, λ is => least_most(here, one_here(is), held_most(log, c)))
@@ -91,16 +91,16 @@ theorem most_less({ log, less: List<Ask> }, f: Fewer(log, less), c: Nat): most(l
 
 // # And so it needs no more pages
 // From the same heap, with `free(c)` blocks of class `c` to be had without a new page.
-theorem pages_less(free: Nat → Nat, { log, less: List<Ask> }, f: Fewer(log, less)): new_pages(free, less) <= new_pages(free, log) { sum_least(17, _, _, λ c h => more_pages(c, h, less_left(most_less(f, c)))) }
+theorem pages_less(free: ℕ → ℕ, { log, less: List<Ask> }, f: Fewer(log, less)): new_pages(free, less) <= new_pages(free, log) { sum_least(17, _, _, λ c h => more_pages(c, h, less_left(most_less(f, c)))) }
 
 theorem both_more({ log, less: List<Ask> }, more: List<Ask>, f: Fewer(log, less)): Fewer(more ++ log, more ++ less) {
     match more {
-        Nil => f,
-        Cons(a, _) with (ih) => Fewer::both(_, _, a, ih)
+        [] => f,
+        [a, .._] with (ih) => Fewer::both(_, _, a, ih)
     }
 }
 
-theorem both_in_pages({ log, less: List<Ask> }, a: Ask, f: Fewer(in_pages(log), in_pages(less))): Fewer(in_pages(Cons(a, log)), in_pages(Cons(a, less))) {
+theorem both_in_pages({ log, less: List<Ask> }, a: Ask, f: Fewer(in_pages(log), in_pages(less))): Fewer(in_pages([a, ..log]), in_pages([a, ..less])) {
     match a {
         took(n) => both_more(took_pages(n), f),
         gave(n) => both_more(gave_pages(n), f)

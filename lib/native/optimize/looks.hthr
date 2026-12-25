@@ -35,17 +35,17 @@ namespace Native {
             none
         }
 
-        fn IsAt(g: Table<Value>, l: Line, m: Nat) → Sort { Exists<BitVec(64)>(|v| Pair<Line::Gives(g, l, v), v.toNat() == m>) }
+        fn IsAt(g: Table<Value>, l: Line, m: ℕ) → Sort { ∃ v: BitVec(64), Line::Gives(g, l, v) × (v.toNat() = m) }
 
-        fn NoneAt(g: Table<Value>, m: Nat, ls: List<Line>) → Sort {
+        fn NoneAt(g: Table<Value>, m: ℕ, ls: List<Line>) → Sort {
             match ls {
-                Nil => Unit,
-                Cons(l, _) with (ih) => Pair<IsAt(g, l, m) → Empty, ih>
+                [] => Unit,
+                [l, .._] with (ih) => (IsAt(g, l, m) → Empty) × ih
             }
         }
 
         // Index `m` is looked at.
-        fn Sees(s: Seen, g: Table<Value>, m: Nat) → Sort {
+        fn Sees(s: Seen, g: Table<Value>, m: ℕ) → Sort {
             match s {
                 but(ls) => NoneAt(g, m, ls),
                 only(l) => IsAt(g, l, m),
@@ -54,142 +54,142 @@ namespace Native {
         }
 
         // Two values are the same as far as `S` goes. For anything but a buffer that is everything.
-        fn Near(t: Ty, S: Nat → Sort) → Val(t) → Val(t) → Sort {
+        fn Near(t: Ty, S: ℕ → Sort) → Val(t) → Val(t) → Sort {
             match t {
-                buffer(_) => |xs, ys| Pair<xs.len() == ys.len(), (m: Nat) → S(m) → xs.get(m) == ys.get(m)>,
-                _ => |x, y| x == y
+                buffer(_) => λ xs ys => (xs.len() = ys.len()) × (m: ℕ) → S(m) → xs.get(m) = ys.get(m),
+                _ => λ x y => x == y
             }
         }
 
-        theorem near_same(t: Ty, S: Nat → Sort, x: Val(t)): Near(t, S)(x, x) {
+        theorem near_same(t: Ty, S: ℕ → Sort, x: Val(t)): Near(t, S)(x, x) {
             match t {
-                buffer(_) => (Refl(), |_, _| Refl()),
+                buffer(_) => (Refl(), λ _ _ => Refl()),
                 _ => Refl()
             }
         }
 
-        theorem near_less(t: Ty, S, T: Nat → Sort, f: (m: Nat) → T(m) → S(m)): (x, y: Val(t)) → Near(t, S)(x, y) → Near(t, T)(x, y) {
+        theorem near_less(t: Ty, S, T: ℕ → Sort, f: (m: ℕ) → T(m) → S(m)): (x, y: Val(t)) → Near(t, S)(x, y) → Near(t, T)(x, y) {
             match t {
-                buffer(_) => |_, _, a| (a.fst, |m, h| a.snd(m, f(m, h))),
-                _ => |_, _, a| a
+                buffer(_) => λ _ _ a => (a.fst, λ m h => a.snd(m, f(m, h))),
+                _ => λ _ _ a => a
             }
         }
 
         // ## Of a whole scope
         struct Look {
-            n: Nat,
+            n: ℕ,
             s: Seen
         }
 
         // The value at place `n` of the new program is as good as `w` for those who look at `s`.
-        fn Serves(new: Table<Value>, n: Nat, S: Nat → Sort, w: Value) → Sort { Exists<Val(w.ty)>(|u| Pair<Table::get(new, n) == Some(Value::mk(w.ty, u)), Near(w.ty, S)(u, w.val)>) }
+        fn Serves(new: Table<Value>, n: ℕ, S: ℕ → Sort, w: Value) → Sort { ∃ u: Val(w.ty), (new.get(n) = Some(Value::mk(w.ty, u))) × Near(w.ty, S)(u, w.val) }
 
-        fn Looks(to: Table<Nat>, old, new: Table<Value>, ls: List<Look>) → Sort {
+        fn Looks(to: Table<ℕ>, old, new: Table<Value>, ls: List<Look>) → Sort {
             match ls {
-                Nil => Unit,
-                Cons(l, _) with (ih) => Pair<(w: Value) → Table::get(old, l.n) == Some(w) → Serves(new, number_in(to, l.n), Sees(l.s, old), w), ih>
+                [] => Unit,
+                [l, .._] with (ih) => ((w: Value) → old.get(l.n) = Some(w) → Serves(new, number_in(to, l.n), Sees(l.s, old), w)) × ih
             }
         }
 
-        theorem looks_split(to: Table<Nat>, old, new: Table<Value>, xs, ys: List<Look>): Looks(to, old, new, xs ++ ys) → Pair<Looks(to, old, new, xs), Looks(to, old, new, ys)> {
+        theorem looks_split(to: Table<ℕ>, old, new: Table<Value>, xs, ys: List<Look>): Looks(to, old, new, xs ++ ys) → Looks(to, old, new, xs) × Looks(to, old, new, ys) {
             match xs {
-                Nil => |a| ((), a),
-                Cons(_, _) with (ih) => |a| {
-                    let r = ih(a.snd);
+                [] => λ a => ((), a),
+                [_, .._] with (ih) => λ a => {
+                    let r := ih(a.snd);
                     ((a.fst, r.fst), r.snd)
                 }
             }
         }
 
-        theorem looks_later(to: Table<Nat>, old, new, now: Table<Value>, more: Grows(new, now), ls: List<Look>): Looks(to, old, new, ls) → Looks(to, old, now, ls) {
+        theorem looks_later(to: Table<ℕ>, old, new, now: Table<Value>, more: Grows(new, now), ls: List<Look>): Looks(to, old, new, ls) → Looks(to, old, now, ls) {
             match ls {
-                Nil => |a| a,
-                Cons(_, _) with (ih) => |a| (|w, q| {
-                    let r = a.fst(w, q);
+                [] => λ a => a,
+                [_, .._] with (ih) => λ a => (λ w q => {
+                    let r := a.fst(w, q);
                     ⟨r.witness, (more(_, _, r.proof.fst), r.proof.snd)⟩
                 }, ih(a.snd))
             }
         }
 
         // ## Before a place is defined
-        fn early_ones(k: Nat, ls: List<Line>) → List<Line> {
+        fn early_ones(k: ℕ, ls: List<Line>) → List<Line> {
             match ls {
-                Nil => Nil,
-                Cons(l, _) with (ih) => one_of(Line::early(k, l), Cons(l, ih), ih)
+                [] => [],
+                [l, .._] with (ih) => one_of(Line::early(k, l), [l, ..ih], ih)
             }
         }
 
         // The same with the places before number `k`. It may look at more.
-        fn Seen::below(k: Nat, s: Seen) → Seen {
+        fn Seen::below(k: ℕ, s: Seen) → Seen {
             match s {
                 but(ls) => Seen::but(early_ones(k, ls)),
-                only(l) => one_of(Line::early(k, l), Seen::only(l), Seen::but(Nil)),
+                only(l) => one_of(Line::early(k, l), Seen::only(l), Seen::but([])),
                 none => Seen::none
             }
         }
 
-        theorem is_at_later(g, h: Table<Value>, more: Grows(g, h), l: Line, m: Nat, a: IsAt(g, l, m)): IsAt(h, l, m) { ⟨a.witness, (line_later(g, h, more, l, _)(a.proof.fst), a.proof.snd)⟩ }
+        theorem is_at_later(g, h: Table<Value>, more: Grows(g, h), l: Line, m: ℕ, a: IsAt(g, l, m)): IsAt(h, l, m) { ⟨a.witness, (line_later(g, h, more, l, _)(a.proof.fst), a.proof.snd)⟩ }
 
-        theorem none_before(g, h: Table<Value>, more: Grows(g, h), k, m: Nat, ls: List<Line>): NoneAt(h, m, ls) → NoneAt(g, m, early_ones(k, ls)) {
+        theorem none_before(g, h: Table<Value>, more: Grows(g, h), k, m: ℕ, ls: List<Line>): NoneAt(h, m, ls) → NoneAt(g, m, early_ones(k, ls)) {
             match ls {
-                Nil => |a| a,
-                Cons(l, ls) with (ih) => |a| one_of_is(|ls: List<Line>| NoneAt(g, m, ls), Line::early(k, l), Cons(l, early_ones(k, ls)), early_ones(k, ls), (|i| a.fst(is_at_later(g, h, more, l, m, i)), ih(a.snd)), ih(a.snd))
+                [] => λ a => a,
+                [l, ..ls] with (ih) => λ a => one_of_is(λ(ls: List<Line>) => NoneAt(g, m, ls), Line::early(k, l), [l, ..early_ones(k, ls)], early_ones(k, ls), (λ i => a.fst(is_at_later(g, h, more, l, m, i)), ih(a.snd)), ih(a.snd))
             }
         }
 
-        theorem below_sees(g: Table<Value>, w: Value, m: Nat, s: Seen): Sees(s, Table::push(g, w), m) → Sees(Seen::below(g.size, s), g, m) {
+        theorem below_sees(g: Table<Value>, w: Value, m: ℕ, s: Seen): Sees(s, g.push(w), m) → Sees(Seen::below(g.size, s), g, m) {
             match s {
                 but(ls) => none_before(g, _, grows_push(g, w), g.size, m, ls),
-                only(l) => |a| one_of_true(|s: Seen| Sees(s, g, m), Line::early(g.size, l), Seen::only(l), Seen::but(Nil), |q| ⟨a.witness, (line_earlier(g, w, l, _)(q, a.proof.fst), a.proof.snd)⟩, ()),
-                none => |a| a
+                only(l) => λ a => one_of_true(λ(s: Seen) => Sees(s, g, m), Line::early(g.size, l), Seen::only(l), Seen::but([]), λ q => ⟨a.witness, (line_earlier(g, w, l, _)(q, a.proof.fst), a.proof.snd)⟩, ()),
+                none => λ a => a
             }
         }
 
         // What is looked at of place `k`, and of the others. Both are said in terms of the places
         // before it.
-        fn looks_at(k: Nat, ls: List<Look>) → List<Seen> {
+        fn looks_at(k: ℕ, ls: List<Look>) → List<Seen> {
             match ls {
-                Nil => Nil,
-                Cons(l, _) with (ih) => one_of(same(l.n, k), Cons(Seen::below(k, l.s), ih), ih)
+                [] => [],
+                [l, .._] with (ih) => one_of(same(l.n, k), [Seen::below(k, l.s), ..ih], ih)
             }
         }
 
-        fn looks_before(k: Nat, ls: List<Look>) → List<Look> {
+        fn looks_before(k: ℕ, ls: List<Look>) → List<Look> {
             match ls {
-                Nil => Nil,
-                Cons(l, _) with (ih) => one_of(same(l.n, k), ih, Cons(Look::mk(l.n, Seen::below(k, l.s)), ih))
+                [] => [],
+                [l, .._] with (ih) => one_of(same(l.n, k), ih, [Look::mk(l.n, Seen::below(k, l.s)), ..ih])
             }
         }
 
         // Place `n` of the new program serves all of these.
-        fn ServesAll(old, new: Table<Value>, n: Nat, w: Value, ss: List<Seen>) → Sort {
+        fn ServesAll(old, new: Table<Value>, n: ℕ, w: Value, ss: List<Seen>) → Sort {
             match ss {
-                Nil => Unit,
-                Cons(s, _) with (ih) => Pair<Serves(new, n, Sees(s, old), w), ih>
+                [] => Unit,
+                [s, .._] with (ih) => Serves(new, n, Sees(s, old), w) × ih
             }
         }
 
-        theorem serves_less(new: Table<Value>, n: Nat, S, T: Nat → Sort, f: (m: Nat) → T(m) → S(m), w: Value, a: Serves(new, n, S, w)): Serves(new, n, T, w) { ⟨a.witness, (a.proof.fst, near_less(w.ty, S, T, f)(_, _, a.proof.snd))⟩ }
+        theorem serves_less(new: Table<Value>, n: ℕ, S, T: ℕ → Sort, f: (m: ℕ) → T(m) → S(m), w: Value, a: Serves(new, n, S, w)): Serves(new, n, T, w) { ⟨a.witness, (a.proof.fst, near_less(w.ty, S, T, f)(_, _, a.proof.snd))⟩ }
 
         // One more old value, at place `m`.
-        theorem looks_push(to: Table<Nat>, old, new: Table<Value>, size: to.size == old.size, w: Value, m: Nat, ls: List<Look>): Looks(to, old, new, looks_before(old.size, ls)) → ServesAll(old, new, m, w, looks_at(old.size, ls)) → Looks(Table::push(to, m), Table::push(old, w), new, ls) {
+        theorem looks_push(to: Table<ℕ>, old, new: Table<Value>, size: to.size = old.size, w: Value, m: ℕ, ls: List<Look>): Looks(to, old, new, looks_before(old.size, ls)) → ServesAll(old, new, m, w, looks_at(old.size, ls)) → Looks(to.push(m), old.push(w), new, ls) {
             match ls {
-                Nil => |_, _| (),
-                Cons(l, ls) with (ih) => {
-                    let g = Table::push(old, w);
-                    let P = |xs: List<Look>, ss: List<Seen>| Looks(to, old, new, xs) → ServesAll(old, new, m, w, ss) → Looks(Table::push(to, m), g, new, Cons(l, ls));
-                    let s = Seen::below(old.size, l.s);
-                    let go: (b: Bool) → same(l.n, old.size) == b → P(one_of(b, looks_before(old.size, ls), Cons(Look::mk(l.n, s), looks_before(old.size, ls))), one_of(b, Cons(s, looks_at(old.size, ls)), looks_at(old.size, ls))) = |b| match b {
-                        true => |q, a, c| (|x, i| {
-                            let e = same_sound(l.n, old.size, q);
-                            let is: w == x = Option::some_inj(w, x, Eq::trans(Table::get_newest(old, w), mapped(Table::get(g), e.symm).trans(i)));
-                            let r = serves_less(new, m, Sees(s, old), Sees(l.s, g), |j| below_sees(old, w, j, l.s), w, c.fst);
-                            carry(|n: Nat| Serves(new, n, Sees(l.s, g), x), _, _, number_newest(to, m, l.n, Eq::trans(e, size)), carry(Serves(new, m, Sees(l.s, g)), w, x, is, r))
+                [] => λ _ _ => (),
+                [l, ..ls] with (ih) => {
+                    let g := old.push(w);
+                    let P := λ(xs: List<Look>, ss: List<Seen>) => Looks(to, old, new, xs) → ServesAll(old, new, m, w, ss) → Looks(to.push(m), g, new, [l, ..ls]);
+                    let s := Seen::below(old.size, l.s);
+                    let go: (b: Bool) → same(l.n, old.size) = b → P(one_of(b, looks_before(old.size, ls), [Look::mk(l.n, s), ..looks_before(old.size, ls)]), one_of(b, [s, ..looks_at(old.size, ls)], looks_at(old.size, ls))) := λ b => match b {
+                        true => λ q a c => (λ x i => {
+                            let e := same_sound(l.n, old.size, q);
+                            let is: w = x := Option::some_inj(w, x, Eq::trans(Table::get_newest(old, w), mapped(g.get(), e.symm).trans(i)));
+                            let r := serves_less(new, m, Sees(s, old), Sees(l.s, g), λ j => below_sees(old, w, j, l.s), w, c.fst);
+                            carry(λ(n: ℕ) => Serves(new, n, Sees(l.s, g), x), _, _, number_newest(to, m, l.n, Eq::trans(e, size)), carry(Serves(new, m, Sees(l.s, g)), w, x, is, r))
                         }, ih(a, c.snd)),
-                        false => |q, a, c| (|x, i| match split(l.n, old.size, Table::get_below(g, l.n, x, i)) {
+                        false => λ q a c => (λ x i => match split(l.n, old.size, Table::get_below(g, l.n, x, i)) {
                             before(low) => {
-                                let r = serves_less(new, _, Sees(s, old), Sees(l.s, g), |j| below_sees(old, w, j, l.s), x, a.fst(x, Table::get_older(old, w, l.n, low).symm.trans(i)));
-                                carry(|n: Nat| Serves(new, n, Sees(l.s, g), x), _, _, number_older(to, m, l.n, carry(|k: Nat| l.n < k, _, _, size, low)), r)
+                                let r := serves_less(new, _, Sees(s, old), Sees(l.s, g), λ j => below_sees(old, w, j, l.s), x, a.fst(x, Table::get_older(old, w, l.n, low).symm.trans(i)));
+                                carry(λ(n: ℕ) => Serves(new, n, Sees(l.s, g), x), _, _, number_older(to, m, l.n, carry(λ(k: ℕ) => l.n < k, _, _, size, low)), r)
                             },
                             last(e) => impossible_ft(Eq::trans(q, mapped(same(l.n), e.symm).trans(same_self(l.n))))
                         }, ih(a.snd, c))
@@ -201,19 +201,19 @@ namespace Native {
 
         // ## Operations
         record Asked {
-            whole: List<Nat>,
+            whole: List<ℕ>,
             looks: List<Look>
         }
 
         // Enough for the fields of a small structure. A longer list would be gone through at each store.
-        fn hidden_enough → Nat { 8 }
+        fn hidden_enough → ℕ { 8 }
 
-        fn first_few(ls: List<Line>) → Nat → List<Line> {
+        fn first_few(ls: List<Line>) → ℕ → List<Line> {
             match ls {
-                Nil => |_| Nil,
-                Cons(l, _) with (ih) => |room| match room {
-                    Zero => Nil,
-                    Succ(room) => Cons(l, ih(room))
+                [] => λ _ => [],
+                [l, .._] with (ih) => λ room => match room {
+                    0 => [],
+                    room + 1 => [l, ..ih(room)]
                 }
             }
         }
@@ -221,36 +221,36 @@ namespace Native {
         // What is looked at before a store to index `i`.
         fn Seen::hide(i: Line, s: Seen) → Seen {
             match s {
-                but(ls) => Seen::but(Cons(i, first_few(ls)(hidden_enough))),
+                but(ls) => Seen::but([i, ..first_few(ls)(hidden_enough)]),
                 only(l) => Seen::only(l),
                 none => Seen::none
             }
         }
 
-        fn looks_of(n: Nat, f: Seen → Seen, ss: List<Seen>) → List<Look> {
+        fn looks_of(n: ℕ, f: Seen → Seen, ss: List<Seen>) → List<Look> {
             match ss {
-                Nil => Nil,
-                Cons(s, _) with (ih) => Cons(Look::mk(n, f(s)), ih)
+                [] => [],
+                [s, .._] with (ih) => [Look::mk(n, f(s)), ..ih]
             }
         }
 
         // What an operation needs of its arguments if `ss` are the looks at its result.
-        fn asked(cs: Table<Line>, o: Op, ns: List<Nat>, ss: List<Seen>) → Asked {
-            let all = Asked::mk(Places::all_of(ns), Nil);
+        fn asked(cs: Table<Line>, o: Op, ns: List<ℕ>, ss: List<Seen>) → Asked {
+            let all := Asked::mk(Places::all_of(ns), []);
             match o {
                 load(_) => match ns {
-                    Cons(b, Cons(j, Nil)) => Asked::mk([j], [Look::mk(b, Seen::only(line_at(cs, j)))]),
+                    [b, j] => Asked::mk([j], [Look::mk(b, Seen::only(line_at(cs, j)))]),
                     _ => all
                 },
                 store(_) => match ns {
-                    Cons(b, Cons(i, Cons(v, Nil))) => match ss {
-                        Nil => all,
-                        Cons(_, _) => Asked::mk(Places::all_of([i, v]), looks_of(b, Seen::hide(line_at(cs, i)), ss))
+                    [b, i, v] => match ss {
+                        [] => all,
+                        [_, .._] => Asked::mk(Places::all_of([i, v]), looks_of(b, Seen::hide(line_at(cs, i)), ss))
                     },
                     _ => all
                 },
                 size(_) => match ns {
-                    Cons(b, Nil) => Asked::mk(Nil, [Look::mk(b, Seen::none)]),
+                    [b] => Asked::mk([], [Look::mk(b, Seen::none)]),
                     _ => all
                 },
                 _ => all
@@ -259,120 +259,120 @@ namespace Native {
 
         fn NearAll(t: Ty, g: Table<Value>, x, y: Val(t), ss: List<Seen>) → Sort {
             match ss {
-                Nil => Unit,
-                Cons(s, _) with (ih) => Pair<Near(t, Sees(s, g))(x, y), ih>
+                [] => Unit,
+                [s, .._] with (ih) => Near(t, Sees(s, g))(x, y) × ih
             }
         }
 
         theorem near_all_same(t: Ty, g: Table<Value>, x: Val(t), ss: List<Seen>): NearAll(t, g, x, x, ss) {
             match ss {
-                Nil => (),
-                Cons(s, _) with (ih) => (near_same(t, Sees(s, g), x), ih)
+                [] => (),
+                [s, .._] with (ih) => (near_same(t, Sees(s, g), x), ih)
             }
         }
 
-        theorem near_all_serves(t: Ty, g, h: Table<Value>, n: Nat, x, y: Val(t), p: Table::get(h, n) == Some(Value::mk(t, x)), ss: List<Seen>): NearAll(t, g, x, y, ss) → ServesAll(g, h, n, Value::mk(t, y), ss) {
+        theorem near_all_serves(t: Ty, g, h: Table<Value>, n: ℕ, x, y: Val(t), p: h.get(n) = Some(Value::mk(t, x)), ss: List<Seen>): NearAll(t, g, x, y, ss) → ServesAll(g, h, n, Value::mk(t, y), ss) {
             match ss {
-                Nil => |_| (),
-                Cons(_, _) with (ih) => |a| (⟨x, (p, a.fst)⟩, ih(a.snd))
+                [] => λ _ => (),
+                [_, .._] with (ih) => λ a => (⟨x, (p, a.fst)⟩, ih(a.snd))
             }
         }
 
         // The new arguments do as well as the old ones.
-        struct AsGood(o: Op, g, h: Table<Value>, ns: List<Nat>, ss: List<Seen>, vs, us: Vals(takes(o))) {
+        struct AsGood(o: Op, g, h: Table<Value>, ns: List<ℕ>, ss: List<Seen>, vs, us: Vals(takes(o))) {
             held: HeldAll(h, takes(o))(ns, us),
             fine: Fine(o)(us),
             near: NearAll(gives(o), g, compute(o)(us), compute(o)(vs), ss)
         }
 
-        theorem few_too(g: Table<Value>, m: Nat, ls: List<Line>): (room: Nat) → NoneAt(g, m, ls) → NoneAt(g, m, first_few(ls)(room)) {
+        theorem few_too(g: Table<Value>, m: ℕ, ls: List<Line>): (room: ℕ) → NoneAt(g, m, ls) → NoneAt(g, m, first_few(ls)(room)) {
             match ls {
-                Nil => |_, a| a,
-                Cons(_, _) with (ih) => |room, a| match room {
-                    Zero => (),
-                    Succ(room) => (a.fst, ih(room, a.snd))
+                [] => λ _ a => a,
+                [_, .._] with (ih) => λ room a => match room {
+                    0 => (),
+                    room + 1 => (a.fst, ih(room, a.snd))
                 }
             }
         }
 
-        theorem hide_sees(g: Table<Value>, i: Line, v: BitVec(64), h: Line::Gives(g, i, v), m: Nat, no: m == v.toNat() → Empty, s: Seen): Sees(s, g, m) → Sees(Seen::hide(i, s), g, m) {
+        theorem hide_sees(g: Table<Value>, i: Line, v: BitVec(64), h: Line::Gives(g, i, v), m: ℕ, no: m = v.toNat() → Empty, s: Seen): Sees(s, g, m) → Sees(Seen::hide(i, s), g, m) {
             match s {
-                but(ls) => |a| (|x| no(Eq::trans(x.proof.snd, mapped(|x: BitVec(64)| x.toNat(), line_is(g, i, x.witness, v)(x.proof.fst, h)))), few_too(g, m, ls)(hidden_enough, a)),
-                only(_) => |a| a,
-                none => |a| a
+                but(ls) => λ a => (λ x => no(Eq::trans(x.proof.snd, mapped(λ(x: BitVec(64)) => x.toNat(), line_is(g, i, x.witness, v)(x.proof.fst, h)))), few_too(g, m, ls)(hidden_enough, a)),
+                only(_) => λ a => a,
+                none => λ a => a
             }
         }
 
         // A store to both.
-        theorem near_store(w: Width, S, T: Nat → Sort, xs, ys: List<BitVec(bits(w))>, i: Nat, x: BitVec(bits(w)), low: i < ys.len(), f: (m: Nat) → (m == i → Empty) → T(m) → S(m), a: Near(Ty::buffer(w), S)(xs, ys)): Near(Ty::buffer(w), T)(xs.replace(i, x), ys.replace(i, x)) {
-            (Eq::trans(length_replace(xs, i, x), Eq::trans(a.fst, length_replace(ys, i, x))), |m, t| match eq_dec(m, i) {
-                Inl(e) => carry(|m: Nat| xs.replace(i, x).get(m) == ys.replace(i, x).get(m), i, m, e, Eq::trans(std::data::list::words::written(xs, i, x, carry(|n: Nat| i < n, _, _, a.fst.symm, low)), std::data::list::words::written(ys, i, x, low))),
+        theorem near_store(w: Width, S, T: ℕ → Sort, xs, ys: List<BitVec(bits(w))>, i: ℕ, x: BitVec(bits(w)), low: i < ys.len(), f: (m: ℕ) → (m = i → Empty) → T(m) → S(m), a: Near(Ty::buffer(w), S)(xs, ys)): Near(Ty::buffer(w), T)(xs.replace(i, x), ys.replace(i, x)) {
+            (Eq::trans(length_replace(xs, i, x), Eq::trans(a.fst, length_replace(ys, i, x))), λ m t => match eq_dec(m, i) {
+                Inl(e) => carry(λ(m: ℕ) => xs.replace(i, x).get(m) = ys.replace(i, x).get(m), i, m, e, Eq::trans(std::data::list::words::written(xs, i, x, carry(λ(n: ℕ) => i < n, _, _, a.fst.symm, low)), std::data::list::words::written(ys, i, x, low))),
                 Inr(no) => Eq::trans(unchanged(xs, i, m, x, no), Eq::trans(a.snd(m, f(m, no, t)), unchanged(ys, i, m, x, no)))
             })
         }
 
         // A store that isn't looked at.
-        theorem near_skip(w: Width, S: Nat → Sort, xs, ys: List<BitVec(bits(w))>, i: Nat, x: BitVec(bits(w)), f: (m: Nat) → S(m) → m == i → Empty, a: Near(Ty::buffer(w), S)(xs, ys)): Near(Ty::buffer(w), S)(xs, ys.replace(i, x)) { (a.fst.trans(length_replace(ys, i, x).symm), |m, t| a.snd(m, t).trans(unchanged(ys, i, m, x, f(m, t)).symm)) }
+        theorem near_skip(w: Width, S: ℕ → Sort, xs, ys: List<BitVec(bits(w))>, i: ℕ, x: BitVec(bits(w)), f: (m: ℕ) → S(m) → m = i → Empty, a: Near(Ty::buffer(w), S)(xs, ys)): Near(Ty::buffer(w), S)(xs, ys.replace(i, x)) { (a.fst.trans(length_replace(ys, i, x).symm), λ m t => a.snd(m, t).trans(unchanged(ys, i, m, x, f(m, t)).symm)) }
 
-        theorem one_value(t: Ty, u, v: Val(t), h: Some(Value::mk(t, u)) == Some(Value::mk(t, v))): u == v { Option::some_inj(u, v, Eq::trans(Value::as_own(t, u), mapped(|o: Option<Value>| val_of(o, t), h).trans(Value::as_own(t, v)))) }
+        theorem one_value(t: Ty, u, v: Val(t), h: Some(Value::mk(t, u)) = Some(Value::mk(t, v))): u = v { Option::some_inj(u, v, Eq::trans(Value::as_own(t, u), mapped(λ(o: Option<Value>) => val_of(o, t), h).trans(Value::as_own(t, v)))) }
 
-        theorem hidden_nears(to: Table<Nat>, g, h: Table<Value>, b: Nat, i: Line, w: Width, ys: List<BitVec(bits(w))>, at_b: Table::get(g, b) == Some(Value::mk(Ty::buffer(w), ys)), v: BitVec(64), at_i: Line::Gives(g, i, v), x: BitVec(bits(w)), low: v.toNat() < ys.len(), xs: List<BitVec(bits(w))>, is: Table::get(h, number_in(to, b)) == Some(Value::mk(Ty::buffer(w), xs)), ss: List<Seen>): Looks(to, g, h, looks_of(b, Seen::hide(i), ss)) → NearAll(Ty::buffer(w), g, xs.replace(v.toNat(), x), ys.replace(v.toNat(), x), ss) {
+        theorem hidden_nears(to: Table<ℕ>, g, h: Table<Value>, b: ℕ, i: Line, w: Width, ys: List<BitVec(bits(w))>, at_b: g.get(b) = Some(Value::mk(Ty::buffer(w), ys)), v: BitVec(64), at_i: Line::Gives(g, i, v), x: BitVec(bits(w)), low: v.toNat() < ys.len(), xs: List<BitVec(bits(w))>, is: h.get(number_in(to, b)) = Some(Value::mk(Ty::buffer(w), xs)), ss: List<Seen>): Looks(to, g, h, looks_of(b, Seen::hide(i), ss)) → NearAll(Ty::buffer(w), g, xs.replace(v.toNat(), x), ys.replace(v.toNat(), x), ss) {
             match ss {
-                Nil => |_| (),
-                Cons(s, _) with (ih) => |a| {
-                    let r = a.fst(_, at_b);
-                    let same_: r.witness == xs = one_value(Ty::buffer(w), _, _, Eq::trans(r.proof.fst, is));
-                    let near = carry(|xs: List<BitVec(bits(w))>| Near(Ty::buffer(w), Sees(Seen::hide(i, s), g))(xs, ys), _, _, same_, r.proof.snd);
-                    (near_store(w, Sees(Seen::hide(i, s), g), Sees(s, g), xs, ys, v.toNat(), x, low, |m, no| hide_sees(g, i, v, at_i, m, no, s), near), ih(a.snd))
+                [] => λ _ => (),
+                [s, .._] with (ih) => λ a => {
+                    let r := a.fst(_, at_b);
+                    let same_: r.witness = xs := one_value(Ty::buffer(w), _, _, Eq::trans(r.proof.fst, is));
+                    let near := carry(λ(xs: List<BitVec(bits(w))>) => Near(Ty::buffer(w), Sees(Seen::hide(i, s), g))(xs, ys), _, _, same_, r.proof.snd);
+                    (near_store(w, Sees(Seen::hide(i, s), g), Sees(s, g), xs, ys, v.toNat(), x, low, λ m no => hide_sees(g, i, v, at_i, m, no, s), near), ih(a.snd))
                 }
             }
         }
 
         // The arguments, for an operation that needs all of them.
-        theorem all_asked(o: Op, ns: List<Nat>, ss: List<Seen>, to: Table<Nat>, g, h: Table<Value>, vs: Vals(takes(o)), held: HeldAll(g, takes(o))(ns, vs), fine: Fine(o)(vs), a: Shown(Places::all_of(ns), to, g, h)): Exists<Vals(takes(o))>(|us| AsGood(o, g, h, moved(to, ns), ss, vs, us)) { ⟨vs, AsGood::mk(moved_held(_, to, g, h, a, takes(o))(ns, |_, h| h, vs, held), fine, near_all_same(gives(o), g, _, ss))⟩ }
+        theorem all_asked(o: Op, ns: List<ℕ>, ss: List<Seen>, to: Table<ℕ>, g, h: Table<Value>, vs: Vals(takes(o)), held: HeldAll(g, takes(o))(ns, vs), fine: Fine(o)(vs), a: Shown(Places::all_of(ns), to, g, h)): ∃ us: Vals(takes(o)), AsGood(o, g, h, moved(to, ns), ss, vs, us) { ⟨vs, AsGood::mk(moved_held(_, to, g, h, a, takes(o))(ns, λ _ h => h, vs, held), fine, near_all_same(gives(o), g, _, ss))⟩ }
 
-        theorem asked_right(cs: Table<Line>, o: Op, ns: List<Nat>, ss: List<Seen>, to: Table<Nat>, g, h: Table<Value>, are: LinesAre(cs, g), vs: Vals(takes(o)), held: HeldAll(g, takes(o))(ns, vs), fine: Fine(o)(vs)): Shown((asked(cs, o, ns, ss)).whole, to, g, h) → Looks(to, g, h, (asked(cs, o, ns, ss)).looks) → Exists<Vals(takes(o))>(|us| AsGood(o, g, h, moved(to, ns), ss, vs, us)) {
+        theorem asked_right(cs: Table<Line>, o: Op, ns: List<ℕ>, ss: List<Seen>, to: Table<ℕ>, g, h: Table<Value>, are: LinesAre(cs, g), vs: Vals(takes(o)), held: HeldAll(g, takes(o))(ns, vs), fine: Fine(o)(vs)): Shown((asked(cs, o, ns, ss)).whole, to, g, h) → Looks(to, g, h, (asked(cs, o, ns, ss)).looks) → ∃ us: Vals(takes(o)), AsGood(o, g, h, moved(to, ns), ss, vs, us) {
             match o {
                 load(w) => match ns {
-                    Cons(b, Cons(j, Nil)) => |a, l| {
-                        let r = l.fst(_, held.fst);
-                        let there = a.each(j, same_first(j), _, held.snd.fst);
-                        let us: Vals(takes(Op::load(w))) = (r.witness, (vs.snd.fst, ()));
-                        let same_: compute(Op::load(w))(us) == compute(Op::load(w))(vs) = mapped(native::op::Native::or_zero::<bits(w)>, r.proof.snd.snd(_, ⟨vs.snd.fst, (line_at_right(cs, g, are, j, vs.snd.fst, held.snd.fst), Refl())⟩));
-                        ⟨us, AsGood::mk((r.proof.fst, (there, ())), carry(|n: Nat| vs.snd.fst.toNat() < n, _, _, r.proof.snd.fst, fine), carry(|x: BitVec(bits(w))| NearAll(Ty::word(w), g, x, compute(Op::load(w))(vs), ss), _, _, same_, near_all_same(Ty::word(w), g, _, ss)))⟩
+                    [b, j] => λ a l => {
+                        let r := l.fst(_, held.fst);
+                        let there := a.each(j, same_first(j), _, held.snd.fst);
+                        let us: Vals(takes(Op::load(w))) := (r.witness, (vs.snd.fst, ()));
+                        let same_: compute(Op::load(w))(us) = compute(Op::load(w))(vs) := mapped(native::op::Native::or_zero::<bits(w)>, r.proof.snd.snd(_, ⟨vs.snd.fst, (line_at_right(cs, g, are, j, vs.snd.fst, held.snd.fst), Refl())⟩));
+                        ⟨us, AsGood::mk((r.proof.fst, (there, ())), carry(λ(n: ℕ) => vs.snd.fst.toNat() < n, _, _, r.proof.snd.fst, fine), carry(λ(x: BitVec(bits(w))) => NearAll(Ty::word(w), g, x, compute(Op::load(w))(vs), ss), _, _, same_, near_all_same(Ty::word(w), g, _, ss)))⟩
                     },
-                    _ => |a, _| all_asked(Op::load(w), _, ss, to, g, h, vs, held, fine, a)
+                    _ => λ a _ => all_asked(Op::load(w), _, ss, to, g, h, vs, held, fine, a)
                 },
                 store(w) => match ns {
-                    Cons(b, Cons(i, Cons(v, Nil))) => match ss {
-                        Nil => |a, _| all_asked(Op::store(w), _, Nil, to, g, h, vs, held, fine, a),
-                        Cons(s, ss) => |a, l| {
-                            let r = l.fst(_, held.fst);
-                            let us: Vals(takes(Op::store(w))) = (r.witness, vs.snd);
-                            let rest = moved_held(_, to, g, h, a, [index, Ty::word(w)])([i, v], |_, h| h, vs.snd, held.snd);
-                            ⟨us, AsGood::mk((r.proof.fst, rest), carry(|n: Nat| vs.snd.fst.toNat() < n, _, _, r.proof.snd.fst, fine), hidden_nears(to, g, h, b, line_at(cs, i), w, vs.fst, held.fst, vs.snd.fst, line_at_right(cs, g, are, i, vs.snd.fst, held.snd.fst), vs.snd.snd.fst, fine, r.witness, r.proof.fst, Cons(s, ss))(l))⟩
+                    [b, i, v] => match ss {
+                        [] => λ a _ => all_asked(Op::store(w), _, [], to, g, h, vs, held, fine, a),
+                        [s, ..ss] => λ a l => {
+                            let r := l.fst(_, held.fst);
+                            let us: Vals(takes(Op::store(w))) := (r.witness, vs.snd);
+                            let rest := moved_held(_, to, g, h, a, [index, Ty::word(w)])([i, v], λ _ h => h, vs.snd, held.snd);
+                            ⟨us, AsGood::mk((r.proof.fst, rest), carry(λ(n: ℕ) => vs.snd.fst.toNat() < n, _, _, r.proof.snd.fst, fine), hidden_nears(to, g, h, b, line_at(cs, i), w, vs.fst, held.fst, vs.snd.fst, line_at_right(cs, g, are, i, vs.snd.fst, held.snd.fst), vs.snd.snd.fst, fine, r.witness, r.proof.fst, [s, ..ss])(l))⟩
                         }
                     },
-                    _ => |a, _| all_asked(Op::store(w), _, ss, to, g, h, vs, held, fine, a)
+                    _ => λ a _ => all_asked(Op::store(w), _, ss, to, g, h, vs, held, fine, a)
                 },
                 size(w) => match ns {
-                    Cons(b, Nil) => |_, l| {
-                        let r = l.fst(_, held.fst);
-                        let us: Vals(takes(Op::size(w))) = (r.witness, ());
-                        let same_: compute(Op::size(w))(us) == compute(Op::size(w))(vs) = mapped(|n: Nat| BitVec::ofNat(n, n := 64), r.proof.snd.fst);
-                        ⟨us, AsGood::mk((r.proof.fst, ()), carry(|n: Nat| n < pow(2, 64), _, _, r.proof.snd.fst, fine), carry(|x: BitVec(64)| NearAll(index, g, x, compute(Op::size(w))(vs), ss), _, _, same_, near_all_same(index, g, _, ss)))⟩
+                    [b] => λ _ l => {
+                        let r := l.fst(_, held.fst);
+                        let us: Vals(takes(Op::size(w))) := (r.witness, ());
+                        let same_: compute(Op::size(w))(us) = compute(Op::size(w))(vs) := mapped(λ(n: ℕ) => BitVec::ofNat(n, n := 64), r.proof.snd.fst);
+                        ⟨us, AsGood::mk((r.proof.fst, ()), carry(λ(n: ℕ) => n < pow(2, 64), _, _, r.proof.snd.fst, fine), carry(λ(x: BitVec(64)) => NearAll(index, g, x, compute(Op::size(w))(vs), ss), _, _, same_, near_all_same(index, g, _, ss)))⟩
                     },
-                    _ => |a, _| all_asked(Op::size(w), _, ss, to, g, h, vs, held, fine, a)
+                    _ => λ a _ => all_asked(Op::size(w), _, ss, to, g, h, vs, held, fine, a)
                 },
-                _ => |a, _| all_asked(_, _, ss, to, g, h, vs, held, fine, a)
+                _ => λ a _ => all_asked(_, _, ss, to, g, h, vs, held, fine, a)
             }
         }
 
         // ## A store that nobody sees
         fn has_line(i: Line, ls: List<Line>) → Bool {
             match ls {
-                Nil => false,
-                Cons(l, _) with (ih) => Bool::or(Line::same(i, l), ih)
+                [] => false,
+                [l, .._] with (ih) => i.same(l) || ih
             }
         }
 
@@ -380,124 +380,124 @@ namespace Native {
         fn Seen::skips(i: Line, s: Seen) → Bool {
             match s {
                 but(ls) => has_line(i, ls),
-                only(l) => Line::apart(i, l),
+                only(l) => i.apart(l),
                 none => true
             }
         }
 
         fn all_skip(i: Line, ss: List<Seen>) → Bool {
             match ss {
-                Nil => true,
-                Cons(s, _) with (ih) => Bool::and(Seen::skips(i, s), ih)
+                [] => true,
+                [s, .._] with (ih) => Seen::skips(i, s) && ih
             }
         }
 
-        theorem none_at_has(g: Table<Value>, i: Line, m: Nat, at_: IsAt(g, i, m), ls: List<Line>): has_line(i, ls) == true → NoneAt(g, m, ls) → Empty {
+        theorem none_at_has(g: Table<Value>, i: Line, m: ℕ, at_: IsAt(g, i, m), ls: List<Line>): has_line(i, ls) → NoneAt(g, m, ls) → Empty {
             match ls {
-                Nil => |h, _| impossible_ft(h),
-                Cons(l, _) with (ih) => |h, a| match or_split(Line::same(i, l), _, h) {
-                    Inl(e) => a.fst(carry(|l: Line| IsAt(g, l, m), _, _, line_same_right(i, l, e), at_)),
+                [] => λ h _ => impossible_ft(h),
+                [l, .._] with (ih) => λ h a => match or_split(i.same(l), _, h) {
+                    Inl(e) => a.fst(carry(λ(l: Line) => IsAt(g, l, m), _, _, line_same_right(i, l, e), at_)),
                     Inr(h) => ih(h, a.snd)
                 }
             }
         }
 
-        theorem skips_right(g: Table<Value>, i: Line, v: BitVec(64), h: Line::Gives(g, i, v), m: Nat, s: Seen): Seen::skips(i, s) == true → Sees(s, g, m) → m == v.toNat() → Empty {
+        theorem skips_right(g: Table<Value>, i: Line, v: BitVec(64), h: Line::Gives(g, i, v), m: ℕ, s: Seen): Seen::skips(i, s) → Sees(s, g, m) → m = v.toNat() → Empty {
             match s {
-                but(ls) => |q, a, e| none_at_has(g, i, m, ⟨v, (h, e)⟩, ls, q, a),
-                only(l) => |q, a, e| line_apart_right(g, i, l, v, h, carry(Line::Gives(g, l), _, _, BitVec::toNat_inj(_, _, a.proof.snd.trans(e)), a.proof.fst), q),
-                none => |_, a, _| a
+                but(ls) => λ q a e => none_at_has(g, i, m, ⟨v, (h, e)⟩, ls, q, a),
+                only(l) => λ q a e => line_apart_right(g, i, l, v, h, carry(Line::Gives(g, l), _, _, BitVec::toNat_inj(_, _, a.proof.snd.trans(e)), a.proof.fst), q),
+                none => λ _ a _ => a
             }
         }
 
         // What serves the buffer before the store then serves the one after it.
-        theorem skipped_serves(to: Table<Nat>, g, h: Table<Value>, b: Nat, i: Line, w: Width, ys: List<BitVec(bits(w))>, at_b: Table::get(g, b) == Some(Value::mk(Ty::buffer(w), ys)), v: BitVec(64), at_i: Line::Gives(g, i, v), x: BitVec(bits(w)), ss: List<Seen>): all_skip(i, ss) == true → Looks(to, g, h, looks_of(b, |s| s, ss)) → ServesAll(g, h, number_in(to, b), Value::mk(Ty::buffer(w), ys.replace(v.toNat(), x)), ss) {
+        theorem skipped_serves(to: Table<ℕ>, g, h: Table<Value>, b: ℕ, i: Line, w: Width, ys: List<BitVec(bits(w))>, at_b: g.get(b) = Some(Value::mk(Ty::buffer(w), ys)), v: BitVec(64), at_i: Line::Gives(g, i, v), x: BitVec(bits(w)), ss: List<Seen>): all_skip(i, ss) → Looks(to, g, h, looks_of(b, λ s => s, ss)) → ServesAll(g, h, number_in(to, b), Value::mk(Ty::buffer(w), ys.replace(v.toNat(), x)), ss) {
             match ss {
-                Nil => |_, _| (),
-                Cons(s, _) with (ih) => |q, a| {
-                    let q = Bool::and_true_split(_, _, q);
-                    let r = a.fst(_, at_b);
-                    (⟨r.witness, (r.proof.fst, near_skip(w, Sees(s, g), r.witness, ys, v.toNat(), x, |m| skips_right(g, i, v, at_i, m, s, q.left), r.proof.snd))⟩, ih(q.right, a.snd))
+                [] => λ _ _ => (),
+                [s, .._] with (ih) => λ q a => {
+                    let q := Bool::and_true_split(_, _, q);
+                    let r := a.fst(_, at_b);
+                    (⟨r.witness, (r.proof.fst, near_skip(w, Sees(s, g), r.witness, ys, v.toNat(), x, λ m => skips_right(g, i, v, at_i, m, s, q.left), r.proof.snd))⟩, ih(q.right, a.snd))
                 }
             }
         }
 
         // The buffer before this operation, if it is a store that nobody sees.
-        fn hidden_store(cs: Table<Line>, o: Op, ns: List<Nat>, ss: List<Seen>) → Option<Nat> {
+        fn hidden_store(cs: Table<Line>, o: Op, ns: List<ℕ>, ss: List<Seen>) → Option<ℕ> {
             match o {
                 store(_) => match ns {
-                    Cons(b, Cons(i, Cons(_, Nil))) => one_of(all_skip(line_at(cs, i), ss), Some(b), None),
+                    [b, i, _] => one_of(all_skip(line_at(cs, i), ss), Some(b), None),
                     _ => None
                 },
                 _ => None
             }
         }
 
-        theorem hidden_store_right(cs: Table<Line>, to: Table<Nat>, g, h: Table<Value>, are: LinesAre(cs, g), o: Op, ns: List<Nat>, vs: Vals(takes(o)), held: HeldAll(g, takes(o))(ns, vs), b: Nat, ss: List<Seen>): hidden_store(cs, o, ns, ss) == Some(b) → Looks(to, g, h, looks_of(b, |s| s, ss)) → ServesAll(g, h, number_in(to, b), Value::mk(gives(o), compute(o)(vs)), ss) {
+        theorem hidden_store_right(cs: Table<Line>, to: Table<ℕ>, g, h: Table<Value>, are: LinesAre(cs, g), o: Op, ns: List<ℕ>, vs: Vals(takes(o)), held: HeldAll(g, takes(o))(ns, vs), b: ℕ, ss: List<Seen>): hidden_store(cs, o, ns, ss) = Some(b) → Looks(to, g, h, looks_of(b, λ s => s, ss)) → ServesAll(g, h, number_in(to, b), Value::mk(gives(o), compute(o)(vs)), ss) {
             match o {
                 store(w) => match ns {
-                    Cons(a, Cons(i, Cons(_, Nil))) => {
-                        let go: (q: Bool) → all_skip(line_at(cs, i), ss) == q → one_of(q, Some(a), None) == Some(b) → Looks(to, g, h, looks_of(b, |s| s, ss)) → ServesAll(g, h, number_in(to, b), Value::mk(gives(Op::store(w)), compute(Op::store(w))(vs)), ss) = |q| match q {
-                            true => |q, e, l| skipped_serves(to, g, h, b, line_at(cs, i), w, vs.fst, carry(|n: Nat| Table::get(g, n) == Some(Value::mk(Ty::buffer(w), vs.fst)), _, _, Option::some_inj(a, b, e), held.fst), vs.snd.fst, line_at_right(cs, g, are, i, vs.snd.fst, held.snd.fst), vs.snd.snd.fst, ss)(q, l),
-                            false => |_, e, _| Option::none_ne_some(b, e, _)
+                    [a, i, _] => {
+                        let go: (q: Bool) → all_skip(line_at(cs, i), ss) = q → one_of(q, Some(a), None) = Some(b) → Looks(to, g, h, looks_of(b, λ s => s, ss)) → ServesAll(g, h, number_in(to, b), Value::mk(gives(Op::store(w)), compute(Op::store(w))(vs)), ss) := λ q => match q {
+                            true => λ q e l => skipped_serves(to, g, h, b, line_at(cs, i), w, vs.fst, carry(λ(n: ℕ) => g.get(n) = Some(Value::mk(Ty::buffer(w), vs.fst)), _, _, Option::some_inj(a, b, e), held.fst), vs.snd.fst, line_at_right(cs, g, are, i, vs.snd.fst, held.snd.fst), vs.snd.snd.fst, ss)(q, l),
+                            false => λ _ e _ => Option::none_ne_some(b, e, _)
                         };
                         go(_, Refl())
                     },
-                    _ => |e, _| Option::none_ne_some(b, e, _)
+                    _ => λ e _ => Option::none_ne_some(b, e, _)
                 },
-                _ => |e, _| Option::none_ne_some(b, e, _)
+                _ => λ e _ => Option::none_ne_some(b, e, _)
             }
         }
 
         fn is_seen(ss: List<Seen>) → Bool {
             match ss {
-                Nil => false,
-                Cons(_, _) => true
+                [] => false,
+                [_, .._] => true
             }
         }
 
-        theorem not_seen(g, h: Table<Value>, n: Nat, w: Value, ss: List<Seen>, no: is_seen(ss) == false): ServesAll(g, h, n, w, ss) {
-            match ss generalizing (no) {
-                Nil => (),
-                Cons(_, _) => impossible_ft(no)
+        theorem not_seen(g, h: Table<Value>, n: ℕ, w: Value, ss: List<Seen>, no: is_seen(ss) = false): ServesAll(g, h, n, w, ss) {
+            match ss {
+                [] => (),
+                [_, .._] => impossible_ft(no)
             }
         }
 
         // ## With what is needed in whole
-        fn places_of(ls: List<Look>) → List<Nat> {
+        fn places_of(ls: List<Look>) → List<ℕ> {
             match ls {
-                Nil => Nil,
-                Cons(l, _) with (ih) => Places::merge([l.n])(ih)
+                [] => [],
+                [l, .._] with (ih) => Places::merge([l.n])(ih)
             }
         }
 
-        theorem shown_looks(live: List<Nat>, to: Table<Nat>, old, new: Table<Value>, a: Shown(live, to, old, new), ls: List<Look>): Subset(places_of(ls), live) → Looks(to, old, new, ls) {
+        theorem shown_looks(live: List<ℕ>, to: Table<ℕ>, old, new: Table<Value>, a: Shown(live, to, old, new), ls: List<Look>): Subset(places_of(ls), live) → Looks(to, old, new, ls) {
             match ls {
-                Nil => |_| (),
-                Cons(l, ls) with (ih) => |m| (|w, q| ⟨w.val, (a.each(l.n, m(l.n, has_left(l.n, [l.n])(places_of(ls), same_first(l.n))), w, q), near_same(w.ty, _, w.val))⟩, ih(subset_after(_, _, _, subset_right([l.n], places_of(ls)), m)))
+                [] => λ _ => (),
+                [l, ..ls] with (ih) => λ m => (λ w q => ⟨w.val, (a.each(l.n, m(l.n, has_left(l.n, [l.n])(places_of(ls), same_first(l.n))), w, q), near_same(w.ty, _, w.val))⟩, ih(subset_after(_, _, _, subset_right([l.n], places_of(ls)), m)))
             }
         }
 
         // Whoever needs place `k`, in whole or in part.
-        fn seen_at(k: Nat, live: List<Nat>, ls: List<Look>) → List<Seen> { one_of(Places::has(k, live), Cons(Seen::but(Nil), looks_at(k, ls)), looks_at(k, ls)) }
+        fn seen_at(k: ℕ, live: List<ℕ>, ls: List<Look>) → List<Seen> { one_of(Places::has(k, live), [Seen::but([]), ..looks_at(k, ls)], looks_at(k, ls)) }
 
-        theorem near_whole(t: Ty): (x, y: Val(t)) → Near(t, |_| Unit)(x, y) → x == y {
+        theorem near_whole(t: Ty): (x, y: Val(t)) → Near(t, λ _ => Unit)(x, y) → x = y {
             match t {
-                buffer(_) => |xs, ys, a| ext_nth(xs, ys, a.fst, |i, _| a.snd(i, ())),
-                _ => |_, _, a| a
+                buffer(_) => λ xs ys a => ext_nth(xs, ys, a.fst, λ i _ => a.snd(i, ())),
+                _ => λ _ _ a => a
             }
         }
 
-        theorem serves_whole(new: Table<Value>, n: Nat, w: Value, a: Serves(new, n, |_| Unit, w)): Table::get(new, n) == Some(w) { a.proof.fst.trans(mapped(|v: Val(w.ty)| Some(Value::mk(w.ty, v)), near_whole(w.ty)(_, _, a.proof.snd))) }
+        theorem serves_whole(new: Table<Value>, n: ℕ, w: Value, a: Serves(new, n, λ _ => Unit, w)): new.get(n) = Some(w) { a.proof.fst.trans(mapped(λ(v: Val(w.ty)) => Some(Value::mk(w.ty, v)), near_whole(w.ty)(_, _, a.proof.snd))) }
 
         // One more old value, at place `m`, where it serves everyone.
-        theorem seen_push(live: List<Nat>, ls: List<Look>, to: Table<Nat>, old, new: Table<Value>, k: Nat, size: old.size == k, w: Value, m: Nat, a: Shown(Places::below(k, live), to, old, new), l: Looks(to, old, new, looks_before(k, ls)), serves: ServesAll(old, new, m, w, seen_at(k, live, ls))): Pair<Shown(live, Table::push(to, m), Table::push(old, w), new), Looks(Table::push(to, m), Table::push(old, w), new, ls)> {
-            let go: (b: Bool) → Places::has(k, live) == b → ServesAll(old, new, m, w, one_of(b, Cons(Seen::but(Nil), looks_at(k, ls)), looks_at(k, ls))) → Pair<Places::has(k, live) == true → Table::get(new, m) == Some(w), ServesAll(old, new, m, w, looks_at(k, ls))> = |b| match b {
-                true => |_, s| (|_| serves_whole(new, m, w, s.fst), s.snd),
-                false => |q, s| (|h| impossible_ft(Eq::trans(q, h)), s)
+        theorem seen_push(live: List<ℕ>, ls: List<Look>, to: Table<ℕ>, old, new: Table<Value>, k: ℕ, size: old.size = k, w: Value, m: ℕ, a: Shown(Places::below(k, live), to, old, new), l: Looks(to, old, new, looks_before(k, ls)), serves: ServesAll(old, new, m, w, seen_at(k, live, ls))): Shown(live, to.push(m), old.push(w), new) × Looks(to.push(m), old.push(w), new, ls) {
+            let go: (b: Bool) → Places::has(k, live) = b → ServesAll(old, new, m, w, one_of(b, [Seen::but([]), ..looks_at(k, ls)], looks_at(k, ls))) → (Places::has(k, live) → new.get(m) = Some(w)) × ServesAll(old, new, m, w, looks_at(k, ls)) := λ b => match b {
+                true => λ _ s => (λ _ => serves_whole(new, m, w, s.fst), s.snd),
+                false => λ q s => (λ h => impossible_ft(Eq::trans(q, h)), s)
             };
-            let r = go(_, Refl(), serves);
-            (shown_push(live, to, old, new, w, m, shown_below(live, k, to, old, new, size, a), |h| r.fst(carry(|n: Nat| Places::has(n, live) == true, _, _, size, h))), looks_push(to, old, new, a.size, w, m, ls)(carry(|k: Nat| Looks(to, old, new, looks_before(k, ls)), _, _, size, l), carry(|k: Nat| ServesAll(old, new, m, w, looks_at(k, ls)), _, _, size, r.snd)))
+            let r := go(_, Refl(), serves);
+            (shown_push(live, to, old, new, w, m, shown_below(live, k, to, old, new, size, a), λ h => r.fst(carry(λ(n: ℕ) => Places::has(n, live), _, _, size, h))), looks_push(to, old, new, a.size, w, m, ls)(carry(λ(k: ℕ) => Looks(to, old, new, looks_before(k, ls)), _, _, size, l), carry(λ(k: ℕ) => ServesAll(old, new, m, w, looks_at(k, ls)), _, _, size, r.snd)))
         }
     }
 }

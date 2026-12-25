@@ -9,7 +9,7 @@ import x86::Thread::Insn::Recipes;
 import x86::Thread::Insn::VecRecipes;
 import x86::Thread::InstrRecipe;
 
-theorem Instr::recipe_runs(i: Instr): Recipe::Runs(Instr::exec(i), Instr::recipe(i)) {
+theorem Instr::recipe_runs(i: Instr): Recipe::Runs(i.exec(), i.recipe()) {
     match i {
         move(i) => Move::recipe_runs(i),
         arithmetic(i) => Arithmetic::recipe_runs(i),

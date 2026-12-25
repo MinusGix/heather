@@ -19,8 +19,8 @@ struct Code<V: Compare, R: Compare> {
 // Along `via` from `a`, the variable `r` is read at the end, and not written before.
 fn Needs<V: Compare, R: Compare>(code: Code<V, R>, r: R, a: V, via: List<V>) → Sort {
     match via generalizing (a) {
-        Nil => r ∈ code.reads(a),
-        Cons(b, _) with (rest) => code.graph.edge(a, b) ∧ r ∉ code.writes(a) ∧ rest(b),
+        [] => r ∈ code.reads(a),
+        [b, .._] with (rest) => code.graph.edge(a, b) ∧ r ∉ code.writes(a) ∧ rest(b),
     }
 }
 
@@ -65,7 +65,7 @@ namespace Code<V: Compare, R: Compare> {
         code.flow().solve_keeps(
             λ a s => ∀ r ∈ s, Live(code, a, r),
             λ _ _ none => impossible_ft(none),
-            λ x ih a here r m => if read: r ∈ code.reads(a) { ⟨Nil, read⟩ } else {
+            λ x ih a here r m => if read: r ∈ code.reads(a) { ⟨[], read⟩ } else {
                 let after := code.flow().after(x, a);
                 have both: (r ∈ after ∧ r ∉ code.writes(a)) := by ground(m, read, FinSet::has_union(code.reads(a), after ∖ code.writes(a), r), FinSet::has_diff(after, code.writes(a), r));
                 let ⟨b, next, m⟩ := List::has_joined(_, x, r, both.left);
@@ -80,11 +80,11 @@ namespace Code<V: Compare, R: Compare> {
 
     theorem complete(code: Code<V, R>, r: R, via: List<V>, a: V): a ∈ code.graph.nodes → Needs(code, r, a, via) → r ∈ code.live().at(a) {
         match via generalizing (a) {
-            Nil => λ here read => {
+            [] => λ here read => {
                 rw(-(code.live_eq(here)));
                 FinSet::le_union_left(_, _, r, read)
             },
-            Cons(b, t) with (ih) => λ here needs => {
+            [b, ..t] with (ih) => λ here needs => {
                 let ⟨e, kept, rest⟩ := needs;
                 let after := code.flow().after(code.live().at, a);
                 have there: r ∈ after := code.flow().le_after(code.live().at, e, r, ih(b, code.graph.ends(e).right, rest));

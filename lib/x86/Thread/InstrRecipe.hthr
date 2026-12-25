@@ -14,27 +14,27 @@ import x86::Thread::VecRecipe;
 namespace Instr {
     fn recipe(i: Instr) → Option<Described> {
         match i {
-            move(i) => Move::recipe(i),
-            arithmetic(i) => Arithmetic::recipe(i),
-            shift(i) => Shift::recipe(i),
-            bitOps(i) => BitOps::recipe(i),
-            exchange(i) => Exchange::recipe(i),
-            flag(i) => FlagInstr::recipe(i),
-            simdMove(i) => SimdMove::recipe(i),
-            simdInt(i) => SimdInt::recipe(i),
-            simdCompare(i) => SimdCompare::recipe(i),
-            simdShuffle(i) => SimdShuffle::recipe(i),
-            crypto(i) => Crypto::recipe(i),
-            state(i) => StateInstr::recipe(i),
-            simdFloat(i) => SimdFloat::recipe(i),
-            simdMath(i) => SimdMath::recipe(i),
-            simdConvert(i) => SimdConvert::recipe(i),
+            move(i) => i.recipe(),
+            arithmetic(i) => i.recipe(),
+            shift(i) => i.recipe(),
+            bitOps(i) => i.recipe(),
+            exchange(i) => i.recipe(),
+            flag(i) => i.recipe(),
+            simdMove(i) => i.recipe(),
+            simdInt(i) => i.recipe(),
+            simdCompare(i) => i.recipe(),
+            simdShuffle(i) => i.recipe(),
+            crypto(i) => i.recipe(),
+            state(i) => i.recipe(),
+            simdFloat(i) => i.recipe(),
+            simdMath(i) => i.recipe(),
+            simdConvert(i) => i.recipe(),
             _ => None
         }
     }
 
     // The steps of every recipe are in an order that the general theorems allow.
-    theorem recipe_fits(i: Instr): Described::fit(recipe(i)) == true {
+    theorem recipe_fits(i: Instr): Described::fit(i.recipe()) {
         match i {
             move(i) => match i {
                 bswap(size, _) => match size {

@@ -39,9 +39,9 @@ struct Kept<M: Remembers>(s, h: M, text: List<u8>, all: VecAt, n: u64) {
 
 theorem Kept::with_numbers<M: Remembers>({ s, h: M }, text: List<u8>, { all: VecAt }, n: u64, xs: List<u64>, is_: read_all(text) = Lines_read::mk(xs, n), lies: Lies(s, h, all, xs)): Kept(s, h, text, all, n) { Kept::mk(eq_subst_l(λ(r: Lines_read) => Lies(s, h, all, r.numbers), is_, lies), cong(λ(r: Lines_read) => r.now, _, _, is_).symm) }
 
-fn No_room<M: Remembers>(s: M) → Sort { ∃ step: Nat, M.Short(s, next_asked(step)) }
+fn No_room<M: Remembers>(s: M) → Sort { ∃ step: ℕ, M.Short(s, next_asked(step)) }
 
-fn Keeping<M: Remembers>(s: M, text: List<u8>, t: Pair<VecAt, Pair<u64, Pair<M, Bool>>>) → Type {
+fn Keeping<M: Remembers>(s: M, text: List<u8>, t: VecAt × u64 × M × Bool) → Type {
     match t.snd.snd.snd {
         true => Kept(s, t.snd.snd.fst, text, t.fst, t.snd.fst),
         false => No_room(s)
@@ -51,7 +51,7 @@ fn Keeping<M: Remembers>(s: M, text: List<u8>, t: Pair<VecAt, Pair<u64, Pair<M, 
 theorem Keeping::byte<M: Remembers>({ s: M }, { text: List<u8> }, all: VecAt, n: u64, h: M, fine: Bool, b: u8, k: Keeping(s, text, (all, (n, (h, fine))))): Keeping(s, text ++ [b], keep_byte(all, n, h, fine, b)) {
     rw(keep_byte);
     have more := read_more(text, b);
-    match fine generalizing (k) {
+    match fine {
         false => if b = 10 { k } else { k },
         true => {
             let k: Kept(s, h, text, all, n) := k;
@@ -89,9 +89,9 @@ theorem keep_next<M: Memory, R: Read>(all: VecAt, n: u64, h: M, fine: Bool, from
 } { by ground(keep_all, keep_all::loop_eq) }
 
 // It has kept the whole text, or it says what went wrong with the input.
-fn Kept_all<M: Remembers, R>(s: M, text: List<u8>, all: Reading, r: Pair<Result<Unit, Error>, Pair<VecAt, Pair<u64, Pair<M, Pair<Bool, R>>>>>) → Type {
+fn Kept_all<M: Remembers, R>(s: M, text: List<u8>, all: Reading, r: Result<Unit, Error> × VecAt × u64 × M × Bool × R) → Type {
     match r {
-        (Ok(_), (v, (n, (h, (fine, _))))) => Pair<all.trouble = None, Keeping(s, text ++ all.text, (v, (n, (h, fine))))>,
+        (Ok(_), (v, (n, (h, (fine, _))))) => (all.trouble = None) × Keeping(s, text ++ all.text, (v, (n, (h, fine)))),
         (Err(why), _) => all.trouble = Some(why),
     }
 }
@@ -100,14 +100,14 @@ theorem keep_all_right<M: Remembers, R: Read>({ s: M }, from: R): ∀ text: List
     let Right := λ(from: R) => ∀ text: List<u8>, ∀ all: VecAt, ∀ n: u64, ∀ h: M, ∀ fine: Bool, Keeping(s, text, (all, (n, (h, fine)))) → Kept_all(s, text, (Read::all(from)).fst, keep_all(all, n, h, fine, from));
     Source::induct(Right, λ from later text all n h fine k => {
         rw(keep_next(all, n, h, fine, from), Read::all_next(from));
-        match R.next(from) generalizing (later) {
+        match R.next(from) {
             (None, _) => (Refl(), eq_subst_l(λ(text: List<u8>) => Keeping(s, text, (all, (n, (h, fine)))), (append_nil(text)).symm, k)),
             (Some(piece), after) => match piece {
                 Err(_) => Refl(),
                 Ok(t) => {
                     let next := keep_piece(all, n, h, fine, t);
                     have rest := later(text ++ t, next.fst, next.snd.fst, next.snd.snd.fst, next.snd.snd.snd, keep_piece_right(all, n, h, fine, t, k));
-                    match keep_all(next.fst, next.snd.fst, next.snd.snd.fst, next.snd.snd.snd, after) generalizing (rest) {
+                    match keep_all(next.fst, next.snd.fst, next.snd.snd.fst, next.snd.snd.snd, after) {
                         (Ok(_), (v, (n, (h, (fine, _))))) => (rest.fst, eq_subst_l(λ(text: List<u8>) => Keeping(s, text, (v, (n, (h, fine)))), append_assoc(text, t, _), rest.snd)),
                         (Err(_), _) => rest,
                     }
@@ -118,9 +118,9 @@ theorem keep_all_right<M: Remembers, R: Read>({ s: M }, from: R): ∀ text: List
 }
 
 // # Printing them
-theorem print_first(out: Output, n: u64, ns: List<u64>): print_all(out, Cons(n, ns)) = print_all(Output::number(out, n), ns) { Loop::each_unfold(λ n out => Output::number(out, n), print_all::loop, Refl(), n, ns, out) }
+theorem print_first(out: Output, n: u64, ns: List<u64>): print_all(out, [n, ..ns]) = print_all(Output::number(out, n), ns) { Loop::each_unfold(λ n out => Output::number(out, n), print_all::loop, Refl(), n, ns, out) }
 
-theorem last_first(xs: List<u64>, k: Nat, { x: u64 }, there: xs.get(k) = Some(x)): xs.take(k + 1).rev() = Cons(x, xs.take(k).rev()) {
+theorem last_first(xs: List<u64>, k: ℕ, { x: u64 }, there: xs.get(k) = Some(x)): xs.take(k + 1).rev() = [x, ..xs.take(k).rev()] {
     rw(take_next(xs, k, there), rev_append(xs.take(k), [x]));
     Refl()
 }
@@ -131,7 +131,7 @@ theorem say_all_right<M: Remembers>({ s, h: M }, { all: VecAt }, { xs: List<u64>
         let k := xs.len() - Succ(i.toNat());
         have place: (all.len - 1 - i).toNat() = k := by omega;
         have one_more: xs.len() - i.toNat() = k + 1 := by omega;
-        have there: xs.get(k) = Some(all.at(h, all.len - 1 - i)) := eq_subst_r(λ(k: Nat) => xs.get(k) = Some(all.at(h, all.len - 1 - i)), place, l.at(all.len - 1 - i, by omega));
+        have there: xs.get(k) = Some(all.at(h, all.len - 1 - i)) := eq_subst_r(λ(k: ℕ) => xs.get(k) = Some(all.at(h, all.len - 1 - i)), place, l.at(all.len - 1 - i, by omega));
         rw(one_more, last_first(xs, k, there), print_first) in so_far;
         so_far
     }, out, cong(λ(ns: List<u64>) => print_all(out, ns.rev()), _, _, take_len(xs)));
@@ -142,7 +142,7 @@ theorem say_all_right<M: Remembers>({ s, h: M }, { all: VecAt }, { xs: List<u64>
 
 // **It prints all numbers backwards. Or it prints nothing, and says what is wrong with the input. Or it prints nothing, and the
 // memory says why it couldn't give more.**
-fn Says<M: Remembers>(s: M, before: Output, whole: Pair<Result<Unit, Error>, Output>, answer: Result<Bool, Error>, out: Output) → Sort {
+fn Says<M: Remembers>(s: M, before: Output, whole: Result<Unit, Error> × Output, answer: Result<Bool, Error>, out: Output) → Sort {
     match answer {
         Ok(enough) => match enough {
             true => whole = (Ok(()), out),
@@ -152,13 +152,13 @@ fn Says<M: Remembers>(s: M, before: Output, whole: Pair<Result<Unit, Error>, Out
     }
 }
 
-theorem backwards_right<M: Remembers, R: Read>({ s, h: M }, { bs: Contents }, now: M.Now(s, Nil, h, bs), from: R, out: Output): Says(s, out, backwards(from, out), (backwards_on(from, h, out)).fst, (backwards_on(from, h, out)).snd.snd.snd) {
-    have kept := keep_all_right(from, Nil, VecAt::none, 0, h, true, Kept::mk(Lies::new(now), Refl()));
+theorem backwards_right<M: Remembers, R: Read>({ s, h: M }, { bs: Contents }, now: M.Now(s, [], h, bs), from: R, out: Output): Says(s, out, backwards(from, out), (backwards_on(from, h, out)).fst, (backwards_on(from, h, out)).snd.snd.snd) {
+    have kept := keep_all_right(from, [], VecAt::none, 0, h, true, Kept::mk(Lies::new(now), Refl()));
     rw(backwards_on, backwards);
-    match keep_all(VecAt::none, 0, h, true, from) generalizing (kept) {
+    match keep_all(VecAt::none, 0, h, true, from) {
         (Ok(_), (all, (n, (h1, (fine, _))))) => {
             rw(kept.fst);
-            match fine generalizing (kept) {
+            match fine {
                 true => {
                     let kept: Kept(s, h1, (Read::all(from)).fst.text, all, n) := kept.snd;
                     rw(say_all_right(kept.lies, out));

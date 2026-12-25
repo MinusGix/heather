@@ -100,7 +100,7 @@ namespace SimdCompare {
             (disjoint, b16) => Form::vector(MandatoryPrefix::pF3, 0x0F3826, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
             (disjoint, b32) => Form::vector(MandatoryPrefix::pF3, 0x0F3827, [Line::evex32], x),
             (disjoint, b64) => Form::vector(MandatoryPrefix::pF3, 0x0F3827, [Line::evex64], x),
-            (_, _) => Nil
+            (_, _) => []
         }
     }
 
@@ -130,7 +130,7 @@ namespace SimdCompare {
         }
     }
 
-    fn indexBit(x: StrOutput) → Nat {
+    fn indexBit(x: StrOutput) → ℕ {
         match x {
             // PCMPESTRM PCMPISTRM
             bitMask => 0,

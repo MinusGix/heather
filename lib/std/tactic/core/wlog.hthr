@@ -3,21 +3,21 @@ import std::core::logic;
 
 // Symmetric reductions for total orders, signs and comparisons up to
 // a tolerance. Each takes the corresponding split from the carrier.
-theorem tactic_wlog_le<A>(le: A → A → Sort, total: Pi(|x: A| Pi(|y: A| Or<le(x, y), le(y, x)>)), p: A → A → Sort, swap: Pi(|x: A| Pi(|y: A| p(x, y) → p(y, x))), ordered: Pi(|x: A| Pi(|y: A| le(x, y) → p(x, y))), a, b: A): p(a, b) {
+theorem tactic_wlog_le<A>(le: A → A → Sort, total: ∀ x: A, ∀ y: A, le(x, y) ∨ le(y, x), p: A → A → Sort, swap: (x: A) → (y: A) → p(x, y) → p(y, x), ordered: (x: A) → (y: A) → le(x, y) → p(x, y), a, b: A): p(a, b) {
     match total(a, b) {
         Inl(h) => ordered(a, b, h),
         Inr(h) => swap(b, a, ordered(b, a, h)),
     }
 }
 
-theorem tactic_wlog_nonneg<A>(nn: A → Sort, opposite: A → A, split: Pi(|x: A| Or<nn(x), nn(opposite(x))>), p: A → Sort, flip: Pi(|x: A| p(opposite(x)) → p(x)), positive: Pi(|x: A| nn(x) → p(x)), a: A): p(a) {
+theorem tactic_wlog_nonneg<A>(nn: A → Sort, opposite: A → A, split: ∀ x: A, nn(x) ∨ nn(opposite(x)), p: A → Sort, flip: (x: A) → p(opposite(x)) → p(x), positive: (x: A) → nn(x) → p(x), a: A): p(a) {
     match split(a) {
         Inl(h) => positive(a, h),
         Inr(h) => flip(a, positive(opposite(a), h)),
     }
 }
 
-theorem wlog_near<A>(near: A → A → A → Sort, positive: A → Sort, split: Pi(|e: A| positive(e) → Pi(|x: A| Pi(|y: A| Or<near(e, x, y), near(e, y, x)>))), p: A → A → Sort, swap: Pi(|x: A| Pi(|y: A| p(x, y) → p(y, x))), e: A, he: positive(e), small: Pi(|x: A| Pi(|y: A| near(e, x, y) → p(x, y))), a, b: A): p(a, b) { tactic_wlog_le<A>(near(e), split(e, he), p, swap, small, a, b) }
+theorem wlog_near<A>(near: A → A → A → Sort, positive: A → Sort, split: ∀ e: A, positive(e) → ∀ x: A, ∀ y: A, near(e, x, y) ∨ near(e, y, x), p: A → A → Sort, swap: (x: A) → (y: A) → p(x, y) → p(y, x), e: A, he: positive(e), small: (x: A) → (y: A) → near(e, x, y) → p(x, y), a, b: A): p(a, b) { tactic_wlog_le<A>(near(e), split(e, he), p, swap, small, a, b) }
 
 // The host resolves a carrier-specific lemma from the first point's
 // type and interns binders. Refusal propagates as None.
@@ -28,37 +28,37 @@ inductive WlogShape {
 }
 
 struct WlogHost {
-    lemma: Expr → WlogShape → Option<Nat>,
-    revert: Nat → Expr → Option<Nat>,
-    abstract_point: Nat → Expr → Option<Nat>,
+    lemma: Expr → WlogShape → Option<ℕ>,
+    revert: ℕ → Expr → Option<ℕ>,
+    abstract_point: ℕ → Expr → Option<ℕ>,
 }
 
 // Bind the last item first so earlier dependencies are still in scope.
-fn wlog_binders(step: Nat → Expr → Option<Nat>, t: Nat, xs: List<Expr>) → Option<Nat> {
+fn wlog_binders(step: ℕ → Expr → Option<ℕ>, t: ℕ, xs: List<Expr>) → Option<ℕ> {
     match xs {
-        Nil => Some(t),
-        Cons(x, rest) with (ih) => match ih {
+        [] => Some(t),
+        [x, ..rest] with (ih) => match ih {
             None => None,
             Some(inner) => step(inner, x),
         },
     }
 }
 
-fn wlog_reverted(host: WlogHost, t: Nat, over: List<Expr>) → Option<Nat> { wlog_binders(host.revert, t, over) }
+fn wlog_reverted(host: WlogHost, t: ℕ, over: List<Expr>) → Option<ℕ> { wlog_binders(host.revert, t, over) }
 
-fn wlog_abstracted(host: WlogHost, t: Nat, points: List<Expr>) → Option<Nat> { wlog_binders(host.abstract_point, t, points) }
+fn wlog_abstracted(host: WlogHost, t: ℕ, points: List<Expr>) → Option<ℕ> { wlog_binders(host.abstract_point, t, points) }
 
 fn wlog_applied(f: Expr, args: List<Expr>) → Expr {
     match args generalizing (f) {
-        Nil => f,
-        Cons(a, rest) with (ih) => ih(App(f, a)),
+        [] => f,
+        [a, ..rest] with (ih) => ih(App(f, a)),
     }
 }
 
 fn wlog_by(host: WlogHost, g: GoalInfo, shape: WlogShape, points, cases, over: List<Expr>) → Option<Expr> {
     match points {
-        Nil => None,
-        Cons(first, rest) => match wlog_reverted(host, g.target, over) {
+        [] => None,
+        [first, ..rest] => match wlog_reverted(host, g.target, over) {
             None => None,
             Some(t) => match wlog_abstracted(host, t, points) {
                 None => None,

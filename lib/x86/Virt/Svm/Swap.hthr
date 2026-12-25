@@ -46,67 +46,67 @@ import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::filter, List::zip };
 
 namespace Vmcb {
-    fn slotsIf(b: Bool, xs: List<Vmcb::Slot>) → List<Vmcb::Slot> { if b { xs } else { Nil } }
+    fn slotsIf(b: Bool, xs: List<Vmcb::Slot>) → List<Vmcb::Slot> { if b { xs } else { [] } }
 
-    fn speculation → Sem(List<Vmcb::Slot>) { if ! CpuModel::has((<- Sem::cpu), Feature::specCtrlVirt) { Sem::pure(Nil) } else { Sem::pure(Vmcb::words([(Save::specCtrl, (<- Virt::orAny((<- PlatformMsr::setting(MsrRule::specCtrl)))))])) } }
+    fn speculation → Sem(List<Vmcb::Slot>) { if ! (<- Sem::cpu).has(Feature::specCtrlVirt) { Sem::pure([]) } else { Sem::pure(Vmcb::words([(Save::specCtrl, (<- Virt::orAny((<- PlatformMsr::setting(MsrRule::specCtrl)))))])) } }
 
-    fn branchFields → List<Nat> { List::map(|x| Save::brFrom + (8 * x), List::range(4)) }
+    fn branchFields → List<ℕ> { List::map(λ x => Save::brFrom + (8 * x), List::range(4)) }
 
     fn branchSlots(v: Vmcb) → Sem(List<Vmcb::Slot>) {
-        if ! Vmcb::swapsBranches(v) { Sem::pure(Nil) } else {
+        if ! v.swapsBranches() { Sem::pure([]) } else {
             let records <- Sem::mapM(Virt::readBranch, List::range(4));
-            Sem::pure(Vmcb::words(Cons((Save::debugCtl, DebugCtl::toBits((<- Sem::regs).debug.debugCtl)), List::zip(branchFields, records))))
+            Sem::pure(Vmcb::words([(Save::debugCtl, (<- Sem::regs).debug.debugCtl.toBits()), ..branchFields.zip(records)]))
         }
     }
 
     // The registers that VMRUN and #VMEXIT exchange under the controls `v`.
     fn exchanged(v: Vmcb) → Sem(List<Vmcb::Slot>) {
         let r <- Sem::regs;
-        Sem::pure((((((((Vmcb::segmentSlots(Save::cs, Virt::system(r.cs), Vmcb::codeAttributes(r)) ++ List::flatMap(Vmcb::dataSlots, [(Save::es, r.es), (Save::ss, r.ss), (Save::ds, r.ds)])) ++ Vmcb::tableSlots(Save::gdtr, r.gdtr)) ++ Vmcb::tableSlots(Save::idtr, r.idtr)) ++ Cons(Vmcb::Slot(offset = Save::cpl, bytes = 1, value = Bits::zext(64, r.cpl)), Vmcb::words([(Save::efer, Efer::toBits(r.efer)), (Save::cr0, Cr0::toBits(r.cr0)), (Save::cr2, r.cr2), (Save::cr3, Cr3::toBits(r.cr3)), (Save::cr4, Cr4::toBits(r.cr4)), (Save::dr6, Dr6::toBits(r.debug.dr6)), (Save::dr7, Dr7::toBits(r.debug.dr7)), (Save::rflags, Regs::rflags(r)), (Save::rip, r.rip), (Save::rsp, Table::get(r.gpr, Gpr::rsp)), (Save::rax, Table::get(r.gpr, Gpr::rax))]))) ++ slotsIf(CpuModel::has((<- Sem::cpu), Feature::cetSs), Vmcb::words([(Save::sCet, CetControl::toBits(r.cet.kernel)), (Save::ssp, r.ssp), (Save::isstAddr, r.cet.isstAddr)]))) ++ slotsIf(Vmcb::nests(v), Vmcb::words([(Save::pat, r.pat)]))) ++ (<- branchSlots(v))) ++ (<- speculation))
+        Sem::pure((((((((Vmcb::segmentSlots(Save::cs, Virt::system(r.cs), Vmcb::codeAttributes(r)) ++ List::flatMap(Vmcb::dataSlots, [(Save::es, r.es), (Save::ss, r.ss), (Save::ds, r.ds)])) ++ Vmcb::tableSlots(Save::gdtr, r.gdtr)) ++ Vmcb::tableSlots(Save::idtr, r.idtr)) ++ [Vmcb::Slot(offset = Save::cpl, bytes = 1, value = Bits::zext(64, r.cpl)), ..Vmcb::words([(Save::efer, r.efer.toBits()), (Save::cr0, r.cr0.toBits()), (Save::cr2, r.cr2), (Save::cr3, r.cr3.toBits()), (Save::cr4, r.cr4.toBits()), (Save::dr6, r.debug.dr6.toBits()), (Save::dr7, r.debug.dr7.toBits()), (Save::rflags, Regs::rflags(r)), (Save::rip, r.rip), (Save::rsp, r.gpr.get(Gpr::rsp)), (Save::rax, r.gpr.get(Gpr::rax))])]) ++ slotsIf((<- Sem::cpu).has(Feature::cetSs), Vmcb::words([(Save::sCet, r.cet.kernel.toBits()), (Save::ssp, r.ssp), (Save::isstAddr, r.cet.isstAddr)]))) ++ slotsIf(v.nests(), Vmcb::words([(Save::pat, r.pat)]))) ++ (<- v.branchSlots())) ++ (<- speculation))
     }
 
     // The places of the stack of branch records. Older processors may keep samples of branches in any
     // later word but SPEC_CTRL. Neither is modelled, so an exit scrambles them.
     fn branchStackSlots(c: CpuModel) → List<Vmcb::Slot> {
-        let places: Nat → Nat → List<Vmcb::Slot> = |first, count| Vmcb::words(List::map(|x| (first + (8 * x), bv(0, 64)), List::range(count)));
+        let places: ℕ → ℕ → List<Vmcb::Slot> := λ first count => Vmcb::words(List::map(λ x => (first + (8 * x), bv(0, 64)), List::range(count)));
         {
-            let later = places(Save::debugExtnCtl, (Address::pageBytes - Save::debugExtnCtl) / 8);
-            if CpuModel::has(c, Feature::lbrStack) { places(Save::debugExtnCtl, 1) ++ places(Save::branchStack, 33) } else { List::filter(|x| bne(x.offset, Save::specCtrl), later) }
+            let later := places(Save::debugExtnCtl, (Address::pageBytes - Save::debugExtnCtl) / 8);
+            if c.has(Feature::lbrStack) { places(Save::debugExtnCtl, 1) ++ places(Save::branchStack, 33) } else { List::filter(λ x => bne(x.offset, Save::specCtrl), later) }
         }
     }
 
     // A record whose seven top bits are equal usually stays whole.
     fn loadedBranch(x: Bits(64)) → Sem(Bits(64)) {
-        let plain = beq(Bits::field(x, 57, 7), 0) || beq(Bits::field(x, 57, 7), 127);
+        let plain := beq(x.field(57, 7), 0) || beq(x.field(57, 7), 127);
         if plain && (! (<- Sem::showsIf(Choice::svmReportsFree, plain))) { Sem::pure(x) } else { Virt::branchRecord(x) }
     }
 
     fn restoreBranches(s: Vmcb) → Sem(Unit) {
-        let records <- Sem::mapM(|field| loadedBranch(Vmcb::word(s, field)), branchFields);
-        Virt::setVirt(|v| v with { branches = records })
+        let records <- Sem::mapM(λ field => loadedBranch(s.word(field)), branchFields);
+        Virt::setVirt(λ v => v with { branches = records })
     }
 
-    fn restoreCet(s: Vmcb, c: CpuModel, r: Regs) → Regs { r with { ssp = CpuModel::signExtend(c, Vmcb::word(s, Save::ssp)), cet = r.cet with { kernel = CetControl::ofBits(Vmcb::word(s, Save::sCet)), isstAddr = CpuModel::signExtend(c, Vmcb::word(s, Save::isstAddr)) } } }
+    fn restoreCet(s: Vmcb, c: CpuModel, r: Regs) → Regs { r with { ssp = c.signExtend(s.word(Save::ssp)), cet = r.cet with { kernel = CetControl::ofBits(s.word(Save::sCet)), isstAddr = c.signExtend(s.word(Save::isstAddr)) } } }
 
     // Load from `s` what both directions load under the controls `v`.
     fn restore(v, s: Vmcb, c: CpuModel, old: Regs) → Regs {
-        let r = if CpuModel::has(c, Feature::cetSs) { restoreCet(s, c, old) } else { old };
+        let r := if c.has(Feature::cetSs) { s.restoreCet(c, old) } else { old };
         {
-            let branches = if Vmcb::swapsBranches(v) { DebugCtl::ofBits(Vmcb::word(s, Save::debugCtl)) } else { r.debug.debugCtl };
-            Breakpoint::resetDue(false, r) with { es = Vmcb::readData(s, c, Save::es), cs = Vmcb::readSegment(s, c, Save::cs), ss = Vmcb::readData(s, c, Save::ss), ds = Vmcb::readData(s, c, Save::ds), gdtr = Vmcb::readTable(s, c, Save::gdtr), idtr = Vmcb::readTable(s, c, Save::idtr), cr0 = Cr0::ofBits(Vmcb::word(s, Save::cr0)) with { spare = Vmcb::word(s, Save::cr0) & Cr0::unused }, efer = Efer::known(Vmcb::word(s, Save::efer)), cr3 = Cr3::ofBits(Vmcb::word(s, Save::cr3)), cr4 = Cr4::ofBits(Vmcb::word(s, Save::cr4)), pat = if Vmcb::nests(v) { Vmcb::word(s, Save::pat) } else { r.pat }, flags = Flags::ofBits(Vmcb::word(s, Save::rflags)), systemFlags = SystemFlags::ofBits(Vmcb::word(s, Save::rflags)), rip = Vmcb::word(s, Save::rip), cpl = Bits::slice(s, 8 * Save::cpl, 2), gpr = Table::set(Table::set(r.gpr, Gpr::rsp, Vmcb::word(s, Save::rsp)), Gpr::rax, Vmcb::word(s, Save::rax)), debug = r.debug with { debugCtl = branches }, interruptShadow = InterruptShadow::none, delivering = None, monitored = Nil }
+            let branches := if v.swapsBranches() { DebugCtl::ofBits(s.word(Save::debugCtl)) } else { r.debug.debugCtl };
+            Breakpoint::resetDue(false, r) with { es = s.readData(c, Save::es), cs = s.readSegment(c, Save::cs), ss = s.readData(c, Save::ss), ds = s.readData(c, Save::ds), gdtr = s.readTable(c, Save::gdtr), idtr = s.readTable(c, Save::idtr), cr0 = Cr0::ofBits(s.word(Save::cr0)) with { spare = s.word(Save::cr0) & Cr0::unused }, efer = Efer::known(s.word(Save::efer)), cr3 = Cr3::ofBits(s.word(Save::cr3)), cr4 = Cr4::ofBits(s.word(Save::cr4)), pat = if v.nests() { s.word(Save::pat) } else { r.pat }, flags = Flags::ofBits(s.word(Save::rflags)), systemFlags = SystemFlags::ofBits(s.word(Save::rflags)), rip = s.word(Save::rip), cpl = s.slice(8 * Save::cpl, 2), gpr = r.gpr.set(Gpr::rsp, s.word(Save::rsp)).set(Gpr::rax, s.word(Save::rax)), debug = r.debug with { debugCtl = branches }, interruptShadow = InterruptShadow::none, delivering = None, monitored = [] }
         }
     }
 
     // LMA follows LME and PG, and VM counts only where it can.
     fn guestRegs(v: Vmcb, c: CpuModel, r: Regs) → Regs {
-        let s = restore(v, v, c, r);
+        let s := v.restore(v, c, r);
         {
-            let long = s.efer.lme && s.cr0.pg;
+            let long := s.efer.lme && s.cr0.pg;
             {
-                let control = Dr7::ofBits(Vmcb::word(v, Save::dr7)) with { rtm = false };
+                let control := Dr7::ofBits(v.word(Save::dr7)) with { rtm = false };
                 {
-                    let vm = s.systemFlags.vm && s.cr0.pe && (! long);
-                    s with { efer = s.efer with { lma = long }, systemFlags = s.systemFlags with { vm = vm }, cr2 = Vmcb::word(v, Save::cr2), cpl = if ! s.cr0.pe { Segment::ring0 } else if vm { Segment::ring3 } else { s.cpl }, debug = DebugReg::assign(c, Vmcb::word(v, Save::dr6), s.debug with { dr7 = control }, DebugReg::dr6), interruptShadow = if Bits::bit(Vmcb::word(v, Vmcb::interruptShadow), 0) { InterruptShadow::sti } else { InterruptShadow::none } }
+                    let vm := s.systemFlags.vm && s.cr0.pe && (! long);
+                    s with { efer = s.efer with { lma = long }, systemFlags = s.systemFlags with { vm = vm }, cr2 = v.word(Save::cr2), cpl = if ! s.cr0.pe { Segment::ring0 } else if vm { Segment::ring3 } else { s.cpl }, debug = DebugReg::assign(c, v.word(Save::dr6), s.debug with { dr7 = control }, DebugReg::dr6), interruptShadow = if v.word(Vmcb::interruptShadow).bit(0) { InterruptShadow::sti } else { InterruptShadow::none } }
                 }
             }
         }
@@ -119,39 +119,39 @@ namespace Vmcb {
     // the stack is absent. With 16-bit code it may be.
     fn trimStack → Sem(Unit) {
         let r <- Sem::regs;
-        Sem::when((! Regs::in64BitMode(r)) && Bits::bit(Vmcb::heldRights(r.ss), 14), if beq(Segment::codeSize(r.cs), CodeSize::code32) { Sem::unlessShown(Choice::svmEffectsFree, Stack::clearUpperRsp) } else { Sem::maybe(Stack::clearUpperRsp) })
+        Sem::when((! Regs::in64BitMode(r)) && Vmcb::heldRights(r.ss).bit(14), if beq(r.cs.codeSize(), CodeSize::code32) { Sem::unlessShown(Choice::svmEffectsFree, Stack::clearUpperRsp) } else { Stack::clearUpperRsp.maybe() })
     }
 
     // The register may lack some of the bits that were loaded.
     fn trimDebugCtl → Sem(Unit) {
-        let x = DebugCtl::toBits((<- Sem::regs).debug.debugCtl);
-        let kept <- Masks::disturb(x & (BitVec::complement(DebugMsr::debugCtlRule(CpuModel::asReported((<- Sem::cpu))).writable)), x);
-        Sem::modifyRegs(|r| r with { debug = r.debug with { debugCtl = DebugCtl::ofBits(kept) } })
+        let x := (<- Sem::regs).debug.debugCtl.toBits();
+        let kept <- Masks::disturb(x & (DebugMsr::debugCtlRule((<- Sem::cpu).asReported()).writable.complement()), x);
+        Sem::modifyRegs(λ r => r with { debug = r.debug with { debugCtl = DebugCtl::ofBits(kept) } })
     }
 
     fn trimCr0 → Sem(Unit) {
-        let spare = (<- Sem::regs).cr0.spare;
+        let spare := (<- Sem::regs).cr0.spare;
         let kept <- Masks::disturb(spare, spare);
-        Sem::modifyRegs(|r| r with { cr0 = r.cr0 with { spare = kept } })
+        Sem::modifyRegs(λ r => r with { cr0 = r.cr0 with { spare = kept } })
     }
 
     // VMRUN and VMLOAD can load attributes that no instruction would. A return to an outer level may
     // keep or drop such a segment by its level and type alone.
     fn afterReturn(seg: Seg) → Sem(Unit) {
-        let old = Regs::segment((<- Sem::startRegs), seg);
-        let x = Vmcb::heldRights(old);
+        let old := Regs::segment((<- Sem::startRegs), seg);
+        let x := Vmcb::heldRights(old);
         let r <- Sem::regs;
-        Sem::when((! (Segment::readable(old) && Bits::bit(x, 4))) && Bits::ult((<- Sem::startRegs).cpl, r.cpl) && (! Regs::inV86Mode(r)), if Bits::ule(r.cpl, Bits::slice(x, 5, 2)) || beq(Bits::field(x, 2, 2), 3) { Sem::maybe(SegmentLoad::setSegment(seg, old)) } else { Sem::when(Segment::usable(old) && Selector::isNull(Regs::segment(r, seg).selector), Sem::maybe(SegmentLoad::dropSegment(seg))) })
+        Sem::when((! (old.readable() && x.bit(4))) && (<- Sem::startRegs).cpl.ult(r.cpl) && (! Regs::inV86Mode(r)), if r.cpl.ule(x.slice(5, 2)) || beq(x.field(2, 2), 3) { SegmentLoad::setSegment(seg, old).maybe() } else { Sem::when(old.usable() && Regs::segment(r, seg).selector.isNull(), SegmentLoad::dropSegment(seg).maybe()) })
     }
 
-    fn hasBadPdpte(r: Paging) → Sem(Bool) { Sem::pure(! List::isEmpty((<- PageRoot::badPdptes(r, (<- PageRoot::pdptes(r)))))) }
+    fn hasBadPdpte(r: Paging) → Sem(Bool) { Sem::pure(! (<- PageRoot::badPdptes(r, (<- PageRoot::pdptes(r)))).isEmpty()) }
 
-    fn restoreSpeculation(s: Vmcb) → Sem(Unit) { Sem::when(CpuModel::has((<- Sem::cpu), Feature::specCtrlVirt), Sem::askPlatform(PlatformReq::writeMsr(Bits::ofNat(32, MsrRule::specCtrl), Vmcb::word(s, Save::specCtrl)))) }
+    fn restoreSpeculation(s: Vmcb) → Sem(Unit) { Sem::when((<- Sem::cpu).has(Feature::specCtrlVirt), Sem::askPlatform(PlatformReq::writeMsr(Bits::ofNat(32, MsrRule::specCtrl), s.word(Save::specCtrl)))) }
 
     // The MSRs that VMLOAD and VMSAVE move, in the order of the block.
-    fn syscallMsrs → List<Pair<SyscallMsr, Nat>> { List::zipIdx([SyscallMsr::star, SyscallMsr::lstar, SyscallMsr::cstar, SyscallMsr::fmask, SyscallMsr::kernelGsBase, SyscallMsr::sysenterCs, SyscallMsr::sysenterEsp, SyscallMsr::sysenterEip]) }
+    fn syscallMsrs → List<SyscallMsr × ℕ> { [SyscallMsr::star, SyscallMsr::lstar, SyscallMsr::cstar, SyscallMsr::fmask, SyscallMsr::kernelGsBase, SyscallMsr::sysenterCs, SyscallMsr::sysenterEsp, SyscallMsr::sysenterEip].zipIdx() }
 
-    fn vmsaveSlots(r: Regs) → List<Vmcb::Slot> { ((List::flatMap(Vmcb::dataSlots, [(Save::fs, r.fs), (Save::gs, r.gs)]) ++ Vmcb::segmentSlots(Save::ldtr, r.ldtr, Vmcb::pack(r.ldtr.accessRights))) ++ Vmcb::segmentSlots(Save::tr, r.tr.toSystemSegment, Vmcb::pack(r.tr.accessRights))) ++ Vmcb::words(List::map(|x| (Save::star + (8 * x.snd), SyscallMsr::read(r, x.fst)), syscallMsrs)) }
+    fn vmsaveSlots(r: Regs) → List<Vmcb::Slot> { ((List::flatMap(Vmcb::dataSlots, [(Save::fs, r.fs), (Save::gs, r.gs)]) ++ Vmcb::segmentSlots(Save::ldtr, r.ldtr, Vmcb::pack(r.ldtr.accessRights))) ++ Vmcb::segmentSlots(Save::tr, r.tr.toSystemSegment, Vmcb::pack(r.tr.accessRights))) ++ Vmcb::words(List::map(λ x => (Save::star + (8 * x.snd), SyscallMsr::read(r, x.fst)), syscallMsrs)) }
 
     fn execVmsave(a: PAddr) → Sem(Unit) {
         let r <- Sem::regs;
@@ -161,20 +161,20 @@ namespace Vmcb {
     // The part of a value that the register holds.
     fn held(c: CpuModel, x: Bits(64), z: SyscallMsr) → Bits(64) {
         match z {
-            lstar => CpuModel::signExtend(c, x),
-            cstar => CpuModel::signExtend(c, x),
-            kernelGsBase => CpuModel::signExtend(c, x),
+            lstar => c.signExtend(x),
+            cstar => c.signExtend(x),
+            kernelGsBase => c.signExtend(x),
             star => x,
-            _ => x & (BitVec::complement(Masks::high32))
+            _ => x & (Masks::high32.complement())
         }
     }
 
     // A segment that VMLOAD takes has a type that its register cannot hold.
     fn mistyped(v: Vmcb) → Bool {
-        let table = Vmcb::descriptor(v, Save::ldtr);
+        let table := v.descriptor(Save::ldtr);
         {
-            let task = Vmcb::descriptor(v, Save::tr);
-            Vmcb::namesSystem(v, Save::fs) || Vmcb::namesSystem(v, Save::gs) || (Descriptor::present(table) && bne(Descriptor::type(table), Descriptor::localTable)) || (Descriptor::present(task) && bne(Descriptor::type(task) | bv(10, 5), Descriptor::busyTask))
+            let task := v.descriptor(Save::tr);
+            v.namesSystem(Save::fs) || v.namesSystem(Save::gs) || (table.present() && bne(table.type(), Descriptor::localTable)) || (task.present() && bne(task.type() | bv(10, 5), Descriptor::busyTask))
         }
     }
 
@@ -182,11 +182,11 @@ namespace Vmcb {
     fn execVmload(a: PAddr) → Sem(Unit) {
         let v <- Vmcb::loadLike(a, vmsaveSlots((<- Sem::regs)));
         let c <- Sem::cpu;
-        <- Fault::stuckIf((<- Sem::showsIf(Choice::oddVmcb, mistyped(v))));
-        <- Fault::stuckUnless(List::all([Save::ldtr, Save::tr], |x| (! Descriptor::present(Vmcb::descriptor(v, x))) || bne(Bits::field(Descriptor::type(Vmcb::descriptor(v, x)), 2, 2), 1)));
-        let table = Vmcb::readSystem(v, c, Save::ldtr);
-        <- Sem::modifyRegs(|r| r with { fs = Vmcb::readData(v, c, Save::fs), gs = Vmcb::readData(v, c, Save::gs), ldtr = if Descriptor::present(Vmcb::descriptor(v, Save::ldtr)) { table } else { SystemSegment::empty(table.selector) }, tr = Tss(toSystemSegment = Vmcb::readSystem(v, c, Save::tr), size = Descriptor::systemSize(Vmcb::descriptor(v, Save::tr))) });
-        Sem::forM(|x| SyscallMsr::write(x.fst, held(c, Vmcb::word(v, Save::star + (8 * x.snd)), x.fst)), syscallMsrs)
+        <- Fault::stuckIf((<- Sem::showsIf(Choice::oddVmcb, v.mistyped())));
+        <- Fault::stuckUnless([Save::ldtr, Save::tr].all(λ x => (! v.descriptor(x).present()) || bne(v.descriptor(x).type().field(2, 2), 1)));
+        let table := v.readSystem(c, Save::ldtr);
+        <- Sem::modifyRegs(λ r => r with { fs = v.readData(c, Save::fs), gs = v.readData(c, Save::gs), ldtr = if v.descriptor(Save::ldtr).present() { table } else { SystemSegment::empty(table.selector) }, tr = Tss(toSystemSegment = v.readSystem(c, Save::tr), size = v.descriptor(Save::tr).systemSize()) });
+        Sem::forM(λ x => x.fst.write(held(c, v.word(Save::star + (8 * x.snd)), x.fst)), syscallMsrs)
     }
 }
 
@@ -200,7 +200,7 @@ namespace SvmGuest {
         }
     }
 
-    fn setControls(f: Vmcb → Vmcb) → Sem(Unit) { Sem::modifyRegs(change(|x| x with { vmcb = f(x.vmcb) })) }
+    fn setControls(f: Vmcb → Vmcb) → Sem(Unit) { Sem::modifyRegs(change(λ x => x with { vmcb = f(x.vmcb) })) }
 
-    fn page(g: SvmGuest, field: Nat) → Bits(64) { Vmcb::word(g.vmcb, field) & (BitVec::complement(bv(0xFFF, 64))) }
+    fn page(g: SvmGuest, field: ℕ) → Bits(64) { g.vmcb.word(field) & (bv(0xFFF, 64).complement()) }
 }

@@ -10,7 +10,7 @@ namespace Native {
     // `I` is one instruction, and `C` a test to branch on.
     inductive Flow<I, C> {
         // Leave to a label, counted from the inside.
-        go(l: Nat),
+        go(l: ℕ),
         run(i: I, rest: Flow<I, C>),
         branch(c: C, yes, no: Flow<I, C>),
         // Do the first part, and go on with the second when it leaves to label 0.
@@ -30,44 +30,44 @@ namespace Native {
     }
 
     // `P` at label 0, and `Q` further out.
-    fn with_first<S>(P: S → Sort, Q: Nat → S → Sort) → Nat → S → Sort {
+    fn with_first<S>(P: S → Sort, Q: ℕ → S → Sort) → ℕ → S → Sort {
         λ l => match l {
-            Zero => P,
-            Succ(l) => Q(l)
+            0 => P,
+            l + 1 => Q(l)
         }
     }
 
     // At most `n` rounds of a loop, and then `Q` at the label that the last one leaves to.
-    fn Turns<S>(body: (Nat → S → Sort) → S → Sort, Q: Nat → S → Sort, n: Nat) → S → Sort {
+    fn Turns<S>(body: (ℕ → S → Sort) → S → Sort, Q: ℕ → S → Sort, n: ℕ) → S → Sort {
         match n {
-            Zero => λ _ => Empty,
-            Succ(_) with (more) => body(with_first(more, Q))
+            0 => λ _ => Empty,
+            _ + 1 with (more) => body(with_first(more, Q))
         }
     }
 
     // Started in the state `s`, the code leaves, and to whichever label and in whichever
     // state it does, `Q` holds there.
-    fn Ends<I, C, S>(m: Machine<I, C, S>, f: Flow<I, C>) → (Nat → S → Sort) → S → Sort {
+    fn Ends<I, C, S>(m: Machine<I, C, S>, f: Flow<I, C>) → (ℕ → S → Sort) → S → Sort {
         match f {
             go(l) => λ Q s => Q(l)(s),
             run(i, _) with (rest) => λ Q s => m.Runs(i, s)(rest(Q)),
-            branch(c, _, _) with (yes, no) => λ Q s => Or<Pair<m.Test(c, s, true), yes(Q)(s)>, Pair<m.Test(c, s, false), no(Q)(s)>>,
+            branch(c, _, _) with (yes, no) => λ Q s => m.Test(c, s, true) × yes(Q)(s) ∨ m.Test(c, s, false) × no(Q)(s),
             block(_, _) with (first, then) => λ Q => first(with_first(then(Q), Q)),
-            repeat(_) with (body) => λ Q s => Exists<Nat>(λ n => Turns(body, Q, n)(s))
+            repeat(_) with (body) => λ Q s => ∃ n: ℕ, Turns(body, Q, n)(s)
         }
     }
 
-    theorem turns_weaken<S>(body: (Nat → S → Sort) → S → Sort, weaker: (P, Q: Nat → S → Sort) → ((l: Nat) → (t: S) → P(l)(t) → Q(l)(t)) → (s: S) → body(P)(s) → body(Q)(s), P, Q: Nat → S → Sort, h: (l: Nat) → (t: S) → P(l)(t) → Q(l)(t), n: Nat): (s: S) → Turns(body, P, n)(s) → Turns(body, Q, n)(s) {
+    theorem turns_weaken<S>(body: (ℕ → S → Sort) → S → Sort, weaker: (P, Q: ℕ → S → Sort) → ((l: ℕ) → (t: S) → P(l)(t) → Q(l)(t)) → (s: S) → body(P)(s) → body(Q)(s), P, Q: ℕ → S → Sort, h: (l: ℕ) → (t: S) → P(l)(t) → Q(l)(t), n: ℕ): (s: S) → Turns(body, P, n)(s) → Turns(body, Q, n)(s) {
         match n {
-            Zero => λ _ no => no,
-            Succ(n) with (ih) => weaker(with_first(Turns(body, P, n), P), with_first(Turns(body, Q, n), Q), λ l => match l {
-                Zero => ih,
-                Succ(l) => h(l)
+            0 => λ _ no => no,
+            n + 1 with (ih) => weaker(with_first(Turns(body, P, n), P), with_first(Turns(body, Q, n), Q), λ l => match l {
+                0 => ih,
+                l + 1 => h(l)
             })
         }
     }
 
-    theorem ends_weaken<I, C, S>(m: Machine<I, C, S>, f: Flow<I, C>): (P, Q: Nat → S → Sort) → ((l: Nat) → (t: S) → P(l)(t) → Q(l)(t)) → (s: S) → Ends(m, f)(P)(s) → Ends(m, f)(Q)(s) {
+    theorem ends_weaken<I, C, S>(m: Machine<I, C, S>, f: Flow<I, C>): (P, Q: ℕ → S → Sort) → ((l: ℕ) → (t: S) → P(l)(t) → Q(l)(t)) → (s: S) → Ends(m, f)(P)(s) → Ends(m, f)(Q)(s) {
         match f {
             go(l) => λ P Q h s e => h(l, s, e),
             run(i, _) with (rest) => λ P Q h s e => m.weaken(i, s, _, _, rest(P, Q, h), e),
@@ -76,8 +76,8 @@ namespace Native {
                 Inr(e) => Inr((e.fst, no(P, Q, h, s, e.snd)))
             },
             block(a, b) with (first, then) => λ P Q h => first(with_first(Ends(m, b)(P), P), with_first(Ends(m, b)(Q), Q), λ l => match l {
-                Zero => then(P, Q, h),
-                Succ(l) => h(l)
+                0 => then(P, Q, h),
+                l + 1 => h(l)
             }),
             repeat(a) with (body) => λ P Q h s e => ⟨e.witness, turns_weaken(Ends(m, a), body, P, Q, h, e.witness)(s, e.proof)⟩
         }

@@ -61,7 +61,7 @@ fn CReal::laws → FieldLaws<CReal> {
         lt_trans: λ x y z h g => clt_trans(x, y, z, h, g),
         lt_split: λ x y h z => point_cotrans(x, y, z, h),
         same_of_not_lt: λ x y h g => cle_antisymm(x, y, g, h),
-        zero_lt_one: czero_lt_one(),
+        zero_lt_one: czero_lt_one,
         add_lt: λ x y h z => cadd_lt_mono_r(x, y, z, h),
         mul_pos: λ x y hx hy => cmul_pos(x, y, cmul_data(x, y), hx, hy),
         pos_of_mul_pos: λ x y hx h => CReal::pos_of_mul_pos(hx, h),
@@ -85,7 +85,7 @@ struct CReal::Operations {
 theorem CReal::operations: CReal::Operations {
     have numbers: ∀ n: ℕ, RealSame(FieldLaws::of_nat<CReal, CReal::laws>(n), CReal::of_nat(n)) := λ n => match n {
         0 => csame_refl(czero()),
-        Succ(m) with (ih) => csame_trans(_, _, _, cadd_respects(_, _, _, _, ih, csame_refl(cone())), csame_sym(_, _, CReal::of_nat_succ(m))),
+        m + 1 with (ih) => csame_trans(_, _, _, cadd_respects(_, _, _, _, ih, csame_refl(cone())), csame_sym(_, _, CReal::of_nat_succ(m))),
     };
     CReal::Operations {
         field: FieldLaws::field<CReal, CReal::laws>,
