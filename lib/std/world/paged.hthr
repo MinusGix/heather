@@ -238,6 +238,29 @@ namespace Open {
         Refl()
     }
 
+    // It remembers what it says, also for a whole text.
+    theorem fine_told<W: Write>(t: Text): ∀ p: Open<W>, p.trouble = None → (write(p, t)).fst.err() = (write(p, t)).snd.trouble {
+        match t {
+            [] => λ p fine => {
+                rw(write_none(p, fine));
+                fine.symm
+            },
+            [c, ..t] with (later) => λ p fine => {
+                have told := put_told(p, fine, c);
+                rw(write_byte(p, fine, c, t));
+                match put(p, c) generalizing (told) {
+                    (Ok(()), p) => later(p, told.symm),
+                    (Err(_), _) => told,
+                }
+            },
+        }
+    }
+
+    theorem troubled_told<W: Write>(t: Text, p: Open<W>, why: Error, broken: p.trouble = Some(why)): (write(p, t)).fst.err() = (write(p, t)).snd.trouble {
+        rw(write_troubled(p, why, broken, t));
+        broken.symm
+    }
+
     theorem append_fine<W: Write>(s, t: Text): ∀ p: Open<W>, p.trouble = None → write(p, s ++ t) = write((write(p, s)).snd, t) {
         match s {
             [] => λ p fine => by rw(write_none(p, fine)),
@@ -289,6 +312,10 @@ namespace Open {
     }
 
     theorem flush_same<W: Write>(p: Open<W>, fits: Fits(p)): Same(flush(p), Buffered::flush(p.as_buffer())) { either(p.trouble, flush_fine(p, fits), flush_troubled(p, fits)) }
+}
+
+namespace Open {
+    theorem told<W: Write>(p: Open<W>, t: Text): (write(p, t)).fst.err() = (write(p, t)).snd.trouble { either(p.trouble, fine_told(t, p), troubled_told(t, p)) }
 }
 
 struct Paged<W> {
@@ -516,6 +543,29 @@ namespace Paged {
     }
 
     theorem goes_on<W: Write>(p: Open<W>, fits: Open::Fits(p), t: Text): write(shut(p), t) = ((Open::write(p, t)).fst, shut((Open::write(p, t)).snd)) { (write_eq(shut(p), shut_long(p, fits), t)).trans(Open::either(p.trouble, goes_on_fine(p, fits, t), goes_on_troubled(p, fits, t))) }
+
+    // After trouble it says the same again.
+    theorem still_fails<W: Write>(p: Paged<W>, s: Text, why: Error, q: Paged<W>, is: write(p, s) = (Err(why), q), t: Text): write(q, t) = (Err(why), q) {
+        if short: p.room.len() < 4106 {
+            have same := (refused(p, short, s)).symm.trans(is);
+            have what: (Err(Error { number: 0 }): Result<Unit, Error>) = Err(why) := cong(λ(x: Pair<Result<Unit, Error>, Paged<W>>) => x.fst, _, _, same);
+            have where_: p = q := cong(λ(x: Pair<Result<Unit, Error>, Paged<W>>) => x.snd, _, _, same);
+            rw(-what, -where_);
+            refused(p, short, t)
+        } else {
+            have long: 4106 <= p.room.len() := by omega;
+            let wrote := Open::write(open(p), s);
+            let ⟨_, _, fits⟩ := Open::same(open(p), open_fits(p, long), s);
+            have both := (write_eq(p, long, s)).symm.trans(is);
+            have what: wrote.fst = Err(why) := cong(λ(x: Pair<Result<Unit, Error>, Paged<W>>) => x.fst, _, _, both);
+            have where_: shut(wrote.snd) = q := cong(λ(x: Pair<Result<Unit, Error>, Paged<W>>) => x.snd, _, _, both);
+            have broken: wrote.snd.trouble = Some(why) := (Open::told(open(p), s)).symm.trans(cong(λ(x: Result<Unit, Error>) => x.err(), _, _, what));
+            rw(-where_);
+            have next := goes_on(wrote.snd, fits, t);
+            rw(Open::write_troubled(wrote.snd, why, broken, t)) in next;
+            next
+        }
+    }
 
     // Two texts are the same as both in one, here as for `Buffered`. With this the compiler writes
     // `f"cat: {name}"` one part after the other.

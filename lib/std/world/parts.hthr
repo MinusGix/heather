@@ -1,0 +1,103 @@
+// A text in parts, such as `f"cat: {name}: {why}"`, and a program that has no place to join them.
+//
+// For some outputs it makes no difference how a text is cut. There a program can write one part after the other, and digit by
+// digit, and it is the same, call for call.
+import self::error;
+import self::paged;
+import self::tell;
+import self::tells;
+import self::text;
+import self::write;
+import std::core::loop;
+import std::core::result;
+import std::data::list::list;
+import std::num;
+import std::text::decimal;
+import std::text::show;
+import std::word;
+
+// To write two texts is to write them joined. After trouble with the first, nothing more happens.
+fn Joins<W: Write> → Sort {
+    ∀ w: W, ∀ s, t: Text, W.write(w, s ++ t) = match W.write(w, s) {
+        (Ok(_), w) => W.write(w, t),
+        (Err(why), w) => (Err(why), w),
+    }
+}
+
+theorem Joins::pieces<W: Write>(joins: Joins<W>, w: W, t: Text, rest: List<Text>): write_all(w, [t, ..rest]) = W.write(w, [t, ..rest].flatten()) {
+    match rest generalizing (w, t) {
+        [] => {
+            have one: write_all(w, [t]) = match W.write(w, t) {
+                (Ok(_), w) => (Ok(()), w),
+                (Err(why), w) => (Err(why), w),
+            } := Refl();
+            have whole: [t].flatten() = t := append_nil(t);
+            rw(one, whole);
+            match W.write(w, t) {
+                (Ok(()), _) => Refl(),
+                (Err(_), _) => Refl(),
+            }
+        },
+        [u, ..rest] with (later) => {
+            have one: write_all(w, [t, u, ..rest]) = match W.write(w, t) {
+                (Ok(_), w) => write_all(w, [u, ..rest]),
+                (Err(why), w) => (Err(why), w),
+            } := Refl();
+            have whole: [t, u, ..rest].flatten() = t ++ [u, ..rest].flatten() := Refl();
+            rw(one, whole, joins(w, t, [u, ..rest].flatten()));
+            match W.write(w, t) {
+                (Ok(_), w) => later(w, u),
+                (Err(_), _) => Refl(),
+            }
+        },
+    }
+}
+
+// So it doesn't matter in which pieces a text was written.
+theorem Joins::given<W: Write>(joins: Joins<W>, { was, out: W }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer), some: ¬(t = b"")): W.write(was, t) = (answer, out) {
+    let ⟨pieces, is, wrote⟩ := given;
+    match pieces generalizing (is, wrote) {
+        [] => false_elim(some(is.symm)),
+        [first, ..rest] => {
+            rw(-is, -Joins::pieces(joins, was, first, rest));
+            wrote
+        },
+    }
+}
+
+theorem Joins::number<W: Write>(joins: Joins<W>, w: W, n: u64): W.write(w, f"{n}") = write_number(w, n) { Joins::given(joins, writes_number(w, n), (decimal_is_digits(n.toNat())).left) }
+
+theorem cons_is_some({ c: u8 }, { t: Text }, no: [c, ..t] = b""): Empty { Option::none_ne_some(c, (cong(λ(t: Text) => t.get(0), _, _, no)).symm, _) }
+
+theorem Error::says_something(number: ℕ): ¬(Error::told(number) = b"") {
+    rw(Error::told);
+    if number = 90 { λ no => cons_is_some(no) } else {
+        match number {
+            0 => λ no => cons_is_some(no),
+            2 => λ no => cons_is_some(no),
+            13 => λ no => cons_is_some(no),
+            17 => λ no => cons_is_some(no),
+            21 => λ no => cons_is_some(no),
+            28 => λ no => cons_is_some(no),
+            _ => λ no => cons_is_some(no),
+        }
+    }
+}
+
+theorem Joins::error<W: Write>(joins: Joins<W>, w: W, why: Error): W.write(w, f"{why}") = write_error(w, why) { Joins::given(joins, writes_error(w, why), Error::says_something(why.number.toNat())) }
+
+namespace Paged {
+    theorem joins<W: Write>: Joins<Paged<W>> {
+        λ p s t => {
+            have parts := write_append(p, s, t);
+            match all: write(p, s) {
+                (Ok(_), _) => parts,
+                (Err(why), q) => parts.trans(still_fails(p, s, why, q, all, t)),
+            }
+        }
+    }
+
+    theorem says_number<W: Write>(p: Paged<W>, n: u64): write(p, f"{n}") = write_number(p, n) { Joins::number(joins, p, n) }
+
+    theorem says_error<W: Write>(p: Paged<W>, why: Error): write(p, f"{why}") = write_error(p, why) { Joins::error(joins, p, why) }
+}

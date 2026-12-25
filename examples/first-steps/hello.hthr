@@ -1,6 +1,3 @@
-import std::std;
-import std::world::output;
+import std::world;
 
-fn main(out: &mut Output) {
-    let _ := out.write(b"Hello!\n");
-}
+fn main(out: &mut impl Write) → Result<Unit, Error> { out.write(b"Hello!\n") }

@@ -127,12 +127,9 @@ over imported ones.
 A file with a `fn main` is a program. This is [`hello.hthr`](../../examples/first-steps/hello.hthr):
 
 ```heather
-import std::std;
-import std::world::output;
+import std::world;
 
-fn main(out: &mut Output) {
-    let _ := out.write(b"Hello!\n");
-}
+fn main(out: &mut impl Write) → Result<Unit, Error> { out.write(b"Hello!\n") }
 ```
 
 ```console
@@ -140,8 +137,9 @@ $ target/release/heather run examples/first-steps/hello.hthr
 Hello!
 ```
 
-`write` says whether it worked, and this program doesn't look at the answer. `main` can also take
-`errors: &mut Errors` and an input, `fn main<R: Read>(input: &mut R, …)`, and return its exit status as a `u8`. `heather build hello.hthr` keeps
+`write` says whether it worked, and `main` passes that on. If it didn't, the program says why, `hello: no space left`, and its exit status is 1.
+`main` can also take the arguments, an input and more, such as `fn main(args: List<Text>, input: &mut impl Read, out: &mut impl Write)`
+([all of it](../../crates/k1-cli/README.md#building-a-program)). `heather build hello.hthr` keeps
 the program as a file, `hello`.
 
 The compiler is written in Heather and proved correct, so the machine code does what the function says.

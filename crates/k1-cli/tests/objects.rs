@@ -1861,14 +1861,17 @@ fn the_output_of_a_program_waits_in_a_page() {
     let at = Place::new("paged");
     at.write("marks.hthr", r#"import std::world;
 
-// Each piece of the input with a mark behind it, and then the arguments.
-fn main<R: Read, W: Write>(args: List<Text>, input: &mut R, out: &mut W) → Result<Unit, Error> {
+// Each piece of the input with a mark behind it, then the arguments, and how many bytes there were.
+fn main(args: List<Text>, input: &mut impl Read, out: &mut impl Write) → Result<Unit, Error> {
+    let mut n: u64 := 0;
     for piece in &mut input {
-        out.write(piece?)?;
+        let t := piece?;
+        n := n + BitVec::ofNat(t.len());
+        out.write(t)?;
         out.write(b"|")?;
     }
-    for a in args { out.write(a ++ b"\n")?; }
-    Ok(())
+    for a in args { out.write(f"{a}\n")?; }
+    out.write(f"{n} bytes\n")
 }
 "#);
     at.write("hello.hthr", "import std::world;\n\nfn main<W: Write>(out: &mut W) { let _ := out.write(b\"Hello!\\n\"); }\n");
@@ -1900,7 +1903,7 @@ fn main(out: &mut impl Write) → Result<Unit, Error> {
     here.set_read_timeout(Some(std::time::Duration::from_secs(60))).unwrap();
     let mut child = marks(OwnedFd::from(there).into()).spawn().unwrap();
     let text = fs::read(at.0.join("roses")).unwrap();
-    let whole = [text.chunks(4096).flat_map(|piece| [piece, b"|"].concat()).collect(), b"one\n\ntwo\n".to_vec()].concat();
+    let whole = [text.chunks(4096).flat_map(|piece| [piece, b"|"].concat()).collect(), b"one\n\ntwo\n11900 bytes\n".to_vec()].concat();
     let mut sent: Vec<Vec<u8>> = Vec::new();
     while sent.concat().len() < whole.len() {
         let mut message = vec![0; 2 * 4096];
