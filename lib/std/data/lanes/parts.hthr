@@ -134,62 +134,75 @@ namespace Lanes {
         Widened::mk(body.State, body.round, body.finish, λ i there t => body.right(i, there, t).trans(one_by_one_same(n, _, _, λ j less s => all(i + j, s, _), _)), body.start, body.begins)
     }
 
-    // A value for place `i` that may look at what `out` has there, and at no other place of `out`.
-    class There<A, B>(n, m: ℕ, value: (i: ℕ) → Buffer(A, m) → i < m → B) {
+    // A value for place `i` that may look at what `out` has there, and at no other place of `out`. The loop has `m` rounds, and
+    // `out` has `k` places, which can be more.
+    class There<A, B>(n, m, k: ℕ, value: (i: ℕ) → Buffer(A, k) → i < m → B) {
         now: (i: ℕ) → i < m → A → B,
-        same: ∀ i: ℕ, ∀ out: Buffer(A, m), ∀ h: i < m, now(i, h, Buffer::get(m, out, i, h)) = value(i, out, h),
+        same: ∀ i: ℕ, ∀ out: Buffer(A, k), ∀ h: i < m, ∀ low: i < k, now(i, h, Buffer::get(k, out, i, low)) = value(i, out, h),
         block: (i: ℕ) → i + n <= m → Lanes<A, n> → Lanes<B, n>,
         gives: ∀ out: Buffer(A, m), Gives(n, m, λ i h => now(i, h, Buffer::get(m, out, i, h)), λ i there => block(i, there, Lanes::present(n, out, i, there))),
     }
 
     // What is there now.
     inst fn there_now<A>(
-        { n, m: ℕ },
+        { n, m, k: ℕ },
         { place: (i: ℕ) → i < m → ℕ },
-        { low: ∀ i: ℕ, ∀ h: i < m, place(i, h) < m },
+        { low: ∀ i: ℕ, ∀ h: i < m, place(i, h) < k },
         inst p: Place(m, place),
-    ) → @There(A, A, n, m, λ i out h => Buffer::get(m, out, place(i, h), low(i, h))) {
-        There::mk(λ _ _ x => x, λ i out h => at_place(λ k g => Buffer::get(m, out, k, g), p.is(i, h), h, low(i, h)), λ _ _ now => now, λ out => Gives::load(n, m, out.items, many = λ i there => le_trans(_, _, _, there, out.room)))
+    ) → @There(A, A, n, m, k, λ i out h => Buffer::get(k, out, place(i, h), low(i, h))) {
+        There::mk(λ _ _ x => x, λ i out h g => at_place(λ j g => Buffer::get(k, out, j, g), p.is(i, h), g, low(i, h)), λ _ _ now => now, λ out => Gives::load(n, m, out.items, many = λ i there => le_trans(_, _, _, there, out.room)))
     }
 
     // Something that doesn't look.
     inst fn there_other<A, B>(
-        { n, m: ℕ },
+        { n, m, k: ℕ },
         { value: (i: ℕ) → i < m → B },
         inst v: Block(n, m, value),
-    ) → @There(A, B, n, m, λ i _ h => value(i, h)) {
-        There::mk(λ i h _ => value(i, h), λ _ _ _ => Refl(), λ i there _ => v.block(i, there), λ _ => v.gives)
+    ) → @There(A, B, n, m, k, λ i _ h => value(i, h)) {
+        There::mk(λ i h _ => value(i, h), λ _ _ _ _ => Refl(), λ i there _ => v.block(i, there), λ _ => v.gives)
     }
 
     inst fn there_each<A, B, C>(
-        { n, m: ℕ },
+        { n, m, k: ℕ },
         { f: B → C },
-        { x: (i: ℕ) → Buffer(A, m) → i < m → B },
-        inst v: There(n, m, x),
-    ) → @There(A, C, n, m, λ i out h => f(x(i, out, h))) {
-        There::mk(λ i h now => f(v.now(i, h, now)), λ i out h => cong_fn(f, v.same(i, out, h)), λ i there now => Lanes::each(f, v.block(i, there, now)), λ out => Gives::each(f, v.gives(out)))
+        { x: (i: ℕ) → Buffer(A, k) → i < m → B },
+        inst v: There(n, m, k, x),
+    ) → @There(A, C, n, m, k, λ i out h => f(x(i, out, h))) {
+        There::mk(λ i h now => f(v.now(i, h, now)), λ i out h g => cong_fn(f, v.same(i, out, h, g)), λ i there now => Lanes::each(f, v.block(i, there, now)), λ out => Gives::each(f, v.gives(out)))
     }
 
     inst fn there_both<A, B, C, D>(
-        { n, m: ℕ },
+        { n, m, k: ℕ },
         { f: B → C → D },
-        { x: (i: ℕ) → Buffer(A, m) → i < m → B },
-        { y: (i: ℕ) → Buffer(A, m) → i < m → C },
-        inst v: There(n, m, x),
-        inst w: There(n, m, y),
-    ) → @There(A, D, n, m, λ i out h => f(x(i, out, h), y(i, out, h))) {
-        There::mk(λ i h now => f(v.now(i, h, now), w.now(i, h, now)), λ i out h => cong_args(f, v.same(i, out, h), w.same(i, out, h)), λ i there now => Lanes::both(f, v.block(i, there, now), w.block(i, there, now)), λ out => Gives::both(f, v.gives(out), w.gives(out)))
+        { x: (i: ℕ) → Buffer(A, k) → i < m → B },
+        { y: (i: ℕ) → Buffer(A, k) → i < m → C },
+        inst v: There(n, m, k, x),
+        inst w: There(n, m, k, y),
+    ) → @There(A, D, n, m, k, λ i out h => f(x(i, out, h), y(i, out, h))) {
+        There::mk(λ i h now => f(v.now(i, h, now), w.now(i, h, now)), λ i out h g => cong_args(f, v.same(i, out, h, g), w.same(i, out, h, g)), λ i there now => Lanes::both(f, v.block(i, there, now), w.block(i, there, now)), λ out => Gives::both(f, v.gives(out), w.gives(out)))
+    }
+
+    // If each round has a place, there are no more rounds than places.
+    theorem rounds_fit({ m, k: ℕ }, { place: (i: ℕ) → i < m → ℕ }, p: Place(m, place), low: ∀ i: ℕ, ∀ h: i < m, place(i, h) < k): m <= k {
+        have each: (∀ i < m, i < k) := λ i h => {
+            have is: place(i, h) = i := p.is(i, h);
+            have there: place(i, h) < k := low(i, h);
+            by omega
+        };
+        have all: 0 + m <= k := many_of(m, m, k, each, 0, by omega);
+        by omega
     }
 
     inst fn round_change<A>(
-        { n, m: ℕ },
-        { value: (i: ℕ) → Buffer(A, m) → i < m → A },
+        { n, m, k: ℕ },
+        { value: (i: ℕ) → Buffer(A, k) → i < m → A },
         { place: (i: ℕ) → i < m → ℕ },
-        { low: ∀ i: ℕ, ∀ h: i < m, place(i, h) < m },
+        { low: ∀ i: ℕ, ∀ h: i < m, place(i, h) < k },
         inst p: Place(m, place),
-        inst v: There(n, m, value),
-    ) → Round(n, m, λ i out h => Buffer::set(m, out, place(i, h), value(i, out, h), low(i, h))) {
-        Round::mk(λ out => Widened::change(v.now, block = v.block, v.gives, out).alike(λ i out h => cong_fn(λ x => Buffer::set(m, out, i, x, h), v.same(i, out, h)).trans(at_place(λ k g => Buffer::set(m, out, k, value(i, out, h), g), p.is(i, h), h, low(i, h)))))
+        inst v: There(n, m, k, value),
+    ) → Round(n, m, λ i out h => Buffer::set(k, out, place(i, h), value(i, out, h), low(i, h))) {
+        let fits := rounds_fit(p, low);
+        Round::mk(λ out => Widened::change_in(fits, v.now, block = v.block, v.gives, out).alike(λ i out h => cong_fn(λ x => Buffer::set(k, out, i, x, lt_of_lt_of_le(_, _, _, h, fits)), v.same(i, out, h, _)).trans(at_place(λ j g => Buffer::set(k, out, j, value(i, out, h), g), p.is(i, h), _, low(i, h)))))
     }
 
     // # Totals
