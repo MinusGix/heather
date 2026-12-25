@@ -247,11 +247,10 @@ std::linear::solve::Matrix::textbook_answer
 std::linear::unknowns::Matrix::more_unknowns
 # std::memory: hash tables, which are structures that hold finite maps (issues/small-kernel-opens-structures-first.md)
 std::memory::examples::backwards::from_linux::backwards_or_out_of_memory
-std::memory::examples::backwards::from_linux::backwards_or_refused
-std::memory::examples::backwards::from_linux::either
 std::memory::examples::backwards::keep_piece::loop_eq
 std::memory::examples::backwards::right::backwards_right
 std::memory::examples::backwards::right::keep_all_right
+std::memory::examples::backwards::right::keep_next
 std::memory::examples::backwards::right::keep_piece_right
 std::memory::examples::backwards::right::read_more
 std::memory::examples::backwards::right::say_all_right
