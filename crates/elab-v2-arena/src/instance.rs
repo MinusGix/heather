@@ -220,16 +220,36 @@ impl Arena {
         Ok(size)
     }
 
-    /// The same with what is under a `λ`, and with all that is known by now.
+    /// The same with what is under a `λ`, and with all that is known by now. After a loop, a
+    /// variable stands for the whole loop, and that has the ones before it in it many times. So
+    /// each part is counted once, and its size taken as often as it occurs.
     fn whole_weight(&mut self, t: E) -> Result<usize> {
-        let mut todo = vec![self.zonk(t)?];
-        let mut size = 0;
-        while let Some(e) = todo.pop() {
+        let t = self.zonk(t)?;
+        let (mut todo, mut sizes) = (vec![t], HashMap::<E, usize>::default());
+        while let Some(&e) = todo.last() {
             self.tick(0)?;
-            size += 1;
-            if let App(f, a) | Pi(f, a) | Lam(f, a) = self.get(e) { todo.extend([f, a]) }
+            let parts = match self.get(e) { App(f, a) | Pi(f, a) | Lam(f, a) => [f, a], _ => { sizes.insert(e, 1); todo.pop(); continue } };
+            match parts.map(|x| sizes.get(&x).copied()) {
+                [Some(f), Some(a)] => { sizes.insert(e, f.saturating_add(a).saturating_add(1)); todo.pop(); }
+                found => todo.extend(parts.into_iter().zip(found).filter(|(_, size)| size.is_none()).map(|(x, _)| x)),
+            }
         }
-        Ok(size)
+        Ok(sizes[&t])
+    }
+
+    /// Whether two goals are the same but for what isn't known in them.
+    fn looks_like(&mut self, x: E, y: E) -> Result<bool> {
+        let (mut todo, mut seen) = (vec![(self.zonk(x)?, self.zonk(y)?)], HashSet::default());
+        while let Some((x, y)) = todo.pop() {
+            if x == y || !seen.insert((x, y)) || self.open_head(x) && self.open_head(y) { continue }
+            self.tick(0)?;
+            match (self.get(x), self.get(y)) {
+                (App(f, a), App(g, b)) | (Pi(f, a), Pi(g, b)) | (Lam(f, a), Lam(g, b)) => todo.extend([(f, g), (a, b)]),
+                (Global(f, _), Global(g, _)) | (Rec(f, _), Rec(g, _)) if f == g => {}
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
     }
 
     // An alias is as large as what it stands for, wherever it occurs.
@@ -839,11 +859,17 @@ impl<'a> Search<'a> {
     /// Whether a goal is smaller than the first one of these, if names count as what they stand
     /// for. A name was unfolded to what an instance says, and so a part of that can be much
     /// larger than the name.
+    ///
+    /// An instance about `mark(P)`, where that is `P`, fits any `P` too. It says more than the
+    /// goal and leads back to it, so a goal that was there before is never smaller.
     fn is_part_of(&self, a: &mut Arena, goal: E, path: &[Within]) -> Result<bool> {
+        for w in path {
+            if a.looks_like(w.goal, goal)? { return Ok(false) }
+        }
         let mut room = a.whole_weight(path[0].goal)?;
         for w in path {
             let Some(said) = w.said else { continue };
-            room += a.whole_weight(said)?.saturating_sub(a.whole_weight(w.goal)?);
+            room = room.saturating_add(a.whole_weight(said)?.saturating_sub(a.whole_weight(w.goal)?));
         }
         Ok(a.whole_weight(goal)? < room)
     }

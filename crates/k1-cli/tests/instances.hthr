@@ -49,3 +49,12 @@ theorem names_in_names: cost(then(six(), λ _ => six())) = 12 { Refl() }
 theorem each_in_scope(next: ℕ → Machine, inst c: ∀ n: ℕ, Costs(next(n), 5)): cost(then(ask(), next)) = 6 { Refl() }
 
 theorem one_of_them(next: ℕ → Machine, inst c: ∀ n: ℕ, Costs(next(n), 5)): cost(next(7)) = 5 { Refl() }
+
+// # Marks
+//
+// `mark(m)` is `m`, so an instance about it fits any machine, and needs one for the same machine.
+fn mark(m: Machine) → Machine { m }
+
+inst fn costs_mark({ m: Machine }, { n: ℕ }, inst c: Costs(m, n)) → Costs(mark(m), n) { Costs::mk() }
+
+theorem marks: cost(then(mark(three()), λ _ => mark(mark(ask())))) = 4 { Refl() }

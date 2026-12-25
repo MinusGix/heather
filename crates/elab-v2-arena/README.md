@@ -231,8 +231,9 @@ proofs leave the checked prefix and callback stream untouched.
   heads. A heap merges matching leaves newest first. Failed candidates
   roll back assignments and allocations. Repeated classes must decrease
   in size, with aliases unfolded. If a candidate matches a goal by unfolding a
-  name, what it says may be larger than the goal, and its needs may be as much
-  larger. What the candidates say is compared before what they need.
+  name in it, what it says may be larger than the goal, and its needs may be as
+  much larger. An instance about a wrapper such as `mark(P)`, which unfolds to
+  `P`, gives no such room, since it leads back to the same goal. What the candidates say is compared before what they need.
 - A need can be `∀ a: A, C<f(a)>`. It is searched for a variable `a`, and what
   the class tells may not depend on `a`. An instance argument of such a type is
   an instance for each `a`.

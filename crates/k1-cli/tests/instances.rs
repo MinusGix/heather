@@ -18,6 +18,9 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn waits(n: ℕ) → Machine { match n { 0 => Done(0), k + 1 => Ask(λ _ => waits(k)) } }
       inst fn costs_waits({ n: ℕ }) → Costs(waits(n), n) { Costs::mk() }
       theorem t: cost(then(ask(), λ n => waits(n))) = 1 { Refl() }", "there is no instance of `Costs(then(ask, |n| waits(n)), ?0)`"),
+    // The mark fits here and leads back to the same goal. That isn't tried again and again.
+    ("theorem t(m: Machine): cost(m) = 1 { Refl() }", "there is no instance of `Costs(m, ?0)`"),
+    ("theorem t(m: Machine): cost(then(ask(), λ _ => mark(m))) = 1 { Refl() }", "there is no instance of `Costs(then(ask, |_| mark(m)), ?0)`"),
     // The search ends if each need has a larger one, also if that is behind a name.
     ("class Grows(n: ℕ) { }
       fn more(n: ℕ) → ℕ { n + (n + 1) }
