@@ -567,12 +567,12 @@ impl Reader<'_, '_, '_> {
     pub(super) fn number(&mut self, m: &Src, want: Option<Width>, line: &mut Line) -> Result<Number> {
         // Reading further would open the product, down to the bits of a word.
         let x = self.t.term(m)?;
-        let known = self.is_known(x)?;
-        if self.product_in(x) == Some(x) && !known {
+        if self.product_in(x) == Some(x) && !self.is_known(x)? {
             return self.refuse(x, "a product of two numbers that are only known when the program runs can be larger than every word. Multiply words, and use `toNat` for what is said about them")
         }
-        // Also the length of a list that is written out, or that the compiler works out.
-        let view = if known { View::Number(x) } else { self.view(Exp { head: m.clone(), args: vec![] }, line)? };
+        // The length of a list that is known, such as a table, is counted at once.
+        let of_list = matches!(self.t.el.a.head_args(x).0, N::Global(id, _) if Some(id) == self.t.el.module.library("std::data::store::support", "len"));
+        let view = if of_list && self.is_known(x)? { View::Number(x) } else { self.view(Exp { head: m.clone(), args: vec![] }, line)? };
         let have = match view {
             View::ToNat(n, x) => {
                 let Some(w) = self.width(n)? else { return self.refuse(n, "a word of this width has no register") };
