@@ -318,12 +318,13 @@ theorem main_same(input: Input<File<StandardInput>>, out: Output): with_room::ma
 | `all.push(x)` and the other methods | the theorem about the method, such as `RawVec::push_seen` in [raw.hthr](../../lib/std/memory/vec/raw.hthr) |
 | a loop | if each round can swap places with `view`, so can the loop. One theorem for each form that a loop has ([through.hthr](../../lib/std/memory/vec/through.hthr)) |
 | `if`, `match`, `?` | both arms, after what is tested |
+| `while` with a `break` | a round gives the next state with a proof that the loop comes to an end. That proof is carried over to the other loop (`Lower::seen`) |
 | `all.len() - 1 - i` | the places where the two differ, one after the other |
 | a call | the same for its body |
 
-So the proof has the shape of the program, and nothing in it is rewritten. The [test](../../crates/k1-cli/tests/through.rs) has [sixteen programs](../../crates/k1-cli/tests/through.hthr), such as `last_first` and a sort that swaps, and some pairs that differ. The message shows both sides at the place where they do.
+So the proof has the shape of the program, and nothing in it is rewritten. The [test](../../crates/k1-cli/tests/through.rs) has [eighteen programs](../../crates/k1-cli/tests/through.hthr), such as `last_first` and a sort that swaps, and some pairs that differ. The message shows both sides at the place where they do.
 
-**What it doesn't know yet:** a struct that has a proof about its vector; a type with cases that has a vector in one; a function that calls itself with a vector that has changed; `while` with a `break`; and vectors of vectors.
+**What it doesn't know yet:** a struct that has a proof about its vector; a type with cases that has a vector in one; a function that calls itself with a vector that has changed; and vectors of vectors.
 
 #### What the build writes
 

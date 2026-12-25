@@ -475,6 +475,55 @@ theorem Condition::choose_through<P, Q, A, B>(
     Condition::map_bit(m, one, x, y, one.bit, Refl()).trans(same.symm)
 }
 
+// ## `while` with a way out
+
+//
+// A round of it gives the next state, with a proof that the loop comes to an end. It is seen as one of the other loop: the state
+// through `m`, and the proof is carried over. Which proof it is doesn't matter, since it is squashed.
+fn Lower::seen<S, T>(
+    { down: S → ℕ },
+    { s: S },
+    { falls: T → ℕ },
+    { t: T },
+    m: S → T,
+    less: ∀ x: S, down(x) < down(s) → falls(m(x)) < falls(t),
+    l: Lower<S>(down, s),
+) → Lower<T>(falls, t) {
+    Lower::mk(m(l.next), squash_map(l.less, less(l.next)))
+}
+
+theorem Lower::same<S>({ down: S → ℕ }, { s: S }, l, k: Lower<S>(down, s), same: l.next = k.next): l = k {
+    J(λ(x: S) e => (p: Squash(down(x) < down(s))) → l = Lower::mk(x, p), λ _ => Refl(), same)(k.less)
+}
+
+theorem Leaving::seen_next<S, T, L, K, R, Q>(
+    way: Leaving<L, R>, up: L → K, m: S → T, r: R → Q, one: L → S, other: K → T,
+    same: ∀ l: L, other(up(l)) = m(one(l)),
+): way.map(one).through(m, r) = way.through(up, r).map(other) {
+    match way {
+        Stay(l) => cong(λ t => Stay(t), _, _, same(l).symm),
+        Leave(_) => Refl(),
+    }
+}
+
+theorem Loop::repeat_until_seen<S, T, R, Q>(
+    { down: S → ℕ }, { P: S → Sort }, { test: (s: S) → Decide<P(s)> },
+    { first: (s: S) → P(s) → Leaving<Lower<S>(down, s), R> }, { end_first: S → R }, { falls: T → ℕ }, { G: T → Sort },
+    { asks: (t: T) → Decide<G(t)> }, { second: (t: T) → G(t) → Leaving<Lower<T>(falls, t), Q> }, { end_second: T → Q },
+    m: S → T, r: R → Q,
+    there: ∀ s: S, P(s) → G(m(s)),
+    back: ∀ s: S, G(m(s)) → P(s),
+    less: ∀ s: S, ∀ x: S, down(x) < down(s) → falls(m(x)) < falls(m(s)),
+    round: ∀ s: S, ∀ h: P(s), ∀ g: G(m(s)), first(s, h).through(λ l => l.seen(m, less(s)), r) = second(m(s), g),
+    done: ∀ s: S, r(end_first(s)) = end_second(m(s)),
+    { s: S }, { t: T },
+    start: m(s) = t,
+):
+    r(Loop::repeat_until(down, P, test, first, end_first).run(s)) = Loop::repeat_until(falls, G, asks, second, end_second).run(t)
+{
+    Loop::repeat_until_from(m, r, there, back, λ s h g => Leaving::seen_next(first(s, h), λ l => l.seen(m, less(s)), m, r, λ l => l.next, λ l => l.next, λ _ => Refl()).trans(cong(λ way => way.map(λ l => l.next), _, _, round(s, h, g))), done, start)
+}
+
 theorem Pair::through<A, B, C, D>(
     { a: A }, { b: B }, { c: C }, { d: D }, f: A → C, g: B → D,
     first: f(a) = c,
