@@ -112,8 +112,6 @@ fn a_routine_for_bytes_works_on_packed_memory() {
     assert_eq!((out.status.code(), std::str::from_utf8(&out.stdout).unwrap()), (Some(0), &*right));
 }
 
-}
-
 /// A routine reads one part of that memory and writes two others.
 const HALVES: &str = r#"import std::world;
 import std::world::tell;
@@ -159,6 +157,8 @@ fn a_routine_works_on_three_parts_of_that_memory() {
         [all(&byte), all(&|i| byte(i) & 15), all(&|i| byte(i) >> 4), (3 * n..3 * n + 8).fold(0, |c, i| c ^ byte(i))]
     }).map(|c| format!("{c}\n")).collect();
     assert_eq!((out.status.code(), std::str::from_utf8(&out.stdout).unwrap()), (Some(0), &*right));
+}
+
 /// A program with a vector says nothing about memory, and gets it from Linux all the same.
 #[test]
 fn a_program_with_a_vector_gets_memory_by_itself() {
