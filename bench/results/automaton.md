@@ -1,7 +1,7 @@
 # automaton: the inner loop of a regular expression, where each load says where the next one is
 
-2026-12-24 23:34 UTC, commit 227e91c1b  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-25 01:19 UTC, commit e3b4e6463  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as all others, since each load needs the one before: about seven cycles a byte, however the rest is written. We have two instructions more, and they cost nothing.
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 7.30 (7.23–7.30) | 7.11 (6.93–7.14) | 6.95 (6.60–7.14) | 8.91 (8.88–8.93) |
-| 524,288 | 7.40 (7.39–7.40) | 7.22 (7.02–7.23) | 7.22 (7.16–7.23) | 9.03 (8.93–9.03) |
-| 16,777,216 | 7.49 (7.13–7.51) | 7.31 (7.04–7.32) | 7.30 (7.25–7.31) | 9.13 (8.83–9.15) |
+| 16,384 | 7.15 (7.11–7.23) | 6.99 (6.71–7.12) | 7.04 (6.83–7.06) | 8.83 (8.71–8.93) |
+| 524,288 | 7.40 (7.31–7.41) | 7.14 (6.96–7.24) | 7.14 (6.68–7.24) | 8.97 (8.61–9.08) |
+| 16,777,216 | 7.55 (7.47–7.59) | 7.30 (7.26–7.32) | 7.31 (7.00–7.33) | 9.19 (9.16–9.30) |
 | instructions | 13.03 | 11.01 | 11.01 | 16.01 |
 | bytes of code | 221 | 78 | 78 | 108 |
 

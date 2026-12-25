@@ -1,7 +1,7 @@
 # hash_probe: multiply, mask, and load from memory that isn't in the cache
 
-2026-12-24 23:34 UTC, commit 227e91c1b  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-25 01:19 UTC, commit e3b4e6463  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One loop with one load. Unlike the C program, it also counts how often it has tried, since a table without a free place would keep it going forever. Most of the time goes into jumps that nobody can predict. **This was written for older machine code, with 39.41 instructions.**
@@ -10,9 +10,9 @@ Cycles for one lookup: the middle of four places for the code, and from the best
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 49.44 (48.59–51.01) | 43.88 (43.62–44.68) | 43.40 (43.01–44.69) | 45.68 (45.17–46.20) |
-| 65,536 | 55.08 (53.47–57.07) | 43.54 (40.90–45.01) | 43.31 (42.82–45.18) | 48.79 (46.93–49.37) |
-| 2,097,152 | 80.04 (77.15–91.75) | 66.89 (60.01–74.08) | 65.91 (61.76–72.93) | 72.40 (68.64–84.41) |
+| 2,048 | 50.27 (49.14–51.43) | 44.49 (43.93–46.44) | 44.37 (43.79–44.83) | 45.79 (44.17–47.51) |
+| 65,536 | 57.66 (52.75–59.00) | 44.25 (42.80–48.30) | 43.12 (42.12–45.51) | 50.27 (49.05–51.55) |
+| 2,097,152 | 79.82 (69.54–92.71) | 60.43 (57.40–62.13) | 62.99 (60.06–66.22) | 70.32 (68.38–77.75) |
 | instructions | 38.41 | 18.91 | 18.91 | 22.78 |
 | bytes of code | 163 | 62 | 61 | 78 |
 

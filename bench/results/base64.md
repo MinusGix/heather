@@ -1,7 +1,7 @@
 # base64: bytes cut into pieces, and four stores in a round
 
-2026-12-24 23:34 UTC, commit 227e91c1b  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-25 01:19 UTC, commit e3b4e6463  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Nearly as fast as gcc. The letters are a table in the source, and the code finds it once, before the loop. Six places are computed with an addition each, which could be part of the load or the store. `base64_lent`, which borrows the letters, compiles as well.
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.04 (1.95–2.07) | 2.01 (1.98–2.01) | 1.99 (1.98–2.01) | 1.32 (1.27–1.34) |
-| 131,072 | 2.06 (2.05–2.06) | 2.00 (1.87–2.01) | 2.00 (2.00–2.01) | 1.33 (1.28–1.33) |
-| 4,194,304 | 2.44 (2.36–2.57) | 2.27 (2.19–2.44) | 2.29 (2.14–2.47) | 1.46 (1.45–1.49) |
+| 4,096 | 2.06 (2.05–2.10) | 2.01 (2.00–2.04) | 2.01 (1.93–2.01) | 1.31 (1.17–1.37) |
+| 131,072 | 2.04 (2.00–2.31) | 2.16 (1.95–2.87) | 2.00 (1.98–2.01) | 1.33 (1.29–1.61) |
+| 4,194,304 | 2.56 (2.53–3.54) | 2.61 (2.58–2.65) | 2.66 (2.62–2.74) | 1.90 (1.76–2.49) |
 | instructions | 13.16 | 12.35 | 12.35 | 9.04 |
 | bytes of code | 514 | 161 | 161 | 178 |
 

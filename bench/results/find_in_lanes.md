@@ -1,7 +1,7 @@
 # find_in_lanes: do the vector registers help with two ways out?
 
-2026-12-24 23:34 UTC, commit 227e91c1b  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-25 01:19 UTC, commit e3b4e6463  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 `find_byte` again, 64 bytes in a round, with a theorem that it is the plain loop. It is 10 to 14 times as fast as gcc and rustc, who have the plain loop: they make no vectors where a loop may stop early. It is also as fast as the `memchr` with AVX2 that is proved from its bytes (`lib/x86/Thread/Programs/MemchrAvx.hthr`), although it uses only what every processor has. That of the C library is about twice as fast while everything is in the cache. **This was written for older machine code, with 0.50 instructions.**
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.05 (0.05–0.05) | 1.00 (0.92–1.01) | 1.00 (0.98–1.01) | 1.01 (0.92–1.01) |
-| 524,288 | 0.05 (0.05–0.05) | 1.00 (0.93–1.00) | 1.00 (0.96–1.00) | 1.00 (1.00–1.00) |
-| 16,777,216 | 0.15 (0.12–0.16) | 1.12 (1.07–1.83) | 1.17 (1.06–1.29) | 1.20 (1.06–1.42) |
+| 16,384 | 0.05 (0.05–0.05) | 1.00 (0.97–1.01) | 1.00 (0.97–1.01) | 0.99 (0.86–1.00) |
+| 524,288 | 0.05 (0.05–0.05) | 0.99 (0.98–1.00) | 0.97 (0.94–1.00) | 1.00 (1.00–1.07) |
+| 16,777,216 | 0.13 (0.13–0.13) | 2.14 (2.12–2.19) | 2.04 (1.90–2.06) | 1.97 (1.64–2.15) |
 | instructions | 0.47 | 5.01 | 5.01 | 5.01 |
 | bytes of code | 375 | 34 | 33 | 33 |
 

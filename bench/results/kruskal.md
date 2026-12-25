@@ -1,18 +1,18 @@
 # kruskal: a whole algorithm: a sort, a union-find, and a buffer that nobody gets back
 
-2026-12-24 23:34 UTC, commit 227e91c1b  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-25 01:19 UTC, commit e3b4e6463  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-As fast as gcc within the noise, with 77 instructions more for a road. The heap has the most, and tests `2 * i + 1 < m` in three parts, as in heapsort. The walks to the root have two tests for places and one that ends the walk, which C does without. The first form is a list of roads, which the reader can't take yet, and gives back three words, and C can receive two.
+As fast as gcc within the noise, with 86 instructions more for a road. The heap has the most, and tests `2 * i + 1 < m` in three parts, as in heapsort. The walks to the root have two tests for places and one that ends the walk, which C does without. The first form is a list of roads, which the reader can't take yet, and gives back three words, and C can receive two. **This was written for older machine code, with 297.10 instructions.**
 
 Cycles for one road: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 239.14 (228.08–241.80) | 230.83 (229.00–233.67) | 227.04 (219.80–228.71) | 209.03 (203.36–214.16) |
-| 32,768 | 373.18 (348.68–374.92) | 354.30 (351.59–357.23) | 352.47 (339.29–357.28) | 323.06 (316.42–327.20) |
-| 1,048,576 | 896.23 (820.05–936.72) | 798.35 (765.17–814.44) | 799.63 (785.85–822.94) | 735.26 (702.52–767.13) |
+| 1,024 | 238.24 (231.90–252.11) | 229.79 (223.35–234.85) | 225.43 (214.74–230.84) | 209.64 (195.56–224.35) |
+| 32,768 | 373.24 (353.39–480.48) | 355.00 (353.41–358.48) | 356.66 (350.89–357.87) | 320.06 (316.59–330.04) |
+| 1,048,576 | 904.65 (804.82–923.39) | 789.45 (743.64–822.46) | 799.65 (750.35–819.12) | 705.52 (673.43–717.16) |
 | instructions | 287.60 | 210.73 | 196.91 | 186.11 |
 | bytes of code | 3201 | 415 | 1166 | 911 |
 

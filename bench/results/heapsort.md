@@ -1,18 +1,18 @@
 # heapsort: places that double in each round, so no test may wrap
 
-2026-12-24 23:34 UTC, commit 227e91c1b  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-25 01:19 UTC, commit e3b4e6463  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is only a few percent faster.
+The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is only a few percent faster. **This was written for older machine code, with 198.85 instructions.**
 
 Cycles for one word: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 219.44 (213.18–222.02) | 219.54 (211.73–224.46) | 215.54 (206.69–220.96) | 195.80 (190.16–202.50) |
-| 131,072 | 326.46 (306.91–336.53) | 330.11 (315.26–332.13) | 325.54 (311.39–327.87) | 295.72 (287.66–302.27) |
-| 1,048,576 | 454.36 (441.35–467.98) | 455.49 (435.55–456.66) | 444.61 (431.26–451.38) | 405.38 (398.61–413.53) |
+| 4,096 | 221.28 (210.56–239.53) | 217.71 (211.54–224.80) | 215.84 (206.91–217.32) | 199.24 (196.56–202.55) |
+| 131,072 | 339.22 (316.46–365.19) | 326.86 (314.37–333.00) | 326.11 (310.40–331.68) | 296.03 (288.54–305.53) |
+| 1,048,576 | 440.79 (426.17–463.98) | 432.73 (413.89–447.25) | 433.62 (414.37–504.74) | 395.17 (389.29–402.04) |
 | instructions | 189.35 | 156.21 | 145.77 | 133.68 |
 | bytes of code | 567 | 73 | 283 | 289 |
 

@@ -1,7 +1,7 @@
 # radix_sort: counting, places that come from the data, and two buffers that change roles
 
-2026-12-24 23:34 UTC, commit 227e91c1b  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-25 01:19 UTC, commit e3b4e6463  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Faster than gcc -O2 with more instructions. The counter of the last loop is a `u32`, and each round copies it to look at it as a `u64`.
@@ -10,10 +10,10 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 16.02 (15.72–19.51) | 17.05 (16.52–17.70) | 13.97 (12.54–14.09) | 12.34 (12.13–13.26) |
-| 131,072 | 18.89 (18.47–19.07) | 19.66 (18.78–20.18) | 17.81 (17.62–18.19) | 15.70 (15.40–15.88) |
-| 1,048,576 | 29.89 (27.96–31.25) | 32.36 (29.06–33.94) | 28.09 (27.35–31.99) | 25.43 (23.68–27.22) |
-| instructions | 106.32 | 90.64 | 74.18 | 66.75 |
+| 4,096 | 16.33 (14.98–19.39) | 16.83 (15.72–18.47) | 14.99 (13.67–16.18) | 13.28 (12.45–13.70) |
+| 131,072 | 18.67 (17.48–19.00) | 19.89 (19.19–30.60) | 17.84 (17.53–18.00) | 15.43 (15.28–15.53) |
+| 1,048,576 | 23.98 (23.15–25.41) | 24.73 (23.84–37.33) | 25.05 (22.73–25.51) | 21.16 (20.59–29.66) |
+| instructions | 106.32 | 90.64 | 74.32 | 66.75 |
 | bytes of code | 1454 | 90 | 114 | 977 |
 
 ## Heather

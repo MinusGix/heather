@@ -1,7 +1,7 @@
 # checksum: what do the vector registers bring?
 
-2026-12-24 23:34 UTC, commit 227e91c1b  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-25 01:19 UTC, commit e3b4e6463  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The sum again, with the library's loop for `Lanes<u32, 16>`: 16 words in a round, in four vector registers. The program and its proof are a line each. gcc and rustc have the plain loop: gcc makes no vectors for it at `-O2`, and rustc takes 8 words in a round at `-O`.
@@ -10,9 +10,9 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.13 (0.13–0.14) | 0.99 (0.94–1.01) | 0.15 (0.14–0.15) | 0.17 (0.16–0.18) |
-| 131,072 | 0.17 (0.16–0.17) | 1.00 (1.00–1.00) | 0.12 (0.12–0.13) | 0.17 (0.15–0.17) |
-| 4,194,304 | 0.49 (0.46–0.55) | 1.22 (1.15–1.23) | 0.46 (0.46–0.51) | 0.48 (0.47–0.57) |
+| 4,096 | 0.13 (0.11–0.13) | 1.01 (0.98–1.02) | 0.15 (0.15–0.15) | 0.17 (0.17–0.17) |
+| 131,072 | 0.17 (0.15–0.17) | 1.00 (0.99–1.00) | 0.12 (0.12–0.12) | 0.17 (0.17–0.17) |
+| 4,194,304 | 0.51 (0.50–0.52) | 1.09 (1.04–1.11) | 0.51 (0.51–0.52) | 0.52 (0.50–0.52) |
 | instructions | 0.81 | 4.02 | 0.61 | 0.95 |
 | bytes of code | 244 | 35 | 246 | 116 |
 
