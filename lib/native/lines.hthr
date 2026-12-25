@@ -1,5 +1,6 @@
 // The routines of a program that goes through the lines of a file: the next piece, the next line with a word, and the loop
 // that copies these lines.
+import std::text::regex::pattern_search;
 import std::text::search;
 import std::text::word_lines;
 import std::word;
@@ -32,12 +33,40 @@ fn WordLines::next::native → Native(WordLines::next) { by read }
 
 register native WordLines::next::native;
 
-fn LineFile::copy_with(word: Text, from: &mut LineFile, to: &mut Noted<Paged<Output>>) → Result<Unit, CopyError> {
-    copy_lines(LineSearch::word(word), &mut from, &mut to)
+fn next_near::native → Native(next_near) { by read }
+
+register native next_near::native;
+
+register native Text::some_of;
+
+// One line, with the name of its file in front or without.
+fn Output::prints(label: Label, line: Text, out: &mut Noted<Paged<Output>>) → Result<Unit, Error> {
+    label.print(line, &mut out)
 }
 
-theorem LineFile::copies_with(word: Text, from: LineFile, to: Noted<Paged<Output>>):
-    copy_lines(LineSearch::word(word), from, to) = LineFile::copy_with(word, from, to)
+theorem Output::prints_is(label: Label, line: Text, out: Noted<Paged<Output>>):
+    Label::print(label, line, out) = Output::prints(label, line, out)
+{
+    Refl()
+}
+
+fn Output::prints::native → Native(Output::prints) { by read }
+
+register native Output::prints::native;
+
+register native Output::prints_is;
+
+fn LineFile::copy_with(
+    word: Text,
+    label: Label,
+    from: &mut LineFile,
+    to: &mut Noted<Paged<Output>>,
+) → Result<Unit, CopyError> {
+    copy_lines(LineSearch::word(word), label, &mut from, &mut to)
+}
+
+theorem LineFile::copies_with(word: Text, label: Label, from: LineFile, to: Noted<Paged<Output>>):
+    copy_lines(LineSearch::word(word), label, from, to) = LineFile::copy_with(word, label, from, to)
 {
     Refl()
 }
@@ -51,15 +80,16 @@ register native LineFile::copies_with;
 // The same with the name of the file. So `main` never has the open file in its hands.
 fn LineDisk::copy_with(
     word: Text,
+    label: Label,
     disk: &mut LineDisk,
     name: Text,
     to: &mut Noted<Paged<Output>>,
 ) → Result<Unit, CopyError> {
-    copy_lines_of(LineSearch::word(word), &mut disk, name, &mut to)
+    copy_lines_of(LineSearch::word(word), label, &mut disk, name, &mut to)
 }
 
-theorem LineDisk::copies_with(word: Text, disk: LineDisk, name: Text, to: Noted<Paged<Output>>):
-    copy_lines_of(LineSearch::word(word), disk, name, to) = LineDisk::copy_with(word, disk, name, to)
+theorem LineDisk::copies_with(word: Text, label: Label, disk: LineDisk, name: Text, to: Noted<Paged<Output>>):
+    copy_lines_of(LineSearch::word(word), label, disk, name, to) = LineDisk::copy_with(word, label, disk, name, to)
 {
     Refl()
 }

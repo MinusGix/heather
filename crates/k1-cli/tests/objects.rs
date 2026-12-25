@@ -1491,6 +1491,53 @@ fn a_program_gets_its_memory_from_linux() {
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b"keeps: is a directory\n"[..]));
 }
 
+/// Fills bytes that lie packed in memory from Linux, and goes over them with routines for a list of bytes.
+const RUNS: &str = r#"import std::std;
+import std::word;
+import std::world::error;
+import std::world::text;
+import std::world::output;
+import std::world::tell;
+import std::memory::memory;
+import std::memory::memory::growing;
+import native::growing;
+import native::examples::primes::on_linux;
+import native::examples::packed_run;
+
+fn say(memory: Growing, out: &mut Output, b, n: u64) { out.number(BitVec::resize(one_by_one(memory, b, n), 64)); }
+
+fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
+    let mut enough := true;
+    for n in (70: u64) {
+        match memory.take((n >> 3) + 2) {
+            None => { enough := false; },
+            Some(b) => {
+                fill_block(&mut memory, b, n + 8);
+                out.number(BitVec::resize(checked_block(memory, b, n), 64));
+                say(memory, &mut out, b, n);
+                keyed_block(&mut memory, b, n, 77);
+                say(memory, &mut out, b, n);
+                say(memory, &mut out, b, n + 8);
+            },
+        }
+    }
+    if enough { 0 } else { errors.out_of_memory() }
+}
+"#;
+
+/// A routine for a list of bytes runs on a part of that memory: with vector registers, and also one that writes there.
+#[test]
+fn a_routine_for_bytes_works_on_packed_memory() {
+    let at = Place::new("runs");
+    at.write("runs.hthr", RUNS);
+    at.beside(&["build", "runs.hthr"]);
+    let out = Command::new(at.0.join("runs")).output().unwrap();
+    // The bytes are `i * i + i / 8`.
+    let check = |n: u64, key: u8, end: u64| (0..end).fold(0, |c, i| c ^ (i * i + i / 8) as u8 ^ if i < n { key } else { 0 });
+    let right: String = (0..70).flat_map(|n| [check(n, 0, n), check(n, 0, n), check(n, 77, n), check(n, 77, n + 8)]).map(|c| format!("{c}\n")).collect();
+    assert_eq!((out.status.code(), std::str::from_utf8(&out.stdout).unwrap()), (Some(0), &*right));
+}
+
 /// A program with a vector says nothing about memory, and gets it from Linux all the same.
 #[test]
 fn a_program_with_a_vector_gets_memory_by_itself() {
@@ -1605,17 +1652,55 @@ fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"56"[..], &b""[..]));
 }
 
+/// The blocks of each width have routines of their own in the memory, and a program gets those that it uses.
 #[test]
-fn a_vector_of_bytes_is_refused_with_the_reason() {
-    let at = Place::new("byte-vector");
-    at.write("bytes.hthr", &format!("{WITH_VECTOR}{}", r#"fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+fn vectors_of_bytes_and_other_small_words_get_memory() {
+    let at = Place::new("small-items");
+    at.write("small.hthr", &format!("{WITH_VECTOR}{}", r#"fn bytes(args: List<List<u8>>) → RoomVec<u8> {
     let mut all := RoomVec::new<u8>();
-    for a in args { all.push(1); }
-    write_number(&mut out, all.len)
+    for a in args {
+        for b in a { all.push(b); }
+    }
+    all
+}
+
+// The last one first.
+fn sums(all: RoomVec<u8>) → RoomVec<u16> {
+    let mut sums := RoomVec::new<u16>();
+    let mut sum: u16 := 0;
+    for i in all.len {
+        sum := sum * 7 + all[all.len - 1 - i].resize(16);
+        sums.push(sum);
+    }
+    sums
+}
+
+fn twice(all: RoomVec<u16>) → RoomVec<u32> {
+    let mut wide := RoomVec::new<u32>();
+    for i in all.len { wide.push(all[i].resize(32) * 65537); }
+    wide
+}
+
+fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+    let wide := twice(sums(bytes(args)));
+    for i in wide.len {
+        write_number(&mut out, wide[i].resize(64))?;
+        out.write(b" ")?;
+    }
+    Ok(())
 }
 "#));
-    let (good, said) = at.heather(&["build", "bytes.hthr"]);
-    assert!(!good && said.contains("it has a vector with items that are smaller than a `u64` (in `pushed`). So far a program gets memory for vectors of `u64` only"), "{said}");
+    at.beside(&["build", "small.hthr", "--proof", "proof.hthr"]);
+    assert!(at.read("proof.hthr").contains("Uses { use8: true, use16: true, use32: true }"));
+    let expected = |args: &[&str]| {
+        let sums = args.concat().bytes().rev().scan(0u16, |sum, b| { *sum = sum.wrapping_mul(7).wrapping_add(b.into()); Some(*sum) }).collect::<Vec<_>>();
+        sums.iter().map(|&s| format!("{} ", u32::from(s) * 65537)).collect::<String>()
+    };
+    let many = "0123456789".repeat(5000);
+    for args in [&["abc", "", "de f"][..], &[], &[&many, &many]] {
+        let out = Command::new(at.0.join("small")).args(args).output().unwrap();
+        assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), expected(args).as_bytes(), &b""[..]));
+    }
 }
 
 /// Importing vectors asks for nothing.
@@ -1953,9 +2038,9 @@ fn a_program_finds_the_lines_with_a_word() {
     assert_eq!(found("rose", &lines.concat()), (0, roses, String::new()));
     assert_eq!(found("rose1", "a rose\n"), (1, String::new(), String::new()));
     assert_eq!(found("rose", ""), (1, String::new(), String::new()));
-    // The last line needs no newline, and each line has the empty word.
-    assert_eq!(found("rose", "is\na rose"), (0, "a rose".into(), String::new()));
-    assert_eq!(found("", "\n\nis"), (0, "\n\nis".into(), String::new()));
+    // The last line needs no newline and gets one, and each line has the empty word.
+    assert_eq!(found("rose", "is\na rose"), (0, "a rose\n".into(), String::new()));
+    assert_eq!(found("", "\n\nis"), (0, "\n\nis\n".into(), String::new()));
     // A line may have 16 MiB with its newline, and no more. It is read in many parts.
     let line = |size: usize| format!("rose\n{}rose\n", "-".repeat(size - 5));
     for size in [4096, 4097, (1 << 16) + 1, 1 << 24] {
@@ -1963,8 +2048,14 @@ fn a_program_finds_the_lines_with_a_word() {
         assert!(status == 0 && lines == line(size) && said.is_empty(), "{size}: {status} {said}");
     }
     assert_eq!(found("rose", &line((1 << 24) + 1)), (2, "rose\n".into(), "hgrep: text: line too long\n".into()));
+    // Of several files each line says where it is from. One that isn't there doesn't stop it.
+    at.write("one", "a rose\nis\n");
+    at.write("two", "no rose");
+    let several = |names: &[&str]| hgrep(&[&["rose"], names].concat(), Stdio::piped());
+    assert_eq!(several(&["one", "two", "one"]), (0, "one:a rose\ntwo:no rose\none:a rose\n".into(), String::new()));
+    assert_eq!(several(&["one", "lilies", "two"]), (2, "one:a rose\ntwo:no rose\n".into(), "hgrep: lilies: no such file\n".into()));
     assert_eq!(hgrep(&["rose", "lilies"], Stdio::piped()), (2, String::new(), "hgrep: lilies: no such file\n".into()));
-    assert_eq!(hgrep(&["rose"], Stdio::piped()), (2, String::new(), "usage: hgrep WORD FILE\n".into()));
+    assert_eq!(hgrep(&["rose"], Stdio::piped()), (2, String::new(), "usage: hgrep WORD FILE...\n".into()));
     at.write("text", "a rose\n");
     let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
     assert_eq!(hgrep(&["rose", "text"], full.into()), (2, String::new(), "hgrep: no space left\n".into()));

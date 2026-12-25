@@ -226,7 +226,7 @@ namespace Native {
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
         let lines := routine_lines(Site::mk(alone, o.start), m.done, x.f.ways);
         let refs := references(lines)(0);
-        answer(if and_then(m.ok, well_encoded(Target::usual, lines)) { [as_byte(1), ..listed_bytes(facts.wrote) ++ [as_byte(facts.back.len()), ..back_bytes(facts.back) ++ listed_bytes(mixed(x.f, mixable(o, x.f))) ++ Elf::number_bytes(8)(m.done.slots) ++ listed_bytes(best_starts(lines)) ++ listed_bytes(given.map(Given::name)) ++ Elf::number_bytes(4)(listed_tables.len()) ++ sized(listed_tables) ++ Elf::number_bytes(4)(refs.len()) ++ all_bytes(refs) ++ bytes_of_lines(lines)]] } else { [as_byte(0), ..unfit(m.ok, o.conv, o.sums, better)] })
+        answer(if m.ok { [as_byte(1), ..listed_bytes(facts.wrote) ++ [as_byte(facts.back.len()), ..back_bytes(facts.back) ++ listed_bytes(mixed(x.f, mixable(o, x.f))) ++ Elf::number_bytes(8)(m.done.slots) ++ listed_bytes(best_starts(lines)) ++ listed_bytes(given.map(Given::name)) ++ Elf::number_bytes(4)(listed_tables.len()) ++ sized(listed_tables) ++ Elf::number_bytes(4)(refs.len()) ++ all_bytes(refs) ++ bytes_of_lines(lines)]] } else { [as_byte(0), ..unfit(m.ok, o.conv, o.sums, better)] })
     }
 
     // ## The whole file

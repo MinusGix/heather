@@ -1,7 +1,7 @@
 // Logical map operations and physical probe invariants for Swiss tables.
 import std::data::list::sum;
 import std::data::vec::ring_buffer;
-import std::data::vec::sorted_vec;
+import self::smaller;
 
 // Logical table view with a reserved empty lane. Keys and values are natural
 // codes. The physical SWAR probe and tombstone layout are outside this view.

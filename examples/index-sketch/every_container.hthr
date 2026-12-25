@@ -1,6 +1,7 @@
 // One `Index(xs)` for everything that has places: a list, an array, a matrix, a map.
 //
-// `Indexed` says what a place is called there (a number, a row and a column, a key), and which there are.
+// `Indexed` says what a place is called there (a number, a row and a column, a key), and which there are. A sketch: the library
+// has the type for lists.
 import std::std;
 import std::data::map::trie_map;
 import std::data::vec::array;
@@ -76,9 +77,9 @@ fn twice<C: Indexed>(xs: C, i: Index(xs)) → C.Item × C.Item { (i.item(), i.it
 
 // # When the container changes
 
-// The same class as `Step` in index.hthr, for all of them. The name of a place can change, as a number in a list does. The key of
+// The same class as `Index::Step` in lib/std/data/list/index.hthr, for all of them. The name of a place can change, as a number in a list does. The key of
 // a map stays what it is.
-class Step<C: Indexed>(xs, ys: C) {
+class Index::Step<C: Indexed>(xs, ys: C) {
     kept: C.Name → Sort,
     to: C.Name → C.Name,
     inside: ∀ i: C.Name, kept(i) → C.within(xs, i) → C.within(ys, to(i)),
@@ -87,24 +88,23 @@ class Step<C: Indexed>(xs, ys: C) {
 fn Index::follow<C: Indexed>(
     { xs, ys: C },
     i: Index(xs),
-    inst step: Step(xs, ys),
+    inst step: Index::Step(xs, ys),
     kept: ∥step.kept(i.at)∥ := by ground,
 ) → Index(ys) {
     Index { at: step.to(i.at), inside: squash_bind(kept, λ k => squash_map(i.inside, λ there => step.inside(i.at, k, there))) }
 }
 
-inst fn append_step<A>({ xs, new: List<A> }) → Step(xs, xs ++ new) {
-    Step {
+inst fn append_step<A>({ xs, new: List<A> }) → Index::Step(xs, xs ++ new) {
+    Index::Step {
         kept: λ i => Unit, to: λ i => i, inside: λ i _ there => {
-            have here: i < xs.len() := there;
             rw(len_append);
             by omega
         }
     }
 }
 
-inst fn insert_step<K: Route, V>({ m: TrieMap<K, V> }, { k: K }, { v: V }) → Step(m, m.insert(k, v)) {
-    Step {
+inst fn insert_step<K: Route, V>({ m: TrieMap<K, V> }, { k: K }, { v: V }) → Index::Step(m, m.insert(k, v)) {
+    Index::Step {
         kept: λ a => Unit, to: λ a => a, inside: λ a _ there => {
             let ⟨old, here⟩ := there;
             if same: a = k { ⟨v, by ground(m.get_insert(k, v, a))⟩ } else { ⟨old, by ground(m.get_insert(k, v, a))⟩ }

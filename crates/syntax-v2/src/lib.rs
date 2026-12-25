@@ -14,7 +14,7 @@ mod together;
 pub mod unicode_17;
 pub use fmt::{format_ast, format_by, format_source};
 pub use next::Rules;
-pub use lex::{Token, Kind, lex};
+pub use lex::{Token, Kind, in_name, lex};
 pub use parser::{parse_decl, parse_file, parse_imports};
 
 use std::ops::Index;

@@ -249,19 +249,98 @@ namespace Native {
                 Native::link(growing_set_word::native, program_of(parts), h.all(_, 31, Refl()), (has_growing_put(parts, h), ()))
             }
 
+            // # Blocks of other items than `u64`
+
+            fn growing_8 → List<Part> {
+                [part(growing_take_8::native), part(growing_give_8::native), part(growing_read_8::native), part(growing_write_8::native)]
+            }
+
+            fn growing_16 → List<Part> {
+                [part(growing_take_16::native), part(growing_give_16::native), part(growing_read_16::native), part(growing_write_16::native)]
+            }
+
+            fn growing_32 → List<Part> {
+                [part(growing_take_32::native), part(growing_give_32::native), part(growing_read_32::native), part(growing_write_32::native)]
+            }
+
+            // The routines for the widths that a program uses.
+            fn growing_items_of(u: Uses) → List<Part> {
+                on_side(u.use8, growing_8, []) ++ on_side(u.use16, growing_16, []) ++ on_side(u.use32, growing_32, [])
+            }
+
+            // A program has these.
+            fn Has_parts(parts, xs: List<Part>) → Sort {
+                ∀ x: Part, ∀ i: ℕ, xs.get(i) = Some(x) → program_of(parts)(x.f) = Some(x.code)
+            }
+
+            fn growing_linked_8(
+                parts: List<Part>,
+                h: Has_growing(parts),
+                i: Has_parts(parts, growing_8),
+            ) → Growing_linked_8(program_of(parts)) {
+                Growing_linked_8::mk(Native::link(growing_take_8::native, program_of(parts), i(_, 0, Refl()), (has_growing_take(parts, h), ())), Native::link(growing_give_8::native, program_of(parts), i(_, 1, Refl()), (has_growing_give(parts, h), ())), Native::link(growing_read_8::native, program_of(parts), i(_, 2, Refl()), ()), Native::link(growing_write_8::native, program_of(parts), i(_, 3, Refl()), ()))
+            }
+
+            fn growing_linked_16(
+                parts: List<Part>,
+                h: Has_growing(parts),
+                i: Has_parts(parts, growing_16),
+            ) → Growing_linked_16(program_of(parts)) {
+                Growing_linked_16::mk(Native::link(growing_take_16::native, program_of(parts), i(_, 0, Refl()), (has_growing_take(parts, h), ())), Native::link(growing_give_16::native, program_of(parts), i(_, 1, Refl()), (has_growing_give(parts, h), ())), Native::link(growing_read_16::native, program_of(parts), i(_, 2, Refl()), ()), Native::link(growing_write_16::native, program_of(parts), i(_, 3, Refl()), ()))
+            }
+
+            fn growing_linked_32(
+                parts: List<Part>,
+                h: Has_growing(parts),
+                i: Has_parts(parts, growing_32),
+            ) → Growing_linked_32(program_of(parts)) {
+                Growing_linked_32::mk(Native::link(growing_take_32::native, program_of(parts), i(_, 0, Refl()), (has_growing_take(parts, h), ())), Native::link(growing_give_32::native, program_of(parts), i(_, 1, Refl()), (has_growing_give(parts, h), ())), Native::link(growing_read_32::native, program_of(parts), i(_, 2, Refl()), ()), Native::link(growing_write_32::native, program_of(parts), i(_, 3, Refl()), ()))
+            }
+
+            // What is there of all of them, is there of each that is used.
+            fn if_there<L: Type>(
+                parts, xs: List<Part>,
+                all: List<Part>,
+                used: Bool,
+                link: Has_parts(parts, xs) → L,
+                has: Has_parts(parts, all),
+                into: (x: Part) → Is_in(on_side(used, xs, []), x) → Is_in(all, x),
+            ) → If_used(used, L) {
+                match used generalizing (into) {
+                    false => (),
+                    true => link(λ x i there => {
+                        let at_ := into(x, ⟨i, there⟩);
+                        has(x, at_.witness, at_.proof)
+                    }),
+                }
+            }
+
             // A heap that has asked for nothing yet. `linux` is what Linux will answer.
             fn growing_heap(
+                u: Uses,
                 linux: std::world::thing::Thing,
                 parts: List<Part>,
                 h: Has_growing(parts),
-            ) → In_code::<Growing>(growing_code, Returns(program_of(parts))) {
-                growing_in_code(Growing::new(linux), program_of(parts), has_growing_block_take(parts, h), has_growing_block_give(parts, h), has_growing_word(parts, h), has_growing_set_word(parts, h))
+                i: Has_parts(parts, growing_items_of(u)),
+            ) → In_code::<Growing>(growing_code_of(u), Returns(program_of(parts))) {
+                let a := on_side(u.use8, growing_8, []);
+                let b := on_side(u.use16, growing_16, []);
+                let c := on_side(u.use32, growing_32, []);
+                let all := growing_items_of(u);
+                let l8 :=
+                    if_there(parts, growing_8, all, u.use8, growing_linked_8(parts, h), i, λ x in_ => in_first(a, b ++ c, x, in_));
+                let l16 :=
+                    if_there(parts, growing_16, all, u.use16, growing_linked_16(parts, h), i, λ x in_ => in_second(a, b ++ c, x, in_first(b, c, x, in_)));
+                let l32 :=
+                    if_there(parts, growing_32, all, u.use32, growing_linked_32(parts, h), i, λ x in_ => in_second(a, b ++ c, x, in_second(b, c, x, in_)));
+                growing_in_code_for(u.use8, u.use16, u.use32, Growing::new(linux), program_of(parts), has_growing_block_take(parts, h), has_growing_block_give(parts, h), has_growing_word(parts, h), has_growing_set_word(parts, h), l8, l16, l32)
             }
 
             // It has no blocks.
             theorem growing_is_new(
-                linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts),
-            ): growing_heap(linux, parts, h).is_.Holds(Growing::new(linux), no_blocks) {
+                u: Uses, linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts),
+                i: Has_parts(parts, growing_items_of(u)),
+            ): growing_heap(u, linux, parts, h, i).is_.Holds(Growing::new(linux), no_blocks) {
                 ⟨(), HasBlocks::mk([], _, Growing::begins(linux), λ _ => Refl())⟩
             }
         }

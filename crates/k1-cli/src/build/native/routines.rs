@@ -6,8 +6,8 @@
 //!
 //! - A function calls itself. It can't be written into anything.
 //! - A function is too much for one proof, or to read. Then the largest one that it calls becomes a routine, outside of
-//!   loops if there is one.
-//! - A function takes more than half of what one proof may take, and with another one cut out the largest
+//!   loops if there is one. The start of a program calls `main`, and then that is the first to try.
+//! - A function takes more than nine tenths of what one proof may take, and with another one cut out the largest
 //!   proof takes at most two thirds. What helps less isn't cut out, since code without the call is faster.
 //!   And what is called in a loop is only cut out if it has a loop itself, so that a call is little beside
 //!   it. Without that, `utf8_valid` in the race takes five times as long, with a call for each byte.
@@ -25,7 +25,7 @@ use std::{cmp::Reverse, collections::{BTreeMap, BTreeSet}, hash::{DefaultHasher,
 pub(super) const MODULE: &str = "chosen_routines";
 
 /// From here on a proof is so much that a smaller one is looked for.
-const MUCH: u64 = STEPS / 2;
+const MUCH: u64 = STEPS / 10 * 9;
 /// How many functions are tried for that. Each one costs as much as a build.
 const TRIED: usize = 2;
 
@@ -203,8 +203,9 @@ pub(super) fn modules(q: &Questions) -> HashSet<&str> {
 }
 
 /// The functions of the program, each with those that it calls and in how many loops, and which ones
-/// have native code of their own already. Then the types that generic ones are called with.
-pub(super) struct Functions(Vec<Function>, HashSet<usize>, Vec<String>);
+/// have native code of their own already. Then the types that generic ones are called with, and `main`, if the
+/// start of the program is another function that calls it.
+pub(super) struct Functions(Vec<Function>, HashSet<usize>, Vec<String>, Option<usize>);
 
 /// To find functions by the end of their names. A file only knows those that it imports.
 struct Names<'a> { by_name: BTreeMap<String, Vec<usize>>, imports: BTreeMap<&'a str, &'a [String]>, seen: BTreeMap<String, HashSet<String>> }
@@ -265,7 +266,8 @@ impl Functions {
             all[i].calls = calls;
         }
         let registered = registered.iter().filter_map(|(file, name)| names.find(&all, name, file)).collect();
-        Self(all, registered, q.given.borrow().iter().cloned().collect())
+        let main = all.iter().position(|f| q.main_fits.get() && f.path == q.exports[0]);
+        Self(all, registered, q.given.borrow().iter().cloned().collect(), main)
     }
 
     fn at(&self, path: &str) -> Option<usize> { self.0.iter().position(|f| f.path == function(path)) }
@@ -315,7 +317,7 @@ impl Functions {
         let (found, why, trial) = match stuck {
             Stuck::NoHelp => return None,
             Stuck::CallsItself(name, file) => (self.named(name, file).and_then(free), "it calls itself".into(), None),
-            Stuck::TooLarge(whole) => (self.parts(whole, &own).into_iter().find_map(|f| free(f.0)), format!("`{}` with it would be too much for one proof", shown(whole)), None),
+            Stuck::TooLarge(whole) => (self.3.filter(|&m| self.0[m].path == *whole).and_then(free).or_else(|| self.parts(whole, &own).into_iter().find_map(|f| free(f.0))), format!("`{}` with it would be too much for one proof", shown(whole)), None),
             Stuck::Much(whole, steps) => (
                 self.parts(whole, &own).into_iter().filter(|&(at, loops)| loops == 0 || self.loops(at)).take(TRIED).find_map(|f| free(f.0)),
                 format!("the proof about `{}` with it takes {} million steps, and one may take {}", shown(whole), steps / 1_000_000, STEPS / 1_000_000),

@@ -73,8 +73,8 @@ def build():
     place = OUT / "project"
     shutil.rmtree(place, ignore_errors=True)
     (place / "src").mkdir(parents=True)
-    for f in ROOT / "bench/programs/find_word/find_word.hthr", ROOT / "bench/programs/find_in_lanes/find_in_lanes.hthr", HERE / "parts.hthr": shutil.copy(f, place / "src")
-    (place / "heather.toml").write_text('[package]\nname = "search"\n\n[build]\nexports = ["find_word::find_word", "find_in_lanes::find_in_lanes", "parts::table_line", "parts::table_from", "parts::back"]\n')
+    for f in ROOT / "bench/programs/find_word/find_word.hthr", ROOT / "bench/programs/find_in_lanes/find_in_lanes.hthr", HERE / "parts.hthr", HERE / "near.hthr": shutil.copy(f, place / "src")
+    (place / "heather.toml").write_text('[package]\nname = "search"\n\n[build]\nexports = ["find_word::find_word", "find_in_lanes::find_in_lanes", "parts::table_line", "parts::table_from", "parts::back", "near::near_number", "near::near_alone", "near::near_code"]\n')
     sh(ROOT / "scripts/capped", HEATHER, "build", "--cache", CACHE, cwd=place, env={**os.environ, "CPU_SECONDS": "900"})
     sh(ROOT / "scripts/capped", HEATHER, "build", HERE / "cat.hthr", "--out", OUT / "cat", "--cache", CACHE, env={**os.environ, "CPU_SECONDS": "900"})
     sh("gcc", "-O2", "-g1", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", place / "target", HERE / "frame.c", place / "target/search.o", OUT / "crates/release/libsearch_with_crates.a", "-Wl,-z,noexecstack", "-o", FRAME)
@@ -89,7 +89,7 @@ def commands(what, pattern):
     """Each program with the same question. `{}` is the file."""
     f = ["--no-unicode"] if pattern else ["-F"]
     rg = [RG, "--no-config", "-j1", "--color", "never", *f]
-    ours = "heather-both" if pattern else "heather-word"
+    ours = "heather-near" if pattern else "heather-word"
     return {
         "rg": [*rg, "--", what, "{}"],
         "rg, pieces": [*rg, "--no-mmap", "--", what, "{}"],
@@ -97,7 +97,7 @@ def commands(what, pattern):
         "ours": [FRAME, "map", ours, what, "{}"],
         "ours, pieces": [FRAME, "256", ours, what, "{}"],
         "ours, 4 KB": [FRAME, "4", ours, what, "{}"],
-        **({v: [FRAME, "256", f, what, "{}"] for v, f in (("ours, table", "heather-table"), ("ours, start", "heather-skip"))} if pattern else {}),
+        **({v: [FRAME, "256", f, what, "{}"] for v, f in (("ours, word", "heather-both"), ("ours, table", "heather-table"), ("ours, start", "heather-skip"))} if pattern else {}),
         "rust, pieces": [FRAME, "256", "rust-regex" if pattern else "rust-word", what, "{}"],
     }
 
@@ -133,7 +133,7 @@ def perf():
 # The first that fits a frame, from the innermost on, says what a sample was for. `kernel` ones are looked for first.
 KERNEL = [("printing", r"ksys_write|vfs_write|do_writev"), ("reading", r"ksys_read|vfs_read|filemap_map_pages|filemap_fault|do_read_fault|do_fault_around|madvise"), ("unmapping", r"exit_mmap|unmap_vmas|zap_p|__x64_sys_munmap|tlb_finish"),
           ("starting", r".")]
-USER = [("finding the word", r"memmem|packedpair|find_word|heather_word|libc_word|memchr3|teddy"), ("the table", r"table_line|heather_table|hybrid|dfa|onepass|pikevm|backtrack"),
+USER = [("finding the word", r"memmem|packedpair|find_word|heather_word|libc_word|memchr3|teddy|near"), ("the table", r"table_line|heather_table|hybrid|dfa|onepass|pikevm|backtrack"),
         ("ends of lines", r"memchr|memrchr|find_in_lanes|\bback\b|lines::"), ("printing", r"grep_printer|termcolor|grep_cli|memmove|memcpy|\bprint\b|\bflush\b|io5Write|BufWriter|LineWriter"),
         ("around each line", r"grep_searcher|grep_regex|grep_matcher|regex_automata|\bsearch\b|\bpieces\b"), ("starting", r".")]
 
@@ -187,7 +187,7 @@ def main():
             for v, c in all_.items(): times[v].append(run(c, file, out))
         case["ms"] = {v: statistics.median(t) for v, t in times.items()}
         # Without the program around it.
-        finders = ["heather-both", "heather-table", "heather-skip", "c-table", "c-skip", "rust-regex", *(["c-near"] if what_near(case) else [])] if case["pattern"] else ["heather-word", "libc-word", "rust-word", "heather-table"]
+        finders = ["heather-near", "heather-both", "heather-table", "heather-skip", "c-table", "c-skip", "rust-regex", *(["c-near"] if what_near(case) else [])] if case["pattern"] else ["heather-word", "libc-word", "rust-word", "heather-table"]
         case["cycles"] = {}
         answers = set()
         for f in finders:
@@ -219,12 +219,12 @@ def tables(found, nothing, copies):
     out = ["## Whole programs, in milliseconds\n", table(["text", "looked for", "", "lines", "rg", "grep", "ours", "ours ÷ rg"],
         [[*ask(c), c["asks"], f"{c['lines']:,}", ms(c, "rg"), ms(c, "grep"), ms(c, "ours, pieces"), f"**{c['ms']['ours, pieces'] / c['ms']['rg']:.1f}**"] for c in found]
         + [["an empty file", "", "only starting", "", *(f"{nothing[v]:.1f}" for v in ("rg", "grep", "ours, pieces")), ""]])]
-    more = [("rg, pieces", "rg without `mmap`"), ("ours", "ours with `mmap`"), ("ours, 4 KB", "ours, 4 KB at a time"), ("rust, pieces", "our frame, with what rg searches with"), ("ours, table", "ours, the table alone"), ("ours, start", "the table with a loop for its start")]
+    more = [("rg, pieces", "rg without `mmap`"), ("ours", "ours with `mmap`"), ("ours, 4 KB", "ours, 4 KB at a time"), ("rust, pieces", "our frame, with what rg searches with"), ("ours, word", "a word, then the table"), ("ours, table", "ours, the table alone"), ("ours, start", "the table with a loop for its start")]
     out += ["The same with other choices:\n", table(["text", "looked for", *(name for _, name in more)], [[*ask(c), *(ms(c, v) for v, _ in more)] for c in found])]
     out += ["Only reading and printing, all of the text, 4 KB at a time ([cat.hthr](cat.hthr)) or 128 KB (`cat`):\n", table(["text", "`cat`", "ours, all in Heather"], [[t, f"{c['cat']:.1f}", f"{c['ours']:.1f}"] for t, c in copies.items()])]
     out += ["## Only the search, in cycles for a byte\n", "The text is in memory already, and nothing is printed.\n"]
     words = [("heather-word", "`find_word`"), ("rust-word", "Rust's `memchr`"), ("libc-word", "C's `memmem`"), ("heather-table", "a table for the word")]
-    patterns = [("heather-both", "a word, then the table"), ("heather-table", "the table alone"), ("heather-skip", "with a loop for its start"), ("c-near", "only around the dot"), ("rust-regex", "Rust's `regex`"), ("c-table", "the table in C"), ("c-skip", "its start too, in C")]
+    patterns = [("heather-near", "by two of its letters"), ("heather-both", "a word, then the table"), ("heather-table", "the table alone"), ("heather-skip", "with a loop for its start"), ("c-near", "only around the dot"), ("rust-regex", "Rust's `regex`"), ("c-table", "the table in C"), ("c-skip", "its start too, in C")]
     for finders, some in (words, [c for c in found if not c["pattern"]]), (patterns, [c for c in found if c["pattern"]]):
         if some: out.append(table(["text", "looked for", *(name for _, name in finders)], [[*ask(c), *(f"{c['cycles'][v]:.2f}" if v in c["cycles"] else "" for v, _ in finders)] for c in some]))
     if all("parts" in c for c in found):

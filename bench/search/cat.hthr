@@ -1,5 +1,6 @@
 // The files with these names, one after the other: what a program in Heather needs for reading and printing, without a search.
 import std::std;
+import std::world::copy;
 import std::world::disk;
 import std::world::error;
 import std::world::files;

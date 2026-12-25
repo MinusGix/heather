@@ -7,7 +7,7 @@ created: 2026-12-25
 updated: 2026-12-25
 ---
 
-`time_counted`, `time_paid` and `time_by_answer` ([README](../lib/std/cost/README.md#running-time)) find the time of 31 of the 40 programs of the [race](../bench/README.md). What the others show:
+`time_counted` and `time_by_answer` ([README](../lib/std/cost/README.md#running-time)) find the time of 31 of the 40 programs of the [race](../bench/README.md). What the others show:
 
 | What it would have to see | Program | Where one sees it |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ For `lz4` the search for a plan ([find.hthr](../lib/std/cost/native/paying/find.
 Two smaller things:
 
 - **No minus in a bound.** `string_end(xs, n, i, fits)` goes from `i` to its answer, and takes about `9 * (end - i)`. The bound that is found is `9 * end + 4`, since a formula is a sum of products ([formula.hthr](../lib/std/cost/native/formula.hthr)).
-- **After the optimizer** (`code_time_paid`) the merge has its time. The bubble pass hasn't: its bound needs `0 < n`, which the source proves, and the optimizer drops such facts once it has used them. For `json_scan` the kernel runs out of steps.
+- **After the optimizer** (`code_time_counted`) the merge has its time. The bubble pass hasn't: its bound needs `0 < n`, which the source proves, and the optimizer drops such facts once it has used them. For `json_scan` the kernel runs out of steps.
 - **`time_by_answer`** is only for the code as it was read. It has to know that the code gives what the function gives, and nobody has told it so of the optimizer's code.
 
 ## Done when
