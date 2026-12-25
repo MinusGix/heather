@@ -630,6 +630,7 @@ std::memory::vec::right::VecAt::moved_on
 std::memory::vec::right::VecAt::next_is
 # std::number: some compute with numbers. The others are `ring` on `Mod(n)`, and equations of functions (issues/small-kernel-opens-structures-first.md)
 std::number::barrett::barrett_computes
+std::number::certificate::seventeen
 std::number::chinese::sun_tzu
 std::number::chinese::three_and_five
 std::number::coprime::nine_and_sixteen
@@ -640,6 +641,14 @@ std::number::fractions::Rat::reduced_example
 std::number::gcd::bezout_computes
 std::number::gcd::gcd_computes
 std::number::gcd::lcm_computes
+std::number::known_primes::Prime::curve25519
+std::number::known_primes::Prime::ed25519_order
+std::number::known_primes::Prime::goldilocks
+std::number::known_primes::Prime::mersenne_127
+std::number::known_primes::Prime::mersenne_61
+std::number::known_primes::Prime::nist_p256
+std::number::known_primes::Prime::poly1305
+std::number::known_primes::Prime::secp256k1
 std::number::limbs::add_limbs_value
 std::number::limbs::carry_limbs_value
 std::number::limbs::mul_1305
@@ -667,6 +676,8 @@ std::number::rsa::SecretKey::example
 std::number::rsa::SecretKey::example_back
 std::number::rsa::SecretKey::example_sent
 std::number::sieve::primes_below_30
+std::number::word_ring::half_is_open
+std::number::word_ring::third
 std::number::words::u32_barrett
 std::number::words::u32_div_ten
 std::number::words::u32_montgomery
