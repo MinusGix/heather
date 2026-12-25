@@ -1361,6 +1361,7 @@ import std::world::disk;
 import std::world::files;
 import std::world::output;
 import std::world::read;
+import std::world::copy;
 
 fn print_file<R: Read, D: Files<R>>(disk: &mut D, name: Text, out: &mut Output) → Result<Unit, CopyError> {
     let mut file := disk.open(name).map_err(CopyError::reading)?;
@@ -1469,6 +1470,7 @@ fn a_program_gets_its_arguments() {
     let imports = SAYS.split("fn main").next().unwrap().trim_end();
     at.write("all.hthr", &format!("{imports}
 import std::world::read;
+import std::world::copy;
 import std::world::write;
 
 fn main<R: Read, O: Write, E: Write>(errors: &mut E, input: &mut R, args: List<Text>, out: &mut O) → u8 {{
@@ -1516,6 +1518,7 @@ import std::world::error;
 import std::world::files;
 import std::world::output;
 import std::world::read;
+import std::world::copy;
 import std::world::tell;
 import std::world::text;
 import std::world::write;
