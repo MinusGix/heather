@@ -11,17 +11,62 @@ namespace Native {
         namespace InHeap {
             // # Where it asks
 
-            theorem since_self(k: Lent, a, b: Value, is: a = b): Since(k, a)(b) {
-                λ _ => ⟨[], append_nil(asked_of(a)).trans(mapped(asked_of, is))⟩
+            // At `w` there is a thing of this kind, and it is `a` or a later one.
+            fn Later_at(k: Lent, a: Value, w: Outside) → Sort { ∃ b: Value, (w(k) = Some(b)) × Earlier(a, b) }
+
+            theorem same_at(k: Lent, a: Value, w: Outside, is: w(k) = Some(a)): Later_at(k, a, w) {
+                ⟨a, (is, ⟨[], append_nil(asked_of(a))⟩)⟩
             }
 
-            // The step has seen that the newest thing of this kind is ours.
+            theorem same_place(
+                k: Lent, a: Value, w, u: Outside,
+                is: w(k) = u(k),
+                h: Later_at(k, a, u),
+            ): Later_at(k, a, w) {
+                ⟨h.witness, (is.trans(h.proof.fst), h.proof.snd)⟩
+            }
+
+            theorem thing_is(x: Value, k: Lent, b: Value): thing_in(x, k) = Some(b) → b.ty = Ty::thing(k) {
+                match x {
+                    mk(u, y) => match u {
+                        thing(l) => match same_: l.same_(k).is_some() {
+                            true =>
+                                λ is => mapped(λ(v: Value) => v.ty, Option::some_inj(_, _, is)).symm.trans(mapped(λ(l: Lent) => Ty::thing(l), same_kind(l, k, same_))),
+                            false => λ no => Option::none_ne_some(_, no, _),
+                        },
+                        _ => λ no => Option::none_ne_some(_, no, _),
+                    },
+                }
+            }
+
+            theorem newest_kind(vals: Table<Value>, k: Lent, b: Value, n: ℕ):
+                newest_in(vals, k, n) = Some(b) → b.ty = Ty::thing(k)
+            {
+                match n {
+                    0 => λ no => Option::none_ne_some(_, no, _),
+                    n + 1 with (ih) => {
+                        have by_side: (o: Option<Value>) → vals.get(n).bind(λ v => thing_in(v, k)) = o → or_older(o, newest_in(vals, k, n)) = Some(b) → b.ty = Ty::thing(k) := λ o => match o {
+                            None => λ _ is => ih(is),
+                            Some(x) => λ at_ is => {
+                                let v := Option::bind_split(_, _, _, at_);
+                                thing_is(v.witness, k, b)(v.proof.right.trans(is))
+                            },
+                        };
+                        λ is => by_side(_, Refl(), is)
+                    },
+                }
+            }
+
+            // The step has seen that there is a newest thing of this kind, and that it is ours.
             theorem newest_there(
-                now: Now, vals: Table<Value>, k: Lent, b: Value,
+                now: Now, vals: Table<Value>, k: Lent,
                 right: Things_right(now, vals),
-                is: newest_in(vals, k, vals.size) = Some(b),
                 mine: List<Lent>,
-            ): newest_ours(now, mine) → is_kind(k, mine) → ∃ v: ℕ, (vals.get(v) = Some(b)) × Places::has(now.ours, v) {
+            ):
+                newest_ours(now, mine)
+                    → is_kind(k, mine)
+                    → ∃ v: ℕ, ∃ b: Value, (vals.get(v) = Some(b)) × (newest_in(vals, k, vals.size) = Some(b)) × Places::has(now.ours, v)
+            {
                 match mine {
                     [] => λ _ no => impossible_tf(no.symm),
                     [l, ..ls] with (ih) => λ ours lent => {
@@ -32,12 +77,12 @@ namespace Native {
                                 have by_side: (o: Option<ℕ>) → newest(now.things, l) = o → (match o {
                                     None => false,
                                     Some(n) => Places::has(now.ours, n),
-                                }) = true → ∃ v: ℕ, (vals.get(v) = Some(b)) × Places::has(now.ours, v) := λ o => match o {
+                                }) = true → ∃ v: ℕ, ∃ b: Value, (vals.get(v) = Some(b)) × (newest_in(vals, k, vals.size) = Some(b)) × Places::has(now.ours, v) := λ o => match o {
                                     None => λ _ no => impossible_tf(no.symm),
                                     Some(v) => λ at_ mine => {
                                         let x :=
                                             right(k, v, mapped(newest(now.things), same_kind(k, l, same_)).trans(at_));
-                                        ⟨v, (x.proof.fst.trans(x.proof.snd.symm.trans(is)), mine)⟩
+                                        ⟨v, ⟨x.witness, (x.proof.fst, (x.proof.snd, mine))⟩⟩
                                     },
                                 };
                                 by_side(newest(now.things, l), Refl(), two.fst)
@@ -48,16 +93,18 @@ namespace Native {
             }
 
             theorem ours_there(
-                { ts: Scope }, e: Env(ts), now: Now, k: Lent, a, b: Value, mine: List<Lent>,
+                { ts: Scope }, e: Env(ts), now: Now, k: Lent, a: Value, mine: List<Lent>, w: Outside,
                 right: Things_right(now, e.vals),
                 ours: Ours_since(k, a, now, e.vals),
                 still: newest_ours(now, mine),
                 lent: is_kind(k, mine),
-                is: outside(e)(k) = Some(b),
-            ): Since(k, a)(b) {
-                let v :=
-                    newest_there(now, e.vals, k, b, right, mapped(newest_in(e.vals, k), env_size(e)).trans(is), mine)(still, lent);
-                ours(v.witness, b, v.proof.fst, v.proof.snd)
+                is: w(k) = outside(e)(k),
+            ): Later_at(k, a, w) {
+                let v := newest_there(now, e.vals, k, right, mine)(still, lent);
+                let b := v.proof;
+                have at_: outside(e)(k) = Some(b.witness) :=
+                    mapped(newest_in(e.vals, k), env_size(e)).symm.trans(b.proof.snd.fst);
+                ⟨b.witness, (is.trans(at_), ours(v.witness, b.witness, b.proof.fst, b.proof.snd.snd, newest_kind(e.vals, k, b.witness, ts.size)(at_)))⟩
             }
 
             // # Rounds
@@ -102,7 +149,7 @@ namespace Native {
             struct Later_calls(D: Does, C: Comes, G: Plans, k: Lent, a: Value) {
                 since: Calls_since(k, a, D),
                 quiet: (f: Native::Routine) → G(f.name) = None → (v: Vals(f.params)) → (n: Wanted) → (w: Outside) → C(f, v, n, w) → Empty,
-                asks: (f: Native::Routine) → (takes: List<Bool>) → G(f.name) = Some(takes) → (v: Vals(f.params)) → (n: Wanted) → (w: Outside) → C(f, v, n, w) → is_kind(k, things_of(f.params)) → All_since(k, a, listed(f.params)(v)) → (b: Value) → w(k) = Some(b) → Since(k, a)(b),
+                asks: (f: Native::Routine) → (takes: List<Bool>) → G(f.name) = Some(takes) → (v: Vals(f.params)) → (n: Wanted) → (w: Outside) → C(f, v, n, w) → is_kind(k, things_of(f.params)) → All_since(k, a, listed(f.params)(v)) → Later_at(k, a, w),
             }
 
             fn Steps_later(
@@ -115,7 +162,7 @@ namespace Native {
                 c: Code(outs, ts),
                 step: Coded,
             ) → Sort {
-                (ls: List<Label>) → (now: Now) → (d: Raw) → step(ls, now) = Out::ok(d) → (e: Env(ts)) → Things_right(now, e.vals) → Ours_since(k, a, now, e.vals) → (n: Wanted) → (w: Outside) → Asks(D, C, outs, ts, c)(e, n, w) → (b: Value) → w(k) = Some(b) → Since(k, a)(b)
+                (ls: List<Label>) → (now: Now) → (d: Raw) → step(ls, now) = Out::ok(d) → (e: Env(ts)) → Things_right(now, e.vals) → Ours_since(k, a, now, e.vals) → (n: Wanted) → (w: Outside) → Asks(D, C, outs, ts, c)(e, n, w) → Later_at(k, a, w)
             }
 
             theorem first_later(
@@ -123,9 +170,9 @@ namespace Native {
                 used: ℕ → Bool, step: Coded,
                 h: Steps_later(D, C, k, a, outs, ts, c, step),
             ): Steps_later(D, C, k, a, outs, ts, c, first_give(H, used, ts.size, step)) {
-                λ ls now d is e right ours n w asks b is_b => {
+                λ ls now d is e right ours n w asks => {
                     let g := given_first(H, _)(_, _, d, is);
-                    h(ls, g.next, g.c, g.went, e, things_as(now, g.next, e.vals, g.things, right), λ v x there in_ => ours(v, x, there, g.ours(v, in_)), n, w, asks, b, is_b)
+                    h(ls, g.next, g.c, g.went, e, things_as(now, g.next, e.vals, g.things, right), λ v x there in_ => ours(v, x, there, g.ours(v, in_)), n, w, asks)
                 }
             }
 
@@ -137,44 +184,44 @@ namespace Native {
             ): Steps_later(D, C, k, a, outs, ts, c, place(H, G, mine, outs, ts, c)) {
                 match c {
                     jump(_, _, _, _, _) => λ _ _ _ _ _ _ _ _ _ no => false_elim(no),
-                    set(outs, ts, o, xs, rest_) with (rest) => first_later(H, D, C, k, a, outs, ts, Code::set(outs, ts, o, xs, rest_), λ v => mentions(v, outs, ts, Code::set(outs, ts, o, xs, rest_)), set_here(H, mine, ts, o, number_in(native::op::Native::takes(o), xs), place(H, G, mine, outs, ts.push(native::op::Native::gives(o)), rest_)), λ ls now d is e right ours n w asks b is_b => {
+                    set(outs, ts, o, xs, rest_) with (rest) => first_later(H, D, C, k, a, outs, ts, Code::set(outs, ts, o, xs, rest_), λ v => mentions(v, outs, ts, Code::set(outs, ts, o, xs, rest_)), set_here(H, mine, ts, o, number_in(native::op::Native::takes(o), xs), place(H, G, mine, outs, ts.push(native::op::Native::gives(o)), rest_)), λ ls now d is e right ours n w asks => {
                         let ok_ := asked_ok(_, _, _, _, d)(is);
                         let now1 := at_value(ts.size, now);
                         match asks {
                             Inl(at_) => {
                                 have asks_: takes_memory(o) :=
                                     asks_memory(H, o, ts.size, _, ls, mine, now1, _, d, ok_.fst, _, n, at_.fst);
-                                ours_there(e, now1, k, a, b, mine, right, ours, ok_.snd(asks_).snd, lent, at_.snd(k).symm.trans(is_b))
+                                ours_there(e, now1, k, a, mine, w, right, ours, ok_.snd(asks_).snd, lent, at_.snd(k))
                             },
                             Inr(later) => {
                                 let s :=
                                     set_on(H, o, ts.size, number_in(native::op::Native::takes(o), xs), ls, mine, now1, _, d, ok_.fst);
                                 let no := op_no_thing(o, not_poke(H, o, _, _, ls, mine, _, _, d)(ok_.fst));
-                                rest(ls, s.next, s.c, s.went, _, things_same(now1, s.next, e.vals, _, s.things, λ k => no_thing_in(_, k)(no), right), set_since(k, a, e, now1, _, s, _, no, ours), n, w, later.snd, b, is_b)
+                                rest(ls, s.next, s.c, s.went, _, things_same(now1, s.next, e.vals, _, s.things, λ k => no_thing_in(_, k)(no), right), set_since(k, a, e, now1, _, s, _, no, ours), n, w, later.snd)
                             },
                         }
                     }),
-                    branch(outs, ts, c, yes_, no_) with (yes, no) => first_later(H, D, C, k, a, outs, ts, Code::branch(outs, ts, c, yes_, no_), λ v => mentions(v, outs, ts, Code::branch(outs, ts, c, yes_, no_)), branch_here(ts.size, c.n, place(H, G, mine, outs, ts, yes_), place(H, G, mine, outs, ts, no_)), λ ls now d is e right ours n w asks b is_b => {
+                    branch(outs, ts, c, yes_, no_) with (yes, no) => first_later(H, D, C, k, a, outs, ts, Code::branch(outs, ts, c, yes_, no_), λ v => mentions(v, outs, ts, Code::branch(outs, ts, c, yes_, no_)), branch_here(ts.size, c.n, place(H, G, mine, outs, ts, yes_), place(H, G, mine, outs, ts, no_)), λ ls now d is e right ours n w asks => {
                         let two := both_went(_, _, _, d, with_found_ok(_, _, d, is).went);
-                        taken_to(Native::look(e, c), λ asks => yes(ls, now, two.first, two.one, e, right, ours, n, w, asks, b, is_b), λ asks => no(ls, now, two.second, two.two, e, right, ours, n, w, asks, b, is_b))(asks)
+                        taken_to(Native::look(e, c), λ asks => yes(ls, now, two.first, two.one, e, right, ours, n, w, asks), λ asks => no(ls, now, two.second, two.two, e, right, ours, n, w, asks))(asks)
                     }),
-                    block(outs, ts, us, first_, then_) with (first, then) => first_later(H, D, C, k, a, outs, ts, Code::block(outs, ts, us, first_, then_), λ v => mentions(v, outs, ts, Code::block(outs, ts, us, first_, then_)), block_here(H, ts.size, us, older_than(ts.size, way_used(used_on_ways(G, [us, ..outs], ts, first_), 0)), changes(G, [us, ..outs], ts, first_), λ v => mentions(v, outs, Table::push_all(us)(ts), then_), place(H, G, mine, [us, ..outs], ts, first_), place(H, G, mine, outs, Table::push_all(us)(ts), then_)), λ ls now d is e right ours n w asks b is_b => {
+                    block(outs, ts, us, first_, then_) with (first, then) => first_later(H, D, C, k, a, outs, ts, Code::block(outs, ts, us, first_, then_), λ v => mentions(v, outs, ts, Code::block(outs, ts, us, first_, then_)), block_here(H, ts.size, us, older_than(ts.size, way_used(used_on_ways(G, [us, ..outs], ts, first_), 0)), changes(G, [us, ..outs], ts, first_), λ v => mentions(v, outs, Table::push_all(us)(ts), then_), place(H, G, mine, [us, ..outs], ts, first_), place(H, G, mine, outs, Table::push_all(us)(ts), then_)), λ ls now d is e right ours n w asks => {
                         let used := older_than(ts.size, way_used(used_on_ways(G, [us, ..outs], ts, first_), 0));
                         let l :=
                             between(ls, used, changes(G, [us, ..outs], ts, first_), λ v => mentions(v, outs, Table::push_all(us)(ts), then_), now);
                         let two := both_went(_, _, _, d, is);
                         let now2 := spends(now, used, ts.size);
                         match asks {
-                            Inl(in_) => first([l, ..ls], now, two.first, two.one, e, right, ours, n, w, in_, b, is_b),
+                            Inl(in_) => first([l, ..ls], now, two.first, two.one, e, right, ours, n, w, in_),
                             Inr(later) => {
                                 let v := later.witness;
                                 have one: On_since(k, a, [l, ..ls], e.vals, returned([us, ..outs])(Inl(v))) :=
                                     goes_since(H, G, mine, D, k, a, calls.since, [us, ..outs], ts, first_)([l, ..ls], now, two.first, two.one, e, ours, Inl(v), later.proof.fst);
-                                then(ls, _, two.second, two.two, push_vals(us)(ts, e, v), behind_things(H, l.keeps, l.heap, us, ts, e, now, now2, Refl(), v, right), behind_since(k, a, H, l.keeps, l.heap, us, ts, e, now2, v, one.kept, one.come_), n, w, later.proof.snd, b, is_b)
+                                then(ls, _, two.second, two.two, push_vals(us)(ts, e, v), behind_things(H, l.keeps, l.heap, us, ts, e, now, now2, Refl(), v, right), behind_since(k, a, H, l.keeps, l.heap, us, ts, e, now2, v, one.kept, one.come_), n, w, later.proof.snd)
                             },
                         }
                     }),
-                    repeat(outs, ts, us, start_, body_) with (body) => first_later(H, D, C, k, a, outs, ts, Code::repeat(outs, ts, us, start_, body_), λ v => mentions(v, outs, ts, Code::repeat(outs, ts, us, start_, body_)), repeat_here(H, ts.size, us, number_in(us, start_), changes(G, [us, ..outs], Table::push_all(us)(ts), body_), place(H, G, mine, [us, ..outs], Table::push_all(us)(ts), body_)), λ ls now d is e right ours n w asks b is_b => {
+                    repeat(outs, ts, us, start_, body_) with (body) => first_later(H, D, C, k, a, outs, ts, Code::repeat(outs, ts, us, start_, body_), λ v => mentions(v, outs, ts, Code::repeat(outs, ts, us, start_, body_)), repeat_here(H, ts.size, us, number_in(us, start_), changes(G, [us, ..outs], Table::push_all(us)(ts), body_), place(H, G, mine, [us, ..outs], Table::push_all(us)(ts), body_)), λ ls now d is e right ours n w asks => {
                         let xs := number_in(us, start_);
                         let on := hand_on_ok(once_in(us)(xs))(_, _, d, with_found_ok(_, _, d, is).went);
                         let heap :=
@@ -188,24 +235,24 @@ namespace Native {
                         let v := asks.witness;
                         have all: All_since(k, a, listed(us)(v)) :=
                             some_rounds_keep::<Vals(us)>(λ s t => Native::Goes(D, [us, ..outs], Table::push_all(us)(ts), body_)(push_vals(us)(ts, e, s), Inl(t)), λ s => All_since(k, a, listed(us)(s)), each, asks.proof.fst)(once_since(k, a, now, e.vals, ours, us)(xs, _, numbers_there(e, us)(start_), λ u in_ => on.on.gone(u, in_).snd));
-                        body([l, ..ls], _, c.inner, c.went, push_vals(us)(ts, e, v), behind_things(H, on.after.ours, heap, us, ts, e, now, on.after, on.on.things, v, right), behind_since(k, a, H, on.after.ours, heap, us, ts, e, on.after, v, kept, all), n, w, asks.proof.snd, b, is_b)
+                        body([l, ..ls], _, c.inner, c.went, push_vals(us)(ts, e, v), behind_things(H, on.after.ours, heap, us, ts, e, now, on.after, on.on.things, v, right), behind_since(k, a, H, on.after.ours, heap, us, ts, e, on.after, v, kept, all), n, w, asks.proof.snd)
                     }),
-                    call(outs, ts, f, xs, to) => first_later(H, D, C, k, a, outs, ts, Code::call(outs, ts, f, xs, to), λ v => mentions(v, outs, ts, Code::call(outs, ts, f, xs, to)), call_here(H, G(f.name), mine, ts, f, number_in(f.params, xs), Outline::routes(_, f.ways)(to)), λ ls now d is e right ours n w asks b is_b => {
+                    call(outs, ts, f, xs, to) => first_later(H, D, C, k, a, outs, ts, Code::call(outs, ts, f, xs, to), λ v => mentions(v, outs, ts, Code::call(outs, ts, f, xs, to)), call_here(H, G(f.name), mine, ts, f, number_in(f.params, xs), Outline::routes(_, f.ways)(to)), λ ls now d is e right ours n w asks => {
                         let ok_ := asked_ok(_, _, _, _, d)(is);
                         let now1 := at_value(ts.size, now);
                         let args := Native::read(f.params, e)(xs);
                         let inner := asks.witness;
-                        have is_w: over(things_of(f.params), inner, outside(e))(k) = Some(b) :=
-                            asks.proof.snd(k).symm.trans(is_b);
-                        have by_plan: (o: Option<List<Bool>>) → G(f.name) = o → Since(k, a)(b) := λ o => match o {
+                        have at_: w(k) = on_side(is_kind(k, things_of(f.params)), inner(k), outside(e)(k)) :=
+                            asks.proof.snd(k);
+                        have by_plan: (o: Option<List<Bool>>) → G(f.name) = o → Later_at(k, a, w) := λ o => match o {
                             None => λ plan => false_elim(calls.quiet(f, plan, args, n, inner, asks.proof.fst)),
                             Some(takes) => λ plan => match goes: is_kind(k, things_of(f.params)) {
                                 false =>
-                                    ours_there(e, now1, k, a, b, mine, right, ours, ok_.snd(mapped(λ(o: Option<List<Bool>>) => o.is_some(), plan)).snd, lent, mapped(λ(b: Bool) => on_side(b, inner(k), outside(e)(k)), goes).symm.trans(is_w)),
+                                    ours_there(e, now1, k, a, mine, w, right, ours, ok_.snd(mapped(λ(o: Option<List<Bool>>) => o.is_some(), plan)).snd, lent, at_.trans(mapped(λ(b: Bool) => on_side(b, inner(k), outside(e)(k)), goes))),
                                 true => {
                                     let c :=
                                         called(H, ls, mine, f, number_in(f.params, xs), Outline::routes(outs, f.ways)(to), now1, G(f.name), d, ok_.fst);
-                                    calls.asks(f, takes, plan, args, n, inner, asks.proof.fst, goes, sent_since(k, a, now, e.vals, ours, f.params)(_, number_in(f.params, xs), _, numbers_there(e, f.params)(xs), λ u in_ => c.on.gone(u, in_).snd), b, mapped(λ(b: Bool) => on_side(b, inner(k), outside(e)(k)), goes).symm.trans(is_w))
+                                    same_place(k, a, w, inner, at_.trans(mapped(λ(b: Bool) => on_side(b, inner(k), outside(e)(k)), goes)), calls.asks(f, takes, plan, args, n, inner, asks.proof.fst, goes, sent_since(k, a, now, e.vals, ours, f.params)(_, number_in(f.params, xs), _, numbers_there(e, f.params)(xs), λ u in_ => c.on.gone(u, in_).snd)))
                                 },
                             },
                         };
@@ -220,7 +267,7 @@ namespace Native {
                 later: Later_calls(D, C, G, k, a),
                 asked: Calls_asked(D, C, G, k, a),
                 few: Few(D, C),
-                ordered: (f: Native::Routine) → (takes: List<Bool>) → G(f.name) = Some(takes) → (v: Vals(f.params)) → (n: Wanted) → (w: Outside) → C(f, v, n, w) → is_kind(k, things_of(f.params)) → w(k) = Some(a) → (m: Wanted) → (u: Outside) → C(f, v, m, u) → Beyond(m) → (b: Value) → u(k) = Some(b) → Since(k, a)(b),
+                ordered: (f: Native::Routine) → (takes: List<Bool>) → G(f.name) = Some(takes) → (v: Vals(f.params)) → (n: Wanted) → (w: Outside) → C(f, v, n, w) → is_kind(k, things_of(f.params)) → w(k) = Some(a) → (m: Wanted) → (u: Outside) → C(f, v, m, u) → Beyond(m) → Later_at(k, a, u),
             }
 
             fn Steps_ordered(
@@ -233,7 +280,7 @@ namespace Native {
                 c: Code(outs, ts),
                 step: Coded,
             ) → Sort {
-                (ls: List<Label>) → (now: Now) → (d: Raw) → step(ls, now) = Out::ok(d) → (e: Env(ts)) → Things_right(now, e.vals) → (n: Wanted) → (w: Outside) → Asks(D, C, outs, ts, c)(e, n, w) → w(k) = Some(a) → (m: Wanted) → (u: Outside) → Asks(D, C, outs, ts, c)(e, m, u) → Beyond(m) → (b: Value) → u(k) = Some(b) → Since(k, a)(b)
+                (ls: List<Label>) → (now: Now) → (d: Raw) → step(ls, now) = Out::ok(d) → (e: Env(ts)) → Things_right(now, e.vals) → (n: Wanted) → (w: Outside) → Asks(D, C, outs, ts, c)(e, n, w) → w(k) = Some(a) → (m: Wanted) → (u: Outside) → Asks(D, C, outs, ts, c)(e, m, u) → Beyond(m) → Later_at(k, a, u)
             }
 
             theorem first_ordered(
@@ -241,9 +288,9 @@ namespace Native {
                 used: ℕ → Bool, step: Coded,
                 h: Steps_ordered(D, C, k, a, outs, ts, c, step),
             ): Steps_ordered(D, C, k, a, outs, ts, c, first_give(H, used, ts.size, step)) {
-                λ ls now d is e right n w asks is_a m u asks2 many b is_b => {
+                λ ls now d is e right n w asks is_a m u asks2 many => {
                     let g := given_first(H, _)(_, _, d, is);
-                    h(ls, g.next, g.c, g.went, e, things_as(now, g.next, e.vals, g.things, right), n, w, asks, is_a, m, u, asks2, many, b, is_b)
+                    h(ls, g.next, g.c, g.went, e, things_as(now, g.next, e.vals, g.things, right), n, w, asks, is_a, m, u, asks2, many)
                 }
             }
 
@@ -270,7 +317,7 @@ namespace Native {
                 let few := calls.few;
                 match c {
                     jump(_, _, _, _, _) => λ _ _ _ _ _ _ _ _ no => false_elim(no),
-                    set(outs, ts, o, xs, rest_) with (rest) => first_ordered(H, D, C, k, a, outs, ts, Code::set(outs, ts, o, xs, rest_), λ v => mentions(v, outs, ts, Code::set(outs, ts, o, xs, rest_)), set_here(H, mine, ts, o, number_in(native::op::Native::takes(o), xs), place(H, G, mine, outs, ts.push(native::op::Native::gives(o)), rest_)), λ ls now d is e right n w asks is_a m u asks2 many b is_b => {
+                    set(outs, ts, o, xs, rest_) with (rest) => first_ordered(H, D, C, k, a, outs, ts, Code::set(outs, ts, o, xs, rest_), λ v => mentions(v, outs, ts, Code::set(outs, ts, o, xs, rest_)), set_here(H, mine, ts, o, number_in(native::op::Native::takes(o), xs), place(H, G, mine, outs, ts.push(native::op::Native::gives(o)), rest_)), λ ls now d is e right n w asks is_a m u asks2 many => {
                         let ok_ := asked_ok(_, _, _, _, d)(is);
                         let now1 := at_value(ts.size, now);
                         let v := Native::read(native::op::Native::takes(o), e)(xs);
@@ -282,7 +329,7 @@ namespace Native {
                         match asks2 {
                             Inl(at2) => match asks {
                                 Inl(at_) =>
-                                    since_self(k, a, b, Option::some_inj(_, _, is_a.symm.trans(at_.snd(k).trans(at2.snd(k).symm.trans(is_b))))),
+                                    same_at(k, a, u, at2.snd(k).trans(at_.snd(k).symm.trans(is_a))),
                                 Inr(later) => false_elim(not_both(m, op_few(o)(v, m, later.fst, at2.fst), many)),
                             },
                             Inr(later2) => match asks {
@@ -291,18 +338,18 @@ namespace Native {
                                         asks_memory(H, o, ts.size, _, ls, mine, now1, _, d, ok_.fst, _, n, at_.fst);
                                     let ours :=
                                         ours_newest(e, now1, right, ok_.snd(asks_).fst, k, a, at_.snd(k).symm.trans(is_a));
-                                    asks_later(H, G, mine, D, C, k, a, calls.later, lent, outs, ts.push(native::op::Native::gives(o)), rest_)(ls, s.next, s.c, s.went, _, right2, set_since(k, a, e, now1, _, s, _, no, ours), m, u, later2.snd, b, is_b)
+                                    asks_later(H, G, mine, D, C, k, a, calls.later, lent, outs, ts.push(native::op::Native::gives(o)), rest_)(ls, s.next, s.c, s.went, _, right2, set_since(k, a, e, now1, _, s, _, no, ours), m, u, later2.snd)
                                 },
                                 Inr(later) =>
-                                    rest(ls, s.next, s.c, s.went, _, right2, n, w, later.snd, is_a, m, u, later2.snd, many, b, is_b),
+                                    rest(ls, s.next, s.c, s.went, _, right2, n, w, later.snd, is_a, m, u, later2.snd, many),
                             },
                         }
                     }),
-                    branch(outs, ts, c, yes_, no_) with (yes, no) => first_ordered(H, D, C, k, a, outs, ts, Code::branch(outs, ts, c, yes_, no_), λ v => mentions(v, outs, ts, Code::branch(outs, ts, c, yes_, no_)), branch_here(ts.size, c.n, place(H, G, mine, outs, ts, yes_), place(H, G, mine, outs, ts, no_)), λ ls now d is e right n w asks is_a m u asks2 many b is_b => {
+                    branch(outs, ts, c, yes_, no_) with (yes, no) => first_ordered(H, D, C, k, a, outs, ts, Code::branch(outs, ts, c, yes_, no_), λ v => mentions(v, outs, ts, Code::branch(outs, ts, c, yes_, no_)), branch_here(ts.size, c.n, place(H, G, mine, outs, ts, yes_), place(H, G, mine, outs, ts, no_)), λ ls now d is e right n w asks is_a m u asks2 many => {
                         let two := both_went(_, _, _, d, with_found_ok(_, _, d, is).went);
-                        taken_both(Native::look(e, c), λ asks asks2 => yes(ls, now, two.first, two.one, e, right, n, w, asks, is_a, m, u, asks2, many, b, is_b), λ asks asks2 => no(ls, now, two.second, two.two, e, right, n, w, asks, is_a, m, u, asks2, many, b, is_b))(asks, asks2)
+                        taken_both(Native::look(e, c), λ asks asks2 => yes(ls, now, two.first, two.one, e, right, n, w, asks, is_a, m, u, asks2, many), λ asks asks2 => no(ls, now, two.second, two.two, e, right, n, w, asks, is_a, m, u, asks2, many))(asks, asks2)
                     }),
-                    block(outs, ts, us, first_, then_) with (first, then) => first_ordered(H, D, C, k, a, outs, ts, Code::block(outs, ts, us, first_, then_), λ v => mentions(v, outs, ts, Code::block(outs, ts, us, first_, then_)), block_here(H, ts.size, us, older_than(ts.size, way_used(used_on_ways(G, [us, ..outs], ts, first_), 0)), changes(G, [us, ..outs], ts, first_), λ v => mentions(v, outs, Table::push_all(us)(ts), then_), place(H, G, mine, [us, ..outs], ts, first_), place(H, G, mine, outs, Table::push_all(us)(ts), then_)), λ ls now d is e right n w asks is_a m u asks2 many b is_b => {
+                    block(outs, ts, us, first_, then_) with (first, then) => first_ordered(H, D, C, k, a, outs, ts, Code::block(outs, ts, us, first_, then_), λ v => mentions(v, outs, ts, Code::block(outs, ts, us, first_, then_)), block_here(H, ts.size, us, older_than(ts.size, way_used(used_on_ways(G, [us, ..outs], ts, first_), 0)), changes(G, [us, ..outs], ts, first_), λ v => mentions(v, outs, Table::push_all(us)(ts), then_), place(H, G, mine, [us, ..outs], ts, first_), place(H, G, mine, outs, Table::push_all(us)(ts), then_)), λ ls now d is e right n w asks is_a m u asks2 many => {
                         let used := older_than(ts.size, way_used(used_on_ways(G, [us, ..outs], ts, first_), 0));
                         let l :=
                             between(ls, used, changes(G, [us, ..outs], ts, first_), λ v => mentions(v, outs, Table::push_all(us)(ts), then_), now);
@@ -311,7 +358,7 @@ namespace Native {
                         match asks2 {
                             Inl(in2) => match asks {
                                 Inl(in_) =>
-                                    first([l, ..ls], now, two.first, two.one, e, right, n, w, in_, is_a, m, u, in2, many, b, is_b),
+                                    first([l, ..ls], now, two.first, two.one, e, right, n, w, in_, is_a, m, u, in2, many),
                                 Inr(later) =>
                                     false_elim(never_both(D, C, one, few, [us, ..outs], ts, first_, e, Inl(later.witness), m, u, later.proof.fst, in2, many)),
                             },
@@ -322,20 +369,20 @@ namespace Native {
                                     Inl(in_) => {
                                         have come: On_since(k, a, [l, ..ls], e.vals, returned([us, ..outs])(Inl(v))) :=
                                             asked_since(H, G, mine, D, C, k, a, calls.asked, [us, ..outs], ts, first_)([l, ..ls], now, two.first, two.one, e, right, n, w, in_, is_a, Inl(v), later2.proof.fst);
-                                        asks_later(H, G, mine, D, C, k, a, calls.later, lent, outs, Table::push_all(us)(ts), then_)(ls, _, two.second, two.two, push_vals(us)(ts, e, v), right2, behind_since(k, a, H, l.keeps, l.heap, us, ts, e, now2, v, come.kept, come.come_), m, u, later2.proof.snd, b, is_b)
+                                        asks_later(H, G, mine, D, C, k, a, calls.later, lent, outs, Table::push_all(us)(ts), then_)(ls, _, two.second, two.two, push_vals(us)(ts, e, v), right2, behind_since(k, a, H, l.keeps, l.heap, us, ts, e, now2, v, come.kept, come.come_), m, u, later2.proof.snd)
                                     },
                                     Inr(later) => {
                                         have same_: later.witness = v :=
                                             Or::inl_inj<Vals(us), Left(outs)>(_, _, one_way(D, one, [us, ..outs], ts, first_)(e, Inl(later.witness), Inl(v), later.proof.fst, later2.proof.fst));
                                         have asks: Asks(D, C, outs, Table::push_all(us)(ts), then_)(push_vals(us)(ts, e, v), n, w) :=
                                             carry(λ(v: Vals(us)) => Asks(D, C, outs, Table::push_all(us)(ts), then_)(push_vals(us)(ts, e, v), n, w), _, _, same_, later.proof.snd);
-                                        then(ls, _, two.second, two.two, push_vals(us)(ts, e, v), right2, n, w, asks, is_a, m, u, later2.proof.snd, many, b, is_b)
+                                        then(ls, _, two.second, two.two, push_vals(us)(ts, e, v), right2, n, w, asks, is_a, m, u, later2.proof.snd, many)
                                     },
                                 }
                             },
                         }
                     }),
-                    repeat(outs, ts, us, start_, body_) with (body) => first_ordered(H, D, C, k, a, outs, ts, Code::repeat(outs, ts, us, start_, body_), λ v => mentions(v, outs, ts, Code::repeat(outs, ts, us, start_, body_)), repeat_here(H, ts.size, us, number_in(us, start_), changes(G, [us, ..outs], Table::push_all(us)(ts), body_), place(H, G, mine, [us, ..outs], Table::push_all(us)(ts), body_)), λ ls now d is e right n w asks is_a m u asks2 many b is_b => {
+                    repeat(outs, ts, us, start_, body_) with (body) => first_ordered(H, D, C, k, a, outs, ts, Code::repeat(outs, ts, us, start_, body_), λ v => mentions(v, outs, ts, Code::repeat(outs, ts, us, start_, body_)), repeat_here(H, ts.size, us, number_in(us, start_), changes(G, [us, ..outs], Table::push_all(us)(ts), body_), place(H, G, mine, [us, ..outs], Table::push_all(us)(ts), body_)), λ ls now d is e right n w asks is_a m u asks2 many => {
                         let xs := number_in(us, start_);
                         let on := hand_on_ok(once_in(us)(xs))(_, _, d, with_found_ok(_, _, d, is).went);
                         let heap :=
@@ -352,11 +399,11 @@ namespace Native {
                         let v := asks.witness;
                         let last := asks2.witness;
                         // From the round in which it asks to the last one.
-                        have on_: (s, t: Vals(us)) → Some_rounds::<Vals(us)>(step, s, t) → s = v → t = last → Since(k, a)(b) := λ s t some => match some {
+                        have on_: (s, t: Vals(us)) → Some_rounds::<Vals(us)>(step, s, t) → s = v → t = last → Later_at(k, a, u) := λ s t some => match some {
                             none(s) => λ x y => {
                                 have asks2: Asks(D, C, [us, ..outs], Table::push_all(us)(ts), body_)(inside(v), m, u) :=
                                     carry(λ(s: Vals(us)) => Asks(D, C, [us, ..outs], Table::push_all(us)(ts), body_)(inside(s), m, u), _, _, y.symm.trans(x), asks2.proof.snd);
-                                body([l, ..ls], _, c.inner, c.went, inside(v), right2(v), n, w, asks.proof.snd, is_a, m, u, asks2, many, b, is_b)
+                                body([l, ..ls], _, c.inner, c.went, inside(v), right2(v), n, w, asks.proof.snd, is_a, m, u, asks2, many)
                             },
                             more(s, t, z, now_, rest) => λ x y => {
                                 have now_: step(v, t) := carry(λ(s: Vals(us)) => step(s, t), _, _, x, now_);
@@ -370,7 +417,7 @@ namespace Native {
                                     some_rounds_keep::<Vals(us)>(step, λ s => All_since(k, a, listed(us)(s)), each, rest)(come.come_);
                                 have all: All_since(k, a, listed(us)(last)) :=
                                     carry(λ(s: Vals(us)) => All_since(k, a, listed(us)(s)), _, _, y, all);
-                                asks_later(H, G, mine, D, C, k, a, calls.later, lent, [us, ..outs], Table::push_all(us)(ts), body_)([l, ..ls], _, c.inner, c.went, inside(last), right2(last), ours(last, all), m, u, asks2.proof.snd, b, is_b)
+                                asks_later(H, G, mine, D, C, k, a, calls.later, lent, [us, ..outs], Table::push_all(us)(ts), body_)([l, ..ls], _, c.inner, c.went, inside(last), right2(last), ours(last, all), m, u, asks2.proof.snd)
                             },
                         };
                         match rounds_meet::<Vals(us)>(step, one_step, asks.proof.fst)(last, asks2.proof.fst) {
@@ -379,23 +426,23 @@ namespace Native {
                                 false_elim(never_both(D, C, one, few, [us, ..outs], Table::push_all(us)(ts), body_, inside(last), Inl(goes.witness), m, u, goes.proof, asks2.proof.snd, many)),
                         }
                     }),
-                    call(outs, ts, f, xs, to) => first_ordered(H, D, C, k, a, outs, ts, Code::call(outs, ts, f, xs, to), λ v => mentions(v, outs, ts, Code::call(outs, ts, f, xs, to)), call_here(H, G(f.name), mine, ts, f, number_in(f.params, xs), Outline::routes(_, f.ways)(to)), λ ls now d is e right n w asks is_a m u asks2 many b is_b => {
+                    call(outs, ts, f, xs, to) => first_ordered(H, D, C, k, a, outs, ts, Code::call(outs, ts, f, xs, to), λ v => mentions(v, outs, ts, Code::call(outs, ts, f, xs, to)), call_here(H, G(f.name), mine, ts, f, number_in(f.params, xs), Outline::routes(_, f.ways)(to)), λ ls now d is e right n w asks is_a m u asks2 many => {
                         let args := Native::read(f.params, e)(xs);
                         let inner := asks.witness;
                         let inner2 := asks2.witness;
                         have is_w: over(things_of(f.params), inner, outside(e))(k) = Some(a) :=
                             asks.proof.snd(k).symm.trans(is_a);
-                        have is_u: over(things_of(f.params), inner2, outside(e))(k) = Some(b) :=
-                            asks2.proof.snd(k).symm.trans(is_b);
+                        have at2: u(k) = on_side(is_kind(k, things_of(f.params)), inner2(k), outside(e)(k)) :=
+                            asks2.proof.snd(k);
                         match goes: is_kind(k, things_of(f.params)) {
                             false =>
-                                since_self(k, a, b, Option::some_inj(_, _, mapped(λ(b: Bool) => on_side(b, inner(k), outside(e)(k)), goes).symm.trans(is_w).symm.trans(mapped(λ(b: Bool) => on_side(b, inner2(k), outside(e)(k)), goes).symm.trans(is_u)))),
+                                same_at(k, a, u, at2.trans(mapped(λ(b: Bool) => on_side(b, inner2(k), outside(e)(k)), goes)).trans(mapped(λ(b: Bool) => on_side(b, inner(k), outside(e)(k)), goes).symm.trans(is_w))),
                             true => {
-                                have by_plan: (o: Option<List<Bool>>) → G(f.name) = o → Since(k, a)(b) := λ o => match o {
+                                have by_plan: (o: Option<List<Bool>>) → G(f.name) = o → Later_at(k, a, u) := λ o => match o {
                                     None =>
                                         λ plan => false_elim(calls.asked.quiet(f, plan, args, n, inner, asks.proof.fst)),
                                     Some(takes) =>
-                                        λ plan => calls.ordered(f, takes, plan, args, n, inner, asks.proof.fst, goes, mapped(λ(b: Bool) => on_side(b, inner(k), outside(e)(k)), goes).symm.trans(is_w), m, inner2, asks2.proof.fst, many, b, mapped(λ(b: Bool) => on_side(b, inner2(k), outside(e)(k)), goes).symm.trans(is_u)),
+                                        λ plan => same_place(k, a, u, inner2, at2.trans(mapped(λ(b: Bool) => on_side(b, inner2(k), outside(e)(k)), goes)), calls.ordered(f, takes, plan, args, n, inner, asks.proof.fst, goes, mapped(λ(b: Bool) => on_side(b, inner(k), outside(e)(k)), goes).symm.trans(is_w), m, inner2, asks2.proof.fst, many)),
                                 };
                                 by_plan(G(f.name), Refl())
                             },
@@ -414,14 +461,14 @@ namespace Native {
                 match depth {
                     0 =>
                         Later_calls::mk(runs_since(k, a, p, 0), same_there(C, p, q, plans, step_, 0).quiet, λ _ _ _ _ _ _ no => false_elim(no)),
-                    d + 1 with (calls) => Later_calls::mk(runs_since(k, a, p, Succ(d)), same_there(C, p, q, plans, step_, Succ(d)).quiet, λ f takes plan v n w asks lent all b is_b => {
-                        have by_side: (o: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) = o → Asks_once(RunsTo(p, d), Asks_to(p, d), f, o, v, n, w) → Since(k, a)(b) := λ o => match o {
+                    d + 1 with (calls) => Later_calls::mk(runs_since(k, a, p, Succ(d)), same_there(C, p, q, plans, step_, Succ(d)).quiet, λ f takes plan v n w asks lent all => {
+                        have by_side: (o: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) = o → Asks_once(RunsTo(p, d), Asks_to(p, d), f, o, v, n, w) → Later_at(k, a, w) := λ o => match o {
                             None => λ _ no => false_elim(no),
                             Some(c) => λ is asks => {
                                 let made := made(plans(f.name), takes, plan)(step_.code_(f, c, is));
                                 let scope :=
                                     since_pushed(k, a, f.params, Table::empty, no_values, v, λ v x no => nothing_there::<Value>(v, x, no, _), all);
-                                asks_later(C, plans, things_of(f.params), RunsTo(p, d), Asks_to(p, d), k, a, calls, lent, f.ways, Table::of_list(f.params), c)(_, _, made.raw, made.placed, start(f.params, v), starts_with_things(C, f, takes, v), λ v x there _ => scope(v, x, there), n, w, asks, b, is_b)
+                                asks_later(C, plans, things_of(f.params), RunsTo(p, d), Asks_to(p, d), k, a, calls, lent, f.ways, Table::of_list(f.params), c)(_, _, made.raw, made.placed, start(f.params, v), starts_with_things(C, f, takes, v), λ v x there _ => scope(v, x, there), n, w, asks)
                             },
                         };
                         by_side(p(f), Refl(), asks)
@@ -437,12 +484,12 @@ namespace Native {
                 match depth {
                     0 =>
                         Ordered_calls::mk(later_calls(C, p, q, plans, step_, 0, k, a), asks_and_runs(C, p, q, plans, step_, 0, k, a), runs_few(p, 0), λ _ _ _ _ _ _ no => false_elim(no)),
-                    d + 1 with (calls) => Ordered_calls::mk(later_calls(C, p, q, plans, step_, Succ(d), k, a), asks_and_runs(C, p, q, plans, step_, Succ(d), k, a), runs_few(p, Succ(d)), λ f takes plan v n w asks lent is_a m u asks2 many b is_b => {
-                        have by_side: (o: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) = o → Asks_once(RunsTo(p, d), Asks_to(p, d), f, o, v, n, w) → Asks_once(RunsTo(p, d), Asks_to(p, d), f, o, v, m, u) → Since(k, a)(b) := λ o => match o {
+                    d + 1 with (calls) => Ordered_calls::mk(later_calls(C, p, q, plans, step_, Succ(d), k, a), asks_and_runs(C, p, q, plans, step_, Succ(d), k, a), runs_few(p, Succ(d)), λ f takes plan v n w asks lent is_a m u asks2 many => {
+                        have by_side: (o: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) = o → Asks_once(RunsTo(p, d), Asks_to(p, d), f, o, v, n, w) → Asks_once(RunsTo(p, d), Asks_to(p, d), f, o, v, m, u) → Later_at(k, a, u) := λ o => match o {
                             None => λ _ no => false_elim(no),
                             Some(c) => λ is asks asks2 => {
                                 let made := made(plans(f.name), takes, plan)(step_.code_(f, c, is));
-                                asks_ordered(C, plans, things_of(f.params), RunsTo(p, d), Asks_to(p, d), k, a, calls, lent, f.ways, Table::of_list(f.params), c)(_, _, made.raw, made.placed, start(f.params, v), starts_with_things(C, f, takes, v), n, w, asks, is_a, m, u, asks2, many, b, is_b)
+                                asks_ordered(C, plans, things_of(f.params), RunsTo(p, d), Asks_to(p, d), k, a, calls, lent, f.ways, Table::of_list(f.params), c)(_, _, made.raw, made.placed, start(f.params, v), starts_with_things(C, f, takes, v), n, w, asks, is_a, m, u, asks2, many)
                             },
                         };
                         by_side(p(f), Refl(), asks, asks2)
@@ -464,12 +511,10 @@ namespace Native {
                 many: Beyond(m),
                 k: Lent,
                 lent: is_kind(k, things_of(f.params)),
-                a, b: Value,
+                a: Value,
                 is_a: w(k) = Some(a),
-                is_b: u(k) = Some(b),
-                kind: b.ty = Ty::thing(k),
-            ): Earlier(a, b) {
-                ordered_calls(C, p, q, plans, step_, depth, k, a).ordered(f, takes, plan, v, n, w, asks, lent, is_a, m, u, asks2, many, b, is_b)(kind)
+            ): Later_at(k, a, u) {
+                ordered_calls(C, p, q, plans, step_, depth, k, a).ordered(f, takes, plan, v, n, w, asks, lent, is_a, m, u, asks2, many)
             }
         }
     }

@@ -254,14 +254,16 @@ namespace Native {
             // What Linux will answer to requests for memory.
             fn memory_of(o: World) → std::world::thing::Thing { o.thing(Lent::memory.about()) }
 
-            // `runs_on_linux` for all that a program can find when it starts. For each kind of room both sides are written the same.
+            // `runs_on_linux` for all that a program can find when it starts. For each kind of room both sides are written the same. `P` is
+            // what is known of the old `main`, and `W` the reason to end early.
             theorem in_room(
-                p, q: Program, main, name: ℕ, ks: List<Lent>, at_: ℕ, r: Room,
-                go: ∀ linux: std::world::thing::Thing, ∀ before: Vals(front_of(r)), ∀ lent: Vals(lent_types(ks)), ∀ x: Left([back_types(true, ks)]), Returns(p)(main_behind(main, front_of(r), ks), mine(front_of(r), ks, before, lent), x) → ∃ y: Back_on(ks), Returns(q)(start_on(name, front_of(r), ks), given_on(front_of(r), ks, linux, before, lent), Inl(y)) ∧ Ends_on(ks, at_, linux, x, y),
+                P: native::code::Native::Does, W: std::world::thing::Thing → native::code::Native::Does, q: Program,
+                main, name: ℕ, ks: List<Lent>, at_: ℕ, r: Room,
+                go: ∀ linux: std::world::thing::Thing, ∀ before: Vals(front_of(r)), ∀ lent: Vals(lent_types(ks)), ∀ x: Left([back_types(true, ks)]), P(main_behind(main, front_of(r), ks), mine(front_of(r), ks, before, lent), x) → ∃ y: Back_on(ks), Returns(q)(start_on(name, front_of(r), ks), given_on(front_of(r), ks, linux, before, lent), Inl(y)) ∧ Ends_with(ks, at_, x, y, W(linux)(main_behind(main, front_of(r), ks), mine(front_of(r), ks, before, lent), x)),
                 { words: List<Text> }, m: Filled(r, words), o: World, x: Left([back_types(true, ks)]),
-                ran: Returns(p)(main_routine(main, r, ks, true), main_given(r, ks, m, o), x),
+                ran: P(main_routine(main, r, ks, true), main_given(r, ks, m, o), x),
             ):
-                ∃ y: Back_on(ks), Returns(q)(main_routine(name, r, with_memory(ks), true), main_given(r, with_memory(ks), m, o), Inl(y)) ∧ Ends_on(ks, at_, memory_of(o), x, y)
+                ∃ y: Back_on(ks), Returns(q)(main_routine(name, r, with_memory(ks), true), main_given(r, with_memory(ks), m, o), Inl(y)) ∧ Ends_with(ks, at_, x, y, W(memory_of(o))(main_routine(main, r, ks, true), main_given(r, ks, m, o), x))
             {
                 match r {
                     Room::mk(_, count, args, behind) => match count {
@@ -327,7 +329,7 @@ namespace Native {
             ): m.program(parts, code).Keeps(m.promise(code, main)) {
                 let there: IsPart(parts, m.routine()) :=
                     ⟨got(m.code(), t.can_start), found_part(parts, m.part(t.can_start))(t.own, t.start_at, t.start)⟩;
-                Standalone::Keeps::mk(same_part(m.room, m.name, m.ks, parts, there), λ o words filled => in_room(program_of(olds), program_of(parts), m.main, m.name, m.ks, m.at_, m.room, λ linux before lent x ran => runs_on_linux(t, linux, before, lent, x, ran), filled, o, Inl(main(words, o)), does.returns(o, words, filled)))
+                Standalone::Keeps::mk(same_part(m.room, m.name, m.ks, parts, there), λ o words filled => in_room(Returns(program_of(olds)), λ linux _ _ _ => ∃ n: u64, Linux_refused(linux, n), program_of(parts), m.main, m.name, m.ks, m.at_, m.room, λ linux before lent x ran => runs_on_linux(t, linux, before, lent, x, ran), filled, o, Inl(main(words, o)), does.returns(o, words, filled)))
             }
 
             // # With an output and errors
