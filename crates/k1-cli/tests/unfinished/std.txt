@@ -833,6 +833,7 @@ std::text::literal_escapes_len
 std::text::number_in::kept_small
 std::text::number_in::kept_word
 std::text::number_in::number_written
+std::text::number_in::same_byte
 std::text::number_in::same_number
 std::text::regex::bytes::ByteTable::of_right
 std::text::regex::bytes::ByteTable::step_is
@@ -930,11 +931,7 @@ std::text::utf8::utf8_stray
 std::text::utf8::utf8_too_long
 std::text::utf8::utf8_two_bytes
 std::text::utf8_check::Utf8::ends
-std::text::utf8_check::Utf8::far_at_the_start
-std::text::utf8_check::Utf8::far_round_so_far
 std::text::utf8_check::Utf8::goes_on
-std::text::utf8_check::Utf8::round_so_far
-std::text::utf8_check::Utf8::starts_so_far
 std::text::utf8_check::Utf8::step_text
 std::text::utf8_check::Utf8::text_step
 std::text::utf8_check::Utf8::valid::loop
