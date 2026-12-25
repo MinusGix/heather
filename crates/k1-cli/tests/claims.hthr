@@ -1,4 +1,5 @@
 import std::finite;
+import std::word;
 
 // Where a proposition is expected, a test says that it is true.
 theorem same_term(p: ℕ → Bool, h: p(1)): p(1) = true { h }
@@ -105,3 +106,26 @@ fn only_below(n: ℕ, h: n < 2) → Bool {
 }
 
 theorem only_below_is: only_below(1, by omega) = false { Refl() }
+
+// A field of a struct or a tuple that is written out is what stands there, in the goal and in the
+// hypotheses. A loop with several variables asks for that in each round.
+theorem of_a_pair(a: u64, b: ℕ, h: a.toNat() < 100, g: 101 < b): (a + 1, a).fst.toNat() < b { by omega }
+
+theorem of_a_round(page: List<u8>, i, j, from: u64, place: j.toNat() = from.toNat() + i.toNat(), low: j.toNat() < 100):
+    ∀ k < (page, i + 1, j + 1).snd.fst.toNat(), from.toNat() + k < (page, i + 1, j + 1).snd.snd.toNat()
+{
+    λ k less => by omega
+}
+
+struct Spot(n: ℕ) {
+    at: u64,
+    low: at.toNat() <= n
+}
+
+fn to_the_end(n: ℕ, small: n < 2 ^ 64, from: Spot(n)) → Spot(n) {
+    let mut p := from;
+    while p.at.toNat() < n {
+        p := Spot { at: p.at + 1, low: by omega };
+    }
+    p
+}

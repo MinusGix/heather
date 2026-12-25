@@ -756,6 +756,15 @@ impl Elab<'_, '_> {
         (0..self.ctx.len()).map(|i| if self.unread == Some(i) { Ok(Nat.expr()) } else { self.kernel_term(self.ctx[i].1) }).collect()
     }
 
+    /// The same for `omega`, where `(page, i + 1).snd` is what stands there.
+    fn number_domains(&mut self) -> Result<Vec<E>> {
+        (0..self.ctx.len()).map(|i| {
+            if self.unread == Some(i) { return Ok(Nat.expr()) }
+            let ty = self.a.fields_shown(self.module, self.ctx[i].1)?;
+            self.kernel_term(ty)
+        }).collect()
+    }
+
     fn tactic_ctx(&mut self, goal: &E, proofs: &[E]) -> Result<(Vec<E>,u16)> {
         let domains = self.domains()?;
         Ok((context(goal, proofs, &domains)?, self.a.levels.tactic_params()))
@@ -910,11 +919,13 @@ impl Elab<'_, '_> {
         } else {
             args.iter().map(|a|self.rule(a.kind.value,d).map(|p|p.0)).collect::<Result<Vec<_>>>()?
         };
+        // `(page, i + 1).snd.toNat()` is a number like `(i + 1).toNat()`.
+        let expected = if name == "omega" { self.a.fields_shown(self.module, expected)? } else { expected };
         let goal = self.kernel_term(expected)?;
         if name=="omega" {
             // Numbers alone first. Then with what is known about other terms,
             // and with the parts of a hypothesis.
-            let domains = self.domains()?;
+            let domains = self.number_domains()?;
             let more = self.module.has_facts() || self.takes_apart(&domains);
             return match self.omega_once(&domains, &goal, &[], more, false) {
                 Err(_) if more => self.omega_facts(&goal),

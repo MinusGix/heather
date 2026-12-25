@@ -1,10 +1,10 @@
 ---
 title: omega doesn't take the field of a written-out struct under toNat
-status: open
+status: closed
 labels: [tactics,omega]
 area: tactics
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 `omega` takes the field of a struct that is written out, but not if `toNat` stands around it. Then the field is a number that it knows nothing about:
@@ -38,3 +38,7 @@ So a [place in a list](../docs/native/numbers-in-words.md) can be passed and giv
 ## Done when
 
 Both programs check, and a field of a struct that is written out is the same as its value for `omega`, wherever it stands.
+
+## Log
+
+- 2026-12-25: Closed. The goal and the hypotheses get the value of a field wherever a struct or a tuple is written out, before `omega` reads them. `of_a_pair` checks. `to_the_end` is refused rightly: for `n = 2 ^ 64`, `p.at + 1` wraps, and the message says so with these numbers. With `small: n < 2 ^ 64` it checks. Both are in `crates/k1-cli/tests/claims.hthr`.

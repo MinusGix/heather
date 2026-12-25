@@ -797,7 +797,7 @@ impl Elab<'_, '_> {
             let ty = db.export(db.decl_type(id)?)?;
             rules.push(signature.rule(id, usize::from(self.module.arity(id)), &ty)?);
         }
-        let domains = self.domains()?;
+        let domains = self.number_domains()?;
         // An equality of words is one of the numbers they hold.
         let shown = self.stated(goal, &domains)?;
         for rule in rules.iter().filter(|r| r.kind == Use::Goal) {
