@@ -203,7 +203,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
                         let receipt = imports.map(|imports| {
                             let _phase = trace::phase("write receipts");
                             let offer = Offer::of(&segment, declared, &imports);
-                            let receipt = Receipt::new(text, receipt::stamp(name, text, &imports), offer, declared.clone());
+                            let receipt = Receipt::new(text, receipt::stamp(name, text, &imports), offer, declared.clone(), segment.warnings.clone());
                             receipt.write(&folder.receipts, name).map(|()| receipt)
                         }).transpose()?;
                         Ok((segment, checked, receipt))
@@ -256,6 +256,8 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
         }
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, all))
     }
+    build.warnings = graph.order.iter().zip(&mut graph.receipts)
+        .filter_map(|(name, (_, receipt))| Some(((*name).to_owned(), std::mem::take(&mut receipt.as_mut()?.warnings)))).filter(|w| !w.1.is_empty()).collect();
     build.declared = graph.order.iter().zip(graph.receipts)
         .map(|(name, (_, receipt))| ((*name).to_owned(), receipt.expect("every module is settled").declared)).collect();
     build.modules = done.0.into_iter()

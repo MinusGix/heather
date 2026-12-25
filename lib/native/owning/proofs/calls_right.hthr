@@ -405,7 +405,7 @@ namespace Places {
                     let l = up(m, b.snd);
                     let near = near_of(row_at(end, l));
                     let news = each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave);
-                    let xs = append(news, near_of(x(l)));
+                    let xs = news ++ near_of(x(l));
                     let I = entered_right(k, v, Use::none, usable(x(l)), is_mine(x(l)), kind_in(x(l)), xs, from_of(x(l)), G);
                     let there_ = fresh.fst.snd;
                     let low_n: (i: Nat) → V.here_(i) → n <= i → Here(row_at(end, i - n)) = |i, h, o| there_here(_)(side_true(_, _, _, leb_true(n, i, o)).symm.trans(h));
@@ -553,7 +553,7 @@ namespace Places {
                         Inr(late) => {
                             let r = i - m;
                             let is2: up(m, r) == i = over_down(m, i, late);
-                            along(|z: Source| Exists<Nat>(|a| sent_as(c, z) == Some(a)), Eq::symm(Eq::trans(mapped(source(m), is_), source_name(m, i, Name::reg(r), mapped(|n: Nat| Some(n), is2)))), arg_there(c.passed, r, twice_less(n, m, len(c.passed), low, over, late)))
+                            along(|z: Source| Exists<Nat>(|a| sent_as(c, z) == Some(a)), Eq::symm(Eq::trans(mapped(source(m), is_), source_name(m, i, Name::reg(r), mapped(|n: Nat| Some(n), is2)))), arg_there(c.passed, r, twice_less(n, m, c.passed.len(), low, over, late)))
                         }
                     }
                 }

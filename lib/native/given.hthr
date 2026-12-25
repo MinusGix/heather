@@ -82,12 +82,12 @@ namespace Native {
     // ## More memory
     // A program may only ask for whole words that come right behind those that it has, and not for more
     // than there are addresses for.
-    fn comes_next(s: Space, start, size: BitVec(64)) → Bool { Bool::and(same(start.toNat(), Space::first.toNat() + 8 * len(s.words)), Bool::and(same(size.toNat(), 8 * div(size.toNat(), 8)), leb(len(s.words) + div(size.toNat(), 8), Space::most))) }
+    fn comes_next(s: Space, start, size: BitVec(64)) → Bool { Bool::and(same(start.toNat(), Space::first.toNat() + 8 * s.words.len()), Bool::and(same(size.toNat(), 8 * div(size.toNat(), 8)), leb(s.words.len() + div(size.toNat(), 8), Space::most))) }
 
     // What it has afterwards. Linux gave the memory if its answer is the address.
     fn after_answer(s: Space, start, size: BitVec(64), a: Linux::Reply, linux: Thing) → Space {
         Space::mk(match BitVec::eq_bit(a.word, start) {
-            true => append(s.words, words_of(a.bytes, div(size.toNat(), 8))),
+            true => s.words ++ words_of(a.bytes, div(size.toNat(), 8)),
             false => s.words
         }, linux)
     }
@@ -131,7 +131,7 @@ namespace Native {
         fn request(k: LinuxCall) → Vals(params(k)) → Linux::Request {
             match k {
                 write(to) => |v| Linux::Request::write(BitVec::ofNat(Sink::file(to)), v.snd.fst),
-                receive => |v| Linux::Request::read(BitVec::ofNat(0), len(v.snd.fst)),
+                receive => |v| Linux::Request::read(BitVec::ofNat(0), v.snd.fst.len()),
                 open => |v| Linux::Request::open(Linux::name_in(v.snd.fst)),
                 fetch => |v| Linux::Request::read(v.snd.fst, v.snd.snd.snd.fst.toNat()),
                 close => |v| Linux::Request::close(v.snd.fst),
@@ -148,7 +148,7 @@ namespace Native {
             match k {
                 write(_) => |_| true,
                 receive => |_| true,
-                open => |v| leb(4096, len(v.snd.fst)),
+                open => |v| leb(4096, v.snd.fst.len()),
                 fetch => |v| leb(3, BitVec::toNat(v.snd.fst)),
                 close => |v| leb(3, BitVec::toNat(v.snd.fst)),
                 more => |_| true
@@ -178,7 +178,7 @@ namespace Native {
                 },
                 receive => |v| {
                     let got = Thing::ask(v.fst, request(LinuxCall::receive)(v));
-                    Inl((got.fst.word, (got.snd, (Linux::in_buffer(got.fst.bytes, len(v.snd.fst)), ()))))
+                    Inl((got.fst.word, (got.snd, (Linux::in_buffer(got.fst.bytes, v.snd.fst.len()), ()))))
                 },
                 open => |v| {
                     let got = Thing::ask(v.fst, request(LinuxCall::open)(v));
@@ -212,7 +212,7 @@ namespace Native {
                 write(_) => |_| true,
                 receive => |_| true,
                 open => |_| true,
-                fetch => |v| leb(v.snd.snd.fst.toNat() + v.snd.snd.snd.fst.toNat(), len(v.snd.snd.snd.snd.fst)),
+                fetch => |v| leb(v.snd.snd.fst.toNat() + v.snd.snd.snd.fst.toNat(), v.snd.snd.snd.snd.fst.len()),
                 close => |_| true,
                 more => |v| comes_next(v.fst, v.snd.fst, v.snd.snd.fst)
             }

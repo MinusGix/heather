@@ -27,14 +27,14 @@ theorem offset_of({ b, i, m: Nat }, is: m = b, less: b <= i): b + index_sub(i, m
 
 theorem offset_far({ b, i, j, n: Nat }, is: b + j = i, less: b + n <= i): n <= j { by omega }
 
-theorem List::nth_nil<A>(i: Nat): nth(Nil<A>, i) = None {
+theorem List::nth_nil<A>(i: Nat): List::get(Nil<A>, i) = None {
     match i {
         Zero => Refl(),
         Succ(_) => Refl()
     }
 }
 
-theorem List::drop_nil<A>(n: Nat): drop(Nil<A>, n) = Nil {
+theorem List::drop_nil<A>(n: Nat): List::drop(Nil<A>, n) = Nil {
     match n {
         Zero => Refl(),
         Succ(_) => Refl()
@@ -42,9 +42,9 @@ theorem List::drop_nil<A>(n: Nat): drop(Nil<A>, n) = Nil {
 }
 
 namespace List<A> {
-    theorem nth_from(xs: List<A>): ∀ b, i: Nat, nth(drop(xs, b), i) = nth(xs, b + i) {
+    theorem nth_from(xs: List<A>): ∀ b, i: Nat, xs.drop(b).get(i) = xs.get(b + i) {
         match xs {
-            Nil => λ b i => cong(λ(xs: List<A>) => nth(xs, i), _, _, List::drop_nil(b)).trans(List::nth_nil(b + i)),
+            Nil => λ b i => cong(λ(xs: List<A>) => xs.get(i), _, _, List::drop_nil(b)).trans(List::nth_nil(b + i)),
             Cons(_, _) with (ih) => λ b i => match b {
                 Zero => Refl(),
                 Succ(b) => ih(b, i)
@@ -52,7 +52,7 @@ namespace List<A> {
         }
     }
 
-    theorem same_start(n: Nat): ∀ xs, ys: List<A>, (∀ i: Nat, i < n → nth(ys, i) = nth(xs, i)) → take(ys, n) = take(xs, n) {
+    theorem same_start(n: Nat): ∀ xs, ys: List<A>, (∀ i: Nat, i < n → ys.get(i) = xs.get(i)) → ys.take(n) = xs.take(n) {
         match n {
             Zero => λ xs ys _ => Eq::trans(take_zero(ys), take_zero(xs)),
             Succ(n) with (ih) => λ xs ys same => match (xs, ys) {
@@ -65,16 +65,16 @@ namespace List<A> {
     }
 
     // The `n` items from `b`.
-    fn part(xs: List<A>, b, n: Nat) → List<A> { take(drop(xs, b), n) }
+    fn part(xs: List<A>, b, n: Nat) → List<A> { xs.drop(b).take(n) }
 
-    theorem len_part(xs: List<A>, b, n: Nat, room: b + n <= len(xs)): len(part(xs, b, n)) = n {
-        have rest: len(drop(xs, b)) = index_sub(len(xs), b) := len_drop(xs, b);
-        len_take(drop(xs, b), n, by omega)
+    theorem len_part(xs: List<A>, b, n: Nat, room: b + n <= xs.len()): part(xs, b, n).len() = n {
+        have rest: xs.drop(b).len() = index_sub(xs.len(), b) := len_drop(xs, b);
+        len_take(xs.drop(b), n, by omega)
     }
 
-    theorem same_part(xs, ys: List<A>, b, n: Nat, same: ∀ i: Nat, b <= i → i < b + n → nth(ys, i) = nth(xs, i)): part(ys, b, n) = part(xs, b, n) { same_start(n, _, _, λ i low => nth_from(ys, b, i).trans(same(b + i, by omega, by omega).trans(nth_from(xs, b, i).symm))) }
+    theorem same_part(xs, ys: List<A>, b, n: Nat, same: ∀ i: Nat, b <= i → i < b + n → ys.get(i) = xs.get(i)): part(ys, b, n) = part(xs, b, n) { same_start(n, _, _, λ i low => nth_from(ys, b, i).trans(same(b + i, by omega, by omega).trans(nth_from(xs, b, i).symm))) }
 
-    theorem nth_start(xs: List<A>): ∀ n, i: Nat, i < n → nth(take(xs, n), i) = nth(xs, i) {
+    theorem nth_start(xs: List<A>): ∀ n, i: Nat, i < n → xs.take(n).get(i) = xs.get(i) {
         match xs {
             Nil => λ n i low => match n {
                 Zero => Refl(),
@@ -89,25 +89,25 @@ namespace List<A> {
     }
 
     // `ys` written over what is at `b`.
-    theorem len_written(xs, ys: List<A>, b: Nat, room: b + len(ys) <= len(xs)): len(put_window(xs, b, ys)) = len(xs) {
-        have rest: len(drop(xs, b)) = index_sub(len(xs), b) := len_drop(xs, b);
+    theorem len_written(xs, ys: List<A>, b: Nat, room: b + ys.len() <= xs.len()): xs.put_window(b, ys).len() = xs.len() {
+        have rest: xs.drop(b).len() = index_sub(xs.len(), b) := len_drop(xs, b);
         len_put_window(xs, b, ys, by omega)
     }
 
-    theorem written_here(xs, ys: List<A>, b: Nat, room: b + len(ys) <= len(xs)): part(put_window(xs, b, ys), b, len(ys)) = ys { Eq::trans(cong(take(drop(put_window(xs, b, ys), b)), _, _, window_width(b, len(ys))), window_put_window(xs, b, ys, by omega)) }
+    theorem written_here(xs, ys: List<A>, b: Nat, room: b + ys.len() <= xs.len()): part(xs.put_window(b, ys), b, ys.len()) = ys { Eq::trans(cong(List::take(xs.put_window(b, ys).drop(b)), _, _, window_width(b, ys.len())), window_put_window(xs, b, ys, by omega)) }
 
-    theorem written_other(xs, ys: List<A>, b, i: Nat, room: b + len(ys) <= len(xs), out: i < b ∨ b + len(ys) <= i): nth(put_window(xs, b, ys), i) = nth(xs, i) {
-        have front: len(take(xs, b)) = b := len_take(xs, b, by omega);
-        let rest := drop(xs, b);
-        let after := append(ys, drop(rest, len(ys)));
+    theorem written_other(xs, ys: List<A>, b, i: Nat, room: b + ys.len() <= xs.len(), out: i < b ∨ b + ys.len() <= i): xs.put_window(b, ys).get(i) = xs.get(i) {
+        have front: xs.take(b).len() = b := len_take(xs, b, by omega);
+        let rest := xs.drop(b);
+        let after := ys ++ rest.drop(ys.len());
         match out {
-            Inl(before) => nth_append_lt(take(xs, b), after, i, by omega).trans(nth_start(xs, b, i, before)),
+            Inl(before) => nth_append_lt(xs.take(b), after, i, by omega).trans(nth_start(xs, b, i, before)),
             Inr(past) => {
-                let j := index_sub(i, len(take(xs, b)));
+                let j := index_sub(i, xs.take(b).len());
                 have here: b + j = i := offset_of(front, by omega);
-                have behind: len(ys) <= j := offset_far(here, past);
-                have there: len(ys) + index_sub(j, len(ys)) = j := offset_back(j, len(ys), behind);
-                nth_append_ge(take(xs, b), after, i, by omega).trans(nth_append_ge(ys, drop(rest, len(ys)), j, behind).trans(nth_from(rest, len(ys), _).trans(cong(nth(rest), _, _, there).trans(nth_from(xs, b, j).trans(cong(nth(xs), _, _, here))))))
+                have behind: ys.len() <= j := offset_far(here, past);
+                have there: ys.len() + index_sub(j, ys.len()) = j := offset_back(j, ys.len(), behind);
+                nth_append_ge(xs.take(b), after, i, by omega).trans(nth_append_ge(ys, rest.drop(ys.len()), j, behind).trans(nth_from(rest, ys.len(), _).trans(cong(List::get(rest), _, _, there).trans(nth_from(xs, b, j).trans(cong(List::get(xs), _, _, here))))))
             }
         }
     }
@@ -116,8 +116,8 @@ namespace List<A> {
 // # What the heap writes
 // The words from `end` on are the same.
 struct Kept(count: u64, end: Nat, s, after: Pages(count)) {
-    long: len(after.words) = len(s.words),
-    words: ∀ i: Nat, end <= i → nth(after.words, i) = nth(s.words, i)
+    long: after.words.len() = s.words.len(),
+    words: ∀ i: Nat, end <= i → after.words.get(i) = s.words.get(i)
 }
 
 theorem not_here({ i, at, end: Nat }, low: at < end, far: end <= i, same: i = at): Empty { by omega }

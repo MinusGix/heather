@@ -106,7 +106,7 @@ namespace Native {
         }
 
         // One step, and then the rest.
-        theorem recut_then<A>({ own: Rights }, { f: Frame(own) }, { g: (w: Nat) → A → Bits(w) }, { n: Nat }, { x: Lanes<A, n> }, { to: Width }, { d, e: Nat }, { c: Cut }, { is_: List<WordIns> }, { s: Mach }, first_: Made(own, f, d, is_, e, s), rest: Recut(_, own, f, g, _, x, to, e, c, run_all(is_)(s))): Recut(_, own, f, g, _, x, to, d, Cut::mk(append(is_, c.code), c.at_, c.count, c.next), s) {
+        theorem recut_then<A>({ own: Rights }, { f: Frame(own) }, { g: (w: Nat) → A → Bits(w) }, { n: Nat }, { x: Lanes<A, n> }, { to: Width }, { d, e: Nat }, { c: Cut }, { is_: List<WordIns> }, { s: Mach }, first_: Made(own, f, d, is_, e, s), rest: Recut(_, own, f, g, _, x, to, e, c, run_all(is_)(s))): Recut(_, own, f, g, _, x, to, d, Cut::mk(is_ ++ c.code, c.at_, c.count, c.next), s) {
             Recut::mk(made_then(first_, rest.made), eq_subst_l(λ(t: Mach) => Draws(n, bits(to), lanes_in(to), c.count, g(bits(to)), x, c.at_, t), run_append(is_, c.code)(s), rest.shows), rest.low, rest.all)
         }
 

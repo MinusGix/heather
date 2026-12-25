@@ -262,10 +262,10 @@ namespace Places {
         whole: (j: Nat) → j < 2 → There(t, [j])
     }
 
-    theorem high_stays(j: Nat, over: 2 <= j, w: Path()): crossed(append(w, [j])) == append(w, [j]) {
+    theorem high_stays(j: Nat, over: 2 <= j, w: Path()): crossed(w ++ [j]) == w ++ [j] {
         match w {
             Nil => crossed_root(j).trans(mapped(|i: Nat| [i], other_high(j, over))),
-            Cons(i, w) with (ih) => crossed_step(i, append(w, [j]), |e| append_some(w, [j], |e| cons_ne_nil(j, Nil, e), e)).trans(mapped(|c: Path()| Cons(i, c), ih))
+            Cons(i, w) with (ih) => crossed_step(i, w ++ [j], |e| append_some(w, [j], |e| cons_ne_nil(j, Nil, e), e)).trans(mapped(|c: Path()| Cons(i, c), ih))
         }
     }
 
@@ -396,10 +396,10 @@ namespace Places {
     }
 
     // ## Where things are found again
-    theorem crossed_under(i: Nat, w: Path()): Under(crossed(append(w, [i])), [other(i)]) {
+    theorem crossed_under(i: Nat, w: Path()): Under(crossed(w ++ [i]), [other(i)]) {
         match w {
             Nil => along(|c: Path()| Under(c, [other(i)]), crossed_root(i), under_self([other(i)])),
-            Cons(j, w) with (ih) => along(|c: Path()| Under(c, [other(i)]), crossed_step(j, append(w, [i]), |e| append_some(w, [i], |e| cons_ne_nil(i, Nil, e), e)), under_child(_, _, j, ih))
+            Cons(j, w) with (ih) => along(|c: Path()| Under(c, [other(i)]), crossed_step(j, w ++ [i], |e| append_some(w, [i], |e| cons_ne_nil(i, Nil, e), e)), under_child(_, _, j, ih))
         }
     }
 

@@ -74,11 +74,11 @@ fn MonoidRel::fold<A>(rel: A → A → Sort, op as ⋄: A → A → A, m: Monoid
 
 theorem MonoidRel::fold_single<A>(rel as ≈: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), x: A): MonoidRel::fold(rel, op, m, [x]) ≈ x { m.unit_r(x) }
 
-theorem MonoidRel::fold_append<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), xs, ys: List<A>): MonoidRel::fold(rel, op, m, append(xs, ys)) ≈ MonoidRel::fold(rel, op, m, xs) ⋄ MonoidRel::fold(rel, op, m, ys) {
+theorem MonoidRel::fold_append<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), xs, ys: List<A>): MonoidRel::fold(rel, op, m, xs ++ ys) ≈ MonoidRel::fold(rel, op, m, xs) ⋄ MonoidRel::fold(rel, op, m, ys) {
     let fold := MonoidRel::fold(rel, op, m);
     match xs {
         Nil => m.sym(m.unit ⋄ fold(ys), fold(ys), m.unit_l(fold(ys))),
-        Cons(x, t) with (ih) => m.trans(x ⋄ fold(append(t, ys)), x ⋄ (fold(t) ⋄ fold(ys)), x ⋄ fold(t) ⋄ fold(ys), m.cong(x, x, fold(append(t, ys)), fold(t) ⋄ fold(ys), m.refl(x), ih), m.sym(x ⋄ fold(t) ⋄ fold(ys), x ⋄ (fold(t) ⋄ fold(ys)), m.assoc(x, fold(t), fold(ys))))
+        Cons(x, t) with (ih) => m.trans(x ⋄ fold(t ++ ys), x ⋄ (fold(t) ⋄ fold(ys)), x ⋄ fold(t) ⋄ fold(ys), m.cong(x, x, fold(t ++ ys), fold(t) ⋄ fold(ys), m.refl(x), ih), m.sym(x ⋄ fold(t) ⋄ fold(ys), x ⋄ (fold(t) ⋄ fold(ys)), m.assoc(x, fold(t), fold(ys))))
     }
 }
 
@@ -88,15 +88,15 @@ theorem CommMonoidRel::interchange<A>(rel as ≈: A → A → Sort, op as ⋄: A
     m.trans(a ⋄ b ⋄ (x ⋄ y), a ⋄ (b ⋄ (x ⋄ y)), a ⋄ x ⋄ (b ⋄ y), m.assoc(a, b, x ⋄ y), m.trans(a ⋄ (b ⋄ (x ⋄ y)), a ⋄ (x ⋄ (b ⋄ y)), a ⋄ x ⋄ (b ⋄ y), m.cong(a, a, b ⋄ (x ⋄ y), x ⋄ (b ⋄ y), m.refl(a), middle), m.sym(a ⋄ x ⋄ (b ⋄ y), a ⋄ (x ⋄ (b ⋄ y)), m.assoc(a, x, b ⋄ y))))
 }
 
-theorem CommMonoidRel::fold_map_op<A, B>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, c: CommMonoidRel<A>(rel, op), xs: List<B>, f, g: B → A): MonoidRel::fold(rel, op, c.monoid, map(xs, λ(x: B) => f(x) ⋄ g(x))) ≈ MonoidRel::fold(rel, op, c.monoid, map(xs, f)) ⋄ MonoidRel::fold(rel, op, c.monoid, map(xs, g)) {
+theorem CommMonoidRel::fold_map_op<A, B>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, c: CommMonoidRel<A>(rel, op), xs: List<B>, f, g: B → A): MonoidRel::fold(rel, op, c.monoid, xs.map(λ(x: B) => f(x) ⋄ g(x))) ≈ MonoidRel::fold(rel, op, c.monoid, xs.map(f)) ⋄ MonoidRel::fold(rel, op, c.monoid, xs.map(g)) {
     let m := c.monoid;
     let fold := MonoidRel::fold(rel, op, m);
     match xs {
         Nil => m.sym(m.unit ⋄ m.unit, m.unit, m.unit_l(m.unit)),
         Cons(x, t) with (ih) => {
-            let a := fold(map(t, f));
-            let b := fold(map(t, g));
-            let z := fold(map(t, λ(y: B) => f(y) ⋄ g(y)));
+            let a := fold(t.map(f));
+            let b := fold(t.map(g));
+            let z := fold(t.map(λ(y: B) => f(y) ⋄ g(y)));
             let h := f(x) ⋄ g(x);
             m.trans(h ⋄ z, h ⋄ (a ⋄ b), f(x) ⋄ a ⋄ (g(x) ⋄ b), m.cong(h, h, z, a ⋄ b, m.refl(h), ih), CommMonoidRel::interchange(rel, op, c, f(x), g(x), a, b))
         }

@@ -65,7 +65,7 @@ namespace BitVec {
     theorem discard_digits_shr(k, v: Nat): discard_digits(k, v) == shr(v, k) {
         match k {
             Zero => Refl(),
-            Succ(j) with (ih) => nchain(high_bits_eq_half(discard_digits(j, v)), nunder(half, ih)),
+            Succ(j) with (ih) => nchain(high_bits_eq_half(discard_digits(j, v)), nunder(Nat::half, ih)),
         }
     }
 

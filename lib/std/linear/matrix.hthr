@@ -86,10 +86,10 @@ namespace Matrix<K>({ m, n: ℕ }) {
 // # Writing down a matrix
 
 // `[[1, 2, 3], [4, 5, 6]]` where a `Matrix<K, 2, 3>` is expected. Each row is an array of its own, and a row that is too short is an error there.
-fn Matrix::of<K>({ m, n: ℕ }, rows: List<[K; n]>, size: len(rows) = m) → Matrix<K, m, n> { Matrix::build(λ i j row column => rows[i][j]) }
+fn Matrix::of<K>({ m, n: ℕ }, rows: List<[K; n]>, size: rows.len() = m) → Matrix<K, m, n> { Matrix::build(λ i j row column => rows[i][j]) }
 
 instance<K, m: ℕ, n: ℕ> Operator::FromList<Matrix<K, m, n>, [K; n]> {
-    fits := λ rows => len(rows) = m,
+    fits := λ rows => rows.len() = m,
     from_list := λ rows size => Matrix::of(rows, size)
 }
 

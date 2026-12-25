@@ -17,10 +17,10 @@ import std::data::list::buffer;
 namespace EditRow {
     fn smaller(a, b: u32) → u32 { if a < b { a } else { b } }
 
-    fn distance(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row))) → u32 {
-        let mut r: Buffer(u32, Succ(len(ys))) = Buffer::mk(row, room);
+    fn distance(row: List<u32>, xs, ys: List<u8>, room: ys.len() < row.len(), small: Fits<u64>(row.len())) → u32 {
+        let mut r: Buffer(u32, Succ(ys.len())) = Buffer::mk(row, room);
         let mut k: u64 = 0;
-        while k.toNat() < len(ys) {
+        while k.toNat() < ys.len() {
             r[k] := k.resize(32);
             k := k + 1;
         }
@@ -32,7 +32,7 @@ namespace EditRow {
             let mut left = i;
             r[0] := i;
             let mut j: u64 = 0;
-            while j.toNat() < len(ys) {
+            while j.toNat() < ys.len() {
                 let above = r[j + 1];
                 left := smaller(smaller(above, left) + 1, corner + if x == ys[j] { 0 } else { 1 });
                 r[j + 1] := left;
@@ -45,10 +45,10 @@ namespace EditRow {
 
     // # One row
     // The number at `j`.
-    fn entry({ n: ℕ }, r: Buffer(u32, n), j: ℕ) → ℕ { (or_pad(nth(r.items, j), 0)).toNat() }
+    fn entry({ n: ℕ }, r: Buffer(u32, n), j: ℕ) → ℕ { (or_pad(r.items.get(j), 0)).toNat() }
 
     theorem entry_get({ n: ℕ }, { r: Buffer(u32, n) }, { j: ℕ }, { h: j < n }): (Buffer::get(n, r, j, h)).toNat() = entry(r, j) {
-        have found: nth(r.items, j) = Some(Buffer::get(n, r, j, h)) := (read_index(r.items, j, _)).found;
+        have found: r.items.get(j) = Some(Buffer::get(n, r, j, h)) := (read_index(r.items, j, _)).found;
         cong(λ o => (or_pad(o, 0)).toNat(), _, _, found).symm
     }
 

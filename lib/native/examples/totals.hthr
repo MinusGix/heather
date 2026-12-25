@@ -6,7 +6,7 @@ import native::native;
 import native::forms;
 import native::totals;
 
-fn sum_from(xs: List<u64>, start: u64) → u64 { foldr(xs, λ x t => x + t, start) }
+fn sum_from(xs: List<u64>, start: u64) → u64 { xs.foldr(λ x t => x + t, start) }
 
 fn sum_from::native → Native(sum_from) { by read }
 
@@ -14,7 +14,7 @@ fn checksum(xs: List<u8>) → u8 { CommMonoid::total(BitVec::xor_monoid, xs) }
 
 fn checksum::native → Native(checksum) { by read }
 
-fn largest(xs: List<u32>) → u32 { foldr(xs, BitVec::word_umax(32), 0) }
+fn largest(xs: List<u32>) → u32 { xs.foldr(BitVec::word_umax(32), 0) }
 
 fn largest::native → Native(largest) { by read }
 
@@ -29,6 +29,6 @@ inst fn joined_monoid({ all: Bool }) → CommMonoid<u8>(joined(all)) {
     }
 }
 
-fn common(xs: List<u8>, all: Bool) → u8 { foldr(xs, joined(all), if all { 255 } else { 0 }) }
+fn common(xs: List<u8>, all: Bool) → u8 { xs.foldr(joined(all), if all { 255 } else { 0 }) }
 
 fn common::native → Native(common) { by read }

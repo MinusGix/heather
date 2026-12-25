@@ -16,6 +16,8 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Simd;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 namespace Sign {
     fn saturate(n: Nat, v: Int, z: Sign) → Bits(n) {

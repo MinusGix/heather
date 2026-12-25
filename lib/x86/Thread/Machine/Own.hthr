@@ -29,6 +29,8 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 theorem same_key<A>({ n: Nat }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): Table::get(Table::set(t, a, q), a) == q { eq_subst_l(|b: Bool| (if b { q } else { Table::get(t, a) }) == q, Agent::self(a), Refl()) }
 
@@ -106,7 +108,7 @@ namespace Holding {
     theorem code_stays({ own: Rights }, { f: Frames }, { t: Tables }, placed: Placed(own, f, t), la: Linear, c: Byte, code: own.code(la) == Some(c), s: Stored, b: Byte, may: Each(|x| own.writes(x.fst) == true, s)): Address::byteAfter(Frames::place(f, la), b, Stored::at(Frames::place(f), s)) == b { Bytes::missed(Stored::at(Frames::place(f), s), Frames::place(f, la), b, |b, held| Placed::store_avoids(placed, s, may)(Frames::place(f, la), b, held, Private::byte(la, Inr((c, code)), Refl()))) }
 
     // What `j` sees once it has stored: the store over what it saw.
-    theorem through_store(m: Contents, q: List<BufferEntry>, e: BufferEntry, a: PAddr): through(m, append(q, [e]), a) == Address::byteAfter(a, through(m, q, a), BufferEntry::bytes(e)) { same_image(|q| List::foldl(Address::byteAfter(a), Table::get(m, a), q), List::map_append(BufferEntry::bytes, q, [e])).trans(List::foldl_append(Address::byteAfter(a), Table::get(m, a), List::map(BufferEntry::bytes, q), [BufferEntry::bytes(e)])) }
+    theorem through_store(m: Contents, q: List<BufferEntry>, e: BufferEntry, a: PAddr): through(m, q ++ [e], a) == Address::byteAfter(a, through(m, q, a), BufferEntry::bytes(e)) { same_image(|q| List::foldl(Address::byteAfter(a), Table::get(m, a), q), List::map_append(BufferEntry::bytes, q, [e])).trans(List::foldl_append(Address::byteAfter(a), Table::get(m, a), List::map(BufferEntry::bytes, q), [BufferEntry::bytes(e)])) }
 
     theorem fewer_below(x: Prefetched, kind: StoreKind, loc: Loc, z: Pair<PAddr, Byte>, held: Member<_>(z, Prefetched::bytes(Prefetched::note(x, kind, loc)))): Member<_>(z, Prefetched::bytes(x)) {
         match Member::cases(held) {
@@ -138,9 +140,9 @@ namespace Holding {
     theorem waits({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, placed: Placed(own, f, t), h: Holding(_, own, f, t, j, m, mem), s: Stored, may: Each(|x| own.writes(x.fst) == true, s), e: BufferEntry, bytes: BufferEntry::bytes(e) == Stored::at(Frames::place(f), s)): Holding(_, own, f, t, j, Memory::enqueue(m, Agent::processor(j), e), Stored::after(s, mem)) {
         let me = Agent::processor(j);
         let q = Table::get(m.buffer, me);
-        have waiting: Table::get(Table::set(m.buffer, me, append(q, [e])), me) == append(q, [e]) = same_key(m.buffer, me, append(q, [e]));
-        have seen: (la: Linear) → through(m.contents, Table::get(Table::set(m.buffer, me, append(q, [e])), me), Frames::place(f, la)) == Address::byteAfter(Frames::place(f, la), seenAt(m, j, f, la), Stored::at(Frames::place(f), s)) = |la| same_image(|q| through(m.contents, q, Frames::place(f, la)), waiting).trans(through_store(m.contents, q, e, Frames::place(f, la)).trans(same_image(|b: Bytes| Address::byteAfter(Frames::place(f, la), seenAt(m, j, f, la), b), bytes)));
-        make(own, f, t, j, Memory::enqueue(m, me, e), Stored::after(s, mem), h.entries, |la, r| seen(la).trans(Placed::stored(placed, la, Inl(r), s, seenAt(m, j, f, la), may).trans(after_same(s, mem, la, seenAt(m, j, f, la), h.data(la, r)))), |la, b, c| seen(la).trans(code_stays(placed, la, b, c, s, seenAt(m, j, f, la), may).trans(h.code(la, b, c))), |a, other| eq_subst_l(AllAvoid(own, f, t), other_key(m.buffer, me, append(q, [e]), a, other), h.others(a, other)), eq_subst_l(AllAvoid(Rights::fixed(own), f, t), waiting, |x, held| match Member::split(q, [e], held) {
+        have waiting: Table::get(Table::set(m.buffer, me, q ++ [e]), me) == q ++ [e] = same_key(m.buffer, me, q ++ [e]);
+        have seen: (la: Linear) → through(m.contents, Table::get(Table::set(m.buffer, me, q ++ [e]), me), Frames::place(f, la)) == Address::byteAfter(Frames::place(f, la), seenAt(m, j, f, la), Stored::at(Frames::place(f), s)) = |la| same_image(|q| through(m.contents, q, Frames::place(f, la)), waiting).trans(through_store(m.contents, q, e, Frames::place(f, la)).trans(same_image(|b: Bytes| Address::byteAfter(Frames::place(f, la), seenAt(m, j, f, la), b), bytes)));
+        make(own, f, t, j, Memory::enqueue(m, me, e), Stored::after(s, mem), h.entries, |la, r| seen(la).trans(Placed::stored(placed, la, Inl(r), s, seenAt(m, j, f, la), may).trans(after_same(s, mem, la, seenAt(m, j, f, la), h.data(la, r)))), |la, b, c| seen(la).trans(code_stays(placed, la, b, c, s, seenAt(m, j, f, la), may).trans(h.code(la, b, c))), |a, other| eq_subst_l(AllAvoid(own, f, t), other_key(m.buffer, me, q ++ [e], a, other), h.others(a, other)), eq_subst_l(AllAvoid(Rights::fixed(own), f, t), waiting, |x, held| match Member::split(q, [e], held) {
             Inl(old) => h.pending(x, old),
             Inr(new) => match Member::cases(new) {
                 Inl(here) => eq_subst_l(|x: BufferEntry| Avoids(Rights::fixed(own), f, t, BufferEntry::bytes(x)), here, eq_subst_l(Avoids(Rights::fixed(own), f, t), bytes, Placed::store_avoids(placed, s, may))),

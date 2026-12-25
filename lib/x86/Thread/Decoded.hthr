@@ -27,6 +27,7 @@ import x86::Config::Config;
 import x86::Decode::Encodable;
 import x86::State::Mode;
 import x86::Thread::Placed;
+import x86::Init::Basic::{ List::map };
 
 namespace AsmLine {
     // What a processor from `v` reads in the bytes of the line.

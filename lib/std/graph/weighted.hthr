@@ -25,8 +25,8 @@ fn Distance<V: Compare>(g: Weighted<V>, a, b: V, d: ℕ) → Sort { Costs(g, a, 
 
 theorem Weighted::cost_append<V: Compare>(g: Weighted<V>, a, b: V, xs, ys: List<V>): Path(g.graph, a, xs, b) → g.cost(a, xs ++ ys) = g.cost(a, xs) + g.cost(b, ys) {
     match xs generalizing (a) {
-        Nil => λ p => by ground(Weighted::cost, append, p),
-        Cons(x, _) with (ih) => λ p => by ground(Weighted::cost, append, ih(x, p.right))
+        Nil => λ p => by ground(Weighted::cost, List::append, p),
+        Cons(x, _) with (ih) => λ p => by ground(Weighted::cost, List::append, ih(x, p.right))
     }
 }
 

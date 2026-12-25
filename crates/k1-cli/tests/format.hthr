@@ -13,7 +13,7 @@ theorem complain_tells<E: Writes>(errors: E, name: Text, why: Error): {
 } { E.adds(errors, _) }
 
 // It means its parts joined.
-theorem joined(name: Text, n: Nat, w: u8): f"cat: {name} {n}{w}" = b"cat: " ++ name ++ b" " ++ decimal(n) ++ decimal(w.toNat()) { Refl() }
+theorem joined(name: Text, n: Nat, w: u8): f"cat: {name} {n}{w}" = b"cat: " ++ name ++ b" " ++ n.decimal() ++ w.toNat().decimal() { Refl() }
 
 theorem nothing_in_it: f"" = b"" { Refl() }
 
@@ -24,7 +24,7 @@ theorem braces: f"{{{1}}} {{}}\n\"{2}\"" = b"{1} {}\n\"2\"" { Refl() }
 
 // Any expression, also one with braces and texts of its own.
 fn told(found: Option<Nat>, words: List<Text>) → Text {
-    f"{match found { Some(n) => f"{n + 1}{{", None => b"none" }} of {len(words)}{if len(words) == 1 { b"" } else { b"s" }}"
+    f"{match found { Some(n) => f"{n + 1}{{", None => b"none" }} of {words.len()}{if words.len() == 1 { b"" } else { b"s" }}"
 }
 
 theorem told_both: And(told(Some(2), [b"a"]) = b"3{ of 1", told(None, []) = b"none of 0s") { ⟨Refl(), Refl()⟩ }

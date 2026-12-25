@@ -13,6 +13,7 @@ import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
 import x86::Thread::Path;
 import x86::Thread::Vecs::{ Xmm };
+import x86::Init::Basic::{ List::map };
 
 // A line of a program: its bytes, and what they mean.
 fn asm(bytes: List<Nat>, i: Instr) → AsmLine { AsmLine(bytes = List::map(|x| bv(x, 8), bytes), instr = i) }

@@ -791,7 +791,7 @@ namespace Places {
             Zero => None,
             Succ(j) with (ih) => match strip(place_of(ps(j)), q) {
                 None => ih,
-                Some(rest) => on_side(was_lent(ps)(append(rest, [j])), Some(append(rest, [j])), ih)
+                Some(rest) => on_side(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), ih)
             }
         }
     }
@@ -801,7 +801,7 @@ namespace Places {
         j: Nat,
         rest: Path(),
         low: j < n,
-        is_: append(rest, [j]) == c
+        is_: rest ++ [j] == c
     }
 
     // `c` is one of the places that were lent.
@@ -809,7 +809,7 @@ namespace Places {
         j: Nat,
         rest: Path(),
         low: j < n,
-        is_: append(rest, [j]) == c,
+        is_: rest ++ [j] == c,
         lent: was_lent(ps)(c) == true
     }
 
@@ -902,7 +902,7 @@ namespace Places {
         back: List<Pair<Nat, Nat>>
     }
 
-    fn count(c: Call) → Nat { len(c.lent) }
+    fn count(c: Call) → Nat { c.lent.len() }
 
     fn spots(s: State, c: Call) → Nat → Cell { |j| lent_value(s.regs, arg(c.lent, j)) }
 
@@ -1075,7 +1075,7 @@ namespace Places {
     }
 
     // How many there can be: the owners, what is stored in them, and what was passed.
-    fn sources(c: Call) → Nat { len(c.passed) + count(c) + count(c) }
+    fn sources(c: Call) → Nat { c.passed.len() + count(c) + count(c) }
 
     // What the caller knows of a place that was sent, and its own name `y`.
     fn reach(k: Nat, f: Facts, z: Source, a: Nat, y: Name) → Know {

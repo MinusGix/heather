@@ -44,10 +44,10 @@ namespace Address {
     // The shortest displacement from a base.
     fn displaced(rm: Nat, sib: List<Byte>, least, unit, bits: Nat, disp: Bits(64)) → Option<RmBytes> {
         let short = Prefixes::byte(Bits::toNat(disp) / unit);
-        if beq(least, 0) && beq(disp, bv(0, 64)) { Some(RmBytes(modBits = 0, rm = rm, rest = sib)) } else if blt(least, 2) && beq(Bits::sext(64, short) * Bits::ofNat(64, unit), disp) { Some(RmBytes(modBits = 1, rm = rm, rest = append(sib, [short]))) } else { Option::map(|bytes| RmBytes(modBits = 2, rm = rm, rest = append(sib, bytes)), signedBytes(bits, disp)) }
+        if beq(least, 0) && beq(disp, bv(0, 64)) { Some(RmBytes(modBits = 0, rm = rm, rest = sib)) } else if blt(least, 2) && beq(Bits::sext(64, short) * Bits::ofNat(64, unit), disp) { Some(RmBytes(modBits = 1, rm = rm, rest = sib ++ [short])) } else { Option::map(|bytes| RmBytes(modBits = 2, rm = rm, rest = sib ++ bytes), signedBytes(bits, disp)) }
     }
 
-    fn baseless(rm: Nat, sib: List<Byte>, bits: Nat, disp: Bits(64)) → Option<RmBytes> { Option::map(|bytes| RmBytes(modBits = 0, rm = rm, rest = append(sib, bytes)), signedBytes(bits, disp)) }
+    fn baseless(rm: Nat, sib: List<Byte>, bits: Nat, disp: Bits(64)) → Option<RmBytes> { Option::map(|bytes| RmBytes(modBits = 0, rm = rm, rest = sib ++ bytes), signedBytes(bits, disp)) }
 
     fn rm16(x: Gpr, y: Option<Gpr>) → Option<Nat> {
         match (x, y) {

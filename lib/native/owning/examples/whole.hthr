@@ -140,7 +140,7 @@ namespace Native {
             }
 
             // The routine's outline is in the library, and it calls only routines of the program.
-            fn Has_outline(f: Native::Routine, c: Code(f.ways, Table::of_list(f.params))) → Sort { Pair<Outline::Covered_code(Outline::Has(program()), f.ways, Table::of_list(f.params), c), Exists<Places::Code>(|b| Exists<List<Option<Outline::Met>>>(|ends| Pair<Outline::routine(hows(), f, c) == Outline::Drawn::ok(b, ends), Places::Short::routines(outlines())(Succ(Succ(f.name))) == Places::Routine::mk(len(hows()(f.name)), false, Places::Body::code(0, b))>))> }
+            fn Has_outline(f: Native::Routine, c: Code(f.ways, Table::of_list(f.params))) → Sort { Pair<Outline::Covered_code(Outline::Has(program()), f.ways, Table::of_list(f.params), c), Exists<Places::Code>(|b| Exists<List<Option<Outline::Met>>>(|ends| Pair<Outline::routine(hows(), f, c) == Outline::Drawn::ok(b, ends), Places::Short::routines(outlines())(Succ(Succ(f.name))) == Places::Routine::mk(hows()(f.name).len(), false, Places::Body::code(0, b))>))> }
 
             theorem outlined(): Outline::Outlined_program(program(), Places::Short::routines(outlines()), hows()) {
                 let exchange_has: Has_outline(exchange_is, exchange_code()) = (((), ()), ⟨_, ⟨_, (Refl(), Refl())⟩⟩);

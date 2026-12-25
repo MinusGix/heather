@@ -7,7 +7,7 @@
 //! others only if it offers something else. A receipt says nothing about
 //! declarations: a module that is needed for one without a receipt is read
 //! from its segment.
-use super::{Declared, Hash, Segment, digest, field, storage::publish};
+use super::{Declared, Hash, Segment, Warning, digest, field, storage::{publish, read_warnings, write_warnings}};
 use std::{fs, io::Result, path::{Path, PathBuf}};
 
 /// All that an importer can depend on, including through its other imports.
@@ -27,6 +27,7 @@ pub struct Receipt {
     stamp: Hash,
     pub offer: Offer,
     pub declared: Declared,
+    pub warnings: Vec<Warning>,
 }
 
 /// Compare this with the one in the receipt.
@@ -66,7 +67,7 @@ fn path(dir: &Path, name: &str) -> PathBuf {
 }
 
 impl Receipt {
-    pub fn new(text: Hash, stamp: Hash, offer: Offer, declared: Declared) -> Self { Self { text, stamp, offer, declared } }
+    pub fn new(text: Hash, stamp: Hash, offer: Offer, declared: Declared, warnings: Vec<Warning>) -> Self { Self { text, stamp, offer, declared, warnings } }
 
     pub fn matches(&self, stamp: Hash) -> bool { self.stamp == stamp }
 
@@ -78,18 +79,20 @@ impl Receipt {
         let data = &mut data;
         let (text, stamp, names, proofs) = (hash(data)?, hash(data)?, hash(data)?, hash(data)?);
         let assumes = *data.split_off_first()? != 0;
+        let warnings = read_warnings(data).ok()?;
         let count = number(data)?;
         let mut axioms = Vec::new();
         while !data.is_empty() {
             let len = number(data)?;
             axioms.push(String::from_utf8(data.split_off(..len)?.to_vec()).ok()?)
         }
-        Some(Self { text, stamp, offer: Offer { names, proofs, assumes }, declared: Declared { count, axioms } })
+        Some(Self { text, stamp, offer: Offer { names, proofs, assumes }, declared: Declared { count, axioms }, warnings })
     }
 
     pub fn write(&self, dir: &Path, name: &str) -> Result<()> {
         let mut bytes = [self.text, self.stamp, self.offer.names, self.offer.proofs].concat();
         bytes.push(self.offer.assumes.into());
+        write_warnings(&mut bytes, &self.warnings);
         bytes.extend((self.declared.count as u64).to_le_bytes());
         for axiom in &self.declared.axioms { field(&mut bytes, axiom.as_bytes()) }
         bytes.extend(digest(&bytes));

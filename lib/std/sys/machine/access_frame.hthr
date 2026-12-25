@@ -74,18 +74,18 @@ namespace Held {
     theorem own_excludes(sp: Span, f: Held, composed: Valid(join(own(sp), f)), k: Nat, h: span_has(sp, k) == true): ¬Positive(f.at(k).amount) { Access::whole_excludes(span_set_of(sp), f, composed, k, singleton(sp, k, h)) }
 
     // Lists agree wherever the frame holds a positive share.
-    fn Agree<A>(f: Held, xs, ys: List<A>) → Sort { Pi(|k: Nat| Positive(f.at(k).amount) → nth(xs, k) == nth(ys, k)) }
+    fn Agree<A>(f: Held, xs, ys: List<A>) → Sort { Pi(|k: Nat| Positive(f.at(k).amount) → xs.get(k) == ys.get(k)) }
 
-    fn Local<A>(f: Held, Q: List<A> → Sort) → Sort { Pi(|xs, ys: List<A>| len(xs) == len(ys) → Agree(f, xs, ys) → Q(xs) → Q(ys)) }
+    fn Local<A>(f: Held, Q: List<A> → Sort) → Sort { Pi(|xs, ys: List<A>| xs.len() == ys.len() → Agree(f, xs, ys) → Q(xs) → Q(ys)) }
 
     theorem path_keeps<A, V>({ p: Path<List<A>, V> }, { sp: Span }, pin: PathIn<A, V>(p, sp), f: Held, composed: Valid(join(own(sp), f)), Q: List<A> → Sort, local: Local(f, Q), xs: List<A>, v: V, holds: Q(xs)): Q(p.set(xs, v)) { local(xs, p.set(xs, v), pin.shape(xs, v), λ k pos => pin.frame(xs, v, k, λ inside => own_excludes(sp, f, composed, k, inside, pos)), holds) }
 
     theorem path_keeps_sep<A, V>({ p: Path<List<A>, V> }, { sp: Span }, pin: PathIn<A, V>(p, sp), P: Held → Sort, r: Held, ok: Valid(r), h: Sep<Held>(Same, join, |g: Held| Same(g, own(sp)), P, r), Q: List<A> → Sort, local: Local(h.right, Q), xs: List<A>, v: V, holds: Q(xs)): Q(p.set(xs, v)) { path_keeps(pin, h.right, Access::frame_valid(span_set_of(sp), P, r, ok, h), Q, local, xs, v, holds) }
 
-    theorem local_of_span<A>(t: Span, q: Share, pos: Positive(q.amount), Q: List<A> → Sort, reads: Pi(|xs, ys: List<A>| len(xs) == len(ys) → List::Agree(xs, ys, t) → Q(xs) → Q(ys))): Local(at(t, q), Q) { λ xs ys eq agree hq => reads(xs, ys, eq, λ k inside => agree(k, at_positive(t, q, pos, k, inside)), hq) }
+    theorem local_of_span<A>(t: Span, q: Share, pos: Positive(q.amount), Q: List<A> → Sort, reads: Pi(|xs, ys: List<A>| xs.len() == ys.len() → List::Agree(xs, ys, t) → Q(xs) → Q(ys))): Local(at(t, q), Q) { λ xs ys eq agree hq => reads(xs, ys, eq, λ k inside => agree(k, at_positive(t, q, pos, k, inside)), hq) }
 
     // A write through a compatible path preserves a frozen view.
-    theorem view_kept<A, V>({ p: Path<List<A>, V> }, { sp: Span }, pin: PathIn<A, V>(p, sp), t: Span, q: Share, pos: Positive(q.amount), composed: Valid(join(own(sp), at(t, q))), Q: List<A> → Sort, reads: Pi(|xs, ys: List<A>| len(xs) == len(ys) → List::Agree(xs, ys, t) → Q(xs) → Q(ys)), xs: List<A>, v: V, holds: Q(xs)): Q(p.set(xs, v)) { path_keeps(pin, at(t, q), composed, Q, local_of_span(t, q, pos, Q, reads), xs, v, holds) }
+    theorem view_kept<A, V>({ p: Path<List<A>, V> }, { sp: Span }, pin: PathIn<A, V>(p, sp), t: Span, q: Share, pos: Positive(q.amount), composed: Valid(join(own(sp), at(t, q))), Q: List<A> → Sort, reads: Pi(|xs, ys: List<A>| xs.len() == ys.len() → List::Agree(xs, ys, t) → Q(xs) → Q(ys)), xs: List<A>, v: V, holds: Q(xs)): Q(p.set(xs, v)) { path_keeps(pin, at(t, q), composed, Q, local_of_span(t, q, pos, Q, reads), xs, v, holds) }
 
     theorem apart_of_valid<A, V, W>({ p: Path<List<A>, V> }, { r: Path<List<A>, W> }, { sp, sq: Span }, pin: PathIn<A, V>(p, sp), rin: PathIn<A, W>(r, sq), q: Share, pos: Positive(q.amount), composed: Valid(join(own(sp), at(sq, q)))): PathApart<List<A>, V, W>(p, r) { PathIn::apart(pin, rin, λ k hp hq => own_excludes(sp, at(sq, q), composed, k, hp, at_positive(sq, q, pos, k, hq))) }
 

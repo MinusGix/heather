@@ -23,6 +23,7 @@ import x86::State::Virt;
 import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Std::List::{ List::drop, List::filter };
 
 namespace ProcessorEvent {
     fn executes(x: ProcessorEvent) → Bool {

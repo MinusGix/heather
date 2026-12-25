@@ -170,8 +170,8 @@ namespace Elf {
 
     // `size` bytes from a place on.
     fn slice(file: List<u8>, at_, size: Nat) → Option<List<u8>> {
-        <- check(leb(at_ + size, len(file)));
-        Some(take(drop(file, at_), size))
+        <- check(leb(at_ + size, file.len()));
+        Some(file.drop(at_).take(size))
     }
 
     // An object file gives no addresses. That is the linker's work.
@@ -204,7 +204,7 @@ namespace Elf {
     fn numbered<A>(xs: List<A>, k: Nat) → Option<A> {
         match k {
             Zero => None,
-            Succ(j) => nth(xs, j)
+            Succ(j) => xs.get(j)
         }
     }
 
@@ -262,7 +262,7 @@ namespace Elf {
         match parts {
             Nil => Some(Nil),
             Cons(part, _) with (more) => {
-                let name <- read_name(drop(names, part.name));
+                let name <- read_name(names.drop(part.name));
                 let sections <- more;
                 Some(Cons(Section::mk(name, part.use_, part.content), sections))
             }
@@ -288,10 +288,10 @@ namespace Elf {
     // Visibility 0 is the usual one. The bytes lie inside a section.
     fn read_symbol(shared: Bool, names: List<u8>, parts: List<Part>, row: Row(symbol_widths)) → Option<Symbol> {
         let (name, binding, visibility, section, value, size, _) := row;
-        let name <- read_name(drop(names, name));
+        let name <- read_name(names.drop(name));
         let what <- what_of(shared, binding);
         let part <- numbered(parts, section);
-        <- check(same(visibility, 0) && leb(value + size, len(part.content)));
+        <- check(same(visibility, 0) && leb(value + size, part.content.len()));
         Some(Symbol::mk(name, what, section, value, size))
     }
 
@@ -361,15 +361,15 @@ namespace Elf {
     // The symbols that other files can't use come first, and `info` counts them together with
     // number 0, "none". The others all have different names.
     fn read_table(parts: List<Part>, table: Part) → Option<Pair<List<Symbol>, List<Symbol>>> {
-        <- check(same(table.row, 24) && same(mod(len(table.content), 24), 0));
+        <- check(same(table.row, 24) && same(mod(table.content.len(), 24), 0));
         let names <- names_in(parts, table.link);
-        let rows <- read_rows(symbol_widths, div(len(table.content), 24))(table.content);
+        let rows <- read_rows(symbol_widths, div(table.content.len(), 24))(table.content);
         let rows <- after_none(symbol_widths, rows);
         let first <- without_none(table.info);
-        <- check(leb(first, len(rows)));
-        let inside <- read_symbols(false, names, parts, take(rows, first));
-        let symbols <- read_symbols(true, names, parts, drop(rows, first));
-        <- check(all_differ(map(symbols, λ s => s.name)));
+        <- check(leb(first, rows.len()));
+        let inside <- read_symbols(false, names, parts, rows.take(first));
+        let symbols <- read_symbols(true, names, parts, rows.drop(first));
+        <- check(all_differ(symbols.map(λ s => s.name)));
         Some((inside, symbols))
     }
 
@@ -385,7 +385,7 @@ namespace Elf {
     fn read(file: List<u8>) → Option<Object> {
         let first <- read_row(header_widths)(file);
         let header <- header_of(first.fst);
-        let rows <- read_rows(section_widths, header.count)(drop(file, header.sections));
+        let rows <- read_rows(section_widths, header.count)(file.drop(header.sections));
         let rows <- after_none(section_widths, rows);
         let parts <- read_parts(file, rows)(64);
         read_object(header.names, parts)

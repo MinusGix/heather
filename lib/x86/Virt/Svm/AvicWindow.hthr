@@ -18,6 +18,7 @@ import x86::State::Translation;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Virt::VirtualApic;
+import x86::Init::Basic::{ List::map };
 
 namespace Virt {
     fn toWindow(a: Translation) → Translation {
@@ -59,7 +60,7 @@ namespace Virt {
                 false => redirected(page, admit, uses, k(toWindow(a)))
             }),
             ask(q, k) => match inWindow(page, q) {
-                Some(x) => Prog::bind(admit(x.fst), |_| Prog::bind(x.snd, |a| redirected(page, admit, append(uses, [x.fst]), k(a)))),
+                Some(x) => Prog::bind(admit(x.fst), |_| Prog::bind(x.snd, |a| redirected(page, admit, uses ++ [x.fst], k(a)))),
                 None => Prog::ask(q, |a| redirected(page, admit, uses, k(a)))
             }
         }

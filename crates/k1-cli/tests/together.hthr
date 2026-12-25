@@ -198,7 +198,7 @@ fn odds<A>(xs: List<A>) → List<A> {
 
 theorem evens_ex: evens([1, 2, 3, 4, 5, 6, 7, 8, 9]) = [1, 3, 5, 7, 9] { by simp }
 
-theorem evens_short<A>(xs: List<A>): len(evens(xs)) ≤ len(xs) {
+theorem evens_short<A>(xs: List<A>): evens(xs).len() ≤ xs.len() {
     match xs {
         Nil => by omega,
         Cons(x, r) => {
@@ -208,7 +208,7 @@ theorem evens_short<A>(xs: List<A>): len(evens(xs)) ≤ len(xs) {
     }
 }
 
-theorem odds_short<A>(xs: List<A>): len(odds(xs)) ≤ len(xs) {
+theorem odds_short<A>(xs: List<A>): odds(xs).len() ≤ xs.len() {
     match xs {
         Nil => by omega,
         Cons(x, r) => {

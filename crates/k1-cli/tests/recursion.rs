@@ -28,7 +28,7 @@ fn recursion_that_may_not_end_is_refused() {
         ("fn f(n, m: ℕ) → ℕ { if n < m { f(n + 1, m + 1) } else { 0 } }",
             &format!("`f` {NOT_SHOWN} None of these gets smaller at each call: `n`, `m`, ")),
         ("fn f(xs: List<ℕ>) → ℕ { Succ(match xs { Nil => 0, Cons(x, r) => f(Cons(0, r)) }) }",
-            &format!("`f` {NOT_SHOWN} `len(xs)` doesn't get smaller at each call")),
+            &format!("`f` {NOT_SHOWN} `xs.len()` doesn't get smaller at each call")),
         // Without a call there is nothing to look for.
         ("fn f(n: ℕ) → ℕ { let g := f; 3 }",
             &format!(":2:27: error: `f` {NOT_SHOWN} It does if each call is on a part of a parameter")),
@@ -41,7 +41,7 @@ fn recursion_that_may_not_end_is_refused() {
         ("theorem t(n: ℕ): n = n decreases n { t(n) }",
             "decreases proof failed for `t`: omega: counterexample to n < n [n = 0]\n"),
         // The other values keep what is known about the ones that are matched.
-        ("fn f(xs, ys: List<ℕ>) → ℕ decreases len(xs) { match (xs, ys) { (Cons(_, _), Cons(_, r)) => f(xs, ys), _ => 0 } }",
+        ("fn f(xs, ys: List<ℕ>) → ℕ decreases xs.len() { match (xs, ys) { (Cons(_, _), Cons(_, r)) => f(xs, ys), _ => 0 } }",
             "decreases proof failed for `f`: omega: counterexample to"),
         // Errors in the body are told once, though it is read once per constructor.
         ("fn f(n: ℕ) → ℕ { let z := 1; match n { 0 => 0, 0 => 1, k + 1 => f(k) } }",
@@ -70,13 +70,15 @@ fn an_order_has_to_go_down() {
         ("fn f(n: ℕ) → ℕ decreases missing { if 0 < n { f(n - 1) } else { 0 } }",
             "this can't be what gets smaller: unknown name `missing`\n"),
         ("import std::data::list::work;\nfn f(todo: List<ℕ>) → ℕ decreases Work::mk(todo) { match todo { Nil => 0, Cons(n, rest) => f(rest) } }",
-            "a proof of `Work::less(Work::mk(rest), Work::mk([n, ..rest]))` has to be in scope, as from `have`\n"),
+            "a proof of `Work::mk(rest).less(Work::mk([n, ..rest]))` has to be in scope, as from `have`\n"),
         ("fn f(m, n: ℕ) → ℕ decreases (m, n) { if 0 < n { g(m, n - 1) } else { 0 } }\nfn g(m, n: ℕ) → ℕ decreases n { if 0 < n { f(m, n - 1) } else { 0 } }",
             "`f` and `g` call each other, so what gets smaller has to be of one type for all of them\n"),
         ("fn f(n, m: ℕ) → ℕ { if n < m { f(n + 1, m + 1) } else { 0 } }",
             "`n + m`, `(n, m)` and `(m, n)`. If another number does, write it after the type, as in `decreases n + m`\n"),
         ("fn Nat::ack(m, n: ℕ) → ℕ { match m { Zero => n + 1, Succ(k) => match n { Zero => k.ack(1), Succ(j) => k.ack(m.ack(j)) } } }",
             "A pair gets smaller at each call, compared from left to right. Write it after the type: `decreases (m, n)`\n"),
+        // The recursion ends here, and something else is wrong.
+        ("theorem t(n: ℕ): n = n { if n < 10 { Refl() } else { have before := t(n / 10); by omega(before) } }", "omega takes no arguments\n"),
     ]);
     // Without the library's order there is only `<`.
     wrong_refusals("descent-not-there", "", &[

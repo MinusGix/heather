@@ -1,7 +1,7 @@
 // The first place of a byte, or `n`.
 import std::word;
 
-fn find_byte(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)) → u64 {
+fn find_byte(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → u64 {
     let mut i = 0;
     while i < n && xs[i] != c {
         i := i + 1;
@@ -10,7 +10,7 @@ fn find_byte(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)) → u64 {
 }
 
 // Every place that holds `c` is at the answer or after it.
-theorem find_byte_first(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs), k: Nat, holds: nth(xs, k) == Some(c)): find_byte(xs, n, c, fits).toNat() <= k {
+theorem find_byte_first(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len(), k: Nat, holds: xs.get(k) == Some(c)): find_byte(xs, n, c, fits).toNat() <= k {
     apply Loop::repeat_rule(find_byte::loop(xs, n, c, fits), Refl(), λ i => i.toNat() <= k, λ i => i.toNat() <= k, done = λ i stop before => before, start = by omega);
     ?keeps := λ i test before => {
         have less: i < n := Condition::yes(Nat::le_decide(), Condition::also_left(_, _, test));

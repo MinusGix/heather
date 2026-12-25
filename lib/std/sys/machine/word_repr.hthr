@@ -147,9 +147,9 @@ struct WordReprEntry {
 namespace WordReprEntry {
     fn of<T>({ w: Nat }, r: WordRepr<T>(w), carrier, repr: String) → WordReprEntry { WordReprEntry::mk(carrier, w, repr) }
 
-    fn of_carrier(es: List<WordReprEntry>, carrier: String) → List<WordReprEntry> { filter(es, |e: WordReprEntry| string_eq_bit(e.carrier, carrier)) }
+    fn of_carrier(es: List<WordReprEntry>, carrier: String) → List<WordReprEntry> { es.filter(|e: WordReprEntry| e.carrier = carrier) }
 
-    fn names(es: List<WordReprEntry>) → List<String> { map(es, |e: WordReprEntry| e.repr) }
+    fn names(es: List<WordReprEntry>) → List<String> { es.map(|e: WordReprEntry| e.repr) }
 }
 
 struct PackedReprEntry {
@@ -161,9 +161,9 @@ struct PackedReprEntry {
 namespace PackedReprEntry {
     fn of<T>({ w: Nat }, r: PackedRepr<T>(w), carrier, repr: String) → PackedReprEntry { PackedReprEntry::mk(carrier, w, repr) }
 
-    fn of_carrier(es: List<PackedReprEntry>, carrier: String) → List<PackedReprEntry> { filter(es, |e: PackedReprEntry| string_eq_bit(e.carrier, carrier)) }
+    fn of_carrier(es: List<PackedReprEntry>, carrier: String) → List<PackedReprEntry> { es.filter(|e: PackedReprEntry| e.carrier = carrier) }
 
-    fn names(es: List<PackedReprEntry>) → List<String> { map(es, |e: PackedReprEntry| e.repr) }
+    fn names(es: List<PackedReprEntry>) → List<String> { es.map(|e: PackedReprEntry| e.repr) }
 }
 
 namespace Stored {

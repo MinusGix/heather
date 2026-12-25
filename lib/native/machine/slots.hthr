@@ -202,11 +202,11 @@ namespace Native {
         }
     }
 
-    theorem operands_regs(xs: List<Arg>): (p: Nat) → p + len(xs) <= 15 → regs_of(operands(xs)(p)) = true {
+    theorem operands_regs(xs: List<Arg>): (p: Nat) → p + xs.len() <= 15 → regs_of(operands(xs)(p)) = true {
         match xs {
             Nil => λ _ _ => Refl(),
             Cons(x, xs) with (ih) => λ p few => {
-                have few': p + Succ(len(xs)) <= 15 := few;
+                have few': p + Succ(xs.len()) <= 15 := few;
                 both_hold(_, _, leb_true(Succ(p), 15, by omega), both_hold(_, _, operands_free(xs)(Succ(p), p, by omega), ih(Succ(p), by omega)))
             }
         }
@@ -228,7 +228,7 @@ namespace Native {
         same_mem: (after_all(fetch(up, operands(xs)(0)))(s)).mem = s.mem
     }
 
-    theorem operands_ready({ own: Rights }, up: Nat, f: Frame(own), n: Nat, le: up + n <= f.slots, xs: List<Arg>, w, s: Mach, few: len(xs) <= 4, top: args_top(xs) <= n, g: InSlots(up, n, w, s)): Ready_(own, f, up, n, xs, w, s) {
+    theorem operands_ready({ own: Rights }, up: Nat, f: Frame(own), n: Nat, le: up + n <= f.slots, xs: List<Arg>, w, s: Mach, few: xs.len() <= 4, top: args_top(xs) <= n, g: InSlots(up, n, w, s)): Ready_(own, f, up, n, xs, w, s) {
         let r := fetch_right(up, f, n, le, w, operands(xs)(0))(s, operands_regs(xs)(0, by omega), eq_subst_l(λ(k: Nat) => k <= n, operands_top(xs)(0), top), g);
         Ready_::mk(r.runs, operands_agree(xs, w, _)(0, λ j => Arg::at_(j), λ j => map_eq(λ(j: Nat) => Arg::at_(j), _, _, from_none(j)), r.there), r.slots, r.same_mem)
     }
@@ -252,21 +252,21 @@ namespace Native {
     // The operands are in the registers 0, 1, 2 and 3, and the result goes to 0.
     fn in_regs(o: WordOp) → WordOp { op_with(o, λ j => Arg::at_(j)) }
 
-    theorem few_index(b: Arg, i: Option<Pair<Arg, Scale>>): len(Cons(b, index_args(i))) <= 4 {
+    theorem few_index(b: Arg, i: Option<Pair<Arg, Scale>>): Cons(b, index_args(i)).len() <= 4 {
         match i {
             None => le_of_leb(_, _, Refl()),
             Some(_) => le_of_leb(_, _, Refl())
         }
     }
 
-    theorem few_stored(x, b: Arg, i: Option<Pair<Arg, Scale>>): len(Cons(x, Cons(b, index_args(i)))) <= 4 {
+    theorem few_stored(x, b: Arg, i: Option<Pair<Arg, Scale>>): Cons(x, Cons(b, index_args(i))).len() <= 4 {
         match i {
             None => le_of_leb(_, _, Refl()),
             Some(_) => le_of_leb(_, _, Refl())
         }
     }
 
-    theorem few_operands(o: WordOp): len(op_args(o)) <= 4 {
+    theorem few_operands(o: WordOp): op_args(o).len() <= 4 {
         match o {
             address(r) => few_index(r.base, r.index),
             load(_, r) => few_index(r.base, r.index),
@@ -353,11 +353,11 @@ namespace Native {
         same_mem: (after_all(stash(up, ms)(k))(s)).mem = s.mem
     }
 
-    theorem stash_right({ own: Rights }, up: Nat, f: Frame(own), n: Nat, w: Mach, ms: List<Pair<Nat, Arg>>): (k: Nat) → (s: Mach) → n <= k → up + (k + len(ms)) <= f.slots → moves_top(ms) <= n → InSlots(up, n, w, s) → Stashed(own, f, up, ms, k, w, s) {
+    theorem stash_right({ own: Rights }, up: Nat, f: Frame(own), n: Nat, w: Mach, ms: List<Pair<Nat, Arg>>): (k: Nat) → (s: Mach) → n <= k → up + (k + ms.len()) <= f.slots → moves_top(ms) <= n → InSlots(up, n, w, s) → Stashed(own, f, up, ms, k, w, s) {
         match ms {
             Nil => λ k s _ _ _ _ => Stashed::mk(Runs_::mk(Refl(), ()), (), λ _ _ => Refl(), Refl()),
             Cons(m, ms) with (ih) => λ k s le room top g => {
-                have room': up + (k + Succ(len(ms))) <= f.slots := room;
+                have room': up + (k + Succ(ms.len())) <= f.slots := room;
                 let a := larger_right(_, _, _, top);
                 let b := larger_right(_, _, _, a.fst);
                 let x := arg_value(s, slot_arg(up, m.snd));
@@ -370,11 +370,11 @@ namespace Native {
         }
     }
 
-    theorem deliver_right({ own: Rights }, up: Nat, f: Frame(own), conv: Routine → Convention, K: Calls, n: Nat, w: Mach, Q: Nat → Mach → Sort, ms: List<Pair<Nat, Arg>>): (k: Nat) → (rest: PlaceFlow()) → (s: Mach) → n <= k → up + (k + len(ms)) <= f.slots → moves_top(ms) <= n → InSlots(up, n, w, s) → Held(up, w, ms)(k, s) → ((t: Mach) → InSlots(up, n, word_after(WordIns::moves(ms), w), t) → ((j: Nat) → n <= j → t.at(15 + (up + j)) = s.at(15 + (up + j))) → t.mem = s.mem → Ends(machine(f, conv, K), rest)(Q)(t)) → Ends(machine(f, conv, K), deliver(up, ms)(k, rest))(Q)(s) {
+    theorem deliver_right({ own: Rights }, up: Nat, f: Frame(own), conv: Routine → Convention, K: Calls, n: Nat, w: Mach, Q: Nat → Mach → Sort, ms: List<Pair<Nat, Arg>>): (k: Nat) → (rest: PlaceFlow()) → (s: Mach) → n <= k → up + (k + ms.len()) <= f.slots → moves_top(ms) <= n → InSlots(up, n, w, s) → Held(up, w, ms)(k, s) → ((t: Mach) → InSlots(up, n, word_after(WordIns::moves(ms), w), t) → ((j: Nat) → n <= j → t.at(15 + (up + j)) = s.at(15 + (up + j))) → t.mem = s.mem → Ends(machine(f, conv, K), rest)(Q)(t)) → Ends(machine(f, conv, K), deliver(up, ms)(k, rest))(Q)(s) {
         match ms {
             Nil => λ _ _ s _ _ _ g _ then => then(s, g, λ _ _ => Refl(), Refl()),
             Cons(m, ms) with (ih) => λ k rest s le room top g h then => {
-                have room': up + (k + Succ(len(ms))) <= f.slots := room;
+                have room': up + (k + Succ(ms.len())) <= f.slots := room;
                 let a := larger_right(_, _, _, top);
                 let b := larger_right(_, _, _, a.fst);
                 have low_: Succ(m.fst) <= n := b.fst;
@@ -518,7 +518,7 @@ namespace Native {
         }
     }
 
-    theorem few_vec(o: VecOp): len(vec_args(o)) <= 4 {
+    theorem few_vec(o: VecOp): vec_args(o).len() <= 4 {
         match o {
             vec_load(r) => few_index(r.base, r.index),
             _ => le_of_leb(_, _, Refl())
@@ -596,7 +596,7 @@ namespace Native {
     // How many slots it needs besides.
     fn ins_more(i: WordIns) → Nat {
         match i {
-            moves(ms) => len(ms),
+            moves(ms) => ms.len(),
             _ => 0
         }
     }
@@ -822,27 +822,27 @@ namespace Native {
         }
     }
 
-    theorem takes_usable(up, n, m: Nat, ps: List<Nat>): can_take(up, n, m, ps) = true → (i: Nat) → i < len(ps) → usable(up, n, m, nth_place(ps)(i)) = true {
+    theorem takes_usable(up, n, m: Nat, ps: List<Nat>): can_take(up, n, m, ps) = true → (i: Nat) → i < ps.len() → usable(up, n, m, nth_place(ps)(i)) = true {
         match ps {
             Nil => λ _ i small => false_elim(below_zero(i, small)),
             Cons(p, ps) with (ih) => λ h i small => {
                 let a := both_true(_, _, h);
                 match i generalizing (small) {
                     Zero => a.fst,
-                    Succ(i) => ih((both_true(_, _, a.snd)).snd, i, below_pred(i, len(ps), small))
+                    Succ(i) => ih((both_true(_, _, a.snd)).snd, i, below_pred(i, ps.len(), small))
                 }
             }
         }
     }
 
-    theorem clear_there(p: Nat, ps: List<Nat>): clear_of(p, ps) = true → (i: Nat) → i < len(ps) → same(p, nth_place(ps)(i)) = false {
+    theorem clear_there(p: Nat, ps: List<Nat>): clear_of(p, ps) = true → (i: Nat) → i < ps.len() → same(p, nth_place(ps)(i)) = false {
         match ps {
             Nil => λ _ i small => false_elim(below_zero(i, small)),
             Cons(q, ps) with (ih) => λ h i small => {
                 let b := both_true(_, _, h);
                 match i generalizing (small) {
                     Zero => was_false(_, b.fst),
-                    Succ(i) => ih(b.snd, i, below_pred(i, len(ps), small))
+                    Succ(i) => ih(b.snd, i, below_pred(i, ps.len(), small))
                 }
             }
         }
@@ -855,7 +855,7 @@ namespace Native {
         same_mem: (after_all(is_)(s)).mem = s.mem
     }
 
-    theorem take_right({ own: Rights }, f: Frame(own), up, all: Nat, fits_: up + all <= f.slots, ps: List<Nat>): (n, k: Nat) → (s: Mach) → can_take(up, all, f.slots, ps) = true → n <= len(ps) → k + n <= all → Taken(own, f, up, take(up, ps)(n, k), ps, n, k, s) {
+    theorem take_right({ own: Rights }, f: Frame(own), up, all: Nat, fits_: up + all <= f.slots, ps: List<Nat>): (n, k: Nat) → (s: Mach) → can_take(up, all, f.slots, ps) = true → n <= ps.len() → k + n <= all → Taken(own, f, up, take(up, ps)(n, k), ps, n, k, s) {
         match ps {
             Nil => λ n k s _ le _ => Taken::mk(Runs_::mk(Refl(), ()), λ i small => false_elim(nothing_below(i, n, small, le)), λ _ _ => Refl(), Refl()),
             Cons(p, ps) with (ih) => λ n k s ok le room => match n generalizing (le, room) {
@@ -863,13 +863,13 @@ namespace Native {
                 Succ(n) => {
                     let a := both_true(_, _, ok);
                     let b := both_true(_, _, a.snd);
-                    have less: n <= len(ps) := less_both(n, len(ps), le);
+                    have less: n <= ps.len() := less_both(n, ps.len(), le);
                     have here: k < all := by omega;
                     have other: ((i: Nat) → i < n → nth_place(ps)(i) = 15 + (up + k) → Empty) := λ i small => word_apart(up, all, f.slots, nth_place(ps)(i), k, takes_usable(up, all, f.slots, ps)(b.snd, i, lt_of_lt_of_le(_, _, _, small, less)), here);
                     // What the first one does, by one instruction or two.
-                    have go_on: ((first: List<Ins>) → (s1: Mach) → s1.at(15 + (up + k)) = s.at(p) → ((i: Nat) → i < n → s1.at(nth_place(ps)(i)) = s.at(nth_place(ps)(i))) → ((j: Nat) → j < k → s1.at(15 + (up + j)) = s.at(15 + (up + j))) → s1.mem = s.mem → ((r: Runs_(own, f, take(up, ps)(n, Succ(k)), s1)) → Runs_(own, f, append(first, take(up, ps)(n, Succ(k))), s)) → after_all(append(first, take(up, ps)(n, Succ(k))))(s) = after_all(take(up, ps)(n, Succ(k)))(s1) → Taken(own, f, up, append(first, take(up, ps)(n, Succ(k))), Cons(p, ps), Succ(n), k, s)) := λ first s1 put_ rest_ old mem runs same_ => {
+                    have go_on: ((first: List<Ins>) → (s1: Mach) → s1.at(15 + (up + k)) = s.at(p) → ((i: Nat) → i < n → s1.at(nth_place(ps)(i)) = s.at(nth_place(ps)(i))) → ((j: Nat) → j < k → s1.at(15 + (up + j)) = s.at(15 + (up + j))) → s1.mem = s.mem → ((r: Runs_(own, f, take(up, ps)(n, Succ(k)), s1)) → Runs_(own, f, first ++ take(up, ps)(n, Succ(k)), s)) → after_all(first ++ take(up, ps)(n, Succ(k)))(s) = after_all(take(up, ps)(n, Succ(k)))(s1) → Taken(own, f, up, first ++ take(up, ps)(n, Succ(k)), Cons(p, ps), Succ(n), k, s)) := λ first s1 put_ rest_ old mem runs same_ => {
                         let r := ih(n, Succ(k), s1, b.snd, less, by omega);
-                        eq_subst_r(λ(t: Mach) => ((i: Nat) → i < Succ(n) → t.at(15 + (up + (k + i))) = s.at(nth_place(Cons(p, ps))(i))) → ((j: Nat) → j < k → t.at(15 + (up + j)) = s.at(15 + (up + j))) → t.mem = s.mem → Taken(own, f, up, append(first, take(up, ps)(n, Succ(k))), Cons(p, ps), Succ(n), k, s), same_, λ x y z => Taken::mk(runs(r.runs), x, y, z))(λ i small => match i generalizing (small) {
+                        eq_subst_r(λ(t: Mach) => ((i: Nat) → i < Succ(n) → t.at(15 + (up + (k + i))) = s.at(nth_place(Cons(p, ps))(i))) → ((j: Nat) → j < k → t.at(15 + (up + j)) = s.at(15 + (up + j))) → t.mem = s.mem → Taken(own, f, up, first ++ take(up, ps)(n, Succ(k)), Cons(p, ps), Succ(n), k, s), same_, λ x y z => Taken::mk(runs(r.runs), x, y, z))(λ i small => match i generalizing (small) {
                             Zero => map_eq(λ(j: Nat) => (after_all(take(up, ps)(n, Succ(k)))(s1)).at(15 + (up + j)), _, _, no_step(k)).trans(r.before(k, le_refl(_)).trans(put_)),
                             Succ(i) => map_eq(λ(j: Nat) => (after_all(take(up, ps)(n, Succ(k)))(s1)).at(15 + (up + j)), _, _, step_over(k, i)).trans(r.there(i, below_pred(i, n, small)).trans(rest_(i, below_pred(i, n, small))))
                         }, λ j small => r.before(j, by omega).trans(old(j, small)), r.same_mem.trans(mem))

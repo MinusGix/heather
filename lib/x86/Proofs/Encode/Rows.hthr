@@ -110,6 +110,7 @@ import x86::Decode::GeneralField::{ GeneralField::bitIndex, GeneralField::dfv, G
 import x86::Decode::SimdField::{ SimdField::bf16Sae, SimdField::evexTileRm, SimdField::floatPredicate, SimdField::fromGprRounding, SimdField::getmantOp, SimdField::grid, SimdField::imm6, SimdField::maskPair, SimdField::minmaxOp, SimdField::neededMask, SimdField::rangeOp, SimdField::rowInImm, SimdField::rowInReg, SimdField::scalarForm, SimdField::sha1Stage, SimdField::shifted, SimdField::shiftedUnmasked, SimdField::signedPredicate, SimdField::strControl, SimdField::tileAddress, SimdField::tileReg, SimdField::tileRm, SimdField::unsignedPredicate, SimdField::vvvvTile };
 import x86::Decode::SystemField::{ SystemField::controlReg, SystemField::debugReg, SystemField::modeSize, SystemField::stackPos, SystemField::x87Layout, SystemField::x87Opcode };
 import x86::Encode::Field::{ Field::opSize16or32, Field::opcodeReg, Field::register };
+import x86::Std::List::{ List::drop, List::filter };
 
 namespace Rows {
     // By hand.
@@ -164,7 +165,7 @@ namespace Done {
 namespace Rows {
     fn skinit(f: Feature) → List<When> { [When::mandatory(MandatoryPrefix::np), When::modrm(0xDE), When::has(f)] }
 
-    fn movrs(cs: List<When>) → Variant { variant(Encoding::evex, append(Cons(When::lengthIn([Length::v128]), Cons(When::only64, Cons(When::noRep, cs))), [When::has(Feature::movrs)])) }
+    fn movrs(cs: List<When>) → Variant { variant(Encoding::evex, Cons(When::lengthIn([Length::v128]), Cons(When::only64, Cons(When::noRep, cs))) ++ [When::has(Feature::movrs)]) }
 
     fn movrsSlots → Slots { Slots::seq(GetsParts::byteSlots, Slots::seq(Slots::regSlots, Slots::seq(Slots::memSlots, Nil))) }
 
@@ -295,7 +296,7 @@ namespace Rows {
         let both: List::all(f.variant.conditions, Form::meets(d, f)) == true = Path::then(Path::along(|x: Bool| x && (Form::meets(d, f, When::rexB) && true), rep), Path::along(|x: Bool| x && true, rexB));
         let h: Head = Form::head(d, plain);
         let body: Bool → Option<List<Byte>> = |c| Option::bind(Form::operandBytes(0, d, plain), |operands| {
-            let all = append(append(Prefixes::headBytes(h), operands), o.imm);
+            let all = (Prefixes::headBytes(h) ++ operands) ++ o.imm;
             let recorded = BitVec::append(Bits::zext(3, h.opcode), List::headD(operands, bv(0, 8)));
             if (Prefixes::headValid(d, h) && c && List::all(o.needs, Form::grants(d, plain)) && List::all([Form::reg(plain), RmField::register(Form::rm(plain)), Form::vvvv(plain)], RegField::fits(d, h)) && Option::all(RegField::fits(d, h), RmField::vectorIndex(Form::rm(plain))) && Form::segmentFits(h, plain) && Form::broadcastFits(plain) && Form::roundingFits(plain)) && Option::all(|x| beq(x, recorded), o.recorded) && ble(List::length(all), Head::maxLength) { Some(all) } else { None }
         });

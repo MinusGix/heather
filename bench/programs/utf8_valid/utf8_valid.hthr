@@ -5,14 +5,14 @@ import std::text::utf8_check;
 fn follows(b: u8) → Bool { b & 0xc0 == 0x80 }
 
 // The byte at a place, or 0, which follows no other byte.
-fn byte_at(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs)) → u8 { if i < n { xs[i] } else { 0 } }
+fn byte_at(xs: List<u8>, n, i: u64, fits: n.toNat() <= xs.len()) → u8 { if i < n { xs[i] } else { 0 } }
 
 // How long the character is that starts with `b`, or 0 if there is none.
 fn width(b, c, d, e: u8) → u64 {
     if b < 0x80 { 1 } else if b < 0xc2 { 0 } else if b < 0xe0 { if follows(c) { 2 } else { 0 } } else if b < 0xf0 { if follows(c) && follows(d) && (b != 0xe0 || 0xa0 <= c) && (b != 0xed || c < 0xa0) { 3 } else { 0 } } else if b < 0xf5 { if follows(c) && follows(d) && follows(e) && (b != 0xf0 || 0x90 <= c) && (b != 0xf4 || c < 0x90) { 4 } else { 0 } } else { 0 }
 }
 
-fn utf8_valid(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Bool {
+fn utf8_valid(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → Bool {
     let mut i = 0;
     let mut good = true;
     while i < n {
@@ -28,4 +28,4 @@ fn utf8_valid(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Bool {
 }
 
 // It is the library's `Utf8::valid`, which says yes for every text and for nothing else.
-theorem utf8_valid_iff(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)): utf8_valid(xs, n, fits) = true ↔ Utf8::IsText(take(xs, n.toNat())) { Utf8::valid_iff(xs, n, fits) }
+theorem utf8_valid_iff(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()): utf8_valid(xs, n, fits) = true ↔ Utf8::IsText(xs.take(n.toNat())) { Utf8::valid_iff(xs, n, fits) }

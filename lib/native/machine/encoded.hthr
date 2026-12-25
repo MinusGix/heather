@@ -92,7 +92,7 @@ namespace Native {
     fn bytes_of_lines(ls: List<AsmLine>) → List<Byte> {
         match ls {
             Nil => Nil,
-            Cons(l, _) with (rest) => append(l.bytes, rest)
+            Cons(l, _) with (rest) => l.bytes ++ rest
         }
     }
 
@@ -118,7 +118,7 @@ namespace Native {
         }
     }
 
-    theorem encoded_both(xs, ys: List<AsmLine>, a: From_encoder(xs), b: From_encoder(ys)): From_encoder(append(xs, ys)) {
+    theorem encoded_both(xs, ys: List<AsmLine>, a: From_encoder(xs), b: From_encoder(ys)): From_encoder(xs ++ ys) {
         match xs generalizing (a) {
             Nil => b,
             Cons(_, xs) with (ih) => (a.fst, ih(a.snd))
@@ -230,7 +230,7 @@ namespace Native {
 
     struct Taken(bytes: List<Byte>, rest: List<Byte> → Bool, ys: List<Byte>) {
         left_: List<Byte>,
-        is_: append(bytes, left_) = ys,
+        is_: bytes ++ left_ = ys,
         on: rest(left_) = true
     }
 
@@ -265,7 +265,7 @@ namespace Native {
                 let b := both_true(_, _, h);
                 let c := begins_right(l.bytes, lines_give(t, ls), ys, b.snd);
                 let d := ih(c.snd.left_, c.snd.on);
-                (both_hold(_, _, both_hold(_, _, c.fst, b.fst), d.fst), map_eq(append(l.bytes), _, _, d.snd).trans(c.snd.is_))
+                (both_hold(_, _, both_hold(_, _, c.fst, b.fst), d.fst), map_eq(List::append(l.bytes), _, _, d.snd).trans(c.snd.is_))
             }
         }
     }
@@ -314,7 +314,7 @@ namespace Native {
     // ## The routine as bytes
     theorem one_more(n: Nat): 1 + n = Succ(n) { by omega }
 
-    theorem held_parts(own: Rights, xs, ys: List<Byte>): (la: Linear) → Rights::Holds(own, la, append(xs, ys)) → Pair<Rights::Holds(own, la, xs), Rights::Holds(own, BitVec::add(la, BitVec::ofNat(List::length(xs))), ys)> {
+    theorem held_parts(own: Rights, xs, ys: List<Byte>): (la: Linear) → Rights::Holds(own, la, xs ++ ys) → Pair<Rights::Holds(own, la, xs), Rights::Holds(own, BitVec::add(la, BitVec::ofNat(List::length(xs))), ys)> {
         match xs {
             Nil => λ la h => ((), eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, ys), Linear::plus_zero(la), h)),
             Cons(_, xs) with (ih) => λ la h => {

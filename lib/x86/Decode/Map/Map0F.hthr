@@ -1184,5 +1184,5 @@ namespace Map0F {
         })]
     }
 
-    fn map0FLines → List<Line> { append(row0F0x, append(row0F1x, append(row0F2x, append(row0F3x, append(row0F4x, append(row0F5x, append(row0F6x, append(row0F7x, append(row0F8x, append(row0F9x, append(row0FAx, append(row0FBx, append(row0FCx, append(row0FDx, append(row0FEx, row0FFx))))))))))))))) }
+    fn map0FLines → List<Line> { row0F0x ++ row0F1x ++ row0F2x ++ row0F3x ++ row0F4x ++ row0F5x ++ row0F6x ++ row0F7x ++ row0F8x ++ row0F9x ++ row0FAx ++ row0FBx ++ row0FCx ++ row0FDx ++ row0FEx ++ row0FFx }
 }

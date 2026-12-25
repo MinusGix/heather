@@ -305,7 +305,7 @@ namespace Places {
     // # As if it were a copy
     // Two places with the same value. `same_cell` says when two cells count as the same.
     struct Same_value(same_cell: Cell → Cell → Sort, s, t: State, p, q: Path()) {
-        cells: (rest: Path()) → same_cell(s.tree(append(rest, p)))(t.tree(append(rest, q)))
+        cells: (rest: Path()) → same_cell(s.tree(rest ++ p))(t.tree(rest ++ q))
     }
 
     // Two slices have the same numbers, and the same value in each cell.
@@ -318,8 +318,8 @@ namespace Places {
     }
 
     theorem value_up({ same_cell: Cell → Cell → Sort }, { s, t: State }, i: Nat, { p, q: Path() }, h: Same_value(same_cell, s, t, p, q)): Same_value(same_cell, s, t, Cons(i, p), Cons(i, q)) {
-        let up: (rest, p: Path()) → append(append(rest, [i]), p) == append(rest, Cons(i, p)) = |rest, p| append_assoc(rest, [i], p);
-        Same_value::mk(|rest| along(|z: Path()| same_cell(s.tree(z))(t.tree(append(rest, Cons(i, q)))), up(rest, p), along(|z: Path()| same_cell(s.tree(append(append(rest, [i]), p)))(t.tree(z)), up(rest, q), h.cells(append(rest, [i])))))
+        let up: (rest, p: Path()) → (rest ++ [i]) ++ p == rest ++ Cons(i, p) = |rest, p| append_assoc(rest, [i], p);
+        Same_value::mk(|rest| along(|z: Path()| same_cell(s.tree(z))(t.tree(rest ++ Cons(i, q))), up(rest, p), along(|z: Path()| same_cell(s.tree((rest ++ [i]) ++ p))(t.tree(z)), up(rest, q), h.cells(rest ++ [i]))))
     }
 
     theorem same_shape({ same_cell: Cell → Cell → Sort }, { s, t: State }, v, w: Cell): Same_lent(same_cell, s, t, v, w) → Same_shape(v, w) {
@@ -388,7 +388,7 @@ namespace Places {
 
     fn Copy_cell(n: Nat, ps, qs: Nat → Cell) → Cell → Cell → Sort { |v, w| Pair<v == w, (r: Path()) → Points(v, r) → Beside(n, ps, qs, r)> }
 
-    theorem lent_by_one(j: Nat, ps, qs: Nat → Cell, e: ps(j) == qs(j), rest: Path()): was_lent(ps)(append(rest, [j])) == was_lent(qs)(append(rest, [j])) {
+    theorem lent_by_one(j: Nat, ps, qs: Nat → Cell, e: ps(j) == qs(j), rest: Path()): was_lent(ps)(rest ++ [j]) == was_lent(qs)(rest ++ [j]) {
         match rest {
             Nil => mapped(is_ref, e),
             Cons(i, rest) with (ih) => match rest generalizing (ih) {
@@ -416,7 +416,7 @@ namespace Places {
     theorem inner_past(j: Nat, ps: Nat → Cell, r: Path(), out: Under(r, place_of(ps(j))) → Empty): inner(Succ(j), ps, r) == inner(j, ps, r) {
         mapped(|o: Option<Path()>| match o {
             None => inner(j, ps, r),
-            Some(rest) => on_side(was_lent(ps)(append(rest, [j])), Some(append(rest, [j])), inner(j, ps, r))
+            Some(rest) => on_side(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), inner(j, ps, r))
         }, nothing_within(_, strip_right(place_of(ps(j)), r), out))
     }
 
@@ -436,17 +436,17 @@ namespace Places {
                     Inl(e) => {
                         let go: (o: Option<Path()>) → (match o {
                             None => inner(j, ps, r),
-                            Some(rest) => on_side(was_lent(ps)(append(rest, [j])), Some(append(rest, [j])), inner(j, ps, r))
+                            Some(rest) => on_side(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), inner(j, ps, r))
                         }) == (match o {
                             None => inner(j, qs, r),
-                            Some(rest) => on_side(was_lent(qs)(append(rest, [j])), Some(append(rest, [j])), inner(j, qs, r))
+                            Some(rest) => on_side(was_lent(qs)(rest ++ [j]), Some(rest ++ [j]), inner(j, qs, r))
                         }) = |o| match o {
                             None => rest_,
-                            Some(rest) => mapped(|b: Bool| on_side(b, Some(append(rest, [j])), inner(j, ps, r)), lent_by_one(j, ps, qs, e, rest)).trans(mapped(|o: Option<Path()>| on_side(was_lent(qs)(append(rest, [j])), Some(append(rest, [j])), o), rest_))
+                            Some(rest) => mapped(|b: Bool| on_side(b, Some(rest ++ [j]), inner(j, ps, r)), lent_by_one(j, ps, qs, e, rest)).trans(mapped(|o: Option<Path()>| on_side(was_lent(qs)(rest ++ [j]), Some(rest ++ [j]), o), rest_))
                         };
                         along(|v: Cell| inner(Succ(j), ps, r) == (match strip(place_of(v), r) {
                             None => inner(j, qs, r),
-                            Some(rest) => on_side(was_lent(qs)(append(rest, [j])), Some(append(rest, [j])), inner(j, qs, r))
+                            Some(rest) => on_side(was_lent(qs)(rest ++ [j]), Some(rest ++ [j]), inner(j, qs, r))
                         }), e, go(strip(place_of(ps(j)), r)))
                     },
                     Inr(no) => inner_past(j, ps, r, no.fst).trans(rest_.trans(inner_past(j, qs, r, no.snd).symm))
@@ -528,7 +528,7 @@ namespace Places {
 
     theorem two_apart(r, j: Nat, no: r == j → Empty): Under([r], [j]) → Empty { |u| no(single(j, r, u)) }
 
-    theorem deep_none(x: Nat, i: Nat, rest: Path()): an_and()(append(Cons(i, rest), [x])) == Cell::none {
+    theorem deep_none(x: Nat, i: Nat, rest: Path()): an_and()(Cons(i, rest) ++ [x]) == Cell::none {
         match rest {
             Nil => Refl(),
             Cons(_, _) => Refl()
@@ -550,7 +550,7 @@ namespace Places {
     }
 
     theorem copy_of_one_with_an_and(j: Nat): Same_lent(Copy_cell(2, spots(three_names(), lends_two(0)), spots(three_names(), lends_two(1))), three_names(), three_names(), spots(three_names(), lends_two(0))(j), spots(three_names(), lends_two(1))(j)) {
-        let empty_: (x, y, i: Nat) → (rest: Path()) → Copy_cell(2, spots(three_names(), lends_two(0)), spots(three_names(), lends_two(1)))(an_and()(append(Cons(i, rest), [x])))(an_and()(append(Cons(i, rest), [y]))) = |x, y, i, rest| (deep_none(x, i, rest).trans(deep_none(y, i, rest).symm), |r, h| false_elim(along(|v: Cell| Points(v, r), deep_none(x, i, rest), h)));
+        let empty_: (x, y, i: Nat) → (rest: Path()) → Copy_cell(2, spots(three_names(), lends_two(0)), spots(three_names(), lends_two(1)))(an_and()(Cons(i, rest) ++ [x]))(an_and()(Cons(i, rest) ++ [y])) = |x, y, i, rest| (deep_none(x, i, rest).trans(deep_none(y, i, rest).symm), |r, h| false_elim(along(|v: Cell| Points(v, r), deep_none(x, i, rest), h)));
         match j {
             Zero => ⟨[1], (Refl(), Same_value::mk(|rest| match rest {
                 Nil => (Refl(), |r, h| along(Beside(2, spots(three_names(), lends_two(0)), spots(three_names(), lends_two(1))), h, and_beside())),

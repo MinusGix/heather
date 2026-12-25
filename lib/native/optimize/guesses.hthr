@@ -176,13 +176,13 @@ namespace Native {
         }
 
         fn guess_of(us: List<Ty>, x: Candidate) → Option<Guess(us)> {
-            let cs = append(source_types(x.w, x.a), source_types(x.w, x.b));
-            let vars = append(us, cs);
-            match with_source(vars, x.w, Nil, len(us) + len(source_types(x.w, x.a)), x.b, Plain::mk(Terms::none, |_| ())) {
+            let cs = source_types(x.w, x.a) ++ source_types(x.w, x.b);
+            let vars = us ++ cs;
+            match with_source(vars, x.w, Nil, us.len() + source_types(x.w, x.a).len(), x.b, Plain::mk(Terms::none, |_| ())) {
                 None => None,
-                Some(ys) => match with_source(vars, x.w, [Ty::word(x.w)], len(us), x.a, ys) {
+                Some(ys) => match with_source(vars, x.w, [Ty::word(x.w)], us.len(), x.a, ys) {
                     None => None,
-                    Some(xs) => Some(Guess::mk(cs, append(source_places(x.a), source_places(x.b)), Terms::op(Op::compare(x.k, x.w), Nil, xs.es, Terms::none), |v| ((xs.fine(v), ()), ())))
+                    Some(xs) => Some(Guess::mk(cs, source_places(x.a) ++ source_places(x.b), Terms::op(Op::compare(x.k, x.w), Nil, xs.es, Terms::none), |v| ((xs.fine(v), ()), ())))
                 }
             }
         }

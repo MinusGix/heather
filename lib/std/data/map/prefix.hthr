@@ -24,14 +24,14 @@ namespace Trie<V: Type> {
         }
     }
 
-    theorem get_below(t: Trie<V>, p, q: List<Bool>): (t.below(p)).get(append(p, q)) = t.get(append(p, q)) {
+    theorem get_below(t: Trie<V>, p, q: List<Bool>): (t.below(p)).get(p ++ q) = t.get(p ++ q) {
         match p generalizing (t) {
             Nil => Refl(),
-            Cons(b, s) with (ih) => cong(λ x => Trie::get(x, append(s, q)), _, _, down_with_down(_, b, _)).trans(ih(t.down(b))),
+            Cons(b, s) with (ih) => cong(λ x => Trie::get(x, s ++ q), _, _, down_with_down(_, b, _)).trans(ih(t.down(b))),
         }
     }
 
-    theorem below_starts(t: Trie<V>, p, q: List<Bool>, v: V, h: (t.below(p)).get(q) = Some(v)): ∃ r: List<Bool>, q = append(p, r) {
+    theorem below_starts(t: Trie<V>, p, q: List<Bool>, v: V, h: (t.below(p)).get(q) = Some(v)): ∃ r: List<Bool>, q = p ++ r {
         match p generalizing (t, q, h) {
             Nil => ⟨q, Refl()⟩,
             Cons(b, s) with (ih) => match q generalizing (h) {
@@ -65,7 +65,7 @@ namespace Trie<V: Type> {
         }
     }
 
-    theorem last_none(t: Trie<V>, { p: List<Bool> }, h: t.last(p) = None, q, r: List<Bool>, e: p = append(q, r)): t.get(q) = None {
+    theorem last_none(t: Trie<V>, { p: List<Bool> }, h: t.last(p) = None, q, r: List<Bool>, e: p = q ++ r): t.get(q) = None {
         match p generalizing (t, h, q, r, e) {
             Nil => match q generalizing (e) {
                 Nil => h,
@@ -74,7 +74,7 @@ namespace Trie<V: Type> {
             Cons(b, s) with (ih) => match q generalizing (e) {
                 Nil => (Option::none_of_or(h)).right,
                 Cons(c, u) => {
-                    have parts: (b = c ∧ s = append(u, r)) := by ground(e);
+                    have parts: (b = c ∧ s = u ++ r) := by ground(e);
                     rw(-parts.left);
                     ih(t.down(b), (Option::none_of_or(h)).left, u, r, parts.right)
                 },
@@ -83,7 +83,7 @@ namespace Trie<V: Type> {
     }
 
     // It is at a beginning of `p`, and every other value at one comes earlier.
-    theorem last_some(t: Trie<V>, { p: List<Bool> }, { v: V }, h: t.last(p) = Some(v)): ∃ q: List<Bool>, (∃ r: List<Bool>, p = append(q, r)) ∧ t.get(q) = Some(v) ∧ (∀ u, s: List<Bool>, p = append(u, s) → ¬(t.get(u) = None) → len(u) <= len(q)) {
+    theorem last_some(t: Trie<V>, { p: List<Bool> }, { v: V }, h: t.last(p) = Some(v)): ∃ q: List<Bool>, (∃ r: List<Bool>, p = q ++ r) ∧ t.get(q) = Some(v) ∧ (∀ u, s: List<Bool>, p = u ++ s → ¬(t.get(u) = None) → u.len() <= q.len()) {
         match p generalizing (t, h) {
             Nil => ⟨Nil, ⟨Nil, Refl()⟩, h, λ u s e _ => match u generalizing (e) {
                 Nil => nonneg(_),
@@ -95,7 +95,7 @@ namespace Trie<V: Type> {
                     ⟨Cons(b, q), ⟨r, by rw(e)⟩, found, λ u z f some => match u generalizing (f, some) {
                         Nil => nonneg(_),
                         Cons(c, w) => {
-                            have parts: (b = c ∧ s = append(w, z)) := by ground(f);
+                            have parts: (b = c ∧ s = w ++ z) := by ground(f);
                             rw(-parts.left) in some;
                             nat_lift_le(_, _, longest(w, z, parts.right, some))
                         },
@@ -104,7 +104,7 @@ namespace Trie<V: Type> {
                 Inr(⟨none, here⟩) => ⟨Nil, ⟨Cons(b, s), Refl()⟩, here, λ u z f some => match u generalizing (f, some) {
                     Nil => nonneg(_),
                     Cons(c, w) => {
-                        have parts: (b = c ∧ s = append(w, z)) := by ground(f);
+                        have parts: (b = c ∧ s = w ++ z) := by ground(f);
                         rw(-parts.left) in some;
                         match some(last_none(t.down(b), none, w, z, parts.right)) {}
                     },
@@ -126,14 +126,14 @@ fn List::begins<A: Compare>(xs, ys: List<A>) → Bool {
 }
 
 namespace List {
-    theorem begins_append<A: Compare>(xs, zs: List<A>): xs.begins(append(xs, zs)) = true {
+    theorem begins_append<A: Compare>(xs, zs: List<A>): xs.begins(xs ++ zs) = true {
         match xs {
             Nil => Refl(),
             Cons(x, _) with (ih) => by ground(ih, A.eq_bit(x, x)),
         }
     }
 
-    theorem of_begins<A: Compare>(xs, ys: List<A>, h: xs.begins(ys) = true): ∃ zs: List<A>, ys = append(xs, zs) {
+    theorem of_begins<A: Compare>(xs, ys: List<A>, h: xs.begins(ys) = true): ∃ zs: List<A>, ys = xs ++ zs {
         match xs generalizing (ys, h) {
             Nil => ⟨ys, Refl()⟩,
             Cons(x, t) with (ih) => match ys generalizing (h) {
@@ -149,7 +149,7 @@ namespace List {
     }
 
     // The path of a list begins with the path of every beginning, and with no others.
-    theorem of_path<A: Route>(xs, ys: List<A>, { r: List<Bool> }, h: path(ys) = append(path(xs), r)): ∃ zs: List<A>, ys = append(xs, zs) {
+    theorem of_path<A: Route>(xs, ys: List<A>, { r: List<Bool> }, h: path(ys) = path(xs) ++ r): ∃ zs: List<A>, ys = xs ++ zs {
         match xs generalizing (ys, h) {
             Nil => ⟨ys, Refl()⟩,
             Cons(x, t) with (ih) => {
@@ -169,7 +169,7 @@ namespace List {
         }
     }
 
-    theorem len_part(p, rest: List<Bool>): len(part(p, rest)) = Succ(len(p) + len(p) + len(rest)) {
+    theorem len_part(p, rest: List<Bool>): part(p, rest).len() = Succ(p.len() + p.len() + rest.len()) {
         match p {
             Nil => by omega,
             Cons(b, t) with (ih) => by ground(ih, part),
@@ -177,7 +177,7 @@ namespace List {
     }
 
     // Of two beginnings of one list, the longer one has the longer path.
-    theorem len_le_of_path<A: Route>(xs, ys, r, s: List<A>, h: append(xs, r) = append(ys, s), le: len(path(xs)) <= len(path(ys))): len(xs) <= len(ys) {
+    theorem len_le_of_path<A: Route>(xs, ys, r, s: List<A>, h: xs ++ r = ys ++ s, le: path(xs).len() <= path(ys).len()): xs.len() <= ys.len() {
         match xs generalizing (ys, h, le) {
             Nil => nonneg(_),
             Cons(x, t) with (ih) => {
@@ -186,7 +186,7 @@ namespace List {
                     Nil => match nat_succ_not_le_zero(_, le) {},
                     Cons(y, u) => {
                         rw(len_part(A.path(y), path(u))) in le;
-                        have parts: (x = y ∧ append(t, r) = append(u, s)) := by ground(h);
+                        have parts: (x = y ∧ t ++ r = u ++ s) := by ground(h);
                         rw(parts.left) in le;
                         nat_lift_le(_, _, ih(u, parts.right, by omega))
                     },
@@ -216,7 +216,7 @@ namespace TrieMap<A: Route, V: Type> {
         if begins: xs.begins(a) = true {
             let ⟨zs, e⟩ := List::of_begins(xs, a, begins);
             rw(begins, e);
-            have same: (m.trie.below(List::path(xs))).get(List::path(append(xs, zs))) = m.trie.get(List::path(append(xs, zs))) := {
+            have same: (m.trie.below(List::path(xs))).get(List::path(xs ++ zs)) = m.trie.get(List::path(xs ++ zs)) := {
                 rw(List::path_append(xs, zs));
                 Trie::get_below(m.trie, List::path(xs), List::path(zs))
             };
@@ -241,11 +241,11 @@ namespace TrieMap<A: Route, V: Type> {
     // The entry with the longest key that `ys` begins with.
     fn longest(m: TrieMap<List<A>, V>, ys: List<A>) → Option<Pair<List<A>, V>> { m.trie.last(List::path(ys)) }
 
-    theorem longest_none(m: TrieMap<List<A>, V>, { ys: List<A> }, h: longest(m, ys) = None, xs, zs: List<A>, e: ys = append(xs, zs)): m.get(xs) = None {
+    theorem longest_none(m: TrieMap<List<A>, V>, { ys: List<A> }, h: longest(m, ys) = None, xs, zs: List<A>, e: ys = xs ++ zs): m.get(xs) = None {
         cong(λ o => Option::map(o, λ e => e.snd), _, _, Trie::last_none(m.trie, h, List::path(xs), List::path(zs), by rw(e, List::path_append(xs, zs))))
     }
 
-    theorem longest_begins(m: TrieMap<List<A>, V>, { ys: List<A> }, { e: Pair<List<A>, V> }, h: longest(m, ys) = Some(e)): ∃ zs: List<A>, ys = append(e.fst, zs) {
+    theorem longest_begins(m: TrieMap<List<A>, V>, { ys: List<A> }, { e: Pair<List<A>, V> }, h: longest(m, ys) = Some(e)): ∃ zs: List<A>, ys = e.fst ++ zs {
         let ⟨q, ⟨r, at⟩, found, _⟩ := Trie::last_some(m.trie, h);
         rw(-Trie::in_place_recover(m.in_place)(q, e, found)) in at;
         List::of_path(e.fst, ys, at)
@@ -257,11 +257,11 @@ namespace TrieMap<A: Route, V: Type> {
         cong(λ o => Option::map(o, λ e => e.snd), _, _, found)
     }
 
-    theorem longest_is_longest(m: TrieMap<List<A>, V>, { ys: List<A> }, { e: Pair<List<A>, V> }, h: longest(m, ys) = Some(e), xs, zs: List<A>, begins: ys = append(xs, zs), some: ¬(m.get(xs) = None)): len(xs) <= len(e.fst) {
+    theorem longest_is_longest(m: TrieMap<List<A>, V>, { ys: List<A> }, { e: Pair<List<A>, V> }, h: longest(m, ys) = Some(e), xs, zs: List<A>, begins: ys = xs ++ zs, some: ¬(m.get(xs) = None)): xs.len() <= e.fst.len() {
         let ⟨rest, split⟩ := longest_begins(m, h);
         let ⟨q, _, found, most⟩ := Trie::last_some(m.trie, h);
         have at: List::path(e.fst) = q := Trie::in_place_recover(m.in_place)(q, e, found);
-        have shorter: len(List::path(xs)) <= len(q) := most(List::path(xs), List::path(zs), by rw(begins, List::path_append(xs, zs)), λ none => some(cong(λ o => Option::map(o, λ e => e.snd), _, _, none)));
+        have shorter: List::path(xs).len() <= q.len() := most(List::path(xs), List::path(zs), by rw(begins, List::path_append(xs, zs)), λ none => some(cong(λ o => Option::map(o, λ e => e.snd), _, _, none)));
         rw(-at) in shorter;
         List::len_le_of_path(xs, e.fst, zs, rest, Eq::trans(begins, split), shorter)
     }

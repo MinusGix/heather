@@ -107,7 +107,7 @@ fn free_slots<V>(n: Nat) → List<Slot<V>> {
 
 fn frees<V>(n: Nat) → SlotStore<V> { SlotStore::mk(free_slots<V>(n)) }
 
-fn capacity<V>(s: SlotStore<V>) → Nat { len(s.slots) }
+fn capacity<V>(s: SlotStore<V>) → Nat { s.slots.len() }
 
 theorem free_length<V>(n: Nat): capacity(frees<V>(n)) == n {
     match n {
@@ -182,18 +182,18 @@ theorem clone_value_eq<V>(c: DataExactClone<V>, s: Slot<V>): clone_value(c, s) =
 
 fn slot_clone<V>(c: DataExactClone<V>) → DataExactClone<Slot<V>> { DataExactClone::mk(clone_value(c), clone_value_eq(c)) }
 
-theorem clone_slots<V>(c: DataExactClone<V>, xs: List<Slot<V>>): map(xs, clone_value(c)) == xs {
+theorem clone_slots<V>(c: DataExactClone<V>, xs: List<Slot<V>>): xs.map(clone_value(c)) == xs {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => binary(|v: Slot<V>, l: List<Slot<V>>| Cons(v, l), clone_value(c, x), x, map(t, clone_value(c)), t, clone_value_eq(c, x), ih),
+        Cons(x, t) with (ih) => binary(|v: Slot<V>, l: List<Slot<V>>| Cons(v, l), clone_value(c, x), x, t.map(clone_value(c)), t, clone_value_eq(c, x), ih),
     }
 }
 
-fn clone_store<V>(c: DataExactClone<V>, s: SlotStore<V>) → SlotStore<V> { SlotStore::mk(map(s.slots, clone_value(c))) }
+fn clone_store<V>(c: DataExactClone<V>, s: SlotStore<V>) → SlotStore<V> { SlotStore::mk(s.slots.map(clone_value(c))) }
 
 theorem clone_store_eq<V>(c: DataExactClone<V>, s: SlotStore<V>): clone_store(c, s) == s {
     match s {
-        SlotStore::mk(xs) => cong(|l: List<Slot<V>>| SlotStore::mk(l), map(xs, clone_value(c)), xs, clone_slots(c, xs)),
+        SlotStore::mk(xs) => cong(|l: List<Slot<V>>| SlotStore::mk(l), xs.map(clone_value(c)), xs, clone_slots(c, xs)),
     }
 }
 

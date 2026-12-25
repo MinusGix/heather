@@ -7,19 +7,19 @@ import super::list::written;
 import self::core;
 
 namespace Lanes {
-    theorem room({ n, m, i: Nat }, { A: Sort }, x: Lanes<A, n>, there: i + n <= m): i + len(x.items) <= m {
-        have full: len(x.items) = n := x.full;
+    theorem room({ n, m, i: Nat }, { A: Sort }, x: Lanes<A, n>, there: i + n <= m): i + x.items.len() <= m {
+        have full: x.items.len() = n := x.full;
         by omega
     }
 
     // `x` in place of the `n` items from place `i` on.
-    fn put<A>({ n: Nat }, xs: List<A>, i: Nat, x: Lanes<A, n>, there: i + n <= len(xs)) → List<A> { stored(xs, i, x.items) }
+    fn put<A>({ n: Nat }, xs: List<A>, i: Nat, x: Lanes<A, n>, there: i + n <= xs.len()) → List<A> { stored(xs, i, x.items) }
 
-    theorem len_put<A>({ n: Nat }, xs: List<A>, i: Nat, x: Lanes<A, n>, there: i + n <= len(xs)): len(put(xs, i, x, there)) = len(xs) { len_stored(xs, i, x.items, room(x, there)) }
+    theorem len_put<A>({ n: Nat }, xs: List<A>, i: Nat, x: Lanes<A, n>, there: i + n <= xs.len()): put(xs, i, x, there).len() = xs.len() { len_stored(xs, i, x.items, room(x, there)) }
 
     // Writes them to the places from `i` on.
     fn store<A>({ n, m: Nat }, out: Buffer(A, m), i: Nat, x: Lanes<A, n>, there: i + n <= m) → Buffer(A, m) {
-        have inside: i + n <= len(out.items) := le_trans(_, _, _, there, out.room);
+        have inside: i + n <= out.items.len() := le_trans(_, _, _, there, out.room);
         Buffer::mk(put(out.items, i, x, inside), eq_subst_l(λ k => m <= k, len_put(out.items, i, x, inside), out.room))
     }
 
@@ -58,7 +58,7 @@ namespace Lanes {
         Written(m, value, i, i + n, b, store(b, i, block(i, there, present(n, b, i, there)), there))
     {
         let x := block(i, there, present(n, b, i, there));
-        have full: len(x.items) = n := x.full;
+        have full: x.items.len() = n := x.full;
         eq_subst_r(λ after => Written(m, value, i, i + n, b, after), store_is(b, i, x, there), Written::up_to(cong_fn(add(i), full), Written::many(b, i, x.items, room(x, there), λ j h less => gives(b, i, j, there, h, by omega))))
     }
 

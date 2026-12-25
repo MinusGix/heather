@@ -6,13 +6,13 @@
 export import self::prime;
 import std::core::loop;
 
-fn strike(p: ℕ, xs: List<ℕ>) → List<ℕ> { filter(xs, λ x => x % p != 0) }
+fn strike(p: ℕ, xs: List<ℕ>) → List<ℕ> { xs.filter(λ x => x % p != 0) }
 
-fn sieve_from(n: ℕ, xs: List<ℕ>) → List<ℕ> decreases len(xs) {
+fn sieve_from(n: ℕ, xs: List<ℕ>) → List<ℕ> decreases xs.len() {
     match xs {
         Nil => Nil,
         Cons(p, rest) => if n <= p * p { Cons(p, rest) } else {
-            have shorter: len(strike(p, rest)) <= len(rest) := len_filter(rest, _);
+            have shorter: strike(p, rest).len() <= rest.len() := len_filter(rest, _);
             Cons(p, sieve_from(n, strike(p, rest)))
         },
     }
@@ -106,7 +106,7 @@ theorem sieve_from_next(n, p: ℕ, rest: List<ℕ>, h: ¬(n <= p * p)): sieve_fr
     sieve_from_eq(n, Cons(p, rest)).trans(Condition::skipped(more))
 }
 
-theorem mem_sieve_from(size, n: ℕ, xs: List<ℕ>, room: len(xs) < size, h: Unstruck(n, xs), q: ℕ): Mem(q, sieve_from(n, xs)) ↔ Mem(q, xs) ∧ Prime(q) {
+theorem mem_sieve_from(size, n: ℕ, xs: List<ℕ>, room: xs.len() < size, h: Unstruck(n, xs), q: ℕ): Mem(q, sieve_from(n, xs)) ↔ Mem(q, xs) ∧ Prime(q) {
     match size generalizing (xs, room, h) {
         0 => false_elim(by omega),
         k + 1 => match xs generalizing (room, h) {
@@ -120,8 +120,8 @@ theorem mem_sieve_from(size, n: ℕ, xs: List<ℕ>, room: len(xs) < size, h: Uns
                     ⟨λ g => ⟨g, h.all_prime(stop, q, g)⟩, λ g => g.left⟩
                 },
                 Inr(more) => {
-                    have shorter: len(strike(p, rest)) <= len(rest) := len_filter(rest, _);
-                    have fits: len(strike(p, rest)) < k := by omega;
+                    have shorter: strike(p, rest).len() <= rest.len() := len_filter(rest, _);
+                    have fits: strike(p, rest).len() < k := by omega;
                     have others: Mem(q, sieve_from(n, strike(p, rest))) ↔ Mem(q, strike(p, rest)) ∧ Prime(q) := mem_sieve_from(k, n, strike(p, rest), fits, h.strike, q);
                     rw(sieve_from_next(n, p, rest, more));
                     ⟨?only, ?all⟩;
@@ -178,7 +178,7 @@ theorem Unstruck::start(n: ℕ): Unstruck(n, count_from(2, n - 2)) {
 // The sieve finds the primes below `n`, and nothing else.
 theorem mem_sieve(n, q: ℕ): Mem(q, sieve(n)) ↔ q < n ∧ Prime(q) {
     let all := count_from(2, n - 2);
-    have found: Mem(q, sieve(n)) ↔ Mem(q, all) ∧ Prime(q) := mem_sieve_from(len(all) + 1, n, all, by omega, Unstruck::start(n), q);
+    have found: Mem(q, sieve(n)) ↔ Mem(q, all) ∧ Prime(q) := mem_sieve_from(all.len() + 1, n, all, by omega, Unstruck::start(n), q);
     have inside: Mem(q, all) ↔ 2 <= q ∧ q < 2 + (n - 2) := mem_count_from(n - 2, 2, q);
     ⟨?sound, ?complete⟩;
     ?sound := λ h => {

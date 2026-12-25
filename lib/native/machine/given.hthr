@@ -29,6 +29,7 @@ import self::names;
 import self::direction;
 import self::encoded;
 import self::x86;
+import std::data::store::support::{ List::map };
 
 namespace Native {
     namespace LinuxCall {
@@ -93,7 +94,7 @@ namespace Native {
 
         // The instructions in front of the SYSCALL.
         fn before(k: LinuxCall) → List<Instr> {
-            let set := map(numbers(k), λ n => Asm::movImm(Size::b32, n.fst, n.snd));
+            let set := numbers(k).map(λ n => Asm::movImm(Size::b32, n.fst, n.snd));
             match k {
                 fetch => Cons(to_part, set),
                 _ => set
@@ -103,7 +104,7 @@ namespace Native {
         // Behind the SYSCALL. Nothing is known of the flags there, so DF has to be cleared again.
         fn after → List<Instr> { [clear_up, Asm::ret] }
 
-        fn asking(k: LinuxCall) → List<Byte> { append(bytes_of_lines(lines_of(before(k))), append(SysCall::bytes, bytes_of_lines(lines_of(after)))) }
+        fn asking(k: LinuxCall) → List<Byte> { bytes_of_lines(lines_of(before(k))) ++ SysCall::bytes ++ bytes_of_lines(lines_of(after)) }
 
         // `allowed` as an instruction: this register is at least so large.
         fn guard(k: LinuxCall) → Option<Pair<Gpr, Nat>> {
@@ -128,7 +129,7 @@ namespace Native {
         fn bytes(k: LinuxCall) → List<Byte> {
             match guard(k) {
                 None => asking(k),
-                Some(g) => append(bytes_of_lines(lines_of(comparing(g))), append(bytes_of_lines(lines_of(skipping(k))), append(asking(k), bytes_of_lines(lines_of(refusing)))))
+                Some(g) => bytes_of_lines(lines_of(comparing(g))) ++ bytes_of_lines(lines_of(skipping(k))) ++ asking(k) ++ bytes_of_lines(lines_of(refusing))
             }
         }
     }

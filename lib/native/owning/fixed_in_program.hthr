@@ -105,10 +105,10 @@ namespace Native {
             // No block is in it yet, and the code can say how large it is.
             fn Is_new({ count: u64 }, h: Fixed(count)) → Sort { FixedFits(h) ∧ HasBlocks(h, h, no_blocks) }
 
-            theorem fixed_new_long({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), small: count.toNat() <= pow(2, 53)): len((Fixed::new(words, room, region, small)).room.pages.words) = len(words) { Pages::new_long(words, room, region) }
+            theorem fixed_new_long({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count), small: count.toNat() <= pow(2, 52)): (Fixed::new(words, room, region, small)).room.pages.words.len() = words.len() { Pages::new_long(words, room, region) }
 
             // Whatever was in the room.
-            theorem fixed_is_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count), small: count.toNat() <= pow(2, 53), low: len(mem) < pow(2, 64)): Is_new(fixed_new(count, mem, room, region, small)) { ⟨eq_subst_r(λ(n: ℕ) => n < pow(2, 64), fixed_new_long(mem, room, region, small), low), HasBlocks::mk(Nil, _, Fixed::begins(mem, room, region, small), λ _ => Refl())⟩ }
+            theorem fixed_is_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count), small: count.toNat() <= pow(2, 52), low: mem.len() < pow(2, 64)): Is_new(fixed_new(count, mem, room, region, small)) { ⟨eq_subst_r(λ(n: ℕ) => n < pow(2, 64), fixed_new_long(mem, room, region, small), low), HasBlocks::mk(Nil, _, Fixed::begins(mem, room, region, small), λ _ => Refl())⟩ }
         }
     }
 }

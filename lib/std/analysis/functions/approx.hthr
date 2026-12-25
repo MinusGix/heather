@@ -133,7 +133,7 @@ fn Approx::digits({ x: CReal }, way: Approx(x), n: ℕ) → Digits(x, n) { Digit
 // rounded terms were too large after all, the exact partial sum is the answer.
 fn Approx::series({ x: CReal }, s: Series, extra: ℕ, h: x ≈ series_real(s)) → Approx(x) {
     let slow := of_real(series_real(s), h);
-    of_digits(λ n => RoundedSum::pick(RoundedSum::of(s, n + width(n) + extra), h, slow.digits(n)))
+    of_digits(λ n => RoundedSum::pick(RoundedSum::of(s, n + n.width() + extra), h, slow.digits(n)))
 }
 
 // The terms of `exp(q)` first grow, up to `4^|q|`.
@@ -203,7 +203,7 @@ namespace Approx {
 
     // Where `|q|` is above `8`, the series starts with ever larger terms. Then `q` is halved
     // this many times first. Below, the series alone is as fast.
-    fn halvings(q: Rat) → ℕ { width(quot(ldiv(abs_ceil(q), 8))) }
+    fn halvings(q: Rat) → ℕ { quot(ldiv(abs_ceil(q), 8)).width() }
 
     fn by_halving({ x: CReal }, k: ℕ, direct: Approx(x), rounded: ∀ p: ℕ, Rounded(x, p), extra: ℕ) → Approx(x) {
         match k {
@@ -259,7 +259,7 @@ namespace Approx {
     }
 }
 
-theorem Rat::abs_near({ x, e: CReal }, { q: Rat }, hx: 0 <= x, h: |x - ofRat(q)| <= e): |x - ofRat(rabs(q))| <= e {
+theorem Rat::abs_near({ x, e: CReal }, { q: Rat }, hx: 0 <= x, h: |x - ofRat(q)| <= e): |x - ofRat(q.abs())| <= e {
     match rabs_cases(q) {
         Inl(up) => h.same_right(ofRat::congr(up.right)),
         Inr(down) => Bound::no_sign(hx, h, ofRat::lt(down.left), ofRat::zero, CReal::field.trans(ofRat::congr(down.right), ofRat::neg(q))),
@@ -284,7 +284,7 @@ theorem sqrt::rounded<K: OrderedField>({ s, x, a, r, e: K }, hs: 0 <= s, square:
     by linarith
 }
 
-theorem ofRat::root_floor(q: Rat, n: ℕ): RootBelow(ofRat(rabs(q)), ofRat(std::num::rat::root_floor(q, n)), ofRat(inv_pow2(n))) {
+theorem ofRat::root_floor(q: Rat, n: ℕ): RootBelow(ofRat(q.abs()), ofRat(std::num::rat::root_floor(q, n)), ofRat(inv_pow2(n))) {
     let K := CReal::field;
     let r := std::num::rat::root_floor(q, n);
     let e := inv_pow2(n);
@@ -351,9 +351,9 @@ theorem doubled::pos(k: ℕ): 0 < doubled(k) {
     pow_two_pos(k)
 }
 
-theorem doubled::reaches(n: ℕ): n <= doubled(width(n)) {
-    have above: n < pow(2, width(n)) := lt_pow_width(n);
-    rw(doubled::eq(width(n)));
+theorem doubled::reaches(n: ℕ): n <= doubled(n.width()) {
+    have above: n < pow(2, n.width()) := lt_pow_width(n);
+    rw(doubled::eq(n.width()));
     by omega
 }
 
@@ -368,7 +368,7 @@ fn Approx::steps({ x: CReal }, start: Digits(x, 1), next: ∀ n: ℕ, 0 < n → 
 
 fn Approx::doubling({ x: CReal }, start: Digits(x, 1), next: ∀ n: ℕ, 0 < n → Digits(x, n) → Digits(x, n + n)) → Approx(x) {
     of_digits(λ n => {
-        let last := steps(start, next, width(n));
-        Digits { value: last.value, near: last.near.wider(ofRat::le(inv_pow2_antitone(n, doubled(width(n)), doubled::reaches(n)))) }
+        let last := steps(start, next, n.width());
+        Digits { value: last.value, near: last.near.wider(ofRat::le(inv_pow2_antitone(n, doubled(n.width()), doubled::reaches(n)))) }
     })
 }

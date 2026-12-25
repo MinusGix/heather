@@ -19,11 +19,11 @@ namespace NamesTests {
 
     theorem rewrite_two_names(f: Type → Nat, h: f(Word) == 3): Succ(f(Address)) == 4 { by rw(h) }
 
-    theorem one(x: BitVec(64)): len([x]) == 1 { Refl() }
+    theorem one(x: BitVec(64)): [x].len() == 1 { Refl() }
 
-    theorem hidden(z: Word): Succ(len([z])) == 2 { by rw(one(z)) }
+    theorem hidden(z: Word): Succ([z].len()) == 2 { by rw(one(z)) }
 
-    theorem simplify(z: Word): Succ(len([z])) == 2 { by simp(one(z)) }
+    theorem simplify(z: Word): Succ([z].len()) == 2 { by simp(one(z)) }
 
     theorem linear(f: Type → Rat, x: Rat, h: rLt(f(Word), x)): rLt(f(Address), x) { by linarith }
 }

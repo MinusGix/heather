@@ -1,26 +1,26 @@
 // A loop that adds up a list and goes over its places.
 //
 // Such a loop has a sum so far, and the items from place `i` on are left. Both together stay the same, and that is what
-// the loop keeps: `sum + (∑ x ∈ drop(xs, i), x) = ∑ x ∈ xs, x`. The three facts are for the start, a round and the end of
+// the loop keeps: `sum + (∑ x ∈ xs.drop(i), x) = ∑ x ∈ xs, x`. The three facts are for the start, a round and the end of
 // `Loop::keeps`. std::data::lanes::sum has them for a round with many items.
 export import self::sum;
 import self::loop;
 import self::words;
 
 namespace List<A: AddCommMonoid> {
-    theorem sum_start({ xs: List<A> }): 0 + (∑ x ∈ drop(xs, 0), x) ≈ ∑ x ∈ xs, x {
+    theorem sum_start({ xs: List<A> }): 0 + (∑ x ∈ xs.drop(0), x) ≈ ∑ x ∈ xs, x {
         rw(drop_zero(xs));
         A.zero_add(_)
     }
 
-    theorem sum_next({ xs: List<A> }, { i, next: ℕ }, { h: i < len(xs) }, { sum, all: A }, so_far: sum + (∑ x ∈ drop(xs, i), x) ≈ all, step: next = i + 1 := by omega): (sum + xs[i]) + (∑ x ∈ drop(xs, next), x) ≈ all {
+    theorem sum_next({ xs: List<A> }, { i, next: ℕ }, { h: i < xs.len() }, { sum, all: A }, so_far: sum + (∑ x ∈ xs.drop(i), x) ≈ all, step: next = i + 1 := by omega): (sum + xs[i]) + (∑ x ∈ xs.drop(next), x) ≈ all {
         have after: next = Succ(i) := by omega;
         rw(after);
         rw(drop_here(xs, i, h)) in so_far;
         A.trans(A.add_assoc(sum, xs[i], _), so_far)
     }
 
-    theorem sum_end({ xs: List<A> }, { i: ℕ }, { sum, all: A }, so_far: sum + (∑ x ∈ drop(xs, i), x) ≈ all, over: ¬(i < len(xs)) := by omega): sum ≈ all {
+    theorem sum_end({ xs: List<A> }, { i: ℕ }, { sum, all: A }, so_far: sum + (∑ x ∈ xs.drop(i), x) ≈ all, over: ¬(i < xs.len()) := by omega): sum ≈ all {
         rw(drop_all(xs, i, over)) in so_far;
         A.trans(A.symm(AddCommMonoid::add_zero(sum)), so_far)
     }
