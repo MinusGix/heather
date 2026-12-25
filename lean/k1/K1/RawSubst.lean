@@ -11,6 +11,14 @@ def push (x : Expr) (ρ : Env) : Env
 def inst (ρ : Env) (e : Expr) (d := 0) :=
   e.mapVars (fun c i => if i < c then .Var i else (ρ (i-c)).shift c 0) d
 
+/-- The same, but it leaves closed parts alone. -/
+def instOpen (ρ : Env) (e : Expr) (d := 0) : Expr :=
+  e.mapOpen (fun c i => if i < c then .Var i else (ρ (i-c)).shift c 0) d
+
+@[csimp] theorem inst_eq : @inst = @instOpen := by
+  funext ρ e d
+  exact (Expr.mapOpen_eq (by intros; simp [*]) e d).symm
+
 theorem inst_shift (ρ : Env) (e : Expr) (n d : Nat) :
     inst ρ (e.shift n d) d = inst (fun i => ρ (i+n)) e d := by
   unfold inst Expr.shift

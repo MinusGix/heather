@@ -488,14 +488,6 @@ theorem graft_snd {p Sp A B : Expr} {up : Level} (cl : D.Closed) (h : Good D H (
   rw [inst_subst']; exact e
 end
 
-/-- `Raw.inst`, without entering terms that have none of the variables. -/
-def instOpen (ρ : Raw.Env) (e : Expr) (d := 0) : Expr :=
-  e.mapOpen (fun c i => if i < c then .Var i else (ρ (i-c)).shift c 0) d
-
-@[csimp] theorem inst_eq : @Raw.inst = @instOpen := by
-  funext ρ e d
-  exact (Expr.mapOpen_eq (by intros; simp [*]) e d).symm
-
 /-! ## Facts that hold wherever a term is used
 
 The machine asks for each of these once, and not each time that it comes by. -/
@@ -591,7 +583,37 @@ instance : DecidableEq Clo := fun a b => withPtrEqDecEq a b fun _ => Clo.dec a b
 /-- A value that was computed. -/
 structure Done (D : Signature) where
   (ctx : Ctx) (from' to : Clo)
-  good : Good D ctx from' → Result D ctx from' to
+  good : Result D ctx from' to
+
+/-! ## Under any variables
+
+What was computed without variables holds under all of them. -/
+
+theorem up_conv {T x y : Expr} (cl : D.Closed) (h : Conv D [] T x y) : Conv D H T x y := by
+  have := h.put cl (ρ := .Var) (H := H) fun _ _ h => by simp at h
+  rwa [put_var, put_var, put_var] at this
+
+theorem up_typed {x T : Expr} (cl : D.Closed) (h : HasType D [] x T) : HasType D H x T := (up_conv cl (.nil h)).left
+
+theorem up_direct {x T : Expr} (cl : D.Closed) (h : Direct D [] x T) : Direct D H x T := by
+  have := (K1.puts cl).direct cl (ρ := .Var) (H := H) (fun _ _ h => by simp at h) h
+  rwa [show x.put .Var = x from put_var x, show T.put .Var = T from put_var T] at this
+
+mutual
+theorem Fits.up (cl : D.Closed) : ∀ {G : Ctx} {s : Env}, Fits D [] G s → Fits D H G s
+  | _, _, .base => .closed
+  | _, _, .closed => .closed
+  | _, _, .cons f g d e t => .cons (f.up cl) (g.up cl) (up_direct cl d) (up_conv cl e) (up_conv cl t)
+theorem Good.up (cl : D.Closed) : ∀ {c : Clo}, Good D [] c → Good D H c
+  | _, .mk f d t => .mk (f.up cl) d t
+end
+
+theorem Result.up (cl : D.Closed) (r : Result D [] c v) : Result D H c v := ⟨r.good.up cl, r.level, up_conv cl r.type, up_conv cl r.same⟩
+
+/-- A closed term is good without variables too. -/
+theorem Good.own (h : Good D H (.mk [] e A u s)) : Good D [] (.mk [] e A u s) := by
+  cases h with | mk f d t =>
+  cases f <;> exact .mk .closed d t
 
 /-! ## Recursion on numbers
 
@@ -664,11 +686,12 @@ theorem lit_good : Good D H (.mk [] (.NatLit n) .Nat .zero .top) := .mk .closed 
 theorem zero_lit : Result D H (.mk G .Zero .Nat .zero s) (.mk [] (.NatLit 0) .Nat .zero .top) :=
   ⟨lit_good, rfl, .nil (.direct .nat), .symm (.single (.direct .natLit) (.direct .zero) .litZero)⟩
 
-theorem next_lit {K : Ctx} {T : Expr} {v : Level} {t : Env}
-    (r : Result D H (.mk G e .Nat .zero s) (.mk K (.NatLit n) T v t)) :
+theorem next_lit {K : Ctx} {T A : Expr} {v : Level} {t : Env} (cl : D.Closed) (h : Good D H (.mk G e A .zero s)) (q : Conv D G (.Sort .zero) A .Nat)
+    (r : Result D H (.mk G e A .zero s) (.mk K (.NatLit n) T v t)) :
     Result D H (.mk G (.Succ e) .Nat .zero s) (.mk [] (.NatLit (n+1)) .Nat .zero .top) := by
   refine ⟨lit_good, rfl, .nil (.direct .nat), ?_⟩
-  have p : Conv D H .Nat (e.put s.read) (.NatLit n) := r.same
+  have fs := match h with | .mk f _ _ => f
+  have p : Conv D H .Nat (e.put s.read) (.NatLit n) := cast r.same (h.has cl) (r.has cl) (q.put cl fs.puts)
   show Conv D H .Nat (.Succ (e.put s.read)) (.NatLit (n+1))
   exact (Conv.single (.direct (.succ p.left)) (.direct (.succ p.right)) (.succ p)).trans
     (Conv.single (.direct .natLit) (.direct (.succ p.right)) .litSucc).symm
@@ -682,9 +705,48 @@ theorem succ_lit {n k : Nat} {A : Expr} (cl : D.Closed) (h : Good D H (.mk G (.N
   have v : Direct D [.Nat] (.Var 0) .Nat := .var (A := .Nat) rfl
   exact link cl h (.mk (.cons .closed (.mk .closed .natLit (.direct .nat)) .natLit (.nil (.direct .natLit)) nat) (.succ (.direct v)) (.direct .nat)) rfl nat .litSucc
 
+abbrev plusM : Expr := .Lam .Nat .Nat
+abbrev plusZ : Expr := .Lam .Nat (.Lam .Nat (.Succ (.Var 0)))
+
+/-- `k + b` where addition is written out. -/
+theorem plus {b k T : Expr} (t : Direct D H (.ElimNat plusM b plusZ k) T) {n j : Nat} (hb : Conv D H .Nat b (.NatLit j)) (hk : Conv D H .Nat k (.NatLit n)) :
+    Conv D H .Nat (.ElimNat plusM b plusZ k) (.NatLit (n + j)) := by
+  cases t with | elimNat tm tb tz _ =>
+  have nat {H'} : HasType D H' .Nat (.Sort .zero) := .direct .nat
+  have m : HasType D H plusM (.Pi .Nat (.Sort .zero)) := .direct (.lam nat nat)
+  have at' {x} (hx : HasType D H x .Nat) : HasType D H (.ElimNat plusM b plusZ x) .Nat :=
+    .change (.elimNat tm tb tz hx) (.single (.direct (.app m hx)) nat (.compute .beta))
+  have lit (n) : HasType D H (.NatLit n) .Nat := .direct .natLit
+  have same : Conv D H .Nat (.ElimNat plusM b plusZ k) (.ElimNat plusM b plusZ (.NatLit n)) := by
+    have e := Edge.elimNat (.nil m) (.nil tb) (.nil tz) hk
+    exact .single (at' hk.left) (at' hk.right) (.change (.single (.direct (.app m hk.left)) nat (.compute .beta)) (.single (.direct (.elimNat tm tb tz hk.left))
+      (.change (.elimNat tm tb tz hk.right) (.symm (.single (.direct (.app m hk.left)) (.direct (.app m hk.right)) (.app (.nil m) hk)))) e))
+  refine same.trans ?_
+  clear same hk
+  induction n with
+  | zero => rw [Nat.zero_add]; exact (Conv.single (at' (lit 0)) hb.left (.compute .litZero)).trans hb
+  | succ n ih =>
+    have succ {H'} : HasType D (.Nat :: H') (.Succ (.Var 0)) .Nat := .direct (.succ (.direct (.var (A := .Nat) rfl)))
+    have z : HasType D H plusZ (.Pi .Nat (.Pi .Nat .Nat)) := .direct (.lam nat (.direct (.lam nat succ)))
+    have one : HasType D H (.App plusZ (.NatLit n)) (.Pi .Nat .Nat) := .direct (.app z (lit n))
+    have two : HasType D H (.Lam .Nat (.Succ (.Var 0))) (.Pi .Nat .Nat) := .direct (.lam nat succ)
+    have r := at' (lit n)
+    have a : Conv D H .Nat (.ElimNat plusM b plusZ (.NatLit (n+1))) (.App (.App plusZ (.NatLit n)) (.ElimNat plusM b plusZ (.NatLit n))) :=
+      .single (at' (lit _)) (.direct (.app one r)) (.compute .litSucc)
+    have c : Conv D H .Nat (.App (.App plusZ (.NatLit n)) (.ElimNat plusM b plusZ (.NatLit n))) (.App (.Lam .Nat (.Succ (.Var 0))) (.ElimNat plusM b plusZ (.NatLit n))) :=
+      .single (.direct (.app one r)) (.direct (.app two r)) (.app (.single one two (.compute .beta)) (.nil r))
+    have d : Conv D H .Nat (.App (.Lam .Nat (.Succ (.Var 0))) (.ElimNat plusM b plusZ (.NatLit n))) (.Succ (.ElimNat plusM b plusZ (.NatLit n))) := by
+      refine .single (.direct (.app two r)) (.direct (.succ r)) (.compute ?_)
+      have := Step.beta (D := D) (A := .Nat) (b := .Succ (.Var 0)) (x := .ElimNat plusM b plusZ (.NatLit n))
+      rwa [show (Expr.Succ (.Var 0)).subst [.ElimNat plusM b plusZ (.NatLit n)] = .Succ (.ElimNat plusM b plusZ (.NatLit n)) by
+        simp [Expr.subst, Expr.replace, Expr.mapVars, Expr.shift_zero]] at this
+    rw [Nat.add_right_comm]
+    exact a.trans (c.trans (d.trans ((Conv.single (.direct (.succ ih.left)) (.direct (.succ ih.right)) (.succ ih)).trans
+      (Conv.single (lit _) (.direct (.succ (lit _))) .litSucc).symm)))
+
 /-- Data that was computed to the end. -/
 structure Full (D : Signature) where
   (ctx : Ctx) (from' : Clo) (to : Expr)
-  good : Good D ctx from' → Conv D ctx from'.type from'.read to
+  good : Conv D ctx from'.type from'.read to
 
 end K1.Machine
