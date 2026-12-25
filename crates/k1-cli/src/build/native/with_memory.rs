@@ -9,13 +9,12 @@ use super::{program::{Lent, Program, Shape}, *};
 /// What such a program is made with, and what the proof is about.
 pub(super) const MEMORY: [&[&str]; 3] = [&["native", "room_vec"], &["native", "owning", "program_on_linux"], &["native", "owning", "asked"]];
 
-/// The file of the library that a function needs for a block.
-const BLOCK: &[&str] = &["std", "memory", "slots"];
+/// The file of the library that a function needs for a block, and the one for a vector that becomes one.
+const BLOCK: [&str; 2] = ["std::memory::slots", vectors::VEC];
 
 /// Whether the files of a program have blocks. If they do, the program can still do without.
 pub(super) fn has_blocks(roots: &files::Roots, main: &Export<'_>) -> bool {
-    let name = BLOCK.join("::");
-    files::discover_all(&[main.entry.as_path()], roots.clone()).is_ok_and(|files| files.iter().any(|f| f.name == name))
+    files::discover_all(&[main.entry.as_path()], roots.clone()).is_ok_and(|files| files.iter().any(|f| BLOCK.contains(&f.name.as_str())))
 }
 
 /// The routines of the memory that the new code calls, and the one with the last words.
@@ -75,7 +74,7 @@ pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>
         [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
         _ => return Err(refuse("the compiler gave no answer")),
     };
-    let proof = proof(&questions.head, &format!("{}{whole}", questions.natives.borrow()), function, shape, code, &steps, &file);
+    let proof = proof(&questions.head, questions.written.as_deref(), &format!("{}{whole}", questions.natives.borrow()), function, shape, code, &steps, &file);
     ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
     Ok(Some(Program { file, proof: questions.alone(proof) }))
 }
@@ -152,8 +151,8 @@ fn definitions(steps: &Steps, shape: &Shape, code: &Code, start: u64) -> String 
 }
 
 /// The module that says what the file is.
-fn proof(head: &str, whole: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, steps: &Steps, file: &[u8]) -> String {
-    let source = program::said_of(main, shape, "old", "source", "source_does");
+fn proof(head: &str, written: Option<&str>, whole: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, steps: &Steps, file: &[u8]) -> String {
+    let source = program::said_of(main, shape, written, "old", "source", "source_does");
     let place = |part: &str, number: Option<u64>| code.routines.iter().position(|r| r.part == part || number.is_some() && r.number == number).expect("compiled");
     let at = |c: usize| place(&code.called[c].part(), code.called[c].number);
     let numbers = |of: &[usize]| format!("{:?}", of.iter().map(|&c| at(c)).collect::<Vec<_>>());
