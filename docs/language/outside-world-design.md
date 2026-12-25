@@ -517,7 +517,7 @@ fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
 }
 ```
 
-- **[`each_file`](../../lib/std/world/each_file.hthr) goes through the files,** in `cat` and here. A program only says what it does with one: `copy_file`, or `search(word, names)`. One that can't be read gets a line on the errors, and the others have their turn. `EachFile::gives` says what both outputs were given, for any such program. So `cat` has lost 130 lines of proof, and `hgrep` never had them.
+- **[`each_file`](../../lib/std/world/each_file.hthr) goes through the files,** in `cat` and here. A program only says what it does with one: `copy_file`, or `search(word, names)`. One that can't be read gets a line on the errors, and the others have their turn. `EachFile::gives` says what both outputs were given, for any such program. So `cat` has lost 200 lines, most of them proof, and `hgrep` never had them.
 - **[`copy_lines`](../../lib/std/world/copy_lines.hthr) is a `copy` that only takes the lines that fit.** It gives each piece to the search, and `copy_lines::tells` says what comes out. A `Label` says whether the name of the file stands in front of each line, and a line that is printed ends with a newline, also the last one of a file that has none there. `copy` and it are both loops over an input, so they share one theorem, `EachPiece::tells` in [`copy.hthr`](../../lib/std/world/copy.hthr).
 - **`R: WholeLines`** is an input whose pieces end where a line ends ([`blocks.hthr`](../../lib/std/world/blocks.hthr)). So the search gets many lines at once and needn't think of half ones. `Blocks::new(input)` makes one of any input, and `ByLines { disk: … }` a disk with such files.
 - **The search is a value** that brings its proof along ([`search.hthr`](../../lib/std/text/search.hthr)):
