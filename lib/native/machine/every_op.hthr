@@ -60,7 +60,7 @@ namespace Native {
     // ## Every operation
     theorem choose_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), o: Op, ahead: Bool, v: Vals(takes(o)), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, takes(o))(v)(at_)(s), olds: (i: Nat) → NotOld(next, now, at_(i)), can: Nat → Bool, touch: Nat → List<Nat>, stores: Stores(may, who, next, can, touch), fine: Fine(o)(v), ok: (choose_op(ahead, can, touch, o, at_, now, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_op(ahead, can, touch, o, at_, now, n), gives(o), compute(o)(v), s) {
         match o generalizing (v, h, fine, ok) {
-            word(w, c) => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => (widened_low(w, c), map_eq(λ(x: BitVec(bits(w))) => BitVec::resize(x, 64), _, _, widened_low(w, c))), ()),
+            word(w, c) => constant_right(A, who, next, n, now, in_instruction(w, c), w, BitVec::resize(c, 64), c, s, widened_low(w, c), map_eq(λ(x: BitVec(bits(w))) => BitVec::resize(x, 64), _, _, widened_low(w, c))),
             flag(b) => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => Refl(), ()),
             owning(_) => impossible_ft(ok),
             known => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => Refl(), ()),
@@ -159,7 +159,9 @@ namespace Native {
                 let b := both_true(_, _, ok);
                 let there := memory_there(_, v.fst, at_(0), s, b.fst, h.fst(s.at, λ _ _ => Refl()));
                 have grows: Grows(A.at_) := (map_eq(λ(i: Nat) => (A.at_(i)).start, _, _, stores.common)).symm.trans(there.grows);
-                let r := peek_right(A, grows, v.fst, w, word_arg(at_(1)), v.snd.fst, s, there, word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.snd), fine);
+                let words := both_true(_, _, b.snd);
+                let start := (word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, words.fst)).trans(fine.fst);
+                let r := peek_right(A, grows, v.fst, w, word_arg(at_(1)), word_arg(at_(2)), v.snd.snd.fst, s, there, start, word_right(A, who, next, n, Width::w64, _, _, s, h.snd.snd.fst, words.snd), fine.snd);
                 new_word(A, who, next, n, now, _, _, w, _, s, r.fst, r.snd)
             },
             poke(w) => {
@@ -167,7 +169,9 @@ namespace Native {
                 let one := both_true(_, _, b.fst);
                 let two := both_true(_, _, b.snd);
                 let there := memory_there(_, v.fst, at_(0), s, one.fst, h.fst(s.at, λ _ _ => Refl()));
-                poke_right(A, who, next, n, now, stores, _, w, word_arg(at_(1)), word_arg(at_(2)), v.fst, v.snd.fst, v.snd.snd.fst, s, there, word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, two.fst), word_right(A, who, next, n, w, _, _, s, h.snd.snd.fst, two.snd), fine, one.snd)
+                let words := both_true(_, _, two.snd);
+                let start := (word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, two.fst)).trans(fine.fst);
+                poke_right(A, who, next, n, now, stores, _, w, word_arg(at_(1)), word_arg(at_(2)), word_arg(at_(3)), v.fst, v.snd.snd.fst, v.snd.snd.snd.fst, s, there, start, word_right(A, who, next, n, Width::w64, _, _, s, h.snd.snd.fst, words.fst), word_right(A, who, next, n, w, _, _, s, h.snd.snd.snd.fst, words.snd), fine.snd, one.snd)
             },
             size(w) => no_code(A, who, next, n, now, _, _, Ty::word(Width::w64), _, s, size_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, ok), ()),
             prefix(w) => {

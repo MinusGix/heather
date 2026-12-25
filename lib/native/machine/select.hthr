@@ -542,7 +542,6 @@ namespace Native {
     }
 
     // Where item `i` of the memory from Linux is.
-    fn space_at(w: Width, i: Arg) → At { place_in(w, Arg::imm(later_start), i) }
 
     // The number of the memory from Linux, as an area.
     fn six → Nat { Lent::area(Lent::memory) }
@@ -568,6 +567,14 @@ namespace Native {
         })
     }
 
+    // A number that is too large for an instruction gets a word where the code names it. So a loop that uses it finds it there, if the code has it in front of the loop.
+    fn constant_word(fits: Bool, w: Width, c: Bits(64), n: Nat) → Chosen {
+        match fits {
+            true => just(true, Desc::narrow(Arg::imm(c), w), n),
+            false => Chosen::mk(true, [WordIns::moves([(n, Arg::imm(c))])], Desc::narrow(Arg::at_(n), w), n + 1, Nil)
+        }
+    }
+
     // `ahead` says whether an address is worked out before it is used (`self::ahead`). `can` says
     // through which buffers a store may go, and `touch` which numbers may mean the same one.
     fn choose_op(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, o: Op, at_: Nat → Desc, now: Versions(), n: Nat) → Chosen {
@@ -576,7 +583,7 @@ namespace Native {
         let one := is_word(at_(0));
         let two := and_then(one, is_word(at_(1)));
         match o {
-            word(w, v) => just(true, Desc::narrow(Arg::imm(BitVec::resize(v, 64)), w), n),
+            word(w, v) => constant_word(in_instruction(w, v), w, BitVec::resize(v, 64), n),
             flag(b) => just(true, Desc::known(b), n),
             // It isn't computed from words. `with_constant` has it.
             data(_, _) => just(false, Desc::gone, n),
@@ -629,8 +636,9 @@ namespace Native {
                 let b := buf_of(at_(0));
                 store_to(and_then(and_then(is_buffer(at_(0)), and_then(can(b.area), arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2)))), w, place_in(w, b.ptr, y), word_arg(at_(2)), buffer_after(b, now, touch), n, touch(b.area))
             },
-            peek(w) => load_from(and_then(is_thing(at_(0)), is_word(at_(1))), w, space_at(w, y), n),
-            poke(w) => store_to(and_then(and_then(is_thing(at_(0)), can(six)), and_then(is_word(at_(1)), is_word(at_(2)))), w, space_at(w, y), word_arg(at_(2)), memory_after(now, touch), n, touch(six)),
+            // The second operand is the address where this memory starts.
+            peek(w) => load_from(and_then(is_thing(at_(0)), and_then(is_word(at_(1)), is_word(at_(2)))), w, place_in(w, y, word_arg(at_(2))), n),
+            poke(w) => store_to(and_then(and_then(is_thing(at_(0)), can(six)), and_then(is_word(at_(1)), and_then(is_word(at_(2)), is_word(at_(3))))), w, place_in(w, y, word_arg(at_(2))), word_arg(at_(3)), memory_after(now, touch), n, touch(six)),
             suffix(w) => second_part(and_then(is_buffer(at_(0)), is_word(at_(1))), w, buf_of(at_(0)), y, n),
             lanes(m, o) => choose_lanes(can, touch, m, o, at_, now, n)
         }

@@ -90,6 +90,15 @@ namespace Native {
             }
         }
 
+        // One that is written again at each use, since it is a part of the instruction there.
+        fn is_written_again(o: Op) → Bool {
+            match o {
+                word(w, v) => in_instruction(w, v),
+                flag(_) => true,
+                _ => false
+            }
+        }
+
         // It is there for what its condition says, and not for its result.
         fn is_known(o: Op) → Bool {
             match o {

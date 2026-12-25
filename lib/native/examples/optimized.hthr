@@ -108,6 +108,16 @@ namespace Native {
 
         theorem fill_block_calls_nothing: calls_with_memory(fill_block::native) = 0 { Refl() }
 
+        // The number that says where this memory starts is too large for an instruction. It is loaded once, before the loop.
+        fn is_large(o: Op) → Bool {
+            match o {
+                word(w, v) => Bool::not(in_instruction(w, v)),
+                _ => false
+            }
+        }
+
+        theorem sum_block_loads_it_once: operations(is_large, _, _, (Optimize::improved_part(Optimize::in_program(usual_rules, [part(sum_block::native), part(growing_at::native), part(growing_put::native)]), part(sum_block::native))).code)(false) = (1, 0) { Refl() }
+
         fn is_load(o: Op) → Bool {
             match o {
                 load(_) => true,

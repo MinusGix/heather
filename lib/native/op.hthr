@@ -144,7 +144,8 @@ namespace Native {
         load_item(w: Width),
         store_item(w: Width),
         // One word of the memory that Linux has given to the program so far, by its number, or one item
-        // that lies packed in it.
+        // that lies packed in it. Before the number comes the address where this memory starts. It is always
+        // the same, but too large for an instruction, and so a loop can have it in a register.
         peek(w: Width),
         poke(w: Width),
         // A bit that is `true`, because the source proves it. There is no code for this. It is how
@@ -231,8 +232,8 @@ namespace Native {
             suffix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             load_item(_) => [Ty::buffer(Width::w64), Ty::word(Width::w64)],
             store_item(w) => [Ty::buffer(Width::w64), Ty::word(Width::w64), Ty::word(w)],
-            peek(_) => [Ty::thing(Lent::memory), Ty::word(Width::w64)],
-            poke(w) => [Ty::thing(Lent::memory), Ty::word(Width::w64), Ty::word(w)],
+            peek(_) => [Ty::thing(Lent::memory), Ty::word(Width::w64), Ty::word(Width::w64)],
+            poke(w) => [Ty::thing(Lent::memory), Ty::word(Width::w64), Ty::word(Width::w64), Ty::word(w)],
             known => [Ty::bit],
             random => [Ty::bit],
             lanes(n, o) => lanes_take(n, o)
@@ -270,6 +271,15 @@ namespace Native {
             known => Ty::bit,
             random => Ty::bit,
             lanes(n, o) => lanes_give(n, o)
+        }
+    }
+
+    // An instruction has room for a number of 32 bits, with its sign, and for each that is no wider than what it works on.
+    // A larger one takes a register, like a word that is computed.
+    fn in_instruction(w: Width, v: BitVec(bits(w))) → Bool {
+        match w {
+            w64 => Bool::or(leb(Succ(BitVec::toNat(v)), 0x8000_0000), leb(0xffff_ffff_8000_0000, BitVec::toNat(v))),
+            _ => true
         }
     }
 
@@ -455,8 +465,8 @@ namespace Native {
             suffix(_) => |v| drop(v.fst, BitVec::toNat(v.snd.fst)),
             load_item(w) => |v| item_at(w, v.fst, v.snd.fst),
             store_item(w) => |v| put_item(w, v.fst, v.snd.fst, v.snd.snd.fst),
-            peek(w) => |v| item_at(w, (v.fst: Space).words, v.snd.fst),
-            poke(w) => |v| Space { words: put_item(w, (v.fst: Space).words, v.snd.fst, v.snd.snd.fst), linux: (v.fst: Space).linux },
+            peek(w) => |v| item_at(w, (v.fst: Space).words, v.snd.snd.fst),
+            poke(w) => |v| Space { words: put_item(w, (v.fst: Space).words, v.snd.snd.fst, v.snd.snd.snd.fst), linux: (v.fst: Space).linux },
             known => |_| true,
             random => |v| v.fst,
             lanes(n, o) => lanes_compute(n, o)
@@ -501,8 +511,8 @@ namespace Native {
             suffix(_) => |v| BitVec::toNat(v.snd.fst) <= len(v.fst),
             load_item(w) => |v| has_item(w, v.fst, v.snd.fst),
             store_item(w) => |v| has_item(w, v.fst, v.snd.fst),
-            peek(w) => |v| has_item(w, (v.fst: Space).words, v.snd.fst),
-            poke(w) => |v| has_item(w, (v.fst: Space).words, v.snd.fst),
+            peek(w) => |v| Pair<v.snd.fst = Space::first, has_item(w, (v.fst: Space).words, v.snd.snd.fst)>,
+            poke(w) => |v| Pair<v.snd.fst = Space::first, has_item(w, (v.fst: Space).words, v.snd.snd.fst)>,
             data(_, xs) => |_| len(xs) < pow(2, 64),
             known => |v| v.fst == true,
             lanes(n, o) => Lanes_fine(n, o),

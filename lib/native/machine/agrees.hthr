@@ -791,10 +791,17 @@ namespace Native {
         }
     }
 
+    theorem constant_wrote(fits: Bool, w: Width, c: Bits(64), n: Nat): (constant_word(fits, w, c, n)).wrote = Nil {
+        match fits {
+            true => Refl(),
+            false => Refl()
+        }
+    }
+
     theorem op_agrees(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, { ts: Scope() }, ds: Table<Desc>, now: Versions(), n: Nat, o: Op, xs: Places(ts, takes(o)), ok: (choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n)).ok = true): OpAgrees(o, choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n), op_area(o, first_area(areas_of(takes(o), ds)(xs))), touch) {
         let wrote_ := λ(x: Chosen) => x.wrote;
         match o generalizing (xs, ok) {
-            word(_, _) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            word(w, v) => OpAgrees::mk(constant_wrote(in_instruction(w, v), w, BitVec::resize(v, 64), n), λ bad => impossible_ft(bad)),
             flag(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             data(_, _) => impossible_ft(ok),
             arith(k, _) => match k generalizing (ok) {

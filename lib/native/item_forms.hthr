@@ -37,20 +37,29 @@ register native word_item_is;
 register native word_put_item_is;
 
 // # In the memory from Linux
-fn space_item(w: Native::Width, s: Space, i: u64, there: Has_item(w, s.words, i)) → BitVec(Native::bits(w)) { word_item(w, s.words, i, there) }
+// `start` is the address where this memory begins. It is the same in every program, and too large for an instruction. As a number of
+// its own it can be in a register, and a loop loads it once.
+fn space_item_from(w: Native::Width, s: Space, start, i: u64, is: start = Space::first, there: Has_item(w, s.words, i)) → BitVec(Native::bits(w)) { word_item(w, s.words, i, there) }
 
-fn space_put_item(w: Native::Width, s: Space, i: u64, x: BitVec(Native::bits(w)), there: Has_item(w, s.words, i)) → Space { Space { words: word_put_item(w, s.words, i, x, there), linux: s.linux } }
+fn space_put_item_from(w: Native::Width, s: Space, start, i: u64, x: BitVec(Native::bits(w)), is: start = Space::first, there: Has_item(w, s.words, i)) → Space { Space { words: word_put_item(w, s.words, i, x, there), linux: s.linux } }
 
-theorem space_item_is(w: Native::Width, s: Space, i: u64, there: Has_item(w, s.words, i)): Native::Computes(Native::Op::peek(w), (s, (i, ())), space_item(w, s, i, there)) { word_item_is(w, s.words, i, there) }
+theorem space_item_is(w: Native::Width, s: Space, start, i: u64, is: start = Space::first, there: Has_item(w, s.words, i)): Native::Computes(Native::Op::peek(w), (s, (start, (i, ()))), space_item_from(w, s, start, i, is, there)) {
+    let ⟨fine, is_⟩ := word_item_is(w, s.words, i, there);
+    ((is, fine), is_)
+}
 
-theorem space_put_item_is(w: Native::Width, s: Space, i: u64, x: BitVec(Native::bits(w)), there: Has_item(w, s.words, i)): Native::Computes(Native::Op::poke(w), (s, (i, (x, ()))), space_put_item(w, s, i, x, there)) {
+theorem space_put_item_is(w: Native::Width, s: Space, start, i: u64, x: BitVec(Native::bits(w)), is: start = Space::first, there: Has_item(w, s.words, i)): Native::Computes(Native::Op::poke(w), (s, (start, (i, (x, ())))), space_put_item_from(w, s, start, i, x, is, there)) {
     let ⟨_, is_⟩ := word_put_item_is(w, s.words, i, x, there);
-    (there, cong(λ(ws: List<u64>) => Space { words: ws, linux: s.linux }, _, _, is_))
+    ((is, there), cong(λ(ws: List<u64>) => Space { words: ws, linux: s.linux }, _, _, is_))
 }
 
 register native space_item_is;
 
 register native space_put_item_is;
+
+fn space_item(w: Native::Width, s: Space, i: u64, there: Has_item(w, s.words, i)) → BitVec(Native::bits(w)) { space_item_from(w, s, Space::first, i, Refl(), there) }
+
+fn space_put_item(w: Native::Width, s: Space, i: u64, x: BitVec(Native::bits(w)), there: Has_item(w, s.words, i)) → Space { space_put_item_from(w, s, Space::first, i, x, Refl(), there) }
 
 // # A whole word
 // It is the only item of width `w64` in it.

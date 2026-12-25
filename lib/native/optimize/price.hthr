@@ -14,7 +14,7 @@ namespace Native {
         fn usual_price(o: Op) → Nat {
             match o {
                 // Most are part of the instruction that uses them.
-                word(_, v) => match leb(BitVec::toNat(v), 2147483647) {
+                word(w, v) => match in_instruction(w, v) {
                     true => 0,
                     false => 1
                 },

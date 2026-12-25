@@ -166,6 +166,21 @@ namespace Native {
 
     theorem no_code({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, d: Desc, t: Ty, v: Val(t), s: Mach, h: Stays(under(A, who), n, t, v, d, s), old: NotOld(next, now, d)): ChosenRight(own, f, may, A, who, next, n, now, just(ok, d, n), t, v, s) { ChosenRight::mk(ran_nothing(A, who, next, n, s), h, old) }
 
+    theorem moved_here(n: Nat, c: Bits(64), s: Mach): moved_to([(n, Arg::imm(c))], s)(n) = c { map_eq(λ(o: Option<Arg>) => arg_or(o, s, n), _, _, way_true(same(n, n), Some(Arg::imm(c)), None, same_self(n))) }
+
+    theorem moved_other(n, k: Nat, c: Bits(64), s: Mach, no: same(n, k) = false): moved_to([(n, Arg::imm(c))], s)(k) = s.at(k) { map_eq(λ(o: Option<Arg>) => arg_or(o, s, k), _, _, way_false(same(n, k), Some(Arg::imm(c)), None, no)) }
+
+    // A number in its place, or in a word of its own.
+    theorem constant_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), fits: Bool, w: Width, c: Bits(64), v: BitVec(bits(w)), s: Mach, h: low_part(w, c) = v, clear: Clear_from(w, c)): ChosenRight(own, f, may, A, who, next, n, now, constant_word(fits, w, c, n), Ty::word(w), v, s) {
+        match fits {
+            true => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => (h, clear), ()),
+            false => ChosenRight::mk(Ran::mk(((), ()), by omega, λ k low => moved_other(n, k, c, s, chosen_not(n, k, above(k, n, low))), wrote_none(A, who, next, Nil, s.mem)), λ at' below => {
+                let is_ := below(n, by omega).trans(moved_here(n, c, s));
+                (map_eq(low_part(w), _, _, is_).trans(h), eq_subst_l(λ(x: Bits(64)) => Clear_from(w, x), is_, clear))
+            }, ())
+        }
+    }
+
     theorem new_word({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, o: WordOp, w: Width, v: BitVec(bits(w)), s: Mach, mem: OpMem(f, o, s), h: low_part(w, op_value(o, s)) = v): ChosenRight(own, f, may, A, who, next, n, now, word_is(ok, n, o), Ty::word(w), v, s) {
         ChosenRight::mk(ran_def(A, who, next, n, o, s, mem), λ at' below => {
             let is_ := below(n, by omega).trans(put_same(s.at, n, _));

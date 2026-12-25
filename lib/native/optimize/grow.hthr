@@ -96,6 +96,16 @@ namespace Native {
                 }
             }
 
+            fn written_again_class(p: Property, c: Option<Class(p)>) → Bool {
+                match c {
+                    None => false,
+                    Some(c) => match c.cheap {
+                        None => false,
+                        Some(f) => is_written_again(f.op)
+                    }
+                }
+            }
+
             // Without the constants: a new fact says nothing more about those. All tests that are
             // known to be false are one class, so looking at that again would look at each of them.
             fn still_open(p: Property, G: Graph(p), ns: List<Nat>) → List<Nat> {
