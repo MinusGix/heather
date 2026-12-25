@@ -1,6 +1,6 @@
 ---
 title: A number that is too large for an instruction is loaded in every round of a loop
-status: open
+status: closed
 labels: [native,perf,machine-code]
 area: heather-in-heather
 milestone: [nc-way-down]
@@ -33,3 +33,7 @@ The selection writes such a number into the instruction, so the plan doesn't see
 ## Done when
 
 The loop above has no `movabs`, and no program of the race gets longer.
+
+## Log
+
+- 2026-12-25: A number that does not fit into an instruction gets a register where the code names it (`constant_word` in `select`), and the optimizer keeps it like a computed word (`is_written_again` in `join`). The start of the memory from Linux is an argument of `peek` and `poke`, so the same rule covers it. The loop of `sum_block` has no `movabs` (`sum_block_loads_it_once`), and a program with it went from 114 ms to 103. `fnv1a` went from 7.02 instructions for a byte to 6.03, as with gcc. `sum`, `hash_probe`, `utf8_valid`, `radix_sort` and `json_scan` take as many as before.

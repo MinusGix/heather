@@ -587,16 +587,16 @@ for i in m {
 
 | Asked for | Found by | Which asks for |
 | --- | --- | --- |
-| `Round(16, m, λ i s h => (s.fst with xs[i] at i, s.snd ⊕ xs[i]), (out, 0))` | `round_both` | the two below |
-| `Round(16, m, λ i out h => out with xs[i] at i, out)` | `round_change` | `There(16, m, λ i out h => xs[i])`, which is about a value that may look at `out[i]`. This one doesn't, so `Block` is enough |
-| `Round(16, m, λ i check h => check ⊕ xs[i], 0)` | `round_add` with `op := ⊕` | `CommMonoid<u8>(⊕)`, and the same `Block` |
+| `Round(16, m, λ i s h => (s.fst with xs[i] at i, s.snd ⊕ xs[i]))` | `round_both` | the two below |
+| `Round(16, m, λ i out h => out with xs[i] at i)` | `round_change` | `There(16, m, λ i out h => xs[i])`, which is about a value that may look at `out[i]`. This one doesn't, so `Block` is enough |
+| `Round(16, m, λ i check h => check ⊕ xs[i])` | `round_add` with `op := ⊕` | `CommMonoid<u8>(⊕)`, and the same `Block` |
 | `Block(16, m, λ i h => xs[i])` | `block_load` | nothing |
 
 `Round` holds a `Widened`, and `Block` holds a block with its `Gives`. That is all they are, and each instance is one of your theorems. It takes 100 lines, which are in [parts.hthr](../../lib/std/data/lanes/parts.hthr) now, with [tests](../../crates/k1-cli/tests/rounds.hthr).
 It finds a plain sum, `total + x.resize(64)`, `total + x.popcount()`, `total + k * x`, `found | (x & mask)`, `total + xs[i] * ys[i]`, two totals in one loop, the copy above, `out[i] := 0`, and `out[i] := out[i] + k * xs[i]`. And it says of the others which part it missed:
 
 ```text
-error: there is no instance of `Lanes::Round<u64>(4, len(xs), |n, x, h| mixed(x, xs[n]), 0)`
+error: there is no instance of `Lanes::Round<u64>(4, len(xs), |n, x, h| mixed(x, xs[n]))`
 ```
 
 For this the search had to learn one thing. In `Block(n, m, λ i h => ?f(?x(i, h)))` for `λ i h => xs[i].resize(64)`, nothing said what `?f` is. Now `?f` takes what it can't see, which is all that depends on `i`. So it is `λ a. a.resize(64)`.
@@ -614,7 +614,7 @@ class There<A, B>(n, m: Nat, value: (i: Nat) → Buffer(A, m) → i < m → B) {
 Its instances are `out[i]` itself, a `Block`, and an operation on one or two such values. So `out[i] ⊕ key` is found from the outside in, and your `Widened::change` gets its `value` from `now`. Nobody writes it down. A loop that looks elsewhere is refused:
 
 ```text
-error: there is no instance of `Lanes::Round<Buffer<u64>(m)>(4, m, |n, x, h| Buffer::set(m, x, n, x[m - 1 - n], h), out)`
+error: there is no instance of `Lanes::Round<Buffer<u64>(m)>(4, m, |n, x, h| Buffer::set(m, x, n, x[m - 1 - n], h))`
 ```
 
 *What it doesn't find:* neighbours added up first, `Loop::each_in_groups`. I haven't tried it. It has the same loop on its left as a plain total, so something else has to choose between the two.

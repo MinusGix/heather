@@ -49,6 +49,32 @@ fn half_a_condition_is_not_enough() {
     refused("half", &goals.each_ref().map(|goal| (&**goal, &["ground: can't prove `U`"][..])));
 }
 
+/// A witness that only one part of the goal speaks for is a wrong guess, and the message doesn't show what
+/// is left of it. If there is just one, it does.
+#[test]
+fn a_wrong_witness_proves_nothing() {
+    let left: &[&str] = &["ground: can't prove `∃"];
+    refused("witness", &[
+        ("theorem a(P, Q: Nat → Type, h: P(3), k: Q(4)): ∃ x: Nat, P(x) ∧ Q(x) { by ground }", &["ground: can't prove `Q(3)`"]),
+        ("theorem a(P: Nat → Type): ∃ x: Nat, P(x) { by ground }", left),
+        ("theorem a(P: Nat → Nat → Type, h: ∃ x: Nat, P(x, x)): ∃ x: Nat, P(x, 0) { by ground }", left),
+        ("theorem a(u, v, w: Nat, R: Nat → Type, h: R(u), k: R(v)): ∃ x, y: Nat, w = x + y ∧ R(x) ∧ R(y) { by ground }", left),
+        // The rule goes from left to right, and `Q` says nothing of `P`.
+        ("theorem a(P, Q: Nat → Type, h: ∀ n: Nat, P(n) ↔ Q(n), k: Q(3)): ∃ x: Nat, P(x) ∧ x = 4 { by ground(h) }", &["ground: can't prove `Q(4)`"]),
+    ]);
+}
+
+/// What `w` is known to be stays closed, and in the goal the branches of `wide` are open. It's the same value.
+/// This is here and not in the library, since the small kernel takes long to compute it.
+#[test]
+fn a_witness_is_found_behind_a_branch() {
+    let source = "import std::std;\nimport std::word;
+fn wide(c: u32) → List<u8> { if c < 10 { [c.truncate()] } else if c < 20 { [(c / 10).truncate(), c.truncate()] } else { [c.truncate(), c.truncate(), c.truncate()] } }
+theorem same(P, Q: ℕ → Type, h: ∀ c: ℕ, P(c) ↔ Q(c)): ∀ w: List<ℕ>, (∃ c: ℕ, w = (wide(BitVec::ofNat(c)) ++ []).map(λ b => b.toNat()) ∧ P(c)) ↔ ∃ c: ℕ, w = (wide(BitVec::ofNat(c)) ++ []).map(λ b => b.toNat()) ∧ Q(c) { λ _ => by ground(h) }\n";
+    let (ok, text) = &check("branch", &[source.into()])[0];
+    assert!(ok, "{text}");
+}
+
 #[test]
 fn a_rule_that_fits_nowhere_is_named() {
     refused("rules", &[

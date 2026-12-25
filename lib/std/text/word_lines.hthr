@@ -117,7 +117,7 @@ Text::fitting(xs.window(from.toNat(), n.toNat()), λ line => line.contains(word)
             Inl(last) => false_elim(by omega),
             Inr(found) => found,
         };
-        have ⟨lines, _, begun, _, within, ends⟩ := line_around(xs, from, n, i, fits, on, there);
+        have ⟨lines, _, begun, _, within, ends, _, _, _, _, _, _⟩ := line_around(xs, from, n, i, fits, on, there);
         let start := (line_start(xs, from, i + 1, next_fits(fits, there))).toNat();
         let stop := (line_stop(xs, n, i, fits)).toNat();
         // The word has no newline in it, so all of it is in the line.

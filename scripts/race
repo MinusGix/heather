@@ -9,6 +9,7 @@
     scripts/race --with if=DIR     also race other machine code: DIR/<program>.s for each program that has one,
                                    and DIR/../<program>.h if our compiler refuses the program
     scripts/race --rounds N        take turns N times (3)
+    scripts/race --dry             everything, and nothing in bench/ changes. For another machine
 
 bench/README.md says how to read the results, and how to add a program.
 """
@@ -211,6 +212,7 @@ def main():
     args.add_argument("--check", action="store_true")
     args.add_argument("--report", action="store_true")
     args.add_argument("--gains", action="store_true")
+    args.add_argument("--dry", action="store_true")
     args.add_argument("--with", dest="also", action="append", default=[])
     args.add_argument("--rounds", type=int, default=3)
     args.add_argument("--ms", type=int, default=30)
@@ -270,7 +272,7 @@ def main():
     last = OUT / "last.json"
     before = json.loads(last.read_text())["programs"] if last.exists() else {}
     last.write_text(json.dumps({"programs": {p: found.get(p) or before[p] for p in programs if p in found or p in before}}))
-    if not args.programs and not also: write(programs, found)
+    if not args.programs and not also and not args.dry: write(programs, found)
 
 
 def span(size): return f"({min(size['places'].values()):.2f}–{max(size['places'].values()):.2f})"

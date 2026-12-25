@@ -11,7 +11,7 @@ use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic,
     sync::{OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, thread, time::{Duration, Instant}};
 
 /// How many threads to use at once.
-fn width() -> usize { thread::available_parallelism().map_or(2, usize::from).clamp(2, 16) }
+pub(super) fn width() -> usize { thread::available_parallelism().map_or(2, usize::from).clamp(2, 16) }
 
 /// The threads that all calls of [map] have started and that still run.
 static HELPERS: AtomicUsize = AtomicUsize::new(0);
