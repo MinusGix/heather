@@ -69,7 +69,7 @@ const REFUSED: &[(&str, &[&str])] = &[
         lo
     }", &["this position is in range: counterexample to ", "\nIt would follow if each round of the loop kept `hi <= n`, which is true at the start"]),
     // `count <= i` would be right, and isn't found. That `count <= 0` isn't kept is nothing to tell.
-    ("fn positive(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
+    ("fn positive(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → List<u32> {
         let mut out := Buffer::mk(xs, fits);
         let mut count: u64 := 0;
         for i in n { if xs[i] != 0 { out[count] := xs[i]; count := count + 1; } }
