@@ -94,6 +94,46 @@ namespace List {
 }
 
 namespace List {
+    fn all<A>(xs: List<A>, p: A → Bool) → Bool {
+        match xs {
+            [] => true,
+            [x, ..rest] => p(x) && rest.all(p),
+        }
+    }
+
+    fn any<A>(xs: List<A>, p: A → Bool) → Bool {
+        match xs {
+            [] => false,
+            [x, ..rest] => p(x) || rest.any(p),
+        }
+    }
+
+    theorem all_ext<A>(xs: List<A>, f, g: A → Bool, h: (x: A) → f(x) = g(x)): xs.all(f) = xs.all(g) {
+        match xs {
+            [] => Refl(),
+            [x, ..t] with (ih) => cong_args(Bool::and, h(x), ih),
+        }
+    }
+
+    theorem all_pointwise<A>(xs: List<A>):
+        (f: A → Bool) → (g: A → Bool) → ((x: A) → f(x) = g(x)) → xs.all(f) = xs.all(g)
+    {
+        λ f g h => all_ext(xs, f, g, h)
+    }
+
+    theorem any_ext<A>(xs: List<A>, f, g: A → Bool, h: (x: A) → f(x) = g(x)): xs.any(f) = xs.any(g) {
+        match xs {
+            [] => Refl(),
+            [x, ..t] with (ih) => cong_args(Bool::or, h(x), ih),
+        }
+    }
+
+    theorem any_pointwise<A>(xs: List<A>):
+        (f: A → Bool) → (g: A → Bool) → ((x: A) → f(x) = g(x)) → xs.any(f) = xs.any(g)
+    {
+        λ f g h => any_ext(xs, f, g, h)
+    }
+
     // Whether the first element is such a one. An empty list has none.
     fn starts<A>(xs: List<A>, p: A → Bool) → Bool {
         match xs {

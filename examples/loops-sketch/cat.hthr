@@ -5,7 +5,7 @@ import std::world;
 import std::world::number;
 import std::core::loop;
 import std::core::result;
-import std::data::list::pointwise;
+import std::data::list::mem;
 import std::tactic::ground;
 import loops;
 
