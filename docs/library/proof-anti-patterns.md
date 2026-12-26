@@ -34,13 +34,8 @@ families atomically with `heather rename --prefix old_=Type:: --in <file> --to-m
 **Known hotspots (do not imitate):**
 - [lib/native/growing.hthr](../../lib/native/growing.hthr) (`space_*`, `growing_*`)
 - [lib/native/owning/fixed_code.hthr](../../lib/native/owning/fixed_code.hthr) (`fixed_*`),
-  [lib/native/owning/growing_code.hthr](../../lib/native/owning/growing_code.hthr) (`growing_*`),
-  [lib/native/owning/growing_in_program.hthr](../../lib/native/owning/growing_in_program.hthr) (`has_*`)
-- Legacy-ported `lib/std/data/`:
-  [slot_map.hthr](../../lib/std/data/hash/slot_map.hthr) (`slot_*`),
-  [egraph/core.hthr](../../lib/std/data/egraph/core.hthr) (`eg_*`),
-  [robin_hood.hthr](../../lib/std/data/hash/robin_hood.hthr) (`rh_*`),
-  [vec/view.hthr](../../lib/std/data/vec/view.hthr) (`model_*`)
+  [lib/native/owning/growing_code.hthr](../../lib/native/owning/growing_code.hthr) (`growing_*`)
+- Remaining `lib/std/data/egraph/` modules (`rewrite`, `session`, `search`, etc. still carry `eg_*` prefixes)
 
 ---
 
@@ -157,6 +152,7 @@ for forwarding wrappers and `ByWidth<F>` / `WidthMap<A>` / `WordMode`
 bridge lemmas between identical concepts.
 
 **Do this instead:** Check [option.hthr](../../lib/std/core/option.hthr),
+[option_result.hthr](../../lib/std/core/option_result.hthr),
 [mem.hthr](../../lib/std/data/list/mem.hthr), and `std::core` first. If a small combinator genuinely does
 not exist yet (e.g. `Option::map2`, `List::Forall2`), add it to `lib/std/` instead of defining a private one.
 
@@ -164,7 +160,6 @@ not exist yet (e.g. `Option::map2`, `List::Forall2`), add it to `lib/std/` inste
 - [lib/std/data/store/support.hthr](../../lib/std/data/store/support.hthr) (shrunk by 42%; remaining
   declarations are held by `crates/elab-v2-arena` and external `lib/{native,x86,k1}` importers)
 - [lib/std/data/map/certified_lookup.hthr](../../lib/std/data/map/certified_lookup.hthr) (`lookup_option_payload`, `LookupOptionNonempty`, ...)
-- [lib/native/table.hthr](../../lib/native/table.hthr) (buried `SkewList` and `on_side`/`mapped` helpers)
 - [lib/native/owning/proofs/rules_right.hthr](../../lib/native/owning/proofs/rules_right.hthr) (`is_some`, `along`, `and_parts_`)
 
 ---
@@ -174,9 +169,9 @@ not exist yet (e.g. `Option::map2`, `List::Forall2`), add it to `lib/std/` inste
 **What it looks like:**
 - `On_linux` in [program_on_linux.hthr](../../lib/native/owning/program_on_linux.hthr) (18 fields mixing
   index witnesses into `parts`, name-disjointness invariants, plan equations, and OOM startup hooks).
-- `Has_growing` + 32 numbered `has_*` lemmas in
-  [growing_in_program.hthr](../../lib/native/owning/growing_in_program.hthr) indexing a 32-element list
-  literal by magic constants `0, 1, ..., 31` (`h.all(_, 7, Refl())`).
+- Indexing list literals by magic constants `0, 1, ..., 31` (`h.all(_, 7, Refl())`) instead of structural
+  membership bundles (see `GrowingLinked` in [growing_in_program.hthr](../../lib/native/owning/growing_in_program.hthr)
+  for the refactored pattern).
 
 **Why it is a trap:** Every theorem over the struct drags in unrelated obligations, and reordering a list
 silently breaks dozens of numbered index proofs.
@@ -210,7 +205,7 @@ and proofs unreadable.
 **Known hotspots (do not imitate):**
 - `eq_subst_l` + `cong` chains: [swiss_table.hthr](../../lib/std/data/hash/swiss_table.hthr), [union_find.hthr](../../lib/std/data/uf/union_find.hthr)
 - `by_test`/`either` helpers: [parts_in_memory.hthr](../../lib/native/owning/parts_in_memory.hthr), [rules_right.hthr](../../lib/native/owning/proofs/rules_right.hthr)
-- Raw `Empty`: [parts_in_memory.hthr](../../lib/native/owning/parts_in_memory.hthr), [table.hthr](../../lib/native/table.hthr), [rules_right.hthr](../../lib/native/owning/proofs/rules_right.hthr)
+- Raw `Empty`: [parts_in_memory.hthr](../../lib/native/owning/parts_in_memory.hthr), [rules_right.hthr](../../lib/native/owning/proofs/rules_right.hthr)
 
 ---
 
@@ -245,7 +240,7 @@ actually standard data structures in disguise.
 
 | If you are writing… | Use what already exists |
 | --- | --- |
-| `is_there`, `present`, `or_none`, `got` / `got_is`, option pair matching | [std::core::option](../../lib/std/core/option.hthr) (`is_some`, `unwrap_or`, `get`/`get_is`, `unwrap`/`unwrap_is`, `map2`, `zip`, `some_inj`, `none_ne_some`) |
+| `is_there`, `present`, `or_none`, `got` / `got_is`, option pair matching | [std::core::option](../../lib/std/core/option.hthr) & [std::core::option_result](../../lib/std/core/option_result.hthr) (`is_some`, `unwrap_or`, `get`/`get_is`, `unwrap`/`unwrap_is`, `map2`, `zip`, `some_inj`, `none_ne_some`) |
 | Computational `Refl`-reducing equality or 2-index nested `J` transport | [std::core::comp_eq](../../lib/std/core/comp_eq.hthr) (`CompEq`, `lift1`, `lift2`, `lift_list`, `transport2`, `transport2_opt`, `transport2_or`, `eq2_elim`) |
 | `Is_in`, `all_plain`, `none_named`, `all_bit` / `any_bit` | [std::data::list::mem](../../lib/std/data/list/mem.hthr) (`∈`, `Mem::left`/`right`, `List::all`, `List::any`, `all_iff`, `any_iff`, `all_ext`, `any_ext`) |
 | Two-list positional correspondence (`All_there`, `All_stepped`) | [std::data::list::forall2](../../lib/std/data/list/forall2.hthr) (`List::Forall2`, `Forall2::get`, `Forall2::of_get`) |
@@ -253,7 +248,7 @@ actually standard data structures in disguise.
 | Option-returning list traversal (`cons_onto`, `traverse_option`) | [std::data::list::traverse](../../lib/std/data/list/traverse.hthr) (`Option::cons_onto`, `List::traverse_option`, `List::sequence_option`) |
 | Heterogeneous typed tuples (`Vals`, `Places`) | [std::data::list::hlist](../../lib/std/data/list/hlist.hthr) (`HList`, `HList::In`, `map`, `append`, `get`/`set`, `All`) |
 | Verified persistent random-access sequence | [std::data::list::skew](../../lib/std/data/list/skew.hthr) (`SkewList<A>`: O(1) `push`/`head`/`tail`/`len`, O(log n) `get`/`set`) |
-| Sorted map with linear-time combining merge (`Near`, `merge`) | [std::data::map::sorted](../../lib/std/data/map/sorted.hthr) (`SortedMap<K, V>`: `insert_with`, `union_with`, `merge_all`) |
+| Sorted map with linear-time combining merge (`Near`, `merge`) | [std::data::map::sorted](../../lib/std/data/map/sorted.hthr) (`SortedMap<K, V>`, `insert_with`, `union_with`, `of_list_with`, `fold_key`; pair with `Rev<K>` in [std::finite::compare](../../lib/std/finite/compare.hthr) for descending order) |
 | Hardware widths, N-bit container lowering, width tables, word modes | [std::data::bitvec::width](../../lib/std/data/bitvec/width.hthr) (`Width`, `container`, `pack_u`/`pack_s`, `ByWidth<F>`, `WidthMap<A>`, `WordMode`) |
 | Identity-arg native forwarding & `Given` syscall wrappers | [native::forward](../../lib/native/forward.hthr) (`Places::identity`, `Routes::identity`, `Code::forward`, `NativeCode::forward`, `NativeCode::forward_given`) |
 | Point-updated `ℕ → Option<V>` (`with_block`, `plans_after`) | `MapModel` / `override` ([std::data::vec::view](../../lib/std/data/vec/view.hthr)) |
@@ -263,11 +258,9 @@ actually standard data structures in disguise.
 
 | Still buried / unmigrated in… | Target abstraction | What remains |
 | --- | --- | --- |
-| `Native::Tree<A>`, `Items<A>`, `Table<A>` ([lib/native/table.hthr](../../lib/native/table.hthr)) | [std::data::list::skew](../../lib/std/data/list/skew.hthr) | Migrate `lib/native/table.hthr` callers onto `SkewList` |
-| `Near`, `put_in`, `merge`, `tidy` ([lib/native/owning/table.hthr](../../lib/native/owning/table.hthr)) | [std::data::map::sorted](../../lib/std/data/map/sorted.hthr) | Migrate onto `SortedMap::union_with` |
 | `Vals`, `Places`, `joined`, `read` ([value.hthr](../../lib/native/value.hthr), [scope.hthr](../../lib/native/scope.hthr)) | [std::data::list::hlist](../../lib/std/data/list/hlist.hthr) | Migrate native tuple plumbing onto `HList` |
 | `Space::has_run`/`run`/`with_run`, `Growing::holds` ([entrance.hthr](../../lib/native/entrance.hthr), [growing.hthr](../../lib/native/growing.hthr)) | **Typed memory slice (`SpaceSlice<w>`)** | Bundle `(s, start, n, there)` into a first-class slice view |
-| `On_linux` (18 fields), `Has_growing` + 32 `has_*` indices ([program_on_linux.hthr](../../lib/native/owning/program_on_linux.hthr), [growing_in_program.hthr](../../lib/native/owning/growing_in_program.hthr)) | **Factored `LinkCert` / `ProgramWF` / `EntryConfig` + `LinkedBundle`** | Split monolithic certificate struct and replace hardcoded list-index DAGs |
+| `On_linux` (18 fields in [program_on_linux.hthr](../../lib/native/owning/program_on_linux.hthr)) | **Factored `LinkCert` / `ProgramWF` / `EntryConfig`** | Split monolithic certificate struct |
 
 ---
 
