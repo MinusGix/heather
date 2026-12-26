@@ -1,0 +1,919 @@
+// Hardware standard bit widths (`Width`), width-indexed tables (`ByWidth`,
+// `WidthMap`), platform word sizes (`WordMode`), and canonical lowering of
+// arbitrary `BitVec(n)` (`n <= 64`) into hardware containers.
+//
+// See `docs/native/widths-design.md` for how these layers separate width-free
+// specifications, arbitrary `BitVec(n)`, hardware widths, and target modes.
+import std::core;
+import std::core::equality;
+import std::core::relation::setoid;
+import std::data::list::list;
+import std::data::list::mem;
+import std::num::nat;
+import std::num::operators;
+import self::bits;
+import self::core;
+import self::nat;
+import self::resize;
+import self::sresize;
+
+// # Hardware standard widths
+
+// Power-of-two byte widths supported directly by machine instructions and
+// byte-aligned memory layouts (1, 2, 4, and 8 bytes).
+inductive Width {
+    w8,
+    w16,
+    w32,
+    w64,
+}
+
+generate decidable_eq(Width);
+
+namespace Width {
+    fn bits(w: Width) → ℕ {
+        match w {
+            w8 => 8,
+            w16 => 16,
+            w32 => 32,
+            w64 => 64,
+        }
+    }
+
+    fn bytes(w: Width) → ℕ {
+        match w {
+            w8 => 1,
+            w16 => 2,
+            w32 => 4,
+            w64 => 8,
+        }
+    }
+
+    fn log2_bytes(w: Width) → ℕ {
+        match w {
+            w8 => 0,
+            w16 => 1,
+            w32 => 2,
+            w64 => 3,
+        }
+    }
+
+    fn Word(w: Width) → Sort { BitVec(w.bits()) }
+
+    fn all → List<Width> { [Width::w8, Width::w16, Width::w32, Width::w64] }
+
+    fn lt(a, b: Width) → Sort { a.bits() < b.bits() }
+
+    fn le(a, b: Width) → Sort { a.bits() <= b.bits() }
+
+    inst fn op_order → Operator::Order<Width> { Operator::Order::mk(lt, le) }
+
+    // # Injectivity and order laws
+
+    theorem bits_inj(a, b: Width, h: a.bits() = b.bits()): a = b {
+        match (a, b) {
+            (w8, w8) => Refl(),
+            (w16, w16) => Refl(),
+            (w32, w32) => Refl(),
+            (w64, w64) => Refl(),
+            _ => match (by omega: False) {},
+        }
+    }
+
+    theorem bytes_inj(a, b: Width, h: a.bytes() = b.bytes()): a = b {
+        match (a, b) {
+            (w8, w8) => Refl(),
+            (w16, w16) => Refl(),
+            (w32, w32) => Refl(),
+            (w64, w64) => Refl(),
+            _ => match (by omega: False) {},
+        }
+    }
+
+    theorem log2_bytes_inj(a, b: Width, h: a.log2_bytes() = b.log2_bytes()): a = b {
+        match (a, b) {
+            (w8, w8) => Refl(),
+            (w16, w16) => Refl(),
+            (w32, w32) => Refl(),
+            (w64, w64) => Refl(),
+            _ => match (by omega: False) {},
+        }
+    }
+
+    theorem le_refl(w: Width): w <= w { by omega }
+
+    theorem le_trans(a, b, c: Width, h: a <= b, g: b <= c): a <= c { by omega }
+
+    theorem le_antisym(a, b: Width, h: a <= b, g: b <= a): a = b { bits_inj(a, b, by omega) }
+
+    theorem lt_irrefl(w: Width): ¬(w < w) { by omega }
+
+    theorem lt_trans(a, b, c: Width, h: a < b, g: b < c): a < c { by omega }
+
+    theorem le_total(a, b: Width): a <= b ∨ b <= a {
+        match (a, b) {
+            _ => if h: a.bits() <= b.bits() { Inl(h) } else { Inr(by omega) },
+        }
+    }
+
+    theorem trichotomy(a, b: Width): a < b ∨ a = b ∨ b < a {
+        if h: a.bits() < b.bits() {
+            Inl(h)
+        } else if e: a.bits() = b.bits() {
+            Inr(Inl(bits_inj(a, b, e)))
+        } else {
+            Inr(Inr(by omega))
+        }
+    }
+
+    // # Size and enumeration laws
+
+    theorem bits_eq_8_bytes(w: Width): w.bits() = 8 * w.bytes() {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem bits_pos(w: Width): 0 < w.bits() {
+        match w {
+            _ => by omega,
+        }
+    }
+
+    theorem bytes_pos(w: Width): 0 < w.bytes() {
+        match w {
+            _ => by omega,
+        }
+    }
+
+    theorem bits_le_64(w: Width): w.bits() <= 64 {
+        match w {
+            _ => by omega,
+        }
+    }
+
+    theorem bytes_le_8(w: Width): w.bytes() <= 8 {
+        match w {
+            _ => by omega,
+        }
+    }
+
+    theorem bytes_eq_pow2(w: Width): w.bytes() = pow(2, w.log2_bytes()) {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem bits_eq_pow2(w: Width): w.bits() = pow(2, w.log2_bytes() + 3) {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem all_len: Width::all.len() = 4 { Refl() }
+
+    theorem mem_all(w: Width): w ∈ Width::all {
+        match w {
+            w8 => Inl(Refl()),
+            w16 => Inr(Inl(Refl())),
+            w32 => Inr(Inr(Inl(Refl()))),
+            w64 => Inr(Inr(Inr(Inl(Refl())))),
+        }
+    }
+
+    // # Lowering arbitrary `BitVec(n)` (`n <= 64`) to hardware containers
+
+    // Smallest hardware width that holds `n` bits (for `n <= 64`).
+    //
+    // `n = 0` maps to `w8` (the smallest addressable byte width; zero-bit
+    // values may also be erased at codegen, and `pack_u`/`pack_s` still embed
+    // `BitVec(0)` as `0` with valid round-trip laws). Values `n > 64` saturate
+    // to `w64` (multi-limb representations handle widths above a machine word).
+    fn container(n: ℕ) → Width {
+        if n <= 8 {
+            Width::w8
+        } else if n <= 16 {
+            Width::w16
+        } else if n <= 32 {
+            Width::w32
+        } else {
+            Width::w64
+        }
+    }
+
+    // High padding bits left unused when storing an `n`-bit value in `container(n)`.
+    fn waste(n: ℕ) → ℕ { container(n).bits() - n }
+
+    theorem container_fits(n: ℕ, fits: n <= 64): n <= container(n).bits() {
+        rw(container);
+        if h8: n <= 8 {
+            by omega
+        } else if h16: n <= 16 {
+            by omega
+        } else if h32: n <= 32 {
+            by omega
+        } else {
+            by omega
+        }
+    }
+
+    theorem container_minimal(n: ℕ, w: Width, fits: n <= w.bits()): container(n).bits() <= w.bits() {
+        rw(container);
+        if h8: n <= 8 {
+            match w {
+                _ => by omega,
+            }
+        } else if h16: n <= 16 {
+            match w {
+                _ => by omega,
+            }
+        } else if h32: n <= 32 {
+            match w {
+                _ => by omega,
+            }
+        } else {
+            match w {
+                _ => by omega,
+            }
+        }
+    }
+
+    theorem container_of_width(w: Width): container(w.bits()) = w {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem container_mono(m, n: ℕ, h: m <= n): container(m) <= container(n) {
+        if fits: n <= 64 {
+            have nf := container_fits(n, fits);
+            container_minimal(m, container(n), by omega)
+        } else {
+            have eq64: container(n) = Width::w64 := {
+                rw(container);
+                if h8: n <= 8 {
+                    match (by omega: False) {}
+                } else if h16: n <= 16 {
+                    match (by omega: False) {}
+                } else if h32: n <= 32 {
+                    match (by omega: False) {}
+                } else {
+                    Refl()
+                }
+            };
+            have b := bits_le_64(container(m));
+            rw(le, eq64);
+            b
+        }
+    }
+
+    theorem waste_eq(n: ℕ, fits: n <= 64): n + waste(n) = container(n).bits() {
+        have le := container_fits(n, fits);
+        rw(waste);
+        by omega
+    }
+
+    theorem waste_of_width(w: Width): waste(w.bits()) = 0 {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    // # Canonical unsigned container embedding (zero-extended high bits)
+
+    fn pack_u(n: ℕ, x: BitVec(n)) → BitVec(container(n).bits()) { x.resize(container(n).bits()) }
+
+    fn unpack_u(n: ℕ, raw: BitVec(container(n).bits())) → BitVec(n) { raw.resize(n) }
+
+    // Canonical unsigned invariant: top `waste(n)` bits of `raw` are zero.
+    fn IsPackedU(n: ℕ, raw: BitVec(container(n).bits())) → Sort { raw.toNat() < pow(2, n) }
+
+    theorem pack_u_toNat(n: ℕ, fits: n <= 64, x: BitVec(n)): pack_u(n, x).toNat() = x.toNat() {
+        BitVec::resize_toNat(n, container(n).bits(), container_fits(n, fits), x)
+    }
+
+    theorem unpack_pack_u(n: ℕ, fits: n <= 64, x: BitVec(n)): unpack_u(n, pack_u(n, x)) = x {
+        BitVec::resize_round_trip(n, container(n).bits(), container_fits(n, fits), x)
+    }
+
+    theorem pack_u_valid(n: ℕ, fits: n <= 64, x: BitVec(n)): IsPackedU(n, pack_u(n, x)) {
+        rw(IsPackedU, pack_u_toNat(n, fits, x));
+        BitVec::toNat_lt_pow(x)
+    }
+
+    theorem pack_u_unpack_u(
+        n: ℕ,
+        fits: n <= 64,
+        raw: BitVec(container(n).bits()),
+        valid: IsPackedU(n, raw),
+    ): pack_u(n, unpack_u(n, raw)) = raw {
+        apply BitVec::toNat_inj;
+        calc {
+            pack_u(n, unpack_u(n, raw)).toNat() = unpack_u(n, raw).toNat() := pack_u_toNat(n, fits, unpack_u(n, raw)),
+            _ = raw.toNat() := BitVec::toNat_ofNat(n, raw.toNat(), valid),
+        }
+    }
+
+    theorem is_packed_u_iff(
+        n: ℕ,
+        fits: n <= 64,
+        raw: BitVec(container(n).bits()),
+    ): IsPackedU(n, raw) ↔ pack_u(n, unpack_u(n, raw)) = raw {
+        ⟨
+            λ valid => pack_u_unpack_u(n, fits, raw, valid),
+            λ eq => {
+                rw(-eq);
+                pack_u_valid(n, fits, unpack_u(n, raw))
+            },
+        ⟩
+    }
+
+    theorem pack_u_inj(n: ℕ, fits: n <= 64, x, y: BitVec(n), h: pack_u(n, x) = pack_u(n, y)): x = y {
+        calc {
+            x = unpack_u(n, pack_u(n, x)) := unpack_pack_u(n, fits, x).symm,
+            _ = unpack_u(n, pack_u(n, y)) := by rw(h),
+            _ = y := unpack_pack_u(n, fits, y),
+        }
+    }
+
+    theorem pack_u_add(n: ℕ, fits: n <= 64, x, y: BitVec(n)): unpack_u(n, pack_u(n, x) + pack_u(n, y)) = x + y {
+        BitVec::resize_add(n, container(n).bits(), container_fits(n, fits), x, y)
+    }
+
+    theorem pack_u_sub(n: ℕ, fits: n <= 64, x, y: BitVec(n)): unpack_u(n, pack_u(n, x) - pack_u(n, y)) = x - y {
+        BitVec::resize_sub(n, container(n).bits(), container_fits(n, fits), x, y)
+    }
+
+    theorem pack_u_mul(n: ℕ, fits: n <= 64, x, y: BitVec(n)): unpack_u(n, pack_u(n, x) * pack_u(n, y)) = x * y {
+        BitVec::resize_mul(n, container(n).bits(), container_fits(n, fits), x, y)
+    }
+
+    theorem pack_u_band(n: ℕ, fits: n <= 64, x, y: BitVec(n)): pack_u(n, x).band(pack_u(n, y)) = pack_u(n, x.band(y)) {
+        BitVec::resize_band(n, container(n).bits(), container_fits(n, fits), x, y)
+    }
+
+    theorem pack_u_bor(n: ℕ, fits: n <= 64, x, y: BitVec(n)): pack_u(n, x).bor(pack_u(n, y)) = pack_u(n, x.bor(y)) {
+        BitVec::resize_bor(n, container(n).bits(), container_fits(n, fits), x, y)
+    }
+
+    theorem pack_u_bxor(n: ℕ, fits: n <= 64, x, y: BitVec(n)): pack_u(n, x).bxor(pack_u(n, y)) = pack_u(n, x.bxor(y)) {
+        BitVec::resize_bxor(n, container(n).bits(), container_fits(n, fits), x, y)
+    }
+
+    theorem pack_u_shift_right(n: ℕ, fits: n <= 64, x: BitVec(n), k: ℕ):
+        pack_u(n, x).shift_right(k) = pack_u(n, x.shift_right(k))
+    {
+        BitVec::resize_shift_right(n, container(n).bits(), container_fits(n, fits), x, k)
+    }
+
+    theorem pack_u_eq_bit(n: ℕ, fits: n <= 64, x, y: BitVec(n)): pack_u(n, x).eq_bit(pack_u(n, y)) = x.eq_bit(y) {
+        BitVec::resize_eq_bit(n, container(n).bits(), container_fits(n, fits), x, y)
+    }
+
+    theorem pack_u_unsigned_lt_bit(n: ℕ, fits: n <= 64, x, y: BitVec(n)):
+        pack_u(n, x).unsigned_lt_bit(pack_u(n, y)) = x.unsigned_lt_bit(y)
+    {
+        BitVec::resize_unsigned_lt_bit(n, container(n).bits(), container_fits(n, fits), x, y)
+    }
+
+    // # Canonical signed container embedding (sign-extended high bits)
+
+    fn pack_s(n: ℕ, x: BitVec(n)) → BitVec(container(n).bits()) { x.sresize(container(n).bits()) }
+
+    fn unpack_s(n: ℕ, raw: BitVec(container(n).bits())) → BitVec(n) { raw.resize(n) }
+
+    // Canonical signed invariant: top `waste(n)` bits replicate the sign bit of the low `n` bits.
+    fn IsPackedS(n: ℕ, raw: BitVec(container(n).bits())) → Sort { raw = pack_s(n, unpack_s(n, raw)) }
+
+    theorem pack_s_toInt(n: ℕ, fits: n <= 64, x: BitVec(n)): pack_s(n, x).toInt() = x.toInt() {
+        BitVec::toInt_sresize(x, container(n).bits(), container_fits(n, fits))
+    }
+
+    theorem pack_s_sign_bit(n: ℕ, fits: n <= 64, x: BitVec(n)): pack_s(n, x).sign_bit() = x.sign_bit() {
+        BitVec::sign_bit_sresize(x, container(n).bits(), container_fits(n, fits))
+    }
+
+    theorem unpack_pack_s(n: ℕ, fits: n <= 64, x: BitVec(n)): unpack_s(n, pack_s(n, x)) = x {
+        have le := container_fits(n, fits);
+        apply BitVec::ext_bit_at;
+        λ i hi => {
+            have step1 := BitVec::bit_at_resize(pack_s(n, x), n, i, hi);
+            have step2 := BitVec::bit_at_tabulate(
+                container(n).bits(),
+                λ k => select(leb(n, k), x.sign_bit(), x.bit_at(k)),
+                i,
+                by omega,
+            );
+            have low: leb(n, i) = false := leb_false(n, i, hi);
+            calc {
+                unpack_s(n, pack_s(n, x)).bit_at(i) = pack_s(n, x).bit_at(i) := step1,
+                _ = select(leb(n, i), x.sign_bit(), x.bit_at(i)) := step2,
+                _ = x.bit_at(i) := by rw(low),
+            }
+        }
+    }
+
+    theorem pack_s_valid(n: ℕ, fits: n <= 64, x: BitVec(n)): IsPackedS(n, pack_s(n, x)) {
+        rw(IsPackedS, unpack_pack_s(n, fits, x));
+        Refl()
+    }
+
+    theorem pack_s_inj(n: ℕ, fits: n <= 64, x, y: BitVec(n), h: pack_s(n, x) = pack_s(n, y)): x = y {
+        BitVec::sresize_inj(x, y, container(n).bits(), container_fits(n, fits), h)
+    }
+
+    theorem pack_s_signed_lt(n: ℕ, fits: n <= 64, x, y: BitVec(n)):
+        pack_s(n, x).signed_lt(pack_s(n, y)) ↔ x.signed_lt(y)
+    {
+        rw(BitVec::signed_lt, pack_s_toInt(n, fits, x), pack_s_toInt(n, fits, y));
+        Iff::refl
+    }
+
+    theorem pack_s_signed_le(n: ℕ, fits: n <= 64, x, y: BitVec(n)):
+        pack_s(n, x).signed_le(pack_s(n, y)) ↔ x.signed_le(y)
+    {
+        rw(BitVec::signed_le, pack_s_toInt(n, fits, x), pack_s_toInt(n, fits, y));
+        Iff::refl
+    }
+}
+
+// # Hardware-width-indexed tables
+
+// A 4-field record indexed by `Width`. Projections on concrete widths reduce
+// definitionally by `Refl()`, and structural equality requires no funext.
+struct ByWidth<F: Width → Sort> {
+    w8: F(Width::w8),
+    w16: F(Width::w16),
+    w32: F(Width::w32),
+    w64: F(Width::w64),
+}
+
+// Non-dependent width-indexed table.
+fn WidthMap(A: Sort) → Sort { ByWidth(λ _ => A) }
+
+namespace ByWidth {
+    fn of({ F: Width → Sort }, f: (w: Width) → F(w)) → ByWidth<F> {
+        ByWidth { w8: f(Width::w8), w16: f(Width::w16), w32: f(Width::w32), w64: f(Width::w64) }
+    }
+
+    fn at({ F: Width → Sort }, t: ByWidth<F>, w: Width) → F(w) {
+        match w {
+            w8 => t.w8,
+            w16 => t.w16,
+            w32 => t.w32,
+            w64 => t.w64,
+        }
+    }
+
+    fn set({ F: Width → Sort }, t: ByWidth<F>, w: Width, v: F(w)) → ByWidth<F> {
+        match w {
+            w8 => t with { w8 = v },
+            w16 => t with { w16 = v },
+            w32 => t with { w32 = v },
+            w64 => t with { w64 = v },
+        }
+    }
+
+    fn update({ F: Width → Sort }, t: ByWidth<F>, w: Width, f: F(w) → F(w)) → ByWidth<F> { t.set(w, f(t.at(w))) }
+
+    fn map({ F, G: Width → Sort }, t: ByWidth<F>, f: (w: Width) → F(w) → G(w)) → ByWidth<G> {
+        ByWidth {
+            w8: f(Width::w8, t.w8),
+            w16: f(Width::w16, t.w16),
+            w32: f(Width::w32, t.w32),
+            w64: f(Width::w64, t.w64),
+        }
+    }
+
+    fn zip({ F, G: Width → Sort }, a: ByWidth<F>, b: ByWidth<G>) → ByWidth(λ w => F(w) × G(w)) {
+        ByWidth { w8: (a.w8, b.w8), w16: (a.w16, b.w16), w32: (a.w32, b.w32), w64: (a.w64, b.w64) }
+    }
+
+    fn zip_with(
+        { F, G, H: Width → Sort },
+        a: ByWidth<F>,
+        b: ByWidth<G>,
+        f: (w: Width) → F(w) → G(w) → H(w),
+    ) → ByWidth<H> {
+        ByWidth {
+            w8: f(Width::w8, a.w8, b.w8),
+            w16: f(Width::w16, a.w16, b.w16),
+            w32: f(Width::w32, a.w32, b.w32),
+            w64: f(Width::w64, a.w64, b.w64),
+        }
+    }
+
+    // Pointwise predicate across all four widths, stored as a 4-way conjunction
+    // so it reduces definitionally on concrete tables.
+    fn All({ F: Width → Sort }, P: (w: Width) → F(w) → Sort, t: ByWidth<F>) → Sort {
+        P(Width::w8, t.w8) ∧ P(Width::w16, t.w16) ∧ P(Width::w32, t.w32) ∧ P(Width::w64, t.w64)
+    }
+
+    // # Uniform `WidthMap` helpers
+
+    fn const<A>(x: A) → WidthMap(A) { ByWidth { w8: x, w16: x, w32: x, w64: x } }
+
+    fn to_list<A>(t: WidthMap(A)) → List<A> { [t.w8, t.w16, t.w32, t.w64] }
+
+    fn to_list_with<A>({ F: Width → Sort }, t: ByWidth<F>, f: (w: Width) → F(w) → A) → List<A> {
+        [f(Width::w8, t.w8), f(Width::w16, t.w16), f(Width::w32, t.w32), f(Width::w64, t.w64)]
+    }
+
+    // Widths marked `true` in `uses`, in ascending width order.
+    fn filter_widths(uses: WidthMap(Bool)) → List<Width> { Width::all.filter(λ w => uses.at(w)) }
+
+    // Concatenate the list entries for all widths enabled in `uses`.
+    fn collect<A>(uses: WidthMap(Bool), items: WidthMap(List<A>)) → List<A> {
+        (if uses.w8 { items.w8 } else { [] })
+            ++ (if uses.w16 { items.w16 } else { [] })
+            ++ (if uses.w32 { items.w32 } else { [] })
+            ++ (if uses.w64 { items.w64 } else { [] })
+    }
+
+    // Extract all `Some` entries in ascending width order.
+    fn collect_some<A>(t: WidthMap(Option<A>)) → List<A> {
+        (match t.w8 {
+            None => [],
+            Some(x) => [x],
+        })
+            ++ (match t.w16 {
+                None => [],
+                Some(x) => [x],
+            })
+            ++ (match t.w32 {
+                None => [],
+                Some(x) => [x],
+            })
+            ++ (match t.w64 {
+                None => [],
+                Some(x) => [x],
+            })
+    }
+
+    // # Table laws
+
+    theorem at_of({ F: Width → Sort }, f: (w: Width) → F(w), w: Width): of(f).at(w) = f(w) {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem of_at({ F: Width → Sort }, t: ByWidth<F>): of(λ w => t.at(w)) = t {
+        match t {
+            ByWidth { w8, w16, w32, w64 } => Refl(),
+        }
+    }
+
+    theorem ext({ F: Width → Sort }, a, b: ByWidth<F>, h: ∀ w: Width, a.at(w) = b.at(w)): a = b {
+        match (a, b) {
+            (ByWidth { w8 := a8, w16 := a16, w32 := a32, w64 := a64 }, ByWidth { w8 := b8, w16 := b16, w32 := b32, w64 := b64 }) => {
+                have e8: a8 = b8 := h(Width::w8);
+                have e16: a16 = b16 := h(Width::w16);
+                have e32: a32 = b32 := h(Width::w32);
+                have e64: a64 = b64 := h(Width::w64);
+                by rw(e8, e16, e32, e64)
+            },
+        }
+    }
+
+    theorem at_const<A>(x: A, w: Width): const (x).at(w) = x {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem at_map(
+        { F, G: Width → Sort }, t: ByWidth<F>, f: (w: Width) → F(w) → G(w), w: Width,
+    ): t.map(f).at(w) = f(w, t.at(w)) {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem map_id({ F: Width → Sort }, t: ByWidth<F>): t.map(λ _ x => x) = t {
+        match t {
+            ByWidth { w8, w16, w32, w64 } => Refl(),
+        }
+    }
+
+    theorem map_comp(
+        { F, G, H: Width → Sort }, t: ByWidth<F>, f: (w: Width) → F(w) → G(w), g: (w: Width) → G(w) → H(w),
+    ): t.map(f).map(g) = t.map(λ w x => g(w, f(w, x))) {
+        Refl()
+    }
+
+    theorem at_zip(
+        { F, G: Width → Sort }, a: ByWidth<F>, b: ByWidth<G>, w: Width,
+    ): a.zip(b).at(w) = (a.at(w), b.at(w)) {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem at_zip_with(
+        { F, G, H: Width → Sort }, a: ByWidth<F>, b: ByWidth<G>, f: (w: Width) → F(w) → G(w) → H(w), w: Width,
+    ): a.zip_with(b, f).at(w) = f(w, a.at(w), b.at(w)) {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem at_set_same({ F: Width → Sort }, t: ByWidth<F>, w: Width, v: F(w)): t.set(w, v).at(w) = v {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem at_set_other(
+        { F: Width → Sort }, t: ByWidth<F>, w, u: Width, v: F(w),
+        neq: ¬(u = w),
+    ): t.set(w, v).at(u) = t.at(u) {
+        match (w, u) {
+            (w8, w8) => match neq(Refl()) {},
+            (w16, w16) => match neq(Refl()) {},
+            (w32, w32) => match neq(Refl()) {},
+            (w64, w64) => match neq(Refl()) {},
+            _ => Refl(),
+        }
+    }
+
+    theorem set_at({ F: Width → Sort }, t: ByWidth<F>, w: Width): t.set(w, t.at(w)) = t {
+        match t {
+            ByWidth { w8, w16, w32, w64 } => match w {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem set_set_same(
+        { F: Width → Sort }, t: ByWidth<F>, w: Width, v, v2: F(w),
+    ): t.set(w, v).set(w, v2) = t.set(w, v2) {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem all_iff(
+        { F: Width → Sort }, { P: (w: Width) → F(w) → Sort }, t: ByWidth<F>,
+    ): All(P, t) ↔ ∀ w: Width, P(w, t.at(w)) {
+        ⟨
+            λ ⟨h8, h16, h32, h64⟩ w => match w {
+                w8 => h8,
+                w16 => h16,
+                w32 => h32,
+                w64 => h64,
+            },
+            λ each => ⟨each(Width::w8), each(Width::w16), each(Width::w32), each(Width::w64)⟩,
+        ⟩
+    }
+
+    theorem all_of(
+        { F: Width → Sort }, { P: (w: Width) → F(w) → Sort }, f: (w: Width) → F(w),
+        h: ∀ w: Width, P(w, f(w)),
+    ): All(P, of(f)) {
+        ⟨h(Width::w8), h(Width::w16), h(Width::w32), h(Width::w64)⟩
+    }
+
+    theorem all_map(
+        { F, G: Width → Sort }, { Q: (w: Width) → G(w) → Sort }, t: ByWidth<F>, f: (w: Width) → F(w) → G(w),
+    ): All(Q, t.map(f)) ↔ All(λ w x => Q(w, f(w, x)), t) {
+        Iff::refl
+    }
+
+    theorem to_list_len<A>(t: WidthMap(A)): t.to_list().len() = 4 { Refl() }
+
+    theorem mem_to_list<A>(t: WidthMap(A), x: A): x ∈ t.to_list() ↔ ∃ w: Width, t.at(w) = x {
+        ⟨
+            λ h => match h {
+                Inl(e) => ⟨Width::w8, e.symm⟩,
+                Inr(Inl(e)) => ⟨Width::w16, e.symm⟩,
+                Inr(Inr(Inl(e))) => ⟨Width::w32, e.symm⟩,
+                Inr(Inr(Inr(Inl(e)))) => ⟨Width::w64, e.symm⟩,
+                Inr(Inr(Inr(Inr(no)))) => match no {},
+            },
+            λ ⟨w, e⟩ => match w {
+                w8 => Inl(e.symm),
+                w16 => Inr(Inl(e.symm)),
+                w32 => Inr(Inr(Inl(e.symm))),
+                w64 => Inr(Inr(Inr(Inl(e.symm)))),
+            },
+        ⟩
+    }
+
+    theorem mem_filter_widths(uses: WidthMap(Bool), w: Width): w ∈ filter_widths(uses) ↔ uses.at(w) {
+        rw(filter_widths, Mem::filter);
+        ⟨λ h => h.right, λ h => ⟨Width::mem_all(w), h⟩⟩
+    }
+
+    priv theorem mem_if_list<A>(b: Bool, xs: List<A>, x: A): x ∈ (if b { xs } else { [] }) ↔ b ∧ x ∈ xs {
+        match b {
+            true => ⟨λ h => ⟨Refl(), h⟩, λ h => h.right⟩,
+            false => ⟨λ h => match h {}, λ h => impossible_ft(h.left)⟩,
+        }
+    }
+
+    theorem mem_collect<A>(uses: WidthMap(Bool), items: WidthMap(List<A>), x: A):
+        x ∈ collect(uses, items) ↔ ∃ w: Width, uses.at(w) ∧ x ∈ items.at(w)
+    {
+        rw(collect, Mem::append, Mem::append, Mem::append);
+        rw(mem_if_list, mem_if_list, mem_if_list, mem_if_list);
+        ⟨
+            λ h => match h {
+                Inl(h8) => ⟨Width::w8, h8⟩,
+                Inr(Inl(h16)) => ⟨Width::w16, h16⟩,
+                Inr(Inr(Inl(h32))) => ⟨Width::w32, h32⟩,
+                Inr(Inr(Inr(h64))) => ⟨Width::w64, h64⟩,
+            },
+            λ ⟨w, hw⟩ => match w {
+                w8 => Inl(hw),
+                w16 => Inr(Inl(hw)),
+                w32 => Inr(Inr(Inl(hw))),
+                w64 => Inr(Inr(Inr(hw))),
+            },
+        ⟩
+    }
+
+    priv theorem mem_option_list<A>(o: Option<A>, x: A):
+        x ∈ (match o {
+            None => [],
+            Some(v) => [v],
+        }) ↔ o = Some(x)
+    {
+        match o {
+            None => ⟨λ h => match h {}, λ e => Option::none_ne_some(x, e, False)⟩,
+            Some(v) => ⟨
+                λ h => match h {
+                    Inl(e) => by rw(e),
+                    Inr(no) => match no {},
+                },
+                λ e => Inl(Option::some_inj(v, x, e).symm),
+            ⟩,
+        }
+    }
+
+    theorem mem_collect_some<A>(t: WidthMap(Option<A>), x: A): x ∈ collect_some(t) ↔ ∃ w: Width, t.at(w) = Some(x) {
+        rw(collect_some, Mem::append, Mem::append, Mem::append);
+        rw(mem_option_list, mem_option_list, mem_option_list, mem_option_list);
+        ⟨
+            λ h => match h {
+                Inl(h8) => ⟨Width::w8, h8⟩,
+                Inr(Inl(h16)) => ⟨Width::w16, h16⟩,
+                Inr(Inr(Inl(h32))) => ⟨Width::w32, h32⟩,
+                Inr(Inr(Inr(h64))) => ⟨Width::w64, h64⟩,
+            },
+            λ ⟨w, hw⟩ => match w {
+                w8 => Inl(hw),
+                w16 => Inr(Inl(hw)),
+                w32 => Inr(Inr(Inl(hw))),
+                w64 => Inr(Inr(Inr(hw))),
+            },
+        ⟩
+    }
+}
+
+// # Platform / execution-mode native word width
+
+// Native word size of a target execution mode (e.g. 16-bit real mode,
+// 32-bit protected mode, or 64-bit long mode).
+struct WordMode {
+    word: Width,
+}
+
+generate decidable_eq(WordMode);
+
+namespace WordMode {
+    fn x16 → WordMode { WordMode { word: Width::w16 } }
+
+    fn x32 → WordMode { WordMode { word: Width::w32 } }
+
+    fn x64 → WordMode { WordMode { word: Width::w64 } }
+
+    fn word_bits(m: WordMode) → ℕ { m.word.bits() }
+
+    fn word_bytes(m: WordMode) → ℕ { m.word.bytes() }
+
+    fn Word(m: WordMode) → Sort { BitVec(m.word_bits()) }
+
+    // Whether `w` is strictly narrower than `m`'s native machine word.
+    fn is_sub(m: WordMode, w: Width) → Bool { if w.bits() < m.word_bits() { true } else { false } }
+
+    // Hardware widths strictly smaller than `m.word`, in ascending order.
+    fn packed_widths(m: WordMode) → List<Width> { Width::all.filter(λ w => m.is_sub(w)) }
+
+    // Number of `w`-bit items packed into one native word of mode `m`.
+    fn items_per_word(m: WordMode, w: Width) → ℕ { m.word_bits() / w.bits() }
+
+    // Base-2 logarithm of `items_per_word(m, w)` when `w <= m.word`.
+    fn item_shift(m: WordMode, w: Width) → ℕ { m.word.log2_bytes() - w.log2_bytes() }
+
+    // # Mode laws
+
+    theorem x64_word: WordMode::x64.Word() = u64 { Refl() }
+
+    theorem x32_word: WordMode::x32.Word() = u32 { Refl() }
+
+    theorem x16_word: WordMode::x16.Word() = u16 { Refl() }
+
+    theorem x64_packed: WordMode::x64.packed_widths() = [Width::w8, Width::w16, Width::w32] { Refl() }
+
+    theorem x32_packed: WordMode::x32.packed_widths() = [Width::w8, Width::w16] { Refl() }
+
+    theorem x16_packed: WordMode::x16.packed_widths() = [Width::w8] { Refl() }
+
+    theorem is_sub_iff(m: WordMode, w: Width): m.is_sub(w) ↔ w < m.word {
+        rw(is_sub);
+        if h: w.bits() < m.word_bits() {
+            ⟨λ _ => h, λ _ => Refl()⟩
+        } else {
+            ⟨λ yes => impossible_ft(yes), λ lt => match h(lt) {}⟩
+        }
+    }
+
+    theorem mem_packed_widths_iff(m: WordMode, w: Width): w ∈ m.packed_widths() ↔ w < m.word {
+        rw(packed_widths, Mem::filter);
+        ⟨λ h => is_sub_iff(m, w).mp(h.right), λ lt => ⟨Width::mem_all(w), is_sub_iff(m, w).mpr(lt)⟩⟩
+    }
+
+    theorem items_per_word_mul(
+        m: WordMode, w: Width,
+        h: w.bits() <= m.word_bits(),
+    ): m.items_per_word(w) * w.bits() = m.word_bits() {
+        match m {
+            WordMode { word } => match (word, w) {
+                (w8, w8) => Refl(),
+                (w16, w8) => Refl(),
+                (w16, w16) => Refl(),
+                (w32, w8) => Refl(),
+                (w32, w16) => Refl(),
+                (w32, w32) => Refl(),
+                (w64, _) => match w {
+                    _ => Refl(),
+                },
+                _ => match (by omega: False) {},
+            },
+        }
+    }
+
+    theorem items_per_word_pos(m: WordMode, w: Width, h: w.bits() <= m.word_bits()): 0 < m.items_per_word(w) {
+        match m {
+            WordMode { word } => match (word, w) {
+                _ => by omega,
+            },
+        }
+    }
+
+    theorem items_per_word_eq_pow2(
+        m: WordMode, w: Width,
+        h: w.bits() <= m.word_bits(),
+    ): m.items_per_word(w) = pow(2, m.item_shift(w)) {
+        match m {
+            WordMode { word } => match (word, w) {
+                (w8, w8) => Refl(),
+                (w16, w8) => Refl(),
+                (w16, w16) => Refl(),
+                (w32, w8) => Refl(),
+                (w32, w16) => Refl(),
+                (w32, w32) => Refl(),
+                (w64, _) => match w {
+                    _ => Refl(),
+                },
+                _ => match (by omega: False) {},
+            },
+        }
+    }
+
+    theorem items_per_word_self(m: WordMode): m.items_per_word(m.word) = 1 {
+        match m {
+            WordMode { word } => match word {
+                _ => Refl(),
+            },
+        }
+    }
+
+    // # Computational checks
+
+    priv theorem sample_ops:
+        let tbl: WidthMap(ℕ) := ByWidth::of(Width::bits).set(Width::w16, 99);
+        let uses: WidthMap(Bool) := ByWidth { w8: true, w16: false, w32: true, w64: false };
+        let items: WidthMap(List<ℕ>) := ByWidth { w8: [1, 2], w16: [3], w32: [4], w64: [5] };
+        let opts: WidthMap(Option<ℕ>) := ByWidth { w8: None, w16: Some(16), w32: None, w64: Some(64) };
+        (
+            Width::container(12),
+            Width::waste(12),
+            Width::unpack_u(12, Width::pack_u(12, BitVec::ofNat(1234))).toNat(),
+            Width::unpack_s(12, Width::pack_s(12, BitVec::ofNat(3000))).toNat(),
+            tbl.to_list(),
+            ByWidth::collect(uses, items),
+            ByWidth::collect_some(opts),
+            WordMode::x64.packed_widths(),
+            WordMode::x64.items_per_word(Width::w8),
+            WordMode::x64.item_shift(Width::w8),
+        ) = (Width::w16, 4, 1234, 3000, [8, 99, 32, 64], [1, 2, 4], [16, 64], [Width::w8, Width::w16, Width::w32], 8, 3)
+    {
+        Refl()
+    }
+
+    priv theorem sample_decide: Width::w8 < Width::w32 ∧ ¬(Width::w16 = Width::w64) ∧ WordMode::x32 = WordMode::x32 {
+        by decide
+    }
+}
