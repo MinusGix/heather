@@ -8,6 +8,7 @@
 // merges two maps in O(|m1| + |m2|) time with a single structural pass and
 // `lookup` stops early as soon as it passes the target key. Works for any
 // `<K: Compare>` (including `ℕ`, `ℤ`, `u64`, and `String`).
+export import std::finite::compare;
 import std::core;
 import std::core::condition;
 import std::finite::entries;
@@ -593,6 +594,99 @@ namespace SortedMap<K: Compare, V> {
                 Inl(e) => Inl(Inl(e)),
                 Inr(Inl(mx)) => Inl(Inr(mx)),
                 Inr(Inr(my)) => Inr(my),
+            },
+        }
+    }
+
+    theorem keys_merge_step_back(
+        join: V → V → V, k: K, v: V, xs_tail: List<K × V>, more: List<K × V> → List<K × V>,
+        more_back: ∀ ys: List<K × V>, ∀ a: K, a ∈ xs_tail.keys() ∨ a ∈ ys.keys() → a ∈ more(ys).keys(),
+        ys: List<K × V>, a: K,
+        h: a = k ∨ a ∈ xs_tail.keys() ∨ a ∈ ys.keys(),
+    ): a ∈ merge_step(join, k, v, more, ys).keys() {
+        match ys generalizing (h) {
+            [] => match h {
+                Inl(e) => Inl(e),
+                Inr(Inl(mx)) => Inr(more_back([], a, Inl(mx))),
+                Inr(Inr(no)) => match no {},
+            },
+            [(l, w), ..rest] with (ih) => if lt: k < l {
+                rw(merge_step, Condition::taken(lt));
+                match h {
+                    Inl(e) => Inl(e),
+                    Inr(m2) => Inr(more_back([(l, w), ..rest], a, m2)),
+                }
+            } else if eq: k = l {
+                rw(merge_step, Condition::skipped(lt), Condition::taken(eq));
+                match h {
+                    Inl(e) => Inl(e),
+                    Inr(Inl(mx)) => Inr(more_back(rest, a, Inl(mx))),
+                    Inr(Inr(Inl(e))) => Inl(e.trans(eq.symm)),
+                    Inr(Inr(Inr(mr))) => Inr(more_back(rest, a, Inr(mr))),
+                }
+            } else {
+                rw(merge_step, Condition::skipped(lt), Condition::skipped(eq));
+                match h {
+                    Inl(e) => Inr(ih(Inl(e))),
+                    Inr(Inl(mx)) => Inr(ih(Inr(Inl(mx)))),
+                    Inr(Inr(Inl(e))) => Inl(e),
+                    Inr(Inr(Inr(mr))) => Inr(ih(Inr(Inr(mr)))),
+                }
+            },
+        }
+    }
+
+    theorem keys_merge_entries_iff(join: V → V → V, xs, ys: List<K × V>, a: K):
+        a ∈ merge_entries(join, xs)(ys).keys() ↔ a ∈ xs.keys() ∨ a ∈ ys.keys()
+    {
+        have back: ∀ xs, ys: List<K × V>, ∀ a: K, a ∈ xs.keys() ∨ a ∈ ys.keys() → a ∈ merge_entries(join, xs)(ys).keys() :=
+            λ xs => match xs {
+                [] => λ ys a h => match h {
+                    Inl(no) => match no {},
+                    Inr(my) => my,
+                },
+                [(k, v), ..rest] with (ih) => λ ys a h => keys_merge_step_back(
+                    join,
+                    k,
+                    v,
+                    rest,
+                    merge_entries(join, rest),
+                    ih,
+                    ys,
+                    a,
+                    match h {
+                        Inl(Inl(e)) => Inl(e),
+                        Inl(Inr(mx)) => Inr(Inl(mx)),
+                        Inr(my) => Inr(Inr(my)),
+                    },
+                ),
+            };
+        ⟨keys_merge_entries(join, xs, ys, a), back(xs, ys, a)⟩
+    }
+
+    theorem keys_union_with(m1, m2: SortedMap<K, V>, join: V → V → V, a: K):
+        a ∈ m1.union_with(join, m2).entries.keys() ↔ a ∈ m1.entries.keys() ∨ a ∈ m2.entries.keys()
+    {
+        keys_merge_entries_iff(join, m1.entries, m2.entries, a)
+    }
+
+    theorem keys_of_list_with(join: V → V → V, xs: List<K × V>, a: K):
+        a ∈ of_list_with(join, xs).entries.keys() ↔ a ∈ xs.keys()
+    {
+        match xs {
+            [] => Iff::refl,
+            [(k, v), ..rest] with (ih) => {
+                have step := keys_insert_entries(join, k, v, of_list_with(join, rest).entries, a);
+                ⟨
+                    λ m => match step.mp(m) {
+                        Inl(e) => Inl(e),
+                        Inr(m2) => Inr(ih.mp(m2)),
+                    },
+                    λ h => step.mpr(match h {
+                        Inl(e) => Inl(e),
+                        Inr(m2) => Inr(ih.mpr(m2)),
+                    }),
+                ⟩
             },
         }
     }
@@ -1240,6 +1334,175 @@ namespace SortedMap<K: Compare, V> {
     {
         lookup_filter_entries(m.entries, p, ok, a)
     }
+
+    // # Monoid fold over entries (works without a `Sorted` precondition)
+
+    // Combine every value associated with key `a` using `(unit, join)`.
+    fn fold_key(unit: V, join: V → V → V, xs: List<K × V>, a: K) → V {
+        match xs {
+            [] => unit,
+            [(k, v), ..rest] => join(if k = a { v } else { unit }, fold_key(unit, join, rest, a)),
+        }
+    }
+
+    theorem fold_key_cons(unit: V, join: V → V → V, k: K, v: V, rest: List<K × V>, a: K):
+        fold_key(unit, join, [(k, v), ..rest], a) = join(if k = a { v } else { unit }, fold_key(unit, join, rest, a))
+    {
+        Refl()
+    }
+
+    priv theorem join_left_comm(
+        join: V → V → V,
+        assoc: ∀ x, y, z: V, join(x, join(y, z)) = join(join(x, y), z),
+        comm: ∀ x, y: V, join(x, y) = join(y, x),
+        x, y, z: V,
+    ): join(x, join(y, z)) = join(y, join(x, z)) {
+        assoc(x, y, z).trans(cong(λ w => join(w, z), _, _, comm(x, y)).trans(assoc(y, x, z).symm))
+    }
+
+    theorem fold_key_insert_entries(
+        unit: V, join: V → V → V,
+        id_l: ∀ x: V, join(unit, x) = x,
+        assoc: ∀ x, y, z: V, join(x, join(y, z)) = join(join(x, y), z),
+        comm: ∀ x, y: V, join(x, y) = join(y, x),
+        k: K, v: V, xs: List<K × V>, a: K,
+    ):
+        fold_key(unit, join, insert_entries(join, k, v, xs), a)
+        = join(if k = a { v } else { unit }, fold_key(unit, join, xs, a))
+    {
+        match xs {
+            [] => Refl(),
+            [(l, w), ..rest] with (ih) => if lt: k < l {
+                rw(insert_entries, Condition::taken(lt));
+                Refl()
+            } else if eq: k = l {
+                rw(insert_entries, Condition::skipped(lt), Condition::taken(eq));
+                rw(-eq);
+                rw(fold_key_cons(unit, join, k, join(v, w), rest, a), fold_key_cons(unit, join, k, w, rest, a));
+                if ha: k = a {
+                    assoc(v, w, fold_key(unit, join, rest, a)).symm
+                } else {
+                    rw(id_l(fold_key(unit, join, rest, a)), id_l(fold_key(unit, join, rest, a)));
+                    Refl()
+                }
+            } else {
+                rw(insert_entries, Condition::skipped(lt), Condition::skipped(eq));
+                rw(fold_key_cons(unit, join, l, w, insert_entries(join, k, v, rest), a), ih, fold_key_cons(unit, join, l, w, rest, a));
+                join_left_comm(join, assoc, comm, if l = a { w } else { unit }, if k = a { v } else { unit }, fold_key(unit, join, rest, a))
+            },
+        }
+    }
+
+    theorem fold_key_merge_step(
+        unit: V, join: V → V → V,
+        id_l: ∀ x: V, join(unit, x) = x,
+        assoc: ∀ x, y, z: V, join(x, join(y, z)) = join(join(x, y), z),
+        comm: ∀ x, y: V, join(x, y) = join(y, x),
+        k: K, v: V, more: List<K × V> → List<K × V>, M: V, a: K,
+        hmore: ∀ ys: List<K × V>, fold_key(unit, join, more(ys), a) = join(M, fold_key(unit, join, ys, a)),
+        ys: List<K × V>,
+    ):
+        fold_key(unit, join, merge_step(join, k, v, more, ys), a)
+        = join(if k = a { v } else { unit }, join(M, fold_key(unit, join, ys, a)))
+    {
+        match ys {
+            [] => {
+                rw(merge_step, fold_key_cons(unit, join, k, v, more([]), a), hmore([]));
+                Refl()
+            },
+            [(l, w), ..rest] with (ih) => if lt: k < l {
+                rw(merge_step, Condition::taken(lt), fold_key_cons(unit, join, k, v, more([(l, w), ..rest]), a), hmore([(l, w), ..rest]));
+                Refl()
+            } else if eq: k = l {
+                rw(merge_step, Condition::skipped(lt), Condition::taken(eq), fold_key_cons(unit, join, k, join(v, w), more(rest), a), hmore(rest), fold_key_cons(unit, join, l, w, rest, a));
+                rw(-eq);
+                if ha: k = a {
+                    let r := fold_key(unit, join, rest, a);
+                    calc {
+                        join(join(v, w), join(M, r)) = join(v, join(w, join(M, r))) := assoc(v, w, join(M, r)).symm,
+                        _ = join(v, join(M, join(w, r))) := cong(λ x => join(v, x), _, _, join_left_comm(join, assoc, comm, w, M, r)),
+                    }
+                } else {
+                    rw(id_l(fold_key(unit, join, rest, a)));
+                    Refl()
+                }
+            } else {
+                rw(merge_step, Condition::skipped(lt), Condition::skipped(eq), fold_key_cons(unit, join, l, w, merge_step(join, k, v, more, rest), a), ih, fold_key_cons(unit, join, l, w, rest, a));
+                let kv := if k = a { v } else { unit };
+                let lw := if l = a { w } else { unit };
+                let r := fold_key(unit, join, rest, a);
+                calc {
+                    join(lw, join(kv, join(M, r))) = join(kv, join(lw, join(M, r))) := join_left_comm(join, assoc, comm, lw, kv, join(M, r)),
+                    _ = join(kv, join(M, join(lw, r))) := cong(λ x => join(kv, x), _, _, join_left_comm(join, assoc, comm, lw, M, r)),
+                }
+            },
+        }
+    }
+
+    theorem fold_key_merge_entries(
+        unit: V, join: V → V → V,
+        id_l: ∀ x: V, join(unit, x) = x,
+        assoc: ∀ x, y, z: V, join(x, join(y, z)) = join(join(x, y), z),
+        comm: ∀ x, y: V, join(x, y) = join(y, x),
+        xs, ys: List<K × V>, a: K,
+    ):
+        fold_key(unit, join, merge_entries(join, xs)(ys), a)
+        = join(fold_key(unit, join, xs, a), fold_key(unit, join, ys, a))
+    {
+        match xs generalizing (ys) {
+            [] => id_l(fold_key(unit, join, ys, a)).symm,
+            [(k, v), ..rest] with (ih) => fold_key_merge_step(
+                unit,
+                join,
+                id_l,
+                assoc,
+                comm,
+                k,
+                v,
+                merge_entries(join, rest),
+                fold_key(unit, join, rest, a),
+                a,
+                ih,
+                ys,
+            ).trans(assoc(if k = a { v } else { unit }, fold_key(unit, join, rest, a), fold_key(unit, join, ys, a))),
+        }
+    }
+
+    theorem fold_key_union_with(
+        unit: V, join: V → V → V,
+        id_l: ∀ x: V, join(unit, x) = x,
+        assoc: ∀ x, y, z: V, join(x, join(y, z)) = join(join(x, y), z),
+        comm: ∀ x, y: V, join(x, y) = join(y, x),
+        m1, m2: SortedMap<K, V>, a: K,
+    ):
+        fold_key(unit, join, m1.union_with(join, m2).entries, a)
+        = join(fold_key(unit, join, m1.entries, a), fold_key(unit, join, m2.entries, a))
+    {
+        fold_key_merge_entries(unit, join, id_l, assoc, comm, m1.entries, m2.entries, a)
+    }
+
+    theorem fold_key_of_list_with(
+        unit: V, join: V → V → V,
+        id_l: ∀ x: V, join(unit, x) = x,
+        assoc: ∀ x, y, z: V, join(x, join(y, z)) = join(join(x, y), z),
+        comm: ∀ x, y: V, join(x, y) = join(y, x),
+        xs: List<K × V>, a: K,
+    ): fold_key(unit, join, of_list_with(join, xs).entries, a) = fold_key(unit, join, xs, a) {
+        match xs {
+            [] => Refl(),
+            [(k, v), ..rest] with (ih) => fold_key_insert_entries(
+                unit,
+                join,
+                id_l,
+                assoc,
+                comm,
+                k,
+                v,
+                of_list_with(join, rest).entries,
+                a,
+            ).trans(cong(λ r => join(if k = a { v } else { unit }, r), _, _, ih)),
+        }
+    }
 }
 
 // # Computational check on `ℕ` keys
@@ -1249,6 +1512,14 @@ namespace SortedMap {
         let m1 := empty<ℕ, ℕ>.insert(1, 10).insert(3, 30);
         let m2 := empty<ℕ, ℕ>.insert(2, 20).insert(3, 5);
         m1.union_with(λ a b => a + b, m2).to_list() = [(1, 10), (2, 20), (3, 35)]
+    {
+        Refl()
+    }
+
+    priv theorem sample_rev_union:
+        let m1 := empty<Rev<ℕ>, ℕ>.insert(Rev::mk(1), 10).insert(Rev::mk(3), 30);
+        let m2 := empty<Rev<ℕ>, ℕ>.insert(Rev::mk(2), 20).insert(Rev::mk(3), 5);
+        m1.union_with(λ a b => a + b, m2).to_list() = [(Rev::mk(3), 35), (Rev::mk(2), 20), (Rev::mk(1), 10)]
     {
         Refl()
     }

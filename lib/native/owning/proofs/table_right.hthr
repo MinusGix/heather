@@ -6,6 +6,8 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
+import std::data::map::sorted;
+import std::finite::entries;
 import native::table;
 import native::owning::every;
 import native::owning::rules;
@@ -118,32 +120,40 @@ namespace Places {
             side_when(b, P, λ _ => yes, λ _ => no)
         }
 
-        theorem two_of_one(e, y: Near, n: ℕ, h: e.who = y.who):
-            of_name(Near::mk(e.who, either(e.says, y.says)), n) = either(of_name(e, n), of_name(y, n))
+        priv theorem of_name_eq_if(k, n: ℕ, v: Says):
+            of_name(Near::mk(k, v), n) = (if Rev::mk(k) = Rev::mk(n) { v } else { quiet() })
         {
-            let go: (b: Bool) → on_side(b, either(e.says, y.says), quiet()) = either(on_side(b, e.says, quiet()), on_side(b, y.says, quiet())) := λ b => match b {
-                true => Refl(),
-                false => Refl(),
-            };
-            go(same(e.who, n)).trans(mapped(λ(w: ℕ) => either(of_name(e, n), on_side(same(w, n), y.says, quiet())), h))
+            if eq: Rev::mk(k) = Rev::mk(n) {
+                of_same(Near::mk(k, v), n, Rev::eq_iff.mp(eq))
+            } else {
+                of_other(Near::mk(k, v), n, not_true(_, λ yes => eq(Rev::eq_iff.mpr(same_sound(k, n, yes)))))
+            }
         }
 
-        theorem about_put(
-            e: Near, more: List<Near> → List<Near>, M: Says, n: ℕ,
-            h: (ys: List<Near>) → about(more(ys), n) = either(M, about(ys, n)),
-            ys: List<Near>,
-        ): about(put_in(e, more, ys), n) = either(of_name(e, n), either(M, about(ys, n))) {
-            match ys {
-                [] => mapped(either(of_name(e, n)), h([])),
-                [y, ..ys] with (ih) => {
-                    let first: about([y, ..put_in(e, more, ys)], n) = either(of_name(e, n), either(M, about([y, ..ys], n))) :=
-                        mapped(either(of_name(y, n)), ih).trans(either_past(_, _, _).trans(mapped(either(of_name(e, n)), either_past(_, _, _))));
-                    let last: about([e, ..more([y, ..ys])], n) = either(of_name(e, n), either(M, about([y, ..ys], n))) :=
-                        mapped(either(of_name(e, n)), h([y, ..ys]));
-                    let one: same(e.who, y.who) → about([Near::mk(e.who, either(e.says, y.says)), ..more(ys)], n) = either(of_name(e, n), either(M, about([y, ..ys], n))) :=
-                        λ q => mapped(λ(s: Says) => either(s, about(more(ys), n)), two_of_one(e, y, n, same_sound(_, _, q))).trans(mapped(either(either(of_name(e, n), of_name(y, n))), h(ys)).trans(either_all_ways(_, _, _).symm.trans(mapped(either(of_name(e, n)), either_past(_, _, _)))));
-                    let P := λ(xs: List<Near>) => about(xs, n) == either(of_name(e, n), either(M, about([y, ..ys], n)));
-                    on_either(leb(Succ(e.who), y.who), P, first, side_when(same(e.who, y.who), P, one, λ _ => last))
+        priv theorem about_map_to_near(xs: List<Rev<ℕ> × Says>, n: ℕ):
+            about(xs.map(λ e => Near::mk(e.fst.val, e.snd)), n) = SortedMap::fold_key(quiet(), either, xs, Rev::mk(n))
+        {
+            match xs {
+                [] => Refl(),
+                [(k, v), ..rest] with (ih) => {
+                    rw(List::map, about, SortedMap::fold_key_cons(quiet(), either, k, v, rest, Rev::mk(n)), ih);
+                    have head_eq: of_name(Near::mk(k.val, v), n) = (if k = Rev::mk(n) { v } else { quiet() }) :=
+                        match k {
+                            Rev { val := m } => of_name_eq_if(m, n, v),
+                        };
+                    by rw(head_eq)
+                },
+            }
+        }
+
+        priv theorem fold_key_near_to_map(xs: List<Near>, n: ℕ):
+            SortedMap::fold_key(quiet(), either, xs.map(λ e => (Rev::mk(e.who), e.says)), Rev::mk(n)) = about(xs, n)
+        {
+            match xs {
+                [] => Refl(),
+                [e, ..rest] with (ih) => {
+                    rw(List::map, SortedMap::fold_key_cons(quiet(), either, Rev::mk(e.who), e.says, rest.map(λ e => (Rev::mk(e.who), e.says)), Rev::mk(n)), ih, about);
+                    by rw(-of_name_eq_if(e.who, n, e.says))
                 },
             }
         }
@@ -151,19 +161,66 @@ namespace Places {
         theorem about_merge(xs: List<Near>, n: ℕ):
             (ys: List<Near>) → about(merge(xs)(ys), n) = either(about(xs, n), about(ys, n))
         {
-            match xs {
-                [] => λ ys => Refl(),
-                [e, ..xs] with (ih) =>
-                    λ ys => about_put(e, merge(xs), about(xs, n), n, ih, ys).trans(either_all_ways(_, _, _)),
+            λ ys => {
+                rw(merge, map_to_near, SortedMap::to_list, about_map_to_near(_, n));
+                rw(
+                    SortedMap::fold_key_union_with(
+                        quiet(),
+                        either,
+                        λ _ => Refl(),
+                        either_all_ways,
+                        either_swaps,
+                        near_to_map(xs),
+                        near_to_map(ys),
+                        Rev::mk(n),
+                    ),
+                    near_to_map,
+                    fold_key_near_to_map(xs, n),
+                    fold_key_near_to_map(ys, n),
+                );
+                Refl()
             }
         }
 
         theorem about_tidy(xs: List<Near>, n: ℕ): about(tidy(xs), n) = about(xs, n) {
-            match xs {
-                [] => Refl(),
-                [e, ..xs] with (ih) =>
-                    about_put(e, λ ys => ys, quiet(), n, λ _ => Refl(), tidy(xs)).trans(mapped(either(of_name(e, n)), ih)),
-            }
+            rw(tidy, map_to_near, SortedMap::to_list, about_map_to_near(_, n));
+            rw(
+                SortedMap::fold_key_of_list_with(
+                    quiet(),
+                    either,
+                    λ _ => Refl(),
+                    either_all_ways,
+                    either_swaps,
+                    xs.map(λ e => (Rev::mk(e.who), e.says)),
+                    Rev::mk(n),
+                ),
+                fold_key_near_to_map(xs, n),
+            );
+            Refl()
+        }
+
+        priv theorem about_insert(j: ℕ, s: Says, xs: List<Near>, n: ℕ):
+            about(map_to_near(near_to_map(xs).insert_with(either, Rev::mk(j), s)), n)
+            = either(of_name(Near::mk(j, s), n), about(xs, n))
+        {
+            rw(map_to_near, SortedMap::to_list, about_map_to_near(_, n), SortedMap::insert_with);
+            rw(
+                SortedMap::fold_key_insert_entries(
+                    quiet(),
+                    either,
+                    λ _ => Refl(),
+                    either_all_ways,
+                    either_swaps,
+                    Rev::mk(j),
+                    s,
+                    near_to_map(xs).entries,
+                    Rev::mk(n),
+                ),
+                near_to_map,
+                fold_key_near_to_map(xs, n),
+                -of_name_eq_if(j, n, s),
+            );
+            Refl()
         }
 
         theorem or_left_(a, b: Bool, h: a = true): (a || b) = true { mapped(λ(a: Bool) => a || b, h) }
@@ -258,37 +315,39 @@ namespace Places {
             }
         }
 
-        theorem older_put(w: ℕ, e: Near, h: e.who < w, ys: List<Near>):
-            Older(w, ys) → Older(w, put_in(e, λ ys => ys, ys))
-        {
-            match ys {
-                [] => λ _ => (h, ()),
-                [y, ..ys] with (ih) =>
-                    λ g => on_either(leb(Succ(e.who), y.who), Older(w), (g.fst, ih(g.snd)), on_either(same(e.who, y.who), Older(w), (h, g.snd), (h, g))),
-            }
-        }
-
         theorem not_either(a, b: ℕ, h: Succ(a) <= b → Empty, g: a = b → Empty): b < a { by omega }
 
         theorem not_below(a, b: ℕ, h: leb(Succ(a), b) = false, g: a = b → Empty): b < a {
             not_either(a, b, not_le_of_leb(_, _, h), g)
         }
 
-        theorem once_put(e: Near, ys: List<Near>): Once(ys) → Once(put_in(e, λ ys => ys, ys)) {
-            match ys {
-                [] => λ _ => ((), ()),
-                [y, ..ys] with (ih) => λ g => side_when(leb(Succ(e.who), y.who), Once, λ q => (older_put(y.who, e, le_of_leb(_, _, q), ys, g.fst), ih(g.snd)), λ q => side_when(same(e.who, y.who), Once, λ p => (along(λ(w: ℕ) => Older(w, ys), same_sound(_, _, p), g.fst), g.snd), λ p => {
-                    let less := not_below(_, _, q, ne_of_same(_, _, p));
-                    ((less, older_still(_, _, less, ys, g.fst)), g)
-                })),
+        priv theorem older_of_above(
+            w: ℕ, xs: List<Rev<ℕ> × Says>,
+            h: ∀ k ∈ xs.keys(), Rev::mk(w) < k,
+        ): Older(w, xs.map(λ e => Near::mk(e.fst.val, e.snd))) {
+            match xs generalizing (h) {
+                [] => (),
+                [(k, v), ..rest] => (h(k, Inl(Refl())), older_of_above(w, rest, λ z m => h(z, Inr(m)))),
+            }
+        }
+
+        priv theorem once_of_increasing(
+            xs: List<Rev<ℕ> × Says>,
+            h: Increasing(xs.keys()),
+        ): Once(xs.map(λ e => Near::mk(e.fst.val, e.snd))) {
+            match xs generalizing (h) {
+                [] => (),
+                [(k, v), ..rest] => (
+                    older_of_above(k.val, rest, λ z m => match k generalizing (h) {
+                        Rev { val := w } => h.fst(z, m),
+                    }),
+                    once_of_increasing(rest, h.snd),
+                ),
             }
         }
 
         theorem once_tidy(xs: List<Near>): Once(tidy(xs)) {
-            match xs {
-                [] => (),
-                [e, ..xs] with (ih) => once_put(e, tidy(xs), ih),
-            }
+            once_of_increasing(_, SortedMap::sorted_of_list_with(either, xs.map(λ e => (Rev::mk(e.who), e.says))))
         }
 
         theorem older_quiet(w: ℕ, xs: List<Near>): Older(w, xs) → about(xs, w) = quiet() {
@@ -2284,7 +2343,7 @@ namespace Places {
         {
             let e := Near::mk(j, s);
             let all: about(renew(j, s, near), n) = either(of_name(e, n), about(without(j, near), n)) :=
-                side_when(nothing_in(e), λ(ys: List<Near>) => about(ys, n) = either(of_name(e, n), about(without(j, near), n)), λ q => mapped(λ(s: Says) => either(on_side(same(j, n), s, quiet()), about(without(j, near), n)), nothing_quiet(e, q)).trans(mapped(λ(s: Says) => either(s, about(without(j, near), n)), either_side(same(j, n)))), λ _ => about_put(e, λ ys => ys, quiet(), n, λ _ => Refl(), without(j, near)));
+                side_when(nothing_in(e), λ(ys: List<Near>) => about(ys, n) = either(of_name(e, n), about(without(j, near), n)), λ q => mapped(λ(s: Says) => either(on_side(same(j, n), s, quiet()), about(without(j, near), n)), nothing_quiet(e, q)).trans(mapped(λ(s: Says) => either(s, about(without(j, near), n)), either_side(same(j, n)))), λ _ => about_insert(j, s, without(j, near), n));
             let go: (b: Bool) → either(on_side(b, s, quiet()), on_side(b, quiet(), about(near, n))) = on_side(b, s, about(near, n)) := λ b => match b {
                 true => quiet_last(s),
                 false => Refl(),
@@ -2324,32 +2383,28 @@ namespace Places {
             }
         }
 
-        theorem absent_put(
-            e: Near, more: List<Near> → List<Near>, Q: Sort, n: ℕ,
-            h: (ys: List<Near>) → Absent(more(ys), n) → Q × Absent(ys, n),
-            ys: List<Near>,
-        ): Absent(put_in(e, more, ys), n) → (e.who = n → Empty) × Q × Absent(ys, n) {
-            match ys {
-                [] => λ g => (g.fst, h([])(g.snd)),
-                [y, ..ys] with (ih) => {
-                    let P := λ(xs: List<Near>) => Absent(xs, n) → (e.who = n → Empty) × Q × Absent([y, ..ys], n);
-                    on_either(
-                        leb(Succ(e.who), y.who),
-                        P,
-                        λ g => {
-                            let r := ih(g.snd);
-                            (r.fst, (r.snd.fst, (g.fst, r.snd.snd)))
-                        },
-                        side_when(
-                            same(e.who, y.who),
-                            P,
-                            λ q g => {
-                                let r := h(ys)(g.snd);
-                                (g.fst, (r.fst, (λ p => g.fst(same_sound(_, _, q).trans(p)), r.snd)))
-                            },
-                            λ _ g => (g.fst, h([y, ..ys])(g.snd)),
-                        ),
-                    )
+        priv theorem absent_of_not_key(
+            xs: List<Near>, n: ℕ,
+            no: ¬(Rev::mk(n) ∈ near_to_map(xs).entries.keys()),
+        ): Absent(xs, n) {
+            match xs generalizing (no) {
+                [] => (),
+                [e, ..rest] => (
+                    λ eq => no(Inl(Rev::eq_iff.mpr(eq.symm))),
+                    absent_of_not_key(rest, n, λ m => no(Inr(m))),
+                ),
+            }
+        }
+
+        priv theorem not_key_of_absent_map(
+            xs: List<Rev<ℕ> × Says>, n: ℕ,
+            h: Absent(xs.map(λ e => Near::mk(e.fst.val, e.snd)), n),
+        ): ¬(Rev::mk(n) ∈ xs.keys()) {
+            match xs generalizing (h) {
+                [] => λ no => no,
+                [(k, v), ..rest] => λ m => match m {
+                    Inl(e) => h.fst(Rev::eq_iff.mp(e).symm),
+                    Inr(m2) => not_key_of_absent_map(rest, n, h.snd, m2),
                 },
             }
         }
@@ -2357,22 +2412,21 @@ namespace Places {
         theorem absent_merge(xs: List<Near>, n: ℕ):
             (ys: List<Near>) → Absent(merge(xs)(ys), n) → Absent(xs, n) × Absent(ys, n)
         {
-            match xs {
-                [] => λ _ h => ((), h),
-                [e, ..xs] with (ih) => λ ys h => {
-                    let r := absent_put(e, merge(xs), Absent(xs, n), n, ih, ys)(h);
-                    ((r.fst, r.snd.fst), r.snd.snd)
-                },
+            λ ys h => {
+                have not_in := not_key_of_absent_map(_, n, h);
+                have iff := SortedMap::keys_union_with(near_to_map(xs), near_to_map(ys), either, Rev::mk(n));
+                (
+                    absent_of_not_key(xs, n, λ m => not_in(iff.mpr(Inl(m)))),
+                    absent_of_not_key(ys, n, λ m => not_in(iff.mpr(Inr(m)))),
+                )
             }
         }
 
         theorem absent_tidy(xs: List<Near>, n: ℕ): Absent(tidy(xs), n) → Absent(xs, n) {
-            match xs {
-                [] => λ h => h,
-                [e, ..xs] with (ih) => λ h => {
-                    let r := absent_put(e, λ ys => ys, Unit, n, λ _ g => ((), g), tidy(xs))(h);
-                    (r.fst, ih(r.snd.snd))
-                },
+            λ h => {
+                have not_in := not_key_of_absent_map(_, n, h);
+                have iff := SortedMap::keys_of_list_with(either, xs.map(λ e => (Rev::mk(e.who), e.says)), Rev::mk(n));
+                absent_of_not_key(xs, n, λ m => not_in(iff.mpr(m)))
             }
         }
 

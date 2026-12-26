@@ -9,6 +9,7 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
+import std::data::map::sorted;
 import native::table;
 import self::every;
 import self::rules;
@@ -92,28 +93,22 @@ namespace Places {
             Says::mk(meet(s.to, r.to), meet(s.back, r.back), s.up || r.up, s.down || r.down, s.both || r.both)
         }
 
-        fn put_in(e: Near, more: List<Near> → List<Near>, ys: List<Near>) → List<Near> {
-            match ys {
-                [] => [e, ..more([])],
-                [y, ..ys] with (ih) =>
-                    on_side(leb(Succ(e.who), y.who), [y, ..ih], on_side(same(e.who, y.who), [Near::mk(e.who, either(e.says, y.says)), ..more(ys)], [e, ..more([y, ..ys])])),
-            }
+        fn near_to_map(xs: List<Near>) → SortedMap<Rev<ℕ>, Says> {
+            SortedMap::mk(xs.map(λ e => (Rev::mk(e.who), e.says)))
+        }
+
+        fn map_to_near(m: SortedMap<Rev<ℕ>, Says>) → List<Near> {
+            m.to_list().map(λ e => Near::mk(e.fst.val, e.snd))
         }
 
         // Two rows in one, with the newest names first.
         fn merge(xs: List<Near>) → List<Near> → List<Near> {
-            match xs {
-                [] => λ ys => ys,
-                [e, .._] with (ih) => put_in(e, ih),
-            }
+            λ ys => map_to_near(near_to_map(xs).union_with(either, near_to_map(ys)))
         }
 
         // A list of entries as a row: one for each name, the newest first.
         fn tidy(xs: List<Near>) → List<Near> {
-            match xs {
-                [] => [],
-                [e, .._] with (ih) => put_in(e, λ ys => ys, ih),
-            }
+            map_to_near(SortedMap::of_list_with(either, xs.map(λ e => (Rev::mk(e.who), e.says))))
         }
 
         fn merge_all(f: ℕ → List<Near>, js: List<ℕ>) → List<Near> {
@@ -301,7 +296,7 @@ namespace Places {
 
         // The entry for `j` in the row of another name.
         fn renew(j: ℕ, s: Says, near: List<Near>) → List<Near> {
-            on_side(nothing_in(Near::mk(j, s)), without(j, near), put_in(Near::mk(j, s), λ ys => ys, without(j, near)))
+            on_side(nothing_in(Near::mk(j, s)), without(j, near), map_to_near(near_to_map(without(j, near)).insert_with(either, Rev::mk(j), s)))
         }
 
         fn change(t: Rows, n: ℕ, f: List<Near> → List<Near>) → Rows {

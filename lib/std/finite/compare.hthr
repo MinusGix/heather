@@ -174,3 +174,67 @@ instance Compare<ℕ> {
         }
     },
 }
+
+// Reversed order on `A`: `Rev::mk(a) < Rev::mk(b)` iff `b < a`.
+// Useful with `SortedMap<Rev<K>, V>` to store keys in strictly descending order.
+struct Rev<A> {
+    val: A,
+}
+
+namespace Rev {
+    theorem eq_iff<A>({ x, y: Rev<A> }): x = y ↔ x.val = y.val {
+        ⟨
+            λ h => cong(λ r => r.val, x, y, h),
+            λ h => match x generalizing (h) {
+                Rev { val := a } => match y generalizing (h) {
+                    Rev { val := b } => cong(Rev::mk, a, b, h),
+                },
+            },
+        ⟩
+    }
+}
+
+namespace Rev<A: Compare> {
+    inst fn setoid → Setoid<Rev<A>> { Setoid::eq }
+
+    inst fn order → Order<Rev<A>> {
+        Order {
+            lt: λ x y => y.val < x.val,
+            le: λ x y => y.val <= x.val,
+            lt_congr: λ x x2 y y2 h hx hy => {
+                have ex: x = x2 := hx;
+                have ey: y = y2 := hy;
+                rw(-ex, -ey);
+                h
+            },
+            lt_irrefl: λ x => A.lt_irrefl(x.val),
+            lt_trans: λ x y z h g => A.lt_trans(g, h),
+            lt_split: λ x y h z => match A.lt_split(h, z.val) {
+                Inl(yz) => Inr(yz),
+                Inr(zx) => Inl(zx),
+            },
+            le_of_not_lt: λ x y h => A.le_of_not_lt(h),
+            not_lt_of_le: λ x y h => A.not_lt_of_le(h),
+            le_refl: λ x => A.le_refl(x.val),
+            le_trans: λ x y z h g => A.le_trans(g, h),
+            le_of_same: λ x y h => {
+                have eq: x = y := h;
+                rw(eq);
+                A.le_refl(y.val)
+            },
+            le_antisymm: λ x y h g => eq_iff.mpr(A.eq_of_le(g, h)),
+        }
+    }
+
+    inst fn comparable → Compare<Rev<A>> {
+        Compare {
+            le_decide: λ x y => A.le_decide(y.val, x.val),
+            eq_decide: λ x y => Decide::along(eq_iff.symm, A.eq_decide(x.val, y.val)),
+            compare: λ x y => match A.compare(y.val, x.val) {
+                Inl(lt) => Inl(lt),
+                Inr(Inl(e)) => Inr(Inl(eq_iff.mpr(e.symm))),
+                Inr(Inr(gt)) => Inr(Inr(gt)),
+            },
+        }
+    }
+}
