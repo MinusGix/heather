@@ -101,6 +101,7 @@ Minus: "Ideally we shouldn't be doing this weird wrapped function invocation any
 ## Small ones
 
 - A blank line below the heading of a section, `// # …`. Without it, the next comment looks like a part of the heading.
+- A space after `λ`, also before a typed or braced parameter: `λ (x: T) => e`, `λ { x: T } => e`.
 - `f(x).left`, and not `(f(x)).left`.
 - `_ = b := h` in a `calc`, and not `= b := h`.
 - `namespace A::B { … }`, and not `namespace A { namespace B { … } }` when the outer namespace holds only the inner one, has no parameters, and has no comment between them.

@@ -266,7 +266,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `d ∣ a + b` is `d ∣ (a + b)`. On `ℕ` it computes, so `7 ∣ 1001 { Refl() }` checks and
   `if d ∣ n { … }` works. `omega` reads it for a known `d`, and proves `2 ∣ n → 3 ∣ n → 6 ∣ n`
   if the file imports `std::num::facts`.
-- `λ => e` is a function whose argument is `Unit`, short for `λ(_: Unit) => e`. For another argument that isn't used,
+- `λ => e` is a function whose argument is `Unit`, short for `λ (_: Unit) => e`. For another argument that isn't used,
   write `λ _ => e`.
 - `f * g`, `c * f`, `-f`, `f ^ 2` and `g ∘ f` are functions if `f` and `g` are: `f * g` is
   `λ x => f(x) * g(x)`, the same term. Goals show such a function as `f * g`.

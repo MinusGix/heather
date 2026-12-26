@@ -393,7 +393,7 @@ impl<'a> Respell<'a> {
         }
     }
 
-    /// `|x: A, y| e` as `λ(x: A) y => e`.
+    /// `|x: A, y| e` as `λ (x: A) y => e`.
     fn lambda(&mut self, open: usize, close: usize, ps: &'a [Node<Param>]) {
         let typed = |p: &Node<Param>| !matches!(self.ast[p.kind.ty].kind, Expr::InferredSort | Expr::Hole(_)) || p.kind.mode != Mode::Explicit;
         let all = ps.iter().all(typed);
@@ -401,7 +401,7 @@ impl<'a> Respell<'a> {
         for p in ps {
             match groups.last_mut() { Some(g) if g.1.kind.ty == p.kind.ty => g.1 = p, _ => groups.push((p, p, typed(p))) }
         }
-        self.put(open, if all { "λ(" } else { "λ " });
+        self.put(open, if all { "λ (" } else { "λ " });
         self.put(close, if all { ") => " } else { " => " });
         if self.kind(close - 1) == Kind::Comma { self.put(close - 1, ""); }
         if all { return }
@@ -499,7 +499,7 @@ impl<'a> Respell<'a> {
             return true
         }
         if domain.is_some() || !ps.iter().all(|p| typed(self, p)) || self.kind(header - 1) != Kind::Pipe && !paren { return false }
-        // `λ(x: A) (y: B) =>`
+        // `λ (x: A) (y: B) =>`
         let ends = if self.kind(bar) == Kind::Pipe { bar } else { bar - 1 };
         let from = if paren { header + 1 } else { header };
         if (from..ends).any(|i| self.kind(i) == Kind::LParen && self.kind(i - 1) == Kind::RParen) { return false }

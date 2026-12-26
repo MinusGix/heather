@@ -1250,15 +1250,18 @@ fn source_layout(source: &str, ast: &Ast<'_>, rules: &Rules) -> Vec<Layout> {
                 for arm in arms { layout[index(arm.span.start)].lines = 1; }
             }
             // `n (a, b)` are two parameters, and `n(a, b)` is one that has to be an `n`.
-            // The first one stands next to the `λ`, unless it is taken apart.
+            // A `λ` always has a space before its parameters.
             Expr::Lambda(ps, _) if tokens[index(expr.span.start)].kind != Pipe => {
+                let start = index(expr.span.start);
+                let lambda = matches!(&source[tokens[start].span], "λ" | "fun");
                 let parts = ps.iter().any(|p| ast[p.kind.name.kind] == PART);
                 if !parts && !rules.mends { continue }
                 for p in ps {
                     let at = index(p.span.start);
-                    if !parts && at == index(ps[0].span.start) { continue }
+                    if at <= start || !lambda && !parts && at == index(ps[0].span.start) { continue }
                     let group = ast[p.kind.name.kind] != PART && matches!(tokens[at-1].kind, LParen | LBrace);
-                    layout[if group { at - 1 } else { at }].space = Some(true);
+                    let space = if group { at - 1 } else { at };
+                    if space > start { layout[space].space = Some(true); }
                 }
             }
             Expr::Lambda(_, body) if tokens[index(expr.span.start)].kind == Pipe => {

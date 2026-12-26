@@ -577,3 +577,61 @@ fn nested_namespaces_collapse() {
     let without = Rules { namespaces: false, ..Rules::ALL };
     assert_eq!(format_by(nested, &without).unwrap(), nested);
 }
+
+/// A `λ` always has a space before its parameters, while calls to a value named `λ` and
+/// other binder forms keep their spacing.
+#[test]
+fn space_after_lambda() {
+    for (written, expected) in [
+        ("λ(b: Bool) => b", "λ (b: Bool) => b"),
+        ("λ (b: Bool) => b", "λ (b: Bool) => b"),
+        ("λ(a, b: Nat) => a", "λ (a, b: Nat) => a"),
+        ("λ(a: Nat, b: Bool) => a", "λ (a: Nat, b: Bool) => a"),
+        ("λ{x: T} => x", "λ { x: T } => x"),
+        ("λ {x: T} => x", "λ { x: T } => x"),
+        ("λ{x} => x", "λ { x } => x"),
+        ("λ{x: T} (y: U) => y", "λ { x: T } (y: U) => y"),
+        ("λ{x: T}(y: U) => y", "λ { x: T } (y: U) => y"),
+        ("λ(x: T) {y: U} => x", "λ (x: T) { y: U } => x"),
+        ("λ(x: T){y: U} => x", "λ (x: T) { y: U } => x"),
+        ("λ({x: T}) => x", "λ ({ x: T }) => x"),
+        ("λ(implicit x: T) => x", "λ (implicit x: T) => x"),
+        ("λ(inst d: C) => d", "λ (inst d: C) => d"),
+        ("λ(mut x: T) => x", "λ (mut x: T) => x"),
+        ("λ x => x", "λ x => x"),
+        ("λ x y => x", "λ x y => x"),
+        ("λ => x", "λ => x"),
+        ("f(λ => x)", "f(λ => x)"),
+        ("[λ => x]", "[λ => x]"),
+        ("λ ⟨a, b⟩ => a", "λ ⟨a, b⟩ => a"),
+        ("λ⟨a, b⟩ => a", "λ ⟨a, b⟩ => a"),
+        ("λ(a, b) => a", "λ (a, b) => a"),
+        ("λ[x, ..rest] => x", "λ [x, ..rest] => x"),
+        ("λ(x: T) (y: U) => x", "λ (x: T) (y: U) => x"),
+        ("λ(x: T)(y: U) => x", "λ (x: T) (y: U) => x"),
+        ("λ n (h: P(n)) => h", "λ n (h: P(n)) => h"),
+        ("λ n(h: P(n)) => h", "λ n (h: P(n)) => h"),
+        ("λ(x: T) ⟨a, b⟩ => x", "λ (x: T) ⟨a, b⟩ => x"),
+        ("λ ⟨a, b⟩ (x: T) => x", "λ ⟨a, b⟩ (x: T) => x"),
+        ("λ(x: T) y => x", "λ (x: T) y => x"),
+        ("λ(x: T) => λ(y: U) => x", "λ (x: T) => λ (y: U) => x"),
+        ("f(λ(b: Bool) => b)", "f(λ (b: Bool) => b)"),
+        ("g::<λ(a: A) => G(a)>(x)", "g::<λ (a: A) => G(a)>(x)"),
+        ("fun(x: T) => x", "fun (x: T) => x"),
+        ("|x: T| x", "|x: T| x"),
+        ("λ(a, b)", "λ(a, b)"),
+        ("f((<- a), b)", "f((<- a), b)"),
+        ("Option<(x: A) → B>", "Option<(x: A) → B>"),
+        ("Decidable(<)", "Decidable(<)"),
+        ("f((h: P) (k: Q) ⊢ h)", "f((h: P) (k: Q) ⊢ h)"),
+        ("f((h: P)(k: Q) ⊢ h)", "f((h: P) (k: Q) ⊢ h)"),
+        ("f(x y ⊢ x)", "f(x y ⊢ x)"),
+    ] {
+        let src = format!("fn f → T {{ {written} }}\n");
+        let want = format!("fn f → T {{ {expected} }}\n");
+        let once = format_source(&src).unwrap_or_else(|e| panic!("{written}: {e:?}"));
+        assert_eq!(once, want, "{written}");
+        assert_eq!(format_source(&once).unwrap(), once, "idempotency: {written}");
+        assert_eq!(normalized(&parse_file(&src)), normalized(&parse_file(&once)), "round-trip: {written}");
+    }
+}

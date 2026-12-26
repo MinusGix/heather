@@ -10,7 +10,7 @@ use Kind::*;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rules {
     /// What the layout before these did wrongly: the lines of `⟨ … ⟩`, of a claim with a `let` before it, and of a
-    /// list after a comment, `for i in (n: T)`, `λ n (h: P)`, and the `{` after a claim with a block.
+    /// list after a comment, `for i in (n: T)`, `λ (x: T)`, `λ n (h: P)`, and the `{` after a claim with a block.
     pub mends: bool,
     /// A comma after the last item if each has a line of its own, and none otherwise.
     pub commas: bool,
