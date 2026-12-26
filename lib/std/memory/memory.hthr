@@ -71,7 +71,7 @@ struct NoBlock(Same: Type, Why: Sort) {
 
 fn Takes<M>(
     Now: List<Ask> → M → Contents → Type,
-    Short: List<Ask> → Sort,
+    Short: M → List<Ask> → Sort,
     log: List<Ask>,
     bs: Contents,
     n: ℕ,
@@ -79,7 +79,7 @@ fn Takes<M>(
     after: M,
 ) → Type {
     match r {
-        None => NoBlock(Now(log, after, bs), Short([Ask::took(n), ..log])),
+        None => NoBlock(Now(log, after, bs), Short(after, [Ask::took(n), ..log])),
         Some(b) => NewBlock(Now([Ask::took(n), ..log], after), bs, n, b.toNat()),
     }
 }
@@ -87,10 +87,11 @@ fn Takes<M>(
 // `Now(s, log, m, bs)`: the memory was `s` at first. Since then it was asked for what `log` says,
 // newest first. Now it is `m`, and its blocks hold what `bs` says.
 //
-// `Short(s, log)`: with `s` it isn't possible to have all that `log` asks for. Each memory says why.
+// `Short(s, after, log)`: with `s`, after reaching `after`, it isn't possible to have all that
+// `log` asks for. Each memory says why.
 class Remembers<M: Memory> {
     Now: M → List<Ask> → M → Contents → Type,
-    Short: M → List<Ask> → Sort,
+    Short: M → M → List<Ask> → Sort,
     // After a no, all blocks are as before.
     taken: ∀ s: M, ∀ log: List<Ask>, ∀ m: M, ∀ bs: Contents, Now(s, log, m, bs) → ∀ n: u64, Takes(Now(s), Short(s), log, bs, n.toNat(), M.take(m, n).fst, M.take(m, n).snd),
     given: ∀ s: M, ∀ log: List<Ask>, ∀ m: M, ∀ bs: Contents, Now(s, log, m, bs) → ∀ b, n: u64, ∀ ws: List<u64>, bs(b.toNat()) = Some(ws) → ws.len() = n.toNat() → Now(s, [Ask::gave(n.toNat()), ..log], M.give(m, b, n), bs.with (b.toNat(), None)),

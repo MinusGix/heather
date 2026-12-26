@@ -597,10 +597,14 @@ namespace Linux {
                         have nine: count = 9 := same_nat(count, 9, first.left);
                         have number: v.gpr.rax = bv(count, 64) := number;
                         rw(nine) in number;
-                        have is: request(v) = Request::memory(v.gpr.rdi, v.gpr.rsi.toNat()) :=
-                            asks_memory(v.gpr, v.mem, number, meant);
                         have start_: start = Gpr::rdi := is_rdi(_, first.right);
                         have size_: size = Gpr::rsi := is_rsi(_, two.right);
+                        have meant': Fills::fresh(Gpr::rdi, Gpr::rsi).Meant(v.gpr) := {
+                            rw(-start_, -size_);
+                            meant
+                        };
+                        have is: request(v) = Request::memory(v.gpr.rdi, v.gpr.rsi.toNat()) :=
+                            asks_memory(v.gpr, v.mem, number, meant');
                         have h: (beq(answer, Fills::word(v.gpr, start)) && Fills::within(Fills::word(v.gpr, start), Fills::word(v.gpr, size).toNat(), la)) = true :=
                             h;
                         rw(start_, size_) in h;

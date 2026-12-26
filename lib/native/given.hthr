@@ -87,6 +87,15 @@ namespace Native {
         same(start.toNat(), Space::first.toNat() + 8 * s.words.len()) && (same(size.toNat(), 8 * div(size.toNat(), 8)) && leb(s.words.len() + div(size.toNat(), 8), Space::most))
     }
 
+    // Whole pages, at least one, at a page boundary: what Linux asks of `mmap` with `MAP_FIXED_NOREPLACE`.
+    fn page_aligned(start, size: BitVec(64)) → Bool {
+        same(mod(start.toNat(), 4096), 0) && (leb(1, size.toNat()) && same(mod(size.toNat(), 4096), 0))
+    }
+
+    fn asks_pages(s: Space, start, size: BitVec(64)) → Bool {
+        comes_next(s, start, size) && page_aligned(start, size)
+    }
+
     // What it has afterwards. Linux gave the memory if its answer is the address.
     fn after_answer(s: Space, start, size: BitVec(64), a: Linux::Reply, linux: Thing) → Space {
         Space::mk(
@@ -221,7 +230,7 @@ namespace Native {
                 open => λ _ => true,
                 fetch => λ v => leb(v.snd.snd.fst.toNat() + v.snd.snd.snd.fst.toNat(), v.snd.snd.snd.snd.fst.len()),
                 close => λ _ => true,
-                more => λ v => comes_next(v.fst, v.snd.fst, v.snd.snd.fst),
+                more => λ v => asks_pages(v.fst, v.snd.fst, v.snd.snd.fst),
             }
         }
 

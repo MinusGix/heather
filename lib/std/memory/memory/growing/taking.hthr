@@ -19,6 +19,7 @@ import std::memory::memory::inside;
 import std::memory::memory::growing;
 import self::pieces;
 import self::held;
+import self::linux;
 
 // Nothing changed.
 struct Untouched(h, after: Growing) {
@@ -41,6 +42,7 @@ struct Gave(h: Growing, ps: List<Piece>, i: ℕ, p: Piece, n: ℕ, b: u64, after
     right: ∀ d: ℕ, q.heap.block(d) = (if same(d, c) { Some(found) } else { p.heap.block(d) }),
     held: Held(after.space.words, after.long.toNat(), ps.replace(i, q)),
     long: after.long = h.long,
+    linux: after.space.linux = h.space.linux,
 }
 
 fn TookFrom(h: Growing, ps: List<Piece>, i: ℕ, p: Piece, n: ℕ, r: Option<u64>, after: Growing) → Type {
@@ -131,7 +133,8 @@ theorem took_piece(
                         rw(words, long);
                         held.changed(i, p, q, at, Refl(), Refl(), _, here.trans(cong(λ(r: Room<Alone(p.count), p.count>) => r.pages.words, _, _, f.same.symm)), others)
                     },
-                    long: long
+                    long: long,
+                    linux: linux
                 }
             },
         },
@@ -223,13 +226,24 @@ theorem look_in(
 }
 
 // The memory has one block more, at `b`.
-struct Block(ps: List<Piece>, n: ℕ, b: u64, after: Growing) {
+struct Block(h: Growing, ps: List<Piece>, n: ℕ, b: u64, after: Growing) {
     qs: List<Piece>,
     held: Held(after.space.words, after.long.toNat(), qs),
     found: List<u64>,
     size: found.len() = n,
     free: look(ps)(b.toNat()) = None,
     blocks: ∀ c: ℕ, look(qs)(c) = (look(ps).with (b.toNat(), Some(found)))(c),
+    added: ℕ,
+    count_is: qs.len() = ps.len() + added,
+    grew: Grew_from(h, after, added),
+}
+
+theorem Block::prepend(
+    { h0, h, after: Growing }, { ps: List<Piece> }, { n: ℕ }, { b: u64 },
+    pre: Grew_from(h0, h, 0),
+    k: Block(h, ps, n, b, after),
+): Block(h0, ps, n, b, after) {
+    Block::mk(k.qs, k.held, k.found, k.size, k.free, k.blocks, k.added, k.count_is, pre.then(k.grew))
 }
 
 fn Gave::block(
@@ -243,7 +257,7 @@ fn Gave::block(
     order: InOrder(ps),
     at: ps.get(i) = Some(p),
     g: Gave(h, ps, i, p, n, b, after),
-) → Block(ps, n, b, after) {
+) → Block(h, ps, n, b, after) {
     Block {
         qs: ps.replace(i, g.q),
         held: g.held,
@@ -256,7 +270,13 @@ fn Gave::block(
         blocks: λ c => {
             rw(g.place);
             look_changed(ps, order, i, p, g.q, at, g.start, g.count, g.c, g.low, Some(g.found), g.right, c)
-        }
+        },
+        added: 0,
+        count_is: {
+            have same_len: ps.replace(i, g.q).len() = ps.len() := length_replace(_, _, _);
+            by omega
+        },
+        grew: Grew_from::same(g.long, g.linux)
     }
 }
 
@@ -267,7 +287,7 @@ fn Refuse(ps: List<Piece>, n, k: ℕ) → Sort {
 fn TookAny(h: Growing, ps: List<Piece>, n, k: ℕ, after: Growing, found: Bool, b: u64) → Type {
     match found {
         false => Untouched(h, after) × Refuse(ps, n, k),
-        true => Block(ps, n, b, after),
+        true => Block(h, ps, n, b, after),
     }
 }
 
@@ -302,7 +322,7 @@ theorem Growing::take_in_right(
 fn AnySays(h: Growing, ps: List<Piece>, n: ℕ, r: Option<u64>, after: Growing) → Type {
     match r {
         None => Untouched(h, after) × Refuse(ps, n, ps.len()),
-        Some(b) => Block(ps, n, b, after),
+        Some(b) => Block(h, ps, n, b, after),
     }
 }
 
@@ -383,7 +403,7 @@ theorem any_round_right(
             rw(any_round, any_next);
             match did: Growing::take_in(g, k - 1 - i, n).fst {
                 None => (alike.then(says.fst), refuse_next(refuse, at, says.snd)),
-                Some(b) => Gave::block(held.order, at, says),
+                Some(b) => Gave::block(held.order, at, says).prepend(Grew_from::same(alike.long, alike.linux)),
             }
         },
     }

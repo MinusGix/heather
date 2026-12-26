@@ -59,18 +59,38 @@ namespace Linux {
     }
 
     // Memory that can be read and written (3), for this process only, not from a file, and only where nothing is
-    // yet (MAP_PRIVATE, MAP_ANONYMOUS and MAP_FIXED_NOREPLACE). Nothing is said of other requests to `mmap`.
+    // yet (MAP_PRIVATE, MAP_ANONYMOUS and MAP_FIXED_NOREPLACE), at a page-aligned canonical lower-half address
+    // with a positive page-aligned size. Nothing is said of other requests to `mmap`.
     fn to_have → Bits(64) { bv(3, 64) }
 
     fn only_new → Bits(64) { bv(0x10_0022, 64) }
 
-    fn no_file → Bits(64) { bv(0xFFFF_FFFF, 64) }
+    fn no_file → Bits(64) { bv(0xFFFF_FFFF_FFFF_FFFF, 64) }
 
     fn Fills::Meant(f: Fills, g: Gprs) → Sort {
         match f {
-            fresh(_, _) => (g.rdx = to_have) ∧ (g.r10 = only_new) ∧ (g.r8 = no_file) ∧ (g.r9 = bv(0, 64)),
+            fresh(start, size) =>
+                (g.rdx = to_have)
+                    ∧ (g.r10 = only_new)
+                    ∧ (g.r8 = no_file)
+                    ∧ (g.r9 = bv(0, 64))
+                    ∧ (0 < word(g, start).toNat())
+                    ∧ (word(g, start).toNat() % 4096 = 0)
+                    ∧ (0 < word(g, size).toNat())
+                    ∧ (word(g, size).toNat() % 4096 = 0)
+                    ∧ (word(g, start).toNat() + word(g, size).toNat() <= pow(2, 47)),
             _ => Unit,
         }
+    }
+
+    // A valid `mmap` request address is in the lower half, so no Linux `-errno` (`[-4095, -1]`) can equal it.
+    theorem Fills::fresh_not_errno(
+        g: Gprs,
+        meant: Fills::fresh(Gpr::rdi, Gpr::rsi).Meant(g),
+    ): g.rdi.toNat() < pow(2, 64) - 4095 {
+        have fits: g.rdi.toNat() + g.rsi.toNat() <= pow(2, 47) := meant.right.right.right.right.right.right.right.right;
+        have high: pow(2, 47) < pow(2, 64) - 4095 := le_of_leb(_, _, Refl());
+        by omega
     }
 
     // Which bytes of the thread a call reads: as many as a word says from an address on, or a name with a zero
@@ -173,8 +193,8 @@ namespace Linux {
         }
     }
 
-    // AT_FDCWD, as a word of 32 bits: the folder that the program is in.
-    fn here → Bits(64) { bv(0xFFFF_FF9C, 64) }
+    // AT_FDCWD (-100), sign-extended to 64 bits: the folder that the program is in.
+    fn here → Bits(64) { bv(0xFFFF_FFFF_FFFF_FF9C, 64) }
 
     // O_RDONLY and O_CLOEXEC: to read it, and not for programs that this one starts.
     fn to_read → Bits(64) { bv(0x80000, 64) }
@@ -220,7 +240,7 @@ namespace Linux {
         have rdx: Fills::word(g, Gpr::rdx) = to_have := meant.left;
         have r10: Fills::word(g, Gpr::r10) = only_new := meant.right.left;
         have r8: Fills::word(g, Gpr::r8) = no_file := meant.right.right.left;
-        have r9: Fills::word(g, Gpr::r9) = bv(0, 64) := meant.right.right.right;
+        have r9: Fills::word(g, Gpr::r9) = bv(0, 64) := meant.right.right.right.left;
         rw(asked, number, rdx, r10, r8, r9);
         Refl()
     }

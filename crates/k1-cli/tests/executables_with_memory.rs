@@ -123,8 +123,9 @@ fn a_program_with_a_vector_gets_memory_by_itself() {
     let tries: u64 = profile["jobs"].as_array().unwrap().iter().flat_map(|job| job["phases"].as_array().unwrap()).filter(|p| p[0] == "open the library").map(|p| p[2].as_u64().unwrap()).sum();
     assert!(tries <= 2, "{tries}");
     let proof = at.read("proof.hthr");
-    // It does what the source says, or Linux refused.
-    for part in ["Ends_on(there.ks, there.at_,", "theorem made: whole.MadeSo(promise, file)"] { assert!(proof.contains(part), "{part}") }
+    // It does what the source says, or the growing heap ran out of room on an allocation it requested.
+    for part in ["Ends_on(there, olds, words, o,", "theorem made: whole.MadeSo(promise, file)"] { assert!(proof.contains(part), "{part}") }
+    assert!(!proof.contains("Linux_refused"));
     let run = |input: &str, limit: &str| {
         at.write("in", input);
         let out = Command::new("sh").current_dir(&at.0).args(["-c", &format!("{limit} exec ./last_first < in")]).output().unwrap();
@@ -170,8 +171,10 @@ fn say(all: RoomVec<u64>, out: &mut Output) {
 fn main(out: &mut Output) { say(squares(5), &mut out); }
 "#));
     at.beside(&["build", "squares.hthr", "--proof", "proof.hthr"]);
-    // Its proof has the promise in the words of the source.
-    assert!(at.read("proof.hthr").contains("AllOrOutOfMemory("));
+    // Its proof has the promise in the words of the source, tied to actual allocations via `Linux_short`.
+    let proof = at.read("proof.hthr");
+    for part in ["AllOrOutOfMemory(", "Linux_short(there, olds, words, o,"] { assert!(proof.contains(part), "{part}") }
+    assert!(!proof.contains("Linux_refused"));
     let run = |limit: &str| {
         let out = Command::new("sh").current_dir(&at.0).args(["-c", &format!("{limit} exec ./squares")]).output().unwrap();
         (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())

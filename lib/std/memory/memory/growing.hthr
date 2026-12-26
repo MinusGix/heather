@@ -256,6 +256,13 @@ fn is_piece(start, count, long: u64) → Bool { 1 <= count && count <= most_page
 
 theorem one_is_few: (1: u64) <= most_pages { by omega }
 
+theorem one_is_some: (1: u64) <= 1 { by omega }
+
+theorem first_aligned({ long: u64 }, none: long = 0): ((long >> 9) << 9) = long {
+    rw(none);
+    Refl()
+}
+
 theorem first_low({ long: u64 }, none: long = 0): 512 * (1: u64) <= most_words - long {
     rw(none);
     by omega
@@ -460,6 +467,8 @@ namespace Growing {
     fn grow(
         self: &mut Growing,
         count: u64,
+        aligned: ((self.long >> 9) << 9) = self.long,
+        some: 1 <= count,
         few: count <= most_pages,
         low: 512 * count <= most_words - self.long,
     ) → Bool {
@@ -491,11 +500,13 @@ namespace Growing {
     fn add_pages(
         self: &mut Growing,
         count: u64,
+        aligned: ((self.long >> 9) << 9) = self.long,
+        some: 1 <= count,
         few: count <= most_pages,
         low: 512 * count <= most_words - self.long,
     ) → Bool {
         let start := self.long;
-        if self.grow(count, few, low) {
+        if self.grow(count, aligned, some, few, low) {
             self.set_up(self.pieces(), start, count);
             true
         } else {
@@ -505,8 +516,16 @@ namespace Growing {
 
     // One piece more, of `count` pages.
     fn add(self: &mut Growing, count: u64) → Bool {
-        if few: count <= most_pages {
-            if low: 512 * count <= most_words - self.long { self.add_pages(count, few, low) } else { false }
+        if aligned: ((self.long >> 9) << 9) = self.long {
+            if some: 1 <= count {
+                if few: count <= most_pages {
+                    if low: 512 * count <= most_words - self.long { self.add_pages(count, aligned, some, few, low) } else { false }
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
         } else {
             false
         }
@@ -532,8 +551,12 @@ namespace Growing {
         if done { true } else { self.add(least) }
     }
 
-    fn first_page(self: &mut Growing, low: 512 * (1: u64) <= most_words - self.long) → Bool {
-        if self.grow(1, one_is_few, low) {
+    fn first_page(
+        self: &mut Growing,
+        aligned: ((self.long >> 9) << 9) = self.long,
+        low: 512 * (1: u64) <= most_words - self.long,
+    ) → Bool {
+        if self.grow(1, aligned, one_is_some, one_is_few, low) {
             self.put(0, 0);
             true
         } else {
@@ -543,7 +566,7 @@ namespace Growing {
 
     // The first page of all, for the list of the pieces. There are none yet.
     fn begin(self: &mut Growing) → Bool {
-        if none: self.long = 0 { self.first_page(first_low(none)) } else { true }
+        if none: self.long = 0 { self.first_page(first_aligned(none), first_low(none)) } else { true }
     }
 
     fn take_newest(self: &mut Growing, n: u64) → Option<u64> { self.take_in(self.pieces() - 1, n) }

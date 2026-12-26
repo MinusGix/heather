@@ -5,7 +5,7 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ sub, div };
+import std::num::nat::{ sub, div, mod };
 import std::data::bitvec::core;
 import std::data::list::list;
 import std::memory::space;
@@ -80,7 +80,7 @@ namespace Native {
             LinuxCall::fetch => g with { rsi = g.r9.add(g.r8).add(BitVec::ofNat(0)), rax = BitVec::ofNat(0) },
             LinuxCall::close => g with { rax = BitVec::ofNat(3) },
             LinuxCall::more =>
-                g with { rdx = BitVec::ofNat(3), r10 = BitVec::ofNat(0x10_0022), r8 = BitVec::ofNat(0xFFFF_FFFF), r9 = BitVec::ofNat(0), rax = BitVec::ofNat(9) },
+                g with { rdx = BitVec::ofNat(3), r10 = BitVec::ofNat(0x10_0022), r8 = Linux::no_file, r9 = BitVec::ofNat(0), rax = BitVec::ofNat(9) },
         }
     }
 
@@ -140,13 +140,13 @@ namespace Native {
                 one_set(own, sound, v, la, Size::b32, Gpr::rdi, 0, rdi(0), at_, two.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::rax, 0, rdi(0) with { rax = Bits::zext(64, BitVec::ofNat(0, n := 32)) }, Refl(), two.snd, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), Refl(), Refl(), Refl()))))
             },
             LinuxCall::open => {
-                let folder := rdi(0xFFFF_FF9C);
+                let folder := v.gpr with { rdi = Linux::here };
                 let how := folder with { rdx = Bits::zext(64, BitVec::ofNat(0x80000, n := 32)) };
                 let two :=
-                    two_parts(own, la, [Asm::movImm(Size::b32, Gpr::rdi, 0xFFFF_FF9C)], [Asm::movImm(Size::b32, Gpr::rdx, 0x80000), Asm::movImm(Size::b32, Gpr::rax, 257)], there);
+                    two_parts(own, la, [Asm::movImm(Size::b64, Gpr::rdi, 0xFFFF_FFFF_FFFF_FF9C)], [Asm::movImm(Size::b32, Gpr::rdx, 0x80000), Asm::movImm(Size::b32, Gpr::rax, 257)], there);
                 let more :=
                     two_parts(own, _, [Asm::movImm(Size::b32, Gpr::rdx, 0x80000)], [Asm::movImm(Size::b32, Gpr::rax, 257)], two.snd);
-                one_set(own, sound, v, la, Size::b32, Gpr::rdi, 0xFFFF_FF9C, folder, at_, two.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::rdx, 0x80000, how, Refl(), more.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::rax, 257, how with { rax = Bits::zext(64, BitVec::ofNat(257, n := 32)) }, Refl(), more.snd, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), Refl(), Refl(), Refl())))))
+                one_set(own, sound, v, la, Size::b64, Gpr::rdi, 0xFFFF_FFFF_FFFF_FF9C, folder, at_, two.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::rdx, 0x80000, how, Refl(), more.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::rax, 257, how with { rax = Bits::zext(64, BitVec::ofNat(257, n := 32)) }, Refl(), more.snd, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), Refl(), Refl(), Refl())))))
             },
             LinuxCall::fetch => {
                 let two := two_parts(own, la, [LinuxCall::to_part], [Asm::movImm(Size::b32, Gpr::rax, 0)], there);
@@ -162,19 +162,19 @@ namespace Native {
             LinuxCall::more => {
                 let z := λ(n: ℕ) => Bits::zext(64, BitVec::ofNat(n, n := 32));
                 let i2 := Asm::movImm(Size::b32, Gpr::r10, 0x10_0022);
-                let i3 := Asm::movImm(Size::b32, Gpr::r8, 0xFFFF_FFFF);
+                let i3 := Asm::movImm(Size::b64, Gpr::r8, 0xFFFF_FFFF_FFFF_FFFF);
                 let i4 := Asm::movImm(Size::b32, Gpr::r9, 0);
                 let i5 := Asm::movImm(Size::b32, Gpr::rax, 9);
                 let g1 := v.gpr with { rdx = z(3) };
                 let g2 := g1 with { r10 = z(0x10_0022) };
-                let g3 := g2 with { r8 = z(0xFFFF_FFFF) };
+                let g3 := g2 with { r8 = Linux::no_file };
                 let g4 := g3 with { r9 = z(0) };
                 let g5 := g4 with { rax = z(9) };
                 let one := two_parts(own, la, [Asm::movImm(Size::b32, Gpr::rdx, 3)], [i2, i3, i4, i5], there);
                 let two := two_parts(own, _, [i2], [i3, i4, i5], one.snd);
                 let three := two_parts(own, _, [i3], [i4, i5], two.snd);
                 let four := two_parts(own, _, [i4], [i5], three.snd);
-                one_set(own, sound, v, la, Size::b32, Gpr::rdx, 3, g1, at_, one.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::r10, 0x10_0022, g2, Refl(), two.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::r8, 0xFFFF_FFFF, g3, Refl(), three.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::r9, 0, g4, Refl(), four.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::rax, 9, g5, Refl(), four.snd, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), Refl(), Refl(), Refl())))))))
+                one_set(own, sound, v, la, Size::b32, Gpr::rdx, 3, g1, at_, one.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::r10, 0x10_0022, g2, Refl(), two.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b64, Gpr::r8, 0xFFFF_FFFF_FFFF_FFFF, g3, Refl(), three.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::r9, 0, g4, Refl(), four.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::rax, 9, g5, Refl(), four.snd, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), Refl(), Refl(), Refl())))))))
             },
         }
     }
@@ -1251,10 +1251,34 @@ namespace Native {
         eq_subst_l(λ(rs: List<Range>) => (rs ++ o.given).any(λ r => Linux::Fills::within(r.start, r.size, a)), one_, Rights::or_left(_, _, leb_true(_, _, h)))
     }
 
+    theorem asks_pages_bounds(s: Space, start, size: BitVec(64), right: asks_pages(s, start, size)):
+        (0 < start.toNat())
+            ∧ (mod(start.toNat(), 4096) = 0)
+            ∧ (0 < size.toNat())
+            ∧ (mod(size.toNat(), 4096) = 0)
+            ∧ (start.toNat() + size.toNat() <= pow(2, 47))
+    {
+        let both_ := both_true(_, _, right);
+        let first := both_true(_, _, both_.fst);
+        let more := both_true(_, _, first.snd);
+        let aligned := both_true(_, _, both_.snd);
+        let size_ok := both_true(_, _, aligned.snd);
+        have begins: start.toNat() = Space::first.toNat() + 8 * s.words.len() := same_sound(_, _, first.fst);
+        have whole: size.toNat() = 8 * div(size.toNat(), 8) := same_sound(_, _, more.fst);
+        have room: s.words.len() + div(size.toNat(), 8) <= Space::most := le_of_leb(_, _, more.snd);
+        have start_first: Space::first.toNat() = 0x10_0000_0000 := Refl();
+        have most_is: Space::most = 0x400_0000_0000 := Refl();
+        have upper: pow(2, 47) = 0x8000_0000_0000 := Refl();
+        have start_mod: mod(start.toNat(), 4096) = 0 := same_sound(_, _, aligned.fst);
+        have size_pos: 1 <= size.toNat() := le_of_leb(_, _, size_ok.fst);
+        have size_mod: mod(size.toNat(), 4096) = 0 := same_sound(_, _, size_ok.snd);
+        ⟨by omega, start_mod, by omega, size_mod, by omega⟩
+    }
+
     theorem more_facts(
         { own: Rights }, f: Frame(own), A: Areas(own, f, changing(LinuxCall::more.summary().wrote)),
         vs: Vals(LinuxCall::more.params()),
-        next: comes_next(vs.fst, vs.snd.fst, vs.snd.snd.fst),
+        right: asks_pages(vs.fst, vs.snd.fst, vs.snd.snd.fst),
         regs: ℕ → Bits(64), o: World, x: View,
         reg: ∀ l < 15, reg_words(x.gpr)(l) = regs(l),
         given: GivenInside(A, 0, LinuxCall::more.convention(), LinuxCall::more.params(), vs, entered(f, regs, Memory::mk(x.mem, o))),
@@ -1262,6 +1286,8 @@ namespace Native {
         let s := vs.fst;
         let start := vs.snd.fst;
         let size := vs.snd.snd.fst;
+        let next: comes_next(s, start, size) := both_true(_, _, right).fst;
+        let bounds := asks_pages_bounds(s, start, size, right);
         let r := LinuxCall::more.request()(vs);
         have lies: SpaceLies(A.at_, s, Memory::mk(x.mem, o)) := given.fst.snd;
         have rdi: x.gpr.rdi = start := reg(4, le_of_leb(_, _, Refl())).trans(whole_word(_, start, given.snd.fst));
@@ -1272,8 +1298,25 @@ namespace Native {
         CallFacts::mk(
             λ w _ at_call here => {
                 let set := at_call.gpr;
-                let asking :=
-                    Linux::Growing(here = here, number = map_eq(λ(g: Gprs) => g.rax, _, _, set), start = map_eq(λ(g: Gprs) => g.rdi, _, _, set).trans(rdi), size = map_eq(λ(x: Bits(64)) => x.toNat(), _, _, map_eq(λ(g: Gprs) => g.rsi, _, _, set).trans(rsi)), meant = ⟨map_eq(λ(g: Gprs) => g.rdx, _, _, set), ⟨map_eq(λ(g: Gprs) => g.r10, _, _, set), ⟨map_eq(λ(g: Gprs) => g.r8, _, _, set), map_eq(λ(g: Gprs) => g.r9, _, _, set)⟩⟩⟩);
+                have w_rdi: w.gpr.rdi = start := map_eq(λ(g: Gprs) => g.rdi, _, _, set).trans(rdi);
+                have w_rsi: w.gpr.rsi = size := map_eq(λ(g: Gprs) => g.rsi, _, _, set).trans(rsi);
+                let asking := Linux::Growing(
+                    here = here,
+                    number = map_eq(λ(g: Gprs) => g.rax, _, _, set),
+                    start = w_rdi,
+                    size = map_eq(λ(x: Bits(64)) => x.toNat(), _, _, w_rsi),
+                    meant = ⟨
+                        map_eq(λ(g: Gprs) => g.rdx, _, _, set),
+                        map_eq(λ(g: Gprs) => g.r10, _, _, set),
+                        map_eq(λ(g: Gprs) => g.r8, _, _, set),
+                        map_eq(λ(g: Gprs) => g.r9, _, _, set),
+                        eq_subst_l(λ(p: Bits(64)) => 0 < p.toNat(), w_rdi, bounds.left),
+                        eq_subst_l(λ(p: Bits(64)) => mod(p.toNat(), 4096) = 0, w_rdi, bounds.right.left),
+                        eq_subst_l(λ(n: Bits(64)) => 0 < n.toNat(), w_rsi, bounds.right.right.left),
+                        eq_subst_l(λ(n: Bits(64)) => mod(n.toNat(), 4096) = 0, w_rsi, bounds.right.right.right.left),
+                        eq_subst_l(λ(p: Bits(64)) => p.toNat() + w.gpr.rsi.toNat() <= pow(2, 47), w_rdi, eq_subst_l(λ(n: Bits(64)) => start.toNat() + n.toNat() <= pow(2, 47), w_rsi, bounds.right.right.right.right)),
+                    ⟩,
+                );
                 Asking::mk(asking.asks(), asking.is, Refl(), Refl())
             },
             λ _ => Refl(),

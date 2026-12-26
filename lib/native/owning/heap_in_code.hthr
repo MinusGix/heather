@@ -120,7 +120,7 @@ theorem not_zero(n: u64, { size: ℕ }, is: size = n.toNat(), some: 0 < size): �
 
 // It hasn't got the words for `n`, after what it was asked for until now. Each memory has its own reasons (`Short`).
 fn no_more<M: Remembers>(s, m: M, n: Native::Owning::InHeap::Wanted) → Sort {
-    ∃ log: List<Ask>, ∃ cs: Contents, M.Now(s, log, m, cs) ∧ M.Short(s, [Ask::took(Native::Owning::InHeap::words_for(n.w, n.count)), ..log])
+    ∃ log: List<Ask>, ∃ cs: Contents, M.Now(s, log, m, cs) ∧ M.Short(s, m, [Ask::took(Native::Owning::InHeap::words_for(n.w, n.count)), ..log])
 }
 
 fn the_heap<M: Remembers>(
@@ -175,7 +175,7 @@ theorem take_answered<M: Remembers>(
 {
     match r generalizing (does_, says) {
         None =>
-            Inr(⟨Native::Owning::InHeap::Took_none::mk(0, after, ⟨fits, HasBlocks::mk(h.log, h.cs, says.now, h.same_)⟩, does_), Inr(⟨h.log, h.cs, says.now, eq_subst_r(λ(n: ℕ) => M.Short(s, [Ask::took(n), ..h.log]), enough, says.why)⟩)⟩),
+            Inr(⟨Native::Owning::InHeap::Took_none::mk(0, after, ⟨fits, HasBlocks::mk(h.log, h.cs, says.now, h.same_)⟩, does_), Inr(⟨h.log, h.cs, says.now, eq_subst_r(λ(n: ℕ) => M.Short(s, after, [Ask::took(n), ..h.log]), enough, says.why)⟩)⟩),
         Some(at_) => {
             have ⟨many, packed⟩ :=
                 Native::Owning::InHeap::packed_new(w, says.found, Native::Owning::InHeap::both_(a, b), says.long.trans(enough));

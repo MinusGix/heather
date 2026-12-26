@@ -149,8 +149,8 @@ fn Rest(limit: u64, out0: Output, k: ℕ, out: Output, xs: List<u64>) → Sort {
 
 // The memory was asked for more than it could give when the list had `room_at(step)` primes. What is
 // printed is the beginning of what `print_primes` prints.
-fn Gave_up<M: Remembers>(s: M, limit: u64, out0, out: Output) → Sort {
-    Began(out, print_primes(out0, limit)) ∧ ∃ step: ℕ, room_at(step) < limit.toNat() ∧ M.Short(s, next_asked(step))
+fn Gave_up<M: Remembers>(s, h: M, limit: u64, out0, out: Output) → Sort {
+    Began(out, print_primes(out0, limit)) ∧ ∃ step: ℕ, room_at(step) < limit.toNat() ∧ M.Short(s, h, next_asked(step))
 }
 
 // After `k` rounds the list has the same primes, or there was no room for one.
@@ -164,7 +164,7 @@ struct Going<M: Remembers>(s: M, limit: u64, out0: Output, k: ℕ, h: M, out: Ou
 fn Along<M: Remembers>(s: M, limit: u64, out0: Output, k: ℕ, h: M, out: Output, v: VecAt, fine: Bool) → Type {
     match fine {
         true => Going(s, limit, out0, k, h, out, v),
-        false => Gave_up(s, limit, out0, out),
+        false => Gave_up(s, h, limit, out0, out),
     }
 }
 
@@ -267,10 +267,10 @@ theorem rounds_right<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, 
 
 // **In any memory it returns `true` and prints what `print_primes` prints. Or it returns `false`, has printed
 // the beginning of that, and the memory says why it couldn't give more.**
-fn Prints<M: Remembers>(s: M, limit: u64, out0: Output, fine: Bool, out: Output) → Sort {
+fn Prints<M: Remembers>(s, h: M, limit: u64, out0: Output, fine: Bool, out: Output) → Sort {
     match fine {
         true => out = print_primes(out0, limit),
-        false => Gave_up(s, limit, out0, out),
+        false => Gave_up(s, h, limit, out0, out),
     }
 }
 
@@ -288,7 +288,7 @@ theorem Going::ends<M: Remembers>(
 theorem Along::prints<M: Remembers>(
     { s, h: M }, { limit: u64 }, { out0, out: Output }, { v: VecAt }, fine: Bool,
     a: Along(s, limit, out0, limit.toNat(), h, out, v, fine),
-): Prints(s, limit, out0, fine, out) {
+): Prints(s, h, limit, out0, fine, out) {
     match fine {
         false => a,
         true => {
@@ -303,16 +303,18 @@ theorem print_primes_right<M: Remembers>(
     { s, h: M }, { bs: Contents },
     now: M.Now(s, [], h, bs),
     limit: u64, out: Output,
-): Prints(s, limit, out, print_primes_on(h, out, limit).fst, print_primes_on(h, out, limit).snd.snd) {
+):
+    Prints(s, print_primes_on(h, out, limit).snd.fst, limit, out, print_primes_on(h, out, limit).fst, print_primes_on(h, out, limit).snd.snd)
+{
     have all := rounds_right(now, limit, out).prints(_);
     rw(print_primes_on);
     all
 }
 
 theorem Prints::all<M: Remembers>(
-    { s: M }, { limit: u64 }, { out0: Output }, fine: Bool, out: Output,
-    says: Prints(s, limit, out0, fine, out),
-    never: ¬Gave_up(s, limit, out0, out),
+    { s, h: M }, { limit: u64 }, { out0: Output }, fine: Bool, out: Output,
+    says: Prints(s, h, limit, out0, fine, out),
+    never: ¬Gave_up(s, h, limit, out0, out),
 ): fine = true ∧ out = print_primes(out0, limit) {
     match fine {
         true => ⟨Refl(), says⟩,

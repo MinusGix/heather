@@ -279,7 +279,7 @@ theorem Arena::taken(
     t: Arena::Now(all, s, log, h, bs),
     n: u64,
 ):
-    Takes(λ log h bs => Arena::Now(all, s, log, h, bs), s.Short(), log, bs, n.toNat(), Arena::take(h, n).fst, Arena::take(h, n).snd)
+    Takes(λ log h bs => Arena::Now(all, s, log, h, bs), λ _ log => s.Short(log), log, bs, n.toNat(), Arena::take(h, n).fst, Arena::take(h, n).snd)
 {
     have size := one_at_least_is(n);
     have next := t.next;
@@ -340,7 +340,7 @@ theorem Arena::place(
 
 instance({ all: u64 }) Remembers<Arena(all)> {
     Now := λ s log h bs => Arena::Now(all, s, log, h, bs),
-    Short := Arena::Short,
+    Short := λ s _ log => Arena::Short(s, log),
     taken := Arena::taken,
     given := λ s log h bs t b n ws had long => Arena::Now::mk(t.next, t.rows.without(b.toNat())),
     read := λ s log h bs t b i ws had low => {

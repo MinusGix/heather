@@ -325,13 +325,13 @@ register native Native::space_give::native;
 
 // # The request to Linux
 
-fn space_ask(s: &mut Space, start, size: u64, next: Native::comes_next(s, start, size)) → u64 {
+fn space_ask(s: &mut Space, start, size: u64, next: Native::asks_pages(s, start, size)) → u64 {
     let got := Thing::ask(s.linux, Linux::Request::memory(start, size.toNat()));
     s := Native::after_answer(s, start, size, got.fst, got.snd);
     got.fst.word
 }
 
-fn space_ask_types(s: &mut Space, start, size: u64, next: Native::comes_next(s, start, size)) → u64 { 0 }
+fn space_ask_types(s: &mut Space, start, size: u64, next: Native::asks_pages(s, start, size)) → u64 { 0 }
 
 fn space_ask_types::native → Native(space_ask_types) { by read }
 
@@ -347,7 +347,7 @@ namespace Native {
     }
 
     // The program may ask this, so there is an answer.
-    theorem may_ask_more(s: Space, start, size: u64, next: comes_next(s, start, size)):
+    theorem may_ask_more(s: Space, start, size: u64, next: asks_pages(s, start, size)):
         asks_more.does()((s, (start, (size, ())))) = Some(Inl((space_ask(s, start, size, next).fst, (space_ask(s, start, size, next).snd, ()))))
     {
         cong(
@@ -397,16 +397,37 @@ theorem next_room(
     by omega
 }
 
+theorem next_page_aligned(
+    h: Growing, count: u64,
+    aligned: ((h.long >> 9) << 9) = h.long, some: 1 <= count, few: count <= most_pages,
+): Native::page_aligned(Space::address(h.long), 4096 * count) {
+    have start := next_start(h.long, h.known, h.small);
+    have first: Space::first.toNat() = 0x10_0000_0000 := Refl();
+    have known := h.known;
+    have small := h.small;
+    have q: (h.long >> 9).toNat() = h.long.toNat() / 512 := by omega;
+    have p: ((h.long >> 9) << 9).toNat() = (h.long >> 9).toNat() * 512 := by omega;
+    have shifted: ((h.long >> 9) << 9).toNat() = h.long.toNat() := cong(λ(x: u64) => x.toNat(), _, _, aligned);
+    have low: count.toNat() <= 0x2_0000_0000 := few;
+    have pos: 1 <= count.toNat() := some;
+    have start_mod: mod(Space::address(h.long).toNat(), 4096) = 0 := by omega;
+    have size_pos: 1 <= (4096 * count).toNat() := by omega;
+    have size_mod: mod((4096 * count).toNat(), 4096) = 0 := by omega;
+    Bool::and_true_of(_, _, eq_subst_l(λ(n: ℕ) => same(n, 0), start_mod, Refl()), Bool::and_true_of(_, _, leb_true(_, _, size_pos), eq_subst_l(λ(n: ℕ) => same(n, 0), size_mod, Refl())))
+}
+
 theorem comes_behind(
     h: Growing, count: u64,
-    few: count <= most_pages,
+    aligned: ((h.long >> 9) << 9) = h.long, some: 1 <= count, few: count <= most_pages,
     low: 512 * count <= most_words - h.long,
-): Native::comes_next(h.space, Space::address(h.long), 4096 * count) {
+): Native::asks_pages(h.space, Space::address(h.long), 4096 * count) {
     let words := next_words(count, few);
     have start := next_start(h.long, h.known, h.small);
     have room: h.space.words.len() + div((4096 * count).toNat(), 8) <= Space::most :=
         eq_subst_l(λ(n: ℕ) => h.space.words.len() + n <= Space::most, words.left, eq_subst_r(λ(n: ℕ) => n + (512 * count).toNat() <= Space::most, h.known, next_room(count, h.long, few, low, h.small)));
-    Bool::and_true_of(_, _, eq_subst_l(λ(n: ℕ) => same(n, Space::first.toNat() + 8 * h.space.words.len()), start, same_self(_)), Bool::and_true_of(_, _, eq_subst_r(λ(n: ℕ) => same((4096 * count).toNat(), n), words.right, same_self(_)), leb_true(_, _, room)))
+    have next: Native::comes_next(h.space, Space::address(h.long), 4096 * count) :=
+        Bool::and_true_of(_, _, eq_subst_l(λ(n: ℕ) => same(n, Space::first.toNat() + 8 * h.space.words.len()), start, same_self(_)), Bool::and_true_of(_, _, eq_subst_r(λ(n: ℕ) => same((4096 * count).toNat(), n), words.right, same_self(_)), leb_true(_, _, room)));
+    Bool::and_true_of(_, _, next, next_page_aligned(h, count, aligned, some, few))
 }
 
 // Both proofs in it say how long it is, and there is one proof of each.
@@ -437,15 +458,18 @@ theorem longer_now(
 
 // What Linux gave has the length that was asked for.
 theorem asked_words(
-    h: Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long,
-    yes: space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, few, low)).fst = Space::address(h.long),
-): Longer(h, count, space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, few, low)).snd) {
+    h: Growing, count: u64, aligned: ((h.long >> 9) << 9) = h.long, some: 1 <= count, few: count <= most_pages,
+    low: 512 * count <= most_words - h.long,
+    yes: space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, aligned, some, few, low)).fst = Space::address(h.long),
+):
+    Longer(h, count, space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, aligned, some, few, low)).snd)
+{
     let start := Space::address(h.long);
     let a := Thing::ask(h.space.linux, Linux::Request::memory(start, (4096 * count).toNat())).fst;
     let new := words_of(a.bytes, div((4096 * count).toNat(), 8));
     have said: a.word = start := yes;
     have equal: a.word.eq_bit(start) := eq_subst_l(λ(x: u64) => x.eq_bit(start), said, same_self(start.toNat()));
-    have is: space_ask(h.space, start, 4096 * count, comes_behind(h, count, few, low)).snd.words = h.space.words ++ new := cong(
+    have is: space_ask(h.space, start, 4096 * count, comes_behind(h, count, aligned, some, few, low)).snd.words = h.space.words ++ new := cong(
         λ(b: Bool) => match b {
             true => h.space.words ++ new,
             false => h.space.words,
@@ -466,15 +490,16 @@ theorem not_same_word(a, b: u64, no: ¬(a = b)): a.eq_bit(b) = false {
 
 // Linux said no, so nothing has changed.
 theorem not_longer(
-    h: Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long,
-    no: ¬(space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, few, low)).fst = Space::address(h.long)),
+    h: Growing, count: u64, aligned: ((h.long >> 9) << 9) = h.long, some: 1 <= count, few: count <= most_pages,
+    low: 512 * count <= most_words - h.long,
+    no: ¬(space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, aligned, some, few, low)).fst = Space::address(h.long)),
 ):
-    h.long.toNat() = space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, few, low)).snd.words.len()
+    h.long.toNat() = space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, aligned, some, few, low)).snd.words.len()
 {
     let start := Space::address(h.long);
     let a := Thing::ask(h.space.linux, Linux::Request::memory(start, (4096 * count).toNat())).fst;
     let new := words_of(a.bytes, div((4096 * count).toNat(), 8));
-    have is: space_ask(h.space, start, 4096 * count, comes_behind(h, count, few, low)).snd.words = h.space.words := cong(
+    have is: space_ask(h.space, start, 4096 * count, comes_behind(h, count, aligned, some, few, low)).snd.words = h.space.words := cong(
         λ(b: Bool) => match b {
             true => h.space.words ++ new,
             false => h.space.words,
@@ -486,14 +511,22 @@ theorem not_longer(
     h.known.trans(cong(λ(ws: List<u64>) => ws.len(), _, _, is.symm))
 }
 
-fn growing_grow(h: &mut Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long) → Bool {
-    let got := space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, few, low));
+fn growing_grow(
+    h: &mut Growing,
+    count: u64,
+    aligned: ((h.long >> 9) << 9) = h.long,
+    some: 1 <= count,
+    few: count <= most_pages,
+    low: 512 * count <= most_words - h.long,
+) → Bool {
+    let got :=
+        space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, aligned, some, few, low));
     if yes: got.fst = Space::address(h.long) {
-        let now := asked_words(h, count, few, low, yes);
+        let now := asked_words(h, count, aligned, some, few, low, yes);
         h := Growing::mk(got.snd, h.long + 512 * count, now.known, now.small);
         true
     } else {
-        h := Growing::mk(got.snd, h.long, not_longer(h, count, few, low, yes), h.small);
+        h := Growing::mk(got.snd, h.long, not_longer(h, count, aligned, some, few, low, yes), h.small);
         false
     }
 }
@@ -527,7 +560,8 @@ theorem grown_no(
 ): h.grown(count, few, low, r, space, says) = (false, Growing::mk(t, h.long, known, h.small)) {
     match r {
         true => impossible_tf(is),
-        false => cong(λ(g: Growing) => (false, g), _, _, same_growing(space, t, same, h.long, _, _, known, h.small)),
+        false =>
+            cong(λ(g: Growing) => (false, g), _, _, same_growing(space, t, same, h.long, _, _, known, h.small)),
     }
 }
 
@@ -535,7 +569,7 @@ theorem grown_no(
 theorem same_request(
     s: Space, at, pages: u64,
     few: pages <= most_pages,
-    next: Native::comes_next(s, Space::address(at), 4096 * pages),
+    next: Native::asks_pages(s, Space::address(at), 4096 * pages),
     yes: space_ask(s, Space::address(at), 4096 * pages, next).fst = Space::address(at),
 ): Space::grow(s, at, pages) = (true, space_ask(s, Space::address(at), 4096 * pages, next).snd) {
     let a := Thing::ask(s.linux, Space::request(at, pages)).fst;
@@ -562,7 +596,7 @@ theorem same_request(
 theorem same_no(
     s: Space, at, pages: u64,
     few: pages <= most_pages,
-    next: Native::comes_next(s, Space::address(at), 4096 * pages),
+    next: Native::asks_pages(s, Space::address(at), 4096 * pages),
     no: ¬(space_ask(s, Space::address(at), 4096 * pages, next).fst = Space::address(at)),
 ): Space::grow(s, at, pages) = (false, space_ask(s, Space::address(at), 4096 * pages, next).snd) {
     let a := Thing::ask(s.linux, Space::request(at, pages)).fst;
@@ -585,16 +619,17 @@ theorem same_no(
 }
 
 theorem calls_grow(
-    h: Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long,
-): Growing::grow(h, count, few, low) = growing_grow(h, count, few, low) {
-    let next := comes_behind(h, count, few, low);
+    h: Growing, count: u64, aligned: ((h.long >> 9) << 9) = h.long, some: 1 <= count, few: count <= most_pages,
+    low: 512 * count <= most_words - h.long,
+): Growing::grow(h, count, aligned, some, few, low) = growing_grow(h, count, aligned, some, few, low) {
+    let next := comes_behind(h, count, aligned, some, few, low);
     rw(growing_grow);
     if yes: space_ask(h.space, Space::address(h.long), 4096 * count, next).fst = Space::address(h.long) {
         have is := same_request(h.space, h.long, count, few, next, yes);
-        grown_yes(h, count, few, low, _, _, _, cong(λ(p: Bool × Space) => p.fst, _, _, is), _, cong(λ(p: Bool × Space) => p.snd, _, _, is), asked_words(h, count, few, low, _))
+        grown_yes(h, count, few, low, _, _, _, cong(λ(p: Bool × Space) => p.fst, _, _, is), _, cong(λ(p: Bool × Space) => p.snd, _, _, is), asked_words(h, count, aligned, some, few, low, _))
     } else {
         have is := same_no(h.space, h.long, count, few, next, yes);
-        grown_no(h, count, few, low, _, _, _, cong(λ(p: Bool × Space) => p.fst, _, _, is), _, cong(λ(p: Bool × Space) => p.snd, _, _, is), not_longer(h, count, few, low, _))
+        grown_no(h, count, few, low, _, _, _, cong(λ(p: Bool × Space) => p.fst, _, _, is), _, cong(λ(p: Bool × Space) => p.snd, _, _, is), not_longer(h, count, aligned, some, few, low, _))
     }
 }
 
@@ -842,7 +877,9 @@ theorem no_words({ s: Space }, none: s.words = []): (0: u64).toNat() = s.words.l
 theorem none_is_few: (0: u64).toNat() <= Space::most { by omega }
 
 // The memory that grows, with nothing in it yet.
-fn begun(memory: Space, none: memory.words = []) → Growing { Growing::mk(memory, 0, no_words(none), none_is_few) }
+fn begun(memory: Space, none: memory.words = []) → Growing {
+    Growing::mk(memory, 0, no_words(none), none_is_few)
+}
 
 // So it is the one of `Growing::new`.
 theorem begun_is(linux: Thing): begun(Space { words: [], linux: linux }, Refl()) = Growing::new(linux) {

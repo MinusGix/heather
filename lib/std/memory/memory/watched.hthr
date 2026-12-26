@@ -87,7 +87,7 @@ theorem Watched::taken<M: Remembers>(
     n: u64, r: Option<u64>, after: M,
     t: Takes(M.Now(s.memory), M.Short(s.memory), log, bs, n.toNat(), r, after),
 ):
-    Takes(λ(log: List<Ask>) (h: Watched<M>) (bs: Contents) => Watched::Now(s, log, h, bs), λ(log: List<Ask>) => M.Short(s.memory, log), log, bs, n.toNat(), r, h.note(n, r, after))
+    Takes(λ(log: List<Ask>) (h: Watched<M>) (bs: Contents) => Watched::Now(s, log, h, bs), λ(h: Watched<M>) (log: List<Ask>) => M.Short(s.memory, h.memory, log), log, bs, n.toNat(), r, h.note(n, r, after))
 {
     match r {
         None => NoBlock::mk(Watched::Now::mk(t.now, now.noted), t.why),
@@ -99,7 +99,7 @@ theorem Watched::taken<M: Remembers>(
 // **Whatever a memory promises, it promises when it is watched.**
 instance<M: Remembers> Remembers<Watched<M>> {
     Now := λ s log h bs => Watched::Now(s, log, h, bs),
-    Short := λ s log => M.Short(s.memory, log),
+    Short := λ s h log => M.Short(s.memory, h.memory, log),
     taken := λ s log h bs now n => Watched::taken(s, log, h, bs, now, n, _, _, M.taken(s.memory, log, h.memory, bs, now.inside, n)),
     given := λ s log h bs now b n ws had long => Watched::Now::mk(M.given(s.memory, log, h.memory, bs, now.inside, b, n, ws, had, long), cong(λ(l: List<Ask>) => [Ask::gave(n.toNat()), ..l], _, _, now.noted)),
     read := λ s log h bs now b i ws had low => M.read(s.memory, log, h.memory, bs, now.inside, b, i, ws, had, low),

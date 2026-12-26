@@ -22,10 +22,13 @@ import self::held;
 import self::taking;
 
 // The block at `b` is gone, and all others are as before.
-struct Without(ps: List<Piece>, b: ℕ, after: Growing) {
+struct Without(h: Growing, ps: List<Piece>, b: ℕ, after: Growing) {
     qs: List<Piece>,
     held: Held(after.space.words, after.long.toNat(), qs),
     blocks: ∀ c: ℕ, look(qs)(c) = (look(ps).with (b, None))(c),
+    same_len: qs.len() = ps.len(),
+    long: after.long = h.long,
+    linux: after.space.linux = h.space.linux,
 }
 
 theorem Growing::give_piece_right(
@@ -40,7 +43,7 @@ theorem Growing::give_piece_right(
     had: p.heap.block(c.toNat()) = Some(ws),
     size_is: ws.len() = n.toNat(),
     t: PieceThere(start, p.count, h.long),
-): Without(ps, p.start + c.toNat(), Growing::give_piece(h, start, p.count, c, n, t)) {
+): Without(h, ps, p.start + c.toNat(), Growing::give_piece(h, start, p.count, c, n, t)) {
     let size := 512 * p.count;
     let f := λ(ws: List<u64>) (long: ws.len() = size.toNat()) => piece_give(ws, p.count, c, n, t.region, long);
     let keeps: (∀ ws: List<u64>, ∀ long: ws.len() = size.toNat(), f(ws, long).snd.len() = size.toNat()) :=
@@ -59,6 +62,7 @@ theorem Growing::give_piece_right(
     let gone := p.heap.give(c.toNat(), ws.len());
     have says: gone.room = Room::give(p.heap.room, c, n) := State::give_says(p.heap, c, n, ws, had, size_is);
     let after := Growing::give_piece(h, start, p.count, c, n, t);
+    have ⟨_, linux⟩ := Space::on_first(h.space, start, size, h.has(t.there), f);
     have on := h.on_words(start, size, t.there, f, keeps);
     have same: f(part, Space::part_len(h.space, start, size, h.has(t.there))).snd = gone.room.pages.words :=
         Eq::trans(cong(λ(r: Room<Alone(p.count), p.count>) => Room::give(r, c, n).pages.words, _, _, piece_is(p.heap.room, part, t.region, _, words)), cong(λ(r: Room<Alone(p.count), p.count>) => r.pages.words, _, _, says));
@@ -76,7 +80,10 @@ theorem Growing::give_piece_right(
             rw(now);
             held.changed(i, p, q, at, Refl(), Refl(), _, here, others)
         },
-        blocks: λ d => look_changed(ps, held.order, i, p, q, at, Refl(), Refl(), c.toNat(), State::block_low(p.heap, _, ws, had), None, State::give_right(p.heap, c.toNat(), ws, had), d)
+        blocks: λ d => look_changed(ps, held.order, i, p, q, at, Refl(), Refl(), c.toNat(), State::block_low(p.heap, _, ws, had), None, State::give_right(p.heap, c.toNat(), ws, had), d),
+        same_len: length_replace(_, _, _),
+        long: Refl(),
+        linux: linux
     }
 }
 
@@ -94,11 +101,11 @@ theorem Growing::give_to_right(
     ws: List<u64>,
     had: p.heap.block(b.toNat() - p.start) = Some(ws),
     size_is: ws.len() = n.toNat(),
-): Without(ps, b.toNat(), Growing::give_to(h, start, p.count, b, n)) {
+): Without(h, ps, b.toNat(), Growing::give_to(h, start, p.count, b, n)) {
     have c: (b - start).toNat() = b.toNat() - p.start := by omega;
     have there: p.start + (b - start).toNat() = b.toNat() := by omega;
     rw(Growing::give_to);
-    Bool::if_both(is_piece(start, p.count, h.long), λ y => Growing::give_piece(h, start, p.count, b - start, n, piece_there(y)), λ _ => h, λ after => Without(ps, b.toNat(), after), λ y => eq_subst_r(λ(m: ℕ) => Without(ps, m, Growing::give_piece(h, start, p.count, b - start, n, piece_there(y))), there, h.give_piece_right(ps, held, i, p, at, start, is, fits, b - start, n, ws, eq_subst_l(λ(m: ℕ) => p.heap.block(m) = Some(ws), c, had), size_is, piece_there(y))), λ no => false_elim(clash(Eq::trans(no, yes))))
+    Bool::if_both(is_piece(start, p.count, h.long), λ y => Growing::give_piece(h, start, p.count, b - start, n, piece_there(y)), λ _ => h, λ after => Without(h, ps, b.toNat(), after), λ y => eq_subst_r(λ(m: ℕ) => Without(h, ps, m, Growing::give_piece(h, start, p.count, b - start, n, piece_there(y))), there, h.give_piece_right(ps, held, i, p, at, start, is, fits, b - start, n, ws, eq_subst_l(λ(m: ℕ) => p.heap.block(m) = Some(ws), c, had), size_is, piece_there(y))), λ no => false_elim(clash(Eq::trans(no, yes))))
 }
 
 // # Finding the piece
@@ -106,7 +113,7 @@ theorem Growing::give_to_right(
 fn Given_back(h: Growing, ps: List<Piece>, b: ℕ, at, k: ℕ, after: Growing, found: Bool) → Type {
     match found {
         false => (after = h) × (k <= at),
-        true => Without(ps, b, after),
+        true => Without(h, ps, b, after),
     }
 }
 
@@ -183,7 +190,7 @@ theorem given_end(
     low: at < ps.len(),
     after: Growing, found: Bool,
     all: Given_back(h, ps, b, at, k, after, found),
-): Without(ps, b, after) {
+): Without(h, ps, b, after) {
     match found {
         true => all,
         false => {
@@ -199,7 +206,7 @@ theorem Growing::give_right(
     b, n: u64, ws: List<u64>,
     had: look(ps)(b.toNat()) = Some(ws),
     size_is: ws.len() = n.toNat(),
-): Without(ps, b.toNat(), Growing::give(h, b, n)) {
+): Without(h, ps, b.toNat(), Growing::give(h, b, n)) {
     let k := h.pieces();
     have size: k.toNat() = ps.len() := Has_pieces::pieces(h, ps, Inr(held));
     let f := find_piece(ps, b.toNat(), ws, had);

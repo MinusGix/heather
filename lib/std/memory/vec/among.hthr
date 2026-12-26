@@ -93,7 +93,7 @@ struct Pushed<M: Remembers>(s: M, bs: Contents, v, after: VecAt, xs: List<u64>, 
 struct Not_pushed<M: Remembers>(s: M, log: List<Ask>, bs: Contents, v, after: VecAt, h: M) {
     now: M.Now(s, log, h, bs),
     same: after = v,
-    why: M.Short(s, [Ask::took(v.next_room().toNat()), ..log]),
+    why: M.Short(s, h, [Ask::took(v.next_room().toNat()), ..log]),
 }
 
 fn PushAmong<M: Remembers>(

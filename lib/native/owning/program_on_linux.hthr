@@ -9,6 +9,9 @@
 // `program_in_memory` is the same for a room of a fixed size.
 // docs/native/push-to-memory.md
 import std::world::tell;
+import std::memory::space;
+import std::memory::memory::growing::linux;
+import std::memory::memory::growing::right;
 import self::start_on_linux;
 import self::program_in_memory;
 import native::whole;
@@ -238,7 +241,7 @@ namespace Native {
                 x: Left([back_types(true, m.ks)]),
                 ran: Returns(program_of(olds))(main_behind(m.main, m.front(), m.ks), mine(m.front(), m.ks, before, lent), x),
             ):
-                ∃ r: Back_on(m.ks), Returns(program_of(parts))(m.routine(), given_on(m.front(), m.ks, linux, before, lent), Inl(r)) ∧ Ends_on(m.ks, m.at_, linux, x, r)
+                ∃ r: Back_on(m.ks), Returns(program_of(parts))(m.routine(), given_on(m.front(), m.ks, linux, before, lent), Inl(r)) ∧ Ends_with(m.ks, m.at_, x, r, Ran_out_on(program_of(olds), main_behind(m.main, m.front(), m.ks), mine(m.front(), m.ks, before, lent), linux, linux_on(r)))
             {
                 start_on_right(program_of(olds), parts, G, step_on_linux(t), m.main, m.name, m.front(), m.ks, m.at_, has_start(t), t.plan, bare_front(m.room), linux, before, lent, x, ran)
             }
@@ -259,15 +262,16 @@ namespace Native {
             fn memory_of(o: World) → std::world::thing::Thing { o.thing(Lent::memory.about()) }
 
             // `runs_on_linux` for all that a program can find when it starts. For each kind of room both sides are written the same. `P` is
-            // what is known of the old `main`, and `W` the reason to end early.
+            // what is known of the old `main`, and `W` the reason to end early (parameterized by initial and final Linux memory states).
             theorem in_room(
-                P: native::code::Native::Does, W: std::world::thing::Thing → native::code::Native::Does, q: Program,
+                P: native::code::Native::Does,
+                W: std::world::thing::Thing → std::world::thing::Thing → native::code::Native::Does, q: Program,
                 main, name: ℕ, ks: List<Lent>, at_: ℕ, r: Room,
-                go: ∀ linux: std::world::thing::Thing, ∀ before: Vals(front_of(r)), ∀ lent: Vals(lent_types(ks)), ∀ x: Left([back_types(true, ks)]), P(main_behind(main, front_of(r), ks), mine(front_of(r), ks, before, lent), x) → ∃ y: Back_on(ks), Returns(q)(start_on(name, front_of(r), ks), given_on(front_of(r), ks, linux, before, lent), Inl(y)) ∧ Ends_with(ks, at_, x, y, W(linux)(main_behind(main, front_of(r), ks), mine(front_of(r), ks, before, lent), x)),
+                go: ∀ linux: std::world::thing::Thing, ∀ before: Vals(front_of(r)), ∀ lent: Vals(lent_types(ks)), ∀ x: Left([back_types(true, ks)]), P(main_behind(main, front_of(r), ks), mine(front_of(r), ks, before, lent), x) → ∃ y: Back_on(ks), Returns(q)(start_on(name, front_of(r), ks), given_on(front_of(r), ks, linux, before, lent), Inl(y)) ∧ Ends_with(ks, at_, x, y, W(linux, linux_on(y))(main_behind(main, front_of(r), ks), mine(front_of(r), ks, before, lent), x)),
                 { words: List<Text> }, m: Filled(r, words), o: World, x: Left([back_types(true, ks)]),
                 ran: P(main_routine(main, r, ks, true), main_given(r, ks, m, o), x),
             ):
-                ∃ y: Back_on(ks), Returns(q)(main_routine(name, r, with_memory(ks), true), main_given(r, with_memory(ks), m, o), Inl(y)) ∧ Ends_with(ks, at_, x, y, W(memory_of(o))(main_routine(main, r, ks, true), main_given(r, ks, m, o), x))
+                ∃ y: Back_on(ks), Returns(q)(main_routine(name, r, with_memory(ks), true), main_given(r, with_memory(ks), m, o), Inl(y)) ∧ Ends_with(ks, at_, x, y, W(memory_of(o), linux_on(y))(main_routine(main, r, ks, true), main_given(r, ks, m, o), x))
             {
                 match r {
                     Room::mk(_, count, args, behind) => match count {
@@ -313,15 +317,39 @@ namespace Native {
                 }
             }
 
-            // **The promise: the program does what `main` says, or Linux refused.** `main` is what the source says about the words that the
-            // program was started with, and about its things.
+            // Why the program `olds` starting with `words` and `o` stopped out of memory at final Linux state `after`:
+            // for some valid startup placement of its room/arguments, `olds` requested an allocation whose size hit `Out_of_room`.
+            fn Linux_short(
+                m: Main_on,
+                olds: List<Part>,
+                words: List<Text>,
+                o: World,
+                after: std::world::thing::Thing,
+            ) → Sort {
+                ∃ filled: Filled(m.room, words),
+                    Ran_out_on(program_of(olds), main_routine(m.main, m.room, m.ks, true), main_given(m.room, m.ks, filled, o), memory_of(o), after)
+            }
+
+            // `r` matches what the old `main` says, or the program ended early with `Linux_short`.
+            fn Ends_on(
+                m: Main_on,
+                olds: List<Part>,
+                words: List<Text>,
+                o: World,
+                x: Left([back_types(true, m.ks)]),
+                r: Back_on(m.ks),
+            ) → Sort {
+                Ends_with(m.ks, m.at_, x, r, Linux_short(m, olds, words, o, linux_on(r)))
+            }
+
+            // **The promise: the program does what `main` says, or the growing heap ran out of room on an allocation `main` requested.**
             fn Main_on::promise(
                 m: Main_on,
                 { olds, parts: List<Part> },
                 code: Compiled,
                 main: m.old(olds, code).Main(),
             ) → m.program(parts, code).Promise() {
-                λ words o r => Ends_on(m.ks, m.at_, memory_of(o), Inl(main(words, o)), r)
+                λ words o r => Ends_on(m, olds, words, o, Inl(main(words, o)), r)
             }
 
             // **And it keeps that,** with any arguments and wherever they lie. `Standalone::made_so` says it about the file.
@@ -333,7 +361,11 @@ namespace Native {
             ): m.program(parts, code).Keeps(m.promise(code, main)) {
                 let there: IsPart(parts, m.routine()) :=
                     ⟨got(m.code(), t.can_start), found_part(parts, m.part(t.can_start))(t.own, t.start_at, t.start)⟩;
-                Standalone::Keeps::mk(same_part(m.room, m.name, m.ks, parts, there), λ o words filled => in_room(Returns(program_of(olds)), λ linux _ _ _ => ∃ n: u64, Linux_refused(linux, n), program_of(parts), m.main, m.name, m.ks, m.at_, m.room, λ linux before lent x ran => runs_on_linux(t, linux, before, lent, x, ran), filled, o, Inl(main(words, o)), does.returns(o, words, filled)))
+                Standalone::Keeps::mk(same_part(m.room, m.name, m.ks, parts, there), λ o words filled => {
+                    have ⟨y, ret, ends⟩ :=
+                        in_room(Returns(program_of(olds)), λ linux after f v _ => Ran_out_on(program_of(olds), f, v, linux, after), program_of(parts), m.main, m.name, m.ks, m.at_, m.room, λ linux before lent x ran => runs_on_linux(t, linux, before, lent, x, ran), filled, o, Inl(main(words, o)), does.returns(o, words, filled));
+                    ⟨y, ret, ends.weaken(λ why => ⟨filled, why⟩)⟩
+                })
             }
 
             // # With an output and errors
@@ -342,14 +374,93 @@ namespace Native {
 
             // The promise in the words of `std::world::tell`.
             theorem all_or_refused(
-                x: Vals(back_types(true, [Lent::output, Lent::errors])), linux: std::world::thing::Thing,
+                x: Vals(back_types(true, [Lent::output, Lent::errors])), Why: Sort,
                 r: Back_on([Lent::output, Lent::errors]),
-                h: Ends_on([Lent::output, Lent::errors], 1, linux, Inl(x), r),
-            ): AllOrOutOfMemory(told(x), told_on(r), ∃ n: u64, Linux_refused(linux, n)) {
+                h: Ends_with([Lent::output, Lent::errors], 1, Inl(x), r, Why),
+            ): AllOrOutOfMemory(told(x), told_on(r), Why) {
                 match h {
                     Inl(same_) =>
                         Inl(mapped(told, Or::inl_inj<Vals(back_types(true, [Lent::output, Lent::errors])), Empty>(x, without_memory(r), same_)).symm),
-                    Inr(early) => ends_as_told(x, without_memory(r), ∃ n: u64, Linux_refused(linux, n), early),
+                    Inr(early) => ends_as_told(x, without_memory(r), Why, early),
+                }
+            }
+
+            // # Negative controls: `Linux_short` and `Ends_on` are not vacuous
+
+            // If every allocation `olds` can request fits below `Space::most` and no new Linux memory requests were made,
+            // `Linux_short` is false — so a degenerate binary that exits 71 without calling `mmap` cannot satisfy the promise.
+            theorem linux_short_none(
+                m: Main_on, olds: List<Part>, words: List<Text>, o: World, after: std::world::thing::Thing,
+                same: after.asked = memory_of(o).asked,
+                realistic: ∀ filled: Filled(m.room, words), ∀ depth: ℕ, ∀ n: Wanted, ∀ w: Outside,
+                Asks_to(program_of(olds), depth)(main_routine(m.main, m.room, m.ks, true), main_given(m.room, m.ks, filled, o), n, w)
+                    → 2 * words_for(n.w, n.count) + 2048 <= Space::most,
+            ): ¬Linux_short(m, olds, words, o, after) {
+                λ why => {
+                    have ⟨f0, r0⟩ := why;
+                    have ⟨d0, n0, w0, k0, asks0, k_is0, out0⟩ := r0;
+                    have small := realistic(f0, d0, n0, w0, asks0);
+                    out_of_room_none(same, by omega, out0)
+                }
+            }
+
+            // If Linux granted every appended memory request within capacity and every allocation requested by `olds`
+            // is at most `bound` words, `Linux_short` is false.
+            theorem linux_short_granted(
+                m: Main_on, olds: List<Part>, words: List<Text>, o: World, after: std::world::thing::Thing,
+                reqs: List<Linux::Request>, bound: ℕ,
+                asked: after.asked = memory_of(o).asked ++ reqs,
+                all: All_granted(memory_of(o).answers, reqs),
+                fits: granted_words(memory_of(o).answers, reqs) + 2 * bound + 2048 <= Space::most,
+                few: granted_calls(memory_of(o).answers, reqs) < 255,
+                bounded: ∀ filled: Filled(m.room, words), ∀ depth: ℕ, ∀ n: Wanted, ∀ w: Outside,
+                Asks_to(program_of(olds), depth)(main_routine(m.main, m.room, m.ks, true), main_given(m.room, m.ks, filled, o), n, w)
+                    → words_for(n.w, n.count) <= bound,
+            ): ¬Linux_short(m, olds, words, o, after) {
+                λ why => {
+                    have ⟨f0, r0⟩ := why;
+                    have ⟨d0, n0, w0, k0, asks0, k_is0, out0⟩ := r0;
+                    have small := bounded(f0, d0, n0, w0, asks0);
+                    out_of_room_granted(reqs, asked, all, by omega, few, out0)
+                }
+            }
+
+            // If the source program makes no allocations at all, `Linux_short` is unconditionally false for every `after`.
+            theorem linux_short_never_allocates(
+                m: Main_on, olds: List<Part>, words: List<Text>, o: World, after: std::world::thing::Thing,
+                none: ∀ filled: Filled(m.room, words), ∀ depth: ℕ, ∀ n: Wanted, ∀ w: Outside,
+                ¬Asks_to(program_of(olds), depth)(main_routine(m.main, m.room, m.ks, true), main_given(m.room, m.ks, filled, o), n, w),
+            ): ¬Linux_short(m, olds, words, o, after) {
+                λ why => {
+                    have ⟨f0, r0⟩ := why;
+                    have ⟨d0, n0, w0, _, asks0, _, _⟩ := r0;
+                    none(f0, d0, n0, w0, asks0)
+                }
+            }
+
+            // When `Linux_short` is refuted, `Ends_on` forces the compiled program's observable result to match `x`.
+            theorem ends_on_forces_main(
+                m: Main_on, olds: List<Part>, words: List<Text>, o: World, x: Vals(back_types(true, m.ks)),
+                r: Back_on(m.ks),
+                h: Ends_on(m, olds, words, o, Inl(x), r),
+                not_short: ¬Linux_short(m, olds, words, o, linux_on(r)),
+            ): without_memory(r) = x {
+                match h {
+                    Inl(same_) => Or::inl_inj<Vals(back_types(true, m.ks)), Empty>(x, without_memory(r), same_).symm,
+                    Inr(early) => false_elim(not_short(early.why)),
+                }
+            }
+
+            // Likewise for `AllOrOutOfMemory`: when `Linux_short` is refuted, the program must produce `told(x)`.
+            theorem all_or_out_of_memory_forces_main(
+                m: Main_on, olds: List<Part>, words: List<Text>, o: World,
+                x: Vals(back_types(true, [Lent::output, Lent::errors])), r: Back_on([Lent::output, Lent::errors]),
+                h: AllOrOutOfMemory(told(x), told_on(r), Linux_short(m, olds, words, o, linux_on(r))),
+                not_short: ¬Linux_short(m, olds, words, o, linux_on(r)),
+            ): told_on(r) = told(x) {
+                match h {
+                    Inl(same_) => same_,
+                    Inr(early) => false_elim(not_short(early.proof.proof.right.right.right)),
                 }
             }
         }

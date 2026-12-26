@@ -30,6 +30,7 @@ import std::memory::memory::growing;
 import std::world::thing;
 import self::pieces;
 import self::held;
+import self::linux;
 import self::taking;
 
 // # A new piece has room
@@ -100,45 +101,18 @@ theorem enough_right(c, w: ℕ, large: w + w / 32 + 1 <= c): table_pages(c) + w 
 
 // # What Linux says
 
-// `after` is what became of `linux` when it was asked for some things.
-inductive Later(linux: Thing): Thing → Sort {
-    now: Later(linux, linux),
-    asked(before: Thing, r: Linux::Request, so_far: Later(linux, before)): Later(linux, Thing::ask(before, r).snd),
-}
-
-theorem Later::then({ a, b, c: Thing }, first: Later(a, b), next: Later(b, c)): Later(a, c) {
-    match next {
-        now => first,
-        asked(before, r, _) with (ih) => Later::asked(before, r, ih),
-    }
-}
-
-// Since then it was asked for `pages` more behind word `at`, and it said no.
-fn Said_no(linux: Thing, at, pages: u64) → Sort {
-    ∃ then: Thing, Later(linux, then) ∧ ¬(Thing::ask(then, Space::request(at, pages)).fst.word = Space::address(at))
-}
-
-theorem Said_no::sooner(
-    { a, b: Thing }, { at, pages: u64 },
-    first: Later(a, b),
-    no: Said_no(b, at, pages),
-): Said_no(a, at, pages) {
-    have ⟨then, later, said⟩ := no;
-    ⟨then, first.then(later), said⟩
-}
-
 // The memory has `count` pages more. What it had is as before.
 struct More(h: Growing, count: u64, after: Growing) {
     long: after.long.toNat() = h.long.toNat() + 512 * count.toNat(),
     first: ∀ i < h.long.toNat(), after.space.words.get(i) = h.space.words.get(i),
-    later: Later(h.space.linux, after.space.linux),
+    grew: Grew_from(h, after, 1),
 }
 
 struct NoMore(h: Growing, count: u64, after: Growing) {
     words: after.space.words = h.space.words,
     long: after.long = h.long,
-    later: Later(h.space.linux, after.space.linux),
-    said: Said_no(h.space.linux, h.long, count),
+    grew: Grew_from(h, after, 0),
+    said: Refused(h.space.linux, after.space.linux, h.long.toNat(), h.long, count),
 }
 
 fn GrowSays(h: Growing, count: u64, r: Bool, after: Growing) → Type {
@@ -155,31 +129,91 @@ theorem Space::grow_asks(s: Space, at, pages: u64):
     if yes: Thing::ask(s.linux, Space::request(at, pages)).fst.word = Space::address(at) { Refl() } else { Refl() }
 }
 
-theorem grown_says(
-    h: Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long, r: Bool, space: Space,
-    says: Gives(h.space, h.long, count, r, space),
-    linux: space.linux = Thing::ask(h.space.linux, Space::request(h.long, count)).snd,
-): GrowSays(h, count, h.grown(count, few, low, r, space, says).fst, h.grown(count, few, low, r, space, says).snd) {
-    have later: Later(h.space.linux, space.linux) :=
-        eq_subst_l(λ(t: Thing) => Later(h.space.linux, t), linux, Later::asked(_, _, Later::now));
-    match r {
-        true => More::mk(
-            longer(h.small, few, low).left.trans(cong(λ(n: ℕ) => h.long.toNat() + n, _, _, as_words(few))),
-            λ i inside => {
-                have ⟨new, is, _⟩ := says;
-                cong(λ(ws: List<u64>) => ws.get(i), _, _, is).trans(nth_append_lt(_, _, _, eq_subst_l(λ(n: ℕ) => i < n, h.known, inside)))
-            },
-            later,
-        ),
-        false => NoMore::mk(says.left, Refl(), later, ⟨h.space.linux, Later::now, says.right⟩),
+theorem Space::grow_yes(s: Space, at, pages: u64):
+    Space::grow(s, at, pages).fst = true → Thing::ask(s.linux, Space::request(at, pages)).fst.word = Space::address(at)
+{
+    rw(Space::grow);
+    if yes: Thing::ask(s.linux, Space::request(at, pages)).fst.word = Space::address(at) {
+        λ _ => yes
+    } else {
+        λ no => false_elim(clash(no))
     }
 }
 
-theorem Growing::grow_says(h: Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long):
-    GrowSays(h, count, Growing::grow(h, count, few, low).fst, Growing::grow(h, count, few, low).snd)
+theorem grown_says(
+    h: Growing, count: u64,
+    aligned: ((h.long >> 9) << 9) = h.long, some: 1 <= count,
+    few: count <= most_pages, low: 512 * count <= most_words - h.long, r: Bool, space: Space,
+    says: Gives(h.space, h.long, count, r, space),
+    linux: space.linux = Thing::ask(h.space.linux, Space::request(h.long, count)).snd,
+    yes: r = true → Thing::ask(h.space.linux, Space::request(h.long, count)).fst.word = Space::address(h.long),
+): GrowSays(h, count, h.grown(count, few, low, r, space, says).fst, h.grown(count, few, low, r, space, says).snd) {
+    let req := Space::request(h.long, count);
+    have went: space.linux = h.space.linux.ask_all([req]) := linux;
+    match r {
+        true => {
+            have long_is: (h.long + 512 * count).toNat() = h.long.toNat() + 512 * count.toNat() :=
+                longer(h.small, few, low).left.trans(cong(λ(n: ℕ) => h.long.toNat() + n, _, _, as_words(few)));
+            have ok: next_reply(h.space.linux.answers).word = Space::address(h.long) :=
+                eq_subst_r(λ(rep: Linux::Reply) => rep.word = Space::address(h.long), Thing::ask_fst(h.space.linux, req), yes(Refl()));
+            have gw: granted_words(h.space.linux.answers, [req]) = 512 * count.toNat() := {
+                have step: reply_words(next_reply(h.space.linux.answers), req) = 512 * count.toNat() :=
+                    reply_words_yes(next_reply(h.space.linux.answers), h.long, count, few, ok);
+                have def_: granted_words(h.space.linux.answers, [req]) = reply_words(next_reply(h.space.linux.answers), req) + 0 :=
+                    Refl();
+                by omega
+            };
+            have gc: granted_calls(h.space.linux.answers, [req]) = 1 := {
+                have step: reply_granted(next_reply(h.space.linux.answers), req) = 1 :=
+                    reply_granted_yes(next_reply(h.space.linux.answers), h.long, count, ok);
+                have def_: granted_calls(h.space.linux.answers, [req]) = reply_granted(next_reply(h.space.linux.answers), req) + 0 :=
+                    Refl();
+                by omega
+            };
+            More::mk(
+                long_is,
+                λ i inside => {
+                    have ⟨new, is, _⟩ := says;
+                    cong(λ(ws: List<u64>) => ws.get(i), _, _, is).trans(nth_append_lt(_, _, _, eq_subst_l(λ(n: ℕ) => i < n, h.known, inside)))
+                },
+                Grew_from::mk([req], went, by omega, by omega),
+            )
+        },
+        false => {
+            have no_ok: ¬(next_reply(h.space.linux.answers).word = Space::address(h.long)) :=
+                eq_subst_r(λ(rep: Linux::Reply) => ¬(rep.word = Space::address(h.long)), Thing::ask_fst(h.space.linux, req), says.right);
+            have gw: granted_words(h.space.linux.answers, [req]) = 0 := {
+                have step: reply_words(next_reply(h.space.linux.answers), req) = 0 :=
+                    reply_words_no(next_reply(h.space.linux.answers), h.long, count, no_ok);
+                have def_: granted_words(h.space.linux.answers, [req]) = reply_words(next_reply(h.space.linux.answers), req) + 0 :=
+                    Refl();
+                by omega
+            };
+            have small := h.small;
+            have q: (h.long >> 9).toNat() = h.long.toNat() / 512 := by omega;
+            have p: ((h.long >> 9) << 9).toNat() = (h.long >> 9).toNat() * 512 := by omega;
+            have shifted: ((h.long >> 9) << 9).toNat() = h.long.toNat() :=
+                cong(λ(x: u64) => x.toNat(), _, _, aligned);
+            have mod0: h.long.toNat() % 512 = 0 := by omega;
+            have fits: h.long.toNat() + 512 * count.toNat() <= Space::most := by omega;
+            NoMore::mk(
+                says.left,
+                Refl(),
+                Grew_from::mk([req], went, by omega, by omega),
+                ⟨[], some, mod0, fits, by omega, eq_subst_l(λ(t: Thing) => Later(Thing::ask(h.space.linux, req).snd, t), linux, Later::now), says.right⟩,
+            )
+        },
+    }
+}
+
+theorem Growing::grow_says(
+    h: Growing, count: u64, aligned: ((h.long >> 9) << 9) = h.long, some: 1 <= count, few: count <= most_pages,
+    low: 512 * count <= most_words - h.long,
+):
+    GrowSays(h, count, Growing::grow(h, count, aligned, some, few, low).fst, Growing::grow(h, count, aligned, some, few, low).snd)
 {
     rw(Growing::grow);
-    grown_says(h, count, few, low, _, _, _, Space::grow_asks(h.space, h.long, count))
+    grown_says(h, count, aligned, some, few, low, _, _, _, Space::grow_asks(h.space, h.long, count), Space::grow_yes(h.space, h.long, count))
 }
 
 // # The table of a new piece
@@ -283,6 +317,7 @@ struct Added(h: Growing, ps: List<Piece>, at: ℕ, count: u64, after: Growing) {
     none: ∀ c: ℕ, q.heap.block(c) = None,
     serves: ∀ n: ℕ, table_pages(count.toNat()) + whole(n) <= count.toNat() → table_pages(count.toNat()) < count.toNat() → ¬Nowhere(q.count, q.heap, n),
     held: Held(after.space.words, after.long.toNat(), [q, ..ps]),
+    long: after.long = h.long,
     linux: after.space.linux = h.space.linux,
 }
 
@@ -416,53 +451,58 @@ theorem Growing::set_up_right(
             Eq::trans(l.first, cong(λ(x: u64) => Some(x), _, _, BitVec::ofNat_toNat(g.long))),
             l.second,
         ),
+        long: l.long.trans(t.long),
         linux: l.linux.trans(t.linux)
     }
 }
 
 // # One piece more
 
-struct NewPiece(ps: List<Piece>, count: u64, after: Growing) {
+struct NewPiece(h: Growing, ps: List<Piece>, count: u64, after: Growing) {
     q: Piece,
     count_is: q.count = count,
     none: ∀ c: ℕ, q.heap.block(c) = None,
     serves: ∀ n: ℕ, table_pages(count.toNat()) + whole(n) <= count.toNat() → table_pages(count.toNat()) < count.toNat() → ¬Nowhere(q.count, q.heap, n),
     held: Held(after.space.words, after.long.toNat(), [q, ..ps]),
+    grew: Grew_from(h, after, 1),
 }
 
-// Linux says no to `pages` pages, or the memory would be larger than any that there is.
-fn Cant(linux: Thing, long, pages: u64) → Sort {
-    Said_no(linux, long, pages) ∨ Space::most < long.toNat() + 512 * pages.toNat()
+// Linux says no to `pages` pages between `before` and `after`, or the memory would be larger than any that there is.
+fn Cant(before, after: Thing, long, pages: u64) → Sort {
+    Refused(before, after, long.toNat(), long, pages) ∨ Space::most < long.toNat() + 512 * pages.toNat()
 }
 
-theorem Cant::sooner(
-    { a, b: Thing }, { long, long2, pages: u64 },
-    why: Cant(b, long2, pages),
-    first: Later(a, b),
-    same: long2 = long,
-): Cant(a, long, pages) {
-    rw(same) in why;
+theorem Cant::grew(
+    { a, b: Growing }, { after: Thing }, { pages: u64 },
+    why: Cant(b.space.linux, after, b.long, pages),
+    pre: Grew_from(a, b, 0),
+    same: b.long = a.long,
+): Cant(a.space.linux, after, a.long, pages) {
     match why {
-        Inl(said) => Inl(said.sooner(first)),
-        Inr(over) => Inr(over),
+        Inl(said) =>
+            Inl(eq_subst_r(λ(x: u64) => Refused(a.space.linux, after, a.long.toNat(), x, pages), same, said.grew(pre))),
+        Inr(over) => {
+            rw(same) in over;
+            Inr(over)
+        },
     }
 }
 
-// The memory is as before, but Linux was asked for something.
+// The memory is as before, but Linux may have been asked for something.
 struct Unchanged(h, after: Growing) {
     words: after.space.words = h.space.words,
     long: after.long = h.long,
-    later: Later(h.space.linux, after.space.linux),
+    grew: Grew_from(h, after, 0),
 }
 
 struct NoPiece(h: Growing, count: u64, after: Growing) {
     still: Unchanged(h, after),
-    why: Cant(h.space.linux, h.long, count),
+    why: Cant(h.space.linux, after.space.linux, h.long, count),
 }
 
 fn AddSays(h: Growing, ps: List<Piece>, count: u64, r: Bool, after: Growing) → Type {
     match r {
-        true => NewPiece(ps, count, after),
+        true => NewPiece(h, ps, count, after),
         false => NoPiece(h, count, after),
     }
 }
@@ -495,7 +535,7 @@ theorem added_right(
     says: GrowSays(h, count, r, after),
 ): AddSays(h, ps, count, added_if(h, h.long, count, (r, after)).fst, added_if(h, h.long, count, (r, after)).snd) {
     match r {
-        false => NoPiece::mk(Unchanged::mk(says.words, says.long, says.later), Inl(says.said)),
+        false => NoPiece::mk(Unchanged::mk(says.words, says.long, says.grew), Inl(says.said)),
         true => {
             let more: More(h, count, after) := says;
             have low := in_order_end(ps, held.order);
@@ -510,18 +550,46 @@ theorem added_right(
                 BitVec::toNat_ofNat(64, ps.len(), by omega)
             };
             let a := Growing::set_up_right(h, after, ps, held, count, few, some, more, room, after.pieces(), k_is);
-            NewPiece::mk(a.q, a.count_is, a.none, a.serves, a.held)
+            NewPiece::mk(a.q, a.count_is, a.none, a.serves, a.held, more.grew.then(Grew_from::same(a.long, a.linux)).weaken(by omega))
         },
     }
+}
+
+theorem in_order_aligned(ps: List<Piece>, order: InOrder(ps)): end_of(ps) % 512 = 0 {
+    match ps generalizing (order) {
+        [] => Refl(),
+        [p, ..rest] with (ih) => {
+            have ⟨start, before⟩ := order;
+            have r := ih(before);
+            have sz: p.size() = 512 * p.count.toNat() := Refl();
+            have end_is: end_of([p, ..rest]) = p.start + p.size() := Refl();
+            by omega
+        },
+    }
+}
+
+theorem held_aligned(
+    { words: List<u64> }, { long: u64 }, { ps: List<Piece> },
+    small: long.toNat() <= Space::most,
+    held: Held(words, long.toNat(), ps),
+): ((long >> 9) << 9) = long {
+    have m := in_order_aligned(ps, held.order);
+    rw(held.end) in m;
+    have q: (long >> 9).toNat() = long.toNat() / 512 := by omega;
+    have p: ((long >> 9) << 9).toNat() = (long >> 9).toNat() * 512 := by omega;
+    BitVec::toNat_inj(_, _, by omega)
 }
 
 theorem Growing::add_pages_right(
     h: Growing, ps: List<Piece>,
     held: Held(h.space.words, h.long.toNat(), ps),
-    count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long,
-    some: 1 <= count, room: ps.len() < 255,
-): AddSays(h, ps, count, Growing::add_pages(h, count, few, low).fst, Growing::add_pages(h, count, few, low).snd) {
-    added_right(h, ps, held, count, few, some, room, _, _, h.grow_says(count, few, low))
+    count: u64, aligned: ((h.long >> 9) << 9) = h.long, few: count <= most_pages,
+    low: 512 * count <= most_words - h.long, some: 1 <= count,
+    room: ps.len() < 255,
+):
+    AddSays(h, ps, count, Growing::add_pages(h, count, aligned, some, few, low).fst, Growing::add_pages(h, count, aligned, some, few, low).snd)
+{
+    added_right(h, ps, held, count, few, some, room, _, _, h.grow_says(count, aligned, some, few, low))
 }
 
 theorem Growing::add_right(
@@ -531,37 +599,45 @@ theorem Growing::add_right(
     some: 1 <= count, room: ps.len() < 255,
 ): AddSays(h, ps, count, Growing::add(h, count).fst, Growing::add(h, count).snd) {
     rw(Growing::add);
-    if few: count <= most_pages {
-        if low: 512 * count <= most_words - h.long { h.add_pages_right(ps, held, count, _, _, some, room) } else { NoPiece::mk(Unchanged::mk(Refl(), Refl(), Later::now), Inr(too_long(few, h.small, low))) }
+    if aligned: ((h.long >> 9) << 9) = h.long {
+        if has: 1 <= count {
+            if few: count <= most_pages {
+                if low: 512 * count <= most_words - h.long { h.add_pages_right(ps, held, count, aligned, _, _, has, room) } else { NoPiece::mk(Unchanged::mk(Refl(), Refl(), Grew_from::none(h)), Inr(too_long(few, h.small, low))) }
+            } else {
+                NoPiece::mk(Unchanged::mk(Refl(), Refl(), Grew_from::none(h)), Inr(too_many(few)))
+            }
+        } else {
+            false_elim(has(some))
+        }
     } else {
-        NoPiece::mk(Unchanged::mk(Refl(), Refl(), Later::now), Inr(too_many(few)))
+        false_elim(aligned(held_aligned(h.small, held)))
     }
 }
 
 // # As large as it can be
 
-struct LargePiece(ps: List<Piece>, least: u64, after: Growing) {
+struct LargePiece(h: Growing, ps: List<Piece>, least: u64, after: Growing) {
     count: u64,
     enough: least <= count,
-    piece: NewPiece(ps, count, after),
+    piece: NewPiece(h, ps, count, after),
 }
 
 fn TryLarge(h: Growing, ps: List<Piece>, least: u64, after: Growing, done: Bool) → Type {
     match done {
-        true => LargePiece(ps, least, after),
+        true => LargePiece(h, ps, least, after),
         false => Unchanged(h, after),
     }
 }
 
 fn LargeSays(h: Growing, ps: List<Piece>, least: u64, r: Bool, after: Growing) → Type {
     match r {
-        true => LargePiece(ps, least, after),
+        true => LargePiece(h, ps, least, after),
         false => NoPiece(h, least, after),
     }
 }
 
 theorem Unchanged::then({ a, b, c: Growing }, x: Unchanged(a, b), y: Unchanged(b, c)): Unchanged(a, c) {
-    Unchanged::mk(y.words.trans(x.words), y.long.trans(x.long), x.later.then(y.later))
+    Unchanged::mk(y.words.trans(x.words), y.long.trans(x.long), x.grew.then(y.grew))
 }
 
 theorem Unchanged::held(
@@ -585,10 +661,12 @@ theorem Growing::try_size_right(
 ):
     TryLarge(h, ps, least, Growing::try_size(g, size, false, least).fst, Growing::try_size(g, size, false, least).snd.snd)
 {
+    have fit: least <= size := by omega;
     have says := g.add_right(ps, so_far.held(held), size, by omega, room);
     rw(Growing::try_size);
     match did: Growing::add(g, size).fst {
-        true => LargePiece::mk(size, by omega, says),
+        true =>
+            LargePiece::mk(size, fit, NewPiece::mk(says.q, says.count_is, says.none, says.serves, says.held, so_far.grew.then(says.grew))),
         false => so_far.then(says.still),
     }
 }
@@ -632,10 +710,11 @@ theorem large_end(
             have says := g.add_right(ps, all.held(held), least, some, room);
             let still: Unchanged(h, g) := all;
             match did: Growing::add(g, least).fst {
-                true => LargePiece::mk(least, le_refl(_), says),
+                true =>
+                    LargePiece::mk(least, le_refl(_), NewPiece::mk(says.q, says.count_is, says.none, says.serves, says.held, still.grew.then(says.grew))),
                 false => {
                     let no: NoPiece(g, least, Growing::add(g, least).snd) := says;
-                    NoPiece::mk(still.then(no.still), no.why.sooner(still.later, still.long))
+                    NoPiece::mk(still.then(no.still), no.why.grew(still.grew, still.long))
                 },
             }
         },
@@ -651,7 +730,7 @@ theorem Growing::add_large_right(
     let first := larger(larger(h.long >> 9, 16), least);
     let end := Growing::add_large::loop(least, tries).run((0, (h, (first, false))));
     have rounds: TryLarge(h, ps, least, end.fst, end.snd.snd) :=
-        Loop::words_rule(body := λ i s _ => size_round(least, s.fst, s.snd.fst, s.snd.snd), Growing::add_large::loop(least, tries), Refl(), λ _ s => TryLarge(h, ps, least, s.fst, s.snd.snd), λ i s low so_far => size_round_right(h, ps, held, least, some, room, s.fst, s.snd.fst, s.snd.snd, so_far), (h, (first, false)), Unchanged::mk(Refl(), Refl(), Later::now));
+        Loop::words_rule(body := λ i s _ => size_round(least, s.fst, s.snd.fst, s.snd.snd), Growing::add_large::loop(least, tries), Refl(), λ _ s => TryLarge(h, ps, least, s.fst, s.snd.snd), λ i s low so_far => size_round_right(h, ps, held, least, some, room, s.fst, s.snd.fst, s.snd.snd, so_far), (h, (first, false)), Unchanged::mk(Refl(), Refl(), Grew_from::none(h)));
     rw(Growing::add_large);
     large_end(h, ps, held, least, some, room, end.fst, end.snd.snd, rounds)
 }

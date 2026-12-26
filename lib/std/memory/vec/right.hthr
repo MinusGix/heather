@@ -347,7 +347,7 @@ struct Stuck<M: Remembers>(s, h: M, v, after: VecAt, xs: List<u64>, step: ℕ) {
     still: Lies(s, h, after, xs),
     same: after = v,
     full: xs.len() = room_at(step),
-    why: M.Short(s, next_asked(step)),
+    why: M.Short(s, h, next_asked(step)),
 }
 
 fn PushSays<M: Remembers>(s: M, v: VecAt, xs: List<u64>, step: ℕ, x: u64, ok: Bool, after: VecAt, h: M) → Type {

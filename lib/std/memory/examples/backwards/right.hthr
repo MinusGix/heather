@@ -50,12 +50,32 @@ theorem Kept::with_numbers<M: Remembers>(
     Kept::mk(eq_subst_l(λ(r: Lines_read) => Lies(s, h, all, r.numbers), is_, lies), cong(λ(r: Lines_read) => r.now, _, _, is_).symm)
 }
 
-fn No_room<M: Remembers>(s: M) → Sort { ∃ step: ℕ, M.Short(s, next_asked(step)) }
+theorem numbers_byte_le(text: List<u8>, b: u8): numbers(text).len() <= numbers(text ++ [b]).len() {
+    have more := read_more(text, b);
+    have is: numbers(text ++ [b]) = read_byte(read_all(text), b).numbers :=
+        cong(λ(r: Lines_read) => r.numbers, _, _, more);
+    rw(is, read_byte);
+    if line: b = 10 {
+        have one := len_one_more(read_all(text).numbers, read_all(text).now);
+        by omega
+    } else {
+        le_refl(_)
+    }
+}
+
+fn No_room<M: Remembers>(s, h: M, count: ℕ) → Sort {
+    ∃ step: ℕ, room_at(step) < count ∧ M.Short(s, h, next_asked(step))
+}
+
+theorem No_room::more<M: Remembers>({ s, h: M }, { a, b: ℕ }, no: No_room(s, h, a), up: a <= b): No_room(s, h, b) {
+    have ⟨step, low, short⟩ := no;
+    ⟨step, by omega, short⟩
+}
 
 fn Keeping<M: Remembers>(s: M, text: List<u8>, t: VecAt × u64 × M × Bool) → Type {
     match t.snd.snd.snd {
         true => Kept(s, t.snd.snd.fst, text, t.fst, t.snd.fst),
-        false => No_room(s),
+        false => No_room(s, t.snd.snd.fst, numbers(text).len()),
     }
 }
 
@@ -66,7 +86,10 @@ theorem Keeping::byte<M: Remembers>(
     rw(keep_byte);
     have more := read_more(text, b);
     match fine {
-        false => if b = 10 { k } else { k },
+        false => {
+            have lifted := No_room::more(k, numbers_byte_le(text, b));
+            if b = 10 { lifted } else { lifted }
+        },
         true => {
             let k: Kept(s, h, text, all, n) := k;
             if line: b = 10 {
@@ -77,7 +100,14 @@ theorem Keeping::byte<M: Remembers>(
                             more.trans(read_line(_, b, line)).trans(cong(λ(n: u64) => Lines_read::mk(numbers(text) ++ [n], 0), _, _, k.now.symm));
                         Kept::with_numbers(text ++ [b], _, _, now, pushed)
                     },
-                    false => ⟨k.lies.step, pushed.why⟩,
+                    false => {
+                        have now: numbers(text ++ [b]) = numbers(text) ++ [n] :=
+                            cong(λ(r: Lines_read) => r.numbers, _, _, more.trans(read_line(_, b, line)).trans(cong(λ(n: u64) => Lines_read::mk(numbers(text) ++ [n], 0), _, _, k.now.symm)));
+                        have count_up: numbers(text ++ [b]).len() = numbers(text).len() + 1 :=
+                            cong(λ(xs: List<u64>) => xs.len(), _, _, now).trans(len_one_more(numbers(text), n));
+                        have full := pushed.full;
+                        ⟨k.lies.step, by omega, pushed.why⟩
+                    },
                 }
             } else {
                 have now: read_all(text ++ [b]) = Lines_read::mk(numbers(text), with_digit(n, b)) :=
@@ -202,7 +232,8 @@ theorem say_all_right<M: Remembers>(
 // **It prints all numbers backwards. Or it prints nothing, and says what is wrong with the input. Or it prints nothing, and the
 // memory says why it couldn't give more.**
 fn Says<M: Remembers>(
-    s: M,
+    s, h: M,
+    count: ℕ,
     before: Output,
     whole: Result<Unit, Error> × Output,
     answer: Result<Bool, Error>,
@@ -211,7 +242,7 @@ fn Says<M: Remembers>(
     match answer {
         Ok(enough) => match enough {
             true => whole = (Ok(()), out),
-            false => whole.fst = Ok(()) ∧ out = before ∧ No_room(s),
+            false => whole.fst = Ok(()) ∧ out = before ∧ No_room(s, h, count),
         },
         Err(why) => whole = (Err(why), out),
     }
@@ -221,7 +252,9 @@ theorem backwards_right<M: Remembers, R: Read>(
     { s, h: M }, { bs: Contents },
     now: M.Now(s, [], h, bs),
     from: R, out: Output,
-): Says(s, out, backwards(from, out), backwards_on(from, h, out).fst, backwards_on(from, h, out).snd.snd.snd) {
+):
+    Says(s, backwards_on(from, h, out).snd.snd.fst, numbers(Read::all(from).fst.text).len(), out, backwards(from, out), backwards_on(from, h, out).fst, backwards_on(from, h, out).snd.snd.snd)
+{
     have kept := keep_all_right(from, [], VecAt::none, 0, h, true, Kept::mk(Lies::new(now), Refl()));
     rw(backwards_on, backwards);
     match keep_all(VecAt::none, 0, h, true, from) {

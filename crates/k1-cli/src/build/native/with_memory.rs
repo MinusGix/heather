@@ -200,10 +200,10 @@ fn proof(questions: &Questions, whole: &str, main: &Compiled<'_>, shape: &Shape,
     let (each, made) = made(code, true);
     // With only an output, the promise is one in the words of the source.
     let (says, kept) = if shape.lent[..] == [Lent::Output, Lent::Errors] {
-        (format!("AllOrOutOfMemory({HERE}::told(source(words, o)), {HERE}::told_on(r), ∃ n: u64, Linux_refused({HERE}::memory_of(o), n))"),
-            format!("whole.keeps_less({HERE}::keeps_on_linux(all.compiled(), tests, source, source_does), λ words o r kept => {HERE}::all_or_refused(source(words, o), {HERE}::memory_of(o), r, kept))"))
+        (format!("AllOrOutOfMemory({HERE}::told(source(words, o)), {HERE}::told_on(r), {HERE}::Linux_short(there, olds, words, o, {HERE}::linux_on(r)))"),
+            format!("whole.keeps_less({HERE}::keeps_on_linux(all.compiled(), tests, source, source_does), λ words o r kept => {HERE}::all_or_refused(source(words, o), _, r, kept))"))
     } else {
-        (format!("{HERE}::Ends_on(there.ks, there.at_, {HERE}::memory_of(o), Inl(source(words, o)), r)"), format!("{HERE}::keeps_on_linux(all.compiled(), tests, source, source_does)"))
+        (format!("{HERE}::Ends_on(there, olds, words, o, Inl(source(words, o)), r)"), format!("{HERE}::keeps_on_linux(all.compiled(), tests, source, source_does)"))
     };
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
