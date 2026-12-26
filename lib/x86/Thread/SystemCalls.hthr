@@ -216,6 +216,33 @@ namespace Linux {
 
     fn Service::close → Service { Service(number = 3, looks = [], fills = Fills::nothing, returns = true) }
 
+    fn Service::getfd → Service { Service(number = 72, looks = [], fills = Fills::getfd, returns = true) }
+
+    // A thread at a SYSCALL that probes whether descriptor `file` is open via `fcntl(file, F_GETFD)`.
+    record Probing(own: Rights, v: View, file: Bits(64)) {
+        here: SysCall::Here(own, v),
+        number: v.gpr.rax = bv(72, 64),
+        file: v.gpr.rdi = file,
+        cmd: v.gpr.rsi = f_getfd,
+    }
+
+    fn Probing::asks({ own: Rights }, { v: View }, { file: Bits(64) }, h: Probing(own, v, file)) → Asks(own, v) {
+        have listed: service(v.gpr.rax) = Some(Service::getfd) :=
+            eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::getfd), h.number, Refl());
+        Asks(here = h.here, known = Known(call = Service::getfd, listed = listed, room = λ _ none => impossible_ft(none), meant = h.cmd), texts = ())
+    }
+
+    theorem Probing::is(
+        { own: Rights }, { v: View }, { file: Bits(64) },
+        h: Probing(own, v, file),
+    ): request(v) = Request::probe_fd(file) {
+        have number: Fills::word(v.gpr, Gpr::rax) = bv(72, 64) := h.number;
+        have fd: Fills::word(v.gpr, Gpr::rdi) = file := h.file;
+        have cmd: Fills::word(v.gpr, Gpr::rsi) = f_getfd := h.cmd;
+        rw(request, asked, number, fd, cmd);
+        Refl()
+    }
+
     fn firsts_of(t: List<Byte>, n: ℕ) → List<Byte> {
         match n generalizing (t) {
             0 => [],
@@ -328,6 +355,57 @@ namespace Linux {
         have shows: Linux::name(v.mem, Fills::word(v.gpr, Gpr::rsi), longest) = seen(name) := Opening::shows(h);
         rw(request, asked, number, one_look, folder, how, Look::text, shows);
         opened(_, _, _, _, _)
+    }
+
+    // A thread at a SYSCALL that reserves a closed standard descriptor via `openat(AT_FDCWD, name, O_PATH | O_CLOEXEC)`.
+    record Reserving(own: Rights, v: View, name: List<Byte>) {
+        here: SysCall::Here(own, v),
+        number: v.gpr.rax = bv(257, 64),
+        folder: v.gpr.rdi = Linux::here,
+        how: v.gpr.rdx = to_reserve,
+        there: Text(own, v.mem, v.gpr.rsi, name ++ [bv(0, 8)]),
+        whole: name.any(λ b => beq(b, bv(0, 8))) = false,
+    }
+
+    theorem Reserving::shows(
+        { own: Rights }, { v: View }, { name: List<Byte> },
+        h: Reserving(own, v, name),
+    ): Linux::name(v.mem, v.gpr.rsi, longest) = seen(name) {
+        name_is(name, v.gpr.rsi, longest, h.there, h.whole)
+    }
+
+    fn Reserving::asks({ own: Rights }, { v: View }, { name: List<Byte> }, h: Reserving(own, v, name)) → Asks(own, v) {
+        have listed: service(v.gpr.rax) = Some(Service::open) :=
+            eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::open), h.number, Refl());
+        have may: own.Reads(Range(start = v.gpr.rsi, size = few(longest, Linux::name(v.mem, v.gpr.rsi, longest).length()))) := λ a at => {
+            have few := firsts_few(name, longest);
+            have size: Linux::name(v.mem, v.gpr.rsi, longest).length() = seen(name).length() :=
+                map_eq(λ(t: List<Byte>) => t.length(), _, _, Reserving::shows(h));
+            have all: (name ++ [bv(0, 8)]).length() = name.length() + 1 := one_longer(name, _);
+            have at: (a - v.gpr.rsi).toNat() < 1 + Linux::name(v.mem, v.gpr.rsi, longest).length() :=
+                few_within(longest, _, _, at).left;
+            rw(size) in at;
+            text_reads(_, _, h.there, a, below_all(at, few, all))
+        };
+        Asks(here = h.here, known = Known(call = Service::open, listed = listed, room = λ _ none => impossible_ft(none), meant = ()), texts = (may, ()))
+    }
+
+    theorem reserved(b, d, e, f: Bits(64), name: List<Byte>):
+        said(bv(257, 64), Linux::here, b, to_reserve, d, e, f, [name]) = Request::reserve_fd(name)
+    {
+        Refl()
+    }
+
+    theorem Reserving::is(
+        { own: Rights }, { v: View }, { name: List<Byte> },
+        h: Reserving(own, v, name),
+    ): request(v) = Request::reserve_fd(seen(name)) {
+        have number: Fills::word(v.gpr, Gpr::rax) = bv(257, 64) := h.number;
+        have folder: Fills::word(v.gpr, Gpr::rdi) = Linux::here := h.folder;
+        have how: Fills::word(v.gpr, Gpr::rdx) = to_reserve := h.how;
+        have shows: Linux::name(v.mem, Fills::word(v.gpr, Gpr::rsi), longest) = seen(name) := Reserving::shows(h);
+        rw(request, asked, number, one_look, folder, how, Look::text, shows);
+        reserved(_, _, _, _, _)
     }
 
     // The name is at the beginning of a page, and the page has as many bytes as Linux looks at.
@@ -578,5 +656,24 @@ namespace Proceeds {
         next: (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(About::clock).answers = [a, ..rest] → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(About::clock, Linux::Request::time(clock)), Linux::behind(v, Linux::Service::time, a, u)),
     ): Proceeds(own, Q, Stopped, o, v) {
         call(h.asks(), Linux::Request::time(clock), Linux::Timing::is(h), Refl(), waits, λ _ a rest is _ => next(a, rest, is))
+    }
+
+    theorem probes(
+        { own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { file: Bits(64) },
+        h: Linux::Probing(own, v, file),
+        waits: o.thing(About::startup).answers = [] → Stopped(o.ask(About::startup, Linux::Request::probe_fd(file))),
+        next: (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(About::startup).answers = [a, ..rest] → o.numbers.Free(Linux::Request::probe_fd(file), a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(About::startup, Linux::Request::probe_fd(file)), Linux::behind(v, Linux::Service::getfd, a, u)),
+    ): Proceeds(own, Q, Stopped, o, v) {
+        call(h.asks(), Linux::Request::probe_fd(file), Linux::Probing::is(h), Refl(), waits, λ _ => next)
+    }
+
+    theorem reserves(
+        { own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View },
+        { name: List<Byte> },
+        h: Linux::Reserving(own, v, name),
+        waits: o.thing(About::startup).answers = [] → Stopped(o.ask(About::startup, Linux::Request::reserve_fd(Linux::seen(name)))),
+        next: (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(About::startup).answers = [a, ..rest] → o.numbers.Free(Linux::Request::reserve_fd(Linux::seen(name)), a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(About::startup, Linux::Request::reserve_fd(Linux::seen(name))), Linux::behind(v, Linux::Service::open, a, u)),
+    ): Proceeds(own, Q, Stopped, o, v) {
+        call(h.asks(), Linux::Request::reserve_fd(Linux::seen(name)), Linux::Reserving::is(h), Refl(), waits, λ _ => next)
     }
 }

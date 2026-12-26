@@ -139,12 +139,12 @@ namespace Yes {
         Program::run(own := own.using(features), base := base, lines := code, p, [22], Asking(own, base), 24, v, h.rip, λ us => Asking(rip = Refl(), rax = Refl(), ready = Ready(rdi = h.ready.rdi, rsi = h.ready.rsi, rdx = h.ready.rdx, text = h.ready.text)))
     }
 
-    // From a SYSCALL on, whatever the answers are. An answer changes nothing that matters.
+    // From a SYSCALL on, whatever the answers are.
     theorem round(
         { own: Rights }, { base: Linear },
         p: Program(own.using(features), base, code),
-        left: List<Linux::Reply>, o: World,
-        numbers: o.numbers = Numbers::start(About::apart),
+        init: InitialFds, left: List<Linux::Reply>, o: World,
+        numbers: o.numbers = Numbers::start_with(init, About::apart),
         is: o.thing(About::output).answers = left,
         always: Always(o),
         w: View,
@@ -157,8 +157,8 @@ namespace Yes {
                 eq_subst_l(λ(a: Linear) => mine.Holds(a, SysCall::bytes), a.rip, Code::placed_from(mine, base, code, 22, p.placed).fst);
             Linux::Writing(here = here, number = a.rax, file = r.rdi, size = map_eq(λ(x: Bits(64)) => x.toNat(), _, _, r.rdx), text = eq_subst_l(λ(a: Linear) => Linux::Text(own, w.mem, a, text), r.rsi, r.text))
         };
-        have about: (o: World) → (o.numbers = Numbers::start(About::apart)) → (o.numbers.about(write) = About::output) :=
-            λ o same => map_eq(λ(n: Numbers) => n.about(write), _, _, same);
+        have about: (o: World) → (o.numbers = Numbers::start_with(init, About::apart)) → (o.numbers.about(write) = About::output) :=
+            λ o same => map_eq(λ(n: Numbers) => n.about(write), _, _, same).trans(Numbers::Same_slot::from_start(init, About::apart).about(write));
         match left generalizing (o, numbers, is, always, w, a) {
             [] =>
                 Proceeds::writes(writing(w, a), about(o, numbers), λ _ => always_more(o, always), λ _ _ some _ => false_elim(nil_cons(Eq::trans(is, some)))),
@@ -173,15 +173,15 @@ namespace Yes {
     }
 
     theorem says(
-        h: History,
-        fresh: World::Fresh(h),
+        init: InitialFds, h: History,
+        fresh: World::Fresh_from(init, h),
         s: Sight,
-        follows: World::Follows(About::apart, λ _ o => Always(o), h, s),
+        follows: World::Follows_from(init, About::apart, λ _ o => Always(o), h, s),
     ): Says(h, s) {
         let r := Linux::Sight::request(s);
         let j := World::numbers(About::apart, h).about(r);
         have asked :=
-            eq_subst_r(Only, World::so_far(About::apart, h, fresh, λ _ => [], j, r, j), follows(λ _ => [], Refl(), j));
+            eq_subst_r(Only, World::so_far_from(init, About::apart, h, fresh, λ _ => [], j, r, j), follows(λ _ => [], Refl(), j));
         rw(World::mine_same(j, r)) in asked;
         the_last(_, r, asked)
     }
@@ -202,14 +202,14 @@ namespace Yes {
         { u: ℕ },
         did: yes.Did(calls, u),
     ): yes.Next(Says, calls, u) {
-        AsksNext::allow(says(calls, yes.numbers(calls, u, did)), yes.follows(
+        AsksNext::allow(says(yes.open_at_start, calls, yes.numbers(calls, u, did)), yes.follows(
             Refl(),
-            λ stack v begins answers => {
+            λ init stack v begins answers => {
                 let own := program.rights(stack);
-                let start := World::start(About::apart, answers);
+                let start := World::start_with(init, About::apart, answers);
                 have p: Program(own.using(features), v.rip, code) :=
                     begins.code(Refl(), code, right, text, Inl(Refl()));
-                Proceeds::runs(start, v, Asking(own, v.rip), first(p, v, Refl(), begins.after_code(Refl(), code, text, Inl(Refl()))), round(p, answers(About::output), start, Refl(), Refl(), λ _ => ()))
+                Proceeds::runs(start, v, Asking(own, v.rip), first(p, v, Refl(), begins.after_code(Refl(), code, text, Inl(Refl()))), round(p, init, answers(About::output), start, Refl(), Refl(), λ _ => ()))
             },
             did,
         ))

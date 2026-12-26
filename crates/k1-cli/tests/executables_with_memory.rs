@@ -295,3 +295,64 @@ fn a_program_that_imports_vectors_and_has_none_is_as_any_other() {
     let out = Command::new(at.0.join("counts")).args(["a", "b"]).output().unwrap();
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"2"[..], &b""[..]));
 }
+
+/// A program that opens a file still works when stdin, stdout, or stderr is closed at `execve`:
+/// `_start` reserves closed standard descriptors with `O_PATH | O_CLOEXEC` so `openat` always
+/// allocates fd >= 3 while preserving `-EBADF` on writes to a closed standard descriptor, and
+/// exits 126 if reservation itself fails (e.g., `RLIMIT_NOFILE = 0`).
+#[test]
+fn a_file_opening_program_handles_closed_standard_descriptors() {
+    let at = Place::new("closed-fds");
+    at.write("show.hthr", r#"import std::std;
+import std::world::disk;
+import std::world::files;
+import std::world::output;
+import std::world::read;
+import std::world::copy;
+
+fn main(out: &mut Output, disk: &mut StandardDisk, errors: &mut Errors) → u8 {
+    match disk.open(b"greeting") {
+        Ok(opened) => {
+            let mut file := opened;
+            let copied := copy(&mut file, &mut out);
+            disk.close(file);
+            match copied {
+                Ok(_) => 0,
+                Err(CopyError::reading(why)) => BitVec::resize(why.number, 8),
+                Err(CopyError::writing(why)) => {
+                    let _ := errors.write(b"write_err\n");
+                    BitVec::resize(why.number, 8)
+                },
+            }
+        },
+        Err(why) => {
+            let _ := errors.write(b"open_err\n");
+            BitVec::resize(why.number, 8)
+        },
+    }
+}
+"#);
+    at.beside(&["build", "show.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr"]);
+    assert!(at.read("proof.hthr").contains("theorem made: whole.Made(main, file)"));
+    at.write("greeting", "hello with closed fds!\n");
+
+    let run = |cmd: &str| {
+        let out = Command::new("sh").current_dir(&at.0).args(["-c", cmd]).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    // Normal invocation.
+    assert_eq!(run("exec ./show"), (Some(0), "hello with closed fds!\n".into(), String::new()));
+    // Closed stdin (`0<&-`): without `_start` reservation, `openat("greeting")` would return fd 0.
+    assert_eq!(run("exec ./show 0<&-"), (Some(0), "hello with closed fds!\n".into(), String::new()));
+    // Closed stderr (`2>&-`) and closed stdin + stderr (`0<&- 2>&-`).
+    assert_eq!(run("exec ./show 2>&-"), (Some(0), "hello with closed fds!\n".into(), String::new()));
+    assert_eq!(run("exec ./show 0<&- 2>&-"), (Some(0), "hello with closed fds!\n".into(), String::new()));
+    // Closed stdout (`1>&-`): `O_PATH` keeps fd 1 occupied so `openat` gets fd 3, and `write(1, ...)`
+    // still returns `-EBADF` (9) rather than silently discarding output.
+    assert_eq!(run("exec ./show 1>&-"), (Some(9), String::new(), "write_err\n".into()));
+    assert_eq!(run("exec ./show 0<&- 1>&-"), (Some(9), String::new(), "write_err\n".into()));
+    // Under `RLIMIT_NOFILE = 0` with closed stdin, `openat("/")` fails with `-EMFILE` and `_start`
+    // exits cleanly with status 126 rather than running `main` with unreserved fd 0.
+    assert_eq!(run("exec 0<&-; ulimit -n 0; exec ./show"), (Some(126), String::new(), String::new()));
+}

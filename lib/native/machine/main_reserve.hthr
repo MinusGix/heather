@@ -1,0 +1,1065 @@
+// Startup reservation of closed standard file descriptors (0, 1, 2) before `main`.
+//
+// When a program is lent `StandardDisk` / `LineDisk` (and can therefore invoke `openat(2)`),
+// Linux will allocate the lowest unused file descriptor. If any of descriptors 0, 1, 2 was
+// closed before `execve`, `openat` would reuse that slot and collide with `stdin`/`stdout`/
+// `stderr`. This prologue runs once at `_start` (with zero stack or memory writes): for each
+// `fd` in `0, 1, 2`, it probes `fcntl(fd, F_GETFD)`; if that fails (closed), it occupies the
+// slot with `openat(AT_FDCWD, "/", O_PATH | O_CLOEXEC, 0)` (retrying `-EINTR`), preserving
+// `-EBADF` on reads/writes to closed standard descriptors and exiting with status 126 if
+// reservation fails (e.g., `RLIMIT_NOFILE = 0` / `-EMFILE`).
+//
+// On success, descriptors 0, 1, 2 are proved to be occupied (`Standing(o')`) before `main` runs.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::condition;
+import std::core::loop::{ chain, flip };
+import std::data::list::list;
+import std::num;
+import std::tactic::bv_decide;
+import std::word;
+import std::world::answer::{ Answer };
+import std::world::thing;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::Compare;
+import x86::Thread::Encoded;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Proceeds;
+import x86::Thread::Program;
+import x86::Thread::SendAll;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::SysCall;
+import x86::Thread::SystemCalls;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import x86::Thread::WholeRun;
+import self::arrives;
+import self::target;
+
+namespace Native {
+    // ## Machine code
+
+    // 88 bytes of instructions, followed immediately by the 2-byte NUL-terminated path `"/\0"` at
+    // offset 88 (total 90 bytes). Never writes memory and leaves `RSP` unchanged.
+    fn reserve_code → Code {
+        [
+            // 0: rbx = 0
+            asm([0x31, 0xDB], Asm::alu(AluOp::xor, Size::b32, Gpr::rbx, Gpr::rbx)),
+            // 2 (.loop): fcntl(rbx, F_GETFD)
+            asm([0xB8, 0x48, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rax, 72)),
+            asm([0x48, 0x89, 0xDF], Asm::mov(Size::b64, Gpr::rdi, Gpr::rbx)),
+            asm([0xBE, 0x01, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rsi, 1)),
+            asm([0x0F, 0x05], SysCall::instr), // 15..17
+            // 17: if rax < -4095 (unsigned), fd is open -> .next (65)
+            asm([0x48, 0x3D, 0x01, 0xF0, 0xFF, 0xFF], Instr::arithmetic(Arithmetic::cmp(Size::b64, TwoOperands::reg(Reg::low(Size::b64, Gpr::rax), RegMemImm::imm(Asm::back(4095)))))),
+            asm([0x72, 0x28], Asm::jcc(Cond::below, bv(40, 64))), // 23..25 -> 65
+            // 25 (.open): openat(AT_FDCWD, "/", O_PATH | O_CLOEXEC, 0)
+            asm([0xB8, 0x01, 0x01, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rax, 257)),
+            asm([0x48, 0xC7, 0xC7, 0x9C, 0xFF, 0xFF, 0xFF], Asm::movImm(Size::b64, Gpr::rdi, 0xFFFF_FFFF_FFFF_FF9C)),
+            asm([0x48, 0x8D, 0x35, 0x2C, 0x00, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(44, 64), addressSize = Size16Up::b64)))),
+            asm([0xBA, 0x00, 0x00, 0x28, 0x00], Asm::movImm(Size::b32, Gpr::rdx, 0x280000)),
+            asm([0x45, 0x31, 0xD2], Asm::alu(AluOp::xor, Size::b32, Gpr::r10, Gpr::r10)),
+            asm([0x0F, 0x05], SysCall::instr), // 52..54
+            // 54: retry on -EINTR (-4) -> .open (25)
+            asm([0x48, 0x83, 0xF8, 0xFC], Instr::arithmetic(Arithmetic::cmp(Size::b64, TwoOperands::reg(Reg::low(Size::b64, Gpr::rax), RegMemImm::imm(Asm::back(4)))))),
+            asm([0x74, 0xDD], Asm::jcc(Cond::equal, Asm::back(35))), // 58..60 -> 25
+            // 60: must equal expected fd rbx, else -> .fail (76)
+            asm([0x48, 0x39, 0xD8], Asm::cmp(Size::b64, Gpr::rax, Gpr::rbx)),
+            asm([0x75, 0x0B], Asm::jcc(Cond::notEqual, bv(11, 64))), // 63..65 -> 76
+            // 65 (.next): rbx += 1; if rbx < 3 -> .loop (2); else -> .done (90)
+            asm([0x48, 0xFF, 0xC3], Asm::inc(Size::b64, Gpr::rbx)),
+            asm([0x48, 0x83, 0xFB, 0x03], Asm::cmpImm(Size::b64, Gpr::rbx, 3)),
+            asm([0x72, 0xB8], Asm::jcc(Cond::below, Asm::back(72))), // 72..74 -> 2
+            asm([0xEB, 0x0E], Asm::jmp(bv(14, 64))), // 74..76 -> 90
+            // 76 (.fail): exit_group(126)
+            asm([0xB8, 0xE7, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rax, 231)),
+            asm([0xBF, 0x7E, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdi, 126)),
+            asm([0x0F, 0x05], SysCall::instr), // 86..88
+        ]
+    }
+
+    fn reserve_name → List<Byte> { b"/" }
+
+    fn reserve_path → List<Byte> { reserve_name ++ [bv(0, 8)] }
+
+    fn reserve_bytes(on: Bool) → List<Byte> { if on { Code::bytes(reserve_code) ++ reserve_path } else { [] } }
+
+    fn reserve_size(on: Bool) → ℕ { if on { 90 } else { 0 } }
+
+    theorem reserve_bytes_len(on: Bool): reserve_bytes(on).length() = reserve_size(on) {
+        match on {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    fn reserve_base_features → List<Feature> { [Feature::syscall] }
+
+    fn reserve_features → List<Feature> { [Feature::syscall, ..Target::usual.features()] }
+
+    theorem right_with_more(
+        f1, f2: List<Feature>, lines: Code,
+        sub: (f: Feature) → f1.contains(f) → f2.contains(f),
+        h: Code::RightWith(f1, lines),
+    ): Code::RightWith(f2, lines) {
+        match lines generalizing (h) {
+            [] => (),
+            [_, .._] with (ih) =>
+                (AsmLine::RightWith(some = h.fst.some, decodes = λ cpu apx has => h.fst.decodes(cpu, apx, λ f in1 => has(f, sub(f, in1)))), ih(h.snd)),
+        }
+    }
+
+    theorem reserve_base_right: Code::RightWith(reserve_base_features, reserve_code) {
+        Code::encoded(reserve_base_features, reserve_code, Refl())
+    }
+
+    theorem reserve_right: Code::RightWith(reserve_features, reserve_code) {
+        right_with_more(
+            reserve_base_features,
+            reserve_features,
+            reserve_code,
+            λ f has => {
+                have is_sys: beq(f, Feature::syscall) = true := match b: beq(f, Feature::syscall) {
+                    true => Refl(),
+                    false => false_elim(impossible_ft(eq_subst_r(λ(b: Bool) => (b || false) = true, b, has))),
+                };
+                map_eq(λ(b: Bool) => b || Target::usual.features().contains(f), _, _, is_sys)
+            },
+            reserve_base_right,
+        )
+    }
+
+    // ## Functional specification of startup reservation
+
+    fn reserve_req → Linux::Request { Linux::Request::reserve_fd(reserve_name) }
+
+    fn probe_req(fd: Bits(64)) → Linux::Request { Linux::Request::probe_fd(fd) }
+
+    fn eintr_word → Bits(64) { Asm::back(4) }
+
+    fn ok_limit → Bits(64) { Asm::back(4095) }
+
+    inductive StepOutcome {
+        done(asked: List<Linux::Request>, rest: List<Linux::Reply>),
+        failed(asked: List<Linux::Request>),
+        waiting(asked: List<Linux::Request>),
+    }
+
+    inductive StartupOutcome {
+        ok(asked: List<Linux::Request>),
+        failed(asked: List<Linux::Request>),
+        waiting(asked: List<Linux::Request>),
+    }
+
+    fn startup_open(fd: Bits(64), xs: List<Linux::Reply>, acc: List<Linux::Request>) → StepOutcome {
+        match xs generalizing (acc) {
+            [] => StepOutcome::waiting(acc ++ [reserve_req]),
+            [a, ..rest] with (go) => {
+                let acc1 := acc ++ [reserve_req];
+                if beq(a.word, eintr_word) {
+                    go(acc1)
+                } else if beq(a.word, fd) {
+                    StepOutcome::done(acc1, rest)
+                } else {
+                    StepOutcome::failed(acc1)
+                }
+            },
+        }
+    }
+
+    fn startup_one(fd: Bits(64), xs: List<Linux::Reply>, acc: List<Linux::Request>) → StepOutcome {
+        match xs {
+            [] => StepOutcome::waiting(acc ++ [probe_req(fd)]),
+            [a, ..rest] => {
+                let acc1 := acc ++ [probe_req(fd)];
+                if blt(a.word.toNat(), ok_limit.toNat()) {
+                    StepOutcome::done(acc1, rest)
+                } else {
+                    startup_open(fd, rest, acc1)
+                }
+            },
+        }
+    }
+
+    fn startup_from(k: ℕ, xs: List<Linux::Reply>, acc: List<Linux::Request>) → StartupOutcome {
+        match k {
+            0 => match startup_one(bv(0, 64), xs, acc) {
+                StepOutcome::done(acc1, rest1) => match startup_one(bv(1, 64), rest1, acc1) {
+                    StepOutcome::done(acc2, rest2) => match startup_one(bv(2, 64), rest2, acc2) {
+                        StepOutcome::done(acc3, _) => StartupOutcome::ok(acc3),
+                        StepOutcome::failed(acc3) => StartupOutcome::failed(acc3),
+                        StepOutcome::waiting(acc3) => StartupOutcome::waiting(acc3),
+                    },
+                    StepOutcome::failed(acc2) => StartupOutcome::failed(acc2),
+                    StepOutcome::waiting(acc2) => StartupOutcome::waiting(acc2),
+                },
+                StepOutcome::failed(acc1) => StartupOutcome::failed(acc1),
+                StepOutcome::waiting(acc1) => StartupOutcome::waiting(acc1),
+            },
+            1 => match startup_one(bv(1, 64), xs, acc) {
+                StepOutcome::done(acc2, rest2) => match startup_one(bv(2, 64), rest2, acc2) {
+                    StepOutcome::done(acc3, _) => StartupOutcome::ok(acc3),
+                    StepOutcome::failed(acc3) => StartupOutcome::failed(acc3),
+                    StepOutcome::waiting(acc3) => StartupOutcome::waiting(acc3),
+                },
+                StepOutcome::failed(acc2) => StartupOutcome::failed(acc2),
+                StepOutcome::waiting(acc2) => StartupOutcome::waiting(acc2),
+            },
+            2 => match startup_one(bv(2, 64), xs, acc) {
+                StepOutcome::done(acc3, _) => StartupOutcome::ok(acc3),
+                StepOutcome::failed(acc3) => StartupOutcome::failed(acc3),
+                StepOutcome::waiting(acc3) => StartupOutcome::waiting(acc3),
+            },
+            _ => StartupOutcome::ok(acc),
+        }
+    }
+
+    fn startup_sim(xs: List<Linux::Reply>) → StartupOutcome { startup_from(0, xs, []) }
+
+    // ## Bit-level facts
+
+    theorem ok_limit_toNat: ok_limit.toNat() + 4095 = 18446744073709551616 {
+        match BitVec::toNat_neg_cases(bv(4095, 64)) {
+            Inl(zero) => {
+                have z: bv(4095, 64).toNat() = 4095 := Refl();
+                have z0 := zero.right;
+                false_elim(by omega)
+            },
+            Inr(other) => {
+                have sum: ok_limit.toNat() + bv(4095, 64).toNat() = 18446744073709551616 := other.left;
+                have c: bv(4095, 64).toNat() = 4095 := Refl();
+                by omega
+            },
+        }
+    }
+
+    theorem ok_limit_did(x: Bits(64), ok: blt(x.toNat(), ok_limit.toNat())): Answer::of(x) = Answer::did(x) {
+        have low: x.toNat() < ok_limit.toNat() := le_of_leb(_, _, ok);
+        have lim := ok_limit_toNat;
+        have far: (Bits::toNat(x.neg()) = 0) ∨ (4095 < Bits::toNat(x.neg())) := match BitVec::toNat_neg_cases(x) {
+            Inl(zero) => Inl(zero.left),
+            Inr(other) => {
+                have sum: Bits::toNat(x.neg()) + x.toNat() = 18446744073709551616 := other.left;
+                Inr(by omega)
+            },
+        };
+        rw(Answer::of, SendAll::no_error(_, far));
+        Refl()
+    }
+
+    theorem eintr_is_interrupted: Answer::of(eintr_word) = Answer::interrupted { Refl() }
+
+    theorem small_fd_did(k: ℕ, small: k < 3): Answer::of(bv(k, 64)) = Answer::did(bv(k, 64)) {
+        match k {
+            0 => Refl(),
+            1 => Refl(),
+            2 => Refl(),
+            _ + 3 => false_elim(by omega),
+        }
+    }
+
+    theorem small_fd_toNat(k: ℕ, small: k < 3): bv(k, 64).toNat() = k {
+        match k {
+            0 => Refl(),
+            1 => Refl(),
+            2 => Refl(),
+            _ + 3 => false_elim(by omega),
+        }
+    }
+
+    theorem small_fd_lt3(k: ℕ, small: k < 3): blt(bv(k, 64).toNat(), 3) = true {
+        match k {
+            0 => Refl(),
+            1 => Refl(),
+            2 => Refl(),
+            _ + 3 => false_elim(by omega),
+        }
+    }
+
+    theorem small_fd_beq_self(k: ℕ, small: k < 3): beq(bv(k, 64), bv(k, 64)) = true {
+        match k {
+            0 => Refl(),
+            1 => Refl(),
+            2 => Refl(),
+            _ + 3 => false_elim(by omega),
+        }
+    }
+
+    theorem lt_of_lt_succ_neq({ j, k: ℕ }, lt: j < Succ(k), neq: ¬(j = k)): j < k { by omega }
+
+    theorem lt_of_lt_succ_lt({ j, k, m: ℕ }, lt: j < Succ(k), km: k < m): j < m { by omega }
+
+    theorem not_ge_and_lt({ x, k, m: ℕ }, ge: m <= x, eq: x = k, lt: k < m): Empty { by omega }
+
+    theorem ge_of_eq({ n, m: ℕ }, eq: n = m): m <= n { by omega }
+
+    theorem reserve_seen: Linux::seen(reserve_name) = reserve_name { Refl() }
+
+    // ## Machine views at each control point
+
+    record AtProbe(base: Linear, k: ℕ, sp: Linear, mem: Bytewise, w: View) {
+        rip: w.rip = base + bv(15, 64),
+        rax: w.gpr.rax = bv(72, 64),
+        rdi: w.gpr.rdi = bv(k, 64),
+        rsi: w.gpr.rsi = Linux::f_getfd,
+        rbx: w.gpr.rbx = bv(k, 64),
+        rsp: w.gpr.rsp = sp,
+        mem: w.mem = mem,
+    }
+
+    record AtOpen(base: Linear, k: ℕ, sp: Linear, mem: Bytewise, w: View) {
+        rip: w.rip = base + bv(52, 64),
+        rax: w.gpr.rax = bv(257, 64),
+        rdi: w.gpr.rdi = Linux::here,
+        rsi: w.gpr.rsi = base + bv(88, 64),
+        rdx: w.gpr.rdx = Linux::to_reserve,
+        rbx: w.gpr.rbx = bv(k, 64),
+        rsp: w.gpr.rsp = sp,
+        mem: w.mem = mem,
+    }
+
+    record AtNext(base: Linear, k: ℕ, sp: Linear, mem: Bytewise, w: View) {
+        rip: w.rip = base + bv(65, 64),
+        rbx: w.gpr.rbx = bv(k, 64),
+        rsp: w.gpr.rsp = sp,
+        mem: w.mem = mem,
+    }
+
+    record AtFail(base: Linear, w: View) {
+        rip: w.rip = base + bv(86, 64),
+        rax: w.gpr.rax = bv(231, 64),
+        rdi: w.gpr.rdi = bv(126, 64),
+    }
+
+    record AtDone(base, sp: Linear, mem: Bytewise, w: View) {
+        rip: w.rip = base + bv(90, 64),
+        rsp: w.gpr.rsp = sp,
+        mem: w.mem = mem,
+    }
+
+    inductive AfterProbe(base: Linear, k: ℕ, sp: Linear, mem: Bytewise, x: Bits(64), w: View) {
+        open_already(ok: blt(x.toNat(), ok_limit.toNat()) = true, at: AtNext(base, k, sp, mem, w)),
+        closed(no: blt(x.toNat(), ok_limit.toNat()) = false, at: AtOpen(base, k, sp, mem, w)),
+    }
+
+    inductive AfterOpen(base: Linear, k: ℕ, sp: Linear, mem: Bytewise, x: Bits(64), w: View) {
+        retry(sig: x = eintr_word, at: AtOpen(base, k, sp, mem, w)),
+        got(not_sig: ¬(x = eintr_word), eq: x = bv(k, 64), at: AtNext(base, k, sp, mem, w)),
+        bad(not_sig: ¬(x = eintr_word), neq: ¬(x = bv(k, 64)), at: AtFail(base, w)),
+    }
+
+    // ## Straight-line machine proofs via `Program::run`
+
+    theorem reserve_to_probe0(
+        { own: Rights }, { base: Linear },
+        p: x86::Thread::Program::Program(own, base, reserve_code),
+        v: View,
+        start: v.rip = base,
+    ): Eventually(own, AtProbe(base, 0, v.gpr.rsp, v.mem), v) {
+        x86::Thread::Program::Program::run(own := own, base := base, lines := reserve_code, p, [15], AtProbe(base, 0, v.gpr.rsp, v.mem), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => AtProbe(rip = Refl(), rax = Refl(), rdi = Bits::cleared(v.gpr.rbx), rsi = Refl(), rbx = Bits::cleared(v.gpr.rbx), rsp = Refl(), mem = Refl()))
+    }
+
+    theorem reserve_after_probe(
+        { own: Rights }, { base: Linear }, k: ℕ, sp: Linear, mem: Bytewise,
+        p: x86::Thread::Program::Program(own, base, reserve_code),
+        v: View,
+        at: v.rip = base + bv(17, 64),
+        rbx: v.gpr.rbx = bv(k, 64),
+        rsp: v.gpr.rsp = sp,
+        same_mem: v.mem = mem,
+    ): Eventually(own, AfterProbe(base, k, sp, mem, v.gpr.rax), v) {
+        have lea_at: ((base + bv(37, 64)) + bv(7, 64)) + bv(44, 64) = base + bv(88, 64) :=
+            map_eq(λ(a: Linear) => a + bv(44, 64), _, _, Linear::plus_plus(base, 37, 7)).trans(Linear::plus_plus(base, 44, 44));
+        x86::Thread::Program::Program::run(own := own, base := base, lines := reserve_code, p, [52, 65], AfterProbe(base, k, sp, mem, v.gpr.rax), 17, v, at, λ us => (λ taken => AfterProbe::open_already(Compare::below64(v.gpr.rax, ok_limit).symm.trans(taken), AtNext(rip = Refl(), rbx = rbx, rsp = rsp, mem = same_mem)), λ not_taken => AfterProbe::closed(Compare::below64(v.gpr.rax, ok_limit).symm.trans(not_taken), AtOpen(rip = Refl(), rax = Refl(), rdi = Refl(), rsi = lea_at, rdx = Refl(), rbx = rbx, rsp = rsp, mem = same_mem))))
+    }
+
+    theorem reserve_after_open(
+        { own: Rights }, { base: Linear }, k: ℕ, sp: Linear, mem: Bytewise,
+        p: x86::Thread::Program::Program(own, base, reserve_code),
+        v: View,
+        at: v.rip = base + bv(54, 64),
+        rbx: v.gpr.rbx = bv(k, 64),
+        rsp: v.gpr.rsp = sp,
+        same_mem: v.mem = mem,
+    ): Eventually(own, AfterOpen(base, k, sp, mem, v.gpr.rax), v) {
+        have lea_at: ((base + bv(37, 64)) + bv(7, 64)) + bv(44, 64) = base + bv(88, 64) :=
+            map_eq(λ(a: Linear) => a + bv(44, 64), _, _, Linear::plus_plus(base, 37, 7)).trans(Linear::plus_plus(base, 44, 44));
+        x86::Thread::Program::Program::run(own := own, base := base, lines := reserve_code, p, [52, 65, 86], AfterOpen(base, k, sp, mem, v.gpr.rax), 54, v, at, λ us => (λ sig => AfterOpen::retry(Compare::equal(v.gpr.rax, eintr_word, sig), AtOpen(rip = Refl(), rax = Refl(), rdi = Refl(), rsi = lea_at, rdx = Refl(), rbx = rbx, rsp = rsp, mem = same_mem)), λ not_sig => {
+            have not_eintr: ¬(v.gpr.rax = eintr_word) := Compare::unequal(v.gpr.rax, eintr_word, not_sig);
+            (
+                λ neq => {
+                    have zero_f: beq(v.gpr.rax - v.gpr.rbx, bv(0, 64)) = false := Compare::negated(_, _, neq);
+                    have neq_k: ¬(v.gpr.rax = bv(k, 64)) :=
+                        λ e => Compare::unequal(v.gpr.rax, v.gpr.rbx, zero_f, e.trans(rbx.symm));
+                    AfterOpen::bad(not_eintr, neq_k, AtFail(rip = Refl(), rax = Refl(), rdi = Refl()))
+                },
+                λ eq => {
+                    have zero_t: beq(v.gpr.rax - v.gpr.rbx, bv(0, 64)) = true := Compare::negated(_, _, eq);
+                    have eq_k: v.gpr.rax = bv(k, 64) := Compare::equal(v.gpr.rax, v.gpr.rbx, zero_t).trans(rbx);
+                    AfterOpen::got(not_eintr, eq_k, AtNext(rip = Refl(), rbx = rbx, rsp = rsp, mem = same_mem))
+                },
+            )
+        }))
+    }
+
+    theorem inc_small(k: ℕ, small: k < 3): bv(k, 64) + bv(1, 64) = bv(Succ(k), 64) {
+        match k {
+            0 => Refl(),
+            1 => Refl(),
+            2 => Refl(),
+            _ + 3 => false_elim(by omega),
+        }
+    }
+
+    theorem reserve_next_loop(
+        { own: Rights }, { base: Linear }, k: ℕ, sp: Linear, mem: Bytewise,
+        small: k < 2,
+        p: x86::Thread::Program::Program(own, base, reserve_code),
+        v: View,
+        at: AtNext(base, k, sp, mem, v),
+    ): Eventually(own, AtProbe(base, Succ(k), sp, mem), v) {
+        have next_rbx: v.gpr.rbx + bv(1, 64) = bv(Succ(k), 64) :=
+            map_eq(λ(x: Bits(64)) => x + bv(1, 64), _, _, at.rbx).trans(inc_small(k, by omega));
+        have below3: blt((v.gpr.rbx + bv(1, 64)).toNat(), bv(3, 64).toNat()) = true := {
+            rw(next_rbx);
+            match k {
+                0 => Refl(),
+                1 => Refl(),
+                _ + 2 => false_elim(by omega),
+            }
+        };
+        x86::Thread::Program::Program::run(own := own, base := base, lines := reserve_code, p, [15, 90], AtProbe(base, Succ(k), sp, mem), 65, v, at.rip, λ us => (λ _ => AtProbe(rip = Refl(), rax = Refl(), rdi = next_rbx, rsi = Refl(), rbx = next_rbx, rsp = at.rsp, mem = at.mem), λ not_below => false_elim(impossible_ft(not_below.symm.trans(Compare::below64(v.gpr.rbx + bv(1, 64), bv(3, 64)).trans(below3))))))
+    }
+
+    theorem reserve_next_done(
+        { own: Rights }, { base: Linear }, sp: Linear, mem: Bytewise,
+        low: Lt(Bits::toNat(base + bv(90, 64)), pow(2, 47)),
+        p: x86::Thread::Program::Program(own, base, reserve_code),
+        v: View,
+        at: AtNext(base, 2, sp, mem, v),
+    ): Eventually(own, AtDone(base, sp, mem), v) {
+        have next_rbx: v.gpr.rbx + bv(1, 64) = bv(3, 64) :=
+            map_eq(λ(x: Bits(64)) => x + bv(1, 64), _, _, at.rbx);
+        have not_below3: blt((v.gpr.rbx + bv(1, 64)).toNat(), bv(3, 64).toNat()) = false := {
+            rw(next_rbx);
+            Refl()
+        };
+        x86::Thread::Program::Program::run(own := own, base := base, lines := reserve_code, p, [15, 90], AtDone(base, sp, mem), 65, v, at.rip, λ us => (λ taken => false_elim(impossible_tf(taken.symm.trans(Compare::below64(v.gpr.rbx + bv(1, 64), bv(3, 64)).trans(not_below3)))), λ _ => (low, AtDone(rip = Refl(), rsp = at.rsp, mem = at.mem))))
+    }
+
+    // ## Invariant across descriptors 0, 1, 2
+
+    record ReserveInv(k: ℕ, o0, o: World) {
+        sorts: o.numbers.sorts = About::together,
+        count: o.numbers.count = 3,
+        low: (j: ℕ) → j < k → o.numbers.file(bv(j, 64)) = Some(j),
+        mid: (j: ℕ) → j < 3 → o.numbers.file(bv(j, 64)) = None ∨ o.numbers.file(bv(j, 64)) = Some(j),
+        high: (x: Bits(64)) → 3 <= x.toNat() → o.numbers.file(x) = None,
+        given: o.given = [],
+        others: (i: About) → i.same(About::startup) = false → o.thing(i) = o0.thing(i),
+    }
+
+    theorem ReserveInv::start(init: InitialFds, answers: About → List<Linux::Reply>):
+        ReserveInv(0, World::start_with(init, About::together, answers), World::start_with(init, About::together, answers))
+    {
+        match init {
+            InitialFds::mk(f0, f1, f2) => ReserveInv(
+                sorts = Refl(),
+                count = Refl(),
+                low = λ _ bad => false_elim(by omega),
+                mid = λ j small => {
+                    rw(World::start_with, Numbers::start_with);
+                    match j {
+                        0 => match f0 {
+                            true => Inr(Refl()),
+                            false => Inl(Refl()),
+                        },
+                        1 => match f1 {
+                            true => Inr(Refl()),
+                            false => Inl(Refl()),
+                        },
+                        2 => match f2 {
+                            true => Inr(Refl()),
+                            false => Inl(Refl()),
+                        },
+                        _ + 3 => false_elim(by omega),
+                    }
+                },
+                high = λ x large => {
+                    rw(World::start_with, Numbers::start_with);
+                    match x.toNat() {
+                        _ + 3 => Refl(),
+                        _ => false_elim(by omega),
+                    }
+                },
+                given = Refl(),
+                others = λ _ _ => Refl(),
+            ),
+        }
+    }
+
+    theorem ReserveInv::standing({ o0, o: World }, inv: ReserveInv(3, o0, o)): Standing(o) {
+        Standing::mk(inv.low(0, le_of_leb(1, 3, Refl())), inv.low(1, le_of_leb(2, 3, Refl())), inv.low(2, le_refl(3)), inv.sorts, ge_of_eq(inv.count), λ x large => map_eq(About::together, _, _, inv.high(x, large)))
+    }
+
+    theorem ReserveInv::same_numbers(
+        { k: ℕ }, { o0, o: World }, r: Linux::Request,
+        inv: ReserveInv(k, o0, o),
+        same_n: o.ask(About::startup, r).numbers = o.numbers,
+        no_gain: Linux::gained(r, Thing::ask(o.thing(About::startup), r).fst.word) = [],
+    ): ReserveInv(k, o0, o.ask(About::startup, r)) {
+        ReserveInv(
+            sorts = map_eq(λ(n: Numbers) => n.sorts, _, _, same_n).trans(inv.sorts),
+            count = map_eq(λ(n: Numbers) => n.count, _, _, same_n).trans(inv.count),
+            low = λ j lt => map_eq(λ(n: Numbers) => n.file(bv(j, 64)), _, _, same_n).trans(inv.low(j, lt)),
+            mid = λ j lt => eq_subst_l(λ(n: Numbers) => n.file(bv(j, 64)) = None ∨ n.file(bv(j, 64)) = Some(j), same_n, inv.mid(j, lt)),
+            high = λ x large => map_eq(λ(n: Numbers) => n.file(x), _, _, same_n).trans(inv.high(x, large)),
+            given = map_eq(λ(xs: List<Range>) => xs ++ o.given, _, _, no_gain).trans(inv.given),
+            others = λ i other => map_eq(λ(b: Bool) => if b { Thing::ask(o.thing(About::startup), r).snd } else { o.thing(i) }, _, _, other).trans(inv.others(i, other)),
+        )
+    }
+
+    theorem probe_fd_free(
+        n: Numbers, k: ℕ,
+        small: k < 3,
+        a: Linux::Reply,
+        did_eq: Answer::of(a.word) = Answer::did(a.word),
+        free: n.Free(probe_req(bv(k, 64)), a),
+    ): ¬(n.file(bv(k, 64)) = None) {
+        have f: (match Answer::of(a.word) {
+            did(_) => if blt(bv(k, 64).toNat(), 3) { ¬(n.file(bv(k, 64)) = None) } else { Unit },
+            _ => Unit,
+        }) := free;
+        rw(did_eq, small_fd_lt3(k, small)) in f;
+        f
+    }
+
+    theorem ReserveInv::step_probe_ok(
+        { k: ℕ }, { o0, o: World }, a: Linux::Reply, rest: List<Linux::Reply>,
+        small: k < 3,
+        inv: ReserveInv(k, o0, o),
+        has: o.thing(About::startup).answers = [a, ..rest],
+        ok: blt(a.word.toNat(), ok_limit.toNat()) = true,
+        free: o.numbers.Free(probe_req(bv(k, 64)), a),
+    ): ReserveInv(Succ(k), o0, o.ask(About::startup, probe_req(bv(k, 64)))) {
+        let r := probe_req(bv(k, 64));
+        have did_eq: Answer::of(a.word) = Answer::did(a.word) := ok_limit_did(a.word, ok);
+        have not_none: ¬(o.numbers.file(bv(k, 64)) = None) := probe_fd_free(o.numbers, k, small, a, did_eq, free);
+        have is_some: o.numbers.file(bv(k, 64)) = Some(k) := match inv.mid(k, small) {
+            Inl(no) => false_elim(not_none(no)),
+            Inr(yes) => yes,
+        };
+        have base := ReserveInv::same_numbers(r, inv, World::numbers_after(o, About::startup, r, a, rest, has), Refl());
+        ReserveInv(
+            sorts = base.sorts,
+            count = base.count,
+            low = λ j lt => if eq: j = k {
+                rw(eq);
+                map_eq(λ(n: Numbers) => n.file(bv(k, 64)), _, _, World::numbers_after(o, About::startup, r, a, rest, has)).trans(is_some)
+            } else {
+                base.low(j, lt_of_lt_succ_neq(lt, eq))
+            },
+            mid = base.mid,
+            high = base.high,
+            given = base.given,
+            others = base.others,
+        )
+    }
+
+    theorem ReserveInv::step_open_ok(
+        { k: ℕ }, { o0, o: World }, a: Linux::Reply, rest: List<Linux::Reply>,
+        small: k < 3,
+        inv: ReserveInv(k, o0, o),
+        has: o.thing(About::startup).answers = [a, ..rest],
+        eq: a.word = bv(k, 64),
+    ): ReserveInv(Succ(k), o0, o.ask(About::startup, reserve_req)) {
+        let r := reserve_req;
+        have did_eq: Answer::of(a.word) = Answer::did(bv(k, 64)) := {
+            rw(eq);
+            small_fd_did(k, small)
+        };
+        have lt3: blt(a.word.toNat(), 3) = true := {
+            rw(eq);
+            small_fd_lt3(k, small)
+        };
+        have to_k: a.word.toNat() = k := map_eq(λ(x: Bits(64)) => x.toNat(), _, _, eq).trans(small_fd_toNat(k, small));
+        have after_n: o.ask(About::startup, r).numbers = Numbers::mk(λ x => if beq(x, a.word) { Some(a.word.toNat()) } else { o.numbers.file(x) }, o.numbers.count, o.numbers.sorts) := {
+            have step := World::numbers_after(o, About::startup, r, a, rest, has);
+            rw(Numbers::after, reserve_req, Linux::Request::reserve_fd, Numbers::is_reserve_fd, did_eq, lt3) in step;
+            step
+        };
+        have file_at: (x: Bits(64)) → o.ask(About::startup, r).numbers.file(x) = (if beq(x, bv(k, 64)) { Some(k) } else { o.numbers.file(x) }) := λ x => {
+            have f := map_eq(λ(n: Numbers) => n.file(x), _, _, after_n);
+            rw(eq, small_fd_toNat(k, small)) in f;
+            f
+        };
+        ReserveInv(
+            sorts = map_eq(λ(n: Numbers) => n.sorts, _, _, after_n).trans(inv.sorts),
+            count = map_eq(λ(n: Numbers) => n.count, _, _, after_n).trans(inv.count),
+            low = λ j lt => {
+                have f := file_at(bv(j, 64));
+                match is: beq(bv(j, 64), bv(k, 64)) {
+                    true => {
+                        have jk: j = k := {
+                            have eq_b := same_bits(bv(j, 64), bv(k, 64), is);
+                            have eq_n := map_eq(λ(x: Bits(64)) => x.toNat(), _, _, eq_b);
+                            rw(small_fd_toNat(j, lt_of_lt_succ_lt(lt, small)), small_fd_toNat(k, small)) in eq_n;
+                            eq_n
+                        };
+                        rw(jk) in f;
+                        rw(jk) in is;
+                        rw(jk);
+                        f.trans(map_eq(λ(b: Bool) => if b { Some(k) } else { o.numbers.file(bv(k, 64)) }, _, _, is))
+                    },
+                    false => {
+                        have neq: ¬(j = k) := λ jk => {
+                            rw(jk) in is;
+                            impossible_ft(is.symm.trans(small_fd_beq_self(k, small)))
+                        };
+                        f.trans(map_eq(λ(b: Bool) => if b { Some(k) } else { o.numbers.file(bv(j, 64)) }, _, _, is).trans(inv.low(j, lt_of_lt_succ_neq(lt, neq))))
+                    },
+                }
+            },
+            mid = λ j lt => {
+                have f := file_at(bv(j, 64));
+                match is: beq(bv(j, 64), bv(k, 64)) {
+                    true => {
+                        have jk: j = k := {
+                            have eq_b := same_bits(bv(j, 64), bv(k, 64), is);
+                            have eq_n := map_eq(λ(x: Bits(64)) => x.toNat(), _, _, eq_b);
+                            rw(small_fd_toNat(j, lt), small_fd_toNat(k, small)) in eq_n;
+                            eq_n
+                        };
+                        rw(jk) in f;
+                        rw(jk) in is;
+                        rw(jk);
+                        Inr(f.trans(map_eq(λ(b: Bool) => if b { Some(k) } else { o.numbers.file(bv(k, 64)) }, _, _, is)))
+                    },
+                    false => match inv.mid(j, lt) {
+                        Inl(no) =>
+                            Inl(f.trans(map_eq(λ(b: Bool) => if b { Some(k) } else { o.numbers.file(bv(j, 64)) }, _, _, is).trans(no))),
+                        Inr(yes) =>
+                            Inr(f.trans(map_eq(λ(b: Bool) => if b { Some(k) } else { o.numbers.file(bv(j, 64)) }, _, _, is).trans(yes))),
+                    },
+                }
+            },
+            high = λ x large => {
+                have f := file_at(x);
+                have not_k: beq(x, bv(k, 64)) = false := match is: beq(x, bv(k, 64)) {
+                    true => {
+                        have eq_b := same_bits(x, bv(k, 64), is);
+                        have eq_n := map_eq(λ(y: Bits(64)) => y.toNat(), _, _, eq_b).trans(small_fd_toNat(k, small));
+                        false_elim(not_ge_and_lt(large, eq_n, small))
+                    },
+                    false => Refl(),
+                };
+                f.trans(map_eq(λ(b: Bool) => if b { Some(k) } else { o.numbers.file(x) }, _, _, not_k).trans(inv.high(x, large)))
+            },
+            given = inv.given,
+            others = λ i other => map_eq(λ(b: Bool) => if b { Thing::ask(o.thing(About::startup), r).snd } else { o.thing(i) }, _, _, other).trans(inv.others(i, other)),
+        )
+    }
+
+    // ## Helper for syscall locations
+
+    theorem reserve_call_at(
+        { own: Rights }, { base: Linear },
+        p: x86::Thread::Program::Program(own, base, reserve_code),
+        w: View,
+        at: w.rip = base + bv(15, 64) ∨ w.rip = base + bv(52, 64) ∨ w.rip = base + bv(86, 64),
+    ): SysCall::Here(own, w) {
+        match at {
+            Inl(at15) =>
+                eq_subst_l(λ(a: Linear) => own.Holds(a, SysCall::bytes), at15, Code::placed_from(own, base, reserve_code, 15, p.placed).fst),
+            Inr(rest) => match rest {
+                Inl(at52) =>
+                    eq_subst_l(λ(a: Linear) => own.Holds(a, SysCall::bytes), at52, Code::placed_from(own, base, reserve_code, 52, p.placed).fst),
+                Inr(at86) =>
+                    eq_subst_l(λ(a: Linear) => own.Holds(a, SysCall::bytes), at86, Code::placed_from(own, base, reserve_code, 86, p.placed).fst),
+            },
+        }
+    }
+
+    // ## Running one descriptor's reservation loop
+
+    fn Same_other_asked(o: World) → Sort {
+        (i: About) → i.same(About::startup) = false → o.thing(i).asked = []
+    }
+
+    theorem quiet_others(
+        { k: ℕ }, { init: InitialFds }, { answers: About → List<Linux::Reply> }, { o: World },
+        inv: ReserveInv(k, World::start_with(init, About::together, answers), o),
+    ): Same_other_asked(o) {
+        λ i other => map_eq(λ(t: Thing) => t.asked, _, _, inv.others(i, other))
+    }
+
+    theorem ask_startup_asked(
+        o: World, r: Linux::Request, acc: List<Linux::Request>,
+        is: o.thing(About::startup).asked = acc,
+    ): o.ask(About::startup, r).thing(About::startup).asked = acc ++ [r] {
+        World::one_more(o, About::startup, r, About::startup).trans(map_eq(λ(l: List<Linux::Request>) => l ++ [r], _, _, is))
+    }
+
+    theorem ask_startup_other(
+        o: World, r: Linux::Request,
+        q: Same_other_asked(o),
+    ): Same_other_asked(o.ask(About::startup, r)) {
+        λ i other => World::one_more(o, About::startup, r, i).trans(map_eq(λ(b: Bool) => o.thing(i).asked ++ (if b { [r] } else { [] }), _, _, other).trans(append_nil(_).trans(q(i, other))))
+    }
+
+    // `o` exited with status 126 after failing reservation with startup calls `asked`.
+    record FailedWorld(asked: List<Linux::Request>, o: World) {
+        startup: o.thing(About::startup).asked = asked,
+        process: o.thing(About::process).asked = [Linux::Request::exit(bv(126, 64))],
+        rest: (i: About) → i.same(About::startup) = false → i.same(About::process) = false → o.thing(i).asked = [],
+    }
+
+    theorem fail_exits(
+        { own: Rights }, { base: Linear },
+        p: x86::Thread::Program::Program(own, base, reserve_code),
+        { Stopped: World → Sort }, { o: World }, { asked: List<Linux::Request> },
+        s_is: o.thing(About::startup).asked = asked,
+        other_empty: Same_other_asked(o),
+        on_fail: (o': World) → FailedWorld(asked, o') → Stopped(o'),
+        w: View,
+        at: AtFail(base, w),
+    ): Proceeds(own, λ _ _ => Empty, Stopped, o, w) {
+        let ex := Linux::Request::exit(bv(126, 64));
+        Proceeds::exits(Linux::Exiting(here = reserve_call_at(p, w, Inr(Inr(at.rip))), number = at.rax, status = at.rdi), λ _ => on_fail(o.ask(About::process, ex), FailedWorld(
+            startup = World::one_more(o, About::process, ex, About::startup).trans(append_nil(_).trans(s_is)),
+            process = World::one_more(o, About::process, ex, About::process).trans(map_eq(λ(l: List<Linux::Request>) => l ++ [ex], _, _, other_empty(About::process, Refl()))),
+            rest = λ i no_s no_p => World::one_more(o, About::process, ex, i).trans(map_eq(λ(b: Bool) => o.thing(i).asked ++ (if b { [ex] } else { [] }), _, _, no_p).trans(append_nil(_).trans(other_empty(i, no_s)))),
+        )))
+    }
+
+    record OpenCont(own: Rights, base: Linear, k: ℕ, sp: Linear, mem: Bytewise, init: InitialFds, answers: About → List<Linux::Reply>, Stopped: World → Sort, xs: List<Linux::Reply>, acc: List<Linux::Request>): Sort(1) {
+        on_wait: (asked: List<Linux::Request>) → startup_open(bv(k, 64), xs, acc) = StepOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → Same_other_asked(o') → Stopped(o'),
+        on_fail: (asked: List<Linux::Request>) → startup_open(bv(k, 64), xs, acc) = StepOutcome::failed(asked) → (o': World) → FailedWorld(asked, o') → Stopped(o'),
+        on_done: (asked: List<Linux::Request>, rest: List<Linux::Reply>) → startup_open(bv(k, 64), xs, acc) = StepOutcome::done(asked, rest) → (o': World, w': View) → ReserveInv(Succ(k), World::start_with(init, About::together, answers), o') → o'.thing(About::startup).answers = rest → o'.thing(About::startup).asked = asked → AtNext(base, k, sp, mem, w') → Proceeds(own, λ _ _ => Empty, Stopped, o', w'),
+    }
+
+    theorem open_eintr_numbers(
+        o: World, a: Linux::Reply, rest: List<Linux::Reply>,
+        has_a: o.thing(About::startup).answers = [a, ..rest],
+        a_eintr: a.word = eintr_word,
+    ): o.ask(About::startup, reserve_req).numbers = o.numbers {
+        have s := World::numbers_after(o, About::startup, reserve_req, a, rest, has_a);
+        rw(Numbers::after, reserve_req, Linux::Request::reserve_fd, Numbers::is_reserve_fd, a_eintr, eintr_is_interrupted) in s;
+        s
+    }
+
+    theorem open_after_step(
+        { own: Rights }, { base: Linear }, k: ℕ, sp: Linear, mem: Bytewise,
+        small: k < 3,
+        p: x86::Thread::Program::Program(own, base, reserve_code),
+        { init: InitialFds }, { answers: About → List<Linux::Reply> }, { Stopped: World → Sort }, a: Linux::Reply,
+        rest: List<Linux::Reply>, o: World, acc: List<Linux::Request>,
+        inv: ReserveInv(k, World::start_with(init, About::together, answers), o),
+        has_a: o.thing(About::startup).answers = [a, ..rest],
+        has_ask: o.thing(About::startup).asked = acc,
+        cont: OpenCont(own, base, k, sp, mem, init, answers, Stopped, [a, ..rest], acc),
+        go: (o1: World, inv1: ReserveInv(k, World::start_with(init, About::together, answers), o1), ans1: o1.thing(About::startup).answers = rest, ask1: o1.thing(About::startup).asked = acc ++ [reserve_req], c1: OpenCont(own, base, k, sp, mem, init, answers, Stopped, rest, acc ++ [reserve_req]), w2: View, at2: AtOpen(base, k, sp, mem, w2)) → Proceeds(own, λ _ _ => Empty, Stopped, o1, w2),
+        w': View,
+        rax': w'.gpr.rax = a.word,
+        w2: View,
+        next: AfterOpen(base, k, sp, mem, w'.gpr.rax, w2),
+    ): Proceeds(own, λ _ _ => Empty, Stopped, o.ask(About::startup, reserve_req), w2) {
+        let o1 := o.ask(About::startup, reserve_req);
+        have ans1: o1.thing(About::startup).answers = rest :=
+            World::after_ask(o, About::startup, reserve_req, a, rest, has_a);
+        have ask1: o1.thing(About::startup).asked = acc ++ [reserve_req] :=
+            ask_startup_asked(o, reserve_req, acc, has_ask);
+        match next {
+            retry(sig, at2) => {
+                have a_eintr: a.word = eintr_word := rax'.symm.trans(sig);
+                have is_eintr: beq(a.word, eintr_word) = true := {
+                    rw(a_eintr);
+                    Refl()
+                };
+                have step_eq: startup_open(bv(k, 64), [a, ..rest], acc) = startup_open(bv(k, 64), rest, acc ++ [reserve_req]) := {
+                    rw(startup_open, is_eintr);
+                    Refl()
+                };
+                have inv1: ReserveInv(k, World::start_with(init, About::together, answers), o1) :=
+                    ReserveInv::same_numbers(reserve_req, inv, open_eintr_numbers(o, a, rest, has_a, a_eintr), Refl());
+                let c1 := OpenCont(
+                    on_wait = λ asked eq => cont.on_wait(asked, step_eq.trans(eq)),
+                    on_fail = λ asked eq => cont.on_fail(asked, step_eq.trans(eq)),
+                    on_done = λ asked r eq => cont.on_done(asked, r, step_eq.trans(eq)),
+                );
+                go(o1, inv1, ans1, ask1, c1, w2, at2)
+            },
+            got(not_sig, eq_k, at2) => {
+                have a_not_eintr: beq(a.word, eintr_word) = false := match is: beq(a.word, eintr_word) {
+                    true => false_elim(not_sig(rax'.trans(same_bits(a.word, eintr_word, is)))),
+                    false => Refl(),
+                };
+                have a_is_k: a.word = bv(k, 64) := rax'.symm.trans(eq_k);
+                have is_k: beq(a.word, bv(k, 64)) = true := {
+                    rw(a_is_k);
+                    small_fd_beq_self(k, small)
+                };
+                have step_eq: startup_open(bv(k, 64), [a, ..rest], acc) = StepOutcome::done(acc ++ [reserve_req], rest) := {
+                    rw(startup_open, a_not_eintr, is_k);
+                    Refl()
+                };
+                have inv1 := ReserveInv::step_open_ok(a, rest, small, inv, has_a, a_is_k);
+                cont.on_done(acc ++ [reserve_req], rest, step_eq, o1, w2, inv1, ans1, ask1, at2)
+            },
+            bad(not_sig, neq_k, at2) => {
+                have a_not_eintr: beq(a.word, eintr_word) = false := match is: beq(a.word, eintr_word) {
+                    true => false_elim(not_sig(rax'.trans(same_bits(a.word, eintr_word, is)))),
+                    false => Refl(),
+                };
+                have a_not_k: beq(a.word, bv(k, 64)) = false := match is: beq(a.word, bv(k, 64)) {
+                    true => false_elim(neq_k(rax'.trans(same_bits(a.word, bv(k, 64), is)))),
+                    false => Refl(),
+                };
+                have step_eq: startup_open(bv(k, 64), [a, ..rest], acc) = StepOutcome::failed(acc ++ [reserve_req]) := {
+                    rw(startup_open, a_not_eintr, a_not_k);
+                    Refl()
+                };
+                fail_exits(p, ask1, ask_startup_other(o, reserve_req, quiet_others(inv)), cont.on_fail(acc ++ [reserve_req], step_eq), w2, at2)
+            },
+        }
+    }
+
+    theorem reserve_open_loop(
+        { own: Rights }, { base: Linear }, k: ℕ, sp: Linear, mem: Bytewise,
+        small: k < 3,
+        p: x86::Thread::Program::Program(own, base, reserve_code),
+        slash: Linux::Text(own, mem, base + bv(88, 64), reserve_path),
+        { init: InitialFds }, { answers: About → List<Linux::Reply> }, { Stopped: World → Sort },
+        xs: List<Linux::Reply>, o: World, acc: List<Linux::Request>,
+        inv: ReserveInv(k, World::start_with(init, About::together, answers), o),
+        has_ans: o.thing(About::startup).answers = xs,
+        has_ask: o.thing(About::startup).asked = acc,
+        cont: OpenCont(own, base, k, sp, mem, init, answers, Stopped, xs, acc),
+        w: View,
+        at: AtOpen(base, k, sp, mem, w),
+    ): Proceeds(own, λ _ _ => Empty, Stopped, o, w) {
+        match xs generalizing (o, acc, inv, has_ans, has_ask, cont, w, at) {
+            [] => {
+                let res := Linux::Reserving(
+                    here = reserve_call_at(p, w, Inr(Inl(at.rip))),
+                    number = at.rax,
+                    folder = at.rdi,
+                    how = at.rdx,
+                    there = eq_subst_l(λ(m: Bytewise) => Linux::Text(own, m, w.gpr.rsi, reserve_path), at.mem, eq_subst_l(λ(a: Linear) => Linux::Text(own, mem, a, reserve_path), at.rsi, slash)),
+                    whole = Refl(),
+                );
+                Proceeds::reserves(res, λ _ => cont.on_wait(acc ++ [reserve_req], Refl(), o.ask(About::startup, reserve_req), ask_startup_asked(o, reserve_req, acc, has_ask), ask_startup_other(o, reserve_req, quiet_others(inv))), λ _ _ some _ _ => false_elim(nil_cons(has_ans.symm.trans(some))))
+            },
+            [a, ..rest] with (ih) => {
+                let res := Linux::Reserving(
+                    here = reserve_call_at(p, w, Inr(Inl(at.rip))),
+                    number = at.rax,
+                    folder = at.rdi,
+                    how = at.rdx,
+                    there = eq_subst_l(λ(m: Bytewise) => Linux::Text(own, m, w.gpr.rsi, reserve_path), at.mem, eq_subst_l(λ(a: Linear) => Linux::Text(own, mem, a, reserve_path), at.rsi, slash)),
+                    whole = Refl(),
+                );
+                Proceeds::reserves(res, λ none => false_elim(nil_cons(none.symm.trans(has_ans))), λ x _ got _ u => {
+                    have eq_a: x = a := cons_inj(_, _, _, _, got.symm.trans(has_ans)).fst;
+                    let w' := Linux::behind(w, Linux::Service::open, x, u);
+                    have rip': w'.rip = base + bv(54, 64) :=
+                        map_eq(λ(q: Linear) => q + bv(2, 64), _, _, at.rip).trans(Linear::plus_plus(base, 52, 2));
+                    have rax': w'.gpr.rax = a.word := map_eq(λ(r: Linux::Reply) => r.word, _, _, eq_a);
+                    Proceeds::runs(o.ask(About::startup, reserve_req), w', AfterOpen(base, k, sp, mem, w'.gpr.rax), reserve_after_open(k, sp, mem, p, w', rip', at.rbx, at.rsp, at.mem), open_after_step(k, sp, mem, small, p, a, rest, o, acc, inv, has_ans, has_ask, cont, λ o1 inv1 ans1 ask1 c1 w2 at2 => ih(o1, acc ++ [reserve_req], inv1, ans1, ask1, c1, w2, at2), w', rax'))
+                })
+            },
+        }
+    }
+
+    theorem reserve_one(
+        { own: Rights }, { base: Linear }, k: ℕ, sp: Linear, mem: Bytewise,
+        small: k < 3,
+        p: x86::Thread::Program::Program(own, base, reserve_code),
+        slash: Linux::Text(own, mem, base + bv(88, 64), reserve_path),
+        { init: InitialFds }, { answers: About → List<Linux::Reply> }, { Stopped: World → Sort },
+        xs: List<Linux::Reply>, o: World, acc: List<Linux::Request>,
+        inv: ReserveInv(k, World::start_with(init, About::together, answers), o),
+        has_ans: o.thing(About::startup).answers = xs,
+        has_ask: o.thing(About::startup).asked = acc,
+        on_wait: (asked: List<Linux::Request>) → startup_one(bv(k, 64), xs, acc) = StepOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → Same_other_asked(o') → Stopped(o'),
+        on_fail: (asked: List<Linux::Request>) → startup_one(bv(k, 64), xs, acc) = StepOutcome::failed(asked) → (o': World) → FailedWorld(asked, o') → Stopped(o'),
+        on_done: (asked: List<Linux::Request>, rest: List<Linux::Reply>) → startup_one(bv(k, 64), xs, acc) = StepOutcome::done(asked, rest) → (o': World, w': View) → ReserveInv(Succ(k), World::start_with(init, About::together, answers), o') → o'.thing(About::startup).answers = rest → o'.thing(About::startup).asked = asked → AtNext(base, k, sp, mem, w') → Proceeds(own, λ _ _ => Empty, Stopped, o', w'),
+        w: View,
+        at: AtProbe(base, k, sp, mem, w),
+    ): Proceeds(own, λ _ _ => Empty, Stopped, o, w) {
+        let pr :=
+            Linux::Probing(here = reserve_call_at(p, w, Inl(at.rip)), number = at.rax, file = at.rdi, cmd = at.rsi);
+        let req := probe_req(bv(k, 64));
+        match xs {
+            [] =>
+                Proceeds::probes(pr, λ _ => on_wait(acc ++ [req], Refl(), o.ask(About::startup, req), ask_startup_asked(o, req, acc, has_ask), ask_startup_other(o, req, quiet_others(inv))), λ _ _ some _ _ => false_elim(nil_cons(has_ans.symm.trans(some)))),
+            [a, ..rest] => Proceeds::probes(pr, λ none => false_elim(nil_cons(none.symm.trans(has_ans))), λ x _ got free u => {
+                have eq_a: x = a := cons_inj(_, _, _, _, got.symm.trans(has_ans)).fst;
+                let o1 := o.ask(About::startup, req);
+                have has_a: o.thing(About::startup).answers = [a, ..rest] := has_ans;
+                have ans1: o1.thing(About::startup).answers = rest :=
+                    World::after_ask(o, About::startup, req, a, rest, has_a);
+                have ask1: o1.thing(About::startup).asked = acc ++ [req] := ask_startup_asked(o, req, acc, has_ask);
+                let w' := Linux::behind(w, Linux::Service::getfd, x, u);
+                have rip': w'.rip = base + bv(17, 64) :=
+                    map_eq(λ(q: Linear) => q + bv(2, 64), _, _, at.rip).trans(Linear::plus_plus(base, 15, 2));
+                have rax': w'.gpr.rax = a.word := map_eq(λ(r: Linux::Reply) => r.word, _, _, eq_a);
+                have free_a: o.numbers.Free(req, a) :=
+                    eq_subst_r(λ(r: Linux::Reply) => o.numbers.Free(req, r), eq_a, free);
+                Proceeds::runs(o1, w', AfterProbe(base, k, sp, mem, w'.gpr.rax), reserve_after_probe(k, sp, mem, p, w', rip', at.rbx, at.rsp, at.mem), λ w2 next => match next {
+                    open_already(ok, at2) => {
+                        have ok_a: blt(a.word.toNat(), ok_limit.toNat()) = true :=
+                            eq_subst_r(λ(y: Bits(64)) => blt(y.toNat(), ok_limit.toNat()) = true, rax', ok);
+                        have step_eq: startup_one(bv(k, 64), [a, ..rest], acc) = StepOutcome::done(acc ++ [req], rest) := {
+                            rw(startup_one, ok_a);
+                            Refl()
+                        };
+                        have inv1 := ReserveInv::step_probe_ok(a, rest, small, inv, has_a, ok_a, free_a);
+                        on_done(acc ++ [req], rest, step_eq, o1, w2, inv1, ans1, ask1, at2)
+                    },
+                    closed(no, at2) => {
+                        have no_a: blt(a.word.toNat(), ok_limit.toNat()) = false :=
+                            eq_subst_r(λ(y: Bits(64)) => blt(y.toNat(), ok_limit.toNat()) = false, rax', no);
+                        have step_eq: startup_one(bv(k, 64), [a, ..rest], acc) = startup_open(bv(k, 64), rest, acc ++ [req]) := {
+                            rw(startup_one, no_a);
+                            Refl()
+                        };
+                        have inv1: ReserveInv(k, World::start_with(init, About::together, answers), o1) :=
+                            ReserveInv::same_numbers(req, inv, World::numbers_after(o, About::startup, req, a, rest, has_a), Refl());
+                        let cont := OpenCont(
+                            on_wait = λ asked eq => on_wait(asked, step_eq.trans(eq)),
+                            on_fail = λ asked eq => on_fail(asked, step_eq.trans(eq)),
+                            on_done = λ asked r eq => on_done(asked, r, step_eq.trans(eq)),
+                        );
+                        reserve_open_loop(k, sp, mem, small, p, slash, rest, o1, acc ++ [req], inv1, ans1, ask1, cont, w2, at2)
+                    },
+                })
+            }),
+        }
+    }
+
+    // ## Top-level startup reservation theorem
+
+    theorem reserve_runs(
+        { own: Rights }, { base: Linear },
+        low: Lt(Bits::toNat(base + bv(90, 64)), pow(2, 47)),
+        p: x86::Thread::Program::Program(own, base, reserve_code),
+        v: View, start: v.rip = base,
+        slash: Linux::Text(own, v.mem, base + bv(88, 64), reserve_path),
+        init: InitialFds, answers: About → List<Linux::Reply>, Stopped: World → Sort,
+        on_wait: (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → Same_other_asked(o') → Stopped(o'),
+        on_fail: (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::failed(asked) → (o': World) → FailedWorld(asked, o') → Stopped(o'),
+        on_ok: (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::ok(asked) → (o': World, w': View) → Standing(o') → o'.given = [] → o'.thing(About::startup).asked = asked → ((i: About) → i.same(About::startup) = false → o'.thing(i) = World::start(About::together, answers).thing(i)) → AtDone(base, v.gpr.rsp, v.mem, w') → Proceeds(own, λ _ _ => Empty, Stopped, o', w'),
+    ): Proceeds(own, λ _ _ => Empty, Stopped, World::start_with(init, About::together, answers), v) {
+        let o0 := World::start_with(init, About::together, answers);
+        let xs0 := answers(About::startup);
+        Proceeds::runs(o0, v, AtProbe(base, 0, v.gpr.rsp, v.mem), reserve_to_probe0(p, v, start), λ w0 at0 => {
+            reserve_one(
+                0,
+                v.gpr.rsp,
+                v.mem,
+                le_of_leb(1, 3, Refl()),
+                p,
+                slash,
+                xs0,
+                o0,
+                [],
+                ReserveInv::start(init, answers),
+                Refl(),
+                Refl(),
+                λ asked0 eq0 => on_wait(asked0, {
+                    rw(startup_sim, startup_from, eq0);
+                    Refl()
+                }),
+                λ asked0 eq0 => on_fail(asked0, {
+                    rw(startup_sim, startup_from, eq0);
+                    Refl()
+                }),
+                λ acc1 rest1 eq0 o1 w1 inv1 ans1 ask1 at_n0 => Proceeds::runs(o1, w1, AtProbe(base, 1, v.gpr.rsp, v.mem), reserve_next_loop(0, v.gpr.rsp, v.mem, le_of_leb(1, 2, Refl()), p, w1, at_n0), λ w1' at1 => {
+                    reserve_one(
+                        1,
+                        v.gpr.rsp,
+                        v.mem,
+                        le_of_leb(2, 3, Refl()),
+                        p,
+                        slash,
+                        rest1,
+                        o1,
+                        acc1,
+                        inv1,
+                        ans1,
+                        ask1,
+                        λ asked1 eq1 => on_wait(asked1, {
+                            rw(startup_sim, startup_from, eq0, eq1);
+                            Refl()
+                        }),
+                        λ asked1 eq1 => on_fail(asked1, {
+                            rw(startup_sim, startup_from, eq0, eq1);
+                            Refl()
+                        }),
+                        λ acc2 rest2 eq1 o2 w2 inv2 ans2 ask2 at_n1 => Proceeds::runs(o2, w2, AtProbe(base, 2, v.gpr.rsp, v.mem), reserve_next_loop(1, v.gpr.rsp, v.mem, le_refl(2), p, w2, at_n1), λ w2' at2 => {
+                            reserve_one(
+                                2,
+                                v.gpr.rsp,
+                                v.mem,
+                                le_refl(3),
+                                p,
+                                slash,
+                                rest2,
+                                o2,
+                                acc2,
+                                inv2,
+                                ans2,
+                                ask2,
+                                λ asked2 eq2 => on_wait(asked2, {
+                                    rw(startup_sim, startup_from, eq0, eq1, eq2);
+                                    Refl()
+                                }),
+                                λ asked2 eq2 => on_fail(asked2, {
+                                    rw(startup_sim, startup_from, eq0, eq1, eq2);
+                                    Refl()
+                                }),
+                                λ acc3 _ eq2 o3 w3 inv3 _ ask3 at_n2 => Proceeds::runs(o3, w3, AtDone(base, v.gpr.rsp, v.mem), reserve_next_done(v.gpr.rsp, v.mem, low, p, w3, at_n2), λ w4 at4 => on_ok(
+                                    acc3,
+                                    {
+                                        rw(startup_sim, startup_from, eq0, eq1, eq2);
+                                        Refl()
+                                    },
+                                    o3,
+                                    w4,
+                                    inv3.standing,
+                                    inv3.given,
+                                    ask3,
+                                    inv3.others,
+                                    at4,
+                                )),
+                                w2',
+                                at2,
+                            )
+                        }),
+                        w1',
+                        at1,
+                    )
+                }),
+                w0,
+                at0,
+            )
+        })
+    }
+}

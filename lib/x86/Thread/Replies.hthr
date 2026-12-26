@@ -133,6 +133,7 @@ namespace Linux {
             counted(start, size) => bytes(mem, word(start), word(size).toNat()),
             fresh(start, size) =>
                 if beq(answer, word(start)) { bytes(mem, word(start), word(size).toNat()) } else { [] },
+            getfd => [],
         }
     }
 
@@ -187,6 +188,7 @@ namespace Linux {
             some(start, _) => carries(start),
             counted(start, size) => carries(start) && carries(size),
             fresh(start, size) => carries(start) && carries(size),
+            getfd => true,
         }
     }
 
@@ -263,6 +265,7 @@ namespace Linux {
                     false => outside(la, Refl()),
                 }
             },
+            getfd => outside(la, Refl()),
         }
     }
 
@@ -333,6 +336,7 @@ namespace Linux {
                     false => Refl(),
                 }
             },
+            getfd => Refl(),
         }
     }
 

@@ -377,18 +377,27 @@ assumptions. They use no axioms. They rest on:
   proofs also rely on, were not compared with a processor.
 - **The program starts as the proof says.** For a routine, its bytes, its registers and its memory are in
   place (`Shows`). For every whole or `heather run` program, Linux gives it what the file says, a stack placed
-  at or above 2^46 (`high: pow(2, 46) <= stack.low` in `Linux::Begins` in [`Start.hthr`](../lib/x86/Thread/Start.hthr)), its arguments,
-  and file descriptors `0`, `1` and `2` already open (`Process::numbers` in [`Start.hthr`](../lib/x86/Thread/Start.hthr) — compiled `fetch`/`close` stubs reject fds `< 3`)
+  at or above 2^46 (`high: pow(2, 46) <= stack.low` in `Linux::Begins` in [`Start.hthr`](../lib/x86/Thread/Start.hthr)), and its arguments
   ([a line for each point and where it is written down](language/outside-world-design.md#14-what-machine-code-has-to-give)).
+  It does **not** assume that file descriptors `0`, `1` and `2` are open at `execve`: `Process::open_at_start: InitialFds`
+  allows any subset of `{0, 1, 2}` to be open (`Process::numbers` assumes only `open(2)` fresh-descriptor allocation and that
+  `fcntl(fd, F_GETFD)` succeeds on `0`, `1`, `2` only when open). Programs lent `disk` emit a proved 90-byte `_start`
+  prologue ([`main_reserve.hthr`](../lib/native/machine/main_reserve.hthr)) that probes `0`, `1`, `2` via `fcntl(fd, F_GETFD)`
+  and reserves any closed slot with `openat(AT_FDCWD, "/", O_PATH | O_CLOEXEC, 0)` (preserving `-EBADF` on reads/writes to
+  closed standard descriptors, exiting with status `126` if reservation fails, and proving `Standing` before `main` runs);
+  non-disk programs need no prologue.
   `Elf::Started` above follows from it ([`Files`](../lib/x86/Thread/Programs/Files.hthr)).
 - **The system leaves the thread undisturbed** (`Undisturbed`). Nobody else writes its memory
   or page tables while it runs, and the kernel brings it back as it was after each interrupt.
 - **The kernel answers system calls as they are documented** (`Heeds`, with one line for each call in
   `Thread/Linux`), for programs that make some (requiring CPU `syscall` support). It changes only what the call says, and may never
   come back.
-- **For programs that ask for memory** (`mmap` with `MAP_FIXED_NOREPLACE`): if Linux answers with the address, then
+- **For programs that ask for memory** (`mmap` with `MAP_FIXED_NOREPLACE`, bounded by x86-64 4-level `TASK_SIZE_MAX = 2^47 - 4096`
+  in [`Linux.hthr`](../lib/x86/Thread/Linux.hthr)): if Linux answers with the address, then
   these bytes are there, they can be read and written, and nobody else has them. Nothing is said about what is in
-  them. Combined with the universal `stack.low >= 2^46` assumption in `Begins`, heap memory from 2^36 on (32 TiB at most) stays below the stack.
+  them. Combined with the universal `stack.low >= 2^46` assumption in `Begins`, heap memory from 2^36 on (32 TiB at most) stays below the stack,
+  and the OOM specification (`Out_of_room` in [`growing/right.hthr`](../lib/std/memory/memory/growing/right.hthr)) requires either an actual
+  frontier `mmap` refusal, address-space exhaustion, or ≥193 doubling-bounded frontier refusals (ruling out degenerate tiny-`mmap` exhaustion).
 
 The last three are hypotheses in the theorem, so you can read them there. `Undisturbed` isn't quite true of
 Linux, which may change page tables while a thread runs, and nobody has proved that any

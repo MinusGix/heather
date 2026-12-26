@@ -405,14 +405,13 @@ namespace Native {
             }
 
             // If Linux granted every appended memory request within capacity and every allocation requested by `olds`
-            // is at most `bound` words, `Linux_short` is false.
+            // is at most `bound` words, `Linux_short` is false (even if >= 255 tiny `mmap`s were granted).
             theorem linux_short_granted(
                 m: Main_on, olds: List<Part>, words: List<Text>, o: World, after: std::world::thing::Thing,
                 reqs: List<Linux::Request>, bound: ℕ,
                 asked: after.asked = memory_of(o).asked ++ reqs,
                 all: All_granted(memory_of(o).answers, reqs),
                 fits: granted_words(memory_of(o).answers, reqs) + 2 * bound + 2048 <= Space::most,
-                few: granted_calls(memory_of(o).answers, reqs) < 255,
                 bounded: ∀ filled: Filled(m.room, words), ∀ depth: ℕ, ∀ n: Wanted, ∀ w: Outside,
                 Asks_to(program_of(olds), depth)(main_routine(m.main, m.room, m.ks, true), main_given(m.room, m.ks, filled, o), n, w)
                     → words_for(n.w, n.count) <= bound,
@@ -421,7 +420,7 @@ namespace Native {
                     have ⟨f0, r0⟩ := why;
                     have ⟨d0, n0, w0, k0, asks0, k_is0, out0⟩ := r0;
                     have small := bounded(f0, d0, n0, w0, asks0);
-                    out_of_room_granted(reqs, asked, all, by omega, few, out0)
+                    out_of_room_granted(reqs, asked, all, by omega, out0)
                 }
             }
 
