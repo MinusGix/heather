@@ -22,7 +22,7 @@
 // The routine takes the buffer first, and after it only words. It may give the buffer back, at the
 // end of its results. Then it has to be as long as before.
 import std::core;
-import std::core::bool::{ impossible_ft };
+import std::core::comp_eq;
 import std::core::loop;
 import std::word;
 import std::num::nat;
@@ -55,19 +55,7 @@ namespace Native {
         }
     }
 
-    fn all_plain(us: List<Ty>) → Bool {
-        match us {
-            [] => true,
-            [u, .._] with (rest) => is_plain(u) && rest,
-        }
-    }
-
-    fn is_same<A>(o: Option<A>) → Bool {
-        match o {
-            None => false,
-            Some(_) => true,
-        }
-    }
+    fn all_plain(us: List<Ty>) → Bool { us.foldr(λ u rest => is_plain(u) && rest, true) }
 
     // Words, and a buffer of such items at the end if there is one.
     fn words_then(item: Width, us: List<Ty>) → Bool {
@@ -76,7 +64,7 @@ namespace Native {
             [u, ..us] with (rest) => match u {
                 word(_) => rest,
                 bit => rest,
-                buffer(w) => is_same(same_width(item, w)) && match us {
+                buffer(w) => same_width(item, w).is_some() && match us {
                     [] => true,
                     [_, .._] => false,
                 },
@@ -85,12 +73,7 @@ namespace Native {
         }
     }
 
-    fn all_ways(item: Width, ways: Ways) → Bool {
-        match ways {
-            [] => true,
-            [us, .._] with (rest) => words_then(item, us) && rest,
-        }
-    }
+    fn all_ways(item: Width, ways: Ways) → Bool { ways.foldr(λ us rest => words_then(item, us) && rest, true) }
 
     // The memory in place of the buffer.
     fn way_out(us: List<Ty>) → List<Ty> {
@@ -103,12 +86,7 @@ namespace Native {
         }
     }
 
-    fn ways_out(ways: Ways) → Ways {
-        match ways {
-            [] => [],
-            [us, .._] with (rest) => [way_out(us), ..rest],
-        }
-    }
+    fn ways_out(ways: Ways) → Ways { ways.map(way_out) }
 
     // And the other way round.
     fn way_in(item: Width, us: List<Ty>) → List<Ty> {
@@ -121,29 +99,19 @@ namespace Native {
         }
     }
 
-    fn ways_in(item: Width, ways: Ways) → Ways {
-        match ways {
-            [] => [],
-            [us, .._] with (rest) => [way_in(item, us), ..rest],
-        }
-    }
+    fn ways_in(item: Width, ways: Ways) → Ways { ways.map(way_in(item)) }
 
     fn has_words(us: List<Ty>) → Bool {
-        match us {
-            [] => false,
-            [u, .._] with (rest) => match u {
+        us.foldr(
+            λ u rest => match u {
                 buffer(_) => true,
                 _ => rest,
             },
-        }
+            false,
+        )
     }
 
-    fn gives_words(ways: Ways) → Bool {
-        match ways {
-            [] => false,
-            [us, .._] with (rest) => has_words(us) || rest,
-        }
-    }
+    fn gives_words(ways: Ways) → Bool { ways.foldr(λ us rest => has_words(us) || rest, false) }
 
     // Each width has names of its own for its entrances. Those of routines are below 2^64.
     fn door_of(item: Width) → ℕ {
@@ -321,16 +289,9 @@ namespace Native {
     // # Which routine it is
 
     // What `f` leads to, if it is called with the memory, a place there, and a number of words.
-    fn is_some<A>(o: Option<A>) → Bool {
-        match o {
-            None => false,
-            Some(_) => true,
-        }
-    }
-
     // A routine with this name and these types is the entrance `e`.
     fn as_entrance(e: Entrance, name: ℕ, params: List<Ty>, ways: Ways) → Option<Entrance> {
-        match leb(pow(2, 64), name) && e.fine() && (is_some(same_all(same_ty, e.params())(params)) && is_some(same_all(same_all(same_ty), ways_out(e.ways))(ways))) {
+        match leb(pow(2, 64), name) && e.fine() && (same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some()) {
             true => Some(e),
             false => None,
         }
@@ -352,13 +313,6 @@ namespace Native {
 
     fn entrance_of(f: Routine) → Option<Entrance> { entrance_as(f.name, f.params, f.ways) }
 
-    theorem from_some<A>({ a, b: A }, o: Option<(a = b)>, h: is_some(o)): a = b {
-        match o {
-            None => impossible_ft(h),
-            Some(e) => e,
-        }
-    }
-
     // It has the types of that.
     struct Has_types(e: Entrance, params: List<Ty>, ways: Ways) {
         params_: e.params() = params,
@@ -370,20 +324,19 @@ namespace Native {
         e, d: Entrance, name: ℕ, params: List<Ty>, ways: Ways,
         h: as_entrance(e, name, params, ways) = Some(d),
     ): Has_types(d, params, ways) {
-        have by_test: (b: Bool) → (leb(pow(2, 64), name) && e.fine() && (is_some(same_all(same_ty, e.params())(params)) && is_some(same_all(same_all(same_ty), ways_out(e.ways))(ways)))) = b → (match b {
-            true => Some(e),
-            false => None,
-        }) = Some(d) → Has_types(d, params, ways) := λ b => match b {
-            true => λ yes is_ => {
-                let two := Bool::and_true_split(_, _, yes);
-                let types := Bool::and_true_split(_, _, two.right);
-                have mine: Has_types(e, params, ways) :=
-                    Has_types::mk(from_some(_, types.left), from_some(_, types.right), Bool::and_true_split(_, _, two.left).right);
-                J(λ(d: Entrance, _: e = d) => Has_types(d, params, ways), mine, Option::some_inj(_, _, is_))
+        rw(as_entrance) in h;
+        match yes: (leb(pow(2, 64), name) && e.fine() && (same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some())) {
+            false => Option::none_ne_some(d, h, _),
+            true => {
+                have two :=
+                    Bool::and_true_split(leb(pow(2, 64), name) && e.fine(), same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), yes);
+                have head := Bool::and_true_split(leb(pow(2, 64), name), e.fine(), two.left);
+                have types :=
+                    Bool::and_true_split(same_all(same_ty, e.params())(params).is_some(), same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), two.right);
+                rw(-Option::some_inj(_, _, h));
+                Has_types::mk(Option::unwrap(_, types.left), Option::unwrap(_, types.right), head.right)
             },
-            false => λ _ no => Option::none_ne_some(d, no)(_),
-        };
-        by_test(_, Refl(), h)
+        }
     }
 
     theorem entrance_types(
@@ -391,18 +344,18 @@ namespace Native {
         h: entrance_as(name, params, ways) = Some(e),
     ): Has_types(e, params, ways) {
         match params {
-            [] => Option::none_ne_some(e, h)(_),
+            [] => Option::none_ne_some(e, h, _),
             [t, ..more] => match more {
-                [] => Option::none_ne_some(e, h)(_),
+                [] => Option::none_ne_some(e, h, _),
                 [u, ..more] => match more {
-                    [] => Option::none_ne_some(e, h)(_),
+                    [] => Option::none_ne_some(e, h, _),
                     [v, ..rest] => match t {
                         thing(k) => as_entrance_types(_, e, name, [Ty::thing(k), u, v, ..rest], ways, h),
-                        word(_) => Option::none_ne_some(e, h)(_),
-                        bit => Option::none_ne_some(e, h)(_),
-                        buffer(_) => Option::none_ne_some(e, h)(_),
-                        owning(_) => Option::none_ne_some(e, h)(_),
-                        lanes(_, _) => Option::none_ne_some(e, h)(_),
+                        word(_) => Option::none_ne_some(e, h, _),
+                        bit => Option::none_ne_some(e, h, _),
+                        buffer(_) => Option::none_ne_some(e, h, _),
+                        owning(_) => Option::none_ne_some(e, h, _),
+                        lanes(_, _) => Option::none_ne_some(e, h, _),
                     },
                 },
             },
@@ -414,14 +367,15 @@ namespace Native {
         e, d: Entrance, name: ℕ, params: List<Ty>, ways: Ways,
         h: as_entrance(e, name, params, ways) = Some(d),
     ): leb(pow(2, 64), name) {
-        have by_test: (b: Bool) → (leb(pow(2, 64), name) && e.fine() && (is_some(same_all(same_ty, e.params())(params)) && is_some(same_all(same_all(same_ty), ways_out(e.ways))(ways)))) = b → (match b {
-            true => Some(e),
-            false => None,
-        }) = Some(d) → leb(pow(2, 64), name) := λ b => match b {
-            true => λ yes _ => Bool::and_true_split(_, _, Bool::and_true_split(_, _, yes).left).left,
-            false => λ _ no => Option::none_ne_some(d, no)(_),
-        };
-        by_test(_, Refl(), h)
+        rw(as_entrance) in h;
+        match yes: (leb(pow(2, 64), name) && e.fine() && (same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some())) {
+            false => Option::none_ne_some(d, h, _),
+            true => {
+                have two :=
+                    Bool::and_true_split(leb(pow(2, 64), name) && e.fine(), same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), yes);
+                Bool::and_true_split(leb(pow(2, 64), name), e.fine(), two.left).left
+            },
+        }
     }
 
     fn moved_through(
@@ -432,19 +386,12 @@ namespace Native {
         p: Option<e.params() = b>,
         q: Option<ways_out(e.ways) = w>,
     ) → Vals(b) → Left(w) → Sort {
-        match p {
-            None => λ _ _ => Empty,
-            Some(p) => match q {
-                None => λ _ _ => Empty,
-                Some(q) =>
-                    J(λ(w: Ways, _: ways_out(e.ways) = w) => Vals(b) → Left(w) → Sort, J(λ(a: List<Ty>, _: e.params() = a) => Vals(a) → Left(ways_out(e.ways)) → Sort, Through(D, e), p), q),
-            },
-        }
+        transport2_or(λ a u => Vals(a) → Left(u) → Sort, p, q, Through(D, e), λ _ _ => False)
     }
 
     fn opens_as(D: Does, o: Option<Entrance>, f: Routine) → Vals(f.params) → Left(f.ways) → Sort {
         match o {
-            None => λ _ _ => Empty,
+            None => λ _ _ => False,
             Some(e) =>
                 moved_through(D, e, f.params, f.ways, same_all(same_ty, e.params())(f.params), same_all(same_all(same_ty), ways_out(e.ways))(f.ways)),
         }
@@ -460,22 +407,29 @@ namespace Native {
         f: Routine,
     ): (v: Vals(f.params)) → (x: Left(f.ways)) → Opens(D, f, v, x) → P(f)(v)(x) {
         match f {
-            Routine::mk(name, b, w) => {
-                have by_types: (e: Entrance) → (p: Option<e.params() = b>) → (q: Option<ways_out(e.ways) = w>) → entrance_as(name, b, w) = Some(e) → (v: Vals(b)) → (x: Left(w)) → moved_through(D, e, b, w, p, q)(v)(x) → P(Routine::mk(name, b, w))(v)(x) := λ e p q => match p {
-                    None => λ _ _ _ no => false_elim(no),
-                    Some(p) => match q {
-                        None => λ _ _ _ no => false_elim(no),
-                        Some(q) =>
-                            J(λ(b: List<Ty>, p: e.params() = b) => entrance_as(name, b, w) = Some(e) → (v: Vals(b)) → (x: Left(w)) → moved_through(D, e, b, w, Some(p), Some(q))(v)(x) → P(Routine::mk(name, b, w))(v)(x), J(λ(w: Ways, q: ways_out(e.ways) = w) => entrance_as(name, e.params(), w) = Some(e) → (v: Vals(e.params())) → (x: Left(w)) → moved_through(D, e, e.params(), w, Some(Refl()), Some(q))(v)(x) → P(Routine::mk(name, e.params(), w))(v)(x), each(e, name), q), p),
-                    },
-                };
-                have by_name: (o: Option<Entrance>) → entrance_as(name, b, w) = o → (v: Vals(b)) → (x: Left(w)) → opens_as(D, o, Routine::mk(name, b, w))(v)(x) → P(Routine::mk(name, b, w))(v)(x) := λ o => match o {
-                    None => λ _ _ _ no => false_elim(no),
-                    Some(e) => by_types(e, _, _),
-                };
-                by_name(_, Refl())
+            Routine::mk(name, b, w) => λ v x h => {
+                rw(Opens, entrance_of) in h;
+                match is_: entrance_as(name, b, w) {
+                    None => false_elim(h),
+                    Some(e) => eq2_opt_elim(
+                        λ b w p q => entrance_as(name, b, w) = Some(e) → (v: Vals(b)) → (x: Left(w)) → moved_through(D, e, b, w, p, q)(v)(x) → P(Routine::mk(name, b, w))(v)(x),
+                        same_all(same_ty, e.params())(b),
+                        same_all(same_all(same_ty), ways_out(e.ways))(w),
+                        λ _ _ _ no => false_elim(no),
+                        λ _ _ _ _ no => false_elim(no),
+                        each(e, name),
+                    )(is_, v, x, h),
+                }
             },
         }
+    }
+
+    theorem opens_through_eq(
+        D: Does, e: Entrance, name: ℕ,
+        is_: entrance_of(Routine::mk(name, e.params(), ways_out(e.ways))) = Some(e),
+        v: Vals(e.params()), x: Left(ways_out(e.ways)),
+    ): Opens(D, Routine::mk(name, e.params(), ways_out(e.ways)), v, x) = Through(D, e)(v)(x) {
+        by rw(Opens, is_, opens_as, same_all_self(same_ty, same_ty_self, e.params()), same_all_self(same_all(same_ty), same_all_self(same_ty, same_ty_self), ways_out(e.ways)))
     }
 
     // Only a routine with a large name opens another one.
@@ -503,19 +457,15 @@ namespace Native {
         w: (f: Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → D(f, v, x) → E(f, v, x),
         f: Routine, v: Vals(f.params), x: Left(f.ways),
     ): Opens(D, f, v, x) → Opens(E, f, v, x) {
-        have by_types: (e: Entrance) → (b: List<Ty>) → (u: Ways) → (p: Option<e.params() = b>) → (q: Option<ways_out(e.ways) = u>) → (v: Vals(b)) → (x: Left(u)) → moved_through(D, e, b, u, p, q)(v)(x) → moved_through(E, e, b, u, p, q)(v)(x) := λ e b u p q => match p {
-            None => λ _ _ no => no,
-            Some(p) => match q {
-                None => λ _ _ no => no,
-                Some(q) =>
-                    J(λ(b: List<Ty>, p: e.params() = b) => (v: Vals(b)) → (x: Left(u)) → moved_through(D, e, b, u, Some(p), Some(q))(v)(x) → moved_through(E, e, b, u, Some(p), Some(q))(v)(x), J(λ(u: Ways, q: ways_out(e.ways) = u) => (v: Vals(e.params())) → (x: Left(u)) → moved_through(D, e, e.params(), u, Some(Refl()), Some(q))(v)(x) → moved_through(E, e, e.params(), u, Some(Refl()), Some(q))(v)(x), through_within(D, E, w, e), q), p),
+        opens_each(
+            D,
+            Opens(E),
+            λ e name is_ v x h => {
+                rw(opens_through_eq(E, e, name, is_, v, x));
+                through_within(D, E, w, e, v, x, h)
             },
-        };
-        have by_name: (o: Option<Entrance>) → opens_as(D, o, f)(v)(x) → opens_as(E, o, f)(v)(x) := λ o => match o {
-            None => λ no => no,
-            Some(e) => by_types(e, f.params, f.ways, _, _, v, x),
-        };
-        by_name(entrance_of(f))
+            f,
+        )(v, x)
     }
 
     theorem opens_one_way(
@@ -523,18 +473,14 @@ namespace Native {
         one: (f: Routine) → (v: Vals(f.params)) → (x, y: Left(f.ways)) → D(f, v, x) → D(f, v, y) → x = y,
         f: Routine, v: Vals(f.params), x, y: Left(f.ways),
     ): Opens(D, f, v, x) → Opens(D, f, v, y) → x = y {
-        have by_types: (e: Entrance) → (b: List<Ty>) → (u: Ways) → (p: Option<e.params() = b>) → (q: Option<ways_out(e.ways) = u>) → (v: Vals(b)) → (x, y: Left(u)) → moved_through(D, e, b, u, p, q)(v)(x) → moved_through(D, e, b, u, p, q)(v)(y) → x = y := λ e b u p q => match p {
-            None => λ _ _ _ no _ => false_elim(no),
-            Some(p) => match q {
-                None => λ _ _ _ no _ => false_elim(no),
-                Some(q) =>
-                    J(λ(b: List<Ty>, p: e.params() = b) => (v: Vals(b)) → (x, y: Left(u)) → moved_through(D, e, b, u, Some(p), Some(q))(v)(x) → moved_through(D, e, b, u, Some(p), Some(q))(v)(y) → x = y, J(λ(u: Ways, q: ways_out(e.ways) = u) => (v: Vals(e.params())) → (x, y: Left(u)) → moved_through(D, e, e.params(), u, Some(Refl()), Some(q))(v)(x) → moved_through(D, e, e.params(), u, Some(Refl()), Some(q))(v)(y) → x = y, λ v x y h g => Eq::trans(h.proof.is_, cong(outcome_out(v.fst, v.snd.fst, e.ways), h.witness, g.witness, one(e.inside(), _, h.witness, g.witness, h.proof.runs, g.proof.runs)).trans(g.proof.is_)), q), p),
+        λ h => opens_each(
+            D,
+            λ f v x => (y: Left(f.ways)) → Opens(D, f, v, y) → x = y,
+            λ e name is_ v x h y g => {
+                rw(opens_through_eq(D, e, name, is_, v, y)) in g;
+                h.proof.is_.symm.trans(mapped(outcome_out(v.fst, v.snd.fst, e.ways), one(e.inside(), _, h.witness, g.witness, h.proof.runs, g.proof.runs))).trans(g.proof.is_)
             },
-        };
-        have by_name: (o: Option<Entrance>) → opens_as(D, o, f)(v)(x) → opens_as(D, o, f)(v)(y) → x = y := λ o => match o {
-            None => λ no _ => false_elim(no),
-            Some(e) => by_types(e, f.params, f.ways, _, _, v, x, y),
-        };
-        by_name(entrance_of(f))
+            f,
+        )(v, x, h, y)
     }
 }

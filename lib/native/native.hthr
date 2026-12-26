@@ -1,6 +1,7 @@
 // Functions that have native code, and what that means.
 // docs/native/compiler-design.md, section 7, explains it.
 import std::core;
+import std::core::comp_eq;
 import std::core::loop;
 import std::num::nat;
 import self::table;
@@ -95,14 +96,7 @@ namespace Native {
         q: Option<(u = w)>,
         c: Code(u, Table::of_list(a)),
     ) → Option<Code(w, Table::of_list(b))> {
-        match p {
-            None => None,
-            Some(p) => match q {
-                None => None,
-                Some(q) =>
-                    Some(carry(λ(w: Ways) => Code(w, Table::of_list(b)), u, w, q, carry(λ(a: List<Ty>) => Code(u, Table::of_list(a)), a, b, p, c))),
-            },
-        }
+        transport2_opt(λ ts ways => Code(ways, Table::of_list(ts)), p, q, c)
     }
 
     namespace Program {
