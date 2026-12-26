@@ -1405,7 +1405,8 @@ impl<'a> Printer<'a> {
                 (None, Some(y), Some(pair)) if pairs && types.iter().all(|&ty| self.a.is_closed(ty)) => {
                     let given = if half == 0 { [types[0], types[1], x, y] } else { [types[0], types[1], y, x] };
                     let ctor = self.m.families[&pair].first_ctor();
-                    let Ok(p) = self.a.put(Global(ctor, 0)).and_then(|f| self.a.apply(f, &given)) else { return false };
+                    let Ok(ls) = self.a.levels.list(vec![0; self.m.arity(ctor) as usize]) else { return false };
+                    let Ok(p) = self.a.put(Global(ctor, ls)).and_then(|f| self.a.apply(f, &given)) else { return false };
                     p
                 }
                 _ => return false,

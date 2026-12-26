@@ -107,6 +107,11 @@ std::data::bitvec::bounds::U64::MOD_modulus
 std::data::bitvec::bounds::U64::MOD_pow
 std::data::bitvec::byte::BitVec::is_digit_iff
 std::data::bitvec::polynomial::Poly2::example_57_13
+std::data::bitvec::width::WordMode::items_per_word_eq_pow2
+std::data::bitvec::width::WordMode::items_per_word_mul
+std::data::bitvec::width::WordMode::items_per_word_pos
+std::data::bitvec::width::WordMode::items_per_word_self
+std::data::bitvec::width::WordMode::sample_ops
 std::data::hash::robin_hood::RobinHoodMap::backshift
 std::data::hash::robin_hood::RobinHoodMap::full
 # std::data::lanes: loops that count with a word, and what is proved of them. That such a loop ends is a fact about words below 2^64, and each loop carries a copy of its proof (issues/proofs-in-definitions-as-theorems.md)
@@ -137,6 +142,7 @@ std::data::lanes::word::Loop::each_in_groups
 std::data::lanes::word::Loop::each_in_lanes
 std::data::lanes::word::Loop::write_in_lanes
 std::data::lanes::write::Lanes::write::loop_eq
+std::data::list::skew::SkewList::tail_eq
 std::data::list::window::window_window
 std::data::map::examples::entries
 std::data::map::examples::found
@@ -519,8 +525,13 @@ std::memory::memory::growing::adding::Growing::new_piece_right
 std::memory::memory::growing::adding::Growing::put_right
 std::memory::memory::growing::adding::Growing::set_table_right
 std::memory::memory::growing::adding::Growing::set_up_right
+std::memory::memory::growing::adding::Growing::try_size_right
 std::memory::memory::growing::adding::Held::more
 std::memory::memory::growing::adding::added_right
+std::memory::memory::growing::adding::grown_says
+std::memory::memory::growing::adding::held_aligned
+std::memory::memory::growing::adding::in_order_aligned
+std::memory::memory::growing::adding::large_end
 std::memory::memory::growing::adding::list_piece
 std::memory::memory::growing::adding::new_page_free
 std::memory::memory::growing::adding::new_serves
@@ -543,8 +554,14 @@ std::memory::memory::growing::held::few_pages
 std::memory::memory::growing::held::piece_yes
 std::memory::memory::growing::held::words_long
 std::memory::memory::growing::last_word
+std::memory::memory::growing::linux::Growth_bound::normal_step
+std::memory::memory::growing::linux::at_frontier_request
+std::memory::memory::growing::linux::reply_refused_doubling_yes
+std::memory::memory::growing::linux::reply_words_no
+std::memory::memory::growing::linux::reply_words_yes
 std::memory::memory::growing::longer
 std::memory::memory::growing::one_is_few
+std::memory::memory::growing::one_is_some
 std::memory::memory::growing::piece_new_long
 std::memory::memory::growing::piece_there
 std::memory::memory::growing::region_of
@@ -561,12 +578,18 @@ std::memory::memory::growing::right::Place::word
 std::memory::memory::growing::right::below_most
 std::memory::memory::growing::right::enough_for_is
 std::memory::memory::growing::right::few_block_pages
+std::memory::memory::growing::right::no_more_out_of_room
+std::memory::memory::growing::right::not_at_frontier_skip_zero
 std::memory::memory::growing::right::not_below_most
+std::memory::memory::growing::right::out_of_room_repeat_zero
+std::memory::memory::growing::right::out_of_room_skip_zero
 std::memory::memory::growing::right::over_page
 std::memory::memory::growing::right::over_twice
 std::memory::memory::growing::right::shifted
+std::memory::memory::growing::right::short_is_out_of_room
 std::memory::memory::growing::right::small_page
 std::memory::memory::growing::right::some_below
+std::memory::memory::growing::right::tiny_pages_words
 std::memory::memory::growing::right::with_table_pages
 std::memory::memory::growing::set_first
 std::memory::memory::growing::set_first_long

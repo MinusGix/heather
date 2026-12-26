@@ -5,6 +5,7 @@
 // transporting a dependent value along it does not get stuck during conversion.
 import self::bool;
 import self::option;
+import self::option_result;
 import self::pair;
 import std::data::list::core;
 

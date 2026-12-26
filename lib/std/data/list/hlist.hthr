@@ -684,18 +684,27 @@ namespace HList {
 
     // # Computational check
 
-    priv fn sample_family(b: Bool) → Sort {
-        match b {
-            true => ℕ,
-            false => Bool,
-        }
-    }
-
-    priv theorem sample_ops:
-        let xs: HList(sample_family, [true, false, true]) := (7, (true, (42, ())));
+    priv theorem sample_ops(
+        xs: HList(
+            λ b => match b {
+                true => ℕ,
+                false => Bool,
+            },
+            [true, false, true],
+        ),
+    ):
         let idx := In::there(true, false, [false, true], In::here(false, [true]));
         get(idx, set(idx, xs, false)) = false
     {
+        let xs0: HList(
+            λ b => match b {
+                true => ℕ,
+                false => Bool,
+            },
+            [true, false, true],
+        ) := (7, (true, (42, ())));
+        let idx := In::there(true, false, [false, true], In::here(false, [true]));
+        have check_concrete: get(idx, set(idx, xs0, false)) = false := Refl();
         Refl()
     }
 }

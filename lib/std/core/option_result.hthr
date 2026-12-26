@@ -27,3 +27,203 @@ fn Result::err<A, E>(r: Result<A, E>) → Option<E> {
         Err(e) => Some(e),
     }
 }
+
+// `Option::get` recovers the value inside a `Some`.
+theorem Option::get_is<A>(o: Option<A>, h: Bool::IsTrue(Option::is_some(o))): o = Some(o.get(h)) {
+    match o {
+        None => false_elim(h),
+        Some(_) => Refl(),
+    }
+}
+
+theorem Option::get_some<A>(
+    { o: Option<A> }, { x: A }, h: Bool::IsTrue(Option::is_some(o)),
+    is: o = Some(x),
+): o.get(h) = x {
+    Option::some_inj(_, _, Option::get_is(o, h).symm.trans(is))
+}
+
+// Extract the value using a propositional proof `o.is_some() = true`.
+fn Option::unwrap<A>(o: Option<A>, h: o.is_some()) → A { o.get(Bool::is_true_of_eq(_, h)) }
+
+theorem Option::unwrap_is<A>(o: Option<A>, h: o.is_some()): o = Some(o.unwrap(h)) {
+    Option::get_is(o, Bool::is_true_of_eq(_, h))
+}
+
+theorem Option::unwrap_some<A>({ o: Option<A> }, { x: A }, h: o.is_some(), is: o = Some(x)): o.unwrap(h) = x {
+    Option::get_some(Bool::is_true_of_eq(_, h), is)
+}
+
+theorem Option::is_some_iff<A>({ o: Option<A> }): o.is_some() ↔ ∃ v: A, o = Some(v) {
+    match o {
+        None => ⟨λ h => impossible_ft(h), λ ⟨v, h⟩ => Option::none_ne_some(v, h, _)⟩,
+        Some(v) => ⟨λ _ => ⟨v, Refl()⟩, λ _ => Refl()⟩,
+    }
+}
+
+theorem Option::is_none_iff<A>({ o: Option<A> }): o.is_none() ↔ o = None {
+    match o {
+        None => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+        Some(v) => ⟨λ h => impossible_ft(h), λ h => Option::none_ne_some(v, h.symm, _)⟩,
+    }
+}
+
+theorem Option::is_some_false_iff<A>({ o: Option<A> }): o.is_some() = false ↔ o = None {
+    match o {
+        None => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+        Some(v) => ⟨λ h => impossible_tf(h), λ h => Option::none_ne_some(v, h.symm, _)⟩,
+    }
+}
+
+theorem Option::map_id<A>(o: Option<A>): o.map(λ x => x) = o {
+    match o {
+        None => Refl(),
+        Some(_) => Refl(),
+    }
+}
+
+theorem Option::map_map<A, B, C>(o: Option<A>, f: A → B, g: B → C): o.map(f).map(g) = o.map(λ x => g(f(x))) {
+    match o {
+        None => Refl(),
+        Some(_) => Refl(),
+    }
+}
+
+theorem Option::map_none_iff<A, B>({ o: Option<A> }, { f: A → B }): o.map(f) = None ↔ o = None {
+    match o {
+        None => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+        Some(a) => ⟨λ h => Option::none_ne_some(f(a), h.symm, _), λ h => Option::none_ne_some(a, h.symm, _)⟩,
+    }
+}
+
+theorem Option::map_some_iff<A, B>({ o: Option<A> }, { f: A → B }, { b: B }):
+    o.map(f) = Some(b) ↔ ∃ a: A, o = Some(a) ∧ f(a) = b
+{
+    ⟨Option::map_split(o, f, b), λ ⟨a, ho, hf⟩ => by rw(ho, -hf)⟩
+}
+
+theorem Option::bind_some_iff<A, B>({ o: Option<A> }, { f: A → Option<B> }, { b: B }):
+    o.bind(f) = Some(b) ↔ ∃ a: A, o = Some(a) ∧ f(a) = Some(b)
+{
+    ⟨
+        Option::bind_some(o, f, b),
+        λ ⟨a, ho, hf⟩ => {
+            rw(ho);
+            hf
+        },
+    ⟩
+}
+
+// Lift a binary function over two options, returning `None` if either is `None`.
+fn Option::map2<A, B, C>(oa: Option<A>, ob: Option<B>, f: A → B → C) → Option<C> {
+    match oa {
+        None => None,
+        Some(a) => match ob {
+            None => None,
+            Some(b) => Some(f(a, b)),
+        },
+    }
+}
+
+theorem Option::map2_some<A, B, C>(a: A, b: B, f: A → B → C): Option::map2(Some(a), Some(b), f) = Some(f(a, b)) {
+    Refl()
+}
+
+theorem Option::map2_none_l<A, B, C>(ob: Option<B>, f: A → B → C): Option::map2(None<A>, ob, f) = None { Refl() }
+
+theorem Option::map2_none_r<A, B, C>(oa: Option<A>, f: A → B → C): Option::map2(oa, None<B>, f) = None {
+    match oa {
+        None => Refl(),
+        Some(_) => Refl(),
+    }
+}
+
+theorem Option::map2_split<A, B, C>(
+    { oa: Option<A> }, { ob: Option<B> }, { f: A → B → C }, { c: C },
+    h: Option::map2(oa, ob, f) = Some(c),
+): ∃ a: A, ∃ b: B, oa = Some(a) ∧ ob = Some(b) ∧ f(a, b) = c {
+    match oa {
+        None => Option::none_ne_some(c, h, _),
+        Some(a) => match ob {
+            None => Option::none_ne_some(c, h, _),
+            Some(b) => ⟨a, b, Refl(), Refl(), Option::some_inj(_, _, h)⟩,
+        },
+    }
+}
+
+theorem Option::map2_some_iff<A, B, C>({ oa: Option<A> }, { ob: Option<B> }, { f: A → B → C }, { c: C }):
+    Option::map2(oa, ob, f) = Some(c) ↔ ∃ a: A, ∃ b: B, oa = Some(a) ∧ ob = Some(b) ∧ f(a, b) = c
+{
+    ⟨Option::map2_split, λ ⟨a, b, ha, hb, hc⟩ => by rw(ha, hb, -hc)⟩
+}
+
+theorem Option::map2_none_iff<A, B, C>(
+    { oa: Option<A> }, { ob: Option<B> }, { f: A → B → C },
+): Option::map2(oa, ob, f) = None ↔ oa = None ∨ ob = None {
+    match oa {
+        None => ⟨λ _ => Inl(Refl()), λ _ => Refl()⟩,
+        Some(a) => match ob {
+            None => ⟨λ _ => Inr(Refl()), λ _ => Refl()⟩,
+            Some(b) => ⟨
+                λ h => Option::none_ne_some(f(a, b), h.symm, _),
+                λ h => match h {
+                    Inl(ha) => Option::none_ne_some(a, ha.symm, _),
+                    Inr(hb) => Option::none_ne_some(b, hb.symm, _),
+                },
+            ⟩,
+        },
+    }
+}
+
+theorem Option::map2_is_some<A, B, C>(oa: Option<A>, ob: Option<B>, f: A → B → C):
+    Option::map2(oa, ob, f).is_some() = (oa.is_some() && ob.is_some())
+{
+    match oa {
+        None => Refl(),
+        Some(_) => match ob {
+            None => Refl(),
+            Some(_) => Refl(),
+        },
+    }
+}
+
+// Pair the values of two options when both are `Some`.
+fn Option::zip<A, B>(oa: Option<A>, ob: Option<B>) → Option<A × B> { Option::map2(oa, ob, λ a b => (a, b)) }
+
+theorem Option::zip_some<A, B>(a: A, b: B): Option::zip(Some(a), Some(b)) = Some((a, b)) { Refl() }
+
+theorem Option::zip_none_l<A, B>(ob: Option<B>): Option::zip(None<A>, ob) = None { Refl() }
+
+theorem Option::zip_none_r<A, B>(oa: Option<A>): Option::zip(oa, None<B>) = None {
+    Option::map2_none_r(oa, λ a b => (a, b))
+}
+
+theorem Option::zip_split<A, B>(
+    { oa: Option<A> }, { ob: Option<B> }, { a: A }, { b: B },
+    h: Option::zip(oa, ob) = Some((a, b)),
+): oa = Some(a) ∧ ob = Some(b) {
+    match oa {
+        None => Option::none_ne_some((a, b), h, _),
+        Some(a0) => match ob {
+            None => Option::none_ne_some((a, b), h, _),
+            Some(b0) => {
+                have p: (a0, b0) = (a, b) := Option::some_inj(_, _, h);
+                have ha: a0 = a := (by rw(p): (a0, b0).fst = (a, b).fst);
+                have hb: b0 = b := (by rw(p): (a0, b0).snd = (a, b).snd);
+                ⟨by rw(ha), by rw(hb)⟩
+            },
+        },
+    }
+}
+
+theorem Option::zip_some_iff<A, B>({ oa: Option<A> }, { ob: Option<B> }, { a: A }, { b: B }):
+    Option::zip(oa, ob) = Some((a, b)) ↔ oa = Some(a) ∧ ob = Some(b)
+{
+    ⟨Option::zip_split, λ ⟨ha, hb⟩ => by rw(ha, hb)⟩
+}
+
+theorem Option::zip_none_iff<A, B>({ oa: Option<A> }, { ob: Option<B> }):
+    Option::zip(oa, ob) = None ↔ oa = None ∨ ob = None
+{
+    Option::map2_none_iff
+}

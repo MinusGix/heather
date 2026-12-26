@@ -7,6 +7,7 @@ import self::list;
 import self::mem;
 import std::core::condition;
 import std::core::equality;
+import std::core::option_result;
 import std::tactic::ground;
 
 // No two elements of `xs` have the same key.

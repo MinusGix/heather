@@ -6,6 +6,7 @@
 import self::forall2;
 import self::list;
 import self::mem;
+import std::core::option_result;
 import std::tactic::ground;
 
 // Cons an optional head onto an optional tail.
