@@ -31,6 +31,7 @@ Compiler:
 - [The native compiler](native/compiler-design.md) is the main reference for compilation to x86-64: the design in short, a section for each piece, the order of work and the open questions.
 - [How a value is kept in machine words](native/representations-design.md): a proposal for libraries that choose another way, such as a null pointer for `None`.
 - [Numbers in ℕ, kept in words](native/numbers-in-words.md): whether a function may use ℕ for its own places and counts, and what the compiler would do with them. Decided: we wait. One page.
+- [Bit widths, machine words, and `ByWidth`](native/widths-design.md): the five layers separating width-free `ℕ`, arbitrary `BitVec(n)` with `Width::container(n)` lowering, hardware `Width`/`ByWidth`, `WordMode` (including 16/32/64-bit modes), and fixed `u64`.
 - [Compilation in Heather](compilation-vision.md): the settled principles of native compilation.
 - [Arithmetic mod a large prime](native/field-arithmetic-design.md): a proposal for `2^255 - 19` and `2^130 - 5` on limbs. The multiplication is proved.
 - [How many instructions the machine code runs](native/counting-instructions-design.md): a plan for a theorem that takes a bound for operations to one for the bytes, with one example from start to end.
