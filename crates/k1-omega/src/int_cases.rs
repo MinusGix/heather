@@ -4,61 +4,59 @@
 use super::*;
 
 struct Cases<'a> {
-    env: &'a Env,
-    laws: &'a NatArithLemmas,
+    env: &'a Draft,
+    laws: &'a NatPrelude,
     int: u32,
     le: u32,
     fuel: u64,
     work: k1::Fuel,
 }
 
-impl NatArithLemmas {
-    /// Prove an imported iLe sequent. The outer binders are zero to six
-    /// Ints, followed by iLe hypotheses. The goal is iLe or Empty. The
-    /// imported Int block must have OfNat then NegSucc and one recursor.
-    /// The entire original telescope is checked, including the IDs supplied
-    /// by the module. Stuck mixed-sign operations return Unsupported.
-    pub fn prove_i_le(
-        &self,
-        env: &Env,
-        int: u32,
-        le: u32,
-        ctx: &[Expr],
-        goal: &Expr,
-        fuel: u64,
-    ) -> Result<Decl> {
-        self.verify(env)?;
-        if ctx.len() > 64 || int.checked_add(3).is_none() {
-            return Err(Fuel);
-        }
-        if !matches!(env.decl(int)?.kind, k1::Kind::Ind)
-            || !matches!(env.decl(int + 3)?.kind, k1::Kind::Rec { .. })
-        {
-            return Err(Unsupported);
-        }
-        let count = ctx.iter().take_while(|t| **t == c(int)).count();
-        if count > 6 {
-            return Err(Fuel);
-        }
-        let ty = bind(ctx, goal.clone(), pi);
-        let mut cases = Cases {
-            env,
-            laws: self,
-            int,
-            le,
-            fuel,
-            work: k1::Fuel::new(fuel),
-        };
-        let body = cases.branch(&ty, 0, count)?;
-        let d = Decl::Def {
-            univ_params: 0,
-            reducible: false,
-            ty,
-            body,
-        };
-        env.check_decl(&d, fuel)?;
-        Ok(d)
+/// Prove an imported iLe sequent. The outer binders are zero to six
+/// Ints, followed by iLe hypotheses. The goal is iLe or Empty. The
+/// imported Int block must have OfNat then NegSucc and one recursor.
+/// The entire original telescope is checked, including the IDs supplied
+/// by the module. Stuck mixed-sign operations return Unsupported.
+pub fn prove_i_le(
+    laws: &NatPrelude,
+    env: &Draft,
+    int: u32,
+    le: u32,
+    ctx: &[Expr],
+    goal: &Expr,
+    fuel: u64,
+) -> Result<Decl> {
+    laws.verify_draft(env)?;
+    if ctx.len() > 64 || int.checked_add(3).is_none() {
+        return Err(Fuel);
     }
+    if !matches!(env.decl(int)?.kind, k1::Kind::Ind)
+        || !matches!(env.decl(int + 3)?.kind, k1::Kind::Rec { .. })
+    {
+        return Err(Unsupported);
+    }
+    let count = ctx.iter().take_while(|t| **t == c(int)).count();
+    if count > 6 {
+        return Err(Fuel);
+    }
+    let ty = bind(ctx, goal.clone(), pi);
+    let mut cases = Cases {
+        env,
+        laws,
+        int,
+        le,
+        fuel,
+        work: k1::Fuel::new(fuel),
+    };
+    let body = cases.branch(&ty, 0, count)?;
+    let d = Decl::Def {
+        univ_params: 0,
+        reducible: false,
+        ty,
+        body,
+    };
+    env.check_decl(&d, fuel)?;
+    Ok(d)
 }
 
 impl Cases<'_> {
@@ -136,7 +134,7 @@ impl Cases<'_> {
         let p = if matches!(*target, Unit(_)) {
             Triv(LevelExpr::zero()).expr()
         } else {
-            let Decl::Def { body, .. } = self.laws.prove(&nat, &target, self.fuel)? else {
+            let Decl::Def { body, .. } = prove(self.laws, &nat, &target, self.fuel)? else {
                 return Err(Unsupported);
             };
             body.apps(nat.iter().enumerate().map(|(i, h)| {
@@ -157,7 +155,7 @@ mod tests {
     #[test]
     fn case_order_replay() {
         let mut env = k1::Draft::default();
-        let (l, mut ds) = NatArithLemmas::install_with_decls(&mut env).unwrap();
+        let (l, mut ds) = NatPrelude::install_with_decls(&mut env).unwrap();
         let int = env.len() as u32;
         let (o, d) = int::IntOrder::install(&mut env, &l).unwrap();
         ds.push(d);
@@ -186,7 +184,7 @@ mod tests {
         let minus = o.neg_succ(NatLit(4).expr());
         let plus = o.of_nat(NatLit(3).expr());
         let impossible = le(plus.clone(), minus.clone());
-        assert!(l.prove_i_le(&env, int, id, &[], &impossible, f).is_err());
+        assert!(prove_i_le(&l, &env, int, id, &[], &impossible, f).is_err());
         for (ctx, g) in [
             (vec![], le(minus, plus)),
             (vec![o.int()], le(v(0), v(0))),
@@ -196,7 +194,7 @@ mod tests {
                 le(v(4), v(2)),
             ),
         ] {
-            ds.push(l.prove_i_le(&env, int, id, &ctx, &g, f).unwrap());
+            ds.push(prove_i_le(&l, &env, int, id, &ctx, &g, f).unwrap());
         }
         k1::wire::replay(&k1::wire::encode(&ds).unwrap(), Default::default()).unwrap();
     }

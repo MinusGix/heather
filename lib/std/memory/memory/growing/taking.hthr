@@ -234,16 +234,22 @@ struct Block(h: Growing, ps: List<Piece>, n: ℕ, b: u64, after: Growing) {
     free: look(ps)(b.toNat()) = None,
     blocks: ∀ c: ℕ, look(qs)(c) = (look(ps).with (b.toNat(), Some(found)))(c),
     added: ℕ,
+    refused: ℕ,
     count_is: qs.len() = ps.len() + added,
-    grew: Grew_from(h, after, added),
+    grew: Grew_from(h, after, added, refused),
+    keeps_bound: ∀ d: ℕ, Growth_bound(h.long.toNat(), ps.len(), d) → Growth_bound(after.long.toNat(), qs.len(), d + refused),
 }
 
 theorem Block::prepend(
     { h0, h, after: Growing }, { ps: List<Piece> }, { n: ℕ }, { b: u64 },
-    pre: Grew_from(h0, h, 0),
+    pre: Grew_from(h0, h, 0, 0),
     k: Block(h, ps, n, b, after),
 ): Block(h0, ps, n, b, after) {
-    Block::mk(k.qs, k.held, k.found, k.size, k.free, k.blocks, k.added, k.count_is, pre.then(k.grew))
+    have up_long: h0.long.toNat() <= h.long.toNat() := {
+        have w := pre.words;
+        by omega
+    };
+    Block::mk(k.qs, k.held, k.found, k.size, k.free, k.blocks, k.added, k.refused, k.count_is, pre.then(k.grew), λ d gb => k.keeps_bound(d, gb.mono(up_long, le_refl(d))))
 }
 
 fn Gave::block(
@@ -258,6 +264,8 @@ fn Gave::block(
     at: ps.get(i) = Some(p),
     g: Gave(h, ps, i, p, n, b, after),
 ) → Block(h, ps, n, b, after) {
+    have same_len: ps.replace(i, g.q).len() = ps.len() := length_replace(_, _, _);
+    have same_long: after.long.toNat() = h.long.toNat() := cong(λ(x: u64) => x.toNat(), _, _, g.long);
     Block {
         qs: ps.replace(i, g.q),
         held: g.held,
@@ -272,11 +280,13 @@ fn Gave::block(
             look_changed(ps, order, i, p, g.q, at, g.start, g.count, g.c, g.low, Some(g.found), g.right, c)
         },
         added: 0,
-        count_is: {
-            have same_len: ps.replace(i, g.q).len() = ps.len() := length_replace(_, _, _);
-            by omega
+        refused: 0,
+        count_is: by omega,
+        grew: Grew_from::same(g.long, g.linux),
+        keeps_bound: λ d gb => {
+            have gb': Growth_bound(after.long.toNat(), ps.len(), d + 0) := gb.mono(by omega, by omega);
+            eq_subst_r(λ(m: ℕ) => Growth_bound(after.long.toNat(), m, d + 0), same_len, gb')
         },
-        grew: Grew_from::same(g.long, g.linux)
     }
 }
 

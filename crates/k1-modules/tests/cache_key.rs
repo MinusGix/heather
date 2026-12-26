@@ -83,7 +83,7 @@ fn a_manifest_that_the_key_cannot_follow_is_refused() {
 fn the_checker_is_covered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let covered = sources::covered(&root, "k1-modules");
-    for name in ["k1", "k1-arena", "k1-omega", "k1-derive", "k1-tactics", "k1-store", "sat", "syntax-v2", "elab-v2-arena", "k1-modules"] {
+    for name in ["k1", "k1-arena", "k1-nat", "k1-omega", "k1-derive", "k1-tactics", "k1-store", "sat", "syntax-v2", "elab-v2-arena", "k1-modules"] {
         assert!(covered.contains(&format!("crates/{name}/src")), "{name}: {covered:?}");
     }
     assert!(covered.iter().any(|path| path == "vendor/cadical/src"));

@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 k1 = { package = "heather-k1", path = "../k1" }
+k1_nat = { package = "heather-k1-nat", path = "../k1-nat" }
 
 [lints]
 workspace = true

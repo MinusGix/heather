@@ -233,7 +233,7 @@ for a warm measurement. The syntax sweep includes all of `lib/c0`.
 
 ```sh
 cargo build --release --bin heather
-target/release/heather check --root lib/c0 --deny-axioms --cache /tmp/k1-c0-cache --json lib/c0/entry.hthr
+target/release/heather check --root lib/c0 --cache /tmp/k1-c0-cache --json lib/c0/entry.hthr
 cargo build --bin heather-k1
 python3 crates/syntax-v2/tests/sweep.py
 scripts/test -p heather-k1-corpus --test full_c0

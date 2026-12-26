@@ -3,8 +3,9 @@
 use super::{trace, Elab, Error, Result, GAS, Index, X, k, s, natural, E as Local};
 use k::{Expr as E, Node::*, Kind, LevelExpr as L};
 use s::{Arg, Node};
-use heather_k1_tactics::{CalcRel, CalcStep, NatLemmas, ProofError, RwStep, Simp};
-use heather_k1_omega::{NatArithLemmas, OmegaError};
+use heather_k1_tactics::{NatLemmas, ProofError, RwStep, Simp};
+use heather_k1_nat::NatPrelude;
+use heather_k1_omega::OmegaError;
 mod bv;
 mod calc;
 pub(super) mod facts;
@@ -101,7 +102,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 }
 
 pub(super) fn is_tactic(name: &str) -> bool {
-    matches!(name, "decide" | "compute" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
+    matches!(name, "decide" | "compute" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
         | "omega" | "positivity" | "le_unique" | "cutsat" | "rw" | "simp" | "finite_cases" | "rewrite_exact"
         | "ground" | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read" | "rule" | "rules" | "through")
 }
@@ -613,9 +614,8 @@ impl Elab<'_, '_> {
 
     /// The orders of `Nat`, `<=` and `<`.
     pub(super) fn orders(&self) -> Vec<u32> {
-        let Some(state) = &self.module.tactics else { return vec![] };
-        let (order, omega) = (state.order.iter().flat_map(|o| [o.ops[2], o.ops[3]]), state.omega.iter().flat_map(|o| [o.le, o.lt]));
-        order.chain(omega).collect()
+        let Some(laws) = self.module.tactics.as_ref().and_then(|s| s.omega.as_ref()) else { return vec![] };
+        vec![laws.le, laws.lt]
     }
 
     /// The names in scope and their types. One that a later name hides is
@@ -693,17 +693,22 @@ impl Elab<'_, '_> {
     }
 
     fn typed_rule(&mut self, i: Index, x: Local, t: Local) -> Result<(E,E)> {
+        let (term, ty, _) = self.typed_rule_local(i, x, t)?;
+        Ok((term, ty))
+    }
+
+    fn typed_rule_local(&mut self, i: Index, x: Local, t: Local) -> Result<(E,E,Local)> {
         let (term, ty) = self.checked_argument(i, x, t)?;
         // It says the same with the proofs in bars that the goal has.
         let (t, shared) = (self.a.zonk(t)?, self.first_proofs(t)?);
         if shared != t && self.a.unsolved(shared)? == 0 {
             let ty = self.kernel_term(shared)?;
-            return Ok((Lam(ty.clone(), var(0)).expr().app(term), ty))
+            return Ok((Lam(ty.clone(), var(0)).expr().app(term), ty, shared))
         }
         // A local proof says what its `have` says, not what its value does.
         let named = matches!(&self.ast[i].kind, X::Path(p) if p.len() == 1 && self.visible(p[0].kind).is_some());
-        if named && !matches!(*term, Var(_)) { return Ok((Lam(ty.clone(), var(0)).expr().app(term), ty)) }
-        Ok((term, ty))
+        if named && !matches!(*term, Var(_)) { return Ok((Lam(ty.clone(), var(0)).expr().app(term), ty, t)) }
+        Ok((term, ty, t))
     }
 
     /// The goal and the rules of a `rw` with each operation of a known instance
@@ -746,8 +751,7 @@ impl Elab<'_, '_> {
                 App(f,x) => { args.push(x.clone()); head = f.clone(); }
                 Lam(_,b) if !args.is_empty() => head = fuel.sub(b,&args.pop().unwrap())?,
                 Const(id,ls) if arithmetic => {
-                    if state.omega.as_ref().is_some_and(|o| [o.add,o.mul,o.lt,o.le].contains(id))
-                        || state.order.as_ref().is_some_and(|o| o.ops.contains(id)) { break }
+                    if state.omega.as_ref().is_some_and(|o| o.ops().contains(id)) { break }
                     let Kind::Def(body) = &state.env.decl(*id)?.kind else { break };
                     head = fuel.levels(body,ls)?;
                 }
@@ -809,9 +813,8 @@ impl Elab<'_, '_> {
         if name == "grind" {
             return self.grind(expected, args);
         }
-        if matches!(name,"linarith_chain"|"linarith") {
-            if !self.state().use_order { return Err(err(super::omega::NAT_LINARITH)) }
-            return self.linarith(name,expected,args,d)
+        if name == "linarith" {
+            return self.nat_linarith(expected, args, d)
         }
         // Fold names denote declarations, without implicit argument insertion.
         let mut folds = vec![];
@@ -886,19 +889,7 @@ impl Elab<'_, '_> {
         };
         let goal = self.kernel_term(expected)?;
         if name=="omega" {
-            // Numbers alone first. Then with what is known about other terms,
-            // and with the parts of a hypothesis.
-            let domains = self.domains()?;
-            let more = self.module.has_facts() || self.takes_apart(&domains);
-            return match self.omega_once(&domains, &goal, &[], more, false) {
-                Err(_) if more => self.omega_facts(&goal),
-                // The numbers in the goal can still be too large to count up to, or
-                // the counterexample can have a product that isn't one.
-                Err(first) if self.module.operations().is_some() => self.omega_facts(&goal).map_err(|e| {
-                    if first.resource || e.message.contains("can't work out") { e } else { first }
-                }),
-                done => done,
-            }
+            return self.solve_omega(&goal)
         }
         // Match branches can leave the motive applied to a constructor.
         // Keep predicate applications intact for occurrence selection.
@@ -1051,92 +1042,72 @@ impl Elab<'_, '_> {
             error
         })
     }
-    fn linarith(&mut self, name: &str, expected: Local, steps: &[Node<Arg>], d: usize) -> Result<E> {
-        let mut terms = vec![];
-        let mut weights = vec![];
-        let mut calculation = None;
-        if name=="linarith" && steps.is_empty() {
-            let ops = self.state().order.as_ref().ok_or_else(||err("missing Nat order"))?.ops;
-            let goal = self.kernel_term(expected)?;
-            let (_, endpoints) = goal.spine();
-            let mut path = vec![];
-            let mut current = endpoints.first().cloned();
-            let mut fuel = k::Fuel::new(GAS);
-            // Try a calculation when the local bounds join, otherwise
-            // combine them with unit weights in declaration order.
-            for (i, ty) in self.domains()?.iter().enumerate() {
-                let rel = match constant(ty) {
-                    Some(id) if id==ops[2] => CalcRel::Le,
-                    Some(id) if id==ops[3] => CalcRel::Lt,
-                    _ if matches!(&**ty, Id(t,..) if matches!(**t,Nat)) => CalcRel::Eq,
-                    _ => continue,
-                };
-                let index = self.ctx.len()-1-i;
-                weights.push(1);
-                terms.push(var(index));
-                let ty = fuel.shift(ty,index+1,0)?;
-                if let [lhs,rhs] = ty.spine().1.as_slice() && current.as_ref()==Some(lhs) {
-                    path.push(CalcStep { rel, rhs:rhs.clone(), proof:var(index) });
-                    current = Some(rhs.clone());
-                }
-            }
-            if let [x,y] = endpoints.as_slice() {
-                let strict = path.iter().any(|s| s.rel==CalcRel::Lt);
-                if x==y && constant(&goal)==Some(ops[2]) {
-                    weights = vec![1];
-                    terms = vec![Refl(Nat.expr(),x.clone()).expr()];
-                } else if !path.is_empty() && current.as_ref()==Some(y)
-                    && constant(&goal)==Some(ops[2+usize::from(strict)]) {
-                    calculation = Some((x.clone(),path));
-                }
-            }
+    fn solve_omega(&mut self, goal: &E) -> Result<E> {
+        // Numbers alone first. Then with what is known about other terms,
+        // and with the parts of a hypothesis.
+        let domains = self.domains()?;
+        let more = self.module.has_facts() || self.takes_apart(&domains);
+        match self.omega_once(&domains, goal, &[], more, false) {
+            Err(_) if more => self.omega_facts(goal),
+            // The numbers in the goal can still be too large to count up to, or
+            // the counterexample can have a product that isn't one.
+            Err(first) if self.module.operations().is_some() => self.omega_facts(goal).map_err(|e| {
+                if first.resource || e.message.contains("can't work out") { e } else { first }
+            }),
+            done => done,
         }
+    }
+
+    /// Standalone `Nat` `linarith` delegates to `omega` over the canonical
+    /// built-in `#nat/0` prelude. Accepts optional proof arguments `h` or
+    /// weighted `(k, h)` tuples, validates each argument, and adds them to
+    /// scope before calling `omega`.
+    fn nat_linarith(&mut self, expected: Local, steps: &[Node<Arg>], d: usize) -> Result<E> {
+        let mut extra = vec![];
         for step in steps {
-            let parts = match &self.ast[step.kind.value].kind {
-                X::Tuple(xs) => xs.as_slice(),
-                _ => &[],
+            let proof = match &self.ast[step.kind.value].kind {
+                X::Tuple(xs) => match xs.as_slice() {
+                    [weight, p] => {
+                        let w = &self.ast[*weight];
+                        let X::Nat(i) = w.kind else { return Err(err("expected Nat weight").at(w.span)) };
+                        natural(self.ast[i]).map_err(|e| e.at(w.span))?;
+                        *p
+                    }
+                    _ => return Err(err("expected (weight, proof)").at(step.span)),
+                },
+                _ => step.kind.value,
             };
-            let proof = match (name,parts) {
-                ("linarith",[]) if !matches!(self.ast[step.kind.value].kind, X::Tuple(_)) => {
-                    weights.push(1);
-                    step.kind.value
-                }
-                (_,[weight,p]) => {
-                    let w = &self.ast[*weight];
-                    let X::Nat(i) = w.kind else { return Err(err("expected Nat weight").at(w.span)) };
-                    weights.push(natural(self.ast[i]).map_err(|e|e.at(w.span))?);
-                    *p
-                }
-                _ => return Err(err("expected (weight, proof)").at(step.span)),
-            };
-            let (term,ty) = self.rule(proof,d)?;
-            self.check_calc_order(&ty).map_err(|e|e.at(step.span))?;
+            let (x, t) = self.infer(proof, d)?;
+            let (term, ty, local_ty) = self.typed_rule_local(proof, x, t)?;
+            if matches!(*ty, Nat) {
+                return Err(err("linarith expected Nat equality or order proof").at(step.span))
+            }
+            extra.push((term, ty, local_ty));
+        }
+        if extra.is_empty() {
+            let goal = self.kernel_term(expected)?;
+            return self.solve_omega(&goal)
+        }
+        let mut shifted_tys = Vec::with_capacity(extra.len());
+        for (i, &(_, _, t)) in extra.iter().enumerate() {
+            shifted_tys.push(self.a.shift(t, i as u32)?);
+        }
+        let shifted = self.a.shift(expected, extra.len() as u32)?;
+        let start = self.ctx.len();
+        for t in shifted_tys {
+            self.ctx.push((None, t));
+        }
+        let result = self.kernel_term(shifted).and_then(|g| self.solve_omega(&g));
+        self.ctx.truncate(start);
+        let proof = result?;
+        let mut fuel = k::Fuel::new(GAS);
+        let mut doms = Vec::with_capacity(extra.len());
+        let mut terms = Vec::with_capacity(extra.len());
+        for (i, (term, ty, _)) in extra.into_iter().enumerate() {
+            doms.push(fuel.shift(&ty, i, 0)?);
             terms.push(term);
         }
-        let goal = self.kernel_term(expected)?;
-        self.check_calc_order(&goal)?;
-        let (ctx,levels) = self.tactic_ctx(&goal,&terms)?;
-        let simp = Simp::in_context(&self.state().env,levels,&ctx);
-        let order = &self.state().order.as_ref().ok_or_else(||err("missing Nat order"))?.laws;
-        let proof = if let Some((start,path)) = calculation {
-            simp.calc(order,&start,&path)
-        } else {
-            let bounds: Vec<_> = weights.into_iter().zip(terms.iter().cloned()).collect();
-            simp.linarith_chain(order,&bounds)
-        }.map_err(|e|self.tactic_error(name,steps,&terms,&goal,e))?;
-        // The producer checks its computed conclusion. Also check it against
-        // the caller's goal, even when this proof is an unused local binding.
-        let mut actual = self.state().env.infer(levels,&bind(&ctx,proof.clone(),true),GAS)?;
-        for _ in &ctx {
-            let Pi(_,rest) = &*actual else { return Err(err("expected Pi")) };
-            actual = rest.clone();
-        }
-        if !simp.convertible(&goal,&actual)? {
-            let step = steps.len().saturating_sub(1);
-            return Err(self.tactic_error(name,steps,&terms,&goal,
-                ProofError::Endpoint { step,expected:goal.clone(),actual }))
-        }
-        Ok(proof)
+        Ok(bind(&doms, proof, true).apps(terms))
     }
     // Check even unused laws at their source spans. Operations are closed
     // constants, so their applications can be built directly under Nat binders.
@@ -1189,15 +1160,13 @@ impl Elab<'_, '_> {
                 // Producer indices include unchanged arguments.
                 let n = x.spine().1.iter().zip(y.spine().1).take(step).filter(|(a,b)| *a!=b).count();
                 (n,format!("argument {} ",step+1))
-            } else if matches!(name,"chain_eq"|"linarith_chain") { (step,format!("step {} ",step+1)) }
+            } else if name=="chain_eq" { (step,format!("step {} ",step+1)) }
             else { (step,String::new()) };
             let mut e = err(format!("{name} {label}{msg}"));
             if let Some(a) = steps.get(step) { e = e.at(a.span) }
             e
         };
         match e {
-            ProofError::NotEquality(step) if name=="linarith_chain" =>
-                at(step,"expected Nat equality or order".into()),
             ProofError::NotEquality(step) => at(step,"expected equality proof".into()),
             ProofError::Kernel(k) => {
                 let message = match k {
@@ -1250,21 +1219,7 @@ fn omega_kernel_error(k: k::Error) -> Box<Error> {
     e
 }
 
-fn incompatible_order() -> Box<Error> {
-    err("incompatible Nat order: linarith_chain uses computational <= and <, omega expects sealed order relations. Use one tactic family for the bounds and their proofs or split the declaration")
-}
-
 impl Elab<'_, '_> {
-    fn check_calc_order(&mut self, ty: &E) -> Result<()> {
-        if self.state().omega.is_none() { return Ok(()) }
-        let domains = self.domains()?;
-        if let Some(laws) = &self.state().omega
-            && constant(&self.beta(ty,true,&domains)?).is_some_and(|id|id==laws.le || id==laws.lt) {
-            return Err(incompatible_order())
-        }
-        Ok(())
-    }
-
     fn omega(&mut self, goal: &E, cuts: &[heather_k1_omega::cutsat::Cut]) -> Result<E> {
         let domains = self.domains()?;
         self.omega_once(&domains, goal, cuts, false, false)
@@ -1314,18 +1269,12 @@ impl Elab<'_, '_> {
             Ok(t)
         };
         let goal = &reduce(goal,domains_in.len())?;
-        let computational = |t:&E| self.state().order.as_ref().is_some_and(|order|
-            constant(t).is_some_and(|id|order.ops[2..].contains(&id)));
-        if computational(goal) { return Err(incompatible_order()) }
         // Include arithmetic assumptions even when their proofs are absent
         // from the goal. Close over the same reduced domains the producer sees.
-        let mut skipped_order = false;
         let mut hyps = Vec::new();
         let mut domains = Vec::new();
         for (level,t) in domains_in.iter().enumerate() {
             let t = reduce(t,level)?;
-            // An unrelated computational hypothesis need not prevent a proof.
-            skipped_order |= computational(&t);
             let arithmetic = match &*t {
                 Id(a,..) => matches!(**a,Nat),
                 Pi(d,b) => **b==Empty(L::zero()) && match &**d {
@@ -1340,10 +1289,10 @@ impl Elab<'_, '_> {
             domains.push(t);
         }
         let ctx = if cuts.is_empty() { context(goal,&hyps,&domains)? } else { domains.clone() };
-        let mut proof = if large { laws.prove_large(&ctx, goal, GAS) } else if cuts.is_empty() { laws.prove(&ctx, goal, GAS) }
-            else { laws.cutsat(&self.state().env, &ctx, cuts, goal, GAS) };
+        let mut proof = if large { heather_k1_omega::prove_large(laws, &ctx, goal, GAS) } else if cuts.is_empty() { heather_k1_omega::prove(laws, &ctx, goal, GAS) }
+            else { heather_k1_omega::cutsat(laws, &self.state().env, &ctx, cuts, goal, GAS) };
         // Read the other terms as unknown numbers, such as `len(xs)`.
-        if matches!(proof, Err(OmegaError::Unsupported)) && cuts.is_empty() && !skipped_order && !plain
+        if matches!(proof, Err(OmegaError::Unsupported)) && cuts.is_empty() && !plain
             && (matches!(&**goal, Id(a,..) if matches!(**a,Nat)) || matches!(**goal,Empty(_) | Pi(..))
                 || constant(goal).is_some_and(|id|id==laws.lt || id==laws.le)) {
             let mut atoms = super::omega::Atoms::new(&self.state().env, laws, self.a.levels.tactic_params(), domains_in);
@@ -1358,7 +1307,7 @@ impl Elab<'_, '_> {
                 x => x?,
             };
             let (unknowns, telescope, wanted) = atoms.telescope(hyp_types, wanted)?;
-            match laws.prove(&telescope, &wanted, GAS) {
+            match heather_k1_omega::prove(laws, &telescope, &wanted, GAS) {
                 Ok(decl) => {
                     self.recheck(&decl)?;
                     let k::Decl::Def { body, .. } = decl else { return Err(err("omega expected a proof")) };
@@ -1377,7 +1326,6 @@ impl Elab<'_, '_> {
             }
         }
         let decl = proof.map_err(|e| match e {
-            OmegaError::Unsupported | OmegaError::Unproved(_) if skipped_order => incompatible_order(),
             OmegaError::Unsupported => err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)"),
             OmegaError::Nonlinear => err("omega: nonlinear Nat multiplication"),
             OmegaError::Overflow => Error::kernel(k::Error::Overflow,"omega: arithmetic overflow"),
@@ -1415,7 +1363,7 @@ impl Elab<'_, '_> {
     }
 }
 
-fn checked_omega(env: &k::Env, ctx: &[E], decl: k::Decl) -> Result<E> {
+fn checked_omega(env: &k::Draft, ctx: &[E], decl: k::Decl) -> Result<E> {
     env.check_decl(&decl, GAS).map_err(omega_kernel_error)?;
     certificate_body(decl, ctx.len())
 }
@@ -1435,14 +1383,14 @@ fn omega_reports_rejected_certificate() {
     let decl = k::Decl::Def {
         univ_params: 0, ty: goal.clone(), body: Zero.expr(), reducible: false,
     };
-    let error = checked_omega(&k::Env::default(), &[], decl).unwrap_err();
+    let error = checked_omega(&k::Draft::default(), &[], decl).unwrap_err();
     assert_eq!(error.message, "omega proof failed: tactic kernel: Mismatch");
 }
 
 // Addition computes on its first argument. The second argument needs
 // add_zero or add_succ. For successor equalities, try lifting a local
 // equality through Succ, allowing conversion on either side.
-fn short_arithmetic(laws: &heather_k1_omega::NatArithLemmas, ctx: &[E], goal: &E) -> Option<E> {
+fn short_arithmetic(laws: &NatPrelude, ctx: &[E], goal: &E) -> Option<E> {
     let law = |i| Const(i, vec![]).expr();
     let refl = |x: &E| Refl(Nat.expr(), x.clone()).expr();
     let Id(_, x, _) = &**goal else {
@@ -1503,7 +1451,7 @@ fn context(goal: &E, proofs: &[E], domains: &[E]) -> Result<Vec<E>> {
 // Elaborate the induction proofs in isolation. Inline only closed bodies,
 // about the operations of `omega`.
 // No helper names or axioms enter the caller's module.
-fn ring_laws(laws: &NatArithLemmas) -> Result<Vec<E>> {
+fn ring_laws(laws: &NatPrelude) -> Result<Vec<E>> {
     fn inline(t: &E, defs: &[E]) -> k::Result<E> {
         if let Const(i, _) = **t {
             return defs.get(i as usize).cloned().ok_or(k::Error::Mismatch)

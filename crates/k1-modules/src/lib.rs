@@ -536,15 +536,10 @@ impl<'a> Unit<'a> {
     }
 }
 
-/// Leave out a proof whose theorem is known. Not if a tactic in it installs the
-/// arithmetic, which can even change what the signature means.
-fn state_checked(ast: &mut s::Ast<'_>, index: usize, phase: u8, sig: &Signature) {
+/// Leave out a proof whose theorem is known. Helper-producing roots are
+/// retained by the caller so arithmetic installations stay intact.
+fn state_checked(ast: &mut s::Ast<'_>, index: usize, sig: &Signature) {
     if sig.proof.is_none() { return }
-    let span = ast[ast.roots[index]].span;
-    // Once omega is installed, only an order tactic can override its
-    // constants. Helper-producing roots are retained by the caller.
-    if (phase == 1 && Module::uses_tactics(ast, span))
-        || (phase == 2 && Module::uses_order(ast, span)) { return }
     let (_, id) = leaf(ast, ast.roots[index]);
     state(ast, id, Some((sig.univ_params, &sig.ty)));
 }
@@ -638,9 +633,9 @@ impl Import<'_> {
     }
 }
 
-// Before either installation, + elaborates to structural recursion. Order
-// supplies arithmetic until omega takes precedence. Replay sibling prefixes
-// in that same environment, preserving dependency order within each phase.
+// Before `#nat/0` is installed, + elaborates to structural recursion.
+// Replay sibling prefixes in that same environment, preserving dependency
+// order within each phase.
 fn imports<'a>(unit: &'a Unit<'a>, segment: &'a Segment, plan: &mut Vec<Import<'a>>) {
     let mut phase = segment.phase;
     let mut row = 0;
@@ -667,7 +662,7 @@ fn imports<'a>(unit: &'a Unit<'a>, segment: &'a Segment, plan: &mut Vec<Import<'
 }
 
 fn phase_of(name: &str) -> u8 {
-    if name.starts_with("#omega/") { 2 } else if name.starts_with("#order/") { 1 } else { 0 }
+    if name.starts_with("#nat/") { 1 } else { 0 }
 }
 
 /// What one pass over a module found, by its roots. A walker that left early

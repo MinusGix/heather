@@ -5,7 +5,7 @@ use heather_k1_modules::reference;
 use std::{fs, time::Instant};
 
 pub fn run(
-    path: &str, limits: wire::Limits, arena: bool, partial: bool, deny_axioms: bool, json: bool, start: Instant,
+    path: &str, limits: wire::Limits, arena: bool, partial: bool, allow_axioms: bool, json: bool, start: Instant,
 ) -> Result<(), String> {
     let bytes = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     let failed = |e: Error, at: &str| {
@@ -46,9 +46,9 @@ pub fn run(
             }
         }
     }
-    if deny_axioms && axioms > 0 {
+    if !allow_axioms && axioms > 0 {
         return Err(format!(
-            "{path}: --deny-axioms: replay found {axioms} {}",
+            "{path}: replay found {axioms} {}. Pass --allow-axioms to accept axioms",
             if axioms == 1 { "axiom" } else { "axioms" }
         ));
     }

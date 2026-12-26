@@ -89,6 +89,40 @@ error: `_` needs a proof of `∃ y: K, x < y`, and that contains an answer, so t
 In a proof nobody asks which one it was. A type that holds data, such as `Vec(A, n)`, is
 never searched for.
 
+## Propositions vs. data (`prop inductive` and `prop struct`)
+
+Ordinary `inductive` and `struct` declarations represent data (`Fin`, `BitVec(8)`,
+`Option`, `List`, `Array(A, n)`), and data is never guessed from scope. Built-in
+propositions (`=`, `≡`, `Empty`/`Void`, `Unit`, `∥P∥`, and `∀` into a proposition) are
+always propositions; `∃` carries a witness and stays restricted to proof position.
+
+A user-defined relation or proof record declares itself a proposition with the contextual
+`prop` modifier before `inductive` or `struct`:
+
+```
+prop inductive Le(m: Nat): Nat → Sort {
+    Refl: Le(m, m),
+    Step(n: Nat, h: Le(m, n)): Le(m, Succ(n)),
+}
+
+prop struct Sorted(xs: List<Nat>) {
+    ok: ∀ i, j: Nat, i < j → ...,
+}
+```
+
+- `prop` combines with `priv` (`priv prop inductive`, `priv prop struct`) and is allowed
+  on members of a `mutual { … }` block.
+- `prop` is contextual: it is only recognized directly before `inductive` or `struct`, so
+  existing parameters, fields, functions, and module paths named `prop` keep working.
+- `Family::prop` is recorded during elaboration and hydrated across module boundaries via
+  `BlockForm::of`, so scope search always treats a `prop`-declared family as a
+  proposition (even with multiple constructors or no value arguments).
+- **Strict rule (`holds_data_in`):** Every unmarked `inductive` or `struct` is treated as
+  data by default and is never guessed from scope. Only built-in propositions (`=`, `≡`,
+  `Empty`/`Void`, `Unit`, `∥P∥`, built-in orders, `∀` into a proposition, and `∃` in proof
+  position) and declarations marked `prop inductive` / `prop struct` (including `And`, `Or`,
+  and `Iff` in `std::core::logic`) are searched in scope.
+
 **5. When it looks.** At the end of the proof, or earlier where a tactic needs the
 finished statement. At that earlier point rule 4 applies to everything that the goal
 hasn't settled.

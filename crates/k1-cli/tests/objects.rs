@@ -119,7 +119,7 @@ fn a_c_program_links_and_calls_proved_code() {
     assert_eq!(inside, known.iter().collect::<Vec<_>>());
 
     // Anyone can check the proof again. It holds for these bytes only.
-    assert!(at.ok(&["check", "--deny-axioms", "found.hthr"]).contains("found.hthr: checked "));
+    assert!(at.ok(&["check", "found.hthr"]).contains("found.hthr: checked "));
     let proof = at.read("found.hthr");
     let (start, end) = (proof.find("fn file").unwrap(), proof.find("theorem file_right").unwrap());
     let bytes: Vec<_> = proof[start..end].match_indices("\\x").map(|(i, _)| start + i + 2).collect();

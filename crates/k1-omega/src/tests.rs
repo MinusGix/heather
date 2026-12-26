@@ -9,12 +9,12 @@ fn ne(x: Expr, y: Expr) -> Expr {
 }
 struct Fixture {
     env: Env,
-    l: NatArithLemmas,
+    l: NatPrelude,
 }
 impl Fixture {
     fn new() -> Self {
         let mut env = Env::default();
-        let l = NatArithLemmas::install(&mut env).unwrap();
+        let l = NatPrelude::install(&mut env).unwrap();
         Self { env, l }
     }
     fn add(&self, x: Expr, y: Expr) -> Expr {
@@ -37,7 +37,7 @@ impl Fixture {
         }
         let g = f.shift(&goal, hs.len(), 0)?;
         let now = Instant::now();
-        let d = self.l.prove(&ctx, &g, FUEL)?;
+        let d = prove(&self.l, &ctx, &g, FUEL)?;
         let solve = now.elapsed();
         let now = Instant::now();
         self.env.add(&d, FUEL)?;
@@ -275,9 +275,9 @@ fn witness() {
 fn fuel() {
     let t = Fixture::new();
     for k in 0..10 {
-        assert_eq!(t.l.prove(&[n()], &t.le(v(0), v(0)), k), Err(Fuel));
+        assert_eq!(prove(&t.l, &[n()], &t.le(v(0), v(0)), k), Err(Fuel));
     }
-    assert_eq!(t.l.prove(&vec![n(); 10000], &bot(), FUEL), Err(Fuel));
+    assert_eq!(prove(&t.l, &vec![n(); 10000], &bot(), FUEL), Err(Fuel));
 }
 #[test]
 fn deep() {
@@ -305,11 +305,11 @@ fn benchmark_100() {
 #[test]
 fn library() {
     let mut t = Fixture::new();
-    t.l = NatArithLemmas::install(&mut t.env).unwrap();
+    t.l = NatPrelude::install(&mut t.env).unwrap();
     let goal = t.lt(v(0), s(v(0)));
-    t.l.prove_and_add(&mut t.env, &[n()], &goal, FUEL).unwrap();
+    prove_and_add(&t.l, &mut t.env, &[n()], &goal, FUEL).unwrap();
     assert_eq!(
-        t.l.prove_and_add(&mut Env::default(), &[n()], &goal, FUEL),
+        prove_and_add(&t.l, &mut Env::default(), &[n()], &goal, FUEL),
         Err(Kernel(k1::Error::Unknown(t.l.add)))
     );
     for i in 0..t.env.len() {
@@ -323,7 +323,7 @@ fn library() {
 #[test]
 fn bad_law_rejected() {
     let mut env = k1::Draft::default();
-    let (laws, mut decls) = NatArithLemmas::install_with_decls(&mut env).unwrap();
+    let (laws, mut decls) = NatPrelude::install_with_decls(&mut env).unwrap();
     let ty = env.decl(laws.absurd).unwrap().ty.clone();
     decls[laws.absurd as usize] = Decl::Axiom { univ_params: 0, ty };
     let mut foreign = Env::default();
@@ -334,7 +334,7 @@ fn bad_law_rejected() {
     // Zero search fuel makes the order of validation observable.
     for fuel in [0, FUEL] {
         assert_eq!(
-            laws.prove_and_add(&mut foreign, &[n()], &goal, fuel),
+            prove_and_add(&laws, &mut foreign, &[n()], &goal, fuel),
             Err(Kernel(k1::Error::Mismatch))
         );
     }
@@ -344,15 +344,16 @@ fn bad_law_rejected() {
 #[test]
 fn replay_installed_block() {
     let mut env = k1::Draft::default();
-    let (laws, decls) = NatArithLemmas::install_with_decls(&mut env).unwrap();
+    let (laws, decls) = NatPrelude::install_with_decls(&mut env).unwrap();
     assert_eq!(decls.len(), env.len());
     let mut replay = Env::default();
     for d in &decls {
         replay.add(d, FUEL).unwrap();
     }
     let goal = eq(c(laws.mul).apps([lit(2), v(0)]), c(laws.add).apps([v(0), v(0)]));
-    let id = laws.prove_and_add(&mut env, &[n()], &goal, FUEL).unwrap();
-    assert_eq!(laws.prove_and_add(&mut replay, &[n()], &goal, FUEL), Ok(id));
+    let decl = prove(&laws, &[n()], &goal, FUEL).unwrap();
+    let id = env.add(&decl, FUEL).unwrap().start;
+    assert_eq!(prove_and_add(&laws, &mut replay, &[n()], &goal, FUEL), Ok(id));
     assert_eq!(env.decl(id).unwrap().ty, replay.decl(id).unwrap().ty);
 }
 
@@ -364,7 +365,7 @@ fn refute_before_disequalities() {
         vec![n(), eq(t.m(lit(2), v(0)), lit(1))],
     ] {
         ctx.extend(vec![ne(lit(0), lit(1)); 20]);
-        let proof = t.l.prove_with_limit(&ctx, &bot(), FUEL, 1, COUNTED).unwrap();
+        let proof = prove_with_limit(&t.l, &ctx, &bot(), FUEL, 1, COUNTED).unwrap();
         t.env.add(&proof, FUEL).unwrap();
     }
 }
@@ -379,7 +380,7 @@ fn disequality_budget_is_shared_across_siblings() {
     for i in 0..8 {
         ctx.push(ne(v(2 * i + 1), lit(1)));
     }
-    assert_eq!(t.l.prove(&ctx, &bot(), u64::MAX), Err(Fuel));
+    assert_eq!(prove(&t.l, &ctx, &bot(), u64::MAX), Err(Fuel));
 }
 
 reject!(unbound, t, 0, [], eq(v(0), v(0)), Unsupported);
@@ -518,8 +519,8 @@ fn sub_budget_and_model() {
     let mut t = Fixture::new();
     let d = nat_sub(v(1), v(0));
     let goal = t.le(d.clone(), v(1));
-    assert_eq!(t.l.prove_with_limit(&[n(), n()], &goal, FUEL, 2, COUNTED), Err(Fuel));
-    t.l.prove_and_add(&mut t.env, &[n(), n()], &goal, FUEL).unwrap();
+    assert_eq!(prove_with_limit(&t.l, &[n(), n()], &goal, FUEL, 2, COUNTED), Err(Fuel));
+    prove_and_add(&t.l, &mut t.env, &[n(), n()], &goal, FUEL).unwrap();
     let Err(Unproved(Some(model))) = t.run(2, &[], t.lt(d, v(1))) else { panic!() };
     assert!(model.keys().all(|&i| i < 2));
     assert!(model[&1].saturating_sub(model[&0]).max(0) >= model[&1]);
@@ -530,7 +531,7 @@ fn projected(a: Expr, b: Expr) -> Expr {
 }
 
 fn predecessor(x: Expr) -> Expr {
-    laws::rec(n(), z(), v(1), x)
+    rec(n(), z(), v(1), x)
 }
 
 #[test]
@@ -555,14 +556,14 @@ fn match_selects_arithmetic_goal() {
     let mut t = Fixture::new();
     // A match returning a proposition, with an impossible zero branch.
     let branch = eq(t.add(v(1), lit(1)), s(v(1)));
-    let goal = laws::rec(Sort(LevelExpr::zero()).expr(), bot(), branch, s(v(0)));
-    t.l.prove_and_add(&mut t.env, &[n()], &goal, FUEL).unwrap();
+    let goal = rec(Sort(LevelExpr::zero()).expr(), bot(), branch, s(v(0)));
+    prove_and_add(&t.l, &mut t.env, &[n()], &goal, FUEL).unwrap();
 }
 
 #[test]
 fn sealed_uniqueness_and_mul_comm_replay() {
     let mut env = k1::Draft::default();
-    let (l, mut ds) = NatArithLemmas::install_with_decls(&mut env).unwrap();
+    let (l, mut ds) = NatPrelude::install_with_decls(&mut env).unwrap();
     let le = |i| c(l.le).apps([v(i + 1), v(i)]);
     let ctx = [n(), n(), le(0), le(1)];
     ds.push(Decl::Def {
@@ -585,8 +586,9 @@ fn sealed_uniqueness_and_mul_comm_replay() {
 #[ignore]
 fn arithmetic_latency() {
     use int::{Constraint, IntOrder, Linear};
-    let mut t = Fixture::new();
-    let (o, _) = IntOrder::install(&mut t.env, &t.l).unwrap();
+    let t = Fixture::new();
+    let mut draft = t.env.to_draft();
+    let (o, _) = IntOrder::install(&mut draft, &t.l).unwrap();
     let (x,y) = (Linear::Var(1),Linear::Var(0));
     let le = |a,b| Constraint::Le(a,b);
     let hs = [le(Linear::OfNat(0),x.clone()), le(Linear::OfNat(0),y.clone())];
@@ -599,9 +601,9 @@ fn arithmetic_latency() {
         for _ in 0..31 {
             let start = Instant::now();
             if name == "cutsat" {
-                t.l.cutsat(&t.env,&ctx,&cuts,&goal,FUEL).unwrap();
+                cutsat(&t.l,&draft,&ctx,&cuts,&goal,FUEL).unwrap();
             } else {
-                o.int_omega(&t.env,2,&hs,&g,FUEL).unwrap();
+                o.int_omega(&draft,2,&hs,&g,FUEL).unwrap();
             }
             times.push(start.elapsed());
         }
@@ -635,7 +637,7 @@ fn replay_overflow_returns_err() {
         for (i, h) in hs.iter().enumerate() {
             ctx.push(f.shift(h, i, 0).unwrap());
         }
-        assert_eq!(t.l.prove_large(&ctx, &bot(), FUEL), Err(Overflow));
+        assert_eq!(prove_large(&t.l, &ctx, &bot(), FUEL), Err(Overflow));
     };
     // Constant addition overflow in `merge`: `big + big` after cancelling `big` during solving.
     check_overflow(1, &[

@@ -112,7 +112,7 @@ fn run(args: &[&str]) -> Result<(), String> {
 }
 
 /// The switches and options of `check`, which `watch` passes on.
-const CHECK: (&[&str], &[&str]) = (&["--json", "--deny-axioms", "--timings"],
+const CHECK: (&[&str], &[&str]) = (&["--json", "--allow-axioms", "--timings"],
     &["--root", "--wire-out", "--cache", "--profile", "--watch"]);
 
 fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
@@ -146,7 +146,7 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
             watch::run(rest, args.get("--root"))
         }
         "wire" => {
-            let args = Args::parse(rest, &[], &["-o", "--root"]).map_err(usage)?;
+            let args = Args::parse(rest, &["--allow-axioms"], &["-o", "--root"]).map_err(usage)?;
             args.one()?;
             check::run(&args, Some(args.get("-o").ok_or("missing -o")?))
         }
@@ -196,7 +196,7 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
             }
         }
         "replay" => {
-            let args = Args::parse(rest, &["--arena", "--partial", "--deny-axioms", "--json"], &["--fuel"]).map_err(usage)?;
+            let args = Args::parse(rest, &["--arena", "--partial", "--allow-axioms", "--json"], &["--fuel"]).map_err(usage)?;
             // A file can hold a whole library. All of std is over a million nodes.
             let mut limits = wire::Limits {
                 nodes: 8_000_000, elements: 16_000_000, offsets: 8_000_000, ..wire::Limits::default()
@@ -211,7 +211,7 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
                 limits,
                 args.has("--arena"),
                 args.has("--partial"),
-                args.has("--deny-axioms"),
+                args.has("--allow-axioms"),
                 args.has("--json"),
                 Instant::now(),
             )

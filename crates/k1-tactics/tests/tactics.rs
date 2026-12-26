@@ -1,5 +1,5 @@
 use heather_k1_tactics::*;
-use k1::{CtorDecl, Decl, Env, Error, Expr, FieldDecl, IndBlock, IndDecl, LevelExpr, Node::*};
+use k1::{CtorDecl, Decl, Draft, Error, Expr, FieldDecl, IndBlock, IndDecl, LevelExpr, Node::*};
 
 fn n() -> Expr {
     Nat.expr()
@@ -28,10 +28,10 @@ fn eq(a: Expr, b: Expr) -> Expr {
 fn add(a: Expr, b: Expr) -> Expr {
     c(0).apps([a, b])
 }
-fn declare(env: &mut Env, d: Decl) -> u32 {
+fn declare(env: &mut Draft, d: Decl) -> u32 {
     env.add(&d, 1_000_000).unwrap().start
 }
-fn def(env: &mut Env, ty: Expr, body: Expr) -> u32 {
+fn def(env: &mut Draft, ty: Expr, body: Expr) -> u32 {
     declare(
         env,
         Decl::Def {
@@ -42,12 +42,12 @@ fn def(env: &mut Env, ty: Expr, body: Expr) -> u32 {
         },
     )
 }
-fn assume(env: &mut Env, ty: Expr) -> Expr {
+fn assume(env: &mut Draft, ty: Expr) -> Expr {
     c(declare(env, Decl::Axiom { univ_params: 0, ty }))
 }
 
-fn arithmetic() -> Env {
-    let mut env = Env::default();
+fn arithmetic() -> Draft {
+    let mut env = Draft::default();
     // Recurse on the right. The first two laws compute, the third needs induction.
     let step = lam(n(), lam(n(), s(v(0))));
     let body = ElimNat(lam(n(), n()), v(1), step, v(0)).expr();
@@ -207,8 +207,8 @@ fn invalid_rules_goals_and_cycles() {
     assert_eq!(simp.simp_eq(&goal, 1000), Err(Error::Fuel));
 }
 
-fn lists() -> Env {
-    let mut env = Env::default();
+fn lists() -> Draft {
+    let mut env = Draft::default();
     // List Nat, nil, cons, recursor.
     let ctor = |fields| CtorDecl {
         fields,
@@ -278,7 +278,7 @@ fn length_of_append_nil() {
 
 #[test]
 fn three_bit_truth_table() {
-    let mut env = Env::default();
+    let mut env = Draft::default();
     let ctor = CtorDecl {
         fields: vec![],
         result_indices: vec![],
@@ -340,7 +340,7 @@ fn three_bit_truth_table() {
     );
 }
 
-fn bounds(env: &mut Env) -> (Expr, Expr, Expr) {
+fn bounds(env: &mut Draft) -> (Expr, Expr, Expr) {
     let lower = assume(env, pi(n(), pi(n(), Sort(LevelExpr::zero()).expr())));
     let lt = |d, j| lower.apps([d, j]);
     let previous = assume(env, pi(n(), lt(s(v(0)), v(0))));
@@ -532,7 +532,7 @@ fn expose_stops_after_one_visible_constructor() {
     );
 }
 
-fn close_proof(env: &mut Env, ctx: &[Expr], goal: Expr, proof: Expr) -> Expr {
+fn close_proof(env: &mut Draft, ctx: &[Expr], goal: Expr, proof: Expr) -> Expr {
     let ty = ctx.iter().rev().fold(goal, |b, a| pi(a.clone(), b));
     let body = ctx.iter().rev().fold(proof, |b, a| lam(a.clone(), b));
     c(def(env, ty, body))
@@ -601,7 +601,7 @@ fn sparse_congruence() {
 
 // Prove a law by induction on the last argument. The step sees
 // parameters, predecessor, then induction hypothesis.
-fn induction(env: &mut Env, params: usize, law: Expr, base: Expr, step: Expr) -> Expr {
+fn induction(env: &mut Draft, params: usize, law: Expr, base: Expr, step: Expr) -> Expr {
     let weaken = |e| k1::Fuel::new(100000).shift(&e, 1, 0).unwrap();
     let proof = ElimNat(
         weaken(lam(n(), law.clone())),
@@ -617,7 +617,7 @@ fn mul(x: Expr, y: Expr) -> Expr {
     c(4).apps([x, y])
 }
 
-fn semiring(env: &mut Env) -> NatLemmas {
+fn semiring(env: &mut Draft) -> NatLemmas {
     let body = ElimNat(
         lam(n(), n()),
         z(),
@@ -988,7 +988,7 @@ fn rw_polymorphic_and_reverse_pattern() {
 
 #[test]
 fn unfold_exact_heads() {
-    let mut env = Env::default();
+    let mut env = Draft::default();
     let ty = pi(n(), n());
     let f = def(&mut env, ty.clone(), lam(n(), s(v(0))));
     let g = def(&mut env, ty.clone(), c(f));
@@ -1019,7 +1019,7 @@ fn unfold_exact_heads() {
 
 #[test]
 fn sigma_ext_by_dependent_transport() {
-    let mut env = Env::default();
+    let mut env = Draft::default();
     let fiber = |x: Expr| eq(x.clone(), x);
     let sigma = Sigma(n(), fiber(v(0))).expr();
     let fst = |i| Fst(v(i)).expr();
@@ -1040,7 +1040,7 @@ fn sigma_ext_by_dependent_transport() {
 
 #[test]
 fn rw_steps_see_the_previous_result() {
-    let mut env = Env::default();
+    let mut env = Draft::default();
     // a, b, c, h : a = b, k : c = b
     let ctx = [n(), n(), n(), eq(v(2), v(1)), eq(v(1), v(2))];
     let goal = eq(s(v(4)), s(v(2)));
@@ -1115,7 +1115,7 @@ fn rw_pair_pattern_and_literal_zero() {
 
 #[test]
 fn rw_expansion_limit_and_id_carrier() {
-    let mut env = Env::default();
+    let mut env = Draft::default();
     let mut head = s(z());
     for _ in 0..32 {
         head = c(def(&mut env, n(), head));
@@ -1179,4 +1179,118 @@ fn generic_semiring_on_nat() {
     assert_eq!(simp.ring(&eq(huge, v(0)), &laws), Err(Error::Fuel));
     let bad = AlgebraLemmas { add_comm: refl(n(), z()), ..laws };
     assert!(simp.abel(&sum, &bad).is_err());
+}
+
+fn check_decl(env: &Draft, univ_params: u16, ctx: &[Expr], mut ty: Expr, mut body: Expr) {
+    for t in ctx.iter().rev() {
+        ty = Pi(t.clone(), ty).expr();
+        body = Lam(t.clone(), body).expr();
+    }
+    env.check_decl(
+        &Decl::Def {
+            univ_params,
+            ty,
+            body,
+            reducible: false,
+        },
+        1_000_000,
+    )
+    .unwrap();
+}
+
+#[test]
+fn continuation_transports_both_endpoints_and_reports_residuals() {
+    let env = Draft::default();
+    // a b c d, a = b, d = c, b = d
+    let ctx = [
+        n(), n(), n(), n(),
+        eq(v(3), v(2)), eq(v(1), v(2)), eq(v(4), v(2)),
+    ];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let goal = eq(v(6), v(4));
+    let steps = [rw_step(v(2)), RwStep { reverse: true, ..rw_step(v(1)) }];
+    let p = simp.rw_then(&goal, &steps, &v(0)).unwrap();
+    check_decl(&env, 0, &ctx, goal.clone(), p);
+    assert_eq!(
+        simp.rw_then(&goal, &steps, &v(2)),
+        Err(ProofError::Endpoint {
+            step: 2,
+            expected: eq(v(5), v(3)),
+            actual: eq(v(6), v(5)),
+        })
+    );
+    assert_eq!(
+        simp.rw_then(&goal, &[rw_step(v(2)), rw_step(v(2))], &v(0)),
+        Err(ProofError::Rewrite {
+            step: 1,
+            residual: eq(v(5), v(4)),
+            occurrence: 0,
+        })
+    );
+    assert_eq!(
+        simp.rw_then(&goal, &[rw_step(v(2)), rw_step(v(6))], &v(0)),
+        Err(ProofError::NotEquality(1))
+    );
+}
+
+#[test]
+fn continuation_selects_one_relation_argument() {
+    let mut env = Draft::default();
+    let rel = assume(&mut env, pi(n(), pi(n(), Sort(LevelExpr::zero()).expr())));
+    // x y, x = y, R x y
+    let ctx = [n(), n(), eq(v(1), v(0)), rel.apps([v(2), v(1)])];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let target = rel.apps([v(3), v(3)]);
+    let second = RwStep { occ: Some(1), ..rw_step(v(1)) };
+    let p = simp.rw_then(&target, &[second], &v(0)).unwrap();
+    check_decl(&env, 0, &ctx, target.clone(), p);
+    let missing = RwStep { occ: Some(2), ..rw_step(v(1)) };
+    assert_eq!(
+        simp.rw_then(&target, &[missing], &v(0)),
+        Err(ProofError::Rewrite { step: 0, residual: target, occurrence: 2 })
+    );
+}
+
+#[test]
+fn continuation_under_a_predicate_and_binder_uses_conversion() {
+    let env = Draft::default();
+    // P : Nat -> Type, x y, x = y, P y
+    let ctx = [
+        pi(n(), Sort(LevelExpr::zero()).expr()),
+        n(), n(), eq(v(1), v(0)), v(3).app(v(1)),
+    ];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let target = v(4).app(v(3));
+    let p = simp.rw_then(&target, &[rw_step(v(1))], &v(0)).unwrap();
+    check_decl(&env, 0, &ctx, target, p);
+
+    // The codomain computes to P x before rewriting, P y afterwards.
+    let app = lam(n(), v(5).app(v(0))).app(v(3));
+    let target = pi(n(), k1::Fuel::new(1000).shift(&app, 1, 0).unwrap());
+    let body = lam(n(), v(1));
+    let p = simp.rw_then(&target, &[rw_step(v(1))], &body).unwrap();
+    check_decl(&env, 0, &ctx, target, p);
+    let same = v(4).app(v(2));
+    let p = simp.rw_then(&same, &[], &v(0)).unwrap();
+    check_decl(&env, 0, &ctx, same, p);
+}
+
+#[test]
+fn continuation_rewrites_the_previous_predicate_argument() {
+    let env = Draft::default();
+    // P x becomes P y then P z using x = y and z = y.
+    let ctx = [
+        pi(n(), Sort(LevelExpr::zero()).expr()),
+        n(),
+        n(),
+        n(),
+        eq(v(2), v(1)),
+        eq(v(1), v(2)),
+        v(5).app(v(2)),
+    ];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let target = v(6).app(v(5));
+    let steps = [rw_step(v(2)), RwStep { reverse: true, ..rw_step(v(1)) }];
+    let p = simp.rw_then(&target, &steps, &v(0)).unwrap();
+    check_decl(&env, 0, &ctx, target, p);
 }

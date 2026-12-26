@@ -27,7 +27,11 @@ record R<A> extends S<A>, T(n) as t { x: Nat }
 codata S { C(head: Nat, tail: S) }
 coinductive S: Sort { head: Nat, tail: S }
 inductive T(A: Sort) varies A { C(a: A): T(A), D(Nat, Nat) }
+prop inductive P(n: Nat): Nat → Sort { C: P(n, n) }
+prop struct Q(n: Nat) { ok: n = n }
+priv prop struct R(n: Nat) { ok: n = n }
 mutual { inductive A::T { C(b: Nat) } inductive U { D(b: Nat) } }
+mutual { prop inductive Even: Nat → Sort { EZ: Even(0) } prop inductive Odd: Nat → Sort { OS(n: Nat, h: Even(n)): Odd(Succ(n)) } }
 datarepr X for A { R := 3, abs := 4, mk m := 5 }
 generate decidable(P);
 generate wire(P, 3);

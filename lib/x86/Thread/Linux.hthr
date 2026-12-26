@@ -34,6 +34,9 @@ namespace Linux {
         // So many bytes from an address on that the thread doesn't have yet. They are there afterwards, if the
         // answer is this address, and else nothing has changed.
         fresh(start, size: Gpr),
+        // `fcntl(fd, F_GETFD)`: fills nothing, and only `F_GETFD` (1) is modelled so memory-writing
+        // commands such as `F_GETLK` are excluded.
+        getfd,
     }
 
     fn Fills::word(g: Gprs, r: Gpr) → Bits(64) { g.get(r).getD(bv(0, 64)) }
@@ -47,6 +50,7 @@ namespace Linux {
             some(start, size) => within(word(g, start), size, la),
             counted(start, size) => within(word(g, start), word(g, size).toNat(), la),
             fresh(_, _) => false,
+            getfd => false,
         }
     }
 
@@ -60,12 +64,16 @@ namespace Linux {
 
     // Memory that can be read and written (3), for this process only, not from a file, and only where nothing is
     // yet (MAP_PRIVATE, MAP_ANONYMOUS and MAP_FIXED_NOREPLACE), at a page-aligned canonical lower-half address
-    // with a positive page-aligned size. Nothing is said of other requests to `mmap`.
+    // within x86-64 4-level `TASK_SIZE_MAX` (`2^47 - 4096`, excluding the top guard page) with a positive
+    // page-aligned size. Nothing is said of other requests to `mmap`.
     fn to_have → Bits(64) { bv(3, 64) }
 
     fn only_new → Bits(64) { bv(0x10_0022, 64) }
 
     fn no_file → Bits(64) { bv(0xFFFF_FFFF_FFFF_FFFF, 64) }
+
+    // F_GETFD: probe whether a file descriptor is open without modifying it or touching memory.
+    fn f_getfd → Bits(64) { bv(1, 64) }
 
     fn Fills::Meant(f: Fills, g: Gprs) → Sort {
         match f {
@@ -78,7 +86,8 @@ namespace Linux {
                     ∧ (word(g, start).toNat() % 4096 = 0)
                     ∧ (0 < word(g, size).toNat())
                     ∧ (word(g, size).toNat() % 4096 = 0)
-                    ∧ (word(g, start).toNat() + word(g, size).toNat() <= pow(2, 47)),
+                    ∧ (word(g, start).toNat() + word(g, size).toNat() <= pow(2, 47) - 4096),
+            getfd => g.rsi = f_getfd,
             _ => Unit,
         }
     }
@@ -88,8 +97,9 @@ namespace Linux {
         g: Gprs,
         meant: Fills::fresh(Gpr::rdi, Gpr::rsi).Meant(g),
     ): g.rdi.toNat() < pow(2, 64) - 4095 {
-        have fits: g.rdi.toNat() + g.rsi.toNat() <= pow(2, 47) := meant.right.right.right.right.right.right.right.right;
-        have high: pow(2, 47) < pow(2, 64) - 4095 := le_of_leb(_, _, Refl());
+        have fits: g.rdi.toNat() + g.rsi.toNat() <= pow(2, 47) - 4096 :=
+            meant.right.right.right.right.right.right.right.right;
+        have high: pow(2, 47) - 4096 < pow(2, 64) - 4095 := le_of_leb(_, _, Refl());
         by omega
     }
 
@@ -119,6 +129,8 @@ namespace Linux {
             Service(number = 3, looks = [], fills = Fills::nothing, returns = true),
             // mmap(start, size, how, what, file, from)
             Service(number = 9, looks = [], fills = Fills::fresh(Gpr::rdi, Gpr::rsi), returns = true),
+            // fcntl(file, F_GETFD)
+            Service(number = 72, looks = [], fills = Fills::getfd, returns = true),
             // fsync(file)
             Service(number = 74, looks = [], fills = Fills::nothing, returns = true),
             // clock_gettime(clock, start)
@@ -199,6 +211,14 @@ namespace Linux {
     // O_RDONLY and O_CLOEXEC: to read it, and not for programs that this one starts.
     fn to_read → Bits(64) { bv(0x80000, 64) }
 
+    // O_PATH and O_CLOEXEC: occupy a closed standard descriptor without enabling read/write
+    // (preserving `-EBADF` on reads/writes to a closed standard descriptor).
+    fn to_reserve → Bits(64) { bv(0x280000, 64) }
+
+    fn Request::probe_fd(fd: Bits(64)) → Request { Request::other(bv(72, 64), [fd, f_getfd], []) }
+
+    fn Request::reserve_fd(name: List<Byte>) → Request { Request::other(bv(257, 64), [here, to_reserve], [name]) }
+
     fn first_text(texts: List<List<Byte>>) → List<Byte> {
         match texts {
             [] => [],
@@ -214,8 +234,12 @@ namespace Linux {
             Request::read(rdi, rdx.toNat())
         } else if beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_read) {
             Request::open(first_text(texts))
+        } else if beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_reserve) {
+            Request::reserve_fd(first_text(texts))
         } else if beq(number, bv(3, 64)) {
             Request::close(rdi)
+        } else if beq(number, bv(72, 64)) && beq(rsi, f_getfd) {
+            Request::probe_fd(rdi)
         } else if beq(number, bv(228, 64)) {
             Request::time(rdi)
         } else if beq(number, bv(231, 64)) {

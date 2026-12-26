@@ -72,7 +72,7 @@ are scoped to quotation and cannot be used as ambient handles. Use
 - For arithmetic consequences, implement the optional
   `Host::cutsat_certificate` hook in a host that owns the omega laws.
   Return `Some` with the closed definition from
-  `NatArithLemmas::cutsat(env, ctx, cuts, goal, fuel)`, mapping errors to
+  `heather_k1_omega::cutsat(laws, env, ctx, cuts, goal, fuel)`, mapping errors to
   K1 errors. Return `None` to use the existing checker and diagnostic
   forms. Each `Cut::Derive` states a proposed linear consequence in the
   original context. `Cut::DivMod` supplies a positive constant divisor,

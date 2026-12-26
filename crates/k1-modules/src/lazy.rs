@@ -352,7 +352,7 @@ impl<'a> Index<'a> {
         let implied = implied(&ast, self.deps);
         let together = !mentioned(unit.source, &ast).iter().chain(&implied).any(|name| *name == "grind" || self.tactics.contains_key(name))
             && !ast.decls.iter().any(|d| matches!(d.kind.item, Item::Register(table, _) if ast[table.kind] == "tactic"))
-            && (self.slots.iter().any(|s| phase_of(&s.name) == 2) || !Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX }));
+            && (self.slots.iter().any(|s| phase_of(&s.name) == 1) || !Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX }));
         let theorems: Vec<_> = ast.roots.iter().enumerate()
             .map(|(i, &root)| together && i >= start && matches!(ast[leaf(&ast, root).1].kind.item, Item::Theorem(..))).collect();
         let (mut passes, owners) = together::run(crew, name, &theorems, |walker, fork|
@@ -750,7 +750,7 @@ impl Statements<'_> {
                     // Proofs take most of the time and don't matter here,
                     // unless the arithmetic of later statements comes from them.
                     let sig = if width == 0 { None } else { rows.nth(width - 1) };
-                    if width == 1 && !installs && let Some(sig) = sig { state_checked(&mut ast, 0, part.phase, sig); }
+                    if width == 1 && !installs && let Some(sig) = sig { state_checked(&mut ast, 0, sig); }
                     let stated = width == 1 && states(&ast, roots[i]);
                     attempt(m, load, |m| elaborate(m, &mut ast))?;
                     ast.roots.clear();
@@ -1138,7 +1138,7 @@ mod tests {
         let build = open(&dir, &[("base", base), ("client", "import base;")]).unwrap();
         build.with_client("client", |client| {
             // Confirm `triggers_restart` really causes a demand restart on a clean client
-            // (because `make.bump()` discovers `Hidden::bump`, which pulls in `#omega/0`).
+            // (because `make.bump()` discovers `Hidden::bump`, which pulls in `#nat/0`).
             let unit = client.unit(triggers_restart)?;
             let found = client.go(&unit, &mut client.kept.borrow_mut())?;
             assert!(found.restarts >= 1, "expected a demand restart, got {}", found.restarts);

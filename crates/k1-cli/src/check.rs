@@ -49,6 +49,7 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
     let (mut hits, mut misses) = (0, 0);
     let mut failed = Failures::default();
     let json = args.has("--json");
+    let allow_axioms = args.has("--allow-axioms");
     // Within a project a file has one name, so its files are checked
     // together. Each list has imports before their users.
     let reading = trace::phase("read files");
@@ -102,19 +103,20 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
             }
         }
         if let Some(out) = out
-            && (!args.has("--deny-axioms") || (axioms.is_empty() && kernel_axioms == 0))
+            && (allow_axioms || (axioms.is_empty() && kernel_axioms == 0))
         {
             let linked = build
                 .link(files.iter().map(|f| f.name.as_str()))
                 .map_err(|e| format!("{path}: linking failed: {e}"))?;
             let linked_axioms = linked.decls.iter().filter(|d| matches!(d, heather_k1::Decl::Axiom { .. })).count();
-            if args.has("--deny-axioms") && linked_axioms > 0 {
+            if !allow_axioms && linked_axioms > 0 {
                 return Err(format!(
-                    "--deny-axioms: linked output contains {} kernel {}",
+                    "linked output contains {} kernel {}. Pass --allow-axioms to allow axioms",
                     linked_axioms,
                     if linked_axioms == 1 { "axiom" } else { "axioms" }
                 ));
             }
+            kernel_axioms = kernel_axioms.max(linked_axioms);
             let bytes = wire::encode(&linked.decls)
                 .map_err(|e| format!("{path}: wire encoding failed: {e:?}"))?;
             publish_wire(Path::new(out), &bytes).map_err(|e| format!("{out}: {e}"))?;
@@ -157,20 +159,18 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
             println!("axioms: {kernel_axioms} in kernel")
         }
     }
-    if args.has("--deny-axioms") && axiom_count > 0 {
-        return Err(if axioms.is_empty() {
-            format!("--deny-axioms: forbidden kernel axioms: {kernel_axioms}")
+    if !allow_axioms && axiom_count > 0 {
+        let detail = if axioms.is_empty() {
+            format!("forbidden kernel axioms: {kernel_axioms}")
         } else if kernel_axioms > axioms.len() {
             format!(
-                "--deny-axioms: forbidden axioms: {} ({kernel_axioms} in kernel)",
+                "forbidden axioms: {} ({kernel_axioms} in kernel)",
                 axioms.join(", ")
             )
         } else {
-            format!(
-                "--deny-axioms: forbidden axioms: {}",
-                axioms.join(", ")
-            )
-        });
+            format!("forbidden axioms: {}", axioms.join(", "))
+        };
+        return Err(format!("{detail}. Pass --allow-axioms to allow axioms"));
     }
     Ok(())
 }

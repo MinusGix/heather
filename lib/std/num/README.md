@@ -1,6 +1,6 @@
 # Numeric library in K1
 
-Check this library with `heather check --root lib --deny-axioms lib/std/num.hthr`.
+Check this library with `heather check --root lib lib/std/num.hthr`.
 Import `std::num::numbers` for Nat, Int and Rat. The nine numeric files
 declare 1,429 items including 1,116 theorems. They share Bool, Option, Pair, And, Or and
 Iff with core. The numeric names `nat_choose`, `nat_twice`, `nat_cong` and

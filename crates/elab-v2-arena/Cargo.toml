@@ -8,6 +8,7 @@ license.workspace = true
 k1_arena = { package = "heather-k1-arena", path = "../k1-arena" }
 heather-k1 = { path = "../k1" }
 heather-k1-derive = { path = "../k1-derive" }
+heather-k1-nat = { path = "../k1-nat" }
 heather-k1-omega = { path = "../k1-omega" }
 heather-k1-tactics = { path = "../k1-tactics" }
 heather-sat = { path = "../sat" }

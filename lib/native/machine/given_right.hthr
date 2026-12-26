@@ -1256,7 +1256,7 @@ namespace Native {
             ∧ (mod(start.toNat(), 4096) = 0)
             ∧ (0 < size.toNat())
             ∧ (mod(size.toNat(), 4096) = 0)
-            ∧ (start.toNat() + size.toNat() <= pow(2, 47))
+            ∧ (start.toNat() + size.toNat() <= pow(2, 47) - 4096)
     {
         let both_ := both_true(_, _, right);
         let first := both_true(_, _, both_.fst);
@@ -1314,7 +1314,7 @@ namespace Native {
                         eq_subst_l(λ(p: Bits(64)) => mod(p.toNat(), 4096) = 0, w_rdi, bounds.right.left),
                         eq_subst_l(λ(n: Bits(64)) => 0 < n.toNat(), w_rsi, bounds.right.right.left),
                         eq_subst_l(λ(n: Bits(64)) => mod(n.toNat(), 4096) = 0, w_rsi, bounds.right.right.right.left),
-                        eq_subst_l(λ(p: Bits(64)) => p.toNat() + w.gpr.rsi.toNat() <= pow(2, 47), w_rdi, eq_subst_l(λ(n: Bits(64)) => start.toNat() + n.toNat() <= pow(2, 47), w_rsi, bounds.right.right.right.right)),
+                        eq_subst_l(λ(p: Bits(64)) => p.toNat() + w.gpr.rsi.toNat() <= pow(2, 47) - 4096, w_rdi, eq_subst_l(λ(n: Bits(64)) => start.toNat() + n.toNat() <= pow(2, 47) - 4096, w_rsi, bounds.right.right.right.right)),
                     ⟩,
                 );
                 Asking::mk(asking.asks(), asking.is, Refl(), Refl())

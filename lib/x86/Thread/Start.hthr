@@ -127,9 +127,11 @@ record Process(n: ℕ, cfg: Config(n), program: Executable, command: Command) {
     view: View,
     stands: Stands(n, cfg, program.rights(stack), run, calm, time, view),
     begins: Linux::Begins(program, command, stack, view),
-    // The first three files are open from the start, as a shell does it. And whenever Linux opens a file, the
-    // number that it gives has no other file. open(2).
-    numbers: (calls: History) → (u: ℕ) → Made(n, cfg, program.rights(stack), run, calm, time, calls, u) → World::Fresh(calls),
+    // Which of descriptors 0, 1, 2 were open when Linux started the program. No assumption is made that
+    // they are open at execve. Whenever Linux opens a file, the number it gives has no other open file
+    // (open(2)), and `fcntl(fd, F_GETFD)` succeeds on 0, 1, 2 only when open (fcntl(2)).
+    open_at_start: InitialFds,
+    numbers: (calls: History) → (u: ℕ) → Made(n, cfg, program.rights(stack), run, calm, time, calls, u) → World::Fresh_from(open_at_start, calls),
 }
 
 namespace Process {
@@ -164,14 +166,15 @@ namespace Process {
 // # From the start on
 
 // Whatever Linux answers, the machine code goes from its first instruction to calls that fit to what `Stopped`
-// says, for every place of the stack and everything that a register can hold.
+// says, for every initial open/closed state of descriptors 0, 1, 2, every place of the stack, and everything
+// that a register can hold.
 fn Executable::Works(
     program: Executable,
     command: Command,
     sorts: Option<ℕ> → About,
     Stopped: (About → List<Linux::Reply>) → World → Sort,
 ) → Sort(1) {
-    (stack: Stack) → (v: View) → Linux::Begins(program, command, stack, v) → (answers: About → List<Linux::Reply>) → Proceeds(program.rights(stack), λ _ _ => Empty, Stopped(answers), World::start(sorts, answers), v)
+    (init: InitialFds) → (stack: Stack) → (v: View) → Linux::Begins(program, command, stack, v) → (answers: About → List<Linux::Reply>) → Proceeds(program.rights(stack), λ _ _ => Empty, Stopped(answers), World::start_with(init, sorts, answers), v)
 }
 
 // **Linux started the program. Then its next call, after any number of calls, is as `Stopped` says, and it gets
@@ -183,8 +186,8 @@ theorem Process::follows(
     works: program.Works(command, sorts, Stopped),
     { calls: History }, { u: ℕ },
     did: p.Did(calls, u),
-): p.Next(World::Follows(sorts, Stopped), calls, u) {
-    calls_of_a_program(cfg, program.rights(p.stack), p.run, p.calm, p.time, p.linux, uses, sorts, Stopped, p.view, p.stands, works(p.stack, p.view, p.begins), calls, p.numbers(calls, u, did), u, did)
+): p.Next(World::Follows_from(p.open_at_start, sorts, Stopped), calls, u) {
+    calls_of_a_program_from(cfg, program.rights(p.stack), p.run, p.calm, p.time, p.linux, uses, p.open_at_start, sorts, Stopped, p.view, p.stands, works(p.open_at_start, p.stack, p.view, p.begins), calls, p.numbers(calls, u, did), u, did)
 }
 
 // The same for a program that is described by what it asks each thing for.
@@ -196,7 +199,7 @@ theorem Process::follows_plan(
     { calls: History }, { u: ℕ },
     did: p.Did(calls, u),
 ): p.Next(World::Planned(plan), calls, u) {
-    AsksNext::allow(World::planned(plan, calls, p.numbers(calls, u, did)), p.follows(uses, works, did))
+    AsksNext::allow(World::planned_from(p.open_at_start, plan, calls, p.numbers(calls, u, did)), p.follows(uses, works, did))
 }
 
 // The code is in memory where the program starts, if a part of the file begins with it.

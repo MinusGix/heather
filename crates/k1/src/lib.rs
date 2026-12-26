@@ -116,11 +116,50 @@ pub enum Kind {
 
 /// An [Env] to look for proofs in. It can take a declaration that something else
 /// has checked, so nothing that it accepts counts as checked here.
+///
+/// `Draft` cannot coerce to [`Env`] or be converted back into one:
+///
+/// ```compile_fail
+/// use heather_k1::{Draft, Env};
+/// fn takes_env(_: &Env) {}
+/// let draft = Draft::default();
+/// takes_env(&draft);
+/// ```
+///
+/// ```compile_fail
+/// use heather_k1::{Draft, Env};
+/// let draft = Draft::default();
+/// let _env: Env = (*draft).clone();
+/// ```
 #[derive(Clone, Default, Debug)]
 pub struct Draft(Env);
 impl Draft {
+    /// Start a scratchpad from a checked environment. Forgetting trust is one-way.
+    pub fn from_env(env: Env) -> Self {
+        Self(env)
+    }
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn decl(&self, id: u32) -> Result<&Entry> {
+        self.0.decl(id)
+    }
+    pub fn is_vacant(&self, id: u32) -> bool {
+        self.0.is_vacant(id)
+    }
+    /// Leave the IDs before `end` vacant.
+    pub fn leave(&mut self, end: usize) {
+        self.0.leave(end)
+    }
+    /// Forget the entries from `end` on.
+    pub fn truncate(&mut self, end: usize) {
+        self.0.truncate(end)
+    }
     /// Put a definition, a theorem or an axiom at a vacant ID or at the end.
-    /// Types have more entries than one, which only [Env::add] makes.
+    /// Types have more entries than one, which only [Self::add] or [Self::fill] makes.
     pub fn assume(&mut self, id: u32, d: Decl) -> Result<()> {
         let (univ_params, ty, kind) = match d {
             Decl::Def { univ_params, ty, body, reducible: true } => (univ_params, ty, Kind::Def(body)),
@@ -136,16 +175,38 @@ impl Draft {
         self.0.0[id as usize] = Some(Entry { univ_params, ty, kind });
         Ok(())
     }
-}
-impl std::ops::Deref for Draft {
-    type Target = Env;
-    fn deref(&self) -> &Env {
-        &self.0
+    /// Check against this draft prefix and append the resulting entries.
+    pub fn add(&mut self, d: &Decl, fuel: u64) -> Result<std::ops::Range<u32>> {
+        self.0.add(d, fuel)
+    }
+    /// Check against this draft prefix and fill a vacant ID range.
+    pub fn fill(&mut self, id: u32, d: &Decl, fuel: u64) -> Result<std::ops::Range<u32>> {
+        self.0.fill(id, d, fuel)
+    }
+    /// Checks against this immutable draft prefix without publishing anything.
+    pub fn check_decl(&self, d: &Decl, fuel: u64) -> Result<Vec<Entry>> {
+        self.0.check_decl(d, fuel)
+    }
+    /// [Self::check_decl], leaving in `fuel` what wasn't needed.
+    pub fn check_metered(&self, d: &Decl, fuel: &mut u64) -> Result<Vec<Entry>> {
+        self.0.check_metered(d, fuel)
+    }
+    pub fn infer(&self, universes: u16, e: &Expr, fuel: u64) -> Result<Expr> {
+        self.0.infer(universes, e, fuel)
+    }
+    pub fn whnf(&self, universes: u16, e: &Expr, fuel: u64) -> Result<Expr> {
+        self.0.whnf(universes, e, fuel)
+    }
+    pub fn whnf_in(&self, universes: u16, ctx: &[Expr], e: &Expr, fuel: u64) -> Result<Expr> {
+        self.0.whnf_in(universes, ctx, e, fuel)
+    }
+    pub fn def_eq(&self, universes: u16, a: &Expr, b: &Expr, fuel: u64) -> Result<bool> {
+        self.0.def_eq(universes, a, b, fuel)
     }
 }
-impl std::ops::DerefMut for Draft {
-    fn deref_mut(&mut self) -> &mut Env {
-        &mut self.0
+impl From<Env> for Draft {
+    fn from(env: Env) -> Self {
+        Self(env)
     }
 }
 
@@ -154,6 +215,10 @@ impl std::ops::DerefMut for Draft {
 #[derive(Clone, Default, Debug)]
 pub struct Env(Vec<Option<Entry>>);
 impl Env {
+    /// Clone this checked prefix into an untrusted [Draft] scratchpad.
+    pub fn to_draft(&self) -> Draft {
+        Draft(self.clone())
+    }
     pub fn decl(&self, id: u32) -> Result<&Entry> {
         self.0.get(id as usize).and_then(Option::as_ref).ok_or(Error::Unknown(id))
     }

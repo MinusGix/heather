@@ -32,8 +32,9 @@ are. Without any .hthr file in src, you get the same starter.",
         text: "heather check [<file|dir>...] [options]
 
 In a project, checks every file in src, or only the ones you name.
+Files with axioms are refused by default; pass --allow-axioms to allow them.
 
-  --deny-axioms      Fail if any checked file declares or emits an axiom
+  --allow-axioms     Allow files that declare or emit axioms (still listed)
   --json             Print the summary as JSON
   --root <dir>       Directory that `import a::b;` starts from (default: src of
                      the file's project, or the file's own directory)
@@ -233,21 +234,24 @@ cascades, and optional dot-call rewrites (`--to-method`). Defaults to safe
     Page {
         name: "wire",
         summary: "Write a file and its imports as kernel declarations",
-        text: "heather wire <file.hthr> -o <out.k1> [--root <dir>]",
+        text: "heather wire <file.hthr> -o <out.k1> [--root <dir>] [--allow-axioms]
+
+Refuses files that declare or emit axioms unless --allow-axioms is passed.",
     },
     Page {
         name: "replay",
         summary: "Check a declaration file with a kernel alone",
-        text: "heather replay <file.k1> [--arena] [--fuel <N>] [--partial] [--deny-axioms] [--json]
+        text: "heather replay <file.k1> [--arena] [--fuel <N>] [--partial] [--allow-axioms] [--json]
 
-  --arena        Use the fast kernel instead of the small reference kernel
-  --fuel <N>     Reduction limit for each declaration, or for the whole file
-                 with --arena (default 100000000)
-  --partial      Succeed even if some proofs reached a limit
-  --deny-axioms  Fail if the file contains any kernel axiom
+  --arena         Use the fast kernel instead of the small reference kernel
+  --fuel <N>      Reduction limit for each declaration, or for the whole file
+                  with --arena (default 100000000)
+  --partial       Succeed even if some proofs reached a limit
+  --allow-axioms  Succeed even if the file contains kernel axioms (still listed)
 
-The reference kernel lists each proof it could not finish, and whatever
-rests on one. Those proofs are not independently checked.",
+Files with kernel axioms are refused by default. The reference kernel lists
+each proof it could not finish, and whatever rests on one. Those proofs are
+not independently checked.",
     },
     Page {
         name: "parse",

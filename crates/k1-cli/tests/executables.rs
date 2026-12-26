@@ -39,7 +39,7 @@ fn a_main_becomes_a_program_without_a_linker() {
     let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
     assert_eq!(start(full.into()).status.code(), Some(28));
     // The proof is about these bytes, from the first instruction to the exit status.
-    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    at.beside(&["check", "proof.hthr"]);
     let proof = at.read("proof.hthr");
     assert!(proof.contains("theorem made: whole.Made(main, file)"), "{proof}");
     at.write("wrong.hthr", &proof.replacen("\\x7f\\x45", "\\x7f\\x46", 1));
@@ -111,7 +111,7 @@ fn a_program_reads_its_input_to_the_end() {
     let at = Place::new("reads");
     at.write("passes.hthr", PASSES);
     at.beside(&["build", "passes.hthr", "--proof", "proof.hthr"]);
-    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    at.beside(&["check", "proof.hthr"]);
     let start = |program: &str, input: Stdio| Command::new(at.0.join(program)).stdin(input).output().unwrap();
     // One byte, exactly a page, one more, and several pages.
     for size in [0, 1, 4096, 4097, 50_000] {
@@ -210,7 +210,7 @@ fn a_program_gets_its_arguments() {
     let at = Place::new("arguments");
     at.write("says.hthr", SAYS);
     at.beside(&["build", "says.hthr", "--proof", "proof.hthr"]);
-    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    at.beside(&["check", "proof.hthr"]);
     let long = "x".repeat(100_000);
     let many: Vec<_> = (0..3000).map(|i| i.to_string()).collect();
     // The texts lie in any order for the program, and nobody says where the last one ends.
@@ -253,7 +253,7 @@ fn a_program_says_what_went_wrong() {
     let imports = "import std::std;\nimport std::word;\nimport std::world::error;\nimport std::world::output;\nimport std::world::text;\n\n";
     at.write("says.hthr", &format!("{imports}fn main(out: &mut Output) → Result<Unit, Error> {{ out.write(b\"Hello!\\n\") }}\n"));
     at.beside(&["build", "says.hthr", "--proof", "proof.hthr"]);
-    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    at.beside(&["check", "proof.hthr"]);
     let says = |out: Stdio| Command::new(at.0.join("says")).stdout(out).output().unwrap();
     let out = says(Stdio::piped());
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"Hello!\n"[..], &b""[..]));
@@ -315,7 +315,7 @@ fn main(args: List<Text>, input: &mut impl Read, out: &mut impl Write) → Resul
 "#);
     at.write("hello.hthr", "import std::world;\n\nfn main<W: Write>(out: &mut W) { let _ := out.write(b\"Hello!\\n\"); }\n");
     at.beside(&["build", "marks.hthr", "--proof", "proof.hthr"]);
-    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    at.beside(&["check", "proof.hthr"]);
     at.beside(&["build", "hello.hthr"]);
     // Here nothing comes from outside. The kernel could run it to see what it gives, and that would take too long.
     at.write("many.hthr", r#"import std::world;

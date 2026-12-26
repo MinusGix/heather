@@ -5,7 +5,7 @@ use k1::Kind;
 /// names a type counts as what it stands for. Type arguments are often hidden,
 /// so what one is called shouldn't decide whether a rule applies.
 #[derive(Clone, Copy)]
-pub(crate) struct Names<'a>(pub &'a Env);
+pub(crate) struct Names<'a>(pub &'a Draft);
 
 /// Steps for writing out one name.
 const WRITE_OUT: u64 = 10_000;

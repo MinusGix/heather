@@ -37,7 +37,7 @@ impl TacHost<'_> {
         true
     }
 
-    pub(super) fn request(&mut self) -> k::Result<&k::Env> {
+    pub(super) fn request(&mut self) -> k::Result<&k::Draft> {
         self.remaining = self.remaining.and_then(|n| n.checked_sub(1));
         self.remaining.ok_or(k::Error::Fuel)?;
         Ok(&self.module.tactics.as_ref().unwrap().env)

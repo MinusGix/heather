@@ -85,7 +85,6 @@ theorem computed(): add(2, 2) = 4 {}
 
 ## Axioms and trust
 
-The checker tracks which declarations depend on explicit `axiom`s. Use
-`heather axioms` to inspect provenance and `heather check --deny-axioms` to
-turn dependencies on user axioms into a policy failure. Generated tactics
-still produce ordinary terms that cross the same kernel gate.
+`heather check` and `heather replay` refuse explicit `axiom`s by default
+(pass `--allow-axioms` to allow them while still listing any axioms found).
+Generated tactics still produce ordinary terms that cross the same kernel gate.

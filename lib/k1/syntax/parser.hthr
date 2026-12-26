@@ -803,6 +803,20 @@ fn dispatchDecl(next: List<Token> → DeclRead, ts: List<Token>) → DeclRead {
             },
             _ => DeclError,
         },
+        KInductive => match peekToken(ts) {
+            Word(w) => match textEq(w, [112, 114, 111, 112]) {
+                true => next(bumpToken(ts)),
+                false => DeclError,
+            },
+            _ => DeclError,
+        },
+        KStruct => match peekToken(ts) {
+            Word(w) => match textEq(w, [112, 114, 111, 112]) {
+                true => next(bumpToken(ts)),
+                false => DeclError,
+            },
+            _ => DeclError,
+        },
         Word(n) => {
             let tail := bumpToken(bumpToken(ts));
             match qualifiedHeader(peekToken(ts), peekToken(tail)) {

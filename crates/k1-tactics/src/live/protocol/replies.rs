@@ -7,7 +7,7 @@ struct Constructor {
 
 // K1 numbers mutual families first, then their constructors. Inspect the
 // result family rather than assuming all constructors belong to one member.
-fn enumerate(env: &Env, ty: &Expr, fuel: u64) -> k1::Result<Vec<Constructor>> {
+fn enumerate(env: &Draft, ty: &Expr, fuel: u64) -> k1::Result<Vec<Constructor>> {
     let (head, args) = ty.spine();
     let Const(family, ls) = &**head else {
         return Ok(vec![]);
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn parameterized_constructor_and_dependent_slots() {
-        let mut env = Env::default();
+        let mut env = Draft::default();
         let n = Nat.expr();
         let d = Decl::IndBlock(k1::IndBlock {
             eta: true,

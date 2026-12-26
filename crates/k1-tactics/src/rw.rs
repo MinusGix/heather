@@ -319,7 +319,7 @@ fn repeated_variable_accepts_both_zero_spellings() {
     let rule = Pi(Nat.expr(), eq(fst(x.clone(), x.clone()), x)).expr();
     let goal = eq(fst(Zero.expr(), NatLit(0).expr()), Zero.expr());
     let step = RwStep { proof: Var(0).expr(), reverse: false, occ: None };
-    Simp::in_context(&Env::default(), 0, &[rule]).rw(&goal, &[step]).unwrap();
+    Simp::in_context(&Draft::default(), 0, &[rule]).rw(&goal, &[step]).unwrap();
 }
 
 #[test]
@@ -328,6 +328,6 @@ fn repeated_pattern_variable_compares_nested_zero_literals() {
     let pair = |x, y| Pair(ty.clone(), x, y).expr();
     let pattern = pair(Var(0).expr(), Var(0).expr());
     let target = |n| pair(Succ(Zero.expr()).expr(), Succ(NatLit(n).expr()).expr());
-    assert!(Names(&Env::default()).matches(&pattern, &target(0), &mut [None]));
-    assert!(!Names(&Env::default()).matches(&pattern, &target(1), &mut [None]));
+    assert!(Names(&Draft::default()).matches(&pattern, &target(0), &mut [None]));
+    assert!(!Names(&Draft::default()).matches(&pattern, &target(1), &mut [None]));
 }

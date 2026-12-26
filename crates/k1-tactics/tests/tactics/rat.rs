@@ -1,6 +1,6 @@
 use super::*;
 
-fn fixture() -> (Env, Vec<Decl>, NatLemmas, RatIds) {
+fn fixture() -> (Draft, Vec<Decl>, NatLemmas, RatIds) {
     let mut env = arithmetic();
     let laws = semiring(&mut env);
     let mut ds: Vec<_> = (0..env.len())

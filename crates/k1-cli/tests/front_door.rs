@@ -50,7 +50,7 @@ impl Checkout {
     }
 
     fn check(&self, file: &str) -> (bool, String) {
-        self.run(&format!("target/release/heather check --root lib --cache target/k1-cache --deny-axioms '{file}'"))
+        self.run(&format!("target/release/heather check --root lib --cache target/k1-cache '{file}'"))
     }
 }
 impl Drop for Checkout {
@@ -141,7 +141,7 @@ fn working_examples_check() {
     }
     // These import each other, so imports start in their own folder. Every file is checked, also in folders below.
     for folder in ["examples/tactics-sketch", "examples/loops-sketch", "examples/index-sketch", "examples/compiler-sketch"] {
-        let (ok, output) = checkout.run(&format!("target/release/heather check --cache target/k1-cache --deny-axioms {folder}"));
+        let (ok, output) = checkout.run(&format!("target/release/heather check --cache target/k1-cache {folder}"));
         assert!(ok, "{output}");
     }
 }

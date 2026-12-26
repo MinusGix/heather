@@ -128,6 +128,80 @@ fn reply_granted(reply: Linux::Reply, r: Linux::Request) → ℕ {
     }
 }
 
+// `r` is a valid page-aligned `mmap` request at the unmapped frontier `base` (within `Space::most`).
+fn At_frontier(base: ℕ, r: Linux::Request) → Sort {
+    match r {
+        Linux::Request::memory(start, size) =>
+            start.toNat() = Space::first.toNat() + 8 * base
+                ∧ base % 512 = 0
+                ∧ 4096 <= size
+                ∧ size % 4096 = 0
+                ∧ base + size / 8 <= Space::most,
+        _ => Empty,
+    }
+}
+
+// Every request in `reqs` is a valid page-aligned `mmap` at the running unmapped frontier `base`,
+// so no earlier request can map any page at or above the running frontier.
+fn Frontier_requests(answers: List<Linux::Reply>, base: ℕ, reqs: List<Linux::Request>) → Sort {
+    match reqs generalizing (answers, base) {
+        [] => Unit,
+        [r, ..rest] with (go) =>
+            At_frontier(base, r)
+                ∧ go(rest_answers(answers), base + reply_words(next_reply(answers), r)),
+    }
+}
+
+theorem at_frontier_request(
+    at, pages: u64,
+    aligned: at.toNat() % 512 = 0, some: 1 <= pages.toNat(),
+    fits: at.toNat() + 512 * pages.toNat() <= Space::most,
+): At_frontier(at.toNat(), Space::request(at, pages)) {
+    have first_val: Space::first.toNat() = 0x10_0000_0000 := Refl();
+    have most_val: Space::most = 0x400_0000_0000 := Refl();
+    have addr_nat: Space::address(at).toNat() = Space::first.toNat() + 8 * at.toNat() := {
+        rw(Space::address);
+        by omega
+    };
+    have size_nat: (4096 * pages).toNat() = 4096 * pages.toNat() := by omega;
+    rw(At_frontier, Space::request);
+    ⟨addr_nat, aligned, by omega, by omega, by omega⟩
+}
+
+fn larger_nat(a, b: ℕ) → ℕ { if a < b { b } else { a } }
+
+// 1 if `r` is a refused valid doubling-bounded frontier `mmap` request at word frontier `base`
+// (page-aligned, `1 <= pages <= max(base / 512, 16)`, within `Space::most`), else 0.
+fn reply_refused_doubling(reply: Linux::Reply, base: ℕ, r: Linux::Request) → ℕ {
+    match r {
+        Linux::Request::memory(start, size) =>
+            if reply.word = start {
+                0
+            } else if start.toNat() = Space::first.toNat() + 8 * base {
+                if base % 512 = 0 {
+                    if 4096 <= size {
+                        if size % 4096 = 0 {
+                            if size / 4096 <= larger_nat(base / 512, 16) {
+                                if base + size / 8 <= Space::most { 1 } else { 0 }
+                            } else {
+                                0
+                            }
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    }
+                } else {
+                    0
+                }
+            } else {
+                0
+            },
+        _ => 0,
+    }
+}
+
 // Total words granted by Linux across `reqs`, starting with `answers`.
 fn granted_words(answers: List<Linux::Reply>, reqs: List<Linux::Request>) → ℕ {
     match reqs generalizing (answers) {
@@ -141,6 +215,16 @@ fn granted_calls(answers: List<Linux::Reply>, reqs: List<Linux::Request>) → �
     match reqs generalizing (answers) {
         [] => 0,
         [r, ..rest] with (go) => reply_granted(next_reply(answers), r) + go(rest_answers(answers)),
+    }
+}
+
+// Total refused doubling-bounded frontier `mmap` requests across `reqs`, starting at word frontier `base`.
+fn refused_doublings(answers: List<Linux::Reply>, base: ℕ, reqs: List<Linux::Request>) → ℕ {
+    match reqs generalizing (answers, base) {
+        [] => 0,
+        [r, ..rest] with (go) =>
+            reply_refused_doubling(next_reply(answers), base, r)
+            + go(rest_answers(answers), base + reply_words(next_reply(answers), r)),
     }
 }
 
@@ -180,6 +264,155 @@ theorem granted_calls_append(t: Thing, xs, ys: List<Linux::Request>):
     }
 }
 
+theorem refused_doublings_append(t: Thing, base: ℕ, xs, ys: List<Linux::Request>):
+    refused_doublings(t.answers, base, xs ++ ys) = refused_doublings(t.answers, base, xs) + refused_doublings(t.ask_all(xs).answers, base + granted_words(t.answers, xs), ys)
+{
+    match xs generalizing (t, base) {
+        [] => {
+            have z: base + 0 = base := by omega;
+            rw(z);
+            Refl()
+        },
+        [r, ..rest] with (ih) => {
+            let rw0 := reply_words(next_reply(t.answers), r);
+            have step := ih(Thing::ask(t, r).snd, base + rw0);
+            rw(Thing::ask_answers(t, r)) in step;
+            have assoc: (base + rw0) + granted_words(rest_answers(t.answers), rest) = base + (rw0 + granted_words(rest_answers(t.answers), rest)) :=
+                by omega;
+            rw(assoc) in step;
+            have lhs: refused_doublings(t.answers, base, [r, ..rest] ++ ys) = reply_refused_doubling(next_reply(t.answers), base, r) + refused_doublings(rest_answers(t.answers), base + rw0, rest ++ ys) :=
+                Refl();
+            have rhs: refused_doublings(t.answers, base, [r, ..rest]) = reply_refused_doubling(next_reply(t.answers), base, r) + refused_doublings(rest_answers(t.answers), base + rw0, rest) :=
+                Refl();
+            have tail: t.ask_all([r, ..rest]).answers = Thing::ask(t, r).snd.ask_all(rest).answers := Refl();
+            by omega
+        },
+    }
+}
+
+theorem frontier_requests_append(
+    t: Thing, base: ℕ, xs, ys: List<Linux::Request>,
+    fx: Frontier_requests(t.answers, base, xs),
+    fy: Frontier_requests(t.ask_all(xs).answers, base + granted_words(t.answers, xs), ys),
+): Frontier_requests(t.answers, base, xs ++ ys) {
+    match xs generalizing (t, base, fx, fy) {
+        [] => {
+            have z: base + 0 = base := by omega;
+            rw(z) in fy;
+            fy
+        },
+        [r, ..rest] with (ih) => {
+            have ⟨head, tail⟩ := fx;
+            let rw0 := reply_words(next_reply(t.answers), r);
+            have tail': Frontier_requests(Thing::ask(t, r).snd.answers, base + rw0, rest) :=
+                eq_subst_l(λ(as_: List<Linux::Reply>) => Frontier_requests(as_, base + rw0, rest), Thing::ask_answers(t, r), tail);
+            have assoc: base + (rw0 + granted_words(rest_answers(t.answers), rest)) = (base + rw0) + granted_words(Thing::ask(t, r).snd.answers, rest) := {
+                rw(Thing::ask_answers(t, r));
+                by omega
+            };
+            have fy': Frontier_requests(Thing::ask(t, r).snd.ask_all(rest).answers, (base + rw0) + granted_words(Thing::ask(t, r).snd.answers, rest), ys) :=
+                eq_subst_r(λ(b: ℕ) => Frontier_requests(Thing::ask(t, r).snd.ask_all(rest).answers, b, ys), assoc, fy);
+            have rest_ok := ih(Thing::ask(t, r).snd, base + rw0, tail', fy');
+            ⟨head, eq_subst_r(λ(as_: List<Linux::Reply>) => Frontier_requests(as_, base + rw0, rest ++ ys), Thing::ask_answers(t, r), rest_ok)⟩
+        },
+    }
+}
+
+theorem reply_refused_doubling_yes(
+    reply: Linux::Reply, at, pages: u64,
+    aligned: at.toNat() % 512 = 0, some: 1 <= pages.toNat(),
+    bounded: pages.toNat() <= larger_nat(at.toNat() / 512, 16),
+    fits: at.toNat() + 512 * pages.toNat() <= Space::most,
+    no: ¬(reply.word = Space::address(at)),
+): reply_refused_doubling(reply, at.toNat(), Space::request(at, pages)) = 1 {
+    have first_val: Space::first.toNat() = 0x10_0000_0000 := Refl();
+    have most_val: Space::most = 0x400_0000_0000 := Refl();
+    have addr_nat: Space::address(at).toNat() = Space::first.toNat() + 8 * at.toNat() := {
+        rw(Space::address);
+        by omega
+    };
+    have size_nat: (4096 * pages).toNat() = 4096 * pages.toNat() := by omega;
+    rw(reply_refused_doubling, Space::request);
+    if eq_: reply.word = Space::address(at) {
+        false_elim(no(eq_))
+    } else if c1: Space::address(at).toNat() = Space::first.toNat() + 8 * at.toNat() {
+        if c2: at.toNat() % 512 = 0 {
+            if c3: 4096 <= (4096 * pages).toNat() {
+                if c4: (4096 * pages).toNat() % 4096 = 0 {
+                    if c5: (4096 * pages).toNat() / 4096 <= larger_nat(at.toNat() / 512, 16) {
+                        if c6: at.toNat() + (4096 * pages).toNat() / 8 <= Space::most { Refl() } else { false_elim(c6(by omega)) }
+                    } else {
+                        false_elim(c5(by omega))
+                    }
+                } else {
+                    false_elim(c4(by omega))
+                }
+            } else {
+                false_elim(c3(by omega))
+            }
+        } else {
+            false_elim(c2(aligned))
+        }
+    } else {
+        false_elim(c1(addr_nat))
+    }
+}
+
+theorem reply_refused_doubling_bound(
+    reply: Linux::Reply, base: ℕ, r: Linux::Request,
+): reply_refused_doubling(reply, base, r) <= 1 {
+    match r {
+        Linux::Request::memory(start, size) => {
+            rw(reply_refused_doubling);
+            if reply.word = start {
+                by omega
+            } else if start.toNat() = Space::first.toNat() + 8 * base {
+                if base % 512 = 0 {
+                    if 4096 <= size {
+                        if size % 4096 = 0 {
+                            if size / 4096 <= larger_nat(base / 512, 16) {
+                                if base + size / 8 <= Space::most { by omega } else { by omega }
+                            } else {
+                                by omega
+                            }
+                        } else {
+                            by omega
+                        }
+                    } else {
+                        by omega
+                    }
+                } else {
+                    by omega
+                }
+            } else {
+                by omega
+            }
+        },
+        _ => by omega,
+    }
+}
+
+theorem reply_refused_doubling_of_granted(
+    reply: Linux::Reply, base: ℕ, r: Linux::Request,
+    ok: reply_granted(reply, r) = 1,
+): reply_refused_doubling(reply, base, r) = 0 {
+    match r generalizing (ok) {
+        Linux::Request::memory(start, size) => {
+            rw(reply_granted) in ok;
+            rw(reply_refused_doubling);
+            if eq_: reply.word = start {
+                Refl()
+            } else {
+                if eq2: reply.word = start { false_elim(eq_(eq2)) } else { false_elim(by omega) }
+            }
+        },
+        _ => {
+            rw(reply_granted) in ok;
+            false_elim(by omega)
+        },
+    }
+}
+
 theorem reply_words_yes(
     reply: Linux::Reply, at, pages: u64,
     few: pages <= most_pages,
@@ -213,21 +446,26 @@ theorem reply_granted_no(
     if ok: reply.word = Space::address(at) { false_elim(no(ok)) } else { Refl() }
 }
 
-// `h` grew from `s` by making `reqs` calls to Linux, receiving `h.long - s.long` words and at least `k` grants.
-struct Grew_from(s, h: Growing, k: ℕ) {
+// `h` grew from `s` by making `reqs` valid frontier `mmap` calls to Linux, receiving `h.long - s.long` words,
+// at least `k` grants, and at least `d` refused doubling-bounded frontier requests.
+struct Grew_from(s, h: Growing, k, d: ℕ) {
     reqs: List<Linux::Request>,
     went: h.space.linux = s.space.linux.ask_all(reqs),
     words: h.long.toNat() = s.long.toNat() + granted_words(s.space.linux.answers, reqs),
     calls: k <= granted_calls(s.space.linux.answers, reqs),
+    refusals: d <= refused_doublings(s.space.linux.answers, s.long.toNat(), reqs),
+    frontier: Frontier_requests(s.space.linux.answers, s.long.toNat(), reqs),
 }
 
-theorem Grew_from::none(h: Growing): Grew_from(h, h, 0) { Grew_from::mk([], Refl(), by omega, le_refl(0)) }
+theorem Grew_from::none(h: Growing): Grew_from(h, h, 0, 0) {
+    Grew_from::mk([], Refl(), by omega, le_refl(0), le_refl(0), ())
+}
 
 theorem Grew_from::same(
     { h, after: Growing },
     long: after.long = h.long,
     linux: after.space.linux = h.space.linux,
-): Grew_from(h, after, 0) {
+): Grew_from(h, after, 0, 0) {
     Grew_from::mk(
         [],
         linux,
@@ -236,56 +474,71 @@ theorem Grew_from::same(
             by omega
         },
         le_refl(0),
+        le_refl(0),
+        (),
     )
 }
 
 theorem Grew_from::then(
-    { a, b, c: Growing }, { k1, k2: ℕ },
-    x: Grew_from(a, b, k1),
-    y: Grew_from(b, c, k2),
-): Grew_from(a, c, k1 + k2) {
+    { a, b, c: Growing }, { k1, d1, k2, d2: ℕ },
+    x: Grew_from(a, b, k1, d1),
+    y: Grew_from(b, c, k2, d2),
+): Grew_from(a, c, k1 + k2, d1 + d2) {
     have gw := granted_words_append(a.space.linux, x.reqs, y.reqs);
     have gc := granted_calls_append(a.space.linux, x.reqs, y.reqs);
+    have rd := refused_doublings_append(a.space.linux, a.long.toNat(), x.reqs, y.reqs);
     have ans: b.space.linux.answers = a.space.linux.ask_all(x.reqs).answers :=
         cong(λ(t: Thing) => t.answers, _, _, x.went);
     have xw := x.words;
     have yw := y.words;
     have xc := x.calls;
     have yc := y.calls;
+    have xr := x.refusals;
+    have yr := y.refusals;
+    have yf := y.frontier;
     rw(ans) in yw;
     rw(ans) in yc;
+    rw(ans, xw) in yr;
+    rw(ans, xw) in yf;
     Grew_from::mk(
         x.reqs ++ y.reqs,
         y.went.trans(cong(λ(t: Thing) => t.ask_all(y.reqs), _, _, x.went).trans(Thing::ask_all_append(a.space.linux, x.reqs, y.reqs).symm)),
         by omega,
         by omega,
+        by omega,
+        frontier_requests_append(a.space.linux, a.long.toNat(), x.reqs, y.reqs, x.frontier, yf),
     )
 }
 
 theorem Grew_from::weaken(
-    { a, b: Growing }, { k1, k2: ℕ },
-    g: Grew_from(a, b, k1),
-    low: k2 <= k1,
-): Grew_from(a, b, k2) {
-    Grew_from::mk(g.reqs, g.went, g.words, le_trans(k2, k1, _, low, g.calls))
+    { a, b: Growing }, { k1, d1, k2, d2: ℕ },
+    g: Grew_from(a, b, k1, d1),
+    low_k: k2 <= k1,
+    low_d: d2 <= d1,
+): Grew_from(a, b, k2, d2) {
+    Grew_from::mk(g.reqs, g.went, g.words, le_trans(k2, k1, _, low_k, g.calls), le_trans(d2, d1, _, low_d, g.refusals), g.frontier)
 }
 
-theorem Grew_from::later({ a, b: Growing }, { k: ℕ }, g: Grew_from(a, b, k)): Later(a.space.linux, b.space.linux) {
+theorem Grew_from::later(
+    { a, b: Growing }, { k, d: ℕ },
+    g: Grew_from(a, b, k, d),
+): Later(a.space.linux, b.space.linux) {
     eq_subst_l(λ(t: Thing) => Later(a.space.linux, t), g.went, Thing::ask_all_later(a.space.linux, g.reqs))
 }
 
-theorem Grew_from::asked({ a, b: Growing }, { k: ℕ }, g: Grew_from(a, b, k)):
-    b.space.linux.asked = a.space.linux.asked ++ g.reqs
-{
+theorem Grew_from::asked(
+    { a, b: Growing }, { k, d: ℕ }, g: Grew_from(a, b, k, d),
+): b.space.linux.asked = a.space.linux.asked ++ g.reqs {
     cong(λ(t: Thing) => t.asked, _, _, g.went).trans(Thing::ask_all_asked(a.space.linux, g.reqs))
 }
 
-// Between `before` (when `base` words were already mapped) and `after`, after some prefix `prefix` of requests,
-// Linux was asked for `pages` more (at least 1, within `Space::most`) at the page-aligned unmapped frontier
-// `at = base + granted_words(before.answers, prefix)`, and it said no.
+// Between `before` (when `base` words were already mapped) and `after`, after some prefix `prefix` of valid
+// frontier `mmap` requests, Linux was asked for `pages` more (at least 1, within `Space::most`) at the
+// page-aligned unmapped frontier `at = base + granted_words(before.answers, prefix)`, and it said no.
 fn Refused(before, after: Thing, base: ℕ, at, pages: u64) → Sort {
     ∃ prefix: List<Linux::Request>,
-        1 <= pages.toNat()
+        Frontier_requests(before.answers, base, prefix)
+            ∧ 1 <= pages.toNat()
             ∧ at.toNat() % 512 = 0
             ∧ at.toNat() + 512 * pages.toNat() <= Space::most
             ∧ at.toNat() = base + granted_words(before.answers, prefix)
@@ -294,19 +547,20 @@ fn Refused(before, after: Thing, base: ℕ, at, pages: u64) → Sort {
 }
 
 theorem Refused::grew(
-    { a, b: Growing }, { k: ℕ }, { after: Thing }, { at, pages: u64 },
-    pre: Grew_from(a, b, k),
+    { a, b: Growing }, { k, d: ℕ }, { after: Thing }, { at, pages: u64 },
+    pre: Grew_from(a, b, k, d),
     no: Refused(b.space.linux, after, b.long.toNat(), at, pages),
 ): Refused(a.space.linux, after, a.long.toNat(), at, pages) {
-    have ⟨prefix, some, aligned, fits, frontier, post, said⟩ := no;
+    have ⟨prefix, pref_front, some, aligned, fits, frontier, post, said⟩ := no;
     have gw := granted_words_append(a.space.linux, pre.reqs, prefix);
     have ans: b.space.linux.answers = a.space.linux.ask_all(pre.reqs).answers :=
         cong(λ(t: Thing) => t.answers, _, _, pre.went);
     have pw := pre.words;
     rw(ans) in frontier;
+    rw(ans, pw) in pref_front;
     have same_then: b.space.linux.ask_all(prefix) = a.space.linux.ask_all(pre.reqs ++ prefix) :=
         cong(λ(t: Thing) => t.ask_all(prefix), _, _, pre.went).trans(Thing::ask_all_append(a.space.linux, pre.reqs, prefix).symm);
-    ⟨pre.reqs ++ prefix, some, aligned, fits, by omega, eq_subst_r(λ(t: Thing) => Later(Thing::ask(t, Space::request(at, pages)).snd, after), same_then, post), eq_subst_r(λ(t: Thing) => ¬(Thing::ask(t, Space::request(at, pages)).fst.word = Space::address(at)), same_then, said)⟩
+    ⟨pre.reqs ++ prefix, frontier_requests_append(a.space.linux, a.long.toNat(), pre.reqs, prefix, pre.frontier, pref_front), some, aligned, fits, by omega, eq_subst_r(λ(t: Thing) => Later(Thing::ask(t, Space::request(at, pages)).snd, after), same_then, post), eq_subst_r(λ(t: Thing) => ¬(Thing::ask(t, Space::request(at, pages)).fst.word = Space::address(at)), same_then, said)⟩
 }
 
 theorem Refused::later(
@@ -314,8 +568,8 @@ theorem Refused::later(
     no: Refused(before, a, base, at, pages),
     after: Later(a, b),
 ): Refused(before, b, base, at, pages) {
-    have ⟨prefix, some, aligned, fits, frontier, post, said⟩ := no;
-    ⟨prefix, some, aligned, fits, frontier, post.then(after), said⟩
+    have ⟨prefix, pref_front, some, aligned, fits, frontier, post, said⟩ := no;
+    ⟨prefix, pref_front, some, aligned, fits, frontier, post.then(after), said⟩
 }
 
 // # Negative-control lemmas: when Linux cannot have refused
@@ -333,7 +587,7 @@ theorem not_refused_same_asked(
     same: after.asked = before.asked,
 ): ¬Refused(before, after, base, at, pages) {
     λ no => {
-        have ⟨prefix, _, _, _, _, post, _⟩ := no;
+        have ⟨prefix, _, _, _, _, _, post, _⟩ := no;
         have l1 := Later::asked_len(Thing::ask_all_later(before, prefix));
         have l2 := Later::asked_len(post);
         have step_len: Thing::ask(before.ask_all(prefix), Space::request(at, pages)).snd.asked.len() = before.ask_all(prefix).asked.len() + 1 :=
@@ -375,7 +629,7 @@ theorem all_granted_not_refused(
     all: All_granted(before.answers, reqs),
 ): ¬Refused(before, after, base, at, pages) {
     λ no => {
-        have ⟨xs, _, _, _, _, post, said⟩ := no;
+        have ⟨xs, _, _, _, _, _, post, said⟩ := no;
         have ⟨ys, after_is⟩ := later_is_ask_all(post);
         let req := Space::request(at, pages);
         have mid: Thing::ask(before.ask_all(xs), req).snd = before.ask_all(xs ++ [req]) :=
@@ -393,5 +647,177 @@ theorem all_granted_not_refused(
         have no_grant: reply_granted(next_reply(before.ask_all(xs).answers), req) = 0 :=
             reply_granted_no(next_reply(before.ask_all(xs).answers), at, pages, eq_subst_r(λ(rep: Linux::Reply) => ¬(rep.word = Space::address(at)), Thing::ask_fst(before.ask_all(xs), req), said));
         by omega
+    }
+}
+
+// If every request in `reqs` was granted, there are zero refused doubling-bounded frontier requests.
+theorem all_granted_no_refused_doublings(
+    answers: List<Linux::Reply>, base: ℕ, reqs: List<Linux::Request>,
+    all: All_granted(answers, reqs),
+): refused_doublings(answers, base, reqs) = 0 {
+    match reqs generalizing (answers, base, all) {
+        [] => Refl(),
+        [r, ..rest] with (ih) => {
+            have ⟨first_ok, rest_ok⟩ := all;
+            have z1 := reply_refused_doubling_of_granted(next_reply(answers), base, r, first_ok);
+            have z2 := ih(rest_answers(answers), base + reply_words(next_reply(answers), r), rest_ok);
+            have def_: refused_doublings(answers, base, [r, ..rest]) = reply_refused_doubling(next_reply(answers), base, r) + refused_doublings(rest_answers(answers), base + reply_words(next_reply(answers), r), rest) :=
+                Refl();
+            by omega
+        },
+    }
+}
+
+// # Growth potential: pieces beyond 62 require doubling-bounded frontier refusals
+
+theorem mul_pow_two_succ(x, k: ℕ): x * pow(2, Succ(k)) = (2 * x) * pow(2, k) {
+    mul_assoc(x, pow(2, k), 2).symm.trans(mul_comm(x * pow(2, k), 2).trans(mul_assoc(2, x, pow(2, k)).symm))
+}
+
+// Doubling/halving potential for `Growing`: every piece beyond `k1 + k2 <= 62` must be backed by
+// a refused doubling-bounded frontier `mmap` request counted in `d`.
+inductive Growth_bound(long, pieces, d: ℕ): Sort {
+    // Doubling phase (`P <= 2^32`): `k1 <= 30` normal pieces, each at least doubling `long` from `>= 16` pages.
+    doubling(k1: ℕ, low: k1 <= 30, count: pieces <= k1 + d, size: k1 = 0 ∨ 512 * pow(2, k1 + 3) <= long),
+    // Halving-remainder phase (`P > 2^32`): `k1 <= 30` doubling pieces + `k2 <= 32` remainder-halving pieces.
+    halving(
+        k1, k2: ℕ,
+        low1: k1 <= 30,
+        low2: k2 <= 32,
+        count: pieces <= k1 + k2 + d,
+        rem: (Space::most - long) * pow(2, k2) < 512 * pow(2, 32),
+    ),
+}
+
+theorem Growth_bound::start: Growth_bound(0, 0, 0) {
+    Growth_bound::doubling(0, by omega, by omega, Inl(Refl()))
+}
+
+theorem Growth_bound::mono(
+    { long, long', pieces, d, d': ℕ },
+    gb: Growth_bound(long, pieces, d),
+    up_long: long <= long',
+    up_d: d <= d',
+): Growth_bound(long', pieces, d') {
+    match gb {
+        doubling(k1, low, count, size) => Growth_bound::doubling(k1, low, by omega, match size {
+            Inl(z) => Inl(z),
+            Inr(big) => Inr(by omega),
+        }),
+        halving(k1, k2, low1, low2, count, rem) => {
+            have shrink: Space::most - long' <= Space::most - long := by omega;
+            have scaled := mul_le_mono_r(pow(2, k2), Space::most - long', Space::most - long, shrink);
+            Growth_bound::halving(k1, k2, low1, low2, by omega, by omega)
+        },
+    }
+}
+
+theorem Growth_bound::refused_step(
+    { long, long', pieces, d: ℕ },
+    gb: Growth_bound(long, pieces, d),
+    up_long: long <= long',
+): Growth_bound(long', Succ(pieces), Succ(d)) {
+    match gb {
+        doubling(k1, low, count, size) => Growth_bound::doubling(k1, low, by omega, match size {
+            Inl(z) => Inl(z),
+            Inr(big) => Inr(by omega),
+        }),
+        halving(k1, k2, low1, low2, count, rem) => {
+            have shrink: Space::most - long' <= Space::most - long := by omega;
+            have scaled := mul_le_mono_r(pow(2, k2), Space::most - long', Space::most - long, shrink);
+            Growth_bound::halving(k1, k2, low1, low2, by omega, by omega)
+        },
+    }
+}
+
+theorem Growth_bound::normal_step(
+    { long, pieces, d, count: ℕ },
+    gb: Growth_bound(long, pieces, d),
+    aligned: long % 512 = 0, some_long: 512 <= long,
+    fits: long + 512 * count <= Space::most,
+    some_c: 1 <= count,
+    step_double: 2 * (long / 512) <= most_pages.toNat() → larger_nat(long / 512, 16) <= count,
+    step_halve: most_pages.toNat() < 2 * (long / 512) → most_pages.toNat() - long / 512 <= 2 * count,
+): Growth_bound(long + 512 * count, Succ(pieces), d) {
+    let P := long / 512;
+    let M := most_pages.toNat();
+    have m_val: M = 0x2_0000_0000 := Refl();
+    have most_val: Space::most = 0x400_0000_0000 := Refl();
+    have p32: pow(2, 32) = 0x1_0000_0000 := Refl();
+    have p33: pow(2, 33) = 0x2_0000_0000 := Refl();
+    have p4: pow(2, 4) = 16 := Refl();
+    match gb {
+        doubling(k1, low, cnt, size) => {
+            if half: 2 * P <= M {
+                have big_c := step_double(half);
+                have ge_p: P <= count := {
+                    rw(larger_nat) in big_c;
+                    if P < 16 { by omega } else { by omega }
+                };
+                have ge_16: 16 <= count := {
+                    rw(larger_nat) in big_c;
+                    if P < 16 { by omega } else { by omega }
+                };
+                match size {
+                    Inl(z) => {
+                        have k1_is: Succ(k1) = 1 := by omega;
+                        Growth_bound::doubling(Succ(k1), by omega, by omega, Inr({
+                            rw(k1_is);
+                            have p4_eq: pow(2, 1 + 3) = 16 := Refl();
+                            by omega
+                        }))
+                    },
+                    Inr(big) => {
+                        if at30: k1 = 30 {
+                            rw(at30) in big;
+                            have p30: pow(2, 30 + 3) = 0x2_0000_0000 := Refl();
+                            false_elim(by omega)
+                        } else {
+                            have step_p: pow(2, Succ(k1) + 3) = pow(2, k1 + 3) + pow(2, k1 + 3) := {
+                                have idx: Succ(k1) + 3 = Succ(k1 + 3) := by omega;
+                                rw(idx);
+                                pow_two_succ_add(k1 + 3)
+                            };
+                            Growth_bound::doubling(Succ(k1), by omega, by omega, Inr(by omega))
+                        }
+                    },
+                }
+            } else {
+                have big_c := step_halve(by omega);
+                have p1: pow(2, 1) = 2 := Refl();
+                Growth_bound::halving(k1, 1, low, by omega, by omega, by omega)
+            }
+        },
+        halving(k1, k2, low1, low2, cnt, rem) => {
+            have ppos: 1 <= pow(2, k2) := pow_two_pos(k2);
+            have one_mul: Space::most - long <= (Space::most - long) * pow(2, k2) := {
+                have m := mul_le_mono_l(Space::most - long, 1, pow(2, k2), ppos);
+                have u: (Space::most - long) * 1 = Space::most - long := by omega;
+                by omega
+            };
+            have over_half: M < 2 * P := by omega;
+            have big_c := step_halve(over_half);
+            if at32: k2 = 32 {
+                rw(at32, p32) in rem;
+                false_elim(by omega)
+            } else {
+                have shrink: 2 * (Space::most - (long + 512 * count)) <= Space::most - long := by omega;
+                have scaled :=
+                    mul_le_mono_r(pow(2, k2), 2 * (Space::most - (long + 512 * count)), Space::most - long, shrink);
+                have next_eq := mul_pow_two_succ(Space::most - (long + 512 * count), k2);
+                Growth_bound::halving(k1, Succ(k2), low1, by omega, by omega, by omega)
+            }
+        },
+    }
+}
+
+theorem Growth_bound::many_refusals(
+    { long, pieces, d: ℕ },
+    gb: Growth_bound(long, pieces, d),
+    full: 255 <= pieces,
+): 193 <= d {
+    match gb {
+        doubling(k1, low, count, _) => by omega,
+        halving(k1, k2, low1, low2, count, _) => by omega,
     }
 }

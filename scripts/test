@@ -111,7 +111,7 @@ if [[ $scope == full || $scope == checks || $scope == library ]]; then
     module=${module##*/}
     echo "import std::${module%.hthr};"
   done > "$together"
-  check=(scripts/capped "$CARGO_TARGET_DIR/release/heather" check --deny-axioms --cache "$CARGO_TARGET_DIR/k1-cache")
+  check=(scripts/capped "$CARGO_TARGET_DIR/release/heather" check --cache "$CARGO_TARGET_DIR/k1-cache")
   library_log=$(mktemp)
   profile="$CARGO_TARGET_DIR/library-profile.json"
   # C0 still uses unqualified imports relative to its own directory.

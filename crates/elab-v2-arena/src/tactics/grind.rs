@@ -63,7 +63,7 @@ impl Index {
         }
     }
 
-    fn relevant(&self, env: &k::Env, goal: &E, ctx: &[E]) -> k::Result<(Vec<u32>, Vec<u32>)> {
+    fn relevant(&self, env: &k::Draft, goal: &E, ctx: &[E]) -> k::Result<(Vec<u32>, Vec<u32>)> {
         let mut defs = vec![];
         let mut todo = ctx.to_vec();
         todo.push(goal.clone());

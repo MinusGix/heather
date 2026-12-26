@@ -22,26 +22,27 @@
 //! given a larger budget. Resource exhaustion returns [OmegaError::Fuel].
 //!
 //! ```
-//! use heather_k1_omega::NatArithLemmas;
+//! use heather_k1_omega::{NatPrelude, prove_and_add};
 //! use k1::{Env, Node::*};
 //! let mut env = Env::default();
-//! let laws = NatArithLemmas::install(&mut env).unwrap();
+//! let laws = NatPrelude::install(&mut env).unwrap();
 //! let x = Var(0).expr();
 //! let goal = Const(laws.lt, vec![]).expr().apps([x.clone(), Succ(x).expr()]);
-//! laws.prove_and_add(&mut env, &[Nat.expr()], &goal, 1_000_000).unwrap();
+//! prove_and_add(&laws, &mut env, &[Nat.expr()], &goal, 1_000_000).unwrap();
 //! ```
-use k1::{Decl, Env, Expr, LevelExpr, Node::*};
+use k1::{Decl, Draft, Env, Expr, LevelExpr, Node::*};
+use k1_nat::{Aux, Within, rec, replaced};
 pub mod cutsat;
 pub mod int;
 mod int_cases;
-mod laws;
 mod lower;
-pub use lower::nat_sub;
 mod replay;
 mod solver;
 
 use OmegaError::*;
-pub use laws::{NatArithIds, NatArithLemmas};
+pub use cutsat::cutsat;
+pub use int_cases::prove_i_le;
+pub use k1_nat::{NatArithIds, NatPrelude, nat_sub};
 use std::collections::BTreeMap;
 
 // k1 computes closed Nat operations by successor reduction.
@@ -124,7 +125,7 @@ type Result<T> = std::result::Result<T, OmegaError>;
 const MAX_REFUTATIONS: usize = 256;
 struct Work<'a> {
     largest: u64,
-    l: &'a laws::Within,
+    l: &'a Within,
     ctx: &'a [Expr],
     // Truncated differences d = a - b, each after those inside it.
     diffs: Vec<(Expr, Expr, Expr)>,
@@ -195,7 +196,7 @@ impl Work<'_> {
         let le = |x, y| c(self.l.le).apps([x, y]);
         // x, y, S x <= S y
         let ctx = [n(), n(), le(s(v(1)), s(v(0)))];
-        let lowered = self.l.prove_with_limit(&ctx, &le(v(2), v(1)), 100_000, 8, self.largest)?;
+        let lowered = prove_within(self.l, &ctx, &le(v(2), v(1)), 100_000, 8, self.largest)?;
         let Decl::Def { body: lowered, .. } = lowered else { unreachable!() };
         let mut up = |t: &Expr| self.f.shift(t, 1, 0);
         let h = up(&p)?.app(lowered.apps([up(&a)?, up(&b)?, v(0)]));
@@ -283,67 +284,73 @@ impl Work<'_> {
         }
     }
 }
-impl NatArithLemmas {
-    /// Check the installed block against the destination before search, then
-    /// submit the proof and return its ID. Missing or substituted entries
-    /// (including same-type axioms) return [OmegaError::Kernel]. Search
-    /// and kernel checking each receive the specified fuel allowance.
-    pub fn prove_and_add(
-        &self,
-        env: &mut Env,
-        ctx: &[Expr],
-        goal: &Expr,
-        fuel: u64,
-    ) -> Result<u32> {
-        self.verify(env)?;
-        let decl = self.prove(ctx, goal, fuel)?;
-        Ok(env.add(&decl, fuel)?.start)
-    }
+/// Check the installed block against the destination before search, then
+/// submit the proof and return its ID. Missing or substituted entries
+/// (including same-type axioms) return [OmegaError::Kernel]. Search
+/// and kernel checking each receive the specified fuel allowance.
+pub fn prove_and_add(
+    laws: &NatPrelude,
+    env: &mut Env,
+    ctx: &[Expr],
+    goal: &Expr,
+    fuel: u64,
+) -> Result<u32> {
+    laws.verify(env)?;
+    let decl = prove(laws, ctx, goal, fuel)?;
+    Ok(env.add(&decl, fuel)?.start)
+}
 
-    /// Produce a closed definition over an outermost-first telescope of Nat
-    /// variables and arithmetic hypotheses using the immutable installed IDs.
-    /// This method has no destination environment. Submit the result to [Env::add]
-    /// only where the block was installed or replayed at the same IDs. Use
-    /// [Self::prove_and_add] to check the destination automatically.
-    pub fn prove(&self, ctx: &[Expr], goal: &Expr, fuel: u64) -> Result<Decl> {
-        self.prove_with_limit(ctx, goal, fuel, MAX_REFUTATIONS, COUNTED)
-    }
+/// Produce a closed definition over an outermost-first telescope of Nat
+/// variables and arithmetic hypotheses using the immutable installed IDs.
+/// This method has no destination environment. Submit the result to [Env::add]
+/// only where the block was installed or replayed at the same IDs. Use
+/// [prove_and_add] to check the destination automatically.
+pub fn prove(laws: &NatPrelude, ctx: &[Expr], goal: &Expr, fuel: u64) -> Result<Decl> {
+    prove_with_limit(laws, ctx, goal, fuel, MAX_REFUTATIONS, COUNTED)
+}
 
-    /// Like [Self::prove], with constants of any size, for a kernel that
-    /// doesn't count up to them.
-    pub fn prove_large(&self, ctx: &[Expr], goal: &Expr, fuel: u64) -> Result<Decl> {
-        self.prove_with_limit(ctx, goal, fuel, MAX_REFUTATIONS, u64::MAX)
-    }
+/// Like [prove], with constants of any size, for a kernel that
+/// doesn't count up to them.
+pub fn prove_large(laws: &NatPrelude, ctx: &[Expr], goal: &Expr, fuel: u64) -> Result<Decl> {
+    prove_with_limit(laws, ctx, goal, fuel, MAX_REFUTATIONS, u64::MAX)
+}
 
-    fn prove_with_limit(&self, ctx: &[Expr], goal: &Expr, fuel: u64, remaining: usize, largest: u64) -> Result<Decl> {
-        let sealed = |t: &Expr| laws::replaced(t, self.mul, &|_| c(self.within.mul), 0);
-        let inside = ctx.iter().map(sealed).collect::<k1::Result<Vec<_>>>()?;
-        let claim = sealed(goal)?;
-        let Decl::Def { mut body, .. } = self.within.prove_with_limit(&inside, &claim, fuel, remaining, largest)? else { unreachable!() };
-        let n = ctx.len();
-        for _ in 0..n {
-            let Lam(_, under) = &*body else { unreachable!() };
-            body = under.clone();
+fn prove_with_limit(
+    laws: &NatPrelude,
+    ctx: &[Expr],
+    goal: &Expr,
+    fuel: u64,
+    remaining: usize,
+    largest: u64,
+) -> Result<Decl> {
+    let within = laws.within();
+    let sealed = |t: &Expr| replaced(t, laws.mul, &|_| c(within.mul), 0);
+    let inside = ctx.iter().map(sealed).collect::<k1::Result<Vec<_>>>()?;
+    let claim = sealed(goal)?;
+    let Decl::Def { mut body, .. } = prove_within(within, &inside, &claim, fuel, remaining, largest)? else { unreachable!() };
+    let n = ctx.len();
+    for _ in 0..n {
+        let Lam(_, under) = &*body else { unreachable!() };
+        body = under.clone();
+    }
+    // Carry over what the proof uses, so that it mentions nothing else.
+    let mut used = vec![false; n];
+    mentions(&body, 0, &mut used);
+    let over: Vec<_> = (0..n).filter(|&j| used[n - 1 - j] && inside[j] != ctx[j]).collect();
+    if !over.is_empty() || claim != *goal {
+        let mut f = k1::Fuel::new(fuel.min(10_000_000));
+        let mut at: Vec<_> = (0..n).map(|j| v((over.len() + n - 1 - j) as u32)).collect();
+        for (l, &j) in over.iter().enumerate() { at[j] = v((over.len() - 1 - l) as u32) }
+        let mut proof = f.replace(&body, &at, 0, 0)?;
+        let mut ty = f.shift(goal, over.len(), 0)?;
+        for (l, &j) in over.iter().enumerate().rev() {
+            ty = pi(f.shift(&ctx[j], n - j + l, 0)?, ty);
+            proof = lam(f.shift(&inside[j], n - j + l, 0)?, proof);
         }
-        // Carry over what the proof uses, so that it mentions nothing else.
-        let mut used = vec![false; n];
-        mentions(&body, 0, &mut used);
-        let over: Vec<_> = (0..n).filter(|&j| used[n - 1 - j] && inside[j] != ctx[j]).collect();
-        if !over.is_empty() || claim != *goal {
-            let mut f = k1::Fuel::new(fuel.min(10_000_000));
-            let mut at: Vec<_> = (0..n).map(|j| v((over.len() + n - 1 - j) as u32)).collect();
-            for (l, &j) in over.iter().enumerate() { at[j] = v((over.len() - 1 - l) as u32) }
-            let mut proof = f.replace(&body, &at, 0, 0)?;
-            let mut ty = f.shift(goal, over.len(), 0)?;
-            for (l, &j) in over.iter().enumerate().rev() {
-                ty = pi(f.shift(&ctx[j], n - j + l, 0)?, ty);
-                proof = lam(f.shift(&inside[j], n - j + l, 0)?, proof);
-            }
-            let given = over.iter().map(|&j| v((n - 1 - j) as u32));
-            body = self.within.carried(&f.shift(&ty, 2, 0)?, self.mul, proof)?.apps(given);
-        }
-        Ok(Decl::Def { univ_params: 0, ty: bind(ctx, goal.clone(), pi), body: bind(ctx, body, lam), reducible: false })
+        let given = over.iter().map(|&j| v((n - 1 - j) as u32));
+        body = within.carried(&f.shift(&ty, 2, 0)?, laws.mul, proof)?.apps(given);
     }
+    Ok(Decl::Def { univ_params: 0, ty: bind(ctx, goal.clone(), pi), body: bind(ctx, body, lam), reducible: false })
 }
 
 /// Which of the variables outside of `t` are in it.
@@ -353,80 +360,78 @@ fn mentions(t: &Expr, depth: u32, found: &mut [bool]) {
     let _ = t.map(&mut (), |_, x, d| { mentions(x, depth + d, found); Ok::<_, k1::Error>(x.clone()) }, |_, l| Ok(l.clone()));
 }
 
-impl laws::Within {
-    fn prove_with_limit(
-        &self,
-        ctx: &[Expr],
-        goal: &Expr,
-        fuel: u64,
-        remaining: usize,
-        largest: u64,
-    ) -> Result<Decl> {
-        let mut w = Work {
-            l: self,
-            largest,
-            remaining,
-            ctx,
-            diffs: vec![],
-            local_nats: vec![],
-            variables: BTreeMap::new(),
-            f: k1::Fuel::new(fuel.min(10_000_000)),
-        };
-        if ctx.len() > if largest == COUNTED { 128 } else { 512 } {
-            return Err(Fuel);
-        }
-        w.f.charge(ctx.len() + 1)?;
-        let mut bs = Vec::new();
-        let mut ne = Vec::new();
-        for (i, t) in ctx.iter().rev().enumerate() {
-            if matches!(**t, Nat) {
-                continue;
-            }
-            let p = v(i as u32);
-            let shifted = w.f.shift(t, i + 1, 0)?;
-            match w.relation(&shifted)? {
-                Le(a, b) => bs.push(Bound { a, b, p }),
-                Eq(a, b) => bs.extend(w.equality(a, b, p)),
-                Ne(a, b) => ne.push(Bound { a, b, p }),
-                NotLe(a, b) => bs.push(w.reversed(a, b, p)?),
-                NotLt(a, b) => {
-                    let p = c(w.l.total).apps([a.clone(), b.clone(), p]);
-                    bs.push(Bound { a: b, b: a, p });
-                }
-                False => return Err(Unsupported),
-            }
-        }
-        let proof = match w.relation(goal)? {
-            Le(a, b) => w.le(&bs, &ne, &a, &b, 0)?,
-            Eq(a, b) => w.equal(&bs, &ne, &a, &b, 0)?,
-            Ne(a, b) => {
-                let mut next = w.under(&bs)?;
-                let rest = w.under(&ne)?;
-                let x = w.f.shift(&a, 1, 0)?;
-                let y = w.f.shift(&b, 1, 0)?;
-                next.extend(w.equality(x, y, v(0)));
-                lam(eq(a, b), w.refute(&next, &rest, 1)?)
-            }
-            r @ (NotLe(..) | NotLt(..)) => {
-                let (i, a, b, low) = match r {
-                    NotLe(a, b) => (w.l.le, a.clone(), b, a),
-                    NotLt(a, b) => (w.l.lt, a.clone(), b, s(a)),
-                    _ => unreachable!(),
-                };
-                let mut next = w.under(&bs)?;
-                let rest = w.under(&ne)?;
-                next.push(Bound { a: w.f.shift(&low, 1, 0)?, b: w.f.shift(&b, 1, 0)?, p: v(0) });
-                lam(c(i).apps([a, b]), w.refute(&next, &rest, 1)?)
-            }
-            False => w.refute(&bs, &ne, 0)?,
-        };
-        Ok(Decl::Def {
-            univ_params: 0,
-            ty: bind(ctx, goal.clone(), pi),
-            body: bind(ctx, proof, lam),
-            reducible: false,
-        })
+fn prove_within(
+    within: &Within,
+    ctx: &[Expr],
+    goal: &Expr,
+    fuel: u64,
+    remaining: usize,
+    largest: u64,
+) -> Result<Decl> {
+    let mut w = Work {
+        l: within,
+        largest,
+        remaining,
+        ctx,
+        diffs: vec![],
+        local_nats: vec![],
+        variables: BTreeMap::new(),
+        f: k1::Fuel::new(fuel.min(10_000_000)),
+    };
+    if ctx.len() > if largest == COUNTED { 128 } else { 512 } {
+        return Err(Fuel);
     }
+    w.f.charge(ctx.len() + 1)?;
+    let mut bs = Vec::new();
+    let mut ne = Vec::new();
+    for (i, t) in ctx.iter().rev().enumerate() {
+        if matches!(**t, Nat) {
+            continue;
+        }
+        let p = v(i as u32);
+        let shifted = w.f.shift(t, i + 1, 0)?;
+        match w.relation(&shifted)? {
+            Le(a, b) => bs.push(Bound { a, b, p }),
+            Eq(a, b) => bs.extend(w.equality(a, b, p)),
+            Ne(a, b) => ne.push(Bound { a, b, p }),
+            NotLe(a, b) => bs.push(w.reversed(a, b, p)?),
+            NotLt(a, b) => {
+                let p = c(w.l.total).apps([a.clone(), b.clone(), p]);
+                bs.push(Bound { a: b, b: a, p });
+            }
+            False => return Err(Unsupported),
+        }
+    }
+    let proof = match w.relation(goal)? {
+        Le(a, b) => w.le(&bs, &ne, &a, &b, 0)?,
+        Eq(a, b) => w.equal(&bs, &ne, &a, &b, 0)?,
+        Ne(a, b) => {
+            let mut next = w.under(&bs)?;
+            let rest = w.under(&ne)?;
+            let x = w.f.shift(&a, 1, 0)?;
+            let y = w.f.shift(&b, 1, 0)?;
+            next.extend(w.equality(x, y, v(0)));
+            lam(eq(a, b), w.refute(&next, &rest, 1)?)
+        }
+        r @ (NotLe(..) | NotLt(..)) => {
+            let (i, a, b, low) = match r {
+                NotLe(a, b) => (w.l.le, a.clone(), b, a),
+                NotLt(a, b) => (w.l.lt, a.clone(), b, s(a)),
+                _ => unreachable!(),
+            };
+            let mut next = w.under(&bs)?;
+            let rest = w.under(&ne)?;
+            next.push(Bound { a: w.f.shift(&low, 1, 0)?, b: w.f.shift(&b, 1, 0)?, p: v(0) });
+            lam(c(i).apps([a, b]), w.refute(&next, &rest, 1)?)
+        }
+        False => w.refute(&bs, &ne, 0)?,
+    };
+    Ok(Decl::Def {
+        univ_params: 0,
+        ty: bind(ctx, goal.clone(), pi),
+        body: bind(ctx, proof, lam),
+        reducible: false,
+    })
 }
 #[cfg(test)]
 mod tests;

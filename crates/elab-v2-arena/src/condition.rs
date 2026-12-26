@@ -731,7 +731,7 @@ impl Elab<'_, '_> {
         body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E>
     {
         // In a proof, a fact can need the step that this arm allows.
-        let proof = wants || self.proving && self.says_something(goal)? && !self.holds_data(goal, &mut vec![], d)?;
+        let proof = wants || self.proving && self.says_something(goal)? && !self.holds_data(goal, d)?;
         let [yes, no] = arms.map(|i| proof || self.wants_facts(i));
         let yes = self.side(c, true, yes, name, goal, body)?;
         let no = self.side(c, false, no, name, goal, body)?;

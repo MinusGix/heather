@@ -104,7 +104,7 @@ def sweep(folder, every):
         file.write_text(PRELUDE + "".join(f"fn answer{i} → Nat {{ {question(v)} }}\n" for i, v in enumerate(part)))
         wire = file.with_suffix(".k1")
         capped("heather", "check", str(file), "--root", str(REPO / "lib"), "--cache", str(REPO / "target/k1-cache"),
-               "--deny-axioms", "--wire-out", str(wire))
+               "--wire-out", str(wire))
         return capped("examples/evaluate", str(wire), str(len(part))).split("\n")[:len(part)]
 
     with ThreadPoolExecutor(int(os.environ.get("JOBS", 3))) as pool:

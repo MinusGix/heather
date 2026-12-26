@@ -354,7 +354,7 @@ impl Elab<'_, '_> {
     /// Only a proof can come later. A value is given where it is used.
     pub(super) fn only_a_proof(&mut self, i: Index, ty: E) -> Result<()> {
         let ty = self.a.zonk(ty)?;
-        if self.says_something(ty)? && (self.proving || !self.holds_data(ty, &mut vec![], 0)?) { return Ok(()) }
+        if self.says_something(ty)? && (self.proving || !self.holds_data(ty, 0)?) { return Ok(()) }
         let ty = self.format_local(ty, self.ctx.len());
         Err(tactics::err(format!("only a proof can come later, and this is a `{ty}`. Write the value here")).at(self.ast[i].span))
     }

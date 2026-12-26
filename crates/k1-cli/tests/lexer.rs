@@ -123,7 +123,13 @@ fn hlex_counts_tokens() {
         assert_eq!(run(&[&file]), (Some(0), format!("{count}\n"), String::new()), "{file}");
     }
     assert_eq!(run(&[]), (Some(2), String::new(), "usage: hlex FILE\n".into()));
+    assert_eq!(run(&["a", "b"]), (Some(2), String::new(), "usage: hlex FILE\n".into()));
     assert_eq!(run(&["none"]), (Some(2), String::new(), "hlex: no such file\n".into()));
+    fs::write(at.0.join("empty"), "").unwrap();
+    assert_eq!(run(&["empty"]), (Some(0), "0\n".into(), String::new()));
+    let no_nl = "let x := 1;\nfn f(a: u64) → u64 { a + x }";
+    fs::write(at.0.join("no_nl"), no_nl).unwrap();
+    assert_eq!(run(&["no_nl"]), (Some(0), format!("{}\n", lex(no_nl).len() - 1), String::new()));
     fs::write(at.0.join("deep"), "f\"{".repeat(65)).unwrap();
     assert_eq!(run(&["deep"]), (Some(2), String::new(), "hlex: a line has more than 64 values and braces inside each other\n".into()));
 }

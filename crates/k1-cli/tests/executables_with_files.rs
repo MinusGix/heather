@@ -44,7 +44,7 @@ fn a_program_shows_files_by_their_names() {
     let at = Place::new("shows");
     at.write("shows.hthr", SHOWS);
     at.beside(&["build", "shows.hthr", "--proof", "proof.hthr"]);
-    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    at.beside(&["check", "proof.hthr"]);
     let roses: String = (0..2000).map(|i| format!("rose {i}\n")).collect();
     at.write("roses", &roses);
     at.write("violets", "Violets are blue.\n");
@@ -83,7 +83,7 @@ fn a_program_finds_the_lines_with_a_word() {
     let at = Place::new("hgrep");
     at.write("hgrep.hthr", &fs::read_to_string(format!("{ROOT}/examples/world/hgrep.hthr")).unwrap());
     at.beside(&["build", "hgrep.hthr", "--proof", "proof.hthr"]);
-    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    at.beside(&["check", "proof.hthr"]);
     let hgrep = |args: &[&str], to: Stdio| {
         let out = Command::new(at.0.join("hgrep")).arg0("hgrep").args(args).current_dir(&at.0).stdout(to).stderr(Stdio::piped()).output().unwrap();
         (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
@@ -171,7 +171,7 @@ fn a_program_gets_arguments_and_opens_the_files_with_these_names() {
     let at = Place::new("cat");
     at.write("cat.hthr", CAT);
     at.beside(&["build", "cat.hthr", "--proof", "proof.hthr"]);
-    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    at.beside(&["check", "proof.hthr"]);
     let roses: String = (0..2000).map(|i| format!("rose {i}\n")).collect();
     at.write("roses", &roses);
     at.write("violets", "Violets are blue.\n");

@@ -232,6 +232,8 @@ pub enum Surface {
     Modifier(DeclId, Name),
     Tactics(DeclId),
     Class(DeclId, Vec<(ExprId, Option<Name>)>),
+    /// `prop inductive` or `prop struct`.
+    Prop(DeclId),
     Instance(DeclId),
     Section(DeclId, Vec<Node<Param>>),
     Definition(DeclId),
