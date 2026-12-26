@@ -81,10 +81,8 @@ const LINKED: [&str; 18] = ["+", "-", "*", "/", "%", "<", "<=", "==", "!", "&&",
 impl Module {
     /// The operator that stands for a function on `Nat`.
     pub(super) fn arith_op(&self, id: u32) -> Option<&'static str> {
-        let state = self.tactics.as_ref()?;
-        let of = |ops: [u32; 4]| ops.iter().position(|&op| op == id).map(|i| ["+", "*", "<=", "<"][i]);
-        state.order.as_ref().and_then(|o| of(o.ops))
-            .or_else(|| state.omega.as_ref().and_then(|o| of([o.add, o.mul, o.le, o.lt])))
+        let ops = self.operations()?;
+        ops.iter().position(|&op| op == id).map(|i| ["+", "*", "<=", "<"][i])
     }
 
     /// The operator that a function only gives a name to, as `mul` does with

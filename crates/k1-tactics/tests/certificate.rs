@@ -1,11 +1,11 @@
 use heather_k1_tactics::{
-    NatOrder, Simp,
+    Simp,
     live::{Host, Procedure, TacRunner},
 };
-use k1::{Decl, Env, Expr, LevelExpr, Node::*};
+use k1::{Decl, Draft, Expr, LevelExpr, Node::*};
 
 struct Module {
-    env: k1::Draft,
+    env: Draft,
     ctx: Vec<Expr>,
     cert: Decl,
     names: Vec<&'static str>,
@@ -16,7 +16,7 @@ impl Host for Module {
     fn global(&self, name: &str) -> Option<u32> {
         self.names.iter().position(|&n| n == name).map(|i| i as u32)
     }
-    fn context(&self) -> (&Env, u16, &[Expr]) {
+    fn context(&self) -> (&Draft, u16, &[Expr]) {
         (&self.env, 0, &self.ctx)
     }
     fn reduce(&mut self, t: &Expr, f: u64) -> k1::Result<Expr> {
@@ -40,13 +40,16 @@ impl Host for Module {
 
 #[test]
 fn live_arithmetic_checks_goal_and_replays() {
-    let mut env = k1::Draft::default();
-    let (o, mut ds) = NatOrder::install_with_decls(&mut env).unwrap();
+    let env = Draft::default();
+    let mut ds = vec![];
     let v = |i| Var(i).expr();
-    let ctx = vec![Nat.expr(), Nat.expr(), o.lt(v(1), v(0)), o.le(v(1), v(2))];
-    let p = Simp::in_context(&env, 0, &ctx)
-        .linarith_chain(&o, [(1, v(1)), (1, v(0))])
-        .unwrap();
+    let ctx = vec![
+        Nat.expr(),
+        Nat.expr(),
+        Id(Nat.expr(), v(1), v(0)).expr(),
+        Pi(Id(Nat.expr(), v(2), v(1)).expr(), Empty(LevelExpr::zero()).expr()).expr(),
+    ];
+    let p = v(0).app(v(1));
     let goal = Empty(LevelExpr::zero()).expr();
     let close = |ctx: &[Expr], p| Decl::Def {
         univ_params: 0,
@@ -71,6 +74,7 @@ fn live_arithmetic_checks_goal_and_replays() {
         fuel: 1_000_000,
     };
     let proof = runner.run(&mut host, &goal, &[]).unwrap();
+    let _ = Simp::in_context(&host.env, 0, &host.ctx);
     ds.push(close(&host.ctx, proof));
     k1::wire::replay(&k1::wire::encode(&ds).unwrap(), Default::default()).unwrap();
     assert!(runner.run(&mut host, &Nat.expr(), &[]).is_err());

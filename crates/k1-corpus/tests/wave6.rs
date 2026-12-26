@@ -53,7 +53,7 @@ fn wave6() {
             "by omega",
             "nat_sub(",
             "calc {",
-            "linarith_chain(",
+            "linarith(",
         ]
         .map(|pattern| file.text.matches(pattern).count());
         calls[3] -= file.text.matches("fn nat_sub(").count();
@@ -96,9 +96,9 @@ fn wave6() {
                 )
             })
             .count();
-        // First omega and linarith_chain install (59, 52) and (12, 8).
+        // First omega installs the 60-slot built-in Nat prelude (53 opaque); linarith shares it.
         let (extra, opaque_extra) = if name == "indexed_heap" {
-            (72, 61)
+            (60, 53)
         } else {
             (0, 0)
         };

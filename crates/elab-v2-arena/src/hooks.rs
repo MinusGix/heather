@@ -102,7 +102,7 @@ impl Host for Live<'_, '_> {
     fn global(&self, name: &str) -> Option<u32> {
         if name == "$entry" { self.1 } else { self.0.global(name) }
     }
-    fn context(&self) -> (&k::Env, u16, &[Expr]) {
+    fn context(&self) -> (&k::Draft, u16, &[Expr]) {
         (&self.0.module.tactics.as_ref().unwrap().env, self.0.levels, self.0.domains())
     }
     fn reduce(&mut self, term: &Expr, fuel: u64) -> k::Result<Expr> {

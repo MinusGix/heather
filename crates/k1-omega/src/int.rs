@@ -27,13 +27,13 @@ pub enum Constraint {
 #[derive(Clone, Debug)]
 pub struct IntOrder {
     first: u32,
-    laws: NatArithLemmas,
+    laws: NatPrelude,
 }
 
 impl IntOrder {
     /// Install after the Nat laws. Include the returned declaration in replay.
-    pub fn install(env: &mut Env, laws: &NatArithLemmas) -> Result<(Self, Decl)> {
-        laws.verify(env)?;
+    pub fn install(env: &mut Draft, laws: &NatPrelude) -> Result<(Self, Decl)> {
+        laws.verify_draft(env)?;
         let ctor = k1::CtorDecl {
             fields: vec![k1::FieldDecl::Plain(n())],
             result_indices: vec![],
@@ -141,13 +141,13 @@ impl IntOrder {
     /// countermodels need not be canonical so do not expose their indices.
     pub fn int_omega(
         &self,
-        env: &Env,
+        env: &Draft,
         vars: u32,
         hypotheses: &[Constraint],
         goal: &Constraint,
         fuel: u64,
     ) -> Result<Decl> {
-        self.laws.verify(env)?;
+        self.laws.verify_draft(env)?;
         if !matches!(env.decl(self.first)?.kind, k1::Kind::Ind)
             || !matches!(env.decl(self.first + 3)?.kind, k1::Kind::Rec { .. })
             || !(1..=2).all(|i| {
@@ -170,7 +170,7 @@ impl IntOrder {
         }
         let r = self.relation(goal, vars, &mut f)?;
         let target = f.shift(&r, hypotheses.len(), 0)?;
-        let theorem = self.laws.prove(&ctx, &target, fuel).map_err(|e| match e {
+        let theorem = prove(&self.laws, &ctx, &target, fuel).map_err(|e| match e {
             Unproved(_) => Unproved(None),
             e => e,
         })?;
@@ -212,7 +212,7 @@ impl IntOrder {
 
 #[cfg(test)]
 mod tests {
-    use super::{Constraint, IntOrder, Linear, NatArithLemmas};
+    use super::{Constraint, IntOrder, Linear, NatPrelude};
     use Constraint::*;
     use Linear::{Add, NegSucc, OfNat, Scale, Sub, Var};
     const F: u64 = 10_000_000;
@@ -220,7 +220,7 @@ mod tests {
     #[test]
     fn signed_replay() {
         let mut env = k1::Draft::default();
-        let (l, mut ds) = NatArithLemmas::install_with_decls(&mut env).unwrap();
+        let (l, mut ds) = NatPrelude::install_with_decls(&mut env).unwrap();
         let (o, d) = IntOrder::install(&mut env, &l).unwrap();
         ds.push(d);
         let plus = |x, y| Add(Box::new(x), Box::new(y));

@@ -325,14 +325,14 @@ Both segment verifiers check whole blocks and skip imported opaque proofs.
 Row zero records where tactics installed helper blocks and the kind of each
 helper. Each declaration's flags record which local blocks have been installed
 so far. This lets warm loads detect a missing block even if its layout was
-also removed, without decoding opaque proofs. The current format expects 59 omega
-slots, seven Acc support slots and 12 NatOrder slots. The Acc family,
+also removed, without decoding opaque proofs. The current format expects 60
+built-in `Nat` prelude slots and seven `Acc` support slots. The `Acc` family,
 constructor and recursor share a nominal block. Each measured function owns
 its step, definition and opaque equation. The reserved module `#tactics`
-gives siblings stable names such as `#omega/0` and `#order/0` for linking.
+gives siblings stable names such as `#nat/0` and `#acc/0` for linking.
 On demand, the builder regenerates checked arithmetic support, which is compared
-like all imports. It stages sibling prefixes so structural addition, NatOrder
-and omega retain their original meanings. Both verifiers share one copy of
+like all imports. It stages sibling prefixes so structural addition and the
+built-in `Nat` prelude retain their original meanings. Both verifiers share one copy of
 each block and check duplicate rows against it.
 
 Nonempty registry deltas live in digest-named `.k1r` files published before

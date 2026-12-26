@@ -1596,3 +1596,18 @@ fn draft_assume_refuses_occupied_slots() {
     assert_eq!(draft.assume(u32::MAX, axiom(nat())), Err(Error::Overflow));
     assert_eq!(draft.len(), 4);
 }
+
+#[test]
+fn env_to_draft_is_one_way_copy() {
+    let mut env = Env::default();
+    env.add(&def(nat(), lit(7)), GAS).unwrap();
+    let mut draft = env.to_draft();
+    assert_eq!(draft.len(), 1);
+    assert_eq!(draft.def_eq(0, &con(0), &lit(7), GAS), Ok(true));
+    draft.assume(1, axiom(nat())).unwrap();
+    assert_eq!(draft.len(), 2);
+    assert_eq!(env.len(), 1);
+    let owned = Draft::from_env(env);
+    assert_eq!(owned.len(), 1);
+    assert_eq!(owned.infer(0, &con(0), GAS), Ok(nat()));
+}

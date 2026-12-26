@@ -1,10 +1,7 @@
 //! Lazy reference prefix and transactional arithmetic installation.
 use super::*;
-use heather_k1_omega::NatArithLemmas;
-use heather_k1_tactics::NatOrder;
+use heather_k1_nat::NatPrelude;
 
-/// `linarith` is about `Nat` after all.
-pub(super) const NAT_LINARITH: &str = "linarith: a goal about Nat";
 pub(super) const MISSING_ARITHMETIC: &str = "this Nat operation needs the arithmetic library. Add `import std::num;`";
 
 #[derive(Default)]
@@ -12,22 +9,15 @@ pub(super) struct State {
     pub env: k::Draft,
     /// How many late imports `env` has.
     late: usize,
-    pub omega: Option<NatArithLemmas>,
+    /// Installed built-in `Nat` arithmetic prelude (`#nat/0`).
+    pub omega: Option<NatPrelude>,
     pub decreases: Option<decreases::Support>,
-    pub order: Option<Order>,
-    /// What `ring` knows about the operations of `omega`.
+    /// What `ring` knows about the built-in `Nat` operations.
     pub ring: std::sync::OnceLock<Vec<k::Expr>>,
     pub pending: Vec<k::Decl>,
-    pub(super) use_order: bool,
     pub dispatching: bool,
     pub assumptions: std::cell::RefCell<heather_k1_tactics::live::Assumptions>,
     pub live: std::cell::RefCell<Option<heather_k1_tactics::live::CompiledTacticLib<k1_arena::Arena>>>,
-}
-#[derive(Clone)]
-pub(super) struct Order {
-    start: u32,
-    pub laws: NatOrder,
-    pub ops: [u32; 4],
 }
 
 impl From<k::Error> for Box<Error> {
@@ -45,9 +35,9 @@ impl From<k::Error> for Box<Error> {
 impl State {
     /// The same declarations and lemmas, without what was built from them.
     fn copy(&self) -> Self {
-        let Self { env, late, omega, decreases, order, ring, pending, use_order, dispatching, assumptions: _, live: _ } = self;
-        Self { env: env.clone(), late: *late, omega: omega.clone(), decreases: *decreases, order: order.clone(), ring: ring.clone(),
-            pending: pending.clone(), use_order: *use_order, dispatching: *dispatching, assumptions: Default::default(), live: Default::default() }
+        let Self { env, late, omega, decreases, ring, pending, dispatching, assumptions: _, live: _ } = self;
+        Self { env: env.clone(), late: *late, omega: omega.clone(), decreases: *decreases, ring: ring.clone(),
+            pending: pending.clone(), dispatching: *dispatching, assumptions: Default::default(), live: Default::default() }
     }
 }
 
@@ -133,22 +123,13 @@ impl Module {
     }
 
     /// Import replay must preserve tactic dispatch, including inline calls
-    /// which can select a different arithmetic signature for the whole root.
+    /// which may install the built-in `Nat` arithmetic prelude.
     pub fn uses_tactics(ast: &s::Ast<'_>, span: Span) -> bool {
         requested(ast, span).by
     }
 
-    /// Order tactics temporarily override an installed omega signature.
-    pub fn uses_order(ast: &s::Ast<'_>, span: Span) -> bool {
-        requested(ast, span).order
-    }
-
     pub(super) fn operations(&self) -> Option<[u32; 4]> {
-        let state = self.tactics.as_ref()?;
-        if !state.use_order && let Some(l) = &state.omega {
-            return Some([l.add, l.mul, l.le, l.lt]);
-        }
-        state.order.as_ref().map(|o| o.ops)
+        self.tactics.as_ref()?.omega.as_ref().map(NatPrelude::ops)
     }
 
     pub(super) fn entry(&self, id: u32) -> k::Result<k::Decl> {
@@ -166,25 +147,15 @@ impl Module {
         })
     }
 
-    fn stage(state: &mut State, new_omega: bool, new_acc: bool, new_order: bool) -> Result<()> {
-        if new_omega {
-            let (laws, block) = NatArithLemmas::install_with_decls(&mut state.env)?;
+    fn stage(state: &mut State, new_nat: bool, new_acc: bool) -> Result<()> {
+        if new_nat {
+            let (laws, block) = NatPrelude::install_with_decls(&mut state.env)?;
             state.pending.extend(block);
             state.omega = Some(laws);
         }
         if new_acc {
             let laws = state.omega.clone().unwrap();
             state.decreases = Some(decreases::install_support(state,&laws)?);
-        }
-        if new_order {
-            let start = state.env.len() as u32;
-            let (laws, block) = NatOrder::install_with_decls(&mut state.env)?;
-            let z = k::Node::Zero.expr();
-            let [add, mul, le, lt] = [laws.add(z.clone(),z.clone()), laws.mul(z.clone(),z.clone()),
-                laws.le(z.clone(),z.clone()), laws.lt(z.clone(),z)]
-                .map(|t| crate::tactics::constant(&t).ok_or(k::Error::Mismatch));
-            state.pending.extend(block);
-            state.order = Some(Order { start, laws, ops: [add?,mul?,le?,lt?] });
         }
         Ok(())
     }
@@ -194,10 +165,9 @@ impl Module {
         let mut state = self.tactics.take().unwrap_or_default();
         self.sync_tactics_env(&mut state)?;
         match name {
-            "#omega/0" if state.omega.is_none() => Self::stage(&mut state, true, false, false)?,
-            "#order/0" if state.order.is_none() => Self::stage(&mut state, false, false, true)?,
+            "#nat/0" if state.omega.is_none() => Self::stage(&mut state, true, false)?,
             "#acc/0" if state.decreases.is_none() && state.omega.is_some() =>
-                Self::stage(&mut state, false, true, false)?,
+                Self::stage(&mut state, false, true)?,
             _ => return Err("unexpected installation".into()),
         }
         let mut batch = Vec::new();
@@ -285,10 +255,8 @@ impl Module {
             let id = state.env.len() as u32;
             // Producers distinguish their sealed theorems from axioms
             // when rebuilding a discarded view after rollback.
-            if state.order.as_ref().is_some_and(|o| o.start == id) {
-                NatOrder::install(&mut state.env)?;
-            } else if state.omega.as_ref().is_some_and(|o| o.add == id) {
-                NatArithLemmas::install(&mut state.env)?;
+            if state.omega.as_ref().is_some_and(|o| o.add == id) {
+                NatPrelude::install_with_decls(&mut state.env)?;
             } else if state.decreases.as_ref().is_some_and(|d| d.acc == id) {
                 state.env.add(&decreases::acc_decl(), GAS)?;
             } else if self.is_vacant(id) {
@@ -304,8 +272,7 @@ impl Module {
     /// and which. Otherwise it only starts over once it meets one.
     pub(super) fn begins_with_tactics(&self, ast: &s::Ast<'_>, root: s::DeclId) -> bool {
         if !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) || self.operations().is_none() || decreases::measure_for(ast, root).is_some() { return false }
-        let requested = requested(ast, ast[root].span);
-        requested.copy && !requested.order
+        requested(ast, ast[root].span).copy
     }
 
     #[cold]
@@ -321,7 +288,7 @@ impl Module {
         let cold = self.operations().is_none() && original.message == MISSING_ARITHMETIC;
         // Only a function or a theorem can bring the arithmetic along.
         if cold && !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
-        let Requested { copy, omega, order, .. } = requested(ast, ast[root].span);
+        let Requested { copy, omega, .. } = requested(ast, ast[root].span);
         let span = ast[root].span;
         let within = |at: Span| at.start >= span.start && at.end <= span.end;
         let loops = ast.syntax.iter().any(|item| match *item {
@@ -336,38 +303,19 @@ impl Module {
         let asked = self.asked.replace(false);
         let (copy, omega) = (copy || loops || hole || asked, omega || loops || hole || asked);
         if !copy && original.message != hooks::SYNC { return Err(original) }
-        // `linarith` has its own order of `Nat`, which `omega` can't read. In a
-        // proof about another type both mean the usual one.
-        if order && self.has_orders() {
-            match self.with_tactics(ast, root, accept, scratch, omega, false) {
-                Ok(true) => return Ok(()),
-                Err(e) if e.resource => return Err(e),
-                Err(e) if e.message != NAT_LINARITH && self.operations().is_some() => {
-                    // Nothing says which of the two reasons is the better one.
-                    // A proof with `omega` can only have meant the usual order.
-                    return match self.with_tactics(ast, root, accept, scratch, omega, true) {
-                        Ok(true) => Ok(()),
-                        _ => Err(e),
-                    }
-                }
-                _ => {}
-            }
-        }
-        if self.with_tactics(ast, root, accept, scratch, omega, order)? { Ok(()) } else { Err(original) }
+        if self.with_tactics(ast, root, accept, scratch, omega)? { Ok(()) } else { Err(original) }
     }
 
     /// Elaborate with tactics. False if they could not be prepared, which says
     /// nothing about the declaration.
     fn with_tactics(&mut self, ast: &s::Ast<'_>, root: s::DeclId, accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
-        omega: bool, order: bool) -> Result<bool> {
+        omega: bool) -> Result<bool> {
         let mut state = self.tactics.take().unwrap_or_default();
         let new_omega = omega && state.omega.is_none();
-        let new_order = order && state.order.is_none();
-        state.use_order = order;
         state.dispatching = true;
         let prepared = (|| -> Result<()> {
             self.sync_tactics_env(&mut state)?;
-            Self::stage(&mut state, new_omega, false, new_order)?;
+            Self::stage(&mut state, new_omega, false)?;
             Ok(())
         })();
         self.tactics = Some(state);
@@ -376,13 +324,12 @@ impl Module {
             Err(_) => Ok(false),
         };
         let state = self.tactics.as_mut().unwrap();
-        state.use_order = false;
         state.dispatching = false;
-        if !matches!(result, Ok(true)) && (new_omega || new_order) {
+        if !matches!(result, Ok(true)) && new_omega {
             state.env.truncate(self.count);
             state.pending.clear();
-            if new_omega { state.omega = None; state.ring = Default::default() }
-            if new_order { state.order = None }
+            state.omega = None;
+            state.ring = Default::default();
         }
         result
     }
@@ -495,7 +442,6 @@ pub(super) struct Requested {
     /// Whether there are any, besides those that only put goals up.
     by: bool,
     pub(super) omega: bool,
-    order: bool,
     /// Whether one of them works on a copy of the checked prefix. That takes a while to make.
     copy: bool,
 }
@@ -509,8 +455,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> Requested {
         found.by = true;
         found.copy |= !matches!(name, "read" | "rule" | "rules");
         match name {
-            "omega" | "cutsat" | "le_unique" | "ring" | "abel" | "ground" => found.omega = true,
-            "linarith_chain" | "linarith" => found.order = true,
+            "omega" | "cutsat" | "le_unique" | "ring" | "abel" | "ground" | "linarith" => found.omega = true,
             _ => {}
         }
     };
@@ -536,17 +481,14 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> Requested {
             need("");
         }
     });
-    if found.order && exprs.iter().any(|n| matches!(&n.kind, X::Path(p) if p.last().is_some_and(|n| ast[n.kind] == "iLe"))) {
-        found.omega = true;
-    }
     found
 }
 
 /// The terms that linear arithmetic can't read, as unknown numbers. Two of
 /// them are the same number if they are convertible.
 pub(super) struct Atoms<'a> {
-    env: &'a k::Env,
-    laws: &'a heather_k1_omega::NatArithLemmas,
+    env: &'a k::Draft,
+    laws: &'a NatPrelude,
     universes: u16,
     ctx: &'a [k::Expr],
     fuel: k::Fuel,
@@ -559,7 +501,7 @@ pub(super) const NAMES: usize = 8;
 
 /// What a definition says for these arguments, or the arm of a match on a
 /// constructor. That is one step, so a sum or product in it can be seen.
-pub(super) fn unfolded(env: &k::Env, t: &k::Expr) -> k::Result<Option<k::Expr>> {
+pub(super) fn unfolded(env: &k::Draft, t: &k::Expr) -> k::Result<Option<k::Expr>> {
     let (head, args) = t.spine();
     let k::Node::Const(id, ls) = &**head else { return Ok(None) };
     let mut fuel = k::Fuel::new(GAS);
@@ -586,7 +528,7 @@ pub(super) fn unfolded(env: &k::Env, t: &k::Expr) -> k::Result<Option<k::Expr>> 
 
 /// What a field of a known instance is, such as `toNat` of `Natural<u64>`. The
 /// instance is only opened by its names, so that this takes a few steps.
-pub(super) fn known_field(env: &k::Env, t: &k::Expr) -> k::Result<Option<k::Expr>> {
+pub(super) fn known_field(env: &k::Draft, t: &k::Expr) -> k::Result<Option<k::Expr>> {
     let (head, args) = t.spine();
     let k::Node::Const(id, _) = &**head else { return Ok(None) };
     let k::Kind::StructProj { ctor, params, field } = env.decl(*id)?.kind else { return Ok(None) };
@@ -616,7 +558,7 @@ fn applied(fuel: &mut k::Fuel, mut f: k::Expr, args: &[k::Expr]) -> k::Result<k:
 const FIRST: u32 = u32::MAX;
 
 impl<'a> Atoms<'a> {
-    pub fn new(env: &'a k::Env, laws: &'a heather_k1_omega::NatArithLemmas, universes: u16, ctx: &'a [k::Expr]) -> Self {
+    pub fn new(env: &'a k::Draft, laws: &'a NatPrelude, universes: u16, ctx: &'a [k::Expr]) -> Self {
         Self { env, laws, universes, ctx, fuel: k::Fuel::new(GAS), found: vec![] }
     }
 
@@ -716,7 +658,7 @@ impl<'a> Atoms<'a> {
 
 // Translate the predecessor and truncated subtraction by what they compute.
 // A declaration's name supplies no evidence of that.
-pub(super) fn predecessors(t: &k::Expr, env: &k::Env, fuel: &mut k::Fuel) -> k::Result<k::Expr> {
+pub(super) fn predecessors(t: &k::Expr, env: &k::Draft, fuel: &mut k::Fuel) -> k::Result<k::Expr> {
     use k::Node::*;
     let is_pred = |f: &k::Expr| {
         let Const(id, ls) = &**f else { return false };

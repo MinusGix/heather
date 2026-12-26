@@ -16,9 +16,6 @@ impl Module {
     pub fn read_back(&mut self, id: u32, scope: &str) -> std::result::Result<ReadBack, Error> {
         let before = std::mem::replace(&mut self.scope, scope.to_owned());
         let warnings = self.warnings.get_mut().len();
-        // A proof by order tactics also decides what `+` means in its statement.
-        let ordered = self.is_ordered(id).map_err(|e| *e)?;
-        if let Some(state) = &mut self.tactics { state.use_order = ordered; }
         let result = self.printed(id).map(|text| {
             let mut read = self.reread(id, &text);
             // `xs[i]` in a statement has a proof to find.
@@ -38,31 +35,12 @@ impl Module {
         });
         self.warnings.get_mut().truncate(warnings);
         self.scope = before;
-        if let Some(state) = &mut self.tactics { state.use_order = false; }
         result.map_err(|e| *e)
     }
 
     fn preamble(&self, id: u32) -> String {
         let levels: Vec<_> = (0..self.arity(id)).map(|i| format!("u{i}")).collect();
         if levels.is_empty() { "axiom it_says".into() } else { format!("axiom it_says.[{}]", levels.join(", ")) }
-    }
-
-    fn is_ordered(&self, id: u32) -> Result<bool> {
-        let Some(state) = &self.tactics else { return Ok(false) };
-        let (Some(order), Some(omega)) = (&state.order, &state.omega) else { return Ok(false) };
-        let mut a = Arena::default();
-        a.reset();
-        a.levels.assume(self.arity(id));
-        let mut todo = vec![self.statement(id, &mut a)?];
-        let mut seen = HashSet::default();
-        while let Some(x) = todo.pop() {
-            if !seen.insert(x) { continue }
-            match a.get(x) {
-                Global(id, _) if order.ops.contains(&id) => return Ok(![omega.add, omega.mul, omega.le, omega.lt].contains(&id)),
-                node => todo.extend(node.children()),
-            }
-        }
-        Ok(false)
     }
 
     // The declared type, with its own universe parameters.

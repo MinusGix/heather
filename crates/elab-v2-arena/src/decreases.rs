@@ -1,5 +1,5 @@
 //! Surface desugaring for `fn f(x: ...) -> B decreases m { body }` via
-//! standard K1 `Acc` + `nat_lt_wf` over `NatArithLemmas::lt` / `omega()`.
+//! standard K1 `Acc` + `nat_lt_wf` over `NatPrelude::lt` / `omega()`.
 //! Zero new kernel rules, zero axioms, zero funext, zero UIP.
 use super::{HashMap, loops, print::Itself,
     Checked, CheckedTerm, Decl, E, Elab, Error, GAS, IndBlock, Index, Mode, Module,
@@ -15,7 +15,7 @@ use order::{Falling, Order};
 mod parts;
 mod equation;
 mod walk;
-use heather_k1_omega::NatArithLemmas;
+use heather_k1_nat::NatPrelude;
 use super::solve::Node as S;
 use k::{Expr as KE, LevelExpr as KL, Node::*};
 
@@ -124,7 +124,7 @@ fn wrapper(order: &Order, ret_level_k: KL, doms_k: &[KE],
 }
 
 /// The universe of a type in this context.
-fn sort_of(env: &k::Env, universes: u16, ctx: &[KE], ty: &KE) -> Result<KL> {
+fn sort_of(env: &k::Draft, universes: u16, ctx: &[KE], ty: &KE) -> Result<KL> {
     let mut sort = env.infer(universes, &kbind(ctx, ty.clone(), true), GAS)?;
     for _ in ctx {
         let Pi(_, b) = &*sort else { return Err("expected a sort".into()) };
@@ -187,7 +187,7 @@ pub(super) fn acc_decl() -> k::Decl {
     })
 }
 
-pub(super) fn install_support(state: &mut omega::State, laws: &NatArithLemmas) -> Result<Support> {
+pub(super) fn install_support(state: &mut omega::State, laws: &NatPrelude) -> Result<Support> {
     let acc_d = acc_decl();
     let acc_range = state.env.add(&acc_d, GAS)?;
     if acc_range.len() != 3 {
@@ -205,8 +205,7 @@ pub(super) fn install_support(state: &mut omega::State, laws: &NatArithLemmas) -
 
     // lt_zero_absurd: (z y: Nat) -> Lt(z, y) -> Le(y, 0) -> Empty
     let abs_ctx = [Nat.expr(), Nat.expr(), kapp2(lt, kv(1), kv(0)), kapp2(le, kv(1), Zero.expr())];
-    let abs_decl = laws
-        .prove(&abs_ctx, &empty, GAS)
+    let abs_decl = heather_k1_omega::prove(laws, &abs_ctx, &empty, GAS)
         .map_err(|e| Box::new(Error { message: format!("decreases prelude lt_zero_absurd failed: {e:?}"), .."decreases prelude failed".into() }))?;
     let lt_zero_absurd = state.env.add(&abs_decl, GAS)?.start;
     state.pending.push(abs_decl);
@@ -220,8 +219,7 @@ pub(super) fn install_support(state: &mut omega::State, laws: &NatArithLemmas) -
         kapp2(le, kv(2), Succ(kv(1)).expr()),
     ];
     let step_goal = kapp2(le, kv(4), kv(2));
-    let step_decl = laws
-        .prove(&step_ctx, &step_goal, GAS)
+    let step_decl = heather_k1_omega::prove(laws, &step_ctx, &step_goal, GAS)
         .map_err(|e| Box::new(Error { message: format!("decreases prelude lt_succ_step failed: {e:?}"), .."decreases prelude failed".into() }))?;
     let lt_succ_step = state.env.add(&step_decl, GAS)?.start;
     state.pending.push(step_decl);
@@ -347,7 +345,7 @@ struct Definition<'a> {
 /// What makes the recursion along a measure work.
 #[derive(Clone)]
 struct Means {
-    laws: NatArithLemmas,
+    laws: NatPrelude,
     sup: Support,
 }
 
@@ -505,7 +503,7 @@ impl Module {
     fn publish_measured(&mut self, accept: &mut impl FnMut(Checked), measured: bool,
         build: impl FnOnce(&mut Self, Option<&Means>) -> Result<Batch>) -> Result<Batch>
     {
-        // Stage NatArithLemmas + Acc/nat_lt_wf support atomically.
+        // Stage NatPrelude + Acc/nat_lt_wf support atomically.
         let mut state = self.tactics.take().unwrap_or_default();
         let new_omega = state.omega.is_none();
         let new_decreases = state.decreases.is_none();
@@ -514,7 +512,7 @@ impl Module {
             self.sync_tactics_env(&mut state)?;
             if !measured { return Ok(None) }
             if new_omega {
-                let (laws, block) = NatArithLemmas::install_with_decls(&mut state.env)?;
+                let (laws, block) = NatPrelude::install_with_decls(&mut state.env)?;
                 state.pending.extend(block);
                 state.omega = Some(laws);
             }

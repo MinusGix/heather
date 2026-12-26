@@ -1,13 +1,11 @@
 #![forbid(unsafe_code)]
 //! Untrusted proof builders over core syntax. Builders support open terms.
-//! Check standalone builders against the intended type with [Env::add] or
-//! [Env::check_decl]. J infers its final endpoint from the supplied proof.
-//! [Simp] checks goals under a local telescope against its borrowed kernel prefix.
+//! Check standalone builders against the intended type with [k1::Env::add] or
+//! [k1::Env::check_decl]. J infers its final endpoint from the supplied proof.
+//! [Simp] checks goals under a local telescope against its borrowed [Draft] prefix.
 //! Use [Simp::finite_cases] for truth tables, [Simp::frame] for register
 //! preservation, [Simp::expose] for fold equations and [Simp::rewrite_exact]
 //! for ordered local paths. Each checks its output before returning it.
-//! [Simp::calc] chains equality and Nat order. [Simp::linarith_chain]
-//! combines weighted Nat bounds using [NatOrder].
 //! [Simp::chain_eq] composes calculations, [Simp::congr_args] changes arguments,
 //! and [Simp::nat_ring] proves small polynomial identities using [NatLemmas].
 //! [Simp::abel] and [Simp::ring] prove identities over an arbitrary carrier
@@ -18,11 +16,10 @@
 //! and function equality respectively.
 
 use k1::hash::HashMap;
-use k1::{Decl, Env, Error, Expr, Fuel, Node::*, Result};
+use k1::{Decl, Draft, Error, Expr, Fuel, Node::*, Result};
 
 mod abel;
 pub use abel::{AlgebraLemmas, GroupLemmas, ProductLemmas, RelationLemmas};
-mod calc;
 mod decide;
 mod grind;
 mod expose;
@@ -39,8 +36,7 @@ pub use farkas::contradiction;
 mod rat;
 pub use rat::RatIds;
 mod rw;
-pub use calc::{CalcRel, CalcStep};
-pub use order::{NatOrder, OrderLemmas};
+pub use order::OrderLemmas;
 pub use producers::ProofError;
 pub use ring::NatLemmas;
 pub use rw::RwStep;
@@ -150,7 +146,7 @@ fn bind(ctx: &[Expr], ctor: fn(Expr, Expr) -> k1::Node, body: Expr) -> Expr {
 }
 
 pub struct Simp<'a> {
-    env: &'a Env,
+    env: &'a Draft,
     universes: u16,
     ctx: &'a [Expr],
     rules: HashMap<u32, Vec<Rule>>,
@@ -167,12 +163,12 @@ struct Exact {
 type Step = (Expr, Expr); // new endpoint and path to it
 
 impl<'a> Simp<'a> {
-    pub fn new(env: &'a Env) -> Self {
+    pub fn new(env: &'a Draft) -> Self {
         Self::in_context(env, 0, &[])
     }
 
     /// Local domains are outermost first, each scoped over its predecessors.
-    pub fn in_context(env: &'a Env, universes: u16, ctx: &'a [Expr]) -> Self {
+    pub fn in_context(env: &'a Draft, universes: u16, ctx: &'a [Expr]) -> Self {
         Self {
             env,
             universes,

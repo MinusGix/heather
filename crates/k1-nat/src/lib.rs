@@ -1,16 +1,86 @@
-//! A reference caller's library. All indices are absolute environment IDs.
+#![forbid(unsafe_code)]
+//! Built-in checked, axiom-free `Nat` arithmetic prelude (`add`, `mul`, `le`,
+//! `lt` and their base algebraic/order laws), independent of any tactic crate.
+//!
 //! Addition and multiplication recurse on the first argument, with
-//! (S a)*b = b + a*b. Lt a b reduces to Le (S a) b.
-use super::*;
-use k1::{Draft, Entry};
+//! `(S a) * b = b + a * b`. `Lt a b` reduces to `Le (S a) b`. `Le` is sealed
+//! behind a proof-irrelevant sigma package so conversion never unfolds large
+//! open inequalities; use the installed laws instead of unfolding `Le`.
+//!
+//! All indices are absolute environment IDs.
+
+use k1::{Decl, Draft, Entry, Env, Expr, LevelExpr, Node::*};
+
+/// Number of kernel declarations installed by [`NatPrelude`].
+pub const BLOCK_LEN: usize = 60;
+
+fn n() -> Expr {
+    Nat.expr()
+}
+fn z() -> Expr {
+    Zero.expr()
+}
+fn s(x: Expr) -> Expr {
+    Succ(x).expr()
+}
+fn v(i: u32) -> Expr {
+    Var(i).expr()
+}
+fn c(i: u32) -> Expr {
+    Const(i, vec![]).expr()
+}
+fn bot() -> Expr {
+    Empty(LevelExpr::zero()).expr()
+}
+fn eq(x: Expr, y: Expr) -> Expr {
+    Id(n(), x, y).expr()
+}
+fn refl(x: Expr) -> Expr {
+    Refl(n(), x).expr()
+}
+fn pi(a: Expr, b: Expr) -> Expr {
+    Pi(a, b).expr()
+}
+fn lam(a: Expr, b: Expr) -> Expr {
+    Lam(a, b).expr()
+}
+fn bind(ctx: &[Expr], body: Expr, f: fn(Expr, Expr) -> Expr) -> Expr {
+    ctx.iter().rev().fold(body, |b, t| f(t.clone(), b))
+}
+fn universe() -> Expr {
+    Sort(LevelExpr::zero()).expr()
+}
+fn triv() -> Expr {
+    Triv(LevelExpr::zero()).expr()
+}
+
+/// Non-dependent `Nat` recursion over a fixed motive `m`.
+pub fn rec(m: Expr, b: Expr, step: Expr, x: Expr) -> Expr {
+    ElimNat(lam(n(), m.clone()), b, lam(n(), lam(m, step)), x).expr()
+}
+
+/// Truncated `Nat` subtraction in core syntax. Recurses on `b`, returning
+/// the function `a ↦ a - b`. Both successors cancel by conversion.
+pub fn nat_sub(a: Expr, b: Expr) -> Expr {
+    let step = lam(n(), rec(n(), z(), v(3).app(v(1)), v(0)));
+    rec(pi(n(), n()), lam(n(), v(0)), step, b).app(a)
+}
+
+/// Replace every occurrence of constant `id` in `t`, passing binder depth to `new`.
+pub fn replaced(t: &Expr, id: u32, new: &dyn Fn(u32) -> Expr, depth: u32) -> k1::Result<Expr> {
+    if matches!(&**t, Const(i, _) if *i == id) {
+        return Ok(new(depth));
+    }
+    Ok(t.map(&mut (), |_, e, d| replaced(e, id, new, depth + d), |_, l| Ok(l.clone()))?.expr())
+}
 
 /// Absolute IDs of closed monomorphic constants. Addition and multiplication
-/// compute on their first argument and Lt x y computes to Le (S x) y. Le is
-/// propositionally equal to its recursive definition. Use the installed laws
+/// compute on their first argument and `Lt x y` computes to `Le (S x) y`. `Le`
+/// is propositionally equal to its recursive definition. Use the installed laws
 /// for it instead of unfolding it.
 ///
 /// The theorem arguments below are in application order. All letters
-/// denote Nat terms, equality is Id Nat, and false is Empty 0.
+/// denote `Nat` terms, equality is `Id Nat`, and false is `Empty 0`.
 ///
 /// ```text
 /// sym x y             : x=y -> y=x
@@ -58,20 +128,21 @@ pub struct NatArithIds {
     pub antisymm: u32,
 }
 
-/// Installed laws. Field reads such as `laws.add` use [NatArithIds] through
-/// shared dereferencing. Only the installer can construct a proof handle.
+/// Installed built-in `Nat` arithmetic prelude. Field reads such as `laws.add`
+/// use [`NatArithIds`] through shared dereferencing. Only the installer can
+/// construct a handle.
 ///
 /// ```compile_fail
-/// use heather_k1_omega::NatArithLemmas;
-/// fn substitute(mut laws: NatArithLemmas, axiom: u32) {
+/// use heather_k1_nat::NatPrelude;
+/// fn substitute(mut laws: NatPrelude, axiom: u32) {
 ///     laws.absurd = axiom;
 /// }
 /// ```
 #[derive(Clone, Debug)]
-pub struct NatArithLemmas {
+pub struct NatPrelude {
     ids: NatArithIds,
     unique: u32,
-    pub(super) within: Within,
+    within: Within,
     block: std::sync::Arc<[ExpectedDef]>,
 }
 
@@ -82,7 +153,7 @@ struct ExpectedDef {
     body: Option<Expr>,
 }
 
-impl std::ops::Deref for NatArithLemmas {
+impl std::ops::Deref for NatPrelude {
     type Target = NatArithIds;
 
     fn deref(&self) -> &Self::Target {
@@ -90,13 +161,13 @@ impl std::ops::Deref for NatArithLemmas {
     }
 }
 
-/// The laws that proofs use inside. There `mul` is a product that doesn't
-/// compute, so that the kernel never unfolds `1000 * x` to compare two sums.
-/// [NatArithLemmas::prove] carries the theorem over to the real one.
+/// The laws that arithmetic replay uses inside. There `mul` is a sealed
+/// product that doesn't compute, so the kernel never unfolds `1000 * x` to
+/// compare two sums. [`Within::carried`] transports proofs back to the real `mul`.
 #[derive(Clone, Debug)]
-pub(super) struct Within {
+pub struct Within {
     ids: NatArithIds,
-    /// That this product is the real one, as a function.
+    /// Path from the sealed product back to the real `mul`.
     path: Expr,
 }
 
@@ -108,47 +179,40 @@ impl std::ops::Deref for Within {
     }
 }
 
-// Private replay lemmas occupy a checked contiguous block after lt.
-pub(super) enum Aux {
-    EvalMul = 1, MulOne, MulZero, Distrib, Spread, Product, Scale, Pad,
+/// Replay lemmas occupying a checked contiguous block right after `lt`.
+#[derive(Clone, Copy, Debug)]
+pub enum Aux {
+    EvalMul = 1,
+    MulOne,
+    MulZero,
+    Distrib,
+    Spread,
+    Product,
+    Scale,
+    Pad,
 }
+
 impl Within {
-    pub(super) fn aux(&self, law: Aux) -> Result<Expr> {
-        Ok(c(self.lt.checked_add(law as u32).ok_or(Overflow)?))
+    pub fn aux(&self, law: Aux) -> k1::Result<Expr> {
+        Ok(c(self.lt.checked_add(law as u32).ok_or(k1::Error::Overflow)?))
     }
 
-    /// A proof of `ty` about this product, as one about the real `mul`. `ty` is
-    /// given two variables further in.
-    pub(super) fn carried(&self, ty: &Expr, mul: u32, proof: Expr) -> Result<Expr> {
+    /// Transport a proof of `ty` about the sealed product to one about the real `mul`.
+    /// `ty` is given two variables further in.
+    pub fn carried(&self, ty: &Expr, mul: u32, proof: Expr) -> k1::Result<Expr> {
         let op = pi(n(), pi(n(), n()));
         let family = replaced(ty, mul, &|d| v(d + 1), 0)?;
         Ok(J(lam(op.clone(), lam(Id(op, c(self.mul), v(0)).expr(), family)), proof, self.path.clone()).expr())
     }
 }
 
-/// `t` with another term for the constant `id`, given how deep it is.
-pub(super) fn replaced(t: &Expr, id: u32, new: &dyn Fn(u32) -> Expr, depth: u32) -> k1::Result<Expr> {
-    if matches!(&**t, Const(i, _) if *i == id) {
-        return Ok(new(depth));
-    }
-    Ok(t.map(&mut (), |_, e, d| replaced(e, id, new, depth + d), |_, l| Ok(l.clone()))?.expr())
-}
-
-fn universe() -> Expr {
-    Sort(LevelExpr::zero()).expr()
-}
-fn triv() -> Expr {
-    Triv(LevelExpr::zero()).expr()
-}
-pub(super) fn rec(m: Expr, b: Expr, step: Expr, x: Expr) -> Expr {
-    ElimNat(lam(n(), m.clone()), b, lam(n(), lam(m, step)), x).expr()
-}
 // J with a non-path-dependent motive, in the context of the endpoint.
 fn subst(start: Expr, end: Expr, base: Expr, p: Expr) -> k1::Result<Expr> {
     let mut f = k1::Fuel::new(10000);
     let path = eq(f.shift(&start, 1, 0)?, v(0));
     Ok(J(lam(n(), lam(path, f.shift(&end, 1, 0)?)), base, p).expr())
 }
+
 fn def(env: &mut Installer<'_>, ctx: &[Expr], ty: Expr, body: Expr, reducible: bool) -> k1::Result<u32> {
     let ty = bind(ctx, ty, pi);
     let body = bind(ctx, body, lam);
@@ -176,7 +240,7 @@ impl Kernel<'_> {
         match self {
             Self::Checking(env) => Ok(env.add(decl, 1_000_000)?.start),
             Self::Assuming(draft) => {
-                let id = draft.len() as u32;
+                let id = u32::try_from(draft.len()).map_err(|_| k1::Error::Overflow)?;
                 draft.assume(id, decl.clone())?;
                 Ok(id)
             }
@@ -196,6 +260,7 @@ struct Installer<'a> {
     block: Vec<ExpectedDef>,
     decls: Option<&'a mut Vec<Decl>>,
 }
+
 // Last argument is the induction variable, following fixed Nat parameters.
 fn induction(env: &mut Installer<'_>, params: usize, m: Expr, base: Expr, step: Expr) -> k1::Result<u32> {
     // Insert the scrutinee binder outside the recursor's three branches.
@@ -245,9 +310,21 @@ impl Sealed {
     }
 }
 
-impl NatArithLemmas {
-    /// ID of le_unique x y p q : Id (x <= y) p q.
-    pub fn le_unique(&self) -> u32 { self.unique }
+impl NatPrelude {
+    /// ID of `le_unique x y p q : Id (x <= y) p q`.
+    pub fn le_unique(&self) -> u32 {
+        self.unique
+    }
+
+    /// Canonical `[add, mul, le, lt]` constant IDs.
+    pub fn ops(&self) -> [u32; 4] {
+        [self.ids.add, self.ids.mul, self.ids.le, self.ids.lt]
+    }
+
+    /// Sealed-multiplication laws used by linear arithmetic replay.
+    pub fn within(&self) -> &Within {
+        &self.within
+    }
 
     /// Append the checked, axiom-free block and return its read-only IDs.
     pub fn install(env: &mut Env) -> k1::Result<Self> {
@@ -257,6 +334,7 @@ impl NatArithLemmas {
     fn append(kernel: Kernel<'_>, decls: Option<&mut Vec<Decl>>) -> k1::Result<Self> {
         let mut dst = Installer { kernel, block: Vec::new(), decls };
         let (ids, unique, within) = NatArithIds::build(&mut dst)?;
+        debug_assert_eq!(dst.block.len(), BLOCK_LEN);
         Ok(Self { ids, unique, within, block: dst.block.into() })
     }
 
@@ -269,17 +347,29 @@ impl NatArithLemmas {
         Ok((laws, decls))
     }
 
+    /// Verify that the installed block is intact in a checked [`Env`].
+    pub fn verify(&self, env: &Env) -> k1::Result<()> {
+        self.verify_with(|id| env.decl(id))
+    }
+
+    /// Verify that the installed block is intact in a [`Draft`].
+    pub fn verify_draft(&self, draft: &Draft) -> k1::Result<()> {
+        self.verify_with(|id| draft.decl(id))
+    }
+
     // Addition is the first definition. Compare the entire block, including
     // dependencies. K1 erases opaque bodies but distinguishes them from axioms.
-    pub(super) fn verify(&self, env: &Env) -> k1::Result<()> {
-        for (offset, decl) in self.block.iter().enumerate() {
-            let entry = env.decl(self.add + offset as u32)?;
-            let matches_body = match (&entry.kind, &decl.body) {
+    fn verify_with<'a>(&self, decl: impl Fn(u32) -> k1::Result<&'a Entry>) -> k1::Result<()> {
+        for (offset, expected) in self.block.iter().enumerate() {
+            let offset = u32::try_from(offset).map_err(|_| k1::Error::Overflow)?;
+            let id = self.add.checked_add(offset).ok_or(k1::Error::Overflow)?;
+            let entry = decl(id)?;
+            let matches_body = match (&entry.kind, &expected.body) {
                 (k1::Kind::Def(actual), Some(body)) => actual == body,
                 (k1::Kind::Opaque, None) => true,
                 _ => false,
             };
-            if !matches_body || entry.univ_params != 0 || entry.ty != decl.ty {
+            if !matches_body || entry.univ_params != 0 || entry.ty != expected.ty {
                 return Err(k1::Error::Mismatch);
             }
         }
@@ -729,5 +819,41 @@ impl NatArithIds {
             Refl(ty.clone(), c(mul)).expr(), mult.path.clone()).expr();
         let back = def(env, &[], Id(ty, c(mult.op), c(mul)).expr(), back, false)?;
         Ok((ids, order.lift(env, unique)?, Within { ids: sealed, path: c(back) }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_is_axiom_free_and_replays() {
+        let mut draft = Draft::default();
+        let (laws, decls) = NatPrelude::install_with_decls(&mut draft).unwrap();
+        assert_eq!(decls.len(), BLOCK_LEN);
+        assert_eq!(draft.len(), BLOCK_LEN);
+        laws.verify_draft(&draft).unwrap();
+
+        let bytes = k1::wire::encode(&decls).unwrap();
+        let env = k1::wire::replay(&bytes, Default::default()).unwrap();
+        assert_eq!(env.len(), BLOCK_LEN);
+        laws.verify(&env).unwrap();
+        for i in 0..BLOCK_LEN as u32 {
+            assert!(!matches!(env.decl(i).unwrap().kind, k1::Kind::Axiom));
+        }
+    }
+
+    #[test]
+    fn verify_rejects_axiom_substitution() {
+        let mut draft = Draft::default();
+        let (laws, mut decls) = NatPrelude::install_with_decls(&mut draft).unwrap();
+        let ty = draft.decl(laws.absurd).unwrap().ty.clone();
+        decls[laws.absurd as usize] = Decl::Axiom { univ_params: 0, ty };
+        let mut foreign = Env::default();
+        for d in &decls {
+            foreign.add(d, 5_000_000).unwrap();
+        }
+        assert_eq!(laws.verify(&foreign), Err(k1::Error::Mismatch));
+        assert_eq!(laws.verify_draft(&foreign.to_draft()), Err(k1::Error::Mismatch));
     }
 }

@@ -10,7 +10,7 @@ pub use cache::*;
 /// Optional checked CutSat bridge from a constant equality clash to disequality.
 pub const CUTSAT_CONSTANT_EQ: &str = include_str!("live/constant_eq.hthr");
 use crate::{NatLemmas, Simp, refl};
-use k1::{Env, Expr, LevelExpr, Node::*};
+use k1::{Draft, Expr, LevelExpr, Node::*};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -18,14 +18,14 @@ type Result<T> = std::result::Result<T, String>;
 pub trait Host {
     type Mark;
     /// Optional module adapter. Decode arithmetic cuts against the current
-    /// prefix and return e.g. NatArithLemmas::cutsat. The runner specializes
+    /// prefix and return e.g. heather_k1_omega::cutsat. The runner specializes
     /// the closed proof and checks it against the live goal before quotation.
     fn cutsat_certificate(&self, _goal: &Expr, _args: &[Expr], _fuel: u64)
         -> Option<k1::Result<k1::Decl>> {
         None
     }
     fn global(&self, name: &str) -> Option<u32>;
-    fn context(&self) -> (&Env, u16, &[Expr]);
+    fn context(&self) -> (&Draft, u16, &[Expr]);
     fn reduce(&mut self, term: &Expr, fuel: u64) -> k1::Result<Expr>;
     fn mark(&self) -> Self::Mark;
     fn restore(&mut self, mark: Self::Mark);

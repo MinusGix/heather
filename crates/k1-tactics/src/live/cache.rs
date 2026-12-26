@@ -69,7 +69,7 @@ impl Assumptions {
         !self.tainted.is_empty()
     }
 
-    pub fn extend(&mut self, env: &k1::Env, batch: Vec<k1::Decl>) -> Result<()> {
+    pub fn extend(&mut self, env: &k1::Draft, batch: Vec<k1::Decl>) -> Result<()> {
         use k1::Decl::*;
         for d in batch {
             let id = self.slots;

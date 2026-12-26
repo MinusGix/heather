@@ -116,7 +116,7 @@ of each slot even if interning shares the same type between declarations.
 ## Tactics
 
 The bridge handles `omega`, `rw`, `rewrite_exact`,
-`calc`, `linarith_chain`, `simp`, `nat_ring`, `finite_cases`, `frame`, `expose`,
+`calc`, `linarith`, `simp`, `nat_ring`, `finite_cases`, `frame`, `expose`,
 `unfold_eq`, `ext_sigma`, `ext_pi`, `chain_eq` and `congr_args`. Surface
 arguments are elaborated locally. The producer receives solved terms
 with rigid universe parameters. Proofs come back through arena checking.

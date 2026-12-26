@@ -1,7 +1,6 @@
 //! Replay weighted sums using checked scaling and distributivity.
 //! Only the number of distinct variables limits a normal form's depth.
 use super::*;
-use laws::Aux;
 
 const MAX_TERMS: usize = 64;
 // A single rewrite can allocate several paths and dozens of applications.
@@ -23,7 +22,7 @@ impl Path {
     /// Whether both ends are the same by computation. Such a step needs no
     /// law, since whatever uses the path compares its ends.
     fn computes(&self) -> bool { matches!(*self.p, Refl(..)) }
-    fn then(self, l: &laws::Within, next: Self) -> Self {
+    fn then(self, l: &Within, next: Self) -> Self {
         if next.computes() { return Self { to: next.to, ..self } }
         if self.computes() { return Self { from: self.from, ..next } }
         let p = c(l.trans).apps([self.from.clone(), self.to, next.to.clone(), self.p, next.p]);
@@ -33,14 +32,14 @@ impl Path {
             p,
         }
     }
-    fn back(self, l: &laws::Within) -> Expr {
+    fn back(self, l: &Within) -> Expr {
         if self.computes() { return self.p }
         c(l.sym).apps([self.from, self.to, self.p])
     }
-    fn reverse(self, l: &laws::Within) -> Self {
+    fn reverse(self, l: &Within) -> Self {
         Self { from: self.to.clone(), to: self.from.clone(), p: self.back(l) }
     }
-    fn succ(self, l: &laws::Within) -> Self {
+    fn succ(self, l: &Within) -> Self {
         if self.computes() { return Self { from: s(self.from), ..Self::same(s(self.to)) } }
         let p = c(l.succ_cong).apps([self.from.clone(), self.to.clone(), self.p]);
         Self {

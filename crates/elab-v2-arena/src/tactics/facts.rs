@@ -16,7 +16,7 @@
 //! Every other term becomes an unknown number. The terms are replaced before
 //! the search, so its proof is about numbers alone.
 use super::*;
-use heather_k1_omega::{NatArithLemmas, nat_sub};
+use heather_k1_nat::{NatPrelude, nat_sub};
 use super::super::omega::{NAMES, unfolded, known_field};
 
 /// A larger literal is an unknown number too. The search multiplies literals
@@ -225,8 +225,8 @@ pub(in crate) struct Read {
 type Model = [(usize, i128)];
 
 struct Problem<'a> {
-    laws: &'a NatArithLemmas,
-    env: &'a k::Env,
+    laws: &'a NatPrelude,
+    env: &'a k::Draft,
     signature: Signature,
     rules: &'a [Rule],
     domains: &'a [E],
@@ -806,7 +806,7 @@ impl Problem<'_> {
         let goal = numbered(&wanted, &used, known.len())?;
         let plain = telescope.iter().map(|t| self.plain(t)).collect::<k::Result<Vec<_>>>()?;
         let plain_goal = self.plain(&goal)?;
-        match if self.how.exact { self.laws.prove_large(&plain, &plain_goal, GAS) } else { self.laws.prove(&plain, &plain_goal, GAS) } {
+        match if self.how.exact { heather_k1_omega::prove_large(self.laws, &plain, &plain_goal, GAS) } else { heather_k1_omega::prove(self.laws, &plain, &plain_goal, GAS) } {
             Ok(k::Decl::Def { body, .. }) => {
                 let mut args = used.iter().map(|&i| up(&self.unknowns[i].term, under)).collect::<k::Result<Vec<_>>>()?;
                 args.extend(known.iter().map(|x| x.proof.clone()));

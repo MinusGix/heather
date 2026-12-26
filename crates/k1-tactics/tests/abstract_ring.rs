@@ -1,7 +1,7 @@
 //! Check proof terms in an entirely open telescope, including all operations
 //! and laws. No declarations are added to the empty kernel environment.
 use heather_k1_tactics::{AlgebraLemmas, GroupLemmas, ProductLemmas, Simp};
-use k1::{Env, Error, Expr, LevelExpr, Node::*};
+use k1::{Draft, Error, Expr, LevelExpr, Node::*};
 
 fn v(i: usize) -> Expr {
     Var(i as u32).expr()
@@ -80,7 +80,7 @@ fn open_ring() {
             mul_neg: Some(local(22)),
         }),
     };
-    let env = Env::default();
+    let env = Draft::default();
     let simp = Simp::in_context(&env, 0, &ctx);
     let add = |a, b| local(1).apps([a, b]);
     let neg = |a| local(3).app(a);

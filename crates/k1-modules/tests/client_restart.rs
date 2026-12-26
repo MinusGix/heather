@@ -34,7 +34,7 @@ fn client_demand_restart_and_follow_up_edits() {
     let opened = open(&dir.0, &[("base", base), ("client", "import base;")]).unwrap();
     opened.with_client("client", |client| {
         // First query triggers a demand restart because `make.bump()` discovers
-        // `Hidden::bump`, which pulls in `#omega/0`.
+        // `Hidden::bump`, which pulls in `#nat/0`.
         let loaded = client.check("import base; fn f → Nat { make.bump() }")?;
         assert!(loaded > 0);
         // Follow-up queries reuse the checked `Kept` state and must still reject false claims.

@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/core-kernel",
     "crates/k1",
+    "crates/k1-nat",
     "crates/k1-tactics",
     "crates/k1-omega",
     "crates/k1-arena",
@@ -57,6 +58,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.heather-k1-tactics]
+opt-level = 2
+
+[profile.dev.package.heather-k1-nat]
 opt-level = 2
 
 [profile.dev.package.heather-k1-omega]

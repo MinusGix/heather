@@ -49,6 +49,7 @@ dependencies = [
  "heather-k1-arena",
  "heather-k1-derive",
  "heather-k1-modules",
+ "heather-k1-nat",
  "heather-k1-omega",
  "heather-k1-tactics",
  "heather-sat",
@@ -146,10 +147,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "heather-k1-nat"
+version = "0.0.1"
+dependencies = [
+ "heather-k1",
+]
+
+[[package]]
 name = "heather-k1-omega"
 version = "0.0.1"
 dependencies = [
  "heather-k1",
+ "heather-k1-nat",
 ]
 
 [[package]]

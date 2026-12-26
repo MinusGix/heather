@@ -286,7 +286,7 @@ fn omega_installs_once_and_replays_with_the_prefix() {
     let replay = wire::replay(&wire::encode(&decls).unwrap(), wire::Limits::default()).unwrap();
     let mut installed = heather_k1::Env::default();
     for d in &decls[..2] { installed.add(d, 10_000_000).unwrap(); }
-    heather_k1_omega::NatArithLemmas::install(&mut installed).unwrap();
+    heather_k1_nat::NatPrelude::install(&mut installed).unwrap();
     assert_eq!(m.lookup("concrete"), Some(installed.len() as u32));
     for i in 2..installed.len() as u32 {
         let original = installed.decl(i).unwrap();
@@ -508,12 +508,12 @@ fn unfold_eq_reports_residual_at_tactic() {
 }
 
 #[test]
-fn weighted_chains_replay_in_both_installation_orders() {
+fn weighted_linarith_and_omega_share_one_nat_prelude() {
     let chains = r#"
         theorem weighted(a,b,c,d: Nat, p: a <= b, q: c < d):
-            2 * a + 3 * c < 2 * b + 3 * d = by { linarith_chain((2,p), (3,q)) };
+            2 * a + 3 * c < 2 * b + 3 * d = by { linarith((2,p), (3,q)) };
         theorem cycle(x,y: Nat, p: x < y, q: y <= x): Empty =
-            by { linarith_chain((2,p), (2,q)) };
+            by { linarith((2,p), (2,q)) };
     "#;
     let omega = "theorem arithmetic(x: Nat): x < Succ(x) = by omega;";
     for files in [[chains,omega],[omega,chains]] {
@@ -524,6 +524,7 @@ fn weighted_chains_replay_in_both_installation_orders() {
                 .unwrap_or_else(|e|panic!("{e:?} at {}", &src[e.span]));
         }
         let decls = terms(&m,decls);
+        assert_eq!(decls.len(), heather_k1_nat::BLOCK_LEN + 3);
         assert!(!decls.iter().any(|d|matches!(d,heather_k1::Decl::Axiom { .. })));
         let bytes = wire::encode(&decls).unwrap();
         assert_eq!(wire::replay(&bytes,wire::Limits::default()).unwrap().len(),m.len());
@@ -531,13 +532,14 @@ fn weighted_chains_replay_in_both_installation_orders() {
 }
 
 #[test]
-fn weighted_chain_errors_are_atomic_and_step_indexed() {
+fn linarith_argument_errors_are_atomic_and_located() {
     let mut m = elaborate("fn keep -> Nat { 1 }").unwrap();
     let before = m.len();
     for (call,span,msg) in [
-        ("linarith_chain((1,p), (0, 7))","(0, 7)","linarith_chain step 2 expected Nat equality or order"),
-        ("linarith_chain((1,p), (2, 7))","(2, 7)","linarith_chain step 2 expected Nat equality or order"),
-        ("linarith_chain((1,p), (0,h))","(0,h)","linarith_chain step 2 endpoint mismatch, expected Nat, got A"),
+        ("linarith((1,p), (0, 7))","(0, 7)","linarith expected Nat equality or order proof"),
+        ("linarith((1,p), (2, 7))","(2, 7)","linarith expected Nat equality or order proof"),
+        ("linarith((p, 1))","p","expected Nat weight"),
+        ("linarith((1, p, q))","(1, p, q)","expected (weight, proof)"),
     ] {
         let src = format!("theorem bad(A: Sort, x,y,z: Nat, p: x == y, q: y == z, a: A, h: a == a):
             x == z = by {{ {call} }};");
@@ -548,6 +550,11 @@ fn weighted_chain_errors_are_atomic_and_step_indexed() {
         assert_eq!(m.len(),before);
         assert!(m.lookup("bad").is_none());
     }
+    // Retired `linarith_chain` is no longer a built-in tactic.
+    let e = m.extend_with(&parse_file("theorem old(x: Nat): x == x = by linarith_chain((1, Refl(x)));"),
+        |_| panic!("published retired tactic")).unwrap_err();
+    assert!(e.message.contains("unknown tactic `linarith_chain`"), "{e:?}");
+    assert_eq!(m.len(), before);
 }
 
 /// The theorems of `src` after `JOINS`, checked and replayed by the kernel.
@@ -725,14 +732,14 @@ fn a_chain_without_the_relation_laws_says_what_to_import() {
 }
 
 #[test]
-fn calculation_publishes_exact_order_block_after_prefix() {
+fn linarith_publishes_exact_nat_prelude_after_prefix() {
     let mut m = elaborate("axiom keep: Nat;").unwrap();
     let mut expected = heather_k1::Draft::default();
     expected.add(&heather_k1::Decl::Axiom { univ_params:0, ty:heather_k1::Node::Nat.expr() },10_000).unwrap();
     let mut published = vec![];
     m.extend_with(&parse_file("theorem same: keep == keep { have low: keep <= keep := by linarith; Refl() }"),
         |d|published.push(d)).unwrap();
-    let (_,block) = heather_k1_tactics::NatOrder::install_with_decls(&mut expected).unwrap();
+    let (_,block) = heather_k1_nat::NatPrelude::install_with_decls(&mut expected).unwrap();
     let published = terms(&m,published);
     assert_eq!(published.len(),block.len()+1);
     // Arena export preserves terms but may change Arc sharing across roots.
@@ -813,38 +820,54 @@ fn rewrite_errors_locate_steps_and_body_without_publication() {
 }
 
 #[test]
-fn incompatible_order_heads_are_diagnosed() {
+fn omega_and_linarith_elaborate_identical_kernel_types_and_interoperate() {
+    // Regression for #1: the proof tactic must never change the kernel constants
+    // in a declaration's statement.
     let mut m = Module::default();
-    for prefix in ["","theorem sealed(x: Nat): x < Succ(x) = by omega;",
-                   &format!("theorem comp(x: Nat): x == x {ORDERED}")] {
-        m.extend(&parse_file(prefix)).unwrap();
-        let before = m.len();
-        for rel in ["<","<="] {
-            let src = format!("theorem bad(x: Nat): x {rel} Succ(x) {{
-                have same: x <= x := by linarith;
-                by omega
-            }}");
-            let e = m.extend_with(&parse_file(&src),|_|panic!("published mixed proof")).unwrap_err();
-            assert_eq!(&src.as_str()[e.span],"by omega","{e:?}");
-            assert!(e.message.contains("computational") && e.message.contains("sealed"),"{e:?}");
-            assert_eq!(m.len(),before);
+    let mut decls = vec![];
+    let src = "
+        theorem via_omega(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 = by omega;
+        theorem via_linarith(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 = by linarith;
+        theorem via_linarith_weighted(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 = by linarith((2, h));
+        theorem mixed_lt(x: Nat): x < Succ(x) {
+            have same: x <= x := by linarith;
+            by omega
         }
+        theorem mixed_eq(x, y: Nat, h: x <= y, k: y <= x): x == y {
+            have same: x <= x := by linarith;
+            by omega
+        }
+        theorem sealed_in_linarith(x: Nat): x < Succ(x) = by linarith(mixed_lt(x));
+    ";
+    m.extend_with(&parse_file(src), |d| decls.push(d)).unwrap();
+    let omega_id = m.lookup("via_omega").unwrap();
+    let linarith_id = m.lookup("via_linarith").unwrap();
+    let weighted_id = m.lookup("via_linarith_weighted").unwrap();
+    let export_ty = |m: &Module, id| m.arena().export(m.arena().decl_type(id).unwrap()).unwrap();
+    let omega_ty = export_ty(&m, omega_id);
+    assert_eq!(omega_ty, export_ty(&m, linarith_id));
+    assert_eq!(omega_ty, export_ty(&m, weighted_id));
+    for id in [omega_id, linarith_id, weighted_id] {
+        assert_eq!(m.read_back(id, "").unwrap().problem, None);
     }
-    m.extend(&parse_file("theorem independent(x,y: Nat, h: x < y): x == x {
-        have same: x <= x := by linarith;
-        by omega
-    }")).unwrap();
-    let src = "theorem bad(x,y: Nat, h: x <= y, k: y <= x): x == y {
-        have same: x <= x := by linarith;
-        by omega
-    }";
-    let e = m.extend(&parse_file(src)).unwrap_err();
-    assert_eq!(&src[e.span],"by omega","{e:?}");
-    assert!(e.message.contains("incompatible Nat order"),"{e:?}");
-    let src = "theorem bad(x: Nat): x < Succ(x) = by linarith_chain((1, sealed(x)));";
-    let e = m.extend(&parse_file(src)).unwrap_err();
-    assert_eq!(&src[e.span],"(1, sealed(x))","{e:?}");
-    assert!(e.message.contains("incompatible Nat order"),"{e:?}");
+    let decls = terms(&m, decls);
+    // Only ONE 60-slot built-in Nat prelude was installed across all 6 theorems.
+    assert_eq!(decls.len(), heather_k1_nat::BLOCK_LEN + 6);
+    let bytes = wire::encode(&decls).unwrap();
+    assert_eq!(wire::replay(&bytes, wire::Limits::default()).unwrap().len(), m.len());
+
+    // Also verify when `by linarith` comes first before `by omega`.
+    let mut rev = Module::default();
+    let rev_src = format!("
+        theorem first_linarith(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 = by linarith;
+        theorem then_omega(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 = by omega;
+        theorem comp(x: Nat): x == x {ORDERED}
+    ");
+    rev.extend(&parse_file(&rev_src)).unwrap();
+    let a = export_ty(&rev, rev.lookup("first_linarith").unwrap());
+    let b = export_ty(&rev, rev.lookup("then_omega").unwrap());
+    assert_eq!(a, b);
+    assert_eq!(a, omega_ty);
 }
 
 #[test]

@@ -269,14 +269,14 @@ const MAX_BYTES: u64 = 512 << 20;
 const MODULE: u16 = u16::MAX;
 
 // Each installation is (local offset, width, declaration kinds). The
-// producers publish omega, Acc, then order when a root requests both. Pin
-// their widths to this cache version and reject partial or repeated blocks.
+// prelude publishes the built-in Nat block (`#nat/0`), then Acc (`#acc/0`)
+// when a root requests both. Pin their widths to this cache version and
+// reject partial or repeated blocks.
 pub(super) fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[Symbol])
     -> Result<(Vec<Row>, Vec<Symbol>)>
 {
-    const OMEGA: usize = 60;
+    const NAT: usize = 60;
     const ACC: usize = 7;
-    const ORDER: usize = 12;
     let mut rows = unit.rows.clone();
     let mut slots = imports.to_vec();
     let mut installed = BTreeSet::new();
@@ -289,9 +289,8 @@ pub(super) fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[
         }
         let mut kinds = take(&mut layout, width)?;
         let mut generated = Vec::with_capacity(width);
-        // Acc precedes order, so leave a lone order block intact.
-        for (producer, n) in [("omega", OMEGA), ("acc", ACC), ("order", ORDER)] {
-            if kinds.len() < n || (producer == "acc" && kinds.len() == ORDER) { continue }
+        for (producer, n) in [("nat", NAT), ("acc", ACC)] {
+            if kinds.len() < n { continue }
             let first = format!("#{producer}/0");
             if !installed.insert(producer) || imports.iter().any(|s| s.name == first) {
                 return Err(invalid("duplicate helpers"))
@@ -330,9 +329,8 @@ pub(super) fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[
 fn helper_flags(rows: &[Row]) -> impl Iterator<Item = u16> {
     rows.iter().scan(0, |flags, (name, ..)| {
         *flags |= match name.as_str() {
-            "#omega/0" => 1,
-            "#order/0" => 2,
-            "#acc/0" => 4,
+            "#nat/0" => 1,
+            "#acc/0" => 2,
             _ => 0,
         };
         Some(*flags)
