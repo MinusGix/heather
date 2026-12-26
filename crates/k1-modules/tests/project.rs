@@ -651,8 +651,8 @@ fn shared_tactics_and_opaque_edits() {
     for build in [&cold, &warm] {
         let a = &build.modules["a"];
         assert_eq!(a.id("a", "start"), Some(61));
-        assert_eq!(a.id("a", "chain"), Some(74));
-        assert_eq!(a.declarations().len(), 72 + 4);
+        assert_eq!(a.id("a", "chain"), Some(62));
+        assert_eq!(a.declarations().len(), 60 + 4);
         assert_eq!(build.modules["b"].declarations().len(), 3);
     }
     let a = TACTIC_A.replace("Refl(1)", "Refl(keep(1))");
@@ -672,7 +672,7 @@ fn shared_tactics_and_opaque_edits() {
     // `app` uses only a theorem that says the same.
     let moved = load(&plain, &b, &["a", "b"]);
     assert_eq!(moved.modules["a"].declarations().len(), 4);
-    assert_eq!(moved.modules["b"].declarations().len(), 60 + 12 + 3);
+    assert_eq!(moved.modules["b"].declarations().len(), 60 + 3);
     load(&plain, &b, &[]);
 }
 
@@ -761,7 +761,7 @@ fn independent_sibling_tactic_orders() {
             let build = build(&c.0, &[("A", a), ("B", b), ("app", &app)]).unwrap();
             checked(&build, misses);
             assert_eq!(build.modules["A"].id("A", "a"), Some(60));
-            assert_eq!(build.modules["B"].id("B", "bc"), Some(12));
+            assert_eq!(build.modules["B"].id("B", "bc"), Some(60));
             assert_eq!(build.modules["app"].id("app", "left"), Some(2));
             build.verify_project_arena(FUEL).unwrap();
             build.verify_project_k1(FUEL).unwrap();
@@ -773,7 +773,7 @@ fn independent_sibling_tactic_orders() {
         let cold = load(a, b, &["A", "B", "app"]);
         load(a, b, &[]);
         for (name, row, edited) in [("A", 60, load(&edit_a, b, &["A"])),
-            ("B", 12, load(&edit_a, &edit_b, &["B"]))] {
+            ("B", 60, load(&edit_a, &edit_b, &["B"]))] {
             let old = &cold.modules[name];
             let new = &edited.modules[name];
             assert_eq!(old.interface(), new.interface());
@@ -1948,6 +1948,47 @@ fn shared_constructor_names_cross_modules() {
     }
     let e = build(&c.0, &[sizes, ("app", "import sizes; fn f -> T { S::b16 }")]).err().unwrap();
     assert!(e.to_string().contains("type mismatch"), "{e}");
+}
+
+#[test]
+fn prop_family_hydrates_from_warm_cache_and_invalidates_on_change() {
+    let c = Cache::new();
+    let core_prop = "
+        prop inductive Even(n: Nat) { mk }
+        prop struct Ok(n: Nat) { eq: n == n }
+        axiom use_even(n: Nat, h: Even(n)): Nat;
+        axiom use_ok(n: Nat, h: Ok(n)): Nat;
+    ";
+    let app = "
+        import core;
+        fn f(n: Nat, h: Even(n)) -> Nat { use_even(n, _) }
+        fn g(n: Nat, h: Ok(n)) -> Nat { use_ok(n, _) }
+    ";
+    let cold = build(&c.0, &[("core", core_prop), ("app", app)]).unwrap();
+    checked(&cold, &["core", "app"]);
+    cold.verify_project_k1(FUEL).unwrap();
+
+    // Warm cache hit for existing modules.
+    let warm = build(&c.0, &[("core", core_prop), ("app", app)]).unwrap();
+    checked(&warm, &[]);
+
+    // A brand-new importer loading `core` strictly from the warm cache still sees `Family::prop`.
+    let app2 = "
+        import core;
+        fn f2(n: Nat, h: Even(n)) -> Nat { use_even(n, _) }
+        fn g2(n: Nat, h: Ok(n)) -> Nat { use_ok(n, _) }
+    ";
+    let warm_import = build(&c.0, &[("core", core_prop), ("app", app), ("app2", app2)]).unwrap();
+    checked(&warm_import, &["app2"]);
+
+    // Removing `prop` from either `inductive` or `struct` invalidates `core` and rejects the importer.
+    let no_prop_ind = core_prop.replace("prop inductive Even", "inductive Even");
+    let err_ind = build(&c.0, &[("core", &no_prop_ind), ("app", app)]).unwrap_err().to_string();
+    assert!(err_ind.contains("unsolved hole"), "{err_ind}");
+
+    let no_prop_struct = core_prop.replace("prop struct Ok", "struct Ok");
+    let err_struct = build(&c.0, &[("core", &no_prop_struct), ("app", app)]).unwrap_err().to_string();
+    assert!(err_struct.contains("unsolved hole"), "{err_struct}");
 }
 
 // The loader asks for these names by text. A renamed one would just not be

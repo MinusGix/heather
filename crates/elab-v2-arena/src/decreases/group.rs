@@ -360,7 +360,7 @@ impl Module {
             let labels: Vec<_> = c.kind.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect();
             (format!("{name}::{ctor}"), Shape { name: ctor, shared: true, fields: made.fields.len(), labels, children: vec![] })
         }).collect();
-        let ty = Type { name, class: false, labels: vec![], modes: vec![], parents: vec![], ctors, projections: vec![], defaults: vec![],
+        let ty = Type { name, class: false, prop: false, labels: vec![], modes: vec![], parents: vec![], ctors, projections: vec![], defaults: vec![],
             field_defaults: vec![], operators: vec![], hidden: vec![], called: vec![] };
         self.register_block(range, block, vec![ty], vec![], |_, _, _, _| ());
         accept(checked);

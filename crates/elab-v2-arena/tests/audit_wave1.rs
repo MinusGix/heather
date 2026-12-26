@@ -215,3 +215,149 @@ fn triv_unit_eta_requires_unit_type() {
         "type mismatch",
     );
 }
+
+#[test]
+fn prop_inductive_and_prop_struct_scope_controls() {
+    let prelude = "
+        inductive List<A> { Nil, Cons(head: A, tail: List<A>) }
+        axiom R: Sort;
+        axiom Q(n: Nat): Sort;
+        axiom always_q(n: Nat): Q(n);
+
+        prop inductive Le(m: Nat): Nat -> Sort {
+            LeRefl: Le(m, m),
+            LeStep(n: Nat, h: Le(m, n)): Le(m, Succ(n)),
+        }
+
+        prop struct Sorted(xs: List<Nat>) {
+            ok: xs == xs,
+        }
+
+        prop inductive Disj<P, Q> {
+            DLeft(p: P),
+            DRight(q: Q),
+        }
+
+        prop struct Trivial {}
+
+        priv prop inductive HiddenProp(x: Nat) {
+            HPMk,
+        }
+
+        priv prop struct HiddenSorted(x: Nat) {
+            ok: x == x,
+        }
+
+        mutual {
+            prop inductive Even: Nat -> Sort {
+                EZ: Even(0),
+            }
+            prop inductive Odd: Nat -> Sort {
+                OS(n: Nat, h: Even(n)): Odd(Succ(n)),
+            }
+        }
+
+        // Contextual `prop` still works as function, parameter, and field names.
+        fn prop(prop: Nat -> Sort) -> Sort { prop(0) }
+        struct UsesProp { prop: Nat }
+
+        // Negative controls: unmarked data types must NOT be auto-filled from scope.
+        inductive Fin(n: Nat) {
+            FinMk(i: Nat, ok: i == n),
+        }
+        struct Index(n: Nat) {
+            pos: Nat,
+            ok: pos == n,
+        }
+        struct Wrapper<A> { val: A }
+        struct PairWrap(h: 0 == 0) {
+            a: Wrapper<Unit>,
+            b: Wrapper<Nat>,
+        }
+        inductive PlainDisj<P, Q> {
+            PLeft(p: P),
+            PRight(q: Q),
+        }
+
+        axiom use_le(m, n: Nat, h: Le(m, n)): Nat;
+        axiom use_sorted(xs: List<Nat>, h: Sorted(xs)): Nat;
+    ";
+
+    // Positive controls: `prop inductive` and `prop struct` are recognized as propositions
+    // and auto-filled from scope in theorems, statements, functions, and mutual/priv forms.
+    accept(&format!("{prelude}
+        theorem t_le(m, n: Nat, h: Le(m, n), g: Le(m, n) -> R): R {{ g(_) }}
+        theorem t_le_stmt(m, n: Nat, h: Le(m, n)): Q(use_le(m, n, _)) {{ always_q(_) }}
+        fn f_le(m, n: Nat, h: Le(m, n)) -> Nat {{ use_le(m, n, _) }}
+
+        theorem t_sorted(xs: List<Nat>, h: Sorted(xs), g: Sorted(xs) -> R): R {{ g(_) }}
+        theorem t_sorted_stmt(xs: List<Nat>, h: Sorted(xs)): Q(use_sorted(xs, _)) {{ always_q(_) }}
+        fn f_sorted(xs: List<Nat>, h: Sorted(xs)) -> Nat {{ use_sorted(xs, _) }}
+
+        theorem t_disj<A, B>(h: Disj<A, B>, g: Disj<A, B> -> R): R {{ g(_) }}
+        theorem t_trivial(h: Trivial, g: Trivial -> R): R {{ g(_) }}
+        theorem t_priv_ind(x: Nat, h: HiddenProp(x), g: HiddenProp(x) -> R): R {{ g(_) }}
+        theorem t_priv_struct(x: Nat, h: HiddenSorted(x), g: HiddenSorted(x) -> R): R {{ g(_) }}
+        theorem t_mutual(n: Nat, h: Odd(n), g: Odd(n) -> R): R {{ g(_) }}
+    "));
+
+    // Negative controls: unmarked `inductive Fin`, `struct Index`, `struct PairWrap`,
+    // and unmarked `inductive PlainDisj` are never auto-filled from scope.
+    refuse(
+        &format!("{prelude} theorem bad_fin(n: Nat, a, b: Fin(n), g: Fin(n) -> R): R {{ g(_) }}"),
+        "unsolved hole",
+    );
+    refuse(
+        &format!("{prelude} theorem bad_index(n: Nat, a, b: Index(n), g: Index(n) -> R): R {{ g(_) }}"),
+        "unsolved hole",
+    );
+    refuse(
+        &format!("{prelude} theorem bad_pairwrap(a, b: PairWrap(Refl()), g: PairWrap(Refl()) -> R): R {{ g(_) }}"),
+        "unsolved hole",
+    );
+    refuse(
+        &format!("{prelude} theorem bad_plain_disj<A, B>(h: PlainDisj<A, B>, g: PlainDisj<A, B> -> R): R {{ g(_) }}"),
+        "unsolved hole",
+    );
+
+    // Parameterized type aliases to `prop` families and `Void` must still be recognized as propositions
+    // by `says_something_at` even when all arguments are pure `Sort` parameters.
+    let alias_prelude = format!("{prelude}
+        fn Void -> Sort {{ Empty }}
+        fn Not(P: Sort) -> Sort {{ P -> Void }}
+        fn Both<P, Q> -> Sort {{ Disj<P, Q> }}
+        fn PlainBoth<P, Q> -> Sort {{ PlainDisj<P, Q> }}
+    ");
+    accept(&format!("{alias_prelude}
+        theorem t_both_alias<A, B>(h: Both<A, B>, g: Both<A, B> -> R): R {{ g(_) }}
+        theorem t_not_alias<A>(h: Not(A), g: Not(A) -> R): R {{ g(_) }}
+    "));
+    refuse(
+        &format!("{alias_prelude} theorem bad_plain_alias<A, B>(h: PlainBoth<A, B>, g: PlainBoth<A, B> -> R): R {{ g(_) }}"),
+        "unsolved hole",
+    );
+
+    // Universe-polymorphic data-returning axioms must NOT be treated as theorems by `proves`.
+    let poly_axiom_prelude = "
+        inductive Bool { false, true }
+        inductive BitVec: Nat -> Sort {
+            BNil: BitVec(0),
+            BCons(n: Nat, b: Bool, rest: BitVec(n)): BitVec(Succ(n)),
+        }
+        fn u8 -> Sort { BitVec(8) }
+        inductive Exists<A>(p: A -> Sort) { mk(x: A, h: p(x)): Exists<A>(p) }
+        axiom Q(n: Nat): Sort;
+        axiom always_q(n: Nat): Q(n);
+        axiom take_u8(x: u8): Nat;
+        axiom byte_of<A>(x: A, h: Exists<Nat>(Q)): u8;
+        axiom pick<A>(x: A, h: Exists<Nat>(Q)): A;
+    ";
+    refuse(
+        &format!("{poly_axiom_prelude} theorem bad_poly_u8(h: Exists<Nat>(Q)): Q(take_u8(byte_of(0, _))) {{ always_q(_) }}"),
+        "contains an answer",
+    );
+    refuse(
+        &format!("{poly_axiom_prelude} theorem bad_poly_pick(h: Exists<Nat>(Q)): Q(pick(0, _)) {{ always_q(_) }}"),
+        "contains an answer",
+    );
+}

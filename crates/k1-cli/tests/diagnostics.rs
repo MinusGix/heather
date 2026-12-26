@@ -263,7 +263,7 @@ fn a_call_can_leave_out_proofs_that_are_in_scope() {
         dir.write("main.hthr", &format!("import std::algebra::field;\nimport std::core;\nimport std::tactic::ground;\n{source}"));
         dir.check(&["main.hthr", "--root", &lib, "--cache", &format!("{ROOT}/target/k1-cache")])
     };
-    let numbers = "inductive Has(x: Nat): List<Nat> → Sort { Here(xs: List<Nat>): Has(x, Cons(x, xs)), There(y: Nat, xs: List<Nat>, h: Has(x, xs)): Has(x, Cons(y, xs)) }
+    let numbers = "prop inductive Has(x: Nat): List<Nat> → Sort { Here(xs: List<Nat>): Has(x, Cons(x, xs)), There(y: Nat, xs: List<Nat>, h: Has(x, xs)): Has(x, Cons(y, xs)) }
         fn at(x: Nat, xs: List<Nat>, h: Has(x, xs)) → Nat { x }
         fn takes(n: Nat, h: 0 < n) → Nat { n }
         fn plus(n, m: Nat) → Nat { n + m }
@@ -302,8 +302,11 @@ fn a_call_can_leave_out_proofs_that_are_in_scope() {
         ("fn twice(n: Nat) → Nat { n + n }
         theorem named(n, r: Nat, e: twice(n) = r): r = twice(n) { by ground(e) }
         theorem t(n: Nat, h: n = 1): 2 = twice(n) { let e := named(n, _, by ground(h, twice)); by ground(h, twice) }", "ground: the goal isn't known in full: twice(n) == ?"),
-        // Data is never looked up.
+        // Data is never looked up (including unmarked indexed inductives without `prop`).
         ("fn guess(n: Nat) → Nat { plus(n, _) }", "unsolved hole `_`"),
+        ("inductive HasData(x: Nat): List<Nat> → Sort { HereData(xs: List<Nat>): HasData(x, Cons(x, xs)) }
+        fn at_data(x: Nat, xs: List<Nat>, h: HasData(x, xs)) → Nat { x }
+        fn place_data(x: Nat, xs: List<Nat>, h: HasData(x, xs)) → Nat { at_data(x, xs, _) }", "unsolved hole `_`"),
         // `k` is tried as `λ x. x + x`, which is wrong here. Without that nothing fills it.
         ("struct Is(n: Nat) { any: Nat }
         theorem same(k: Nat → Nat, x: Nat, h: Is(k(x)), one: k(1) = x + x, two: k(2) = x + x): x = x { Refl() }

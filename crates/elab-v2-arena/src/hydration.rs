@@ -132,6 +132,7 @@ struct MemberForm {
     generic: usize,
     params: Vec<(Mode, String)>,
     class: bool,
+    prop: bool,
     /// See [Module::type_sign].
     sign: Option<String>,
     parents: usize,
@@ -164,7 +165,7 @@ impl BlockForm {
                 name: format!("{scope}{own}"),
                 generic: h.params.partition_point(|p| p.kind.generic),
                 params: h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect(),
-                class: nominal::is_class(ast, h), sign: Module::notation_of(ast, h), parents: 0, ctors: vec![], projections: vec![], lends: vec![],
+                class: nominal::is_class(ast, h), prop: nominal::is_prop(ast, h), sign: Module::notation_of(ast, h), parents: 0, ctors: vec![], projections: vec![], lends: vec![],
                 operators: vec![], hidden: vec![], called: vec![],
             };
             match item {
@@ -397,7 +398,7 @@ impl Module {
                             .collect::<Result<_>>()?;
                         ctor += decl.ctors.len() as u32;
                         members.push(Member {
-                            name: f.name.clone(), class: f.class, parents, projections: f.projections.clone(),
+                            name: f.name.clone(), class: f.class, prop: f.prop, parents, projections: f.projections.clone(),
                             modes: params.iter().map(|p| if p.0 == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect(),
                             labels: params.into_iter().map(|p| p.1).collect(),
                             ctors: f.ctors.iter().zip(&decl.ctors).map(|(f, c)| (f.published.clone(), Shape {
@@ -430,7 +431,7 @@ impl Module {
                     let first = range.start;
                     m.import_defaults(first, params.iter().map(|p| p.1.as_str()), learned(0), global)?;
                     m.register_coind(range, b, Member {
-                        name: f.name.clone(), class: false, parents: vec![], projections: f.projections.clone(),
+                        name: f.name.clone(), class: false, prop: false, parents: vec![], projections: f.projections.clone(),
                         modes: params.iter().map(|p| if p.0 == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect(),
                         labels: params.into_iter().map(|p| p.1).collect(),
                         ctors: vec![], defaults: vec![], field_defaults: vec![], operators: vec![], hidden: vec![], called: vec![],

@@ -508,3 +508,71 @@ fn values_in_a_text() {
         assert_eq!(format_source(&printed).unwrap(), printed);
     }
 }
+
+#[test]
+fn prop_inductive_and_struct_parse_unread_and_format() {
+    let source = r#"import std::tactic::bv::prop;
+
+prop inductive Le(m: Nat): Nat → Sort {
+    Refl: Le(m, m),
+    Step(n: Nat, h: Le(m, n)): Le(m, Succ(n)),
+}
+
+prop struct Sorted(xs: List<Nat>) {
+    ok: xs == xs,
+}
+
+priv prop inductive Hidden(x: Nat) {
+    Mk,
+}
+
+priv prop struct HiddenStruct(x: Nat) {
+    ok: x == x,
+}
+
+mutual {
+    prop inductive Even: Nat → Sort {
+        EZ: Even(0),
+    }
+
+    prop inductive Odd: Nat → Sort {
+        OS(n: Nat, h: Even(n)): Odd(Succ(n)),
+    }
+}
+
+fn prop(prop: Nat → Sort) → Sort { prop(0) }
+
+struct HasPropField {
+    prop: Nat,
+}
+"#;
+    let ast = parse_file(source);
+    assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+    assert!(ast.unread().is_empty(), "{:?}", ast.unread());
+    assert_eq!(ast.syntax.iter().filter(|s| matches!(s, Surface::Prop(_))).count(), 6);
+
+    let formatted = format_source(source).unwrap();
+    assert_eq!(formatted, source);
+    assert_eq!(format_source(&formatted).unwrap(), formatted);
+
+    // `format_ast` preserves `prop` on inductive, struct, priv prop, and mutual members.
+    let printed = format_ast(&ast);
+    let reparsed = parse_file(&printed);
+    assert!(reparsed.errors.is_empty(), "{printed}\n{:?}", reparsed.errors);
+    assert!(reparsed.unread().is_empty(), "{printed}\n{:?}", reparsed.unread());
+    assert_eq!(reparsed.syntax.iter().filter(|s| matches!(s, Surface::Prop(_))).count(), 6);
+    assert_eq!(normalized(&ast), normalized(&reparsed));
+
+    // `prop` is rejected before non-inductive/non-struct declarations.
+    for bad in [
+        "prop fn f(x: Nat) → Nat { x }",
+        "prop theorem t: 0 == 0 { Refl() }",
+        "prop class C<A> { f: A → A }",
+        "prop coinductive S { head: Nat }",
+        "prop record R { x: Nat }",
+        "prop priv inductive P { Mk }",
+    ] {
+        let ast = parse_file(bad);
+        assert!(!ast.errors.is_empty(), "expected parse error for `{bad}`");
+    }
+}

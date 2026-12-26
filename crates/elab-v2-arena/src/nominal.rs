@@ -110,6 +110,7 @@ impl Module {
 #[derive(Clone)]
 pub(super) struct Family {
     pub(super) class: bool,
+    pub prop: bool,
     pub(super) parents: Vec<u32>,
     pub(super) owner: String,
     pub(super) params: Vec<String>,
@@ -390,6 +391,7 @@ pub(super) struct Shape {
 pub(super) struct Member {
     pub name: String,
     pub class: bool,
+    pub prop: bool,
     /// The names of the parameters, and which of them are dictionaries.
     pub labels: Vec<String>,
     pub modes: Vec<Mode>,
@@ -408,6 +410,11 @@ pub(super) struct Member {
 pub(super) fn is_class(ast: &s::Ast<'_>, h: &s::Header) -> bool {
     ast.syntax.iter().any(|note| matches!(note, s::Surface::Class(id, _)
         if matches!(&ast[*id].kind.item, Item::Struct(c, ..) if c.name == h.name)))
+}
+
+pub(super) fn is_prop(ast: &s::Ast<'_>, h: &s::Header) -> bool {
+    ast.syntax.iter().any(|note| matches!(note, s::Surface::Prop(id)
+        if matches!(&ast[*id].kind.item, Item::Inductive(c, ..) | Item::Struct(c, ..) if c.name == h.name)))
 }
 
 struct Header<'a> {
@@ -520,6 +527,7 @@ impl Module {
             ctx.clear();
             let name = self.qualified(ast[h.name.kind]).into_owned();
             let class = is_class(ast, h);
+            let prop = is_prop(ast, h);
             signs.extend(Self::type_sign(ast, h)?.map(|sign| (sign, metadata.len() as u32)));
             let labels = h.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect();
             let modes = h.params.iter().map(|p| if p.kind.mode == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect();
@@ -543,7 +551,7 @@ impl Module {
                 let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
                     self.publish(univ_params, &[], &checked, GAS, accept)
                 } else { self.db.get_mut().add_coind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected coinductive"))?;
-                self.register_coind(range, block, Member { name, class, labels, modes, parents, ctors: vec![], projections, defaults, field_defaults, operators: vec![], hidden: vec![], called: vec![] });
+                self.register_coind(range, block, Member { name, class, prop: false, labels, modes, parents, ctors: vec![], projections, defaults, field_defaults, operators: vec![], hidden: vec![], called: vec![] });
                 return Ok(checked);
             }
             if block.members.is_empty() {
@@ -560,7 +568,7 @@ impl Module {
             let ctors = shapes.into_iter().map(|shape| (self.published(&name, &shape), shape)).collect();
             let hidden = if let Item::Struct(_, _, fs) = item { hidden_fields(ast, fs, projections.len() - fs.len()) } else { vec![] };
             let called = if let Item::Struct(_, _, fs) = item { called_fields(ast, fs, projections.len() - fs.len()) } else { vec![] };
-            metadata.push(Member { name, class, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden, called });
+            metadata.push(Member { name, class, prop, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden, called });
         }
         let checked = Checked::Block(block);
         let Checked::Block(block) = &checked else { unreachable!() };
@@ -589,7 +597,7 @@ impl Module {
             self.observations.insert(range.start + 1 + i as u32, (range.start, recursive));
         }
         self.families.insert(range.start, Family {
-            class: false, parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, operators: vec![], hidden: vec![], called: vec![], indices: block.indices.len(),
+            class: false, prop: false, parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, operators: vec![], hidden: vec![], called: vec![], indices: block.indices.len(),
             co: true, first: range.start, members: 1, first_ctor: range.start + 1,
         });
     }
@@ -609,7 +617,7 @@ impl Module {
         for (i, lends) in lends { self.lends.insert(range.start + 2 + i as u32, lends); }
         let mut ctor = range.start + size;
         for (i, member) in members.into_iter().enumerate() {
-            let Member { name, class, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden, called } = member;
+            let Member { name, class, prop, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden, called } = member;
             let id = range.start + i as u32;
             let rec = if block.eta { id } else { end + i as u32 };
             let mut ctor_modes = vec![Parameter::unnamed(Mode::Implicit); block.params.len()];
@@ -651,7 +659,7 @@ impl Module {
             }
             let operates = !operators.is_empty();
             self.families.insert(id, Family {
-                class, parents: superclasses, eta: block.eta, owner: name, params: labels, rec, projections, indices: block.members[i].indices.len(),
+                class, prop, parents: superclasses, eta: block.eta, owner: name, params: labels, rec, projections, indices: block.members[i].indices.len(),
                 ctors: ctors.into_iter().map(|c| c.1).collect(),
                 operators, hidden, called, co: false, first: range.start, members: size, first_ctor,
             });

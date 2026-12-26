@@ -363,6 +363,6 @@ namespace Elf {
         { stack: Option<ℕ> },
         shared: Exported(file, all.tables, e.name, n, facts, tested, stack),
     ): Runs(Native::file_code(all, [e]), all.tables, name_of(all, e).start, facts, A, f, n, tested, stack) {
-        runs(made.written, tables_first(all.tables, _, _, _), n, shared, name_of(all, e), Inl(Refl()), Refl())
+        runs(made.written, tables_first(all.tables, _, _, _, _), n, shared, name_of(all, e), Inl(Refl()), Refl())
     }
 }

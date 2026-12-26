@@ -16,6 +16,7 @@ struct Annotations<'a> {
     forms: HashMap<DeclId, &'a Surface>,
     prefixes: HashMap<DeclId, ExprId>,
     modifiers: HashMap<DeclId, Name>,
+    props: HashSet<DeclId>,
     decreases: HashMap<DeclId, ExprId>,
     bindings: HashSet<ExprId>,
     actions: HashMap<ExprId, ExprId>,
@@ -40,6 +41,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
             match *entry {
                 GeneratorPrefix(id, e) => { a.prefixes.insert(id, e); }
                 Modifier(id, name) => { a.modifiers.insert(id, name); }
+                Prop(id) => { a.props.insert(id); }
                 Decreases(id, e) => { a.decreases.insert(id, e); }
                 Within(id) => { a.worlds.insert(id); }
                 Qualifier(n, ref path) => { a.qualifiers.insert(n.span.start, path); }
@@ -249,6 +251,7 @@ impl<'a> Printer<'a> {
         if d.public { self.text(if matches!(d.item, Import(_)) { "export " } else { "pub " }); }
         if let Some(&e) = self.notes.prefixes.get(&id) { self.expr(e); self.text(" "); }
         if let Some(&name) = self.notes.modifiers.get(&id) { self.name(name); self.text(" "); }
+        if self.notes.props.contains(&id) { self.text("prop "); }
         if d.instance && !matches!(form, Some(Surface::Instance(_))) { self.text("inst "); }
         match &d.item {
             Register(table, path) => {

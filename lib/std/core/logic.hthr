@@ -41,7 +41,7 @@ theorem mt(P: Sort, Q: Sort, f: P → Q, nq: ¬Q): ¬P { |p: P| nq(f(p)) }
 // monomorphized per instantiation (docs/inductives/inductive-tier0-lowering.md §2), which
 // is exactly right for a connective — `And<P, Q>` at each pair of propositions
 // is its own record, and none of them is level-inflated by carrying a `Type`.
-struct And<P, Q> {
+prop struct And<P, Q> {
     left: P,
     right: Q,
 }
@@ -62,7 +62,7 @@ theorem and_uncurry<P, Q, R>(f: P → Q → R): And<P, Q> → R { |h: And<P, Q>|
 // `Inl`/`Inr` are capitalized because every constructor in this library is
 // (`Nil`, `Cons`, `Some`, `Zero`), and a connective is not the place to start
 // a second convention.
-inductive Or<P, Q> {
+prop inductive Or<P, Q> {
     Inl(p: P),
     Inr(q: Q),
 }
@@ -170,7 +170,7 @@ theorem Or::inl_ne_inr<A, B>(a: A, b: B): Inl<A, B>(a) == Inr(b) → Void {
 // `And<P → Q, Q → P>`. Two reasons, both about use: `h.mp(p)` and
 // `h.mpr(q)` say which way they go where `h.left`/`h.right` do not, and an
 // `Iff` is applied far more often than it is taken apart generically.
-struct Iff<P, Q> {
+prop struct Iff<P, Q> {
     mp: P → Q,
     mpr: Q → P,
 }

@@ -221,7 +221,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 RBrace if namespace => braces -= 1,
                 Ident if braces == 0 && (self.is_modifier() || matches!(self.word(),
                     "class" | "instance" | "section" | "export" | "def" | "designation" |
-                    "record" | "codata" | "generate" | "datarepr")) => break,
+                    "record" | "codata" | "generate" | "datarepr" | "prop")) => break,
                 Import | Pub | Inst | Fn | Theorem | Axiom | Inductive |
                 Coinductive | Struct | Mutual | Namespace => {
                     if braces == 0 { break; }
@@ -782,7 +782,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             "laid" => Some(Struct),
             "runtime" | "partial" if next.kind == LParen => Some(Fn),
             "class" | "record" | "codata" | "def" | "instance" | "section" |
-            "datarepr" | "generate" | "designation" => return Ok(None),
+            "datarepr" | "generate" | "designation" | "prop" => return Ok(None),
             _ if self.is_modifier() => return Ok(None),
             _ if matches!(next.kind, LParen | Fn | Struct) || &self.source[next.span] == "def" => None,
             _ => return Ok(None),
@@ -834,6 +834,15 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         if instance && !matches!(self.kind(), Fn | Theorem | Axiom) {
             return self.error("instance function, theorem or axiom");
         }
+        let prop = !register && !export && !instance
+            && modifier.is_none_or(|m| self.ast[m.kind] == "priv")
+            && self.kind() == Ident && self.word() == "prop";
+        if prop {
+            self.bump();
+            if !matches!(self.kind(), Inductive | Struct) {
+                return self.error("`inductive` or `struct` after `prop`");
+            }
+        }
         let id = DeclId(self.ast.decls.len() as u32);
         if let Some(expr) = prefix { self.ast.syntax.push(Surface::GeneratorPrefix(id, expr)); }
         if let Some(m) = modifier {
@@ -849,6 +858,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             if !valid { return self.error("declaration after modifier"); }
             self.ast.syntax.push(Surface::Modifier(id, m));
         }
+        if prop { self.ast.syntax.push(Surface::Prop(id)); }
         let item = match self.kind() {
             Import | Ident if imports && (export || (!public && self.kind() == Import)) => {
                 self.import(id)?
@@ -879,7 +889,9 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 self.bump();
                 self.need(LBrace, "{")?;
                 let mut members = Vec::new();
-                while self.kind() == Inductive {
+                while self.kind() == Inductive
+                    || self.kind() == Ident && self.word() == "prop" && self.ast[TokId(self.pos.0 + 1)].kind == Inductive
+                {
                     members.push(self.declaration(false)?);
                 }
                 if members.is_empty() { return self.error("inductive declaration"); }
