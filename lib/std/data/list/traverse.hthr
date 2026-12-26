@@ -1,0 +1,185 @@
+// Partial traversal of a list with an `Option`-returning function.
+//
+// `xs.traverse_option(f)` applies `f` to every element and returns `Some(ys)`
+// when every call succeeds (connecting directly to `Forall2`), or `None` if
+// any element fails.
+import self::forall2;
+import self::list;
+import self::mem;
+import std::tactic::ground;
+
+// Cons an optional head onto an optional tail.
+fn Option::cons_onto<A>(ox: Option<A>, oxs: Option<List<A>>) → Option<List<A>> {
+    Option::map2(ox, oxs, λ x xs => [x, ..xs])
+}
+
+theorem Option::cons_onto_some<A>(x: A, xs: List<A>): Option::cons_onto(Some(x), Some(xs)) = Some([x, ..xs]) { Refl() }
+
+theorem Option::cons_onto_none_l<A>(oxs: Option<List<A>>): Option::cons_onto(None<A>, oxs) = None { Refl() }
+
+theorem Option::cons_onto_none_r<A>(ox: Option<A>): Option::cons_onto(ox, None<List<A>>) = None {
+    Option::map2_none_r(ox, λ x xs => [x, ..xs])
+}
+
+theorem Option::cons_onto_some_iff<A>({ ox: Option<A> }, { oxs: Option<List<A>> }, { ys: List<A> }):
+    Option::cons_onto(ox, oxs) = Some(ys) ↔ ∃ x: A, ∃ xs: List<A>, ox = Some(x) ∧ oxs = Some(xs) ∧ ys = [x, ..xs]
+{
+    ⟨
+        λ h => {
+            let ⟨x, xs, hx, hxs, hy⟩ := Option::map2_split(h);
+            ⟨x, xs, hx, hxs, hy.symm⟩
+        },
+        λ ⟨x, xs, hx, hxs, hy⟩ => by rw(hx, hxs, hy),
+    ⟩
+}
+
+namespace List {
+    // Apply `f` to each element, failing with `None` if any element returns `None`.
+    fn traverse_option<A, B>(xs: List<A>, f: A → Option<B>) → Option<List<B>> {
+        match xs {
+            [] => Some([]),
+            [x, ..rest] => Option::cons_onto(f(x), traverse_option(rest, f)),
+        }
+    }
+
+    // Collect a list of options into an option of a list.
+    fn sequence_option<A>(xs: List<Option<A>>) → Option<List<A>> { xs.traverse_option(λ o => o) }
+
+    theorem traverse_option_nil<A, B>(f: A → Option<B>): List::traverse_option([], f) = Some([]) { Refl() }
+
+    theorem traverse_option_cons<A, B>(x: A, xs: List<A>, f: A → Option<B>):
+        [x, ..xs].traverse_option(f) = Option::cons_onto(f(x), xs.traverse_option(f))
+    {
+        Refl()
+    }
+
+    theorem traverse_option_some_iff<A, B>({ xs: List<A> }, { f: A → Option<B> }, { ys: List<B> }):
+        xs.traverse_option(f) = Some(ys) ↔ Forall2(λ x y => f(x) = Some(y), xs, ys)
+    {
+        match xs generalizing (ys) {
+            [] => match ys {
+                [] => ⟨λ _ => Triv, λ _ => Refl()⟩,
+                [_, .._] => ⟨λ h => false_elim(nil_ne_cons(_, _, Option::some_inj(_, _, h))), λ h => false_elim(h)⟩,
+            },
+            [x, ..rest] with (ih) => match ys {
+                [] => ⟨
+                    λ h => {
+                        let ⟨_, _, _, _, eq⟩ := Option::cons_onto_some_iff.mp(h);
+                        false_elim(nil_ne_cons(_, _, eq))
+                    },
+                    λ h => false_elim(h),
+                ⟩,
+                [y, ..ys] => ⟨
+                    λ h => {
+                        let ⟨y0, ys0, hy, hys, eq⟩ := Option::cons_onto_some_iff.mp(h);
+                        have ey: y = y0 := by ground(eq);
+                        have eys: ys = ys0 := by ground(eq);
+                        rw(ey, eys);
+                        ⟨hy, ih(ys0).mp(hys)⟩
+                    },
+                    λ ⟨hy, hys⟩ => {
+                        have tail: rest.traverse_option(f) = Some(ys) := ih(ys).mpr(hys);
+                        by rw(traverse_option_cons(x, rest, f), hy, tail)
+                    },
+                ⟩,
+            },
+        }
+    }
+
+    theorem traverse_option_none_iff<A, B>({ xs: List<A> }, { f: A → Option<B> }):
+        xs.traverse_option(f) = None ↔ ∃ x ∈ xs, f(x) = None
+    {
+        match xs {
+            [] => ⟨λ h => Option::none_ne_some([], h.symm, _), λ ⟨_, m, _⟩ => false_elim(m)⟩,
+            [x, ..rest] with (ih) => Option::map2_none_iff.trans(⟨
+                λ h => match h {
+                    Inl(hx) => ⟨x, Inl(Refl()), hx⟩,
+                    Inr(hrest) => {
+                        let ⟨a, m, ha⟩ := ih.mp(hrest);
+                        ⟨a, Inr(m), ha⟩
+                    },
+                },
+                λ ⟨a, m, ha⟩ => match m {
+                    Inl(same) => {
+                        rw(same) in ha;
+                        Inl(ha)
+                    },
+                    Inr(later) => Inr(ih.mpr(⟨a, later, ha⟩)),
+                },
+            ⟩),
+        }
+    }
+
+    theorem traverse_option_append<A, B>(xs, ys: List<A>, f: A → Option<B>):
+        (xs ++ ys).traverse_option(f) = Option::map2(xs.traverse_option(f), ys.traverse_option(f), List::append)
+    {
+        match xs {
+            [] => match e: ys.traverse_option(f) {
+                None => e,
+                Some(_) => e,
+            },
+            [x, ..rest] with (ih) => {
+                have step: Option::cons_onto(f(x), (rest ++ ys).traverse_option(f)) = Option::map2(Option::cons_onto(f(x), rest.traverse_option(f)), ys.traverse_option(f), List::append) := {
+                    rw(ih);
+                    match f(x) {
+                        None => Refl(),
+                        Some(_) => match rest.traverse_option(f) {
+                            None => Refl(),
+                            Some(_) => match ys.traverse_option(f) {
+                                None => Refl(),
+                                Some(_) => Refl(),
+                            },
+                        },
+                    }
+                };
+                step
+            },
+        }
+    }
+
+    theorem traverse_option_map<A, B, C>(xs: List<A>, g: A → B, f: B → Option<C>):
+        xs.map(g).traverse_option(f) = xs.traverse_option(λ x => f(g(x)))
+    {
+        match xs {
+            [] => Refl(),
+            [x, ..rest] with (ih) => cong_fn(Option::cons_onto(f(g(x))), ih),
+        }
+    }
+
+    theorem traverse_option_some_fun<A, B>(xs: List<A>, f: A → B):
+        xs.traverse_option(λ x => Some(f(x))) = Some(xs.map(f))
+    {
+        match xs {
+            [] => Refl(),
+            [x, ..rest] with (ih) => cong_fn(Option::cons_onto(Some(f(x))), ih),
+        }
+    }
+
+    theorem traverse_option_is_some<A, B>(xs: List<A>, f: A → Option<B>):
+        xs.traverse_option(f).is_some() = xs.all(λ x => f(x).is_some())
+    {
+        match xs {
+            [] => Refl(),
+            [x, ..rest] with (ih) => {
+                rw(traverse_option_cons(x, rest, f), Option::cons_onto, Option::map2_is_some(f(x), rest.traverse_option(f), _), ih);
+                Refl()
+            },
+        }
+    }
+
+    theorem traverse_option_some_len<A, B>(
+        { xs: List<A> }, { f: A → Option<B> }, { ys: List<B> },
+        h: xs.traverse_option(f) = Some(ys),
+    ): ys.len() = xs.len() {
+        Forall2::len(traverse_option_some_iff.mp(h)).symm
+    }
+
+    theorem traverse_option_some_get<A, B>(
+        { xs: List<A> }, { f: A → Option<B> }, { ys: List<B> },
+        h: xs.traverse_option(f) = Some(ys),
+        { k: ℕ }, { x: A },
+        at: xs.get(k) = Some(x),
+    ): ∃ y: B, ys.get(k) = Some(y) ∧ f(x) = Some(y) {
+        Forall2::get(traverse_option_some_iff.mp(h), at)
+    }
+}

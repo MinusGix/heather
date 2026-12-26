@@ -1,0 +1,366 @@
+// Keyed lookup and key uniqueness on lists.
+//
+// Parameterized by a key extractor `key: A → K`, so the same API serves both
+// records carrying a key field (e.g. `λ p => p.name`) and association lists
+// `List<K × V>` (with `Pair::fst`).
+import self::list;
+import self::mem;
+import std::core::condition;
+import std::core::equality;
+import std::tactic::ground;
+
+// No two elements of `xs` have the same key.
+fn UniqueKeys<A, K>(xs: List<A>, key: A → K) → Sort {
+    match xs {
+        [] => Unit,
+        [x, ..rest] => (∀ y ∈ rest, key(y) ≠ key(x)) ∧ UniqueKeys(rest, key),
+    }
+}
+
+namespace List {
+    // First element of `xs` whose key equals `k`.
+    fn find_by<A, K: DecEq>(xs: List<A>, key: A → K, k: K) → Option<A> {
+        match xs {
+            [] => None,
+            [x, ..rest] => if key(x) = k { Some(x) } else { find_by(rest, key, k) },
+        }
+    }
+
+    // Whether any element of `xs` has key `k`.
+    fn has_key<A, K: DecEq>(xs: List<A>, key: A → K, k: K) → Bool {
+        match xs {
+            [] => false,
+            [x, ..rest] => if key(x) = k { true } else { has_key(rest, key, k) },
+        }
+    }
+
+    // Decidable check that no two elements of `xs` share a key.
+    fn unique_keys<A, K: DecEq>(xs: List<A>, key: A → K) → Bool {
+        match xs {
+            [] => true,
+            [x, ..rest] => ! has_key(rest, key, key(x)) && unique_keys(rest, key),
+        }
+    }
+
+    theorem has_key_iff<A, K: DecEq>(
+        { xs: List<A> }, { key: A → K }, { k: K },
+    ): xs.has_key(key, k) ↔ ∃ x ∈ xs, key(x) = k {
+        match xs {
+            [] => ⟨λ h => impossible_ft(h), λ ⟨_, m, _⟩ => false_elim(m)⟩,
+            [x, ..rest] with (ih) => if e: key(x) = k {
+                ⟨λ _ => ⟨x, Inl(Refl()), e⟩, λ _ => Refl()⟩
+            } else {
+                ⟨
+                    λ h => {
+                        let ⟨y, m, ek⟩ := ih.mp(h);
+                        ⟨y, Inr(m), ek⟩
+                    },
+                    λ ⟨y, m, ek⟩ => match m {
+                        Inl(same) => {
+                            rw(same) in ek;
+                            false_elim(e(ek))
+                        },
+                        Inr(later) => ih.mpr(⟨y, later, ek⟩),
+                    },
+                ⟩
+            },
+        }
+    }
+
+    theorem has_key_of_mem<A, K: DecEq>({ xs: List<A> }, { key: A → K }, { x: A }, m: x ∈ xs): xs.has_key(key, key(x)) {
+        has_key_iff.mpr(⟨x, m, Refl()⟩)
+    }
+
+    theorem has_key_of_get<A, K: DecEq>(
+        { xs: List<A> }, { key: A → K }, { i: ℕ }, { x: A },
+        at: xs.get(i) = Some(x),
+    ): xs.has_key(key, key(x)) {
+        has_key_of_mem(nth_mem(xs, i, x, at))
+    }
+
+    theorem has_key_append<A, K: DecEq>(xs, ys: List<A>, key: A → K, k: K):
+        (xs ++ ys).has_key(key, k) = (xs.has_key(key, k) || ys.has_key(key, k))
+    {
+        match xs {
+            [] => Refl(),
+            [x, ..rest] with (ih) => if e: key(x) = k { Refl() } else { ih },
+        }
+    }
+
+    theorem has_key_is_some_find_by<A, K: DecEq>(xs: List<A>, key: A → K, k: K):
+        xs.has_key(key, k) = xs.find_by(key, k).is_some()
+    {
+        match xs {
+            [] => Refl(),
+            [x, ..rest] with (ih) => if e: key(x) = k { Refl() } else { ih },
+        }
+    }
+
+    theorem not_has_key_find_none<A, K: DecEq>({ xs: List<A> }, { key: A → K }, { k: K }):
+        xs.has_key(key, k) = false ↔ xs.find_by(key, k) = None
+    {
+        rw(has_key_is_some_find_by(xs, key, k));
+        Option::is_some_false_iff
+    }
+
+    theorem find_by_none_iff<A, K: DecEq>({ xs: List<A> }, { key: A → K }, { k: K }):
+        xs.find_by(key, k) = None ↔ ∀ x ∈ xs, key(x) ≠ k
+    {
+        match xs {
+            [] => ⟨λ _ _ m => false_elim(m), λ _ => Refl()⟩,
+            [x, ..rest] with (ih) => if e: key(x) = k {
+                ⟨λ h => Option::none_ne_some(x, h.symm, _), λ all => false_elim(all(x, Inl(Refl()), e))⟩
+            } else {
+                ⟨
+                    λ h y m => match m {
+                        Inl(same) => {
+                            rw(same);
+                            e
+                        },
+                        Inr(later) => ih.mp(h)(y, later),
+                    },
+                    λ all => ih.mpr(λ y m => all(y, Inr(m))),
+                ⟩
+            },
+        }
+    }
+
+    theorem find_by_sound<A, K: DecEq>(
+        { xs: List<A> }, { key: A → K }, { k: K }, { x: A },
+        h: xs.find_by(key, k) = Some(x),
+    ): x ∈ xs ∧ key(x) = k {
+        match xs {
+            [] => Option::none_ne_some(x, h, _),
+            [y, ..rest] with (ih) => if e: key(y) = k {
+                have same: y = x := Option::some_inj(_, _, h);
+                rw(-same);
+                ⟨Inl(Refl()), e⟩
+            } else {
+                let ⟨m, ek⟩ := ih(h);
+                ⟨Inr(m), ek⟩
+            },
+        }
+    }
+
+    theorem find_by_mem<A, K: DecEq>(
+        { xs: List<A> }, { key: A → K }, { x: A },
+        u: UniqueKeys(xs, key),
+        m: x ∈ xs,
+    ): xs.find_by(key, key(x)) = Some(x) {
+        match xs {
+            [] => false_elim(m),
+            [y, ..rest] with (ih) => match m {
+                Inl(same) => {
+                    rw(same);
+                    if e: key(y) = key(y) { Refl() } else { false_elim(e(Refl())) }
+                },
+                Inr(later) => if e: key(y) = key(x) {
+                    false_elim(u.left(x, later, e.symm))
+                } else {
+                    ih(u.right, later)
+                },
+            },
+        }
+    }
+
+    theorem find_by_some_iff<A, K: DecEq>(
+        { xs: List<A> }, { key: A → K }, { k: K }, { x: A },
+        u: UniqueKeys(xs, key),
+    ): xs.find_by(key, k) = Some(x) ↔ x ∈ xs ∧ key(x) = k {
+        ⟨
+            find_by_sound,
+            λ ⟨m, ek⟩ => {
+                rw(-ek);
+                find_by_mem(u, m)
+            },
+        ⟩
+    }
+
+    theorem find_by_get<A, K: DecEq>(
+        { xs: List<A> }, { key: A → K }, { i: ℕ }, { x: A },
+        u: UniqueKeys(xs, key),
+        at: xs.get(i) = Some(x),
+    ): xs.find_by(key, key(x)) = Some(x) {
+        find_by_mem(u, nth_mem(xs, i, x, at))
+    }
+
+    theorem find_by_append<A, K: DecEq>(xs, ys: List<A>, key: A → K, k: K):
+        (xs ++ ys).find_by(key, k) = match xs.find_by(key, k) {
+            Some(x) => Some(x),
+            None => ys.find_by(key, k),
+        }
+    {
+        match xs {
+            [] => Refl(),
+            [x, ..rest] with (ih) => if e: key(x) = k { Refl() } else { ih },
+        }
+    }
+
+    theorem find_by_append_left<A, K: DecEq>(
+        { xs, ys: List<A> }, { key: A → K }, { k: K }, { x: A },
+        h: xs.find_by(key, k) = Some(x),
+    ): (xs ++ ys).find_by(key, k) = Some(x) {
+        rw(find_by_append(xs, ys, key, k), h);
+        Refl()
+    }
+
+    theorem find_by_append_right<A, K: DecEq>(
+        { xs, ys: List<A> }, { key: A → K }, { k: K },
+        h: xs.has_key(key, k) = false,
+    ): (xs ++ ys).find_by(key, k) = ys.find_by(key, k) {
+        have none: xs.find_by(key, k) = None := not_has_key_find_none.mp(h);
+        rw(find_by_append(xs, ys, key, k), none);
+        Refl()
+    }
+}
+
+namespace UniqueKeys {
+    theorem nil<A, K>({ key: A → K }): UniqueKeys([], key) { Triv }
+
+    theorem cons_iff<A, K>({ x: A }, { xs: List<A> }, { key: A → K }):
+        UniqueKeys([x, ..xs], key) ↔ (∀ y ∈ xs, key(y) ≠ key(x)) ∧ UniqueKeys(xs, key)
+    {
+        Iff::refl
+    }
+
+    theorem nodup_keys<A, K>({ xs: List<A> }, { key: A → K }): UniqueKeys(xs, key) ↔ NoDup(xs.map(key)) {
+        match xs {
+            [] => Iff::refl,
+            [x, ..rest] with (ih) => ⟨
+                λ u => (
+                    λ m => {
+                        let ⟨y, my, eq⟩ := Mem::map.mp(m);
+                        u.left(y, my, eq.symm)
+                    },
+                    ih.mp(u.right),
+                ),
+                λ nd => ⟨
+                    λ y my eq => nd.fst(Mem::map.mpr(⟨y, my, eq.symm⟩)),
+                    ih.mpr(nd.snd),
+                ⟩,
+            ⟩,
+        }
+    }
+
+    theorem unique_keys_iff<A, K: DecEq>({ xs: List<A> }, { key: A → K }): xs.unique_keys(key) ↔ UniqueKeys(xs, key) {
+        match xs {
+            [] => ⟨λ _ => Triv, λ _ => Refl()⟩,
+            [x, ..rest] with (ih) => {
+                have head: rest.has_key(key, key(x)).not() ↔ ∀ y ∈ rest, key(y) ≠ key(x) := ⟨
+                    λ h y m eq => {
+                        have found: rest.has_key(key, key(x)) := List::has_key_iff.mpr(⟨y, m, eq⟩);
+                        rw(found) in h;
+                        impossible_ft(h)
+                    },
+                    λ all => {
+                        have none: rest.find_by(key, key(x)) = None := List::find_by_none_iff.mpr(all);
+                        have f: rest.has_key(key, key(x)) = false := List::not_has_key_find_none.mpr(none);
+                        rw(f);
+                        Refl()
+                    },
+                ⟩;
+                Bool::and_true_iff(_, _).trans(iff_and_congr(head, ih))
+            },
+        }
+    }
+
+    theorem append_iff<A, K>({ xs, ys: List<A> }, { key: A → K }):
+        UniqueKeys(xs ++ ys, key) ↔ UniqueKeys(xs, key) ∧ UniqueKeys(ys, key) ∧ ∀ x ∈ xs, ∀ y ∈ ys, key(x) ≠ key(y)
+    {
+        match xs {
+            [] => ⟨λ u => ⟨Triv, u, λ _ m => false_elim(m)⟩, λ ⟨_, uy, _⟩ => uy⟩,
+            [x, ..rest] with (ih) => ⟨
+                λ u => {
+                    let ⟨ur, uy, cross⟩ := ih.mp(u.right);
+                    ⟨
+                        ⟨λ y m => u.left(y, Mem::left(m)), ur⟩,
+                            uy,
+                            λ a ma b mb eq => match ma {
+                                Inl(same) => {
+                                    rw(same) in eq;
+                                    u.left(b, Mem::right(mb), eq.symm)
+                                },
+                                Inr(later) => cross(a, later, b, mb, eq),
+                            },
+                    ⟩
+                },
+                λ ⟨ux, uy, cross⟩ => ⟨
+                    λ y m eq => match Mem::append.mp(m) {
+                        Inl(ml) => ux.left(y, ml, eq),
+                        Inr(mr) => cross(x, Inl(Refl()), y, mr, eq.symm),
+                    },
+                    ih.mpr(⟨ux.right, uy, λ a ma b mb => cross(a, Inr(ma), b, mb)⟩),
+                ⟩,
+            ⟩,
+        }
+    }
+
+    theorem unique_keys_append<A, K: DecEq>({ xs, ys: List<A> }, { key: A → K }):
+        (xs ++ ys).unique_keys(key) ↔ xs.unique_keys(key) ∧ ys.unique_keys(key) ∧ ∀ x ∈ xs, ∀ y ∈ ys, key(x) ≠ key(y)
+    {
+        unique_keys_iff.trans(append_iff).trans(iff_and_congr(unique_keys_iff.symm, iff_and_congr(unique_keys_iff.symm, Iff::refl)))
+    }
+
+    theorem mem_eq<A, K>(
+        { xs: List<A> }, { key: A → K },
+        u: UniqueKeys(xs, key),
+        { x, y: A },
+        mx: x ∈ xs,
+        my: y ∈ xs,
+        same_k: key(x) = key(y),
+    ): x = y {
+        match xs {
+            [] => false_elim(mx),
+            [z, ..rest] => match mx {
+                Inl(hx) => match my {
+                    Inl(hy) => hx.trans(hy.symm),
+                    Inr(ry) => {
+                        rw(hx) in same_k;
+                        false_elim(u.left(y, ry, same_k.symm))
+                    },
+                },
+                Inr(rx) => match my {
+                    Inl(hy) => {
+                        rw(hy) in same_k;
+                        false_elim(u.left(x, rx, same_k))
+                    },
+                    Inr(ry) => mem_eq(u.right, rx, ry, same_k),
+                },
+            },
+        }
+    }
+
+    theorem get_inj<A, K>(
+        { xs: List<A> }, { key: A → K },
+        u: UniqueKeys(xs, key),
+        { i, j: ℕ }, { x, y: A },
+        hi: xs.get(i) = Some(x),
+        hj: xs.get(j) = Some(y),
+        same_k: key(x) = key(y),
+    ): i = j ∧ x = y {
+        match xs {
+            [] => Option::none_ne_some(x, hi, _),
+            [z, ..rest] => match i {
+                0 => match j {
+                    0 => ⟨Refl(), Option::some_inj(_, _, hi.symm.trans(hj))⟩,
+                    j0 + 1 => {
+                        have hx: z = x := Option::some_inj(_, _, hi);
+                        rw(-hx) in same_k;
+                        false_elim(u.left(y, nth_mem(rest, j0, y, hj), same_k.symm))
+                    },
+                },
+                i0 + 1 => match j {
+                    0 => {
+                        have hy: z = y := Option::some_inj(_, _, hj);
+                        rw(-hy) in same_k;
+                        false_elim(u.left(x, nth_mem(rest, i0, x, hi), same_k))
+                    },
+                    j0 + 1 => {
+                        let ⟨eq_ij, eq_xy⟩ := get_inj(xs = rest, u.right, i = i0, j = j0, hi, hj, same_k);
+                        ⟨next_eq(eq_ij), eq_xy⟩
+                    },
+                },
+            },
+        }
+    }
+}

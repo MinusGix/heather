@@ -1,0 +1,343 @@
+// Pointwise relation `Forall2(R, xs, ys)` between two lists of equal length.
+//
+// Defined recursively on the two lists so it computes on concrete lists to a
+// conjunction of `R(x_i, y_i)` goals, while supporting indexed projection
+// (`Forall2::get`), construction from pointwise facts (`Forall2::of_get`),
+// monotonicity, append, map, symmetry, transitivity, and membership transfer.
+import self::list;
+import self::mem;
+import std::tactic::ground;
+
+// `R` holds pairwise between corresponding elements of `xs` and `ys`.
+fn Forall2<A, B>(R: A → B → Sort, xs: List<A>, ys: List<B>) → Sort {
+    match xs {
+        [] => match ys {
+            [] => Unit,
+            [_, .._] => False,
+        },
+        [x, ..xs_t] => match ys {
+            [] => False,
+            [y, ..ys_t] => R(x, y) ∧ Forall2(R, xs_t, ys_t),
+        },
+    }
+}
+
+fn List::Forall2<A, B>(R: A → B → Sort, xs: List<A>, ys: List<B>) → Sort {
+    std::data::list::forall2::Forall2(R, xs, ys)
+}
+
+namespace Forall2 {
+    theorem nil<A, B>({ R: A → B → Sort }): Forall2(R, [], []) { Triv }
+
+    theorem cons<A, B>(
+        { R: A → B → Sort }, { x: A }, { xs: List<A> }, { y: B }, { ys: List<B> },
+        head: R(x, y),
+        tail: Forall2(R, xs, ys),
+    ): Forall2(R, [x, ..xs], [y, ..ys]) {
+        ⟨head, tail⟩
+    }
+
+    theorem cons_iff<A, B>(
+        { R: A → B → Sort }, { x: A }, { xs: List<A> }, { y: B }, { ys: List<B> },
+    ): Forall2(R, [x, ..xs], [y, ..ys]) ↔ R(x, y) ∧ Forall2(R, xs, ys) {
+        Iff::refl
+    }
+
+    theorem nil_left_iff<A, B>({ R: A → B → Sort }, { ys: List<B> }): Forall2(R, [], ys) ↔ ys = [] {
+        match ys {
+            [] => ⟨λ _ => Refl(), λ _ => Triv⟩,
+            [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(_, _, h))⟩,
+        }
+    }
+
+    theorem nil_right_iff<A, B>({ R: A → B → Sort }, { xs: List<A> }): Forall2(R, xs, []) ↔ xs = [] {
+        match xs {
+            [] => ⟨λ _ => Refl(), λ _ => Triv⟩,
+            [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(_, _, h))⟩,
+        }
+    }
+
+    theorem len<A, B>(
+        { R: A → B → Sort }, { xs: List<A> }, { ys: List<B> },
+        h: Forall2(R, xs, ys),
+    ): xs.len() = ys.len() {
+        match xs {
+            [] => match ys {
+                [] => Refl(),
+                [_, .._] => false_elim(h),
+            },
+            [_, ..xs_t] => match ys {
+                [] => false_elim(h),
+                [_, ..ys_t] => next_eq(len(xs = xs_t, ys = ys_t, h.right)),
+            },
+        }
+    }
+
+    theorem get<A, B>(
+        { R: A → B → Sort }, { xs: List<A> }, { ys: List<B> },
+        h: Forall2(R, xs, ys),
+        { k: ℕ }, { x: A },
+        at: xs.get(k) = Some(x),
+    ): ∃ y: B, ys.get(k) = Some(y) ∧ R(x, y) {
+        match xs {
+            [] => Option::none_ne_some(x, at, _),
+            [x0, ..xs_t] => match ys {
+                [] => false_elim(h),
+                [y0, ..ys_t] => match k {
+                    0 => {
+                        have same: x0 = x := Option::some_inj(_, _, at);
+                        rw(-same);
+                        ⟨y0, Refl(), h.left⟩
+                    },
+                    k0 + 1 => get(xs = xs_t, ys = ys_t, h.right, k = k0, at),
+                },
+            },
+        }
+    }
+
+    theorem get_right<A, B>(
+        { R: A → B → Sort }, { xs: List<A> }, { ys: List<B> },
+        h: Forall2(R, xs, ys),
+        { k: ℕ }, { y: B },
+        at: ys.get(k) = Some(y),
+    ): ∃ x: A, xs.get(k) = Some(x) ∧ R(x, y) {
+        match xs {
+            [] => match ys {
+                [] => Option::none_ne_some(y, at, _),
+                [_, .._] => false_elim(h),
+            },
+            [x0, ..xs_t] => match ys {
+                [] => false_elim(h),
+                [y0, ..ys_t] => match k {
+                    0 => {
+                        have same: y0 = y := Option::some_inj(_, _, at);
+                        rw(-same);
+                        ⟨x0, Refl(), h.left⟩
+                    },
+                    k0 + 1 => get_right(xs = xs_t, ys = ys_t, h.right, k = k0, at),
+                },
+            },
+        }
+    }
+
+    theorem get_both<A, B>(
+        { R: A → B → Sort }, { xs: List<A> }, { ys: List<B> },
+        h: Forall2(R, xs, ys),
+        { k: ℕ }, { x: A }, { y: B },
+        hx: xs.get(k) = Some(x),
+        hy: ys.get(k) = Some(y),
+    ): R(x, y) {
+        let ⟨y0, at_y, rel⟩ := get(h, hx);
+        have same: y0 = y := Option::some_inj(_, _, at_y.symm.trans(hy));
+        rw(-same);
+        rel
+    }
+
+    theorem of_get<A, B>(
+        { R: A → B → Sort }, { xs: List<A> }, { ys: List<B> },
+        same_len: xs.len() = ys.len(),
+        each: ∀ k: ℕ, ∀ x: A, ∀ y: B, xs.get(k) = Some(x) → ys.get(k) = Some(y) → R(x, y),
+    ): Forall2(R, xs, ys) {
+        match xs {
+            [] => match ys {
+                [] => Triv,
+                [_, .._] => {
+                    have bad: False := by omega;
+                    false_elim(bad)
+                },
+            },
+            [x, ..xs_t] => match ys {
+                [] => {
+                    have bad: False := by omega;
+                    false_elim(bad)
+                },
+                [y, ..ys_t] => {
+                    have tail_len: xs_t.len() = ys_t.len() := by omega;
+                    ⟨
+                        each(0, x, y, Refl(), Refl()),
+                        of_get(xs = xs_t, ys = ys_t, tail_len, λ k a b hx hy => each(Succ(k), a, b, hx, hy)),
+                    ⟩
+                },
+            },
+        }
+    }
+
+    theorem mono<A, B>(
+        { R, S: A → B → Sort }, { xs: List<A> }, { ys: List<B> },
+        h: Forall2(R, xs, ys),
+        sub: ∀ x: A, ∀ y: B, R(x, y) → S(x, y),
+    ): Forall2(S, xs, ys) {
+        match xs {
+            [] => match ys {
+                [] => Triv,
+                [_, .._] => false_elim(h),
+            },
+            [x, ..xs_t] => match ys {
+                [] => false_elim(h),
+                [y, ..ys_t] => ⟨sub(x, y, h.left), mono(xs = xs_t, ys = ys_t, h.right, sub)⟩,
+            },
+        }
+    }
+
+    theorem append<A, B>(
+        { R: A → B → Sort }, { xs1, xs2: List<A> }, { ys1, ys2: List<B> },
+        h1: Forall2(R, xs1, ys1),
+        h2: Forall2(R, xs2, ys2),
+    ): Forall2(R, xs1 ++ xs2, ys1 ++ ys2) {
+        match xs1 {
+            [] => match ys1 {
+                [] => h2,
+                [_, .._] => false_elim(h1),
+            },
+            [_, ..xs_t] => match ys1 {
+                [] => false_elim(h1),
+                [_, ..ys_t] => ⟨h1.left, append(xs1 = xs_t, ys1 = ys_t, h1.right, h2)⟩,
+            },
+        }
+    }
+
+    theorem append_split<A, B>(
+        { R: A → B → Sort }, { xs1, xs2: List<A> }, { ys1, ys2: List<B> },
+        same_len: xs1.len() = ys1.len(),
+        h: Forall2(R, xs1 ++ xs2, ys1 ++ ys2),
+    ): Forall2(R, xs1, ys1) ∧ Forall2(R, xs2, ys2) {
+        match xs1 {
+            [] => match ys1 {
+                [] => ⟨Triv, h⟩,
+                [_, .._] => {
+                    have bad: False := by omega;
+                    false_elim(bad)
+                },
+            },
+            [_, ..xs_t] => match ys1 {
+                [] => {
+                    have bad: False := by omega;
+                    false_elim(bad)
+                },
+                [_, ..ys_t] => {
+                    have tail_len: xs_t.len() = ys_t.len() := by omega;
+                    let ⟨left, right⟩ := append_split(xs1 = xs_t, ys1 = ys_t, tail_len, h.right);
+                    ⟨⟨h.left, left⟩, right⟩
+                },
+            },
+        }
+    }
+
+    theorem map_left<A, B, C>(
+        { R: B → C → Sort }, { f: A → B }, { xs: List<A> }, { ys: List<C> },
+    ): Forall2(R, xs.map(f), ys) ↔ Forall2(λ x y => R(f(x), y), xs, ys) {
+        match xs {
+            [] => match ys {
+                [] => Iff::refl,
+                [_, .._] => Iff::refl,
+            },
+            [_, ..xs_t] => match ys {
+                [] => Iff::refl,
+                [_, ..ys_t] => iff_and_congr(Iff::refl, map_left(xs = xs_t, ys = ys_t)),
+            },
+        }
+    }
+
+    theorem map_right<A, B, C>(
+        { R: A → C → Sort }, { g: B → C }, { xs: List<A> }, { ys: List<B> },
+    ): Forall2(R, xs, ys.map(g)) ↔ Forall2(λ x y => R(x, g(y)), xs, ys) {
+        match xs {
+            [] => match ys {
+                [] => Iff::refl,
+                [_, .._] => Iff::refl,
+            },
+            [_, ..xs_t] => match ys {
+                [] => Iff::refl,
+                [_, ..ys_t] => iff_and_congr(Iff::refl, map_right(xs = xs_t, ys = ys_t)),
+            },
+        }
+    }
+
+    theorem symm<A, B>(
+        { R: A → B → Sort }, { xs: List<A> }, { ys: List<B> },
+        h: Forall2(R, xs, ys),
+    ): Forall2(λ y x => R(x, y), ys, xs) {
+        match xs {
+            [] => match ys {
+                [] => Triv,
+                [_, .._] => false_elim(h),
+            },
+            [_, ..xs_t] => match ys {
+                [] => false_elim(h),
+                [_, ..ys_t] => ⟨h.left, symm(xs = xs_t, ys = ys_t, h.right)⟩,
+            },
+        }
+    }
+
+    theorem trans<A, B, C>(
+        { R: A → B → Sort }, { S: B → C → Sort }, { T: A → C → Sort }, { xs: List<A> }, { ys: List<B> },
+        { zs: List<C> },
+        h1: Forall2(R, xs, ys),
+        h2: Forall2(S, ys, zs),
+        join: ∀ x: A, ∀ y: B, ∀ z: C, R(x, y) → S(y, z) → T(x, z),
+    ): Forall2(T, xs, zs) {
+        match xs {
+            [] => match ys {
+                [] => match zs {
+                    [] => Triv,
+                    [_, .._] => false_elim(h2),
+                },
+                [_, .._] => false_elim(h1),
+            },
+            [x, ..xs_t] => match ys {
+                [] => false_elim(h1),
+                [y, ..ys_t] => match zs {
+                    [] => false_elim(h2),
+                    [z, ..zs_t] =>
+                        ⟨join(x, y, z, h1.left, h2.left), trans(xs = xs_t, ys = ys_t, zs = zs_t, h1.right, h2.right, join)⟩,
+                },
+            },
+        }
+    }
+
+    theorem refl<A>({ R: A → A → Sort }, { xs: List<A> }, each: ∀ x ∈ xs, R(x, x)): Forall2(R, xs, xs) {
+        match xs {
+            [] => Triv,
+            [x, ..xs_t] => ⟨each(x, Inl(Refl())), refl(xs = xs_t, λ y m => each(y, Inr(m)))⟩,
+        }
+    }
+
+    theorem eq_iff<A>({ xs, ys: List<A> }): Forall2(λ x y => x = y, xs, ys) ↔ xs = ys {
+        match xs {
+            [] => match ys {
+                [] => ⟨λ _ => Refl(), λ _ => Triv⟩,
+                [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(nil_ne_cons(_, _, h))⟩,
+            },
+            [x, ..xs_t] => match ys {
+                [] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(_, _, h))⟩,
+                [y, ..ys_t] => ⟨
+                    λ h => {
+                        have tail: xs_t = ys_t := eq_iff(xs = xs_t, ys = ys_t).mp(h.right);
+                        by rw(h.left, tail)
+                    },
+                    λ h => ⟨by ground(h), eq_iff(xs = xs_t, ys = ys_t).mpr(by ground(h))⟩,
+                ⟩,
+            },
+        }
+    }
+
+    theorem mem_left<A, B>(
+        { R: A → B → Sort }, { xs: List<A> }, { ys: List<B> },
+        h: Forall2(R, xs, ys),
+        { x: A },
+        m: x ∈ xs,
+    ): ∃ y ∈ ys, R(x, y) {
+        let ⟨k, _, at_x⟩ := mem_to_nth(xs, x, m);
+        let ⟨y, at_y, rel⟩ := get(h, at_x);
+        ⟨y, nth_mem(ys, k, y, at_y), rel⟩
+    }
+
+    theorem mem_right<A, B>(
+        { R: A → B → Sort }, { xs: List<A> }, { ys: List<B> },
+        h: Forall2(R, xs, ys),
+        { y: B },
+        m: y ∈ ys,
+    ): ∃ x ∈ xs, R(x, y) {
+        mem_left(symm(h), m)
+    }
+}
