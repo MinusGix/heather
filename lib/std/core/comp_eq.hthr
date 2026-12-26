@@ -1,0 +1,308 @@
+// Computational `Refl`-reducing equality (`CompEq`) and 2-index dependent transport.
+//
+// Unlike `DecEq`, whose equality proof may come from an opaque decision procedure,
+// `CompEq::eq_opt(a, b)` computes to `Some(Refl())` on equal closed values so that
+// transporting a dependent value along it does not get stuck during conversion.
+import self::bool;
+import self::option;
+import self::pair;
+import std::data::list::core;
+
+// Types with a computational equality test that reduces to `Some(Refl())` on the diagonal.
+class CompEq<A> {
+    eq_opt: (a, b: A) → Option<a = b>,
+    eq_opt_refl: (a: A) → eq_opt(a, a) = Some(Refl()),
+}
+
+namespace CompEq {
+    // Lift a computational equality proof through a unary function.
+    // Computes to `Some(Refl())` on `Some(Refl())`.
+    fn lift1<A, B>(f: A → B, { a, b: A }, p: Option<a = b>) → Option<f(a) = f(b)> {
+        p.map(λ h => J(λ(x: A, _: a = x) => f(a) = f(x), Refl(), h))
+    }
+
+    theorem lift1_some_refl<A, B>(f: A → B, a: A): lift1(f, Some(Refl(a))) = Some(Refl()) { Refl() }
+
+    theorem lift1_none<A, B>(f: A → B, { a, b: A }): lift1(f, None<a = b>) = None { Refl() }
+
+    theorem lift1_refl<A, B>(
+        f: A → B, { a: A }, { p: Option<a = a> },
+        h: p = Some(Refl()),
+    ): lift1(f, p) = Some(Refl()) {
+        by rw(h)
+    }
+
+    // Lift two computational equality proofs through a binary function using `Option::map2`.
+    // Computes to `Some(Refl())` on `(Some(Refl()), Some(Refl()))`.
+    fn lift2<A, B, C>(
+        f: A → B → C,
+        { a, a': A },
+        { b, b': B },
+        p: Option<a = a'>,
+        q: Option<b = b'>,
+    ) → Option<f(a, b) = f(a', b')> {
+        Option::map2(
+            p,
+            q,
+            λ hp hq => J(λ(x: A, _: a = x) => f(a, b) = f(x, b'), J(λ(y: B, _: b = y) => f(a, b) = f(a, y), Refl(), hq), hp),
+        )
+    }
+
+    theorem lift2_some_refl<A, B, C>(f: A → B → C, a: A, b: B): lift2(f, Some(Refl(a)), Some(Refl(b))) = Some(Refl()) {
+        Refl()
+    }
+
+    theorem lift2_refl<A, B, C>(
+        f: A → B → C, { a: A }, { b: B }, { p: Option<a = a> }, { q: Option<b = b> },
+        hp: p = Some(Refl()), hq: q = Some(Refl()),
+    ): lift2(f, p, q) = Some(Refl()) {
+        by rw(hp, hq)
+    }
+
+    // Lift an element-wise computational equality test to lists.
+    fn lift_list<A>(eq: (a, b: A) → Option<a = b>, xs: List<A>) → (ys: List<A>) → Option<xs = ys> {
+        match xs {
+            [] => λ ys => match ys {
+                [] => Some(Refl()),
+                [_, .._] => None,
+            },
+            [x, ..xs] with (ih) => λ ys => match ys {
+                [] => None,
+                [y, ..ys] => lift2(λ h t => [h, ..t], eq(x, y), ih(ys)),
+            },
+        }
+    }
+
+    theorem lift_list_refl<A>(
+        eq: (a, b: A) → Option<a = b>,
+        refl: (a: A) → eq(a, a) = Some(Refl()),
+        xs: List<A>,
+    ): lift_list(eq, xs)(xs) = Some(Refl()) {
+        match xs {
+            [] => Refl(),
+            [x, ..xs] with (ih) => lift2_refl(λ h t => [h, ..t], refl(x), ih),
+        }
+    }
+
+    // Equal values always produce a `Some` witness.
+    theorem is_some_of_eq<A: CompEq>({ a, b: A }, h: a = b): Option::IsSome(A.eq_opt(a, b)) {
+        J(λ(x: A, _: a = x) => Option::IsSome(A.eq_opt(a, x)), Option::is_some_of_eq_some(A.eq_opt(a, a), Refl(), A.eq_opt_refl(a)), h)
+    }
+
+    fn extract_some<A>(o: Option<A>) → Squash(Option::IsSome(o)) → A {
+        match o {
+            None => λ h => false_elim(UnsquashEmpty(h)),
+            Some(x) => λ _ => x,
+        }
+    }
+
+    // Recover an explicit equality proof from a squashed one via `CompEq`.
+    fn recover<A: CompEq>({ a, b: A }, q: ∥a = b∥) → a = b {
+        extract_some(A.eq_opt(a, b), squash_map(q, is_some_of_eq))
+    }
+
+    // ## Concrete comparison functions
+
+    fn bool_eq_opt(a, b: Bool) → Option<a = b> {
+        match a {
+            false => match b {
+                false => Some(Refl()),
+                true => None,
+            },
+            true => match b {
+                false => None,
+                true => Some(Refl()),
+            },
+        }
+    }
+
+    fn nat_eq_opt(n: ℕ) → (m: ℕ) → Option<n = m> {
+        match n {
+            0 => λ m => match m {
+                0 => Some(Refl()),
+                _ + 1 => None,
+            },
+            n + 1 with (ih) => λ m => match m {
+                0 => None,
+                m + 1 => lift1(λ k => Succ(k), ih(m)),
+            },
+        }
+    }
+
+    theorem nat_eq_opt_refl(n: ℕ): nat_eq_opt(n)(n) = Some(Refl()) {
+        match n {
+            0 => Refl(),
+            n + 1 with (ih) => lift1_refl(λ k => Succ(k), ih),
+        }
+    }
+
+    fn option_eq_opt<A: CompEq>(o1, o2: Option<A>) → Option<o1 = o2> {
+        match o1 {
+            None => match o2 {
+                None => Some(Refl()),
+                Some(_) => None,
+            },
+            Some(a) => match o2 {
+                None => None,
+                Some(b) => lift1(λ x => Some(x), A.eq_opt(a, b)),
+            },
+        }
+    }
+
+    theorem option_eq_opt_refl<A: CompEq>(o: Option<A>): option_eq_opt(o, o) = Some(Refl()) {
+        match o {
+            None => Refl(),
+            Some(a) => lift1_refl(λ x => Some(x), A.eq_opt_refl(a)),
+        }
+    }
+
+    fn pair_eq_opt<A: CompEq, B: CompEq>(p1, p2: A × B) → Option<p1 = p2> {
+        lift2(λ a b => (a, b), A.eq_opt(p1.fst, p2.fst), B.eq_opt(p1.snd, p2.snd))
+    }
+
+    theorem pair_eq_opt_refl<A: CompEq, B: CompEq>(p: A × B): pair_eq_opt(p, p) = Some(Refl()) {
+        lift2_refl(λ a b => (a, b), A.eq_opt_refl(p.fst), B.eq_opt_refl(p.snd))
+    }
+}
+
+instance CompEq<Unit> {
+    eq_opt := λ _ _ => Some(Refl()),
+    eq_opt_refl := λ _ => Refl(),
+}
+
+instance CompEq<Bool> {
+    eq_opt := CompEq::bool_eq_opt,
+    eq_opt_refl := λ a => match a {
+        false => Refl(),
+        true => Refl(),
+    },
+}
+
+instance CompEq<ℕ> {
+    eq_opt := λ a b => CompEq::nat_eq_opt(a)(b),
+    eq_opt_refl := CompEq::nat_eq_opt_refl,
+}
+
+instance<A: CompEq> CompEq<List<A>> {
+    eq_opt := λ xs ys => CompEq::lift_list(A.eq_opt, xs)(ys),
+    eq_opt_refl := CompEq::lift_list_refl(A.eq_opt, A.eq_opt_refl),
+}
+
+instance<A: CompEq> CompEq<Option<A>> {
+    eq_opt := CompEq::option_eq_opt,
+    eq_opt_refl := CompEq::option_eq_opt_refl,
+}
+
+instance<A: CompEq, B: CompEq> CompEq<A × B> {
+    eq_opt := CompEq::pair_eq_opt,
+    eq_opt_refl := CompEq::pair_eq_opt_refl,
+}
+
+// ## 2-index dependent transport
+
+// Transport a value across equalities in two dependent indices.
+// Universe-polymorphic so it serves both data families (`Sort(0)`) and predicate families (`Sort(1)`).
+fn transport2.[u]<A, B>(F: A → B → Sort(u), { a, a': A }, { b, b': B }, p: a = a', q: b = b', x: F(a, b)) → F(a', b') {
+    J(λ(y: B, _: b = y) => F(a', y), J(λ(z: A, _: a = z) => F(z, b), x, p), q)
+}
+
+theorem transport2_refl.[u]<A, B>(
+    F: A → B → Sort(u), { a: A }, { b: B }, x: F(a, b),
+): transport2(F, Refl(a), Refl(b), x) = x {
+    Refl()
+}
+
+// Option-lifted 2-index transport using `Option::map2`.
+// Computes to `Some(x)` on `(Some(Refl()), Some(Refl()))`.
+fn transport2_opt<A, B>(
+    F: A → B → Sort,
+    { a, a': A },
+    { b, b': B },
+    p: Option<a = a'>,
+    q: Option<b = b'>,
+    x: F(a, b),
+) → Option<F(a', b')> {
+    Option::map2(p, q, λ hp hq => transport2(F, hp, hq, x))
+}
+
+theorem transport2_opt_refl<A, B>(F: A → B → Sort, { a: A }, { b: B }, x: F(a, b)):
+    transport2_opt(F, Some(Refl(a)), Some(Refl(b)), x) = Some(x)
+{
+    Refl()
+}
+
+// Fallback-based 2-index transport at any universe level (useful for `Sort(1)` families
+// such as relation/predicate transport that cannot live inside `Option`).
+fn transport2_or.[u]<A, B>(
+    F: A → B → Sort(u),
+    { a, a': A },
+    { b, b': B },
+    p: Option<a = a'>,
+    q: Option<b = b'>,
+    x: F(a, b),
+    fallback: F(a', b'),
+) → F(a', b') {
+    match p {
+        None => fallback,
+        Some(hp) => match q {
+            None => fallback,
+            Some(hq) => transport2(F, hp, hq, x),
+        },
+    }
+}
+
+theorem transport2_or_refl.[u]<A, B>(F: A → B → Sort(u), { a: A }, { b: B }, x, fallback: F(a, b)):
+    transport2_or(F, Some(Refl(a)), Some(Refl(b)), x, fallback) = x
+{
+    Refl()
+}
+
+// Simultaneous 2-index `J`-eliminator: discharges two equalities to `(Refl(), Refl())` in one step.
+theorem eq2_elim.[u]<A, B>(
+    { a, a': A }, { b, b': B }, P: (x: A) → (y: B) → (a = x) → (b = y) → Sort(u), p: a = a', q: b = b',
+    base: P(a, b, Refl(), Refl()),
+): P(a', b', p, q) {
+    J(λ(x: A, hp: a = x) => P(x, b', hp, q), J(λ(y: B, hq: b = y) => P(a, y, Refl(), hq), base, q), p)
+}
+
+// Case-split and simultaneously eliminate two optional equalities.
+theorem eq2_opt_elim.[u]<A, B>(
+    { a, a': A }, { b, b': B }, P: (x: A) → (y: B) → Option<a = x> → Option<b = y> → Sort(u), p: Option<a = a'>,
+    q: Option<b = b'>,
+    none_l: P(a', b', None, q),
+    none_r: (hp: a = a') → P(a', b', Some(hp), None),
+    both: P(a, b, Some(Refl()), Some(Refl())),
+): P(a', b', p, q) {
+    match p {
+        None => none_l,
+        Some(hp) => match q {
+            None => none_r(hp),
+            Some(hq) => eq2_elim(λ x y ex ey => P(x, y, Some(ex), Some(ey)), hp, hq, both),
+        },
+    }
+}
+
+// Eliminate a successful `transport2_opt` into any dependent property `P(a', b', y)`.
+theorem transport2_opt_elim.[u]<A, B>(
+    { a, a': A }, { b, b': B }, F: A → B → Sort, P: (x: A) → (y: B) → F(x, y) → Sort(u), p: Option<a = a'>,
+    q: Option<b = b'>, x: F(a, b), y: F(a', b'),
+    h: transport2_opt(F, p, q, x) = Some(y),
+    base: P(a, b, x),
+): P(a', b', y) {
+    eq2_opt_elim(
+        λ x' y' op oq => (z: F(x', y')) → transport2_opt(F, op, oq, x) = Some(z) → P(x', y', z),
+        p,
+        q,
+        λ z h => ElimEmpty(λ _ => P(a', b', z), Option::is_some_of_eq_some(None, z, h)),
+        λ _ z h => ElimEmpty(λ _ => P(a', b', z), Option::is_some_of_eq_some(None, z, h)),
+        λ z h => J(λ(w: F(a, b), _: x = w) => P(a, b, w), base, Option::some_inj(x, z, h)),
+    )(y, h)
+}
+
+// ## Computational sanity checks
+
+theorem CompEq::bool_computes: Bool.eq_opt(true, true) = Some(Refl()) { Refl() }
+
+theorem CompEq::nat_computes: ℕ.eq_opt(3, 3) = Some(Refl()) { Refl() }
+
+theorem CompEq::list_computes: List<ℕ>.eq_opt([1, 2, 3], [1, 2, 3]) = Some(Refl()) { Refl() }

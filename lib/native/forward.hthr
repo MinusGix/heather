@@ -1,0 +1,206 @@
+// Generic identity-argument forwarding and `Given` wrapper builders for native routines.
+//
+// Builds positional place tuples `0..n-1` (`Places::identity`), identity return routes
+// (`Routes::identity`), forwarding code (`Code::forward`), and complete `NativeCode`
+// certificates (`NativeCode::forward`, `NativeCode::forward_given`) once for any signature.
+import std::core;
+import std::num::nat;
+import self::table;
+import self::value;
+import self::scope;
+import self::code;
+import self::given;
+import self::program;
+import self::native;
+
+namespace Native {
+    // ## Identity places
+
+    // Positional places `ts.size, ts.size + 1, ...` for parameters `us` pushed onto `ts`.
+    fn Places::identity_from(us: List<Ty>) → (ts: Scope) → Places(Table::push_all(us)(ts), us) {
+        match us {
+            [] => λ _ => (),
+            [u, ..rest] with (ih) => λ ts => (over(rest)(ts.push(u), u, newest::<ts, u>), ih(ts.push(u))),
+        }
+    }
+
+    // Positional places `0, 1, ..., us.len() - 1` in the initial scope `Table::of_list(us)`.
+    fn Places::identity(us: List<Ty>) → Places(Table::of_list(us), us) { Places::identity_from(us)(Table::empty) }
+
+    theorem read_identity_from(us: List<Ty>):
+        (ts: Scope)
+            → (e: Env(ts))
+            → (v: Vals(us))
+            → read(us, push_vals(us)(ts, e, v))(Places::identity_from(us)(ts)) = v
+    {
+        match us {
+            [] => λ _ _ v => match v {
+                Triv => Refl(),
+            },
+            [u, ..rest] with (ih) =>
+                λ ts e v => both_same(look_over(rest)(ts.push(u), u, newest::<ts, u>, push(e, v.fst), v.snd).trans(look_newest(e, v.fst)), ih(ts.push(u), push(e, v.fst), v.snd)),
+        }
+    }
+
+    theorem read_identity(us: List<Ty>, v: Vals(us)): read(us, start(us, v))(Places::identity(us)) = v {
+        read_identity_from(us)(Table::empty, no_values, v)
+    }
+
+    // ## Identity routes
+
+    fn Routes::shift(u: List<Ty>, outs, os: Ways) → Routes(outs, os) → Routes([u, ..outs], os) {
+        match os {
+            [] => λ _ => (),
+            [o, .._] with (ih) => λ ls => (In::there(outs, o, u, ls.fst), ih(ls.snd)),
+        }
+    }
+
+    // Route every way of `outs` to itself.
+    fn Routes::identity(outs: Ways) → Routes(outs, outs) {
+        match outs {
+            [] => (),
+            [o, ..rest] with (ih) => (In::here(rest, o), Routes::shift(o, rest, rest)(ih)),
+        }
+    }
+
+    theorem route_shift(u: List<Ty>, outs, os: Ways):
+        (ls: Routes(outs, os))
+            → (x: Left(os))
+            → route([u, ..outs], os)(Routes::shift(u, outs, os)(ls), x) = Inr(route(outs, os)(ls, x))
+    {
+        match os {
+            [] => λ _ x => false_elim(x),
+            [o, ..rest] with (ih) => λ ls x => match x {
+                Inl(_) => Refl(),
+                Inr(y) => ih(ls.snd, y),
+            },
+        }
+    }
+
+    theorem route_identity(outs: Ways): (x: Left(outs)) → route(outs, outs)(Routes::identity(outs), x) = x {
+        match outs {
+            [] => λ x => false_elim(x),
+            [o, ..rest] with (ih) => λ x => match x {
+                Inl(_) => Refl(),
+                Inr(y) => route_shift(o, rest, rest)(Routes::identity(rest), y).trans(by rw(ih(y))),
+            },
+        }
+    }
+
+    // ## Forwarding code and semantics
+
+    // A routine with this number and the same parameters and return ways as `target`.
+    fn Routine::forwarding(number: ℕ, target: Routine) → Routine { Routine::mk(number, target.params, target.ways) }
+
+    // Forward all parameters to `target` and route all return ways unchanged.
+    fn Code::forward(target: Routine) → Code(target.ways, Table::of_list(target.params)) {
+        Code::call(target.ways, Table::of_list(target.params), target, Places::identity(target.params), Routes::identity(target.ways))
+    }
+
+    theorem forward_goes(
+        D: Does, target: Routine, v: Vals(target.params), x: Left(target.ways),
+        runs: D(target, v, x),
+    ): Goes(D, target.ways, Table::of_list(target.params), Code::forward(target))(start(target.params, v), x) {
+        ⟨x, (along(λ w => D(target, w, x), read_identity(target.params, v).symm, runs), route_identity(target.ways)(x))⟩
+    }
+
+    theorem forward_returns(
+        p: Program, number: ℕ, target: Routine,
+        found: p(Routine::forwarding(number, target)) = Some(Code::forward(target)),
+        v: Vals(target.params), x: Left(target.ways),
+        runs: Returns(p)(target, v, x),
+    ): Returns(p)(Routine::forwarding(number, target), v, x) {
+        returns_right(p, Routine::forwarding(number, target), Code::forward(target), found, v, x, forward_goes(Returns(p), target, v, x, runs))
+    }
+
+    // ## `NativeCode` forwarding builders
+
+    // Post-compose the continuation of `Implements` along any implication.
+    theorem Implements::map.[u, v]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
+        (K: Vals(ps) → Left(ways) → Sort(u))
+            → (L: Vals(ps) → Left(ways) → Sort(v))
+            → ((w: Vals(ps)) → (r: Left(ways)) → K(w, r) → L(w, r))
+            → (f: A)
+            → Implements(how)(f, K)
+            → Implements(how)(f, L)
+    {
+        match how {
+            takes(T, us, put, B, ps, ways, _) with (rest) =>
+                λ K L step f h x s => rest(x)(λ w r => K(joined(us, ps)(put(x), w), r), λ w r => L(joined(us, ps)(put(x), w), r), λ w r => step(joined(us, ps)(put(x), w), r), f(x), h(x, s)),
+            knows(T, B, ps, ways, _) with (rest) => λ K L step f h x => rest(x)(K, L, step, f(x), h(x)),
+            gives(R, ways, out) => λ K L step f h => step((), out(f), h),
+        }
+    }
+
+    // Build a `NativeCode` for `f` that forwards all arguments unchanged to `target`.
+    fn NativeCode::forward(
+        { A: Sort },
+        { f: A },
+        number: ℕ,
+        target: Routine,
+        how: Passing(A, target.params, target.ways),
+        needs: Program → Sort,
+        runs: (p: Program) → needs(p) → Implements(how)(f, λ v r => Returns(p)(target, v, r)),
+    ) → NativeCode(A, f) {
+        let routine := Routine::forwarding(number, target);
+        NativeCode::mk(
+            routine,
+            how,
+            Code::forward(target),
+            needs,
+            λ p found has => Implements::map(how)(λ v r => Returns(p)(target, v, r), λ v r => Returns(p)(routine, v, r), λ v r h => forward_returns(p, number, target, found, v, r, h), f, runs(p, has)),
+        )
+    }
+
+    // Build a `NativeCode` for `f` that forwards directly to a hand-written `Given` routine
+    // (such as a `LinuxCall`), requiring only a proof that `c.does()(v) = Some(result)`.
+    fn NativeCode::forward_given(
+        { A: Sort },
+        { f: A },
+        number: ℕ,
+        c: Given,
+        how: Passing(A, c.params(), c.ways()),
+        does: Implements(how)(f, λ v r => c.does()(v) = Some(r)),
+    ) → NativeCode(A, f) {
+        NativeCode::forward(
+            number,
+            c.routine(),
+            how,
+            λ p => Leaves(p, c),
+            λ p left => Implements::map(how)(λ v r => c.does()(v) = Some(r), λ v r => Returns(p)(c.routine(), v, r), λ v r h => given_returns(c, p, left, v, r, h), f, does),
+        )
+    }
+
+    // ## Helpers for `LinuxCall` specifications
+
+    // When a call's duty holds, `k.does()(v)` reduces to `Some(k.done()(v))`.
+    theorem LinuxCall::does_when(
+        k: LinuxCall, v: Vals(k.params()),
+        ok: k.duty()(v) = true,
+    ): k.does()(v) = Some(k.done()(v)) {
+        rw(LinuxCall::does);
+        by rw(ok)
+    }
+
+    // Prove `k.does()(v) = Some(r)` from its duty check and `k.done()(v) = r`.
+    theorem LinuxCall::does_of(
+        k: LinuxCall, v: Vals(k.params()), { r: Left(k.ways()) },
+        ok: k.duty()(v) = true,
+        is: k.done()(v) = r,
+    ): k.does()(v) = Some(r) {
+        LinuxCall::does_when(k, v, ok).trans(by rw(is))
+    }
+
+    // Split a `LinuxCall::done` proof into the allowed and refused branches.
+    theorem LinuxCall::done_cases(
+        k: LinuxCall, v: Vals(k.params()), { r: Left(k.ways()) },
+        asked: k.allowed()(v) = true → k.answered()(v) = r,
+        not_asked: k.allowed()(v) = false → k.refused()(v) = r,
+    ): k.done()(v) = r {
+        rw(LinuxCall::done);
+        match h: k.allowed()(v) {
+            true => asked(h),
+            false => not_asked(h),
+        }
+    }
+}
