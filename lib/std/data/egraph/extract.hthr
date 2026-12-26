@@ -36,7 +36,7 @@ struct EChildren<Op> {
 fn eg_extract_kids<Op, R>(ids: List<ℕ>, g: EGraph<Op, R>, t: DataNatMap<EChoice<Op>>) → Option<EChildren<Op>> {
     match ids {
         [] => Some(EChildren::mk(NoTerms<Op>, 0)),
-        [i, ..rest] with (ih) => match nat_map_get(t, eg_find(g, i)) {
+        [i, ..rest] with (ih) => match nat_map_get(t, g.find(i)) {
             None => None,
             Some(x) => match ih {
                 None => None,
@@ -63,11 +63,11 @@ fn eg_extract_step<Op, R>(
     w: Op → ℕ,
     prev, t: DataNatMap<EChoice<Op>>,
 ) → DataNatMap<EChoice<Op>> {
-    match eg_node(g, i) {
+    match g.node(i) {
         None => t,
         Some(n) => match eg_extract_kids(n.kids, g, prev) {
             None => t,
-            Some(xs) => eg_offer(t, eg_find(g, i), EChoice::mk(n.op, xs.terms, w(n.op) + xs.cost)),
+            Some(xs) => eg_offer(t, g.find(i), EChoice::mk(n.op, xs.terms, w(n.op) + xs.cost)),
         },
     }
 }
@@ -87,19 +87,19 @@ fn eg_extract_round<Op, R>(
 fn eg_extract_table<Op, R>(depth: ℕ, g: EGraph<Op, R>, w: Op → ℕ) → DataNatMap<EChoice<Op>> {
     match depth {
         0 => nat_map_empty<EChoice<Op>>,
-        k + 1 with (ih) => eg_extract_round(eg_node_ids(g), g, w, ih, ih),
+        k + 1 with (ih) => eg_extract_round(g.node_ids(), g, w, ih, ih),
     }
 }
 
 fn eg_extract<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, root: ℕ) → Option<EChoice<Op>> {
-    nat_map_get(eg_extract_table(eg_size(g), g, w), eg_find(g, root))
+    nat_map_get(eg_extract_table(g.size(), g, w), g.find(root))
 }
 
 theorem eg_extract_same<Op, R>(
     g: EGraph<Op, R>, w: Op → ℕ, u, v: ℕ,
-    h: eg_find(g, u) = eg_find(g, v),
+    h: g.find(u) = g.find(v),
 ): eg_extract(g, w, u) = eg_extract(g, w, v) {
-    cong(nat_map_get(eg_extract_table(eg_size(g), g, w)), eg_find(g, u), eg_find(g, v), h)
+    cong(nat_map_get(eg_extract_table(g.size(), g, w)), g.find(u), g.find(v), h)
 }
 
 fn eg_choice_price<Op>(x: Option<EChoice<Op>>) → Option<ℕ> { x.map(λ(y: EChoice<Op>) => y.cost) }

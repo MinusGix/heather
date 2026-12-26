@@ -33,6 +33,6 @@ theorem eg_offer_other<Op>(
 theorem eg_woken_uses_change<Op, R>(
     b: EGraph<Op, R>, ids: List<ℕ>, old, next: DataNatMap<EChoice<Op>>, i: ℕ,
     h: Mem(i, eg_wake(b, ids, old, next)),
-): eg_uses(b, eg_finds(b, ids).filter(eg_changed(old, next)), i) {
-    eg_parent_uses(b, eg_finds(b, ids).filter(eg_changed(old, next)), i, h)
+): eg_uses(b, b.finds(ids).filter(eg_changed(old, next)), i) {
+    eg_parent_uses(b, b.finds(ids).filter(eg_changed(old, next)), i, h)
 }

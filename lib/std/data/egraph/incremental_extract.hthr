@@ -13,9 +13,9 @@ struct EDelta<Op> {
 fn eg_carry<Op, R>(ids: List<ℕ>, g, b: EGraph<Op, R>, prev, t: DataNatMap<EChoice<Op>>) → DataNatMap<EChoice<Op>> {
     match ids generalizing (t) {
         [] => t,
-        [i, ..rest] with (ih) => match nat_map_get(prev, eg_find(g, i)) {
+        [i, ..rest] with (ih) => match nat_map_get(prev, g.find(i)) {
             None => ih(t),
-            Some(x) => ih(eg_offer(t, eg_find(b, i), x)),
+            Some(x) => ih(eg_offer(t, b.find(i), x)),
         },
     }
 }
@@ -35,7 +35,7 @@ fn eg_changed<Op>(old, next: DataNatMap<EChoice<Op>>, c: ℕ) → Bool {
 }
 
 fn eg_wake<Op, R>(b: EGraph<Op, R>, ids: List<ℕ>, old, next: DataNatMap<EChoice<Op>>) → List<ℕ> {
-    eg_parents(b, eg_finds(b, ids).filter(eg_changed(old, next)))
+    eg_parents(b, b.finds(ids).filter(eg_changed(old, next)))
 }
 
 fn eg_propagate<Op, R>(
@@ -48,7 +48,7 @@ fn eg_propagate<Op, R>(
 ) → EDelta<Op> {
     match fuel generalizing (ids, t, visits) {
         0 =>
-            choose(ids.is_nil(), EDelta::mk(t, visits, false), EDelta::mk(eg_extract_table(eg_size(b), b, w), visits + mul(eg_size(b), eg_size(b)), true)),
+            choose(ids.is_nil(), EDelta::mk(t, visits, false), EDelta::mk(eg_extract_table(b.size(), b, w), visits + mul(b.size(), b.size()), true)),
         k + 1 with (ih) => match ids {
             [] => EDelta::mk(t, visits, false),
             [i, ..rest] => {
@@ -60,7 +60,7 @@ fn eg_propagate<Op, R>(
 }
 
 fn eg_update_costs<Op, R>(g, b: EGraph<Op, R>, w: Op → ℕ, prev: DataNatMap<EChoice<Op>>) → EDelta<Op> {
-    eg_propagate(Succ(eg_size(b)), b, w, eg_node_ids(b), eg_carry(eg_node_ids(g), g, b, prev, prev), 0)
+    eg_propagate(Succ(b.size()), b, w, b.node_ids(), eg_carry(g.node_ids(), g, b, prev, prev), 0)
 }
 
 theorem eg_no_work<Op, R>(
@@ -74,6 +74,6 @@ theorem eg_no_work<Op, R>(
 
 theorem eg_wake_bound<Op, R>(
     b: EGraph<Op, R>, ids: List<ℕ>, old, next: DataNatMap<EChoice<Op>>,
-): eg_wake(b, ids, old, next).len() <= eg_size(b) {
-    eg_parents_bound(b, eg_finds(b, ids).filter(eg_changed(old, next)))
+): eg_wake(b, ids, old, next).len() <= b.size() {
+    eg_parents_bound(b, b.finds(ids).filter(eg_changed(old, next)))
 }

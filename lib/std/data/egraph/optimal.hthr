@@ -8,13 +8,13 @@ fn EgFits<Op, R>(ts: ETerms<Op>, g: EGraph<Op, R>, ids: List<ℕ>) → Sort {
         MoreTerms(op, kids, rest) with (ik, ir) => match ids {
             [] => Empty,
             [r, ..rs] =>
-                ∃ i: ℕ, ∃ ks: List<ℕ>, Mem(i, eg_node_ids(g)) × (eg_node(g, i) = Some(ENode::mk(op, ks))) × (eg_find(g, i) = eg_find(g, r)) × ik(ks) × ir(rs),
+                ∃ i: ℕ, ∃ ks: List<ℕ>, Mem(i, g.node_ids()) × (g.node(i) = Some(ENode::mk(op, ks))) × (g.find(i) = g.find(r)) × ik(ks) × ir(rs),
         },
     }
 }
 
 fn EgTreeAt<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, x: EChoice<Op>, c: ℕ) → Sort {
-    (x.cost = w(x.op) + eg_weight(x.kids, w)) × ∃ i: ℕ, ∃ ks: List<ℕ>, Mem(i, eg_node_ids(g)) × (eg_node(g, i) = Some(ENode::mk(x.op, ks))) × (eg_find(g, i) = c) × EgFits(x.kids, g, ks)
+    (x.cost = w(x.op) + eg_weight(x.kids, w)) × ∃ i: ℕ, ∃ ks: List<ℕ>, Mem(i, g.node_ids()) × (g.node(i) = Some(ENode::mk(x.op, ks))) × (g.find(i) = c) × EgFits(x.kids, g, ks)
 }
 
 fn EgAffordable<Op>(t: DataNatMap<EChoice<Op>>, c, cost: ℕ) → Sort {
@@ -26,7 +26,7 @@ fn EgImproves<Op>(b, a: DataNatMap<EChoice<Op>>) → Sort {
 }
 
 fn EgOptimal<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, t: DataNatMap<EChoice<Op>>) → Sort {
-    (r: ℕ) → (x: EChoice<Op>) → EgTreeAt(g, w, x, eg_find(g, r)) → EgAffordable(t, eg_find(g, r), x.cost)
+    (r: ℕ) → (x: EChoice<Op>) → EgTreeAt(g, w, x, g.find(r)) → EgAffordable(t, g.find(r), x.cost)
 }
 
 theorem eg_cost_weaken<Op>(
@@ -42,7 +42,7 @@ theorem eg_optimal_improved<Op, R>(
     h: EgOptimal(g, w, a),
     p: EgImproves(b, a),
 ): EgOptimal(g, w, b) {
-    λ(r: ℕ, x: EChoice<Op>, e: EgTreeAt(g, w, x, eg_find(g, r))) => p(eg_find(g, r), x.cost, h(r, x, e))
+    λ(r: ℕ, x: EChoice<Op>, e: EgTreeAt(g, w, x, g.find(r))) => p(g.find(r), x.cost, h(r, x, e))
 }
 
 theorem eg_offer_bound_if<Op>(

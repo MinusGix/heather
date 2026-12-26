@@ -107,8 +107,8 @@ std::data::bitvec::bounds::U64::MOD_modulus
 std::data::bitvec::bounds::U64::MOD_pow
 std::data::bitvec::byte::BitVec::is_digit_iff
 std::data::bitvec::polynomial::Poly2::example_57_13
-std::data::hash::robin_hood::rh_backshift
-std::data::hash::robin_hood::rh_full
+std::data::hash::robin_hood::RobinHoodMap::backshift
+std::data::hash::robin_hood::RobinHoodMap::full
 # std::data::lanes: loops that count with a word, and what is proved of them. That such a loop ends is a fact about words below 2^64, and each loop carries a copy of its proof (issues/proofs-in-definitions-as-theorems.md)
 std::data::lanes::Bytes::add_by_same
 std::data::lanes::Bytes::copy_sum::loop_eq

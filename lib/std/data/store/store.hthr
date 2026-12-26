@@ -34,20 +34,17 @@ theorem store_reads<A>(
     cong_fn(store_read_slot<A>(k), h).trans(cong_fn(λ(b: Bool) => choose(b, Some(v), None<A>), same_self(k.generation)))
 }
 
-theorem store_alloc_reads<A>(s: SlotMap<A>, v: A): store_get(slot_alloc(s, v).fst, slot_alloc(s, v).snd) = Some(v) {
-    store_reads(slot_alloc(s, v).fst, slot_alloc(s, v).snd, v, slot_alloc_nth_fresh(s, v))
+theorem store_alloc_reads<A>(s: SlotMap<A>, v: A): store_get(s.alloc(v).fst, s.alloc(v).snd) = Some(v) {
+    store_reads(s.alloc(v).fst, s.alloc(v).snd, v, s.alloc_nth_fresh(v))
 }
 
-theorem store_put_valid<A>(s: SlotMap<A>, k: SlotKey, v: A, h: slot_Has(s, k)):
+theorem store_put_valid<A>(s: SlotMap<A>, k: SlotKey, v: A, h: s.Has(k)):
     store_put(s, k, v).entries.get(k.idx) = Some(Occupied(k.generation, v))
 {
     nth_update_here(s.entries, k.idx, store_replace(k, v), Occupied(k.generation, h.witness), h.proof).trans(cong_fn(λ(b: Bool) => Some(Occupied(k.generation, choose(b, v, h.witness))), same_self(k.generation)))
 }
 
-theorem store_put_reads<A>(
-    s: SlotMap<A>, k: SlotKey, v: A,
-    h: slot_Has(s, k),
-): store_get(store_put(s, k, v), k) = Some(v) {
+theorem store_put_reads<A>(s: SlotMap<A>, k: SlotKey, v: A, h: s.Has(k)): store_get(store_put(s, k, v), k) = Some(v) {
     store_reads(store_put(s, k, v), k, v, store_put_valid(s, k, v, h))
 }
 
@@ -60,10 +57,10 @@ theorem store_put_other<A>(
 
 theorem store_stale_after_reuse<A>(
     s: SlotMap<A>, k: SlotKey, v: A,
-    h: slot_Has(s, k),
-    hit: slot_Has(slot_alloc(slot_remove(s, k), v).fst, k),
+    h: s.Has(k),
+    hit: s.remove(k).alloc(v).fst.Has(k),
 ): Empty {
-    slot_stale_not_has(slot_alloc(slot_remove(s, k), v).fst, k, slot_stale_preserved_alloc(slot_remove(s, k), v, k, slot_remove_makes_stale(s, k, h)), hit)
+    s.remove(k).alloc(v).fst.stale_not_has(k, s.remove(k).stale_preserved_alloc(v, k, s.remove_makes_stale(k, h)), hit)
 }
 
 // A key reads a slot, so it reads the same as long as the slot does.
@@ -74,7 +71,7 @@ theorem store_get_of_slot<A>(
     cong(store_read_slot<A>(j), _, _, h)
 }
 
-theorem store_none<A>(s: SlotMap<A>, j: SlotKey, h: ¬slot_Has(s, j)): store_get(s, j) = None {
+theorem store_none<A>(s: SlotMap<A>, j: SlotKey, h: ¬s.Has(j)): store_get(s, j) = None {
     match at: s.entries.get(j.idx) {
         None => cong(store_read_slot<A>(j), _, _, at),
         Some(e) => Eq::trans(cong(store_read_slot<A>(j), _, _, at), {
@@ -95,23 +92,21 @@ theorem store_none<A>(s: SlotMap<A>, j: SlotKey, h: ¬slot_Has(s, j)): store_get
 
 // Freeing one key, or making a new one, leaves what every other key reads. That is so for
 // an old key of the same slot too: it reads nothing, before and after.
-theorem store_remove_other<A>(s: SlotMap<A>, k, j: SlotKey, ne: j ≠ k):
-    store_get(slot_remove(s, k), j) = store_get(s, j)
-{
-    match slot_remove_nth_other(s, k, j, ne) {
+theorem store_remove_other<A>(s: SlotMap<A>, k, j: SlotKey, ne: j ≠ k): store_get(s.remove(k), j) = store_get(s, j) {
+    match s.remove_nth_other(k, j, ne) {
         Inl(same) => store_get_of_slot(j, same),
-        Inr(both) => store_none(slot_remove(s, k), j, both.snd.snd).trans(store_none(s, j, both.snd.fst).symm),
+        Inr(both) => store_none(s.remove(k), j, both.snd.snd).trans(store_none(s, j, both.snd.fst).symm),
     }
 }
 
 theorem store_alloc_other<A>(
     s: SlotMap<A>, v: A, j: SlotKey,
-    ne: j ≠ slot_alloc(s, v).snd,
-): store_get(slot_alloc(s, v).fst, j) = store_get(s, j) {
-    match slot_alloc_nth_other(s, v, j, ne) {
+    ne: j ≠ s.alloc(v).snd,
+): store_get(s.alloc(v).fst, j) = store_get(s, j) {
+    match s.alloc_nth_other(v, j, ne) {
         Inl(same) => store_get_of_slot(j, same),
         Inr(both) =>
-            store_none(slot_alloc(s, v).fst, j, both.snd.snd.snd).trans(store_none(s, j, both.snd.snd.fst).symm),
+            store_none(s.alloc(v).fst, j, both.snd.snd.snd).trans(store_none(s, j, both.snd.snd.fst).symm),
     }
 }
 
@@ -159,8 +154,8 @@ theorem store_retain_some<A>(s: SlotMap<A>, keep: A → Bool, k: SlotKey, x: A):
 
 // The key of 7 reads it still. The one of 4 reads nothing, also when a new value got its slot.
 theorem store_retain_example: {
-    let ⟨s, four⟩ := slot_alloc(slot_empty<ℕ>(), 4);
-    let ⟨t, seven⟩ := slot_alloc(s, 7);
-    let after := slot_alloc(store_retain(t, λ x => leb(5, x)), 9).fst;
+    let ⟨s, four⟩ := SlotMap::empty<ℕ>().alloc(4);
+    let ⟨t, seven⟩ := s.alloc(7);
+    let after := store_retain(t, λ x => leb(5, x)).alloc(9).fst;
     (store_get(after, seven), store_get(after, four))
 } = (Some(7), None) { Refl() }

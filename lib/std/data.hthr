@@ -115,7 +115,7 @@ fn vector_search() → Bool { SortedVec::of([4]).has(4) }
 fn ring_read() → Bool { same(RingBuffer::new(0, 2).push_back(7, small_zero(1)).read(0), 7) }
 
 fn slot_reuse() → Bool {
-    same(slot_alloc(slot_remove(slot_alloc(slot_empty<ℕ>(), 5).fst, SlotKey::mk(0, 0)), 6).snd.generation, 1)
+    same(SlotMap::empty<ℕ>().alloc(5).fst.remove(SlotKey::mk(0, 0)).alloc(6).snd.generation, 1)
 }
 
 fn table_sample() → SwissTable {

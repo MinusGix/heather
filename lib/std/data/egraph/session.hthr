@@ -8,10 +8,10 @@ struct ESession<Op, R> {
 }
 
 fn eg_start_search<Op, R>(g: EGraph<Op, R>, w: Op → ℕ) → ESession<Op, R> {
-    ESession::mk(g, w, eg_extract_table(eg_size(g), g, w))
+    ESession::mk(g, w, eg_extract_table(g.size(), g, w))
 }
 
-fn eg_session_extract<Op, R>(s: ESession<Op, R>, i: ℕ) → Option<EChoice<Op>> { nat_map_get(s.table, eg_find(s.g, i)) }
+fn eg_session_extract<Op, R>(s: ESession<Op, R>, i: ℕ) → Option<EChoice<Op>> { nat_map_get(s.table, s.g.find(i)) }
 
 fn eg_advance<Op, R>(s: ESession<Op, R>, b: EGraph<Op, R>) → ESession<Op, R> {
     ESession::mk(b, s.weight, eg_update_costs(s.g, b, s.weight, s.table).table)

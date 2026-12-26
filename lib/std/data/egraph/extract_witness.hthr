@@ -2,10 +2,10 @@ import self::optimal;
 
 // Optimality alone permits spurious cheap entries. A witness additionally
 // certifies that the stored tree actually realizes its advertised cost.
-fn EgCanonical<Op, R>(g: EGraph<Op, R>) → Sort { (i: ℕ) → eg_find(g, eg_find(g, i)) = eg_find(g, i) }
+fn EgCanonical<Op, R>(g: EGraph<Op, R>) → Sort { (i: ℕ) → g.find(g.find(i)) = g.find(i) }
 
 fn EgWitnesses<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, t: DataNatMap<EChoice<Op>>) → Sort {
-    (c: ℕ) → (x: EChoice<Op>) → nat_map_get(t, c) = Some(x) → EgTreeAt(g, w, x, eg_find(g, c))
+    (c: ℕ) → (x: EChoice<Op>) → nat_map_get(t, c) = Some(x) → EgTreeAt(g, w, x, g.find(c))
 }
 
 struct EgExactCosts<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, t: DataNatMap<EChoice<Op>>) {
@@ -14,7 +14,7 @@ struct EgExactCosts<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, t: DataNatMap<EChoic
 }
 
 fn EgMinimum<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, i: ℕ, x: EChoice<Op>) → Sort {
-    EgTreeAt(g, w, x, eg_find(g, i)) × (y: EChoice<Op>) → EgTreeAt(g, w, y, eg_find(g, i)) → x.cost <= y.cost
+    EgTreeAt(g, w, x, g.find(i)) × (y: EChoice<Op>) → EgTreeAt(g, w, y, g.find(i)) → x.cost <= y.cost
 }
 
 theorem eg_tree_move<Op, R>(
@@ -39,9 +39,9 @@ theorem eg_exact_minimum<Op, R>(
     canon: EgCanonical(g),
     exact: EgExactCosts<Op, R>(g, w, t),
     i: ℕ, x: EChoice<Op>,
-    hit: nat_map_get(t, eg_find(g, i)) = Some(x),
+    hit: nat_map_get(t, g.find(i)) = Some(x),
 ): EgMinimum(g, w, i, x) {
-    (eg_tree_move(g, w, x, eg_find(g, eg_find(g, i)), eg_find(g, i), canon(i), exact.witness(eg_find(g, i), x, hit)), λ(y: EChoice<Op>, h: EgTreeAt(g, w, y, eg_find(g, i))) => eg_affordable_hit(t, eg_find(g, i), x, y.cost, hit, exact.optimal(i, y, h)))
+    (eg_tree_move(g, w, x, g.find(g.find(i)), g.find(i), canon(i), exact.witness(g.find(i), x, hit)), λ(y: EChoice<Op>, h: EgTreeAt(g, w, y, g.find(i))) => eg_affordable_hit(t, g.find(i), x, y.cost, hit, exact.optimal(i, y, h)))
 }
 
 theorem eg_minimum_unique_cost<Op, R>(

@@ -2,28 +2,28 @@
 // each parent once even when several children share a class.
 import self::core;
 
-fn eg_members<Op, R>(g: EGraph<Op, R>, c: ℕ) → List<ℕ> { eg_node_ids(g).filter(eg_same_class(g, c)) }
+fn eg_members<Op, R>(g: EGraph<Op, R>, c: ℕ) → List<ℕ> { g.node_ids().filter(g.same_class(c)) }
 
 fn eg_uses<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>, i: ℕ) → Bool {
-    match eg_node(g, i) {
+    match g.node(i) {
         None => false,
-        Some(n) => list_any_bit(eg_finds(g, n.kids), member(classes)),
+        Some(n) => list_any_bit(g.finds(n.kids), member(classes)),
     }
 }
 
-fn eg_parents<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>) → List<ℕ> { eg_node_ids(g).filter(eg_uses(g, classes)) }
+fn eg_parents<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>) → List<ℕ> { g.node_ids().filter(eg_uses(g, classes)) }
 
-theorem eg_member_class<Op, R>(g: EGraph<Op, R>, c, i: ℕ, h: Mem(i, eg_members(g, c))): eg_find(g, c) = eg_find(g, i) {
-    same_sound(eg_find(g, c), eg_find(g, i), mem_filter_holds(eg_node_ids(g), i, eg_same_class(g, c), h))
+theorem eg_member_class<Op, R>(g: EGraph<Op, R>, c, i: ℕ, h: Mem(i, eg_members(g, c))): g.find(c) = g.find(i) {
+    same_sound(g.find(c), g.find(i), mem_filter_holds(g.node_ids(), i, g.same_class(c), h))
 }
 
 theorem eg_parent_uses<Op, R>(
     g: EGraph<Op, R>, classes: List<ℕ>, i: ℕ,
     h: Mem(i, eg_parents(g, classes)),
 ): eg_uses(g, classes, i) {
-    mem_filter_holds(eg_node_ids(g), i, eg_uses(g, classes), h)
+    mem_filter_holds(g.node_ids(), i, eg_uses(g, classes), h)
 }
 
-theorem eg_parents_bound<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>): eg_parents(g, classes).len() <= eg_size(g) {
-    le_cast(eg_parents(g, classes).len(), eg_parents(g, classes).len(), eg_node_ids(g).len(), eg_size(g), Refl(), len_range(eg_size(g)), len_filter(eg_node_ids(g), eg_uses(g, classes)))
+theorem eg_parents_bound<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>): eg_parents(g, classes).len() <= g.size() {
+    le_cast(eg_parents(g, classes).len(), eg_parents(g, classes).len(), g.node_ids().len(), g.size(), Refl(), len_range(g.size()), len_filter(g.node_ids(), eg_uses(g, classes)))
 }

@@ -17,9 +17,9 @@ theorem eg_extract_equivalent<Op, R>(s: ESession<Op, R>, h: eg_exact(s), i: ℕ)
 
 theorem eg_session_class<Op, R>(
     s: ESession<Op, R>, i, j: ℕ,
-    h: eg_find(s.g, i) = eg_find(s.g, j),
+    h: s.g.find(i) = s.g.find(j),
 ): eg_session_extract(s, i) = eg_session_extract(s, j) {
-    cong(nat_map_get(s.table), eg_find(s.g, i), eg_find(s.g, j), h)
+    cong(nat_map_get(s.table), s.g.find(i), s.g.find(j), h)
 }
 
 // A report either has no offers or chooses an actual minimum. This lemma
@@ -91,9 +91,9 @@ theorem eg_winner_minimum<Op, R, D>(report: ESearch<Op, R, D>):
 // and independently of the parent worklist or previous visit count.
 theorem eg_refreshed_exact<Op, R>(
     s: ESession<Op, R>,
-    h: s.table = eg_extract_table(eg_size(s.g), s.g, s.weight),
+    h: s.table = eg_extract_table(s.g.size(), s.g, s.weight),
 ): eg_exact(s) {
-    λ(i: ℕ) => cong(λ(t: DataNatMap<EChoice<Op>>) => eg_choice_price(nat_map_get(t, eg_find(s.g, i))), s.table, eg_extract_table(eg_size(s.g), s.g, s.weight), h)
+    λ(i: ℕ) => cong(λ(t: DataNatMap<EChoice<Op>>) => eg_choice_price(nat_map_get(t, s.g.find(i))), s.table, eg_extract_table(s.g.size(), s.g, s.weight), h)
 }
 
 theorem eg_advance_exact<Op, R>(
