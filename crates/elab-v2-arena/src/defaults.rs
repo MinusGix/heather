@@ -76,6 +76,9 @@ impl Elab<'_, '_> {
                 }));
                 ensure(i < 63 && matches!(p.kind.mode, Mode::Explicit | Mode::Mut), "bad default")?;
                 self.ctx.push((Some(p.kind.name.kind), ty));
+                if self.module.record_info {
+                    self.bind_ctx_span(self.ctx.len() - 1, p.kind.name.kind, p.kind.name.span);
+                }
                 self.declare_sign_of(p.kind.name)?;
             } else {
                 self.parameters(std::slice::from_ref(p), 0, mutable)?;

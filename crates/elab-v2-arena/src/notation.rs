@@ -247,6 +247,9 @@ impl Elab<'_, '_> {
         let claim = self.a.apply(claim, &[under_i, i])?;
         let claim = self.a.beta(claim)?;
         self.ctx.push((Some(name), E::NAT));
+        if self.module.record_info {
+            self.bind_ctx_span(self.ctx.len() - 1, name, ps[0].kind.name.span);
+        }
         self.ctx.push((None, claim));
         let (x, item) = if self.only_numbers(term) && let Some(t) = expected {
             let item = self.a.shift(t, 2)?;
@@ -286,6 +289,9 @@ impl Elab<'_, '_> {
             let outer = std::mem::take(&mut el.unfilled);
             let start = el.ctx.len();
             el.ctx.push((Some(p.kind.name.kind), E::NAT));
+            if el.module.record_info {
+                el.bind_ctx_span(el.ctx.len() - 1, p.kind.name.kind, p.kind.name.span);
+            }
             let (lt, i, n) = (el.a.put(Global(lt, 0))?, el.a.put(Var(0))?, el.a.shift(n, 1)?);
             let below = el.a.apply(lt, &[i, n])?;
             claim = el.format_local(below, el.ctx.len());

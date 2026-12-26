@@ -632,7 +632,7 @@ impl Question {
                         let declared = self.request.pointer("/params/context/includeDeclaration").and_then(Value::as_bool).unwrap_or(true);
                         Value::Array(references(view, byte, declared, &self.open, &self.roots))
                     }
-                    _ => Value::Array(complete(&self.path, &text, byte, &items, &self.last_good, upstream, &self.open, &self.roots, self.library.as_deref())),
+                    _ => Value::Array(complete(&self.path, &text, byte, &items, &self.last_good, &self.session, upstream, &self.open, &self.roots, self.library.as_deref())),
                 }
             }
         };

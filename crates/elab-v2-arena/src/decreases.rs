@@ -625,23 +625,28 @@ impl Module {
         arena.levels.bind(ast, &[h])?;
 
         let mut el = Elab::new(ast, self, arena, ctx, children);
-        let (ret, measure, lends) = el.measured_header(h, theorem, ret_expr, Some(measure_expr))?;
-        let (measure, by) = measure.ok_or(NO_MEASURE)?;
-        let k = h.params.len();
+        let (ret, measure, by, callback, body) = el.run_and_harvest(|el| {
+            let (ret, measure, lends) = el.measured_header(h, theorem, ret_expr, Some(measure_expr))?;
+            let (measure, by) = measure.ok_or(NO_MEASURE)?;
+            if el.module.record_info { el.note_header(h, ret); }
+            let k = h.params.len();
 
-        // In the body the function is a callback, which also takes a proof
-        // that the measure goes down.
-        let lt = match by { Some(by) => by.less, None => el.a.put(S::Global(means.laws.lt, 0))? };
-        let here = el.a.shift(measure, k as u32)?;
-        let less = el.a.apply(lt, &[measure, here])?;
-        let out = el.a.shift(ret, 1)?;
-        let mut callback = el.a.put(S::Pi(less, out))?;
-        for i in (0..k).rev() {
-            let dom = el.ctx[i].1;
-            callback = el.a.put(S::Pi(dom, callback))?;
-        }
-        el.a.itself = Some(Itself { names: vec![(ast[h.name.kind].to_owned(), k)], together: None });
-        let body = el.measured_body(Measured { header: h, measure: Some(measure), by, group: None }, callback, theorem, ret, body_expr, lends.as_ref())?;
+            // In the body the function is a callback, which also takes a proof
+            // that the measure goes down.
+            let lt = match by { Some(by) => by.less, None => el.a.put(S::Global(means.laws.lt, 0))? };
+            let here = el.a.shift(measure, k as u32)?;
+            let less = el.a.apply(lt, &[measure, here])?;
+            let out = el.a.shift(ret, 1)?;
+            let mut callback = el.a.put(S::Pi(less, out))?;
+            for i in (0..k).rev() {
+                let dom = el.ctx[i].1;
+                callback = el.a.put(S::Pi(dom, callback))?;
+            }
+            el.a.itself = Some(Itself { names: vec![(ast[h.name.kind].to_owned(), k)], together: None });
+            let body = el.measured_body(Measured { header: h, measure: Some(measure), by, group: None }, callback, theorem, ret, body_expr, lends.as_ref())?;
+            Ok((ret, measure, by, callback, body))
+        })?;
+        let k = h.params.len();
 
         let universes = el.a.levels.generalize()?;
         let mut found = std::mem::take(&mut el.loops);

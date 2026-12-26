@@ -420,6 +420,7 @@ impl Elab<'_, '_> {
                 self.global(id, levels)?
             }
             X::Path(p) if let [name] = p.as_slice() && let Some(id) = self.meant_by_sign(*name) => {
+                if self.module.record_info { self.note_global(name.span, id); }
                 global = Some(id);
                 self.global(id, levels)?
             }
@@ -462,12 +463,18 @@ impl Elab<'_, '_> {
                 };
                 let local = if simple { self.local(sym) } else { None };
                 if simple
-                    && let Some(&(_, depth, v, ty)) = self.lets.iter().rev().find(|l| l.0 == Some(sym))
+                    && let Some((let_id, &(_, depth, v, ty))) = self.lets.iter().enumerate().rev().find(|(_, l)| l.0 == Some(sym))
                     && local.is_none_or(|(i, _)| self.ctx.len() - i <= depth)
                 {
+                    if self.module.record_info && p.len() == 1 {
+                        self.note_let_ref(p[0].span, let_id, sym);
+                    }
                     let lift = (self.ctx.len() - depth) as u32;
                     (self.a.shift(v, lift)?, self.a.shift(ty, lift)?)
                 } else if let Some((i, ty)) = local {
+                    if self.module.record_info && p.len() == 1 {
+                        self.note_ctx_ref(p[0].span, self.ctx.len() - 1 - i, sym);
+                    }
                     (self.a.put(Var(i as u32))?, self.a.shift(ty, i as u32 + 1)?)
                 } else if (p.len() == 1 || itself)
                     && let Some((header, _)) = self.function
@@ -482,6 +489,7 @@ impl Elab<'_, '_> {
                     None => self.module.called_by(&name).map_err(|e| e.at(head_span))?,
                     id => id,
                 } {
+                    let written_id = id;
                     let literal = named && self.ast.tokens.get(self.ast.tokens.partition_point(|t| t.span.start < end))
                         .is_some_and(|t| t.kind == s::Kind::LBrace);
                     if named
@@ -503,6 +511,9 @@ impl Elab<'_, '_> {
                             if !seen.insert(key) {
                                 return Err(tactics::err(format!("duplicate field `{key}`")).at(n.span));
                             }
+                            if self.module.record_info && f.projections.iter().any(|p| p == key) {
+                                self.note_member(n.span, written_id);
+                            }
                         }
                         if args.iter().all(|a| a.kind.name.is_some()) {
                             for (i, field) in f.projections.iter().enumerate().skip(if f.class { f.parents.len() } else { 0 }) {
@@ -513,6 +524,9 @@ impl Elab<'_, '_> {
                                 }
                             }
                         }
+                    }
+                    if self.module.record_info {
+                        self.note_path_global(p, written_id);
                     }
                     global = Some(id);
                     // `mul(a, b)` is `a * b`. Alone, `mul` keeps its name.
@@ -980,6 +994,7 @@ impl Elab<'_, '_> {
         let shared = if known.is_none() { f.named_constructor(self.ast[sym]) } else { None };
         let Some(ctor) = known.or(shared) else { return Ok(None) };
         if f.indices != 0 || shared.is_none() && !f.saturated_constructor(ctor, params.len(), args.len()) { return Ok(None) }
+        if self.module.record_info { self.note_path_global(path, ctor); }
         self.build(ctor, ls, &params, args, goal, d).map(Some)
     }
 
@@ -992,6 +1007,7 @@ impl Elab<'_, '_> {
         let (Global(id, ls), params) = self.a.head_args(goal) else { return Ok(None) };
         if Some(id) != owner || params.is_empty() || self.module.families[&id].indices != 0
             || !self.module.families[&id].takes(ctor, args.len()) { return Ok(None) }
+        if self.module.record_info { self.note_path_global(path, ctor); }
         self.build(ctor, ls, &params, args, goal, d).map(Some)
     }
 

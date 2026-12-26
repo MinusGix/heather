@@ -766,6 +766,7 @@ fn attempt<T>(m: &mut Module, load: &mut dyn Load, mut step: impl FnMut(&mut Mod
             }
             explain = true;
         }
+        m.take_info();
     }
 }
 

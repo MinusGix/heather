@@ -299,6 +299,52 @@ impl EditorSession {
         }
     }
 
+    /// Whether a declaration `(module, qualified)` from an upstream file is
+    /// visible as an in-scope name in the current file (respecting selective
+    /// imports, facade re-exports, and `priv`).
+    pub fn is_imported_visible(&self, module: &str, qualified: &str, owner: Option<&str>, is_field: bool) -> bool {
+        let Some(upstream) = &self.upstream else { return true };
+        let Some(seg) = upstream.build.modules.get(module) else { return false };
+        if seg.private.contains(qualified) { return false }
+        let check_sym = |name: &str| {
+            let Some(sym) = Symbol::find(module, name) else { return false };
+            if let Some(scope) = self.state.as_ref().and_then(|s| s.start.scope.as_ref()) {
+                scope.contains(&sym)
+            } else {
+                seg.public().contains(&sym)
+            }
+        };
+        if is_field {
+            return qualified.rsplit_once("::").is_some_and(|(o, _)| check_sym(o));
+        }
+        if check_sym(qualified) { return true }
+        // A constructor written `Owner::Ctor` in the AST may be published bare
+        // as `Ctor` (or `Scope::Ctor`) when its name is unique.
+        if let Some(owner) = owner
+            && let Some(short) = qualified.rsplit_once("::").map(|(_, s)| s)
+            && let Some(prefix) = qualified
+                .strip_suffix(short)
+                .and_then(|p| p.strip_suffix("::"))
+                .and_then(|p| p.strip_suffix(owner))
+        {
+            let bare = format!("{prefix}{short}");
+            if !seg.private.contains(&bare) && check_sym(&bare) { return true }
+        }
+        false
+    }
+
+    /// Whether a declaration `(module, qualified)` from an upstream file is
+    /// public (not `priv`), for receiver dot-access completion where unselected
+    /// public members remain callable on a value of that type.
+    pub fn is_imported_public(&self, module: &str, qualified: &str, is_field: bool) -> bool {
+        let Some(upstream) = &self.upstream else { return true };
+        let Some(seg) = upstream.build.modules.get(module) else { return false };
+        if is_field {
+            return qualified.rsplit_once("::").is_none_or(|(o, _)| !seg.private.contains(o));
+        }
+        !seg.private.contains(qualified)
+    }
+
     /// What the declaration at a byte of the text says about its parts: goals,
     /// types and what is in scope. Just that one is elaborated again, from the
     /// checkpoint before it.

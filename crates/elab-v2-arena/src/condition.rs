@@ -580,27 +580,31 @@ impl Elab<'_, '_> {
 
     /// Elaborate with facts in scope, and give the result in terms of their
     /// proofs. A fact is a binder, so that tactics and `match` can see it.
-    pub(super) fn assuming(&mut self, facts: &[(E, E)], name: Option<SymId>,
+    pub(super) fn assuming(&mut self, facts: &[(E, E)], name: Option<s::Name>,
         body: impl FnOnce(&mut Self) -> Result<E>) -> Result<E>
     {
         self.assuming_all(facts, name, |el| body(el).map(|x| [x])).map(|[x]| x)
     }
 
-    pub(super) fn assuming_all<const N: usize>(&mut self, facts: &[(E, E)], name: Option<SymId>,
+    pub(super) fn assuming_all<const N: usize>(&mut self, facts: &[(E, E)], name: Option<s::Name>,
         body: impl FnOnce(&mut Self) -> Result<[E; N]>) -> Result<[E; N]>
     {
         let xs = self.assuming_terms(facts, name, |el| Ok(body(el)?.to_vec()))?;
         Ok(xs.try_into().unwrap_or_else(|_| unreachable!()))
     }
 
-    fn assuming_terms(&mut self, facts: &[(E, E)], name: Option<SymId>,
+    fn assuming_terms(&mut self, facts: &[(E, E)], name: Option<s::Name>,
         body: impl FnOnce(&mut Self) -> Result<Vec<E>>) -> Result<Vec<E>>
     {
         let (start, known, before) = (self.ctx.len(), self.facts.len(), self.choices.len());
         for (i, &(_, ty)) in facts.iter().enumerate() {
             let ty = self.a.shift(ty, i as u32)?;
             self.facts.push(self.ctx.len());
-            self.ctx.push((name.filter(|_| i == 0), ty));
+            let named = name.filter(|_| i == 0);
+            self.ctx.push((named.map(|n| n.kind), ty));
+            if self.module.record_info && let Some(n) = named {
+                self.bind_ctx_span(self.ctx.len() - 1, n.kind, n.span);
+            }
         }
         let mut xs = body(self)?;
         for x in &mut xs {
@@ -645,7 +649,7 @@ impl Elab<'_, '_> {
     }
 
     /// One arm, under a proof that the bit has this value.
-    fn arm(&mut self, c: &Condition, yes: bool, name: Option<SymId>, goal: E,
+    fn arm(&mut self, c: &Condition, yes: bool, name: Option<s::Name>, goal: E,
         body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>) -> Result<E>
     {
         let says = self.says(c, yes)?;
@@ -708,7 +712,7 @@ impl Elab<'_, '_> {
 
     /// One arm under a binder for its proof about the bit. An arm that needs
     /// no facts is elaborated outside it.
-    fn side(&mut self, c: &Condition, yes: bool, wants: bool, name: Option<SymId>, goal: E,
+    fn side(&mut self, c: &Condition, yes: bool, wants: bool, name: Option<s::Name>, goal: E,
         body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>) -> Result<E>
     {
         if wants || name.is_some() { return self.arm(c, yes, name, goal, body) }
@@ -717,13 +721,13 @@ impl Elab<'_, '_> {
     }
 
     /// Choose between two arms, elaborated by `body`.
-    pub(super) fn choose(&mut self, c: &Condition, goal: E, arms: [Index; 2], name: Option<SymId>,
+    pub(super) fn choose(&mut self, c: &Condition, goal: E, arms: [Index; 2], name: Option<s::Name>,
         body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E>
     { self.choose_with(c, goal, arms, false, name, body, d) }
 
     /// The same, where an arm goes on with something that `wants` its facts.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn choose_with(&mut self, c: &Condition, goal: E, arms: [Index; 2], wants: bool, name: Option<SymId>,
+    pub(super) fn choose_with(&mut self, c: &Condition, goal: E, arms: [Index; 2], wants: bool, name: Option<s::Name>,
         body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E>
     {
         // In a proof, a fact can need the step that this arm allows.
@@ -738,7 +742,6 @@ impl Elab<'_, '_> {
         expected: Option<E>, d: usize) -> Result<(E, E)>
     {
         let from_goal = matches!(self.ast[cond].kind, X::Hole(None));
-        let name = name.map(|n| n.kind);
         if from_goal {
             let Some(goal) = expected else {
                 return Err(tactics::err("`if _` takes the next test from the goal, and nothing here says what to prove. Write the test").at(self.ast[cond].span))
@@ -822,7 +825,7 @@ impl Elab<'_, '_> {
     }
 
     /// Prove a goal that chooses by `c`. Each arm gets the goal with its choice.
-    pub(super) fn chosen_in(&mut self, c: &Condition, goal: E, name: Option<SymId>, body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E> {
+    pub(super) fn chosen_in(&mut self, c: &Condition, goal: E, name: Option<s::Name>, body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E> {
         let outer = self.ctx.len();
         let mut arms = [E::NAT; 2];
         for (x, yes) in arms.iter_mut().zip([true, false]) {
@@ -866,7 +869,7 @@ impl Elab<'_, '_> {
 
     /// `if h: _ { … } else { … }`: the test is the next one that the goal takes.
     /// So a proof never repeats a test, which can have proofs of its own inside.
-    fn next_test(&mut self, at: Index, goal: E, name: Option<SymId>, arms: [Index; 2], d: usize) -> Result<E> {
+    fn next_test(&mut self, at: Index, goal: E, name: Option<s::Name>, arms: [Index; 2], d: usize) -> Result<E> {
         let goal = self.a.stated(self.module, goal, d)?;
         let goal = self.a.plain(self.module, goal, d)?;
         let Some(bit) = self.next_bit(goal)? else {

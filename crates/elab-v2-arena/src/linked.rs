@@ -90,8 +90,9 @@ impl Module {
 
     fn register_here(&mut self, ast: &s::Ast<'_>, table: s::Name, path: &[s::Name]) -> Result<()> {
         let target = path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
-        if registry::LAWS.contains(&ast[table.kind]) { return self.register_law(ast[table.kind], &target) }
+        if registry::LAWS.contains(&ast[table.kind]) { return self.register_law(ast, path, ast[table.kind], &target) }
         let id = self.resolve_global(&target, "unknown register target")?;
+        if self.record_info { self.push_path_global_info(ast, path, id); }
         self.db.get_mut().decl_type(id).map_err(|_| "untyped register target")?;
         let head = self.global_name(id);
         let name = ast[table.kind];
@@ -138,8 +139,13 @@ impl Module {
         let name = owner.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
         let class = self.resolve_global(&name, "unknown designation class")?;
         let family = self.families.get(&class).ok_or("expected class dictionary")?;
+        let method_name = method;
         let method = ast[method.kind];
         ensure(family.projections.iter().any(|f| f == method), "unknown designation method")?;
+        if self.record_info {
+            self.push_path_global_info(ast, owner, class);
+            self.push_member_info(method_name.span, class);
+        }
         let class_sym = self.global_name(class);
         let method_sym = format!("{class_sym}::{method}");
         ensure(self.links.get(op).is_none_or(|(c, m)| *c == class && m == method),

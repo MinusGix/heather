@@ -297,7 +297,11 @@ impl<'a> Elab<'a, '_> {
         let (v, ty) = (self.a.put(Var(by - 1))?, self.a.shift(ty, by)?);
         let name = name.ok_or("expected a named parameter")?;
         self.vars.push(name);
-        Ok(self.define(name, v, ty))
+        let id = self.define(name, v, ty);
+        if self.module.record_info {
+            self.inherit_ctx_to_let(at, id, name);
+        }
+        Ok(id)
     }
 
     /// The parameters of a theorem that these statements change. Each of them
@@ -716,6 +720,9 @@ impl<'a> Elab<'a, '_> {
         let Some((_, name, fields)) = path(self.ast, at) else { return Err(fail(self)) };
         let slot = self.visible(name.kind).and_then(|id| slots.iter().position(|&s| s == id))
             .ok_or_else(|| fail(self))?;
+        if self.module.record_info {
+            self.note_let_ref(name.span, slots[slot], name.kind);
+        }
         let (mut v, mut ty) = self.read_slot(slots[slot])?;
         let mut names = vec![];
         for field in fields {
@@ -729,10 +736,13 @@ impl<'a> Elab<'a, '_> {
                         _ => return Err(tactics::err("unknown projection").at(field.span)),
                     },
                     _ => {
-                        let family = match self.a.head_of(ty) { Global(id, _) => self.module.families.get(&id), _ => None };
-                        let f = family.filter(|f| f.eta)
+                        let family = match self.a.head_of(ty) { Global(id, _) => self.module.families.get(&id).map(|f| (id, f)), _ => None };
+                        let (family_id, f) = family.filter(|(_, f)| f.eta)
                             .ok_or_else(|| tactics::err(format!("`{key}` can't be lent: only a record has fields that can change")).at(field.span))?;
-                        if f.projections.iter().any(|p| p == key) { (key.to_owned(), true) } else {
+                        if f.projections.iter().any(|p| p == key) {
+                            if self.module.record_info { self.note_member(field.span, family_id); }
+                            (key.to_owned(), true)
+                        } else {
                             let parent = self.module.parent_with(f, key)
                                 .ok_or_else(|| tactics::err(format!("unknown field `{key}` on `{}`", f.owner)).at(field.span))?;
                             (f.projections[parent].clone(), false)
@@ -757,10 +767,15 @@ impl<'a> Elab<'a, '_> {
     pub(super) fn give(&mut self, place: &Place, new: E, slots: &mut [usize], d: usize) -> Result<()> {
         let (old, ty) = self.read_slot(slots[place.slot])?;
         let value = self.with_part((old, ty), &place.fields, new, d).map_err(|e| e.at(self.ast[place.at].span))?;
-        let name = self.lets[slots[place.slot]].0;
-        self.now(slots[place.slot], self.lets.len());
-        slots[place.slot] = self.lets.len();
+        let old_slot = slots[place.slot];
+        let name = self.lets[old_slot].0;
+        let new_slot = self.lets.len();
+        self.now(old_slot, new_slot);
+        slots[place.slot] = new_slot;
         self.lets.push((name, self.ctx.len(), value, ty));
+        if self.module.record_info && let Some(sym) = name {
+            self.inherit_let_span(old_slot, new_slot, sym);
+        }
         Ok(())
     }
 
@@ -842,6 +857,9 @@ impl<'a> Elab<'a, '_> {
                     let name = name.filter(|&n| self.visible(n) == Some(slot) || self.ctx[level].0 == Some(n));
                     now = self.lets.len();
                     self.lets.push((name, self.ctx.len(), v, ty));
+                    if self.module.record_info && let Some(sym) = name {
+                        self.inherit_let_span(slot, now, sym);
+                    }
                 }
             }
             inside.push(now);
@@ -880,7 +898,7 @@ impl<'a> Elab<'a, '_> {
             &X::If { cond, capture, yes, no } if joins => self.lending(cond, &mut slots, d, |el, slots| {
                 let c = el.condition(cond, d)?;
                 let end = within(slots);
-                el.choose(&c, goal, [yes, no], capture.map(|n| n.kind),
+                el.choose(&c, goal, [yes, no], capture,
                     &mut |el, b, goal| el.ending(if b { yes } else { no }, goal, &end, d), d)
             })?,
             &X::Match(x, ..) if joins => self.lending(x, &mut slots, d, |el, slots| el.arms(i, goal, within(slots), d))?,

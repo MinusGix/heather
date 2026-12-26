@@ -258,7 +258,7 @@ impl Elab<'_, '_> {
     /// after them for what mentions these. `always` is for a value that needs a
     /// variable even if nothing does. Returns the values, and the goal.
     #[allow(clippy::type_complexity)]
-    pub(super) fn bind_values(&mut self, values: &[(E, E)], equation: Option<SymId>, goal: E, follow: bool, always: bool, d: usize)
+    pub(super) fn bind_values(&mut self, values: &[(E, E)], equation: Option<s::Name>, goal: E, follow: bool, always: bool, d: usize)
         -> Result<Option<(Vec<(E, E)>, E, Bound)>>
     {
         let outer = self.ctx.len();
@@ -315,6 +315,9 @@ impl Elab<'_, '_> {
             if self.facts.contains(&i) { self.facts.push(here); }
             self.moved.push((i, here));
             self.ctx.push((self.ctx[i].0, ty));
+            if self.module.record_info && let Some(sym) = self.ctx[i].0 {
+                self.inherit_ctx_span(i, here, sym);
+            }
             map.insert(i, self.a.put(Var(0))?);
             bound.args.push(self.a.put(Var((outer - 1 - i) as u32))?);
         }
@@ -338,8 +341,11 @@ impl Elab<'_, '_> {
             let v = self.a.put(Var(by - 1 - i))?;
             let says = self.a.put(Id(ty, x, v))?;
             self.arms.push((self.ctx.len(), name.is_none()));
-            self.ctx.push((name, says));
-            self.equations.extend(name);
+            self.ctx.push((name.map(|n| n.kind), says));
+            if self.module.record_info && let Some(n) = name {
+                self.bind_ctx_span(self.ctx.len() - 1, n.kind, n.span);
+            }
+            self.equations.extend(name.map(|n| n.kind));
             bound.args.push(own);
             goal = self.a.shift(goal, 1)?;
         }

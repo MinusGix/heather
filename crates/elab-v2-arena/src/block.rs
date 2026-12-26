@@ -174,6 +174,7 @@ impl Elab<'_, '_> {
         let goal = goal.map(|t| self.a.shift(t, 1)).transpose()?;
         self.ctx.push((Some(name.kind), ty));
         if self.module.record_info {
+            self.bind_ctx_span(self.ctx.len() - 1, name.kind, name.span);
             self.note_inferred(name.span, ty);
             self.note_scope(self.ast[ss[0]].span.end, self.block_end);
         }
@@ -196,8 +197,11 @@ impl Elab<'_, '_> {
         // The kernel sees all of the value, also where a part has no name.
         self.lets.push((None, self.ctx.len(), x, ty));
         for (name, x, ty) in parts {
-            self.define(name.kind, x, ty);
-            if self.module.record_info { self.note_inferred(name.span, ty); }
+            let let_id = self.define(name.kind, x, ty);
+            if self.module.record_info {
+                self.bind_let_span(let_id, name.kind, name.span, true);
+                self.note_inferred(name.span, ty);
+            }
         }
         let (body, ty) = match goal {
             Some(goal) => (self.check(arm.body, goal, d)?, goal),
@@ -231,6 +235,13 @@ impl Elab<'_, '_> {
             let Global(id, _) = self.a.head_of(ty) else { return Ok(false) };
             let Some(family) = self.module.families.get(&id).filter(|f| f.eta) else { return Ok(false) };
             ordered = self.in_order(("mk", &family.projections), family.projections.len(), pats).map_err(|e| e.at(ast[pat].span))?;
+            if self.module.record_info {
+                for &p in pats {
+                    if let s::Pattern::Field(field_name, _) = ast[p].kind {
+                        self.note_member(field_name.span, id);
+                    }
+                }
+            }
             left = &ordered;
         }
         // In `(a, b, c)` the last part is itself `(b, c)`.
@@ -332,6 +343,7 @@ impl Elab<'_, '_> {
         let id = self.define(name.kind, v, t);
         if binding == s::Binding::Var { slots.push(id); self.vars.push(name.kind); }
         if self.module.record_info {
+            self.bind_let_span(id, name.kind, name.span, true);
             self.note_inferred(name.span, t);
             self.note_scope(stmt.span.end, self.block_end);
         }
@@ -451,7 +463,11 @@ impl Elab<'_, '_> {
                 let [first, rest] = self.first_and_rest(state, whole)?;
                 (first.0, Some(rest))
             };
-            let new = self.define(self.lets[*slot].0.unwrap(), value, ty);
+            let sym = self.lets[*slot].0.unwrap();
+            let new = self.define(sym, value, ty);
+            if self.module.record_info {
+                self.inherit_let_span(*slot, new, sym);
+            }
             self.now(*slot, new);
             *slot = new;
             let Some(more) = more else { break };
@@ -465,7 +481,7 @@ impl Elab<'_, '_> {
             return Err(Box::<Error>::from("expected an `if` statement").at(self.ast[i].span))
         };
         let c = self.condition(cond, d)?;
-        self.choose(&c, ty, [yes, no], capture.map(|n| n.kind),
+        self.choose(&c, ty, [yes, no], capture,
             &mut |el, b, goal| el.ending(if b { yes } else { no }, goal, &Ending::state(slots), d), d)
     }
 }

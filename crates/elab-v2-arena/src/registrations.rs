@@ -96,12 +96,20 @@ impl Module {
     }
 
     /// `register rw name;`, where the name can also be that of a law in a class.
-    pub(super) fn register_law(&mut self, tactic: &str, target: &str) -> Result<()> {
-        let (decl_id, law, head) = match target.rsplit_once("::").and_then(|(class, law)| Some((self.lookup(class)?, law))) {
+    pub(super) fn register_law(&mut self, ast: &s::Ast<'_>, path: &[s::Name], tactic: &str, target: &str) -> Result<()> {
+        let (decl_id, law, head, is_law_field) = match target.rsplit_once("::").and_then(|(class, law)| Some((self.lookup(class)?, law))) {
             Some((class, name)) if self.lookup(target).is_none() && let Some(law) = self.law_of(class, name) =>
-                (class, law, format!("{}\0{name}", self.global_name(class))),
-            _ => { let id = self.resolve_global(target, "unknown register target")?; (id, id, self.global_name(id)) }
+                (class, law, format!("{}\0{name}", self.global_name(class)), true),
+            _ => { let id = self.resolve_global(target, "unknown register target")?; (id, id, self.global_name(id), false) }
         };
+        if self.record_info {
+            if is_law_field && let Some((method, owner)) = path.split_last() {
+                self.push_path_global_info(ast, owner, decl_id);
+                self.push_member_info(method.span, decl_id);
+            } else {
+                self.push_path_global_info(ast, path, decl_id);
+            }
+        }
         let ty = self.db.borrow().export(self.db.borrow().decl_type(law)?)?;
         self.check_rule(tactic, target, &ty)?;
         self.settled()?;

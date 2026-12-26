@@ -424,7 +424,7 @@ impl<'a> Elab<'a, '_> {
             &X::If { cond, capture, yes, no } => self.tried_first(&[cond], goal, &end.slots, d, &mut |el, slots, goal| el.lending(cond, slots, d, |el, slots| {
                 let c = el.condition(cond, d)?;
                 let end = within(slots);
-                el.choose(&c, goal, [yes, no], capture.map(|n| n.kind), &mut |el, b, goal| el.ending(if b { yes } else { no }, goal, &end, d), d)
+                el.choose(&c, goal, [yes, no], capture, &mut |el, b, goal| el.ending(if b { yes } else { no }, goal, &end, d), d)
             })),
             X::Match(x, ..) => self.tried_first(&[*x], goal, &end.slots, d, &mut |el, slots, goal| el.lending(*x, slots, d, |el, slots| el.arms(i, goal, within(slots), d))),
             _ => self.tried_first(&[i], goal, &end.slots, d, &mut |el, slots, goal| {
@@ -581,7 +581,7 @@ impl<'a> Elab<'a, '_> {
                     let end = within(slots);
                     // The name for what the test says is for what comes after as well.
                     let wants = el.rest_wants_facts(rest);
-                    el.choose_with(&c, goal, [yes, no], wants, capture.map(|n| n.kind), &mut |el, b, goal| {
+                    el.choose_with(&c, goal, [yes, no], wants, capture, &mut |el, b, goal| {
                         let mut rest = rest.again();
                         rest.ctx = el.ctx.len();
                         el.value_to(if b { yes } else { no }, &Rc::new(rest), goal, &end, d)

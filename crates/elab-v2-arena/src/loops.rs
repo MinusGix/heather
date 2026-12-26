@@ -211,12 +211,19 @@ impl Elab<'_, '_> {
     pub(super) fn enter(&mut self, state: &State, outer: usize) -> Result<Vec<usize>> {
         let mut input = vec![];
         for &(name, ty) in &state.slots {
+            let prev_span = if self.module.record_info {
+                self.visible(name).and_then(|id| self.lookup_let_span(id, name))
+            } else { None };
             let ty = self.a.shift(ty, (self.ctx.len() - outer) as u32)?;
             self.starts.push((self.ctx.len(), name));
             self.ctx.push((None, ty));
             let value = self.a.put(Var(0))?;
             let ty = self.a.shift(ty, 1)?;
-            input.push(self.define(name, value, ty));
+            let id = self.define(name, value, ty);
+            if let Some(sp) = prev_span {
+                self.bind_let_span(id, name, sp, false);
+            }
+            input.push(id);
         }
         if let Some(k) = &state.kept {
             let vars = (0..input.len()).rev().map(|i| self.a.put(Var(i as u32))).collect::<Result<Vec<_>>>()?;
@@ -517,17 +524,31 @@ impl Elab<'_, '_> {
         let around = self.kept_at.len();
 
         // What each round is given: the number or the item, then the variables.
+        let capture_span = if self.module.record_info {
+            match self.ast[stmt].kind {
+                s::Stmt::For { capture, .. } => Some(capture.span),
+                _ => None,
+            }
+        } else { None };
         match head {
             Head::While(..) => {}
-            Head::Count(i, _) => self.ctx.push((Some(i), E::NAT)),
-            Head::CountBy(i, (_, ty), _) => self.ctx.push((Some(i), ty)),
+            Head::Count(i, _) => {
+                self.ctx.push((Some(i), E::NAT));
+                if let Some(sp) = capture_span { self.bind_ctx_span(self.ctx.len() - 1, i, sp); }
+            }
+            Head::CountBy(i, (_, ty), _) => {
+                self.ctx.push((Some(i), ty));
+                if let Some(sp) = capture_span { self.bind_ctx_span(self.ctx.len() - 1, i, sp); }
+            }
             Head::Each(a, item, (_, list)) => {
                 self.ctx.push((Some(a), item));
+                if let Some(sp) = capture_span { self.bind_ctx_span(self.ctx.len() - 1, a, sp); }
                 let list = self.a.shift(list, 1)?;
                 self.ctx.push((None, list));
             }
             Head::Until(a, item, _, (_, ty), _) => {
                 self.ctx.push((Some(a), item));
+                if let Some(sp) = capture_span { self.bind_ctx_span(self.ctx.len() - 1, a, sp); }
                 let ty = self.a.shift(ty, 1)?;
                 self.ctx.push((None, ty));
             }
@@ -543,7 +564,12 @@ impl Elab<'_, '_> {
             if p.is_whole() {
                 let at = all.iter().position(|&i| i == p.root(all)).unwrap();
                 let ty = self.read_slot(all[at])?.1;
-                every.insert(at, self.define(self.lets[all[at]].0.unwrap(), left, ty));
+                let sym = self.lets[all[at]].0.unwrap();
+                let new_id = self.define(sym, left, ty);
+                if self.module.record_info {
+                    self.inherit_let_span(all[at], new_id, sym);
+                }
+                every.insert(at, new_id);
             } else {
                 self.give(p, left, &mut every, d)?;
                 input.clone_from(&every);

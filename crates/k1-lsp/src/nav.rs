@@ -3,7 +3,7 @@
 //! (`textDocument/definition`), and find references (`textDocument/references`).
 use crate::hover::path_at;
 use crate::protocol::{path_from_uri, range, uri_from_path};
-use heather_elab_v2_arena::{InfoItem, member_at};
+use heather_elab_v2_arena::{InfoItem, global_at, local_def_at, local_occurrences, member_info_at};
 use heather_k1_modules::{Symbol, editor::EditorSession};
 use heather_syntax_v2::{Ast, DeclId, Expr, ExprId, Header, Item, Kind, PatId, Pattern, Span, Stmt, Surface, parse_file};
 use serde_json::{Value, json};
@@ -34,6 +34,7 @@ pub struct DeclEntry {
     pub kind: u8,
     pub full_span: Span,
     pub name_span: Span,
+    pub private: bool,
 }
 
 type Tables = BTreeMap<(usize, u64), Arc<Vec<DeclEntry>>>;
@@ -67,6 +68,15 @@ fn declared(source: &str, name: &str) -> Option<DeclEntry> {
         .cloned()
 }
 
+/// Like [`declared`], also mapping a struct's synthetic `Owner::mk` constructor
+/// back to the `Owner` struct declaration.
+fn declared_or_ctor(source: &str, name: &str) -> Option<DeclEntry> {
+    declared(source, name).or_else(|| {
+        let owner = name.strip_suffix("::mk")?;
+        declared(source, owner)
+    })
+}
+
 /// A file as the last check left it.
 #[derive(Clone, Copy)]
 pub struct View<'a> {
@@ -93,6 +103,10 @@ fn header_qualifier(ast: &Ast<'_>, h: &Header) -> String {
 
 fn is_class_decl(ast: &Ast<'_>, id: DeclId) -> bool {
     ast.syntax.iter().any(|s| matches!(s, Surface::Class(d, _) if *d == id))
+}
+
+fn is_private_decl(ast: &Ast<'_>, id: DeclId) -> bool {
+    ast.syntax.iter().any(|s| matches!(s, Surface::Modifier(d, m) if *d == id && ast[m.kind] == "priv"))
 }
 
 fn is_receiver_fn(ast: &Ast<'_>, h: &Header) -> bool {
@@ -130,6 +144,7 @@ fn collect_decls_in(ast: &Ast<'_>, roots: &[DeclId], scope: &str, out: &mut Vec<
                 } else {
                     SK_FUNCTION
                 };
+                let private = is_private_decl(ast, id);
                 out.push(DeclEntry {
                     name: name.to_owned(),
                     qualified,
@@ -137,12 +152,14 @@ fn collect_decls_in(ast: &Ast<'_>, roots: &[DeclId], scope: &str, out: &mut Vec<
                     kind,
                     full_span: decl.span,
                     name_span: h.name.span,
+                    private,
                 });
             }
             Item::Theorem(h, _, _) => {
                 let qual = header_qualifier(ast, h);
                 let name = ast[h.name.kind];
                 let qualified = format!("{scope}{qual}{name}");
+                let private = is_private_decl(ast, id);
                 out.push(DeclEntry {
                     name: name.to_owned(),
                     qualified,
@@ -150,12 +167,14 @@ fn collect_decls_in(ast: &Ast<'_>, roots: &[DeclId], scope: &str, out: &mut Vec<
                     kind: SK_FUNCTION,
                     full_span: decl.span,
                     name_span: h.name.span,
+                    private,
                 });
             }
             Item::Axiom(h, _) => {
                 let qual = header_qualifier(ast, h);
                 let name = ast[h.name.kind];
                 let qualified = format!("{scope}{qual}{name}");
+                let private = is_private_decl(ast, id);
                 out.push(DeclEntry {
                     name: name.to_owned(),
                     qualified,
@@ -163,12 +182,14 @@ fn collect_decls_in(ast: &Ast<'_>, roots: &[DeclId], scope: &str, out: &mut Vec<
                     kind: SK_CONSTANT,
                     full_span: decl.span,
                     name_span: h.name.span,
+                    private,
                 });
             }
             Item::Inductive(h, _, ctors) => {
                 let qual = header_qualifier(ast, h);
                 let ty_name = ast[h.name.kind];
                 let ty_qual = format!("{scope}{qual}{ty_name}");
+                let private = is_private_decl(ast, id);
                 out.push(DeclEntry {
                     name: ty_name.to_owned(),
                     qualified: ty_qual.clone(),
@@ -176,6 +197,7 @@ fn collect_decls_in(ast: &Ast<'_>, roots: &[DeclId], scope: &str, out: &mut Vec<
                     kind: SK_ENUM,
                     full_span: decl.span,
                     name_span: h.name.span,
+                    private,
                 });
                 for c in ctors {
                     let cname = ast[c.kind.name.kind];
@@ -186,6 +208,7 @@ fn collect_decls_in(ast: &Ast<'_>, roots: &[DeclId], scope: &str, out: &mut Vec<
                         kind: SK_CONSTRUCTOR,
                         full_span: c.span,
                         name_span: c.kind.name.span,
+                        private,
                     });
                 }
             }
@@ -193,6 +216,7 @@ fn collect_decls_in(ast: &Ast<'_>, roots: &[DeclId], scope: &str, out: &mut Vec<
                 let qual = header_qualifier(ast, h);
                 let ty_name = ast[h.name.kind];
                 let ty_qual = format!("{scope}{qual}{ty_name}");
+                let private = is_private_decl(ast, id);
                 let kind = if matches!(decl.kind.item, Item::Coinductive(..)) || is_class_decl(ast, id) {
                     SK_INTERFACE
                 } else {
@@ -205,6 +229,7 @@ fn collect_decls_in(ast: &Ast<'_>, roots: &[DeclId], scope: &str, out: &mut Vec<
                     kind,
                     full_span: decl.span,
                     name_span: h.name.span,
+                    private,
                 });
                 for f in fields {
                     let fname = ast[f.kind.name.kind];
@@ -215,6 +240,7 @@ fn collect_decls_in(ast: &Ast<'_>, roots: &[DeclId], scope: &str, out: &mut Vec<
                         kind: SK_FIELD,
                         full_span: f.span,
                         name_span: f.kind.name.span,
+                        private,
                     });
                 }
             }
@@ -512,21 +538,38 @@ pub fn references(view: View<'_>, pos: u32, include_declaration: bool, open_docs
         Target::Local { decl_span, def_span, name } => {
             let ast = parse_file(source);
             let uri = uri_from_path(current_path);
+            // For locals bound inside the single elaborated declaration, prefer
+            // exact InfoTree occurrences (immune to shadowing and `.field`).
+            if !is_section_param_span(&ast, def_span) {
+                let exact = local_occurrences(view.items, def_span, include_declaration);
+                if !exact.is_empty() {
+                    return exact
+                        .into_iter()
+                        .map(|sp| json!({ "uri": uri, "range": range(source, sp) }))
+                        .collect();
+                }
+            }
+            // Lexical AST fallback (covers section parameters across multiple
+            // member declarations, and declarations that failed before reaching `pos`).
             let mut out = Vec::new();
             for tok in &ast.tokens {
                 if tok.span.start < decl_span.start || tok.span.end > decl_span.end {
                     continue;
                 }
-                if tok.kind != Kind::Ident {
-                    continue;
-                }
-                if source[tok.span] != *name {
+                if tok.kind != Kind::Ident || source[tok.span] != *name {
                     continue;
                 }
                 if !include_declaration && tok.span == def_span {
                     continue;
                 }
-                out.push(json!({ "uri": uri, "range": range(source, tok.span) }));
+                if dot_member_at(source, tok.span.start).is_some() {
+                    continue;
+                }
+                if tok.span == def_span
+                    || find_local_binder(&ast, tok.span.start, &name).is_some_and(|(_, d)| d == def_span)
+                {
+                    out.push(json!({ "uri": uri, "range": range(source, tok.span) }));
+                }
             }
             out
         }
@@ -625,7 +668,13 @@ pub fn resolve_target(view: View<'_>, pos: u32) -> Option<Target> {
     let namespace = enclosing_namespace(&ast, pos).unwrap_or_default();
     let elsewhere = |found: Symbol| {
         let src = module(&found.module)?;
-        Some(Target::global(&src.path, &src.text, declared(&src.text, &found.name)?))
+        Some(Target::global(&src.path, &src.text, declared_or_ctor(&src.text, &found.name)?))
+    };
+    let resolve_slot = |id: u32, name: &str| -> Option<Target> {
+        match session.slot(id) {
+            Some(found) => elsewhere(found),
+            None => Some(Target::global(current_path, source, declared_or_ctor(source, name)?)),
+        }
     };
     let here = |name: &str| {
         let mut scope = namespace.as_str();
@@ -647,18 +696,47 @@ pub fn resolve_target(view: View<'_>, pos: u32) -> Option<Target> {
         return Some(Target::File(path.clone()))
     }
 
-    // The elaborator knows the type of a receiver, and so what `member` is.
-    if let Some(member) = dot_member_at(source, pos) {
-        let (id, name) = member_at(items, pos)?;
-        let owner = match session.slot(id) {
-            Some(found) => elsewhere(found)?,
-            None => Target::global(current_path, source, declared(source, name)?),
-        };
-        let Target::Global { path, source, qualified, short, .. } = &owner else { return None };
-        let field = declared(source, &format!("{qualified}::{member}")).filter(|_| *short != member);
-        return Some(field.map_or_else(|| owner.clone(), |decl| Target::global(path, source, decl)))
+    // 1. Exact member info recorded by the elaborator (dot methods, dot fields,
+    //    struct literal/pattern/corec/designation fields).
+    if let Some((id, name, span)) = member_info_at(items, pos) {
+        let member = source.get(span.start as usize..span.end as usize)?;
+        let owner = resolve_slot(id, name)?;
+        let Target::Global { path, source: owner_src, qualified, short, kind, .. } = &owner else { return None };
+        let field = (matches!(*kind, SK_STRUCT | SK_INTERFACE) || *short != member)
+            .then(|| declared(owner_src, &format!("{qualified}::{member}")))
+            .flatten();
+        return Some(field.map_or_else(|| owner.clone(), |decl| Target::global(path, owner_src, decl)));
+    }
+    // Never mis-resolve an unresolved dot-member to a local or top-level of the same name.
+    if dot_member_at(source, pos).is_some() {
+        return None;
     }
 
+    // 2. Exact local variable reference or binder recorded by the elaborator.
+    if let Some(def_span) = local_def_at(items, pos) {
+        let name = source.get(def_span.start as usize..def_span.end as usize)?.to_owned();
+        let decl_span = enclosing_scope_span(&ast, def_span);
+        return Some(Target::Local { decl_span, def_span, name });
+    }
+
+    // 3. Exact global symbol reference recorded by the elaborator.
+    if let Some((id, name, _)) = global_at(items, pos)
+        && let Some(target) = resolve_slot(id, name)
+    {
+        return Some(target);
+    }
+
+    // 4. Cursor directly on a declaration, constructor, or field name in this file.
+    if let Some(decl) = collect_decls(source)
+        .iter()
+        .find(|d| d.name_span.start <= pos && pos <= d.name_span.end)
+        .cloned()
+    {
+        return Some(Target::global(current_path, source, decl));
+    }
+
+    // 5. Fallback when elaboration failed before reaching `pos` or had no info
+    //    (e.g. cursor in a section header or broken expression).
     let full = path_at(source, pos)?;
     let own = here(&full);
     // A pattern binds a name, unless it is that of a constructor.
@@ -738,46 +816,162 @@ fn enclosing_namespace(ast: &Ast<'_>, pos: u32) -> Option<String> {
     walk(ast, &ast.roots, pos, "")
 }
 
+/// Whether `def_span` is a parameter declared in a `section` or parameterized `namespace`.
+fn is_section_param_span(ast: &Ast<'_>, def_span: Span) -> bool {
+    ast.syntax.iter().any(|s| match s {
+        Surface::Section(_, params) => params.iter().any(|p| p.kind.name.span == def_span),
+        _ => false,
+    })
+}
+
+/// The declaration (or section/namespace) span that owns a local binder at `def_span`.
+fn enclosing_scope_span(ast: &Ast<'_>, def_span: Span) -> Span {
+    for s in &ast.syntax {
+        if let Surface::Section(ns_id, params) = s
+            && params.iter().any(|p| p.kind.name.span == def_span)
+        {
+            return ast[*ns_id].span;
+        }
+    }
+    fn walk(ast: &Ast<'_>, roots: &[DeclId], def_span: Span) -> Option<Span> {
+        for &id in roots {
+            let sp = ast[id].span;
+            if def_span.start < sp.start || def_span.end > sp.end {
+                continue;
+            }
+            match &ast[id].kind.item {
+                Item::Namespace(_, children) | Item::Mutual(children) => {
+                    if let Some(inner) = walk(ast, children, def_span) {
+                        return Some(inner);
+                    }
+                }
+                _ => return Some(sp),
+            }
+        }
+        None
+    }
+    walk(ast, &ast.roots, def_span).unwrap_or(def_span)
+}
+
 /// Find the innermost local binder named `target` in scope at `pos`.
 fn find_local_binder(ast: &Ast<'_>, pos: u32, target: &str) -> Option<(Span, Span)> {
-    fn visit_decls(ast: &Ast<'_>, roots: &[DeclId], pos: u32, target: &str) -> Option<(Span, Span)> {
+    fn section_params<'a>(ast: &'a Ast<'_>, id: DeclId) -> &'a [heather_syntax_v2::Node<heather_syntax_v2::Param>] {
+        ast.syntax
+            .iter()
+            .find_map(|s| match s {
+                Surface::Section(d, ps) if *d == id => Some(ps.as_slice()),
+                _ => None,
+            })
+            .unwrap_or(&[])
+    }
+
+    fn scan_params(
+        ast: &Ast<'_>,
+        params: &[heather_syntax_v2::Node<heather_syntax_v2::Param>],
+        pos: u32,
+        target: &str,
+        best: &mut Option<(Span, Span)>,
+        scope_span: Span,
+    ) {
+        for p in params {
+            // Check parameter type BEFORE binding `p` so `x: T(x)` refers to outer `x`.
+            find_in_expr(ast, p.kind.ty, pos, target, best, scope_span);
+            if ast[p.kind.name.kind] == target && p.kind.name.span.start <= pos {
+                *best = Some((scope_span, p.kind.name.span));
+            }
+        }
+    }
+
+    fn visit_decls(
+        ast: &Ast<'_>,
+        roots: &[DeclId],
+        pos: u32,
+        target: &str,
+        inherited: Option<(Span, Span)>,
+    ) -> Option<(Span, Span)> {
         for &id in roots {
             let decl = &ast[id];
             if pos < decl.span.start || pos > decl.span.end {
                 continue;
             }
             match &decl.kind.item {
-                Item::Namespace(_, children) | Item::Mutual(children) => {
-                    if let Some(found) = visit_decls(ast, children, pos, target) {
+                Item::Namespace(_, children) => {
+                    let mut best = inherited;
+                    let params = section_params(ast, id);
+                    scan_params(ast, params, pos, target, &mut best, decl.span);
+                    if let Some(found) = visit_decls(ast, children, pos, target, best) {
+                        return Some(found);
+                    }
+                    return best;
+                }
+                Item::Mutual(children) => {
+                    if let Some(found) = visit_decls(ast, children, pos, target, inherited) {
                         return Some(found);
                     }
                 }
                 Item::Fn(h, ty, body) | Item::Theorem(h, ty, body) => {
-                    let mut best: Option<Span> = None;
-                    for p in &h.params {
-                        if ast[p.kind.name.kind] == target && p.kind.name.span.start <= pos {
-                            best = Some(p.kind.name.span);
-                        }
-                    }
+                    let mut best = inherited;
+                    scan_params(ast, &h.params, pos, target, &mut best, decl.span);
                     if ast[*ty].span.start <= pos && pos <= ast[*ty].span.end {
-                        find_in_expr(ast, *ty, pos, target, &mut best);
+                        find_in_expr(ast, *ty, pos, target, &mut best, decl.span);
                     }
                     if ast[*body].span.start <= pos && pos <= ast[*body].span.end {
-                        find_in_expr(ast, *body, pos, target, &mut best);
+                        find_in_expr(ast, *body, pos, target, &mut best, decl.span);
                     }
-                    return best.map(|def_span| (decl.span, def_span));
+                    return best;
                 }
                 Item::Axiom(h, ty) => {
-                    let mut best: Option<Span> = None;
-                    for p in &h.params {
-                        if ast[p.kind.name.kind] == target && p.kind.name.span.start <= pos {
-                            best = Some(p.kind.name.span);
+                    let mut best = inherited;
+                    scan_params(ast, &h.params, pos, target, &mut best, decl.span);
+                    if ast[*ty].span.start <= pos && pos <= ast[*ty].span.end {
+                        find_in_expr(ast, *ty, pos, target, &mut best, decl.span);
+                    }
+                    return best;
+                }
+                Item::Struct(h, sort, fields) | Item::Coinductive(h, sort, fields) => {
+                    let mut best = inherited;
+                    scan_params(ast, &h.params, pos, target, &mut best, decl.span);
+                    if let Some(s) = sort
+                        && ast[*s].span.start <= pos && pos <= ast[*s].span.end
+                    {
+                        find_in_expr(ast, *s, pos, target, &mut best, decl.span);
+                    }
+                    for f in fields {
+                        if f.span.start <= pos && pos <= f.span.end {
+                            find_in_expr(ast, f.kind.value, pos, target, &mut best, decl.span);
+                        }
+                        if let Ok(j) = ast.defaults.binary_search_by_key(&f.kind.value.0, |x| x.0.0) {
+                            let def_expr = ast.defaults[j].1;
+                            if ast[def_expr].span.start <= pos && pos <= ast[def_expr].span.end {
+                                find_in_expr(ast, def_expr, pos, target, &mut best, decl.span);
+                            }
+                        }
+                        // Earlier fields are in scope in later dependent field types.
+                        if ast[f.kind.name.kind] == target && pos > f.kind.name.span.end {
+                            best = Some((decl.span, f.kind.name.span));
                         }
                     }
-                    if ast[*ty].span.start <= pos && pos <= ast[*ty].span.end {
-                        find_in_expr(ast, *ty, pos, target, &mut best);
+                    return best;
+                }
+                Item::Inductive(h, sort, ctors) => {
+                    let mut best = inherited;
+                    scan_params(ast, &h.params, pos, target, &mut best, decl.span);
+                    if let Some(s) = sort
+                        && ast[*s].span.start <= pos && pos <= ast[*s].span.end
+                    {
+                        find_in_expr(ast, *s, pos, target, &mut best, decl.span);
                     }
-                    return best.map(|def_span| (decl.span, def_span));
+                    for c in ctors {
+                        if c.span.start <= pos && pos <= c.span.end {
+                            scan_params(ast, &c.kind.params, pos, target, &mut best, decl.span);
+                            if let Some(res) = c.kind.result
+                                && ast[res].span.start <= pos && pos <= ast[res].span.end
+                            {
+                                find_in_expr(ast, res, pos, target, &mut best, decl.span);
+                            }
+                        }
+                    }
+                    return best;
                 }
                 _ => {}
             }
@@ -785,109 +979,118 @@ fn find_local_binder(ast: &Ast<'_>, pos: u32, target: &str) -> Option<(Span, Spa
         None
     }
 
-    fn find_in_pat(ast: &Ast<'_>, pat: PatId, target: &str, best: &mut Option<Span>) {
+    fn find_in_pat(ast: &Ast<'_>, pat: PatId, target: &str, best: &mut Option<(Span, Span)>, scope_span: Span) {
         match &ast[pat].kind {
             Pattern::Wild | Pattern::Nat(_) | Pattern::Rest => {}
-            Pattern::Field(_, p) => find_in_pat(ast, *p, target, best),
+            Pattern::Field(_, p) => find_in_pat(ast, *p, target, best, scope_span),
             Pattern::Path(parts, args) => {
                 if args.is_none() && parts.len() == 1 && ast[parts[0].kind] == target {
-                    *best = Some(parts[0].span);
+                    *best = Some((scope_span, parts[0].span));
                 }
                 if let Some(args) = args {
                     for &a in args {
-                        find_in_pat(ast, a, target, best);
+                        find_in_pat(ast, a, target, best, scope_span);
                     }
                 }
             }
             Pattern::Tuple(ps) => {
                 for &p in ps {
-                    find_in_pat(ast, p, target, best);
+                    find_in_pat(ast, p, target, best, scope_span);
                 }
             }
         }
     }
 
-    fn find_in_expr(ast: &Ast<'_>, id: ExprId, pos: u32, target: &str, best: &mut Option<Span>) {
+    fn find_in_expr(ast: &Ast<'_>, id: ExprId, pos: u32, target: &str, best: &mut Option<(Span, Span)>, scope_span: Span) {
         let node = &ast[id];
         if pos < node.span.start || pos > node.span.end {
             return;
         }
         match &node.kind {
-            Expr::Group(e) | Expr::Unary(_, e) | Expr::Project(e, _) | Expr::Try(e) | Expr::By(e) => {
-                find_in_expr(ast, *e, pos, target, best);
+            Expr::Group(e)
+            | Expr::Unary(_, e)
+            | Expr::Project(e, _)
+            | Expr::Try(e)
+            | Expr::By(e)
+            | Expr::Within(e)
+            | Expr::Ranged(e) => {
+                find_in_expr(ast, *e, pos, target, best, scope_span);
             }
-            Expr::Sort(Some(e)) => find_in_expr(ast, *e, pos, target, best),
+            Expr::Sort(Some(e)) => find_in_expr(ast, *e, pos, target, best, scope_span),
             Expr::Format(values, _) => {
                 for &(_, x) in values {
-                    find_in_expr(ast, x, pos, target, best);
+                    find_in_expr(ast, x, pos, target, best, scope_span);
                 }
             }
             Expr::Tuple(xs) => {
                 for &x in xs {
-                    find_in_expr(ast, x, pos, target, best);
+                    find_in_expr(ast, x, pos, target, best, scope_span);
                 }
             }
             Expr::Binary(_, a, b) => {
-                find_in_expr(ast, *a, pos, target, best);
-                find_in_expr(ast, *b, pos, target, best);
+                find_in_expr(ast, *a, pos, target, best, scope_span);
+                find_in_expr(ast, *b, pos, target, best, scope_span);
             }
             Expr::Lambda(params, body) => {
                 for p in params {
+                    find_in_expr(ast, p.kind.ty, pos, target, best, scope_span);
                     if ast[p.kind.name.kind] == target && p.kind.name.span.start <= pos {
-                        *best = Some(p.kind.name.span);
+                        *best = Some((scope_span, p.kind.name.span));
                     }
-                    find_in_expr(ast, p.kind.ty, pos, target, best);
                 }
-                find_in_expr(ast, *body, pos, target, best);
+                find_in_expr(ast, *body, pos, target, best, scope_span);
             }
             Expr::Call(f, args) | Expr::Generic(f, args, _) => {
-                find_in_expr(ast, *f, pos, target, best);
+                find_in_expr(ast, *f, pos, target, best, scope_span);
                 for a in args {
-                    find_in_expr(ast, a.kind.value, pos, target, best);
+                    find_in_expr(ast, a.kind.value, pos, target, best, scope_span);
                 }
             }
             Expr::Universes(f, us) => {
-                find_in_expr(ast, *f, pos, target, best);
+                find_in_expr(ast, *f, pos, target, best, scope_span);
                 for &u in us {
-                    find_in_expr(ast, u, pos, target, best);
+                    find_in_expr(ast, u, pos, target, best, scope_span);
                 }
             }
             Expr::If { cond, capture, yes, no } => {
-                find_in_expr(ast, *cond, pos, target, best);
+                find_in_expr(ast, *cond, pos, target, best, scope_span);
                 if ast[*yes].span.start <= pos && pos <= ast[*yes].span.end {
                     if let Some(c) = capture && ast[c.kind] == target {
-                        *best = Some(c.span);
+                        *best = Some((scope_span, c.span));
                     }
-                    find_in_expr(ast, *yes, pos, target, best);
+                    find_in_expr(ast, *yes, pos, target, best, scope_span);
                 }
                 if ast[*no].span.start <= pos && pos <= ast[*no].span.end {
                     if let Some(c) = capture && ast[c.kind] == target {
-                        *best = Some(c.span);
+                        *best = Some((scope_span, c.span));
                     }
-                    find_in_expr(ast, *no, pos, target, best);
+                    find_in_expr(ast, *no, pos, target, best, scope_span);
                 }
             }
             Expr::Match(scrut, _, motive, arms) => {
-                find_in_expr(ast, *scrut, pos, target, best);
+                find_in_expr(ast, *scrut, pos, target, best, scope_span);
                 if let Some(m) = motive {
-                    find_in_expr(ast, *m, pos, target, best);
+                    find_in_expr(ast, *m, pos, target, best, scope_span);
                 }
                 for arm in arms {
                     if arm.span.start <= pos && pos <= arm.span.end {
-                        find_in_pat(ast, arm.kind.pat, target, best);
+                        if let Some(eq) = ast.equation(id) && ast[eq.kind] == target {
+                            *best = Some((scope_span, eq.span));
+                        }
+                        find_in_pat(ast, arm.kind.pat, target, best, scope_span);
                         if let Some(ihs) = &arm.kind.ih {
                             for &ih in ihs {
-                                find_in_pat(ast, ih, target, best);
+                                find_in_pat(ast, ih, target, best, scope_span);
                             }
                         }
-                        find_in_expr(ast, arm.kind.body, pos, target, best);
+                        find_in_expr(ast, arm.kind.body, pos, target, best, scope_span);
                     }
                 }
             }
             Expr::Corec { init, fields, .. } => {
-                find_in_expr(ast, *init, pos, target, best);
+                find_in_expr(ast, *init, pos, target, best, scope_span);
                 for f in fields {
-                    find_in_expr(ast, f.kind.value, pos, target, best);
+                    find_in_expr(ast, f.kind.value, pos, target, best, scope_span);
                 }
             }
             Expr::Block(stmts, tail) => {
@@ -896,48 +1099,47 @@ fn find_local_binder(ast: &Ast<'_>, pos: u32, target: &str) -> Option<(Span, Spa
                     match &st.kind {
                         Stmt::Bind { name, ty, value, .. } => {
                             if let Some(t) = ty {
-                                find_in_expr(ast, *t, pos, target, best);
+                                find_in_expr(ast, *t, pos, target, best, scope_span);
                             }
-                            find_in_expr(ast, *value, pos, target, best);
-                            if st.span.start <= pos && ast[name.kind] == target {
-                                // Only bind after the initializer expression (or on the binder name itself).
-                                if pos <= name.span.end || pos >= st.span.end {
-                                    *best = Some(name.span);
-                                }
+                            find_in_expr(ast, *value, pos, target, best, scope_span);
+                            if ast[name.kind] == target
+                                && ((name.span.start <= pos && pos <= name.span.end) || pos >= st.span.end)
+                            {
+                                *best = Some((scope_span, name.span));
                             }
                         }
                         Stmt::Assign(lhs, rhs) => {
-                            find_in_expr(ast, *lhs, pos, target, best);
-                            find_in_expr(ast, *rhs, pos, target, best);
+                            find_in_expr(ast, *lhs, pos, target, best, scope_span);
+                            find_in_expr(ast, *rhs, pos, target, best, scope_span);
                         }
                         Stmt::Return(Some(e)) | Stmt::Eval(e) => {
-                            find_in_expr(ast, *e, pos, target, best);
+                            find_in_expr(ast, *e, pos, target, best, scope_span);
                         }
                         Stmt::While(c, b) => {
-                            find_in_expr(ast, *c, pos, target, best);
-                            find_in_expr(ast, *b, pos, target, best);
+                            find_in_expr(ast, *c, pos, target, best, scope_span);
+                            find_in_expr(ast, *b, pos, target, best, scope_span);
                         }
                         Stmt::For { iter, capture, body } => {
-                            find_in_expr(ast, *iter, pos, target, best);
+                            find_in_expr(ast, *iter, pos, target, best, scope_span);
                             if ast[*body].span.start <= pos && pos <= ast[*body].span.end {
                                 if ast[capture.kind] == target {
-                                    *best = Some(capture.span);
+                                    *best = Some((scope_span, capture.span));
                                 }
-                                find_in_expr(ast, *body, pos, target, best);
+                                find_in_expr(ast, *body, pos, target, best, scope_span);
                             }
                         }
                         Stmt::Return(None) => {}
                     }
                 }
                 if let Some(t) = tail {
-                    find_in_expr(ast, *t, pos, target, best);
+                    find_in_expr(ast, *t, pos, target, best, scope_span);
                 }
             }
             _ => {}
         }
     }
 
-    visit_decls(ast, &ast.roots, pos, target)
+    visit_decls(ast, &ast.roots, pos, target, None)
 }
 
 /// Extract workspace roots from LSP `initialize` params.
@@ -996,5 +1198,149 @@ namespace Math {
         assert_eq!(type_head_name("Option<Nat>").as_deref(), Some("Option"));
         assert_eq!(type_head_name("std::core::option::Option<A>").as_deref(), Some("Option"));
         assert_eq!(type_head_name("Point").as_deref(), Some("Point"));
+    }
+
+    fn checked_session(label: &str, files: &[(&str, &str)], main: &str) -> (PathBuf, PathBuf, EditorSession, String) {
+        let dir = std::env::temp_dir().join(format!("heather-k1-lsp-nav-{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let cache = dir.join("cache");
+        for (name, body) in files {
+            fs::write(dir.join(name), body).unwrap();
+        }
+        let main_path = dir.join(main);
+        let text = fs::read_to_string(&main_path).unwrap();
+        let roots = heather_k1_modules::files::Roots::from(&dir);
+        let mut session = EditorSession::default();
+        let res = session.check(
+            &cache,
+            &main_path,
+            &text,
+            &roots,
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            &heather_k1_modules::editor::CheckControl::default(),
+            &mut |_| {},
+        );
+        assert!(res.diagnostics.is_empty(), "unexpected diagnostics: {:?}", res.diagnostics);
+        (dir, main_path, session, text)
+    }
+
+    fn pos_of(src: &str, needle: &str, nth: usize) -> u32 {
+        src.match_indices(needle)
+            .nth(nth)
+            .unwrap_or_else(|| panic!("missing occurrence {nth} of `{needle}`"))
+            .0 as u32
+    }
+
+    #[test]
+    fn definition_finds_quantifier_struct_inductive_and_section_binders() {
+        let src = "\
+struct Boxed<A> { val: A }
+inductive Maybe<T> { Nothing, Just(item: T) }
+coinductive Stream<S> { head: S, tail: Stream<S> }
+theorem quant(h: ∀ e: Nat, e == e): ∀ m: Nat, m == m {
+    λ m => h(m)
+}
+namespace Sec<K>(d: K -> Sort) {
+    fn first(x: K) -> K { x }
+    theorem second(x: K, p: d(x)): d(x) { p }
+}
+";
+        let (dir, path, mut session, text) = checked_session("binders", &[("main.hthr", src)], "main.hthr");
+        let stop = heather_k1_modules::editor::Stop::default();
+
+        let check_def = |session: &mut EditorSession, use_pos: u32, expected_def_pos: u32, label: &str| {
+            let items = session.info_at(&text, use_pos, &stop);
+            let view = View { path: &path, source: &text, items: &items, session };
+            let def = definition(view, use_pos);
+            let want = range(&text, Span { start: expected_def_pos, end: expected_def_pos + 1 });
+            assert_eq!(def["range"], want, "wrong definition for {label}: {def}");
+        };
+
+        // struct param A
+        check_def(&mut session, pos_of(&text, "val: A", 0) + 5, pos_of(&text, "<A>", 0) + 1, "struct param A");
+        // inductive param T
+        check_def(&mut session, pos_of(&text, "item: T", 0) + 6, pos_of(&text, "<T>", 0) + 1, "inductive param T");
+        // coinductive param S
+        check_def(&mut session, pos_of(&text, "head: S", 0) + 6, pos_of(&text, "<S>", 0) + 1, "coinductive param S");
+        // ∀ binder inside parameter type `h: ∀ e: Nat, e == e`
+        check_def(&mut session, pos_of(&text, "e == e", 0), pos_of(&text, "∀ e: Nat", 0) + "∀ ".len() as u32, "param-type forall e");
+        // ∀ binder in return type `∀ m: Nat, m == m`
+        check_def(&mut session, pos_of(&text, "m == m", 0), pos_of(&text, "∀ m: Nat", 0) + "∀ ".len() as u32, "return-type forall m");
+        // section param K in member fn and in section param `d: K -> Sort`
+        check_def(&mut session, pos_of(&text, "x: K", 0) + 3, pos_of(&text, "<K>", 0) + 1, "section param K in fn");
+        check_def(&mut session, pos_of(&text, "d: K -> Sort", 0) + 3, pos_of(&text, "<K>", 0) + 1, "section param K in header");
+        // section param d in member theorem
+        check_def(&mut session, pos_of(&text, "p: d(x)", 0) + 3, pos_of(&text, "d: K -> Sort", 0), "section param d in theorem");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_references_respect_shadowing_and_dot_fields() {
+        let src = "\
+struct Point { x: Nat, y: Nat }
+fn demo(p: Point, x: Nat) -> Nat {
+    let q := Point { x: x, y: p.x };
+    let inner := {
+        let x := q.x;
+        x
+    };
+    x + inner
+}
+";
+        let (dir, path, mut session, text) = checked_session("local-refs", &[("main.hthr", src)], "main.hthr");
+        let stop = heather_k1_modules::editor::Stop::default();
+        let open = BTreeMap::from([(path.clone(), text.clone())]);
+
+        // References for outer parameter `x` (param + value in `x: x` + `x + inner`).
+        // Must NOT include `Point.x`, `x:` field label, `p.x`, `q.x`, inner `let x`, or inner tail `x`!
+        let outer_param = pos_of(&text, "x: Nat)", 0);
+        let items = session.info_at(&text, outer_param, &stop);
+        let view = View { path: &path, source: &text, items: &items, session: &session };
+        let outer_refs = references(view, outer_param, true, &open, std::slice::from_ref(&dir));
+        let outer_lines_cols: Vec<(u64, u64)> = outer_refs
+            .iter()
+            .map(|r| (r["range"]["start"]["line"].as_u64().unwrap(), r["range"]["start"]["character"].as_u64().unwrap()))
+            .collect();
+        let want_outer: Vec<(u64, u64)> = [
+            outer_param,
+            pos_of(&text, "x: x", 0) + 3,
+            pos_of(&text, "x + inner", 0),
+        ]
+        .into_iter()
+        .map(|p| {
+            let r = range(&text, Span { start: p, end: p + 1 });
+            (r["start"]["line"].as_u64().unwrap(), r["start"]["character"].as_u64().unwrap())
+        })
+        .collect();
+        assert_eq!(outer_lines_cols, want_outer, "outer x refs: {outer_refs:#?}");
+
+        // References for inner shadowed `let x := q.x; x` (must be ONLY those 2).
+        let inner_def = pos_of(&text, "let x := q.x", 0) + 4;
+        let inner_use = pos_of(&text, "        x\n", 0) + 8;
+        let inner_refs = references(view, inner_use, true, &open, std::slice::from_ref(&dir));
+        let inner_lines_cols: Vec<(u64, u64)> = inner_refs
+            .iter()
+            .map(|r| (r["range"]["start"]["line"].as_u64().unwrap(), r["range"]["start"]["character"].as_u64().unwrap()))
+            .collect();
+        let want_inner: Vec<(u64, u64)> = [inner_def, inner_use]
+            .into_iter()
+            .map(|p| {
+                let r = range(&text, Span { start: p, end: p + 1 });
+                (r["start"]["line"].as_u64().unwrap(), r["start"]["character"].as_u64().unwrap())
+            })
+            .collect();
+        assert_eq!(inner_lines_cols, want_inner, "inner x refs: {inner_refs:#?}");
+
+        // Go-to-def on struct literal field label `x:` jumps to `Point`'s field `x`.
+        let field_label_pos = pos_of(&text, "x: x", 0);
+        let field_def = definition(view, field_label_pos);
+        let want_field = range(&text, Span { start: pos_of(&text, "x: Nat,", 0), end: pos_of(&text, "x: Nat,", 0) + 1 });
+        assert_eq!(field_def["range"], want_field, "struct literal field label def: {field_def}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -57,7 +57,10 @@ mod info;
 mod stop;
 pub use stop::Stop;
 pub use hydration::{BlockForm, Form, Imports, Learned, LeftOut, MEMBER, Slots};
-pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, member_at, type_at};
+pub use info::{
+    GoalAt, InfoItem, InfoKind, TypeAt, global_at, goal_at, local_def_at, local_occurrences,
+    member_at, member_info_at, type_at,
+};
 pub use linked::OPERATOR_PRELUDE;
 pub use registry::{RegistryDelta, RegistryReads};
 mod levels;
@@ -1293,6 +1296,10 @@ struct Elab<'a, 'b> {
     /// What `omega` read there last.
     read_before: std::cell::RefCell<Option<tactics::facts::Read>>,
     notes: Vec<info::RawNote>,
+    /// Binder source spans keyed by `ctx` depth (populated only when `record_info`).
+    ctx_spans: Vec<(usize, SymId, s::Span)>,
+    /// Binder source spans keyed by `lets` index (populated only when `record_info`).
+    let_spans: Vec<(usize, SymId, s::Span)>,
     block_end: u32,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
@@ -1305,6 +1312,8 @@ impl<'a, 'b> Elab<'a, 'b> {
             symbols: vec![],
             signs: vec![],
             notes: vec![],
+            ctx_spans: vec![],
+            let_spans: vec![],
             block_end: 0,
             function: None,
             cases: None,
@@ -1392,6 +1401,9 @@ impl<'a> Elab<'a, '_> {
                 self.locals.push(self.ctx.len())
             }
             self.ctx.push((name, a));
+            if self.module.record_info {
+                self.bind_ctx_span(self.ctx.len() - 1, p.kind.name.kind, p.kind.name.span);
+            }
             self.declare_sign_of(p.kind.name)?;
             level = self.a.levels.max(level, l)?;
         }
@@ -1747,7 +1759,7 @@ impl<'a> Elab<'a, '_> {
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone(), self.targets.clone(), self.ordered.clone(), self.values.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
             self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len(), self.kept_at.len(), self.after.len(),
-            self.results.len(), self.points.len(), self.below.len(), self.symbols.len(), self.signs.len()];
+            self.results.len(), self.points.len(), self.below.len(), self.symbols.len(), self.signs.len(), self.ctx_spans.len(), self.let_spans.len()];
         let (recursive_parent, deep) = (self.recursive_parent, self.deep);
         let had_read = self.read_before.borrow().is_some();
         let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
@@ -1798,6 +1810,8 @@ impl<'a> Elab<'a, '_> {
             self.below.truncate(sizes[23]);
             self.symbols.truncate(sizes[24]);
             self.signs.truncate(sizes[25]);
+            self.ctx_spans.truncate(sizes[26]);
+            self.let_spans.truncate(sizes[27]);
             (self.recursive_parent, self.deep) = (recursive_parent, deep);
             if !had_read { *self.read_before.borrow_mut() = None; }
             self.a.rollback(mark);
@@ -2039,6 +2053,9 @@ impl<'a> Elab<'a, '_> {
                     if matches!(self.ast[p.kind.ty].kind, X::Hole(None)) {
                         ensure(p.kind.mode == Mode::Explicit, "bad parameter")?;
                         self.ctx.push((Some(p.kind.name.kind), dom));
+                        if self.module.record_info {
+                            self.bind_ctx_span(self.ctx.len() - 1, p.kind.name.kind, p.kind.name.span);
+                        }
                     } else {
                         self.params(std::slice::from_ref(p), d)?;
                         // `λ => e`, where the parser put both at the `λ`.
@@ -2256,7 +2273,7 @@ impl<'a> Elab<'a, '_> {
         let goal = self.a.whnf(self.module, goal, d)?;
         let (head, params) = self.a.head_args(goal);
         let family = if let Global(id, _) = head { self.module.families.get(&id).filter(|f| f.eta) } else { None };
-        let (Some(family), Global(_, ls)) = (family, head) else {
+        let (Some(family), Global(family_id, ls)) = (family, head) else {
             return Err(self.report_goal("`_(field = …)` needs an expected record type", goal));
         };
         let (ctor, fields) = (family.constructor()?, family.projections.clone());
@@ -2266,6 +2283,9 @@ impl<'a> Elab<'a, '_> {
             if !fields.iter().any(|f| f == key) { return Err(tactics::err(format!("unknown field `{key}`")).at(name.span)) }
             if args[..i].iter().any(|a| a.kind.name.is_some_and(|n| self.ast[n.kind] == key)) {
                 return Err(tactics::err(format!("duplicate field `{key}`")).at(name.span));
+            }
+            if self.module.record_info {
+                self.note_member(name.span, family_id);
             }
         }
         let mut x = self.a.put(Global(ctor, ls))?;

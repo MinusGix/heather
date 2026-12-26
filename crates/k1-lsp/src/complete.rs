@@ -13,6 +13,7 @@
 use crate::nav::{DeclEntry, collect_decls, collect_workspace_files, type_head_name};
 use crate::protocol::position;
 use heather_elab_v2_arena::{InfoItem, goal_at, type_at};
+use heather_k1_modules::editor::EditorSession;
 use heather_k1_modules::files;
 use heather_syntax_v2::{Item, parse_file};
 use serde_json::{Value, json};
@@ -57,6 +58,46 @@ struct Candidate {
     import_module: Option<String>,
 }
 
+/// Live selective-import restrictions parsed from `source`, so completion
+/// respects `import M::{a, b};` immediately even before a background check finishes.
+/// Maps module path -> `None` (whole-module import) or `Some(selected_names)`.
+fn live_import_filters(source: &str) -> BTreeMap<String, Option<BTreeSet<String>>> {
+    let ast = parse_file(source);
+    let mut filters: BTreeMap<String, Option<BTreeSet<String>>> = BTreeMap::new();
+    for &root in &ast.roots {
+        let Item::Import(parts) = &ast[root].kind.item else { break };
+        let module = parts.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
+        let sel = ast.selections.iter().find(|(id, _)| *id == root).map(|(_, names)| {
+            names.iter().map(|n| ast[n.kind].to_owned()).collect::<BTreeSet<_>>()
+        });
+        match (filters.get_mut(&module), sel) {
+            (Some(existing @ Some(_)), None) => *existing = None,
+            (Some(Some(existing)), Some(more)) => existing.extend(more),
+            (Some(None), _) => {}
+            (None, sel) => {
+                filters.insert(module, sel);
+            }
+        }
+    }
+    filters
+}
+
+fn live_allows_decl(filters: &BTreeMap<String, Option<BTreeSet<String>>>, module: &str, d: &DeclEntry) -> bool {
+    let Some(Some(selected)) = filters.get(module) else { return true };
+    if selected.contains(&d.qualified) || selected.contains(&d.name) {
+        return true;
+    }
+    if let Some(owner) = &d.owner {
+        if selected.contains(owner) {
+            return true;
+        }
+        if let Some((owner_qual, _)) = d.qualified.rsplit_once("::") && selected.contains(owner_qual) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Compute completion items at UTF-8 byte offset `pos`.
 #[allow(clippy::too_many_arguments)]
 pub fn complete(
@@ -65,6 +106,7 @@ pub fn complete(
     pos: u32,
     items: &[InfoItem],
     last_good_decls: &[DeclEntry],
+    session: &EditorSession,
     upstream: &[files::Source],
     open_docs: &BTreeMap<PathBuf, String>,
     workspace_roots: &[PathBuf],
@@ -79,6 +121,16 @@ pub fn complete(
     }
 
     if let Some(signs) = crate::signs::complete(source, idx) { return signs }
+
+    let live_filters = live_import_filters(source);
+    let upstream_visible = |module: &str, d: &DeclEntry| -> bool {
+        !d.private
+            && live_allows_decl(&live_filters, module, d)
+            && session.is_imported_visible(module, &d.qualified, d.owner.as_deref(), d.kind == 8)
+    };
+    let upstream_dot_visible = |module: &str, d: &DeclEntry| -> bool {
+        !d.private && session.is_imported_public(module, &d.qualified, d.kind == 8)
+    };
 
     // Current-file declarations: prefer live parse, merge `last_good_decls` for half-typed buffers.
     let mut local_decls = collect_decls(source).to_vec();
@@ -113,7 +165,7 @@ pub fn complete(
         }
         for src in upstream {
             for d in collect_decls(&src.text).iter() {
-                if matches_owner(d, &owner) && starts_with_ci(&d.name, &prefix) {
+                if upstream_visible(&src.name, d) && matches_owner(d, &owner) && starts_with_ci(&d.name, &prefix) {
                     insert_candidate(&mut out, Candidate {
                         label: d.name.clone(),
                         kind: symbol_kind_to_completion_kind(d.kind),
@@ -128,7 +180,7 @@ pub fn complete(
         if out.is_empty() {
             for (mod_name, text) in unimported_modules(current_path, &imported_modules, open_docs, workspace_roots, library_dir) {
                 for d in collect_decls(&text).iter() {
-                    if matches_owner(d, &owner) && starts_with_ci(&d.name, &prefix) {
+                    if !d.private && matches_owner(d, &owner) && starts_with_ci(&d.name, &prefix) {
                         insert_candidate(&mut out, Candidate {
                             label: d.name.clone(),
                             kind: symbol_kind_to_completion_kind(d.kind),
@@ -166,7 +218,7 @@ pub fn complete(
         }
         for src in upstream {
             for d in collect_decls(&src.text).iter() {
-                if is_dot_member(d, &owner) && starts_with_ci(&d.name, &prefix) {
+                if upstream_dot_visible(&src.name, d) && is_dot_member(d, &owner) && starts_with_ci(&d.name, &prefix) {
                     insert_candidate(&mut out, Candidate {
                         label: d.name.clone(),
                         kind: symbol_kind_to_completion_kind(d.kind),
@@ -206,7 +258,7 @@ pub fn complete(
         }
         for src in upstream {
             for d in collect_decls(&src.text).iter() {
-                if matches_owner(d, owner) && starts_with_ci(&d.name, prefix) {
+                if upstream_visible(&src.name, d) && matches_owner(d, owner) && starts_with_ci(&d.name, prefix) {
                     insert_candidate(&mut out, Candidate {
                         label: d.name.clone(),
                         kind: symbol_kind_to_completion_kind(d.kind),
@@ -260,7 +312,7 @@ pub fn complete(
     }
     for src in upstream {
         for d in collect_decls(&src.text).iter() {
-            if d.kind != 8 && starts_with_ci(&d.name, prefix) {
+            if d.kind != 8 && upstream_visible(&src.name, d) && starts_with_ci(&d.name, prefix) {
                 insert_candidate(&mut out, Candidate {
                     label: d.name.clone(),
                     kind: symbol_kind_to_completion_kind(d.kind),
@@ -277,7 +329,7 @@ pub fn complete(
     if !prefix.is_empty() {
         for (mod_name, text) in unimported_modules(current_path, &imported_modules, open_docs, workspace_roots, library_dir) {
             for d in collect_decls(&text).iter() {
-                if d.kind == 8 {
+                if d.kind == 8 || d.private {
                     continue;
                 }
                 if starts_with_ci(&d.name, prefix) && !out.contains_key(&d.name) {
@@ -666,5 +718,128 @@ mod tests {
         let src = "fn f(p: Point) -> Nat { p.";
         assert_eq!(syntactic_var_type(src, "p").as_deref(), Some("Point"));
         assert_eq!(syntactic_return_type(src).as_deref(), Some("Nat"));
+    }
+
+    #[test]
+    fn completion_respects_selective_imports_and_priv_visibility() {
+        let dir = std::env::temp_dir().join(format!("heather-k1-lsp-complete-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let cache = dir.join("cache");
+
+        let helper_src = "\
+fn alpha() -> Nat { 1 }
+fn beta() -> Nat { 2 }
+priv fn secret() -> Nat { 3 }
+inductive Color { Red, Blue }
+";
+        let other_src = "\
+fn unimported_pub() -> Nat { 10 }
+priv fn unimported_priv() -> Nat { 20 }
+";
+        let main_src = "\
+import helper::{alpha};
+fn use_it() -> Nat { alpha() }
+";
+        let helper_path = dir.join("helper.hthr");
+        let other_path = dir.join("other.hthr");
+        let main_path = dir.join("main.hthr");
+        fs::write(&helper_path, helper_src).unwrap();
+        fs::write(&other_path, other_src).unwrap();
+        fs::write(&main_path, main_src).unwrap();
+
+        let roots = files::Roots::from(&dir);
+        let mut session = EditorSession::default();
+        let res = session.check(
+            &cache,
+            &main_path,
+            main_src,
+            &roots,
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            &heather_k1_modules::editor::CheckControl::default(),
+            &mut |_| {},
+        );
+        assert!(res.diagnostics.is_empty(), "diagnostics: {:?}", res.diagnostics);
+
+        let open = BTreeMap::from([(main_path.clone(), main_src.to_owned())]);
+        let pos = main_src.find("alpha()").unwrap() as u32;
+        let stop = heather_k1_modules::editor::Stop::default();
+        let items = session.info_at(main_src, pos, &stop);
+        let cands = complete(
+            &main_path,
+            main_src,
+            pos,
+            &items,
+            &[],
+            &session,
+            session.upstream_sources(),
+            &open,
+            std::slice::from_ref(&dir),
+            None,
+        );
+        let names: Vec<&str> = cands.iter().filter_map(|v| v["label"].as_str()).collect();
+        assert!(names.contains(&"alpha"), "selected `alpha` should be offered: {names:?}");
+        assert!(!names.contains(&"beta"), "unselected `beta` must not be offered: {names:?}");
+        assert!(!names.contains(&"secret"), "`priv fn secret` must not be offered: {names:?}");
+        assert!(!names.contains(&"Red"), "unselected `Red` must not be offered: {names:?}");
+
+        // Typing prefix `unimported_` offers `unimported_pub` (auto-import) but NEVER `unimported_priv`!
+        let edited = "import helper::{alpha};\nfn use_it() -> Nat { unimported_ }";
+        let edit_pos = (edited.find("unimported_").unwrap() + "unimported_".len()) as u32;
+        let auto_cands = complete(
+            &main_path,
+            edited,
+            edit_pos,
+            &[],
+            &[],
+            &session,
+            session.upstream_sources(),
+            &open,
+            std::slice::from_ref(&dir),
+            None,
+        );
+        let auto_names: Vec<&str> = auto_cands.iter().filter_map(|v| v["label"].as_str()).collect();
+        assert!(auto_names.contains(&"unimported_pub"), "auto-import should offer public decl: {auto_names:?}");
+        assert!(!auto_names.contains(&"unimported_priv"), "auto-import must not offer priv decl: {auto_names:?}");
+
+        // Selecting a type (`import helper::{Color};`) includes its constructors (`Red`, `Blue`)
+        // and still excludes `alpha`, `beta`, `secret`.
+        let sel_ty_src = "import helper::{Color};\nfn use_c() -> Color { Red }\n";
+        fs::write(&main_path, sel_ty_src).unwrap();
+        let res = session.check(
+            &cache,
+            &main_path,
+            sel_ty_src,
+            &roots,
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            &heather_k1_modules::editor::CheckControl::default(),
+            &mut |_| {},
+        );
+        assert!(res.diagnostics.is_empty(), "diagnostics: {:?}", res.diagnostics);
+        let pos_c = sel_ty_src.find("Red").unwrap() as u32;
+        let items_c = session.info_at(sel_ty_src, pos_c, &stop);
+        let cands_c = complete(
+            &main_path,
+            sel_ty_src,
+            pos_c,
+            &items_c,
+            &[],
+            &session,
+            session.upstream_sources(),
+            &open,
+            std::slice::from_ref(&dir),
+            None,
+        );
+        let names_c: Vec<&str> = cands_c.iter().filter_map(|v| v["label"].as_str()).collect();
+        assert!(names_c.contains(&"Color"), "selected `Color` should be offered: {names_c:?}");
+        assert!(names_c.contains(&"Red"), "constructor `Red` of selected `Color` should be offered: {names_c:?}");
+        assert!(names_c.contains(&"Blue"), "constructor `Blue` of selected `Color` should be offered: {names_c:?}");
+        assert!(!names_c.contains(&"alpha"), "unselected `alpha` must not be offered: {names_c:?}");
+        assert!(!names_c.contains(&"secret"), "`priv fn secret` must not be offered: {names_c:?}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
