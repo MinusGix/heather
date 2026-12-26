@@ -3,28 +3,21 @@
 // all that was proved about the step holds for it.
 import self::on_memory;
 import native::machine::parts;
+import std::data::list::mem;
+import std::data::list::mem::{ List::all };
+import std::data::list::keyed;
 
 namespace Native {
     namespace Owning {
         namespace InHeap {
             // # Lists of routines
 
-            fn Is_in(parts: List<Part>, x: Part) → Sort { ∃ i: ℕ, parts.get(i) = Some(x) }
+            fn part_name(x: Part) → ℕ { x.f.name }
 
-            fn is_named(parts: List<Part>, n: ℕ) → Bool {
-                match parts {
-                    [] => false,
-                    [x, .._] with (ih) => same(x.f.name, n).or(ih),
-                }
-            }
+            fn is_named(parts: List<Part>, n: ℕ) → Bool { parts.has_key(part_name, n) }
 
             // No two have the same name.
-            fn own_names(parts: List<Part>) → Bool {
-                match parts {
-                    [] => true,
-                    [x, ..rest] with (ih) => is_named(rest, x.f.name).not().and(ih),
-                }
-            }
+            fn own_names(parts: List<Part>) → Bool { parts.unique_keys(part_name) }
 
             theorem not_true(b: Bool): b.not() = true → b = false {
                 match b {
@@ -34,15 +27,7 @@ namespace Native {
             }
 
             theorem named(parts: List<Part>, x: Part): (i: ℕ) → parts.get(i) = Some(x) → is_named(parts, x.f.name) {
-                match parts {
-                    [] => λ _ no => Option::none_ne_some(x, no, _),
-                    [y, ..rest] with (ih) => λ i => match i {
-                        0 =>
-                            λ is => mapped(λ(z: Part) => same(z.f.name, x.f.name).or(is_named(rest, x.f.name)), Option::some_inj(_, _, is)).trans(mapped(λ(b: Bool) => b.or(is_named(rest, x.f.name)), same_self(x.f.name))),
-                        i + 1 =>
-                            λ is => mapped(λ(b: Bool) => same(y.f.name, x.f.name).or(b), ih(i, is)).trans(or_true_(_)),
-                    },
-                }
+                λ i at => List::has_key_of_get(at)
             }
 
             theorem not_it(y: Part, f: Native::Routine, no: same(y.f.name, f.name) = false): the_code(y, f) = None {
@@ -63,14 +48,25 @@ namespace Native {
                 mapped(λ(c: Option<Code(f.ways, Table::of_list(f.params))>) => or_later(c, program_of(rest)(f)), not_it(y, f, no))
             }
 
+            priv theorem same_of_ne(a, b: ℕ, ne: a ≠ b): same(a, b) = false {
+                match e: same(a, b) {
+                    true => match ne(same_sound(a, b, e)) {},
+                    false => Refl(),
+                }
+            }
+
             theorem not_there(parts: List<Part>, f: Native::Routine):
                 is_named(parts, f.name) = false → program_of(parts)(f) = None
             {
                 match parts {
                     [] => λ _ => Refl(),
                     [y, ..rest] with (ih) => λ no => {
-                        let b = both_false(_, _, no);
-                        passes_by(y, rest, f, b.fst).trans(ih(b.snd))
+                        rw(is_named, List::has_key) in no;
+                        if e: part_name(y) = f.name {
+                            impossible_tf(no)
+                        } else {
+                            passes_by(y, rest, f, same_of_ne(y.f.name, f.name, e)).trans(ih(no))
+                        }
                     },
                 }
             }
@@ -92,22 +88,20 @@ namespace Native {
                 name.trans(mapped(λ(p: Option<(us = us)>) => moved(us, us, ws, ws, p, same_all(same_all(same_ty), ws)(ws), x.code), one).trans(mapped(λ(q: Option<(ws = ws)>) => moved(us, us, ws, ws, Some(Refl()), q, x.code), two)))
             }
 
-            theorem found_part(parts: List<Part>, x: Part):
-                own_names(parts) → (i: ℕ) → parts.get(i) = Some(x) → program_of(parts)(x.f) = Some(x.code)
-            {
+            priv theorem code_found_unique(
+                parts: List<Part>, x: Part,
+                u: UniqueKeys(parts, part_name),
+                there: x ∈ parts,
+            ): program_of(parts)(x.f) = Some(x.code) {
                 match parts {
-                    [] => λ _ _ no => Option::none_ne_some(x, no, _),
-                    [y, ..rest] with (ih) => λ own i => {
-                        let b := and_both(is_named(rest, y.f.name).not(), own_names(rest), own);
-                        match i {
-                            0 =>
-                                λ is => mapped(λ(z: Part) => or_later(the_code(z, x.f), program_of(rest)(x.f)), Option::some_inj(_, _, is)).trans(mapped(λ(c: Option<Code(x.f.ways, Table::of_list(x.f.params))>) => or_later(c, program_of(rest)(x.f)), own_code(x))),
-                            i + 1 => λ is => match e: same(y.f.name, x.f.name) {
-                                true =>
-                                    impossible_tf(named(rest, x)(i, is).symm.trans(mapped(is_named(rest), same_sound(_, _, e)).symm.trans(not_true(_)(b.fst)))),
-                                false => passes_by(y, rest, x.f, e).trans(ih(b.snd, i, is)),
-                            },
-                        }
+                    [] => match there {},
+                    [y, ..rest] with (ih) => match there {
+                        Inl(same_x) => {
+                            rw(same_x);
+                            mapped(λ(c: Option<Code(y.f.ways, Table::of_list(y.f.params))>) => or_later(c, program_of(rest)(y.f)), own_code(y))
+                        },
+                        Inr(later) =>
+                            passes_by(y, rest, x.f, same_of_ne(y.f.name, x.f.name, λ eq => u.left(x, later, eq.symm))).trans(ih(u.right, later)),
                     },
                 }
             }
@@ -115,17 +109,15 @@ namespace Native {
             theorem code_found(
                 parts: List<Part>, x: Part,
                 own: own_names(parts),
-                there: Is_in(parts, x),
+                there: x ∈ parts,
             ): program_of(parts)(x.f) = Some(x.code) {
-                found_part(parts, x)(own, there.witness, there.proof)
+                code_found_unique(parts, x, UniqueKeys::unique_keys_iff.mp(own), there)
             }
 
-            theorem in_first(xs, ys: List<Part>, x: Part, h: Is_in(xs, x)): Is_in(xs ++ ys, x) {
-                ⟨h.witness, nth_append_l(xs, ys, h.witness, x, h.proof)⟩
-            }
-
-            theorem in_second(xs, ys: List<Part>, x: Part, h: Is_in(ys, x)): Is_in(xs ++ ys, x) {
-                ⟨xs.len() + h.witness, nth_append_r(xs, ys, h.witness).trans(h.proof)⟩
+            theorem found_part(parts: List<Part>, x: Part):
+                own_names(parts) → (i: ℕ) → parts.get(i) = Some(x) → program_of(parts)(x.f) = Some(x.code)
+            {
+                λ own i at => code_found(parts, x, own, nth_mem(parts, i, x, at))
             }
 
             // # The step for a list
@@ -157,10 +149,7 @@ namespace Native {
             }
 
             fn all_new(C: Heap_code, G: Plans, olds: List<Part>) → Bool {
-                match olds {
-                    [] => true,
-                    [x, .._] with (ih) => new_part(C, G, x).is_some().and(ih),
-                }
+                olds.all(λ x => new_part(C, G, x).is_some())
             }
 
             // The numbers of the routines that nobody compiles, such as the one that asks Linux to write.
@@ -168,10 +157,7 @@ namespace Native {
 
             // None of these has a plan, or a routine in the new program.
             fn stay_outside(G: Plans, news: List<Part>, ns: List<ℕ>) → Bool {
-                match ns {
-                    [] => true,
-                    [n, .._] with (ih) => G(n).is_some().or(is_named(news, n)).not().and(ih),
-                }
+                ns.all(λ n => ! (G(n).is_some() || is_named(news, n)))
             }
 
             // `more` is what the new program has besides: the heap's routines, and where it starts.
@@ -190,7 +176,7 @@ namespace Native {
             struct New_there(C: Heap_code, G: Plans, x: Part, news: List<Part>) {
                 y: Part,
                 is_: new_part(C, G, x) = Some(y),
-                there: Is_in(news, y),
+                there: y ∈ news,
             }
 
             theorem new_there(C: Heap_code, G: Plans, olds: List<Part>, x: Part):
@@ -200,19 +186,20 @@ namespace Native {
                     [] => λ _ _ no => Option::none_ne_some(x, no, _),
                     [z, ..rest] with (ih) => λ all i => {
                         let b := and_both(new_part(C, G, z).is_some(), all_new(C, G, rest), all);
-                        have by_side: (o: Option<Part>) → new_part(C, G, z) = o → Cons(z, rest).get(i) = Some(x) → New_there(C, G, x, with_it(o, new_parts(C, G, rest))) := λ o => match o {
-                            None =>
-                                λ e _ => impossible_tf(mapped(λ(o: Option<Part>) => o.is_some(), e).symm.trans(b.fst)),
-                            Some(y) => λ e => match i {
-                                0 =>
-                                    λ is => New_there::mk(y, mapped(new_part(C, G), Option::some_inj(_, _, is)).symm.trans(e), ⟨0, Refl()⟩),
-                                i + 1 => λ is => {
-                                    let h := ih(b.snd, i, is);
-                                    New_there::mk(h.y, h.is_, ⟨Succ(h.there.witness), h.there.proof⟩)
-                                },
+                        let y := new_part(C, G, z).unwrap(b.fst);
+                        have e: new_part(C, G, z) = Some(y) := new_part(C, G, z).unwrap_is(b.fst);
+                        match i {
+                            0 => λ is => {
+                                have same_z: z = x := Option::some_inj(_, _, is);
+                                rw(new_parts, e);
+                                New_there::mk(y, by rw(-same_z, e), Inl(Refl()))
                             },
-                        };
-                        by_side(new_part(C, G, z), Refl())
+                            i + 1 => λ is => {
+                                let h := ih(b.snd, i, is);
+                                rw(new_parts, e);
+                                New_there::mk(h.y, h.is_, Inr(h.there))
+                            },
+                        }
                     },
                 }
             }
@@ -220,7 +207,7 @@ namespace Native {
             theorem asked_outside(f: Native::Routine): given(f).IsSome() → Places::has(asked_numbers, f.name) {
                 match f {
                     mk(n, us, ws) => match n {
-                        0 => λ no => false_elim(no),
+                        0 => λ no => match no {},
                         1 => λ _ => Refl(),
                         2 => λ _ => Refl(),
                         3 => λ _ => Refl(),
@@ -229,7 +216,7 @@ namespace Native {
                         6 => λ _ => Refl(),
                         7 => λ _ => Refl(),
                         8 => λ _ => Refl(),
-                        _ + 9 => λ no => false_elim(no),
+                        _ + 9 => λ no => match no {},
                     },
                 }
             }
@@ -296,7 +283,7 @@ namespace Native {
                 Step_of::mk(
                     λ f c is => {
                         let t := new_there(C, G, olds, Part::mk(f, c))(a.fst, _, part_right(olds, f, c, is));
-                        let found := code_found(news, t.y, b.fst, in_second(more, new_parts(C, G, olds), t.y, t.there));
+                        let found := code_found(news, t.y, b.fst, Mem::right(t.there));
                         new_code_of(C, G, q, f, c, t.y, found, G(f.name))(t.is_)
                     },
                     λ f _ some => {

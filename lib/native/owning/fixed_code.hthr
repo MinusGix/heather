@@ -22,6 +22,7 @@ import native::program;
 import native::native::{ Linked };
 import std::memory::memory::growing;
 import std::data::list::list;
+import std::data::bitvec::width::{ ByWidth, WidthMap };
 
 fn fixed_block_take(count: u64, h: &mut Fixed(count), a, b: u64) → Option<u64> { block_take(&mut h, a, b) }
 
@@ -107,22 +108,25 @@ fn fixed_write_32::native → Native(fixed_write_32) { by read }
 namespace Native {
     namespace Owning {
         namespace InHeap {
-            // Blocks of `u64`, and those of the other widths that a program uses.
-            fn fixed_items(use8, use16, use32: Bool, w: Width) → Option<Item_names> {
+            // Bridge between `Native::Width` (in `native::value`) and `std::data::bitvec::width::Width`.
+            fn StdWidth → Sort { std::data::bitvec::width::Width }
+
+            fn std_width(w: Width) → StdWidth {
                 match w {
-                    w8 =>
-                        on_side(use8, Some(Item_names::mk(fixed_take_8::native.routine.name, fixed_give_8::native.routine.name, fixed_read_8::native.routine.name, fixed_write_8::native.routine.name)), None),
-                    w16 =>
-                        on_side(use16, Some(Item_names::mk(fixed_take_16::native.routine.name, fixed_give_16::native.routine.name, fixed_read_16::native.routine.name, fixed_write_16::native.routine.name)), None),
-                    w32 =>
-                        on_side(use32, Some(Item_names::mk(fixed_take_32::native.routine.name, fixed_give_32::native.routine.name, fixed_read_32::native.routine.name, fixed_write_32::native.routine.name)), None),
-                    w64 =>
-                        Some(Item_names::mk(fixed_block_take::native.routine.name, fixed_block_give::native.routine.name, fixed_word::native.routine.name, fixed_set_word::native.routine.name)),
+                    w8 => std::data::bitvec::width::Width::w8,
+                    w16 => std::data::bitvec::width::Width::w16,
+                    w32 => std::data::bitvec::width::Width::w32,
+                    w64 => std::data::bitvec::width::Width::w64,
                 }
             }
 
-            fn fixed_code_for(use8, use16, use32: Bool) → Heap_code {
-                Heap_code::mk([w64_], [Ty::buffer(Width::w64)], fixed_items(use8, use16, use32))
+            fn native_width(w: StdWidth) → Width {
+                match w {
+                    w8 => Width::w8,
+                    w16 => Width::w16,
+                    w32 => Width::w32,
+                    w64 => Width::w64,
+                }
             }
 
             // The widths beside `u64` that a program has blocks for.
@@ -130,6 +134,44 @@ namespace Native {
                 use8: Bool,
                 use16: Bool,
                 use32: Bool,
+            }
+
+            fn Uses::to_width_map(u: Uses) → WidthMap(Bool) {
+                ByWidth { w8: u.use8, w16: u.use16, w32: u.use32, w64: false }
+            }
+
+            fn Uses::of_width_map(m: WidthMap(Bool)) → Uses {
+                Uses { use8: m.w8, use16: m.w16, use32: m.w32 }
+            }
+
+            fn Uses::enabled(u: Uses, w: StdWidth) → Bool {
+                match w {
+                    w64 => true,
+                    _ => u.to_width_map().at(w),
+                }
+            }
+
+            fn Uses::item_names(u: Uses, names: WidthMap(Item_names), w: Width) → Option<Item_names> {
+                let sw := std_width(w);
+                if u.enabled(sw) { Some(names.at(sw)) } else { None }
+            }
+
+            // Blocks of `u64`, and those of the other widths that a program uses.
+            fn fixed_item_names → WidthMap(Item_names) {
+                ByWidth {
+                    w8: Item_names::mk(fixed_take_8::native.routine.name, fixed_give_8::native.routine.name, fixed_read_8::native.routine.name, fixed_write_8::native.routine.name),
+                    w16: Item_names::mk(fixed_take_16::native.routine.name, fixed_give_16::native.routine.name, fixed_read_16::native.routine.name, fixed_write_16::native.routine.name),
+                    w32: Item_names::mk(fixed_take_32::native.routine.name, fixed_give_32::native.routine.name, fixed_read_32::native.routine.name, fixed_write_32::native.routine.name),
+                    w64: Item_names::mk(fixed_block_take::native.routine.name, fixed_block_give::native.routine.name, fixed_word::native.routine.name, fixed_set_word::native.routine.name),
+                }
+            }
+
+            fn fixed_items(use8, use16, use32: Bool, w: Width) → Option<Item_names> {
+                Uses::mk(use8, use16, use32).item_names(fixed_item_names, w)
+            }
+
+            fn fixed_code_for(use8, use16, use32: Bool) → Heap_code {
+                Heap_code::mk([w64_], [Ty::buffer(Width::w64)], fixed_items(use8, use16, use32))
             }
 
             fn fixed_code_of(u: Uses) → Heap_code { fixed_code_for(u.use8, u.use16, u.use32) }
@@ -216,116 +258,72 @@ theorem items_taken_long(w: Native::Width, { count: u64 }, h: Fixed(count), a, b
     if a + b < a { Refl() } else { taken_long(h, _, 0) }
 }
 
-struct Fixed_linked_8(q: Native::Program) {
-    take_: Linked(fixed_take_8::native, q),
-    give_: Linked(fixed_give_8::native, q),
-    read_: Linked(fixed_read_8::native, q),
-    write_: Linked(fixed_write_8::native, q),
+// Linked proofs for the four packed-item routines of a single width.
+struct Linked_items<T, G, R, W> {
+    take_: T,
+    give_: G,
+    read_: R,
+    write_: W,
 }
 
-fn fixed_do_8(
-    use16, use32: Bool,
-    count: u64,
+fn Linked_4(
+    { A, B, C, D: Sort },
+    { fa: A },
+    { fb: B },
+    { fc: C },
+    { fd: D },
+    na: Native(fa),
+    nb: Native(fb),
+    nc: Native(fc),
+    nd: Native(fd),
     q: Native::Program,
-    l: Fixed_linked_8(q),
-) → RoutinesDo(Native::Owning::InHeap::fixed_code_for(true, use16, use32), Native::Returns(q), Native::w8, fixed_steady(count), fixed_moving(count = count), λ(h: Fixed(count)) => FixedFits(h)) {
-    RoutinesDo::mk(
-        λ h a b fits => ⟨
-            {
-                rw(FixedFits, items_taken_long(Native::w8, h, a, b));
-                fits
-            },
-            ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_take_8::native, q, l.take_)(count, ((), ()))(h, (fits, ()))(a, ((), ()))(b, ((), ())))⟩⟩,
-        ⟩,
-        λ h b n fits => ⟨
-            {
-                rw(FixedFits, items_give, given_long(h, b, _));
-                fits
-            },
-            ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_give_8::native, q, l.give_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(n, ((), ())))⟩⟩,
-        ⟩,
-        λ h b i fits => ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_read_8::native, q, l.read_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ())))⟩⟩,
-        λ h b i x fits => ⟨eq_subst_r(λ(n: ℕ) => n < pow(2, 64), set_long(h, b, _, _).symm, fits), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_write_8::native, q, l.write_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ()))(x, ((), ())))⟩⟩⟩,
-    )
+) → Sort {
+    Linked_items<Linked(na, q), Linked(nb, q), Linked(nc, q), Linked(nd, q)>
 }
 
-struct Fixed_linked_16(q: Native::Program) {
-    take_: Linked(fixed_take_16::native, q),
-    give_: Linked(fixed_give_16::native, q),
-    read_: Linked(fixed_read_16::native, q),
-    write_: Linked(fixed_write_16::native, q),
-}
-
-fn fixed_do_16(
-    use8, use32: Bool,
-    count: u64,
-    q: Native::Program,
-    l: Fixed_linked_16(q),
-) → RoutinesDo(Native::Owning::InHeap::fixed_code_for(use8, true, use32), Native::Returns(q), Native::w16, fixed_steady(count), fixed_moving(count = count), λ(h: Fixed(count)) => FixedFits(h)) {
-    RoutinesDo::mk(
-        λ h a b fits => ⟨
-            {
-                rw(FixedFits, items_taken_long(Native::w16, h, a, b));
-                fits
-            },
-            ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_take_16::native, q, l.take_)(count, ((), ()))(h, (fits, ()))(a, ((), ()))(b, ((), ())))⟩⟩,
-        ⟩,
-        λ h b n fits => ⟨
-            {
-                rw(FixedFits, items_give, given_long(h, b, _));
-                fits
-            },
-            ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_give_16::native, q, l.give_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(n, ((), ())))⟩⟩,
-        ⟩,
-        λ h b i fits => ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_read_16::native, q, l.read_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ())))⟩⟩,
-        λ h b i x fits => ⟨eq_subst_r(λ(n: ℕ) => n < pow(2, 64), set_long(h, b, _, _).symm, fits), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_write_16::native, q, l.write_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ()))(x, ((), ())))⟩⟩⟩,
-    )
-}
-
-struct Fixed_linked_32(q: Native::Program) {
-    take_: Linked(fixed_take_32::native, q),
-    give_: Linked(fixed_give_32::native, q),
-    read_: Linked(fixed_read_32::native, q),
-    write_: Linked(fixed_write_32::native, q),
-}
-
-fn fixed_do_32(
-    use8, use16: Bool,
-    count: u64,
-    q: Native::Program,
-    l: Fixed_linked_32(q),
-) → RoutinesDo(Native::Owning::InHeap::fixed_code_for(use8, use16, true), Native::Returns(q), Native::w32, fixed_steady(count), fixed_moving(count = count), λ(h: Fixed(count)) => FixedFits(h)) {
-    RoutinesDo::mk(
-        λ h a b fits => ⟨
-            {
-                rw(FixedFits, items_taken_long(Native::w32, h, a, b));
-                fits
-            },
-            ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_take_32::native, q, l.take_)(count, ((), ()))(h, (fits, ()))(a, ((), ()))(b, ((), ())))⟩⟩,
-        ⟩,
-        λ h b n fits => ⟨
-            {
-                rw(FixedFits, items_give, given_long(h, b, _));
-                fits
-            },
-            ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_give_32::native, q, l.give_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(n, ((), ())))⟩⟩,
-        ⟩,
-        λ h b i fits => ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_read_32::native, q, l.read_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ())))⟩⟩,
-        λ h b i x fits => ⟨eq_subst_r(λ(n: ℕ) => n < pow(2, 64), set_long(h, b, _, _).symm, fits), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_write_32::native, q, l.write_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ()))(x, ((), ())))⟩⟩⟩,
-    )
-}
-
-// What a program has to have for a width, if it uses it.
-fn If_used(used: Bool, A: Type) → Type {
-    match used {
-        true => A,
-        false => Unit,
+// Linked proofs for the sub-word fixed-heap routines at hardware width `w`.
+fn Fixed_linked(q: Native::Program, w: Native::Owning::InHeap::StdWidth) → Sort {
+    match w {
+        w8 => Linked_4(fixed_take_8::native, fixed_give_8::native, fixed_read_8::native, fixed_write_8::native, q),
+        w16 => Linked_4(fixed_take_16::native, fixed_give_16::native, fixed_read_16::native, fixed_write_16::native, q),
+        w32 => Linked_4(fixed_take_32::native, fixed_give_32::native, fixed_read_32::native, fixed_write_32::native, q),
+        w64 => Unit,
     }
+}
+
+priv fn fixed_do_items(
+    u: Native::Owning::InHeap::Uses,
+    count: u64,
+    q: Native::Program,
+    w: Native::Width,
+    take_runs: ∀ h: Fixed(count), ∀ a, b: u64, FixedFits(h) → Native::Returns(q)(Native::Owning::InHeap::take_routine(Native::Owning::InHeap::fixed_code_of(u), w), (count, (h.room.pages.words, (a, (b, ())))), Inl((was_there(items_take(w, h, a, b).fst), (place_or_none(items_take(w, h, a, b).fst), (items_take(w, h, a, b).snd.room.pages.words, ()))))),
+    give_runs: ∀ h: Fixed(count), ∀ b, n: u64, FixedFits(h) → Native::Returns(q)(Native::Owning::InHeap::give_routine(Native::Owning::InHeap::fixed_code_of(u), w), (count, (h.room.pages.words, (b, (n, ())))), Inl((items_give(w, h, b, n).room.pages.words, ()))),
+    read_runs: ∀ h: Fixed(count), ∀ b, i: u64, FixedFits(h) → Native::Returns(q)(Native::Owning::InHeap::read_routine(Native::Owning::InHeap::fixed_code_of(u), w), (count, (h.room.pages.words, (b, (i, ())))), Inl((item_read(w, h, b, i), ()))),
+    write_runs: ∀ h: Fixed(count), ∀ b, i: u64, ∀ x: BitVec(Native::bits(w)), FixedFits(h) → Native::Returns(q)(Native::Owning::InHeap::write_routine(Native::Owning::InHeap::fixed_code_of(u), w), (count, (h.room.pages.words, (b, (i, (x, ()))))), Inl((item_write(w, h, b, i, x).room.pages.words, ()))),
+) → RoutinesDo(Native::Owning::InHeap::fixed_code_of(u), Native::Returns(q), w, fixed_steady(count), fixed_moving(count = count), λ(h: Fixed(count)) => FixedFits(h)) {
+    RoutinesDo::mk(
+        λ h a b fits => ⟨
+            {
+                rw(FixedFits, items_taken_long(w, h, a, b));
+                fits
+            },
+            ⟨_, ⟨_, ((Refl(), Refl()), take_runs(h, a, b, fits))⟩⟩,
+        ⟩,
+        λ h b n fits => ⟨
+            {
+                rw(FixedFits, items_give, given_long(h, b, _));
+                fits
+            },
+            ⟨_, ⟨_, ((Refl(), Refl()), give_runs(h, b, n, fits))⟩⟩,
+        ⟩,
+        λ h b i fits => ⟨_, ⟨_, ((Refl(), Refl()), read_runs(h, b, i, fits))⟩⟩,
+        λ h b i x fits => ⟨eq_subst_r(λ(n: ℕ) => n < pow(2, 64), set_long(h, b, _, _).symm, fits), ⟨_, ⟨_, ((Refl(), Refl()), write_runs(h, b, i, x, fits))⟩⟩⟩,
+    )
 }
 
 // **A room of a size that never changes is a heap that the step may have.** `s` is the room when it was new.
 fn fixed_in_code_for(
-    use8, use16, use32: Bool,
+    u: Native::Owning::InHeap::Uses,
     count: u64,
     s: Fixed(count),
     q: Native::Program,
@@ -333,26 +331,57 @@ fn fixed_in_code_for(
     give_: Linked(fixed_block_give::native, q),
     word_: Linked(fixed_word::native, q),
     set_: Linked(fixed_set_word::native, q),
-    l8: If_used(use8, Fixed_linked_8(q)),
-    l16: If_used(use16, Fixed_linked_16(q)),
-    l32: If_used(use32, Fixed_linked_32(q)),
-) → Native::Owning::InHeap::In_code::<Fixed(count)>(Native::Owning::InHeap::fixed_code_for(use8, use16, use32), Native::Returns(q)) {
-    remembers_in_code(s, Native::Owning::InHeap::fixed_code_for(use8, use16, use32), Native::Returns(q), fixed_steady(count), fixed_moving(count = count), Refl(), λ _ => Refl(), λ(h: Fixed(count)) => FixedFits(h), λ w => match w {
-        w8 => match use8 generalizing (l8) {
-            true => λ _ => fixed_do_8(use16, use32, count, q, l8),
-            false => λ no => impossible_ft(no),
-        },
-        w16 => match use16 generalizing (l16) {
-            true => λ _ => fixed_do_16(use8, use32, count, q, l16),
-            false => λ no => impossible_ft(no),
-        },
-        w32 => match use32 generalizing (l32) {
-            true => λ _ => fixed_do_32(use8, use16, count, q, l32),
-            false => λ no => impossible_ft(no),
-        },
-        w64 =>
-            λ _ => whole_words(Native::Owning::InHeap::fixed_code_for(use8, use16, use32), Native::Returns(q), fixed_steady(count), fixed_moving(count = count), λ(h: Fixed(count)) => FixedFits(h), fixed_do(use8, use16, use32, count, q, take_, give_, word_, set_)),
-    })
+    items: ByWidth(λ w => u.to_width_map().at(w) → Fixed_linked(q, w)),
+) → Native::Owning::InHeap::In_code::<Fixed(count)>(Native::Owning::InHeap::fixed_code_of(u), Native::Returns(q)) {
+    match u generalizing (items) {
+        mk(use8, use16, use32) =>
+            remembers_in_code(s, Native::Owning::InHeap::fixed_code_for(use8, use16, use32), Native::Returns(q), fixed_steady(count), fixed_moving(count = count), Refl(), λ _ => Refl(), λ(h: Fixed(count)) => FixedFits(h), λ w => match w {
+                w8 => match use8 generalizing (items) {
+                    true => λ _ => {
+                        let l := items.w8(Refl());
+                        fixed_do_items(
+                            Native::Owning::InHeap::Uses::mk(true, use16, use32),
+                            count, q, Native::w8,
+                            λ h a b fits => Native::runs(fixed_take_8::native, q, l.take_)(count, ((), ()))(h, (fits, ()))(a, ((), ()))(b, ((), ())),
+                            λ h b n fits => Native::runs(fixed_give_8::native, q, l.give_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(n, ((), ())),
+                            λ h b i fits => Native::runs(fixed_read_8::native, q, l.read_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ())),
+                            λ h b i x fits => Native::runs(fixed_write_8::native, q, l.write_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ()))(x, ((), ())),
+                        )
+                    },
+                    false => λ no => impossible_ft(no),
+                },
+                w16 => match use16 generalizing (items) {
+                    true => λ _ => {
+                        let l := items.w16(Refl());
+                        fixed_do_items(
+                            Native::Owning::InHeap::Uses::mk(use8, true, use32),
+                            count, q, Native::w16,
+                            λ h a b fits => Native::runs(fixed_take_16::native, q, l.take_)(count, ((), ()))(h, (fits, ()))(a, ((), ()))(b, ((), ())),
+                            λ h b n fits => Native::runs(fixed_give_16::native, q, l.give_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(n, ((), ())),
+                            λ h b i fits => Native::runs(fixed_read_16::native, q, l.read_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ())),
+                            λ h b i x fits => Native::runs(fixed_write_16::native, q, l.write_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ()))(x, ((), ())),
+                        )
+                    },
+                    false => λ no => impossible_ft(no),
+                },
+                w32 => match use32 generalizing (items) {
+                    true => λ _ => {
+                        let l := items.w32(Refl());
+                        fixed_do_items(
+                            Native::Owning::InHeap::Uses::mk(use8, use16, true),
+                            count, q, Native::w32,
+                            λ h a b fits => Native::runs(fixed_take_32::native, q, l.take_)(count, ((), ()))(h, (fits, ()))(a, ((), ()))(b, ((), ())),
+                            λ h b n fits => Native::runs(fixed_give_32::native, q, l.give_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(n, ((), ())),
+                            λ h b i fits => Native::runs(fixed_read_32::native, q, l.read_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ())),
+                            λ h b i x fits => Native::runs(fixed_write_32::native, q, l.write_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ()))(x, ((), ())),
+                        )
+                    },
+                    false => λ no => impossible_ft(no),
+                },
+                w64 =>
+                    λ _ => whole_words(Native::Owning::InHeap::fixed_code_for(use8, use16, use32), Native::Returns(q), fixed_steady(count), fixed_moving(count = count), λ(h: Fixed(count)) => FixedFits(h), fixed_do(use8, use16, use32, count, q, take_, give_, word_, set_)),
+            }),
+    }
 }
 
 fn fixed_in_code(
@@ -364,5 +393,7 @@ fn fixed_in_code(
     word_: Linked(fixed_word::native, q),
     set_: Linked(fixed_set_word::native, q),
 ) → Native::Owning::InHeap::In_code::<Fixed(count)>(Native::Owning::InHeap::fixed_code, Native::Returns(q)) {
-    fixed_in_code_for(false, false, false, count, s, q, take_, give_, word_, set_, (), (), ())
+    fixed_in_code_for(Native::Owning::InHeap::Uses::mk(false, false, false), count, s, q, take_, give_, word_, set_, ByWidth::of(λ w no => match w {
+        _ => impossible_ft(no),
+    }))
 }

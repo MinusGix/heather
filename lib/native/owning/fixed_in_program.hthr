@@ -1,6 +1,7 @@
 // **A program with a heap of a fixed size.** The twelve routines of the heap, in Heather and compiled, and what follows if a program has
 // them: `In_code`, all that the step asks of a heap.
 import self::fixed_code;
+import std::data::bitvec::width::{ ByWidth };
 
 namespace Native {
     namespace Owning {
@@ -79,68 +80,31 @@ namespace Native {
                 fixed_in_code(count, s, q, has_fixed_block_take(q, h), has_fixed_block_give(q, h), has_fixed_word(q, h), has_fixed_set_word(q, h))
             }
 
-            struct Has_items_8(q: Program) {
-                take_: q(fixed_take_8::native.routine) = Some(fixed_take_8::native.code),
-                give_: q(fixed_give_8::native.routine) = Some(fixed_give_8::native.code),
-                read_: q(fixed_read_8::native.routine) = Some(fixed_read_8::native.code),
-                write_: q(fixed_write_8::native.routine) = Some(fixed_write_8::native.code),
-            }
-
-            fn linked_8(
-                used: Bool,
-                q: Program,
-                h: Has_heap(q),
-            ) → If_used(used, Has_items_8(q)) → If_used(used, Fixed_linked_8(q)) {
-                match used {
-                    true =>
-                        λ i => Fixed_linked_8::mk(Native::link(fixed_take_8::native, q, i.take_, (has_room_take(q, h), ())), Native::link(fixed_give_8::native, q, i.give_, (has_room_give(q, h), ())), Native::link(fixed_read_8::native, q, i.read_, ()), Native::link(fixed_write_8::native, q, i.write_, ())),
-                    false => λ _ => (),
-                }
-            }
-
-            struct Has_items_16(q: Program) {
-                take_: q(fixed_take_16::native.routine) = Some(fixed_take_16::native.code),
-                give_: q(fixed_give_16::native.routine) = Some(fixed_give_16::native.code),
-                read_: q(fixed_read_16::native.routine) = Some(fixed_read_16::native.code),
-                write_: q(fixed_write_16::native.routine) = Some(fixed_write_16::native.code),
-            }
-
-            fn linked_16(
-                used: Bool,
-                q: Program,
-                h: Has_heap(q),
-            ) → If_used(used, Has_items_16(q)) → If_used(used, Fixed_linked_16(q)) {
-                match used {
-                    true =>
-                        λ i => Fixed_linked_16::mk(Native::link(fixed_take_16::native, q, i.take_, (has_room_take(q, h), ())), Native::link(fixed_give_16::native, q, i.give_, (has_room_give(q, h), ())), Native::link(fixed_read_16::native, q, i.read_, ()), Native::link(fixed_write_16::native, q, i.write_, ())),
-                    false => λ _ => (),
-                }
-            }
-
-            struct Has_items_32(q: Program) {
-                take_: q(fixed_take_32::native.routine) = Some(fixed_take_32::native.code),
-                give_: q(fixed_give_32::native.routine) = Some(fixed_give_32::native.code),
-                read_: q(fixed_read_32::native.routine) = Some(fixed_read_32::native.code),
-                write_: q(fixed_write_32::native.routine) = Some(fixed_write_32::native.code),
-            }
-
-            fn linked_32(
-                used: Bool,
-                q: Program,
-                h: Has_heap(q),
-            ) → If_used(used, Has_items_32(q)) → If_used(used, Fixed_linked_32(q)) {
-                match used {
-                    true =>
-                        λ i => Fixed_linked_32::mk(Native::link(fixed_take_32::native, q, i.take_, (has_room_take(q, h), ())), Native::link(fixed_give_32::native, q, i.give_, (has_room_give(q, h), ())), Native::link(fixed_read_32::native, q, i.read_, ()), Native::link(fixed_write_32::native, q, i.write_, ())),
-                    false => λ _ => (),
+            // `q` contains all four packed-item routines for hardware width `w`.
+            fn Has_items_at(q: Program, w: StdWidth) → Sort {
+                match w {
+                    w8 =>
+                        q(fixed_take_8::native.routine) = Some(fixed_take_8::native.code)
+                            ∧ q(fixed_give_8::native.routine) = Some(fixed_give_8::native.code)
+                            ∧ q(fixed_read_8::native.routine) = Some(fixed_read_8::native.code)
+                            ∧ q(fixed_write_8::native.routine) = Some(fixed_write_8::native.code),
+                    w16 =>
+                        q(fixed_take_16::native.routine) = Some(fixed_take_16::native.code)
+                            ∧ q(fixed_give_16::native.routine) = Some(fixed_give_16::native.code)
+                            ∧ q(fixed_read_16::native.routine) = Some(fixed_read_16::native.code)
+                            ∧ q(fixed_write_16::native.routine) = Some(fixed_write_16::native.code),
+                    w32 =>
+                        q(fixed_take_32::native.routine) = Some(fixed_take_32::native.code)
+                            ∧ q(fixed_give_32::native.routine) = Some(fixed_give_32::native.code)
+                            ∧ q(fixed_read_32::native.routine) = Some(fixed_read_32::native.code)
+                            ∧ q(fixed_write_32::native.routine) = Some(fixed_write_32::native.code),
+                    w64 => Unit,
                 }
             }
 
             // The routines for the widths that it uses.
-            struct Has_items(u: Uses, q: Program) {
-                has8: If_used(u.use8, Has_items_8(q)),
-                has16: If_used(u.use16, Has_items_16(q)),
-                has32: If_used(u.use32, Has_items_32(q)),
+            fn Has_items(u: Uses, q: Program) → Sort {
+                ByWidth::All(λ w used => used → Has_items_at(q, w), u.to_width_map())
             }
 
             fn fixed_heap_of(
@@ -151,7 +115,42 @@ namespace Native {
                 h: Has_heap(q),
                 i: Has_items(u, q),
             ) → In_code::<Fixed(count)>(fixed_code_of(u), Returns(q)) {
-                fixed_in_code_for(u.use8, u.use16, u.use32, count, s, q, has_fixed_block_take(q, h), has_fixed_block_give(q, h), has_fixed_word(q, h), has_fixed_set_word(q, h), linked_8(u.use8, q, h)(i.has8), linked_16(u.use16, q, h)(i.has16), linked_32(u.use32, q, h)(i.has32))
+                let rt := has_room_take(q, h);
+                let rg := has_room_give(q, h);
+                fixed_in_code_for(
+                    u, count, s, q,
+                    has_fixed_block_take(q, h), has_fixed_block_give(q, h), has_fixed_word(q, h), has_fixed_set_word(q, h),
+                    ByWidth {
+                        w8: λ used => {
+                            let ⟨t, g, r, w⟩ := i.left(used);
+                            Linked_items::mk(
+                                Native::link(fixed_take_8::native, q, t, (rt, ())),
+                                Native::link(fixed_give_8::native, q, g, (rg, ())),
+                                Native::link(fixed_read_8::native, q, r, ()),
+                                Native::link(fixed_write_8::native, q, w, ()),
+                            )
+                        },
+                        w16: λ used => {
+                            let ⟨t, g, r, w⟩ := i.right.left(used);
+                            Linked_items::mk(
+                                Native::link(fixed_take_16::native, q, t, (rt, ())),
+                                Native::link(fixed_give_16::native, q, g, (rg, ())),
+                                Native::link(fixed_read_16::native, q, r, ()),
+                                Native::link(fixed_write_16::native, q, w, ()),
+                            )
+                        },
+                        w32: λ used => {
+                            let ⟨t, g, r, w⟩ := i.right.right.left(used);
+                            Linked_items::mk(
+                                Native::link(fixed_take_32::native, q, t, (rt, ())),
+                                Native::link(fixed_give_32::native, q, g, (rg, ())),
+                                Native::link(fixed_read_32::native, q, r, ()),
+                                Native::link(fixed_write_32::native, q, w, ()),
+                            )
+                        },
+                        w64: λ _ => (),
+                    },
+                )
             }
 
             // # A new heap
