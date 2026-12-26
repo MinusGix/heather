@@ -19,7 +19,7 @@ From a checkout:
 ```sh
 cargo build --release -p heather-k1-cli
 target/release/heather check examples/first-steps/add.hthr
-target/release/heather check --deny-axioms lib/std/num.hthr
+target/release/heather check lib/std/num.hthr
 ```
 
 The first check covers a small [program and its proofs](examples/first-steps/add.hthr).

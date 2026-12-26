@@ -57,7 +57,7 @@ The options below say by hand where imports start and where checked modules go.
 Scripts in this repository use them.
 
 ```sh
-heather-k1 check src --root src --cache .k1-cache --deny-axioms --json
+heather-k1 check src --root src --cache .k1-cache --json
 heather-k1 check src/main.hthr --root src --wire-out main.k1
 heather-k1 replay --arena main.k1 --json
 heather-k1 fmt --check src tests
@@ -78,8 +78,9 @@ longest chain of imports, which no number of cores can shorten.
 and `--watch NAME` adds what was done for one declaration of the input
 (see [perf/README.md](../../perf/README.md)). `heather run` takes the first two
 as well, before the name of the function.
-A wire output requires one entry and includes its imports. A denied
-axiom anywhere in the import graph prevents publication. Without `--cache`,
+A wire output requires one entry and includes its imports. Axioms anywhere in
+the import graph are refused by default (preventing publication); pass
+`--allow-axioms` to allow them while still listing them. Without `--cache`,
 the modules of a file in no project are kept in a temporary directory.
 
 Errors print as `path:line:column: error: message` with the source line. `heather
@@ -185,7 +186,7 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
 - A result with several constructors is a struct. Its `way` says which one it is, with names such as `memchr_None` and `memchr_Some` from the header.
 - C can't pass proofs. So before anything else the code tests the preconditions that it can, the proofs inside of a struct such as `struct Digit { value: u64, small: value < 10 }`, and that a buffer that changes has no byte in common with another one. If a test fails, the program stops there with an illegal instruction (`SIGILL`).
   What can't be tested, such as whether a buffer is as long as the caller says, is assumed. The output and the header list both, and if a proof can't be tested, the output says which field or function is the reason.
-- `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib --deny-axioms <file>` checks it again.
+- `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib <file>` checks it again.
 - `--report` also says how well the optimizer did: a line for each function with the operations in a round of its loop before and after, what saved most and what is left, and three facts that would help most.
   `--report=sum` says all about one function: each step with the theorem behind it and its place in your file, each test that is gone since it always holds, and each fact that would make the code better, such as `(x + y) <= 255` for `(x + y) & 255`. After an `if` that tests a fact, it is known.
   With `import native::vectors;` in the file, plain loops can get the vector registers. The part "stays one by one" says which loop didn't, and why.

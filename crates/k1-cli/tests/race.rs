@@ -14,7 +14,7 @@ fn programs_in_bench_give_the_answers_of_c() {
 fn matmul_in_machine_code_is_the_product_of_matrices() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root)
-        .args(["check", "--deny-axioms", "--cache", "target/k1-cache", "bench/programs/matmul/compiled.hthr"]).output().unwrap();
+        .args(["check", "--cache", "target/k1-cache", "bench/programs/matmul/compiled.hthr"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8([out.stdout, out.stderr].concat()).unwrap());
 }
 
@@ -28,7 +28,7 @@ fn times_of_programs_hold() {
     files.sort();
     assert!(files.len() >= 4, "{files:?}");
     let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root)
-        .args(["check", "--deny-axioms", "--cache", "target/k1-cache"])
+        .args(["check", "--cache", "target/k1-cache"])
         .args(files.iter().map(|file| file.strip_prefix(root).unwrap())).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8([out.stdout, out.stderr].concat()).unwrap());
 }

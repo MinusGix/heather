@@ -141,7 +141,12 @@ fn type_error_uses_character_columns() {
 fn reports_axioms() {
     let file = Temp::new("axiom.hthr");
     fs::write(&file.0, "axiom assumed(): Nat;").unwrap();
-    assert!(run(&["check", &file.0], true).contains("axioms: assumed"));
+    let denied = run(&["check", &file.0], false);
+    assert!(
+        denied.contains("forbidden axioms: assumed") && denied.contains("--allow-axioms"),
+        "{denied}"
+    );
+    assert!(run(&["check", "--allow-axioms", &file.0], true).contains("axioms: assumed"));
 }
 
 #[test]
@@ -164,11 +169,26 @@ fn replay_nominal_and_axiom_counts() {
         axiom input(): Bits;",
     )
     .unwrap();
-    run(&["wire", &src.0, "-o", &out.0], true);
-    let reference = run(&["replay", &out.0], true);
-    let arena = run(&["replay", &out.0, "--arena"], true);
+    let denied_wire = run(&["wire", &src.0, "-o", &out.0], false);
+    assert!(
+        denied_wire.contains("forbidden axioms: input") && denied_wire.contains("--allow-axioms"),
+        "{denied_wire}"
+    );
+    run(&["wire", "--allow-axioms", &src.0, "-o", &out.0], true);
+    for extra in [&[][..], &["--arena"][..]] {
+        let mut args = vec!["replay", &out.0];
+        args.extend_from_slice(extra);
+        let err = run(&args, false);
+        assert!(
+            err.contains("replay found 1 axiom") && err.contains("--allow-axioms"),
+            "{args:?}: {err}"
+        );
+    }
+    let reference = run(&["replay", "--allow-axioms", &out.0], true);
+    let arena = run(&["replay", "--allow-axioms", &out.0, "--arena"], true);
     assert_eq!(reference.split(" (").next(), arena.split(" (").next());
-    assert!(arena.contains("axioms: 1"));
+    assert!(reference.contains("axioms: 1"), "{reference}");
+    assert!(arena.contains("axioms: 1"), "{arena}");
 }
 
 struct Project(std::path::PathBuf);
@@ -304,7 +324,7 @@ fn wire_preserves_unused_universes_after_imported_block() {
     p.put("base.hthr", "inductive Bit { Off, On } axiom a: Nat;");
     let entry = p.put("app.hthr", "import base; axiom b.[u]: Nat; axiom c.[u,v]: Nat;");
     let out = Temp::new("universes.k1");
-    run(&["check", &entry, "--wire-out", &out.0], true);
+    run(&["check", "--allow-axioms", &entry, "--wire-out", &out.0], true);
     let decls = wire::decode(&fs::read(&out.0).unwrap()).unwrap();
     assert!(matches!(decls.as_slice(), [
         Decl::IndBlock(_),
@@ -312,7 +332,7 @@ fn wire_preserves_unused_universes_after_imported_block() {
         Decl::Axiom { univ_params: 1, .. },
         Decl::Axiom { univ_params: 2, .. },
     ]));
-    run(&["replay", "--arena", &out.0], true);
+    run(&["replay", "--allow-axioms", "--arena", &out.0], true);
 }
 
 #[test]

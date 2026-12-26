@@ -13,7 +13,7 @@ pub fn check(name: &str, sources: &[String]) -> Vec<(bool, String)> {
     let run = |(i, source): (usize, &String)| {
         let file = dir.join(format!("f{i}.hthr"));
         fs::write(&file, source).unwrap();
-        let out = Command::new(binary()).args(["check", "--deny-axioms", "--root"]).arg(format!("{ROOT}/lib"))
+        let out = Command::new(binary()).args(["check", "--root"]).arg(format!("{ROOT}/lib"))
             .arg("--cache").arg(format!("{ROOT}/target/k1-cache")).arg(&file).output().unwrap();
         (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
     };
@@ -39,7 +39,7 @@ pub fn check_files(name: &str, sources: &[String]) -> (bool, String) {
         fs::write(&path, source).unwrap();
         path
     }).collect();
-    let out = Command::new(binary()).args(["check", "--deny-axioms", "--root"]).arg(&dir)
+    let out = Command::new(binary()).args(["check", "--root"]).arg(&dir)
         .arg("--cache").arg(format!("{ROOT}/target/k1-cache")).arg(paths.last().unwrap()).output().unwrap();
     fs::remove_dir_all(&dir).unwrap();
     (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())

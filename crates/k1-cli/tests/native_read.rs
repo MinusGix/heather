@@ -10,7 +10,7 @@ fn binary() -> PathBuf { env!("CARGO_BIN_EXE_heather").into() }
 fn check_file(dir: &Path, name: &str, source: &str) -> (bool, String) {
     let file = dir.join(format!("{name}.hthr"));
     fs::write(&file, format!("{IMPORTS}{source}\n")).unwrap();
-    let out = Command::new(binary()).args(["check", "--deny-axioms", "--root"]).arg(format!("{ROOT}/lib"))
+    let out = Command::new(binary()).args(["check", "--root"]).arg(format!("{ROOT}/lib"))
         .arg("--cache").arg(format!("{ROOT}/target/k1-cache")).arg(&file).output().unwrap();
     (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
 }

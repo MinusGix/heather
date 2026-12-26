@@ -517,7 +517,7 @@ fn a_measure_says_why_it_was_refused() {
 fn loops_compute_and_have_equations() {
     let dir = Dir::new("loops");
     dir.write("main.hthr", include_str!("loops.hthr"));
-    let (ok, text) = dir.check(&["main.hthr", "--deny-axioms", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+    let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
     assert!(ok, "{text}");
 }
 
@@ -525,7 +525,7 @@ fn loops_compute_and_have_equations() {
 fn a_let_is_computed_once() {
     let dir = Dir::new("lets");
     dir.write("main.hthr", include_str!("lets.hthr"));
-    let (ok, text) = dir.check(&["main.hthr", "--deny-axioms", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+    let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
     assert!(ok, "{text}");
 }
 
@@ -611,7 +611,7 @@ fn ownership_words_are_refused() {
 fn lending_computes() {
     let dir = Dir::new("lending");
     dir.write("main.hthr", include_str!("lending.hthr"));
-    let (ok, text) = dir.check(&["main.hthr", "--deny-axioms", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+    let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
     assert!(ok, "{text}");
 }
 

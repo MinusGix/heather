@@ -71,7 +71,7 @@ if you suspect wider fallout:
 | Docs-only or issue-only | No suite (`scripts/issue check` for tracker edits). For a document that `docs/README.md` says to read first, `scripts/test -p heather-k1-cli --test front_door links` finds dead links |
 | README, Getting Started, `examples/first-steps`, CLI help | `scripts/test -p heather-k1-cli --test front_door --test diagnostics` |
 | Inner loop while editing Rust | `scripts/test -p <pkg> --test <name>` |
-| Inner loop while editing `lib/` | `scripts/capped target/release/heather check --root lib --cache target/k1-cache --deny-axioms <file>` |
+| Inner loop while editing `lib/` | `scripts/capped target/release/heather check --root lib --cache target/k1-cache <file>` |
 | Final check for a round | Plain `scripts/test`, in the background |
 
 **Whose failure is it?** For every failing test, say whether your change

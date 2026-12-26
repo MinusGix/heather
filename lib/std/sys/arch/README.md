@@ -4,8 +4,8 @@ Use `--root lib` for both entry points. Run these commands from the repository r
 
 ```sh
 cargo build --release -p heather-k1-cli
-target/release/heather check --root lib --deny-axioms --cache /tmp/k1-kt-cache --json lib/std/sys/arch/x86_64.hthr
-target/release/heather check --root lib --deny-axioms --cache /tmp/k1-kt-cache --json lib/std/sys/os/linux.hthr
+target/release/heather check --root lib --cache /tmp/k1-kt-cache --json lib/std/sys/arch/x86_64.hthr
+target/release/heather check --root lib --cache /tmp/k1-kt-cache --json lib/std/sys/os/linux.hthr
 scripts/test -p heather-k1-cli --test library
 ```
 

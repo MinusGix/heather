@@ -47,12 +47,14 @@ fn a_generated_proof_is_no_axiom() {
     let file = p.put("color.hthr", source);
     let (root, cache) = (p.0.to_str().unwrap().to_owned(), p.0.join("cache"));
     for _ in 0..2 {
-        let said = run(&["check", "--deny-axioms", "--root", &root, "--cache", cache.to_str().unwrap(), &file], true);
+        let said = run(&["check", "--root", &root, "--cache", cache.to_str().unwrap(), &file], true);
         assert!(said.contains("checked 4 declarations") && !said.contains("axioms"), "{said}");
     }
     let file = p.put("both.hthr", &format!("{source} axiom trusted: Nat;"));
-    let said = run(&["check", "--deny-axioms", &file], false);
-    assert!(said.contains("forbidden axioms: trusted\n"), "{said}");
+    let said = run(&["check", &file], false);
+    assert!(said.contains("forbidden axioms: trusted") && said.contains("--allow-axioms"), "{said}");
+    let allowed = run(&["check", "--allow-axioms", &file], true);
+    assert!(allowed.contains("axioms: trusted\n"), "{allowed}");
 }
 
 #[test]
@@ -62,70 +64,86 @@ fn imported_axioms_and_wire_json() {
     let app = p.put("app.hthr", "import base; fn x -> Nat { N::trusted }");
     let out = p.put("out.k1", "old");
     let root = p.0.to_str().unwrap();
-    assert!(run(&["check", "--deny-axioms", &base], false).contains("trusted"));
-    let json = run(&["check", &base, &app, "--json"], true);
-    assert!(json.contains(r#""files":2"#) && json.contains(r#""axioms":1"#));
+    let denied = run(&["check", &base], false);
+    assert!(denied.contains("trusted") && denied.contains("--allow-axioms"), "{denied}");
+    let denied_json = run(&["check", &base, &app, "--json"], false);
+    assert!(denied_json.contains("trusted") && denied_json.contains("--allow-axioms"), "{denied_json}");
+    let json = run(&["check", "--allow-axioms", &base, &app, "--json"], true);
+    assert!(json.contains(r#""files":2"#) && json.contains(r#""axioms":1"#), "{json}");
     for _ in 0..2 {
-        assert!(
-            run(
-                &[
-                    "check",
-                    "--wire-out",
-                    &out,
-                    &app,
-                    "--deny-axioms",
-                    "--cache",
-                    root
-                ],
-                false
-            )
-            .contains("trusted")
+        let err = run(
+            &[
+                "check",
+                "--wire-out",
+                &out,
+                &app,
+                "--cache",
+                root
+            ],
+            false,
         );
+        assert!(err.contains("trusted") && err.contains("--allow-axioms"), "{err}");
         assert_eq!(fs::read_to_string(&out).unwrap(), "old");
     }
     let json = run(
-        &["check", "--wire-out", &out, &app, "--cache", root, "--json"],
+        &["check", "--allow-axioms", "--wire-out", &out, &app, "--cache", root, "--json"],
         true,
     );
     assert_eq!(json.lines().count(), 1);
-    assert!(json.contains(r#""cache_hits":2"#));
+    assert!(json.contains(r#""cache_hits":2"#) && json.contains(r#""axioms":1"#), "{json}");
     for mode in ["arena", "ref"] {
-        let mut args = vec!["replay", "--fuel", "100000", "--json", &out];
+        // Default `replay` rejects any wire file with kernel axioms in both kernels, including `--json`.
+        for extra in [&[][..], &["--json"][..]] {
+            let mut denied = vec!["replay", "--fuel", "100000", &out];
+            if mode == "arena" {
+                denied.push("--arena");
+            }
+            denied.extend_from_slice(extra);
+            let err = run(&denied, false);
+            assert!(
+                err.contains("replay found 1 axiom") && err.contains("--allow-axioms"),
+                "{mode} {extra:?}: {err}"
+            );
+        }
+
+        // `--allow-axioms` accepts the file while still reporting the axiom count.
+        let mut args = vec!["replay", "--allow-axioms", "--fuel", "100000", "--json", &out];
         if mode == "arena" {
             args.push("--arena")
         }
         let json = run(&args, true);
-        assert!(json.starts_with(r#"{"entries":2,"axioms":1,"elapsed_ms":"#));
-        assert!(json.trim().ends_with(&format!(r#""mode":"{mode}"}}"#)));
-
-        // `--deny-axioms` rejects any wire file with kernel axioms in both kernels.
-        let mut denied = vec!["replay", "--deny-axioms", "--fuel", "100000", &out];
-        if mode == "arena" {
-            denied.push("--arena");
-        }
-        let err = run(&denied, false);
-        assert!(err.contains("--deny-axioms: replay found 1 axiom"), "{mode}: {err}");
+        assert!(json.starts_with(r#"{"entries":2,"axioms":1,"elapsed_ms":"#), "{mode}: {json}");
+        assert!(json.trim().ends_with(&format!(r#""mode":"{mode}"}}"#)), "{mode}: {json}");
     }
-    // Axiom-free wire files pass `replay --deny-axioms` in both kernels.
+    // Axiom-free wire files pass default `check` and `replay` in both kernels.
     let clean = p.put("clean.hthr", "fn one -> Nat { 1 } theorem t: one == 1 { Refl() }");
     let clean_out = p.put("clean.k1", "");
-    run(&["check", "--deny-axioms", "--wire-out", &clean_out, &clean], true);
-    assert!(run(&["replay", "--deny-axioms", &clean_out], true).contains("replayed 2 entries"));
-    assert!(run(&["replay", "--arena", "--deny-axioms", &clean_out], true).contains("replayed 2 entries"));
+    run(&["check", "--wire-out", &clean_out, &clean], true);
+    assert!(run(&["replay", &clean_out], true).contains("replayed 2 entries"));
+    assert!(run(&["replay", "--arena", &clean_out], true).contains("replayed 2 entries"));
 
-    // Hand-encoded wire file containing a bare kernel `Decl::Axiom` is refused by `replay --deny-axioms`
-    // even with `--partial`.
+    // Hand-encoded wire file containing bare kernel `Decl::Axiom` entries is refused by default
+    // in both kernels, including with `--partial` and `--json`, and accepted with `--allow-axioms`.
     let bare = p.put("bare.k1", "");
     let bytes = heather_k1::wire::encode(&[
         heather_k1::Decl::Axiom { univ_params: 0, ty: heather_k1::Node::Nat.expr() },
         heather_k1::Decl::Axiom { univ_params: 0, ty: heather_k1::Node::Nat.expr() },
     ]).unwrap();
     fs::write(&bare, bytes).unwrap();
-    for extra in [&[][..], &["--arena"][..], &["--partial"][..]] {
-        let mut args = vec!["replay", "--deny-axioms", &bare];
+    for extra in [&[][..], &["--arena"][..], &["--partial"][..], &["--json"][..], &["--arena", "--json"][..]] {
+        let mut args = vec!["replay", &bare];
         args.extend_from_slice(extra);
         let err = run(&args, false);
-        assert!(err.contains("--deny-axioms: replay found 2 axioms"), "{args:?}: {err}");
+        assert!(
+            err.contains("replay found 2 axioms") && err.contains("--allow-axioms"),
+            "{args:?}: {err}"
+        );
+    }
+    for extra in [&[][..], &["--arena"][..]] {
+        let mut args = vec!["replay", "--allow-axioms", &bare];
+        args.extend_from_slice(extra);
+        let said = run(&args, true);
+        assert!(said.contains("axioms: 2"), "{args:?}: {said}");
     }
     assert_eq!(
         run(&["replay", &out, "--fuel", "oops"], false),
@@ -137,7 +155,7 @@ fn offline_gc() {
     let p = Project::new("gc");
     let root = p.0.to_str().unwrap();
     let app = p.put("app.hthr", "axiom x: Nat; register native x;");
-    run(&["check", "--cache", root, &app], true);
+    run(&["check", "--allow-axioms", "--cache", root, &app], true);
     let dir = heather_k1_modules::folder(&p.0).join("segments");
     let before = fs::read_dir(&dir).unwrap().count();
     assert!(before >= 2);
@@ -174,6 +192,10 @@ fn recursive_format_and_check() {
 fn invalid_options() {
     for (args, msg) in [
         (vec!["check", DATA, "--oops"], "unknown option --oops"),
+        (vec!["check", DATA, "--deny-axioms"], "unknown option --deny-axioms"),
+        (vec!["replay", DATA, "--deny-axioms"], "unknown option --deny-axioms"),
+        (vec!["wire", DATA, "-o", "out.k1", "--deny-axioms"], "unknown option --deny-axioms"),
+        (vec!["watch", DATA, "--deny-axioms"], "unknown option --deny-axioms"),
         (
             vec!["check", DATA, "--root", "--json"],
             "missing value for --root",

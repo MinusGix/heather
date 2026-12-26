@@ -15,7 +15,7 @@ failure, and proves the equation for the supplied atom environment on success.
 aren't counted below. See the [design](../../../docs/tactics/bv-decide-design.md).
 
 Check this entrypoint from the repository root with
-`heather check --root lib --deny-axioms lib/std/tactic.hthr`.
+`heather check --root lib lib/std/tactic.hthr`.
 The import of `std::data::support` supplies core Boolean, option and pair
 types, numeric comparisons and the canonical data list.
 

@@ -69,7 +69,7 @@ the map's respect law.
 Run from the repository root after building the release CLI.
 
 ```sh
-target/release/heather check --root lib --deny-axioms --cache /tmp/k1-lf-cache --json lib/std/category.hthr
+target/release/heather check --root lib --cache /tmp/k1-lf-cache --json lib/std/category.hthr
 scripts/test -p heather-k1-cli --test library category
 ```
 

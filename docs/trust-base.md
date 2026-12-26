@@ -150,12 +150,12 @@ An axiom is accepted without proof. The standard library has none.
 - `heather check` reports named axioms from the source and verifies the kernel
   `Decl::Axiom` counts stored in each compiled `.k1s` segment (persisted in `.k1t`
   receipts for cached checks, and re-checked on linked `Decl::Axiom` entries before
-  writing `--wire-out`). `--deny-axioms` refuses if either source axioms or kernel
-  axioms are non-zero.
+  writing `--wire-out`). By default it refuses if either source axioms or kernel
+  axioms are non-zero; pass `--allow-axioms` to allow them while still listing them.
 - `heather replay` counts `Decl::Axiom` entries directly in the kernel (either the
-  small kernel or `--arena`). `--deny-axioms` fails non-zero if any axiom is present;
-  without it, `heather replay` prints the count and exits 0. It is still the stronger
-  check because it does not rely on cached segments or receipts.
+  small kernel or `--arena`). By default it fails non-zero if any axiom is present;
+  with `--allow-axioms`, `heather replay` prints the count and exits 0. It is still
+  the stronger check because it does not rely on cached segments or receipts.
 
 ### 5. What modules take from each other
 
@@ -178,7 +178,7 @@ with that before its result counts, and so is what a module from the cache rests
 | What is elaborated or generated again, such as declarations with default arguments and the lemmas of `omega` | the comparison | yes |
 | A result from the cache, after something changed | the comparison, for everything that the statements, definitions and proofs mention | yes, if a proof is wrong now |
 | That a theorem was proved | nothing: the cache says so ([below](#6-the-cache)) | yes |
-| That there are no axioms | kernel `Decl::Axiom` count in each segment, persisted in `.k1t` receipts (and checked on linked `--wire-out`) | yes: it counts them, and `--deny-axioms` refuses them |
+| That there are no axioms | kernel `Decl::Axiom` count in each segment, persisted in `.k1t` receipts (and checked on linked `--wire-out`), refused by default | yes: it counts and refuses them by default |
 | What a name, an operator, an instance, a `register` line or a default argument means in the module's own text | **nothing** | **no** |
 
 The last row can't make the kernel accept a false statement. It decides what your text says, so it belongs to [the
@@ -206,7 +206,7 @@ the compiler proof in the kernel, and currently fingerprints the `heather` execu
 by `(size, mtime)` ([`build/native.rs`](../crates/k1-cli/src/build/native.rs)), which
 can collide on reproducible stores (such as NixOS `/nix/store`) where mtimes are
 pinned. For a result that matters, omit `--cache` (or use `--proof` with a fresh
-check and `heather replay --deny-axioms`).
+check and `heather replay`).
 
 ## Shortcuts in the fast kernel
 
@@ -421,8 +421,8 @@ run meets all of them. [In detail](native/compiler-design.md#11-the-machine-unde
 ## Check it yourself
 
 1. Read the statement, and the definitions it uses.
-2. Run `heather check` with `--deny-axioms`, without `--cache`.
-3. Add `--wire-out`, then run `heather replay --deny-axioms` on that file.
+2. Run `heather check` without `--cache` (axioms are refused by default).
+3. Add `--wire-out`, then run `heather replay` on that file (axioms are refused by default).
 4. If you want to go further, read `crates/k1/src`. It's meant to be read.
 
 ## How this page was checked

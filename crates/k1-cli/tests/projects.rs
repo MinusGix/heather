@@ -99,10 +99,10 @@ fn a_new_project_checks_runs_and_builds() {
     assert_eq!(home.names("hello"), [".gitignore", "heather.toml", "src"]);
     home.ok("hello", &["fmt", "--check"]);
 
-    let first = home.ok("hello", &["check", "--deny-axioms"]);
+    let first = home.ok("hello", &["check"]);
     assert!(first.starts_with("hello: checked 4 declarations in 1 file, and "), "{first}");
     // Any folder of the project will do, and nothing is checked twice.
-    let again = home.ok("hello/src", &["check", "--deny-axioms"]);
+    let again = home.ok("hello/src", &["check"]);
     assert!(again.starts_with("hello: checked 4 declarations in 1 file, and ") && again.contains(" 0 misses"), "{again}");
     // The first run after a change of the checker also says that it checks the compiler first.
     let sum = home.ok("hello/src", &["run", "main::sum", "10,20,12"]);

@@ -14,7 +14,7 @@ fn check(name: &str, sources: &[String]) -> Vec<(bool, String)> {
     let out = sources.iter().enumerate().map(|(i, source)| {
         let file = dir.join(format!("goal{i}.hthr"));
         fs::write(&file, source).unwrap();
-        let out = Command::new(binary()).args(["check", "--deny-axioms", "--root"]).arg(format!("{ROOT}/lib"))
+        let out = Command::new(binary()).args(["check", "--root"]).arg(format!("{ROOT}/lib"))
             .arg("--cache").arg(dir.join("cache")).arg(&file).output().unwrap();
         (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
     }).collect();

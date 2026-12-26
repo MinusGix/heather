@@ -23,7 +23,7 @@ and every other error on one line. Important options:
 | `--cache-dir <dir>` | Select the cache directory and enable caching |
 | `--accept-stale-images` | Kernel-recheck semantic images from another compiler build |
 | `--only a,b` | With cache, elaborate and gate only named declarations |
-| `--deny-axioms` | Fail when proved/computing declarations reach a user axiom |
+| `--allow-axioms` | Allow files that declare or emit axioms (axioms are refused by default) |
 | `--review` | Enable additional review-mode lints |
 | `--timings <file.tsv>` | Write per-declaration and run attribution |
 | `--kernel-workers <n>` | Set proof-checking worker count |

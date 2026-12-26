@@ -113,7 +113,7 @@ def head(cases, more=""):
 def heather(path, *more, memory=12, seconds=900):
     env = dict(os.environ, MEMORY_GIB=str(memory), CPU_SECONDS=str(seconds))
     return subprocess.run([f"{REPO}/scripts/capped", f"{REPO}/target/release/heather", "check", path, "--root", f"{REPO}/lib",
-                           "--cache", f"{REPO}/target/k1-cache", "--deny-axioms", *more], capture_output=True, text=True, env=env)
+                           "--cache", f"{REPO}/target/k1-cache", *more], capture_output=True, text=True, env=env)
 
 
 def prove(cases, same, jobs, size):
