@@ -63,6 +63,7 @@ Proofs, library and tests:
 - [Tactics written in Heather](metaprogramming/tactics-in-heather-design.md): a tactic is a step or a solver, how the elaborator reads a goal for it, the order of work, and what 30 long proofs of the library need.
 - [Proofs that follow the program](tactics/proofs-that-follow-the-program-design.md): facts that are carried through loops, compared in four ways on `cat`, `checksum`, binary search and union-find. And how Heather finds what a loop keeps.
 - [Program and proof style](library/program-and-proof-style.md): how definitions, data and proofs about programs should read.
+- [Proof and library anti-patterns](library/proof-anti-patterns.md): common failure modes in `lib/` today (what not to imitate) and fundamental data structures hiding behind ad-hoc helpers.
 - [How much work a program does](library/cost-design.md): how a theorem speaks of comparisons, copies and rounds, and the mathematics for it in `lib/std/cost`. [Counting in a function that calls itself](library/counting-design.md) compares four ways to do that without writing the program twice.
 - [`Index(xs)`](library/index-design.md): a place in a list as a value, what happens to it when the list changes, and where it helps.
 - [Matrices](library/matrices-design.md): the function for proofs and the rows for programs, sizes in the type, and what the language lacks for them.
