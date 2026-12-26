@@ -218,6 +218,156 @@ pub fn check_document(cache: &Path, path: &Path, text: &str, roots: &files::Root
     EditorSession::default().check(cache, path, text, roots, overlays, skip, &CheckControl::default(), on_decl)
 }
 
+/// Complete per-file elaboration info harvested with `record_info = true`.
+/// Arenas and upstream build state are dropped immediately after collection.
+#[derive(Clone, Debug, Default)]
+pub struct FileInfo {
+    pub module_name: String,
+    pub items: Vec<InfoItem>,
+    /// Imported slots `0..slots.len()` mapped to their canonical `Symbol`.
+    pub slots: Vec<Symbol>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub direct_imports: Vec<(String, s::Span, PathBuf)>,
+}
+
+impl FileInfo {
+    /// Whether any fatal parse, import, or elaboration error was reported.
+    pub fn has_errors(&self) -> bool {
+        self.diagnostics.iter().any(|d| d.severity == Severity::Error)
+    }
+}
+
+/// Elaborate every declaration in a single file with `record_info = true`,
+/// harvesting all `InfoItem`s and dropping the solver arena before returning.
+pub fn collect_file_info(
+    cache: &Path,
+    path: &Path,
+    text: &str,
+    roots: &files::Roots,
+    overlays: &BTreeMap<PathBuf, String>,
+    stop: &Stop,
+) -> FileInfo {
+    let mut out = FileInfo::default();
+    if text.len() > u32::MAX as usize {
+        out.diagnostics.push(Diagnostic::error(START, "source exceeds 32-bit span limit"));
+        return out;
+    }
+    let mut ast = scoped_ast(text);
+    let found = match files::discover_for_editor(path, text, &ast, roots, overlays) {
+        Ok(found) => found,
+        Err(e) => {
+            out.diagnostics.push(Diagnostic::error(START, e));
+            return out;
+        }
+    };
+    out.module_name = found.module_name.clone();
+    out.diagnostics.extend(found.errors.iter().map(|(span, message)| Diagnostic::error(*span, message)));
+    out.diagnostics.extend(misread(text, &ast));
+    let (roots_list, filters) = without_imports(&mut ast, &mut out.diagnostics);
+    let (names, spans): (Vec<_>, Vec<_>) = found
+        .direct_imports
+        .iter()
+        .filter(|(_, span)| filters.contains_key(&span.start))
+        .cloned()
+        .unzip();
+    let filter_vec: Vec<_> = spans.iter().map(|span: &s::Span| filters[&span.start].clone()).collect();
+    let imports: Vec<_> = names.iter().cloned().zip(filter_vec.iter().cloned()).collect();
+    out.direct_imports = names
+        .iter()
+        .zip(spans.iter())
+        .filter_map(|(name, span)| {
+            let p = found.upstream.iter().find(|s| s.name == *name)?.path.clone();
+            Some((name.clone(), *span, p))
+        })
+        .collect();
+    let fp = fingerprint(&found.upstream);
+    let upstream = match PinnedUpstream::new(cache, found.module_name, imports, fp, found.upstream) {
+        Ok(u) => u,
+        Err(e) => {
+            out.diagnostics.push(Diagnostic::error(spans.first().copied().unwrap_or(START), e.to_string()));
+            return out;
+        }
+    };
+    out.slots = upstream.slots.clone();
+    if stop.asked() {
+        return out;
+    }
+    let own = all_names(&ast, &roots_list);
+    let mut hidden = vec![];
+    let (scope, _) = visibility_of(
+        &names,
+        &filter_vec,
+        &spans,
+        &own.iter().map(String::as_str).collect(),
+        &upstream.build.modules,
+        &upstream.slots,
+        &mut hidden,
+    );
+    out.diagnostics.extend(hidden.into_iter().map(|(span, message)| Diagnostic::error(span, message)));
+
+    ast.errors.clear();
+    ast.roots.clone_from(&roots_list);
+    let runs = upstream.runs.iter().map(|(name, tactics)| (name.as_str(), tactics));
+    let shadowed = own.iter().filter(|name| upstream.slot_names.contains(*name)).cloned().collect();
+    let start = Start { shadowed, skip: BTreeSet::new(), ..Start::of(text, &ast, runs, &upstream.view, scope) };
+    let infos: Vec<_> = roots_list.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
+
+    let res = upstream.within(text, &ast, &own, start.scope.as_ref(), None, |_, m, load| {
+        let mut walk = Walk::new(text, &ast, &roots_list, &infos, m, load, stop.clone());
+        let mut items = Vec::new();
+        let mut diagnostics = Vec::new();
+        for (i, info) in infos.iter().enumerate() {
+            if stop.asked() {
+                break;
+            }
+            walk.bool_taut |= info.name == "bool_taut";
+            walk.m.take_warnings();
+            walk.m.set_recording_info(true);
+            let mut answer = walk.root(i, false, stop)?;
+            if let Err(e) = &answer && !e.is_resource_error() && !stop.asked() && walk.m.told_less() {
+                let _ = walk.m.take_info();
+                let again = walk.root(i, true, stop)?;
+                if again.is_err() {
+                    answer = again;
+                }
+            }
+            items.extend(walk.m.take_info());
+            walk.m.set_recording_info(false);
+            let warnings = walk.m.take_warnings();
+            match answer {
+                Ok(_) => {
+                    for w in warnings {
+                        diagnostics.push(Diagnostic {
+                            span: w.span(),
+                            severity: Severity::Error,
+                            message: w.message(text),
+                        });
+                    }
+                }
+                Err(e) => {
+                    let explained = walk.explain(i, &e, stop)?;
+                    diagnostics.extend(explained);
+                    let _ = walk.leave_out(i)?;
+                }
+            }
+        }
+        let mut told = BTreeSet::new();
+        diagnostics.retain(|d| told.insert((d.span.start, d.span.end, d.message.clone())));
+        Ok((items, diagnostics))
+    });
+    match res {
+        Ok((items, diags)) => {
+            out.items = items;
+            out.diagnostics.extend(diags);
+        }
+        Err(e) => {
+            out.diagnostics.push(Diagnostic::error(START, e.to_string()));
+        }
+    }
+    out.diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
+    out
+}
+
 /// Goes on from a checkpoint without the lookup tables for imports. Making
 /// those takes long, and few edits ask for an import that isn't loaded.
 struct DemandProbe {
@@ -286,6 +436,12 @@ impl EditorSession {
 
     /// The import with this number in the elaborator.
     pub fn slot(&self, id: u32) -> Option<Symbol> { self.upstream.as_ref()?.slots.get(id as usize).copied() }
+
+    /// All imported slot symbols for the last checked text.
+    pub fn slots(&self) -> &[Symbol] { self.upstream.as_ref().map_or(&[], |p| &p.slots) }
+
+    /// Module name of the last checked text.
+    pub fn module_name(&self) -> Option<&str> { self.upstream.as_ref().map(|p| p.module_name.as_str()) }
 
     /// The import that a name means in a namespace of the last checked text, by
     /// the rules of the elaborator: which imports are in scope, and from where.

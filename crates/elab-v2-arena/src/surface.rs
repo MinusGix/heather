@@ -446,6 +446,14 @@ impl Elab<'_, '_> {
                     ensure(call, "recursive reference must be directly called")
                         .map_err(|_| tactics::err(format!("recursive reference to `{}` must be directly called", self.spelled(p))).at(head_span))?;
                     ensure(levels.is_none(), "recursive calls inherit universes")?;
+                    if self.module.record_info && p.len() >= 2 {
+                        let prefix = &p[..p.len() - 1];
+                        let owner_name = prefix.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
+                        if let Some(owner_id) = self.module.lookup(&owner_name) {
+                            let owner_span = s::Span { start: prefix[0].span.start, end: prefix.last().unwrap().span.end };
+                            self.note_global(owner_span, owner_id);
+                        }
+                    }
                     return self.measured_call(which, args, types, explicit, Span { start: self.ast[h].span.start, end: args.last().map_or(end, |a| a.span.end + 1) }, d);
                 }
                 // `T::f` inside of `fn T::f` is `f` itself.
@@ -482,6 +490,14 @@ impl Elab<'_, '_> {
                     && !self.children.is_empty()
                 {
                     ensure(!decorated, "recursive calls inherit universes")?;
+                    if self.module.record_info && p.len() >= 2 {
+                        let prefix = &p[..p.len() - 1];
+                        let owner_name = prefix.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
+                        if let Some(owner_id) = self.module.lookup(&owner_name) {
+                            let owner_span = s::Span { start: prefix[0].span.start, end: prefix.last().unwrap().span.end };
+                            self.note_global(owner_span, owner_id);
+                        }
+                    }
                     return self.recursive_call(h, header, args, types, d);
                 } else if lexical.is_none() && self.is_own(p) {
                     return Err(self.itself(&name, self.module.lookup(&name)).at(head_span));

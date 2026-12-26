@@ -14,6 +14,7 @@ members = [
     "crates/k1-store",
     "crates/k1-cli",
     "crates/k1-lsp",
+    "crates/k1-refactor",
     "crates/k1-corpus",
     "crates/syntax-v2",
     "crates/elab-v2-arena",
@@ -51,6 +52,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.heather-k1-modules]
+opt-level = 2
+
+[profile.dev.package.heather-k1-refactor]
 opt-level = 2
 
 [profile.dev.package.heather-k1-store]

@@ -190,6 +190,47 @@ it automatically if a declaration hits a memory or time limit.
   --timeout-secs <N>  Per-declaration time limit in seconds (default: 30)",
     },
     Page {
+        name: "find-usages",
+        summary: "Find exact semantic usages of a symbol across the workspace",
+        text: "heather find-usages <file:line:col | Symbol::path> [options]
+
+Finds all exact references to a local variable, function, theorem, type,
+constructor, method, or field using the elaborator's semantic resolution.
+
+  --in <file|mod>   Limit symbol-path lookup to a file or module
+  --root <dir>      Import root (default: src of the current project, or the
+                    file's directory)
+  --cache <dir>     Reuse checked modules in this cache directory
+  --allow-errors    Fall back to syntactic/module-graph resolution with warnings
+                    when a candidate file fails to parse or elaborate
+  --json            Emit usages and warnings as JSON",
+    },
+    Page {
+        name: "rename",
+        summary: "Rename or move symbols safely across the workspace",
+        text: "heather rename <file:line:col | Symbol::path> <NewName | Ns::NewName> [options]
+       heather rename --prefix <old_>=<Ns::> --in <file|mod> [options]
+       heather rename --batch <old1=new1,... | @specfile> [options]
+
+Plans exact cross-file renames, namespace moves (`Ns::NewName`), type rename
+cascades, and optional dot-call rewrites (`--to-method`). Defaults to safe
+`--dry-run`; pass `--diff` to preview a unified diff or `--write` to apply.
+
+  --in <file|mod>   Limit symbol-path or `--prefix` lookup to a file or module
+  --root <dir>      Import root (default: as for `heather check`)
+  --cache <dir>     Reuse checked modules in this cache directory
+  --prefix <p=q>    Rename every declaration starting with `p` in `--in` to `q`
+  --batch <spec>    Apply a comma-separated list (or `@file`) of `old=new` pairs
+  --to-method       Rewrite `f(x, y)` / `T::f(x, y)` into `x.f(y)` when moving
+                    into type `T`'s namespace
+  --comments        Also update unambiguous occurrences in `//` comments
+  --allow-errors    Continue with warnings and syntactic fallback on broken files
+  --dry-run         Show planned edits without modifying files (default)
+  --diff            Print a unified diff without modifying files
+  --write           Apply planned edits to disk
+  --json            Emit edits, summary, and warnings as JSON",
+    },
+    Page {
         name: "wire",
         summary: "Write a file and its imports as kernel declarations",
         text: "heather wire <file.hthr> -o <out.k1> [--root <dir>]",

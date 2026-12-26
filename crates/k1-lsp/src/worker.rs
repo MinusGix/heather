@@ -11,7 +11,7 @@ use crate::Resolver;
 use crate::actions::{add_bound, code_actions, format_document};
 use crate::complete::complete;
 use crate::hover::{goal_response, hover_response};
-use crate::nav::{DeclEntry, View, collect_decls, definition, document_symbols, extract_workspace_roots, references, workspace_symbols};
+use crate::nav::{DeclEntry, View, collect_decls, definition, document_symbols, extract_workspace_roots, prepare_rename, references_with_context, rename, workspace_symbols};
 use crate::protocol::{byte_at, hex_decode_32, hex_encode, path_from_uri, range, read_message, write_message};
 use heather_k1::nesting;
 use heather_k1_modules::Hash;
@@ -75,7 +75,7 @@ enum Event {
     /// A check comes to a declaration.
     Checking(u64, Value),
     Checked(u64, EditorSession, CheckResult),
-    Answered(u64, EditorSession, Value),
+    Answered(u64, EditorSession, Result<Value, (i64, String)>),
     Crashed,
 }
 
@@ -253,7 +253,7 @@ impl<'env, W: Write> Worker<'_, 'env, W> {
                     self.reply(id, capabilities())
                 }
                 "shutdown" => self.reply(id, Value::Null),
-                "textDocument/hover" | "heather/goal" | "textDocument/definition" | "textDocument/references" | "textDocument/codeAction"
+                "textDocument/hover" | "heather/goal" | "textDocument/definition" | "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" | "textDocument/codeAction"
                 | "textDocument/completion" | "textDocument/documentSymbol" | "textDocument/formatting" | "workspace/symbol" => {
                     self.requests.push(message);
                     Ok(())
@@ -497,15 +497,20 @@ impl<'env, W: Write> Worker<'_, 'env, W> {
             self.answer = Some(job);
             self.spawn(move |_| {
                 let query = request.pointer("/params/query").and_then(Value::as_str).unwrap_or_default();
-                Event::Answered(number, EditorSession::default(), Value::Array(workspace_symbols(query, &open, &roots)))
+                Event::Answered(number, EditorSession::default(), Ok(Value::Array(workspace_symbols(query, &open, &roots))))
             });
             return Ok(())
         }
         let Some(doc) = doc else { return self.reply(id, Value::Null) };
+        let (file_roots, file_cache) = match self.resolver.resolve(&doc.path) {
+            Ok((r, c)) => (Some(r), c),
+            Err(_) => (None, None),
+        };
         let question = Question {
             method, request, uri: uri.clone(), roots, open,
             path: doc.path.clone(), text: doc.text.clone(), session: doc.session.clone(),
             unused_imports: doc.unused_imports.clone(), last_good: doc.last_good.clone(), library: self.resolver.library_dir(),
+            file_roots, cache: file_cache.unwrap_or_else(|| self.cache.clone()),
         };
         let version = doc.version;
         let job = self.job(&uri, version, Some(id));
@@ -519,12 +524,16 @@ impl<'env, W: Write> Worker<'_, 'env, W> {
         Ok(())
     }
 
-    fn answered(&mut self, number: u64, session: EditorSession, value: Value) -> io::Result<()> {
+    fn answered(&mut self, number: u64, session: EditorSession, value: Result<Value, (i64, String)>) -> io::Result<()> {
         self.abandoned.retain(|job| job.number != number);
         let Some(job) = self.answer.take_if(|job| job.number == number) else { return Ok(()) };
         // It may have elaborated something that the next question is about.
         if let Some(doc) = self.documents.get_mut(&job.uri) && doc.version == job.version && doc.from < number && !doc.dirty { doc.session = session; }
-        job.request.map_or(Ok(()), |id| self.reply(id, value))
+        match (job.request, value) {
+            (Some(id), Ok(result)) => self.reply(id, result),
+            (Some(id), Err((code, message))) => self.refuse(id, code, &message),
+            (None, _) => Ok(()),
+        }
     }
 
     fn publish_diagnostics(&mut self, uri: &str, text: &str, diags: &[Diagnostic], unused_imports: &[(String, Span)]) -> io::Result<()> {
@@ -562,6 +571,9 @@ fn capabilities() -> Value {
             "hoverProvider": true,
             "definitionProvider": true,
             "referencesProvider": true,
+            "renameProvider": {
+                "prepareProvider": true
+            },
             "documentSymbolProvider": true,
             "workspaceSymbolProvider": true,
             "completionProvider": {
@@ -595,18 +607,20 @@ struct Question {
     open: BTreeMap<PathBuf, String>,
     roots: Vec<PathBuf>,
     library: Option<PathBuf>,
+    file_roots: Option<heather_k1_modules::files::Roots>,
+    cache: PathBuf,
 }
 
 impl Question {
-    fn answer(mut self, stop: &Stop) -> (Value, EditorSession) {
+    fn answer(mut self, stop: &Stop) -> (Result<Value, (i64, String)>, EditorSession) {
         let text = self.text.clone();
         let place = |pointer: &str| {
             let at = self.request.pointer(pointer)?;
             Some(byte_at(&text, at["line"].as_u64()? as u32, at["character"].as_u64()? as u32) as u32)
         };
         let value = match self.method.as_str() {
-            "textDocument/documentSymbol" => Value::Array(document_symbols(&text)),
-            "textDocument/formatting" => Value::Array(format_document(&text)),
+            "textDocument/documentSymbol" => Ok(Value::Array(document_symbols(&text))),
+            "textDocument/formatting" => Ok(Value::Array(format_document(&text))),
             "textDocument/codeAction" => {
                 let start = place("/params/range/start").unwrap_or(0);
                 let end = place("/params/range/end").unwrap_or(start);
@@ -617,22 +631,54 @@ impl Question {
                     let at = byte_at(&text, at["line"].as_u64()? as u32, at["character"].as_u64()? as u32) as u32;
                     add_bound(&self.uri, &text, d["message"].as_str()?, at)
                 }));
-                Value::Array(actions)
+                Ok(Value::Array(actions))
             }
             method => {
-                let Some(byte) = place("/params/position") else { return (Value::Null, self.session) };
+                let Some(byte) = place("/params/position") else { return (Ok(Value::Null), self.session) };
                 let items = self.session.info_at(&text, byte, stop);
                 let upstream = self.session.upstream_sources();
                 let view = View { path: &self.path, source: &text, items: &items, session: &self.session };
                 match method {
-                    "textDocument/hover" => hover_response(view, byte),
-                    "heather/goal" => goal_response(&text, &items, byte),
-                    "textDocument/definition" => definition(view, byte),
+                    "textDocument/hover" => Ok(hover_response(view, byte)),
+                    "heather/goal" => Ok(goal_response(&text, &items, byte)),
+                    "textDocument/definition" => Ok(definition(view, byte)),
                     "textDocument/references" => {
                         let declared = self.request.pointer("/params/context/includeDeclaration").and_then(Value::as_bool).unwrap_or(true);
-                        Value::Array(references(view, byte, declared, &self.open, &self.roots))
+                        Ok(Value::Array(references_with_context(
+                            view,
+                            byte,
+                            declared,
+                            &self.open,
+                            &self.roots,
+                            self.file_roots.as_ref(),
+                            &self.cache,
+                            self.library.as_deref(),
+                        )))
                     }
-                    _ => Value::Array(complete(&self.path, &text, byte, &items, &self.last_good, &self.session, upstream, &self.open, &self.roots, self.library.as_deref())),
+                    "textDocument/prepareRename" => Ok(prepare_rename(
+                        view,
+                        byte,
+                        &self.open,
+                        &self.roots,
+                        self.file_roots.as_ref(),
+                        &self.cache,
+                        self.library.as_deref(),
+                    )),
+                    "textDocument/rename" => {
+                        let new_name = self.request.pointer("/params/newName").and_then(Value::as_str).unwrap_or_default();
+                        rename(
+                            view,
+                            byte,
+                            new_name,
+                            &self.open,
+                            &self.roots,
+                            self.file_roots.as_ref(),
+                            &self.cache,
+                            self.library.as_deref(),
+                        )
+                        .map_err(|msg| (-32602, msg))
+                    }
+                    _ => Ok(Value::Array(complete(&self.path, &text, byte, &items, &self.last_good, &self.session, upstream, &self.open, &self.roots, self.library.as_deref()))),
                 }
             }
         };

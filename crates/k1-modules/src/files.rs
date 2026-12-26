@@ -71,6 +71,20 @@ impl Roots {
     /// Whether this file is part of the library and not of what is checked.
     pub fn in_library(&self, path: &Path) -> bool { self.of(path) != self.start }
 
+    /// The primary source root folder.
+    pub fn start(&self) -> &Path { &self.start }
+
+    /// The standard library root folder, if configured.
+    pub fn library(&self) -> Option<&Path> { self.library.as_deref().ok() }
+
+    /// Canonical module name for a file under these roots.
+    pub fn module_name(&self, path: &Path) -> String { module_name(self, path) }
+
+    /// Resolve an import path (`import a::b;` or `self::x` / `super::y`) from `from`.
+    pub fn resolve_import_path(&self, from: &Path, names: &[&str]) -> Result<PathBuf, String> {
+        resolve_import(self, from, names)
+    }
+
     /// The folder that has the module path `names`, for an import in `from`.
     fn holding(&self, from: &Path, names: &[&str]) -> &Path {
         let own = self.of(from);

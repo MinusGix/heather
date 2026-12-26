@@ -54,6 +54,7 @@ impl LspClient {
             assert_eq!(able[format!("{what}Provider")], json!(true), "{what}");
         }
         assert!(able["completionProvider"].is_object() && able["codeActionProvider"].is_object());
+        assert_eq!(able["renameProvider"], json!({ "prepareProvider": true }));
         assert_eq!(able["experimental"]["goalProvider"], json!("heather/goal"));
         client.send(json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
         client
@@ -1472,6 +1473,114 @@ fn f(x: Box) -> Nat { match x { Box::mk(size := inner) => inner } }
     // The comment comes from the same declaration.
     let hover = client.request(30, "textDocument/hover", place("size(1)", 1));
     assert!(hover["contents"]["value"].as_str().unwrap().contains("The one that is meant."), "{hover}");
+    client.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn apply_lsp_edits(source: &str, edits: &[Value]) -> String {
+    let mut spans: Vec<(usize, usize, &str)> = edits
+        .iter()
+        .map(|e| {
+            let start = heather_k1_lsp::protocol::byte_at(
+                source,
+                e["range"]["start"]["line"].as_u64().unwrap() as u32,
+                e["range"]["start"]["character"].as_u64().unwrap() as u32,
+            );
+            let end = heather_k1_lsp::protocol::byte_at(
+                source,
+                e["range"]["end"]["line"].as_u64().unwrap() as u32,
+                e["range"]["end"]["character"].as_u64().unwrap() as u32,
+            );
+            (start, end, e["newText"].as_str().unwrap())
+        })
+        .collect();
+    spans.sort_by_key(|(s, e, _)| (*s, *e));
+    let mut out = String::new();
+    let mut cur = 0usize;
+    for (s, e, repl) in spans {
+        out.push_str(&source[cur..s]);
+        out.push_str(repl);
+        cur = e;
+    }
+    out.push_str(&source[cur..]);
+    out
+}
+
+#[test]
+fn lsp_exact_references_prepare_rename_and_namespace_move() {
+    let dir = temp_dir("lsp-rename");
+    let core_path = dir.join("core_m.hthr");
+    let facade_path = dir.join("facade_m.hthr");
+    let user_path = dir.join("user_m.hthr");
+    let unrelated_path = dir.join("unrelated_m.hthr");
+
+    let core_src = "struct Item { v: Nat }\nfn bump(it: Item) -> Nat { it.v + 1 }\n";
+    let facade_src = "export import core_m;\n";
+    let user_src = "import facade_m;\nfn run(it: Item) -> Nat { bump(it) }\n";
+    let unrelated_src = "fn bump(n: Nat) -> Nat { n }\nfn other() -> Nat { bump(0) }\n";
+
+    fs::write(&core_path, core_src).unwrap();
+    fs::write(&facade_path, facade_src).unwrap();
+    fs::write(&user_path, user_src).unwrap();
+    fs::write(&unrelated_path, unrelated_src).unwrap();
+
+    let core_uri = uri_of(&core_path);
+    let user_uri = uri_of(&user_path);
+    let unrelated_uri = uri_of(&unrelated_path);
+
+    let mut client = LspClient::start_in(&dir);
+    client.open(&user_uri, user_src);
+    assert_eq!(client.diagnostics(&user_uri), Vec::<Value>::new());
+
+    // 1. Exact cross-file references through transitive `export import` facade:
+    // finds `core_m.hthr` + `user_m.hthr` and IGNORES `unrelated_m.hthr`!
+    let refs = client.request(
+        2,
+        "textDocument/references",
+        json!({
+            "textDocument": { "uri": user_uri },
+            "position": { "line": 1, "character": 28 },
+            "context": { "includeDeclaration": true }
+        }),
+    );
+    let arr = refs.as_array().unwrap();
+    assert_eq!(arr.len(), 2, "expected exact 2 refs across facade: {arr:#?}");
+    assert!(arr.iter().any(|r| r["uri"] == core_uri));
+    assert!(arr.iter().any(|r| r["uri"] == user_uri));
+    assert!(arr.iter().all(|r| r["uri"] != unrelated_uri));
+
+    // 2. prepareRename on `bump` returns exact range & placeholder; on `import facade_m;` returns null.
+    let prep_ok = client.request(3, "textDocument/prepareRename", at(&user_uri, 1, 28));
+    assert_eq!(prep_ok["placeholder"], json!("bump"), "{prep_ok}");
+    let prep_imp = client.request(4, "textDocument/prepareRename", at(&user_uri, 0, 9));
+    assert!(prep_imp.is_null(), "import module path must not be renameable: {prep_imp}");
+
+    // 3. Typing `Item::inc` in LSP `rename` moves `bump` into `Item::inc` across files!
+    let edit = client.request(
+        5,
+        "textDocument/rename",
+        json!({
+            "textDocument": { "uri": user_uri },
+            "position": { "line": 1, "character": 28 },
+            "newName": "Item::inc"
+        }),
+    );
+    let changes = edit["changes"].as_object().expect("WorkspaceEdit changes");
+    assert!(changes.contains_key(&core_uri), "{changes:#?}");
+    assert!(changes.contains_key(&user_uri), "{changes:#?}");
+    assert!(!changes.contains_key(&unrelated_uri), "{changes:#?}");
+
+    let new_core = apply_lsp_edits(core_src, changes[&core_uri].as_array().unwrap());
+    let new_user = apply_lsp_edits(user_src, changes[&user_uri].as_array().unwrap());
+    assert!(new_core.contains("fn Item::inc(it: Item)"), "{new_core}");
+    assert!(new_user.contains("Item::inc(it)"), "{new_user}");
+
+    // Apply edits in LSP and verify 0 diagnostics!
+    client.open(&core_uri, &new_core);
+    assert_eq!(client.diagnostics(&core_uri), Vec::<Value>::new());
+    client.change(&user_uri, 2, &new_user);
+    assert_eq!(client.diagnostics(&user_uri), Vec::<Value>::new());
+
     client.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

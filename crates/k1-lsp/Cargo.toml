@@ -9,6 +9,7 @@ publish = false
 heather-elab-v2-arena = { path = "../elab-v2-arena" }
 heather-k1 = { path = "../k1" }
 heather-k1-modules = { path = "../k1-modules" }
+heather-k1-refactor = { path = "../k1-refactor" }
 heather-syntax-v2 = { path = "../syntax-v2" }
 serde_json = "=1.0.108"
 

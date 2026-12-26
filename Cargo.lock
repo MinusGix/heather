@@ -88,6 +88,7 @@ dependencies = [
  "heather-k1-arena",
  "heather-k1-lsp",
  "heather-k1-modules",
+ "heather-k1-refactor",
  "heather-syntax-v2",
  "heather-trace",
  "serde_json",
@@ -129,6 +130,7 @@ dependencies = [
  "heather-elab-v2-arena",
  "heather-k1",
  "heather-k1-modules",
+ "heather-k1-refactor",
  "heather-syntax-v2",
  "serde_json",
 ]
@@ -150,6 +152,16 @@ name = "heather-k1-omega"
 version = "0.0.1"
 dependencies = [
  "heather-k1",
+]
+
+[[package]]
+name = "heather-k1-refactor"
+version = "0.0.1"
+dependencies = [
+ "heather-elab-v2-arena",
+ "heather-k1",
+ "heather-k1-modules",
+ "heather-syntax-v2",
 ]
 
 [[package]]

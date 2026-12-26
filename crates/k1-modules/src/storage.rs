@@ -144,6 +144,14 @@ impl Segment {
     /// Number of kernel `Decl::Axiom` declarations stored in this segment.
     pub fn kernel_axioms(&self) -> usize { self.rows.iter().filter(|row| row.is_axiom()).count() }
     pub fn symbol(&self, id: u32) -> Option<&Symbol> { self.slots.get(id as usize) }
+    /// Compacted symbols loaded during elaboration (imported + own declarations).
+    pub fn loaded_symbols(&self) -> &[Symbol] { &self.slots }
+    /// Whether this segment's elaborated slots mention `sym`.
+    pub fn mentions_symbol(&self, sym: &Symbol) -> bool { self.slots.contains(sym) }
+    /// Constants occurring in local declaration `row` (`body = false` for signature, `true` for body).
+    pub fn row_constants(&self, row: usize, body: bool) -> Result<&[Symbol]> { self.constants(row, body) }
+    /// Whether local declaration `name` is marked `priv`.
+    pub fn is_private(&self, name: &str) -> bool { self.private.contains(name) }
     /// All that it could use has another number, which changes with its imports.
     pub fn visible(&self, id: u32) -> Option<&Symbol> { self.visible.get(id as usize) }
     /// The number of a declaration in here, if it is one of its own or was loaded.

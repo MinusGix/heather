@@ -3,9 +3,13 @@
 //! (`textDocument/definition`), and find references (`textDocument/references`).
 use crate::hover::path_at;
 use crate::protocol::{path_from_uri, range, uri_from_path};
-use heather_elab_v2_arena::{InfoItem, global_at, local_def_at, local_occurrences, member_info_at};
-use heather_k1_modules::{Symbol, editor::EditorSession};
-use heather_syntax_v2::{Ast, DeclId, Expr, ExprId, Header, Item, Kind, PatId, Pattern, Span, Stmt, Surface, parse_file};
+use heather_elab_v2_arena::{InfoItem, global_at, local_def_at, member_info_at};
+use heather_k1_modules::{Symbol, editor::EditorSession, files::Roots};
+use heather_k1_refactor::{
+    FindOptions, PrecomputedInfo, RenameOptions, TargetSpec, WorkspaceSnapshot, find_usages,
+    plan_rename, prepare_rename as refactor_prepare_rename,
+};
+use heather_syntax_v2::{Ast, DeclId, Expr, ExprId, Header, Item, PatId, Pattern, Span, Stmt, Surface, parse_file};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -528,137 +532,184 @@ pub fn definition(view: View<'_>, pos: u32) -> Value {
     }
 }
 
-/// Find references (`textDocument/references`), deterministic sorted locations.
-pub fn references(view: View<'_>, pos: u32, include_declaration: bool, open_docs: &BTreeMap<PathBuf, String>, workspace_roots: &[PathBuf]) -> Vec<Value> {
-    let Some(target) = resolve_target(view, pos) else { return Vec::new() };
-    let (current_path, source) = (view.path, view.source);
+fn build_snapshot(
+    view: View<'_>,
+    open_docs: &BTreeMap<PathBuf, String>,
+    workspace_roots: &[PathBuf],
+    file_roots: Option<&Roots>,
+    cache: &Path,
+    library_dir: Option<&Path>,
+) -> Result<WorkspaceSnapshot, String> {
+    let mut overlays = open_docs.clone();
+    overlays.insert(view.path.to_path_buf(), view.source.to_owned());
+    let roots = if let Some(r) = file_roots {
+        r.clone()
+    } else {
+        let start = workspace_roots
+            .first()
+            .cloned()
+            .or_else(|| view.path.parent().map(Path::to_owned))
+            .unwrap_or_else(|| PathBuf::from("."));
+        let lib = library_dir
+            .map(Path::to_owned)
+            .ok_or_else(String::new);
+        Roots::new(&start, &lib).unwrap_or_else(|_| Roots::from(start.as_path()))
+    };
+    let mut extra = workspace_roots.to_vec();
+    if let Some(parent) = view.path.parent() {
+        extra.push(parent.to_path_buf());
+    }
+    WorkspaceSnapshot::load(roots, cache.to_path_buf(), overlays, &extra).map_err(|e| e.to_string())
+}
 
-    match target {
-        Target::File(_) => Vec::new(),
-        Target::Local { decl_span, def_span, name } => {
-            let ast = parse_file(source);
-            let uri = uri_from_path(current_path);
-            // For locals bound inside the single elaborated declaration, prefer
-            // exact InfoTree occurrences (immune to shadowing and `.field`).
-            if !is_section_param_span(&ast, def_span) {
-                let exact = local_occurrences(view.items, def_span, include_declaration);
-                if !exact.is_empty() {
-                    return exact
-                        .into_iter()
-                        .map(|sp| json!({ "uri": uri, "range": range(source, sp) }))
-                        .collect();
-                }
-            }
-            // Lexical AST fallback (covers section parameters across multiple
-            // member declarations, and declarations that failed before reaching `pos`).
-            let mut out = Vec::new();
-            for tok in &ast.tokens {
-                if tok.span.start < decl_span.start || tok.span.end > decl_span.end {
-                    continue;
-                }
-                if tok.kind != Kind::Ident || source[tok.span] != *name {
-                    continue;
-                }
-                if !include_declaration && tok.span == def_span {
-                    continue;
-                }
-                if dot_member_at(source, tok.span.start).is_some() {
-                    continue;
-                }
-                if tok.span == def_span
-                    || find_local_binder(&ast, tok.span.start, &name).is_some_and(|(_, d)| d == def_span)
-                {
-                    out.push(json!({ "uri": uri, "range": range(source, tok.span) }));
-                }
-            }
-            out
-        }
-        Target::Global { path: def_path, def_span, qualified, short, .. } => {
-            let mut files = collect_workspace_files(open_docs, workspace_roots);
-            files.insert(current_path.to_path_buf());
-            files.insert(def_path.clone());
-
-            let def_stem = def_path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_owned();
-
-            let mut results: Vec<(String, u32, u32, Value)> = Vec::new();
-            for file_path in files {
-                let text = if file_path == current_path {
-                    source.to_owned()
-                } else if let Some(open) = open_docs.get(&file_path) {
-                    open.clone()
-                } else if let Ok(t) = fs::read_to_string(&file_path) {
-                    t
-                } else {
-                    continue;
-                };
-                let is_def_file = file_path == def_path;
-                let ast = parse_file(&text);
-                // Filter unrelated files: check only the defining file or files
-                // that import a module ending with the defining file's stem.
-                if !is_def_file && !file_mentions_import(&ast, &def_stem) {
-                    continue;
-                }
-                // Check if another file shadows `short` with its own top-level decl.
-                let other_decl_spans: BTreeSet<(u32, u32)> = if !is_def_file {
-                    collect_decls(&text)
-                        .iter()
-                        .filter(|d| d.name == short)
-                        .map(|d| (d.name_span.start, d.name_span.end))
-                        .collect()
-                } else {
-                    BTreeSet::new()
-                };
-                let uri = uri_from_path(&file_path);
-                let mut i = 0usize;
-                while i < ast.tokens.len() {
-                    let tok = ast.tokens[i];
-                    if tok.kind == Kind::Ident && text.as_str()[tok.span] == *short {
-                        if is_def_file && !include_declaration && tok.span == def_span {
-                            i += 1;
-                            continue;
-                        }
-                        if other_decl_spans.contains(&(tok.span.start, tok.span.end)) {
-                            i += 1;
-                            continue;
-                        }
-                        // If qualified as `A::B::short`, check suffix compatibility.
-                        let full_here = path_at(&text, tok.span.start).unwrap_or_default();
-                        let ok = full_here == short
-                            || full_here == qualified
-                            || full_here.ends_with(&format!("::{qualified}"))
-                            || full_here.ends_with(&format!("::{short}"));
-                        if ok {
-                            results.push((
-                                uri.clone(),
-                                tok.span.start,
-                                tok.span.end,
-                                json!({ "uri": uri, "range": range(&text, tok.span) }),
-                            ));
-                        }
-                    }
-                    i += 1;
-                }
-            }
-            results.sort_by(|a, b| (&a.0, a.1, a.2).cmp(&(&b.0, b.1, b.2)));
-            results.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1 && a.2 == b.2);
-            results.into_iter().map(|(_, _, _, v)| v).collect()
-        }
+fn precomputed_for<'a>(view: View<'a>, mod_name: &'a str) -> PrecomputedInfo<'a> {
+    PrecomputedInfo {
+        path: view.path,
+        items: view.items,
+        slots: view.session.slots(),
+        module_name: mod_name,
     }
 }
 
-fn file_mentions_import(ast: &Ast<'_>, stem: &str) -> bool {
-    for &root in &ast.roots {
-        if let Item::Import(parts) = &ast[root].kind.item
-            && parts.last().is_some_and(|n| ast[n.kind] == stem)
-        {
-            return true;
-        }
+/// Find references (`textDocument/references`), exact cross-file usages via
+/// `heather-k1-refactor`, sorted deterministically.
+#[allow(clippy::too_many_arguments)]
+pub fn references_with_context(
+    view: View<'_>,
+    pos: u32,
+    include_declaration: bool,
+    open_docs: &BTreeMap<PathBuf, String>,
+    workspace_roots: &[PathBuf],
+    file_roots: Option<&Roots>,
+    cache: &Path,
+    library_dir: Option<&Path>,
+) -> Vec<Value> {
+    let Ok(mut snap) = build_snapshot(view, open_docs, workspace_roots, file_roots, cache, library_dir) else {
+        return Vec::new();
+    };
+    let mod_name = view
+        .session
+        .module_name()
+        .map(str::to_owned)
+        .unwrap_or_else(|| snap.roots.module_name(view.path));
+    let pre = precomputed_for(view, &mod_name);
+    let spec = TargetSpec::ByteOffset {
+        path: view.path.to_path_buf(),
+        offset: pos,
+    };
+    let opts = FindOptions {
+        include_declaration,
+        allow_errors: true,
+    };
+    let Ok(report) = find_usages(&mut snap, &spec, &opts, Some(pre)) else {
+        return Vec::new();
+    };
+    let mut results: Vec<(String, u32, u32, Value)> = Vec::new();
+    for u in report.usages {
+        let Some(text) = snap.file_text(&u.path) else { continue };
+        let uri = uri_from_path(&u.path);
+        results.push((
+            uri.clone(),
+            u.span.start,
+            u.span.end,
+            json!({ "uri": uri, "range": range(text, u.span) }),
+        ));
     }
-    false
+    results.sort_by(|a, b| (&a.0, a.1, a.2).cmp(&(&b.0, b.1, b.2)));
+    results.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1 && a.2 == b.2);
+    results.into_iter().map(|(_, _, _, v)| v).collect()
+}
+
+/// Convenience wrapper for `references_with_context` using a scratch cache.
+pub fn references(
+    view: View<'_>,
+    pos: u32,
+    include_declaration: bool,
+    open_docs: &BTreeMap<PathBuf, String>,
+    workspace_roots: &[PathBuf],
+) -> Vec<Value> {
+    let cache = std::env::temp_dir().join(format!("heather-lsp-ref-{}", std::process::id()));
+    let _ = fs::create_dir_all(&cache);
+    references_with_context(view, pos, include_declaration, open_docs, workspace_roots, None, &cache, None)
+}
+
+/// Prepare rename (`textDocument/prepareRename`): returns `{ range, placeholder }`
+/// or `Value::Null` when the cursor is not on a renameable symbol.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_rename(
+    view: View<'_>,
+    pos: u32,
+    open_docs: &BTreeMap<PathBuf, String>,
+    workspace_roots: &[PathBuf],
+    file_roots: Option<&Roots>,
+    cache: &Path,
+    library_dir: Option<&Path>,
+) -> Value {
+    let Ok(mut snap) = build_snapshot(view, open_docs, workspace_roots, file_roots, cache, library_dir) else {
+        return Value::Null;
+    };
+    let mod_name = view
+        .session
+        .module_name()
+        .map(str::to_owned)
+        .unwrap_or_else(|| snap.roots.module_name(view.path));
+    let pre = precomputed_for(view, &mod_name);
+    let spec = TargetSpec::ByteOffset {
+        path: view.path.to_path_buf(),
+        offset: pos,
+    };
+    match refactor_prepare_rename(&mut snap, &spec, true, Some(pre)) {
+        Ok(Some(prep)) => json!({
+            "range": range(view.source, prep.span),
+            "placeholder": prep.placeholder,
+        }),
+        _ => Value::Null,
+    }
+}
+
+/// Rename symbol (`textDocument/rename`): returns an LSP `WorkspaceEdit` (`{ changes }`)
+/// or an error message. Typing `Ns::new_name` triggers a namespace move.
+#[allow(clippy::too_many_arguments)]
+pub fn rename(
+    view: View<'_>,
+    pos: u32,
+    new_name: &str,
+    open_docs: &BTreeMap<PathBuf, String>,
+    workspace_roots: &[PathBuf],
+    file_roots: Option<&Roots>,
+    cache: &Path,
+    library_dir: Option<&Path>,
+) -> Result<Value, String> {
+    let mut snap = build_snapshot(view, open_docs, workspace_roots, file_roots, cache, library_dir)?;
+    let mod_name = view
+        .session
+        .module_name()
+        .map(str::to_owned)
+        .unwrap_or_else(|| snap.roots.module_name(view.path));
+    let pre = precomputed_for(view, &mod_name);
+    let spec = TargetSpec::ByteOffset {
+        path: view.path.to_path_buf(),
+        offset: pos,
+    };
+    let opts = RenameOptions::default();
+    let plan = plan_rename(&mut snap, &spec, new_name, &opts, Some(pre))
+        .map_err(|e| e.to_string())?;
+    let mut changes = serde_json::Map::new();
+    for (path, edits) in &plan.edits {
+        let Some(text) = snap.file_text(path) else { continue };
+        let uri = uri_from_path(path);
+        let lsp_edits: Vec<Value> = edits
+            .iter()
+            .map(|e| {
+                json!({
+                    "range": range(text, e.span),
+                    "newText": e.new_text,
+                })
+            })
+            .collect();
+        changes.insert(uri, Value::Array(lsp_edits));
+    }
+    Ok(json!({ "changes": changes }))
 }
 
 pub fn resolve_target(view: View<'_>, pos: u32) -> Option<Target> {
@@ -814,14 +865,6 @@ fn enclosing_namespace(ast: &Ast<'_>, pos: u32) -> Option<String> {
         None
     }
     walk(ast, &ast.roots, pos, "")
-}
-
-/// Whether `def_span` is a parameter declared in a `section` or parameterized `namespace`.
-fn is_section_param_span(ast: &Ast<'_>, def_span: Span) -> bool {
-    ast.syntax.iter().any(|s| match s {
-        Surface::Section(_, params) => params.iter().any(|p| p.kind.name.span == def_span),
-        _ => false,
-    })
 }
 
 /// The declaration (or section/namespace) span that owns a local binder at `def_span`.

@@ -450,6 +450,7 @@ struct Lowered {
     decl: IndDecl,
     shapes: Vec<Shape>,
     projections: Vec<String>,
+    rec_refs: Vec<(s::Span, u16)>,
 }
 
 impl Module {
@@ -514,6 +515,7 @@ impl Module {
         let mut metadata = vec![];
         let mut field_lends = vec![];
         let mut signs = vec![];
+        let mut all_rec_refs = vec![];
         let co = matches!(item, Item::Coinductive(..));
         for header in headers {
             let h = header.h;
@@ -525,8 +527,9 @@ impl Module {
             signs.extend(Self::type_sign(ast, h)?.map(|sign| (sign, metadata.len() as u32)));
             let labels = h.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect();
             let modes = h.params.iter().map(|p| if p.kind.mode == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect();
-            let Lowered { parents, univ_params, defaults, field_defaults, params, mut decl, shapes, projections, lends } =
+            let Lowered { parents, univ_params, defaults, field_defaults, params, mut decl, shapes, projections, lends, rec_refs } =
                 self.lower_member(ast, header, &targets, a, ctx)?;
+            all_rec_refs.extend(rec_refs);
             let mut own = heather_k1::hash::HashSet::default();
             for shape in &shapes {
                 ensure(co || own.insert(shape.name.as_str()), "duplicate constructor")?;
@@ -545,7 +548,13 @@ impl Module {
                 let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
                     self.publish(univ_params, &[], &checked, GAS, accept)
                 } else { self.db.get_mut().add_coind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected coinductive"))?;
+                let first = range.start;
                 self.register_coind(range, block, Member { name, class, labels, modes, parents, ctors: vec![], projections, defaults, field_defaults, operators: vec![], hidden: vec![], called: vec![] });
+                if self.record_info {
+                    for (span, member) in all_rec_refs {
+                        self.push_global_info(span, first + u32::from(member));
+                    }
+                }
                 return Ok(checked);
             }
             if block.members.is_empty() {
@@ -574,6 +583,11 @@ impl Module {
         for member in &metadata { self.declare_operators(member); }
         let first = range.start;
         self.register_block(range, block, metadata, field_lends, Self::add_instance);
+        if self.record_info {
+            for (span, member) in all_rec_refs {
+                self.push_global_info(span, first + u32::from(member));
+            }
+        }
         for (sign, i) in signs { self.declare_sign(sign, first + i); }
         Ok(checked)
     }
@@ -710,7 +724,7 @@ impl Module {
         }
         let mut children = vec![];
         let mut el = Elab::new(ast, self, a, ctx, &mut children);
-        let (defaults, values, lends, sort, indices, shapes, ctors) = el.run_and_harvest(|el| {
+        let (defaults, values, lends, sort, indices, shapes, ctors, rec_refs) = el.run_and_harvest(|el| {
             let defaults = el.header(h, false)?;
             if let Item::Struct(_, _, fs) = item {
                 for p in fs.iter().flat_map(|f| field_params(ast, f.kind.value)).flatten() {
@@ -746,6 +760,7 @@ impl Module {
             }
             let mut shapes = vec![];
             let mut ctors = vec![];
+            let mut rec_refs = vec![];
             for ((ctor, shared), result, fields) in specs {
                 let mut field_names = heather_k1::hash::HashSet::default();
                 let mut domains = vec![];
@@ -798,6 +813,9 @@ impl Module {
                         && !binders.iter().flat_map(|(_, ps)| *ps)
                             .any(|p| Some(el.ast[p.kind.name.kind]) == el.name(head))
                     {
+                        if el.module.record_info {
+                            rec_refs.push((el.ast[head].span, member));
+                        }
                         let start = el.ctx.len();
                         for (dom, ps) in binders {
                             if let Some(dom) = dom {
@@ -859,7 +877,11 @@ impl Module {
                 }
                 let result = match result {
                     Some(i) => {
-                        ensure(el.family_head(el.applied(i).0) == Some(name), "wrong constructor result")?;
+                        let res_head = el.applied(i).0;
+                        ensure(el.family_head(res_head) == Some(name), "wrong constructor result")?;
+                        if el.module.record_info && let Some(&(member, _)) = targets.get(name) {
+                            rec_refs.push((el.ast[res_head].span, member));
+                        }
                         el.family_indices(i, h, count, Some((p, &indices)))?
                     }
                     None if count == 0 || co => vec![],
@@ -872,7 +894,7 @@ impl Module {
             }
             el.resolve()?;
             el.all_filled()?;
-            Ok((defaults, values, lends, sort, indices, shapes, ctors))
+            Ok((defaults, values, lends, sort, indices, shapes, ctors, rec_refs))
         })?;
         let univ_params = a.levels.generalize()?;
         a.finish()?;
@@ -923,6 +945,7 @@ impl Module {
             parents: parent_keys,
             univ_params, defaults, params, shapes, projections, lends,
             decl: IndDecl { indices, sort: a.levels.closed(sort)?, ctors: out },
+            rec_refs,
         })
     }
 }

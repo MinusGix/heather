@@ -10,6 +10,7 @@ mod lsp;
 mod new;
 mod processor;
 mod project;
+mod refactor;
 mod replay;
 mod run;
 mod watch;
@@ -156,6 +157,18 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
         "lsp" => {
             let args = Args::parse(rest, &["--worker", "--supervised"], &["--memory-gib", "--timeout-secs", "--cache"]).map_err(usage)?;
             lsp::run(&args)
+        }
+        "find-usages" => {
+            let args = Args::parse(rest, &["--allow-errors", "--json"], &["--in", "--root", "--cache"]).map_err(usage)?;
+            refactor::run_find_usages(&args)
+        }
+        "rename" => {
+            let args = Args::parse(
+                rest,
+                &["--to-method", "--comments", "--allow-errors", "--dry-run", "--diff", "--write", "--json"],
+                &["--in", "--root", "--cache", "--prefix", "--batch"],
+            ).map_err(usage)?;
+            refactor::run_rename(&args)
         }
         "gc" => {
             let args = Args::parse(rest, &["--dry-run"], &[]).map_err(usage)?;
