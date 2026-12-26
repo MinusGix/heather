@@ -46,46 +46,44 @@ theorem count_pointwise<A>(xs: List<A>):
     λ(f: A → Bool, g: A → Bool, h: (x: A) → f(x) = g(x)) => count_ext(xs, f, g, h)
 }
 
-fn all_bit<A>(xs: List<A>, f: A → Bool) → Bool {
+fn List::all<A>(xs: List<A>, p: A → Bool) → Bool {
     match xs {
         [] => true,
-        [x, ..t] with (ih) => both(f(x), ih),
+        [x, ..rest] => Bool::and(p(x), rest.all(p)),
     }
 }
 
-theorem all_bit_ext<A>(xs: List<A>, f, g: A → Bool, h: (x: A) → f(x) = g(x)): all_bit(xs, f) = all_bit(xs, g) {
+theorem List::all_ext<A>(xs: List<A>, f, g: A → Bool, h: (x: A) → f(x) = g(x)): xs.all(f) = xs.all(g) {
     match xs {
         [] => Refl(),
-        [x, ..t] with (ih) =>
-            binary(λ(a: Bool, r: Bool) => both(a, r), f(x), g(x), all_bit(t, f), all_bit(t, g), h(x), ih),
+        [x, ..t] with (ih) => binary(Bool::and, f(x), g(x), t.all(f), t.all(g), h(x), ih),
     }
 }
 
-theorem all_bit_pointwise<A>(xs: List<A>):
-    (f: A → Bool) → (g: A → Bool) → ((x: A) → f(x) = g(x)) → all_bit(xs, f) = all_bit(xs, g)
+theorem List::all_pointwise<A>(xs: List<A>):
+    (f: A → Bool) → (g: A → Bool) → ((x: A) → f(x) = g(x)) → xs.all(f) = xs.all(g)
 {
-    λ(f: A → Bool, g: A → Bool, h: (x: A) → f(x) = g(x)) => all_bit_ext(xs, f, g, h)
+    λ(f: A → Bool, g: A → Bool, h: (x: A) → f(x) = g(x)) => List::all_ext(xs, f, g, h)
 }
 
-fn any_bit<A>(xs: List<A>, f: A → Bool) → Bool {
+fn List::any<A>(xs: List<A>, p: A → Bool) → Bool {
     match xs {
         [] => false,
-        [x, ..t] with (ih) => either(f(x), ih),
+        [x, ..rest] => Bool::or(p(x), rest.any(p)),
     }
 }
 
-theorem any_bit_ext<A>(xs: List<A>, f, g: A → Bool, h: (x: A) → f(x) = g(x)): any_bit(xs, f) = any_bit(xs, g) {
+theorem List::any_ext<A>(xs: List<A>, f, g: A → Bool, h: (x: A) → f(x) = g(x)): xs.any(f) = xs.any(g) {
     match xs {
         [] => Refl(),
-        [x, ..t] with (ih) =>
-            binary(λ(a: Bool, r: Bool) => either(a, r), f(x), g(x), any_bit(t, f), any_bit(t, g), h(x), ih),
+        [x, ..t] with (ih) => binary(Bool::or, f(x), g(x), t.any(f), t.any(g), h(x), ih),
     }
 }
 
-theorem any_bit_pointwise<A>(xs: List<A>):
-    (f: A → Bool) → (g: A → Bool) → ((x: A) → f(x) = g(x)) → any_bit(xs, f) = any_bit(xs, g)
+theorem List::any_pointwise<A>(xs: List<A>):
+    (f: A → Bool) → (g: A → Bool) → ((x: A) → f(x) = g(x)) → xs.any(f) = xs.any(g)
 {
-    λ(f: A → Bool, g: A → Bool, h: (x: A) → f(x) = g(x)) => any_bit_ext(xs, f, g, h)
+    λ(f: A → Bool, g: A → Bool, h: (x: A) → f(x) = g(x)) => List::any_ext(xs, f, g, h)
 }
 
 theorem find_ext<A>(xs: List<A>, f, g: A → Bool, h: (x: A) → f(x) = g(x)): xs.find(f) = xs.find(g) {
@@ -100,6 +98,13 @@ theorem find_pointwise<A>(xs: List<A>):
     (f: A → Bool) → (g: A → Bool) → ((x: A) → f(x) = g(x)) → xs.find(f) = xs.find(g)
 {
     λ(f: A → Bool, g: A → Bool, h: (x: A) → f(x) = g(x)) => find_ext(xs, f, g, h)
+}
+
+fn split_onto<A>(cut: Bool, x: A, pieces: List<List<A>>) → List<List<A>> {
+    choose(cut, [[], ..pieces], match pieces {
+        [] => [[x]],
+        [p, ..rest] => [[x, ..p], ..rest],
+    })
 }
 
 fn List::split_by<A>(xs: List<A>, f: A → Bool) → List<List<A>> {

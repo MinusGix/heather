@@ -47,7 +47,8 @@ namespace Nat {
     theorem of_bits_up_to(m, n: ℕ, h: n <= m): of_bits(n.bits()) = n {
         match m generalizing (n, h) {
             0 => {
-                rw(le_zero_eq(n, h));
+                have z: n = 0 := by omega;
+                rw(z);
                 Refl()
             },
             k + 1 with (ih) => if z: n = 0 {

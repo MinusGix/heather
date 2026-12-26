@@ -40,9 +40,7 @@ fn lookup_option_payload<A>(fallback: A, value: Option<A>) → A {
     }
 }
 
-theorem lookup_some_injective<A>(x, y: A, h: Some(x) = Some(y)): x = y {
-    cong(lookup_option_payload(x), Some(x), Some(y), h)
-}
+theorem lookup_some_injective<A>(x, y: A, h: Some(x) = Some(y)): x = y { Option::some_inj(x, y, h) }
 
 fn LookupOptionNonempty<A>(value: Option<A>) → Sort {
     match value {

@@ -106,7 +106,7 @@ fn eg_settle_some<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool, fuel: ℕ) �
 
 fn eg_close<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool) → EGraph<Op, R> { eg_settle_some(g, eq, eg_size(g)) }
 
-theorem eg_same_self<Op, R>(g: EGraph<Op, R>, i: ℕ): eg_same_class(g, i, i) { data_same_self(eg_find(g, i)) }
+theorem eg_same_self<Op, R>(g: EGraph<Op, R>, i: ℕ): eg_same_class(g, i, i) { same_self(eg_find(g, i)) }
 
 theorem eg_fresh_node<Op, R>(g: EGraph<Op, R>, op: Op, kids: List<ℕ>):
     eg_node(eg_fresh(g, op, kids).g, eg_size(g)) = Some(ENode::mk(op, kids))
@@ -145,7 +145,7 @@ theorem eg_relabel_agrees<A>(den: ℕ → A, u, v, i: ℕ, h: den(u) = den(v), o
 {
     match o {
         None => Refl(),
-        Some(c) => eg_pick_agrees(den, u, v, c, h, same(c, v), data_same_sound(c, v)),
+        Some(c) => eg_pick_agrees(den, u, v, c, h, same(c, v), same_sound(c, v)),
     }
 }
 

@@ -1,3 +1,8 @@
+// Legacy support layer for `lib/std/data/`.
+// Core `List::{len, map, filter, find, get}` and the remaining boolean/equality
+// helpers stay here until `crates/elab-v2-arena/{format,recursion}.rs`,
+// `crates/k1-corpus/tests/k1_in_k1.rs`, `lib/native/`, `lib/x86/`, `lib/k1/`,
+// and `lib/std/tactic/core/support.hthr` are migrated off `std::data::store::support`.
 import std::data::list::core;
 import std::core::option;
 import std::core::pair;
@@ -15,8 +20,6 @@ fn neg(b: Bool) → Bool { choose(b, false, true) }
 fn both(a, b: Bool) → Bool { choose(a, b, false) }
 
 fn either(a, b: Bool) → Bool { choose(a, true, b) }
-
-fn data_same(n, m: Nat) → Bool { same(n, m) }
 
 fn List::len<A>(xs: List<A>) → Nat {
     match xs {
@@ -55,27 +58,9 @@ fn member(xs: List<Nat>, k: Nat) → Bool {
 
 theorem cong<A, B>(f: A → B, x, y: A, h: x == y): f(x) == f(y) = by rw(h);
 
-theorem data_sym<A>(x, y: A, h: x == y): y == x = by rw(h);
-
-theorem data_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z {
-    rw(-g);
-    h
-}
-
 theorem binary<A, B, C>(op: A → B → C, x, y: A, a, b: B, h: x == y, k: a == b): op(x, a) == op(y, b) {
     cong(|v: A| op(v, a), x, y, h).trans(cong(op(y), a, b, k))
 }
-
-fn split_onto<A>(cut: Bool, x: A, pieces: List<List<A>>) → List<List<A>> {
-    choose(cut, Cons(Nil, pieces), match pieces {
-        Nil => [[x]],
-        Cons(p, rest) => Cons(Cons(x, p), rest),
-    })
-}
-
-fn DataOr<A, B> → Sort { Or<A, B> }
-
-theorem data_false_elim<P>(h: Empty): P { ElimEmpty(|e: Empty| P, h) }
 
 fn List::get<A>(xs: List<A>, i: Nat) → Option<A> {
     match xs generalizing (i) {
@@ -87,15 +72,6 @@ fn List::get<A>(xs: List<A>, i: Nat) → Option<A> {
     }
 }
 
-theorem data_same_self(n: Nat): same(n, n) == true {
-    match n {
-        Zero => Refl(),
-        Succ(k) with (ih) => ih,
-    }
-}
-
-fn DataTruth(b: Bool) → Sort { Truth(b) }
-
 theorem impossible<A>(h: false == true): A {
     ElimEmpty(|e: Empty| A, J(|b: Bool, p: false == b| Truth(b) → Empty, |e: Empty| e, h)(Triv))
 }
@@ -106,18 +82,3 @@ theorem force_false(b: Bool): (b == true → Empty) → b == false {
         true => |bad: true == true → Empty| ElimEmpty(|e: Empty| true == false, bad(Refl())),
     }
 }
-
-theorem data_same_sound(i, k: Nat): same(i, k) == true → i == k {
-    match i generalizing (k) {
-        Zero => match k {
-            Zero => |h: true == true| Refl(),
-            Succ(j) => |h: false == true| impossible(h),
-        },
-        Succ(n) with (ih) => match k {
-            Zero => |h: false == true| impossible(h),
-            Succ(j) => |h: same(n, j) == true| cong(|a: Nat| Succ(a), n, j, ih(j, h)),
-        },
-    }
-}
-
-theorem le_zero_eq(i: Nat, h: i <= 0): i == 0 { by omega }

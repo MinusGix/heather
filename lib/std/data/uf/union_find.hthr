@@ -84,11 +84,11 @@ fn UnionFind::union(s: UnionFind, a, b: ℕ) → UnionFind {
 }
 
 theorem UnionFind::link_same(s: UnionFind, a: ℕ): s.link(a, a) = s {
-    cong(λ(t: Bool) => choose(t, s, s.link_distinct(a, a)), same(a, a), true, data_same_self(a))
+    cong(λ(t: Bool) => choose(t, s, s.link_distinct(a, a)), same(a, a), true, same_self(a))
 }
 
 theorem UnionFind::connected_refl(s: UnionFind, a: ℕ, h: s.inside(a)): s.connected(a, a) {
-    binary(both, both(s.inside(a), s.inside(a)), true, same(s.find(a), s.find(a)), true, binary(both, s.inside(a), true, s.inside(a), true, h, h), data_same_self(s.find(a)))
+    binary(both, both(s.inside(a), s.inside(a)), true, same(s.find(a), s.find(a)), true, binary(both, s.inside(a), true, s.inside(a), true, h, h), same_self(s.find(a)))
 }
 
 theorem UnionFind::push_components(s: UnionFind): s.push().fst.comps = Succ(s.comps) { Refl() }
@@ -162,7 +162,7 @@ theorem UnionFind::set_edges(
 ): UFEdges(UnionFind::set(ps, i, v), r) {
     λ(j: ℕ) => match UnionFind::cases(same(j, i)) {
         Inl(y) =>
-            J(λ(a: ℕ, p: i = a) => r(a, UnionFind::read(UnionFind::set(ps, i, v), a)), UnionFind::set_here(ps, i, v, r, h, e), nflip(data_same_sound(j, i, y))),
+            J(λ(a: ℕ, p: i = a) => r(a, UnionFind::read(UnionFind::set(ps, i, v), a)), UnionFind::set_here(ps, i, v, r, h, e), nflip(same_sound(j, i, y))),
         Inr(n) =>
             J(λ(a: ℕ, p: UnionFind::read(ps, j) = a) => r(j, a), h(j), nflip(UnionFind::read_other(ps, i, v, j, ne_of_same(j, i, n)))),
     }

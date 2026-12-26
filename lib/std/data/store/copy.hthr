@@ -138,8 +138,9 @@ theorem le_sum(x, y: ℕ): x <= x + y { by omega }
 theorem le_more(x, y, z: ℕ, h: x <= z): x <= y + z { by omega }
 
 theorem at_zero(f: ℕ → ℕ, i: ℕ, h: i <= 0): f(i) <= f(0) {
-    rw(-le_zero_eq(i, h));
-    le_same(f(i))
+    have z: i = 0 := by omega;
+    rw(z);
+    le_same(f(0))
 }
 
 fn shift(f: ℕ → ℕ, i: ℕ) → ℕ { f(Succ(i)) }

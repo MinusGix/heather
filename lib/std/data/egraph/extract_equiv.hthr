@@ -46,11 +46,11 @@ theorem eg_exact_agree(possible: ℕ → Sort, x, y: Option<ℕ>):
         None => match y {
             None => λ(l, r: EgMinimumPrice(possible, None)) => Refl(),
             Some(b) =>
-                λ(l: EgMinimumPrice(possible, None), r: EgMinimumPrice(possible, Some(b))) => data_false_elim(l(b, r.fst)),
+                λ(l: EgMinimumPrice(possible, None), r: EgMinimumPrice(possible, Some(b))) => false_elim(l(b, r.fst)),
         },
         Some(a) => match y {
             None =>
-                λ(l: EgMinimumPrice(possible, Some(a)), r: EgMinimumPrice(possible, None)) => data_false_elim(r(a, l.fst)),
+                λ(l: EgMinimumPrice(possible, Some(a)), r: EgMinimumPrice(possible, None)) => false_elim(r(a, l.fst)),
             Some(b) =>
                 λ(l: EgMinimumPrice(possible, Some(a)), r: EgMinimumPrice(possible, Some(b))) => cong(λ(v: ℕ) => Some(v), a, b, le_antisym(a, b, l.snd(b, r.fst), r.snd(a, l.fst))),
         },

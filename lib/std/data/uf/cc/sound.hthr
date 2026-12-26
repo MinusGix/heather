@@ -8,7 +8,7 @@ theorem cc_both(a, b: Bool): both(a, b) → (a = true) × (b = true) {
 }
 
 theorem uf_connected_sound(f: UnionFind, a, b: ℕ, h: f.connected(a, b)): f.find(a) = f.find(b) {
-    data_same_sound(f.find(a), f.find(b), cc_both(both(f.inside(a), f.inside(b)), same(f.find(a), f.find(b)), h).snd)
+    same_sound(f.find(a), f.find(b), cc_both(both(f.inside(a), f.inside(b)), same(f.find(a), f.find(b)), h).snd)
 }
 
 fn CCRespects<A>(f: UnionFind, den: ℕ → A) → Sort { ∀ a: ℕ, ∀ b: ℕ, f.connected(a, b) → den(a) = den(b) }

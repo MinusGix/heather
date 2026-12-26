@@ -3,16 +3,9 @@
 // docs/tactics/proofs-that-follow-the-program-design.md compares the ways to write such proofs.
 import std::world;
 import std::core::loop;
-import std::data::list::pointwise;
+import std::data::list::mem;
 import std::world::number;
 import std::tactic::ground;
-
-theorem all_bit_append<A>(xs, ys: List<A>, f: A → Bool): all_bit(xs ++ ys, f) = (all_bit(xs, f) && all_bit(ys, f)) {
-    match xs {
-        [] => Refl(),
-        [x, ..rest] => by ground(all_bit_append(rest, ys, f), all_bit),
-    }
-}
 
 // # What a loop keeps, as a value
 
@@ -71,11 +64,11 @@ namespace Kept {
         each: ∀ x: A, ∀ now: S, fine(body(x, now)) = (fine(now) && test(step(world(now), x).fst)),
     ) → Kept(body, world, step, s) {
         Kept {
-            says: λ read now => fine(now) = all_bit(read, test),
+            says: λ read now => fine(now) = read.all(test),
             start: yet,
             round: λ read x now so_far => {
-                rw(all_bit_append, -so_far);
-                by ground(each(x, now), all_bit)
+                rw(List::all_append, -so_far);
+                by ground(each(x, now), List::all)
             },
         }
     }

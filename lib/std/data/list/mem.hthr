@@ -94,20 +94,6 @@ namespace List {
 }
 
 namespace List {
-    fn all<A>(xs: List<A>, p: A → Bool) → Bool {
-        match xs {
-            [] => true,
-            [x, ..rest] => p(x) && rest.all(p),
-        }
-    }
-
-    fn any<A>(xs: List<A>, p: A → Bool) → Bool {
-        match xs {
-            [] => false,
-            [x, ..rest] => p(x) || rest.any(p),
-        }
-    }
-
     // Whether the first element is such a one. An empty list has none.
     fn starts<A>(xs: List<A>, p: A → Bool) → Bool {
         match xs {
@@ -125,12 +111,12 @@ namespace List {
         }
     }
 
-    theorem all_one<A>(x: A, p: A → Bool): [x].all(p) = p(x) { by ground(all) }
+    theorem all_one<A>(x: A, p: A → Bool): [x].all(p) = p(x) { by ground(List::all) }
 
     theorem all_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).all(p) = (xs.all(p) && ys.all(p)) {
         match xs {
             [] => Refl(),
-            [_, ..rest] => by ground(all_append(rest, ys, p), all),
+            [_, ..rest] => by ground(all_append(rest, ys, p), List::all),
         }
     }
 

@@ -29,7 +29,7 @@ namespace SwissTable {
         SwissTable { log_groups: m, view: λ(k: ℕ) => None<ℕ>, size: 0, bound: le_base(lanes(m).pred()) }
     }
 
-    fn has(t: SwissTable, k: ℕ) → Bool { present(t.view(k)) }
+    fn has(t: SwissTable, k: ℕ) → Bool { t.view(k).is_some() }
 
     fn Has(t: SwissTable, k: ℕ) → Sort { t.has(k) }
 
@@ -51,14 +51,14 @@ namespace SwissTable {
 
     theorem not_has_clear(t: SwissTable, k: ℕ, h: t.clear().Has(k)): False { impossible(h) }
 
-    theorem view_hit(o: Option<ℕ>): present(o) → o = Some(lookup_option_payload(0, o)) {
+    theorem view_hit(o: Option<ℕ>): o.is_some() → o = Some(lookup_option_payload(0, o)) {
         match o {
             None => λ h => by decide,
             Some(x) => λ _ => Refl(),
         }
     }
 
-    theorem view_miss(o: Option<ℕ>): (present(o) → False) → o = None<ℕ> {
+    theorem view_miss(o: Option<ℕ>): (o.is_some() → False) → o = None<ℕ> {
         match o {
             None => λ _ => Refl(),
             Some(x) => λ h => false_elim(h(Refl())),
@@ -72,11 +72,11 @@ namespace SwissTable {
     }
 
     theorem has_of_view_get_some(t: SwissTable, k, v: ℕ, e: t.view(k) = Some(v)): t.Has(k) {
-        cong(present<ℕ>, t.view(k), Some(v), e)
+        cong(Option::is_some<ℕ>, t.view(k), Some(v), e)
     }
 
     theorem not_has_of_view_get_none(t: SwissTable, k: ℕ, e: t.view(k) = None<ℕ>, h: t.Has(k)): False {
-        conflict(t.has(k), cong(present<ℕ>, t.view(k), None, e), h)
+        conflict(t.has(k), cong(Option::is_some<ℕ>, t.view(k), None, e), h)
     }
 
     theorem at_val_of_view_get_some(t: SwissTable, k, v: ℕ, e: t.view(k) = Some(v), h: t.Has(k)): t.at(k, h) = v {
@@ -87,7 +87,7 @@ namespace SwissTable {
         s, t: SwissTable, k: ℕ,
         e: s.view(k) = t.view(k),
     ): (s.Has(k) → t.Has(k)) × (t.Has(k) → s.Has(k)) {
-        (λ(h: s.Has(k)) => J(λ(o: Option<ℕ>, p: s.view(k) = o) => present(o), h, e), λ(h: t.Has(k)) => J(λ(o: Option<ℕ>, p: t.view(k) = o) => present(o), h, e.symm))
+        (λ(h: s.Has(k)) => J(λ(o: Option<ℕ>, p: s.view(k) = o) => o.is_some(), h, e), λ(h: t.Has(k)) => J(λ(o: Option<ℕ>, p: t.view(k) = o) => o.is_some(), h, e.symm))
     }
 
     theorem at_val_of_view_eq(
@@ -2001,7 +2001,7 @@ fn Candidate(m: ℕ, p: Probe(m), c: List<CtrlWord>, k: ℕ, o: Option<ℕ>) →
 }
 
 fn NextValid(m: ℕ, p: Probe(m), c: List<CtrlWord>, k, g: ℕ, o: Option<ℕ>) → Sort {
-    Candidate(m, p, c, k, o) × (AvailGroup(c, g) → present(o))
+    Candidate(m, p, c, k, o) × (AvailGroup(c, g) → o.is_some())
 }
 
 theorem next_empty(
