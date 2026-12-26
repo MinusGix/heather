@@ -212,6 +212,16 @@ impl ScopeView {
         &self.modules[self.owners[id]]
     }
 
+    /// True if `sym_id` is defined in `module` or visible there via selective/open imports.
+    pub fn is_visible(&self, module: &str, sym_id: usize) -> bool {
+        let Some(&mod_i) = self.mod_index.get(module) else {
+            return false;
+        };
+        self.owners[sym_id] == mod_i
+            || self.chosen[mod_i].contains(&sym_id)
+            || self.open[mod_i].contains(&sym_id)
+    }
+
     fn find_in_module(&self, mod_i: usize, name: &str) -> Found {
         let Some(all) = self.named.get(name) else {
             return Found::Absent;

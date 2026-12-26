@@ -5,18 +5,19 @@
 use crate::resolve::{PrecomputedInfo, resolve_slot_name, resolve_target};
 use crate::scope::{Found, LocalScopes, ScopeView, enclosing_scope_at};
 use crate::usages::{
-    ElaboratedFile, collect_global_usages_in_file, elaborate_candidates, find_usages_resolved,
-    sort_and_dedup_usages,
+    ElaboratedFile, collect_field_site_spans, collect_global_usages_in_file_with_ast,
+    elaborate_candidates_with_extra, find_usages_resolved, sort_and_dedup_usages,
 };
 use crate::workspace::{FileEntry, WorkspaceSnapshot, type_head_name};
 use crate::{
     DeclKind, RefactorError, RefactorPlan, RenameOptions, RenameSummary, ResolvedTarget, TargetSpec,
     TextEdit, UsageKind,
 };
-use heather_elab_v2_arena::{InfoItem, InfoKind};
+use heather_elab_v2_arena::InfoKind;
+use heather_k1_modules::editor::{FileInfo, Severity, Stop, collect_file_info};
 use heather_k1_modules::files;
 use heather_syntax_v2::{Ast, DeclId, Expr, ExprId, Item, Kind, Pattern, Span, lex, parse_file};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -44,6 +45,52 @@ struct PlannedGlobal {
     first_explicit_param_type: Option<String>,
 }
 
+/// Ensure `file_info_cache` holds a `FileInfo` for `canon`, elaborating it at
+/// most once across a batch rename.
+fn ensure_cached_file_info(
+    snapshot: &WorkspaceSnapshot,
+    canon: &Path,
+    allow_errors: bool,
+    file_info_cache: &mut HashMap<PathBuf, FileInfo>,
+    warnings: &mut Vec<String>,
+) -> Result<(), RefactorError> {
+    if file_info_cache.contains_key(canon) {
+        return Ok(());
+    }
+    let Some(entry) = snapshot.file(canon) else {
+        return Ok(());
+    };
+    let info = collect_file_info(
+        &snapshot.cache,
+        &entry.path,
+        &entry.text,
+        &snapshot.roots,
+        &snapshot.overlays,
+        &Stop::default(),
+    );
+    if info.has_errors() {
+        let first = info
+            .diagnostics
+            .iter()
+            .find(|d| d.severity == Severity::Error)
+            .unwrap();
+        let rendered = files::diagnostic(&files::label(&entry.path), &entry.text, first.span, &first.message);
+        if !allow_errors {
+            return Err(RefactorError::BrokenFile {
+                path: entry.path.clone(),
+                message: rendered,
+            });
+        }
+        warnings.push(format!(
+            "{}: elaboration had errors; falling back to partial/syntactic resolution ({})",
+            files::label(&entry.path),
+            first.message
+        ));
+    }
+    file_info_cache.insert(entry.path.clone(), info);
+    Ok(())
+}
+
 /// Plan a single rename.
 pub fn plan_rename(
     snapshot: &mut WorkspaceSnapshot,
@@ -52,16 +99,65 @@ pub fn plan_rename(
     opts: &RenameOptions,
     precomputed: Option<PrecomputedInfo<'_>>,
 ) -> Result<RefactorPlan, RefactorError> {
-    let (resolved, mut warnings) = resolve_target(snapshot, target, opts.allow_errors, precomputed)?;
+    let mut file_info_cache: HashMap<PathBuf, FileInfo> = HashMap::new();
+    let mut warnings = Vec::new();
+    let target_canon = if precomputed.is_none() {
+        match target {
+            TargetSpec::Location { path, .. } | TargetSpec::ByteOffset { path, .. } => {
+                let canon = snapshot.ensure_file(path)?;
+                ensure_cached_file_info(
+                    snapshot,
+                    &canon,
+                    opts.allow_errors,
+                    &mut file_info_cache,
+                    &mut warnings,
+                )?;
+                Some(canon)
+            }
+            TargetSpec::SymbolPath { .. } => None,
+        }
+    } else {
+        None
+    };
+    let effective_pre = precomputed.or_else(|| {
+        target_canon.as_ref().and_then(|c| {
+            file_info_cache.get(c).map(|info| PrecomputedInfo {
+                path: c.as_path(),
+                items: &info.items,
+                slots: &info.slots,
+                module_name: &info.module_name,
+            })
+        })
+    });
+    let (resolved, w) = resolve_target(snapshot, target, opts.allow_errors, effective_pre)?;
+    warnings.extend(w);
     match resolved {
         ResolvedTarget::Local { .. } => {
-            let mut plan = plan_local_rename(snapshot, &resolved, new_name, opts, precomputed)?;
+            let local_pre = precomputed.or_else(|| {
+                target_canon.as_ref().and_then(|c| {
+                    file_info_cache
+                        .get(c)
+                        .filter(|info| !info.has_errors())
+                        .map(|info| PrecomputedInfo {
+                            path: c.as_path(),
+                            items: &info.items,
+                            slots: &info.slots,
+                            module_name: &info.module_name,
+                        })
+                })
+            });
+            let mut plan = plan_local_rename(snapshot, &resolved, new_name, opts, local_pre)?;
             warnings.extend(plan.warnings);
             plan.warnings = warnings;
             Ok(plan)
         }
         ResolvedTarget::Global { .. } => {
-            let mut plan = plan_global_batch(snapshot, vec![(resolved, new_name.to_owned())], opts)?;
+            let mut plan = plan_global_batch(
+                snapshot,
+                vec![(resolved, new_name.to_owned())],
+                opts,
+                &mut file_info_cache,
+            )?;
             warnings.extend(plan.warnings);
             plan.warnings = warnings;
             Ok(plan)
@@ -81,8 +177,31 @@ pub fn plan_batch_rename(
     let mut warnings = Vec::new();
     let mut locals = Vec::new();
     let mut globals = Vec::new();
+    let mut file_info_cache: HashMap<PathBuf, FileInfo> = HashMap::new();
     for (spec, new_name) in specs {
-        let (resolved, w) = resolve_target(snapshot, spec, opts.allow_errors, None)?;
+        let canon_opt = match spec {
+            TargetSpec::Location { path, .. } | TargetSpec::ByteOffset { path, .. } => {
+                let canon = snapshot.ensure_file(path)?;
+                ensure_cached_file_info(
+                    snapshot,
+                    &canon,
+                    opts.allow_errors,
+                    &mut file_info_cache,
+                    &mut warnings,
+                )?;
+                Some(canon)
+            }
+            TargetSpec::SymbolPath { .. } => None,
+        };
+        let pre = canon_opt.as_ref().and_then(|c| {
+            file_info_cache.get(c).map(|info| PrecomputedInfo {
+                path: c.as_path(),
+                items: &info.items,
+                slots: &info.slots,
+                module_name: &info.module_name,
+            })
+        });
+        let (resolved, w) = resolve_target(snapshot, spec, opts.allow_errors, pre)?;
         warnings.extend(w);
         match resolved {
             ResolvedTarget::Local { .. } => locals.push((resolved, new_name.clone())),
@@ -93,22 +212,36 @@ pub fn plan_batch_rename(
     let mut merged_edits: BTreeMap<PathBuf, Vec<TextEdit>> = BTreeMap::new();
     let mut summary = RenameSummary::default();
 
+    // Plan locals first while `file_info_cache` still holds any cached `FileInfo`s,
+    // then hand ownership of the cache entries to `plan_global_batch`.
+    for (loc, new_name) in locals {
+        let pre = match &loc {
+            ResolvedTarget::Local { path, .. } => file_info_cache
+                .get(path)
+                .filter(|info| !info.has_errors())
+                .map(|info| PrecomputedInfo {
+                    path: path.as_path(),
+                    items: &info.items,
+                    slots: &info.slots,
+                    module_name: &info.module_name,
+                }),
+            ResolvedTarget::Global { .. } => None,
+        };
+        let lplan = plan_local_rename(snapshot, &loc, &new_name, opts, pre)?;
+        warnings.extend(lplan.warnings);
+        summary.targets_renamed += lplan.summary.targets_renamed;
+        summary.comments_updated += lplan.summary.comments_updated;
+        for (p, edits) in lplan.edits {
+            merged_edits.entry(p).or_default().extend(edits);
+        }
+    }
     if !globals.is_empty() {
-        let gplan = plan_global_batch(snapshot, globals, opts)?;
+        let gplan = plan_global_batch(snapshot, globals, opts, &mut file_info_cache)?;
         warnings.extend(gplan.warnings);
         summary.targets_renamed += gplan.summary.targets_renamed;
         summary.dot_calls_rewritten += gplan.summary.dot_calls_rewritten;
         summary.comments_updated += gplan.summary.comments_updated;
         for (p, edits) in gplan.edits {
-            merged_edits.entry(p).or_default().extend(edits);
-        }
-    }
-    for (loc, new_name) in locals {
-        let lplan = plan_local_rename(snapshot, &loc, &new_name, opts, None)?;
-        warnings.extend(lplan.warnings);
-        summary.targets_renamed += lplan.summary.targets_renamed;
-        summary.comments_updated += lplan.summary.comments_updated;
-        for (p, edits) in lplan.edits {
             merged_edits.entry(p).or_default().extend(edits);
         }
     }
@@ -270,6 +403,7 @@ fn plan_global_batch(
     snapshot: &WorkspaceSnapshot,
     items: Vec<(ResolvedTarget, String)>,
     opts: &RenameOptions,
+    file_info_cache: &mut HashMap<PathBuf, FileInfo>,
 ) -> Result<RefactorPlan, RefactorError> {
     let mut warnings = Vec::new();
     let mut planned: Vec<PlannedGlobal> = Vec::with_capacity(items.len());
@@ -289,6 +423,12 @@ fn plan_global_batch(
             (p.module.clone(), p.old_qualified.clone()),
             p.new_qualified.clone(),
         );
+        if let ResolvedTarget::Global { has_equation: true, .. } = &p.target {
+            rename_map.insert(
+                (p.module.clone(), format!("{}_eq", p.old_qualified)),
+                format!("{}_eq", p.new_qualified),
+            );
+        }
         if p.kind == DeclKind::Constructor && p.bare_ctor {
             let old_bare = format!("{}{}", p.ns_prefix, p.old_short);
             let new_bare = format!("{}{}", p.ns_prefix, p.new_short);
@@ -325,9 +465,20 @@ fn plan_global_batch(
         ));
     }
 
+    // 2b. Identify importing modules where a renamed symbol could shadow a
+    //     call inside a pre-existing declaration of the destination namespace
+    //     or introduce cross-module ambiguity with another module's symbol.
+    let collision_candidates =
+        collision_candidate_modules(snapshot, &planned, &rename_map, &before, &after);
+
     // 3. Elaborate candidate workspace files ONCE (with reverse-importer & Segment pruning).
-    let (elab_files, elab_warnings) =
-        elaborate_candidates(snapshot, &raw_targets, opts.allow_errors)?;
+    let (elab_files, elab_warnings) = elaborate_candidates_with_extra(
+        snapshot,
+        &raw_targets,
+        &collision_candidates,
+        opts.allow_errors,
+        file_info_cache,
+    )?;
     warnings.extend(elab_warnings);
 
     // Build unambiguous comment replacement map if `--comments` is enabled.
@@ -390,8 +541,57 @@ fn plan_global_batch(
     for ef in &elab_files {
         let Some(entry) = snapshot.file(&ef.path) else { continue };
         let ast = parse_file(&entry.text);
+        let (lit_field_spans, pat_field_spans) = collect_field_site_spans(&ast);
         let local_scopes = LocalScopes::collect(&ast);
         let file_edits = edits_by_file.entry(entry.path.clone()).or_default();
+
+        // Pre-index inferred types and call sites ONCE per file so `--to-method`
+        // stays O(usages) instead of O(ast.exprs * planned.len() * inferred.len()).
+        struct CallSite<'a> {
+            callee_span: Span,
+            generic_suffix_span: Option<Span>,
+            args: &'a [heather_syntax_v2::Node<heather_syntax_v2::Arg>],
+        }
+        let mut inferred_by_span: HashMap<(u32, u32), &str> = HashMap::new();
+        let mut calls_by_callee_span: HashMap<(u32, u32), Vec<CallSite<'_>>> = HashMap::new();
+        if opts.to_method {
+            for item in &ef.info.items {
+                if item.kind == InfoKind::Inferred
+                    && let Some(ty) = item.ty.as_deref()
+                {
+                    inferred_by_span
+                        .entry((item.span.start, item.span.end))
+                        .or_insert(ty);
+                }
+            }
+            for expr_node in &ast.exprs {
+                let Expr::Call(callee_id, args) = &expr_node.kind else {
+                    continue;
+                };
+                if args.is_empty() || args[0].kind.name.is_some() {
+                    continue;
+                }
+                let (callee_path_span, generic_suffix_span) = match &ast[*callee_id].kind {
+                    Expr::Path(_) => (ast[*callee_id].span, None),
+                    Expr::Generic(inner, _, _) => (
+                        ast[*inner].span,
+                        Some(Span {
+                            start: ast[*inner].span.end,
+                            end: ast[*callee_id].span.end,
+                        }),
+                    ),
+                    _ => continue,
+                };
+                calls_by_callee_span
+                    .entry((callee_path_span.start, callee_path_span.end))
+                    .or_default()
+                    .push(CallSite {
+                        callee_span: ast[*callee_id].span,
+                        generic_suffix_span,
+                        args: args.as_slice(),
+                    });
+            }
+        }
 
         // Track which call-head start offsets were rewritten by `--to-method` so
         // we don't also emit a regular path edit on them.
@@ -399,9 +599,12 @@ fn plan_global_batch(
 
         for (idx, p) in planned.iter().enumerate() {
             let mut usages = Vec::new();
-            collect_global_usages_in_file(
+            collect_global_usages_in_file_with_ast(
                 snapshot,
                 entry,
+                &ast,
+                &lit_field_spans,
+                &pat_field_spans,
                 &ef.info,
                 ef.had_errors,
                 &p.target,
@@ -415,66 +618,55 @@ fn plan_global_batch(
                 && let Some(owner) = &p.new_owner
             {
                 let owner_leaf = owner.rsplit("::").next().unwrap_or(owner);
-                let ref_full_spans: BTreeSet<(u32, u32)> = usages
-                    .iter()
-                    .filter(|u| u.kind == UsageKind::Reference)
-                    .map(|u| (u.full_span.start, u.full_span.end))
-                    .collect();
-                for expr_node in &ast.exprs {
-                    let Expr::Call(callee_id, args) = &expr_node.kind else {
-                        continue;
-                    };
-                    if args.is_empty() || args[0].kind.name.is_some() {
+                for u in &usages {
+                    if u.kind != UsageKind::Reference
+                        || dot_rewritten_calls.contains(&u.full_span.start)
+                    {
                         continue;
                     }
-                    let (callee_path_span, generic_suffix_span) =
-                        match &ast[*callee_id].kind {
-                            Expr::Path(_) => (ast[*callee_id].span, None),
-                            Expr::Generic(inner, _, _) => (
-                                ast[*inner].span,
-                                Some(Span {
-                                    start: ast[*inner].span.end,
-                                    end: ast[*callee_id].span.end,
-                                }),
-                            ),
-                            _ => continue,
+                    let Some(sites) =
+                        calls_by_callee_span.get(&(u.full_span.start, u.full_span.end))
+                    else {
+                        continue;
+                    };
+                    for site in sites {
+                        let arg0_id = site.args[0].kind.value;
+                        let (recv_id, is_ref_mut) = unwrap_ref_mut(&ast, arg0_id);
+                        if is_ref_mut && !matches!(ast[recv_id].kind, Expr::Path(_) | Expr::Project(..)) {
+                            continue;
+                        }
+                        let recv_sp = ast[recv_id].span;
+                        let inferred_ty = inferred_by_span
+                            .get(&(recv_sp.start, recv_sp.end))
+                            .copied()
+                            .and_then(type_head_name);
+                        let matches_receiver = match inferred_ty.as_deref() {
+                            Some(head) => head == owner_leaf,
+                            None => p.first_explicit_param_type.as_deref() == Some(owner_leaf),
                         };
-                    if !ref_full_spans.contains(&(callee_path_span.start, callee_path_span.end)) {
-                        continue;
-                    }
-                    // Skip recursive self-calls if inside the method itself? No, `s.peek(...)`
-                    // works inside or outside once `Space::peek` is defined! Still check receiver type.
-                    let arg0_id = args[0].kind.value;
-                    let (recv_id, is_ref_mut) = unwrap_ref_mut(&ast, arg0_id);
-                    if is_ref_mut && !matches!(ast[recv_id].kind, Expr::Path(_) | Expr::Project(..)) {
-                        continue;
-                    }
-                    let inferred_ty = inferred_type_for_expr(&ef.info.items, ast[recv_id].span)
-                        .and_then(type_head_name);
-                    let matches_receiver = match inferred_ty.as_deref() {
-                        Some(head) => head == owner_leaf,
-                        None => p.first_explicit_param_type.as_deref() == Some(owner_leaf),
-                    };
-                    if !matches_receiver {
-                        continue;
-                    }
-                    let generic_suffix = generic_suffix_span
-                        .and_then(|sp| entry.text.get(sp.start as usize..sp.end as usize))
-                        .unwrap_or("");
-                    if let Some((e1, e2)) = build_dot_call_edits(
-                        &entry.text,
-                        &ast,
-                        ast[*callee_id].span,
-                        recv_id,
-                        args,
-                        &p.new_short,
-                        generic_suffix,
-                        p.kind == DeclKind::Theorem,
-                    ) {
-                        dot_rewritten_calls.insert(callee_path_span.start);
-                        file_edits.push(e1);
-                        file_edits.push(e2);
-                        dot_calls_rewritten += 1;
+                        if !matches_receiver {
+                            continue;
+                        }
+                        let generic_suffix = site
+                            .generic_suffix_span
+                            .and_then(|sp| entry.text.get(sp.start as usize..sp.end as usize))
+                            .unwrap_or("");
+                        if let Some((e1, e2)) = build_dot_call_edits(
+                            &entry.text,
+                            &ast,
+                            site.callee_span,
+                            recv_id,
+                            site.args,
+                            &p.new_short,
+                            generic_suffix,
+                            p.kind == DeclKind::Theorem,
+                        ) {
+                            dot_rewritten_calls.insert(u.full_span.start);
+                            file_edits.push(e1);
+                            file_edits.push(e2);
+                            dot_calls_rewritten += 1;
+                            break;
+                        }
                     }
                 }
             }
@@ -929,6 +1121,128 @@ fn scope_after_for_pos(
     enclosing_scope_at(ast, pos)
 }
 
+/// Fast `ScopeView` + lexical pre-filter to discover importing modules that may
+/// not mention any old target name, yet could suffer:
+/// - Bug #4: shadowing inside a pre-existing declaration in the destination namespace, or
+/// - Bug #5: cross-module ambiguity on an existing call to another module's symbol.
+fn collision_candidate_modules(
+    snapshot: &WorkspaceSnapshot,
+    planned: &[PlannedGlobal],
+    rename_map: &BTreeMap<(String, String), String>,
+    before: &ScopeView,
+    after: &ScopeView,
+) -> BTreeSet<String> {
+    struct ChangedSym<'a> {
+        leaf: &'a str,
+        splits: Vec<(Vec<String>, &'a str)>,
+        after_id: usize,
+    }
+
+    let mut def_modules: BTreeSet<&str> = BTreeSet::new();
+    let mut importers: BTreeSet<String> = BTreeSet::new();
+    for p in planned {
+        def_modules.insert(p.module.as_str());
+        if let ResolvedTarget::Global { private: false, .. } = &p.target {
+            importers.extend(snapshot.importers_of(&p.module, false));
+        }
+    }
+    importers.retain(|m| !def_modules.contains(m.as_str()));
+    if importers.is_empty() {
+        return BTreeSet::new();
+    }
+
+    let mut changed: Vec<ChangedSym<'_>> = Vec::new();
+    for ((def_mod, old_name), new_name) in rename_map {
+        if old_name == new_name {
+            continue;
+        }
+        let Some(after_id) = after.symbol_id(def_mod, old_name) else {
+            continue;
+        };
+        let leaf = new_name.rsplit("::").next().unwrap_or(new_name.as_str());
+        let mut splits: Vec<(Vec<String>, &str)> = vec![(Vec::new(), new_name.as_str())];
+        let mut prefix_parts: Vec<String> = Vec::new();
+        let mut rest = new_name.as_str();
+        while let Some((head, tail)) = rest.split_once("::") {
+            prefix_parts.push(head.to_owned());
+            splits.push((prefix_parts.clone(), tail));
+            rest = tail;
+        }
+        changed.push(ChangedSym {
+            leaf,
+            splits,
+            after_id,
+        });
+    }
+    if changed.is_empty() {
+        return BTreeSet::new();
+    }
+
+    let mut out = BTreeSet::new();
+    for m in importers {
+        let Some(entry) = snapshot.module_file(&m) else {
+            continue;
+        };
+        // Collect all non-empty namespace scope prefixes present in `entry`'s declarations.
+        let mut entry_scopes: HashSet<Vec<String>> = HashSet::new();
+        for d in &entry.decls {
+            if matches!(d.kind, DeclKind::Field | DeclKind::Constructor) {
+                continue;
+            }
+            let mut parts: Vec<String> = Vec::new();
+            let ns = d.ns_prefix.trim_end_matches("::");
+            if !ns.is_empty() {
+                parts.extend(ns.split("::").map(str::to_owned));
+            }
+            if let Some(hq) = &d.header_qualifier
+                && !hq.is_empty()
+            {
+                parts.extend(hq.split("::").map(str::to_owned));
+            }
+            for k in 1..=parts.len() {
+                entry_scopes.insert(parts[..k].to_vec());
+            }
+        }
+
+        let mut hit = false;
+        'sym: for cs in &changed {
+            if !after.is_visible(&m, cs.after_id) {
+                continue;
+            }
+            for (prefix, rel_spelling) in &cs.splits {
+                if !prefix.is_empty() && !entry_scopes.contains(prefix) {
+                    continue;
+                }
+                let Found::One(before_id) = before.resolve(&m, prefix, rel_spelling) else {
+                    continue;
+                };
+                let old_mod = before.module_of(before_id);
+                let old_sym = before.name_of(before_id);
+                if rename_map.contains_key(&(old_mod.to_owned(), old_sym.to_owned())) {
+                    continue;
+                }
+                let Some(expected_after) = after.symbol_id(old_mod, old_sym) else {
+                    continue;
+                };
+                if matches!(
+                    after.resolve(&m, prefix, rel_spelling),
+                    Found::One(resolved) if after.same_symbol(resolved, expected_after)
+                ) {
+                    continue;
+                }
+                if entry.text.contains(cs.leaf) {
+                    hit = true;
+                    break 'sym;
+                }
+            }
+        }
+        if hit {
+            out.insert(m);
+        }
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check_scope_shifted_uses(
     entry: &FileEntry,
@@ -946,9 +1260,8 @@ fn check_scope_shifted_uses(
         .iter()
         .filter(|p| p.def_path == entry.path && p.moved_namespace)
         .collect();
-    if shifted_decls.is_empty() {
-        return;
-    }
+    // Snapshot existing edit spans so we never emit overlapping edits.
+    let existing_edit_spans: Vec<Span> = file_edits.iter().map(|e| e.span).collect();
     // Constructor patterns resolve against the scrutinee's inductive type,
     // never enclosing namespace scope, and cannot be module-qualified.
     let pattern_spans: BTreeSet<(u32, u32)> = ast
@@ -961,17 +1274,38 @@ fn check_scope_shifted_uses(
             _ => None,
         })
         .collect();
+    let mut handled_spans: HashSet<(u32, u32)> = HashSet::new();
     for item in &ef.info.items {
         let InfoKind::Global(id) = item.kind else { continue };
         if pattern_spans.contains(&(item.span.start, item.span.end)) {
             continue;
         }
-        let Some(enclosing) = shifted_decls
-            .iter()
-            .find(|p| p.decl_full_span.start <= item.span.start && item.span.end <= p.decl_full_span.end)
-        else {
+        if !handled_spans.insert((item.span.start, item.span.end)) {
             continue;
-        };
+        }
+        if entry
+            .imports
+            .iter()
+            .any(|im| im.span.start <= item.span.start && item.span.end <= im.span.end)
+        {
+            continue;
+        }
+        if entry
+            .decls
+            .iter()
+            .any(|d| d.qualified_name_span == item.span || d.name_span == item.span)
+        {
+            continue;
+        }
+        if existing_edit_spans.iter().any(|sp| {
+            if sp.start == sp.end {
+                item.span.start < sp.start && sp.start < item.span.end
+            } else {
+                sp.start < item.span.end && item.span.start < sp.end
+            }
+        }) {
+            continue;
+        }
         let raw_name = item.ty.as_deref().unwrap_or("");
         let (sym_mod, sym_name) =
             resolve_slot_name(id, raw_name, &ef.info.slots, &entry.module);
@@ -984,44 +1318,84 @@ fn check_scope_shifted_uses(
         else {
             continue;
         };
+        let enclosing = shifted_decls
+            .iter()
+            .copied()
+            .find(|p| p.decl_full_span.start <= item.span.start && item.span.end <= p.decl_full_span.end);
         let old_scope = enclosing_scope_at(ast, item.span.start);
-        let new_scope: Vec<String> = enclosing
-            .new_owner
-            .as_deref()
-            .map(|o| o.split("::").map(str::to_owned).collect())
-            .unwrap_or_default();
+        let new_scope: Vec<String> = match enclosing {
+            Some(p) => p
+                .new_owner
+                .as_deref()
+                .map(|o| o.split("::").map(str::to_owned).collect())
+                .unwrap_or_default(),
+            None => old_scope.clone(),
+        };
         let Some(before_id) = before.symbol_id(sym_mod, sym_name) else {
             continue;
         };
-        if before.resolve(&entry.module, &old_scope, written) != Found::One(before_id) {
+        if !matches!(
+            before.resolve(&entry.module, &old_scope, written),
+            Found::One(resolved) if before.same_symbol(resolved, before_id)
+        ) {
             continue;
         }
         let Some(after_id) = after.symbol_id(sym_mod, sym_name) else {
             continue;
         };
+        let after_res = after.resolve(&entry.module, &new_scope, written);
         if matches!(
-            after.resolve(&entry.module, &new_scope, written),
+            after_res,
             Found::One(resolved) if after.same_symbol(resolved, after_id)
         ) {
             continue;
         }
-        // Meaning changed because of the new enclosing namespace! Qualify it.
+        // Meaning changed (shadowed or made ambiguous)! Qualify it cleanly.
         let target_name = after.name_of(after_id);
         let target_mod = after.module_of(after_id);
-        let replacement = if after.resolve(&entry.module, &new_scope, target_name)
-            == Found::One(after_id)
-            && !(!target_name.contains("::") && local_scopes.is_local_in_scope(target_name, item.span))
+        let replacement = if matches!(
+            after.resolve(&entry.module, &new_scope, target_name),
+            Found::One(r) if after.same_symbol(r, after_id)
+        ) && !(!target_name.contains("::") && local_scopes.is_local_in_scope(target_name, item.span))
         {
             target_name.to_owned()
         } else {
             format!("{target_mod}::{target_name}")
         };
-        warnings.push(format!(
-            "{}: moving `{}` into `{}` shadowed `{written}`; qualified as `{replacement}`",
-            files::label(&entry.path),
-            enclosing.old_qualified,
-            enclosing.new_owner.as_deref().unwrap_or(""),
-        ));
+        match (enclosing, after_res) {
+            (Some(enc), _) => {
+                warnings.push(format!(
+                    "{}: moving `{}` into `{}` shadowed `{written}`; qualified as `{replacement}`",
+                    files::label(&entry.path),
+                    enc.old_qualified,
+                    enc.new_owner.as_deref().unwrap_or(""),
+                ));
+            }
+            (None, Found::Many) => {
+                warnings.push(format!(
+                    "{}: rename made `{written}` ambiguous; qualified as `{replacement}`",
+                    files::label(&entry.path),
+                ));
+            }
+            (None, Found::One(other)) => {
+                let scope_desc = if new_scope.is_empty() {
+                    String::new()
+                } else {
+                    format!(" in `{}`", new_scope.join("::"))
+                };
+                let shadower = after.name_of(other);
+                warnings.push(format!(
+                    "{}: rename introduced `{shadower}` which shadowed `{written}`{scope_desc}; qualified as `{replacement}`",
+                    files::label(&entry.path),
+                ));
+            }
+            (None, Found::Absent) => {
+                warnings.push(format!(
+                    "{}: rename changed resolution of `{written}`; qualified as `{replacement}`",
+                    files::label(&entry.path),
+                ));
+            }
+        }
         file_edits.push(TextEdit {
             span: item.span,
             new_text: replacement,
@@ -1119,13 +1493,6 @@ fn unwrap_ref_mut(ast: &Ast<'_>, id: ExprId) -> (ExprId, bool) {
         return (only.kind.value, true);
     }
     (id, false)
-}
-
-fn inferred_type_for_expr(items: &[InfoItem], span: Span) -> Option<&str> {
-    items
-        .iter()
-        .find(|i| i.kind == InfoKind::Inferred && i.span == span)
-        .and_then(|i| i.ty.as_deref())
 }
 
 fn needs_receiver_parens(ast: &Ast<'_>, id: ExprId) -> bool {

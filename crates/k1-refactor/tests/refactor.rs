@@ -618,3 +618,157 @@ fn use_all(a: Nat, b: Nat) -> Nat {
     assert!(after2.contains("(a + b).bump_by(Node::depth(t))"), "{after2}");
     ws.assert_all_check();
 }
+
+#[test]
+fn cross_file_move_into_namespace_qualifies_shadowed_calls_in_preexisting_decls() {
+    let ws = TempWorkspace::new(
+        "cross-file-shadow-bug4",
+        &[
+            (
+                "other.hthr",
+                "fn either(n: Nat) -> Nat { Succ(n) }\n",
+            ),
+            (
+                "span_mod.hthr",
+                "\
+import other;
+struct Span { lo: Nat, hi: Nat }
+fn span_either(s: Span) -> Nat { s.lo }
+fn Span::same_file_existing(s: Span) -> Nat { either(s.hi) }
+",
+            ),
+            // Note: `user.hthr` never mentions `span_either` at all!
+            (
+                "user.hthr",
+                "\
+import span_mod;
+import other;
+fn Span::apart_sound(s: Span) -> Nat { either(s.hi) }
+namespace Span {
+    fn in_block(s: Span) -> Nat { either(s.lo) }
+}
+fn top_level(n: Nat) -> Nat { either(n) }
+",
+            ),
+        ],
+    );
+
+    let mut snap = ws.snapshot();
+    let plan = plan_rename(
+        &mut snap,
+        &TargetSpec::SymbolPath {
+            path: "span_either".into(),
+            in_filter: Some("span_mod".into()),
+        },
+        "Span::either",
+        &RenameOptions {
+            to_method: true,
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+
+    assert!(
+        plan.warnings.iter().any(|w| w.contains("user.hthr") && w.contains("shadowed")),
+        "expected cross-file shadowing warning for user.hthr, got: {:#?}",
+        plan.warnings
+    );
+    assert!(
+        plan.warnings.iter().any(|w| w.contains("span_mod.hthr") && w.contains("shadowed")),
+        "expected same-file shadowing warning for span_mod.hthr, got: {:#?}",
+        plan.warnings
+    );
+
+    plan.apply().unwrap();
+
+    let span_after = ws.read("span_mod.hthr");
+    assert!(span_after.contains("fn Span::either(s: Span)"), "{span_after}");
+    assert!(
+        span_after.contains("fn Span::same_file_existing(s: Span) -> Nat { other::either(s.hi) }"),
+        "expected same-file pre-existing Span decl to qualify `either`:\n{span_after}"
+    );
+
+    let user_after = ws.read("user.hthr");
+    assert!(
+        user_after.contains("fn Span::apart_sound(s: Span) -> Nat { other::either(s.hi) }"),
+        "expected cross-file `Span::apart_sound` to qualify `either`:\n{user_after}"
+    );
+    assert!(
+        user_after.contains("fn in_block(s: Span) -> Nat { other::either(s.lo) }"),
+        "expected cross-file `namespace Span` block to qualify `either`:\n{user_after}"
+    );
+    assert!(
+        user_after.contains("fn top_level(n: Nat) -> Nat { either(n) }"),
+        "top-level `either(n)` outside `Span` should remain unqualified:\n{user_after}"
+    );
+    ws.assert_all_check();
+}
+
+#[test]
+fn cross_module_ambiguity_qualifies_existing_calls_to_other_module_symbol() {
+    let ws = TempWorkspace::new(
+        "cross-mod-ambig-bug5",
+        &[
+            (
+                "m1.hthr",
+                "\
+struct Holder { x: Nat }
+fn old_bar(h: Holder) -> Nat { h.x }
+",
+            ),
+            (
+                "facade.hthr",
+                "export import m1;\n",
+            ),
+            (
+                "m2.hthr",
+                "\
+struct Tag { y: Nat }
+fn Tag::bar(n: Nat) -> Nat { Succ(n) }
+",
+            ),
+            // `m3.hthr` imports `m1` transitively via `facade` and `m2` directly;
+            // it never mentions `old_bar`, only `m2`'s `Tag::bar`.
+            (
+                "m3.hthr",
+                "\
+import facade;
+import m2;
+fn use_bar(n: Nat) -> Nat { Tag::bar(n) }
+",
+            ),
+        ],
+    );
+
+    let mut snap = ws.snapshot();
+    let plan = plan_rename(
+        &mut snap,
+        &TargetSpec::SymbolPath {
+            path: "old_bar".into(),
+            in_filter: Some("m1".into()),
+        },
+        "Tag::bar",
+        &RenameOptions::default(),
+        None,
+    )
+    .unwrap();
+
+    assert!(
+        plan.warnings.iter().any(|w| w.contains("m3.hthr") && w.contains("ambiguous")),
+        "expected ambiguity warning for m3.hthr, got: {:#?}",
+        plan.warnings
+    );
+
+    plan.apply().unwrap();
+
+    let m1_after = ws.read("m1.hthr");
+    assert!(m1_after.contains("fn Tag::bar(h: Holder)"), "{m1_after}");
+
+    let m3_after = ws.read("m3.hthr");
+    assert!(
+        m3_after.contains("fn use_bar(n: Nat) -> Nat { m2::Tag::bar(n) }"),
+        "expected `Tag::bar` in m3.hthr to be qualified as `m2::Tag::bar`:\n{m3_after}"
+    );
+    ws.assert_all_check();
+}

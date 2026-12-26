@@ -8,7 +8,7 @@ use heather_elab_v2_arena::{InfoItem, InfoKind, local_occurrences};
 use heather_k1_modules::editor::{FileInfo, Severity, Stop, collect_file_info};
 use heather_k1_modules::{Build, build_files, failures, files};
 use heather_syntax_v2::{Ast, DeclId, Expr, Item, Kind, Pattern, Span, Surface, parse_file};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
 /// Per-file collected elaboration result (shared across targets in batch mode
@@ -182,6 +182,23 @@ pub fn elaborate_candidates(
     targets: &[ResolvedTarget],
     allow_errors: bool,
 ) -> Result<(Vec<ElaboratedFile>, Vec<String>), RefactorError> {
+    let extra = BTreeSet::new();
+    let mut cache = HashMap::new();
+    elaborate_candidates_with_extra(snapshot, targets, &extra, allow_errors, &mut cache)
+}
+
+/// Like [`elaborate_candidates`], plus:
+/// - `extra_modules` are always retained past Tier-0/Tier-1 pruning (used for
+///   cross-file collision/shadowing candidates identified via `ScopeView`), and
+/// - `file_info_cache` reuses any `FileInfo` already computed earlier in the
+///   same batch rename to avoid redundant `collect_file_info` passes.
+pub fn elaborate_candidates_with_extra(
+    snapshot: &WorkspaceSnapshot,
+    targets: &[ResolvedTarget],
+    extra_modules: &BTreeSet<String>,
+    allow_errors: bool,
+    file_info_cache: &mut HashMap<PathBuf, FileInfo>,
+) -> Result<(Vec<ElaboratedFile>, Vec<String>), RefactorError> {
     let mut def_modules: BTreeSet<String> = BTreeSet::new();
     let mut candidate_modules: BTreeSet<String> = BTreeSet::new();
     for t in targets {
@@ -192,6 +209,7 @@ pub fn elaborate_candidates(
             candidate_modules.extend(snapshot.importers_of(module, false));
         }
     }
+    candidate_modules.extend(extra_modules.iter().cloned());
 
     if candidate_modules.is_empty() {
         return Ok((Vec::new(), Vec::new()));
@@ -200,6 +218,7 @@ pub fn elaborate_candidates(
     // Tier 0: Lexical pre-filter before `build_files`. Any non-defining file
     // whose text does not contain any target's leaf name cannot reference it,
     // avoiding building hundreds of unrelated transitive importers.
+    // Modules in `extra_modules` were already pre-filtered by `ScopeView` + new leaf name.
     let target_needles: Vec<&str> = targets
         .iter()
         .filter_map(|t| match t {
@@ -209,6 +228,7 @@ pub fn elaborate_candidates(
         .collect();
     candidate_modules.retain(|m| {
         def_modules.contains(m)
+            || extra_modules.contains(m)
             || snapshot
                 .module_file(m)
                 .is_some_and(|e| target_needles.iter().any(|n| e.text.contains(n)))
@@ -275,7 +295,7 @@ pub fn elaborate_candidates(
 
     let mut surviving: Vec<String> = Vec::new();
     for m in &candidate_modules {
-        if def_modules.contains(m) {
+        if def_modules.contains(m) || extra_modules.contains(m) {
             surviving.push(m.clone());
             continue;
         }
@@ -297,14 +317,17 @@ pub fn elaborate_candidates(
     let mut elaborated = Vec::with_capacity(surviving.len());
     for m in surviving {
         let Some(entry) = snapshot.module_file(&m) else { continue };
-        let info = collect_file_info(
-            &snapshot.cache,
-            &entry.path,
-            &entry.text,
-            &snapshot.roots,
-            &snapshot.overlays,
-            &Stop::default(),
-        );
+        let info = match file_info_cache.remove(&entry.path) {
+            Some(cached) => cached,
+            None => collect_file_info(
+                &snapshot.cache,
+                &entry.path,
+                &entry.text,
+                &snapshot.roots,
+                &snapshot.overlays,
+                &Stop::default(),
+            ),
+        };
         let had_errors = info.has_errors();
         if had_errors {
             let first = info
@@ -491,6 +514,37 @@ pub fn collect_global_usages_in_file(
     include_declaration: bool,
     out: &mut Vec<Usage>,
 ) {
+    let ast = parse_file(entry.text.as_str());
+    let (lit_field_spans, pat_field_spans) = collect_field_site_spans(&ast);
+    collect_global_usages_in_file_with_ast(
+        snapshot,
+        entry,
+        &ast,
+        &lit_field_spans,
+        &pat_field_spans,
+        info,
+        had_errors,
+        target,
+        include_declaration,
+        out,
+    );
+}
+
+/// Like [`collect_global_usages_in_file`], reusing a pre-parsed `ast` and
+/// precomputed struct-field spans across all targets in a batch rename.
+#[allow(clippy::too_many_arguments)]
+pub fn collect_global_usages_in_file_with_ast(
+    snapshot: &WorkspaceSnapshot,
+    entry: &FileEntry,
+    ast: &Ast<'_>,
+    lit_field_spans: &BTreeSet<u32>,
+    pat_field_spans: &BTreeSet<u32>,
+    info: &FileInfo,
+    had_errors: bool,
+    target: &ResolvedTarget,
+    include_declaration: bool,
+    out: &mut Vec<Usage>,
+) {
     let ResolvedTarget::Global {
         path: def_path,
         module: def_module,
@@ -508,7 +562,6 @@ pub fn collect_global_usages_in_file(
     };
 
     let text = entry.text.as_str();
-    let ast = parse_file(text);
     let is_def_file = entry.path == *def_path;
     let bare_name = format!("{ns_prefix}{short}");
 
@@ -524,7 +577,7 @@ pub fn collect_global_usages_in_file(
 
     // 2. For Type targets, collect `namespace Foo` headers and `fn Foo::*` qualifiers in def_module.
     if is_def_file && kind.is_type() {
-        collect_type_header_usages(&ast, &ast.roots, "", qualified, &entry.path, out);
+        collect_type_header_usages(ast, &ast.roots, "", qualified, &entry.path, out);
     }
 
     // 2b. Collect recursive self-calls inside the target's own body (structural
@@ -533,7 +586,7 @@ pub fn collect_global_usages_in_file(
         && matches!(kind, DeclKind::Fn | DeclKind::Method | DeclKind::Theorem)
         && let ResolvedTarget::Global { full_span: decl_span, .. } = target
     {
-        collect_recursive_self_calls(&ast, *decl_span, *name_span, qualified, short, &entry.path, out);
+        collect_recursive_self_calls(ast, *decl_span, *name_span, qualified, short, &entry.path, out);
     }
 
     // 3. Selective import items `import m::{ ... }`.
@@ -569,9 +622,6 @@ pub fn collect_global_usages_in_file(
             }
         }
     }
-
-    // Precompute struct literal & struct pattern field spans for precise `UsageKind`.
-    let (lit_field_spans, pat_field_spans) = collect_field_site_spans(&ast);
 
     // 4. Exact `InfoKind::Global` and `InfoKind::Member` occurrences from elaboration.
     let type_member_prefix = format!("{qualified}::");
@@ -691,7 +741,7 @@ pub fn collect_global_usages_in_file(
             }
             // Skip tokens that resolve to a local binder.
             if dot_member_at(text, tok.span.start).is_none()
-                && find_local_binder(&ast, tok.span.start, short).is_some()
+                && find_local_binder(ast, tok.span.start, short).is_some()
             {
                 continue;
             }
@@ -829,7 +879,7 @@ fn collect_type_header_usages(
     }
 }
 
-fn collect_field_site_spans(ast: &Ast<'_>) -> (BTreeSet<u32>, BTreeSet<u32>) {
+pub fn collect_field_site_spans(ast: &Ast<'_>) -> (BTreeSet<u32>, BTreeSet<u32>) {
     let mut lit = BTreeSet::new();
     let mut pat = BTreeSet::new();
     for e in &ast.exprs {
