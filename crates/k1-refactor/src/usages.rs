@@ -197,6 +197,23 @@ pub fn elaborate_candidates(
         return Ok((Vec::new(), Vec::new()));
     }
 
+    // Tier 0: Lexical pre-filter before `build_files`. Any non-defining file
+    // whose text does not contain any target's leaf name cannot reference it,
+    // avoiding building hundreds of unrelated transitive importers.
+    let target_needles: Vec<&str> = targets
+        .iter()
+        .filter_map(|t| match t {
+            ResolvedTarget::Global { short, .. } => Some(short.as_str()),
+            ResolvedTarget::Local { .. } => None,
+        })
+        .collect();
+    candidate_modules.retain(|m| {
+        def_modules.contains(m)
+            || snapshot
+                .module_file(m)
+                .is_some_and(|e| target_needles.iter().any(|n| e.text.contains(n)))
+    });
+
     let mut warnings = Vec::new();
 
     // Pre-check candidate parse & import errors cleanly before calling `build_files`.

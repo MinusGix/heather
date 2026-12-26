@@ -28,6 +28,8 @@ pub struct ScopeView {
     names: Vec<String>,
     /// Owning module index for each symbol ID.
     owners: Vec<usize>,
+    /// Owning type for constructor/field/generated-member symbol IDs (if any).
+    member_owners: Vec<Option<String>>,
     /// Name -> all symbol IDs with that name.
     named: HashMap<String, Vec<usize>>,
     /// Full `module::name` -> symbol ID.
@@ -167,11 +169,14 @@ impl ScopeView {
             open.push(o);
         }
 
+        let member_owners: Vec<Option<String>> = syms.into_iter().map(|s| s.owner).collect();
+
         Self {
             modules,
             mod_index,
             names,
             owners,
+            member_owners,
             named,
             full_paths,
             chosen,
@@ -179,6 +184,18 @@ impl ScopeView {
             key_to_id,
             duplicate_decls,
         }
+    }
+
+    /// True if `a` and `b` denote the same symbol, including bare vs.
+    /// type-qualified aliases of the same constructor (`SEmpty` vs `SegTree::SEmpty`).
+    pub fn same_symbol(&self, a: usize, b: usize) -> bool {
+        if a == b {
+            return true;
+        }
+        self.owners[a] == self.owners[b]
+            && self.member_owners[a].is_some()
+            && self.member_owners[a] == self.member_owners[b]
+            && self.names[a].rsplit("::").next() == self.names[b].rsplit("::").next()
     }
 
     pub fn symbol_id(&self, module: &str, old_name: &str) -> Option<usize> {

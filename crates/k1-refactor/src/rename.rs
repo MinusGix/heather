@@ -949,8 +949,23 @@ fn check_scope_shifted_uses(
     if shifted_decls.is_empty() {
         return;
     }
+    // Constructor patterns resolve against the scrutinee's inductive type,
+    // never enclosing namespace scope, and cannot be module-qualified.
+    let pattern_spans: BTreeSet<(u32, u32)> = ast
+        .patterns
+        .iter()
+        .filter_map(|p| match &p.kind {
+            Pattern::Path(segs, _) => {
+                Some((segs.first()?.span.start, segs.last()?.span.end))
+            }
+            _ => None,
+        })
+        .collect();
     for item in &ef.info.items {
         let InfoKind::Global(id) = item.kind else { continue };
+        if pattern_spans.contains(&(item.span.start, item.span.end)) {
+            continue;
+        }
         let Some(enclosing) = shifted_decls
             .iter()
             .find(|p| p.decl_full_span.start <= item.span.start && item.span.end <= p.decl_full_span.end)
@@ -984,7 +999,10 @@ fn check_scope_shifted_uses(
         let Some(after_id) = after.symbol_id(sym_mod, sym_name) else {
             continue;
         };
-        if after.resolve(&entry.module, &new_scope, written) == Found::One(after_id) {
+        if matches!(
+            after.resolve(&entry.module, &new_scope, written),
+            Found::One(resolved) if after.same_symbol(resolved, after_id)
+        ) {
             continue;
         }
         // Meaning changed because of the new enclosing namespace! Qualify it.
