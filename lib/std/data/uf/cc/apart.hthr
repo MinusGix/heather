@@ -8,7 +8,7 @@ fn cc_set_apart<R>(s: IncrementalCC<R>, w: CCApart) → IncrementalCC<R> {
 fn cc_watch_pair<R>(s: IncrementalCC<R>, a, b, id: ℕ) → IncrementalCC<R> {
     let w := s.tables.apart;
     let f := s.forest.current.forest;
-    let rows := cc_watch(w.rows, uf_find(f, a), uf_find(f, b), id);
+    let rows := cc_watch(w.rows, f.find(a), f.find(b), id);
     cc_set_apart(s, CCApart::mk(rows, [id, ..w.pending]))
 }
 

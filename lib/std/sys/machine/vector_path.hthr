@@ -184,20 +184,12 @@ theorem shift_outer_low(lo, i, k: ℕ, h: lo + i <= k): lo <= k { by omega }
 
 theorem shift_outer_high(lo, i, k, m, n: ℕ, h: k < lo + i + m, g: i + m <= n): k < lo + n { by omega }
 
-theorem Span::shifted(
-    s: Span, lo, j, k: ℕ,
-    e: lo + j = k,
-    h: span_has(s, j),
-): span_has(Span::mk(lo + s.base, s.len), k) {
+theorem Span::shifted(s: Span, lo, j, k: ℕ, e: lo + j = k, h: s.has(j)): Span::mk(lo + s.base, s.len).has(k) {
     let b := Span::bounds(s, j, h);
     Span::covers(Span::mk(lo + s.base, s.len), k, shift_low(lo, s.base, j, k, e, b.left), shift_high(lo, s.base, j, k, s.len, e, b.right))
 }
 
-theorem Span::unshifted(
-    s: Span, lo, j, k: ℕ,
-    e: lo + j = k,
-    h: span_has(Span::mk(lo + s.base, s.len), k),
-): span_has(s, j) {
+theorem Span::unshifted(s: Span, lo, j, k: ℕ, e: lo + j = k, h: Span::mk(lo + s.base, s.len).has(k)): s.has(j) {
     let b := Span::bounds(Span::mk(lo + s.base, s.len), k, h);
     Span::covers(s, j, unshift_low(lo, s.base, j, k, e, b.left), unshift_high(lo, s.base, j, k, s.len, e, b.right))
 }
@@ -231,9 +223,9 @@ theorem PathIn::under_window_frame<A, V>(
     qin: PathIn<A, V>(q, s),
     within: s.base + s.len <= n,
     xs: List<A>, x: V, k: ℕ,
-    out: ¬(span_has(Span::mk(lo + s.base, s.len), k)),
+    out: ¬(Span::mk(lo + s.base, s.len).has(k)),
 ): Path::under_window(lo, n, pad, q).set(xs, x).get(k) = xs.get(k) {
-    match span_has(Span::mk(lo, n), k).eq_dec(true) {
+    match Span::mk(lo, n).has(k).eq_dec(true) {
         Inr(outside) => PathIn::then(Path::window_in<A>(lo, n), Path::in_vector(n, pad, q)).frame(xs, x, k, outside),
         Inl(inside) => match lt_or_ge(xs.len(), lo + n) {
             Inl(past) => cong_fn(λ(zs: List<A>) => zs.get(k), Path::under_window_set_past(lo, n, pad, q, xs, past, x)),
@@ -275,7 +267,7 @@ theorem PathIn::under_window_writes<A, V>(
     e: xs.len() = ys.len(),
     agree: xs.Agree(ys, Span::mk(lo + s.base, s.len)),
     k: ℕ,
-    at: span_has(Span::mk(lo + s.base, s.len), k),
+    at: Span::mk(lo + s.base, s.len).has(k),
 ): Path::under_window(lo, n, pad, q).set(xs, x).get(k) = Path::under_window(lo, n, pad, q).set(ys, x).get(k) {
     match lt_or_ge(xs.len(), lo + n) {
         Inl(p) =>
@@ -326,7 +318,7 @@ theorem Path::window_entries_apart<A>(
     lo, n, i, lo2, n2, i2: ℕ, pad: A,
     inside: i < n,
     inside2: i2 < n2,
-    verdict: span_apart(Span::mk(lo + i, 1), Span::mk(lo2 + i2, 1)),
+    verdict: Span::mk(lo + i, 1).apart(Span::mk(lo2 + i2, 1)),
 ):
     PathApart<List<A>, A, A>(Path::window<A>(lo, n).then(Path::entry(n, i, pad)), Path::window<A>(lo2, n2).then(Path::entry(n2, i2, pad)))
 {

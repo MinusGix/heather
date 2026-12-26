@@ -8,7 +8,7 @@ inductive EAnalysisFailure<R, V, E> {
     ERejected(prefix: ClassValues<EWhy<R>, V>, edge: EEdge<R>, conflict: E),
 }
 
-fn eg_edge_inside<R>(f: UnionFind, e: EEdge<R>) → Bool { both(uf_inside(f, e.u), uf_inside(f, e.v)) }
+fn eg_edge_inside<R>(f: UnionFind, e: EEdge<R>) → Bool { both(f.inside(e.u), f.inside(e.v)) }
 
 fn eg_replay_classes<R, V, E>(
     es: List<EEdge<R>>,

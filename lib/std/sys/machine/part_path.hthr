@@ -111,7 +111,7 @@ theorem Part::path_writes<A, B>(
 
 theorem Part::paths_apart<A, B, C>(
     { whole: Stored<A> }, p: Part<A, B>(whole), q: Part<A, C>(whole), at: ℕ,
-    verdict: span_apart(Span::mk(at + p.offset, p.codec.layout.size), Span::mk(at + q.offset, q.codec.layout.size)),
+    verdict: Span::mk(at + p.offset, p.codec.layout.size).apart(Span::mk(at + q.offset, q.codec.layout.size)),
 ): PathApart<List<BitVec(8)>, B, C>(p.path(at), q.path(at)) {
     PathIn::apart_sound(Part::path_in(p, at), Part::path_in(q, at), verdict)
 }
@@ -119,8 +119,8 @@ theorem Part::paths_apart<A, B, C>(
 // Empty fields stay empty, and translation preserves both possible orders.
 theorem Span::apart_shift(
     a, n, b, m, at: ℕ,
-    verdict: span_apart(Span::mk(a, n), Span::mk(b, m)),
-): span_apart(Span::mk(at + a, n), Span::mk(at + b, m)) {
+    verdict: Span::mk(a, n).apart(Span::mk(b, m)),
+): Span::mk(at + a, n).apart(Span::mk(at + b, m)) {
     let empty := either(leb(n, 0), leb(m, 0));
     let left := leb(at + a + n, at + b);
     let right := leb(at + b + m, at + a);
@@ -135,7 +135,7 @@ theorem Span::apart_shift(
 
 theorem Part::paths_apart_at<A, B, C>(
     { whole: Stored<A> }, p: Part<A, B>(whole), q: Part<A, C>(whole),
-    verdict: span_apart(Span::mk(p.offset, p.codec.layout.size), Span::mk(q.offset, q.codec.layout.size)),
+    verdict: Span::mk(p.offset, p.codec.layout.size).apart(Span::mk(q.offset, q.codec.layout.size)),
     at: ℕ,
 ): PathApart<List<BitVec(8)>, B, C>(p.path(at), q.path(at)) {
     Part::paths_apart(p, q, at, Span::apart_shift(p.offset, p.codec.layout.size, q.offset, q.codec.layout.size, at, verdict))

@@ -13,7 +13,7 @@ fn powers → IncrementalCC<ℕ> { applied(applied(applied(applied(applied(cc_ne
 
 fn told → IncrementalCC<ℕ> { cc_union(cc_union(powers, 4, 1, 3), 6, 1, 5) }
 
-fn equal(s: IncrementalCC<ℕ>, i, j: ℕ) → Bool { uf_connected(s.uf(), i, j) }
+fn equal(s: IncrementalCC<ℕ>, i, j: ℕ) → Bool { s.uf().connected(i, j) }
 
 theorem before_closing: equal(told, 4, 1) ∧ equal(told, 2, 1) = false { ⟨Refl(), Refl()⟩ }
 

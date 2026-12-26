@@ -13,7 +13,7 @@ struct Access {
 namespace Access {
     fn pick(b: Bool, q: Share) → Share { b.select(q, Share::none()) }
 
-    fn whole(t: SpanSet) → Access { Access::mk(λ(x: ℕ) => pick(span_set_has(t, x), Share::whole())) }
+    fn whole(t: SpanSet) → Access { Access::mk(λ(x: ℕ) => pick(t.has(x), Share::whole())) }
 
     fn join(f, g: Access) → Access { Access::mk(λ(x: ℕ) => f.at(x).join(g.at(x))) }
 
@@ -25,9 +25,9 @@ namespace Access {
         t: SpanSet, g: Access,
         composed: whole(t).join(g).Valid(),
         x: ℕ,
-        inside: span_set_has(t, x),
+        inside: t.has(x),
     ): ¬Positive(g.at(x).amount) {
-        λ pos => Share::whole_meets_share(g.at(x), pos, J(λ(b: Bool, h: span_set_has(t, x) = b) => pick(b, Share::whole()).join(g.at(x)).Valid(), composed(x), inside))
+        λ pos => Share::whole_meets_share(g.at(x), pos, J(λ(b: Bool, h: t.has(x) = b) => pick(b, Share::whole()).join(g.at(x)).Valid(), composed(x), inside))
     }
 
     theorem frame_valid(
@@ -66,14 +66,14 @@ namespace Access {
         a: A, { k: ℕ }, cs: [C; k],
         fits: nb.number(a) + k <= top,
         t: SpanSet,
-        inside: ∀ y: ℕ, span_has(Span::mk(nb.number(a), k), y) → span_set_has(t, y),
+        inside: ∀ y: ℕ, Span::mk(nb.number(a), k).has(y) → t.has(y),
         g: Access,
         composed: whole(t).join(g).Valid(),
         Q: Memory<A, C> → Sort,
         local: Local(space, top, nb, g, Q),
         holds: Q(m),
     ): Q(m.set_span(a, cs)) {
-        local(m, m.set_span(a, cs), AccessAgreesOn::mk(Refl(), Refl(), λ x pos => Footprint::store_outside(space, top, nb, m, sp, a, cs, fits, x, λ(hin: span_has(Span::mk(nb.number(a), k), nb.number(x))) => whole_excludes(t, g, composed, nb.number(x), inside(nb.number(x), hin), pos))), holds)
+        local(m, m.set_span(a, cs), AccessAgreesOn::mk(Refl(), Refl(), λ x pos => Footprint::store_outside(space, top, nb, m, sp, a, cs, fits, x, λ(hin: Span::mk(nb.number(a), k).has(nb.number(x))) => whole_excludes(t, g, composed, nb.number(x), inside(nb.number(x), hin), pos))), holds)
     }
 
     // The separating conjunction supplies the frame and its validity.
@@ -83,7 +83,7 @@ namespace Access {
         a: A, { k: ℕ }, cs: [C; k],
         fits: nb.number(a) + k <= top,
         t: SpanSet,
-        inside: ∀ y: ℕ, span_has(Span::mk(nb.number(a), k), y) → span_set_has(t, y),
+        inside: ∀ y: ℕ, Span::mk(nb.number(a), k).has(y) → t.has(y),
         P: Access → Sort, r: Access,
         ok: r.Valid(),
         h: Sep<Access>(Same, join, λ(f: Access) => f.Same(whole(t)), P, r), Q: Memory<A, C> → Sort,
@@ -98,7 +98,7 @@ namespace Access {
 fn Held → Sort { Access }
 
 namespace Held {
-    fn at(s: Span, q: Share) → Held { Access::mk(λ(x: ℕ) => Access::pick(span_set_has(span_set_of(s), x), q)) }
+    fn at(s: Span, q: Share) → Held { Access::mk(λ(x: ℕ) => Access::pick(SpanSet::of(s).has(x), q)) }
 
     fn own(s: Span) → Held { at(s, Share::whole()) }
 
@@ -110,15 +110,15 @@ namespace Held {
 
     fn access(f: Held) → Access { f }
 
-    theorem singleton(s: Span, k: ℕ, h: span_has(s, k)): span_set_has(span_set_of(s), k) {
-        cong(λ(b: Bool) => present(choose(b, Some(s), None<Span>)), span_has(s, k), true, h)
+    theorem singleton(s: Span, k: ℕ, h: s.has(k)): SpanSet::of(s).has(k) {
+        cong(λ(b: Bool) => present(choose(b, Some(s), None<Span>)), s.has(k), true, h)
     }
 
     theorem at_positive(
         t: Span, q: Share,
         pos: Positive(q.amount),
         k: ℕ,
-        inside: span_has(t, k),
+        inside: t.has(k),
     ): Positive(at(t, q).at(k).amount) {
         J(λ(b: Bool, e: true = b) => Positive(Access::pick(b, q).amount), pos, singleton(t, k, inside).symm)
     }
@@ -127,9 +127,9 @@ namespace Held {
         sp: Span, f: Held,
         composed: own(sp).join(f).Valid(),
         k: ℕ,
-        h: span_has(sp, k),
+        h: sp.has(k),
     ): ¬Positive(f.at(k).amount) {
-        Access::whole_excludes(span_set_of(sp), f, composed, k, singleton(sp, k, h))
+        Access::whole_excludes(SpanSet::of(sp), f, composed, k, singleton(sp, k, h))
     }
 
     // Lists agree wherever the frame holds a positive share.
@@ -162,7 +162,7 @@ namespace Held {
         xs: List<A>, v: V,
         holds: Q(xs),
     ): Q(p.set(xs, v)) {
-        path_keeps(pin, h.right, Access::frame_valid(span_set_of(sp), P, r, ok, h), Q, local, xs, v, holds)
+        path_keeps(pin, h.right, Access::frame_valid(SpanSet::of(sp), P, r, ok, h), Q, local, xs, v, holds)
     }
 
     theorem local_of_span<A>(
@@ -206,14 +206,14 @@ namespace Held {
         a: A, { k: ℕ }, cs: [C; k],
         fits: nb.number(a) + k <= top,
         s: Span,
-        inside: ∀ y: ℕ, span_has(Span::mk(nb.number(a), k), y) → span_has(s, y),
+        inside: ∀ y: ℕ, Span::mk(nb.number(a), k).has(y) → s.has(y),
         f: Held,
         composed: own(s).join(f).Valid(),
         Q: Memory<A, C> → Sort,
         local: Access::Local(space, top, nb, f.access(), Q),
         holds: Q(m),
     ): Q(m.set_span(a, cs)) {
-        Access::store_keeps(space, top, nb, m, sp, a, cs, fits, span_set_of(s), λ y hin => singleton(s, y, inside(y, hin)), f.access(), composed, Q, local, holds)
+        Access::store_keeps(space, top, nb, m, sp, a, cs, fits, SpanSet::of(s), λ y hin => singleton(s, y, inside(y, hin)), f.access(), composed, Q, local, holds)
     }
 }
 

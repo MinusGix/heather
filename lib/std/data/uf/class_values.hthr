@@ -44,7 +44,7 @@ namespace ClassValues<R, V> {
             values: s.values ++ [v],
             sized: {
                 rw(len_append(s.values, [v]), s.sized);
-                uf_snoc_inc(s.size(), s.size(), Refl())
+                UnionFind::snoc_inc(s.size(), s.size(), Refl())
             },
         }
     }
@@ -110,7 +110,7 @@ namespace ClassValues<R, V> {
 
     theorem get_of(values: List<V>, i: ℕ): of<R, V>(values).get(i) = values.get(i) {
         if inside: i < values.len() {
-            of<R, V>(values).get_inside(inside).trans(cong(values.get(), _, _, uf_new_find(_, i, inside)))
+            of<R, V>(values).get_inside(inside).trans(cong(values.get(), _, _, UnionFind::new_find(_, i, inside)))
         } else {
             have outside: values.len() <= i := by omega;
             of<R, V>(values).get_outside(outside).trans(nth_past_end(values, i, outside).symm)

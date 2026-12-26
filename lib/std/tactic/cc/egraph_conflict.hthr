@@ -142,7 +142,7 @@ fn ecore_replay<R, D>(p: EProblem<R, D>, fs: List<UfEdge<R>>) → Option<Increme
 fn ecore_clash<R, D>(p: EProblem<R, D>, fs: List<UfEdge<R>>) → Bool {
     match ecore_replay(p, fs) {
         None => false,
-        Some(u) => uf_connected(u.forest.current.forest, p.apart.lhs, p.apart.rhs),
+        Some(u) => u.forest.current.forest.connected(p.apart.lhs, p.apart.rhs),
     }
 }
 

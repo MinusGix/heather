@@ -122,7 +122,7 @@ namespace ProofTree<R> {
             },
             UfBridge(l, e, r) with (left, right) => {
                 let ⟨end_a, end_b, good_l, good_r⟩ := h;
-                match (uf_cases(uf_has(l, a)), uf_cases(uf_has(l, b))) {
+                match (UnionFind::cases(uf_has(l, a)), UnionFind::cases(uf_has(l, b))) {
                     (Inl(at_a), Inl(at_b)) => {
                         rw(path_left(l, e, r, a, b, rest, at_a, at_b));
                         left(_, _, _, _, good_l, at_a, at_b, more)
@@ -180,7 +180,7 @@ theorem ProofTree::path_cites<R>(
         UfLeaf(_) => more,
         UfBridge(l, e, r) with (left, right) => {
             let ⟨here, in_l, in_r⟩ := h;
-            match (uf_cases(uf_has(l, a)), uf_cases(uf_has(l, b))) {
+            match (UnionFind::cases(uf_has(l, a)), UnionFind::cases(uf_has(l, b))) {
                 (Inl(at_a), Inl(at_b)) => {
                     rw(ProofTree::path_left(l, e, r, a, b, rest, at_a, at_b));
                     left(_, _, _, in_l, more)
@@ -233,9 +233,9 @@ struct UfImage::Right<R>(n: ℕ, v: UfImage<R>, given: List<UfEdge<R>>) {
     bridged: ∀ i < n, buf_proof(v, i).Bridged(),
     cited: ∀ i < n, buf_proof(v, i).Cites(given),
     // The tree of `i` has the elements of its class.
-    members: ∀ i, j: ℕ, i < n → j < n → (uf_has(buf_proof(v, i), j) ↔ uf_find(v.forest, i) = uf_find(v.forest, j)),
+    members: ∀ i, j: ℕ, i < n → j < n → (uf_has(buf_proof(v, i), j) ↔ v.forest.find(i) = v.forest.find(j)),
     below: ∀ i, j: ℕ, i < n → uf_has(buf_proof(v, i), j) → j < n,
-    links: ∀ e: UfEdge<R>, Mem(e, given) → e.a < n ∧ e.b < n ∧ uf_find(v.forest, e.a) = uf_find(v.forest, e.b),
+    links: ∀ e: UfEdge<R>, Mem(e, given) → e.a < n ∧ e.b < n ∧ v.forest.find(e.a) = v.forest.find(e.b),
 }
 
 // The logic of the two cases of `right_join`, with a number for each root: `x` before the
@@ -265,10 +265,10 @@ namespace UfImage<R> {
         right: Right(n, v, given),
         { a, b, i: ℕ }, reason: R,
         in_a: a < n,
-        together: uf_find(uf_union(v.forest, a, b), i) = uf_find(uf_union(v.forest, a, b), a),
+        together: v.forest.union(a, b).find(i) = v.forest.union(a, b).find(a),
     ): buf_proof(v.join(a, b, reason), i) = UfBridge(buf_proof(v, a), UfEdge::mk(a, b, reason), buf_proof(v, b)) {
         let new := UfBridge(buf_proof(v, a), UfEdge::mk(a, b, reason), buf_proof(v, b));
-        let place := uf_find(uf_union(v.forest, a, b), a);
+        let place := v.forest.union(a, b).find(a);
         have inside: place < v.trees.len() := {
             rw(right.trees);
             UnionFind::find_inside(UnionFind::Union(n, v.forest, right.made, a, b), in_a)
@@ -280,11 +280,11 @@ namespace UfImage<R> {
         { n: ℕ }, { v: UfImage<R> }, { given: List<UfEdge<R>> },
         right: Right(n, v, given),
         { a, b, i: ℕ }, reason: R,
-        apart: ¬(uf_find(uf_union(v.forest, a, b), i) = uf_find(uf_union(v.forest, a, b), a)),
-        kept: uf_find(uf_union(v.forest, a, b), i) = uf_find(v.forest, i),
+        apart: ¬(v.forest.union(a, b).find(i) = v.forest.union(a, b).find(a)),
+        kept: v.forest.union(a, b).find(i) = v.forest.find(i),
     ): buf_proof(v.join(a, b, reason), i) = buf_proof(v, i) {
         let new := UfBridge(buf_proof(v, a), UfEdge::mk(a, b, reason), buf_proof(v, b));
-        List::read_old(v.trees, uf_find(uf_union(v.forest, a, b), a), new, UfLeaf(i), apart).trans(cong(λ k => v.trees.get(k).unwrap_or(UfLeaf(i)), _, _, kept))
+        List::read_old(v.trees, v.forest.union(a, b).find(a), new, UfLeaf(i), apart).trans(cong(λ k => v.trees.get(k).unwrap_or(UfLeaf(i)), _, _, kept))
     }
 
     theorem right_join(
@@ -293,19 +293,19 @@ namespace UfImage<R> {
         { a, b: ℕ }, reason: R,
         in_a: a < n,
         in_b: b < n,
-        apart: ¬(uf_find(v.forest, a) = uf_find(v.forest, b)),
+        apart: ¬(v.forest.find(a) = v.forest.find(b)),
     ): Right(n, v.join(a, b, reason), [UfEdge::mk(a, b, reason), ..given]) {
         let s := v.forest;
-        let t := uf_union(s, a, b);
+        let t := s.union(a, b);
         let e := UfEdge::mk(a, b, reason);
-        have joins: (∀ i, j: ℕ, i < n → j < n → (uf_find(t, i) = uf_find(t, j) ↔ UnionFind::Together(uf_find(s), a, b, i, j))) :=
+        have joins: (∀ i, j: ℕ, i < n → j < n → (t.find(i) = t.find(j) ↔ UnionFind::Together(s.find(), a, b, i, j))) :=
             λ i j in_i in_j => UnionFind::union_joins(right.made, in_a, in_b, in_i, in_j);
         // Each element is in the new class, or in one that stays.
-        have cases: ∀ i < n, uf_find(t, i) = uf_find(t, a) ∨ (¬(uf_find(t, i) = uf_find(t, a)) ∧ uf_find(t, i) = uf_find(s, i)) := λ i in_i => match eq_dec(uf_find(t, i), uf_find(t, a)) {
+        have cases: ∀ i < n, t.find(i) = t.find(a) ∨ (¬(t.find(i) = t.find(a)) ∧ t.find(i) = s.find(i)) := λ i in_i => match eq_dec(t.find(i), t.find(a)) {
             Inl(new) => Inl(new),
             Inr(old) => Inr(⟨old, {
-                have not_a: ¬(uf_find(s, i) = uf_find(s, a)) := λ same => old(joins(i, a, in_i, in_a).mpr(Inl(same)));
-                have not_b: ¬(uf_find(s, i) = uf_find(s, b)) :=
+                have not_a: ¬(s.find(i) = s.find(a)) := λ same => old(joins(i, a, in_i, in_a).mpr(Inl(same)));
+                have not_b: ¬(s.find(i) = s.find(b)) :=
                     λ same => old(joins(i, a, in_i, in_a).mpr(Inr(Inr(⟨same, Refl()⟩))));
                 UnionFind::union_elsewhere(right.made, in_a, in_b, in_i, not_a, not_b)
             }⟩),
@@ -314,7 +314,7 @@ namespace UfImage<R> {
         have here_b: uf_has(buf_proof(v, b), b) := right.members(b, b, in_b, in_b).mpr(Refl());
         Right {
             made: UnionFind::Union(n, s, right.made, a, b),
-            trees: len_update(v.trees, uf_find(t, a), _).trans(right.trees),
+            trees: len_update(v.trees, t.find(a), _).trans(right.trees),
             bridged: λ i in_i => match cases(i, in_i) {
                 Inl(new) => {
                     rw(proof_joined(right, reason, in_a, new));
@@ -349,7 +349,7 @@ namespace UfImage<R> {
             below: λ i j in_i => match cases(i, in_i) {
                 Inl(new) => {
                     rw(proof_joined(right, reason, in_a, new));
-                    λ h => match uf_cases(uf_has(buf_proof(v, a), j)) {
+                    λ h => match UnionFind::cases(uf_has(buf_proof(v, a), j)) {
                         Inl(with_a) => right.below(a, j, in_a, with_a),
                         Inr(no) => right.below(b, j, in_b, ProofTree::has_either(h, no)),
                     }
@@ -377,7 +377,7 @@ namespace UfImage<R> {
         right: Right(n, v, given),
         s: UfStep<R>,
         m: Mem(s.edge, given),
-    ): s.stop() < n ∧ uf_find(v.forest, s.start()) = uf_find(v.forest, s.stop()) {
+    ): s.stop() < n ∧ v.forest.find(s.start()) = v.forest.find(s.stop()) {
         let ⟨in_a, in_b, same⟩ := right.links(s.edge, m);
         match s {
             UfStep::mk(e, true) => ⟨in_b, same⟩,
@@ -393,7 +393,7 @@ namespace UfImage<R> {
         in_a: a < n,
         walk: Walk(path, a, b),
         links: OfLinks(path, given),
-    ): b < n ∧ uf_find(v.forest, a) = uf_find(v.forest, b) {
+    ): b < n ∧ v.forest.find(a) = v.forest.find(b) {
         match path generalizing (a, in_a, walk, links) {
             [] => {
                 have same: a = b := walk;
@@ -417,7 +417,7 @@ namespace UfImage<R> {
         { e: UfEdge<R> },
         in_a: e.a < n,
         in_b: e.b < n,
-        same: uf_find(v.forest, e.a) = uf_find(v.forest, e.b),
+        same: v.forest.find(e.a) = v.forest.find(e.b),
     ): Right(n, v, [e, ..given]) {
         Right {
             made: right.made,
@@ -436,7 +436,7 @@ namespace UfImage<R> {
         }
     }
 
-    fn new(n: ℕ) → UfImage<R> { UfImage::mk(uf_new(n), count_from(0, n).map(λ i => UfLeaf(i))) }
+    fn new(n: ℕ) → UfImage<R> { UfImage::mk(UnionFind::new(n), count_from(0, n).map(λ i => UfLeaf(i))) }
 
     theorem leaf_read(o: Option<ℕ>, i: ℕ, h: o.unwrap_or(0) = i):
         map_option(λ j => UfLeaf<R>(j), o).unwrap_or(UfLeaf(i)) = UfLeaf(i)
@@ -449,9 +449,9 @@ namespace UfImage<R> {
 
     theorem proof_new({ n, i: ℕ }, in_i: i < n): buf_proof(new<R>(n), i) = UfLeaf(i) {
         calc {
-            buf_proof(new<R>(n), i) = count_from(0, n).map(λ j => UfLeaf<R>(j)).get(i).unwrap_or(UfLeaf(i)) := cong(λ k => count_from(0, n).map(λ j => UfLeaf<R>(j)).get(k).unwrap_or(UfLeaf(i)), _, _, uf_new_find(n, i, in_i)),
+            buf_proof(new<R>(n), i) = count_from(0, n).map(λ j => UfLeaf<R>(j)).get(i).unwrap_or(UfLeaf(i)) := cong(λ k => count_from(0, n).map(λ j => UfLeaf<R>(j)).get(k).unwrap_or(UfLeaf(i)), _, _, UnionFind::new_find(n, i, in_i)),
             _ = map_option(λ j => UfLeaf<R>(j), count_from(0, n).get(i)).unwrap_or(UfLeaf(i)) := by rw(nth_map(count_from(0, n), λ j => UfLeaf<R>(j), i)),
-            _ = UfLeaf(i) := leaf_read(count_from(0, n).get(i), i, uf_count_index(0, n, i, in_i).trans(plus_zero_right(i))),
+            _ = UfLeaf(i) := leaf_read(count_from(0, n).get(i), i, UnionFind::count_index(0, n, i, in_i).trans(plus_zero_right(i))),
         }
     }
 
@@ -470,8 +470,8 @@ namespace UfImage<R> {
             },
             members: λ i j in_i in_j => {
                 rw(proof_new<R>(in_i));
-                have at_i: uf_find(uf_new(n), i) = i := uf_new_find(n, i, in_i);
-                have at_j: uf_find(uf_new(n), j) = j := uf_new_find(n, j, in_j);
+                have at_i: UnionFind::new(n).find(i) = i := UnionFind::new_find(n, i, in_i);
+                have at_j: UnionFind::new(n).find(j) = j := UnionFind::new_find(n, j, in_j);
                 rw(at_i, at_j);
                 ⟨λ yes => same_sound(i, j, yes), λ e => {
                     rw(e);
@@ -495,7 +495,7 @@ namespace UfImage<R> {
         { i: ℕ },
         in_i: i < n,
     ): buf_proof(v.push(), i) = buf_proof(v, i) {
-        have low: uf_find(v.forest, i) < v.trees.len() := {
+        have low: v.forest.find(i) < v.trees.len() := {
             rw(right.trees);
             UnionFind::find_inside(right.made, in_i)
         };
@@ -521,17 +521,17 @@ namespace UfImage<R> {
         right: Right(n, v, given),
     ): Right(Succ(n), v.push(), given) {
         have cases: ∀ i < Succ(n), i < n ∨ i = n := λ i inside => if low: i < n { Inl(low) } else { Inr(by omega) };
-        have old: ∀ i < n, uf_find(v.push().forest, i) = uf_find(v.forest, i) :=
+        have old: ∀ i < n, v.push().forest.find(i) = v.forest.find(i) :=
             λ i in_i => UnionFind::push_finds(right.made, in_i);
-        have alone: uf_find(v.push().forest, n) = n := UnionFind::push_alone(right.made);
+        have alone: v.push().forest.find(n) = n := UnionFind::push_alone(right.made);
         // An old element doesn't have the new root.
-        have apart: ∀ i < n, ¬(uf_find(v.forest, i) = n) :=
+        have apart: ∀ i < n, ¬(v.forest.find(i) = n) :=
             λ i in_i => ne_of_lt(_, _, UnionFind::find_inside(right.made, in_i));
         Right {
             made: UnionFind::Push(n, v.forest, right.made),
             trees: {
                 rw(len_append(v.trees, [UfLeaf(v.forest.n)]), right.trees);
-                uf_snoc_inc(n, n, Refl())
+                UnionFind::snoc_inc(n, n, Refl())
             },
             bridged: λ i in_i => match cases(i, in_i) {
                 Inl(low) => {
@@ -594,15 +594,12 @@ namespace UfImage<R> {
 
     theorem explain_some(
         { v: UfImage<R> }, { a, b: ℕ },
-        h: uf_connected(v.forest, a, b),
+        h: v.forest.connected(a, b),
     ): v.explain(a, b) = Some(uf_path(buf_proof(v, a), a, b, [])) {
         cong(λ t => if t { Some(uf_path(buf_proof(v, a), a, b, [])) } else { None }, _, _, h)
     }
 
-    theorem explain_none(
-        { v: UfImage<R> }, { a, b: ℕ },
-        h: uf_connected(v.forest, a, b) = false,
-    ): v.explain(a, b) = None {
+    theorem explain_none({ v: UfImage<R> }, { a, b: ℕ }, h: v.forest.connected(a, b) = false): v.explain(a, b) = None {
         cong(λ t => if t { Some(uf_path(buf_proof(v, a), a, b, [])) } else { None }, _, _, h)
     }
 
@@ -613,12 +610,12 @@ namespace UfImage<R> {
         { a, b: ℕ }, { path: List<UfStep<R>> },
         h: v.explain(a, b) = Some(path),
     ): Walk(path, a, b) ∧ OfLinks(path, given) {
-        match uf_cases(uf_connected(v.forest, a, b)) {
+        match UnionFind::cases(v.forest.connected(a, b)) {
             Inr(no) => Option::none_ne_some(path, explain_none(no).symm.trans(h), _),
             Inl(yes) => {
                 let size := UnionFind::made_forest(right.made).left;
                 let ⟨in_a, in_b⟩ := UnionFind::connected_inside(v.forest, yes);
-                have one: uf_find(v.forest, a) = uf_find(v.forest, b) :=
+                have one: v.forest.find(a) = v.forest.find(b) :=
                     UnionFind::connected_iff(v.forest, in_a, in_b).mp(yes);
                 rw(size) in in_a;
                 rw(size) in in_b;
@@ -664,12 +661,12 @@ theorem buf_right_union<R>(
         rw(size);
         in_b
     };
-    have there_a: uf_inside(f, a) := leb_true(Succ(a), f.n, low_a);
-    have there_b: uf_inside(f, b) := leb_true(Succ(b), f.n, low_b);
+    have there_a: f.inside(a) := leb_true(Succ(a), f.n, low_a);
+    have there_b: f.inside(b) := leb_true(Succ(b), f.n, low_b);
     let one := UnionFind::connected_iff(f, low_a, low_b);
     let good := λ(t: BacktrackUnionFind<R>) => UfImage::Right(n, t.current, [UfEdge::mk(a, b, reason), ..given]);
     either_branch(
-        both(both(uf_inside(f, a), uf_inside(f, b)), neg(uf_connected(f, a, b))),
+        both(both(f.inside(a), f.inside(b)), neg(f.connected(a, b))),
         good,
         λ yes => UfImage::right_join(right, reason, in_a, in_b, λ same => {
             let apart := both_right(_, _, yes);
@@ -678,7 +675,7 @@ theorem buf_right_union<R>(
         }),
         λ no => {
             rw(there_a, there_b) in no;
-            have together: uf_connected(f, a, b) := by ground(neg, no);
+            have together: f.connected(a, b) := by ground(neg, no);
             UfImage::right_known(right, in_a, in_b, one.mp(together))
         },
     )

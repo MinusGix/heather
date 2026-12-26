@@ -9,7 +9,7 @@ theorem forest_connected_sound<A>(
     f: BacktrackUnionFind<ProofEdge>, den: ℕ → A,
     ok: ForestSound<A>(f, den),
     a, b: ℕ,
-    h: uf_connected(f.current.forest, a, b),
+    h: f.current.forest.connected(a, b),
 ): den(a) = den(b) {
     ok(a, b, h)
 }
@@ -58,7 +58,7 @@ theorem forest_explain_sound<A>(
     a, b: ℕ,
 ): ForestAnswer<A>(den, a, b, buf_explain(f, a, b)) {
     forest_cases<den(a) = den(b)>(
-        uf_connected(f.current.forest, a, b),
+        f.current.forest.connected(a, b),
         λ(x: Bool) => ForestAnswer<A>(den, a, b, match x {
             false => None,
             true => Some(uf_path(buf_proof(f.current, a), a, b, [])),
@@ -84,7 +84,7 @@ theorem forest_conflict_refutes<A>(
     let a := d.lhs;
     let b := d.rhs;
     forest_cases<den(a) = den(b)>(
-        uf_connected(f.current.forest, a, b),
+        f.current.forest.connected(a, b),
         λ(x: Bool) => ForestRefutation<A>(den, match (match x {
             false => None,
             true => Some(uf_path(buf_proof(f.current, a), a, b, [])),
@@ -138,8 +138,8 @@ theorem forest_apps_sound<A>(
     let q := Option::is_some_and_sound(node_at(g, e.arg_b), forest_apps(u, e, a), p.proof.right);
     let b := q.witness;
     let k := both(same(a.kind, 1), same(b.kind, 1));
-    let l := uf_connected(u, a.left, b.left);
-    let r := uf_connected(u, a.right, b.right);
+    let l := u.connected(a.left, b.left);
+    let r := u.connected(a.right, b.right);
     let t := cc_both(forest_oriented(e, e.arg_a, e.arg_b), both(k, both(l, r)), q.proof.right);
     let args := cc_both(k, both(l, r), t.snd);
     let eqs := cc_both(l, r, args.snd);
@@ -159,7 +159,7 @@ theorem forest_inject_sound<A>(
     let w :=
         Option::is_some_and_sound(forest_projection(g, e.arg_a, p.fst, p.snd), forest_inject(u, e, p.fst), cc_both(same(e.kind, 3), forest_check_inject(g, u, e), h).snd);
     let q := w.witness;
-    let t := cc_both(uf_connected(u, e.arg_a, p.fst), forest_oriented(e, q.fst, q.snd), w.proof.right);
+    let t := cc_both(u.connected(e.arg_a, p.fst), forest_oriented(e, q.fst, q.snd), w.proof.right);
     forest_oriented_sound<A>(e, den, q.fst, q.snd, m.inject(e.arg_a, p.fst, p.snd, q, w.proof.left, ok(e.arg_a, p.fst, t.fst)), t.snd)
 }
 
@@ -241,7 +241,7 @@ theorem forest_pass_sound<A>(
         [] => λ p ok => ok,
         [e, ..t] with (ih) => λ p ok => {
             let u := p.index.current.forest;
-            let test := both(both(uf_inside(u, e.u), uf_inside(u, e.v)), neg(uf_connected(u, e.u, e.v)));
+            let test := both(both(u.inside(e.u), u.inside(e.v)), neg(u.connected(e.u, e.v)));
             let ready := forest_ready(g, p.index, e);
             forest_advance<A>(join, den, laws, e, p, test, ready, ok, forest_ready_sound<A>(g, den, m, p.index, laws.respects(p.index, ok), e), forest_pass_with(join, g, t), ih)
         },

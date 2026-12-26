@@ -312,10 +312,10 @@ namespace Tabled {
 }
 
 namespace UnionFind {
-    theorem roots({ n: ℕ }, { s: UnionFind }, made: Made(n, s)): Roots(n, uf_find(s)) {
+    theorem roots({ n: ℕ }, { s: UnionFind }, made: Made(n, s)): Roots(n, s.find()) {
         λ i inside => {
             let ⟨size, ⟨_, forest⟩⟩ := made_forest(made);
-            ⟨find_inside(made, inside), uf_walk_fixed(s.n, s.parent, uf_find(s, i), uf_find_is_root(s, i, forest.ranked, {
+            ⟨find_inside(made, inside), UnionFind::walk_fixed(s.n, s.parent, s.find(i), s.find_is_root(i, forest.ranked, {
                 rw(size);
                 inside
             }).snd)⟩
@@ -329,32 +329,32 @@ namespace UnionFind {
         { a, b: ℕ },
         in_a: a < n,
         in_b: b < n,
-        apart: ¬(uf_find(s, a) = uf_find(s, b)),
+        apart: ¬(s.find(a) = s.find(b)),
     ): {
-        let winner := uf_find(uf_union(s, a, b), a);
-        Moved(n, uf_find(s), uf_find(uf_union(s, a, b)), choose(same(winner, uf_find(s, a)), uf_find(s, b), uf_find(s, a)), winner)
+        let winner := s.union(a, b).find(a);
+        Moved(n, s.find(), s.union(a, b).find(), choose(same(winner, s.find(a)), s.find(b), s.find(a)), winner)
     } {
-        let after := uf_union(s, a, b);
-        let w := uf_find(after, a);
+        let after := s.union(a, b);
+        let w := after.find(a);
         let old := roots(made);
         let new := roots(Union(n, s, made, a, b));
         let ⟨in_w, top_w⟩ := new(a, in_a);
         let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
         let ⟨size_t, ⟨root_t, forest_t⟩⟩ := made_forest(Union(n, s, made, a, b));
-        have was: uf_find(s, w) = w := {
-            have top: UFRoot(after, w) := uf_find_is_root(after, a, forest_t.ranked, {
+        have was: s.find(w) = w := {
+            have top: UFRoot(after, w) := after.find_is_root(a, forest_t.ranked, {
                 rw(size_t);
                 in_a
             });
-            uf_walk_fixed(s.n, s.parent, w, union_top(forest, a, b, _, top).snd)
+            UnionFind::walk_fixed(s.n, s.parent, w, union_top(forest, a, b, _, top).snd)
         };
-        have with_a: Together(uf_find(s), a, b, w, a) := union_joins(made, in_a, in_b, in_w, in_a).mp(top_w);
-        have one_of: (w = uf_find(s, a) ∨ w = uf_find(s, b)) := by ground(Together, with_a, was);
-        have rest: (∀ i < n, (uf_find(after, i) = w ∧ (uf_find(s, i) = uf_find(s, a) ∨ uf_find(s, i) = uf_find(s, b))) ∨ (uf_find(after, i) = uf_find(s, i) ∧ ¬(uf_find(s, i) = uf_find(s, a)) ∧ ¬(uf_find(s, i) = uf_find(s, b)))) := λ i in_i => {
+        have with_a: Together(s.find(), a, b, w, a) := union_joins(made, in_a, in_b, in_w, in_a).mp(top_w);
+        have one_of: (w = s.find(a) ∨ w = s.find(b)) := by ground(Together, with_a, was);
+        have rest: (∀ i < n, (after.find(i) = w ∧ (s.find(i) = s.find(a) ∨ s.find(i) = s.find(b))) ∨ (after.find(i) = s.find(i) ∧ ¬(s.find(i) = s.find(a)) ∧ ¬(s.find(i) = s.find(b)))) := λ i in_i => {
             let joins := union_joins(made, in_a, in_b, in_i, in_a);
-            if at_a: uf_find(s, i) = uf_find(s, a) {
+            if at_a: s.find(i) = s.find(a) {
                 Inl(⟨joins.mpr(Inl(at_a)), Inl(at_a)⟩)
-            } else if at_b: uf_find(s, i) = uf_find(s, b) {
+            } else if at_b: s.find(i) = s.find(b) {
                 Inl(⟨joins.mpr(Inr(Inr(⟨at_b, Refl()⟩))), Inr(at_b)⟩)
             } else {
                 Inr(⟨union_elsewhere(made, in_a, in_b, in_i, at_a, at_b), at_a, at_b⟩)
@@ -362,7 +362,7 @@ namespace UnionFind {
         };
         let root_a := old(a, in_a);
         let root_b := old(b, in_b);
-        if stays: w = uf_find(s, a) {
+        if stays: w = s.find(a) {
             Moved::mk(λ e => apart(Eq::trans(stays, e.symm)), root_b, ⟨in_w, was⟩, λ i in_i => by ground(rest(i, in_i), stays, apart))
         } else {
             Moved::mk(λ e => stays(e), root_a, ⟨in_w, was⟩, λ i in_i => by ground(rest(i, in_i), one_of, stays, apart))

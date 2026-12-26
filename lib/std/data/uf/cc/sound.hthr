@@ -7,11 +7,11 @@ theorem cc_both(a, b: Bool): both(a, b) → (a = true) × (b = true) {
     }
 }
 
-theorem uf_connected_sound(f: UnionFind, a, b: ℕ, h: uf_connected(f, a, b)): uf_find(f, a) = uf_find(f, b) {
-    data_same_sound(uf_find(f, a), uf_find(f, b), cc_both(both(uf_inside(f, a), uf_inside(f, b)), same(uf_find(f, a), uf_find(f, b)), h).snd)
+theorem uf_connected_sound(f: UnionFind, a, b: ℕ, h: f.connected(a, b)): f.find(a) = f.find(b) {
+    data_same_sound(f.find(a), f.find(b), cc_both(both(f.inside(a), f.inside(b)), same(f.find(a), f.find(b)), h).snd)
 }
 
-fn CCRespects<A>(f: UnionFind, den: ℕ → A) → Sort { ∀ a: ℕ, ∀ b: ℕ, uf_connected(f, a, b) → den(a) = den(b) }
+fn CCRespects<A>(f: UnionFind, den: ℕ → A) → Sort { ∀ a: ℕ, ∀ b: ℕ, f.connected(a, b) → den(a) = den(b) }
 
 fn cc_eval<A>(op: A → A → A, den: ℕ → A, x: CCApp) → A { op(den(x.fn_id), den(x.arg)) }
 
@@ -22,7 +22,7 @@ theorem cc_match_sound<A>(
     ok: CCRespects<A>(f, den),
     op: A → A → A,
 ): cc_eval(op, den, x) = cc_eval(op, den, y) {
-    let p := cc_both(uf_connected(f, x.fn_id, y.fn_id), uf_connected(f, x.arg, y.arg), h);
+    let p := cc_both(f.connected(x.fn_id, y.fn_id), f.connected(x.arg, y.arg), h);
     binary(op, den(x.fn_id), den(y.fn_id), den(x.arg), den(y.arg), ok(x.fn_id, y.fn_id, p.fst), ok(x.arg, y.arg, p.snd))
 }
 
@@ -45,7 +45,7 @@ fn CCSemantics<R, A>(s: IncrementalCC<R>, den: ℕ → A, op: A → A → A) →
 }
 
 theorem cc_connected_sound<A>(f: UnionFind, den: ℕ → A, ok: UFParents<A>(f.parent, den)): CCRespects<A>(f, den) {
-    λ(a, b: ℕ, h: uf_connected(f, a, b)) => uf_find_den<A>(f, a, den, ok).trans(cong(den, uf_find(f, a), uf_find(f, b), uf_connected_sound(f, a, b, h)).trans(uf_find_den<A>(f, b, den, ok).symm))
+    λ(a, b: ℕ, h: f.connected(a, b)) => f.find_den<A>(a, den, ok).trans(cong(den, f.find(a), f.find(b), uf_connected_sound(f, a, b, h)).trans(f.find_den<A>(b, den, ok).symm))
 }
 
 // A run preserves history unconditionally and preserves any input model.
@@ -72,7 +72,7 @@ theorem cc_link_effect<R, A>(
     s: IncrementalCC<R>, a, b: ℕ, reason: R, den: ℕ → A, op: A → A → A,
     eq: CCSemantics<R, A>(s, den, op) → den(a) = den(b),
 ): CCEffect<R, A>(s, cc_join(s, a, b, reason), den, op) {
-    CCEffect::mk(cc_undo_self(s), λ(ok: CCSemantics<R, A>(s, den, op)) => (uf_union_parents<A>(s.forest.current.forest, a, b, den, ok.fst, eq(ok)), ok.snd))
+    CCEffect::mk(cc_undo_self(s), λ(ok: CCSemantics<R, A>(s, den, op)) => (s.forest.current.forest.union_parents<A>(a, b, den, ok.fst, eq(ok)), ok.snd))
 }
 
 theorem cc_union_when<R, A>(
@@ -179,7 +179,7 @@ theorem cc_close_connected_sound<R, A>(
     visit: CCVisitSound<R, A>(step, den, op),
     ok: CCSemantics<R, A>(s, den, op),
     a, b: ℕ,
-    h: uf_connected(cc_close_by(s, step).forest.current.forest, a, b),
+    h: cc_close_by(s, step).forest.current.forest.connected(a, b),
 ): den(a) = den(b) {
     let model := cc_close_effect<R, A>(s, step, den, op, visit).preserves(ok);
     cc_connected_sound<A>(cc_close_by(s, step).forest.current.forest, den, model.fst, a, b, h)

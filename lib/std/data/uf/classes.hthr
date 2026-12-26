@@ -19,16 +19,16 @@ namespace UnionFind {
         forest: Forest(s, root),
         { i: ℕ },
         inside: i < s.n,
-    ): uf_find(s, i) = root(i) {
-        let top := uf_find_is_root(s, i, forest.ranked, inside);
-        uf_find_den(s, i, root, forest.up).trans(forest.top(_, top))
+    ): s.find(i) = root(i) {
+        let top := s.find_is_root(i, forest.ranked, inside);
+        s.find_den(i, root, forest.up).trans(forest.top(_, top))
     }
 
-    theorem find_inside({ n: ℕ }, { s: UnionFind }, made: Made(n, s), { i: ℕ }, inside: i < n): uf_find(s, i) < n {
+    theorem find_inside({ n: ℕ }, { s: UnionFind }, made: Made(n, s), { i: ℕ }, inside: i < n): s.find(i) < n {
         let ⟨size, ⟨_, forest⟩⟩ := made_forest(made);
         rw(-size) in inside;
         rw(-size);
-        uf_find_is_root(s, i, forest.ranked, inside).fst
+        s.find_is_root(i, forest.ranked, inside).fst
     }
 
     theorem find_compress(
@@ -37,17 +37,17 @@ namespace UnionFind {
         { i, j: ℕ },
         in_i: i < s.n,
         in_j: j < s.n,
-    ): uf_find(uf_find_compress(s, i).fst, j) = uf_find(s, j) {
+    ): s.find_compress(i).fst.find(j) = s.find(j) {
         find_root(compress_keeps(forest, in_i), in_j).trans(find_root(forest, in_j).symm)
     }
 
     // Hanging the root `a` below `b` takes no other link away.
     theorem unattach<A>(
         { parents: List<ℕ> }, { a, b: ℕ },
-        top: a = uf_read(parents, a),
+        top: a = UnionFind::read(parents, a),
         inside: a < parents.len(),
         value: ℕ → A,
-        h: UFParents(uf_set(parents, a, b), value),
+        h: UFParents(UnionFind::set(parents, a, b), value),
     ): UFParents(parents, value) ∧ value(a) = value(b) {
         ⟨
             λ i => match eq_dec(i, a) {
@@ -55,9 +55,9 @@ namespace UnionFind {
                     rw(same, -top);
                     Refl()
                 },
-                Inr(other) => h(i).trans(cong(value, _, _, uf_read_other(parents, a, b, i, other))),
+                Inr(other) => h(i).trans(cong(value, _, _, UnionFind::read_other(parents, a, b, i, other))),
             },
-            h(a).trans(cong(value, _, _, uf_read_set(parents, a, b, inside))),
+            h(a).trans(cong(value, _, _, UnionFind::read_set(parents, a, b, inside))),
         ⟩
     }
 
@@ -67,12 +67,12 @@ namespace UnionFind {
         top_b: UFRoot(s, b),
         parents: s.parent.len() = s.n,
         value: ℕ → A,
-        h: UFParents(uf_link(s, a, b).parent, value),
+        h: UFParents(s.link(a, b).parent, value),
     ): UFParents(s.parent, value) ∧ value(a) = value(b) {
         have ⟨small_a, small_b⟩ := (⟨top_a.fst, top_b.fst⟩: a < s.n ∧ b < s.n);
         match equal: same(a, b) {
             true => ⟨h, cong(value, _, _, same_sound(a, b, equal))⟩,
-            false => match leb(Succ(uf_read(s.rank, a)), uf_read(s.rank, b)) {
+            false => match leb(Succ(UnionFind::read(s.rank, a)), UnionFind::read(s.rank, b)) {
                 true => unattach(top_a.snd, by omega, value, h),
                 false => {
                     let ⟨all, same⟩ := unattach(top_b.snd, by omega, value, h);
@@ -88,14 +88,14 @@ namespace UnionFind {
         inside: a < s.parent.len(),
         apart: ¬(a = b),
         j: ℕ,
-        h: j = uf_read(uf_set(s.parent, a, b), j),
-    ): j = uf_read(s.parent, j) {
+        h: j = UnionFind::read(UnionFind::set(s.parent, a, b), j),
+    ): j = UnionFind::read(s.parent, j) {
         match eq_dec(j, a) {
             Inl(same) => {
-                rw(same, uf_read_set(s.parent, a, b, inside)) in h;
+                rw(same, UnionFind::read_set(s.parent, a, b, inside)) in h;
                 match apart(h) {}
             },
-            Inr(other) => h.trans(uf_read_other(s.parent, a, b, j, other)),
+            Inr(other) => h.trans(UnionFind::read_other(s.parent, a, b, j, other)),
         }
     }
 
@@ -105,7 +105,7 @@ namespace UnionFind {
         top_b: UFRoot(s, b),
         parents: s.parent.len() = s.n,
         j: ℕ,
-        h: UFRoot(uf_link(s, a, b), j),
+        h: UFRoot(s.link(a, b), j),
     ): UFRoot(s, j) {
         let good := λ(t: UnionFind) => UFRoot(t, j) → UFRoot(s, j);
         have in_a: a < s.parent.len() := {
@@ -118,7 +118,7 @@ namespace UnionFind {
         };
         (either_branch(same(a, b), good, λ _ h => h, λ no => {
             have apart: ¬(a = b) := by ground(no, same_reflects(a, b));
-            have linked: good(uf_link_distinct(s, a, b)) :=
+            have linked: good(s.link_distinct(a, b)) :=
                 either_branch(_, good, λ _ h => (h.fst, attach_top(in_a, apart, j, h.snd)), λ _ h => (h.fst, attach_top(in_b, λ e => apart(e), j, h.snd)));
             linked
         }))(h)
@@ -133,26 +133,26 @@ namespace UnionFind {
         in_a: a < s.n,
         in_b: b < s.n,
         value: ℕ → A,
-        h: UFParents(uf_union(s, a, b).parent, value),
-    ): (∀ i < s.n, value(i) = value(uf_find(s, i))) ∧ value(a) = value(b) {
+        h: UFParents(s.union(a, b).parent, value),
+    ): (∀ i < s.n, value(i) = value(s.find(i))) ∧ value(a) = value(b) {
         let first := compress_keeps(forest, in_a);
         let second := compress_keeps(first, in_b);
         let stays := compress_top(first, in_b);
         let top_a := stays(_).mpr(compress_top(forest, in_a, _).mpr(compress_finds(forest, in_a)));
         let top_b := stays(_).mpr(compress_finds(first, in_b));
-        have yes: both(uf_inside(s, a), uf_inside(s, b)) :=
+        have yes: both(s.inside(a), s.inside(b)) :=
             by ground(leb_reflects(Succ(a), s.n), leb_reflects(Succ(b), s.n));
-        let first_step := uf_find_compress(s, a);
-        let second_step := uf_find_compress(first_step.fst, b);
-        have linked: uf_union(s, a, b) = uf_link(second_step.fst, first_step.snd, second_step.snd) :=
-            either_branch(both(uf_inside(s, a), uf_inside(s, b)), λ t => t = uf_link(second_step.fst, first_step.snd, second_step.snd), λ _ => Refl(), λ no => by ground(yes, no));
+        let first_step := s.find_compress(a);
+        let second_step := first_step.fst.find_compress(b);
+        have linked: s.union(a, b) = second_step.fst.link(first_step.snd, second_step.snd) :=
+            either_branch(both(s.inside(a), s.inside(b)), λ t => t = second_step.fst.link(first_step.snd, second_step.snd), λ _ => Refl(), λ no => by ground(yes, no));
         rw(linked) in h;
         let ⟨along, ends⟩ := unlink(top_a, top_b, second.parents, value, h);
-        have roots: (∀ i < s.n, value(i) = value(uf_find(s, i))) :=
-            λ i inside => uf_find_den(second_step.fst, i, value, along).trans(cong(value, _, _, find_compress(first, in_b, inside).trans(find_compress(forest, in_a, inside))));
-        have root_a: first_step.snd = uf_find(s, a) := uf_compress_root(s.n, s.parent, a);
-        have root_b: second_step.snd = uf_find(s, b) :=
-            uf_compress_root(first_step.fst.n, first_step.fst.parent, b).trans(find_compress(forest, in_a, in_b));
+        have roots: (∀ i < s.n, value(i) = value(s.find(i))) :=
+            λ i inside => second_step.fst.find_den(i, value, along).trans(cong(value, _, _, find_compress(first, in_b, inside).trans(find_compress(forest, in_a, inside))));
+        have root_a: first_step.snd = s.find(a) := UnionFind::compress_root(s.n, s.parent, a);
+        have root_b: second_step.snd = s.find(b) :=
+            UnionFind::compress_root(first_step.fst.n, first_step.fst.parent, b).trans(find_compress(forest, in_a, in_b));
         rw(root_a, root_b) in ends;
         ⟨roots, roots(a, in_a).trans(ends.trans(roots(b, in_b).symm))⟩
     }
@@ -163,14 +163,14 @@ namespace UnionFind {
         h: UFParents(s.parent, value),
         ends: value(a) = value(b),
         { i, j: ℕ },
-        same: uf_find(uf_union(s, a, b), i) = uf_find(uf_union(s, a, b), j),
+        same: s.union(a, b).find(i) = s.union(a, b).find(j),
     ): value(i) = value(j) {
-        let t := uf_union(s, a, b);
-        let along := uf_union_parents(s, a, b, value, h, ends);
+        let t := s.union(a, b);
+        let along := s.union_parents(a, b, value, h, ends);
         calc {
-            value(i) = value(uf_find(t, i)) := uf_find_den(t, i, value, along),
-            _ = value(uf_find(t, j)) := cong(value, _, _, same),
-            _ = value(j) := uf_find_den(t, j, value, along),
+            value(i) = value(t.find(i)) := t.find_den(i, value, along),
+            _ = value(t.find(j)) := cong(value, _, _, same),
+            _ = value(j) := t.find_den(j, value, along),
         }
     }
 
@@ -197,14 +197,14 @@ namespace UnionFind {
         in_b: b < n,
         in_i: i < n,
         in_j: j < n,
-    ): uf_find(uf_union(s, a, b), i) = uf_find(uf_union(s, a, b), j) ↔ Together(uf_find(s), a, b, i, j) {
+    ): s.union(a, b).find(i) = s.union(a, b).find(j) ↔ Together(s.find(), a, b, i, j) {
         let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
         let ⟨size_t, ⟨root_t, forest_t⟩⟩ := made_forest(Union(n, s, made, a, b));
-        have old: ∀ k < n, uf_find(s, k) = root(k) := λ k inside => find_root(forest, {
+        have old: ∀ k < n, s.find(k) = root(k) := λ k inside => find_root(forest, {
             rw(size);
             inside
         });
-        have new: ∀ k < n, uf_find(uf_union(s, a, b), k) = root_t(k) := λ k inside => find_root(forest_t, {
+        have new: ∀ k < n, s.union(a, b).find(k) = root_t(k) := λ k inside => find_root(forest_t, {
             rw(size_t);
             inside
         });
@@ -221,7 +221,7 @@ namespace UnionFind {
             root_t,
             forest_t.up,
         );
-        have kept: ∀ k < n, root_t(k) = root_t(uf_find(s, k)) := λ k inside => roots(k, {
+        have kept: ∀ k < n, root_t(k) = root_t(s.find(k)) := λ k inside => roots(k, {
             rw(size);
             inside
         });
@@ -241,10 +241,10 @@ namespace UnionFind {
         { s: UnionFind }, { root: ℕ → ℕ },
         forest: Forest(s, root),
         a, b, j: ℕ,
-        h: UFRoot(uf_union(s, a, b), j),
+        h: UFRoot(s.union(a, b), j),
     ): UFRoot(s, j) {
         either_branch(
-            both(uf_inside(s, a), uf_inside(s, b)),
+            both(s.inside(a), s.inside(b)),
             λ(t: UnionFind) => UFRoot(t, j) → UFRoot(s, j),
             λ yes h => {
                 let in_a := leb_reflects(Succ(a), s.n).yes(both_left(_, _, yes));
@@ -268,25 +268,25 @@ namespace UnionFind {
         in_a: a < n,
         in_b: b < n,
         in_i: i < n,
-        not_a: ¬(uf_find(s, i) = uf_find(s, a)),
-        not_b: ¬(uf_find(s, i) = uf_find(s, b)),
-    ): uf_find(uf_union(s, a, b), i) = uf_find(s, i) {
+        not_a: ¬(s.find(i) = s.find(a)),
+        not_b: ¬(s.find(i) = s.find(b)),
+    ): s.union(a, b).find(i) = s.find(i) {
         let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
         let ⟨size_t, ⟨root_t, forest_t⟩⟩ := made_forest(Union(n, s, made, a, b));
-        let t := uf_union(s, a, b);
-        have top: UFRoot(t, uf_find(t, i)) := uf_find_is_root(t, i, forest_t.ranked, {
+        let t := s.union(a, b);
+        have top: UFRoot(t, t.find(i)) := t.find_is_root(i, forest_t.ranked, {
             rw(size_t);
             in_i
         });
-        have inside: uf_find(t, i) < n := {
+        have inside: t.find(i) < n := {
             let here := top.fst;
             rw(size_t) in here;
             here
         };
-        have again: uf_find(t, uf_find(t, i)) = uf_find(t, i) := uf_walk_fixed(t.n, t.parent, uf_find(t, i), top.snd);
-        have before: uf_find(s, uf_find(t, i)) = uf_find(t, i) :=
-            uf_walk_fixed(s.n, s.parent, uf_find(t, i), union_top(forest, a, b, _, top).snd);
-        have together: Together(uf_find(s), a, b, uf_find(t, i), i) :=
+        have again: t.find(t.find(i)) = t.find(i) := UnionFind::walk_fixed(t.n, t.parent, t.find(i), top.snd);
+        have before: s.find(t.find(i)) = t.find(i) :=
+            UnionFind::walk_fixed(s.n, s.parent, t.find(i), union_top(forest, a, b, _, top).snd);
+        have together: Together(s.find(), a, b, t.find(i), i) :=
             union_joins(made, in_a, in_b, inside, in_i).mp(again);
         by ground(Together, together, before, not_a, not_b)
     }
@@ -297,14 +297,14 @@ namespace UnionFind {
         made: Made(n, s),
         { i: ℕ },
         inside: i < n,
-    ): uf_find(uf_push(s).fst, i) = uf_find(s, i) {
+    ): s.push().fst.find(i) = s.find(i) {
         let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
         rw(-size) in inside;
         rw(find_root(push_keeps(forest), le_succ_r(_, _, inside)), find_root(forest, inside));
         grown_old(root, inside)
     }
 
-    theorem push_alone({ n: ℕ }, { s: UnionFind }, made: Made(n, s)): uf_find(uf_push(s).fst, n) = n {
+    theorem push_alone({ n: ℕ }, { s: UnionFind }, made: Made(n, s)): s.push().fst.find(n) = n {
         let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
         rw(-size);
         rw(find_root(push_keeps(forest), le_refl(Succ(s.n))));
@@ -316,19 +316,19 @@ namespace UnionFind {
         s: UnionFind, { a, b: ℕ },
         in_a: a < s.n,
         in_b: b < s.n,
-    ): uf_connected(s, a, b) ↔ uf_find(s, a) = uf_find(s, b) {
+    ): s.connected(a, b) ↔ s.find(a) = s.find(b) {
         ⟨λ yes => same_sound(_, _, both_right(_, _, yes)), λ one => {
-            have there_a: uf_inside(s, a) := leb_true(Succ(a), s.n, in_a);
-            have there_b: uf_inside(s, b) := leb_true(Succ(b), s.n, in_b);
-            have all: both(both(uf_inside(s, a), uf_inside(s, b)), same(uf_find(s, a), uf_find(s, b))) := {
+            have there_a: s.inside(a) := leb_true(Succ(a), s.n, in_a);
+            have there_b: s.inside(b) := leb_true(Succ(b), s.n, in_b);
+            have all: both(both(s.inside(a), s.inside(b)), same(s.find(a), s.find(b))) := {
                 rw(there_a, there_b, one);
-                same_self(uf_find(s, b))
+                same_self(s.find(b))
             };
             all
         }⟩
     }
 
-    theorem connected_inside(s: UnionFind, { a, b: ℕ }, h: uf_connected(s, a, b)): a < s.n ∧ b < s.n {
+    theorem connected_inside(s: UnionFind, { a, b: ℕ }, h: s.connected(a, b)): a < s.n ∧ b < s.n {
         let inside := both_left(_, _, h);
         ⟨le_of_leb(_, _, both_left(_, _, inside)), le_of_leb(_, _, both_right(_, _, inside))⟩
     }

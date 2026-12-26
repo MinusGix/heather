@@ -13,11 +13,11 @@ namespace Footprint {
     fn own(s: SpanSet) → Footprint { Footprint::mk(s, λ(x: ℕ) => false) }
 
     fn join(f, g: Footprint) → Footprint {
-        Footprint::mk(span_set_union(f.spans, g.spans), λ(x: ℕ) => either(either(f.clash(x), g.clash(x)), both(span_set_has(f.spans, x), span_set_has(g.spans, x))))
+        Footprint::mk(f.spans.union(g.spans), λ(x: ℕ) => either(either(f.clash(x), g.clash(x)), both(f.spans.has(x), g.spans.has(x))))
     }
 
     fn Same(f, g: Footprint) → Sort {
-        ∀ x: ℕ, f.clash(x) = g.clash(x) ∧ span_set_has(f.spans, x) = span_set_has(g.spans, x)
+        ∀ x: ℕ, f.clash(x) = g.clash(x) ∧ f.spans.has(x) = g.spans.has(x)
     }
 
     fn Valid(f: Footprint) → Sort { ∀ x: ℕ, f.clash(x) = false }
@@ -26,11 +26,11 @@ namespace Footprint {
         f, g: Footprint,
         h: f.join(g).Valid(),
         x: ℕ,
-        hf: span_set_has(f.spans, x),
-        hg: span_set_has(g.spans, x),
+        hf: f.spans.has(x),
+        hg: g.spans.has(x),
     ): Empty {
         let clear :=
-            Bool::or_false_parts(either(f.clash(x), g.clash(x)), both(span_set_has(f.spans, x), span_set_has(g.spans, x)), h(x));
+            Bool::or_false_parts(either(f.clash(x), g.clash(x)), both(f.spans.has(x), g.spans.has(x)), h(x));
         impossible_tf(cong_args(both, hf, hg).symm.trans(clear.right))
     }
 
@@ -43,7 +43,7 @@ namespace Footprint {
             let e := h.holds_l(x);
             let clashes := cong(λ(b: Bool) => either(b, h.right.clash(x)), h.left.clash(x), false, e.left);
             let overlap :=
-                cong(λ(b: Bool) => both(b, span_set_has(h.right.spans, x)), span_set_has(h.left.spans, x), span_set_has(t, x), e.right);
+                cong(λ(b: Bool) => both(b, h.right.spans.has(x)), h.left.spans.has(x), t.has(x), e.right);
             Eq::trans(cong_args(either, clashes, overlap), h.parts(x).left.trans(ok(x)))
         }
     }
@@ -53,7 +53,7 @@ namespace Footprint {
 struct AgreesOn<A, C>(space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), s: SpanSet, m, n: Memory<A, C>) {
     same_space: n.space = m.space,
     same_perms: n.perms = m.perms,
-    cells: ∀ x: A, span_set_has(s, nb.number(x)) → n.get(x) = m.get(x),
+    cells: ∀ x: A, s.has(nb.number(x)) → n.get(x) = m.get(x),
 }
 
 namespace Footprint {
@@ -67,7 +67,7 @@ namespace Footprint {
         a: A, { k: ℕ }, cs: [C; k],
         fits: nb.number(a) + k <= top,
         x: A,
-        out: ¬(span_has(Span::mk(nb.number(a), k), nb.number(x))),
+        out: ¬(Span::mk(nb.number(a), k).has(nb.number(x))),
     ): m.set_span(a, cs).get(x) = m.get(x) {
         let away := Numbering::outside(space, top, nb, a, k, fits, x, out);
         Memory::get_set_span_outside(m, a, cs, x, J(λ(s: Space<A>, e: space = s) => ∀ p < k, s.same(s.offset(a, p), x) = false, away, sp.symm))
@@ -79,7 +79,7 @@ namespace Footprint {
         a: A, { k: ℕ }, cs: [C; k],
         fits: nb.number(a) + k <= top,
         s: SpanSet,
-        apart: (y: ℕ) → span_has(Span::mk(nb.number(a), k), y) → span_set_has(s, y) → Empty,
+        apart: (y: ℕ) → Span::mk(nb.number(a), k).has(y) → s.has(y) → Empty,
     ): AgreesOn<A, C>(space, top, nb, s, m, m.set_span(a, cs)) {
         AgreesOn::mk(Refl(), Refl(), λ x hx => store_outside(space, top, nb, m, sp, a, cs, fits, x, λ hin => apart(nb.number(x), hin, hx)))
     }
@@ -91,7 +91,7 @@ namespace Footprint {
         a: A, { k: ℕ }, cs: [C; k],
         fits: nb.number(a) + k <= top,
         t: SpanSet,
-        inside: ∀ y: ℕ, span_has(Span::mk(nb.number(a), k), y) → span_set_has(t, y),
+        inside: ∀ y: ℕ, Span::mk(nb.number(a), k).has(y) → t.has(y),
         g: Footprint,
         composed: own(t).join(g).Valid(),
         Q: Memory<A, C> → Sort,
@@ -107,7 +107,7 @@ namespace Footprint {
         a: A, { k: ℕ }, cs: [C; k],
         fits: nb.number(a) + k <= top,
         t: SpanSet,
-        inside: ∀ y: ℕ, span_has(Span::mk(nb.number(a), k), y) → span_set_has(t, y),
+        inside: ∀ y: ℕ, Span::mk(nb.number(a), k).has(y) → t.has(y),
         P: Footprint → Sort, r: Footprint,
         ok: r.Valid(),
         h: Sep<Footprint>(Same, join, λ(f: Footprint) => f.Same(own(t)), P, r), Q: Memory<A, C> → Sort,

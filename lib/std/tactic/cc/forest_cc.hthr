@@ -56,11 +56,11 @@ fn forest_projection(g: CCGraph, c1, c2, field: ℕ) → Option<ℕ × ℕ> {
 fn forest_given(e: ProofEdge, h: HGEq) → Bool { both(same(e.arg_b, 0), forest_oriented(e, h.lhs, h.rhs)) }
 
 fn forest_apps(u: UnionFind, e: ProofEdge, a, b: HGNode) → Bool {
-    both(forest_oriented(e, e.arg_a, e.arg_b), both(both(same(a.kind, 1), same(b.kind, 1)), both(uf_connected(u, a.left, b.left), uf_connected(u, a.right, b.right))))
+    both(forest_oriented(e, e.arg_a, e.arg_b), both(both(same(a.kind, 1), same(b.kind, 1)), both(u.connected(a.left, b.left), u.connected(a.right, b.right))))
 }
 
 fn forest_inject(u: UnionFind, e: ProofEdge, c: ℕ, q: ℕ × ℕ) → Bool {
-    both(uf_connected(u, e.arg_a, c), forest_oriented(e, q.fst, q.snd))
+    both(u.connected(e.arg_a, c), forest_oriented(e, q.fst, q.snd))
 }
 
 fn forest_check_apps(g: CCGraph, u: UnionFind, e: ProofEdge, a: HGNode) → Bool {
@@ -94,7 +94,7 @@ fn forest_pass_with(join: ForestJoin, g: CCGraph, es: List<ProofEdge>, p: Forest
         [] => Some(p),
         [e, ..rest] with (ih) => {
             let u := p.index.current.forest;
-            match both(both(uf_inside(u, e.u), uf_inside(u, e.v)), neg(uf_connected(u, e.u, e.v))) {
+            match both(both(u.inside(e.u), u.inside(e.v)), neg(u.connected(e.u, e.v))) {
                 false => None,
                 true => match forest_ready(g, p.index, e) {
                     true => ih(ForestPass::mk(join(p.index, e), p.pending, true)),

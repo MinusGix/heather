@@ -108,36 +108,13 @@ theorem List::prefix_ext<A>(n: ℕ, xs, ys: List<A>, agree: ∀ k < n, xs.get(k)
 }
 
 // Numeric facts used by the footprint proofs.
-theorem Span::covers(s: Span, k: ℕ, lo: s.base <= k, hi: k < s.base + s.len): span_has(s, k) {
+theorem Span::covers(s: Span, k: ℕ, lo: s.base <= k, hi: k < s.base + s.len): s.has(k) {
     Bool::and_true_of(leb(s.base, k), leb(Succ(k), s.base + s.len), leb_true(s.base, k, lo), leb_true(Succ(k), s.base + s.len, hi))
 }
 
-theorem Span::bounds(s: Span, k: ℕ, h: span_has(s, k)): s.base <= k ∧ k < s.base + s.len {
+theorem Span::bounds(s: Span, k: ℕ, h: s.has(k)): s.base <= k ∧ k < s.base + s.len {
     let e := Bool::and_true_split(leb(s.base, k), leb(Succ(k), s.base + s.len), h);
     ⟨le_of_leb(s.base, k, e.left), le_of_leb(Succ(k), s.base + s.len, e.right)⟩
-}
-
-theorem span_empty_at(lo, n, k: ℕ, a: lo <= k, b: k < lo + n, c: n <= 0): Empty { by omega }
-
-theorem Span::apart_sound(s, t: Span, verdict: span_apart(s, t)): SpanDisjoint(s, t) {
-    let d :=
-        Bool::or_true_split(either(leb(s.len, 0), leb(t.len, 0)), either(leb(span_end(s), t.base), leb(span_end(t), s.base)), verdict);
-    λ(k: ℕ, p: span_has(s, k), q: span_has(t, k)) => {
-        let x := Span::bounds(s, k, p);
-        let y := Span::bounds(t, k, q);
-        match d {
-            Inl(e) => match Bool::or_true_split(leb(s.len, 0), leb(t.len, 0), e) {
-                Inl(a) => span_empty_at(s.base, s.len, k, x.left, x.right, le_of_leb(s.len, 0, a)),
-                Inr(a) => span_empty_at(t.base, t.len, k, y.left, y.right, le_of_leb(t.len, 0, a)),
-            },
-            Inr(e) => match Bool::or_true_split(leb(span_end(s), t.base), leb(span_end(t), s.base), e) {
-                Inl(a) =>
-                    excludes_le(k, span_end(s), x.right, le_trans(span_end(s), t.base, k, le_of_leb(span_end(s), t.base, a), y.left)),
-                Inr(a) =>
-                    excludes_le(k, span_end(t), y.right, le_trans(span_end(t), s.base, k, le_of_leb(span_end(t), s.base, a), x.left)),
-            },
-        }
-    }
 }
 
 theorem run_offset(k, lo: ℕ): lo <= k → lo + index_sub(k, lo) = k {
@@ -183,7 +160,7 @@ theorem List::put_window_at<A>(
 
 theorem List::put_window_out<A>(
     xs: List<A>, lo: ℕ, ys: List<A>, k: ℕ,
-    out: ¬(span_has(Span::mk(lo, ys.len()), k)),
+    out: ¬(Span::mk(lo, ys.len()).has(k)),
     fits: lo + ys.len() <= xs.len(),
 ): xs.put_window(lo, ys).get(k) = xs.get(k) {
     let front := len_take(xs, lo, le_of_add_le(lo, ys.len(), xs.len(), fits));
@@ -204,13 +181,13 @@ theorem List::put_window_out<A>(
 }
 
 // A footprint controls reads, writes and preservation outside the span.
-fn List::Agree<A>(xs, ys: List<A>, s: Span) → Sort { (k: ℕ) → span_has(s, k) → xs.get(k) = ys.get(k) }
+fn List::Agree<A>(xs, ys: List<A>, s: Span) → Sort { (k: ℕ) → s.has(k) → xs.get(k) = ys.get(k) }
 
 struct PathIn<A, V>(p: Path<List<A>, V>, span: Span) {
     shape: (xs: List<A>) → (v: V) → p.set(xs, v).len() = xs.len(),
-    frame: (xs: List<A>) → (v: V) → (k: ℕ) → ¬(span_has(span, k)) → p.set(xs, v).get(k) = xs.get(k),
+    frame: (xs: List<A>) → (v: V) → (k: ℕ) → ¬(span.has(k)) → p.set(xs, v).get(k) = xs.get(k),
     reads: (xs, ys: List<A>) → xs.len() = ys.len() → xs.Agree(ys, span) → p.get(xs) = p.get(ys),
-    writes: (xs, ys: List<A>) → (v: V) → xs.len() = ys.len() → xs.Agree(ys, span) → (k: ℕ) → span_has(span, k) → p.set(xs, v).get(k) = p.set(ys, v).get(k),
+    writes: (xs, ys: List<A>) → (v: V) → xs.len() = ys.len() → xs.Agree(ys, span) → (k: ℕ) → span.has(k) → p.set(xs, v).get(k) = p.set(ys, v).get(k),
 }
 
 fn Path::elem<A>(i: ℕ) → Path<List<A>, A> {
@@ -250,15 +227,15 @@ theorem Path::elem_inside<A>(i: ℕ, xs: List<A>, valid: Path::elem<A>(i).Valid(
 
 theorem span_unit_at(i, k: ℕ, a: i <= k, b: k < i + 1): k = i { by omega }
 
-theorem Span::single(i, k: ℕ, h: span_has(Span::mk(i, 1), k)): k = i {
+theorem Span::single(i, k: ℕ, h: Span::mk(i, 1).has(k)): k = i {
     let b := Span::bounds(Span::mk(i, 1), k, h);
     span_unit_at(i, k, b.left, b.right)
 }
 
-theorem Span::here(i: ℕ): span_has(Span::mk(i, 1), i) { Span::covers(Span::mk(i, 1), i, le_refl(i), lt_succ_self(i)) }
+theorem Span::here(i: ℕ): Span::mk(i, 1).has(i) { Span::covers(Span::mk(i, 1), i, le_refl(i), lt_succ_self(i)) }
 
 theorem Path::elem_in<A>(i: ℕ): PathIn<A, A>(Path::elem<A>(i), Span::mk(i, 1)) {
-    PathIn::mk(λ xs v => len_update(xs, i, λ(x: A) => v), λ xs v k out => nth_update_other(xs, i, λ(x: A) => v, k, λ(e: k = i) => out(cong_fn(span_has(Span::mk(i, 1)), e).trans(Span::here(i)))), λ xs ys l agree => agree(i, Span::here(i)), λ xs ys v l agree k h => {
+    PathIn::mk(λ xs v => len_update(xs, i, λ(x: A) => v), λ xs v k out => nth_update_other(xs, i, λ(x: A) => v, k, λ(e: k = i) => out(cong_fn(Span::mk(i, 1).has(), e).trans(Span::here(i)))), λ xs ys l agree => agree(i, Span::here(i)), λ xs ys v l agree k h => {
         let e := Span::single(i, k, h);
         cong_fn(xs.update(i, λ(x: A) => v).get(), e).trans(List::nth_update_const(xs, i, v).trans(cong_fn(map_option<A, A>(λ(a: A) => v), agree(i, Span::here(i))).trans(cong_fn(ys.update(i, λ(x: A) => v).get(), e).trans(List::nth_update_const(ys, i, v)).symm)))
     })
@@ -410,13 +387,13 @@ theorem Path::window_laws<A>(lo, n: ℕ): PathLaws<List<A>, [A; n]>(Path::window
 
 theorem List::put_run_frame<A>(
     xs: List<A>, lo, n: ℕ, v: [A; n], k: ℕ,
-    out: ¬(span_has(Span::mk(lo, n), k)),
+    out: ¬(Span::mk(lo, n).has(k)),
 ): xs.put_run(lo, n, v).get(k) = xs.get(k) {
     match lt_or_ge(xs.len(), lo + n) {
         Inl(p) => cong_fn(λ(ys: List<A>) => ys.get(k), List::put_run_past(xs, lo, n, v, p)),
         Inr(h) => {
             let e := v.len_value;
-            cong_fn(λ(ys: List<A>) => ys.get(k), List::put_run_fits(xs, lo, n, v, h)).trans(List::put_window_out(xs, lo, v.value, k, λ(a: span_has(Span::mk(lo, v.value.len()), k)) => out(Eq::trans(cong_fn(λ(m: ℕ) => span_has(Span::mk(lo, m), k), e), a)), le_cast(lo + n, lo + v.value.len(), xs.len(), xs.len(), cong_fn(λ(m: ℕ) => lo + m, e), Refl(), h)))
+            cong_fn(λ(ys: List<A>) => ys.get(k), List::put_run_fits(xs, lo, n, v, h)).trans(List::put_window_out(xs, lo, v.value, k, λ(a: Span::mk(lo, v.value.len()).has(k)) => out(Eq::trans(cong_fn(λ(m: ℕ) => Span::mk(lo, m).has(k), e), a)), le_cast(lo + n, lo + v.value.len(), xs.len(), xs.len(), cong_fn(λ(m: ℕ) => lo + m, e), Refl(), h)))
         },
     }
 }
@@ -436,7 +413,7 @@ theorem List::run_reads<A>(
 
 theorem List::put_run_at<A>(
     xs: List<A>, lo, n: ℕ, v: [A; n], k: ℕ,
-    at: span_has(Span::mk(lo, n), k),
+    at: Span::mk(lo, n).has(k),
     fits: lo + n <= xs.len(),
 ): xs.put_run(lo, n, v).get(k) = v.value.get(index_sub(k, lo)) {
     let b := Span::bounds(Span::mk(lo, n), k, at);
@@ -448,7 +425,7 @@ theorem List::run_writes<A>(
     e: xs.len() = ys.len(),
     agree: xs.Agree(ys, Span::mk(lo, n)),
     k: ℕ,
-    at: span_has(Span::mk(lo, n), k),
+    at: Span::mk(lo, n).has(k),
 ): xs.put_run(lo, n, v).get(k) = ys.put_run(lo, n, v).get(k) {
     match lt_or_ge(xs.len(), lo + n) {
         Inl(p) =>
@@ -478,7 +455,7 @@ theorem PathIn::then_frame<A, V, W>(
     p: Path<List<A>, V>, q: Path<V, W>, sp: Span,
     pin: PathIn<A, V>(p, sp),
     xs: List<A>, w: W, k: ℕ,
-    out: ¬(span_has(sp, k)),
+    out: ¬(sp.has(k)),
 ): (o: Option<V>) → p.get(xs) = o → p.then(q).set(xs, w).get(k) = xs.get(k) {
     λ o => match o {
         Some(a) =>
@@ -494,7 +471,7 @@ theorem PathIn::then_writes<A, V, W>(
     len: xs.len() = ys.len(),
     agree: xs.Agree(ys, sp),
     k: ℕ,
-    at: span_has(sp, k),
+    at: sp.has(k),
 ): (o: Option<V>) → p.get(xs) = o → p.get(ys) = o → p.then(q).set(xs, w).get(k) = p.then(q).set(ys, w).get(k) {
     λ o => match o {
         Some(a) =>
@@ -537,13 +514,13 @@ theorem PathIn::commute_at<A, V, W>(
 ): p.set(q.set(xs, b), a).get(k) = q.set(p.set(xs, a), b).get(k) {
     let qb := q.set(xs, b);
     let pa := p.set(xs, a);
-    match span_has(sp, k).eq_dec(true) {
+    match sp.has(k).eq_dec(true) {
         Inl(inp) => {
             let left :=
-                pin.writes(qb, xs, a, qin.shape(xs, b), PathIn::agree_apart(qin, sp, span_disjoint_symm(sp, sq, d), xs, b), k, inp);
+                pin.writes(qb, xs, a, qin.shape(xs, b), PathIn::agree_apart(qin, sp, sp.disjoint_symm(sq, d), xs, b), k, inp);
             left.trans(qin.frame(pa, b, k, λ inq => d(k, inp, inq)).symm)
         },
-        Inr(outp) => match span_has(sq, k).eq_dec(true) {
+        Inr(outp) => match sq.has(k).eq_dec(true) {
             Inl(inq) => {
                 let right := qin.writes(pa, xs, b, pin.shape(xs, a), PathIn::agree_apart(pin, sq, d, xs, a), k, inq);
                 pin.frame(qb, a, k, outp).trans(right.symm)
@@ -561,7 +538,7 @@ theorem PathIn::apart<A, V, W>(
     qin: PathIn<A, W>(q, sq),
     d: SpanDisjoint(sp, sq),
 ): PathApart<List<A>, V, W>(p, q) {
-    PathApart::mk(λ xs b => pin.reads(q.set(xs, b), xs, qin.shape(xs, b), PathIn::agree_apart(qin, sp, span_disjoint_symm(sp, sq, d), xs, b)), λ xs a => qin.reads(p.set(xs, a), xs, pin.shape(xs, a), PathIn::agree_apart(pin, sq, d, xs, a)), λ xs a b => {
+    PathApart::mk(λ xs b => pin.reads(q.set(xs, b), xs, qin.shape(xs, b), PathIn::agree_apart(qin, sp, sp.disjoint_symm(sq, d), xs, b)), λ xs a => qin.reads(p.set(xs, a), xs, pin.shape(xs, a), PathIn::agree_apart(pin, sq, d, xs, a)), λ xs a b => {
         let l1 := pin.shape(q.set(xs, b), a).trans(qin.shape(xs, b));
         let l2 := qin.shape(p.set(xs, a), b).trans(pin.shape(xs, a));
         ext_nth(p.set(q.set(xs, b), a), q.set(p.set(xs, a), b), l1.trans(l2.symm), λ k hk => PathIn::commute_at(pin, qin, d, xs, a, b, k))
@@ -573,7 +550,7 @@ theorem PathIn::apart_sound<A, V, W>(
     { p: Path<List<A>, V> }, { q: Path<List<A>, W> }, { sp, sq: Span },
     pin: PathIn<A, V>(p, sp),
     qin: PathIn<A, W>(q, sq),
-    verdict: span_apart(sp, sq),
+    verdict: sp.apart(sq),
 ): PathApart<List<A>, V, W>(p, q) {
     PathIn::apart(pin, qin, Span::apart_sound(sp, sq, verdict))
 }
@@ -642,7 +619,7 @@ theorem Path::split_reads<A>(k, m: ℕ, xs: List<A>, e: xs.len() = k + m, l: [A;
 }
 
 // Overlap is observable at the second element of the first window.
-theorem Path::overlap_verdict(): span_apart(Span::mk(0, 2), Span::mk(1, 2)) = false { Refl() }
+theorem Path::overlap_verdict(): Span::mk(0, 2).apart(Span::mk(1, 2)) = false { Refl() }
 
 theorem Path::overlap_not_apart(): ¬PathApart<List<ℕ>, [ℕ; 2], [ℕ; 2]>(Path::window<ℕ>(0, 2), Path::window<ℕ>(1, 2)) {
     λ apart => {

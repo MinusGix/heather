@@ -55,7 +55,7 @@ namespace IncrementalCC {
     theorem history_visit<R>(s: IncrementalCC<R>, derive: CCCong → R, i: ℕ):
         cc_history(cc_visit(s, derive, i)) = cc_history(s)
     {
-        let find := uf_find(s.uf());
+        let find := s.uf().find();
         match is: s.tables.app(i) {
             None => {
                 rw(visit_unknown(s, derive, i, is));
@@ -99,18 +99,18 @@ namespace IncrementalCC {
         history_rounds(Succ(s.uf().n), derive, s)
     }
 
-    theorem app_inside<R>(s: IncrementalCC<R>, a, b: ℕ, inside: both(uf_inside(s.uf(), a), uf_inside(s.uf(), b))):
+    theorem app_inside<R>(s: IncrementalCC<R>, a, b: ℕ, inside: both(s.uf().inside(a), s.uf().inside(b))):
         ∃ u: IncrementalCC<R>, cc_push_app(s, a, b) = Some((u, s.uf().n)) ∧ cc_history(u) = cc_history(s)
     {
         let f := s.uf();
-        ⟨IncrementalCC::mk(buf_push(s.forest), cc_register(s.tables, f.n, CCApp::mk(a, b), uf_find(f, a), uf_find(f, b)), s.saved), by ground(cc_push_app, inside), Refl()⟩
+        ⟨IncrementalCC::mk(buf_push(s.forest), cc_register(s.tables, f.n, CCApp::mk(a, b), f.find(a), f.find(b)), s.saved), by ground(cc_push_app, inside), Refl()⟩
     }
 
     theorem history_app<R>(
         { s, t: IncrementalCC<R> }, { a, b, i: ℕ },
         made: cc_push_app(s, a, b) = Some((t, i)),
     ): cc_history(t) = cc_history(s) {
-        match inside: both(uf_inside(s.uf(), a), uf_inside(s.uf(), b)) {
+        match inside: both(s.uf().inside(a), s.uf().inside(b)) {
             true => {
                 let ⟨u, made_u, same⟩ := app_inside(s, a, b, inside);
                 have one: (u, s.uf().n) = (t, i) := Option::some_inj(_, _, Eq::trans(made_u, made));

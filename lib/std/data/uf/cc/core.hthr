@@ -73,10 +73,10 @@ fn cc_register(t: CCTables, id: ℕ, app: CCApp, l, r: ℕ) → CCTables {
 
 fn cc_push_app<R>(s: IncrementalCC<R>, a, b: ℕ) → Option<IncrementalCC<R> × ℕ> {
     let f := s.forest.current.forest;
-    match both(uf_inside(f, a), uf_inside(f, b)) {
+    match both(f.inside(a), f.inside(b)) {
         false => None,
         true => {
-            let t := cc_register(s.tables, f.n, CCApp::mk(a, b), uf_find(f, a), uf_find(f, b));
+            let t := cc_register(s.tables, f.n, CCApp::mk(a, b), f.find(a), f.find(b));
             Some((IncrementalCC::mk(buf_push(s.forest), t, s.saved), f.n))
         },
     }
@@ -97,9 +97,9 @@ fn cc_moved(t: CCTables, loser, winner: ℕ) → CCTables {
 // A successful union redirects the losing representative's use lists.
 fn cc_after_union<R>(s: IncrementalCC<R>, a, b: ℕ, g: BacktrackUnionFind<R>) → IncrementalCC<R> {
     let f := s.forest.current.forest;
-    let winner := uf_find(g.current.forest, a);
-    let left := uf_find(f, a);
-    let loser := choose(same(winner, left), uf_find(f, b), left);
+    let winner := g.current.forest.find(a);
+    let left := f.find(a);
+    let loser := choose(same(winner, left), f.find(b), left);
     IncrementalCC::mk(g, cc_moved(s.tables, loser, winner), s.saved)
 }
 
@@ -107,9 +107,9 @@ fn cc_after_union<R>(s: IncrementalCC<R>, a, b: ℕ, g: BacktrackUnionFind<R>) �
 // Build its proof tree once, together with the two redirected use lists.
 fn cc_join<R>(s: IncrementalCC<R>, a, b: ℕ, reason: R) → IncrementalCC<R> {
     let v := s.forest.current;
-    let g := uf_union(v.forest, a, b);
+    let g := v.forest.union(a, b);
     let tree := UfBridge(buf_proof(v, a), UfEdge::mk(a, b, reason), buf_proof(v, b));
-    let trees := v.trees.update(uf_find(g, a), λ(old: ProofTree<R>) => tree);
+    let trees := v.trees.update(g.find(a), λ(old: ProofTree<R>) => tree);
     cc_after_union(s, a, b, BacktrackUnionFind::mk(UfImage::mk(g, trees), s.forest.saved))
 }
 
@@ -121,7 +121,7 @@ fn cc_union_if<R>(s: IncrementalCC<R>, a, b: ℕ, reason: R, link: Bool) → Inc
 }
 
 fn cc_link_needed(f: UnionFind, a, b: ℕ) → Bool {
-    both(both(uf_inside(f, a), uf_inside(f, b)), neg(uf_connected(f, a, b)))
+    both(both(f.inside(a), f.inside(b)), neg(f.connected(a, b)))
 }
 
 fn cc_union<R>(s: IncrementalCC<R>, a, b: ℕ, reason: R) → IncrementalCC<R> {
@@ -129,7 +129,7 @@ fn cc_union<R>(s: IncrementalCC<R>, a, b: ℕ, reason: R) → IncrementalCC<R> {
 }
 
 fn cc_matches(f: UnionFind, x, y: CCApp) → Bool {
-    both(uf_connected(f, x.fn_id, y.fn_id), uf_connected(f, x.arg, y.arg))
+    both(f.connected(x.fn_id, y.fn_id), f.connected(x.arg, y.arg))
 }
 
 fn cc_merge_apps<R>(s: IncrementalCC<R>, derive: CCCong → R, a, b: ℕ) → IncrementalCC<R> {
@@ -158,8 +158,8 @@ fn cc_visit<R>(s: IncrementalCC<R>, derive: CCCong → R, id: ℕ) → Increment
     match nat_map_get(t.apps, id) {
         None => s,
         Some(x) => {
-            let l := uf_find(f, x.fn_id);
-            let r := uf_find(f, x.arg);
+            let l := f.find(x.fn_id);
+            let r := f.find(x.arg);
             match nat_map_get(cc_sig_row(t, l), r) {
                 None => s with { tables = cc_index(t, l, r, id) },
                 Some(i) => choose(same(id, i), s, cc_merge_apps(s, derive, id, i)),

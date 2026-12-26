@@ -10,7 +10,7 @@ import std::num;
 import std::loop;
 import std::core::condition;
 import std::data::list::written::{ nth_take };
-import std::data::tree::seg_tree::{ seg_take_all };
+import std::data::tree::seg_tree::{ SegTree::take_all };
 import std::memory::lists;
 import std::memory::middle;
 import std::memory::slots;
@@ -310,7 +310,7 @@ namespace RawVec<A> {
             cong(Vec::mk, _, _, v.view_first(n, at_most_that(fewer)))
         } else {
             have ⟨long, _⟩ := v.all_there;
-            cong(Vec::mk, _, _, seg_take_all(v.view().items, n, by omega).symm)
+            cong(Vec::mk, _, _, SegTree::take_all(v.view().items, n, by omega).symm)
         }
     }
 

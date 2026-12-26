@@ -61,7 +61,7 @@ export import self::hash::xor_filter;
 fn tier2_values() → List<ℕ> { [1, 2, 4] }
 
 theorem tier2_range_sum():
-    seg_query(add, 0, seg_from_list(add, 0, tier2_values()), 0, 2) = FenwickTree::of(tier2_values()).prefix(2)
+    SegTree::query(add, 0, SegTree::from_list(add, 0, tier2_values()), 0, 2) = FenwickTree::of(tier2_values()).prefix(2)
 {
     Refl()
 }
@@ -72,7 +72,7 @@ theorem tier2_store_reuse():
     Refl()
 }
 
-theorem tier2_union_chain(): uf_connected(uf_union(uf_union(uf_new(3), 0, 1), 1, 2), 0, 2) { Refl() }
+theorem tier2_union_chain(): UnionFind::new(3).union(0, 1).union(1, 2).connected(0, 2) { Refl() }
 
 fn tier2_graph() → EGraph<ℕ, ℕ> {
     let a := eg_fresh(eg_empty<ℕ, ℕ>, 1, []);

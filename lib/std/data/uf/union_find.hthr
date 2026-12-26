@@ -7,21 +7,21 @@ struct UnionFind {
     comps: ℕ,
 }
 
-fn uf_new(n: ℕ) → UnionFind { UnionFind::mk(n, count_from(0, n), List::replicate(n, 0), n) }
+fn UnionFind::new(n: ℕ) → UnionFind { UnionFind::mk(n, count_from(0, n), List::replicate(n, 0), n) }
 
-fn uf_push(s: UnionFind) → UnionFind × ℕ {
+fn UnionFind::push(s: UnionFind) → UnionFind × ℕ {
     (UnionFind::mk(Succ(s.n), s.parent ++ [s.n], s.rank ++ [0], Succ(s.comps)), s.n)
 }
 
-fn uf_read(xs: List<ℕ>, i: ℕ) → ℕ { xs.get(i).unwrap_or(0) }
+fn UnionFind::read(xs: List<ℕ>, i: ℕ) → ℕ { xs.get(i).unwrap_or(0) }
 
-fn uf_set(xs: List<ℕ>, i, x: ℕ) → List<ℕ> { xs.update(i, λ(v: ℕ) => x) }
+fn UnionFind::set(xs: List<ℕ>, i, x: ℕ) → List<ℕ> { xs.update(i, λ(v: ℕ) => x) }
 
-fn uf_walk(fuel: ℕ, ps: List<ℕ>, i: ℕ) → ℕ {
+fn UnionFind::walk(fuel: ℕ, ps: List<ℕ>, i: ℕ) → ℕ {
     match fuel generalizing (i) {
         0 => i,
         k + 1 with (ih) => {
-            let p := uf_read(ps, i);
+            let p := UnionFind::read(ps, i);
             match same(i, p) {
                 true => i,
                 false => ih(p),
@@ -30,76 +30,76 @@ fn uf_walk(fuel: ℕ, ps: List<ℕ>, i: ℕ) → ℕ {
     }
 }
 
-fn uf_find(s: UnionFind, i: ℕ) → ℕ { uf_walk(s.n, s.parent, i) }
+fn UnionFind::find(s: UnionFind, i: ℕ) → ℕ { UnionFind::walk(s.n, s.parent, i) }
 
-fn uf_inside(s: UnionFind, i: ℕ) → Bool { leb(Succ(i), s.n) }
+fn UnionFind::inside(s: UnionFind, i: ℕ) → Bool { leb(Succ(i), s.n) }
 
-fn uf_connected(s: UnionFind, a, b: ℕ) → Bool {
-    both(both(uf_inside(s, a), uf_inside(s, b)), same(uf_find(s, a), uf_find(s, b)))
+fn UnionFind::connected(s: UnionFind, a, b: ℕ) → Bool {
+    both(both(s.inside(a), s.inside(b)), same(s.find(a), s.find(b)))
 }
 
-fn uf_compress(fuel: ℕ, ps: List<ℕ>, i: ℕ) → List<ℕ> × ℕ {
+fn UnionFind::compress(fuel: ℕ, ps: List<ℕ>, i: ℕ) → List<ℕ> × ℕ {
     match fuel generalizing (i) {
         0 => (ps, i),
         k + 1 with (ih) => {
-            let p := uf_read(ps, i);
+            let p := UnionFind::read(ps, i);
             match same(i, p) {
                 true => (ps, i),
                 false => {
                     let r := ih(p);
-                    (uf_set(r.fst, i, r.snd), r.snd)
+                    (UnionFind::set(r.fst, i, r.snd), r.snd)
                 },
             }
         },
     }
 }
 
-fn uf_find_compress(s: UnionFind, i: ℕ) → UnionFind × ℕ {
-    let r := uf_compress(s.n, s.parent, i);
+fn UnionFind::find_compress(s: UnionFind, i: ℕ) → UnionFind × ℕ {
+    let r := UnionFind::compress(s.n, s.parent, i);
     (s with { parent = r.fst }, r.snd)
 }
 
-fn uf_attach(s: UnionFind, loser, winner: ℕ, bump: Bool) → UnionFind {
-    let ranks := choose(bump, uf_set(s.rank, winner, Succ(uf_read(s.rank, winner))), s.rank);
-    UnionFind::mk(s.n, uf_set(s.parent, loser, winner), ranks, s.comps.pred())
+fn UnionFind::attach(s: UnionFind, loser, winner: ℕ, bump: Bool) → UnionFind {
+    let ranks := choose(bump, UnionFind::set(s.rank, winner, Succ(UnionFind::read(s.rank, winner))), s.rank);
+    UnionFind::mk(s.n, UnionFind::set(s.parent, loser, winner), ranks, s.comps.pred())
 }
 
-fn uf_link_distinct(s: UnionFind, a, b: ℕ) → UnionFind {
-    let x := uf_read(s.rank, a);
-    let y := uf_read(s.rank, b);
-    choose(leb(Succ(x), y), uf_attach(s, a, b, false), uf_attach(s, b, a, same(x, y)))
+fn UnionFind::link_distinct(s: UnionFind, a, b: ℕ) → UnionFind {
+    let x := UnionFind::read(s.rank, a);
+    let y := UnionFind::read(s.rank, b);
+    choose(leb(Succ(x), y), s.attach(a, b, false), s.attach(b, a, same(x, y)))
 }
 
-fn uf_link(s: UnionFind, a, b: ℕ) → UnionFind { choose(same(a, b), s, uf_link_distinct(s, a, b)) }
+fn UnionFind::link(s: UnionFind, a, b: ℕ) → UnionFind { choose(same(a, b), s, s.link_distinct(a, b)) }
 
-fn uf_union(s: UnionFind, a, b: ℕ) → UnionFind {
-    match both(uf_inside(s, a), uf_inside(s, b)) {
+fn UnionFind::union(s: UnionFind, a, b: ℕ) → UnionFind {
+    match both(s.inside(a), s.inside(b)) {
         false => s,
         true => {
-            let u := uf_find_compress(s, a);
-            let v := uf_find_compress(u.fst, b);
-            uf_link(v.fst, u.snd, v.snd)
+            let u := s.find_compress(a);
+            let v := u.fst.find_compress(b);
+            v.fst.link(u.snd, v.snd)
         },
     }
 }
 
-theorem uf_link_same(s: UnionFind, a: ℕ): uf_link(s, a, a) = s {
-    cong(λ(t: Bool) => choose(t, s, uf_link_distinct(s, a, a)), same(a, a), true, data_same_self(a))
+theorem UnionFind::link_same(s: UnionFind, a: ℕ): s.link(a, a) = s {
+    cong(λ(t: Bool) => choose(t, s, s.link_distinct(a, a)), same(a, a), true, data_same_self(a))
 }
 
-theorem uf_connected_refl(s: UnionFind, a: ℕ, h: uf_inside(s, a)): uf_connected(s, a, a) {
-    binary(both, both(uf_inside(s, a), uf_inside(s, a)), true, same(uf_find(s, a), uf_find(s, a)), true, binary(both, uf_inside(s, a), true, uf_inside(s, a), true, h, h), data_same_self(uf_find(s, a)))
+theorem UnionFind::connected_refl(s: UnionFind, a: ℕ, h: s.inside(a)): s.connected(a, a) {
+    binary(both, both(s.inside(a), s.inside(a)), true, same(s.find(a), s.find(a)), true, binary(both, s.inside(a), true, s.inside(a), true, h, h), data_same_self(s.find(a)))
 }
 
-theorem uf_push_components(s: UnionFind): uf_push(s).fst.comps = Succ(s.comps) { Refl() }
+theorem UnionFind::push_components(s: UnionFind): s.push().fst.comps = Succ(s.comps) { Refl() }
 
-theorem uf_new_size(n: ℕ): uf_new(n).parent.len() = n { len_count_from(0, n) }
+theorem UnionFind::new_size(n: ℕ): UnionFind::new(n).parent.len() = n { len_count_from(0, n) }
 
-theorem uf_join_pair: uf_connected(uf_union(uf_new(2), 0, 1), 0, 1) { Refl() }
+theorem UnionFind::join_pair: UnionFind::new(2).union(0, 1).connected(0, 1) { Refl() }
 
-theorem uf_walk_step(stop: Bool, ps: List<ℕ>, i, next: ℕ, q: List<ℕ> × ℕ, h: q.snd = next): (match stop {
+theorem UnionFind::walk_step(stop: Bool, ps: List<ℕ>, i, next: ℕ, q: List<ℕ> × ℕ, h: q.snd = next): (match stop {
     true => (ps, i),
-    false => (uf_set(q.fst, i, q.snd), q.snd),
+    false => (UnionFind::set(q.fst, i, q.snd), q.snd),
 }).snd = (match stop {
     true => i,
     false => next,
@@ -110,103 +110,115 @@ theorem uf_walk_step(stop: Bool, ps: List<ℕ>, i, next: ℕ, q: List<ℕ> × �
     }
 }
 
-theorem uf_compress_root(fuel: ℕ, ps: List<ℕ>, i: ℕ): uf_compress(fuel, ps, i).snd = uf_walk(fuel, ps, i) {
+theorem UnionFind::compress_root(fuel: ℕ, ps: List<ℕ>, i: ℕ):
+    UnionFind::compress(fuel, ps, i).snd = UnionFind::walk(fuel, ps, i)
+{
     match fuel generalizing (i) {
         0 => Refl(),
         k + 1 with (ih) =>
-            uf_walk_step(same(i, uf_read(ps, i)), ps, i, uf_walk(k, ps, uf_read(ps, i)), uf_compress(k, ps, uf_read(ps, i)), ih(uf_read(ps, i))),
+            UnionFind::walk_step(same(i, UnionFind::read(ps, i)), ps, i, UnionFind::walk(k, ps, UnionFind::read(ps, i)), UnionFind::compress(k, ps, UnionFind::read(ps, i)), ih(UnionFind::read(ps, i))),
     }
 }
 
 // A shortcut may replace an edge by any path. This single induction
 // covers semantic labels, bounds and the rank order.
-fn UFEdges(ps: List<ℕ>, r: ℕ → ℕ → Sort) → Sort { (i: ℕ) → r(i, uf_read(ps, i)) }
+fn UFEdges(ps: List<ℕ>, r: ℕ → ℕ → Sort) → Sort { (i: ℕ) → r(i, UnionFind::read(ps, i)) }
 
 fn UFParents<A>(ps: List<ℕ>, den: ℕ → A) → Sort { UFEdges(ps, λ(i, j: ℕ) => den(i) = den(j)) }
 
-theorem uf_read_set(ps: List<ℕ>, i, v: ℕ, h: i < ps.len()): uf_read(uf_set(ps, i, v), i) = v {
+theorem UnionFind::read_set(ps: List<ℕ>, i, v: ℕ, h: i < ps.len()): UnionFind::read(UnionFind::set(ps, i, v), i) = v {
     cong_fn(λ(o: Option<ℕ>) => o.unwrap_or(0), nth_update_here(ps, i, λ(x: ℕ) => v, at(ps, i, h), at_nth(ps, i, h)))
 }
 
-theorem uf_read_other(ps: List<ℕ>, i, v, j: ℕ, h: j = i → Empty): uf_read(uf_set(ps, i, v), j) = uf_read(ps, j) {
+theorem UnionFind::read_other(ps: List<ℕ>, i, v, j: ℕ, h: j = i → Empty):
+    UnionFind::read(UnionFind::set(ps, i, v), j) = UnionFind::read(ps, j)
+{
     cong_fn(λ(o: Option<ℕ>) => o.unwrap_or(0), nth_update_other(ps, i, λ(x: ℕ) => v, j, h))
 }
 
-theorem uf_set_here(
+theorem UnionFind::set_here(
     ps: List<ℕ>, i, v: ℕ, r: ℕ → ℕ → Sort,
     h: UFEdges(ps, r),
     e: r(i, v),
-): r(i, uf_read(uf_set(ps, i, v), i)) {
+): r(i, UnionFind::read(UnionFind::set(ps, i, v), i)) {
     match lt_or_ge(i, ps.len()) {
-        Inl(u) => J(λ(a: ℕ, p: v = a) => r(i, a), e, nflip(uf_read_set(ps, i, v, u))),
-        Inr(u) => J(λ(xs: List<ℕ>, p: ps = xs) => r(i, uf_read(xs, i)), h(i), update_past(ps, i, λ(x: ℕ) => v, u).symm),
+        Inl(u) => J(λ(a: ℕ, p: v = a) => r(i, a), e, nflip(UnionFind::read_set(ps, i, v, u))),
+        Inr(u) =>
+            J(λ(xs: List<ℕ>, p: ps = xs) => r(i, UnionFind::read(xs, i)), h(i), update_past(ps, i, λ(x: ℕ) => v, u).symm),
     }
 }
 
-theorem uf_cases(b: Bool): b = true ∨ b = false {
+theorem UnionFind::cases(b: Bool): b = true ∨ b = false {
     match b {
         true => Inl<(true = true), (true = false)>(Refl()),
         false => Inr<(false = true), (false = false)>(Refl()),
     }
 }
 
-theorem uf_set_edges(
+theorem UnionFind::set_edges(
     ps: List<ℕ>, i, v: ℕ, r: ℕ → ℕ → Sort,
     h: UFEdges(ps, r),
     e: r(i, v),
-): UFEdges(uf_set(ps, i, v), r) {
-    λ(j: ℕ) => match uf_cases(same(j, i)) {
+): UFEdges(UnionFind::set(ps, i, v), r) {
+    λ(j: ℕ) => match UnionFind::cases(same(j, i)) {
         Inl(y) =>
-            J(λ(a: ℕ, p: i = a) => r(a, uf_read(uf_set(ps, i, v), a)), uf_set_here(ps, i, v, r, h, e), nflip(data_same_sound(j, i, y))),
+            J(λ(a: ℕ, p: i = a) => r(a, UnionFind::read(UnionFind::set(ps, i, v), a)), UnionFind::set_here(ps, i, v, r, h, e), nflip(data_same_sound(j, i, y))),
         Inr(n) =>
-            J(λ(a: ℕ, p: uf_read(ps, j) = a) => r(j, a), h(j), nflip(uf_read_other(ps, i, v, j, ne_of_same(j, i, n)))),
+            J(λ(a: ℕ, p: UnionFind::read(ps, j) = a) => r(j, a), h(j), nflip(UnionFind::read_other(ps, i, v, j, ne_of_same(j, i, n)))),
     }
 }
 
 fn UFShortcut(r: ℕ → ℕ → Sort, i: ℕ, q: List<ℕ> × ℕ) → Sort { UFEdges(q.fst, r) × r(i, q.snd) }
 
-theorem uf_shortcut_step(
+theorem UnionFind::shortcut_step(
     stop: Bool, ps: List<ℕ>, i: ℕ, q: List<ℕ> × ℕ, r: ℕ → ℕ → Sort,
     h: UFEdges(ps, r),
     id: r(i, i),
     step: UFShortcut(r, i, q),
 ): UFShortcut(r, i, match stop {
     true => (ps, i),
-    false => (uf_set(q.fst, i, q.snd), q.snd),
+    false => (UnionFind::set(q.fst, i, q.snd), q.snd),
 }) {
     match stop {
         true => (h, id),
-        false => (uf_set_edges(q.fst, i, q.snd, r, step.fst, step.snd), step.snd),
+        false => (UnionFind::set_edges(q.fst, i, q.snd, r, step.fst, step.snd), step.snd),
     }
 }
 
-theorem uf_compress_edges(
+theorem UnionFind::compress_edges(
     fuel: ℕ, ps: List<ℕ>, i: ℕ, r: ℕ → ℕ → Sort,
     h: UFEdges(ps, r),
     id: (a: ℕ) → r(a, a),
     cat: (a: ℕ) → (b: ℕ) → (c: ℕ) → r(a, b) → r(b, c) → r(a, c),
-): UFShortcut(r, i, uf_compress(fuel, ps, i)) {
+): UFShortcut(r, i, UnionFind::compress(fuel, ps, i)) {
     match fuel generalizing (i) {
         0 => (h, id(i)),
         k + 1 with (ih) => {
-            let j := uf_read(ps, i);
-            let q := uf_compress(k, ps, j);
-            uf_shortcut_step(same(i, j), ps, i, q, r, h, id(i), (ih(j).fst, cat(i, j, q.snd, h(i), ih(j).snd)))
+            let j := UnionFind::read(ps, i);
+            let q := UnionFind::compress(k, ps, j);
+            UnionFind::shortcut_step(same(i, j), ps, i, q, r, h, id(i), (ih(j).fst, cat(i, j, q.snd, h(i), ih(j).snd)))
         },
     }
 }
 
-theorem uf_compress_den<A>(s: UnionFind, i: ℕ, den: ℕ → A, h: UFParents<A>(s.parent, den)):
-    UFParents<A>(uf_find_compress(s, i).fst.parent, den) × (den(i) = den(uf_find_compress(s, i).snd))
+theorem UnionFind::compress_den<A>(s: UnionFind, i: ℕ, den: ℕ → A, h: UFParents<A>(s.parent, den)):
+    UFParents<A>(s.find_compress(i).fst.parent, den) × (den(i) = den(s.find_compress(i).snd))
 {
-    uf_compress_edges(s.n, s.parent, i, λ(a, b: ℕ) => den(a) = den(b), h, λ(a: ℕ) => Refl(), λ(a, b, c: ℕ) => trans(den(a), den(b), den(c)))
+    UnionFind::compress_edges(s.n, s.parent, i, λ(a, b: ℕ) => den(a) = den(b), h, λ(a: ℕ) => Refl(), λ(a, b, c: ℕ) => trans(den(a), den(b), den(c)))
 }
 
-theorem uf_find_den<A>(s: UnionFind, i: ℕ, den: ℕ → A, h: UFParents<A>(s.parent, den)): den(i) = den(uf_find(s, i)) {
-    uf_compress_den<A>(s, i, den, h).snd.trans(cong(den, uf_compress(s.n, s.parent, i).snd, uf_walk(s.n, s.parent, i), uf_compress_root(s.n, s.parent, i)))
+theorem UnionFind::find_den<A>(
+    s: UnionFind, i: ℕ, den: ℕ → A,
+    h: UFParents<A>(s.parent, den),
+): den(i) = den(s.find(i)) {
+    s.compress_den<A>(i, den, h).snd.trans(cong(den, UnionFind::compress(s.n, s.parent, i).snd, UnionFind::walk(s.n, s.parent, i), UnionFind::compress_root(s.n, s.parent, i)))
 }
 
-theorem uf_choose_prop(test: Bool, s, t: UnionFind, p: UnionFind → Sort, h: p(s), g: p(t)): p(choose(test, s, t)) {
+theorem UnionFind::choose_prop(
+    test: Bool, s, t: UnionFind, p: UnionFind → Sort,
+    h: p(s),
+    g: p(t),
+): p(choose(test, s, t)) {
     match test {
         true => h,
         false => g,
@@ -215,26 +227,26 @@ theorem uf_choose_prop(test: Bool, s, t: UnionFind, p: UnionFind → Sort, h: p(
 
 fn UFLabels<A>(s: UnionFind, den: ℕ → A) → Sort { UFParents<A>(s.parent, den) }
 
-theorem uf_choose_parents<A>(
+theorem UnionFind::choose_parents<A>(
     test: Bool, s, t: UnionFind, den: ℕ → A,
     h: UFParents<A>(s.parent, den),
     g: UFParents<A>(t.parent, den),
 ): UFLabels<A>(choose(test, s, t), den) {
-    uf_choose_prop(test, s, t, λ(v: UnionFind) => UFParents<A>(v.parent, den), h, g)
+    UnionFind::choose_prop(test, s, t, λ(v: UnionFind) => UFParents<A>(v.parent, den), h, g)
 }
 
-theorem uf_link_parents<A>(
+theorem UnionFind::link_parents<A>(
     s: UnionFind, a, b: ℕ, den: ℕ → A,
     h: UFParents<A>(s.parent, den),
     e: den(a) = den(b),
-): UFParents<A>(uf_link(s, a, b).parent, den) {
-    let x := uf_read(s.rank, a);
-    let y := uf_read(s.rank, b);
+): UFParents<A>(s.link(a, b).parent, den) {
+    let x := UnionFind::read(s.rank, a);
+    let y := UnionFind::read(s.rank, b);
     let r := λ(i, j: ℕ) => den(i) == den(j);
-    uf_choose_parents<A>(same(a, b), s, uf_link_distinct(s, a, b), den, h, uf_choose_parents<A>(leb(Succ(x), y), uf_attach(s, a, b, false), uf_attach(s, b, a, same(x, y)), den, uf_set_edges(s.parent, a, b, r, h, e), uf_set_edges(s.parent, b, a, r, h, e.symm)))
+    UnionFind::choose_parents<A>(same(a, b), s, s.link_distinct(a, b), den, h, UnionFind::choose_parents<A>(leb(Succ(x), y), s.attach(a, b, false), s.attach(b, a, same(x, y)), den, UnionFind::set_edges(s.parent, a, b, r, h, e), UnionFind::set_edges(s.parent, b, a, r, h, e.symm)))
 }
 
-theorem uf_union_step<A>(
+theorem UnionFind::union_step<A>(
     inside: Bool, s: UnionFind, a, b: ℕ, den: ℕ → A,
     h: UFParents<A>(s.parent, den),
     e: den(a) = den(b),
@@ -242,9 +254,9 @@ theorem uf_union_step<A>(
     (match inside {
         false => s,
         true => {
-            let u := uf_find_compress(s, a);
-            let v := uf_find_compress(u.fst, b);
-            uf_link(v.fst, u.snd, v.snd)
+            let u := s.find_compress(a);
+            let v := u.fst.find_compress(b);
+            v.fst.link(u.snd, v.snd)
         },
     }),
     den,
@@ -253,207 +265,216 @@ theorem uf_union_step<A>(
     match inside {
         false => h,
         true => {
-            let u := uf_find_compress(s, a);
-            let v := uf_find_compress(u.fst, b);
-            let p := uf_compress_den<A>(s, a, den, h);
-            let q := uf_compress_den<A>(u.fst, b, den, p.fst);
-            uf_link_parents<A>(v.fst, u.snd, v.snd, den, q.fst, Eq::trans(p.snd, e.trans(q.snd)))
+            let u := s.find_compress(a);
+            let v := u.fst.find_compress(b);
+            let p := s.compress_den<A>(a, den, h);
+            let q := u.fst.compress_den<A>(b, den, p.fst);
+            v.fst.link_parents<A>(u.snd, v.snd, den, q.fst, Eq::trans(p.snd, e.trans(q.snd)))
         },
     }
 }
 
-theorem uf_union_parents<A>(
+theorem UnionFind::union_parents<A>(
     s: UnionFind, a, b: ℕ, den: ℕ → A,
     h: UFParents<A>(s.parent, den),
     e: den(a) = den(b),
-): UFParents<A>(uf_union(s, a, b).parent, den) {
-    uf_union_step<A>(both(uf_inside(s, a), uf_inside(s, b)), s, a, b, den, h, e)
+): UFParents<A>(s.union(a, b).parent, den) {
+    UnionFind::union_step<A>(both(s.inside(a), s.inside(b)), s, a, b, den, h, e)
 }
 
 // A bounded strictly increasing rank rules out cycles and proves the
 // public fuel sufficient. The condition concerns in-range indices only.
-fn UFRises(rs: List<ℕ>, a, b: ℕ) → Sort { a = b ∨ uf_read(rs, a) < uf_read(rs, b) }
+fn UFRises(rs: List<ℕ>, a, b: ℕ) → Sort { a = b ∨ UnionFind::read(rs, a) < UnionFind::read(rs, b) }
 
 fn UFStep(n: ℕ, rs: List<ℕ>, a, b: ℕ) → Sort { a < n → (b < n) × UFRises(rs, a, b) }
 
-fn UFRanked(s: UnionFind) → Sort { UFEdges(s.parent, UFStep(s.n, s.rank)) × ∀ i < s.n, uf_read(s.rank, i) <= s.n }
+fn UFRanked(s: UnionFind) → Sort {
+    UFEdges(s.parent, UFStep(s.n, s.rank)) × ∀ i < s.n, UnionFind::read(s.rank, i) <= s.n
+}
 
-fn UFRoot(s: UnionFind, i: ℕ) → Sort { (i < s.n) × (i = uf_read(s.parent, i)) }
+fn UFRoot(s: UnionFind, i: ℕ) → Sort { (i < s.n) × (i = UnionFind::read(s.parent, i)) }
 
-theorem uf_rise_trans(rs: List<ℕ>, a, b, c: ℕ, p: UFRises(rs, a, b), q: UFRises(rs, b, c)): UFRises(rs, a, c) {
+theorem UnionFind::rise_trans(rs: List<ℕ>, a, b, c: ℕ, p: UFRises(rs, a, b), q: UFRises(rs, b, c)): UFRises(rs, a, c) {
     match p {
         Inl(e) => J(λ(i: ℕ, u: b = i) => UFRises(rs, i, c), q, nflip(e)),
         Inr(l) => match q {
             Inl(e) => J(λ(i: ℕ, u: b = i) => UFRises(rs, a, i), p, e),
             Inr(m) =>
-                Inr<(a = c), uf_read(rs, a) < uf_read(rs, c)>(lt_trans(uf_read(rs, a), uf_read(rs, b), uf_read(rs, c), l, m)),
+                Inr<(a = c), UnionFind::read(rs, a) < UnionFind::read(rs, c)>(lt_trans(UnionFind::read(rs, a), UnionFind::read(rs, b), UnionFind::read(rs, c), l, m)),
         },
     }
 }
 
-theorem uf_step_trans(
+theorem UnionFind::step_trans(
     n: ℕ, rs: List<ℕ>, a, b, c: ℕ,
     p: UFStep(n, rs, a, b),
     q: UFStep(n, rs, b, c),
 ): UFStep(n, rs, a, c) {
-    λ(h: a < n) => (q(p(h).fst).fst, uf_rise_trans(rs, a, b, c, p(h).snd, q(p(h).fst).snd))
+    λ(h: a < n) => (q(p(h).fst).fst, UnionFind::rise_trans(rs, a, b, c, p(h).snd, q(p(h).fst).snd))
 }
 
-theorem uf_step_refl(n: ℕ, rs: List<ℕ>, i: ℕ): UFStep(n, rs, i, i) {
-    λ(h: i < n) => (h, Inl<(i = i), uf_read(rs, i) < uf_read(rs, i)>(Refl()))
+theorem UnionFind::step_refl(n: ℕ, rs: List<ℕ>, i: ℕ): UFStep(n, rs, i, i) {
+    λ(h: i < n) => (h, Inl<(i = i), UnionFind::read(rs, i) < UnionFind::read(rs, i)>(Refl()))
 }
 
-theorem uf_compress_ranked(s: UnionFind, i: ℕ, h: UFRanked(s)): UFRanked(uf_find_compress(s, i).fst) {
-    (uf_compress_edges(s.n, s.parent, i, UFStep(s.n, s.rank), h.fst, uf_step_refl(s.n, s.rank), uf_step_trans(s.n, s.rank)).fst, h.snd)
+theorem UnionFind::compress_ranked(s: UnionFind, i: ℕ, h: UFRanked(s)): UFRanked(s.find_compress(i).fst) {
+    (UnionFind::compress_edges(s.n, s.parent, i, UFStep(s.n, s.rank), h.fst, UnionFind::step_refl(s.n, s.rank), UnionFind::step_trans(s.n, s.rank)).fst, h.snd)
 }
 
-theorem uf_walk_fixed(fuel: ℕ, ps: List<ℕ>, i: ℕ, e: i = uf_read(ps, i)): uf_walk(fuel, ps, i) = i {
+theorem UnionFind::walk_fixed(
+    fuel: ℕ, ps: List<ℕ>, i: ℕ,
+    e: i = UnionFind::read(ps, i),
+): UnionFind::walk(fuel, ps, i) = i {
     match fuel {
         0 => Refl(),
         k + 1 => cong(
             λ(b: Bool) => match b {
                 true => i,
-                false => uf_walk(k, ps, uf_read(ps, i)),
+                false => UnionFind::walk(k, ps, UnionFind::read(ps, i)),
             },
-            same(i, uf_read(ps, i)),
+            same(i, UnionFind::read(ps, i)),
             true,
             J(λ(x: ℕ, q: i = x) => same(i, x), same_self(i), e),
         ),
     }
 }
 
-theorem uf_walk_next(
-    k: ℕ, ps: List<ℕ>, i: ℕ,
-    h: same(i, uf_read(ps, i)) = false,
-): uf_walk(Succ(k), ps, i) = uf_walk(k, ps, uf_read(ps, i)) {
+theorem UnionFind::walk_next(k: ℕ, ps: List<ℕ>, i: ℕ, h: same(i, UnionFind::read(ps, i)) = false):
+    UnionFind::walk(Succ(k), ps, i) = UnionFind::walk(k, ps, UnionFind::read(ps, i))
+{
     cong(
         λ(b: Bool) => match b {
             true => i,
-            false => uf_walk(k, ps, uf_read(ps, i)),
+            false => UnionFind::walk(k, ps, UnionFind::read(ps, i)),
         },
-        same(i, uf_read(ps, i)),
+        same(i, UnionFind::read(ps, i)),
         false,
         h,
     )
 }
 
-theorem uf_rank_exhausted(n, x, y: ℕ, h: n <= x + 0, u: x < y, v: y <= n): Empty { by omega }
+theorem UnionFind::rank_exhausted(n, x, y: ℕ, h: n <= x + 0, u: x < y, v: y <= n): Empty { by omega }
 
-theorem uf_rank_fuel(n, k, x, y: ℕ, h: n <= x + Succ(k), u: x < y): n <= y + k { by omega }
+theorem UnionFind::rank_fuel(n, k, x, y: ℕ, h: n <= x + Succ(k), u: x < y): n <= y + k { by omega }
 
-theorem uf_walk_root(fuel: ℕ, s: UnionFind, h: UFRanked(s), i: ℕ):
-    i < s.n → s.n <= uf_read(s.rank, i) + fuel → UFRoot(s, uf_walk(fuel, s.parent, i))
+theorem UnionFind::walk_root(fuel: ℕ, s: UnionFind, h: UFRanked(s), i: ℕ):
+    i < s.n → s.n <= UnionFind::read(s.rank, i) + fuel → UFRoot(s, UnionFind::walk(fuel, s.parent, i))
 {
     match fuel generalizing (i) {
-        0 => λ(u: i < s.n, v: s.n <= uf_read(s.rank, i) + 0) => match h.fst(i, u).snd {
+        0 => λ(u: i < s.n, v: s.n <= UnionFind::read(s.rank, i) + 0) => match h.fst(i, u).snd {
             Inl(e) => (u, e),
             Inr(l) =>
-                false_elim(uf_rank_exhausted(s.n, uf_read(s.rank, i), uf_read(s.rank, uf_read(s.parent, i)), v, l, h.snd(uf_read(s.parent, i), h.fst(i, u).fst))),
+                false_elim(UnionFind::rank_exhausted(s.n, UnionFind::read(s.rank, i), UnionFind::read(s.rank, UnionFind::read(s.parent, i)), v, l, h.snd(UnionFind::read(s.parent, i), h.fst(i, u).fst))),
         },
-        k + 1 with (ih) => λ(u: i < s.n, v: s.n <= uf_read(s.rank, i) + Succ(k)) => {
-            let j := uf_read(s.parent, i);
-            match uf_cases(same(i, j)) {
+        k + 1 with (ih) => λ(u: i < s.n, v: s.n <= UnionFind::read(s.rank, i) + Succ(k)) => {
+            let j := UnionFind::read(s.parent, i);
+            match UnionFind::cases(same(i, j)) {
                 Inl(t) => {
                     let e := same_sound(i, j, t);
-                    J(λ(z: ℕ, q: i = z) => UFRoot(s, z), (u, e), nflip(uf_walk_fixed(Succ(k), s.parent, i, e)))
+                    J(λ(z: ℕ, q: i = z) => UFRoot(s, z), (u, e), nflip(UnionFind::walk_fixed(Succ(k), s.parent, i, e)))
                 },
                 Inr(f) => match h.fst(i, u).snd {
                     Inl(e) => false_elim(ne_of_same(i, j, f, e)),
                     Inr(l) =>
-                        J(λ(z: ℕ, q: uf_walk(k, s.parent, j) = z) => UFRoot(s, z), ih(j, h.fst(i, u).fst, uf_rank_fuel(s.n, k, uf_read(s.rank, i), uf_read(s.rank, j), v, l)), nflip(uf_walk_next(k, s.parent, i, f))),
+                        J(λ(z: ℕ, q: UnionFind::walk(k, s.parent, j) = z) => UFRoot(s, z), ih(j, h.fst(i, u).fst, UnionFind::rank_fuel(s.n, k, UnionFind::read(s.rank, i), UnionFind::read(s.rank, j), v, l)), nflip(UnionFind::walk_next(k, s.parent, i, f))),
                 },
             }
         },
     }
 }
 
-theorem uf_find_is_root(s: UnionFind, i: ℕ, h: UFRanked(s), u: i < s.n): UFRoot(s, uf_find(s, i)) {
-    uf_walk_root(s.n, s, h, i, u, le_add_r(uf_read(s.rank, i), s.n))
+theorem UnionFind::find_is_root(s: UnionFind, i: ℕ, h: UFRanked(s), u: i < s.n): UFRoot(s, s.find(i)) {
+    UnionFind::walk_root(s.n, s, h, i, u, le_add_r(UnionFind::read(s.rank, i), s.n))
 }
 
-theorem uf_find_idempotent(s: UnionFind, i: ℕ, h: UFRanked(s), u: i < s.n): uf_find(s, uf_find(s, i)) = uf_find(s, i) {
-    uf_walk_fixed(s.n, s.parent, uf_find(s, i), uf_find_is_root(s, i, h, u).snd)
+theorem UnionFind::find_idempotent(s: UnionFind, i: ℕ, h: UFRanked(s), u: i < s.n): s.find(s.find(i)) = s.find(i) {
+    UnionFind::walk_fixed(s.n, s.parent, s.find(i), s.find_is_root(i, h, u).snd)
 }
 
 // Exact component accounting counts fixed points in a prefix.
-fn uf_count_roots(ps: List<ℕ>, k: ℕ) → ℕ {
+fn UnionFind::count_roots(ps: List<ℕ>, k: ℕ) → ℕ {
     match k {
         0 => 0,
-        i + 1 with (ih) => choose(same(i, uf_read(ps, i)), Succ(ih), ih),
+        i + 1 with (ih) => choose(same(i, UnionFind::read(ps, i)), Succ(ih), ih),
     }
 }
 
 fn UFValid(s: UnionFind) → Sort {
-    UFRanked(s) × (s.parent.len() = s.n) × (s.rank.len() = s.n) × (uf_count_roots(s.parent, s.n) = s.comps)
+    UFRanked(s) × (s.parent.len() = s.n) × (s.rank.len() = s.n) × (UnionFind::count_roots(s.parent, s.n) = s.comps)
 }
 
-theorem uf_count_step(b: Bool, x, k: ℕ, h: x <= k): choose(b, Succ(x), x) <= Succ(k) {
+theorem UnionFind::count_step(b: Bool, x, k: ℕ, h: x <= k): choose(b, Succ(x), x) <= Succ(k) {
     match b {
         true => nat_lift_le(x, k, h),
         false => le_succ_r(x, k, h),
     }
 }
 
-theorem uf_count_roots_le(ps: List<ℕ>, k: ℕ): uf_count_roots(ps, k) <= k {
+theorem UnionFind::count_roots_le(ps: List<ℕ>, k: ℕ): UnionFind::count_roots(ps, k) <= k {
     match k {
         0 => nonneg(0),
-        i + 1 with (ih) => uf_count_step(same(i, uf_read(ps, i)), uf_count_roots(ps, i), i, ih),
+        i + 1 with (ih) => UnionFind::count_step(same(i, UnionFind::read(ps, i)), UnionFind::count_roots(ps, i), i, ih),
     }
 }
 
-theorem uf_components_le_len(s: UnionFind, h: UFValid(s)): s.comps <= s.n {
+theorem UnionFind::components_le_len(s: UnionFind, h: UFValid(s)): s.comps <= s.n {
     rw(-h.snd.snd.snd);
-    uf_count_roots_le(s.parent, s.n)
+    UnionFind::count_roots_le(s.parent, s.n)
 }
 
-theorem uf_count_fixed(ps: List<ℕ>, k: ℕ): (∀ i < k, i = uf_read(ps, i)) → uf_count_roots(ps, k) = k {
+theorem UnionFind::count_fixed(ps: List<ℕ>, k: ℕ):
+    (∀ i < k, i = UnionFind::read(ps, i)) → UnionFind::count_roots(ps, k) = k
+{
     match k {
-        0 => λ(h: ∀ i < 0, i = uf_read(ps, i)) => Refl(),
-        j + 1 with (ih) => λ(h: ∀ i < Succ(j), i = uf_read(ps, i)) => {
+        0 => λ(h: ∀ i < 0, i = UnionFind::read(ps, i)) => Refl(),
+        j + 1 with (ih) => λ(h: ∀ i < Succ(j), i = UnionFind::read(ps, i)) => {
             let bit := J(λ(x: ℕ, q: j = x) => same(j, x), same_self(j), h(j, le_refl(Succ(j))));
-            binary(λ(b: Bool, x: ℕ) => choose(b, Succ(x), x), same(j, uf_read(ps, j)), true, uf_count_roots(ps, j), j, bit, ih(λ(i: ℕ, u: i < j) => h(i, le_succ_r(Succ(i), j, u))))
+            binary(λ(b: Bool, x: ℕ) => choose(b, Succ(x), x), same(j, UnionFind::read(ps, j)), true, UnionFind::count_roots(ps, j), j, bit, ih(λ(i: ℕ, u: i < j) => h(i, le_succ_r(Succ(i), j, u))))
         },
     }
 }
 
-theorem uf_count_shift(j, a: ℕ): j + Succ(a) = Succ(j) + a { by omega }
+theorem UnionFind::count_shift(j, a: ℕ): j + Succ(a) = Succ(j) + a { by omega }
 
-theorem uf_count_index(a, n, i: ℕ): i < n → uf_read(count_from(a, n), i) = i + a {
+theorem UnionFind::count_index(a, n, i: ℕ): i < n → UnionFind::read(count_from(a, n), i) = i + a {
     match n generalizing (a, i) {
         0 => λ(h: i < 0) => false_elim(below_empty(i, h)),
         k + 1 with (ih) => match i {
             0 => λ(h: 0 < Succ(k)) => Refl(),
-            j + 1 => λ(h: Succ(j) < Succ(k)) => ih(Succ(a), j, below_tail(j, k, h)).trans(uf_count_shift(j, a)),
+            j + 1 => λ(h: Succ(j) < Succ(k)) => ih(Succ(a), j, below_tail(j, k, h)).trans(UnionFind::count_shift(j, a)),
         },
     }
 }
 
-theorem uf_new_root(n, i: ℕ, h: i < n): i = uf_read(uf_new(n).parent, i) {
-    nflip(uf_count_index(0, n, i, h).trans(plus_zero_right(i)))
+theorem UnionFind::new_root(n, i: ℕ, h: i < n): i = UnionFind::read(UnionFind::new(n).parent, i) {
+    nflip(UnionFind::count_index(0, n, i, h).trans(plus_zero_right(i)))
 }
 
-theorem uf_new_rank(n, i: ℕ, h: i < n): uf_read(uf_new(n).rank, i) = 0 {
+theorem UnionFind::new_rank(n, i: ℕ, h: i < n): UnionFind::read(UnionFind::new(n).rank, i) = 0 {
     cong_fn(λ(o: Option<ℕ>) => o.unwrap_or(0), nth_replicate(0, n, i, h))
 }
 
-theorem uf_new_ranked(n: ℕ): UFRanked(uf_new(n)) {
-    let s := uf_new(n);
-    (λ(i: ℕ, u: i < n) => J(λ(x: ℕ, p: i = x) => (x < n) × UFRises(s.rank, i, x), uf_step_refl(n, s.rank, i, u), uf_new_root(n, i, u)), λ(i: ℕ, u: i < n) => J(λ(x: ℕ, p: 0 = x) => x <= n, nonneg(n), nflip(uf_new_rank(n, i, u))))
+theorem UnionFind::new_ranked(n: ℕ): UFRanked(UnionFind::new(n)) {
+    let s := UnionFind::new(n);
+    (λ(i: ℕ, u: i < n) => J(λ(x: ℕ, p: i = x) => (x < n) × UFRises(s.rank, i, x), UnionFind::step_refl(n, s.rank, i, u), UnionFind::new_root(n, i, u)), λ(i: ℕ, u: i < n) => J(λ(x: ℕ, p: 0 = x) => x <= n, nonneg(n), nflip(UnionFind::new_rank(n, i, u))))
 }
 
-theorem uf_new_valid(n: ℕ): UFValid(uf_new(n)) {
-    (uf_new_ranked(n), (uf_new_size(n), (len_replicate(n, 0), uf_count_fixed(uf_new(n).parent, n, uf_new_root(n)))))
+theorem UnionFind::new_valid(n: ℕ): UFValid(UnionFind::new(n)) {
+    (UnionFind::new_ranked(n), (UnionFind::new_size(n), (len_replicate(n, 0), UnionFind::count_fixed(UnionFind::new(n).parent, n, UnionFind::new_root(n)))))
 }
 
-theorem uf_new_find(n, i: ℕ, h: i < n): uf_find(uf_new(n), i) = i {
-    uf_walk_fixed(n, uf_new(n).parent, i, uf_new_root(n, i, h))
+theorem UnionFind::new_find(n, i: ℕ, h: i < n): UnionFind::new(n).find(i) = i {
+    UnionFind::walk_fixed(n, UnionFind::new(n).parent, i, UnionFind::new_root(n, i, h))
 }
 
 // The length is unchanged even on malformed forests. With positive fuel
 // and an in-range query the compressed slot points directly to the result.
-theorem uf_compress_len_step(stop: Bool, ps: List<ℕ>, i: ℕ, q: List<ℕ> × ℕ, h: q.fst.len() = ps.len()): (match stop {
+theorem UnionFind::compress_len_step(
+    stop: Bool, ps: List<ℕ>, i: ℕ, q: List<ℕ> × ℕ,
+    h: q.fst.len() = ps.len(),
+): (match stop {
     true => (ps, i),
-    false => (uf_set(q.fst, i, q.snd), q.snd),
+    false => (UnionFind::set(q.fst, i, q.snd), q.snd),
 }).fst.len() = ps.len() {
     match stop {
         true => Refl(),
@@ -461,150 +482,160 @@ theorem uf_compress_len_step(stop: Bool, ps: List<ℕ>, i: ℕ, q: List<ℕ> × 
     }
 }
 
-theorem uf_compress_len(k: ℕ, ps: List<ℕ>, i: ℕ): uf_compress(k, ps, i).fst.len() = ps.len() {
+theorem UnionFind::compress_len(k: ℕ, ps: List<ℕ>, i: ℕ): UnionFind::compress(k, ps, i).fst.len() = ps.len() {
     match k generalizing (i) {
         0 => Refl(),
         j + 1 with (ih) =>
-            uf_compress_len_step(same(i, uf_read(ps, i)), ps, i, uf_compress(j, ps, uf_read(ps, i)), ih(uf_read(ps, i))),
+            UnionFind::compress_len_step(same(i, UnionFind::read(ps, i)), ps, i, UnionFind::compress(j, ps, UnionFind::read(ps, i)), ih(UnionFind::read(ps, i))),
     }
 }
 
-fn UFDirect(i: ℕ, q: List<ℕ> × ℕ) → Sort { uf_read(q.fst, i) = q.snd }
+fn UFDirect(i: ℕ, q: List<ℕ> × ℕ) → Sort { UnionFind::read(q.fst, i) = q.snd }
 
-theorem uf_compress_direct_step(
+theorem UnionFind::compress_direct_step(
     stop: Bool, ps: List<ℕ>, i: ℕ, q: List<ℕ> × ℕ,
     h: i < q.fst.len(),
-): same(i, uf_read(ps, i)) = stop → UFDirect(i, match stop {
+): same(i, UnionFind::read(ps, i)) = stop → UFDirect(i, match stop {
     true => (ps, i),
-    false => (uf_set(q.fst, i, q.snd), q.snd),
+    false => (UnionFind::set(q.fst, i, q.snd), q.snd),
 }) {
     match stop {
-        true => λ(t: same(i, uf_read(ps, i))) => nflip(same_sound(i, uf_read(ps, i), t)),
-        false => λ(f: same(i, uf_read(ps, i)) = false) => uf_read_set(q.fst, i, q.snd, h),
+        true => λ(t: same(i, UnionFind::read(ps, i))) => nflip(same_sound(i, UnionFind::read(ps, i), t)),
+        false => λ(f: same(i, UnionFind::read(ps, i)) = false) => UnionFind::read_set(q.fst, i, q.snd, h),
     }
 }
 
-theorem uf_compress_direct(k: ℕ, ps: List<ℕ>, i: ℕ): i < k → i < ps.len() → UFDirect(i, uf_compress(k, ps, i)) {
+theorem UnionFind::compress_direct(k: ℕ, ps: List<ℕ>, i: ℕ):
+    i < k → i < ps.len() → UFDirect(i, UnionFind::compress(k, ps, i))
+{
     match k {
         0 => λ(v: i < 0, u: i < ps.len()) => false_elim(below_empty(i, v)),
         j + 1 =>
-            λ(v: i < Succ(j), u: i < ps.len()) => uf_compress_direct_step(same(i, uf_read(ps, i)), ps, i, uf_compress(j, ps, uf_read(ps, i)), J(λ(x: ℕ, p: ps.len() = x) => i < x, u, nflip(uf_compress_len(j, ps, uf_read(ps, i)))), Refl()),
+            λ(v: i < Succ(j), u: i < ps.len()) => UnionFind::compress_direct_step(same(i, UnionFind::read(ps, i)), ps, i, UnionFind::compress(j, ps, UnionFind::read(ps, i)), J(λ(x: ℕ, p: ps.len() = x) => i < x, u, nflip(UnionFind::compress_len(j, ps, UnionFind::read(ps, i)))), Refl()),
     }
 }
 
-theorem uf_find_compress_direct(s: UnionFind, i: ℕ, h: UFValid(s), u: i < s.n):
-    uf_read(uf_find_compress(s, i).fst.parent, i) = uf_find(s, i)
+theorem UnionFind::find_compress_direct(s: UnionFind, i: ℕ, h: UFValid(s), u: i < s.n):
+    UnionFind::read(s.find_compress(i).fst.parent, i) = s.find(i)
 {
-    Eq::trans(uf_compress_direct(s.n, s.parent, i, u, J(λ(x: ℕ, p: s.n = x) => i < x, u, nflip(h.snd.fst))), uf_compress_root(s.n, s.parent, i))
+    Eq::trans(UnionFind::compress_direct(s.n, s.parent, i, u, J(λ(x: ℕ, p: s.n = x) => i < x, u, nflip(h.snd.fst))), UnionFind::compress_root(s.n, s.parent, i))
 }
 
 // Pushing a singleton preserves every old edge and adds exactly one root.
-theorem uf_snoc_old(xs: List<ℕ>, x, n, i: ℕ, e: xs.len() = n, u: i < n): uf_read(xs ++ [x], i) = uf_read(xs, i) {
+theorem UnionFind::snoc_old(xs: List<ℕ>, x, n, i: ℕ, e: xs.len() = n, u: i < n):
+    UnionFind::read(xs ++ [x], i) = UnionFind::read(xs, i)
+{
     cong_fn(λ(o: Option<ℕ>) => o.unwrap_or(0), nth_append_lt(xs, [x], i, J(λ(j: ℕ, p: n = j) => i < j, u, nflip(e))))
 }
 
-theorem uf_snoc_new(xs: List<ℕ>, x, n: ℕ, e: xs.len() = n): uf_read(xs ++ [x], n) = x {
+theorem UnionFind::snoc_new(xs: List<ℕ>, x, n: ℕ, e: xs.len() = n): UnionFind::read(xs ++ [x], n) = x {
     rw(-e);
     cong_fn(λ(o: Option<ℕ>) => o.unwrap_or(0), list_nth_snoc_here(xs, x))
 }
 
-theorem uf_snoc_inc(m, n: ℕ, e: m = n): m + 1 = Succ(n) { by omega }
+theorem UnionFind::snoc_inc(m, n: ℕ, e: m = n): m + 1 = Succ(n) { by omega }
 
-theorem uf_snoc_len(xs: List<ℕ>, x, n: ℕ, e: xs.len() = n): (xs ++ [x]).len() = Succ(n) {
-    len_append(xs, [x]).trans(uf_snoc_inc(xs.len(), n, e))
+theorem UnionFind::snoc_len(xs: List<ℕ>, x, n: ℕ, e: xs.len() = n): (xs ++ [x]).len() = Succ(n) {
+    len_append(xs, [x]).trans(UnionFind::snoc_inc(xs.len(), n, e))
 }
 
-theorem uf_count_snoc_prefix(xs: List<ℕ>, n, k: ℕ, e: xs.len() = n):
-    k <= n → uf_count_roots(xs ++ [n], k) = uf_count_roots(xs, k)
+theorem UnionFind::count_snoc_prefix(xs: List<ℕ>, n, k: ℕ, e: xs.len() = n):
+    k <= n → UnionFind::count_roots(xs ++ [n], k) = UnionFind::count_roots(xs, k)
 {
     match k {
         0 => λ(u: 0 <= n) => Refl(),
         j + 1 with (ih) => λ(u: Succ(j) <= n) => {
             let ys := xs ++ [n];
-            binary(λ(a, b: ℕ) => choose(same(j, a), Succ(b), b), uf_read(ys, j), uf_read(xs, j), uf_count_roots(ys, j), uf_count_roots(xs, j), uf_snoc_old(xs, n, n, j, e, u), ih(le_trans(j, Succ(j), n, self_succ(j), u)))
+            binary(λ(a, b: ℕ) => choose(same(j, a), Succ(b), b), UnionFind::read(ys, j), UnionFind::read(xs, j), UnionFind::count_roots(ys, j), UnionFind::count_roots(xs, j), UnionFind::snoc_old(xs, n, n, j, e, u), ih(le_trans(j, Succ(j), n, self_succ(j), u)))
         },
     }
 }
 
-theorem uf_push_count(s: UnionFind, h: UFValid(s)): uf_count_roots(uf_push(s).fst.parent, Succ(s.n)) = Succ(s.comps) {
-    let ys := uf_push(s).fst.parent;
-    binary(λ(b: Bool, x: ℕ) => choose(b, Succ(x), x), same(s.n, uf_read(ys, s.n)), true, uf_count_roots(ys, s.n), s.comps, J(λ(i: ℕ, p: s.n = i) => same(s.n, i), same_self(s.n), nflip(uf_snoc_new(s.parent, s.n, s.n, h.snd.fst))), uf_count_snoc_prefix(s.parent, s.n, s.n, h.snd.fst, le_refl(s.n)).trans(h.snd.snd.snd))
+theorem UnionFind::push_count(s: UnionFind, h: UFValid(s)):
+    UnionFind::count_roots(s.push().fst.parent, Succ(s.n)) = Succ(s.comps)
+{
+    let ys := s.push().fst.parent;
+    binary(λ(b: Bool, x: ℕ) => choose(b, Succ(x), x), same(s.n, UnionFind::read(ys, s.n)), true, UnionFind::count_roots(ys, s.n), s.comps, J(λ(i: ℕ, p: s.n = i) => same(s.n, i), same_self(s.n), nflip(UnionFind::snoc_new(s.parent, s.n, s.n, h.snd.fst))), UnionFind::count_snoc_prefix(s.parent, s.n, s.n, h.snd.fst, le_refl(s.n)).trans(h.snd.snd.snd))
 }
 
-theorem uf_push_find_fresh(s: UnionFind, h: UFValid(s)): uf_find(uf_push(s).fst, s.n) = s.n {
-    uf_walk_fixed(Succ(s.n), uf_push(s).fst.parent, s.n, nflip(uf_snoc_new(s.parent, s.n, s.n, h.snd.fst)))
+theorem UnionFind::push_find_fresh(s: UnionFind, h: UFValid(s)): s.push().fst.find(s.n) = s.n {
+    UnionFind::walk_fixed(Succ(s.n), s.push().fst.parent, s.n, nflip(UnionFind::snoc_new(s.parent, s.n, s.n, h.snd.fst)))
 }
 
-theorem uf_move_lt(a, b, c, d: ℕ, h: a < b, u: c = a, v: d = b): c < d { by omega }
+theorem UnionFind::move_lt(a, b, c, d: ℕ, h: a < b, u: c = a, v: d = b): c < d { by omega }
 
-theorem uf_push_rises(
+theorem UnionFind::push_rises(
     s: UnionFind,
     h: UFValid(s),
     i, j: ℕ,
     u: i < s.n,
     v: j < s.n,
     p: UFRises(s.rank, i, j),
-): UFRises(uf_push(s).fst.rank, i, j) {
-    let rs := uf_push(s).fst.rank;
+): UFRises(s.push().fst.rank, i, j) {
+    let rs := s.push().fst.rank;
     match p {
-        Inl(e) => Inl<(i = j), uf_read(rs, i) < uf_read(rs, j)>(e),
+        Inl(e) => Inl<(i = j), UnionFind::read(rs, i) < UnionFind::read(rs, j)>(e),
         Inr(l) =>
-            Inr<(i = j), uf_read(rs, i) < uf_read(rs, j)>(uf_move_lt(uf_read(s.rank, i), uf_read(s.rank, j), uf_read(rs, i), uf_read(rs, j), l, uf_snoc_old(s.rank, 0, s.n, i, h.snd.snd.fst, u), uf_snoc_old(s.rank, 0, s.n, j, h.snd.snd.fst, v))),
+            Inr<(i = j), UnionFind::read(rs, i) < UnionFind::read(rs, j)>(UnionFind::move_lt(UnionFind::read(s.rank, i), UnionFind::read(s.rank, j), UnionFind::read(rs, i), UnionFind::read(rs, j), l, UnionFind::snoc_old(s.rank, 0, s.n, i, h.snd.snd.fst, u), UnionFind::snoc_old(s.rank, 0, s.n, j, h.snd.snd.fst, v))),
     }
 }
 
-theorem uf_push_edge(s: UnionFind, h: UFValid(s), i: ℕ, u: i < Succ(s.n)):
-    (uf_read(uf_push(s).fst.parent, i) < Succ(s.n)) × UFRises(uf_push(s).fst.rank, i, uf_read(uf_push(s).fst.parent, i))
+theorem UnionFind::push_edge(s: UnionFind, h: UFValid(s), i: ℕ, u: i < Succ(s.n)):
+    (UnionFind::read(s.push().fst.parent, i) < Succ(s.n)) × UFRises(s.push().fst.rank, i, UnionFind::read(s.push().fst.parent, i))
 {
-    let t := uf_push(s).fst;
+    let t := s.push().fst;
     match lt_or_ge(i, s.n) {
         Inl(v) => {
-            let j := uf_read(s.parent, i);
+            let j := UnionFind::read(s.parent, i);
             let q := h.fst.fst(i, v);
-            J(λ(x: ℕ, p: j = x) => (x < Succ(s.n)) × UFRises(t.rank, i, x), (le_succ_r(Succ(j), s.n, q.fst), uf_push_rises(s, h, i, j, v, q.fst, q.snd)), nflip(uf_snoc_old(s.parent, s.n, s.n, i, h.snd.fst, v)))
+            J(λ(x: ℕ, p: j = x) => (x < Succ(s.n)) × UFRises(t.rank, i, x), (le_succ_r(Succ(j), s.n, q.fst), s.push_rises(h, i, j, v, q.fst, q.snd)), nflip(UnionFind::snoc_old(s.parent, s.n, s.n, i, h.snd.fst, v)))
         },
         Inr(v) => {
             let eq := le_antisym(s.n, i, v, nat_lower_le(i, s.n, u));
             let fix :=
-                J(λ(k: ℕ, p: s.n = k) => uf_read(t.parent, k) = k, uf_snoc_new(s.parent, s.n, s.n, h.snd.fst), eq);
-            J(λ(x: ℕ, p: i = x) => (x < Succ(s.n)) × UFRises(t.rank, i, x), uf_step_refl(Succ(s.n), t.rank, i, u), nflip(fix))
+                J(λ(k: ℕ, p: s.n = k) => UnionFind::read(t.parent, k) = k, UnionFind::snoc_new(s.parent, s.n, s.n, h.snd.fst), eq);
+            J(λ(x: ℕ, p: i = x) => (x < Succ(s.n)) × UFRises(t.rank, i, x), UnionFind::step_refl(Succ(s.n), t.rank, i, u), nflip(fix))
         },
     }
 }
 
-theorem uf_push_rank(
+theorem UnionFind::push_rank(
     s: UnionFind,
     h: UFValid(s),
     i: ℕ,
     u: i < Succ(s.n),
-): uf_read(uf_push(s).fst.rank, i) <= Succ(s.n) {
-    let rs := uf_push(s).fst.rank;
+): UnionFind::read(s.push().fst.rank, i) <= Succ(s.n) {
+    let rs := s.push().fst.rank;
     match lt_or_ge(i, s.n) {
         Inl(v) =>
-            J(λ(x: ℕ, p: uf_read(s.rank, i) = x) => x <= Succ(s.n), le_succ_r(uf_read(s.rank, i), s.n, h.fst.snd(i, v)), nflip(uf_snoc_old(s.rank, 0, s.n, i, h.snd.snd.fst, v))),
+            J(λ(x: ℕ, p: UnionFind::read(s.rank, i) = x) => x <= Succ(s.n), le_succ_r(UnionFind::read(s.rank, i), s.n, h.fst.snd(i, v)), nflip(UnionFind::snoc_old(s.rank, 0, s.n, i, h.snd.snd.fst, v))),
         Inr(v) =>
-            J(λ(j: ℕ, p: s.n = j) => uf_read(rs, j) <= Succ(s.n), J(λ(x: ℕ, p: 0 = x) => x <= Succ(s.n), nonneg(Succ(s.n)), nflip(uf_snoc_new(s.rank, 0, s.n, h.snd.snd.fst))), le_antisym(s.n, i, v, nat_lower_le(i, s.n, u))),
+            J(λ(j: ℕ, p: s.n = j) => UnionFind::read(rs, j) <= Succ(s.n), J(λ(x: ℕ, p: 0 = x) => x <= Succ(s.n), nonneg(Succ(s.n)), nflip(UnionFind::snoc_new(s.rank, 0, s.n, h.snd.snd.fst))), le_antisym(s.n, i, v, nat_lower_le(i, s.n, u))),
     }
 }
 
-theorem uf_push_valid(s: UnionFind, h: UFValid(s)): UFValid(uf_push(s).fst) {
-    ((uf_push_edge(s, h), uf_push_rank(s, h)), (uf_snoc_len(s.parent, s.n, s.n, h.snd.fst), (uf_snoc_len(s.rank, 0, s.n, h.snd.snd.fst), uf_push_count(s, h))))
+theorem UnionFind::push_valid(s: UnionFind, h: UFValid(s)): UFValid(s.push().fst) {
+    ((s.push_edge(h), s.push_rank(h)), (UnionFind::snoc_len(s.parent, s.n, s.n, h.snd.fst), (UnionFind::snoc_len(s.rank, 0, s.n, h.snd.snd.fst), s.push_count(h))))
 }
 
 // Rewiring a non-root cannot create a root. The very first edge
 // increases rank strictly, and the rest of the path never lowers it.
-fn UFRootBit(ps: List<ℕ>, i: ℕ) → Bool { same(i, uf_read(ps, i)) }
+fn UFRootBit(ps: List<ℕ>, i: ℕ) → Bool { same(i, UnionFind::read(ps, i)) }
 
 fn UFSameRoots(ps, qs: List<ℕ>, n: ℕ) → Sort { ∀ i < n, UFRootBit(ps, i) = UFRootBit(qs, i) }
 
-theorem uf_rise_le(rs: List<ℕ>, a, b: ℕ, h: UFRises(rs, a, b)): uf_read(rs, a) <= uf_read(rs, b) {
+theorem UnionFind::rise_le(rs: List<ℕ>, a, b: ℕ, h: UFRises(rs, a, b)):
+    UnionFind::read(rs, a) <= UnionFind::read(rs, b)
+{
     match h {
-        Inl(e) => J(λ(x: ℕ, p: a = x) => uf_read(rs, a) <= uf_read(rs, x), le_refl(uf_read(rs, a)), e),
-        Inr(l) => le_trans(uf_read(rs, a), Succ(uf_read(rs, a)), uf_read(rs, b), self_succ(uf_read(rs, a)), l),
+        Inl(e) =>
+            J(λ(x: ℕ, p: a = x) => UnionFind::read(rs, a) <= UnionFind::read(rs, x), le_refl(UnionFind::read(rs, a)), e),
+        Inr(l) =>
+            le_trans(UnionFind::read(rs, a), Succ(UnionFind::read(rs, a)), UnionFind::read(rs, b), self_succ(UnionFind::read(rs, a)), l),
     }
 }
 
-theorem uf_shortcut_ne(
+theorem UnionFind::shortcut_ne(
     rs: List<ℕ>, a, b, c: ℕ,
     p: UFRises(rs, a, b),
     q: UFRises(rs, b, c),
@@ -614,42 +645,42 @@ theorem uf_shortcut_ne(
     match p {
         Inl(d) => ne_of_same(a, b, f, d),
         Inr(l) =>
-            ne_of_lt(uf_read(rs, a), uf_read(rs, c), lt_of_lt_of_le(uf_read(rs, a), uf_read(rs, b), uf_read(rs, c), l, uf_rise_le(rs, b, c, q)), cong_fn(uf_read(rs), e)),
+            ne_of_lt(UnionFind::read(rs, a), UnionFind::read(rs, c), lt_of_lt_of_le(UnionFind::read(rs, a), UnionFind::read(rs, b), UnionFind::read(rs, c), l, UnionFind::rise_le(rs, b, c, q)), cong_fn(UnionFind::read(rs), e)),
     }
 }
 
-theorem uf_write_roots(
+theorem UnionFind::write_roots(
     ps, qs: List<ℕ>, n, i, v: ℕ,
     h: UFSameRoots(ps, qs, n),
     u: i < qs.len(),
     f: UFRootBit(ps, i) = false,
     ne: i = v → Empty,
-): UFSameRoots(ps, uf_set(qs, i, v), n) {
-    λ(j: ℕ, w: j < n) => match uf_cases(same(i, j)) {
+): UFSameRoots(ps, UnionFind::set(qs, i, v), n) {
+    λ(j: ℕ, w: j < n) => match UnionFind::cases(same(i, j)) {
         Inl(t) => {
             let g := force_false(same(i, v), λ(p: same(i, v)) => ne(same_sound(i, v, p)));
-            let r := J(λ(x: ℕ, p: v = x) => same(i, x) = false, g, nflip(uf_read_set(qs, i, v, u)));
-            J(λ(x: ℕ, p: i = x) => UFRootBit(ps, x) = UFRootBit(uf_set(qs, i, v), x), f.trans(r.symm), same_sound(i, j, t))
+            let r := J(λ(x: ℕ, p: v = x) => same(i, x) = false, g, nflip(UnionFind::read_set(qs, i, v, u)));
+            J(λ(x: ℕ, p: i = x) => UFRootBit(ps, x) = UFRootBit(UnionFind::set(qs, i, v), x), f.trans(r.symm), same_sound(i, j, t))
         },
         Inr(b) => {
-            let step := uf_read_other(qs, i, v, j, λ(e: j = i) => ne_of_same(i, j, b, nflip(e)));
+            let step := UnionFind::read_other(qs, i, v, j, λ(e: j = i) => ne_of_same(i, j, b, nflip(e)));
             h(j, w).trans(cong_fn(same(j), nflip(step)))
         },
     }
 }
 
-theorem uf_roots_step(
+theorem UnionFind::roots_step(
     stop: Bool, s: UnionFind, i: ℕ, q: List<ℕ> × ℕ,
     h: UFValid(s),
     u: i < s.n,
     prev: UFSameRoots(s.parent, q.fst, s.n),
     sz: q.fst.len() = s.parent.len(),
-    path: UFStep(s.n, s.rank, uf_read(s.parent, i), q.snd),
+    path: UFStep(s.n, s.rank, UnionFind::read(s.parent, i), q.snd),
 ): UFRootBit(s.parent, i) = stop → UFSameRoots(
     s.parent,
     (match stop {
         true => (s.parent, i),
-        false => (uf_set(q.fst, i, q.snd), q.snd),
+        false => (UnionFind::set(q.fst, i, q.snd), q.snd),
     }).fst,
     s.n,
 )
@@ -659,36 +690,36 @@ theorem uf_roots_step(
         false => λ(f: UFRootBit(s.parent, i) = false) => {
             let edge := h.fst.fst(i, u);
             let length := sz.trans(h.snd.fst);
-            uf_write_roots(s.parent, q.fst, s.n, i, q.snd, prev, J(λ(x: ℕ, p: s.n = x) => i < x, u, nflip(length)), f, uf_shortcut_ne(s.rank, i, uf_read(s.parent, i), q.snd, edge.snd, path(edge.fst).snd, f))
+            UnionFind::write_roots(s.parent, q.fst, s.n, i, q.snd, prev, J(λ(x: ℕ, p: s.n = x) => i < x, u, nflip(length)), f, UnionFind::shortcut_ne(s.rank, i, UnionFind::read(s.parent, i), q.snd, edge.snd, path(edge.fst).snd, f))
         },
     }
 }
 
-theorem uf_compress_roots(k: ℕ, s: UnionFind, h: UFValid(s), i: ℕ):
-    i < s.n → UFSameRoots(s.parent, uf_compress(k, s.parent, i).fst, s.n)
+theorem UnionFind::compress_roots(k: ℕ, s: UnionFind, h: UFValid(s), i: ℕ):
+    i < s.n → UFSameRoots(s.parent, UnionFind::compress(k, s.parent, i).fst, s.n)
 {
     match k generalizing (i) {
         0 => λ(u: i < s.n, j: ℕ, v: j < s.n) => Refl(),
         m + 1 with (ih) => λ(u: i < s.n) => {
-            let j := uf_read(s.parent, i);
-            uf_roots_step(same(i, j), s, i, uf_compress(m, s.parent, j), h, u, ih(j, h.fst.fst(i, u).fst), uf_compress_len(m, s.parent, j), uf_compress_edges(m, s.parent, j, UFStep(s.n, s.rank), h.fst.fst, uf_step_refl(s.n, s.rank), uf_step_trans(s.n, s.rank)).snd, Refl())
+            let j := UnionFind::read(s.parent, i);
+            UnionFind::roots_step(same(i, j), s, i, UnionFind::compress(m, s.parent, j), h, u, ih(j, h.fst.fst(i, u).fst), UnionFind::compress_len(m, s.parent, j), UnionFind::compress_edges(m, s.parent, j, UFStep(s.n, s.rank), h.fst.fst, UnionFind::step_refl(s.n, s.rank), UnionFind::step_trans(s.n, s.rank)).snd, Refl())
         },
     }
 }
 
-theorem uf_count_roots_congr(ps, qs: List<ℕ>, k: ℕ):
-    UFSameRoots(ps, qs, k) → uf_count_roots(ps, k) = uf_count_roots(qs, k)
+theorem UnionFind::count_roots_congr(ps, qs: List<ℕ>, k: ℕ):
+    UFSameRoots(ps, qs, k) → UnionFind::count_roots(ps, k) = UnionFind::count_roots(qs, k)
 {
     match k {
         0 => λ(h: UFSameRoots(ps, qs, 0)) => Refl(),
         j + 1 with (ih) =>
-            λ(h: UFSameRoots(ps, qs, Succ(j))) => binary(λ(b: Bool, x: ℕ) => choose(b, Succ(x), x), UFRootBit(ps, j), UFRootBit(qs, j), uf_count_roots(ps, j), uf_count_roots(qs, j), h(j, le_refl(Succ(j))), ih(λ(i: ℕ, v: i < j) => h(i, le_succ_r(Succ(i), j, v)))),
+            λ(h: UFSameRoots(ps, qs, Succ(j))) => binary(λ(b: Bool, x: ℕ) => choose(b, Succ(x), x), UFRootBit(ps, j), UFRootBit(qs, j), UnionFind::count_roots(ps, j), UnionFind::count_roots(qs, j), h(j, le_refl(Succ(j))), ih(λ(i: ℕ, v: i < j) => h(i, le_succ_r(Succ(i), j, v)))),
     }
 }
 
-theorem uf_find_compress_valid(s: UnionFind, i: ℕ, h: UFValid(s), u: i < s.n): UFValid(uf_find_compress(s, i).fst) {
-    let qs := uf_compress(s.n, s.parent, i).fst;
-    let length := uf_compress_len(s.n, s.parent, i).trans(h.snd.fst);
-    let count := uf_count_roots_congr(s.parent, qs, s.n, uf_compress_roots(s.n, s, h, i, u));
-    (uf_compress_ranked(s, i, h.fst), (length, (h.snd.snd.fst, nflip(count).trans(h.snd.snd.snd))))
+theorem UnionFind::find_compress_valid(s: UnionFind, i: ℕ, h: UFValid(s), u: i < s.n): UFValid(s.find_compress(i).fst) {
+    let qs := UnionFind::compress(s.n, s.parent, i).fst;
+    let length := UnionFind::compress_len(s.n, s.parent, i).trans(h.snd.fst);
+    let count := UnionFind::count_roots_congr(s.parent, qs, s.n, UnionFind::compress_roots(s.n, s, h, i, u));
+    (s.compress_ranked(i, h.fst), (length, (h.snd.snd.fst, nflip(count).trans(h.snd.snd.snd))))
 }

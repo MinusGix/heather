@@ -21,7 +21,7 @@ fn ext_graph() → CCGraph {
 fn ext_index(words: List<ℕ>) → Bool {
     match forest_index(ext_graph(), words) {
         None => false,
-        Some(f) => uf_connected(f.current.forest, 3, 4),
+        Some(f) => f.current.forest.connected(3, 4),
     }
 }
 

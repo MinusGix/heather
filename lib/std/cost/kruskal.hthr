@@ -26,11 +26,11 @@ fn List::take_joining(es: List<Link<ℕ>>, s: UnionFind, f: List<Link<ℕ>>) →
         [] => Chosen { kept: f, steps: 0 },
         [e, .._] with (rest) => {
             let asked := s.steps(e.a) + s.steps(e.b);
-            if uf_connected(s, e.a, e.b) = true {
+            if s.connected(e.a, e.b) = true {
                 let more := rest(s, f);
                 Chosen { kept: more.kept, steps: asked + more.steps }
             } else {
-                let more := rest(uf_union(s, e.a, e.b), [e, ..f]);
+                let more := rest(s.union(e.a, e.b), [e, ..f]);
                 Chosen { kept: more.kept, steps: asked + s.union_steps(e.a, e.b) + more.steps }
             }
         },
@@ -40,12 +40,12 @@ fn List::take_joining(es: List<Link<ℕ>>, s: UnionFind, f: List<Link<ℕ>>) →
 namespace UnionFind {
     // Two numbers have one root exactly if they have one label.
     fn Follows(n: ℕ, s: UnionFind, f: List<Link<ℕ>>) → Sort {
-        ∀ x, y: ℕ, x < n → y < n → (uf_find(s, x) = uf_find(s, y) ↔ f.label(x) = f.label(y))
+        ∀ x, y: ℕ, x < n → y < n → (s.find(x) = s.find(y) ↔ f.label(x) = f.label(y))
     }
 
-    theorem follows_new(n: ℕ): Follows(n, uf_new(n), []) {
+    theorem follows_new(n: ℕ): Follows(n, UnionFind::new(n), []) {
         λ x y in_x in_y => {
-            rw(uf_new_find(n, x, in_x), uf_new_find(n, y, in_y));
+            rw(UnionFind::new_find(n, x, in_x), UnionFind::new_find(n, y, in_y));
             ⟨λ h => h, λ h => h⟩
         }
     }
@@ -57,7 +57,7 @@ namespace UnionFind {
         e: Link<ℕ>,
         in_a: e.a < n,
         in_b: e.b < n,
-    ): Follows(n, uf_union(s, e.a, e.b), [e, ..f]) {
+    ): Follows(n, s.union(e.a, e.b), [e, ..f]) {
         λ x y in_x in_y => by ground(Together, union_joins(made, in_a, in_b, in_x, in_y), Link::label_cons(e, f, x, y), same(x, y), same(x, e.a), same(y, e.b), same(x, e.b), same(y, e.a))
     }
 }
@@ -81,7 +81,7 @@ namespace Link {
                 have to_b := UnionFind::find_steps(made, in_b);
                 have joining := UnionFind::union_steps_le(made, e.a, e.b);
                 have one_more: Succ(t.len()) * (4 * n.log2()) = 4 * n.log2() + t.len() * (4 * n.log2()) := by ring;
-                if old: uf_connected(s, e.a, e.b) = true {
+                if old: s.connected(e.a, e.b) = true {
                     let ⟨kept, few⟩ := rest(s, f, made, same);
                     have there: f.label(e.a) = f.label(e.b) := same(e.a, e.b, in_a, in_b).mp(known.mp(old));
                     ⟨Eq::trans(kept, Condition::taken(there)), {
@@ -103,7 +103,7 @@ namespace Link {
 }
 
 // The edges, the cheapest first, and then each one whose ends aren't connected yet.
-fn Weighted::choose(g: Weighted<ℕ>, n: ℕ) → Chosen { g.links().take_joining(uf_new(n), []) }
+fn Weighted::choose(g: Weighted<ℕ>, n: ℕ) → Chosen { g.links().take_joining(UnionFind::new(n), []) }
 
 // How often sorting them compares two costs.
 fn Weighted::comparisons(g: Weighted<ℕ>) → ℕ { merge_sort::comparisons(λ e => e.cost, g.graph.edges.elems.map(g.link)) }
@@ -119,7 +119,7 @@ theorem Weighted::choose_cost({ n: ℕ }, g: Weighted<ℕ>, nodes: g.graph.nodes
         rw(nodes) in ends;
         by ground(FinSet::has_below(n, e.a), FinSet::has_below(n, e.b), ends)
     };
-    let ⟨kept, few⟩ := Link::take_joining_is(g.links(), within, uf_new(n), [], UnionFind::Made::New(n), UnionFind::follows_new(n));
+    let ⟨kept, few⟩ := Link::take_joining_is(g.links(), within, UnionFind::new(n), [], UnionFind::Made::New(n), UnionFind::follows_new(n));
     have size: edges.len() = g.graph.edges.size() := len_map(g.graph.edges.elems, g.link);
     have as_many: g.links().len() = g.graph.edges.size() := len_merge_sort(λ e => e.cost, edges).trans(size);
     have sorting := merge_sort_comparisons(λ e => e.cost, edges);

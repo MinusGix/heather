@@ -31,10 +31,10 @@ namespace Equalities<R> {
 
     fn size(s: Equalities<R>) → ℕ { s.state.forest.n }
 
-    fn equal(s: Equalities<R>, a, b: ℕ) → Bool { uf_connected(s.state.forest, a, b) }
+    fn equal(s: Equalities<R>, a, b: ℕ) → Bool { s.state.forest.connected(a, b) }
 
     // Numbers are equal if they have one root.
-    fn root(s: Equalities<R>, i: ℕ) → ℕ { uf_find(s.state.forest, i) }
+    fn root(s: Equalities<R>, i: ℕ) → ℕ { s.state.forest.find(i) }
 
     // The equalities that lead from `a` to `b`, if there are any.
     fn explain(s: Equalities<R>, a, b: ℕ) → Option<List<UfStep<R>>> { s.state.explain(a, b) }
@@ -146,7 +146,7 @@ namespace Equalities<R> {
     }
 
     theorem equal_outside(s: Equalities<R>, a: ℕ, { b: ℕ }, outside: s.size() <= b): s.equal(a, b) = false {
-        match uf_cases(s.equal(a, b)) {
+        match UnionFind::cases(s.equal(a, b)) {
             Inl(yes) => match lt_irrefl(_, lt_of_lt_of_le(_, _, _, s.equal_inside(yes).right, outside)) {},
             Inr(no) => no,
         }
@@ -343,7 +343,7 @@ namespace Equalities<R> {
                 let ⟨in_b, same⟩ := UfImage::walk_together(r, path, in_a, walk, given);
                 equal_iff(s, in_a, in_b).mpr(same)
             }),
-            match uf_cases(s.equal(a, b)) {
+            match UnionFind::cases(s.equal(a, b)) {
                 Inl(yes) => Inl(yes),
                 Inr(no) => Inr(λ yes => by ground(yes, no)),
             },

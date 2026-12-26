@@ -140,7 +140,7 @@ namespace Watched<R, D> {
             apart: λ d m => {
                 let ⟨in_x, in_y⟩ := w.inside(d, m);
                 let ⟨here, there⟩ := w.listed(d, m);
-                match uf_cases(t.equal(d.a, d.b)) {
+                match UnionFind::cases(t.equal(d.a, d.b)) {
                     Inr(no) => no,
                     // Then the pair stands in the list of `a`, which has been looked at.
                     Inl(yes) => {
@@ -201,7 +201,7 @@ namespace Watched<R, D> {
         let new := rows.list_pair(d);
         // The list of `i` is longer by `d` if `i` is equal to one of the ends.
         have grown: ∀ i: ℕ, (new.items(i) = if rows.classes.equal(d.a, i) || rows.classes.equal(d.b, i) { [d, ..rows.items(i)] } else { rows.items(i) }) := λ i => {
-            match (uf_cases(rows.classes.equal(d.a, i)), uf_cases(rows.classes.equal(d.b, i))) {
+            match (UnionFind::cases(rows.classes.equal(d.a, i)), UnionFind::cases(rows.classes.equal(d.b, i))) {
                 (_, Inl(with_b)) => {
                     rw(first.items_set_same([d, ..rows.items(d.b)], with_b), rows.items_equal(with_b));
                     by ground(with_b)

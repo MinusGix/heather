@@ -296,20 +296,20 @@ namespace Bounds {
 
     theorem different(a, p, q: ℕ, h: p < q, e: a + q = a + p): Empty { by omega }
 
-    theorem contains(a, k, p: ℕ, h: p < k): span_has(Span::mk(a, k), a + p) {
+    theorem contains(a, k, p: ℕ, h: p < k): Span::mk(a, k).has(a + p) {
         let x := leb_true(a, a + p, by omega);
         let y := leb_true(Succ(a + p), a + k, by omega);
         cong_args(both, x, y)
     }
 
-    theorem covers(a, k, p, x: ℕ, h: p < k, e: x = a + p): span_has(Span::mk(a, k), x) {
-        cong(span_has(Span::mk(a, k)), x, a + p, e).trans(contains(a, k, p, h))
+    theorem covers(a, k, p, x: ℕ, h: p < k, e: x = a + p): Span::mk(a, k).has(x) {
+        cong(Span::mk(a, k).has(), x, a + p, e).trans(contains(a, k, p, h))
     }
 
     theorem gap(a, b, x: ℕ, h: a <= b, hi: Succ(x) <= a, lo: b <= x): Empty { by omega }
 
     theorem before(a, k, b, l: ℕ, h: a + k <= b): SpanDisjoint(Span::mk(a, k), Span::mk(b, l)) {
-        λ(x: ℕ, hx: span_has(Span::mk(a, k), x), hy: span_has(Span::mk(b, l), x)) => {
+        λ(x: ℕ, hx: Span::mk(a, k).has(x), hy: Span::mk(b, l).has(x)) => {
             let u := Bool::and_true_parts(leb(a, x), leb(Succ(x), a + k), hx);
             let v := Bool::and_true_parts(leb(b, x), leb(Succ(x), b + l), hy);
             let hi := le_of_leb(Succ(x), a + k, u.right);
@@ -348,7 +348,7 @@ namespace Numbering {
         space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), a: A, k: ℕ,
         fits: nb.number(a) + k <= top,
         x: A,
-        out: ¬(span_has(Span::mk(nb.number(a), k), nb.number(x))),
+        out: ¬(Span::mk(nb.number(a), k).has(nb.number(x))),
     ): ∀ p < k, space.same(space.offset(a, p), x) = false {
         λ(p: ℕ, hp: p < k) => nb.differ(space.offset(a, p), x, λ(e: nb.number(space.offset(a, p)) = nb.number(x)) => out(Bounds::covers(nb.number(a), k, p, nb.number(x), hp, nchain(nflip(e), nb.offset(a, p, Bounds::fits(nb.number(a), k, p, top, hp, fits))))))
     }
@@ -459,7 +459,7 @@ namespace BitVec {
         above: b.toNat() + l <= a.toNat(),
         fits: a.toNat() + k <= bv_limit(n),
     ): space(n).Apart(a, k, b, l) {
-        space_apart_of(n, a, k, b, l, span_disjoint_symm(Span::mk(b.toNat(), l), Span::mk(a.toNat(), k), Bounds::before(b.toNat(), l, a.toNat(), k, above)), fits, Bounds::below(b.toNat(), l, a.toNat(), k, bv_limit(n), above, fits))
+        space_apart_of(n, a, k, b, l, Span::mk(b.toNat(), l).disjoint_symm(Span::mk(a.toNat(), k), Bounds::before(b.toNat(), l, a.toNat(), k, above)), fits, Bounds::below(b.toNat(), l, a.toNat(), k, bv_limit(n), above, fits))
     }
 }
 
@@ -954,7 +954,7 @@ namespace BitVec {
 
     theorem space_apart_by_ends(
         { n: ℕ }, { a: BitVec(n) }, { k: ℕ }, { b: BitVec(n) }, { l: ℕ },
-        disjoint: span_apart(Span::mk(a.toNat(), k), Span::mk(b.toNat(), l)),
+        disjoint: Span::mk(a.toNat(), k).apart(Span::mk(b.toNat(), l)),
         fa: a.toNat() + k <= bv_limit(n),
         fb: b.toNat() + l <= bv_limit(n),
     ): space(n).Apart(a, k, b, l) {
@@ -967,7 +967,7 @@ namespace Nat {
 
     theorem space_apart_by_ends(
         { a, k, b, l: ℕ },
-        h: span_apart(Span::mk(a, k), Span::mk(b, l)),
+        h: Span::mk(a, k).apart(Span::mk(b, l)),
     ): space().Apart(a, k, b, l) {
         space_apart_of(a, k, b, l, Span::apart_sound(Span::mk(a, k), Span::mk(b, l), h))
     }

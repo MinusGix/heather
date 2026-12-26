@@ -153,7 +153,7 @@ fn dag_try(ids, all: List<ℕ>, seed: IncrementalCC<ProofEdge>, g: CCGraph, a, b
         [] => DagMinimal,
         [i, ..t] with (ih) => match dag_trial(all, i, g, seed) {
             None => DagBad,
-            Some(u) => match uf_connected(u.forest.current.forest, a, b) {
+            Some(u) => match u.forest.current.forest.connected(a, b) {
                 false => ih,
                 true => match dag_from_path(g, u.forest, a, b) {
                     None => DagBad,
