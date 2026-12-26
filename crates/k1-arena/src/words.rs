@@ -501,8 +501,8 @@ impl Checker<'_> {
     pub(super) fn quote_word(&mut self, v: Word) -> Result<E> {
         let w = self.db.words[&v.family];
         let n = self.vm.words(v.bits);
-        // Without a conversion, write out every bit.
-        let short = w.of_nat.filter(|_| v.width > 1);
+        // Without a visible conversion, write out every bit.
+        let short = w.of_nat.filter(|&id| v.width > 1 && (id as usize) < self.db.prefix.len() && !self.db.is_vacant(id));
         let mut e = self.db.constant(w.nil, &[])?;
         if let Some(of_nat) = short {
             let of_nat = self.db.constant(of_nat, &[])?;

@@ -1563,3 +1563,36 @@ fn reduction_needs_a_context_of_types() {
         assert!(matches!(env.whnf_in(0, &ctx, &nat(), 1000), Err(Error::Mismatch | Error::Expected(_) | Error::Level | Error::Unbound(0))), "{ctx:?}");
     }
 }
+
+#[test]
+fn draft_assume_refuses_occupied_slots() {
+    let mut draft = Draft::default();
+    // Add at the end, leave a gap, and fill the vacant slot.
+    assert_eq!(draft.assume(0, def(nat(), lit(1))), Ok(()));
+    assert_eq!(draft.assume(2, axiom(nat())), Ok(()));
+    assert!(draft.is_vacant(1));
+    let opaque = Decl::Def {
+        univ_params: 0,
+        ty: nat(),
+        body: lit(2),
+        reducible: false,
+    };
+    assert_eq!(draft.assume(1, opaque.clone()), Ok(()));
+    assert_eq!(draft.len(), 3);
+    // Occupied slots cannot be overwritten, whether added by `assume` or `add`.
+    assert_eq!(draft.add(&def(nat(), lit(3)), GAS), Ok(3..4));
+    for id in 0..4 {
+        for d in [def(nat(), lit(9)), opaque.clone(), axiom(ty())] {
+            assert_eq!(draft.assume(id, d), Err(Error::InvalidBlock), "slot {id}");
+        }
+    }
+    // Original entries remain intact.
+    assert_eq!(draft.def_eq(0, &con(0), &lit(1), GAS), Ok(true));
+    assert!(matches!(draft.decl(1).unwrap().kind, Kind::Opaque));
+    assert!(matches!(draft.decl(2).unwrap().kind, Kind::Axiom));
+    assert_eq!(draft.def_eq(0, &con(3), &lit(3), GAS), Ok(true));
+    // Unsupported declaration kinds and overflowing IDs are refused without mutating.
+    assert_eq!(draft.assume(4, block(vec![member(vec![])])), Err(Error::InvalidBlock));
+    assert_eq!(draft.assume(u32::MAX, axiom(nat())), Err(Error::Overflow));
+    assert_eq!(draft.len(), 4);
+}

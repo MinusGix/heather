@@ -383,6 +383,13 @@ impl Questions {
             if let Some(name) = built.declared.get(&file.name).and_then(|d| d.axioms.first()) {
                 return Err(format!("{} has the axiom `{name}`, and code whose proof may rest on one is never made.\nProve it, or move the function to a file that doesn't import this one", files::label(&file.path)))
             }
+            let kernel_axioms = built.modules.get(&file.name).map_or_else(
+                || built.declared.get(&file.name).map_or(0, |d| d.kernel_axioms),
+                |seg| seg.kernel_axioms(),
+            );
+            if kernel_axioms > 0 {
+                return Err(format!("{} has {kernel_axioms} kernel axiom(s), and code whose proof may rest on one is never made", files::label(&file.path)))
+            }
         }
         built.with_client(QUESTIONS, answer).map_err(|e| e.to_string())
     }

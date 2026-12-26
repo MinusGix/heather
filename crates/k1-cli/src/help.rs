@@ -33,7 +33,7 @@ are. Without any .hthr file in src, you get the same starter.",
 
 In a project, checks every file in src, or only the ones you name.
 
-  --deny-axioms      Fail if any checked file declares an axiom
+  --deny-axioms      Fail if any checked file declares or emits an axiom
   --json             Print the summary as JSON
   --root <dir>       Directory that `import a::b;` starts from (default: src of
                      the file's project, or the file's own directory)
@@ -197,12 +197,13 @@ it automatically if a declaration hits a memory or time limit.
     Page {
         name: "replay",
         summary: "Check a declaration file with a kernel alone",
-        text: "heather replay <file.k1> [--arena] [--fuel <N>] [--partial] [--json]
+        text: "heather replay <file.k1> [--arena] [--fuel <N>] [--partial] [--deny-axioms] [--json]
 
-  --arena     Use the fast kernel instead of the small reference kernel
-  --fuel <N>  Reduction limit for each declaration, or for the whole file
-              with --arena (default 100000000)
-  --partial   Succeed even if some proofs reached a limit
+  --arena        Use the fast kernel instead of the small reference kernel
+  --fuel <N>     Reduction limit for each declaration, or for the whole file
+                 with --arena (default 100000000)
+  --partial      Succeed even if some proofs reached a limit
+  --deny-axioms  Fail if the file contains any kernel axiom
 
 The reference kernel lists each proof it could not finish, and whatever
 rests on one. Those proofs are not independently checked.",

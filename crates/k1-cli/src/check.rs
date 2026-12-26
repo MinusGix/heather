@@ -44,6 +44,7 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
     let cached = cache.is_some() || work.iter().any(|work| work.project.is_some());
     let mut seen = HashSet::default();
     let mut axioms = Vec::new();
+    let mut kernel_axioms = 0usize;
     let (mut own, mut library) = (Count::default(), Count::default());
     let (mut hits, mut misses) = (0, 0);
     let mut failed = Failures::default();
@@ -96,14 +97,24 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
                 count.declarations += declared.count;
                 count.files += 1;
                 axioms.extend(declared.axioms.iter().cloned());
+                kernel_axioms += build.modules.get(&file.name)
+                    .map_or(declared.kernel_axioms, |seg| seg.kernel_axioms().max(declared.kernel_axioms));
             }
         }
         if let Some(out) = out
-            && (!args.has("--deny-axioms") || axioms.is_empty())
+            && (!args.has("--deny-axioms") || (axioms.is_empty() && kernel_axioms == 0))
         {
             let linked = build
                 .link(files.iter().map(|f| f.name.as_str()))
                 .map_err(|e| format!("{path}: linking failed: {e}"))?;
+            let linked_axioms = linked.decls.iter().filter(|d| matches!(d, heather_k1::Decl::Axiom { .. })).count();
+            if args.has("--deny-axioms") && linked_axioms > 0 {
+                return Err(format!(
+                    "--deny-axioms: linked output contains {} kernel {}",
+                    linked_axioms,
+                    if linked_axioms == 1 { "axiom" } else { "axioms" }
+                ));
+            }
             let bytes = wire::encode(&linked.decls)
                 .map_err(|e| format!("{path}: wire encoding failed: {e:?}"))?;
             publish_wire(Path::new(out), &bytes).map_err(|e| format!("{out}: {e}"))?;
@@ -115,10 +126,10 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
     if !failed.is_empty() { return Err(failed.report()) }
     let files = seen.len();
     let count = own.declarations + library.declarations;
+    let axiom_count = kernel_axioms.max(axioms.len());
     if json {
         println!(
-            r#"{{"checked_decls":{count},"files":{files},"cache_hits":{hits},"cache_misses":{misses},"axioms":{},"elapsed_ms":{:.3}}}"#,
-            axioms.len(),
+            r#"{{"checked_decls":{count},"files":{files},"cache_hits":{hits},"cache_misses":{misses},"axioms":{axiom_count},"elapsed_ms":{:.3}}}"#,
             ms(start)
         );
     } else {
@@ -138,15 +149,28 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
         if cached {
             println!("cache: {hits} hits, {misses} misses")
         }
-        if !axioms.is_empty() {
+        if !axioms.is_empty() && kernel_axioms > axioms.len() {
+            println!("axioms: {} ({kernel_axioms} in kernel)", axioms.join(", "))
+        } else if !axioms.is_empty() {
             println!("axioms: {}", axioms.join(", "))
+        } else if kernel_axioms > 0 {
+            println!("axioms: {kernel_axioms} in kernel")
         }
     }
-    if args.has("--deny-axioms") && !axioms.is_empty() {
-        return Err(format!(
-            "--deny-axioms: forbidden axioms: {}",
-            axioms.join(", ")
-        ));
+    if args.has("--deny-axioms") && axiom_count > 0 {
+        return Err(if axioms.is_empty() {
+            format!("--deny-axioms: forbidden kernel axioms: {kernel_axioms}")
+        } else if kernel_axioms > axioms.len() {
+            format!(
+                "--deny-axioms: forbidden axioms: {} ({kernel_axioms} in kernel)",
+                axioms.join(", ")
+            )
+        } else {
+            format!(
+                "--deny-axioms: forbidden axioms: {}",
+                axioms.join(", ")
+            )
+        });
     }
     Ok(())
 }

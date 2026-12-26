@@ -97,6 +97,35 @@ fn imported_axioms_and_wire_json() {
         let json = run(&args, true);
         assert!(json.starts_with(r#"{"entries":2,"axioms":1,"elapsed_ms":"#));
         assert!(json.trim().ends_with(&format!(r#""mode":"{mode}"}}"#)));
+
+        // `--deny-axioms` rejects any wire file with kernel axioms in both kernels.
+        let mut denied = vec!["replay", "--deny-axioms", "--fuel", "100000", &out];
+        if mode == "arena" {
+            denied.push("--arena");
+        }
+        let err = run(&denied, false);
+        assert!(err.contains("--deny-axioms: replay found 1 axiom"), "{mode}: {err}");
+    }
+    // Axiom-free wire files pass `replay --deny-axioms` in both kernels.
+    let clean = p.put("clean.hthr", "fn one -> Nat { 1 } theorem t: one == 1 { Refl() }");
+    let clean_out = p.put("clean.k1", "");
+    run(&["check", "--deny-axioms", "--wire-out", &clean_out, &clean], true);
+    assert!(run(&["replay", "--deny-axioms", &clean_out], true).contains("replayed 2 entries"));
+    assert!(run(&["replay", "--arena", "--deny-axioms", &clean_out], true).contains("replayed 2 entries"));
+
+    // Hand-encoded wire file containing a bare kernel `Decl::Axiom` is refused by `replay --deny-axioms`
+    // even with `--partial`.
+    let bare = p.put("bare.k1", "");
+    let bytes = heather_k1::wire::encode(&[
+        heather_k1::Decl::Axiom { univ_params: 0, ty: heather_k1::Node::Nat.expr() },
+        heather_k1::Decl::Axiom { univ_params: 0, ty: heather_k1::Node::Nat.expr() },
+    ]).unwrap();
+    fs::write(&bare, bytes).unwrap();
+    for extra in [&[][..], &["--arena"][..], &["--partial"][..]] {
+        let mut args = vec!["replay", "--deny-axioms", &bare];
+        args.extend_from_slice(extra);
+        let err = run(&args, false);
+        assert!(err.contains("--deny-axioms: replay found 2 axioms"), "{args:?}: {err}");
     }
     assert_eq!(
         run(&["replay", &out, "--fuel", "oops"], false),

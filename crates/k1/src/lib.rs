@@ -128,7 +128,11 @@ impl Draft {
             Decl::Axiom { univ_params, ty } => (univ_params, ty, Kind::Axiom),
             _ => return Err(Error::InvalidBlock),
         };
-        self.0.leave(id as usize + 1);
+        let end = id.checked_add(1).ok_or(Error::Overflow)? as usize;
+        if (id as usize) < self.0.0.len() && self.0.0[id as usize].is_some() {
+            return Err(Error::InvalidBlock);
+        }
+        self.0.leave(end);
         self.0.0[id as usize] = Some(Entry { univ_params, ty, kind });
         Ok(())
     }

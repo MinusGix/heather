@@ -56,6 +56,8 @@ type Modules = BTreeMap<String, Segment>;
 pub struct Declared {
     pub count: usize,
     pub axioms: Vec<String>,
+    /// Number of kernel `Decl::Axiom` entries verified in the compiled segment.
+    pub kernel_axioms: usize,
 }
 
 impl Declared {
@@ -105,11 +107,13 @@ pub struct Signature {
     pub unfolding: Option<Hash>,
     pub proof: Option<Hash>,
     module_opaque: bool,
+    axiom: bool,
 }
 
 impl Signature {
     pub fn reducible(&self) -> bool { self.unfolding.is_some() }
     pub fn is_theorem(&self) -> bool { self.proof.is_some() && !self.module_opaque }
+    pub fn is_axiom(&self) -> bool { self.axiom }
     /// Whether an importer looks at its body. A tactic written in Heather
     /// looks at proofs.
     fn opens(&self, live: bool) -> bool { self.reducible() || live && self.proof.is_some() }
@@ -1127,7 +1131,7 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
     // An opaque proof can acquire an assumption without changing its type.
     // Live producers audit the original proof closure, so a project with
     // axioms must also pin the opaque inputs to that audit.
-    if !tactics.is_empty() && deps.iter().any(|d| d.unit.rows.iter().any(|r| r.1 == 0)) {
+    if !tactics.is_empty() && deps.iter().any(|d| d.segment.kernel_axioms() > 0) {
         field(&mut context, b"live-assumptions/v1");
         for part in &deps {
             for &i in &part.rows {

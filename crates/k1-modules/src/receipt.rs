@@ -18,6 +18,8 @@ pub struct Offer {
     /// from a module may then rest on one.
     proofs: Hash,
     assumes: bool,
+    /// Kernel `Decl::Axiom` entries in this module's compiled segment.
+    axioms: usize,
 }
 
 #[derive(Debug)]
@@ -56,8 +58,9 @@ impl Offer {
             names.extend(offer.names);
             proofs.extend(offer.proofs);
         }
-        let assumes = !declared.axioms.is_empty() || imports.iter().any(|(_, offer)| offer.assumes);
-        Self { names: digest(&names), proofs: digest(&proofs), assumes }
+        let axioms = segment.kernel_axioms();
+        let assumes = axioms > 0 || !declared.axioms.is_empty() || imports.iter().any(|(_, offer)| offer.assumes);
+        Self { names: digest(&names), proofs: digest(&proofs), assumes, axioms }
     }
 }
 
@@ -67,7 +70,10 @@ fn path(dir: &Path, name: &str) -> PathBuf {
 }
 
 impl Receipt {
-    pub fn new(text: Hash, stamp: Hash, offer: Offer, declared: Declared, warnings: Vec<Warning>) -> Self { Self { text, stamp, offer, declared, warnings } }
+    pub fn new(text: Hash, stamp: Hash, offer: Offer, mut declared: Declared, warnings: Vec<Warning>) -> Self {
+        declared.kernel_axioms = offer.axioms;
+        Self { text, stamp, offer, declared, warnings }
+    }
 
     pub fn matches(&self, stamp: Hash) -> bool { self.stamp == stamp }
 
@@ -82,12 +88,18 @@ impl Receipt {
         let warnings = read_warnings(data).ok()?;
         if heather_elab_v2_arena::strict() && !warnings.is_empty() { return None }
         let count = number(data)?;
+        let kernel_axioms = number(data)?;
         let mut axioms = Vec::new();
         while !data.is_empty() {
             let len = number(data)?;
             axioms.push(String::from_utf8(data.split_off(..len)?.to_vec()).ok()?)
         }
-        Some(Self { text, stamp, offer: Offer { names, proofs, assumes }, declared: Declared { count, axioms }, warnings })
+        Some(Self {
+            text, stamp,
+            offer: Offer { names, proofs, assumes, axioms: kernel_axioms },
+            declared: Declared { count, axioms, kernel_axioms },
+            warnings,
+        })
     }
 
     pub fn write(&self, dir: &Path, name: &str) -> Result<()> {
@@ -95,6 +107,7 @@ impl Receipt {
         bytes.push(self.offer.assumes.into());
         write_warnings(&mut bytes, &self.warnings);
         bytes.extend((self.declared.count as u64).to_le_bytes());
+        bytes.extend((self.declared.kernel_axioms as u64).to_le_bytes());
         for axiom in &self.declared.axioms { field(&mut bytes, axiom.as_bytes()) }
         bytes.extend(digest(&bytes));
         publish(&path(dir, name), &bytes).map(drop)

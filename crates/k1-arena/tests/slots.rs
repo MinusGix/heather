@@ -85,3 +85,54 @@ fn a_filled_slot_ignores_later_shortcuts() {
     assert_eq!(insert(&mut db, &def(pi(nat(), pi(nat(), of(v(1)))), zeros), GAS), Ok(vacant..vacant + 1));
     db.close().unwrap();
 }
+
+/// Quoting a packed word while an earlier vacant slot is open must not refer to
+/// an `of_nat` published after that slot.
+#[test]
+fn a_filled_slot_cannot_quote_a_later_of_nat() {
+    let mut db = Arena::new(true);
+    let h = Halving::new(&mut db);
+    let digit = insert(&mut db, &h.digit(h.make(lit(0), 0)), GAS).unwrap().start;
+    assert!(db.shortcut(digit));
+    let tail = FieldDecl::Rec { member: 0, tele: vec![], indices: vec![v(1)] };
+    let cons_fields = vec![FieldDecl::Plain(nat()), FieldDecl::Plain(con(h.bit)), tail];
+    let words = block(false, vec![nat()], vec![(vec![], vec![lit(0)]), (cons_fields, vec![succ(v(2))])]);
+    let word = insert(&mut db, &words, GAS).unwrap().start;
+    let of = |n| con(word).app(n);
+    let (nil, cons, rec) = (con(word + 1), con(word + 2), Const(word + 3, vec![L::zero()]).expr());
+    let (b0, b1) = (con(h.bit + 1), con(h.bit + 2));
+    // Identity map on words (recognized as `WordOp::Map`), so evaluating it packs the word.
+    let motive = lam(nat(), lam(of(v(0)), of(v(1))));
+    let map_step = lam(nat(), lam(con(h.bit), lam(of(v(1)), lam(of(v(2)), cons.apps([v(3), v(2), v(0)])))));
+    let id_word_body = lam(nat(), lam(of(v(0)), rec.apps([motive, nil.clone(), map_step, v(1), v(0)])));
+    let id_word = insert(&mut db, &def(pi(nat(), pi(of(v(0)), of(v(1)))), id_word_body), GAS).unwrap().start;
+    assert!(db.word_shortcut(id_word));
+
+    // Leave a vacant slot before `of_nat`.
+    let vacant = id_word + 1;
+    db.leave(vacant + 1);
+    let half = con(h.pair + 2).app(con(digit).app(v(0)));
+    let odd = con(h.pair + 3).app(con(digit).app(v(0)));
+    let of_nat_step = lam(nat(), lam(pi(nat(), of(v(1))), lam(nat(), cons.apps([v(2), odd, v(1).app(half)]))));
+    let of_nat_body = lam(nat(), ElimNat(lam(nat(), pi(nat(), of(v(1)))), lam(nat(), nil.clone()), of_nat_step, v(0)).expr());
+    let of_nat = insert(&mut db, &def(pi(nat(), pi(nat(), of(v(1)))), of_nat_body), GAS).unwrap().start;
+    assert!(db.word_shortcut(of_nat));
+
+    let two_bits = cons.apps([lit(1), b1.clone(), cons.apps([lit(0), b0.clone(), nil.clone()])]);
+    let call = con(id_word).apps([lit(2), two_bits.clone()]);
+    // With `of_nat` visible, quoting the packed word uses `of_nat` for the tail.
+    let call_id = db.import(&call).unwrap();
+    let short_quoted = db.whnf(0, call_id, GAS).unwrap();
+    assert_eq!(short_quoted, cons.apps([lit(1), b1, con(of_nat).apps([lit(1), lit(0)])]));
+
+    // With the earlier vacant slot open, `of_nat` is hidden and must not leak into the quoted term.
+    db.open(vacant).unwrap();
+    let open_call = db.import(&call).unwrap();
+    let quoted = db.whnf(0, open_call, GAS).unwrap();
+    assert_eq!(quoted, two_bits);
+    let quoted_id = db.import(&quoted).unwrap();
+    assert_eq!(db.def_eq(0, quoted_id, quoted_id, GAS), Ok(true));
+    assert_eq!(insert(&mut db, &def(of(lit(2)), quoted), GAS), Ok(vacant..vacant + 1));
+    db.close().unwrap();
+    assert_eq!(same(&mut db, &con(vacant), &con(of_nat).apps([lit(2), lit(1)])), Ok(true));
+}

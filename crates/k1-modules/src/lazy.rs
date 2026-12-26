@@ -650,14 +650,30 @@ pub struct Client<'a> {
 
 /// A module with imports, and with what every source begins with. The next source goes on from a
 /// copy, as if it came after the others in one file, whose declarations it can't see.
+///
+/// Invariant: every non-vacant import slot in `module` has passed `Contents::check`, and
+/// `compared[i]` is true iff import slot `i` is non-vacant in `module`.
 struct Kept {
     start: Start,
     module: Module,
     slots: Vec<bool>,
-    /// Those that a copy of this module was compared with (`Contents::check`).
+    /// Those that this module has already passed `Contents::check` for.
     compared: Vec<bool>,
     /// The declarations that are there: their names and text, and what came out.
     begun: Vec<(Text, Output)>,
+}
+
+impl Kept {
+    /// Verify any import slots in `module` not already in `before`, and record
+    /// every slot now present in `module` as compared.
+    fn checked(index: &Index<'_>, start: Start, module: Module, slots: Vec<bool>, before: &[bool], begun: Vec<(Text, Output)>) -> Result<Self> {
+        Contents::new(index.deps, index.slots).check(&module, before)?;
+        let compared = {
+            let arena = module.arena();
+            (0..index.slots.len()).map(|i| !arena.is_vacant(i as u32)).collect()
+        };
+        Ok(Self { start, module, slots, compared, begun })
+    }
 }
 
 /// What a declaration is by the source alone.
@@ -810,8 +826,6 @@ impl Client<'_> {
             let fork = fork.or_else(|| copy.lock().unwrap_or_else(PoisonError::into_inner).take());
             index.within_start(name, start.clone(), fork, run)
         })?;
-        // What the copies had at first is what this one has.
-        all.compared.clone_from(&all.slots);
         // The next one probably asks for the same.
         all.start.wanted.extend(&found.touched);
         for (rows, begun) in found.value.roots[..found.value.first].iter_mut().zip(&all.begun) { rows.clone_from(&begun.1); }
@@ -834,12 +848,12 @@ impl Client<'_> {
                 loaded.import(&mut module, &new)?;
                 loaded.link(&mut module, &start.needs)?;
                 module.import_registrations(&RegistryView::merge(&[&self.index.registered(&start.needs)])).map_err(invalid)?;
-                return Ok(Kept { start, module, slots: loaded.slots, compared, begun })
+                return Kept::checked(&self.index, start, module, loaded.slots, &compared, begun)
             }
         }
         let mut loaded = Loaded::new(&self.index, &start);
         let module = loaded.begin(&self.name, &start)?;
-        Ok(Kept { start, module, slots: loaded.slots, compared: vec![], begun: vec![] })
+        Kept::checked(&self.index, start, module, loaded.slots, &[], vec![])
     }
 }
 
@@ -1101,6 +1115,55 @@ mod tests {
             ids.insert(four, a);
             let error = find(&mixed, "import base; theorem wrong: four = 3 { small }").unwrap();
             assert!(error.contains("`small` is not what was checked in `base`"), "{error}");
+            Ok(())
+        }).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A demand restart builds a fresh module inside `within_start` and never
+    /// checks the old `kept.module`. It must never poison `kept.compared` and
+    /// let a later query skip `Contents::check`.
+    #[test]
+    fn client_restart_does_not_bypass_content_check() {
+        let dir = std::env::temp_dir().join(format!("k1-client-restart-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let base = "fn three → Nat { 3 }
+            fn four → Nat { 4 }
+            theorem small: three = 3 { Refl() }
+            inductive Hidden { mk }
+            fn make → Hidden { Hidden::mk }
+            theorem install_omega: 1 + 1 = 2 { by omega }
+            fn Hidden::bump(h: Hidden) → Nat { match h { mk => 1 + 1 } }";
+        let triggers_restart = "import base; fn f → Nat { make.bump() }";
+        let build = open(&dir, &[("base", base), ("client", "import base;")]).unwrap();
+        build.with_client("client", |client| {
+            // Confirm `triggers_restart` really causes a demand restart on a clean client
+            // (because `make.bump()` discovers `Hidden::bump`, which pulls in `#omega/0`).
+            let unit = client.unit(triggers_restart)?;
+            let found = client.go(&unit, &mut client.kept.borrow_mut())?;
+            assert!(found.restarts >= 1, "expected a demand restart, got {}", found.restarts);
+
+            // Build an uncompared module where `small` says `four = 3`, just as in
+            // `imports_are_what_was_checked`, and place it in `kept` with `compared` unset.
+            let mut mixed = Index::new(client.index.deps, client.index.slots, None, client.index.view)?;
+            let ids = &mut Arc::get_mut(&mut mixed.catalog).unwrap().ids;
+            let [three, four] = ["three", "four"].map(|name| Symbol::new("base", name));
+            let (a, b) = (ids[&three], ids[&four]);
+            ids.insert(three, b);
+            ids.insert(four, a);
+            let seed = client.unit("import base; theorem ok: three = 3 { small }")?;
+            let start = mixed.start(seed.source, &seed.ast(), seed.rows.iter().map(|(n, ..)| n.as_str()))?;
+            let mut loaded = Loaded::new(&mixed, &start);
+            let bad_module = loaded.begin("client", &start)?;
+            let compared = vec![false; loaded.slots.len()];
+            *client.kept.borrow_mut() = Some(Kept { start, module: bad_module, slots: loaded.slots, compared, begun: vec![] });
+
+            // Previously, `Client::go` skipped `Contents::check` on `kept.module`, restarted
+            // cleanly on `triggers_restart`, and poisoned `kept.compared = kept.slots`, letting
+            // the follow-up `theorem wrong: four = 3 { small }` pass unchecked.
+            let err = client.check(triggers_restart).unwrap_err().to_string();
+            assert!(err.contains("`small` is not what was checked in `base`"), "{err}");
+            assert!(client.check("import base; theorem wrong: four = 3 { small }").is_err());
             Ok(())
         }).unwrap();
         fs::remove_dir_all(dir).unwrap();

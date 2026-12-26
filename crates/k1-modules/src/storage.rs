@@ -141,6 +141,8 @@ impl Segment {
     pub fn imports(&self) -> &[String] { &self.imports }
     pub fn interface(&self) -> Hash { self.interface }
     pub fn declarations(&self) -> &[Signature] { &self.rows }
+    /// Number of kernel `Decl::Axiom` declarations stored in this segment.
+    pub fn kernel_axioms(&self) -> usize { self.rows.iter().filter(|row| row.is_axiom()).count() }
     pub fn symbol(&self, id: u32) -> Option<&Symbol> { self.slots.get(id as usize) }
     /// All that it could use has another number, which changes with its imports.
     pub fn visible(&self, id: u32) -> Option<&Symbol> { self.visible.get(id as usize) }
@@ -355,9 +357,26 @@ type Part = (u16, Vec<u8>, Vec<u8>);
 fn encode(decls: Output, names: &Hash, rows: &[Row], contents: &[Hash], unit: &Unit<'_>) -> Result<Vec<Part>> {
     if decls.len() != rows.len() || contents.len() != rows.len() { return Err(invalid("declaration count")) }
     let mut parts = Vec::with_capacity(decls.len());
+    let mut block_end = 0usize;
     for (i, (((mut d, block), (_, tag, facts)), content)) in decls.into_iter().zip(rows).zip(contents).enumerate() {
         if *tag == MODULE_OPAQUE && let Decl::Def { reducible, .. } = &mut d {
             *reducible = false;
+        }
+        if (i < block_end) != (*tag == nominal::GENERATED) {
+            return Err(invalid("declaration kind"))
+        }
+        match (&d, &block, *tag) {
+            (Decl::Def { .. }, None, 1 | 2 | MODULE_OPAQUE) => {}
+            (Decl::Axiom { .. }, None, 0 | nominal::GENERATED) => {}
+            (Decl::Axiom { .. }, Some(b @ Decl::IndBlock(_)), nominal::IND)
+            | (Decl::Axiom { .. }, Some(b @ Decl::CoInd(_)), nominal::COIND) => {
+                let (kind, width) = nominal::layout(b).ok_or_else(|| invalid("block"))?;
+                if kind != *tag || width == 0 || width > rows.len() - i {
+                    return Err(invalid("block layout"))
+                }
+                block_end = i + width;
+            }
+            _ => return Err(invalid("declaration kind")),
         }
         let (ty, arity, has_value) = match &d {
             Decl::Def { ty, univ_params, .. } => (ty, *univ_params, true),
@@ -681,6 +700,9 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, (context, for
             if entry.kind != u16::from(*tag) || entry.flags != flags || hash(&mut data)? != *facts {
                 return Err(invalid("frontend facts"))
             }
+            if !matches!(*tag, 0 | 1 | 2 | MODULE_OPAQUE | nominal::IND | nominal::COIND | nominal::GENERATED) {
+                return Err(invalid("declaration kind"))
+            }
             // Detect corrupt proofs on warm hits without decoding them.
             let location = entry.body_ref().map_err(invalid)?;
             let has_body = matches!(*tag, 1 | 2 | MODULE_OPAQUE);
@@ -712,7 +734,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, (context, for
             }
             rows.push(Signature { name: name.clone(), univ_params, ty, content, interface,
                 unfolding: (*tag == 1).then_some(value), proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(value),
-                module_opaque: *tag == MODULE_OPAQUE });
+                module_opaque: *tag == MODULE_OPAQUE, axiom: *tag == 0 });
             let start = signatures.len();
             if i >= block_end { signatures.extend_from_slice(data) }
             let signature = start..signatures.len();
@@ -1184,5 +1206,19 @@ mod tests {
             let error = expand(&Unit::parse(source).unwrap(), &[], "m", &[]).unwrap_err();
             assert_eq!(error.to_string(), format!("`m` has two declarations with the name `{twice}`"));
         }
+    }
+
+    #[test]
+    fn encode_rejects_axiom_for_non_axiom_tag() {
+        let unit = Unit::parse("fn one -> Nat { 1 }").unwrap();
+        let names = names_hash(&[]);
+        let ax = Decl::Axiom { univ_params: 0, ty: Node::Nat.expr() };
+        for tag in [1u8, 2, MODULE_OPAQUE, nominal::IND, nominal::COIND, nominal::GENERATED] {
+            let rows = vec![("one".to_owned(), tag, [0; 32])];
+            let err = encode(vec![(ax.clone(), None)], &names, &rows, &[[0; 32]], &unit).unwrap_err();
+            assert!(err.to_string().contains("declaration kind"), "tag {tag}: {err}");
+        }
+        let rows = vec![("one".to_owned(), 0, [0; 32])];
+        assert!(encode(vec![(ax, None)], &names, &rows, &[[0; 32]], &unit).is_ok());
     }
 }

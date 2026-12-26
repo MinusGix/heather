@@ -4,7 +4,7 @@ When Heather accepts a theorem, what could still be wrong? This page answers
 that. It lists everything a result rests on, what has been done to check each part,
 and what hasn't.
 
-It describes the K1 toolchain on 2026-12-21, with the lazy fast kernel. If the code and this
+It describes the K1 toolchain on 2026-12-26, with the lazy fast kernel. If the code and this
 page disagree, the page is wrong and needs fixing.
 
 ## The short version
@@ -147,9 +147,15 @@ you meant. Two things can go wrong:
 
 An axiom is accepted without proof. The standard library has none.
 
-- `heather check` lists any axioms in the files it read, and `--deny-axioms` refuses
-  them. It finds them by **reading the source**, not by asking the kernel.
-- `heather replay` counts axioms **in the kernel**, so it is the stronger check.
+- `heather check` reports named axioms from the source and verifies the kernel
+  `Decl::Axiom` counts stored in each compiled `.k1s` segment (persisted in `.k1t`
+  receipts for cached checks, and re-checked on linked `Decl::Axiom` entries before
+  writing `--wire-out`). `--deny-axioms` refuses if either source axioms or kernel
+  axioms are non-zero.
+- `heather replay` counts `Decl::Axiom` entries directly in the kernel (either the
+  small kernel or `--arena`). `--deny-axioms` fails non-zero if any axiom is present;
+  without it, `heather replay` prints the count and exits 0. It is still the stronger
+  check because it does not rely on cached segments or receipts.
 
 ### 5. What modules take from each other
 
@@ -172,7 +178,7 @@ with that before its result counts, and so is what a module from the cache rests
 | What is elaborated or generated again, such as declarations with default arguments and the lemmas of `omega` | the comparison | yes |
 | A result from the cache, after something changed | the comparison, for everything that the statements, definitions and proofs mention | yes, if a proof is wrong now |
 | That a theorem was proved | nothing: the cache says so ([below](#6-the-cache)) | yes |
-| That there are no axioms | nothing: this is [read from the source](#4-axioms) | yes: it counts them |
+| That there are no axioms | kernel `Decl::Axiom` count in each segment, persisted in `.k1t` receipts (and checked on linked `--wire-out`) | yes: it counts them, and `--deny-axioms` refuses them |
 | What a name, an operator, an instance, a `register` line or a default argument means in the module's own text | **nothing** | **no** |
 
 The last row can't make the kernel accept a false statement. It decides what your text says, so it belongs to [the
@@ -188,9 +194,19 @@ which of it is the theorem that you read.
 
 ### 6. The cache
 
-`heather check --cache` skips files that passed before. It notices accidental damage,
-and that something a file rests on has changed, but not a file in the cache that someone changed on purpose. For a result that matters, leave
-`--cache` out.
+`heather check --cache` skips files that passed before (using `.k1s` segments and
+`.k1t` receipts). It notices accidental damage via checksums and source or dependency
+changes via hashes, but not a file in the cache that someone changed on purpose.
+
+`heather build` and `heather run` also keep evaluated closed-term answers (`.k1a`)
+and compiled binary or object outputs (`.k1b`) in the cache
+([`answers.rs`](../crates/k1-modules/src/answers.rs)). On a `.k1b` cache hit,
+`heather build` returns the previously written bytes without re-opening or re-checking
+the compiler proof in the kernel, and currently fingerprints the `heather` executable
+by `(size, mtime)` ([`build/native.rs`](../crates/k1-cli/src/build/native.rs)), which
+can collide on reproducible stores (such as NixOS `/nix/store`) where mtimes are
+pinned. For a result that matters, omit `--cache` (or use `--proof` with a fresh
+check and `heather replay --deny-axioms`).
 
 ## Shortcuts in the fast kernel
 
@@ -209,7 +225,10 @@ what you trust, and every one belongs in this table.
 | Working out an argument once, when first needed | substituting it everywhere | compared with the previous evaluator on 17 libraries, and with the small kernel | in use |
 | Treating two terms with the same spelling as equal | comparing them piece by piece | code review and tests | in use |
 | Comparing the arguments of two calls before unfolding them | unfolding both and comparing what comes out | equal arguments give equal results, whatever the function; a "no" decides nothing; tests where each argument or universe differs | in use |
+| Comparing fields of an eta structure directly (`as_made` in [`calls.rs`](../crates/k1-arena/src/calls.rs), used in `same_struct` in [`judge.rs`](../crates/k1-arena/src/judge.rs)) | applying each structure projection and reducing `proj (ctor args...)` | `as_made` only unfolds definitions until the structure's constructor is at the head and extracts argument `params + j`, falling back to projections otherwise; code review and tests | in use |
 | Remembering results while checking one declaration | doing the same work again | code review and tests | in use |
+| Remembering the inferred type of an open term across contexts ([`judge.rs`](../crates/k1-arena/src/judge.rs)) | re-inferring the term under each binder it doesn't mention | keyed by `(node, env_from(n.innermost()))` using `Node::free`, which fixes every free variable the term mentions; cross-checked on the library by `Arena::doubts` ([`recheck.rs`](../crates/k1-arena/src/recheck.rs)) and [`contexts.rs`](../crates/k1-arena/tests/contexts.rs) | in use |
+| Remembering an open call across contexts ([`value.rs`](../crates/k1-arena/src/value.rs)) | building and evaluating the call again under each binder it doesn't mention | keyed by `(node, outside(env, n.innermost()))`, dropping only inner entries the call cannot mention; cross-checked by `Arena::doubts` ([`recheck.rs`](../crates/k1-arena/src/recheck.rs)) and [`contexts.rs`](../crates/k1-arena/tests/contexts.rs) | in use |
 | Words stored as packed bits | the same `BitVec`, bit by bit | the kernel checks equations for each operation, as for arithmetic; code review and tests for packing and opening | in use |
 
 **Rules for adding one:**
@@ -317,7 +336,7 @@ processor and the system, and on these:
   addresses, where the program may run it and read it (for its tables of constants), and a symbol's address is where its section starts plus the symbol's value.
   Nothing is assumed about a file that `Elf::read` refuses. That these assumptions *can* hold for every file that we
   write is proved (`can_be_linked`). That your linker meets them is not. Four of them were tried.
-- **The processor has `cmov`**, which every 64-bit one has. The model has it as a feature with a name, so the theorem asks for it (`Loaded`). The same goes for programs that `heather run` starts.
+- **The processor has `cmov` and `sse2`** ([`target.hthr`](../lib/native/machine/target.hthr)), which every 64-bit x86-64 processor has (x86-64-v1 baseline). The model names those features explicitly, so the theorem asks for them (`Loaded`). Standalone programs (`heather build` and `heather run`) also require `syscall` in long mode ([`Start.hthr`](../lib/x86/Thread/Start.hthr)).
 - **The caller follows the C convention of Linux**, leaves enough room on the stack (the header says how much, except for functions that call themselves), and passes
   buffers that are as long as it says. The buffers can be read, and written if the function changes them, and don't contain the function's own part of the stack or its code.
 - **What the header lists as assumed holds.** Preconditions, and proofs inside of arguments, that code can decide are tested at each call, and so is that a buffer that changes has
@@ -357,17 +376,19 @@ assumptions. They use no axioms. They rest on:
   undecided. Those are single instructions. Page tables, store buffers and interrupts, which these
   proofs also rely on, were not compared with a processor.
 - **The program starts as the proof says.** For a routine, its bytes, its registers and its memory are in
-  place (`Shows`). For a whole program, Linux gives it what the file says, a stack and its arguments
-  (`Linux::Begins` in `Thread/Start`, with [a line for each point and where it is written down](language/outside-world-design.md#14-what-machine-code-has-to-give)).
+  place (`Shows`). For every whole or `heather run` program, Linux gives it what the file says, a stack placed
+  at or above 2^46 (`high: pow(2, 46) <= stack.low` in `Linux::Begins` in [`Start.hthr`](../lib/x86/Thread/Start.hthr)), its arguments,
+  and file descriptors `0`, `1` and `2` already open (`Process::numbers` in [`Start.hthr`](../lib/x86/Thread/Start.hthr) — compiled `fetch`/`close` stubs reject fds `< 3`)
+  ([a line for each point and where it is written down](language/outside-world-design.md#14-what-machine-code-has-to-give)).
   `Elf::Started` above follows from it ([`Files`](../lib/x86/Thread/Programs/Files.hthr)).
 - **The system leaves the thread undisturbed** (`Undisturbed`). Nobody else writes its memory
   or page tables while it runs, and the kernel brings it back as it was after each interrupt.
 - **The kernel answers system calls as they are documented** (`Heeds`, with one line for each call in
-  `Thread/Linux`), for programs that make some. It changes only what the call says, and may never
+  `Thread/Linux`), for programs that make some (requiring CPU `syscall` support). It changes only what the call says, and may never
   come back.
 - **For programs that ask for memory** (`mmap` with `MAP_FIXED_NOREPLACE`): if Linux answers with the address, then
   these bytes are there, they can be read and written, and nobody else has them. Nothing is said about what is in
-  them. And the stack is above 2^46 (`Begins`), so memory from 2^36 on, 32 TiB at most, doesn't meet it.
+  them. Combined with the universal `stack.low >= 2^46` assumption in `Begins`, heap memory from 2^36 on (32 TiB at most) stays below the stack.
 
 The last three are hypotheses in the theorem, so you can read them there. `Undisturbed` isn't quite true of
 Linux, which may change page tables while a thread runs, and nobody has proved that any
@@ -384,24 +405,24 @@ run meets all of them. [In detail](native/compiler-design.md#11-the-machine-unde
 
 ## Known gaps, most important first
 
-1. Compiled functions on `Nat`, and whole programs, have no proof connecting them to their source. Functions on machine words do.
-2. Neither Rust kernel is proved to follow the rules.
-3. The consistency proof stops below `Sort(3)`.
-4. Nothing shows you the exact statement the kernel checked. So nothing notices either if an import
+1. Neither Rust kernel is proved to follow the rules.
+2. The consistency proof stops below `Sort(3)`.
+3. Nothing shows you the exact statement the kernel checked. So nothing notices either if an import
    changes what a line of yours means.
-5. `--deny-axioms` reads the source instead of asking the kernel.
-6. The tests run the small kernel on `std` and `k1`, but not on `native`, `x86` and
+4. Compiled programs rely on the x86/Linux model assumptions above (`Shows`, `Linux::Begins` with
+   `stack.low >= 2^46`, `Undisturbed`, `Heeds`), and functions on `Nat` are refused rather than compiled.
+5. The tests run the small kernel on `std` and `k1`, but not on `native`, `x86` and
    `std/cost/native`, and it leaves some proofs about words unfinished.
-7. The two kernels share their universe-level code.
-
-8. `heather check --cache` believes what is in the cache, except for damage and changes.
+6. The two kernels share their universe-level code.
+7. Cached checks (`--cache`, `.k1s`/`.k1t`) and compiled build artifacts (`.k1b`) trust what is in
+   the cache, except for damage and changes; `.k1b` currently fingerprints the `heather` binary only
+   by `(size, mtime)`.
 
 ## Check it yourself
 
 1. Read the statement, and the definitions it uses.
 2. Run `heather check` with `--deny-axioms`, without `--cache`.
-3. Add `--wire-out`, then run `heather replay` on that file. Look for no `axioms:`
-   line.
+3. Add `--wire-out`, then run `heather replay --deny-axioms` on that file.
 4. If you want to go further, read `crates/k1/src`. It's meant to be read.
 
 ## How this page was checked
