@@ -1,30 +1,71 @@
 // `hlex FILE`: how many tokens of Heather a file has.
 //
 // The file may be larger than memory: it is read in blocks of whole lines, and a line reads the same whatever stands
-// before it.
+// before it. It ends with 0 and prints the token count when the file can be read, no line nests more than 64 values
+// and braces, and the count fits in 64 bits; otherwise it ends with 2. `hlex_promises` says what each status means.
 import std::world;
-import std::core::result;
+import std::world::text::{ Text, index_sub_is };
+import std::world::main::{ ends };
 import std::world::tell;
+import std::world::tells;
+import std::world::line_disk;
+import std::core::result;
+import std::data::bitvec::bits;
+import std::data::list::mem;
+import std::tactic::bv_decide;
+import std::tactic::ground;
+import std::text::regex::core;
+import std::text::regex::munch;
+import std::text::utf8;
+import heather::syntax::automaton;
 import heather::syntax::compiled;
+import heather::syntax::count_right;
+import heather::syntax::entries_right;
+import heather::syntax::letters_right;
+import heather::syntax::lexer;
+import heather::syntax::machine;
+import heather::syntax::machine_right;
+import heather::syntax::steps;
+import heather::syntax::steps_right;
+import heather::syntax::token;
+
+// # The program
+
+// What counting a file can find: its token count, a line nested deeper than 64, or more than 2^64 - 1 tokens.
+inductive Counted {
+    found(n: u64),
+    too_deep,
+    too_many,
+}
 
 fn tokens_in(text: List<u8>) → Option<u64> { Automaton::count(text, BitVec::ofNat(text.len()), by omega) }
 
-fn count_all<R: Read>(from: &mut R) → Result<Option<u64>, Error> {
+fn add_checked(all, n: u64) → Option<u64> {
+    let sum := all + n;
+    if sum < all { None } else { Some(sum) }
+}
+
+fn count_all<R: Read>(from: &mut R) → Result<Counted, Error> {
     let mut all: u64 := 0;
     for piece in &mut from {
         match tokens_in(piece?) {
             None => {
-                return Ok(None);
+                return Ok(Counted::too_deep);
             },
-            Some(n) => {
-                all := all + n;
+            Some(n) => match add_checked(all, n) {
+                None => {
+                    return Ok(Counted::too_many);
+                },
+                Some(sum) => {
+                    all := sum;
+                },
             },
         }
     }
-    Ok(Some(all))
+    Ok(Counted::found(all))
 }
 
-fn count_file<R: Read, D: Files<R>>(disk: &mut D, name: Text) → Result<Option<u64>, Error> {
+fn count_file<R: Read, D: Files<R>>(disk: &mut D, name: Text) → Result<Counted, Error> {
     let mut file := disk.open(name)?;
     let counted := count_all(&mut file);
     disk.close(file);
@@ -44,12 +85,16 @@ fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
 ) → Result<u8, Error> {
     match args {
         [name] => match count_file(&mut disk, name)? {
-            Some(n) => {
+            Counted::found(n) => {
                 write_line(&mut out, n)?;
                 Ok(0)
             },
-            None => {
+            Counted::too_deep => {
                 errors.write(b"hlex: a line has more than 64 values and braces inside each other\n")?;
+                Ok(2)
+            },
+            Counted::too_many => {
+                errors.write(b"hlex: too many tokens\n")?;
                 Ok(2)
             },
         },
@@ -61,3 +106,1419 @@ fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
 }
 
 fn main::failed() → u8 { 2 }
+
+fn started<I: Type, R: WholeLines, D: Files<R>, O: Write, E: Write>(args: List<Text>) → Program<I, O, E, D> {
+    Program {
+        main: λ input out errors disk => {
+            let (said, (out, (errors, disk))) := main(args, out, errors, disk);
+            (said, (input, (out, (errors, disk))))
+        },
+        failed: main::failed(),
+    }
+}
+
+// # Whole lines end with a newline, and UTF-8 splits cleanly there
+
+theorem onto_append(c: u8, ls, ms: List<Text>, some: ls != []): Text::onto(c, ls) ++ ms = Text::onto(c, ls ++ ms) {
+    match ls {
+        [] => false_elim(some(Refl())),
+        [_, .._] => Refl(),
+    }
+}
+
+theorem onto_inj(
+    c: u8, ls, ms: List<Text>,
+    ls_some: ls != [], ms_some: ms != [],
+    same: Text::onto(c, ls) = Text::onto(c, ms),
+): ls = ms {
+    match (ls, ms) {
+        ([], _) => false_elim(ls_some(Refl())),
+        (_, []) => false_elim(ms_some(Refl())),
+        ([a, ..as], [b, ..bs]) => {
+            let ⟨head, tail⟩ := cons_inj(_, _, _, _, same);
+            let ⟨_, same_a⟩ := cons_inj(_, _, _, _, head);
+            by rw(same_a, tail)
+        },
+    }
+}
+
+theorem lines_append_ends_newline(
+    t: Text,
+    h: ∀ more: Text, Text::lines(t ++ more) = t.lines() ++ more.lines(),
+): t = [] ∨ ∃ before: Text, t = before ++ [10] {
+    match t {
+        [] => Inl(Refl()),
+        [c, ..rest] => if nl: c == Text::newline() {
+            have is_nl: c = 10 := by ground(nl, Text::newline);
+            match rest {
+                [] => Inr(⟨[], by rw(is_nl)⟩),
+                [d, ..more] => {
+                    have rest_h: ∀ tail: Text, Text::lines([d, ..more] ++ tail) = Text::lines([d, ..more]) ++ tail.lines() :=
+                        λ tail => {
+                            have step := h(tail);
+                            have lhs: Text::lines(([c, d, ..more]) ++ tail) = [[c], ..Text::lines([d, ..more] ++ tail)] :=
+                                by ground(Text::lines, nl);
+                            have rhs: Text::lines([c, d, ..more]) ++ tail.lines() = [[c], ..Text::lines([d, ..more]) ++ tail.lines()] :=
+                                by ground(Text::lines, nl);
+                            rw(lhs, rhs) in step;
+                            cons_inj(_, _, _, _, step).snd
+                        };
+                    match lines_append_ends_newline([d, ..more], rest_h) {
+                        Inl(empty) => by ground(empty),
+                        Inr(⟨before, is⟩) => Inr(⟨[c, ..before], by rw(is, is_nl)⟩),
+                    }
+                },
+            }
+        } else {
+            match rest {
+                [] => {
+                    have one := h([97]);
+                    have lhs: Text::lines([c] ++ [97]) = [[c, 97]] :=
+                        by ground(Text::lines, Text::onto, nl, Text::newline);
+                    have rhs: Text::lines([c]) ++ Text::lines([97]) = [[c], [97]] :=
+                        by ground(Text::lines, Text::onto, nl, Text::newline);
+                    rw(lhs, rhs) in one;
+                    by ground(one)
+                },
+                [d, ..more] => {
+                    have rest_h: ∀ tail: Text, Text::lines([d, ..more] ++ tail) = Text::lines([d, ..more]) ++ tail.lines() :=
+                        λ tail => {
+                            have step := h(tail);
+                            have lhs: Text::lines(([c, d, ..more]) ++ tail) = Text::onto(c, Text::lines([d, ..more] ++ tail)) :=
+                                by ground(Text::lines, nl);
+                            have rhs: Text::lines([c, d, ..more]) ++ tail.lines() = Text::onto(c, Text::lines([d, ..more]) ++ tail.lines()) := {
+                                have split: Text::lines([c, d, ..more]) = Text::onto(c, Text::lines([d, ..more])) :=
+                                    by ground(Text::lines, nl);
+                                rw(split);
+                                onto_append(c, Text::lines([d, ..more]), tail.lines(), Text::some_line(d, more))
+                            };
+                            rw(lhs, rhs) in step;
+                            onto_inj(
+                                c,
+                                Text::lines([d, ..more] ++ tail),
+                                Text::lines([d, ..more]) ++ tail.lines(),
+                                Text::some_line(d, more ++ tail),
+                                λ empty => match Text::lines([d, ..more]) {
+                                    [] => Text::some_line(d, more, Refl()),
+                                    [_, .._] => by ground(empty),
+                                },
+                                step,
+                            )
+                        };
+                    match lines_append_ends_newline([d, ..more], rest_h) {
+                        Inl(empty) => by ground(empty),
+                        Inr(⟨before, is⟩) => Inr(⟨[c, ..before], by rw(is)⟩),
+                    }
+                },
+            }
+        },
+    }
+}
+
+theorem full_ends_newline(t: Text, full: t.Full()): t = [] ∨ ∃ before: Text, t = before ++ [10] {
+    lines_append_ends_newline(t, λ more => full(more).left)
+}
+
+theorem utf8_continuation_ne_newline(
+    x: u32, i: ℕ,
+    pos: 0 < i,
+    inside: i < Utf8::write(x).len(),
+): Utf8::write(x).get(i) != Some(10) {
+    rw(Utf8::write) in inside;
+    rw(Utf8::write);
+    if a: x < 0x80 {
+        rw(Condition::taken(a)) in inside;
+        have len_one: [Utf8::first(x, 0, 0)].len() = 1 := Refl();
+        rw(len_one) in inside;
+        false_elim(by omega)
+    } else if b: x < 0x800 {
+        rw(Condition::skipped(a), Condition::taken(b)) in inside;
+        have is_one: i = 1 := by omega;
+        rw(is_one);
+        have ne: Utf8::later(x, 0) != 10 := by bv_decide;
+        λ same => ne(Option::some_inj(_, _, same))
+    } else if c: x < 0x10000 {
+        rw(Condition::skipped(a), Condition::skipped(b), Condition::taken(c)) in inside;
+        match i {
+            0 => false_elim(by omega),
+            1 => {
+                have ne: Utf8::later(x, 6) != 10 := by bv_decide;
+                λ same => ne(Option::some_inj(_, _, same))
+            },
+            2 => {
+                have ne: Utf8::later(x, 0) != 10 := by bv_decide;
+                λ same => ne(Option::some_inj(_, _, same))
+            },
+            _ => false_elim(by omega),
+        }
+    } else {
+        rw(Condition::skipped(a), Condition::skipped(b), Condition::skipped(c)) in inside;
+        match i {
+            0 => false_elim(by omega),
+            1 => {
+                have ne: Utf8::later(x, 12) != 10 := by bv_decide;
+                λ same => ne(Option::some_inj(_, _, same))
+            },
+            2 => {
+                have ne: Utf8::later(x, 6) != 10 := by bv_decide;
+                λ same => ne(Option::some_inj(_, _, same))
+            },
+            3 => {
+                have ne: Utf8::later(x, 0) != 10 := by bv_decide;
+                λ same => ne(Option::some_inj(_, _, same))
+            },
+            _ => false_elim(by omega),
+        }
+    }
+}
+
+theorem utf8_split_newline(cs: List<Char>):
+    ∀ a, b: Text,
+    Utf8::encode_chars(cs) = a ++ [10, ..b]
+        → ∃ cs1, cs2: List<Char>, cs = cs1 ++ ['\n', ..cs2] ∧ Utf8::encode_chars(cs1) = a ∧ Utf8::encode_chars(cs2) = b
+{
+    match cs {
+        [] => λ a b eq => {
+            have sizes: (Nil<u8>).len() = (a ++ [10, ..b]).len() := cong(λ xs => xs.len(), _, _, eq);
+            have rhs: (a ++ [10, ..b]).len() = a.len() + Succ(b.len()) := len_append(a, [10, ..b]);
+            rw(rhs) in sizes;
+            false_elim(by omega)
+        },
+        [c, ..rest] with (ih) => λ a b eq => match a {
+            [] => {
+                have nl_bytes: Utf8::encode_char('\n') = [10] := Refl();
+                have step: Utf8::decode_char(Utf8::encode_char(c) ++ Utf8::encode_chars(rest)) = Utf8::decode_char(Utf8::encode_char('\n') ++ b) := {
+                    rw(nl_bytes);
+                    cong(Utf8::decode_char, _, _, eq)
+                };
+                rw(Utf8::decode_encode_char(c, Utf8::encode_chars(rest)), Utf8::decode_encode_char('\n', b)) in step;
+                have pair := Option::some_inj(_, _, step);
+                have is_c: c = '\n' := cong(λ(p: Char × Text) => p.fst, _, _, pair);
+                have is_rest: Utf8::encode_chars(rest) = b := cong(λ(p: Char × Text) => p.snd, _, _, pair);
+                ⟨[], rest, by rw(is_c), Refl(), is_rest⟩
+            },
+            [byte, ..a_rest] => {
+                let k := Utf8::encode_char(c).len();
+                let a := [byte, ..a_rest];
+                if short: a.len() < k {
+                    have at_a: (Utf8::encode_char(c) ++ Utf8::encode_chars(rest)).get(a.len()) = (a ++ [10, ..b]).get(a.len()) :=
+                        cong(λ xs => xs.get(a.len()), _, _, eq);
+                    have lhs := nth_append_lt(Utf8::encode_char(c), Utf8::encode_chars(rest), a.len(), short);
+                    have rhs := nth_append_r(a, [10, ..b], 0);
+                    have zero_add: a.len() + 0 = a.len() := by omega;
+                    rw(zero_add) in rhs;
+                    rw(lhs, rhs) in at_a;
+                    false_elim(utf8_continuation_ne_newline(Utf8::word(c), a.len(), by omega, short, at_a))
+                } else {
+                    have fits: k <= a.len() := by omega;
+                    have front: Utf8::encode_char(c) = a.take(k) := {
+                        have t := cong(λ xs => xs.take(k), _, _, eq);
+                        rw(take_append_len(Utf8::encode_char(c), Utf8::encode_chars(rest)), take_both(a, [10, ..b], k)) in t;
+                        have zero: k - a.len() = 0 := by omega;
+                        rw(zero, take_zero([10, ..b]), append_nil(a.take(k))) in t;
+                        t
+                    };
+                    have tail: Utf8::encode_chars(rest) = a.drop(k) ++ [10, ..b] := {
+                        have d := cong(λ xs => xs.drop(k), _, _, eq);
+                        rw(drop_front(Utf8::encode_char(c), Utf8::encode_chars(rest)), drop_both(a, [10, ..b], k)) in d;
+                        have zero: k - a.len() = 0 := by omega;
+                        rw(zero, drop_zero([10, ..b])) in d;
+                        d
+                    };
+                    let ⟨cs1, cs2, split, e1, e2⟩ := ih(a.drop(k), b, tail);
+                    ⟨
+                        [c, ..cs1],
+                        cs2,
+                        by rw(split),
+                        {
+                            rw(Utf8::encode_chars, front, e1);
+                            take_append_drop(a, k)
+                        },
+                        e2,
+                    ⟩
+                }
+            },
+        },
+    }
+}
+
+theorem utf8_split_full(s: String, a, b: Text, full: a.Full(), is: Utf8::encode(s) = a ++ b):
+    ∃ sa, sb: String,
+    s.chars = sa.chars ++ sb.chars
+        ∧ Utf8::encode(sa) = a
+        ∧ Utf8::encode(sb) = b
+        ∧ (sa.chars = [] ∨ ∃ line: List<Char>, sa.chars = line ++ ['\n'])
+{
+    match full_ends_newline(a, full) {
+        Inl(empty) => {
+            rw(empty) in is;
+            ⟨"", s, Refl(), empty.symm, is, Inl(Refl())⟩
+        },
+        Inr(⟨before, is_a⟩) => {
+            rw(is_a, append_assoc(before, [10], b)) in is;
+            let ⟨cs1, cs2, split, e1, e2⟩ := utf8_split_newline(s.chars, before, b, is);
+            let sa := String::mk(cs1 ++ ['\n']);
+            let sb := String::mk(cs2);
+            have enc_a: Utf8::encode(sa) = a := {
+                have nl: Utf8::encode_chars(['\n']) = [10] := Refl();
+                rw(Utf8::encode, Utf8::encode_chars_append, e1, nl, is_a);
+                Refl()
+            };
+            ⟨
+                sa,
+                sb,
+                {
+                    rw(split, append_assoc(cs1, ['\n'], cs2));
+                    Refl()
+                },
+                enc_a,
+                e2,
+                Inr(⟨cs1, Refl()⟩),
+            ⟩
+        },
+    }
+}
+
+// # A line reads the same whatever comes after it
+
+theorem char_stands(c: Char): ∃ a: u8, Automaton::Stands(a, c) {
+    if small: c.code < 0x80 {
+        have is: (BitVec::ofNat(c.code): u8).toNat() = c.code := BitVec::toNat_ofNat(8, c.code, by omega);
+        ⟨BitVec::ofNat(c.code), Automaton::ascii_is(BitVec::ofNat(c.code), c, is, small)⟩
+    } else {
+        ⟨Automaton::letter_of(Utf8::word(c)), Automaton::letter_of_is(Utf8::word(c), c, Utf8::word_code(c), by omega)⟩
+    }
+}
+
+// No token longer than one character contains a newline: column 2 (`\n`, `\r`) leads to state 0 from every state.
+theorem rows_newline_zero: Automaton::rows.all(λ row => row.get(2) == Some(0)) { Refl() }
+
+theorem column_of_newline: Automaton::column.get(10) = Some(2) { Refl() }
+
+theorem letter_of_newline: Automaton::letters.get(10) = Some(10) { Refl() }
+
+theorem step_newline_zero(s: u8, small: s.toNat() < 242): Automaton::step(s, 10) = 0 {
+    have rows_len: Automaton::rows.len() = 256 := Refl();
+    have lt_242_256: 242 < 256 := le_of_leb(243, 256, Refl());
+    have lt_10_256: 10 < 256 := le_of_leb(11, 256, Refl());
+    have lt_2_64: 2 < 64 := le_of_leb(3, 64, Refl());
+    have inside_rows: s.toNat() < Automaton::rows.len() := {
+        rw(rows_len);
+        lt_trans(s.toNat(), 242, 256, small, lt_242_256)
+    };
+    have ⟨row, row_there⟩ := nth_present(Automaton::rows, s.toNat(), inside_rows);
+    have at_two: row.get(2) = Some(0) :=
+        Condition::yes(DecEq::decides, List::all_iff.mp(rows_newline_zero, row, nth_mem(_, _, _, row_there)));
+    have lengths: ∀ row ∈ Automaton::rows, row.len() = 64 :=
+        λ row there => std::num::nat::same_sound(_, _, Bool::and_true_iff(_, _).mp(List::all_iff.mp(Automaton::rows_have_64, row, there)).left);
+    rw(Automaton::step);
+    rw(Automaton::table_at(Automaton::column_table, 10, lt_10_256, column_of_newline));
+    have low: (s.resize(64) << 6 | ((2: u8) & 63).resize(64): u64) < 16384 := by bv_decide;
+    Automaton::table_at(Automaton::row_table, _, low, {
+        rw(Automaton::place_is(s, 2, lt_2_64));
+        Automaton::nth_flatten(Automaton::rows, lengths, s.toNat(), row, row_there, 2, lt_2_64).trans(at_two)
+    })
+}
+
+theorem state_stops_at_newline({ s: u8 }, { now: Rules(ℕ) }, is: Automaton::Is(s, now)): now.after(10) = [] {
+    have small := nth_some_below(_, _, _, is);
+    rw(Automaton::number_of_states) in small;
+    have next := Automaton::step_is(is, letter_of_newline);
+    rw(step_newline_zero(s, small)) in next;
+    Automaton::over_iff(next).mp(Refl())
+}
+
+theorem longest_before_newline(a, b: List<Char>):
+    ∀ s: u8, ∀ now: Rules(ℕ),
+    Automaton::Is(s, now)
+        → Rules::longest((a ++ ['\n', ..b]).map(Char::stands_for))(now) = Rules::longest(a.map(Char::stands_for))(now)
+{
+    match a {
+        [] => λ s now is => match now generalizing (is) {
+            [] => Refl(),
+            [rule, ..more] => {
+                have some: [rule, ..more] != [] := λ no => by ground(no);
+                have step := Rules::longest_step([rule, ..more], some, 10, b.map(Char::stands_for));
+                have stops := state_stops_at_newline(is);
+                have nl_code: ('\n').stands_for() = 10 := Refl();
+                have map_cons: (['\n', ..b]).map(Char::stands_for) = [10, ..b.map(Char::stands_for)] := {
+                    rw(List::map, nl_code);
+                    Refl()
+                };
+                rw(map_cons, step, stops, Rules::longest_nothing);
+                Refl()
+            },
+        },
+        [c, ..rest] with (ih) => λ s now is => match now generalizing (is) {
+            [] => Refl(),
+            [rule, ..more] => {
+                have some: [rule, ..more] != [] := λ no => by ground(no);
+                have ⟨ch, stands⟩ := char_stands(c);
+                have next_is := Automaton::step_is(is, stands);
+                have lhs :=
+                    Rules::longest_step([rule, ..more], some, c.stands_for(), (rest ++ ['\n', ..b]).map(Char::stands_for));
+                have rhs := Rules::longest_step([rule, ..more], some, c.stands_for(), rest.map(Char::stands_for));
+                have later := ih(Automaton::step(s, ch), Rules::after([rule, ..more], c.stands_for()), next_is);
+                rw(lhs, rhs, later);
+                Refl()
+            },
+        },
+    }
+}
+
+theorem start_after_newline(ends_value: Bool): Automaton::start(ends_value).after(10) = [(90, Regex::Eps)] {
+    match ends_value {
+        false => Refl(),
+        true => Refl(),
+    }
+}
+
+theorem first_piece_newline(values: Values(), rest: List<Char>): first_piece(values, '\n', rest) = (NewLine, 0) {
+    have nl_code: ('\n').stands_for() = 10 := Refl();
+    rw(Automaton::first_piece_is, nl_code, start_after_newline(values.may_end()));
+    have stops: Rules::longest(rest.map(Char::stands_for))([(90, Regex::Eps)]) = Some((90, 0)) :=
+        Rules::longest_stops(
+            rest.map(Char::stands_for),
+            Refl(),
+            λ _ _ _ => Refl(),
+        );
+    rw(stops);
+    Refl()
+}
+
+theorem first_piece_before_newline(values: Values(), c: Char, a, b: List<Char>):
+    first_piece(values, c, a ++ ['\n', ..b]) = first_piece(values, c, a ++ ['\n'])
+        ∧ first_piece(values, c, a ++ ['\n', ..b]).len <= a.len()
+{
+    have ⟨ch, stands⟩ := char_stands(c);
+    have begun := Automaton::begins_with(stands, values.may_end());
+    have eq_ab := longest_before_newline(a, b, _, _, begun);
+    have eq_a := longest_before_newline(a, [], _, _, begun);
+    have same: Rules::longest((a ++ ['\n', ..b]).map(Char::stands_for))(Automaton::start(values.may_end()).after(c.stands_for())) = Rules::longest((a ++ ['\n']).map(Char::stands_for))(Automaton::start(values.may_end()).after(c.stands_for())) :=
+        eq_ab.trans(eq_a.symm);
+    have z: 0 <= a.len() := by omega;
+    have bound: match Rules::longest(a.map(Char::stands_for))(Automaton::start(values.may_end()).after(c.stands_for())) {
+        None => 0 <= a.len(),
+        Some((_, n)) => n <= a.len(),
+    } := {
+        have is_long :=
+            Rules::longest_is(a.map(Char::stands_for))(Automaton::start(values.may_end()).after(c.stands_for()));
+        have mlen := len_map(a, Char::stands_for);
+        match res: Rules::longest(a.map(Char::stands_for))(Automaton::start(values.may_end()).after(c.stands_for())) {
+            None => z,
+            Some((_, n)) => {
+                have le: n <= a.map(Char::stands_for).len() := is_long.left;
+                have ans: n <= a.len() := by omega;
+                ans
+            },
+        }
+    };
+    ⟨
+        {
+            rw(Automaton::first_piece_is, Automaton::first_piece_is, same);
+            Refl()
+        },
+        {
+            rw(Automaton::first_piece_is, eq_ab);
+            match Rules::longest(a.map(Char::stands_for))(Automaton::start(values.may_end()).after(c.stands_for())) generalizing (bound) {
+                None => bound,
+                Some((_, n)) => bound,
+            }
+        },
+    ⟩
+}
+
+theorem take_before_append<A>(xs, ys: List<A>, n: ℕ, fits: n <= xs.len()): (xs ++ ys).take(n) = xs.take(n) {
+    match xs generalizing (n, fits) {
+        [] => {
+            have zero: n = 0 := by omega;
+            rw(zero);
+            take_zero(ys)
+        },
+        [x, ..rest] with (ih) => match n {
+            0 => Refl(),
+            n + 1 => cong(λ ts => [x, ..ts], _, _, ih(n, by omega)),
+        },
+    }
+}
+
+theorem drop_before_append<A>(xs, ys: List<A>, n: ℕ, fits: n <= xs.len()): (xs ++ ys).drop(n) = xs.drop(n) ++ ys {
+    match xs generalizing (n, fits) {
+        [] => {
+            have zero: n = 0 := by omega;
+            rw(zero);
+            drop_zero(ys)
+        },
+        [_, ..rest] with (ih) => match n {
+            0 => Refl(),
+            n + 1 => ih(n, by omega),
+        },
+    }
+}
+
+// **Everything up to a newline cuts into the exact same pieces regardless of what follows, and leaves nothing open.**
+theorem pieces_split_newline(a, b: List<Char>, values: Values()):
+    pieces(a ++ ['\n', ..b], values) = pieces(a ++ ['\n'], values) ++ pieces(b, [])
+        ∧ values_after(values, pieces(a ++ ['\n'], values)) = []
+    decreases a.len()
+{
+    match a {
+        [] => {
+            let nl_piece := Piece { kind: NewLine, text: ['\n'] };
+            have lhs: pieces(['\n', ..b], values) = [nl_piece, ..pieces(b, [])] := {
+                rw(pieces, first_piece_newline(values, b), take_zero(b), drop_zero(b));
+                Refl()
+            };
+            have rhs: pieces(['\n'], values) = [nl_piece] := {
+                rw(pieces, first_piece_newline(values, []), take_zero([]), drop_zero([]));
+                rw(pieces);
+                Refl()
+            };
+            rw(lhs, rhs);
+            ⟨Refl(), Refl()⟩
+        },
+        [c, ..rest] => {
+            have ⟨same, fits⟩ := first_piece_before_newline(values, c, rest, b);
+            let fp := first_piece(values, c, rest ++ ['\n', ..b]);
+            let p_ab := Piece { kind: fp.kind, text: [c, ..(rest ++ ['\n', ..b]).take(fp.len)] };
+            let p_a := Piece { kind: fp.kind, text: [c, ..(rest ++ ['\n']).take(fp.len)] };
+            have cut_ab: pieces([c, ..rest ++ ['\n', ..b]], values) = [p_ab, ..pieces((rest ++ ['\n', ..b]).drop(fp.len), fp.kind.then_in(values))] := {
+                rw(pieces);
+                Refl()
+            };
+            have cut_a: pieces([c, ..rest ++ ['\n']], values) = [p_a, ..pieces((rest ++ ['\n']).drop(fp.len), fp.kind.then_in(values))] := {
+                rw(pieces, -same);
+                Refl()
+            };
+            have t_ab := take_before_append(rest, ['\n', ..b], fp.len, fits);
+            have t_a := take_before_append(rest, ['\n'], fp.len, fits);
+            have d_ab := drop_before_append(rest, ['\n', ..b], fp.len, fits);
+            have d_a := drop_before_append(rest, ['\n'], fp.len, fits);
+            have shorter: rest.drop(fp.len).len() < [c, ..rest].len() := {
+                have ld := len_drop(rest, fp.len);
+                rw(index_sub_is) in ld;
+                by omega
+            };
+            have ⟨later_pieces, later_vals⟩ := pieces_split_newline(rest.drop(fp.len), b, fp.kind.then_in(values));
+            rw(cut_ab, cut_a, t_ab, t_a, d_ab, d_a, later_pieces);
+            ⟨Refl(), {
+                rw(values_after);
+                later_vals
+            }⟩
+        },
+    }
+}
+
+theorem placed_append(ps, qs: List<Piece>):
+    ∀ at: ℕ, placed(at, ps ++ qs).len() = placed(0, ps).len() + placed(0, qs).len()
+{
+    match ps {
+        [] => λ at => Automaton::placed_len(qs, at, 0),
+        [p, ..rest] with (ih) => λ at => {
+            have cons_eq: [p, ..rest] ++ qs = [p, ..rest ++ qs] := Refl();
+            rw(cons_eq, placed);
+            if p.kind.is_blank() {
+                ih(at + Utf8::encode_chars(p.text).len()).trans(cong(λ k => k + placed(0, qs).len(), _, _, Automaton::placed_len(rest, 0, 0 + Utf8::encode_chars(p.text).len())))
+            } else {
+                have step := ih(at + Utf8::encode_chars(p.text).len());
+                have norm := Automaton::placed_len(rest, 0, 0 + Utf8::encode_chars(p.text).len());
+                by omega
+            }
+        },
+    }
+}
+
+theorem max_depth_head(some, more: List<Piece>):
+    ∀ values: Values(), max_depth(values, some) <= max_depth(values, some ++ more)
+{
+    match some {
+        [] => λ values => Automaton::depth_le_max_depth(values, more),
+        [p, ..rest] with (ih) => λ values => {
+            have later := ih(p.kind.then_in(values));
+            have cons_eq: [p, ..rest] ++ more = [p, ..rest ++ more] := Refl();
+            rw(cons_eq, max_depth);
+            if _ {
+                if _ { later } else { by omega }
+            } else {
+                if _ { by omega } else { by omega }
+            }
+        },
+    }
+}
+
+theorem split_line_tokens_depth(sa, sb: String, ends: sa.chars = [] ∨ ∃ line: List<Char>, sa.chars = line ++ ['\n']):
+    tokens(String::mk(sa.chars ++ sb.chars)).len() = tokens(sa).len() + tokens(sb).len()
+        ∧ (max_depth([], pieces(sa.chars, [])) <= 64 → max_depth([], pieces(sb.chars, [])) <= 64 → max_depth([], pieces(sa.chars ++ sb.chars, [])) <= 64)
+        ∧ (64 < max_depth([], pieces(sa.chars, [])) → 64 < max_depth([], pieces(sa.chars ++ sb.chars, [])))
+        ∧ (64 < max_depth([], pieces(sb.chars, [])) → 64 < max_depth([], pieces(sa.chars ++ sb.chars, [])))
+{
+    match ends {
+        Inl(empty) => {
+            have p_empty: pieces(sa.chars, []) = [] := {
+                rw(empty, pieces);
+                Refl()
+            };
+            have tok_empty: tokens(sa).len() = 0 := {
+                rw(tokens, p_empty);
+                Refl()
+            };
+            have md_empty: max_depth([], pieces(sa.chars, [])) = 0 := {
+                rw(p_empty);
+                Refl()
+            };
+            rw(tok_empty, md_empty, empty);
+            ⟨by omega, λ _ h => h, λ no => false_elim(by omega), λ h => h⟩
+        },
+        Inr(⟨line, is_line⟩) => {
+            have joined: sa.chars ++ sb.chars = line ++ ['\n', ..sb.chars] := {
+                rw(is_line, append_assoc(line, ['\n'], sb.chars));
+                Refl()
+            };
+            have ⟨ps_eq, vals_eq⟩ := pieces_split_newline(line, sb.chars, []);
+            rw(-is_line) in ps_eq;
+            rw(-is_line) in vals_eq;
+            rw(tokens);
+            rw(joined, ps_eq);
+            ⟨
+                placed_append(pieces(sa.chars, []), pieces(sb.chars, []), 0),
+                λ a_le b_le => Automaton::max_depth_append_le(pieces(sa.chars, []), pieces(sb.chars, []), 64, [], a_le, {
+                    rw(vals_eq);
+                    b_le
+                }),
+                λ a_deep => {
+                    have le := max_depth_head(pieces(sa.chars, []), pieces(sb.chars, []), []);
+                    by omega
+                },
+                λ b_deep => {
+                    have le := Automaton::max_depth_tail(pieces(sa.chars, []), pieces(sb.chars, []), []);
+                    rw(vals_eq) in le;
+                    by omega
+                },
+            ⟩
+        },
+    }
+}
+
+// # Counting an input and a file
+
+// Every piece read from `from` fits in a 64-bit length, so `BitVec::ofNat(piece.len())` never truncates.
+fn SmallPieces<R: Read>(from: R) → Sort { ∀ piece ∈ texts_of(coming(from)), piece.len() < 2 ^ 64 }
+
+fn SmallFile<R: Read, D: Files<R>>(disk: D, name: Text) → Sort {
+    match D.open(disk, name).fst {
+        Ok(file) => SmallPieces(file),
+        Err(_) => Unit,
+    }
+}
+
+theorem mem_len_le_flatten(xs: List<Text>): ∀ p ∈ xs, p.len() <= xs.flatten().len() {
+    match xs {
+        [] => λ _ h => match h {},
+        [x, ..rest] with (ih) => λ p h => {
+            have fl: ([x, ..rest]).flatten().len() = x.len() + rest.flatten().len() := len_append(x, rest.flatten());
+            match h {
+                Inl(same) => {
+                    rw(-same) in fl;
+                    rw(-same);
+                    by omega
+                },
+                Inr(later) => {
+                    have le := ih(p, later);
+                    by omega
+                },
+            }
+        },
+    }
+}
+
+// Any file shorter than 2^64 bytes automatically has pieces shorter than 2^64 bytes.
+theorem small_file_of_len<R: Read, D: Files<R>>(
+    disk: D, name: Text,
+    short: Files::find(disk, name).fst.text.len() < 2 ^ 64,
+): SmallFile(disk, name) {
+    rw(SmallFile);
+    rw(Files::find) in short;
+    match D.open(disk, name) generalizing (short) {
+        (Err(_), _) => (),
+        (Ok(file), _) => λ p there => {
+            have all := Read::all_is(file);
+            have text_eq: Read::all(file).fst.text = texts_of(coming(file)).flatten() :=
+                cong(λ(r: Reading) => r.text, _, _, all);
+            have le := mem_len_le_flatten(texts_of(coming(file)), p, there);
+            rw(-text_eq) in le;
+            by omega
+        },
+    }
+}
+
+theorem len_take_le<A>(xs: List<A>, n: ℕ): xs.take(n).len() <= n {
+    match xs generalizing (n) {
+        [] => match n {
+            0 => by omega,
+            _ + 1 => by omega,
+        },
+        [_, ..rest] with (ih) => match n {
+            0 => by omega,
+            n + 1 => {
+                have le := ih(n);
+                by omega
+            },
+        },
+    }
+}
+
+// Every piece returned by `LineFile` is a `take` of a `u64` count, so `LineDisk` always has small pieces
+// regardless of file size.
+theorem LineFile::small_pieces(file: LineFile): SmallPieces(file) {
+    Read::induct(
+        SmallPieces<LineFile>,
+        λ from later p there => {
+            rw(coming_next(from)) in there;
+            match h: LineFile::next(from) generalizing (later, there) {
+                (None, _) => match there {},
+                (Some(piece), after) => match piece {
+                    Err(_) => match there {},
+                    Ok(t) => match there {
+                        Inr(rest) => later(p, rest),
+                        Inl(same) => {
+                            have is_t: t.len() < 2 ^ 64 := {
+                                rw(LineFile::next) in h;
+                                match on: from.file.stopped generalizing (h) {
+                                    true => {
+                                        have no: (None<Result<Text, Error>>, from) = (Some(Ok(t)), after) := h;
+                                        by ground(no)
+                                    },
+                                    false => match ne: next_end(LineFile::keep_rest(from).file) generalizing (h) {
+                                        (Err(why), af) => {
+                                            have no: (Some(Err<Text>(why)), LineFile::keep_rest(from) with { file = af }) = (Some(Ok(t)), after) :=
+                                                h;
+                                            by ground(no)
+                                        },
+                                        (Ok(end), af) => {
+                                            have h2: LineFile::piece(LineFile::keep_rest(from) with { file = af }, end) = (Some(Ok(t)), after) :=
+                                                h;
+                                            rw(LineFile::piece) in h2;
+                                            if nz: end != 0 {
+                                                have eq_t: af.inner.raw.page.take(end.toNat()) = t := by ground(h2, nz);
+                                                have le := len_take_le(af.inner.raw.page, end.toNat());
+                                                have small := BitVec::toNat_lt_pow(end);
+                                                rw(eq_t) in le;
+                                                by omega
+                                            } else {
+                                                if z: af.inner.raw.used = 0 {
+                                                    by ground(h2, nz, z)
+                                                } else {
+                                                    have eq_t: af.inner.raw.page.take(af.inner.raw.used.toNat()) = t :=
+                                                        by ground(h2, nz, z);
+                                                    have le :=
+                                                        len_take_le(af.inner.raw.page, af.inner.raw.used.toNat());
+                                                    have small := BitVec::toNat_lt_pow(af.inner.raw.used);
+                                                    rw(eq_t) in le;
+                                                    by omega
+                                                }
+                                            }
+                                        },
+                                    },
+                                }
+                            };
+                            rw(same);
+                            is_t
+                        },
+                    },
+                },
+            }
+        },
+        file,
+    )
+}
+
+theorem LineDisk::small_pieces(disk: LineDisk, name: Text): SmallFile(disk, name) {
+    rw(SmallFile);
+    match LineDisk::open(disk, name).fst {
+        Ok(file) => LineFile::small_pieces(file),
+        Err(_) => (),
+    }
+}
+
+// The result of `count_all`'s loop starting from an accumulator `all`.
+fn count_from<R: Read>(from: R, all: u64) → Result<Counted, Error> {
+    match Loop::run(count_all::loop<R>, (from, all)) {
+        Stay((_, total)) => Ok(Counted::found(total)),
+        Leave((answer, _)) => answer,
+    }
+}
+
+theorem count_all_is_from<R: Read>(from: R): count_all(from).fst = count_from(from, 0) {
+    rw(count_all, count_from);
+    match Loop::run(count_all::loop<R>, (from, 0)) {
+        Stay(_) => Refl(),
+        Leave(_) => Refl(),
+    }
+}
+
+theorem count_from_next<R: Read>(from: R, all: u64): count_from(from, all) = match R.next(from) {
+    (None, _) => Ok(Counted::found(all)),
+    (Some(piece), after) => match piece {
+        Err(why) => Err(why),
+        Ok(t) => match tokens_in(t) {
+            None => Ok(Counted::too_deep),
+            Some(n) => match add_checked(all, n) {
+                None => Ok(Counted::too_many),
+                Some(sum) => count_from(after, sum),
+            },
+        },
+    },
+} {
+    rw(count_from, count_all::loop_eq);
+    match R.next(from) {
+        (None, _) => Refl(),
+        (Some(piece), after) => match piece {
+            Err(_) => Refl(),
+            Ok(t) => match tokens_in(t) {
+                None => Refl(),
+                Some(n) => match add_checked(all, n) {
+                    None => Refl(),
+                    Some(_) => Refl(),
+                },
+            },
+        },
+    }
+}
+
+// Only a file read to its end without trouble can give `Counted::found`.
+theorem count_from_whole<R: Read>(from: R):
+    ∀ all, k: u64, count_from(from, all) = Ok(Counted::found(k)) → Read::all(from).fst.trouble = None
+{
+    Read::induct(
+        λ(from: R) => ∀ all, k: u64, count_from(from, all) = Ok(Counted::found(k)) → Read::all(from).fst.trouble = None,
+        λ from later all k ok => {
+            rw(count_from_next(from, all)) in ok;
+            rw(Read::all_next(from));
+            match R.next(from) generalizing (later, ok) {
+                (None, _) => Refl(),
+                (Some(piece), after) => match piece {
+                    Err(_) => by ground(ok),
+                    Ok(t) => match tokens_in(t) generalizing (ok) {
+                        None => by ground(ok),
+                        Some(n) => match add_checked(all, n) generalizing (ok) {
+                            None => by ground(ok),
+                            Some(sum) => later(sum, k, ok),
+                        },
+                    },
+                },
+            }
+        },
+        from,
+    )
+}
+
+theorem tokens_in_is_right(
+    text: String,
+    small: Utf8::encode(text).len() < 2 ^ 64,
+): match tokens_in(Utf8::encode(text)) {
+    Some(k) => k.toNat() = tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
+    None => 64 < max_depth([], pieces(text.chars, [])),
+} {
+    have exact: (BitVec::ofNat(Utf8::encode(text).len()): u64).toNat() = Utf8::encode(text).len() :=
+        BitVec::toNat_ofNat(64, Utf8::encode(text).len(), small);
+    rw(tokens_in);
+    Automaton::count::is_right(text, BitVec::ofNat(Utf8::encode(text).len()), _, by omega)
+}
+
+theorem carry_no_wrap({ s, a, b, lim: ℕ }, eq: s + lim * 0 = a + b + 0): s = a + b ∧ ¬(s < a) {
+    ⟨by omega, by omega⟩
+}
+
+theorem carry_wraps({ s, a, b, lim: ℕ }, eq: s + lim * 1 = a + b + 0, lt_b: b < lim): s < a ∧ lim <= a + b {
+    ⟨by omega, by omega⟩
+}
+
+theorem add_checked_is(all, n: u64): match add_checked(all, n) {
+    Some(sum) => sum.toNat() = all.toNat() + n.toNat(),
+    None => 2 ^ 64 <= all.toNat() + n.toNat(),
+} {
+    have bits := BitVec::toNat_add_bits(all, n, false);
+    have lt_n := BitVec::toNat_lt_pow(n);
+    rw(add_checked);
+    match c: all.carry_out(n, false) generalizing (bits) {
+        false => {
+            have ⟨eq, not_lt⟩ := carry_no_wrap(bits);
+            if wrap: all + n < all {
+                false_elim(not_lt(wrap))
+            } else {
+                eq
+            }
+        },
+        true => {
+            have ⟨lt, big⟩ := carry_wraps(bits, lt_n);
+            if wrap: all + n < all {
+                big
+            } else {
+                false_elim(wrap(lt))
+            }
+        },
+    }
+}
+
+theorem add_ge_part(
+    { bound, a, b, c, d, e: ℕ },
+    exceeds: bound <= a + b,
+    eq_b: b = c,
+    eq_d: d = c + e,
+): bound <= a + d {
+    by omega
+}
+
+theorem add_eq_part(
+    { k, ab, a, b, c, d, e: ℕ },
+    eq_k: k = ab + e,
+    eq_ab: ab = a + b,
+    eq_b: b = c,
+    eq_d: d = c + e,
+): k = a + d {
+    by omega
+}
+
+theorem add_ge_rest(
+    { bound, ab, a, b, c, d, e: ℕ },
+    exceeds: bound <= ab + e,
+    eq_ab: ab = a + b,
+    eq_b: b = c,
+    eq_d: d = c + e,
+): bound <= a + d {
+    by omega
+}
+
+// **On any whole UTF-8 input in whole-line chunks that fit in `u64`, `count_from` agrees with `tokens` and `max_depth`.**
+theorem count_from_right<R: WholeLines>(from: R):
+    ∀ all: u64, ∀ text: String,
+    SmallPieces(from)
+        → Read::all(from).fst.trouble = None
+        → Read::all(from).fst.text = Utf8::encode(text)
+        → match count_from(from, all) {
+            Ok(Counted::found(k)) =>
+                k.toNat() = all.toNat() + tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
+            Ok(Counted::too_deep) => 64 < max_depth([], pieces(text.chars, [])),
+            Ok(Counted::too_many) => 2 ^ 64 <= all.toNat() + tokens(text).len(),
+            Err(_) => False,
+        }
+{
+    Read::induct(
+        λ(from: R) => ∀ all: u64, ∀ text: String,
+        SmallPieces(from)
+            → Read::all(from).fst.trouble = None
+            → Read::all(from).fst.text = Utf8::encode(text)
+            → match count_from(from, all) {
+                Ok(Counted::found(k)) =>
+                    k.toNat() = all.toNat() + tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
+                Ok(Counted::too_deep) => 64 < max_depth([], pieces(text.chars, [])),
+                Ok(Counted::too_many) => 2 ^ 64 <= all.toNat() + tokens(text).len(),
+                Err(_) => False,
+            },
+        λ from later all text small whole is_utf8 => {
+            have ends := R.whole(from);
+            rw(Read::all_next(from)) in whole;
+            rw(Read::all_next(from)) in is_utf8;
+            rw(SmallPieces, coming_next(from)) in small;
+            rw(count_from_next(from, all));
+            match R.next(from) generalizing (later, ends, whole, is_utf8, small) {
+                (None, _) => {
+                    have empty_enc: Utf8::encode("") = b"" := Refl();
+                    have is_empty: text = "" := Utf8::encode_injective(text, "", is_utf8.symm.trans(empty_enc.symm));
+                    rw(is_empty);
+                    have tok_zero: tokens("").len() = 0 := Refl();
+                    have md_zero: max_depth([], pieces(("").chars, [])) = 0 := Refl();
+                    rw(tok_zero, md_zero);
+                    ⟨by omega, by omega⟩
+                },
+                (Some(piece), after) => match piece {
+                    Err(_) => by ground(whole),
+                    Ok(t) => {
+                        have whole': Read::all(after).fst.trouble = None := whole;
+                        have is_utf8': t ++ Read::all(after).fst.text = Utf8::encode(text) := is_utf8;
+                        have t_small: t.len() < 2 ^ 64 := small(t, Inl(Refl()));
+                        have after_small: SmallPieces(after) := λ p m => small(p, Inr(m));
+                        // Split `text` into the piece `st` and the rest `srest`, preserving token counts and max depth.
+                        have split_str: ∃ st, srest: String,
+                            Utf8::encode(st) = t
+                                ∧ Utf8::encode(srest) = Read::all(after).fst.text
+                                ∧ tokens(text).len() = tokens(st).len() + tokens(srest).len()
+                                ∧ (max_depth([], pieces(st.chars, [])) <= 64 → max_depth([], pieces(srest.chars, [])) <= 64 → max_depth([], pieces(text.chars, [])) <= 64)
+                                ∧ (64 < max_depth([], pieces(st.chars, [])) → 64 < max_depth([], pieces(text.chars, [])))
+                                ∧ (64 < max_depth([], pieces(srest.chars, [])) → 64 < max_depth([], pieces(text.chars, []))) :=
+                            match ends {
+                                Inl(full) => {
+                                    let ⟨st, srest, chars_eq, enc_t, enc_rest, line_end⟩ :=
+                                        utf8_split_full(text, t, Read::all(after).fst.text, full, is_utf8'.symm);
+                                    have ⟨tok_eq, md_le, md_a, md_b⟩ := split_line_tokens_depth(st, srest, line_end);
+                                    have same_str: text = String::mk(st.chars ++ srest.chars) := match text generalizing (chars_eq) {
+                                        String::mk(_) => cong(String::mk, _, _, chars_eq),
+                                    };
+                                    rw(-same_str) in tok_eq;
+                                    rw(-chars_eq) in md_le;
+                                    rw(-chars_eq) in md_a;
+                                    rw(-chars_eq) in md_b;
+                                    ⟨st, srest, enc_t, enc_rest, tok_eq, md_le, md_a, md_b⟩
+                                },
+                                Inr(last) => {
+                                    have nothing := nothing_left(after, last);
+                                    have rest_empty: Read::all(after).fst.text = b"" :=
+                                        cong(λ(r: Reading) => r.text, _, _, nothing);
+                                    have t_is: Utf8::encode(text) = t := {
+                                        rw(rest_empty, append_nil(t)) in is_utf8';
+                                        is_utf8'.symm
+                                    };
+                                    have tok_zero: tokens("").len() = 0 := Refl();
+                                    have md_zero: max_depth([], pieces(("").chars, [])) = 0 := Refl();
+                                    ⟨text, "", t_is, rest_empty.symm, by omega, λ h _ => h, λ h => h, λ no => false_elim(by omega)⟩
+                                },
+                            };
+                        let ⟨st, srest, enc_t, enc_rest, tok_eq, md_le, md_a, md_b⟩ := split_str;
+                        rw(-enc_t) in t_small;
+                        have one := tokens_in_is_right(st, t_small);
+                        rw(enc_t) in one;
+                        match tokens_in(t) generalizing (one) {
+                            None => md_a(one),
+                            Some(n) => {
+                                have added := add_checked_is(all, n);
+                                match add_checked(all, n) generalizing (added) {
+                                    None => add_ge_part(added, one.left, tok_eq),
+                                    Some(sum) => {
+                                        have rest_res := later(sum, srest, after_small, whole', enc_rest.symm);
+                                        have n_eq := one.left;
+                                        have st_le := one.right;
+                                        match count_from(after, sum) generalizing (rest_res) {
+                                            Ok(Counted::found(k)) =>
+                                                ⟨add_eq_part(rest_res.left, added, n_eq, tok_eq), md_le(st_le, rest_res.right)⟩,
+                                            Ok(Counted::too_deep) => md_b(rest_res),
+                                            Ok(Counted::too_many) => add_ge_rest(rest_res, added, n_eq, tok_eq),
+                                            Err(_) => rest_res,
+                                        }
+                                    },
+                                }
+                            },
+                        }
+                    },
+                },
+            }
+        },
+        from,
+    )
+}
+
+namespace count_all {
+    theorem whole<R: Read>(
+        from: R, k: u64,
+        ok: count_all(from).fst = Ok(Counted::found(k)),
+    ): Read::all(from).fst.trouble = None {
+        rw(count_all_is_from) in ok;
+        count_from_whole(from, 0, k, ok)
+    }
+
+    theorem is_right<R: WholeLines>(
+        from: R, text: String,
+        small: SmallPieces(from), whole: Read::all(from).fst.trouble = None,
+        is_utf8: Read::all(from).fst.text = Utf8::encode(text),
+    ): match count_all(from).fst {
+        Ok(Counted::found(k)) => k.toNat() = tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
+        Ok(Counted::too_deep) => 64 < max_depth([], pieces(text.chars, [])),
+        Ok(Counted::too_many) => 2 ^ 64 <= tokens(text).len(),
+        Err(_) => False,
+    } {
+        have res := count_from_right(from, 0, text, small, whole, is_utf8);
+        have zero: (0: u64).toNat() = 0 := Refl();
+        rw(zero) in res;
+        rw(count_all_is_from);
+        match count_from(from, 0) generalizing (res) {
+            Ok(Counted::found(k)) => {
+                have k_eq := res.left;
+                ⟨by omega, res.right⟩
+            },
+            Ok(Counted::too_deep) => res,
+            Ok(Counted::too_many) => {
+                have big: 2 ^ 64 <= 0 + tokens(text).len() := res;
+                have ans: 2 ^ 64 <= tokens(text).len() := by omega;
+                ans
+            },
+            Err(_) => res,
+        }
+    }
+}
+
+namespace count_file {
+    theorem whole<R: Read, D: Files<R>>(
+        disk: D, name: Text, k: u64,
+        ok: count_file(disk, name).fst = Ok(Counted::found(k)),
+    ): Files::find(disk, name).fst.is_whole() {
+        rw(count_file) in ok;
+        rw(Files::find, Found::is_whole);
+        match D.open(disk, name) generalizing (ok) {
+            (Err(_), _) => by ground(ok),
+            (Ok(file), _) => {
+                have is_none := count_all::whole(file, k, ok);
+                rw(is_none);
+                Refl()
+            },
+        }
+    }
+
+    theorem is_right<R: WholeLines, D: Files<R>>(
+        disk: D, name: Text, text: String,
+        small: SmallFile(disk, name),
+        whole: Files::find(disk, name).fst.is_whole(),
+        is_utf8: Files::find(disk, name).fst.text = Utf8::encode(text),
+    ): match count_file(disk, name).fst {
+        Ok(Counted::found(k)) => k.toNat() = tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
+        Ok(Counted::too_deep) => 64 < max_depth([], pieces(text.chars, [])),
+        Ok(Counted::too_many) => 2 ^ 64 <= tokens(text).len(),
+        Err(_) => False,
+    } {
+        rw(SmallFile) in small;
+        rw(Files::find, Found::is_whole) in whole;
+        rw(Files::find) in is_utf8;
+        rw(count_file);
+        match D.open(disk, name) generalizing (small, whole, is_utf8) {
+            (Err(_), _) => by ground(whole, Option::is_none),
+            (Ok(file), _) => {
+                have trouble_none: Read::all(file).fst.trouble = None := match Read::all(file).fst.trouble generalizing (whole) {
+                    None => Refl(),
+                    Some(_) => by ground(whole, Option::is_none),
+                };
+                count_all::is_right(file, text, small, trouble_none, is_utf8)
+            },
+        }
+    }
+}
+
+// # What `write_line` and `main` do
+
+theorem writes_line<O: Write>(out: O, n: u64): {
+    let was := out;
+    let answer := write_line(&mut out, n);
+    Given(was, f"{n}\n", out, answer)
+} {
+    have digits := writes_number(out, n);
+    rw(write_line);
+    match write_number(out, n) generalizing (digits) {
+        (Ok(_), after) => Given::then(digits, Given::one(after, b"\n")),
+        (Err(_), _) => Given::stop(digits, b"\n"),
+    }
+}
+
+theorem ok_inj<A, E>({ a, b: A }, h: Ok<A, E>(a) = Ok(b)): a = b {
+    cong(
+        λ r => match r {
+            Ok(x) => x,
+            Err(_) => a,
+        },
+        _,
+        _,
+        h,
+    )
+}
+
+namespace main {
+    // `main` only ever returns status 0 or 2.
+    theorem status<R: WholeLines, D: Files<R>, O: Write, E: Write>(
+        args: List<Text>, out: O, errors: E, disk: D, s: u8,
+        said: main(args, out, errors, disk).fst = Ok(s),
+    ): s = 0 ∨ s = 2 {
+        rw(main) in said;
+        match args generalizing (said) {
+            [name] => match count_file(disk, name) generalizing (said) {
+                (Err(why), _) => {
+                    have no: Err<u8>(why) = Ok(s) := said;
+                    by ground(no)
+                },
+                (Ok(Counted::found(n)), _) => match write_line(out, n) generalizing (said) {
+                    (Ok(_), _) => {
+                        have eq: Ok<u8, Error>(0) = Ok(s) := said;
+                        Inl(ok_inj(eq).symm)
+                    },
+                    (Err(why), _) => {
+                        have no: Err<u8>(why) = Ok(s) := said;
+                        by ground(no)
+                    },
+                },
+                (Ok(Counted::too_deep), _) => match E.write(errors, b"hlex: a line has more than 64 values and braces inside each other\n") generalizing (said) {
+                    (Ok(_), _) => {
+                        have eq: Ok<u8, Error>(2) = Ok(s) := said;
+                        Inr(ok_inj(eq).symm)
+                    },
+                    (Err(why), _) => {
+                        have no: Err<u8>(why) = Ok(s) := said;
+                        by ground(no)
+                    },
+                },
+                (Ok(Counted::too_many), _) => match E.write(errors, b"hlex: too many tokens\n") generalizing (said) {
+                    (Ok(_), _) => {
+                        have eq: Ok<u8, Error>(2) = Ok(s) := said;
+                        Inr(ok_inj(eq).symm)
+                    },
+                    (Err(why), _) => {
+                        have no: Err<u8>(why) = Ok(s) := said;
+                        by ground(no)
+                    },
+                },
+            },
+            _ => match E.write(errors, b"usage: hlex FILE\n") generalizing (said) {
+                (Ok(_), _) => {
+                    have eq: Ok<u8, Error>(2) = Ok(s) := said;
+                    Inr(ok_inj(eq).symm)
+                },
+                (Err(why), _) => {
+                    have no: Err<u8>(why) = Ok(s) := said;
+                    by ground(no)
+                },
+            },
+        }
+    }
+
+    // If `main` says 0, the file was read to its end, fits the limits, and its token count was written.
+    theorem gives<R: WholeLines, D: Files<R>, O: Write, E: Write>(
+        name: Text, text: String, out: O, errors: E, disk: D,
+        small: SmallFile(disk, name),
+        utf8: Files::find(disk, name).fst.is_whole() → Files::find(disk, name).fst.text = Utf8::encode(text),
+    ): {
+        let was := out;
+        let file := Files::find(disk, name).fst;
+        let said := main([name], &mut out, &mut errors, &mut disk);
+        said = Ok(0)
+            → file.is_whole()
+                ∧ max_depth([], pieces(text.chars, [])) <= 64
+                ∧ tokens(text).len() < 2 ^ 64
+                ∧ Given(was, f"{tokens(text).len()}\n", out, Ok(()))
+    } {
+        rw(main);
+        match cf: count_file(disk, name) {
+            (Err(_), _) => λ no => by ground(no),
+            (Ok(Counted::too_deep), _) =>
+                match E.write(errors, b"hlex: a line has more than 64 values and braces inside each other\n") {
+                    (Ok(_), _) => λ no => absurd_of((by ground(no): (2: u8) = 0), by bv_decide),
+                    (Err(_), _) => λ no => by ground(no),
+                },
+            (Ok(Counted::too_many), _) => match E.write(errors, b"hlex: too many tokens\n") {
+                (Ok(_), _) => λ no => absurd_of((by ground(no): (2: u8) = 0), by bv_decide),
+                (Err(_), _) => λ no => by ground(no),
+            },
+            (Ok(Counted::found(n)), _) => {
+                have ok_cf: count_file(disk, name).fst = Ok(Counted::found(n)) := by rw(cf);
+                have whole := count_file::whole(disk, name, n, ok_cf);
+                have right := count_file::is_right(disk, name, text, small, whole, utf8(whole));
+                rw(ok_cf) in right;
+                have wrote := writes_line(out, n);
+                have shown_eq: f"{n}\n" = f"{tokens(text).len()}\n" := {
+                    have n_eq := right.left;
+                    by rw(n_eq)
+                };
+                rw(shown_eq) in wrote;
+                have fits: tokens(text).len() < 2 ^ 64 := {
+                    have lt := BitVec::toNat_lt_pow(n);
+                    have n_eq := right.left;
+                    by omega
+                };
+                match write_line(out, n) generalizing (wrote) {
+                    (Ok(_), _) => λ _ => ⟨whole, right.right, fits, wrote⟩,
+                    (Err(_), _) => λ no => by ground(no),
+                }
+            },
+        }
+    }
+
+    // If the file is whole, within the limits, and `out` has room for the count, `main` says 0.
+    theorem works<R: WholeLines, D: Files<R>, O: Write, E: Write>(
+        name: Text, text: String, out: O, errors: E, disk: D,
+        small: SmallFile(disk, name),
+        whole: Files::find(disk, name).fst.is_whole(),
+        is_utf8: Files::find(disk, name).fst.text = Utf8::encode(text),
+        shallow: max_depth([], pieces(text.chars, [])) <= 64, fits: tokens(text).len() < 2 ^ 64,
+        room: Takes(out, f"{tokens(text).len()}\n"),
+    ): main([name], out, errors, disk).fst = Ok(0) {
+        have right := count_file::is_right(disk, name, text, small, whole, is_utf8);
+        rw(main);
+        match cf: count_file(disk, name) {
+            (Err(_), _) => false_elim(right),
+            (Ok(Counted::too_deep), _) => {
+                have deep: 64 < max_depth([], pieces(text.chars, [])) := right;
+                false_elim(by omega)
+            },
+            (Ok(Counted::too_many), _) => {
+                have big: 2 ^ 64 <= tokens(text).len() := right;
+                false_elim(by omega)
+            },
+            (Ok(Counted::found(n)), _) => {
+                have wrote := writes_line(out, n);
+                have shown_eq: f"{n}\n" = f"{tokens(text).len()}\n" := {
+                    have n_eq := right.left;
+                    by rw(n_eq)
+                };
+                rw(shown_eq) in wrote;
+                have ok := Given::works(wrote, room);
+                match write_line(out, n) generalizing (ok) {
+                    (Ok(_), _) => Refl(),
+                    (Err(_), _) => by ground(ok),
+                }
+            },
+        }
+    }
+}
+
+// # What the program promises
+
+// `run` on `hlex` only ever exits with 0 or 2.
+theorem run_status<I: Fetch, R: WholeLines, D: Files<R>, O: Write, E: Write>(
+    args: List<Text>, input: I, out: O, errors: E, disk: D,
+): {
+    let status := run(started(args), b"hlex", input, out, errors, disk).fst;
+    status = 0 ∨ status = 2
+} {
+    rw(run, started);
+    match m: main(args, Buffered::new(out), errors, disk) {
+        (said, (writes, (_, _))) => {
+            rw(ends);
+            match writes.close().fst {
+                Err(_) => Inr(Refl()),
+                Ok(_) => match said generalizing (m) {
+                    Err(_) => Inr(Refl()),
+                    Ok(s) => main::status(args, Buffered::new(out), errors, disk, s, by rw(m)),
+                },
+            }
+        },
+    }
+}
+
+// `hlex FILE > arrived`, with any disk whose files come in whole lines, whatever Linux answers.
+theorem hlex_promises<I: Fetch, R: WholeLines, D: Files<R>, O: TakesPart, E: Write>(
+    name: Text, text: String, input: I, out: O, errors: E, disk: D,
+    small: SmallFile(disk, name),
+    utf8: Files::find(disk, name).fst.is_whole() → Files::find(disk, name).fst.text = Utf8::encode(text),
+): {
+    let file := Files::find(disk, name).fst;
+    let count := tokens(text).len();
+    let shown := f"{count}\n";
+    let mut to := File { raw: out };
+    let status := run(started([name]), b"hlex", input, &mut to, &mut errors, &mut disk);
+    let arrived := O.sent(to.raw);
+
+    if status = 0 {
+        // The file was read to its end, no line nested deeper than 64, the count fits in 64 bits,
+        // and the exact decimal token count arrived.
+        file.is_whole()
+            ∧ max_depth([], pieces(text.chars, [])) <= 64
+            ∧ count < 2 ^ 64
+            ∧ arrived = O.sent(out) ++ shown
+    } else {
+        // Something went wrong: the file couldn't be read, a line nested deeper than 64, there were
+        // at least 2^64 tokens, or there was no room for the count.
+        status = 2
+            ∧ ¬(file.is_whole() ∧ max_depth([], pieces(text.chars, [])) <= 64 ∧ count < 2 ^ 64 ∧ Takes(File { raw: out }, shown))
+    }
+} {
+    let to := File { raw: out };
+    let program := started([name]);
+    let count := tokens(text).len();
+    let shown := f"{count}\n";
+    have gives := main::gives(name, text, Buffered::new(to), errors, disk, small, utf8);
+    have either := run_status([name], input, to, errors, disk);
+    if zero: _ {
+        let ⟨said, arrived⟩ := status_says(program, b"hlex", input, to, errors, disk, by bv_decide, λ said => gives(said).right.right.right, zero);
+        let ⟨whole, shallow, fits, _⟩ := gives(said);
+        ⟨whole, shallow, fits, Given::tells(arrived)⟩
+    } else {
+        have is_two: run(program, b"hlex", input, to, errors, disk).fst = 2 := match either {
+            Inl(is_zero) => false_elim(zero(is_zero)),
+            Inr(two) => two,
+        };
+        ⟨
+            is_two,
+            λ ⟨whole, shallow, fits, room⟩ => {
+                have said :=
+                    main::works(name, text, Buffered::new(to), errors, disk, small, whole, utf8(whole), shallow, fits, Buffered::takes(room));
+                zero(status_is(program, b"hlex", input, to, errors, disk, by bv_decide, λ said => gives(said).right.right.right, said, room))
+            },
+        ⟩
+    }
+}
+
+// On `LineDisk` (Linux whole-line files), no chunk-size assumption is needed.
+theorem hlex_on_linux<I: Fetch, O: TakesPart, E: Write>(
+    name: Text, text: String, input: I, out: O, errors: E, disk: LineDisk,
+    utf8: Files::find(disk, name).fst.is_whole() → Files::find(disk, name).fst.text = Utf8::encode(text),
+): {
+    let file := Files::find(disk, name).fst;
+    let count := tokens(text).len();
+    let shown := f"{count}\n";
+    let mut to := File { raw: out };
+    let status := run(started([name]), b"hlex", input, &mut to, &mut errors, &mut disk);
+    let arrived := O.sent(to.raw);
+
+    if status = 0 {
+        file.is_whole()
+            ∧ max_depth([], pieces(text.chars, [])) <= 64
+            ∧ count < 2 ^ 64
+            ∧ arrived = O.sent(out) ++ shown
+    } else {
+        status = 2
+            ∧ ¬(file.is_whole() ∧ max_depth([], pieces(text.chars, [])) <= 64 ∧ count < 2 ^ 64 ∧ Takes(File { raw: out }, shown))
+    }
+} {
+    have p := hlex_promises(name, text, input, out, errors, disk, LineDisk::small_pieces(disk, name), utf8);
+    if zero: _ {
+        rw(Condition::taken(zero)) in p;
+        p
+    } else {
+        rw(Condition::skipped(zero)) in p;
+        p
+    }
+}
+
+// With any argument count other than 1, `hlex` leaves `out` untouched and exits with 2; if `errors`
+// has room for the usage message, that is all that is written to `errors`.
+theorem hlex_usage<I: Fetch, R: WholeLines, D: Files<R>, O: TakesPart, E: Writes>(
+    args: List<Text>,
+    wrong: args.len() != 1,
+    input: I, out: O, errors: E, disk: D,
+): {
+    let was_errors := errors;
+    let mut to := File { raw: out };
+    let status := run(started(args), b"hlex", input, &mut to, &mut errors, &mut disk);
+    status = 2
+        ∧ O.sent(to.raw) = O.sent(out)
+        ∧ (Takes(was_errors, b"usage: hlex FILE\n") → errors.text() = was_errors.text() ++ b"usage: hlex FILE\n")
+} {
+    let to := File { raw: out };
+    let buf := Buffered::new(to);
+    have gave_usage := Given::one(errors, b"usage: hlex FILE\n");
+    have main_usage: main(args, buf, errors, disk) = match E.write(errors, b"usage: hlex FILE\n") {
+        (Ok(_), after_err) => (Ok(2), (buf, (after_err, disk))),
+        (Err(why), after_err) => (Err(why), (buf, (after_err, disk))),
+    } := {
+        rw(main);
+        match args generalizing (wrong) {
+            [] => match E.write(errors, b"usage: hlex FILE\n") {
+                (Ok(_), _) => Refl(),
+                (Err(_), _) => Refl(),
+            },
+            [_] => false_elim(wrong(Refl())),
+            [_, _, .._] => match E.write(errors, b"usage: hlex FILE\n") {
+                (Ok(_), _) => Refl(),
+                (Err(_), _) => Refl(),
+            },
+        }
+    };
+    have closed_eq: buf.close() = (Ok(()), to) := {
+        rw(Buffered::close, Buffered::flush, Buffered::send);
+        Refl()
+    };
+    rw(run, started, main_usage);
+    match w: E.write(errors, b"usage: hlex FILE\n") generalizing (gave_usage) {
+        (Ok(_), after_err) => {
+            rw(closed_eq, ends);
+            ⟨Refl(), Refl(), λ _ => Given::tells(gave_usage)⟩
+        },
+        (Err(why), _) => {
+            rw(closed_eq, ends);
+            ⟨Refl(), Refl(), λ room => false_elim(Given::refused(gave_usage, room))⟩
+        },
+    }
+}
