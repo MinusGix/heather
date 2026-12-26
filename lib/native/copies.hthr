@@ -1,35 +1,20 @@
 // The code of the library's `copy_over`: a call of the routine that is one `rep movsb`.
 import std::core;
-import std::core::loop;
-import std::num::nat;
+import std::data::list::copied;
 import std::data::list::list;
 import std::word;
-import std::data::list::copied;
-import self::table;
-import self::value;
-import self::scope;
-import self::op;
-import self::code;
+import self::forward;
 import self::given;
-import self::program;
 import self::native;
+import self::value;
 
 namespace Native {
-    // The number of this routine. Those of other functions are the digests of their names, which
-    // are far larger, and the ones below 16 are for routines without code in this language.
-    fn copy_routine → Routine {
-        Routine::mk(16, [Ty::buffer(Width::w8), Ty::buffer(Width::w8)], [[Ty::buffer(Width::w8)]])
-    }
-
-    fn copy_code → Code(copy_routine.ways, Table::of_list(copy_routine.params)) {
-        Code::call(copy_routine.ways, Table::of_list(copy_routine.params), Given::copy.routine(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(_, _), ()))
-    }
-
+    // Routine number 16: those below 16 are for routines without code in this language, and
+    // ordinary compiled functions use name digests (which are far larger).
     fn copy_over::native → Native(copy_over) {
         let bytes := λ(xs: List<u8>) => (xs, ());
         let one := [Ty::buffer(Width::w8)];
-        NativeCode::mk(Routine::mk(16, [Ty::buffer(Width::w8), Ty::buffer(Width::w8)], [[Ty::buffer(Width::w8)]]), Passing::takes(List<u8>, one, bytes, _, _, _, λ _ => Passing::takes(List<u8>, one, bytes, _, _, _, λ _ => Passing::gives(List<u8>, [one], λ r => Inl((r, ()))))), copy_code, λ p => Leaves(p, Given::copy),
-            λ p found h => λ to _ from _ => returns_right(p, copy_routine, copy_code, found, (to, (from, ())), Inl((copied(to, from), ())), ⟨Inl((copied(to, from), ())), (given_returns(Given::copy, p, h, (to, (from, ())), _, Refl()), Refl())⟩))
+        NativeCode::forward_given(16, Given::copy, Passing::takes(List<u8>, one, bytes, _, _, _, λ _ => Passing::takes(List<u8>, one, bytes, _, _, _, λ _ => Passing::gives(List<u8>, [one], λ r => Inl((r, ()))))), λ _ _ _ _ => Refl())
     }
 
     register native copy_over::native;
