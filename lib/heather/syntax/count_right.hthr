@@ -1,0 +1,263 @@
+// `count` counts the tokens of a text as the specification says.
+import std::data::list::range;
+import std::tactic::ground;
+import self::count;
+import self::lex_right;
+
+namespace Automaton {
+    theorem word_succ({ acc, from, n: u64 }, few: acc <= from, here: from < n): (acc + 1).toNat() = acc.toNat() + 1 {
+        by omega
+    }
+
+    theorem word_le_step(
+        { acc, from, end, n: u64 }, { size: ℕ },
+        few: acc <= from,
+        here: from < n,
+        ends: end.toNat() = from.toNat() + size,
+        some: 0 < size,
+    ): acc + 1 <= end ∧ acc <= end ∧ from < end {
+        ⟨by omega, by omega, by omega⟩
+    }
+
+    theorem add_one_right(a, b: ℕ): a + 1 + b = a + Succ(b) { by omega }
+
+    theorem is_blank_rules: Nat::range(256).all(λ r => is_blank(BitVec::ofNat(r)) == kind_at(r).is_blank()) {
+        Refl()
+    }
+
+    theorem is_blank_is(rule: u8): is_blank(rule) = kind_at(rule.toNat()).is_blank() {
+        have one :=
+            List::all_iff.mp(is_blank_rules, rule.toNat(), List::mem_range(256, rule.toNat()).mpr(by omega));
+        have same: BitVec::ofNat(rule.toNat()) = rule := by omega;
+        rw(same) in one;
+        Condition::yes(DecEq::decides, one)
+    }
+
+    theorem placed_len(ps: List<Piece>): ∀ at, other: ℕ, placed(at, ps).len() = placed(other, ps).len() {
+        match ps {
+            [] => λ _ _ => Refl(),
+            [piece, .._] with (ih) => λ at other => {
+                rw(placed);
+                if piece.kind.is_blank() {
+                    ih(_, _)
+                } else {
+                    cong(λ k => Succ(k), _, _, ih(_, _))
+                }
+            },
+        }
+    }
+
+    // The loop ends with the token count when nesting stays within 64, and answers `None` otherwise.
+    fn Counts(
+        way: Leaving<(from: u64, nest: Nest, count: u64), Option<u64>>,
+        total: ℕ,
+        values: Values(),
+        ps: List<Piece>,
+    ) → Sort {
+        match way {
+            Leave(answer) => answer = None ∧ 64 < max_depth(values, ps),
+            Stay(end) => end.count.toNat() = total ∧ max_depth(values, ps) <= 64,
+        }
+    }
+
+    theorem Counts::cons(
+        { way: Leaving<(from: u64, nest: Nest, count: u64), Option<u64>> }, { total: ℕ }, { values: Values() },
+        { one: Piece }, { more: List<Piece> },
+        shallow: values.depth() <= 64,
+        w: Counts(way, total, one.kind.then_in(values), more),
+    ): Counts(way, total, values, [one, ..more]) {
+        match way {
+            Leave(_) => {
+                have deep := w.right;
+                have cons_le := max_depth_cons_le(values, one, more);
+                ⟨w.left, by omega⟩
+            },
+            Stay(_) => {
+                rw(Counts, max_depth);
+                ⟨w.left, if _ { w.right } else { shallow }⟩
+            },
+        }
+    }
+
+    theorem piece::any_proof(
+        text: List<u8>, n, from: u64, ends_value: Bool, fits: n.toNat() <= text.len(), h, here: from < n,
+    ): piece(text, n, from, ends_value, fits, h) = piece(text, n, from, ends_value, fits, here) {
+        cong(λ here => piece(text, n, from, ends_value, fits, here), _, _, le_unique(_, _, h, here))
+    }
+
+    // One step of `count`: either nesting exceeds 64, or we advance past one piece.
+    theorem count::step_is(
+        text: List<u8>, n: u64, fits: n.toNat() <= text.len(), chars: List<Char>, values: Values(), from: u64,
+        nest: Nest, acc: u64, here: from < n,
+        left: Rest(text, n, from, chars),
+        is: nest.Is(values),
+        room: nest.depth <= 64,
+        few: acc <= from,
+    ): {
+        let (rule, end) := piece(text, n, from, nest.ends_value(), fits, here);
+        let next_acc := if ! is_blank(rule) { acc + 1 } else { acc };
+        match nest.after(rule) {
+            None => 64 < max_depth(values, pieces(chars, values)),
+            Some(next_nest) =>
+                ∃ one: Piece, ∃ later: List<Char>,
+                pieces(chars, values) = [one, ..pieces(later, one.kind.then_in(values))]
+                    ∧ Rest(text, n, end, later)
+                    ∧ next_nest.Is(one.kind.then_in(values))
+                    ∧ next_nest.depth <= 64
+                    ∧ next_acc <= end
+                    ∧ from < end
+                    ∧ next_acc.toNat() + placed(0, pieces(later, one.kind.then_in(values))).len() = acc.toNat() + placed(0, pieces(chars, values)).len(),
+        }
+    } {
+        match chars {
+            [] => {
+                have same: from.toNat() = n.toNat() := cong(λ(w: u64) => w.toNat(), _, _, left.over(fits));
+                false_elim(by omega)
+            },
+            [c, ..rest] => {
+                have found := piece::is_first(text, n, from, values, fits, here, c, rest, left);
+                have cut := cut_piece(values, c, rest);
+                rw(Nest::ends_is(is));
+                match first_piece(values, c, rest) {
+                    (kind, len_) => {
+                        have ⟨its_kind, ends, allowed⟩ := found;
+                        have parts: Rest(text, n, from, [c, ..rest.take(len_)] ++ rest.drop(len_)) := {
+                            have joined: [c, ..rest.take(len_)] ++ rest.drop(len_) = [c, ..rest] :=
+                                cong(λ xs => [c, ..xs], _, _, take_append_drop(rest, len_));
+                            rw(joined);
+                            left
+                        };
+                        have later := parts.past(fits, ends);
+                        have some := encoded(c, rest.take(len_));
+                        have after :=
+                            Nest::after_is(is, piece(text, n, from, values.may_end(), fits, here).rule, known_is(values.may_end(), _, allowed));
+                        have after_room :=
+                            Nest::after_small(nest, piece(text, n, from, values.may_end(), fits, here).rule, room);
+                        rw(its_kind) in after;
+                        have blank_eq :=
+                            is_blank_is(piece(text, n, from, values.may_end(), fits, here).rule).trans(cong(Kind::is_blank, _, _, its_kind));
+                        have next_acc_eq: (if ! is_blank(piece(text, n, from, values.may_end(), fits, here).rule) { acc + 1 } else { acc }).toNat() + placed(0, pieces(rest.drop(len_), kind.then_in(values))).len() = acc.toNat() + placed(0, pieces([c, ..rest], values)).len() := {
+                            rw(cut, placed, blank_eq);
+                            match kind.is_blank() {
+                                true => {
+                                    rw(placed_len(pieces(rest.drop(len_), kind.then_in(values)))(0 + Utf8::encode_chars([c, ..rest.take(len_)]).len(), 0));
+                                    Refl()
+                                },
+                                false => {
+                                    have grows := word_succ(few, here);
+                                    rw(grows, List::len, placed_len(pieces(rest.drop(len_), kind.then_in(values)))(0 + Utf8::encode_chars([c, ..rest.take(len_)]).len(), 0));
+                                    add_one_right(acc.toNat(), placed(0, pieces(rest.drop(len_), kind.then_in(values))).len())
+                                },
+                            }
+                        };
+                        have ⟨fewer_inc, fewer_same, advances⟩ := word_le_step(few, here, ends, some);
+                        have fewer: (if ! is_blank(piece(text, n, from, values.may_end(), fits, here).rule) { acc + 1 } else { acc }) <= piece(text, n, from, values.may_end(), fits, here).end :=
+                            if ! is_blank(piece(text, n, from, values.may_end(), fits, here).rule) {
+                                fewer_inc
+                            } else {
+                                fewer_same
+                            };
+                        match went_to: nest.after(piece(text, n, from, values.may_end(), fits, here).rule) {
+                            None => {
+                                have deep: 64 < kind.then_in(values).depth() := after;
+                                have next_le :=
+                                    depth_le_max_depth(kind.then_in(values), pieces(rest.drop(len_), kind.then_in(values)));
+                                have cons_le :=
+                                    max_depth_cons_le(values, Piece { kind: kind, text: [c, ..rest.take(len_)] }, pieces(rest.drop(len_), kind.then_in(values)));
+                                rw(cut);
+                                le_trans(_, _, _, deep, le_trans(_, _, _, next_le, cons_le))
+                            },
+                            Some(_) =>
+                                ⟨Piece { kind: kind, text: [c, ..rest.take(len_)] }, rest.drop(len_), cut, later, after, after_room, fewer, advances, next_acc_eq⟩,
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    theorem count::loop_is(
+        text: List<u8>, n: u64, fits: n.toNat() <= text.len(), chars: List<Char>, values: Values(), from: u64,
+        nest: Nest, acc: u64,
+        left: Rest(text, n, from, chars),
+        is: nest.Is(values),
+        room: nest.depth <= 64,
+        few: acc <= from,
+    ):
+        Counts(count::loop(text, n, fits).run((from, nest, acc)), acc.toNat() + placed(0, pieces(chars, values)).len(), values, pieces(chars, values))
+        decreases n.toNat() - from.toNat()
+    {
+        rw(count::loop_eq(text, n, fits, from, nest, acc));
+        if more: _ {
+            have here: from < n := by omega;
+            have step := count::step_is(text, n, fits, chars, values, from, nest, acc, here, left, is, room, few);
+            rw(piece::any_proof(text, n, from, nest.ends_value(), fits, _, here));
+            match went_to: nest.after(piece(text, n, from, nest.ends_value(), fits, here).rule) {
+                None => ⟨Refl(), step⟩,
+                Some(next_nest) => {
+                    have ⟨one, later, cut, there, is', room', fewer, advances, acc_eq⟩ := step;
+                    if further: _ {
+                        have rest_res :=
+                            count::loop_is(text, n, fits, later, one.kind.then_in(values), piece(text, n, from, nest.ends_value(), fits, here).end, next_nest, if ! is_blank(piece(text, n, from, nest.ends_value(), fits, here).rule) { acc + 1 } else { acc }, there, is', room', fewer);
+                        have depth_eq := IsNest::depth_is(is);
+                        rw(acc_eq) in rest_res;
+                        have done_counts := Counts::cons(by omega, rest_res);
+                        rw(-cut) in done_counts;
+                        done_counts
+                    } else {
+                        false_elim(further(advances))
+                    }
+                },
+            }
+        } else {
+            match chars {
+                [] => {
+                    have depth_eq := IsNest::depth_is(is);
+                    have empty_p: pieces([], values) = [] := {
+                        rw(pieces);
+                        Refl()
+                    };
+                    rw(empty_p, Counts, placed, max_depth);
+                    ⟨by omega, by omega⟩
+                },
+                [_, .._] => false_elim(more(left.more(fits))),
+            }
+        }
+    }
+
+    // **What `count` returns is the number of tokens in the text.** It answers `None` if and only if
+    // more than 64 values and braces are open in one line.
+    theorem count::is_right(
+        text: String, n: u64, fits: n.toNat() <= Utf8::encode(text).len(),
+        whole: Utf8::encode(text).len() <= n.toNat(),
+    ): match count(Utf8::encode(text), n, fits) {
+        Some(k) => k.toNat() = tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
+        None => 64 < max_depth([], pieces(text.chars, [])),
+    } {
+        have all: Rest(Utf8::encode(text), n, 0, text.chars) := ⟨by omega, {
+            have start: Utf8::left(Utf8::encode(text), n, 0) = Utf8::encode(text).drop(0).take(index_sub(n.toNat(), 0)) :=
+                Refl();
+            rw(start, drop_zero, index_sub_is);
+            have all := take_append_len(Utf8::encode(text), []);
+            have size: n.toNat() - 0 = Utf8::encode(text).len() := by omega;
+            rw(append_nil) in all;
+            rw(size);
+            all
+        }⟩;
+        have found :=
+            count::loop_is(Utf8::encode(text), n, fits, text.chars, [], 0, Nest { bits: 0, depth: 0 }, 0, all, ⟨Refl(), Refl()⟩, by omega, by omega);
+        have zero_add: (0: u64).toNat() + placed(0, pieces(text.chars, [])).len() = tokens(text).len() := {
+            rw(tokens);
+            Refl()
+        };
+        rw(zero_add) in found;
+        rw(count);
+        match count::loop(Utf8::encode(text), n, fits).run((0, Nest { bits: 0, depth: 0 }, 0)) {
+            Leave(answer) => match answer {
+                None => found.right,
+                Some(_) => by ground(found.left),
+            },
+            Stay(_) => found,
+        }
+    }
+}

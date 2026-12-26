@@ -624,3 +624,32 @@ fn equations_are_substituted() {
     let goal = t.lt(nat_sub(v(5), s(v(1))), nat_sub(v(5), v(6)));
     t.run(7, &hs, goal).unwrap();
 }
+
+#[test]
+fn replay_overflow_returns_err() {
+    let t = Fixture::new();
+    let big = NatBig(vec![u64::MAX, i64::MAX as u64]).expr();
+    let check_overflow = |num: usize, hs: &[Expr]| {
+        let mut ctx = vec![n(); num];
+        let mut f = k1::Fuel::new(FUEL);
+        for (i, h) in hs.iter().enumerate() {
+            ctx.push(f.shift(h, i, 0).unwrap());
+        }
+        assert_eq!(t.l.prove_large(&ctx, &bot(), FUEL), Err(Overflow));
+    };
+    // Constant addition overflow in `merge`: `big + big` after cancelling `big` during solving.
+    check_overflow(1, &[
+        t.le(t.add(v(0), big.clone()), big.clone()),
+        t.le(t.add(lit(1), big.clone()), t.add(v(0), big.clone())),
+    ]);
+    // Coefficient addition overflow in `merge`: `big * x + big * x`.
+    check_overflow(2, &[
+        t.le(t.add(t.m(big.clone(), v(1)), v(0)), t.m(big.clone(), v(1))),
+        t.le(t.add(lit(1), t.m(big.clone(), v(1))), t.add(v(0), t.m(big.clone(), v(1)))),
+    ]);
+    // Constant scaling overflow in `scale`: `2 * big` when weight 2 is applied to the first bound.
+    check_overflow(1, &[
+        t.le(t.add(v(0), big.clone()), big),
+        t.le(lit(1), t.m(lit(2), v(0))),
+    ]);
+}

@@ -268,9 +268,22 @@ impl Reader<'_, '_, '_> {
             asks = self.t.leave(asks)?;
             ty = self.t.put(N::Pi(val, ty))?;
         }
-        let N::Global(id, _) = self.t.el.a.get(f) else { unreachable!("it has native code") };
-        let name = self.named(id, " asks")?;
+        let (N::Global(id, _), given) = self.t.el.a.head_args(f) else { return self.refuse(f, "it has no name. Define the function first") };
+        if given.iter().any(|&x| !self.t.el.a.is_closed(x)) { return self.refuse(f, "it is given something that isn't known here") }
+        let types = given.iter().map(|&x| self.type_in_full(x)).collect::<Result<Vec<_>>>()?.join(", ");
+        let suffix = if given.is_empty() { " asks".to_owned() } else { format!("<{types}> asks") };
+        let name = self.named(id, &suffix)?;
         self.function(ty, asks, name)
+    }
+
+    fn type_in_full(&mut self, x: Local) -> Result<String> {
+        let (head, args) = self.t.el.a.head_args(x);
+        let mut out = match head {
+            N::Global(id, _) => format!("{}::{}", self.t.el.module.origin(id).unwrap_or_default(), self.t.el.module.global_name(id)),
+            _ => return Ok(self.t.show(x)),
+        };
+        if !args.is_empty() { out += &format!("<{}>", args.iter().map(|&a| self.type_in_full(a)).collect::<Result<Vec<_>>>()?.join(", ")); }
+        Ok(out)
     }
 
     /// The bits of some tests, joined.

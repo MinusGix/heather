@@ -80,11 +80,24 @@ impl Ground<'_, '_, '_> {
         if (f, p) == (g, q) { Ok(x) } else { self.el.a.put(N::App(g, q)) }
     }
 
-    /// Forget the proofs that only existed in a branch.
-    pub(super) fn leave_branch(&mut self, passing: usize) {
-        if self.passing.len() == passing { return }
-        for g in self.passing.drain(passing..) { self.first.remove(&g); }
-        self.values.clear();
+    /// Forget the proofs and branch-local cache entries that only existed in a branch.
+    pub(super) fn leave_branch(&mut self, passing: usize, became: usize) {
+        if self.passing.len() > passing {
+            for g in self.passing.drain(passing..) { self.first.remove(&g); }
+            self.values.clear();
+            self.blocked.clear();
+            self.masks.clear();
+            self.atoms.clear();
+        }
+        for (x, prev) in self.became_log.drain(became..).rev() {
+            match prev {
+                Some(old) => { self.became.insert(x, old); }
+                None => { self.became.remove(&x); }
+            }
+        }
+        self.guarded.clear();
+        self.typed_by.clear();
+        self.fixed.clear();
     }
 
     /// Whether all variables in `x` are those of the context. None if one of

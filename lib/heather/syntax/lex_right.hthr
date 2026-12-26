@@ -3,15 +3,38 @@ import std::tactic::ground;
 import self::runs_right;
 
 namespace Automaton {
-    // The loop ends with these entries, unless it gives up.
+    // The loop ends with these entries when nesting stays within 64, and answers `None` otherwise.
     fn Writes(
         { size: ℕ },
         way: Leaving<(out: Buffer(u64, size), now: Now), Option<u64> × Buffer(u64, size)>,
         entries: List<(kind: Kind, start: ℕ)>,
+        values: Values(),
+        ps: List<Piece>,
     ) → Sort {
         match way {
-            Leave(answer) => answer.fst = None,
-            Stay(end) => end.out.items.take(end.now.count.toNat()).map(entry) = entries,
+            Leave(answer) => answer.fst = None ∧ 64 < max_depth(values, ps),
+            Stay(end) => end.out.items.take(end.now.count.toNat()).map(entry) = entries ∧ max_depth(values, ps) <= 64,
+        }
+    }
+
+    theorem Writes::prepend(
+        { size: ℕ }, { way: Leaving<(out: Buffer(u64, size), now: Now), Option<u64> × Buffer(u64, size)> },
+        { entries: List<(kind: Kind, start: ℕ)> }, { values, open: Values() }, { done, more: List<Piece> },
+        kept: values_after(values, done) = open,
+        low: max_depth(values, done) <= 64,
+        w: Writes(way, entries, open, more),
+    ): Writes(way, entries, values, done ++ more) {
+        match way {
+            Leave(_) => {
+                have deep := w.right;
+                have tail := max_depth_tail(done, more)(values);
+                rw(kept) in tail;
+                ⟨w.left, by omega⟩
+            },
+            Stay(_) => ⟨w.left, max_depth_append_le(done, more, 64)(values, low, {
+                rw(kept);
+                w.right
+            })⟩,
         }
     }
 
@@ -58,7 +81,7 @@ namespace Automaton {
         before: List<(kind: Kind, start: ℕ)>,
         end: (at: (from: u64, count: u64), out: Buffer(u64, size)),
     ) → Sort {
-        ∃ done: List<Piece>, ∃ later: List<Char>, pieces(chars, values) = done ++ pieces(later, values) ∧ Rest(text, n, end.at.from, later) ∧ end.out.items.take(end.at.count.toNat()).map(entry) = before ++ starts(from.toNat(), done) ∧ end.at.count <= end.at.from ∧ end.at.from.toNat() = behind(from.toNat(), done)
+        ∃ done: List<Piece>, ∃ later: List<Char>, pieces(chars, values) = done ++ pieces(later, values) ∧ Rest(text, n, end.at.from, later) ∧ end.out.items.take(end.at.count.toNat()).map(entry) = before ++ starts(from.toNat(), done) ∧ end.at.count <= end.at.from ∧ end.at.from.toNat() = behind(from.toNat(), done) ∧ values_after(values, done) = values ∧ max_depth(values, done) <= 64
     }
 
     theorem go_on::is_right(
@@ -68,6 +91,7 @@ namespace Automaton {
         chars: List<Char>, values: Values(),
         left: Rest(text, n, from, chars),
         is: nest.Is(values),
+        room: nest.depth <= 64,
         few: count <= from,
     ):
         Goes(text, n, from, chars, values, out.items.take(count.toNat()).map(entry), go_on(text, n, from, nest, count, out, fits))
@@ -76,9 +100,15 @@ namespace Automaton {
         if quiet: _ {
             have nothing: values = [] := IsNest::none(is, cong(λ(w: u64) => w.toNat(), _, _, quiet.right));
             rw(nothing);
-            run::is_right(text, n, from, count, out, fits, quiet.left, small, chars, left, few)
+            have ⟨done, later, are, there, written, few', ends, kept, zero⟩ :=
+                run::is_right(text, n, from, count, out, fits, quiet.left, small, chars, left, few);
+            ⟨done, later, are, there, written, few', ends, kept, by omega⟩
         } else {
-            ⟨[], chars, Refl(), left, append_nil(_).symm, few, Refl()⟩
+            have depth_eq := IsNest::depth_is(is);
+            ⟨[], chars, Refl(), left, append_nil(_).symm, few, Refl(), Refl(), {
+                rw(max_depth);
+                by omega
+            }⟩
         }
     }
 
@@ -93,7 +123,7 @@ namespace Automaton {
         now: Now,
         out: Buffer(u64, size),
     ) → Sort {
-        ∃ open: Values(), ∃ done: List<Piece>, ∃ later: List<Char>, pieces(chars, values) = done ++ pieces(later, open) ∧ now.nest.Is(open) ∧ Rest(text, n, now.from, later) ∧ out.items.take(now.count.toNat()).map(entry) = before ++ starts(from.toNat(), done) ∧ now.count <= now.from ∧ now.from.toNat() = behind(from.toNat(), done)
+        ∃ open: Values(), ∃ done: List<Piece>, ∃ later: List<Char>, pieces(chars, values) = done ++ pieces(later, open) ∧ now.nest.Is(open) ∧ now.nest.depth <= 64 ∧ Rest(text, n, now.from, later) ∧ out.items.take(now.count.toNat()).map(entry) = before ++ starts(from.toNat(), done) ∧ now.count <= now.from ∧ from.toNat() < now.from.toNat() ∧ now.from.toNat() = behind(from.toNat(), done) ∧ values_after(values, done) = open ∧ max_depth(values, done) <= 64
     }
 
     theorem cut_piece(values: Values(), c: Char, rest: List<Char>): {
@@ -110,15 +140,40 @@ namespace Automaton {
         { values, open: Values() }, { before, with_one: List<(kind: Kind, start: ℕ)> }, { nest: Nest },
         { went: (at: (from: u64, count: u64), out: Buffer(u64, size)) },
         cut: pieces(chars, values) = [one, ..pieces(more, open)],
+        opens: one.kind.then_in(values) = open,
+        shallow: values.depth() <= 64,
         entries: ∀ done: List<Piece>, with_one ++ starts(end.toNat(), done) = before ++ starts(from.toNat(), [one, ..done]),
         is: nest.Is(open),
+        room: nest.depth <= 64,
         ends: end.toNat() = from.toNat() + Utf8::encode_chars(one.text).len(),
+        some: 0 < Utf8::encode_chars(one.text).len(),
         goes: Goes(text, n, end, more, open, with_one, went),
     ):
         Advances(text, n, from, chars, values, before, Now { from: went.at.from, nest: nest, count: went.at.count }, went.out)
     {
-        have ⟨done, later, are, left, written, few, last⟩ := goes;
-        ⟨open, [one, ..done], later, cut.trans(cong(λ ps => [one, ..ps], _, _, are)), is, left, written.trans(entries(done)), few, last.trans(cong(λ at => behind(at, done), _, _, ends))⟩
+        have ⟨done, later, are, left, written, few, last, kept, low⟩ := goes;
+        have ge := behind_ge(done)(end.toNat());
+        ⟨
+            open,
+            [one, ..done],
+            later,
+            cut.trans(cong(λ ps => [one, ..ps], _, _, are)),
+            is,
+            room,
+            left,
+            written.trans(entries(done)),
+            few,
+            by omega,
+            last.trans(cong(λ at => behind(at, done), _, _, ends)),
+            {
+                rw(values_after, opens);
+                kept
+            },
+            {
+                rw(max_depth, opens);
+                if _ { low } else { shallow }
+            },
+        ⟩
     }
 
     theorem some_pieces::is_right(
@@ -128,11 +183,11 @@ namespace Automaton {
         chars: List<Char>, values: Values(),
         left: Rest(text, n, now.from, chars),
         is: now.nest.Is(values),
-        few: now.count <= now.from,
+        room: now.nest.depth <= 64, few: now.count <= now.from,
     ): {
         let (next, after) := some_pieces(text, n, now, out, fits, here);
         match next {
-            None => Unit,
+            None => 64 < max_depth(values, pieces(chars, values)),
             Some(next) =>
                 Advances(text, n, now.from, chars, values, out.items.take(now.count.toNat()).map(entry), next, after),
         }
@@ -160,9 +215,19 @@ namespace Automaton {
                         have inside := parts.inside(fits);
                         have after :=
                             Nest::after_is(is, piece(text, n, now.from, values.may_end(), fits, here).rule, known_is(values.may_end(), _, allowed));
+                        have after_room :=
+                            Nest::after_small(now.nest, piece(text, n, now.from, values.may_end(), fits, here).rule, room);
                         rw(its_kind) in after;
                         match went_to: now.nest.after(piece(text, n, now.from, values.may_end(), fits, here).rule) {
-                            None => (),
+                            None => {
+                                have deep: 64 < kind.then_in(values).depth() := after;
+                                have next_le :=
+                                    depth_le_max_depth(kind.then_in(values), pieces(rest.drop(len_), kind.then_in(values)));
+                                have cons_le :=
+                                    max_depth_cons_le(values, Piece { kind: kind, text: [c, ..rest.take(len_)] }, pieces(rest.drop(len_), kind.then_in(values)));
+                                rw(cut);
+                                le_trans(_, _, _, deep, le_trans(_, _, _, next_le, cons_le))
+                            },
                             Some(nest) => {
                                 have some := encoded(c, rest.take(len_));
                                 have short: now.count < n := by omega;
@@ -173,10 +238,11 @@ namespace Automaton {
                                     have less := one_less(few, ends, some);
                                     by omega
                                 };
+                                have depth_eq := IsNest::depth_is(is);
                                 have went :=
-                                    go_on::is_right(text, n, piece(text, n, now.from, values.may_end(), fits, here).end, nest, now.count + 1, Buffer::set(n.toNat() + 1, out, now.count.toNat(), now.from << 8 | piece(text, n, now.from, values.may_end(), fits, here).rule.resize(64), there), fits, small, rest.drop(len_), kind.then_in(values), later, after, fewer);
+                                    go_on::is_right(text, n, piece(text, n, now.from, values.may_end(), fits, here).end, nest, now.count + 1, Buffer::set(n.toNat() + 1, out, now.count.toNat(), now.from << 8 | piece(text, n, now.from, values.may_end(), fits, here).rule.resize(64), there), fits, small, rest.drop(len_), kind.then_in(values), later, after, after_room, fewer);
                                 have all :=
-                                    joins(cut, λ done => one_entry(out, now.count, now.from, piece(text, n, now.from, values.may_end(), fits, here).end, piece(text, n, now.from, values.may_end(), fits, here).rule, done, there, low, its_kind, ends, grows), after, ends, went);
+                                    joins(cut, Refl(), by omega, λ done => one_entry(out, now.count, now.from, piece(text, n, now.from, values.may_end(), fits, here).end, piece(text, n, now.from, values.may_end(), fits, here).rule, done, there, low, its_kind, ends, grows), after, after_room, ends, some, went);
                                 if near: _ { all } else { false_elim(near(short)) }
                             },
                         }
@@ -192,44 +258,57 @@ namespace Automaton {
         chars: List<Char>, values: Values(), out: Buffer(u64, n.toNat() + 1), now: Now,
         left: Rest(text, n, now.from, chars),
         is: now.nest.Is(values),
-        few: now.count <= now.from,
-    ): Writes(lex::loop(text, n, old, fits).run((out, now)), out.items.take(now.count.toNat()).map(entry) ++ starts(now.from.toNat(), pieces(chars, values))) decreases n.toNat() - now.from.toNat() {
+        room: now.nest.depth <= 64, few: now.count <= now.from,
+    ):
+        Writes(lex::loop(text, n, old, fits).run((out, now)), out.items.take(now.count.toNat()).map(entry) ++ starts(now.from.toNat(), pieces(chars, values)), values, pieces(chars, values))
+        decreases n.toNat() - now.from.toNat()
+    {
         rw(lex::loop_eq(text, n, old, fits, out, now));
         if more: _ {
             have here: now.from < n := by omega;
-            have made := some_pieces::is_right(text, n, now, out, fits, here, small, chars, values, left, is, few);
+            have made :=
+                some_pieces::is_right(text, n, now, out, fits, here, small, chars, values, left, is, room, few);
             rw(some_pieces::any_proof(text, n, now, out, fits, _, here));
             match went: some_pieces(text, n, now, out, fits, here).fst {
-                None => Refl(),
+                None => ⟨Refl(), made⟩,
                 Some(next) => {
-                    have ⟨open, done, later, cut, is, there, written, few, ends⟩ := made;
+                    have ⟨open, done, later, cut, is, room', there, written, few, moves, ends, done_after, done_low⟩ :=
+                        made;
                     if further: _ {
                         have rest :=
-                            lex::loop_is(text, n, old, fits, small, later, open, some_pieces(text, n, now, out, fits, here).snd, next, there, is, few);
+                            lex::loop_is(text, n, old, fits, small, later, open, some_pieces(text, n, now, out, fits, here).snd, next, there, is, room', few);
                         have entries: some_pieces(text, n, now, out, fits, here).snd.items.take(next.count.toNat()).map(entry) ++ starts(next.from.toNat(), pieces(later, open)) = out.items.take(now.count.toNat()).map(entry) ++ starts(now.from.toNat(), pieces(chars, values)) := {
                             rw(written, cut, starts_append, ends, append_assoc);
                             Refl()
                         };
                         rw(entries) in rest;
-                        rest
+                        have done_writes := Writes::prepend(done_after, done_low, rest);
+                        rw(-cut) in done_writes;
+                        done_writes
                     } else {
-                        Refl()
+                        have advances: now.from < next.from := by omega;
+                        false_elim(further(advances))
                     }
                 },
             }
         } else {
             match chars {
                 [] => {
-                    rw(pieces);
-                    append_nil(_).symm
+                    have depth_eq := IsNest::depth_is(is);
+                    have empty_p: pieces([], values) = [] := {
+                        rw(pieces);
+                        Refl()
+                    };
+                    rw(empty_p, Writes, max_depth);
+                    ⟨append_nil(_).symm, by omega⟩
                 },
                 [_, .._] => false_elim(more(left.more(fits))),
             }
         }
     }
 
-    // **What the machine writes are the pieces of the text, and where they start.** It answers `None` where more than 64 values
-    // and braces are open in one line.
+    // **What the machine writes are the pieces of the text, and where they start.** It answers `None` if and only if
+    // more than 64 values and braces are open in one line.
     theorem lex::is_right(
         text: String, n: u64, out: Buffer(u64, n.toNat() + 1), fits: n.toNat() <= Utf8::encode(text).len(),
         whole: Utf8::encode(text).len() <= n.toNat(),
@@ -237,8 +316,9 @@ namespace Automaton {
     ): {
         let (answer, out) := lex(Utf8::encode(text), n, out, fits);
         match answer {
-            Some(count) => out.items.take(count.toNat()).map(entry) = starts(0, pieces(text.chars, [])),
-            None => Unit,
+            Some(count) =>
+                out.items.take(count.toNat()).map(entry) = starts(0, pieces(text.chars, [])) ∧ max_depth([], pieces(text.chars, [])) <= 64,
+            None => 64 < max_depth([], pieces(text.chars, [])),
         }
     } {
         have all: Rest(Utf8::encode(text), n, 0, text.chars) := ⟨by omega, {
@@ -252,15 +332,15 @@ namespace Automaton {
             all
         }⟩;
         have found :=
-            lex::loop_is(Utf8::encode(text), n, out, fits, small, text.chars, [], out, Now { from: 0, nest: Nest { bits: 0, depth: 0 }, count: 0 }, all, ⟨Refl(), Refl()⟩, by omega);
+            lex::loop_is(Utf8::encode(text), n, out, fits, small, text.chars, [], out, Now { from: 0, nest: Nest { bits: 0, depth: 0 }, count: 0 }, all, ⟨Refl(), Refl()⟩, by omega, by omega);
         have nothing: out.items.take((0: u64).toNat()).map(entry) = [] :=
             cong(λ xs => xs.map(entry), _, _, take_zero(out.items));
         rw(nothing) in found;
         rw(lex);
         match lex::loop(Utf8::encode(text), n, out, fits).run((out, Now { from: 0, nest: Nest { bits: 0, depth: 0 }, count: 0 })) {
             Leave(answer) => match answer {
-                (None, _) => (),
-                (Some(_), _) => by ground(found),
+                (None, _) => found.right,
+                (Some(_), _) => by ground(found.left),
             },
             Stay(_) => found,
         }

@@ -1,5 +1,8 @@
 //! Which sums of inequalities are impossible.
 
+/// Stop after this many pivots so degenerate systems cannot spin forever.
+const MAX_PIVOTS: usize = 4096;
+
 /// Find whole numbers `c[i] >= 0` such that `c[0] * rows[0] + c[1] * rows[1] + …`
 /// is zero in every column, and some `strict` row has `c[i] > 0`. If each row is
 /// a linear form that is at least zero, or above zero where it is strict, these
@@ -18,10 +21,13 @@ pub fn contradiction(rows: &[(Vec<i128>, bool)]) -> Option<Vec<i128>> {
     // The unknown that each equation gives. Without one it isn't met yet.
     let mut gives: Vec<Option<usize>> = vec![None; table.len()];
     let mut common = 1;
+    let mut pivots = 0;
     loop {
         let open = |gives: &[Option<usize>], j: usize| (0..table.len()).filter(|&r| gives[r].is_none())
             .try_fold(0i128, |sum, r| sum.checked_add(table[r][j]));
         if open(&gives, n)? == 0 { break }
+        if pivots >= MAX_PIVOTS { return None }
+        pivots += 1;
         let mut next = None;
         for j in 0..n { if open(&gives, j)? > 0 { next = Some(j); break } }
         let j = next?;
@@ -38,7 +44,7 @@ pub fn contradiction(rows: &[(Vec<i128>, bool)]) -> Option<Vec<i128>> {
             if i == r { continue }
             let factor = other[j];
             for (x, &y) in other.iter_mut().zip(&line) {
-                *x = x.checked_mul(pivot)?.checked_sub(factor.checked_mul(y)?)? / common;
+                *x = x.checked_mul(pivot)?.checked_sub(factor.checked_mul(y)?)?.checked_div(common)?;
             }
         }
         (gives[r], common) = (Some(j), pivot);
@@ -46,7 +52,8 @@ pub fn contradiction(rows: &[(Vec<i128>, bool)]) -> Option<Vec<i128>> {
     let mut out = vec![0; n];
     for (r, j) in gives.iter().enumerate() { if let Some(j) = j { out[*j] = table[r][n]; } }
     let shared = out.iter().fold(0, |a, &b| gcd(a, b));
-    for x in &mut out { *x /= shared; }
+    if shared == 0 { return None }
+    for x in &mut out { *x = x.checked_div(shared)?; }
     Some(out)
 }
 

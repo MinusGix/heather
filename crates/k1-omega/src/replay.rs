@@ -88,7 +88,7 @@ impl Work<'_> {
             return Ok(Path { from, to: x.clone(), p: c(l.add_zero).app(x.clone()) });
         }
         if let (Some(i), Some(j)) = (number(x), number(y)) {
-            return Ok(Path { from, ..Path::same(self.literal(i + j)?) });
+            return Ok(Path { from, ..Path::same(self.literal(i.checked_add(j).ok_or(Overflow)?)?) });
         }
         let first = |t: &Expr| split(t).map(|(_, h, _)| head(h)).transpose();
         let left = first(x)?;
@@ -120,7 +120,7 @@ impl Work<'_> {
                 from: self.mul(&self.add(&self.literal(k)?, &self.literal(w)?), &v(i)), to: pair,
                 p: l.aux(Aux::Distrib)?.apps([self.literal(w)?, v(i), self.literal(k)?]),
             };
-            let closed = Path { from: self.add(&self.literal(k)?, &self.literal(w)?), ..Path::same(self.literal(k + w)?) };
+            let closed = Path { from: self.add(&self.literal(k)?, &self.literal(w)?), ..Path::same(self.literal(k.checked_add(w).ok_or(Overflow)?)?) };
             let reduced = Path::binary(l.mul, l.mul_cong, closed, Path::same(v(i)));
             let sum = combine.reverse(l).then(l, reduced);
             return Ok(step.then(l, Path::binary(l.add, l.add_cong, sum, tail)));
@@ -163,7 +163,7 @@ impl Work<'_> {
             if w == 0 {
                 return Ok(Path { from, to: z(), p: l.aux(Aux::MulZero)?.app(f) });
             }
-            return Ok(Path { from, to: self.literal(k * w)?, p: l.aux(Aux::EvalMul)?.apps([f, x.clone()]) });
+            return Ok(Path { from, to: self.literal(k.checked_mul(w).ok_or(Overflow)?)?, p: l.aux(Aux::EvalMul)?.apps([f, x.clone()]) });
         }
         let (_, h, t) = split(x).ok_or(Unsupported)?;
         let (w, i) = head(h)?;

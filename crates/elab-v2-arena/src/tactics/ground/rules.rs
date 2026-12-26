@@ -533,47 +533,37 @@ impl Ground<'_, '_, '_> {
     /// Rewrite the goal with the facts, from left to right, and let `body`
     /// prove what comes out. The rest of the goal keeps its form.
     pub(super) fn run_then(&mut self, goal: Local, facts: &[(Local, Local, bool)], body: Index) -> Result<Local> {
-        let (goal, steps) = self.rewrite(goal, facts)?;
+        let (goal, steps) = self.rewrite(goal, facts, true)?;
         let vars = self.context.clone();
         let rest = self.abstracted(goal, &vars)?;
         let mut proof = self.el.check(body, rest, self.d)?;
-        for (e, open) in steps.into_iter().rev() {
-            let back = self.turned(e.ty, e.left, e.proof)?;
-            let motive = self.motive_with_place(&e, e.right, open)?;
-            let (motive, back) = (self.abstracted(motive, &vars)?, self.abstracted(back, &vars)?);
-            proof = self.el.a.put(N::J(motive, proof, back))?;
+        for (motive, path) in steps.into_iter().rev() {
+            let (motive, path) = (self.abstracted(motive, &vars)?, self.abstracted(path, &vars)?);
+            proof = self.el.a.put(N::J(motive, proof, path))?;
         }
         Ok(proof)
     }
 
-    /// `|y, _| open`, for the variable `y` that `rewrite` put in the places that change.
-    fn motive_with_place(&mut self, e: &Equation, start: Local, open: Local) -> Result<Local> {
-        let y = self.place(e.ty)?;
-        let same = self.equal(e.ty, start, y)?;
-        let inner = self.el.a.put(N::Lam(same, open))?;
-        self.lambda(e.ty, y, inner)
-    }
-
     /// What a claim says after rewriting it, with a proof.
     pub(super) fn run_at(&mut self, proof: Local, claim: Local, facts: &[(Local, Local, bool)]) -> Result<(Local, Local)> {
-        let (claim, steps) = self.rewrite(claim, facts)?;
+        let (claim, steps) = self.rewrite(claim, facts, false)?;
         let mut proof = self.enter(proof)?;
-        for (e, open) in steps {
-            let motive = self.motive_with_place(&e, e.left, open)?;
-            proof = self.el.a.put(N::J(motive, proof, e.proof))?;
+        for (motive, path) in steps {
+            proof = self.el.a.put(N::J(motive, proof, path))?;
         }
         let vars = self.context.clone();
         Ok((self.abstracted(proof, &vars)?, self.abstracted(claim, &vars)?))
     }
 
     /// Rewrite with the given equations as long as one fits. Each step comes
-    /// with the claim that has a variable in the places that change.
-    fn rewrite(&mut self, claim: Local, facts: &[(Local, Local, bool)]) -> Result<(Local, Vec<(Equation, Local)>)> {
+    /// with the `J` motive and equality path for that step (backwards for `then`,
+    /// forwards for `at`), respecting fixed subterms and proofs in bars.
+    fn rewrite(&mut self, claim: Local, facts: &[(Local, Local, bool)], back: bool) -> Result<(Local, Vec<(Local, Local)>)> {
         let known: Vec<Fact> = self.enter_context()?.into();
         let known = State { facts: known, equations: vec![], index: HashMap::default(), queue: VecDeque::new(), goal: claim, depth: 0, said: vec![] };
-        for &(proof, prop, back) in facts {
+        for &(proof, prop, rev) in facts {
             let f = self.enter_fact(prop, proof)?;
-            let Some(rule) = self.rule_from(f, back)? else {
+            let Some(rule) = self.rule_from(f, rev)? else {
                 let shown = self.shown(f.prop)?;
                 return Err(err(format!("ground: `{shown}` is not an equation to rewrite with")));
             };
@@ -581,73 +571,72 @@ impl Ground<'_, '_, '_> {
         }
         self.keep_rules()?;
         let mut goal = self.enter(claim)?;
-        let mut steps: Vec<(Equation, Local)> = vec![];
-        let mut held = vec![];
+        let mut steps: Vec<(Local, Local)> = vec![];
+        let mut held: Vec<(Local, Local)> = vec![];
         let mut evaluated = false;
         self.unused = (0..self.rules.len()).collect();
         loop {
-            let Some((e, places)) = self.next_place(&known, goal)? else {
+            let Some((x, mut e)) = self.next_place(&known, goal)? else {
                 // A rule can fit what the claim computes to.
                 if evaluated || self.unused.is_empty() { break }
                 evaluated = true;
                 goal = self.value(goal)?;
                 continue;
             };
+            let left_val = e.left;
+            e.left = x;
             // The right side can mention the left one, if only in the type
-            // arguments of a projection. A variable keeps it out of reach.
-            let mut e = e;
-            if self.occurs(e.right, e.left)? {
+            // arguments of a projection. Placeholders keep it out of reach until
+            // all steps are built.
+            if self.occurs(e.right, x)? || self.occurs(e.right, left_val)? {
                 let z = self.variable(e.ty)?;
+                let eq_ty = self.equal(e.ty, x, z)?;
+                let zp = self.variable(eq_ty)?;
                 held.push((z, e.right));
+                held.push((zp, e.proof));
                 e.right = z;
+                e.proof = zp;
             }
-            let y = self.place(e.ty)?;
-            let mut memo: HashMap<Local, Local> = places.iter().map(|&p| (p, y)).collect();
-            let open = self.swap_all(goal, &mut memo)?;
-            steps.push((e, open));
-            // Nothing else is about `y`, so it can go everywhere.
-            goal = self.swap_all(open, &mut HashMap::from_iter([(y, e.right)]))?;
+            let next = self.swapped_along(goal, e.left, e.right, e.ty, e.proof)?;
+            if next == goal { break }
+            let step = if back {
+                (self.motive_back(&e, goal)?, self.turned(e.ty, e.left, e.proof)?)
+            } else {
+                (self.motive(e.ty, e.left, e.left, goal)?, e.proof)
+            };
+            steps.push(step);
+            goal = next;
         }
         if steps.is_empty() {
             let shown = self.shown(goal)?;
             return Err(err(format!("ground: no rule fits a part of `{shown}`")));
         }
         for (z, right) in held.into_iter().rev() {
-            let mut memo = HashMap::from_iter([(z, right)]);
-            goal = self.swap_all(goal, &mut memo)?;
-            for (e, open) in &mut steps {
-                for x in [&mut e.left, &mut e.right, &mut e.proof, open] { *x = self.swap_all(*x, &mut memo)?; }
+            let memo = HashMap::from_iter([(z, right)]);
+            goal = self.filled(goal, &memo)?;
+            for (motive, path) in &mut steps {
+                *motive = self.filled(*motive, &memo)?;
+                *path = self.filled(*path, &memo)?;
             }
         }
         Ok((goal, steps))
     }
 
-    /// The outermost part that a rule fits, with every part of equal value.
-    fn next_place(&mut self, s: &State, goal: Local) -> Result<Option<(Equation, Vec<Local>)>> {
+    /// The outermost un-fixed part that a rule fits.
+    fn next_place(&mut self, s: &State, goal: Local) -> Result<Option<(Local, Equation)>> {
         let (mut todo, mut seen, mut order) = (VecDeque::from([goal]), self.walks.start(), vec![]);
         while let Some(x) = todo.pop_front() {
             if !seen.insert(x) { continue }
             self.el.a.tick(0)?;
-            todo.extend(self.el.a.get(x).children());
+            todo.extend(self.telling(x)?);
             if self.el.a.is_closed(x) && !matches!(self.el.a.get(x), N::Lam(..) | N::Pi(..) | N::Sort(_) | N::Rec(..)) { order.push(x) }
         }
         for &x in &order {
+            if !self.mentions(goal, x)? { continue }
             let v = self.value(x)?;
             let Some(e) = self.rule_at(s, v)? else { continue };
-            let mut places = vec![];
-            for &y in &order { if self.value(y)? == v { places.push(y) } }
-            return Ok(Some((e, places)));
+            return Ok(Some((x, e)));
         }
         Ok(None)
-    }
-
-    fn swap_all(&mut self, x: Local, memo: &mut HashMap<Local, Local>) -> Result<Local> {
-        if let Some(&y) = memo.get(&x) { return Ok(y) }
-        self.el.a.tick(0)?;
-        let old = self.el.a.get(x);
-        let node = old.map(|y, _| self.swap_all(y, memo))?;
-        let y = if node == old { x } else { self.el.a.put(node)? };
-        memo.insert(x, y);
-        Ok(y)
     }
 }

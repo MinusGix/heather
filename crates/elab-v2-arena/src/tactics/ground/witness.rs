@@ -274,7 +274,7 @@ impl Ground<'_, '_, '_> {
             if n > 0 && next.is_none_or(|(least, _)| rank < least) { next = Some((rank, i)); }
         }
         let Some((_, i)) = next else {
-            w.left -= 1;
+            w.left = w.left.saturating_sub(1);
             let mut all = vec![];
             for &(v, end) in &o.order {
                 let N::Meta(m) = self.el.a.get(v) else { unreachable!() };
@@ -286,7 +286,7 @@ impl Ground<'_, '_, '_> {
                 };
                 all.push(Witness { ty, value, end });
             }
-            if all[0].value.is_none() { return Ok(()) }
+            if all.first().is_none_or(|w| w.value.is_none()) { return Ok(()) }
             let mut open = 0;
             for part in &o.parts { open += usize::from(!w.known.contains(&part.claim)); }
             match w.found.iter_mut().find(|f| f.1 == all) {

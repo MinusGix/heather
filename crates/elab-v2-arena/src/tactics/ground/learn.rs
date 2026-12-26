@@ -574,7 +574,8 @@ impl Ground<'_, '_, '_> {
         let N::Id(_, l, right) = self.el.a.get(prop) else { return Ok(None) };
         if l != left || right == x { return Ok(None) }
         let proof = self.filled(proof, &HashMap::from_iter([(left, x)]))?;
-        self.became.insert(x, right);
+        let prev = self.became.insert(x, right);
+        self.became_log.push((x, prev));
         Ok(Some(Equation { ty, left: x, right, proof }))
     }
 

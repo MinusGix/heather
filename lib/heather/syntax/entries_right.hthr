@@ -59,6 +59,33 @@ namespace Automaton {
         }
     }
 
+    theorem IsNest::depth_is(
+        { bits, depth: ℕ }, { values: Values() },
+        is: IsNest(bits, depth, values),
+    ): depth = values.depth() {
+        match depth {
+            0 => {
+                rw(is.right);
+                Refl()
+            },
+            d + 1 => {
+                have ⟨outside, inner, open⟩ := is;
+                have prev := IsNest::depth_is(inner);
+                if even: bits % 2 = 0 {
+                    rw(Condition::taken(even)) in open;
+                    rw(open, Values::depth);
+                    by omega
+                } else {
+                    rw(Condition::skipped(even)) in open;
+                    have ⟨open_n, more, is_out, are⟩ := open;
+                    rw(is_out, Values::depth) in prev;
+                    rw(are, Values::depth);
+                    by omega
+                }
+            },
+        }
+    }
+
     theorem even_bit(p: u64): p & 1 = 0 ↔ p.toNat() % 2 = 0 {
         have halves: p = (p >> 1) + (p >> 1) + (p & 1) := by bv_decide;
         have half: (p >> 1).toNat() = p.toNat() / 2 := by omega;
@@ -234,7 +261,7 @@ namespace Automaton {
         rule: u8,
         known: rule != (if values.may_end() { 92 } else { 93 }),
     ): match nest.after(rule) {
-        None => Unit,
+        None => 64 < kind_at(rule.toNat()).then_in(values).depth(),
         Some(next) => next.Is(kind_at(rule.toNat()).then_in(values)),
     } {
         rw(Nest::after);
@@ -272,7 +299,28 @@ namespace Automaton {
                     next
                 }
             } else {
-                ()
+                have depth_eq := IsNest::depth_is(is);
+                if brace: rule = 45 {
+                    have some: nest.depth != 0 := match opens {
+                        Inl(start) => false_elim(by omega),
+                        Inr(both) => both.right,
+                    };
+                    have ⟨open, more, are⟩ := IsNest::some(is, λ none => some(by omega));
+                    rw(are, Values::depth) in depth_eq;
+                    rw(brace, at_45, are);
+                    have next_open: LBrace.then_in([open, ..more]) = [open + 1, ..more] := Refl();
+                    rw(next_open, Values::depth);
+                    by omega
+                } else {
+                    have start: rule = 31 := match opens {
+                        Inl(start) => start,
+                        Inr(both) => false_elim(brace(both.left)),
+                    };
+                    rw(start, at_31);
+                    have next_open: FormatStart.then_in(values) = [0, ..values] := Refl();
+                    rw(next_open, Values::depth);
+                    by omega
+                }
             }
         } else if closes: _ {
             have some: nest.depth != 0 := closes.right;
@@ -368,6 +416,81 @@ namespace Automaton {
         match pieces generalizing (at) {
             [] => at,
             [piece, ..rest] with (ih) => ih(at + Utf8::encode_chars(piece.text).len()),
+        }
+    }
+
+    theorem behind_ge(ps: List<Piece>): ∀ at: ℕ, at <= behind(at, ps) {
+        match ps {
+            [] => λ _ => by omega,
+            [piece, .._] with (ih) => λ at => {
+                have later := ih(at + Utf8::encode_chars(piece.text).len());
+                by omega
+            },
+        }
+    }
+
+    theorem Nest::after_small(nest: Nest, rule: u8, small: nest.depth <= 64): match nest.after(rule) {
+        None => Unit,
+        Some(next) => next.depth <= 64,
+    } {
+        rw(Nest::after);
+        if opens: _ {
+            if room: _ { by omega } else { () }
+        } else if closes: _ {
+            by omega
+        } else if ends: _ {
+            by omega
+        } else {
+            small
+        }
+    }
+
+    theorem depth_le_max_depth(values: Values(), ps: List<Piece>): values.depth() <= max_depth(values, ps) {
+        match ps {
+            [] => by omega,
+            [piece, ..rest] => {
+                rw(max_depth);
+                if _ { by omega } else { by omega }
+            },
+        }
+    }
+
+    theorem max_depth_cons_le(values: Values(), piece: Piece, rest: List<Piece>):
+        max_depth(piece.kind.then_in(values), rest) <= max_depth(values, [piece, ..rest])
+    {
+        rw(max_depth);
+        if _ { by omega } else { by omega }
+    }
+
+    theorem max_depth_tail(some, more: List<Piece>):
+        ∀ values: Values(), max_depth(values_after(values, some), more) <= max_depth(values, some ++ more)
+    {
+        match some {
+            [] => λ _ => by omega,
+            [piece, ..rest] with (ih) => λ values => {
+                have step := max_depth_cons_le(values, piece, rest ++ more);
+                have later := ih(piece.kind.then_in(values));
+                by omega
+            },
+        }
+    }
+
+    theorem max_depth_append_le(some, more: List<Piece>, bound: ℕ):
+        ∀ values: Values(),
+        max_depth(values, some) <= bound
+            → max_depth(values_after(values, some), more) <= bound
+            → max_depth(values, some ++ more) <= bound
+    {
+        match some {
+            [] => λ _ _ h => h,
+            [piece, ..rest] with (ih) => λ values a b => {
+                have here := depth_le_max_depth(values, [piece, ..rest]);
+                have rest_a := max_depth_cons_le(values, piece, rest);
+                have tail := ih(piece.kind.then_in(values), by omega, b);
+                have cons_eq: [piece, ..rest] ++ more = [piece, ..rest ++ more] := Refl();
+                rw(cons_eq, max_depth);
+                if _ { by omega } else { by omega }
+            },
         }
     }
 

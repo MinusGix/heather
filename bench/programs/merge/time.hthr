@@ -20,7 +20,7 @@ theorem merge_time: merge::native.time_le(Native::operations, λ to xs ys _ _ =>
 
 // After the optimizer, from which the machine code is made.
 theorem merge_better_time:
-    merge::native.code_time_le(Native::operations, merge::native.better(), λ to xs ys _ _ => 8 * xs.len() + 8 * ys.len() + 11)
+    merge::native.better().time_le(Native::operations, λ to xs ys _ _ => 8 * xs.len() + 8 * ys.len() + 11)
 {
-    merge::native.code_time_counted(Refl())
+    merge::native.better().time_counted(Refl())
 }

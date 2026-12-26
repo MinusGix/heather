@@ -195,9 +195,10 @@ impl Ground<'_, '_, '_> {
     /// `more` says whether to add what is always true of the numbers.
     fn linear(&mut self, s: &State, goal: Local, mut facts: Vec<Fact>, more: bool) -> Result<Option<Local>> {
         let nat = self.el.a.put(N::Nat)?;
-        let mut key: Vec<Local> = facts.iter().map(|f| f.prop).collect();
-        key.sort_by_key(|x| x.index());
-        key.push(goal);
+        let mut props: Vec<Local> = facts.iter().map(|f| f.prop).collect();
+        props.sort_by_key(|x| x.index());
+        props.push(goal);
+        let key = (more, props);
         if self.hopeless.contains(&key) { self.gap = self.gaps.contains(&key); return Ok(None) }
 
         let mut atoms = vec![];
@@ -208,7 +209,10 @@ impl Ground<'_, '_, '_> {
             for f in self.about(s, x)? { self.atoms(f.prop, &mut atoms)?; facts.push(f) }
         }
         self.gap = false;
-        if self.has_model(&facts, goal, model::BRIEF)? { self.hopeless.insert(key); return Ok(None) }
+        if self.has_model(&facts, goal, model::BRIEF)? {
+            if self.less.is_empty() { self.hopeless.insert(key); }
+            return Ok(None)
+        }
         let mut ctx = vec![(None, nat); atoms.len()];
         for (i, f) in facts.iter().enumerate() {
             let t = self.abstracted(f.prop, &atoms)?;
@@ -223,11 +227,17 @@ impl Ground<'_, '_, '_> {
         let proof = self.el.kernel_term(target).and_then(|t| self.el.omega_unchecked(&t))
             .and_then(|p| self.el.a.proof(self.el.module, &p, &mut Default::default(), self.d));
         *self.el.ctx = old;
-        let Ok(proof) = proof else {
-            self.gap = !self.has_model(&facts, goal, model::LONG)?;
-            if self.gap { self.gaps.insert(key.clone()); }
-            self.hopeless.insert(key);
-            return Ok(None)
+        let proof = match proof {
+            Ok(proof) => proof,
+            Err(e) if e.is_resource_error() || e.wants_more() => return Err(e),
+            Err(_) => {
+                self.gap = !self.has_model(&facts, goal, model::LONG)?;
+                if self.less.is_empty() {
+                    if self.gap { self.gaps.insert(key.clone()); }
+                    self.hopeless.insert(key);
+                }
+                return Ok(None)
+            }
         };
         // No law of `omega` has universes, so this needs no `copy`.
         atoms.extend(facts.iter().map(|f| f.proof));

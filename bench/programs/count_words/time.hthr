@@ -25,7 +25,7 @@ theorem count_words_time:
 
 // After the optimizer.
 theorem count_words_better_time:
-    count_words::native.code_time_le(Native::operations, count_words::native.better(), λ xs room n mask _ _ => 10 * n.toNat() * mask.toNat() + 21 * n.toNat() + 1)
+    count_words::native.better().time_le(Native::operations, λ xs room n mask _ _ => 10 * n.toNat() * mask.toNat() + 21 * n.toNat() + 1)
 {
-    count_words::native.code_time_counted(Refl())
+    count_words::native.better().time_counted(Refl())
 }

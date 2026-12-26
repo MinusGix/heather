@@ -91,3 +91,52 @@ fn a_computation_that_goes_too_deep_is_refused() {
         ("fn up(n: Nat) → Nat { match n { 0 => 0, k + 1 => up(k) + 1 } }\n\ntheorem a: up(1000000) == 1000000 { by ground }", &["error: elaboration exceeded its limit (depth)", "by ground"]),
     ]);
 }
+
+/// `ground(e, then = ...)` and `ground(e, at = ...)` respect dependent types and proofs in bars.
+#[test]
+fn then_and_at_respect_dependent_types_and_bars() {
+    let ok_sources = [
+        // Dependent type: `b: Boxed(n)` fixes `f(n, b)`, while the RHS `n` is rewritten to `m`.
+        format!("{HEAD}struct Boxed(n: Nat) {{ x: Nat }}\ntheorem dep_then(n, m: Nat, b: Boxed(n), f: ∀ k: Nat, Boxed(k) → Nat, e: n == m, p: f(n, b) == m): f(n, b) == n {{ by ground(e, then = p) }}\n"),
+        // Same via `at =` on a hypothesis.
+        format!("{HEAD}struct Boxed(n: Nat) {{ x: Nat }}\ntheorem dep_at(n, m: Nat, b: Boxed(n), f: ∀ k: Nat, Boxed(k) → Nat, e: n == m, p: f(n, b) == n): f(n, b) == m {{ by ground(e, at = p) }}\n"),
+        // Proof in bars: `get(xs, i, |h|)` transports its squashed proof along `e: i == j`.
+        format!("{HEAD}import std::data::list::buffer;\nimport std::word;\ntheorem bars_then(xs: Buffer(u64, 8), i, j: u64, h: i.toNat() < 8, k: j.toNat() < 8, e: i == j, p: xs[j] == 0): xs[i] == 0 {{ by ground(e, then = p) }}\n"),
+    ];
+    for (source, (ok, text)) in ok_sources.iter().zip(check("dep_ok", &ok_sources)) {
+        assert!(ok, "{source}\n{text}");
+    }
+    // When `n` only occurs inside a fixed dependent application, `ground(e, then = ...)` refuses cleanly instead of emitting an ill-typed `J`.
+    refused("dep_fixed", &[
+        ("struct Boxed(n: Nat) { x: Nat }\ntheorem a(n, m: Nat, b: Boxed(n), P: Nat → Sort, f: ∀ k: Nat, Boxed(k) → Nat, e: n == m, p: P(f(n, b))): P(f(n, b)) { by ground(e, then = p) }", &["ground: no rule fits a part of `P(f(n, b))`"]),
+    ]);
+}
+
+/// Failing `linear(..., more = false)` must not poison `linear(..., more = true)` in `ground`.
+#[test]
+fn numbers_more_false_does_not_poison_more_true() {
+    let source = format!("{HEAD}import std::word;\ntheorem byte_overflow(w: u8, P: Sort, h1: 256 <= w.toNat(), h2: 255 <= w.toNat()): P {{ by ground() }}\n");
+    let (ok, text) = &check("more_cache", &[source])[0];
+    assert!(ok, "{text}");
+}
+
+/// Cyclic `register omega` assumptions must not stack-overflow, and `Or` elimination in `omega`
+/// must work for `Sort(1)` and universe-polymorphic goals.
+#[test]
+fn omega_facts_cycle_guard_and_higher_sort_or() {
+    let sources = [
+        "import std::num::nat;\ntheorem id_le(a, b: Nat, h: a <= b): a <= b { h }\nregister omega id_le;\ntheorem uses_cycle(a, b: Nat, h: a <= b): a <= b + 1 { by omega }\n".into(),
+        "import std::num::nat;\nimport std::core::logic;\ntheorem or_poly.[u](n: Nat, h: (n < 0) ∨ (n < 0)): Empty.[u] { by omega }\ntheorem or_sort1(n: Nat, h: (n < 0) ∨ (n < 0)): Empty.[1] { by omega }\n".into(),
+    ];
+    for (source, (ok, text)) in sources.iter().zip(check("omega_facts", &sources)) {
+        assert!(ok, "{source}\n{text}");
+    }
+}
+
+/// Generic function instantiations can build guards without panicking.
+#[test]
+fn guard_supports_generic_instantiations() {
+    let source = "import std::word;\nimport native::native;\nimport native::forms;\nimport native::guard;\nfn keep<A>(x: A, n: u64, small: n < 10) → A { x }\nfn keep_u64::native → Native(keep<u64>) { by read }\nfn keep_u64::guard → Guard(keep_u64::native) { by read }\nfn keep_u8::native → Native(keep<u8>) { by read }\nfn keep_u8::guard → Guard(keep_u8::native) { by read }\n".into();
+    let (ok, text) = &check("generic_guard", &[source])[0];
+    assert!(ok, "{text}");
+}

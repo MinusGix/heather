@@ -27,6 +27,8 @@ const CASES: usize = 512;
 /// Steps for reducing a term to arithmetic. Most terms that take more aren't.
 const SHORT: u64 = 50_000;
 const ROUNDS: usize = 256;
+/// How many steps to follow `register omega` assumption rules and connectives.
+const READ_DEPTH: usize = 64;
 /// Unknown `i` is `Const(FIRST - i)` while the problem is read.
 const FIRST: u32 = u32::MAX;
 /// Stands for the proof of a case while the case is read.
@@ -235,6 +237,7 @@ struct Problem<'a> {
     fields: [Option<u32>; 2],
     cases: usize,
     how: How,
+    goal_level: Option<L>,
 }
 
 /// What to try. Each needs more work than the one before it, and most proofs
@@ -528,9 +531,17 @@ impl Problem<'_> {
 
     /// Take apart what is assumed.
     fn read(&mut self, claim: &E, proof: &E, out: &mut Reading, el: &Elab<'_, '_>) -> Result<bool> {
+        self.read_at(claim, proof, out, el, &mut vec![], 0)
+    }
+
+    fn read_at(&mut self, claim: &E, proof: &E, out: &mut Reading, el: &Elab<'_, '_>, seen: &mut Vec<E>, depth: usize) -> Result<bool> {
+        if depth >= READ_DEPTH { return Ok(false) }
         let stated = el.stated(claim, self.domains)?;
-        if let Some((claim, proof, _)) = self.applied(Use::Assumption, &stated, Some(proof))? {
-            return self.read(&claim, &proof, out, el)
+        if !seen.contains(&stated) && let Some((claim, proof, _)) = self.applied(Use::Assumption, &stated, Some(proof))? {
+            seen.push(stated);
+            let res = self.read_at(&claim, &proof, out, el, seen, depth + 1);
+            seen.pop();
+            return res
         }
         let whole = el.beta(claim, false, self.domains)?;
         if let Some((p, q)) = self.signature.pair(&whole, self.signature.and) {
@@ -539,14 +550,14 @@ impl Problem<'_> {
             for (field, part) in self.fields.into_iter().zip([p, q]) {
                 let Some(field) = field else { return Ok(false) };
                 let proof = Const(field, ls.clone()).expr().apps([p.clone(), q.clone(), proof.clone()]);
-                found |= self.read(part, &proof, out, el)?;
+                found |= self.read_at(part, &proof, out, el, seen, depth + 1)?;
             }
             return Ok(found)
         }
         if let Some((p, q)) = self.signature.pair(&whole, self.signature.or) {
             let mut sides = [Reading::default(), Reading::default()];
             for (case, side) in [p, q].into_iter().zip(&mut sides) {
-                if !self.read(case, &Const(CASE, vec![]).expr(), side, el)? { return Ok(false) }
+                if !self.read_at(case, &Const(CASE, vec![]).expr(), side, el, seen, depth + 1)? { return Ok(false) }
                 out.unknowns.extend(&side.unknowns);
             }
             out.choices.push(Choice { claim: whole.clone(), proof: proof.clone(), sides: sides.into() });
@@ -554,7 +565,7 @@ impl Problem<'_> {
         }
         if let Some(parts) = self.denied(&stated, proof, el)? {
             let mut found = false;
-            for (claim, proof) in parts { found |= self.read(&claim, &proof, out, el)?; }
+            for (claim, proof) in parts { found |= self.read_at(&claim, &proof, out, el, seen, depth + 1)?; }
             return Ok(found)
         }
         let Some(claim) = self.relation(&whole, el)? else { return Ok(false) };
@@ -653,6 +664,86 @@ impl Problem<'_> {
             && side.choices.iter().all(|c| self.allows(c, model)))
     }
 
+    /// The universe level of `goal` in `self.domains`, without re-checking value subterms.
+    fn infer_level(&self, goal: &E) -> k::Result<L> {
+        self.sort_level(goal, self.domains, 0)
+    }
+
+    fn sort_level(&self, t: &E, domains: &[E], depth: usize) -> k::Result<L> {
+        if depth > 64 { return Ok(L::zero()) }
+        match &**t {
+            Nat => Ok(L::zero()),
+            Empty(l) | SEmpty(l) | Unit(l) => Ok(l.clone()),
+            Sort(l) => l.succ(),
+            Squash(a) | Id(a, ..) | SEq(a, ..) => self.sort_level(a, domains, depth + 1),
+            Pi(a, b) | Sigma(a, b) => {
+                let l = self.sort_level(a, domains, depth + 1)?;
+                let mut inner = domains.to_vec();
+                inner.push(a.clone());
+                let r = self.sort_level(b, &inner, depth + 1)?;
+                Ok(l.max(&r))
+            }
+            Var(i) => {
+                let Some(dom) = domains.len().checked_sub(1 + *i as usize).and_then(|at| domains.get(at)) else {
+                    return Ok(L::zero())
+                };
+                if let Sort(l) = &**dom { return Ok(l.clone()) }
+                let scope = needed_scope(domains, &[t]);
+                let closed = bind(&scope, t.clone(), true);
+                let mut ty = self.env.infer(self.universes, &closed, GAS)?;
+                for _ in &scope {
+                    let Pi(_, b) = &*ty else { return Ok(L::zero()) };
+                    ty = b.clone();
+                }
+                let ty = self.env.whnf_in(self.universes, &scope, &ty, GAS)?;
+                Ok(match &*ty {
+                    Sort(l) => l.clone(),
+                    _ => L::zero(),
+                })
+            }
+            _ => {
+                let (head, args) = t.spine();
+                if let Lam(dom, body) = &**head && args.len() == 1 {
+                    let mut inner = domains.to_vec();
+                    inner.push(dom.clone());
+                    return self.sort_level(body, &inner, depth + 1)
+                }
+                if let Const(id, ls) = &**head {
+                    let mut ty = self.env.decl(*id)?.ty.clone();
+                    let mut fuel = k::Fuel::new(GAS);
+                    if !ls.is_empty() { ty = fuel.levels(&ty, ls)?; }
+                    let mut peeled = 0;
+                    while peeled < args.len() {
+                        if !matches!(&*ty, Pi(..)) && ty.loose_bvars() == 0 {
+                            ty = self.env.whnf(self.universes, &ty, SHORT)?;
+                        }
+                        let Pi(_, rest) = &*ty else { break };
+                        ty = rest.clone();
+                        peeled += 1;
+                    }
+                    if peeled == args.len() {
+                        if !matches!(&*ty, Sort(_)) && ty.loose_bvars() == 0 {
+                            ty = self.env.whnf(self.universes, &ty, SHORT)?;
+                        }
+                        if let Sort(l) = &*ty { return Ok(l.clone()) }
+                    }
+                }
+                let scope = needed_scope(domains, &[t]);
+                let closed = bind(&scope, t.clone(), true);
+                let mut ty = self.env.infer(self.universes, &closed, GAS)?;
+                for _ in &scope {
+                    let Pi(_, b) = &*ty else { return Ok(L::zero()) };
+                    ty = b.clone();
+                }
+                let ty = self.env.whnf_in(self.universes, &scope, &ty, GAS)?;
+                Ok(match &*ty {
+                    Sort(l) => l.clone(),
+                    _ => L::zero(),
+                })
+            }
+        }
+    }
+
     /// Prove the goal from what is known, `under` binders for earlier cases.
     ///
     /// A model of what is known is a counterexample if every choice allows it.
@@ -660,7 +751,7 @@ impl Problem<'_> {
     /// nothing to do with the goal are never taken apart.
     fn settle(&mut self, known: &[Known], choices: &[Choice], (goal, wanted): (&E, &E), under: usize) -> std::result::Result<E, Failure> {
         self.cases += 1;
-        let (failed, at) = match self.leaf(known, wanted, under) {
+        let (failed, at) = match self.leaf(known, (goal, wanted), under) {
             Err(Failure::Fits(model)) => {
                 // Without numbers, any of them can help.
                 let at = if model.is_empty() { 0 } else { choices.iter().position(|c| !self.allows(c, &model)).unwrap_or(choices.len()) };
@@ -675,6 +766,14 @@ impl Problem<'_> {
         let (head, sides) = choice.claim.spine();
         let (Const(id, ls), [p, q]) = (&**head, sides.as_slice()) else { return Err(failed) };
         let k::Kind::Ctor { rec, .. } = self.env.decl(id + 1)?.kind else { return Err(failed) };
+        let level = match &self.goal_level {
+            Some(l) => l.clone(),
+            None => {
+                let l = self.infer_level(goal)?;
+                self.goal_level = Some(l.clone());
+                l
+            }
+        };
         let mut arms = vec![];
         for (case, found) in [p, q].into_iter().zip(&*choice.sides) {
             let mut inside = known.iter().map(|x| Ok(Known { claim: x.claim.clone(), proof: up(&x.proof, 1)? })).collect::<k::Result<Vec<_>>>()?;
@@ -690,19 +789,21 @@ impl Problem<'_> {
             arms.push(Lam(case.clone(), proof).expr());
         }
         let mut ls = ls.clone();
-        ls.push(L::zero());
+        ls.push(level);
         let motive = Lam(choice.claim.clone(), up(goal, 1)?).expr();
         Ok(Const(rec, ls).expr().apps([p.clone(), q.clone(), motive]).apps(arms).app(choice.proof.clone()))
     }
 
-    fn leaf(&self, known: &[Known], goal: &E, under: usize) -> std::result::Result<E, Failure> {
+    fn leaf(&self, known: &[Known], (orig_goal, goal): (&E, &E), under: usize) -> std::result::Result<E, Failure> {
+        let higher_empty = matches!(&**goal, Empty(l) if *l != L::zero());
+        let wanted = if higher_empty { Empty(L::zero()).expr() } else { goal.clone() };
         let mut used = vec![];
         for x in known { mentioned(&x.claim, &mut used) }
-        mentioned(goal, &mut used);
+        mentioned(&wanted, &mut used);
         let n = used.len();
         let mut telescope = vec![Nat.expr(); n];
         for (i, x) in known.iter().enumerate() { telescope.push(numbered(&x.claim, &used, i)?) }
-        let goal = numbered(goal, &used, known.len())?;
+        let goal = numbered(&wanted, &used, known.len())?;
         let plain = telescope.iter().map(|t| self.plain(t)).collect::<k::Result<Vec<_>>>()?;
         let plain_goal = self.plain(&goal)?;
         match if self.how.exact { self.laws.prove_large(&plain, &plain_goal, GAS) } else { self.laws.prove(&plain, &plain_goal, GAS) } {
@@ -710,7 +811,12 @@ impl Problem<'_> {
                 let mut args = used.iter().map(|&i| up(&self.unknowns[i].term, under)).collect::<k::Result<Vec<_>>>()?;
                 args.extend(known.iter().map(|x| x.proof.clone()));
                 let (proof, claim, args) = needed(&body, &telescope, &goal, args)?;
-                Ok(self.along_values(proof, &claim)?.apps(args))
+                let proof = self.along_values(proof, &claim)?.apps(args);
+                if higher_empty {
+                    Ok(ElimEmpty(Lam(Empty(L::zero()).expr(), up(orig_goal, 1)?).expr(), proof).expr())
+                } else {
+                    Ok(proof)
+                }
             }
             Ok(_) => Err(err("omega expected a proof").into()),
             Err(OmegaError::Unproved(values)) => Err(Failure::Fits(values.into_iter().flatten()
@@ -872,7 +978,7 @@ impl Elab<'_, '_> {
                 .find(|(_, kind)| matches!(kind, k::Kind::StructProj { field, .. } if *field == i)).map(|(id, _)| id)
         }));
         let mut p = Problem { laws, env, signature, rules, domains, universes: el.a.levels.tactic_params(),
-            unknowns: vec![], values: vec![], module: el.module, fields, cases: 0, how };
+            unknowns: vec![], values: vec![], module: el.module, fields, cases: 0, how, goal_level: None };
         let unsupported = || err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)");
         // Read every assumption, and keep those that share an unknown with
         // the goal, directly or through others.
@@ -903,7 +1009,7 @@ impl Elab<'_, '_> {
         let (mut known, mut choices) = (vec![], vec![]);
         let (mut live, mut next) = (vec![], 0);
         mentioned(&wanted, &mut live);
-        let all = how.all || never(&wanted);
+        let all = how.all || matches!(&*wanted, Empty(_));
         for _ in 0..ROUNDS {
             let before = (live.len(), assumed.len());
             assumed.retain_mut(|r| {

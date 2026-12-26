@@ -27,6 +27,14 @@ fn Values::may_end(values: Values()) → Bool {
     }
 }
 
+// How many values and braces are open at once.
+fn Values::depth(values: Values()) → ℕ {
+    match values {
+        [] => 0,
+        [open, ..more] with (ih) => 1 + open + ih,
+    }
+}
+
 // The values around what comes after a piece.
 fn Kind::then_in(kind: Kind, values: Values()) → Values() {
     match (kind, values) {
@@ -54,6 +62,26 @@ fn pieces(text: List<Char>, values: Values()) → List<Piece> decreases text.len
         [c, ..rest] => {
             let (kind, more) := first_piece(values, c, rest);
             [Piece { kind: kind, text: [c, ..rest.take(more)] }, ..pieces(rest.drop(more), kind.then_in(values))]
+        },
+    }
+}
+
+// What is open after stepping through these pieces.
+fn values_after(values: Values(), ps: List<Piece>) → Values() {
+    match ps generalizing (values) {
+        [] => values,
+        [piece, ..rest] with (ih) => ih(piece.kind.then_in(values)),
+    }
+}
+
+// The most values and braces open at once along these pieces.
+fn max_depth(values: Values(), ps: List<Piece>) → ℕ {
+    match ps generalizing (values) {
+        [] => values.depth(),
+        [piece, ..rest] with (ih) => {
+            let here := values.depth();
+            let later := ih(piece.kind.then_in(values));
+            if here <= later { later } else { here }
         },
     }
 }

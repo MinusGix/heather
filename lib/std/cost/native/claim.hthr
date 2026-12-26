@@ -63,7 +63,190 @@ namespace Native {
         ∀ D: Does, ∀ clock: Clock(D), ∀ r: Left(f.ways), ∀ h: Goes(D, f.ways, _, c)(start(f.params, v), r), time(p, D, clock, f.ways, _, c)(start(f.params, v), r, h) <= most
     }
 
-    // `c` is any code that computes `f`, so it can be what the optimizer makes of it.
+    // ## Semantic refinement
+
+    // Replacing `c` by `c'` for routine `f` in any program keeps everything it returns.
+    fn Refines(f: Routine, c, c': Body(f)) → Sort {
+        ∀ p: Program, p(f) = Some(c') → Within(Returns(Program::with (p, f, c)), Returns(p))
+    }
+
+    theorem program_with_self(p: Program, r: Routine, c: Body(r)): Program::with (p, r, c)(r) = Some(c) {
+        rw(Program::with);
+        have name_eq: same(r.name, r.name) = true := same_self(r.name);
+        have params_eq: same_all(same_ty, r.params)(r.params) = Some(Refl()) :=
+            same_all_self(same_ty, same_ty_self, r.params);
+        have ways_eq: same_all(same_all(same_ty), r.ways)(r.ways) = Some(Refl()) :=
+            same_all_self(same_all(same_ty), same_all_self(same_ty, same_ty_self), r.ways);
+        rw(name_eq, params_eq, ways_eq, moved);
+        Refl()
+    }
+
+    theorem moved_at(
+        p: Program, name: ℕ, a, b: List<Ty>, u, w: Ways, pa: Option<(a = b)>, qu: Option<(u = w)>,
+        c, c': Code(u, Table::of_list(a)),
+        found: p(Routine::mk(name, a, u)) = Some(c'),
+        P: (f: Routine) → Option<Body(f)> → Option<Body(f)> → Sort,
+        same_case: (f: Routine) → P(f, p(f), p(f)),
+        here_case: P(Routine::mk(name, a, u), Some(c), Some(c')),
+    ): P(
+        Routine::mk(name, b, w),
+        match moved(a, b, u, w, pa, qu, c) {
+            None => p(Routine::mk(name, b, w)),
+            Some(c) => Some(c),
+        },
+        p(Routine::mk(name, b, w)),
+    )
+    {
+        match pa {
+            None => same_case(Routine::mk(name, b, w)),
+            Some(pa) => match qu {
+                None => same_case(Routine::mk(name, b, w)),
+                Some(qu) =>
+                    J(
+                        λ(b: List<Ty>, pa: a = b) => P(
+                            Routine::mk(name, b, w),
+                            match moved(a, b, u, w, Some(pa), Some(qu), c) {
+                                None => p(Routine::mk(name, b, w)),
+                                Some(c) => Some(c),
+                            },
+                            p(Routine::mk(name, b, w)),
+                        ),
+                        J(
+                            λ(w: Ways, qu: u = w) => P(
+                                Routine::mk(name, a, w),
+                                match moved(a, a, u, w, Some(Refl()), Some(qu), c) {
+                                    None => p(Routine::mk(name, a, w)),
+                                    Some(c) => Some(c),
+                                },
+                                p(Routine::mk(name, a, w)),
+                            ),
+                            along(λ o => P(Routine::mk(name, a, u), Some(c), o), found.symm, here_case),
+                            qu,
+                        ),
+                        pa,
+                    ),
+            },
+        }
+    }
+
+    theorem program_with_at(
+        p: Program, r: Routine, c, c': Body(r),
+        found: p(r) = Some(c'),
+        P: (f: Routine) → Option<Body(f)> → Option<Body(f)> → Sort,
+        same_case: (f: Routine) → P(f, p(f), p(f)),
+        here_case: P(r, Some(c), Some(c')),
+        f: Routine,
+    ): P(f, Program::with (p, r, c)(f), p(f)) {
+        rw(Program::with);
+        match same_name: same(r.name, f.name) {
+            false => same_case(f),
+            true => {
+                have eq_name: r.name = f.name := same_sound(_, _, same_name);
+                J(
+                    λ(fn_: ℕ, _: r.name = fn_) => P(
+                        Routine::mk(fn_, f.params, f.ways),
+                        match moved(r.params, f.params, r.ways, f.ways, same_all(same_ty, r.params)(f.params), same_all(same_all(same_ty), r.ways)(f.ways), c) {
+                            None => p(Routine::mk(fn_, f.params, f.ways)),
+                            Some(c) => Some(c),
+                        },
+                        p(Routine::mk(fn_, f.params, f.ways)),
+                    ),
+                    moved_at(p, r.name, r.params, f.params, r.ways, f.ways, _, _, c, c', found, P, same_case, here_case),
+                    eq_name,
+                )
+            },
+        }
+    }
+
+    theorem program_with_same(
+        p: Program, r: Routine, c: Body(r),
+        found: p(r) = Some(c),
+        f: Routine,
+    ): Program::with (p, r, c)(f) = p(f) {
+        program_with_at(p, r, c, c, found, λ _ a b => a = b, λ _ => Refl(), Refl(), f)
+    }
+
+    theorem program_with_overwrite(p: Program, r: Routine, c0, c1: Body(r), f: Routine):
+        Program::with (Program::with (p, r, c1), r, c0)(f) = Program::with (p, r, c0)(f)
+    {
+        rw(Program::with);
+        match same(r.name, f.name) {
+            false => Refl(),
+            true => match same_all(same_ty, r.params)(f.params) {
+                None => Refl(),
+                Some(_) => match same_all(same_all(same_ty), r.ways)(f.ways) {
+                    None => Refl(),
+                    Some(_) => Refl(),
+                },
+            },
+        }
+    }
+
+    theorem runs_to_ext(
+        p, q: Program,
+        same: ∀ f: Routine, p(f) = q(f),
+        depth: ℕ,
+    ): Within(RunsTo(p, depth), RunsTo(q, depth)) {
+        match depth {
+            0 => λ _ _ _ h => h,
+            d + 1 with (ih) => λ f v x h =>
+                along(λ body => RunsOnce(RunsTo(q, d), f, body, v, x), same(f), once_within(RunsTo(p, d), RunsTo(q, d), ih, f, p(f), v, x, h)),
+        }
+    }
+
+    theorem returns_ext(p, q: Program, same: ∀ f: Routine, p(f) = q(f)): Within(Returns(p), Returns(q)) {
+        λ f v x h => ⟨h.witness, runs_to_ext(p, q, same, h.witness)(f, v, x, h.proof)⟩
+    }
+
+    theorem Refines::refl(f: Routine, c: Body(f)): Refines(f, c, c) {
+        λ p found => returns_ext(Program::with (p, f, c), p, program_with_same(p, f, c, found))
+    }
+
+    theorem Refines::trans(
+        { f: Routine }, { a, b, c: Body(f) },
+        ab: Refines(f, a, b),
+        bc: Refines(f, b, c),
+    ): Refines(f, a, c) {
+        λ p found g v x h => {
+            let p1 := Program::with (p, f, b);
+            bc(p, found, g, v, x, ab(p1, program_with_self(p, f, b), g, v, x, returns_ext(Program::with (p, f, a), Program::with (p1, f, a), λ r => program_with_overwrite(p, f, a, b, r).symm)(g, v, x, h)))
+        }
+    }
+
+    theorem implements_within.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
+        ∀ D, E: Vals(ps) → Left(ways) → Sort(u),
+        (∀ v: Vals(ps), ∀ r: Left(ways), D(v, r) → E(v, r))
+            → ∀ f: A, Implements(how)(f, D) → Implements(how)(f, E)
+    {
+        match how {
+            takes(T, us, put, _, ps, _, _) with (rest) => λ D E w f h x small => {
+                let all := λ(v: Vals(ps)) => joined(us, ps)(put(x), v);
+                rest(x)(λ v => D(all(v)), λ v => E(all(v)), λ v => w(all(v)), f(x), h(x, small))
+            },
+            knows(T, _, _, _, _) with (rest) => λ D E w f h x => rest(x)(D, E, w, f(x), h(x)),
+            gives(_, _, _) => λ D E w f h => w((), _, h),
+        }
+    }
+
+    // Upgrade any code that refines `n.code` to a full `NativeCode(A, f)`.
+    fn NativeCode::with_code(
+        { A: Sort },
+        { f: A },
+        n: NativeCode(A, f),
+        c: Body(n.routine),
+        refines: Refines(n.routine, n.code, c),
+    ) → NativeCode(A, f) {
+        NativeCode::mk(
+            n.routine,
+            n.how,
+            c,
+            λ p => n.needs(Program::with (p, n.routine, n.code)),
+            λ p found needs =>
+                implements_within(n.how)(_, _, refines(p, found, n.routine), f, n.right(Program::with (p, n.routine, n.code), program_with_self(p, n.routine, n.code), needs)),
+        )
+    }
+
+    // `c` refines `n.code` (so it computes `f`), and takes no longer than `most`.
     fn NativeCode::code_time_le(
         { A: Sort },
         { f: A },
@@ -72,11 +255,11 @@ namespace Native {
         c: Body(n.routine),
         most: Bound(n.how),
     ) → Sort(1) {
-        Each(n.how)(most, Takes(p, n.routine, c))
+        Refines(n.routine, n.code, c) × Each(n.how)(most, Takes(p, n.routine, c))
     }
 
     fn NativeCode::time_le({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, most: Bound(n.how)) → Sort(1) {
-        n.code_time_le(p, n.code, most)
+        Each(n.how)(most, Takes(p, n.routine, n.code))
     }
 
     // ## To prove it
@@ -110,16 +293,17 @@ namespace Native {
 
     theorem NativeCode::code_time_by(
         { A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { c: Body(n.routine) }, { most: Bound(n.how) },
+        refines: Refines(n.routine, n.code, c),
         account: Each(n.how)(most, Account(p, n.routine, c)),
     ): n.code_time_le(p, c, most) {
-        each_from(n.how)(most, _, _, λ v b a => account_right(a), account)
+        (refines, each_from(n.how)(most, _, _, λ v b a => account_right(a), account))
     }
 
     theorem NativeCode::time_by(
         { A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) },
         account: Each(n.how)(most, Account(p, n.routine, n.code)),
     ): n.time_le(p, most) {
-        n.code_time_by(account)
+        each_from(n.how)(most, _, _, λ v b a => account_right(a), account)
     }
 
     // ## A bound that is easier to say

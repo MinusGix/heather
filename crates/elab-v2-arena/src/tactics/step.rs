@@ -63,7 +63,7 @@ enum Slot { Old(usize), New(usize), Same(usize), Instance }
 /// A rule for one type, with its instances. The next use differs only by the
 /// values, so a long sum needs little for each part. `about` is the `≈` of the
 /// whole, and `parts` has one for each `Slot::Same`.
-struct Ready { id: u32, theorem: Local, at: usize, slots: Vec<Slot>, types: Vec<(usize, Local)>, instances: Vec<Local>, about: Same, parts: Vec<Same> }
+struct Ready { id: u32, theorem: Local, at: usize, arity: usize, slots: Vec<Slot>, types: Vec<(usize, Local)>, instances: Vec<Local>, about: Same, parts: Vec<Same> }
 
 /// The `≈` that a term changes along, in the context of the term. Each part of
 /// a call can have another, as `c` in `f(a, c)` with `f: A → B → A`.
@@ -1290,7 +1290,9 @@ impl Elab<'_, '_> {
         let (head, args) = self.a.head_args(x);
         let mut at = None;
         for (i, r) in walk.ready.iter().enumerate() {
-            if r.id == id && r.at == self.ctx.len() && r.about == same && r.types.iter().all(|&(j, own)| args[j] == own) { at = Some(i); break }
+            if r.id == id && r.at == self.ctx.len() && r.arity == args.len() && r.about == same
+                && r.types.iter().all(|&(j, own)| args.get(j) == Some(&own))
+            { at = Some(i); break }
         }
         let i = match at {
             Some(i) => i,
@@ -1301,14 +1303,15 @@ impl Elab<'_, '_> {
         let mut changed = HashMap::default();
         for slot in &slots {
             let Slot::Same(j) = *slot else { continue };
+            let Some(&arg) = args.get(j) else { return Ok(None) };
             let same = parts.next().ok_or_else(|| err("a rule of `rw` lost a part"))?;
-            let Some(found) = self.value(walk, same, args[j], d + 1)? else { return Err(err("rw: a part of this")) };
+            let Some(found) = self.value(walk, same, arg, d + 1)? else { return Err(err("rw: a part of this")) };
             changed.insert(j, found);
         }
         let mut taken = vec![];
         for slot in slots {
             taken.push(match slot {
-                Slot::Old(j) => args[j],
+                Slot::Old(j) => match args.get(j) { Some(&arg) => arg, None => return Ok(None) },
                 Slot::New(j) => changed[&j].0,
                 Slot::Same(j) => changed[&j].1,
                 Slot::Instance => instances.next().ok_or_else(|| err("a rule of `rw` lost an instance"))?,
@@ -1348,7 +1351,8 @@ impl Elab<'_, '_> {
         // The function can be about this type in another way.
         let Some((relation, left, _)) = self.sides(ty)? else { return Ok(None) };
         if left != x && !self.same(left, x)? || !self.is_same(about, relation)? { return Ok(None) }
-        Ok(Some(Ready { id, theorem, at: self.ctx.len(), slots, types: types.into_iter().map(|j| (j, args[j])).collect(), instances, about, parts }))
+        let Some(types) = types.into_iter().map(|j| args.get(j).map(|&a| (j, a))).collect::<Option<Vec<_>>>() else { return Ok(None) };
+        Ok(Some(Ready { id, theorem, at: self.ctx.len(), arity: args.len(), slots, types, instances, about, parts }))
     }
 
     /// Whether this relation is that `≈`.

@@ -98,7 +98,7 @@ The `()` stands for the functions that `find_byte` calls. It calls none, and has
 theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
 ```
 
-**The optimizer's code:** `time_le` is about the code as it is read. That also has a comparison for each thing that the source proves and nothing tests, such as `i - k < n` in the sort. The optimizer learns from them and drops them. `code_time_le` takes any code, such as `sort::native.better()`, which is the code after the optimizer.
+**The optimizer's code:** `time_le` is about the code as it is read. That also has a comparison for each thing that the source proves and nothing tests, such as `i - k < n` in the sort. The optimizer learns from them and drops them. `sort::native.better()` is a `Native(sort)` carrying the optimizer's refinement proof, so `sort::native.better().time_le(...)` bounds it directly; `code_time_le` takes any code `c` together with a `Refines` proof tying `c` to the function.
 
 **Another model:** `operations` is a value of `Prices`, and one can write others. `sort_comparisons` counts how often two bytes are compared. If the price depends on what came before, as with a cache, it is a `CostModel`, and the theorem says `cost_le`.
 

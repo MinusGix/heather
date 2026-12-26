@@ -166,15 +166,16 @@ namespace Native {
 
     theorem NativeCode::code_time_counted(
         { A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { c: Body(n.routine) }, { most: Bound(n.how) },
+        refines: Refines(n.routine, n.code, c),
         is: OrSay(n.counted(p, c) = some_for(n.how)(most), n.found(p, c)),
     ): n.code_time_le(p, c, most) {
-        each_from(n.how)(most, _, _, λ v b is => worth_of_right(p, n.routine, c, v, b, is), each_is(n.how)(_, most, is))
+        (refines, each_from(n.how)(most, _, _, λ v b is => worth_of_right(p, n.routine, c, v, b, is), each_is(n.how)(_, most, is)))
     }
 
     theorem NativeCode::time_counted(
         { A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) },
         is: OrSay(n.counted(p, n.code) = some_for(n.how)(most), n.found(p, n.code)),
     ): n.time_le(p, most) {
-        n.code_time_counted(is)
+        each_from(n.how)(most, _, _, λ v b is => worth_of_right(p, n.routine, n.code, v, b, is), each_is(n.how)(_, most, is))
     }
 }

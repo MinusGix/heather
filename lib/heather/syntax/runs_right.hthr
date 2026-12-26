@@ -277,7 +277,7 @@ namespace Automaton {
         out: Buffer(u64, size),
         to, count: u64,
     ) → Sort {
-        ∃ done: List<Piece>, ∃ later: List<Char>, pieces(chars, []) = done ++ pieces(later, []) ∧ Rest(text, n, to, later) ∧ out.items.take(count.toNat()).map(entry) = before ++ starts(from.toNat(), done) ∧ count <= to ∧ to.toNat() = behind(from.toNat(), done)
+        ∃ done: List<Piece>, ∃ later: List<Char>, pieces(chars, []) = done ++ pieces(later, []) ∧ Rest(text, n, to, later) ∧ out.items.take(count.toNat()).map(entry) = before ++ starts(from.toNat(), done) ∧ count <= to ∧ to.toNat() = behind(from.toNat(), done) ∧ values_after([], done) = [] ∧ max_depth([], done) = 0
     }
 
     fn Ends_at(
@@ -308,7 +308,7 @@ namespace Automaton {
         left: Rest(text, n, from, chars),
         few: count <= from,
     ): Reaches(text, n, from, chars, out.items.take(count.toNat()).map(entry), out, from, count) {
-        ⟨[], chars, Refl(), left, append_nil(_).symm, few, Refl()⟩
+        ⟨[], chars, Refl(), left, append_nil(_).symm, few, Refl(), Refl(), Refl()⟩
     }
 
     theorem index_is(
@@ -496,12 +496,29 @@ namespace Automaton {
         { before, with_one: List<(kind: Kind, start: ℕ)> },
         { end: (out: Buffer(u64, size), from: u64, count: u64, state: u8, at: u64) }, { one: Piece },
         cut: pieces(chars, []) = [one, ..pieces(more, [])],
+        flat: one.kind.then_in([]) = [],
         length: at.toNat() = from.toNat() + Utf8::encode_chars(one.text).len(),
         entries: ∀ done: List<Piece>, with_one ++ starts(at.toNat(), done) = before ++ starts(from.toNat(), [one, ..done]),
         there: Ends_at(text, n, at, more, with_one, end),
     ): Ends_at(text, n, from, chars, before, end) {
-        have ⟨done, later, are, left, written, few, ends⟩ := there;
-        ⟨[one, ..done], later, cut.trans(cong(λ ps => [one, ..ps], _, _, are)), left, written.trans(entries(done)), few, ends.trans(cong(λ at => behind(at, done), _, _, length))⟩
+        have ⟨done, later, are, left, written, few, ends, kept, low⟩ := there;
+        ⟨
+            [one, ..done],
+            later,
+            cut.trans(cong(λ ps => [one, ..ps], _, _, are)),
+            left,
+            written.trans(entries(done)),
+            few,
+            ends.trans(cong(λ at => behind(at, done), _, _, length)),
+            {
+                rw(values_after, flat);
+                kept
+            },
+            {
+                rw(max_depth, flat, low);
+                Refl()
+            },
+        ⟩
     }
 
     theorem set_later({ size: ℕ }, out: Buffer(u64, size), i: ℕ, w: u64, room: i < size):
@@ -607,7 +624,7 @@ namespace Automaton {
                             have low_from: from.toNat() < 2 ^ 56 := by omega;
                             have its_kind: kind_at(run_last_table[state].toNat()) = kind_at(last_table[base(state)].toNat()) :=
                                 cong(λ(r: u8) => kind_at(r.toNat()), _, _, same_rule);
-                            Ends_at::with_one(cut, length_before, λ done => one_entry(out, count, from, at, run_last_table[state], done, short_too, low_from, its_kind, length_before, by omega), ih(d, [], _, at, count + 1, run_step(state, byte), at + 1, here, later, length, few_now, now, fewer))
+                            Ends_at::with_one(cut, nothing_opens(last_table[base(state)], no_format), length_before, λ done => one_entry(out, count, from, at, run_last_table[state], done, short_too, low_from, its_kind, length_before, by omega), ih(d, [], _, at, count + 1, run_step(state, byte), at + 1, here, later, length, few_now, now, fewer))
                         },
                     }
                 }

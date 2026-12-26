@@ -166,8 +166,8 @@ impl Problem {
                 let old = at[i];
                 let before = about[i].iter().filter(|c| !c.is_met(at)).count() as isize;
                 let mut values = self.numbers.clone();
-                for n in [l, r, (old + r).saturating_sub(l), (old + l).saturating_sub(r)] {
-                    values.extend([n, n + 1, n.saturating_sub(1)]);
+                for n in [l, r, old.saturating_add(r).saturating_sub(l), old.saturating_add(l).saturating_sub(r)] {
+                    values.extend([n, n.saturating_add(1), n.saturating_sub(1)]);
                     values.extend(self.numbers.iter().filter_map(|k| n.checked_mul(*k)).filter(|&n| n < 1 << 64));
                 }
                 values.sort_unstable();
@@ -253,7 +253,7 @@ impl Ground<'_, '_, '_> {
         Ok(Some(match self.el.a.get(x) {
             N::Big(i) => match self.el.a.big_number(i) { &[low, high] if high < 1 << 32 => {
                 let n = u128::from(high) << 64 | u128::from(low);
-                p.numbers.push(n - 1);
+                p.numbers.push(n.saturating_sub(1));
                 Term::Number(n)
             }, _ => return Ok(None) },
             N::Zero => Term::Number(0),

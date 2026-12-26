@@ -14,8 +14,9 @@
 //         or else leave with to
 //
 //
-// The proof is the same line for both, since it is about any code. The kernel runs the optimizer
-// when it compares the two bounds.
+// `better()` bundles the optimizer's refinement proof into `NativeCode(A, f)`, so the optimized
+// code uses the same `time_le` / `time_counted` theorems as any other `Native(f)`. The kernel
+// runs the optimizer when it compares the two bounds.
 import self::bill;
 import self::function;
 import self::loops;
@@ -29,7 +30,14 @@ import native::code::{ Native::Code, Native::Does };
 import native::examples::sort;
 import native::native;
 import native::op;
+import native::optimize::adding;
+import native::optimize::adding::{ Native::Optimize::before_loop };
+import native::optimize::again;
+import native::optimize::facts;
+import native::optimize::grow;
+import native::optimize::placing;
 import native::optimize::program;
+import native::optimize::rounds;
 import native::optimize::standard;
 import native::optimize::tools;
 import native::program;
@@ -38,13 +46,174 @@ import native::table;
 import native::value;
 
 namespace Native {
-    fn NativeCode::better({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Body(n.routine) {
-        Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code)
+    theorem placed_none_id(os: Ways, us: Scope, c: Code(os, us)): Optimize::placed_in(λ _ => None, os, us, c) = c {
+        match c {
+            jump(_, _, _, _, _) => Refl(),
+            set(os, us, o, xs, _) with (ih) => cong(Code::set(os, us, o, xs), _, _, ih),
+            branch(os, us, cond, _, _) with (yes, no) => cong_args(Code::branch(os, us, cond), yes, no),
+            block(os, us, vs, _, _) with (first, then) => cong_args(Code::block(os, us, vs), first, then),
+            repeat(os, us, vs, begin_, _) with (body) => cong(Code::repeat(os, us, vs, begin_), _, _, body),
+            call(_, _, _, _, _) => Refl(),
+        }
+    }
+
+    theorem placed_none_refines(r: Routine, c: Body(r)):
+        Refines(r, c, Optimize::placed_in(λ _ => None, r.ways, Table::of_list(r.params), c))
+    {
+        rw(placed_none_id);
+        Refines::refl(r, c)
+    }
+
+    struct SummedOne(p: Program, name: ℕ, ps: List<Ty>, w: Width, c: Code([[Ty::word(w)]], Table::of_list(ps)), depth: ℕ) {
+        same: Within(RunsTo(Program::with (p, Routine::mk(name, ps, [[Ty::word(w)]]), c), depth), RunsTo(p, depth)),
+        rounds: (k: Arith) → Optimize::Regroups(bits(w), k) → (e: Env(Optimize::before_loop(ps, w))) → (a, y: BitVec(bits(w))) → (v: Vals(ps)) → RunsTo(Program::with (p, Routine::mk(name, ps, [[Ty::word(w)]]), c), depth)(Routine::mk(name, ps, [[Ty::word(w)]]), v, Inl((y, ()))) → Rounds(Optimize::SumRound(RunsTo(p, depth), k, name, ps, w, c, e), (a, v), Inl((arith_of(k, a, y), ()))),
+    }
+
+    theorem summed_one(
+        p: Program, name: ℕ, ps: List<Ty>, w: Width, c: Code([[Ty::word(w)]], Table::of_list(ps)),
+        found: p(Routine::mk(name, ps, [[Ty::word(w)]])) = Some(Optimize::summed_word(name, ps, w, c)),
+        depth: ℕ,
+    ): SummedOne(p, name, ps, w, c, depth) {
+        let r := Routine::mk(name, ps, [[Ty::word(w)]]);
+        let p0 := Program::with (p, r, c);
+        match depth {
+            0 => SummedOne::mk(λ _ _ _ h => h, λ _ _ _ _ _ _ h => false_elim(h)),
+            d + 1 with (ih) => {
+                let D := RunsTo(p0, d);
+                let E := RunsTo(p, d);
+                let in_rounds: (k: Arith) → Optimize::Regroups(bits(w), k) → (e: Env(Optimize::before_loop(ps, w))) → (a, y: BitVec(bits(w))) → (v: Vals(ps)) → Goes(D, [[Ty::word(w)]], Table::of_list(ps), c)(start(ps, v), Inl((y, ()))) → Rounds(Optimize::SumRound(E, k, name, ps, w, c, e), (a, v), Inl((arith_of(k, a, y), ()))) :=
+                    λ k g e a y v h => Optimize::sum_rounds_right(D, E, ih.same, k, name, ps, w, g, c, e, ih.rounds(k, g, e), a, y, v, h);
+                SummedOne::mk(
+                    λ f v x =>
+                        program_with_at(
+                            p, r, c, Optimize::summed_word(name, ps, w, c), found,
+                            λ f a b => ∀ v: Vals(f.params), ∀ x: Left(f.ways), RunsOnce(D, f, a, v, x) → RunsOnce(E, f, b, v, x),
+                            λ f v x => once_within(D, E, ih.same, f, p(f), v, x),
+                            λ v x h => Optimize::summed_word_goes(D, E, ih.same, name, ps, w, c, v, x, λ k g e a y h => in_rounds(k, g, e, a, y, v, h), h),
+                            f,
+                        )(v, x),
+                    λ k g e a y v h =>
+                        rounds_same(
+                            Optimize::SumRound(E, k, name, ps, w, c, e),
+                            Optimize::SumRound(RunsTo(p, Succ(d)), k, name, ps, w, c, e),
+                            λ t z => goes_within(E, RunsTo(p, Succ(d)), runs_next(p, d), [[Ty::word(w), ..ps], ..[[Ty::word(w)]]], Optimize::in_loop(ps, w), Optimize::sum_rounds(k, name, ps, w, c))(push_vals([Ty::word(w), ..ps])(Optimize::before_loop(ps, w), e, t), z),
+                            (a, v),
+                            Inl((arith_of(k, a, y), ())),
+                            in_rounds(k, g, e, a, y, v, along(λ o => RunsOnce(D, r, o, v, Inl((y, ()))), program_with_self(p, r, c), h)),
+                        ),
+                )
+            },
+        }
+    }
+
+    theorem summed_refines(r: Routine, c: Body(r)): Refines(r, c, Optimize::summed(r, c)) {
+        let by_ways: (ws: Ways) → (c: Code(ws, Table::of_list(r.params))) → Refines(Routine::mk(r.name, r.params, ws), c, Optimize::summed_ways(r.name, r.params, ws)(c)) := λ ws => match ws {
+            [] => λ c => Refines::refl(Routine::mk(r.name, r.params, []), c),
+            [us, ..more] => match more {
+                [_, .._] => λ c => Refines::refl(Routine::mk(r.name, r.params, [us, ..more]), c),
+                [] => match us {
+                    [] => λ c => Refines::refl(Routine::mk(r.name, r.params, [[]]), c),
+                    [t, ..others] => match others {
+                        [_, .._] => λ c => Refines::refl(Routine::mk(r.name, r.params, [[t, ..others]]), c),
+                        [] => match t {
+                            word(w) => λ c p found f v x h =>
+                                ⟨h.witness, summed_one(p, r.name, r.params, w, c, found, h.witness).same(f, v, x, h.proof)⟩,
+                            _ => λ c => Refines::refl(Routine::mk(r.name, r.params, [[t]]), c),
+                        },
+                    },
+                },
+            },
+        };
+        by_ways(r.ways, c)
+    }
+
+    struct LoopedOne(p: Program, r: Routine, c: Body(r), depth: ℕ) {
+        same: Within(RunsTo(Program::with (p, r, c), depth), RunsTo(p, depth)),
+        rounds: (e: Env(Table::of_list(r.params))) → (v: Vals(r.params)) → (x: Left(r.ways)) → RunsTo(Program::with (p, r, c), depth)(r, v, x) → Rounds(Optimize::Round(RunsTo(p, depth), r, c, e), v, x),
+    }
+
+    theorem looped_one(
+        p: Program, r: Routine, c: Body(r),
+        found: p(r) = Some(Optimize::looped(r, c)),
+        depth: ℕ,
+    ): LoopedOne(p, r, c, depth) {
+        let p0 := Program::with (p, r, c);
+        match depth {
+            0 => LoopedOne::mk(λ _ _ _ h => h, λ _ _ _ h => false_elim(h)),
+            d + 1 with (ih) => {
+                let D := RunsTo(p0, d);
+                let E := RunsTo(p, d);
+                let in_rounds: (e: Env(Table::of_list(r.params))) → (v: Vals(r.params)) → (x: Left(r.ways)) → Goes(D, r.ways, Table::of_list(r.params), c)(start(r.params, v), x) → Rounds(Optimize::Round(E, r, c, e), v, x) :=
+                    λ e v x h => Optimize::routine_rounds(D, E, ih.same, r, c, e, ih.rounds(e), v, x, h);
+                LoopedOne::mk(
+                    λ f v x =>
+                        program_with_at(
+                            p, r, c, Optimize::looped(r, c), found,
+                            λ f a b => ∀ v: Vals(f.params), ∀ x: Left(f.ways), RunsOnce(D, f, a, v, x) → RunsOnce(E, f, b, v, x),
+                            λ f v x => once_within(D, E, ih.same, f, p(f), v, x),
+                            λ v x h => Optimize::looped_goes(D, E, ih.same, r, c, v, x, in_rounds(start(r.params, v), v, x, h), h),
+                            f,
+                        )(v, x),
+                    λ e v x h =>
+                        rounds_same(
+                            Optimize::Round(E, r, c, e),
+                            Optimize::Round(RunsTo(p, Succ(d)), r, c, e),
+                            λ s y => goes_within(E, RunsTo(p, Succ(d)), runs_next(p, d), [r.params, ..r.ways], _, Optimize::round_code(r, c))(push_vals(r.params)(Table::of_list(r.params), e, s), y),
+                            v, x,
+                            in_rounds(e, v, x, along(λ o => RunsOnce(D, r, o, v, x), program_with_self(p, r, c), h)),
+                        ),
+                )
+            },
+        }
+    }
+
+    theorem looped_refines(r: Routine, c: Body(r)): Refines(r, c, Optimize::looped(r, c)) {
+        λ p found f v x h => ⟨h.witness, looped_one(p, r, c, found, h.witness).same(f, v, x, h.proof)⟩
+    }
+
+    theorem walked_runs_one(
+        t: Optimize::Tools(Optimize::facts()), p: Program, r: Routine, c: Body(r),
+        found: p(r) = Some(Optimize::walked_code(t, r)(c)),
+        depth: ℕ,
+    ): Within(RunsTo(Program::with (p, r, c), depth), RunsTo(p, depth)) {
+        match depth {
+            0 => λ _ _ _ h => h,
+            d + 1 with (ih) => λ f v x =>
+                program_with_at(
+                    p, r, c, Optimize::walked_code(t, r)(c), found,
+                    λ f a b => ∀ v: Vals(f.params), ∀ x: Left(f.ways), RunsOnce(RunsTo(Program::with (p, r, c), d), f, a, v, x) → RunsOnce(RunsTo(p, d), f, b, v, x),
+                    λ f v x => once_within(RunsTo(Program::with (p, r, c), d), RunsTo(p, d), ih, f, p(f), v, x),
+                    λ v x h => Optimize::improved_goes(Optimize::facts(), t, RunsTo(p, d), Optimize::usual_rounds, r.ways, r.params, v, x, c, goes_within(RunsTo(Program::with (p, r, c), d), RunsTo(p, d), ih, r.ways, Table::of_list(r.params), c)(start(r.params, v), x, h)),
+                    f,
+                )(v, x),
+        }
+    }
+
+    theorem walked_refines(
+        t: Optimize::Tools(Optimize::facts()), r: Routine, c: Body(r),
+    ): Refines(r, c, Optimize::walked_code(t, r)(c)) {
+        λ p found f v x h => ⟨h.witness, walked_runs_one(t, p, r, c, found, h.witness)(f, v, x, h.proof)⟩
+    }
+
+    theorem improved_refines(rules: Optimize::Rules, r: Routine, c: Body(r)):
+        Refines(r, c, Optimize::improved_code(Optimize::by_rules(rules), r)(c))
+    {
+        Refines::trans(
+            placed_none_refines(r, c),
+            Refines::trans(
+                summed_refines(r, _),
+                Refines::trans(looped_refines(r, _), walked_refines(Optimize::usual_tools(rules), r, _)),
+            ),
+        )
+    }
+
+    fn NativeCode::better({ A: Sort }, { f: A }, n: NativeCode(A, f)) → NativeCode(A, f) {
+        n.with_code(Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code), improved_refines(usual_rules, n.routine, n.code))
     }
 
     theorem sort_better_time:
-        sort::native.code_time_le(operations, sort::native.better(), λ xs n _ => 9 * n.toNat() * n.toNat() + 8 * n.toNat() + 1)
+        sort::native.better().time_le(operations, λ xs n _ => 9 * n.toNat() * n.toNat() + 8 * n.toNat() + 1)
     {
-        sort::native.code_time_counted(Refl())
+        sort::native.better().time_counted(Refl())
     }
 }

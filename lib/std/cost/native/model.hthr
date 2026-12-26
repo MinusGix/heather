@@ -400,7 +400,7 @@ namespace Native {
         c: Body(n.routine),
         most: Bound(n.how),
     ) → Sort(1) {
-        Each(n.how)(most, Spends(m, n.routine, c))
+        Refines(n.routine, n.code, c) × Each(n.how)(most, Spends(m, n.routine, c))
     }
 
     fn NativeCode::cost_le<S>(
@@ -410,7 +410,7 @@ namespace Native {
         m: CostModel<S>,
         most: Bound(n.how),
     ) → Sort(1) {
-        n.code_cost_le(m, n.code, most)
+        Each(n.how)(most, Spends(m, n.routine, n.code))
     }
 
     theorem NativeCode::code_cost_by_prices<S>(
@@ -419,7 +419,7 @@ namespace Native {
         below: Below(m, p),
         h: n.code_time_le(p, c, most),
     ): n.code_cost_le(m, c, most) {
-        each_from(n.how)(most, _, _, λ v b fits D calls clock under r h from s => le_trans(_, _, _, spend_by_prices(m, p, below, D, calls, clock, under, _, _, c)(_, r, h, _, s, 0), fits(D, clock, r, h)), h)
+        (h.fst, each_from(n.how)(most, _, _, λ v b fits D calls clock under r h from s => le_trans(_, _, _, spend_by_prices(m, p, below, D, calls, clock, under, _, _, c)(_, r, h, _, s, 0), fits(D, clock, r, h)), h.snd))
     }
 
     theorem NativeCode::cost_by_prices<S>(
@@ -427,7 +427,7 @@ namespace Native {
         below: Below(m, p),
         h: n.time_le(p, most),
     ): n.cost_le(m, most) {
-        n.code_cost_by_prices(below, h)
+        each_from(n.how)(most, _, _, λ v b fits D calls clock under r h from s => le_trans(_, _, _, spend_by_prices(m, p, below, D, calls, clock, under, _, _, n.code)(_, r, h, _, s, 0), fits(D, clock, r, h)), h)
     }
 
     // What one shows of the code for these arguments.
@@ -437,15 +437,16 @@ namespace Native {
 
     theorem NativeCode::code_cost_by<S>(
         { A: Sort }, { f: A }, n: NativeCode(A, f), { m: CostModel<S> }, { c: Body(n.routine) }, { most: Bound(n.how) },
+        refines: Refines(n.routine, n.code, c),
         h: Each(n.how)(most, Shown(m, n.routine, c)),
     ): n.code_cost_le(m, c, most) {
-        each_from(n.how)(most, _, _, λ v b so D calls clock under r h from s => costs_right(m, D, calls, _, _, c)(_, r, h, _, s, 0, _, so(D, calls, clock, under, from, s)), h)
+        (refines, each_from(n.how)(most, _, _, λ v b so D calls clock under r h from s => costs_right(m, D, calls, _, _, c)(_, r, h, _, s, 0, _, so(D, calls, clock, under, from, s)), h))
     }
 
     theorem NativeCode::cost_by<S>(
         { A: Sort }, { f: A }, n: NativeCode(A, f), { m: CostModel<S> }, { most: Bound(n.how) },
         h: Each(n.how)(most, Shown(m, n.routine, n.code)),
     ): n.cost_le(m, most) {
-        n.code_cost_by(h)
+        each_from(n.how)(most, _, _, λ v b so D calls clock under r h from s => costs_right(m, D, calls, _, _, n.code)(_, r, h, _, s, 0, _, so(D, calls, clock, under, from, s)), h)
     }
 }

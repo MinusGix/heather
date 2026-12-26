@@ -156,7 +156,8 @@ struct Ground<'e, 'a, 'b> {
     masks: Table<u128>,
     rooted: Table<bool>,
     /// What a test was last found to be from its parts. See [Ground::value_from_parts].
-    became: Table<Local>,
+    became: HashMap<Local, Local>,
+    became_log: Vec<(Local, Option<Local>)>,
     values: Table<Local>,
     /// For a call up to a proof in bars, the first one that it was seen with.
     first: HashMap<Local, Local>,
@@ -180,10 +181,10 @@ struct Ground<'e, 'a, 'b> {
     /// Differences that are being compared.
     less: Vec<Local>,
     /// Sets of claims about numbers that `omega` could not use.
-    hopeless: HashSet<Vec<Local>>,
+    hopeless: HashSet<(bool, Vec<Local>)>,
     /// Those of them that no numbers were found to refute, and whether the last
     /// was one.
-    gaps: HashSet<Vec<Local>>,
+    gaps: HashSet<(bool, Vec<Local>)>,
     gap: bool,
     /// The claims that the last question left open.
     doubts: Vec<Local>,
@@ -377,12 +378,19 @@ impl Elab<'_, '_> {
     }
 
     /// `by ground(e, then = body)` where `e` says what a variable is. The goal
-    /// can be rewritten as it stands.
+    /// can be rewritten as it stands when no later context entry depends on it.
     fn replace_variable(&mut self, goal: Local, proof: Local, ty: Local, back: bool, body: Index, d: usize) -> Result<Option<Local>> {
         let ty = self.a.whnf(self.module, ty, d)?;
         let N::Id(ty, x, v) = self.a.get(ty) else { return Ok(None) };
         let (x, v) = if back { (self.a.zonk(v)?, x) } else { (self.a.zonk(x)?, v) };
-        if !matches!(self.a.get(x), N::Var(_)) { return Ok(None) }
+        let N::Var(var_idx) = self.a.get(x) else { return Ok(None) };
+        let Some(pos) = self.ctx.len().checked_sub(1 + var_idx as usize) else { return Ok(None) };
+        let ty = self.a.zonk(ty)?;
+        if self.a.depends_on(ty, var_idx, d)? { return Ok(None) }
+        for k in pos + 1..self.ctx.len() {
+            let entry = self.a.zonk(self.ctx[k].1)?;
+            if self.a.depends_on(entry, (k - 1 - pos) as u32, d)? { return Ok(None) }
+        }
         let (goal, v) = (self.a.zonk(goal)?, self.a.zonk(v)?);
         // `goal` and `v` where the variable is the innermost one instead.
         let (open, apart) = (self.a.abstract_vars(goal, &[x])?, self.a.abstract_vars(v, &[x])?);
@@ -456,7 +464,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let boolean = el.a.put(N::Global(boolean, 0))?;
         Ok(Self {
             el, d, inside: 0, context: vec![], variables: vec![], holes: vec![], places: Table::default(), fixed: HashMap::default(), typed: HashMap::default(), occurring: (Local::NAT, HashMap::default()), guarded: HashMap::default(), typed_by: HashMap::default(), in_result: HashMap::default(), atoms: Table::default(), focus: vec![], listed, names: known.iter().map(|(id, k)| (*k, *id)).collect(), known, theorems: Default::default(), walks: Walks::default(), rules: vec![], offers: vec![], sides: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], whole: false, copies: Table::default(),
-            universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), rooted: Table::default(), became: Table::default(),
+            universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), rooted: Table::default(), became: HashMap::default(), became_log: vec![],
             values: Table::default(), first: HashMap::default(), passing: vec![], carrying: Table::default(), left: false, inner_places: Table::default(), small: HashMap::default(), folds: HashMap::default(), sizes: Table::default(),
             open: Table::default(), claims: Table::default(), lawful: HashMap::default(),
             blocked: Table::default(), blocker: None, opening: false, less: vec![], hopeless: HashSet::default(), gaps: HashSet::default(), gap: false, doubts: vec![], models: VecDeque::new(), given: HashSet::default(), plain: HashSet::default(), near: None, lemmas: vec![], sums: HashMap::default(), scope: vec![], assumed: HashMap::default(), cases: Table::default(), truth, boolean, number_test: None, splits: 0, path: vec![], steps: 0, stuck: None,
@@ -1430,7 +1438,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             N::Pi(p, q) => {
                 let x = self.assume((goal, 0, 0, p), None)?;
                 self.scope.push(x);
-                let passing = self.passing.len();
+                let (passing, became) = (self.passing.len(), self.became_log.len());
                 if self.claims(p)? {
                     // It is a part of the goal, so it is near.
                     self.given.insert(x);
@@ -1439,7 +1447,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
                 s.goal = self.el.a.sub(q, x)?;
                 let proof = self.solve(s)?;
                 self.scope.pop();
-                self.leave_branch(passing);
+                self.leave_branch(passing, became);
                 let Some(proof) = proof else { return Ok(None) };
                 return self.lambda(p, x, proof).map(Some);
             }
@@ -1663,7 +1671,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
                 if self.claims(t)? { branch.queue.push_back(Fact { prop: t, proof: x }) }
             }
             if !self.claims(ty)? { branch.queue.push_back(Fact { prop: same, proof: e }) }
-            let (before, passing) = (self.scope.len(), self.passing.len());
+            let (before, passing, became) = (self.scope.len(), self.passing.len(), self.became_log.len());
             self.scope.extend(binders.iter().map(|b| b.0));
             self.given.extend(binders.iter().map(|b| b.0));
             let proof = match self.recall(goal)? {
@@ -1676,7 +1684,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
                 }
             };
             self.scope.truncate(before);
-            self.leave_branch(passing);
+            self.leave_branch(passing, became);
             let Some(proof) = proof else { return Ok(None) };
             let used = self.uses(proof, &binders)?;
             // This branch didn't need its case, so it proves the goal outright.
