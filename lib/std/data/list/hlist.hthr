@@ -1,0 +1,701 @@
+// Heterogeneous lists indexed by a list of descriptions `ts: List<A>`.
+//
+//     HList(F, [a, b, c])  computes to  F(a) × (F(b) × (F(c) × Unit))
+//
+// Because `HList` is a recursive type function into Heather's tuples rather than
+// an inductive wrapper, values have zero representation overhead and reduce
+// definitionally on concrete lists.
+import std::core;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+// A tuple holding one `F(t)` for each `t` in `ts`.
+fn HList<A>(F: A → Sort, ts: List<A>) → Sort {
+    match ts {
+        [] => Unit,
+        [t, ..rest] => F(t) × HList(F, rest),
+    }
+}
+
+namespace HList {
+    // Proof-relevant membership: a typed position of `t` inside `ts`.
+    inductive In<A>: List<A> → A → Sort {
+        here(t: A, ts: List<A>): In([t, ..ts], t),
+        there(u, t: A, ts: List<A>, i: In(ts, t)): In([u, ..ts], t),
+    }
+
+    namespace In {
+        // The 0-based position witnessed by `i`.
+        fn index<A>({ ts: List<A> }, { t: A }, i: In(ts, t)) → ℕ {
+            match i {
+                here(_, _) => 0,
+                there(_, _, _, _) with (ih) => Succ(ih),
+            }
+        }
+
+        // Embed a position in `xs` into `xs ++ ys`.
+        fn left<A>({ xs: List<A> }, { t: A }, i: In(xs, t), ys: List<A>) → In(xs ++ ys, t) {
+            match i {
+                here(a, rest) => In::here(a, rest ++ ys),
+                there(u, a, rest, _) with (ih) => In::there(u, a, rest ++ ys, ih),
+            }
+        }
+
+        // Embed a position in `ys` into `xs ++ ys`.
+        fn right<A>(xs: List<A>, { ys: List<A> }, { t: A }, i: In(ys, t)) → In(xs ++ ys, t) {
+            match xs {
+                [] => i,
+                [u, ..rest] with (ih) => In::there(u, t, rest ++ ys, ih),
+            }
+        }
+
+        // Map a typed position along `List::map`.
+        fn map<A, B>(f: A → B, { ts: List<A> }, { t: A }, i: In(ts, t)) → In(ts.map(f), f(t)) {
+            match i {
+                here(a, rest) => In::here(f(a), rest.map(f)),
+                there(u, a, rest, _) with (ih) => In::there(f(u), f(a), rest.map(f), ih),
+            }
+        }
+
+        theorem to_mem<A>({ ts: List<A> }, { t: A }, i: In(ts, t)): t ∈ ts {
+            match i {
+                here(_, _) => Inl(Refl()),
+                there(_, _, _, _) with (ih) => Inr(ih),
+            }
+        }
+
+        theorem index_lt<A>({ ts: List<A> }, { t: A }, i: In(ts, t)): i.index() < ts.len() {
+            match i {
+                here(_, _) => by omega,
+                there(_, _, _, _) with (ih) => by omega,
+            }
+        }
+
+        theorem get_index<A>({ ts: List<A> }, { t: A }, i: In(ts, t)): ts.get(i.index()) = Some(t) {
+            match i {
+                here(_, _) => Refl(),
+                there(_, _, _, _) with (ih) => ih,
+            }
+        }
+
+        // View a membership proof in a non-empty list without requiring UIP.
+        inductive View<A>(a: A, rest: List<A>, u: A) {
+            is_here(eq: a = u),
+            is_there(j: In(rest, u)),
+        }
+
+        fn view<A>({ xs: List<A> }, { u: A }, j: In(xs, u)) → match xs {
+            [] => Unit,
+            [a, ..rest] => View(a, rest, u),
+        } {
+            match j {
+                here(_, _) => View::is_here(Refl()),
+                there(_, _, _, j2) => View::is_there(j2),
+            }
+        }
+
+        fn IndexView<A>(xs: List<A>, u: A) → In(xs, u) → Sort {
+            match xs {
+                [] => λ _ => Unit,
+                [a, ..rest] => λ j => (v: View(a, rest, u)) → view(j) = v → j.index() = match v {
+                    is_here(_) => 0,
+                    is_there(j2) => Succ(j2.index()),
+                },
+            }
+        }
+
+        theorem index_view<A>({ xs: List<A> }, { u: A }, j: In(xs, u)): IndexView(xs, u, j) {
+            match j {
+                here(_, _) => λ v h => by rw(-h),
+                there(_, _, _, _) => λ v h => by rw(-h),
+            }
+        }
+    }
+
+    // # Construction and projection
+
+    fn nil<A>({ F: A → Sort }) → HList(F, []) { () }
+
+    fn cons<A>({ F: A → Sort }, { t: A }, { ts: List<A> }, x: F(t), xs: HList(F, ts)) → HList(F, [t, ..ts]) {
+        (x, xs)
+    }
+
+    fn singleton<A>({ F: A → Sort }, { t: A }, x: F(t)) → HList(F, [t]) { (x, ()) }
+
+    fn head<A>({ F: A → Sort }, { t: A }, { ts: List<A> }, xs: HList(F, [t, ..ts])) → F(t) { xs.fst }
+
+    fn tail<A>({ F: A → Sort }, { t: A }, { ts: List<A> }, xs: HList(F, [t, ..ts])) → HList(F, ts) { xs.snd }
+
+    // Computational list equalities so `cast` reduces definitionally on `Refl()`.
+    fn cons_eq<A>(t: A, { ts, us: List<A> }, p: ts = us) → [t, ..ts] = [t, ..us] {
+        J(λ(vs: List<A>, _: ts = vs) => [t, ..ts] = [t, ..vs], Refl(), p)
+    }
+
+    fn append_nil_eq<A>(ts: List<A>) → ts ++ [] = ts {
+        match ts {
+            [] => Refl(),
+            [t, .._] with (ih) => cons_eq(t, ih),
+        }
+    }
+
+    fn append_assoc_eq<A>(ts, us, vs: List<A>) → (ts ++ us) ++ vs = ts ++ us ++ vs {
+        match ts {
+            [] => Refl(),
+            [t, .._] with (ih) => cons_eq(t, ih),
+        }
+    }
+
+    // Transport an `HList` along an equality of its index lists. Uses `J` directly
+    // so `cast(Refl(), xs)` computes to `xs` definitionally.
+    fn cast<A>({ F: A → Sort }, { ts, us: List<A> }, p: ts = us, xs: HList(F, ts)) → HList(F, us) {
+        J(λ(vs: List<A>, _: ts = vs) => HList(F, vs), xs, p)
+    }
+
+    theorem cast_refl<A>({ F: A → Sort }, { ts: List<A> }, xs: HList(F, ts)): cast(Refl(), xs) = xs { Refl() }
+
+    theorem cast_cons<A>(
+        { F: A → Sort }, { t: A }, { ts, us: List<A> }, p: ts = us, x: F(t), xs: HList(F, ts),
+    ): cast(cons_eq(t, p), (x, xs)) = (x, cast(p, xs)) {
+        J(λ(vs: List<A>, q: ts = vs) => cast(cons_eq(t, q), (x, xs)) = (x, cast(q, xs)), Refl(), p)
+    }
+
+    theorem cast_trans<A>(
+        { F: A → Sort }, { ts, us, vs: List<A> }, p: ts = us, q: us = vs, xs: HList(F, ts),
+    ): cast(q, cast(p, xs)) = cast(p.trans(q), xs) {
+        J(
+            λ(ws: List<A>, r: us = ws) => cast(r, cast(p, xs)) = cast(p.trans(r), xs),
+            J(λ(us0: List<A>, p0: ts = us0) => cast(Refl(), cast(p0, xs)) = cast(p0.trans(Refl()), xs), Refl(), p),
+            q,
+        )
+    }
+
+    theorem eta<A>({ F: A → Sort }, { t: A }, { ts: List<A> }, xs: HList(F, [t, ..ts])): (head(xs), tail(xs)) = xs {
+        Refl()
+    }
+
+    theorem nil_unique<A>({ F: A → Sort }, xs: HList(F, [])): xs = nil {
+        match xs {
+            Triv => Refl(),
+        }
+    }
+
+    theorem pair_eq<A, B>({ a1, a2: A }, { b1, b2: B }, p: a1 = a2, q: b1 = b2): (a1, b1) = (a2, b2) { by rw(p, q) }
+
+    // # Structural combinators
+
+    fn append<A>({ F: A → Sort }, { xs, ys: List<A> }) → HList(F, xs) → HList(F, ys) → HList(F, xs ++ ys) {
+        match xs {
+            [] => λ _ b => b,
+            [_, .._] with (ih) => λ a b => (a.fst, ih(a.snd, b)),
+        }
+    }
+
+    fn split<A>({ F: A → Sort }, xs: List<A>, { ys: List<A> }) → HList(F, xs ++ ys) → HList(F, xs) × HList(F, ys) {
+        match xs {
+            [] => λ ab => ((), ab),
+            [_, .._] with (ih) => λ ab => {
+                let p := ih(ab.snd);
+                ((ab.fst, p.fst), p.snd)
+            },
+        }
+    }
+
+    // Apply a natural transformation `∀ a, F(a) → G(a)` to every element.
+    fn map<A>({ F, G: A → Sort }, f: (a: A) → F(a) → G(a), { ts: List<A> }) → HList(F, ts) → HList(G, ts) {
+        match ts {
+            [] => λ _ => (),
+            [t, .._] with (ih) => λ xs => (f(t, xs.fst), ih(xs.snd)),
+        }
+    }
+
+    // Pair two heterogeneous lists over the same index list.
+    fn zip<A>({ F, G: A → Sort }, { ts: List<A> }) → HList(F, ts) → HList(G, ts) → HList(λ a => F(a) × G(a), ts) {
+        match ts {
+            [] => λ _ _ => (),
+            [_, .._] with (ih) => λ xs ys => ((xs.fst, ys.fst), ih(xs.snd, ys.snd)),
+        }
+    }
+
+    // Combine two heterogeneous lists pointwise.
+    fn zip_with<A>(
+        { F, G, H: A → Sort },
+        f: (a: A) → F(a) → G(a) → H(a),
+        { ts: List<A> },
+    ) → HList(F, ts) → HList(G, ts) → HList(H, ts) {
+        match ts {
+            [] => λ _ _ => (),
+            [t, .._] with (ih) => λ xs ys => (f(t, xs.fst, ys.fst), ih(xs.snd, ys.snd)),
+        }
+    }
+
+    // Build an `HList` from a uniform constructor for each index.
+    fn tabulate<A>({ F: A → Sort }, f: (a: A) → F(a), ts: List<A>) → HList(F, ts) {
+        match ts {
+            [] => (),
+            [t, .._] with (ih) => (f(t), ih),
+        }
+    }
+
+    // Right and left folds into a uniform accumulator type.
+    fn foldr<A, B>({ F: A → Sort }, f: (a: A) → F(a) → B → B, z: B, { ts: List<A> }) → HList(F, ts) → B {
+        match ts {
+            [] => λ _ => z,
+            [t, .._] with (ih) => λ xs => f(t, xs.fst, ih(xs.snd)),
+        }
+    }
+
+    fn foldl<A, B>({ F: A → Sort }, f: (a: A) → B → F(a) → B, { ts: List<A> }) → B → HList(F, ts) → B {
+        match ts {
+            [] => λ z _ => z,
+            [t, .._] with (ih) => λ z xs => ih(f(t, z, xs.fst), xs.snd),
+        }
+    }
+
+    // Flatten into a homogeneous list by erasing each element through `f`.
+    fn to_list<A, B>({ F: A → Sort }, f: (a: A) → F(a) → B, { ts: List<A> }) → HList(F, ts) → List<B> {
+        match ts {
+            [] => λ _ => [],
+            [t, .._] with (ih) => λ xs => [f(t, xs.fst), ..ih(xs.snd)],
+        }
+    }
+
+    // # Indexed access and update
+
+    fn get<A>({ F: A → Sort }, { ts: List<A> }, { t: A }, i: In(ts, t)) → HList(F, ts) → F(t) {
+        match i {
+            here(_, _) => λ xs => xs.fst,
+            there(_, _, _, _) with (ih) => λ xs => ih(xs.snd),
+        }
+    }
+
+    fn set<A>({ F: A → Sort }, { ts: List<A> }, { t: A }, i: In(ts, t)) → HList(F, ts) → F(t) → HList(F, ts) {
+        match i {
+            here(_, _) => λ xs v => (v, xs.snd),
+            there(_, _, _, _) with (ih) => λ xs v => (xs.fst, ih(xs.snd, v)),
+        }
+    }
+
+    fn update<A>(
+        { F: A → Sort },
+        { ts: List<A> },
+        { t: A },
+        i: In(ts, t),
+    ) → HList(F, ts) → (F(t) → F(t)) → HList(F, ts) {
+        match i {
+            here(_, _) => λ xs f => (f(xs.fst), xs.snd),
+            there(_, _, _, _) with (ih) => λ xs f => (xs.fst, ih(xs.snd, f)),
+        }
+    }
+
+    // # Pointwise predicate
+
+    // `P(t, x)` holds for every element `x: F(t)` in `xs`.
+    fn All<A>({ F: A → Sort }, P: (a: A) → F(a) → Sort, { ts: List<A> }) → HList(F, ts) → Sort {
+        match ts {
+            [] => λ _ => Unit,
+            [t, .._] with (ih) => λ xs => P(t, xs.fst) ∧ ih(xs.snd),
+        }
+    }
+
+    // # Functor, append and zip laws
+
+    theorem map_id<A>({ F: A → Sort }, { ts: List<A> }): (xs: HList(F, ts)) → map(λ _ x => x, xs) = xs {
+        match ts {
+            [] => λ xs => nil_unique(xs).symm,
+            [_, .._] with (ih) => λ xs => pair_eq(Refl(), ih(xs.snd)),
+        }
+    }
+
+    theorem map_comp<A>(
+        { F, G, H: A → Sort }, f: (a: A) → F(a) → G(a), g: (a: A) → G(a) → H(a), { ts: List<A> },
+    ): (xs: HList(F, ts)) → map(g, map(f, xs)) = map(λ a x => g(a, f(a, x)), xs) {
+        match ts {
+            [] => λ _ => Refl(),
+            [_, .._] with (ih) => λ xs => pair_eq(Refl(), ih(xs.snd)),
+        }
+    }
+
+    theorem map_ext<A>(
+        { F, G: A → Sort }, f, g: (a: A) → F(a) → G(a),
+        same: ∀ a: A, ∀ x: F(a), f(a, x) = g(a, x),
+        { ts: List<A> },
+    ): (xs: HList(F, ts)) → map(f, xs) = map(g, xs) {
+        match ts {
+            [] => λ _ => Refl(),
+            [t, .._] with (ih) => λ xs => pair_eq(same(t, xs.fst), ih(xs.snd)),
+        }
+    }
+
+    theorem map_append<A>({ F, G: A → Sort }, f: (a: A) → F(a) → G(a), { xs, ys: List<A> }):
+        (a: HList(F, xs)) → (b: HList(F, ys)) → map(f, append(a, b)) = append(map(f, a), map(f, b))
+    {
+        match xs {
+            [] => λ _ _ => Refl(),
+            [_, .._] with (ih) => λ a b => pair_eq(Refl(), ih(a.snd, b)),
+        }
+    }
+
+    theorem map_tabulate<A>(
+        { F, G: A → Sort }, f: (a: A) → F(a) → G(a), g: (a: A) → F(a), ts: List<A>,
+    ): map(f, tabulate(g, ts)) = tabulate(λ a => f(a, g(a)), ts) {
+        match ts {
+            [] => Refl(),
+            [_, .._] with (ih) => pair_eq(Refl(), ih),
+        }
+    }
+
+    theorem append_nil_l<A>({ F: A → Sort }, { ts: List<A> }, xs: HList(F, ts)): append(nil, xs) = xs { Refl() }
+
+    theorem append_nil<A>({ F: A → Sort }, { ts: List<A> }):
+        (xs: HList(F, ts)) → cast(append_nil_eq(ts), append(xs, nil)) = xs
+    {
+        match ts {
+            [] => λ xs => nil_unique(xs).symm,
+            [t, ..rest] with (ih) => λ xs =>
+                cast_cons(append_nil_eq(rest), xs.fst, append(xs.snd, nil)).trans(pair_eq(Refl(), ih(xs.snd))),
+        }
+    }
+
+    theorem append_assoc<A>({ F: A → Sort }, { ts, us, vs: List<A> }):
+        (xs: HList(F, ts))
+            → (ys: HList(F, us))
+            → (zs: HList(F, vs))
+            → cast(append_assoc_eq(ts, us, vs), append(append(xs, ys), zs)) = append(xs, append(ys, zs))
+    {
+        match ts {
+            [] => λ _ _ _ => Refl(),
+            [t, ..rest] with (ih) => λ xs ys zs =>
+                cast_cons(append_assoc_eq(rest, us, vs), xs.fst, append(append(xs.snd, ys), zs)).trans(pair_eq(Refl(), ih(xs.snd, ys, zs))),
+        }
+    }
+
+    theorem split_append<A>({ F: A → Sort }, xs: List<A>, { ys: List<A> }):
+        (a: HList(F, xs)) → (b: HList(F, ys)) → split(xs, append(a, b)) = (a, b)
+    {
+        match xs {
+            [] => λ a _ => pair_eq(nil_unique(a).symm, Refl()),
+            [_, .._] with (ih) => λ a b => {
+                have h := ih(a.snd, b);
+                pair_eq(pair_eq(Refl(), cong(λ p => p.fst, _, _, h)), cong(λ p => p.snd, _, _, h))
+            },
+        }
+    }
+
+    theorem append_split<A>({ F: A → Sort }, xs: List<A>, { ys: List<A> }):
+        (ab: HList(F, xs ++ ys)) → append(split(xs, ab).fst, split(xs, ab).snd) = ab
+    {
+        match xs {
+            [] => λ _ => Refl(),
+            [_, .._] with (ih) => λ ab => pair_eq(Refl(), ih(ab.snd)),
+        }
+    }
+
+    theorem zip_map_fst<A>({ F, G: A → Sort }, { ts: List<A> }):
+        (xs: HList(F, ts)) → (ys: HList(G, ts)) → map(λ _ p => p.fst, zip(xs, ys)) = xs
+    {
+        match ts {
+            [] => λ xs _ => nil_unique(xs).symm,
+            [_, .._] with (ih) => λ xs ys => pair_eq(Refl(), ih(xs.snd, ys.snd)),
+        }
+    }
+
+    theorem zip_map_snd<A>({ F, G: A → Sort }, { ts: List<A> }):
+        (xs: HList(F, ts)) → (ys: HList(G, ts)) → map(λ _ p => p.snd, zip(xs, ys)) = ys
+    {
+        match ts {
+            [] => λ _ ys => nil_unique(ys).symm,
+            [_, .._] with (ih) => λ xs ys => pair_eq(Refl(), ih(xs.snd, ys.snd)),
+        }
+    }
+
+    theorem zip_with_eq<A>({ F, G, H: A → Sort }, f: (a: A) → F(a) → G(a) → H(a), { ts: List<A> }):
+        (xs: HList(F, ts)) → (ys: HList(G, ts)) → zip_with(f, xs, ys) = map(λ a p => f(a, p.fst, p.snd), zip(xs, ys))
+    {
+        match ts {
+            [] => λ _ _ => Refl(),
+            [_, .._] with (ih) => λ xs ys => pair_eq(Refl(), ih(xs.snd, ys.snd)),
+        }
+    }
+
+    theorem len_to_list<A, B>(
+        { F: A → Sort }, f: (a: A) → F(a) → B, { ts: List<A> },
+    ): (xs: HList(F, ts)) → to_list(f, xs).len() = ts.len() {
+        match ts {
+            [] => λ _ => Refl(),
+            [_, .._] with (ih) => λ xs => cong(λ n => Succ(n), _, _, ih(xs.snd)),
+        }
+    }
+
+    theorem to_list_append<A, B>({ F: A → Sort }, f: (a: A) → F(a) → B, { xs, ys: List<A> }):
+        (a: HList(F, xs)) → (b: HList(F, ys)) → to_list(f, append(a, b)) = to_list(f, a) ++ to_list(f, b)
+    {
+        match xs {
+            [] => λ _ _ => Refl(),
+            [t, .._] with (ih) => λ a b => cong(λ r => [f(t, a.fst), ..r], _, _, ih(a.snd, b)),
+        }
+    }
+
+    // # Indexed access and update laws
+
+    theorem get_map<A>(
+        { F, G: A → Sort }, f: (a: A) → F(a) → G(a), { ts: List<A> }, { t: A }, i: In(ts, t),
+    ): (xs: HList(F, ts)) → get(i, map(f, xs)) = f(t, get(i, xs)) {
+        match i {
+            here(_, _) => λ _ => Refl(),
+            there(_, _, _, _) with (ih) => λ xs => ih(xs.snd),
+        }
+    }
+
+    theorem get_tabulate<A>(
+        { F: A → Sort }, f: (a: A) → F(a), { ts: List<A> }, { t: A }, i: In(ts, t),
+    ): get(i, tabulate(f, ts)) = f(t) {
+        match i {
+            here(_, _) => Refl(),
+            there(_, _, _, _) with (ih) => ih,
+        }
+    }
+
+    theorem get_zip<A>({ F, G: A → Sort }, { ts: List<A> }, { t: A }, i: In(ts, t)):
+        (xs: HList(F, ts)) → (ys: HList(G, ts)) → get(i, zip(xs, ys)) = (get(i, xs), get(i, ys))
+    {
+        match i {
+            here(_, _) => λ _ _ => Refl(),
+            there(_, _, _, _) with (ih) => λ xs ys => ih(xs.snd, ys.snd),
+        }
+    }
+
+    theorem get_zip_with<A>(
+        { F, G, H: A → Sort }, f: (a: A) → F(a) → G(a) → H(a), { ts: List<A> }, { t: A }, i: In(ts, t),
+    ): (xs: HList(F, ts)) → (ys: HList(G, ts)) → get(i, zip_with(f, xs, ys)) = f(t, get(i, xs), get(i, ys)) {
+        match i {
+            here(_, _) => λ _ _ => Refl(),
+            there(_, _, _, _) with (ih) => λ xs ys => ih(xs.snd, ys.snd),
+        }
+    }
+
+    theorem get_append_left<A>({ F: A → Sort }, { xs, ys: List<A> }, { t: A }, i: In(xs, t)):
+        (a: HList(F, xs)) → (b: HList(F, ys)) → get(i.left(ys), append(a, b)) = get(i, a)
+    {
+        match i {
+            here(_, _) => λ _ _ => Refl(),
+            there(_, _, _, _) with (ih) => λ a b => ih(a.snd, b),
+        }
+    }
+
+    theorem get_append_right<A>({ F: A → Sort }, { xs, ys: List<A> }, { t: A }, i: In(ys, t)):
+        (a: HList(F, xs)) → (b: HList(F, ys)) → get(i.right(xs), append(a, b)) = get(i, b)
+    {
+        match xs {
+            [] => λ _ _ => Refl(),
+            [_, .._] with (ih) => λ a b => ih(a.snd, b),
+        }
+    }
+
+    theorem get_set_same<A>({ F: A → Sort }, { ts: List<A> }, { t: A }, i: In(ts, t)):
+        (xs: HList(F, ts)) → (v: F(t)) → get(i, set(i, xs, v)) = v
+    {
+        match i {
+            here(_, _) => λ _ _ => Refl(),
+            there(_, _, _, _) with (ih) => λ xs v => ih(xs.snd, v),
+        }
+    }
+
+    fn GetView<A>(F: A → Sort, xs: List<A>, u: A) → In(xs, u) → Sort {
+        match xs {
+            [] => λ _ => Unit,
+            [a, ..rest] => λ j => (vs: HList(F, [a, ..rest])) → (v: In::View(a, rest, u)) → In::view(j) = v → get(j, vs) = match v {
+                is_here(eq) => J(λ(b: A, _: a = b) => F(b), vs.fst, eq),
+                is_there(j2) => get(j2, vs.snd),
+            },
+        }
+    }
+
+    theorem get_view<A>({ F: A → Sort }, { xs: List<A> }, { u: A }, j: In(xs, u)): GetView(F, xs, u, j) {
+        match j {
+            here(_, _) => λ _ v h => by rw(-h),
+            there(_, _, _, _) => λ _ v h => by rw(-h),
+        }
+    }
+
+    // Updating position `i` leaves any position `j` at a different index unchanged,
+    // even when `t` and `u` are distinct types.
+    theorem get_set_other<A>({ F: A → Sort }, { ts: List<A> }, { t: A }, i: In(ts, t)):
+        (u: A)
+            → (j: In(ts, u))
+            → (xs: HList(F, ts))
+            → (v: F(t))
+            → ¬(i.index() = j.index())
+            → get(j, set(i, xs, v)) = get(j, xs)
+    {
+        match i {
+            here(a, rest) => λ u j xs v diff => {
+                match h: In::view(j) {
+                    is_here(eq) => {
+                        have idx0: j.index() = 0 := In::index_view(j)(In::View::is_here(eq), h);
+                        match diff(idx0.symm) {}
+                    },
+                    is_there(j2) => {
+                        have lhs := get_view(j)((v, xs.snd), In::View::is_there(j2), h);
+                        have rhs := get_view(j)(xs, In::View::is_there(j2), h);
+                        lhs.trans(rhs.symm)
+                    },
+                }
+            },
+            there(a, _, rest, i2) with (ih) => λ u j xs v diff => {
+                match h: In::view(j) {
+                    is_here(eq) => {
+                        have lhs := get_view(j)((xs.fst, set(i2, xs.snd, v)), In::View::is_here(eq), h);
+                        have rhs := get_view(j)(xs, In::View::is_here(eq), h);
+                        lhs.trans(rhs.symm)
+                    },
+                    is_there(j2) => {
+                        have idx_j: j.index() = Succ(j2.index()) := In::index_view(j)(In::View::is_there(j2), h);
+                        have diff2: ¬(i2.index() = j2.index()) := λ e => {
+                            have eq_idx: Succ(i2.index()) = j.index() := by rw(idx_j, e);
+                            diff(eq_idx)
+                        };
+                        have lhs := get_view(j)((xs.fst, set(i2, xs.snd, v)), In::View::is_there(j2), h);
+                        have rhs := get_view(j)(xs, In::View::is_there(j2), h);
+                        lhs.trans(ih(u, j2, xs.snd, v, diff2).trans(rhs.symm))
+                    },
+                }
+            },
+        }
+    }
+
+    theorem set_get<A>(
+        { F: A → Sort }, { ts: List<A> }, { t: A }, i: In(ts, t),
+    ): (xs: HList(F, ts)) → set(i, xs, get(i, xs)) = xs {
+        match i {
+            here(_, _) => λ _ => Refl(),
+            there(_, _, _, _) with (ih) => λ xs => pair_eq(Refl(), ih(xs.snd)),
+        }
+    }
+
+    theorem set_set_same<A>({ F: A → Sort }, { ts: List<A> }, { t: A }, i: In(ts, t)):
+        (xs: HList(F, ts)) → (v, w: F(t)) → set(i, set(i, xs, v), w) = set(i, xs, w)
+    {
+        match i {
+            here(_, _) => λ _ _ _ => Refl(),
+            there(_, _, _, _) with (ih) => λ xs v w => pair_eq(Refl(), ih(xs.snd, v, w)),
+        }
+    }
+
+    theorem update_eq_set<A>({ F: A → Sort }, { ts: List<A> }, { t: A }, i: In(ts, t)):
+        (xs: HList(F, ts)) → (f: F(t) → F(t)) → update(i, xs, f) = set(i, xs, f(get(i, xs)))
+    {
+        match i {
+            here(_, _) => λ _ _ => Refl(),
+            there(_, _, _, _) with (ih) => λ xs f => pair_eq(Refl(), ih(xs.snd, f)),
+        }
+    }
+
+    theorem map_set<A>(
+        { F, G: A → Sort }, f: (a: A) → F(a) → G(a), { ts: List<A> }, { t: A }, i: In(ts, t),
+    ): (xs: HList(F, ts)) → (v: F(t)) → map(f, set(i, xs, v)) = set(i, map(f, xs), f(t, v)) {
+        match i {
+            here(_, _) => λ _ _ => Refl(),
+            there(_, _, _, _) with (ih) => λ xs v => pair_eq(Refl(), ih(xs.snd, v)),
+        }
+    }
+
+    // # Pointwise predicate laws
+
+    theorem all_append<A>({ F: A → Sort }, { P: (a: A) → F(a) → Sort }, { xs, ys: List<A> }):
+        (a: HList(F, xs)) → (b: HList(F, ys)) → (All(P, append(a, b)) ↔ All(P, a) ∧ All(P, b))
+    {
+        match xs {
+            [] => λ _ _ => ⟨λ h => ⟨Triv, h⟩, λ h => h.right⟩,
+            [_, .._] with (ih) => λ a b => {
+                have sub := ih(a.snd, b);
+                ⟨
+                    λ h => ⟨⟨h.left, sub.mp(h.right).left⟩, sub.mp(h.right).right⟩,
+                    λ h => ⟨h.left.left, sub.mpr(⟨h.left.right, h.right⟩)⟩,
+                ⟩
+            },
+        }
+    }
+
+    theorem all_get<A>(
+        { F: A → Sort }, { P: (a: A) → F(a) → Sort }, { ts: List<A> }, { t: A }, i: In(ts, t),
+    ): (xs: HList(F, ts)) → All(P, xs) → P(t, get(i, xs)) {
+        match i {
+            here(_, _) => λ _ h => h.left,
+            there(_, _, _, _) with (ih) => λ xs h => ih(xs.snd, h.right),
+        }
+    }
+
+    theorem all_of_get<A>({ F: A → Sort }, { P: (a: A) → F(a) → Sort }, { ts: List<A> }):
+        (xs: HList(F, ts)) → (∀ t: A, (i: In(ts, t)) → P(t, get(i, xs))) → All(P, xs)
+    {
+        match ts {
+            [] => λ _ _ => Triv,
+            [t, ..rest] with (ih) =>
+                λ xs each => ⟨each(t, In::here(t, rest)), ih(xs.snd, λ u j => each(u, In::there(t, u, rest, j)))⟩,
+        }
+    }
+
+    theorem all_iff_get<A>(
+        { F: A → Sort }, { P: (a: A) → F(a) → Sort }, { ts: List<A> }, xs: HList(F, ts),
+    ): All(P, xs) ↔ (∀ t: A, (i: In(ts, t)) → P(t, get(i, xs))) {
+        ⟨λ h t i => all_get(i, xs, h), λ each => all_of_get(xs, each)⟩
+    }
+
+    theorem all_map<A>(
+        { F, G: A → Sort }, { Q: (a: A) → G(a) → Sort }, f: (a: A) → F(a) → G(a), { ts: List<A> },
+    ): (xs: HList(F, ts)) → (All(Q, map(f, xs)) ↔ All(λ a x => Q(a, f(a, x)), xs)) {
+        match ts {
+            [] => λ _ => Iff::refl,
+            [_, .._] with (ih) => λ xs => iff_and_congr(Iff::refl, ih(xs.snd)),
+        }
+    }
+
+    theorem all_mono<A>(
+        { F: A → Sort }, { P, Q: (a: A) → F(a) → Sort },
+        imp: ∀ a: A, ∀ x: F(a), P(a, x) → Q(a, x),
+        { ts: List<A> },
+    ): (xs: HList(F, ts)) → All(P, xs) → All(Q, xs) {
+        match ts {
+            [] => λ _ _ => Triv,
+            [t, .._] with (ih) => λ xs h => ⟨imp(t, xs.fst, h.left), ih(xs.snd, h.right)⟩,
+        }
+    }
+
+    theorem all_set<A>(
+        { F: A → Sort }, { P: (a: A) → F(a) → Sort }, { ts: List<A> }, { t: A }, i: In(ts, t),
+    ): (xs: HList(F, ts)) → (v: F(t)) → All(P, xs) → P(t, v) → All(P, set(i, xs, v)) {
+        match i {
+            here(_, _) => λ _ _ h hv => ⟨hv, h.right⟩,
+            there(_, _, _, _) with (ih) => λ xs v h hv => ⟨h.left, ih(xs.snd, v, h.right, hv)⟩,
+        }
+    }
+
+    theorem all_tabulate<A>(
+        { F: A → Sort }, { P: (a: A) → F(a) → Sort }, f: (a: A) → F(a),
+        each: ∀ a: A, P(a, f(a)),
+        ts: List<A>,
+    ): All(P, tabulate(f, ts)) {
+        match ts {
+            [] => Triv,
+            [t, .._] with (ih) => ⟨each(t), ih⟩,
+        }
+    }
+
+    // # Computational check
+
+    priv fn sample_family(b: Bool) → Sort {
+        match b {
+            true => ℕ,
+            false => Bool,
+        }
+    }
+
+    priv theorem sample_ops:
+        let xs: HList(sample_family, [true, false, true]) := (7, (true, (42, ())));
+        let idx := In::there(true, false, [false, true], In::here(false, [true]));
+        get(idx, set(idx, xs, false)) = false
+    {
+        Refl()
+    }
+}

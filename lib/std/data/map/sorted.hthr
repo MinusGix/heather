@@ -1,0 +1,1255 @@
+// Sorted association maps with linear-time combining merge (`SortedMap<K, V>`).
+//
+//     let m1 := SortedMap::empty.insert(1, 10).insert(3, 30);
+//     let m2 := SortedMap::empty.insert(2, 20).insert(3, 5);
+//     m1.union_with(λ a b => a + b, m2).lookup(3)   // Some(35)
+//
+// Entries are stored in strictly ascending key order (`Sorted`), so `union_with`
+// merges two maps in O(|m1| + |m2|) time with a single structural pass and
+// `lookup` stops early as soon as it passes the target key. Works for any
+// `<K: Compare>` (including `ℕ`, `ℤ`, `u64`, and `String`).
+import std::core;
+import std::core::condition;
+import std::finite::entries;
+import std::tactic::ground;
+
+// A sorted association map storing `(key, value)` entries in strictly ascending
+// key order. Use `m.Sorted()` for the invariant.
+struct SortedMap<K: Compare, V> {
+    entries: List<K × V>,
+}
+
+namespace SortedMap {
+    // Combine two optional values: keep the present side when only one exists,
+    // or combine both with `join` when both are present.
+    fn combine_option<V>(join: V → V → V, a, b: Option<V>) → Option<V> {
+        match a {
+            None => b,
+            Some(v) => match b {
+                None => Some(v),
+                Some(w) => Some(join(v, w)),
+            },
+        }
+    }
+
+    theorem combine_option_none_l<V>(join: V → V → V, b: Option<V>): combine_option(join, None, b) = b { Refl() }
+
+    theorem combine_option_none_r<V>(join: V → V → V, a: Option<V>): combine_option(join, a, None) = a {
+        match a {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+}
+
+// # Entry-level operations (structural recursion)
+
+namespace SortedMap<K: Compare, V> {
+    fn lookup_entries(xs: List<K × V>, k: K) → Option<V> {
+        match xs {
+            [] => None,
+            [(l, v), ..rest] =>
+                if k < l {
+                    None
+                } else if k = l {
+                    Some(v)
+                } else {
+                    lookup_entries(rest, k)
+                },
+        }
+    }
+
+    fn insert_entries(join: V → V → V, k: K, v: V, xs: List<K × V>) → List<K × V> {
+        match xs {
+            [] => [(k, v)],
+            [(l, w), ..rest] =>
+                if k < l {
+                    [(k, v), (l, w), ..rest]
+                } else if k = l {
+                    [(k, join(v, w)), ..rest]
+                } else {
+                    [(l, w), ..insert_entries(join, k, v, rest)]
+                },
+        }
+    }
+
+    fn remove_entries(k: K, xs: List<K × V>) → List<K × V> {
+        match xs {
+            [] => [],
+            [(l, w), ..rest] =>
+                if k < l {
+                    [(l, w), ..rest]
+                } else if k = l {
+                    rest
+                } else {
+                    [(l, w), ..remove_entries(k, rest)]
+                },
+        }
+    }
+
+    // One step of linear-time merge: weave `(k, v)` followed by `more` into `ys`.
+    fn merge_step(join: V → V → V, k: K, v: V, more: List<K × V> → List<K × V>, ys: List<K × V>) → List<K × V> {
+        match ys {
+            [] => [(k, v), ..more([])],
+            [(l, w), ..rest] with (ih) =>
+                if k < l {
+                    [(k, v), ..more([(l, w), ..rest])]
+                } else if k = l {
+                    [(k, join(v, w)), ..more(rest)]
+                } else {
+                    [(l, w), ..ih]
+                },
+        }
+    }
+
+    fn merge_entries(join: V → V → V, xs: List<K × V>) → List<K × V> → List<K × V> {
+        match xs {
+            [] => λ ys => ys,
+            [(k, v), .._] with (ih) => merge_step(join, k, v, ih),
+        }
+    }
+
+    // # Public API
+
+    fn empty → SortedMap<K, V> { SortedMap { entries: [] } }
+
+    fn singleton(k: K, v: V) → SortedMap<K, V> { SortedMap { entries: [(k, v)] } }
+
+    fn to_list(m: SortedMap<K, V>) → List<K × V> { m.entries }
+
+    fn len(m: SortedMap<K, V>) → ℕ { m.entries.len() }
+
+    fn is_empty(m: SortedMap<K, V>) → Bool { m.entries.is_nil() }
+
+    // Strictly ascending key order (implies no duplicate keys).
+    fn Sorted(m: SortedMap<K, V>) → Sort { Increasing(m.entries.keys()) }
+
+    fn lookup(m: SortedMap<K, V>, k: K) → Option<V> { lookup_entries(m.entries, k) }
+
+    fn get(m: SortedMap<K, V>, k: K) → Option<V> { m.lookup(k) }
+
+    // Insert `(k, v)`, combining `join(v, old)` when `k` is already present.
+    fn insert_with(m: SortedMap<K, V>, join: V → V → V, k: K, v: V) → SortedMap<K, V> {
+        SortedMap { entries: insert_entries(join, k, v, m.entries) }
+    }
+
+    // Insert `(k, v)`, overwriting any existing value for `k`.
+    fn insert(m: SortedMap<K, V>, k: K, v: V) → SortedMap<K, V> { m.insert_with(λ new _ => new, k, v) }
+
+    fn remove(m: SortedMap<K, V>, k: K) → SortedMap<K, V> { SortedMap { entries: remove_entries(k, m.entries) } }
+
+    // Merge two sorted maps in linear time, combining colliding values with `join`.
+    fn union_with(m1: SortedMap<K, V>, join: V → V → V, m2: SortedMap<K, V>) → SortedMap<K, V> {
+        SortedMap { entries: merge_entries(join, m1.entries)(m2.entries) }
+    }
+
+    // Left-biased union.
+    fn union(m1, m2: SortedMap<K, V>) → SortedMap<K, V> { m1.union_with(λ v _ => v, m2) }
+
+    // Fold a list of sorted maps into one using `union_with(join)`.
+    fn merge_all(join: V → V → V, ms: List<SortedMap<K, V>>) → SortedMap<K, V> {
+        match ms {
+            [] => empty,
+            [m, ..rest] => m.union_with(join, merge_all(join, rest)),
+        }
+    }
+
+    // Build a sorted map from an arbitrary association list, combining duplicate keys.
+    fn of_list_with(join: V → V → V, xs: List<K × V>) → SortedMap<K, V> {
+        match xs {
+            [] => empty,
+            [(k, v), ..rest] => of_list_with(join, rest).insert_with(join, k, v),
+        }
+    }
+
+    fn of_list(xs: List<K × V>) → SortedMap<K, V> { of_list_with(λ new _ => new, xs) }
+
+    fn map_values<W>(m: SortedMap<K, V>, f: K → V → W) → SortedMap<K, W> {
+        SortedMap { entries: m.entries.map(λ e => (e.fst, f(e.fst, e.snd))) }
+    }
+
+    fn filter(m: SortedMap<K, V>, p: K → V → Bool) → SortedMap<K, V> {
+        SortedMap { entries: m.entries.filter(λ e => p(e.fst, e.snd)) }
+    }
+}
+
+// # Entry-level helper lemmas
+
+namespace SortedMap<K: Compare, V> {
+    theorem lookup_entries_lt(
+        l: K, v: V, rest: List<K × V>, k: K,
+        lt: k < l,
+    ): lookup_entries([(l, v), ..rest], k) = None {
+        rw(lookup_entries, Condition::taken(lt));
+        Refl()
+    }
+
+    theorem lookup_entries_eq(
+        l: K, v: V, rest: List<K × V>, k: K,
+        eq: k = l,
+    ): lookup_entries([(l, v), ..rest], k) = Some(v) {
+        have not_lt: ¬(k < l) := λ h => {
+            rw(eq) in h;
+            K.lt_irrefl(l, h)
+        };
+        rw(lookup_entries, Condition::skipped(not_lt), Condition::taken(eq));
+        Refl()
+    }
+
+    theorem lookup_entries_gt(l: K, v: V, rest: List<K × V>, k: K, gt: l < k):
+        lookup_entries([(l, v), ..rest], k) = lookup_entries(rest, k)
+    {
+        have not_lt: ¬(k < l) := λ h => K.lt_irrefl(l, K.lt_trans(gt, h));
+        have ne: ¬(k = l) := λ e => K.ne_of_lt(gt, e.symm);
+        rw(lookup_entries, Condition::skipped(not_lt), Condition::skipped(ne));
+        Refl()
+    }
+
+    theorem lookup_entries_below(
+        xs: List<K × V>, a: K,
+        all_above: ∀ k ∈ xs.keys(), a < k,
+    ): lookup_entries(xs, a) = None {
+        match xs {
+            [] => Refl(),
+            [(l, v), ..rest] => lookup_entries_lt(l, v, rest, a, all_above(l, Inl(Refl()))),
+        }
+    }
+
+    theorem keys_insert_entries(join: V → V → V, k: K, v: V, xs: List<K × V>, a: K):
+        a ∈ insert_entries(join, k, v, xs).keys() ↔ a = k ∨ a ∈ xs.keys()
+    {
+        match xs {
+            [] => ⟨
+                λ m => match m {
+                    Inl(e) => Inl(e),
+                    Inr(no) => match no {},
+                },
+                λ h => match h {
+                    Inl(e) => Inl(e),
+                    Inr(no) => match no {},
+                },
+            ⟩,
+            [(l, w), ..rest] => if lt: k < l {
+                rw(insert_entries, Condition::taken(lt));
+                Iff::refl
+            } else if eq: k = l {
+                rw(insert_entries, Condition::skipped(lt), Condition::taken(eq));
+                ⟨
+                    λ m => match m {
+                        Inl(e) => Inl(e),
+                        Inr(m2) => Inr(Inr(m2)),
+                    },
+                    λ h => match h {
+                        Inl(e) => Inl(e),
+                        Inr(Inl(e)) => Inl(e.trans(eq.symm)),
+                        Inr(Inr(m2)) => Inr(m2),
+                    },
+                ⟩
+            } else {
+                rw(insert_entries, Condition::skipped(lt), Condition::skipped(eq));
+                have ih := keys_insert_entries(join, k, v, rest, a);
+                ⟨
+                    λ m => match m {
+                        Inl(e) => Inr(Inl(e)),
+                        Inr(m2) => match ih.mp(m2) {
+                            Inl(e) => Inl(e),
+                            Inr(m3) => Inr(Inr(m3)),
+                        },
+                    },
+                    λ h => match h {
+                        Inl(e) => Inr(ih.mpr(Inl(e))),
+                        Inr(Inl(e)) => Inl(e),
+                        Inr(Inr(m3)) => Inr(ih.mpr(Inr(m3))),
+                    },
+                ⟩
+            },
+        }
+    }
+
+    theorem sorted_insert_entries(
+        join: V → V → V, k: K, v: V, xs: List<K × V>,
+        ok: Increasing(xs.keys()),
+    ): Increasing(insert_entries(join, k, v, xs).keys()) {
+        match xs generalizing (ok) {
+            [] => ⟨λ _ no => match no {}, Triv⟩,
+            [(l, w), ..rest] => match K.compare(k, l) {
+                Inl(lt) => {
+                    rw(insert_entries, Condition::taken(lt));
+                    Increasing::cons(lt, ok)
+                },
+                Inr(Inl(eq)) => {
+                    have not_lt: ¬(k < l) := λ h => {
+                        rw(eq) in h;
+                        K.lt_irrefl(l, h)
+                    };
+                    rw(insert_entries, Condition::skipped(not_lt), Condition::taken(eq));
+                    ⟨
+                        λ z m => {
+                            rw(eq);
+                            ok.fst(z, m)
+                        },
+                        ok.snd,
+                    ⟩
+                },
+                Inr(Inr(gt)) => {
+                    have not_lt: ¬(k < l) := λ h => K.lt_irrefl(l, K.lt_trans(gt, h));
+                    have ne: ¬(k = l) := λ e => K.ne_of_lt(gt, e.symm);
+                    rw(insert_entries, Condition::skipped(not_lt), Condition::skipped(ne));
+                    ⟨
+                        λ z m => match keys_insert_entries(join, k, v, rest, z).mp(m) {
+                            Inl(e) => {
+                                rw(e);
+                                gt
+                            },
+                            Inr(m2) => ok.fst(z, m2),
+                        },
+                        sorted_insert_entries(join, k, v, rest, ok.snd),
+                    ⟩
+                },
+            },
+        }
+    }
+
+    theorem lookup_insert_entries_same(join: V → V → V, k: K, v: V, xs: List<K × V>):
+        lookup_entries(insert_entries(join, k, v, xs), k) = combine_option(join, Some(v), lookup_entries(xs, k))
+    {
+        match xs {
+            [] => lookup_entries_eq(k, v, [], k, Refl()),
+            [(l, w), ..rest] => match K.compare(k, l) {
+                Inl(lt) => {
+                    rw(insert_entries, Condition::taken(lt), lookup_entries_lt(l, w, rest, k, lt));
+                    lookup_entries_eq(k, v, [(l, w), ..rest], k, Refl())
+                },
+                Inr(Inl(eq)) => {
+                    have not_lt: ¬(k < l) := λ h => {
+                        rw(eq) in h;
+                        K.lt_irrefl(l, h)
+                    };
+                    rw(insert_entries, Condition::skipped(not_lt), Condition::taken(eq), lookup_entries_eq(l, w, rest, k, eq));
+                    lookup_entries_eq(k, join(v, w), rest, k, Refl())
+                },
+                Inr(Inr(gt)) => {
+                    have not_lt: ¬(k < l) := λ h => K.lt_irrefl(l, K.lt_trans(gt, h));
+                    have ne: ¬(k = l) := λ e => K.ne_of_lt(gt, e.symm);
+                    rw(
+                        insert_entries,
+                        Condition::skipped(not_lt),
+                        Condition::skipped(ne),
+                        lookup_entries_gt(l, w, insert_entries(join, k, v, rest), k, gt),
+                        lookup_entries_gt(l, w, rest, k, gt),
+                    );
+                    lookup_insert_entries_same(join, k, v, rest)
+                },
+            },
+        }
+    }
+
+    theorem lookup_insert_entries_other(join: V → V → V, k: K, v: V, xs: List<K × V>, a: K, ne: ¬(a = k)):
+        lookup_entries(insert_entries(join, k, v, xs), a) = lookup_entries(xs, a)
+    {
+        match xs {
+            [] => match K.compare(a, k) {
+                Inl(lt) => lookup_entries_lt(k, v, [], a, lt),
+                Inr(Inl(eq)) => match ne(eq) {},
+                Inr(Inr(gt)) => lookup_entries_gt(k, v, [], a, gt),
+            },
+            [(l, w), ..rest] => match K.compare(k, l) {
+                Inl(lt) => {
+                    rw(insert_entries, Condition::taken(lt));
+                    match K.compare(a, k) {
+                        Inl(alt) => {
+                            rw(lookup_entries_lt(k, v, [(l, w), ..rest], a, alt));
+                            lookup_entries_lt(l, w, rest, a, K.lt_trans(alt, lt)).symm
+                        },
+                        Inr(Inl(aeq)) => match ne(aeq) {},
+                        Inr(Inr(agt)) => lookup_entries_gt(k, v, [(l, w), ..rest], a, agt),
+                    }
+                },
+                Inr(Inl(eq)) => {
+                    have not_lt: ¬(k < l) := λ h => {
+                        rw(eq) in h;
+                        K.lt_irrefl(l, h)
+                    };
+                    rw(insert_entries, Condition::skipped(not_lt), Condition::taken(eq));
+                    match K.compare(a, k) {
+                        Inl(alt) => {
+                            have alt2: a < l := {
+                                rw(-eq);
+                                alt
+                            };
+                            rw(lookup_entries_lt(k, join(v, w), rest, a, alt), lookup_entries_lt(l, w, rest, a, alt2));
+                            Refl()
+                        },
+                        Inr(Inl(aeq)) => match ne(aeq) {},
+                        Inr(Inr(agt)) => {
+                            have agt2: l < a := {
+                                rw(-eq);
+                                agt
+                            };
+                            rw(lookup_entries_gt(k, join(v, w), rest, a, agt), lookup_entries_gt(l, w, rest, a, agt2));
+                            Refl()
+                        },
+                    }
+                },
+                Inr(Inr(gt)) => {
+                    have not_lt: ¬(k < l) := λ h => K.lt_irrefl(l, K.lt_trans(gt, h));
+                    have kne: ¬(k = l) := λ e => K.ne_of_lt(gt, e.symm);
+                    rw(insert_entries, Condition::skipped(not_lt), Condition::skipped(kne));
+                    match K.compare(a, l) {
+                        Inl(alt) => {
+                            rw(lookup_entries_lt(l, w, insert_entries(join, k, v, rest), a, alt), lookup_entries_lt(l, w, rest, a, alt));
+                            Refl()
+                        },
+                        Inr(Inl(aeq)) => {
+                            rw(lookup_entries_eq(l, w, insert_entries(join, k, v, rest), a, aeq), lookup_entries_eq(l, w, rest, a, aeq));
+                            Refl()
+                        },
+                        Inr(Inr(agt)) => {
+                            rw(lookup_entries_gt(l, w, insert_entries(join, k, v, rest), a, agt), lookup_entries_gt(l, w, rest, a, agt));
+                            lookup_insert_entries_other(join, k, v, rest, a, ne)
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    theorem keys_remove_entries(k: K, xs: List<K × V>, a: K, m: a ∈ remove_entries(k, xs).keys()): a ∈ xs.keys() {
+        match xs generalizing (m) {
+            [] => m,
+            [(l, w), ..rest] => if lt: k < l {
+                rw(remove_entries, Condition::taken(lt)) in m;
+                m
+            } else if eq: k = l {
+                rw(remove_entries, Condition::skipped(lt), Condition::taken(eq)) in m;
+                Inr(m)
+            } else {
+                rw(remove_entries, Condition::skipped(lt), Condition::skipped(eq)) in m;
+                match m {
+                    Inl(e) => Inl(e),
+                    Inr(m2) => Inr(keys_remove_entries(k, rest, a, m2)),
+                }
+            },
+        }
+    }
+
+    theorem sorted_remove_entries(
+        k: K, xs: List<K × V>,
+        ok: Increasing(xs.keys()),
+    ): Increasing(remove_entries(k, xs).keys()) {
+        match xs generalizing (ok) {
+            [] => Triv,
+            [(l, w), ..rest] => if lt: k < l {
+                rw(remove_entries, Condition::taken(lt));
+                ok
+            } else if eq: k = l {
+                rw(remove_entries, Condition::skipped(lt), Condition::taken(eq));
+                ok.snd
+            } else {
+                rw(remove_entries, Condition::skipped(lt), Condition::skipped(eq));
+                ⟨λ z m => ok.fst(z, keys_remove_entries(k, rest, z, m)), sorted_remove_entries(k, rest, ok.snd)⟩
+            },
+        }
+    }
+
+    theorem lookup_remove_entries_same(
+        k: K, xs: List<K × V>,
+        ok: Increasing(xs.keys()),
+    ): lookup_entries(remove_entries(k, xs), k) = None {
+        match xs generalizing (ok) {
+            [] => Refl(),
+            [(l, w), ..rest] => match K.compare(k, l) {
+                Inl(lt) => {
+                    rw(remove_entries, Condition::taken(lt));
+                    lookup_entries_lt(l, w, rest, k, lt)
+                },
+                Inr(Inl(eq)) => {
+                    have not_lt: ¬(k < l) := λ h => {
+                        rw(eq) in h;
+                        K.lt_irrefl(l, h)
+                    };
+                    rw(remove_entries, Condition::skipped(not_lt), Condition::taken(eq));
+                    lookup_entries_below(rest, k, λ z m => {
+                        rw(eq);
+                        ok.fst(z, m)
+                    })
+                },
+                Inr(Inr(gt)) => {
+                    have not_lt: ¬(k < l) := λ h => K.lt_irrefl(l, K.lt_trans(gt, h));
+                    have ne: ¬(k = l) := λ e => K.ne_of_lt(gt, e.symm);
+                    rw(remove_entries, Condition::skipped(not_lt), Condition::skipped(ne), lookup_entries_gt(l, w, remove_entries(k, rest), k, gt));
+                    lookup_remove_entries_same(k, rest, ok.snd)
+                },
+            },
+        }
+    }
+
+    theorem lookup_remove_entries_other(
+        k: K, xs: List<K × V>,
+        ok: Increasing(xs.keys()),
+        a: K,
+        ne: ¬(a = k),
+    ): lookup_entries(remove_entries(k, xs), a) = lookup_entries(xs, a) {
+        match xs generalizing (ok) {
+            [] => Refl(),
+            [(l, w), ..rest] => match K.compare(k, l) {
+                Inl(lt) => {
+                    rw(remove_entries, Condition::taken(lt));
+                    Refl()
+                },
+                Inr(Inl(eq)) => {
+                    have not_lt: ¬(k < l) := λ h => {
+                        rw(eq) in h;
+                        K.lt_irrefl(l, h)
+                    };
+                    rw(remove_entries, Condition::skipped(not_lt), Condition::taken(eq));
+                    match K.compare(a, l) {
+                        Inl(alt) => {
+                            rw(lookup_entries_lt(l, w, rest, a, alt));
+                            lookup_entries_below(rest, a, λ z m => K.lt_trans(alt, ok.fst(z, m)))
+                        },
+                        Inr(Inl(aeq)) => match ne(aeq.trans(eq.symm)) {},
+                        Inr(Inr(agt)) => lookup_entries_gt(l, w, rest, a, agt).symm,
+                    }
+                },
+                Inr(Inr(gt)) => {
+                    have not_lt: ¬(k < l) := λ h => K.lt_irrefl(l, K.lt_trans(gt, h));
+                    have kne: ¬(k = l) := λ e => K.ne_of_lt(gt, e.symm);
+                    rw(remove_entries, Condition::skipped(not_lt), Condition::skipped(kne));
+                    match K.compare(a, l) {
+                        Inl(alt) => {
+                            rw(lookup_entries_lt(l, w, remove_entries(k, rest), a, alt), lookup_entries_lt(l, w, rest, a, alt));
+                            Refl()
+                        },
+                        Inr(Inl(aeq)) => {
+                            rw(lookup_entries_eq(l, w, remove_entries(k, rest), a, aeq), lookup_entries_eq(l, w, rest, a, aeq));
+                            Refl()
+                        },
+                        Inr(Inr(agt)) => {
+                            rw(lookup_entries_gt(l, w, remove_entries(k, rest), a, agt), lookup_entries_gt(l, w, rest, a, agt));
+                            lookup_remove_entries_other(k, rest, ok.snd, a, ne)
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    // # Linear-time merge proofs
+
+    theorem keys_merge_step(
+        join: V → V → V, k: K, v: V, xs_tail: List<K × V>, more: List<K × V> → List<K × V>,
+        more_keys: ∀ ys: List<K × V>, ∀ a: K, a ∈ more(ys).keys() → a ∈ xs_tail.keys() ∨ a ∈ ys.keys(),
+        ys: List<K × V>, a: K,
+        m: a ∈ merge_step(join, k, v, more, ys).keys(),
+    ): a = k ∨ a ∈ xs_tail.keys() ∨ a ∈ ys.keys() {
+        match ys generalizing (m) {
+            [] => match m {
+                Inl(e) => Inl(e),
+                Inr(m2) => match more_keys([], a, m2) {
+                    Inl(mx) => Inr(Inl(mx)),
+                    Inr(my) => Inr(Inr(my)),
+                },
+            },
+            [(l, w), ..rest] with (ih) => if lt: k < l {
+                rw(merge_step, Condition::taken(lt)) in m;
+                match m {
+                    Inl(e) => Inl(e),
+                    Inr(m2) => match more_keys([(l, w), ..rest], a, m2) {
+                        Inl(mx) => Inr(Inl(mx)),
+                        Inr(my) => Inr(Inr(my)),
+                    },
+                }
+            } else if eq: k = l {
+                rw(merge_step, Condition::skipped(lt), Condition::taken(eq)) in m;
+                match m {
+                    Inl(e) => Inl(e),
+                    Inr(m2) => match more_keys(rest, a, m2) {
+                        Inl(mx) => Inr(Inl(mx)),
+                        Inr(my) => Inr(Inr(Inr(my))),
+                    },
+                }
+            } else {
+                rw(merge_step, Condition::skipped(lt), Condition::skipped(eq)) in m;
+                match m {
+                    Inl(e) => Inr(Inr(Inl(e))),
+                    Inr(m2) => match ih(m2) {
+                        Inl(e) => Inl(e),
+                        Inr(Inl(mx)) => Inr(Inl(mx)),
+                        Inr(Inr(my)) => Inr(Inr(Inr(my))),
+                    },
+                }
+            },
+        }
+    }
+
+    theorem keys_merge_entries(
+        join: V → V → V, xs, ys: List<K × V>, a: K,
+        m: a ∈ merge_entries(join, xs)(ys).keys(),
+    ): a ∈ xs.keys() ∨ a ∈ ys.keys() {
+        match xs generalizing (ys, a, m) {
+            [] => Inr(m),
+            [(k, v), ..rest] with (ih) => match keys_merge_step(join, k, v, rest, merge_entries(join, rest), ih, ys, a, m) {
+                Inl(e) => Inl(Inl(e)),
+                Inr(Inl(mx)) => Inl(Inr(mx)),
+                Inr(Inr(my)) => Inr(my),
+            },
+        }
+    }
+
+    theorem sorted_merge_step(
+        join: V → V → V, k: K, v: V, xs_tail: List<K × V>, more: List<K × V> → List<K × V>,
+        k_below: ∀ z ∈ xs_tail.keys(), k < z,
+        more_keys: ∀ ys: List<K × V>, ∀ a: K, a ∈ more(ys).keys() → a ∈ xs_tail.keys() ∨ a ∈ ys.keys(),
+        more_sorted: ∀ ys: List<K × V>, Increasing(ys.keys()) → Increasing(more(ys).keys()),
+        ys: List<K × V>,
+        hy: Increasing(ys.keys()),
+    ): Increasing(merge_step(join, k, v, more, ys).keys()) {
+        match ys generalizing (hy) {
+            [] => ⟨
+                λ z m => match more_keys([], z, m) {
+                    Inl(mx) => k_below(z, mx),
+                    Inr(no) => match no {},
+                },
+                more_sorted([], Triv),
+            ⟩,
+            [(l, w), ..rest] with (ih) => match K.compare(k, l) {
+                Inl(lt) => {
+                    rw(merge_step, Condition::taken(lt));
+                    ⟨
+                        λ z m => match more_keys([(l, w), ..rest], z, m) {
+                            Inl(mx) => k_below(z, mx),
+                            Inr(Inl(e)) => {
+                                rw(e);
+                                lt
+                            },
+                            Inr(Inr(mr)) => K.lt_trans(lt, hy.fst(z, mr)),
+                        },
+                        more_sorted([(l, w), ..rest], hy),
+                    ⟩
+                },
+                Inr(Inl(eq)) => {
+                    have not_lt: ¬(k < l) := λ h => {
+                        rw(eq) in h;
+                        K.lt_irrefl(l, h)
+                    };
+                    rw(merge_step, Condition::skipped(not_lt), Condition::taken(eq));
+                    ⟨
+                        λ z m => match more_keys(rest, z, m) {
+                            Inl(mx) => k_below(z, mx),
+                            Inr(mr) => {
+                                rw(eq);
+                                hy.fst(z, mr)
+                            },
+                        },
+                        more_sorted(rest, hy.snd),
+                    ⟩
+                },
+                Inr(Inr(gt)) => {
+                    have not_lt: ¬(k < l) := λ h => K.lt_irrefl(l, K.lt_trans(gt, h));
+                    have ne: ¬(k = l) := λ e => K.ne_of_lt(gt, e.symm);
+                    rw(merge_step, Condition::skipped(not_lt), Condition::skipped(ne));
+                    ⟨
+                        λ z m => match keys_merge_step(join, k, v, xs_tail, more, more_keys, rest, z, m) {
+                            Inl(e) => {
+                                rw(e);
+                                gt
+                            },
+                            Inr(Inl(mx)) => K.lt_trans(gt, k_below(z, mx)),
+                            Inr(Inr(mr)) => hy.fst(z, mr),
+                        },
+                        ih(hy.snd),
+                    ⟩
+                },
+            },
+        }
+    }
+
+    theorem sorted_merge_entries(
+        join: V → V → V, xs, ys: List<K × V>,
+        hx: Increasing(xs.keys()), hy: Increasing(ys.keys()),
+    ): Increasing(merge_entries(join, xs)(ys).keys()) {
+        match xs generalizing (ys, hx, hy) {
+            [] => hy,
+            [(k, v), ..rest] with (ih) => sorted_merge_step(
+                join,
+                k,
+                v,
+                rest,
+                merge_entries(join, rest),
+                hx.fst,
+                keys_merge_entries(join, rest),
+                λ zs hz => ih(zs, hx.snd, hz),
+                ys,
+                hy,
+            ),
+        }
+    }
+
+    theorem lookup_merge_step(
+        join: V → V → V, k: K, v: V, xs_tail: List<K × V>, more: List<K × V> → List<K × V>,
+        k_below: ∀ z ∈ xs_tail.keys(), k < z,
+        more_lookup: ∀ ys: List<K × V>, Increasing(ys.keys()) → ∀ a: K, lookup_entries(more(ys), a) = combine_option(join, lookup_entries(xs_tail, a), lookup_entries(ys, a)),
+        ys: List<K × V>,
+        hy: Increasing(ys.keys()),
+        a: K,
+    ):
+        lookup_entries(merge_step(join, k, v, more, ys), a)
+        = combine_option(join, lookup_entries([(k, v), ..xs_tail], a), lookup_entries(ys, a))
+    {
+        match ys generalizing (hy) {
+            [] => match K.compare(a, k) {
+                Inl(lt) => {
+                    rw(lookup_entries_lt(k, v, more([]), a, lt), lookup_entries_lt(k, v, xs_tail, a, lt));
+                    Refl()
+                },
+                Inr(Inl(eq)) => {
+                    rw(lookup_entries_eq(k, v, more([]), a, eq), lookup_entries_eq(k, v, xs_tail, a, eq));
+                    Refl()
+                },
+                Inr(Inr(gt)) => {
+                    rw(
+                        lookup_entries_gt(k, v, more([]), a, gt),
+                        lookup_entries_gt(k, v, xs_tail, a, gt),
+                        more_lookup([], Triv, a),
+                    );
+                    Refl()
+                },
+            },
+            [(l, w), ..rest] with (ih) => match K.compare(k, l) {
+                Inl(lt) => {
+                    rw(merge_step, Condition::taken(lt));
+                    match K.compare(a, k) {
+                        Inl(alt) => {
+                            rw(
+                                lookup_entries_lt(k, v, more([(l, w), ..rest]), a, alt),
+                                lookup_entries_lt(k, v, xs_tail, a, alt),
+                                lookup_entries_lt(l, w, rest, a, K.lt_trans(alt, lt)),
+                            );
+                            Refl()
+                        },
+                        Inr(Inl(aeq)) => {
+                            have alt: a < l := {
+                                rw(aeq);
+                                lt
+                            };
+                            rw(
+                                lookup_entries_eq(k, v, more([(l, w), ..rest]), a, aeq),
+                                lookup_entries_eq(k, v, xs_tail, a, aeq),
+                                lookup_entries_lt(l, w, rest, a, alt),
+                            );
+                            Refl()
+                        },
+                        Inr(Inr(agt)) => {
+                            rw(
+                                lookup_entries_gt(k, v, more([(l, w), ..rest]), a, agt),
+                                lookup_entries_gt(k, v, xs_tail, a, agt),
+                                more_lookup([(l, w), ..rest], hy, a),
+                            );
+                            Refl()
+                        },
+                    }
+                },
+                Inr(Inl(eq)) => {
+                    have not_lt: ¬(k < l) := λ h => {
+                        rw(eq) in h;
+                        K.lt_irrefl(l, h)
+                    };
+                    rw(merge_step, Condition::skipped(not_lt), Condition::taken(eq));
+                    match K.compare(a, k) {
+                        Inl(alt) => {
+                            have alt2: a < l := {
+                                rw(-eq);
+                                alt
+                            };
+                            rw(
+                                lookup_entries_lt(k, join(v, w), more(rest), a, alt),
+                                lookup_entries_lt(k, v, xs_tail, a, alt),
+                                lookup_entries_lt(l, w, rest, a, alt2),
+                            );
+                            Refl()
+                        },
+                        Inr(Inl(aeq)) => {
+                            have aeq2: a = l := aeq.trans(eq);
+                            rw(
+                                lookup_entries_eq(k, join(v, w), more(rest), a, aeq),
+                                lookup_entries_eq(k, v, xs_tail, a, aeq),
+                                lookup_entries_eq(l, w, rest, a, aeq2),
+                            );
+                            Refl()
+                        },
+                        Inr(Inr(agt)) => {
+                            have agt2: l < a := {
+                                rw(-eq);
+                                agt
+                            };
+                            rw(
+                                lookup_entries_gt(k, join(v, w), more(rest), a, agt),
+                                lookup_entries_gt(k, v, xs_tail, a, agt),
+                                lookup_entries_gt(l, w, rest, a, agt2),
+                                more_lookup(rest, hy.snd, a),
+                            );
+                            Refl()
+                        },
+                    }
+                },
+                Inr(Inr(gt)) => {
+                    have not_lt: ¬(k < l) := λ h => K.lt_irrefl(l, K.lt_trans(gt, h));
+                    have ne: ¬(k = l) := λ e => K.ne_of_lt(gt, e.symm);
+                    rw(merge_step, Condition::skipped(not_lt), Condition::skipped(ne));
+                    match K.compare(a, l) {
+                        Inl(alt) => {
+                            rw(
+                                lookup_entries_lt(l, w, merge_step(join, k, v, more, rest), a, alt),
+                                lookup_entries_lt(k, v, xs_tail, a, K.lt_trans(alt, gt)),
+                                lookup_entries_lt(l, w, rest, a, alt),
+                            );
+                            Refl()
+                        },
+                        Inr(Inl(aeq)) => {
+                            have alt: a < k := {
+                                rw(aeq);
+                                gt
+                            };
+                            rw(
+                                lookup_entries_eq(l, w, merge_step(join, k, v, more, rest), a, aeq),
+                                lookup_entries_lt(k, v, xs_tail, a, alt),
+                                lookup_entries_eq(l, w, rest, a, aeq),
+                            );
+                            Refl()
+                        },
+                        Inr(Inr(agt)) => {
+                            rw(
+                                lookup_entries_gt(l, w, merge_step(join, k, v, more, rest), a, agt),
+                                lookup_entries_gt(l, w, rest, a, agt),
+                                ih(hy.snd),
+                            );
+                            Refl()
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    theorem lookup_merge_entries(
+        join: V → V → V, xs, ys: List<K × V>,
+        hx: Increasing(xs.keys()), hy: Increasing(ys.keys()),
+        a: K,
+    ):
+        lookup_entries(merge_entries(join, xs)(ys), a) = combine_option(join, lookup_entries(xs, a), lookup_entries(ys, a))
+    {
+        match xs generalizing (ys, hx, hy, a) {
+            [] => Refl(),
+            [(k, v), ..rest] with (ih) => lookup_merge_step(
+                join,
+                k,
+                v,
+                rest,
+                merge_entries(join, rest),
+                hx.fst,
+                λ zs hz b => ih(zs, hx.snd, hz, b),
+                ys,
+                hy,
+                a,
+            ),
+        }
+    }
+}
+
+// # Public correctness laws
+
+namespace SortedMap<K: Compare, V> {
+    theorem sorted_empty: empty<K, V>.Sorted() { Triv }
+
+    theorem sorted_singleton(k: K, v: V): singleton(k, v).Sorted() { ⟨λ _ no => match no {}, Triv⟩ }
+
+    theorem sorted_insert_with(
+        m: SortedMap<K, V>, join: V → V → V, k: K, v: V,
+        ok: m.Sorted(),
+    ): m.insert_with(join, k, v).Sorted() {
+        sorted_insert_entries(join, k, v, m.entries, ok)
+    }
+
+    theorem sorted_insert(m: SortedMap<K, V>, k: K, v: V, ok: m.Sorted()): m.insert(k, v).Sorted() {
+        sorted_insert_with(m, λ new _ => new, k, v, ok)
+    }
+
+    theorem sorted_remove(m: SortedMap<K, V>, k: K, ok: m.Sorted()): m.remove(k).Sorted() {
+        sorted_remove_entries(k, m.entries, ok)
+    }
+
+    theorem sorted_union_with(
+        m1, m2: SortedMap<K, V>, join: V → V → V,
+        h1: m1.Sorted(), h2: m2.Sorted(),
+    ): m1.union_with(join, m2).Sorted() {
+        sorted_merge_entries(join, m1.entries, m2.entries, h1, h2)
+    }
+
+    theorem sorted_union(m1, m2: SortedMap<K, V>, h1: m1.Sorted(), h2: m2.Sorted()): m1.union(m2).Sorted() {
+        sorted_union_with(m1, m2, λ v _ => v, h1, h2)
+    }
+
+    theorem sorted_merge_all(
+        join: V → V → V, ms: List<SortedMap<K, V>>,
+        all_sorted: ∀ m ∈ ms, m.Sorted(),
+    ): merge_all(join, ms).Sorted() {
+        match ms generalizing (all_sorted) {
+            [] => Triv,
+            [m, ..rest] => sorted_union_with(
+                m,
+                merge_all(join, rest),
+                join,
+                all_sorted(m, Inl(Refl())),
+                sorted_merge_all(join, rest, λ n mn => all_sorted(n, Inr(mn))),
+            ),
+        }
+    }
+
+    theorem sorted_of_list_with(join: V → V → V, xs: List<K × V>): of_list_with(join, xs).Sorted() {
+        match xs {
+            [] => Triv,
+            [(k, v), ..rest] =>
+                sorted_insert_with(of_list_with(join, rest), join, k, v, sorted_of_list_with(join, rest)),
+        }
+    }
+
+    theorem sorted_of_list(xs: List<K × V>): of_list(xs).Sorted() { sorted_of_list_with(λ new _ => new, xs) }
+
+    // # Lookup laws
+
+    theorem lookup_empty(k: K): empty<K, V>.lookup(k) = None { Refl() }
+
+    theorem lookup_singleton_lt(k: K, v: V, a: K, lt: a < k): singleton(k, v).lookup(a) = None {
+        lookup_entries_lt(k, v, [], a, lt)
+    }
+
+    theorem lookup_singleton(k: K, v: V, a: K): singleton(k, v).lookup(a) = (if a = k { Some(v) } else { None }) {
+        match K.compare(a, k) {
+            Inl(lt) => {
+                rw(lookup_singleton_lt(k, v, a, lt), Condition::skipped(K.ne_of_lt(lt)));
+                Refl()
+            },
+            Inr(Inl(eq)) => {
+                rw(lookup, singleton, lookup_entries_eq(k, v, [], a, eq), Condition::taken(eq));
+                Refl()
+            },
+            Inr(Inr(gt)) => {
+                have ne: ¬(a = k) := λ e => K.ne_of_lt(gt, e.symm);
+                rw(lookup, singleton, lookup_entries_gt(k, v, [], a, gt), Condition::skipped(ne));
+                Refl()
+            },
+        }
+    }
+
+    theorem lookup_singleton_same(k: K, v: V): singleton(k, v).lookup(k) = Some(v) {
+        lookup_entries_eq(k, v, [], k, Refl())
+    }
+
+    theorem lookup_singleton_other(k: K, v: V, a: K, ne: ¬(a = k)): singleton(k, v).lookup(a) = None {
+        rw(lookup_singleton(k, v, a), Condition::skipped(ne));
+        Refl()
+    }
+
+    theorem lookup_insert_with_same(m: SortedMap<K, V>, join: V → V → V, k: K, v: V):
+        m.insert_with(join, k, v).lookup(k) = combine_option(join, Some(v), m.lookup(k))
+    {
+        lookup_insert_entries_same(join, k, v, m.entries)
+    }
+
+    theorem lookup_insert_with_other(
+        m: SortedMap<K, V>, join: V → V → V, k: K, v: V, a: K,
+        ne: ¬(a = k),
+    ): m.insert_with(join, k, v).lookup(a) = m.lookup(a) {
+        lookup_insert_entries_other(join, k, v, m.entries, a, ne)
+    }
+
+    theorem lookup_insert_with(m: SortedMap<K, V>, join: V → V → V, k: K, v: V, a: K):
+        m.insert_with(join, k, v).lookup(a)
+        = (if a = k { combine_option(join, Some(v), m.lookup(k)) } else { m.lookup(a) })
+    {
+        if eq: a = k {
+            rw(eq);
+            lookup_insert_with_same(m, join, k, v)
+        } else {
+            lookup_insert_with_other(m, join, k, v, a, eq)
+        }
+    }
+
+    theorem lookup_insert_same(m: SortedMap<K, V>, k: K, v: V): m.insert(k, v).lookup(k) = Some(v) {
+        rw(insert, lookup_insert_with_same(m, λ new _ => new, k, v));
+        match m.lookup(k) {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem lookup_insert_other(
+        m: SortedMap<K, V>, k: K, v: V, a: K,
+        ne: ¬(a = k),
+    ): m.insert(k, v).lookup(a) = m.lookup(a) {
+        lookup_insert_with_other(m, λ new _ => new, k, v, a, ne)
+    }
+
+    theorem lookup_insert(m: SortedMap<K, V>, k: K, v: V, a: K):
+        m.insert(k, v).lookup(a) = (if a = k { Some(v) } else { m.lookup(a) })
+    {
+        if eq: a = k {
+            rw(eq);
+            lookup_insert_same(m, k, v)
+        } else {
+            lookup_insert_other(m, k, v, a, eq)
+        }
+    }
+
+    theorem lookup_remove_same(m: SortedMap<K, V>, k: K, ok: m.Sorted()): m.remove(k).lookup(k) = None {
+        lookup_remove_entries_same(k, m.entries, ok)
+    }
+
+    theorem lookup_remove_other(
+        m: SortedMap<K, V>, k: K,
+        ok: m.Sorted(),
+        a: K,
+        ne: ¬(a = k),
+    ): m.remove(k).lookup(a) = m.lookup(a) {
+        lookup_remove_entries_other(k, m.entries, ok, a, ne)
+    }
+
+    theorem lookup_remove(m: SortedMap<K, V>, k: K, ok: m.Sorted(), a: K):
+        m.remove(k).lookup(a) = (if a = k { None } else { m.lookup(a) })
+    {
+        if eq: a = k {
+            rw(eq);
+            lookup_remove_same(m, k, ok)
+        } else {
+            lookup_remove_other(m, k, ok, a, eq)
+        }
+    }
+
+    theorem lookup_union_with(m1, m2: SortedMap<K, V>, join: V → V → V, h1: m1.Sorted(), h2: m2.Sorted(), a: K):
+        m1.union_with(join, m2).lookup(a) = combine_option(join, m1.lookup(a), m2.lookup(a))
+    {
+        lookup_merge_entries(join, m1.entries, m2.entries, h1, h2, a)
+    }
+
+    theorem lookup_union(
+        m1, m2: SortedMap<K, V>,
+        h1: m1.Sorted(), h2: m2.Sorted(),
+        a: K,
+    ): m1.union(m2).lookup(a) = m1.lookup(a).or(m2.lookup(a)) {
+        rw(union, lookup_union_with(m1, m2, λ v _ => v, h1, h2, a));
+        match m1.lookup(a) {
+            None => Refl(),
+            Some(_) => match m2.lookup(a) {
+                None => Refl(),
+                Some(_) => Refl(),
+            },
+        }
+    }
+
+    theorem lookup_merge_all_nil(join: V → V → V, a: K): merge_all(join, []).lookup(a) = None<V> { Refl() }
+
+    theorem lookup_merge_all_cons(
+        join: V → V → V, m: SortedMap<K, V>, ms: List<SortedMap<K, V>>,
+        hm: m.Sorted(),
+        hms: ∀ n ∈ ms, n.Sorted(),
+        a: K,
+    ): merge_all(join, [m, ..ms]).lookup(a) = combine_option(join, m.lookup(a), merge_all(join, ms).lookup(a)) {
+        lookup_union_with(m, merge_all(join, ms), join, hm, sorted_merge_all(join, ms, hms), a)
+    }
+
+    // Agreement with linear `List::lookup` under `Sorted`.
+    theorem lookup_entries_eq_list(
+        xs: List<K × V>,
+        ok: Increasing(xs.keys()),
+        a: K,
+    ): lookup_entries(xs, a) = xs.lookup(a) {
+        match xs generalizing (ok) {
+            [] => Refl(),
+            [(l, v), ..rest] => match K.compare(a, l) {
+                Inl(lt) => {
+                    rw(lookup_entries_lt(l, v, rest, a, lt));
+                    have ne: ¬(a = l) := K.ne_of_lt(lt);
+                    rw(List::lookup, Condition::skipped(ne));
+                    lookup_entries_eq_list(rest, ok.snd, a).symm.trans(lookup_entries_below(rest, a, λ z m => K.lt_trans(lt, ok.fst(z, m)))).symm
+                },
+                Inr(Inl(eq)) => {
+                    rw(lookup_entries_eq(l, v, rest, a, eq), List::lookup, Condition::taken(eq));
+                    Refl()
+                },
+                Inr(Inr(gt)) => {
+                    have ne: ¬(a = l) := λ e => K.ne_of_lt(gt, e.symm);
+                    rw(lookup_entries_gt(l, v, rest, a, gt), List::lookup, Condition::skipped(ne));
+                    lookup_entries_eq_list(rest, ok.snd, a)
+                },
+            },
+        }
+    }
+
+    theorem lookup_eq_list_lookup(m: SortedMap<K, V>, ok: m.Sorted(), a: K): m.lookup(a) = m.to_list().lookup(a) {
+        lookup_entries_eq_list(m.entries, ok, a)
+    }
+
+    theorem ext(
+        m1, m2: SortedMap<K, V>,
+        h1: m1.Sorted(), h2: m2.Sorted(),
+        same: ∀ a: K, m1.lookup(a) = m2.lookup(a),
+    ): m1 = m2 {
+        have same_list: ∀ a: K, m1.entries.lookup(a) = m2.entries.lookup(a) := λ a =>
+            lookup_eq_list_lookup(m1, h1, a).symm.trans(same(a).trans(lookup_eq_list_lookup(m2, h2, a)));
+        have same_keys: m1.entries.keys() = m2.entries.keys() := Increasing::unique(
+            m1.entries.keys(),
+            m2.entries.keys(),
+            h1,
+            h2,
+            λ a => by rw(List::has_keys(m1.entries, a), List::has_keys(m2.entries, a), same_list(a)),
+        );
+        have eq_entries: m1.entries = m2.entries :=
+            List::eq_of_lookup(m1.entries, m2.entries, same_keys, h1, same_list);
+        cong(λ es => SortedMap { entries: es }, m1.entries, m2.entries, eq_entries)
+    }
+
+    priv theorem keys_map_entries<W>(xs: List<K × V>, f: K → V → W):
+        xs.map(λ e => (e.fst, f(e.fst, e.snd))).keys() = xs.keys()
+    {
+        match xs {
+            [] => Refl(),
+            [e, ..rest] with (ih) => cong(λ r => [e.fst, ..r], _, _, ih),
+        }
+    }
+
+    theorem sorted_map_values<W>(m: SortedMap<K, V>, f: K → V → W, ok: m.Sorted()): m.map_values(f).Sorted() {
+        rw(Sorted, map_values, keys_map_entries(m.entries, f));
+        ok
+    }
+
+    theorem lookup_map_values<W>(
+        m: SortedMap<K, V>, f: K → V → W,
+        ok: m.Sorted(),
+        a: K,
+    ): m.map_values(f).lookup(a) = m.lookup(a).map(f(a)) {
+        calc {
+            m.map_values(f).lookup(a) = m.map_values(f).to_list().lookup(a) := lookup_eq_list_lookup(m.map_values(f), sorted_map_values(m, f, ok), a),
+            _ = m.entries.lookup(a).map(f(a)) := List::lookup_map(m.entries, f, a),
+            _ = m.lookup(a).map(f(a)) := by rw(-lookup_eq_list_lookup(m, ok, a)),
+        }
+    }
+
+    priv theorem keys_filter_entries(
+        xs: List<K × V>, p: K → V → Bool, a: K,
+        m: a ∈ xs.filter(λ e => p(e.fst, e.snd)).keys(),
+    ): a ∈ xs.keys() {
+        match xs generalizing (m) {
+            [] => m,
+            [(k, v), ..rest] => match h: p(k, v) {
+                true => {
+                    rw(List::filter, h) in m;
+                    match m {
+                        Inl(e) => Inl(e),
+                        Inr(m2) => Inr(keys_filter_entries(rest, p, a, m2)),
+                    }
+                },
+                false => {
+                    rw(List::filter, h) in m;
+                    Inr(keys_filter_entries(rest, p, a, m))
+                },
+            },
+        }
+    }
+
+    priv theorem sorted_filter_entries(
+        xs: List<K × V>, p: K → V → Bool,
+        ok: Increasing(xs.keys()),
+    ): Increasing(xs.filter(λ e => p(e.fst, e.snd)).keys()) {
+        match xs generalizing (ok) {
+            [] => Triv,
+            [(k, v), ..rest] => match h: p(k, v) {
+                true => {
+                    rw(List::filter, h);
+                    ⟨λ z m => ok.fst(z, keys_filter_entries(rest, p, z, m)), sorted_filter_entries(rest, p, ok.snd)⟩
+                },
+                false => {
+                    rw(List::filter, h);
+                    sorted_filter_entries(rest, p, ok.snd)
+                },
+            },
+        }
+    }
+
+    theorem sorted_filter(m: SortedMap<K, V>, p: K → V → Bool, ok: m.Sorted()): m.filter(p).Sorted() {
+        sorted_filter_entries(m.entries, p, ok)
+    }
+
+    priv theorem lookup_filter_entries(xs: List<K × V>, p: K → V → Bool, ok: Increasing(xs.keys()), a: K):
+        lookup_entries(xs.filter(λ e => p(e.fst, e.snd)), a)
+        = lookup_entries(xs, a).bind(λ v => if p(a, v) { Some(v) } else { None })
+    {
+        match xs generalizing (ok) {
+            [] => Refl(),
+            [(l, v), ..rest] => match K.compare(a, l) {
+                Inl(lt) => {
+                    rw(lookup_entries_lt(l, v, rest, a, lt));
+                    lookup_entries_below(
+                        [(l, v), ..rest].filter(λ e => p(e.fst, e.snd)),
+                        a,
+                        λ z m => match keys_filter_entries([(l, v), ..rest], p, z, m) {
+                            Inl(e) => {
+                                rw(e);
+                                lt
+                            },
+                            Inr(m2) => K.lt_trans(lt, ok.fst(z, m2)),
+                        },
+                    )
+                },
+                Inr(Inl(eq)) => {
+                    rw(lookup_entries_eq(l, v, rest, a, eq), eq);
+                    match h: p(l, v) {
+                        true => {
+                            rw(List::filter, h);
+                            lookup_entries_eq(l, v, rest.filter(λ e => p(e.fst, e.snd)), l, Refl())
+                        },
+                        false => {
+                            rw(List::filter, h);
+                            lookup_entries_below(
+                                rest.filter(λ e => p(e.fst, e.snd)),
+                                l,
+                                λ z m => ok.fst(z, keys_filter_entries(rest, p, z, m)),
+                            )
+                        },
+                    }
+                },
+                Inr(Inr(gt)) => {
+                    rw(lookup_entries_gt(l, v, rest, a, gt));
+                    match h: p(l, v) {
+                        true => {
+                            rw(List::filter, h, lookup_entries_gt(l, v, rest.filter(λ e => p(e.fst, e.snd)), a, gt));
+                            lookup_filter_entries(rest, p, ok.snd, a)
+                        },
+                        false => {
+                            rw(List::filter, h);
+                            lookup_filter_entries(rest, p, ok.snd, a)
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    theorem lookup_filter(m: SortedMap<K, V>, p: K → V → Bool, ok: m.Sorted(), a: K):
+        m.filter(p).lookup(a) = m.lookup(a).bind(λ v => if p(a, v) { Some(v) } else { None })
+    {
+        lookup_filter_entries(m.entries, p, ok, a)
+    }
+}
+
+// # Computational check on `ℕ` keys
+
+namespace SortedMap {
+    priv theorem sample_nat_union:
+        let m1 := empty<ℕ, ℕ>.insert(1, 10).insert(3, 30);
+        let m2 := empty<ℕ, ℕ>.insert(2, 20).insert(3, 5);
+        m1.union_with(λ a b => a + b, m2).to_list() = [(1, 10), (2, 20), (3, 35)]
+    {
+        Refl()
+    }
+}
