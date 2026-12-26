@@ -28,6 +28,8 @@ pub struct Rules {
     pub blocks: bool,
     /// A blank line below the heading of a section.
     pub sections: bool,
+    /// `namespace A::B { … }` for `namespace A { namespace B { … } }`.
+    pub namespaces: bool,
     /// A head that is longer than this is broken by what its parameters are.
     pub heads: Option<usize>,
     /// It doesn't matter where an author broke a head: it is one line if it fits.
@@ -42,9 +44,9 @@ pub struct Rules {
 
 impl Rules {
     pub const NOW: Rules = Rules { mends: false, commas: false, groups: false, steps: false, branches: false, bodies: false,
-        chains: false, blocks: false, sections: false, joins: false, heads: None, claims: None, tails: None, width: None };
+        chains: false, blocks: false, sections: false, namespaces: false, joins: false, heads: None, claims: None, tails: None, width: None };
     pub const ALL: Rules = Rules { mends: true, commas: true, groups: true, steps: true, branches: true, bodies: true,
-        chains: true, blocks: true, sections: true, joins: true, heads: Some(120), claims: Some(120), tails: Some(120), width: Some(120) };
+        chains: true, blocks: true, sections: true, namespaces: true, joins: true, heads: Some(120), claims: Some(120), tails: Some(120), width: Some(120) };
 
     /// Names of rules with commas between them, such as `chains,heads`, or `all`.
     pub fn named(names: &str) -> Option<Rules> {
@@ -62,6 +64,7 @@ impl Rules {
                 "chains" => rules.chains = true,
                 "blocks" => rules.blocks = true,
                 "sections" => rules.sections = true,
+                "namespaces" => rules.namespaces = true,
                 "heads" => rules.heads = Some(120),
                 "joins" => rules.joins = true,
                 "claims" => rules.claims = Some(120),
@@ -105,10 +108,10 @@ fn items(ast: &Ast<'_>, places: &Places<'_>, expr: &Node<Expr>) -> Option<(usize
     (pair && inside).then_some((open, close, items))
 }
 
-/// What is written in another way, as the text for a token in place of its own.
-pub(crate) fn respelled(ast: &Ast<'_>, source: &str, rules: &Rules) -> HashMap<usize, String> {
+/// What is written in another way, as non-overlapping source spans and their replacements.
+pub(crate) fn respelled(ast: &Ast<'_>, source: &str, rules: &Rules) -> Vec<(Span, String)> {
     let places = Places { tokens: &ast.tokens };
-    let mut edits = HashMap::default();
+    let mut edits = Vec::new();
     if rules.groups {
         for expr in &ast.exprs {
             let Expr::Project(x, _) = expr.kind else { continue };
@@ -120,8 +123,8 @@ pub(crate) fn respelled(ast: &Ast<'_>, source: &str, rules: &Rules) -> HashMap<u
             };
             let (open, end) = places.of(ast[x].span);
             if plain && ast.tokens[open].kind == LParen && ast.tokens[end-1].kind == RParen {
-                edits.insert(open, String::new());
-                edits.insert(end - 1, String::new());
+                edits.push((ast.tokens[open].span, String::new()));
+                edits.push((ast.tokens[end - 1].span, String::new()));
             }
         }
     }
@@ -133,9 +136,36 @@ pub(crate) fn respelled(ast: &Ast<'_>, source: &str, rules: &Rules) -> HashMap<u
                 let at = places.at(claim.span.start);
                 let sign = ast.tokens[at];
                 if matches!(sign.kind, Assign | Eq | Ne | Lt | Le | Gt | Ge | Approx | Iff | Divides | Arrow) || &source[sign.span] == "⊆" {
-                    edits.insert(at, format!("_ {}", &source[sign.span]));
+                    edits.push((sign.span, format!("_ {}", &source[sign.span])));
                 }
             }
+        }
+    }
+    if rules.namespaces {
+        let sections: HashSet<DeclId> = ast.syntax.iter().filter_map(|s| match s {
+            Surface::Section(id, _) => Some(*id),
+            _ => None,
+        }).collect();
+        for (i, decl) in ast.decls.iter().enumerate() {
+            let outer_id = DeclId(i as u32);
+            let Item::Namespace(outer_name, children) = &decl.kind.item else { continue };
+            if ast[outer_name.kind] == "section" || sections.contains(&outer_id) { continue }
+            let [inner_id] = children.as_slice() else { continue };
+            let inner = &ast[*inner_id];
+            let Item::Namespace(inner_name, _) = &inner.kind.item else { continue };
+            if ast[inner_name.kind] == "section" || inner.kind.public || inner.kind.instance { continue }
+            let open = places.at(outer_name.span.end);
+            let inner_start = places.at(inner.span.start);
+            if ast.tokens[open].kind != LBrace || ast.tokens[inner_start].kind != Namespace { continue }
+            let inner_close = places.at(inner.span.end) - 1;
+            let outer_close = places.at(decl.span.end) - 1;
+            if ast.tokens[inner_close].kind != RBrace || ast.tokens[outer_close].kind != RBrace
+                || inner_close >= outer_close { continue }
+            let head = Span { start: outer_name.span.end, end: inner_name.span.start };
+            let tail = Span { start: ast.tokens[inner_close].span.end, end: ast.tokens[outer_close].span.start };
+            if source[head].contains('/') || source[tail].contains('/') { continue }
+            edits.push((head, "::".into()));
+            edits.push((Span { start: ast.tokens[inner_close].span.start, end: ast.tokens[outer_close].span.start }, String::new()));
         }
     }
     edits
