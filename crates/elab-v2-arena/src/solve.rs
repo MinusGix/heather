@@ -2087,8 +2087,58 @@ impl Arena {
     fn stuck(&self, module: &Module, x: ExprId) -> bool {
         match self.head_of(x) {
             Var(_) | Fst(_) | Snd(_) | Rec(..) | J(..) | ElimNat(..) => true,
-            Global(id, _) => module.built_by(id).is_none() && module.observations.contains_key(&id),
+            Global(id, _) => module.built_by(id).is_none() && !module.families.contains_key(&id),
             _ => false,
+        }
+    }
+    /// Type of a stuck term, if `self.scope` and `module` give it.
+    fn stuck_type(&mut self, module: &Module, x: ExprId, d: usize) -> Result<Option<ExprId>> {
+        self.tick(d)?;
+        let x = self.solved(x);
+        Ok(match self.get(x) {
+            Var(i) => {
+                let n = self.scope.len() as u32;
+                if i >= n { return Ok(None) }
+                Some(self.shift(self.scope[(n - 1 - i) as usize], i + 1)?)
+            }
+            Global(id, ls) | Rec(id, ls) => {
+                let Ok(ty) = module.db.borrow().decl_type(id) else { return Ok(None) };
+                Some(self.import(module, ty, ls, d)?)
+            }
+            App(f, arg) => {
+                let Some(ty) = self.stuck_type(module, f, d + 1)? else { return Ok(None) };
+                let ty = self.whnf(module, ty, d)?;
+                let Pi(_, cod) = self.get(ty) else { return Ok(None) };
+                Some(self.sub(cod, arg)?)
+            }
+            Fst(p) | Snd(p) => {
+                let Some(ty) = self.stuck_type(module, p, d + 1)? else { return Ok(None) };
+                let ty = self.whnf(module, ty, d)?;
+                let Sigma(a, b) = self.get(ty) else { return Ok(None) };
+                Some(if matches!(self.get(x), Fst(_)) { a } else { let fst = self.put(Fst(p))?; self.sub(b, fst)? })
+            }
+            ElimNat(motive, _, _, target) => Some(self.put(App(motive, target))?),
+            J(m, _, p) => {
+                let Some(pty) = self.stuck_type(module, p, d + 1)? else { return Ok(None) };
+                let pty = self.whnf(module, pty, d)?;
+                let Id(_, _, rhs) = self.get(pty) else { return Ok(None) };
+                let applied = self.put(App(m, rhs))?;
+                Some(self.put(App(applied, p))?)
+            }
+            _ => None,
+        })
+    }
+    /// Whether a stuck term is known to have type `Unit` at level `l`.
+    fn is_unit(&mut self, module: &Module, x: ExprId, l: u32, d: usize) -> Result<bool> {
+        let Some(ty) = self.stuck_type(module, x, d)? else { return Ok(false) };
+        let ty = self.whnf(module, ty, d)?;
+        let Unit(u) = self.get(ty) else { return Ok(false) };
+        let mark = self.levels.mark();
+        let res = if self.trying { self.levels.agree_one(l, u) } else { self.levels.unify(l, u) };
+        match res {
+            Ok(()) => Ok(true),
+            Err(e) if e.is_resource_error() => Err(e),
+            Err(_) => { self.levels.rollback(mark); Ok(false) }
         }
     }
     // Two successors leave their predecessors to compare. Those come back to
@@ -2262,10 +2312,9 @@ impl Arena {
                 Ok(None)
             }
             (Zero, Lit(0)) | (Lit(0), Zero) => Ok(None),
-            // `()` is the only value of `Unit`. Whether that is the type of the
-            // other side isn't known here, so the kernel has the last word.
-            (Triv(_), _) if !module.certain.get() && self.stuck(module, b) => { module.presumed.set(true); Ok(None) }
-            (_, Triv(_)) if !module.certain.get() && self.stuck(module, a) => { module.presumed.set(true); Ok(None) }
+            // `()` is the only value of `Unit`.
+            (Triv(l), _) if self.stuck(module, b) && self.is_unit(module, b, l, d)? => Ok(None),
+            (_, Triv(l)) if self.stuck(module, a) && self.is_unit(module, a, l, d)? => Ok(None),
             _ => Err("type mismatch".into()),
         }
     }

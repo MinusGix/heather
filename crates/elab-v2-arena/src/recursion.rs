@@ -228,11 +228,14 @@ impl Module {
 
     /// Whether the measure that is written for a member of a group is a number.
     fn is_number(&mut self, ast: &s::Ast<'_>, id: s::DeclId, scratch: &mut Scratch) -> Result<bool> {
-        match self.reads_measure(ast, id, scratch) {
+        let warnings = self.warnings.get_mut().len();
+        let result = match self.reads_measure(ast, id, scratch) {
             Ok(()) => Ok(true),
             Err(e) if e.message.starts_with(decreases::NO_NUMBER) => Ok(false),
             Err(e) => Err(e),
-        }
+        };
+        self.warnings.get_mut().truncate(warnings);
+        result
     }
 
     /// Elaborate a declaration in each way in which its recursion can end.
@@ -240,7 +243,10 @@ impl Module {
         if ast.needs_measure(root).is_some() { return self.with_measure(ast, root, accept, scratch, None) }
         if let Item::Mutual(ids) = &ast[root].kind.item && ast.is_recursion(root) && ids.iter().any(|&id| decreases::measure_for(ast, id).is_none()) {
             let ids = ids.clone();
-            if self.parameters_failed(ast, &ids)? { return Err("a parameter has an error".into()) }
+            let warnings = self.warnings.get_mut().len();
+            let failed = self.parameters_failed(ast, &ids);
+            self.warnings.get_mut().truncate(warnings);
+            if failed? { return Err("a parameter has an error".into()) }
             if ids.iter().all(|&id| decreases::measure_for(ast, id).is_none()) {
                 match self.elaborated(ast, root, accept, scratch) {
                     Err(e) if e.message == decreases::NO_MEASURE => {}

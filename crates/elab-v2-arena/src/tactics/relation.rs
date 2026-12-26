@@ -94,9 +94,9 @@ impl Elab<'_, '_> {
             Ok(proof) => return Ok(Some(proof)),
             Err(e) => e,
         };
-        match self.unfolding(&mut r, |el, r| el.ring_proof(r, left, right, args, d)) {
-            Some(Ok(proof)) => Ok(Some(proof)),
-            _ => Err(failed),
+        match self.unfolding(&mut r, |el, r| el.ring_proof(r, left, right, args, d)?) {
+            Some(proof) => Ok(Some(proof)),
+            None => Err(failed),
         }
     }
 
@@ -104,11 +104,8 @@ impl Elab<'_, '_> {
     /// that may be anything, so it gets only part of the steps.
     pub(super) fn unfolding<T>(&mut self, r: &mut Reader, f: impl FnOnce(&mut Self, &mut Reader) -> Result<T>) -> Option<T> {
         let limit = (self.a.levels.fuel / 8).min(1 << 20);
-        let kept = self.a.levels.fuel - limit;
-        self.a.levels.fuel = limit;
         r.start_over(true);
-        let second = self.tried(|el| f(el, r));
-        self.a.levels.fuel += kept;
+        let second = self.tried_bounded(limit, |el| f(el, r));
         r.forget();
         second.ok()?.ok()
     }

@@ -113,12 +113,6 @@ impl Module {
         let Ok(t) = a.proof(self, t, &mut HashMap::default(), 0) else { return "…".into() };
         Printer::new(self, &mut a, ast, names).show(t, LENGTH)
     }
-
-    fn is_arithmetic(&self, class: u32) -> bool {
-        const CLASSES: [&str; 12] = ["AddSemigroup", "AddMonoid", "AddCommMonoid", "AddGroup", "AddCommGroup", "Semiring",
-            "CommSemiring", "Ring", "CommRing", "OrderedAddCommGroup", "OrderedCommRing", "AddZero"];
-        self.families.get(&class).is_some_and(|f| f.class && CLASSES.contains(&f.owner.rsplit("::").next().unwrap()))
-    }
 }
 
 impl Elab<'_, '_> {
@@ -160,13 +154,16 @@ impl Elab<'_, '_> {
     fn format_in(&mut self, t: E, names: Vec<String>, known: usize, length: usize) -> String { self.format_with(t, names, known, length, false) }
 
     fn format_with(&mut self, t: E, names: Vec<String>, known: usize, length: usize, tests: bool) -> String {
+        let outer = self.a.aside();
         let t = self.a.zonk(t).unwrap_or(t);
         let t = self.a.beta_inside(t, &mut HashMap::default(), 0).unwrap_or(t);
         let types = self.ctx.iter().take(known).map(|x| x.1).enumerate().collect();
         let signs = self.signs_shown();
         let mut printer = Printer::new(self.module, self.a, Some(self.ast), names);
         (printer.message, printer.types, printer.signs, printer.tests) = (true, types, signs, tests);
-        printer.show(t, length)
+        let out = printer.show(t, length);
+        self.a.end_aside(outer);
+        out
     }
 
     /// The sign of a relation, given as a function of two values.
@@ -305,11 +302,14 @@ pub(super) struct Printer<'a> {
     /// What [Printer::matches_part] found for `at.fst` and `at.snd`, with the types of the
     /// two and the place of `at`.
     halves: Vec<(usize, usize, [E; 2], E)>,
+    /// Unnamed proofs bound by `∀ x < n, …`, each with its scope slot and whether
+    /// it appeared outside a direct call argument position.
+    unnamed_proofs: Vec<(usize, bool)>,
 }
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, tests: false, tested: vec![], statement: false, in_full: false, halves: vec![] }
+        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, tests: false, tested: vec![], statement: false, in_full: false, halves: vec![], unnamed_proofs: vec![] }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -394,7 +394,11 @@ impl<'a> Printer<'a> {
         let node = self.a.get(t);
         let text = match node {
             Var(i) => {
-                let name = self.scope.len().checked_sub(i as usize + 1).map(|at| self.scope[at].clone());
+                let at = self.scope.len().checked_sub(i as usize + 1);
+                if let Some(slot) = at && let Some(entry) = self.unnamed_proofs.iter_mut().find(|e| e.0 == slot) {
+                    entry.1 = true;
+                }
+                let name = at.map(|at| self.scope[at].clone());
                 self.write(name.unwrap_or_else(|| format!("@{i}")))
             }
             Nat => self.write("Nat"),
@@ -603,25 +607,24 @@ impl<'a> Printer<'a> {
     /// `body`, where `Var(0)` is a proof of `test` that has no name in the
     /// notation around it. As an argument it is `_`, which finds it again. There
     /// is no text if it is written in another place.
-    fn knowing(&mut self, test: E, body: E, power: u8) -> Option<String> {
+    fn knowing(&mut self, _test: E, body: E, power: u8) -> Option<String> {
         if !self.mentions(body, 0) {
             self.scope.push("_".into());
             return Some(self.term(body, power, false))
         }
-        let h = self.bind(None, test, true);
-        // What finds it also finds it in bars.
-        let text = self.term(body, power, false).replace(&format!("Squash::mk({h})"), &h);
-        let part = |c: char| c == '?' || heather_syntax_v2::in_name(c);
-        let (mut out, mut rest) = (String::new(), text.as_str());
-        while let Some(at) = rest.find(&h) {
-            let (before, after) = (&rest[..at], &rest[at + h.len()..]);
-            let whole = !before.ends_with(part) && !after.starts_with(part) && !(before.is_empty() && out.ends_with(part));
-            if whole && !((before.ends_with('(') || before.ends_with(", ")) && (after.starts_with(')') || after.starts_with(','))) { return None }
-            out += before;
-            out += if whole { "_" } else { &h };
-            rest = after;
-        }
-        Some(out + rest)
+        let at = self.scope.len();
+        self.scope.push("_".into());
+        self.unnamed_proofs.push((at, false));
+        let text = self.term(body, power, false);
+        let escaped = self.unnamed_proofs.pop().is_some_and(|e| e.1);
+        (!escaped).then_some(text)
+    }
+
+    fn is_unnamed_proof(&self, x: E) -> bool {
+        if self.full || self.unnamed_proofs.is_empty() { return false }
+        let x = match self.a.get(x) { MkSquash(_, inner) => inner, _ => x };
+        let Var(i) = self.a.get(x) else { return false };
+        self.scope.len().checked_sub(i as usize + 1).is_some_and(|at| self.unnamed_proofs.iter().any(|e| e.0 == at))
     }
 
     fn arrow(&mut self, t: E, a: E, b: E) -> (u8, String) {
@@ -961,7 +964,7 @@ impl<'a> Printer<'a> {
         if let &[(x, true)] = args && let Some(sign) = self.sign(x) { return format!("{head}({sign})") }
         // Any proof in bars does as well as another. Whoever reads a statement again needs one that is found.
         let hidden = |p: &Self, x| !p.full && !p.statement && !matches!(p.a.get(p.a.solved(x)), Meta(_)) && p.a.in_bars(p.m, x);
-        let args: Vec<_> = args.iter().map(|&(x, known)| if hidden(self, x) { "_".into() } else { self.value(x, 0, known) }).collect();
+        let args: Vec<_> = args.iter().map(|&(x, known)| if hidden(self, x) || self.is_unnamed_proof(x) { "_".into() } else { self.value(x, 0, known) }).collect();
         format!("{head}({})", args.join(", "))
     }
 
@@ -1018,13 +1021,13 @@ impl<'a> Printer<'a> {
             return format!("({}, {})", self.value(args[x], 0, first), self.value(args[y], 0, second))
         }
         // In `if h: x < y { … }` the source writes `h` for the claim, and the term has this for it.
-        if let [.., e] = args[..] && let Var(i) = self.a.get(e) && self.scope.len().checked_sub(1 + i as usize).is_some_and(|at| self.tested.contains(&at))
+        if !self.full && let [.., e] = args[..] && let Var(i) = self.a.get(e) && self.scope.len().checked_sub(1 + i as usize).is_some_and(|at| self.tested.contains(&at))
             && ["Condition::yes", "Condition::no"].iter().any(|name| self.is(id, "std::core::condition", name))
         {
             return self.term(e, ATOM, true)
         }
         // The state of a loop is its variables, and Heather finds the proof of what it keeps.
-        if let [_, _, now, _] = args[..] && self.m.built_by(id).is_some_and(|of| Some(of) == self.m.library("std::core::loop", "Loop::KeptState")) {
+        if !self.full && let [_, _, now, _] = args[..] && self.m.built_by(id).is_some_and(|of| Some(of) == self.m.library("std::core::loop", "Loop::KeptState")) {
             return self.value(now, ATOM, true)
         }
         let levels = self.at_levels(id, ls, args.len(), known);
@@ -1267,15 +1270,7 @@ impl<'a> Printer<'a> {
                 && let Some(("-", y)) = self.operation(given[1]) && let [y] = y[..] { return Some(("-", vec![given[0], y])) }
             return Some((op, given))
         }
-        // For `Nat` the operators mean the functions above.
-        if !m.is_arithmetic(class) || self.a.get(*args.first()?) == Nat { return None }
-        let (op, n, kind) = match field.as_str() {
-            "add" => ("+", 2, Some(Binary::Add)), "mul" => ("*", 2, Some(Binary::Mul)), "sub" => ("-", 2, Some(Binary::Sub)),
-            "le" => ("<=", 2, Some(Binary::Le)), "lt" => ("<", 2, Some(Binary::Lt)), "neg" => ("-", 1, None),
-            "zero" => ("0", 0, None), "one" => ("1", 0, None),
-            _ => return None,
-        };
-        (given.len() == n && kind.is_none_or(plain)).then_some((op, given))
+        None
     }
 
     /// What the instances of the operator classes say.
@@ -2243,7 +2238,9 @@ impl<'a> Printer<'a> {
 
     /// Whether this is the field `bit` of `Decide`.
     fn is_answer(&self, id: u32) -> bool {
-        self.m.projection(id).is_some_and(|(class, field)| { let f = &self.m.families[&class]; f.owner == "Decide" && f.projections[field] == "bit" })
+        self.m.projection(id).is_some_and(|(class, field)| {
+            Some(class) == self.m.library("std::core::bool", "Decide") && self.m.families[&class].projections[field] == "bit"
+        })
     }
 
     // Find the instance that answers with this bit, and what it decides.
@@ -2251,7 +2248,7 @@ impl<'a> Printer<'a> {
         let m = self.m;
         if let (Global(id, _), args) = self.a.head_args(bit) && let [claim, _] = args[..] && self.is_answer(id) { return Some(claim) }
         if !matches!(self.a.head_of(bit), Global(..)) { return None }
-        let class = *self.decide.get_or_insert_with(|| m.families.iter().find(|(_, f)| f.class && f.owner == "Decide").map(|(&id, _)| id));
+        let class = *self.decide.get_or_insert_with(|| m.library("std::core::bool", "Decide").filter(|id| m.families.get(id).is_some_and(|f| f.class)));
         let ids: Vec<_> = m.instances.candidates(vec![instance::Head::Global(class?), instance::Head::Any]).map(|x| x.0).filter(|&id| m.knows(id)).collect();
         for id in ids {
             let Some(&Some(body)) = m.definitions.get(id as usize) else { continue };
@@ -2280,9 +2277,12 @@ impl<'a> Printer<'a> {
         self.matches_part(pattern, t, found) && self.join_halves(found, false)
     }
 
-    /// `Squash::recover` up to its proof.
-    fn is_recovered(&self, f: E) -> bool {
-        matches!(self.a.head_args(f), (Global(id, _), args) if args.len() == 2 && Some(id) == self.m.library("std::core::bool", "Squash::recover"))
+    /// The proposition of `Squash::recover` up to its proof.
+    fn recovered(&self, f: E) -> Option<E> {
+        match self.a.head_args(f) {
+            (Global(id, _), args) if let [prop, _] = args[..] && Some(id) == self.m.library("std::core::bool", "Squash::recover") => Some(prop),
+            _ => None,
+        }
     }
 
     fn matches_part(&mut self, pattern: E, t: E, found: &mut [Option<E>]) -> bool {
@@ -2306,15 +2306,20 @@ impl<'a> Printer<'a> {
             // The place of an index, whatever says what it counts.
             (App(f, x), _) if let Var(i) = self.a.get(x) && let (Global(id, _), of) = self.a.head_args(f)
                 && let [_, of] = of[..] && let Var(_) = self.a.get(of)
-                && self.m.projection(id).is_some_and(|(class, _)| self.m.families[&class].owner == "Operator::Position") => {
+                && self.m.projection(id).is_some_and(|(class, _)| Some(class) == self.m.library(operators::HOME, "Operator::Position")) => {
                 let i = found.len() - 1 - i as usize;
-                found[i] = Some(t);
-                true
+                match found[i] {
+                    Some(old) => self.same(old, t),
+                    None => { found[i] = Some(t); true }
+                }
             }
             // Any proof in bars is as good as another, and so is one that comes out of them.
             (App(f, x), App(g, y)) if self.a.call_takes_bars(self.m, f) => {
-                let recovered = self.is_recovered(f) && self.is_recovered(g);
-                if !recovered && !self.matches_part(f, g, found) { return false }
+                let head_ok = match (self.recovered(f), self.recovered(g)) {
+                    (Some(p), Some(q)) => self.matches_part(p, q, found),
+                    _ => self.matches_part(f, g, found),
+                };
+                if !head_ok { return false }
                 let before = found.to_vec();
                 if !self.matches_part(x, y, found) { found.copy_from_slice(&before); }
                 true
@@ -2385,5 +2390,244 @@ impl Arena {
         }
         memo.insert(x, y);
         Ok(y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load(src: &str) -> Module {
+        let ast = s::parse_file(src);
+        let mut module = Module::default();
+        module.extend(&ast).unwrap();
+        module
+    }
+
+    fn ctor(m: &Module, name: &str) -> u32 {
+        let family = m.lookup(name).unwrap_or_else(|| panic!("missing family {name}"));
+        m.families[&family].constructor().unwrap()
+    }
+
+    fn proj(m: &Module, owner: &str, field: &str) -> u32 {
+        let family = m.lookup(owner).unwrap_or_else(|| panic!("missing family {owner}"));
+        let f = &m.families[&family];
+        let i = f.projections.iter().position(|p| p == field).unwrap_or_else(|| panic!("missing field {owner}::{field}"));
+        family + if f.co { 1 } else { 2 } + i as u32
+    }
+
+    #[test]
+    fn matches_part_checks_squash_recover_proposition() {
+        let m = load("
+            axiom P: Sort;
+            axiom Q: Sort;
+            axiom Decide(A: Sort): Sort;
+            axiom dp1: Decide(P);
+            axiom dp2: Decide(P);
+            axiom dq: Decide(Q);
+            axiom hp: Squash(P);
+            axiom hq: Squash(Q);
+            namespace Squash {
+                axiom recover(A: Sort, d: Decide(A), h: Squash(A)): A;
+            }
+        ");
+        let mut a = Arena::default();
+        a.reset();
+        let recover = a.put(Global(m.lookup("Squash::recover").unwrap(), 0)).unwrap();
+        let p = a.put(Global(m.lookup("P").unwrap(), 0)).unwrap();
+        let q = a.put(Global(m.lookup("Q").unwrap(), 0)).unwrap();
+        let dp1 = a.put(Global(m.lookup("dp1").unwrap(), 0)).unwrap();
+        let dp2 = a.put(Global(m.lookup("dp2").unwrap(), 0)).unwrap();
+        let dq = a.put(Global(m.lookup("dq").unwrap(), 0)).unwrap();
+        let hp = a.put(Global(m.lookup("hp").unwrap(), 0)).unwrap();
+        let hq = a.put(Global(m.lookup("hq").unwrap(), 0)).unwrap();
+
+        let rec_p1 = a.apply(recover, &[p, dp1, hp]).unwrap();
+        let rec_p2 = a.apply(recover, &[p, dp2, hq]).unwrap();
+        let rec_q = a.apply(recover, &[q, dq, hq]).unwrap();
+        let mut printer = Printer::new(&m, &mut a, None, vec![]);
+
+        // Sanity-check that `recovered()` actually fires on `App(f, _)` (`f` has 2 args).
+        let App(f_p1, _) = printer.a.get(rec_p1) else { unreachable!() };
+        assert_eq!(printer.recovered(f_p1), Some(p));
+
+        // Same proposition matches even when the Decide instance and inner squash proof differ;
+        // different propositions must NOT match.
+        let mut found = vec![];
+        assert!(printer.matches_part(rec_p1, rec_p2, &mut found));
+        assert!(!printer.matches_part(rec_p1, rec_q, &mut found));
+    }
+
+    #[test]
+    fn matches_part_operator_position_checks_repeat_capture() {
+        let m = load("
+            namespace Operator {
+                class Position<A> {
+                    position: A -> Nat,
+                }
+            }
+            axiom pair(x: Nat, y: Nat): Nat;
+        ");
+        let mut a = Arena::default();
+        a.reset();
+        let pos = a.put(Global(proj(&m, "Operator::Position", "position"), 0)).unwrap();
+        let pair = a.put(Global(m.lookup("pair").unwrap(), 0)).unwrap();
+        let inst = a.put(Var(1)).unwrap();
+        let idx = a.put(Var(0)).unwrap();
+        let pos_idx = a.apply(pos, &[E::NAT, inst, idx]).unwrap();
+        let pattern = a.apply(pair, &[pos_idx, pos_idx]).unwrap();
+
+        let one = a.put(Lit(1)).unwrap();
+        let two = a.put(Lit(2)).unwrap();
+        let same_pair = a.apply(pair, &[one, one]).unwrap();
+        let diff_pair = a.apply(pair, &[one, two]).unwrap();
+
+        let mut printer = Printer::new(&m, &mut a, None, vec![]);
+        let mut found = vec![None, None];
+        assert!(printer.matches_part(pattern, same_pair, &mut found));
+        assert_eq!(found[1], Some(one));
+
+        let mut found = vec![None, None];
+        assert!(!printer.matches_part(pattern, diff_pair, &mut found));
+        assert_eq!(found[1], Some(one), "conflicting second capture must not overwrite the first");
+    }
+
+    #[test]
+    fn full_mode_preserves_kept_state_and_condition_wrappers() {
+        let m = load("
+            inductive Bool { false, true }
+            namespace Condition {
+                axiom yes(P: Sort, b: Bool, h: b == true): P;
+            }
+            namespace Loop {
+                struct KeptState<S>(inv: S -> Sort) {
+                    now: S,
+                    ok: inv(now),
+                }
+            }
+            axiom inv: Nat -> Sort;
+            axiom ok: inv(0);
+            axiom flag: Bool;
+            axiom P: Sort;
+        ");
+        let mut a = Arena::default();
+        a.reset();
+        let zero = a.put(Zero).unwrap();
+        let inv = a.put(Global(m.lookup("inv").unwrap(), 0)).unwrap();
+        let ok = a.put(Global(m.lookup("ok").unwrap(), 0)).unwrap();
+        let mk = a.put(Global(ctor(&m, "Loop::KeptState"), 0)).unwrap();
+        let now = a.put(Global(proj(&m, "Loop::KeptState", "now"), 0)).unwrap();
+        let state = a.apply(mk, &[E::NAT, inv, zero, ok]).unwrap();
+        let projected = a.apply(now, &[E::NAT, inv, state]).unwrap();
+
+        let short_mk = Printer::new(&m, &mut a, None, vec![]).show(state, LENGTH);
+        let full_mk = {
+            let mut p = Printer::new(&m, &mut a, None, vec![]);
+            p.full = true;
+            p.show(state, LENGTH)
+        };
+        assert_eq!(short_mk, "0");
+        assert!(full_mk.contains("Loop::KeptState::mk"), "full mode stripped KeptState::mk: {full_mk}");
+
+        let short_now = Printer::new(&m, &mut a, None, vec![]).show(projected, LENGTH);
+        let full_now = {
+            let mut p = Printer::new(&m, &mut a, None, vec![]);
+            p.full = true;
+            p.show(projected, LENGTH)
+        };
+        assert_eq!(short_now, "0");
+        assert!(full_now.contains("Loop::KeptState::mk") && full_now.ends_with(".now"), "full mode stripped KeptState::now: {full_now}");
+
+        let yes = a.put(Global(m.lookup("Condition::yes").unwrap(), 0)).unwrap();
+        let prop = a.put(Global(m.lookup("P").unwrap(), 0)).unwrap();
+        let flag = a.put(Global(m.lookup("flag").unwrap(), 0)).unwrap();
+        let h_var = a.put(Var(0)).unwrap();
+        let cond_yes = a.apply(yes, &[prop, flag, h_var]).unwrap();
+
+        let short_yes = {
+            let mut p = Printer::new(&m, &mut a, None, vec!["h".into()]);
+            p.tested.push(0);
+            p.show(cond_yes, LENGTH)
+        };
+        let full_yes = {
+            let mut p = Printer::new(&m, &mut a, None, vec!["h".into()]);
+            p.tested.push(0);
+            p.full = true;
+            p.show(cond_yes, LENGTH)
+        };
+        assert_eq!(short_yes, "h");
+        assert!(full_yes.contains("Condition::yes"), "full mode stripped Condition::yes: {full_yes}");
+    }
+
+    #[test]
+    fn knowing_does_not_corrupt_string_literals() {
+        let m = load("
+            struct Char { code: Nat, ok: Squash(Unit) }
+            inductive List<A> { Nil, Cons(head: A, tail: List<A>) }
+            struct String { chars: List<Char> }
+            axiom P: Sort;
+            axiom use_both(s: String, h: P): Nat;
+            axiom wrap(p: P): P;
+        ");
+        let mut a = Arena::default();
+        a.reset();
+        let list_id = m.lookup("List").unwrap();
+        let mk_char = a.put(Global(ctor(&m, "Char"), 0)).unwrap();
+        let nil = a.put(Global(m.families[&list_id].named_constructor("Nil").unwrap(), 0)).unwrap();
+        let cons = a.put(Global(m.families[&list_id].named_constructor("Cons").unwrap(), 0)).unwrap();
+        let mk_str = a.put(Global(ctor(&m, "String"), 0)).unwrap();
+        let char_ty = a.put(Global(m.lookup("Char").unwrap(), 0)).unwrap();
+        let unit = a.put(Unit(0)).unwrap();
+        let triv = a.put(Triv(0)).unwrap();
+        let sq_triv = a.put(MkSquash(unit, triv)).unwrap();
+        let mut list = a.apply(nil, &[char_ty]).unwrap();
+        for ch in "a(h)b Squash::mk(h)".chars().rev() {
+            let code = a.put(Lit(ch as u64)).unwrap();
+            let c = a.apply(mk_char, &[code, sq_triv]).unwrap();
+            list = a.apply(cons, &[char_ty, c, list]).unwrap();
+        }
+        let lit = a.apply(mk_str, &[list]).unwrap();
+        let use_both = a.put(Global(m.lookup("use_both").unwrap(), 0)).unwrap();
+        let p = a.put(Global(m.lookup("P").unwrap(), 0)).unwrap();
+        let h = a.put(Var(0)).unwrap();
+        let call = a.apply(use_both, &[lit, h]).unwrap();
+
+        let mut printer = Printer::new(&m, &mut a, None, vec![]);
+        (printer.left, printer.max) = (LENGTH, k::nesting::limit());
+        let printed = printer.knowing(p, call, 0).expect("direct argument proof should print as `_`");
+        assert_eq!(printed, "use_both(\"a(h)b Squash::mk(h)\", _)");
+
+        // When the unnamed proof escapes outside a direct argument (e.g. a tuple), `knowing` refuses.
+        let tuple = a.put(Pair(E::NAT, h, lit)).unwrap();
+        let mut printer = Printer::new(&m, &mut a, None, vec![]);
+        (printer.left, printer.max) = (LENGTH, k::nesting::limit());
+        assert_eq!(printer.knowing(p, tuple, 0), None);
+    }
+
+    #[test]
+    fn undeclared_ring_class_is_not_printed_as_operators() {
+        let m = load("
+            class Ring<A> {
+                zero: A,
+                add: A -> A -> A,
+            }
+            axiom T: Sort;
+            axiom inst: Ring<T>;
+            axiom x: T;
+        ");
+        let mut a = Arena::default();
+        a.reset();
+        let add = a.put(Global(proj(&m, "Ring", "add"), 0)).unwrap();
+        let zero = a.put(Global(proj(&m, "Ring", "zero"), 0)).unwrap();
+        let t = a.put(Global(m.lookup("T").unwrap(), 0)).unwrap();
+        let inst = a.put(Global(m.lookup("inst").unwrap(), 0)).unwrap();
+        let x = a.put(Global(m.lookup("x").unwrap(), 0)).unwrap();
+        let sum = a.apply(add, &[t, inst, x, x]).unwrap();
+        let z = a.apply(zero, &[t, inst]).unwrap();
+
+        let sum_text = Printer::new(&m, &mut a, None, vec![]).show(sum, LENGTH);
+        let zero_text = Printer::new(&m, &mut a, None, vec![]).show(z, LENGTH);
+        assert!(!sum_text.contains('+'), "Ring::add without `as +` printed as `+`: {sum_text}");
+        assert_ne!(zero_text, "0", "Ring::zero without `as 0` printed as `0`: {zero_text}");
     }
 }

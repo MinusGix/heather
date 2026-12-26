@@ -15,7 +15,7 @@ use k1_arena::Tag;
 pub(super) const UP: &str = "↑";
 
 /// What tells one type from another here: its name, without what it is applied to.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Kind { Nat, Of(u32), Any }
 
 impl Module {
@@ -82,12 +82,33 @@ impl Module {
     pub(super) fn ways(&self, from: Kind, to: Kind) -> Vec<Vec<u32>> {
         let casts = self.casts();
         for wanted in [to, Kind::Any] {
+            let mut visited = heather_k1::hash::HashSet::default();
             let mut ways = vec![(from, vec![])];
-            // No type is worth coming back to, so this many are enough.
-            for _ in 0..casts.len() {
-                ways = ways.iter().flat_map(|(at, way)| casts.iter().filter(|s| s.1 == *at).map(|s| (s.2, [&way[..], &[s.0]].concat()))).collect();
-                let found: Vec<_> = ways.iter().filter(|w| w.0 == wanted).map(|w| w.1.clone()).collect();
+            while !ways.is_empty() {
+                let mut found = vec![];
+                let mut next = vec![];
+                let mut seen: HashMap<Kind, usize> = HashMap::default();
+                for (at, way) in &ways {
+                    for &(id, src, dst) in &casts {
+                        if src != *at { continue }
+                        if dst == wanted {
+                            let mut path = way.clone();
+                            path.push(id);
+                            found.push(path);
+                        } else if dst != from && !visited.contains(&dst) {
+                            let count = seen.entry(dst).or_insert(0);
+                            if *count < 4 {
+                                *count += 1;
+                                let mut path = way.clone();
+                                path.push(id);
+                                next.push((dst, path));
+                            }
+                        }
+                    }
+                }
                 if !found.is_empty() { return found }
+                visited.extend(seen.keys().copied());
+                ways = next;
             }
         }
         vec![]
@@ -190,7 +211,6 @@ impl Elab<'_, '_> {
             return Err(tactics::err(format!("`↑` needs to know what it starts from, and the type here is `{source}`")).at(self.ast[x].span))
         }
         if self.tried(|el| el.a.attempt(el.module, from, t, true))?.is_ok() {
-            if t == E::NAT { return Err(self.nowhere(i)) }
             let ty = self.format_local(t, self.ctx.len());
             return Err(tactics::err(format!("this has the type `{ty}` already, so there is nothing for `↑` to do")).at(self.ast[i].span))
         }

@@ -15,6 +15,7 @@ impl Module {
     /// `Nat::`, and elaborate the text again there. Nothing is published.
     pub fn read_back(&mut self, id: u32, scope: &str) -> std::result::Result<ReadBack, Error> {
         let before = std::mem::replace(&mut self.scope, scope.to_owned());
+        let warnings = self.warnings.get_mut().len();
         // A proof by order tactics also decides what `+` means in its statement.
         let ordered = self.is_ordered(id).map_err(|e| *e)?;
         if let Some(state) = &mut self.tactics { state.use_order = ordered; }
@@ -35,6 +36,7 @@ impl Module {
             });
             ReadBack { text, problem }
         });
+        self.warnings.get_mut().truncate(warnings);
         self.scope = before;
         if let Some(state) = &mut self.tactics { state.use_order = false; }
         result.map_err(|e| *e)

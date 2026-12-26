@@ -243,7 +243,7 @@ impl Elab<'_, '_> {
                 if !el.search(&mut first)? { return Ok(None) }
                 Ok(Some((el.outcome(&first)?, first.picked.iter().any(Option::is_some))))
             })??;
-            if let Some(e) = first.again { return Err(e) }
+            if let Some(e) = first.again { self.module.asked.set(true); return Err(e) }
             let Some((outcome, chosen)) = found else { return Ok(Found::None(first.failed)) };
             if !chosen { return Ok(Found::One) }
             let mut second = Search { other: Some(outcome), ..start() };
@@ -253,10 +253,11 @@ impl Elab<'_, '_> {
                     return Ok(Found::Many(i, a, b))
                 }
             }
+            if let Some(e) = second.again { self.module.asked.set(true); return Err(e) }
             first = start();
         }
         let found = self.search(&mut first)?;
-        if let Some(e) = first.again { return Err(e) }
+        if let Some(e) = first.again { self.module.asked.set(true); return Err(e) }
         Ok(if found { Found::One } else { Found::None(first.failed) })
     }
 
@@ -266,8 +267,8 @@ impl Elab<'_, '_> {
         let (mut out, mut memo) = (vec![], HashMap::default());
         for x in s.open {
             *self.ctx = x.ctx.clone();
-            let proves = !x.proof && self.is_statement(x)?;
-            for (term, shows) in [(x.ty, s.stated || proves), (x.hole, !x.proof && !proves)] {
+            let stmt = self.is_statement(x)?;
+            for (term, shows) in [(x.ty, s.stated || (!x.proof && stmt)), (x.hole, (!x.proof || s.stated) && !stmt)] {
                 if !shows { continue }
                 let term = self.a.zonk(term)?;
                 out.push(self.a.fingerprint(term, &mut memo, 0)?);
@@ -439,21 +440,26 @@ impl Elab<'_, '_> {
     }
 
     /// Whether to look for a proof of this. A type that mentions no value, like
-    /// `List(A)`, is that of data. In a function that also goes for one that
-    /// says less than what it contains, like `Vec(A, n)`.
+    /// `List(A)`, is that of data, and so is one that says less than what it
+    /// contains, like `BitVec(8)` or `Array<Nat, 3>`. In a theorem `∃` is a
+    /// proposition; in a function it holds an answer.
     pub(super) fn is_statement(&mut self, x: &Unfilled) -> Result<bool> {
         let ty = self.a.zonk(x.ty)?;
-        Ok(self.says_something(ty)? && (x.proof || !self.holds_data(ty, &mut vec![], 0)?))
+        Ok(self.says_something(ty)? && !self.holds_data_in(ty, x.proof, 0, &mut vec![], 0)?)
     }
 
     /// Whether a type of this context mentions a value.
     pub(super) fn says_something(&mut self, ty: E) -> Result<bool> {
+        self.says_something_at(ty, 0)
+    }
+
+    fn says_something_at(&mut self, ty: E, initial: u32) -> Result<bool> {
         // `Void` is only a name for the empty type.
         if let Global(..) = self.a.get(ty) {
             let shape = self.a.whnf(self.module, ty, 0)?;
             if matches!(self.a.get(shape), Empty(_)) { return Ok(true) }
         }
-        let mut todo = vec![(ty, 0)];
+        let mut todo = vec![(ty, initial)];
         let mut first = true;
         while let Some((x, depth)) = todo.pop() {
             self.a.tick(0)?;
@@ -462,8 +468,8 @@ impl Elab<'_, '_> {
                 Sort(_) | Nat | Unit(_) => {}
                 Var(i) if i < depth => {}
                 Var(i) => {
-                    let of = self.ctx[self.ctx.len() - 1 - (i - depth) as usize].1;
-                    if !first && !self.is_sort(of)? { return Ok(true) }
+                    let Some(entry) = self.ctx.len().checked_sub(1 + (i - depth) as usize).and_then(|at| self.ctx.get(at)) else { return Ok(false) };
+                    if !first && !self.is_sort(entry.1)? { return Ok(true) }
                 }
                 Meta(m) => {
                     let of = self.a.meta_type(m);
@@ -498,50 +504,74 @@ impl Elab<'_, '_> {
 
     /// Whether a value tells more than its type does.
     pub(super) fn holds_data(&mut self, ty: E, families: &mut Vec<u32>, d: usize) -> Result<bool> {
+        self.holds_data_in(ty, false, 0, families, d)
+    }
+
+    fn holds_data_in(&mut self, ty: E, allow_exists: bool, depth: u32, families: &mut Vec<u32>, d: usize) -> Result<bool> {
         self.a.tick(d)?;
         let orders = self.orders();
         let ty = self.a.expose(self.module, ty, &|id| orders.contains(&id), d)?;
         let (head, args) = self.a.head_args(ty);
         Ok(match head {
             Id(..) | SEq(..) | Empty(_) | Unit(_) | Squash(_) | Meta(_) => false,
-            Pi(_, rest) => self.holds_data(rest, families, d + 1)?,
+            Pi(_, rest) => self.holds_data_in(rest, allow_exists, depth + 1, families, d + 1)?,
             Var(_) => args.is_empty(),
             Global(id, _) if orders.contains(&id) => false,
+            Global(id, _) if allow_exists && self.module.library("std::core::logic", "Exists") == Some(id) => false,
             Global(id, ls) => {
                 let Some(f) = self.module.families.get(&id) else { return Ok(false) };
                 if families.contains(&id) { return Ok(false) }
                 if f.co { return Ok(true) }
-                families.push(id);
-                for ctor in f.constructors() {
-                    let mut rest = self.a.fields(self.module, ctor, ls, &args[..args.len().min(f.params.len())])?;
-                    let mut data = vec![];
-                    while let Pi(field, next) = self.a.get(rest) {
-                        data.push(self.holds_data(field, families, d + 1)?);
-                        rest = next;
-                    }
-                    // What the type mentions, it tells.
-                    let n = data.len();
-                    for (i, _) in data.into_iter().enumerate().filter(|x| x.1) {
-                        if !self.a.depends_on(rest, (n - 1 - i) as u32, d)? { return Ok(true) }
-                    }
+                let is_or = self.module.library("std::core::logic", "Or") == Some(id);
+                if f.constructor_count() > 1 && ((f.indices == 0 && !is_or) || !self.says_something_at(ty, depth)?) {
+                    return Ok(true)
                 }
-                false
+                families.push(id);
+                let res: Result<bool> = (|| {
+                    for ctor in f.constructors() {
+                        let mut rest = self.a.fields(self.module, ctor, ls, &args[..args.len().min(f.params.len())])?;
+                        let mut data = vec![];
+                        let mut field_depth = depth;
+                        while let Pi(field, next) = self.a.get(rest) {
+                            data.push(self.holds_data_in(field, allow_exists, field_depth, families, d + 1)?);
+                            field_depth += 1;
+                            rest = next;
+                        }
+                        // What the type mentions, it tells.
+                        let n = data.len();
+                        for (i, _) in data.into_iter().enumerate().filter(|x| x.1) {
+                            if !self.a.depends_on(rest, (n - 1 - i) as u32, d)? { return Ok(true) }
+                        }
+                    }
+                    Ok(false)
+                })();
+                families.pop();
+                res?
             }
             _ => true,
         })
     }
 
     /// Whether the arguments of a call are only there to prove something.
-    pub(super) fn proves(&self, id: u32) -> bool {
+    pub(super) fn proves(&mut self, id: u32) -> bool {
         if self.module.observations.contains_key(&id) || self.module.families.contains_key(&id) || self.module.built_by(id).is_some() {
             return self.proving
         }
-        !matches!(self.module.definitions.get(id as usize), Some(Some(_)))
+        if matches!(self.module.definitions.get(id as usize), Some(Some(_))) { return false }
+        // An opaque declaration whose result holds data (e.g. an axiom returning Nat, u8, Bool, or Type)
+        // is not a theorem.
+        let Ok(decl_ty) = self.module.db.borrow().decl_type(id) else { return true };
+        let outer = self.a.aside();
+        let data = self.a.import(self.module, decl_ty, 0, 0)
+            .and_then(|ty| self.holds_data_in(ty, true, 0, &mut vec![], 0))
+            .unwrap_or(false);
+        self.a.end_aside(outer);
+        !data
     }
 
     /// Whether what is left of a call's type ends in a type of data, like that
     /// of `K.inv(x, _)`.
-    pub(super) fn gives_data(&self, Rest { mut rest, mut given }: Rest<'_>) -> bool {
+    pub(super) fn gives_data(&mut self, Rest { mut rest, mut given }: Rest<'_>) -> bool {
         let mut binders = 1;
         loop {
             rest = self.a.solved(rest);
@@ -550,7 +580,7 @@ impl Elab<'_, '_> {
                 // One of the arguments before.
                 Var(i) if i >= binders && let Some(&arg) = given.iter().rev().nth((i - binders) as usize) => (rest, given) = (arg, &[]),
                 Nat | Sort(_) | Var(_) => return true,
-                _ => return false,
+                _ => return self.holds_data_in(rest, true, binders - 1, &mut vec![], 0).unwrap_or(false),
             }
         }
     }
@@ -566,7 +596,7 @@ impl Elab<'_, '_> {
         let shape = self.a.whnf(self.module, goal, d)?;
         if self.a.open_head(shape) { return Ok((x, ty)) }
         let goal = self.a.zonk(goal)?;
-        if !self.says_something(goal)? { return Ok((x, ty)) }
+        if !self.says_something(goal)? || self.holds_data_in(goal, self.proving, 0, &mut vec![], 0)? { return Ok((x, ty)) }
         // A name can stand for a function too, so try that first.
         if matches!(self.a.get(shape), Pi(..)) && self.peeked(|el| Ok(el.equate(ty, goal).is_ok()))? { return Ok((x, ty)) }
         self.fill_rest(i, (x, ty), usize::MAX)
@@ -592,7 +622,8 @@ impl Elab<'_, '_> {
             let hole = self.implicit(dom)?;
             let tactic = tactics.and_then(|ps| ps.get(at)).and_then(|p| p.tactic.as_deref()).map(Rc::from);
             at += 1;
-            self.leave_open(i, dom, hole, proof, tactic);
+            let is_proof = proof && !self.gives_data(rest.into());
+            self.leave_open(i, dom, hole, is_proof, tactic);
             let name = self.label(head, at - 1);
             if let Some(left) = self.unfilled.last_mut().filter(|l| l.hole == hole) { left.name = name; }
             x = self.a.put(App(x, hole))?;

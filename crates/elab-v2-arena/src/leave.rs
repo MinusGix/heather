@@ -621,26 +621,28 @@ impl<'a> Elab<'a, '_> {
             if let Some(name) = self.ctx[level].0.take() { locals.push((level, name)) }
         }
         let (start, guesses, before) = (self.lets.len(), self.guessed.len(), self.left_slots());
-        match self.ast[rest.stmt].kind {
-            Stmt::Bind { value: from, .. } => {
-                let (v, t) = value.ok_or("expected a value")?;
-                let (v, t) = (self.a.zonk(v)?, self.a.zonk(t)?);
-                self.bound(rest.stmt, (v, t), rest.expected.is_some(), from, &mut slots);
+        let x = (|| -> Result<E> {
+            match self.ast[rest.stmt].kind {
+                Stmt::Bind { value: from, .. } => {
+                    let (v, t) = value.ok_or("expected a value")?;
+                    let (v, t) = (self.a.zonk(v)?, self.a.zonk(t)?);
+                    self.bound(rest.stmt, (v, t), rest.expected.is_some(), from, &mut slots);
+                }
+                Stmt::Assign(lhs, _) => {
+                    let place = self.place(lhs, &slots, d, true)?;
+                    self.give(&place, value.ok_or("expected a value")?.0, &mut slots, d)?;
+                }
+                _ => {}
             }
-            Stmt::Assign(lhs, _) => {
-                let place = self.place(lhs, &slots, d, true)?;
-                self.give(&place, value.ok_or("expected a value")?.0, &mut slots, d)?;
-            }
-            _ => {}
-        }
-        let x = self.sequence_of(rest.after, rest.tail, rest.then.as_ref(), goal, &Ending { slots, ..end.clone() }, d + 1)?;
+            self.sequence_of(rest.after, rest.tail, rest.then.as_ref(), goal, &Ending { slots, ..end.clone() }, d + 1)
+        })();
         self.put_back(before);
-        let x = self.closed_block(start, x, goal)?;
+        let result = x.and_then(|x| self.closed_block(start, x, goal));
         self.lets.truncate(start);
         self.guessed.truncate(guesses);
         for (id, name) in lets { self.lets[id].0 = Some(name) }
         for (level, name) in locals { self.ctx[level].0 = Some(name) }
-        Ok(x)
+        result
     }
 
     fn rest_wants_facts(&self, rest: &Rest<'a>) -> bool {

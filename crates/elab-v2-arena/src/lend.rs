@@ -1000,9 +1000,11 @@ impl<'a> Elab<'a, '_> {
     pub(super) fn halves(&mut self, x: E, y: E) -> Result<Option<E>> {
         let ((Global(i, _), xs), (Global(j, _), ys)) = (self.a.head_args(x), self.a.head_args(y)) else { return Ok(None) };
         let (Some(&of), Some(&same)) = (xs.last(), ys.last()) else { return Ok(None) };
-        let pair = i.checked_sub(2).and_then(|id| self.module.families.get(&id))
-            .is_some_and(|f| f.eta && f.projections == ["fst", "snd"] && xs.len() == f.params.len() + 1 && ys.len() == xs.len());
-        Ok((pair && j == i + 1 && self.a.same(of, same)?).then_some(of))
+        let Some((id, 0)) = self.module.projection(i) else { return Ok(None) };
+        let pair = Some(id) == self.module.library(PAIR, "Pair")
+            && self.module.projection(j) == Some((id, 1))
+            && self.module.families.get(&id).is_some_and(|f| f.eta && f.projections == ["fst", "snd"] && xs.len() == f.params.len() + 1 && ys.len() == xs.len());
+        Ok((pair && self.a.same(of, same)?).then_some(of))
     }
 
     // # Statements

@@ -615,16 +615,67 @@ impl Module {
             let mut candidate = Self::with_interning(true);
             candidate.grind.begin(ast, 0);
             candidate.producers.clone_from(&self.producers);
+            candidate.names.clone_from(&self.names);
+            candidate.scope.clone_from(&self.scope);
+            candidate.record_info = self.record_info;
+            candidate.holes = self.holes.is_some().then(Default::default);
+            candidate.stop = self.stop.clone();
+            candidate.format_on_demand = self.format_on_demand;
+            candidate.dry = self.dry;
+            candidate.explaining = self.explaining;
+            candidate.missing = self.missing.clone();
             let mut staged = vec![];
             let result = candidate.items(ast, &roots, &mut |d| staged.push(d), &mut scratch);
             self.steps += scratch.arena.levels.take_steps();
             candidate.steps = self.steps;
             if candidate.tactics.as_ref().is_some_and(|state| state.omega.is_some() || state.decreases.is_some()) {
+                let prev_told = self.told_less.get();
+                let prev_holes = self.holes.take().map(std::cell::RefCell::into_inner);
+                let prev_info = std::mem::take(self.info.get_mut());
+                let prev_warnings = std::mem::take(self.warnings.get_mut());
+                let prev_remarks = std::mem::take(self.remarks.get_mut());
                 *self = candidate;
+                self.told_less.set(self.told_less.get() || prev_told);
+                if let (Some(dst), Some(mut src)) = (&mut self.holes, prev_holes) {
+                    src.extend(std::mem::take(dst.get_mut()));
+                    *dst.get_mut() = src;
+                }
+                if !prev_info.is_empty() {
+                    let mut all = prev_info;
+                    all.extend(std::mem::take(self.info.get_mut()));
+                    *self.info.get_mut() = all;
+                }
+                if !prev_warnings.is_empty() {
+                    let mut all = prev_warnings;
+                    all.extend(std::mem::take(self.warnings.get_mut()));
+                    *self.warnings.get_mut() = all;
+                }
+                if !prev_remarks.is_empty() {
+                    let mut all = prev_remarks;
+                    all.extend(std::mem::take(self.remarks.get_mut()));
+                    *self.remarks.get_mut() = all;
+                }
+                if scratch.arena.small() && scratch.memo.capacity() <= 1024 && scratch.children.capacity() <= 1024 {
+                    self.scratch = Some(scratch);
+                }
                 staged.into_iter().for_each(accept);
                 return result.map_err(|e| *e);
             }
             if staged.is_empty() {
+                self.told_less.set(self.told_less.get() || candidate.told_less.get());
+                self.asked.set(self.asked.get() || candidate.asked.get());
+                if let (Some(dst), Some(src)) = (&mut self.holes, candidate.holes) { dst.get_mut().extend(src.into_inner()); }
+                self.info.get_mut().extend(candidate.info.into_inner());
+                self.warnings.get_mut().extend(candidate.warnings.into_inner());
+                self.remarks.get_mut().extend(candidate.remarks.into_inner());
+                let reads = candidate.reads.into_inner();
+                self.reads.get_mut().classes.extend(reads.classes);
+                self.reads.get_mut().tables.extend(reads.tables);
+                self.missing = candidate.missing;
+                self.names = candidate.names;
+                if scratch.arena.small() && scratch.memo.capacity() <= 1024 && scratch.children.capacity() <= 1024 {
+                    self.scratch = Some(scratch);
+                }
                 return result.map_err(|e| *e);
             }
             // Rebuild any accepted prefix in the original arena on failure.
@@ -832,10 +883,16 @@ impl Module {
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
     ) -> Result<()> {
-        if !trace::watched() { return self.item_now(ast, root, accept, scratch) }
-        let _whole = trace::span("the whole declaration", None, String::new);
-        let result = self.item_now(ast, root, accept, scratch);
-        if let Err(e) = &result { trace::annotate(e.message.to_string(), 0, trace::Outcome::Failed, 0) }
+        let warnings = self.warnings.get_mut().len();
+        let result = if !trace::watched() {
+            self.item_now(ast, root, accept, scratch)
+        } else {
+            let _whole = trace::span("the whole declaration", None, String::new);
+            let result = self.item_now(ast, root, accept, scratch);
+            if let Err(e) = &result { trace::annotate(e.message.to_string(), 0, trace::Outcome::Failed, 0) }
+            result
+        };
+        if result.is_err() { self.warnings.get_mut().truncate(warnings); }
         result
     }
     fn item_now(
@@ -1655,6 +1712,20 @@ impl<'a> Elab<'a, '_> {
         self.undoing(|x| x.is_err(), f)
     }
 
+    /// Run `f` with at most `limit` steps of fuel, rolling back on any failure
+    /// including running out of that slice of fuel.
+    fn tried_bounded<T>(&mut self, limit: usize, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
+        let limit = limit.min(self.a.levels.fuel);
+        let kept = self.a.levels.fuel - limit;
+        self.a.levels.fuel = limit;
+        let result = self.tried(f);
+        self.a.levels.fuel += kept;
+        match result {
+            Err(e) if kept > 0 && e.message == "fuel" && !self.a.levels.stop.as_ref().is_some_and(Stop::asked) => Ok(Err(e)),
+            other => other,
+        }
+    }
+
     /// [Self::tried], where a failure isn't the last word.
     fn first_tried<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
         let outer = std::mem::replace(&mut self.again, true);
@@ -1673,11 +1744,18 @@ impl<'a> Elab<'a, '_> {
     ) -> Result<std::result::Result<T, Box<Error>>> {
         let mark = self.a.mark();
         // `f` can take entries off these, as well as add some.
-        let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone(), self.targets.clone());
+        let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone(), self.targets.clone(), self.ordered.clone(), self.values.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len(), self.kept_at.len(), self.after.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len(), self.kept_at.len(), self.after.len(),
+            self.results.len(), self.points.len(), self.below.len(), self.symbols.len(), self.signs.len()];
+        let (recursive_parent, deep) = (self.recursive_parent, self.deep);
+        let had_read = self.read_before.borrow().is_some();
         let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
         let warnings = self.module.warnings.borrow().len();
+        let remarks = self.module.remarks.borrow().len();
+        let holes = self.module.holes.as_ref().map_or(0, |h| h.borrow().len());
+        let asked = self.module.asked.get();
+        let had_blamed = self.module.blamed.borrow().is_some();
         let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
         let result = f(self);
         let undone = undo(&result);
@@ -1685,9 +1763,9 @@ impl<'a> Elab<'a, '_> {
             let outcome = if result.is_err() { trace::Outcome::Failed } else if undone { trace::Outcome::Undone } else { trace::Outcome::Done };
             span.end(outcome, self.a.levels.steps() - steps);
         }
-        if result.as_ref().is_err_and(|e| e.is_resource_error()) { return result.map(Ok) }
-        if undone {
-            (self.pending, self.inferred, self.late, self.unfilled, self.guesses, self.targets) = kept;
+        let resource = result.as_ref().is_err_and(|e| e.is_resource_error());
+        if undone || resource {
+            (self.pending, self.inferred, self.late, self.unfilled, self.guesses, self.targets, self.ordered, self.values) = kept;
             self.ctx.truncate(sizes[0]);
             self.lets.truncate(sizes[1]);
             self.locals.truncate(sizes[2]);
@@ -1705,14 +1783,26 @@ impl<'a> Elab<'a, '_> {
             self.notes.truncate(sizes[14]);
             if let Some(w) = &mut *self.module.written.borrow_mut() { w.truncate(written); }
             self.module.warnings.borrow_mut().truncate(warnings);
+            self.module.remarks.borrow_mut().truncate(remarks);
+            if let Some(h) = &self.module.holes { h.borrow_mut().truncate(holes); }
+            if !result.as_ref().is_err_and(|e| e.wants_more()) { self.module.asked.set(asked); }
+            if !had_blamed { *self.module.blamed.borrow_mut() = None; }
             self.equations.truncate(sizes[15]);
             self.arms.truncate(sizes[16]);
             self.passed.truncate(sizes[17]);
             self.facts.truncate(sizes[18]);
             self.kept_at.truncate(sizes[19]);
             self.after.truncate(sizes[20]);
+            self.results.truncate(sizes[21]);
+            self.points.truncate(sizes[22]);
+            self.below.truncate(sizes[23]);
+            self.symbols.truncate(sizes[24]);
+            self.signs.truncate(sizes[25]);
+            (self.recursive_parent, self.deep) = (recursive_parent, deep);
+            if !had_read { *self.read_before.borrow_mut() = None; }
             self.a.rollback(mark);
         }
+        if resource { return result.map(Ok) }
         Ok(result)
     }
 
@@ -2517,4 +2607,81 @@ fn omega_interning_respects_failure_and_explicit_choice() {
     assert!(!module.intern);
     assert_eq!(module.len(), 1);
     assert_eq!(module.reference_batch(0, &batch).unwrap().len(), 1);
+}
+
+#[test]
+fn tried_bounded_rolls_back_all_state_on_fuel_exhaustion() {
+    let ast = s::parse_file("axiom a: Nat;");
+    let module = Module::default();
+    let mut arena = Arena::default();
+    arena.reset();
+    let (mut ctx, mut children) = (vec![], vec![]);
+    let mut el = Elab::new(&ast, &module, &mut arena, &mut ctx, &mut children);
+    let initial_fuel = el.a.levels.fuel;
+    let initial_holes = el.a.hole_count();
+
+    let res: Result<std::result::Result<(), Box<Error>>> = el.tried_bounded(5, |el| {
+        el.ctx.push((None, E::NAT));
+        el.lets.push((None, 0, E::NAT, E::NAT));
+        el.ordered.insert(s::PatId(0), std::rc::Rc::from([s::PatId(0)]));
+        el.values.insert(Index(0));
+        el.results.push(0);
+        el.points.push(0);
+        el.below.push((s::StmtId(0), (E::NAT, 0)));
+        el.symbols.push(("+".into(), 0));
+        el.signs.push(("+", 0));
+        el.recursive_parent = Some(0);
+        el.deep = true;
+        let span = Span { start: 0, end: 0 };
+        el.module.warnings.borrow_mut().push(brackets::Warning { wrong: brackets::Wrong::Missing, head: span, name: span, brackets: span });
+        el.module.remarks.borrow_mut().push("speculative remark".into());
+        let _ = el.a.fresh(el.ctx, E::NAT)?;
+        for _ in 0..20 { el.a.tick(0)?; }
+        Ok(())
+    });
+
+    let err = res.expect("bounded fuel exhaustion must return Ok(Err(_))").expect_err("must hit fuel");
+    assert_eq!(err.message, "fuel");
+    assert_eq!(el.a.levels.fuel, initial_fuel - 5, "caller's kept fuel must be restored");
+    assert!(el.ctx.is_empty());
+    assert!(el.lets.is_empty());
+    assert!(el.ordered.is_empty());
+    assert!(el.values.is_empty());
+    assert!(el.results.is_empty());
+    assert!(el.points.is_empty());
+    assert!(el.below.is_empty());
+    assert!(el.symbols.is_empty());
+    assert!(el.signs.is_empty());
+    assert_eq!(el.recursive_parent, None);
+    assert!(!el.deep);
+    assert!(el.module.warnings.borrow().is_empty());
+    assert!(el.module.remarks.borrow().is_empty());
+    assert_eq!(el.a.hole_count(), initial_holes);
+}
+
+#[test]
+fn auto_intern_preserves_configuration_and_holes() {
+    let stop = Stop::default();
+    let good = s::parse_file("theorem good: 0 == 0 = by omega;");
+    let mut module = Module::default();
+    module.set_recording_info(true);
+    module.list_holes(true);
+    module.set_format_on_demand(true);
+    module.stop_when(Some(stop.clone()));
+    module.extend(&good).unwrap();
+    assert!(module.intern);
+    assert!(module.record_info);
+    assert!(module.holes.is_some());
+    assert!(module.format_on_demand);
+    assert!(module.stop.is_some());
+    assert!(!module.take_info().is_empty());
+
+    // When `auto_intern` tries interning on a file with `by omega` and fails
+    // before accepting any declaration, recorded holes must still reach the caller.
+    let with_hole = s::parse_file("theorem bad: 0 == 0 { ?goal } theorem other: 0 == 0 = by omega;");
+    let mut module = Module::default();
+    module.list_holes(true);
+    module.set_recording_info(true);
+    assert!(module.extend(&with_hole).is_err());
+    assert!(!module.take_holes().is_empty(), "holes recorded in auto_intern candidate must be preserved");
 }
