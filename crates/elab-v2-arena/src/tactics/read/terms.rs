@@ -7,7 +7,8 @@ use super::*;
 
 /// The library's names, by the module that declares them.
 const PLACES: Listed = &[
-    ("native::table", &["Table::mk", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
+    ("std::data::list::skew", &["SkewTree::leaf", "SkewTree::node", "SkewSpine::nil", "SkewSpine::cons"]),
+    ("native::table", &["Table::empty", "Table::of_list", "Table::push_all"]),
     ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Ty::thing", "Ty::lanes", "Ty::owning", "LaneTy::word", "LaneTy::bit", "Val", "Value", "Value::mk", "Vals", "bits"]),
     ("native::owning::things", &["Owning::Kind::block", "Owning::Item::word"]),
     ("native::owning::op", &["Owning::block_ty", "Owning::Op::write_block"]),
@@ -755,29 +756,31 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
             let is = self.refl(Local::NAT, n)?;
             let whole = self.call("whole_node", &[elem, ty, half, near.ty, far.ty, n, is, near.whole, far.whole])?;
             let (l, r, p, q) = (self.at(near.value)?, self.at(far.value)?, self.at(near.alike)?, self.at(far.alike)?);
-            let tree = self.call("Tree::node", &[value, held, half, l, r])?;
+            let tree = self.call("SkewTree::node", &[value, held, half, l, r])?;
             let alike = self.call("alike_node", &[ty, v, half, near.ty, far.ty, l, r, p, q])?;
-            Tree { size, ty: self.call("Tree::node", &[elem, ty, half, near.ty, far.ty])?, whole, value: self.name(tree)?, alike: self.name(alike)? }
+            Tree { size, ty: self.call("SkewTree::node", &[elem, ty, half, near.ty, far.ty])?, whole, value: self.name(tree)?, alike: self.name(alike)? }
         } else {
-            let tree = self.call("Tree::one", &[value, held])?;
+            let tree = self.call("SkewTree::leaf", &[value, held])?;
             let alike = self.call("alike_one", &[ty, v])?;
-            Tree { size: 1, ty: self.call("Tree::one", &[elem, ty])?, whole: self.call("whole_one", &[elem, ty])?, value: self.name(tree)?, alike: self.name(alike)? }
+            Tree { size: 1, ty: self.call("SkewTree::leaf", &[elem, ty])?, whole: self.call("whole_one", &[elem, ty])?, value: self.name(tree)?, alike: self.name(alike)? }
         };
         trees.push(new);
         // The oldest trees come last in the table.
-        let mut types = self.call("Items::none", &[elem])?;
-        let mut values = self.call("Items::none", &[value])?;
+        let mut types = self.call("SkewSpine::nil", &[elem])?;
+        let mut values = self.call("SkewSpine::nil", &[value])?;
         let mut whole = self.call("whole_none", &[elem])?;
         let mut alike = self.global("alike_none")?;
         let mut count = 0;
         for t in &trees {
+            let prev = self.number(count)?;
             count += t.size;
             let (size, n) = (self.number(t.size)?, self.number(count)?);
+            let sum = self.refl(Local::NAT, n)?;
             let (tree, p) = (self.at(t.value)?, self.at(t.alike)?);
-            whole = self.call("whole_more", &[elem, size, t.ty, types, n, t.whole, whole])?;
+            whole = self.call("whole_more", &[elem, size, t.ty, prev, types, n, sum, t.whole, whole])?;
             alike = self.call("alike_more", &[size, t.ty, types, tree, values, p, alike])?;
-            types = self.call("Items::more", &[elem, size, t.ty, types])?;
-            values = self.call("Items::more", &[value, size, tree, values])?;
+            types = self.call("SkewSpine::cons", &[elem, size, t.ty, types])?;
+            values = self.call("SkewSpine::cons", &[value, size, tree, values])?;
         }
         let size = self.number(count)?;
         let ts = self.call("filled", &[elem, size, types, whole])?;

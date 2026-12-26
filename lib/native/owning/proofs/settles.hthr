@@ -101,8 +101,10 @@ namespace Places {
                     Inr(past) =>
                         Inr(mapped(λ(o: Option<Row>) => row_of(o, i), Native::Table::get_above(t.put(n, r), i, past).trans(Native::Table::get_above(t, i, past).symm))),
                     // Then the newest is replaced.
-                    Inl(there_) =>
-                        along(λ(q: Row) => q = r ∨ q = row_at(t, i), mapped(λ(j: ℕ) => row_of(Native::by_distance(sub(t.size, i), None, t.items.put(r)(j).find()), i), last_sub(t.size, n, i, there_, over)), low_(t.size - 1, last_less(t.size, i, there_))),
+                    Inl(there_) => {
+                        rw(Native::Table::put_above(t, n, r, by omega, over));
+                        low_(t.size - 1, last_less(t.size, i, there_))
+                    },
                 },
             }
         }

@@ -6,8 +6,10 @@ import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
+import std::data::list::skew;
 import std::data::list::window::{ index_sub_is };
 import std::data::list::words;
+import std::tactic::ground;
 import self::table;
 import self::value;
 import self::scope;
@@ -718,193 +720,197 @@ namespace Native {
     // for a tree has those for its two halves in it, so it is as deep as the tree is.
     // `push` would have the proof for every table before it in it, and a function of
     // some hundred operations would nest too deep to be stored.
-    fn Whole<A>(t: Tree<A>) → ℕ → Sort {
-        match t {
-            one(_) => λ n => n == 1,
-            node(_, h, _, _) with (near, far) => λ n => (n = Succ(h + h)) × near(h) × far(h),
-        }
-    }
+    fn Whole<A>(t: SkewTree<A>) → ℕ → Sort { λ n => t.valid(n) }
 
-    theorem whole_one<A>(a: A): Whole(Tree::one(a))(1) { Refl() }
+    theorem whole_one<A>(a: A): Whole(SkewTree::leaf(a))(1) { Refl() }
 
     theorem whole_node<A>(
-        a: A, h: ℕ, near, far: Tree<A>, n: ℕ,
-        is: n = Succ(h + h),
+        a: A, h: ℕ, near, far: SkewTree<A>, n: ℕ,
+        is: n = 1 + h + h,
         p: Whole(near)(h),
         q: Whole(far)(h),
-    ): Whole(Tree::node(a, h, near, far))(n) {
-        (is, (p, q))
+    ): Whole(SkewTree::node(a, h, near, far))(n) {
+        by ground(Whole, SkewTree::valid, is, p, q)
     }
 
-    theorem past_one(n, i: ℕ, p: n = 1, h: Succ(i) < n): Empty { by omega }
+    fn Whole_items<A>(s: SkewSpine<A>) → ℕ → Sort { λ n => s.valid() ∧ s.len() = n }
 
-    theorem in_half(n, h, i: ℕ, p: n = Succ(h + h), l: Succ(i) < n, g: h <= i, k: ℕ, q: k + h = i): k < h { by omega }
-
-    theorem whole_find<A>(t: Tree<A>): (n: ℕ) → Whole(t)(n) → ∀ i < n, Has(t.find()(i)) {
-        match t {
-            one(a) => λ n w i => match i {
-                0 => λ _ => (),
-                i + 1 => λ h => false_elim(past_one(n, i, w, h)),
-            },
-            node(a, half, _, _) with (near, far) => λ n w i => match i {
-                0 => λ _ => (),
-                i + 1 => λ h => match below_or_ge(i, half) {
-                    Inl(low) => has_same(_, _, near_side(i, half, low, _, _), near(half, w.snd.fst, i, low)),
-                    Inr(high) =>
-                        has_same(_, _, far_side(i, half, high, _, _), far(half, w.snd.snd, sub(i, half), in_half(n, half, i, w.fst, h, high, _, sub_add_cancel(half, i, high)))),
-                },
-            },
-        }
-    }
-
-    fn Whole_items<A>(s: Items<A>) → ℕ → Sort {
-        match s {
-            none => λ n => n == 0,
-            more(k, t, _) with (rest) => λ n => Whole(t)(k) × rest(sub(n, k)),
-        }
-    }
-
-    theorem whole_none<A>: Whole_items(Items::none::<A>)(0) { Refl() }
+    theorem whole_none<A>: Whole_items(SkewSpine::nil::<A>)(0) { ⟨Refl(), Refl()⟩ }
 
     theorem whole_more<A>(
-        k: ℕ, t: Tree<A>, rest: Items<A>, n: ℕ,
+        k: ℕ, t: SkewTree<A>, m: ℕ, rest: SkewSpine<A>, n: ℕ,
+        sum: k + m = n,
         p: Whole(t)(k),
-        q: Whole_items(rest)(sub(n, k)),
-    ): Whole_items(Items::more(k, t, rest))(n) {
-        (p, q)
+        q: Whole_items(rest)(m),
+    ): Whole_items(SkewSpine::cons(k, t, rest))(n) {
+        ⟨by ground(Whole, Whole_items, SkewSpine::valid, p, q.left), by rw(SkewSpine::len, q.right, sum)⟩
     }
 
-    theorem none_below(n, i: ℕ, p: n = 0, h: i < n): Empty { by omega }
-
-    theorem later_below(n, k, i: ℕ, h: i < n, g: k <= i): sub(i, k) < sub(n, k) { by omega }
-
-    theorem whole_items_find<A>(s: Items<A>): (n: ℕ) → Whole_items(s)(n) → Full(n, s) {
-        match s {
-            none => λ n w i h => false_elim(none_below(n, i, w, h)),
-            more(k, t, _) with (rest) => λ n w i h => match below_or_ge(i, k) {
-                Inl(low) => has_same(_, _, near_side(i, k, low, _, _), whole_find(t)(k, w.fst, i, low)),
-                Inr(high) =>
-                    has_same(_, _, far_side(i, k, high, _, _), rest(sub(n, k), w.snd, sub(i, k), later_below(n, k, i, h, high))),
-            },
-        }
-    }
-
-    fn filled<A>(size: ℕ, items: Items<A>, w: Whole_items(items)(size)) → Table<A> {
-        Table::mk(size, items, Squash::mk(whole_items_find(items)(size, w)))
+    fn filled<A>(size: ℕ, spine: SkewSpine<A>, w: Whole_items(spine)(size)) → Table<A> {
+        Table::mk(SkewList::mk(size, spine, Squash::mk(w.left), Squash::mk(w.right)))
     }
 
     // The same places, with values of these types.
-    fn Alike(t: Tree<Ty>) → Tree<Value> → Sort {
+    fn Alike(t: SkewTree<Ty>) → SkewTree<Value> → Sort {
         match t {
-            one(a) => λ v => match v {
-                one(b) => b.ty == a,
+            leaf(a) => λ v => match v {
+                leaf(b) => b.ty == a,
                 node(_, _, _, _) => Empty,
             },
             node(a, h, _, _) with (near, far) => λ v => match v {
-                one(_) => Empty,
+                leaf(_) => Empty,
                 node(b, k, l, r) => (b.ty = a) × (k = h) × near(l) × far(r),
             },
         }
     }
 
-    theorem alike_one(t: Ty, v: Val(t)): Alike(Tree::one(t))(Tree::one(Value::mk(t, v))) { Refl() }
+    theorem alike_one(t: Ty, v: Val(t)): Alike(SkewTree::leaf(t))(SkewTree::leaf(Value::mk(t, v))) { Refl() }
 
     theorem alike_node(
-        t: Ty, v: Val(t), h: ℕ, near, far: Tree<Ty>, l, r: Tree<Value>,
+        t: Ty, v: Val(t), h: ℕ, near, far: SkewTree<Ty>, l, r: SkewTree<Value>,
         p: Alike(near)(l),
         q: Alike(far)(r),
-    ): Alike(Tree::node(t, h, near, far))(Tree::node(Value::mk(t, v), h, l, r)) {
+    ): Alike(SkewTree::node(t, h, near, far))(SkewTree::node(Value::mk(t, v), h, l, r)) {
         (Refl(), (Refl(), (p, q)))
     }
 
-    // The type of what is `n` away, if the types of both sides are known.
-    theorem same_distance(
-        d: ℕ, v: Option<Value>, vs: ℕ → Option<Value>, t: Option<Ty>, ts: ℕ → Option<Ty>,
-        p: ty_of(v) = t,
-        q: (j: ℕ) → ty_of(vs(j)) = ts(j),
-    ): ty_of(by_distance(d, v, vs)) = by_distance(d, t, ts) {
-        match d {
-            0 => p,
-            j + 1 => q(j),
+    theorem alike_valid(t: SkewTree<Ty>, v: SkewTree<Value>, p: Alike(t)(v), w: ℕ): v.valid(w) = t.valid(w) {
+        match t generalizing (v, p, w) {
+            leaf(_) => match v {
+                leaf(_) => Refl(),
+                node(_, _, _, _) => false_elim(p),
+            },
+            node(_, h, s, u) => match v {
+                leaf(_) => false_elim(p),
+                node(_, k, l, r) => {
+                    rw(p.snd.fst);
+                    rw(SkewTree::valid, alike_valid(s, l, p.snd.snd.fst, h), alike_valid(u, r, p.snd.snd.snd, h));
+                    Refl()
+                },
+            },
         }
     }
 
-    theorem alike_find(t: Tree<Ty>): (v: Tree<Value>) → Alike(t)(v) → (i: ℕ) → ty_of(v.find()(i)) = t.find()(i) {
-        match t {
-            one(a) => λ v => match v {
-                one(b) => λ p i => match i {
+    theorem alike_find(t: SkewTree<Ty>, v: SkewTree<Value>, p: Alike(t)(v), i: ℕ): ty_of(v.get(i)) = t.get(i) {
+        match t generalizing (v, p, i) {
+            leaf(a) => match v {
+                leaf(b) => match i {
                     0 => mapped(Some::<Ty>, p),
                     _ + 1 => Refl(),
                 },
-                node(_, _, _, _) => λ p _ => false_elim(p),
+                node(_, _, _, _) => false_elim(p),
             },
-            node(a, h, s, u) with (near, far) => λ v => match v {
-                one(_) => λ p _ => false_elim(p),
-                node(b, k, l, r) => λ p i => match i {
+            node(a, h, s, u) => match v {
+                leaf(_) => false_elim(p),
+                node(b, k, l, r) => match i {
                     0 => mapped(Some::<Ty>, p.fst),
-                    i + 1 =>
-                        J(λ(h: ℕ, _: k = h) => ty_of(by_distance(sub(Succ(i), k), l.find()(i), r.find())) = by_distance(sub(Succ(i), h), s.find()(i), u.find()), same_distance(sub(Succ(i), k), _, _, _, _, near(l, p.snd.snd.fst, i), far(r, p.snd.snd.snd)), p.snd.fst),
+                    j + 1 => {
+                        rw(p.snd.fst);
+                        if low: j < h {
+                            alike_find(s, l, p.snd.snd.fst, j)
+                        } else {
+                            alike_find(u, r, p.snd.snd.snd, j - h)
+                        }
+                    },
                 },
             },
         }
     }
 
-    fn Alike_items(s: Items<Ty>) → Items<Value> → Sort {
+    fn Alike_items(s: SkewSpine<Ty>) → SkewSpine<Value> → Sort {
         match s {
-            none => λ v => match v {
-                none => Unit,
-                more(_, _, _) => Empty,
+            nil => λ v => match v {
+                nil => Unit,
+                cons(_, _, _) => Empty,
             },
-            more(k, t, _) with (rest) => λ v => match v {
-                none => Empty,
-                more(m, u, r) => (m = k) × Alike(t)(u) × rest(r),
+            cons(k, t, _) with (rest) => λ v => match v {
+                nil => Empty,
+                cons(m, u, r) => (m = k) × Alike(t)(u) × rest(r),
             },
         }
     }
 
-    theorem alike_none: Alike_items(Items::none)(Items::none) { () }
+    theorem alike_none: Alike_items(SkewSpine::nil)(SkewSpine::nil) { () }
 
     theorem alike_more(
-        k: ℕ, t: Tree<Ty>, s: Items<Ty>, u: Tree<Value>, r: Items<Value>,
+        k: ℕ, t: SkewTree<Ty>, s: SkewSpine<Ty>, u: SkewTree<Value>, r: SkewSpine<Value>,
         p: Alike(t)(u),
         q: Alike_items(s)(r),
-    ): Alike_items(Items::more(k, t, s))(Items::more(k, u, r)) {
+    ): Alike_items(SkewSpine::cons(k, t, s))(SkewSpine::cons(k, u, r)) {
         (Refl(), (p, q))
     }
 
-    theorem alike_items_find(s: Items<Ty>):
-        (v: Items<Value>) → Alike_items(s)(v) → (i: ℕ) → ty_of(v.find()(i)) = s.find()(i)
-    {
-        match s {
-            none => λ v => match v {
-                none => λ _ _ => Refl(),
-                more(_, _, _) => λ p _ => false_elim(p),
+    theorem alike_items_valid(s: SkewSpine<Ty>, v: SkewSpine<Value>, p: Alike_items(s)(v)): v.valid() = s.valid() {
+        match s generalizing (v, p) {
+            nil => match v {
+                nil => Refl(),
+                cons(_, _, _) => false_elim(p),
             },
-            more(k, t, s) with (rest) => λ v => match v {
-                none => λ p _ => false_elim(p),
-                more(m, u, r) =>
-                    λ p i => J(λ(k: ℕ, _: m = k) => ty_of(Items::more(m, u, r).find()(i)) = by_distance(sub(Succ(i), k), t.find()(i), s.find()), same_distance(sub(Succ(i), m), _, _, _, _, alike_find(t)(u, p.snd.fst, i), rest(r, p.snd.snd)), p.fst),
+            cons(k, t, s) => match v {
+                nil => false_elim(p),
+                cons(m, u, r) => {
+                    rw(p.fst);
+                    rw(SkewSpine::valid, alike_valid(t, u, p.snd.fst, k), alike_items_valid(s, r, p.snd.snd));
+                    Refl()
+                },
             },
         }
     }
 
-    theorem has_of_ty(v: Option<Value>, t: Option<Ty>): ty_of(v) = t → Has(t) → Has(v) {
-        match v {
-            None => λ p h => has_same(t, None, p, h),
-            Some(_) => λ _ _ => (),
+    theorem alike_items_len(s: SkewSpine<Ty>, v: SkewSpine<Value>, p: Alike_items(s)(v)): v.len() = s.len() {
+        match s generalizing (v, p) {
+            nil => match v {
+                nil => Refl(),
+                cons(_, _, _) => false_elim(p),
+            },
+            cons(k, t, s) => match v {
+                nil => false_elim(p),
+                cons(m, u, r) => {
+                    rw(p.fst, SkewSpine::len, alike_items_len(s, r, p.snd.snd));
+                    Refl()
+                },
+            },
         }
     }
 
-    theorem alike_full(
-        ts: Scope, items: Items<Value>,
-        w: Alike_items(ts.items)(items),
-        h: Full(ts.size, ts.items),
-    ): Full(ts.size, items) {
-        λ i low => has_of_ty(_, _)(alike_items_find(ts.items)(items, w, i), h(i, low))
+    theorem alike_items_find(
+        s: SkewSpine<Ty>, v: SkewSpine<Value>,
+        p: Alike_items(s)(v),
+        i: ℕ,
+    ): ty_of(v.get(i)) = s.get(i) {
+        match s generalizing (v, p, i) {
+            nil => match v {
+                nil => Refl(),
+                cons(_, _, _) => false_elim(p),
+            },
+            cons(k, t, s) => match v {
+                nil => false_elim(p),
+                cons(m, u, r) => {
+                    rw(p.fst);
+                    if low: i < k {
+                        alike_find(t, u, p.snd.fst, i)
+                    } else {
+                        alike_items_find(s, r, p.snd.snd, i - k)
+                    }
+                },
+            },
+        }
     }
 
     // Values for a scope.
-    fn valued(ts: Scope, items: Items<Value>, w: Alike_items(ts.items)(items)) → Env(ts) {
-        Env::mk(Table::mk(ts.size, items, squash_map(ts.full, alike_full(ts, items, w))), Squash::mk(Fits::mk(Refl(), λ n => same_distance(sub(ts.size, n), None, items.find(), None, ts.items.find(), Refl(), alike_items_find(ts.items)(items, w)))))
+    fn valued(ts: Scope, spine: SkewSpine<Value>, w: Alike_items(ts.spine)(spine)) → Env(ts) {
+        let vals := Table::mk(SkewList::mk(
+            ts.size,
+            spine,
+            squash_map(ts.valid, λ h => alike_items_valid(ts.spine, spine, w).trans(h)),
+            squash_map(ts.size_ok, λ h => alike_items_len(ts.spine, spine, w).trans(h)),
+        ));
+        Env::mk(vals, Squash::mk(Fits::mk(Refl(), λ n => if low: n < ts.size {
+            rw(Table::get_there(vals, n, low), Table::get_there(ts, n, low));
+            alike_items_find(ts.spine, spine, w, sub(ts.size, Succ(n)))
+        } else {
+            rw(Table::get_above(vals, n, by omega), Table::get_above(ts, n, by omega));
+            Refl()
+        })))
     }
 }

@@ -2,23 +2,24 @@
 // numbers the same value, and go through all values. Neither looks a number up, so both take a few
 // steps for each value.
 import std::core;
+import std::data::list::skew;
 import std::num::nat;
 import native::table;
 
 namespace Every {
     // # One value for all
 
-    fn in_tree<A>(t: Native::Tree<A>, b: A) → Native::Tree<A> {
+    fn in_tree<A>(t: SkewTree<A>, b: A) → SkewTree<A> {
         match t {
-            one(_) => Native::Tree::one(b),
-            node(_, half, _, _) with (near, far) => Native::Tree::node(b, half, near, far),
+            leaf(_) => SkewTree::leaf(b),
+            node(_, half, _, _) with (near, far) => SkewTree::node(b, half, near, far),
         }
     }
 
-    fn in_items<A>(s: Native::Items<A>, b: A) → Native::Items<A> {
+    fn in_spine<A>(s: SkewSpine<A>, b: A) → SkewSpine<A> {
         match s {
-            none => Native::Items::none,
-            more(size, t, _) with (rest) => Native::Items::more(size, in_tree(t, b), rest),
+            nil => SkewSpine::nil,
+            cons(w, t, _) with (rest) => SkewSpine::cons(w, in_tree(t, b), rest),
         }
     }
 
@@ -29,113 +30,123 @@ namespace Every {
         }
     }
 
-    theorem both_sides<A>(
-        d: ℕ, f: Option<A> → Option<A>, { x, y: Option<A> }, { g, h: ℕ → Option<A> },
-        e: y = f(x),
-        rest: (i: ℕ) → h(i) = f(g(i)),
-    ): Native::by_distance(d, y, h) = f(Native::by_distance(d, x, g)) {
-        match d {
-            0 => e,
-            j + 1 => rest(j),
+    theorem in_tree_valid<A>(t: SkewTree<A>, b: A, w: ℕ): in_tree(t, b).valid(w) = t.valid(w) {
+        match t generalizing (w) {
+            leaf(_) => Refl(),
+            node(_, half, l, r) => {
+                rw(in_tree, SkewTree::valid, in_tree_valid(l, b, half), in_tree_valid(r, b, half));
+                Refl()
+            },
         }
     }
 
-    theorem tree_found<A>(t: Native::Tree<A>, b: A): (i: ℕ) → in_tree(t, b).find()(i) = instead(b, t.find()(i)) {
-        match t {
-            one(_) => λ i => match i {
+    theorem in_spine_valid<A>(s: SkewSpine<A>, b: A): in_spine(s, b).valid() = s.valid() {
+        match s {
+            nil => Refl(),
+            cons(w, t, rest) => {
+                rw(in_spine, SkewSpine::valid, in_tree_valid(t, b, w), in_spine_valid(rest, b));
+                Refl()
+            },
+        }
+    }
+
+    theorem in_spine_len<A>(s: SkewSpine<A>, b: A): in_spine(s, b).len() = s.len() {
+        match s {
+            nil => Refl(),
+            cons(w, t, rest) => {
+                rw(in_spine, SkewSpine::len, in_spine_len(rest, b));
+                Refl()
+            },
+        }
+    }
+
+    theorem tree_found<A>(t: SkewTree<A>, b: A, i: ℕ): in_tree(t, b).get(i) = instead(b, t.get(i)) {
+        match t generalizing (i) {
+            leaf(_) => match i {
                 0 => Refl(),
                 _ + 1 => Refl(),
             },
-            node(_, half, near, far) with (one, two) => λ i => match i {
+            node(_, half, l, r) => match i {
                 0 => Refl(),
-                i + 1 => both_sides(sub(Succ(i), half), instead(b), one(i), two),
+                j + 1 => if low: j < half {
+                    tree_found(l, b, j)
+                } else {
+                    tree_found(r, b, j - half)
+                },
             },
         }
     }
 
-    theorem items_found<A>(s: Native::Items<A>, b: A): (i: ℕ) → in_items(s, b).find()(i) = instead(b, s.find()(i)) {
-        match s {
-            none => λ _ => Refl(),
-            more(size, t, _) with (rest) =>
-                λ i => both_sides(sub(Succ(i), size), instead(b), tree_found(t, b)(i), rest),
-        }
-    }
-
-    theorem has_instead<A>(b: A, o: Option<A>): Native::Has(o) → Native::Has(instead(b, o)) {
-        match o {
-            None => λ h => h,
-            Some(_) => λ _ => (),
+    theorem spine_found<A>(s: SkewSpine<A>, b: A, i: ℕ): in_spine(s, b).get(i) = instead(b, s.get(i)) {
+        match s generalizing (i) {
+            nil => Refl(),
+            cons(w, t, rest) => if low: i < w {
+                tree_found(t, b, i)
+            } else {
+                spine_found(rest, b, i - w)
+            },
         }
     }
 
     fn same<A>(t: Native::Table<A>, b: A) → Native::Table<A> {
-        Native::Table::mk(t.size, in_items(t.items, b), squash_map(t.full, λ(h: Native::Full(t.size, t.items)) => {
-            let all: Native::Full(t.size, in_items(t.items, b)) :=
-                λ i low => Native::has_same(_, _, items_found(t.items, b)(i), has_instead(b, _, h(i, low)));
-            all
-        }))
+        Native::Table::mk(SkewList::mk(
+            t.size,
+            in_spine(t.spine, b),
+            squash_map(t.valid, λ h => in_spine_valid(t.spine, b).trans(h)),
+            squash_map(t.size_ok, λ h => in_spine_len(t.spine, b).trans(h)),
+        ))
     }
 
     theorem same_found<A>(t: Native::Table<A>, b: A, i: ℕ): same(t, b).get(i) = instead(b, t.get(i)) {
-        both_sides(sub(t.size, i), instead(b), Refl(), items_found(t.items, b))
+        if low: i < t.size {
+            rw(Native::Table::get_there(same(t, b), i, low), Native::Table::get_there(t, i, low));
+            spine_found(t.spine, b, sub(t.size, Succ(i)))
+        } else {
+            rw(Native::Table::get_above(same(t, b), i, by omega), Native::Table::get_above(t, i, by omega));
+            Refl()
+        }
     }
 
     // # All values
 
-    fn over_tree<A, B>(f: A → B → B, t: Native::Tree<A>) → B → B {
+    fn over_tree<A, B>(f: A → B → B, t: SkewTree<A>) → B → B {
         match t {
-            one(a) => f(a),
+            leaf(a) => f(a),
             node(a, _, _, _) with (near, far) => λ b => f(a)(near(far(b))),
         }
     }
 
-    fn over_items<A, B>(f: A → B → B, s: Native::Items<A>) → B → B {
+    fn over_spine<A, B>(f: A → B → B, s: SkewSpine<A>) → B → B {
         match s {
-            none => λ b => b,
-            more(_, t, _) with (rest) => λ b => over_tree(f, t)(rest(b)),
+            nil => λ b => b,
+            cons(_, t, _) with (rest) => λ b => over_tree(f, t)(rest(b)),
         }
     }
 
-    fn over<A, B>(f: A → B → B, t: Native::Table<A>, b: B) → B { over_items(f, t.items)(b) }
+    fn over<A, B>(f: A → B → B, t: Native::Table<A>, b: B) → B { over_spine(f, t.spine)(b) }
 
     // `P` holds at the end if it holds at the start, or if some value makes it hold, and no value
     // takes it back.
     theorem kept_tree<A, B>(
         P: B → Sort, f: A → B → B,
         keep: (a: A) → (b: B) → P(b) → P(f(a)(b)),
-        t: Native::Tree<A>,
+        t: SkewTree<A>,
     ): (b: B) → P(b) → P(over_tree(f, t)(b)) {
         match t {
-            one(a) => keep(a),
+            leaf(a) => keep(a),
             node(a, _, _, _) with (near, far) => λ b h => keep(a, _, near(_, far(b, h))),
         }
     }
 
-    theorem kept_items<A, B>(
+    theorem kept_spine<A, B>(
         P: B → Sort, f: A → B → B,
         keep: (a: A) → (b: B) → P(b) → P(f(a)(b)),
-        s: Native::Items<A>,
-    ): (b: B) → P(b) → P(over_items(f, s)(b)) {
+        s: SkewSpine<A>,
+    ): (b: B) → P(b) → P(over_spine(f, s)(b)) {
         match s {
-            none => λ _ h => h,
-            more(_, t, _) with (rest) => λ b h => kept_tree(P, f, keep, t)(_, rest(b, h)),
+            nil => λ _ h => h,
+            cons(_, t, _) with (rest) => λ b h => kept_tree(P, f, keep, t)(_, rest(b, h)),
         }
-    }
-
-    // If a value found on either side is enough, so is one that was found.
-    theorem on_a_side<A>(
-        R: Sort, a: A, d: ℕ, { x: Option<A> }, { g: ℕ → Option<A> },
-        one: x = Some(a) → R,
-        two: (i: ℕ) → g(i) = Some(a) → R,
-    ): Native::by_distance(d, x, g) = Some(a) → R {
-        match d {
-            0 => one,
-            j + 1 => two(j),
-        }
-    }
-
-    theorem some_is<A>(P: A → Sort, x, y: A, h: P(y), e: Some(x) = Some(y)): P(x) {
-        eq_subst_l(P, Option::some_inj(_, _, e), h)
     }
 
     theorem met_tree<A, B>(
@@ -143,32 +154,48 @@ namespace Every {
         keep: (a: A) → (b: B) → P(b) → P(f(a)(b)),
         a: A,
         met: (b: B) → P(f(a)(b)),
-        t: Native::Tree<A>,
-    ): (i: ℕ) → t.find()(i) = Some(a) → (b: B) → P(over_tree(f, t)(b)) {
-        match t {
-            one(x) => λ i => match i {
-                0 => λ e b => some_is(λ(x: A) => P(f(x)(b)), x, a, met(b), e),
-                _ + 1 => λ e _ => Option::none_ne_some(a, e, _),
+        t: SkewTree<A>, i: ℕ,
+        e: t.get(i) = Some(a),
+        b: B,
+    ): P(over_tree(f, t)(b)) {
+        match t generalizing (i, e, b) {
+            leaf(x) => match i {
+                0 => {
+                    rw(Option::some_inj(x, a, e));
+                    met(b)
+                },
+                _ + 1 => Option::none_ne_some(a, e, _),
             },
-            node(x, half, near, far) with (one, two) => λ i => match i {
-                0 => λ e b => some_is(λ(x: A) => P(f(x)(over_tree(f, near)(over_tree(f, far)(b)))), x, a, met(_), e),
-                i + 1 =>
-                    λ e b => keep(x, _, on_a_side(P(over_tree(f, near)(over_tree(f, far)(b))), a, sub(Succ(i), half), λ e => one(i, e, _), λ j e => kept_tree(P, f, keep, near)(_, two(j, e, b)))(e)),
+            node(x, half, l, r) => match i {
+                0 => {
+                    rw(Option::some_inj(x, a, e));
+                    met(_)
+                },
+                j + 1 => if low: j < half {
+                    keep(x, _, met_tree(P, f, keep, a, met, l, j, e, over_tree(f, r)(b)))
+                } else {
+                    keep(x, _, kept_tree(P, f, keep, l)(_, met_tree(P, f, keep, a, met, r, j - half, e, b)))
+                },
             },
         }
     }
 
-    theorem met_items<A, B>(
+    theorem met_spine<A, B>(
         P: B → Sort, f: A → B → B,
         keep: (a: A) → (b: B) → P(b) → P(f(a)(b)),
         a: A,
         met: (b: B) → P(f(a)(b)),
-        s: Native::Items<A>,
-    ): (i: ℕ) → s.find()(i) = Some(a) → (b: B) → P(over_items(f, s)(b)) {
-        match s {
-            none => λ _ e _ => Option::none_ne_some(a, e, _),
-            more(size, t, s) with (rest) =>
-                λ i e b => on_a_side(P(over_tree(f, t)(over_items(f, s)(b))), a, sub(Succ(i), size), λ e => met_tree(P, f, keep, a, met, t)(i, e, _), λ j e => kept_tree(P, f, keep, t)(_, rest(j, e, b)))(e),
+        s: SkewSpine<A>, i: ℕ,
+        e: s.get(i) = Some(a),
+        b: B,
+    ): P(over_spine(f, s)(b)) {
+        match s generalizing (i, e, b) {
+            nil => Option::none_ne_some(a, e, _),
+            cons(w, t, rest) => if low: i < w {
+                met_tree(P, f, keep, a, met, t, i, e, over_spine(f, rest)(b))
+            } else {
+                kept_tree(P, f, keep, t)(_, met_spine(P, f, keep, a, met, rest, i - w, e, b))
+            },
         }
     }
 
@@ -181,7 +208,8 @@ namespace Every {
         h: t.get(i) = Some(a),
         b: B,
     ): P(over(f, t, b)) {
-        on_a_side(P(over(f, t, b)), a, sub(t.size, i), λ e => Option::none_ne_some(a, e, _), λ j e => met_items(P, f, keep, a, met, t.items)(j, e, b))(h)
+        have low: i < t.size := Native::Table::get_below(t, i, a, h);
+        met_spine(P, f, keep, a, met, t.spine, sub(t.size, Succ(i)), Native::Table::get_there(t, i, low).symm.trans(h), b)
     }
 
     theorem kept<A, B>(
@@ -190,6 +218,6 @@ namespace Every {
         t: Native::Table<A>, b: B,
         h: P(b),
     ): P(over(f, t, b)) {
-        kept_items(P, f, keep, t.items)(b, h)
+        kept_spine(P, f, keep, t.spine)(b, h)
     }
 }
