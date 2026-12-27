@@ -229,9 +229,9 @@ namespace List {
         }
     }
 
-    fn member<A>(xs: List<A>, a: A, d: DataDecEq<A>) → Bool { xs.any(d.eq_bit(a)) }
+    fn member<A>(xs: List<A>, a: A, d: DecEq<A>) → Bool { xs.any(d.eq_bit(a)) }
 
-    theorem member_reflects<A>(xs: List<A>, a: A, d: DataDecEq<A>): DataReflects<Mem(a, xs)>(xs.member(a, d)) {
+    theorem member_reflects<A>(xs: List<A>, a: A, d: DecEq<A>): DataReflects<Mem(a, xs)>(xs.member(a, d)) {
         DataReflects::mk(
             λ e => {
                 let ⟨x, m, eq⟩ := any_iff.mp(e);

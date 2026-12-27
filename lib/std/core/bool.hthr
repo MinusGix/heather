@@ -154,6 +154,22 @@ class DecEq<A> {
     eq_reflects: (a, b: A) → Reflects(a == b, eq_bit(a, b)),
 }
 
+theorem DecEq::yes<A>(d: DecEq<A>, x, y: A, h: d.eq_bit(x, y)): x = y {
+    d.eq_reflects(x, y).left(h)
+}
+
+theorem DecEq::no<A>(d: DecEq<A>, x, y: A, h: d.eq_bit(x, y) = false): ¬(x = y) {
+    d.eq_reflects(x, y).right(h)
+}
+
+fn DecEq::of_bit<A>(
+    eq_bit: A → A → Bool,
+    yes: (x, y: A) → eq_bit(x, y) → x = y,
+    no: (x, y: A) → eq_bit(x, y) = false → ¬(x = y),
+) → DecEq<A> {
+    DecEq::mk(λ a b => dec_of_reflects(_, ⟨yes(a, b), no(a, b)⟩), eq_bit, λ a b => ⟨yes(a, b), no(a, b)⟩)
+}
+
 fn or_bit<P, Q>(d: P ∨ Q) → Bool {
     match d {
         Inl(_) => true,

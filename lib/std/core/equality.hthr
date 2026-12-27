@@ -45,6 +45,16 @@ inst fn DecEq::decides<A: DecEq>(implicit a: A, implicit b: A) → Decide<a = b>
     Decide::mk(A.eq_dec(a, b), A.eq_bit(a, b), A.eq_reflects(a, b))
 }
 
+/// Build a `DecEq<A>` from any `Decidable<A>(=)`.
+fn DecEq::of_decidable<A>(d: Decidable<A>(=)) → DecEq<A> {
+    DecEq::mk(λ a b => d(a, b).dec, λ a b => d(a, b).bit, λ a b => d(a, b).reflects)
+}
+
+/// View a `DecEq<A>` as `Decidable<A>(=)`.
+fn DecEq::decidable<A>(d: DecEq<A>) → Decidable<A>(=) {
+    λ a b => Decide::mk(d.eq_dec(a, b), d.eq_bit(a, b), d.eq_reflects(a, b))
+}
+
 inst fn Decide::dec_eq_unit() → DecEq<Unit> { DecEq::of(λ a b => true, λ a b R yes no => yes(Refl())) }
 
 generate decidable_eq(Option);

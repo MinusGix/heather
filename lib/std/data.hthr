@@ -99,13 +99,13 @@ theorem true_equal(a, b: ℕ, e: same(a, b) = false, h: a = b): Empty {
 }
 
 fn agreement() → Bool {
-    agree(finite_bool(), DataDecEq::mk(same, same_sound, true_equal), λ (b: Bool) => choose(b, 1, 0), λ (b: Bool) => choose(neg(b), 0, 1))
+    agree(finite_bool(), DecEq::of_bit(same, same_sound, true_equal), λ (b: Bool) => choose(b, 1, 0), λ (b: Bool) => choose(neg(b), 0, 1))
 }
 
 fn list_reverse() → Bool { same(rev_fast([1, 2]).head_or(0), 2) }
 
 fn duplicate_image() → Bool {
-    present(finite_collision(finite_bool(), DataDecEq::mk(same, same_sound, true_equal), λ (b: Bool) => 1))
+    present(finite_collision(finite_bool(), DecEq::of_bit(same, same_sound, true_equal), λ (b: Bool) => 1))
 }
 
 fn bit_count() → Bool { same(count_lt(BitSet::empty().insert(2).insert(4).remove(2), 6), 1) }
@@ -130,7 +130,7 @@ fn list_prefix_zip() → Bool { same(numbers().take(3).zip(numbers().drop(6)).le
 
 fn list_equal_roundtrip() → Bool {
     let xs := [1, 2, 3];
-    List::eq_bit_by(DataDecEq::mk(same, same_sound, true_equal), xs, xs.take(1) ++ xs.drop(1))
+    List::eq_bit_by(DecEq::of_bit(same, same_sound, true_equal), xs, xs.take(1) ++ xs.drop(1))
 }
 
 fn packed_boundary() → Bool { same(position(64).block, 1) }

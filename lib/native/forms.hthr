@@ -305,7 +305,7 @@ namespace Native {
         }
 
         // Nothing is compared to see that a buffer is empty.
-        theorem is_empty<A>(d: DataDecEq<A>, xs: List<A>): List::eq_bit_by(d, xs, []) = same(xs.len(), 0) {
+        theorem is_empty<A>(d: DecEq<A>, xs: List<A>): List::eq_bit_by(d, xs, []) = same(xs.len(), 0) {
             match xs {
                 [] => Refl(),
                 [_, .._] => Refl(),

@@ -237,18 +237,16 @@ theorem perm_filter<A>(xs: List<A>, f: A → Bool, ys: List<A>, p: Perm(A, xs, y
     }
 }
 
-fn occurrences<A>(d: DataDecEq<A>, xs: List<A>, a: A) → ℕ { xs.filter(d.eq_bit(a)).len() }
+fn occurrences<A>(d: DecEq<A>, xs: List<A>, a: A) → ℕ { xs.filter(d.eq_bit(a)).len() }
 
 theorem perm_occurrences<A>(
-    d: DataDecEq<A>, a: A, xs, ys: List<A>,
+    d: DecEq<A>, a: A, xs, ys: List<A>,
     p: Perm(A, xs, ys),
 ): occurrences(d, xs, a) = occurrences(d, ys, a) {
     perm_len(xs.filter(d.eq_bit(a)), ys.filter(d.eq_bit(a)), perm_filter(xs, d.eq_bit(a), ys, p))
 }
 
-theorem occurrences_head<A>(d: DataDecEq<A>, x: A, t: List<A>):
-    occurrences(d, [x, ..t], x) = Succ(occurrences(d, t, x))
-{
+theorem occurrences_head<A>(d: DecEq<A>, x: A, t: List<A>): occurrences(d, [x, ..t], x) = Succ(occurrences(d, t, x)) {
     let u := t.filter(d.eq_bit(x));
     cong(λ (b: Bool) => choose(b, [x, ..u], u).len(), d.eq_bit(x, x), true, reflected_true(d.eq_bit(x, x), NatReflects::mk<(x = x)>(d.yes(x, x), d.no(x, x)), Refl()))
 }
@@ -375,7 +373,7 @@ theorem nodup_perm<A>(
     rearrange_perm(xs, ys, perm_of_size(xs, ys, dx, xy, equal_size(xs.len(), ys.len(), nodup_sub_len(xs, ys, dx, xy), nodup_sub_len(ys, xs, dy, yx))))
 }
 
-theorem occurrences_update<A>(d: DataDecEq<A>, a: A, xs: List<A>, i: ℕ, x, v: A, h: xs.get(i) = Some(x)):
+theorem occurrences_update<A>(d: DecEq<A>, a: A, xs: List<A>, i: ℕ, x, v: A, h: xs.get(i) = Some(x)):
     occurrences(d, [x, ..xs.update(i, λ (z: A) => v)], a) = occurrences(d, [v, ..xs], a)
 {
     perm_occurrences(d, a, [x, ..xs.update(i, λ (z: A) => v)], [v, ..xs], perm_update(xs, i, x, v, h))
@@ -396,7 +394,7 @@ theorem perm_swap_at<A>(
 }
 
 theorem occurrences_picks<A>(
-    d: DataDecEq<A>, x, a: A, xs, t: List<A>,
+    d: DecEq<A>, x, a: A, xs, t: List<A>,
     p: Picks(A, x, xs, t),
 ): occurrences(d, xs, a) = occurrences(d, [x, ..t], a) {
     perm_occurrences(d, a, xs, [x, ..t], picks_perm(x, xs, t, p, t, perm_refl(t)))
@@ -414,9 +412,7 @@ theorem count_head_mem<A>(
     }
 }
 
-theorem mem_of_occurrences<A>(d: DataDecEq<A>, a: A, xs: List<A>):
-    (k: ℕ) → occurrences(d, xs, a) = Succ(k) → Mem(a, xs)
-{
+theorem mem_of_occurrences<A>(d: DecEq<A>, a: A, xs: List<A>): (k: ℕ) → occurrences(d, xs, a) = Succ(k) → Mem(a, xs) {
     match xs {
         [] => λ k e => impossible_size(k, e),
         [x, ..t] with (ih) => count_head_mem(a, x, t, t.filter(d.eq_bit(a)), d.eq_bit(a, x), d.yes(a, x), ih),
@@ -432,15 +428,15 @@ theorem count_cons_cancel<A>(x: A, xs, ys: List<A>, b: Bool):
     }
 }
 
-theorem occurrences_cons_cancel<A>(d: DataDecEq<A>, x, a: A, xs, ys: List<A>):
+theorem occurrences_cons_cancel<A>(d: DecEq<A>, x, a: A, xs, ys: List<A>):
     occurrences(d, [x, ..xs], a) = occurrences(d, [x, ..ys], a) → occurrences(d, xs, a) = occurrences(d, ys, a)
 {
     count_cons_cancel(x, xs.filter(d.eq_bit(a)), ys.filter(d.eq_bit(a)), d.eq_bit(a, x))
 }
 
-fn SameCounts<A>(d: DataDecEq<A>, xs, ys: List<A>) → Sort { (a: A) → occurrences(d, xs, a) = occurrences(d, ys, a) }
+fn SameCounts<A>(d: DecEq<A>, xs, ys: List<A>) → Sort { (a: A) → occurrences(d, xs, a) = occurrences(d, ys, a) }
 
-theorem perm_of_occurrences<A>(d: DataDecEq<A>, xs, ys: List<A>): SameCounts(d, xs, ys) → Perm(A, xs, ys) {
+theorem perm_of_occurrences<A>(d: DecEq<A>, xs, ys: List<A>): SameCounts(d, xs, ys) → Perm(A, xs, ys) {
     match xs generalizing (ys) {
         [] => match ys {
             [] => λ h => PNil,
@@ -457,7 +453,7 @@ theorem perm_of_occurrences<A>(d: DataDecEq<A>, xs, ys: List<A>): SameCounts(d, 
     }
 }
 
-theorem perm_iff_occurrences<A>(d: DataDecEq<A>, xs, ys: List<A>): Perm(A, xs, ys) ↔ SameCounts(d, xs, ys) {
+theorem perm_iff_occurrences<A>(d: DecEq<A>, xs, ys: List<A>): Perm(A, xs, ys) ↔ SameCounts(d, xs, ys) {
     ⟨λ p a => perm_occurrences(d, a, xs, ys, p), perm_of_occurrences(d, xs, ys)⟩
 }
 

@@ -262,9 +262,9 @@ fn collide<A>(x: A, hit: Option<A>, rest: Option<A × A>) → Option<A × A> {
     }
 }
 
-fn image_eq<A, B>(d: DataDecEq<B>, f: A → B, x, y: A) → Bool { d.eq_bit(f(x), f(y)) }
+fn image_eq<A, B>(d: DecEq<B>, f: A → B, x, y: A) → Bool { d.eq_bit(f(x), f(y)) }
 
-fn collision<A, B>(xs: List<A>, d: DataDecEq<B>, f: A → B) → Option<A × A> {
+fn collision<A, B>(xs: List<A>, d: DecEq<B>, f: A → B) → Option<A × A> {
     match xs {
         [] => None,
         [x, ..t] with (ih) => collide(x, t.find(image_eq(d, f, x)), ih),
@@ -274,7 +274,7 @@ fn collision<A, B>(xs: List<A>, d: DataDecEq<B>, f: A → B) → Option<A × A> 
 fn Collision<A, B>(f: A → B, q: A × A) → Sort { (¬(q.fst = q.snd)) × (f(q.fst) = f(q.snd)) }
 
 theorem collision_step<A, B>(
-    x: A, t: List<A>, d: DataDecEq<B>, f: A → B, q: A × A,
+    x: A, t: List<A>, d: DecEq<B>, f: A → B, q: A × A,
     fresh_x: ¬Mem(x, t),
     rest: collision(t, d, f) = Some(q) → Collision(f, q),
     o: Option<A>,
@@ -289,7 +289,7 @@ theorem collision_step<A, B>(
     }
 }
 
-theorem collision_sound<A, B>(xs: List<A>, d: DataDecEq<B>, f: A → B, q: A × A):
+theorem collision_sound<A, B>(xs: List<A>, d: DecEq<B>, f: A → B, q: A × A):
     NoDup(xs) → collision(xs, d, f) = Some(q) → Collision(f, q)
 {
     match xs {
@@ -445,7 +445,7 @@ theorem not_dup_of_nodup<A>(xs: List<A>): NoDup(xs) → ¬Dup(xs) {
     }
 }
 
-fn mem_dec<A>(d: DataDecEq<A>, a: A, xs: List<A>) → Mem(a, xs) ∨ ¬Mem(a, xs) {
+fn mem_dec<A>(d: DecEq<A>, a: A, xs: List<A>) → Mem(a, xs) ∨ ¬Mem(a, xs) {
     match xs {
         [] => Inr(λ m => m),
         [x, ..t] with (ih) => match data_decide_bit(d.eq_bit(a, x), d.yes(a, x), d.no(a, x)) {
@@ -461,7 +461,7 @@ fn mem_dec<A>(d: DataDecEq<A>, a: A, xs: List<A>) → Mem(a, xs) ∨ ¬Mem(a, xs
     }
 }
 
-fn nodup_dec<A>(d: DataDecEq<A>, xs: List<A>) → NoDup(xs) ∨ Dup(xs) {
+fn nodup_dec<A>(d: DecEq<A>, xs: List<A>) → NoDup(xs) ∨ Dup(xs) {
     match xs {
         [] => Inl(Triv),
         [x, ..t] with (ih) => match mem_dec(d, x, t) {
@@ -1583,7 +1583,7 @@ theorem data_reflected_false<P>(b: Bool, r: DataReflects<P>(b)): b = false ↔ �
 
 theorem bool_clash(b: Bool, f: b = false, t: b = true): False { impossible(Eq::trans(f, t)) }
 
-fn List::eq_bit_by<A>(d: DataDecEq<A>, xs, ys: List<A>) → Bool {
+fn List::eq_bit_by<A>(d: DecEq<A>, xs, ys: List<A>) → Bool {
     match xs generalizing (ys) {
         [] => ys.is_nil(),
         [x, ..t] with (ih) => match ys {
@@ -1606,9 +1606,7 @@ theorem reflect_cons<A>(
     }
 }
 
-theorem List::eq_bit_by_reflects<A>(d: DataDecEq<A>, xs, ys: List<A>):
-    DataReflects<xs = ys>(List::eq_bit_by(d, xs, ys))
-{
+theorem List::eq_bit_by_reflects<A>(d: DecEq<A>, xs, ys: List<A>): DataReflects<xs = ys>(List::eq_bit_by(d, xs, ys)) {
     match xs generalizing (ys) {
         [] => match ys {
             [] => DataReflects::mk(λ _ => Refl(), λ e _ => impossible(e)),
@@ -1622,7 +1620,7 @@ theorem List::eq_bit_by_reflects<A>(d: DataDecEq<A>, xs, ys: List<A>):
     }
 }
 
-fn List::eq_dec_by<A>(d: DataDecEq<A>, xs, ys: List<A>) → xs = ys ∨ ¬(xs = ys) {
+fn List::eq_dec_by<A>(d: DecEq<A>, xs, ys: List<A>) → xs = ys ∨ ¬(xs = ys) {
     let r := List::eq_bit_by_reflects(d, xs, ys);
     data_decide_bit(List::eq_bit_by(d, xs, ys), r.yes, r.no)
 }

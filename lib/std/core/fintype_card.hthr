@@ -43,10 +43,10 @@ theorem card_pair<A, B>(d: Fintype<A>, e: Fintype<B>): card(finite_pair(d, e)) =
     product_length(d.elems, e.elems)
 }
 
-fn finite_collision<A, B>(a: Fintype<A>, d: DataDecEq<B>, f: A → B) → Option<A × A> { collision(a.elems, d, f) }
+fn finite_collision<A, B>(a: Fintype<A>, d: DecEq<B>, f: A → B) → Option<A × A> { collision(a.elems, d, f) }
 
 theorem finite_collision_sound<A, B>(
-    a: Fintype<A>, d: DataDecEq<B>, f: A → B, q: A × A,
+    a: Fintype<A>, d: DecEq<B>, f: A → B, q: A × A,
     e: finite_collision(a, d, f) = Some(q),
 ): Collision(f, q) {
     collision_sound(a.elems, d, f, q, a.nodup, e)
@@ -188,7 +188,7 @@ theorem size_conflict(a, b: ℕ, h: b < a, g: a <= b): Empty { by omega }
 
 theorem pigeonhole<A, B>(
     a: Fintype<A>, b: Fintype<B>,
-    d: DataDecEq<B>,
+    d: DecEq<B>,
     f: A → B,
     small: card(b) < card(a),
 ): Exists<A × A>(Collision<A, B>(f)) {

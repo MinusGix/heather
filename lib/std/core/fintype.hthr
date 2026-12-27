@@ -15,12 +15,6 @@ class Fintype<A> {
 
 fn DataExists<A>(p: A → Sort) → Sort { Exists<A>(p) }
 
-class DataDecEq<A> {
-    eq_bit: A → A → Bool,
-    yes: (x: A) → (y: A) → (eq_bit(x, y)) → x = y,
-    no: (x: A) → (y: A) → (eq_bit(x, y) = false) → (x = y) → Empty,
-}
-
 fn enumerate<A>(d: Fintype<A>) → List<A> { d.elems }
 
 fn card<A>(d: Fintype<A>) → ℕ { d.elems.len() }
@@ -185,25 +179,25 @@ fn any_dec<A>(d: Fintype<A>, p: A → Bool) → Any(p) ∨ (Any(p) → Empty) {
     data_decide_bit<Any(p)>(any(d, p), any_sound(d, p), λ (e: any(d, p) = false) => not_any(p, any_refute(d, p, e)))
 }
 
-fn point_eq<A, B>(eq: DataDecEq<B>, f, g: A → B, x: A) → Bool { eq.eq_bit(f(x), g(x)) }
+fn point_eq<A, B>(eq: DecEq<B>, f, g: A → B, x: A) → Bool { eq.eq_bit(f(x), g(x)) }
 
-fn agree<A, B>(d: Fintype<A>, eq: DataDecEq<B>, f, g: A → B) → Bool { all(d, point_eq(eq, f, g)) }
+fn agree<A, B>(d: Fintype<A>, eq: DecEq<B>, f, g: A → B) → Bool { all(d, point_eq(eq, f, g)) }
 
 fn Agree<A, B>(f, g: A → B) → Sort { (x: A) → f(x) = g(x) }
 
-theorem agree_sound<A, B>(d: Fintype<A>, eq: DataDecEq<B>, f, g: A → B, h: agree(d, eq, f, g), a: A): f(a) = g(a) {
+theorem agree_sound<A, B>(d: Fintype<A>, eq: DecEq<B>, f, g: A → B, h: agree(d, eq, f, g), a: A): f(a) = g(a) {
     eq.yes(f(a), g(a), all_sound(d, point_eq(eq, f, g), h, a))
 }
 
 theorem mismatch<A, B>(
-    eq: DataDecEq<B>, f, g: A → B,
+    eq: DecEq<B>, f, g: A → B,
     w: ∃ a: A, point_eq(eq, f, g, a) = false,
 ): ∃ a: A, (f(a) = g(a)) → Empty {
     ⟨w.witness, eq.no(f(w.witness), g(w.witness), w.proof)⟩
 }
 
 theorem agree_refute<A, B>(
-    d: Fintype<A>, eq: DataDecEq<B>, f, g: A → B,
+    d: Fintype<A>, eq: DecEq<B>, f, g: A → B,
     h: agree(d, eq, f, g) = false,
 ): ∃ a: A, (f(a) = g(a)) → Empty {
     mismatch(eq, f, g, all_refute(d, point_eq(eq, f, g), h))
@@ -213,7 +207,7 @@ theorem disagree<A, B>(f, g: A → B, w: ∃ a: A, (f(a) = g(a)) → Empty, e: (
     w.proof(e(w.witness))
 }
 
-fn agree_dec<A, B>(d: Fintype<A>, eq: DataDecEq<B>, f, g: A → B) → Agree(f, g) ∨ (Agree(f, g) → Empty) {
+fn agree_dec<A, B>(d: Fintype<A>, eq: DecEq<B>, f, g: A → B) → Agree(f, g) ∨ (Agree(f, g) → Empty) {
     data_decide_bit<Agree(f, g)>(agree(d, eq, f, g), agree_sound(d, eq, f, g), λ (e: agree(d, eq, f, g) = false) => disagree(f, g, agree_refute(d, eq, f, g, e)))
 }
 

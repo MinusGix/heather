@@ -88,8 +88,8 @@ fn fin_eq_dec(n: ℕ, a, b: DataFin(n)) → a = b ∨ ((a = b) → Empty) {
     nat_decide_bit(fin_eq_bit(n, a, b), fin_eq_bit_reflects(n, a, b))
 }
 
-fn fin_dec_eq(n: ℕ) → DataDecEq<DataFin(n)> {
-    DataDecEq::mk(fin_eq_bit(n), λ (x: DataFin(n), y: DataFin(n)) => fin_eq_bit_reflects(n, x, y).yes, λ (x: DataFin(n), y: DataFin(n)) => fin_eq_bit_reflects(n, x, y).no)
+fn fin_dec_eq(n: ℕ) → DecEq<DataFin(n)> {
+    DecEq::mk(fin_eq_dec(n), fin_eq_bit(n), λ a b => ⟨fin_eq_bit_reflects(n, a, b).yes, fin_eq_bit_reflects(n, a, b).no⟩)
 }
 
 fn fin_le(n: ℕ, a, b: DataFin(n)) → Sort { fin_to_nat(n, a) <= fin_to_nat(n, b) }
@@ -146,10 +146,6 @@ theorem fin_nat_inj_surj(
 
 fn fin_value(implicit n: ℕ, i: DataFin(n)) → ℕ { fin_to_nat(n, i) }
 
-inst fn data_fin_decidable(implicit n: ℕ) → DataDecEq<DataFin(n)> { fin_dec_eq(n) }
-
-inst fn data_fin_dec_eq(implicit n: ℕ) → DecEq<DataFin(n)> {
-    DecEq::mk(fin_eq_dec(n), fin_eq_bit(n), λ a b => ⟨fin_eq_bit_reflects(n, a, b).yes, fin_eq_bit_reflects(n, a, b).no⟩)
-}
+inst fn data_fin_dec_eq(implicit n: ℕ) → DecEq<DataFin(n)> { fin_dec_eq(n) }
 
 theorem fin_indices_three(): fin_all(3).map(fin_to_nat(3)) = [0, 1, 2] { Refl() }

@@ -360,7 +360,7 @@ namespace Aes {
     // What holds for each of the 256 bytes holds for all.
     theorem each_byte(
         { f, g: u8 → u8 },
-        same: agree((BitVec::finite: Fintype<u8>), DataDecEq::mk(λ (x, y: u8) => x.eq_bit(y), BitVec::eq_of_eq_bit(8), BitVec::ne_of_eq_bit(8)), f, g),
+        same: agree((BitVec::finite: Fintype<u8>), DecEq::of_bit(λ (x, y: u8) => x.eq_bit(y), BitVec::eq_of_eq_bit(8), BitVec::ne_of_eq_bit(8)), f, g),
     ): ∀ b: u8, f(b) = g(b) {
         agree_sound(_, _, f, g, same)
     }
