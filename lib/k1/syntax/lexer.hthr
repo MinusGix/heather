@@ -20,6 +20,7 @@ inductive LexState {
     LexColon,
     LexMinus,
     LexEquals,
+    LexDot,
     LexWord(backward: List<ℕ>),
     LexNum(value: ℕ),
     LexSep(value: ℕ),
@@ -33,6 +34,7 @@ fn lexEnd(state: LexState) → List<Token> {
         LexColon => [Colon],
         LexMinus => [MinusToken],
         LexEquals => [Assign],
+        LexDot => [Dot],
         LexWord(xs) => [wordToken(xs.rev())],
         LexNum(n) => [NumberToken(n)],
         LexSep(_) => [InvalidToken],
@@ -40,9 +42,9 @@ fn lexEnd(state: LexState) → List<Token> {
 }
 
 fn lexPunct(c: ℕ) → Token {
-    match leb(c, 46) {
+    match leb(c, 44) {
         true =>
-            select(same(c, 40), LParen, select(same(c, 41), RParen, select(same(c, 42), StarToken, select(same(c, 43), PlusToken, select(same(c, 44), Comma, select(same(c, 46), Dot, InvalidToken)))))),
+            select(same(c, 40), LParen, select(same(c, 41), RParen, select(same(c, 42), StarToken, select(same(c, 43), PlusToken, select(same(c, 44), Comma, InvalidToken))))),
         false => match leb(c, 64) {
             true =>
                 select(same(c, 59), Semi, select(same(c, 60), LtToken, select(same(c, 62), GtToken, select(same(c, 63), Question, select(same(c, 64), At, InvalidToken))))),
@@ -73,7 +75,10 @@ fn lexStart(c: ℕ, next: LexState → List<Token>) → List<Token> {
                             true => next(LexColon),
                             false => match same(c, 61) {
                                 true => next(LexEquals),
-                                false => [lexPunct(c), ..next(LexStart)],
+                                false => match same(c, 46) {
+                                    true => next(LexDot),
+                                    false => [lexPunct(c), ..next(LexStart)],
+                                },
                             },
                         },
                     },
@@ -110,6 +115,10 @@ fn lexFrom(source: List<ℕ>, state: LexState) → List<Token> {
                     true => [FatArrow, ..go(LexStart)],
                     false => [Assign, ..lexStart(c, go)],
                 },
+            },
+            LexDot => match same(c, 46) {
+                true => [DotDot, ..go(LexStart)],
+                false => [Dot, ..lexStart(c, go)],
             },
             LexWord(xs) => match lexLetter(c) || (lexDigit(c) || same(c, 39)) {
                 true => go(LexWord([c, ..xs])),
@@ -161,3 +170,12 @@ theorem lex_comment_line(xs: List<ℕ>): lex([47, 47, 10, ..xs]) = lex(xs) { Ref
 theorem lex_unicode_arrow(): lex([8594]) = [Arrow] { Refl() }
 
 theorem lex_unicode_ops(): lex([8743, 8744, 8596, 215]) = [KConj, KDisj, KIff, KTimes] { Refl() }
+
+// "[x, ..t]" and "p.f"
+theorem lex_dot_dot():
+    lex([91, 120, 44, 32, 46, 46, 116, 93]) = [LBracket, Word([120]), Comma, DotDot, Word([116]), RBracket]
+{
+    Refl()
+}
+
+theorem lex_single_dot(): lex([112, 46, 102]) = [Word([112]), Dot, Word([102])] { Refl() }

@@ -323,13 +323,23 @@ fn readIf(next: ReadMode → List<Token> → TermRead, ts: List<Token>) → Term
 
 fn listEnd(ts: List<Token>) → TermRead { ReadTerm(SName([78, 105, 108]), bumpToken(ts)) }
 
+fn readListTail(next: ReadMode → List<Token> → TermRead, ts: List<Token>) → TermRead {
+    match peekToken(ts) {
+        DotDot => afterTerm(next(Pratt(0), bumpToken(ts)), λ (xs: STerm, rest: List<Token>) => match peekToken(rest) {
+            RBracket => ReadTerm(xs, bumpToken(rest)),
+            _ => TermError,
+        }),
+        _ => next(ListBody, ts),
+    }
+}
+
 fn readList(next: ReadMode → List<Token> → TermRead, ts: List<Token>) → TermRead {
     match peekToken(ts) {
         RBracket => listEnd(ts),
         _ => afterTerm(next(Pratt(0), ts), λ (x: STerm, tail: List<Token>) => afterTerm(
             match peekToken(tail) {
                 RBracket => listEnd(tail),
-                Comma => next(ListBody, bumpToken(tail)),
+                Comma => readListTail(next, bumpToken(tail)),
                 _ => TermError,
             },
             λ (xs: STerm, rest: List<Token>) => ReadTerm(SCall(SCall(SName([67, 111, 110, 115]), x), xs), rest),
@@ -405,7 +415,10 @@ fn readPiGroup(next: ReadMode → List<Token> → TermRead, ts: List<Token>) →
         RParen => match peekToken(bumpToken(mid)) {
             Arrow =>
                 afterTerm(next(Pratt(0), bumpToken(bumpToken(mid))), λ (b: STerm, rest: List<Token>) => ReadTerm(piGroup(ps, b), rest)),
-            _ => TermError,
+            _ => match ps {
+                SField(n, ty, SEnd) => ReadTerm(SLet([58], ty, SName(n), SName([58])), bumpToken(mid)),
+                _ => TermError,
+            },
         },
         _ => TermError,
     })
@@ -441,14 +454,25 @@ fn readImplicit(next: ReadMode → List<Token> → TermRead, ts: List<Token>, br
     })
 }
 
-fn readGroup(next: ReadMode → List<Token> → TermRead, ts: List<Token>) → TermRead {
-    match peekToken(bumpToken(ts)) {
-        Colon => readPiGroup(next, ts),
-        Comma => readPiGroup(next, ts),
-        _ => afterTerm(next(Pratt(0), ts), λ (x: STerm, rest: List<Token>) => match peekToken(rest) {
-            RParen => ReadTerm(x, bumpToken(rest)),
+fn readParenExpr(next: ReadMode → List<Token> → TermRead, ts: List<Token>) → TermRead {
+    afterTerm(next(Pratt(0), ts), λ (x: STerm, rest: List<Token>) => match peekToken(rest) {
+        RParen => ReadTerm(x, bumpToken(rest)),
+        Colon => afterTerm(next(Pratt(0), bumpToken(rest)), λ (ty: STerm, tail: List<Token>) => match peekToken(tail) {
+            RParen => ReadTerm(SLet([58], ty, x, SName([58])), bumpToken(tail)),
             _ => TermError,
         }),
+        _ => TermError,
+    })
+}
+
+fn readGroup(next: ReadMode → List<Token> → TermRead, ts: List<Token>) → TermRead {
+    match peekToken(ts) {
+        Word(_) => match peekToken(bumpToken(ts)) {
+            Colon => readPiGroup(next, ts),
+            Comma => readPiGroup(next, ts),
+            _ => readParenExpr(next, ts),
+        },
+        _ => readParenExpr(next, ts),
     }
 }
 
@@ -1051,6 +1075,38 @@ theorem parse_connective_precedence():
 
 theorem parse_not_and_times_precedence():
     parseExpr([Word([65]), KTimes, Word([66]), EqEq, Word([67]), KConj, KNot, Word([80])]) = ReadTerm(STypeArg(STypeArg(SName([65, 110, 100]), SEq(STypeArg(STypeArg(SName([80, 97, 105, 114]), SName([65])), SName([66])), SName([67]))), SCall(SName([78, 111, 116]), SName([80]))), [])
+{
+    Refl()
+}
+
+theorem parse_list_spread():
+    parseExpr([LBracket, Word([120]), Comma, DotDot, Word([116]), RBracket]) = ReadTerm(SCall(SCall(SName([67, 111, 110, 115]), SName([120])), SName([116])), [])
+{
+    Refl()
+}
+
+theorem parse_list_spread_multi():
+    parseExpr([LBracket, Word([97]), Comma, Word([98]), Comma, DotDot, Word([116]), RBracket]) = ReadTerm(SCall(SCall(SName([67, 111, 110, 115]), SName([97])), SCall(SCall(SName([67, 111, 110, 115]), SName([98])), SName([116]))), [])
+{
+    Refl()
+}
+
+theorem parse_list_spread_reject(): parseExpr([LBracket, DotDot, Word([116]), RBracket]) = TermError { Refl() }
+
+theorem parse_list_spread_trailing_reject():
+    parseExpr([LBracket, Word([120]), Comma, DotDot, Word([116]), Comma, Word([121]), RBracket]) = TermError
+{
+    Refl()
+}
+
+theorem parse_ascription_nil():
+    parseExpr([LParen, LBracket, RBracket, Colon, Word([76, 105, 115, 116]), AdjacentLt, Word([65]), GtToken, RParen]) = ReadTerm(SLet([58], STypeArg(SName([76, 105, 115, 116]), SName([65])), SName([78, 105, 108]), SName([58])), [])
+{
+    Refl()
+}
+
+theorem parse_ascription_word():
+    parseExpr([LParen, Word([120]), Colon, Word([78, 97, 116]), RParen]) = ReadTerm(SLet([58], SName([78, 97, 116]), SName([120]), SName([58])), [])
 {
     Refl()
 }
