@@ -34,7 +34,7 @@ import x86::Thread::Tree;
 import x86::Thread::View::{ View };
 import x86::Thread::View;
 import std::data::list::list::{ List::drop };
-import std::data::store::support::{ List::map };
+import std::data::list::core::{ List::map };
 
 // # What a file says, as an image
 

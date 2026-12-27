@@ -29,7 +29,7 @@ import self::names;
 import self::direction;
 import self::encoded;
 import self::x86;
-import std::data::store::support::{ List::map };
+import std::data::list::core::{ List::map };
 
 namespace Native {
     namespace LinuxCall {

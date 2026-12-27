@@ -30,7 +30,7 @@ import native::machine::place;
 import native::machine::slots;
 import native::machine::words;
 import native::machine::x86;
-import std::data::store::support::{ List::map };
+import std::data::list::core::{ List::map };
 
 namespace Elf {
     // ## The code

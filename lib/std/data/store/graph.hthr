@@ -1,4 +1,4 @@
-import self::support;
+import std::data::list::core;
 
 // Slots are represented by two functions. Only the value function changes
 // on write. None in the generation function means a vacant slot.

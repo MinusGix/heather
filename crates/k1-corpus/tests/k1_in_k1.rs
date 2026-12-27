@@ -548,8 +548,7 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
         "Result::fold", "Result::fold_ok", "Result::fold_err", "bind_result", "pointed_result",
     ])));
     let list = [
-        select("std/data/list/core.hthr", &["List"]),
-        select("std/data/store/support.hthr", &["List::len", "List::map"]),
+        select("std/data/list/core.hthr", &["List", "List::len", "List::map"]),
         select("std/data/list/list.hthr", &[
             // Without `len_cons` and `map_cons`: the checker in Heather doesn't know `xs.len()` yet.
             "List::append", "len_nil", "map_nil", "rev_acc", "rev_fast",

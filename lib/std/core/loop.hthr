@@ -2,7 +2,6 @@ import self::world;
 import self::condition;
 import self::pair;
 import std::data::list::core;
-import std::data::store::support;
 
 theorem chain<A>({ a, b, c: A }, p: a = b, q: b = c): a = c { J(λ x e => a = x, p, q) }
 

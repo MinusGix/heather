@@ -1,4 +1,4 @@
-import std::data::store::support;
+import std::data::list::core;
 
 // The tactic API uses the same bits, comparisons and lists as data and num.
 fn tactic_choose<A>(b: Bool, yes, no: A) → A { choose(b, yes, no) }

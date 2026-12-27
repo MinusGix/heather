@@ -17,7 +17,7 @@ import x86::Std::List;
 import x86::Thread::LaneBits;
 import std::data::list::list::{ List::drop, List::take };
 import std::data::list::pointwise::{ List::foldr };
-import std::data::store::support::{ List::map };
+import std::data::list::core::{ List::map };
 import x86::Std::List::{ List::foldl };
 
 namespace ByteTotals {

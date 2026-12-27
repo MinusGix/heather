@@ -77,7 +77,7 @@ impl Module {
         Err(first)
     }
 
-    fn has_methods_on_lists(&self) -> bool { self.library("std::data::store::support", "List::len").is_some() }
+    fn has_methods_on_lists(&self) -> bool { self.library("std::data::list::core", "List::len").is_some() }
 
     /// Look for a number that gets smaller, where none is written and the calls
     /// aren't on parts. [s::Ast::needs_measure] tells from the text which functions

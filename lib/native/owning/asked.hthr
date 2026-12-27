@@ -2,7 +2,7 @@
 // again what it says.
 import native::object::outcome;
 import self::program_on_linux;
-import std::data::store::support::{ List::map };
+import std::data::list::core::{ List::map };
 
 namespace Native::Owning::InHeap {
     // 0: the routine stays as it is. 1: it gets the memory. 2: the step refuses it.

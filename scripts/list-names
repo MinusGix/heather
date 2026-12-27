@@ -34,7 +34,7 @@ from pathlib import Path
 ROOT = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
 # What moves, by the module that declares it.
 MOVED = {
-    "std::data::store::support": "len==List::len nth==List::get map==List::map filter==List::filter find==List::find",
+    "std::data::list::core": "len==List::len nth==List::get map==List::map filter==List::filter find==List::find",
     "std::data::list::list": "append==List::append take==List::take drop==List::drop rev==List::rev last==List::last "
                              "zip==List::zip head==List::head head_or==List::head_or is_nil==List::is_nil "
                              "list_product==List::product range==Nat::range",

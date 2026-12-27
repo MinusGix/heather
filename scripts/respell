@@ -58,7 +58,7 @@ RULES = ["generalizing", "truth", "list", "pair", "range", "equal", "logic", "ex
 
 # Heather's parser in lib/k1 reads these too, and it knows the older spelling (crates/k1-corpus/tests/k1_in_k1.rs).
 SECOND_READER = [f"{name}.hthr" for name in ("std/core/logic", "std/core/bool", "std/core/option", "std/core/pair", "std/core/result",
-                                             "std/data/list/core", "std/data/list/list", "std/data/store/support", "k1/kernel/level", "k1/kernel/expr")]
+                                             "std/data/list/core", "std/data/list/list", "k1/kernel/level", "k1/kernel/expr")]
 
 
 def search(now):

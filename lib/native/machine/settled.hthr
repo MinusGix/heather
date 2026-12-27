@@ -25,7 +25,7 @@ import self::program::{ Native::settle };
 import self::program;
 import self::agrees;
 import self::agrees::{ Native::in_rest };
-import std::data::store::support::{ List::map };
+import std::data::list::core::{ List::map };
 
 namespace Native {
     // ## One routine

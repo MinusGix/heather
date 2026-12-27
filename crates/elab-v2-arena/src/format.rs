@@ -20,7 +20,7 @@ impl Module {
 
     /// `List::len`, which was `len`.
     pub(super) fn counts_lists(&self) -> Option<u32> {
-        let home = "std::data::store::support";
+        let home = "std::data::list::core";
         self.library(home, "List::len").or_else(|| self.library(home, "len"))
     }
 
