@@ -38,6 +38,16 @@ namespace Condition {
         J(λ (b: Bool, q: false = b) => b.select(x, y) = y, Refl(), decide_bit_of_not(d, n).symm)
     }
 
+    // What holds on both sides of an `if` holds for it.
+    theorem either<P, A>(
+        inst d: Decide<P>,
+        { x, y: A }, Q: A → Sort,
+        yes: P → Q(x),
+        no: ¬P → Q(y),
+    ): Q(if P { x } else { y }) {
+        if h: P { yes(h) } else { no(h) }
+    }
+
     // The facts that a branch gets from a compound condition.
     theorem left<P, Q>(h: P ∧ Q): P { h.left }
 
