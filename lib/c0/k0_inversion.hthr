@@ -4,7 +4,7 @@ theorem k0_ctx_wf_of_has_type_at(env: K0Env, ctx: K0Ctx, n: ℕ, e, ty: K0Expr):
     K0Valid(n, env, ctx, JHasType(e, ty)) → Derivation(env, ctx, JCtxWF)
 {
     match n generalizing (e, ty) {
-        0 => λ (h: Empty) => ElimEmpty(λ (z: Empty) => Derivation(env, ctx, JCtxWF), h),
+        0 => λ (h: ⊥) => match h {},
         k + 1 with (ih) => λ (step: HasTypeStep(env, K0Valid(k, env), ctx, e, ty)) => match step {
             HTBase(s) => match s {
                 HTVar(_, _, wf, _) => Derivation::mk(k, wf),
@@ -306,7 +306,8 @@ theorem k0_view_cast(
     he: e = head,
     h: K0TypingView(env, ctx, head, ty),
 ): TypingEvidence(env, ctx, e, ty) {
-    TypingEvidence::mk(J(λ (x: K0Expr, p: head = x) => K0TypingView(env, ctx, x, ty), h, flip(he)))
+    rw(he);
+    TypingEvidence::mk(h)
 }
 
 theorem viewConv(
@@ -314,7 +315,8 @@ theorem viewConv(
     eq: raw = u,
     h: K0DefEqTy(env, ctx, raw, ty),
 ): K0DefEqTy(env, ctx, u, ty) {
-    J(λ (x: K0Expr, p: raw = x) => K0DefEqTy(env, ctx, x, ty), h, eq)
+    rw(-eq);
+    h
 }
 
 theorem k0_view_base(
@@ -441,8 +443,7 @@ theorem k0_typing_view_at(env: K0Env, ctx: K0Ctx, e, ty: K0Expr, n: ℕ, raw: K0
     K0Valid(n, env, ctx, JHasType(e, raw)) → K0DefEqTy(env, ctx, raw, ty) → TypingEvidence(env, ctx, e, ty)
 {
     match n generalizing (raw) {
-        0 =>
-            λ (h: Empty, c: K0DefEqTy(env, ctx, raw, ty)) => ElimEmpty(λ (z: Empty) => TypingEvidence(env, ctx, e, ty), h),
+        0 => λ (h: ⊥, c: K0DefEqTy(env, ctx, raw, ty)) => match h {},
         k + 1 with (ih) => λ (step: HasTypeStep(env, K0Valid(k, env), ctx, e, raw), conv: K0DefEqTy(env, ctx, raw, ty)) => match step {
             HTBase(s) => k0_view_base(env, k, ctx, e, raw, ty, s, conv),
             HTPairUnit(s) => k0_view_pair_unit(env, k, ctx, e, raw, ty, s, conv),
@@ -483,7 +484,7 @@ theorem k0_type_views_at(env: K0Env, reg: K0DefEqRegular(env), ctx: K0Ctx, n: �
     K0Valid(n, env, ctx, JDefEqTy(a, b)) → K0TypeView(env, ctx, a) ∧ K0TypeView(env, ctx, b)
 {
     match n generalizing (a, b) {
-        0 => λ (h: Empty) => ElimEmpty(λ (z: Empty) => BothViews(env, ctx, a, b), h),
+        0 => λ (h: ⊥) => match h {},
         k + 1 with (ih) => λ (h: DefEqTyStep(env, K0Valid(k, env), ctx, a, b)) => match h {
             DETyOfSort(l, h1) => {
                 let p := reg(ctx, K0Sort(l), a, b, Derivation::mk(k, h1));
@@ -524,7 +525,7 @@ fn needsSortTag(e: K0Expr) → Bool {
 fn K0NeedsSort(a: K0Expr) → Sort {
     match needsSortTag(a) {
         True => Unit,
-        False => Empty,
+        False => ⊥,
     }
 }
 
@@ -538,10 +539,8 @@ theorem k0_is_type_has_sort(
     match k0_is_type_inv(env, reg, ctx, a, h) {
         Inl(p) => p,
         Inr(q) => match q {
-            Inl(eq) =>
-                ElimEmpty(λ (z: Empty) => SortedType(env, ctx, a), J(λ (x: K0Expr, p: a = x) => K0NeedsSort(x), ordinary, eq)),
-            Inr(t) =>
-                ElimEmpty(λ (z: Empty) => SortedType(env, ctx, a), J(λ (x: K0Expr, p: a = x) => K0NeedsSort(x), ordinary, t.head)),
+            Inl(eq) => { rw(eq) in ordinary; match ordinary {} },
+            Inr(t) => { rw(t.head) in ordinary; match ordinary {} },
         },
     }
 }

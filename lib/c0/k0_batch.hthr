@@ -49,14 +49,14 @@ fn k0_traverse(f: ℕ → ℕ → K0Expr, e: K0Expr, depth: ℕ) → K0Expr {
     }
 }
 
-theorem k0_cong1(k: K0Expr → K0Expr, a: K0Expr, a1: K0Expr, h: a = a1): k(a) = k(a1) { cong_fn<K0Expr, K0Expr>(k, h) }
+theorem k0_cong1(k: K0Expr → K0Expr, a: K0Expr, a1: K0Expr, h: a = a1): k(a) = k(a1) { by rw(h) }
 
 theorem k0_cong2(
     k: K0Expr → K0Expr → K0Expr, a: K0Expr, a1: K0Expr, b: K0Expr, b1: K0Expr,
     ha: a = a1,
     hb: b = b1,
 ): k(a, b) = k(a1, b1) {
-    trans(cong_fn<K0Expr, K0Expr>(λ (x: K0Expr) => k(x, b), ha), cong_fn<K0Expr, K0Expr>(λ (y: K0Expr) => k(a1, y), hb))
+    by rw(ha, hb)
 }
 
 theorem k0_cong3(
@@ -65,7 +65,7 @@ theorem k0_cong3(
     hb: b = b1,
     hc: c = c1_,
 ): k(a, b, c) = k(a1, b1, c1_) {
-    trans(cong_fn<K0Expr, K0Expr>(λ (x: K0Expr) => k(x, b, c), ha), trans(cong_fn<K0Expr, K0Expr>(λ (y: K0Expr) => k(a1, y, c), hb), cong_fn<K0Expr, K0Expr>(λ (z: K0Expr) => k(a1, b1, z), hc)))
+    by rw(ha, hb, hc)
 }
 
 theorem k0_cong4(
@@ -76,7 +76,7 @@ theorem k0_cong4(
     hc: c = c1_,
     hd: d = d1,
 ): k(a, b, c, d) = k(a1, b1, c1_, d1) {
-    trans(cong_fn<K0Expr, K0Expr>(λ (x: K0Expr) => k(x, b, c, d), ha), trans(cong_fn<K0Expr, K0Expr>(λ (y: K0Expr) => k(a1, y, c, d), hb), trans(cong_fn<K0Expr, K0Expr>(λ (z: K0Expr) => k(a1, b1, z, d), hc), cong_fn<K0Expr, K0Expr>(λ (w: K0Expr) => k(a1, b1, c1_, w), hd))))
+    by rw(ha, hb, hc, hd)
 }
 
 theorem k0_traverse_id(
@@ -316,8 +316,8 @@ fn chooseLt(a, b: ℕ, x, y: K0Expr, p: a < b ∨ b <= a) → K0Expr {
 fn branch(a, b: ℕ, x, y: K0Expr) → K0Expr { chooseLt(a, b, x, y, lt_or_ge(a, b)) }
 
 theorem impossible<A>(a, b: ℕ, h: a < b, q: b <= a): A {
-    let no: Empty := omega();
-    ElimEmpty(λ (z: Empty) => A, no)
+    let no: ⊥ := by omega;
+    match no {}
 }
 
 theorem leftCase(a, b: ℕ, x, y: K0Expr, h: a < b, p: a < b ∨ b <= a): chooseLt(a, b, x, y, p) = x {

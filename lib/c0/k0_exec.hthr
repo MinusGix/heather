@@ -44,7 +44,7 @@ inductive K0HeadRedexB(env: List<Option<K0Decl>>, e1: K0Expr, e2: K0Expr) {
     RedBetaElimNatZ(m: K0Expr, base: K0Expr, step: K0Expr, eq1: e1 = K0ElimNat(m, base, step, K0Zero), eq2: e2 = base),
     RedBetaElimNatS(m: K0Expr, base: K0Expr, step: K0Expr, k: K0Expr, eq1: e1 = K0ElimNat(m, base, step, K0Succ(k)), eq2: e2 = k0_subst2(step, k, K0ElimNat(m, base, step, k))),
     RedBetaElimNatLit0(m: K0Expr, base: K0Expr, step: K0Expr, eq1: e1 = K0ElimNat(m, base, step, K0NatLit(0)), eq2: e2 = base),
-    RedBetaElimNatLitS(m: K0Expr, base: K0Expr, step: K0Expr, k: ℕ, eq1: e1 = K0ElimNat(m, base, step, K0NatLit(Succ(k))), eq2: e2 = k0_subst2(step, k0_nat_lit_pred(Succ(k)), K0ElimNat(m, base, step, k0_nat_lit_pred(Succ(k))))),
+    RedBetaElimNatLitS(m: K0Expr, base: K0Expr, step: K0Expr, k: ℕ, eq1: e1 = K0ElimNat(m, base, step, K0NatLit(1 + k)), eq2: e2 = k0_subst2(step, k0_nat_lit_pred(1 + k), K0ElimNat(m, base, step, k0_nat_lit_pred(1 + k)))),
     RedBetaJ(m: K0Expr, r: K0Expr, ty: K0Expr, a: K0Expr, eq1: e1 = K0J(m, r, K0Refl(ty, a)), eq2: e2 = r),
     RedBetaElimSq(m: K0Expr, c: K0Expr, ty: K0Expr, a: K0Expr, eq1: e1 = K0ElimSquash(m, c, K0MkSquash(ty, a)), eq2: e2 = k0_subst(c, a)),
     RedBetaElimW(m: K0Expr, step: K0Expr, s: K0Expr, p: K0Expr, a: K0Expr, f: K0Expr, eq1: e1 = K0ElimW(m, step, K0Sup(s, p, a, f)), eq2: e2 = k0_elimw_rhs(m, step, p, a, f)),
@@ -80,7 +80,7 @@ inductive K0RedStep(env: List<Option<K0Decl>>, R: K0Expr → K0Expr → Sort, e1
 
 fn K0RedN(n: ℕ, env: K0Env) → K0Expr → K0Expr → Sort {
     match n {
-        0 => λ (a, b: K0Expr) => Empty,
+        0 => λ (a, b: K0Expr) => ⊥,
         k + 1 with (ih) => λ (a, b: K0Expr) => K0RedStep(env, ih, a, b),
     }
 }
@@ -137,15 +137,15 @@ theorem k0_red_step_mono(
     }
 }
 
-theorem lower(n, m: ℕ, h: Succ(n) <= Succ(m)): n <= m { omega() }
+theorem lower(n, m: ℕ, h: 1 + n <= 1 + m): n <= m { by omega }
 
 theorem k0_red_n_mono(env: K0Env, n1, n2: ℕ, h: n1 <= n2):
     ∀ a, b: K0Expr, K0RedN(n1, env, a, b) → K0RedN(n2, env, a, b)
 {
     match n1 generalizing (n2, h) {
-        0 => λ (a, b: K0Expr, p: Empty) => ElimEmpty(λ (z: Empty) => K0RedN(n2, env, a, b), p),
+        0 => λ (a, b: K0Expr, p: ⊥) => match p {},
         i + 1 with (ih) => match n2 {
-            0 => λ (a, b: K0Expr, p: K0RedN(Succ(i), env, a, b)) => impossible<Empty>(0, Succ(i), omega(), h),
+            0 => λ (a, b: K0Expr, p: K0RedN(1 + i, env, a, b)) => impossible<⊥>(0, 1 + i, by omega, h),
             j + 1 => k0_red_step_mono(env, K0RedN(i, env), K0RedN(j, env), ih(j, lower(i, j, h))),
         },
     }
@@ -169,77 +169,77 @@ theorem k0_reduces_trans(
     h2: K0Reduces(env, mid, b),
 ): K0Reduces(env, a, b) {
     let m := maxN(h1.witness, h2.witness);
-    K0Reduces::mk(Succ(m), RedTrans(mid, k0_red_n_mono(env, h1.witness, m, boundL(h1.witness, h2.witness), a, mid, h1.proof), k0_red_n_mono(env, h2.witness, m, boundR(h1.witness, h2.witness), mid, b, h2.proof)))
+    K0Reduces::mk(1 + m, RedTrans(mid, k0_red_n_mono(env, h1.witness, m, boundL(h1.witness, h2.witness), a, mid, h1.proof), k0_red_n_mono(env, h2.witness, m, boundR(h1.witness, h2.witness), mid, b, h2.proof)))
 }
 
 theorem k0_reduces_cong_app(
     env: List<Option<K0Decl>>, f1, f2, arg: K0Expr,
     hf: K0Reduces(env, f1, f2),
 ): K0Reduces(env, K0App(f1, arg), K0App(f2, arg)) {
-    K0Reduces::mk(Succ(hf.witness), RedCongA(RedCongApp(f1, f2, arg, Refl(), Refl(), hf.proof)))
+    K0Reduces::mk(1 + hf.witness, RedCongA(RedCongApp(f1, f2, arg, Refl(), Refl(), hf.proof)))
 }
 
 theorem k0_reduces_cong_fst(
     env: List<Option<K0Decl>>, p1, p2: K0Expr,
     hp: K0Reduces(env, p1, p2),
 ): K0Reduces(env, K0Fst(p1), K0Fst(p2)) {
-    K0Reduces::mk(Succ(hp.witness), RedCongA(RedCongFst(p1, p2, Refl(), Refl(), hp.proof)))
+    K0Reduces::mk(1 + hp.witness, RedCongA(RedCongFst(p1, p2, Refl(), Refl(), hp.proof)))
 }
 
 theorem k0_reduces_cong_snd(
     env: List<Option<K0Decl>>, p1, p2: K0Expr,
     hp: K0Reduces(env, p1, p2),
 ): K0Reduces(env, K0Snd(p1), K0Snd(p2)) {
-    K0Reduces::mk(Succ(hp.witness), RedCongA(RedCongSnd(p1, p2, Refl(), Refl(), hp.proof)))
+    K0Reduces::mk(1 + hp.witness, RedCongA(RedCongSnd(p1, p2, Refl(), Refl(), hp.proof)))
 }
 
 theorem k0_reduces_cong_unsq(
     env: List<Option<K0Decl>>, s1, s2: K0Expr,
     hs: K0Reduces(env, s1, s2),
 ): K0Reduces(env, K0UnsquashEmpty(s1), K0UnsquashEmpty(s2)) {
-    K0Reduces::mk(Succ(hs.witness), RedCongA(RedCongUnsq(s1, s2, Refl(), Refl(), hs.proof)))
+    K0Reduces::mk(1 + hs.witness, RedCongA(RedCongUnsq(s1, s2, Refl(), Refl(), hs.proof)))
 }
 
 theorem k0_reduces_cong_case(
     env: List<Option<K0Decl>>, m, cl, cr, s1, s2: K0Expr,
     hs: K0Reduces(env, s1, s2),
 ): K0Reduces(env, K0Case(m, cl, cr, s1), K0Case(m, cl, cr, s2)) {
-    K0Reduces::mk(Succ(hs.witness), RedCongA(RedCongCase(m, cl, cr, s1, s2, Refl(), Refl(), hs.proof)))
+    K0Reduces::mk(1 + hs.witness, RedCongA(RedCongCase(m, cl, cr, s1, s2, Refl(), Refl(), hs.proof)))
 }
 
 theorem k0_reduces_cong_elimnat(
     env: List<Option<K0Decl>>, m, base, step, s1, s2: K0Expr,
     hs: K0Reduces(env, s1, s2),
 ): K0Reduces(env, K0ElimNat(m, base, step, s1), K0ElimNat(m, base, step, s2)) {
-    K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongElimNat(m, base, step, s1, s2, Refl(), Refl(), hs.proof)))
+    K0Reduces::mk(1 + hs.witness, RedCongB(RedCongElimNat(m, base, step, s1, s2, Refl(), Refl(), hs.proof)))
 }
 
 theorem k0_reduces_cong_j(
     env: List<Option<K0Decl>>, m, r, s1, s2: K0Expr,
     hs: K0Reduces(env, s1, s2),
 ): K0Reduces(env, K0J(m, r, s1), K0J(m, r, s2)) {
-    K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongJ(m, r, s1, s2, Refl(), Refl(), hs.proof)))
+    K0Reduces::mk(1 + hs.witness, RedCongB(RedCongJ(m, r, s1, s2, Refl(), Refl(), hs.proof)))
 }
 
 theorem k0_reduces_cong_elimsq(
     env: List<Option<K0Decl>>, m, c, s1, s2: K0Expr,
     hs: K0Reduces(env, s1, s2),
 ): K0Reduces(env, K0ElimSquash(m, c, s1), K0ElimSquash(m, c, s2)) {
-    K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongElimSq(m, c, s1, s2, Refl(), Refl(), hs.proof)))
+    K0Reduces::mk(1 + hs.witness, RedCongB(RedCongElimSq(m, c, s1, s2, Refl(), Refl(), hs.proof)))
 }
 
 theorem k0_reduces_cong_elimw(
     env: List<Option<K0Decl>>, m, step, s1, s2: K0Expr,
     hs: K0Reduces(env, s1, s2),
 ): K0Reduces(env, K0ElimW(m, step, s1), K0ElimW(m, step, s2)) {
-    K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongElimW(m, step, s1, s2, Refl(), Refl(), hs.proof)))
+    K0Reduces::mk(1 + hs.witness, RedCongB(RedCongElimW(m, step, s1, s2, Refl(), Refl(), hs.proof)))
 }
 
 theorem k0_reduces_cong_elimwf(
     env: List<Option<K0Decl>>, m, step, s1, s2: K0Expr,
     hs: K0Reduces(env, s1, s2),
 ): K0Reduces(env, K0ElimWf(m, step, s1), K0ElimWf(m, step, s2)) {
-    K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongElimWf(m, step, s1, s2, Refl(), Refl(), hs.proof)))
+    K0Reduces::mk(1 + hs.witness, RedCongB(RedCongElimWf(m, step, s1, s2, Refl(), Refl(), hs.proof)))
 }
 
 struct K0SoundnessMeta(env: K0Env) {
@@ -267,9 +267,9 @@ fn subN(a, b: ℕ) → ℕ {
     }
 }
 
-theorem subBase(a, m: ℕ, h: a <= m): a <= m + 0 { omega() }
+theorem subBase(a, m: ℕ, h: a <= m): a <= m + 0 { by omega }
 
-theorem subNext(a, m, i: ℕ, h: a <= (1 + m) + i): a <= m + Succ(i) { omega() }
+theorem subNext(a, m, i: ℕ, h: a <= (1 + m) + i): a <= m + (1 + i) { by omega }
 
 theorem nat_sub_le_add_r(a, b, m: ℕ, h: subN(a, b) <= m): a <= m + b {
     match b generalizing (m, h) {
@@ -307,11 +307,11 @@ theorem k0_nat_ltb_false_of_le(a, b: ℕ, h: b <= a): k0_nat_ltb(a, b) = False {
 
 theorem k0_nat_ltb_true_of_lt(a, b: ℕ, h: a < b): k0_nat_ltb(a, b) = True { bitYes(a, b, h, lt_or_ge(a, b)) }
 
-fn leb(a, b: ℕ) → Bool { k0_nat_ltb(a, Succ(b)) }
+fn leb(a, b: ℕ) → Bool { k0_nat_ltb(a, 1 + b) }
 
-theorem nat_leb_true_of_le(a, b: ℕ, h: a <= b): leb(a, b) = True { k0_nat_ltb_true_of_lt(a, Succ(b), omega()) }
+theorem nat_leb_true_of_le(a, b: ℕ, h: a <= b): leb(a, b) = True { k0_nat_ltb_true_of_lt(a, 1 + b, by omega) }
 
-theorem nat_leb_false_of_lt(a, b: ℕ, h: b < a): leb(a, b) = False { k0_nat_ltb_false_of_le(a, Succ(b), omega()) }
+theorem nat_leb_false_of_lt(a, b: ℕ, h: b < a): leb(a, b) = False { k0_nat_ltb_false_of_le(a, 1 + b, by omega) }
 
 fn equalBy(a, b: ℕ, p: a < b ∨ b <= a) → Bool {
     match p {

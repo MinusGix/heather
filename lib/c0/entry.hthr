@@ -40,7 +40,7 @@ namespace Arena {
             [] => Result::mk(0, [k]),
             [x, ..rest] with (ih) => match same(x, k) {
                 True => Result::mk(0, [x, ..rest]),
-                False => Result::mk(Succ(ih.index), [x, ..ih.nodes]),
+                False => Result::mk(1 + ih.index, [x, ..ih.nodes]),
             },
         }
     }
@@ -48,7 +48,7 @@ namespace Arena {
     fn size(xs: List<Key>) → ℕ {
         match xs {
             [] => 0,
-            [x, ..rest] with (ih) => Succ(ih),
+            [x, ..rest] with (ih) => 1 + ih,
         }
     }
 

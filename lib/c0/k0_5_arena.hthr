@@ -100,7 +100,7 @@ inductive HCmd {
 fn wordPlus(a, b: ℕ) → ℕ {
     match a {
         0 => b,
-        i + 1 with (ih) => Succ(ih),
+        i + 1 with (ih) => 1 + ih,
     }
 }
 
@@ -346,17 +346,17 @@ fn lowerSeq(a, b: Lower, p: Prog, n: ℕ) → Compiled {
 }
 
 fn lowerIf(s: Slot, a, b: Lower, p: Prog, n: ℕ) → Compiled {
-    let yes := a(Emit(p, None, BranchZero(s, n)), Succ(Succ(n)));
-    let jump := Emit(yes.prog, None, JumpLabel(Succ(n)));
+    let yes := a(Emit(p, None, BranchZero(s, n)), 2 + n);
+    let jump := Emit(yes.prog, None, JumpLabel(1 + n));
     let no := b(Emit(jump, Some(n), Mark), yes.next_lbl);
-    Compiled::mk(Emit(no.prog, Some(Succ(n)), Mark), no.next_lbl)
+    Compiled::mk(Emit(no.prog, Some(1 + n), Mark), no.next_lbl)
 }
 
 fn lowerWhile(s: Slot, body: Lower, p: Prog, n: ℕ) → Compiled {
     let head := Emit(p, Some(n), Mark);
-    let loopBody := body(Emit(head, None, BranchZero(s, Succ(n))), Succ(Succ(n)));
+    let loopBody := body(Emit(head, None, BranchZero(s, 1 + n)), 2 + n);
     let back := Emit(loopBody.prog, None, JumpLabel(n));
-    Compiled::mk(Emit(back, Some(Succ(n)), Mark), loopBody.next_lbl)
+    Compiled::mk(Emit(back, Some(1 + n), Mark), loopBody.next_lbl)
 }
 
 fn lowerCmd(c: Cmd) → Lower {
@@ -532,14 +532,14 @@ theorem seqFills(a, b: Lower, x: KeepsFills(a), y: KeepsFills(b)): KeepsFills(lo
 theorem ifFills(s: Slot, a, b: Lower, x: KeepsFills(a), y: KeepsFills(b)): KeepsFills(lowerIf(s, a, b)) {
     λ (p: Prog, n: ℕ) => {
         let q := Emit(p, None, BranchZero(s, n));
-        let r := a(q, Succ(Succ(n)));
-        let t := Emit(Emit(r.prog, None, JumpLabel(Succ(n))), Some(n), Mark);
-        joinBool(y(t, r.next_lbl), x(q, Succ(Succ(n))))
+        let r := a(q, 2 + n);
+        let t := Emit(Emit(r.prog, None, JumpLabel(1 + n)), Some(n), Mark);
+        joinBool(y(t, r.next_lbl), x(q, 2 + n))
     }
 }
 
 theorem loopFills(s: Slot, a: Lower, x: KeepsFills(a)): KeepsFills(lowerWhile(s, a)) {
-    λ (p: Prog, n: ℕ) => x(Emit(Emit(p, Some(n), Mark), None, BranchZero(s, Succ(n))), Succ(Succ(n)))
+    λ (p: Prog, n: ℕ) => x(Emit(Emit(p, Some(n), Mark), None, BranchZero(s, 1 + n)), 2 + n)
 }
 
 theorem lowerCmdFills(c: Cmd): KeepsFills(lowerCmd(c)) {
@@ -601,11 +601,11 @@ theorem k0_5_arena_fits: SysvFit(Start, 0, 1, 12, k0_5_arena_fcmd, S0) {
 // Count bytes without evaluating an entire generated instruction stream.
 fn AddsBytes(f: Lower, k: ℕ) → Sort { ∀ p: Prog, ∀ n: ℕ, prog_len(f(p, n).prog) = k + prog_len(p) }
 
-theorem spanSeq(x, y, p, q, t: ℕ, h: q = x + p, g: t = y + q): t = (x + y) + p { omega() }
+theorem spanSeq(x, y, p, q, t: ℕ, h: q = x + p, g: t = y + q): t = (x + y) + p { by omega }
 
-theorem spanIf(x, y, p, q, t: ℕ, h: q = x + (9 + p), g: t = y + (0 + (5 + q))): 0 + t = (14 + x + y) + p { omega() }
+theorem spanIf(x, y, p, q, t: ℕ, h: q = x + (9 + p), g: t = y + (0 + (5 + q))): 0 + t = (14 + x + y) + p { by omega }
 
-theorem spanLoop(x, p, q: ℕ, h: q = x + (9 + (0 + p))): 0 + (5 + q) = (14 + x) + p { omega() }
+theorem spanLoop(x, p, q: ℕ, h: q = x + (9 + (0 + p))): 0 + (5 + q) = (14 + x) + p { by omega }
 
 theorem seqBytes(a, b: Lower, x, y: ℕ, l: AddsBytes(a, x), r: AddsBytes(b, y)): AddsBytes(lowerSeq(a, b), x + y) {
     λ (p: Prog, n: ℕ) => {
@@ -621,20 +621,20 @@ theorem ifBytes(
 ): AddsBytes(lowerIf(s, a, b), 14 + x + y) {
     λ (p: Prog, n: ℕ) => {
         let q := Emit(p, None, BranchZero(s, n));
-        let u := a(q, Succ(Succ(n)));
-        let t := Emit(Emit(u.prog, None, JumpLabel(Succ(n))), Some(n), Mark);
-        spanIf(x, y, prog_len(p), prog_len(u.prog), prog_len(b(t, u.next_lbl).prog), l(q, Succ(Succ(n))), r(t, u.next_lbl))
+        let u := a(q, 2 + n);
+        let t := Emit(Emit(u.prog, None, JumpLabel(1 + n)), Some(n), Mark);
+        spanIf(x, y, prog_len(p), prog_len(u.prog), prog_len(b(t, u.next_lbl).prog), l(q, 2 + n), r(t, u.next_lbl))
     }
 }
 
 theorem loopBytes(s: Slot, a: Lower, x: ℕ, l: AddsBytes(a, x)): AddsBytes(lowerWhile(s, a), 14 + x) {
     λ (p: Prog, n: ℕ) => {
-        let q := Emit(Emit(p, Some(n), Mark), None, BranchZero(s, Succ(n)));
-        spanLoop(x, prog_len(p), prog_len(a(q, Succ(Succ(n))).prog), l(q, Succ(Succ(n))))
+        let q := Emit(Emit(p, Some(n), Mark), None, BranchZero(s, 1 + n));
+        spanLoop(x, prog_len(p), prog_len(a(q, 2 + n).prog), l(q, 2 + n))
     }
 }
 
-theorem zeroBytes(n: ℕ): n = 0 + n { ring() }
+theorem zeroBytes(n: ℕ): n = 0 + n { by ring }
 
 theorem lowerCmdBytes(c: Cmd): AddsBytes(lowerCmd(c), cmd_len(c)) {
     match c {
@@ -665,21 +665,21 @@ theorem lowerFrameBytes(c: FCmd): AddsBytes(lowerFrame(c), fcmd_len(c)) {
     }
 }
 
-theorem congBytes(f: ℕ → ℕ, { x, y: ℕ }, h: x = y): f(x) = f(y) { by rw(h) }
-
 theorem frameBytes(p: Prog, l, n: ℕ, a, b: AsmOp, c: FCmd):
     prog_len(lowerFn(p, l, n, a, b, c).prog) = 1 + (asmWidth(b) + (fcmd_len(c) + (asmWidth(a) + prog_len(p))))
 {
     let h := lowerFrameBytes(c, Emit(p, Some(l), a), n);
-    let f := λ (x: ℕ) => 1 + (asmWidth(b) + x);
-    congBytes(f, h)
+    let eq:
+        1 + (asmWidth(b) + prog_len(lowerFrame(c, Emit(p, Some(l), a), n).prog)) = 1 + (asmWidth(b) + (fcmd_len(c) + (asmWidth(a) + prog_len(p)))) :=
+        by rw(h);
+    eq
 }
 
 struct SysvSize(p: Prog, l, n: ℕ, c: FCmd, z: ℕ) {
     size: prog_len(compile_sysv_fn(p, l, n, 12, c, S0).prog) = z + (82 + fcmd_len(c)),
 }
 
-theorem sysvSize(k, x, y, z: ℕ, h: x = 1 + (36 + (k + (45 + y))), g: y = z): x = z + (82 + k) { omega() }
+theorem sysvSize(k, x, y, z: ℕ, h: x = 1 + (36 + (k + (45 + y))), g: y = z): x = z + (82 + k) { by omega }
 
 theorem sysvBytes(p: Prog, l, n: ℕ, c: FCmd, z: ℕ, h: prog_len(p) = z): SysvSize(p, l, n, c, z) {
     SysvSize::mk(sysvSize(fcmd_len(c), prog_len(compile_sysv_fn(p, l, n, 12, c, S0).prog), prog_len(p), z, frameBytes(p, l, n, SysVEnter(12), SysVLeave(12, S0), c), h))
@@ -791,8 +791,8 @@ fn splitByte(n: ℕ) → ByteSplit {
     match n {
         0 => ByteSplit::mk(0, 0),
         k + 1 with (ih) => match k0_nat_eqb(ih.low, 255) {
-            True => ByteSplit::mk(Succ(ih.high), 0),
-            False => ByteSplit::mk(ih.high, Succ(ih.low)),
+            True => ByteSplit::mk(1 + ih.high, 0),
+            False => ByteSplit::mk(ih.high, 1 + ih.low),
         },
     }
 }
@@ -895,7 +895,10 @@ fn k0_5_arena_fast_bytes → List<ℕ> { arenaEmit(k0_5_arena_prog, []) }
 theorem arenaAppend(a, b, c: List<ℕ>): append(a, append(b, c)) = append(append(a, b), c) {
     match a {
         [] => Refl(),
-        [x, ..xs] with (ih) => cong_fn<List<ℕ>, List<ℕ>>(λ (t: List<ℕ>) => [x, ..t], ih),
+        [x, ..xs] with (ih) => {
+            let eq: [x, ..append(xs, append(b, c))] = [x, ..append(append(xs, b), c)] := by rw(ih);
+            eq
+        },
     }
 }
 
@@ -903,19 +906,22 @@ theorem arenaEmitSpec(p: Prog, t: List<ℕ>): arenaEmit(p, t) = append(arenaAsse
     match p generalizing (t) {
         Start => Refl(),
         Emit(q, l, i) with (ih) =>
-            trans(ih(append(arenaItem(q, i), t)), arenaAppend(arenaAssemble(q), arenaItem(q, i), t)),
+            ih(append(arenaItem(q, i), t)).trans(arenaAppend(arenaAssemble(q), arenaItem(q, i), t)),
     }
 }
 
 theorem arenaAppendNil(a: List<ℕ>): append(a, []) = a {
     match a {
         [] => Refl(),
-        [x, ..xs] with (ih) => cong_fn<List<ℕ>, List<ℕ>>(λ (t: List<ℕ>) => [x, ..t], ih),
+        [x, ..xs] with (ih) => {
+            let eq: [x, ..append(xs, [])] = [x, ..xs] := by rw(ih);
+            eq
+        },
     }
 }
 
 theorem arenaEmitEqual(p: Prog): arenaEmit(p, []) = arenaAssemble(p) {
-    trans(arenaEmitSpec(p, []), arenaAppendNil(arenaAssemble(p)))
+    arenaEmitSpec(p, []).trans(arenaAppendNil(arenaAssemble(p)))
 }
 
 // SysV entry at label 0, twelve locals, four saved words and one
@@ -1015,16 +1021,16 @@ struct SysvReturns<M>(sem: SysvSemantics<M>, c: FCmd, s: SysvCaller<M>, post: (S
     result: post(after.regs, out.mem),
 }
 
-theorem sysvDrop(n, i, k: ℕ, h: Succ(i) <= n, g: k + i = n): pred(k) + Succ(i) = n {
+theorem sysvDrop(n, i, k: ℕ, h: 1 + i <= n, g: k + i = n): pred(k) + (1 + i) = n {
     match k {
-        0 => omega(),
-        j + 1 => omega(),
+        0 => by omega,
+        j + 1 => by omega,
     }
 }
 
-theorem sysvZero(n: ℕ): n + 0 = n { ring() }
+theorem sysvZero(n: ℕ): n + 0 = n { by ring }
 
-theorem sysvSmaller(n, i: ℕ, h: Succ(i) <= n): i <= n { omega() }
+theorem sysvSmaller(n, i: ℕ, h: 1 + i <= n): i <= n { by omega }
 
 theorem sysvReclaim(n, k: ℕ, h: k <= n): subN(n, k) + k = n {
     match k generalizing (n, h) {
@@ -1036,7 +1042,7 @@ theorem sysvReclaim(n, k: ℕ, h: k <= n): subN(n, k) + k = n {
     }
 }
 
-theorem sysvStackEq(a, b, c: ℕ, h: a = b, g: b + 128 = c): a + 128 + 8 = c + 8 { omega() }
+theorem sysvStackEq(a, b, c: ℕ, h: a = b, g: b + 128 = c): a + 128 + 8 = c + 8 { by omega }
 
 theorem sysvBodyReturns<M>(
     sem: SysvSemantics<M>, c: FCmd, s: SysvCaller<M>, post: (Slot → ℕ) → M → Sort, fuel: ℕ, t: SysvBodyState<M>,
@@ -1069,7 +1075,7 @@ theorem sysvHighReturns<M>(
 ): SysvReturns::<M>(sem, compile_hfn_body(3, b, HVar(4)), s, λ (r: Slot → ℕ) => post(r(S0))) {
     let h := high.lower(fuel, 3, b, HVar(4), sysvEnterState(s), t, v, step);
     let eq := h.right;
-    let result: post(t.regs(S0), t.mem) := J(λ (x: ℕ, p: v = x) => post(x, t.mem), ok, eq);
+    let result: post(t.regs(S0), t.mem) := { rw(-eq); ok };
     sysvBodyReturns(sem, compile_hfn_body(3, b, HVar(4)), s, λ (r: Slot → ℕ) => post(r(S0)), fuel, t, h.left, safe, result, bound)
 }
 
@@ -1085,21 +1091,21 @@ theorem k0_5_arena_returns<M>(
 
 // Arithmetic used by the ELF linker and arena clients. Check the tactics
 // before importing the large compiled function bodies.
-theorem elfDouble(a, b, x: ℕ, h: a <= x, g: b <= x): a + b <= x + x { omega() }
+theorem elfDouble(a, b, x: ℕ, h: a <= x, g: b <= x): a + b <= x + x { by omega }
 
-theorem arenaCoreBudget: 81920 <= 131072 { omega() }
+theorem arenaCoreBudget: 81920 <= 131072 { by omega }
 
-theorem elfGap(a, n, m, gap, limit: ℕ, h: n = m, g: m + (a + Succ(gap)) = limit): n + a < limit { omega() }
+theorem elfGap(a, n, m, gap, limit: ℕ, h: n = m, g: m + (a + (1 + gap)) = limit): n + a < limit { by omega }
 
-theorem elfFrameSum(x, y, z, k: ℕ, h: x = y + (0 + (27 + z)), g: z = k): x = (27 + k) + y { omega() }
+theorem elfFrameSum(x, y, z, k: ℕ, h: x = y + (0 + (27 + z)), g: z = k): x = (27 + k) + y { by omega }
 
 theorem elfTextSum(x, y, k, n, w: ℕ, h: x = 1 + (48 + (k + (57 + y))), g: y = n, t: w = k): x = (106 + w) + n {
-    omega()
+    by omega
 }
 
-theorem arenaNext(i, stride: ℕ): stride * (i + 1) = stride * i + stride { ring() }
+theorem arenaNext(i, stride: ℕ): stride * (i + 1) = stride * i + stride { by ring }
 
-theorem arenaBound(i, n: ℕ, p: i <= n): 8 * i <= 8 * n { linarith((8, p)) }
+theorem arenaBound(i, n: ℕ, p: i <= n): 8 * i <= 8 * n { by linarith((8, p)) }
 
 theorem elfGroupSum(
     x, n, k, w, gap, limit, z: ℕ,
@@ -1108,5 +1114,5 @@ theorem elfGroupSum(
     eq: w + gap = limit,
     s: w + n = z,
 ): x = z {
-    omega()
+    by omega
 }

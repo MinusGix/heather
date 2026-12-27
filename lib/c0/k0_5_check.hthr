@@ -306,7 +306,7 @@ theorem c0AddSize(
     h: x = 1 + (13 + (k + (13 + y))),
     g: y = base + prev,
 ): x = base + (prev + (27 + k)) {
-    omega()
+    by omega
 }
 
 theorem c0Bytes(p: Prog, l, n, k: ℕ, c: FCmd, base, prev: ℕ, h: prog_len(p) = base + prev):
@@ -319,7 +319,7 @@ struct CheckBytes(a, b, c, d, e, f: FCmd, start: Prog, lo, base: ℕ) {
     size: prog_len(checkGroup(a, b, c, d, e, f, start, lo).prog) = base + checkSize(a, b, c, d, e, f),
 }
 
-theorem checkBase(x, y: ℕ, h: x = y): x = y + 0 { omega() }
+theorem checkBase(x, y: ℕ, h: x = y): x = y + 0 { by omega }
 
 theorem checkGroupBytes(
     a, b, c, d, e, f: FCmd, start: Prog, lo, base: ℕ,

@@ -1,23 +1,23 @@
 import k0_5_check;
 
 // Stack budget after reserving the return address and the local frame.
-theorem subBottom(b, d: ℕ, h: b + 0 <= d): b <= d { omega() }
+theorem subBottom(b, d: ℕ, h: b + 0 <= d): b <= d { by omega }
 
-theorem reserveStep(b, k, d: ℕ, h: b + Succ(k) <= d): Succ(b) + k <= d { omega() }
+theorem reserveStep(b, k, d: ℕ, h: b + (1 + k) <= d): (1 + b) + k <= d { by omega }
 
-theorem lowerPred(b, d: ℕ, h: Succ(b) <= d): b <= pred(d) { omega() }
+theorem lowerPred(b, d: ℕ, h: 1 + b <= d): b <= pred(d) { by omega }
 
 theorem reserveBytes(d, n, b: ℕ): b + n <= d → b <= subN(d, n) {
     match n generalizing (b) {
         0 => λ (h: b + 0 <= d) => subBottom(b, d, h),
-        k + 1 with (ih) => λ (h: b + Succ(k) <= d) => lowerPred(b, subN(d, k), ih(Succ(b), reserveStep(b, k, d, h))),
+        k + 1 with (ih) => λ (h: b + (1 + k) <= d) => lowerPred(b, subN(d, k), ih(1 + b, reserveStep(b, k, d, h))),
     }
 }
 
 theorem d_sub_ge_conv(d, locs, base, rem: ℕ, h: (base + (8 * locs + 8)) + 384 * rem <= d):
     8 * locs <= subN(d, 8) ∧ base + 384 * rem <= subN(subN(d, 8), 8 * locs)
 {
-    ⟨reserveBytes(d, 8, 8 * locs, omega()), reserveBytes(subN(d, 8), 8 * locs, base + 384 * rem, reserveBytes(d, 8, (base + 384 * rem) + 8 * locs, omega()))⟩
+    ⟨reserveBytes(d, 8, 8 * locs, by omega), reserveBytes(subN(d, 8), 8 * locs, base + 384 * rem, reserveBytes(d, 8, (base + 384 * rem) + 8 * locs, by omega))⟩
 }
 
 // Only labelled instructions can shadow an earlier entry point.
@@ -103,7 +103,7 @@ theorem hostBack(k, j: ℕ, p: Prog): asm_back(p, k + j) = asm_back(asm_back(p, 
     match k generalizing (p) {
         0 => Refl(),
         n + 1 with (ih) => match p {
-            Start => sym(hostStart(j)),
+            Start => hostStart(j).symm,
             Emit(q, l, o) => ih(q),
         },
     }
@@ -135,7 +135,7 @@ theorem hostNarrow(k: ℕ, p: Prog, a, b, x, y: ℕ, l: a <= x, r: y <= b, h: Ou
                 None => ih(q, h),
                 Some(m) => {
                     let outside: m < x ∨ y <= m := match h.left {
-                        Inl(low) => Inl(below(Succ(m), a, x, low, l)),
+                        Inl(low) => Inl(below(1 + m, a, x, low, l)),
                         Inr(high) => Inr(below(y, b, m, r, high)),
                     };
                     ⟨outside, ih(q, h.right)⟩
@@ -145,7 +145,7 @@ theorem hostNarrow(k: ℕ, p: Prog, a, b, x, y: ℕ, l: a <= x, r: y <= b, h: Ou
     }
 }
 
-theorem hostEqual(i, m: ℕ, h: i = m): i <= m { omega() }
+theorem hostEqual(i, m: ℕ, h: i = m): i <= m { by omega }
 
 theorem hostSkip(
     i, m: ℕ, a, b: ℕ,
@@ -160,7 +160,7 @@ theorem hostSkip(
             let same := k0_batch_eq_of_eqb(i, m, e);
             match h {
                 Inl(low) => impossible(m, a, low, below(a, i, m, l, hostEqual(i, m, same))),
-                Inr(high) => impossible(i, b, r, below(b, m, i, high, hostEqual(m, i, sym(same)))),
+                Inr(high) => impossible(i, b, r, below(b, m, i, high, hostEqual(m, i, same.symm))),
             }
         },
     }
@@ -170,8 +170,6 @@ theorem hostNextOffset(q: Prog, i, m, a, b: ℕ, l: a <= i, r: i < b, h: m < a �
     True => prog_len(q),
     False => labelOffset(q, i),
 }) = labelOffset(q, i) { by rw(hostSkip(i, m, a, b, l, r, h, k0_nat_eqb(i, m), Refl())) }
-
-theorem hostTrans({ x, y, z: ℕ }, h: x = y, k: y = z): x = z { by rw(h, k) }
 
 theorem hostOffset(
     k: ℕ, p: Prog, a, b, i: ℕ,
@@ -185,13 +183,13 @@ theorem hostOffset(
             Start => Refl(),
             Emit(q, label, o) => match label {
                 None => ih(q, h),
-                Some(m) => hostTrans(hostNextOffset(q, i, m, a, b, l, r, h.left), ih(q, h.right)),
+                Some(m) => hostNextOffset(q, i, m, a, b, l, r, h.left).trans(ih(q, h.right)),
             },
         },
     }
 }
 
-theorem hostAdds(x, y: ℕ): y <= x + y { omega() }
+theorem hostAdds(x, y: ℕ): y <= x + y { by omega }
 
 theorem hostLength(k: ℕ, p: Prog): prog_len(asm_back(p, k)) <= prog_len(p) {
     match k generalizing (p) {
@@ -488,7 +486,7 @@ struct BodyProof<X>(full: Prog, sp, runs: ℕ → ℕ → X → Sort, id, locals
     compile: (prev: Prog, lo, label, n, k: ℕ, b: HCmd, r: HExpr, d, m: ℕ, x: X) → CoreFnLoc(full, prev, label, lo, n, k, b, r) → 8 <= d → 8 * n <= subN(d, 8) → subN(subN(d, 8), 8 * n) <= m → AllCallees::<X>(full, sp, runs, m) → step(subN(subN(d, 8), 8 * n), n, k, b, r, x) → runs(prog_len(prev), d, x),
 }
 
-theorem hostInc(n: ℕ): n <= Succ(n) { omega() }
+theorem hostInc(n: ℕ): n <= 1 + n { by omega }
 
 theorem hostPred(n: ℕ): pred(n) <= n {
     match n {
@@ -497,7 +495,7 @@ theorem hostPred(n: ℕ): pred(n) <= n {
     }
 }
 
-theorem hostLe(a, b, c: ℕ, h: a <= b, g: b <= c): a <= c { omega() }
+theorem hostLe(a, b, c: ℕ, h: a <= b, g: b <= c): a <= c { by omega }
 
 theorem hostSub(d, k: ℕ): subN(d, k) <= d {
     match k {
@@ -506,17 +504,17 @@ theorem hostSub(d, k: ℕ): subN(d, k) <= d {
     }
 }
 
-theorem hostUnsucc(k, m: ℕ, h: Succ(k) <= Succ(m)): k <= m { omega() }
+theorem hostUnsucc(k, m: ℕ, h: 1 + k <= 1 + m): k <= m { by omega }
 
-theorem hostDrop(d, m: ℕ, h: d <= Succ(m)): pred(d) <= m {
+theorem hostDrop(d, m: ℕ, h: d <= 1 + m): pred(d) <= m {
     match d {
         0 => nn(m),
         k + 1 => hostUnsucc(k, m, h),
     }
 }
 
-theorem hostSmaller(d, n, m: ℕ, h: d <= Succ(m)): subN(subN(d, 8), n) <= m {
-    hostLe(subN(subN(d, 8), n), subN(d, 8), m, hostSub(subN(d, 8), n), hostDrop(subN(d, 7), m, hostLe(subN(d, 7), d, Succ(m), hostSub(d, 7), h)))
+theorem hostSmaller(d, n, m: ℕ, h: d <= 1 + m): subN(subN(d, 8), n) <= m {
+    hostLe(subN(subN(d, 8), n), subN(d, 8), m, hostSub(subN(d, 8), n), hostDrop(subN(d, 7), m, hostLe(subN(d, 7), d, 1 + m, hostSub(d, 7), h)))
 }
 
 fn liftBody<X>(
@@ -530,12 +528,13 @@ fn liftBody<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, sp, runs, d0),
     proof: BodyProof::<X>(full, sp, runs, id, locals, args, body, ret, base),
-) → C0Callee::<X>(full, sp, runs, id, Succ(d0)) {
-    λ (d: ℕ, x: X, ge: 8 <= d, le: d <= Succ(d0), p: sp(id, d, x)) => {
+) → C0Callee::<X>(full, sp, runs, id, 1 + d0) {
+    λ (d: ℕ, x: X, ge: 8 <= d, le: d <= 1 + d0, p: sp(id, d, x)) => {
         let hd := d_sub_ge_conv(d, locals, base, proof.rem(x), proof.budget(d, x, p));
         let run :=
             proof.compile(prev, lo, id, locals, args, body, ret, d, d0, x, loc, ge, hd.left, hostSmaller(d, 8 * locals, d0, le), ih, proof.execute(d, x, p, hd.right));
-        J(λ (i: ℕ, q: prog_len(prev) = i) => runs(i, d, x), run, sym(loc.lbl_eq))
+        rw(loc.lbl_eq);
+        run
     }
 }
 
@@ -547,7 +546,7 @@ fn mk_conv_callee_same_leaf<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, sp, runs, d0),
     proof: BodyProof::<X>(full, sp, runs, 21, 11, 3, same_leaf_hbody, HVar(3), 64),
-) → C0Callee::<X>(full, sp, runs, 21, Succ(d0)) {
+) → C0Callee::<X>(full, sp, runs, 21, 1 + d0) {
     liftBody::<X>(full, prev, lo, 21, 11, 3, same_leaf_hbody, HVar(3), 64, sp, runs, loc, d0, ih, proof)
 }
 
@@ -559,7 +558,7 @@ fn mk_conv_callee_delta_head<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, sp, runs, d0),
     proof: BodyProof::<X>(full, sp, runs, 22, 7, 2, delta_head_hbody, HVar(2), 64),
-) → C0Callee::<X>(full, sp, runs, 22, Succ(d0)) {
+) → C0Callee::<X>(full, sp, runs, 22, 1 + d0) {
     liftBody::<X>(full, prev, lo, 22, 7, 2, delta_head_hbody, HVar(2), 64, sp, runs, loc, d0, ih, proof)
 }
 
@@ -571,7 +570,7 @@ fn mk_conv_callee_unfold_once<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, sp, runs, d0),
     proof: BodyProof::<X>(full, sp, runs, 23, 10, 2, unfold_once_hbody, HVar(2), 936),
-) → C0Callee::<X>(full, sp, runs, 23, Succ(d0)) {
+) → C0Callee::<X>(full, sp, runs, 23, 1 + d0) {
     liftBody::<X>(full, prev, lo, 23, 10, 2, unfold_once_hbody, HVar(2), 936, sp, runs, loc, d0, ih, proof)
 }
 
@@ -583,7 +582,7 @@ fn mk_conv_callee_reduce_eq<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, sp, runs, d0),
     proof: BodyProof::<X>(full, sp, runs, 24, 11, 4, reduce_eq_hbody, HVar(4), 1056),
-) → C0Callee::<X>(full, sp, runs, 24, Succ(d0)) {
+) → C0Callee::<X>(full, sp, runs, 24, 1 + d0) {
     liftBody::<X>(full, prev, lo, 24, 11, 4, reduce_eq_hbody, HVar(4), 1056, sp, runs, loc, d0, ih, proof)
 }
 
@@ -595,7 +594,7 @@ fn mk_conv_callee_eq_ty<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, sp, runs, d0),
     proof: BodyProof::<X>(full, sp, runs, 26, 11, 3, is_def_eq_ty_hbody, HVar(3), 928),
-) → C0Callee::<X>(full, sp, runs, 26, Succ(d0)) {
+) → C0Callee::<X>(full, sp, runs, 26, 1 + d0) {
     liftBody::<X>(full, prev, lo, 26, 11, 3, is_def_eq_ty_hbody, HVar(3), 928, sp, runs, loc, d0, ih, proof)
 }
 
@@ -607,7 +606,7 @@ fn mk_conv_callee_eq_tm<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, sp, runs, d0),
     proof: BodyProof::<X>(full, sp, runs, 27, 12, 4, is_def_eq_hbody, HVar(4), 920),
-) → C0Callee::<X>(full, sp, runs, 27, Succ(d0)) {
+) → C0Callee::<X>(full, sp, runs, 27, 1 + d0) {
     liftBody::<X>(full, prev, lo, 27, 12, 4, is_def_eq_hbody, HVar(4), 920, sp, runs, loc, d0, ih, proof)
 }
 
@@ -619,7 +618,7 @@ fn mk_conv_callee_eq_neut<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, sp, runs, d0),
     proof: BodyProof::<X>(full, sp, runs, 28, 12, 3, eq_neutral_hbody, HVar(3), 920),
-) → C0Callee::<X>(full, sp, runs, 28, Succ(d0)) {
+) → C0Callee::<X>(full, sp, runs, 28, 1 + d0) {
     liftBody::<X>(full, prev, lo, 28, 12, 3, eq_neutral_hbody, HVar(3), 920, sp, runs, loc, d0, ih, proof)
 }
 
@@ -631,7 +630,7 @@ fn mk_conv_callee_eq_neut_hi<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, sp, runs, d0),
     proof: BodyProof::<X>(full, sp, runs, 29, 16, 4, eq_neutral_hi_hbody, HVar(4), 1024),
-) → C0Callee::<X>(full, sp, runs, 29, Succ(d0)) {
+) → C0Callee::<X>(full, sp, runs, 29, 1 + d0) {
     liftBody::<X>(full, prev, lo, 29, 16, 4, eq_neutral_hi_hbody, HVar(4), 1024, sp, runs, loc, d0, ih, proof)
 }
 
@@ -644,8 +643,8 @@ struct HostSpan(q, p: Prog, a, b: ℕ) {
 }
 
 fn spanAppend(q, p, r: Prog, a, b: ℕ, x: HostSpan(q, p, a, b), y: HostSpan(p, r, a, b)) → HostSpan(q, r, a, b) {
-    let h := J(λ (s: Prog, e: p = s) => Outside(y.count, s, a, b), y.out, sym(x.back));
-    HostSpan::mk(x.count + y.count, trans(hostBack(x.count, y.count, q), trans(cong_fn(λ (s: Prog) => asm_back(s, y.count), x.back), y.back)), hostJoin(x.count, y.count, q, a, b, x.out, h))
+    let h: Outside(y.count, asm_back(q, x.count), a, b) := { rw(x.back); y.out };
+    HostSpan::mk(x.count + y.count, by rw(hostBack(x.count, y.count, q), x.back, y.back), hostJoin(x.count, y.count, q, a, b, x.out, h))
 }
 
 theorem spanPlain(p: Prog, o: AsmOp, a, b: ℕ): HostSpan(Emit(p, None, o), p, a, b) { HostSpan::mk(1, Refl(), Refl()) }
@@ -679,34 +678,34 @@ theorem hostSeq(l, r: Lower, x: ExtendsHost(l), y: ExtendsHost(r)): ExtendsHost(
 
 theorem hostIf(s: Slot, l, r: Lower, x: ExtendsHost(l), y: ExtendsHost(r)): ExtendsHost(lowerIf(s, l, r)) {
     λ (p: Prog, n, a, b: ℕ, h: b <= n) => {
-        let m := Succ(Succ(n));
+        let m := 2 + n;
         let q := Emit(p, None, BranchZero(s, n));
         let t := l(q, m);
-        let j := Emit(t.prog, None, JumpLabel(Succ(n)));
+        let j := Emit(t.prog, None, JumpLabel(1 + n));
         let k := Emit(j, Some(n), Mark);
         let z := r(k, t.next_lbl);
-        let u := x(q, m, a, b, omega());
-        let v := y(k, t.next_lbl, a, b, below(b, m, t.next_lbl, omega(), u.mono));
+        let u := x(q, m, a, b, by omega);
+        let v := y(k, t.next_lbl, a, b, below(b, m, t.next_lbl, by omega, u.mono));
         let t0 := spanAppend(t.prog, q, p, a, b, u.suffix, spanPlain(p, BranchZero(s, n), a, b));
-        let t1 := spanAppend(j, t.prog, p, a, b, spanPlain(t.prog, JumpLabel(Succ(n)), a, b), t0);
+        let t1 := spanAppend(j, t.prog, p, a, b, spanPlain(t.prog, JumpLabel(1 + n), a, b), t0);
         let t2 := spanAppend(k, j, p, a, b, spanMark(j, n, a, b, h), t1);
         let t3 := spanAppend(z.prog, k, p, a, b, v.suffix, t2);
-        @HostExtension::mk(lowerIf(s, l, r)(p, n), p, n, a, b, below(n, m, z.next_lbl, omega(), below(m, t.next_lbl, z.next_lbl, u.mono, v.mono)), spanAppend(Emit(z.prog, Some(Succ(n)), Mark), z.prog, p, a, b, spanMark(z.prog, Succ(n), a, b, omega()), t3))
+        @HostExtension::mk(lowerIf(s, l, r)(p, n), p, n, a, b, below(n, m, z.next_lbl, by omega, below(m, t.next_lbl, z.next_lbl, u.mono, v.mono)), spanAppend(Emit(z.prog, Some(1 + n), Mark), z.prog, p, a, b, spanMark(z.prog, 1 + n, a, b, by omega), t3))
     }
 }
 
 theorem hostLoop(s: Slot, l: Lower, x: ExtendsHost(l)): ExtendsHost(lowerWhile(s, l)) {
     λ (p: Prog, n, a, b: ℕ, h: b <= n) => {
-        let m := Succ(Succ(n));
+        let m := 2 + n;
         let q := Emit(p, Some(n), Mark);
-        let t := Emit(q, None, BranchZero(s, Succ(n)));
+        let t := Emit(q, None, BranchZero(s, 1 + n));
         let z := l(t, m);
         let j := Emit(z.prog, None, JumpLabel(n));
-        let u := x(t, m, a, b, omega());
-        let t0 := spanAppend(t, q, p, a, b, spanPlain(q, BranchZero(s, Succ(n)), a, b), spanMark(p, n, a, b, h));
+        let u := x(t, m, a, b, by omega);
+        let t0 := spanAppend(t, q, p, a, b, spanPlain(q, BranchZero(s, 1 + n), a, b), spanMark(p, n, a, b, h));
         let t1 := spanAppend(z.prog, t, p, a, b, u.suffix, t0);
         let t2 := spanAppend(j, z.prog, p, a, b, spanPlain(z.prog, JumpLabel(n), a, b), t1);
-        @HostExtension::mk(lowerWhile(s, l)(p, n), p, n, a, b, below(n, m, z.next_lbl, omega(), u.mono), spanAppend(Emit(j, Some(Succ(n)), Mark), j, p, a, b, spanMark(j, Succ(n), a, b, omega()), t2))
+        @HostExtension::mk(lowerWhile(s, l)(p, n), p, n, a, b, below(n, m, z.next_lbl, by omega, u.mono), spanAppend(Emit(j, Some(1 + n), Mark), j, p, a, b, spanMark(j, 1 + n, a, b, by omega), t2))
     }
 }
 
@@ -801,9 +800,9 @@ theorem hostPeel(
     @CoreHostView::mk(full, Compiled::mk(p, t), base, a, b, l.count, l.back, l.out, i.out)
 }
 
-theorem hostWeak(a, b: ℕ, h: a < b): a <= b { omega() }
+theorem hostWeak(a, b: ℕ, h: a < b): a <= b { by omega }
 
-theorem hostLess(a, b, c: ℕ, h: a < b, g: b <= c): a < c { omega() }
+theorem hostLess(a, b, c: ℕ, h: a < b, g: b <= c): a < c { by omega }
 
 fn host_step_ge(
     full: Prog,
@@ -837,7 +836,7 @@ theorem hostSelf(p: Prog, id: ℕ, op: AsmOp): labelOffset(Emit(p, Some(id), op)
     hostSelfStep(p, id)
 }
 
-theorem hostBound(a, b, c: ℕ, h: a <= b, g: b < c): a < c { omega() }
+theorem hostBound(a, b, c: ℕ, h: a <= b, g: b < c): a < c { by omega }
 
 theorem hostBoundPow(a, b, n: ℕ, h: a <= b, g: EntryFits(b, n)): EntryFits(a, n) {
     @EntryFits::mk(a, n, hostBound(a, b, locationLimit(n), h, g.fits))
@@ -847,11 +846,12 @@ theorem hostEntry(
     full, p: Prog, k, id: ℕ, op: AsmOp,
     h: asm_back(full, k) = Emit(p, Some(id), op),
 ): prog_len(p) <= prog_len(full) {
-    let le := J(λ (s: Prog, e: asm_back(full, k) = s) => prog_len(s) <= prog_len(full), hostLength(k, full), h);
+    let le: prog_len(asm_back(full, k)) <= prog_len(full) := hostLength(k, full);
+    rw(h) in le;
     below(prog_len(p), asmWidth(op) + prog_len(p), prog_len(full), hostAdds(asmWidth(op), prog_len(p)), le)
 }
 
-theorem hostPos(id, b: ℕ, h: id < b): 1 <= b { omega() }
+theorem hostPos(id, b: ℕ, h: id < b): 1 <= b { by omega }
 
 fn host_extract_ge(
     full: Prog,
@@ -870,13 +870,13 @@ fn host_extract_ge(
     let q := hostNext(c, id, locals, f);
     let op := AllocFrame(byteOffset(locals));
     let w := hostPeel(full, c, base, a, b, id, locals, f, bb, lo.valid, v);
-    let off :=
-        hostTrans(hostOffset(w.k, full, a, b, id, ab, ib, w.out_lbl), hostTrans(cong_fn(λ (p: Prog) => labelOffset(p, id), w.at_sub), hostSelf(c.prog, id, op)));
+    let off: labelOffset(full, id) = prog_len(c.prog) :=
+        by rw(hostOffset(w.k, full, a, b, id, ab, ib, w.out_lbl), w.at_sub, hostSelf(c.prog, id, op));
     let le := hostEntry(full, c.prog, w.k, id, op, w.at_sub);
     let t := c.next_lbl;
     let end := q.next_lbl;
     let u := hostNarrow(v.k, full, base, end, t, end, lo.valid, sameLe(end), v.out_int);
-    let z := J(λ (s: Prog, e: q.prog = s) => Outside(2, s, t, end), hostZero, sym(v.at_sub));
+    let z: Outside(2, asm_back(full, v.k), t, end) := { rw(v.at_sub); hostZero };
     @CoreFnLoc::mk(full, c.prog, id, t, locals, args, body, ret, v.k, below(1, b, t, hostPos(id, b, ib), below(b, base, t, bb, lo.valid)), v.at_sub, hostJoin(v.k, 2, full, t, end, u, z), off, hostBoundPow(prog_len(c.prog), prog_len(full), 31, le, bound))
 }
 
@@ -901,7 +901,8 @@ fn buildMono(
     h: HostSupply(c, base),
 ) → HostSupply(m.build(c, id, n, k, b, r), base) {
     let f := compile_hfn_body(k, b, r);
-    J(λ (s: Compiled, q: hostNext(c, id, n, f) = s) => HostSupply(s, base), hostMono(c, id, n, f, base, h), sym(m.eq(c, id, n, k, b, r)))
+    rw(m.eq(c, id, n, k, b, r));
+    hostMono(c, id, n, f, base, h)
 }
 
 fn buildSite(
@@ -918,9 +919,8 @@ fn buildSite(
     lo: HostSupply(c, base),
     v: CoreHostView(full, m.build(c, id, n, k, b, r), base, a, hi),
 ) → CoreFnSite(full, id, n, k, b, r) {
-    let u :=
-        J(λ (s: Compiled, h: m.build(c, id, n, k, b, r) = s) => CoreHostView(full, s, base, a, hi), v, m.eq(c, id, n, k, b, r));
-    @CoreFnSite::mk(full, id, n, k, b, r, c.prog, c.next_lbl, host_extract_ge(full, c, base, a, hi, id, n, k, b, r, bound, ab, ib, bb, lo, u))
+    rw(m.eq(c, id, n, k, b, r)) in v;
+    @CoreFnSite::mk(full, id, n, k, b, r, c.prog, c.next_lbl, host_extract_ge(full, c, base, a, hi, id, n, k, b, r, bound, ab, ib, bb, lo, v))
 }
 
 fn buildStep(
@@ -937,9 +937,8 @@ fn buildStep(
     lo: HostSupply(c, base),
     v: CoreHostView(full, m.build(c, id, n, k, b, r), base, a, hi),
 ) → CoreHostView(full, c, base, a, id) {
-    let u :=
-        J(λ (s: Compiled, h: m.build(c, id, n, k, b, r) = s) => CoreHostView(full, s, base, a, hi), v, m.eq(c, id, n, k, b, r));
-    host_step_ge(full, c, base, a, hi, id, n, compile_hfn_body(k, b, r), ib, bb, lo, u)
+    rw(m.eq(c, id, n, k, b, r)) in v;
+    host_step_ge(full, c, base, a, hi, id, n, compile_hfn_body(k, b, r), ib, bb, lo, v)
 }
 
 struct ConvAllLocs(full, start: Prog, lo: ℕ) {
@@ -994,7 +993,7 @@ struct ProgAfterConv(full, start: Prog, lo: ℕ) {
 theorem hostSlack(x, y: ℕ): x <= x + y {
     match y generalizing (x) {
         0 => subBase(x, x, sameLe(x)),
-        k + 1 with (ih) => subNext(x, x, k, below(x, Succ(x), Succ(x) + k, toNext(x), ih(Succ(x)))),
+        k + 1 with (ih) => subNext(x, x, k, below(x, 1 + x, (1 + x) + k, toNext(x), ih(1 + x))),
     }
 }
 
@@ -1099,9 +1098,7 @@ fn convLocations(
         buildStep(m, full, c22, lo, 21, 23, 22, 7, 2, delta_head_hbody, HVar(2), bound, hostSlack(21, 1), hostSlack(23, 0), below(23, 30, lo, hostSlack(23, 7), ge), le22, v22);
     let loc21 :=
         buildSite(m, full, c21, lo, 21, 22, 21, 11, 3, same_leaf_hbody, HVar(3), bound, hostSlack(21, 0), hostSlack(22, 0), below(22, 30, lo, hostSlack(22, 8), ge), le21, v21);
-    let q: c26 = m.build(Compiled::mk(loc24.prev, loc24.lo), 24, 11, 4, reduce_eq_hbody, HVar(4)) := Refl();
-    let last := J(λ (c: Compiled, u: c26 = c) => ConvTail(m, full, lo, c), tail, q);
-    convAssemble(m, full, start, lo, loc21, loc22, loc23, loc24, Refl(), Refl(), Refl(), Refl(), last)
+    convAssemble(m, full, start, lo, loc21, loc22, loc23, loc24, Refl(), Refl(), Refl(), Refl(), tail)
 }
 
 fn conv_all_locs(

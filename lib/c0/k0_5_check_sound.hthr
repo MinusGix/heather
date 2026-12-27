@@ -153,7 +153,7 @@ fn mk_check_callee_infer_sort<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, sp, runs, d0),
     proof: BodyProof::<X>(full, sp, runs, 30, 4, 2, infer_sort_hbody, HVar(2), 1048),
-) → C0Callee::<X>(full, sp, runs, 30, Succ(d0)) {
+) → C0Callee::<X>(full, sp, runs, 30, 1 + d0) {
     liftBody::<X>(full, prev, lo, 30, 4, 2, infer_sort_hbody, HVar(2), 1048, sp, runs, loc, d0, ih, proof)
 }
 
@@ -165,7 +165,7 @@ fn mk_check_callee_check<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, sp, runs, d0),
     proof: BodyProof::<X>(full, sp, runs, 31, 5, 3, check_hbody, HVar(3), 1040),
-) → C0Callee::<X>(full, sp, runs, 31, Succ(d0)) {
+) → C0Callee::<X>(full, sp, runs, 31, 1 + d0) {
     liftBody::<X>(full, prev, lo, 31, 5, 3, check_hbody, HVar(3), 1040, sp, runs, loc, d0, ih, proof)
 }
 
@@ -177,7 +177,7 @@ fn mk_check_callee_infer<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, sp, runs, d0),
     proof: BodyProof::<X>(full, sp, runs, 32, 12, 2, infer_hbody, HVar(3), 920),
-) → C0Callee::<X>(full, sp, runs, 32, Succ(d0)) {
+) → C0Callee::<X>(full, sp, runs, 32, 1 + d0) {
     liftBody::<X>(full, prev, lo, 32, 12, 2, infer_hbody, HVar(3), 920, sp, runs, loc, d0, ih, proof)
 }
 
@@ -189,7 +189,7 @@ fn mk_check_callee_infer_hi<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, sp, runs, d0),
     proof: BodyProof::<X>(full, sp, runs, 33, 15, 3, infer_hi_hbody, HVar(3), 1152),
-) → C0Callee::<X>(full, sp, runs, 33, Succ(d0)) {
+) → C0Callee::<X>(full, sp, runs, 33, 1 + d0) {
     liftBody::<X>(full, prev, lo, 33, 15, 3, infer_hi_hbody, HVar(3), 1152, sp, runs, loc, d0, ih, proof)
 }
 
@@ -199,7 +199,7 @@ fn mk_check_callee_infer_hi<X>(
 struct CCActive(id: ℕ) {
     low: 10 <= id,
     high: id < 34,
-    used: id = 25 → Empty,
+    used: id = 25 → ⊥,
 }
 
 fn conv_check_spec<X>(core, recSpec: ℕ → ℕ → X → Sort, id, d: ℕ, x: X) → Sort {
@@ -213,9 +213,9 @@ fn cc_vac_target<X>(
     full: Prog,
     core, recSpec, runs: ℕ → ℕ → X → Sort,
     m, id: ℕ,
-    absent: CCActive(id) → Empty,
+    absent: CCActive(id) → ⊥,
 ) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, id, m) {
-    λ (d: ℕ, x: X, ge: 8 <= d, le: d <= m, p: conv_check_spec::<X>(core, recSpec, id, d, x)) => ElimEmpty(λ (z: Empty) => runs(labelOffset(full, id), d, x), absent(p.left))
+    λ (d: ℕ, x: X, ge: 8 <= d, le: d <= m, p: conv_check_spec::<X>(core, recSpec, id, d, x)) => match absent(p.left) {}
 }
 
 // Body lemmas for recursive calls are independent of the induction
@@ -245,18 +245,18 @@ struct CCSites(full: Prog) {
     c: CheckAllLocs(full, chk, loC),
 }
 
-theorem ccLow(id: ℕ, h: id < 10, a: CCActive(id)): Empty { impossible(id, 10, h, a.low) }
+theorem ccLow(id: ℕ, h: id < 10, a: CCActive(id)): ⊥ { impossible(id, 10, h, a.low) }
 
-theorem ccHigh(r: ℕ, a: CCActive(34 + r)): Empty { impossible(34 + r, 34, a.high, hostSlack(34, r)) }
+theorem ccHigh(r: ℕ, a: CCActive(34 + r)): ⊥ { impossible(34 + r, 34, a.high, hostSlack(34, r)) }
 
 theorem ccAddZero(n: ℕ): n + 0 = n { sysvZero(n) }
 
-theorem ccAddSucc(n, m, r: ℕ, h: Succ(n) = m): n + Succ(r) = m + r { rw(-h); shiftNext(n, r) }
+theorem ccAddSucc(n, m, r: ℕ, h: 1 + n = m): n + (1 + r) = m + r { rw(-h); shiftNext(n, r) }
 
-fn ccCase(p: ℕ → Sort, n, m: ℕ, h: Succ(n) = m, zero: p(n), succ: (r: ℕ) → p(m + r), r: ℕ) → p(n + r) {
+fn ccCase(p: ℕ → Sort, n, m: ℕ, h: 1 + n = m, zero: p(n), succ: (r: ℕ) → p(m + r), r: ℕ) → p(n + r) {
     match r {
-        0 => J(λ (i: ℕ, h: n = i) => p(i), zero, sym(ccAddZero(n))),
-        k + 1 => J(λ (i: ℕ, g: m + k = i) => p(i), succ(k), sym(ccAddSucc(n, m, k, h))),
+        0 => { rw(ccAddZero(n)); zero },
+        k + 1 => { rw(ccAddSucc(n, m, k, h)); succ(k) },
     }
 }
 
@@ -271,7 +271,7 @@ fn ccSelect<X>(
     full: Prog,
     sp, runs: ℕ → ℕ → X → Sort,
     d, n, m: ℕ,
-    h: Succ(n) = m,
+    h: 1 + n = m,
     hit: C0Callee::<X>(full, sp, runs, n, d),
     tail: CCStep::<X>(full, sp, runs, d, m),
 ) → CCStep::<X>(full, sp, runs, d, n) {
@@ -286,22 +286,22 @@ fn cc_step_30<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, d0),
     r: ℕ,
-) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 30 + r, Succ(d0)) {
+) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 30 + r, 1 + d0) {
     let sp := conv_check_spec::<X>(core, recSpec);
     let step34 :=
-        @CCStep::mk(X, full, sp, runs, Succ(d0), 34, λ (r34: ℕ) => cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 34 + r34, ccHigh(r34)));
+        @CCStep::mk(X, full, sp, runs, 1 + d0, 34, λ (r34: ℕ) => cc_vac_target::<X>(full, core, recSpec, runs, 1 + d0, 34 + r34, ccHigh(r34)));
     let found33 :=
         mk_check_callee_infer_hi::<X>(full, sites.c.loc33.prev, sites.c.loc33.lo, sp, runs, sites.c.loc33.loc, d0, ih, proofs.body33);
-    let step33 := ccSelect::<X>(full, sp, runs, Succ(d0), 33, 34, Refl(), found33, step34);
+    let step33 := ccSelect::<X>(full, sp, runs, 1 + d0, 33, 34, Refl(), found33, step34);
     let found32 :=
         mk_check_callee_infer::<X>(full, sites.c.loc32.prev, sites.c.loc32.lo, sp, runs, sites.c.loc32.loc, d0, ih, proofs.body32);
-    let step32 := ccSelect::<X>(full, sp, runs, Succ(d0), 32, 33, Refl(), found32, step33);
+    let step32 := ccSelect::<X>(full, sp, runs, 1 + d0, 32, 33, Refl(), found32, step33);
     let found31 :=
         mk_check_callee_check::<X>(full, sites.c.loc31.prev, sites.c.loc31.lo, sp, runs, sites.c.loc31.loc, d0, ih, proofs.body31);
-    let step31 := ccSelect::<X>(full, sp, runs, Succ(d0), 31, 32, Refl(), found31, step32);
+    let step31 := ccSelect::<X>(full, sp, runs, 1 + d0, 31, 32, Refl(), found31, step32);
     let found30 :=
         mk_check_callee_infer_sort::<X>(full, sites.c.loc30.prev, sites.c.loc30.lo, sp, runs, sites.c.loc30.loc, d0, ih, proofs.body30);
-    ccSelect::<X>(full, sp, runs, Succ(d0), 30, 31, Refl(), found30, step31).apply(r)
+    ccSelect::<X>(full, sp, runs, 1 + d0, 30, 31, Refl(), found30, step31).apply(r)
 }
 
 fn cc_step_26<X>(
@@ -312,22 +312,22 @@ fn cc_step_26<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, d0),
     r: ℕ,
-) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 26 + r, Succ(d0)) {
+) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 26 + r, 1 + d0) {
     let sp := conv_check_spec::<X>(core, recSpec);
     let step30 :=
-        @CCStep::mk(X, full, sp, runs, Succ(d0), 30, λ (r30: ℕ) => cc_step_30::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r30));
+        @CCStep::mk(X, full, sp, runs, 1 + d0, 30, λ (r30: ℕ) => cc_step_30::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r30));
     let found29 :=
         mk_conv_callee_eq_neut_hi::<X>(full, sites.v.loc29.prev, sites.v.loc29.lo, sp, runs, sites.v.loc29.loc, d0, ih, proofs.body29);
-    let step29 := ccSelect::<X>(full, sp, runs, Succ(d0), 29, 30, Refl(), found29, step30);
+    let step29 := ccSelect::<X>(full, sp, runs, 1 + d0, 29, 30, Refl(), found29, step30);
     let found28 :=
         mk_conv_callee_eq_neut::<X>(full, sites.v.loc28.prev, sites.v.loc28.lo, sp, runs, sites.v.loc28.loc, d0, ih, proofs.body28);
-    let step28 := ccSelect::<X>(full, sp, runs, Succ(d0), 28, 29, Refl(), found28, step29);
+    let step28 := ccSelect::<X>(full, sp, runs, 1 + d0, 28, 29, Refl(), found28, step29);
     let found27 :=
         mk_conv_callee_eq_tm::<X>(full, sites.v.loc27.prev, sites.v.loc27.lo, sp, runs, sites.v.loc27.loc, d0, ih, proofs.body27);
-    let step27 := ccSelect::<X>(full, sp, runs, Succ(d0), 27, 28, Refl(), found27, step28);
+    let step27 := ccSelect::<X>(full, sp, runs, 1 + d0, 27, 28, Refl(), found27, step28);
     let found26 :=
         mk_conv_callee_eq_ty::<X>(full, sites.v.loc26.prev, sites.v.loc26.lo, sp, runs, sites.v.loc26.loc, d0, ih, proofs.body26);
-    ccSelect::<X>(full, sp, runs, Succ(d0), 26, 27, Refl(), found26, step27).apply(r)
+    ccSelect::<X>(full, sp, runs, 1 + d0, 26, 27, Refl(), found26, step27).apply(r)
 }
 
 fn cc_step_21<X>(
@@ -338,24 +338,24 @@ fn cc_step_21<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, d0),
     r: ℕ,
-) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 21 + r, Succ(d0)) {
+) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 21 + r, 1 + d0) {
     let sp := conv_check_spec::<X>(core, recSpec);
     let step26 :=
-        @CCStep::mk(X, full, sp, runs, Succ(d0), 26, λ (r26: ℕ) => cc_step_26::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r26));
-    let found25 := cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 25, λ (a: CCActive(25)) => a.used(Refl()));
-    let step25 := ccSelect::<X>(full, sp, runs, Succ(d0), 25, 26, Refl(), found25, step26);
+        @CCStep::mk(X, full, sp, runs, 1 + d0, 26, λ (r26: ℕ) => cc_step_26::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r26));
+    let found25 := cc_vac_target::<X>(full, core, recSpec, runs, 1 + d0, 25, λ (a: CCActive(25)) => a.used(Refl()));
+    let step25 := ccSelect::<X>(full, sp, runs, 1 + d0, 25, 26, Refl(), found25, step26);
     let found24 :=
         mk_conv_callee_reduce_eq::<X>(full, sites.v.loc24.prev, sites.v.loc24.lo, sp, runs, sites.v.loc24.loc, d0, ih, proofs.body24);
-    let step24 := ccSelect::<X>(full, sp, runs, Succ(d0), 24, 25, Refl(), found24, step25);
+    let step24 := ccSelect::<X>(full, sp, runs, 1 + d0, 24, 25, Refl(), found24, step25);
     let found23 :=
         mk_conv_callee_unfold_once::<X>(full, sites.v.loc23.prev, sites.v.loc23.lo, sp, runs, sites.v.loc23.loc, d0, ih, proofs.body23);
-    let step23 := ccSelect::<X>(full, sp, runs, Succ(d0), 23, 24, Refl(), found23, step24);
+    let step23 := ccSelect::<X>(full, sp, runs, 1 + d0, 23, 24, Refl(), found23, step24);
     let found22 :=
         mk_conv_callee_delta_head::<X>(full, sites.v.loc22.prev, sites.v.loc22.lo, sp, runs, sites.v.loc22.loc, d0, ih, proofs.body22);
-    let step22 := ccSelect::<X>(full, sp, runs, Succ(d0), 22, 23, Refl(), found22, step23);
+    let step22 := ccSelect::<X>(full, sp, runs, 1 + d0, 22, 23, Refl(), found22, step23);
     let found21 :=
         mk_conv_callee_same_leaf::<X>(full, sites.v.loc21.prev, sites.v.loc21.lo, sp, runs, sites.v.loc21.loc, d0, ih, proofs.body21);
-    ccSelect::<X>(full, sp, runs, Succ(d0), 21, 22, Refl(), found21, step22).apply(r)
+    ccSelect::<X>(full, sp, runs, 1 + d0, 21, 22, Refl(), found21, step22).apply(r)
 }
 
 fn cc_step_15<X>(
@@ -366,28 +366,28 @@ fn cc_step_15<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, d0),
     r: ℕ,
-) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 15 + r, Succ(d0)) {
+) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 15 + r, 1 + d0) {
     let sp := conv_check_spec::<X>(core, recSpec);
     let step21 :=
-        @CCStep::mk(X, full, sp, runs, Succ(d0), 21, λ (r21: ℕ) => cc_step_21::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r21));
+        @CCStep::mk(X, full, sp, runs, 1 + d0, 21, λ (r21: ℕ) => cc_step_21::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r21));
     let found20 :=
-        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 20, Succ(d0), λ (d: ℕ, x: X, p: sp(20, d, x)) => p.right, proofs.base(20, Succ(d0), hostSlack(10, 10), hostSlack(21, 0)));
-    let step20 := ccSelect::<X>(full, sp, runs, Succ(d0), 20, 21, Refl(), found20, step21);
+        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 20, 1 + d0, λ (d: ℕ, x: X, p: sp(20, d, x)) => p.right, proofs.base(20, 1 + d0, hostSlack(10, 10), hostSlack(21, 0)));
+    let step20 := ccSelect::<X>(full, sp, runs, 1 + d0, 20, 21, Refl(), found20, step21);
     let found19 :=
-        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 19, Succ(d0), λ (d: ℕ, x: X, p: sp(19, d, x)) => p.right, proofs.base(19, Succ(d0), hostSlack(10, 9), hostSlack(20, 1)));
-    let step19 := ccSelect::<X>(full, sp, runs, Succ(d0), 19, 20, Refl(), found19, step20);
+        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 19, 1 + d0, λ (d: ℕ, x: X, p: sp(19, d, x)) => p.right, proofs.base(19, 1 + d0, hostSlack(10, 9), hostSlack(20, 1)));
+    let step19 := ccSelect::<X>(full, sp, runs, 1 + d0, 19, 20, Refl(), found19, step20);
     let found18 :=
-        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 18, Succ(d0), λ (d: ℕ, x: X, p: sp(18, d, x)) => p.right, proofs.base(18, Succ(d0), hostSlack(10, 8), hostSlack(19, 2)));
-    let step18 := ccSelect::<X>(full, sp, runs, Succ(d0), 18, 19, Refl(), found18, step19);
+        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 18, 1 + d0, λ (d: ℕ, x: X, p: sp(18, d, x)) => p.right, proofs.base(18, 1 + d0, hostSlack(10, 8), hostSlack(19, 2)));
+    let step18 := ccSelect::<X>(full, sp, runs, 1 + d0, 18, 19, Refl(), found18, step19);
     let found17 :=
-        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 17, Succ(d0), λ (d: ℕ, x: X, p: sp(17, d, x)) => p.right, proofs.base(17, Succ(d0), hostSlack(10, 7), hostSlack(18, 3)));
-    let step17 := ccSelect::<X>(full, sp, runs, Succ(d0), 17, 18, Refl(), found17, step18);
+        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 17, 1 + d0, λ (d: ℕ, x: X, p: sp(17, d, x)) => p.right, proofs.base(17, 1 + d0, hostSlack(10, 7), hostSlack(18, 3)));
+    let step17 := ccSelect::<X>(full, sp, runs, 1 + d0, 17, 18, Refl(), found17, step18);
     let found16 :=
-        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 16, Succ(d0), λ (d: ℕ, x: X, p: sp(16, d, x)) => p.right, proofs.base(16, Succ(d0), hostSlack(10, 6), hostSlack(17, 4)));
-    let step16 := ccSelect::<X>(full, sp, runs, Succ(d0), 16, 17, Refl(), found16, step17);
+        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 16, 1 + d0, λ (d: ℕ, x: X, p: sp(16, d, x)) => p.right, proofs.base(16, 1 + d0, hostSlack(10, 6), hostSlack(17, 4)));
+    let step16 := ccSelect::<X>(full, sp, runs, 1 + d0, 16, 17, Refl(), found16, step17);
     let found15 :=
-        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 15, Succ(d0), λ (d: ℕ, x: X, p: sp(15, d, x)) => p.right, proofs.base(15, Succ(d0), hostSlack(10, 5), hostSlack(16, 5)));
-    ccSelect::<X>(full, sp, runs, Succ(d0), 15, 16, Refl(), found15, step16).apply(r)
+        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 15, 1 + d0, λ (d: ℕ, x: X, p: sp(15, d, x)) => p.right, proofs.base(15, 1 + d0, hostSlack(10, 5), hostSlack(16, 5)));
+    ccSelect::<X>(full, sp, runs, 1 + d0, 15, 16, Refl(), found15, step16).apply(r)
 }
 
 fn cc_step_10<X>(
@@ -398,25 +398,25 @@ fn cc_step_10<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, d0),
     r: ℕ,
-) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 10 + r, Succ(d0)) {
+) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 10 + r, 1 + d0) {
     let sp := conv_check_spec::<X>(core, recSpec);
     let step15 :=
-        @CCStep::mk(X, full, sp, runs, Succ(d0), 15, λ (r15: ℕ) => cc_step_15::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r15));
+        @CCStep::mk(X, full, sp, runs, 1 + d0, 15, λ (r15: ℕ) => cc_step_15::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r15));
     let found14 :=
-        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 14, Succ(d0), λ (d: ℕ, x: X, p: sp(14, d, x)) => p.right, proofs.base(14, Succ(d0), hostSlack(10, 4), hostSlack(15, 6)));
-    let step14 := ccSelect::<X>(full, sp, runs, Succ(d0), 14, 15, Refl(), found14, step15);
+        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 14, 1 + d0, λ (d: ℕ, x: X, p: sp(14, d, x)) => p.right, proofs.base(14, 1 + d0, hostSlack(10, 4), hostSlack(15, 6)));
+    let step14 := ccSelect::<X>(full, sp, runs, 1 + d0, 14, 15, Refl(), found14, step15);
     let found13 :=
-        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 13, Succ(d0), λ (d: ℕ, x: X, p: sp(13, d, x)) => p.right, proofs.base(13, Succ(d0), hostSlack(10, 3), hostSlack(14, 7)));
-    let step13 := ccSelect::<X>(full, sp, runs, Succ(d0), 13, 14, Refl(), found13, step14);
+        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 13, 1 + d0, λ (d: ℕ, x: X, p: sp(13, d, x)) => p.right, proofs.base(13, 1 + d0, hostSlack(10, 3), hostSlack(14, 7)));
+    let step13 := ccSelect::<X>(full, sp, runs, 1 + d0, 13, 14, Refl(), found13, step14);
     let found12 :=
-        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 12, Succ(d0), λ (d: ℕ, x: X, p: sp(12, d, x)) => p.right, proofs.base(12, Succ(d0), hostSlack(10, 2), hostSlack(13, 8)));
-    let step12 := ccSelect::<X>(full, sp, runs, Succ(d0), 12, 13, Refl(), found12, step13);
+        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 12, 1 + d0, λ (d: ℕ, x: X, p: sp(12, d, x)) => p.right, proofs.base(12, 1 + d0, hostSlack(10, 2), hostSlack(13, 8)));
+    let step12 := ccSelect::<X>(full, sp, runs, 1 + d0, 12, 13, Refl(), found12, step13);
     let found11 :=
-        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 11, Succ(d0), λ (d: ℕ, x: X, p: sp(11, d, x)) => p.right, proofs.base(11, Succ(d0), hostSlack(10, 1), hostSlack(12, 9)));
-    let step11 := ccSelect::<X>(full, sp, runs, Succ(d0), 11, 12, Refl(), found11, step12);
+        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 11, 1 + d0, λ (d: ℕ, x: X, p: sp(11, d, x)) => p.right, proofs.base(11, 1 + d0, hostSlack(10, 1), hostSlack(12, 9)));
+    let step11 := ccSelect::<X>(full, sp, runs, 1 + d0, 11, 12, Refl(), found11, step12);
     let found10 :=
-        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 10, Succ(d0), λ (d: ℕ, x: X, p: sp(10, d, x)) => p.right, proofs.base(10, Succ(d0), hostSlack(10, 0), hostSlack(11, 10)));
-    ccSelect::<X>(full, sp, runs, Succ(d0), 10, 11, Refl(), found10, step11).apply(r)
+        mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 10, 1 + d0, λ (d: ℕ, x: X, p: sp(10, d, x)) => p.right, proofs.base(10, 1 + d0, hostSlack(10, 0), hostSlack(11, 10)));
+    ccSelect::<X>(full, sp, runs, 1 + d0, 10, 11, Refl(), found10, step11).apply(r)
 }
 
 fn cc_step_5<X>(
@@ -427,20 +427,20 @@ fn cc_step_5<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, d0),
     r: ℕ,
-) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 5 + r, Succ(d0)) {
+) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 5 + r, 1 + d0) {
     let sp := conv_check_spec::<X>(core, recSpec);
     let step10 :=
-        @CCStep::mk(X, full, sp, runs, Succ(d0), 10, λ (r10: ℕ) => cc_step_10::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r10));
-    let found9 := cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 9, ccLow(9, hostSlack(10, 0)));
-    let step9 := ccSelect::<X>(full, sp, runs, Succ(d0), 9, 10, Refl(), found9, step10);
-    let found8 := cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 8, ccLow(8, hostSlack(9, 1)));
-    let step8 := ccSelect::<X>(full, sp, runs, Succ(d0), 8, 9, Refl(), found8, step9);
-    let found7 := cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 7, ccLow(7, hostSlack(8, 2)));
-    let step7 := ccSelect::<X>(full, sp, runs, Succ(d0), 7, 8, Refl(), found7, step8);
-    let found6 := cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 6, ccLow(6, hostSlack(7, 3)));
-    let step6 := ccSelect::<X>(full, sp, runs, Succ(d0), 6, 7, Refl(), found6, step7);
-    let found5 := cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 5, ccLow(5, hostSlack(6, 4)));
-    ccSelect::<X>(full, sp, runs, Succ(d0), 5, 6, Refl(), found5, step6).apply(r)
+        @CCStep::mk(X, full, sp, runs, 1 + d0, 10, λ (r10: ℕ) => cc_step_10::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r10));
+    let found9 := cc_vac_target::<X>(full, core, recSpec, runs, 1 + d0, 9, ccLow(9, hostSlack(10, 0)));
+    let step9 := ccSelect::<X>(full, sp, runs, 1 + d0, 9, 10, Refl(), found9, step10);
+    let found8 := cc_vac_target::<X>(full, core, recSpec, runs, 1 + d0, 8, ccLow(8, hostSlack(9, 1)));
+    let step8 := ccSelect::<X>(full, sp, runs, 1 + d0, 8, 9, Refl(), found8, step9);
+    let found7 := cc_vac_target::<X>(full, core, recSpec, runs, 1 + d0, 7, ccLow(7, hostSlack(8, 2)));
+    let step7 := ccSelect::<X>(full, sp, runs, 1 + d0, 7, 8, Refl(), found7, step8);
+    let found6 := cc_vac_target::<X>(full, core, recSpec, runs, 1 + d0, 6, ccLow(6, hostSlack(7, 3)));
+    let step6 := ccSelect::<X>(full, sp, runs, 1 + d0, 6, 7, Refl(), found6, step7);
+    let found5 := cc_vac_target::<X>(full, core, recSpec, runs, 1 + d0, 5, ccLow(5, hostSlack(6, 4)));
+    ccSelect::<X>(full, sp, runs, 1 + d0, 5, 6, Refl(), found5, step6).apply(r)
 }
 
 fn cc_step_0<X>(
@@ -451,20 +451,20 @@ fn cc_step_0<X>(
     d0: ℕ,
     ih: AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, d0),
     r: ℕ,
-) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 0 + r, Succ(d0)) {
+) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 0 + r, 1 + d0) {
     let sp := conv_check_spec::<X>(core, recSpec);
     let step5 :=
-        @CCStep::mk(X, full, sp, runs, Succ(d0), 5, λ (r5: ℕ) => cc_step_5::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r5));
-    let found4 := cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 4, ccLow(4, hostSlack(5, 5)));
-    let step4 := ccSelect::<X>(full, sp, runs, Succ(d0), 4, 5, Refl(), found4, step5);
-    let found3 := cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 3, ccLow(3, hostSlack(4, 6)));
-    let step3 := ccSelect::<X>(full, sp, runs, Succ(d0), 3, 4, Refl(), found3, step4);
-    let found2 := cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 2, ccLow(2, hostSlack(3, 7)));
-    let step2 := ccSelect::<X>(full, sp, runs, Succ(d0), 2, 3, Refl(), found2, step3);
-    let found1 := cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 1, ccLow(1, hostSlack(2, 8)));
-    let step1 := ccSelect::<X>(full, sp, runs, Succ(d0), 1, 2, Refl(), found1, step2);
-    let found0 := cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 0, ccLow(0, hostSlack(1, 9)));
-    ccSelect::<X>(full, sp, runs, Succ(d0), 0, 1, Refl(), found0, step1).apply(r)
+        @CCStep::mk(X, full, sp, runs, 1 + d0, 5, λ (r5: ℕ) => cc_step_5::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r5));
+    let found4 := cc_vac_target::<X>(full, core, recSpec, runs, 1 + d0, 4, ccLow(4, hostSlack(5, 5)));
+    let step4 := ccSelect::<X>(full, sp, runs, 1 + d0, 4, 5, Refl(), found4, step5);
+    let found3 := cc_vac_target::<X>(full, core, recSpec, runs, 1 + d0, 3, ccLow(3, hostSlack(4, 6)));
+    let step3 := ccSelect::<X>(full, sp, runs, 1 + d0, 3, 4, Refl(), found3, step4);
+    let found2 := cc_vac_target::<X>(full, core, recSpec, runs, 1 + d0, 2, ccLow(2, hostSlack(3, 7)));
+    let step2 := ccSelect::<X>(full, sp, runs, 1 + d0, 2, 3, Refl(), found2, step3);
+    let found1 := cc_vac_target::<X>(full, core, recSpec, runs, 1 + d0, 1, ccLow(1, hostSlack(2, 8)));
+    let step1 := ccSelect::<X>(full, sp, runs, 1 + d0, 1, 2, Refl(), found1, step2);
+    let found0 := cc_vac_target::<X>(full, core, recSpec, runs, 1 + d0, 0, ccLow(0, hostSlack(1, 9)));
+    ccSelect::<X>(full, sp, runs, 1 + d0, 0, 1, Refl(), found0, step1).apply(r)
 }
 
 // Induct on available stack space. A zero budget cannot contain the
@@ -478,7 +478,7 @@ theorem conv_check_callees_le<X>(
 ): AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, m) {
     match m {
         0 =>
-            λ (id, d: ℕ, x: X, ge: 8 <= d, le: d <= 0, p: conv_check_spec::<X>(core, recSpec, id, d, x)) => ElimEmpty(λ (z: Empty) => runs(labelOffset(full, id), d, x), impossible::<Empty>(0, d, below(1, 8, d, hostSlack(1, 7), ge), le)),
+            λ (id, d: ℕ, x: X, ge: 8 <= d, le: d <= 0, p: conv_check_spec::<X>(core, recSpec, id, d, x)) => match impossible::<⊥>(0, d, below(1, 8, d, hostSlack(1, 7), ge), le) {},
         d0 + 1 with (ih) => λ (id: ℕ) => cc_step_0::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, id),
     }
 }

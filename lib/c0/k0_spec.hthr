@@ -15,15 +15,9 @@ inductive Or<P, Q> {
     Inr(q: Q),
 }
 
-theorem sym<A>({ x, y: A }, h: x = y): y = x { by rw(h) }
+theorem nn(n: ℕ): 0 <= n { by omega }
 
-theorem trans<A>({ x, y, z: A }, h: x = y, g: y = z): x = z { rw(-g); h }
-
-theorem cong_fn<A, B>(f: A → B, { a, b: A }, h: a = b): f(a) = f(b) { by rw(h) }
-
-theorem nn(n: ℕ): 0 <= n { omega() }
-
-theorem up(n, m: ℕ, h: n <= m): Succ(n) <= Succ(m) { omega() }
+theorem up(n, m: ℕ, h: n <= m): 1 + n <= 1 + m { by omega }
 
 fn lt_or_ge(n, m: ℕ) → n < m ∨ m <= n {
     match n generalizing (m) {
@@ -32,9 +26,9 @@ fn lt_or_ge(n, m: ℕ) → n < m ∨ m <= n {
             k + 1 => Inl(up(0, k, nn(k))),
         },
         k + 1 with (ih) => match m {
-            0 => Inr(nn(Succ(k))),
+            0 => Inr(nn(1 + k)),
             j + 1 => match ih(j) {
-                Inl(h) => Inl(up(Succ(k), j, h)),
+                Inl(h) => Inl(up(1 + k, j, h)),
                 Inr(h) => Inr(up(j, k, h)),
             },
         },
@@ -96,19 +90,19 @@ fn maxN(a, b: ℕ) → ℕ {
     match a generalizing (b) {
         0 => b,
         i + 1 with (ih) => match b {
-            0 => Succ(i),
-            j + 1 => Succ(ih(j)),
+            0 => 1 + i,
+            j + 1 => 1 + ih(j),
         },
     }
 }
 
-theorem sameLe(a: ℕ): a <= a { omega() }
+theorem sameLe(a: ℕ): a <= a { by omega }
 
 theorem boundL(a, b: ℕ): a <= maxN(a, b) {
     match a generalizing (b) {
         0 => nn(b),
         i + 1 with (ih) => match b {
-            0 => sameLe(Succ(i)),
+            0 => sameLe(1 + i),
             j + 1 => up(i, maxN(i, j), ih(j)),
         },
     }
@@ -118,19 +112,19 @@ theorem boundR(a, b: ℕ): b <= maxN(a, b) {
     match a generalizing (b) {
         0 => sameLe(b),
         i + 1 with (ih) => match b {
-            0 => nn(Succ(i)),
+            0 => nn(1 + i),
             j + 1 => up(j, maxN(i, j), ih(j)),
         },
     }
 }
 
-theorem below(a, b, d: ℕ, h: a <= b, q: b <= d): a <= d { omega() }
+theorem below(a, b, d: ℕ, h: a <= b, q: b <= d): a <= d { by omega }
 
 theorem nat_max_le_l_inv(a, b, d: ℕ, h: maxN(a, b) <= d): a <= d { below(a, maxN(a, b), d, boundL(a, b), h) }
 
 theorem nat_max_le_r_inv(a, b, d: ℕ, h: maxN(a, b) <= d): b <= d { below(b, maxN(a, b), d, boundR(a, b), h) }
 
-theorem unbind(n, d: ℕ, h: pred(n) <= d): n <= 1 + d { omega() }
+theorem unbind(n, d: ℕ, h: pred(n) <= d): n <= 1 + d { by omega }
 
 fn k0_loose_bvars(e: K0Expr) → ℕ {
     match e {

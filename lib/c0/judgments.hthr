@@ -4,7 +4,7 @@ import k0_subst;
 fn ones64(n: ℕ) → ℕ {
     match n {
         0 => 0,
-        i + 1 with (ih) => Succ(ih + ih),
+        i + 1 with (ih) => 1 + (ih + ih),
     }
 }
 
@@ -623,7 +623,7 @@ fn K0Step(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: 
 // Step-indexed declarative validity (`n`-depth derivation tree).
 fn K0Valid(n: ℕ, env: List<Option<K0Decl>>) → List<K0Expr> → K0Judge → Sort {
     match n {
-        0 => λ (ctx: K0Ctx, j: K0Judge) => Empty,
+        0 => λ (ctx: K0Ctx, j: K0Judge) => ⊥,
         k + 1 with (ih) => λ (ctx: K0Ctx, j: K0Judge) => K0Step(env, ih, ctx, j),
     }
 }
@@ -652,7 +652,7 @@ theorem k0_ctx_wf_nil(env: K0Env): Derivation(env, [], JCtxWF) {
 theorem k0_def_eq_ty_top_sort(env: K0Env, ctx: K0Ctx, wf: K0CtxWF(env, ctx)):
     Derivation(env, ctx, JDefEqTy(K0Sort(k0_max_level), K0Sort(k0_max_level)))
 {
-    Derivation::mk(Succ(wf.witness), DETyTopSort(Refl(), Refl(), wf.proof))
+    Derivation::mk(1 + wf.witness, DETyTopSort(Refl(), Refl(), wf.proof))
 }
 
 struct And<A, B> {

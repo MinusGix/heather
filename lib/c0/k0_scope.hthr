@@ -441,7 +441,7 @@ theorem mapStep(
     m, n: ℕ,
     ih: (ctx: K0Ctx, j: K0Judge) → K0Valid(m, env, ctx, j) → K0Valid(n, larger, ctx, j),
     ctx: K0Ctx, j: K0Judge,
-): K0Valid(Succ(m), env, ctx, j) → K0Valid(Succ(n), larger, ctx, j) {
+): K0Valid(1 + m, env, ctx, j) → K0Valid(1 + n, larger, ctx, j) {
     match j {
         JCtxWF => ctx_wf_step_map(env, larger, K0Valid(m, env), K0Valid(n, larger), ih, ctx),
         JHasType(e, t) => has_type_step_map(env, larger, ext, K0Valid(m, env), K0Valid(n, larger), ih, ctx, e, t),
@@ -454,10 +454,9 @@ theorem k0_valid_mono_ext(env, larger: K0Env, ext: K0EnvExt(env, larger), m, n: 
     ∀ ctx: K0Ctx, ∀ j: K0Judge, K0Valid(m, env, ctx, j) → K0Valid(n, larger, ctx, j)
 {
     match m generalizing (n, h) {
-        0 => λ (ctx: K0Ctx, j: K0Judge, p: Empty) => ElimEmpty(λ (z: Empty) => K0Valid(n, larger, ctx, j), p),
+        0 => λ (ctx: K0Ctx, j: K0Judge, p: ⊥) => match p {},
         i + 1 with (ih) => match n {
-            0 =>
-                λ (ctx: K0Ctx, j: K0Judge, p: K0Valid(Succ(i), env, ctx, j)) => impossible<Empty>(0, Succ(i), omega(), h),
+            0 => λ (ctx: K0Ctx, j: K0Judge, p: K0Valid(1 + i, env, ctx, j)) => impossible<⊥>(0, 1 + i, by omega, h),
             k + 1 => mapStep(env, larger, ext, i, k, ih(k, lower(i, k, h))),
         },
     }
@@ -484,14 +483,18 @@ fn take(xs: List<Option<K0Decl>>, n: ℕ) → K0Env {
 fn isSome<A>(o: Option<A>) → Sort {
     match o {
         None => Unit,
-        Some(x) => Empty,
+        Some(x) => ⊥,
     }
 }
 
-theorem clash<A>(x: A, h: None<A> = Some(x)): Empty { J(λ (o: Option<A>, p: None<A> = o) => isSome(o), Triv, h) }
+theorem clash<A>(x: A, h: None<A> = Some(x)): ⊥ {
+    let p: isSome(None<A>) := Triv;
+    rw(h) in p;
+    p
+}
 
 theorem nilExt(env: K0Env): K0EnvExt([], env) {
-    λ (i: ℕ, d: K0Decl, p: k0_env_get([], i) = Some(d)) => ElimEmpty(λ (z: Empty) => k0_env_get(env, i) = Some(d), clash(d, p))
+    λ (i: ℕ, d: K0Decl, p: k0_env_get([], i) = Some(d)) => match clash(d, p) {}
 }
 
 theorem extendBoth(x: Option<K0Decl>, a, b: K0Env, ext: K0EnvExt(a, b), i: ℕ, d: K0Decl):
@@ -544,25 +547,24 @@ theorem k0_env_well_typed(env: K0Env, wf: K0EnvWF(env)): K0EnvWellTyped(env) {
 fn len<A>(xs: List<A>) → ℕ {
     match xs {
         [] => 0,
-        [x, ..rest] with (ih) => Succ(ih),
+        [x, ..rest] with (ih) => 1 + ih,
     }
 }
 
 theorem lookupSucc(
     xs: K0Ctx, j: ℕ, o: Option<K0Expr>, ty: K0Expr,
     ih: ∀ t: K0Expr, k0_ctx_lookup(xs, j) = Some(t) → j < len(xs),
-): k0_ctx_lookup(xs, j) = o → bind(o, λ (t: K0Expr) => Some(k0_lift(t, 1, 0))) = Some(ty) → Succ(j) < Succ(len(xs)) {
+): k0_ctx_lookup(xs, j) = o → bind(o, λ (t: K0Expr) => Some(k0_lift(t, 1, 0))) = Some(ty) → 1 + j < 1 + len(xs) {
     match o {
-        None =>
-            λ (p: k0_ctx_lookup(xs, j) = None, q: None<K0Expr> = Some(ty)) => ElimEmpty(λ (z: Empty) => Succ(j) < Succ(len(xs)), clash(ty, q)),
+        None => λ (p: k0_ctx_lookup(xs, j) = None, q: None<K0Expr> = Some(ty)) => match clash(ty, q) {},
         Some(t) =>
-            λ (p: k0_ctx_lookup(xs, j) = Some(t), q: Some(k0_lift(t, 1, 0)) = Some(ty)) => up(Succ(j), len(xs), ih(t, p)),
+            λ (p: k0_ctx_lookup(xs, j) = Some(t), q: Some(k0_lift(t, 1, 0)) = Some(ty)) => up(1 + j, len(xs), ih(t, p)),
     }
 }
 
 theorem k0_lookup_bound(ctx: List<K0Expr>, i: ℕ): ∀ ty: K0Expr, k0_ctx_lookup(ctx, i) = Some(ty) → i < len(ctx) {
     match ctx generalizing (i) {
-        [] => λ (ty: K0Expr, p: None<K0Expr> = Some(ty)) => ElimEmpty(λ (z: Empty) => i < 0, clash(ty, p)),
+        [] => λ (ty: K0Expr, p: None<K0Expr> = Some(ty)) => match clash(ty, p) {},
         [x, ..xs] with (ih) => match i {
             0 => λ (ty: K0Expr, p: Some(k0_lift(x, 1, 0)) = Some(ty)) => up(0, len(xs), nn(len(xs))),
             j + 1 => λ (ty: K0Expr) => lookupSucc(xs, j, k0_ctx_lookup(xs, j), ty, ih(j), Refl()),
@@ -583,7 +585,7 @@ theorem k0_scope_max2(a, b, n: ℕ, ha: a <= n, hb: b <= n): maxN(a, b) <= n {
         i + 1 with (ih) => match b {
             0 => ha,
             j + 1 => match n {
-                0 => impossible<maxN(Succ(i), Succ(j)) <= 0>(0, Succ(i), omega(), ha),
+                0 => impossible<maxN(1 + i, 1 + j) <= 0>(0, 1 + i, by omega, ha),
                 k + 1 => up(maxN(i, j), k, ih(j, k, lower(i, k, ha), lower(j, k, hb))),
             },
         },
@@ -604,7 +606,7 @@ theorem k0_scope_max4(
     k0_scope_max2(maxN(maxN(a, b), c), d, n, k0_scope_max3(a, b, c, n, ha, hb, hc), hd)
 }
 
-theorem down1(x, n: ℕ, h: x <= 1 + n): pred(x) <= n { omega() }
+theorem down1(x, n: ℕ, h: x <= 1 + n): pred(x) <= n { by omega }
 
 theorem down2(x, n: ℕ, h: x <= 2 + n): pred(pred(x)) <= n { down1(pred(x), n, down1(x, 1 + n, h)) }
 
@@ -748,13 +750,13 @@ theorem k0_scope_step(
 
 theorem k0_scope_at(env: K0Env, n: ℕ): ∀ ctx: K0Ctx, ∀ j: K0Judge, K0Valid(n, env, ctx, j) → K0Scope(ctx, j) {
     match n {
-        0 => λ (ctx: K0Ctx, j: K0Judge, h: Empty) => ElimEmpty(λ (z: Empty) => K0Scope(ctx, j), h),
+        0 => λ (ctx: K0Ctx, j: K0Judge, h: ⊥) => match h {},
         k + 1 with (ih) => λ (ctx: K0Ctx, j: K0Judge) => match j {
-            JCtxWF => λ (h: K0Valid(Succ(k), env, ctx, JCtxWF)) => Triv,
+            JCtxWF => λ (h: K0Valid(1 + k, env, ctx, JCtxWF)) => Triv,
             JHasType(e, t) =>
                 λ (h: HasTypeStep(env, K0Valid(k, env), ctx, e, t)) => k0_scope_step(env, ctx, e, t, has_type_step_map(env, env, sameEnv(env), K0Valid(k, env), K0Scope, ih, ctx, e, t, h)),
-            JDefEqTy(a, b) => λ (h: K0Valid(Succ(k), env, ctx, JDefEqTy(a, b))) => Triv,
-            JDefEq(t, a, b) => λ (h: K0Valid(Succ(k), env, ctx, JDefEq(t, a, b))) => Triv,
+            JDefEqTy(a, b) => λ (h: K0Valid(1 + k, env, ctx, JDefEqTy(a, b))) => Triv,
+            JDefEq(t, a, b) => λ (h: K0Valid(1 + k, env, ctx, JDefEq(t, a, b))) => Triv,
         },
     }
 }
@@ -770,7 +772,7 @@ fn K0EnvClosed(env: K0Env) → Sort {
     ∀ i: ℕ, ∀ d: K0Decl, k0_env_get(env, i) = Some(d) → k0_loose_bvars(d.ty) = 0 ∧ ∀ b: K0Expr, d.body = Some(b) → k0_loose_bvars(b) = 0
 }
 
-theorem onlyZero(n: ℕ, h: n <= 0): n = 0 { omega() }
+theorem onlyZero(n: ℕ, h: n <= 0): n = 0 { by omega }
 
 theorem k0_closed_of_has_type(env: K0Env, e, t: K0Expr, h: K0HasType(env, [], e, t)): k0_loose_bvars(e) = 0 {
     onlyZero(k0_loose_bvars(e), k0_has_type_loose_bvars(env, [], e, t, h))

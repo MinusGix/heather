@@ -435,10 +435,10 @@ theorem k0_5_start_prog_len_le: elfLength(k0_5_start_prog) + 1873 = 4096 { Refl(
 theorem k0_5_pow2_14_eq: elfPow(14) = 16384 { Refl() }
 
 theorem k0_5_nat_le_pow2_14(n, gap: ℕ, h: n + gap = 16384): n + gap = elfPow(14) {
-    trans<ℕ>(h, sym<ℕ>(k0_5_pow2_14_eq))
+    h.trans(k0_5_pow2_14_eq.symm)
 }
 
-theorem k0_5_pow2_add_le(a, b, k: ℕ, h: a <= elfPow(k), g: b <= elfPow(k)): a + b <= elfPow(Succ(k)) {
+theorem k0_5_pow2_add_le(a, b, k: ℕ, h: a <= elfPow(k), g: b <= elfPow(k)): a + b <= elfPow(1 + k) {
     elfDouble(a, b, elfPow(k), h, g)
 }
 
@@ -813,7 +813,7 @@ fn match_tag_fcmd → FCmd { compile_hfn_body(3, match_tag_body, HVar(9)) }
 fn fitsSegment(a, n, limit: ℕ) → Sort { n + a < limit }
 
 struct ElfSlack(a, m, gap, limit: ℕ) {
-    eq: m + (a + Succ(gap)) = limit,
+    eq: m + (a + (1 + gap)) = limit,
 }
 
 theorem elfFileLimit(a, n, m, gap, limit: ℕ, h: n = m, g: ElfSlack(a, m, gap, limit)): fitsSegment(a, n, limit) {
@@ -830,7 +830,7 @@ fn elfArenaFrame(b: FCmd, h: 82 + fcmd_len(b) = 4020) → ElfFrames(4020) {
     let c := compile_sysv_fn(Start, 100, 200, 12, b, S0);
     let clean := sysvFits(Start, 100, 200, 12, b, S0, FitsProgram::mk(Refl()));
     let size := sysvBytes(Start, 100, 200, b, 0, Refl());
-    ElfFrames::mk(c, FitsProgram::mk(clean.ok), trans(size.size, h))
+    ElfFrames::mk(c, FitsProgram::mk(clean.ok), size.size.trans(h))
 }
 
 fn elfArenaFrames → ElfFrames(4020) { elfArenaFrame(k0_5_arena_fcmd, Refl()) }
@@ -848,7 +848,7 @@ fn elfAddFrame(
     let lo := prev.out.next_lbl;
     let r := compile_c0_fn(p, label, lo, locals, c);
     let size := c0Bytes(p, label, lo, locals, c, n, 0, checkBase(prog_len(p), n, prev.measured));
-    ElfFrames::mk(r, compile_c0_fn_fits(p, label, lo, locals, c, prev.clean), trans(elfFrameSum(prog_len(r.prog), n, fcmd_len(c), k, size, sym(h)), g))
+    ElfFrames::mk(r, compile_c0_fn_fits(p, label, lo, locals, c, prev.clean), elfFrameSum(prog_len(r.prog), n, fcmd_len(c), k, size, h.symm).trans(g))
 }
 
 fn elfTextFrame(n: ℕ, prev: ElfFrames(n), c: FCmd, h: 11587 = fcmd_len(c), z: ℕ, g: 11693 + n = z) → ElfFrames(z) {
@@ -857,7 +857,7 @@ fn elfTextFrame(n: ℕ, prev: ElfFrames(n), c: FCmd, h: 11587 = fcmd_len(c), z: 
     let r := compile_sysv_fn(p, 101, lo, 26, c, S0);
     let clean := sysvFits(p, 101, lo, 26, c, S0, prev.clean);
     let size := frameBytes(p, 101, lo, SysVEnter(26), SysVLeave(26, S0), c);
-    ElfFrames::mk(r, FitsProgram::mk(clean.ok), trans(elfTextSum(prog_len(r.prog), prog_len(p), fcmd_len(c), n, 11587, size, prev.measured, h), g))
+    ElfFrames::mk(r, FitsProgram::mk(clean.ok), elfTextSum(prog_len(r.prog), prog_len(p), fcmd_len(c), n, 11587, size, prev.measured, h).trans(g))
 }
 
 fn elfCore0 → ElfFrames(4116) { elfAddFrame(4020, elfArenaFrames, 10, 4, load_arena_fcmd, 69, 4116, Refl(), Refl()) }
@@ -920,7 +920,7 @@ fn elfCheckGroup(
     let r := checkGroup(a, b, c, d, e, f, p, lo);
     let fit := checkGroup_fits(a, b, c, d, e, f, p, lo, prev.clean);
     let size := checkGroupBytes(a, b, c, d, e, f, p, lo, n, prev.measured);
-    ElfFrames::mk(r, fit.ok, elfGroupSum(prog_len(r.prog), n, checkSize(a, b, c, d, e, f), width, gap, limit, z, size.size, sym(h.bound), g, sum))
+    ElfFrames::mk(r, fit.ok, elfGroupSum(prog_len(r.prog), n, checkSize(a, b, c, d, e, f), width, gap, limit, z, size.size, h.bound.symm, g, sum))
 }
 
 fn elfCheckFrames → ElfFrames(178996) {
@@ -955,7 +955,8 @@ theorem elfFitsFrames(p: ElfImage): ElfFits(p) { ElfFits::mk(p.frames.clean) }
 theorem k0_5_elf_fits: ElfFits(k0_5_elf_prog) { elfFitsFrames(k0_5_elf_prog) }
 
 theorem elfMeasured(p: ElfImage, h: elfLength(p.startup) + 196173 = 198396): elfCodeSize(p) = 198396 {
-    trans(congBytes(λ (x: ℕ) => elfLength(p.startup) + x, p.frames.measured), h)
+    let eq: elfLength(p.startup) + prog_len(p.frames.out.prog) = 198396 := by rw(p.frames.measured, h);
+    eq
 }
 
 struct ElfMeasured(p: ElfImage) {

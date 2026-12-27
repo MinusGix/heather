@@ -5,7 +5,7 @@ import environment;
 fn k0_subst_many(e: K0Expr, vals: List<K0Expr>, d: ℕ) → K0Expr {
     match vals generalizing (d) {
         [] => e,
-        [x, ..xs] with (ih) => k0_subst_at(ih(Succ(d)), x, d),
+        [x, ..xs] with (ih) => k0_subst_at(ih(1 + d), x, d),
     }
 }
 
@@ -21,8 +21,10 @@ theorem k0_subst_many_noop_of_loose_le(
 ): k0_subst_many(e, vals, d) = e {
     match vals generalizing (d, h) {
         [] => Refl(),
-        [x, ..xs] with (ih) =>
-            chain(under(λ (a: K0Expr) => k0_subst_at(a, x, d), ih(Succ(d), below(k0_loose_bvars(e), d, Succ(d), h, toNext(d)))), k0_subst_at_noop_of_loose_le(e, x, d, h)),
+        [x, ..xs] with (ih) => {
+            rw(k0_subst_many);
+            by rw(ih(1 + d, below(k0_loose_bvars(e), d, 1 + d, h, toNext(d))), k0_subst_at_noop_of_loose_le(e, x, d, h))
+        },
     }
 }
 
@@ -48,11 +50,15 @@ theorem k0_batch_eqb_refl(a: ℕ): k0_nat_eqb(a, a) = True { eqRef(a, lt_or_ge(a
 fn isFalse(b: Bool) → Sort {
     match b {
         False => Unit,
-        True => Empty,
+        True => ⊥,
     }
 }
 
-theorem noBool(h: False = True): Empty { J(λ (b: Bool, p: False = b) => isFalse(b), Triv, h) }
+theorem noBool(h: False = True): ⊥ {
+    let p: isFalse(False) := Triv;
+    rw(h) in p;
+    p
+}
 
 theorem eqSound(a, b: ℕ, p: a < b ∨ b <= a, q: b < a ∨ a <= b): (match p {
     Inl(_) => False,
@@ -62,9 +68,9 @@ theorem eqSound(a, b: ℕ, p: a < b ∨ b <= a, q: b < a ∨ a <= b): (match p {
     },
 }) = True → a = b {
     match p {
-        Inl(h) => λ (u: False = True) => ElimEmpty(λ (z: Empty) => a = b, noBool(u)),
+        Inl(h) => λ (u: False = True) => match noBool(u) {},
         Inr(h) => match q {
-            Inl(k) => λ (u: False = True) => ElimEmpty(λ (z: Empty) => a = b, noBool(u)),
+            Inl(k) => λ (u: False = True) => match noBool(u) {},
             Inr(k) => λ (u: True = True) => antisym(a, b, k, h),
         },
     }
@@ -74,20 +80,18 @@ theorem k0_batch_eq_of_eqb(a, b: ℕ, h: k0_nat_eqb(a, b) = True): a = b {
     eqSound(a, b, lt_or_ge(a, b), lt_or_ge(b, a), h)
 }
 
-theorem splitVar(k, c, d, i: ℕ):
-    k0_traverse(lift_var(k, Succ(c)), lift_var(1, c, d, i), d) = lift_var(Succ(k), c, d, i)
-{
+theorem splitVar(k, c, d, i: ℕ): k0_traverse(lift_var(k, 1 + c), lift_var(1, c, d, i), d) = lift_var(1 + k, c, d, i) {
     match lt_or_ge(i, d + c) {
-        Inl(h) => k0_lift_var_lt(k, Succ(c), d, i, omega()),
+        Inl(h) => k0_lift_var_lt(k, 1 + c, d, i, by omega),
         Inr(h) => {
-            let eq: k + (1 + i) = Succ(k) + i := omega();
-            by rw(through(lift_var(k, Succ(c)), d, Refl(), k0_lift_var_ge(k, Succ(c), d, 1 + i, omega())), eq)
+            let eq: k + (1 + i) = (1 + k) + i := by omega;
+            by rw(through(lift_var(k, 1 + c), d, Refl(), k0_lift_var_ge(k, 1 + c, d, 1 + i, by omega)), eq)
         },
     }
 }
 
-theorem liftBlock(e: K0Expr, k, c: ℕ): k0_lift(k0_lift(e, 1, c), k, Succ(c)) = k0_lift(e, Succ(k), c) {
-    by rw(k0_lift_traverse(k0_lift(e, 1, c), k, Succ(c)), k0_lift_traverse(e, 1, c), k0_traverse_comp(lift_var(k, Succ(c)), lift_var(1, c), lift_var(Succ(k), c), splitVar(k, c), e, 0), k0_lift_traverse(e, Succ(k), c))
+theorem liftBlock(e: K0Expr, k, c: ℕ): k0_lift(k0_lift(e, 1, c), k, 1 + c) = k0_lift(e, 1 + k, c) {
+    by rw(k0_lift_traverse(k0_lift(e, 1, c), k, 1 + c), k0_lift_traverse(e, 1, c), k0_traverse_comp(lift_var(k, 1 + c), lift_var(1, c), lift_var(1 + k, c), splitVar(k, c), e, 0), k0_lift_traverse(e, 1 + k, c))
 }
 
 theorem k0_subst_many_lift_cancel(e: K0Expr, vals: List<K0Expr>, d: ℕ):
@@ -96,14 +100,13 @@ theorem k0_subst_many_lift_cancel(e: K0Expr, vals: List<K0Expr>, d: ℕ):
     match vals generalizing (e, d) {
         [] => k0_lift_zero(e, d),
         [x, ..xs] with (ih) => {
-            let eq := liftBlock(e, len(xs), d);
-            let q := under(λ (a: K0Expr) => k0_subst_many(a, xs, Succ(d)), flip(eq));
-            chain(under(λ (a: K0Expr) => k0_subst_at(a, x, d), chain(q, ih(k0_lift(e, 1, d), Succ(d)))), k0_sa_cancel(e, x, d))
+            rw(len, k0_subst_many);
+            by rw(-liftBlock(e, len(xs), d), ih(k0_lift(e, 1, d), 1 + d), k0_sa_cancel(e, x, d))
         },
     }
 }
 
-theorem shiftNext(d, n: ℕ): d + Succ(n) = Succ(d) + n { omega() }
+theorem shiftNext(d, n: ℕ): d + (1 + n) = (1 + d) + n { by omega }
 
 theorem underIndex(e, v: K0Expr, d, j: ℕ, h: d = j): k0_subst_at(e, v, d) = k0_subst_at(e, v, j) { by rw(h) }
 
@@ -112,11 +115,7 @@ theorem k0_subst_many_snoc(e: K0Expr, vals: List<K0Expr>, v: K0Expr, d: ℕ):
 {
     match vals generalizing (d) {
         [] => underIndex(e, v, d + 0, d, addZero(d)),
-        [x, ..xs] with (ih) => {
-            let q := underIndex(e, v, d + Succ(len(xs)), Succ(d) + len(xs), shiftNext(d, len(xs)));
-            let r := under(λ (a: K0Expr) => k0_subst_many(a, xs, Succ(d)), q);
-            under(λ (a: K0Expr) => k0_subst_at(a, x, d), chain(r, ih(Succ(d))))
-        },
+        [x, ..xs] with (ih) => { rw(len, snoc, k0_subst_many); by rw(shiftNext(d, len(xs)), ih(1 + d)) },
     }
 }
 
@@ -125,9 +124,10 @@ theorem k0_subst_many_nil(e: K0Expr, d: ℕ): k0_subst_many(e, [], d) = e { Refl
 theorem k0_subst_lift_cancel(e, v: K0Expr): k0_subst(k0_lift(e, 1, 0), v) = e { k0_sa_cancel(e, v, 0) }
 
 theorem selfSlot(d, i: ℕ, h: i = d + 0): k0_lift(K0Var(0), d + 0, 0) = K0Var(i) {
-    let eq: (d + 0) + 0 = i := omega();
+    let eq: (d + 0) + 0 = i := by omega;
     let v := k0_lift_var_ge(d + 0, 0, 0, 0, sameLe(0));
-    chain(v, cong_fn<ℕ, K0Expr>(K0Var, eq))
+    let step: K0Var((d + 0) + 0) = K0Var(i) := by rw(eq);
+    v.trans(step)
 }
 
 theorem k0_eta_cancel_var(d, i: ℕ): k0_traverse(sa_var(K0Var(0), 0), lift_var(1, 1, d, i), d) = K0Var(i) {
@@ -135,9 +135,9 @@ theorem k0_eta_cancel_var(d, i: ℕ): k0_traverse(sa_var(K0Var(0), 0), lift_var(
         Inl(h) => match lt_or_ge(i, d + 0) {
             Inl(_) => Refl(),
             Inr(q) =>
-                chain(rightCase(d + 0, i, K0Var(pred(i)), k0_lift(K0Var(0), d + 0, 0), omega(), lt_or_ge(d + 0, i)), selfSlot(d, i, omega())),
+                rightCase(d + 0, i, K0Var(pred(i)), k0_lift(K0Var(0), d + 0, 0), by omega, lt_or_ge(d + 0, i)).trans(selfSlot(d, i, by omega)),
         },
-        Inr(h) => by rw(through(sa_var(K0Var(0), 0), d, Refl(), k0_sa_gt(K0Var(0), 0, d, 1 + i, omega()))),
+        Inr(h) => by rw(through(sa_var(K0Var(0), 0), d, Refl(), k0_sa_gt(K0Var(0), 0, d, 1 + i, by omega))),
     }
 }
 
@@ -169,7 +169,7 @@ theorem k0_apps_snoc(head: K0Expr, rest: List<K0Expr>, a0: K0Expr):
 {
     match rest {
         [] => Refl(),
-        [a, ..xs] with (ih) => under(λ (x: K0Expr) => K0App(x, a), ih),
+        [a, ..xs] with (ih) => { rw(snoc, k0_apps); by rw(ih) },
     }
 }
 
@@ -191,12 +191,13 @@ struct LamSub(body, v: K0Expr, tys: K0Ctx, d: ℕ) {
 
 theorem k0_subst_at_lams(body, v: K0Expr, tys: List<K0Expr>, d: ℕ): LamSub(body, v, tys, d) {
     match tys generalizing (d) {
-        [] => LamSub::mk([], Refl(), underIndex(body, v, d, d + 0, sym<ℕ>(addZero(d)))),
+        [] => LamSub::mk([], Refl(), by rw(addZero(d))),
         [t, ..xs] with (ih) => {
-            let r := ih(Succ(d));
-            let q := underIndex(body, v, Succ(d) + len(xs), d + Succ(len(xs)), sym<ℕ>(shiftNext(d, len(xs))));
-            let p := chain(r.eq, under(λ (x: K0Expr) => k0_lams(x, r.domains), q));
-            LamSub::mk([k0_subst_at(t, v, d), ..r.domains], cong_fn<ℕ, ℕ>(λ (j: ℕ) => Succ(j), r.size), under(λ (x: K0Expr) => K0Lam(k0_subst_at(t, v, d), x), p))
+            let r := ih(1 + d);
+            let hsz: 1 + len(r.domains) = 1 + len(xs) := by rw(r.size);
+            let heq: K0Lam(k0_subst_at(t, v, d), k0_subst_at(k0_lams(body, xs), v, 1 + d)) = K0Lam(k0_subst_at(t, v, d), k0_lams(k0_subst_at(body, v, d + (1 + len(xs))), r.domains)) :=
+                by rw(r.eq, shiftNext(d, len(xs)));
+            LamSub::mk([k0_subst_at(t, v, d), ..r.domains], hsz, heq)
         },
     }
 }
@@ -212,7 +213,7 @@ theorem splitCons<A>(x: A, xs: List<A>): Last<A>([x, ..xs]) {
         [] => Last::mk([], x, Refl()),
         [y, ..ys] with (ih) => {
             let r := ih(y);
-            Last::mk([x, ..r.init], r.last, cong_fn<List<A>, List<A>>(λ (zs: List<A>) => [x, ..zs], r.eq))
+            Last::mk([x, ..r.init], r.last, by rw(r.eq))
         },
     }
 }
@@ -224,28 +225,27 @@ theorem list_snoc_of_pos<A>(xs: List<A>, h: 0 < len(xs)): Last<A>(xs) {
     }
 }
 
-theorem snocLen<A>(xs: List<A>, x: A): len(snoc(xs, x)) = Succ(len(xs)) {
+theorem snocLen<A>(xs: List<A>, x: A): len(snoc(xs, x)) = 1 + len(xs) {
     match xs {
         [] => Refl(),
-        [y, ..ys] with (ih) => cong_fn<ℕ, ℕ>(λ (j: ℕ) => Succ(j), ih),
+        [y, ..ys] with (ih) => { rw(snoc, len); by rw(ih) },
     }
 }
 
-theorem noSucc(j: ℕ, h: 0 = Succ(j)): Empty { omega() }
+theorem noSucc(j: ℕ, h: 0 = 1 + j): ⊥ { by omega }
 
 theorem k0_reduces_beta_empty(env: K0Env, body: K0Expr, args: List<K0Expr>, h: 0 = len(args)):
     K0Reduces(env, k0_apps(body, args), k0_subst_many(body, args, 0))
 {
     match args {
         [] => k0_reduces_refl(env, body),
-        [x, ..xs] =>
-            ElimEmpty(λ (z: Empty) => K0Reduces(env, k0_apps(body, [x, ..xs]), k0_subst_many(body, [x, ..xs], 0)), noSucc(len(xs), h)),
+        [x, ..xs] => match noSucc(len(xs), h) {},
     }
 }
 
 theorem moveRed(env: K0Env, a, b, x, y: K0Expr, p: a = x, q: b = y, r: K0Reduces(env, x, y)): K0Reduces(env, a, b) {
-    let s := J(λ (u: K0Expr, h: y = u) => K0Reduces(env, x, u), r, flip(q));
-    J(λ (u: K0Expr, h: x = u) => K0Reduces(env, u, b), s, flip(p))
+    rw(p, q);
+    r
 }
 
 theorem firstBeta(env: K0Env, t, body, v: K0Expr, xs: K0Ctx):
@@ -261,7 +261,7 @@ fn BetaUpTo(env: K0Env, n: ℕ) → Sort {
     (tys: K0Ctx) → len(tys) <= n → (body: K0Expr, args: K0Ctx) → len(tys) = len(args) → K0Reduces(env, k0_apps(k0_lams(body, tys), args), k0_subst_many(body, args, 0))
 }
 
-theorem transportLe(a, b, n: ℕ, p: a = b, q: b <= n): a <= n { omega() }
+theorem transportLe(a, b, n: ℕ, p: a = b, q: b <= n): a <= n { by omega }
 
 theorem secondBeta(
     env: K0Env, k: ℕ,
@@ -273,26 +273,26 @@ theorem secondBeta(
     let r := k0_subst_at_lams(body, v, ts, 0);
     let next := k0_subst_at(body, v, len(rest));
     let le := transportLe(len(r.domains), len(ts), k, r.size, bound);
-    let reduced := ih(r.domains, le, next, rest, trans<ℕ>(r.size, size));
-    let eq := underIndex(body, v, len(ts), len(rest), size);
-    let head := chain(r.eq, under(λ (x: K0Expr) => k0_lams(x, r.domains), eq));
-    moveRed(env, k0_apps(k0_subst(k0_lams(body, ts), v), rest), k0_subst_many(body, snoc(rest, v), 0), k0_apps(k0_lams(next, r.domains), rest), k0_subst_many(next, rest, 0), under(λ (x: K0Expr) => k0_apps(x, rest), head), flip(k0_subst_many_snoc(body, rest, v, 0)), reduced)
+    let reduced := ih(r.domains, le, next, rest, r.size.trans(size));
+    rw(k0_subst);
+    rw(r.eq, size, -k0_subst_many_snoc(body, rest, v, 0));
+    reduced
 }
 
-theorem unSucc(a, b: ℕ, h: Succ(a) = Succ(b)): a = b { omega() }
+theorem unSucc(a, b: ℕ, h: 1 + a = 1 + b): a = b { by omega }
 
 theorem manySnoc(
     env: K0Env, k: ℕ,
     ih: BetaUpTo(env, k),
     t: K0Expr, ts: K0Ctx, body, v: K0Expr, rest: K0Ctx,
     bound: len(ts) <= k,
-    eq: Succ(len(ts)) = len(snoc(rest, v)),
+    eq: 1 + len(ts) = len(snoc(rest, v)),
 ): K0Reduces(env, k0_apps(k0_lams(body, [t, ..ts]), snoc(rest, v)), k0_subst_many(body, snoc(rest, v), 0)) {
-    let size := unSucc(len(ts), len(rest), trans<ℕ>(eq, snocLen(rest, v)));
+    let size := unSucc(len(ts), len(rest), eq.trans(snocLen(rest, v)));
     k0_reduces_trans(env, k0_apps(k0_lams(body, [t, ..ts]), snoc(rest, v)), k0_apps(k0_subst(k0_lams(body, ts), v), rest), k0_subst_many(body, snoc(rest, v), 0), firstBeta(env, t, k0_lams(body, ts), v, rest), secondBeta(env, k, ih, ts, body, v, rest, bound, size))
 }
 
-theorem positive(a, b: ℕ, h: Succ(a) = b): 0 < b { omega() }
+theorem positive(a, b: ℕ, h: 1 + a = b): 0 < b { by omega }
 
 theorem betaCons(
     env: K0Env, k: ℕ,
@@ -300,25 +300,24 @@ theorem betaCons(
     t: K0Expr, ts: K0Ctx,
     bound: len(ts) <= k,
     body: K0Expr, args: K0Ctx,
-    eq: Succ(len(ts)) = len(args),
+    eq: 1 + len(ts) = len(args),
 ): K0Reduces(env, k0_apps(k0_lams(body, [t, ..ts]), args), k0_subst_many(body, args, 0)) {
     let r := list_snoc_of_pos(args, positive(len(ts), len(args), eq));
-    let back := sym<List<K0Expr>>(r.eq);
-    let apply :=
-        J(λ (ys: K0Ctx, p: snoc(r.init, r.last) = ys) => Succ(len(ts)) = len(ys) → K0Reduces(env, k0_apps(k0_lams(body, [t, ..ts]), ys), k0_subst_many(body, ys, 0)), manySnoc(env, k, ih, t, ts, body, r.last, r.init, bound), back);
-    apply(eq)
+    rw(r.eq) in eq;
+    rw(r.eq);
+    manySnoc(env, k, ih, t, ts, body, r.last, r.init, bound, eq)
 }
 
 theorem k0_reduces_beta_many_aux(env: K0Env, n: ℕ): BetaUpTo(env, n) {
     match n {
         0 => λ (tys: K0Ctx) => match tys {
-            [] => λ (b: len(Nil<K0Expr>) <= 0) => k0_reduces_beta_empty(env),
+            [] => λ (b: len::<K0Expr>([]) <= 0) => k0_reduces_beta_empty(env),
             [t, ..ts] =>
-                λ (h: Succ(len(ts)) <= 0, body: K0Expr, args: K0Ctx, eq: Succ(len(ts)) = len(args)) => impossible(len(ts), 0, h, nn(len(ts))),
+                λ (h: 1 + len(ts) <= 0, body: K0Expr, args: K0Ctx, eq: 1 + len(ts) = len(args)) => impossible(len(ts), 0, h, nn(len(ts))),
         },
         k + 1 with (ih) => λ (tys: K0Ctx) => match tys {
-            [] => λ (b: len(Nil<K0Expr>) <= Succ(k)) => k0_reduces_beta_empty(env),
-            [t, ..ts] => λ (h: Succ(len(ts)) <= Succ(k)) => betaCons(env, k, ih, t, ts, lower(len(ts), k, h)),
+            [] => λ (b: len::<K0Expr>([]) <= 1 + k) => k0_reduces_beta_empty(env),
+            [t, ..ts] => λ (h: 1 + len(ts) <= 1 + k) => betaCons(env, k, ih, t, ts, lower(len(ts), k, h)),
         },
     }
 }
