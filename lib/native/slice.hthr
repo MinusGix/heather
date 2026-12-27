@@ -1,0 +1,378 @@
+// A verified typed slice of memory (`SpaceSlice(w)`): `len` items of hardware width `w`,
+// starting at item index `start` inside `space` (counted from the start of `space`,
+// packed into its 64-bit words), together with the in-bounds proof `there`.
+//
+//     let sl := SpaceSlice::from_words(s, start, n, there);    // SpaceSlice(Width::w64)
+//     sl.items()                                               // List<u64> of length n
+//     sl.put(xs)                                               // Space with xs written back
+//     sl.items_len                                             // sl.items().len() = sl.len.toNat()
+//
+// At `Width::w64`, `there`, `items`, `items_len`, and `put` reduce definitionally to
+// `Space::Has`, `Space::part`, `Space::part_len`, and `Space::holding`, so word-buffer
+// code and packed sub-word code share one slice interface with zero conversion overhead.
+import std::core;
+import std::word;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::list::words;
+import std::memory::space;
+import self::value;
+import self::op;
+import self::item_parts::{
+    Native::in_whole_words,
+    Native::inside_put,
+    Native::items_nth,
+    Native::put_items,
+    Native::put_items_long,
+    Native::same_word_lists,
+    Native::whole_items,
+    Native::whole_put_items,
+};
+
+namespace Native {
+    // # Primitive slice operations on `Space`
+
+    // The memory with these 64-bit words written from `start` on.
+    fn Space::holding(s: Space, start: u64, xs: List<u64>) → Space {
+        Space { words: s.words.put_window(start.toNat(), xs), linux: s.linux }
+    }
+
+    // `n` items of width `item` from item index `start` lie inside `s`.
+    // At `w64` this reduces definitionally to `s.Has(start, n)`.
+    fn Space::has_run(s: Space, item: Width, start, n: u64) → Sort {
+        match item {
+            w64 => s.Has(start, n),
+            _ => start.toNat() + n.toNat() <= items_in(item, s.words.len()),
+        }
+    }
+
+    // Read `n` items of width `item` from item index `start`.
+    // At `w64` this reduces definitionally to `s.part(start, n)`.
+    fn Space::run(s: Space, item: Width, start, n: u64) → List<BitVec(bits(item))> {
+        match item {
+            w64 => s.part(start, n),
+            w8 => items_of(Width::w8, s.words, start.toNat(), n.toNat()),
+            w16 => items_of(Width::w16, s.words, start.toNat(), n.toNat()),
+            w32 => items_of(Width::w32, s.words, start.toNat(), n.toNat()),
+        }
+    }
+
+    // Write `xs` of width `item` starting at item index `start`.
+    // At `w64` this reduces definitionally to `s.holding(start, xs)`.
+    fn Space::with_run(s: Space, item: Width, start: u64) → List<BitVec(bits(item))> → Space {
+        match item {
+            w64 => λ xs => s.holding(start, xs),
+            w8 => λ xs => Space { words: put_items(Width::w8, s.words, start.toNat(), xs), linux: s.linux },
+            w16 => λ xs => Space { words: put_items(Width::w16, s.words, start.toNat(), xs), linux: s.linux },
+            w32 => λ xs => Space { words: put_items(Width::w32, s.words, start.toNat(), xs), linux: s.linux },
+        }
+    }
+
+    // Writing a run never talks to Linux.
+    theorem Space::with_run_linux(
+        s: Space, item: Width, start: u64, xs: List<BitVec(bits(item))>,
+    ): s.with_run(item, start)(xs).linux = s.linux {
+        match item {
+            w64 => Refl(),
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+        }
+    }
+
+    // # First-class typed memory slice
+
+    // A verified slice of `len` items of width `w` starting at item index `start` in `space`.
+    struct SpaceSlice(w: Width) {
+        space: Space,
+        start: u64,
+        len: u64,
+        there: space.has_run(w, start, len),
+    }
+
+    namespace SpaceSlice {
+        // Construct a 64-bit word slice directly from `Space::Has`.
+        fn from_words(s: Space, start, len: u64, there: s.Has(start, len)) → SpaceSlice(Width::w64) {
+            SpaceSlice::mk(s, start, len, there)
+        }
+
+        // Read the items in the slice as a list.
+        fn items({ w: Width }, sl: SpaceSlice(w)) → List<BitVec(bits(w))> {
+            sl.space.run(w, sl.start, sl.len)
+        }
+
+        // Write `xs` back into the slice's backing `Space` starting at `sl.start`.
+        fn put({ w: Width }, sl: SpaceSlice(w), xs: List<BitVec(bits(w))>) → Space {
+            sl.space.with_run(w, sl.start)(xs)
+        }
+
+        // Uniform arithmetic bound for all widths.
+        theorem in_bounds({ w: Width }, sl: SpaceSlice(w)):
+            sl.start.toNat() + sl.len.toNat() <= items_in(w, sl.space.words.len())
+        {
+            match w {
+                w64 => {
+                    rw(in_whole_words(sl.space.words.len()));
+                    sl.there
+                },
+                w8 => sl.there,
+                w16 => sl.there,
+                w32 => sl.there,
+            }
+        }
+
+        // Uniform characterization of `sl.items()` in terms of `items_of`.
+        theorem items_eq({ w: Width }, sl: SpaceSlice(w)):
+            sl.items() = items_of(w, sl.space.words, sl.start.toNat(), sl.len.toNat())
+        {
+            match w {
+                w64 => whole_items(sl.space.words, sl.start.toNat(), sl.len.toNat(), sl.there).symm,
+                w8 => Refl(),
+                w16 => Refl(),
+                w32 => Refl(),
+            }
+        }
+
+        // The slice holds `sl.len` items. Reduces definitionally to `Space::part_len` at `w64`.
+        fn items_len({ w: Width }, sl: SpaceSlice(w)) → sl.items().len() = sl.len.toNat() {
+            match w {
+                w64 => Space::part_len(sl.space, sl.start, sl.len, sl.there),
+                w8 => items_long(Width::w8, sl.space.words, sl.start.toNat(), sl.len.toNat()),
+                w16 => items_long(Width::w16, sl.space.words, sl.start.toNat(), sl.len.toNat()),
+                w32 => items_long(Width::w32, sl.space.words, sl.start.toNat(), sl.len.toNat()),
+            }
+        }
+
+        // The item count fits in a 64-bit word.
+        theorem items_small({ w: Width }, sl: SpaceSlice(w)): sl.items().len() < pow(2, 64) {
+            have long := sl.items_len();
+            by omega
+        }
+
+        // Uniform characterization of `sl.put(xs)` in terms of `put_items`.
+        theorem put_eq({ w: Width }, sl: SpaceSlice(w), xs: List<BitVec(bits(w))>, keeps: xs.len() = sl.len.toNat()):
+            sl.put(xs) = Space { words: put_items(w, sl.space.words, sl.start.toNat(), xs), linux: sl.space.linux }
+        {
+            match w {
+                w64 => {
+                    have there: sl.start.toNat() + sl.len.toNat() <= sl.space.words.len() := sl.there;
+                    have fits: sl.start.toNat() + xs.len() <= sl.space.words.len() := by omega;
+                    rw(put, Space::with_run, Space::holding, whole_put_items(sl.space.words, sl.start.toNat(), xs, fits));
+                    Refl()
+                },
+                w8 => Refl(),
+                w16 => Refl(),
+                w32 => Refl(),
+            }
+        }
+
+        // Writing a same-length list preserves the backing word count of `space`.
+        theorem put_words_len(
+            { w: Width }, sl: SpaceSlice(w), xs: List<BitVec(bits(w))>,
+            keeps: xs.len() = sl.len.toNat(),
+        ): sl.put(xs).words.len() = sl.space.words.len() {
+            rw(sl.put_eq(xs, keeps));
+            put_items_long(w, xs, sl.space.words, sl.start.toNat())
+        }
+
+        // Writing to a slice never changes `linux`.
+        theorem put_linux(
+            { w: Width }, sl: SpaceSlice(w), xs: List<BitVec(bits(w))>,
+        ): sl.put(xs).linux = sl.space.linux {
+            Space::with_run_linux(sl.space, w, sl.start, xs)
+        }
+
+        // Writing a same-length list keeps the slice in bounds.
+        theorem put_has_run(
+            { w: Width }, sl: SpaceSlice(w), xs: List<BitVec(bits(w))>,
+            keeps: xs.len() = sl.len.toNat(),
+        ): sl.put(xs).has_run(w, sl.start, sl.len) {
+            have long := sl.put_words_len(xs, keeps);
+            match w {
+                w64 => {
+                    rw(Space::has_run, Space::Has, long);
+                    sl.there
+                },
+                w8 => {
+                    rw(Space::has_run, long);
+                    sl.there
+                },
+                w16 => {
+                    rw(Space::has_run, long);
+                    sl.there
+                },
+                w32 => {
+                    rw(Space::has_run, long);
+                    sl.there
+                },
+            }
+        }
+
+        // Update the slice in place with a same-length list, returning the updated slice view.
+        fn update(
+            { w: Width },
+            sl: SpaceSlice(w),
+            xs: List<BitVec(bits(w))>,
+            keeps: xs.len() = sl.len.toNat(),
+        ) → SpaceSlice(w) {
+            SpaceSlice::mk(sl.put(xs), sl.start, sl.len, sl.put_has_run(xs, keeps))
+        }
+
+        // Read-only callback on the slice's items.
+        fn see<R>(
+            { w: Width },
+            sl: SpaceSlice(w),
+            f: (xs: List<BitVec(bits(w))>) → xs.len() = sl.len.toNat() → R,
+        ) → R {
+            f(sl.items(), sl.items_len())
+        }
+
+        // Read-modify-write callback on the slice's items.
+        fn on<R>(
+            { w: Width },
+            sl: SpaceSlice(w),
+            f: (xs: List<BitVec(bits(w))>) → xs.len() = sl.len.toNat() → R × List<BitVec(bits(w))>,
+        ) → R × Space {
+            let (r, xs) := f(sl.items(), sl.items_len());
+            (r, sl.put(xs))
+        }
+
+        // Read-after-write: reading back an updated slice yields the written list.
+        theorem items_put(
+            { w: Width }, sl: SpaceSlice(w), xs: List<BitVec(bits(w))>, keeps: xs.len() = sl.len.toNat(),
+        ): sl.update(xs, keeps).items() = xs {
+            have eq: sl.update(xs, keeps).items() = items_of(w, sl.put(xs).words, sl.start.toNat(), sl.len.toNat()) :=
+                sl.update(xs, keeps).items_eq;
+            have peq := sl.put_eq(xs, keeps);
+            have bnd := sl.in_bounds;
+            have fits: sl.start.toNat() + xs.len() <= items_in(w, sl.space.words.len()) := by omega;
+            rw(eq, peq);
+            same_word_lists(
+                items_of(w, put_items(w, sl.space.words, sl.start.toNat(), xs), sl.start.toNat(), sl.len.toNat()),
+                xs,
+                items_long(w, _, sl.start.toNat(), sl.len.toNat()).trans(keeps.symm),
+                λ i low => {
+                    have ilen :=
+                        items_long(w, put_items(w, sl.space.words, sl.start.toNat(), xs), sl.start.toNat(), sl.len.toNat());
+                    have ilt: i < sl.len.toNat() := by omega;
+                    have ixs: i < xs.len() := by omega;
+                    items_nth(w, put_items(w, sl.space.words, sl.start.toNat(), xs), sl.start.toNat(), sl.len.toNat(), i, ilt).trans(inside_put(w, xs, sl.space.words, sl.start.toNat(), i, fits, ixs))
+                },
+            )
+        }
+
+        // Sub-slice `[off, off + count)` within `sl`.
+        fn sub(
+            { w: Width },
+            sl: SpaceSlice(w),
+            off, count: u64,
+            no_wrap: sl.start.toNat() + off.toNat() < pow(2, 64),
+            fits: off.toNat() + count.toNat() <= sl.len.toNat(),
+        ) → SpaceSlice(w) {
+            have bnd := sl.in_bounds;
+            have start_is: (sl.start + off).toNat() = sl.start.toNat() + off.toNat() := by omega;
+            have there: sl.space.has_run(w, sl.start + off, count) := match w {
+                w64 => {
+                    have orig: sl.start.toNat() + sl.len.toNat() <= sl.space.words.len() := sl.there;
+                    rw(Space::has_run, Space::Has);
+                    by omega
+                },
+                w8 => {
+                    rw(Space::has_run);
+                    by omega
+                },
+                w16 => {
+                    rw(Space::has_run);
+                    by omega
+                },
+                w32 => {
+                    rw(Space::has_run);
+                    by omega
+                },
+            };
+            SpaceSlice::mk(sl.space, sl.start + off, count, there)
+        }
+
+        // Reading a sub-slice equals taking the corresponding window of the outer slice's items.
+        theorem items_sub(
+            { w: Width }, sl: SpaceSlice(w), off, count: u64, no_wrap: sl.start.toNat() + off.toNat() < pow(2, 64),
+            fits: off.toNat() + count.toNat() <= sl.len.toNat(),
+        ): sl.sub(off, count, no_wrap, fits).items() = sl.items().window(off.toNat(), off.toNat() + count.toNat()) {
+            have start_is: (sl.start + off).toNat() = sl.start.toNat() + off.toNat() := by omega;
+            have sub_eq := sl.sub(off, count, no_wrap, fits).items_eq;
+            have sl_eq := sl.items_eq;
+            have sl_len := sl.items_len();
+            have win_len: sl.items().window(off.toNat(), off.toNat() + count.toNat()).len() = count.toNat() := {
+                have wl := len_window(sl.items(), off.toNat(), off.toNat() + count.toNat(), by omega);
+                by omega
+            };
+            rw(sub_eq, sub);
+            same_word_lists(
+                items_of(w, sl.space.words, (sl.start + off).toNat(), count.toNat()),
+                sl.items().window(off.toNat(), off.toNat() + count.toNat()),
+                items_long(w, sl.space.words, (sl.start + off).toNat(), count.toNat()).trans(win_len.symm),
+                λ i low => {
+                    have ilen := items_long(w, sl.space.words, (sl.start + off).toNat(), count.toNat());
+                    have ilt: i < count.toNat() := by omega;
+                    have add_eq: (sl.start + off).toNat() + i = sl.start.toNat() + (off.toNat() + i) := by omega;
+                    have nth_w: sl.items().window(off.toNat(), off.toNat() + count.toNat()).get(i) = sl.items().get(off.toNat() + i) :=
+                        nth_window(sl.items(), by omega);
+                    have rhs: word_at(sl.items().window(off.toNat(), off.toNat() + count.toNat()), i) = word_at(sl.items(), off.toNat() + i) :=
+                        cong(λ (o: Option<BitVec(bits(w))>) => or_zero(o), _, _, nth_w);
+                    have lhs := items_nth(w, sl.space.words, (sl.start + off).toNat(), count.toNat(), i, ilt);
+                    have mid :=
+                        items_nth(w, sl.space.words, sl.start.toNat(), sl.len.toNat(), off.toNat() + i, by omega);
+                    rw(lhs, add_eq, -mid, -sl_eq, rhs);
+                    Refl()
+                },
+            )
+        }
+    }
+
+    // # Backward-compatible aliases for unbundled `(s, item, start, n)` callers
+
+    theorem run_there(s: Space, item: Width, start, n: u64):
+        s.has_run(item, start, n) → start.toNat() + n.toNat() <= items_in(item, s.words.len())
+    {
+        λ there => SpaceSlice::mk(s, start, n, there).in_bounds
+    }
+
+    theorem run_is(s: Space, item: Width, start, n: u64):
+        s.has_run(item, start, n) → s.run(item, start, n) = items_of(item, s.words, start.toNat(), n.toNat())
+    {
+        λ there => SpaceSlice::mk(s, start, n, there).items_eq
+    }
+
+    theorem with_run_is(s: Space, item: Width, start: u64):
+        (xs: List<BitVec(bits(item))>)
+            → start.toNat() + xs.len() <= items_in(item, s.words.len())
+            → s.with_run(item, start)(xs) = Space { words: put_items(item, s.words, start.toNat(), xs), linux: s.linux }
+    {
+        match item {
+            w64 => λ xs there => {
+                rw(in_whole_words(s.words.len())) in there;
+                rw(Space::with_run, Space::holding, whole_put_items(s.words, start.toNat(), xs, there));
+                Refl()
+            },
+            w8 => λ _ _ => Refl(),
+            w16 => λ _ _ => Refl(),
+            w32 => λ _ _ => Refl(),
+        }
+    }
+
+    theorem run_long(
+        s: Space, item: Width, start, n: u64,
+        there: s.has_run(item, start, n),
+    ): s.run(item, start, n).len() = n.toNat() {
+        SpaceSlice::mk(s, start, n, there).items_len()
+    }
+
+    theorem run_small(
+        s: Space, item: Width, start, n: u64,
+        there: s.has_run(item, start, n),
+    ): s.run(item, start, n).len() < pow(2, 64) {
+        SpaceSlice::mk(s, start, n, there).items_small
+    }
+}

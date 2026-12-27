@@ -420,13 +420,14 @@ namespace Native {
                 Eq::trans(below_row(reg_words(w.gpr), w, 4, four), map_eq(λ (g: Gprs) => reg_words(g)(4), _, _, turned_));
             Eq::trans(arg_word(g, n, v, words_at(w), Memory::mk(w.mem, o), 0), Eq::trans(map_eq(λ (p: ℕ) => entered(g, words_at(w), Memory::mk(w.mem, o)).at(seen_inside(n, p)), _, _, h.first), Eq::trans(at_four, Eq::trans(value, map_eq(λ (y: Bits(64)) => part_start(e.item, y.toNat()), _, _, rdi)))))
         };
+        let sl: SpaceSlice(e.item) := SpaceSlice::mk(space, start, count, there);
         let xs := items_of(e.item, space.words, start.toNat(), count.toNat());
-        have run_: space.run(e.item, start, count) = xs := run_is(space, e.item, start, count)(there);
+        have run_: sl.items() = xs := sl.items_eq;
         have size: s'.at(b + 1) = BitVec::ofNat(xs.len()) :=
             Eq::trans(map_eq(s'.at, _, _, one_is(b)), Eq::trans(same_(0), Eq::trans(map_eq(s.at, _, _, one_more(b).symm), Eq::trans(count_, Eq::trans(BitVec::ofNat_toNat(count).symm, map_eq(λ (k: ℕ) => BitVec::ofNat(k), _, _, items_long(e.item, space.words, start.toNat(), count.toNat()).symm))))));
         have in_place: Lies(e.item, w.mem, B.at_(first_own), s'.at(b), xs) := {
             have old: Lies(e.item, x.mem, the_part(e.item, start.toNat(), count.toNat()), part_start(e.item, start.toNat()), xs) :=
-                run_lies(e.item, x.mem, space.words, start.toNat(), count.toNat(), run_there(space, e.item, start, count)(there), lies.most, lies.there);
+                run_lies(e.item, x.mem, space.words, start.toNat(), count.toNat(), sl.in_bounds, lies.most, lies.there);
             have now: Lies(e.item, w.mem, r, part_start(e.item, start.toNat()), xs) :=
                 eq_subst_l(λ (m: Bytewise) => Lies(e.item, m, r, part_start(e.item, start.toNat()), xs), mem, eq_subst_l(λ (q: Range) => Lies(e.item, x.mem, q, part_start(e.item, start.toNat()), xs), r_is, old));
             eq_subst_l(λ (q: Range) => Lies(e.item, w.mem, q, s'.at(b), xs), buffer, eq_subst_l(λ (p: Bits(64)) => Lies(e.item, w.mem, r, p, xs), Eq::trans(map_eq(s'.at, _, _, after_none_of(b).symm), address), now))
@@ -599,6 +600,23 @@ namespace Native {
         there: vs.fst.has_run(item, vs.snd.fst, vs.snd.snd.fst),
     }
 
+    fn There::slice(
+        { own: Rights },
+        { f: Frame(own) },
+        { may: ℕ → Bool },
+        { A: Areas(own, f, may) },
+        { item: Width },
+        { n: ℕ },
+        { v: Convention },
+        { regs: ℕ → Bits(64) },
+        { x, w: View },
+        { o: World },
+        { vs: Vals([the_memory, a_word, a_word]) },
+        h: There(own, f, may, A, item, n, v, regs, x, w, o, vs),
+    ) → SpaceSlice(item) {
+        SpaceSlice::mk(vs.fst, vs.snd.fst, vs.snd.snd.fst, h.there)
+    }
+
     // The part that the caller means.
     fn meant(item: Width, vs: Vals([the_memory, a_word, a_word])) → Range {
         the_part(item, (vs.snd.fst: u64).toNat(), (vs.snd.snd.fst: u64).toNat())
@@ -608,7 +626,8 @@ namespace Native {
         item: Width, vs: Vals([the_memory, a_word, a_word]),
         there: vs.fst.has_run(item, vs.snd.fst, vs.snd.snd.fst),
     ): meant(item, vs).Inside(space_range((vs.fst: Space).words)) {
-        Range::part(later_start, 8 * (vs.fst: Space).words.len(), bytes_of(item) * (vs.snd.fst: u64).toNat(), bytes_of(item) * (vs.snd.snd.fst: u64).toNat(), run_bytes(item, run_there(vs.fst, item, vs.snd.fst, vs.snd.snd.fst)(there)))
+        let sl: SpaceSlice(item) := SpaceSlice::mk(vs.fst, vs.snd.fst, vs.snd.snd.fst, there);
+        Range::part(later_start, 8 * sl.space.words.len(), bytes_of(item) * sl.start.toNat(), bytes_of(item) * sl.len.toNat(), run_bytes(item, sl.in_bounds))
     }
 
     // The memory after the call, if the buffer came back.
@@ -622,20 +641,14 @@ namespace Native {
         others: ∀ a: Linear, (meant(item, vs).Has(a) → Empty) → t.bytes(a) = w.mem(a),
         kept: Kept_thing(nothing_there, Lent::memory, Memory::mk(w.mem, o), t),
     ): SpaceLies(A.at_, vs.fst.with_run(item, vs.snd.fst)(xs), t) {
-        let space: Space := vs.fst;
-        let start: u64 := vs.snd.fst;
-        let count: u64 := vs.snd.snd.fst;
-        let ys := put_items(item, space.words, start.toNat(), xs);
-        have there: start.toNat() + count.toNat() <= items_in(item, space.words.len()) :=
-            run_there(space, item, start, count)(h.there);
-        have there_: start.toNat() + xs.len() <= items_in(item, space.words.len()) :=
-            eq_subst_r(λ (k: ℕ) => start.toNat() + k <= items_in(item, space.words.len()), long, there);
-        have size: ys.len() = space.words.len() := put_items_long(item, xs, space.words, start.toNat());
-        have before: Lies(Width::w64, w.mem, space_range(space.words), later_start, space.words) :=
-            eq_subst_l(λ (m: Bytewise) => Lies(Width::w64, m, space_range(space.words), later_start, space.words), h.mem, h.lies.there);
-        have all: SpaceLies(A.at_, Space { words: ys, linux: space.linux }, t) :=
-            SpaceLies::mk(h.lies.grows, kept.thing.trans(h.lies.thing), eq_subst_r(λ (k: ℕ) => k <= Space::most, size, h.lies.most), run_left(item, w.mem, t.bytes, space.words, start.toNat(), count.toNat(), there, h.lies.most, before, p, xs, long, now, λ a _ out => others(a, out)), λ a in_ => kept.came(a, h.lies.came(a, eq_subst_l(λ (k: ℕ) => Range::mk(later_start, 8 * k).Has(a), size, in_))));
-        eq_subst_r(λ (s: Space) => SpaceLies(A.at_, s, t), with_run_is(space, item, start)(xs, there_), all)
+        let sl := h.slice();
+        let ys := put_items(item, sl.space.words, sl.start.toNat(), xs);
+        have size: ys.len() = sl.space.words.len() := put_items_long(item, xs, sl.space.words, sl.start.toNat());
+        have before: Lies(Width::w64, w.mem, space_range(sl.space.words), later_start, sl.space.words) :=
+            eq_subst_l(λ (m: Bytewise) => Lies(Width::w64, m, space_range(sl.space.words), later_start, sl.space.words), h.mem, h.lies.there);
+        have all: SpaceLies(A.at_, Space { words: ys, linux: sl.space.linux }, t) :=
+            SpaceLies::mk(h.lies.grows, kept.thing.trans(h.lies.thing), eq_subst_r(λ (k: ℕ) => k <= Space::most, size, h.lies.most), run_left(item, w.mem, t.bytes, sl.space.words, sl.start.toNat(), sl.len.toNat(), sl.in_bounds, h.lies.most, before, p, xs, long, now, λ a _ out => others(a, out)), λ a in_ => kept.came(a, h.lies.came(a, eq_subst_l(λ (k: ℕ) => Range::mk(later_start, 8 * k).Has(a), size, in_))));
+        eq_subst_r(λ (s: Space) => SpaceLies(A.at_, s, t), sl.put_eq(xs, long), all)
     }
 
     // The first three arguments.

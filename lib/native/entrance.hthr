@@ -28,7 +28,6 @@ import std::word;
 import std::num::nat;
 import std::data::bitvec::core;
 import std::data::list::list;
-import std::data::list::window;
 import std::memory::space;
 import std::world::thing;
 import self::outside;
@@ -37,7 +36,7 @@ import self::value;
 import self::scope;
 import self::op;
 import self::code;
-import self::item_parts::{ Native::in_whole_words, Native::put_items, Native::put_items_long, Native::whole_items, Native::whole_put_items };
+export import self::slice;
 
 namespace Native {
     fn a_word → Ty { Ty::word(Width::w64) }
@@ -159,75 +158,6 @@ namespace Native {
 
     // # What a call does
 
-    // The memory with these words from `start` on.
-    fn Space::holding(s: Space, start: u64, xs: List<u64>) → Space {
-        Space { words: s.words.put_window(start.toNat(), xs), linux: s.linux }
-    }
-
-    // The same with items of another width. They are counted from the start of the memory.
-    fn Space::has_run(s: Space, item: Width, start, n: u64) → Sort {
-        match item {
-            w64 => s.Has(start, n),
-            _ => start.toNat() + n.toNat() <= items_in(item, s.words.len()),
-        }
-    }
-
-    fn Space::run(s: Space, item: Width, start, n: u64) → List<BitVec(bits(item))> {
-        match item {
-            w64 => s.part(start, n),
-            w8 => items_of(Width::w8, s.words, start.toNat(), n.toNat()),
-            w16 => items_of(Width::w16, s.words, start.toNat(), n.toNat()),
-            w32 => items_of(Width::w32, s.words, start.toNat(), n.toNat()),
-        }
-    }
-
-    fn Space::with_run(s: Space, item: Width, start: u64) → List<BitVec(bits(item))> → Space {
-        match item {
-            w64 => λ xs => s.holding(start, xs),
-            w8 => λ xs => Space { words: put_items(Width::w8, s.words, start.toNat(), xs), linux: s.linux },
-            w16 => λ xs => Space { words: put_items(Width::w16, s.words, start.toNat(), xs), linux: s.linux },
-            w32 => λ xs => Space { words: put_items(Width::w32, s.words, start.toNat(), xs), linux: s.linux },
-        }
-    }
-
-    // A word is an item too, so one statement does for all widths.
-    theorem run_there(s: Space, item: Width, start, n: u64):
-        s.has_run(item, start, n) → start.toNat() + n.toNat() <= items_in(item, s.words.len())
-    {
-        match item {
-            w64 =>
-                λ there => eq_subst_r(λ (k: ℕ) => start.toNat() + n.toNat() <= k, in_whole_words(s.words.len()), there),
-            w8 => λ there => there,
-            w16 => λ there => there,
-            w32 => λ there => there,
-        }
-    }
-
-    theorem run_is(s: Space, item: Width, start, n: u64):
-        s.has_run(item, start, n) → s.run(item, start, n) = items_of(item, s.words, start.toNat(), n.toNat())
-    {
-        match item {
-            w64 => λ there => whole_items(s.words, start.toNat(), n.toNat(), there).symm,
-            w8 => λ _ => Refl(),
-            w16 => λ _ => Refl(),
-            w32 => λ _ => Refl(),
-        }
-    }
-
-    theorem with_run_is(s: Space, item: Width, start: u64):
-        (xs: List<BitVec(bits(item))>)
-            → start.toNat() + xs.len() <= items_in(item, s.words.len())
-            → s.with_run(item, start)(xs) = Space { words: put_items(item, s.words, start.toNat(), xs), linux: s.linux }
-    {
-        match item {
-            w64 =>
-                λ xs there => cong(λ (ws: List<u64>) => Space { words: ws, linux: s.linux }, _, _, whole_put_items(s.words, start.toNat(), xs, eq_subst_l(λ (k: ℕ) => start.toNat() + xs.len() <= k, in_whole_words(s.words.len()), there)).symm),
-            w8 => λ _ _ => Refl(),
-            w16 => λ _ _ => Refl(),
-            w32 => λ _ _ => Refl(),
-        }
-    }
-
     // The results as the caller gets them.
     fn values_out(s: Space, start: u64, us: List<Ty>) → Vals(us) → Vals(way_out(us)) {
         match us {
@@ -280,6 +210,31 @@ namespace Native {
         runs: D(e.inside(), (v.fst.run(e.item, v.snd.fst, v.snd.snd.fst), v.snd.snd.snd), r),
         long: left_as_long((v.snd.snd.fst: u64).toNat(), e.ways)(r),
         is_: outcome_out(v.fst, v.snd.fst, e.ways)(r) = x,
+    }
+
+    namespace ThroughAs {
+        fn slice(
+            { D: Does },
+            { e: Entrance },
+            { v: Vals(e.params()) },
+            { x: Left(ways_out(e.ways)) },
+            { r: Left(e.ways) },
+            t: ThroughAs(D, e, v, x, r),
+        ) → SpaceSlice(e.item) {
+            SpaceSlice::mk(v.fst, v.snd.fst, v.snd.snd.fst, t.there)
+        }
+
+        fn of_slice(
+            { D: Does },
+            { e: Entrance },
+            sl: SpaceSlice(e.item),
+            { rest: Vals(e.rest) },
+            { r: Left(e.ways) },
+            runs: D(e.inside(), (sl.items(), rest), r),
+            long: left_as_long(sl.len.toNat(), e.ways)(r),
+        ) → ThroughAs(D, e, (sl.space, (sl.start, (sl.len, rest))), outcome_out(sl.space, sl.start, e.ways)(r), r) {
+            ThroughAs::mk(sl.there, runs, long, Refl())
+        }
     }
 
     fn Through(D: Does, e: Entrance) → Vals(e.params()) → Left(ways_out(e.ways)) → Sort {

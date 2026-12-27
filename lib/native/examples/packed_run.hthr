@@ -8,13 +8,9 @@ import std::memory::memory::growing;
 import native::native::{ Native };
 import native::native;
 import native::forms;
-import native::table;
 import native::value;
-import native::scope;
-import native::op;
-import native::code;
 import native::entrance;
-import native::program;
+import native::forward;
 import native::growing;
 import native::item_parts::{ Native::put_items_long };
 import native::owning::item_places;
@@ -33,26 +29,16 @@ fn checked::native → Native(checked) { by read }
 
 // Bytes `start` to `start + n` of the memory, counted from its first one.
 fn checked_run(s: Space, start, n: u64, there: Native::Space::has_run(s, Native::w8, start, n)) → u8 {
-    checked(Native::Space::run(s, Native::w8, start, n))
+    let sl: Native::SpaceSlice(Native::w8) := Native::SpaceSlice::mk(s, start, n, there);
+    checked(sl.items())
 }
 
-fn checked_run_types(s: Space, start, n: u64, there: Native::Space::has_run(s, Native::w8, start, n)) → u8 { 0 }
-
-fn checked_run_types::native → Native(checked_run_types) { by read }
-
 namespace Native {
-    fn checked_run_routine → Routine {
-        Routine::mk(2101, checked_run_types::native.routine.params, checked_run_types::native.routine.ways)
-    }
-
-    fn checked_run_code → Code(checked_run_routine.ways, Table::of_list(checked_run_routine.params)) {
-        Code::call(_, _, through_items(w8, checked::native, []).outside(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), ()))), (In::here([], _), ()))
-    }
-
     fn checked_run::native → Native(checked_run) {
-        NativeCode::mk(checked_run_routine, checked_run_types::native.how, checked_run_code, Entered_items(checked::native, [], w8), λ p found needs => λ s _ at_ _ n _ there => {
-            let xs := s.run(w8, at_, n);
-            one_call(p, checked_run_routine, checked_run_code, found, through_items(w8, checked::native, []), needs.fst, Refl(), (s, (at_, (n, ()))), _, (s, (at_, (n, ()))), Inl((checked(xs), ())), (xs, ()), Inl((checked(xs), ())), λ D h => ⟨_, ThroughAs::mk(there, h, (), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, checked::native.right(p, needs.snd.found, needs.snd.needs)(xs, (run_small(s, w8, at_, n, there), ())))
+        let e := through_items(w8, checked::native, []);
+        NativeCode::forward(2101, e.outside(), passes_slice(λ s start n => Passing::knows(s.has_run(w8, start, n), _, _, _, λ _ => Passing::gives(u8, e.outside().ways, λ b => Inl((b, ()))))), Entered_items(checked::native, [], w8), λ p needs s _ at_ _ n _ there => {
+            let sl: SpaceSlice(w8) := SpaceSlice::mk(s, at_, n, there);
+            sl.enters(p, needs.fst, (), Inl((checked(sl.items()), ())), Inl((checked(sl.items()), ())), (), checked::native.right(p, needs.snd.found, needs.snd.needs)(sl.items(), (sl.items_small, ())))
         })
     }
 }
@@ -83,28 +69,18 @@ fn keyed::native → Native(keyed) { by read }
 
 // The bytes are other ones afterwards, and the rest of the memory is as before.
 fn keyed_run(s: &mut Space, start, n: u64, key: u8, there: Native::Space::has_run(s, Native::w8, start, n)) {
-    s := Native::Space::with_run(s, Native::w8, start)(keyed(Native::Space::run(s, Native::w8, start, n), key));
+    let sl: Native::SpaceSlice(Native::w8) := Native::SpaceSlice::mk(s, start, n, there);
+    s := sl.put(keyed(sl.items(), key));
 }
 
-fn keyed_run_types(s: &mut Space, start, n: u64, key: u8, there: Native::Space::has_run(s, Native::w8, start, n)) {}
-
-fn keyed_run_types::native → Native(keyed_run_types) { by read }
-
 namespace Native {
-    fn keyed_run_routine → Routine {
-        Routine::mk(2102, keyed_run_types::native.routine.params, keyed_run_types::native.routine.ways)
-    }
-
-    fn keyed_run_code → Code(keyed_run_routine.ways, Table::of_list(keyed_run_routine.params)) {
-        Code::call(_, _, through_items(w8, keyed::native, [Ty::word(w8)]).outside(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), ())))), (In::here([], _), ()))
-    }
-
     fn keyed_run::native → Native(keyed_run) {
-        NativeCode::mk(keyed_run_routine, keyed_run_types::native.how, keyed_run_code, Entered_items(keyed::native, [Ty::word(w8)], w8), λ p found needs => λ s _ at_ _ n _ key _ there => {
-            let xs := s.run(w8, at_, n);
-            let ys := keyed(xs, key);
-            have keeps: ys.len() = n.toNat() := keyed_kept(xs, key).long.trans(run_long(s, w8, at_, n, there));
-            one_call(p, keyed_run_routine, keyed_run_code, found, through_items(w8, keyed::native, [Ty::word(w8)]), needs.fst, Refl(), (s, (at_, (n, (key, ())))), _, (s, (at_, (n, (key, ())))), Inl((s.with_run(w8, at_)(ys), ())), (xs, (key, ())), Inl((ys, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, keyed::native.right(p, needs.snd.found, needs.snd.needs)(xs, (run_small(s, w8, at_, n, there), ()), key, ((), ())))
+        let e := through_items(w8, keyed::native, [Ty::word(w8)]);
+        NativeCode::forward(2102, e.outside(), passes_slice(λ s start n => Passing::takes(u8, [Ty::word(w8)], λ k => (k, ()), _, _, _, λ _ => Passing::knows(s.has_run(w8, start, n), _, _, _, λ _ => Passing::gives(Space, e.outside().ways, λ t => Inl((t, ())))))), Entered_items(keyed::native, [Ty::word(w8)], w8), λ p needs s _ at_ _ n _ key _ there => {
+            let sl: SpaceSlice(w8) := SpaceSlice::mk(s, at_, n, there);
+            let ys := keyed(sl.items(), key);
+            have keeps: ys.len() = n.toNat() := keyed_kept(sl.items(), key).long.trans(sl.items_len());
+            sl.enters(p, needs.fst, (key, ()), Inl((sl.put(ys), ())), Inl((ys, ())), (keeps, ()), keyed::native.right(p, needs.snd.found, needs.snd.needs)(sl.items(), (sl.items_small, ()), key, ((), ())))
         })
     }
 }

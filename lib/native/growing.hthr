@@ -36,6 +36,7 @@ import self::code;
 import self::given;
 import self::outside;
 import self::entrance;
+export import self::slice;
 import self::program;
 import self::forward;
 
@@ -52,8 +53,7 @@ fn piece_give::native → Native(piece_give) { by read }
 register native piece_give::native;
 
 theorem in_part({ s: Space }, { start, n: u64 }, there: s.Has(start, n)): s.part(start, n).len() < pow(2, 64) {
-    rw(Space::part_len(s, start, n, there));
-    by omega
+    Native::SpaceSlice::from_words(s, start, n, there).items_small
 }
 
 // With `Refl()` for `is` this is `long` itself.
@@ -188,20 +188,34 @@ namespace Native {
         (p(through_items(item, n, rest).outside()) = None) × LinkedCode(_, _, n, p)
     }
 
-    theorem run_long(
-        s: Space, item: Width, start, n: u64,
-        there: s.has_run(item, start, n),
-    ): s.run(item, start, n).len() = n.toNat() {
-        cong(λ (xs: List<BitVec(bits(item))>) => xs.len(), _, _, run_is(s, item, start, n)(there)).trans(items_long(item, s.words, start.toNat(), n.toNat()))
-    }
-
-    // It is as long as a word can count.
-    theorem run_small(
-        s: Space, item: Width, start, n: u64,
-        there: s.has_run(item, start, n),
-    ): s.run(item, start, n).len() < pow(2, 64) {
-        have long := run_long(s, item, start, n, there);
-        by omega
+    // Call an entrance on a verified typed memory slice.
+    theorem SpaceSlice::enters(
+        { e: Entrance }, sl: SpaceSlice(e.item), p: Program,
+        left: p(e.outside()) = None,
+        rest: Vals(e.rest), x: Left(ways_out(e.ways)), r: Left(e.ways),
+        long: left_as_long(sl.len.toNat(), e.ways)(r),
+        runs: Returns(p)(e.inside(), (sl.items(), rest), r),
+        no_call: native::given::Native::given(e.outside()) = None := by compute,
+        is_out: outcome_out(sl.space, sl.start, e.ways)(r) = x := by compute,
+        is_: entrance_of(e.outside()) = Some(e) := by compute,
+    ): Returns(p)(e.outside(), (sl.space, (sl.start, (sl.len, rest))), x) {
+        let v: Vals(e.params()) := (sl.space, (sl.start, (sl.len, rest)));
+        opened_returns(
+            p,
+            e.outside(),
+            left,
+            no_call,
+            v,
+            x,
+            e.inside(),
+            (sl.items(), rest),
+            r,
+            λ D h => {
+                rw(opens_through_eq(D, e, door_of(e.item) + e.name, is_, v, x));
+                ⟨r, ThroughAs::mk(sl.there, h, long, is_out)⟩
+            },
+            runs,
+        )
     }
 
     theorem kept_long(
@@ -231,45 +245,52 @@ namespace Native {
         Passing::knows(Region(count), _, _, _, λ _ => Passing::knows((n = 512 * count), _, _, _, λ _ => Passing::knows(s.Has(start, n), _, _, _, λ _ => Passing::gives(R, ways, out))))
     }
 
+    // Passing prefix for any entrance routine taking `(s: Space, start, n: u64, ...)`.
+    fn passes_slice(
+        { B: Space → u64 → u64 → Sort },
+        { ps: List<Ty> },
+        { ways: Ways },
+        rest: (s: Space) → (start, n: u64) → Passing(B(s, start, n), ps, ways),
+    ) → Passing((s: Space) → (start, n: u64) → B(s, start, n), [Ty::thing(Lent::memory), w, w, ..ps], ways) {
+        Passing::takes(Space, [Ty::thing(Lent::memory)], λ s => (s, ()), _, _, _, λ s => take_u64(λ start => take_u64(λ n => rest(s, start, n))))
+    }
+
     fn passes_space(
         { B: Space → u64 → u64 → u64 → Sort },
         { ps: List<Ty> },
         { ways: Ways },
         rest: (s: Space) → (start, n, count: u64) → Passing(B(s, start, n, count), ps, ways),
     ) → Passing((s: Space) → (start, n, count: u64) → B(s, start, n, count), [Ty::thing(Lent::memory), w, w, w, ..ps], ways) {
-        Passing::takes(Space, [Ty::thing(Lent::memory)], λ s => (s, ()), _, _, _, λ s => take_u64(λ start => take_u64(λ n => take_u64(λ count => rest(s, start, n, count)))))
+        passes_slice(λ s start n => take_u64(λ count => rest(s, start, n, count)))
     }
 
     fn space_new::native → Native(space_new) {
         let e := through(piece_new::native, [w]);
         NativeCode::forward(2002, e.outside(), passes_space(λ s start n count => passes_region(s, start, n, count, λ t => Inl((t, ())))), Entered(piece_new::native, [w]), λ p needs s _ at_ _ n _ count _ region is there => {
-            let ws := s.part(at_, n);
-            let long := whole_part(Space::part_len(s, at_, n, there), is);
-            let now := piece_new(ws, count, region, long).snd;
-            have keeps: now.len() = n.toNat() := kept_long(piece_new_long(ws, count, region, long), is);
-            opened_returns(p, e.outside(), needs.fst, Refl(), (s, (at_, (n, (count, ())))), Inl((s.holding(at_, now), ())), e.inside(), (ws, (count, ())), Inl((now, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, piece_new::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), region, long))
+            let sl := SpaceSlice::from_words(s, at_, n, there);
+            let long := whole_part(sl.items_len(), is);
+            let now := piece_new(sl.items(), count, region, long).snd;
+            sl.enters(p, needs.fst, (count, ()), Inl((sl.put(now), ())), Inl((now, ())), (kept_long(piece_new_long(sl.items(), count, region, long), is), ()), piece_new::native.right(p, needs.snd.found, needs.snd.needs)(sl.items(), (sl.items_small, ()), count, ((), ()), region, long))
         })
     }
 
     fn space_take::native → Native(space_take) {
         let e := through(piece_take::native, [w, w]);
         NativeCode::forward(2003, e.outside(), passes_space(λ s start n count => take_u64(λ _ => passes_region(s, start, n, count, λ r => Inl((r.fst.is_some(), (r.fst.unwrap_or(0), (r.snd, ()))))))), Entered(piece_take::native, [w, w]), λ p needs s _ at_ _ n _ count _ k _ region is there => {
-            let ws := s.part(at_, n);
-            let long := whole_part(Space::part_len(s, at_, n, there), is);
-            let got := piece_take(ws, count, k, region, long);
-            have keeps: got.snd.len() = n.toNat() := kept_long(piece_take_long(ws, count, k, region, long), is);
-            opened_returns(p, e.outside(), needs.fst, Refl(), (s, (at_, (n, (count, (k, ()))))), Inl((got.fst.is_some(), (got.fst.unwrap_or(0), (s.holding(at_, got.snd), ())))), e.inside(), (ws, (count, (k, ()))), Inl((got.fst.is_some(), (got.fst.unwrap_or(0), (got.snd, ())))), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, piece_take::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), k, ((), ()), region, long))
+            let sl := SpaceSlice::from_words(s, at_, n, there);
+            let long := whole_part(sl.items_len(), is);
+            let got := piece_take(sl.items(), count, k, region, long);
+            sl.enters(p, needs.fst, (count, (k, ())), Inl((got.fst.is_some(), (got.fst.unwrap_or(0), (sl.put(got.snd), ())))), Inl((got.fst.is_some(), (got.fst.unwrap_or(0), (got.snd, ())))), (kept_long(piece_take_long(sl.items(), count, k, region, long), is), ()), piece_take::native.right(p, needs.snd.found, needs.snd.needs)(sl.items(), (sl.items_small, ()), count, ((), ()), k, ((), ()), region, long))
         })
     }
 
     fn space_give::native → Native(space_give) {
         let e := through(piece_give::native, [w, w, w]);
         NativeCode::forward(2004, e.outside(), passes_space(λ s start n count => take_u64(λ _ => take_u64(λ _ => passes_region(s, start, n, count, λ t => Inl((t, ())))))), Entered(piece_give::native, [w, w, w]), λ p needs s _ at_ _ n _ count _ b _ k _ region is there => {
-            let ws := s.part(at_, n);
-            let long := whole_part(Space::part_len(s, at_, n, there), is);
-            let now := piece_give(ws, count, b, k, region, long).snd;
-            have keeps: now.len() = n.toNat() := kept_long(piece_give_long(ws, count, b, k, region, long), is);
-            opened_returns(p, e.outside(), needs.fst, Refl(), (s, (at_, (n, (count, (b, (k, ())))))), Inl((s.holding(at_, now), ())), e.inside(), (ws, (count, (b, (k, ())))), Inl((now, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, piece_give::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), b, ((), ()), k, ((), ()), region, long))
+            let sl := SpaceSlice::from_words(s, at_, n, there);
+            let long := whole_part(sl.items_len(), is);
+            let now := piece_give(sl.items(), count, b, k, region, long).snd;
+            sl.enters(p, needs.fst, (count, (b, (k, ()))), Inl((sl.put(now), ())), Inl((now, ())), (kept_long(piece_give_long(sl.items(), count, b, k, region, long), is), ()), piece_give::native.right(p, needs.snd.found, needs.snd.needs)(sl.items(), (sl.items_small, ()), count, ((), ()), b, ((), ()), k, ((), ()), region, long))
         })
     }
 }
@@ -829,4 +850,36 @@ theorem Growing::holds_is(h: Growing, item: Native::Width, start, n: u64):
             fits
         },
     }
+}
+
+// View a verified run of `n` items of width `item` in `h` as a first-class `SpaceSlice`.
+fn Growing::slice(
+    h: Growing,
+    item: Native::Width,
+    start, n: u64,
+    yes: h.holds(item, start, n),
+) → Native::SpaceSlice(item) {
+    Native::SpaceSlice::mk(h.space, start, n, h.holds_is(item, start, n)(yes))
+}
+
+// View a verified run of `n` 64-bit words in `h` as a `SpaceSlice(w64)`.
+fn Growing::word_slice(
+    h: Growing,
+    start, n: u64,
+    there: start.toNat() + n.toNat() <= h.long.toNat(),
+) → Native::SpaceSlice(Native::Width::w64) {
+    Native::SpaceSlice::from_words(h.space, start, n, h.has(there))
+}
+
+// Write a same-length list back into `h` through a slice backed by `h.space`.
+fn Growing::put_slice(
+    h: Growing,
+    { item: Native::Width },
+    sl: Native::SpaceSlice(item),
+    same: sl.space = h.space,
+    xs: List<BitVec(Native::bits(item))>,
+    keeps: xs.len() = sl.len.toNat(),
+) → Growing {
+    have long: sl.put(xs).words.len() = h.space.words.len() := by rw(sl.put_words_len(xs, keeps), same);
+    growing_with(h, sl.put(xs), long)
 }

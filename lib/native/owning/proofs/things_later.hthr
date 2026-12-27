@@ -364,11 +364,9 @@ namespace Native::Owning::InHeap {
         held: Since(k, a)(Value::mk(the_memory, s)),
         item: Width,
     ): (xs: List<BitVec(Native::bits(item))>) → Since(k, a)(Value::mk(the_memory, s.with_run(item, start)(xs))) {
-        match item {
-            w64 => λ _ => held,
-            w8 => λ _ => held,
-            w16 => λ _ => held,
-            w32 => λ _ => held,
+        λ xs is => {
+            have e := held(is);
+            ⟨e.witness, e.proof.trans(mapped(λ (t: std::world::thing::Thing) => t.asked, Space::with_run_linux(s, item, start, xs).symm))⟩
         }
     }
 
