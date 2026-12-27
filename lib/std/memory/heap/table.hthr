@@ -219,7 +219,7 @@ namespace Region({ count: u64 }) {
         have ⟨few, _⟩ := rows_and_tops_low(count.toNat(), some);
         have up: (rows(count) + 63).toNat() = rows(count).toNat() + 63 :=
             plus(rows(count), 63, 512 * count, _, 63, Refl(), Refl(), rows_room(some, few, s.rows_is, fits));
-        up_64(rows(count), _, up.trans(cong(λ (r: ℕ) => r + 63, _, _, s.rows_is)))
+        up_64(rows(count), _, by rw(up, s.rows_is))
     }
 
     theorem all_rows_is(s: Region(count)): all_rows(count).toNat() = rows_and_tops(count.toNat()) {
@@ -251,7 +251,7 @@ namespace Region({ count: u64 }) {
         low: q <= count.toNat() + 1, h: set.toNat() < 18,
     ): row_at(count, set, r).toNat() = 8 * count.toNat() + 136 + 18 * q + set.toNat() {
         have fits: (512 * count).toNat() = 512 * count.toNat() := s.fits;
-        plus(_, set, 512 * count, _, _, s.front_is(r, is, low), Refl(), eq_subst_l(λ (n: ℕ) => 8 * count.toNat() + 136 + 18 * q + set.toNat() <= n, fits, le_of_lt(_, _, top_below(s.some, low, h))))
+        plus(_, set, 512 * count, _, _, s.front_is(r, is, low), Refl(), { rw(fits); le_of_lt(_, _, top_below(s.some, low, h)) })
     }
 
     theorem row_is(s: Region(count), set, r: u64, h: set.toNat() < 18, k: r < rows(count)):
@@ -340,11 +340,14 @@ namespace Region({ count: u64 }) {
         have is := s.all_rows_is;
         have front: (8 * count + 136 + 18 * all_rows(count)).toNat() = 8 * count.toNat() + 136 + 18 * rows_and_tops(count.toNat()) :=
             s.front_is(all_rows(count), is, all);
-        plus(_, r, 512 * count, _, _, front, Refl(), eq_subst_l(λ (n: ℕ) => 8 * count.toNat() + 136 + 18 * rows_and_tops(count.toNat()) + r.toNat() <= n, fits, away_low(_, _, _, some, Refl(), eq_subst_r(λ (n: ℕ) => r.toNat() <= n, s.rows_is, low))))
+        plus(_, r, 512 * count, _, _, front, Refl(), {
+            rw(fits);
+            away_low(_, _, _, some, Refl(), { rw(-s.rows_is); low })
+        })
     }
 
     theorem words_is(s: Region(count)): table_words(count).toNat() = table_size(count.toNat()) {
-        s.away_is(rows(count), le_refl(_)).trans(cong(λ (r: ℕ) => table_end(count.toNat()) + r, _, _, s.rows_is))
+        by rw(table_words, s.away_is(rows(count), le_refl(_)), s.rows_is)
     }
 
     theorem words_in(s: Region(count)): table_words(count).toNat() <= 512 * count.toNat() {

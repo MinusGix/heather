@@ -55,10 +55,11 @@ theorem held_most(log: List<Ask>, c: ℕ): took_of(log, c) - gave_of(log, c) <= 
     match log {
         [] => by omega,
         [a, ..log] with (ih) => match a {
-            took(n) => match eq_dec(c, class_for(n)) {
-                Inl(is) =>
-                    eq_subst_l(λ (m: ℕ) => took_of(log, c) + one(same(c, class_for(n))) - gave_of(log, c) <= m, most_same(log, is), eq_subst_l(λ (i: ℕ) => took_of(log, c) + i - gave_of(log, c) <= max(most(log, c), took_of(log, c) + 1 - gave_of(log, c)), one_here(is), le_max_r(_, _))),
-                Inr(not) => held_none(one_other(not), le_trans(_, _, _, ih, most_more(Ask::took(n), log, c))),
+            took(n) => if is: c = class_for(n) {
+                rw(took_of, one_here(is));
+                le_max_r(_, _)
+            } else {
+                held_none(one_other(is), le_trans(_, _, _, ih, most_more(Ask::took(n), log, c)))
             },
             gave(n) => le_trans(_, _, _, gave_less(took_of(log, c), gave_of(log, c), one(same(c, class_for(n)))), ih),
         },
@@ -71,11 +72,7 @@ theorem next_most(
     before: most(log, c) <= m,
     here: c = class_for(n) → took_of(log, c) + 1 - gave_of(log, c) <= m,
 ): most([Ask::took(n), ..log], c) <= m {
-    match eq_dec(c, class_for(n)) {
-        Inl(is) => eq_subst_l(λ (k: ℕ) => k <= m, most_same(log, is), max_le(_, _, _, before, here(is))),
-        Inr(not) =>
-            eq_subst_l(λ (b: Bool) => (if b { max(most(log, c), took_of(log, c) + 1 - gave_of(log, c)) } else { most(log, c) }) <= m, not_true(_, λ e => not(same_sound(c, _, e))), before),
-    }
+    if is: c = class_for(n) { max_le(_, _, _, before, here(is)) } else { before }
 }
 
 theorem least_most(
@@ -91,8 +88,10 @@ theorem most_less({ log, less: List<Ask> }, f: Fewer(log, less), c: ℕ): most(l
     match f {
         begins => by omega,
         both(log, less, a, before) with (ih) => match a {
-            took(n) =>
-                next_most(less, n, c, _, le_trans(_, _, _, ih, most_more(Ask::took(n), log, c)), λ is => eq_subst_l(λ (m: ℕ) => took_of(less, c) + 1 - gave_of(less, c) <= m, most_same(log, is), le_trans(_, _, _, held_less(holds_less(before, c)), le_max_r(_, _)))),
+            took(n) => next_most(less, n, c, _, le_trans(_, _, _, ih, most_more(Ask::took(n), log, c)), λ is => {
+                rw(most_same(log, is));
+                le_trans(_, _, _, held_less(holds_less(before, c)), le_max_r(_, _))
+            }),
             gave(_) => ih,
         },
         first(log, _, a, _, _) with (ih) => le_trans(_, _, _, ih, most_more(a, log, c)),

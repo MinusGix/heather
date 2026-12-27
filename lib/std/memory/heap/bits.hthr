@@ -114,7 +114,8 @@ theorem same_word(
     is: i = j,
     p: i < count, q: j < count,
 ): word(i, p) = word(j, q) {
-    eq_subst_r(λ j => ∀ q: j < count, word(i, p) = word(j, q), is, λ q => cong(word(i), _, _, le_unique(_, _, p, q)))(q)
+    have step: (∀ q: j < count, word(i, p) = word(j, q)) := { rw(-is); λ q => by rw(le_unique(_, _, p, q)) };
+    step(q)
 }
 
 theorem only_next(i, j, count: u64, low: i < count, before: j < i + 1, late: i.toNat() <= j.toNat()): i = j {
@@ -131,9 +132,10 @@ theorem none_before_next(
     none: NoneBefore(word, i),
     zero: word(i, here) = 0,
 ): NoneBefore(word, i + 1) {
-    λ j low before => match lt_or_ge(j.toNat(), i.toNat()) {
-        Inl(earlier) => none(j, low, earlier),
-        Inr(late) => same_word(word, only_next(i, j, count, here, before, late), here, low).symm.trans(zero),
+    λ j low before => if earlier: j < i {
+        none(j, low, earlier)
+    } else {
+        same_word(word, only_next(i, j, count, here, before, by omega), here, low).symm.trans(zero)
     }
 }
 
@@ -207,7 +209,7 @@ theorem first_set_right(
     fits: (64 * count).toNat() = 64 * count.toNat(),
     word: (i: u64) → i < count → u64,
 ): Finds(count, word, first_set(count, word)) {
-    Loop::rule(Loop::mk(words_left(count), λ i => find_from(count, word, i)), NoneBefore(word), Finds(count, word), one_round(count, fits, word), 0, λ j low no => false_elim(below_zero(_, no)))
+    Loop::rule(Loop::mk(words_left(count), λ i => find_from(count, word, i)), NoneBefore(word), Finds(count, word), one_round(count, fits, word), 0, λ j low no => by omega)
 }
 
 // The same for a question about numbers, when word `i` has the answers for `64 * i` to
@@ -221,7 +223,7 @@ fn OneYes(n: ℕ, ask: ℕ → Bool, found: Option<u64>) → Type {
 
 theorem not_true(b: Bool): ¬(b = true) → b = false {
     match b {
-        true => λ no => false_elim(no(Refl())),
+        true => λ no => match no(Refl()) {},
         false => λ _ => Refl(),
     }
 }
@@ -244,18 +246,18 @@ theorem first_set_is(
     word: (i: u64) → i < count → u64, ask: ℕ → Bool,
     same: ∀ i: u64, ∀ low: i < count, ∀ j: ℕ, j / 64 = i.toNat() → word(i, low).bit_at(j % 64) = ask(j),
 ): OneYes(n, ask, first_set(count, word)) {
-    have at: (∀ r: Option<u64>, Finds(count, word, r) → OneYes(n, ask, r)) := λ r => match r {
-        None => λ none j small => not_true(ask(j), λ yes => {
-            have ⟨i, low, at⟩ := word_of(j, count, by omega);
-            none(j, ⟨i, low, at, same(i, low, j, at).trans(yes)⟩)
+    have h := first_set_right(count, fits, word);
+    match first_set(count, word) {
+        None => λ j small => not_true(ask(j), λ yes => {
+            have ⟨i, low, at⟩ := word_of(j, count, { rw(size); small });
+            h(j, ⟨i, low, at, same(i, low, j, at).trans(yes)⟩)
         }),
-        Some(k) => λ found => {
-            have ⟨i, low, at, on⟩ := found;
+        Some(k) => {
+            have ⟨i, low, at, on⟩ := h;
             have below: k.toNat() < 64 * count.toNat() := word_below(k.toNat(), i.toNat(), count.toNat(), at, low);
-            ⟨by omega, Eq::trans(same(i, low, k.toNat(), at), on)⟩
+            ⟨{ rw(-size); below }, same(i, low, k.toNat(), at).symm.trans(on)⟩
         },
-    };
-    at(_, first_set_right(count, fits, word))
+    }
 }
 
 // # Changing one
@@ -271,33 +273,32 @@ theorem low_six(b: u64): (b & 63).toNat() = b.toNat() % 64 { BitVec::toNat_band_
 theorem one_has(j: ℕ): BitVec::bit_at((1: u64), Succ(j)) = false { BitVec::bit_at_ofNat_zero(63, j) }
 
 theorem shifted_here(s: ℕ, fits: s < 64): ((1: u64) << s).bit_at(s) {
-    have at: (∀ k: ℕ, k = s + 0 → ((1: u64) << s).bit_at(k)) :=
-        λ k is => Eq::trans(by rw(is), BitVec::bit_at_shift_left_add(64, 1, s, 0, by omega));
-    at(s, by omega)
+    have h := BitVec::bit_at_shift_left_add(64, 1, s, 0, by omega);
+    rw((by omega: s + 0 = s)) in h;
+    h
 }
 
 theorem shifted_other(s, k: ℕ, low: k < 64, other: ¬(k = s)): ((1: u64) << s).bit_at(k) = false {
-    match lt_or_ge(k, s) {
-        Inl(under) => BitVec::bit_at_shift_left_lt(64, 1, s, k, low, under),
-        Inr(over) => {
-            have at: (∀ j: ℕ, k = s + Succ(j) → ((1: u64) << s).bit_at(k) = false) :=
-                λ j is => Eq::trans(by rw(is), BitVec::bit_at_shift_left_add(64, 1, s, Succ(j), by omega).trans(one_has(j)));
-            at(k - s - 1, by omega)
-        },
+    if under: k < s {
+        BitVec::bit_at_shift_left_lt(64, 1, s, k, low, under)
+    } else {
+        have h := BitVec::bit_at_shift_left_add(64, 1, s, Succ(k - s - 1), by omega).trans(one_has(k - s - 1));
+        rw((by omega: s + Succ(k - s - 1) = k)) in h;
+        h
     }
 }
 
 // Bit `k` of `w | x` and of `w & x.complement()`, when bit `k` of `x` is known.
 theorem set_where(w, x: u64, k: ℕ, one: x.bit_at(k)): (w | x).bit_at(k) {
-    BitVec::bit_at_bor(64, w, x, k).trans(cong(w.bit_at(k).or(), _, _, one).trans(Bool::or_comm(w.bit_at(k), true)))
+    by rw(BitVec::bit_at_bor(64, w, x, k), one, Bool::or_comm(w.bit_at(k), true))
 }
 
 theorem set_elsewhere(w, x: u64, k: ℕ, zero: x.bit_at(k) = false): (w | x).bit_at(k) = w.bit_at(k) {
-    BitVec::bit_at_bor(64, w, x, k).trans(cong(w.bit_at(k).or(), _, _, zero).trans(Bool::or_false_r(w.bit_at(k))))
+    by rw(BitVec::bit_at_bor(64, w, x, k), zero, Bool::or_false_r(w.bit_at(k)))
 }
 
 theorem cleared_where(w, x: u64, k: ℕ, low: k < 64, one: x.bit_at(k)): (w & x.complement()).bit_at(k) = false {
-    BitVec::bit_at_band(64, w, x.complement(), k).trans(cong(w.bit_at(k).and(), _, _, BitVec::bit_at_complement(64, x, k, low).trans(cong(Bool::not, _, _, one))).trans(Bool::and_false_r(w.bit_at(k))))
+    by rw(BitVec::bit_at_band(64, w, x.complement(), k), BitVec::bit_at_complement(64, x, k, low), one, Bool::and_false_r(w.bit_at(k)))
 }
 
 theorem cleared_elsewhere(
@@ -305,13 +306,12 @@ theorem cleared_elsewhere(
     low: k < 64,
     zero: x.bit_at(k) = false,
 ): (w & x.complement()).bit_at(k) = w.bit_at(k) {
-    BitVec::bit_at_band(64, w, x.complement(), k).trans(cong(w.bit_at(k).and(), _, _, BitVec::bit_at_complement(64, x, k, low).trans(cong(Bool::not, _, _, zero))).trans(Bool::and_true_r(w.bit_at(k))))
+    by rw(BitVec::bit_at_band(64, w, x.complement(), k), BitVec::bit_at_complement(64, x, k, low), zero, Bool::and_true_r(w.bit_at(k)))
 }
 
 theorem bit_same(w, b: u64, on: Bool): with_bit(w, b, on).bit_at(b.toNat() % 64) = on {
     have ⟨_, low⟩ := split_64(b.toNat());
-    have one: ((1: u64) << (b & 63)).bit_at(b.toNat() % 64) :=
-        Eq::trans(by rw(low_six(b)), shifted_here(b.toNat() % 64, low));
+    have one: ((1: u64) << (b & 63)).bit_at(b.toNat() % 64) := { rw(low_six(b)); shifted_here(b.toNat() % 64, low) };
     match on {
         true => set_where(w, _, _, one),
         false => cleared_where(w, _, _, low, one),
@@ -325,7 +325,7 @@ theorem bit_other(
 ): with_bit(w, b, on).bit_at(k) = w.bit_at(k) {
     have ⟨_, fits⟩ := split_64(b.toNat());
     have zero: ((1: u64) << (b & 63)).bit_at(k) = false :=
-        Eq::trans(by rw(low_six(b)), shifted_other(b.toNat() % 64, k, low, other));
+        { rw(low_six(b)); shifted_other(b.toNat() % 64, k, low, other) };
     match on {
         true => set_elsewhere(w, _, _, zero),
         false => cleared_elsewhere(w, _, _, low, zero),

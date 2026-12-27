@@ -29,14 +29,15 @@ theorem no_ones(x: u64, on: x.bit_at(0)): ¬(x.complement().trailing_zeros() = 0
 }
 
 theorem zeros_before(x: u64, d: ℕ, on: x.bit_at(d)): x.trailing_zeros() <= d {
-    match lt_or_ge(d, x.trailing_zeros()) {
-        Inl(under) => false_elim(clash(Eq::trans(BitVec::bit_at_under_trailing_zeros(64, x, d, under), on))),
-        Inr(from) => from,
+    if under: d < x.trailing_zeros() {
+        match clash(BitVec::bit_at_under_trailing_zeros(64, x, d, under).symm.trans(on)) {}
+    } else {
+        by omega
     }
 }
 
 theorem set_not_zero(x: u64, d: ℕ, on: x.bit_at(d)): ¬(x = 0) {
-    λ is => { rw(is) in on; clash(Eq::trans(BitVec::bit_at_zero(64, d), on)) }
+    λ is => { rw(is) in on; clash(BitVec::bit_at_zero(64, d).symm.trans(on)) }
 }
 
 theorem same_row({ p, q: ℕ }, up: p <= q, near: p % 64 + (q - p) < 64): q / 64 = p / 64 ∧ q % 64 = p % 64 + (q - p) {
@@ -56,7 +57,7 @@ namespace Pages({ count: u64 }) {
         let word := s.row(0, p >> 6, by omega, s.region.row_of(p, k));
         have ⟨row, bit⟩ := same_row(up, near);
         have at: q / 64 = (p >> 6).toNat() := row.trans(used_at(p).symm);
-        BitVec::bit_at_shift_right(64, word, (p & 63).toNat(), q - p.toNat()).trans(cong(λ (n: ℕ) => word.bit_at(n + (q - p.toNat())), _, _, low_six(p)).trans(Eq::trans(cong(word.bit_at(), _, _, bit), s.row_word_is(0, p >> 6, by omega, s.region.row_of(p, k), q, at))))
+        by rw(Pages::free_word, BitVec::bit_at_shift_right(64, word, (p & 63).toNat(), q - p.toNat()), low_six(p), -bit, s.row_word_is(0, p >> 6, by omega, s.region.row_of(p, k), q, at))
     }
 
     // A free page is counted.
@@ -65,7 +66,8 @@ namespace Pages({ count: u64 }) {
             have near: p.toNat() % 64 + (p.toNat() - p.toNat()) < 64 := by omega;
             have on := s.free_word_bit(p, k, p.toNat(), le_refl(_), near);
             rw((by omega: p.toNat() - p.toNat() = 0), free) in on;
-            no_ones(s.free_word(p, k), on)(BitVec::ctz_toNat(_).symm.trans(cong(λ (x: u64) => x.toNat(), _, _, none)))
+            rw(Pages::free_from) in none;
+            no_ones(s.free_word(p, k), on)(by rw(-BitVec::ctz_toNat(_), none))
         }
     }
 
@@ -80,35 +82,33 @@ namespace Pages({ count: u64 }) {
         rw(Pages::step_from);
         have shifted: (∀ d: ℕ, rest.bit_at(d) = word.bit_at(1 + d)) :=
             λ d => BitVec::bit_at_shift_right(64, word, 1, d);
-        match lt_or_ge(p.toNat() % 64 + (q - p.toNat()), 64) {
-            Inl(near) => {
-                have on: word.bit_at(q - p.toNat()) := s.free_word_bit(p, k, q, by omega, near).trans(free);
-                have there: rest.bit_at(q - p.toNat() - 1) :=
-                    shifted(_).trans(cong(word.bit_at(), _, _, (by omega: 1 + (q - p.toNat() - 1) = q - p.toNat())).trans(on));
-                have zeros := zeros_before(rest, _, there);
-                if none: rest == 0 {
-                    false_elim(set_not_zero(rest, _, there)(none))
-                } else {
-                    have size: rest.ctz().toNat() = rest.trailing_zeros() := BitVec::ctz_toNat(rest);
+        if near: p.toNat() % 64 + (q - p.toNat()) < 64 {
+            have on: word.bit_at(q - p.toNat()) := s.free_word_bit(p, k, q, by omega, near).trans(free);
+            have there: rest.bit_at(q - p.toNat() - 1) :=
+                by rw(shifted(_), (by omega: 1 + (q - p.toNat() - 1) = q - p.toNat()), on);
+            have zeros := zeros_before(rest, _, there);
+            if none: rest == 0 {
+                match set_not_zero(rest, _, there)(none) {}
+            } else {
+                have size: rest.ctz().toNat() = rest.trailing_zeros() := BitVec::ctz_toNat(rest);
+                by omega
+            }
+        } else {
+            if none: rest == 0 {
+                have low: (p & 63).toNat() = p.toNat() % 64 := low_six(p);
+                by omega
+            } else {
+                have ⟨_, bit⟩ := first_bit(rest, none);
+                have size: rest.ctz().toNat() = rest.trailing_zeros() := BitVec::ctz_toNat(rest);
+                let row := s.row(0, p >> 6, by omega, s.region.row_of(p, k));
+                have there: row.bit_at(p.toNat() % 64 + (1 + rest.trailing_zeros())) :=
+                    by rw(-low_six(p), -BitVec::bit_at_shift_right(64, row, (p & 63).toNat(), 1 + rest.trailing_zeros()), -shifted(rest.trailing_zeros()), bit);
+                if inside: p.toNat() % 64 + (1 + rest.trailing_zeros()) < 64 {
                     by omega
-                }
-            },
-            Inr(far) => {
-                if none: rest == 0 {
-                    have low: (p & 63).toNat() = p.toNat() % 64 := low_six(p);
-                    by omega
                 } else {
-                    have ⟨_, bit⟩ := first_bit(rest, none);
-                    have size: rest.ctz().toNat() = rest.trailing_zeros() := BitVec::ctz_toNat(rest);
-                    let row := s.row(0, p >> 6, by omega, s.region.row_of(p, k));
-                    have there: row.bit_at(p.toNat() % 64 + (1 + rest.trailing_zeros())) :=
-                        Eq::trans(shifted(rest.trailing_zeros()).trans(BitVec::bit_at_shift_right(64, row, (p & 63).toNat(), 1 + rest.trailing_zeros()).trans(cong(λ (n: ℕ) => row.bit_at(n + (1 + rest.trailing_zeros())), _, _, low_six(p)))), bit);
-                    match lt_or_ge(p.toNat() % 64 + (1 + rest.trailing_zeros()), 64) {
-                        Inl(inside) => by omega,
-                        Inr(past) => false_elim(clash(Eq::trans(BitVec::bit_at_ge(64, row, _, past), there))),
-                    }
+                    match clash(BitVec::bit_at_ge(64, row, p.toNat() % 64 + (1 + rest.trailing_zeros()), by omega).symm.trans(there)) {}
                 }
-            },
+            }
         }
     }
 }
@@ -159,7 +159,7 @@ namespace Pages({ count: u64 }) {
                     Inr(here) => {
                         have ⟨_, free⟩ := run(p.toNat() - q, by omega);
                         rw((by omega: q + (p.toNat() - q) = p.toNat())) in free;
-                        false_elim(s.free_counts(p, low, free)(none))
+                        match s.free_counts(p, low, free)(none) {}
                     },
                 }
             }⟩
@@ -192,17 +192,14 @@ namespace Pages({ count: u64 }) {
         no: (if k <= n { Some(p - n) } else { None }) = None,
         q: ℕ,
         run: FreeRun(count, s, q, k.toNat()),
-    ): Empty {
+    ): False {
         if enough: k <= n {
             none_or_some(no.symm)
         } else {
             have ⟨_, _, none⟩ := passed;
             have from := none(q, run);
             have ⟨last, _⟩ := run(k.toNat() - 1, by omega);
-            match lt_or_ge(p.toNat(), count.toNat()) {
-                Inl(low) => stop(⟨low, by omega⟩),
-                Inr(past) => by omega,
-            }
+            if low: p.toNat() < count.toNat() { stop(⟨low, by omega⟩) } else { by omega }
         }
     }
 
